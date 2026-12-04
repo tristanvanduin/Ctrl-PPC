@@ -71,3 +71,14 @@ if (process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/^.*?(?=
     (e) => { console.error(String(e.message ?? e)); process.exit(1); }
   );
 }
+
+/**
+ * Of de beheersleutel alleen leesrecht heeft (een token met alleen database-lezen: de Management API
+ * draait de query dan in een read-only transactie). Poorten die proefgebruikers aanmaken, horen dat
+ * VOORAF te weten: anders maken ze via de service-sleutel een gebruiker aan, falen bij het zetten
+ * van zijn rol, en kan het opruimen niet meer (4 december 2026: twee proefgebruikers bleven staan).
+ */
+export async function alleenLezen() {
+  const [r] = await sql("select current_setting('transaction_read_only') as ro");
+  return r?.ro === "on";
+}

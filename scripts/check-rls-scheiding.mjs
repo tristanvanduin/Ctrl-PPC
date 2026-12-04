@@ -23,7 +23,7 @@
 // is.
 
 import { readFileSync } from "node:fs";
-import { sql } from "./supabase-sql.mjs";
+import { sql, alleenLezen } from "./supabase-sql.mjs";
 import { slaOver, Overslaan } from "./poort-overslaan.mjs";
 
 let env = "";
@@ -49,9 +49,12 @@ async function maakGebruiker(email) {
 }
 
 async function verwijderGebruiker(id) {
-  await sql(`delete from user_agencies where user_id = '${id}'`);
-  await sql(`delete from user_roles where user_id = '${id}'`);
-  await fetch(`${url}/auth/v1/admin/users/${id}`, { method: "DELETE", headers: adminKop });
+  // Elke stap los: faalt er een, dan moet de proefgebruiker zelf toch weg.
+  for (const q of [`delete from user_agencies where user_id = '${id}'`, `delete from user_roles where user_id = '${id}'`]) {
+    try { await sql(q); } catch (e) { console.error(`  opruimen: ${e.message}`); }
+  }
+  const r = await fetch(`${url}/auth/v1/admin/users/${id}`, { method: "DELETE", headers: adminKop });
+  if (r.status >= 300) console.error(`  LET OP: proefgebruiker ${id} niet verwijderd (${r.status}); ruim hem met de hand op.`);
 }
 
 /** Echt inloggen, zoals de browser. Geeft het access_token terug. */
@@ -98,6 +101,8 @@ const bureaus = await sql(`
   order by a.name`);
 
 if (bureaus.length < 2) slaOver("rls-scheiding", `${bureaus.length} bureau(s) met accounts; er zijn er twee nodig`);
+// Vóór er een proefgebruiker bestaat: met alleen leesrecht lukt het opruimen niet meer.
+if (await alleenLezen()) slaOver("rls-scheiding", "de beheersleutel heeft alleen leesrecht; deze poort maakt proefgebruikers aan en heeft een sleutel met schrijfrecht op de database nodig");
 
 const [A, B] = bureaus;
 const gebruikers = [];

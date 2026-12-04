@@ -35,6 +35,15 @@
 
 set -uo pipefail
 
+# Achter een uitgaande proxy (cloudsessies): Node's fetch gebruikt HTTPS_PROXY niet uit zichzelf.
+# Dan gaan de databasepoorten rechtstreeks naar api.supabase.com, buiten de proxy om die daar de
+# toegangssleutel toevoegt, en krijgen ze 401. NODE_USE_ENV_PROXY laat fetch de proxy volgen.
+if [ -n "${HTTPS_PROXY:-}${https_proxy:-}" ]; then
+  export NODE_USE_ENV_PROXY=1
+  # De sleutel zit dan in de proxy, niet in de omgeving; de scripts eisen wel een waarde.
+  export SUPABASE_ACCESS_TOKEN="${SUPABASE_ACCESS_TOKEN:-proxy-injected}"
+fi
+
 HYGIENE_TIMEOUT=${HYGIENE_TIMEOUT:-60}
 RPC_TIMEOUT=${RPC_TIMEOUT:-30}
 VIEW_TIMEOUT=${VIEW_TIMEOUT:-60}
