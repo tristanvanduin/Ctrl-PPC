@@ -89,7 +89,7 @@ export default async function PricingPage() {
         <div className="mt-10 flex items-center justify-center gap-3 rounded-[6px] border border-copper/30 bg-copper/5 px-6 py-4 text-sm text-off-white/80 sm:mt-14">
           <Handshake className="h-5 w-5 shrink-0 text-copper" aria-hidden />
           <span>
-            <strong className="font-semibold text-copper">Pilot phase:</strong> there is no self-serve
+            <strong className="font-semibold text-copper">Pilot phase:</strong>{" "}there is no self-serve
             checkout yet. Every agency starts with a conversation; the amounts below are today&apos;s
             indicative prices, not an offer you can buy online. SOP analyses run on request for now,
             not yet on a schedule.

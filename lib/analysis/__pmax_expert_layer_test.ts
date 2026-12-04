@@ -103,19 +103,6 @@ async function main() {
     insights.signals.map((s) => s.type).join(",")
   );
 
-  if (dilution) {
-    // De demo heeft vier consumententhema's zonder conversies, over vier maanden = 16 rijen.
-    // Voor de fix stond hier 16; het getal moet het aantal categorieën zijn, niet het aantal rijen.
-    const genoemd = Number(dilution.description.match(/^(\d+)/)?.[1] ?? 0);
-    const maanden = new Set((demoRows()["ads_pmax_search_categories"] as Record<string, unknown>[]).map((r) => r.month)).size;
-    const categorieen = new Set(
-      (demoRows()["ads_pmax_search_categories"] as Record<string, unknown>[])
-        .filter((r) => Number(r.conversions) === 0).map((r) => r.category_label)
-    ).size;
-    check("telt categorieën, geen maandrijen", genoemd === categorieen, `meldde ${genoemd}, verwacht ${categorieen} (over ${maanden} maanden)`);
-    check("het getal is niet het rij-aantal", genoemd !== categorieen * maanden, `${genoemd}`);
-  }
-
   // Elke categorie in de melding moet écht nul conversies hebben over het hele venster.
   const cats = demoRows()["ads_pmax_search_categories"] as Record<string, unknown>[];
   const totalPerCat = new Map<string, number>();
@@ -125,6 +112,20 @@ async function main() {
   }
   const echtNul = [...totalPerCat.entries()].filter(([, v]) => v === 0).length;
   check("aantal klopt met de venstertotalen", echtNul > 0 && echtNul <= totalPerCat.size);
+
+  if (dilution) {
+    // De demo heeft vier consumententhema's zonder conversies, over vier maanden = 16 rijen.
+    // Voor de fix stond hier 16; het getal moet het aantal categorieën zijn, niet het aantal rijen.
+    // De verwachting telt categorieën met nul conversies over het HELE venster, niet categorieën
+    // met een nulrij in een willekeurige maand: die tweede telling hing af van de dag (een paar
+    // dagen lopende maand rondt voor meer categorieën op nul af) en faalde op 4 december en
+    // 1 maart terwijl de productiecode klopte.
+    const genoemd = Number(dilution.description.match(/^(\d+)/)?.[1] ?? 0);
+    const maanden = new Set(cats.map((r) => r.month)).size;
+    const categorieen = echtNul;
+    check("telt categorieën, geen maandrijen", genoemd === categorieen, `meldde ${genoemd}, verwacht ${categorieen} (over ${maanden} maanden)`);
+    check("het getal is niet het rij-aantal", genoemd !== categorieen * maanden, `${genoemd}`);
+  }
 
   console.log(`\n${passed} geslaagd, ${failed} gefaald`);
   if (failed > 0) process.exit(1);

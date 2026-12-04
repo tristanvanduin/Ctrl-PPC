@@ -249,8 +249,10 @@ async function main() {
     check("buiten een klantpagina: geen cookie", periodeCookieRegel(LAST_12M, "/portfolio") === null);
     check("een kapotte of lege cookie: geen keuze", periodeUitCookie("periode=gisteren") === null && periodeUitCookie("") === null && periodeUitCookie(undefined) === null);
     // De provider begint op de keuze van de server (dezelfde prop in de browser): de periode in de
-    // HTML is die van de cookie, niet de standaard.
-    const html = renderToString(createElement(PeriodProvider, { scope: "c", beginKeuze: LAST_3M_VJ, children: createElement(PeriodSummary, { data: googleDataUitAntwoord(ID, google(10)), vorm: "tegels" }) }));
+    // HTML is die van de cookie, niet de standaard. Op de dag van google(10) (t/m oktober), zoals in
+    // stap 4: met de echte klok schoof last_3m in december naar sep t/m nov, en dan zegt de band
+    // terecht dat november niet geladen is -- de antwoorden hier lopen t/m oktober.
+    const html = opDag("2026-11-13", () => renderToString(createElement(PeriodProvider, { scope: "c", beginKeuze: LAST_3M_VJ, children: createElement(PeriodSummary, { data: googleDataUitAntwoord(ID, google(10)), vorm: "tegels" }) })));
     check("de provider begint op de bewaarde keuze uit de cookie", /aug 2026|augustus 2026/i.test(tekst(html)) && /vergeleken met/.test(tekst(html)), tekst(html).slice(-200));
   }
 

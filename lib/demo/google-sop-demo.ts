@@ -595,12 +595,18 @@ export function audiencePerformanceRows(clientId: string, accountMonthly: Row[],
     const t = totals(raw);
     if (!months.includes(t.month)) continue;
     for (const a of AUDIENCES) {
+      // De waarde hoort bij de conversies: rondt het aandeel conversies af naar 0, dan is er ook
+      // geen omzet. Los afgerond gaf "Remarketing: sitebezoekers zonder aanvraag" (0,5% van de
+      // conversies) in de eerste dagen van elke maand 0 conversies met € 23 omzet -- in de demo
+      // zichtbaar als omzet zonder conversie, en lib/demo/__demo_sop_inputs_test.ts viel om zodra
+      // de lopende maand kort genoeg was.
+      const conversions = Math.round(t.conversions * a.convShare);
       const part = {
         impressions: Math.round(t.impressions * a.costShare),
         clicks: Math.round(t.clicks * a.costShare),
         cost: Math.round(t.cost * a.costShare),
-        conversions: Math.round(t.conversions * a.convShare),
-        conversions_value: Math.round(t.conversions_value * a.convShare),
+        conversions,
+        conversions_value: conversions > 0 ? Math.round(t.conversions_value * a.convShare) : 0,
       };
       const der = derived(part);
       rows.push({

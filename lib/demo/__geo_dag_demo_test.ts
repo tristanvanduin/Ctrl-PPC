@@ -9,10 +9,14 @@
 //
 // Draaien: tsx --tsconfig ./tsconfig.json lib/demo/__geo_dag_demo_test.ts
 
+// De demo is klokrelatief, de periodes hieronder liggen vast (oktober en september 2026). Eerst de
+// klok vast, vóór de demo-modules: zie lib/__vaste_klok.ts.
+import "../__vaste_klok";
 import { FakeSupabase } from "../decision/__fake_supabase";
 import { demoRows } from "./demo-rows";
 import { DEMO_GREENTECH_ID } from "./greentech-mock";
 import { googleGeoDagRijen, verdeelReeks } from "./geo-dag-demo";
+import { demoGeoPeriode, laadDemoGeoInvoer } from "./geo-demo-periode";
 import { demoGeoCountries, demoGeoStates, type GeoAgg } from "./geo-demo";
 import { demoMetGoogleDagen, resolveGeoPeriode, type GeoPeriodeResultaat } from "../geo/geo-periode";
 import type { GeoKanaalTelling } from "../geo/geo-dag";
@@ -208,6 +212,13 @@ async function main() {
       `${nl(met)} tegen ${verwacht(periode, landen, "NL")}`);
     check("resolveGeoPeriode in de demo: zonder dagrijen de mockverdeling", Number.isFinite(nl(zonder)) && !gelijk(nl(zonder), verwacht(periode, landen, "NL")),
       String(nl(zonder)));
+    // Het verschil hierboven is één euro afrondingsrest (de dagweg verdeelt per dag met overdracht,
+    // de mock het periodetotaal in één keer) en hangt dus af van de dag waarop de demo gerekend is;
+    // daarom staat de klok vast. Dat het echt de mock is, staat hier: precies de mockverdeling van
+    // dezelfde invoer.
+    const mockNl = demoGeoPeriode(["google"], periode, vergelijking, await laadDemoGeoInvoer(zaai(false) as never, DEMO_GREENTECH_ID))
+      .kanalen[0].nu.country.rows.find((r) => r.code === "NL")?.cost ?? NaN;
+    check("resolveGeoPeriode in de demo: zonder dagrijen precies de mockverdeling", gelijk(nl(zonder), mockNl), `${nl(zonder)} tegen ${mockNl}`);
   }
 
   console.log(`geo-dag-demo: ${passed} geslaagd, ${failed} mislukt`);

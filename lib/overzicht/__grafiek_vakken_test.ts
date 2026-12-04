@@ -9,6 +9,9 @@
 // alleen bij staat als de vakken aan beide kanten even veel dagen tellen, en dat zonder korrel (de
 // maandweg, en de schakelaar uit) alles per maand blijft zoals het was.
 
+// De demo is klokrelatief (Google per dag 24 maanden terug vanaf vandaag), Black Friday 2024 en
+// 2025 liggen vast. Eerst de klok vast, vóór de demo-modules: zie lib/__vaste_klok.ts.
+import "../__vaste_klok";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { FakeSupabase } from "../decision/__fake_supabase";

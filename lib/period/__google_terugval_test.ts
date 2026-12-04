@@ -12,6 +12,9 @@
 //
 // Draaien: tsx --tsconfig ./tsconfig.json lib/period/__google_terugval_test.ts
 
+// De demo is klokrelatief (de eerste Google-maand is 24 maanden terug vanaf vandaag), de periodes
+// hieronder liggen vast. Eerst de klok vast, vóór de demo-modules: zie lib/__vaste_klok.ts.
+import "../__vaste_klok";
 import { FakeSupabase } from "../decision/__fake_supabase";
 import { seededDemoClientData } from "../demo/geoclone-demo-data";
 import { DEMO_GREENTECH_ID } from "../demo/greentech-mock";
