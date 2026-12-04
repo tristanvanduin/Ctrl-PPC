@@ -1,7 +1,9 @@
-// Data for /vs: the kill-shot comparison table plus the pricing-structure evidence backing the
-// "Success Tax" observation.
+// Data for /vs: the kill-shot comparison table, plus SUCCESS_TAX_EXAMPLES for named platforms,
+// which is EMPTY since 4 December 2026 and only takes an entry with a source URL and a check date
+// (see the block above SuccessTaxExample below). The history that follows explains how the table
+// and the earlier, now removed, competitor cards were written.
 //
-// SOURCE: user-supplied competitive intelligence (Manus_Critical_Vulnerability_Brief.pdf,
+// ORIGINAL SOURCE: user-supplied competitive intelligence (Manus_Critical_Vulnerability_Brief.pdf,
 // Manus_Competitive_Teardown_Analysis.pdf, 11 August 2026).
 //
 // LEGAL/TONE PASS (11 August 2026): the first draft of this file quoted the source brief's exact
@@ -9,10 +11,10 @@
 // Flagged by the user as too aggressive and legally exposed: those numbers are unverified by this
 // codebase, could be stale or wrong at any given moment, and comparative advertising law (EU
 // Comparative Advertising Directive in particular) requires claims to be objectively verifiable
-// and not primarily disparaging. Reworked to describe each platform's PRICING STRUCTURE (tiered
-// by spend/GMV, cost increases as clients scale) instead of specific current amounts -- the
-// structural claim is stable and verifiable from each platform's own published pricing page,
-// while the exact numbers are not something this codebase can keep current. Tone softened
+// and not primarily disparaging. Reworked then to describe each platform's pricing structure
+// instead of specific amounts, on the assumption that a structure is stable and verifiable. That
+// assumption did not hold either: no source was recorded and nobody rechecked it, so on 4 December
+// 2026 the named cards were removed altogether (see below). Tone softened
 // throughout: no more "punishes", "taxes", "traps" as verbs describing what a named competitor
 // does to its customers.
 //
@@ -37,18 +39,18 @@ export interface KillShotRow {
 export const KILL_SHOT_ROWS: readonly KillShotRow[] = [
   {
     label: "The Business Model",
-    legacy: "The Success Tax",
-    legacyDetail: "Pricing tied to ad spend or GMV rather than to value delivered, so the bill grows as your accounts grow.",
+    legacy: "Spend-Based Pricing",
+    legacyDetail: "Where a tool prices by ad spend or GMV, the bill grows as your accounts grow, whether or not the tool does more.",
     ctrlPpc: "Predictable Infrastructure",
-    ctrlPpcDetail: "A flat tier rate, plus optional Volume Compute for high-volume accounts. Our price does not move when your spend does.",
+    ctrlPpcDetail: "A flat tier rate, plus optional Volume Compute for high-volume accounts. Our price does not move when your spend does. Prices are indicative during the pilot.",
     gebouwd: true,
   },
   {
     label: "Agency Memory",
     legacy: "Isolated Account Silos",
-    legacyDetail: "A pattern solved for one client typically stays with that account and the person who found it, not shared automatically with the rest of the portfolio.",
+    legacyDetail: "A pattern solved for one client often stays with that account and the person who found it.",
     ctrlPpc: "Agency Memory",
-    ctrlPpcDetail: "What worked is remembered, not lost when an account manager moves on. Automatic cross-client propagation is on the roadmap.",
+    ctrlPpcDetail: "Every hypothesis and its status is kept per client and read back before the next analysis, not lost when an account manager moves on. Measured outcomes follow once automatic evaluation is switched on; cross-client propagation is on the roadmap.",
     // gebouwd (12 augustus 2026, tijdens onderzoek voor de agency-memory-blogpost): stond op
     // false, wat de ComingSoonBadge op de HELE regel zette. Maar de eerste zin van ctrlPpcDetail
     // ("what worked is remembered, not lost when an account manager moves on") is nu geverifieerd
@@ -69,70 +71,53 @@ export const KILL_SHOT_ROWS: readonly KillShotRow[] = [
   {
     label: "The Handoff",
     legacy: "Manual Diagnosis and Manual Execution",
-    legacyDetail: "The marketer has to find the problem themselves, then manually execute the fix across every platform, one at a time.",
+    legacyDetail: "Without a diagnosis layer, the marketer finds the problem themselves, then executes the fix in each platform, one at a time.",
     ctrlPpc: "One Handoff: You Execute",
-    ctrlPpcDetail: "Zero manual handoffs for diagnosis, prioritization, or attribution. The one thing left is pressing the button in your ad platform yourself.",
+    ctrlPpcDetail: "No manual handoffs for diagnosis or prioritization. Attribution against the change history is built but not switched on yet. The one thing left is pressing the button in your ad platform yourself.",
     gebouwd: true,
   },
 ];
 
+// GENOEMDE CONCURRENTEN VERWIJDERD (4 december 2026). Hier stonden acht platformen (Optmyzr, Triple
+// Whale, Madgicx, Skai, Revealbot, Northbeam, Adalysis, Opteo) met elk een bewering over hun
+// prijsstructuur. Volgens het commentaar dat hier stond, waren ze op 12 augustus 2026 "via een live
+// websearch" gecontroleerd -- maar er stond geen enkele bron-URL bij en geen datum op de pagina
+// zelf. Vergelijkende reclame moet toetsbaar zijn (art. 6:194a BW, Richtlijn 2006/114/EG): een
+// bewering over een genoemde concurrent die niemand kan narekenen, en die na bijna vier maanden niet
+// meer is nagekeken, voldoet daar niet aan. Prijsmodellen veranderen; een van de acht (Revealbot)
+// is sindsdien mogelijk onder een andere naam verder gegaan.
+//
+// De regel nu: een genoemde concurrent komt alleen terug MET `bron` (de eigen prijspagina van dat
+// platform, https) en `gecontroleerdOp` (ISO-datum waarop iemand die pagina las). De pagina toont
+// die datum en de bron bij elke kaart, en toont de hele sectie niet zolang er niets te tonen is.
+// toonbareVoorbeelden laat een kaart vallen zonder https-bron, zonder geldige datum of met een
+// controle ouder dan MAX_DAGEN_SINDS_CONTROLE, zodat een vergeten lijst niet stil veroudert op de
+// pagina; lib/marketing/__marketing_eerlijk_test.ts toetst die regel.
 export interface SuccessTaxExample {
   platform: string;
   mechanism: string;
   example: string;
+  /** De eigen, publieke prijspagina van het platform. */
+  bron: string;
+  /** Datum (JJJJ-MM-DD) waarop `bron` gelezen is en de bewering klopte. */
+  gecontroleerdOp: string;
 }
 
-// Structural claims only, not the source brief's exact dollar figures and percentage jumps -- see
-// the file header. Each of these describes the published TIER STRUCTURE, which is stable and
-// checkable against each platform's own pricing page, not a specific current amount this codebase
-// would need to keep up to date to stay accurate.
-//
-// EXPANDED (12 augustus 2026, "zijn dit uberhaupt alle en de beste concurrenten"): stond eerst op
-// 4 platformen. Elk hieronder toegevoegd is geverifieerd via een live websearch tegen de eigen
-// pricing-pagina van dat platform op de datum hierboven -- niet uit trainingsdata overgenomen,
-// want prijsmodellen veranderen. Supermetrics blijft bewust BUITEN deze lijst: het is wel genoemd
-// als concurrent in de pagina-intro, maar de pricing is getierd op databronnen/gebruikers, niet op
-// spend of GMV -- geen Success Tax-voorbeeld, dus geen plek hier. Adalysis is het scherpste
-// voorbeeld van de acht: de tier herberekent zichzelf elke maand op basis van werkelijke spend.
-export const SUCCESS_TAX_EXAMPLES: readonly SuccessTaxExample[] = [
-  {
-    platform: "Optmyzr",
-    mechanism: "Tiered by trailing 30-day ad spend",
-    example: "Crossing into a higher spend tier moves the account to a higher-priced plan automatically.",
-  },
-  {
-    platform: "Triple Whale",
-    mechanism: "Tiered by 12-month GMV",
-    example: "The subscription tier is set by trailing GMV, so a growing brand is moved to higher tiers over time.",
-  },
-  {
-    platform: "Madgicx",
-    mechanism: "Tiered by monthly Meta spend",
-    example: "Meta spend growth pushes the account into a higher tier, independent of any change in the service itself.",
-  },
-  {
-    platform: "Skai",
-    mechanism: "Tiered by annual ad spend",
-    example: "Enterprise pricing scales with annual spend across a wide range, reaching well into seven figures at the highest tiers.",
-  },
-  {
-    platform: "Revealbot",
-    mechanism: "Tiered by monthly ad spend across connected accounts",
-    example: "Combined spend crossing a tier's ceiling triggers an upgrade or an overage charge, independent of how the automation itself is used.",
-  },
-  {
-    platform: "Northbeam",
-    mechanism: "Tiered by media spend and pageview volume",
-    example: "Growth past the entry tier's spend threshold moves the account to a materially higher-priced plan, with the top tier priced individually.",
-  },
-  {
-    platform: "Adalysis",
-    mechanism: "Tiered by trailing monthly ad spend, recalculated automatically",
-    example: "The plan tier is recalculated each month against actual spend, moving the account up or down without a manual upgrade.",
-  },
-  {
-    platform: "Opteo",
-    mechanism: "Tiered by account count and monthly ad spend ceiling",
-    example: "Crossing either the account-count or the spend ceiling on a plan requires moving to the next tier up.",
-  },
-];
+/** Hoe oud een controle mag zijn voordat de kaart van de pagina af moet. */
+export const MAX_DAGEN_SINDS_CONTROLE = 180;
+
+export const SUCCESS_TAX_EXAMPLES: readonly SuccessTaxExample[] = [];
+
+/** De kaarten die getoond mogen worden: met bron, met datum, en niet ouder dan de grens. */
+export function toonbareVoorbeelden(
+  voorbeelden: readonly SuccessTaxExample[],
+  vandaag: Date,
+): SuccessTaxExample[] {
+  return voorbeelden.filter((v) => {
+    if (!/^https:\/\//.test(v.bron)) return false;
+    const d = new Date(`${v.gecontroleerdOp}T00:00:00Z`);
+    if (Number.isNaN(d.getTime())) return false;
+    const dagen = (vandaag.getTime() - d.getTime()) / 86_400_000;
+    return dagen >= 0 && dagen <= MAX_DAGEN_SINDS_CONTROLE;
+  });
+}

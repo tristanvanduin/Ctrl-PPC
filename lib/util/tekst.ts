@@ -26,6 +26,17 @@ export function opsomming(delen: readonly string[]): string {
 }
 
 /**
+ * "a", "a and b", "a, b, and c": de Engelse opsomming, voor de marketingsite (die is Engelstalig).
+ * Wel een Oxford-komma bij drie of meer, zoals de rest van de sitetekst ("Google Ads, Meta, and
+ * LinkedIn"). Hier en niet in lib/marketing, om dezelfde reden als hierboven.
+ */
+export function opsommingEngels(delen: readonly string[]): string {
+  if (delen.length <= 1) return delen[0] ?? "";
+  if (delen.length === 2) return `${delen[0]} and ${delen[1]}`;
+  return `${delen.slice(0, -1).join(", ")}, and ${delen[delen.length - 1]}`;
+}
+
+/**
  * ── DE METRIEKNAAM ZOALS EEN MENS HEM LEEST ─────────────────────────────────
  *
  * `measurement_metric` is het veld waarin een hypothese vastlegt waarop hij afgerekend wordt. Dat

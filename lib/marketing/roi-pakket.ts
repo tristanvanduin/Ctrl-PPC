@@ -51,6 +51,15 @@
 // conservatieve inschatting -- geen gemeten kanaal-voor-kanaal tijdsopname (die bestaat niet), dus
 // geen valse precisie zoals 11/13 of 9/13 zou suggereren.
 export const KANAAL_MULTIPLIER_PER_EXTRA_KANAAL = 0.6;
+//
+// 9. CADENS ALS BEDOELDE PLANNING (4 december 2026). "x4/mo -- catches problems before they
+//    compound" las als iets dat vandaag vier keer per maand vanzelf draait. /api/cron/trigger-sops
+//    staat niet in vercel.json (AGENTS.md, "De cron aanzetten"): een analyse draait nu alleen op
+//    verzoek. De minuten blijven (de calculator schat het handwerk dat zo'n cyclus vervangt), maar
+//    de beschrijving noemt de cadans als bedoelde planning. "Continuous anomaly detection" werd
+//    "Anomaly detection": de homepage toont alleen de naam ("Replaces"), en "continuous" is
+//    dezelfde belofte. lib/marketing/__marketing_eerlijk_test.ts
+//    eist die woorden bij elk item met een cadans.
 
 const KANAAL_REGEL = (g: string, m: string, l: string) =>
   [{ k: "Google", t: g }, { k: "Meta", t: m }, { k: "LinkedIn", t: l }];
@@ -64,8 +73,8 @@ interface Analyse {
 
 export const STANDAARDPAKKET: Analyse[] = [
   {
-    naam: "Continuous anomaly detection",
-    beschrijving: "x4/mo -- catches problems before they compound.",
+    naam: "Anomaly detection",
+    beschrijving: "x4/mo once scheduling is switched on, on request until then -- catches problems before they compound.",
     minutenPerMaand: 20 * 4,
     kanalen: KANAAL_REGEL(
       "keyword and search-term waste",
@@ -75,7 +84,7 @@ export const STANDAARDPAKKET: Analyse[] = [
   },
   {
     naam: "Progress vs. monthly target",
-    beschrijving: "x2/mo -- is the month on track against forecast?",
+    beschrijving: "x2/mo once scheduling is switched on, on request until then -- is the month on track against forecast?",
     minutenPerMaand: 45 * 2,
     kanalen: KANAAL_REGEL(
       "ad group and device pacing",

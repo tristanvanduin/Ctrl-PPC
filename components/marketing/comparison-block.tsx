@@ -80,8 +80,8 @@ export function ComparisonBlock() {
         <div className="relative overflow-hidden rounded-[6px] border border-off-white/10 bg-midnight-slate-raised p-6">
           <h3 className="text-xs font-semibold uppercase tracking-[0.2em] text-off-white/60">Dashboards Alone</h3>
           <p className="mt-2 text-sm text-off-white/50">
-            Real-time charts per channel, forecasting, and KPI monitoring -- this is Foundation,
-            free forever on every tier above it too. It is genuinely valuable on its own: the base
+            Daily-synced charts per channel, forecasting, and KPI monitoring -- this is Foundation,
+            free, and included in every tier above it. It is genuinely valuable on its own: the base
             every account needs, and where most agencies run today. But the return that actually
             moves the needle -- the diagnosis, the hypothesis, the next action -- lives one layer
             up, not here.

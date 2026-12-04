@@ -36,8 +36,8 @@ export function GodViewCompanion() {
         God View: market intelligence on top
       </h3>
       <p className="mt-2 text-xs leading-relaxed text-off-white/60">
-        Same connected accounts, more context - anonymized benchmarks, niche trends, and
-        opportunity patterns pooled across every agency on the platform.
+        Planned: anonymized benchmarks, niche trends, and opportunity patterns from agencies that
+        opt in - only once data-processing terms and each ad platform&apos;s API terms allow it.
       </p>
 
       <ul className="mt-4 space-y-2 border-t border-off-white/10 pt-4">

@@ -57,6 +57,14 @@ const SCHEMA = JSON.parse(readFileSync(SNAPSHOT_PAD, "utf8"));
 const KLAARGEZET = {
   // meta_period_reach (migratie 110) stond hier tot hij op 13 november 2026 gedraaid werd, de zes
   // tabellen van migratie 111 (Google per dag) tot 14 november 2026.
+  meta_app_gebruikers: {
+    migratie: "scripts/migrations/112_meta_app_gebruikers.sql",
+    reden: "Zonder tabel bewaart de Meta-callback de koppeling met een waarschuwing en antwoordt de verwijderroute 503; getest in lib/meta/__gegevensverwijdering_test.ts.",
+  },
+  meta_verwijderbevestigingen: {
+    migratie: "scripts/migrations/112_meta_app_gebruikers.sql",
+    reden: "Zonder tabel geeft de verwijderroute geen bevestigingscode (503) en de statuspagina geen 'afgerond'; getest in lib/meta/__gegevensverwijdering_test.ts.",
+  },
 };
 
 const klaargezet = [];

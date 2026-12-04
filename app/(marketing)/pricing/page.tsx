@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { Infinity as InfinityIcon } from "lucide-react";
-import { TIERS } from "@/lib/marketing/tiers";
+import { Handshake } from "lucide-react";
+import { TIERS, ZELF_AFREKENEN_MOGELIJK } from "@/lib/marketing/tiers";
 import { IntelligenceStore } from "@/components/marketing/intelligence-store";
 import { TierGrid } from "@/components/marketing/tier-grid";
 import { ComingSoonBadge } from "@/components/marketing/coming-soon-badge";
@@ -19,35 +19,41 @@ import { foundationBeschikbaar } from "@/lib/marketing/foundation-cap";
 // (lib/marketing/foundation-cap.ts) -- een echte, harde grens (bewust API-belasting beheersbaar
 // houden tijdens de launch-fase), nooit een live "X van de 50"-teller. Zie dat bestand voor waarom.
 //
-// SCHEMA (audit, 11 augustus 2026): de homepage heeft Organization + SoftwareApplication JSON-LD,
-// bewust zonder offers.price -- er lag toen nergens een bedrag vast. Dat argument geldt hier niet
-// meer: deze pagina toont vijf echte prijzen. PRICING_JSON_LD voegt een Offer per geprijsde tier
-// toe (Enterprise valt eruit, "Custom" heeft geen getal om te claimen), zodat de rich-snippet-kans
-// die de homepage bewust liet liggen hier wel gepakt wordt.
+// SCHEMA (audit, 11 augustus 2026; bijgesteld 4 december 2026): hier stond een Offer per geprijsde
+// tier met availability InStock. Dat zegt tegen zoekmachines "nu te koop", terwijl er geen
+// betaalstroom is (ZELF_AFREKENEN_MOGELIJK in lib/marketing/tiers.ts). Zolang dat zo is: geen
+// offers, alleen het product. Komt er een checkout, dan kunnen de offers terug, uit TIERS.
 const PRICING_JSON_LD = {
   "@context": "https://schema.org",
   "@type": "SoftwareApplication",
   name: "Ctrl PPC",
   applicationCategory: "BusinessApplication",
   operatingSystem: "Web",
-  offers: TIERS.filter((t) => t.vanafPerMaand !== null).map((t) => ({
-    "@type": "Offer",
-    name: t.naam,
-    description: t.focus,
-    price: t.vanafPerMaand,
-    priceCurrency: "EUR",
-    url: `https://${CANONIEK_DOMEIN}/pricing`,
-    availability: "https://schema.org/InStock",
-  })),
+  url: `https://${CANONIEK_DOMEIN}/pricing`,
+  ...(ZELF_AFREKENEN_MOGELIJK
+    ? {
+        offers: TIERS.filter((t) => t.vanafPerMaand !== null).map((t) => ({
+          "@type": "Offer",
+          name: t.naam,
+          description: t.focus,
+          price: t.vanafPerMaand,
+          priceCurrency: "EUR",
+          url: `https://${CANONIEK_DOMEIN}/pricing`,
+        })),
+      }
+    : {}),
 };
+
+const BESCHRIJVING =
+  "Indicative pricing for agencies joining the Ctrl PPC pilot. Foundation is free; five tiers of decisioning on top of it, no fee per client account.";
 
 export const metadata: Metadata = {
   title: "Pricing: Ctrl PPC",
-  description: "Foundation is free forever. Five tiers of decisioning on top of it. No limit on accounts, no separate invoice per client.",
+  description: BESCHRIJVING,
   alternates: { canonical: "/pricing" },
   openGraph: {
     title: "Pricing: Ctrl PPC",
-    description: "Foundation is free forever. Five tiers of decisioning on top of it. No limit on accounts, no separate invoice per client.",
+    description: BESCHRIJVING,
     type: "website",
   },
 };
@@ -67,21 +73,33 @@ export default async function PricingPage() {
           What it costs, up front
         </h1>
         <p className="mt-4 text-off-white/60">
-          Foundation is free, forever - connect every account and see what happened. Five tiers of
-          decisioning sit on top of it, not five gates to a sales call: every paid tier runs the
-          full hypothesis loop, the difference is scale, how many accounts, how much compute, and
-          how much control over what your client sees. Features marked <ComingSoonBadge /> are on
-          the roadmap, not shipped yet.
+          Foundation is free - connect your accounts and see what happened. Five tiers of
+          decisioning sit on top of it: every paid tier gets the same hypothesis engine, the
+          difference is scale, how many accounts, how much compute, and how much control over
+          what your client sees. Features marked <ComingSoonBadge /> are on the roadmap, not
+          shipped yet.
         </p>
       </div>
 
-      <div className="mt-10 flex items-center justify-center gap-3 rounded-[6px] border border-copper/30 bg-copper/5 px-6 py-4 text-sm text-off-white/80 sm:mt-14">
-        <InfinityIcon className="h-5 w-5 shrink-0 text-copper" aria-hidden />
-        <span>
-          <strong className="font-semibold text-copper">No Limits:</strong> every plan scales with your
-          accounts, without a new invoice opening for each extra client.
-        </span>
-      </div>
+      {/* PILOT-BAND (4 december 2026): stond hier als "No Limits: every plan scales with your
+          accounts". Dat botste met de SOP-dekking per tier (lib/tenancy/sop-dekking.ts) en de
+          Foundation-cap, en de bedragen eronder lazen als "nu te koop" zonder betaalstroom
+          (ZELF_AFREKENEN_MOGELIJK). De band zegt nu wat er wel is: een pilot, via een gesprek. */}
+      {!ZELF_AFREKENEN_MOGELIJK && (
+        <div className="mt-10 flex items-center justify-center gap-3 rounded-[6px] border border-copper/30 bg-copper/5 px-6 py-4 text-sm text-off-white/80 sm:mt-14">
+          <Handshake className="h-5 w-5 shrink-0 text-copper" aria-hidden />
+          <span>
+            <strong className="font-semibold text-copper">Pilot phase:</strong> there is no self-serve
+            checkout yet. Every agency starts with a conversation; the amounts below are today&apos;s
+            indicative prices, not an offer you can buy online. SOP analyses run on request for now,
+            not yet on a schedule.
+          </span>
+        </div>
+      )}
+      <p className="mx-auto mt-6 max-w-2xl text-center text-sm text-off-white/60">
+        Flat tier pricing: the price does not change with your ad spend or with the number of client
+        accounts you connect.
+      </p>
 
       {/* De coupon-tag zit op de kaart zelf ("+5 free Second Opinions" in TierGrid's TierCard),
           niet meer als los blok tussen deze band en de grid -- zie de toelichting daar. Elke kaart

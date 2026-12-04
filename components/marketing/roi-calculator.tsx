@@ -2,6 +2,8 @@
 
 import { useMemo, useState } from "react";
 import { STANDAARDPAKKET, KANAAL_MULTIPLIER_PER_EXTRA_KANAAL, berekenBesparing } from "@/lib/marketing/roi-pakket";
+import { ADVERTENTIEKANALEN } from "@/lib/marketing/tiers";
+import { opsommingEngels } from "@/lib/util/tekst";
 
 // The package data (STANDAARDPAKKET), the channel-multiplier constant, and the calculation itself
 // live in lib/marketing/roi-pakket.ts, not here (15 August 2026, bugfix - see that file's header
@@ -33,6 +35,11 @@ import { STANDAARDPAKKET, KANAAL_MULTIPLIER_PER_EXTRA_KANAAL, berekenBesparing }
 // dynamisch (auth-redirect) en wordt dus nooit door `next build` echt gerenderd om de fout te
 // vinden. Twaalfde keer: de data verhuisd naar lib/marketing/roi-pakket.ts (geen "use client")
 // i.p.v. alleen een exportsleutelwoord toe te voegen aan een "use client"-bestand.
+//
+// 4 december 2026: "Bing (coming soon)" en "Bing is in development" weg; de Microsoft-sync is even
+// ver als Meta en LinkedIn (kop van lib/marketing/tiers.ts). De kanalen komen nu uit
+// ADVERTENTIEKANALEN, met het voorbehoud "not yet tested on a live account" voor wie het geldt.
+// "Automatic coverage" werd "SOP coverage": analyses zijn niet ingepland.
 
 export function RoiCalculator() {
   const [klanten, setKlanten] = useState(15);
@@ -81,7 +88,7 @@ export function RoiCalculator() {
             className="mt-2 w-full accent-[#818cf8]"
           />
           <p className="mt-1.5 text-[11px] leading-relaxed text-off-white/40">
-            Google, Meta, LinkedIn, and Bing (coming soon) each get their own analysis -- more connected channels means more manual work replaced, not just more accounts.
+            {opsommingEngels(ADVERTENTIEKANALEN.map((k) => k.naam.replace(/ Ads$/, "")))} each get their own analysis -- more connected channels means more manual work replaced, not just more accounts.
           </p>
         </label>
 
@@ -153,14 +160,16 @@ export function RoiCalculator() {
           <p className="mt-4 text-xs leading-relaxed text-off-white/60">
             Estimate based on your input, not a measured result -- manual deep dives (budget
             allocation, bid strategy, and similar on-demand work) are on top and not counted here.
-            Automatic coverage depends on your tier, Foundation has none; see the current limits
+            SOP coverage depends on your tier, Foundation has none; analyses run on request during
+            the pilot, scheduling is not switched on yet. See the current limits
             on <a href="/pricing" className="underline hover:text-off-white/70">the pricing page</a>.
           </p>
           {kanalenPerKlant > 1 && (
             <p className="mt-2 text-xs leading-relaxed text-off-white/60">
               Each additional channel adds an estimated {Math.round(KANAAL_MULTIPLIER_PER_EXTRA_KANAAL * 100)}%,
               not a full extra trajectory -- shared account context lowers the cost.
-              {kanalenPerKlant === 4 && " Bing is in development; this slot assumes the same savings once it's live."}
+              {ADVERTENTIEKANALEN.some((k) => k.nogNietLiveGetest) &&
+                ` ${opsommingEngels(ADVERTENTIEKANALEN.filter((k) => k.nogNietLiveGetest).map((k) => k.naam.replace(/ Ads$/, "")))} are built but not yet tested on a live account.`}
             </p>
           )}
         </>

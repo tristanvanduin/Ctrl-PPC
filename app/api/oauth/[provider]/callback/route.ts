@@ -17,6 +17,7 @@ import { OAUTH_PROVIDERS } from "@/lib/tenancy/oauth-providers";
 import { bewaarKoppeling, markeerKoppelingFout, type Provider } from "@/lib/tenancy/koppelingen";
 import { exchangeAuthCode } from "@/lib/api/google-oauth";
 import { exchangeMetaAuthCode } from "@/lib/api/meta-oauth";
+import { bewaarMetaKoppeling } from "@/lib/meta/gegevensverwijdering";
 import { exchangeLinkedInAuthCode } from "@/lib/api/linkedin-oauth";
 import { redirectUriFor } from "../start/route";
 
@@ -119,6 +120,24 @@ export async function GET(req: NextRequest, context: { params: Promise<{ provide
 
     if (!refreshToken) {
       const res = settingsRedirect(origin, `oauth_error=${provider}_geen_token_ontvangen`);
+      res.cookies.delete(`oauth_state_${provider}`);
+      return res;
+    }
+
+    // Meta: het token alleen samen met wie het gaf (het app-scoped id), voor het verwijderverzoek
+    // dat Meta stuurt als die persoon de app weghaalt. Zie bewaarMetaKoppeling.
+    if (cfg.familie === "meta") {
+      const meta = await bewaarMetaKoppeling(supabase, {
+        agencyId, accessToken: refreshToken, scopes, expiresAt, connectedBy: user.id,
+      });
+      if (!meta.ok) {
+        console.error(`[oauth-callback] Meta-koppeling voor bureau ${agencyId} niet bewaard: ${meta.fout}`);
+        const res = settingsRedirect(origin, `oauth_error=${provider}_${meta.reden}`);
+        res.cookies.delete(`oauth_state_${provider}`);
+        return res;
+      }
+      if (meta.waarschuwing) console.warn(`[oauth-callback] bureau ${agencyId}: ${meta.waarschuwing}`);
+      const res = settingsRedirect(origin, `oauth_success=${provider}`);
       res.cookies.delete(`oauth_state_${provider}`);
       return res;
     }

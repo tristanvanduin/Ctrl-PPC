@@ -194,6 +194,10 @@ export function isPublicPath(pathname: string): boolean {
   // De demo-CTA: het formulier zelf en de route waar het naar post moeten allebei zonder
   // sessie werken, want een bezoeker die een demo aanvraagt heeft er per definitie nog geen.
   if (pathname === "/demo" || pathname === "/api/public/demo-request") return true;
+  // Het verwijderverzoek van Meta draagt geen sessie; de route controleert zelf de handtekening
+  // met het app-geheim (lib/meta/gegevensverwijdering.ts). Achter de inlogwal zou Meta een 401
+  // krijgen en bleef elk verzoek onverwerkt.
+  if (pathname === "/api/public/meta-gegevensverwijdering") return true;
   return false;
 }
 

@@ -4,16 +4,23 @@
 //
 // Visual-only checkout simulation, as scoped: selecting a module or bundle adds it to a running
 // total and surfaces the Floating Command Bar, but nothing here calls an API or charges anything.
-// "Initialize Upgrade" links to /demo, same as every other CTA on this page - there is no
+// The button (once "Initialize Upgrade", now "Discuss in a pilot call") links to /demo, same as
+// every other CTA on this page - there is no
 // self-serve Stripe flow in this codebase yet, and pretending there is one would be worse than
 // not having it.
 //
 // Selecting a bundle deselects its constituent modules (and locks them, shown as "In bundle") so
 // the running total never double-counts the same capability twice.
+//
+// ModuleCard en BundleCard zijn geexporteerd (4 december 2026) zodat
+// lib/marketing/__marketing_eerlijk_test.ts ze los kan renderen: de store zelf rendert ze pas na een
+// klik open, dus de server-HTML van de pagina bevat ze niet. De test eist "Coming soon" op elke
+// kaart van een module met gebouwd: false en op elke bundel met zo'n module erin.
 
 import { useEffect, useMemo, useState } from "react";
 import { Check, ChevronDown, Clock, Info, Sparkles, X } from "lucide-react";
-import { MODULES, BUNDLES, moduleById, type StoreModule, type ModulePriceTier } from "@/lib/marketing/modules";
+import { MODULES, BUNDLES, moduleById, type StoreBundle, type StoreModule, type ModulePriceTier } from "@/lib/marketing/modules";
+import { ZELF_AFREKENEN_MOGELIJK } from "@/lib/marketing/tiers";
 import { ComingSoonBadge } from "./coming-soon-badge";
 
 function ModuleInfoPopover({ mod, onReadMore, onClose }: { mod: StoreModule; onReadMore: () => void; onClose: () => void }) {
@@ -43,7 +50,7 @@ function ModuleInfoPopover({ mod, onReadMore, onClose }: { mod: StoreModule; onR
   );
 }
 
-function ModuleCard({
+export function ModuleCard({
   mod,
   selected,
   lockedByBundle,
@@ -154,6 +161,61 @@ function ModuleCard({
   );
 }
 
+export function BundleCard({ bundle, active, onToggle }: { bundle: StoreBundle; active: boolean; onToggle: () => void }) {
+  const modules = bundle.moduleIds.map((id) => moduleById(id)).filter((m): m is StoreModule => !!m);
+  const individualTotal = modules.reduce((s, m) => s + (typeof m.prijs === "number" ? m.prijs : 0), 0);
+  const savings = individualTotal - bundle.prijsPerMaand;
+  const allBuilt = modules.every((m) => m.gebouwd);
+  return (
+    <div
+      className={`flex flex-col rounded-[6px] border p-5 backdrop-blur-sm transition-colors ${
+        active
+          ? "border-neon-indigo/50 bg-midnight-slate-raised/80"
+          : "border-copper/30 bg-copper/5 hover:border-neon-indigo/40"
+      } hover:shadow-[0_0_28px_rgba(129,140,248,0.12)]`}
+    >
+      <div className="flex items-start justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <Sparkles className="h-4 w-4 text-copper" aria-hidden />
+          <h4 className="font-marketing-heading text-sm font-bold text-off-white">{bundle.naam}</h4>
+        </div>
+        {!allBuilt && <ComingSoonBadge />}
+      </div>
+      <p className="mt-1.5 text-xs text-off-white/50">{bundle.focus}</p>
+      <p className="mt-2 text-xs text-off-white/40">
+        {modules.map((m) => m.naam).join(" + ")}
+      </p>
+
+      <div className="mt-4 flex items-center justify-between">
+        <div>
+          <span className="font-marketing-heading text-lg font-bold text-off-white">
+            {"€"}{bundle.prijsPerMaand.toLocaleString("en-US")}
+            <span className="ml-1 text-xs font-normal text-off-white/50">/mo</span>
+          </span>
+          {savings > 0 && (
+            <span className="ml-2 text-[10px] font-semibold uppercase tracking-wide text-copper">
+              Save {"€"}{savings}/mo
+            </span>
+          )}
+        </div>
+        <button
+          type="button"
+          onClick={() => onToggle()}
+          className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-[4px] border transition-colors ${
+            active
+              ? "border-neon-indigo bg-neon-indigo text-midnight-slate"
+              : "border-off-white/20 text-off-white/50 hover:border-neon-indigo hover:text-neon-indigo"
+          }`}
+          aria-pressed={active}
+          aria-label={active ? `Remove ${bundle.naam}` : `Add ${bundle.naam}`}
+        >
+          {active ? <Check className="h-4 w-4" aria-hidden /> : <span className="text-base leading-none">+</span>}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export function IntelligenceStore() {
   const [open, setOpen] = useState(false);
   const [selectedModuleIds, setSelectedModuleIds] = useState<Set<string>>(new Set());
@@ -236,6 +298,7 @@ export function IntelligenceStore() {
         </h2>
         <p className="mx-auto mt-2 max-w-2xl text-sm text-off-white/50">
           Expand any tier with individual modules, or take a bundle at a lower combined rate.
+          {!ZELF_AFREKENEN_MOGELIJK && " Prices are indicative during the pilot."}
         </p>
         <button
           type="button"
@@ -275,62 +338,14 @@ export function IntelligenceStore() {
           Smart bundles
         </p>
         <div className="grid gap-4 sm:grid-cols-2">
-          {BUNDLES.map((bundle) => {
-            const modules = bundle.moduleIds.map((id) => moduleById(id)).filter((m): m is StoreModule => !!m);
-            const individualTotal = modules.reduce((s, m) => s + (typeof m.prijs === "number" ? m.prijs : 0), 0);
-            const savings = individualTotal - bundle.prijsPerMaand;
-            const allBuilt = modules.every((m) => m.gebouwd);
-            const active = selectedBundleIds.has(bundle.id);
-            return (
-              <div
-                key={bundle.id}
-                className={`flex flex-col rounded-[6px] border p-5 backdrop-blur-sm transition-colors ${
-                  active
-                    ? "border-neon-indigo/50 bg-midnight-slate-raised/80"
-                    : "border-copper/30 bg-copper/5 hover:border-neon-indigo/40"
-                } hover:shadow-[0_0_28px_rgba(129,140,248,0.12)]`}
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <Sparkles className="h-4 w-4 text-copper" aria-hidden />
-                    <h4 className="font-marketing-heading text-sm font-bold text-off-white">{bundle.naam}</h4>
-                  </div>
-                  {!allBuilt && <ComingSoonBadge />}
-                </div>
-                <p className="mt-1.5 text-xs text-off-white/50">{bundle.focus}</p>
-                <p className="mt-2 text-xs text-off-white/40">
-                  {modules.map((m) => m.naam).join(" + ")}
-                </p>
-
-                <div className="mt-4 flex items-center justify-between">
-                  <div>
-                    <span className="font-marketing-heading text-lg font-bold text-off-white">
-                      {"€"}{bundle.prijsPerMaand.toLocaleString("en-US")}
-                      <span className="ml-1 text-xs font-normal text-off-white/50">/mo</span>
-                    </span>
-                    {savings > 0 && (
-                      <span className="ml-2 text-[10px] font-semibold uppercase tracking-wide text-copper">
-                        Save {"€"}{savings}/mo
-                      </span>
-                    )}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => toggleBundle(bundle.id)}
-                    className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-[4px] border transition-colors ${
-                      active
-                        ? "border-neon-indigo bg-neon-indigo text-midnight-slate"
-                        : "border-off-white/20 text-off-white/50 hover:border-neon-indigo hover:text-neon-indigo"
-                    }`}
-                    aria-pressed={active}
-                    aria-label={active ? `Remove ${bundle.naam}` : `Add ${bundle.naam}`}
-                  >
-                    {active ? <Check className="h-4 w-4" aria-hidden /> : <span className="text-base leading-none">+</span>}
-                  </button>
-                </div>
-              </div>
-            );
-          })}
+          {BUNDLES.map((bundle) => (
+            <BundleCard
+              key={bundle.id}
+              bundle={bundle}
+              active={selectedBundleIds.has(bundle.id)}
+              onToggle={() => toggleBundle(bundle.id)}
+            />
+          ))}
         </div>
       </div>
       </>
@@ -345,17 +360,22 @@ export function IntelligenceStore() {
             <div className="flex items-center gap-2 text-xs text-off-white/70" style={{ fontFamily: "var(--font-marketing-mono)" }}>
               <Clock className="h-3.5 w-3.5 shrink-0 text-neon-indigo" aria-hidden />
               <span>
-                {count} {count === 1 ? "modification" : "modifications"} queued
+                {count} {count === 1 ? "module" : "modules"} selected
                 <span className="mx-2 text-off-white/30">|</span>
-                <span className="font-semibold text-neon-indigo">+{"€"}{total.toLocaleString("en-US")}/mo</span>
+                <span className="font-semibold text-neon-indigo">
+                  {ZELF_AFREKENEN_MOGELIJK ? "+" : "~"}{"€"}{total.toLocaleString("en-US")}/mo
+                </span>
+                {!ZELF_AFREKENEN_MOGELIJK && <span className="ml-1 text-off-white/40">indicative</span>}
               </span>
             </div>
+            {/* Was "Initialize Upgrade" boven "N modifications queued": dat leest als een
+                bestelling, en er is niets te bestellen (ZELF_AFREKENEN_MOGELIJK). */}
             <a
               href="/demo"
               className="shrink-0 rounded-[6px] px-4 py-2 text-xs font-semibold text-midnight-slate transition-transform hover:scale-[1.02]"
               style={{ backgroundColor: "#818cf8" }}
             >
-              Initialize Upgrade
+              {ZELF_AFREKENEN_MOGELIJK ? "Continue" : "Discuss in a pilot call"}
             </a>
           </div>
         </div>

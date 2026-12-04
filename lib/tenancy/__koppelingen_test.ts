@@ -169,6 +169,19 @@ async function main() {
   check("met status ingetrokken", na?.status === "ingetrokken", String(na?.status));
   check("en zonder token", na?.heeftToken === false);
 
+  // Supabase gooit bij een mislukte rpc niet, maar geeft { error } terug. Dat werd genegeerd: de
+  // ontkoppelknop zei "ontkoppeld" terwijl het token nog in de kluis stond.
+  const kapot = nepDb();
+  await bewaarKoppeling(kapot as never, { agencyId: BUREAU, provider: "google_ads", refreshToken: "token-k" });
+  kapot.rpc = (naam: string, args: Record<string, string>) => naam === "wis_oauth_geheim"
+    ? Promise.resolve({ data: null, error: new Error("vault down") })
+    : nepDb().rpc(naam, args);
+  const mislukt = await trekKoppelingIn(kapot as never, BUREAU, "google_ads");
+  check("een kluis die niet wist: niet ok", !mislukt.ok && (mislukt.fout ?? "").includes("vault down"), JSON.stringify(mislukt));
+  check("en de rij blijft actief, want het token staat er nog",
+    (await leesKoppeling(kapot as never, BUREAU, "google_ads"))?.status === "actief"
+    && kapot.kluis.get(geheimNaam(BUREAU, "google_ads")) === "token-k");
+
   console.log(`\n${passed} geslaagd, ${failed} gefaald`);
   if (failed > 0) process.exit(1);
 }

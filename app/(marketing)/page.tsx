@@ -20,7 +20,7 @@ import { foundationBeschikbaar } from "@/lib/marketing/foundation-cap";
 export const metadata: Metadata = {
   title: "Ctrl PPC: The Cross-Channel Decision Engine",
   description:
-    "Dashboards show you what happened. A chart is not a decision. Ctrl PPC reads every account, forms a testable hypothesis, and remembers what worked once you act on it - across channels, with no account limit.",
+    "Dashboards show you what happened. A chart is not a decision. Ctrl PPC reads every account, forms a testable hypothesis, and keeps every hypothesis on record for the next decision - across channels, with no fee per account.",
   alternates: { canonical: "/" },
   openGraph: {
     title: "Ctrl PPC: The Cross-Channel Decision Engine",
@@ -97,7 +97,7 @@ export default async function HomePage() {
         <p className="mx-auto mt-4 max-w-2xl text-base text-off-white/60 sm:text-lg">
           AI dashboards ship "AI insights." That is still a chart with better handwriting. Ctrl PPC
           is decisioning: it reads every account across every channel, forms a testable hypothesis,
-          and closes the learning loop by remembering what worked after you act on it.
+          and keeps it on record for the next decision.
         </p>
         <div className="mt-6 flex flex-col items-center gap-3">
           <PrimaryCta />

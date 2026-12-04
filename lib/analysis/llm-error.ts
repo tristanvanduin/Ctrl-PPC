@@ -9,12 +9,17 @@
 // Pure functie, geen side effects.
 // ============================================================
 
+import { isGeenPrivacyAanbieder } from "./llm-privacy";
+
 export type LLMErrorType =
   | "auth"
   | "permission"
   /** HTTP 402: het OpenRouter-tegoed is op. Niet retrybaar -- drie pogingen op een lege
    *  portemonnee kosten alleen tijd -- en de melding zegt wat er moet gebeuren. */
   | "credits"
+  /** HTTP 503 of 404 omdat geen aanbieder van het model aan het privacybeleid voldoet (llm-privacy.ts).
+   *  Niet retrybaar: hetzelfde model geeft bij een tweede poging dezelfde weigering. */
+  | "geen_privacy_aanbieder"
   | "rate_limit"
   | "provider"
   | "network"
@@ -32,6 +37,7 @@ const MESSAGES: Record<LLMErrorType, string> = {
   auth: "Authenticatie bij de AI-provider mislukt. De analyse kan nu niet draaien.",
   permission: "Geen toegang bij de AI-provider voor deze aanvraag.",
   credits: "Het OpenRouter-tegoed is op: vul het tegoed aan op openrouter.ai en start de analyse opnieuw.",
+  geen_privacy_aanbieder: "Dit AI-model heeft geen aanbieder die prompts niet bewaart en er niet op traint; de aanroep is niet uitgevoerd.",
   rate_limit: "De AI-provider is tijdelijk overbelast. Opnieuw proberen.",
   provider: "De AI-provider gaf een serverfout. Opnieuw proberen.",
   network: "Geen verbinding met de AI-provider. Opnieuw proberen.",
@@ -57,6 +63,12 @@ export function classifyLLMError(error: unknown): LLMErrorClassification {
   if (name === "AbortError" || /\baborted?\b|time?d? ?out/i.test(msg)) {
     return build("timeout", true);
   }
+
+  // Voor de algemene 4xx- en 5xx-regels hieronder: een 503 of 404 omdat geen aanbieder aan het
+  // privacybeleid voldoet, krijgt een eigen type zodat de melding zegt wat er aan de hand is, en
+  // is niet retrybaar (als 503 zou hij zes keer in twaalf seconden herhaald worden en daarna als
+  // "serverfout, opnieuw proberen" lezen).
+  if (isGeenPrivacyAanbieder(msg)) return build("geen_privacy_aanbieder", false);
 
   // HTTP-status uit de boodschap "OpenRouter <status>: ...".
   const statusMatch = msg.match(/OpenRouter\s+(\d{3})/);

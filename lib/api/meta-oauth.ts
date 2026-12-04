@@ -4,8 +4,11 @@
 // bewaren — het kan met dezelfde aanroep worden vernieuwd zolang het nog geldig is.
 // Docs: https://developers.facebook.com/docs/facebook-login/guides/access-tokens/long-lived
 
-const GRAPH_VERSION = "v21.0";
-const GRAPH_BASE = `https://graph.facebook.com/${GRAPH_VERSION}`;
+import { META_GRAPH_BASE } from "@/lib/meta/api-version";
+
+// De versie komt uit lib/meta/api-version.ts. Hier stond een eigen GRAPH_VERSION op v21.0,
+// zeven weken voorbij de uitzetdatum van Meta; de sync zat al op de gedeelde constante.
+const GRAPH_BASE = META_GRAPH_BASE;
 
 export interface MetaTokenExchangeResult {
   accessToken: string;
@@ -54,4 +57,19 @@ export async function exchangeForLongLivedToken(
     accessToken: data.access_token,
     expiresAt: Date.now() + (data.expires_in ?? 60 * 24 * 60 * 60) * 1000,
   };
+}
+
+/**
+ * Het app-scoped user id van wie de toestemming gaf (GET /me?fields=id).
+ *
+ * Nodig voor het verwijderverzoek dat Meta stuurt als iemand de app weghaalt: dat verzoek noemt
+ * alleen dit id (zie lib/meta/gegevensverwijdering.ts). Zonder het id bij de koppeling is er
+ * niets om het verzoek aan te koppelen. Leest alleen; null als Meta geen id teruggeeft.
+ */
+export async function haalMetaGebruikerId(accessToken: string): Promise<string | null> {
+  const params = new URLSearchParams({ fields: "id", access_token: accessToken });
+  const response = await fetch(`${GRAPH_BASE}/me?${params.toString()}`);
+  if (!response.ok) return null;
+  const data = (await response.json().catch(() => null)) as { id?: unknown } | null;
+  return typeof data?.id === "string" && data.id.trim() ? data.id : null;
 }

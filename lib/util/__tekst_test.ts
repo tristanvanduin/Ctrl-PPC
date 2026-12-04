@@ -1,6 +1,6 @@
 // De gedeelde teksthulpjes.
 
-import { opsomming, metriekLabel } from "./tekst";
+import { opsomming, opsommingEngels, metriekLabel } from "./tekst";
 
 let passed = 0;
 let failed = 0;
@@ -15,6 +15,12 @@ check("één deel staat er alleen", opsomming(["a"]) === "a");
 check("twee delen krijgen 'en'", opsomming(["a", "b"]) === "a en b");
 check("drie delen: komma's en dan 'en'", opsomming(["a", "b", "c"]) === "a, b en c");
 check("geen Oxford-komma", !opsomming(["a", "b", "c"]).includes(", en"));
+
+console.log("\nopsommingEngels");
+check("leeg geeft een lege tekst", opsommingEngels([]) === "");
+check("één deel staat er alleen", opsommingEngels(["a"]) === "a");
+check("twee delen krijgen 'and', zonder komma", opsommingEngels(["a", "b"]) === "a and b");
+check("drie delen: Oxford-komma", opsommingEngels(["a", "b", "c"]) === "a, b, and c");
 
 console.log("\nmetriekLabel");
 // De vijf die in de demo en de detectoren echt voorkomen. Deze stonden onbewerkt in beeld.

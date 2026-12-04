@@ -9,6 +9,7 @@
 // opmerking over "developer token/OAuth-client van het product, één stuk".
 
 import type { Provider } from "./koppelingen";
+import { META_OAUTH_DIALOG_URL } from "@/lib/meta/api-version";
 
 export type ProviderFamilie = "google" | "meta" | "linkedin" | "microsoft";
 
@@ -39,6 +40,9 @@ export const OAUTH_PROVIDERS: Record<Provider, OAuthProviderConfig> = {
     familie: "google",
     label: "Google Ads",
     authorizeUrl: GOOGLE_AUTHORIZE_URL,
+    // Google Ads kent geen alleen-lezen-scope: adwords is de enige en geeft ook schrijfrecht.
+    // Dat het product alleen leest, zit in de code (googleAds:searchStream en
+    // customers:listAccessibleCustomers), niet in de toestemming.
     scope: "https://www.googleapis.com/auth/adwords",
     // access_type=offline + prompt=consent: zonder deze twee geeft Google geen refresh token
     // terug bij een herkoppeling — zie de opmerking in koppelingen.ts.
@@ -70,8 +74,15 @@ export const OAUTH_PROVIDERS: Record<Provider, OAuthProviderConfig> = {
     provider: "meta",
     familie: "meta",
     label: "Meta Ads",
-    authorizeUrl: "https://www.facebook.com/v21.0/dialog/oauth",
-    scope: "ads_read,ads_management",
+    // De versie in het pad komt uit lib/meta/api-version.ts; hier stond los v21.0.
+    authorizeUrl: META_OAUTH_DIALOG_URL,
+    // Alleen lezen. ads_management stond hier ook, maar niets in de codebase schrijft naar Meta:
+    // de enige POST is het aanmaken van een asynchroon insights-rapport (lib/meta/sync.ts), en
+    // dat valt onder ads_read. De accountlijst komt uit /me/adaccounts, ook ads_read.
+    // business_management is niet nodig zolang niets /{business-id}/owned_ad_accounts of
+    // client_ad_accounts opvraagt; vraag het pas als dat er komt. Een ruimere scope dan het
+    // product gebruikt, vergroot wat een gelekt token kan en maakt de App Review zwaarder.
+    scope: "ads_read",
     clientId: () => process.env.META_ADS_APP_ID,
     clientSecret: () => process.env.META_ADS_APP_SECRET,
   },
@@ -80,6 +91,7 @@ export const OAUTH_PROVIDERS: Record<Provider, OAuthProviderConfig> = {
     familie: "linkedin",
     label: "LinkedIn Ads",
     authorizeUrl: "https://www.linkedin.com/oauth/v2/authorization",
+    // Alleen lezen: r_ads (accounts, campagnes) en r_ads_reporting (statistieken). Geen rw_ads.
     scope: "r_ads,r_ads_reporting",
     clientId: () => process.env.LINKEDIN_CLIENT_ID,
     clientSecret: () => process.env.LINKEDIN_CLIENT_SECRET,

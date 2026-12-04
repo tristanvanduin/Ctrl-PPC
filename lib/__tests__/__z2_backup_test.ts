@@ -1,7 +1,10 @@
 // Test voor W1.5 (Z2): de pure backup-policy plus de nieuwe backup-events.
 // Deterministisch, geen IO. Draaien: npx tsx lib/__tests__/__z2_backup_test.ts
 
-import { buildDumpFilename, parseDumpDate, selectBackupsToDelete, verifyRestore, buildRestoreLogRow, DEFAULT_RETENTION } from "../backup/policy";
+import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { join } from "node:path";
+import { buildDumpFilename, parseDumpDate, selectBackupsToDelete, verifyRestore, verifyInventaris, buildRestoreLogRow, DEFAULT_RETENTION, type Inventaris } from "../backup/policy";
 import { buildSlackPayload, shouldSendAlert, type AlertEvent } from "../notifications";
 
 let passed = 0, failed = 0;
@@ -11,7 +14,7 @@ function assert(condition: boolean, label: string): void {
 
 // ── Bestandsnaam ──
 const naam = buildDumpFilename(new Date("2026-07-03T05:00:00Z"), "091b164abcdef0123456");
-assert(naam === "backup_2026-07-03_091b164abcde.sql.gz.gpg", "bestandsnaam draagt datum en ingekorte git-sha");
+assert(naam === "backup_2026-07-03_091b164abcde.tar.gpg", "bestandsnaam draagt datum en ingekorte git-sha, en is de versleutelde tar van dump.sh");
 assert(parseDumpDate(naam) === "2026-07-03", "de datum is terug te parsen");
 assert(parseDumpDate("willekeurig.sql") === null, "een onbekend patroon geeft null");
 assert(buildDumpFilename(new Date("2026-07-03T05:00:00Z"), "").includes("unknown"), "zonder sha valt het terug op unknown");
@@ -78,6 +81,92 @@ assert(buildSlackPayload({ type: "backup_restore_failed", kernfeit: "assertie fa
 assert(buildSlackPayload({ type: "backup_restore_ok", kernfeit: "maandtest groen" }).text.includes("Restore-test geslaagd"), "backup_restore_ok heeft een kop");
 const nu = new Date("2026-07-03T12:00:00Z");
 assert(shouldSendAlert(gefaald, new Date(nu.getTime() - 5 * 3_600_000), nu) === false, "backup_failed volgt de 6-uurs dedupe");
+
+// ── De inventaris: manifest tegen herstel (scripts/backup/inventaris.sql aan beide kanten) ──
+const bron: Inventaris = {
+  rijen: { "public.user_roles": 2, "public.llm_usage": 1200, "auth.users": 3 },
+  tabellen: ["llm_usage", "user_roles"],
+  rls: ["llm_usage", "user_roles"],
+  views: ["blended_account_monthly"],
+  functies: ["app_role()"],
+  triggers: ["agencies.second_opinion_trial_bij_upgrade"],
+  policies: ["user_roles.user_roles_read"],
+  constraints: ["llm_usage.llm_usage_pkey p", "user_roles.user_roles_user_id_fkey f", "user_roles.user_roles_user_id_key u"],
+  indexen: ["llm_usage.llm_usage_pkey", "llm_usage.llm_usage_created_at_idx", "user_roles.user_roles_user_id_key"],
+  rechten: ["functie app_role() anon EXECUTE", "tabel user_roles authenticated SELECT"],
+};
+const kopie = (w: Partial<Inventaris> = {}): Inventaris => ({ ...JSON.parse(JSON.stringify(bron)), ...w });
+assert(verifyInventaris(bron, kopie()).ok, "een herstel dat gelijk is aan het manifest slaagt");
+assert(verifyInventaris(bron, kopie({ rijen: { ...bron.rijen, "public.llm_usage": 1190 } })).ok, "rijen binnen 2 procent slagen (de dump leest niet uit dezelfde snapshot als het manifest)");
+
+const zonderPolicy = verifyInventaris(bron, kopie({ policies: [] }));
+assert(!zonderPolicy.ok, "een herstel zonder een policy faalt, ook als alle rijen er zijn");
+assert(zonderPolicy.fouten.some((f) => f.includes("user_roles.user_roles_read")), "de ontbrekende policy wordt bij naam genoemd");
+assert(!verifyInventaris(bron, kopie({ tabellen: ["llm_usage"] })).ok, "een ontbrekende tabel faalt");
+assert(!verifyInventaris(bron, kopie({ rls: ["llm_usage"] })).ok, "een tabel zonder RLS na het herstel faalt");
+assert(!verifyInventaris(bron, kopie({ triggers: [] })).ok, "een ontbrekende trigger faalt");
+assert(!verifyInventaris(bron, kopie({ functies: [] })).ok, "een ontbrekende functie faalt");
+assert(!verifyInventaris(bron, kopie({ views: [] })).ok, "een ontbrekende view faalt");
+// Constraints en indexen: zonder alle CONSTRAINT-, INDEX- en FK CONSTRAINT-entries gaf de proef
+// eerder HERSTEL OK. Een herstel zonder unique breekt de upserts van de sync (ON CONFLICT).
+const zonderUnique = verifyInventaris(bron, kopie({ constraints: ["llm_usage.llm_usage_pkey p", "user_roles.user_roles_user_id_fkey f"] }));
+assert(!zonderUnique.ok && zonderUnique.fouten.some((f) => f.includes("ontbreekt: user_roles.user_roles_user_id_key u")), "een ontbrekende unique-constraint faalt, bij naam");
+assert(!verifyInventaris(bron, kopie({ constraints: ["llm_usage.llm_usage_pkey p", "user_roles.user_roles_user_id_key u"] })).ok, "een ontbrekende FK faalt");
+assert(!verifyInventaris(bron, kopie({ constraints: [] })).ok, "een herstel zonder constraints faalt");
+const zonderIndex = verifyInventaris(bron, kopie({ indexen: ["llm_usage.llm_usage_pkey", "user_roles.user_roles_user_id_key"] }));
+assert(!zonderIndex.ok && zonderIndex.fouten.some((f) => f.includes("ontbreekt: llm_usage.llm_usage_created_at_idx")), "een ontbrekende index faalt, bij naam");
+assert(!verifyInventaris({ ...kopie(), constraints: undefined } as Partial<Inventaris>, kopie()).ok, "een manifest van voor de constraints (zonder die lijst) faalt in plaats van als gelijk te lezen");
+assert(!verifyInventaris(bron, kopie({ rechten: ["tabel user_roles authenticated SELECT"] })).ok, "een ontbrekend recht (GRANT) faalt");
+const extraRecht = verifyInventaris(bron, kopie({ rechten: [...bron.rechten, "tabel user_roles anon SELECT"] }));
+assert(!extraRecht.ok && extraRecht.fouten.some((f) => f.includes("extra: tabel user_roles anon SELECT")), "een recht dat de bron niet had, faalt ook: het herstel mag niet ruimer zijn");
+assert(!verifyInventaris(bron, kopie({ rijen: { "public.user_roles": 2, "public.llm_usage": 1200 } })).ok, "ontbrekende auth.users-rijen falen");
+
+// Een vergelijking die niets vergelijkt, is geen geslaagde: een leeg of oud manifest faalt.
+const oudManifest = verifyInventaris({ rijen: { "public.user_roles": 2 } } as Partial<Inventaris>, kopie());
+assert(!oudManifest.ok && oudManifest.fouten.some((f) => f.startsWith("policies: ontbreekt in het manifest")), "een manifest zonder structuurlijsten faalt met de reden erbij");
+assert(!verifyInventaris({ ...kopie(), rijen: {} }, kopie()).ok, "een manifest zonder rijtellingen faalt");
+assert(!verifyInventaris(bron, { rijen: bron.rijen }).ok, "een herstel-inventaris zonder structuurlijsten faalt");
+
+// ── De bedrading: de back-up bewaart iets en de proef draait echt ──
+// Eerder eindigde dump.sh met exit 1 ("niet bewaard") en de herstelproef met een vaste fout; en
+// daarvoor met een stap die altijd slaagde. Deze controles houden vast dat de stukken aan elkaar zitten.
+const wortel = join(__dirname, "..", "..");
+const workflow = readFileSync(join(wortel, ".github/workflows/backup.yml"), "utf8");
+const dumpSh = readFileSync(join(wortel, "scripts/backup/dump.sh"), "utf8");
+const herstelSh = readFileSync(join(wortel, "scripts/backup/restore-test.sh"), "utf8");
+assert(/uses: actions\/upload-artifact@v4[\s\S]*?retention-days: 35/.test(workflow), "de dump wordt bewaard als artifact met een bewaartermijn");
+assert(!/^exit 1\s*$/m.test(dumpSh) && !dumpSh.includes("Back-up niet bewaard"), "dump.sh faalt niet meer met opzet aan het eind");
+assert(dumpSh.includes("inventaris.sql") && herstelSh.includes("inventaris.sql"), "manifest en herstel tellen met dezelfde query");
+assert(/services:\s*\n\s*postgres:/.test(workflow) && !workflow.includes("SCRATCH_DATABASE_URL"), "de herstelproef herstelt in een service-container, niet in een externe database");
+assert(workflow.includes("bash scripts/backup/restore-test.sh") && !workflow.includes("Herstelproef bestaat nog niet"), "de workflow draait de echte herstelproef");
+assert(/--exit-on-error/.test(herstelSh) && (herstelSh.match(/zelftest "/g) ?? []).length >= 4, "het herstel stopt bij de eerste fout, en de zelftest beschadigt minstens vier dingen");
+
+assert((herstelSh.match(/zelftest "/g) ?? []).length >= 6 && herstelSh.includes('zelftest "constraint') && herstelSh.includes('zelftest "index'), "de zelftest laat ook een constraint en een index weg");
+const inventarisSql = readFileSync(join(wortel, "scripts/backup/inventaris.sql"), "utf8");
+assert(inventarisSql.includes("'constraints'") && inventarisSql.includes("'indexen'"), "de inventaris telt constraints en indexen");
+// Zonder tsx mislukte verify met "No such file" en meldde het script "klopt niet met het manifest":
+// de verkeerde kant op. Nu stopt hij vooraf, met exit 2 en een eigen fout, nog voor er iets gebeurt.
+const zonderTsx = spawnSync("bash", [join(wortel, "scripts/backup/restore-test.sh")], {
+  env: { ...process.env, DOEL_URL: "postgresql://niemand@127.0.0.1:1/niets", BESTAND: "/bestaat/niet.tar.gpg", TSX: "/bestaat/niet/tsx" },
+  encoding: "utf8",
+});
+assert(zonderTsx.status === 2, `restore-test.sh zonder tsx eindigt met exit 2 (kreeg ${zonderTsx.status})`);
+assert(zonderTsx.stderr.includes("tsx ontbreekt") && !zonderTsx.stderr.includes("klopt niet met het manifest"), "en zegt dat tsx ontbreekt, niet dat het herstel niet klopt");
+
+// ── Storage: de back-up bevat de bestanden in de buckets niet, en de documentatie moet dat zeggen ──
+// Eerder stond in dump.sh "(de app gebruikt geen buckets)" terwijl app/ en lib/ supabase.storage
+// gebruiken (client-files, agency-logos, meta-creatives). Wie dat las, dacht dat alles mee ging.
+const agents = readFileSync(join(wortel, "AGENTS.md"), "utf8");
+const backupSectie = agents.slice(agents.indexOf("## Back-up met herstelproef"), agents.indexOf("## CI"));
+const appGebruiktStorage = ["app/api/analysis/pdf/route.ts", "app/api/analysis/meta-creatives/route.ts"]
+  .some((f) => readFileSync(join(wortel, f), "utf8").includes(".storage"));
+if (appGebruiktStorage) {
+  assert(!/geen buckets/i.test(dumpSh) && !/geen buckets/i.test(workflow) && !/geen buckets/i.test(backupSectie), "nergens staat dat de app geen buckets gebruikt, want hij gebruikt ze");
+  for (const [plek, tekst] of [["dump.sh", dumpSh], ["backup.yml", workflow], ["AGENTS.md", backupSectie]] as const) {
+    assert(["client-files", "agency-logos", "meta-creatives"].every((b) => tekst.includes(b)) && /storage gaat niet mee/i.test(tekst),
+      `${plek} zegt dat storage niet meegaat en noemt de drie buckets`);
+  }
+}
 
 console.log(`\n=== Results: ${passed} passed, ${failed} failed ===\n`);
 if (failed > 0) process.exit(1);

@@ -357,8 +357,10 @@ export const BLOG_POSTS: BlogPost[] = [
         "ecommerce accounts, nothing today automatically flags that as worth testing on a fourth -- that kind " +
         "of cross-client propagation, an agency's whole book learning from itself, is on the roadmap, not " +
         "live. What is live is memory within a single account, continuity that survives regardless of who is " +
-        "looking at it this month. \"Agency memory\" invites a bigger claim than what exists today; this is " +
-        "the honest version.",
+        "looking at it this month. One more limit: the measured outcome in that record comes from the " +
+        "evaluation step, which is built but not switched on yet -- today the history holds what was " +
+        "proposed and accepted, not yet a measured verdict. \"Agency memory\" invites a bigger claim than " +
+        "what exists today; this is the honest version.",
       "## Why the narrower version still matters",
       "Even in that narrower form, the difference is real. Without it, a specialist re-litigates the same " +
         "experiment every few months because nobody recorded it already failed. With it, the account keeps " +

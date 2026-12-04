@@ -159,14 +159,16 @@ export function DecisionLoopRing() {
             </p>
             {/* "System Active" was the original ask; same issue as before -- it implies a live
                 per-visitor session, and nothing is active for an anonymous visitor who has
-                connected nothing. */}
+                connected nothing. "Runs continuously" (4 December 2026) had the same problem in
+                a different place: analyses run on request and the evaluator is not scheduled
+                (vercel.json), so nothing about the loop runs on its own yet. Now it says what is
+                true of the shape, and the dot no longer pulses as if something were live. */}
             <div className="mt-1.5 flex items-center justify-center gap-1.5">
               <span className="relative flex h-1.5 w-1.5 shrink-0">
-                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-60" />
-                <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-neon-indigo/70" />
               </span>
               <span className="text-[9px] text-off-white/50" style={{ fontFamily: "var(--font-marketing-mono)" }}>
-                Runs continuously
+                Each decision feeds the next
               </span>
             </div>
             <p className="mt-2 text-[9px] text-off-white/30">Select a stage</p>

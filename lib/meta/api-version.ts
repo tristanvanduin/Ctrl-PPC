@@ -21,3 +21,11 @@
 export const META_API_VERSION = "v25.0";
 
 export const META_GRAPH_BASE = `https://graph.facebook.com/${META_API_VERSION}`;
+
+// De consent-pagina van Meta draagt dezelfde versie in zijn pad. Die stond als losse
+// "www.facebook.com/v21.0/dialog/oauth" in lib/tenancy/oauth-providers.ts, en de tokenwissel in
+// lib/api/meta-oauth.ts had een eigen GRAPH_VERSION op v21.0: de hele koppelflow praatte dus
+// tegen een uitgezette versie terwijl de sync op deze constante stond. De bewaking in
+// __api_version_test.ts zag het niet, want die zocht alleen naar graph-URL's met een letterlijke
+// versie en naar constanten die op API_VERSION eindigen.
+export const META_OAUTH_DIALOG_URL = `https://www.facebook.com/${META_API_VERSION}/dialog/oauth`;

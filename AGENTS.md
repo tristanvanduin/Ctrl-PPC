@@ -304,6 +304,47 @@ geschat uit `llm_usage.cost_eur`: ~0,12 euro per run, ~19 runs per week voor de 
 voor weekly en biweekly is klein en onvolledig (niet elke run logt in `llm_usage`), en de synthese zit
 er niet in. De volledige onderbouwing staat in de kop van `app/api/cron/trigger-sops/route.ts`.
 
+## Back-up met herstelproef
+
+`.github/workflows/backup.yml`: elke nacht om 03:00 UTC `scripts/backup/dump.sh` (pg_dump van public plus
+`auth.users` en `auth.identities`, een schemabestand en een manifest, samen EEN gpg-versleuteld bestand),
+bewaard als Actions-artifact voor 35 dagen. De 1e van de maand herstelt `scripts/backup/restore-test.sh`
+de nieuwste dump in een postgres-service-container en eist dat rijen, tabellen, RLS, views, functies,
+triggers, policies, constraints, indexen en rechten kloppen met het manifest (`verifyInventaris` in
+`lib/backup/policy.ts`; beide kanten tellen met `scripts/backup/inventaris.sql`). Daarna beschadigt hij
+het herstel in een teruggedraaide transactie (een policy, een tabel, RLS, een GRANT, een constraint, een
+index) en eist dat de controle dat afkeurt. Niet gecontroleerd: sequencewaarden, default ACL's,
+kolomrechten en rechten van andere rollen dan anon/authenticated/service_role/PUBLIC (kop van
+`inventaris.sql`).
+
+Wat niet meegaat:
+
+- De vault (OAuth-tokens): elders onleesbaar; na een herstel koppelen bureaus opnieuw.
+- **Storage gaat niet mee.** De bestanden in de buckets `client-files` (rapport- en analyse-PDF's,
+  klantlogo's), `agency-logos` (bureaulogo's) en `meta-creatives` staan in de objectopslag van Supabase,
+  niet in Postgres, en ook de buckets en de policies op `storage.objects` zitten niet in de dump. Na een
+  verloren project zijn ze weg. Herstel elders: migratie 068 opnieuw (bucket en policies van
+  `agency-logos`), `client-files` en `meta-creatives` met de hand (privé; in geen migratie), logo's
+  opnieuw uploaden. Bestanden wel bewaren kan met een tweede artifact via de Storage-API; niet gebouwd.
+
+**Wat de eigenaar zet** (Settings, Secrets and variables, Actions), uitgelegd in de kop van backup.yml:
+
+- `DATABASE_URL`: Supabase, Connect, **Session pooler** (`postgres.<ref>@aws-0-<regio>.pooler.supabase.com:5432`).
+  Niet de directe verbinding: die is IPv6 en GitHub-runners hebben geen IPv6. Niet de transaction pooler
+  (6543): daar werkt pg_dump niet.
+- `GPG_RECIPIENT`: de publieke sleutel (ASCII-blok). `GPG_PRIVATE_KEY`: de private, zonder wachtwoordzin.
+  Maken met `gpg --quick-generate-key` plus `--quick-add-key ... cv25519 encr`; de private sleutel ook
+  offline bewaren (kluis van het bedrijf, en op papier of USB in een kluis). Zonder die sleutel is elke
+  dump waardeloos, en een repo-secret is niet terug te lezen.
+
+**Eerste run:** Actions, backup, Run workflow, taak `beide`. Zonder `DATABASE_URL`/`GPG_RECIPIENT` slaan
+beide jobs over met een notice (niet ingericht is geen fout); staan ze er wel, dan faalt alles hard,
+ook een herstelproef zonder `GPG_PRIVATE_KEY` of zonder dump van hooguit drie dagen oud.
+
+Lokaal: `DOEL_URL=<lege wegwerp-database> BESTAND=<.tar.gpg> TSX=<pad naar tsx> bash scripts/backup/restore-test.sh`.
+tsx staat niet in package.json; zonder werkende `TSX` stopt het script vooraf met exit 2. Het script
+weigert een doel met tabellen in public. Nooit tegen de productiedatabase.
+
 ## CI
 
 `.github/workflows/pr-poorten.yml` draait op elke pull request hygiene, datagrond, tsc, de tests en de

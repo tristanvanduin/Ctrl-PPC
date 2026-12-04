@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { isOntbrekendeTabel } from "@/lib/meta/sync";
 
 // ============================================================================
 // DE PLATFORMKOPPELING PER BUREAU
@@ -219,12 +220,24 @@ export async function trekKoppelingIn(
   reden = "ingetrokken door het bureau"
 ): Promise<{ ok: boolean; fout?: string }> {
   try {
-    await supabase.rpc("wis_oauth_geheim", { p_naam: geheimNaam(agencyId, provider) });
+    // Supabase gooit bij een mislukte rpc niet, maar geeft { error } terug. Dat werd hier genegeerd,
+    // zodat een kluis die niet wiste toch ok gaf: de ontkoppelknop zei "ontkoppeld" en het
+    // verwijderverzoek van Meta gaf een bevestigingscode, terwijl het token er nog stond. Mislukt
+    // het wissen, dan blijft ook de rij zoals hij was: "actief" met een token klopt dan nog.
+    const { error: kluisFout } = await supabase.rpc("wis_oauth_geheim", { p_naam: geheimNaam(agencyId, provider) });
+    if (kluisFout) return { ok: false, fout: `vault: ${kluisFout.message}` };
     const { error } = await supabase
       .from("agency_connections")
       .update({ status: "ingetrokken", token_ref: null, last_error: reden, updated_at: new Date().toISOString() })
       .eq("agency_id", agencyId).eq("provider", provider);
     if (error) return { ok: false, fout: error.message };
+    if (provider === "meta") {
+      // Wie bij dit bureau Meta-toestemming gaf (migratie 112, lib/meta/gegevensverwijdering.ts).
+      // Zonder token is er niets meer om dat id voor te bewaren. Een ontbrekende tabel is geen
+      // fout: dan was er ook niets vastgelegd.
+      const { error: e2 } = await supabase.from("meta_app_gebruikers").delete().eq("agency_id", agencyId);
+      if (e2 && !isOntbrekendeTabel(e2)) return { ok: false, fout: `meta_app_gebruikers: ${e2.message}` };
+    }
     return { ok: true };
   } catch (e) {
     return { ok: false, fout: e instanceof Error ? e.message : String(e) };

@@ -72,10 +72,16 @@ export const MODULES: readonly StoreModule[] = [
   {
     id: "god-view",
     naam: "God View",
-    omschrijving: "Anonymized market data across all agencies.",
+    // VOORBEHOUD (4 december 2026): God View bundelt data van meerdere bureaus. Ctrl PPC verwerkt
+    // klantdata als verwerker namens het bureau; data van het ene bureau gebruiken voor een product
+    // dat een ander bureau ziet, vraagt een eigen grondslag en past mogelijk niet binnen de
+    // voorwaarden van de advertentie-API's (Google Ads API Terms over het combineren van data van
+    // verschillende adverteerders). Daarom staat het hier als gepland, met dat voorbehoud in de
+    // tekst zelf, en niet als iets dat al besloten of toegestaan is. Zie docs/marketing-claims.md.
+    omschrijving: "Planned: anonymized market data from opted-in agencies.",
     positionering: "One name, three speeds - see the market, act on it, or move first, priced by how fast you need to know.",
     detail:
-      "Three tiers, each answering a different question about the market your accounts compete in - benchmarks, niche trends, churn risk, and opportunity patterns pooled anonymously across every connected agency, none of it visible from inside a single account.",
+      "Planned, not live. Three tiers, each answering a different question about the market your accounts compete in - benchmarks, niche trends, churn risk, and opportunity patterns from anonymized, aggregated data. It will only launch with each participating agency's explicit opt-in, a data-processing basis that allows it, and within each ad platform's API terms; if those do not allow it, it will not launch in this form.",
     gebouwd: false,
     prijs: [
       {

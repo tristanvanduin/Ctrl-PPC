@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { CANONIEK_DOMEIN } from "@/lib/domein";
 import { LOOP_STAGES } from "@/lib/marketing/loop";
+import { kanaalRegel } from "@/lib/marketing/tiers";
 import { DecisionLoop } from "@/components/marketing/decision-loop";
 import { DecisionLoopRing } from "@/components/marketing/decision-loop-ring";
 import { QualityGateMatrix } from "@/components/marketing/quality-gate-matrix";
@@ -25,12 +26,12 @@ import { PrimaryCta } from "@/components/marketing/primary-cta";
 export const metadata: Metadata = {
   title: "How It Works: The Decision Loop | Ctrl PPC",
   description:
-    "Data, analysis, a 9-gate decision, execution you control, evaluation against real change history, and learning that closes the loop. The real mechanism behind Ctrl PPC, stage by stage.",
+    "Data, analysis, a 9-gate decision, execution you control, and a record kept for the next decision. Evaluation against the change history is built, not switched on yet. The real mechanism behind Ctrl PPC, stage by stage.",
   alternates: { canonical: "/how-it-works" },
   openGraph: {
     title: "How It Works: The Decision Loop | Ctrl PPC",
     description:
-      "Data, analysis, a 9-gate decision, execution you control, evaluation, and learning. The real mechanism, stage by stage.",
+      "Data, analysis, a 9-gate decision, execution you control, and a record kept for the next decision. The real mechanism, stage by stage.",
     type: "website",
   },
 };
@@ -66,8 +67,9 @@ export default function HowItWorksPage() {
         </h1>
         <p className="mt-4 text-off-white/60">
           Not a dashboard you interpret. A loop that reads your accounts, forms a hypothesis,
-          checks it against nine gates, hands it to you to execute, confirms what actually
-          happened, and remembers it for next time.
+          checks it against nine gates, hands it to you to execute, and keeps it on record for the
+          next decision. Checking what actually happened afterwards is built, but not switched on
+          yet.
         </p>
       </div>
 
@@ -85,34 +87,48 @@ export default function HowItWorksPage() {
           class already fixed once on the FAQ page. Still true and now said explicitly: unlimited
           per agency, the cap is on new agencies during launch, not on what one account can do.
 
-          50 -> 15 (15 August 2026): see lib/marketing/foundation-cap.ts for why. */}
+          4 December 2026: "Free and unlimited per agency" became "Free, with no fee per account" --
+          "unlimited" is on the banned list in lib/marketing/__marketing_eerlijk_test.ts. Layer 3
+          now carries the opt-in/API-terms caveat (see lib/marketing/modules.ts, God View). The hero
+          no longer says the loop "confirms what actually happened": /api/cron/evaluate-hypotheses
+          is not in vercel.json and has never scored a hypothesis.
+
+          50 -> 15 (15 August 2026): see lib/marketing/foundation-cap.ts for why.
+
+          Second pass, 4 December 2026. Layer 1 said "Microsoft Ads coming soon" while the Microsoft
+          sync is as far along as Meta and LinkedIn (see the header of lib/marketing/tiers.ts); the
+          channel list now comes from ADVERTENTIEKANALEN, with the same "not yet tested on a live
+          account" caveat for all three. Layer 2 was "Auto-SOP ... and learns from what happened":
+          /api/cron/trigger-sops and the evaluator are not in vercel.json, so nothing runs on its
+          own and nothing has been learned from an outcome. The metadata promised "evaluation
+          against real change history, and learning that closes the loop" for the same reason. */}
       <div className="mt-14 grid gap-6 sm:grid-cols-3">
         <div className="rounded-[6px] border border-off-white/10 bg-midnight-slate-raised/50 p-5">
           <p className="text-xs font-semibold uppercase tracking-[0.2em] text-off-white/40">Layer 1 - Foundation</p>
           <p className="mt-2 text-sm text-off-white/60">
-            Connect Google, Meta, and LinkedIn Ads (Microsoft Ads coming soon). See what happened,
-            dashboarding, forecasting, KPI monitoring. Free and unlimited per agency, capped at
-            15 agencies during launch.
+            Connect {kanaalRegel()}. See what happened: dashboarding, forecasting, KPI monitoring.
+            Free, with no fee per account, capped at 15 agencies during launch.
           </p>
         </div>
         <div className="rounded-[6px] border border-neon-indigo/30 bg-midnight-slate-raised/50 p-5">
-          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-neon-indigo">Layer 2 - Auto-SOP</p>
+          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-neon-indigo">Layer 2 - SOP analyses</p>
           <p className="mt-2 text-sm text-off-white/60">
-            The loop below. Reads the data, forms a hypothesis, checks it against nine gates, hands
-            it to you to execute, and learns from what happened.
+            The loop below. Reads the data, forms a hypothesis, checks it against nine gates, and
+            hands it to you to execute. During the pilot an analysis runs on request; scheduled runs
+            and checking the outcome afterwards are built, but not switched on yet.
           </p>
         </div>
         <div className="rounded-[6px] border border-off-white/10 bg-midnight-slate-raised/50 p-5">
           <p className="text-xs font-semibold uppercase tracking-[0.2em] text-off-white/40">Layer 3 - God View</p>
           <p className="mt-2 text-sm text-off-white/60">
-            Collective intelligence across every connected account. The direction we are building
-            toward, not a live feature today.
+            Planned: anonymized market intelligence from agencies that opt in, only within
+            data-processing terms and each ad platform&apos;s API terms. Not a live feature today.
           </p>
         </div>
       </div>
       <p className="mt-4 text-center text-sm text-off-white/40">
-        Every connected account starts on Foundation, free. The loop below runs on accounts you put
-        on Auto-SOP, from the Core tier up.{" "}
+        Every connected account starts on Foundation, free. The loop below runs on accounts covered
+        by SOP analyses, from the Core tier up.{" "}
         <Link href="/pricing" className="font-semibold text-neon-indigo hover:underline">
           See pricing
         </Link>.

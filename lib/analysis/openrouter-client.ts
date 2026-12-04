@@ -8,12 +8,22 @@ import { fixMojibake } from "./sanitize";
 import { sanitizeLLMPayload } from "../security/sanitize-llm-payload";
 import { classifyLLMError, type LLMErrorClassification } from "./llm-error";
 import { logger } from "@/lib/logger";
+import { metPrivacybeleid, isOpenRouterBasis, geenPrivacyAanbiederMelding } from "./llm-privacy";
 
 // LLM-endpoint. Sinds masterplan Fase 3 (15 augustus) staat LLM_BASE_URL in .env.local op echt
 // OpenRouter (https://openrouter.ai/api/v1) -- de terugval hieronder op Google's directe
 // OpenAI-compatibele Gemini-endpoint blijft staan als noodgreep voor een omgeving zonder
 // OPENROUTER_API_KEY, zelfde chat-completions-formaat dus de client hieronder blijft ongewijzigd.
-const OPENROUTER_BASE = process.env.LLM_BASE_URL ?? "https://generativelanguage.googleapis.com/v1beta/openai";
+//
+// Per aanroep gelezen in plaats van eenmaal bij het laden: het privacybeleid hangt af van waar
+// de aanroep heen gaat (isOpenRouterBasis), en de test moet beide kanten kunnen zetten.
+function llmBasis(): string {
+  return process.env.LLM_BASE_URL ?? "https://generativelanguage.googleapis.com/v1beta/openai";
+}
+
+// De directe Gemini-route kent het `provider`-veld van OpenRouter niet; daar geldt het
+// privacybeleid dus niet. Eenmaal per proces hardop, niet bij elke aanroep.
+let buitenOpenRouterGemeld = false;
 // Alleen de terugval-waarde als callRouted()/callLayer() geen model meegeeft (zou niet moeten
 // gebeuren; beide zetten altijd expliciet een model uit MODEL_CATALOG/LAYER_MODEL).
 const DEFAULT_MODEL = "google/gemini-3.7-flash";
@@ -225,6 +235,16 @@ export async function callOpenRouter(opts: OpenRouterRequest): Promise<OpenRoute
     body.reasoning = { max_tokens: reasoningMaxTokens };
   }
 
+  // Privacybeleid (llm-privacy.ts): alleen aanbieders zonder bewaring van en training op prompts.
+  // Het `provider`-veld bestaat alleen bij OpenRouter; op de directe Gemini-terugval geldt het niet.
+  const basis = llmBasis();
+  const naarOpenRouter = isOpenRouterBasis(basis);
+  const verzendBody = naarOpenRouter ? metPrivacybeleid(body) : body;
+  if (!naarOpenRouter && !buitenOpenRouterGemeld) {
+    buitenOpenRouterGemeld = true;
+    logger.warn(`[privacy] LLM-aanroepen gaan niet via OpenRouter (LLM_BASE_URL is niet gezet of wijst elders heen): het beleid zonder bewaring (zdr, data_collection deny) geldt daar niet.`);
+  }
+
   let lastError: Error | null = null;
   let retries = 0;
 
@@ -235,7 +255,7 @@ export async function callOpenRouter(opts: OpenRouterRequest): Promise<OpenRoute
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), DEFAULT_TIMEOUT_MS);
 
-      const res = await fetch(`${OPENROUTER_BASE}/chat/completions`, {
+      const res = await fetch(`${basis}/chat/completions`, {
         method: "POST",
         headers: {
           "Authorization": `Bearer ${apiKey}`,
@@ -248,7 +268,7 @@ export async function callOpenRouter(opts: OpenRouterRequest): Promise<OpenRoute
           "HTTP-Referer": "https://www.ctrlppc.com",
           "X-Title": "Ctrl PPC",
         },
-        body: JSON.stringify(body),
+        body: JSON.stringify(verzendBody),
         signal: controller.signal,
       });
 
@@ -381,6 +401,11 @@ export async function callOpenRouter(opts: OpenRouterRequest): Promise<OpenRoute
   // vooraan te staan, niet de rauwe JSON van de provider.
   if (classificatie.type === "credits") {
     finalError.message = `${classificatie.userMessage} (${finalError.message.slice(0, 200)})`;
+  }
+  // Zelfde reden: zonder dit leest de weigering als een kale 404, niet als "dit model valt
+  // buiten het privacybeleid". De melding noemt het model, want de keten probeert er meerdere.
+  if (classificatie.type === "geen_privacy_aanbieder") {
+    finalError.message = `${geenPrivacyAanbiederMelding(model)} (${finalError.message.slice(0, 200)})`;
   }
   throw finalError;
 }

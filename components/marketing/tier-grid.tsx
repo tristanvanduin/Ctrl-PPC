@@ -18,12 +18,14 @@
 
 import { useState } from "react";
 import { Check, ChevronDown, Clock, Gift } from "lucide-react";
-import { sopDekkingVoor, type TierDefinitie, type TierFeature } from "@/lib/marketing/tiers";
+import { sopDekkingVoor, ZELF_AFREKENEN_MOGELIJK, type TierDefinitie, type TierFeature } from "@/lib/marketing/tiers";
 import { ComingSoonBadge } from "./coming-soon-badge";
 
 const KERN_AANTAL = 3;
 
-function FeatureRow({ feature }: { feature: TierFeature }) {
+// Geexporteerd voor lib/marketing/__marketing_eerlijk_test.ts: een feature met gebouwd: false mag
+// nooit met het vinkje en zonder "Coming soon" verschijnen.
+export function FeatureRow({ feature }: { feature: TierFeature }) {
   return (
     <li className="flex items-start gap-2 text-xs leading-relaxed text-off-white/70">
       {feature.gebouwd ? (
@@ -102,6 +104,11 @@ function TierCard({
           </>
         )}
       </div>
+      {/* Geen betaalstroom (ZELF_AFREKENEN_MOGELIJK in lib/marketing/tiers.ts): een bedrag zonder
+          deze regel leest als "nu te koop". */}
+      {!ZELF_AFREKENEN_MOGELIJK && tier.vanafPerMaand !== null && tier.vanafPerMaand > 0 && (
+        <p className="mt-1 text-[11px] text-off-white/40">Indicative pilot price, agreed in a call</p>
+      )}
 
       <div className="mt-4 space-y-1.5 border-y border-off-white/10 py-4 text-xs text-off-white/60">
         <div className="flex justify-between gap-2">
@@ -109,8 +116,11 @@ function TierCard({
           <span className="shrink-0 text-off-white">{tier.creditsPerMaand.toLocaleString("en-US")}</span>
         </div>
         <div className="flex justify-between gap-2">
-          <span>Accounts on auto-SOPs</span>
-          <span className="shrink-0 text-off-white">{Number.isFinite(sopDekking) ? sopDekking : "Unlimited"}</span>
+          {/* "auto-SOPs" en "Unlimited" weg (4 december 2026): de analyses draaien op verzoek, de
+              planning staat niet aan (trigger-sops staat niet in vercel.json), en Enterprise's
+              Infinity is een placeholder (lib/tenancy/sop-dekking.ts), geen belofte zonder grens. */}
+          <span>Accounts covered by SOP analyses</span>
+          <span className="shrink-0 text-off-white">{Number.isFinite(sopDekking) ? sopDekking : "Custom"}</span>
         </div>
       </div>
 
@@ -166,7 +176,11 @@ function TierCard({
         href="/demo"
         className="mt-6 block rounded-[6px] border border-neon-indigo/40 px-4 py-2.5 text-center text-sm font-semibold text-neon-indigo transition-colors hover:bg-neon-indigo/10"
       >
-        {isFoundation && foundationOpen === false ? "Join the waitlist" : "Request a demo"}
+        {isFoundation && foundationOpen === false
+          ? "Join the waitlist"
+          : !isFoundation && !ZELF_AFREKENEN_MOGELIJK
+            ? "Talk to us about a pilot"
+            : "Request a demo"}
       </a>
       {/* Geen live aantal ("X van de 15") -- zie foundation-cap.ts voor waarom. Alleen de twee
           statussen die geen bijwerking nodig hebben om waar te blijven.
