@@ -2,7 +2,8 @@
 // DE MODELREGISTRATIE: welk model draait op welk niveau. De ENIGE plek met model-id's.
 // ============================================================================
 //
-// Een aanroeper kiest een NIVEAU (licht, midden, zwaar), nooit een model. Welk model daar achter
+// Een aanroeper kiest een NIVEAU (licht, midden, zwaar, en beslissen voor een getypt oordeel; zie
+// "HET VIERDE NIVEAU" onder), nooit een model. Welk model daar achter
 // zit, staat hieronder, per databeleid, met per niveau een hoofdmodel en een terugval bij een
 // ANDERE aanbieder: valt de ene aanbieder weg, dan neemt een andere het over. Een model wisselen
 // is dus één regel hier, en gebeurt alleen nadat de proefbank (scripts/proefbank.ts) de kandidaat
@@ -191,6 +192,78 @@ export const MODEL_REGISTRATIE: Readonly<Record<Databeleid, Readonly<Record<Nive
   }),
 });
 
+// ── HET VIERDE NIVEAU: BESLISSEN ────────────────────────────────────────────
+//
+// Naast de drie chatniveaus is er een niveau voor een BESLISMODEL: geen tekst, maar een getypt
+// antwoord (een keuze uit vaste labels, een ja/nee-kans of een score, met kansen en een
+// zekerheid) via de Decisions API van OpenRouter (POST /api/alpha/decisions). Gebruikt voor
+// classificatie (zoektermen) en als controleur in de geverifieerde cascade. Zie
+// lib/analysis/beslis-api.ts voor het verzoek en het antwoord, met de bronnen.
+//
+// Het hoofdmodel is TypeSafe Jev 1.14 (`typesafe/jev-1.14`; het alias `~typesafe/jev-latest`
+// gebruiken we bewust NIET: een alias verschuift bij een nieuwe release en dan kloppen de
+// drempels niet meer, zie https://docs.typesafe.ai/models "Aliases"). Endpoints
+// (GET https://openrouter.ai/api/v1/models/typesafe/jev-1.14/endpoints, 4 december 2026): één
+// aanbieder, TypeSafe, met twee tags: `typesafe` en `typesafe/zdr`. Alleen die laatste staat in
+// GET https://openrouter.ai/api/v1/endpoints/zdr, met safety_retention false: het telt dus onder
+// BEIDE beleiden als strikt ZDR-endpoint. Met `provider.zdr: true` (llm-privacy.ts) routeert
+// OpenRouter alleen naar dat endpoint. Niet via EU in-region routing (zie docs/subverwerkers.md).
+//
+// Prijs: 0,042 dollar per miljoen invoertokens, uitvoer gratis (pricing.completion "0").
+// Context op OpenRouter 262.144 tokens; TypeSafe zelf noemt 64k per verzoek en 32k per vraag
+// zonder hun long-context-header. Onze verzoeken zijn één zoekterm met context: ruim eronder.
+//
+// De terugval is het LICHT-model van het beleid. Een beslismodel en een chatmodel spreken een
+// ander protocol, dus de terugval is geen ander beslismodel maar het bestaande pad van de stap op
+// het lichte niveau (callNiveau("licht"), met zijn eigen terugval). Wie het beslisniveau gebruikt,
+// MOET bij een mislukte of ongeldige beslissing dat pad draaien; zo doen de zoektermen het.
+//
+// Bronnen (gelezen 4 december 2026; de .md-variant van elke pagina):
+//   https://openrouter.ai/docs/guides/features/decisions (en decisions-schema, en de API-referentie)
+//   https://openrouter.ai/docs/cookbook/evaluate-and-optimize/jev-classification   (classificatierecept)
+//   https://openrouter.ai/docs/cookbook/evaluate-and-optimize/jev-verified-cascade (cascaderecept)
+//   https://openrouter.ai/docs/guides/community/jev
+//   https://docs.typesafe.ai/models en https://docs.typesafe.ai/legal (en de DPA op typesafe.ai)
+//
+// Het beslisniveau draait nergens standaard: de zoektermen alleen met ZOEKTERMEN_BESLISSER=
+// beslismodel, de cascade alleen met LLM_CASCADE=aan. Eerst de proefbank.
+
+export type BeslisNiveau = "beslissen";
+export const BESLIS_NIVEAU: BeslisNiveau = "beslissen";
+
+export interface BeslisKeuze {
+  /** OpenRouter-model-id van het beslismodel. Alleen in dit bestand. */
+  model: string;
+  aanbieder: string;
+  /** Aanbieders die OpenRouter overslaat (`provider.ignore`); hier niet nodig, één aanbieder. */
+  negeer?: readonly string[];
+  /** Schatting vooraf, dollar per miljoen tokens. Uitvoer is gratis. */
+  schattingUsdPer1M: { in: number; uit: number };
+}
+
+export interface BeslisInstelling {
+  hoofd: BeslisKeuze;
+  /** Het licht-model van hetzelfde beleid: het bestaande pad van de stap, via callNiveau("licht"). */
+  terugval: ModelKeuze;
+}
+
+const JEV = "typesafe/jev-1.14";
+const jev = (): BeslisKeuze => ({
+  model: JEV,
+  aanbieder: "TypeSafe (endpoint typesafe/zdr, strikte ZDR)",
+  schattingUsdPer1M: { in: 0.042, uit: 0 },
+});
+
+export const BESLIS_REGISTRATIE: Readonly<Record<Databeleid, BeslisInstelling>> = Object.freeze({
+  strikt: { hoofd: jev(), terugval: MODEL_REGISTRATIE.strikt.licht.hoofd },
+  safety_retention: { hoofd: jev(), terugval: MODEL_REGISTRATIE.safety_retention.licht.hoofd },
+});
+
+/** Het beslismodel en zijn terugval (het licht-model) onder een beleid. */
+export function beslisInstelling(beleid: Databeleid): BeslisInstelling {
+  return BESLIS_REGISTRATIE[beleid];
+}
+
 // ── De kandidaten voor de proefbank ─────────────────────────────────────────
 //
 // Wat scripts/proefbank.ts standaard per niveau tegen het huidige hoofdmodel legt, in de
@@ -269,6 +342,7 @@ export function redeneerruimte(keuze: Pick<ModelKeuze, "redeneren">): number {
 export function alleModellen(): string[] {
   const s = new Set<string>();
   for (const beleid of DATABELEIDEN) for (const n of NIVEAUS) for (const k of [...niveauKeten(n, beleid), ...PROEF_KANDIDATEN[beleid][n]]) s.add(k.model);
+  for (const beleid of DATABELEIDEN) s.add(BESLIS_REGISTRATIE[beleid].hoofd.model);
   return [...s];
 }
 
@@ -276,7 +350,14 @@ export function alleModellen(): string[] {
 export function schattingsprijzenUsd(): Record<string, { in: number; uit: number }> {
   const uitkomst: Record<string, { in: number; uit: number }> = {};
   for (const beleid of DATABELEIDEN) for (const n of NIVEAUS) for (const k of [...niveauKeten(n, beleid), ...PROEF_KANDIDATEN[beleid][n]]) uitkomst[k.model] = k.schattingUsdPer1M;
+  for (const beleid of DATABELEIDEN) uitkomst[BESLIS_REGISTRATIE[beleid].hoofd.model] = BESLIS_REGISTRATIE[beleid].hoofd.schattingUsdPer1M;
   return uitkomst;
+}
+
+/** Het beslisniveau voor het beheerscherm: hoofd (beslismodel) en terugval (het licht-model). */
+export function beslisOverzicht(beleid: Databeleid): { niveau: BeslisNiveau; hoofd: { model: string; aanbieder: string }; terugval: { model: string; aanbieder: string } } {
+  const i = BESLIS_REGISTRATIE[beleid];
+  return { niveau: BESLIS_NIVEAU, hoofd: { model: i.hoofd.model, aanbieder: i.hoofd.aanbieder }, terugval: { model: i.terugval.model, aanbieder: i.terugval.aanbieder } };
 }
 
 /** Wat het beheerscherm toont: per niveau het beleid, hoofd en terugval. Geen geheimen. */

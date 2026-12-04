@@ -9,7 +9,7 @@
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
-import { alleModellen } from "./model-registratie";
+import { alleModellen, BESLIS_REGISTRATIE, DATABELEIDEN, MODEL_REGISTRATIE, NIVEAUS, PROEF_KANDIDATEN, niveauKeten, type Databeleid } from "./model-registratie";
 
 let passed = 0, failed = 0;
 const check = (name: string, cond: boolean, detail = "") => {
@@ -35,9 +35,9 @@ const isTest = (f: string) => /__.*_test\.ts$|\.test\.ts$/.test(f);
 const zonderCommentaar = (src: string) => src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'`])\/\/.*$/gm, "$1");
 
 // Een OpenRouter-model-id: aanbieder/naam met minstens één cijfer (google/cpc is geen model).
-const MODEL_ID = /\b(google|anthropic|x-ai|openai|deepseek|z-ai|qwen|mistralai|meta-llama|moonshotai|minimax|nvidia|tencent|amazon|cohere|perplexity)\/[a-z][a-z0-9.:_-]*\d[a-z0-9.:_-]*/gi;
+const MODEL_ID = /\b(google|anthropic|x-ai|openai|deepseek|z-ai|qwen|mistralai|meta-llama|moonshotai|minimax|nvidia|tencent|amazon|cohere|perplexity|typesafe)\/[a-z][a-z0-9.:_-]*\d[a-z0-9.:_-]*/gi;
 // Een modelnaam met versie, ook in commentaar en in tekst ("Gemini 3.7", "claude-sonnet-5").
-const MODELNAAM = /\b(gemini|claude|sonnet|haiku|opus|grok|gpt|deepseek|glm|qwen|kimi|minimax|llama)[ -]?v?\d/gi;
+const MODELNAAM = /\b(gemini|claude|sonnet|haiku|opus|grok|gpt|deepseek|glm|qwen|kimi|minimax|llama|jev)[ -]?v?\d/gi;
 
 console.log("\n1. Geen model-id en geen modelnaam met versie buiten de registratie (ook niet in commentaar of tests)");
 {
@@ -112,6 +112,46 @@ console.log("\n4. Stappen die op een vast niveau horen");
   const code = zonderCommentaar(readFileSync("app/api/analysis/landing-audit/route.ts", "utf8"));
   const niveaus = [...code.matchAll(/callNiveau\(\s*["'](\w+)["']/g)].map((m) => m[1]);
   check("landing-audit draait op midden", niveaus.length > 0 && niveaus.every((n) => n === "midden"), niveaus.join(","));
+}
+
+console.log("\n5. Elk model in de registratie heeft een endpoint onder zijn beleid (momentopname van de ZDR-lijst)");
+{
+  // lib/analysis/zdr-momentopname.json: uit GET https://openrouter.ai/api/v1/endpoints/zdr, alleen de
+  // modellen uit de registratie. Onder strikt telt alleen een endpoint ZONDER safety retention, en
+  // niet bij een aanbieder die de keuze overslaat (negeer). Een nieuw model in de registratie dat
+  // hier niet in staat, laat deze test falen: eerst de lijst nakijken, dan de momentopname bijwerken.
+  const moment = JSON.parse(readFileSync("lib/analysis/zdr-momentopname.json", "utf8")) as {
+    opgehaald: string; modellen: Record<string, Array<{ aanbieder: string; safety_retention: boolean }>>;
+  };
+  const heeftEndpoint = (model: string, beleid: Databeleid, negeer: readonly string[] = []) =>
+    (moment.modellen[model] ?? []).some((e) => !negeer.includes(e.aanbieder) && (beleid === "safety_retention" || e.safety_retention === false));
+  const zonder: string[] = [];
+  for (const beleid of DATABELEIDEN) {
+    for (const n of NIVEAUS) {
+      for (const k of [...niveauKeten(n, beleid), ...PROEF_KANDIDATEN[beleid][n]]) if (!heeftEndpoint(k.model, beleid, k.negeer)) zonder.push(`${beleid}/${n}: ${k.model}`);
+    }
+    const b = BESLIS_REGISTRATIE[beleid];
+    if (!heeftEndpoint(b.hoofd.model, beleid, b.hoofd.negeer)) zonder.push(`${beleid}/beslissen: ${b.hoofd.model}`);
+    if (!heeftEndpoint(b.terugval.model, beleid, b.terugval.negeer)) zonder.push(`${beleid}/beslissen (terugval): ${b.terugval.model}`);
+  }
+  check(`elk model heeft een endpoint onder zijn beleid (momentopname ${moment.opgehaald})`, zonder.length === 0, zonder.join(" | "));
+  check("elk model uit de registratie staat in de momentopname", alleModellen().every((m) => m in moment.modellen), alleModellen().filter((m) => !(m in moment.modellen)).join(", "));
+  // De toets zelf: een model met alleen safety retention mag onder strikt niet, wel onder safety_retention.
+  const alleenSr = Object.entries(moment.modellen).find(([, e]) => e.length > 0 && e.every((x) => x.safety_retention))?.[0];
+  check("de toets werkt: een model met alleen safety retention valt onder strikt af", !!alleenSr && !heeftEndpoint(alleenSr, "strikt") && heeftEndpoint(alleenSr, "safety_retention"), String(alleenSr));
+  check("de toets werkt: een onbekend model heeft nergens een endpoint", !heeftEndpoint("onbekend/model-1", "safety_retention"));
+}
+
+console.log("\n6. Het beslisniveau");
+{
+  for (const beleid of DATABELEIDEN) {
+    const b = BESLIS_REGISTRATIE[beleid];
+    check(`${beleid}: de terugval is het licht-model van het beleid`, b.terugval === MODEL_REGISTRATIE[beleid].licht.hoofd);
+    check(`${beleid}: terugval bij een andere aanbieder`, b.hoofd.model.split("/")[0] !== b.terugval.model.split("/")[0]);
+    check(`${beleid}: een vaste versie, geen alias die verschuift`, !b.hoofd.model.startsWith("~") && !/latest/.test(b.hoofd.model), b.hoofd.model);
+    check(`${beleid}: uitvoer gratis in de schatting`, b.hoofd.schattingUsdPer1M.uit === 0);
+  }
+  check("het beslismodel staat in alleModellen", alleModellen().includes(BESLIS_REGISTRATIE.strikt.hoofd.model));
 }
 
 console.log(`\nRESULTAAT: ${passed} geslaagd, ${failed} gefaald\n`);

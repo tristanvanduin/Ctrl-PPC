@@ -17,6 +17,7 @@ database hoort dit bestand opnieuw tegen de code gelegd te worden. De publieksve
 | Vercel | Hosting van de webapplicatie, uitvoeren van de API-routes (alle analyses en modelaanroepen lopen door Vercel-functies), de geplande dagsync (`vercel.json`), applicatielogs (waaronder foutmeldingen van modelaanroepen) | **Niet uit de repo te bepalen.** `vercel.json` zet geen `regions` en geen route zet `preferredRegion`; de functieregio staat dan in het Vercel-projectinstellingen (Functions, Region). | `vercel.json` |
 | OpenRouter | Routeert elke modelaanroep naar een aanbieder. Krijgt de volledige prompt (systeemprompt + gebruikersbericht) en het antwoord | Niet uit de repo te bepalen; zie het contract en de privacyverklaring van OpenRouter | `lib/analysis/openrouter-client.ts` (de enige plek die OpenRouter aanroept) |
 | Modelaanbieders achter OpenRouter | Genereren de analysetekst. Krijgen dezelfde prompt en geven het antwoord | Per aanbieder, zie de tabel hieronder | `lib/analysis/llm-router.ts` |
+| TypeSafe (beslismodel, alleen achter een instelling) | Een getypt oordeel per zoekterm of over een concepttekst; krijgt de zoekterm met cijfers en de context van de adverteerder | Waarschijnlijk VS (TypeSafe AI, Inc.); niet in de EU-regio van OpenRouter; verwerkingslocatie niet gedocumenteerd | `lib/analysis/model-registratie.ts` (`BESLIS_REGISTRATIE`), `lib/analysis/openrouter-client.ts` (`callBeslissing`) |
 
 Wat er in een prompt staat: campagne-, advertentiegroep-, zoekterm- en productnamen met hun
 cijfers, doelen en instellingen van de klant, de klantnaam, en bij de Meta-creatives-analyse een
@@ -77,10 +78,39 @@ actieve keuze. Stand bij het invoeren:
 | `deepseek/deepseek-v4.1-flash-1017` | hoofdmodel licht en midden onder `strikt`; terugval licht en midden onder `safety_retention`; terugval zwaar onder beide | ruim veertig open endpoints (o.a. CoreWeave, DeepInfra, Fireworks, Together, Nebius, Mistral) | alleen Google Vertex; onder `strikt` met `provider.ignore` overgeslagen |
 | `anthropic/claude-haiku-5.5` | terugval licht en midden onder `strikt` | Google (Vertex), Amazon Bedrock | nee |
 | `anthropic/claude-sonnet-5.5` | hoofdmodel zwaar onder beide beleiden | Google (Vertex), Amazon Bedrock | nee |
+| `typesafe/jev-1.14` (TypeSafe Jev 1.14, een beslismodel) | niveau `beslissen` onder beide beleiden (`BESLIS_REGISTRATIE`); draait ALLEEN met `ZOEKTERMEN_BESLISSER=beslismodel` (zoektermclassificatie) of `LLM_CASCADE=aan` (controle in de cascade), en op de proefbank. Standaard nergens. | TypeSafe (TypeSafe AI, Inc.), endpoint `typesafe/zdr` | nee (`safety_retention: false`); het andere endpoint `typesafe` staat niet in de ZDR-lijst en valt onder `zdr: true` af |
 | vrij te kiezen in de request-body (`model`, `judge_model`) of met `--kandidaat` | `app/api/eval/replay`, `app/api/eval/compare` en `scripts/proefbank.ts` (de proefbank, met de prompts van analyses van demo-klanten uit `eval_fixtures`) | elke aanbieder van het gekozen model die onder het beleid valt | hangt af van het model. Wie deze routes aanroept, kiest daarmee een subverwerker |
 
 De beeldherkenning van Meta-creatives stuurt een **afbeelding van de advertentie** mee en draait
 nu op niveau licht, met terugval; `META_VISION_MODEL` bestaat niet meer.
+
+### Het beslismodel (TypeSafe Jev), stand 4 december 2026
+
+Wat er bekend is, en wat niet:
+
+- **Wat het krijgt.** Bij de zoektermclassificatie per zoekterm: de term met campagne, adgroep,
+  klikken, kosten, conversies en waarde, plus het contextblok van de route (bedrijfscontext,
+  campagnestructuur, keywords, advertentieteksten en URL's, producten). Bij de cascade: de invoer
+  van de stap en de tekst die het goedkope model schreef. Geheimen en e-mailadressen worden er
+  eerst uitgehaald (`saneerState` in `lib/analysis/openrouter-client.ts`), net als bij de prompts.
+- **Hoe.** Via OpenRouter (`POST /api/alpha/decisions`, de Decisions API, "alpha"), met hetzelfde
+  privacybeleid in de body (`zdr: true`, `data_collection: "deny"`). OpenRouter noemt één aanbieder,
+  TypeSafe, met twee endpoints: `typesafe` en `typesafe/zdr`; alleen het tweede staat in
+  https://openrouter.ai/api/v1/endpoints/zdr, met `safety_retention: false`.
+- **Wie.** TypeSafe AI, Inc. (zo genoemd in de Data Processing Agreement op
+  https://typesafe.ai/legal/data-processing). De rechtsvorm wijst op de VS; **de vestigingsstaat en
+  de verwerkingslocatie staan niet in de documentatie die ik las** (DPA, https://docs.typesafe.ai/legal,
+  https://docs.typesafe.ai/models). Volgens de DPA: doorgifte op basis van de EU-SCC's (module 2 en 3),
+  toepasselijk recht Ierland, bewaring "as long as necessary taking into account the purpose";
+  subverwerkers van TypeSafe op https://trust.typesafe.ai/subprocessors (niet gelezen). TypeSafe
+  zegt niet op klantverzoeken te trainen (docs.typesafe.ai/models, "Data handling") en biedt ZDR
+  rechtstreeks alleen aan enterprise-klanten; via OpenRouter is het ZDR-endpoint de route.
+- **Geen EU in-region routing.** Het model is niet via de EU-regio van OpenRouter beschikbaar (zo
+  aangeleverd door de eigenaar; niet zelf nagekeken in de documentatie van die regio). Reken erop
+  dat de aanroep buiten de EU verwerkt wordt.
+- **Wat het niet teruggeeft.** Geen tekst: alleen een gekozen label met kansen en een zekerheid.
+- Pas na de proefbank en een besluit van de eigenaar mag een van de instellingen aan; dan hoort
+  TypeSafe als subverwerker in de verwerkersovereenkomst.
 
 ### Wat er met de routering gebeurt
 

@@ -10,6 +10,14 @@ import { classifyLLMError, type LLMErrorClassification } from "./llm-error";
 import { logger } from "@/lib/logger";
 import { metPrivacybeleid, isOpenRouterBasis, geenPrivacyAanbiederMelding } from "./llm-privacy";
 import type { Inspanning, Niveau, Databeleid } from "./model-registratie";
+import {
+  BESLIS_PAD,
+  beslisVerbruik,
+  controleerVerzoek,
+  leesBeslisAntwoord,
+  type BeslisAntwoord,
+  type BeslisVerzoekInhoud,
+} from "./beslis-api";
 
 // LLM-endpoint. Sinds masterplan Fase 3 (15 augustus) staat LLM_BASE_URL in .env.local op echt
 // OpenRouter (https://openrouter.ai/api/v1) -- de terugval hieronder op Google's directe
@@ -571,4 +579,180 @@ export async function callOpenRouter(opts: OpenRouterRequest): Promise<OpenRoute
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+// ── Het beslisniveau: de Decisions API ──────────────────────────────────────
+//
+// Een tweede soort aanroep naar OpenRouter, op dezelfde plek als de eerste: dit bestand is de enige
+// die OpenRouter aanspreekt (__llm_privacy_test.ts), en het privacybeleid (zdr, data_collection
+// deny) gaat hier net zo in de body. Vorm van verzoek en antwoord, met de bronnen: beslis-api.ts.
+// Welk model: model-registratie.ts ("HET VIERDE NIVEAU"); de router (callBeslissen) zet het.
+
+export interface BeslisVerzoek extends BeslisVerzoekInhoud {
+  apiKey: string;
+  /** Alleen de router zet dit, uit de registratie. */
+  model: string;
+  label?: string;
+  negeerAanbieders?: readonly string[];
+  /** Per poging. Standaard 5 s (BESLIS_TIMEOUT_MS): een beslissing hoort binnen een seconde terug te zijn. */
+  timeoutMs?: number;
+  /** Hoeveel pogingen in totaal (1 = niet herhalen). Standaard MAX_RETRIES + 1. */
+  pogingen?: number;
+  /**
+   * Een harde eindtijd (epoch-ms). Geen poging begint erna, de time-out van een poging loopt er
+   * niet overheen en er wordt niet gewacht als het wachten erover zou gaan: dan gooit de aanroep
+   * met de laatste fout. Voor een aanroeper die binnen zijn eigen budget moet blijven.
+   */
+  deadline?: number;
+  /** Voor tests: wachten tussen pogingen. */
+  wacht?: (ms: number) => Promise<void>;
+}
+
+export interface BeslisRespons {
+  /** Per gestelde vraag het getypte antwoord, of `ongeldig`: dan is die vraag niet beantwoord. */
+  antwoorden: Record<string, BeslisAntwoord>;
+  /** Het model dat bediende (de respons noemt de versie, bv. met datum). */
+  model: string;
+  aanbieder: string | null;
+  id: string | null;
+  promptTokens: number;
+  completionTokens: number;
+  cachedPromptTokens: number;
+  /** usage.cost, ook van mislukte pogingen die een respons gaven; null als niets het meldde. */
+  kostenUsd: number | null;
+  latencyMs: number;
+  retries: number;
+  niveau?: "beslissen";
+  databeleid?: Databeleid;
+}
+
+/** Per poging. Het model antwoordt in een fractie van een seconde; 5 s is ruim. */
+export const BESLIS_TIMEOUT_MS = 5_000;
+/** Bovengrens op Retry-After: een server die "kom over een uur terug" zegt, houdt ons niet een uur vast. */
+export const BESLIS_MAX_WACHT_MS = 10_000;
+
+/** Saneert elke tekst in de state (geheimen, e-mails), zoals callOpenRouter het bij de prompt doet. */
+function saneerState(x: unknown, tel: { geheimen: number; emails: number }): unknown {
+  if (typeof x === "string") {
+    const r = sanitizeLLMPayload(x);
+    tel.geheimen += r.report.redactedSecrets;
+    tel.emails += r.report.maskedEmails;
+    return r.sanitized;
+  }
+  if (Array.isArray(x)) return x.map((y) => saneerState(y, tel));
+  if (x && typeof x === "object") return Object.fromEntries(Object.entries(x).map(([k, v]) => [k, saneerState(v, tel)]));
+  return x;
+}
+
+/** Een 402 die volgens het classificatierecept tijdelijk is: het in-flight-budget is vol. */
+function isInFlightBudget(tekst: string): boolean {
+  try {
+    const j = JSON.parse(tekst) as { error?: { metadata?: { limit_source?: unknown } } };
+    return j?.error?.metadata?.limit_source === "openrouter_in_flight_budget";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Eén verzoek aan de Decisions API. Herhaalt (hooguit `pogingen` - 1 keer, standaard MAX_RETRIES)
+ * bij 429, 5xx, een 402 van het in-flight-budget, een time-out of een netwerkfout, met Retry-After
+ * als die een getal is (begrensd op BESLIS_MAX_WACHT_MS), en nooit voorbij `deadline`; elke
+ * andere status gooit meteen (`OpenRouter <status>: ...`, zodat classifyLLMError hem herkent). Een
+ * respons zonder `answers`-object gooit ook. Een antwoord dat niet bij zijn vraag past, gooit NIET
+ * maar komt terug als `ongeldig`: de aanroeper valt dan voor die vraag terug op zijn eigen pad.
+ */
+export async function callBeslissing(req: BeslisVerzoek): Promise<BeslisRespons> {
+  const label = req.label ?? "beslissing";
+  if (!req.model) throw new LLMConfigFout(`callBeslissing (${label}): geen model. Een beslissing gaat via de router (callBeslissen).`);
+  const fout = controleerVerzoek(req);
+  if (fout) throw new LLMConfigFout(`callBeslissing (${label}): ${fout}.`);
+  const basis = llmBasis();
+  // De Decisions API bestaat alleen bij OpenRouter; de directe terugval kent hem niet.
+  if (!isOpenRouterBasis(basis)) throw new Error(`Beslismodel (${label}): LLM_BASE_URL wijst niet naar OpenRouter; de Decisions API is daar niet.`);
+  const url = new URL(BESLIS_PAD, basis).toString();
+  const wacht = req.wacht ?? sleep;
+
+  const tel = { geheimen: 0, emails: 0 };
+  const state = saneerState(req.state, tel);
+  if (tel.geheimen + tel.emails > 0) logger.warn(`[security] beslis-state gesaneerd (${label}): secrets=${tel.geheimen}, emails=${tel.emails}`);
+  const body: Record<string, unknown> = { model: req.model, state, questions: req.questions };
+  if (req.negeerAanbieders && req.negeerAanbieders.length > 0) body.provider = { ignore: [...req.negeerAanbieders] };
+  const verzendBody = metPrivacybeleid(body);
+
+  let verloren = geenVerbruik();
+  let laatste: Error | null = null;
+  let retries = 0;
+  const pogingen = Math.max(1, Math.min(MAX_RETRIES + 1, Math.floor(req.pogingen ?? MAX_RETRIES + 1)));
+  const timeoutMs = req.timeoutMs ?? BESLIS_TIMEOUT_MS;
+  for (let poging = 0; poging < pogingen; poging++) {
+    const start = Date.now();
+    const resterend = req.deadline === undefined ? Infinity : req.deadline - start;
+    if (resterend <= 0) {
+      laatste = laatste ?? new Error(`Beslismodel (${label}): budget op vóór de eerste poging.`);
+      break;
+    }
+    let opnieuwNaMs: number | null = null;
+    try {
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${req.apiKey}`, "Content-Type": "application/json", "X-Title": "Ctrl PPC" },
+        body: JSON.stringify(verzendBody),
+        signal: AbortSignal.timeout(Math.max(1, Math.min(timeoutMs, resterend))),
+      });
+      const tekst = await res.text();
+      if (!res.ok) {
+        const tijdelijk = res.status === 429 || res.status >= 500 || (res.status === 402 && isInFlightBudget(tekst));
+        laatste = new Error(`OpenRouter ${res.status}: ${tekst.slice(0, 500)}`);
+        if (!tijdelijk) break;
+        const na = Number(res.headers?.get?.("Retry-After"));
+        opnieuwNaMs = Number.isFinite(na) && na > 0 ? Math.min(na * 1000, BESLIS_MAX_WACHT_MS) : null;
+      } else {
+        let data: Record<string, unknown>;
+        try { data = JSON.parse(tekst) as Record<string, unknown>; } catch { throw new Error(`Beslismodel (${label}): de respons is geen JSON.`); }
+        const v = beslisVerbruik(data.usage);
+        const ditVerbruik = { kostenUsd: v.kostenUsd, promptTokens: v.invoerTokens, completionTokens: v.uitvoerTokens, tokensUsed: v.invoerTokens + v.uitvoerTokens, cachedPromptTokens: v.gecacht };
+        const antwoordenRuw = data.answers;
+        if (!antwoordenRuw || typeof antwoordenRuw !== "object" || Array.isArray(antwoordenRuw)) {
+          // Afgerekend of niet, er is niets te lezen; niet herhalen, de aanroeper valt terug.
+          throw metVerbruik(new Error(`Beslismodel (${label}): de respons heeft geen answers-object.`), telVerbruik(verloren, ditVerbruik));
+        }
+        const antwoorden: Record<string, BeslisAntwoord> = {};
+        for (const [sleutel, vraag] of Object.entries(req.questions)) {
+          antwoorden[sleutel] = leesBeslisAntwoord(vraag, (antwoordenRuw as Record<string, unknown>)[sleutel]);
+        }
+        const som = telVerbruik(verloren, ditVerbruik);
+        const latencyMs = Date.now() - start;
+        callLogs.push({ timestamp: new Date().toISOString(), label, model: req.model, tokensUsed: som.tokensUsed, promptTokens: som.promptTokens, latencyMs, retries, parseStatus: "not_json_mode", success: true });
+        return {
+          antwoorden,
+          model: typeof data.model === "string" && data.model ? data.model : req.model,
+          aanbieder: typeof data.provider === "string" && data.provider ? data.provider : null,
+          id: typeof data.id === "string" ? data.id : null,
+          promptTokens: som.promptTokens,
+          completionTokens: som.completionTokens,
+          cachedPromptTokens: som.cachedPromptTokens,
+          kostenUsd: som.kostenUsd,
+          latencyMs,
+          retries,
+        };
+      }
+    } catch (e) {
+      // Een gegooide fout met verbruik (geen answers) gaat meteen door; netwerk en time-out herhalen.
+      if (verbruikVanFout(e).tokensUsed > 0 || verbruikVanFout(e).kostenUsd !== null) throw e;
+      if (e instanceof Error && e.message.startsWith(`Beslismodel (${label})`)) throw metVerbruik(e, verloren);
+      laatste = e instanceof Error ? e : new Error(String(e));
+    }
+    callLogs.push({ timestamp: new Date().toISOString(), label, model: req.model, tokensUsed: 0, latencyMs: Date.now() - start, retries: poging, parseStatus: "failed", success: false, error: laatste?.message });
+    if (poging < pogingen - 1) {
+      const wachtMs = opnieuwNaMs ?? RETRY_DELAY_MS * (poging + 1);
+      // Wachten tot na de deadline heeft geen zin: dan kan er geen poging meer volgen.
+      if (req.deadline !== undefined && Date.now() + wachtMs >= req.deadline) break;
+      retries++;
+      await wacht(wachtMs);
+    }
+  }
+  const eind = metVerbruik(laatste ?? new Error(`Beslismodel (${label}): geen antwoord na ${pogingen} pogingen.`), verloren);
+  (eind as Error & { llmError?: LLMErrorClassification }).llmError = classifyLLMError(eind);
+  throw eind;
 }

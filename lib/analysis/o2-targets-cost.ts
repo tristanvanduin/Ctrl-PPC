@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { schattingsprijzenUsd, type Databeleid, type Niveau } from "./model-registratie";
-import type { OpenRouterResponse } from "./openrouter-client";
+import type { OpenRouterResponse, BeslisRespons } from "./openrouter-client";
 import { logger } from "@/lib/logger";
 
 // =====================================================================
@@ -329,6 +329,27 @@ export function usageUitRespons(r: OpenRouterResponse): {
     niveau: r.niveau ?? null,
     databeleid: r.databeleid ?? null,
     duurMs: r.latencyMs ?? 0,
+  };
+}
+
+/**
+ * Hetzelfde voor een beslissing (het beslisniveau, model-registratie.ts). `niveau` blijft LEEG:
+ * llm_usage heeft de check llm_usage_niveau_check (migratie 113) op licht, midden en zwaar, en een
+ * rij met "beslissen" zou de insert laten falen. recordUsage slikt die fout, dus dan verdween het
+ * verbruik stil. Herkenbaar is de rij aan callLabel "beslissen" (zet de aanroeper) en het model.
+ * Wil je het niveau als kolom: eerst een migratie die de check verruimt, dan hier invullen.
+ */
+export function usageUitBeslissing(r: BeslisRespons): ReturnType<typeof usageUitRespons> {
+  return {
+    model: r.model,
+    promptTokens: r.promptTokens,
+    completionTokens: r.completionTokens,
+    cachedPromptTokens: r.cachedPromptTokens,
+    kostenUsd: r.kostenUsd,
+    aanbieder: r.aanbieder,
+    niveau: null,
+    databeleid: r.databeleid ?? null,
+    duurMs: r.latencyMs,
   };
 }
 

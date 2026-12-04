@@ -93,6 +93,20 @@ async function run() {
     check("require_parameters staat er niet in (zou de ZDR-endpoints zonder temperature uitsluiten)", log.every((c) => !c.body.provider || !("require_parameters" in (c.body.provider as object))));
   }
 
+  console.log("\n2b. Het beslisniveau (Decisions API): ook die body draagt het beleid");
+  {
+    const { callBeslissing } = await import("./openrouter-client");
+    const log: Vastgelegd[] = [];
+    global.fetch = (async (url: string, init: { body: string }) => {
+      log.push({ url: String(url), body: JSON.parse(init.body) as Record<string, unknown> });
+      return { ok: true, status: 200, text: async () => JSON.stringify({ model: "nep", answers: { k: { type: "noul", noul: 0.5 } }, usage: { input_tokens: 1, output_tokens: 0, cost: 0 } }), headers: { get: () => null } };
+    }) as unknown as typeof fetch;
+    await callBeslissing({ apiKey: "t", model: "test/beslis-a", state: { x: "y" }, questions: { k: { type: "noul", instructions: "?" } }, label: "privacy-beslis", negeerAanbieders: ["een-aanbieder"] });
+    check("de beslissing ging naar OpenRouter", log.length === 1 && log[0].url.startsWith("https://openrouter.ai/"), log[0]?.url);
+    check("de body heeft provider.data_collection deny en provider.zdr true", heeftBeleid(log[0].body), JSON.stringify(log[0].body.provider));
+    check("een overgeslagen aanbieder blijft naast het beleid staan", (log[0].body.provider as { ignore?: string[] }).ignore?.[0] === "een-aanbieder");
+  }
+
   console.log("\n3. Elk niveau onder beide beleiden: ook de terugval draagt het beleid");
   {
     // Het hoofdmodel van elk niveau faalt hard (400, niet retrybaar), zodat de keten doorschuift.
@@ -264,8 +278,10 @@ async function run() {
     check("llm-privacy.ts roept zelf niets aan", !/\bfetch\(/.test(zonderCommentaar(readFileSync(BELEID, "utf8"))));
     const client = zonderCommentaar(readFileSync(CLIENT, "utf8"));
     const fetches = client.match(/\bfetch\(/g) ?? [];
-    check("de client heeft precies één fetch", fetches.length === 1, String(fetches.length));
-    check("en die fetch verstuurt de body met het beleid", /metPrivacybeleid\(body\)/.test(client) && /body:\s*JSON\.stringify\(verzendBody\)/.test(client));
+    // Twee: de chataanroep (callOpenRouter) en de beslissing (callBeslissing, de Decisions API).
+    check("de client heeft precies twee fetches (chat en beslissing)", fetches.length === 2, String(fetches.length));
+    check("en elke fetch verstuurt de body met het beleid",
+      (client.match(/metPrivacybeleid\(body\)/g) ?? []).length === 2 && (client.match(/body:\s*JSON\.stringify\(verzendBody\)/g) ?? []).length === 2);
     check("bestanden gescand", bestanden.length > 100, String(bestanden.length));
   }
 

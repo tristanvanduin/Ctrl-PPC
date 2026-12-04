@@ -14,6 +14,7 @@
 
 import {
   callOpenRouter,
+  callBeslissing,
   LLMConfigFout,
   geenVerbruik,
   metEerderVerbruik,
@@ -22,9 +23,12 @@ import {
   verbruikVanFout,
   type OpenRouterRequest,
   type OpenRouterResponse,
+  type BeslisVerzoek,
+  type BeslisRespons,
 } from "./openrouter-client";
 import { classifyLLMError, type LLMErrorClassification } from "./llm-error";
 import {
+  beslisInstelling,
   leesDatabeleid,
   niveauInstelling,
   niveauKeten,
@@ -263,4 +267,27 @@ export async function callProefModel(
     ...(typeof proef !== "string" && proef.niveau ? { niveau: proef.niveau } : {}),
     ...(instelling.beleid ? { databeleid: instelling.beleid } : {}),
   };
+}
+
+/** Wat een aanroeper van het beslisniveau meegeeft: alles behalve het model en de aanbieders. */
+export type BeslisNiveauVerzoek = Omit<BeslisVerzoek, "model" | "negeerAanbieders"> & {
+  /** Standaard het actieve databeleid (LLM_DATABELEID); de proefbank geeft --beleid mee. */
+  beleid?: Databeleid;
+};
+
+/**
+ * Eén beslissing op het niveau "beslissen": het beslismodel uit de registratie, ZONDER terugval
+ * hier. De terugval is het licht-model (model-registratie.ts), en dat spreekt een ander protocol:
+ * de aanroeper draait bij een fout of een `ongeldig` antwoord zijn eigen pad op callNiveau("licht").
+ * Zo doen de zoektermen (zoekterm-beslisser.ts) en de cascade (geverifieerde-cascade.ts) het.
+ */
+export async function callBeslissen(
+  opts: BeslisNiveauVerzoek,
+  callFn: (req: BeslisVerzoek) => Promise<BeslisRespons> = callBeslissing
+): Promise<BeslisRespons> {
+  const { beleid: gekozen, ...verzoek } = opts;
+  const beleid = gekozen ?? actiefDatabeleid();
+  const { hoofd } = beslisInstelling(beleid);
+  const r = await callFn({ ...verzoek, model: hoofd.model, ...(hoofd.negeer && hoofd.negeer.length > 0 ? { negeerAanbieders: hoofd.negeer } : {}) });
+  return { ...r, niveau: "beslissen", databeleid: beleid };
 }

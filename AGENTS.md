@@ -361,6 +361,46 @@ model kiest. Schrijf ook in commitberichten geen modelnamen.
 echte aanroepen kost geld: alleen met akkoord van de eigenaar. De stappen staan in
 `docs/ARCHITECTURE-MODEL-ROUTING.md` sectie 4.
 
+### Het beslisniveau
+
+Naast licht, midden en zwaar is er een vierde niveau, `beslissen`: een beslismodel dat geen tekst
+schrijft maar een GETYPT oordeel geeft (een label uit een vaste set met kansen en een zekerheid, of
+een ja/nee-kans) via de Decisions API van OpenRouter (`POST /api/alpha/decisions`, "alpha"). Welk
+beslismodel het is, met zijn endpoint en databeleid, staat alleen in `BESLIS_REGISTRATIE` in de
+registratie (en de aanbieder in `docs/subverwerkers.md`); de terugval is het licht-model van het beleid. Omdat dat een
+ander protocol is, valt de AANROEPER terug: bij een fout, een weigering of een antwoord dat niet bij
+de vraag past, draait hij zijn bestaande pad op `callNiveau("licht")`. `callBeslissen` (router) en
+`callBeslissing` (client, de tweede en laatste fetch naar OpenRouter) doen geen terugval zelf.
+
+- Vorm van verzoek en antwoord, met de bronnen en wat NIET gedocumenteerd is: `lib/analysis/beslis-api.ts`.
+  Er komt geen reden mee ("Decisions models do not emit ... explanations"). Alles wat niet precies
+  klopt is `ongeldig`, nooit "nee". De drempel is 0,8 (cascaderecept); onder de drempel volgt de
+  code het label niet.
+- **Zoektermen** (`lib/analysis/zoekterm-beslisser.ts`): `ZOEKTERMEN_BESLISSER=beslismodel` laat per
+  zoekterm een label kiezen uit `relevant`, `irrelevant_negatief`, `merk`, `concurrent`, `twijfel`
+  (per term, zoals het classificatierecept, niet per batch), met een vast oordeel per label; daarna
+  draaien de vangrails en de rest van de route ongewijzigd. Leeg, `model` of een typefout: het
+  huidige modelpad (`lib/analysis/zoekterm-modelpad.ts`, uit de route gehaald, ongewijzigd). De keuze
+  per batch is `beoordeelZoektermBatch`; standaard roept die alleen het modelpad aan, met de hele batch.
+  Het beslispad blijft binnen de `maxDuration` van de route: één poging per term met 5 s time-out,
+  een totaalbudget per run (`BESLIS_BUDGET_MS`, 60 s, gedeeld door alle batches) en een
+  stroomonderbreker (na 3 mislukte beslissingen op rij, of meteen bij 401/403/402-tegoed): daarna gaat
+  alles van die run via het modelpad. Retry-After is begrensd op 10 s (`BESLIS_MAX_WACHT_MS`).
+- **Geverifieerde cascade** (`lib/analysis/geverifieerde-cascade.ts`): `draaiMetCascade` draait een
+  stap op een goedkoop niveau, laat het beslismodel toetsen aan een getypt criterium
+  (`CASCADE_CRITERIA`: alleen getallen uit de invoer, beantwoordt de vraag) en draait alleen bij iets
+  anders dan een expliciete goedkeuring (>= 0,8) het hogere niveau. Alleen met `LLM_CASCADE=aan`;
+  standaard één aanroep op het hogere niveau, zoals vandaag. Geen stap in productie gebruikt hem nog.
+- **llm_usage**: een beslissing logt met `usageUitBeslissing`, `call_label` `beslissen` en `niveau`
+  LEEG: de check `llm_usage_niveau_check` (migratie 113) kent alleen licht/midden/zwaar, en een insert
+  met `beslissen` zou stil falen. Wil je het als niveau zien: eerst die check verruimen.
+- **Endpoints**: `lib/analysis/__model_registratie_test.ts` legt elk model uit de registratie (ook
+  `beslissen`, terugvallen en proefkandidaten) tegen `lib/analysis/zdr-momentopname.json`, een
+  uitsnede van `GET https://openrouter.ai/api/v1/endpoints/zdr`. Nieuw model: eerst die lijst, dan de
+  momentopname bijwerken (alleen de modellen uit de registratie, per aanbieder `safety_retention`).
+- Subverwerker: de aanbieder van het beslismodel staat in `docs/subverwerkers.md`. Pas aanzetten na
+  de proefbank en een besluit.
+
 ### De proefbank
 
 `scripts/proefbank.ts` (kern in `lib/eval/proefbank.ts`) legt per niveau een kandidaat naast het huidige
@@ -428,6 +468,24 @@ per stap en herhaling één bestand met ALLE deelnemers van dat niveau onder ges
 zonder modelnaam: per paar een bestand liet de tekst van het huidige model in elk paar terugkomen. De
 sleutel staat ernaast in `sleutel-blind.json`. Lees de blinde map vóór het rapport, want `rapport.json`
 noemt de deelnemers.
+
+**Het beslisniveau op de proefbank** (`lib/eval/beslis-proefbank.ts`, zelfde kostenrem en lopende rem):
+
+```
+tsx --tsconfig ./tsconfig.json scripts/proefbank.ts --zoektermen-vastleggen /tmp/zoektermen.json   # geen kosten
+tsx --tsconfig ./tsconfig.json scripts/proefbank.ts --zoektermen [--zoektermen-fixture pad.json] [--deelnemers model,beslismodel] --bevestig-kosten --max-euro 1
+tsx --tsconfig ./tsconfig.json scripts/proefbank.ts --cascade --sets <set> --bevestig-kosten --max-euro 5
+```
+
+De zoektermproef legt het modelpad en het beslismodelpad (met zijn terugval) op dezelfde termen en
+scoort tegen `lib/eval/zoekterm-referentie.ts`: gelabelde demo-termen met een bron per label (S20
+zoektermvervuiling, S19 "kas kopen tweedehands" = twijfel, de verspillende termen zoals "hydroponics
+diy home", de goede en de merktermen ernaast). Per label precisie en recall, VALSE NEGATIVES (een term
+die geen negative hoort te zijn als `irrelevant_negatief`), ook NA de vangrails, gemiste negatives,
+kosten en duur. De demo-context is een reconstructie (de route leest Google Ads live); een set uit
+een echte run in dezelfde vorm kan via `--zoektermen-fixture`. De cascadeproef speelt vastgelegde
+stappen (niet op licht) zonder en met cascade af en legt de productiecontrole en de kosten naast
+elkaar. Een term die bij het beslismodel terugvalt, telt mee in de kosten van het beslismodel.
 
 **Wat hij niet meet.** Elke stap krijgt de vastgelegde prompt, dus de uitkomst van de eerdere stappen uit
 de oorspronkelijke run: ketengedrag (een fout die doorwerkt) is niet gemeten. De acceptatie van de hele

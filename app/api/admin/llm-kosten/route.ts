@@ -13,7 +13,7 @@ import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { alleRijen } from "@/lib/analysis/db-veilig";
 import { bouwKostenOverzicht, vorigeMaandStart, type BureauRij, type KostenRij } from "@/lib/analysis/llm-kosten-overzicht";
 import { actiefDatabeleid } from "@/lib/analysis/llm-router";
-import { registratieOverzicht } from "@/lib/analysis/model-registratie";
+import { registratieOverzicht, beslisOverzicht } from "@/lib/analysis/model-registratie";
 
 export async function GET() {
   const auth = await requireCapability("user:manage");
@@ -39,6 +39,8 @@ export async function GET() {
       afgekapt,
       databeleid: beleid,
       niveaus: registratieOverzicht(beleid),
+      // Het beslisniveau apart: een ander protocol (Decisions API), en alleen achter een instelling.
+      beslissen: beslisOverzicht(beleid),
     });
   } catch (e) {
     return Response.json({ error: e instanceof Error ? e.message : String(e) }, { status: 500 });

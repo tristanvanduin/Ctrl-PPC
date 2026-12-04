@@ -1,0 +1,177 @@
+{
+ "bron": "GET https://openrouter.ai/api/v1/endpoints/zdr",
+ "opgehaald": "2026-12-04",
+ "toelichting": "Alleen de modellen uit lib/analysis/model-registratie.ts; per model de aanbieders (eerste deel van tag) en of het endpoint safety retention heeft. Vernieuwen: zie AGENTS.md, Modellen kiezen.",
+ "modellen": {
+  "deepseek/deepseek-v4.1-flash-1017": [
+   {
+    "aanbieder": "baseten",
+    "safety_retention": false
+   },
+   {
+    "aanbieder": "cloudflare",
+    "safety_retention": false
+   },
+   {
+    "aanbieder": "cohere",
+    "safety_retention": false
+   },
+   {
+    "aanbieder": "coreweave",
+    "safety_retention": false
+   },
+   {
+    "aanbieder": "crusoe",
+    "safety_retention": false
+   },
+   {
+    "aanbieder": "deepinfra",
+    "safety_retention": false
+   },
+   {
+    "aanbieder": "digitalocean",
+    "safety_retention": false
+   },
+   {
+    "aanbieder": "doubleword",
+    "safety_retention": false
+   },
+   {
+    "aanbieder": "featherless",
+    "safety_retention": false
+   },
+   {
+    "aanbieder": "fireworks",
+    "safety_retention": false
+   },
+   {
+    "aanbieder": "google-vertex",
+    "safety_retention": true
+   },
+   {
+    "aanbieder": "inceptron",
+    "safety_retention": false
+   },
+   {
+    "aanbieder": "inference-net",
+    "safety_retention": false
+   },
+   {
+    "aanbieder": "ionstream",
+    "safety_retention": false
+   },
+   {
+    "aanbieder": "makora",
+    "safety_retention": false
+   },
+   {
+    "aanbieder": "mistral",
+    "safety_retention": false
+   },
+   {
+    "aanbieder": "modal",
+    "safety_retention": false
+   },
+   {
+    "aanbieder": "morph",
+    "safety_retention": false
+   },
+   {
+    "aanbieder": "near-ai",
+    "safety_retention": false
+   },
+   {
+    "aanbieder": "nebius",
+    "safety_retention": false
+   },
+   {
+    "aanbieder": "parasail",
+    "safety_retention": false
+   },
+   {
+    "aanbieder": "pareto-inference",
+    "safety_retention": false
+   },
+   {
+    "aanbieder": "particle-ai",
+    "safety_retention": false
+   },
+   {
+    "aanbieder": "pearl-research",
+    "safety_retention": false
+   },
+   {
+    "aanbieder": "primalabs",
+    "safety_retention": false
+   },
+   {
+    "aanbieder": "primeintellect",
+    "safety_retention": false
+   },
+   {
+    "aanbieder": "reka",
+    "safety_retention": false
+   },
+   {
+    "aanbieder": "relace",
+    "safety_retention": false
+   },
+   {
+    "aanbieder": "river",
+    "safety_retention": false
+   },
+   {
+    "aanbieder": "sail-research",
+    "safety_retention": false
+   },
+   {
+    "aanbieder": "tenstorrent",
+    "safety_retention": false
+   },
+   {
+    "aanbieder": "together",
+    "safety_retention": false
+   },
+   {
+    "aanbieder": "venice",
+    "safety_retention": false
+   },
+   {
+    "aanbieder": "wafer",
+    "safety_retention": false
+   }
+  ],
+  "anthropic/claude-haiku-5.5": [
+   {
+    "aanbieder": "amazon-bedrock",
+    "safety_retention": false
+   },
+   {
+    "aanbieder": "google-vertex",
+    "safety_retention": false
+   }
+  ],
+  "anthropic/claude-sonnet-5.5": [
+   {
+    "aanbieder": "amazon-bedrock",
+    "safety_retention": false
+   },
+   {
+    "aanbieder": "google-vertex",
+    "safety_retention": false
+   }
+  ],
+  "google/gemini-3.7-flash": [
+   {
+    "aanbieder": "google-vertex",
+    "safety_retention": true
+   }
+  ],
+  "typesafe/jev-1.14": [
+   {
+    "aanbieder": "typesafe",
+    "safety_retention": false
+   }
+  ]
+ }
+}

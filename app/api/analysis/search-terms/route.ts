@@ -9,23 +9,17 @@ import {
   type GoogleAdsCredentials,
 } from "@/lib/api/google-ads";
 import { buildSearchTermAnalysisPrompt } from "@/lib/prompts/search-term-prompts";
-import { toPromptTable } from "@/lib/analysis/prompt-table";
-import { callNiveau } from "@/lib/analysis/llm-router";
-import { recordUsage, usageUitRespons } from "@/lib/analysis/o2-targets-cost";
+import { callNiveau, callBeslissen } from "@/lib/analysis/llm-router";
+import { recordUsage, usageUitRespons, usageUitBeslissing } from "@/lib/analysis/o2-targets-cost";
 import {
   getSupabase,
   getOpenRouterKey,
   fetchClientContext,
   fmt,
 } from "@/lib/analysis/helpers";
-import {
-  parseSearchTermBatch,
-  findMissingTerms,
-  SearchTermVerdictSchema,
-  type SearchTermVerdict,
-  type BatchResult,
-  type RunCoverage,
-} from "@/lib/schema/search-term-schema";
+import { type BatchResult, type RunCoverage } from "@/lib/schema/search-term-schema";
+import { zoektermBatchBericht, koppelModelOordelen, ZOEKTERM_BATCHGROOTTE, ZOEKTERM_MAX_TOKENS, type VerdictWithData } from "@/lib/analysis/zoekterm-modelpad";
+import { leesZoektermBeslisser, beoordeelZoektermBatch, nieuweBeslisBewaking, ZOEKTERMEN_BESLISSER_ENV } from "@/lib/analysis/zoekterm-beslisser";
 import { fixMojibake } from "@/lib/analysis/sanitize";
 import { applySearchTermGuardrails } from "@/lib/analysis/search-term-guardrails";
 import { saveSearchTermVerdictsAsHypotheses } from "@/lib/analysis/search-terms-to-hypotheses";
@@ -46,60 +40,11 @@ export const maxDuration = 300; // 5 minutes for full analysis with many batches
 
 // De batches draaien op niveau "licht" (callNiveau); het model kiest de registratie. model_used
 // in search_term_analysis is het model dat de respons noemt, niet een constante hier.
-const BATCH_SIZE = 100; // Smaller batches = less token overflow risk with enhanced schema
+const BATCH_SIZE = ZOEKTERM_BATCHGROOTTE; // Smaller batches = less token overflow risk with enhanced schema
 // De expliciete leesgrens van de GET: gelijk aan de oude, stille PostgREST-cap, maar nu
 // benoemd — het echte totaal komt uit count: "exact" en een afkap wordt gemeld.
 const GET_MAX_RIJEN = 1000;
 
-
-interface AiVerdict {
-  searchTerm: string;
-  relevanceScore: number;
-  verdict: string;
-  recommendedAction: string;
-  reason: string;
-}
-
-type VerdictWithData = SearchTermVerdict & {
-  campaignName: string;
-  adGroupName: string;
-  clicks: number;
-  cost: number;
-  conversions: number;
-  conversionsValue: number;
-  /** search_term_view.status (ADDED/EXCLUDED/NONE) — de vangrails weren dubbele uitsluitingen. */
-  status: string;
-};
-
-/**
- * Her-parse van de ruwe LLM-uitvoer, met EXACT dezelfde opschoning en validatie als
- * parseSearchTermBatch — maar dan mét de velden die het schema stript. Waarom dit bestaat
- * (sloop-audit 1 sep 2026): de verdict-merge sleutelde op alléén searchTerm, dus dezelfde term
- * in meerdere ad-groepen kreeg altijd de data van de eerste rij en de tegenspraak-vangrail
- * ("hier keep, daar negative") kon per constructie nooit vuren. We vragen het model daarom de
- * campaignName en adGroupName te echoën; het Zod-schema stript onbekende velden, dus die echo
- * halen we hier uit de ruwe items. Omdat beide parses dezelfde array in dezelfde volgorde
- * doorlopen en op hetzelfde schema filteren, hoort item i hier exact bij verdict i.
- */
-function geldigeRuweItems(raw: string): Array<Record<string, unknown>> {
-  let text = raw.trim();
-  if (text.startsWith("```")) {
-    text = text.replace(/^```(?:json)?\s*/, "").replace(/\s*```$/, "");
-  }
-  if (!text.startsWith("[")) {
-    const arrayMatch = text.match(/\[[\s\S]*\]/);
-    if (!arrayMatch) return [];
-    text = arrayMatch[0];
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text);
-  } catch {
-    return [];
-  }
-  if (!Array.isArray(parsed)) return [];
-  return parsed.filter((item): item is Record<string, unknown> => SearchTermVerdictSchema.safeParse(item).success);
-}
 
 // ── GET: Fetch cached analysis results ─────────────────────────────────────
 
@@ -370,32 +315,22 @@ ${productList || "Geen productdata beschikbaar"}`;
     // Het model dat de batches werkelijk bediende (de respons meldt het), voor model_used. Bij
     // een terugval in een deel van de batches staat hier het laatst geziene.
     let bedienendModel: string | null = null;
+    // Per oordeel het model dat het gaf: met het beslismodel kan een run beide wegen bevatten.
+    const modelVan = new WeakMap<object, string>();
+    const { beslisser, onleesbaar } = leesZoektermBeslisser();
+    if (onleesbaar) logger.warn(`[search-terms] ${ZOEKTERMEN_BESLISSER_ENV}="${onleesbaar}" is geen model of beslismodel; het modelpad draait.`);
 
     async function processBatch(batch: typeof searchTerms, batchNum: number, isRetry: boolean = false): Promise<VerdictWithData[]> {
-      const inputTermNames = batch.map((t) => t.searchTerm);
-      const termsJson = batch.map((t) => ({
-        searchTerm: t.searchTerm,
-        campaignName: t.campaignName,
-        adGroupName: t.adGroupName,
-        clicks: t.clicks,
-        cost: Math.round(t.cost * 100) / 100,
-        conversions: t.conversions,
-        conversionsValue: Math.round(t.conversionsValue * 100) / 100,
-      }));
-
-      const userMessage = `${contextBlock}
-
-## Zoektermen om te beoordelen (batch ${batchNum})
-${toPromptTable(termsJson)}
-
-BELANGRIJK voor de koppeling: neem in ELK output-item naast "searchTerm" ook "campaignName" en "adGroupName" LETTERLIJK over uit de invoerrij hierboven. Dezelfde zoekterm kan in meerdere ad-groepen voorkomen en elk voorkomen verdient een eigen oordeel; zonder deze twee velden is jouw oordeel niet aan de juiste rij te koppelen.`;
+      // Het bericht en de koppeling staan in lib/analysis/zoekterm-modelpad.ts, zodat de proefbank
+      // precies deze aanroep afspeelt.
+      const userMessage = zoektermBatchBericht(contextBlock, batch, batchNum);
 
       try {
         const response = await callNiveau("licht", {
           apiKey: apiKey!,
           systemPrompt,
           userMessage,
-          maxTokens: 8192,
+          maxTokens: ZOEKTERM_MAX_TOKENS,
           label: `search-terms-batch-${batchNum}`,
         });
         bedienendModel = response.model;
@@ -416,61 +351,25 @@ BELANGRIJK voor de koppeling: neem in ELK output-item naast "searchTerm" ook "ca
 
         const rawOutput = fixMojibake(response.output);
 
-        // Parse with Zod validation (partial recovery)
-        const parseResult = parseSearchTermBatch(rawOutput);
+        // Parse with Zod validation (partial recovery), en koppel elk oordeel aan zijn rij.
+        const koppeling = koppelModelOordelen(rawOutput, batch);
 
-        if (!parseResult.success && !isRetry) {
+        if (!koppeling.success && !isRetry) {
           // Retry once on complete parse failure
           logger.warn(`[search-terms] Batch ${batchNum} parse failed, retrying...`);
           return processBatch(batch, batchNum, true);
         }
 
-        if (parseResult.errors.length > 0) {
-          logger.warn(`[search-terms] Batch ${batchNum}: ${parseResult.errors.length} validation errors, ${parseResult.verdicts.length} valid`);
+        if (koppeling.errors.length > 0) {
+          logger.warn(`[search-terms] Batch ${batchNum}: ${koppeling.errors.length} validation errors, ${koppeling.results.length} valid`);
         }
 
         // Detect missing terms
-        const missing = findMissingTerms(inputTermNames, parseResult.verdicts);
-        if (missing.length > 0 && !isRetry) {
-          logger.warn(`[search-terms] Batch ${batchNum}: ${missing.length} terms missing from LLM output`);
+        if (koppeling.missing.length > 0 && !isRetry) {
+          logger.warn(`[search-terms] Batch ${batchNum}: ${koppeling.missing.length} terms missing from LLM output`);
         }
 
-        // Merge verdicts with original performance data.
-        //
-        // Sleutel op (searchTerm, campaignName, adGroupName), niet op term alleen (sloop-audit
-        // 1 sep 2026): dezelfde term in meerdere ad-groepen kreeg anders altijd de data van de
-        // eerste rij, waardoor de tegenspraak-vangrail nooit kon vuren. De drievoudige sleutel
-        // komt uit de geëchode velden in de ruwe uitvoer (zie geldigeRuweItems); alleen bij een
-        // UNIEK zoektermvoorkomen in de batch is term-alleen nog een veilige terugval. Geen
-        // veilige koppeling → het oordeel telt als missing, niet als gok.
-        const ruweItems = geldigeRuweItems(rawOutput);
-        const echoKlopt = ruweItems.length === parseResult.verdicts.length;
-        const results: VerdictWithData[] = [];
-        parseResult.verdicts.forEach((verdict, index) => {
-          const kandidaten = batch.filter((t) => t.searchTerm === verdict.searchTerm);
-          let original: (typeof batch)[number] | undefined;
-          if (kandidaten.length === 1) {
-            original = kandidaten[0];
-          } else if (kandidaten.length > 1 && echoKlopt) {
-            const echo = ruweItems[index];
-            original = kandidaten.find((t) => t.campaignName === echo.campaignName && t.adGroupName === echo.adGroupName);
-          }
-          if (!original) return;
-          results.push({
-            searchTerm: verdict.searchTerm,
-            relevanceScore: verdict.relevanceScore,
-            verdict: verdict.verdict,
-            recommendedAction: verdict.recommendedAction,
-            reason: verdict.reason,
-            campaignName: original.campaignName,
-            adGroupName: original.adGroupName,
-            clicks: original.clicks,
-            cost: original.cost,
-            conversions: original.conversions,
-            conversionsValue: original.conversionsValue,
-            status: original.status,
-          });
-        });
+        const results = koppeling.results;
 
         batchResults.push({
           batchNum,
@@ -496,6 +395,47 @@ BELANGRIJK voor de koppeling: neem in ELK output-item naast "searchTerm" ook "ca
       }
     }
 
+    // De keuze per batch staat in lib/analysis/zoekterm-beslisser.ts (beoordeelZoektermBatch):
+    // standaard (model) precies processBatch met de hele batch, zoals vóór de instelling. Met
+    // ZOEKTERMEN_BESLISSER=beslismodel eerst per term het beslismodel, onder één gedeelde bewaking
+    // (budget en stroomonderbreker voor de hele run), en daarna processBatch met de rest.
+    const beslisBewaking = nieuweBeslisBewaking();
+    async function beoordeelBatch(batch: typeof searchTerms, batchNum: number): Promise<VerdictWithData[]> {
+      const b = await beoordeelZoektermBatch({
+        beslisser,
+        batch,
+        batchNum,
+        contextBlok: contextBlock,
+        apiKey: apiKey!,
+        label: `search-terms-beslis-${batchNum}`,
+        modelpad: (rijen, n) => processBatch(rijen, n),
+        beslis: (o) => callBeslissen(o),
+        bewaking: beslisBewaking,
+      });
+      // Elke respons is afgerekend, ook een met een ongeldig antwoord.
+      if (supabase) {
+        for (const r of b.responsen) {
+          void recordUsage(supabase, {
+            runKey: `search-terms-${clientId}-${analysisDate}`,
+            clientId,
+            channel: "google_ads",
+            sopType: "search_terms",
+            stepLabel: `Search terms batch ${batchNum}`,
+            callLabel: "beslissen",
+            ...usageUitBeslissing(r),
+          });
+        }
+      }
+      if (b.beslisModel) for (const v of b.beslist) modelVan.set(v, b.beslisModel);
+      if (b.beslist.length > 0) {
+        batchResults.push({ batchNum, inputCount: b.beslist.length, outputCount: b.beslist.length, failedCount: 0, retried: false, success: true });
+      }
+      if (b.terugval.length > 0) {
+        logger.warn(`[search-terms] Batch ${batchNum}: ${b.terugval.length} van ${batch.length} termen zonder bruikbare beslissing, via het modelpad. Eerste reden: ${b.terugval[0].reden}`);
+      }
+      return [...b.beslist, ...b.viaModelpad];
+    }
+
     // Build batches
     const batches: { batch: typeof searchTerms; num: number }[] = [];
     for (let i = 0; i < searchTerms.length; i += BATCH_SIZE) {
@@ -506,7 +446,7 @@ BELANGRIJK voor de koppeling: neem in ELK output-item naast "searchTerm" ook "ca
     const allVerdicts: VerdictWithData[] = [];
     for (let i = 0; i < batches.length; i += CONCURRENCY) {
       const wave = batches.slice(i, i + CONCURRENCY);
-      const waveResults = await Promise.all(wave.map((b) => processBatch(b.batch, b.num)));
+      const waveResults = await Promise.all(wave.map((b) => beoordeelBatch(b.batch, b.num)));
       for (const results of waveResults) {
         allVerdicts.push(...results);
       }
@@ -552,7 +492,7 @@ BELANGRIJK voor de koppeling: neem in ELK output-item naast "searchTerm" ook "ca
         verdict: v.verdict,
         recommended_action: v.recommendedAction,
         reason: v.reason,
-        model_used: bedienendModel ?? "onbekend",
+        model_used: modelVan.get(v) ?? bedienendModel ?? "onbekend",
       }));
 
       // Insert in chunks of 100 (Supabase limit)

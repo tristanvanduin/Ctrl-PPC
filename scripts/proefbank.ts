@@ -29,16 +29,32 @@
 //   Fixtures vastleggen (een VERSE analyse van een demo-klant, kost geld; alleen tegen localhost):
 //     ... --vastleggen --cadans weekly|biweekly|monthly|synthese --kanaal google_ads [--klant demo-greentech] --bevestig-kosten
 //
+//   HET BESLISNIVEAU (lib/eval/beslis-proefbank.ts), met dezelfde kostenrem:
+//     ... --zoektermen-vastleggen pad.json     de demo-zoektermset met referentie (geen aanroep, geen kosten)
+//     ... --zoektermen [--zoektermen-fixture pad.json] [--deelnemers model,beslismodel] --bevestig-kosten --max-euro 1
+//                                    huidig modelpad tegen het beslismodel, gescoord op de referentielijst
+//                                    (zoekterm-referentie.ts): precisie/recall per label, valse negatives, kosten, duur
+//     ... --cascade --sets <set> --bevestig-kosten --max-euro 5
+//                                    vastgelegde stappen met en zonder geverifieerde cascade
+//
 // Zonder --bevestig-kosten roept dit script nooit een model aan.
 
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { getSupabase, getOpenRouterKey } from "../lib/analysis/helpers";
-import { callProefModel, actiefDatabeleid } from "../lib/analysis/llm-router";
+import { callProefModel, callBeslissen, actiefDatabeleid } from "../lib/analysis/llm-router";
 import { recordUsage } from "../lib/analysis/o2-targets-cost";
-import { DATABELEIDEN, NIVEAUS, type Databeleid, type Niveau } from "../lib/analysis/model-registratie";
-import { voerProefbankUit, vastlegVerzoek, type FixtureLezer } from "../lib/eval/proefbank";
+import { DATABELEIDEN, NIVEAUS, niveauInstelling, type Databeleid, type Niveau } from "../lib/analysis/model-registratie";
+import { voerProefbankUit, vastlegVerzoek, laadFixturesUitBestand, laadFixturesUitDb, type FixtureLezer } from "../lib/eval/proefbank";
+import {
+  leesZoektermFixture,
+  voerCascadeProefUit,
+  voerZoektermProefUit,
+  zoektermFixtureUitDemo,
+  type BeslisProefDeps,
+  type ZoektermDeelnemer,
+} from "../lib/eval/beslis-proefbank";
 
 for (const regel of (() => { try { return readFileSync(".env.local", "utf8").split("\n"); } catch { return []; } })()) {
   const i = regel.indexOf("=");
@@ -130,4 +146,64 @@ async function afspelen(): Promise<void> {
   process.exit(uitkomst.code);
 }
 
-(heeft("vastleggen") ? vastleggen() : afspelen()).catch((e) => stop(e instanceof Error ? e.message : String(e)));
+/** De publieke lijsten voor de schatting: gratis, zonder sleutel, of een opgeslagen kopie. */
+async function publiekeLijst(optie: string, url: string): Promise<unknown> {
+  const pad = arg(optie);
+  if (pad) return JSON.parse(readFileSync(pad, "utf8"));
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(`${url} ophalen faalde (${r.status}); geef --${optie} pad.json.`);
+  return r.json();
+}
+
+async function beslisniveau(): Promise<void> {
+  const beleidArg = arg("beleid");
+  if (beleidArg && !DATABELEIDEN.includes(beleidArg as Databeleid)) stop(`--beleid kent ${DATABELEIDEN.join(", ")}.`);
+  const beleid = (beleidArg as Databeleid | null) ?? actiefDatabeleid();
+  const herhalingen = Number(arg("herhalingen") ?? "3");
+  if (!Number.isInteger(herhalingen) || herhalingen < 1) stop("--herhalingen moet een positief geheel getal zijn.");
+  const maxEuroArg = arg("max-euro");
+  const bevestigd = heeft("bevestig-kosten");
+  const apiKey = getOpenRouterKey() ?? "";
+  if (bevestigd && !apiKey) stop("OPENROUTER_API_KEY ontbreekt.");
+  const supabase = getSupabase();
+  const uitMap = arg("uit") ?? join(tmpdir(), `proefbank-beslis-${new Date().toISOString().replace(/[:.]/g, "-")}`);
+  const o = { beleid, herhalingen, maxEuro: maxEuroArg === null ? null : Number(maxEuroArg.replace(",", ".")), bevestigd, uitMap };
+  const deps: BeslisProefDeps = {
+    // Een niveau zonder terugval: het hoofdmodel van dat niveau onder het beleid, zoals de registratie het draait.
+    roepNiveau: (niveau, opts) => callProefModel({ model: niveauInstelling(niveau, beleid).hoofd.model, niveau, beleid }, opts),
+    beslis: (opts) => callBeslissen({ ...opts, beleid }),
+    apiKey,
+    registreer: supabase ? (rij) => recordUsage(supabase, rij) : undefined,
+    modellijst: () => publiekeLijst("modellijst", "https://openrouter.ai/api/v1/models"),
+    zdrLijst: () => publiekeLijst("zdrlijst", "https://openrouter.ai/api/v1/endpoints/zdr"),
+    schrijf: (pad, inhoud) => { mkdirSync(dirname(pad), { recursive: true }); writeFileSync(pad, inhoud); },
+    log: (regel) => console.log(regel),
+    datum: () => new Date(),
+  };
+  if (heeft("zoektermen")) {
+    const pad = arg("zoektermen-fixture");
+    const fx = pad ? leesZoektermFixture(JSON.parse(readFileSync(pad, "utf8"))) : zoektermFixtureUitDemo(new Date());
+    const deelnemers = (arg("deelnemers") ?? "model,beslismodel").split(",").map((d) => d.trim());
+    if (deelnemers.some((d) => d !== "model" && d !== "beslismodel")) stop("--deelnemers kent model en beslismodel.");
+    process.exit((await voerZoektermProefUit(fx, deelnemers as ZoektermDeelnemer[], o, deps)).code);
+  }
+  const bestand = arg("fixtures-bestand");
+  const sets = (arg("sets") ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+  const geladen = bestand ? laadFixturesUitBestand(bestand) : supabase && sets.length > 0 ? await laadFixturesUitDb(supabase as unknown as FixtureLezer, sets) : { fixtures: [], afgewezen: [] };
+  for (const a of geladen.afgewezen) console.log(`Niet meegenomen: ${a}`);
+  process.exit((await voerCascadeProefUit(geladen.fixtures, o, deps)).code);
+}
+
+function zoektermenVastleggen(): void {
+  const pad = arg("zoektermen-vastleggen");
+  if (!pad) stop("--zoektermen-vastleggen pad.json");
+  const fx = zoektermFixtureUitDemo(new Date());
+  mkdirSync(dirname(pad!), { recursive: true });
+  writeFileSync(pad!, JSON.stringify(fx, null, 2));
+  console.log(`Zoektermset ${fx.set} (${fx.rijen.length} termen, met referentie) in ${pad}. Afspelen: --zoektermen --zoektermen-fixture ${pad}`);
+}
+
+const modus = heeft("zoektermen-vastleggen") ? async () => zoektermenVastleggen()
+  : heeft("zoektermen") || heeft("cascade") ? beslisniveau
+  : heeft("vastleggen") ? vastleggen : afspelen;
+modus().catch((e) => stop(e instanceof Error ? e.message : String(e)));
