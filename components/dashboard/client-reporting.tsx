@@ -45,6 +45,8 @@ interface ReportData {
   countrySections?: CountrySection[];
   channelSections?: ChannelSection[];
   reportId?: string | null;
+  /** Secties zonder modeltekst (app/api/client-reports/route.ts). */
+  ontbrekendeTekst?: { sectie: string; reden: string }[];
 }
 interface ReportSummary { id: string; report_date: string; report_month: number; report_year: number; title: string; status: string; created_at: string }
 
@@ -412,6 +414,21 @@ export function ClientReporting({ clientId }: { clientId: string }) {
               <button onClick={() => { setReport(null); setReportId(null); fetchReports().then(setReports); }} className="text-micro font-medium px-2 py-1 rounded-md border border-border text-muted-foreground hover:bg-gray-50">Terug</button>
             </div>
           </div>
+
+          {/* Secties zonder modeltekst: hardop, vóór het rapport naar de klant gaat
+              (lib/client-reports/sectie-tekst.ts). De cijfers in die secties kloppen wel. */}
+          {report.ontbrekendeTekst && report.ontbrekendeTekst.length > 0 && (
+            <div role="status" className="rounded-xl border border-amber-200 bg-amber-50 px-5 py-3 text-meta text-amber-800">
+              <p className="font-medium">
+                {report.ontbrekendeTekst.length === 1 ? "Eén sectie kreeg" : `${report.ontbrekendeTekst.length} secties kregen`} geen tekst van het model. Vul die zelf aan of genereer het rapport opnieuw.
+              </p>
+              <ul className="mt-1 list-disc pl-5">
+                {report.ontbrekendeTekst.map((o) => (
+                  <li key={o.sectie}><span className="font-medium">{o.sectie}</span>: {o.reden}</li>
+                ))}
+              </ul>
+            </div>
+          )}
 
           {/* ── KPI Summary Cards ── */}
           <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3">

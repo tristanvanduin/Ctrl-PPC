@@ -287,6 +287,162 @@ function BenchmarkSectie() {
   );
 }
 
+// ── Kosten AI-verbruik ──────────────────────────────────────────────────────
+//
+// Wat de modelaanroepen kosten, deze en vorige maand, per bureau en per niveau en stap. Alleen
+// rijen met kosten_bron 'openrouter' zijn afgerekende bedragen; al het andere (de oude
+// prijstabel, en alles zolang migratie 113 niet gedraaid is) staat er als geschat bij. Het budgetsignaal komt uit agencies.llm_maandbudget_eur (migratie 113); leeg is
+// geen signaal. Een signaal, geen blokkade: dat blijft LLM_MAAND_PLAFOND_EUR.
+
+interface KostenBedragen { dezeMaand: number; vorigeMaand: number; aanroepen: number; zonderBedrag: number; geschat: number; vorigeMaandGeschat: number }
+interface KostenBureau extends KostenBedragen {
+  agencyId: string | null; naam: string; budget: number | null;
+  signaal: "geen_budget" | "ruim" | "bijna" | "over"; aandeel: number | null;
+}
+interface KostenGroep extends KostenBedragen { sleutel: string }
+interface KostenData {
+  dezeMaand: string; vorigeMaand: string; totaal: KostenBedragen;
+  bureaus: KostenBureau[]; perNiveau: KostenGroep[]; perStap: KostenGroep[];
+  afgekapt: boolean; databeleid: "strikt" | "safety_retention";
+  niveaus: { niveau: string; hoofd: { model: string; aanbieder: string }; terugval: { model: string; aanbieder: string } }[];
+}
+
+const euro = (v: number) => `€ ${v.toLocaleString("nl-NL", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const SIGNAAL_LICHT: Record<KostenBureau["signaal"], Licht> = { geen_budget: "onbekend", ruim: "groen", bijna: "amber", over: "rood" };
+const SIGNAAL_TEKST: Record<KostenBureau["signaal"], string> = { geen_budget: "Geen budget", ruim: "Binnen budget", bijna: "Bijna op", over: "Over budget" };
+
+function KostenTabel({ titel, rijen, data }: { titel: string; rijen: KostenGroep[]; data: KostenData }) {
+  return (
+    <div className="min-w-0">
+      <h3 className="mb-1 text-body font-semibold text-brand-gray">{titel}</h3>
+      <div className="overflow-x-auto">
+        <table className="w-full text-meta">
+          <thead>
+            <tr className="text-left text-muted-foreground">
+              <th className="py-1 pr-2 font-medium"></th>
+              <th className="py-1 pr-2 text-right font-medium">{data.dezeMaand}</th>
+              <th className="py-1 text-right font-medium">{data.vorigeMaand}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rijen.map((r) => (
+              <tr key={r.sleutel} className="border-t border-border">
+                <td className="max-w-[14rem] truncate py-1 pr-2 text-brand-gray" title={r.sleutel}>{r.sleutel}</td>
+                <td className="py-1 pr-2 text-right tabular-nums">{euro(r.dezeMaand)}</td>
+                <td className="py-1 text-right tabular-nums text-muted-foreground">{euro(r.vorigeMaand)}</td>
+              </tr>
+            ))}
+            {rijen.length === 0 && (
+              <tr><td colSpan={3} className="py-1 text-muted-foreground">Nog geen verbruik.</td></tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+function AiKostenSectie() {
+  const [data, setData] = useState<KostenData | null>(null);
+  const [fout, setFout] = useState<string | null>(null);
+  const [anoniem, setAnoniem] = useState(false);
+
+  useEffect(() => {
+    let afgebroken = false;
+    (async () => {
+      try {
+        const res = await fetch("/api/admin/llm-kosten");
+        const body = await res.json();
+        if (afgebroken) return;
+        if (res.status === 401 || res.status === 403) { setAnoniem(true); return; }
+        if (!res.ok) { setFout(body?.error ?? `Fout ${res.status}`); return; }
+        setData(body as KostenData);
+      } catch (e) {
+        if (!afgebroken) setFout(e instanceof Error ? e.message : String(e));
+      }
+    })();
+    return () => { afgebroken = true; };
+  }, []);
+
+  if (!data && !fout && !anoniem) return null;
+
+  return (
+    <section className="mb-8">
+      <h2 className="mb-1 text-title font-semibold text-brand-gray">Kosten AI-verbruik</h2>
+      <p className="mb-3 text-meta text-muted-foreground">
+        Wat de modelaanroepen kostten. Alleen aanroepen waarvan OpenRouter het bedrag meldde, zijn
+        afgerekend; de rest is een schatting uit een prijstabel en staat als &ldquo;geschat&rdquo; bij het
+        totaal (alle rijen van vóór de modelregistratie, en alles zolang migratie 113 niet gedraaid
+        is). Een model wisselen gebeurt in de registratie, en pas na de proefbank.
+      </p>
+
+      {fout && <p className="mb-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-meta text-red-700">{fout}</p>}
+      {anoniem && (
+        <p className="mb-3 rounded-lg border border-border bg-gray-50/70 px-3 py-2 text-meta text-muted-foreground">
+          Deze cijfers zijn alleen zichtbaar als beheerder. Log in om ze te zien.
+        </p>
+      )}
+
+      {data && (
+        <>
+          <div className="mb-3 flex flex-wrap items-baseline gap-x-4 gap-y-1 text-meta text-muted-foreground">
+            <span>Totaal {data.dezeMaand}: <span className="font-semibold tabular-nums text-brand-gray">{euro(data.totaal.dezeMaand)}</span></span>
+            <span>{data.vorigeMaand}: <span className="tabular-nums">{euro(data.totaal.vorigeMaand)}</span>
+              {data.totaal.vorigeMaandGeschat > 0 && <> (waarvan geschat: {euro(data.totaal.vorigeMaandGeschat)})</>}
+            </span>
+            {data.totaal.geschat > 0 && <span>waarvan geschat: {euro(data.totaal.geschat)}</span>}
+            {data.totaal.zonderBedrag > 0 && <span>{data.totaal.zonderBedrag} aanroepen zonder bedrag (het totaal is een ondergrens)</span>}
+            {data.afgekapt && <span className="text-amber-800">meer dan 200.000 rijen: het totaal is onvolledig</span>}
+          </div>
+
+          <div className="mb-4 grid gap-2 sm:grid-cols-2">
+            {data.bureaus.map((b) => {
+              const st = LICHT_STIJL[SIGNAAL_LICHT[b.signaal]];
+              return (
+                <div key={b.agencyId ?? "zonder"} className={`min-w-0 rounded-lg border p-3 ${st.rand} ${st.vlak}`}>
+                  <div className="flex items-center gap-2">
+                    <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${st.punt}`} />
+                    <span className="truncate text-body font-semibold text-brand-gray">{b.naam}</span>
+                    <span className={`ml-auto shrink-0 text-micro font-medium ${st.tekst}`}>{SIGNAAL_TEKST[b.signaal]}</span>
+                  </div>
+                  <div className="mt-1.5 flex flex-wrap items-baseline gap-x-2">
+                    <span className="text-xl font-semibold tabular-nums text-brand-gray">{euro(b.dezeMaand)}</span>
+                    <span className="text-meta text-muted-foreground">vorige maand {euro(b.vorigeMaand)}</span>
+                  </div>
+                  <p className="mt-1 text-micro text-muted-foreground">
+                    {b.budget != null
+                      ? `${Math.round((b.aandeel ?? 0) * 100)}% van het budget van ${euro(b.budget)}`
+                      : "geen budget ingesteld"}
+                    {` · ${b.aanroepen} aanroepen`}
+                    {b.geschat > 0 && ` · waarvan geschat ${euro(b.geschat)}`}
+                  </p>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="mb-4 grid gap-4 md:grid-cols-2">
+            <KostenTabel titel="Per niveau" rijen={data.perNiveau} data={data} />
+            <KostenTabel titel="Per stap (top 15)" rijen={data.perStap.slice(0, 15)} data={data} />
+          </div>
+
+          <h3 className="mb-1 text-body font-semibold text-brand-gray">
+            Modellen per niveau <span className="font-normal text-muted-foreground">(databeleid: {data.databeleid === "strikt" ? "strikt" : "safety retention toegestaan"})</span>
+          </h3>
+          <ul className="space-y-1 text-meta">
+            {data.niveaus.map((n) => (
+              <li key={n.niveau} className="min-w-0 break-words">
+                <span className="font-medium text-brand-gray">{n.niveau}</span>: {n.hoofd.model}
+                <span className="text-muted-foreground"> ({n.hoofd.aanbieder}), terugval {n.terugval.model} ({n.terugval.aanbieder})</span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </section>
+  );
+}
+
 // ── Whitelabel per bureau ────────────────────────────────────────────────
 //
 // De aan/uitknop voor migratie 068: welk bureau mag een eigen logo uploaden in plaats van het
@@ -505,6 +661,8 @@ export default function AdminPage() {
       </p>
 
       <AdoptieSectie />
+
+      <AiKostenSectie />
 
       <WhitelabelSectie />
 

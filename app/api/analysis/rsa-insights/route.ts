@@ -16,8 +16,8 @@
 
 import { NextRequest } from "next/server";
 import { getOpenRouterKey, fetchClientContext, saveAnalysisOutputSection } from "@/lib/analysis/helpers";
-import { callLayer } from "@/lib/analysis/llm-router";
-import { recordUsage } from "@/lib/analysis/o2-targets-cost";
+import { callNiveau } from "@/lib/analysis/llm-router";
+import { recordUsage, usageUitRespons } from "@/lib/analysis/o2-targets-cost";
 import { analyzeRsaInsights, type RsaAssetRow } from "@/lib/analysis/rsa-insights-facts";
 import { saveRsaInsightsHypotheses } from "@/lib/analysis/standalone-to-hypotheses";
 import { buildRsaInsightsPrompt } from "@/lib/prompts/rsa-insights-prompt";
@@ -118,7 +118,7 @@ export async function POST(request: NextRequest) {
   const facts = analyzeRsaInsights(assetRows);
   const systemPrompt = buildRsaInsightsPrompt({ facts, goalsSection: clientCtx.goalsSection });
 
-  const response = await callLayer("narrative", {
+  const response = await callNiveau("zwaar", {
     apiKey,
     systemPrompt,
     userMessage: "Lever de RSA-copy-analyse met de geprioriteerde schrijfopdrachten voor de content-marketeer.",
@@ -139,10 +139,7 @@ export async function POST(request: NextRequest) {
     channel: "google_ads",
     sopType: SOP_TYPE,
     stepLabel: "RSA Copy Insights",
-    model: response.model,
-    promptTokens: response.promptTokens ?? 0,
-    cachedPromptTokens: response.cachedPromptTokens ?? 0,
-    completionTokens: response.completionTokens ?? 0,
+    ...usageUitRespons(response),
   });
 
   const { error: saveError } = await saveAnalysisOutputSection({

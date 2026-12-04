@@ -42,7 +42,7 @@ function tellend(sb: FakeSupabase): Record<string, number> {
   return tellingen;
 }
 function llm(output: string): () => Promise<OpenRouterResponse> {
-  return async () => ({ output, model: "fake-model", tokensUsed: 555, promptTokens: 400, completionTokens: 155, latencyMs: 300, retries: 0, cachedPromptTokens: 0, parseStatus: "ok" });
+  return async () => ({ output, model: "fake-model", tokensUsed: 555, promptTokens: 400, completionTokens: 155, latencyMs: 300, retries: 0, cachedPromptTokens: 0, parseStatus: "ok", kostenUsd: 0.0123, aanbieder: "TestAanbieder" });
 }
 const KLANTEN = [{ clientId: "client-a", clientName: "Broedservice" }, { clientId: "client-b", clientName: "Wobblez" }];
 function run(sb: FakeSupabase, extra: Partial<Parameters<typeof runPortfolioSynthesis>[0]> = {}) {
@@ -165,6 +165,14 @@ async function main() {
       check("dekking noemt beide klanten en het nieuwste verhaal", result.dekking.klantenMetVersVerhaal.length === 2 && result.dekking.nieuwsteVerhaal === "2026-08-10");
       check("opgeslagen in agency_analysis_output", (sb.tables["agency_analysis_output"] ?? []).length === 1);
     }
+
+    // De aanroep komt in llm_usage, met het niveau, het model en de werkelijke kosten uit de respons.
+    await new Promise((r) => setTimeout(r, 20));
+    const gebruik = (sb.tables["llm_usage"] ?? []) as Record<string, unknown>[];
+    check("llm_usage: één rij voor deze aanroep", gebruik.length === 1, JSON.stringify(gebruik));
+    check("llm_usage: niveau zwaar, model en aanbieder uit de respons", gebruik[0]?.niveau === "zwaar" && gebruik[0]?.model === "fake-model" && gebruik[0]?.aanbieder === "TestAanbieder", JSON.stringify(gebruik[0]));
+    check("llm_usage: de werkelijke kosten (usage.cost), niet een schatting", gebruik[0]?.cost_usd === 0.0123 && gebruik[0]?.kosten_bron === "openrouter", JSON.stringify(gebruik[0]));
+    check("llm_usage: sop_type portfolio_synthesis", gebruik[0]?.sop_type === "portfolio_synthesis" && gebruik[0]?.agency_id === BUREAU && gebruik[0]?.client_id === null, String(gebruik[0]?.sop_type));
     const sb2 = new FakeSupabase();
     sb2.seed("sop_analysis_output", [crossChannelRij("client-a", "A"), structuredRij("client-b", "monthly", "B")]);
     let fout: unknown = null;

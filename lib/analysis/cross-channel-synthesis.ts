@@ -45,8 +45,11 @@
 // samenvattingen of signalen staan worden vervangen door een neutrale markering en gerapporteerd.
 
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { callLayer } from "./llm-router";
-import { callOpenRouter, type OpenRouterRequest, type OpenRouterResponse } from "./openrouter-client";
+import { actiefDatabeleid, callNiveau } from "./llm-router";
+import { niveauKeten } from "./model-registratie";
+import { legAanroepVast, lopendeVastlegging } from "@/lib/eval/vastlegging";
+import { recordUsage, usageUitRespons } from "./o2-targets-cost";
+import type { OpenRouterRequest, OpenRouterResponse } from "./openrouter-client";
 import { saveAnalysisOutputSection } from "./helpers";
 import { eis } from "./db-veilig";
 import { extractGroundedNumbers, gateItemFields, gateUngroundedNumbers } from "./weekly-number-gate";
@@ -563,6 +566,11 @@ function ontbrekendTekst(o: OntbrekendKanaal): string {
     : `${label} (geen maandanalyse binnen ${CYCLUS_VENSTER_DAGEN} dagen; nooit gedraaid)`;
 }
 
+/** Het zichtbare antwoord van de synthese-aanroep. */
+export const SYNTHESE_MAX_TOKENS = 2000;
+/** Het stapnummer van de synthese in een fixture-set: los van de maandstappen (1-13, 71, 72, 200-203). */
+export const SYNTHESE_FIXTURE_STAP = 300;
+
 /** Orkestreert de volledige synthese: gate-checks, LLM-call, cijferpoort, opslaan. Geeft
  *  skipped=true terug (geen fout) als de synthese nog niet relevant of al gedaan is — dezelfde
  *  stijl als /api/analysis/cross-channel's eigen 409-gates, alleen hier als returnwaarde i.p.v.
@@ -580,11 +588,11 @@ export async function runCrossChannelSynthesis(opts: {
   analysisDate: string;
   periodStart: string;
   periodEnd: string;
-  /** Injectiepunt voor tests — zelfde patroon als callRouted/callLayer's eigen callFn-parameter.
+  /** Injectiepunt voor tests — zelfde patroon als callNiveau's eigen callFn-parameter.
    *  Standaard de echte OpenRouter-call. */
   callFn?: (req: OpenRouterRequest) => Promise<OpenRouterResponse>;
 }): Promise<RunSynthesisResult | SkippedSynthesisResult> {
-  const { supabase, apiKey, clientId, beschikbareKanalen, analysisDate, periodStart, periodEnd, callFn = callOpenRouter } = opts;
+  const { supabase, apiKey, clientId, beschikbareKanalen, analysisDate, periodStart, periodEnd, callFn } = opts;
 
   if (beschikbareKanalen.length < 2) {
     return { skipped: true, reason: `Synthese is pas relevant vanaf 2 gekoppelde kanalen (nu ${beschikbareKanalen.length}).` };
@@ -630,20 +638,49 @@ export async function runCrossChannelSynthesis(opts: {
     signalsRow?.analysis_date ? String(signalsRow.analysis_date) : null,
   );
 
-  const response = await callLayer("reasoning", {
+  const validChannels = [...ophaling.summaries.keys()];
+  // De cijferpoort-grond hangt alleen af van wat het model KREEG, dus staat hij vast vóór de call;
+  // zo kan de proefbank dezelfde poort op een kandidaat-uitkomst zetten.
+  const toegestaan = grondcijfersUitSamenvattingen(ophaling.summaries.values(), signalsText);
+
+  const verzoek = {
     apiKey,
     systemPrompt,
     userMessage,
     jsonMode: true,
-    maxTokens: 2000,
+    maxTokens: SYNTHESE_MAX_TOKENS,
     label: `cross-channel-synthesis-${clientId}`,
-  }, callFn);
+  };
+  const vastlegging = lopendeVastlegging();
+  if (vastlegging) {
+    const beleid = actiefDatabeleid();
+    const [hoofd] = niveauKeten("zwaar", beleid);
+    await legAanroepVast(supabase, vastlegging, {
+      runKey: `cross-channel-synthesis-${clientId}-${analysisDate}`,
+      step: SYNTHESE_FIXTURE_STAP,
+      payload: {
+        systemPrompt, userMessage, stepName: "Cross-channel synthese", sopType: SOP_TYPE, jsonMode: true, kind: "step",
+        clientId, niveau: "zwaar", databeleid: beleid,
+        model: hoofd.model, redeneren: hoofd.redeneren, ...(hoofd.negeer ? { negeer: hoofd.negeer } : {}),
+        maxTokens: SYNTHESE_MAX_TOKENS, jsonSchema: null, temperature: null, label: verzoek.label,
+        controle: { soort: "synthese", kanalen: validChannels, toegestaan },
+      },
+    });
+  }
+  const response = await callNiveau("zwaar", verzoek, callFn);
+  // Was niet gelogd: deze call stond buiten llm_usage en dus buiten het uitgavenplafond.
+  void recordUsage(supabase, {
+    runKey: `cross-channel-synthesis-${clientId}-${analysisDate}`,
+    clientId,
+    sopType: SOP_TYPE,
+    stepLabel: "Cross-channel synthese",
+    callLabel: `cross-channel-synthesis-${clientId}`,
+    ...usageUitRespons(response),
+  });
 
-  const validChannels = [...ophaling.summaries.keys()];
   const parsed = parseSynthesisOutput(response.output, validChannels);
   if (!parsed.parseOk) throw syntheseOnleesbaar(response.output);
 
-  const toegestaan = grondcijfersUitSamenvattingen(ophaling.summaries.values(), signalsText);
   const result = pasCijferpoortToe(parsed.result, toegestaan);
 
   // Race-rem: drie aanroepers (after() in de maandroutes, de UI-knop, de cron) kunnen kort na

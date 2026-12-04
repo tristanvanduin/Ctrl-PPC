@@ -66,58 +66,51 @@ Bron: https://openrouter.ai/api/v1/endpoints/zdr, de lijst van endpoints die ond
 in aanmerking komen, met per endpoint het veld `safety_retention`. Deze lijst verandert; draai
 hem opnieuw voordat dit in een contract komt.
 
-| Model in de routering | Waar gebruikt | Aanbieders onder ZDR | Safety Retention |
+Sinds 4 december 2026 staan de modellen op één plek: `lib/analysis/model-registratie.ts`, per
+niveau (licht, midden, zwaar) een hoofdmodel en een terugval bij een andere aanbieder, per
+databeleid (`LLM_DATABELEID`). Het beheerscherm (Gebruikersbeheer, "Kosten AI-verbruik") toont de
+actieve keuze. Stand bij het invoeren:
+
+| Model | Waar (niveau, beleid) | Aanbieders onder ZDR | Safety Retention |
 |---|---|---|---|
-| `google/gemini-3.7-flash` | `MODEL_CATALOG.strong`: alle stappen van de wekelijkse, tweewekelijkse en maandanalyse, de chat; reservemodel van triage, reasoning en narrative | Google (Vertex) | **ja, op elk endpoint** |
-| `google/gemini-2.5-flash` | `MODEL_CATALOG.crossFallback`: reservemodel van de analyseketen | **geen** | n.v.t. |
-| `google/gemini-2.5-flash-lite` | `MODEL_CATALOG.cheap`, primair model van de triagelaag (zoektermen, actiequeue) | **geen** | n.v.t. |
-| `x-ai/grok-4.6` | primair model van de reasoninglaag (kanaaloverstijgende synthese, portfoliosynthese) | xAI | nee |
-| `anthropic/claude-sonnet-5` | primair model van de narrativelaag (klantrapporten, budgetverdeling, kwaliteitsscore, vertoningsaandeel) | Google (Vertex), Amazon Bedrock | nee |
-| `anthropic/claude-opus-5` | primair model van de strategische laag (nu zonder aanroeper) | Google (Vertex), Amazon Bedrock | nee |
-| `openai/gpt-5.6-sol` | reservemodel van de strategische laag | OpenAI (Safety Retention), Azure (geen) | gemengd |
-| standaardmodel van de client (nu `google/gemini-3.7-flash`) of `META_VISION_MODEL` | Meta-creatives-analyse (`meta-creative-vision`): stuurt een **afbeelding van de advertentie** mee. Roept `callOpenRouter` direct aan, zonder keten | zonder `META_VISION_MODEL`: Google (Vertex) | zonder `META_VISION_MODEL`: **ja**. Onder "ZDR only" faalt deze analyse, zonder terugval |
-| vrij te kiezen in de request-body (`model`, `judge_model`) | `app/api/eval/replay` en `app/api/eval/compare` (evaluatie van modellen, met de prompts van echte analyses uit `eval_fixtures`) | elke aanbieder van het gekozen model die onder het beleid valt | hangt af van het model. Wie deze routes aanroept, kiest daarmee een subverwerker |
+| `google/gemini-3.7-flash` | hoofdmodel licht en midden onder `safety_retention` (de standaard) | Google (Vertex) | **ja, op elk endpoint**; onder `strikt` niet gebruikt |
+| `deepseek/deepseek-v4.1-flash-1017` | hoofdmodel licht en midden onder `strikt`; terugval licht en midden onder `safety_retention`; terugval zwaar onder beide | ruim veertig open endpoints (o.a. CoreWeave, DeepInfra, Fireworks, Together, Nebius, Mistral) | alleen Google Vertex; onder `strikt` met `provider.ignore` overgeslagen |
+| `anthropic/claude-haiku-5.5` | terugval licht en midden onder `strikt` | Google (Vertex), Amazon Bedrock | nee |
+| `anthropic/claude-sonnet-5.5` | hoofdmodel zwaar onder beide beleiden | Google (Vertex), Amazon Bedrock | nee |
+| vrij te kiezen in de request-body (`model`, `judge_model`) of met `--kandidaat` | `app/api/eval/replay`, `app/api/eval/compare` en `scripts/proefbank.ts` (de proefbank, met de prompts van analyses van demo-klanten uit `eval_fixtures`) | elke aanbieder van het gekozen model die onder het beleid valt | hangt af van het model. Wie deze routes aanroept, kiest daarmee een subverwerker |
+
+De beeldherkenning van Meta-creatives stuurt een **afbeelding van de advertentie** mee en draait
+nu op niveau licht, met terugval; `META_VISION_MODEL` bestaat niet meer.
 
 ### Wat er met de routering gebeurt
 
-- **De twee `gemini-2.5`-modellen zijn onder dit beleid niet meer bereikbaar.** OpenRouter weigert
-  de aanroep. De client herkent dat (`isGeenPrivacyAanbieder`), probeert niet opnieuw, en geeft
-  een melding die het model noemt. **Hoe die weigering eruitziet, is niet geverifieerd.** De
-  foutenpagina (https://openrouter.ai/docs/api-reference/errors) noemt bij 503 "There is no
-  available model provider that meets your routing requirements" en geen getypeerde fout voor
-  databeleid; de ZDR-pagina noemt geen foutcode. De herkenning neemt daarom een 503 met die tekst
-  en een 404 met een verwijzing naar het databeleid (data policy, zero data retention, zdr,
-  settings/privacy). Een kale "No endpoints found for <model>" telt NIET: dat is ook de 404 voor
-  een onbekend of verdwenen model. Eenmalig te verifiëren met een echte sleutel op een model
-  zonder ZDR-endpoint (bijvoorbeeld `google/gemini-2.5-flash-lite`); OpenRouter weigert zo'n
-  aanroep vóór de inferentie, dus hij kost niets. Wijkt de echte tekst af, pas dan
-  `isGeenPrivacyAanbieder` en de teksten in de test aan. De keten schuift dan door en logt elke overstap
-  (`[llm-router] ...: <model> faalde, over op <model>`):
-  - triage: het primaire model faalt, het reservemodel `gemini-3.7-flash` neemt over. Werkt, maar
-    elke aanroep kost eerst een geweigerde poging en draait op het duurdere model.
-  - de analyseketen (heavy/medium): het primaire model werkt, maar het reservemodel ontbreekt. Er
-    is dus geen terugval meer.
-- **`gemini-3.7-flash` draait alleen via Safety Retention-endpoints.** Met de standaardinstelling
-  van het account werkt het, maar dan geldt Safety Retention, geen strikte ZDR. Zet de eigenaar
-  het account op "ZDR only", dan is dit model weg, en daarmee de hele analyseketen en de chat:
-  beide modellen van de keten worden geweigerd en de fout noemt ze allebei. Zit er in de keten een
-  andere fout naast de privacyweigering (tegoed op, rate limit, timeout), dan bepaalt die het type
-  en het begin van de melding, en staat de privacyweigering erachter; alleen als elk model op
-  privacy geweigerd is, heet de fout `geen_privacy_aanbieder`. Ook de Meta-creatives-analyse valt
-  dan weg (zie de tabel). Dat is bedoeld
-  luidruchtig, geen stille fout, maar het betekent wel dat er dan geen analyse meer draait tot de
-  routering is aangepast.
+- **Weigering op het privacybeleid.** De client herkent die (`isGeenPrivacyAanbieder`), probeert
+  niet opnieuw, en geeft een melding die het model noemt. **Hoe die weigering eruitziet, is niet
+  geverifieerd.** De foutenpagina (https://openrouter.ai/docs/api-reference/errors) noemt bij 503
+  "There is no available model provider that meets your routing requirements" en geen getypeerde
+  fout voor databeleid; de herkenning neemt daarom een 503 met die tekst en een 404 met een
+  verwijzing naar het databeleid. Een kale "No endpoints found for <model>" telt NIET: dat is ook
+  de 404 voor een onbekend of verdwenen model. De keten schuift dan door naar de terugval en logt
+  elke overstap (`[llm-router] ...: <model> faalde, over op <model>`).
+- **`strikt` en "ZDR only".** Onder `LLM_DATABELEID=strikt` staan alleen modellen met een endpoint
+  zonder Safety Retention in de registratie. Per aanroep kan Safety Retention niet volledig worden
+  uitgesloten (`zdr: true` laat het toe zolang het account dat toestaat); zet bij `strikt` dus ook
+  "ZDR only" in de OpenRouter-privacyinstellingen. Onder `safety_retention` met een account op
+  "ZDR only" valt het Google-model weg en neemt de terugval het over; zit er in de keten een andere
+  fout naast de privacyweigering (tegoed op, rate limit, timeout), dan bepaalt die het type en het
+  begin van de melding.
 - `require_parameters` staat bewust uit: de ZDR-endpoints van `gemini-3.7-flash` en de Claude-modellen
   noemen `temperature` niet, en elke aanroep stuurt die mee.
-- Prijzen: `MODEL_PRICES` in `lib/analysis/o2-targets-cost.ts` komt uit de algemene catalogus,
-  niet per endpoint. Of de ZDR-endpoints dezelfde prijs hebben, is niet nagegaan.
+- Prijzen: wat een aanroep kost, komt uit de OpenRouter-respons (`usage.cost`) en staat per aanroep
+  in `llm_usage`, met de aanbieder die bediende. De prijzen in de registratie zijn alleen een
+  schatting vooraf voor het uitgavenplafond.
 
 ## Open punten voor de eigenaar en de jurist
 
 1. Supabase-regio en Vercel-functieregio aflezen in de dashboards en hier invullen.
-2. Kiezen: strikte ZDR ("ZDR only" in de OpenRouter-privacyinstellingen, dan eerst de routering
-   aanpassen naar modellen met een ZDR-endpoint zonder Safety Retention), of Safety Retention
-   toestaan en dat zo in de verwerkersovereenkomst zetten.
+2. Kiezen: strikte ZDR (`LLM_DATABELEID=strikt` plus "ZDR only" in de OpenRouter-privacyinstellingen;
+   de registratie heeft daarvoor al modellen met een endpoint zonder Safety Retention), of Safety
+   Retention toestaan (de huidige standaard) en dat zo in de verwerkersovereenkomst zetten.
 3. In de OpenRouter-instellingen nagaan dat prompt-logging bij OpenRouter zelf uit staat; dat is
    een accountinstelling en niet vanuit de code te zien.
 4. Met OpenRouter en, waar nodig, de aanbieders een verwerkersovereenkomst en een

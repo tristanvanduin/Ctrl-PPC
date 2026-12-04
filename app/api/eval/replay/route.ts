@@ -13,14 +13,28 @@
  * Kosten-rem (spec-eis): zonder confirm: true draait er niets en komt alleen de schatting
  * terug. De schatting is eerlijk null zolang MODEL_PRICES (O2) leeg is.
  *
- * Model-keuze: bewust callOpenRouter direct met het opgegeven model op temperatuur 0, NIET
- * callRouted: de keten-fallback zou model A stiekem model B kunnen maken en dat corrumpeert
- * de vergelijking.
+ * Model-keuze: bewust callProefModel met het opgegeven model op temperatuur 0, NIET callNiveau:
+ * de terugval zou model A stiekem model B kunnen maken en dat corrumpeert de vergelijking. Dit is
+ * de proefbank: hier wordt een kandidaat gescoord VOORDAT hij in de registratie
+ * (lib/analysis/model-registratie.ts) komt.
+ *
+ * Configuratie (sinds de registratie): geef `niveau` (licht/midden/zwaar) en eventueel
+ * `databeleid` en `redeneren` mee, dan draait de kandidaat zoals de registratie hem op dat niveau
+ * zou draaien: dezelfde redeneerinstelling, dezelfde overgeslagen aanbieders en de redeneerruimte
+ * bovenop maxTokens (proefInstelling in llm-router.ts). Zonder niveau draait hij op zijn eigen
+ * standaard, en dan staat er een waarschuwing in het antwoord: zo'n score zegt niets over een wissel.
+ *
+ * Kosten: elke aanroep (ook de beoordelaar) gaat in llm_usage met sop_type eval en het bedrag dat
+ * OpenRouter afrekende; de scorekaart rekent met datzelfde bedrag. Zo is het proefbudget op
+ * werkelijke bedragen te volgen.
  */
 import { NextRequest } from "next/server";
 import { getSupabase, getOpenRouterKey } from "@/lib/analysis/helpers";
-import { callOpenRouter } from "@/lib/analysis/openrouter-client";
-import { replayFixtures, buildRunInputFromReplay, runJudge, filterFixturesForReplay, type EvalFixtureRecord, type ReplayCallFn, type JudgeCallFn } from "@/lib/eval/replay-core";
+import { callProefModel, proefInstelling, type ProefKeuze } from "@/lib/analysis/llm-router";
+import { LLMConfigFout } from "@/lib/analysis/openrouter-client";
+import { recordUsage, usageUitRespons } from "@/lib/analysis/o2-targets-cost";
+import { NIVEAUS, DATABELEIDEN, type Niveau, type Databeleid, type Inspanning, type Redeneren } from "@/lib/analysis/model-registratie";
+import { replayFixtures, buildRunInputFromReplay, runJudge, filterFixturesForReplay, maakProefCallFn, type EvalFixtureRecord, type JudgeCallFn } from "@/lib/eval/replay-core";
 import { buildScorecard, estimateEvalCost } from "@/lib/eval/scorecard";
 import { DEFAULT_REQUIRED_SECTIONS } from "@/lib/eval/output-checks";
 import { scoorTegenScenarios, kanalenVanSopType } from "@/lib/eval/demo-scenarios";
@@ -42,7 +56,14 @@ export async function POST(request: NextRequest) {
   const apiKey = getOpenRouterKey();
   if (!apiKey) return Response.json({ error: "OpenRouter niet geconfigureerd" }, { status: 500 });
 
-  let body: { fixture_set?: string; model?: string; judge_model?: string; benchmark?: string; confirm?: boolean; include_kinds?: Array<"step" | "checkpoint" | "repair"> };
+  let body: {
+    fixture_set?: string; model?: string; judge_model?: string; benchmark?: string; confirm?: boolean;
+    include_kinds?: Array<"step" | "checkpoint" | "repair">;
+    niveau?: string; databeleid?: string;
+    /** { effort: "none" | ... | "max" } of { budget: aantal tokens }. */
+    redeneren?: { effort?: string; budget?: number };
+    negeer?: string[];
+  };
   try {
     body = await request.json();
   } catch {
@@ -53,6 +74,19 @@ export async function POST(request: NextRequest) {
   if (!fixtureSet || !model) {
     return Response.json({ error: "Verwacht: { fixture_set: string, model: string, judge_model?, benchmark?, confirm? }" }, { status: 400 });
   }
+  // De configuratie waarin de kandidaat gescoord wordt. Een fout hier is een fout in het verzoek.
+  let proef: ProefKeuze;
+  let proefBron: ReturnType<typeof proefInstelling>["bron"];
+  try {
+    proef = leesProefKeuze(model, body);
+    proefBron = proefInstelling(proef).bron;
+  } catch (e) {
+    if (e instanceof LLMConfigFout || e instanceof TypeError) return Response.json({ error: e.message }, { status: 400 });
+    throw e;
+  }
+  const waarschuwing = proefBron === "modelstandaard"
+    ? "Gescoord zonder niveau: het model draaide op zijn eigen redeneerstandaard, niet in de configuratie van de registratie. Geef niveau (en voor een nieuwe kandidaat redeneren) mee voor een score die iets zegt over een wissel."
+    : null;
   const wantsJudge = typeof body.judge_model === "string" && body.judge_model.trim().length > 0 && typeof body.benchmark === "string" && body.benchmark.trim().length > 0;
 
   const { data: fixtureRows, error: fixtureError } = await supabase
@@ -85,6 +119,9 @@ export async function POST(request: NextRequest) {
       fixture_set: fixtureSet,
       model,
       fixtures: playable.length,
+      niveau: proef.niveau ?? null,
+      configuratie: proefBron,
+      waarschuwing,
       excluded_non_step: excluded,
       planned_calls: plannedCalls,
       estimated_cost_eur: estimate.estimatedCostEur,
@@ -104,19 +141,15 @@ export async function POST(request: NextRequest) {
   if (runInsertError || !runRow) return Response.json({ error: `eval_runs insert faalde: ${runInsertError?.message ?? "onbekend"}` }, { status: 500 });
   const runId = runRow.id as number;
 
-  const callFn: ReplayCallFn = async ({ system, user, jsonMode }) => {
-    const response = await callOpenRouter({
-      apiKey,
-      model,
-      systemPrompt: system,
-      userMessage: user,
-      maxTokens: jsonMode ? 8192 : 4096,
-      jsonMode,
-      temperature: 0,
-      label: `eval-replay-${model}`,
-    });
-    return { output: response.output, model: response.model, promptTokens: response.promptTokens, completionTokens: response.completionTokens };
-  };
+  const runKey = `eval-replay:${runId}`;
+  const callFn = maakProefCallFn({
+    call: (opts) => callProefModel(proef, opts),
+    registreer: (rij) => recordUsage(supabase, rij),
+    apiKey,
+    runKey,
+    label: `eval-replay-${model}`,
+    maxTokens: (jsonMode) => (jsonMode ? 8192 : 4096),
+  });
 
   try {
     const run = await replayFixtures({ fixtures: playable, model, callFn });
@@ -141,9 +174,8 @@ export async function POST(request: NextRequest) {
     let judge: Awaited<ReturnType<typeof runJudge>> | null = null;
     if (wantsJudge) {
       const judgeCallFn: JudgeCallFn = async ({ system, user }) => {
-        const response = await callOpenRouter({
+        const response = await callProefModel(body.judge_model!.trim(), {
           apiKey,
-          model: body.judge_model!.trim(),
           systemPrompt: system,
           userMessage: user,
           maxTokens: 4096,
@@ -151,6 +183,7 @@ export async function POST(request: NextRequest) {
           temperature: 0,
           label: "eval-judge",
         });
+        await recordUsage(supabase, { runKey, sopType: "eval", stepLabel: "judge", callLabel: "eval-judge", ...usageUitRespons(response) });
         return { output: response.output };
       };
       judge = await runJudge({ callFn: judgeCallFn, deliverable: run.combinedDeliverable, benchmark: body.benchmark!.trim() });
@@ -166,10 +199,44 @@ export async function POST(request: NextRequest) {
       })
       .eq("id", runId);
 
-    return Response.json({ run_id: runId, fixture_set: fixtureSet, model, scorecard, judge });
+    return Response.json({ run_id: runId, fixture_set: fixtureSet, model, niveau: proef.niveau ?? null, configuratie: proefBron, waarschuwing, scorecard, judge });
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
     await supabase.from("eval_runs").update({ finished_at: new Date().toISOString(), scorecard: { error: message } }).eq("id", runId);
     return Response.json({ error: `Replay faalde: ${message}`, run_id: runId }, { status: 500 });
   }
+}
+
+const INSPANNINGEN: readonly Inspanning[] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+
+/** Leest niveau, databeleid, redeneren en negeer uit het verzoek. Gooit een TypeError bij onzin. */
+function leesProefKeuze(
+  model: string,
+  body: { niveau?: string; databeleid?: string; redeneren?: { effort?: string; budget?: number }; negeer?: string[] }
+): ProefKeuze {
+  const proef: ProefKeuze = { model };
+  if (body.niveau !== undefined) {
+    if (!NIVEAUS.includes(body.niveau as Niveau)) throw new TypeError(`niveau moet ${NIVEAUS.join(", ")} zijn`);
+    proef.niveau = body.niveau as Niveau;
+  }
+  if (body.databeleid !== undefined) {
+    if (!DATABELEIDEN.includes(body.databeleid as Databeleid)) throw new TypeError(`databeleid moet ${DATABELEIDEN.join(" of ")} zijn`);
+    proef.beleid = body.databeleid as Databeleid;
+  }
+  if (body.redeneren !== undefined) {
+    const r = body.redeneren;
+    let redeneren: Redeneren;
+    if (typeof r?.budget === "number" && Number.isInteger(r.budget) && r.budget > 0) redeneren = { soort: "budget", tokens: r.budget };
+    else if (typeof r?.effort === "string" && INSPANNINGEN.includes(r.effort as Inspanning)) {
+      // Dezelfde ruimte als de registratie voor die inspanning aanhoudt; none heeft er geen nodig.
+      const reserve = r.effort === "none" ? 0 : r.effort === "max" || r.effort === "xhigh" ? 16000 : r.effort === "high" ? 8000 : 4000;
+      redeneren = { soort: "inspanning", inspanning: r.effort as Inspanning, reserve };
+    } else throw new TypeError(`redeneren moet { effort: ${INSPANNINGEN.join("|")} } of { budget: aantal tokens } zijn`);
+    proef.redeneren = redeneren;
+  }
+  if (body.negeer !== undefined) {
+    if (!Array.isArray(body.negeer) || !body.negeer.every((a) => typeof a === "string")) throw new TypeError("negeer moet een lijst aanbieders zijn");
+    proef.negeer = body.negeer;
+  }
+  return proef;
 }

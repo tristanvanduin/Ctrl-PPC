@@ -15,8 +15,8 @@
 
 import { NextRequest } from "next/server";
 import { getOpenRouterKey, fetchClientContext, saveAnalysisOutputSection } from "@/lib/analysis/helpers";
-import { callLayer } from "@/lib/analysis/llm-router";
-import { recordUsage, resolveTargets, type TargetRow } from "@/lib/analysis/o2-targets-cost";
+import { callNiveau } from "@/lib/analysis/llm-router";
+import { recordUsage, usageUitRespons, resolveTargets, type TargetRow } from "@/lib/analysis/o2-targets-cost";
 import { analyzeBudgetAllocation, type CampaignBudgetInput, type BudgetTarget } from "@/lib/analysis/budget-allocation-facts";
 import { buildBudgetAllocationPrompt } from "@/lib/prompts/budget-allocation-prompt";
 import { saveBudgetAllocationHypotheses } from "@/lib/analysis/standalone-to-hypotheses";
@@ -177,7 +177,7 @@ export async function POST(request: NextRequest) {
     const { campaigns: facts, scaleUp, scaleDown, summary } = analyzeBudgetAllocation(campaigns, target);
     const systemPrompt = buildBudgetAllocationPrompt({ summary, scaleUp, scaleDown, target, dekking, goalsSection: clientCtx.goalsSection });
 
-    const response = await callLayer("narrative", {
+    const response = await callNiveau("zwaar", {
       apiKey,
       systemPrompt,
       userMessage: "Lever de budgetallocatie-analyse met een concreet herallocatie-voorstel.",
@@ -193,10 +193,7 @@ export async function POST(request: NextRequest) {
       channel: "google_ads",
       sopType: SOP_TYPE,
       stepLabel: "Budgetallocatie",
-      model: response.model,
-      promptTokens: response.promptTokens ?? 0,
-      cachedPromptTokens: response.cachedPromptTokens ?? 0,
-      completionTokens: response.completionTokens ?? 0,
+      ...usageUitRespons(response),
     });
 
     const { error: saveError } = await saveAnalysisOutputSection({

@@ -4,8 +4,10 @@
 // zijn precies de plekken waar een plafond stilzwijgend niet doet wat je denkt: hij laat er nog
 // eentje door, of hij telt een onbekende prijs als nul en meldt dat je ruim zit.
 
+import { DATABELEIDEN, NIVEAUS, MODEL_REGISTRATIE, niveauKeten } from "./model-registratie";
+import { MODEL_PRICES, USD_PER_EUR, computeCallCost } from "./o2-targets-cost";
 import {
-  beoordeelPlafond, leesPlafond, maandStart, resetDatum, schatCallKosten, schatSopRunKosten,
+  beoordeelPlafond, leesPlafond, maandStart, resetDatum, schatNiveauKosten, schatSopRunKosten,
   WAARSCHUWINGSGRENS, PLAFOND_ENV, leesMaandverbruik,
 } from "./uitgavenplafond";
 
@@ -120,11 +122,12 @@ check("over de jaargrens heen klopt hij ook",
 // De query wordt hier nagebootst, want het punt is nét welke filters erop komen te staan: met
 // twee bureaus in dezelfde tabel betaalt het ene het plafond van het andere op als agency_id
 // ontbreekt, en dat is de eerste dag dat er een tweede klant is -- geen randgeval.
-function nepClient(rijen: Array<{ cost_eur: number | null; agency_id: string | null }>, opties: { fout?: string } = {}) {
+function nepClient(rijen: Array<{ cost_eur: number | null; agency_id: string | null; cost_usd?: number | null }>, opties: { fout?: string; zonder113?: boolean } = {}) {
   const gebruikt: string[] = [];
   // Doet wat PostgREST doet: hooguit `.range()` rijen per verzoek, in de volgorde van `.order()`.
   // Zonder range levert hij ALLES -- de oude fake deed dat ook, en daardoor zag geen test dat de
   // echte database na 1000 rijen ophoudt.
+  let kolommen = "";
   const bouw = (filter: (r: (typeof rijen)[number]) => boolean, van = 0, tot = Infinity) => ({
     gte(_kolom: string, _waarde: string) { gebruikt.push("gte:created_at"); return this; },
     eq(kolom: string, waarde: string) {
@@ -135,11 +138,12 @@ function nepClient(rijen: Array<{ cost_eur: number | null; agency_id: string | n
     range(a: number, b: number) { gebruikt.push(`range:${a}-${b}`); return bouw(filter, a, Math.min(b, a + 999)); },
     then(res: (v: { data: unknown; error: { message: string } | null }) => void) {
       if (opties.fout) { res({ data: null, error: { message: opties.fout } }); return; }
-      const alle = rijen.filter(filter).map((r) => ({ cost_eur: r.cost_eur }));
+      if (opties.zonder113 && kolommen.includes("cost_usd")) { res({ data: null, error: { message: "column llm_usage.cost_usd does not exist" } }); return; }
+      const alle = rijen.filter(filter).map((r) => (kolommen.includes("cost_usd") ? { cost_eur: r.cost_eur, cost_usd: r.cost_usd ?? null } : { cost_eur: r.cost_eur }));
       res({ data: alle.slice(van, Math.min(tot, van + 999) + 1), error: null });
     },
   });
-  return { from: () => ({ select: () => bouw(() => true) }), gebruikt };
+  return { from: () => ({ select: (k: string) => { kolommen = k; gebruikt.push(`select:${k}`); return bouw(() => true); } }), gebruikt };
 }
 
 const rijen = [
@@ -149,9 +153,30 @@ const rijen = [
   { cost_eur: null, agency_id: "bureau-a" },
 ];
 
-console.log("\nschatCallKosten");
-check("een bekend model levert een bedrag", schatCallKosten("google/gemini-3.7-flash", 30000, 1000) > 0);
-check("een onbekend model schat niet en geeft nul", schatCallKosten("iets-anders", 30000, 1000) === 0);
+console.log("\nschatNiveauKosten");
+for (const beleid of DATABELEIDEN) {
+  for (const niveau of NIVEAUS) {
+    check(`${beleid}/${niveau}: een bedrag`, schatNiveauKosten(niveau, 30000, 1000, beleid) > 0);
+  }
+  check(`${beleid}: zwaar schat hoger dan licht`, schatNiveauKosten("zwaar", 30000, 1000, beleid) > schatNiveauKosten("licht", 30000, 1000, beleid));
+}
+{
+  // Het duurste van hoofd en terugval telt: valt het hoofdmodel uit, dan betaalt de terugval.
+  const [hoofd, terugval] = niveauKeten("midden", "strikt");
+  const duurste = Math.max(
+    computeCallCost(hoofd.model, 1_000_000, 1_000_000, MODEL_PRICES) ?? 0,
+    computeCallCost(terugval.model, 1_000_000, 1_000_000, MODEL_PRICES) ?? 0,
+  );
+  check("de schatting is het duurste van hoofd en terugval", schatNiveauKosten("midden", 1_000_000, 1_000_000, "strikt") === duurste);
+}
+{
+  // De oude tabel rekende het middenmodel onder safety_retention tegen zijn flex-prijs ($0,38/$1,88)
+  // terwijl de aanroep geen serviceniveau kiest en dus de standaardprijs betaalt ($0,75/$3,75).
+  const midden = MODEL_REGISTRATIE.safety_retention.midden.hoofd.model;
+  const p = MODEL_PRICES[midden];
+  check("het middenmodel onder safety_retention staat op de standaardprijs, niet flex",
+    Math.abs(p.inputPer1M - 0.75 / USD_PER_EUR) < 0.001 && Math.abs(p.outputPer1M - 3.75 / USD_PER_EUR) < 0.001, JSON.stringify(p));
+}
 
 async function main() {
   console.log("\nleesMaandverbruik per bureau");
@@ -176,6 +201,14 @@ async function main() {
   check("voorbij 1000 rijen telt hij alles", Math.abs(somGroot.besteed - 25) < 1e-6, JSON.stringify(somGroot));
   check("en pagineert hij in drie verzoeken", groot.gebruikt.filter((g) => g.startsWith("range:")).length === 3, groot.gebruikt.join(","));
   check("op een vaste volgorde", groot.gebruikt.includes("order:id"));
+  // cost_eur staat in de database op vier decimalen: 200 aanroepen van $0,00004 zijn daar elk 0.
+  // cost_usd (migratie 113) is exact, en telt dan.
+  const klein = Array.from({ length: 200 }, () => ({ cost_eur: 0, cost_usd: 0.00004, agency_id: "bureau-a" }));
+  const exact = await leesMaandverbruik(nepClient(klein) as never, new Date(), "bureau-a");
+  check("met migratie 113: cost_usd telt, niet de afgeronde nul", Math.abs(exact.besteed - 0.008 / USD_PER_EUR) < 1e-6, JSON.stringify(exact));
+  const zonder113 = nepClient(rijen, { zonder113: true });
+  const oud = await leesMaandverbruik(zonder113 as never);
+  check("zonder migratie 113: terug op cost_eur, geen leesfout die het plafond uitzet", oud.besteed === 55 && zonder113.gebruikt.includes("select:cost_eur"), JSON.stringify(oud) + zonder113.gebruikt.join(","));
   const kapot = await leesMaandverbruik(nepClient(rijen, { fout: "permission denied" }) as never);
   check("een leesfout blokkeert bewust niet (0 besteed)", kapot.besteed === 0 && kapot.onbekend === 0, JSON.stringify(kapot));
 

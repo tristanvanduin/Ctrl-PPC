@@ -11,8 +11,8 @@
 
 import { NextRequest } from "next/server";
 import { getOpenRouterKey, fetchClientContext, saveAnalysisOutputSection } from "@/lib/analysis/helpers";
-import { callLayer } from "@/lib/analysis/llm-router";
-import { recordUsage } from "@/lib/analysis/o2-targets-cost";
+import { callNiveau } from "@/lib/analysis/llm-router";
+import { recordUsage, usageUitRespons } from "@/lib/analysis/o2-targets-cost";
 import { buildPeriodEvaluation, renderPeriodEvaluationSection, type PeriodHypothesis, type PeriodMonthRow } from "@/lib/analysis/period-evaluation";
 import { today as vandaag } from "@/lib/reporting-date";
 import { lastCompleteMonth, addMonths } from "@/lib/period/period-range";
@@ -162,7 +162,7 @@ ${factsSection}
 ## Gevraagde output
 Kort: (1) het oordeel over de periode in twee zinnen, (2) wat het plan was en wat ervan terechtkwam, (3) de ontwikkeling binnen de periode, (4) wat dit betekent voor de volgende periode, (5) wat er ontbrak om scherper te kunnen oordelen.`;
 
-  const response = await callLayer("narrative", {
+  const response = await callNiveau("zwaar", {
     apiKey,
     systemPrompt,
     userMessage: `Schrijf de eindevaluatie voor client "${clientId}" over de periode ${evaluation.periodLabel}.`,
@@ -178,10 +178,7 @@ Kort: (1) het oordeel over de periode in twee zinnen, (2) wat het plan was en wa
     channel: "google_ads",
     sopType: SOP_TYPE,
     stepLabel: "Periode-evaluatie",
-    model: response.model,
-    promptTokens: response.promptTokens ?? 0,
-            cachedPromptTokens: response.cachedPromptTokens ?? 0,
-    completionTokens: response.completionTokens ?? 0,
+    ...usageUitRespons(response),
   });
 
   const { error: saveError } = await saveAnalysisOutputSection({

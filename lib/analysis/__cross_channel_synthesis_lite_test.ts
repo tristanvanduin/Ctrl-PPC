@@ -33,7 +33,7 @@ function rec(sopType: string, hypothesis: string, expected_result: string, ice_t
   return { client_id: KLANT, sop_type: sopType, analysis_date: DATUM, hypothesis, expected_result, ice_total };
 }
 function llm(output: string): (req: { label?: string }) => Promise<OpenRouterResponse> {
-  return async () => ({ output, model: "fake-model", tokensUsed: 900, promptTokens: 700, completionTokens: 200, latencyMs: 300, retries: 0, cachedPromptTokens: 0, parseStatus: "ok" });
+  return async () => ({ output, model: "fake-model", tokensUsed: 900, promptTokens: 700, completionTokens: 200, latencyMs: 300, retries: 0, cachedPromptTokens: 0, parseStatus: "ok", kostenUsd: 0.0123, aanbieder: "TestAanbieder" });
 }
 function run(sb: FakeSupabase, extra: Partial<Parameters<typeof runLiteCrossChannelSynthesis>[0]> = {}) {
   return runLiteCrossChannelSynthesis({
@@ -130,6 +130,14 @@ async function main() {
       check("ongegrond percentage (15%) is gemarkeerd", result.result.narrative.includes("[percentage niet uit data]") && JSON.stringify(result.result.ongegronde_cijfers) === "[15]");
       check("opgeslagen in het weekly-slot", (sb.tables["sop_analysis_output"] ?? []).some((r) => r.section === "cross_channel_synthesis_weekly_v1"));
     }
+
+    // De aanroep komt in llm_usage, met het niveau, het model en de werkelijke kosten uit de respons.
+    await new Promise((r) => setTimeout(r, 20));
+    const gebruik = (sb.tables["llm_usage"] ?? []) as Record<string, unknown>[];
+    check("llm_usage: één rij voor deze aanroep", gebruik.length === 1, JSON.stringify(gebruik));
+    check("llm_usage: niveau zwaar, model en aanbieder uit de respons", gebruik[0]?.niveau === "zwaar" && gebruik[0]?.model === "fake-model" && gebruik[0]?.aanbieder === "TestAanbieder", JSON.stringify(gebruik[0]));
+    check("llm_usage: de werkelijke kosten (usage.cost), niet een schatting", gebruik[0]?.cost_usd === 0.0123 && gebruik[0]?.kosten_bron === "openrouter", JSON.stringify(gebruik[0]));
+    check("llm_usage: sop_type cross_channel_weekly", gebruik[0]?.sop_type === "cross_channel_weekly", String(gebruik[0]?.sop_type));
 
     const sb2 = new FakeSupabase();
     sb2.seed("sop_analysis_output", [fullRij("weekly"), fullRij("meta_weekly")]);

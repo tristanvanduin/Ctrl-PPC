@@ -76,7 +76,7 @@ export const MAX_HYPOTHESES = 15;   // de recentste; oudere zijn zonder uitkomst
  * Tekens per token, voor de schatting.
  *
  * GEMETEN en niet aangenomen. De eerste versie stond op 4 -- de vuistregel voor Engels proza -- en
- * die schatte er 40% naast. Nagerekend op een echte beurt tegen gemini-3-flash-preview met de
+ * die schatte er 40% naast. Nagerekend op een echte beurt (het model van juli 2026) met de
  * demo-klant erin:
  *
  *   systeemprompt          4.476 tekens

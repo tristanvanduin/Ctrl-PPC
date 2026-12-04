@@ -75,3 +75,64 @@ export function judgeStability(passA: JudgePass, passB: JudgePass): JudgeStabili
   const meanDelta = Math.round((total / JUDGE_DIMENSIONS.length) * 100) / 100;
   return { perDimensionDelta, meanDelta, stable: meanDelta < JUDGE_STABILITY_THRESHOLD };
 }
+
+// ── Paarsgewijs: kandidaat tegen huidig, voor de proefbank ─────────────────
+//
+// De rubric hierboven scoort één tekst tegen een benchmark. De proefbank wil weten of een kandidaat
+// minstens zo goed is als wat er nu draait, op dezelfde invoer. Daarvoor is een directe vergelijking
+// betrouwbaarder dan twee losse cijfers: dezelfde beoordelaar, dezelfde opdracht, beide teksten naast
+// elkaar. Een beoordelaar trekt vaak de eerste of de tweede positie voor; daarom twee passes met de
+// posities verwisseld, en alleen een oordeel dat in beide passes hetzelfde is telt. Wisselt het met
+// de positie mee, dan is het "gelijk" (en staat het als inconsistent in de uitslag).
+
+export const PAARSGEWIJS_PROMPT_VERSION = "proefbank-paarsgewijs-v1";
+
+const KeuzeSchema = z.enum(["1", "2", "gelijk"]);
+
+const PaarDimensieSchema = z.object({
+  beter: KeuzeSchema,
+  citaat: z.string().min(1), // ook hier: geen oordeel zonder citaat
+  motivatie: z.string().min(1),
+});
+
+export const PaarPassSchema = z.object({
+  sop_dekking: PaarDimensieSchema,
+  inzicht_waarom: PaarDimensieSchema,
+  actionability: PaarDimensieSchema,
+  leesbaarheid: PaarDimensieSchema,
+  totaal: KeuzeSchema,
+});
+export type PaarPass = z.infer<typeof PaarPassSchema>;
+
+export function buildPaarsgewijsPrompt(input: { opdracht: string; tekst1: string; tekst2: string }): { system: string; user: string; version: string } {
+  const system = `Je bent een strenge, onafhankelijke beoordelaar van PPC-analyses voor een Nederlands bureau. Je krijgt de opdracht die een analist kreeg en twee antwoorden daarop, Tekst 1 en Tekst 2. Vergelijk ze op vier dimensies: sop_dekking (doet het wat de opdracht vraagt), inzicht_waarom (verklaart het WAAROM, met de cijfers uit de opdracht), actionability (concrete, uitvoerbare acties), leesbaarheid (helder Nederlands, geen ruis). Per dimensie kies je "1", "2" of "gelijk", met een letterlijk citaat uit de tekst die je kiest (bij gelijk uit een van beide) en een korte motivatie. Geef daarna een totaaloordeel. REGELS: antwoord UITSLUITEND met JSON conform het schema; de volgorde van de teksten zegt niets over hun kwaliteit; een getal dat niet in de opdracht staat is een fout, geen inzicht; kies "gelijk" als het verschil niet uitmaakt voor wie de analyse moet gebruiken.`;
+  const user = `OPDRACHT AAN DE ANALIST:\n${input.opdracht}\n\nTEKST 1:\n${input.tekst1}\n\nTEKST 2:\n${input.tekst2}\n\nGeef je oordeel als JSON: per dimensie { "beter": "1" | "2" | "gelijk", "citaat": "..", "motivatie": ".." } en "totaal": "1" | "2" | "gelijk".`;
+  return { system, user, version: PAARSGEWIJS_PROMPT_VERSION };
+}
+
+export type PaarUitslag = "kandidaat_beter" | "gelijk" | "huidig_beter";
+
+export interface PaarOordeel {
+  totaal: PaarUitslag;
+  perDimensie: Record<JudgeDimension, PaarUitslag>;
+  /** Gaven beide passes (posities verwisseld) hetzelfde totaaloordeel? */
+  consistent: boolean;
+  version: string;
+}
+
+/**
+ * Pass 1 had de huidige tekst op positie 1, pass 2 de kandidaat op positie 1. Een oordeel telt
+ * alleen als het in beide passes hetzelfde ANTWOORD aanwijst; anders is het gelijk.
+ */
+export function voegPaarPassesSamen(huidigEerst: PaarPass, kandidaatEerst: PaarPass): PaarOordeel {
+  const vertaal = (k: z.infer<typeof KeuzeSchema>, huidigOp: "1" | "2"): PaarUitslag =>
+    k === "gelijk" ? "gelijk" : k === huidigOp ? "huidig_beter" : "kandidaat_beter";
+  const samen = (a: PaarUitslag, b: PaarUitslag): PaarUitslag => (a === b ? a : "gelijk");
+  const perDimensie = {} as Record<JudgeDimension, PaarUitslag>;
+  for (const dim of JUDGE_DIMENSIONS) {
+    perDimensie[dim] = samen(vertaal(huidigEerst[dim].beter, "1"), vertaal(kandidaatEerst[dim].beter, "2"));
+  }
+  const t1 = vertaal(huidigEerst.totaal, "1");
+  const t2 = vertaal(kandidaatEerst.totaal, "2");
+  return { totaal: samen(t1, t2), perDimensie, consistent: t1 === t2, version: PAARSGEWIJS_PROMPT_VERSION };
+}

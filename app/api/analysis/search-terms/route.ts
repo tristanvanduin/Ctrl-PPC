@@ -10,8 +10,8 @@ import {
 } from "@/lib/api/google-ads";
 import { buildSearchTermAnalysisPrompt } from "@/lib/prompts/search-term-prompts";
 import { toPromptTable } from "@/lib/analysis/prompt-table";
-import { callLayer } from "@/lib/analysis/llm-router";
-import { recordUsage } from "@/lib/analysis/o2-targets-cost";
+import { callNiveau } from "@/lib/analysis/llm-router";
+import { recordUsage, usageUitRespons } from "@/lib/analysis/o2-targets-cost";
 import {
   getSupabase,
   getOpenRouterKey,
@@ -44,13 +44,8 @@ import { vereisKlantToegangUitBody } from "@/lib/auth/server";
 
 export const maxDuration = 300; // 5 minutes for full analysis with many batches
 
-// Label voor de search_term_analysis-rij (model_used). callLayer("triage", ...) (regel 332)
-// kiest het werkelijke model per batch via LAYER_MODEL.triage, met een fallback-keten bij een
-// storing -- dit is dus de VERWACHTE waarde, niet gegarandeerd de exacte per batch. Zelfde
-// constante als LAYER_MODEL.triage.primary in lib/analysis/llm-router.ts; daar niet vandaan
-// geimporteerd om dit bestand niet te koppelen aan de interne vorm van de router voor één
-// labelveld.
-const OPENROUTER_MODEL = "google/gemini-2.5-flash-lite";
+// De batches draaien op niveau "licht" (callNiveau); het model kiest de registratie. model_used
+// in search_term_analysis is het model dat de respons noemt, niet een constante hier.
 const BATCH_SIZE = 100; // Smaller batches = less token overflow risk with enhanced schema
 // De expliciete leesgrens van de GET: gelijk aan de oude, stille PostgREST-cap, maar nu
 // benoemd — het echte totaal komt uit count: "exact" en een afkap wordt gemeld.
@@ -372,6 +367,9 @@ ${productList || "Geen productdata beschikbaar"}`;
     const MAX_RETRIES = 1;
 
     const batchResults: BatchResult[] = [];
+    // Het model dat de batches werkelijk bediende (de respons meldt het), voor model_used. Bij
+    // een terugval in een deel van de batches staat hier het laatst geziene.
+    let bedienendModel: string | null = null;
 
     async function processBatch(batch: typeof searchTerms, batchNum: number, isRetry: boolean = false): Promise<VerdictWithData[]> {
       const inputTermNames = batch.map((t) => t.searchTerm);
@@ -393,15 +391,16 @@ ${toPromptTable(termsJson)}
 BELANGRIJK voor de koppeling: neem in ELK output-item naast "searchTerm" ook "campaignName" en "adGroupName" LETTERLIJK over uit de invoerrij hierboven. Dezelfde zoekterm kan in meerdere ad-groepen voorkomen en elk voorkomen verdient een eigen oordeel; zonder deze twee velden is jouw oordeel niet aan de juiste rij te koppelen.`;
 
       try {
-        const response = await callLayer("triage", {
+        const response = await callNiveau("licht", {
           apiKey: apiKey!,
           systemPrompt,
           userMessage,
           maxTokens: 8192,
           label: `search-terms-batch-${batchNum}`,
         });
+        bedienendModel = response.model;
 
-        // W1.1(f): O2-kostenregistratie per batch-call. Elke callLayer-aanroep is een echte kost
+        // W1.1(f): O2-kostenregistratie per batch-call. Elke modelaanroep is een echte kost
         // (ook een retry), dus registreren we hier per call. Synthetische run-sleutel, want
         // een losse analyse heeft geen jobId. Nooit brekend: recordUsage slikt fouten zelf.
         if (supabase) {
@@ -411,10 +410,7 @@ BELANGRIJK voor de koppeling: neem in ELK output-item naast "searchTerm" ook "ca
             channel: "google_ads",
             sopType: "search_terms",
             stepLabel: `Search terms batch ${batchNum}`,
-            model: response.model,
-            promptTokens: response.promptTokens ?? 0,
-            cachedPromptTokens: response.cachedPromptTokens ?? 0,
-            completionTokens: response.completionTokens ?? 0,
+            ...usageUitRespons(response),
           });
         }
 
@@ -556,7 +552,7 @@ BELANGRIJK voor de koppeling: neem in ELK output-item naast "searchTerm" ook "ca
         verdict: v.verdict,
         recommended_action: v.recommendedAction,
         reason: v.reason,
-        model_used: OPENROUTER_MODEL,
+        model_used: bedienendModel ?? "onbekend",
       }));
 
       // Insert in chunks of 100 (Supabase limit)

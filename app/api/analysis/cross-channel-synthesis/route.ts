@@ -20,6 +20,7 @@ import { laadBeschikbareKanalen } from "@/lib/kanalen/beschikbaar";
 import { today } from "@/lib/reporting-date";
 import { supabaseForClient } from "@/lib/demo/server-supabase";
 import { vereisKlantToegangUitBody } from "@/lib/auth/server";
+import { metVastlegging, vastleggingUitVerzoek, type Vastlegging } from "@/lib/eval/vastlegging";
 
 // Zelfde reden als app/api/analysis/monthly/route.ts: zonder dit valt de route terug op Vercel's
 // (veel kortere) platformdefault en breekt een lange analyse af met een platte foutpagina i.p.v.
@@ -68,13 +69,18 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   let clientId: string;
+  let vastlegging: Vastlegging | null = null;
+  let vastlegFout: string | null = null;
   try {
     const body = await request.json();
     clientId = body.client_id;
     if (!clientId) throw new Error("missing");
+    // Vastleggen voor de proefbank (capture_fixtures): alleen voor een demo-klant.
+    ({ vastlegging, fout: vastlegFout } = vastleggingUitVerzoek(body, clientId, `synthese-${today()}`));
   } catch {
     return Response.json({ error: "client_id is verplicht" }, { status: 400 });
   }
+  if (vastlegFout) return Response.json({ error: vastlegFout }, { status: 400 });
 
   const geweigerd = await vereisKlantToegangUitBody(request, "analysis:run", clientId);
   if (geweigerd) return geweigerd;
@@ -92,7 +98,7 @@ export async function POST(request: NextRequest) {
     const beschikbareKanalen = await laadBeschikbareKanalen(supabase as never, clientId);
     const { start, eind } = laatsteAfgeslotenMaandGrenzen();
 
-    const result = await runCrossChannelSynthesis({
+    const result = await metVastlegging(vastlegging, () => runCrossChannelSynthesis({
       supabase,
       apiKey,
       clientId,
@@ -100,7 +106,7 @@ export async function POST(request: NextRequest) {
       analysisDate: today(),
       periodStart: start,
       periodEnd: eind,
-    });
+    }));
 
     // 409 en niet 200: de cron (app/api/cron/trigger-sops) en de UI-knop lezen een skip als
     // "nog niet aan de beurt", geen fout — en de reden zegt welk kanaal er ontbreekt of achterloopt.

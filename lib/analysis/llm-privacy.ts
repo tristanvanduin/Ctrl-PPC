@@ -12,7 +12,7 @@
 //
 // Bewust NIET gezet:
 //   require_parameters: true. Alle aanroepen sturen `temperature` mee, en de ZDR-endpoints van
-//   het hoofdmodel van MODEL_CATALOG en van het primaire model van de narrative-laag (bij de
+//   de Google- en Claude-modellen in de registratie (model-registratie.ts; bij de
 //   aanbieders Google Vertex en Amazon Bedrock) noemen `temperature` niet in hun supported_parameters
 //   (https://openrouter.ai/api/v1/endpoints/zdr). Met deze vlag zou elke aanroep op die modellen
 //   geen aanbieder meer vinden.
@@ -22,7 +22,9 @@
 // standaard voor self-serve accounts). Safety Retention is geen strikte ZDR: de aanbieder mag
 // prompts en antwoorden bewaren om misbruik te voorkomen, niet om te trainen. Uitsluiten kan
 // volgens de documentatie alleen in de privacyinstellingen of een guardrail ("ZDR only"), niet
-// per aanroep.
+// per aanroep. Onder LLM_DATABELEID=strikt kiest de registratie (model-registratie.ts) alleen
+// modellen met een strikt endpoint en slaat ze per model de bekende safety-retention-aanbieder
+// over (`provider.ignore`); sluitend is pas "ZDR only" in het account.
 
 /** De provider-instellingen die in elke OpenRouter-body staan. Bevroren: niemand past ze aan. */
 export const OPENROUTER_PRIVACYBELEID = Object.freeze({

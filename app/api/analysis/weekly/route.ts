@@ -1,4 +1,5 @@
 import { NextRequest, after } from "next/server";
+import { metVastlegging, vastleggingUitVerzoek, type Vastlegging } from "@/lib/eval/vastlegging";
 import { buildWeeklyStep1Prompt, buildWeeklyStep2Prompt, buildWeeklyStep3Prompt, WEEKLY_FINDINGS_SYSTEM, WEEKLY_RECS_SYSTEM } from "@/lib/prompts/sop-prompts";
 import {
   getSupabase,
@@ -258,28 +259,25 @@ BELANGRIJK: Gebruik dit maandtarget als benchmark, NIET het jaardoel.`
 
   const sharedContext = `${ketenContext}${geheugenMetTaken}${enrichment.strategicContext}${targetText}${dimAvailText}${reliabilityText}${enrichment.leadingIndicators}${enrichment.sectorBenchmarks}${enrichment.changeHistory}${enrichment.geoContext}`;
 
-  // Drie losse calls i.p.v. één grote (masterplan 17.11x): elke stap is nu apart routeerbaar
-  // (STEP_TIER, per "weekly-step-N") en apart gelogd in llm_usage.
+  // Drie losse calls i.p.v. één grote (masterplan 17.11x): elke stap kiest zijn eigen niveau en
+  // wordt apart gelogd in llm_usage.
   //
-  // MODELKEUZE PER STAP (masterplan 17.111). De ongesplitste versie draaide alles op Claude
-  // Sonnet 5 ($2/$10 per 1M) via runAnalysis' callLayer("narrative"). Dat is de duurste plek in
-  // de hele pijplijn: weekly draait ~52x per jaar per kanaal tegen monthly's ~12x, dus 4x het
-  // volume op een model met 5,3x de uitvoerprijs van Gemini 3.7 Flash -- en het werd nooit gelogd,
-  // dus het stond in geen enkel kostenoverzicht.
+  // NIVEAU PER STAP (masterplan 17.111). De ongesplitste versie draaide alles op het zwaarste
+  // model. Dat is de duurste plek in de hele pijplijn: weekly draait ~52x per jaar per kanaal
+  // tegen monthly's ~12x -- en het werd nooit gelogd, dus het stond in geen enkel kostenoverzicht.
   //
   // Stap 1 en 2 zijn signaleringswerk: tabellen lezen, afwijkingen benoemen, bleeders aanwijzen.
-  // Ze geven daarom GEEN expliciete laag mee en vallen terug op callRouted's heavy-tier
-  // (Gemini 3.7 Flash) -- exact hetzelfde model dat monthly's twaalf, inhoudelijk zwaardere
-  // analysestappen al draait. Geen sprong naar iets onbewezen, wel gelijktrekken met wat werkt.
+  // Ze draaien op "midden" -- hetzelfde niveau als monthly's twaalf, inhoudelijk zwaardere
+  // analysestappen. Geen sprong naar iets onbewezen, wel gelijktrekken met wat werkt.
   //
-  // Stap 3 HOUDT `layer: "narrative"` (Claude): daar zit het Weekoverzicht, de synthese die de
-  // hele week samenvat in acties per urgentieniveau. Dat is formuleerwerk, en dat is precies waar
-  // Sonnet 5 zijn meerprijs verdient.
+  // Stap 3 draait op "zwaar": daar zit het Weekoverzicht, de synthese die de hele week samenvat in
+  // acties per urgentieniveau. Dat is formuleerwerk, en daar verdient het zwaardere model zijn
+  // meerprijs. Welk model op welk niveau draait: lib/analysis/model-registratie.ts.
   await updateProgressPhase(supabase, { jobId, phaseKey: "run_step_1", message: "Stap 1: Account Health Check & Tracking Verificatie..." });
   const step1 = await runStep({
     supabase, apiKey, clientId, sopType: "weekly", periodStart, periodEnd,
     stepNumber: 1, stepName: "Account Health Check",
-    runKey: jobId,
+    niveau: "midden", runKey: jobId,
     systemPrompt: buildWeeklyStep1Prompt(goalsSection, accountType),
     userMessage: `Voer stap 1 (Account Health Check & Tracking Verificatie) uit voor client "${clientId}".
 Periode: ${periodStart} t/m ${periodEnd}.${sharedContext}
@@ -294,7 +292,7 @@ ${toPromptTable(weekTabel)}
   const step2 = await runStep({
     supabase, apiKey, clientId, sopType: "weekly", periodStart, periodEnd,
     stepNumber: 2, stepName: "Keyword Zoekterm Bleeders",
-    runKey: jobId,
+    niveau: "midden", runKey: jobId,
     systemPrompt: buildWeeklyStep2Prompt(goalsSection, accountType),
     userMessage: `Voer stap 2 (${"Keyword & Zoekterm Bleeders"}) uit voor client "${clientId}".
 Periode: ${periodStart} t/m ${periodEnd}.${sharedContext}
@@ -312,7 +310,7 @@ ${toPromptTable(zoektermRijen)}
   const step3 = await runStep({
     supabase, apiKey, clientId, sopType: "weekly", periodStart, periodEnd,
     stepNumber: 3, stepName: "Budget Spend Anomalies",
-    layer: "narrative", runKey: jobId,
+    niveau: "zwaar", runKey: jobId,
     systemPrompt: buildWeeklyStep3Prompt(goalsSection, accountType),
     userMessage: `Voer stap 3 (Budget & Spend Anomalies) en het afsluitende Weekoverzicht uit voor client "${clientId}".
 Periode: ${periodStart} t/m ${periodEnd}.${sharedContext}
@@ -567,7 +565,7 @@ BELANGRIJK: Gebruik dit maandtarget als benchmark, NIET het jaardoel.`
   const step1 = await runStep({
     supabase, apiKey, clientId, sopType: "meta_weekly", periodStart, periodEnd,
     stepNumber: 1, stepName: "Account Health Check",
-    runKey: jobId,
+    niveau: "midden", runKey: jobId,
     systemPrompt: buildWeeklyStep1Prompt(goalsSection, accountType, "meta_ads"),
     userMessage: `Voer stap 1 (Account Health Check & Tracking Verificatie) uit voor client "${clientId}" (Meta Ads).
 Periode: ${periodStart} t/m ${periodEnd}.${sharedContext}
@@ -582,7 +580,7 @@ ${toPromptTable(accountResult)}
   const step2 = await runStep({
     supabase, apiKey, clientId, sopType: "meta_weekly", periodStart, periodEnd,
     stepNumber: 2, stepName: "Ad Set en Ad Bleeders",
-    runKey: jobId,
+    niveau: "midden", runKey: jobId,
     systemPrompt: buildWeeklyStep2Prompt(goalsSection, accountType, "meta_ads"),
     userMessage: `Voer stap 2 uit voor client "${clientId}" (Meta Ads).
 Periode: ${periodStart} t/m ${periodEnd}.${sharedContext}
@@ -605,7 +603,7 @@ ${toPromptTable(adRows)}
   const step3 = await runStep({
     supabase, apiKey, clientId, sopType: "meta_weekly", periodStart, periodEnd,
     stepNumber: 3, stepName: "Budget Spend Anomalies",
-    layer: "narrative", runKey: jobId,
+    niveau: "zwaar", runKey: jobId,
     systemPrompt: buildWeeklyStep3Prompt(goalsSection, accountType, "meta_ads"),
     userMessage: `Voer stap 3 (Budget & Spend Anomalies) en het afsluitende Weekoverzicht uit voor client "${clientId}" (Meta Ads).
 Periode: ${periodStart} t/m ${periodEnd}.${sharedContext}
@@ -858,7 +856,7 @@ BELANGRIJK: Gebruik dit maandtarget als benchmark, NIET het jaardoel.`
   const step1 = await runStep({
     supabase, apiKey, clientId, sopType: "linkedin_weekly", periodStart, periodEnd,
     stepNumber: 1, stepName: "Account Health Check",
-    runKey: jobId,
+    niveau: "midden", runKey: jobId,
     systemPrompt: buildWeeklyStep1Prompt(goalsSection, accountType, "linkedin_ads"),
     userMessage: `Voer stap 1 (Account Health Check & Tracking Verificatie) uit voor client "${clientId}" (LinkedIn Ads).
 Periode: ${periodStart} t/m ${periodEnd}.${sharedContext}
@@ -873,7 +871,7 @@ ${toPromptTable(accountRows)}
   const step2 = await runStep({
     supabase, apiKey, clientId, sopType: "linkedin_weekly", periodStart, periodEnd,
     stepNumber: 2, stepName: "Campagne en Creative Bleeders",
-    runKey: jobId,
+    niveau: "midden", runKey: jobId,
     systemPrompt: buildWeeklyStep2Prompt(goalsSection, accountType, "linkedin_ads"),
     userMessage: `Voer stap 2 uit voor client "${clientId}" (LinkedIn Ads).
 Periode: ${periodStart} t/m ${periodEnd}.${sharedContext}
@@ -896,7 +894,7 @@ ${toPromptTable(creativeRows)}
   const step3 = await runStep({
     supabase, apiKey, clientId, sopType: "linkedin_weekly", periodStart, periodEnd,
     stepNumber: 3, stepName: "Budget Spend Anomalies",
-    layer: "narrative", runKey: jobId,
+    niveau: "zwaar", runKey: jobId,
     systemPrompt: buildWeeklyStep3Prompt(goalsSection, accountType, "linkedin_ads"),
     userMessage: `Voer stap 3 (Budget & Spend Anomalies) en het afsluitende Weekoverzicht uit voor client "${clientId}" (LinkedIn Ads).
 Periode: ${periodStart} t/m ${periodEnd}.${sharedContext}
@@ -1125,7 +1123,7 @@ BELANGRIJK: Gebruik dit maandtarget als benchmark, NIET het jaardoel.`
   const step1 = await runStep({
     supabase, apiKey, clientId, sopType: "microsoft_weekly", periodStart, periodEnd,
     stepNumber: 1, stepName: "Account Health Check",
-    runKey: jobId,
+    niveau: "midden", runKey: jobId,
     systemPrompt: buildWeeklyStep1Prompt(goalsSection, accountType, "microsoft_ads"),
     userMessage: `Voer stap 1 (Account Health Check & Tracking Verificatie) uit voor client "${clientId}" (Microsoft Ads).
 Periode: ${periodStart} t/m ${periodEnd}.${sharedContext}
@@ -1140,7 +1138,7 @@ ${toPromptTable(accountResult)}
   const step2 = await runStep({
     supabase, apiKey, clientId, sopType: "microsoft_weekly", periodStart, periodEnd,
     stepNumber: 2, stepName: "Keyword en Zoekterm Bleeders",
-    runKey: jobId,
+    niveau: "midden", runKey: jobId,
     systemPrompt: buildWeeklyStep2Prompt(goalsSection, accountType, "microsoft_ads"),
     userMessage: `Voer stap 2 uit voor client "${clientId}" (Microsoft Ads).
 Periode: ${periodStart} t/m ${periodEnd}.${sharedContext}
@@ -1168,7 +1166,7 @@ ${toPromptTable(netwerkWeek)}
   const step3 = await runStep({
     supabase, apiKey, clientId, sopType: "microsoft_weekly", periodStart, periodEnd,
     stepNumber: 3, stepName: "Budget Spend Anomalies",
-    layer: "narrative", runKey: jobId,
+    niveau: "zwaar", runKey: jobId,
     systemPrompt: buildWeeklyStep3Prompt(goalsSection, accountType, "microsoft_ads"),
     userMessage: `Voer stap 3 (Budget & Spend Anomalies) en het afsluitende Weekoverzicht uit voor client "${clientId}" (Microsoft Ads).
 Periode: ${periodStart} t/m ${periodEnd}.${sharedContext}
@@ -1272,6 +1270,8 @@ export async function POST(request: NextRequest) {
   let clientId: string;
   let jobId = crypto.randomUUID();
   let channel = "google_ads";
+  let vastlegging: Vastlegging | null = null;
+  let vastlegFout: string | null = null;
   try {
     const body = await request.json();
     automatisch = body.automatisch === true;
@@ -1279,9 +1279,13 @@ export async function POST(request: NextRequest) {
     jobId = body.job_id || crypto.randomUUID();
     channel = body.channel || "google_ads";
     if (!clientId) throw new Error("missing");
+    // Vastleggen voor de proefbank (capture_fixtures): alleen voor een demo-klant. De vastlegging
+    // staat om de hele run heen; runStep legt elke stap en de extractie vast (lib/eval/vastlegging.ts).
+    ({ vastlegging, fout: vastlegFout } = vastleggingUitVerzoek(body, clientId, jobId));
   } catch {
     return Response.json({ error: "Verwacht: { client_id: string }" }, { status: 400 });
   }
+  if (vastlegFout) return Response.json({ error: vastlegFout }, { status: 400 });
 
   // Een onbekend kanaal viel stilzwijgend terug op de volledige Google-analyse, op Google-tabellen.
   // Een typefout in body.channel gaf dus geen fout maar een verkeerd antwoord, en de monthly-route
@@ -1326,16 +1330,18 @@ export async function POST(request: NextRequest) {
   const triggeredBy = gestartDoorUitVerzoek(request.headers, automatisch);
 
   try {
-    if (channel === "meta_ads") {
-      return await runMetaWeeklyAnalysis(supabase, apiKey, clientId, jobId, triggeredBy);
-    }
-    if (channel === "linkedin_ads") {
-      return await runLinkedinWeeklyAnalysis(supabase, apiKey, clientId, jobId, triggeredBy);
-    }
-    if (channel === "microsoft_ads") {
-      return await runMicrosoftWeeklyAnalysis(supabase, apiKey, clientId, jobId, triggeredBy);
-    }
-    return await runGoogleWeeklyAnalysis(supabase, apiKey, clientId, jobId, triggeredBy);
+    return await metVastlegging(vastlegging, async () => {
+      if (channel === "meta_ads") {
+        return await runMetaWeeklyAnalysis(supabase, apiKey, clientId, jobId, triggeredBy);
+      }
+      if (channel === "linkedin_ads") {
+        return await runLinkedinWeeklyAnalysis(supabase, apiKey, clientId, jobId, triggeredBy);
+      }
+      if (channel === "microsoft_ads") {
+        return await runMicrosoftWeeklyAnalysis(supabase, apiKey, clientId, jobId, triggeredBy);
+      }
+      return await runGoogleWeeklyAnalysis(supabase, apiKey, clientId, jobId, triggeredBy);
+    });
   } catch (err) {
     await markProgressFailed(supabase, {
       jobId,

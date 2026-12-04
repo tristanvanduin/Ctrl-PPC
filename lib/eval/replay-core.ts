@@ -1,13 +1,18 @@
 // X3 replay-core: de testbare kern van de replay-runner. De route is een dunne schil; alle
 // logica leeft hier met een injecteerbare callFn, zodat determinisme, checks-aggregatie,
 // kosten en het judge-pad volledig zonder LLM bewezen zijn. De replay voert de gecapturede
-// prompts STRING-GELIJK opnieuw uit met een expliciet model (bewust niet via callRouted: de
+// prompts STRING-GELIJK opnieuw uit met een expliciet model (bewust niet via callNiveau: de
 // keten-fallback zou model A stiekem model B kunnen maken en dat corrumpeert de vergelijking).
 
-import { computeCallCost } from "@/lib/analysis/o2-targets-cost";
+import { computeCallCost, USD_PER_EUR, usageUitRespons, type buildUsageRow } from "@/lib/analysis/o2-targets-cost";
+import type { OpenRouterResponse } from "@/lib/analysis/openrouter-client";
+import type { NiveauVerzoek } from "@/lib/analysis/llm-router";
 import { checkGrounding, checkPurity, checkSanitization, checkStructure, type EvalCheckResult } from "./output-checks";
 import type { EvalRunInput } from "./scorecard";
-import { JudgePassSchema, buildJudgePrompt, mergeJudgePasses, judgeStability, JUDGE_PROMPT_VERSION, type JudgePass, type MergedJudgeResult, type JudgeStability } from "./judge-contract";
+import { JudgePassSchema, buildJudgePrompt, mergeJudgePasses, judgeStability, JUDGE_PROMPT_VERSION, PaarPassSchema, buildPaarsgewijsPrompt, voegPaarPassesSamen, type JudgePass, type MergedJudgeResult, type JudgeStability, type PaarOordeel } from "./judge-contract";
+import type { z } from "zod";
+import type { VastgelegdeAanroep } from "./vastlegging";
+import { niveauInstelling } from "@/lib/analysis/model-registratie";
 
 // ── Het fixture-contract: wat de capture-haak wegschrijft en de replay afspeelt. ──
 export interface EvalFixturePayload {
@@ -25,14 +30,77 @@ export interface EvalFixtureRecord {
   payload: EvalFixturePayload;
 }
 
-// De injecteerbare call: de route wikkelt callOpenRouter (expliciet model, temperatuur 0);
+// De injecteerbare call: de route wikkelt callProefModel (expliciet model, temperatuur 0);
 // de tests injecteren een fake.
-export type ReplayCallFn = (args: { system: string; user: string; jsonMode: boolean }) => Promise<{
+export type ReplayCallFn = (args: {
+  system: string; user: string; jsonMode: boolean; stepName?: string;
+  /** Uit een fixture van versie 2 (lib/eval/vastlegging.ts): wat productie meegaf. */
+  maxTokens?: number | null; jsonSchema?: { name: string; schema: Record<string, unknown> } | null; temperature?: number | null;
+}) => Promise<{
   output: string;
   model: string;
   promptTokens: number;
   completionTokens: number;
+  /** Wat OpenRouter afrekende (usage.cost, dollar), inclusief mislukte pogingen. Wint van de schatting. */
+  kostenUsd?: number | null;
 }>;
+
+/**
+ * Het zichtbare antwoord van een vastgelegde aanroep zoals productie het aanhield: wat de aanroeper
+ * meegaf, en anders de standaard van zijn niveau onder zijn beleid (zo vult callNiveau het in). Een
+ * vrije-tekststap van weekly of biweekly geeft geen maxTokens mee; het vaste plafond van de replay
+ * (4096 bij tekst) zou daar een kortere aanroep afspelen dan productie.
+ */
+export function zichtbaarVanVastgelegd(p: Partial<VastgelegdeAanroep>): number | null {
+  if (p.maxTokens != null) return p.maxTokens;
+  return p.niveau && p.databeleid ? niveauInstelling(p.niveau, p.databeleid).maxTokens : null;
+}
+
+/**
+ * De aanroep van de proefbank om callProefModel heen: zet het verzoek in elkaar en schrijft elke
+ * aanroep in llm_usage (sop_type eval), zodat het proefbudget op de WERKELIJKE bedragen te volgen
+ * is en niet op een schatting die voor een kandidaat buiten de registratie toch null is.
+ * `call` en `registreer` zijn geïnjecteerd: de route geeft callProefModel en recordUsage mee, de
+ * test een nep.
+ */
+export function maakProefCallFn(deps: {
+  call: (opts: NiveauVerzoek) => Promise<OpenRouterResponse>;
+  registreer: (rij: Parameters<typeof buildUsageRow>[0]) => Promise<void>;
+  apiKey: string;
+  runKey: string;
+  label: string;
+  /** Zichtbaar antwoord; de redeneerruimte van de kandidaat komt erbovenop (callProefModel). */
+  maxTokens: (jsonMode: boolean) => number;
+}): ReplayCallFn {
+  return async ({ system, user, jsonMode, stepName, maxTokens, jsonSchema, temperature }) => {
+    // Een fixture van versie 2 draagt het schema, maxTokens en de temperatuur van productie; die
+    // winnen, anders speelt de replay een andere aanroep af dan die gescoord moet worden.
+    const response = await deps.call({
+      apiKey: deps.apiKey,
+      systemPrompt: system,
+      userMessage: user,
+      maxTokens: maxTokens ?? deps.maxTokens(jsonMode),
+      jsonMode,
+      ...(jsonSchema ? { jsonSchema } : {}),
+      temperature: temperature ?? 0,
+      label: deps.label,
+    });
+    await deps.registreer({
+      runKey: deps.runKey,
+      sopType: "eval",
+      stepLabel: stepName ?? null,
+      callLabel: deps.label,
+      ...usageUitRespons(response),
+    });
+    return {
+      output: response.output,
+      model: response.model,
+      promptTokens: response.promptTokens,
+      completionTokens: response.completionTokens,
+      kostenUsd: response.kostenUsd,
+    };
+  };
+}
 
 export interface ReplayStepResult {
   step: number;
@@ -93,17 +161,23 @@ export async function replayFixtures(input: {
 
   for (const fixture of ordered) {
     const started = Date.now();
+    const v2 = fixture.payload as Partial<VastgelegdeAanroep>;
     const response = await input.callFn({
       system: fixture.payload.systemPrompt,
       user: fixture.payload.userMessage,
       jsonMode: fixture.payload.jsonMode,
+      stepName: fixture.payload.stepName,
+      ...(v2.versie === 2 ? { maxTokens: zichtbaarVanVastgelegd(v2), jsonSchema: v2.jsonSchema ?? null, temperature: v2.temperature ?? null } : {}),
     });
     const durationMs = Date.now() - started;
     totalDurationMs += durationMs;
 
-    const cost = input.prices
+    // Het werkelijke bedrag uit de respons wint; de prijstabel kent een kandidaat buiten de
+    // registratie niet en zou dan null geven, terwijl de proef wel geld kost.
+    const werkelijk = typeof response.kostenUsd === "number" && Number.isFinite(response.kostenUsd) ? response.kostenUsd / USD_PER_EUR : null;
+    const cost = werkelijk ?? (input.prices
       ? computeCallCost(input.model, response.promptTokens, response.completionTokens, input.prices)
-      : computeCallCost(input.model, response.promptTokens, response.completionTokens);
+      : computeCallCost(input.model, response.promptTokens, response.completionTokens));
     if (cost != null) {
       pricedSum += cost;
       pricedCalls += 1;
@@ -125,7 +199,7 @@ export async function replayFixtures(input: {
   }
 
   const totalCalls = stepResults.length;
-  const totalCostEur = pricedCalls === 0 ? null : Math.round(pricedSum * 10000) / 10000;
+  const totalCostEur = pricedCalls === 0 ? null : Math.round(pricedSum * 1_000_000) / 1_000_000;
   const costPartial = pricedCalls > 0 && pricedCalls < totalCalls;
 
   return {
@@ -196,21 +270,24 @@ function stripFences(text: string): string {
   return text.replace(/```json/gi, "").replace(/```/g, "").trim();
 }
 
-async function runSingleJudgePass(callFn: JudgeCallFn, system: string, user: string): Promise<JudgePass | null> {
+/** Eén beoordelaarspass met maximaal één retry, gevalideerd tegen het schema. Null als het niet lukt. */
+async function runSchemaPass<T>(callFn: JudgeCallFn, system: string, user: string, schema: z.ZodType<T>, herinnering: string): Promise<T | null> {
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    const suffix =
-      attempt === 0
-        ? ""
-        : "\n\nJe vorige antwoord was geen geldige JSON conform het schema. Antwoord UITSLUITEND met het JSON-object, zonder enige tekst eromheen, met per dimensie score, citations (minimaal een citaat) en motivation.";
+    const suffix = attempt === 0 ? "" : `\n\nJe vorige antwoord was geen geldige JSON conform het schema. ${herinnering}`;
     const response = await callFn({ system, user: user + suffix });
     try {
-      const parsed = JudgePassSchema.safeParse(JSON.parse(stripFences(response.output)));
+      const parsed = schema.safeParse(JSON.parse(stripFences(response.output)));
       if (parsed.success) return parsed.data;
     } catch {
       // JSON.parse faalde; de retry-suffix dekt dit
     }
   }
   return null;
+}
+
+async function runSingleJudgePass(callFn: JudgeCallFn, system: string, user: string): Promise<JudgePass | null> {
+  return runSchemaPass(callFn, system, user, JudgePassSchema,
+    "Antwoord UITSLUITEND met het JSON-object, zonder enige tekst eromheen, met per dimensie score, citations (minimaal een citaat) en motivation.");
 }
 
 export async function runJudge(input: {
@@ -237,4 +314,28 @@ export async function runJudge(input: {
   }
 
   return { ok: true, reason: null, merged: mergeJudgePasses(passA, passB), stability, promptVersion: JUDGE_PROMPT_VERSION };
+}
+
+// ── Paarsgewijs (proefbank): kandidaat tegen huidig, twee passes met de posities verwisseld. ──
+
+export interface PaarRunResult {
+  ok: boolean;
+  reason: string | null;
+  oordeel: PaarOordeel | null;
+}
+
+export async function runPaarsgewijs(input: {
+  callFn: JudgeCallFn;
+  opdracht: string;
+  huidig: string;
+  kandidaat: string;
+}): Promise<PaarRunResult> {
+  const herinnering = 'Antwoord UITSLUITEND met het JSON-object: per dimensie beter ("1", "2" of "gelijk"), citaat en motivatie, en totaal.';
+  const p1 = buildPaarsgewijsPrompt({ opdracht: input.opdracht, tekst1: input.huidig, tekst2: input.kandidaat });
+  const huidigEerst = await runSchemaPass(input.callFn, p1.system, p1.user, PaarPassSchema, herinnering);
+  if (!huidigEerst) return { ok: false, reason: "pass 1 (huidig op positie 1) leverde geen geldig oordeel, ook na een retry", oordeel: null };
+  const p2 = buildPaarsgewijsPrompt({ opdracht: input.opdracht, tekst1: input.kandidaat, tekst2: input.huidig });
+  const kandidaatEerst = await runSchemaPass(input.callFn, p2.system, p2.user, PaarPassSchema, herinnering);
+  if (!kandidaatEerst) return { ok: false, reason: "pass 2 (kandidaat op positie 1) leverde geen geldig oordeel, ook na een retry", oordeel: null };
+  return { ok: true, reason: null, oordeel: voegPaarPassesSamen(huidigEerst, kandidaatEerst) };
 }

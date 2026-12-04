@@ -13,8 +13,8 @@
 
 import { NextRequest } from "next/server";
 import { getOpenRouterKey, fetchClientContext, saveAnalysisOutputSection } from "@/lib/analysis/helpers";
-import { callLayer } from "@/lib/analysis/llm-router";
-import { recordUsage } from "@/lib/analysis/o2-targets-cost";
+import { callNiveau } from "@/lib/analysis/llm-router";
+import { recordUsage, usageUitRespons } from "@/lib/analysis/o2-targets-cost";
 import { saveQualityScoreHypotheses } from "@/lib/analysis/standalone-to-hypotheses";
 import { analyzeQualityScore, type KeywordQsPerformanceRow } from "@/lib/analysis/quality-score-facts";
 import { buildQualityScorePrompt } from "@/lib/prompts/quality-score-prompt";
@@ -113,7 +113,7 @@ export async function POST(request: NextRequest) {
   const verouderd = facts.analysisMonth != null && `${facts.analysisMonth}-01` < vensterEind;
   const systemPrompt = buildQualityScorePrompt({ facts, verouderd, goalsSection: clientCtx.goalsSection });
 
-  const response = await callLayer("narrative", {
+  const response = await callNiveau("zwaar", {
     apiKey,
     systemPrompt,
     userMessage: "Lever de quality-score-analyse met geprioriteerde acties.",
@@ -133,10 +133,7 @@ export async function POST(request: NextRequest) {
     channel: "google_ads",
     sopType: SOP_TYPE,
     stepLabel: "Quality Score",
-    model: response.model,
-    promptTokens: response.promptTokens ?? 0,
-            cachedPromptTokens: response.cachedPromptTokens ?? 0,
-    completionTokens: response.completionTokens ?? 0,
+    ...usageUitRespons(response),
   });
 
   const { error: saveError } = await saveAnalysisOutputSection({

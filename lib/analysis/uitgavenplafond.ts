@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { MODEL_PRICES, computeCallCost } from "./o2-targets-cost";
-import { alleRijen } from "./db-veilig";
+import { MODEL_PRICES, computeCallCost, bedragEurVanRij, isOntbrekendeKolom } from "./o2-targets-cost";
+import { alleRijen, DataLaagFout } from "./db-veilig";
+import { leesDatabeleid, niveauKeten, type Databeleid, type Niveau } from "./model-registratie";
 
 // ============================================================================
 // HET UITGAVENPLAFOND OP HET LLM-VERBRUIK
@@ -27,7 +28,7 @@ import { alleRijen } from "./db-veilig";
 // 2. ONBEKENDE MODELLEN MAKEN HET TOTAAL EEN ONDERGRENS, EN DAT ZEGGEN WE.
 //    computeCallCost geeft bewust null bij een model zonder prijs; die rijen tellen niet mee in
 //    de som. Stond er ooit een model in de router dat niet in MODEL_PRICES staat -- en dat is
-//    gebeurd: er staan 17 rijen `gemini-3.5-flash` in het grootboek uit juli -- dan is "je zit
+//    gebeurd: er staan 17 rijen van een oud model in het grootboek uit juli -- dan is "je zit
 //    onder je plafond" niet bewezen maar onbekend. Dat hoort in de tekst te staan, want anders
 //    is een stil te laag totaal precies het geval waarin een plafond je niet beschermt.
 //
@@ -146,16 +147,27 @@ export function beoordeelPlafond(stand: PlafondStand): PlafondOordeel {
 }
 
 /**
- * Wat een call naar verwachting kost. Zie keuze 1.
+ * Wat een call op een niveau naar verwachting kost. Zie keuze 1.
  *
  * Bewust GEEN mediaan over de laatste runs: die zou over modellen en staplengtes heen middelen en
  * bij de eerste run van een nieuwe maand op niets kunnen leunen. Dit is de rekensom van
- * computeCallCost op de tokens die je zelf al kent voordat je verstuurt. Onbekend model, of geen
- * schatting mee te geven, geeft 0 — dan is het plafond een controle op wat er al besteed is en
- * niet strenger dan dat.
+ * computeCallCost op de tokens die je zelf al kent voordat je verstuurt, met de schattingsprijzen
+ * uit de registratie. Het duurste van hoofdmodel en terugval telt: valt het hoofdmodel uit, dan
+ * betaalt de terugval, en een plafond dat dat niet meeneemt gaat te laat dicht. De werkelijke
+ * kosten komen achteraf uit de respons in llm_usage; dit is alleen de blik vooruit.
  */
-export function schatCallKosten(model: string, promptTokens: number, completionTokens: number): number {
-  return computeCallCost(model, promptTokens, completionTokens, MODEL_PRICES) ?? 0;
+export function schatNiveauKosten(
+  niveau: Niveau,
+  promptTokens: number,
+  completionTokens: number,
+  beleid: Databeleid = leesDatabeleid().beleid
+): number {
+  let hoogste = 0;
+  for (const keuze of niveauKeten(niveau, beleid)) {
+    const k = computeCallCost(keuze.model, promptTokens, completionTokens, MODEL_PRICES);
+    if (k != null && k > hoogste) hoogste = k;
+  }
+  return hoogste;
 }
 
 /**
@@ -167,17 +179,17 @@ export function schatCallKosten(model: string, promptTokens: number, completionT
  * de Google-monthly deed ~66k prompt- plus ~25k completion-tokens over 8 calls; weekly en
  * biweekly zitten daar ruim onder) en bewust naar boven afgerond: een plafond dat iets te
  * vroeg dichtgaat is vervelend, één die te laat dichtgaat is precies het gat waarvoor hij
- * bestaat. Gerekend met het sterke catalogusmodel; echte accounts zijn groter dan de demo,
- * ook daarom de ruime kant.
+ * bestaat. Gerekend op het middenniveau, waar de meeste stappen draaien; echte accounts zijn
+ * groter dan de demo, ook daarom de ruime kant.
  */
-export function schatSopRunKosten(cadans: "monthly" | "weekly" | "biweekly"): number {
+export function schatSopRunKosten(cadans: "monthly" | "weekly" | "biweekly", beleid?: Databeleid): number {
   const TOKENS: Record<typeof cadans, { prompt: number; completion: number }> = {
     monthly: { prompt: 120_000, completion: 40_000 },
     biweekly: { prompt: 60_000, completion: 20_000 },
     weekly: { prompt: 40_000, completion: 12_000 },
   };
   const t = TOKENS[cadans];
-  return schatCallKosten("google/gemini-3.7-flash", t.prompt, t.completion);
+  return schatNiveauKosten("midden", t.prompt, t.completion, beleid);
 }
 
 /**
@@ -209,23 +221,38 @@ export async function leesMaandverbruik(
     // biweekly en monthly per kanaal is dat binnen een maand overschreden, en dan telde de som te
     // laag en blokkeerde het plafond te laat. alleRijen pagineert op id; een leesfout blijft hier
     // bewust "niet blokkeren" (zie de functiekop), dus de worp van alleRijen gaat naar de catch.
-    const { rijen, afgekapt } = await alleRijen<{ cost_eur: number | null }>(
+    //
+    // ── cost_usd WAAR DIE ER IS ───────────────────────────────────────────────
+    //
+    // cost_eur staat op vier decimalen tot migratie 113 hem verbreedt; een goedkope aanroep wordt
+    // daar 0 of de helft scheef. cost_usd (113) is exact. Zolang 113 niet gedraaid is, bestaat
+    // cost_usd niet en leest dit alleen cost_eur.
+    const lees = (kolommen: string) => alleRijen<{ cost_eur: number | null; cost_usd?: number | null }>(
       (van, tot) => {
-        let q = supabase.from("llm_usage").select("cost_eur").gte("created_at", maandStart(nu));
+        let q = supabase.from("llm_usage").select(kolommen).gte("created_at", maandStart(nu));
         if (agencyId) q = q.eq("agency_id", agencyId);
-        return q.order("id", { ascending: true }).range(van, tot);
+        return q.order("id", { ascending: true }).range(van, tot) as never;
       },
       "llm_usage (maandverbruik)",
       { max: 200_000 },
     );
+    let gelezen: Awaited<ReturnType<typeof lees>>;
+    try {
+      gelezen = await lees("cost_eur,cost_usd");
+    } catch (e) {
+      if (!(e instanceof DataLaagFout) || !isOntbrekendeKolom({ message: e.oorzaak })) throw e;
+      gelezen = await lees("cost_eur");
+    }
+    const { rijen, afgekapt } = gelezen;
     if (afgekapt) console.error("[uitgavenplafond] meer dan 200.000 llm_usage-rijen deze maand; de som is onvolledig");
     let besteed = 0;
     let onbekend = 0;
     for (const r of rijen) {
-      if (r.cost_eur == null) onbekend++;
-      else besteed += Number(r.cost_eur) || 0;
+      const bedrag = bedragEurVanRij(r);
+      if (bedrag == null) onbekend++;
+      else besteed += bedrag;
     }
-    return { besteed: Math.round(besteed * 10000) / 10000, onbekend };
+    return { besteed: Math.round(besteed * 1_000_000) / 1_000_000, onbekend };
   } catch {
     return { besteed: 0, onbekend: 0 };
   }

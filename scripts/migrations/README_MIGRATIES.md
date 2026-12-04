@@ -47,6 +47,12 @@ registreert elke toegepaste migratie met checksum in schema_migrations.
   periodelezing (bereik ontdubbeld over 28 dagen). Zonder de tabel meldt de Meta-signaalroute
   "frequentie niet te beoordelen"; met de tabel en een sync erin kunnen fatigue en saturatie
   weer echt oordelen.
+- 113 llm_usage_werkelijke_kosten: NIET GEDRAAID (modelregistratie, 4 december 2026). Kolommen
+  niveau, databeleid, aanbieder, duur_ms, kosten_bron en cost_usd op llm_usage, plus
+  agencies.llm_maandbudget_eur voor het budgetsignaal in het beheer, en cost_eur verbreed van
+  numeric(10,4) naar numeric(12,6) (een lichte aanroep werd op vier decimalen 0). Zonder de migratie schrijft
+  recordUsage zonder die kolommen (de werkelijke kosten staan dan al in cost_eur) en toont het
+  beheer "niveau onbekend" en geen budgetsignaal. Na het draaien: `node scripts/check-datagrond.mjs --vernieuw`.
 
 ## De volgorde bij de O1-deploy
 

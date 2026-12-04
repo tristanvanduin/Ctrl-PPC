@@ -5,8 +5,8 @@
 // elke aanbieder van het model, ook een die prompts bewaart of erop traint, en dat is klantdata.
 //
 // Twee kanten:
-//   - gedrag: fetch gemockt, de body van ELKE aanroep geïnspecteerd, via de client, de
-//     tier-keten en de lagen, met en zonder JSON-schema, afbeelding en denkbudget;
+//   - gedrag: fetch gemockt, de body van ELKE aanroep geïnspecteerd, via de client en elk niveau
+//     onder beide databeleiden, met en zonder JSON-schema, afbeelding en denkbudget;
 //   - bron: een tweede plek in app/, lib/, components/ of scripts/ die openrouter.ai of
 //     /chat/completions aanroept zonder via callOpenRouter te gaan, laat deze test falen.
 //
@@ -16,6 +16,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { OPENROUTER_PRIVACYBELEID, metPrivacybeleid, isOpenRouterBasis, isGeenPrivacyAanbieder } from "./llm-privacy";
 import { classifyLLMError } from "./llm-error";
+import { DATABELEIDEN, NIVEAUS, MODEL_REGISTRATIE, type Niveau } from "./model-registratie";
 
 let passed = 0, failed = 0;
 const check = (name: string, cond: boolean, detail = "") => {
@@ -65,7 +66,8 @@ async function run() {
   const origBasis = process.env.LLM_BASE_URL;
   process.env.LLM_BASE_URL = OPENROUTER;
   const { callOpenRouter } = await import("./openrouter-client");
-  const { callRouted, callLayer, LAYER_MODEL } = await import("./llm-router");
+  const { callNiveau } = await import("./llm-router");
+  const origBeleid = process.env.LLM_DATABELEID;
 
   console.log("\n1. Het beleid zelf");
   check("data_collection staat op deny", OPENROUTER_PRIVACYBELEID.data_collection === "deny");
@@ -91,21 +93,32 @@ async function run() {
     check("require_parameters staat er niet in (zou de ZDR-endpoints zonder temperature uitsluiten)", log.every((c) => !c.body.provider || !("require_parameters" in (c.body.provider as object))));
   }
 
-  console.log("\n3. De keten en de lagen: ook het reservemodel draagt het beleid");
+  console.log("\n3. Elk niveau onder beide beleiden: ook de terugval draagt het beleid");
   {
-    // Elke eerste poging per model faalt hard (400, niet retrybaar), zodat de keten doorschuift.
+    // Het hoofdmodel van elk niveau faalt hard (400, niet retrybaar), zodat de keten doorschuift.
+    // Hoofd- en terugvalmodel kunnen per niveau hetzelfde model zijn als op een ander niveau, dus
+    // de nep-fetch weigert op de EERSTE aanroep van elke callNiveau, niet op modelnaam.
     const gezien = new Set<string>();
+    let eersteVanNiveau = true;
     const log = mockFetch((b) => {
-      const m = String(b.model);
-      if (!gezien.has(m)) { gezien.add(m); return weigering(400, "eerste poging per model weigert"); }
-      return okAntwoord(m);
+      gezien.add(String(b.model));
+      if (eersteVanNiveau) { eersteVanNiveau = false; return weigering(400, "hoofdmodel weigert"); }
+      return okAntwoord(String(b.model));
     });
-    await callRouted({ apiKey: "t", systemPrompt: "s", userMessage: "u", label: "monthly-step-3-privacy" }).catch(() => undefined);
-    for (const laag of Object.keys(LAYER_MODEL) as (keyof typeof LAYER_MODEL)[]) {
-      await callLayer(laag, { apiKey: "t", systemPrompt: "s", userMessage: "u", label: `privacy-${laag}`, maxTokens: 20000 }).catch(() => undefined);
+    for (const beleid of DATABELEIDEN) {
+      process.env.LLM_DATABELEID = beleid;
+      for (const niveau of NIVEAUS) {
+        eersteVanNiveau = true;
+        await callNiveau(niveau, { apiKey: "t", systemPrompt: "s", userMessage: "u", label: `privacy-${beleid}-${niveau}` }).catch(() => undefined);
+      }
     }
+    check("per niveau twee aanroepen (hoofd geweigerd, terugval)", log.length === DATABELEIDEN.length * NIVEAUS.length * 2, String(log.length));
     check("er gingen aanroepen over de lijn voor meerdere modellen", gezien.size >= 3, [...gezien].join(","));
-    check("geen enkele aanroep zonder het beleid", log.every((c) => heeftBeleid(c.body)), JSON.stringify(log.filter((c) => !heeftBeleid(c.body)).map((c) => c.body.model)));
+    check("geen enkele aanroep zonder het beleid", log.length > 0 && log.every((c) => heeftBeleid(c.body)), JSON.stringify(log.filter((c) => !heeftBeleid(c.body)).map((c) => c.body.model)));
+    const strikt = log.filter((c) => (c.body.provider as { ignore?: string[] } | undefined)?.ignore?.includes("google-vertex"));
+    check("onder strikt slaat een model met een safety-retention-endpoint die aanbieder over", strikt.length > 0);
+    process.env.LLM_DATABELEID = origBeleid ?? "";
+    if (origBeleid === undefined) delete process.env.LLM_DATABELEID;
   }
 
   console.log("\n4. Geen aanbieder onder het beleid: duidelijke fout, geen herhaling, model genoemd");
@@ -144,16 +157,18 @@ async function run() {
     check("503-weigering: geen 'serverfout, opnieuw proberen'", fout503?.llmError?.type === "geen_privacy_aanbieder", JSON.stringify(fout503?.llmError));
   }
 
-  console.log("\n5. De keten: primair valt buiten het beleid, het reservemodel neemt over; beide eruit = beide genoemd");
+  console.log("\n5. De keten: hoofdmodel valt buiten het beleid, de terugval neemt over; beide eruit = beide genoemd");
   {
-    const primair = LAYER_MODEL.triage.primary, reserve = LAYER_MODEL.triage.fallback;
+    // Het geval van "ZDR only" onder safety_retention: het Google-model wordt geweigerd.
+    process.env.LLM_DATABELEID = "safety_retention";
+    const primair = MODEL_REGISTRATIE.safety_retention.licht.hoofd.model, reserve = MODEL_REGISTRATIE.safety_retention.licht.terugval.model;
     mockFetch((b) => (b.model === primair ? weigering(404, WEIGERING_404) : okAntwoord(String(b.model))));
-    const r = await callLayer("triage", { apiKey: "t", systemPrompt: "s", userMessage: "u", label: "privacy-keten" });
-    check("het reservemodel beantwoordde", r.model === reserve, r.model);
+    const r = await callNiveau("licht", { apiKey: "t", systemPrompt: "s", userMessage: "u", label: "privacy-keten" });
+    check("de terugval beantwoordde", r.model === reserve, r.model);
 
     mockFetch(() => weigering(404, WEIGERING_404));
     let fout: Error | null = null;
-    try { await callLayer("triage", { apiKey: "t", systemPrompt: "s", userMessage: "u", label: "privacy-keten-leeg" }); }
+    try { await callNiveau("licht", { apiKey: "t", systemPrompt: "s", userMessage: "u", label: "privacy-keten-leeg" }); }
     catch (e) { fout = e as Error; }
     check("gooit als geen model bruikbaar is", fout !== null);
     check("de fout noemt het primaire model", !!fout?.message.includes(primair), fout?.message);
@@ -168,31 +183,33 @@ async function run() {
     const privacyFout = (m: string) => new Error(`Model ${m} heeft op OpenRouter geen aanbieder (OpenRouter 404: ${WEIGERING_404})`);
     const tegoedFout = () => new Error('Het OpenRouter-tegoed is op: vul het tegoed aan op openrouter.ai en start de analyse opnieuw. (OpenRouter 402: {"error":{"code":402}})');
     const limietFout = () => new Error('OpenRouter 429: {"error":{"message":"Rate limit exceeded","code":429}}');
-    const vang = async (laag: keyof typeof LAYER_MODEL, fouten: Record<"primary" | "fallback", () => Error>) => {
-      const { primary } = LAYER_MODEL[laag];
+    const inst = (n: Niveau) => MODEL_REGISTRATIE.safety_retention[n];
+    const vang = async (niveau: Niveau, fouten: Record<"hoofd" | "terugval", () => Error>) => {
+      const hoofd = inst(niveau).hoofd.model;
       try {
-        await callLayer(laag, { apiKey: "t", systemPrompt: "s", userMessage: "u", label: "privacy-gemengd" },
-          async (req) => { throw (req.model === primary ? fouten.primary : fouten.fallback)(); });
+        await callNiveau(niveau, { apiKey: "t", systemPrompt: "s", userMessage: "u", label: "privacy-gemengd" },
+          async (req) => { throw (req.model === hoofd ? fouten.hoofd : fouten.terugval)(); });
       } catch (e) { return e as Getypeerd; }
       return null;
     };
 
-    // A: primair op privacy geweigerd, reserve zonder tegoed.
-    const a = await vang("triage", { primary: () => privacyFout(LAYER_MODEL.triage.primary), fallback: tegoedFout });
+    // A: hoofdmodel op privacy geweigerd, terugval zonder tegoed.
+    const a = await vang("licht", { hoofd: () => privacyFout(inst("licht").hoofd.model), terugval: tegoedFout });
     check("A: het tegoed staat vooraan", !!a?.message.startsWith("Het OpenRouter-tegoed is op"), a?.message.slice(0, 120));
     check("A: type credits, niet retrybaar", a?.llmError?.type === "credits" && a.llmError.retryable === false, JSON.stringify(a?.llmError));
-    check("A: de privacyweigering van het primaire model staat erachter", !!a?.message.includes(LAYER_MODEL.triage.primary));
+    check("A: de privacyweigering van het hoofdmodel staat erachter", !!a?.message.includes(inst("licht").hoofd.model));
 
-    // B: primair zonder tegoed, reserve op privacy geweigerd.
-    const b = await vang("narrative", { primary: tegoedFout, fallback: () => privacyFout(LAYER_MODEL.narrative.fallback) });
+    // B: hoofdmodel zonder tegoed, terugval op privacy geweigerd.
+    const b = await vang("zwaar", { hoofd: tegoedFout, terugval: () => privacyFout(inst("zwaar").terugval.model) });
     check("B: het tegoed staat vooraan", !!b?.message.startsWith("Het OpenRouter-tegoed is op"), b?.message.slice(0, 120));
     check("B: type credits", b?.llmError?.type === "credits", JSON.stringify(b?.llmError));
 
-    // C: primair tijdelijk gelimiteerd, reserve op privacy geweigerd.
-    const c = await vang("narrative", { primary: limietFout, fallback: () => privacyFout(LAYER_MODEL.narrative.fallback) });
+    // C: hoofdmodel tijdelijk gelimiteerd, terugval op privacy geweigerd.
+    const c = await vang("zwaar", { hoofd: limietFout, terugval: () => privacyFout(inst("zwaar").terugval.model) });
     check("C: type rate_limit en retrybaar (geen privacy)", c?.llmError?.type === "rate_limit" && c.llmError.retryable === true, JSON.stringify(c?.llmError));
     check("C: de rate limit staat vooraan", !!c?.message.startsWith("OpenRouter 429"), c?.message.slice(0, 120));
-    check("C: de privacyweigering wordt genoemd", !!c?.message.includes("privacybeleid") && !!c?.message.includes(LAYER_MODEL.narrative.fallback));
+    check("C: de privacyweigering wordt genoemd", !!c?.message.includes("privacybeleid") && !!c?.message.includes(inst("zwaar").terugval.model));
+    if (origBeleid === undefined) delete process.env.LLM_DATABELEID; else process.env.LLM_DATABELEID = origBeleid;
   }
 
   console.log("\n6. Buiten OpenRouter (directe Gemini-terugval): geen provider-veld, dat kent die endpoint niet");
@@ -228,7 +245,9 @@ async function run() {
     const overtreders = bestanden.filter((f) => {
       if (f === CLIENT || f === BELEID || /__.*_test\.ts$/.test(f)) return false;
       const code = zonderCommentaar(readFileSync(f, "utf8"));
-      return /openrouter\.ai\/api|chat\/completions/.test(code);
+      // De publieke catalogus (GET /api/v1/models en /api/v1/endpoints, zonder sleutel en zonder
+      // klantdata) mag wel: de proefbank haalt er de prijzen voor zijn kostenschatting uit.
+      return /openrouter\.ai\/api(?!\/v1\/(models|endpoints)\b)|chat\/completions/.test(code);
     });
     check("niemand anders spreekt openrouter.ai of /chat/completions aan", overtreders.length === 0, overtreders.join(", "));
 

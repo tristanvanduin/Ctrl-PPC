@@ -1,6 +1,6 @@
 // Integratietest voor de Master Synthesis-keten (Pijler 6, Fase A -> B -> C), met een
 // in-memory FakeSupabase (__fake_supabase.ts) en een geinjecteerde callFn (zelfde
-// "caller is injecteerbaar voor tests"-patroon als callRouted() zelf) in plaats van een echte
+// "caller is injecteerbaar voor tests"-patroon als callNiveau() zelf) in plaats van een echte
 // OpenRouter-call. Dit draait de ECHTE fetchChannelSynthesis/fetchCrossChannelFacts/
 // runMasterSynthesis/saveMasterSynthesis-code, niet een herimplementatie -- alleen de twee
 // IO-grenzen (Supabase, OpenRouter) zijn vervangen. De dunne route-wrapper zelf
@@ -64,7 +64,7 @@ function fakeCallFn(output: Record<string, unknown>): (req?: unknown) => Promise
   return async () => ({
     output: JSON.stringify(output),
     model: "fake-model", tokensUsed: 100, promptTokens: 80, completionTokens: 20,
-    latencyMs: 5, retries: 0, cachedPromptTokens: 0, parseStatus: "ok",
+    latencyMs: 5, retries: 0, cachedPromptTokens: 0, parseStatus: "ok", kostenUsd: 0.0123, aanbieder: "TestAanbieder",
   });
 }
 
@@ -111,6 +111,14 @@ async function main() {
   assert(result.validation?.valid === true, "output valideert (geen gehallucineerd kanaal)");
   assert(result.evidencePayload.availableChannels.length === 2, "evidence_payload draagt de 2 actieve kanalen");
   assert(result.repaired === false, "geen repair nodig bij een geldig eerste antwoord");
+  {
+    // De synthese komt in llm_usage, met niveau, model en de werkelijke kosten uit de respons.
+    await new Promise((r) => setTimeout(r, 20));
+    const gebruik = (sb1.tables["llm_usage"] ?? []) as Record<string, unknown>[];
+    assert(gebruik.length === 1, `llm_usage: één rij voor de synthese (kreeg ${gebruik.length})`);
+    assert(gebruik[0]?.niveau === "midden" && gebruik[0]?.model === "fake-model" && gebruik[0]?.aanbieder === "TestAanbieder", "llm_usage: niveau midden, model en aanbieder uit de respons");
+    assert(gebruik[0]?.cost_usd === 0.0123 && gebruik[0]?.kosten_bron === "openrouter" && gebruik[0]?.sop_type === "master_synthesis", "llm_usage: werkelijke kosten en sop_type master_synthesis");
+  }
 
   // ── 3. Fase C: saveMasterSynthesis schrijft naar sprint_hypotheses, sprint_items en
   // sop_analysis_output, met contributing_channels in metadata en de juiste hypothesis_id-koppeling. ──
@@ -170,6 +178,12 @@ async function main() {
   assert(result3.validation?.valid === false, "hallucinatie van linkedin_ads (niet aangeleverd) blijft invalid, ook na repair");
   assert(aanroepen3 === 2, "een repair-poging is wel gedaan (2 LLM-aanroepen: origineel + repair)");
   assert(result3.repaired === false, "de repair is terecht NIET overgenomen (gelijke fouten, origineel blijft staan)");
+  {
+    // Ook de repair kost geld en komt in llm_usage, apart herkenbaar.
+    await new Promise((r) => setTimeout(r, 20));
+    const gebruik3 = (sb3.tables["llm_usage"] ?? []) as Record<string, unknown>[];
+    assert(gebruik3.length === 2 && gebruik3.some((g) => g.call_label === "master-synthesis-repair"), `llm_usage: synthese én repair gelogd (kreeg ${gebruik3.length})`);
+  }
 
   // ── 6. Cijferpoort: een percentage dat nergens in het evidence_payload staat is een fout. ──
   const sb6 = new FakeSupabase();

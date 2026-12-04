@@ -110,6 +110,11 @@ interface ExtractionOptions {
 // alleen iets bij een langer antwoord -- de prijs is per geschreven token, niet per plafond.
 export const EXTRACTIE_MAX_TOKENS = 16000;
 
+/** Het kanaal uit de sop_type van een extractie (meta_weekly, linkedin_biweekly, ...). */
+export function kanaalVanSopType(sopType: string): string {
+  return sopType.startsWith("linkedin_") ? "linkedin_ads" : sopType.startsWith("meta_") ? "meta_ads" : sopType.startsWith("microsoft_") ? "microsoft_ads" : "google_ads";
+}
+
 // ── Main extraction function ──────────────────────────────────────────────
 
 export async function extractStructuredData(opts: ExtractionOptions): Promise<ExtractionResult> {
@@ -122,7 +127,8 @@ export async function extractStructuredData(opts: ExtractionOptions): Promise<Ex
   } = opts;
   const waarschuwingen: string[] = [];
 
-  const shared = { supabase, apiKey, clientId, sopType, periodStart, periodEnd, runKey };
+  // Extractie naar JSON op "midden": tabellen lezen en omzetten, getoetst door de brondata-toets.
+  const shared = { supabase, apiKey, clientId, sopType, periodStart, periodEnd, runKey, niveau: "midden" as const };
   const steps: StepResult[] = [];
 
   // ── Step A: Extract findings (JSON mode) ─────────────────────────
@@ -149,6 +155,7 @@ ${analysisOutput}`;
     userMessage: findingsUserMessage,
     jsonMode: true,
     maxTokens: EXTRACTIE_MAX_TOKENS,
+    evalControle: { soort: "extractie_bevindingen", bronFeiten: bronFeiten ?? null },
   });
   steps.push(findingsStep);
 
@@ -189,6 +196,7 @@ ${toPromptTable(findings.map((f, i) => ({ finding_index: i, ...f })))}
 ${analysisOutput}`,
     jsonMode: true,
     maxTokens: EXTRACTIE_MAX_TOKENS,
+    evalControle: { soort: "extractie_aanbevelingen", bronFeiten: bronFeiten ?? null, bevindingen: findings, kanaal: kanaalVanSopType(sopType) },
   });
   steps.push(recsStep);
 
@@ -210,7 +218,7 @@ ${analysisOutput}`,
 
   // F5 fase2.5: sopType draagt het kanaal al in de naam (meta_weekly, linkedin_biweekly, ...);
   // alleen het kanaal-voorvoegsel is relevant voor kanaalspecifieke gating-regels.
-  const channel = sopType.startsWith("linkedin_") ? "linkedin_ads" : sopType.startsWith("meta_") ? "meta_ads" : sopType.startsWith("microsoft_") ? "microsoft_ads" : "google_ads";
+  const channel = kanaalVanSopType(sopType);
 
   // ── De voorstellenbron: per SOP-variant, niet één gedeelde ────────────────
   //

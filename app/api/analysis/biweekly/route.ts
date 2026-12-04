@@ -1,4 +1,5 @@
 import { NextRequest, after } from "next/server";
+import { metVastlegging, vastleggingUitVerzoek, type Vastlegging } from "@/lib/eval/vastlegging";
 import { buildBiWeeklyStep1Prompt, buildBiWeeklyStep2Prompt, buildBiWeeklyStep3Prompt, buildBiWeeklyStep4Prompt, BIWEEKLY_FINDINGS_SYSTEM, BIWEEKLY_RECS_SYSTEM } from "@/lib/prompts/sop-prompts";
 import {
   getSupabase,
@@ -256,11 +257,11 @@ async function runGoogleBiWeeklyAnalysis(supabase: SupabaseClient, apiKey: strin
   // Alle context die de ongesplitste versie eenmalig meegaf, gaat nu naar ELKE stap-call (masterplan
   // 17.11x) -- zie de toelichting bij weekly/route.ts voor dezelfde redenering.
   //
-  // MODELKEUZE PER STAP (masterplan 17.111), zelfde afweging als weekly: stap 1 t/m 3 zijn
-  // signaleringswerk en draaien op callRouted's heavy-tier (Gemini 3.7 Flash, hetzelfde model als
-  // monthly's analysestappen). Stap 4 houdt `layer: "narrative"` (Claude Sonnet 5), want daar zit
-  // de Eindconclusie met maandprognose, directe acties, sprintplanning-update en twee hypotheses --
-  // formuleerwerk waar nuance telt.
+  // NIVEAU PER STAP (masterplan 17.111), zelfde afweging als weekly: stap 1 t/m 3 zijn
+  // signaleringswerk en draaien op "midden" (hetzelfde niveau als monthly's analysestappen).
+  // Stap 4 draait op "zwaar", want daar zit de Eindconclusie met maandprognose, directe acties,
+  // sprintplanning-update en twee hypotheses -- formuleerwerk waar nuance telt. Welk model op welk
+  // niveau draait: lib/analysis/model-registratie.ts.
   // E1-wiring voor weekly/bi-weekly: het klantgeheugen zat alleen in de monthly, terwijl juist de
   // vaakst draaiende cadans er baat bij heeft -- een weekly die niet weet wat er eerder over deze
   // klant is vastgelegd, begint 52 keer per jaar blanco. Kanaalneutraal: client_memory gaat over de
@@ -286,7 +287,7 @@ ${bwComparisonText}${bwPacingText}${enrichment.hypothesisTracking}${enrichment.s
   const step1 = await runStep({
     supabase, apiKey, clientId, sopType: "biweekly", periodStart, periodEnd,
     stepNumber: 1, stepName: "Account Performance",
-    runKey: jobId,
+    niveau: "midden", runKey: jobId,
     systemPrompt: buildBiWeeklyStep1Prompt(goalsSection, accountType, previousMonthlyOutput),
     userMessage: `Voer stap 1 (Account Performance) uit voor client "${clientId}".
 Periode: ${periodStart} t/m ${periodEnd}.${sharedContext}
@@ -306,7 +307,7 @@ ${toPromptTable(weeklyResult.data ?? [])}
   const step2 = await runStep({
     supabase, apiKey, clientId, sopType: "biweekly", periodStart, periodEnd,
     stepNumber: 2, stepName: "Campagne Performance",
-    runKey: jobId,
+    niveau: "midden", runKey: jobId,
     systemPrompt: buildBiWeeklyStep2Prompt(goalsSection, accountType, previousMonthlyOutput),
     userMessage: `Voer stap 2 (Campagne Performance) uit voor client "${clientId}".
 Periode: ${periodStart} t/m ${periodEnd}.${sharedContext}
@@ -324,7 +325,7 @@ ${toPromptTable(campaignResult.data ?? [])}
   const step3 = await runStep({
     supabase, apiKey, clientId, sopType: "biweekly", periodStart, periodEnd,
     stepNumber: 3, stepName: "Ad Group Performance",
-    runKey: jobId,
+    niveau: "midden", runKey: jobId,
     systemPrompt: buildBiWeeklyStep3Prompt(goalsSection, accountType, previousMonthlyOutput),
     userMessage: `Voer stap 3 (Ad Group Performance) uit voor client "${clientId}".
 Periode: ${periodStart} t/m ${periodEnd}.${sharedContext}
@@ -345,7 +346,7 @@ ${toPromptTable(adgroupResult.data ?? [])}
   const step4 = await runStep({
     supabase, apiKey, clientId, sopType: "biweekly", periodStart, periodEnd,
     stepNumber: 4, stepName: "Device Engagement",
-    layer: "narrative", runKey: jobId,
+    niveau: "zwaar", runKey: jobId,
     systemPrompt: buildBiWeeklyStep4Prompt(goalsSection, accountType, previousMonthlyOutput),
     userMessage: `Voer stap 4 (Device & Engagement) en de afsluitende Eindconclusie uit voor client "${clientId}".
 Periode: ${periodStart} t/m ${periodEnd}.${sharedContext}
@@ -605,7 +606,7 @@ async function runMetaBiWeeklyAnalysis(supabase: SupabaseClient, apiKey: string,
   const step1 = await runStep({
     supabase, apiKey, clientId, sopType: "meta_biweekly", periodStart, periodEnd,
     stepNumber: 1, stepName: "Account Performance",
-    runKey: jobId,
+    niveau: "midden", runKey: jobId,
     systemPrompt: buildBiWeeklyStep1Prompt(goalsSection, accountType, previousMonthlyOutput, "meta_ads"),
     userMessage: `Voer stap 1 (Account Performance) uit voor client "${clientId}" (Meta Ads).
 Periode: ${periodStart} t/m ${periodEnd}.${sharedContext}
@@ -625,7 +626,7 @@ ${toPromptTable(accountLast30)}
   const step2 = await runStep({
     supabase, apiKey, clientId, sopType: "meta_biweekly", periodStart, periodEnd,
     stepNumber: 2, stepName: "Campagne Performance",
-    runKey: jobId,
+    niveau: "midden", runKey: jobId,
     systemPrompt: buildBiWeeklyStep2Prompt(goalsSection, accountType, previousMonthlyOutput, "meta_ads"),
     userMessage: `Voer stap 2 (Campagne Performance) uit voor client "${clientId}" (Meta Ads).
 Periode: ${periodStart} t/m ${periodEnd}.${sharedContext}
@@ -643,7 +644,7 @@ ${toPromptTable(campaignMonthly)}
   const step3 = await runStep({
     supabase, apiKey, clientId, sopType: "meta_biweekly", periodStart, periodEnd,
     stepNumber: 3, stepName: "Ad Set en Doelgroep Performance",
-    runKey: jobId,
+    niveau: "midden", runKey: jobId,
     systemPrompt: buildBiWeeklyStep3Prompt(goalsSection, accountType, previousMonthlyOutput, "meta_ads"),
     userMessage: `Voer stap 3 (Ad Set & Doelgroep Performance) uit voor client "${clientId}" (Meta Ads).
 Periode: ${periodStart} t/m ${periodEnd}.${sharedContext}
@@ -664,7 +665,7 @@ ${toPromptTable(adsetMonthly)}
   const step4 = await runStep({
     supabase, apiKey, clientId, sopType: "meta_biweekly", periodStart, periodEnd,
     stepNumber: 4, stepName: "Frequency en Verzadiging",
-    layer: "narrative", runKey: jobId,
+    niveau: "zwaar", runKey: jobId,
     systemPrompt: buildBiWeeklyStep4Prompt(goalsSection, accountType, previousMonthlyOutput, "meta_ads"),
     userMessage: `Voer stap 4 (Frequency & Verzadiging) en de afsluitende Eindconclusie uit voor client "${clientId}" (Meta Ads).
 Periode: ${periodStart} t/m ${periodEnd}.${sharedContext}
@@ -928,7 +929,7 @@ async function runLinkedinBiWeeklyAnalysis(supabase: SupabaseClient, apiKey: str
   const step1 = await runStep({
     supabase, apiKey, clientId, sopType: "linkedin_biweekly", periodStart, periodEnd,
     stepNumber: 1, stepName: "Account Performance",
-    runKey: jobId,
+    niveau: "midden", runKey: jobId,
     systemPrompt: buildBiWeeklyStep1Prompt(goalsSection, accountType, previousMonthlyOutput, "linkedin_ads"),
     userMessage: `Voer stap 1 (Account Performance) uit voor client "${clientId}" (LinkedIn Ads).
 Periode: ${periodStart} t/m ${periodEnd}.${sharedContext}
@@ -948,7 +949,7 @@ ${toPromptTable(accountLast30)}
   const step2 = await runStep({
     supabase, apiKey, clientId, sopType: "linkedin_biweekly", periodStart, periodEnd,
     stepNumber: 2, stepName: "Campagne Performance",
-    runKey: jobId,
+    niveau: "midden", runKey: jobId,
     systemPrompt: buildBiWeeklyStep2Prompt(goalsSection, accountType, previousMonthlyOutput, "linkedin_ads"),
     userMessage: `Voer stap 2 (Campagne Performance) uit voor client "${clientId}" (LinkedIn Ads).
 Periode: ${periodStart} t/m ${periodEnd}.${sharedContext}
@@ -966,7 +967,7 @@ ${toPromptTable(campaignMonthly)}
   const step3 = await runStep({
     supabase, apiKey, clientId, sopType: "linkedin_biweekly", periodStart, periodEnd,
     stepNumber: 3, stepName: "Creative Performance",
-    runKey: jobId,
+    niveau: "midden", runKey: jobId,
     systemPrompt: buildBiWeeklyStep3Prompt(goalsSection, accountType, previousMonthlyOutput, "linkedin_ads"),
     userMessage: `Voer stap 3 (Creative Performance) uit voor client "${clientId}" (LinkedIn Ads).
 Periode: ${periodStart} t/m ${periodEnd}.${sharedContext}
@@ -987,7 +988,7 @@ ${toPromptTable(creativeMonthly)}
   const step4 = await runStep({
     supabase, apiKey, clientId, sopType: "linkedin_biweekly", periodStart, periodEnd,
     stepNumber: 4, stepName: "Bidding en Pacing",
-    layer: "narrative", runKey: jobId,
+    niveau: "zwaar", runKey: jobId,
     systemPrompt: buildBiWeeklyStep4Prompt(goalsSection, accountType, previousMonthlyOutput, "linkedin_ads"),
     userMessage: `Voer stap 4 (Bidding & Pacing) en de afsluitende Eindconclusie uit voor client "${clientId}" (LinkedIn Ads).
 Periode: ${periodStart} t/m ${periodEnd}.${sharedContext}
@@ -1230,7 +1231,7 @@ async function runMicrosoftBiWeeklyAnalysis(supabase: SupabaseClient, apiKey: st
   const step1 = await runStep({
     supabase, apiKey, clientId, sopType: "microsoft_biweekly", periodStart, periodEnd,
     stepNumber: 1, stepName: "Account Performance",
-    runKey: jobId,
+    niveau: "midden", runKey: jobId,
     systemPrompt: buildBiWeeklyStep1Prompt(goalsSection, accountType, previousMonthlyOutput, "microsoft_ads"),
     userMessage: `Voer stap 1 (Account Performance) uit voor client "${clientId}" (Microsoft Ads).
 Periode: ${periodStart} t/m ${periodEnd}.${sharedContext}
@@ -1250,7 +1251,7 @@ ${toPromptTable(accountLast30)}
   const step2 = await runStep({
     supabase, apiKey, clientId, sopType: "microsoft_biweekly", periodStart, periodEnd,
     stepNumber: 2, stepName: "Campagne Performance",
-    runKey: jobId,
+    niveau: "midden", runKey: jobId,
     systemPrompt: buildBiWeeklyStep2Prompt(goalsSection, accountType, previousMonthlyOutput, "microsoft_ads"),
     userMessage: `Voer stap 2 (Campagne Performance) uit voor client "${clientId}" (Microsoft Ads).
 Periode: ${periodStart} t/m ${periodEnd}.${sharedContext}
@@ -1273,7 +1274,7 @@ ${toPromptTable(campaignMetaResult.data ?? [])}
   const step3 = await runStep({
     supabase, apiKey, clientId, sopType: "microsoft_biweekly", periodStart, periodEnd,
     stepNumber: 3, stepName: "Keyword en Ad Group-ontwikkeling",
-    runKey: jobId,
+    niveau: "midden", runKey: jobId,
     systemPrompt: buildBiWeeklyStep3Prompt(goalsSection, accountType, previousMonthlyOutput, "microsoft_ads"),
     userMessage: `Voer stap 3 (Keyword & Ad Group-ontwikkeling) uit voor client "${clientId}" (Microsoft Ads).
 Periode: ${periodStart} t/m ${periodEnd}.${sharedContext}
@@ -1299,7 +1300,7 @@ ${toPromptTable((keywordResult.data ?? []) as Array<Record<string, unknown>>)}
   const step4 = await runStep({
     supabase, apiKey, clientId, sopType: "microsoft_biweekly", periodStart, periodEnd,
     stepNumber: 4, stepName: "Netwerk en Device",
-    layer: "narrative", runKey: jobId,
+    niveau: "zwaar", runKey: jobId,
     systemPrompt: buildBiWeeklyStep4Prompt(goalsSection, accountType, previousMonthlyOutput, "microsoft_ads"),
     userMessage: `Voer stap 4 (Netwerk & Device) en de afsluitende Eindconclusie uit voor client "${clientId}" (Microsoft Ads).
 Periode: ${periodStart} t/m ${periodEnd}.${sharedContext}
@@ -1412,6 +1413,8 @@ export async function POST(request: NextRequest) {
   let clientId: string;
   let jobId = crypto.randomUUID();
   let channel = "google_ads";
+  let vastlegging: Vastlegging | null = null;
+  let vastlegFout: string | null = null;
   try {
     const body = await request.json();
     automatisch = body.automatisch === true;
@@ -1419,9 +1422,13 @@ export async function POST(request: NextRequest) {
     jobId = body.job_id || crypto.randomUUID();
     channel = body.channel || "google_ads";
     if (!clientId) throw new Error("missing");
+    // Vastleggen voor de proefbank (capture_fixtures): alleen voor een demo-klant. De vastlegging
+    // staat om de hele run heen; runStep legt elke stap en de extractie vast (lib/eval/vastlegging.ts).
+    ({ vastlegging, fout: vastlegFout } = vastleggingUitVerzoek(body, clientId, jobId));
   } catch {
     return Response.json({ error: "Verwacht: { client_id: string }" }, { status: 400 });
   }
+  if (vastlegFout) return Response.json({ error: vastlegFout }, { status: 400 });
 
   // Een onbekend kanaal viel stilzwijgend terug op de volledige Google-analyse, op Google-tabellen.
   // Een typefout in body.channel gaf dus geen fout maar een verkeerd antwoord, en de monthly-route
@@ -1466,16 +1473,18 @@ export async function POST(request: NextRequest) {
   const triggeredBy = gestartDoorUitVerzoek(request.headers, automatisch);
 
   try {
-    if (channel === "meta_ads") {
-      return await runMetaBiWeeklyAnalysis(supabase, apiKey, clientId, jobId, triggeredBy);
-    }
-    if (channel === "linkedin_ads") {
-      return await runLinkedinBiWeeklyAnalysis(supabase, apiKey, clientId, jobId, triggeredBy);
-    }
-    if (channel === "microsoft_ads") {
-      return await runMicrosoftBiWeeklyAnalysis(supabase, apiKey, clientId, jobId, triggeredBy);
-    }
-    return await runGoogleBiWeeklyAnalysis(supabase, apiKey, clientId, jobId, triggeredBy);
+    return await metVastlegging(vastlegging, async () => {
+      if (channel === "meta_ads") {
+        return await runMetaBiWeeklyAnalysis(supabase, apiKey, clientId, jobId, triggeredBy);
+      }
+      if (channel === "linkedin_ads") {
+        return await runLinkedinBiWeeklyAnalysis(supabase, apiKey, clientId, jobId, triggeredBy);
+      }
+      if (channel === "microsoft_ads") {
+        return await runMicrosoftBiWeeklyAnalysis(supabase, apiKey, clientId, jobId, triggeredBy);
+      }
+      return await runGoogleBiWeeklyAnalysis(supabase, apiKey, clientId, jobId, triggeredBy);
+    });
   } catch (err) {
     await markProgressFailed(supabase, {
       jobId,

@@ -66,7 +66,7 @@ console.log("Het gedeelde begin van de maandprompt");
 console.log("\ncacheHitRate");
 {
   const log = (promptTokens: number, cachedPromptTokens: number, success = true): CallLog => ({
-    timestamp: "2026-07-28T00:00:00Z", label: "monthly-step-1", model: "gemini-3-flash-preview",
+    timestamp: "2026-07-28T00:00:00Z", label: "monthly-step-1", model: "test-model",
     tokensUsed: promptTokens, promptTokens, cachedPromptTokens,
     latencyMs: 100, retries: 0, parseStatus: "ok", success,
   });

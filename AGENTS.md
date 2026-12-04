@@ -345,6 +345,107 @@ Lokaal: `DOEL_URL=<lege wegwerp-database> BESTAND=<.tar.gpg> TSX=<pad naar tsx> 
 tsx staat niet in package.json; zonder werkende `TSX` stopt het script vooraf met exit 2. Het script
 weigert een doel met tabellen in public. Nooit tegen de productiedatabase.
 
+## Modellen kiezen
+
+Een aanroep kiest een **niveau**, nooit een model: `callNiveau("licht" | "midden" | "zwaar", ...)` uit
+`lib/analysis/llm-router.ts`, of `runStep({ ..., niveau })`. Welk model daarachter zit, met een terugval
+bij een andere aanbieder, staat op één plek: `lib/analysis/model-registratie.ts`, per databeleid
+(`LLM_DATABELEID`: `strikt` of `safety_retention`, leeg = `safety_retention`). Bij `strikt` hoort ook
+"ZDR only" in het OpenRouter-account: per aanroep is safety retention niet helemaal uit te sluiten.
+`lib/analysis/__model_registratie_test.ts` faalt op een model-id of modelnaam met versie buiten de
+registratie (ook in commentaar), op `callOpenRouter` buiten de router en op een env-variabele die een
+model kiest. Schrijf ook in commitberichten geen modelnamen.
+
+**Een model wisselen gebeurt alleen na de proefbank**, dan de endpoints onder het beleid nakijken
+(`GET https://openrouter.ai/api/v1/endpoints/zdr`), dan één regel in de registratie. Een proefrun met
+echte aanroepen kost geld: alleen met akkoord van de eigenaar. De stappen staan in
+`docs/ARCHITECTURE-MODEL-ROUTING.md` sectie 4.
+
+### De proefbank
+
+`scripts/proefbank.ts` (kern in `lib/eval/proefbank.ts`) legt per niveau een kandidaat naast het huidige
+hoofdmodel, op DEZELFDE invoer en met DEZELFDE controles als productie.
+
+```
+tsx --tsconfig ./tsconfig.json scripts/proefbank.ts --sets <set>                       # alleen de schatting
+tsx --tsconfig ./tsconfig.json scripts/proefbank.ts --sets <set> --bevestig-kosten --max-euro 5
+tsx --tsconfig ./tsconfig.json scripts/proefbank.ts --vastleggen --cadans monthly --kanaal google_ads --bevestig-kosten
+```
+
+**Vastleggen.** `capture_fixtures: true` op weekly, biweekly, monthly (elk kanaal) en de
+cross-channel-synthese schrijft per stap de VOLLEDIGE aanroep naar `eval_fixtures` (`lib/eval/vastlegging.ts`,
+payload versie 2): prompts, strikt schema, maxTokens zoals de aanroeper hem gaf, temperatuur, label,
+niveau, databeleid, het hoofdmodel met zijn redeneerinstelling (de nulmeting), de klant, en wat de
+productiecontrole daarna nodig heeft (canonieke cijfers, databeschikbaarheid, live termen en
+herstelcontext van een maandstap; de brondata van de extractie; de toegestane cijfers van de synthese).
+**Alleen voor demo-klanten**: een vastgelegde aanroep bevat de hele prompt met de cijfers van de klant;
+voor een echte klant geeft de route een 400 en weigert `legAanroepVast` zelf ook. Herstelpogingen
+heten `repair`, checkpoints `checkpoint`; de proefbank speelt alleen `step` af. Payload is jsonb, dus
+geen migratie. Een set van vóór versie 2 wordt geweigerd: die mist schema, maxTokens en controle.
+
+**Afspelen.** De body naar OpenRouter is die van productie, veld voor veld (`lib/eval/__proefbank_test.ts`
+legt de body van `runStep` naast die van de proefbank); alleen model, redeneren, `provider.ignore` en
+de denkruimte bovenop maxTokens volgen de deelnemer. Op elke uitkomst draaien de productiefuncties
+zelf: `parseStructuredStepOutput` (salvage, `validateStepOutput`, `validateFindingClaims`), de
+herstelronde van de route (`shouldRepairStep`, `buildStepRepairUserMessage`, `pickBetterStepAttempt`)
+en het stapdeel van `buildMonthlyQualityGate`; `parseFindings`/`parseRecommendations`,
+`applyActionGating` en de brondata-toets; `parseSynthesisOutput` en de cijferpoort; daarna
+`scoorTegenScenarios`. Vrije tekst (de signalerings- en slotstappen van weekly/biweekly) heeft in
+productie geen eigen toets; daar telt de proefbank met de brondata-toets en zegt dat erbij. Per
+deelnemer en stap: geldig, poort, herstelrondes, gemarkeerde getallen, scenario gevonden/gemist/vals,
+tokens, werkelijke kosten (`usage.cost`, ook van mislukte pogingen), duur. Standaard 3 herhalingen.
+
+**Kandidaten** staan in de registratie (`PROEF_KANDIDATEN`, per beleid en niveau, nagekeken tegen de
+ZDR-lijst); `--kandidaat zwaar=aanbieder/model@high` (of `@budget:6000`) voegt er een toe, en het rapport
+meldt dat die niet is nagekeken. `--beoordelaar` laat het zware hoofdmodel paarsgewijs oordelen
+(`runPaarsgewijs`, twee passes met de posities verwisseld). Alleen een oordeel dat in beide passes
+hetzelfde antwoord aanwijst telt; een oordeel dat met de positie meedraait, telt niet als "gelijk of
+beter" maar helemaal niet, en onder 70% consistente oordelen is de regel niet gemeten (een beoordelaar
+die altijd positie 1 kiest, liet hem anders leeg slagen). Is de beoordelaar ook deelnemer (op zwaar is hij
+het huidige model), dan beoordeelt hij daar zijn eigen tekst; het script meldt dat, lees die paren blind mee.
+
+**Kosten vooraf.** De schatting is een BOVENGRENS: elk zichtbaar antwoord en elke denkruimte vol, elke
+herstelronde en elke beoordelaarsretry meegeteld, en elke aanroep maal `POGINGEN_PER_AANROEP` (3):
+`callOpenRouter` probeert opnieuw bij een afgekapt, leeg of onleesbaar antwoord, en elke poging wordt
+afgerekend. De prijs is die van het DUURSTE endpoint onder het beleid uit
+`GET https://openrouter.ai/api/v1/endpoints/zdr` (`--zdrlijst pad.json` voor een opgeslagen kopie), en
+nooit lager dan de lijst- of registratieprijs: de registratie noemt de mediaan, en de routering kiest
+geen vast endpoint. Een model dat onder het beleid geen endpoint heeft, heeft geen prijs, en dan draait
+er niets. De invoer is geschat (2,5 tekens per token, krap); alleen de uitvoer is een harde grens.
+Er draait niets zonder `--bevestig-kosten` en een `--max-euro` waar de bovengrens onder blijft. Tijdens
+de run telt een lopende rem (`maakKostenteller`) de werkelijke bedragen van stappen, herstelrondes en
+beoordelaar (ook van mislukte pogingen) en weigert een aanroep die met al zijn pogingen vol boven
+`--max-euro` zou kunnen komen; de run stopt dan met exit 1 en een rapport van wat er gemeten is, en geen
+kandidaat is daarmee geslaagd. Elke aanroep gaat in `llm_usage` met `sop_type` eval.
+
+**Uitkomst.** `rapport.md` en `rapport.json` met per niveau een tabel kandidaat tegen huidig (ook de
+kosten van de beoordelaar per kandidaat en het aandeel consistente oordelen) en de slagingsregels: 0
+fouten en 100% geldig (een stap die niet afrondt, wijst af, ook vrije tekst zonder poort), niet meer
+gemist, 0 nieuwe vals, 100% door de kwaliteitspoort, herstelrondes ≤ nulmeting + 1, beoordelaar ≥ 80%
+gelijk of beter. GESLAAGD alleen als elke regel ja is; een regel die niet gemeten is (geen beoordelaar,
+geen scenarioset, gestopt op het plafond) maakt het NIET VOLLEDIG GEMETEN, niet groen. In `blind/` staat
+per stap en herhaling één bestand met ALLE deelnemers van dat niveau onder geschudde letters (A, B, C)
+zonder modelnaam: per paar een bestand liet de tekst van het huidige model in elk paar terugkomen. De
+sleutel staat ernaast in `sleutel-blind.json`. Lees de blinde map vóór het rapport, want `rapport.json`
+noemt de deelnemers.
+
+**Wat hij niet meet.** Elke stap krijgt de vastgelegde prompt, dus de uitkomst van de eerdere stappen uit
+de oorspronkelijke run: ketengedrag (een fout die doorwerkt) is niet gemeten. De acceptatie van de hele
+maandrun, het herstel van de samengevoegde stap 7 en de checkpoints worden niet afgespeeld. De
+herstelronde volgt de teller van de route (na meer dan 5 herstelrondes in een run alleen nog op fouten),
+maar de volgorde van die rondes kan afwijken van een echte run.
+
+`/api/eval/replay` speelt een fixture van versie 2 af met de maxTokens die de aanroeper gaf, en zonder
+die (de vrije-tekststappen van weekly en biweekly) met de standaard van het niveau onder het vastgelegde
+beleid (`zichtbaarVanVastgelegd`), zoals productie; niet met het vaste plafond van de replay.
+
+Wat een aanroep kost komt uit de OpenRouter-respons (`usage.cost`) en gaat met niveau, aanbieder en
+duur in `llm_usage` (`recordUsage(..., ...usageUitRespons(response))`); de prijzen in de registratie
+zijn alleen de schatting vooraf voor het uitgavenplafond. Ook afgekapte, lege of onleesbare pogingen
+en een mislukt hoofdmodel vóór de terugval worden afgerekend; die tellen in de respons mee
+(`verlorenKostenUsd`). Een rij zonder `kosten_bron = 'openrouter'` is in het beheer een schatting.
+Een nieuwe plek die een model aanroept, logt dus ook, met een test die de insert eist. De kosten per bureau, niveau en stap staan in het beheer onder "Kosten AI-verbruik".
+
 ## CI
 
 `.github/workflows/pr-poorten.yml` draait op elke pull request hygiene, datagrond, tsc, de tests en de

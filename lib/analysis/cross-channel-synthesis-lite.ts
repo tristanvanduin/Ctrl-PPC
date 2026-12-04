@@ -32,8 +32,9 @@
 // synthese van die dag; de volgende cyclus is over een week.
 
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { callLayer } from "./llm-router";
-import { callOpenRouter, type OpenRouterRequest, type OpenRouterResponse } from "./openrouter-client";
+import { callNiveau } from "./llm-router";
+import { recordUsage, usageUitRespons } from "./o2-targets-cost";
+import type { OpenRouterRequest, OpenRouterResponse } from "./openrouter-client";
 import { saveAnalysisOutputSection } from "./helpers";
 import { eis } from "./db-veilig";
 import { extractGroundedNumbers } from "./weekly-number-gate";
@@ -260,7 +261,7 @@ export async function runLiteCrossChannelSynthesis(opts: {
   periodEnd: string;
   callFn?: (req: OpenRouterRequest) => Promise<OpenRouterResponse>;
 }): Promise<RunSynthesisResult | SkippedSynthesisResult> {
-  const { supabase, apiKey, clientId, cadence, beschikbareKanalen, analysisDate, periodStart, periodEnd, callFn = callOpenRouter } = opts;
+  const { supabase, apiKey, clientId, cadence, beschikbareKanalen, analysisDate, periodStart, periodEnd, callFn } = opts;
 
   if (beschikbareKanalen.length < 2) {
     return { skipped: true, reason: `Synthese is pas relevant vanaf 2 gekoppelde kanalen (nu ${beschikbareKanalen.length}).` };
@@ -277,7 +278,7 @@ export async function runLiteCrossChannelSynthesis(opts: {
 
   const { systemPrompt, userMessage } = buildLiteSynthesisPrompt(summaries, cadence);
 
-  const response = await callLayer("reasoning", {
+  const response = await callNiveau("zwaar", {
     apiKey,
     systemPrompt,
     userMessage,
@@ -285,6 +286,15 @@ export async function runLiteCrossChannelSynthesis(opts: {
     maxTokens: 2000,
     label: `cross-channel-synthesis-${cadence}-${clientId}`,
   }, callFn);
+  // Was niet gelogd: deze call stond buiten llm_usage en dus buiten het uitgavenplafond.
+  void recordUsage(supabase, {
+    runKey: `cross-channel-synthesis-${cadence}-${clientId}-${analysisDate}`,
+    clientId,
+    sopType: `cross_channel_${cadence}`,
+    stepLabel: "Cross-channel synthese (lite)",
+    callLabel: `cross-channel-synthesis-${cadence}-${clientId}`,
+    ...usageUitRespons(response),
+  });
 
   const validChannels = [...summaries.keys()];
   const parsed = parseSynthesisOutput(response.output, validChannels);

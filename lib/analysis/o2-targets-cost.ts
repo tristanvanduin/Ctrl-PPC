@@ -1,4 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { schattingsprijzenUsd, type Databeleid, type Niveau } from "./model-registratie";
+import type { OpenRouterResponse } from "./openrouter-client";
+import { logger } from "@/lib/logger";
 
 // =====================================================================
 // STATUS (bijgewerkt 2026-08-15, fase 2 docs/MASTERPLAN.md): GEWIRED EN LIVE.
@@ -118,48 +121,36 @@ export function checkTargetPlausibility(
 
 // ── 4e. LLM-kosten ──────────────────────────────────────────────────────────
 
-// Prijs per 1 miljoen tokens in EURO, per model. Eén plek; nergens anders hardcoden.
+// ── PRIJZEN: ALLEEN NOG EEN SCHATTING VOORAF ────────────────────────────────
 //
-// ── BIJGEWERKT OP 2026-08-15, BRON GEWIJZIGD ────────────────────────────────
+// Sinds de modelregistratie (model-registratie.ts, december 2026) komt wat een aanroep KOST uit de
+// OpenRouter-respons zelf (usage.cost), en dat bedrag gaat in llm_usage.cost_eur met
+// kosten_bron = 'openrouter'. Deze tabel is nog maar voor twee dingen:
 //
-// Tot en met 3.6 Flash kwam de dollarprijs van ai.google.dev/gemini-api/docs/pricing, met een
-// handmatige koppeling tussen de routernaam en de naam op de prijspagina (die niet gelijk waren).
-// Sinds llm-router.ts overging op echt OpenRouter (masterplan Fase 3) komt de prijs rechtstreeks
-// uit de live OpenRouter-catalogus (GET https://openrouter.ai/api/v1/models) -- geen schatting,
-// geen handmatige naamkoppeling meer nodig, want het model-ID hieronder is LETTERLIJK het ID dat
-// de API teruggeeft en dat prijsveld draagt.
+//   1. de schatting VOORAF van het uitgavenplafond (uitgavenplafond.ts): wat een call die nog
+//      moet gebeuren naar verwachting kost;
+//   2. de terugval als een respons geen usage.cost meldt (de directe Gemini-route buiten
+//      OpenRouter); die rij krijgt kosten_bron = 'schatting'.
 //
-// TWEE DINGEN OM TE WETEN VOORDAT JE HIEROP STUURT:
+// De prijzen staan per model in de registratie, in dollar; hier alleen omgerekend. Een model dat
+// niet in de registratie staat, heeft geen schatting (null), en dat is eerlijker dan een gok.
 //
-//   1. Onbekend model: geen entry, en dan blijft cost_eur null. Dat is eerlijker dan een schatting.
-//   2. De wisselkoers is een MOMENTOPNAME. Bij een cap die op een tientje nauwkeurig moet zijn is
-//      dat ruim genoeg; bij een afrekening naar een klant niet.
+// De oude tabel rekende het model van het middenniveau tegen zijn flex-prijs, terwijl de aanroep
+// geen serviceniveau kiest en dus de standaardprijs (twee keer zo hoog) betaalt: het plafond
+// onderschatte dat deel met factor twee. De registratie noemt nu de standaardprijs.
 
 /**
  * Dollar naar euro. Eén plek, met de datum erbij, want een koers zonder datum is over een half
- * jaar niet van een vergissing te onderscheiden.
+ * jaar niet van een vergissing te onderscheiden. Geldt ook voor usage.cost (OpenRouter-credits
+ * zijn dollars).
  */
 export const USD_PER_EUR = 1.08; // stand 2026-08-05
 const eur = (usdPer1M: number) => Math.round((usdPer1M / USD_PER_EUR) * 10000) / 10000;
 
-export const MODEL_PRICES: Record<string, { inputPer1M: number; outputPer1M: number }> = {
-  // ── MODEL_CATALOG (llm-router.ts, bestaande heavy/medium/light-keten) ──
-  // Gemini 3.7 Flash: $0,38 in / $1,88 uit -- goedkoper én nieuwer dan 3.6 Flash.
-  "google/gemini-3.7-flash": { inputPer1M: eur(0.38), outputPer1M: eur(1.88) },
-  // Gemini 2.5 Flash-Lite: $0,10 in / $0,40 uit.
-  "google/gemini-2.5-flash-lite": { inputPer1M: eur(0.10), outputPer1M: eur(0.40) },
-  // Gemini 2.5 Flash: $0,30 in / $2,50 uit.
-  "google/gemini-2.5-flash": { inputPer1M: eur(0.30), outputPer1M: eur(2.50) },
-  // ── LAYER_MODEL (llm-router.ts, nieuw: triage/reasoning/narrative/strategic) ──
-  // Grok 4.6: $2,00 in / $6,00 uit.
-  "x-ai/grok-4.6": { inputPer1M: eur(2.00), outputPer1M: eur(6.00) },
-  // Claude Sonnet 5: $2,00 in / $10,00 uit.
-  "anthropic/claude-sonnet-5": { inputPer1M: eur(2.00), outputPer1M: eur(10.00) },
-  // Claude Opus 5: $5,00 in / $25,00 uit.
-  "anthropic/claude-opus-5": { inputPer1M: eur(5.00), outputPer1M: eur(25.00) },
-  // GPT-5.6 Sol: $5,00 in / $30,00 uit.
-  "openai/gpt-5.6-sol": { inputPer1M: eur(5.00), outputPer1M: eur(30.00) },
-};
+/** SCHATTING vooraf, euro per miljoen tokens, per model uit de registratie. Niet de afrekening. */
+export const MODEL_PRICES: Record<string, { inputPer1M: number; outputPer1M: number }> = Object.fromEntries(
+  Object.entries(schattingsprijzenUsd()).map(([model, p]) => [model, { inputPer1M: eur(p.in), outputPer1M: eur(p.uit) }])
+);
 
 /**
  * Deel van de normale invoerprijs dat een gecachte prompttoken kost. Gemini rekent impliciet
@@ -170,7 +161,7 @@ export const CACHED_INPUT_FACTOR = 0.25;
 
 /**
  * Berekent de kosten van een call in euro. Null als het model geen bekende prijs
- * heeft; dat is eerlijker dan een schatting. Afgerond op vier decimalen (numeric(10,4)).
+ * heeft; dat is eerlijker dan een schatting. Afgerond op zes decimalen (zie buildUsageRow).
  *
  * `cachedPromptTokens` is het deel van `promptTokens` dat de provider uit zijn cache haalde en
  * goedkoper afrekent. Zonder dat onderscheid wordt een run met een goed werkende cache even
@@ -194,7 +185,7 @@ export function computeCallCost(
     (vol / 1_000_000) * p.inputPer1M +
     (gecacht / 1_000_000) * p.inputPer1M * CACHED_INPUT_FACTOR +
     (completionTokens / 1_000_000) * p.outputPer1M;
-  return Math.round(cost * 10000) / 10000;
+  return Math.round(cost * 1_000_000) / 1_000_000;
 }
 
 export interface UsageRecord {
@@ -282,6 +273,65 @@ export function channelFromSopType(sopType: string): string | null {
 
 // Bouwt de llm_usage-rij exact conform migratie 003. Puur en los testbaar; cost_eur is
 // null bij een model zonder bekende prijs, wat een partieel totaal expliciet maakt.
+/**
+ * De kolommen die migratie 113 toevoegt. Zolang die niet gedraaid is, schrijft recordUsage zonder
+ * deze kolommen (zie daar); de werkelijke kosten staan dan wel al in cost_eur.
+ */
+export const KOLOMMEN_MIGRATIE_113 = ["niveau", "databeleid", "aanbieder", "duur_ms", "kosten_bron", "cost_usd"] as const;
+
+/** Haalt de kolommen van migratie 113 uit een rij. */
+export function zonderKolommen113(rij: Record<string, unknown>): Record<string, unknown> {
+  const uit = { ...rij };
+  for (const k of KOLOMMEN_MIGRATIE_113) delete uit[k];
+  return uit;
+}
+
+/**
+ * Herkent de fout van PostgREST als een kolom niet bestaat (PGRST204, "Could not find the 'x'
+ * column of 'llm_usage' in the schema cache") of van Postgres zelf (42703).
+ */
+export function isOntbrekendeKolom(fout: { code?: string; message?: string } | null | undefined): boolean {
+  if (!fout) return false;
+  if (fout.code === "PGRST204" || fout.code === "42703") return true;
+  return /column .* (does not exist|of .* in the schema cache)|could not find the .* column/i.test(fout.message ?? "");
+}
+
+/**
+ * Het bedrag van een llm_usage-rij in euro: cost_usd (exact, migratie 113) omgerekend als die
+ * gevuld is, anders cost_eur, anders null. Eén plek voor het beheer en het plafond.
+ */
+export function bedragEurVanRij(r: { cost_eur?: number | string | null; cost_usd?: number | string | null }): number | null {
+  const getal = (v: number | string | null | undefined): number | null => {
+    if (v == null || v === "") return null;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : null;
+  };
+  const usd = getal(r.cost_usd);
+  if (usd != null) return usd / USD_PER_EUR;
+  return getal(r.cost_eur);
+}
+
+/**
+ * De velden van een respons die in llm_usage horen. Eén plek, zodat een aanroeper die logt niet
+ * zelf hoeft te weten welke velden de werkelijke kosten, de aanbieder en het niveau dragen.
+ */
+export function usageUitRespons(r: OpenRouterResponse): {
+  model: string; promptTokens: number; completionTokens: number; cachedPromptTokens: number;
+  kostenUsd: number | null; aanbieder: string | null; niveau: Niveau | null; databeleid: Databeleid | null; duurMs: number;
+} {
+  return {
+    model: r.model,
+    promptTokens: r.promptTokens ?? 0,
+    completionTokens: r.completionTokens ?? 0,
+    cachedPromptTokens: r.cachedPromptTokens ?? 0,
+    kostenUsd: r.kostenUsd ?? null,
+    aanbieder: r.aanbieder ?? null,
+    niveau: r.niveau ?? null,
+    databeleid: r.databeleid ?? null,
+    duurMs: r.latencyMs ?? 0,
+  };
+}
+
 export function buildUsageRow(input: {
   runKey: string;
   clientId?: string | null;
@@ -302,7 +352,14 @@ export function buildUsageRow(input: {
   completionTokens: number;
   /** Deel van promptTokens dat uit de providercache kwam. Telt mee in de prijs én als kolom. */
   cachedPromptTokens?: number;
+  /** Wat OpenRouter afrekende (usage.cost, dollar). Ontbreekt het, dan geldt de schatting. */
+  kostenUsd?: number | null;
+  aanbieder?: string | null;
+  niveau?: Niveau | null;
+  databeleid?: Databeleid | null;
+  duurMs?: number | null;
 }): Record<string, unknown> {
+  const werkelijk = typeof input.kostenUsd === "number" && Number.isFinite(input.kostenUsd) && input.kostenUsd >= 0;
   return {
     run_key: input.runKey,
     client_id: input.clientId ?? null,
@@ -326,9 +383,21 @@ export function buildUsageRow(input: {
     // alleen alles weer vol afgerekend. Dat is precies het soort stille verslechtering waar dit
     // getal voor bedoeld was.
     cached_prompt_tokens: Math.max(0, Math.min(input.cachedPromptTokens ?? 0, input.promptTokens)),
-    cost_eur: computeCallCost(
-      input.model, input.promptTokens, input.completionTokens, MODEL_PRICES, input.cachedPromptTokens ?? 0
-    ),
+    // De werkelijke kosten uit de respons als die er zijn; anders de schatting uit de prijstabel,
+    // en dan zegt kosten_bron dat.
+    // Zes decimalen: een goedkope aanroep is een fractie van een cent, en op vier decimalen werd
+    // die tot de helft scheef of nul. De kolom is numeric(10,4) tot migratie 113 hem verbreedt;
+    // daarom tellen het beheer en het plafond cost_usd waar die gevuld is (bedragEurVanRij).
+    cost_eur: werkelijk
+      ? Math.round((input.kostenUsd! / USD_PER_EUR) * 1_000_000) / 1_000_000
+      : computeCallCost(input.model, input.promptTokens, input.completionTokens, MODEL_PRICES, input.cachedPromptTokens ?? 0),
+    // Kolommen van migratie 113.
+    cost_usd: werkelijk ? Math.round(input.kostenUsd! * 1_000_000) / 1_000_000 : null,
+    kosten_bron: werkelijk ? "openrouter" : "schatting",
+    niveau: input.niveau ?? null,
+    databeleid: input.databeleid ?? null,
+    aanbieder: input.aanbieder ?? null,
+    duur_ms: typeof input.duurMs === "number" && Number.isFinite(input.duurMs) ? Math.round(input.duurMs) : null,
   };
 }
 
@@ -375,13 +444,34 @@ export async function bureauVanKlant(
   }
 }
 
+// Gezet zodra een insert struikelt over een ontbrekende kolom van migratie 113: daarna schrijft
+// dit proces meteen zonder die kolommen, in plaats van elke call twee inserts te doen.
+let kolommen113Ontbreken = false;
+
+/** Alleen voor tests: zet de onthouden stand van migratie 113 terug. */
+export function vergeetKolommen113(): void {
+  kolommen113Ontbreken = false;
+}
+
 export async function recordUsage(
   supabase: SupabaseClient,
   input: Parameters<typeof buildUsageRow>[0]
 ): Promise<void> {
   try {
     const agencyId = input.agencyId ?? await bureauVanKlant(supabase, input.clientId);
-    await supabase.from("llm_usage").insert(buildUsageRow({ ...input, agencyId }));
+    const rij = buildUsageRow({ ...input, agencyId });
+    if (kolommen113Ontbreken) {
+      await supabase.from("llm_usage").insert(zonderKolommen113(rij));
+      return;
+    }
+    const { error } = await supabase.from("llm_usage").insert(rij);
+    if (error && isOntbrekendeKolom(error)) {
+      // Migratie 113 is nog niet gedraaid. De rij gaat er alsnog in, met de werkelijke kosten in
+      // cost_eur; alleen niveau, aanbieder, duur en de bron van het bedrag ontbreken dan.
+      kolommen113Ontbreken = true;
+      logger.warn("[llm_usage] kolommen van migratie 113 ontbreken; verbruik wordt zonder niveau, aanbieder en duur geschreven.");
+      await supabase.from("llm_usage").insert(zonderKolommen113(rij));
+    }
   } catch {
     // bewust stil: kostenregistratie is nooit een breekpunt voor de analyse
   }

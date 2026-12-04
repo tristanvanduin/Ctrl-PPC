@@ -1,4 +1,5 @@
 import { NextRequest, after } from "next/server";
+import { maandstapControle, vastleggingUitVerzoek } from "@/lib/eval/vastlegging";
 import {
   getSupabase,
   getOpenRouterKey,
@@ -9,6 +10,7 @@ import {
   type StepResult,
   saveAnalysisOutputSection,
 } from "@/lib/analysis/helpers";
+import type { Niveau } from "@/lib/analysis/model-registratie";
 import {
   buildMonthlyStepPrompt,
   buildStepOutputJsonSchema,
@@ -395,7 +397,7 @@ export function shouldRepairStep12Runtime(step: StepResult, validation: StepVali
   return trimmedOutput.length === 0 || validation.errors.includes("Geen JSON-object gevonden in step output");
 }
 
-function buildStep12RepairUserMessage(message: string, runningContext: string, promptNote?: string): string {
+export function buildStep12RepairUserMessage(message: string, runningContext: string, promptNote?: string): string {
   return `${message}
 
 ## Herstelinstructie Step 12
@@ -663,7 +665,7 @@ export function salvageStructuredStepOutput(rawOutput: string, stepNumber: numbe
   return { output: null, degraded: true };
 }
 
-function parseStructuredStepOutput(
+export function parseStructuredStepOutput(
   step: StepResult,
   priorStepConclusion?: string,
   stepAvailability?: StepDataAvailability | null,
@@ -979,7 +981,7 @@ function isChannelStepFactsUnavailable(facts: unknown): { unavailable: boolean; 
 const CHECKPOINT_JSON_SCHEMA = { name: "monthly_checkpoint_output", schema: buildCheckpointJsonSchema() };
 
 async function runChannelCheckpoint(opts: {
-  shared: { supabase: SupabaseClient; apiKey: string; clientId: string; sopType: string; periodStart: string; periodEnd: string; runKey: string; channel: string; evalCapture: { fixtureSet: string } | null };
+  shared: { supabase: SupabaseClient; apiKey: string; clientId: string; sopType: string; periodStart: string; periodEnd: string; runKey: string; channel: string; evalCapture: { fixtureSet: string } | null; niveau: Niveau };
   name: string;
   clusterSteps: ParsedStepOutput[];
 }): Promise<{ checkpointStep: StepResult; success: boolean }> {
@@ -1256,7 +1258,7 @@ async function runMetaMonthlyAnalysis(
   ].filter(Boolean).join("");
 
 
-  const shared = { supabase, apiKey, clientId, sopType: adapter.sopTypeKey, periodStart, periodEnd, runKey: jobId, channel: adapter.channel, evalCapture, jsonSchema: { name: "monthly_step_output", schema: buildStepOutputJsonSchema(adapter.issueClusters, adapter.entityTypes) } };
+  const shared = { supabase, apiKey, clientId, sopType: adapter.sopTypeKey, periodStart, periodEnd, runKey: jobId, channel: adapter.channel, evalCapture, niveau: "midden" as const, jsonSchema: { name: "monthly_step_output", schema: buildStepOutputJsonSchema(adapter.issueClusters, adapter.entityTypes) } };
   const parsedSteps: ParsedStepOutput[] = [];
   const allSteps: StepResult[] = [];
   const conclusions: string[] = [];
@@ -1309,7 +1311,14 @@ async function runMetaMonthlyAnalysis(
       + (stepNumber === 1 && ga4ContextText ? `\n\n${ga4ContextText}` : "")
       + (stepNumber === 6 && crossChannelText ? `\n\n${crossChannelText}` : "")
       + (stepNumber === 6 && godViewText ? `\n\n${godViewText}` : "");
-    let step = await runStep({ ...shared, stepNumber, stepName, systemPrompt, userMessage, jsonMode: true });
+    let step = await runStep({
+      ...shared, stepNumber, stepName, systemPrompt, userMessage, jsonMode: true,
+      evalControle: maandstapControle({
+        parseStap: stepNumber, kanaal: adapter.channel, kanaalregels: true,
+        vorigeConclusie: conclusions.at(-1), beschikbaarheid: null, canoniek: canonicalMetricMap, liveTermen: undefined,
+        herstel: { basis: userMessage, userMessage, context: conclusions.slice(-2).join("\n\n") },
+      }),
+    });
     const priorStepConclusion = conclusions.at(-1);
     let { parsed, validation } = parseStructuredStepOutput(
       step,
@@ -1323,7 +1332,7 @@ async function runMetaMonthlyAnalysis(
     if (shouldRepairStep(validation, metaRepairCount > 5)) {
       metaRepairCount++;
       const repairMessage = buildStepRepairUserMessage(userMessage, validation, conclusions.slice(-2).join("\n\n"));
-      const repairedStep = await runStep({ ...shared, stepNumber, stepName, jsonMode: true, systemPrompt, userMessage: repairMessage });
+      const repairedStep = await runStep({ ...shared, evalKind: "repair", stepNumber, stepName, jsonMode: true, systemPrompt, userMessage: repairMessage });
       const repairedParse = parseStructuredStepOutput(
         repairedStep, priorStepConclusion, undefined, canonicalMetricMap, undefined,
         { purityRules: adapter.purityRules, logFormatSkeletons: adapter.logFormatSkeletons }
@@ -1534,7 +1543,7 @@ async function runLinkedinMonthlyAnalysis(
   ].filter(Boolean).join("");
 
 
-  const shared = { supabase, apiKey, clientId, sopType: adapter.sopTypeKey, periodStart, periodEnd, runKey: jobId, channel: adapter.channel, evalCapture, jsonSchema: { name: "monthly_step_output", schema: buildStepOutputJsonSchema(adapter.issueClusters, adapter.entityTypes) } };
+  const shared = { supabase, apiKey, clientId, sopType: adapter.sopTypeKey, periodStart, periodEnd, runKey: jobId, channel: adapter.channel, evalCapture, niveau: "midden" as const, jsonSchema: { name: "monthly_step_output", schema: buildStepOutputJsonSchema(adapter.issueClusters, adapter.entityTypes) } };
   const parsedSteps: ParsedStepOutput[] = [];
   const allSteps: StepResult[] = [];
   const conclusions: string[] = [];
@@ -1586,7 +1595,14 @@ async function runLinkedinMonthlyAnalysis(
       + (stepNumber === 1 && ga4ContextText ? `\n\n${ga4ContextText}` : "")
       + (stepNumber === 6 && crossChannelText ? `\n\n${crossChannelText}` : "")
       + (stepNumber === 6 && godViewText ? `\n\n${godViewText}` : "");
-    let step = await runStep({ ...shared, stepNumber, stepName, systemPrompt, userMessage, jsonMode: true });
+    let step = await runStep({
+      ...shared, stepNumber, stepName, systemPrompt, userMessage, jsonMode: true,
+      evalControle: maandstapControle({
+        parseStap: stepNumber, kanaal: adapter.channel, kanaalregels: true,
+        vorigeConclusie: conclusions.at(-1), beschikbaarheid: null, canoniek: canonicalMetricMap, liveTermen: undefined,
+        herstel: { basis: userMessage, userMessage, context: conclusions.slice(-2).join("\n\n") },
+      }),
+    });
     const priorStepConclusion = conclusions.at(-1);
     let { parsed, validation } = parseStructuredStepOutput(
       step,
@@ -1602,7 +1618,7 @@ async function runLinkedinMonthlyAnalysis(
     if (shouldRepairStep(validation, linkedinRepairCount > 5)) {
       linkedinRepairCount++;
       const repairMessage = buildStepRepairUserMessage(userMessage, validation, conclusions.slice(-2).join("\n\n"));
-      const repairedStep = await runStep({ ...shared, stepNumber, stepName, jsonMode: true, systemPrompt, userMessage: repairMessage });
+      const repairedStep = await runStep({ ...shared, evalKind: "repair", stepNumber, stepName, jsonMode: true, systemPrompt, userMessage: repairMessage });
       const repairedParse = parseStructuredStepOutput(
         repairedStep, priorStepConclusion, undefined, canonicalMetricMap, undefined,
         { purityRules: adapter.purityRules, logFormatSkeletons: adapter.logFormatSkeletons }
@@ -1805,7 +1821,7 @@ async function runMicrosoftMonthlyAnalysis(
     enrichment.dimensionAvailability ? `\n\n${enrichment.dimensionAvailability}` : "",
   ].filter(Boolean).join("");
 
-  const shared = { supabase, apiKey, clientId, sopType: adapter.sopTypeKey, periodStart, periodEnd, runKey: jobId, channel: adapter.channel, evalCapture, jsonSchema: { name: "monthly_step_output", schema: buildStepOutputJsonSchema(adapter.issueClusters, adapter.entityTypes) } };
+  const shared = { supabase, apiKey, clientId, sopType: adapter.sopTypeKey, periodStart, periodEnd, runKey: jobId, channel: adapter.channel, evalCapture, niveau: "midden" as const, jsonSchema: { name: "monthly_step_output", schema: buildStepOutputJsonSchema(adapter.issueClusters, adapter.entityTypes) } };
   const parsedSteps: ParsedStepOutput[] = [];
   const allSteps: StepResult[] = [];
   const conclusions: string[] = [];
@@ -1859,7 +1875,14 @@ async function runMicrosoftMonthlyAnalysis(
       + (stepNumber === 1 && ga4ContextText ? `\n\n${ga4ContextText}` : "")
       + (stepNumber === 6 && crossChannelText ? `\n\n${crossChannelText}` : "")
       + (stepNumber === 6 && godViewText ? `\n\n${godViewText}` : "");
-    let step = await runStep({ ...shared, stepNumber, stepName, systemPrompt, userMessage, jsonMode: true });
+    let step = await runStep({
+      ...shared, stepNumber, stepName, systemPrompt, userMessage, jsonMode: true,
+      evalControle: maandstapControle({
+        parseStap: stepNumber, kanaal: adapter.channel, kanaalregels: true,
+        vorigeConclusie: conclusions.at(-1), beschikbaarheid: null, canoniek: canonicalMetricMap, liveTermen: undefined,
+        herstel: { basis: userMessage, userMessage, context: conclusions.slice(-2).join("\n\n") },
+      }),
+    });
     const priorStepConclusion = conclusions.at(-1);
     let { parsed, validation } = parseStructuredStepOutput(
       step,
@@ -1872,7 +1895,7 @@ async function runMicrosoftMonthlyAnalysis(
     if (shouldRepairStep(validation, microsoftRepairCount > 5)) {
       microsoftRepairCount++;
       const repairMessage = buildStepRepairUserMessage(userMessage, validation, conclusions.slice(-2).join("\n\n"));
-      const repairedStep = await runStep({ ...shared, stepNumber, stepName, jsonMode: true, systemPrompt, userMessage: repairMessage });
+      const repairedStep = await runStep({ ...shared, evalKind: "repair", stepNumber, stepName, jsonMode: true, systemPrompt, userMessage: repairMessage });
       const repairedParse = parseStructuredStepOutput(
         repairedStep, priorStepConclusion, undefined, canonicalMetricMap, undefined,
         { purityRules: adapter.purityRules, logFormatSkeletons: adapter.logFormatSkeletons }
@@ -2002,19 +2025,20 @@ export async function POST(request: NextRequest) {
   let jobId = crypto.randomUUID();
   let adapter: ChannelAdapter;
   let evalCapture: { fixtureSet: string } | null = null;
+  let vastlegFout: string | null = null;
   try {
     const body = await request.json();
     automatisch = body.automatisch === true;
     clientId = body.client_id;
     jobId = body.job_id || crypto.randomUUID();
     adapter = getAdapter(body.channel || "google_ads");
-    evalCapture = body.capture_fixtures === true
-      ? { fixtureSet: typeof body.fixture_set === "string" && body.fixture_set.trim() ? body.fixture_set.trim() : `${clientId}:${jobId}` }
-      : null;
     if (!clientId) throw new Error("missing");
+    // Vastleggen voor de proefbank: alleen voor een demo-klant (lib/eval/vastlegging.ts).
+    ({ vastlegging: evalCapture, fout: vastlegFout } = vastleggingUitVerzoek(body, clientId, jobId));
   } catch {
     return Response.json({ error: "Verwacht: { client_id: string }" }, { status: 400 });
   }
+  if (vastlegFout) return Response.json({ error: vastlegFout }, { status: 400 });
 
   // Alleen AUTOMATISCHE runs zijn dekkingsgebonden. sops_enabled is de licentievlag voor
   // automatische SOP's (zie de kop van lib/tenancy/sop-dekking.ts); handmatig triggeren is testen en
@@ -2373,7 +2397,7 @@ Verwacht deze maand: ${targetResult.monthlyExpected[lastCompleteMonth - 1]?.conv
         + (pausedCampaigns.length > 0 ? `\n\nBELANGRIJK: ${pausedCampaigns.length} campagne(s) zijn GEPAUZEERD of VERWIJDERD: ${pausedCampaigns.map((c: Record<string, unknown>) => c.campaign_name).join(", ")}. Doe GEEN aanbevelingen voor gepauzeerde/verwijderde campagnes. Vermeld ze alleen als historische context.` : "")
       : "";
 
-    const shared = { supabase, apiKey, clientId, sopType: "monthly", periodStart, periodEnd, runKey: jobId, channel: "google_ads", evalCapture, jsonSchema: { name: "monthly_step_output", schema: buildStepOutputJsonSchema(googleAdsAdapter.issueClusters, googleAdsAdapter.entityTypes) } };
+    const shared = { supabase, apiKey, clientId, sopType: "monthly", periodStart, periodEnd, runKey: jobId, channel: "google_ads", evalCapture, niveau: "midden" as const, jsonSchema: { name: "monthly_step_output", schema: buildStepOutputJsonSchema(googleAdsAdapter.issueClusters, googleAdsAdapter.entityTypes) } };
     const steps: StepResult[] = [];
     const machineSteps: StepResult[] = [];
     const parsedSteps: ParsedStepOutput[] = [];
@@ -2701,6 +2725,7 @@ ${runningContext}`,
         phaseKey: `run_step_${stepNumber}`,
         message: `Stap ${stepNumber} uitvoeren: ${stepName}...`,
       });
+      const stapBericht = `${message}\n\n## Data beschikbaarheid voor deze stap\n${stepAvailabilityByStep.get(stepNumber)?.promptNote || "Geen extra data-opmerking."}\n\n## Running context uit laatste checkpoint\n${runningContext}`;
       let step = await runStep({
         ...shared,
         stepNumber,
@@ -2714,8 +2739,13 @@ ${runningContext}`,
           geheugenMetTaken,
           signalsSection
         ),
-        userMessage: `${message}\n\n## Data beschikbaarheid voor deze stap\n${stepAvailabilityByStep.get(stepNumber)?.promptNote || "Geen extra data-opmerking."}\n\n## Running context uit laatste checkpoint\n${runningContext}`,
+        userMessage: stapBericht,
         jsonMode: true,
+        evalControle: maandstapControle({
+          parseStap: stepNumber, kanaal: adapter.channel, kanaalregels: true,
+          vorigeConclusie: conclusions.at(-1), beschikbaarheid: stepAvailabilityByStep.get(stepNumber), canoniek: canonicalMetricMap, liveTermen: liveTermSet,
+          herstel: { basis: message, userMessage: stapBericht, context: runningContext, promptNote: stepAvailabilityByStep.get(stepNumber)?.promptNote, stap12: stepNumber === 12 },
+        }),
       });
       const priorStepConclusion = conclusions.at(-1);
       let { parsed, validation } = parseStructuredStepOutput(step, priorStepConclusion, stepAvailabilityByStep.get(stepNumber), canonicalMetricMap, liveTermSet, { purityRules: adapter.purityRules, logFormatSkeletons: adapter.logFormatSkeletons });
@@ -2732,6 +2762,7 @@ ${runningContext}`,
           : buildStepRepairUserMessage(message, validation, runningContext, stepAvailabilityByStep.get(stepNumber)?.promptNote);
         const repairedStep = await runStep({
           ...shared,
+          evalKind: "repair",
           stepNumber,
           stepName,
           jsonMode: true,
@@ -2922,6 +2953,12 @@ ${runningContext}`,
 
       const step7a = await runStep({
         ...shared,
+        // Geen eigen herstel: de route herstelt 7A en 7B pas samen, na het samenvoegen.
+        evalControle: maandstapControle({
+          parseStap: 71, kanaal: adapter.channel, kanaalregels: false,
+          vorigeConclusie: priorStepConclusion, beschikbaarheid: stepAvailabilityByStep.get(7), canoniek: canonicalMetricMap, liveTermen: liveTermSet,
+          herstel: null,
+        }),
         stepNumber: 71,
         stepName: "Search Term Performance A",
         systemPrompt: buildMonthlyStepPrompt(
@@ -2965,6 +3002,11 @@ ${runningContext}`,
 
       const step7b = await runStep({
         ...shared,
+        evalControle: maandstapControle({
+          parseStap: 72, kanaal: adapter.channel, kanaalregels: false,
+          vorigeConclusie: parsed7a.step_conclusion, beschikbaarheid: stepAvailabilityByStep.get(7), canoniek: canonicalMetricMap, liveTermen: liveTermSet,
+          herstel: null,
+        }),
         stepNumber: 72,
         stepName: "Search Term Performance B",
         systemPrompt: buildMonthlyStepPrompt(
@@ -3052,6 +3094,7 @@ ${runningContext}`,
         );
         const repairedStep = await runStep({
           ...shared,
+          evalKind: "repair",
           stepNumber: 7,
           stepName: "Demand & Search Intelligence",
           jsonMode: true,
@@ -3444,6 +3487,15 @@ ${buildStep12AvailabilityInstruction(stepAvailabilityByStep.get(12))}`);
     });
     const conclusion = await runStep({
       ...shared,
+      // De synthese over alle stapconclusies: meerstaps redeneren, de acties waarop het bureau
+      // stuurt. Het enige "zwaar" in de maandanalyse; de stappen ervoor draaien op "midden".
+      niveau: "zwaar",
+      // Stap 13 wordt getoetst, niet hersteld.
+      evalControle: maandstapControle({
+        parseStap: 13, kanaal: adapter.channel, kanaalregels: false,
+        vorigeConclusie: conclusions.at(-1), beschikbaarheid: stepAvailabilityByStep.get(13), canoniek: canonicalMetricMap, liveTermen: liveTermSet,
+        herstel: null,
+      }),
       stepNumber: 13,
       stepName: "Hypotheses & Sprintplanning",
       systemPrompt: buildMonthlyStepPrompt(goalsSection, accountType, adapter.stepInstructions[13], runningContext, adapter, geheugenMetTaken, signalsSection),

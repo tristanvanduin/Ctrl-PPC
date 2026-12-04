@@ -18,7 +18,8 @@
 //   niets. Een schemafout weegt nu zwaarder dan elke inhoudsfout.
 
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { callRouted } from "@/lib/analysis/llm-router";
+import { callNiveau } from "@/lib/analysis/llm-router";
+import { recordUsage, usageUitRespons } from "@/lib/analysis/o2-targets-cost";
 import type { OpenRouterRequest, OpenRouterResponse } from "@/lib/analysis/openrouter-client";
 import { extractGroundedNumbers } from "@/lib/analysis/weekly-number-gate";
 import { fetchChannelSynthesis } from "./evidence/channel-synthesis";
@@ -96,7 +97,7 @@ export async function runMasterSynthesis(opts: {
   apiKey: string;
   clientId: string;
   periodEnd: string;
-  /** Injecteerbaar voor tests, zelfde patroon als callRouted() zelf. Onbenoemd => de echte OpenRouter-keten. */
+  /** Injecteerbaar voor tests, zelfde patroon als callNiveau() zelf. Onbenoemd => de echte OpenRouter-keten. */
   callFn?: (req: OpenRouterRequest) => Promise<OpenRouterResponse>;
 }): Promise<MasterSynthesisResult> {
   const { supabase, apiKey, clientId, periodEnd, callFn } = opts;
@@ -128,10 +129,16 @@ export async function runMasterSynthesis(opts: {
   // De cijferpoort-set uit precies de tekst die het model te zien krijgt.
   const toegestaneCijfers = extractGroundedNumbers(userMessage);
 
-  const first = await callRouted({
+  const first = await callNiveau("midden", {
     apiKey, systemPrompt, userMessage, jsonMode: true, temperature: 0, maxTokens: MAX_TOKENS,
     label: "master-synthesis",
   }, callFn);
+  // Was niet gelogd: de synthese en zijn repairs stonden buiten llm_usage en het plafond.
+  const runKey = `master-synthesis-${clientId}-${periodEnd}`;
+  void recordUsage(supabase, {
+    runKey, clientId, sopType: "master_synthesis", stepLabel: "Master-synthese", callLabel: "master-synthesis",
+    ...usageUitRespons(first),
+  });
   let attempt = parseAndValidate(first.output, evidencePayload.availableChannels, toegestaneCijfers);
   let model = first.model;
   let tokensUsed = first.tokensUsed;
@@ -144,10 +151,14 @@ export async function runMasterSynthesis(opts: {
       : (attempt.validation?.errors ?? []);
     for (let poging = 0; poging < MAX_REPAIR_ATTEMPTS; poging++) {
       const repairMessage = `${userMessage}\n\n## REPAIR FEEDBACK\nJe vorige output is afgekeurd. Los exact deze punten op en lever opnieuw volledig JSON:\n${feedback.map((line) => `- ${line}`).join("\n")}`;
-      const repairRes = await callRouted({
+      const repairRes = await callNiveau("midden", {
         apiKey, systemPrompt, userMessage: repairMessage, jsonMode: true, temperature: 0, maxTokens: MAX_TOKENS,
         label: "master-synthesis-repair",
       }, callFn);
+      void recordUsage(supabase, {
+        runKey, clientId, sopType: "master_synthesis", stepLabel: "Master-synthese (repair)", callLabel: "master-synthesis-repair",
+        ...usageUitRespons(repairRes),
+      });
       const repairedAttempt = parseAndValidate(repairRes.output, evidencePayload.availableChannels, toegestaneCijfers);
       const beste = pickBetterAttempt(attempt, repairedAttempt);
       if (beste === repairedAttempt) {

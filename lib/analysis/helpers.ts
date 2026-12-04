@@ -1,4 +1,4 @@
-import { recordUsage, channelFromSopType } from "@/lib/analysis/o2-targets-cost";
+import { recordUsage, channelFromSopType, usageUitRespons } from "@/lib/analysis/o2-targets-cost";
 /**
  * Shared helpers for the /api/analysis/* routes.
  */
@@ -11,8 +11,9 @@ import {
   determineAccountType,
   type AccountType,
 } from "../prompts/sop-prompts";
-import { type OpenRouterResponse } from "./openrouter-client";
-import { callRouted, callLayer, type Layer } from "./llm-router";
+import { actiefDatabeleid, callNiveau, type Niveau } from "./llm-router";
+import { niveauKeten } from "./model-registratie";
+import { legAanroepVast, lopendeVastlegging, type Controle } from "@/lib/eval/vastlegging";
 import { daysAgo, today } from "../reporting-date";
 import { externAccountId } from "@/lib/tenancy/klanten";
 
@@ -282,62 +283,6 @@ export async function saveAnalysisOutputSection(opts: SaveAnalysisOutputSectionI
   return { data: null, error };
 }
 
-export async function runAnalysis(opts: {
-  supabase: SupabaseClient;
-  apiKey: string;
-  clientId: string;
-  sopType: string;
-  systemPrompt: string;
-  userMessage: string;
-  periodStart: string;
-  periodEnd: string;
-}): Promise<AnalysisResult> {
-  const { supabase, apiKey, clientId, sopType, systemPrompt, userMessage, periodStart, periodEnd } = opts;
-  const analysisDate = today();
-
-  const response = await callLayer("narrative", {
-    apiKey,
-    systemPrompt,
-    userMessage,
-    // 16000, niet 8192: de narrative-laag reserveert 6000 tokens voor Claude's reasoning-budget
-    // (llm-router.ts's LAYER_MODEL), en OpenRouter eist dat maxTokens daar strikt boven blijft.
-    // Met 8192 kon dat na aftrek van reasoning krap worden voor de langere SOP-rapporten
-    // (masterplan 17.28); 16000 laat na de reservering nog ruim 10.000 tokens over voor de
-    // zichtbare tekst, ruim boven het langste tot nu toe geziene rapport (~2100 tokens).
-    maxTokens: 16000,
-    label: `${sopType}-full`,
-  });
-
-  const { error } = await saveAnalysisOutputSection({
-    supabase,
-    row: {
-    client_id: clientId,
-    sop_type: sopType,
-    analysis_date: analysisDate,
-    period_start: periodStart,
-    period_end: periodEnd,
-    section: "full",
-    output: response.output,
-    model_used: response.model,
-    tokens_used: response.tokensUsed,
-    },
-  });
-
-  return {
-    clientId,
-    sopType,
-    analysisDate,
-    periodStart,
-    periodEnd,
-    model: response.model,
-    tokensUsed: response.tokensUsed,
-    output: response.output,
-    saved: !error,
-    latencyMs: response.latencyMs,
-    retries: response.retries,
-  };
-}
-
 // ── Run a single pipeline step + save to sop_analysis_output ────────────────
 
 export interface StepResult {
@@ -365,9 +310,10 @@ export async function runStep(opts: {
   /** Request JSON mode for structured output steps */
   jsonMode?: boolean;
   /**
-   * Plafond voor de uitvoer, als de standaard (8192 in JSON-modus, 4096 anders, 16000 bij een
-   * laag met reasoning-budget) te krap is. Een hoger plafond kost alleen iets als het model ook
-   * echt meer schrijft; een afgekapt antwoord kost de hele aanroep en laat de run mislukken.
+   * Plafond voor het ZICHTBARE antwoord, als de standaard van het niveau (model-registratie.ts)
+   * te krap is. De redeneerruimte van het model telt de router er zelf bij op. Een hoger plafond
+   * kost alleen iets als het model ook echt meer schrijft; een afgekapt antwoord kost de hele
+   * aanroep en laat de run mislukken.
    */
   maxTokens?: number;
   /** Optioneel: tilt jsonMode naar echte schema-afdwinging. Zie openrouter-client.ts. */
@@ -376,70 +322,55 @@ export async function runStep(opts: {
   runKey?: string;
   /** W1.1: kanaal voor de kostenregistratie; valt terug op channelFromSopType. */
   channel?: string;
-  /** X3: als gezet, wordt de exacte prompt-payload als fixture weggeschreven voor replay. */
-  evalCapture?: { fixtureSet: string } | null;
-  /** X3: de soort aanroep voor de fixture; replay speelt standaard alleen "step". */
-  evalKind?: "step" | "checkpoint" | "repair";
   /**
-   * Expliciete laag voor deze stap (zie llm-router.ts's Layer). Zonder dit: stap 13 gaat naar de
-   * reasoning-laag (bestaand gedrag, monthly's synthese-stap), elke andere stap naar callRouted's
-   * tier-keten (STEP_TIER, per cadans+stapnummer). Weekly/biweekly's stappen geven hier "narrative"
-   * mee -- dat is het model dat hun ENE grote analyse-call vóór de opsplitsing ook al gebruikte
-   * (via runAnalysis's callLayer("narrative", ...)); zonder deze parameter zouden ze bij het
-   * opsplitsen in losse runStep-aanroepen stilzwijgend naar callRouted's heavy-tier (Gemini)
-   * verschuiven, een modelwissel die niemand heeft gevraagd.
+   * Als gezet (of als de route een vastlegging om de run heeft gezet, lib/eval/vastlegging.ts),
+   * gaat de volledige aanroep naar eval_fixtures voor de proefbank. Alleen voor demo-klanten.
    */
-  layer?: Layer;
+  evalCapture?: { fixtureSet: string } | null;
+  /** De soort aanroep voor de fixture; de proefbank speelt standaard alleen "step". */
+  evalKind?: "step" | "checkpoint" | "repair";
+  /** Wat de productiecontrole na deze aanroep nodig heeft, zodat de proefbank hem kan herhalen. */
+  evalControle?: Controle | null;
+  /**
+   * Het niveau van deze stap (licht, midden of zwaar; model-registratie.ts). Verplicht: elke stap
+   * kiest zelf hoe zwaar hij is, de router kiest het model. Vroeger viel een stap zonder keuze
+   * stil op een standaardketen, en stap 13 kreeg op zijn nummer een ander model.
+   */
+  niveau: Niveau;
 }): Promise<StepResult> {
   const { supabase, apiKey, clientId, sopType, systemPrompt, userMessage, periodStart, periodEnd, stepNumber, stepName, jsonMode, jsonSchema } = opts;
   const analysisDate = today();
 
-  // X3 fixture-capture: de exacte system- en user-prompt wegschrijven VOOR de call, zodat de
-  // fixture er ook is als de call faalt. Capture mag de analyse-run nooit breken.
-  if (opts.evalCapture?.fixtureSet && opts.runKey) {
-    try {
-      await supabase.from("eval_fixtures").insert({
-        fixture_set: opts.evalCapture.fixtureSet,
-        run_key: opts.runKey,
-        step: stepNumber,
-        payload: { systemPrompt, userMessage, stepName, sopType, jsonMode: jsonMode ?? false, kind: opts.evalKind ?? "step" },
-      });
-    } catch (captureError) {
-      console.warn("[eval] fixture-capture faalde (de run gaat door):", captureError);
-    }
+  // Vastleggen voor de proefbank: de VOLLEDIGE aanroep (ook schema, maxTokens, niveau en de
+  // controle-invoer) VOOR de call, zodat de fixture er ook is als de call faalt. Mag de run nooit
+  // breken; legAanroepVast gooit niet en weigert een echte klant.
+  const stepLabel = `${sopType}-step-${stepNumber}-${stepName.toLowerCase().replace(/\s+/g, "-")}`;
+  const vastlegging = opts.evalCapture ?? lopendeVastlegging();
+  if (vastlegging?.fixtureSet && opts.runKey) {
+    const beleid = actiefDatabeleid();
+    const [hoofd] = niveauKeten(opts.niveau, beleid);
+    await legAanroepVast(supabase, vastlegging, {
+      runKey: opts.runKey,
+      step: stepNumber,
+      payload: {
+        systemPrompt, userMessage, stepName, sopType, jsonMode: jsonMode ?? false, kind: opts.evalKind ?? "step",
+        clientId, niveau: opts.niveau, databeleid: beleid,
+        model: hoofd.model, redeneren: hoofd.redeneren, ...(hoofd.negeer ? { negeer: hoofd.negeer } : {}),
+        maxTokens: opts.maxTokens ?? null, jsonSchema: jsonSchema ?? null, temperature: null, label: stepLabel,
+        controle: opts.evalControle ?? null,
+      },
+    });
   }
 
-  const stepLabel = `${sopType}-step-${stepNumber}-${stepName.toLowerCase().replace(/\s+/g, "-")}`;
-  // Een expliciete laag (opts.layer) wint altijd. Anders: stap 13 synthetiseert de conclusies van
-  // stap 1-12 tot hypotheses/sprintplan -- multi-hop redeneren over eerder werk, geen los
-  // datapunt, en dat is precies waar de reasoning-laag (Grok) voor bedoeld is (zie LAYER_MODEL in
-  // llm-router.ts). Alle andere stappen zonder opts.layer gaan via callRouted's tier-keten.
-  //
-  // 16000 i.p.v. de gebruikelijke 4096/8192 zodra de laag een reasoning-budget reserveert (nu
-  // alleen "narrative", Claude): dezelfde marge als runAnalysis() hierboven en om dezelfde reden
-  // (masterplan 17.28 -- te weinig ruimte na de reasoning-reservering gaf lege content terug).
-  const layer = opts.layer ?? (stepNumber === 13 ? "reasoning" : null);
-  const reservesReasoningBudget = layer === "narrative" || layer === "strategic";
-  const stepMaxTokens = opts.maxTokens ?? (reservesReasoningBudget ? 16000 : (jsonMode ? 8192 : 4096));
-  const response = layer
-    ? await callLayer(layer, {
-        apiKey,
-        systemPrompt,
-        userMessage,
-        maxTokens: stepMaxTokens,
-        jsonMode,
-        jsonSchema,
-        label: stepLabel,
-      })
-    : await callRouted({
-        apiKey,
-        systemPrompt,
-        userMessage,
-        maxTokens: stepMaxTokens,
-        jsonMode,
-        jsonSchema,
-        label: stepLabel,
-      });
+  const response = await callNiveau(opts.niveau, {
+    apiKey,
+    systemPrompt,
+    userMessage,
+    maxTokens: opts.maxTokens,
+    jsonMode,
+    jsonSchema,
+    label: stepLabel,
+  });
 
   if (opts.runKey) {
     void recordUsage(supabase, {
@@ -448,10 +379,8 @@ export async function runStep(opts: {
       channel: opts.channel ?? channelFromSopType(sopType),
       sopType,
       stepLabel: stepName,
-      model: response.model,
-      promptTokens: response.promptTokens ?? 0,
-            cachedPromptTokens: response.cachedPromptTokens ?? 0,
-      completionTokens: response.completionTokens ?? 0,
+      callLabel: stepLabel,
+      ...usageUitRespons(response),
     });
   }
 

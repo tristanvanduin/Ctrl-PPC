@@ -13,8 +13,8 @@
 
 import { NextRequest } from "next/server";
 import { getOpenRouterKey, fetchClientContext, saveAnalysisOutputSection } from "@/lib/analysis/helpers";
-import { callLayer } from "@/lib/analysis/llm-router";
-import { recordUsage } from "@/lib/analysis/o2-targets-cost";
+import { callNiveau } from "@/lib/analysis/llm-router";
+import { recordUsage, usageUitRespons } from "@/lib/analysis/o2-targets-cost";
 import {
   analyzeCampaignImpressionShare,
   analyzeGeoImpressionShare,
@@ -134,7 +134,7 @@ export async function POST(request: NextRequest) {
       goalsSection: clientCtx.goalsSection,
     });
 
-    const response = await callLayer("narrative", {
+    const response = await callNiveau("zwaar", {
       apiKey,
       systemPrompt,
       userMessage: "Lever de impression-share-analyse met geprioriteerde acties.",
@@ -151,10 +151,7 @@ export async function POST(request: NextRequest) {
       channel: "google_ads",
       sopType: SOP_TYPE,
       stepLabel: "Impression Share",
-      model: response.model,
-      promptTokens: response.promptTokens ?? 0,
-      cachedPromptTokens: response.cachedPromptTokens ?? 0,
-      completionTokens: response.completionTokens ?? 0,
+      ...usageUitRespons(response),
     });
 
     const { error: saveError } = await saveAnalysisOutputSection({

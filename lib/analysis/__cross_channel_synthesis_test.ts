@@ -40,7 +40,7 @@ function signalenRij(analysisDate: string, tekst: string) {
 function llm(output: string): () => Promise<OpenRouterResponse> {
   return async () => ({
     output, model: "fake-model", tokensUsed: 1234, promptTokens: 1000, completionTokens: 234,
-    latencyMs: 500, retries: 0, cachedPromptTokens: 0, parseStatus: "ok",
+    latencyMs: 500, retries: 0, cachedPromptTokens: 0, parseStatus: "ok", kostenUsd: 0.0123, aanbieder: "TestAanbieder",
   });
 }
 function run(sb: FakeSupabase, extra: Partial<Parameters<typeof runCrossChannelSynthesis>[0]> = {}) {
@@ -211,6 +211,14 @@ async function main() {
       check("de synthese is opgeslagen met de geschoonde tekst", opgeslagen.length === 1 && String(opgeslagen[0].output).includes("ongegronde_cijfers"));
       check("channels_used is de aangeleverde kanaalset", result.result.channels_used.length === 2);
     }
+
+    // De aanroep komt in llm_usage, met het niveau, het model en de werkelijke kosten uit de respons.
+    await new Promise((r) => setTimeout(r, 20));
+    const gebruik = (sb.tables["llm_usage"] ?? []) as Record<string, unknown>[];
+    check("llm_usage: één rij voor deze aanroep", gebruik.length === 1, JSON.stringify(gebruik));
+    check("llm_usage: niveau zwaar, model en aanbieder uit de respons", gebruik[0]?.niveau === "zwaar" && gebruik[0]?.model === "fake-model" && gebruik[0]?.aanbieder === "TestAanbieder", JSON.stringify(gebruik[0]));
+    check("llm_usage: de werkelijke kosten (usage.cost), niet een schatting", gebruik[0]?.cost_usd === 0.0123 && gebruik[0]?.kosten_bron === "openrouter", JSON.stringify(gebruik[0]));
+    check("llm_usage: sop_type cross_channel", gebruik[0]?.sop_type === "cross_channel", String(gebruik[0]?.sop_type));
   }
 
   console.log("runCrossChannelSynthesis: onleesbare modeluitkomst wordt niet opgeslagen");

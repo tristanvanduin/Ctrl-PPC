@@ -15,8 +15,8 @@
 
 import { NextRequest } from "next/server";
 import { getOpenRouterKey, fetchClientContext, saveAnalysisOutputSection } from "@/lib/analysis/helpers";
-import { callLayer } from "@/lib/analysis/llm-router";
-import { recordUsage, resolveTargets, type TargetRow } from "@/lib/analysis/o2-targets-cost";
+import { callNiveau } from "@/lib/analysis/llm-router";
+import { recordUsage, usageUitRespons, resolveTargets, type TargetRow } from "@/lib/analysis/o2-targets-cost";
 import { analyzeBidStrategy, type CampaignBidInput, type BidGoal } from "@/lib/analysis/bid-strategy-facts";
 import { buildBidStrategyPrompt } from "@/lib/prompts/bid-strategy-prompt";
 import { saveBidStrategyHypotheses } from "@/lib/analysis/standalone-to-hypotheses";
@@ -171,7 +171,7 @@ export async function POST(request: NextRequest) {
     const { campaigns: facts, summary } = analyzeBidStrategy(campaigns, goal, VENSTER_MAANDEN);
     const systemPrompt = buildBidStrategyPrompt({ summary, campaigns: facts, goal, goalsSection: clientCtx.goalsSection });
 
-    const response = await callLayer("narrative", {
+    const response = await callNiveau("zwaar", {
       apiKey,
       systemPrompt,
       userMessage: "Lever de biedstrategie-fit-analyse met concrete adviezen per mismatch.",
@@ -187,10 +187,7 @@ export async function POST(request: NextRequest) {
       channel: "google_ads",
       sopType: SOP_TYPE,
       stepLabel: "Biedstrategie-fit",
-      model: response.model,
-      promptTokens: response.promptTokens ?? 0,
-      cachedPromptTokens: response.cachedPromptTokens ?? 0,
-      completionTokens: response.completionTokens ?? 0,
+      ...usageUitRespons(response),
     });
 
     const { error: saveError } = await saveAnalysisOutputSection({

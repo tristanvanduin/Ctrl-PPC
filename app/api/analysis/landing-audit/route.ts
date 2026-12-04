@@ -17,8 +17,8 @@
 
 import { NextRequest } from "next/server";
 import { getSupabase, getOpenRouterKey, saveAnalysisOutputSection } from "@/lib/analysis/helpers";
-import { callRouted } from "@/lib/analysis/llm-router";
-import { recordUsage } from "@/lib/analysis/o2-targets-cost";
+import { callNiveau } from "@/lib/analysis/llm-router";
+import { recordUsage, usageUitRespons } from "@/lib/analysis/o2-targets-cost";
 import { buildMessageMatchFacts, buildMessageMatchPrompt, MessageMatchSchema, type MessageMatchFacts, type MessageMatchJudgement } from "@/lib/analysis/landing-message-match";
 import { extractPageText } from "@/lib/analysis/page-extract";
 import { saveLandingAuditHypotheses, type LandingAuditItem } from "@/lib/analysis/standalone-to-hypotheses";
@@ -271,7 +271,7 @@ export async function POST(request: NextRequest) {
     let lastIssues = "";
     for (let attempt = 0; attempt < 2 && !judgement; attempt += 1) {
       const suffix = attempt === 0 ? "" : `\n\nJe vorige antwoord voldeed niet aan het schema: ${lastIssues}. Antwoord UITSLUITEND met het gecorrigeerde JSON-object.`;
-      const response = await callRouted({
+      const response = await callNiveau("midden", {
         apiKey,
         systemPrompt: prompt.system,
         userMessage: prompt.user + suffix,
@@ -286,10 +286,7 @@ export async function POST(request: NextRequest) {
         channel: "google_ads",
         sopType: SOP_TYPE,
         stepLabel: "Landing audit",
-        model: response.model,
-        promptTokens: response.promptTokens ?? 0,
-        cachedPromptTokens: response.cachedPromptTokens ?? 0,
-        completionTokens: response.completionTokens ?? 0,
+        ...usageUitRespons(response),
       });
       try {
         const parsed = MessageMatchSchema.safeParse(JSON.parse(stripFences(response.output)));

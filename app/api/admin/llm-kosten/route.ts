@@ -1,0 +1,46 @@
+// Kosten van het AI-verbruik, deze maand en vorige maand, per bureau en per niveau en stap, met het
+// budgetsignaal per bureau en de modelkeuze per niveau onder het actieve databeleid.
+//
+// Achter requireCapability("user:manage"), net als de rest van /api/admin: dit zijn bedragen van
+// alle bureaus naast elkaar.
+//
+// select("*") op llm_usage en agencies, bewust: zolang migratie 113 niet gedraaid is, bestaan
+// niveau, kosten_bron en llm_maandbudget_eur niet, en een expliciete kolomlijst zou dan een fout
+// geven in plaats van "niveau onbekend" en "geen budget".
+
+import { requireCapability } from "@/lib/auth/server";
+import { getSupabaseAdmin } from "@/lib/supabase-admin";
+import { alleRijen } from "@/lib/analysis/db-veilig";
+import { bouwKostenOverzicht, vorigeMaandStart, type BureauRij, type KostenRij } from "@/lib/analysis/llm-kosten-overzicht";
+import { actiefDatabeleid } from "@/lib/analysis/llm-router";
+import { registratieOverzicht } from "@/lib/analysis/model-registratie";
+
+export async function GET() {
+  const auth = await requireCapability("user:manage");
+  if (auth instanceof Response) return auth;
+
+  const admin = getSupabaseAdmin();
+  if (!admin) return Response.json({ error: "SUPABASE_SERVICE_ROLE_KEY ontbreekt server-side" }, { status: 500 });
+
+  const nu = new Date();
+  try {
+    const [{ rijen, afgekapt }, bureaus] = await Promise.all([
+      alleRijen<KostenRij>(
+        (van, tot) => admin.from("llm_usage").select("*").gte("created_at", vorigeMaandStart(nu)).order("id", { ascending: true }).range(van, tot),
+        "llm_usage (kostenoverzicht)",
+        { max: 200_000 },
+      ),
+      admin.from("agencies").select("*"),
+    ]);
+    if (bureaus.error) return Response.json({ error: bureaus.error.message }, { status: 500 });
+    const beleid = actiefDatabeleid();
+    return Response.json({
+      ...bouwKostenOverzicht(rijen, (bureaus.data ?? []) as BureauRij[], nu),
+      afgekapt,
+      databeleid: beleid,
+      niveaus: registratieOverzicht(beleid),
+    });
+  } catch (e) {
+    return Response.json({ error: e instanceof Error ? e.message : String(e) }, { status: 500 });
+  }
+}

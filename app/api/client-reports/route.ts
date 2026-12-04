@@ -1,6 +1,8 @@
 import { NextRequest } from "next/server";
 import { getSupabase, getOpenRouterKey, fetchClientContext } from "@/lib/analysis/helpers";
-import { callLayer } from "@/lib/analysis/llm-router";
+import { callNiveau } from "@/lib/analysis/llm-router";
+import { recordUsage, usageUitRespons } from "@/lib/analysis/o2-targets-cost";
+import { sectieTekst, type OntbrekendeTekst } from "@/lib/client-reports/sectie-tekst";
 import { sanitizeAllStrings } from "@/lib/analysis/sanitize";
 import { computeAnalysisTargets } from "@/lib/analysis/compute-targets";
 import { countryLabel } from "@/lib/countries";
@@ -86,6 +88,8 @@ interface ReportData {
   summarySubtitle?: string;
   countrySections?: CountrySection[];
   channelSections?: ChannelSection[];
+  /** Secties waarvoor het model geen tekst leverde, met de reden. Zie lib/client-reports/sectie-tekst.ts. */
+  ontbrekendeTekst?: OntbrekendeTekst[];
 }
 
 // ── Helpers ────────────────────────────────────────────────────────────────
@@ -505,7 +509,7 @@ Schrijf nu het rapport. Retourneer ALLEEN valid JSON.`;
       phaseKey: "compose_sections",
       message: "Hoofdsecties van het rapport genereren...",
     });
-    const response = await callLayer("narrative", {
+    const response = await callNiveau("zwaar", {
       apiKey,
       systemPrompt: buildReportPrompt(clientName),
       userMessage,
@@ -513,6 +517,13 @@ Schrijf nu het rapport. Retourneer ALLEEN valid JSON.`;
       jsonMode: true,
       label: "client-report-v2",
     });
+    // Het klantrapport stond buiten llm_usage, en dus buiten het uitgavenplafond.
+    const gebruik = (stap: string, callLabel: string, r: Awaited<ReturnType<typeof callNiveau>>) =>
+      void recordUsage(supabase, {
+        runKey: jobId, clientId, sopType: "client_report", stepLabel: stap, callLabel, ...usageUitRespons(r),
+      });
+    gebruik("Klantrapport", "client-report-v2", response);
+    const ontbrekendeTekst: OntbrekendeTekst[] = [];
 
     let llmData: {
       metric_sections: Array<{ id: string; heading: string; body: string }>;
@@ -696,9 +707,8 @@ Retourneer ALLEEN valid JSON:
   "omzet_roas": { "heading": "string", "body": "string (1-2 zinnen)" }
 }`;
 
-        let channelLlm: Record<string, { heading: string; body: string }> = {};
-        try {
-          const chRes = await callLayer("narrative", {
+        const channelLlm: Record<string, { heading: string; body: string }> = (await sectieTekst(label, async () => {
+          const chRes = await callNiveau("zwaar", {
             apiKey,
             systemPrompt: buildReportPrompt(clientName),
             userMessage: channelPrompt,
@@ -706,8 +716,9 @@ Retourneer ALLEEN valid JSON:
             jsonMode: true,
             label: `channel-report-${kanaal}`,
           });
-          channelLlm = sanitizeAllStrings(JSON.parse(chRes.output));
-        } catch { /* use defaults */ }
+          gebruik(`Klantrapport ${label}`, `channel-report-${kanaal}`, chRes);
+          return sanitizeAllStrings(JSON.parse(chRes.output)) as Record<string, { heading: string; body: string }>;
+        }, ontbrekendeTekst)) ?? {};
 
         const cMetrics: MetricSection[] = [
           {
@@ -935,9 +946,8 @@ Retourneer ALLEEN valid JSON:
   "omzet_roas": { "heading": "string", "body": "string (1-2 zinnen)" }
 }`;
 
-        let countryLlm: Record<string, { heading: string; body: string }> = {};
-        try {
-          const cRes = await callLayer("narrative", {
+        const countryLlm: Record<string, { heading: string; body: string }> = (await sectieTekst(cName, async () => {
+          const cRes = await callNiveau("zwaar", {
             apiKey,
             systemPrompt: buildReportPrompt(clientName),
             userMessage: countryPrompt,
@@ -945,8 +955,9 @@ Retourneer ALLEEN valid JSON:
             jsonMode: true,
             label: `country-report-${cc}`,
           });
-          countryLlm = sanitizeAllStrings(JSON.parse(cRes.output));
-        } catch { /* use defaults */ }
+          gebruik(`Klantrapport ${cName}`, `country-report-${cc}`, cRes);
+          return sanitizeAllStrings(JSON.parse(cRes.output)) as Record<string, { heading: string; body: string }>;
+        }, ontbrekendeTekst)) ?? {};
 
         const cMetrics: MetricSection[] = [
           {
@@ -1035,6 +1046,7 @@ Retourneer ALLEEN valid JSON:
       summarySubtitle: (llmData as Record<string, unknown>).summary_subtitle as string | undefined,
       countrySections: countrySections && countrySections.length > 0 ? countrySections : undefined,
       channelSections: channelSections && channelSections.length > 0 ? channelSections : undefined,
+      ontbrekendeTekst: ontbrekendeTekst.length > 0 ? ontbrekendeTekst : undefined,
     };
 
     // ── Save to Supabase ─────────────────────────────────────────
@@ -1074,9 +1086,12 @@ Retourneer ALLEEN valid JSON:
 
     await markProgressCompleted(supabase, {
       jobId,
-      message: "Rapport gereed.",
+      message: ontbrekendeTekst.length > 0
+        ? `Rapport gereed, maar ${ontbrekendeTekst.length} ${ontbrekendeTekst.length === 1 ? "sectie heeft" : "secties hebben"} geen tekst: ${ontbrekendeTekst.map((o) => o.sectie).join(", ")}.`
+        : "Rapport gereed.",
       metadata: {
         report_id: row.id,
+        ontbrekende_tekst: ontbrekendeTekst.length,
         report_month: lastMonth,
         report_year: lastMonthYear,
       },

@@ -13,7 +13,9 @@ import sharp from "sharp";
 import { getSupabase, getOpenRouterKey } from "@/lib/analysis/helpers";
 import { vereisKlantToegangUitBody } from "@/lib/auth/server";
 import { alleRijen } from "@/lib/analysis/db-veilig";
-import { callOpenRouter } from "@/lib/analysis/openrouter-client";
+import { callNiveau } from "@/lib/analysis/llm-router";
+import { recordUsage, usageUitRespons } from "@/lib/analysis/o2-targets-cost";
+import { today as vandaag } from "@/lib/reporting-date";
 import { buildVisionPrompt, parseVisionResponse, VISION_PROMPT_VERSION, type CreativeVisionFeatures } from "@/lib/meta/vision/semantic";
 import { analyzeAssetBuffer } from "@/lib/meta/vision/pixel";
 import { aggregatePattern, type AdMetricInput, type PatternMetric } from "@/lib/meta/vision/patterns";
@@ -80,7 +82,10 @@ export async function POST(request: NextRequest) {
 
 // ── Analyze: pixel-laag plus vision-features per creative. ──
 async function runAnalyze(supabase: NonNullable<ReturnType<typeof getSupabase>>, apiKey: string, clientId: string, maxNew: number) {
-  const visionModel = process.env.META_VISION_MODEL || undefined; // default multimodaal model van de client
+  // Beeldherkenning met een korte JSON-uitvoer: niveau "licht". Elk model op dat niveau in de
+  // registratie neemt beeld als invoer. Vroeger koos een omgevingsvariabele hier zelf een model,
+  // zonder terugval en buiten llm_usage.
+  const analysisDate = vandaag();
   const prompt = buildVisionPrompt({ format: "", adTitle: "", adBody: "" });
   const promptHash = createHash("sha256").update(VISION_PROMPT_VERSION + prompt.system).digest("hex").slice(0, 16);
 
@@ -120,11 +125,11 @@ async function runAnalyze(supabase: NonNullable<ReturnType<typeof getSupabase>>,
 
           let features: CreativeVisionFeatures | null = null;
           let lastReason = "";
+          let bedienendModel: string | null = null;
           for (let attempt = 0; attempt < 2 && !features; attempt += 1) {
             const suffix = attempt === 0 ? "" : `\n\nJe vorige antwoord was ongeldig (${lastReason}). Antwoord UITSLUITEND met het JSON-object conform de velden en toegestane waarden.`;
-            const response = await callOpenRouter({
+            const response = await callNiveau("licht", {
               apiKey,
-              ...(visionModel ? { model: visionModel } : {}),
               systemPrompt: visionPrompt.system,
               userMessage: visionPrompt.user + suffix,
               maxTokens: 2048,
@@ -133,6 +138,16 @@ async function runAnalyze(supabase: NonNullable<ReturnType<typeof getSupabase>>,
               label: "meta-creative-vision",
               imageBase64: jpeg.toString("base64"),
               imageMediaType: "image/jpeg",
+            });
+            bedienendModel = response.model;
+            void recordUsage(supabase, {
+              runKey: `meta-creatives-${clientId}-${analysisDate}`,
+              clientId,
+              channel: "meta_ads",
+              sopType: "meta_creatives",
+              stepLabel: attempt === 0 ? "Creative vision" : "Creative vision (repair)",
+              callLabel: "meta-creative-vision",
+              ...usageUitRespons(response),
             });
             const parsed = parseVisionResponse(response.output);
             if (parsed.ok) features = parsed.features;
@@ -150,7 +165,7 @@ async function runAnalyze(supabase: NonNullable<ReturnType<typeof getSupabase>>,
               client_id: clientId,
               analyzed_at: new Date().toISOString(),
               features_version: FEATURES_VERSION,
-              model: visionModel ?? null,
+              model: bedienendModel,
               prompt_hash: promptHash,
               width: pixel.width,
               height: pixel.height,

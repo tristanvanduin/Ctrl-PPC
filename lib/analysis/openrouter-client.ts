@@ -9,6 +9,7 @@ import { sanitizeLLMPayload } from "../security/sanitize-llm-payload";
 import { classifyLLMError, type LLMErrorClassification } from "./llm-error";
 import { logger } from "@/lib/logger";
 import { metPrivacybeleid, isOpenRouterBasis, geenPrivacyAanbiederMelding } from "./llm-privacy";
+import type { Inspanning, Niveau, Databeleid } from "./model-registratie";
 
 // LLM-endpoint. Sinds masterplan Fase 3 (15 augustus) staat LLM_BASE_URL in .env.local op echt
 // OpenRouter (https://openrouter.ai/api/v1) -- de terugval hieronder op Google's directe
@@ -24,12 +25,12 @@ function llmBasis(): string {
 // De directe Gemini-route kent het `provider`-veld van OpenRouter niet; daar geldt het
 // privacybeleid dus niet. Eenmaal per proces hardop, niet bij elke aanroep.
 let buitenOpenRouterGemeld = false;
-// Alleen de terugval-waarde als callRouted()/callLayer() geen model meegeeft (zou niet moeten
-// gebeuren; beide zetten altijd expliciet een model uit MODEL_CATALOG/LAYER_MODEL).
-const DEFAULT_MODEL = "google/gemini-3.7-flash";
 const DEFAULT_MAX_TOKENS = 8192;
 const DEFAULT_TIMEOUT_MS = 120_000; // 2 minutes
-const MAX_RETRIES = 2;
+/** Herhalingen na de eerste poging (afgekapt, leeg, onleesbaar, tijdelijke fout). Elke poging kan afgerekend worden. */
+export const MAX_RETRIES = 2;
+/** Hoeveel HTTP-pogingen één callOpenRouter hooguit doet: wat een kostenschatting per aanroep moet tellen. */
+export const POGINGEN_PER_AANROEP = MAX_RETRIES + 1;
 const RETRY_DELAY_MS = 2_000;
 
 // ── Types ──────────────────────────────────────────────────────────────────
@@ -47,9 +48,9 @@ export interface OpenRouterRequest {
    * i.p.v. het losse "json_object". Alleen actief als jsonMode ook true is -- zonder jsonMode
    * blijft het gedrag exact zoals voorheen. Structurele afdwinging (verplichte velden, vaste
    * enums, array-lengtes zoals "exact 3 findings") in plaats van hopen dat het model de
-   * tekstinstructie ("EXACT 3 items") volgt. Bevestigd ondersteund door alle modellen in de
-   * bestaande ketens (google/gemini-3.7-flash, gemini-2.5-flash(-lite), x-ai/grok-4.6) via
-   * OpenRouter -- zie docs/ARCHITECTURE-MODEL-ROUTING.md. Semantische regels (wiskundige
+   * tekstinstructie ("EXACT 3 items") volgt. Elk model in de registratie (model-registratie.ts)
+   * heeft onder het databeleid een endpoint met structured_outputs -- zie
+   * docs/ARCHITECTURE-MODEL-ROUTING.md. Semantische regels (wiskundige
    * consistentie, evidence-discipline) blijven in de prompttekst staan; die kan een schema niet
    * uitdrukken.
    */
@@ -59,18 +60,38 @@ export interface OpenRouterRequest {
   imageMediaType?: string;
   /** Label for logging (e.g. "step-7-findings") */
   label?: string;
-  /** Override het model voor deze call (de router zet dit; default DEFAULT_MODEL) */
-  model?: string;
+  /**
+   * Het model. Alleen de router (llm-router.ts) zet dit, uit de registratie (model-registratie.ts);
+   * een aanroeper kiest een niveau, geen model.
+   */
+  model: string;
   /**
    * Reserveert een apart denkbudget voor redenerende modellen (OpenRouter's `reasoning.max_tokens`,
    * bevestigd voor de Claude-familie). MOET strikt kleiner zijn dan `maxTokens` -- OpenRouter
    * garandeert anders geen ruimte voor het zichtbare antwoord na het denken. Zonder dit veld kan
    * een redenerend model zijn volledige `maxTokens`-budget aan onzichtbare reasoning besteden en
    * content "" teruggeven: precies wat er gebeurde bij de live-test van de LinkedIn weekly-SOP
-   * (54k tokens verbruikt, nul zichtbare tekst). callLayer() zet dit per laag, alleen voor lagen
-   * met een bevestigd Claude-primair model (narrative, strategic).
+   * (54k tokens verbruikt, nul zichtbare tekst). De router (callNiveau) zet dit alleen voor modellen
+   * met een vast denkbudget in de registratie.
    */
   reasoningMaxTokens?: number;
+  /** OpenRouter's `reasoning.effort`. Niet samen met reasoningMaxTokens (OpenRouter weigert dat). */
+  reasoningEffort?: Inspanning;
+  /** Aanbieders die OpenRouter voor deze aanroep overslaat (`provider.ignore`). Zie model-registratie.ts. */
+  negeerAanbieders?: readonly string[];
+}
+
+/**
+ * Een fout in de configuratie van de aanroep zelf (bv. een denkbudget dat niet onder maxTokens
+ * past). Geen modelfout: de router valt hierop NIET terug op het reservemodel, want dan draait
+ * stil een ander model dan bedoeld (zo draaiden drie rapportstappen maandenlang op het
+ * reservemodel). Hij gooit hem door.
+ */
+export class LLMConfigFout extends Error {
+  constructor(melding: string) {
+    super(melding);
+    this.name = "LLMConfigFout";
+  }
 }
 
 export interface OpenRouterResponse {
@@ -91,6 +112,25 @@ export interface OpenRouterResponse {
   cachedPromptTokens: number;
   /** Whether the response was valid JSON (if jsonMode requested) */
   parseStatus: "ok" | "recovered" | "failed" | "not_json_mode";
+  /**
+   * Wat OpenRouter voor deze aanroep afrekende (`usage.cost`, in credits = dollar). De werkelijke
+   * kosten, inclusief redeneertokens en het serviceniveau dat de aanbieder rekende. Null als de
+   * respons het niet meldt (bv. de directe Gemini-terugval buiten OpenRouter); dan valt
+   * llm_usage terug op een schatting uit de prijstabel en zegt dat in kosten_bron.
+   */
+  kostenUsd: number | null;
+  /**
+   * Het deel van kostenUsd dat naar mislukte pogingen ging: een afgekapt, leeg of onleesbaar
+   * antwoord wordt wel afgerekend en daarna opnieuw geprobeerd, en een mislukt hoofdmodel wordt
+   * afgerekend voordat de terugval draait. Die bedragen zitten IN kostenUsd (en de tokens in de
+   * tokentellingen); dit veld zegt hoeveel ervan verloren ging. 0 of afwezig: niets verloren.
+   */
+  verlorenKostenUsd?: number;
+  /** De aanbieder die de aanroep bediende, als OpenRouter die meldt. */
+  aanbieder: string | null;
+  /** Door de router gezet: het niveau en het databeleid waaronder deze aanroep liep. */
+  niveau?: Niveau;
+  databeleid?: Databeleid;
 }
 
 interface RawApiResponse {
@@ -103,6 +143,100 @@ interface RawApiResponse {
     total_tokens?: number;
     /** OpenAI-compatibel veld; Gemini vult hier zijn impliciete cachetreffers in. */
     prompt_tokens_details?: { cached_tokens?: number };
+    /** OpenRouter: wat deze aanroep kostte, in credits (dollar). Altijd meegeleverd (usage-accounting). */
+    cost?: number | null;
+  };
+  /** Oudere OpenRouter-responsen noemen de aanbieder hier. */
+  provider?: string;
+  /** Met de header X-OpenRouter-Metadata: enabled. */
+  openrouter_metadata?: { endpoints?: { available?: { provider?: string; selected?: boolean }[] } };
+}
+
+/**
+ * De aanbieder uit een OpenRouter-respons: het routeringsmetadata-veld (alleen met de header
+ * X-OpenRouter-Metadata), anders het oudere top-level `provider`. Null als geen van beide er is.
+ */
+export function aanbiederUitRespons(data: Pick<RawApiResponse, "provider" | "openrouter_metadata">): string | null {
+  const gekozen = data.openrouter_metadata?.endpoints?.available?.find((e) => e.selected)?.provider;
+  if (typeof gekozen === "string" && gekozen) return gekozen;
+  return typeof data.provider === "string" && data.provider ? data.provider : null;
+}
+
+/** `usage.cost` als getal, of null als het ontbreekt of geen eindig, niet-negatief getal is. */
+export function kostenUitRespons(data: Pick<RawApiResponse, "usage">): number | null {
+  const c = data.usage?.cost;
+  return typeof c === "number" && Number.isFinite(c) && c >= 0 ? c : null;
+}
+
+// ── Verbruik van mislukte pogingen ─────────────────────────────────────────
+
+/**
+ * Wat een reeks pogingen gefactureerd kreeg. Een poging die een respons met usage teruggaf, is
+ * afgerekend, ook als hij daarna als mislukt gold (afgekapt, leeg, onleesbaar). Zonder deze som
+ * meldde de respons alleen de geslaagde poging, en onderschatten llm_usage, het plafond en het
+ * beheer de werkelijke kosten, juist bij de dure afgekapte pogingen van een redenerend model.
+ */
+export interface Verbruik {
+  /** Som van usage.cost over de pogingen die het meldden; null als geen enkele poging het meldde. */
+  kostenUsd: number | null;
+  promptTokens: number;
+  completionTokens: number;
+  tokensUsed: number;
+  cachedPromptTokens: number;
+}
+
+export const geenVerbruik = (): Verbruik => ({ kostenUsd: null, promptTokens: 0, completionTokens: 0, tokensUsed: 0, cachedPromptTokens: 0 });
+
+export function telVerbruik(a: Verbruik, b: Verbruik): Verbruik {
+  return {
+    kostenUsd: a.kostenUsd == null && b.kostenUsd == null ? null : (a.kostenUsd ?? 0) + (b.kostenUsd ?? 0),
+    promptTokens: a.promptTokens + b.promptTokens,
+    completionTokens: a.completionTokens + b.completionTokens,
+    tokensUsed: a.tokensUsed + b.tokensUsed,
+    cachedPromptTokens: a.cachedPromptTokens + b.cachedPromptTokens,
+  };
+}
+
+function verbruikUitRespons(data: Pick<RawApiResponse, "usage">): Verbruik {
+  return {
+    kostenUsd: kostenUitRespons(data),
+    promptTokens: data.usage?.prompt_tokens ?? 0,
+    completionTokens: data.usage?.completion_tokens ?? 0,
+    tokensUsed: data.usage?.total_tokens ?? 0,
+    cachedPromptTokens: data.usage?.prompt_tokens_details?.cached_tokens ?? 0,
+  };
+}
+
+const VERBRUIK = Symbol.for("ctrlppc.llmVerbruik");
+
+/** Hangt het verbruik van de mislukte pogingen aan een fout, zodat een laag erboven het kan optellen. */
+export function metVerbruik<E extends Error>(fout: E, verbruik: Verbruik): E {
+  (fout as E & { [VERBRUIK]?: Verbruik })[VERBRUIK] = verbruik;
+  return fout;
+}
+
+/** Het verbruik dat aan een fout hangt, of geen verbruik. */
+export function verbruikVanFout(fout: unknown): Verbruik {
+  const v = fout && typeof fout === "object" ? (fout as { [VERBRUIK]?: Verbruik })[VERBRUIK] : undefined;
+  return v ?? geenVerbruik();
+}
+
+/** Telt eerder (mislukt) verbruik bij een respons op: kosten, tokens en het verloren deel. */
+export function metEerderVerbruik(r: OpenRouterResponse, eerder: Verbruik): OpenRouterResponse {
+  if (eerder.kostenUsd == null && eerder.tokensUsed === 0 && eerder.promptTokens === 0 && eerder.completionTokens === 0) return r;
+  const eigen: Verbruik = {
+    kostenUsd: r.kostenUsd, promptTokens: r.promptTokens, completionTokens: r.completionTokens,
+    tokensUsed: r.tokensUsed, cachedPromptTokens: r.cachedPromptTokens,
+  };
+  const som = telVerbruik(eigen, eerder);
+  return {
+    ...r,
+    kostenUsd: som.kostenUsd,
+    promptTokens: som.promptTokens,
+    completionTokens: som.completionTokens,
+    tokensUsed: som.tokensUsed,
+    cachedPromptTokens: som.cachedPromptTokens,
+    verlorenKostenUsd: (r.verlorenKostenUsd ?? 0) + (eerder.kostenUsd ?? 0),
   };
 }
 
@@ -189,10 +323,12 @@ export async function callOpenRouter(opts: OpenRouterRequest): Promise<OpenRoute
     temperature = 0.1,
     jsonMode = false,
     label = "unknown",
-    model = DEFAULT_MODEL,
+    model,
     reasoningMaxTokens,
+    reasoningEffort,
     jsonSchema,
   } = opts;
+  if (!model) throw new LLMConfigFout(`callOpenRouter (${label}): geen model. Een aanroep gaat via de router (callNiveau), die het model uit de registratie kiest.`);
 
   // SEC1: weer secrets en maskeer PII voordat de payload naar de provider gaat.
   // Dit is het ene chokepoint, dus elke LLM-call is gedekt.
@@ -228,17 +364,24 @@ export async function callOpenRouter(opts: OpenRouterRequest): Promise<OpenRoute
       : { type: "json_object" };
   }
 
+  if (reasoningMaxTokens !== undefined && reasoningEffort !== undefined) {
+    throw new LLMConfigFout(`callOpenRouter (${label}): reasoningMaxTokens en reasoningEffort samen; OpenRouter accepteert er één.`);
+  }
   if (reasoningMaxTokens !== undefined) {
     if (reasoningMaxTokens >= maxTokens) {
-      throw new Error(`callOpenRouter (${label}): reasoningMaxTokens (${reasoningMaxTokens}) moet strikt kleiner zijn dan maxTokens (${maxTokens}) -- anders blijft er geen ruimte over voor het zichtbare antwoord.`);
+      throw new LLMConfigFout(`callOpenRouter (${label}): reasoningMaxTokens (${reasoningMaxTokens}) moet strikt kleiner zijn dan maxTokens (${maxTokens}) -- anders blijft er geen ruimte over voor het zichtbare antwoord.`);
     }
     body.reasoning = { max_tokens: reasoningMaxTokens };
   }
+  if (reasoningEffort !== undefined) body.reasoning = { effort: reasoningEffort };
 
   // Privacybeleid (llm-privacy.ts): alleen aanbieders zonder bewaring van en training op prompts.
   // Het `provider`-veld bestaat alleen bij OpenRouter; op de directe Gemini-terugval geldt het niet.
   const basis = llmBasis();
   const naarOpenRouter = isOpenRouterBasis(basis);
+  if (naarOpenRouter && opts.negeerAanbieders && opts.negeerAanbieders.length > 0) {
+    body.provider = { ignore: [...opts.negeerAanbieders] };
+  }
   const verzendBody = naarOpenRouter ? metPrivacybeleid(body) : body;
   if (!naarOpenRouter && !buitenOpenRouterGemeld) {
     buitenOpenRouterGemeld = true;
@@ -247,8 +390,14 @@ export async function callOpenRouter(opts: OpenRouterRequest): Promise<OpenRoute
 
   let lastError: Error | null = null;
   let retries = 0;
+  // Wat de pogingen die NIET het antwoord werden, gefactureerd kregen. Zie Verbruik. `vorige` is
+  // het verbruik van de lopende poging; pas als die niet het antwoord wordt, gaat het naar verloren.
+  let verloren = geenVerbruik();
+  let vorige: Verbruik | null = null;
 
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+    if (vorige) verloren = telVerbruik(verloren, vorige);
+    vorige = null;
     const startTime = Date.now();
 
     try {
@@ -267,6 +416,8 @@ export async function callOpenRouter(opts: OpenRouterRequest): Promise<OpenRoute
           // al die tijd de echte merknaam te dragen, niet een oude.
           "HTTP-Referer": "https://www.ctrlppc.com",
           "X-Title": "Ctrl PPC",
+          // Routeringsmetadata in de respons: welke aanbieder bediende (voor llm_usage.aanbieder).
+          "X-OpenRouter-Metadata": "enabled",
         },
         body: JSON.stringify(verzendBody),
         signal: controller.signal,
@@ -280,6 +431,10 @@ export async function callOpenRouter(opts: OpenRouterRequest): Promise<OpenRoute
       }
 
       const data: RawApiResponse = await res.json();
+      // Vanaf hier is de poging afgerekend, wat er ook met het antwoord gebeurt. Wordt hij niet het
+      // antwoord (afgekapt, leeg, onleesbaar), dan telt de volgende ronde of het einde hem als verloren.
+      const ditVerbruik = verbruikUitRespons(data);
+      vorige = ditVerbruik;
       const rawOutput = data.choices?.[0]?.message?.content ?? "";
       const output = fixMojibake(rawOutput);
       const latencyMs = Date.now() - startTime;
@@ -309,27 +464,29 @@ export async function callOpenRouter(opts: OpenRouterRequest): Promise<OpenRoute
         }
       }
 
-      const promptTokens = data.usage?.prompt_tokens ?? 0;
-      const cachedPromptTokens = data.usage?.prompt_tokens_details?.cached_tokens ?? 0;
+      const promptTokens = ditVerbruik.promptTokens;
+      const cachedPromptTokens = ditVerbruik.cachedPromptTokens;
 
-      const response: OpenRouterResponse = {
+      const eigen: OpenRouterResponse = {
         output,
-        model: data.model ?? DEFAULT_MODEL,
-        tokensUsed: data.usage?.total_tokens ?? 0,
+        model: data.model ?? model,
+        tokensUsed: ditVerbruik.tokensUsed,
         promptTokens,
-        completionTokens: data.usage?.completion_tokens ?? 0,
+        completionTokens: ditVerbruik.completionTokens,
         latencyMs,
         retries,
         cachedPromptTokens,
         parseStatus,
+        kostenUsd: ditVerbruik.kostenUsd,
+        aanbieder: aanbiederUitRespons(data),
       };
 
       // Log success
       callLogs.push({
         timestamp: new Date().toISOString(),
         label,
-        model: response.model,
-        tokensUsed: response.tokensUsed,
+        model: eigen.model,
+        tokensUsed: eigen.tokensUsed,
         promptTokens,
         cachedPromptTokens,
         latencyMs,
@@ -349,7 +506,7 @@ export async function callOpenRouter(opts: OpenRouterRequest): Promise<OpenRoute
       // aanroeper ziet alleen "gelukt" en een leeg rapport. Gevonden bij de live-test van de
       // wekelijkse LinkedIn-SOP: 54k tokens verbruikt (waarschijnlijk vrijwel allemaal in
       // reasoning), content "". Retry eerst zoals hierboven; blijft hij leeg, gooi dan zodat
-      // callLayer() automatisch naar het fallback-model omschakelt in plaats van een lege string
+      // de router (callNiveau) automatisch naar de terugval omschakelt in plaats van een lege string
       // stil te bewaren als "saved: true".
       if (!jsonMode && output.trim().length === 0) {
         if (attempt < MAX_RETRIES) {
@@ -357,10 +514,11 @@ export async function callOpenRouter(opts: OpenRouterRequest): Promise<OpenRoute
           await sleep(RETRY_DELAY_MS);
           continue;
         }
-        throw new Error(`OpenRouter (${label}): leeg antwoord na ${MAX_RETRIES + 1} pogingen (model ${response.model}, ${response.tokensUsed} tokens verbruikt).`);
+        throw new Error(`OpenRouter (${label}): leeg antwoord na ${MAX_RETRIES + 1} pogingen (model ${eigen.model}, ${eigen.tokensUsed} tokens verbruikt).`);
       }
 
-      return response;
+      // Deze poging is het antwoord; de eerdere, afgerekende pogingen tellen erbij.
+      return metEerderVerbruik(eigen, verloren);
     } catch (err) {
       const latencyMs = Date.now() - startTime;
       lastError = err instanceof Error ? err : new Error(String(err));
@@ -368,7 +526,7 @@ export async function callOpenRouter(opts: OpenRouterRequest): Promise<OpenRoute
       callLogs.push({
         timestamp: new Date().toISOString(),
         label,
-        model: DEFAULT_MODEL,
+        model,
         tokensUsed: 0,
         latencyMs,
         retries: attempt,
@@ -392,7 +550,8 @@ export async function callOpenRouter(opts: OpenRouterRequest): Promise<OpenRoute
     }
   }
 
-  const finalError = lastError ?? new Error(`OpenRouter call failed after ${MAX_RETRIES + 1} attempts`);
+  if (vorige) verloren = telVerbruik(verloren, vorige);
+  const finalError = metVerbruik(lastError ?? new Error(`OpenRouter call failed after ${MAX_RETRIES + 1} attempts`), verloren);
   // SEC3: hang de getypeerde classificatie aan de fout voor een fallback-laag.
   const classificatie = classifyLLMError(finalError);
   (finalError as Error & { llmError?: LLMErrorClassification }).llmError = classificatie;

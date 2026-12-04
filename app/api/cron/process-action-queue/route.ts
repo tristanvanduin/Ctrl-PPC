@@ -21,8 +21,8 @@
 import { NextRequest } from "next/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { getSupabase, getOpenRouterKey } from "@/lib/analysis/helpers";
-import { callLayer } from "@/lib/analysis/llm-router";
-import { controleerPlafond, schatCallKosten } from "@/lib/analysis/uitgavenplafond";
+import { callNiveau } from "@/lib/analysis/llm-router";
+import { controleerPlafond, schatNiveauKosten } from "@/lib/analysis/uitgavenplafond";
 import { beslisMislukkingsactie } from "@/lib/analysis/action-queue";
 import { updateProgressPhase, markProgressCompleted, markProgressFailed } from "@/lib/progress/server";
 import type { GenerationJobRow, GenerationJobType } from "@/lib/progress/types";
@@ -50,9 +50,9 @@ const HANDLERS: Partial<Record<GenerationJobType, JobHandler>> = {
     await updateProgressPhase(supabase, {
       jobId: job.job_id,
       phaseKey: "run",
-      message: "Testaanroep via callLayer(\"triage\")...",
+      message: "Testaanroep op niveau licht...",
     });
-    const response = await callLayer("triage", {
+    const response = await callNiveau("licht", {
       apiKey,
       systemPrompt: "Je bent een testcomponent voor een action queue. Antwoord met precies het woord OK.",
       userMessage: "Bevestig dat de queue-verwerking werkt.",
@@ -66,7 +66,7 @@ const HANDLERS: Partial<Record<GenerationJobType, JobHandler>> = {
   },
 };
 
-// Vaste, ruime schatting voor de pre-flight-budgetcheck. schatCallKosten wil promptTokens/
+// Vaste, ruime schatting voor de pre-flight-budgetcheck. schatNiveauKosten wil promptTokens/
 // completionTokens vooraf kennen, en die zijn per handler pas na de aanroep bekend -- dit is
 // bewust een bovengrens, geen precisieschatting (uitgavenplafond.ts documenteert zelf al dat de
 // schatting nooit exact hoeft te zijn, alleen "wat er nu gaat gebeuren" grofweg meetelt).
@@ -124,7 +124,7 @@ export async function GET(request: NextRequest) {
     // Pre-flight budgetcheck NA het claimen (de status staat al op running en moet dus weer
     // teruggezet worden bij een blokkade -- er is geen "claim zonder committeren" in de RPC,
     // want dat zou de FOR UPDATE-transactie open moeten houden over een netwerk-round-trip heen).
-    const schatting = schatCallKosten("google/gemini-2.5-flash-lite", GESCHATTE_PROMPT_TOKENS, GESCHATTE_COMPLETION_TOKENS);
+    const schatting = schatNiveauKosten("licht", GESCHATTE_PROMPT_TOKENS, GESCHATTE_COMPLETION_TOKENS);
     const oordeel = await controleerPlafond(supabase, schatting);
     if (oordeel.blokkeert) {
       await supabase.from("generation_jobs").update({ status: "queued", updated_at: new Date().toISOString() }).eq("job_id", job.job_id);

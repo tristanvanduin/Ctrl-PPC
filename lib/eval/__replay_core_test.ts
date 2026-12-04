@@ -1,10 +1,13 @@
 // Test voor de X3 build-kern (replay-core en comparison-report). Deterministisch, geen LLM:
 // de callFn is geinjecteerd. Draaien: npx tsx lib/eval/__replay_core_test.ts
 
-import { replayFixtures, buildRunInputFromReplay, runJudge, type EvalFixtureRecord, type ReplayCallFn, type JudgeCallFn } from "./replay-core";
+import { replayFixtures, buildRunInputFromReplay, runJudge, maakProefCallFn, type EvalFixtureRecord, type ReplayCallFn, type JudgeCallFn } from "./replay-core";
+import { USD_PER_EUR, buildUsageRow } from "../analysis/o2-targets-cost";
+import type { OpenRouterResponse } from "../analysis/openrouter-client";
 import { buildScorecard, compareScorecards } from "./scorecard";
 import { buildComparisonMarkdown, TopDifferencesSchema } from "./comparison-report";
 import type { JudgePass } from "./judge-contract";
+import { niveauInstelling } from "../analysis/model-registratie";
 
 let passed = 0, failed = 0;
 function assert(condition: boolean, label: string): void {
@@ -40,6 +43,61 @@ async function main() {
   assert(runA.totalCostEur === Math.round((2 * (1000 / 1e6 * 1 + 500 / 1e6 * 2)) * 10000) / 10000 && !runA.costPartial, "twee geprijsde calls sommeren de kosten exact");
   const runUnpriced = await replayFixtures({ fixtures: FIXTURES, model: "onbekend-model", callFn: async (a) => ({ ...(await goodCall(a)), model: "onbekend-model" }), prices: TEST_PRICES });
   assert(runUnpriced.totalCostEur === null && !runUnpriced.costPartial, "een model zonder prijs geeft null-kosten, geen nul");
+
+  // ── Kosten: het werkelijke bedrag uit de respons wint, ook voor een kandidaat zonder prijs ──
+  {
+    // Een kandidaat buiten de registratie heeft geen prijs; vroeger was de proef dan "gratis" (null)
+    // terwijl hij geld kostte. Het bedrag van OpenRouter gaat voor.
+    const metKosten: ReplayCallFn = async (a) => ({ ...(await goodCall(a)), model: "proef/kandidaat-9", kostenUsd: 0.0216 });
+    const run = await replayFixtures({ fixtures: FIXTURES, model: "proef/kandidaat-9", callFn: metKosten, prices: TEST_PRICES });
+    assert(run.totalCostEur !== null && Math.abs(run.totalCostEur - (2 * 0.0216) / USD_PER_EUR) < 1e-6 && !run.costPartial, "kostenUsd uit de respons wordt de scorekaartkost (omgerekend), geen null");
+    const gemengd: ReplayCallFn = async (a) => ({ ...(await goodCall(a)), kostenUsd: 1.08 });
+    const runG = await replayFixtures({ fixtures: FIXTURES, model: "model-x", callFn: gemengd, prices: TEST_PRICES });
+    assert(runG.totalCostEur === 2, "en wint ook van de prijstabel als die het model wel kent");
+  }
+
+  // ── maakProefCallFn: elke proefaanroep gaat in llm_usage (sop_type eval) ──
+  {
+    const rijen: Parameters<typeof buildUsageRow>[0][] = [];
+    const verzoeken: { maxTokens?: number; temperature?: number; jsonMode?: boolean }[] = [];
+    const callFn = maakProefCallFn({
+      call: async (opts) => {
+        verzoeken.push(opts);
+        const r: OpenRouterResponse = {
+          output: "De cost was €1200, een stijging van 25%.", model: "proef/kandidaat-9", tokensUsed: 1500, promptTokens: 1000,
+          completionTokens: 500, latencyMs: 42, retries: 0, cachedPromptTokens: 0, parseStatus: "not_json_mode",
+          kostenUsd: 0.0216, aanbieder: "Nep", niveau: "midden", databeleid: "strikt",
+        };
+        return r;
+      },
+      registreer: async (rij) => { rijen.push(rij); },
+      apiKey: "k", runKey: "eval-replay:7", label: "eval-replay-proef", maxTokens: (j) => (j ? 8192 : 4096),
+    });
+    const run = await replayFixtures({ fixtures: FIXTURES, model: "proef/kandidaat-9", callFn });
+    assert(rijen.length === 2, "één llm_usage-rij per proefaanroep");
+    assert(rijen.every((r) => r.sopType === "eval" && r.runKey === "eval-replay:7"), "met sop_type eval en de run-sleutel");
+    assert(rijen.every((r) => r.kostenUsd === 0.0216 && r.niveau === "midden" && r.databeleid === "strikt" && r.aanbieder === "Nep"), "met het werkelijke bedrag, niveau, beleid en aanbieder uit de respons");
+    assert(rijen[0].stepLabel === "Overzicht" && rijen[1].stepLabel === "Conversie", "met de stapnaam van de fixture");
+    assert(verzoeken.every((v) => v.maxTokens === 4096 && v.temperature === 0), "zichtbaar antwoord 4096 bij tekst, temperatuur 0");
+    assert(run.totalCostEur !== null && Math.abs(run.totalCostEur - (2 * 0.0216) / USD_PER_EUR) < 1e-6, "en de scorekaart rekent met datzelfde bedrag");
+
+    // Een fixture van versie 2 (lib/eval/vastlegging.ts) draagt het schema en maxTokens van productie:
+    // die gaan mee in plaats van het vaste plafond zonder schema.
+    verzoeken.length = 0;
+    const schema = { name: "monthly_step_output", schema: { type: "object" } };
+    const v2: EvalFixtureRecord = { step: 3, payload: { ...FIXTURES[0].payload, jsonMode: true, versie: 2, maxTokens: 5000, jsonSchema: schema, temperature: null } as EvalFixtureRecord["payload"] };
+    await replayFixtures({ fixtures: [v2], model: "proef/kandidaat-9", callFn });
+    const vz = verzoeken[0] as { maxTokens?: number; jsonSchema?: unknown; temperature?: number };
+    assert(vz.maxTokens === 5000 && JSON.stringify(vz.jsonSchema) === JSON.stringify(schema) && vz.temperature === 0, "versie 2: maxTokens en strikt schema van productie, niet het vaste plafond");
+
+    // Een vrije-tekststap van weekly/biweekly geeft geen maxTokens mee: productie neemt dan de
+    // standaard van het niveau, en de replay hoort dat ook te doen, niet het vaste plafond van 4096.
+    verzoeken.length = 0;
+    const v2Vrij: EvalFixtureRecord = { step: 4, payload: { ...FIXTURES[0].payload, jsonMode: false, versie: 2, niveau: "zwaar", databeleid: "safety_retention", maxTokens: null, jsonSchema: null, temperature: null } as EvalFixtureRecord["payload"] };
+    await replayFixtures({ fixtures: [v2Vrij], model: "proef/kandidaat-9", callFn });
+    const standaardZwaar = niveauInstelling("zwaar", "safety_retention").maxTokens;
+    assert(verzoeken[0]?.maxTokens === standaardZwaar && standaardZwaar !== 4096, `versie 2 zonder maxTokens: de standaard van het niveau (${standaardZwaar}), niet 4096 (kreeg ${verzoeken[0]?.maxTokens})`);
+  }
 
   // ── Ongegrond cijfer wordt per stap geteld en telt door in de kaart ──
   const badCall: ReplayCallFn = async () => ({ output: "Verlaag de CPA met 40% richting €30.", model: "model-x", promptTokens: 10, completionTokens: 10 });

@@ -33,8 +33,9 @@
 // "een bestaande portfolio-synthese dekt het nieuwste klantverhaal al".
 
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { callLayer } from "./llm-router";
-import { callOpenRouter, type OpenRouterRequest, type OpenRouterResponse } from "./openrouter-client";
+import { callNiveau } from "./llm-router";
+import { recordUsage, usageUitRespons } from "./o2-targets-cost";
+import type { OpenRouterRequest, OpenRouterResponse } from "./openrouter-client";
 import { MONTHLY_SOP_TYPES } from "./sop-channel-config";
 import { alleRijen, eis } from "./db-veilig";
 import { extractGroundedNumbers, gateItemFields, gateUngroundedNumbers } from "./weekly-number-gate";
@@ -461,7 +462,7 @@ export async function runPortfolioSynthesis(opts: {
   periodEnd: string;
   callFn?: (req: OpenRouterRequest) => Promise<OpenRouterResponse>;
 }): Promise<RunPortfolioSynthesisResult | SkippedPortfolioSynthesisResult> {
-  const { supabase, apiKey, agencyId, clients, analysisDate, periodStart, periodEnd, callFn = callOpenRouter } = opts;
+  const { supabase, apiKey, agencyId, clients, analysisDate, periodStart, periodEnd, callFn } = opts;
 
   if (clients.length < MIN_CLIENTS) {
     return { skipped: true, reason: `Portfolio-synthese is pas relevant vanaf ${MIN_CLIENTS} klanten (nu ${clients.length}).` };
@@ -486,7 +487,7 @@ export async function runPortfolioSynthesis(opts: {
 
   const { systemPrompt, userMessage } = buildPortfolioSynthesisPrompt(ophaling.summaries);
 
-  const response = await callLayer("reasoning", {
+  const response = await callNiveau("zwaar", {
     apiKey,
     systemPrompt,
     userMessage,
@@ -494,6 +495,15 @@ export async function runPortfolioSynthesis(opts: {
     maxTokens: 2200,
     label: `portfolio-synthesis-${agencyId}`,
   }, callFn);
+  // Was niet gelogd. Geen klant: dit is een call voor het hele bureau.
+  void recordUsage(supabase, {
+    runKey: `portfolio-synthesis-${agencyId}-${analysisDate}`,
+    agencyId,
+    sopType: "portfolio_synthesis",
+    stepLabel: "Portfolio-synthese",
+    callLabel: `portfolio-synthesis-${agencyId}`,
+    ...usageUitRespons(response),
+  });
 
   const parsed = parsePortfolioSynthesisOutput(response.output, validClients);
   if (!parsed.parseOk) throw syntheseOnleesbaar(response.output);

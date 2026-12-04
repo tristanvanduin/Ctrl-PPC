@@ -11,7 +11,8 @@
  */
 import { NextRequest } from "next/server";
 import { getSupabase, getOpenRouterKey } from "@/lib/analysis/helpers";
-import { callOpenRouter } from "@/lib/analysis/openrouter-client";
+import { callProefModel } from "@/lib/analysis/llm-router";
+import { recordUsage, usageUitRespons } from "@/lib/analysis/o2-targets-cost";
 import { compareScorecards, type DeterministicScorecard } from "@/lib/eval/scorecard";
 import { buildComparisonMarkdown, buildDifferencesPrompt, TopDifferencesSchema, type TopDifference } from "@/lib/eval/comparison-report";
 import type { JudgeRunResult } from "@/lib/eval/replay-core";
@@ -87,15 +88,20 @@ export async function POST(request: NextRequest) {
     const prompt = buildDifferencesPrompt({ deliverableA, deliverableB, modelA: runA.model, modelB: runB.model });
     for (let attempt = 0; attempt < 2 && differences === null; attempt += 1) {
       const suffix = attempt === 0 ? "" : "\n\nJe vorige antwoord was geen geldige JSON conform het schema. Antwoord UITSLUITEND met de JSON-array, met per verschil titel, citaat_a, citaat_b en duiding.";
-      const response = await callOpenRouter({
+      // Proefbank: het opgegeven judge-model, zonder terugval (callProefModel).
+      const response = await callProefModel(judgeModel, {
         apiKey,
-        model: judgeModel,
         systemPrompt: prompt.system,
         userMessage: prompt.user + suffix,
         maxTokens: 2048,
         jsonMode: true,
         temperature: 0,
         label: "eval-differences",
+      });
+      // Ook de beoordelaar kost geld van het proefbudget; zie de replay-route.
+      await recordUsage(supabase, {
+        runKey: `eval-compare:${runA.id}-${runB.id}`, sopType: "eval", stepLabel: "differences",
+        callLabel: "eval-differences", ...usageUitRespons(response),
       });
       try {
         const parsed = TopDifferencesSchema.safeParse(JSON.parse(stripFences(response.output)));

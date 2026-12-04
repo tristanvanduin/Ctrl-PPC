@@ -26,9 +26,9 @@
 
 import { NextRequest } from "next/server";
 import { getOpenRouterKey } from "@/lib/analysis/helpers";
-import { callRouted, MODEL_CATALOG } from "@/lib/analysis/llm-router";
-import { controleerPlafond, schatCallKosten } from "@/lib/analysis/uitgavenplafond";
-import { recordUsage } from "@/lib/analysis/o2-targets-cost";
+import { callNiveau } from "@/lib/analysis/llm-router";
+import { controleerPlafond, schatNiveauKosten } from "@/lib/analysis/uitgavenplafond";
+import { recordUsage, usageUitRespons } from "@/lib/analysis/o2-targets-cost";
 import { realServerClient, supabaseForClient } from "@/lib/demo/server-supabase";
 import { magChatten, normaliseerLicentie, GEEN_LICENTIE_TEKST } from "@/lib/chat/toegang";
 import {
@@ -236,7 +236,7 @@ export async function POST(request: NextRequest) {
   // deze controle één env-lookup en geen databasequery.
   const plafond = await controleerPlafond(
     db,
-    schatCallKosten(MODEL_CATALOG.strong, geschatteTokens, CHAT_MAX_TOKENS),
+    schatNiveauKosten("midden", geschatteTokens, CHAT_MAX_TOKENS),
     new Date(),
     // Het bureau is hier al bekend uit zoekBureau; het plafond geldt per bureau en niet
     // platformbreed, anders betaalt het ene bureau het verbruik van het andere op.
@@ -251,9 +251,9 @@ export async function POST(request: NextRequest) {
   // bericht er nog -- anders typt hij iets, ziet hij een foutmelding en is zijn tekst weg.
   await db.from("chat_messages").insert({ session_id: sessionId, rol: "user", inhoud: vraag });
 
-  let antwoord: Awaited<ReturnType<typeof callRouted>>;
+  let antwoord: Awaited<ReturnType<typeof callNiveau>>;
   try {
-    antwoord = await callRouted({
+    antwoord = await callNiveau("midden", {
       apiKey,
       systemPrompt: systeemPrompt,
       userMessage: bouwGebruikersbericht(historie, vraag),
@@ -286,10 +286,7 @@ export async function POST(request: NextRequest) {
     clientId,
     agencyId: bureau.agencyId,
     callLabel: "chat",
-    model: antwoord.model,
-    promptTokens: antwoord.promptTokens,
-    completionTokens: antwoord.completionTokens,
-    cachedPromptTokens: antwoord.cachedPromptTokens,
+    ...usageUitRespons(antwoord),
   });
 
   return Response.json({

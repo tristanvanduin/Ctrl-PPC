@@ -1,0 +1,118 @@
+// De modelregistratie is de ENIGE plek met model-id's, en geen aanroeper kiest zelf een model.
+//
+// Waarom een brontoets: vóór de registratie stonden er model-id's op zeven plekken (de router,
+// de prijstabel, de zoektermroute, de action-queue, de client, het plafond, een env-variabele voor
+// beeldherkenning). Een model wisselen was zeven plekken nalopen, en twee daarvan wezen al maanden
+// naar een model dat niet meer bestond. Deze test faalt zodra er weer een tweede plek ontstaat.
+//
+// Geen netwerk, geen kosten. Draaien: tsx lib/analysis/__model_registratie_test.ts
+
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join, relative } from "node:path";
+import { alleModellen } from "./model-registratie";
+
+let passed = 0, failed = 0;
+const check = (name: string, cond: boolean, detail = "") => {
+  if (cond) { passed++; console.log(`  PASS  ${name}`); }
+  else { failed++; console.log(`  FAIL  ${name}  ${detail}`); }
+};
+
+const REGISTRATIE = "lib/analysis/model-registratie.ts";
+const ROUTER = "lib/analysis/llm-router.ts";
+const CLIENT = "lib/analysis/openrouter-client.ts";
+
+const bestanden: string[] = [];
+const loop = (dir: string) => {
+  for (const e of readdirSync(dir)) {
+    if (e === "node_modules" || e === ".next") continue;
+    const p = join(dir, e);
+    if (statSync(p).isDirectory()) loop(p);
+    else if (/\.(ts|tsx|js|mjs|cjs)$/.test(e)) bestanden.push(relative(process.cwd(), p));
+  }
+};
+for (const w of ["app", "lib", "components", "scripts"]) loop(w);
+const isTest = (f: string) => /__.*_test\.ts$|\.test\.ts$/.test(f);
+const zonderCommentaar = (src: string) => src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'`])\/\/.*$/gm, "$1");
+
+// Een OpenRouter-model-id: aanbieder/naam met minstens één cijfer (google/cpc is geen model).
+const MODEL_ID = /\b(google|anthropic|x-ai|openai|deepseek|z-ai|qwen|mistralai|meta-llama|moonshotai|minimax|nvidia|tencent|amazon|cohere|perplexity)\/[a-z][a-z0-9.:_-]*\d[a-z0-9.:_-]*/gi;
+// Een modelnaam met versie, ook in commentaar en in tekst ("Gemini 3.7", "claude-sonnet-5").
+const MODELNAAM = /\b(gemini|claude|sonnet|haiku|opus|grok|gpt|deepseek|glm|qwen|kimi|minimax|llama)[ -]?v?\d/gi;
+
+console.log("\n1. Geen model-id en geen modelnaam met versie buiten de registratie (ook niet in commentaar of tests)");
+{
+  const treffers: string[] = [];
+  for (const f of bestanden) {
+    if (f === REGISTRATIE || f === "lib/analysis/__model_registratie_test.ts") continue;
+    const tekst = readFileSync(f, "utf8");
+    for (const m of tekst.matchAll(MODEL_ID)) treffers.push(`${f}: ${m[0]}`);
+    for (const m of tekst.matchAll(MODELNAAM)) treffers.push(`${f}: ${m[0]}`);
+  }
+  check("nergens anders een model", treffers.length === 0, treffers.slice(0, 20).join(" | "));
+}
+
+console.log("\n2. Geen aanroeper kiest een model");
+{
+  // Alleen de router mag callOpenRouter aanroepen; de rest gaat via callNiveau (een niveau) of,
+  // voor de proefbank, callProefModel.
+  const directeClient = bestanden.filter((f) => {
+    if (f === ROUTER || f === CLIENT || isTest(f)) return false;
+    const code = zonderCommentaar(readFileSync(f, "utf8"));
+    return /\bcallOpenRouter\b/.test(code);
+  });
+  check("callOpenRouter alleen in de router", directeClient.length === 0, directeClient.join(", "));
+
+  const proef = bestanden.filter((f) => {
+    if (f === ROUTER || isTest(f)) return false;
+    return /\bcallProefModel\b/.test(zonderCommentaar(readFileSync(f, "utf8")));
+  });
+  // De proefbank: de replay-route en het afspeelscript (dat een kandidaat zonder terugval moet draaien).
+  const isProefbank = (f: string) => f.startsWith("app/api/eval/") || f === "scripts/proefbank.ts";
+  check("callProefModel alleen in de proefbank (app/api/eval, scripts/proefbank.ts)", proef.length > 0 && proef.every(isProefbank), proef.join(", "));
+
+  // Een model in het verzoek aan callNiveau (bv. via een spread die het type ontloopt).
+  const metModel = bestanden.filter((f) => {
+    if (isTest(f)) return false;
+    const code = zonderCommentaar(readFileSync(f, "utf8"));
+    return /callNiveau\(\s*["'`]\w+["'`]\s*,\s*\{[^}]*\bmodel\s*:/.test(code);
+  });
+  check("geen callNiveau met een model in het verzoek", metModel.length === 0, metModel.join(", "));
+
+  // Een omgevingsvariabele die een model kiest, buiten de registratie om (zo deed de
+  // beeldherkenning het met META_VISION_MODEL).
+  const envModel = bestanden.filter((f) => {
+    if (isTest(f)) return false;
+    return /process\.env(\.|\[\s*["'`])[A-Z0-9_]*MODEL\b/.test(zonderCommentaar(readFileSync(f, "utf8")));
+  });
+  check("geen omgevingsvariabele die een model kiest", envModel.length === 0, envModel.join(", "));
+
+  // De oude ingangen bestaan niet meer.
+  const oud = bestanden.filter((f) => {
+    if (f === "lib/analysis/__model_registratie_test.ts") return false;
+    return /\b(callRouted|callLayer|MODEL_CATALOG|LAYER_MODEL|STEP_TIER)\b/.test(zonderCommentaar(readFileSync(f, "utf8")));
+  });
+  check("callRouted, callLayer, MODEL_CATALOG, LAYER_MODEL en STEP_TIER zijn weg", oud.length === 0, oud.join(", "));
+}
+
+console.log("\n3. De registratie zelf");
+{
+  const modellen = alleModellen();
+  check("er staan modellen in", modellen.length >= 3, modellen.join(", "));
+  check("elk model-id heeft de vorm aanbieder/naam", modellen.every((m) => /^[a-z0-9-]+\/[a-z0-9.:_-]+$/.test(m)), modellen.join(", "));
+  const registratieTekst = readFileSync(REGISTRATIE, "utf8");
+  check("de registratie noemt dat wisselen pas na de proefbank gebeurt", /proefbank/.test(registratieTekst));
+  check("bestanden gescand", bestanden.length > 100, String(bestanden.length));
+}
+
+console.log("\n4. Stappen die op een vast niveau horen");
+{
+  // De landingspagina-audit draaide vóór de registratie op het sterke standaardmodel met zijn
+  // standaardinspanning, net als de andere stappen op midden. Op licht zakte zijn inspanning en
+  // onder strikt draaide hij zonder redeneren.
+  const code = zonderCommentaar(readFileSync("app/api/analysis/landing-audit/route.ts", "utf8"));
+  const niveaus = [...code.matchAll(/callNiveau\(\s*["'](\w+)["']/g)].map((m) => m[1]);
+  check("landing-audit draait op midden", niveaus.length > 0 && niveaus.every((n) => n === "midden"), niveaus.join(","));
+}
+
+console.log(`\nRESULTAAT: ${passed} geslaagd, ${failed} gefaald\n`);
+if (failed > 0) process.exit(1);

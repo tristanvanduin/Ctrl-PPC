@@ -11,7 +11,7 @@
 
 import { NextRequest } from "next/server";
 import { getOpenRouterKey, saveAnalysisOutputSection } from "@/lib/analysis/helpers";
-import { callRouted } from "@/lib/analysis/llm-router";
+import { callNiveau } from "@/lib/analysis/llm-router";
 import { extractGroundedNumbers, gateUngroundedNumbers } from "@/lib/analysis/weekly-number-gate";
 import { supabaseForClient } from "@/lib/demo/server-supabase";
 import { vereisKlantToegangUitBody } from "@/lib/auth/server";
@@ -26,7 +26,7 @@ import { flagFatiguedWinners, type PatternAggregate } from "@/lib/meta/vision/pa
 import { emptyBrandGuide, brandContextForBriefing, type BrandGuide } from "@/lib/branding/brand-guide";
 import { FEATURES_VERSION } from "@/app/api/analysis/meta-creatives/route";
 import { today as vandaag } from "@/lib/reporting-date";
-import { resolveTargets, type TargetRow } from "@/lib/analysis/o2-targets-cost";
+import { resolveTargets, recordUsage, usageUitRespons, type TargetRow } from "@/lib/analysis/o2-targets-cost";
 
 const SECTION = "meta_briefing_v1";
 const SOP_TYPE = "meta_briefing";
@@ -232,9 +232,11 @@ export async function POST(request: NextRequest) {
   const prompt = buildBriefingPrompt({ selection, brand, kop });
   let briefing: CreativeBriefing | null = null;
   let lastIssues = "";
+  // Het laatste antwoord: model en tokens voor sop_analysis_output.
+  let laatste: Awaited<ReturnType<typeof callNiveau>> | null = null;
   for (let attempt = 0; attempt < 2 && !briefing; attempt += 1) {
     const suffix = attempt === 0 ? "" : `\n\nJe vorige antwoord voldeed niet aan het schema: ${lastIssues}. Antwoord UITSLUITEND met het gecorrigeerde JSON-object.`;
-    const response = await callRouted({
+    const response = await callNiveau("midden", {
       apiKey,
       systemPrompt: prompt.system,
       userMessage: prompt.user + suffix,
@@ -242,6 +244,18 @@ export async function POST(request: NextRequest) {
       jsonMode: true,
       temperature: 0.2,
       label: "meta-briefing",
+    });
+    laatste = response;
+    // Elke poging is een echte kost, ook de repair; zonder deze regel stond de briefing buiten
+    // het uitgavenplafond, dat op llm_usage telt.
+    void recordUsage(supabase, {
+      runKey: `meta-briefing-${clientId}-${analysisDate}`,
+      clientId,
+      channel: "meta_ads",
+      sopType: SOP_TYPE,
+      stepLabel: attempt === 0 ? "Creative briefing" : "Creative briefing (repair)",
+      callLabel: "meta-briefing",
+      ...usageUitRespons(response),
     });
     try {
       const parsed = BriefingSchema.safeParse(JSON.parse(stripFences(response.output)));
@@ -272,7 +286,7 @@ export async function POST(request: NextRequest) {
   const markdown = renderBriefingMarkdown(briefing, brand);
   const { error: saveError } = await saveAnalysisOutputSection({
     supabase,
-    row: { client_id: clientId, sop_type: SOP_TYPE, analysis_date: analysisDate, period_start: newestPeriod, period_end: periodEnd, section: SECTION, output: markdown, model_used: "router", tokens_used: 0, step_number: 1, step_name: "Creative briefing" },
+    row: { client_id: clientId, sop_type: SOP_TYPE, analysis_date: analysisDate, period_start: newestPeriod, period_end: periodEnd, section: SECTION, output: markdown, model_used: laatste?.model ?? "onbekend", tokens_used: laatste?.tokensUsed ?? 0, step_number: 1, step_name: "Creative briefing" },
   });
   if (saveError) return Response.json({ error: "Opslaan mislukt", detail: saveError }, { status: 500 });
 
