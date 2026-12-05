@@ -24,7 +24,7 @@ De opzet volgt AGENTS.md, onder "De proefbank": aanroepen vastgelegd uit volledi
 |---|---|---|
 | zwaar | **Sonnet 5.5 houden** | Op de wekelijkse en tweewekelijkse zware stap is Sonnet duidelijk beter dan DeepSeek op max. Op de maandelijkse sprintplanning is er geen verschil. Haiku op high valt af. |
 | beleid | **Voorlopig safety retention houden** (besluit eigenaar) | Strikt is wel goedkoper en houdt geen gegevens vast. Maar onder strikt duurden de runs ongeveer twee keer zo lang, en de Microsoft-maandrun ging twee keer over de 600 s van de route. Eerst de doorlooptijd oplossen en een volledige run meten, dan pas omschakelen. |
-| midden onder strikt | **Haiku 5.5 als hoofdmodel, DeepSeek als terugval**, na de reparatie hieronder | Haiku vindt evenveel of meer scenario's (39 tegen 36 gevonden, 5 tegen 8 gemist over zes sets), heeft minder herstelrondes en is 10 tot 35% sneller per stap. Kosten 1,3 tot 2,7 keer DeepSeek: centen per run. |
+| midden onder strikt | **DeepSeek houden, Haiku blijft terugval** (registratie ongewijzigd) | Haiku vond in de eerste rondes evenveel of meer (39 tegen 36 gevonden over zes sets), maar breekt reproduceerbaar af op biweekly stap 2, ook met een vast denkbudget (zie onder). Een hoofdmodel dat een stap structureel niet afmaakt, valt af. |
 | midden onder safety retention | Gemini 3.7 Flash, **geen aangetoond kwaliteitsverschil** | Op twee Google-sets vond Gemini evenveel als Haiku (weekly) of het minst (biweekly), met 0 tot 3 vals. DeepSeek vond meer, maar kreeg op weekly een nieuw vals scenario (S11). Dat zijn twee sets, dus ruis. Gemini is 3 tot 5 keer sneller per stap. |
 | licht | niet vergeleken | Alleen de zoektermtaak is gemeten (zie onder). |
 | beslissen | **Jev niet aanzetten** voor zoektermen | 60% juist tegen 80% voor het modelpad, en 15 gemiste negatives tegen 5. De besparing is € 0,0002 per 25 termen. |
@@ -62,11 +62,15 @@ De beoordelaar van de proefbank (het zware hoofdmodel zelf) koos 5 van 5 consist
 
 **Afweging.** Overal DeepSeek op zwaar scheelt ongeveer € 0,10 per zware stap. Het kwaliteitsverlies is precies waar de klant het leest: de wekelijkse en tweewekelijkse samenvatting. Alleen de maandelijkse sprintplanning op DeepSeek zetten, scheelt ~€ 0,10 per kanaal per maand. Dat is mogelijk, maar gemeten op één stap met twee herhalingen.
 
-### Midden: Haiku moet eerst gerepareerd
+### Midden: waarom Haiku geen hoofdmodel wordt
 
-Haiku wordt in beide onafhankelijke rondes afgekapt op max_tokens, en wel op dezelfde stap: biweekly stap 2 (campagne-performance), met 0 of 6750 tekens. Dat komt terug in elke ronde en is dus geen ruis. Voordat Haiku hoofdmodel of betrouwbare terugval wordt, moet de denkruimte of maxTokens voor die stap omhoog, en moet die stap opnieuw gemeten worden.
-
-Op Google maandelijks kwam DeepSeek vaker door de poort: 5 van 6 stappen, tegen 3 van 6 voor Haiku. Op LinkedIn was het andersom. Over alle maandsets samen is het vrijwel gelijk: 40 tegen 39 van 42.
+Haiku wordt op biweekly stap 2 (campagne-performance) afgekapt op max_tokens: in beide eerste
+rondes, en in een herhaling met een VAST denkbudget van 4000 tokens (in plaats van een inspanning,
+die bij Anthropic een deel van max_tokens wordt) alle 3 de keren (0, 2455 en 4530 tekens). Daar
+vond Haiku ook minder (5/4/4 tegen 8/1/5 over 3 runs) en was hij trager (79 tegen 54 s per stap).
+Als terugval blijft hij bruikbaar: de schemafout is opgelost, en een terugval draait alleen als
+DeepSeek faalt. Op Google maandelijks kwam DeepSeek vaker door de poort (5 van 6 tegen 3 van 6),
+op LinkedIn andersom; over alle maandsets vrijwel gelijk (40 tegen 39 van 42).
 
 ### Doorlooptijd onder strikt
 
