@@ -4,6 +4,36 @@
  */
 
 import { WORLD_KNOWLEDGE_GROUNDING } from "./shared-grounding";
+import {
+  ConfidenceEnum,
+  EvidenceSourceEnum,
+  ExclusionSafetyEnum,
+  IntentTypeEnum,
+  ProductClassificationEnum,
+  RecommendedActionEnum,
+  RecommendedScopeEnum,
+  VerdictEnum,
+} from "@/lib/schema/search-term-schema";
+
+/**
+ * De toegestane waarden per keuzeveld, uit het schema zelf. Het voorbeeld hieronder toont per
+ * veld maar EEN waarde; een model dat de rest moet raden, verzint waarden die het schema afwijst
+ * (gemeten op de proefbank, december 2026: "out_of_scope" als productClassification, "account_wide"
+ * als recommendedScope), en dan keurt de parser elk item af en levert de batch niets op.
+ */
+export function toegestaneWaardenBlok(): string {
+  const velden: Array<[string, readonly string[]]> = [
+    ["verdict", VerdictEnum.options],
+    ["recommendedAction", RecommendedActionEnum.options],
+    ["confidence", ConfidenceEnum.options],
+    ["intentType", IntentTypeEnum.options],
+    ["productClassification", ProductClassificationEnum.options],
+    ["evidenceSource", EvidenceSourceEnum.options],
+    ["recommendedScope", RecommendedScopeEnum.options],
+    ["exclusionSafety", ExclusionSafetyEnum.options],
+  ];
+  return velden.map(([veld, waarden]) => `- ${veld}: ${waarden.map((w) => `"${w}"`).join(" | ")}`).join("\n");
+}
 
 export function buildSearchTermAnalysisPrompt(): string {
   return `Je bent een senior SEA-specialist die zoektermen beoordeelt op relevantie voor een adverteerder.
@@ -143,6 +173,9 @@ Reageer UITSLUITEND met een JSON array. Geen markdown, geen uitleg, geen backtic
     "exclusionSafety": "unsafe_to_exclude"
   }
 ]
+
+Gebruik per veld ALLEEN een van deze waarden, letterlijk; een andere waarde maakt het oordeel ongeldig:
+${toegestaneWaardenBlok()}
 
 De array moet EXACT evenveel items bevatten als het aantal zoektermen dat je ontvangt.`;
 }
