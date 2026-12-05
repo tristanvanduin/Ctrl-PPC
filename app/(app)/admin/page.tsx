@@ -304,6 +304,7 @@ interface KostenData {
   dezeMaand: string; vorigeMaand: string; totaal: KostenBedragen;
   bureaus: KostenBureau[]; perNiveau: KostenGroep[]; perStap: KostenGroep[];
   afgekapt: boolean; databeleid: "strikt" | "safety_retention";
+  sleutel?: { signaal: "geen_limiet" | "ruim" | "bijna" | "op"; melding: string } | { fout: string };
   niveaus: { niveau: string; hoofd: { model: string; aanbieder: string }; terugval: { model: string; aanbieder: string } }[];
 }
 
@@ -381,6 +382,24 @@ function AiKostenSectie() {
         <p className="mb-3 rounded-lg border border-border bg-gray-50/70 px-3 py-2 text-meta text-muted-foreground">
           Deze cijfers zijn alleen zichtbaar als beheerder. Log in om ze te zien.
         </p>
+      )}
+
+      {data?.sleutel && (
+        "fout" in data.sleutel ? (
+          <p className="mb-3 rounded-lg border border-border bg-gray-50/70 px-3 py-2 text-meta text-muted-foreground">
+            Stand van de OpenRouter-sleutel niet op te halen: {data.sleutel.fout}
+          </p>
+        ) : (
+          <p
+            data-sleutel={data.sleutel.signaal}
+            className={`mb-3 rounded-lg border px-3 py-2 text-meta ${
+              data.sleutel.signaal === "op" ? "border-red-200 bg-red-50 text-red-700"
+              : data.sleutel.signaal === "bijna" ? "border-amber-200 bg-amber-50 text-amber-800"
+              : "border-border bg-gray-50/70 text-muted-foreground"}`}
+          >
+            {data.sleutel.melding}
+          </p>
+        )
       )}
 
       {data && (

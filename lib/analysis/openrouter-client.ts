@@ -7,6 +7,7 @@
 import { fixMojibake } from "./sanitize";
 import { sanitizeLLMPayload } from "../security/sanitize-llm-payload";
 import { classifyLLMError, type LLMErrorClassification } from "./llm-error";
+import type { SleutelAntwoord } from "./openrouter-sleutel";
 import { logger } from "@/lib/logger";
 import { metPrivacybeleid, isOpenRouterBasis, geenPrivacyAanbiederMelding } from "./llm-privacy";
 import type { Inspanning, Niveau, Databeleid } from "./model-registratie";
@@ -755,4 +756,24 @@ export async function callBeslissing(req: BeslisVerzoek): Promise<BeslisRespons>
   const eind = metVerbruik(laatste ?? new Error(`Beslismodel (${label}): geen antwoord na ${pogingen} pogingen.`), verloren);
   (eind as Error & { llmError?: LLMErrorClassification }).llmError = classifyLLMError(eind);
   throw eind;
+}
+
+// ── De stand van de sleutel (limiet en verbruik) ───────────────────────────
+//
+// De derde en laatste fetch naar OpenRouter: GET {basis}/key, ZONDER body en dus zonder klantdata
+// of prompt (het privacybeleid gaat over wat in een body naar een aanbieder gaat; hier gaat niets
+// heen). Voor het beheerscherm: een sleutel met een vaste limiet faalt stil zodra die op is
+// (proefbank, 5 december 2026). Interpretatie in openrouter-sleutel.ts.
+export async function haalSleutelStand(apiKey: string, timeoutMs = 10_000): Promise<SleutelAntwoord> {
+  if (!isOpenRouterBasis(llmBasis())) throw new Error("LLM_BASE_URL wijst niet naar OpenRouter: geen sleutelstand.");
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetch(`${llmBasis()}/key`, { method: "GET", headers: { Authorization: `Bearer ${apiKey}` }, signal: ctrl.signal });
+    if (!res.ok) throw new Error(`OpenRouter ${res.status} op de sleutelstand`);
+    const body = (await res.json()) as { data?: SleutelAntwoord };
+    return body.data ?? {};
+  } finally {
+    clearTimeout(timer);
+  }
 }

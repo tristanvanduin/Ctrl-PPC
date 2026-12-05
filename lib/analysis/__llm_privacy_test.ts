@@ -278,8 +278,11 @@ async function run() {
     check("llm-privacy.ts roept zelf niets aan", !/\bfetch\(/.test(zonderCommentaar(readFileSync(BELEID, "utf8"))));
     const client = zonderCommentaar(readFileSync(CLIENT, "utf8"));
     const fetches = client.match(/\bfetch\(/g) ?? [];
-    // Twee: de chataanroep (callOpenRouter) en de beslissing (callBeslissing, de Decisions API).
-    check("de client heeft precies twee fetches (chat en beslissing)", fetches.length === 2, String(fetches.length));
+    // Drie: de chataanroep (callOpenRouter), de beslissing (callBeslissing, de Decisions API) en de
+    // sleutelstand (haalSleutelStand: GET /key, zonder body, dus zonder klantdata).
+    check("de client heeft precies drie fetches (chat, beslissing, sleutelstand)", fetches.length === 3, String(fetches.length));
+    const sleutelFetch = client.slice(client.indexOf("export async function haalSleutelStand"));
+    check("de sleutelstand is een GET naar /key zonder body", /fetch\(`\$\{llmBasis\(\)\}\/key`, \{ method: "GET"/.test(sleutelFetch) && !/body:/.test(sleutelFetch.slice(0, sleutelFetch.indexOf("finally"))));
     check("en elke fetch verstuurt de body met het beleid",
       (client.match(/metPrivacybeleid\(body\)/g) ?? []).length === 2 && (client.match(/body:\s*JSON\.stringify\(verzendBody\)/g) ?? []).length === 2);
     check("bestanden gescand", bestanden.length > 100, String(bestanden.length));

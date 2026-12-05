@@ -14,6 +14,17 @@ import { alleRijen } from "@/lib/analysis/db-veilig";
 import { bouwKostenOverzicht, vorigeMaandStart, type BureauRij, type KostenRij } from "@/lib/analysis/llm-kosten-overzicht";
 import { actiefDatabeleid } from "@/lib/analysis/llm-router";
 import { registratieOverzicht, beslisOverzicht } from "@/lib/analysis/model-registratie";
+import { haalSleutelStand } from "@/lib/analysis/openrouter-client";
+import { sleutelStand, type SleutelStand } from "@/lib/analysis/openrouter-sleutel";
+import { getOpenRouterKey } from "@/lib/analysis/helpers";
+
+// De stand van de OpenRouter-sleutel; een fout hier mag het kostenoverzicht niet breken.
+async function sleutel(): Promise<SleutelStand | { fout: string }> {
+  const key = getOpenRouterKey();
+  if (!key) return { fout: "Geen OpenRouter-sleutel gezet." };
+  try { return sleutelStand(await haalSleutelStand(key)); }
+  catch (e) { return { fout: e instanceof Error ? e.message : String(e) }; }
+}
 
 export async function GET() {
   const auth = await requireCapability("user:manage");
@@ -24,13 +35,14 @@ export async function GET() {
 
   const nu = new Date();
   try {
-    const [{ rijen, afgekapt }, bureaus] = await Promise.all([
+    const [{ rijen, afgekapt }, bureaus, sleutelstand] = await Promise.all([
       alleRijen<KostenRij>(
         (van, tot) => admin.from("llm_usage").select("*").gte("created_at", vorigeMaandStart(nu)).order("id", { ascending: true }).range(van, tot),
         "llm_usage (kostenoverzicht)",
         { max: 200_000 },
       ),
       admin.from("agencies").select("*"),
+      sleutel(),
     ]);
     if (bureaus.error) return Response.json({ error: bureaus.error.message }, { status: 500 });
     const beleid = actiefDatabeleid();
@@ -41,6 +53,7 @@ export async function GET() {
       niveaus: registratieOverzicht(beleid),
       // Het beslisniveau apart: een ander protocol (Decisions API), en alleen achter een instelling.
       beslissen: beslisOverzicht(beleid),
+      sleutel: sleutelstand,
     });
   } catch (e) {
     return Response.json({ error: e instanceof Error ? e.message : String(e) }, { status: 500 });
