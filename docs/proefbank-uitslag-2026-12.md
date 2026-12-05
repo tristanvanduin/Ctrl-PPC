@@ -1,85 +1,181 @@
 # Proefbank: uitslag december 2026
 
-Proef van 4 en 5 december 2026 op de demo-klant (demo-greentech): welk model per niveau, onder
-welk databeleid, en of het beslismodel (zoektermen) en de geverifieerde cascade iets opleveren.
-Werkelijke kosten van de hele proef, uit `llm_usage`: **€ 6,45**, binnen het budget van € 25.
-Daarvan ging € 4,22 naar het zware hoofdmodel, € 1,17 naar DeepSeek, € 0,76 naar Haiku, € 0,29 naar
-Gemini en € 0,01 naar Jev.
+Proef van 4 en 5 december 2026 op de demo-klant (demo-greentech). De vragen waren:
 
-Opgezet zoals AGENTS.md "De proefbank" beschrijft: vastgelegde aanroepen uit volledige demo-runs,
-afgespeeld met dezelfde body en dezelfde productiecontroles, 2 herhalingen per stap.
+- welk model per niveau;
+- onder welk databeleid;
+- of het beslismodel (zoektermen) en de geverifieerde cascade iets opleveren.
 
-## Advies per niveau
+De hele proef kostte werkelijk **€ 6,45**, uit `llm_usage`, binnen het budget van € 25:
 
-| niveau | advies | waarom |
+| Model | Kosten |
+|---|---|
+| Sonnet | € 4,22 |
+| DeepSeek | € 1,17 |
+| Haiku | € 0,76 |
+| Gemini | € 0,29 |
+| Jev | € 0,01 |
+
+De opzet volgt AGENTS.md, onder "De proefbank": aanroepen vastgelegd uit volledige demo-runs en afgespeeld met dezelfde body en dezelfde productiecontroles, 2 herhalingen per stap (de standaard is 3). Na de eerste versie keken twee onafhankelijke nakijkers elk getal en elke conclusie na. Die correcties staan hierin verwerkt.
+
+## Advies
+
+| onderdeel | advies | kern |
 |---|---|---|
-| licht | **DeepSeek V4.1 Flash houden** (strikt) | Zoektermen na de promptreparatie 80% juist, 0 valse negatives. Jev is niet beter (zie onder). |
-| midden | **DeepSeek V4.1 Flash houden**, Haiku 5.5 als terugval | Even veel of iets minder scenario's dan Haiku, 1,5 tot 2,5 keer goedkoper, en op Google maandelijks vaker door de poort (83% tegen 50%). Haiku heeft minder herstelrondes en werkt sinds de schemareparatie als terugval. |
-| zwaar | **Sonnet 5.5 houden** | DeepSeek op max is geldig en vindt dezelfde scenario's voor ~1/20 van de prijs, maar schrijft aantoonbaar slechtere tekst: blind 14 van 18 oordelen voor Sonnet, de beoordelaar 5 van 5. Haiku op high valt af (afgekapt op max_tokens, vaak met 0 tekens). |
-| beleid | **Over naar strikt** (besluit eigenaar) | Onder safety retention is Gemini 3.7 Flash het middenmodel; dat vond het minst (weekly 2 van 6, biweekly 1 van 6 scenario's) en was het duurst (2 tot 4 keer DeepSeek). Strikt is dus beter, goedkoper en houdt geen gegevens vast. |
-| beslissen | **Jev niet aanzetten** voor zoektermen | 60% juist tegen 80% voor het modelpad, 15 gemiste negatives tegen 5; de besparing is € 0,0002 per 25 termen. |
-| cascade | **Uit laten** | Halveert de kosten, maar vrijwel alleen door de twee zware vrije-tekststappen naar licht te sturen. Dat zijn precies de stappen waar de blinde lezing Sonnet duidelijk beter vond; het cascadecriterium (alleen getallen uit de invoer, beantwoordt de vraag) ziet dat verschil niet. Op midden schaalt hij 15 van de 19 keer op en is hij dan duurder dan zonder. |
+| zwaar | **Sonnet 5.5 houden** | Op de wekelijkse en tweewekelijkse zware stap is Sonnet duidelijk beter dan DeepSeek op max. Op de maandelijkse sprintplanning is er geen verschil. Haiku op high valt af. |
+| beleid | **Voorlopig safety retention houden** (besluit eigenaar) | Strikt is wel goedkoper en houdt geen gegevens vast. Maar onder strikt duurden de runs ongeveer twee keer zo lang, en de Microsoft-maandrun ging twee keer over de 600 s van de route. Eerst de doorlooptijd oplossen en een volledige run meten, dan pas omschakelen. |
+| midden onder strikt | **Haiku 5.5 als hoofdmodel, DeepSeek als terugval**, na de reparatie hieronder | Haiku vindt evenveel of meer scenario's (39 tegen 36 gevonden, 5 tegen 8 gemist over zes sets), heeft minder herstelrondes en is 10 tot 35% sneller per stap. Kosten 1,3 tot 2,7 keer DeepSeek: centen per run. |
+| midden onder safety retention | Gemini 3.7 Flash, **geen aangetoond kwaliteitsverschil** | Op twee Google-sets vond Gemini evenveel als Haiku (weekly) of het minst (biweekly), met 0 tot 3 vals. DeepSeek vond meer, maar kreeg op weekly een nieuw vals scenario (S11). Dat zijn twee sets, dus ruis. Gemini is 3 tot 5 keer sneller per stap. |
+| licht | niet vergeleken | Alleen de zoektermtaak is gemeten (zie onder). |
+| beslissen | **Jev niet aanzetten** voor zoektermen | 60% juist tegen 80% voor het modelpad, en 15 gemiste negatives tegen 5. De besparing is € 0,0002 per 25 termen. |
+| cascade | **Uit laten** (1 run) | Zie hieronder. |
 
-Om naar strikt te gaan: `LLM_DATABELEID=strikt` in Vercel, en in het OpenRouter-account "ZDR only"
-aan (zie "Modellen kiezen" in AGENTS.md).
+### Zwaar: Sonnet tegen DeepSeek op max
 
-## Kosten bij schaal (strikt beleid, huidige keuze)
+Beide modellen zijn 100% geldig en komen door de poort. Ze vinden ongeveer dezelfde scenario's:
 
-Uit de gemeten bedragen: een wekelijkse of tweewekelijkse run ~€ 0,11 tot 0,12 (de zware stap is
-~€ 0,10 daarvan), een Google-maandrun ~€ 0,13, een maandrun voor Meta, LinkedIn of Microsoft
-~€ 0,02 tot 0,04. Met 4 wekelijkse runs, 2 tweewekelijkse en 4 maandkanalen per klant is dat
-ruwweg **€ 0,90 per klant per maand**; 150 klanten zijn ~€ 135 per maand. Ongeveer 85% daarvan
-is het zware model. Een schatting: per klant hangt het af van het aantal kanalen en de cadansen.
+| Model | Gevonden | Gemist | Vals | Kosten (6 runs) |
+|---|---|---|---|---|
+| Sonnet | 6 | 12 | 3 | € 0,62 |
+| DeepSeek op max | 6 | 12 | 9 | € 0,03 |
+
+Die score onderscheidt op zwaar weinig, want hij komt grotendeels uit de andere stappen. In een eerdere ronde miste DeepSeek op max op weekly een scenario meer.
+
+**Blinde lezing.** Beoordelaars zonder modelnamen keken naar 6 paren, elk op drie punten: bruikbaarheid, juistheid en helderheid. Elk paar is twee keer gelezen, de tweede keer met de posities A en B omgewisseld. Alleen een oordeel dat in beide volgordes hetzelfde uitvalt, telt mee.
+
+| Stap | Sonnet | DeepSeek | Wisselend |
+|---|---|---|---|
+| Wekelijks (stap 3) | 6 | 0 | 0 |
+| Tweewekelijks (stap 4) | 6 | 0 | 0 |
+| Maandelijks sprintplanning (stap 13) | 2 | 2 | 2 |
+
+Met de posities omgewisseld koos 16 van 18 voor Sonnet, dus positie verklaart het niet. De lezers waren taalmodellen en geen mensen.
+
+Wat de lezers bij DeepSeek vonden:
+- Brand eerst onbetrouwbaar noemen en daar daarna budget heen sturen.
+- Een -50% conversieratio uit afgeronde waarden (0,02 naar 0,01), terwijl de eigen cijfers op ongeveer -13% wijzen.
+- Onbewezen claims.
+
+Sonnet had ook fouten: een verzonnen label en door elkaar gehaalde perioden.
+
+De beoordelaar van de proefbank (het zware hoofdmodel zelf) koos 5 van 5 consistente oordelen voor Sonnet. Hij beoordeelt zijn eigen tekst, dus dat telt hier niet als bewijs.
+
+**Afweging.** Overal DeepSeek op zwaar scheelt ongeveer € 0,10 per zware stap. Het kwaliteitsverlies is precies waar de klant het leest: de wekelijkse en tweewekelijkse samenvatting. Alleen de maandelijkse sprintplanning op DeepSeek zetten, scheelt ~€ 0,10 per kanaal per maand. Dat is mogelijk, maar gemeten op één stap met twee herhalingen.
+
+### Midden: Haiku moet eerst gerepareerd
+
+Haiku wordt in beide onafhankelijke rondes afgekapt op max_tokens, en wel op dezelfde stap: biweekly stap 2 (campagne-performance), met 0 of 6750 tekens. Dat komt terug in elke ronde en is dus geen ruis. Voordat Haiku hoofdmodel of betrouwbare terugval wordt, moet de denkruimte of maxTokens voor die stap omhoog, en moet die stap opnieuw gemeten worden.
+
+Op Google maandelijks kwam DeepSeek vaker door de poort: 5 van 6 stappen, tegen 3 van 6 voor Haiku. Op LinkedIn was het andersom. Over alle maandsets samen is het vrijwel gelijk: 40 tegen 39 van 42.
+
+### Doorlooptijd onder strikt
+
+Generation_jobs van 5 december, lokaal met strikt beleid, tegen het gemiddelde van juli tot november onder safety retention:
+
+| Run | Safety retention, gemiddeld | Safety retention, langste | Strikt, 5 december |
+|---|---|---|---|
+| Wekelijks | 121 s | 303 s | 293 s |
+| Tweewekelijks | 242 s | 508 s | 451 s |
+| Maandelijks | 190 s | 390 s | 262 tot 639 s |
+
+De twee Microsoft-maandruns duurden 615 en 639 s. Op Vercel stopt de route bij 600 s.
+
+Per stap op midden:
+
+| Model | Seconden per stap |
+|---|---|
+| DeepSeek | 43 tot 93 |
+| Haiku | 31 tot 95 |
+| Gemini | 15 tot 21 |
+
+De runs liepen deels tegelijk op één lokale server. De tijd zit vooral in het wachten op het model.
+
+### Cascade
+
+| | Kosten | Door de poort | Gemarkeerde getallen |
+|---|---|---|---|
+| Zonder cascade | € 0,41 | 20 | 61 |
+| Met cascade | € 0,22 | 21 | 31 |
+
+Van die 61 komen er 31 uit één Sonnet-tekst (weekly stap 3).
+
+De besparing komt bijna helemaal van de twee zware vrije-tekststappen die op licht zijn goedgekeurd. Op midden schaalt de cascade 14 van de 18 keer op, en dan is hij in 13 van de 14 gevallen duurder dan zonder.
+
+Uitlaten is voorzichtig. Of de lichte tekst op die zware stappen slechter leest, is niet gemeten: de blinde lezing vergeleek Sonnet met DeepSeek op max, niet met het lichte model. Het controlecriterium (alleen getallen uit de invoer, beantwoordt de vraag) ziet schrijfkwaliteit niet. Wie de cascade wil, meet eerst die twee stappen blind.
+
+## Kosten bij schaal
+
+Wekelijks, tweewekelijks en maandelijks draaien **per kanaal** (`app/api/cron/trigger-sops`). Na de maandruns volgen bij meer dan één kanaal de cross-channel en de cross-channel-synthese.
+
+Gemeten per run:
+
+| Run | Kosten |
+|---|---|
+| Wekelijks Google | ~€ 0,11 |
+| Tweewekelijks Google | ~€ 0,12 |
+| Maandelijks Google | ~€ 0,11 |
+| Maandelijks Meta, LinkedIn of Microsoft | ~€ 0,02 tot 0,06 |
+
+Bij de wekelijkse en tweewekelijkse runs is de zware stap ~€ 0,10 van het bedrag. Wekelijks en tweewekelijks voor Meta, LinkedIn en Microsoft, en de synthese, zijn niet gemeten.
+
+Raming per maand:
+
+| Klant | Kosten per maand |
+|---|---|
+| Alleen Google | ~€ 0,80 |
+| Vier kanalen | ~€ 3 |
+
+Daar komt de synthese bij, die niet gemeten is. Voor 150 klanten met gemiddeld twee à drie kanalen is dat **€ 250 tot 400 per maand**. Ongeveer 80% daarvan is het zware model.
+
+De keuze tussen strikt en safety retention verandert de kosten nauwelijks: het verschil op midden is een paar cent per run.
 
 ## Twee echte fouten gevonden en live gerepareerd
 
-1. **Zoektermen onder strikt gaven nul oordelen** (7d8754f). Het uitvoervoorbeeld toonde per
-   keuzeveld een waarde; DeepSeek verzon de rest ("out_of_scope", "account_wide"), het schema wees
-   elk item af en de route gaf niets, zonder foutmelding. De prompt noemt nu de toegestane waarden
-   uit het schema; `lib/prompts/__zoekterm_waarden_test.ts`.
-2. **Elk Claude-model kreeg een 400 op de maandstappen** (799d654). `benchmark_type` was een enum
-   naast `type: ["string","null"]`; Anthropic wijst die combinatie af. Onder strikt is Haiku de
-   terugval van midden, dus een terugval zou daar altijd mislukken. Nu een `anyOf`, met de waarden
-   uit Zod (de lijst miste ook "annual_goal"); `lib/prompts/__step_output_json_schema_test.ts`.
+1. **Zoektermen onder strikt gaven nul oordelen** (7d8754f).
+   - Oorzaak: het uitvoervoorbeeld toonde per keuzeveld één waarde. DeepSeek vulde de rest zelf in ("out_of_scope", "account_wide"). Het schema wees elk item af en de route gaf niets terug, zonder foutmelding.
+   - Reparatie: de prompt noemt nu de toegestane waarden uit het schema.
+   - Bewaakt door `lib/prompts/__zoekterm_waarden_test.ts`.
+2. **Elk Claude-model kreeg een 400 op de midden-maandstappen** (799d654). Het ging om de stappen met het stapuitvoerschema.
+   - Oorzaak: `benchmark_type` was een enum naast `type: ["string","null"]`, en Anthropic wijst die combinatie af. Onder strikt is Haiku de terugval van midden, dus daar mislukte de terugval altijd.
+   - Reparatie: nu een `anyOf`, met de waarden uit Zod. De lijst miste ook "annual_goal".
+   - Bewaakt door `lib/prompts/__step_output_json_schema_test.ts`.
 
-## Wat gemeten is
+## Wat gemeten is: midden
 
-Midden (scenario's gevonden/gemist/vals over 2 runs, kosten in euro over 2 runs):
+Scenario's gevonden/gemist/vals over 2 runs, met de kosten in euro over 2 runs:
 
-| set | DeepSeek (huidig strikt) | Haiku | Gemini (huidig SR) |
+| set | DeepSeek | Haiku | Gemini (aparte run, safety retention) |
 |---|---|---|---|
 | weekly Google | 5/1/1, € 0,028 | 5/1/2, € 0,035 | 2/4/0, € 0,091 |
 | biweekly Google | 4/2/3, € 0,047 | 5/1/4, € 0,104 (90% geldig) | 1/5/3, € 0,198 |
 | monthly Google | 4/2/4, poort 83%, € 0,016 | 5/1/4, poort 50%, € 0,044 | - |
 | monthly Meta | 7/1/0, herstel 2, € 0,046 | 8/0/0, herstel 0,5, € 0,071 | - |
 | monthly LinkedIn | 2/2/0, poort 92%, € 0,040 | 2/2/0, poort 100%, € 0,076 | - |
-| monthly Microsoft | 14/0/1, € 0,061 | 14/0/0, € 0,156 | - |
+| monthly Microsoft | 14/0/1, herstel 5, € 0,061 | 14/0/0, herstel 5, € 0,156 | - |
 
-De Gemini-kolom komt uit een aparte run onder safety retention op dezelfde sets; DeepSeek en Haiku
-haalden daar 5/1/2 en 2/4/1 (weekly) en 3/3/2 en 3/3/2 (biweekly), dus de spreiding tussen runs is
-groot ten opzichte van de verschillen.
+In de run met Gemini haalden DeepSeek en Haiku andere scores:
 
-Zwaar: Sonnet en DeepSeek op max beide 100% geldig en door de poort, dezelfde scenario's
-(6/12/3 tegen 6/12/9 over 6 runs, dus DeepSeek met meer vals), € 0,62 tegen € 0,03. Beoordelaar
-(het zware hoofdmodel, posities verwisseld): 83% consistent, 0 van 5 consistente oordelen voor
-DeepSeek. Blinde lezing door onafhankelijke beoordelaars zonder modelnamen, drie lenzen per paar
-(bruikbaarheid, juistheid, helderheid): 14 van 18 voor Sonnet (5 duidelijk), 4 licht voor DeepSeek,
-alleen bij de maandelijkse sprintplanning. Bij DeepSeek genoemd: tegenstrijdigheden (Brand eerst
-onbetrouwbaar, dan budget erheen), conclusies op afgeronde waarden, onbewezen claims.
+| Set | DeepSeek | Haiku |
+|---|---|---|
+| Weekly | 5/1/2 | 2/4/1 |
+| Biweekly | 3/3/2 | 3/3/2 |
 
-Zoektermen (25 gelabelde demo-termen, 3 runs): modelpad 60/75 juist, 0 valse negatives, 5 gemiste
-negatives, € 0,0013 per run; Jev 45/75, 0 valse negatives, 15 gemist, € 0,0011 per run.
+De spreiding tussen runs is dus even groot als de verschillen tussen modellen.
 
-Cascade (21 stappen, 1 run): zonder € 0,41, met € 0,22; met cascade 21 door de poort tegen 20 en
-31 gemarkeerde getallen tegen 61. Goedkoop geaccepteerd: 6 stappen, waarvan de twee zware.
+## Wat gemeten is: zoektermen
+
+25 gelabelde demo-termen, 3 runs:
+
+| | Juist | Valse negatives | Gemiste negatives | Kosten per run |
+|---|---|---|---|---|
+| Modelpad (DeepSeek) | 60 van 75 | 0 | 5 | € 0,0013 |
+| Jev | 45 van 75 | 0 | 15 | € 0,0011 |
 
 ## Beperkingen
 
-- Eén demo-klant, 2 herhalingen; de scenariotellingen zijn klein en springen tussen runs (zie de
-  Gemini-run). Verschillen van een scenario zijn ruis.
-- Elke stap krijgt de vastgelegde prompt: ketengedrag is niet gemeten (AGENTS.md).
-- De beoordelaar op zwaar is ook deelnemer; daarom de blinde lezing ernaast.
-- De kostenschatting per klant gaat uit van de cadansen hierboven en gemeten demo-runs.
+- **Steekproef.** Eén demo-klant en 2 herhalingen. De cascade draaide 1 keer. Een verschil van één scenario is ruis, en de adviezen op midden zijn daarom geformuleerd als "geen aangetoond verschil".
+- **Ketengedrag.** Elke stap krijgt de vastgelegde prompt, dus ketengedrag is niet gemeten. De doorlooptijd van een hele run komt uit de vastleggingsruns, niet uit de proefbank.
+- **Licht.** Licht is buiten de zoektermtaak niet vergeleken.
+- **Niet gemeten kosten.** De kosten van de synthese en van de wekelijkse en tweewekelijkse runs voor andere kanalen dan Google.
 
-Rapporten (niet in de repo): per ronde `rapport.md`/`rapport.json` uit de proefbank, met de
-blinde teksten en sleutels.
+De rapporten staan niet in de repo. Per ronde zijn er `rapport.md` en `rapport.json` uit de proefbank, met de blinde teksten en de sleutels.
