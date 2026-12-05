@@ -13,6 +13,7 @@ import { BIWEEKLY_CHANNEL_CONTENT } from "./biweekly-channel-content";
 import { META_BENCHMARKS } from "../analysis/adapters/meta-ads";
 import { MICROSOFT_BENCHMARKS } from "../analysis/adapters/microsoft-ads";
 import { LINKEDIN_BENCHMARKS } from "../analysis/adapters/linkedin-ads";
+import { BenchmarkTypeEnum } from "../schema/analysis-schema";
 
 // ============================================================
 // HELPER: Accounttype bepalen op basis van kpi_targets
@@ -700,9 +701,12 @@ export function buildStepOutputJsonSchema(
       action_required: { type: "boolean" },
       evidence_level: { type: "string", enum: ["deterministic", "inferred", "hypothesis", "unknown"] },
       confidence: { type: "string", enum: ["high", "medium", "low"] },
+      // anyOf, niet type ["string","null"] met een enum: Anthropic wijst die combinatie af ("Enum
+      // value ... does not match declared type"), en dan faalt elke stap op een Claude-model met een
+      // 400 (proefbank, december 2026; Claude is onder het strikte beleid de terugval van midden).
+      // De waarden komen uit het Zod-schema: de lijst hier miste "annual_goal", die de prompt wel noemt.
       benchmark_type: {
-        type: ["string", "null"],
-        enum: ["monthly_target", "pace_target", "sector_benchmark", "account_average", "campaign_average", "previous_month", "previous_year", null],
+        anyOf: [{ type: "string", enum: [...BenchmarkTypeEnum.options] }, { type: "null" }],
       },
     },
     required: [

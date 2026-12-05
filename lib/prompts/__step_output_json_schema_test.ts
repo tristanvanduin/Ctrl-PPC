@@ -6,7 +6,8 @@
 // zodat een model geen extra wraplaag om het object kan zetten (de "geneste JSON"-klacht).
 // Draaien: npx tsx lib/prompts/__step_output_json_schema_test.ts
 
-import { buildStepOutputJsonSchema, GOOGLE_ISSUE_CLUSTER_TEXT, GOOGLE_ENTITY_TYPE_TEXT } from "./sop-prompts";
+import { buildStepOutputJsonSchema, buildCheckpointJsonSchema, GOOGLE_ISSUE_CLUSTER_TEXT, GOOGLE_ENTITY_TYPE_TEXT } from "./sop-prompts";
+import { BenchmarkTypeEnum } from "@/lib/schema/analysis-schema";
 
 let passed = 0, failed = 0;
 function check(label: string, cond: boolean, detail = ""): void {
@@ -65,6 +66,28 @@ console.log("\n5. Geldig als JSON (geen circulaire referenties, geen undefined-l
   try { serialized = JSON.stringify(schema); } catch { threw = true; }
   check("serialiseert zonder fout", !threw);
   check("bevat geen 'undefined' string (teken van een lek)", !serialized.includes("undefined"));
+}
+
+console.log("\nGeen enum naast een type-lijst (Anthropic wijst dat af), en benchmark_type volgt Zod");
+{
+  // Proefbank, december 2026: type ["string","null"] met een enum gaf bij elk Claude-model een 400
+  // ("Enum value ... does not match declared type"). Een nullable keuzelijst hoort als anyOf.
+  const fout: string[] = [];
+  const loop = (knoop: unknown, pad: string): void => {
+    if (Array.isArray(knoop)) { knoop.forEach((k, i) => loop(k, `${pad}[${i}]`)); return; }
+    if (!knoop || typeof knoop !== "object") return;
+    const o = knoop as Record<string, unknown>;
+    if (Array.isArray(o.type) && Array.isArray(o.enum)) fout.push(pad);
+    for (const [k, v] of Object.entries(o)) loop(v, `${pad}.${k}`);
+  };
+  for (const [naam, sch] of [["google", schema], ["meta", buildStepOutputJsonSchema(["x"], ["y"])], ["checkpoint", buildCheckpointJsonSchema()]] as const) loop(sch, naam);
+  check("nergens enum naast een type-lijst", fout.length === 0, fout.join(", "));
+
+  const bt = (schema as unknown as { properties: { top_3_findings: { items: { properties: { benchmark_type: { anyOf: Array<{ type: string; enum?: string[] }> } } } } } })
+    .properties.top_3_findings.items.properties.benchmark_type;
+  const waarden = bt.anyOf?.find((a) => a.type === "string")?.enum ?? [];
+  check("benchmark_type: zelfde waarden als BenchmarkTypeEnum", JSON.stringify([...waarden].sort()) === JSON.stringify([...BenchmarkTypeEnum.options].sort()), waarden.join(","));
+  check("benchmark_type: null toegestaan", bt.anyOf?.some((a) => a.type === "null") === true);
 }
 
 console.log(`\n${passed} geslaagd, ${failed} gefaald`);
