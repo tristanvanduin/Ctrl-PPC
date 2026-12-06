@@ -147,5 +147,74 @@ console.log("\nOpenstaande punten van de vorige runs");
   check("de rest wordt geteld, niet verzwegen", blok.includes("nog 15 andere"));
 }
 
+{
+  // Ernst binnen dezelfde datum (6 december 2026): de open punten van een run delen een datum, en de
+  // volgorde van invoegen bepaalde wat in de eerste maxItems viel.
+  const zelfdeDag = [
+    { hypothesis: "licht punt", analysis_date: "2026-12-06", status: "open", ice_impact: 3, ice_total: "4" },
+    { hypothesis: "zwaar punt", analysis_date: "2026-12-06", status: "open", ice_impact: 9, ice_total: "8.3" },
+    { hypothesis: "middel punt", analysis_date: "2026-12-06", status: "open", ice_impact: 6, ice_total: "7" },
+    { hypothesis: "gelijk, hoger totaal", analysis_date: "2026-12-06", status: "open", ice_impact: 6, ice_total: "7.7" },
+  ];
+  const blok = buildOpenPointsBlock(zelfdeDag, 3);
+  const volgorde = ["zwaar punt", "gelijk, hoger totaal", "middel punt"].map((t) => blok.indexOf(t));
+  check("open: hoogste impact eerst, bij gelijke impact het hoogste totaal", volgorde.every((i, j) => i >= 0 && (j === 0 || volgorde[j - 1] < i)), blok);
+  check("het lichtste punt valt buiten het maximum", !blok.includes("licht punt") && blok.includes("nog 1 andere"));
+
+  const gemengd = buildOpenPointsBlock([
+    { hypothesis: "oud zwaar vervangen", analysis_date: "2026-11-01", status: "vervangen", ice_impact: 10, ice_total: 10 },
+    { hypothesis: "recent licht vervangen", analysis_date: "2026-11-29", status: "vervangen", ice_impact: 2, ice_total: 2 },
+    { hypothesis: "open licht", analysis_date: "2026-12-06", status: "open", ice_impact: 1, ice_total: 1 },
+  ]);
+  check("open gaat altijd voor, ook licht voor zwaar vervangen", gemengd.indexOf("open licht") < gemengd.indexOf("oud zwaar"));
+  check("vervangen: recentheid voor ernst", gemengd.indexOf("recent licht vervangen") < gemengd.indexOf("oud zwaar vervangen"));
+  const zonderIce = buildOpenPointsBlock([{ hypothesis: "a", status: "open" }, { hypothesis: "b", status: "open", ice_impact: null, ice_total: "x" }]);
+  check("zonder ICE geen fout, invoegvolgorde blijft", zonderIce.indexOf("- a") < zonderIce.indexOf("- b"), zonderIce);
+}
+
+{
+  // Herformuleringen van hetzelfde punt (echte demo-teksten, 6 december 2026) worden een punt.
+  const her = buildOpenPointsBlock([
+    { hypothesis: "Het vervangen of herzien van Static Banner C verbetert de advertentiekwaliteitsscore en verlaagt de CPM.", analysis_date: "2026-12-06", status: "open", ice_impact: 5 },
+    { hypothesis: "Het herzien of vervangen van Static Banner C verbetert de quality ranking in de veiling en verlaagt de CPM.", analysis_date: "2026-11-29", status: "vervangen", ice_impact: 5 },
+    { hypothesis: "Het bevriezen van verdere budgetverhogingen op GRA | Awareness US voorkomt overbesteding totdat de conversiedata klopt.", analysis_date: "2026-12-06", status: "open", ice_impact: 6 },
+    { hypothesis: "Het bevriezen van het budget voor GRA | Awareness US voorkomt extra spend op basis van mogelijk onjuiste conversiedata.", analysis_date: "2026-11-22", status: "vervangen", ice_impact: 6 },
+    { hypothesis: "Het monitoren van de frequency van GRT | Awareness EU voorkomt ad fatigue voordat de alarmdrempel bereikt wordt.", analysis_date: "2026-12-06", status: "open", ice_impact: 4 },
+    { hypothesis: "Het monitoren en eventueel roteren van Hero Video A voorkomt verdere creative fatigue bij een stijgende frequency.", analysis_date: "2026-12-06", status: "open", ice_impact: 4 },
+  ]);
+  check("herformulering: een regel per punt, met de eerste datum", (her.match(/Static Banner C/g) ?? []).length === 1 && her.includes("[sinds 2026-11-29, 2 runs, laatst 2026-12-06] Het vervangen of herzien van Static Banner C"), her);
+  check("ook bij GRA | Awareness US", (her.match(/GRA \| Awareness US/g) ?? []).length === 1 && her.includes("sinds 2026-11-22, 2 runs"));
+  check("verschillende entiteiten blijven apart (Hero Video A naast GRT | Awareness EU)", her.includes("Hero Video A") && her.includes("GRT | Awareness EU"));
+  // Review 6 december: twee punten uit dezelfde run met dezelfde zinsbouw blijven twee punten.
+  const zelfdeRun = buildOpenPointsBlock([
+    { hypothesis: "Het exact uitsluiten van zoekterm 'gratis kas bouwen' in GRT | Search | NL stopt verspilling op niet-converterend verkeer.", analysis_date: "2026-12-06", status: "open", ice_impact: 6 },
+    { hypothesis: "Het exact uitsluiten van zoekterm 'hydroponics diy home' in GRT | Search | NL stopt verspilling op niet-converterend verkeer.", analysis_date: "2026-12-06", status: "open", ice_impact: 9 },
+  ]);
+  check("zelfde run: beide zoektermen blijven staan, de zwaarste eerst", zelfdeRun.includes("gratis kas bouwen") && zelfdeRun.indexOf("hydroponics") < zelfdeRun.indexOf("gratis kas"), zelfdeRun);
+  // ... en over runs heen niet als de namen verschillen.
+  const andereNaam = buildOpenPointsBlock([
+    { hypothesis: "Pauzeer Static Banner C in GRT | Awareness EU om de CPM te verlagen en het budget te verschuiven.", analysis_date: "2026-12-06", status: "open", ice_impact: 5 },
+    { hypothesis: "Pauzeer Hero Video A in GRT | Awareness EU om de CPM te verlagen en het budget te verschuiven.", analysis_date: "2026-11-29", status: "vervangen", ice_impact: 5 },
+  ]);
+  check("andere creative, andere week: twee punten", andereNaam.includes("Static Banner C") && andereNaam.includes("Hero Video A"), andereNaam);
+  // De ernst van de getoonde rij, niet van een oude variant.
+  const ernstGetoond = buildOpenPointsBlock([
+    { hypothesis: "Het valideren van de conversietracking van Gids Downloads herstelt betrouwbare leadcijfers in de rapportage.", analysis_date: "2026-12-06", status: "open", ice_impact: 7 },
+    { hypothesis: "Onderzoek naar de reconciliatie tussen account- en campagneniveau herstelt de betrouwbaarheid van de rapportage.", analysis_date: "2026-12-06", status: "open", ice_impact: 6 },
+    { hypothesis: "Onderzoek naar de reconciliatie tussen account- en campagneniveau herstelt betrouwbaarheid van de rapportage volledig.", analysis_date: "2026-08-18", status: "vervangen", ice_impact: 10 },
+  ]);
+  check("sortering op de ICE van de getoonde rij", ernstGetoond.indexOf("Gids Downloads") < ernstGetoond.indexOf("Onderzoek naar de reconciliatie"), ernstGetoond);
+  check("en de herformulering draagt zijn sinds", ernstGetoond.includes("[sinds 2026-08-18, 2 runs, laatst 2026-12-06] Onderzoek naar de reconciliatie"), ernstGetoond);
+  // runs telt datums, geen rijen.
+  const zelfdeDagVaker = buildOpenPointsBlock([
+    { hypothesis: "Verlaag het dagbudget van GreenTech Blog Traffic naar 150 euro.", analysis_date: "2026-12-06", status: "open" },
+    { hypothesis: "Verlaag het dagbudget van GreenTech Blog Traffic naar 150 euro.", analysis_date: "2026-12-06", status: "vervangen" },
+    { hypothesis: "Verlaag het dagbudget van GreenTech Blog Traffic naar 150 euro.", analysis_date: "2026-11-29", status: "vervangen" },
+  ]);
+  check("runs telt verschillende datums", zelfdeDagVaker.includes("[sinds 2026-11-29, 2 runs, laatst 2026-12-06]"), zelfdeDagVaker);
+  const kortGetal = buildOpenPointsBlock([{ hypothesis: "Verhoog budget naar 150", status: "open" }, { hypothesis: "Verhoog budget naar 220", status: "open" }]);
+  check("korte teksten die alleen in een getal verschillen, blijven apart", kortGetal.includes("150") && kortGetal.includes("220"));
+}
+
 console.log(`\n${passed} geslaagd, ${failed} gefaald`);
 if (failed > 0) process.exit(1);

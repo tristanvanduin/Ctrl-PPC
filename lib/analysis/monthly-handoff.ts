@@ -189,6 +189,14 @@ export interface OpenPunt {
   timeframe?: unknown;
   analysis_date?: unknown;
   status?: unknown;
+  /** ICE-impact (1-10) en ICE-totaal van de aanbeveling: de ernst waarop binnen een datum gesorteerd wordt. */
+  ice_impact?: unknown;
+  ice_total?: unknown;
+}
+
+function getal(v: unknown): number {
+  const n = typeof v === "number" ? v : typeof v === "string" ? Number(v.replace(",", ".")) : NaN;
+  return Number.isFinite(n) ? n : 0;
 }
 
 // Welke statussen nog een signaal zijn. "vervangen" hoort erbij: sinds een nieuwe run de open
@@ -197,28 +205,93 @@ export interface OpenPunt {
 // Vervangen is opruimwerk voor het scherm, geen besluit; afgerond en afgewezen zijn dat wel.
 const NOG_EEN_SIGNAAL = new Set(["", "open", "pending", "vervangen"]);
 
+const HERFORMULERING_DREMPEL = 0.4;
+const MIN_STAMMEN = 4;
+const NAMEN_DREMPEL = 0.5;
+const STOPWOORDEN = new Set(
+  "de het een en van in op te voor met is dat die door als naar bij aan om tot zijn wordt worden dan niet of ook nog er dit deze we wij kan meer minder per uit over onder zodat waardoor terwijl totdat binnen".split(" ")
+);
+/** Woordstammen (eerste zes letters, zonder het "ge" van een deelwoord) zonder stopwoorden en getallen. */
+function woordStammen(t: string): Set<string> {
+  return new Set(
+    t.toLowerCase().replace(/[^a-z0-9à-ÿ|]+/g, " ").split(" ")
+      .filter((w) => w.length >= 3 && !STOPWOORDEN.has(w) && !/^\d/.test(w))
+      .map((w) => (w.length >= 8 && w.startsWith("ge") ? w.slice(2) : w).slice(0, 6))
+  );
+}
+const AANHALING = /['"‘’“”]([^'"‘’“”]{2,60})['"‘’“”]/g;
+/** De namen in een punt: termen tussen aanhalingstekens en woorden met een hoofdletter (behalve het
+ *  eerste woord), zoals "GRT | Awareness EU", "Static Banner C", 'gratis kas bouwen'. */
+function namenIn(t: string): Set<string> {
+  const namen = new Set<string>();
+  for (const m of t.matchAll(AANHALING)) namen.add(m[1].toLowerCase());
+  const woorden = t.replace(AANHALING, " ").split(/[\s,.;:()/]+/).filter(Boolean);
+  for (const w of woorden.slice(1)) if (/^[A-Z][A-Za-z0-9-]*$/.test(w)) namen.add(w.toLowerCase());
+  return namen;
+}
+function jaccard(a: Set<string>, b: Set<string>): number {
+  let gedeeld = 0;
+  for (const x of a) if (b.has(x)) gedeeld += 1;
+  const samen = a.size + b.size - gedeeld;
+  return samen === 0 ? 1 : gedeeld / samen;
+}
+
 export function buildOpenPointsBlock(rijen: OpenPunt[], maxItems = 8): string {
   // Hetzelfde punt uit meerdere runs is een rij per run: groepeer op de tekst en onthoud de
   // eerste en de laatste datum. De eerste is het "sinds wanneer" waar de instructie om vraagt.
-  interface Groep { r: OpenPunt; sinds: string; laatst: string; runs: number; nogOpen: boolean }
+  // Groeperen: eerst op de exacte tekst, dan op een herformulering van hetzelfde punt uit een andere
+  // run. Het model schrijft een terugkerend punt elke run iets anders; op de exacte tekst alleen
+  // verloor zo'n punt zijn "sinds wanneer". Een herformulering telt alleen als (1) het een andere
+  // datum is: een run levert per definitie verschillende punten, en twee uitsluitingen met dezelfde
+  // zinsbouw maar een andere zoekterm zijn twee punten; (2) de namen gelijk genoeg zijn (campagnes,
+  // creatives, termen tussen aanhalingstekens): "Pauzeer Static Banner C" is niet "Pauzeer Hero Video
+  // A"; (3) de woordstammen voor minstens 40% overlappen, met genoeg inhoud. Getoetst op de 119 open
+  // punten van de demo (6 december 2026, vier kanalen): bij 0,4 alleen echte herformuleringen, bij
+  // 0,3 al een twijfelgeval. Een te gretige samenvoeging verbergt een punt; een gemiste kost een regel.
+  interface Groep { r: OpenPunt; sinds: string; laatst: string; datums: Set<string>; nogOpen: boolean; stammen: Set<string>; namen: Set<string> }
   const groepen = new Map<string, Groep>();
   for (const r of rijen) {
     const status = tekst(r.status).toLowerCase();
     if (!NOG_EEN_SIGNAAL.has(status)) continue;
-    const sleutel = tekst(r.hypothesis).toLowerCase().replace(/\s+/g, " ");
+    const ruw = tekst(r.hypothesis);
+    const sleutel = ruw.toLowerCase().replace(/\s+/g, " ");
     if (!sleutel) continue;
     const datum = tekst(r.analysis_date);
-    const g = groepen.get(sleutel);
     const open = status !== "vervangen";
-    if (!g) { groepen.set(sleutel, { r, sinds: datum, laatst: datum, runs: 1, nogOpen: open }); continue; }
-    g.runs += 1;
-    g.nogOpen = g.nogOpen || open;
+    const stammen = woordStammen(sleutel);
+    const namen = namenIn(ruw);
+    let g = groepen.get(sleutel);
+    if (!g && stammen.size >= MIN_STAMMEN) {
+      let beste = 0;
+      for (const kandidaat of groepen.values()) {
+        if (datum && kandidaat.datums.has(datum)) continue;
+        if (kandidaat.stammen.size < MIN_STAMMEN || jaccard(namen, kandidaat.namen) < NAMEN_DREMPEL) continue;
+        const score = jaccard(stammen, kandidaat.stammen);
+        if (score >= HERFORMULERING_DREMPEL && score > beste) { beste = score; g = kandidaat; }
+      }
+    }
+    if (!g) {
+      groepen.set(sleutel, { r, sinds: datum, laatst: datum, datums: new Set(datum ? [datum] : []), nogOpen: open, stammen, namen });
+      continue;
+    }
+    if (datum) g.datums.add(datum);
     if (datum && (!g.sinds || datum < g.sinds)) g.sinds = datum;
-    if (datum && datum > g.laatst) { g.laatst = datum; g.r = r; }
+    // De tekst die getoond wordt: de recentste, en bij dezelfde datum de open versie.
+    if (datum && (datum > g.laatst || (datum === g.laatst && open && !g.nogOpen))) { g.laatst = datum; g.r = r; }
+    g.nogOpen = g.nogOpen || open;
   }
-  // Wat nu nog open staat eerst, daarna de rest op recentheid.
+  // Wat nu nog open staat eerst. Daarbinnen de ernst (ICE-impact, dan ICE-totaal), dan de datum:
+  // open punten komen vrijwel altijd uit de laatste run en delen dus een datum, en daarbinnen gaf de
+  // volgorde van invoegen de doorslag over wat in de eerste maxItems viel. Vervangen punten op
+  // recentheid en dan ernst: een oud zwaar punt mag de punten van vorige week niet wegdrukken.
+  const recenter = (x: Groep, y: Groep) => (y.laatst > x.laatst ? 1 : y.laatst < x.laatst ? -1 : 0);
+  // De ernst van de getoonde rij, niet het maximum over de groep: een oude variant met een hogere
+  // ICE mag de tekst die er nu staat niet optillen.
+  const ernstiger = (x: Groep, y: Groep) =>
+    getal(y.r.ice_impact) - getal(x.r.ice_impact) || getal(y.r.ice_total) - getal(x.r.ice_total);
   const lijst = [...groepen.values()].sort((x, y) =>
-    Number(y.nogOpen) - Number(x.nogOpen) || (y.laatst > x.laatst ? 1 : y.laatst < x.laatst ? -1 : 0));
+    Number(y.nogOpen) - Number(x.nogOpen) ||
+    (x.nogOpen ? ernstiger(x, y) || recenter(x, y) : recenter(x, y) || ernstiger(x, y)));
   if (lijst.length === 0) return "";
 
   const regels = lijst.slice(0, maxItems).map((g) => {
@@ -227,7 +300,7 @@ export function buildOpenPointsBlock(rijen: OpenPunt[], maxItems = 8): string {
     const verwacht = tekst(g.r.expected_result);
     const staart = [metric && `meet op ${metric}`, verwacht && `verwacht: ${verwacht}`].filter(Boolean).join("; ");
     const wanneer = g.sinds && g.sinds !== g.laatst
-      ? `[sinds ${g.sinds}, ${g.runs} runs, laatst ${g.laatst}] `
+      ? `[sinds ${g.sinds}, ${g.datums.size} runs, laatst ${g.laatst}] `
       : g.laatst ? `[${g.laatst}] ` : "";
     const nietHerhaald = g.nogOpen ? "" : " -- in de laatste run niet meer genoemd";
     return `- ${wanneer}${wat}${staart ? ` (${staart})` : ""}${nietHerhaald}`;

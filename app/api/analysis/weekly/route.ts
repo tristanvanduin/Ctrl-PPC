@@ -243,7 +243,7 @@ BELANGRIJK: Gebruik dit maandtarget als benchmark, NIET het jaardoel.`
     // sop_recommendations draagt sop_type, dus dit blijft binnen dit kanaal EN deze cadans. Dat
     // gold ooit niet voor sop_tasks; sinds migratie 104 draagt die de kolom ook, en het
     // geheugenblok hierboven gebruikt hem om de taken tot dit kanaal te begrenzen.
-    supabase.from("sop_recommendations").select("hypothesis, expected_result, measurement_metric, timeframe, analysis_date, status")
+    supabase.from("sop_recommendations").select("hypothesis, expected_result, measurement_metric, timeframe, analysis_date, status, ice_impact, ice_total")
       .eq("client_id", clientId).eq("sop_type", "weekly")
       // Vier weken runs: buildOpenPointsBlock leest ook de vervangen punten, voor "sinds wanneer".
       .order("analysis_date", { ascending: false }).limit(60),
@@ -546,7 +546,7 @@ BELANGRIJK: Gebruik dit maandtarget als benchmark, NIET het jaardoel.`
     // sop_recommendations draagt sop_type, dus dit blijft binnen dit kanaal EN deze cadans. Dat
     // gold ooit niet voor sop_tasks; sinds migratie 104 draagt die de kolom ook, en het
     // geheugenblok hierboven gebruikt hem om de taken tot dit kanaal te begrenzen.
-    supabase.from("sop_recommendations").select("hypothesis, expected_result, measurement_metric, timeframe, analysis_date, status")
+    supabase.from("sop_recommendations").select("hypothesis, expected_result, measurement_metric, timeframe, analysis_date, status, ice_impact, ice_total")
       .eq("client_id", clientId).eq("sop_type", "meta_weekly")
       // Vier weken runs: buildOpenPointsBlock leest ook de vervangen punten, voor "sinds wanneer".
       .order("analysis_date", { ascending: false }).limit(60),
@@ -827,7 +827,7 @@ BELANGRIJK: Gebruik dit maandtarget als benchmark, NIET het jaardoel.`
     // sop_recommendations draagt sop_type, dus dit blijft binnen dit kanaal EN deze cadans. Dat
     // gold ooit niet voor sop_tasks; sinds migratie 104 draagt die de kolom ook, en het
     // geheugenblok hierboven gebruikt hem om de taken tot dit kanaal te begrenzen.
-    supabase.from("sop_recommendations").select("hypothesis, expected_result, measurement_metric, timeframe, analysis_date, status")
+    supabase.from("sop_recommendations").select("hypothesis, expected_result, measurement_metric, timeframe, analysis_date, status, ice_impact, ice_total")
       .eq("client_id", clientId).eq("sop_type", "linkedin_weekly")
       // Vier weken runs: buildOpenPointsBlock leest ook de vervangen punten, voor "sinds wanneer".
       .order("analysis_date", { ascending: false }).limit(60),
@@ -1082,7 +1082,7 @@ BELANGRIJK: Gebruik dit maandtarget als benchmark, NIET het jaardoel.`
       .eq("client_id", clientId).eq("sop_type", "microsoft_monthly")
       .in("section", ["structured_monthly_v2", "full"])
       .order("analysis_date", { ascending: false }).limit(6),
-    supabase.from("sop_recommendations").select("hypothesis, expected_result, measurement_metric, timeframe, analysis_date, status")
+    supabase.from("sop_recommendations").select("hypothesis, expected_result, measurement_metric, timeframe, analysis_date, status, ice_impact, ice_total")
       .eq("client_id", clientId).eq("sop_type", "microsoft_weekly")
       // Vier weken runs: buildOpenPointsBlock leest ook de vervangen punten, voor "sinds wanneer".
       .order("analysis_date", { ascending: false }).limit(60),
