@@ -599,6 +599,22 @@ export function buildMonthlyPdfViewModel(props: SopPdfProps): {
  * Clean markdown formatting for plain-text PDF rendering.
  * Strips **, *, `, ```, ---, and other markdown syntax.
  */
+/** De beurssectie als losse regels voor de PDF; `###`-regels zijn koppen. Exporteerd voor de test. */
+export function beursRegels(content: string): Array<{ kop: boolean; tekst: string }> {
+  return content
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .split("\n")
+    .map((r) => r.trim())
+    .filter((r) => r !== "")
+    .slice(0, 80)
+    .map((r) => {
+      const kop = /^#{1,6}\s+/.test(r);
+      const tekst = cleanMarkdown(r.replace(/^#{1,6}\s+/, "")).trim();
+      return { kop, tekst: !kop && r.startsWith("- ") ? `• ${tekst.replace(/^-\s+/, "")}` : tekst };
+    })
+    .filter((r) => r.tekst !== "");
+}
+
 function cleanMarkdown(text: string): string {
   return fixMojibake(text)
     // HTML-commentaar, zoals de merktekens om een berekende sectie: geen tekst voor de lezer.
@@ -1289,7 +1305,20 @@ function SopAnalysisPdf(props: SopPdfProps) {
           React.createElement(
             View,
             { style: s.infoCard },
-            React.createElement(Text, { style: { ...s.infoText, color: dark } }, scrub(cleanMarkdown(sec.content)).slice(0, 6000))
+            // Regel voor regel, met de beurskoppen vet: cleanMarkdown in één Text voegde de
+            // koppen en alinea's samen tot één lap tekst.
+            ...beursRegels(sec.content).map((regel, j) =>
+              React.createElement(
+                Text,
+                {
+                  key: `beurs-${i}-${j}`,
+                  style: regel.kop
+                    ? { ...s.infoText, color: dark, fontWeight: "bold", marginTop: j === 0 ? 0 : 6 }
+                    : { ...s.infoText, color: dark },
+                },
+                scrub(regel.tekst)
+              )
+            )
           ),
           Footer({ clientName, sopType })
         )

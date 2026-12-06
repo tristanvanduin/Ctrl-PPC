@@ -16,7 +16,7 @@ import {
 } from "./editie-feiten";
 import { buildStructuredMonthlyOutput } from "./monthly-structured";
 import { canonicalizeFindings } from "./canonicalize";
-import { buildMonthlyPdfViewModel } from "./sop-pdf-renderer";
+import { beursRegels, buildMonthlyPdfViewModel } from "./sop-pdf-renderer";
 import type { Finding } from "@/lib/schema/analysis-schema";
 import type { CampaignMonthlyRow } from "@/lib/fair/geo-clone-aggregate";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -326,6 +326,15 @@ console.log("de maandroute zet het blok in stap 1 en stap 13, en de rapportsecti
   const build = route.slice(route.indexOf("const structured = buildStructuredMonthlyOutput({\n      parsedSteps,\n      extraQaRedFlags"));
   assert(/^[\s\S]{0,800}editieFeitenMarkdown: editieFeitenRapport,/.test(build), "de Google-maandroute geeft de sectie mee");
   assert(/\.\.\.\(structured\.editie_feiten_markdown \? \{ editie_feiten_markdown:/.test(route), "en zet hem in structured_monthly_v2, alleen als hij er is");
+}
+
+{
+  // PDF: per regel, koppen apart. Eén Text met cleanMarkdown voegde de koppen en alinea's samen.
+  const regels = beursRegels("<!-- berekend:beursedities -->\n## Beursedities\n\nInleiding.\n\n### Beurs A (A), editie 2027\n\n- Status: loopt achter.\n- Kosten: €10.\n<!-- /berekend:beursedities -->");
+  assert(regels.length === 5, `vijf regels (kop, inleiding, beurskop, twee punten), kreeg ${regels.length}`);
+  assert(regels[0].kop && regels[0].tekst === "Beursedities" && regels[2].kop && regels[2].tekst === "Beurs A (A), editie 2027", "koppen zonder #");
+  assert(regels[3].tekst === "• Status: loopt achter." && !regels[3].kop, "lijstpunten als opsomming");
+  assert(regels.every((r) => !r.tekst.includes("<!--") && !r.tekst.includes("#")), "geen merkteken of # in de PDF");
 }
 
 if (failed > 0) { console.error(`\n${failed} mislukt`); process.exit(1); }
