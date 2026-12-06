@@ -21,7 +21,8 @@ import { sanitizeOutput } from "@/lib/analysis/sanitize";
 import { checkDataFreshness } from "@/lib/sync/freshness";
 import { datastandVoorKlant, datastandBlokkade } from "@/lib/sync/datastand";
 import { kanaalDataOntbreekt } from "@/lib/analysis/kanaal-datapoort";
-import { computeComparisonFacts, formatComparisonFacts, computePacingFacts, formatPacingFacts } from "@/lib/analysis/comparison-facts";
+import { computeComparisonFacts, formatComparisonFacts, computePacingFacts, formatPacingFacts, campagneTypeRijen } from "@/lib/analysis/comparison-facts";
+import { haalSectorBenchmarkRijen } from "@/lib/analysis/expert-layers";
 import { buildMonthlyHandoff } from "@/lib/analysis/monthly-handoff";
 import { extractStructuredData } from "@/lib/analysis/extract-structured";
 import { rondExtractieAf } from "@/lib/analysis/run-afronding";
@@ -137,7 +138,7 @@ async function runGoogleBiWeeklyAnalysis(supabase: SupabaseClient, apiKey: strin
   const [
     accountResult, campaignResult, weeklyResult, adgroupResult,
     monthlyOutputResult, clientCtx, targetResult, deviceResult,
-    impressionShareResult, searchTermResult,
+    impressionShareResult, searchTermResult, campaignMetaResult,
   ] = await Promise.all([
     supabase.from("ads_account_monthly").select("*").eq("client_id", clientId).gte("month", periodStart).order("month"),
     supabase.from("ads_campaign_monthly").select("*").eq("client_id", clientId).gte("month", periodStart).order("month"),
@@ -172,6 +173,9 @@ async function runGoogleBiWeeklyAnalysis(supabase: SupabaseClient, apiKey: strin
       .select("month, search_term, campaign_name, ad_group_name, match_type, impressions, clicks, cost, conversions, conversions_value")
       .eq("client_id", clientId).gte("month", periodStart).lte("month", `${afgeslotenMaandVan(periodEnd)}-01`)
       .order("month", { ascending: false }).order("cost", { ascending: false }).limit(1000),
+    // Het campagnetype voor de Search- en Shopping-benchmarks: bij echte klanten staat het alleen
+    // hier, niet op ads_campaign_monthly (zie campagneTypeRijen).
+    supabase.from("ads_campaign_metadata").select("campaign_id, campaign_type").eq("client_id", clientId),
   ]);
 
   const { goalsSection, accountType } = clientCtx;
@@ -252,16 +256,11 @@ async function runGoogleBiWeeklyAnalysis(supabase: SupabaseClient, apiKey: strin
 
   // Compute comparison facts for biweekly (same as monthly — uses account monthly data)
   const lastMonth = currentMonth === 1 ? 12 : currentMonth - 1;
-  const [{ data: bwClientSector }, { data: bwTargetRows }] = await Promise.all([
-    supabase.from("client_settings").select("sector, aov_segment").eq("client_id", clientId).maybeSingle(),
+  // Dezelfde sector en rijen als de benchmarktabel van de verrijking, die in dezelfde prompt staat.
+  const [{ rijen: bwBenchmarkRows }, { data: bwTargetRows }] = await Promise.all([
+    haalSectorBenchmarkRijen(supabase, accountType, clientId),
     supabase.from("client_targets").select("channel, metric, target_value, valid_from, valid_to").eq("client_id", clientId).eq("channel", "google_ads"),
   ]);
-  const bwSectorKey = bwClientSector?.sector || (accountType.startsWith("ecommerce") ? "ecommerce_mid_ticket" : accountType.startsWith("leadgen") ? "leadgen_generiek" : null);
-  let bwBenchmarkRows: Array<{ metric: string; low: number; median: number; high: number; top10: number }> = [];
-  if (bwSectorKey) {
-    const { data: bmData } = await supabase.from("benchmark_sectors").select("metric, low, median, high, top10").eq("sector", bwSectorKey);
-    bwBenchmarkRows = (bmData ?? []) as typeof bwBenchmarkRows;
-  }
   // client_targets in plaats van kpi_targets (fase 2, docs/MASTERPLAN.md): zelfde bron als
   // monthly/route.ts sinds migratie 082, zodat er geen tweede lezing van hetzelfde getal bestaat.
   const bwResolvedTargets = resolveTargets(
@@ -289,6 +288,9 @@ async function runGoogleBiWeeklyAnalysis(supabase: SupabaseClient, apiKey: strin
     kpiTargets: { roasTarget: bwResolvedTargets.roas ?? 0, cpaTarget: bwResolvedTargets.cpa ?? 0 },
     sectorBenchmarks: bwBenchmarkRows,
     lastCompleteMonth: lastMonth,
+    // Zonder dit bleven ctr_search, ctr_shopping en avg_cpc_* altijd "niet beoordeeld".
+    campaignTypeData: campagneTypeRijen((campaignResult.data ?? []) as Record<string, unknown>[], (campaignMetaResult.data ?? []) as Record<string, unknown>[]),
+    accountType,
   });
   // De maandnaam van het blok expliciet meegeven: dit gaat over de laatste AFGESLOTEN maand,
   // terwijl de bi-weekly over de lopende maand gaat. Maand ÉN jaar uit dezelfde klok (`now`,

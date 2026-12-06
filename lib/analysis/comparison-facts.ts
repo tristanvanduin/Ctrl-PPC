@@ -111,7 +111,7 @@ function targetStatus(deltaPct: number, isInverse: boolean): string {
 // heet iets alleen "top 10%" als top10 aan de goede kant ligt.
 
 /** Binnen 5% van de mediaan geen beter/slechter: zo precies zijn sectorcijfers niet. */
-const GELIJK_BAND = 0.05;
+export const GELIJK_BAND = 0.05;
 
 export function labelBenchmark(
   value: number,
@@ -243,7 +243,7 @@ interface MonthTarget {
   adSpend: number;
 }
 
-interface SectorBenchmarkRow {
+export interface SectorBenchmarkRow {
   metric: string;
   low: number | string | null;
   median: number | string | null;
@@ -259,10 +259,148 @@ interface SectorBenchmarkRow {
  */
 export interface CampagneTypeRij {
   month: string;
+  /** Leeg of null: type onbekend. Telt dan niet als "geen Search-campagnes". */
   campaign_type: string | null | undefined;
   impressions: number;
   clicks: number;
   cost: number;
+}
+
+/**
+ * De campagnemaanden met hun type, zoals computeComparisonFacts ze wil.
+ *
+ * Het type komt van de rij zelf als die het draagt, anders uit ads_campaign_metadata op
+ * campaign_id. Beide bronnen zijn nodig, en geen van beide is genoeg:
+ * - ads_campaign_monthly.campaign_type is bij echte klanten altijd leeg (0 van 4579 rijen op
+ *   6 december 2026); de sync schrijft het type alleen in de metadata.
+ * - ads_campaign_metadata is voor de demo-klanten helemaal leeg; de seed zet het type daar op de
+ *   maandrij (demo-greentech, 128 van 208 rijen). Vandaar dat een koppeling op campaign_id alleen
+ *   op de metadata voor recente demomaanden 0 treffers gaf: er stond niets om op te koppelen.
+ * - De metadata kent alleen campagnes die er bij de laatste sync nog waren: bij echte klanten
+ *   krijgt zo 61% van de maandrijen een type. De rest blijft onbekend (null) in plaats van weg te
+ *   vallen, zodat computeComparisonFacts kan zien hoeveel er ontbreekt.
+ */
+export function campagneTypeRijen(
+  campagneMaanden: ReadonlyArray<Record<string, unknown>>,
+  metadata: ReadonlyArray<Record<string, unknown>> = []
+): CampagneTypeRij[] {
+  const typePerId = new Map<string, string>();
+  for (const m of metadata) {
+    const type = String(m.campaign_type ?? "").trim();
+    if (m.campaign_id != null && type) typePerId.set(String(m.campaign_id), type);
+  }
+  return campagneMaanden.map((r) => {
+    const eigen = String(r.campaign_type ?? "").trim();
+    const type = eigen || (r.campaign_id != null ? typePerId.get(String(r.campaign_id)) : undefined) || null;
+    return {
+      month: String(r.month ?? ""),
+      campaign_type: type,
+      impressions: Number(r.impressions) || 0,
+      clicks: Number(r.clicks) || 0,
+      cost: Number(r.cost) || 0,
+    };
+  });
+}
+
+/**
+ * Hoeveel van de vertoningen van een maand een onbekend type mogen hebben voordat de Search- en
+ * Shopping-cijfers niet meer voor die campagnes als geheel spreken. Bij meer gaat het om een
+ * willekeurige deelverzameling (de campagnes die toevallig nog in de metadata staan).
+ */
+const MAX_AANDEEL_ONBEKEND_TYPE = 0.1;
+
+/**
+ * Per metriek de ene rij die telt, in de volgorde waarin de metrieken binnenkomen. Een sector kan
+ * per accounttype rijen hebben (ecommerce_general heeft er vier voor roas); dan de rij van dit
+ * accounttype, en zijn er dan nog verschillende over, geen rij. Gedeeld met de benchmarktabel in
+ * expert-layers.ts: kozen die twee verschillend, dan stonden er in dezelfde prompt twee mediaanen.
+ */
+export function kiesSectorRijen<T extends SectorBenchmarkRow>(
+  rijen: readonly T[],
+  accountType?: string
+): Array<{ metric: string; rij: T | null }> {
+  const perMetriek = new Map<string, T[]>();
+  for (const bm of rijen) {
+    const lijst = perMetriek.get(bm.metric) ?? [];
+    lijst.push(bm);
+    perMetriek.set(bm.metric, lijst);
+  }
+  return [...perMetriek].map(([metric, kandidaten]) => {
+    let lijst = kandidaten;
+    if (lijst.length > 1 && accountType) {
+      const passend = lijst.filter((r) => r.account_type === accountType);
+      if (passend.length > 0) lijst = passend;
+    }
+    const verschillend = new Set(lijst.map((r) => [r.low, r.median, r.high, r.top10].map(getal).join("|")));
+    return { metric, rij: verschillend.size > 1 ? null : lijst[0] };
+  });
+}
+
+/**
+ * De grenzen waarop labelBenchmark van klasse wisselt, voor een tabel naast de labels.
+ *
+ * De oude tabel in expert-layers.ts draaide voor cpa EN avg_cpc de kolommen om ("lager is beter").
+ * Bij cpa klopt dat (de rij loopt van slecht naar goed), bij avg_cpc niet: daar loopt de rij van
+ * goedkoop naar duur en kwam het duurste tiende (top10 €5.5 bij mediaan €2) onder "Top 10%" te
+ * staan, terwijl het voorberekende blok in dezelfde prompt die CPC terecht "ruim slechter dan
+ * sector" noemde. Deze functie leidt de kolommen af zoals labelBenchmark de drempels leest, per
+ * drempel aan welke kant van de mediaan hij ligt; zo kunnen tabel en label niet meer uiteenlopen.
+ */
+export interface SectorGrenzen {
+  metric: string;
+  naam: string;
+  eenheid: BenchmarkLabel["eenheid"];
+  isInverse: boolean;
+  mediaan: number | null;
+  /** Vanaf hier (deze waarde of slechter): "ruim slechter dan sector". */
+  ruimSlechter: number | null;
+  /** Vanaf hier (deze waarde of beter): "ruim beter dan sector"; null als die klasse niet bestaat. */
+  ruimBeter: number | null;
+  /** Vanaf hier: "top 10% van de sector"; null als top10 aan de slechte kant ligt (avg_cpc). */
+  top10: number | null;
+}
+
+/** De drempels van een rij in de eenheid van de klantwaarde (CTR en conversieratio in procenten). */
+function genormaliseerdeDrempels(grootheid: Grootheid, bm: SectorBenchmarkRow): { waarden: Array<number | null>; geraden: boolean } {
+  const ruw = [getal(bm.low), getal(bm.median), getal(bm.high), getal(bm.top10)];
+  return RATIO_GROOTHEDEN.has(grootheid) ? rijInProcenten(ruw) : { waarden: ruw, geraden: false };
+}
+
+export function sectorGrenzen(bm: SectorBenchmarkRow): SectorGrenzen | null {
+  const def = BENCHMARK_METRIEKEN[bm.metric];
+  if (!def) return null;
+  const [low, median, high, top10] = genormaliseerdeDrempels(def.grootheid, bm).waarden;
+  const isInverse = INVERSE_GROOTHEDEN.has(def.grootheid);
+  const basis = {
+    metric: bm.metric,
+    naam: def.naam,
+    eenheid: eenheidVan(def.grootheid),
+    isInverse,
+    mediaan: median === null ? null : rond2(median),
+  };
+  if (median === null) return { ...basis, ruimSlechter: null, ruimBeter: null, top10: null };
+
+  // Zelfde lezing als labelBenchmark: per drempel de kant van de mediaan, en de klasse begint bij
+  // de drempel die het dichtst bij de mediaan ligt.
+  const beter = (a: number, b: number) => (isInverse ? a < b : a > b);
+  const dichtstBij = (lijst: number[]) =>
+    lijst.length === 0 ? null : lijst.reduce((a, b) => (Math.abs(a - median) <= Math.abs(b - median) ? a : b));
+  const drempels = [low, high, top10].filter((d): d is number => d !== null && Number.isFinite(d));
+  const top10Goed = top10 !== null && beter(top10, median) ? top10 : null;
+  const slechteKant = dichtstBij(drempels.filter((d) => beter(median, d)));
+  // Een goede drempel voorbij top10 geeft altijd "top 10%"; dan bestaat "ruim beter" daar niet.
+  const goedeKant = drempels.filter((d) => beter(d, median) && d !== top10Goed && (top10Goed === null || beter(top10Goed, d)));
+  const ruimBeter = dichtstBij(goedeKant);
+  return {
+    ...basis,
+    ruimSlechter: slechteKant === null ? null : rond2(slechteKant),
+    ruimBeter: ruimBeter === null ? null : rond2(ruimBeter),
+    top10: top10Goed === null ? null : rond2(top10Goed),
+  };
+}
+
+function eenheidVan(g: Grootheid): BenchmarkLabel["eenheid"] {
+  return RATIO_GROOTHEDEN.has(g) ? "%" : g === "roas" ? "x" : "€";
 }
 
 interface KpiTargets {
@@ -415,39 +553,34 @@ export function computeComparisonFacts(opts: {
   };
   const maandSleutel = current.month.slice(0, 7);
   const typeRijen = opts.campaignTypeData?.filter((r) => String(r.month).slice(0, 7) === maandSleutel);
-  const typeTotalen = (bron: Exclude<Bron, "account">): Totalen | null => {
-    const rijen = (typeRijen ?? []).filter((r) => String(r.campaign_type ?? "").toUpperCase() === bron);
-    if (rijen.length === 0) return null;
-    return rijen.reduce<Totalen>((acc, r) => ({
+  // Ontbreekt het type voor een te groot deel van de maand, dan is "geen Search-campagnes" niet
+  // waar en een Search-CTR van de rest geen CTR van de Search-campagnes; dan liever geen oordeel.
+  const typeTotalen = (bron: Exclude<Bron, "account">): { totalen: Totalen } | { reden: string } => {
+    const maand = typeRijen ?? [];
+    if (maand.length === 0) return { reden: "geen campagnecijfers voor deze maand" };
+    const vertoningen = maand.reduce((s, r) => s + (Number(r.impressions) || 0), 0);
+    const onbekend = maand.filter((r) => !String(r.campaign_type ?? "").trim());
+    const onbekendeVertoningen = onbekend.reduce((s, r) => s + (Number(r.impressions) || 0), 0);
+    const aandeelOnbekend = vertoningen > 0 ? onbekendeVertoningen / vertoningen : onbekend.length / maand.length;
+    if (aandeelOnbekend > MAX_AANDEEL_ONBEKEND_TYPE) {
+      return { reden: `campagnetype onbekend voor ${Math.round(aandeelOnbekend * 100)}% van de vertoningen in deze maand` };
+    }
+    const rijen = maand.filter((r) => String(r.campaign_type ?? "").trim().toUpperCase() === bron);
+    if (rijen.length === 0) return { reden: `geen ${BRON_NAAM[bron]}-campagnes in deze maand` };
+    return { totalen: rijen.reduce<Totalen>((acc, r) => ({
       impressions: acc.impressions + (Number(r.impressions) || 0),
       clicks: acc.clicks + (Number(r.clicks) || 0),
       cost: acc.cost + (Number(r.cost) || 0),
       conversions: 0,
       conversions_value: 0,
-    }), { impressions: 0, clicks: 0, cost: 0, conversions: 0, conversions_value: 0 });
+    }), { impressions: 0, clicks: 0, cost: 0, conversions: 0, conversions_value: 0 }) };
   };
 
-  // Per metriek één rij. De aanroepers lezen per sector; heeft een sector rijen voor meerdere
-  // accounttypes, dan gaven die eerder twee tegenstrijdige labels voor dezelfde metriek.
-  const perMetriek = new Map<string, SectorBenchmarkRow[]>();
-  for (const bm of sectorBenchmarks) {
-    const lijst = perMetriek.get(bm.metric) ?? [];
-    lijst.push(bm);
-    perMetriek.set(bm.metric, lijst);
-  }
-
-  for (const [metric, kandidaten] of perMetriek) {
-    let rijen = kandidaten;
-    if (rijen.length > 1 && opts.accountType) {
-      const passend = rijen.filter((r) => r.account_type === opts.accountType);
-      if (passend.length > 0) rijen = passend;
-    }
-    const verschillend = new Set(rijen.map((r) => [r.low, r.median, r.high, r.top10].map(getal).join("|")));
-    if (verschillend.size > 1) {
+  for (const { metric, rij: bm } of kiesSectorRijen(sectorBenchmarks, opts.accountType)) {
+    if (!bm) {
       benchmarkNietBeoordeeld.push({ metric, reden: "geen eenduidige sectorwaarde voor dit type account", inPrompt: true });
       continue;
     }
-    const bm = rijen[0];
 
     const def = BENCHMARK_METRIEKEN[metric];
     if (!def) {
@@ -463,11 +596,11 @@ export function computeComparisonFacts(opts: {
       continue;
     } else {
       const t = typeTotalen(def.bron);
-      if (!t) {
-        benchmarkNietBeoordeeld.push({ metric, reden: `geen ${BRON_NAAM[def.bron]}-campagnes in deze maand`, inPrompt: true });
+      if ("reden" in t) {
+        benchmarkNietBeoordeeld.push({ metric, reden: t.reden, inPrompt: true });
         continue;
       }
-      totalen = t;
+      totalen = t.totalen;
     }
 
     const uitkomst = waardeUit(totalen, def.grootheid);
@@ -477,9 +610,7 @@ export function computeComparisonFacts(opts: {
       continue;
     }
 
-    const isRatio = RATIO_GROOTHEDEN.has(def.grootheid);
-    const ruw = [getal(bm.low), getal(bm.median), getal(bm.high), getal(bm.top10)];
-    const genormaliseerd = isRatio ? rijInProcenten(ruw) : { waarden: ruw, geraden: false };
+    const genormaliseerd = genormaliseerdeDrempels(def.grootheid, bm);
     const [low, median, high, top10] = genormaliseerd.waarden;
     const isInverse = INVERSE_GROOTHEDEN.has(def.grootheid);
     const value = uitkomst.waarde;
@@ -494,7 +625,7 @@ export function computeComparisonFacts(opts: {
     benchmarkLabels.push({
       metric,
       weergaveNaam: def.naam,
-      eenheid: isRatio ? "%" : def.grootheid === "roas" ? "x" : "€",
+      eenheid: eenheidVan(def.grootheid),
       value: rond2(value),
       sectorLow: low === null ? null : rond2(low),
       sectorMedian: median === null ? null : rond2(median),
@@ -510,7 +641,7 @@ export function computeComparisonFacts(opts: {
 
 // ── Format as injectable text ──────────────────────────────────────────────
 
-function metEenheid(v: number, eenheid: BenchmarkLabel["eenheid"]): string {
+export function metEenheid(v: number, eenheid: BenchmarkLabel["eenheid"]): string {
   if (eenheid === "%") return `${v}%`;
   if (eenheid === "€") return `€${v}`;
   return `${v}x`;
