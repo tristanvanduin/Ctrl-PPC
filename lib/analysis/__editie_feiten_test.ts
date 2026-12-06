@@ -275,6 +275,20 @@ console.log("ingekorte vergelijking: niet 'hele aanloop'");
   assert(new RegExp(`vanaf ${f?.vergelekenVanafDagen} dagen voor de beurs tot de beurs`).test(t), "het stuk staat erbij");
 }
 
+console.log("historie na het vergelijkbare punt: de stand tot nu is geen 0");
+{
+  // Een nieuwe klant: de Google-data begint na de vorige beurs. Niets te vergelijken, maar de
+  // opbouw van deze editie is er wel; het rapport zei hier eerder "Conversies tot nu: 0; kosten €0,00".
+  const nk: BeursInstelling = { naam: "Nieuwe Klant Beurs", afkorting: "NKB", cadans: "annual", edities: [{ date: "2026-06-11", label: "2026" }, { date: "2027-06-10", label: "2027" }] };
+  const r = maanden("2026-07", "2027-02").map((m) => rij("NKB | Search", m, 100, 2000));
+  const [f] = bouwEditieFeiten({ beurzen: [nk], rijen: r, peildatum: "2027-02-28" });
+  assert(f?.status === "niet_vergelijkbaar", `niet vergelijkbaar (${f?.status}, ${f?.reden})`);
+  assert((f?.conversies.nu ?? 0) > 0 && (f?.kosten.nu ?? 0) > 0, `de stand tot nu staat er (${f?.conversies.nu}, ${f?.kosten.nu})`);
+  assert(f?.vergelekenVanafDagen == null, "geen 'vanaf ... dagen' bij iets wat niet vergeleken is");
+  const t = formatEditieFeiten([f], "2027-02-28") + formatEditieFeitenRapport([f], "2027-02-28");
+  assert(!/: 0; kosten/.test(t) && !/€\s?0,00/.test(t), "nergens nul conversies of €0,00");
+}
+
 async function lezen() {
 console.log("lezen: ondergrens, paginering, afgekapt is geen blok");
   assert(ondergrens([vakbeurs]) === "2023-03-01", `een cadans voor het eerste venster (${ondergrens([vakbeurs])})`);
