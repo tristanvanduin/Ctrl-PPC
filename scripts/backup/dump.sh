@@ -41,6 +41,11 @@
 # sleutelring, dus hij wordt hier in een wegwerp-GNUPGHOME geimporteerd. Lokaal mag GPG_RECIPIENT ook
 # een sleutel-id uit je eigen sleutelring zijn.
 #
+# Faalt de eerste stap met "password authentication failed for user postgres" (6 december 2026, de
+# eerste run): dan bereikt de runner de pooler wel, maar klopt het wachtwoord in DATABASE_URL niet.
+# Meestal een leesteken als @ # / ? % : in het wachtwoord (URL-codeer het, of reset naar alleen
+# letters en cijfers) of nog het oude wachtwoord.
+#
 # Omgeving: DATABASE_URL, GPG_RECIPIENT (verplicht); PGBIN (map met pg_dump/psql, standaard PATH);
 # UIT (doelmap, standaard ./backup-uit). Schrijft `bestand=<pad>` naar GITHUB_OUTPUT als die bestaat.
 set -euo pipefail
