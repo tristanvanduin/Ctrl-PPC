@@ -24,7 +24,9 @@ export async function GET(request: NextRequest) {
   const clientId = request.nextUrl.searchParams.get("client_id");
   if (!clientId) return Response.json({ error: "client_id parameter vereist" }, { status: 400 });
 
-  const auth = await requireClientAccess("client:read", clientId);
+  // Hetzelfde recht als de middleware voor een GET onder /api/analysis. Hier stond client:read:
+  // lager dan de poortwachter, dus een toets die iets anders zei dan er gebeurde.
+  const auth = await requireClientAccess("insight:performance", clientId);
   if (auth instanceof Response) return auth;
 
   const supabase = getSupabase();

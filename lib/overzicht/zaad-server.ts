@@ -32,6 +32,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { getAuthUser, type AuthUser } from "@/lib/auth/server";
+import { authAfgedwongen } from "@/lib/auth/afdwingen";
 import { can, canAccessClient, capabilityForApi, type Capability } from "@/lib/auth/roles";
 import { readPolicyFor } from "@/lib/data-access/read-policy";
 import { fetchBlendedHistoricalData, geenBlendedDataFout, type BlendedHistoricalData } from "@/lib/api/blended-historical";
@@ -77,7 +78,7 @@ async function vraagGoogleRoute(customerId: string): Promise<Response> {
 type Gebruiker = Pick<AuthUser, "role" | "scope"> | null;
 
 /** Dezelfde toets als de route: het recht, en deze klant binnen de scope. Zonder afdwinging
- *  (O1_AUTH_ENFORCED uit) gaat de lezing door, precies zoals de routes dat nu doen. */
+ *  (authAfgedwongen() onwaar: lokaal met O1_AUTH_ENFORCED=false) gaat de lezing door, precies zoals de routes dat nu doen. */
 function magLezen(gebruiker: Gebruiker, afgedwongen: boolean, recht: Capability | null, clientId: string): boolean {
   if (!afgedwongen) return true;
   return !!gebruiker && recht !== null && can(gebruiker.role, recht) && canAccessClient(gebruiker.scope, clientId);
@@ -118,7 +119,7 @@ export function startOverzichtZaad(clientId: string, deps: {
   database?: SupabaseClient | null;
   googleRoute?: (customerId: string) => Promise<Response>;
 } = {}): OverzichtZaad {
-  const afgedwongen = deps.afgedwongen ?? process.env.O1_AUTH_ENFORCED === "true";
+  const afgedwongen = deps.afgedwongen ?? authAfgedwongen();
   // Eén keer de gebruiker voor beide lezingen; zonder afdwinging wordt hij niet eens gelezen.
   const gebruiker: Promise<Gebruiker> = afgedwongen
     ? Promise.resolve().then(deps.gebruiker ?? getAuthUser).catch(() => null)

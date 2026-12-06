@@ -36,9 +36,13 @@
 
 import { getAuthUser } from "@/lib/auth/server";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
+import { authAfgedwongen } from "@/lib/auth/afdwingen";
 
+// Dezelfde beslissing als de middleware, uit lib/auth/afdwingen.ts: sinds december 2026 staat de
+// controle aan tenzij de vlag lokaal expliciet "false" is. "enforced: false" komt dus alleen nog
+// voor bij lokaal werk zonder login.
 function enforced(): boolean {
-  return process.env.O1_AUTH_ENFORCED === "true";
+  return authAfgedwongen();
 }
 
 // Whitelabel_actief staat op agencies, en agencies is geen tabel die de browser met de anon-

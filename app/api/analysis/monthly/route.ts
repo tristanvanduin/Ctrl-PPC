@@ -76,7 +76,6 @@ import { enforceSopCoverage, deriveDimensionAvailabilityFromClusters } from "@/l
 import { buildStructuredMonthlyOutput, type ParsedStepOutput } from "@/lib/analysis/monthly-structured";
 import {
   buildPreparedContextRow,
-  getPreparedContext,
   savePreparedContext,
   type AnalysisPreparedContextRow,
   type MonthlyPreparedInputs,
@@ -2091,8 +2090,17 @@ export async function POST(request: NextRequest) {
     const periodEndDate = new Date(analysisYear, lastCompleteMonth, 0);
     const periodEnd = fmt(periodEndDate);
     const periodStart = monthsAgo(13);
-    let preparedContext = await getPreparedContext(supabase, clientId, periodEnd);
-    const usePreparedSummary = Boolean(preparedContext);
+    // De voorbereide context wordt hier bewust NIET uit analysis_prepared_context gelezen, maar elke
+    // run vers opgebouwd. Een opgeslagen rij heeft geen geldigheidsregel: hij hoort bij (klant,
+    // maand) en niets wist hem, niet de sync, niet de demo-seed. Na een nieuwe koppeling of sync, of
+    // een herseede demo, zou een tweede run van dezelfde maand de account- en campagnemaanden niet
+    // meer lezen en met de oude feiten en de oude stapbeschikbaarheid werken. Sinds april faalde
+    // elke opslag (42P10, supabase-onderzoek B1), dus bouwde in de praktijk elke run al vers op; met
+    // de sleutel van migratie 116 zou de cache stil weer aangaan. Wil je hem terug, geef hem dan
+    // eerst een geldigheidsregel (bv. prepared_at na de laatste geslaagde sync van de klant) en zet
+    // dan pas getPreparedContext (lib/analysis/monthly-prepared-context.ts) hier terug.
+    let preparedContext: AnalysisPreparedContextRow | null = null;
+    const usePreparedSummary = false;
 
     await createProgressJob(supabase, {
       jobId,
@@ -2608,7 +2616,17 @@ ${runningContext}`,
     if (!preparedContext) {
       const built = await buildPreparedContextRow(supabase, clientId, preparedInputs);
       preparedContext = built.prepared;
-      await savePreparedContext(supabase, preparedContext);
+      // Deze run werkt met de rij in het geheugen en een volgende run bouwt hem opnieuw (zie
+      // hierboven); de opgeslagen rij is alleen een vastlegging. Opslaan mag de analyse dus niet
+      // laten vallen. Maar de fout helemaal negeren verborg hem: sinds april faalde elke opslag met
+      // 42P10 (de unieke sleutel ontbrak, migratie 116) en niemand zag het.
+      const { error: opslaanFout } = await savePreparedContext(supabase, preparedContext);
+      if (opslaanFout) {
+        logger.warn(`[monthly] voorbereide context niet opgeslagen voor ${clientId} (${preparedContext.analysis_date}); de run gaat door met de context in het geheugen`, {
+          code: (opslaanFout as { code?: string }).code ?? null,
+          bericht: opslaanFout.message,
+        });
+      }
     }
     const stepAvailabilityByStep = new Map(
       (preparedContext?.data_availability ?? checkStepDataAvailability({

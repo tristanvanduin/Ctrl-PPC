@@ -13,6 +13,8 @@ import {
 } from "@/lib/progress/server";
 import { GESTART_DOOR_HANDMATIG } from "@/lib/progress/gestart-door";
 import { logger } from "@/lib/logger";
+import { vereisKlantToegangUitBody } from "@/lib/auth/server";
+import { vereisKlantToegangVoorRij } from "@/lib/auth/klanttoegang";
 import { today } from "@/lib/reporting-date";
 import { supabaseForClient } from "@/lib/demo/server-supabase";
 import { bureauVanKlant } from "@/lib/analysis/o2-targets-cost";
@@ -43,6 +45,10 @@ export async function POST(request: NextRequest) {
   } catch {
     return Response.json({ error: 'Verwacht: { client_id: string, mode: "quick" | "full" }' }, { status: 400 });
   }
+  // De klant uit de body, vóór de trialcontrole: anders telde een run voor een klant van een
+  // ander bureau ook nog af van diens gratis runs.
+  const geweigerd = await vereisKlantToegangUitBody(request, "analysis:run", clientId);
+  if (geweigerd) return geweigerd;
 
   // Poort vóór het werk begint, niet erna -- zelfde volgorde als controleerSaldo in
   // credit-costs.ts. Second Opinion had hiervoor geen enkele toegangscontrole; Foundation-bureaus
@@ -257,6 +263,9 @@ export async function PATCH(request: NextRequest) {
   } catch {
     return Response.json({ error: 'Verwacht: { run_id: string, overrides: [{ templateId, score, comments }] }' }, { status: 400 });
   }
+  // Alleen een run-id: eerst de klant van de run, dan pas de scores overschrijven.
+  const geweigerd = await vereisKlantToegangVoorRij(request, "analysis:run", supabase, "second_opinion_runs", runId);
+  if (geweigerd) return geweigerd;
 
   try {
     // Fetch current run

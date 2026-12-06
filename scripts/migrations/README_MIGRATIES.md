@@ -65,14 +65,21 @@ stap cosmetisch of brekend.
    zich als voorheen (geen rechtencheck), zodat er vandaag niets verandert.
 2. ~~001 en 032 draaien, eerste admin seeden, rollen en beurzen toewijzen.~~ GEDAAN. Bevestigd
    20 augustus 2026 (masterplan 15.6): 1 admin, 1 bureau, echte login vandaag.
-3. **O1_AUTH_ENFORCED=true.** NOG NIET GEZET. Dit is een Vercel-environment-variabele, geen
-   databasewijziging -- alleen te zetten door wie toegang heeft tot het Vercel-project, niet
-   vanuit een sandbox-sessie. De middleware die deze vlag activeert is inmiddels wél
-   functioneel geverifieerd (masterplan 15.6-vervolg): een echte tijdelijke testgebruiker,
-   een echte wachtwoord-login, de sessiecookie in het exacte @supabase/ssr-formaat rechtstreeks
-   getest tegen de productie-Supabase -- publieke paden blijven publiek, beveiligde paden
-   redirecten correct, eigen-bureau-toegang wordt toegelaten, andere-bureau-toegang geweigerd.
-   Zet de vlag, redeploy, en bevestig zelf door in te loggen op de live site voordat stap 5 draait.
+3. ~~**O1_AUTH_ENFORCED=true** in Vercel.~~ NIET MEER NODIG (december 2026, Supabase-onderzoek
+   punt A5). De toegangscontrole staat nu altijd aan; `lib/auth/afdwingen.ts` beslist het op één
+   plek voor de middleware en de routes. Alleen precies `O1_AUTH_ENFORCED=false` zet hem uit, en
+   alleen buiten Vercel (lokaal werk en de browserpoorten). Op Vercel, productie en Preview, telt
+   `false` niet en logt de app een waarschuwing. Een lege of verkeerd getypte vlag laat hem aan.
+   Wel nog te doen bij de eerste uitrol hiervan: redeployen en zelf inloggen op de live site
+   (beveiligde paden sturen zonder sessie naar /login, eigen bureau toegelaten, ander bureau
+   geweigerd) voordat stap 5 draait. De middleware is daarvoor eerder functioneel geverifieerd
+   (masterplan 15.6-vervolg) tegen de productie-Supabase. Daarnaast, in Vercel (besluit eigenaar):
+   - Settings, Deployment Protection aanzetten voor Preview. Preview draait met de sleutels van
+     productie-Supabase en de service-rol; de controle in de code is de eerste laag, deze de tweede,
+     voor het geval een tak ooit een regressie in de middleware meeneemt.
+   - NEXT_PUBLIC_SUPABASE_URL en NEXT_PUBLIC_SUPABASE_ANON_KEY op elke omgeving, ook Preview:
+     zonder die twee geeft elk beveiligd pad een 503.
+   - De oude vlag O1_AUTH_ENFORCED uit Vercel verwijderen (niet op `false` zetten).
 4. ~~017 draaien, RLS-policies per tabel.~~ GEDAAN (via de latere, hernummerde migraties --
    o.a. 081, 096 -- RLS-dekking voor alle 127 tabellen bevestigd, masterplan 15.1).
 5. **099 draaien** (`security_invoker = true` op de negen legacy views die nu nog om RLS
@@ -81,7 +88,7 @@ stap cosmetisch of brekend.
 
 Stap 1 was ooit de blokkade: 017 gaf bewust geen write-policies, dus elke schrijfactie die nog
 vanuit de browser liep zou op dat moment stil zijn gaan falen. Dat kan nu niet meer gebeuren.
-Stap 3 is nu de enige echte blokkade tussen hier en een volledig afgedwongen scheiding.
+Stap 3 is geen vlag meer maar een controle: na de uitrol zelf inloggen op de live site, dan pas 5.
 
 ## Consolidatie-beslissingen (uit ANALYSE_VOOR_MASTERPLAN_V2, sectie 2a)
 

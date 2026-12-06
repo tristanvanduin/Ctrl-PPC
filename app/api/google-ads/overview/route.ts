@@ -11,6 +11,7 @@ import { credentialsUitOmgeving } from "@/lib/tenancy/credentials";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { eis } from "@/lib/analysis/db-veilig";
 import { dashboardConversionActionIds } from "@/lib/analysis/channel-conversion-config";
+import { toegestaneKlanten, klantIdVanGoogleKlant } from "@/lib/auth/klanttoegang";
 
 /** De laatste dag van een maand, als YYYY-MM-DD. Dag 0 van de volgende maand. */
 function laatsteDag(m: Month): string {
@@ -57,7 +58,13 @@ export async function GET(request: NextRequest) {
     return Response.json({ error: "Not configured" }, { status: 500 });
   }
 
-  const customerIds = idsParam.split(",").filter(Boolean);
+  // Elk klantnummer is een klant, en de middleware ziet ze niet (hij kent alleen client_id en
+  // clientId). Filteren, niet weigeren: de browser stuurt de klantenlijst die hij heeft, en één
+  // klant buiten de scope hoort het overzicht van de rest niet leeg te maken. Wat wegvalt, wordt
+  // bij Google Ads niet eens opgevraagd.
+  const toegestaan = await toegestaneKlanten("client:read", idsParam.split(",").filter(Boolean), klantIdVanGoogleKlant);
+  if (toegestaan instanceof Response) return toegestaan;
+  const customerIds = toegestaan;
   const { start, end, cmpStart, cmpEnd } = periodeUit(request.nextUrl.searchParams);
   // De vergelijking wordt opgehaald vanaf het historiebegin van het dashboard, niet vanaf
   // cmpStart: de paarregel zoekt de eerste maand met data, en die hoort dezelfde te zijn als op het

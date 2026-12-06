@@ -13,7 +13,7 @@
 # Gebruik:
 #   scripts/gates.sh            alles: code en database (zonder browser, zie hieronder)
 #   scripts/gates.sh code       alles wat zonder database en server draait (hygiene, datagrond, tsc, tests, demo, build)
-#   scripts/gates.sh database   de databasepoorten (rpc, views, grens, rls, analyses)
+#   scripts/gates.sh database   de databasepoorten (rpc, views, grens, rls, sleutels, analyses)
 #   scripts/gates.sh browser    rookproef en cijfercontrole, tegen een draaiende server op BASIS_URL
 #
 # De volledige ronde is twee runs: eerst "scripts/gates.sh" (bouwt, zonder server), dan de server
@@ -25,6 +25,7 @@
 #   scripts/gates.sh hygiene    alleen de hygienecontrole
 #   scripts/gates.sh datagrond  alleen de query-vs-schema-controle
 #   scripts/gates.sh rpc        alleen de rechten op databasefuncties
+#   scripts/gates.sh sleutels   alleen de unieke sleutels achter elke upsert met onConflict
 #   scripts/gates.sh tsc        alleen typecheck
 #   scripts/gates.sh test       alleen tests
 #   scripts/gates.sh demo       alleen de detectorcontrole van de demo-scenario's (seed --check, geen database)
@@ -168,6 +169,23 @@ fi
 # niet dat er een policy op de goede kolom staat.
 if is_doel alles database rls; then
   stap rls-scheiding "$GRENS_TIMEOUT" node scripts/check-rls-scheiding.mjs || falen=$?
+fi
+
+# De breedte waar rls-scheiding de diepte doet: staat er op ELKE tabel in public RLS. Zonder RLS is
+# een tabel met de publieke sleutel te lezen en te wijzigen (Supabase geeft anon standaard alle
+# rechten), en rls-scheiding toetst alleen de tabellen die hij kent: zo stond agency_analysis_output
+# open zonder dat een poort het zag (migratie 114). Alleen lezen, slaat over (3) zonder sleutels.
+if is_doel alles database rls rls-aan; then
+  stap rls-aan "$RPC_TIMEOUT" node scripts/check-rls-aan.mjs || falen=$?
+fi
+
+# Heeft elke upsert met onConflict in de code een passende unieke sleutel in de database? Ook dit staat
+# in de DATABASE en niet in de code: bij de overzetting naar dit project kwamen vijftien sleutels niet
+# mee, en dan faalt elke schrijfactie met 42P10. De maandanalyse sloeg zo maandenlang stil zijn
+# voorbereide context niet op (supabase-onderzoek B1, migratie 116). Alleen lezen; slaat over (code 3)
+# zonder databasegegevens.
+if is_doel alles database sleutels; then
+  stap upsert-sleutels "$RPC_TIMEOUT" node scripts/check-upsert-sleutels.mjs || falen=$?
 fi
 
 if is_doel alles code tsc; then

@@ -3,7 +3,7 @@ import { getSupabase } from "@/lib/analysis/helpers";
 import { proposalSourceForSopType } from "@/lib/second-opinion/findings-to-hypotheses";
 import { decideTransition } from "@/lib/learning/hypothesis-status";
 import { beslisserVan } from "@/lib/learning/beslis-stempel";
-import { getAuthUser } from "@/lib/auth/server";
+import { getAuthUser, vereisKlantToegangUitBody } from "@/lib/auth/server";
 import { recordMemoryEvent } from "@/lib/memory/agency-memory-events";
 import type { MonthlyStructuredOutput, OperatingHypothesisTrace } from "@/lib/analysis/monthly-structured";
 import { supabaseForClient } from "@/lib/demo/server-supabase";
@@ -249,6 +249,10 @@ export async function POST(request: NextRequest) {
   if (!clientId || !action || !hypothesisId) {
     return Response.json({ error: "client_id, action en hypothesis_id zijn verplicht" }, { status: 400 });
   }
+  // De klant uit de body ziet de middleware niet. De hypothese wordt daarna binnen de context van
+  // DEZE klant gezocht, dus de klant toetsen dekt ook het hypothese-id.
+  const geweigerd = await vereisKlantToegangUitBody(request, "settings:write", clientId);
+  if (geweigerd) return geweigerd;
   if (!["accept", "reject"].includes(action)) {
     return Response.json({ error: "action moet accept of reject zijn" }, { status: 400 });
   }

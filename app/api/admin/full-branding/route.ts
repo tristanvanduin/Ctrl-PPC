@@ -3,7 +3,7 @@
 // klant zet dit voor zichzelf aan -- dit is precies waarom er geen zelfbedienings-toggle op de
 // eigen instellingenpagina staat, en met opzet geen klantnaam-check in de code (zie migratie 101).
 
-import { requireCapability } from "@/lib/auth/server";
+import { requireCapability, requireClientAccess } from "@/lib/auth/server";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 
 export async function GET(request: Request) {
@@ -26,16 +26,17 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const auth = await requireCapability("user:manage");
-  if (auth instanceof Response) return auth;
-
-  const admin = getSupabaseAdmin();
-  if (!admin) return Response.json({ error: "SUPABASE_SERVICE_ROLE_KEY ontbreekt server-side" }, { status: 500 });
-
   const body = await request.json().catch(() => null) as { clientId?: string; actief?: boolean } | null;
   if (!body?.clientId || typeof body.actief !== "boolean") {
     return Response.json({ error: "clientId en actief (boolean) zijn verplicht" }, { status: 400 });
   }
+  // Recht én klant: user:manage alleen liet de beheerder van elk bureau de branding van elke
+  // klant zetten. Een platformbeheerder heeft alle klanten in zijn scope en merkt hier niets van.
+  const auth = await requireClientAccess("user:manage", body.clientId);
+  if (auth instanceof Response) return auth;
+
+  const admin = getSupabaseAdmin();
+  if (!admin) return Response.json({ error: "SUPABASE_SERVICE_ROLE_KEY ontbreekt server-side" }, { status: 500 });
 
   const { error } = await admin
     .from("client_settings")

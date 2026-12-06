@@ -19,7 +19,9 @@
 //
 // ── HOE JE HEM DRAAIT ───────────────────────────────────────────────────────
 //
-//   npx next build && npx next start -p 3190     (eerst bouwen, zonder draaiende server)
+//   npx next build && O1_AUTH_ENFORCED=false npx next start -p 3190
+//   (eerst bouwen, zonder draaiende server; zonder de vlag geeft /api/analysis/pdf een 401,
+//   want dit script logt niet in: zie "Lokaal zonder login" in AGENTS.md)
 //   node scripts/check-pdf-kwaliteit.mjs
 //
 // Bewust NIET in scripts/gates.sh: heeft een draaiende server en echte demo-data nodig, en

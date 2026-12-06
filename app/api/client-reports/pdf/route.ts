@@ -10,6 +10,7 @@ import {
 } from "@/lib/progress/server";
 import { GESTART_DOOR_HANDMATIG } from "@/lib/progress/gestart-door";
 import { logger } from "@/lib/logger";
+import { vereisKlantToegangVoorRij } from "@/lib/auth/klanttoegang";
 
 /**
  * GET /api/client-reports/pdf?report_id=xxx&client_name=yyy
@@ -24,6 +25,11 @@ export async function GET(request: NextRequest) {
   const clientName = request.nextUrl.searchParams.get("client_name") || "Onbekend";
   const jobId = request.nextUrl.searchParams.get("job_id") || crypto.randomUUID();
   if (!reportId) return Response.json({ error: "report_id parameter vereist" }, { status: 400 });
+  // Het rapport-id staat in de querystring, de klant in de rij; de middleware ziet alleen het
+  // eerste. Zonder deze toets kon zelfs een meekijker met een bekend id een PDF laten maken en
+  // uploaden in de map van een andere klant. Hetzelfde recht als de middleware voor een GET.
+  const geweigerd = await vereisKlantToegangVoorRij(request, "client:read", supabase, "client_reports", reportId);
+  if (geweigerd) return geweigerd;
 
   const { data: report, error } = await supabase
     .from("client_reports")

@@ -17,6 +17,7 @@ import { isWriteOperation, policyFor, validateWrite, type WriteOperation } from 
 import { validateRead, readPolicyFor, type ReadFilter } from "@/lib/data-access/read-policy";
 import { leesFoutAntwoord } from "@/lib/data-access/lees-fout";
 import { beslisserVan, stempelBeslissing, type HuidigeStand } from "@/lib/learning/beslis-stempel";
+import { authAfgedwongen } from "@/lib/auth/afdwingen";
 
 /** De stand van precies een sprint_hypotheses-rij, of undefined als dat niet vast te stellen is. */
 async function huidigeHypotheseStand(match: Record<string, unknown> | undefined): Promise<HuidigeStand | undefined> {
@@ -28,8 +29,10 @@ async function huidigeHypotheseStand(match: Record<string, unknown> | undefined)
   return data[0] as HuidigeStand;
 }
 
+// Dezelfde beslissing als de middleware (lib/auth/afdwingen.ts): aan, behalve bij een expliciete
+// "false" buiten Vercel. Een lege of verkeerd getypte vlag liet deze route eerder open.
 function authEnforced(): boolean {
-  return process.env.O1_AUTH_ENFORCED === "true";
+  return authAfgedwongen();
 }
 
 interface Body {

@@ -3,6 +3,7 @@ import { getSupabase } from "@/lib/analysis/helpers";
 import { syncMerchantProductSnapshots } from "@/lib/api/merchant-products";
 import type { GoogleAdsCredentials } from "@/lib/api/google-ads";
 import { credentialsUitOmgeving } from "@/lib/tenancy/credentials";
+import { vereisKlantToegangUitBody } from "@/lib/auth/server";
 
 export const maxDuration = 300;
 
@@ -20,6 +21,9 @@ export async function POST(request: NextRequest) {
   } catch {
     return Response.json({ error: "Verwacht: { client_id }" }, { status: 400 });
   }
+  // Zelfde slot als de andere sync-routes: de klant komt uit de body, die ziet de middleware niet.
+  const geweigerd = await vereisKlantToegangUitBody(request, "sync:run", clientId);
+  if (geweigerd) return geweigerd;
 
   const result = await syncMerchantProductSnapshots({
     supabase,

@@ -9,6 +9,8 @@ import {
 } from "@/lib/api/meta-ads";
 import { vereisKlantToegangUitBody } from "@/lib/auth/server";
 import { supabaseForClient } from "@/lib/demo/server-supabase";
+import { getSupabaseAdmin } from "@/lib/supabase-admin";
+import { toegestaneMetaAccounts, vereisKlantToegangVoorMetaAccount } from "@/lib/auth/klanttoegang";
 
 function getCredentials(): MetaAdsCredentials | null {
   const accessToken = process.env.META_ADS_ACCESS_TOKEN;
@@ -58,11 +60,24 @@ export async function GET(request: NextRequest) {
   const startDate = searchParams.get("startDate") || "";
   const endDate = searchParams.get("endDate") || "";
 
+  // De cijfers komen met het platformtoken, en dat ziet accounts van elk bureau. De middleware
+  // toetst hier alleen client:read; welk account bij welke klant hoort weet alleen
+  // meta_connections. Zonder deze toets las elke ingelogde gebruiker de campagnecijfers van een
+  // klant van een ander bureau met alleen diens accountnummer (Supabase-veiligheidsonderzoek
+  // 5 december 2026, punt A3). Daarom vóór de switch, voor elke actie behalve de lijst, die
+  // hieronder per account gefilterd wordt.
+  if (action !== "accounts") {
+    const geweigerd = await vereisKlantToegangVoorMetaAccount("client:read", getSupabaseAdmin(), adAccountId);
+    if (geweigerd) return geweigerd;
+  }
+
   try {
     switch (action) {
-      case "accounts":
-        const accounts = await listAdAccounts(credentials);
-        return Response.json({ connected: true, accounts });
+      case "accounts": {
+        const zichtbaar = await toegestaneMetaAccounts("client:read", getSupabaseAdmin(), await listAdAccounts(credentials));
+        if (zichtbaar instanceof Response) return zichtbaar;
+        return Response.json({ connected: true, accounts: zichtbaar });
+      }
 
       case "account-monthly":
         const monthly = await getAccountMetricsByMonth(credentials, adAccountId, startDate, endDate);

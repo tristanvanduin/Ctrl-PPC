@@ -35,6 +35,7 @@ import { supabaseForClient } from "@/lib/demo/server-supabase";
 import { credentialsUitOmgeving } from "@/lib/tenancy/credentials";
 import { verbruikCredit, controleerSaldo } from "@/lib/analysis/credit-costs";
 import { vereisKlantToegangUitBody } from "@/lib/auth/server";
+import { klantIdVanGoogleKlant } from "@/lib/auth/klanttoegang";
 
 export const maxDuration = 300; // 5 minutes for full analysis with many batches
 
@@ -143,6 +144,15 @@ export async function POST(request: NextRequest) {
   // draait LLM-calls, verbruikt credits en schrijft in search_term_analysis en de wachtrij.
   const geweigerd = await vereisKlantToegangUitBody(request, "analysis:run", clientId);
   if (geweigerd) return geweigerd;
+
+  // Het klantnummer hoort bij de getoetste klant. De toets hierboven gaat over client_id, maar de
+  // Google Ads-data komt met customerId onder de MCC-koppeling van het platform: zonder deze regel
+  // las wie één klant mocht, met een vrij nummer de zoektermen, advertentieteksten en zoekwoorden
+  // van elk account onder de MCC, op kosten van zijn eigen credit (Supabase-veiligheidsonderzoek
+  // 5 december 2026, punt A3). De browser stuurt googleKlantnummer(client_id); dat blijft werken.
+  if (klantIdVanGoogleKlant(String(customerId)) !== clientId) {
+    return Response.json({ error: "Onvoldoende rechten" }, { status: 403 });
+  }
 
   try {
     const analysisDate = fmt(new Date());

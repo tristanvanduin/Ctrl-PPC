@@ -10,6 +10,7 @@ import {
   updateProgressPhase,
 } from "@/lib/progress/server";
 import { GESTART_DOOR_HANDMATIG } from "@/lib/progress/gestart-door";
+import { vereisKlantToegangVoorRij } from "@/lib/auth/klanttoegang";
 
 /**
  * GET /api/second-opinion/pdf?run_id=xxx&client_name=yyy
@@ -25,6 +26,10 @@ export async function GET(request: NextRequest) {
   const clientName = request.nextUrl.searchParams.get("client_name") || "Onbekend";
   const jobId = request.nextUrl.searchParams.get("job_id") || crypto.randomUUID();
   if (!runId) return Response.json({ error: "run_id parameter vereist" }, { status: 400 });
+  // Zoals bij de rapport-PDF: het run-id staat in de querystring, de klant in de rij. Eerst de
+  // klant van de run, dan pas renderen en uploaden in zijn map.
+  const geweigerd = await vereisKlantToegangVoorRij(request, "insight:performance", supabase, "second_opinion_runs", runId);
+  if (geweigerd) return geweigerd;
 
   // Fetch the run
   const { data: run, error } = await supabase

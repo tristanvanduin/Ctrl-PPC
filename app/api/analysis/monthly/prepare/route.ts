@@ -4,6 +4,7 @@ import {
   buildPreparedContextRow,
   savePreparedContext,
 } from "@/lib/analysis/monthly-prepared-context";
+import { vereisKlantToegangUitBody } from "@/lib/auth/server";
 
 export async function POST(request: NextRequest) {
   const supabase = getSupabase();
@@ -20,6 +21,10 @@ export async function POST(request: NextRequest) {
   if (!clientId) {
     return Response.json({ error: "client_id is verplicht" }, { status: 400 });
   }
+  // De klant uit de body ziet de middleware niet; zonder deze toets kon iemand de voorbereide
+  // context van een ander bureau overschrijven. Het CRON_SECRET (de geplande maandrun) gaat door.
+  const geweigerd = await vereisKlantToegangUitBody(request, "analysis:run", clientId);
+  if (geweigerd) return geweigerd;
 
   try {
     const { prepared } = await buildPreparedContextRow(supabase, clientId);

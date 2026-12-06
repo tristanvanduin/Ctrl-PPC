@@ -306,7 +306,10 @@ async function main() {
     // Zonder database en zonder sessie-omgeving: de route kan dan alleen de demovoorbeelden geven
     // (of weigeren), en deze test raakt geen netwerk.
     const bewaard = { ...process.env };
-    for (const k of ["NEXT_PUBLIC_SUPABASE_URL", "SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY", "NEXT_PUBLIC_SUPABASE_ANON_KEY", "O1_AUTH_ENFORCED", "CRON_SECRET"]) delete process.env[k];
+    for (const k of ["NEXT_PUBLIC_SUPABASE_URL", "SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY", "NEXT_PUBLIC_SUPABASE_ANON_KEY", "O1_AUTH_ENFORCED", "CRON_SECRET", "VERCEL", "VERCEL_ENV"]) delete process.env[k];
+    // Zonder vlag staat de controle sinds december 2026 AAN (lib/auth/afdwingen.ts); de stand
+    // zonder controle is nu de expliciete lokale uitzondering.
+    process.env.O1_AUTH_ENFORCED = "false";
     const vraag = async (query: string, kop: Record<string, string> = {}) => {
       const url = new URL(`http://x/api/overzicht/logboek${query}`);
       const res = await route.GET(new NextRequest(url, { headers: kop }));

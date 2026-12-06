@@ -279,10 +279,18 @@ export async function syncMerchantProductSnapshots(opts: {
       return true;
     });
 
-    if (filteredRows.length > 0) {
+    // Eén rij per offer_id: hetzelfde product kan in meerdere feeds of talen staan, en zonder filter
+    // in de config komt het dan meerdere keren terug. Twee rijen met dezelfde sleutel in één upsert
+    // geven fout 21000 ("cannot affect row a second time"). De eerste wint; dat is de volgorde
+    // van de API, net zo willekeurig als vóór de sleutel bestond.
+    const perOffer = new Map<string, MerchantProductSnapshot>();
+    for (const row of filteredRows) if (!perOffer.has(row.offer_id)) perOffer.set(row.offer_id, row);
+    const uniekeRows = [...perOffer.values()];
+
+    if (uniekeRows.length > 0) {
       const { error } = await supabase
         .from("merchant_product_snapshots")
-        .upsert(filteredRows, {
+        .upsert(uniekeRows, {
           onConflict: "client_id,account_id,offer_id",
           ignoreDuplicates: false,
         });

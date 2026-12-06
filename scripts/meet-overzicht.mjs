@@ -2,7 +2,8 @@
 // 2026 (bouwplan-overzicht-dynamisch.md): elke fase wordt met dit script vóór en na gemeten.
 //
 // Gebruik (eerst bouwen, dan een server, nooit bouwen onder een draaiende server; zie AGENTS.md):
-//   npx next build && npx next start -p 3190
+//   npx next build && O1_AUTH_ENFORCED=false npx next start -p 3190
+//   (zonder de vlag meet je de inlogpagina: dit script logt niet in, zie AGENTS.md)
 //   FASE=0-nulmeting node scripts/meet-overzicht.mjs
 //
 // Omgeving: BASIS_URL (http://localhost:3190), DEMO_CLIENT (demo-greentech), FASE (label in de

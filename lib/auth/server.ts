@@ -1,7 +1,7 @@
 // =====================================================================
 // Server-side guards voor route-handlers. LIVE-ONGETEST: sessie-cookies en de rol-lookup
 // zijn pas tegen een echte Supabase-omgeving te verifieren. De centrale enforcement zit in
-// middleware.ts (achter de O1_AUTH_ENFORCED-flag); deze helpers zijn voor fijnmazige checks
+// middleware.ts (achter authAfgedwongen() uit ./afdwingen); deze helpers zijn voor fijnmazige checks
 // binnen routes — met name de scope-check, want het beurs-id staat vaak in de body en die
 // kan de middleware niet lezen zonder de stream op te eten.
 // =====================================================================
@@ -13,6 +13,7 @@ import {
   type Capability, type ClientScope, type Role,
 } from "./roles";
 import { bepaalScope } from "./scope";
+import { authAfgedwongen } from "./afdwingen";
 
 export interface AuthUser {
   id: string;
@@ -103,10 +104,9 @@ export async function requireClientAccess(
  * Recht + scope voor routes die het beurs-id uit de BODY halen, als één aanroep die bij een
  * weigering een Response geeft en anders null. Drie uitkomsten, in deze volgorde:
  *
- *   1. O1_AUTH_ENFORCED staat niet aan → doorlaten. DEZELFDE schakelaar als middleware.ts:
- *      de toegangscontrole gaat in één bewuste WL.3-stap aan, niet half — route-checks die
- *      eerder aangaan dan de poortwachter zouden de activatievolgorde uit de middleware-kop
- *      stilzwijgend omdraaien.
+ *   1. De toegangscontrole wordt niet afgedwongen (authAfgedwongen(): alleen bij een expliciete
+ *      O1_AUTH_ENFORCED=false buiten Vercel) → doorlaten. DEZELFDE beslissing als middleware.ts,
+ *      zodat de route en de poortwachter nooit uit elkaar lopen.
  *   2. Het verzoek draagt het CRON_SECRET als Bearer → doorlaten. Interne server-naar-
  *      server-aanroepen (app/api/cron/trigger-sops fetcht de analyse-routes op de eigen
  *      origin) hebben geen browsersessie; dit is hetzelfde fail-closed geheim waarmee de
@@ -119,7 +119,7 @@ export async function vereisKlantToegangUitBody(
   capability: Capability,
   clientId: string | null | undefined,
 ): Promise<Response | null> {
-  if (process.env.O1_AUTH_ENFORCED !== "true") return null;
+  if (!authAfgedwongen()) return null;
   const cronSecret = process.env.CRON_SECRET;
   if (cronSecret && request.headers.get("authorization") === `Bearer ${cronSecret}`) return null;
   const auth = await requireClientAccess(capability, clientId);

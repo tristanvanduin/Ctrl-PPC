@@ -8,6 +8,8 @@ import {
   type GoogleAdsCredentials,
 } from "@/lib/api/google-ads";
 import { credentialsUitOmgeving } from "@/lib/tenancy/credentials";
+import { vereisKlantToegangUitBody } from "@/lib/auth/server";
+import { klantIdVanGoogleKlant } from "@/lib/auth/klanttoegang";
 
 
 export async function GET(request: NextRequest) {
@@ -24,6 +26,14 @@ export async function GET(request: NextRequest) {
   const customerId = searchParams.get("customerId") || "";
   const startDate = searchParams.get("startDate") || "";
   const endDate = searchParams.get("endDate") || "";
+
+  // De acties met een klantnummer lezen één account; dat nummer is een klant (gads-<nummer>) die
+  // de middleware niet herkent. status en customers dragen geen klantnummer en blijven zoals ze
+  // waren.
+  if (action !== "status" && action !== "customers") {
+    const geweigerd = await vereisKlantToegangUitBody(request, "client:read", customerId ? klantIdVanGoogleKlant(customerId) : null);
+    if (geweigerd) return geweigerd;
+  }
 
   try {
     switch (action) {

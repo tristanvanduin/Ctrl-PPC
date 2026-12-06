@@ -21,6 +21,8 @@ import { kanaalMaandenUitDagen, dagbronSelect, blendMonthly } from "@/lib/analys
 import { addDays, today } from "@/lib/reporting-date";
 import { lastCompleteMonth } from "@/lib/period/period-range";
 import { rapportVenster } from "@/lib/client-reports/rapport-venster";
+import { vereisKlantToegangUitBody } from "@/lib/auth/server";
+import { vereisKlantToegangVoorRij } from "@/lib/auth/klanttoegang";
 
 export const maxDuration = 120;
 
@@ -216,6 +218,11 @@ export async function POST(request: NextRequest) {
   } catch {
     return Response.json({ error: "Verwacht: { client_id, client_name }" }, { status: 400 });
   }
+  // De klant komt uit de body, en die ziet de middleware niet. Zonder deze toets kon elke
+  // gebruiker met het recht een rapport laten maken (en betalen) voor een klant van een ander
+  // bureau, met de service-rol erachter.
+  const geweigerd = await vereisKlantToegangUitBody(request, "settings:write", clientId);
+  if (geweigerd) return geweigerd;
 
   try {
     await createProgressJob(supabase, {
@@ -1149,6 +1156,10 @@ export async function PATCH(request: NextRequest) {
   } catch {
     return Response.json({ error: "Verwacht: { report_id }" }, { status: 400 });
   }
+  // Alleen een rapport-id: de klant staat in de rij. Eerst die opzoeken en daarop toetsen, anders
+  // kon wie een id kende het rapport van een ander bureau overschrijven.
+  const geweigerd = await vereisKlantToegangVoorRij(request, "settings:write", supabase, "client_reports", reportId);
+  if (geweigerd) return geweigerd;
 
   const updates: Record<string, unknown> = {};
   if (sections) updates.sections = sections;

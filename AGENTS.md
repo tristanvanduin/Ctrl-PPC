@@ -84,7 +84,7 @@ bewust niet in `scripts/gates.sh`: hij heeft een draaiende server en een browser
 poorten moeten snel blijven. Draai hem na opmaakwerk aan kaarten en rasters:
 
 ```
-npx next build && npx next start -p 3190     # eerst bouwen, zonder draaiende server
+npx next build && O1_AUTH_ENFORCED=false npx next start -p 3190     # eerst bouwen, zonder draaiende server
 node scripts/check-kaartoverloop.mjs
 ```
 
@@ -135,6 +135,24 @@ Wie een poort toevoegt die soms niet kan draaien: gebruik `slaOver(naam, reden)`
 en roep `slaOver` pas na de `finally` aan: `process.exit` slaat de `finally` over, en zo bleef bij een
 mislukte login een proefgebruiker met een echte rol in de database staan.
 
+## Lokaal zonder login: `O1_AUTH_ENFORCED=false`
+
+De toegangscontrole staat altijd aan (`lib/auth/afdwingen.ts`), ook als de vlag leeg is. De enige
+uitzondering is precies `O1_AUTH_ENFORCED=false` buiten Vercel. De browserpoorten (rookproef,
+cijfercontrole, kaartoverloop) en de meetscripts `check-pdf-kwaliteit.mjs` en `meet-overzicht.mjs`
+loggen niet in. Zet de vlag dus op de lokale server, anders eindigt elke pagina op `/login` en geeft
+elke API-route een 401 (wat bij de PDF-controle leest als een kapotte route). Dat geldt voor elk
+`npx next start -p 3190` hieronder:
+
+```
+O1_AUTH_ENFORCED=false npx next start -p 3190     # of in .env.local
+```
+
+Een `.env.local` uit `vercel env pull` bevat `VERCEL="1"` en `VERCEL_ENV="development"`, en met een
+van beide telt `false` niet: haal beide regels weg. De proefbank en `score-evaluatieset.mjs --vers` hebben de vlag niet nodig: zij sturen het
+CRON_SECRET mee. Ontbreekt de Supabase-configuratie, dan geeft de middleware een 503 op elk beveiligd
+pad (behalve met `false`).
+
 ## De browser-rookproef
 
 `scripts/rookproef.mjs` opent op 390 px elke hoofdpagina van de demo-klant: Vandaag, Portfolio,
@@ -148,7 +166,7 @@ een merge. tsc, de tests en de build zien geen van deze fouten: een renderfout i
 de hele klantpagina onderuit terwijl alles groen stond.
 
 ```
-npx next build && npx next start -p 3190      # eerst bouwen, zonder draaiende server
+npx next build && O1_AUTH_ENFORCED=false npx next start -p 3190      # eerst bouwen, zonder draaiende server
 node scripts/rookproef.mjs                     # of scripts/gates.sh browser
 node scripts/rookproef.mjs --zelftest          # alleen de zelftest, geen server nodig
 ALLEEN="nieuw kanaal" node scripts/rookproef.mjs   # alleen pagina's waarvan de naam dit bevat

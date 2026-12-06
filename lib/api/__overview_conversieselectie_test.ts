@@ -23,6 +23,11 @@ delete process.env.GOOGLE_ADS_MANAGER_CUSTOMER_ID;
 process.env.NEXT_PUBLIC_SUPABASE_URL = "http://sb.invalid";
 process.env.SUPABASE_URL = "http://sb.invalid";
 process.env.SUPABASE_SERVICE_ROLE_KEY = "k";
+// De route filtert de klantnummers op de scope van de gebruiker (lib/auth/klanttoegang.ts); deze
+// test gaat over de conversieselectie en draait zonder sessie, dus zonder afdwinging.
+process.env.O1_AUTH_ENFORCED = "false";
+delete process.env.VERCEL;
+delete process.env.VERCEL_ENV;
 
 let passed = 0, failed = 0;
 function check(label: string, cond: boolean, detail = ""): void {

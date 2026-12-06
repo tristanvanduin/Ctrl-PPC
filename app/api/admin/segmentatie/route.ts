@@ -17,8 +17,19 @@
 // resolution=merge-duplicates alleen de kolommen toe die in de payload staan. Zie ook
 // saveClientSettings in lib/client-settings.ts, dat wél de volledige rij schrijft omdat het per
 // klant alle velden in de hand heeft; hier is dat expliciet niet de bedoeling.
+//
+// ── ALLEEN DE KLANTEN IN DE SCOPE ───────────────────────────────────────────
+//
+// "Platformbreed" gold voor de service role, maar de rechten zijn settings:write (en user:manage
+// in de middleware), en die heeft elke bureaubeheerder. GET gaf daardoor de klanten van alle
+// bureaus terug en POST schreef de segmentatie (die de benchmarks stuurt) van elke klant die je
+// noemde (Supabase-veiligheidsonderzoek 5 december 2026, punt A3). Nu toetst elke rij aan de
+// scope van de gebruiker: de platformbeheerder (ALL_CLIENTS) houdt alles, een bureaubeheerder
+// ziet en schrijft zijn eigen klanten. Eén rij buiten de scope weigert de hele upsert, niet
+// alleen die rij: een half doorgevoerde bulkwijziging is lastiger te zien dan een 403.
 
 import { requireCapability } from "@/lib/auth/server";
+import { canAccessClient } from "@/lib/auth/roles";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { BEDRIJFSMODELLEN, normaliseerNiche, type Bedrijfsmodel } from "@/lib/benchmark/segment";
 
@@ -50,6 +61,7 @@ export async function GET() {
   );
 
   const rijen = (accounts ?? [])
+    .filter((a) => canAccessClient(auth.scope, String(a.client_id)))
     .map((a) => {
       const s = perKlant.get(String(a.client_id));
       const agencyId = a.agency_id ? String(a.agency_id) : null;
@@ -86,6 +98,9 @@ export async function POST(request: Request) {
   const upsertRijen: Record<string, unknown>[] = [];
   for (const r of invoer) {
     if (!r.clientId) return Response.json({ error: "clientId ontbreekt in een rij" }, { status: 400 });
+    if (!canAccessClient(auth.scope, r.clientId)) {
+      return Response.json({ error: "Onvoldoende rechten" }, { status: 403 });
+    }
     if (r.bedrijfsmodel != null && !GELDIGE_MODELLEN.has(r.bedrijfsmodel)) {
       return Response.json({ error: `onbekend bedrijfsmodel: ${r.bedrijfsmodel}` }, { status: 400 });
     }

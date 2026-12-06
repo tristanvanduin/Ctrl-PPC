@@ -9,14 +9,19 @@
 import { getSupabase } from "@/lib/analysis/helpers";
 import { fetchGa4Dataset, type Ga4SupabaseLike } from "@/lib/ga4/data-access";
 import { buildGa4TrackingSignals } from "@/lib/ga4/signals";
+import { toegestaneKlanten } from "@/lib/auth/klanttoegang";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(req: Request): Promise<Response> {
   const url = new URL(req.url);
   const raw = url.searchParams.get("clientIds") ?? "";
-  const clientIds = raw.split(",").map((s) => s.trim()).filter(Boolean).slice(0, 100);
-  if (clientIds.length === 0) return Response.json({ clients: [] });
+  const gevraagd = raw.split(",").map((s) => s.trim()).filter(Boolean).slice(0, 100);
+  if (gevraagd.length === 0) return Response.json({ clients: [] });
+  // clientIds (meervoud) toetst de middleware niet. Filteren en niet weigeren: de feed stuurt de
+  // klantenlijst die hij heeft, en een klant buiten de scope levert dan gewoon geen signalen.
+  const clientIds = await toegestaneKlanten("client:read", gevraagd);
+  if (clientIds instanceof Response) return clientIds;
 
   const supabase = getSupabase() as unknown as Ga4SupabaseLike | null;
 

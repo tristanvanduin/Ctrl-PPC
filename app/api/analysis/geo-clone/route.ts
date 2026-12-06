@@ -18,6 +18,7 @@ import type { CampaignMonthlyRow } from "@/lib/fair/geo-clone-aggregate";
 import { saveProposalsReplacingPending, type SprintHypothesisRow } from "@/lib/second-opinion/findings-to-hypotheses";
 import { today } from "@/lib/reporting-date";
 import { supabaseForClient } from "@/lib/demo/server-supabase";
+import { vereisKlantToegangUitBody } from "@/lib/auth/server";
 
 const SOP_TYPE = "geo_clone";
 const sectionFor = (geoClone: string) => `geo_clone_${geoClone.toLowerCase()}_v1`;
@@ -196,6 +197,10 @@ export async function POST(request: NextRequest) {
   } catch { /* onder afgehandeld */ }
   if (!params) return Response.json({ error: "client_id en geo_clone zijn verplicht" }, { status: 400 });
   const { clientId, geoClone } = params;
+  // De klant uit de body: zonder deze toets kon iemand de geo-clone-analyse en de voorstellen van
+  // een klant van een ander bureau overschrijven.
+  const geweigerd = await vereisKlantToegangUitBody(request, "analysis:run", clientId);
+  if (geweigerd) return geweigerd;
 
   const run = await runGeoCloneAnalysis(supabase, clientId, geoClone);
   if ("error" in run) return Response.json({ error: run.error }, { status: run.status });

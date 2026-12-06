@@ -1,12 +1,19 @@
 // =====================================================================
-// Centrale toegangscontrole. VEILIG TE MERGEN: zonder O1_AUTH_ENFORCED=true is dit een
-// pass-through en verandert er niets aan de app. De activatie is een bewuste WL.3-stap,
-// gecoordineerd met migratie 001 en 032 (user_roles, user_clients plus de eerste
-// admin-seed) en 017 (RLS-lockdown). Sessies, cookies, redirects en de lookups zijn
-// inmiddels wél getest tegen de echte productie-Supabase (masterplan 15.7): publieke
-// paden blijven publiek, beveiligde paden redirecten, eigen-bureau-toegang wordt
-// toegelaten, andere-bureau-toegang geweigerd. O1_AUTH_ENFORCED=true staat desondanks nog
-// NIET in productie -- dat vergt Vercel-toegang die deze sessie niet heeft.
+// Centrale toegangscontrole. Staat ALTIJD aan; of hij afgedwongen wordt beslist alleen
+// authAfgedwongen() uit lib/auth/afdwingen.ts. De enige uitzondering is O1_AUTH_ENFORCED=false
+// buiten Vercel, voor lokaal werk en de browserpoorten tegen localhost. Op Vercel (productie en
+// Preview) telt "false" niet en hoeft de vlag dus niet gezet te worden; een leeg of verkeerd
+// getypte vlag laat de controle aan. Tot december 2026 was het omgekeerd: alleen precies "true"
+// zette hem aan, en een vergeten vlag maakte van elke API-route een open doorgang met de
+// service-rol (Supabase-onderzoek, punt A5).
+//
+// Sessies, cookies, redirects en de lookups zijn getest tegen de echte productie-Supabase
+// (masterplan 15.7): publieke paden blijven publiek, beveiligde paden redirecten,
+// eigen-bureau-toegang wordt toegelaten, andere-bureau-toegang geweigerd.
+//
+// Ontbreekt de Supabase-configuratie, dan is er niets om tegen te toetsen: beveiligde paden
+// krijgen dan een 503 in plaats van doorgelaten te worden. Publieke paden, cron en het
+// CRON_SECRET gaan daarvoor al door.
 //
 // De scope-check hier dekt het beurs-id in de querystring en in het paginapad. Staat het in
 // een request-body, dan kan de middleware er niet bij zonder de stream op te eten; die
@@ -48,6 +55,7 @@ import {
   isPublicPath, isCronPath, capabilityForApi, can, canAccessClient, clientIdsUitVerzoek,
 } from "@/lib/auth/roles";
 import { bepaalScope } from "@/lib/auth/scope";
+import { authAfgedwongen } from "@/lib/auth/afdwingen";
 
 export async function middleware(request: NextRequest) {
   // De www/non-www- en .nl->.com-doorverwijzing stond hier tot een productie-uitval met
@@ -56,7 +64,7 @@ export async function middleware(request: NextRequest) {
   // hoort nu op precies één plek te staan, niet op twee die elkaar kunnen tegenspreken.
   // lib/domein.ts en lib/__domein_test.ts zijn om dezelfde reden verwijderd.
 
-  if (process.env.O1_AUTH_ENFORCED !== "true") return NextResponse.next();
+  if (!authAfgedwongen()) return NextResponse.next();
 
   const { pathname } = request.nextUrl;
   if (isPublicPath(pathname)) return NextResponse.next();
@@ -79,10 +87,17 @@ export async function middleware(request: NextRequest) {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
   if (!supabaseUrl || !supabaseAnonKey) {
-    // Enforcement zonder configuratie kan niet; expliciet loggen en doorlaten zodat een
-    // misconfiguratie de app niet onzichtbaar plat legt.
-    console.error("[middleware] O1_AUTH_ENFORCED staat aan maar Supabase-env ontbreekt");
-    return NextResponse.next();
+    // Zonder configuratie is er geen sessie te toetsen. Doorlaten betekende hier: elke
+    // API-route open met de service-rol, en dat valt niet op omdat alles gewoon werkt. Een 503
+    // valt wel op, en zegt dat het aan de omgeving ligt en niet aan de gebruiker.
+    console.error("[middleware] toegangscontrole staat aan maar de Supabase-configuratie ontbreekt; 503");
+    if (pathname.startsWith("/api/")) {
+      return NextResponse.json({ error: "Toegangscontrole niet geconfigureerd" }, { status: 503 });
+    }
+    return new NextResponse("Tijdelijk niet beschikbaar: de toegangscontrole is niet geconfigureerd.", {
+      status: 503,
+      headers: { "content-type": "text/plain; charset=utf-8" },
+    });
   }
 
   let response = NextResponse.next({ request });

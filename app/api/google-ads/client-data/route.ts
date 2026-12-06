@@ -27,6 +27,8 @@ import {
 } from "@/lib/api/adapter";
 import { credentialsUitOmgeving } from "@/lib/tenancy/credentials";
 import { standaardJaardoel } from "@/lib/analysis/standaard-jaardoel";
+import { vereisKlantToegangUitBody } from "@/lib/auth/server";
+import { klantIdVanGoogleKlant } from "@/lib/auth/klanttoegang";
 
 
 /**
@@ -43,6 +45,10 @@ export async function GET(request: NextRequest) {
   // route door naar de credentials-controle en kwam er een 500 uit: "de server is stuk",
   // terwijl het verzoek zelf niet klopte.
   if (!demoCid) return Response.json({ error: "customerId is verplicht" }, { status: 400 });
+  // Het klantnummer IS een klant (gads-<nummer>), maar de middleware herkent het niet. Zonder
+  // deze toets las iedereen met een login de live cijfers van elk account onder de MCC.
+  const geweigerd = await vereisKlantToegangUitBody(request, "client:read", klantIdVanGoogleKlant(demoCid));
+  if (geweigerd) return geweigerd;
   // Demoklanten (GreenTech en de geo-clones): Google uit de geseede database, zonder Google Ads te
   // bellen. Dezelfde database waaruit Meta, LinkedIn en Microsoft in de KPI-band komen (/api/data,
   // service role) -- niet de demo-mock van supabaseForClient, want dan telde de band weer twee

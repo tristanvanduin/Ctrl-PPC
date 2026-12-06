@@ -36,6 +36,7 @@ import {
   type Beurt, type Campagneregel, type Hypotheseregel, type Maandregel,
 } from "@/lib/chat/context";
 import { logger } from "@/lib/logger";
+import { vereisKlantToegangUitBody } from "@/lib/auth/server";
 
 export const maxDuration = 60;
 
@@ -119,6 +120,11 @@ export async function GET(request: NextRequest) {
   const clientId = request.nextUrl.searchParams.get("client_id");
   const sessionId = request.nextUrl.searchParams.get("session_id");
   if (!clientId) return Response.json({ error: "client_id ontbreekt" }, { status: 400 });
+  // client_id in de querystring toetst de middleware ook al; hier nog eens, omdat het gesprek
+  // hieronder op DEZE klant wordt nagekeken en die toets dan niet van de naam van een
+  // queryparameter in een ander bestand mag afhangen.
+  const geweigerd = await vereisKlantToegangUitBody(request, "client:read", clientId);
+  if (geweigerd) return geweigerd;
 
   const bureau = await zoekBureau(clientId);
   if (!bureau) return Response.json({ error: "Onbekende klant" }, { status: 404 });
@@ -130,11 +136,12 @@ export async function GET(request: NextRequest) {
   if (!db) return Response.json({ error: "Supabase niet geconfigureerd" }, { status: 500 });
 
   if (sessionId) {
-    // De sessie eerst nakijken op bureau: zonder die controle kan iemand met een gegokt
-    // sessie-id de berichten van een ander bureau opvragen.
+    // De sessie eerst nakijken op bureau EN klant. client_id in de querystring toetst de
+    // middleware, maar het gesprek is een rij met een eigen klant: alleen het bureau vergelijken
+    // liet een gebruiker met één klant de gesprekken over de andere klanten van zijn bureau lezen.
     const { data: sessie } = await db
-      .from("chat_sessions").select("id, agency_id").eq("id", sessionId).maybeSingle();
-    if (!sessie || String(sessie.agency_id) !== bureau.agencyId) {
+      .from("chat_sessions").select("id, agency_id, client_id").eq("id", sessionId).maybeSingle();
+    if (!sessie || String(sessie.agency_id) !== bureau.agencyId || String(sessie.client_id) !== clientId) {
       return Response.json({ error: "Gesprek niet gevonden" }, { status: 404 });
     }
     const { data: berichten } = await db
@@ -169,6 +176,10 @@ export async function POST(request: NextRequest) {
   const vraag = String(body.bericht ?? "").trim();
   if (!clientId) return Response.json({ error: "client_id ontbreekt" }, { status: 400 });
   if (!vraag) return Response.json({ error: "Leeg bericht" }, { status: 400 });
+  // De klant uit de body ziet de middleware niet. Zonder deze toets kon iedereen met het recht
+  // chatten (op kosten van, en met de cijfers van) een klant van een ander bureau.
+  const geweigerd = await vereisKlantToegangUitBody(request, "settings:write", clientId);
+  if (geweigerd) return geweigerd;
   if (vraag.length > MAX_VRAAG) {
     return Response.json({ error: `Bericht is te lang (max ${MAX_VRAAG} tekens)` }, { status: 400 });
   }
@@ -190,9 +201,11 @@ export async function POST(request: NextRequest) {
   let historie: Beurt[] = [];
 
   if (sessionId) {
+    // Het gesprek moet bij deze klant horen, niet alleen bij dit bureau: anders kwam de
+    // geschiedenis van een gesprek over een andere klant mee als context.
     const { data: sessie } = await db
-      .from("chat_sessions").select("id, agency_id").eq("id", sessionId).maybeSingle();
-    if (!sessie || String(sessie.agency_id) !== bureau.agencyId) {
+      .from("chat_sessions").select("id, agency_id, client_id").eq("id", sessionId).maybeSingle();
+    if (!sessie || String(sessie.agency_id) !== bureau.agencyId || String(sessie.client_id) !== clientId) {
       return Response.json({ error: "Gesprek niet gevonden" }, { status: 404 });
     }
     const { data: eerder } = await db
