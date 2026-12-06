@@ -86,8 +86,12 @@ export type Inspanning = "none" | "minimal" | "low" | "medium" | "high" | "xhigh
 export type Redeneren =
   /** `reasoning.effort`; `reserve` = tokens die bovenop het zichtbare antwoord vrij blijven. */
   | { soort: "inspanning"; inspanning: Inspanning; reserve: number }
-  /** `reasoning.max_tokens`: een vast denkbudget, bovenop het zichtbare antwoord. */
-  | { soort: "budget"; tokens: number };
+  /**
+   * `reasoning.max_tokens`: een denkbudget, bovenop het zichtbare antwoord. `marge` = extra ruimte
+   * bovenop het budget voor een model dat het budget als richtwaarde behandelt en erover gaat; die
+   * ruimte gaat NIET als denkbudget mee, alleen in max_tokens.
+   */
+  | { soort: "budget"; tokens: number; marge?: number };
 
 export interface ModelKeuze {
   /** OpenRouter-model-id. Alleen in dit bestand. */
@@ -142,8 +146,14 @@ const haiku = (redeneren: Redeneren): ModelKeuze => ({
   model: HAIKU, aanbieder: CLAUDE_AANBIEDER, redeneren, schattingUsdPer1M: HAIKU_PRIJS,
 });
 // Redeneren is bij dit model verplicht en kent geen "none"; een vast budget houdt het voorspelbaar.
+// Marge (maandmeting, 6 december 2026): het budget is voor dit model hooguit een richtwaarde. Op
+// stap 4 van de tweewekelijkse LinkedIn- en Microsoft-analyse liep het met 16.000 tokens in drie van
+// drie runs vol: afgekapt, drie pogingen, dan de terugval (10 minuten, 0,61 euro, de route boven
+// 600 s). Nagespeeld met meer ruimte dacht het 8.200 tot 17.900 tokens en schreef het 4.000 tot
+// 6.000 zichtbaar; alle runs slaagden (128-182 s, 0,17-0,28 dollar). 24.000 marge geeft 40.000 in
+// totaal: het zwaarste geval kost hooguit 0,40 dollar. Ruimte die niet gebruikt wordt, kost niets.
 const sonnet = (): ModelKeuze => ({
-  model: SONNET, aanbieder: CLAUDE_AANBIEDER, redeneren: { soort: "budget", tokens: 6000 }, schattingUsdPer1M: SONNET_PRIJS,
+  model: SONNET, aanbieder: CLAUDE_AANBIEDER, redeneren: { soort: "budget", tokens: 6000, marge: 24000 }, schattingUsdPer1M: SONNET_PRIJS,
 });
 // Redeneren is bij dit model verplicht (low, medium of high).
 const gemini = (inspanning: "low" | "medium" | "high", reserve: number): ModelKeuze => ({
@@ -335,7 +345,7 @@ export function niveauInstelling(niveau: Niveau, beleid: Databeleid): NiveauInst
 
 /** De tokens die bovenop het zichtbare antwoord vrij moeten blijven voor het redeneren. */
 export function redeneerruimte(keuze: Pick<ModelKeuze, "redeneren">): number {
-  return keuze.redeneren.soort === "budget" ? keuze.redeneren.tokens : keuze.redeneren.reserve;
+  return keuze.redeneren.soort === "budget" ? keuze.redeneren.tokens + (keuze.redeneren.marge ?? 0) : keuze.redeneren.reserve;
 }
 
 /** Alle model-id's in de registratie, zonder dubbelen. */

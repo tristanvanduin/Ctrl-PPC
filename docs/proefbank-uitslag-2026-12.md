@@ -6,7 +6,9 @@ Proef van 4 en 5 december 2026 op de demo-klant (demo-greentech). De vragen ware
 - onder welk databeleid;
 - of het beslismodel (zoektermen) en de geverifieerde cascade iets opleveren.
 
-De hele proef kostte werkelijk **€ 6,45**, uit `llm_usage`, binnen het budget van € 25:
+Op 6 december volgde een volledige demomaand, onder beide beleiden (zie "Een volledige demomaand").
+
+De proefbank kostte werkelijk **€ 6,45**, uit `llm_usage`. De maandmeting kostte € 5,70 (ook uit `llm_usage`), plus ~€ 0,78 aan vier losse naspeelaanroepen die niet in `llm_usage` staan. Samen ~€ 12,90, binnen het budget van € 25. De proefbank per model:
 
 | Model | Kosten |
 |---|---|
@@ -23,7 +25,8 @@ De opzet volgt AGENTS.md, onder "De proefbank": aanroepen vastgelegd uit volledi
 | onderdeel | advies | kern |
 |---|---|---|
 | zwaar | **Sonnet 5.5 houden** | Op de wekelijkse en tweewekelijkse zware stap is Sonnet duidelijk beter dan DeepSeek op max. Op de maandelijkse sprintplanning is er geen verschil. Haiku op high valt af. |
-| beleid | **Voorlopig safety retention houden** (besluit eigenaar) | Strikt is wel goedkoper en houdt geen gegevens vast. Maar onder strikt duurden de runs ongeveer twee keer zo lang, en de Microsoft-maandrun ging twee keer over de 600 s van de route. Eerst de doorlooptijd oplossen en een volledige run meten, dan pas omschakelen. |
+| beleid | **Safety retention houden** (besluit eigenaar, bevestigd door de maandmeting) | Strikt houdt geen gegevens vast en is ~25% goedkoper. Maar in de volledige maand duurde elke run onder strikt anderhalf tot twee keer zo lang, ging de Microsoft-maandrun weer over de 600 s van de route (647 s), en keurde de kwaliteitspoort de Google-maandrun af. Onder safety retention bleef alles onder de 600 s, behalve de twee runs met de fout hieronder. |
+| zwaar, ruimte | **Marge van 24.000 tokens bovenop het denkbudget** (doorgevoerd) | Het zware model behandelt zijn denkbudget als richtwaarde. Op stap 4 van tweewekelijks LinkedIn en Microsoft liep het in 3 van 3 runs vol, onder beide beleiden. Zie "Een volledige demomaand". |
 | midden onder strikt | **DeepSeek houden, Haiku blijft terugval** (registratie ongewijzigd) | Haiku vond in de eerste rondes evenveel of meer (39 tegen 36 gevonden over zes sets), maar breekt reproduceerbaar af op biweekly stap 2, ook met een vast denkbudget (zie onder). Een hoofdmodel dat een stap structureel niet afmaakt, valt af. |
 | midden onder safety retention | Gemini 3.7 Flash, **geen aangetoond kwaliteitsverschil** | Op twee Google-sets vond Gemini evenveel als Haiku (weekly) of het minst (biweekly), met 0 tot 3 vals. DeepSeek vond meer, maar kreeg op weekly een nieuw vals scenario (S11). Dat zijn twee sets, dus ruis. Gemini is 3 tot 5 keer sneller per stap. |
 | licht | niet vergeleken | Alleen de zoektermtaak is gemeten (zie onder). |
@@ -107,33 +110,69 @@ De besparing komt bijna helemaal van de twee zware vrije-tekststappen die op lic
 
 Uitlaten is voorzichtig. Of de lichte tekst op die zware stappen slechter leest, is niet gemeten: de blinde lezing vergeleek Sonnet met DeepSeek op max, niet met het lichte model. Het controlecriterium (alleen getallen uit de invoer, beantwoordt de vraag) ziet schrijfkwaliteit niet. Wie de cascade wil, meet eerst die twee stappen blind.
 
+## Een volledige demomaand (6 december)
+
+Per beleid op een verse lokale server (`LLM_DATABELEID`), per kanaal na elkaar: wekelijks, tweewekelijks en maandelijks, voor Google, Meta, LinkedIn en Microsoft. Daarna de synthese. Elke run één keer, en nooit twee tegelijk. De kosten komen uit `llm_usage`, de duur uit `generation_jobs`.
+
+**Doorlooptijd in seconden**
+
+| Run | Safety retention | Strikt |
+|---|---|---|
+| Wekelijks | 130 tot 162 | 229 tot 268 |
+| Tweewekelijks, Google en Meta | 189 en 191 | 264 en 369 |
+| Tweewekelijks, LinkedIn en Microsoft | **833** en 587 (fout, zie onder) | **973** en **894** (fout) |
+| Maandelijks | 148 tot 251 | 292 tot **647**; Google afgekeurd |
+
+Op Vercel stopt een analyse-route bij 600 s; vetgedrukt komt daar overheen.
+
+**De fout: het zware model liep vol.** Stap 4 van tweewekelijks LinkedIn en Microsoft draait op zwaar. In alle drie de runs (strikt LinkedIn en Microsoft, safety retention LinkedIn) kapte het zware model af op max_tokens, één keer met 0 tekens zichtbaar. Daarna volgden drie pogingen en de terugval op DeepSeek op max: ~10 minuten en ~€ 0,61 voor die ene stap. Ook de tweede keer onder safety retention (Microsoft, 587 s) draaide de terugval.
+
+- **Oorzaak.** Max_tokens was 10.000 zichtbaar plus 6.000 denkbudget. Nagespeeld met dezelfde prompt dacht het model 8.208, 11.257, 11.927 en 17.898 tokens. Het budget is voor dit model dus een richtwaarde.
+- **Reparatie.** Er is een `marge` van 24.000 bovenop het budget, alleen in max_tokens en niet in het denkbudget (`lib/analysis/model-registratie.ts`). Met 32.000 ruimte slaagden drie van drie naspeelaanroepen in 128 tot 182 s, voor $ 0,21 tot 0,28. Ruimte die niet gebruikt wordt, kost niets; het zwaarste geval met 40.000 kost ~$ 0,40.
+- **Bewaakt door** `lib/analysis/__llm_router_test.ts`.
+
+**Overige uitkomsten**
+
+- **Strikt, Google maandelijks.** Afgekeurd op stap 13 ("Step 13 is invalid"): een bevinding met bewijsniveau "deterministic" waarvan de eigen tekst zegt dat de data ontbreekt. De poort deed zijn werk.
+- **Strikt, Microsoft maandelijks.** 647 s zonder terugval: te traag voor de route, net als op 5 december.
+- **De synthese is op de demo niet te meten.** De route leest voor een demo-klant de vaste demodata uit het geheugen (`supabaseForClient`), en daar staat geen recente maandanalyse per kanaal. Hij weigerde dus met een 409 ("nu 0 kanalen"). Dat is een beperking van de demo, geen productiefout. De lichte cross-channel-samenvattingen na de runs draaiden wel (€ 0,03 tot 0,06 per keer).
+
+**Kosten per run, in euro**
+
+| Kanaal | Wekelijks (SR / strikt) | Tweewekelijks (SR / strikt) | Maandelijks (SR / strikt) |
+|---|---|---|---|
+| Google | 0,18 / 0,13 | 0,22 / 0,12 | 0,19 / 0,11 |
+| Meta | 0,21 / 0,20 | 0,19 / 0,14 | 0,12 / 0,03 |
+| LinkedIn | 0,26 / 0,25 | 0,67 / 0,64 (met de fout; ~0,30 / ~0,22 zonder) | 0,12 / 0,03 |
+| Microsoft | 0,17 / 0,13 | 0,64 / 0,63 (met de fout; ~0,30 / ~0,22 zonder) | 0,19 / 0,04 |
+
+"Zonder" is de gemeten run, met de terugval van stap 4 vervangen door ~€ 0,20, de prijs van het zware model op die stap in de naspeelaanroepen. Elke run is één keer gemeten. Het zware model dacht op dezelfde prompt 8.000 tot 18.000 tokens, dus een zware stap kost € 0,10 tot 0,25.
+
 ## Kosten bij schaal
 
-Wekelijks, tweewekelijks en maandelijks draaien **per kanaal** (`app/api/cron/trigger-sops`). Na de maandruns volgen bij meer dan één kanaal de cross-channel en de cross-channel-synthese.
+Wekelijks, tweewekelijks en maandelijks draaien **per kanaal** (`app/api/cron/trigger-sops`). Per maand is dat ~4,33 keer wekelijks, ~2,17 keer tweewekelijks en 1 keer maandelijks, plus bij meer dan één kanaal de cross-channel en de synthese.
 
-Gemeten per run:
+Uit de maandmeting, met de reparatie verrekend:
 
-| Run | Kosten |
-|---|---|
-| Wekelijks Google | ~€ 0,11 |
-| Tweewekelijks Google | ~€ 0,12 |
-| Maandelijks Google | ~€ 0,11 |
-| Maandelijks Meta, LinkedIn of Microsoft | ~€ 0,02 tot 0,06 |
+| Klant | Safety retention | Strikt |
+|---|---|---|
+| Alleen Google | ~€ 1,40 | ~€ 0,90 |
+| Google en Meta | ~€ 3 | ~€ 2,20 |
+| Vier kanalen | ~€ 6,50 | ~€ 5 |
 
-Bij de wekelijkse en tweewekelijkse runs is de zware stap ~€ 0,10 van het bedrag. Wekelijks en tweewekelijks voor Meta, LinkedIn en Microsoft, en de synthese, zijn niet gemeten.
+Daar zit de cross-channel bij (€ 0,10 tot 0,25 per maand). De synthese niet: die is niet gemeten, en is één zware aanroep van hooguit 2.000 tokens zichtbaar, dus ~€ 0,05 tot 0,10.
 
-Raming per maand:
+**Dat is ongeveer twee keer de eerdere raming** (€ 0,80 voor alleen Google, € 3 voor vier kanalen, € 250 tot 400 voor 150 klanten). Die raming had twee fouten. Ze nam voor Meta, LinkedIn en Microsoft de goedkope maandrun als maatstaf, terwijl hun wekelijkse runs net zo veel kosten als die van Google. En ze ging uit van ~€ 0,11 per Google-run, terwijl het zware model in deze meting langer dacht.
 
-| Klant | Kosten per maand |
-|---|---|
-| Alleen Google | ~€ 0,80 |
-| Vier kanalen | ~€ 3 |
+Voor 150 klanten met gemiddeld twee à drie kanalen is dat nu **€ 450 tot 750 per maand** onder safety retention. Ruim de helft is het zware model (~55%), de rest vrijwel helemaal het middenmodel (Gemini, ~45%).
 
-Daar komt de synthese bij, die niet gemeten is. Voor 150 klanten met gemiddeld twee à drie kanalen is dat **€ 250 tot 400 per maand**. Ongeveer 80% daarvan is het zware model.
+Tegen de omzet: Core is € 749 voor 20 accounts. Bij alleen Google is dat ~€ 28 aan AI (~4%), bij twee à drie kanalen € 60 tot 100 (8 tot 13%). De marge blijft ruim, maar is niet "centen per analyse".
 
-De keuze tussen strikt en safety retention verandert de kosten nauwelijks: het verschil op midden is een paar cent per run.
+Strikt is ~25% goedkoper, vooral op midden: DeepSeek tegen Gemini. Dat weegt niet op tegen de doorlooptijd hierboven.
 
-## Twee echte fouten gevonden en live gerepareerd
+## Drie echte fouten gevonden en gerepareerd
+
+De derde, het volle zware model, staat onder "Een volledige demomaand".
 
 1. **Zoektermen onder strikt gaven nul oordelen** (7d8754f).
    - Oorzaak: het uitvoervoorbeeld toonde per keuzeveld één waarde. DeepSeek vulde de rest zelf in ("out_of_scope", "account_wide"). Het schema wees elk item af en de route gaf niets terug, zonder foutmelding.
@@ -180,6 +219,6 @@ De spreiding tussen runs is dus even groot als de verschillen tussen modellen.
 - **Steekproef.** Eén demo-klant en 2 herhalingen. De cascade draaide 1 keer. Een verschil van één scenario is ruis, en de adviezen op midden zijn daarom geformuleerd als "geen aangetoond verschil".
 - **Ketengedrag.** Elke stap krijgt de vastgelegde prompt, dus ketengedrag is niet gemeten. De doorlooptijd van een hele run komt uit de vastleggingsruns, niet uit de proefbank.
 - **Licht.** Licht is buiten de zoektermtaak niet vergeleken.
-- **Niet gemeten kosten.** De kosten van de synthese en van de wekelijkse en tweewekelijkse runs voor andere kanalen dan Google.
+- **Niet gemeten kosten.** De synthese: op de demo leest de route de vaste demodata. De maandmeting is één run per cadans en kanaal.
 
 De rapporten staan niet in de repo. Per ronde zijn er `rapport.md` en `rapport.json` uit de proefbank, met de blinde teksten en de sleutels.

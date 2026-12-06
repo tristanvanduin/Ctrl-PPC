@@ -85,6 +85,19 @@ async function main() {
     }
   }
 
+  // Maandmeting 6 december 2026: het zware hoofdmodel dacht over zijn budget heen en de hele
+  // max_tokens raakte op (afgekapt, drie pogingen, terugval van 10 minuten). De marge gaat in
+  // max_tokens, niet in het denkbudget, en een budgetmodel zonder marge houdt zijn oude ruimte.
+  for (const beleid of DATABELEIDEN) {
+    const zwaar = MODEL_REGISTRATIE[beleid].zwaar;
+    const r = zwaar.hoofd.redeneren;
+    if (r.soort !== "budget") continue;
+    const req = verzoekVoorKeuze(zwaar.hoofd, verzoek, zwaar.maxTokens);
+    check(`${beleid}/zwaar: ruimte voor zichtbaar antwoord, budget en een marge van minstens 16000`,
+      (r.marge ?? 0) >= 16000 && req.maxTokens === zwaar.maxTokens + r.tokens + (r.marge ?? 0) && req.reasoningMaxTokens === r.tokens, String(req.maxTokens));
+  }
+  check("budget zonder marge: ruimte is alleen het budget", redeneerruimte({ redeneren: { soort: "budget", tokens: 6000 } }) === 6000);
+
   console.log("\n5. De narrative-fout: een kort antwoord op het zware niveau draait op het hoofdmodel, niet stil op de terugval");
   {
     // Vroeger: maxTokens 2048 met een denkbudget van 6000 -> callOpenRouter gooide, de laag ving dat
@@ -105,7 +118,7 @@ async function main() {
       check(`${beleid}: één aanroep, op het hoofdmodel`, bodies.length === 1 && r.model === hoofd.model, `${bodies.length} ${r.model}`);
       const b = bodies[0] as { max_tokens?: number; reasoning?: { max_tokens?: number; effort?: string } };
       if (b.reasoning?.max_tokens !== undefined) {
-        check(`${beleid}: max_tokens ligt boven het denkbudget, met 2048 over voor het antwoord`, b.max_tokens! - b.reasoning.max_tokens === 2048, JSON.stringify(b));
+        check(`${beleid}: max_tokens ligt boven het denkbudget, met 2048 (plus de marge) over voor het antwoord`, b.max_tokens === 2048 + redeneerruimte(hoofd) && b.reasoning.max_tokens < b.max_tokens! - 2048, JSON.stringify(b));
       }
       check(`${beleid}: de werkelijke kosten komen mee`, r.kostenUsd === 0.0001);
     }
