@@ -37,3 +37,21 @@ Om de weekanalyse op creatives te meten, moet de context gelijk zijn: afspelen o
 (`--afspelen`), of een verse run vergelijken met een controlerun direct ernaast, zoals hier.
 
 Kosten van deze meting: ongeveer € 0,70 (vier runs).
+
+## Vervolg: de creative-tabel in stap 2 (6 december 2026, avond)
+
+Stap 2 van de Meta-weekanalyse krijgt sindsdien een voorberekende creative-tabel uit de data
+(`lib/analysis/meta-creative-tabel.ts`: per advertentie frequentie, CTR-trend, rankings en hook/hold rate,
+met de drempels van de bestaande Meta-signaalcode), en de systeemprompt van stap 2 volgt die tabel. Twee
+verse runs op dezelfde dag en dezelfde context als hierboven, schakelaars aan:
+
+| | Run 1 | Run 2 | Ter vergelijking (aan, middag) |
+|---|---|---|---|
+| Gevonden / gemist / vals | **4 / 0 / 0** | **4 / 0 / 1** | 1 / 3 / 0 |
+| Invoer stap 2 / stap 3 (tokens) | 9.430 / 17.752 | 9.176 / 17.235 | 8.766 / 17.702 |
+| Kosten hele run | € 0,162 | € 0,151 | € 0,148 |
+
+S1, S3 en S4 komen nu uit de data en niet uit het geheugen. De valse treffer in run 2 (GRA | Awareness US:
+"houd de open taak dagbudget +25% aan" tot de conversiesprong van +150% is nagegaan) staat ook in de
+controlerun van de middag zonder creative-tabel; hij komt uit de open punten van de meetruns van die dag.
+Kosten van deze twee runs: ongeveer € 0,31.
