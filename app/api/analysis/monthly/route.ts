@@ -75,7 +75,9 @@ import { canonicalizeFindings, clusterFindings, type CoverageDimension, type Nor
 import { enforceSopCoverage, deriveDimensionAvailabilityFromClusters } from "@/lib/analysis/coverage-enforcer";
 import { buildStructuredMonthlyOutput, type ParsedStepOutput } from "@/lib/analysis/monthly-structured";
 import {
+  accountRijenVoorVergelijking,
   buildPreparedContextRow,
+  maandLabelVoorPrompt,
   savePreparedContext,
   type AnalysisPreparedContextRow,
   type MonthlyPreparedInputs,
@@ -1030,7 +1032,7 @@ export async function finalizeChannelMonthlySynthesis(opts: {
     narrativeSteps,
     recommendations: structured.recommendations,
     tasks: structured.tasks,
-    finalSop: { recommendations: structured.final_sop.recommendations, tasks: structured.final_sop.tasks },
+    finalSop: { recommendations: structured.final_sop.recommendations, tasks: structured.final_sop.tasks, qa_self_check: structured.final_sop.qa_self_check },
     coverage: structured.coverage,
     findings: curatedFindings,
     // Deze kanalen draaien geen checkpoint meer (expectedCheckpointCount 0 in hun adapters). De
@@ -2473,9 +2475,13 @@ ${runningContext}`,
       const { data: bmData } = await supabase.from("benchmark_sectors").select("metric, low, median, high, top10").eq("sector", sectorKey);
       benchmarkRows = (bmData ?? []) as typeof benchmarkRows;
     }
+    // De rijen van de analysemaand en de elf maanden ervoor, niet het hele venster van dertien:
+    // computeComparisonFacts zoekt de maand op maandnummer en vond dan dezelfde maand van vorig
+    // jaar. Zo kreeg de prompt van 6 december "conversies: 99" en spend 11100 (november 2025)
+    // naast de KPI-keten met 101 en de campagnetabel met 12000 (november 2026).
     const comparisonFacts = accountData.length > 0
       ? computeComparisonFacts({
-          accountData: accountData as Array<{ month: string; impressions: number; clicks: number; cost: number; conversions: number; conversions_value: number; ctr: number; avg_cpc: number; conversion_rate: number; cost_per_conversion: number; roas?: number }>,
+          accountData: accountRijenVoorVergelijking(accountData as Record<string, unknown>[], analysisYear, lastCompleteMonth) as Array<{ month: string; impressions: number; clicks: number; cost: number; conversions: number; conversions_value: number; ctr: number; avg_cpc: number; conversion_rate: number; cost_per_conversion: number; roas?: number }>,
           monthlyTargets: targetResult?.monthlyExpected ?? null,
           kpiTargets: { roasTarget, cpaTarget },
           sectorBenchmarks: benchmarkRows,
@@ -2483,7 +2489,7 @@ ${runningContext}`,
         })
       : null;
     const comparisonFactsText = comparisonFacts
-      ? formatComparisonFacts(comparisonFacts)
+      ? formatComparisonFacts(comparisonFacts, `${maandLabelVoorPrompt(analysisYear, lastCompleteMonth)} (de geanalyseerde maand; dezelfde maand als de KPI-keten en de campagnetabel)`)
       : "## Deterministische accountfacts\nPrepared monthly context geladen; account- en campagnedelta's komen uit de voorberekende context.";
     const { data: settingsForLag } = await supabase
       .from("client_settings")
@@ -3530,7 +3536,7 @@ ${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? `\n\n${crossChannel
       narrativeSteps: googleNarrativeSteps,
       recommendations: structured.recommendations,
       tasks: structured.tasks,
-      finalSop: { recommendations: structured.final_sop.recommendations, tasks: structured.final_sop.tasks },
+      finalSop: { recommendations: structured.final_sop.recommendations, tasks: structured.final_sop.tasks, qa_self_check: structured.final_sop.qa_self_check },
       coverage: structured.coverage,
       findings: curatedFindings,
       // F5 fase3: checkpointOutputs.length telt hoeveel checkpoints daadwerkelijk zijn

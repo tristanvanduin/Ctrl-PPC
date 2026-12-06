@@ -11,6 +11,7 @@ import {
   today,
   saveAnalysisOutputSection,
   type AnalysisResult,
+  type StepResult,
 } from "@/lib/analysis/helpers";
 import { buildEnrichmentContext } from "@/lib/analysis/enrichment";
 import { computeAnalysisTargets } from "@/lib/analysis/compute-targets";
@@ -25,6 +26,16 @@ import { buildMonthlyHandoff } from "@/lib/analysis/monthly-handoff";
 import { extractStructuredData } from "@/lib/analysis/extract-structured";
 import { rondExtractieAf } from "@/lib/analysis/run-afronding";
 import { toPromptTable } from "@/lib/analysis/prompt-table";
+import {
+  GEEN_MODEL,
+  afgeslotenMaandVan,
+  beoordeelImpressieaandeel,
+  geenDataUitvoer,
+  impressieaandeelBlok,
+  stap3DataBlokken,
+  stap3HeeftData,
+  zoektermenLaatstePeriode,
+} from "@/lib/analysis/biweekly-google-data";
 import { fetchNameMap, fetchDaily as fetchMetaDaily } from "@/lib/meta/analysis-data";
 import { fetchMicrosoftDaily, fetchMicrosoftNameMap } from "@/lib/microsoft/analysis-data";
 import {
@@ -76,6 +87,35 @@ BELANGRIJK: Gebruik deze maandtargets als benchmark, NIET het jaardoel.`
     : "";
 }
 
+// Een stap zonder data roept geen model aan (doorlichting december 2026, punt 9): de vaste tekst
+// wordt opgeslagen als elke andere stap, met model_used "runtime-fallback" en nul tokens, zodat de
+// sectie bestaat en zichtbaar is dat er niets is gedraaid.
+async function vasteStap(
+  supabase: SupabaseClient,
+  rij: { clientId: string; sopType: string; periodStart: string; periodEnd: string; stepNumber: number; stepName: string; output: string }
+): Promise<StepResult> {
+  const { error } = await saveAnalysisOutputSection({
+    supabase,
+    row: {
+      client_id: rij.clientId,
+      sop_type: rij.sopType,
+      analysis_date: today(),
+      period_start: rij.periodStart,
+      period_end: rij.periodEnd,
+      section: rij.stepName,
+      output: rij.output,
+      model_used: GEEN_MODEL,
+      tokens_used: 0,
+      step_number: rij.stepNumber,
+      step_name: rij.stepName,
+    },
+  });
+  return {
+    stepNumber: rij.stepNumber, stepName: rij.stepName, output: rij.output, model: GEEN_MODEL,
+    tokensUsed: 0, saved: !error, latencyMs: 0, retries: 0,
+  };
+}
+
 async function runGoogleBiWeeklyAnalysis(supabase: SupabaseClient, apiKey: string, clientId: string, jobId: string, triggeredBy: string): Promise<Response> {
   await createProgressJob(supabase, {
     jobId,
@@ -97,6 +137,7 @@ async function runGoogleBiWeeklyAnalysis(supabase: SupabaseClient, apiKey: strin
   const [
     accountResult, campaignResult, weeklyResult, adgroupResult,
     monthlyOutputResult, clientCtx, targetResult, deviceResult,
+    impressionShareResult, searchTermResult,
   ] = await Promise.all([
     supabase.from("ads_account_monthly").select("*").eq("client_id", clientId).gte("month", periodStart).order("month"),
     supabase.from("ads_campaign_monthly").select("*").eq("client_id", clientId).gte("month", periodStart).order("month"),
@@ -114,11 +155,32 @@ async function runGoogleBiWeeklyAnalysis(supabase: SupabaseClient, apiKey: strin
     // daar dus alleen mee weigeren of getallen verzinnen. De monthly-route haalt deze tabel al op
     // (monthly/route.ts, ads_device_performance_monthly); de bi-weekly bevroeg hem niet.
     supabase.from("ads_device_performance_monthly").select("*").eq("client_id", clientId).gte("month", periodStart).order("month"),
+    // Impressieaandeel met het verlies op budget en op rang apart (punt 9 van de doorlichting): zonder
+    // dit bleef "Brand opschalen" staan bij een budgetverlies van vrijwel nul. Zelfde tabel als de
+    // weekly en de maand; Meta en LinkedIn hebben geen veiling-impressieaandeel, Microsoft leest
+    // zijn eigen microsoft_campaign_impression_share.
+    supabase.from("ads_campaign_impression_share")
+      .select("campaign_id, campaign_name, campaign_type, month, conversions, cost, search_impression_share, search_budget_lost_is, search_rank_lost_is, daily_budget, budget_utilization")
+      .eq("client_id", clientId).gte("month", periodStart).order("month"),
+    // Zoektermen met conversies, nieuwste maand eerst en daarbinnen op kosten: de eerste rijen zijn de
+    // grote posten van de laatste afgesloten maand. De lopende maand blijft buiten de query: anders
+    // kon die de limiet opeten vóór de maand die telt. zoektermenLaatstePeriode houdt alleen de
+    // afgesloten maand over, of zegt dat de data verouderd is. Niet
+    // ads_search_terms_wasteful: die draagt alleen termen zonder conversie en kan dus niet zeggen
+    // welke termen de conversies dragen.
+    supabase.from("ads_search_terms_monthly")
+      .select("month, search_term, campaign_name, ad_group_name, match_type, impressions, clicks, cost, conversions, conversions_value")
+      .eq("client_id", clientId).gte("month", periodStart).lte("month", `${afgeslotenMaandVan(periodEnd)}-01`)
+      .order("month", { ascending: false }).order("cost", { ascending: false }).limit(1000),
   ]);
 
   const { goalsSection, accountType } = clientCtx;
 
   const accountData = accountResult.data ?? [];
+  const impressieRijen = (impressionShareResult.data ?? []) as Array<Record<string, unknown>>;
+  const zoektermen = zoektermenLaatstePeriode((searchTermResult.data ?? []) as Array<Record<string, unknown>>, periodEnd);
+  const adgroupRijen = (adgroupResult.data ?? []) as Array<Record<string, unknown>>;
+  const deviceRijen = (deviceResult.data ?? []) as Array<Record<string, unknown>>;
   if (accountData.length === 0) {
     const freshness = await checkDataFreshness(supabase, clientId);
     await markProgressFailed(supabase, {
@@ -213,6 +275,14 @@ async function runGoogleBiWeeklyAnalysis(supabase: SupabaseClient, apiKey: strin
     "google_ads",
     periodEnd
   );
+  // De actiekandidaat per Search-campagne met hetzelfde doel als de vergelijkingen hieronder.
+  const impressieaandeel = beoordeelImpressieaandeel({
+    rijen: impressieRijen,
+    periodEnd,
+    cpaDoel: bwResolvedTargets.cpa ?? null,
+    roasDoel: bwResolvedTargets.roas ?? null,
+    campagneRijen: (campaignResult.data ?? []) as Array<Record<string, unknown>>,
+  });
   const bwComparisonFacts = computeComparisonFacts({
     accountData: accountData as Array<{ month: string; impressions: number; clicks: number; cost: number; conversions: number; conversions_value: number; ctr: number; avg_cpc: number; conversion_rate: number; cost_per_conversion: number; roas?: number }>,
     monthlyTargets: targetResult?.monthlyExpected ?? null,
@@ -264,8 +334,9 @@ async function runGoogleBiWeeklyAnalysis(supabase: SupabaseClient, apiKey: strin
   // niveau draait: lib/analysis/model-registratie.ts.
   // E1-wiring voor weekly/bi-weekly: het klantgeheugen zat alleen in de monthly, terwijl juist de
   // vaakst draaiende cadans er baat bij heeft -- een weekly die niet weet wat er eerder over deze
-  // klant is vastgelegd, begint 52 keer per jaar blanco. Kanaalneutraal: client_memory gaat over de
-  // klant, niet over een advertentieplatform, dus alle drie de kanalen krijgen hetzelfde.
+  // klant is vastgelegd, begint 52 keer per jaar blanco. De hypotheses daarin zijn begrensd tot dit
+  // kanaal (plus de kanaaloverstijgende) via de sopType hieronder: kanaalneutraal liet een
+  // Microsoft-zoekwoord als actie in de Google-weekly belanden (zie lib/memory/client-memory.ts).
   //
   // Sinds migratie 104 draagt dit blok ook de TAAKSTATUS: twintig taken, begrensd tot dit kanaal.
   // De bi-weekly beoordeelt in stap 2 of uitgevoerde hypotheses al effect tonen -- zonder te weten
@@ -318,16 +389,25 @@ ${step1.output}
 ## Campaign Performance (maandelijks, laatste 3 maanden)
 \`\`\`
 ${toPromptTable(campaignResult.data ?? [])}
-\`\`\`${hypothesisInstructionForStep2}`,
+\`\`\`
+
+${impressieaandeelBlok(impressieaandeel, toPromptTable)}${hypothesisInstructionForStep2}`,
   });
 
-  await updateProgressPhase(supabase, { jobId, phaseKey: "run_step_3", message: "Stap 3: Ad Group Performance..." });
-  const step3 = await runStep({
+  // Stap 3 zonder ad groups en zonder zoektermen: geen model, een vaste tekst zonder top-3. De
+  // vastgelegde run van 6 december gaf hier drie bevindingen over ad groups bij een lege tabel.
+  await updateProgressPhase(supabase, { jobId, phaseKey: "run_step_3", message: "Stap 3: Ad Group & Zoektermen..." });
+  const step3 = !stap3HeeftData({ adgroups: adgroupRijen, zoektermen })
+    ? await vasteStap(supabase, {
+        clientId, sopType: "biweekly", periodStart, periodEnd, stepNumber: 3, stepName: "Ad Group Performance",
+        output: geenDataUitvoer("stap 3 (Ad Group & Zoektermen)", "ad group- en zoektermrijen"),
+      })
+    : await runStep({
     supabase, apiKey, clientId, sopType: "biweekly", periodStart, periodEnd,
     stepNumber: 3, stepName: "Ad Group Performance",
     niveau: "midden", runKey: jobId,
     systemPrompt: buildBiWeeklyStep3Prompt(goalsSection, accountType, previousMonthlyOutput),
-    userMessage: `Voer stap 3 (Ad Group Performance) uit voor client "${clientId}".
+    userMessage: `Voer stap 3 (Ad Group & Zoektermen) uit voor client "${clientId}".
 Periode: ${periodStart} t/m ${periodEnd}.${sharedContext}
 
 ## Conclusie stap 1 (Account Performance)
@@ -336,19 +416,20 @@ ${step1.output}
 ## Conclusie stap 2 (Campagne Performance)
 ${step2.output}
 
-## Ad Group Performance (laatste 3 maanden)
-\`\`\`
-${toPromptTable(adgroupResult.data ?? [])}
-\`\`\``,
+${stap3DataBlokken({ adgroups: adgroupRijen, zoektermen, tabel: toPromptTable })}`,
   });
 
-  await updateProgressPhase(supabase, { jobId, phaseKey: "run_step_4", message: "Stap 4: Device & Engagement, eindconclusie..." });
-  const step4 = await runStep({
+  // Stap 4 zonder device-rijen: het stap-4-deel is de vaste tekst, het model schrijft alleen de
+  // Eindconclusie. Die kan niet vervallen: de maandprognose, de directe acties en de twee hypotheses
+  // steunen op stap 1 t/m 3, niet op de device-data.
+  const stap4ZonderData = deviceRijen.length === 0;
+  await updateProgressPhase(supabase, { jobId, phaseKey: "run_step_4", message: stap4ZonderData ? "Stap 4: geen device-data, eindconclusie..." : "Stap 4: Device & Engagement, eindconclusie..." });
+  const step4Model = await runStep({
     supabase, apiKey, clientId, sopType: "biweekly", periodStart, periodEnd,
     stepNumber: 4, stepName: "Device Engagement",
     niveau: "zwaar", runKey: jobId,
-    systemPrompt: buildBiWeeklyStep4Prompt(goalsSection, accountType, previousMonthlyOutput),
-    userMessage: `Voer stap 4 (Device & Engagement) en de afsluitende Eindconclusie uit voor client "${clientId}".
+    systemPrompt: buildBiWeeklyStep4Prompt(goalsSection, accountType, previousMonthlyOutput, "google_ads", { stap4ZonderData }),
+    userMessage: `${stap4ZonderData ? "Stap 4 (Device & Engagement) heeft geen data en is al vastgelegd. Schrijf alleen de afsluitende Eindconclusie" : "Voer stap 4 (Device & Engagement) en de afsluitende Eindconclusie uit"} voor client "${clientId}".
 Periode: ${periodStart} t/m ${periodEnd}.${sharedContext}
 
 ## Conclusie stap 1 (Account Performance)
@@ -357,16 +438,34 @@ ${step1.output}
 ## Conclusie stap 2 (Campagne Performance)
 ${step2.output}
 
-## Conclusie stap 3 (Ad Group Performance)
+## Conclusie stap 3 (Ad Group & Zoektermen)
 ${step3.output}
 
-## Device Performance (maandelijks, laatste 3 maanden)
+${stap4ZonderData
+  ? "## Device Performance\nGeen device-rijen voor deze periode. Noem geen device-cijfers."
+  : `## Device Performance (maandelijks, laatste 3 maanden)
 \`\`\`
-${toPromptTable(deviceResult.data ?? [])}
-\`\`\`
+${toPromptTable(deviceRijen)}
+\`\`\``}
 
-Koppel bevindingen terug aan de maandanalyse.`,
+Toets de bevindingen aan de maandanalyse: welke verwachtingen houden stand, welke niet.`,
   });
+  // De vaste tekst staat boven de Eindconclusie in dezelfde sectie; runStep heeft alleen de
+  // modeluitvoer opgeslagen, dus de sectie wordt met de samengestelde tekst overschreven.
+  const step4: StepResult = stap4ZonderData
+    ? { ...step4Model, output: `${geenDataUitvoer("stap 4 (Device & Engagement)", "device-rijen")}\n\n${step4Model.output}` }
+    : step4Model;
+  if (stap4ZonderData) {
+    const { error } = await saveAnalysisOutputSection({
+      supabase,
+      row: {
+        client_id: clientId, sop_type: "biweekly", analysis_date: today(), period_start: periodStart, period_end: periodEnd,
+        section: step4.stepName, output: step4.output, model_used: step4.model, tokens_used: step4.tokensUsed,
+        step_number: step4.stepNumber, step_name: step4.stepName,
+      },
+    });
+    step4.saved = step4Model.saved && !error;
+  }
 
   const result: AnalysisResult = {
     clientId, sopType: "biweekly", analysisDate: today(), periodStart, periodEnd,
@@ -384,7 +483,7 @@ ${step2.output}
 
 ---
 
-## Stap 3: Ad Group Performance
+## Stap 3: Ad Group & Zoektermen
 
 ${step3.output}
 
@@ -415,7 +514,7 @@ ${step4.output}`),
     reliability: biweeklyReliability,
     // Wat het model aan cijfers KREEG, voor de brondata-toets. Geen modeluitvoer: niet de
     // eerdere stappen, niet het geheugen of de maandoverdracht.
-    bronFeiten: [goalsSection, targetText, dimAvailText, reliabilityText, enrichment.strategicContext, enrichment.sectorBenchmarks, enrichment.changeHistory, enrichment.geoContext, bwComparisonText, bwPacingText, accountData, weeklyResult.data, campaignResult.data, adgroupResult.data, deviceResult.data],
+    bronFeiten: [goalsSection, targetText, dimAvailText, reliabilityText, enrichment.strategicContext, enrichment.sectorBenchmarks, enrichment.changeHistory, enrichment.geoContext, bwComparisonText, bwPacingText, accountData, weeklyResult.data, campaignResult.data, adgroupResult.data, deviceResult.data, impressieaandeel.rijen, impressieaandeel.acties, zoektermen.rijen],
     topFindings: extractTopFindings(result.output).join("\n") || undefined,
     onPhase: async (phaseKey, message) => {
       await updateProgressPhase(supabase, { jobId, phaseKey, message });
@@ -591,8 +690,9 @@ async function runMetaBiWeeklyAnalysis(supabase: SupabaseClient, apiKey: string,
     : "";
   // E1-wiring voor weekly/bi-weekly: het klantgeheugen zat alleen in de monthly, terwijl juist de
   // vaakst draaiende cadans er baat bij heeft -- een weekly die niet weet wat er eerder over deze
-  // klant is vastgelegd, begint 52 keer per jaar blanco. Kanaalneutraal: client_memory gaat over de
-  // klant, niet over een advertentieplatform, dus alle drie de kanalen krijgen hetzelfde.
+  // klant is vastgelegd, begint 52 keer per jaar blanco. De hypotheses daarin zijn begrensd tot dit
+  // kanaal (plus de kanaaloverstijgende) via de sopType hieronder: kanaalneutraal liet een
+  // Microsoft-zoekwoord als actie in de Google-weekly belanden (zie lib/memory/client-memory.ts).
   //
   // Sinds migratie 104 draagt dit blok ook de TAAKSTATUS: twintig taken, begrensd tot dit kanaal.
   // De bi-weekly beoordeelt in stap 2 of uitgevoerde hypotheses al effect tonen -- zonder te weten
@@ -914,8 +1014,9 @@ async function runLinkedinBiWeeklyAnalysis(supabase: SupabaseClient, apiKey: str
     : "";
   // E1-wiring voor weekly/bi-weekly: het klantgeheugen zat alleen in de monthly, terwijl juist de
   // vaakst draaiende cadans er baat bij heeft -- een weekly die niet weet wat er eerder over deze
-  // klant is vastgelegd, begint 52 keer per jaar blanco. Kanaalneutraal: client_memory gaat over de
-  // klant, niet over een advertentieplatform, dus alle drie de kanalen krijgen hetzelfde.
+  // klant is vastgelegd, begint 52 keer per jaar blanco. De hypotheses daarin zijn begrensd tot dit
+  // kanaal (plus de kanaaloverstijgende) via de sopType hieronder: kanaalneutraal liet een
+  // Microsoft-zoekwoord als actie in de Google-weekly belanden (zie lib/memory/client-memory.ts).
   //
   // Sinds migratie 104 draagt dit blok ook de TAAKSTATUS: twintig taken, begrensd tot dit kanaal.
   // De bi-weekly beoordeelt in stap 2 of uitgevoerde hypotheses al effect tonen -- zonder te weten

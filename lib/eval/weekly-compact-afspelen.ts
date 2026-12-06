@@ -32,7 +32,7 @@ import { buildWeeklyStep3Prompt } from "@/lib/prompts/sop-prompts";
 import { bouwBronFeiten, toetsTekst } from "@/lib/analysis/brondata-toets";
 import type { Databeleid, Niveau } from "@/lib/analysis/model-registratie";
 import type { Stap3Kanaal } from "@/lib/analysis/weekly-compact";
-import { scoorTegenScenarios, kanalenVanSopType, type EvaluatieUitslag } from "./demo-scenarios";
+import { scoorTegenScenarios, kanalenVanSopType, cadansVanSopType, type EvaluatieUitslag } from "./demo-scenarios";
 import {
   speelStap,
   planAanroepen,
@@ -206,7 +206,7 @@ export async function speelAf(
       herhaling,
       resultaat,
       nietHerleidbaarGelijkeGrond: tekst.trim() ? toetsTekst(tekst, bouwBronFeiten(paar.bronAan)).filter((c) => !c.herleidbaar).length : null,
-      scenarios: scoorTegenScenarios(tekst, { kanalen: kanalenVanSopType(paar.sopType) }),
+      scenarios: scoorTegenScenarios(tekst, { kanalen: kanalenVanSopType(paar.sopType), cadans: cadansVanSopType(paar.sopType) }),
       acties: { KRITIEK: tel("KRITIEK"), HOOG: tel("HOOG"), MEDIUM: tel("MEDIUM") },
     });
   }

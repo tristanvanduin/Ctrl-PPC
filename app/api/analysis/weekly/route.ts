@@ -212,8 +212,9 @@ BELANGRIJK: Gebruik dit maandtarget als benchmark, NIET het jaardoel.`
   // altijd had.
   // E1-wiring voor weekly/bi-weekly: het klantgeheugen zat alleen in de monthly, terwijl juist de
   // vaakst draaiende cadans er baat bij heeft -- een weekly die niet weet wat er eerder over deze
-  // klant is vastgelegd, begint 52 keer per jaar blanco. Kanaalneutraal: client_memory gaat over de
-  // klant, niet over een advertentieplatform, dus alle drie de kanalen krijgen hetzelfde.
+  // klant is vastgelegd, begint 52 keer per jaar blanco. De hypotheses daarin zijn begrensd tot dit
+  // kanaal (plus de kanaaloverstijgende) via de sopType hieronder: kanaalneutraal liet een
+  // Microsoft-zoekwoord als actie in de Google-weekly belanden (zie lib/memory/client-memory.ts).
   //
   // Sinds migratie 104 draagt dit blok ook de TAAKSTATUS, en dat is voor de weekly het zwaarste
   // deel: het openstaande-punten-blok hieronder toont wat er nog open staat, maar niet wat er
@@ -514,8 +515,9 @@ BELANGRIJK: Gebruik dit maandtarget als benchmark, NIET het jaardoel.`
   const dimAvailText = enrichment.dimensionAvailability ? `\n\n${enrichment.dimensionAvailability}` : "";
   // E1-wiring voor weekly/bi-weekly: het klantgeheugen zat alleen in de monthly, terwijl juist de
   // vaakst draaiende cadans er baat bij heeft -- een weekly die niet weet wat er eerder over deze
-  // klant is vastgelegd, begint 52 keer per jaar blanco. Kanaalneutraal: client_memory gaat over de
-  // klant, niet over een advertentieplatform, dus alle drie de kanalen krijgen hetzelfde.
+  // klant is vastgelegd, begint 52 keer per jaar blanco. De hypotheses daarin zijn begrensd tot dit
+  // kanaal (plus de kanaaloverstijgende) via de sopType hieronder: kanaalneutraal liet een
+  // Microsoft-zoekwoord als actie in de Google-weekly belanden (zie lib/memory/client-memory.ts).
   //
   // Sinds migratie 104 draagt dit blok ook de TAAKSTATUS, en dat is voor de weekly het zwaarste
   // deel: het openstaande-punten-blok hieronder toont wat er nog open staat, maar niet wat er
@@ -794,8 +796,9 @@ BELANGRIJK: Gebruik dit maandtarget als benchmark, NIET het jaardoel.`
   const dimAvailText = enrichment.dimensionAvailability ? `\n\n${enrichment.dimensionAvailability}` : "";
   // E1-wiring voor weekly/bi-weekly: het klantgeheugen zat alleen in de monthly, terwijl juist de
   // vaakst draaiende cadans er baat bij heeft -- een weekly die niet weet wat er eerder over deze
-  // klant is vastgelegd, begint 52 keer per jaar blanco. Kanaalneutraal: client_memory gaat over de
-  // klant, niet over een advertentieplatform, dus alle drie de kanalen krijgen hetzelfde.
+  // klant is vastgelegd, begint 52 keer per jaar blanco. De hypotheses daarin zijn begrensd tot dit
+  // kanaal (plus de kanaaloverstijgende) via de sopType hieronder: kanaalneutraal liet een
+  // Microsoft-zoekwoord als actie in de Google-weekly belanden (zie lib/memory/client-memory.ts).
   //
   // Sinds migratie 104 draagt dit blok ook de TAAKSTATUS, en dat is voor de weekly het zwaarste
   // deel: het openstaande-punten-blok hieronder toont wat er nog open staat, maar niet wat er

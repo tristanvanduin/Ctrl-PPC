@@ -31,6 +31,9 @@ import { toPromptTable } from "./prompt-table";
 import { bouwBronFeiten, type BevindingToets, type BronFeiten } from "./brondata-toets";
 import { afgevallenWaarschuwing, bevindingBeschrijving, bevindingTitel, toetsExtractie } from "./bevinding-weergave";
 import { beoordeelMeetbaarheid, meetbaarheidTekst, type Meetbaarheid } from "@/lib/learning/hypothesis-parser";
+import { bouwEntiteitCorpus, toetsEntiteiten } from "./entiteitspoort";
+import { haalKanaalEntiteiten } from "./kanaal-entiteiten";
+import { CHANNEL_LABEL, channelOfSopType } from "@/lib/insights/channel-of";
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -281,6 +284,32 @@ ${analysisOutput}`,
     });
     if (flaggedNumbers > 0) {
       console.warn(`[${sopType}] number-gate markeerde ${flaggedNumbers} ongegronde cijfers in aanbevelingen of taken`);
+    }
+  }
+
+  // De entiteitspoort: een campagne, advertentiegroep of zoekwoord dat niet in de invoer van dit
+  // kanaal staat, krijgt een markering in de tekst en verliest direct_action. Op 6 december maakte
+  // de Google-weekly van een Microsoft-zoekwoord uit het klantgeheugen een Google-actie. Zie
+  // lib/analysis/entiteitspoort.ts voor waarom markeren en niet weggooien. Zonder brondata kan de
+  // poort niets vergelijken en draait hij niet.
+  if (bronFeiten && bronFeiten.length > 0) {
+    const kanaalLabel = CHANNEL_LABEL[channelOfSopType(sopType)];
+    let poort = toetsEntiteiten(findings, recs, tasks, bouwEntiteitCorpus(bronFeiten), kanaalLabel);
+    // Mist er iets, dan eerst de namen uit de eigen tabellen van dit kanaal erbij: de run krijgt
+    // niet elke tabel (een biweekly zonder advertentiegroepdata). Alleen dan, zodat een run zonder
+    // markering geen extra queries doet. Zie lib/analysis/kanaal-entiteiten.ts.
+    if (poort.gemarkeerd.length > 0) {
+      const bekend = await haalKanaalEntiteiten(supabase, clientId, sopType);
+      if (bekend.length > 0) poort = toetsEntiteiten(findings, recs, tasks, bouwEntiteitCorpus([...bronFeiten, bekend]), kanaalLabel);
+    }
+    recs = poort.recommendations;
+    tasks = poort.tasks;
+    if (poort.gemarkeerd.length > 0) {
+      const namen = [...new Set(poort.gemarkeerd.flatMap((g) => g.namen))].map((n) => `'${n}'`).join(", ");
+      const aantalRecs = poort.gemarkeerd.filter((g) => g.soort === "aanbeveling").length;
+      const aantalTaken = poort.gemarkeerd.length - aantalRecs;
+      logger.warn(`[${sopType}] entiteitspoort: ${aantalRecs} aanbevelingen en ${aantalTaken} taken noemen ${namen}, niet in de invoer van dit kanaal`);
+      waarschuwingen.push(`${aantalRecs} aanbevelingen en ${aantalTaken} taken noemen een entiteit die niet in de ${kanaalLabel}-invoer van deze run staat (${namen}); ze staan gemarkeerd en zijn niet als directe actie overgenomen.`);
     }
   }
 

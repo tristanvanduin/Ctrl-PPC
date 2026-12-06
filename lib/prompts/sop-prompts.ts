@@ -8,6 +8,7 @@
 
 import { WORLD_KNOWLEDGE_GROUNDING } from "./shared-grounding";
 import { IS_LOSS_ALARM_PCT, PMAX_LEARNING_WEEKS, PMAX_LEARNING_CONVERSIONS } from "../analysis/thresholds";
+import { MIN_CONVERSIES_BUDGETVERHOGING } from "../analysis/impression-share-facts";
 import { WEEKLY_CHANNEL_CONTENT } from "./weekly-channel-content";
 import { BIWEEKLY_CHANNEL_CONTENT } from "./biweekly-channel-content";
 import { META_BENCHMARKS } from "../analysis/adapters/meta-ads";
@@ -882,19 +883,18 @@ export const MONTHLY_STEP1_INSTRUCTION = `## Stap 1: Account Performance
 4. Bekijk trendlijn van geïdentificeerde KPI's over laatste 2 maanden via weekdata.
 5. Vergelijk trend met de 13 maanden geschiedenis. Is dit seizoenspatroon of structureel?
 6. Koppel aan change history: zijn er wijzigingen die de trend verklaren?
-7. Gebruik sectorale benchmarks bij ELKE KPI vergelijking (zie benchmark tabel in de data).
+7. Gebruik de sectorale benchmarks bij de KPI's waarvoor er een label is (zie "Sectorale benchmark status").
 
 ### Benchmark interpretatie
-Beoordeel altijd op vier niveaus:
-- Waarde slechter dan 'onder gem.' → 'presteert onder sectorgemiddelde'
-- Waarde tussen 'onder gem.' en 'gemiddeld' → 'presteert gemiddeld'
-- Waarde tussen 'gemiddeld' en 'goed' → 'presteert goed voor de sector'
-- Waarde beter dan 'goed' → 'behoort tot de top van de sector'
-- Waarde beter dan 'top 10%' → 'behoort tot de top 10% van de sector'
+Het label per KPI is voorberekend en houdt al rekening met de richting (bij CPA en CPC is lager beter).
+Neem het letterlijk over; bepaal het niet zelf uit de benchmarktabel. De labels zijn:
+'top 10% van de sector', 'ruim beter dan sector', 'beter dan sector', 'gelijk aan sector',
+'slechter dan sector', 'ruim slechter dan sector'.
 
-Formuleer altijd als absolute uitspraak naast de relatieve:
-'CTR van X% [presteert goed voor / behoort tot de top van] de [sector] sector
-(sectorgemiddelde: Y%, top 10%: Z%)'
+Formuleer altijd als absolute uitspraak naast het label, met de eenheid zoals hij in het blok staat:
+'CTR van X% is [label] (sector mediaan: Y%)'
+
+Staat een KPI onder "Niet beoordeeld", noem dan geen sectorvergelijking voor die KPI.
 
 ### Seizoenscorrectie via YoY data
 - MoM negatief EN YoY vorig jaar ook negatief → SEIZOENSPATROON
@@ -957,9 +957,10 @@ Gebruik de YoY data per campagne om te beoordelen of underperformance structuree
 1. Identificeer over- en underperformers op alle KPI's.
 2. Trend of breuklijn? Koppel aan change history + metadata.
 3. Terugkerende patronen? Check YoY.
-4. Toets elke campagne KPI aan sectorale benchmarks:
-   'CTR van X% [presteert goed voor / behoort tot de top van] de sector
-   (sectorgemiddelde: Y%, top 10%: Z%)'
+4. Toets campagne-KPI's alleen aan sectorale benchmarks waar het blok "Sectorale benchmark status"
+   een label geeft; CTR en CPC van Search- en Shopping-campagnes staan daar alleen als er een eigen
+   regel voor is. Neem het label letterlijk over: 'CTR van X% is [label] (sector mediaan: Y%)'.
+   Geen label, geen sectoroordeel; noem dan ook niet dat er geen vergelijking is.
 
 ### Portfolio diagnose
 Analyseer altijd de interactie tussen campagnes:
@@ -1585,8 +1586,102 @@ Sorteer van hoog naar laag ICE. Geef voor elke hypothese ook aan:
 
 // Gedeeld tussen buildBiWeeklyPrompt (nu alleen de preambule, voor bestaande tests) en de vier
 // losse stap-prompts hieronder. previousMonthlyOutput en de "Kritieke instructie" staan bewust in
-// ELKE stap-call: "Verwijs in elke stap expliciet terug naar de maandanalyse bevindingen" is de
-// hele reden van deze SOP, dus die eis mag niet verdwijnen zodra een stap zijn eigen call krijgt.
+// ELKE stap-call: de koppeling aan de maandanalyse is de hele reden van deze SOP, dus die mag niet
+// verdwijnen zodra een stap zijn eigen call krijgt.
+//
+// Voor Google is die koppeling TOETSEN, niet terugverwijzen (doorlichting december 2026, punt 9).
+// "Verwijs in elke stap expliciet terug naar de maandanalyse", met voorbeeldzinnen als "Zoals
+// geïdentificeerd in de maandanalyse...", leverde een biweekly die de maand naverteld: elke
+// campagne ontwikkelde zich "conform verwachting", en waar de data ontbrak (ad groups: []) vulde
+// het model de ontwikkeling aan uit de taken. Een check-in die alleen kan bevestigen, meet niets.
+// De andere kanalen houden voorlopig hun tekst; hun stap 3/4 komen uit biweekly-channel-content.ts
+// en zijn niet op deze manier doorgelicht.
+const GOOGLE_BIWEEKLY_TOETSING = `## Kritieke instructie: toets de maandanalyse, bevestig hem niet
+De maandanalyse hierboven is een set verwachtingen en hypotheses, geen uitkomst. Deze check-in
+bestaat om ze te toetsen aan de nieuwe periode: welke houden stand, welke niet.
+- Geef per verwachting of hypothese die je bespreekt een oordeel: HOUDT STAND, HOUDT NIET, of NOG
+  NIET TE BEOORDELEN. Zet het cijfer uit de nieuwe periode erbij dat het oordeel draagt.
+- HOUDT NIET is een volwaardige uitkomst, geen mislukking van de analyse. Zeg dan wat de data wel
+  laat zien en wat dat betekent voor de sprint.
+- Dat de maandanalyse iets zei, is geen bewijs dat het nog klopt. HOUDT STAND alleen met een cijfer
+  uit de nieuwe periode.
+- Zegt de data niets over een punt (geen rijen, te weinig volume), schrijf dan NOG NIET TE
+  BEOORDELEN. Vul het niet aan uit de taken, het geheugen of de maandanalyse zelf.
+- Een open of afgeronde taak zegt wat er is gedaan, niet wat het effect is. Een taak is nooit het
+  bewijs voor een oordeel.
+- Wat de nieuwe data laat zien en de maandanalyse niet voorzag, benoem je als nieuw.`;
+
+const OVERIGE_BIWEEKLY_VERWIJZING = `## Kritieke instructie
+Verwijs in elke stap expliciet terug naar de maandanalyse bevindingen.
+Gebruik formuleringen als:
+- "Zoals geïdentificeerd in de maandanalyse..."
+- "De breuklijn uit de maandanalyse ontwikkelt zich..."
+- "In tegenstelling tot de verwachting uit de maandanalyse..."`;
+
+const GOOGLE_STAP1_WERKWIJZE = `### Werkwijze
+1. Ligt de maand op schema voor de doelstellingen?
+2. Zet de voorberekende prognose maandeinde naast het target.
+3. Toets elke KPI-verwachting uit de maandanalyse aan de nieuwe periode: houdt hij stand of niet?
+4. Wat laat de nieuwe periode zien dat de maandanalyse niet voorzag?
+
+### Output format
+"De huidige maand ligt [op/niet op] schema. Prognose maandeinde: [waarde]
+([+/-X%] t.o.v. target [Y]).
+
+Verwachting uit de maandanalyse: [KPI A, wat er verwacht werd]
+- Oordeel: [HOUDT STAND / HOUDT NIET / NOG NIET TE BEOORDELEN]
+- Nieuwe data: [waarde] ([+/-X%] t.o.v. [vergelijkingsperiode zoals in de kop van het blok])
+- Gevolg: [op schema / aandacht nodig / directe actie vereist]"`;
+
+const GOOGLE_STAP2_WERKWIJZE = `### Werkwijze
+1. Toets per campagne die de maandanalyse noemt of de verwachting standhoudt in de nieuwe periode.
+2. Zijn eerder uitgevoerde optimalisaties al zichtbaar in de data? Alleen afgeronde taken tellen,
+   en het effect blijkt uit de cijfers, niet uit de taak.
+3. Zijn er nieuwe over- of underperformers die de maandanalyse niet noemde?
+4. Lees het impressieaandeel per campagne, met het verlies op BUDGET en het verlies op RANG apart.
+   Onder de tabel staat per Search-campagne een VOORBEREKENDE actiekandidaat voor de laatste
+   afgesloten maand. Neem die over; beslis niet zelf of er budget of bod bij moet.
+   - Verlies op rang bij een campagne die haar doel haalt, of zonder doel om tegen te toetsen:
+     benoem het verlies als diagnose, zonder ingreep. Bod of kwaliteit alleen als de actiekandidaat
+     zegt dat de campagne haar doel niet haalt.
+   - Verlies op budget is alleen een reden voor meer budget als de actiekandidaat "meer budget
+     onderbouwd" zegt (minimaal ${MIN_CONVERSIES_BUDGETVERHOGING} conversies en een CPA binnen de maatstaf).
+   - Laag verlies op budget: de campagne haalt al vrijwel alle vertoningen die haar budget toelaat;
+     meer budget koopt daar weinig extra.
+   - Een Search-campagne die niet in de tabel met het impressieaandeel staat: geef voor die
+     campagne geen advies om budget te verhogen of op te schalen.
+   - Campagnes zonder Search-impressieaandeel (Performance Max, Display, Shopping): onderbouw een
+     budgetadvies niet met impressieaandeel, maar met CPA of ROAS tegen het doel, en alleen bij
+     minimaal ${MIN_CONVERSIES_BUDGETVERHOGING} conversies in de laatste afgesloten maand.
+
+### Output format
+"Campagne X (in de maandanalyse: [wat er verwacht werd]):
+[HOUDT STAND / HOUDT NIET / NOG NIET TE BEOORDELEN]. [KPI A] is [waarde] in de nieuwe periode
+t.o.v. [waarde] in [vergelijkingsperiode]. Impressieaandeel [waarde]%, verloren op budget [waarde]%,
+op rang [waarde]%. Actiekandidaat: [overgenomen uit de tabel].
+
+[Indien optimalisatie afgerond]: [Optimalisatie X] van [datum] toont [wel/geen/nog geen]
+meetbaar effect: [KPI A] [steeg/daalde] met X% sinds implementatie op [datum]."`;
+
+const GOOGLE_STAP3_TITEL = "Ad Group & Zoektermen";
+
+const GOOGLE_STAP3_WERKWIJZE = `### Werkwijze
+1. Toets de ad group- en zoektermverwachtingen uit de maandanalyse aan de nieuwe data: houden ze
+   stand of niet?
+2. Zoektermen: welke termen dragen de conversies, en welke kosten geld zonder conversie? Noem term,
+   campagne, kosten en conversies zoals ze in de tabel staan. Een term zonder conversie noem je
+   alleen een verspiller als de kolom nul_conversies_is_bewijs "ja" zegt; anders is het te weinig
+   volume om te beoordelen, en dan geen advies om hem uit te sluiten.
+3. Schrijf alleen over ad groups en zoektermen die in de tabellen staan. Een ad group of zoekterm
+   uit een taak of uit de maandanalyse die niet in de tabel staat, is NOG NIET TE BEOORDELEN: zeg
+   dat in één zin en beschrijf haar ontwikkeling niet.
+4. Staat er bij een tabel dat er geen rijen zijn, schrijf dan over dat onderdeel niets anders dan
+   dat er geen data is.
+
+### Output format
+"Ad group / zoekterm X (in de maandanalyse: [wat er verwacht werd]):
+[HOUDT STAND / HOUDT NIET / NOG NIET TE BEOORDELEN]. [beschrijving met concrete cijfers uit de tabel]."`;
+
 function biWeeklyPreamble(
   goalsSection: string,
   accountType: AccountType,
@@ -1601,7 +1696,9 @@ function biWeeklyPreamble(
   return `
 Je bent een ${rolVoorKanaal(channel)} die een bi-weekly check-in uitvoert.
 Schrijf altijd in het Nederlands. Gebruik altijd concrete cijfers.
-Focus op: ontwikkelt de maand zich zoals verwacht? Zijn er directe acties nodig?
+${channel === "google_ads"
+  ? "Focus op: welke verwachtingen uit de maandanalyse houden stand nu er twee weken nieuwe data is, welke niet? Zijn er directe acties nodig?"
+  : "Focus op: ontwikkelt de maand zich zoals verwacht? Zijn er directe acties nodig?"}
 
 ${NUMBER_DISCIPLINE}
 
@@ -1614,12 +1711,7 @@ ${benchmarks}
 ## Context: Bevindingen uit de laatste maandanalyse
 ${previousMonthlyOutput}
 
-## Kritieke instructie
-Verwijs in elke stap expliciet terug naar de maandanalyse bevindingen.
-Gebruik formuleringen als:
-- "Zoals geïdentificeerd in de maandanalyse..."
-- "De breuklijn uit de maandanalyse ontwikkelt zich..."
-- "In tegenstelling tot de verwachting uit de maandanalyse..."
+${channel === "google_ads" ? GOOGLE_BIWEEKLY_TOETSING : OVERIGE_BIWEEKLY_VERWIJZING}
 
 ## Prognose maandeinde
 De prognose is VOORBEREKEND en staat in het blok "VOORBEREKENDE MAANDPACING" in je invoer.
@@ -1667,7 +1759,7 @@ export function buildBiWeeklyStep1Prompt(
 
 Gebruik: ${(BIWEEKLY_CHANNEL_CONTENT[channel] ?? null)?.step1Dataset ?? "account_monthly (this month + last 2 months), account_weekly (laatste 30 dagen)"}
 
-### Werkwijze
+${channel === "google_ads" ? GOOGLE_STAP1_WERKWIJZE : `### Werkwijze
 1. Ligt de maand op schema voor de doelstellingen?
 2. Bereken prognose maandeinde en vergelijk met target.
 3. Ontwikkelen de KPI's uit de maandanalyse zich zoals verwacht?
@@ -1680,7 +1772,7 @@ Gebruik: ${(BIWEEKLY_CHANNEL_CONTENT[channel] ?? null)?.step1Dataset ?? "account
 [KPI A] uit de maandanalyse ontwikkelt zich [conform verwachting / afwijkend]:
 - Verwachting: [beschrijving uit maandanalyse]
 - Actueel: [waarde] ([+/-X%] t.o.v. zelfde periode vorige maand)
-- Conclusie: [op schema / aandacht nodig / directe actie vereist]"
+- Conclusie: [op schema / aandacht nodig / directe actie vereist]"`}
 
 TOP 3 BEVINDINGEN STAP 1: [bevinding 1] | [bevinding 2] | [bevinding 3]
 `.trim();
@@ -1703,9 +1795,9 @@ export function buildBiWeeklyStep2Prompt(
 
 ## Stap 2: Campagne Performance
 
-Gebruik: ${(BIWEEKLY_CHANNEL_CONTENT[channel] ?? null)?.step2Dataset ?? "campaign_monthly (this month + last 2 months), conclusie stap 1"}
+Gebruik: ${(BIWEEKLY_CHANNEL_CONTENT[channel] ?? null)?.step2Dataset ?? "campaign_monthly (this month + last 2 months), campaign_impression_share (verlies op budget en op rang apart), conclusie stap 1"}
 
-### Werkwijze
+${channel === "google_ads" ? GOOGLE_STAP2_WERKWIJZE : `### Werkwijze
 1. Ontwikkelen de campagnes uit de maandanalyse zich zoals verwacht?
 2. Zijn eerder uitgevoerde optimalisaties al zichtbaar in de data?
 3. Zijn er nieuwe over- of underperformers?
@@ -1715,7 +1807,7 @@ Gebruik: ${(BIWEEKLY_CHANNEL_CONTENT[channel] ?? null)?.step2Dataset ?? "campaig
 [conform verwachting / afwijkend]: [KPI A] is [waarde] t.o.v. verwachte [waarde].
 
 [Indien optimalisatie uitgevoerd]: [Optimalisatie X] van [datum] toont [wel/geen]
-meetbaar effect: [KPI A] [steeg/daalde] met X% sinds implementatie op [datum]."
+meetbaar effect: [KPI A] [steeg/daalde] met X% sinds implementatie op [datum]."`}
 
 TOP 3 BEVINDINGEN STAP 2: [bevinding 1] | [bevinding 2] | [bevinding 3]
 `.trim();
@@ -1736,17 +1828,11 @@ export function buildBiWeeklyStep3Prompt(
 
 ---
 
-## Stap 3: ${content ? content.step3Title : "Ad Group Performance"}
+## Stap 3: ${content ? content.step3Title : GOOGLE_STAP3_TITEL}
 
-Gebruik: ${content ? content.step3Dataset : "adgroup_monthly (this month + last 2 months), conclusies stap 1 + 2"}
+Gebruik: ${content ? content.step3Dataset : "adgroup_monthly (this month + last 2 months), search_terms_monthly (laatste afgesloten maand, met conversies), conclusies stap 1 + 2"}
 
-${content ? content.step3Body : `### Werkwijze
-1. Ontwikkelen de ad groups uit de maandanalyse zich zoals verwacht?
-2. Effect van optimalisaties zichtbaar?
-
-### Output format
-"Ad Group X (geïdentificeerd in maandanalyse) ontwikkelt zich [conform/afwijkend]:
-[beschrijving met concrete cijfers en vergelijking met maandanalyse verwachting]."`}
+${content ? content.step3Body : GOOGLE_STAP3_WERKWIJZE}
 
 TOP 3 BEVINDINGEN STAP 3: [bevinding 1] | [bevinding 2] | [bevinding 3]
 `.trim();
@@ -1763,14 +1849,25 @@ export function buildBiWeeklyStep4Prompt(
   goalsSection: string,
   accountType: AccountType,
   previousMonthlyOutput: string,
-  channel: PromptKanaal = "google_ads"
+  channel: PromptKanaal = "google_ads",
+  opties: { stap4ZonderData?: boolean } = {}
 ): string {
   const content = BIWEEKLY_CHANNEL_CONTENT[channel] ?? null;
+  // Zonder device-rijen had stap 4 niets om over te schrijven en leverde hij toch drie bevindingen.
+  // De route zet dan zelf de vaste "geen data"-tekst boven deze uitvoer; het model schrijft alleen
+  // de Eindconclusie, die wel op stap 1 t/m 3 kan steunen.
+  const stap4Deel = opties.stap4ZonderData
+    ? `## Stap 4: geen data
+
+Voor stap 4 (${content ? content.step4Title : "Device & Engagement"}) zijn deze periode geen rijen
+aangeleverd. Die stap is al als "geen data" vastgelegd. Schrijf GEEN stap 4, geen bevindingen en
+geen TOP 3 voor stap 4, en noem geen device-cijfers. Schrijf alleen de Eindconclusie hieronder.`
+    : `## Stap 4: ${content ? content.step4Title : "Device & Engagement"}`;
   return `${biWeeklyPreamble(goalsSection, accountType, previousMonthlyOutput, channel)}
 
 ---
 
-## Stap 4: ${content ? content.step4Title : "Device & Engagement"}
+${opties.stap4ZonderData ? stap4Deel : `${stap4Deel}
 
 Gebruik: ${content ? content.step4Dataset : "device performance data indien beschikbaar, conclusies stap 1 t/m 3"}
 
@@ -1783,7 +1880,7 @@ ${content ? content.step4Body : `### Werkwijze
 van [waarde] naar [waarde] — dit [verklaart/verklaart niet] de conversieontwikkeling
 uit stap 1."`}
 
-TOP 3 BEVINDINGEN STAP 4: [bevinding 1] | [bevinding 2] | [bevinding 3]
+TOP 3 BEVINDINGEN STAP 4: [bevinding 1] | [bevinding 2] | [bevinding 3]`}
 
 ---
 

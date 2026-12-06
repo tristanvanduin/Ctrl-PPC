@@ -1,5 +1,5 @@
 import type { StepResult } from "@/lib/analysis/helpers";
-import type { ThreadRecommendation, ThreadTask, FinalSopRecommendation, FinalSopTask } from "@/lib/analysis/monthly-structured";
+import type { ThreadRecommendation, ThreadTask, FinalSopRecommendation, FinalSopTask, FinalSopQaSelfCheck } from "@/lib/analysis/monthly-structured";
 import { hasDoubleConditional, normalizeText } from "@/lib/analysis/monthly-structured";
 import type { SopCoverage } from "@/lib/analysis/canonicalize";
 import type { AcceptanceCriterionResult, AcceptanceReport } from "@/lib/schema/monthly-pipeline-schema";
@@ -45,7 +45,12 @@ export function validateMonthlyAcceptance(opts: {
   findings: Array<{ canonical_entity_name: string; canonical_metric: string }>;
   checkpointsRun: number;
   stepValidations?: StepValidationResult[];
-  finalSop?: { recommendations: FinalSopRecommendation[]; tasks: FinalSopTask[] };
+  finalSop?: {
+    recommendations: FinalSopRecommendation[];
+    tasks: FinalSopTask[];
+    /** Voor AC-20: wat het getallenherstel van de finale laag overliet en wegnam. */
+    qa_self_check?: Pick<FinalSopQaSelfCheck, "niet_herleidbare_getallen" | "herstelde_getallen">;
+  };
   stepCount?: number;
   // F4 fase2: expliciete stapnummer-set voor adapters waar die geen aaneengesloten 1..stepCount
   // reeks meer is (zie ChannelAdapter.expectedStepNumbers). Ontbreekt dit, dan blijft het gedrag
@@ -82,11 +87,24 @@ export function validateMonthlyAcceptance(opts: {
 
   const stepNumberSet = expectedStepNumbers ?? Array.from({ length: stepCount }, (_, i) => i + 1);
   const deepDiveSteps = narrativeSteps.filter((step) => stepNumberSet.includes(step.stepNumber));
+  // Uitgevoerd is: met data. Een stap zonder data is weggeschreven zonder modelaanroep en heeft
+  // niets bekeken; de oude telling ("12/12 stappen uitgevoerd") stond zo in het beheer naast een
+  // run waarvan vijf stappen leeg waren. Aanwezig moet elke stap blijven (anders mist de pijplijn
+  // er een), maar dat een stap geen data had is geen fout van de run: dat benoemt AC-19 in de
+  // uitvoer. Zonder een enkele stap met data is er geen analyse, en dan faalt AC-01 wel.
+  const uitgevoerdMetData = deepDiveSteps.filter((step) => step.model !== GEEN_DATA_MODEL);
+  const aanwezigZonderData = deepDiveSteps.filter((step) => step.model === GEEN_DATA_MODEL);
   criteria.push({
     id: "AC-01",
-    label: `Alle ${stepNumberSet.length} SOP-stappen aanwezig`,
-    passed: deepDiveSteps.length === stepNumberSet.length,
-    detail: `${deepDiveSteps.length}/${stepNumberSet.length} stappen uitgevoerd`,
+    label: `Alle ${stepNumberSet.length} SOP-stappen aanwezig, minstens een met data`,
+    passed: deepDiveSteps.length === stepNumberSet.length && uitgevoerdMetData.length > 0,
+    detail: `${uitgevoerdMetData.length}/${stepNumberSet.length} stappen uitgevoerd met data`
+      + (aanwezigZonderData.length > 0
+        ? `; ${aanwezigZonderData.length} zonder data, niet uitgevoerd (zie AC-19): ${aanwezigZonderData.map((s) => s.stepName).join(", ")}`
+        : "")
+      + (deepDiveSteps.length < stepNumberSet.length
+        ? `; ${stepNumberSet.length - deepDiveSteps.length} stap(pen) ontbreken`
+        : ""),
   });
 
   criteria.push({
@@ -187,6 +205,27 @@ export function validateMonthlyAcceptance(opts: {
     passed: true,
     detail: `${ac08Pct}% van de stappen zonder AC-08-logformat-waarschuwing (${stepsWithoutAC08}/${officialValidations.length}).`,
   });
+
+  // De eindlaag toetste zijn eigen getallen al, maar zette een vondst alleen als rode vlag in de
+  // tekst; quality_gate_monthly_v2 slaagde ernaast (demo-greentech, monthly 5 en 6 december). Het
+  // herstel zit in de opbouw (herstelFinaleGetallen in monthly-structured.ts haalt de zin met het
+  // getal weg); wat daarna nog niet herleidbaar is, blokkeert hier. Alleen als de zelfcontrole is
+  // meegegeven: oudere aanroepers en tests geven alleen aanbevelingen en taken.
+  const zelfcontrole = finalSop?.qa_self_check;
+  if (zelfcontrole) {
+    const overgebleven = zelfcontrole.niet_herleidbare_getallen ?? [];
+    const hersteld = zelfcontrole.herstelde_getallen ?? [];
+    criteria.push({
+      id: "AC-20",
+      label: "Finale laag zonder niet-herleidbaar getal",
+      passed: overgebleven.length === 0,
+      detail: overgebleven.length > 0
+        ? `${overgebleven.length} niet-herleidbare passage(s) in de finale laag na herstel: ${overgebleven.slice(0, 3).join(" | ")}`
+        : hersteld.length > 0
+          ? `${hersteld.length} passage(s) met een niet-herleidbaar getal uit de finale laag gehaald: ${hersteld.slice(0, 3).join(" | ")}`
+          : "Elk getal in de finale laag is herleidbaar.",
+    });
+  }
 
   const passed = criteria.every((criterion) => criterion.passed);
   return { passed, criteria };

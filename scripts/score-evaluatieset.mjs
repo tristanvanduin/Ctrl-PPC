@@ -5,7 +5,7 @@
 // ── GEBRUIK ─────────────────────────────────────────────────────────────────
 //
 //   Opgeslagen uitvoer uit een bestand (markdown, tekst of JSON), geen database, geen model:
-//     node scripts/score-evaluatieset.mjs --bestand pad/naar/analyse.md [--kanalen meta,linkedin]
+//     node scripts/score-evaluatieset.mjs --bestand pad/naar/analyse.md [--kanalen meta,linkedin] [--cadans weekly]
 //
 //   De laatste opgeslagen analyses van de demo-klant uit sop_analysis_output (ALLEEN LEZEN):
 //     node scripts/score-evaluatieset.mjs --uit-db [--klant demo-greentech] [--sop-type monthly]
@@ -18,11 +18,16 @@
 //
 //   Extra: --json (de uitslag als JSON), --streng (exit 1 bij iets gemist of vals).
 //
+//   Een scenario dat in een cadans met de huidige invoer niet te vinden is (S10 en S12 vragen
+//   beurscontext die alleen de maandroute krijgt), staat er als ONHAALBAAR en telt niet als gemist.
+//   Uit de database volgt de cadans uit het sop_type; bij --bestand geef je hem met --cadans, anders
+//   valt er niets weg.
+//
 // Zonder --vers roept dit script nooit een model aan. Dat is de standaard met opzet: een score
 // over een opgeslagen uitvoer is gratis en herhaalbaar, een verse run is geen van beide.
 
 import { readFileSync } from "node:fs";
-import { scoorTegenScenarios, kanalenVanSopType } from "../lib/eval/demo-scenarios.ts";
+import { scoorTegenScenarios, kanalenVanSopType, cadansVanSopType } from "../lib/eval/demo-scenarios.ts";
 
 const heeft = (naam) => process.argv.includes(`--${naam}`);
 const arg = (naam, standaard = null) => {
@@ -38,11 +43,14 @@ const kanalen = kanalenArg ? kanalenArg.split(",").map((k) => k.trim()) : undefi
 if (kanalen && kanalen.some((k) => !KANAAL_NAMEN.includes(k))) {
   console.error(`--kanalen kent alleen ${KANAAL_NAMEN.join(", ")}.`); process.exit(2);
 }
+const CADANSEN = ["weekly", "biweekly", "monthly"];
+const cadansArg = arg("cadans");
+if (cadansArg && !CADANSEN.includes(cadansArg)) { console.error(`--cadans kent alleen ${CADANSEN.join(", ")}.`); process.exit(2); }
 
 /** Een lijst [{label, tekst, kanalen}] om te scoren. */
 async function verzamel() {
   if (arg("bestand")) {
-    return arg("bestand").split(",").map((pad) => ({ label: pad, tekst: readFileSync(pad, "utf8"), kanalen }));
+    return arg("bestand").split(",").map((pad) => ({ label: pad, tekst: readFileSync(pad, "utf8"), kanalen, cadans: cadansArg ?? undefined }));
   }
   if (heeft("uit-db")) return uitDatabase(arg("sop-type"));
   if (heeft("vers")) return vers();
@@ -79,7 +87,9 @@ async function uitDatabase(sopType) {
     console.error(`Geen opgeslagen analyse voor ${KLANT}${sopType ? ` (${sopType})` : ""}.`);
     process.exit(2);
   }
-  return [...perType].map(([label, v]) => ({ label, tekst: v.tekst, kanalen: kanalen ?? kanalenVanSopType(v.sopType) }));
+  return [...perType].map(([label, v]) => ({
+    label, tekst: v.tekst, kanalen: kanalen ?? kanalenVanSopType(v.sopType), cadans: cadansArg ?? cadansVanSopType(v.sopType),
+  }));
 }
 
 async function vers() {
@@ -109,18 +119,20 @@ async function vers() {
 }
 
 const invoer = await verzamel();
-const uitslagen = invoer.map((i) => ({ label: i.label, ...scoorTegenScenarios(i.tekst, { kanalen: i.kanalen }) }));
+const uitslagen = invoer.map((i) => ({ label: i.label, ...scoorTegenScenarios(i.tekst, { kanalen: i.kanalen, cadans: i.cadans }) }));
 
 if (heeft("json")) {
   console.log(JSON.stringify(uitslagen, null, 2));
 } else {
   for (const u of uitslagen) {
-    console.log(`\n${u.label}: ${u.gevonden} gevonden, ${u.gemist} gemist, ${u.vals} vals (${u.inBereik} scenario's in bereik)\n`);
+    const onh = u.onhaalbaar ? `, ${u.onhaalbaar} onhaalbaar in deze cadans` : "";
+    console.log(`\n${u.label}: ${u.gevonden} gevonden, ${u.gemist} gemist, ${u.vals} vals${onh} (${u.inBereik} scenario's in bereik)\n`);
     for (const s of u.scenarios) {
       if (s.status === "buiten bereik") continue;
-      const teken = s.status === "gevonden" || s.status === "terecht stil" ? "OK  " : "FOUT";
-      console.log(`  ${teken}  ${s.id.padEnd(5)} ${s.status.padEnd(13)} ${s.titel}`);
+      const teken = s.status === "gevonden" || s.status === "terecht stil" ? "OK  " : s.status === "onhaalbaar" ? "--  " : "FOUT";
+      console.log(`  ${teken}  ${s.id.padEnd(13)} ${s.status.padEnd(13)} ${s.titel}`);
       for (const w of s.gemist) console.log(`          gemist: ${w}`);
+      for (const o of s.onhaalbaar ?? []) console.log(`          onhaalbaar: ${o.wat} (${o.reden})`);
       for (const v of s.vals) console.log(`          vals: ${v.wat}\n                "${v.eenheid}"`);
     }
   }

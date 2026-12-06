@@ -16,7 +16,8 @@
 //                  de herstelronde zoals de route hem doet (shouldRepairStep, buildStepRepairUserMessage,
 //                  pickBetterStepAttempt) en het stapdeel van buildMonthlyQualityGate;
 //      extractie   parseFindings/parseRecommendations (Zod met deelherstel), applyActionGating en de
-//                  brondata-toets (toetsExtractie) tegen de vastgelegde brondata;
+//                  brondata-toets (toetsExtractie) en de entiteitspoort (toetsEntiteiten) tegen de
+//                  vastgelegde brondata;
 //      synthese    parseSynthesisOutput en de cijferpoort (pasCijferpoortToe);
 //      vrije tekst geen productiecontrole; de proefbank zet de brondata-toets (toetsTekst) erop
 //                  als telling, en zegt dat erbij.
@@ -77,9 +78,11 @@ import { parseFindings, parseRecommendations } from "@/lib/schema/analysis-schem
 import { applyActionGating } from "@/lib/analysis/action-gating";
 import { bouwBronFeiten, toetsTekst } from "@/lib/analysis/brondata-toets";
 import { extractieUitkomst, toetsExtractie } from "@/lib/analysis/bevinding-weergave";
+import { bouwEntiteitCorpus, toetsEntiteiten } from "@/lib/analysis/entiteitspoort";
+import { CHANNEL_LABEL, channelOfSopType } from "@/lib/insights/channel-of";
 import { parseSynthesisOutput, pasCijferpoortToe } from "@/lib/analysis/cross-channel-synthesis";
 import type { SopChannel } from "@/lib/analysis/sop-channel-config";
-import { scoorTegenScenarios, kanalenVanSopType, type EvaluatieUitslag } from "./demo-scenarios";
+import { scoorTegenScenarios, kanalenVanSopType, cadansVanSopType, type EvaluatieUitslag } from "./demo-scenarios";
 import { filterFixturesForReplay, runPaarsgewijs, type EvalFixtureRecord, type JudgeCallFn } from "./replay-core";
 import type { PaarOordeel } from "./judge-contract";
 import { isVolledigVastgelegd, type Controle, type VastgelegdeAanroep } from "./vastlegging";
@@ -446,6 +449,14 @@ export function controleer(p: VastgelegdeAanroep, output: string, ctx: { bronFei
       const tasks = r.success ? r.data.tasks : [];
       recs = applyActionGating(c.bevindingen, recs, { channel: c.kanaal });
       const toets = c.bronFeiten ? toetsExtractie(c.bevindingen, recs, tasks, bouwBronFeiten(c.bronFeiten)) : null;
+      // De entiteitspoort, zoals extract-structured hem na de brondata-toets draait: zonder hem
+      // scoort een kandidaat op een ongemarkeerde actie die productie als niet-uitvoerbaar wegschrijft.
+      // Verschil: productie legt bij een markering ook de namen uit de eigen kanaaltabellen erbij
+      // (lib/analysis/kanaal-entiteiten.ts, database). Die zitten niet in de vastlegging; de proefbank
+      // markeert dus hooguit meer dan productie, nooit minder.
+      const entiteiten = c.bronFeiten && c.bronFeiten.length > 0
+        ? toetsEntiteiten(c.bevindingen, toets?.recommendations ?? recs, toets?.tasks ?? tasks, bouwEntiteitCorpus(c.bronFeiten), CHANNEL_LABEL[channelOfSopType(c.kanaal)])
+        : null;
       const indexen = recs.map((x) => x.finding_index).filter((i): i is number => typeof i === "number");
       return {
         soort: c.soort, geldig: r.success,
@@ -454,7 +465,10 @@ export function controleer(p: VastgelegdeAanroep, output: string, ctx: { bronFei
         poort: r.success,
         gemarkeerd: toets ? toets.cijfersNietHerleidbaar : null, gemarkeerdBron: toets ? "productie" : null,
         meldingen: r.success ? (r.dropped?.reasons ?? []) : [r.error],
-        tekst: JSON.stringify({ recommendations: toets?.recommendations ?? recs, tasks: toets?.tasks ?? tasks }, null, 2),
+        tekst: JSON.stringify({
+          recommendations: entiteiten?.recommendations ?? toets?.recommendations ?? recs,
+          tasks: entiteiten?.tasks ?? toets?.tasks ?? tasks,
+        }, null, 2),
         extractie: {
           bevindingen: 0, aanbevelingen: recs.length, taken: tasks.length,
           findingIndexen: [...new Set(indexen)].sort((a, b) => a - b),
@@ -916,15 +930,16 @@ export async function draaiProef(input: {
         const eerste = setFixtures[0]?.payload;
         if (eerste && isDemoGreentech(eerste.clientId)) {
           const kanalen = kanalenVanSopType(eerste.sopType);
+          const cadans = cadansVanSopType(eerste.sopType);
           const tekstVoor = (deelnemer: Deelnemer | null) => setFixtures.map((f) => {
             const uitkomsten = perStap.get(f.step);
             const eigen = deelnemer && deelnemer.niveau === f.payload.niveau ? uitkomsten?.get(deelnemer.id) : undefined;
             const huidig = [...(uitkomsten?.values() ?? [])].find((x) => x.deelnemer.endsWith(":huidig"));
             return `## Stap ${f.step}: ${f.payload.stepName}\n\n${(eigen ?? huidig)?.output ?? ""}`;
           }).join("\n\n");
-          scenario.push({ fixtureSet: set, deelnemer: "huidig", niveau: null, herhaling: r, uitslag: scoorTegenScenarios(tekstVoor(null), { kanalen }) });
+          scenario.push({ fixtureSet: set, deelnemer: "huidig", niveau: null, herhaling: r, uitslag: scoorTegenScenarios(tekstVoor(null), { kanalen, cadans }) });
           for (const d of input.deelnemers.filter((x) => x.rol === "kandidaat" && setFixtures.some((f) => f.payload.niveau === x.niveau))) {
-            scenario.push({ fixtureSet: set, deelnemer: d.id, niveau: d.niveau, herhaling: r, uitslag: scoorTegenScenarios(tekstVoor(d), { kanalen }) });
+            scenario.push({ fixtureSet: set, deelnemer: d.id, niveau: d.niveau, herhaling: r, uitslag: scoorTegenScenarios(tekstVoor(d), { kanalen, cadans }) });
           }
         }
       }

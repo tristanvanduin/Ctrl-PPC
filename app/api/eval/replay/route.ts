@@ -37,7 +37,7 @@ import { NIVEAUS, DATABELEIDEN, type Niveau, type Databeleid, type Inspanning, t
 import { replayFixtures, buildRunInputFromReplay, runJudge, filterFixturesForReplay, maakProefCallFn, type EvalFixtureRecord, type JudgeCallFn } from "@/lib/eval/replay-core";
 import { buildScorecard, estimateEvalCost } from "@/lib/eval/scorecard";
 import { DEFAULT_REQUIRED_SECTIONS } from "@/lib/eval/output-checks";
-import { scoorTegenScenarios, kanalenVanSopType } from "@/lib/eval/demo-scenarios";
+import { scoorTegenScenarios, kanalenVanSopType, cadansVanSopType } from "@/lib/eval/demo-scenarios";
 
 // Bewust GEEN maxDuration-export: de monthly route heeft die ook niet, en een replay van
 // een volledige stappenreeks moet dezelfde platform-limieten volgen als de run zelf.
@@ -167,7 +167,7 @@ export async function POST(request: NextRequest) {
     const scorecard = {
       ...buildScorecard(buildRunInputFromReplay({ model, fixtureSet, run, requiredSections })),
       ...(fixtureSet.startsWith("demo-greentech:")
-        ? { scenarios: scoorTegenScenarios(run.combinedDeliverable, { kanalen: kanalenVanSopType(sopType) }) }
+        ? { scenarios: scoorTegenScenarios(run.combinedDeliverable, { kanalen: kanalenVanSopType(sopType), cadans: cadansVanSopType(sopType) }) }
         : {}),
     };
 

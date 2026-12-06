@@ -30,7 +30,7 @@ import { inferActionDomains, isActionAlignedWithStep } from "@/lib/analysis/step
 import { MONTHLY_FINAL_SOP_SECTIONS, MONTHLY_OPERATING_DETAIL_SECTIONS } from "@/lib/prompts/sop-prompts";
 import { opsomming } from "@/lib/util/tekst";
 import { gateUngroundedNumbers, gegrondeLijst, type GegrondeLijst } from "@/lib/analysis/weekly-number-gate";
-import { isBedragKolom, PERCENTAGE_METRIEK } from "@/lib/analysis/brondata-toets";
+import { isBedragKolom, leesCijfers, PERCENTAGE_METRIEK } from "@/lib/analysis/brondata-toets";
 
 export type ActionPhase = "immediate" | "short_term" | "medium_term";
 
@@ -215,6 +215,13 @@ export interface FinalSopQaSelfCheck {
   why_score_estimate: number;
   actionability_score_estimate: number;
   red_flags_remaining: string[];
+  /**
+   * Passages uit de finale laag die een niet-herleidbaar getal droegen en door het herstel zijn
+   * weggehaald (herstelFinaleGetallen). Alleen voor de poort en het beheer, niet in de tekst.
+   */
+  herstelde_getallen?: string[];
+  /** Wat na het herstel nog niet herleidbaar is. Niet leeg = AC-20 faalt en de maand blokkeert. */
+  niet_herleidbare_getallen?: string[];
 }
 
 export interface FinalSopSynthesis {
@@ -3801,8 +3808,11 @@ function buildFinalQa(
   primaryCluster: IssueCluster | null,
   supportingEvidence: string[],
   tasks: FinalSopTask[],
-  validationErrors: string[] = []
+  validationErrors: string[] = [],
+  getallen: { allowed: FinaleGrond; herstelde: string[] } = { allowed: bouwFinaleGrond({ clusters: primaryCluster ? [primaryCluster] : [] }), herstelde: [] }
 ): FinalSopQaSelfCheck {
+  const herstelde = getallen.herstelde;
+  const nietHerleidbaar = nietHerleidbareFinalePassages(recommendations, getallen.allowed);
   let why = scoreFinalWhy(safePresentationText(primaryThread?.title || ""), primaryCluster, supportingEvidence);
   let actionability = scoreFinalActionability(recommendations, tasks);
   if (validationErrors.length > 0) {
@@ -3813,14 +3823,7 @@ function buildFinalQa(
     ...(notProblem.length === 0 ? ["Geen expliciete schone positives beschikbaar om false alternatives te sluiten."] : []),
     ...(primaryCluster && evidenceRank(evidenceFromCluster(primaryCluster)) <= 2 ? ["Primaire verklaring leunt deels op inferred of hypothesis evidence."] : []),
     ...((recommendations.some((item) => hasDoubleConditional(item.beslisregel)) || tasks.some((item) => hasDoubleConditional(item.beslisregel))) ? ["Beslisregel bevat dubbele conditie"] : []),
-    ...((() => {
-      const allowed = groundedNumbersFromCluster(primaryCluster);
-      return recommendations.some((item) =>
-        containsUngroundedNumber(item.doel, allowed)
-        || containsUngroundedNumber(item.voorwaarde, allowed)
-        || containsUngroundedNumber(item.risico, allowed)
-      );
-    })() ? ["Finale laag bevat een niet-herleidbaar getal"] : []),
+    ...(nietHerleidbaar.length > 0 ? ["Finale laag bevat een niet-herleidbaar getal"] : []),
     ...validationErrors.slice(0, 3),
   ]).slice(0, 4);
   return {
@@ -3829,7 +3832,243 @@ function buildFinalQa(
     why_score_estimate: why,
     actionability_score_estimate: actionability,
     red_flags_remaining: redFlags,
+    herstelde_getallen: herstelde,
+    niet_herleidbare_getallen: nietHerleidbaar,
   };
+}
+
+// ── Getallenherstel van de finale laag ──────────────────────────────────────
+//
+// De finale aanbevelingen nemen doel, voorwaarde en risico over uit de strategieen van de
+// stappen, en daar staan getallen in die de stap zelf verzon of terugrekende ("CPA tussen
+// € 22,50 en € 25,00", "stijgt terug richting 2%"). De zelfcontrole hieronder zag ze wel, maar
+// zette alleen een rode vlag; de maandpoort slaagde ernaast. Nu worden ze hersteld voordat de
+// taken en de tekst worden gebouwd, en blokkeert de poort (AC-20) op wat daarna overblijft.
+//
+// Herleidbaar is: het getal staat elders in deze run als meting, met dezelfde metriek waar die
+// er te lezen is. Drie bronnen, allemaal al in de uitvoer van de run:
+// - de waarden van de bevindingen van alle clusters (huidig, vorig, doel, verandering). Alleen de
+//   primaire cluster las "CVR van 8,90% naar 8,22%" (microsoft_monthly 5 december) als verzonnen;
+// - de oorzaaktekst van de bevindingen ("lage CPA van €25,00", "CVR van 2,00% naar 1,00%");
+// - het verslag en de conclusie van de stappen ("€ 1.560 spend, beide met 0 leads").
+// Met alleen de waarden haalde het herstel op de opgeslagen demo-uitvoer vier zinnen met echte
+// metingen weg (review tweede ronde). NIET als bron: de acties van de stappen. Het doel van een
+// aanbeveling komt uit hun verwachte impact, dus daarmee zou elke projectie zichzelf gronden
+// ("€50 van de €410", "ca. €3.400", "CPM tot EUR 54,93" staan alleen daar).
+//
+// De metriek telt mee waar hij bij het getal staat. Zonder koppeling was "CPA terug naar € 25"
+// herleidbaar zodra een andere cluster een CPC van € 25 had: een getal van een andere metriek
+// grondt niets. Gekoppeld wordt alleen aan metrieken die als naam eenduidig zijn (CPA, CPC, CPM,
+// CTR, CVR, ROAS); een getal zonder zo'n naam ernaast wordt op soort en waarde getoetst.
+
+/**
+ * Vensters ("minimaal 7 dagen", "1-2 weken") zijn geen meting. De code zet ze zelf in de voorwaarde.
+ * Alleen hele getallen, en niet direct na een metriek of valuta: "ROAS 4,8 week op week" is een
+ * ROAS en geen venster van 8 weken.
+ */
+const TIJDVENSTER = /(?<![\d.,])(?<!(?:€|\bEUR|\b(?:ROAS|CPA|CPC|CPM|CPL|CTR|CVR))\s{0,2})\b\d+(?:\s*[-–]\s*\d+)?\s*(?:dag|dagen|week|weken|maand|maanden)\b/gi;
+
+function zonderTijdvensters(text: string): string {
+  return text.replace(TIJDVENSTER, (m) => " ".repeat(m.length));
+}
+
+type GebondenMetriek = "cpa" | "cpc" | "cpm" | "ctr" | "cvr" | "roas";
+
+const METRIEK_NAMEN: Array<[GebondenMetriek, RegExp]> = [
+  ["cpa", /\b(?:cpa|cpl|cost[_ ]per[_ ](?:conversion|lead)|kosten per (?:conversie|lead|aanvraag))/i],
+  ["cpc", /\b(?:cpc|kosten per klik|avg[_ ]cpc)/i],
+  ["cpm", /\bcpm/i],
+  ["ctr", /\b(?:link[_ ])?ctr\b/i],
+  ["cvr", /\b(?:cvr|conversieratio|conversiepercentage|conversion[_ ]rate)/i],
+  ["roas", /\broas\b/i],
+];
+const METRIEK_IN_TEKST = /\b(?:cpa|cpl|cpc|cpm|ctr|cvr|roas|conversieratio|conversiepercentage|kosten per (?:conversie|lead|aanvraag|klik))(?:'s)?\b/gi;
+
+function metriekUitNaam(naam: string): GebondenMetriek | null {
+  for (const [metriek, re] of METRIEK_NAMEN) if (re.test(naam)) return metriek;
+  return null;
+}
+
+/** De metriek die in dezelfde zinsdeel vlak voor het getal staat, anders vlak erna ("€70 CPA"). */
+function metriekBijGetal(text: string, start: number, eind: number): GebondenMetriek | null {
+  const voor = text.slice(Math.max(0, start - 40), start);
+  const zinsdeel = voor.split(/[.!?;:]\s|\n/).pop() ?? "";
+  const treffers = [...zinsdeel.matchAll(METRIEK_IN_TEKST)];
+  if (treffers.length > 0) return metriekUitNaam(treffers[treffers.length - 1][0]);
+  const na = text.slice(eind, eind + 20).split(/[.!?;:,]\s|\n/)[0] ?? "";
+  const erna = na.match(METRIEK_IN_TEKST);
+  return erna ? metriekUitNaam(erna[0]) : null;
+}
+
+interface FinaleGrondCijfer { soort: "bedrag" | "percentage" | "aantal"; waarde: number; metriek: GebondenMetriek | "anders" | null }
+
+/** Wat de finale laag mag noemen. `metriek` null: uit tekst zonder metriek ernaast, grondt elke metriek. */
+export interface FinaleGrond { cijfers: FinaleGrondCijfer[] }
+
+function cijfersUitTekst(text: string): FinaleGrondCijfer[] {
+  if (!text) return [];
+  return leesCijfers(text).map((c) => ({ soort: c.soort, waarde: Math.abs(c.getal.waarde), metriek: metriekBijGetal(text, c.start, c.eind) }));
+}
+
+function cijfersUitBevinding(finding: { metric?: unknown; current_value?: unknown; previous_value?: unknown; change_pct?: unknown; target_value?: unknown }): FinaleGrondCijfer[] {
+  const naam = String(finding.metric ?? "");
+  const metriek = metriekUitNaam(naam) ?? "anders";
+  const uit: FinaleGrondCijfer[] = [];
+  for (const v of [finding.current_value, finding.previous_value, finding.target_value]) {
+    if (typeof v !== "number") continue;
+    if (PERCENTAGE_METRIEK.test(naam)) uit.push({ soort: "percentage", waarde: Math.abs(v) <= 1 ? Math.abs(v) * 100 : Math.abs(v), metriek });
+    else if (isBedragKolom(naam)) uit.push({ soort: "bedrag", waarde: Math.abs(v), metriek });
+    else uit.push({ soort: "aantal", waarde: Math.abs(v), metriek });
+  }
+  if (typeof finding.change_pct === "number") uit.push({ soort: "percentage", waarde: Math.abs(finding.change_pct), metriek });
+  return uit;
+}
+
+/** De toegestane getallen voor de finale laag: zie de kop hierboven voor de bronnen. */
+export function bouwFinaleGrond(opts: {
+  clusters: IssueCluster[];
+  findings?: Array<Pick<Finding, "metric" | "current_value" | "previous_value" | "change_pct" | "cause">>;
+  parsedSteps?: Array<Pick<ParsedStepOutput, "narrative" | "step_conclusion" | "findings">>;
+}): FinaleGrond {
+  const cijfers: FinaleGrondCijfer[] = [];
+  const bevindingen = [
+    ...opts.clusters.flatMap((cluster) => cluster.findings),
+    ...(opts.findings ?? []),
+    ...(opts.parsedSteps ?? []).flatMap((step) => step.findings ?? []),
+  ];
+  for (const finding of bevindingen) {
+    cijfers.push(...cijfersUitBevinding(finding));
+    cijfers.push(...cijfersUitTekst(String(finding.cause ?? "")));
+  }
+  for (const step of opts.parsedSteps ?? []) {
+    cijfers.push(...cijfersUitTekst(step.narrative ?? ""));
+    cijfers.push(...cijfersUitTekst(step.step_conclusion ?? ""));
+  }
+  return { cijfers };
+}
+
+/** Alleen de bevindingen van de clusters (waarden en oorzaak); voor aanroepers zonder stapuitvoer. */
+export function gegrondeGetallenFinaleLaag(clusters: IssueCluster[]): FinaleGrond {
+  return bouwFinaleGrond({ clusters });
+}
+
+/** De niet-herleidbare getallen in een tekst, vensters niet meegeteld. */
+export function nietHerleidbareGetallen(text: string, grond: FinaleGrond): string[] {
+  const schoon = zonderTijdvensters(text);
+  const uit: string[] = [];
+  // Dezelfde selectie als de cijferpoort: een kale telling ("+4 conversies") is geen metriekwaarde,
+  // een ROAS wel.
+  for (const c of leesCijfers(schoon).filter((x) => x.soort !== "aantal" || /^\s*ROAS\b/i.test(x.tekst))) {
+    const metriek = metriekBijGetal(schoon, c.start, c.eind) ?? (/^\s*ROAS\b/i.test(c.tekst) ? "roas" : null);
+    const marge = c.getal.stap / 2 + c.getal.stap * 1e-6;
+    const waarde = Math.abs(c.getal.waarde);
+    const gegrond = grond.cijfers.some((g) =>
+      g.soort === c.soort &&
+      Math.abs(g.waarde - waarde) <= marge &&
+      (metriek === null || g.metriek === null || g.metriek === metriek)
+    );
+    if (!gegrond) uit.push(c.tekst.trim());
+  }
+  return uit;
+}
+
+/** Of een tekst een getal draagt dat niet herleidbaar is, vensters niet meegeteld. */
+export function draagtNietHerleidbaarGetal(text: string, grond: FinaleGrond): boolean {
+  return nietHerleidbareGetallen(text, grond).length > 0;
+}
+
+const FINALE_GETALVELDEN = ["doel", "voorwaarde", "risico"] as const;
+type FinaleGetalVeld = typeof FINALE_GETALVELDEN[number];
+
+function routeDoelFallback(route: FinalSopRoute): string {
+  switch (route) {
+    case "validation":
+      return "Bevestigt de hoofdverklaring voordat budget, bieding of uitsluiting wordt aangescherpt.";
+    case "containment":
+      return "Voorkomt extra schade terwijl de hoofdverklaring wordt bevestigd of hersteld.";
+    case "recovery":
+      return "Herstelt het gemiste resultaat zonder de efficiency verder uit te hollen.";
+    case "controlled scale":
+      return "Schaalt alleen op waar het rendement aantoonbaar standhoudt.";
+  }
+}
+
+// De vervangtekst volgt de handeling en niet alleen de route: onder "Verhoog het budgetaandeel
+// van Lifestyle Video B" las de containment-tekst "voorkomt extra schade" als het omgekeerde
+// van wat er gebeurt (meta_monthly 6 december).
+const AFSCHALEN = /\b(?:verlaag|pauzeer|beperk|stop|sluit\b[^.]*\buit|uitsluit|schrap|verwijder)/i;
+const OPSCHALEN = /\b(?:verhoog|vergroot|opschal|schaal\b[^.]*\bop|breid\b[^.]*\buit)|\+\s?\d+(?:[,.]\d+)?\s?%/i;
+
+function doelFallback(recommendation: FinalSopRecommendation): string {
+  const meet = safePresentationText(recommendation.meet_via || "de primaire KPI");
+  if (AFSCHALEN.test(recommendation.handeling)) return `Minder spend op wat niet rendeert, zonder resultaat te verliezen; gemeten via ${meet}.`;
+  if (OPSCHALEN.test(recommendation.handeling)) return `Meer resultaat uit wat nu het beste rendeert, zonder het rendement op te geven; gemeten via ${meet}.`;
+  return routeDoelFallback(recommendation.route);
+}
+
+function veldFallback(veld: FinaleGetalVeld, recommendation: FinalSopRecommendation): string {
+  if (veld === "doel") return doelFallback(recommendation);
+  if (veld === "risico") return routeRiskFallback(recommendation.route);
+  return `Ga pas verder als ${recommendation.meet_via} aantoonbaar dezelfde richting uitwijst.`;
+}
+
+/** Afkortingen met een punt waar geen zin eindigt: "ca. € 3.400" bleef anders als "ca." staan. */
+const AFKORTING_AAN_EIND = /(?:^|[\s(])(?:ca|bijv|bv|o\.a|m\.n|i\.p\.v|incl|excl|resp|vs|max|min|gem|nr|mln|mld|e\.d|etc)\.$/i;
+
+/** Zinnen, zonder te knippen in "8.22", "€ 1.560" of na een afkorting. */
+function zinnen(text: string): string[] {
+  const stukken = text.split(/(?<=[.!?])\s+(?=\S)/).map((zin) => zin.trim()).filter(Boolean);
+  const uit: string[] = [];
+  for (const stuk of stukken) {
+    if (uit.length > 0 && AFKORTING_AAN_EIND.test(uit[uit.length - 1])) uit[uit.length - 1] += ` ${stuk}`;
+    else uit.push(stuk);
+  }
+  return uit;
+}
+
+/**
+ * Haalt per veld de zinnen met een niet-herleidbaar getal weg. Blijft er van een veld niets over,
+ * dan komt een vaste tekst ervoor in de plaats (zonder getal). Geen markering in de tekst: dit is
+ * de laag die de klant als eerste leest, en een zin zonder het getal zegt nog iets, een zin met
+ * "[getal niet herleidbaar]" niet. Hele zinnen, geen zinsdelen: "verschuift naar schatting €50
+ * van de €410 profielspend naar deze twee segmenten: circa +4 conversies" zonder de projectie is
+ * geen zin meer, en de rest ervan is zelf een projectie.
+ */
+export function herstelFinaleGetallen(
+  recommendations: FinalSopRecommendation[],
+  grond: FinaleGrond
+): { recommendations: FinalSopRecommendation[]; hersteld: string[] } {
+  const hersteld: string[] = [];
+  const hersteldeAanbevelingen = recommendations.map((recommendation) => {
+    const kopie: FinalSopRecommendation = { ...recommendation };
+    for (const veld of FINALE_GETALVELDEN) {
+      const tekst = kopie[veld];
+      if (!tekst || !draagtNietHerleidbaarGetal(tekst, grond)) continue;
+      const behouden: string[] = [];
+      for (const zin of zinnen(tekst)) {
+        if (draagtNietHerleidbaarGetal(zin, grond)) hersteld.push(`${recommendation.route}.${veld}: ${zin}`);
+        else behouden.push(zin);
+      }
+      kopie[veld] = behouden.length > 0 ? behouden.join(" ") : veldFallback(veld, recommendation);
+    }
+    return kopie;
+  });
+  return { recommendations: hersteldeAanbevelingen, hersteld };
+}
+
+/** Wat in de finale laag nog niet herleidbaar is, per passage. Leeg = AC-20 slaagt. */
+export function nietHerleidbareFinalePassages(
+  recommendations: FinalSopRecommendation[],
+  grond: FinaleGrond
+): string[] {
+  const passages: string[] = [];
+  for (const recommendation of recommendations) {
+    for (const veld of FINALE_GETALVELDEN) {
+      const tekst = recommendation[veld];
+      if (tekst && draagtNietHerleidbaarGetal(tekst, grond)) passages.push(`${recommendation.route}.${veld}: ${tekst}`);
+    }
+  }
+  return passages;
 }
 
 function renderFinalSopMarkdown(finalSop: FinalSopSynthesis): string {
@@ -4607,6 +4846,8 @@ function buildFinalSopSynthesis(opts: {
   displayFindings: DisplayFinding[];
   recommendations: ThreadRecommendation[];
   notProblem: string[];
+  /** Waar de getallen van de finale laag op mogen leunen; zonder: alleen de clusters. */
+  grondFinaleLaag?: FinaleGrond;
 }): FinalSopSynthesis {
   const { threads, clusters, displayFindings, recommendations, notProblem } = opts;
   const primaryThread = threads[0] ?? null;
@@ -4650,9 +4891,14 @@ function buildFinalSopSynthesis(opts: {
         .filter((thread) => thread.classification !== "measurement_risk")
         .map((thread) => `${safePresentationText(thread.title)} blijft secundair en heeft lagere business impact dan de gekozen hoofdthread.`)
         .slice(0, 2);
-  const finalRecommendations = buildFinalRecommendations(threads, recommendations, clusters);
+  // Het getallenherstel gaat voor de taken: die nemen voorwaarde en risico van hun aanbeveling over.
+  const getallenFinaleLaag = opts.grondFinaleLaag ?? gegrondeGetallenFinaleLaag(clusters);
+  const { recommendations: finalRecommendations, hersteld: hersteldeGetallen } = herstelFinaleGetallen(
+    buildFinalRecommendations(threads, recommendations, clusters),
+    getallenFinaleLaag
+  );
   const finalTasks = buildFinalTasks(finalRecommendations);
-  const qa = buildFinalQa(primaryThread, threads, safeNotProblemBase, finalRecommendations, primaryCluster, normalizedSupportingEvidence, finalTasks);
+  const qa = buildFinalQa(primaryThread, threads, safeNotProblemBase, finalRecommendations, primaryCluster, normalizedSupportingEvidence, finalTasks, [], { allowed: getallenFinaleLaag, herstelde: hersteldeGetallen });
   const safeNotProblem = safeNotProblemBase.length > 0
     ? safeNotProblemBase
     : fallbackNotProblemFromAlternativeThreads(qa.rejected_alternative_threads);
@@ -4856,6 +5102,7 @@ export function buildStructuredMonthlyOutput(opts: {
     displayFindings,
     recommendations: spreadResolvedRecommendations,
     notProblem: safeNotProblem,
+    grondFinaleLaag: bouwFinaleGrond({ clusters, findings, parsedSteps }),
   });
 
   // W1.1d: extra QA-red-flags (zoals de target-plausibiliteitsflag) vooraan mergen,

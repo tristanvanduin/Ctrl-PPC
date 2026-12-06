@@ -55,7 +55,7 @@ import {
 import { buildWeeklyStep3Prompt } from "../lib/prompts/sop-prompts";
 import { addDays } from "../lib/reporting-date";
 import { bouwBronFeiten, toetsTekst } from "../lib/analysis/brondata-toets";
-import { scoorTegenScenarios, kanalenVanSopType } from "../lib/eval/demo-scenarios";
+import { scoorTegenScenarios, kanalenVanSopType, cadansVanSopType } from "../lib/eval/demo-scenarios";
 import { getSupabase, getOpenRouterKey } from "../lib/analysis/helpers";
 import { callProefModel } from "../lib/analysis/llm-router";
 import { recordUsage, USD_PER_EUR } from "../lib/analysis/o2-targets-cost";
@@ -289,7 +289,7 @@ function samenvatting(): void {
   const regels = ["| run | afgerond | stap 3 prompt_tokens | stap 3 completion | run € | gevonden | gemist | vals | per scenario | niet herleidbaar in stap 3 | bevindingen niet herleidbaar | cijfers niet herleidbaar | acties K/H/M |", "|---|---|---|---|---|---|---|---|---|---|---|---|---|"];
   for (const r of leesRuns(map)) {
     const sop = SOP[r.kanaal];
-    const uitslag = scoorTegenScenarios(r.tekst, { kanalen: kanalenVanSopType(sop) });
+    const uitslag = scoorTegenScenarios(r.tekst, { kanalen: kanalenVanSopType(sop), cadans: cadansVanSopType(sop) });
     const perScenario = uitslag.scenarios.filter((s) => s.status !== "buiten bereik").map((s) => `${s.id}:${s.status}`).join(" ");
     const gebruik = (r.meta.gebruik ?? []) as Array<Record<string, unknown>>;
     const s3 = gebruik.find((g) => String(g.call_label).includes("step-3"));

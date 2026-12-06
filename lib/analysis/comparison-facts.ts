@@ -25,13 +25,38 @@ export interface MetricComparison {
 
 export interface BenchmarkLabel {
   metric: string;
+  /** Leesbare naam voor in de prompt, bijv. "CTR Search-campagnes". */
+  weergaveNaam: string;
+  /** Eenheid van value en de sectorwaarden hieronder: CTR en conversieratio in procenten. */
+  eenheid: "%" | "€" | "x";
   value: number;
   sectorLow: number | null;
   sectorMedian: number | null;
   sectorHigh: number | null;
   sectorTop10: number | null;
-  label: string;  // "onder sectorgemiddelde" | "gemiddeld" | "goed voor de sector" | "top van de sector" | "top 10%"
-  isInverse: boolean;  // true for CPA/CPC (lower is better)
+  label: BenchmarkLabelTekst;
+  isInverse: boolean;  // true voor CPA/CPC (lager is beter)
+}
+
+export type BenchmarkLabelTekst =
+  | "top 10% van de sector"
+  | "ruim beter dan sector"
+  | "beter dan sector"
+  | "gelijk aan sector"
+  | "slechter dan sector"
+  | "ruim slechter dan sector"
+  | "geen benchmark beschikbaar";
+
+/** Een sectorbenchmark die er wel is maar niet beoordeeld kon worden, met de reden. */
+export interface BenchmarkNietBeoordeeld {
+  metric: string;
+  reden: string;
+  /**
+   * false: alleen voor logs en tests, niet in de prompt. Geldt voor "geen campagnetypes
+   * aangeleverd": dat is een gat in de pijplijn, geen eigenschap van het account, en het model
+   * nam zulke redenen over in klanttekst, waar het als een datafout leest.
+   */
+  inPrompt: boolean;
 }
 
 export interface ComparisonFacts {
@@ -39,6 +64,12 @@ export interface ComparisonFacts {
   momComparisons: MetricComparison[];
   yoyComparisons: MetricComparison[];
   benchmarkLabels: BenchmarkLabel[];
+  /**
+   * Benchmarks die stil wegvielen voordat dit veld er was (search/shopping, onbekende metriek,
+   * ontbrekende noemer). Ze staan nu in de prompt als "niet beoordeeld", zodat het model het
+   * gat niet zelf opvult met een eigen vergelijking; behalve wat `inPrompt: false` draagt.
+   */
+  benchmarkNietBeoordeeld: BenchmarkNietBeoordeeld[];
 }
 
 // ── Helpers ────────────────────────────────────────────────────────────────
@@ -66,31 +97,126 @@ function targetStatus(deltaPct: number, isInverse: boolean): string {
 }
 
 // ── Benchmark labeling ─────────────────────────────────────────────────────
+//
+// De oude labels ("onder sectorgemiddelde", "goed voor de sector") lazen bij CPA en CPC
+// dubbelzinnig: "ruim onder sectorgemiddelde" was daar de SLECHTSTE klasse, maar leest als een
+// lage, dus goede, CPA. Het model moet ze letterlijk overnemen, dus de richting hoort in het label
+// zelf: beter of slechter dan de sector, ongeacht of hoger of lager beter is.
+//
+// De ordening van de drempels is in benchmark_sectors niet eenduidig. Bij cpa loopt hij van slecht
+// naar goed (low 40, median 20, top10 7), bij avg_cpc en avg_cpc_* van goedkoop naar duur
+// (low 1.0, median 2.0, top10 5.5): daar is "top10" het DUURSTE tiende, dus de slechte kant. De
+// oude code nam voor alle inverse metrieken de eerste ordening aan en noemde zo vrijwel elke CPC
+// "top 10% van de sector". Daarom kijkt dit per drempel aan welke kant van de mediaan hij ligt, en
+// heet iets alleen "top 10%" als top10 aan de goede kant ligt.
 
-function labelBenchmark(
+/** Binnen 5% van de mediaan geen beter/slechter: zo precies zijn sectorcijfers niet. */
+const GELIJK_BAND = 0.05;
+
+export function labelBenchmark(
   value: number,
   low: number | null,
   median: number | null,
   high: number | null,
   top10: number | null,
   isInverse: boolean
-): string {
-  if (median === null) return "geen benchmark beschikbaar";
+): BenchmarkLabelTekst {
+  if (median === null || !Number.isFinite(median)) return "geen benchmark beschikbaar";
 
-  if (isInverse) {
-    // For CPA/CPC: lower is better
-    if (top10 !== null && value <= top10) return "top 10% van de sector";
-    if (high !== null && value <= high) return "goed voor de sector";
-    if (value <= median) return "gemiddeld voor de sector";
-    if (low !== null && value <= low) return "onder sectorgemiddelde";
-    return "ruim onder sectorgemiddelde";
-  } else {
-    // For CTR/ROAS/Conv Rate: higher is better
-    if (top10 !== null && value >= top10) return "top 10% van de sector";
-    if (high !== null && value >= high) return "goed voor de sector";
-    if (value >= median) return "gemiddeld voor de sector";
-    if (low !== null && value >= low) return "onder sectorgemiddelde";
-    return "ruim onder sectorgemiddelde";
+  // a is beter dan b in de richting van deze metriek.
+  const beter = (a: number, b: number) => (isInverse ? a < b : a > b);
+  const minstens = (a: number, b: number) => a === b || beter(a, b);
+
+  if (Math.abs(value - median) <= Math.abs(median) * GELIJK_BAND) return "gelijk aan sector";
+
+  const drempels = [low, high, top10].filter((d): d is number => d !== null && Number.isFinite(d));
+  if (beter(value, median)) {
+    if (top10 !== null && beter(top10, median) && minstens(value, top10)) return "top 10% van de sector";
+    const goedeKant = drempels.filter((d) => beter(d, median));
+    return goedeKant.some((d) => minstens(value, d)) ? "ruim beter dan sector" : "beter dan sector";
+  }
+  const slechteKant = drempels.filter((d) => beter(median, d));
+  return slechteKant.some((d) => minstens(d, value)) ? "ruim slechter dan sector" : "slechter dan sector";
+}
+
+// Welke kolom van de klant hoort bij welke benchmarkmetriek. ctr_search en avg_cpc_search horen
+// bij Search-campagnes, ctr_shopping en avg_cpc_shopping bij Shopping; die kwamen eerder in de
+// switch op `default: continue` uit en verdwenen zonder melding. Performance Max telt bewust niet
+// als Shopping: andere inventaris (ook YouTube, Display, Discover) en dus een andere CTR.
+type Bron = "account" | "SEARCH" | "SHOPPING";
+type Grootheid = "ctr" | "conversion_rate" | "cpa" | "roas" | "avg_cpc";
+
+const BENCHMARK_METRIEKEN: Record<string, { bron: Bron; grootheid: Grootheid; naam: string }> = {
+  ctr: { bron: "account", grootheid: "ctr", naam: "CTR" },
+  conversion_rate: { bron: "account", grootheid: "conversion_rate", naam: "Conversieratio" },
+  cpa: { bron: "account", grootheid: "cpa", naam: "CPA" },
+  roas: { bron: "account", grootheid: "roas", naam: "ROAS" },
+  avg_cpc: { bron: "account", grootheid: "avg_cpc", naam: "Gem. CPC" },
+  ctr_search: { bron: "SEARCH", grootheid: "ctr", naam: "CTR Search-campagnes" },
+  ctr_shopping: { bron: "SHOPPING", grootheid: "ctr", naam: "CTR Shopping-campagnes" },
+  avg_cpc_search: { bron: "SEARCH", grootheid: "avg_cpc", naam: "Gem. CPC Search-campagnes" },
+  avg_cpc_shopping: { bron: "SHOPPING", grootheid: "avg_cpc", naam: "Gem. CPC Shopping-campagnes" },
+};
+
+const BRON_NAAM: Record<Exclude<Bron, "account">, string> = { SEARCH: "Search", SHOPPING: "Shopping" };
+
+const INVERSE_GROOTHEDEN = new Set<Grootheid>(["cpa", "avg_cpc"]);
+const RATIO_GROOTHEDEN = new Set<Grootheid>(["ctr", "conversion_rate"]);
+
+/**
+ * benchmark_sectors draagt CTR en conversieratio in procenten (mediaan conversion_rate 1,5 tot 11),
+ * de klanttabellen als breuk (ads_account_monthly: mediaan ctr 0,0245). De vergelijking zette die
+ * twee naast elkaar, waardoor elke echte klant "ruim onder sectorgemiddelde" kreeg. Alles gaat
+ * daarom naar procenten.
+ *
+ * Per rij en niet als vaste x100: de demo-tabel in lib/demo/demo-rows.ts draagt breuken
+ * (median 0.018). Een rij met een waarde boven 1 is procenten, want een CTR of conversieratio van
+ * meer dan 100% als breuk bestaat niet als sectorcijfer; ctr_shopping heeft live medianen onder 1
+ * (0,7) maar een top10 van minstens 2,2, dus de rij als geheel valt goed.
+ */
+function rijInProcenten(waarden: Array<number | null>): { waarden: Array<number | null>; geraden: boolean } {
+  const bekend = waarden.filter((w): w is number => w !== null && Number.isFinite(w));
+  const isBreuk = bekend.length > 0 && Math.max(...bekend.map(Math.abs)) <= 1;
+  return { waarden: waarden.map((w) => (w === null ? null : isBreuk ? w * 100 : w)), geraden: isBreuk };
+}
+
+/**
+ * Een rij met alle waarden <= 1 is dubbelzinnig: een breuk (de demo) of een procentrij met lage
+ * waarden (een Shopping-CTR of een conversieratio voor hoog ticket kan zo uitkomen). Is de gok
+ * fout, dan staat de mediaan honderd keer te hoog en krijgt elke klant "ruim slechter dan sector".
+ * Daarom: ligt de klant na de gok meer dan deze factor van de mediaan af, dan liever geen oordeel.
+ * Geldt alleen voor de geraden rijen; een rij met een waarde boven 1 is ondubbelzinnig procent,
+ * en daar mag een klant gerust ver van de sector af zitten.
+ */
+const MAX_FACTOR_GERADEN_EENHEID = 20;
+
+function getal(v: unknown): number | null {
+  if (v === null || v === undefined || v === "") return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+
+const rond2 = (v: number) => Math.round(v * 100) / 100;
+
+interface Totalen { impressions: number; clicks: number; cost: number; conversions: number; conversions_value: number }
+
+/** Waarde van een grootheid uit de ruwe tellingen, of de reden waarom die er niet is. */
+function waardeUit(t: Totalen, g: Grootheid): { waarde: number } | { reden: string } {
+  // Uit de tellingen en niet uit de opgeslagen ratio: die staat in de demo op twee decimalen
+  // afgerond (conversion_rate 0,01 bij 101/7260 = 1,39%), en een teller van nul gaf eerder een
+  // waarde 0 die bij CPA en CPC als "top 10%" las.
+  switch (g) {
+    case "ctr":
+      return t.impressions > 0 ? { waarde: (t.clicks / t.impressions) * 100 } : { reden: "geen vertoningen" };
+    case "conversion_rate":
+      return t.clicks > 0 ? { waarde: (t.conversions / t.clicks) * 100 } : { reden: "geen klikken" };
+    case "avg_cpc":
+      return t.clicks > 0 ? { waarde: t.cost / t.clicks } : { reden: "geen klikken" };
+    case "cpa":
+      return t.conversions > 0 ? { waarde: t.cost / t.conversions } : { reden: "geen conversies" };
+    case "roas":
+      if (!(t.cost > 0)) return { reden: "geen kosten" };
+      return t.conversions_value > 0 ? { waarde: t.conversions_value / t.cost } : { reden: "geen conversiewaarde gemeten" };
   }
 }
 
@@ -119,10 +245,24 @@ interface MonthTarget {
 
 interface SectorBenchmarkRow {
   metric: string;
-  low: number;
-  median: number;
-  high: number;
-  top10: number;
+  low: number | string | null;
+  median: number | string | null;
+  high: number | string | null;
+  top10: number | string | null;
+  /** Optioneel: de aanroepers lezen per sector, en een sector kan per accounttype rijen hebben. */
+  account_type?: string | null;
+}
+
+/**
+ * Een campagnemaand met zijn campagnetype (SEARCH, SHOPPING, PERFORMANCE_MAX, ...). Het type staat
+ * in ads_campaign_metadata en maar zelden in ads_campaign_monthly zelf; de aanroeper koppelt.
+ */
+export interface CampagneTypeRij {
+  month: string;
+  campaign_type: string | null | undefined;
+  impressions: number;
+  clicks: number;
+  cost: number;
 }
 
 interface KpiTargets {
@@ -140,6 +280,10 @@ export function computeComparisonFacts(opts: {
   kpiTargets: KpiTargets | null;
   sectorBenchmarks: SectorBenchmarkRow[];
   lastCompleteMonth: number;
+  /** Nodig voor ctr_search/ctr_shopping/avg_cpc_*; zonder blijven die "niet beoordeeld". */
+  campaignTypeData?: CampagneTypeRij[];
+  /** Kiest tussen rijen van dezelfde metriek als de sector er per accounttype meer heeft. */
+  accountType?: string;
 }): ComparisonFacts {
   const { accountData, monthlyTargets, kpiTargets, sectorBenchmarks, lastCompleteMonth } = opts;
 
@@ -147,6 +291,7 @@ export function computeComparisonFacts(opts: {
   const momComparisons: MetricComparison[] = [];
   const yoyComparisons: MetricComparison[] = [];
   const benchmarkLabels: BenchmarkLabel[] = [];
+  const benchmarkNietBeoordeeld: BenchmarkNietBeoordeeld[] = [];
 
   // Find last complete month and previous month
   const sorted = [...accountData].sort((a, b) => a.month.localeCompare(b.month));
@@ -161,7 +306,7 @@ export function computeComparisonFacts(opts: {
     : null;
   const yoyData = yoyMonth ? sorted.find((m) => m.month === yoyMonth) : null;
 
-  if (!current) return { targetComparisons, momComparisons, yoyComparisons, benchmarkLabels };
+  if (!current) return { targetComparisons, momComparisons, yoyComparisons, benchmarkLabels, benchmarkNietBeoordeeld };
 
   const roas = current.cost > 0 ? current.conversions_value / current.cost : 0;
   const prevRoas = previous && previous.cost > 0 ? previous.conversions_value / previous.cost : null;
@@ -261,37 +406,127 @@ export function computeComparisonFacts(opts: {
 
   // ── Sector benchmark labels ──
 
-  const INVERSE_METRICS = new Set(["cpa", "avg_cpc"]);
+  const accountTotalen: Totalen = {
+    impressions: Number(current.impressions) || 0,
+    clicks: Number(current.clicks) || 0,
+    cost: Number(current.cost) || 0,
+    conversions: Number(current.conversions) || 0,
+    conversions_value: Number(current.conversions_value) || 0,
+  };
+  const maandSleutel = current.month.slice(0, 7);
+  const typeRijen = opts.campaignTypeData?.filter((r) => String(r.month).slice(0, 7) === maandSleutel);
+  const typeTotalen = (bron: Exclude<Bron, "account">): Totalen | null => {
+    const rijen = (typeRijen ?? []).filter((r) => String(r.campaign_type ?? "").toUpperCase() === bron);
+    if (rijen.length === 0) return null;
+    return rijen.reduce<Totalen>((acc, r) => ({
+      impressions: acc.impressions + (Number(r.impressions) || 0),
+      clicks: acc.clicks + (Number(r.clicks) || 0),
+      cost: acc.cost + (Number(r.cost) || 0),
+      conversions: 0,
+      conversions_value: 0,
+    }), { impressions: 0, clicks: 0, cost: 0, conversions: 0, conversions_value: 0 });
+  };
 
+  // Per metriek één rij. De aanroepers lezen per sector; heeft een sector rijen voor meerdere
+  // accounttypes, dan gaven die eerder twee tegenstrijdige labels voor dezelfde metriek.
+  const perMetriek = new Map<string, SectorBenchmarkRow[]>();
   for (const bm of sectorBenchmarks) {
-    const isInverse = INVERSE_METRICS.has(bm.metric);
-    let value = 0;
+    const lijst = perMetriek.get(bm.metric) ?? [];
+    lijst.push(bm);
+    perMetriek.set(bm.metric, lijst);
+  }
 
-    switch (bm.metric) {
-      case "ctr": value = current.ctr; break;
-      case "conversion_rate": value = current.conversion_rate; break;
-      case "cpa": value = current.cost_per_conversion; break;
-      case "roas": value = roas; break;
-      case "avg_cpc": value = current.avg_cpc; break;
-      default: continue;
+  for (const [metric, kandidaten] of perMetriek) {
+    let rijen = kandidaten;
+    if (rijen.length > 1 && opts.accountType) {
+      const passend = rijen.filter((r) => r.account_type === opts.accountType);
+      if (passend.length > 0) rijen = passend;
+    }
+    const verschillend = new Set(rijen.map((r) => [r.low, r.median, r.high, r.top10].map(getal).join("|")));
+    if (verschillend.size > 1) {
+      benchmarkNietBeoordeeld.push({ metric, reden: "geen eenduidige sectorwaarde voor dit type account", inPrompt: true });
+      continue;
+    }
+    const bm = rijen[0];
+
+    const def = BENCHMARK_METRIEKEN[metric];
+    if (!def) {
+      benchmarkNietBeoordeeld.push({ metric, reden: "niet te vergelijken met de accountcijfers", inPrompt: true });
+      continue;
+    }
+
+    let totalen: Totalen;
+    if (def.bron === "account") {
+      totalen = accountTotalen;
+    } else if (!typeRijen) {
+      benchmarkNietBeoordeeld.push({ metric, reden: `geen campagnetypes aangeleverd, dus geen ${BRON_NAAM[def.bron]}-cijfer`, inPrompt: false });
+      continue;
+    } else {
+      const t = typeTotalen(def.bron);
+      if (!t) {
+        benchmarkNietBeoordeeld.push({ metric, reden: `geen ${BRON_NAAM[def.bron]}-campagnes in deze maand`, inPrompt: true });
+        continue;
+      }
+      totalen = t;
+    }
+
+    const uitkomst = waardeUit(totalen, def.grootheid);
+    if ("reden" in uitkomst) {
+      const waar = def.bron === "account" ? "" : ` in ${BRON_NAAM[def.bron]}-campagnes`;
+      benchmarkNietBeoordeeld.push({ metric, reden: `${uitkomst.reden}${waar}`, inPrompt: true });
+      continue;
+    }
+
+    const isRatio = RATIO_GROOTHEDEN.has(def.grootheid);
+    const ruw = [getal(bm.low), getal(bm.median), getal(bm.high), getal(bm.top10)];
+    const genormaliseerd = isRatio ? rijInProcenten(ruw) : { waarden: ruw, geraden: false };
+    const [low, median, high, top10] = genormaliseerd.waarden;
+    const isInverse = INVERSE_GROOTHEDEN.has(def.grootheid);
+    const value = uitkomst.waarde;
+    if (genormaliseerd.geraden && median !== null && median > 0) {
+      const factor = value > 0 ? Math.max(value / median, median / value) : Infinity;
+      if (factor > MAX_FACTOR_GERADEN_EENHEID) {
+        benchmarkNietBeoordeeld.push({ metric, reden: "sectorwaarde niet eenduidig te lezen", inPrompt: true });
+        continue;
+      }
     }
 
     benchmarkLabels.push({
-      metric: bm.metric,
-      value: Math.round(value * 100) / 100,
-      sectorLow: bm.low,
-      sectorMedian: bm.median,
-      sectorHigh: bm.high,
-      sectorTop10: bm.top10,
-      label: labelBenchmark(value, bm.low, bm.median, bm.high, bm.top10, isInverse),
+      metric,
+      weergaveNaam: def.naam,
+      eenheid: isRatio ? "%" : def.grootheid === "roas" ? "x" : "€",
+      value: rond2(value),
+      sectorLow: low === null ? null : rond2(low),
+      sectorMedian: median === null ? null : rond2(median),
+      sectorHigh: high === null ? null : rond2(high),
+      sectorTop10: top10 === null ? null : rond2(top10),
+      label: labelBenchmark(value, low, median, high, top10, isInverse),
       isInverse,
     });
   }
 
-  return { targetComparisons, momComparisons, yoyComparisons, benchmarkLabels };
+  return { targetComparisons, momComparisons, yoyComparisons, benchmarkLabels, benchmarkNietBeoordeeld };
 }
 
 // ── Format as injectable text ──────────────────────────────────────────────
+
+function metEenheid(v: number, eenheid: BenchmarkLabel["eenheid"]): string {
+  if (eenheid === "%") return `${v}%`;
+  if (eenheid === "€") return `€${v}`;
+  return `${v}x`;
+}
+
+// Alleen "top 10%" noemen als top10 aan de goede kant van de mediaan ligt; bij avg_cpc is het de
+// dure kant, en "top 10%: €5.5" zou daar als streefwaarde lezen.
+function sectorContext(b: BenchmarkLabel): string {
+  const delen: string[] = [];
+  if (b.sectorMedian !== null) delen.push(`sector mediaan: ${metEenheid(b.sectorMedian, b.eenheid)}`);
+  if (b.sectorTop10 !== null && b.sectorMedian !== null) {
+    const goedeKant = b.isInverse ? b.sectorTop10 < b.sectorMedian : b.sectorTop10 > b.sectorMedian;
+    if (goedeKant) delen.push(`top 10%: ${metEenheid(b.sectorTop10, b.eenheid)}`);
+  }
+  return delen.join(", ");
+}
 
 /**
  * Format comparison facts as a text block to inject into the LLM user message.
@@ -321,10 +556,17 @@ export function formatComparisonFacts(facts: ComparisonFacts, periodeLabel?: str
     }
   }
 
-  if (facts.benchmarkLabels.length > 0) {
+  const nietBeoordeeld = (facts.benchmarkNietBeoordeeld ?? []).filter((n) => n.inPrompt !== false);
+  if (facts.benchmarkLabels.length > 0 || nietBeoordeeld.length > 0) {
     lines.push("\n### Sectorale benchmark status (GEBRUIK DEZE LABELS EXACT)");
     for (const b of facts.benchmarkLabels) {
-      lines.push(`- ${b.metric}: ${b.value} → ${b.label} (sector mediaan: ${b.sectorMedian}, top 10%: ${b.sectorTop10})`);
+      lines.push(`- ${b.weergaveNaam}: ${metEenheid(b.value, b.eenheid)} → ${b.label}${b.isInverse ? " (lager is beter)" : ""} (${sectorContext(b)})`);
+    }
+    if (nietBeoordeeld.length > 0) {
+      lines.push("Niet beoordeeld (doe hier GEEN eigen sectorvergelijking):");
+      for (const n of nietBeoordeeld) {
+        lines.push(`- ${BENCHMARK_METRIEKEN[n.metric]?.naam ?? n.metric}: ${n.reden}`);
+      }
     }
   }
 

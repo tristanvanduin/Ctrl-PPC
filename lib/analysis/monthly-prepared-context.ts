@@ -217,6 +217,40 @@ export async function fetchMonthlyPreparedInputs(
   };
 }
 
+const MAANDNAMEN = ["jan", "feb", "mrt", "apr", "mei", "jun", "jul", "aug", "sep", "okt", "nov", "dec"];
+
+/** "nov 2026": de periode van een blok maandcijfers, zoals de prompt hem noemt. */
+export function maandLabelVoorPrompt(analysisYear: number, lastCompleteMonth: number): string {
+  return `${MAANDNAMEN[lastCompleteMonth - 1] ?? lastCompleteMonth} ${analysisYear}`;
+}
+
+/**
+ * De accountrijen voor computeComparisonFacts: de analysemaand en de elf maanden ervoor.
+ *
+ * Het venster van de maandanalyse is dertien maanden (periodStart = monthsAgo(13)), en
+ * computeComparisonFacts zoekt de analysemaand op maandNUMMER in oplopende volgorde. Dan vindt
+ * hij dezelfde maand van vorig jaar eerst. Op 6 december 2026 kreeg de Google-prompt zo onder
+ * "Doelstellingsstatus" november 2025 (99 conversies, spend 11100, omzet 19430), terwijl de
+ * KPI-keten en de campagnetabel van dezelfde prompt november 2026 noemden (101 en 12000). Ook de
+ * sectorlabels rekenden op het jaar ervoor. Met dit venster is er per maandnummer een rij.
+ *
+ * De jaar-op-jaar-vergelijking van die functie gaat zo verloren, maar die was er al niet: met de
+ * maand van vorig jaar als "huidige" zocht hij een rij van twee jaar terug, die niet in het
+ * venster zit. De YoY van het account staat in een eigen blok (ads_account_yoy).
+ */
+export function accountRijenVoorVergelijking<T extends Record<string, unknown>>(
+  accountData: T[],
+  analysisYear: number,
+  lastCompleteMonth: number
+): T[] {
+  const tot = latestMonthLabel(analysisYear, lastCompleteMonth);
+  const vanafNa = `${analysisYear - 1}-${String(lastCompleteMonth).padStart(2, "0")}`;
+  return accountData.filter((row) => {
+    const maand = String(row.month || "").slice(0, 7);
+    return maand > vanafNa && maand <= tot;
+  });
+}
+
 function latestMonthLabel(analysisYear: number, lastCompleteMonth: number) {
   return `${analysisYear}-${String(lastCompleteMonth).padStart(2, "0")}`;
 }
@@ -358,7 +392,7 @@ export async function buildPreparedContextRow(
     .eq("client_id", clientId)
     .maybeSingle();
   const comparisonFacts = computeComparisonFacts({
-    accountData: inputs.accountData as Array<{ month: string; impressions: number; clicks: number; cost: number; conversions: number; conversions_value: number; ctr: number; avg_cpc: number; conversion_rate: number; cost_per_conversion: number; roas?: number }>,
+    accountData: accountRijenVoorVergelijking(inputs.accountData, inputs.analysisYear, inputs.lastCompleteMonth) as Array<{ month: string; impressions: number; clicks: number; cost: number; conversions: number; conversions_value: number; ctr: number; avg_cpc: number; conversion_rate: number; cost_per_conversion: number; roas?: number }>,
     monthlyTargets: inputs.targetResult?.monthlyExpected ?? null,
     kpiTargets: {
       roasTarget: Number(clientSettingsData?.kpi_targets?.roasTarget || 0),

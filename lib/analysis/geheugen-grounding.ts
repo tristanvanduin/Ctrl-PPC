@@ -11,8 +11,10 @@
 //
 // ── WAT ERIN ZIT ────────────────────────────────────────────────────────────
 //
-//   client-geheugen   wat er in eerdere analyses is vastgesteld over deze klant. Kanaalneutraal:
-//                     client_memory gaat over de klant, niet over een advertentieplatform.
+//   client-geheugen   wat er in eerdere analyses is vastgesteld over deze klant: de rapporten en
+//                     de hypotheses van DIT kanaal plus de kanaaloverstijgende. Het was
+//                     kanaalneutraal, en zo kwam een Microsoft-zoekwoord als actie in de Google-
+//                     weekly terecht (zie buildClientMemoryGrounding).
 //   taakstatus        de openstaande en afgeronde taken van de vorige cyclus, met de instructie
 //                     afgeronde taken niet te herhalen tenzij de cijfers aantoonbaar terugvielen.
 //
@@ -32,6 +34,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { getClientMemory, buildClientMemoryGrounding } from "@/lib/memory/client-memory";
 import { buildTaskStatusGrounding } from "@/lib/tasks/task-tracking";
 import { priorTasksVoorGrounding } from "@/lib/tasks/prior-tasks";
+import { channelOfSopType } from "@/lib/insights/channel-of";
 
 /**
  * Hoeveel taken er per cadans mee de prompt in gaan.
@@ -60,7 +63,10 @@ export interface GeheugenOpties {
   clientId: string;
   /** Taken van vóór deze datum tellen mee. In de praktijk periodEnd van de run. */
   voorDatum: string;
-  /** De sop_type-sleutel van deze run. Begrenst de taken tot het eigen kanaal (migratie 104). */
+  /**
+   * De sop_type-sleutel van deze run. Begrenst de taken (migratie 104) en de hypotheses uit het
+   * client-geheugen tot het eigen kanaal.
+   */
   sopType: string;
   /** Cadans, alleen voor de limiet. Zie TAAKLIMIET. */
   cadans: "weekly" | "biweekly" | "monthly";
@@ -72,7 +78,11 @@ export interface GeheugenOpties {
  */
 export async function buildGeheugenMetTaken(opts: GeheugenOpties): Promise<string> {
   const { supabase, clientId, voorDatum, sopType, cadans } = opts;
-  const clientMemorySection = buildClientMemoryGrounding(await getClientMemory(supabase, clientId));
+  // Dezelfde sleutel voor beide helften. Zou alleen de taakhelft hem gebruiken, dan staat er in
+  // één blok een gefilterde takenlijst naast hypotheses van alle kanalen.
+  const clientMemorySection = buildClientMemoryGrounding(await getClientMemory(supabase, clientId), {
+    kanaal: channelOfSopType(sopType),
+  });
   const selectie = await priorTasksVoorGrounding(supabase, clientId, voorDatum, sopType, TAAKLIMIET[cadans]);
   const taakStatusSection = buildTaskStatusGrounding(selectie.taken, selectie.weggelaten);
   return [clientMemorySection, taakStatusSection].filter(Boolean).join("\n\n");

@@ -80,10 +80,10 @@ console.log("4. computeComparisonFacts — target deltas");
   assert(roasComp !== undefined, "ROAS comparison exists");
   assert(Math.abs(roasComp!.deltaPct - (-28.1)) < 1, `ROAS delta should be ~-28.1, got ${roasComp?.deltaPct}`);
 
-  // Sector benchmark: ROAS 2.16 vs median 3.68 → should be "onder sectorgemiddelde"
+  // Sector benchmark: ROAS 2.16 vs mediaan 3.68, boven de lage drempel 1.5 → "slechter dan sector"
   const roasBm = facts.benchmarkLabels.find((b) => b.metric === "roas");
   assert(roasBm !== undefined, "ROAS benchmark label exists");
-  assert(roasBm!.label === "onder sectorgemiddelde", `label should be 'onder sectorgemiddelde', got '${roasBm?.label}'`);
+  assert(roasBm!.label === "slechter dan sector", `label should be 'slechter dan sector', got '${roasBm?.label}'`);
 }
 
 console.log("5. formatComparisonFacts — produces text");

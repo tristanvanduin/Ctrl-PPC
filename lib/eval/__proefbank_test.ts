@@ -168,6 +168,22 @@ async function main() {
     const gegate = controleer(payload({ controle: { soort: "extractie_aanbevelingen", bronFeiten: null, bevindingen: [], kanaal: "google_ads" } }), direct, { bronFeitenVanSet: null });
     check("aanbevelingen: applyActionGating zet direct_action zonder bewijs op investigate_first", gegate.geldig && gegate.tekst.includes("investigate_first") && !gegate.tekst.includes("direct_action"), gegate.tekst.slice(0, 400));
 
+    // De entiteitspoort draait mee, zoals in extract-structured: de Microsoft-actie van 6 december
+    // tegen Google-brondata wordt gemarkeerd, de Google-actie niet.
+    const lek = JSON.stringify({
+      recommendations: [
+        { finding_index: null, source: "finding", hypothesis: "Het pauzeren van broad match zoekwoord 'greenhouse solutions' in ad group GRT Generiek voorkomt verspilling.", expected_result: "minder kosten", measurement_metric: "kosten", timeframe: "2 weken", rationale: "r", ice_impact: 8, ice_confidence: 8, ice_ease: 9, ice_total: 8.3, action_readiness: "investigate_first" },
+        { finding_index: null, source: "finding", hypothesis: "Het uitsluiten van zoekterm 'hydroponics diy home' stopt verspilling.", expected_result: "minder kosten", measurement_metric: "kosten", timeframe: "2 weken", rationale: "r", ice_impact: 8, ice_confidence: 8, ice_ease: 9, ice_total: 8.3, action_readiness: "investigate_first" },
+      ],
+      tasks: [],
+    });
+    const bronGoogle = [[{ search_term: "hydroponics diy home", campaign_name: "GRT | Search | NL", ad_group_name: "GRT Generiek", cost: 160 }]];
+    const ent = controleer(payload({ controle: { soort: "extractie_aanbevelingen", bronFeiten: bronGoogle, bevindingen: [], kanaal: "google_ads" } }), lek, { bronFeitenVanSet: null });
+    const entRecs = (JSON.parse(ent.tekst) as { recommendations: Array<{ hypothesis: string; ice_confidence: number }> }).recommendations;
+    check("aanbevelingen: de entiteitspoort draait mee (Microsoft-zoekwoord gemarkeerd, Google-term niet)",
+      entRecs[0].hypothesis.includes("'greenhouse solutions' [niet in de Google-invoer]") && entRecs[0].ice_confidence === 1
+      && !entRecs[1].hypothesis.includes("[niet in de"), ent.tekst.slice(0, 500));
+
     // Een aanroep die gooit: ongeldig, op een maandstap niet door de poort, en wat de mislukte pogingen
     // kostten telt mee (metVerbruik, zoals callOpenRouter het aan de fout hangt).
     const gooit = async (): Promise<OpenRouterResponse> => { throw metVerbruik(new Error("afgekapt na 3 pogingen"), { kostenUsd: 0.03, promptTokens: 300, completionTokens: 900, tokensUsed: 1200, cachedPromptTokens: 0 }); };

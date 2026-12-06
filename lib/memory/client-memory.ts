@@ -20,6 +20,7 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { logger } from "@/lib/logger";
+import { channelOfSource, CHANNEL_LABEL, type InsightChannel } from "@/lib/insights/channel-of";
 
 export interface MemoryReport {
   month: number;
@@ -101,12 +102,71 @@ export async function getClientMemory(
 }
 
 
+// ── HYPOTHESES HOREN BIJ EEN KANAAL ─────────────────────────────────────────
+//
+// Het geheugen heette kanaalneutraal: "client_memory gaat over de klant, niet over een platform".
+// Voor de rapporten klopt dat, voor de hypotheses niet. Een hypothese uit de Microsoft-biweekly
+// noemt Microsoft-entiteiten. Op 5 december kreeg de Google-weekly van demo-greentech zo
+// "pauzeer keyword 'greenhouse solutions' (broad match) in ad group GRT Generiek (import)" in
+// zijn geheugen. Dat zoekwoord bestaat alleen in Microsoft (scenario S19). De weekly maakte er
+// een Google-actie van met prioriteit HOOG (eval_fixtures 83-85, doorlichting december §5.4). In
+// datzelfde blok stonden ook twee Meta-hypotheses (Pixel/CAPI, Blog Traffic).
+//
+// sprint_hypotheses heeft geen kanaalkolom, maar de bron draagt het kanaal al (meta_biweekly,
+// microsoft_weekly, ...). channelOfSource is de afleiding die de UI-badges ook gebruiken, zodat
+// het filter en het scherm hetzelfde kanaal noemen.
+//
+// Een hypothese van een ander kanaal gaat er niet in, ook niet met een label. Het blok is er om
+// herhaling in DIT kanaal te voorkomen, en een label als "ander kanaal" laat de tekst met
+// zoekwoord en advertentiegroep toch in de prompt staan. Dat is precies wat er de vorige keer
+// misging. Wel staat er een regel met het aantal per kanaal, zodat het model niet denkt dat er
+// verder niets is.
+
+/**
+ * Bronnen die over meer dan één kanaal gaan en dus in elk kanaal thuishoren. channelOfSource
+ * telt de master-synthese als Google (zijn standaard voor onbekende bronnen). Hier zou dat
+ * betekenen dat Meta, LinkedIn en Microsoft hem kwijtraken.
+ */
+const KANAALOVERSTIJGENDE_BRONNEN = new Set(["master_synthesis"]);
+
+/** Bij welk kanaal een hypothese hoort, of "cross" als hij in elk kanaal thuishoort. */
+export function kanaalVanHypothese(h: Pick<MemoryHypothesis, "source">): InsightChannel {
+  const bron = (h.source ?? "").trim().toLowerCase();
+  if (KANAALOVERSTIJGENDE_BRONNEN.has(bron)) return "cross";
+  return channelOfSource(bron);
+}
+
+/**
+ * Splitst de hypotheses in wat dit kanaal mag zien (eigen kanaal plus kanaaloverstijgend) en wat
+ * van een ander kanaal is. Zonder kanaal blijft alles staan, zoals vroeger. Dat is voor een
+ * aanroeper die zijn kanaal niet kent, zoals een cross-channel-synthese.
+ */
+export function hypothesesVoorKanaal(
+  hypotheses: MemoryHypothesis[],
+  kanaal: InsightChannel | undefined,
+): { eigen: MemoryHypothesis[]; anderKanaal: Partial<Record<InsightChannel, number>> } {
+  if (!kanaal || kanaal === "cross") return { eigen: hypotheses, anderKanaal: {} };
+  const eigen: MemoryHypothesis[] = [];
+  const anderKanaal: Partial<Record<InsightChannel, number>> = {};
+  for (const h of hypotheses) {
+    const k = kanaalVanHypothese(h);
+    if (k === kanaal || k === "cross") eigen.push(h);
+    else anderKanaal[k] = (anderKanaal[k] ?? 0) + 1;
+  }
+  return { eigen, anderKanaal };
+}
+
 // E1-wiring: formatteert ClientMemory naar een beknopt grounding-blok voor de prompt.
 // Puur en los testbaar. Lege memory geeft een lege string, zodat een nieuwe klant geen
 // blok en dus geen gedragswijziging krijgt. De caps (3 rapporten, 8 hypotheses, uitkomst
-// geprefereerd boven recent) houden het tokenbudget in toom.
-export function buildClientMemoryGrounding(memory: ClientMemory): string {
-  if (memory.reports.length === 0 && memory.hypotheses.length === 0) return "";
+// geprefereerd boven recent) houden het tokenbudget in toom. De caps gelden NA het
+// kanaalfilter, zodat hypotheses van andere kanalen geen plekken van dit kanaal bezetten.
+export function buildClientMemoryGrounding(memory: ClientMemory, opties: { kanaal?: InsightChannel } = {}): string {
+  const { eigen: hypotheses, anderKanaal } = hypothesesVoorKanaal(memory.hypotheses, opties.kanaal);
+  // Bleven er alleen hypotheses van andere kanalen over, dan geen blok. Een blok met alleen de
+  // telregel zegt niets over deze klant in dit kanaal, en een lege string houdt de prompt
+  // byte-gelijk aan die van een klant zonder historie.
+  if (memory.reports.length === 0 && hypotheses.length === 0) return "";
   const lines: string[] = ["## Eerdere analyses en hypotheses (client-geheugen)"];
 
   const recentReports = memory.reports.slice(0, 3);
@@ -123,12 +183,12 @@ export function buildClientMemoryGrounding(memory: ClientMemory): string {
   // stonden. Precies de verkeerde kant op: "dit is geprobeerd en het werkte niet" is nuttig, maar
   // "dit is voorgesteld en men wilde het niet" is dat óók, en dat laatste komt anders elke maand
   // terug. De slotregel van dit blok belooft dat expliciet ("niet herhalen wat al is geprobeerd").
-  const afgewezen = memory.hypotheses.filter((h) => h.status === "rejected").slice(0, 4);
-  const metUitkomst = memory.hypotheses
+  const afgewezen = hypotheses.filter((h) => h.status === "rejected").slice(0, 4);
+  const metUitkomst = hypotheses
     .filter((h) => (h.outcome != null || h.resultMet != null) && h.status !== "rejected")
     .slice(0, 8 - afgewezen.length);
   const gecombineerd = [...afgewezen, ...metUitkomst];
-  const toShow = gecombineerd.length > 0 ? gecombineerd : memory.hypotheses.slice(0, 8);
+  const toShow = gecombineerd.length > 0 ? gecombineerd : hypotheses.slice(0, 8);
   if (toShow.length > 0) {
     lines.push("Eerdere hypotheses en uitkomsten:");
     for (const h of toShow) {
@@ -140,6 +200,12 @@ export function buildClientMemoryGrounding(memory: ClientMemory): string {
       const learning = h.learning ? ` Learning: ${h.learning}` : "";
       lines.push(`- [${h.status}] ${h.hypothesis} (uitkomst: ${outcome}).${learning}`);
     }
+  }
+
+  const anderen = Object.entries(anderKanaal) as Array<[InsightChannel, number]>;
+  if (anderen.length > 0) {
+    const telling = anderen.map(([k, n]) => `${CHANNEL_LABEL[k]} ${n}`).join(", ");
+    lines.push(`Niet getoond: hypotheses van andere kanalen (${telling}). Die noemen campagnes, zoekwoorden en doelgroepen van dat platform; neem ze in dit kanaal niet over als actie.`);
   }
 
   lines.push("Gebruik dit om niet te herhalen wat al is geprobeerd en om voort te bouwen op wat werkte of faalde. Een AFGEWEZEN hypothese is geen mislukking maar een keuze: stel hem niet opnieuw voor tenzij er nieuwe data is die de afwijzing weerlegt, en zeg dan expliciet wat er veranderd is. Verzin geen geheugen dat hier niet staat.");
