@@ -48,7 +48,18 @@ psql_doel() { "${PG}psql" "$DOEL_URL" -X -q -v ON_ERROR_STOP=1 "$@"; }
 if [ -n "${GPG_PRIVATE_KEY:-}" ]; then
   export GNUPGHOME="$WORK/gnupg"
   mkdir -m 700 "$GNUPGHOME"
+  # Zeg wat er mis is met het secret, zonder het te tonen. De eerste run (6 december 2026) eindigde
+  # alleen met "gpg: no valid OpenPGP data found": er stond geen sleutelblok in het secret.
+  if [[ "$GPG_PRIVATE_KEY" != *"-----BEGIN PGP PRIVATE KEY BLOCK-----"* || "$GPG_PRIVATE_KEY" != *"-----END PGP PRIVATE KEY BLOCK-----"* ]]; then
+    regels=$(printf '%s\n' "$GPG_PRIVATE_KEY" | wc -l | tr -d ' ')
+    echo "::error title=GPG_PRIVATE_KEY is geen sleutelblok::Het secret moet de HELE inhoud van backup-PRIVE.asc zijn, van -----BEGIN PGP PRIVATE KEY BLOCK----- tot en met -----END PGP PRIVATE KEY BLOCK-----. Nu: $regels regels, $(printf '%s' "$GPG_PRIVATE_KEY" | wc -c | tr -d ' ') tekens, begin-regel $([[ "$GPG_PRIVATE_KEY" == *BEGIN* ]] && echo aanwezig || echo ontbreekt), eind-regel $([[ "$GPG_PRIVATE_KEY" == *END* ]] && echo aanwezig || echo ontbreekt)." >&2
+    exit 1
+  fi
   printf '%s\n' "$GPG_PRIVATE_KEY" | gpg --batch --quiet --import
+  if ! gpg --batch --list-secret-keys --with-colons | grep -q '^sec'; then
+    echo "::error title=Geen private sleutel::GPG_PRIVATE_KEY bevat een blok, maar er is geen private sleutel geimporteerd (een publieke sleutel geplakt?)." >&2
+    exit 1
+  fi
 fi
 gpg --batch --quiet --decrypt "$BESTAND" | tar -xf - -C "$WORK/inhoud"
 for f in manifest.json public.dump auth.dump schema.sql; do
