@@ -72,6 +72,9 @@ import { NIET_GOOGLE } from "@/lib/period/kanaal-maanden";
 import { PeriodSelector, PeriodeSnelkoppelingen } from "./period-selector";
 import { PeriodeKiezer } from "./periode-kiezer";
 import { PeriodSummary } from "./period-summary";
+import { SjabloonVoorstelbalk } from "./sjabloon-voorstelbalk";
+import { useIndeling } from "@/lib/indeling/use-indeling";
+import { useAccess } from "@/lib/auth/use-access";
 import { GeenBeursfilter } from "./geen-beursfilter";
 import { overzichtBeursmelding } from "@/lib/overzicht/beursfilter";
 import { kiezerOpTab } from "@/lib/period/kiezer-per-tab";
@@ -453,6 +456,26 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
   const [kanalenBekend, setKanalenBekend] = useState<{ clientId: string; kanalen: Kanaal[] } | null>(null);
   useEffect(() => { if (kanalenNu) setKanalenBekend({ clientId: client.id, kanalen: kanalenNu }); }, [client.id, kanalenNu]);
   const kanalen = kanalenNu ?? (kanalenBekend?.clientId === client.id ? kanalenBekend.kanalen : null);
+
+  // Het sjabloon van deze klant en de kanaaltaal van de kerncijfers (fase 1 van de
+  // dashboard-indelingen, lib/indeling/use-indeling.ts). Uit de twee routes die hierboven al laden;
+  // alleen de opgeslagen keuze is een eigen, klein verzoek. Een klant met omzet ziet precies wat hij
+  // zag; een leadklant Leads en CPL in plaats van "Omzet € 0" en een lege ROAS.
+  const indeling = useIndeling({
+    clientId: client.id,
+    google: { data: clientData.data, laadt: clientData.loading },
+    blended: { data: blendedStand.data, laadt: blendedStand.loading },
+    perKanaal: blendedStand.perKanaal,
+  });
+  const toegang = useAccess();
+  // De voorstelbalk alleen voor wie mag kiezen; een meekijker nooit (zie sjabloon-voorstelbalk.tsx).
+  // Hij staat ONDER de kerncijfers, niet erboven zoals schets (a): hij verschijnt pas als de keuze,
+  // de instellingen en beide routes binnen zijn, en de band staat er dan al (uit het zaad). Erboven
+  // schoof hij bij elke klant zonder keuze, ook een met omzet, het hele Overzicht 40 tot 90 px omlaag.
+  const voorstelbalk = (
+    <SjabloonVoorstelbalk voorstel={indeling.voorstel} keuze={indeling.keuze}
+      kanKiezen={!toegang.loading && toegang.can("settings:write")} onKies={indeling.kies} />
+  );
 
   // Wat er getoond wordt: het kanaal uit de adresbalk, bijgesteld zodra bekend is wat deze klant
   // heeft (geldigeKeuze, via kanaalkeuzeUitUrl). Zonder dat bijstellen blijf je hangen op een
@@ -843,9 +866,11 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
               bandKlaar={bandKlaar}
               demo={demoModus}
               bandZaad={bandZaad}
+              taal={indeling.taal}
               reserveerKaarten={reserveerKaartenrij({ kanalenBekend: kanalen !== null, geheugen: balkGeheugen, nieuw: true, meerdereVerwacht: isDemoClientId(client.id) })}
             />
           )}
+          {activeTab === "dashboard" && voorstelbalk}
           {/* Dezelfde regel als in de vertrouwde weergave: de tegels lezen het account, niet de beurs. */}
           {!clientData.error && <GeenBeursfilter geo={geoClone} tekst={beursmelding?.tekst ?? null} />}
           {bronrij}
@@ -880,13 +905,14 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
       {activeTab === "dashboard" && !clientData.error && (
         <div className="space-y-6">
           <ChannelTabs channel={channel} onChange={setChannel} beschikbaar={kanalen ?? []} ladenMetBalk={kanalen === null && hadKanaalbalk} />
-          <PeriodSummary data={bandKlaar ? periodSummary.data : null} bronnen={periodSummary.bronnen} laden={!bandKlaar}
-            zolangLaden={bandZaad && <BandUitZaad zaad={bandZaad} />} />
+          <PeriodSummary data={bandKlaar ? periodSummary.data : null} bronnen={periodSummary.bronnen} laden={!bandKlaar} taal={indeling.taal}
+            zolangLaden={bandZaad && <BandUitZaad zaad={bandZaad} taal={indeling.taal} />} />
           {/* De band (en Alle kanalen) leest de accountreeksen, niet de beurs: zeg dat in plaats
               van accountcijfers onder "Beurs: GreenTech Amsterdam" te zetten. */}
           <GeenBeursfilter geo={geoClone} tekst={beursmelding?.tekst ?? null} />
         </div>
       )}
+      {activeTab === "dashboard" && voorstelbalk}
 
         </>
       )}

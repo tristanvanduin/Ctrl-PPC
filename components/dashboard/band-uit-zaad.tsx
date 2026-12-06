@@ -45,6 +45,7 @@ import { opDag } from "@/lib/reporting-date";
 import type { ClientHistoricalData } from "@/lib/types";
 import { BandLaadvlak } from "@/components/ui/laadvlak";
 import { bandInhoud } from "./period-summary";
+import type { Kanaaltaal } from "@/lib/indeling/kanaaltaal";
 
 /** Wat de klantpagina voor de kerncijfers uit het zaad meegeeft. */
 export interface BandZaad {
@@ -101,6 +102,8 @@ interface Props {
   zaad: BandZaad;
   vorm?: "band" | "tegels";
   compact?: boolean;
+  /** De kanaaltaal zoals het dashboard hem kent (lib/indeling/kanaaltaal.ts); weglaten is "omzet". */
+  taal?: Kanaaltaal;
 }
 
 /** De kerncijfers uit het zaad, in een eigen Suspense-grens met het gewone laadvlak als terugval. */
@@ -134,7 +137,7 @@ export function zonderAfwijzing<T>(belofte: Promise<T | null>): Promise<T | null
   return v;
 }
 
-function BandUitZaadInhoud({ zaad, vorm = "band", compact, laadvlak }: Props & { laadvlak: ReactElement }) {
+function BandUitZaadInhoud({ zaad, vorm = "band", compact, taal = "omzet", laadvlak }: Props & { laadvlak: ReactElement }) {
   const google = use(zonderAfwijzing(zaad.google));
   const blended = use(zonderAfwijzing(zaad.blended));
   // De keuze van de provider: op server en browser dezelfde (adresbalk of cookie, zie de kop).
@@ -144,8 +147,8 @@ function BandUitZaadInhoud({ zaad, vorm = "band", compact, laadvlak }: Props & {
   const uit = useMemo(() => opDag(vandaag, () => {
     const band = bandUitZaad({ clientId, google: google?.waarde, blended: blended?.waarde, kanaal, keuze: { preset, custom, comparison } });
     // bandInhoud binnen dezelfde vaste dag: de uitlegregels lezen lastCompleteMonth.
-    return band ? { periode: band.periode, inhoud: bandInhoud({ data: band.data, bronnen: band.bronnen, compact, vorm }, band.periode) } : null;
-  }), [vandaag, clientId, google, blended, kanaal, preset, custom, comparison, compact, vorm]);
+    return band ? { periode: band.periode, inhoud: bandInhoud({ data: band.data, bronnen: band.bronnen, compact, vorm, taal }, band.periode) } : null;
+  }), [vandaag, clientId, google, blended, kanaal, preset, custom, comparison, compact, vorm, taal]);
   if (!uit) return laadvlak;
   // De Vensterlabel in de band leest de periode uit de context: hier die van het zaad.
   return <VastePeriode waarde={uit.periode}>{uit.inhoud}</VastePeriode>;

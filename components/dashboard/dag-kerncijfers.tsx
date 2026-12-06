@@ -22,6 +22,7 @@ import { nadrukIndex } from "@/lib/overzicht/bovenkant";
 import { Kerncijfer, type KerncijferDelta } from "@/components/ui/kerncijfer";
 import { BandLaadvlak } from "@/components/ui/laadvlak";
 import { alsDelta, aantal, euro } from "./period-summary";
+import { tegelsInTaal, type Kanaaltaal } from "@/lib/indeling/kanaaltaal";
 
 /** De vijf tegels uit de telling, zuiver: ook de tests lezen deze lijst. */
 export function dagTegels(cijfers: DagCijfers): { label: string; waarde: string; delta: KerncijferDelta | undefined }[] {
@@ -55,11 +56,13 @@ export function dagUitleg(cijfers: DagCijfers, waarschuwingen: readonly string[]
   return [...new Set([...cijfers.fouten, ...perKanaal.filter((u): u is string => !!u), ...waarschuwingen])];
 }
 
-export function DagKerncijfers({ cijfers, laden }: { cijfers: DagCijfers | null; laden: boolean }) {
+export function DagKerncijfers({ cijfers, laden, taal = "omzet" }: { cijfers: DagCijfers | null; laden: boolean; taal?: Kanaaltaal }) {
   const periode = usePeriod();
   const staat = periode.dag;
   if (!staat || !cijfers) return laden ? <BandLaadvlak compact /> : null;
-  const tegels = dagTegels(cijfers);
+  // Dezelfde kanaaltaal als de maandtegels (lib/indeling/kanaaltaal.ts): drie cijfers voor een leadklant.
+  const tegels = tegelsInTaal(dagTegels(cijfers), taal);
+  const drie = tegels.length === 3;
   const nadruk = nadrukIndex(tegels.map((t) => t.delta?.pct));
   const c = cijfers.vergelijking?.vergelijking ?? null;
   const uitleg = dagUitleg(cijfers, staat.vergelijking.waarschuwingen);
@@ -67,7 +70,7 @@ export function DagKerncijfers({ cijfers, laden }: { cijfers: DagCijfers | null;
     <section aria-label={`Kerncijfers over ${formatDagPeriode(staat.periode)}`} data-dagperiode
       className="rounded-xl border border-border bg-card shadow-sm">
       {/* Hetzelfde raster en dezelfde nadruk als de tegels van PeriodSummary. */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5">
+      <div className={drie ? "grid grid-cols-2 sm:grid-cols-3" : "grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5"}>
         {tegels.map((t, i) => (
           <div key={t.label} data-nadruk={i === nadruk || undefined}
             className="relative px-3 pb-2 pt-2.5 sm:pb-3 sm:pt-3 lg:border-l lg:border-l-border/60 lg:px-4 lg:first:border-l-0">
@@ -77,7 +80,7 @@ export function DagKerncijfers({ cijfers, laden }: { cijfers: DagCijfers | null;
         ))}
         {/* Zoals bij PeriodSummary: op een telefoon de periode in de zesde cel naast CPA, vanaf sm
             over de volle breedte onder de tegels. */}
-        <div data-tegelvoet className="flex items-center px-3 pb-2 pt-2.5 sm:col-span-3 sm:border-t sm:border-border sm:px-4 sm:pb-2 sm:pt-2 lg:col-span-5">
+        <div data-tegelvoet className={`flex items-center px-3 pb-2 pt-2.5 sm:col-span-3 sm:border-t sm:border-border sm:px-4 sm:pb-2 sm:pt-2 ${drie ? "" : "lg:col-span-5"}`}>
           <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-meta text-muted-foreground">
             <span className="font-medium text-brand-gray">{formatDagPeriode(staat.periode)}</span>
             {c ? <span>vergeleken met {formatDagPeriode(c)}</span> : <span>totaal in deze periode</span>}

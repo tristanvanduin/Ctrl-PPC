@@ -14,6 +14,7 @@ import { beoordeel, zwaarste, type Licht } from "@/lib/adoptie/stoplicht";
 import { getAllClients, type Client } from "@/lib/clients";
 import { Tabel, Kop, KolomKop, Body, Rij, NaamCel, Cel } from "@/components/dashboard/data-table";
 import { SegmentatieBulk } from "@/components/dashboard/segmentatie-bulk";
+import { IndelingenBulk } from "@/components/dashboard/indelingen-bulk";
 import { MacroTrendsPreview } from "@/components/dashboard/macrotrends-preview";
 
 interface AdminUser {
@@ -690,6 +691,9 @@ export default function AdminPage() {
           <SegmentatieBulk />
         </>
       )}
+
+      {/* Per bureau en niet platformbreed: de route houdt het bij de eigen bureaus (lib/indeling/rechten.ts). */}
+      <IndelingenBulk eigenBureau={access.agencyId} />
 
       <MacroTrendsPreview />
 
