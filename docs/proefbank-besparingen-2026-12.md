@@ -13,10 +13,24 @@ na een geslaagde meting. Deze ronde kostte ongeveer € 7,50 (OpenRouter-sleutel
 | Extractie van aanbevelingen en taken op lagere inspanning | `EXTRACTIE_LAAG=aan` | **Niet geslaagd**: 21% minder aanbevelingen, 29% minder taken | niet aanzetten |
 | Zwaar model zonder denkwerk (inspanning medium) | geen | **Niet geslaagd**: blind 14 van 15 paren slechter, 12 tegen 15 scenario's | 39% op de zware stap, maar niet zonder kwaliteitsverlies |
 
-Microsoft is voor de compacte weekly alleen gratis herbouwd (gelijke getallen, -41 tot -45% invoer), niet betaald
-gemeten; `WEEKLY_COMPACT` geldt voor alle drie. Wie Microsoft apart wil toetsen: `scripts/meet-weekly-compact.ts
---afspelen --sets demo-greentech:proefbank-weekly-microsoft_ads-2026-12-06T00:54:28` (bovengrens ~€ 7,25,
-verwacht ~€ 0,65).
+**Microsoft, betaald gemeten (6 december 2026, avond, € 0,75).** `scripts/meet-weekly-compact.ts --afspelen` op
+`demo-greentech:proefbank-weekly-microsoft_ads-2026-12-06T00:54:28`, 3 + 3 runs van stap 3, beleid strikt:
+
+| | Uit | Aan |
+|---|---|---|
+| Invoer stap 3 | 29.568 tokens | 16.638 tokens (-44%) |
+| Kosten stap 3 (gemiddeld) | $ 0,148 | $ 0,123 (-17%) |
+| Gevonden (gemiddeld, van 7) | 3,0 | 3,7 (S14 2 van 3 keer extra) |
+| Vals | 0 | 0 |
+| Niet herleidbare getallen (gelijke grond) | 3,3 | 4,7 (vooral een run met 7) |
+| Blinde lezing, beide volgordes | | 3 van 3 paren gelijk (geen oordeel hield stand bij het omdraaien) |
+| Ontbrekende acties K/H/M (gemiddeld) | 0,3 | 0,5 |
+
+Het script zelf zegt NIET GESLAAGD op twee regels: de niet herleidbare getallen (4,7 tegen 3,3) en de tokenwinst
+(12.930, de grens van 14.000 was op de grotere Meta-prompt gezet). Oordeel: compact blijft aan voor Microsoft. Het
+vindt meer, kost minder en leest blind gelijk; de getallen zonder herleiding komen grotendeels uit een run en
+worden in productie door de cijferpoort van de weekly niet geblokkeerd, dus dat is het punt om na de eerste echte
+Microsoft-runs na te kijken (`llm_usage` en de tekst).
 
 ## Hoe gemeten
 
