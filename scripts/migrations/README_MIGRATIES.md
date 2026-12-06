@@ -40,10 +40,11 @@ registreert elke toegepaste migratie met checksum in schema_migrations.
   van 001 naar het rechtenmodel (admin, performance_marketeer, beurs_manager,
   brand_strateeg, it, viewer) en voegt user_clients toe: welke beurs iemand mag zien.
   Levert ook app_can_read_client(), de bouwsteen voor de scope-policies bij 017.
-- 108 claim_generation_job_afgeschermd: NOG NIET GEDRAAID, wacht op akkoord van de eigenaar.
-  Trekt EXECUTE op claim_generation_job in voor anon en authenticated (alleen de action-queue
-  roept hem aan, met service_role). Tot hij gedraaid is staat de poort rpc-rechten terecht rood.
-- 110 meta_period_reach: NIET GEDRAAID (doorlichting 13 november 2026). Opslag voor de Meta-
+- 108 claim_generation_job_afgeschermd: GEDRAAID (live nagekeken 6 december 2026: EXECUTE alleen
+  nog voor postgres en service_role; datum van draaien niet vastgelegd). Trekt EXECUTE op claim_generation_job in voor anon en authenticated (alleen de action-queue
+  roept hem aan, met service_role). Bewaakt door de poort rpc-rechten.
+- 110 meta_period_reach: GEDRAAID 13 november 2026 (volgens de kop van het bestand; live nagekeken
+  6 december 2026). Opslag voor de Meta-
   periodelezing (bereik ontdubbeld over 28 dagen). Zonder de tabel meldt de Meta-signaalroute
   "frequentie niet te beoordelen"; met de tabel en een sync erin kunnen fatigue en saturatie
   weer echt oordelen.
@@ -53,22 +54,29 @@ registreert elke toegepaste migratie met checksum in schema_migrations.
   numeric(10,4) naar numeric(12,6) (een lichte aanroep werd op vier decimalen 0). Zonder de migratie schrijft
   recordUsage zonder die kolommen (de werkelijke kosten staan dan al in cost_eur) en toont het
   beheer "niveau onbekend" en geen budgetsignaal. Na het draaien: `node scripts/check-datagrond.mjs --vernieuw`.
-- 117 bureaugrens_rolbeheer: NIET GEDRAAID (Supabase-onderzoek punt A2, 6 december 2026). user_roles
+- 114 agency_analysis_output_rls: GEDRAAID 6 december 2026 (Supabase-onderzoek punt A1). RLS op
+  agency_analysis_output: lezen alleen het eigen bureau (en platformbeheer), schrijven alleen de
+  service-role.
+- 115 app_settings_scripts_alleen_lezen: GEDRAAID 6 december 2026 (punt A4). app_settings en scripts
+  alleen nog lezen voor ingelogde gebruikers; schrijven via /api/data met de service-role.
+- 116 unieke_sleutels_en_indexen: GEDRAAID 6 december 2026 (punt B1). De unieke sleutels die de
+  upserts nodig hebben en de ontbrekende leesindexen. Daarbij zijn 297 dubbele rijen uit
+  google_ads_product_performance verwijderd (de dedupe op offer_id in lib/api/merchant-products.ts
+  voorkomt nieuwe). Bewaakt door de poort upsert-sleutels.
+- 117 bureaugrens_rolbeheer: GEDRAAID 6 december 2026 (Supabase-onderzoek punt A2). user_roles
   en user_clients alleen nog lezen als het je eigen rij is, als platformbeheerder, of als admin
   binnen je eigen bureau; alle schrijfgrants (ook TRUNCATE) op user_roles, user_clients en
   user_agencies weg voor anon en authenticated. Alleen /api/admin/users schrijft, met de
   service-rol. Vandaag verandert er niets voor de twee platformbeheerders. De code-kant van A2
   (lib/auth/bureaugrens.ts, alle routes onder /api/admin) staat los hiervan en werkt ook zonder.
-- 118 klantgrens_binnen_bureau: NIET GEDRAAID (veiligheidsonderzoek A7, 6 december 2026). Draaien
-  met akkoord van de eigenaar, VOORDAT de eerste gebruiker met een beperkte rol (beurs_manager,
-  brand_strateeg, viewer) bestaat. accounts, fact_core, fact_dimension, *_metrics en de chat volgen
+- 118 klantgrens_binnen_bureau: GEDRAAID 6 december 2026 (veiligheidsonderzoek A7), voordat de
+  eerste gebruiker met een beperkte rol (beurs_manager, brand_strateeg, viewer) bestond. accounts, fact_core, fact_dimension, *_metrics en de chat volgen
   dezelfde klantgrens als app_zichtbare_klanten(); schrijven op de chat alleen nog met de service-role.
   De portfolio-synthese (agency_analysis_output) alleen voor wie het hele bureau ziet, en van de
   groepsleden alleen de eigen klanten. Draai 114 eerst. app_ziet_hele_bureau() kent ook de oude rol
   'specialist', zoals normalizeRole in de app (anders verloor zo'n gebruiker na 118 al zijn klanten).
-  Voor platformbeheer en admin/performance_marketeer/it verandert niets. Tot hij gedraaid is staat
-  de poort rls-scheiding (en dus `scripts/gates.sh database`) terecht rood op de proef met een viewer
-  met één klant; tijdens die proef staan er kort proefrijen met het merkteken `rls-proef-...` in de
+  Voor platformbeheer en admin/performance_marketeer/it verandert niets. De poort rls-scheiding
+  toetst het met een viewer met één klant; tijdens die proef staan er kort proefrijen met het merkteken `rls-proef-...` in de
   chat, agency_analysis_output en client_groups, die de poort zelf opruimt.
 
 ## De volgorde bij de O1-deploy

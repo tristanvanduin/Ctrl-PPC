@@ -3,7 +3,7 @@
 --      chat, de portfolio-synthese van het bureau en de groepsleden. Schrijven op de chattabellen
 --      alleen nog door de server.
 --
--- STATUS: NIET GEDRAAID. Klaargezet op 6 december 2026 bij punt A7 van het Supabase-
+-- STATUS: GEDRAAID op 6 december 2026, met akkoord van de eigenaar (live nagekeken). Klaargezet op 6 december 2026 bij punt A7 van het Supabase-
 -- veiligheidsonderzoek van 5 december 2026. Draaien pas met akkoord van de eigenaar, in de SQL-
 -- editor van Supabase (als postgres), of:
 --   node scripts/supabase-sql.mjs --file scripts/migrations/118_klantgrens_binnen_bureau.sql

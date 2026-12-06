@@ -1,7 +1,7 @@
 -- 115: app_settings en scripts alleen nog lezen voor ingelogde gebruikers; schrijven alleen via
 --      de service-role (/api/data).
 --
--- STATUS: NIET GEDRAAID. Klaargezet op 6 december 2026 bij punt A4 van het Supabase-
+-- STATUS: GEDRAAID op 6 december 2026, met akkoord van de eigenaar (live nagekeken). Klaargezet op 6 december 2026 bij punt A4 van het Supabase-
 -- veiligheidsonderzoek van 5 december 2026. Draaien pas met akkoord van de eigenaar, in de SQL-
 -- editor van Supabase (als postgres). De migratie is idempotent: nog een keer draaien verandert
 -- niets.

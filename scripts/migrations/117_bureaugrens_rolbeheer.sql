@@ -1,7 +1,7 @@
 -- 117: user_roles en user_clients alleen nog lezen binnen de bureaugrens; schrijven op
 --      user_roles, user_clients en user_agencies alleen via de service-rol (/api/admin/users).
 --
--- STATUS: NIET GEDRAAID. Klaargezet op 6 december 2026 bij punt A2 van het Supabase-
+-- STATUS: GEDRAAID op 6 december 2026, met akkoord van de eigenaar (live nagekeken). Klaargezet op 6 december 2026 bij punt A2 van het Supabase-
 -- veiligheidsonderzoek van 5 december 2026. Draaien pas met akkoord van de eigenaar, in de SQL-
 -- editor van Supabase (als postgres). Idempotent: nog een keer draaien verandert niets. Lokaal
 -- getest op Postgres 16 met de functies en policies zoals ze live staan (6 december 2026).

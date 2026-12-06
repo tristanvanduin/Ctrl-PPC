@@ -1,7 +1,7 @@
 -- 116: de unieke sleutels die de upserts nodig hebben, en de leesindexen die bij de overzetting
 --      niet zijn meegekomen.
 --
--- STATUS: NIET GEDRAAID. Klaargezet op 6 december 2026 bij punt B1 van het Supabase-
+-- STATUS: GEDRAAID op 6 december 2026, met akkoord van de eigenaar (live nagekeken). Klaargezet op 6 december 2026 bij punt B1 van het Supabase-
 -- veiligheidsonderzoek van 5 december 2026. Draaien pas met akkoord van de eigenaar, in de SQL-
 -- editor van Supabase (als postgres), en VOORDAT Google Ads opnieuw gekoppeld wordt (B2): met een
 -- werkende koppeling faalt de sync zonder deze sleutels op dertien datasets. Eén transactie; nog een

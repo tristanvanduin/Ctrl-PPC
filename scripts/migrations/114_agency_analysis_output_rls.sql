@@ -1,7 +1,7 @@
 -- 114: agency_analysis_output achter RLS. Lezen alleen het eigen bureau (en platformbeheer),
 --      schrijven alleen de service-role.
 --
--- STATUS: NIET GEDRAAID. Klaargezet op 6 december 2026 bij punt A1 van het Supabase-
+-- STATUS: GEDRAAID op 6 december 2026, met akkoord van de eigenaar (live nagekeken). Klaargezet op 6 december 2026 bij punt A1 van het Supabase-
 -- veiligheidsonderzoek van 5 december 2026 (kritiek). Draaien pas met akkoord van de eigenaar, in
 -- de SQL-editor van Supabase (als postgres), of:
 --   node scripts/supabase-sql.mjs --file scripts/migrations/114_agency_analysis_output_rls.sql
