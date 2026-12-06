@@ -57,7 +57,11 @@
 --   order by client_id, versie desc
 --   on conflict (key) do update set value = excluded.value, updated_at = excluded.updated_at;
 --   drop table dashboard_indelingen;
--- (Eigen blokken en bureaustandaarden passen niet in app_settings en gaan dan verloren.)
+-- (Eigen blokken en bureaustandaarden passen niet in app_settings en gaan dan verloren. Staan er nog
+-- proefrijen van check-rls-scheiding, met alleen 'rls-proef-...' in blokken, haal die er eerst uit:
+-- de app negeert ze, deze overzetquery niet.)
+-- Een warme instantie die de tabel al gezien had, valt bij de eerste "bestaat niet" zelf terug op
+-- app_settings (lib/indeling/keuze-opslag.ts, tabelVerdwenen); opnieuw deployen hoeft niet.
 --
 -- ── NAKIJKEN ─────────────────────────────────────────────────────────────────
 --

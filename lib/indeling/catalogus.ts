@@ -214,6 +214,17 @@ export function rasterBlokken(ids: readonly BlokId[], weergave: Weergave): BlokI
   return ids.filter((id) => BLOK_CATALOGUS[id].plek[weergave] === "raster");
 }
 
+/**
+ * De rastertekst die client-dashboard aan CrossChannelView geeft, terug als lijst. null of undefined
+ * is de STANDAARD; een LEGE tekst is een indeling waarvan alle blokken in deze weergave in de kop
+ * staan, en dan hoort er een leeg raster, niet de standaardopmaak. Eerder las "" als null, en dan
+ * stond er een ingekorte kop (zonder grafiek en logboek, zonder Wat nu) boven de hele standaardpagina.
+ */
+export function rasterIdsUitTekst(tekst: string | null | undefined): BlokId[] | null {
+  if (tekst == null) return null;
+  return tekst.split(",").filter(isBlokId);
+}
+
 /** De blokken die er bij deze klant staan: de indeling zonder wat niets te tonen heeft. */
 export function blokkenMetData(ids: readonly BlokId[], c: BlokContext): BlokId[] {
   return ids.filter((id) => BLOK_CATALOGUS[id].heeftData(c));

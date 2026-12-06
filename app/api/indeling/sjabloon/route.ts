@@ -5,7 +5,7 @@ import { requireUser, vereisKlantToegangUitBody } from "@/lib/auth/server";
 import { authAfgedwongen } from "@/lib/auth/afdwingen";
 import { magBureau } from "@/lib/auth/bureaugrens";
 import { isSjabloonId, telPerSjabloon, type SjabloonId } from "@/lib/benchmark/sjabloon-voorstel";
-import { leesBureaustandaarden, leesKeuzes, schrijfKeuzes, type TeSchrijven } from "@/lib/indeling/keuze-opslag";
+import { bureausVanKlanten, kiesBureau, leesBureaustandaarden, leesKeuzes, schrijfKeuzes, type TeSchrijven } from "@/lib/indeling/keuze-opslag";
 import { weigeringVoorKeuzes } from "@/lib/indeling/rechten";
 import { valideerIndeling } from "@/lib/indeling/valideer";
 import { magEigenIndeling, GEEN_EIGEN_INDELING_TEKST } from "@/lib/chat/toegang";
@@ -52,14 +52,15 @@ export async function GET(request: NextRequest) {
   if (!db) return Response.json({ keuze: null, bureaustandaard: null, opslag: false });
   const { keuzes, error } = await leesKeuzes(db, [clientId]);
   if (error) return Response.json({ error: `Keuze niet te lezen: ${error}` }, { status: 500 });
-  // De bureaustandaard van het bureau van deze klant. Een fout hier maakt de keuze niet onleesbaar:
-  // zonder standaard is het de productstandaard, wat er vóór fase 5 altijd stond.
-  const { data: acc } = await db.from("accounts").select("agency_id").eq("client_id", clientId).not("agency_id", "is", null).limit(1);
-  const bureau = (acc as Array<{ agency_id: unknown }> | null)?.[0]?.agency_id;
-  const standaard = bureau ? await leesBureaustandaarden(db, [String(bureau)]) : null;
+  // De bureaustandaard van het bureau van deze klant: hetzelfde bureau als waaronder de keuze staat
+  // (kiesBureau), niet het eerste account dat de database toevallig teruggeeft. Een fout hier maakt
+  // de keuze niet onleesbaar: zonder standaard is het de productstandaard, wat er vóór fase 5 stond.
+  const { bureaus } = await bureausVanKlanten(db, [clientId]);
+  const bureau = kiesBureau(bureaus.get(clientId));
+  const standaard = bureau ? await leesBureaustandaarden(db, [bureau]) : null;
   return Response.json({
     keuze: keuzes.get(clientId) ?? null,
-    bureaustandaard: standaard && !standaard.error ? (standaard.standaarden.get(String(bureau)) ?? null) : null,
+    bureaustandaard: bureau && standaard && !standaard.error ? (standaard.standaarden.get(bureau) ?? null) : null,
     opslag: true,
   });
 }
@@ -90,15 +91,17 @@ export async function POST(request: Request) {
   if (!db) return Response.json({ error: "Opslag niet ingericht (SUPABASE_SERVICE_ROLE_KEY ontbreekt)" }, { status: 503 });
   // Het bureau per klant, met de service-rol: dat is de grens, dus niet uit iets wat de browser stuurt.
   // Ook zonder toegangscontrole: de tabel slaat de keuze op onder dat bureau.
-  const { data, error } = await db.from("accounts").select("client_id, agency_id").in("client_id", uniek.map((k) => k.clientId));
-  if (error) return Response.json({ error: `Bureaus niet te lezen: ${error.message}` }, { status: 500 });
+  const { bureaus, error } = await bureausVanKlanten(db, uniek.map((k) => k.clientId));
+  if (error) return Response.json({ error: `Bureaus niet te lezen: ${error}` }, { status: 500 });
+  // Per klant het bureau voor de toets en de opslag. Een klant met accounts in twee bureaus: alleen als
+  // ELK bureau van jou is, dus het eerste dat niet van jou is komt hier te staan en weigert. Anders
+  // kiesBureau, hetzelfde bureau dat leesKeuzes en de GET gebruiken, zodat de keuze ook teruggelezen wordt.
   const bureauVan = new Map<string, string | null>();
-  for (const r of (data ?? []) as Array<{ client_id: unknown; agency_id: unknown }>) {
-    const id = String(r.client_id);
-    const bureau = r.agency_id ? String(r.agency_id) : null;
-    // Een klant met accounts in twee bureaus: alleen als ELK bureau van jou is. Het eerste dat
-    // niet van jou is, blijft staan en weigert. Zonder gebruiker: het eerste bureau dat er is.
-    if (!bureauVan.has(id) || (user ? magBureau(user, bureauVan.get(id)) : !bureauVan.get(id))) bureauVan.set(id, bureau);
+  for (const k of uniek) {
+    const lijst = bureaus.get(k.clientId);
+    if (!lijst) continue;
+    const vreemd = user ? lijst.find((b) => !magBureau(user, b)) : undefined;
+    bureauVan.set(k.clientId, vreemd !== undefined ? vreemd : kiesBureau(lijst));
   }
   if (user) {
     const weigering = weigeringVoorKeuzes(user, uniek.map((k) => k.clientId), bureauVan);
@@ -126,6 +129,9 @@ export async function POST(request: Request) {
   }
 
   const fout = await schrijfKeuzes(db, uniek, { bureauVan, door: user?.id ?? null });
-  if (fout) return Response.json({ error: `Opslaan mislukt: ${fout}` }, { status: 500 });
+  // Een weigering die uit de opslag volgt (eigen blokken zonder migratie 119) is geen serverfout: een
+  // 409 met de reden, zodat de editor van fase 4 kan zeggen wat er ontbreekt.
+  if (fout?.soort === "kan_niet") return Response.json({ error: fout.melding }, { status: 409 });
+  if (fout) return Response.json({ error: `Opslaan mislukt: ${fout.melding}` }, { status: 500 });
   return Response.json({ opgeslagen: uniek.length });
 }

@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { createRequire } from "node:module";
 import { SJABLOON_IDS } from "../benchmark/sjabloon-voorstel";
 import {
-  BLOK_CATALOGUS, BLOK_IDS, MAX_BLOKKEN, blokkenMetData, rasterBlokken, verwachtKerncijfer,
+  BLOK_CATALOGUS, BLOK_IDS, MAX_BLOKKEN, blokkenMetData, rasterBlokken, rasterIdsUitTekst, verwachtKerncijfer,
   type AlleenKopBlokId, type BlokContext, type BlokId,
 } from "./catalogus";
 import { SJABLOON_BLOKKEN, STANDAARD_PER_WEERGAVE, blokkenVanIndeling, isStandaardOpmaak, kiesIndeling, sjabloonBlokken, PRODUCTSTANDAARD } from "./sjablonen";
@@ -157,6 +157,18 @@ check("leeg en rommel: geen parameter", indelingUitUrl(null) === null && indelin
 check("rasterblokken per weergave: maandtrend en logboek alleen in de vertrouwde in het raster",
   rasterBlokken(["kerncijfers", "maandtrend", "logboek", "pacing"], "oud").join() === "maandtrend,logboek,pacing"
   && rasterBlokken(["kerncijfers", "maandtrend", "logboek", "pacing"], "nieuw").join() === "pacing");
+// Ronde 1: een indeling met alleen kopblokken gaf in de nieuwe weergave een lege rastertekst, en die
+// las CrossChannelView als null, dus als de hele standaardpagina onder een ingekorte kop.
+{
+  const alleenKop = indelingUitUrl("blokken:kerncijfers,kanaalkaarten");
+  const tekst = alleenKop ? rasterBlokken(blokkenVanIndeling(alleenKop, "nieuw"), "nieuw").join(",") : "?";
+  check("alleen kopblokken: een lege rastertekst in de nieuwe weergave", tekst === "", tekst);
+  check("een lege rastertekst is een leeg raster, geen standaard", Array.isArray(rasterIdsUitTekst("")) && rasterIdsUitTekst("")!.length === 0);
+  check("null en undefined zijn de standaard", rasterIdsUitTekst(null) === null && rasterIdsUitTekst(undefined) === null);
+  check("rommel valt weg", rasterIdsUitTekst("pacing,onbekend,watnu")!.join() === "pacing,watnu");
+  check("CrossChannelView leest de tekst via rasterIdsUitTekst",
+    /useMemo\(\(\) => rasterIdsUitTekst\(blokken\), \[blokken\]\)/.test(bron("components/dashboard/cross-channel-view.tsx")));
+}
 
 // ── [9] de renderer ───────────────────────────────────────────────────────────
 async function renderer(): Promise<void> {
@@ -179,6 +191,7 @@ async function renderer(): Promise<void> {
   check("het raster staat op items-start, vier kolommen vanaf lg", /class="grid grid-cols-1 items-start gap-4 lg:grid-cols-4"/.test(html));
   check("elk blok in een eigen cel met de breedte van zijn maat", /class="min-w-0 lg:col-span-4" data-blok="kanaaltotalen"/.test(html) && /class="min-w-0 lg:col-span-2" data-blok="pacing"/.test(html), html);
   check("het merkteken van kanaaltotalen blijft in zijn cel", /data-blok="kanaaltotalen"><span data-cijfer="kanaaltotaal-kosten">/.test(html), html);
+  check("een lege lijst: niets, en NIET de standaardopmaak", renderToStaticMarkup(h(IndelingRaster, { blokken: [], context: ctx, teken, standaard })) === "");
   check("niets te tonen: geen leeg raster", renderToStaticMarkup(h(IndelingRaster, { blokken: ["doel"], context: ctx, teken, standaard })) === "");
 }
 

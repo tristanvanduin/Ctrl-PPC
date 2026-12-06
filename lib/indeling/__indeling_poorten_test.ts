@@ -46,6 +46,10 @@ async function main(): Promise<void> {
   check("de rookproef opent ze, in beide weergaven", /import \{ INDELING_PROEFPAGINAS \} from "\.\/indeling-proefpaginas\.mjs"/.test(bron("scripts/rookproef.mjs"))
     && /for \(const \[naam, waarde, kc\] of INDELING_PROEFPAGINAS\)/.test(bron("scripts/rookproef.mjs")));
   check("de kaartoverloop opent ze", /INDELING_PROEFPAGINAS\.map/.test(bron("scripts/check-kaartoverloop.mjs")));
+  // Zonder &weergave= is het alleen de vertrouwde weergave (de review van ronde 1 vond dat).
+  check("de kaartoverloop opent ze in beide weergaven",
+    /\["oud", "nieuw"\]\.flatMap\(\(weergave\) => INDELING_PROEFPAGINAS\.map/.test(bron("scripts/check-kaartoverloop.mjs"))
+    && /&weergave=\$\{weergave\}&indeling=/.test(bron("scripts/check-kaartoverloop.mjs")));
 
   console.log("de cijfercontrole leest de standaard");
   {

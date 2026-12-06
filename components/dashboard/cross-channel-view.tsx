@@ -8,7 +8,7 @@ import { OverzichtLogboek } from "./overzicht-logboek";
 import { CampaignsPerChannel } from "./campaigns-per-channel";
 import { CreativePerformance } from "./creative-performance";
 import { ChannelBleedersTable } from "./channel-bleeders-table";
-import { isBlokId, type BlokContext, type RasterBlokId } from "@/lib/indeling/catalogus";
+import { rasterIdsUitTekst, type BlokContext, type RasterBlokId } from "@/lib/indeling/catalogus";
 import { useJaardoelBereik } from "@/lib/client-data-provider";
 import { KANAAL_NAAM, type Kanaalkeuze } from "@/lib/kanalen/beschikbaar";
 import { GroupedMonthlyBars } from "./monthly-trend-chart";
@@ -111,8 +111,8 @@ function CrossChannelViewRuw({ clientId, kanalen = [], edition, nieuw = false, a
   googleData?: ClientHistoricalData | null;
   /**
    * De rasterblokken van de indeling van de klant, met komma's (components/dashboard/indeling-raster.tsx;
-   * fase 3 van de dashboard-indelingen). Null of leeg: de STANDAARD, en dan tekent dit tabblad
-   * precies wat het altijd tekende. Een tekst en geen lijst: dit component staat in memo, en een
+   * fase 3 van de dashboard-indelingen). Null: de STANDAARD, en dan tekent dit tabblad
+   * precies wat het altijd tekende. Leeg: alle blokken van de indeling staan in de kop, dus hier niets. Een tekst en geen lijst: dit component staat in memo, en een
    * nieuwe lijst per render zou dat stil uitschakelen.
    */
   blokken?: string | null;
@@ -123,7 +123,7 @@ function CrossChannelViewRuw({ clientId, kanalen = [], edition, nieuw = false, a
   /** Een kanaal kiezen vanuit het logboek in het raster. Een vaste functie (memo). */
   onKies?: (keuze: Kanaalkeuze) => void;
 }) {
-  const rasterIds = useMemo(() => (blokken ? blokken.split(",").filter(isBlokId) : null), [blokken]);
+  const rasterIds = useMemo(() => rasterIdsUitTekst(blokken), [blokken]);
   const [maandenOpen, toggleMaanden] = useRememberedOpen("cross-maanden", false);
   // Eén hook-aanroep voor beide geo-kaarten: de kaart en de cijfers eronder delen dezelfde
   // metric-keuze en dezelfde VS-drilldown. Twee aanroepen zouden twee losse states geven.

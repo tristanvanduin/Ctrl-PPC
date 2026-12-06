@@ -60,7 +60,9 @@ const sjabloonRoute = readFileSync(join(wortel, "app/api/indeling/sjabloon/route
 const bureauRoute = readFileSync(join(wortel, "app/api/indeling/bureau/route.ts"), "utf8");
 const post = sjabloonRoute.slice(sjabloonRoute.indexOf("export async function POST"));
 check("POST toetst met weigeringVoorKeuzes", /weigeringVoorKeuzes\(user,/.test(post));
-check("   op het bureau uit accounts, niet uit de body", /from\("accounts"\)\.select\("client_id, agency_id"\)/.test(post));
+// Via bureausVanKlanten (lib/indeling/keuze-opslag.ts), die accounts leest met de service-rol.
+check("   op het bureau uit accounts, niet uit de body", /await bureausVanKlanten\(db, uniek\.map/.test(post)
+  && /from\("accounts"\)\.select\("client_id, agency_id"\)/.test(readFileSync(join(wortel, "lib/indeling/keuze-opslag.ts"), "utf8")));
 check("   en eist een gebruiker als de controle aan staat", /const user = authAfgedwongen\(\) \? await requireUser\(\) : null;\s*if \(user instanceof Response\) return user;/.test(post));
 check("   en toetst de rechten zodra er een gebruiker is", /if \(user\) \{\s*const weigering = weigeringVoorKeuzes\(user,/.test(post));
 check("   eigen blokken eisen het pakket (magEigenIndeling)", /magEigenIndeling\(/.test(post) && /GEEN_EIGEN_INDELING_TEKST/.test(post));

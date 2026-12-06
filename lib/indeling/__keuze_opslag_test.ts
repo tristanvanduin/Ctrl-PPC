@@ -9,8 +9,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { FakeSupabase } from "../decision/__fake_supabase";
 import { SJABLOON_IDS } from "../benchmark/sjabloon-voorstel";
 import {
-  INDELING_TABEL, indelingTabelBestaat, keuzeRij, leesBureaustandaarden, leesKeuzes, nieuwstePerSleutel,
-  ontbreektTabel, schrijfKeuzes, vergeetTabelstand,
+  INDELING_TABEL, indelingTabelBestaat, keuzeRij, kiesBureau, leesBureaustandaarden, leesKeuzes, nieuwstePerSleutel,
+  ontbreektTabel, rijTeltAlsKeuze, schrijfKeuzes, vergeetTabelstand,
 } from "./keuze-opslag";
 import { indelingenUitAntwoord } from "./use-indeling";
 
@@ -42,7 +42,8 @@ async function main(): Promise<void> {
     check("schrijven gaat naar app_settings", (await schrijfKeuzes(als(db), [{ clientId: "k2", sjabloon: "beurs" }], { bureauVan, door: "u1" })) === null
       && (db.tables.app_settings ?? []).some((r) => r.key === "dashboard_sjabloon:k2"));
     const fout = await schrijfKeuzes(als(db), [{ clientId: "k1", sjabloon: "lokaal", blokken: ["pacing"] }], { bureauVan, door: "u1" });
-    check("eigen blokken zonder de tabel: een fout, niets geschreven", /migratie 119/.test(fout ?? "") && (db.tables.app_settings ?? []).length === 2, String(fout));
+    check("eigen blokken zonder de tabel: een weigering (kan_niet, de route geeft 409), niets geschreven",
+      fout?.soort === "kan_niet" && /migratie 119/.test(fout.melding) && (db.tables.app_settings ?? []).length === 2, JSON.stringify(fout));
     const bureau = await leesBureaustandaarden(als(db), ["b1"]);
     check("zonder de tabel geen bureaustandaard, geen fout", !bureau.error && bureau.standaarden.size === 0);
   }
@@ -58,6 +59,7 @@ async function main(): Promise<void> {
       { agency_id: "b1", client_id: null, tab: "overzicht", versie: 3, sjabloon: "management", blokken: null, created_at: "2026-12-06T00:00:00Z" },
     ]);
     db.seed("app_settings", [keuzeRij("k1", "ecommerce", "2026-11-01T00:00:00Z"), keuzeRij("k2", "beurs", "2026-11-01T00:00:00Z")]);
+    db.seed("accounts", [{ client_id: "k1", agency_id: "b1" }, { client_id: "k2", agency_id: "b1" }, { client_id: "los", agency_id: null }]);
     check("de tabel bestaat", await indelingTabelBestaat(als(db)));
     const { keuzes } = await leesKeuzes(als(db), ["k1", "k2", "k3"]);
     const k1 = keuzes.get("k1");
@@ -76,7 +78,83 @@ async function main(): Promise<void> {
     check("geen versie meegestuurd: die geeft de database", !("versie" in nieuw[0]));
     check("een klant zonder bureau blijft in app_settings", (db.tables.app_settings ?? []).some((r) => r.key === "dashboard_sjabloon:los"));
     const losBlokken = await schrijfKeuzes(als(db), [{ clientId: "los", sjabloon: "lokaal", blokken: ["pacing"] }], { bureauVan, door: null });
-    check("eigen blokken bij een klant zonder bureau: een fout", /geen bureau/.test(losBlokken ?? ""));
+    check("eigen blokken bij een klant zonder bureau: een weigering", losBlokken?.soort === "kan_niet" && /geen bureau/.test(losBlokken.melding));
+  }
+
+  console.log("proefrijen van check-rls-scheiding verdringen geen echte keuze");
+  {
+    vergeetTabelstand();
+    const db = new FakeSupabase();
+    const MERK = ["rls-proef-1234"];
+    db.seed("accounts", [{ client_id: "k1", agency_id: "b1" }, { client_id: "k2", agency_id: "b1" }]);
+    db.seed(INDELING_TABEL, [
+      { agency_id: "b1", client_id: "k1", tab: "overzicht", versie: 5, sjabloon: "lokaal", blokken: null, created_at: "2026-12-05T00:00:00Z" },
+      { agency_id: "b1", client_id: "k1", tab: "overzicht", versie: 99, sjabloon: "standaard", blokken: MERK, created_at: "2026-12-06T00:00:00Z" },
+      // k2 heeft alleen een keuze in app_settings en een proefrij in de tabel.
+      { agency_id: "b1", client_id: "k2", tab: "overzicht", versie: 98, sjabloon: "standaard", blokken: MERK, created_at: "2026-12-06T00:00:00Z" },
+      { agency_id: "b1", client_id: null, tab: "overzicht", versie: 3, sjabloon: "management", blokken: null, created_at: "2026-12-05T00:00:00Z" },
+      { agency_id: "b1", client_id: null, tab: "overzicht", versie: 97, sjabloon: "standaard", blokken: MERK, created_at: "2026-12-06T00:00:00Z" },
+    ]);
+    db.seed("app_settings", [keuzeRij("k2", "beurs", "2026-11-01T00:00:00Z")]);
+    const { keuzes } = await leesKeuzes(als(db), ["k1", "k2"]);
+    check("k1: de echte keuze (versie 5), niet de proefrij met de hoogste versie", keuzes.get("k1")?.sjabloon === "lokaal", JSON.stringify(keuzes.get("k1")));
+    check("k2: de keuze uit app_settings, niet de proefrij", keuzes.get("k2")?.sjabloon === "beurs" && keuzes.get("k2")?.bron === "app_settings", JSON.stringify(keuzes.get("k2")));
+    const st = await leesBureaustandaarden(als(db), ["b1"]);
+    check("de bureaustandaard: de echte (management), niet de proefrij", st.standaarden.get("b1")?.sjabloon === "management");
+    check("rijTeltAlsKeuze: alleen onbekende blokken telt niet", !rijTeltAlsKeuze({ sjabloon: "standaard", blokken: MERK }));
+    check("rijTeltAlsKeuze: blokken null, of een bekend blok tussen onbekende, telt wel",
+      rijTeltAlsKeuze({ sjabloon: "lokaal", blokken: null }) && rijTeltAlsKeuze({ sjabloon: "lokaal", blokken: ["pacing", "weg"] }));
+    check("rijTeltAlsKeuze: onbekend sjabloon telt niet", !rijTeltAlsKeuze({ sjabloon: "merkbekendheid", blokken: null }));
+  }
+
+  console.log("het bureau van een klant: één regel voor lezen, schrijven en de bureaustandaard");
+  {
+    check("kiesBureau: het kleinste id, ongeacht de volgorde", kiesBureau(["b2", null, "b1"]) === "b1" && kiesBureau(["b1", "b2"]) === "b1");
+    check("kiesBureau: geen bureau is null", kiesBureau([null]) === null && kiesBureau([]) === null && kiesBureau(undefined) === null);
+    vergeetTabelstand();
+    const db = new FakeSupabase();
+    // k1 is van b1 naar b2 verhuisd: de keuze die b1 opsloeg geldt niet meer.
+    db.seed("accounts", [{ client_id: "k1", agency_id: "b2" }, { client_id: "k3", agency_id: "b9" }, { client_id: "k3", agency_id: "b3" }]);
+    db.seed(INDELING_TABEL, [
+      { agency_id: "b1", client_id: "k1", tab: "overzicht", versie: 7, sjabloon: "beurs", blokken: null, created_at: "2026-12-05T00:00:00Z" },
+      { agency_id: "b3", client_id: "k3", tab: "overzicht", versie: 1, sjabloon: "lokaal", blokken: null, created_at: "2026-12-05T00:00:00Z" },
+      { agency_id: "b9", client_id: "k3", tab: "overzicht", versie: 2, sjabloon: "beurs", blokken: null, created_at: "2026-12-06T00:00:00Z" },
+    ]);
+    db.seed("app_settings", [keuzeRij("k1", "ecommerce", "2026-11-01T00:00:00Z")]);
+    const { keuzes } = await leesKeuzes(als(db), ["k1", "k3"]);
+    check("verhuisde klant: de rij van het oude bureau telt niet, dan app_settings", keuzes.get("k1")?.sjabloon === "ecommerce" && keuzes.get("k1")?.bron === "app_settings", JSON.stringify(keuzes.get("k1")));
+    check("klant in twee bureaus: de rij onder kiesBureau (b3), ook al heeft b9 een hogere versie", keuzes.get("k3")?.sjabloon === "lokaal", JSON.stringify(keuzes.get("k3")));
+    const route = readFileSync(join(__dirname, "..", "..", "app/api/indeling/sjabloon/route.ts"), "utf8");
+    check("de route kiest het bureau in GET en POST met kiesBureau, niet met limit(1)",
+      (route.match(/kiesBureau\(/g) ?? []).length >= 2 && !/limit\(1\)/.test(route) && /bureausVanKlanten\(db, \[clientId\]\)/.test(route));
+    check("de route geeft een weigering uit de opslag als 409, niet als 500",
+      /fout\?\.soort === "kan_niet"\) return Response\.json\(\{ error: fout\.melding \}, \{ status: 409 \}\)/.test(route));
+  }
+
+  console.log("migratie 119 teruggedraaid terwijl de instantie hem al gezien had");
+  {
+    vergeetTabelstand();
+    const db = new FakeSupabase();
+    db.seed("accounts", [{ client_id: "k1", agency_id: "b1" }]);
+    db.seed(INDELING_TABEL, []);
+    db.seed("app_settings", [keuzeRij("k1", "lokaal", "2026-11-01T00:00:00Z")]);
+    check("eerst gezien", await indelingTabelBestaat(als(db)));
+    db.faalOp(INDELING_TABEL, ONTBREEKT);
+    const { keuzes, error } = await leesKeuzes(als(db), ["k1"]);
+    check("lezen: geen fout, terug op app_settings", !error && keuzes.get("k1")?.sjabloon === "lokaal" && keuzes.get("k1")?.bron === "app_settings", String(error));
+    check("en de stand is vergeten: de tabel telt weer als 'nog niet'", !(await indelingTabelBestaat(als(db))));
+    // Schrijven: de tabel als gezien markeren met een tweede database zonder fout, en dan op de
+    // teruggedraaide schrijven. Dezelfde modulestand, dus precies de warme instantie.
+    vergeetTabelstand();
+    const gezien = new FakeSupabase();
+    gezien.seed(INDELING_TABEL, []);
+    await indelingTabelBestaat(als(gezien));
+    const fout = await schrijfKeuzes(als(db), [{ clientId: "k1", sjabloon: "beurs" }], { bureauVan: new Map([["k1", "b1"]]), door: null });
+    check("schrijven: geen fout, in app_settings", fout === null && (db.tables.app_settings ?? []).some((r) => r.key === "dashboard_sjabloon:k1" && (r.value as { sjabloon?: string }).sjabloon === "beurs"), JSON.stringify(fout));
+    vergeetTabelstand();
+    await indelingTabelBestaat(als(gezien));
+    const st = await leesBureaustandaarden(als(db), ["b1"]);
+    check("bureaustandaard: geen fout, geen standaard", !st.error && st.standaarden.size === 0, String(st.error));
   }
 
   console.log("een andere fout is geen \"tabel ontbreekt\"");

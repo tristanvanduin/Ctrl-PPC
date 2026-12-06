@@ -384,10 +384,19 @@ try {
     await sql(`delete from client_groups where name = '${MERK}'`);
   } catch (e) { console.error(`  LET OP: proefsynthese of proefgroep (${MERK}) niet opgeruimd: ${e.message}`); }
   // Alles met het merkteken, ook wat een sessie eventueel toch kon schrijven (-schrijf, -viewer).
+  // Hier een FOUT en niet alleen LET OP: een proefrij is de nieuwste versie voor een echte klant of
+  // bureau. De app slaat zo'n rij over (alleen onbekende blokken, lib/indeling/keuze-opslag.ts), maar
+  // een rij die blijft staan hoort de poort rood te maken, niet in een regel tekst te verdwijnen.
   if (indelingTabel) {
+    const metMerk = `exists (select 1 from jsonb_array_elements_text(blokken) b where b like '${MERK}%')`;
     try {
-      await sql(`delete from dashboard_indelingen where exists (select 1 from jsonb_array_elements_text(blokken) b where b like '${MERK}%')`);
-    } catch (e) { console.error(`  LET OP: proefindelingen (${MERK}) niet opgeruimd: ${e.message}`); }
+      await sql(`delete from dashboard_indelingen where ${metMerk}`);
+      const rest = await getal(`select count(*) as n from dashboard_indelingen where ${metMerk}`);
+      if (rest !== 0) throw new Error(rest === null ? "niet vast te stellen of ze weg zijn" : `${rest} rij(en) staan er nog`);
+    } catch (e) {
+      fouten++;
+      console.error(`  FOUT: proefindelingen (${MERK}) niet opgeruimd: ${e.message}. Ruim ze met de hand op.`);
+    }
   }
   for (const id of gebruikers) await verwijderGebruiker(id);
 }
