@@ -12,8 +12,10 @@
 // Geen beurs met een afkorting, of geen editie in de buurt: lege tekst. De prompt van een klant
 // zonder beurzen blijft dan byte voor byte gelijk.
 //
-// Alleen voor de prompt. Een eigen sectie in de deliverable maakte de evaluatieset blind: die leest
-// 'full', en dan was de status "gevonden" door de code, wat het model er ook van maakte.
+// Ook als eigen sectie in het rapport (formatEditieFeitenRapport), tussen merktekens. Zonder die
+// merktekens maakte de sectie de evaluatieset blind: die leest 'full', en dan was de status
+// "gevonden" door de code, wat het model er ook van maakte. De scorer knipt alles tussen de
+// merktekens weg (zonderBerekendeSecties in lib/eval/demo-scenarios.ts) en meet zo alleen modeltekst.
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { analyzeGeoClone, ACTION_BEHIND_PCT, buildEditions, pickCurrentEdition } from "@/lib/fair/geo-clone-analysis";
@@ -286,6 +288,134 @@ export function formatEditieFeiten(feiten: EditieFeit[], peildatum: string): str
     "- Bij EERSTE EDITIE zeg je dat er geen vorige editie is en geef je geen jaar-op-jaaroordeel.",
     "- Bij VORIGE EDITIE NIET INGESTELD, TE WEINIG VOLUME, NIET VERGELIJKBAAR of GEEN DATA noem je de reden en geef je geen oordeel ten opzichte van de vorige editie.",
     "- Zet de campagnes van een beurs niet af tegen dezelfde kalendermaand vorig jaar: de vergelijking hierboven vervangt die.",
+  ].join("\n");
+}
+
+/**
+ * Merktekens om de rapportsectie. Een HTML-commentaar omdat het in markdown geen tekst is: de
+ * markdownviewer staat op skipHtml en de PDF haalt commentaar weg (cleanMarkdown). De scorer
+ * herkent elk `berekend:<naam>`-paar, niet alleen dit; de test legt beide kanten tegen elkaar.
+ */
+export const BEURSEDITIES_BEGIN = "<!-- berekend:beursedities -->";
+export const BEURSEDITIES_EINDE = "<!-- /berekend:beursedities -->";
+
+/** Fase in klanttaal; dag 0 apart, want "0 dagen tot de beurs" leest als een rekenfout. */
+function faseTekst(f: EditieFeit): string {
+  if (f.dagenTotBeurs == null) return "Fase onbekend.";
+  if (f.dagenTotBeurs === 0) return "De beurs begint op de peildatum.";
+  if (f.dagenTotBeurs > 0) return `Aanloop: nog ${f.dagenTotBeurs} dagen tot de beurs.`;
+  return `De beurs was ${-f.dagenTotBeurs} dagen geleden; dit is de evaluatie van de editie.`;
+}
+
+/**
+ * Waar de vorige editie stond, in de tijd van de fase: "op dit punt" over een aanloop die al voorbij
+ * is, leest als een stand die nog kan bijdraaien.
+ */
+function vorigPunt(voorbij: boolean, ingekort: boolean): string {
+  if (!voorbij) return "op dit punt";
+  return ingekort ? "in hetzelfde stuk van de aanloop" : "in de hele aanloop";
+}
+
+/**
+ * Dezelfde drempels als aanloopLabel, maar zonder hoofdletters: die zijn een signaal aan het model.
+ * Klein na "Status:", zoals de statussen zonder vergelijking, zodat twee beurzen onder elkaar niet
+ * elk een eigen schrijfwijze hebben.
+ */
+function richtingTekst(deltaPct: number | null, voorbij: boolean, ingekort: boolean): string {
+  if (deltaPct == null) return `geen oordeel: de vorige editie had ${vorigPunt(voorbij, ingekort)} ${voorbij ? "" : "nog "}geen conversies.`;
+  if (deltaPct <= ACTION_BEHIND_PCT) return voorbij ? "bleef achter bij de vorige editie." : "loopt achter op de vorige editie.";
+  if (deltaPct >= -ACTION_BEHIND_PCT) return voorbij ? "kwam boven de vorige editie uit." : "loopt voor op de vorige editie.";
+  return `op niveau van de vorige editie (verschil binnen ${Math.round(-ACTION_BEHIND_PCT * 100)}%).`;
+}
+
+/**
+ * Conversies in het rapport met een decimaal als ze niet heel zijn (fact_core telt fracties): met
+ * afgeronde hele getallen klopte het percentage ernaast niet met de getoonde cijfers (30 tegen 45
+ * naast -32,7%). Het promptblok houdt getal(); het percentage blijft op de onafgeronde waarden,
+ * want daar rekenen de drempels mee.
+ */
+const aantal = (n: number): string => (Math.round(n * 10) / 10).toLocaleString("nl-NL", { maximumFractionDigits: 1 });
+
+function rapportRegelsVoor(f: EditieFeit): string[] {
+  const voorbij = f.dagenTotBeurs != null && f.dagenTotBeurs < 0;
+  const tot = f.vergelekenVanafDagen != null
+    ? `vanaf ${f.vergelekenVanafDagen} dagen voor de beurs${voorbij ? " tot de beurs" : " tot nu"}`
+    : voorbij ? "in de hele aanloop" : "tot nu";
+  const uit = [`### ${f.naam} (${f.afkorting}), editie ${f.editie}, beursdag ${f.beursdag}`, "", `- ${faseTekst(f)}`];
+  const alleenNu = (): string =>
+    `- Conversies ${tot}: ${aantal(f.conversies.nu ?? 0)}; kosten: ${euro(f.kosten.nu ?? 0)}${f.cpa.nu != null ? `; CPA: ${euro(f.cpa.nu)}` : ""}.`;
+
+  if (f.status === "geen_data") {
+    uit.push(`- Status: geen data (${f.reden}).`);
+    return uit;
+  }
+  if (f.status === "eerste_editie") {
+    uit.push("- Status: eerste editie, geen vergelijking. Er is geen vorige editie om tegen af te zetten.", alleenNu());
+    return uit;
+  }
+  if (f.status === "vorige_niet_ingesteld") {
+    uit.push(`- Status: geen vergelijking. ${hoofdletter(f.reden ?? "")}.`, alleenNu());
+    return uit;
+  }
+  uit.push(`- Vorige editie: ${f.vorigeEditie}${f.vorigeBeursdag ? ` (beursdag ${f.vorigeBeursdag})` : ""}.`);
+  if (f.status === "niet_vergelijkbaar") {
+    uit.push(`- Status: niet vergelijkbaar met de vorige editie: ${f.reden}.`, alleenNu());
+    return uit;
+  }
+  const punt = !voorbij
+    ? "op hetzelfde aantal dagen voor de vorige editie"
+    : f.vergelekenVanafDagen != null ? "over hetzelfde stuk van de vorige editie" : "over de hele aanloop van de vorige editie";
+  const ingekort = f.vergelekenVanafDagen != null;
+  if (f.status === "te_weinig_volume") {
+    // Kosten en CPA wel, maar zonder procent: het oordeel ontbreekt om het volume, de cijfers niet.
+    uit.push(
+      `- Status: te weinig volume voor een oordeel. De vorige editie had ${vorigPunt(voorbij, ingekort)} ${aantal(f.conversies.vorige ?? 0)} conversies, minder dan ${MIN_CONVERSIES_VOOR_OORDEEL}; een verschil in procenten is dan ruis.`,
+      `- Conversies ${tot}: ${aantal(f.conversies.nu ?? 0)}, tegen ${aantal(f.conversies.vorige ?? 0)} ${punt}.`,
+    );
+    if (f.kosten.nu != null && f.kosten.vorige != null) {
+      uit.push(`- Kosten ${tot}: ${euro(f.kosten.nu)}, tegen ${euro(f.kosten.vorige)}.`);
+    }
+    if (f.cpa.nu != null && f.cpa.vorige != null) {
+      uit.push(`- CPA over dezelfde fase: ${euro(f.cpa.nu)}, tegen ${euro(f.cpa.vorige)}.`);
+    }
+    return uit;
+  }
+  uit.push(`- Status: ${richtingTekst(f.conversies.deltaPct, voorbij, ingekort)}`);
+  if (f.vergelekenVanafDagen != null) {
+    uit.push(`- Beide edities geteld vanaf ${f.vergelekenVanafDagen} dagen voor de beurs: daarvoor heeft de vorige editie geen data.`);
+  }
+  const verschil = (d: number | null): string => (d != null ? ` (${pct(d)})` : "");
+  uit.push(`- Conversies ${tot}: ${aantal(f.conversies.nu!)}, tegen ${aantal(f.conversies.vorige!)} ${punt}${verschil(f.conversies.deltaPct)}.`);
+  uit.push(`- Kosten ${tot}: ${euro(f.kosten.nu!)}, tegen ${euro(f.kosten.vorige!)}${verschil(f.kosten.deltaPct)}.`);
+  if (f.cpa.nu != null && f.cpa.vorige != null) {
+    uit.push(`- CPA over dezelfde fase: ${euro(f.cpa.nu)}, tegen ${euro(f.cpa.vorige)}${verschil(f.cpa.deltaPct)}.`);
+  }
+  const dc = f.conversies.deltaPct;
+  const dk = f.kosten.deltaPct;
+  if (dc != null && dk != null && dc <= ACTION_BEHIND_PCT && dk >= KOSTEN_VRIJWEL_GELIJK) {
+    uit.push("- Minder conversies bij vrijwel gelijke of hogere kosten: het verschil zit in hoe het geld werkt, niet in hoeveel er is uitgegeven.");
+  }
+  return uit;
+}
+
+const hoofdletter = (t: string): string => (t ? t[0].toUpperCase() + t.slice(1) : t);
+
+/**
+ * Dezelfde feiten als formatEditieFeiten, als sectie voor het rapport: klanttaal, geen instructies
+ * aan het model, tussen de merktekens. Lege tekst zonder feiten, zodat het rapport van een klant
+ * zonder beurs byte voor byte gelijk blijft.
+ */
+export function formatEditieFeitenRapport(feiten: EditieFeit[], peildatum: string): string {
+  if (feiten.length === 0) return "";
+  return [
+    BEURSEDITIES_BEGIN,
+    "## Beursedities",
+    "",
+    `Per beurs de editie waar deze maand bij hoort, vergeleken met de vorige editie op gelijke afstand tot de beursdag (niet per kalendermaand). Alleen Google Ads-campagnes met de afkorting van de beurs in de naam. Peildatum ${peildatum}.`,
+    "",
+    ...feiten.flatMap((f) => [...rapportRegelsVoor(f), ""]),
+    "Berekend uit de campagnedata, niet door het model geschreven.",
+    BEURSEDITIES_EINDE,
   ].join("\n");
 }
 

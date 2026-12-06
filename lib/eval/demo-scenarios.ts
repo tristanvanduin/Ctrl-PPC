@@ -482,7 +482,20 @@ export interface EvaluatieUitslag {
 }
 
 /**
- * Scoort een analyse-uitvoer tegen de set. `kanalen`: welke kanalen deze uitvoer behandelt; een
+ * Haalt alles weg tussen `<!-- berekend:<naam> -->` en `<!-- /berekend:<naam> -->`: secties die de
+ * code in het rapport zet (zoals Beursedities) en niet het model. Bleven ze staan, dan was S10 en S12
+ * "gevonden" door de code, wat het model er ook van maakte. Ook midden in een JSON-string (een
+ * opgeslagen structured_monthly_v2): beide merktekens staan dan in dezelfde string, en wat ertussen
+ * staat weghalen laat de JSON geldig. Een begin zonder einde blijft staan: liever een zichtbaar te
+ * hoge score dan een stil afgekapte uitvoer.
+ */
+export function zonderBerekendeSecties(uitvoer: string): string {
+  return uitvoer.replace(/<!-- berekend:([a-z0-9_-]+) -->[\s\S]*?<!-- \/berekend:\1 -->/g, "");
+}
+
+/**
+ * Scoort een analyse-uitvoer tegen de set. Berekende secties tellen niet mee
+ * (zonderBerekendeSecties): de set meet wat het model schreef. `kanalen`: welke kanalen deze uitvoer behandelt; een
  * scenario op een ander kanaal is buiten bereik. Weglaten betekent alle kanalen (een volledige
  * maand- of cross-channel-analyse). `cadans`: de cadans van de uitvoer; een moet die daarin niet
  * haalbaar is (zie `haalbaarIn`) telt als onhaalbaar en niet als gemist. Weglaten: geen beperking.
@@ -491,7 +504,7 @@ export function scoorTegenScenarios(
   uitvoer: string,
   opties: { kanalen?: readonly ScenarioKanaal[]; scenarios?: readonly Scenario[]; cadans?: Cadans } = {}
 ): EvaluatieUitslag {
-  const delen = knipEenheden(uitvoer);
+  const delen = knipEenheden(zonderBerekendeSecties(uitvoer));
   const set = opties.scenarios ?? DEMO_SCENARIOS;
   const scenarios: ScenarioUitslag[] = set.map((s) => {
     const basis = { id: s.id, titel: s.titel, kanaal: s.kanaal, gevonden: [] as string[], gemist: [] as string[], vals: [] as { wat: string; eenheid: string }[] };

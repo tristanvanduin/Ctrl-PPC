@@ -6,7 +6,8 @@
 // analyse die precies de valkuilen inloopt (GRA bijsturen, Inkoop opschalen, de brandcampagne als
 // probleem) wordt daarop afgerekend, ook als hij verder alles vindt.
 
-import { DEMO_SCENARIOS, scoorTegenScenarios, eenheden, knipEenheden, kanalenVanSopType, cadansVanSopType } from "./demo-scenarios";
+import { DEMO_SCENARIOS, scoorTegenScenarios, eenheden, knipEenheden, kanalenVanSopType, cadansVanSopType, zonderBerekendeSecties } from "./demo-scenarios";
+import { formatEditieFeitenRapport, BEURSEDITIES_BEGIN, BEURSEDITIES_EINDE, type EditieFeit } from "../analysis/editie-feiten";
 
 let passed = 0, failed = 0;
 function check(label: string, cond: boolean, detail = ""): void {
@@ -379,6 +380,50 @@ liVals.push(
 for (const zin of liVals) check(`LinkedIn vals: ${zin}`, status(zin, "stil-linkedin", { kanalen: ["linkedin"] })?.status === "vals");
 check("Meta-mag-niet buiten bereik bij een Google-analyse",
   status("Pauzeer Lifestyle Video B.", "stil-meta", { kanalen: ["google"] })?.status === "buiten bereik");
+
+// De berekende beurssectie telt niet: hij komt uit de code, en de set meet het model. De sectie wordt
+// hier met de echte formatter gebouwd, zodat een ander merkteken of een andere kop in editie-feiten.ts
+// deze test laat falen in plaats van de scorer stil te laten meetellen.
+{
+  const leeg = { nu: null, vorige: null, deltaPct: null };
+  const grt: EditieFeit = {
+    naam: "GreenTech Amsterdam", afkorting: "GRT", editie: "2027", beursdag: "2027-06-08", dagenTotBeurs: 190,
+    vorigeEditie: "2026", vorigeBeursdag: "2026-06-09", status: "vergeleken", reden: null,
+    conversies: { nu: 65, vorige: 100, deltaPct: -0.35 }, kosten: { nu: 5000, vorige: 5000, deltaPct: 0 },
+    cpa: { nu: 76.92, vorige: 50, deltaPct: 0.538 }, vergelekenVanafDagen: null,
+  };
+  const grn: EditieFeit = {
+    naam: "GreenTech North America", afkorting: "GRN", editie: "2027", beursdag: "2027-04-20", dagenTotBeurs: 140,
+    vorigeEditie: null, vorigeBeursdag: null, status: "eerste_editie", reden: null,
+    conversies: { nu: 12, vorige: null, deltaPct: null }, kosten: { nu: 900, vorige: null, deltaPct: null }, cpa: leeg, vergelekenVanafDagen: null,
+  };
+  const sectie = formatEditieFeitenRapport([grt, grn], "2026-11-30");
+  const st = (tekst: string, id: string) => scoorTegenScenarios(tekst, { kanalen: ["google"], cadans: "monthly" }).scenarios.find((x) => x.id === id)?.status;
+  check("beurssectie begint en eindigt met de merktekens", sectie.startsWith(BEURSEDITIES_BEGIN) && sectie.endsWith(BEURSEDITIES_EINDE));
+  // Zonder knippen zou de sectie S10 en S12 vinden: anders bewijst de rest van dit blok niets.
+  const zonderMerktekens = sectie.replace(BEURSEDITIES_BEGIN, "").replace(BEURSEDITIES_EINDE, "");
+  check("controle: zonder merktekens vindt de sectie S10", st(zonderMerktekens, "S10") === "gevonden", st(zonderMerktekens, "S10"));
+  check("controle: zonder merktekens vindt de sectie S12", st(zonderMerktekens, "S12") === "gevonden", st(zonderMerktekens, "S12"));
+  check("zonderBerekendeSecties laat van de sectie niets over", zonderBerekendeSecties(sectie).trim() === "");
+  check("S10 niet gevonden als het alleen in de beurssectie staat", st(sectie, "S10") === "gemist", st(sectie, "S10"));
+  check("S12 niet gevonden als het alleen in de beurssectie staat", st(sectie, "S12") === "gemist", st(sectie, "S12"));
+  // Zoals --uit-db hem leest: full plus structured_monthly_v2 als JSON-string. Knippen binnen de
+  // string moet de JSON heel laten, anders scoort knipEenheden hem als losse tekst.
+  const modelTekst = "## Wat het model schreef\nDe merkcampagne is stabiel.";
+  const full = `${modelTekst}\n\n${sectie}\n\n## SOP Coverage Appendix\n- account: gedekt.`;
+  const json = JSON.stringify({ deliverable_markdown: full, stats: { n: 1 } });
+  check("in een JSON-string geknipt blijft de JSON geldig", (() => { try { JSON.parse(zonderBerekendeSecties(json)); return true; } catch { return false; } })());
+  check("S10 niet gevonden in full plus JSON", st(`${full}\n${json}`, "S10") === "gemist");
+  check("S12 niet gevonden in full plus JSON", st(`${full}\n${json}`, "S12") === "gemist");
+  check("tekst buiten de sectie blijft staan", zonderBerekendeSecties(full).includes("De merkcampagne is stabiel.") && zonderBerekendeSecties(full).includes("SOP Coverage Appendix"));
+  // Wat het model zelf over de beurs schrijft, telt wel.
+  const metModel = `${full}\n\nGRT: de aanloop ligt 35% achter op de vorige editie.\nGRN is een eerste editie: er is niets om tegen af te zetten.`;
+  check("S10 wel gevonden als het model het zelf schrijft", st(metModel, "S10") === "gevonden", st(metModel, "S10"));
+  check("S12 wel gevonden als het model het zelf schrijft", st(metModel, "S12") === "gevonden", st(metModel, "S12"));
+  // Een begin zonder einde knipt niets weg: geen stil afgekapte uitvoer.
+  const open = `${BEURSEDITIES_BEGIN}\nGRT loopt achter op de vorige editie.\n${modelTekst}`;
+  check("begin zonder einde: niets weggeknipt", zonderBerekendeSecties(open) === open);
+}
 
 console.log(`demo-scenarios: ${passed} geslaagd, ${failed} gefaald`);
 if (failed > 0) process.exit(1);

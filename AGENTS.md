@@ -250,7 +250,9 @@ regel 21 dagen tegen 365 (+1.638%).
 `scripts/demo/seed-demo-client.ts`, plus het stille scenario) vast welke bevinding een analyse hoort
 te geven en waar hij moet zwijgen (GRA op koers, Inkoop onder de volumegrens, "kas kopen
 tweedehands" te vroeg, de gezonde brandcampagne). `scripts/score-evaluatieset.mjs` scoort een
-uitvoer daartegen: gevonden, gemist, vals, per scenario.
+uitvoer daartegen: gevonden, gemist, vals, per scenario. Wat tussen `<!-- berekend:<naam> -->` en
+`<!-- /berekend:<naam> -->` staat (de sectie Beursedities die de code in de maanddeliverable zet) knipt
+`scoorTegenScenarios` vóór het scoren weg, zodat alleen modeltekst telt; haal die merktekens dus niet weg.
 
 ```
 node scripts/score-evaluatieset.mjs --bestand analyse.md     # opgeslagen uitvoer, geen model

@@ -66,7 +66,7 @@ import type { Ga4SupabaseLike } from "@/lib/ga4/data-access";
 import { crossChannelContext } from "@/lib/analysis/cross-channel-context";
 import { godViewContext } from "@/lib/analysis/god-view-context";
 import { geoCloneContext } from "@/lib/analysis/geo-clone-context";
-import { editieFeitenContext, metEditieFeiten } from "@/lib/analysis/editie-feiten";
+import { editieFeitenContext, formatEditieFeitenRapport, metEditieFeiten } from "@/lib/analysis/editie-feiten";
 import { checkStepDataAvailability } from "@/lib/analysis/data-availability";
 import type { StepDataAvailability } from "@/lib/analysis/data-availability";
 import { checkDataFreshness } from "@/lib/sync/freshness";
@@ -2522,10 +2522,12 @@ ${runningContext}`,
     const geoCloneGoogleText = (await geoCloneContext(supabase, clientId)).promptContext;
     // Beursedities op gelijke afstand tot de beursdag (welke editie, eerste editie of niet, de
     // aanloop tegen dezelfde fase van de vorige). Zonder beurs met afkorting "", en dan blijven
-    // stap 1 en stap 13 byte voor byte zoals ze waren. Alleen in de prompt, niet als eigen
-    // sectie in de deliverable: dan stond de status er los van wat het model zei, en telde de
-    // evaluatieset de code als vinder in plaats van de analyse.
-    const editieFeitenText = (await editieFeitenContext(supabase, clientId, periodEnd)).promptContext;
+    // stap 1 en stap 13 byte voor byte zoals ze waren. Dezelfde feiten staan ook als eigen sectie
+    // in de deliverable, tussen merktekens die de evaluatieset wegknipt: anders telde de code als
+    // vinder in plaats van de analyse.
+    const editieFeiten = await editieFeitenContext(supabase, clientId, periodEnd);
+    const editieFeitenText = editieFeiten.promptContext;
+    const editieFeitenRapport = formatEditieFeitenRapport(editieFeiten.feiten, periodEnd);
     const preparedInputs: MonthlyPreparedInputs = {
       analysisYear,
       lastCompleteMonth,
@@ -3519,6 +3521,7 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
       clusters: curatedClusters,
       coverage: enforcedCoverage.coverage,
       conclusionText: parsedConclusion.narrative,
+      editieFeitenMarkdown: editieFeitenRapport,
     });
     const officialStepValidations = stepValidations.filter((validation) => validation.stepNumber >= 1 && validation.stepNumber <= 13);
     const googleNarrativeSteps = parsedSteps.map((step) => ({
@@ -3746,6 +3749,7 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
           deliverable_markdown: structured.deliverable_markdown,
           coverage_markdown: structured.coverage_markdown,
           appendix_markdown: structured.appendix_markdown,
+          ...(structured.editie_feiten_markdown ? { editie_feiten_markdown: structured.editie_feiten_markdown } : {}),
           checkpoints: checkpointOutputs,
           parsed_steps: parsedSteps.map((step) => ({
             stepNumber: step.stepNumber,

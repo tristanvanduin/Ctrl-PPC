@@ -23,6 +23,11 @@
 //   Uit de database volgt de cadans uit het sop_type; bij --bestand geef je hem met --cadans, anders
 //   valt er niets weg.
 //
+//   Secties die de code zelf in het rapport zet (tussen <!-- berekend:<naam> --> en
+//   <!-- /berekend:<naam> -->, zoals Beursedities) worden vóór het scoren weggeknipt, in beide
+//   modi, door scoorTegenScenarios zelf (zonderBerekendeSecties in demo-scenarios.ts), zodat ook de
+//   replay en de proefbank alleen meten wat het model schreef.
+//
 // Zonder --vers roept dit script nooit een model aan. Dat is de standaard met opzet: een score
 // over een opgeslagen uitvoer is gratis en herhaalbaar, een verse run is geen van beide.
 

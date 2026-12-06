@@ -69,7 +69,9 @@ export function MarkdownFileViewer({ title, url, onClose }: Props) {
           )}
           {!error && content !== null && (
             <div className="prose prose-sm max-w-none prose-headings:text-brand-gray prose-p:text-brand-gray prose-li:text-brand-gray prose-strong:text-brand-gray">
-              <ReactMarkdown remarkPlugins={[remarkGfm]}>{content}</ReactMarkdown>
+              {/* skipHtml: react-markdown toont rauwe HTML anders als letterlijke tekst, en het
+                  rapport draagt merktekens als <!-- berekend:beursedities --> voor de evaluatieset. */}
+              <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml>{content}</ReactMarkdown>
             </div>
           )}
         </div>

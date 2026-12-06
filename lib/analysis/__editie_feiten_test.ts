@@ -2,18 +2,22 @@
 //
 // Wat hier vastligt: de code rekent de aanloop tegen dezelfde fase van de vorige editie zelf uit,
 // zegt bij een eerste editie dat er geen vorige is, laat een klant zonder beurs met rust (lege
-// tekst, prompt byte voor byte gelijk), en de maandroute zet het blok in stap 1 en stap 13, en
-// NIET als eigen sectie in de deliverable (dan scoorde de evaluatieset de code in plaats van het
-// model). Ook: geen "eerste editie" als er eerder al campagnes liepen, geen richtingslabel op een
+// tekst, prompt byte voor byte gelijk), en de maandroute zet het blok in stap 1 en stap 13. In de
+// deliverable staat een eigen sectie in klanttaal tussen merktekens (de evaluatieset knipt hem weg,
+// zie lib/eval/__demo_scenarios_test.ts); zonder beurs is de deliverable byte voor byte gelijk. Ook: geen "eerste editie" als er eerder al campagnes liepen, geen richtingslabel op een
 // handvol conversies, en een lezing die afkapt geeft geen blok. Bewust met verzonnen beurzen en afkortingen die NIET in de vaste
 // catalogus staan: het blok moet voor elke klant werken, niet voor die ene demo.
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  bouwEditieFeiten, formatEditieFeiten, metEditieFeiten, editieFeitenContext, ondergrens,
-  VOORBIJ_NOG_TONEN_DAGEN, MIN_CONVERSIES_VOOR_OORDEEL, type BeursInstelling,
+  bouwEditieFeiten, formatEditieFeiten, formatEditieFeitenRapport, metEditieFeiten, editieFeitenContext, ondergrens,
+  VOORBIJ_NOG_TONEN_DAGEN, MIN_CONVERSIES_VOOR_OORDEEL, BEURSEDITIES_BEGIN, BEURSEDITIES_EINDE, type BeursInstelling,
 } from "./editie-feiten";
+import { buildStructuredMonthlyOutput } from "./monthly-structured";
+import { canonicalizeFindings } from "./canonicalize";
+import { buildMonthlyPdfViewModel } from "./sop-pdf-renderer";
+import type { Finding } from "@/lib/schema/analysis-schema";
 import type { CampaignMonthlyRow } from "@/lib/fair/geo-clone-aggregate";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
@@ -96,6 +100,115 @@ const blok = formatEditieFeiten(feiten, PEIL);
   assert(!/ vs /.test(deel("EXZ")), "EXZ: nergens een vergelijking");
   assert(/GEEN DATA/.test(deel("BXP")), "BXP: geen data, met reden");
   assert(/INSTRUCTIE:[\s\S]*EERSTE EDITIE zeg je dat er geen vorige editie is/.test(blok), "de instructie staat in het blok");
+}
+
+console.log("de rapportsectie: dezelfde feiten in klanttaal, zonder instructies");
+const rapport = formatEditieFeitenRapport(feiten, PEIL);
+{
+  const deel = (afk: string) => {
+    const van = rapport.indexOf(`(${afk})`);
+    const tot = rapport.indexOf("\n###", van);
+    return rapport.slice(van, tot === -1 ? undefined : tot);
+  };
+  assert(rapport.startsWith(`${BEURSEDITIES_BEGIN}\n## Beursedities\n`) && rapport.endsWith(`\nBerekend uit de campagnedata, niet door het model geschreven.\n${BEURSEDITIES_EINDE}`),
+    "kop, slotzin en merktekens");
+  assert(!/INSTRUCTIE|Benoem|Zeg niets|Geef geen|noem je|voorberekend/i.test(rapport), "geen instructies aan het model");
+  assert(!/[A-Z]{4,} [A-Z]{2,}/.test(rapport.replace(/<!--.*?-->/g, "")), "geen labels in hoofdletters");
+  assert(/Aanloop: nog 37 dagen tot de beurs\./.test(deel("VKN")), "VKN: fase");
+  assert(/Status: loopt achter op de vorige editie\./.test(deel("VKN")), "VKN: loopt achter, in gewone taal");
+  assert(/Conversies tot nu: [\d.]+(,\d)?, tegen [\d.]+(,\d)? op hetzelfde aantal dagen voor de vorige editie \(-3\d,\d%\)\./.test(deel("VKN")), "VKN: conversies op gelijke afstand, met procent");
+  assert(/Kosten tot nu: €[\d.]+,\d\d, tegen €/.test(deel("VKN")) && /CPA over dezelfde fase: €/.test(deel("VKN")), "VKN: kosten en CPA");
+  assert(/Status: eerste editie, geen vergelijking/.test(deel("EXZ")) && !/, tegen /.test(deel("EXZ")), "EXZ: eerste editie, geen vergelijking");
+  assert(/Status: geen data \(geen Google Ads-campagne/.test(deel("BXP")), "BXP: geen data, met reden");
+  assert(formatEditieFeitenRapport([], PEIL) === "", "zonder feiten: lege tekst");
+  // De andere statussen, op de feiten van de blokken hieronder.
+  const xyz: BeursInstelling = { naam: "Xyz Beurs", afkorting: "XYZ", cadans: "annual", edities: [{ date: "2027-03-10", label: "2027" }] };
+  const [nietIngesteld] = bouwEditieFeiten({ beurzen: [xyz], rijen: maanden("2024-01", "2026-11").map((m) => rij("XYZ | Search | NL", m, 25, 800)), peildatum: "2026-11-30" });
+  assert(/Status: geen vergelijking\. Er liepen al campagnes/.test(formatEditieFeitenRapport([nietIngesteld], "2026-11-30")), "vorige niet ingesteld: geen vergelijking, met reden");
+  const abc: BeursInstelling = { naam: "Abc Beurs", afkorting: "ABC", cadans: "annual", edities: [{ date: "2026-06-10", label: "2026" }, { date: "2027-06-10", label: "2027" }] };
+  const conv: Record<string, number> = { "2025-09": 1, "2025-10": 1, "2025-11": 1, "2026-10": 1 };
+  const [weinig] = bouwEditieFeiten({ beurzen: [abc], rijen: maanden("2025-06", "2026-11").map((m) => rij("ABC | Search", m, conv[m.slice(0, 7)] ?? 0, 100)), peildatum: "2026-11-30" });
+  const tw = formatEditieFeitenRapport([weinig], "2026-11-30");
+  assert(/Status: te weinig volume voor een oordeel/.test(tw) && !/achter|voor op|%\)/.test(tw.split("\n").filter((l) => l.startsWith("- ")).join("\n")), "te weinig volume: geen richting en geen procent");
+  const pvb: BeursInstelling = { naam: "Voorbij Beurs", afkorting: "PVB", cadans: "annual", edities: [{ date: "2025-09-15", label: "2025" }, { date: "2026-09-15", label: "2026" }] };
+  const [voorbij] = bouwEditieFeiten({ beurzen: [pvb], rijen: maanden("2024-09", "2026-11").map((m) => rij("PVB | Search", m, m < "2025-09-20" ? 30 : 18, 1000)), peildatum: "2026-11-30" });
+  const vb = formatEditieFeitenRapport([voorbij], "2026-11-30");
+  assert(/De beurs was \d+ dagen geleden; dit is de evaluatie van de editie\./.test(vb) && /Status: bleef achter bij de vorige editie\./.test(vb), "voorbij: evaluatie in de verleden tijd");
+  const nv = formatEditieFeitenRapport([{ ...vkn, status: "niet_vergelijkbaar", reden: "het aanloopvenster van de vorige editie is meer dan 20% langer of korter, dus de fases vallen niet samen" }], PEIL);
+  assert(/Status: niet vergelijkbaar met de vorige editie: het aanloopvenster/.test(nv) && !/, tegen /.test(nv), "niet vergelijkbaar: reden, geen vergelijking");
+
+  // Te weinig volume: geen oordeel, maar wel alle cijfers, zoals bij de andere statussen zonder oordeel.
+  const twVol = formatEditieFeitenRapport([{ ...vkn, status: "te_weinig_volume", conversies: { nu: 3, vorige: 4, deltaPct: -0.25 }, kosten: { nu: 100, vorige: 90, deltaPct: 0.111 }, cpa: { nu: 33.33, vorige: 22.5, deltaPct: 0.48 } }], PEIL);
+  assert(/Kosten tot nu: €100,00, tegen €90,00\./.test(twVol), "te weinig volume: kosten, zonder procent");
+  assert(/CPA over dezelfde fase: €33,33, tegen €22,50\./.test(twVol), "te weinig volume: CPA, zonder procent");
+  assert(!/%\)/.test(twVol), "te weinig volume: nergens een procent");
+  const twVoorbij = formatEditieFeitenRapport([{ ...vkn, dagenTotBeurs: -5, status: "te_weinig_volume", conversies: { nu: 3, vorige: 4, deltaPct: -0.25 }, kosten: { nu: 100, vorige: 90, deltaPct: 0.111 }, cpa: { nu: null, vorige: null, deltaPct: null } }], PEIL);
+  assert(/De vorige editie had in de hele aanloop 4 conversies/.test(twVoorbij) && !/op dit punt/.test(twVoorbij), "te weinig volume na de beurs: verleden tijd");
+
+  // Geen oordeel na de beurs: niet "op dit punt nog", de aanloop is al voorbij.
+  const geenOordeelVoorbij = formatEditieFeitenRapport([{ ...vkn, dagenTotBeurs: -5, conversies: { nu: 6, vorige: 0, deltaPct: null } }], PEIL);
+  assert(/Status: geen oordeel: de vorige editie had in de hele aanloop geen conversies\./.test(geenOordeelVoorbij) && !/op dit punt/.test(geenOordeelVoorbij), "geen oordeel na de beurs: verleden tijd");
+  const geenOordeelNu = formatEditieFeitenRapport([{ ...vkn, conversies: { nu: 6, vorige: 0, deltaPct: null } }], PEIL);
+  assert(/Status: geen oordeel: de vorige editie had op dit punt nog geen conversies\./.test(geenOordeelNu), "geen oordeel in de aanloop: tegenwoordige tijd");
+
+  // Eén schrijfwijze: na "Status:" overal een kleine letter, ook bij twee beurzen onder elkaar.
+  const alleStatussen = [rapport, tw, vb, nv, twVol, geenOordeelVoorbij, formatEditieFeitenRapport([nietIngesteld], "2026-11-30")].join("\n");
+  const statusregels = alleStatussen.split("\n").filter((l) => l.startsWith("- Status: "));
+  assert(statusregels.length >= 8 && statusregels.every((l) => /^- Status: [a-z]/.test(l)), `statusregels beginnen klein (${statusregels.filter((l) => !/^- Status: [a-z]/.test(l)).join(" | ")})`);
+
+  // Fractionele conversies met een decimaal, zodat het procent ernaast na te rekenen is.
+  const frac = formatEditieFeitenRapport([{ ...vkn, conversies: { nu: 30.4, vorige: 45.2, deltaPct: 30.4 / 45.2 - 1 } }], PEIL);
+  assert(/Conversies tot nu: 30,4, tegen 45,2 op hetzelfde aantal dagen voor de vorige editie \(-32,7%\)\./.test(frac), "fractionele conversies: een decimaal, klopt met het procent");
+  const heel = formatEditieFeitenRapport([{ ...vkn, conversies: { nu: 30, vorige: 45, deltaPct: 30 / 45 - 1 } }], PEIL);
+  assert(/Conversies tot nu: 30, tegen 45 /.test(heel), "hele conversies: zonder decimaal");
+}
+
+console.log("de deliverable: sectie na de operationele laag, voor de bijlage; zonder beurs byte voor byte gelijk");
+{
+  const f = (o: Partial<Finding>): Finding => ({
+    step: 2, issue_cluster: "search_budget_cap", entity_type: "campaign", entity_name: "Campagne A", metric: "Search Lost IS (Budget)",
+    current_value: 23, previous_value: 3, change_pct: 588, severity: "critical", insight_type: "performance", is_seasonal: false,
+    confidence: "high", evidence: "Lost IS budget 23% vs 3%.", root_cause: "Budget te laag", ...o,
+  } as Finding);
+  const bouw = (editieFeitenMarkdown?: string) => {
+    const canonical = canonicalizeFindings([
+      f({}),
+      f({ step: 7, entity_type: "device", entity_name: "Desktop", metric: "CPA", current_value: 23, previous_value: 13, change_pct: 75, issue_cluster: "desktop_inefficiency", severity: "high" }),
+    ], { campaign: true, device: true, hypotheses_sprint_plan: true });
+    return buildStructuredMonthlyOutput({
+      parsedSteps: [], findings: canonical.findings, clusters: canonical.clusters, coverage: canonical.coverage,
+      conclusionText: "Conclusie", ...(editieFeitenMarkdown !== undefined ? { editieFeitenMarkdown } : {}),
+    });
+  };
+  const zonder = bouw();
+  const leeg = bouw("");
+  const met = bouw(rapport);
+  assert(JSON.stringify(leeg) === JSON.stringify(zonder), "lege sectie: de hele uitvoer byte voor byte gelijk");
+  assert(!("editie_feiten_markdown" in zonder), "zonder sectie geen extra veld");
+  const d = met.deliverable_markdown;
+  const iSectie = d.indexOf(BEURSEDITIES_BEGIN);
+  const iOperatie = d.lastIndexOf("## Operating detail:");
+  const iDekking = d.indexOf("## SOP Coverage Appendix");
+  assert(iSectie > 0 && d.includes(BEURSEDITIES_EINDE) && d.includes("Status: loopt achter op de vorige editie."), "de sectie staat in de deliverable, met merktekens");
+  assert(iOperatie >= 0 && iOperatie < iSectie && iSectie < iDekking, `na de operationele laag, voor de dekking (${iOperatie} < ${iSectie} < ${iDekking})`);
+  assert(d.replace(/\n*<!-- berekend:beursedities -->[\s\S]*?<!-- \/berekend:beursedities -->/, "") === zonder.deliverable_markdown,
+    "zonder de sectie is de deliverable dezelfde");
+  assert(met.editie_feiten_markdown === rapport, "structured draagt de sectie ook als eigen veld");
+  assert(met.executive_markdown === zonder.executive_markdown, "de executive laag blijft ongemoeid");
+
+  // De PDF bouwt de maandweergave uit de finalSop-velden en las de deliverable verder niet: de
+  // sectie moet er apart uit gehaald worden, en het merkteken mag nergens als tekst verschijnen.
+  const props = { clientId: "c", clientName: "Klant", sopType: "monthly" as const, analysisDate: "2026-02-01", periodStart: "2026-01-01", periodEnd: "2026-01-31",
+    finalSop: met.final_sop, operatingDetail: met.operating_detail };
+  const pdfMet = buildMonthlyPdfViewModel({ ...props, fullOutput: met.deliverable_markdown });
+  const pdfZonder = buildMonthlyPdfViewModel({ ...props, fullOutput: zonder.deliverable_markdown });
+  assert(pdfMet.beursSections.length === 1 && pdfMet.beursSections[0].content.includes("loopt achter op de vorige editie"), "PDF: de beurssectie gevonden");
+  assert(pdfZonder.beursSections.length === 0, "PDF zonder beurs: geen beurspagina");
+  assert(JSON.stringify(pdfMet.sections) === JSON.stringify(pdfZonder.sections), "PDF: de andere secties ongewijzigd");
+  const renderer = readFileSync(join(process.cwd(), "lib/analysis/sop-pdf-renderer.ts"), "utf8");
+  assert(/\.replace\(\/<!--\[\\s\\S\]\*\?-->\/g, ""\)/.test(renderer), "PDF: cleanMarkdown haalt HTML-commentaar weg");
+  const viewer = readFileSync(join(process.cwd(), "components/dashboard/markdown-file-viewer.tsx"), "utf8");
+  assert(/<ReactMarkdown[^>]*\bskipHtml\b/.test(viewer), "markdownviewer: skipHtml, anders staat het merkteken als tekst in beeld");
 }
 
 console.log("klant zonder beurs: niets");
@@ -202,15 +315,17 @@ console.log("lezen: ondergrens, paginering, afgekapt is geen blok");
 }
 
 void lezen().then(() => {
-console.log("de maandroute zet het blok in stap 1 en stap 13, niet in de deliverable:");
+console.log("de maandroute zet het blok in stap 1 en stap 13, en de rapportsectie in de deliverable:");
 {
   const route = readFileSync(join(process.cwd(), "app/api/analysis/monthly/route.ts"), "utf8");
   const stap1 = route.slice(route.indexOf('runNarrativeStep(1, "Macro & Portfolio Performance"'), route.indexOf("## NIVEAU 2 DATA"));
   assert(stap1.includes("${metEditieFeiten(comparisonFactsText, editieFeitenText)}"), "stap 1: naast de voorberekende vergelijkingen");
   const stap13 = route.slice(route.indexOf("stepNumber: 13,"), route.indexOf("steps.push(conclusion);"));
   assert(/metEditieFeiten\([\s\S]*geoCloneGoogleText[\s\S]*editieFeitenText\)/.test(stap13), "stap 13: na de sub-accounts");
-  const structured = readFileSync(join(process.cwd(), "lib/analysis/monthly-structured.ts"), "utf8");
-  assert(!/editieFeiten|Beursedities/i.test(structured), "de eindlaag schrijft geen eigen beurssectie: 'full' is wat het model zei");
+  assert(/formatEditieFeitenRapport\(editieFeiten\.feiten, periodEnd\)/.test(route), "de rapportsectie uit dezelfde feiten als het promptblok");
+  const build = route.slice(route.indexOf("const structured = buildStructuredMonthlyOutput({\n      parsedSteps,\n      extraQaRedFlags"));
+  assert(/^[\s\S]{0,800}editieFeitenMarkdown: editieFeitenRapport,/.test(build), "de Google-maandroute geeft de sectie mee");
+  assert(/\.\.\.\(structured\.editie_feiten_markdown \? \{ editie_feiten_markdown:/.test(route), "en zet hem in structured_monthly_v2, alleen als hij er is");
 }
 
 if (failed > 0) { console.error(`\n${failed} mislukt`); process.exit(1); }

@@ -183,6 +183,8 @@ export interface MonthlyStructuredOutput {
   deliverable_markdown: string;
   coverage_markdown: string;
   appendix_markdown: string;
+  /** De berekende beurssectie (formatEditieFeitenRapport); alleen gezet als er een is. */
+  editie_feiten_markdown?: string;
 }
 
 export type FinalSopRoute = "validation" | "containment" | "recovery" | "controlled scale";
@@ -4565,12 +4567,16 @@ function buildMonthlyDeliverableMarkdown(
   finalSop: FinalSopSynthesis,
   operatingDetail: OperatingDetailLayer,
   coverageMarkdown: string,
-  appendixMarkdown: string
+  appendixMarkdown: string,
+  editieFeitenMarkdown = ""
 ): string {
   return sanitizeOutput(
     [
       finalSop.markdown,
       operatingDetail.markdown,
+      // Na de operationele laag en vóór de bijlagen: het is een uitkomst voor de klant, geen
+      // dekkingsadministratie. Leeg valt weg in filter(Boolean), dus zonder beurs niets anders.
+      editieFeitenMarkdown,
       coverageMarkdown,
       appendixMarkdown,
     ].filter(Boolean).join("\n\n")
@@ -5061,6 +5067,8 @@ export function buildStructuredMonthlyOutput(opts: {
   conclusionText: string;
   /** W1.1d: extra red flags die de QA self-check vooraan toont (zoals de target-plausibiliteitsflag). */
   extraQaRedFlags?: string[];
+  /** Beurssectie uit de code, niet uit het model; leeg of afwezig laat de uitvoer ongewijzigd. */
+  editieFeitenMarkdown?: string;
 }): MonthlyStructuredOutput {
   const { parsedSteps, findings, clusters, coverage, conclusionText } = opts;
   const displaySidecars = buildDisplayFindings(parsedSteps);
@@ -5123,7 +5131,8 @@ export function buildStructuredMonthlyOutput(opts: {
     parsedSteps,
     successScenario: success,
   });
-  const deliverableMarkdown = buildMonthlyDeliverableMarkdown(finalSop, operatingDetail, coverageMarkdown, appendixMarkdown);
+  const editieFeitenMarkdown = opts.editieFeitenMarkdown?.trim() ? opts.editieFeitenMarkdown : "";
+  const deliverableMarkdown = buildMonthlyDeliverableMarkdown(finalSop, operatingDetail, coverageMarkdown, appendixMarkdown, editieFeitenMarkdown);
 
   spreadResolvedRecommendations.forEach((recommendation, index) => {
     const thread = threads.find((candidate) => candidate.id === recommendation.thread_id);
@@ -5151,6 +5160,8 @@ export function buildStructuredMonthlyOutput(opts: {
     deliverable_markdown: deliverableMarkdown,
     coverage_markdown: coverageMarkdown,
     appendix_markdown: appendixMarkdown,
+    // Alleen met inhoud: een leeg veld zou de opgeslagen JSON van elke klant zonder beurs veranderen.
+    ...(editieFeitenMarkdown ? { editie_feiten_markdown: editieFeitenMarkdown } : {}),
   };
   const consistencyErrors = validateStructuredOutputConsistency(output);
   if (consistencyErrors.length > 0) {

@@ -549,6 +549,8 @@ export function buildMonthlyPdfViewModel(props: SopPdfProps): {
   executiveSections: Array<{ heading: string; content: string }>;
   operatingSections: Array<{ heading: string; content: string }>;
   appendixSections: Array<{ heading: string; content: string }>;
+  /** De berekende beurssectie uit de deliverable; de finalSop-weergave leest de deliverable verder niet. */
+  beursSections: Array<{ heading: string; content: string }>;
   findingsCount: number;
   recommendationsCount: number;
   tasksCount: number;
@@ -575,12 +577,14 @@ export function buildMonthlyPdfViewModel(props: SopPdfProps): {
     ...parseMarkdownSections(props.appendixMarkdown || ""),
   ];
   const sections = executiveSections.concat(operatingSections);
+  const beursSections = fullSections.filter((section) => section.heading.toLowerCase() === "beursedities");
 
   return {
     sections,
     executiveSections,
     operatingSections,
     appendixSections,
+    beursSections,
     findingsCount: props.executiveCounts?.displayFindingsCount ?? props.findings?.length ?? 0,
     recommendationsCount: props.finalSop?.recommendations.length ?? props.recommendations?.length ?? 0,
     tasksCount: props.finalSop?.tasks.length ?? props.tasks?.length ?? 0,
@@ -597,6 +601,8 @@ export function buildMonthlyPdfViewModel(props: SopPdfProps): {
  */
 function cleanMarkdown(text: string): string {
   return fixMojibake(text)
+    // HTML-commentaar, zoals de merktekens om een berekende sectie: geen tekst voor de lezer.
+    .replace(/<!--[\s\S]*?-->/g, "")
     .replace(/```[\s\S]*?```/g, "") // remove code blocks
     .replace(/\*\*(.+?)\*\*/g, "$1") // bold
     .replace(/\*(.+?)\*/g, "$1") // italic
@@ -1271,6 +1277,24 @@ function SopAnalysisPdf(props: SopPdfProps) {
         Footer({ clientName, sopType })
       )
     );
+
+    // De beurssectie staat alleen in de deliverable, en deze weergave bouwt zijn pagina's uit de
+    // finalSop-velden: zonder deze pagina kwam hij nooit in de klant-PDF.
+    for (const [i, sec] of (monthlyView.beursSections ?? []).entries()) {
+      pages.push(
+        React.createElement(
+          Page,
+          { key: `beursedities-${i}`, size: "A4", orientation: "landscape", style: s.page, wrap: true },
+          React.createElement(Text, { style: s.sectionTitle, minPresenceAhead: 60 }, "Beursedities"),
+          React.createElement(
+            View,
+            { style: s.infoCard },
+            React.createElement(Text, { style: { ...s.infoText, color: dark } }, scrub(cleanMarkdown(sec.content)).slice(0, 6000))
+          ),
+          Footer({ clientName, sopType })
+        )
+      );
+    }
 
     if (finalSop.tasks.length > 0) {
       pages.push(
