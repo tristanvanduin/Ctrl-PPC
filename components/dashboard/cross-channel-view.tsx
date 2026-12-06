@@ -930,7 +930,7 @@ function CrossChannelViewRuw({ clientId, kanalen = [], edition, nieuw = false, a
     doel: () => blendedForecast && (
       <Sectie eerste icoon={<Target className="w-4.5 h-4.5 text-brand-blue-ink" />} titel="Doel en voortgang"
         bijschrift="Jaardoel tegen de prognose, over alle kanalen samen" actie={<Vensterlabel soort="jaar" jaar={blendedForecast.data.currentYear} />}>
-        <MetricCardsView forecast={blendedForecast.forecast} selected={jaaroverzichtMetric} onSelect={setJaaroverzichtMetric} />
+        <MetricCardsView smal forecast={blendedForecast.forecast} selected={jaaroverzichtMetric} onSelect={setJaaroverzichtMetric} />
       </Sectie>
     ),
     pacing: () => <BlendedPacing perKanaal={blended.perKanaal} dataStand={blended.dataStand} />,

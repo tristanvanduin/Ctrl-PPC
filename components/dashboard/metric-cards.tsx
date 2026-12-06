@@ -150,10 +150,13 @@ export function MetricCards({ clientId, countryFilter, selected, onSelect }: {
   return <MetricCardsView forecast={gedeeld ?? computeForecast(data)} selected={selected} onSelect={onSelect} />;
 }
 
-export function MetricCardsView({ forecast, selected, onSelect }: {
+export function MetricCardsView({ forecast, selected, onSelect, smal = false }: {
   forecast: ClientForecast;
   selected?: ForecastMetric;
   onSelect?: (metric: ForecastMetric) => void;
+  /** In een halve rastercel (blok Doel, maat M) hooguit twee kolommen: met vier liep "€ 875.600"
+   *  op 1600 px 5px buiten zijn kaart (check-kaartoverloop, 6 december 2026). */
+  smal?: boolean;
 }) {
   // Alle vier de kaartjes uit dezelfde forecast. De CPA rekende hier eerder eigen cijfers uit
   // (Q1-kosten gedeeld door YTD-conversies; doelbudget gedeeld door geprognotiseerde conversies) --
@@ -164,7 +167,7 @@ export function MetricCardsView({ forecast, selected, onSelect }: {
   const actief = actieveMetrics(forecast);
 
   return (
-    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
+    <div className={smal ? "grid grid-cols-1 sm:grid-cols-2 gap-4" : "grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4"}>
       {actief.includes("conversions") && (
         <KpiCard
           label="Conversies"

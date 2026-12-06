@@ -232,7 +232,9 @@ try {
     const iAnon = await telRijen(anon, `dashboard_indelingen?${indelingMerk()}`, "id");
     eis("A ziet de bureaustandaard van zijn eigen bureau", iA.rijen === 1, `kreeg ${iA.rijen}`);
     eis("A ziet die van B niet", iAvanB.rijen === 0, `kreeg ${iAvanB.rijen}`);
-    eis("zonder sessie geen enkele indeling", iAnon.rijen === 0, `kreeg ${iAnon.rijen} (http ${iAnon.status})`);
+    // Zonder sessie heeft de rol anon op deze tabel niet eens SELECT (migratie 119 trekt alles in):
+    // PostgREST antwoordt dan 401/403 in plaats van een lege lijst. Strenger dan nul rijen, dus goed.
+    eis("zonder sessie geen enkele indeling", iAnon.rijen === 0 || iAnon.status === 401 || iAnon.status === 403, `kreeg ${iAnon.rijen} (http ${iAnon.status})`);
     const st = await probeer(tokenA, "POST", "dashboard_indelingen", { agency_id: A.id, client_id: null, sjabloon: "standaard", blokken: [`${MERK}-schrijf`] });
     const n = await getal(`select count(*) as n from dashboard_indelingen where blokken @> '${JSON.stringify([`${MERK}-schrijf`])}'::jsonb`);
     eis("A kan met zijn sessie geen indeling toevoegen (alleen de server schrijft)", n === 0, `http ${st}, ${n === null ? "niet vast te stellen" : `${n} rij(en)`}`);
