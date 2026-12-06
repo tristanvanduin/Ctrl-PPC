@@ -8,7 +8,7 @@ import { OverzichtLogboek } from "./overzicht-logboek";
 import { CampaignsPerChannel } from "./campaigns-per-channel";
 import { CreativePerformance } from "./creative-performance";
 import { ChannelBleedersTable } from "./channel-bleeders-table";
-import { rasterIdsUitTekst, type BlokContext, type RasterBlokId } from "@/lib/indeling/catalogus";
+import { METRIC_LABEL, metricsUitTekst, rasterIdsUitTekst, type BlokContext, type BlokMetric, type RasterBlokId } from "@/lib/indeling/catalogus";
 import { useJaardoelBereik } from "@/lib/client-data-provider";
 import { KANAAL_NAAM, type Kanaalkeuze } from "@/lib/kanalen/beschikbaar";
 import { GroupedMonthlyBars } from "./monthly-trend-chart";
@@ -84,12 +84,28 @@ function fmt(n: number | null): string {
   return new Intl.NumberFormat("nl-NL", { maximumFractionDigits: 0 }).format(n);
 }
 
+/** De metric van een indeling naar de reeks van de jaarkaarten en de jaargrafiek. */
+const JAAR_METRIC: Partial<Record<BlokMetric, ForecastMetric>> = { conversies: "conversions", omzet: "revenue", roas: "roas", cpa: "cpa" };
+/** En naar die van de wereldkaart. */
+const GEO_METRIC: Partial<Record<BlokMetric, "conversions" | "cpa">> = { conversies: "conversions", cpa: "cpa" };
+
+/** Doel en Jaarprognose delen één reeks (een klik op een jaarkaart zet de grafiek om); Doel gaat voor. */
+function jaarMetricVan(g: Partial<Record<string, BlokMetric>>): ForecastMetric | null {
+  const m = g.doel ?? g.jaarprognose;
+  return (m && JAAR_METRIC[m]) || null;
+}
+
+/** De kop van een blok met een gekozen metric: de titel volgt de metric (ontwerp sectie 6). */
+function metTitel(titel: string, m: BlokMetric | undefined): string {
+  return m ? `${titel}: ${METRIC_LABEL[m]}` : titel;
+}
+
 /** Vaste lege functies als standaard: dit component staat in memo. */
 const GEEN_KEUZE = () => {};
 const NAAR_NERGENS = () => {};
 
 function CrossChannelViewRuw({ clientId, kanalen = [], edition, nieuw = false, alleenTabel = false, googleData = null,
-  blokken = null, geoClone = null, onBeoordeel = NAAR_NERGENS, onKies = GEEN_KEUZE }: {
+  blokken = null, metrics = null, geoClone = null, onBeoordeel = NAAR_NERGENS, onKies = GEEN_KEUZE }: {
   clientId: string;
   kanalen?: Kanaal[];
   edition?: UpcomingEdition | null;
@@ -116,6 +132,12 @@ function CrossChannelViewRuw({ clientId, kanalen = [], edition, nieuw = false, a
    * nieuwe lijst per render zou dat stil uitschakelen.
    */
   blokken?: string | null;
+  /**
+   * De metric per blok die de indeling koos (fase 4), als tekst "doel:omzet,geo:cpa"
+   * (lib/indeling/catalogus.ts, metricsAlsTekst). Alleen in het raster; de standaardopmaak kent
+   * geen keuze. Het is de BEGINSTAND: de kijker kan in het blok zelf nog wisselen.
+   */
+  metrics?: string | null;
   /** De beurs waarop gefilterd is; alleen het blok Campagnes leest hem (zoals op Campagnes). */
   geoClone?: string | null;
   /** Naar Bevindingen, voor Wat nu en het logboek in het raster. Een vaste functie (memo). */
@@ -124,11 +146,13 @@ function CrossChannelViewRuw({ clientId, kanalen = [], edition, nieuw = false, a
   onKies?: (keuze: Kanaalkeuze) => void;
 }) {
   const rasterIds = useMemo(() => rasterIdsUitTekst(blokken), [blokken]);
+  const gekozenMetric = useMemo(() => metricsUitTekst(rasterIds === null ? null : metrics), [rasterIds, metrics]);
   const [maandenOpen, toggleMaanden] = useRememberedOpen("cross-maanden", false);
   // Eén hook-aanroep voor beide geo-kaarten: de kaart en de cijfers eronder delen dezelfde
   // metric-keuze en dezelfde VS-drilldown. Twee aanroepen zouden twee losse states geven.
   // In een indeling zonder het blok Markten wordt de geo-route niet gelezen.
-  const geo = useGeoBreakdown({ clientId, channel: "blended", enabled: !alleenTabel && (rasterIds === null || rasterIds.includes("geo")) });
+  const geo = useGeoBreakdown({ clientId, channel: "blended", enabled: !alleenTabel && (rasterIds === null || rasterIds.includes("geo")),
+    beginMetric: gekozenMetric.geo ? GEO_METRIC[gekozenMetric.geo] : null });
   // Of er een jaardoel is ingevoerd: het blok Doel valt anders weg (een geschat doel is geen doel).
   const doelBereik = useJaardoelBereik();
   // De blended historie voedt zowel de beurs-sectie als het jaaroverzicht. Eén hook, één forecast:
@@ -149,7 +173,15 @@ function CrossChannelViewRuw({ clientId, kanalen = [], edition, nieuw = false, a
   // telt na zijn laatste dag als nul in het jaar hieronder. De KPI-band noemt het; zonder deze zin
   // zei het Jaaroverzicht niets over een kanaal dat sinds mei nul levert.
   const jaarUitgesloten = uitgeslotenZin(uitgeslotenMetDag(blended.dataStand));
-  const [jaaroverzichtMetric, setJaaroverzichtMetric] = useState<ForecastMetric>("conversions");
+  const [jaaroverzichtMetric, setJaaroverzichtMetric] = useState<ForecastMetric>(() => jaarMetricVan(gekozenMetric) ?? "conversions");
+  // De keuze van de indeling volgen als die verandert (de editor, live): tijdens het renderen, zodat
+  // de jaarkaarten niet eerst de oude reeks tekenen (react.dev, "Adjusting some state when a prop changes").
+  const [vorigeMetrics, setVorigeMetrics] = useState(metrics);
+  if (metrics !== vorigeMetrics) {
+    setVorigeMetrics(metrics);
+    const m = jaarMetricVan(gekozenMetric);
+    if (m) setJaaroverzichtMetric(m);
+  }
   // De maandrijen per kanaal, uit dezelfde ophaalronde als de pacing en het jaaroverzicht: de
   // tellers van perKanaal, met de selectie van de klant en Microsoft erbij. Geen eigen verzoek
   // meer, dus een terugkeer naar dit tabblad kost er ook geen. null = nog onderweg (of mislukt:
@@ -928,14 +960,14 @@ function CrossChannelViewRuw({ clientId, kanalen = [], edition, nieuw = false, a
       <CampaignTypeSplit clientId={clientId} toon={["kanaal"]} kanaalRijen={rows ?? []} samenvatten />
     )),
     doel: () => blendedForecast && (
-      <Sectie eerste icoon={<Target className="w-4.5 h-4.5 text-brand-blue-ink" />} titel="Doel en voortgang"
+      <Sectie eerste icoon={<Target className="w-4.5 h-4.5 text-brand-blue-ink" />} titel={metTitel("Doel en voortgang", gekozenMetric.doel)}
         bijschrift="Jaardoel tegen de prognose, over alle kanalen samen" actie={<Vensterlabel soort="jaar" jaar={blendedForecast.data.currentYear} />}>
         <MetricCardsView smal forecast={blendedForecast.forecast} selected={jaaroverzichtMetric} onSelect={setJaaroverzichtMetric} />
       </Sectie>
     ),
     pacing: () => <BlendedPacing perKanaal={blended.perKanaal} dataStand={blended.dataStand} />,
     jaarprognose: () => blendedForecast && (
-      <Sectie eerste icoon={<TrendingUp className="w-4.5 h-4.5 text-brand-blue-ink" />} titel="Jaarprognose"
+      <Sectie eerste icoon={<TrendingUp className="w-4.5 h-4.5 text-brand-blue-ink" />} titel={metTitel("Jaarprognose", gekozenMetric.jaarprognose)}
         bijschrift={`De som over de kanalen, elk met zijn eigen attributievenster: een bovengrens.${jaarUitgesloten ? ` ${jaarUitgesloten}` : ""}`}>
         <PerformanceChartView reeks="blended" clientData={blendedForecast.data} forecast={blendedForecast.forecast}
           metric={jaaroverzichtMetric} onMetricChange={setJaaroverzichtMetric} />

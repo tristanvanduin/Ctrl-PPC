@@ -37,7 +37,7 @@
 //     watnu         de open voorstellen en to-do's onderaan (OverzichtWatNu)
 
 import { isSjabloonId, type SjabloonId } from "@/lib/benchmark/sjabloon-voorstel";
-import type { BlokId, Weergave } from "./catalogus";
+import { BLOK_CATALOGUS, type BlokId, type BlokMetric, type Weergave } from "./catalogus";
 
 export const STANDAARD_PER_WEERGAVE: Readonly<Record<Weergave, readonly BlokId[]>> = {
   oud: ["kerncijfers", "gezondheid", "pacing", "geo", "beursweken", "doel", "jaarprognose", "maandtrend", "verdeling", "kanaaltotalen"],
@@ -59,13 +59,36 @@ export function sjabloonBlokken(sjabloon: SjabloonId, weergave: Weergave): reado
 }
 
 /**
+ * Eén blok in een eigen indeling (fase 4). Zo staat het ook in dashboard_indelingen.blokken: een lijst
+ * objecten. Een oudere rij heeft alleen ids (een lijst tekst); de validator leest die als objecten
+ * met alleen een id. Een veld dat ontbreekt volgt de catalogus: `voorKlant` de standaard van het blok
+ * (nietVoorKlant), `metric` de eerste reeks van zijn tekening.
+ */
+export interface BlokInstelling {
+  id: BlokId;
+  /** false = "niet voor klant": de server laat het blok weg voor de rol viewer. */
+  voorKlant?: boolean;
+  metric?: BlokMetric;
+}
+
+/**
  * Een indeling: welk sjabloon, en of de blokken daarvan afwijken. `blokken` null = het sjabloon
  * volgen (zoals de opslag het ook schrijft: alleen de keuze, geen kopie van de lijst, zodat een
  * sjabloon dat later verandert ook bij die klant verandert).
  */
 export interface DashboardIndeling {
   sjabloon: SjabloonId;
-  blokken: readonly BlokId[] | null;
+  blokken: readonly BlokInstelling[] | null;
+}
+
+/** Ziet de klant (de rol viewer) dit blok? Het blok zelf, anders de standaard uit de catalogus. */
+export function voorKlantVan(b: BlokInstelling): boolean {
+  return b.voorKlant ?? !BLOK_CATALOGUS[b.id].nietVoorKlant;
+}
+
+/** Alleen de ids, in volgorde. */
+export function idsVan(blokken: readonly BlokInstelling[]): BlokId[] {
+  return blokken.map((b) => b.id);
 }
 
 export const PRODUCTSTANDAARD: DashboardIndeling = { sjabloon: "standaard", blokken: null };
@@ -77,7 +100,12 @@ export function isStandaardOpmaak(i: DashboardIndeling): boolean {
 
 /** De blokken van een indeling in deze weergave. */
 export function blokkenVanIndeling(i: DashboardIndeling, weergave: Weergave): readonly BlokId[] {
-  return i.blokken ?? sjabloonBlokken(i.sjabloon, weergave);
+  return i.blokken ? idsVan(i.blokken) : sjabloonBlokken(i.sjabloon, weergave);
+}
+
+/** De blokken van een indeling met hun instellingen; bij een sjabloon de standaard per blok. */
+export function instellingenVanIndeling(i: DashboardIndeling, weergave: Weergave): BlokInstelling[] {
+  return i.blokken ? i.blokken.map((b) => ({ ...b })) : sjabloonBlokken(i.sjabloon, weergave).map((id) => ({ id }));
 }
 
 export type IndelingBron = "url" | "keuze" | "bureau" | "product";
@@ -85,6 +113,12 @@ export type IndelingBron = "url" | "keuze" | "bureau" | "product";
 /**
  * Welke indeling het Overzicht toont: de adresbalk (lib/indeling/indeling-url.ts), dan de keuze van
  * de klant, dan de bureaustandaard, dan de productstandaard.
+ *
+ * EEN KEUZE ZONDER EIGEN BLOKKEN VOLGT DE BUREAUSTANDAARD als die hetzelfde sjabloon heeft (fase 5).
+ * `blokken` null betekent in de opslag "de bovenliggende indeling volgen" (ontwerp sectie 7). Zonder
+ * deze regel kreeg een klant die met "Toepassen op alle" of "Terug naar standaard" de sjabloonkeuze
+ * van de bureaustandaard kreeg, de kale lijst van dat sjabloon en niet de blokken van het bureau. Een
+ * keuze voor een ANDER sjabloon blijft dat sjabloon: dat is een bewuste afwijking van het bureau.
  *
  * NIET het voorstel: een voorstel wordt pas een indeling na "Gebruiken". Wie de voorstelbalk ziet,
  * ziet erboven nog het Overzicht van altijd; anders schoof het scherm om bij een regel die het
@@ -97,7 +131,10 @@ export function kiesIndeling(p: {
   bureau: DashboardIndeling | null | undefined;
 }): { indeling: DashboardIndeling; bron: IndelingBron } {
   if (p.url) return { indeling: p.url, bron: "url" };
-  if (p.keuze) return { indeling: p.keuze, bron: "keuze" };
+  if (p.keuze) {
+    if (p.keuze.blokken === null && p.bureau?.blokken && p.bureau.sjabloon === p.keuze.sjabloon) return { indeling: p.bureau, bron: "bureau" };
+    return { indeling: p.keuze, bron: "keuze" };
+  }
   if (p.bureau) return { indeling: p.bureau, bron: "bureau" };
   return { indeling: PRODUCTSTANDAARD, bron: "product" };
 }

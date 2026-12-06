@@ -115,7 +115,7 @@ console.log("[5] de validator");
   const dubbel = valideerIndeling({ sjabloon: "lokaal", blokken: ["pacing", "watnu", "pacing"] });
   check("een blok twee keer wordt geweigerd", !dubbel.ok && /twee keer/.test(dubbel.fout));
   const onbekend = valideerIndeling({ sjabloon: "lokaal", blokken: ["pacing", "topcampagnes", "watnu"] });
-  check("een onbekend id valt stil weg en wordt genoemd", onbekend.ok && onbekend.indeling.blokken?.join() === "pacing,watnu" && onbekend.weggelaten.join() === "topcampagnes");
+  check("een onbekend id valt stil weg en wordt genoemd", onbekend.ok && onbekend.indeling.blokken?.map((b) => b.id).join() === "pacing,watnu" && onbekend.weggelaten.join() === "topcampagnes");
   const zonderTotalen = valideerIndeling({ sjabloon: "standaard", blokken: ["kerncijfers", "pacing"] });
   check("kanaaltotalen kan niet uit de standaard", !zonderTotalen.ok && /Kanaaltotalen kan niet uit de standaard/.test(zonderTotalen.fout), JSON.stringify(zonderTotalen));
   check("in een ander sjabloon mag hij wel weg", valideerIndeling({ sjabloon: "lokaal", blokken: ["kerncijfers", "pacing"] }).ok);
@@ -129,7 +129,7 @@ console.log("[6] een opgeslagen indeling lezen faalt nooit");
 check("onbekend sjabloon: niets opgeslagen", leesIndeling("merkbekendheid", null) === null);
 check("geen lijst: het sjabloon volgen", leesIndeling("lokaal", "rommel")?.blokken === null);
 check("onbekend en dubbel weg, na twaalf afgekapt", leesIndeling("lokaal", ["pacing", "x", "pacing", ...BLOK_IDS])?.blokken?.length === MAX_BLOKKEN
-  && leesIndeling("lokaal", ["pacing", "x", "pacing"])?.blokken?.join() === "pacing");
+  && leesIndeling("lokaal", ["pacing", "x", "pacing"])?.blokken?.map((b) => b.id).join() === "pacing");
 
 // ── [7] welke indeling het Overzicht toont ────────────────────────────────────
 console.log("[7] de keten: adres, klant, bureau, product");
@@ -142,8 +142,8 @@ console.log("[7] de keten: adres, klant, bureau, product");
   check("de klant gaat voor het bureau", kiesIndeling({ url: null, keuze: lokaal, bureau: beurs }).indeling.sjabloon === "lokaal");
   check("het adres gaat voor alles", kiesIndeling({ url: PRODUCTSTANDAARD, keuze: lokaal, bureau: beurs }).bron === "url");
   check("de standaardopmaak alleen bij Standaard zonder eigen blokken", isStandaardOpmaak(PRODUCTSTANDAARD)
-    && !isStandaardOpmaak({ sjabloon: "standaard", blokken: ["kanaaltotalen"] }) && !isStandaardOpmaak(lokaal));
-  check("eigen blokken gaan voor de lijst van het sjabloon", blokkenVanIndeling({ sjabloon: "lokaal", blokken: ["pacing"] }, "nieuw").join() === "pacing");
+    && !isStandaardOpmaak({ sjabloon: "standaard", blokken: [{ id: "kanaaltotalen" }] }) && !isStandaardOpmaak(lokaal));
+  check("eigen blokken gaan voor de lijst van het sjabloon", blokkenVanIndeling({ sjabloon: "lokaal", blokken: [{ id: "pacing" }] }, "nieuw").join() === "pacing");
 }
 
 // ── [8] ?indeling= ────────────────────────────────────────────────────────────
@@ -151,7 +151,7 @@ console.log("[8] ?indeling=");
 check("standaard", isStandaardOpmaak(indelingUitUrl("standaard")!));
 check("sjabloon:leadgen_b2b", indelingUitUrl("sjabloon:leadgen_b2b")?.sjabloon === "leadgen_b2b");
 check("een onbekend sjabloon telt als geen parameter", indelingUitUrl("sjabloon:merkbekendheid") === null);
-check("blokken: door de validator", indelingUitUrl("blokken:pacing, watnu,onbekend")?.blokken?.join() === "pacing,watnu");
+check("blokken: door de validator", indelingUitUrl("blokken:pacing, watnu,onbekend")?.blokken?.map((b) => b.id).join() === "pacing,watnu");
 check("dertien blokken: geen parameter", indelingUitUrl(`blokken:${BLOK_IDS.slice(0, 13).join(",")}`) === null);
 check("leeg en rommel: geen parameter", indelingUitUrl(null) === null && indelingUitUrl("") === null && indelingUitUrl("nieuw") === null);
 check("rasterblokken per weergave: maandtrend en logboek alleen in de vertrouwde in het raster",

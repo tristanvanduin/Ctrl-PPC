@@ -17,7 +17,8 @@
 //   - zijwaartse paginascroll op 390 px (de telefoon van de eigenaar).
 // Het Overzicht ook per indeling (?indeling=, lib/indeling/indeling-url.ts): elk sjabloon en twee
 // indelingen van twaalf blokken, in beide weergaven (scripts/indeling-proefpaginas.mjs). Of er een
-// kerncijfer hoort, is daar een eigenschap van de indeling.
+// kerncijfer hoort, is daar een eigenschap van de indeling. En met de editor van de indeling open
+// (?editor=open): dan moet het paneel er ook staan, anders is het niet getoetst.
 // Plus: een tabblad waarvan de knop niet te vinden is, telt als fout. Anders toetst de proef
 // stilletjes twee keer het Overzicht en noemt dat "Prognose OK".
 //
@@ -39,7 +40,7 @@
 // hij er een niet af, dan faalt het script: dan zei "OK" hierboven niets.
 
 import { laadPlaywright } from "./playwright-laden.mjs";
-import { INDELING_PROEFPAGINAS } from "./indeling-proefpaginas.mjs";
+import { INDELING_PROEFPAGINAS, EDITOR_PROEFPAGINA } from "./indeling-proefpaginas.mjs";
 
 const { chromium } = laadPlaywright();
 
@@ -114,7 +115,7 @@ function luister(p) {
 /** Hoe lang een pagina na de vaste wachttijd nog krijgt om zijn eerste kerncijfer te tonen. */
 const KERNCIJFER_GEDULD_MS = 10000;
 
-async function beoordeel(p, verzamel, { kerncijfer }) {
+async function beoordeel(p, verzamel, { kerncijfer, eist = null }) {
   let m = await p.evaluate(MEET);
   // Een pagina die zijn cijfers na een eigen verzoek tekent (Portfolio laadt de klantenlijst en
   // daarna de cijfers) kan na de vaste wachttijd nog leeg zijn, vooral vlak na een build. Dan nog
@@ -129,10 +130,13 @@ async function beoordeel(p, verzamel, { kerncijfer }) {
   for (const g of m.foutgrenzen) fouten.push(`error-grens toont een melding (${g})`);
   if (kerncijfer && m.kerncijfers === 0) fouten.push("geen enkel kerncijfer, terwijl hier cijfers horen");
   if (m.overloop > 1) fouten.push(`zijwaartse scroll: ${m.overloop}px breder dan ${BREEDTE}px`);
+  // Een pagina die er is om één onderdeel te tonen (de editor van de indeling): zonder dat onderdeel
+  // is er niets getoetst, en dat hoort geen OK te zijn.
+  if (eist && (await p.locator(eist).count()) === 0) fouten.push(`het onderdeel ${eist} ontbreekt: niet getoetst`);
   return { fouten, meting: m };
 }
 
-/** Naam, adres, knoppen om in te drukken, en of er een kerncijfer hoort. */
+/** Naam, adres, knoppen om in te drukken, of er een kerncijfer hoort, en (optioneel) een selector die er moet staan. */
 function schermen() {
   const klant = (weergave, extra = "") => `${BASIS}/client/${KLANT}?demo=1&weergave=${weergave}${extra}`;
   const uit = [
@@ -169,6 +173,10 @@ function schermen() {
     for (const [naam, waarde, kc] of INDELING_PROEFPAGINAS) {
       uit.push([`klant ${weergave} indeling ${naam}`, klant(weergave, `&indeling=${encodeURIComponent(waarde)}`), [], kc]);
     }
+    // De editor van de indeling open (fase 4): het paneel op 390 px, zonder zijwaartse scroll. Het
+    // Overzicht eronder houdt zijn kerncijfers.
+    const [editorNaam, editorParam, editorEist] = EDITOR_PROEFPAGINA;
+    uit.push([`klant ${weergave} ${editorNaam}`, klant(weergave, `&${editorParam}`), [], true, editorEist]);
   }
   return uit.filter(([naam]) => naam.includes(ALLEEN));
 }
@@ -200,6 +208,8 @@ const ZELFTEST = [
   { naam: "error-grens", body: html(`<main><p style="font-size:32px">1.246</p><div role="alert" data-foutgrens="het onderdeel Prognose">Er ging iets mis</div></main>`), moet: /error-grens/ },
   { naam: "geen kerncijfer", body: html(`<main><p>Nog geen gegevens</p><p style="font-size:12px">3 klanten</p></main>`), moet: /geen enkel kerncijfer/ },
   { naam: "zijwaartse scroll", body: html(`<main><p style="font-size:32px">1.246</p><div style="width:600px;height:10px"></div></main>`), moet: /zijwaartse scroll/ },
+  { naam: "onderdeel ontbreekt", body: GEZOND, eist: "[data-indeling-editor]", moet: /ontbreekt/ },
+  { naam: "onderdeel aanwezig", body: html(`<main><p style="font-size:32px">1.246</p><aside data-indeling-editor>Aanpassen</aside></main>`), eist: "[data-indeling-editor]", moet: null },
 ];
 
 async function zelftest(browser) {
@@ -217,7 +227,7 @@ async function zelftest(browser) {
     });
     await p.goto(`${NEP}/${encodeURIComponent(geval.naam)}`, { waitUntil: "load" });
     await p.waitForTimeout(300);
-    const { fouten } = await beoordeel(p, verzamel, { kerncijfer: geval.kerncijfer ?? true });
+    const { fouten } = await beoordeel(p, verzamel, { kerncijfer: geval.kerncijfer ?? true, eist: geval.eist ?? null });
     const goed = geval.moet === null ? fouten.length === 0 : fouten.some((f) => geval.moet.test(f));
     if (!goed) mis += 1;
     const uitleg = geval.moet === null
@@ -242,12 +252,12 @@ async function main() {
     const ctx = await browser.newContext({ viewport: { width: BREEDTE, height: 844 } });
     const p = await ctx.newPage();
     const verzamel = luister(p);
-    for (const [naam, url, knoppen, kerncijfer] of lijst) {
+    for (const [naam, url, knoppen, kerncijfer, eist] of lijst) {
       let fouten;
       try {
         verzamel();
         const { status, nietGevonden } = await ga(p, url, knoppen);
-        const uitslag = await beoordeel(p, verzamel, { kerncijfer });
+        const uitslag = await beoordeel(p, verzamel, { kerncijfer, eist });
         fouten = uitslag.fouten;
         if (status >= 500) fouten.unshift(`de pagina zelf gaf ${status}`);
         for (const k of nietGevonden) fouten.push(`knop ${k} niet gevonden: dit tabblad is niet getoetst`);

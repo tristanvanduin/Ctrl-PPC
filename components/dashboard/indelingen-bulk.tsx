@@ -18,9 +18,17 @@
 // Opslaan gaat via POST /api/indeling/sjabloon, dezelfde route en dezelfde rechtentoets als de
 // voorstelbalk op het Overzicht. De lijst zelf komt uit /api/indeling/bureau, alleen binnen de
 // eigen bureaus.
+//
+// Boven de lijst de bureaustandaard als die er is (fase 5; opslaan gaat in de editor op het
+// Overzicht), en voor een pakket onder Growth één regel dat eigen indelingen daar bij horen: geen
+// uitgegrijsde knoppen op het Overzicht, wel hier waar het bureau zijn indelingen beheert.
 
 import { useEffect, useMemo, useState } from "react";
 import { SJABLOON_IDS, SJABLOON_LABEL, telPerSjabloon, type SjabloonId, type Voorstel } from "@/lib/benchmark/sjabloon-voorstel";
+import { GEEN_EIGEN_INDELING_TEKST } from "@/lib/chat/toegang";
+import { BLOK_CATALOGUS } from "@/lib/indeling/catalogus";
+import { leesIndeling } from "@/lib/indeling/valideer";
+import { voorKlantVan, type DashboardIndeling } from "@/lib/indeling/sjablonen";
 import { Tabel, Kop, KolomKop, Body, Rij, NaamCel, Cel } from "./data-table";
 
 interface Rijdata {
@@ -32,6 +40,14 @@ interface Rijdata {
 }
 
 interface Proefuitslag { aantal: number; gewijzigd: number; telling: Array<{ sjabloon: SjabloonId; aantal: number }> }
+
+/** De bureaustandaard in één regel, voor de test zuiver: het sjabloon, en de eigen blokken als die er zijn. */
+export function bureaustandaardZin(st: DashboardIndeling): string {
+  if (!st.blokken) return `${SJABLOON_LABEL[st.sjabloon]}, zoals het sjabloon`;
+  const verborgen = st.blokken.filter((b) => !voorKlantVan(b)).length;
+  return `${SJABLOON_LABEL[st.sjabloon]} met eigen blokken: ${st.blokken.map((b) => BLOK_CATALOGUS[b.id].naam).join(", ")}`
+    + (verborgen > 0 ? ` (${verborgen} niet voor de klant)` : "");
+}
 
 /**
  * Zuiver, voor de test: wat er na het toepassen per klant geldt. Aangevinkt: de keuze uit het menu;
@@ -51,6 +67,8 @@ export function IndelingenBulk({ eigenBureau }: { eigenBureau: string | null }) 
   const [bezig, setBezig] = useState(false);
   const [melding, setMelding] = useState<string | null>(null);
   const [verborgen, setVerborgen] = useState(false);
+  const [standaard, setStandaard] = useState<DashboardIndeling | null>(null);
+  const [eigenIndeling, setEigenIndeling] = useState<boolean | null>(null);
 
   useEffect(() => {
     let af = false;
@@ -77,8 +95,12 @@ export function IndelingenBulk({ eigenBureau }: { eigenBureau: string | null }) 
     fetch(`/api/indeling/bureau?agency_id=${encodeURIComponent(bureau)}`)
       .then(async (res) => {
         if (af) return;
-        const data = (await res.json().catch(() => null)) as { rijen?: Rijdata[]; error?: string } | null;
+        const data = (await res.json().catch(() => null)) as {
+          rijen?: Rijdata[]; error?: string; bureaustandaard?: { sjabloon?: unknown; blokken?: unknown } | null; eigenIndeling?: boolean;
+        } | null;
         if (!res.ok || !data?.rijen) { setMelding(data?.error ?? `Laden mislukt (${res.status})`); setRijen([]); return; }
+        setStandaard(data.bureaustandaard ? leesIndeling(data.bureaustandaard.sjabloon, data.bureaustandaard.blokken) : null);
+        setEigenIndeling(data.eigenIndeling ?? null);
         setRijen(data.rijen);
         setMenu(Object.fromEntries(data.rijen.map((r) => [r.clientId, r.gekozen ?? r.voorstel.sjabloon])));
         setAan(new Set(data.rijen.filter((r) => !r.gekozen).map((r) => r.clientId)));
@@ -135,8 +157,14 @@ export function IndelingenBulk({ eigenBureau }: { eigenBureau: string | null }) 
       <p className="mb-3 text-meta text-muted-foreground">
         Het dashboardsjabloon per klant. Het voorstel volgt uit omzet, beurzen, bedrijfsmodel en niche; verbeter
         de afwijkers in het menu. Klanten met een eigen keuze staan uit en worden alleen overschreven als je ze
-        aanvinkt. Nu verandert de keuze de woorden van de kerncijfers (leads of conversies), nog niet de blokken.
+        aanvinkt. Het sjabloon bepaalt de blokken op het Overzicht en de woorden van de kerncijfers (leads of conversies).
       </p>
+      {standaard && (
+        <p data-bureaustandaard className="mb-2 text-meta text-brand-gray">
+          Bureaustandaard: {bureaustandaardZin(standaard)}. Klanten zonder eigen keuze volgen hem; aanpassen kan in de editor op het Overzicht.
+        </p>
+      )}
+      {eigenIndeling === false && <p className="mb-2 text-meta text-muted-foreground">{GEEN_EIGEN_INDELING_TEKST} Ook de bureaustandaard hoort bij Growth.</p>}
 
       {rijen === null ? (
         bureau ? <p className="text-meta text-muted-foreground">Laden…</p> : bureaus && <p className="text-meta text-muted-foreground">Geen bureau om in te delen.</p>

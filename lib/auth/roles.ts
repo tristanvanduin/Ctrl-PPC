@@ -80,6 +80,9 @@ export const CAPABILITIES = [
   "connection:manage",   // Google Ads-, Meta-, LinkedIn-, GA4- en Search Console-koppelingen
   "system:ops",          // health, eval-harness, generation-jobs, scripts
   "user:manage",         // gebruikersbeheer en scope-toewijzing
+  // De bureaustandaard van de dashboardindeling (fase 5): verandert het Overzicht van elke klant van
+  // het bureau zonder eigen keuze. Alleen admin; settings:write is per klant.
+  "indeling:bureau",
 ] as const;
 
 export type Capability = (typeof CAPABILITIES)[number];

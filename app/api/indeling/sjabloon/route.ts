@@ -1,11 +1,12 @@
 import { NextRequest } from "next/server";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { clientIdsUitVerzoek, canAccessClient } from "@/lib/auth/roles";
-import { requireUser, vereisKlantToegangUitBody } from "@/lib/auth/server";
+import { getAuthUser, requireUser, vereisKlantToegangUitBody } from "@/lib/auth/server";
 import { authAfgedwongen } from "@/lib/auth/afdwingen";
 import { magBureau } from "@/lib/auth/bureaugrens";
 import { isSjabloonId, telPerSjabloon, type SjabloonId } from "@/lib/benchmark/sjabloon-voorstel";
-import { bureausVanKlanten, kiesBureau, leesBureaustandaarden, leesKeuzes, schrijfKeuzes, type TeSchrijven } from "@/lib/indeling/keuze-opslag";
+import { bureausVanKlanten, kiesBureau, leesKeuzes, schrijfKeuzes, type TeSchrijven } from "@/lib/indeling/keuze-opslag";
+import { bouwIndelingAntwoord, GEEN_RECHTEN } from "@/lib/indeling/indeling-server";
 import { weigeringVoorKeuzes } from "@/lib/indeling/rechten";
 import { valideerIndeling } from "@/lib/indeling/valideer";
 import { magEigenIndeling, GEEN_EIGEN_INDELING_TEKST } from "@/lib/chat/toegang";
@@ -13,9 +14,13 @@ import { magEigenIndeling, GEEN_EIGEN_INDELING_TEKST } from "@/lib/chat/toegang"
 /**
  * Het gekozen dashboardsjabloon per klant (fase 1 tot en met 3 van de dashboard-indelingen).
  *
- *   GET  ?client_id=<id>                    de keuze van één klant (of null) en de bureaustandaard
- *                                           van zijn bureau (of null; bestaat pas met migratie 119).
+ *   GET  ?client_id=<id>                    de keuze van één klant (of null), de bureaustandaard
+ *                                           van zijn bureau (of null), of de vrager een viewer is, en
+ *                                           de rechten voor de knoppen (lib/indeling/indeling-server.ts;
+ *                                           de klantpagina leest hetzelfde antwoord op de server).
+ *                                           Voor een viewer zijn de blokken "niet voor klant" er al uit.
  *   POST { keuzes: [{ clientId, sjabloon, blokken? }], proef? }
+ *        blokken: een lijst { id, voorKlant?, metric? } of, de vorm van fase 3, een lijst ids.
  *        Eén klant (de voorstelbalk op het Overzicht) of veel (de bulklijst in het beheer): het is
  *        dezelfde handeling, dus dezelfde route en dezelfde toets. Met `proef: true` schrijft hij
  *        niets en geeft hij de telling terug van wat er zou komen te staan.
@@ -29,10 +34,11 @@ import { magEigenIndeling, GEEN_EIGEN_INDELING_TEKST } from "@/lib/chat/toegang"
  *         Eén klant buiten bereik weigert de hele aanvraag.
  * Staat de controle uit (O1_AUTH_ENFORCED=false buiten Vercel), dan laat hij door, zoals elke route.
  *
- * EIGEN BLOKKEN (fase 4, nog geen scherm). Een keuze met `blokken` gaat door de validator
+ * EIGEN BLOKKEN (fase 4, de editor op het Overzicht). Een keuze met `blokken` gaat door de validator
  * (lib/indeling/valideer.ts) en eist het pakket: magEigenIndeling voor het bureau van ELKE klant in de
- * aanvraag (agencies.licentie). Een sjabloon kiezen zonder blokken blijft voor iedereen met
- * settings:write. Ook met de toegangscontrole uit: het pakket is geen login-regel.
+ * aanvraag (agencies.licentie), naast settings:write (weigeringVoorKeuzes). Een sjabloon kiezen zonder
+ * blokken blijft voor iedereen met settings:write. Ook met de toegangscontrole uit: het pakket is geen
+ * login-regel.
  *
  * OPSLAG. dashboard_indelingen (migratie 119) als die er is: een nieuwe versie per klant, alleen
  * toevoegen. Zonder de tabel app_settings, één rij per klant, zoals in fase 1 en 2; bestaande keuzes
@@ -49,20 +55,14 @@ export async function GET(request: NextRequest) {
   if (geweigerd) return geweigerd;
 
   const db = getSupabaseAdmin();
-  if (!db) return Response.json({ keuze: null, bureaustandaard: null, opslag: false });
-  const { keuzes, error } = await leesKeuzes(db, [clientId]);
-  if (error) return Response.json({ error: `Keuze niet te lezen: ${error}` }, { status: 500 });
-  // De bureaustandaard van het bureau van deze klant: hetzelfde bureau als waaronder de keuze staat
-  // (kiesBureau), niet het eerste account dat de database toevallig teruggeeft. Een fout hier maakt
-  // de keuze niet onleesbaar: zonder standaard is het de productstandaard, wat er vóór fase 5 stond.
-  const { bureaus } = await bureausVanKlanten(db, [clientId]);
-  const bureau = kiesBureau(bureaus.get(clientId));
-  const standaard = bureau ? await leesBureaustandaarden(db, [bureau]) : null;
-  return Response.json({
-    keuze: keuzes.get(clientId) ?? null,
-    bureaustandaard: bureau && standaard && !standaard.error ? (standaard.standaarden.get(bureau) ?? null) : null,
-    opslag: true,
-  });
+  const afgedwongen = authAfgedwongen();
+  // De rol voor "niet voor klant" en de rechten. Met het CRON_SECRET is er geen gebruiker: geen
+  // viewer, en geen rechten voor knoppen die er dan niet zijn.
+  const user = afgedwongen ? await getAuthUser() : null;
+  if (!db) return Response.json({ keuze: null, bureaustandaard: null, kijker: afgedwongen && user?.role === "viewer", rechten: GEEN_RECHTEN, opslag: false });
+  const { antwoord, fout } = await bouwIndelingAntwoord(db, clientId, user, afgedwongen);
+  if (!antwoord) return Response.json({ error: fout ?? "Keuze niet te lezen" }, { status: 500 });
+  return Response.json(antwoord);
 }
 
 /** Meer klanten in één keer is geen bulklijst meer maar een vergissing. */
@@ -124,7 +124,7 @@ export async function POST(request: Request) {
   if (body?.proef === true) {
     const { keuzes: huidig, error } = await leesKeuzes(db, uniek.map((k) => k.clientId));
     if (error) return Response.json({ error: `Keuzes niet te lezen: ${error}` }, { status: 500 });
-    const gewijzigd = uniek.filter((k) => huidig.get(k.clientId)?.sjabloon !== k.sjabloon).length;
+    const gewijzigd = uniek.filter((k) => huidig.get(k.clientId)?.sjabloon !== k.sjabloon || (k.blokken?.length ?? 0) > 0).length;
     return Response.json({ proef: true, aantal: uniek.length, gewijzigd, telling: telPerSjabloon(uniek.map((k) => k.sjabloon)) });
   }
 

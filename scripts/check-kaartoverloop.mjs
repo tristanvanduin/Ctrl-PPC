@@ -31,7 +31,7 @@
 // betekenisloos en faalt dit script alsnog.
 
 import { chromium } from "playwright-core";
-import { INDELING_PROEFPAGINAS } from "./indeling-proefpaginas.mjs";
+import { INDELING_PROEFPAGINAS, EDITOR_PROEFPAGINA } from "./indeling-proefpaginas.mjs";
 
 const BASIS = process.env.BASIS_URL ?? "http://localhost:3190";
 const KLANT = process.env.DEMO_CLIENT ?? "demo-greentech";
@@ -114,7 +114,7 @@ const KLANT_URL = `${BASIS}/client/${KLANT}?demo=1`;
 // Het Overzicht per indeling: elk blok in een rastercel met automatische hoogte (indeling-raster.tsx),
 // en hier de proef dat er niets uit zijn kaart steekt.
 
-/** Naam, url, en de knoppen die je moet indrukken om er te komen. */
+/** Naam, url, de knoppen die je moet indrukken om er te komen, en (optioneel) een selector die er moet staan. */
 const SCHERMEN = [
   ["klanten", `${BASIS}/clients?demo=1`, []],
   ["overzicht", KLANT_URL, []],
@@ -137,6 +137,10 @@ const SCHERMEN = [
   // nooit door deze controle, terwijl de lijst wel "elke indeling" beloofde.
   ...["oud", "nieuw"].flatMap((weergave) => INDELING_PROEFPAGINAS.map(([naam, waarde]) =>
     [`overzicht ${weergave} indeling ${naam}`, `${KLANT_URL}&weergave=${weergave}&indeling=${encodeURIComponent(waarde)}`, []])),
+  // De editor van de indeling open (fase 4): het paneel en de regels erin op 1600 px. Zonder paneel
+  // is dit scherm niet getoetst, en dat telt als bevinding.
+  ...["oud", "nieuw"].map((weergave) =>
+    [`overzicht ${weergave} ${EDITOR_PROEFPAGINA[0]}`, `${KLANT_URL}&weergave=${weergave}&${EDITOR_PROEFPAGINA[1]}`, [], EDITOR_PROEFPAGINA[2]]),
 ];
 
 async function ga(p, url, klikken) {
@@ -153,9 +157,10 @@ async function main() {
   const p = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
   let bevindingen = 0;
 
-  for (const [naam, url, klikken] of SCHERMEN) {
+  for (const [naam, url, klikken, eist] of SCHERMEN) {
     await ga(p, url, klikken);
     const r = await p.evaluate(DETECTOR);
+    if (eist && (await p.locator(eist).count()) === 0) r.push({ tekst: `${eist} ontbreekt: niet getoetst`, onder: 0, rechts: 0 });
     bevindingen += r.length;
     console.log(`  ${r.length === 0 ? "OK  " : "FOUT"}  ${naam.padEnd(18)} ${r.length === 0 ? "niets buiten de kaart" : `${r.length} buiten de kaart`}`);
     for (const x of r.slice(0, 8)) {

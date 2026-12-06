@@ -149,15 +149,25 @@ export function geoDagRegels(kanalen: readonly GeoPeriodeKanaal[], niveau: GeoNi
   return { toevoeging: delen.length ? delen.join(" · ") : null, regels: [...new Set(regels)] };
 }
 
-export function useGeoBreakdown({ clientId, channel = "google", enabled = true }: {
+export function useGeoBreakdown({ clientId, channel = "google", enabled = true, beginMetric = null }: {
   clientId: string;
   channel?: Channel;
   /** Fetch overslaan zolang er niets met het resultaat gebeurt (bv. de geo-kloon-weergave op
    *  Google Overzicht, die deze hook niet gebruikt maar de aanroepende component wel altijd
    *  rendert). */
   enabled?: boolean;
+  /** De metric die een dashboardindeling voor de kaart koos (fase 4); de kijker kan daarna wisselen.
+   *  Verandert hij (de editor op het Overzicht), dan springt de kaart mee. */
+  beginMetric?: MetricKey | null;
 }) {
-  const [metricKey, setMetricKey] = useState<MetricKey>("conversions");
+  const [metricKey, setMetricKey] = useState<MetricKey>(beginMetric ?? "conversions");
+  // Bijstellen tijdens het renderen en niet in een effect: dan staat de nieuwe metric er in dezelfde
+  // render, zonder eerst de oude te tekenen (react.dev, "Adjusting some state when a prop changes").
+  const [vorigeBegin, setVorigeBegin] = useState<MetricKey | null>(beginMetric);
+  if (beginMetric !== vorigeBegin) {
+    setVorigeBegin(beginMetric);
+    if (beginMetric) setMetricKey(beginMetric);
+  }
   const [focus, setFocus] = useState<"US" | null>(null);
   const metric = METRICS.find((m) => m.key === metricKey)!;
 

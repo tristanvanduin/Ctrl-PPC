@@ -55,8 +55,13 @@ export type Weergave = "oud" | "nieuw";
 /** Waar het blok in een weergave staat. Zie de kop. */
 export type Plek = "kop" | "raster";
 
-/** De metrics waaruit de editor (fase 4) per blok laat kiezen. Hier alleen de lijst. */
-export type BlokMetric = "conversies" | "cpa" | "kosten" | "omzet" | "roas" | "klikken" | "ctr";
+/** De metrics van het ontwerp (sectie 5). Wat de editor er per blok van aanbiedt: METRIC_KEUZE. */
+export const BLOK_METRICS = ["conversies", "cpa", "kosten", "omzet", "roas", "klikken", "ctr"] as const;
+export type BlokMetric = (typeof BLOK_METRICS)[number];
+
+export function isBlokMetric(v: unknown): v is BlokMetric {
+  return typeof v === "string" && (BLOK_METRICS as readonly string[]).includes(v);
+}
 
 /** Wat de pagina weet als hij het raster opbouwt. Alles al geladen; niets wordt hiervoor opgehaald. */
 export interface BlokContext {
@@ -87,7 +92,7 @@ export interface BlokDefinitie {
   merkteken: readonly string[];
   /** Niet uit de standaard te halen (de merktekens van de cijfercontrole, ontwerp sectie 6). */
   vergrendeld: boolean;
-  /** Standaard "niet voor klant" (fase 4: verborgen voor de rol viewer). Nog nergens toegepast. */
+  /** Standaard "niet voor klant": voor de rol viewer laat de server het blok weg (lib/indeling/kijker.ts). */
   nietVoorKlant: boolean;
   /** Of het blok grote getallen toont (wat de rookproef een kerncijfer noemt). */
   toontKerncijfer: boolean;
@@ -206,6 +211,28 @@ export const BLOK_CATALOGUS: Readonly<Record<BlokId, BlokDefinitie>> = Object.fr
   BLOKKEN.map((b) => [b.id, b]),
 ) as Record<BlokId, BlokDefinitie>;
 
+/**
+ * De metrics die de editor per blok aanbiedt (fase 4): alleen wat de tekening van het blok ook echt
+ * volgt. De lijst `metrics` hierboven is die van het ontwerp; een keuze die het blok negeert, was een
+ * knop die niets doet. Vandaag volgen alleen Doel en Jaarprognose (de jaarkaarten en de jaargrafiek
+ * kennen conversies, omzet, ROAS en CPA, geen kosten) en de wereldkaart (conversies en CPA, geen
+ * kosten) een keuze. De andere blokken tekenen één vaste reeks; daar staat geen keuze, tot hun
+ * onderdeel er een kent. Een metric buiten deze lijst weigert de validator bij het opslaan en laat
+ * hij bij het lezen stil vallen.
+ */
+export const METRIC_KEUZE: Readonly<Partial<Record<BlokId, readonly BlokMetric[]>>> = {
+  doel: ["conversies", "omzet", "roas"],
+  jaarprognose: ["conversies", "omzet"],
+  geo: ["conversies", "cpa"],
+};
+
+export function kiesbareMetrics(id: BlokId): readonly BlokMetric[] {
+  return (METRIC_KEUZE[id] ?? []).filter((m) => BLOK_CATALOGUS[id].metrics.includes(m));
+}
+
+/** Of een metric omzet vraagt: alleen aan te bieden bij een klant met omzet (de omzettaal). */
+export const OMZET_METRICS: readonly BlokMetric[] = ["omzet", "roas"];
+
 /** Hoeveel blokken een indeling hooguit heeft (ontwerp sectie 6). */
 export const MAX_BLOKKEN = 12;
 
@@ -234,3 +261,26 @@ export function blokkenMetData(ids: readonly BlokId[], c: BlokContext): BlokId[]
 export function verwachtKerncijfer(ids: readonly BlokId[]): boolean {
   return ids.some((id) => BLOK_CATALOGUS[id].toontKerncijfer);
 }
+
+/**
+ * De gekozen metrics van een indeling als tekst ("doel:omzet,geo:cpa") en terug. Een tekst en geen
+ * object: CrossChannelView staat in memo, en een nieuw object per render zou dat stil uitschakelen
+ * (dezelfde reden als rasterIdsUitTekst). Wat geen kiesbare metric is, valt eruit.
+ */
+export function metricsAlsTekst(blokken: ReadonlyArray<{ id: BlokId; metric?: BlokMetric }>): string {
+  return blokken.filter((b) => b.metric && kiesbareMetrics(b.id).includes(b.metric)).map((b) => `${b.id}:${b.metric}`).join(",");
+}
+
+export function metricsUitTekst(tekst: string | null | undefined): Partial<Record<BlokId, BlokMetric>> {
+  const uit: Partial<Record<BlokId, BlokMetric>> = {};
+  for (const deel of (tekst ?? "").split(",")) {
+    const [id, m] = deel.split(":");
+    if (isBlokId(id) && isBlokMetric(m) && kiesbareMetrics(id).includes(m)) uit[id] = m;
+  }
+  return uit;
+}
+
+/** De naam van een metric in een kop of keuzemenu. */
+export const METRIC_LABEL: Readonly<Record<BlokMetric, string>> = {
+  conversies: "Conversies", cpa: "CPA", kosten: "Kosten", omzet: "Omzet", roas: "ROAS", klikken: "Klikken", ctr: "CTR",
+};

@@ -51,3 +51,15 @@ export function weigeringVoorKeuzes(
 export function magBureauIndelen(user: IndelingGebruiker, agencyId: string | null | undefined): boolean {
   return can(user.role, "settings:write") && magBureau(user, agencyId);
 }
+
+/**
+ * De bureaustandaard opslaan (fase 5): het recht indeling:bureau (alleen admin) en de bureaugrens.
+ * settings:write alleen is niet genoeg: de standaard verandert het Overzicht van ELKE klant van het
+ * bureau die geen eigen keuze heeft, en met "ook toepassen" ook van die met een eigen keuze. Dat is
+ * een besluit voor het bureau, niet voor wie één klant bijhoudt. Het pakket (Growth+) toetst de route.
+ */
+export function weigeringVoorBureaustandaard(user: IndelingGebruiker, agencyId: string | null | undefined): Weigering {
+  if (!can(user.role, "indeling:bureau")) return { status: 403, error: "Alleen een beheerder van het bureau kan de bureaustandaard opslaan" };
+  if (!magBureau(user, agencyId)) return { status: 403, error: "Onvoldoende rechten voor dit bureau" };
+  return null;
+}

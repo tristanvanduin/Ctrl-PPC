@@ -6,6 +6,7 @@ import { KANAALBALK_COOKIE, kanaalbalkUitCookie } from "@/lib/overzicht/kaartenr
 import { startOverzichtZaad, isDocumentVerzoek } from "@/lib/overzicht/zaad-server";
 import { PERIODE_COOKIE, periodeUitCookie } from "@/lib/period/periode-cookie";
 import { today } from "@/lib/reporting-date";
+import { leesIndelingVoorPagina } from "@/lib/indeling/indeling-server";
 
 interface Props {
   params: Promise<{ clientId: string }>;
@@ -45,11 +46,17 @@ export default async function ClientPage({ params }: Props) {
   // Vandaag volgens de server, één keer: de browser rekent de cijfers uit het zaad met dezelfde dag,
   // anders kiest hij vlak na middernacht een ander venster dan de server (een hydratiefout).
   const vandaag = today();
+  // De dashboardindeling van deze klant (fase 4), hier gelezen en afgewacht, zodat de eerste HTML al
+  // de indeling van de klant toont in plaats van eerst Standaard en dan een sprong. Begrensd
+  // (LEES_MS in lib/indeling/indeling-server.ts): daarna vraagt de browser hem zelf, zoals vroeger.
+  // Voor een viewer zijn de blokken "niet voor klant" er hier al uit. Ook bij een navigatie binnen
+  // de app: een klant uit de klantenlijst openen is precies het moment van die sprong.
+  const indeling = await leesIndelingVoorPagina(clientId);
   // Suspense: het dashboard leest ?geo= (beurs-scope uit het menu, Fase 3) via useSearchParams.
   return (
     <Suspense>
       <ClientDashboard client={{ id: clientId, name: clientId, source: "google-ads" }} bewaardeWeergave={bewaardeWeergave} kanaalbalkVanServer={kanaalbalk} blendedVanServer={zaad?.blended ?? null} instellingenVanServer={zaad?.instellingen ?? null}
-        googleVanServer={zaad?.google ?? null} periodeVanServer={bewaardePeriode} vandaagVanServer={vandaag} />
+        googleVanServer={zaad?.google ?? null} periodeVanServer={bewaardePeriode} vandaagVanServer={vandaag} indelingVanServer={indeling} />
     </Suspense>
   );
 }

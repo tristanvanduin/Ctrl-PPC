@@ -5,7 +5,10 @@
 // Drie bronnen, alle drie al op de pagina of goedkoop:
 //   - de client_settings-rij: de gedeelde lezing (loadClientSettingsRij), geen eigen verzoek;
 //   - de maanden van de Google-route en de blended route, die het dashboard al geladen heeft;
-//   - de opgeslagen keuze: één klein verzoek naar /api/indeling/sjabloon.
+//   - de opgeslagen keuze: door de server al gelezen en als beginwaarde meegegeven
+//     (lib/indeling/indeling-server.ts), zodat het Overzicht niet eerst Standaard toont en dan
+//     omspringt. Alleen zonder beginwaarde (te traag, een fout) één klein verzoek naar
+//     /api/indeling/sjabloon, en daarna opnieuw na elke opslag (herlees).
 //
 // Wat het oplevert verandert in fase 1 alleen de WOORDEN en welke kerncijfers er staan (zie
 // lib/indeling/kanaaltaal.ts), niet de blokken. Zolang iets nog laadt is de taal "omzet": dat is wat
@@ -22,8 +25,9 @@ import {
 } from "@/lib/benchmark/sjabloon-voorstel";
 import { aankomendeBeurs } from "./beurs-editie";
 import { heeftOmzetIn, kiesKanaaltaal, type Kanaaltaal } from "./kanaaltaal";
-import type { DashboardIndeling } from "./sjablonen";
+import type { BlokInstelling, DashboardIndeling } from "./sjablonen";
 import { leesIndeling } from "./valideer";
+import { GEEN_RECHTEN, type IndelingAntwoord, type IndelingRechten } from "./antwoord";
 
 /** Een bron van maanden: de data, en of hij nog laadt. Een fout telt als "klaar zonder data". */
 export interface MaandBron { data: ClientHistoricalData | null; laadt: boolean }
@@ -43,6 +47,14 @@ export interface Indeling {
   bureauIndeling: DashboardIndeling | null;
   /** Kiezen en opslaan. Geeft een foutmelding terug, of null. */
   kies: (sjabloon: SjabloonId) => Promise<string | null>;
+  /** Een eigen indeling opslaan (de editor); blokken null = het sjabloon volgen. Foutmelding of null. */
+  slaOp: (sjabloon: SjabloonId, blokken: readonly BlokInstelling[] | null) => Promise<string | null>;
+  /** Na een opslag elders (de bureaustandaard): opnieuw lezen. */
+  herlees: () => void;
+  /** Wat de knoppen mogen; GEEN_RECHTEN zolang onbekend. De routes toetsen zelf. */
+  rechten: IndelingRechten;
+  /** De vrager is een viewer: de server liet de blokken "niet voor klant" al weg. */
+  kijker: boolean;
 }
 
 /** Zuiver, voor de test: omzet en kosten over de laatste twaalf geladen maanden. */
@@ -97,7 +109,20 @@ export function indelingenUitAntwoord(ok: boolean, body: unknown): { klant: Dash
   return { klant, bureau };
 }
 
-interface Gelezen { keuze: SjabloonId | null | undefined; klant: DashboardIndeling | null | undefined; bureau: DashboardIndeling | null }
+/** Rechten en rol uit hetzelfde antwoord; niet te lezen is geen enkel recht. Zuiver, voor de test. */
+export function rechtenUitAntwoord(ok: boolean, body: unknown): { rechten: IndelingRechten; kijker: boolean } {
+  if (!ok || !body || typeof body !== "object") return { rechten: GEEN_RECHTEN, kijker: false };
+  const b = body as { rechten?: Partial<IndelingRechten> | null; kijker?: unknown };
+  const r = b.rechten ?? {};
+  return { rechten: { schrijven: r.schrijven === true, eigen: r.eigen === true, bureau: r.bureau === true }, kijker: b.kijker === true };
+}
+
+interface Gelezen { keuze: SjabloonId | null | undefined; klant: DashboardIndeling | null | undefined; bureau: DashboardIndeling | null; rechten: IndelingRechten; kijker: boolean }
+
+/** Het antwoord (van de route of van de server) naar wat de hook bewaart. */
+function gelezenUit(ok: boolean, body: unknown): Gelezen {
+  return { keuze: keuzeUitAntwoord(ok, body), ...indelingenUitAntwoord(ok, body), ...rechtenUitAntwoord(ok, body) };
+}
 
 export function useIndeling(p: {
   clientId: string;
@@ -105,10 +130,17 @@ export function useIndeling(p: {
   blended: MaandBron;
   /** perKanaal van de blended route; null zolang hij laadt of na een fout. */
   perKanaal: Parameters<typeof linkedinUitgavenTwaalfMaanden>[0];
+  /** Het antwoord zoals de server het bij het renderen van de pagina las; null = zelf vragen. */
+  beginwaarde?: IndelingAntwoord | null;
 }): Indeling {
-  const { clientId } = p;
+  const { clientId, beginwaarde } = p;
   const [rij, setRij] = useState<{ clientId: string; rij: ClientSettingsRow | null } | null>(null);
-  const [keuze, setKeuze] = useState<{ clientId: string } & Gelezen | null>(null);
+  // De beginwaarde van de server als eerste stand: dan rendert de eerste HTML al de indeling van de
+  // klant, en is er geen verzoek nodig. `versie` telt de opslagen: elke opslag leest opnieuw.
+  const [keuze, setKeuze] = useState<{ clientId: string; versie: number } & Gelezen | null>(
+    () => (beginwaarde ? { clientId, versie: 0, ...gelezenUit(true, beginwaarde) } : null),
+  );
+  const [versie, setVersie] = useState(0);
 
   useEffect(() => {
     let levend = true;
@@ -116,22 +148,24 @@ export function useIndeling(p: {
     return () => { levend = false; };
   }, [clientId]);
 
+  const alGelezen = keuze?.clientId === clientId && keuze.versie === versie;
   useEffect(() => {
+    if (alGelezen) return;
     let levend = true;
     fetch(`/api/indeling/sjabloon?client_id=${encodeURIComponent(clientId)}`)
-      .then(async (res): Promise<Gelezen> => {
-        const body = await res.json().catch(() => null);
-        return { keuze: keuzeUitAntwoord(res.ok, body), ...indelingenUitAntwoord(res.ok, body) };
-      })
-      .catch((): Gelezen => ({ keuze: undefined, klant: undefined, bureau: null }))
+      .then(async (res): Promise<Gelezen> => gelezenUit(res.ok, await res.json().catch(() => null)))
+      .catch((): Gelezen => ({ keuze: undefined, klant: undefined, bureau: null, rechten: GEEN_RECHTEN, kijker: false }))
       // Niet te lezen: de keuze blijft onbekend (geen balk), en de taal volgt het voorstel. Een
-      // klant met omzet merkt daar niets van; zie keuzeUitAntwoord.
-      .then((gelezen) => { if (levend) setKeuze({ clientId, ...gelezen }); });
+      // klant met omzet merkt daar niets van; zie keuzeUitAntwoord. Na een opslag blijft de vorige
+      // stand staan tot het nieuwe antwoord er is: geen terugval naar Standaard tussendoor.
+      .then((gelezen) => { if (levend) setKeuze({ clientId, versie, ...gelezen }); });
     return () => { levend = false; };
-  }, [clientId]);
+  }, [clientId, versie, alGelezen]);
 
   const instellingen = rij?.clientId === clientId ? rij.rij : undefined;
   const bijKlant = keuze?.clientId === clientId ? keuze : null;
+  const rechten = bijKlant?.rechten ?? GEEN_RECHTEN;
+  const kijker = bijKlant?.kijker ?? false;
   const gekozen = bijKlant ? bijKlant.keuze : undefined;
   const klantIndeling = bijKlant ? bijKlant.klant : undefined;
   const bureauIndeling = bijKlant?.bureau ?? null;
@@ -181,9 +215,35 @@ export function useIndeling(p: {
       return data?.error ?? "Opslaan mislukt.";
     }
     // De bureaustandaard blijft wat hij was; alleen de klant kreeg een keuze.
-    setKeuze((oud) => ({ clientId, keuze: sjabloon, klant: { sjabloon, blokken: null }, bureau: oud?.clientId === clientId ? oud.bureau : null }));
+    setKeuze((oud) => ({
+      clientId, versie: oud?.versie ?? 0, keuze: sjabloon, klant: { sjabloon, blokken: null },
+      bureau: oud?.clientId === clientId ? oud.bureau : null,
+      rechten: oud?.clientId === clientId ? oud.rechten : GEEN_RECHTEN,
+      kijker: oud?.clientId === clientId ? oud.kijker : false,
+    }));
     return null;
   }, [clientId]);
 
-  return { taal, voorstel, keuze: gekozen, klantIndeling, bureauIndeling, kies };
+  const herlees = useCallback(() => setVersie((v) => v + 1), []);
+
+  const slaOp = useCallback(async (sjabloon: SjabloonId, blokken: readonly BlokInstelling[] | null): Promise<string | null> => {
+    const res = await fetch("/api/indeling/sjabloon", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ keuzes: [{ clientId, sjabloon, blokken }] }),
+    }).catch(() => null);
+    if (!res) return "Geen verbinding.";
+    if (!res.ok) {
+      const data = (await res.json().catch(() => null)) as { error?: string } | null;
+      return data?.error ?? "Opslaan mislukt.";
+    }
+    // Meteen de opgeslagen indeling tonen, zodat het Overzicht na het sluiten van de editor niet even
+    // de vorige toont; daarna opnieuw lezen, want de server bepaalt wat er geldt (de bureaustandaard
+    // kan het sjabloon volgen, en de validator kan iets hebben weggelaten).
+    setKeuze((oud) => (oud?.clientId === clientId ? { ...oud, keuze: sjabloon, klant: { sjabloon, blokken: blokken ? [...blokken] : null } } : oud));
+    herlees();
+    return null;
+  }, [clientId, herlees]);
+
+  return { taal, voorstel, keuze: gekozen, klantIndeling, bureauIndeling, kies, slaOp, herlees, rechten, kijker };
 }

@@ -18,7 +18,7 @@ function check(label: string, cond: boolean, detail = ""): void {
 const bron = (pad: string) => readFileSync(join(__dirname, "..", "..", pad), "utf8");
 
 async function main(): Promise<void> {
-  const { INDELING_PROEFPAGINAS } = (await import("../../scripts/indeling-proefpaginas.mjs")) as {
+  const { INDELING_PROEFPAGINAS } = (await import("../../scripts/indeling-proefpaginas.mjs")) as unknown as {
     INDELING_PROEFPAGINAS: Array<[string, string, boolean]>;
   };
 
@@ -37,15 +37,28 @@ async function main(): Promise<void> {
   }
   {
     // Samen dekken de twee lijsten van twaalf elk rasterblok, in elke weergave waar het in het raster kan.
-    const blokken = INDELING_PROEFPAGINAS.filter(([, w]) => w.startsWith("blokken:")).flatMap(([, w]) => indelingUitUrl(w)?.blokken ?? []);
+    const blokken = INDELING_PROEFPAGINAS.filter(([, w]) => w.startsWith("blokken:")).flatMap(([, w]) => (indelingUitUrl(w)?.blokken ?? []).map((b) => b.id));
     for (const w of ["oud", "nieuw"] as const) {
       const mist = rasterBlokken(BLOK_IDS, w).filter((id) => !blokken.includes(id));
       check(`elk rasterblok van de ${w === "oud" ? "vertrouwde" : "nieuwe"} weergave staat in een proefindeling`, mist.length === 0, mist.join(","));
     }
   }
-  check("de rookproef opent ze, in beide weergaven", /import \{ INDELING_PROEFPAGINAS \} from "\.\/indeling-proefpaginas\.mjs"/.test(bron("scripts/rookproef.mjs"))
+  check("de rookproef opent ze, in beide weergaven", /import \{ INDELING_PROEFPAGINAS(, EDITOR_PROEFPAGINA)? \} from "\.\/indeling-proefpaginas\.mjs"/.test(bron("scripts/rookproef.mjs"))
     && /for \(const \[naam, waarde, kc\] of INDELING_PROEFPAGINAS\)/.test(bron("scripts/rookproef.mjs")));
   check("de kaartoverloop opent ze", /INDELING_PROEFPAGINAS\.map/.test(bron("scripts/check-kaartoverloop.mjs")));
+  {
+    // De editor van fase 4: dezelfde parameter als de pagina leest, en beide scripts eisen het paneel.
+    const { EDITOR_PROEFPAGINA } = (await import("../../scripts/indeling-proefpaginas.mjs")) as unknown as { EDITOR_PROEFPAGINA: [string, string, string] };
+    const { EDITOR_PARAM, editorUitUrl } = await import("./indeling-url");
+    const [, param, eist] = EDITOR_PROEFPAGINA;
+    const [sleutel, waarde] = param.split("=");
+    check("de editorpagina gebruikt ?editor=open zoals de pagina hem leest", sleutel === EDITOR_PARAM && editorUitUrl(waarde));
+    check("de pagina zet het merkteken dat de scripts eisen", eist === "[data-indeling-editor]" && /data-indeling-editor/.test(bron("components/dashboard/indeling-editor.tsx")));
+    check("de rookproef opent de editor en eist het paneel", /EDITOR_PROEFPAGINA/.test(bron("scripts/rookproef.mjs")) && /editorEist\]\);/.test(bron("scripts/rookproef.mjs")));
+    check("de kaartoverloop opent de editor in beide weergaven en eist het paneel",
+      /\["oud", "nieuw"\]\.map\(\(weergave\) =>\s*\[`overzicht \$\{weergave\} \$\{EDITOR_PROEFPAGINA\[0\]\}`/.test(bron("scripts/check-kaartoverloop.mjs"))
+      && /if \(eist && \(await p\.locator\(eist\)\.count\(\)\) === 0\)/.test(bron("scripts/check-kaartoverloop.mjs")));
+  }
   // Zonder &weergave= is het alleen de vertrouwde weergave (de review van ronde 1 vond dat).
   check("de kaartoverloop opent ze in beide weergaven",
     /\["oud", "nieuw"\]\.flatMap\(\(weergave\) => INDELING_PROEFPAGINAS\.map/.test(bron("scripts/check-kaartoverloop.mjs"))

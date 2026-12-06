@@ -20,3 +20,11 @@ export const INDELING_PROEFPAGINAS = [
   // De blokken die alleen in de vertrouwde weergave in het raster staan (maandtrend, logboek), met de rest.
   ["12 blokken B", "blokken:kerncijfers,kanaalkaarten,maandtrend,logboek,kanaaltotalen,pacing,geo,campagnes,gezondheid,watnu,weglekken,verdeling", true],
 ];
+
+// De editor van de indeling (fase 4) open, via ?editor=open (lib/indeling/indeling-url.ts): het paneel
+// hoort op 390 px (de rookproef) en op 1600 px (de kaartoverloop) te openen zonder zijwaartse scroll
+// en zonder tekst buiten zijn kaart. Hij opent alleen voor wie mag aanpassen: op de demo (Growth) en
+// met O1_AUTH_ENFORCED=false wel. Daarom eisen beide scripts dat het paneel er ook echt staat: een
+// pagina zonder paneel zou anders "OK" geven over een editor die niet getoetst is.
+/** [naam, extra zoekparameters, selector die er moet staan] */
+export const EDITOR_PROEFPAGINA = ["editor open", "editor=open", "[data-indeling-editor]"];

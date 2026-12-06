@@ -18,6 +18,17 @@ import { valideerIndeling } from "./valideer";
 
 export const INDELING_PARAM = "indeling";
 
+/**
+ * ?editor=open: de editor van de indeling meteen open (fase 4). Voor de rookproef en de kaartoverloop,
+ * die het paneel op 390 en 1600 px moeten zien zonder op een knop te drukken. Opent alleen voor wie
+ * mag aanpassen; voor ieder ander doet de parameter niets. Hij schrijft niets op.
+ */
+export const EDITOR_PARAM = "editor";
+
+export function editorUitUrl(ruw: string | null | undefined): boolean {
+  return (ruw ?? "").trim() === "open";
+}
+
 export function indelingUitUrl(ruw: string | null | undefined): DashboardIndeling | null {
   const w = (ruw ?? "").trim();
   if (w === "standaard") return PRODUCTSTANDAARD;

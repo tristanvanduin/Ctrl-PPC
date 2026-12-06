@@ -1,0 +1,291 @@
+"use client";
+
+// De editor van de indeling op het Overzicht (dashboard-indelingen fase 4 en 5; ontwerp sectie 3b en 3d).
+//
+// Een paneel rechts; links blijft het Overzicht staan als live voorbeeld met echte data: elke wijziging
+// gaat meteen als concept naar de pagina (onConcept), en Annuleren zet hem terug. Op een telefoon is
+// het paneel het hele scherm.
+//
+// Wat er kan, en niet meer (sectie 6): een sjabloon kiezen, blokken aan en uit, een blok uit de galerij
+// erbij, de volgorde (slepen met de muis, en de knoppen omhoog en omlaag voor de telefoon en het
+// toetsenbord: slepen kan daar niet), per blok een metric uit de korte lijst van de catalogus, en per
+// blok "niet voor klant". Geen kleuren, geen grafiektypes, geen titels. Slepen met de native drag-API
+// van de browser: een sleepbibliotheek zou een afhankelijkheid zijn voor één lijst van hooguit twaalf.
+//
+// Opslaan gaat door dezelfde validator als de route (lib/indeling/valideer.ts): wat de editor
+// toestaat, slaat de server ook op, en wat de server weigert, meldt de editor vooraf.
+//
+// De bureaustandaard (fase 5) staat er alleen met het recht indeling:bureau, en niet op een telefoon
+// (sectie 3d). Eerst een proefrun met de telling, dan bevestigen.
+
+import { useState, type DragEvent, type KeyboardEvent } from "react";
+import { ArrowDown, ArrowUp, Eye, EyeOff, GripVertical, Lock, X } from "lucide-react";
+import { SJABLOON_IDS, SJABLOON_LABEL } from "@/lib/benchmark/sjabloon-voorstel";
+import { BLOK_CATALOGUS, MAX_BLOKKEN, METRIC_LABEL, type BlokContext, type BlokMetric, type Weergave } from "@/lib/indeling/catalogus";
+import {
+  beginConcept, conceptAlsIndeling, galerij, haalWeg, isVast, kiesSjabloon, metricsVoorKlant, verplaats, voegToe,
+  zetMetric, zetVoorKlant, zichtbaarVoorKlant, type Concept,
+} from "@/lib/indeling/editor-staat";
+import { voorKlantVan, type BlokInstelling, type DashboardIndeling } from "@/lib/indeling/sjablonen";
+import { valideerIndeling } from "@/lib/indeling/valideer";
+import { proefrunZin, type Proefrun } from "@/lib/indeling/bureaustandaard";
+import { conversieWoorden, type Kanaaltaal } from "@/lib/indeling/kanaaltaal";
+import type { IndelingRechten } from "@/lib/indeling/antwoord";
+
+const MAAT_LABEL = { S: "smal", M: "half", L: "breed" } as const;
+
+function metricNaam(m: BlokMetric, taal: Kanaaltaal): string {
+  if (m === "conversies") return conversieWoorden(taal).conversie;
+  if (m === "cpa") return conversieWoorden(taal).prijs;
+  return METRIC_LABEL[m];
+}
+
+export function IndelingEditor({ clientId, klantNaam, weergave, begin, ouder, context, taal, rechten, onConcept, onSluit, slaOp, onBureauOpgeslagen }: {
+  clientId: string;
+  klantNaam: string;
+  weergave: Weergave;
+  /** Wat er nu staat (zonder het concept). */
+  begin: DashboardIndeling;
+  /** Waar "Terug naar standaard" naartoe gaat: de bureaustandaard, anders de productstandaard. */
+  ouder: DashboardIndeling;
+  context: BlokContext;
+  taal: Kanaaltaal;
+  rechten: IndelingRechten;
+  /** Het live voorbeeld; null = geen concept meer (gesloten). */
+  onConcept: (i: DashboardIndeling | null) => void;
+  onSluit: () => void;
+  slaOp: (sjabloon: DashboardIndeling["sjabloon"], blokken: readonly BlokInstelling[] | null) => Promise<string | null>;
+  onBureauOpgeslagen: () => void;
+}) {
+  const [concept, setConcept] = useState<Concept>(() => beginConcept(begin, weergave));
+  const [bezig, setBezig] = useState(false);
+  const [fout, setFout] = useState<string | null>(null);
+  const [doel, setDoel] = useState<"klant" | "bureau">("klant");
+  const [proef, setProef] = useState<Proefrun | null>(null);
+  const [ookEigen, setOokEigen] = useState(false);
+  const [sleept, setSleept] = useState<number | null>(null);
+
+  // Elke wijziging gaat meteen als voorbeeld naar de pagina, en een eerdere proefrun telt niet meer.
+  const wijzig = (nieuw: Concept) => {
+    setConcept(nieuw);
+    setProef(null);
+    setFout(null);
+    onConcept(conceptAlsIndeling(nieuw));
+  };
+  const sluit = () => { onConcept(null); onSluit(); };
+
+  const indeling = conceptAlsIndeling(concept);
+  const validatie = valideerIndeling(indeling);
+  const inGalerij = galerij(concept, context);
+  const vol = concept.blokken.length >= MAX_BLOKKEN;
+
+  async function opslaan() {
+    if (!validatie.ok) { setFout(validatie.fout); return; }
+    setBezig(true);
+    setFout(null);
+    const melding = await slaOp(validatie.indeling.sjabloon, validatie.indeling.blokken);
+    setBezig(false);
+    if (melding) { setFout(melding); return; }
+    sluit();
+  }
+
+  async function terugNaarStandaard() {
+    setBezig(true);
+    setFout(null);
+    // De keuze van de klant vervalt: een nieuwe versie met het sjabloon van wat erboven geldt en
+    // blokken null. Met dat sjabloon volgt hij ook de blokken van de bureaustandaard (kiesIndeling).
+    const melding = await slaOp(ouder.sjabloon, null);
+    setBezig(false);
+    if (melding) { setFout(melding); return; }
+    sluit();
+  }
+
+  async function bureau(alsProef: boolean) {
+    if (!validatie.ok) { setFout(validatie.fout); return; }
+    setBezig(true);
+    setFout(null);
+    try {
+      const res = await fetch("/api/indeling/bureau", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ clientId, sjabloon: validatie.indeling.sjabloon, blokken: validatie.indeling.blokken, proef: alsProef, ookEigen }),
+      }).catch(() => null);
+      const data = (await res?.json().catch(() => null)) as (Proefrun & { error?: string }) | null;
+      if (!res || !res.ok) { setFout(data?.error ?? (res ? `Mislukt (${res.status})` : "Geen verbinding.")); return; }
+      if (alsProef) { setProef(data); return; }
+      onBureauOpgeslagen();
+      sluit();
+    } finally {
+      setBezig(false);
+    }
+  }
+
+  // Slepen: alleen de volgorde; de knoppen doen hetzelfde voor wie niet kan slepen.
+  const sleepStart = (i: number) => (e: DragEvent) => { setSleept(i); e.dataTransfer.effectAllowed = "move"; };
+  const sleepOver = (e: DragEvent) => { e.preventDefault(); e.dataTransfer.dropEffect = "move"; };
+  const laatVallen = (i: number) => (e: DragEvent) => {
+    e.preventDefault();
+    if (sleept !== null) wijzig(verplaats(concept, sleept, i));
+    setSleept(null);
+  };
+  const toets = (e: KeyboardEvent) => { if (e.key === "Escape") sluit(); };
+
+  return (
+    <aside
+      data-indeling-editor
+      aria-label="Indeling aanpassen"
+      onKeyDown={toets}
+      className="fixed inset-y-0 right-0 z-50 flex w-full flex-col border-l border-border bg-card shadow-xl sm:w-[440px]"
+    >
+      <div className="flex items-center gap-2 border-b border-border px-4 py-3">
+        <h2 className="min-w-0 grow truncate text-title font-semibold text-brand-gray">Aanpassen · {klantNaam} · Overzicht</h2>
+        <button type="button" onClick={sluit} aria-label="Sluiten" className="rounded p-1 text-muted-foreground hover:text-brand-gray">
+          <X className="h-4 w-4" aria-hidden />
+        </button>
+      </div>
+
+      <div className="min-h-0 grow space-y-4 overflow-y-auto px-4 py-3">
+        <section aria-label="Sjabloon">
+          <p className="mb-1.5 text-micro font-semibold uppercase tracking-wide text-muted-foreground">Sjabloon</p>
+          <div className="flex flex-wrap gap-1.5">
+            {SJABLOON_IDS.map((s) => (
+              <button key={s} type="button" aria-pressed={concept.sjabloon === s && !concept.aangepast}
+                onClick={() => wijzig(kiesSjabloon(s, weergave))}
+                className={`rounded-full border px-2.5 py-1 text-meta ${concept.sjabloon === s ? "border-brand-blue bg-brand-blue/10 font-medium text-brand-blue-ink" : "border-border text-brand-gray"}`}>
+                {SJABLOON_LABEL[s]}
+              </button>
+            ))}
+          </div>
+          {concept.aangepast && <p className="mt-1 text-micro text-muted-foreground">Eigen indeling op basis van {SJABLOON_LABEL[concept.sjabloon]}.</p>}
+        </section>
+
+        <section aria-label="Blokken">
+          <p className="mb-1.5 text-micro font-semibold uppercase tracking-wide text-muted-foreground">
+            Blokken · {concept.blokken.length} van max. {MAX_BLOKKEN} · {zichtbaarVoorKlant(concept)} voor de klant
+          </p>
+          <ol className="space-y-1.5">
+            {concept.blokken.map((b, i) => {
+              const def = BLOK_CATALOGUS[b.id];
+              const vast = isVast(concept.sjabloon, b.id);
+              const keuzes = metricsVoorKlant(b.id, taal);
+              const voorKlant = voorKlantVan(b);
+              return (
+                <li key={b.id} data-editor-blok={b.id} draggable onDragStart={sleepStart(i)} onDragOver={sleepOver} onDrop={laatVallen(i)}
+                  onDragEnd={() => setSleept(null)}
+                  className={`rounded-lg border border-border px-2 py-1.5 ${sleept === i ? "opacity-50" : ""}`}>
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <GripVertical className="hidden h-4 w-4 shrink-0 cursor-grab text-muted-foreground sm:block" aria-hidden />
+                    <label className="flex min-w-0 grow basis-40 items-center gap-1.5 text-meta text-brand-gray">
+                      <input type="checkbox" checked disabled={vast} onChange={() => wijzig(haalWeg(concept, b.id))}
+                        aria-label={vast ? `${def.naam} kan niet uit de standaard` : `${def.naam} uitzetten`} />
+                      <span className="truncate font-medium">{def.naam}</span>
+                      <span className="shrink-0 text-micro text-muted-foreground">{MAAT_LABEL[def.maat]}</span>
+                      {def.vergrendeld && (
+                        <span title="Draagt de merktekens van de cijfercontrole" className="shrink-0 text-muted-foreground">
+                          <Lock className="h-3.5 w-3.5" aria-label="vergrendeld" />
+                        </span>
+                      )}
+                    </label>
+                    <div className="ml-auto flex items-center gap-1">
+                      <button type="button" aria-label={`${def.naam} omhoog`} disabled={i === 0} onClick={() => wijzig(verplaats(concept, i, i - 1))}
+                        className="rounded p-1 text-muted-foreground hover:text-brand-gray disabled:opacity-30">
+                        <ArrowUp className="h-3.5 w-3.5" aria-hidden />
+                      </button>
+                      <button type="button" aria-label={`${def.naam} omlaag`} disabled={i === concept.blokken.length - 1} onClick={() => wijzig(verplaats(concept, i, i + 1))}
+                        className="rounded p-1 text-muted-foreground hover:text-brand-gray disabled:opacity-30">
+                        <ArrowDown className="h-3.5 w-3.5" aria-hidden />
+                      </button>
+                      <button type="button" aria-pressed={!voorKlant} disabled={vast}
+                        aria-label={voorKlant ? `${def.naam}: verbergen voor de klant` : `${def.naam}: tonen aan de klant`}
+                        title={voorKlant ? "Zichtbaar voor de klant" : "Niet voor klant"}
+                        onClick={() => wijzig(zetVoorKlant(concept, b.id, !voorKlant))}
+                        className={`rounded p-1 disabled:opacity-30 ${voorKlant ? "text-muted-foreground hover:text-brand-gray" : "text-amber-700"}`}>
+                        {voorKlant ? <Eye className="h-3.5 w-3.5" aria-hidden /> : <EyeOff className="h-3.5 w-3.5" aria-hidden />}
+                      </button>
+                    </div>
+                  </div>
+                  {(keuzes.length > 0 || !voorKlant || def.plek[weergave] === "kop") && (
+                    <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 pl-6 text-micro text-muted-foreground">
+                      {keuzes.length > 0 && (
+                        <select value={b.metric ?? ""} aria-label={`Metric van ${def.naam}`}
+                          onChange={(e) => wijzig(zetMetric(concept, b.id, (e.target.value || null) as BlokMetric | null))}
+                          className="rounded border border-border bg-card px-1.5 py-0.5 text-micro text-brand-gray focus:border-brand-blue focus:outline-none">
+                          <option value="">Standaard</option>
+                          {keuzes.map((m) => <option key={m} value={m}>{metricNaam(m, taal)}</option>)}
+                        </select>
+                      )}
+                      {!voorKlant && <span className="text-amber-700">niet voor klant</span>}
+                      {def.plek[weergave] === "kop" && <span>staat bovenaan, in de kop</span>}
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ol>
+        </section>
+
+        {inGalerij.length > 0 && (
+          <section aria-label="Galerij">
+            <p className="mb-1.5 text-micro font-semibold uppercase tracking-wide text-muted-foreground">Erbij uit de galerij</p>
+            <div className="flex flex-wrap gap-1.5">
+              {inGalerij.map((id) => (
+                <button key={id} type="button" disabled={vol} onClick={() => wijzig(voegToe(concept, id))}
+                  className="rounded-lg border border-dashed border-border px-2 py-1 text-meta text-brand-gray hover:border-brand-blue disabled:opacity-40">
+                  + {BLOK_CATALOGUS[id].naam}
+                </button>
+              ))}
+            </div>
+            {vol && <p className="mt-1 text-micro text-muted-foreground">Het maximum van {MAX_BLOKKEN} blokken is bereikt.</p>}
+          </section>
+        )}
+
+        {rechten.bureau && (
+          <fieldset className="hidden space-y-1 sm:block">
+            <legend className="mb-1 text-micro font-semibold uppercase tracking-wide text-muted-foreground">Opslaan</legend>
+            <label className="flex items-center gap-1.5 text-meta text-brand-gray">
+              <input type="radio" name="indeling-doel" checked={doel === "klant"} onChange={() => { setDoel("klant"); setProef(null); }} />
+              Alleen voor {klantNaam}
+            </label>
+            <label className="flex items-center gap-1.5 text-meta text-brand-gray">
+              <input type="radio" name="indeling-doel" checked={doel === "bureau"} onChange={() => { setDoel("bureau"); setProef(null); }} />
+              Als bureaustandaard
+            </label>
+            {doel === "bureau" && (
+              <div className="space-y-1.5 pl-5">
+                <label className="flex items-center gap-1.5 text-meta text-brand-gray">
+                  <input type="checkbox" checked={ookEigen} onChange={(e) => { setOokEigen(e.target.checked); setProef(null); }} />
+                  Ook toepassen op klanten met een eigen indeling
+                </label>
+                {proef && <p data-bureau-proefrun className="rounded-lg border border-border bg-gray-50/70 px-2 py-1.5 text-meta text-brand-gray">Proefrun, nog niets opgeslagen: {proefrunZin(proef, ookEigen)}</p>}
+              </div>
+            )}
+          </fieldset>
+        )}
+
+        {fout && <p role="alert" className="text-meta text-red-600">{fout}</p>}
+        {!fout && !validatie.ok && <p className="text-meta text-amber-700">{validatie.fout}</p>}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2 border-t border-border px-4 py-3">
+        <button type="button" disabled={bezig} onClick={terugNaarStandaard}
+          className="rounded-lg border border-border px-3 py-1.5 text-meta font-medium text-brand-gray disabled:opacity-40">
+          Terug naar standaard
+        </button>
+        <div className="ml-auto flex items-center gap-2">
+          <button type="button" onClick={sluit} className="rounded-lg px-3 py-1.5 text-meta font-medium text-brand-gray">Annuleren</button>
+          {doel === "bureau" && rechten.bureau ? (
+            <button type="button" disabled={bezig || !validatie.ok} onClick={() => bureau(!proef)}
+              className="rounded-lg bg-brand-blue-ink px-3 py-1.5 text-meta font-medium text-white disabled:opacity-40">
+              {bezig ? "Bezig…" : proef ? "Bevestigen" : "Proefrun"}
+            </button>
+          ) : (
+            <button type="button" disabled={bezig || !validatie.ok} onClick={opslaan}
+              className="rounded-lg bg-brand-blue-ink px-3 py-1.5 text-meta font-medium text-white disabled:opacity-40">
+              {bezig ? "Opslaan…" : "Opslaan"}
+            </button>
+          )}
+        </div>
+      </div>
+    </aside>
+  );
+}

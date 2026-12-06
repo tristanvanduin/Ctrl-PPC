@@ -1,0 +1,101 @@
+// De rekenregels van de editor op het Overzicht (fase 4), zonder React: wat er in de lijst staat, wat
+// in de galerij, wat er weg mag en wat er opgeslagen wordt. De component (components/dashboard/
+// indeling-editor.tsx) tekent alleen; zo zijn de regels te toetsen zonder iets te mounten.
+
+import { BLOK_CATALOGUS, BLOK_IDS, MAX_BLOKKEN, OMZET_METRICS, blokkenMetData, kiesbareMetrics, type BlokContext, type BlokId, type BlokMetric, type Weergave } from "./catalogus";
+import { instellingenVanIndeling, sjabloonBlokken, voorKlantVan, type BlokInstelling, type DashboardIndeling } from "./sjablonen";
+import { VERGRENDELD_IN_STANDAARD } from "./valideer";
+import type { SjabloonId } from "@/lib/benchmark/sjabloon-voorstel";
+import type { Kanaaltaal } from "./kanaaltaal";
+
+export interface Concept {
+  sjabloon: SjabloonId;
+  blokken: BlokInstelling[];
+  /** Afwijkend van het sjabloon. Zo niet, dan slaat de editor alleen de sjabloonkeuze op (blokken null). */
+  aangepast: boolean;
+}
+
+/** Het concept waarmee de editor opent: wat er nu staat. */
+export function beginConcept(i: DashboardIndeling, weergave: Weergave): Concept {
+  return { sjabloon: i.sjabloon, blokken: instellingenVanIndeling(i, weergave), aangepast: i.blokken !== null };
+}
+
+/** Een sjabloonchip: de lijst van dat sjabloon, zonder eigen afwijkingen. */
+export function kiesSjabloon(sjabloon: SjabloonId, weergave: Weergave): Concept {
+  return { sjabloon, blokken: sjabloonBlokken(sjabloon, weergave).map((id) => ({ id })), aangepast: false };
+}
+
+/** De indeling die het concept is: wat het Overzicht als voorbeeld toont en wat opgeslagen wordt. */
+export function conceptAlsIndeling(c: Concept): DashboardIndeling {
+  return { sjabloon: c.sjabloon, blokken: c.aangepast ? c.blokken.map((b) => ({ ...b })) : null };
+}
+
+/** Mag dit blok niet weg (en niet verborgen) in dit sjabloon? De merktekens van de cijfercontrole. */
+export function isVast(sjabloon: SjabloonId, id: BlokId): boolean {
+  return sjabloon === "standaard" && VERGRENDELD_IN_STANDAARD.includes(id);
+}
+
+/** Verplaats een blok; buiten de lijst doet niets. Voor slepen en voor de knoppen omhoog en omlaag. */
+export function verplaats(c: Concept, van: number, naar: number): Concept {
+  if (van === naar || van < 0 || naar < 0 || van >= c.blokken.length || naar >= c.blokken.length) return c;
+  const lijst = [...c.blokken];
+  const [b] = lijst.splice(van, 1);
+  lijst.splice(naar, 0, b);
+  return { ...c, blokken: lijst, aangepast: true };
+}
+
+export function haalWeg(c: Concept, id: BlokId): Concept {
+  if (isVast(c.sjabloon, id)) return c;
+  return { ...c, blokken: c.blokken.filter((b) => b.id !== id), aangepast: true };
+}
+
+export function voegToe(c: Concept, id: BlokId): Concept {
+  if (c.blokken.some((b) => b.id === id) || c.blokken.length >= MAX_BLOKKEN) return c;
+  return { ...c, blokken: [...c.blokken, { id }], aangepast: true };
+}
+
+/** Het oog: zichtbaar voor de klant of niet. Een vast blok blijft zichtbaar. */
+export function zetVoorKlant(c: Concept, id: BlokId, voorKlant: boolean): Concept {
+  if (isVast(c.sjabloon, id) && !voorKlant) return c;
+  return { ...c, blokken: c.blokken.map((b) => (b.id === id ? { ...b, voorKlant } : b)), aangepast: true };
+}
+
+/** Een metric kiezen; null = de standaard van het blok. Alleen uit de lijst van de catalogus. */
+export function zetMetric(c: Concept, id: BlokId, metric: BlokMetric | null): Concept {
+  if (metric !== null && !kiesbareMetrics(id).includes(metric)) return c;
+  return {
+    ...c,
+    aangepast: true,
+    blokken: c.blokken.map((b) => {
+      if (b.id !== id) return b;
+      const nieuw: BlokInstelling = { id: b.id };
+      if (b.voorKlant !== undefined) nieuw.voorKlant = b.voorKlant;
+      if (metric) nieuw.metric = metric;
+      return nieuw;
+    }),
+  };
+}
+
+/** De metrics die de editor bij dit blok aanbiedt: zonder omzet en ROAS bij een klant zonder omzet. */
+export function metricsVoorKlant(id: BlokId, taal: Kanaaltaal): BlokMetric[] {
+  return kiesbareMetrics(id).filter((m) => taal === "omzet" || !OMZET_METRICS.includes(m));
+}
+
+/**
+ * De galerij: de blokken die er nog niet in staan en die bij deze klant iets kunnen tonen. Een blok
+ * dat hier niet kan (een kanaal dat de klant niet heeft, Markten bij alleen Microsoft) staat er niet,
+ * ook niet grijs (ontwerp sectie 3e).
+ */
+export function galerij(c: Concept, context: BlokContext): BlokId[] {
+  const erin = new Set(c.blokken.map((b) => b.id));
+  return blokkenMetData(BLOK_IDS.filter((id) => !erin.has(id)), context);
+}
+
+/** Het aantal blokken dat de klant (de viewer) ziet. */
+export function zichtbaarVoorKlant(c: Concept): number {
+  return c.blokken.filter(voorKlantVan).length;
+}
+
+export function naamVan(id: BlokId): string {
+  return BLOK_CATALOGUS[id].naam;
+}

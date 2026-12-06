@@ -28,8 +28,9 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { isSjabloonId, type SjabloonId } from "@/lib/benchmark/sjabloon-voorstel";
-import { isBlokId, type BlokId } from "./catalogus";
-import { leesIndeling } from "./valideer";
+import { isBlokId } from "./catalogus";
+import type { BlokInstelling } from "./sjablonen";
+import { blokIdVan, leesIndeling } from "./valideer";
 
 export const KEUZE_VOORVOEGSEL = "dashboard_sjabloon:";
 export const INDELING_TABEL = "dashboard_indelingen";
@@ -42,8 +43,8 @@ export interface OpgeslagenKeuze {
   sjabloon: SjabloonId;
   /** ISO-tijdstip van de keuze. */
   gekozenOp: string | null;
-  /** Eigen blokken (fase 4); null = het sjabloon volgen. In app_settings altijd null. */
-  blokken: readonly BlokId[] | null;
+  /** Eigen blokken (fase 4), in de objectvorm; null = het sjabloon volgen. In app_settings altijd null. */
+  blokken: readonly BlokInstelling[] | null;
   /** Waar hij vandaan kwam: voor de proefrun en de foutzoeker, niet voor de weergave. */
   bron: "tabel" | "app_settings";
 }
@@ -137,7 +138,8 @@ function keuzeUitTabelRij(r: TabelRij): OpgeslagenKeuze | null {
  */
 export function rijTeltAlsKeuze(r: { sjabloon: unknown; blokken: unknown }): boolean {
   if (!leesIndeling(r.sjabloon, r.blokken)) return false;
-  if (Array.isArray(r.blokken) && r.blokken.length > 0 && !r.blokken.some(isBlokId)) return false;
+  // Beide vormen van een blok (lib/indeling/valideer.ts): een id als tekst, of een object met een id.
+  if (Array.isArray(r.blokken) && r.blokken.length > 0 && !r.blokken.some((b) => isBlokId(blokIdVan(b)))) return false;
   return true;
 }
 
@@ -242,8 +244,8 @@ export async function leesBureaustandaarden(db: SupabaseClient, agencyIds: reado
 export interface TeSchrijven {
   clientId: string;
   sjabloon: SjabloonId;
-  /** Eigen blokken, al door valideerIndeling; null = het sjabloon volgen. */
-  blokken?: readonly BlokId[] | null;
+  /** Eigen blokken, al door valideerIndeling (de objectvorm); null = het sjabloon volgen. */
+  blokken?: readonly BlokInstelling[] | null;
 }
 
 /**
@@ -286,7 +288,7 @@ export async function schrijfKeuzes(
       client_id: k.clientId,
       tab: INDELING_TAB,
       sjabloon: k.sjabloon,
-      blokken: k.blokken && k.blokken.length > 0 ? [...k.blokken] : null,
+      blokken: k.blokken && k.blokken.length > 0 ? k.blokken.map((b) => ({ ...b })) : null,
       aangemaakt_door: ctx.door,
     })));
     // Teruggedraaid sinds hij gezien werd: er is niets geschreven, dus opnieuw zonder tabel. Dat
@@ -298,5 +300,29 @@ export async function schrijfKeuzes(
     const { error } = await db.from("app_settings").upsert(inInstellingen.map((k) => keuzeRij(k.clientId, k.sjabloon, nu)), { onConflict: "key" });
     if (error) return { soort: "opslag", melding: error.message };
   }
+  return null;
+}
+
+/**
+ * De bureaustandaard opslaan (fase 5): een nieuwe versie met client_id null, alleen toevoegen. Zonder
+ * de tabel kan het niet (app_settings kent geen bureaustandaard): een weigering, geen serverfout.
+ */
+export async function schrijfBureaustandaard(
+  db: SupabaseClient,
+  st: { agencyId: string; sjabloon: SjabloonId; blokken: readonly BlokInstelling[] | null; door: string | null },
+): Promise<SchrijfFout | null> {
+  let metTabel: boolean;
+  try { metTabel = await indelingTabelBestaat(db); } catch (e) { return { soort: "opslag", melding: (e as Error).message }; }
+  if (!metTabel) return { soort: "kan_niet", melding: "een bureaustandaard vraagt de tabel dashboard_indelingen (migratie 119), en die is er nog niet" };
+  const { error } = await db.from(INDELING_TABEL).insert({
+    agency_id: st.agencyId,
+    client_id: null,
+    tab: INDELING_TAB,
+    sjabloon: st.sjabloon,
+    blokken: st.blokken && st.blokken.length > 0 ? st.blokken.map((b) => ({ ...b })) : null,
+    aangemaakt_door: st.door,
+  });
+  if (error && ontbreektTabel(error)) { tabelVerdwenen(); return { soort: "kan_niet", melding: "de tabel dashboard_indelingen is er niet (meer)" }; }
+  if (error) return { soort: "opslag", melding: error.message };
   return null;
 }

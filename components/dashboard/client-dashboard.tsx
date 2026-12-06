@@ -75,8 +75,13 @@ import { PeriodSummary } from "./period-summary";
 import { SjabloonVoorstelbalk } from "./sjabloon-voorstelbalk";
 import { useIndeling } from "@/lib/indeling/use-indeling";
 import { INDELING_PARAM, indelingUitUrl } from "@/lib/indeling/indeling-url";
-import { blokkenVanIndeling, isStandaardOpmaak, kiesIndeling } from "@/lib/indeling/sjablonen";
-import { rasterBlokken } from "@/lib/indeling/catalogus";
+import { blokkenVanIndeling, instellingenVanIndeling, isStandaardOpmaak, kiesIndeling, PRODUCTSTANDAARD, type DashboardIndeling } from "@/lib/indeling/sjablonen";
+import { metricsAlsTekst, rasterBlokken } from "@/lib/indeling/catalogus";
+import { voorKijker } from "@/lib/indeling/kijker";
+import type { IndelingAntwoord } from "@/lib/indeling/antwoord";
+import { EDITOR_PARAM, editorUitUrl } from "@/lib/indeling/indeling-url";
+import { IndelingBalk } from "./indeling-balk";
+import { IndelingEditor } from "./indeling-editor";
 import { useAccess } from "@/lib/auth/use-access";
 import { GeenBeursfilter } from "./geen-beursfilter";
 import { overzichtBeursmelding } from "@/lib/overzicht/beursfilter";
@@ -292,7 +297,7 @@ function DashboardPeriodPicker({ jaarlijkseEditie, klaar, snelVanafTablet = fals
   );
 }
 
-export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVanServer = null, blendedVanServer = null, instellingenVanServer = null, googleVanServer = null, periodeVanServer = null, vandaagVanServer = null }: {
+export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVanServer = null, blendedVanServer = null, instellingenVanServer = null, googleVanServer = null, periodeVanServer = null, vandaagVanServer = null, indelingVanServer = null }: {
   client: Client;
   /** De weergave zoals de server hem in de cookie las (lib/weergave.ts), zodat de eerste render al
    *  de gekozen kop toont in plaats van eerst de vertrouwde en dan de nieuwe. */
@@ -313,6 +318,9 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
   periodeVanServer?: PeriodeKeuzeMetDag | null;
   /** Vandaag volgens de server: de kerncijfers uit het zaad rekenen in de browser met dezelfde dag. */
   vandaagVanServer?: string | null;
+  /** De indeling van deze klant zoals de server hem las (lib/indeling/indeling-server.ts), zodat het
+   *  Overzicht niet eerst Standaard toont en dan omspringt. Null: de browser vraagt hem zelf. */
+  indelingVanServer?: IndelingAntwoord | null;
 }) {
   // Het zaad klaarleggen VOOR de hooks hieronder hun eerste verzoek doen (dat gebeurt in een
   // effect, dus na deze render). Tijdens het renderen en niet in een effect: de effecten van de
@@ -469,6 +477,7 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
     google: { data: clientData.data, laadt: clientData.loading },
     blended: { data: blendedStand.data, laadt: blendedStand.loading },
     perKanaal: blendedStand.perKanaal,
+    beginwaarde: indelingVanServer,
   });
   const toegang = useAccess();
   // De voorstelbalk alleen voor wie mag kiezen; een meekijker nooit (zie sjabloon-voorstelbalk.tsx).
@@ -512,15 +521,39 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
   // Standaard tekent alles precies wat het tekende (isStandaardOpmaak); anders krijgt de bovenkant te
   // horen of de grafiek en het logboek erin staan, en CrossChannelView welke rasterblokken.
   const indelingParam = searchParams.get(INDELING_PARAM);
-  const dashboardIndeling = useMemo(
-    () => kiesIndeling({ url: indelingUitUrl(indelingParam), keuze: indeling.klantIndeling, bureau: indeling.bureauIndeling }).indeling,
+  // De editor (fase 4): zolang hij open staat, toont het Overzicht het concept als live voorbeeld; dat
+  // gaat voor alles, ook voor ?indeling=. Met ?editor=open opent hij meteen (de rookproef en de
+  // kaartoverloop openen zo het paneel), maar alleen voor wie mag aanpassen.
+  const [editorOpen, setEditorOpen] = useState(() => editorUitUrl(searchParams.get(EDITOR_PARAM)));
+  const [concept, setConcept] = useState<DashboardIndeling | null>(null);
+  // "Niet voor klant": de server liet die blokken voor een viewer al weg (lib/indeling/kijker.ts).
+  // Hier nog eens, voor wat de server niet uitlevert: de productstandaard en ?indeling=.
+  const kijker = indeling.kijker || toegang.role === "viewer";
+  const geldendeIndeling = useMemo(
+    () => kiesIndeling({ url: null, keuze: indeling.klantIndeling, bureau: indeling.bureauIndeling }),
+    [indeling.klantIndeling, indeling.bureauIndeling],
+  );
+  const getoond = useMemo(
+    () => kiesIndeling({ url: indelingUitUrl(indelingParam), keuze: indeling.klantIndeling, bureau: indeling.bureauIndeling }),
     [indelingParam, indeling.klantIndeling, indeling.bureauIndeling],
   );
+  const dashboardIndeling = useMemo(() => {
+    const gekozen = concept ?? getoond.indeling;
+    return kijker ? voorKijker(gekozen) : gekozen;
+  }, [concept, getoond, kijker]);
   const standaardOpmaak = isStandaardOpmaak(dashboardIndeling);
   const indelingWeergave = nieuweWeergave ? "nieuw" : "oud";
   const indelingBlokken = blokkenVanIndeling(dashboardIndeling, indelingWeergave);
   // Een tekst en geen lijst: CrossChannelView staat in memo.
   const rasterTekst = standaardOpmaak ? null : rasterBlokken(indelingBlokken, indelingWeergave).join(",");
+  const metricsTekst = standaardOpmaak ? null : metricsAlsTekst(instellingenVanIndeling(dashboardIndeling, indelingWeergave));
+  // De knop Aanpassen: Growth+ en settings:write (de server zegt het in rechten.eigen), en alleen op
+  // "Alle kanalen" (de kanaaltabbladen zijn vast, ontwerp sectie 5). Zonder die rechten: niets, ook
+  // geen uitgegrijsde knop; dat eigen indelingen bij Growth horen, staat in het beheer.
+  const magAanpassen = indeling.rechten.eigen && !kijker;
+  const aanpasbalk = channel === "blended" && magAanpassen && (
+    <IndelingBalk indeling={concept ?? getoond.indeling} bron={concept ? "concept" : getoond.bron} open={editorOpen} onOpen={() => setEditorOpen(true)} />
+  );
   const kopMetGrafiek = standaardOpmaak || channel !== "blended" || indelingBlokken.includes("maandtrend");
   const kopMetLogboek = standaardOpmaak || channel !== "blended" || indelingBlokken.includes("logboek");
   // En het adres zelf rechtzetten als er iets staat wat niet kan (een onbekend kanaal, een kanaal
@@ -896,6 +929,7 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
             />
           )}
           {activeTab === "dashboard" && voorstelbalk}
+          {activeTab === "dashboard" && aanpasbalk}
           {/* Dezelfde regel als in de vertrouwde weergave: de tegels lezen het account, niet de beurs. */}
           {!clientData.error && <GeenBeursfilter geo={geoClone} tekst={beursmelding?.tekst ?? null} />}
           {bronrij}
@@ -939,6 +973,7 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
         </div>
       )}
       {activeTab === "dashboard" && voorstelbalk}
+      {activeTab === "dashboard" && aanpasbalk}
 
         </>
       )}
@@ -986,7 +1021,7 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
               {kanaalOnder === "linkedin" && <LinkedInView clientId={client.id} geoClone={geoClone} edition={upcomingEdition} meerdereKanalen={(kanalen?.length ?? 0) > 1} nieuw={nieuweWeergave} />}
               {kanaalOnder === "microsoft" && <MicrosoftView clientId={client.id} geoClone={geoClone} edition={upcomingEdition} meerdereKanalen={(kanalen?.length ?? 0) > 1} nieuw={nieuweWeergave} />}
               {kanaalOnder === "blended" && <CrossChannelView clientId={client.id} kanalen={kanalen ?? GEEN_KANALEN} edition={upcomingEdition} nieuw={nieuweWeergave} googleData={nieuweWeergave ? clientData.data : null}
-                blokken={rasterTekst} geoClone={geoClone} onBeoordeel={naarBeoordelen} onKies={setChannel} />}
+                blokken={rasterTekst} metrics={metricsTekst} geoClone={geoClone} onBeoordeel={naarBeoordelen} onKies={setChannel} />}
               {kanaalOnder === "google" && (
                 <GoogleView
                   clientId={client.id}
@@ -1205,6 +1240,31 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
           de klant en niet over het tabblad waar je toevallig staat, en de drawer haalt zijn eigen
           context server-side op. Rendert niets als het bureau geen tenminste growth-licentie heeft. */}
       <ChatDrawer clientId={client.id} klantnaam={client.name} />
+      {/* De editor van de indeling (fase 4): alleen op "Alle kanalen" van het Overzicht, en alleen
+          voor wie mag aanpassen. De galerij kent wat de klant KAN tonen: de kanalen, de maandrijen en
+          een beurs. Een doel dat nog niet is ingevuld, is tijdelijk leeg en staat er wel in (sectie 3e). */}
+      {editorOpen && magAanpassen && activeTab === "dashboard" && channel === "blended" && (
+        <IndelingEditor
+          clientId={client.id}
+          klantNaam="deze klant"
+          weergave={indelingWeergave}
+          begin={geldendeIndeling.indeling}
+          ouder={indeling.bureauIndeling ?? PRODUCTSTANDAARD}
+          context={{
+            kanalen: kanalen ?? [],
+            maandRijen: blendedStand.perKanaal !== null,
+            jaarData: !!blendedStand.data,
+            aankomendeBeurs: !!upcomingEdition,
+            doelIngevoerd: true,
+          }}
+          taal={indeling.taal}
+          rechten={indeling.rechten}
+          onConcept={setConcept}
+          onSluit={() => setEditorOpen(false)}
+          slaOp={indeling.slaOp}
+          onBureauOpgeslagen={indeling.herlees}
+        />
+      )}
     </div>
     </BrandThemeProvider>
     </PeriodProvider>

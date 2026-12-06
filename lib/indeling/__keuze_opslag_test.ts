@@ -41,7 +41,7 @@ async function main(): Promise<void> {
     check("de keuze uit app_settings, zonder fout", !error && keuzes.get("k1")?.sjabloon === "lokaal" && keuzes.get("k1")?.bron === "app_settings" && !keuzes.has("k2"), JSON.stringify([...keuzes]));
     check("schrijven gaat naar app_settings", (await schrijfKeuzes(als(db), [{ clientId: "k2", sjabloon: "beurs" }], { bureauVan, door: "u1" })) === null
       && (db.tables.app_settings ?? []).some((r) => r.key === "dashboard_sjabloon:k2"));
-    const fout = await schrijfKeuzes(als(db), [{ clientId: "k1", sjabloon: "lokaal", blokken: ["pacing"] }], { bureauVan, door: "u1" });
+    const fout = await schrijfKeuzes(als(db), [{ clientId: "k1", sjabloon: "lokaal", blokken: [{ id: "pacing" }] }], { bureauVan, door: "u1" });
     check("eigen blokken zonder de tabel: een weigering (kan_niet, de route geeft 409), niets geschreven",
       fout?.soort === "kan_niet" && /migratie 119/.test(fout.melding) && (db.tables.app_settings ?? []).length === 2, JSON.stringify(fout));
     const bureau = await leesBureaustandaarden(als(db), ["b1"]);
@@ -63,7 +63,7 @@ async function main(): Promise<void> {
     check("de tabel bestaat", await indelingTabelBestaat(als(db)));
     const { keuzes } = await leesKeuzes(als(db), ["k1", "k2", "k3"]);
     const k1 = keuzes.get("k1");
-    check("k1: de hoogste versie uit de tabel gaat voor app_settings", k1?.sjabloon === "lokaal" && k1.bron === "tabel" && k1.blokken?.join() === "pacing", JSON.stringify(k1));
+    check("k1: de hoogste versie uit de tabel gaat voor app_settings", k1?.sjabloon === "lokaal" && k1.bron === "tabel" && k1.blokken?.map((b) => b.id).join() === "pacing", JSON.stringify(k1));
     check("k2: nog geen rij in de tabel, dus de keuze uit app_settings blijft gelden", keuzes.get("k2")?.sjabloon === "beurs" && keuzes.get("k2")?.bron === "app_settings");
     check("k3: niets", !keuzes.has("k3"));
     const bureau = await leesBureaustandaarden(als(db), ["b1", "b2"]);
@@ -77,7 +77,7 @@ async function main(): Promise<void> {
     check("de oude rijen blijven staan (alleen toevoegen)", db.tables[INDELING_TABEL].filter((r) => r.client_id === "k1").length === 2);
     check("geen versie meegestuurd: die geeft de database", !("versie" in nieuw[0]));
     check("een klant zonder bureau blijft in app_settings", (db.tables.app_settings ?? []).some((r) => r.key === "dashboard_sjabloon:los"));
-    const losBlokken = await schrijfKeuzes(als(db), [{ clientId: "los", sjabloon: "lokaal", blokken: ["pacing"] }], { bureauVan, door: null });
+    const losBlokken = await schrijfKeuzes(als(db), [{ clientId: "los", sjabloon: "lokaal", blokken: [{ id: "pacing" }] }], { bureauVan, door: null });
     check("eigen blokken bij een klant zonder bureau: een weigering", losBlokken?.soort === "kan_niet" && /geen bureau/.test(losBlokken.melding));
   }
 
@@ -125,8 +125,11 @@ async function main(): Promise<void> {
     check("verhuisde klant: de rij van het oude bureau telt niet, dan app_settings", keuzes.get("k1")?.sjabloon === "ecommerce" && keuzes.get("k1")?.bron === "app_settings", JSON.stringify(keuzes.get("k1")));
     check("klant in twee bureaus: de rij onder kiesBureau (b3), ook al heeft b9 een hogere versie", keuzes.get("k3")?.sjabloon === "lokaal", JSON.stringify(keuzes.get("k3")));
     const route = readFileSync(join(__dirname, "..", "..", "app/api/indeling/sjabloon/route.ts"), "utf8");
+    // De GET leest sinds fase 4 via bouwIndelingAntwoord (ook voor de klantpagina zelf).
+    const server = readFileSync(join(__dirname, "indeling-server.ts"), "utf8");
     check("de route kiest het bureau in GET en POST met kiesBureau, niet met limit(1)",
-      (route.match(/kiesBureau\(/g) ?? []).length >= 2 && !/limit\(1\)/.test(route) && /bureausVanKlanten\(db, \[clientId\]\)/.test(route));
+      /kiesBureau\(/.test(route) && /bouwIndelingAntwoord\(db, clientId/.test(route) && /kiesBureau\(/.test(server)
+      && !/limit\(1\)/.test(route + server) && /bureausVanKlanten\(db, \[clientId\]\)/.test(server));
     check("de route geeft een weigering uit de opslag als 409, niet als 500",
       /fout\?\.soort === "kan_niet"\) return Response\.json\(\{ error: fout\.melding \}, \{ status: 409 \}\)/.test(route));
   }
