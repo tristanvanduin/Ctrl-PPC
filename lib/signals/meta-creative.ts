@@ -77,7 +77,8 @@ function grootsteDagFrequentie(items: { dailyFrequency?: number | null }[]): num
 }
 
 
-function isBelowAverage(rank: string | null | undefined): boolean {
+// Ook gebruikt door de creative-tabel van de Meta-weekly (lib/analysis/meta-creative-tabel.ts).
+export function isBelowAverage(rank: string | null | undefined): boolean {
   return typeof rank === "string" && rank.trim().toUpperCase().startsWith("BELOW_AVERAGE");
 }
 
