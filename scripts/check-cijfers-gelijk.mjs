@@ -73,6 +73,13 @@ const KLANT = process.env.DEMO_CLIENT ?? "demo-greentech";
 const CHROOM = process.env.CHROMIUM ?? "/opt/pw-browsers/chromium";
 const WACHT = Number(process.env.WACHT_MS ?? 8000);
 const VENSTER = "last_12m";
+/**
+ * Elke klantpagina met de STANDAARDindeling (lib/indeling/indeling-url.ts). De indeling van de klant
+ * komt anders uit de opslag: een "Gebruiken" in de voorstelbalk van de demo liet het Overzicht dan
+ * een ander sjabloon tonen, met andere blokken, en deze controle las stil een andere pagina. Met de
+ * standaard staan de tegels, de kaarten en de merktekens waar ze altijd stonden.
+ */
+export const INDELING = "indeling=standaard";
 
 /** De 1e t/m de 20e van de vorige maand, als waarde voor ?periode= (3c in de kop). */
 export function dagVenster(vandaag = new Date()) {
@@ -332,14 +339,14 @@ async function lees(p, url, knoppen = [], wachtOp = []) {
 async function draai(browser) {
   const ctx = await browser.newContext({ viewport: { width: 1600, height: 1000 } });
   const p = await ctx.newPage();
-  const klant = (weergave) => `${BASIS}/client/${KLANT}?demo=1&weergave=${weergave}&periode=${VENSTER}`;
+  const klant = (weergave) => `${BASIS}/client/${KLANT}?demo=1&weergave=${weergave}&periode=${VENSTER}&${INDELING}`;
   const gelezen = {
     oud: await lees(p, klant("oud")),
     nieuw: await lees(p, klant("nieuw")),
     // De kanaaltotalen en de campagnetabellen laden elk hun eigen data: wacht op allebei.
     campagnes: await lees(p, klant("nieuw"), [/^Prestaties$/, /^Campagnes$/], ["[data-cijfer^='kanaaltotaal-']", "[data-cijfer^='campagnes-totaal-']"]),
     // Dezelfde pagina over een periode per dag (3c): de kanaalrijen per dag tegen de campagnetabellen.
-    campagnesDag: await lees(p, `${BASIS}/client/${KLANT}?demo=1&weergave=nieuw&periode=${DAGVENSTER}`, [/^Prestaties$/, /^Campagnes$/], ["[data-cijfer^='kanaalrij-']", "[data-cijfer^='campagnes-totaal-']"]),
+    campagnesDag: await lees(p, `${BASIS}/client/${KLANT}?demo=1&weergave=nieuw&periode=${DAGVENSTER}&${INDELING}`, [/^Prestaties$/, /^Campagnes$/], ["[data-cijfer^='kanaalrij-']", "[data-cijfer^='campagnes-totaal-']"]),
     prognose: await lees(p, klant("oud"), [/^Prestaties$/, /^Prognose$/], "[data-cijfer='jaardoel']"),
   };
   // Doelen rekent eerst op Google en schakelt over op Alle kanalen zodra die geladen is: wacht op een

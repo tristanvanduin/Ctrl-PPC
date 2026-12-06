@@ -31,6 +31,7 @@
 // betekenisloos en faalt dit script alsnog.
 
 import { chromium } from "playwright-core";
+import { INDELING_PROEFPAGINAS } from "./indeling-proefpaginas.mjs";
 
 const BASIS = process.env.BASIS_URL ?? "http://localhost:3190";
 const KLANT = process.env.DEMO_CLIENT ?? "demo-greentech";
@@ -110,6 +111,8 @@ const DETECTOR = () => {
 };
 
 const KLANT_URL = `${BASIS}/client/${KLANT}?demo=1`;
+// Het Overzicht per indeling: elk blok in een rastercel met automatische hoogte (indeling-raster.tsx),
+// en hier de proef dat er niets uit zijn kaart steekt.
 
 /** Naam, url, en de knoppen die je moet indrukken om er te komen. */
 const SCHERMEN = [
@@ -129,6 +132,11 @@ const SCHERMEN = [
   ["portfolio", `${BASIS}/portfolio?demo=1`, []],
   ["app-instellingen", `${BASIS}/settings?demo=1`, []],
   ["beheer", `${BASIS}/admin?demo=1`, []],
+  // In BEIDE weergaven: zonder &weergave= opent de pagina de standaardweergave (oud), en dan liepen
+  // het raster met de compacte vormen en de bovenkant zonder grafiek of logboek (de nieuwe weergave)
+  // nooit door deze controle, terwijl de lijst wel "elke indeling" beloofde.
+  ...["oud", "nieuw"].flatMap((weergave) => INDELING_PROEFPAGINAS.map(([naam, waarde]) =>
+    [`overzicht ${weergave} indeling ${naam}`, `${KLANT_URL}&weergave=${weergave}&indeling=${encodeURIComponent(waarde)}`, []])),
 ];
 
 async function ga(p, url, klikken) {

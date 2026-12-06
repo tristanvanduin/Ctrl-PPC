@@ -74,6 +74,9 @@ import { PeriodeKiezer } from "./periode-kiezer";
 import { PeriodSummary } from "./period-summary";
 import { SjabloonVoorstelbalk } from "./sjabloon-voorstelbalk";
 import { useIndeling } from "@/lib/indeling/use-indeling";
+import { INDELING_PARAM, indelingUitUrl } from "@/lib/indeling/indeling-url";
+import { blokkenVanIndeling, isStandaardOpmaak, kiesIndeling } from "@/lib/indeling/sjablonen";
+import { rasterBlokken } from "@/lib/indeling/catalogus";
 import { useAccess } from "@/lib/auth/use-access";
 import { GeenBeursfilter } from "./geen-beursfilter";
 import { overzichtBeursmelding } from "@/lib/overzicht/beursfilter";
@@ -500,6 +503,26 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
   const kanaalUitgesteld = useDeferredValue(channel);
   const kanaalOnder: Channel = nieuweWeergave ? kanaalUitgesteld : channel;
   const onderLooptAchter = kanaalOnder !== channel;
+
+  // ── De indeling van het Overzicht (dashboard-indelingen fase 3) ─────────────────────────────────
+  // ?indeling= gaat voor (de poorten openen zo een vaste indeling, lib/indeling/indeling-url.ts), dan
+  // de keuze van de klant, dan de bureaustandaard, dan Standaard; NIET het voorstel (kiesIndeling).
+  // Alleen "Alle kanalen" is in te delen: de kanaaltabbladen blijven vast (ontwerp sectie 5), en een
+  // klant met één kanaal heeft geen "Alle kanalen" en ziet dus altijd zijn kanaaltabblad. Met
+  // Standaard tekent alles precies wat het tekende (isStandaardOpmaak); anders krijgt de bovenkant te
+  // horen of de grafiek en het logboek erin staan, en CrossChannelView welke rasterblokken.
+  const indelingParam = searchParams.get(INDELING_PARAM);
+  const dashboardIndeling = useMemo(
+    () => kiesIndeling({ url: indelingUitUrl(indelingParam), keuze: indeling.klantIndeling, bureau: indeling.bureauIndeling }).indeling,
+    [indelingParam, indeling.klantIndeling, indeling.bureauIndeling],
+  );
+  const standaardOpmaak = isStandaardOpmaak(dashboardIndeling);
+  const indelingWeergave = nieuweWeergave ? "nieuw" : "oud";
+  const indelingBlokken = blokkenVanIndeling(dashboardIndeling, indelingWeergave);
+  // Een tekst en geen lijst: CrossChannelView staat in memo.
+  const rasterTekst = standaardOpmaak ? null : rasterBlokken(indelingBlokken, indelingWeergave).join(",");
+  const kopMetGrafiek = standaardOpmaak || channel !== "blended" || indelingBlokken.includes("maandtrend");
+  const kopMetLogboek = standaardOpmaak || channel !== "blended" || indelingBlokken.includes("logboek");
   // En het adres zelf rechtzetten als er iets staat wat niet kan (een onbekend kanaal, een kanaal
   // dat deze klant niet heeft, of een kanaal bij een klant zonder kiezer): dan staat er geen adres
   // boven dat iets anders beweert dan het scherm. Alleen weghalen, nooit toevoegen, en als
@@ -868,6 +891,8 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
               bandZaad={bandZaad}
               taal={indeling.taal}
               reserveerKaarten={reserveerKaartenrij({ kanalenBekend: kanalen !== null, geheugen: balkGeheugen, nieuw: true, meerdereVerwacht: isDemoClientId(client.id) })}
+              metGrafiek={kopMetGrafiek}
+              metLogboek={kopMetLogboek}
             />
           )}
           {activeTab === "dashboard" && voorstelbalk}
@@ -905,6 +930,7 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
       {activeTab === "dashboard" && !clientData.error && (
         <div className="space-y-6">
           <ChannelTabs channel={channel} onChange={setChannel} beschikbaar={kanalen ?? []} ladenMetBalk={kanalen === null && hadKanaalbalk} />
+          {/* blok-oud:kerncijfers (de kop van de standaardopmaak, lib/indeling/sjablonen.ts) */}
           <PeriodSummary data={bandKlaar ? periodSummary.data : null} bronnen={periodSummary.bronnen} laden={!bandKlaar} taal={indeling.taal}
             zolangLaden={bandZaad && <BandUitZaad zaad={bandZaad} taal={indeling.taal} />} />
           {/* De band (en Alle kanalen) leest de accountreeksen, niet de beurs: zeg dat in plaats
@@ -959,7 +985,8 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
               {kanaalOnder === "meta" && <MetaView clientId={client.id} geoClone={geoClone} edition={upcomingEdition} meerdereKanalen={(kanalen?.length ?? 0) > 1} nieuw={nieuweWeergave} />}
               {kanaalOnder === "linkedin" && <LinkedInView clientId={client.id} geoClone={geoClone} edition={upcomingEdition} meerdereKanalen={(kanalen?.length ?? 0) > 1} nieuw={nieuweWeergave} />}
               {kanaalOnder === "microsoft" && <MicrosoftView clientId={client.id} geoClone={geoClone} edition={upcomingEdition} meerdereKanalen={(kanalen?.length ?? 0) > 1} nieuw={nieuweWeergave} />}
-              {kanaalOnder === "blended" && <CrossChannelView clientId={client.id} kanalen={kanalen ?? GEEN_KANALEN} edition={upcomingEdition} nieuw={nieuweWeergave} googleData={nieuweWeergave ? clientData.data : null} />}
+              {kanaalOnder === "blended" && <CrossChannelView clientId={client.id} kanalen={kanalen ?? GEEN_KANALEN} edition={upcomingEdition} nieuw={nieuweWeergave} googleData={nieuweWeergave ? clientData.data : null}
+                blokken={rasterTekst} geoClone={geoClone} onBeoordeel={naarBeoordelen} onKies={setChannel} />}
               {kanaalOnder === "google" && (
                 <GoogleView
                   clientId={client.id}
@@ -976,7 +1003,9 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
               )}
               {/* Het einde van de trechter in de nieuwe weergave: de open voorstellen en to-do's, met
                   de weg naar Bevindingen. Met de schakelaar uit staat hier niets. */}
-              {nieuweWeergave && (
+              {/* blok-nieuw:watnu. In een andere indeling dan de standaard staat Wat nu op "Alle
+                  kanalen" in het raster (als het sjabloon hem heeft), niet hier. */}
+              {nieuweWeergave && (standaardOpmaak || kanaalOnder !== "blended") && (
                 <OverzichtWatNu clientId={client.id} channel={channel} onBeoordeel={naarBeoordelen} herlees={blendedStand.perKanaalTab} />
               )}
             </div>

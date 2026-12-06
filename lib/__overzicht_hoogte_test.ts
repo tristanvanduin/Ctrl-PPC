@@ -260,8 +260,9 @@ console.log("De tabbladen: aan samengevat, uit ongewijzigd");
   const linkedin = lees("linkedin-view.tsx");
   check("LinkedIn: alleen de verdeling van de nieuwe weergave is samengevat", (linkedin.match(/samenvatten/g) ?? []).length === 1 && /verdeling=\{<BreakdownDonuts [^>]*samenvatten \/>\}/.test(linkedin));
   const cross = lees("cross-channel-view.tsx");
-  // De vertrouwde return staat op twee spaties inspringing, die van de nieuwe weergave op vier.
-  const crossVertrouwd = cross.slice(cross.indexOf("\n  return (", cross.indexOf("if (nieuw) {")));
+  // De vertrouwde standaardopmaak (sinds de dashboard-indelingen een functie, standaardOud); wat
+  // daarna komt is het raster van een andere indeling, met de compacte vormen van de nieuwe weergave.
+  const crossVertrouwd = cross.slice(cross.indexOf("const standaardOud = () => ("), cross.indexOf("// ── EEN ANDERE INDELING"));
   check("Alle kanalen, vertrouwd: geen samenvatten en geen compacte beurs", crossVertrouwd.length > 1000 && !/samenvatten|compact\b/.test(crossVertrouwd));
 }
 

@@ -15,6 +15,9 @@
 //     een pagina die netjes "er ging iets mis" zegt, is voor een rookproef nog steeds kapot;
 //   - een pagina zonder een enkel kerncijfer waar er een hoort (een leeg dashboard zonder fout);
 //   - zijwaartse paginascroll op 390 px (de telefoon van de eigenaar).
+// Het Overzicht ook per indeling (?indeling=, lib/indeling/indeling-url.ts): elk sjabloon en twee
+// indelingen van twaalf blokken, in beide weergaven (scripts/indeling-proefpaginas.mjs). Of er een
+// kerncijfer hoort, is daar een eigenschap van de indeling.
 // Plus: een tabblad waarvan de knop niet te vinden is, telt als fout. Anders toetst de proef
 // stilletjes twee keer het Overzicht en noemt dat "Prognose OK".
 //
@@ -36,6 +39,7 @@
 // hij er een niet af, dan faalt het script: dan zei "OK" hierboven niets.
 
 import { laadPlaywright } from "./playwright-laden.mjs";
+import { INDELING_PROEFPAGINAS } from "./indeling-proefpaginas.mjs";
 
 const { chromium } = laadPlaywright();
 
@@ -159,6 +163,11 @@ function schermen() {
     for (const [naam, knoppen, kc] of tabbladen) uit.push([`klant ${weergave} ${naam}`, klant(weergave), knoppen, kc]);
     for (const kanaal of ["google", "meta", "linkedin", "microsoft"]) {
       uit.push([`klant ${weergave} kanaal ${kanaal}`, klant(weergave, `&kanaal=${kanaal}`), [], true]);
+    }
+    // Het Overzicht (Alle kanalen) per indeling: het raster, de blokken die wegvallen zonder data, en
+    // elk blok in zijn eigen error-grens (een blok dat faalt, toont data-foutgrens en keurt af).
+    for (const [naam, waarde, kc] of INDELING_PROEFPAGINAS) {
+      uit.push([`klant ${weergave} indeling ${naam}`, klant(weergave, `&indeling=${encodeURIComponent(waarde)}`), [], kc]);
     }
   }
   return uit.filter(([naam]) => naam.includes(ALLEEN));

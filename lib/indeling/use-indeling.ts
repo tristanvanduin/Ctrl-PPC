@@ -22,6 +22,8 @@ import {
 } from "@/lib/benchmark/sjabloon-voorstel";
 import { aankomendeBeurs } from "./beurs-editie";
 import { heeftOmzetIn, kiesKanaaltaal, type Kanaaltaal } from "./kanaaltaal";
+import type { DashboardIndeling } from "./sjablonen";
+import { leesIndeling } from "./valideer";
 
 /** Een bron van maanden: de data, en of hij nog laadt. Een fout telt als "klaar zonder data". */
 export interface MaandBron { data: ClientHistoricalData | null; laadt: boolean }
@@ -32,6 +34,13 @@ export interface Indeling {
   voorstel: Voorstel | null;
   /** De opgeslagen keuze; undefined zolang die laadt, en ook als hij niet te lezen was. */
   keuze: SjabloonId | null | undefined;
+  /**
+   * De opgeslagen indeling van de klant (sjabloon en, vanaf fase 4, eigen blokken) en die van het
+   * bureau (fase 5), zoals de route ze teruggeeft; zie indelingenUitAntwoord. Het Overzicht kiest
+   * daaruit met kiesIndeling (lib/indeling/sjablonen.ts).
+   */
+  klantIndeling: DashboardIndeling | null | undefined;
+  bureauIndeling: DashboardIndeling | null;
   /** Kiezen en opslaan. Geeft een foutmelding terug, of null. */
   kies: (sjabloon: SjabloonId) => Promise<string | null>;
 }
@@ -75,6 +84,21 @@ export function keuzeUitAntwoord(ok: boolean, body: unknown): SjabloonId | null 
   return isSjabloonId(keuze.sjabloon) ? keuze.sjabloon : undefined;
 }
 
+/**
+ * De indelingen uit het antwoord van GET /api/indeling/sjabloon. Zuiver, voor de test. Dezelfde regel
+ * als keuzeUitAntwoord: niet te lezen is undefined (dan de standaard, en geen voorstelbalk), niet
+ * "niets gekozen". Een bureaustandaard die niet te lezen is, telt als geen.
+ */
+export function indelingenUitAntwoord(ok: boolean, body: unknown): { klant: DashboardIndeling | null | undefined; bureau: DashboardIndeling | null } {
+  if (!ok || !body || typeof body !== "object") return { klant: undefined, bureau: null };
+  const b = body as { keuze?: { sjabloon?: unknown; blokken?: unknown } | null; bureaustandaard?: { sjabloon?: unknown; blokken?: unknown } | null };
+  const klant = b.keuze === null || b.keuze === undefined ? null : (leesIndeling(b.keuze.sjabloon, b.keuze.blokken) ?? undefined);
+  const bureau = b.bureaustandaard ? leesIndeling(b.bureaustandaard.sjabloon, b.bureaustandaard.blokken) : null;
+  return { klant, bureau };
+}
+
+interface Gelezen { keuze: SjabloonId | null | undefined; klant: DashboardIndeling | null | undefined; bureau: DashboardIndeling | null }
+
 export function useIndeling(p: {
   clientId: string;
   google: MaandBron;
@@ -84,7 +108,7 @@ export function useIndeling(p: {
 }): Indeling {
   const { clientId } = p;
   const [rij, setRij] = useState<{ clientId: string; rij: ClientSettingsRow | null } | null>(null);
-  const [keuze, setKeuze] = useState<{ clientId: string; keuze: SjabloonId | null | undefined } | null>(null);
+  const [keuze, setKeuze] = useState<{ clientId: string } & Gelezen | null>(null);
 
   useEffect(() => {
     let levend = true;
@@ -95,16 +119,23 @@ export function useIndeling(p: {
   useEffect(() => {
     let levend = true;
     fetch(`/api/indeling/sjabloon?client_id=${encodeURIComponent(clientId)}`)
-      .then(async (res) => keuzeUitAntwoord(res.ok, await res.json().catch(() => null)))
-      .catch(() => undefined)
+      .then(async (res): Promise<Gelezen> => {
+        const body = await res.json().catch(() => null);
+        return { keuze: keuzeUitAntwoord(res.ok, body), ...indelingenUitAntwoord(res.ok, body) };
+      })
+      .catch((): Gelezen => ({ keuze: undefined, klant: undefined, bureau: null }))
       // Niet te lezen: de keuze blijft onbekend (geen balk), en de taal volgt het voorstel. Een
       // klant met omzet merkt daar niets van; zie keuzeUitAntwoord.
-      .then((gelezen) => { if (levend) setKeuze({ clientId, keuze: gelezen }); });
+      .then((gelezen) => { if (levend) setKeuze({ clientId, ...gelezen }); });
     return () => { levend = false; };
   }, [clientId]);
 
   const instellingen = rij?.clientId === clientId ? rij.rij : undefined;
-  const gekozen = keuze?.clientId === clientId ? keuze.keuze : undefined;
+  const bijKlant = keuze?.clientId === clientId ? keuze : null;
+  const gekozen = bijKlant ? bijKlant.keuze : undefined;
+  const klantIndeling = bijKlant ? bijKlant.klant : undefined;
+  const bureauIndeling = bijKlant?.bureau ?? null;
+  const bureaustandaard = bureauIndeling?.sjabloon ?? null;
   const { data: googleData, laadt: googleLaadt } = p.google;
   const { data: blendedData, laadt: blendedLaadt } = p.blended;
   // Per render opnieuw rekenen zou bij elke kanaal- of periodewissel 36 maanden twee keer platslaan.
@@ -129,13 +160,14 @@ export function useIndeling(p: {
       heeftLinkedIn,
       aankomendeBeurs: aankomendeBeurs(instellingen?.rai_events, today()),
       gekozen: gekozen ?? null,
+      bureaustandaard,
     });
     const geldt = stelSjabloonVoor(invoer);
     return {
       voorstel: voorstelUitRegels(invoer),
       taal: kiesKanaaltaal({ heeftOmzet, sjabloon: geldt.sjabloon, leadSignaal: heeftLeadSignaal(invoer), bewust: geldt.bron !== "regel" }),
     };
-  }, [instellingen, bronnenKlaar, twaalf?.omzet, twaalf?.kosten, heeftLinkedIn, gekozen, heeftOmzet]);
+  }, [instellingen, bronnenKlaar, twaalf?.omzet, twaalf?.kosten, heeftLinkedIn, gekozen, bureaustandaard, heeftOmzet]);
 
   const kies = useCallback(async (sjabloon: SjabloonId): Promise<string | null> => {
     const res = await fetch("/api/indeling/sjabloon", {
@@ -148,9 +180,10 @@ export function useIndeling(p: {
       const data = (await res.json().catch(() => null)) as { error?: string } | null;
       return data?.error ?? "Opslaan mislukt.";
     }
-    setKeuze({ clientId, keuze: sjabloon });
+    // De bureaustandaard blijft wat hij was; alleen de klant kreeg een keuze.
+    setKeuze((oud) => ({ clientId, keuze: sjabloon, klant: { sjabloon, blokken: null }, bureau: oud?.clientId === clientId ? oud.bureau : null }));
     return null;
   }, [clientId]);
 
-  return { taal, voorstel, keuze: gekozen, kies };
+  return { taal, voorstel, keuze: gekozen, klantIndeling, bureauIndeling, kies };
 }

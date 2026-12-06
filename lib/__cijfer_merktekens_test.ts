@@ -129,6 +129,35 @@ async function main() {
     check("campagnes-totaal-conversies met data-kanaal om fmt(tot.conversions, 1)", /<span data-cijfer="campagnes-totaal-conversies" data-kanaal=\{blok\.kanaal\}>\{fmt\(tot\.conversions, 1\)\}<\/span>/.test(totaalrij));
   });
 
+  await deel("[5] Overzicht: de standaardindeling rendert alle merktekens", async () => {
+    // Met de dashboard-indelingen (fase 3) tekent het Overzicht via de renderer. Met Standaard hoort
+    // dat precies de opmaak van vroeger te zijn, met de merktekens die de cijfercontrole leest. Drie
+    // sloten: (a) elk blok van de standaard met een merkteken staat in de standaardlijst van beide
+    // weergaven, (b) die merktekens staan in de standaardopmaak van CrossChannelView zelf, en (c) de
+    // renderer geeft de standaardopmaak ongewijzigd door: dezelfde HTML, dus dezelfde merktekens.
+    const { STANDAARD_PER_WEERGAVE } = await import("./indeling/sjablonen");
+    const { BLOK_CATALOGUS } = await import("./indeling/catalogus");
+    const { IndelingRaster } = await import("../components/dashboard/indeling-raster");
+    for (const w of ["oud", "nieuw"] as const) {
+      const metMerk = STANDAARD_PER_WEERGAVE[w].filter((id) => BLOK_CATALOGUS[id].merkteken.length > 0);
+      check(`(a) ${w}: de standaard heeft Kanaaltotalen, met kanaaltotaal-kosten en -conversies`,
+        metMerk.join() === "kanaaltotalen" && BLOK_CATALOGUS.kanaaltotalen.merkteken.join() === "kanaaltotaal-kosten,kanaaltotaal-conversies", metMerk.join());
+    }
+    const bron = readFileSync(join(__dirname, "..", "components/dashboard/cross-channel-view.tsx"), "utf8");
+    const nieuw = bron.slice(bron.indexOf("const standaardNieuw = () => ("), bron.indexOf("const standaardOud = () => ("));
+    const oud = bron.slice(bron.indexOf("const standaardOud = () => ("), bron.indexOf("// ── EEN ANDERE INDELING"));
+    // De merktekens zelf staan in tabelMetVoorbehoud ([3]); de standaardopmaak moet die tabel tekenen.
+    check("(b) de nieuwe standaard tekent de kanaaltabel (achter Toon als tabel)", /\{tabelMetVoorbehoud\}/.test(nieuw) && /blok-nieuw:kanaaltotalen/.test(nieuw));
+    check("(b) de vertrouwde standaard tekent de kanaaltabel open", /\{tabelMetVoorbehoud\(\)\}/.test(oud) && /blok-oud:kanaaltotalen/.test(oud));
+    const standaard = () => React.createElement("div", null,
+      React.createElement("span", { "data-cijfer": "kanaaltotaal-kosten" }, "€ 26.000"),
+      React.createElement("span", { "data-cijfer": "kanaaltotaal-conversies" }, "1.300"));
+    const context = { kanalen: ["google", "meta"] as const, maandRijen: true, jaarData: true, aankomendeBeurs: false, doelIngevoerd: false };
+    const html = renderToStaticMarkup(React.createElement(IndelingRaster, { blokken: null, context: { ...context, kanalen: [...context.kanalen] }, teken: {}, standaard }));
+    check("(c) de renderer met Standaard: dezelfde HTML als de opmaak zelf", html === renderToStaticMarkup(standaard()), html);
+    check("(c) en dus beide merktekens", gemerkt(html, "kanaaltotaal-kosten").length === 1 && gemerkt(html, "kanaaltotaal-conversies").length === 1);
+  });
+
   console.log(`\n${passed} geslaagd, ${failed} gefaald`);
   if (failed > 0) process.exit(1);
 }

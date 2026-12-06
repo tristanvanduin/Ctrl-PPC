@@ -53,7 +53,30 @@ console.log("Lokaal");
 check("een lokale niche", sj({ niche: "fysiotherapie" }) === "lokaal");
 check("een lokale niche via de oude sector", sj({ sector: "fysiotherapie" }) === "lokaal");
 check("sector leadgen_generiek", sj({ sector: "leadgen_generiek" }) === "lokaal");
-check("b2c zonder omzet met een niche", sj({ bedrijfsmodel: "b2c", niche: "reizen" }) === "lokaal");
+// Besluit eigenaar 6 december 2026: Lokaal alleen bij een LOKALE niche.
+{
+  const v = stelSjabloonVoor({ ...basis, bedrijfsmodel: "b2c", niche: "mode" });
+  check("b2c zonder omzet met een NIET-lokale niche (mode): Standaard, niet Lokaal", v.sjabloon === "standaard", JSON.stringify(v));
+  check("   en de reden zegt dat de niche niet lokaal is", /niche mode & kleding is niet lokaal/.test(v.reden), v.reden);
+  check("opleidingen ook niet", sj({ bedrijfsmodel: "b2c", niche: "opleidingen" }) === "standaard");
+}
+for (const niche of ["diensten_lokaal", "retail_lokaal", "fysiotherapie", "tandheelkunde", "zorg_overig", "horeca", "bouw_installatie", "automotive"]) {
+  check(`lokale niche ${niche}: Lokaal`, sj({ niche }) === "lokaal");
+}
+// De opgeslagen schrijfwijze: het instellingenscherm bewaart de niche met een streepje.
+check("niche in de opgeslagen schrijfwijze (diensten-lokaal)", sj({ bedrijfsmodel: "b2c", niche: "diensten-lokaal" }) === "lokaal");
+check("   zorg-overig ook", sj({ niche: "zorg-overig" }) === "lokaal");
+check("   en zakelijke-diensten wordt B2B via de niche", sj({ niche: "zakelijke-diensten" }) === "leadgen_b2b");
+check("sector retail_local", sj({ sector: "retail_local" }) === "lokaal");
+
+console.log("Lokaal tegen E-commerce (besluit eigenaar 6 december 2026)");
+check("lokale niche MET omzet boven 20%: Lokaal, niet E-commerce", sj({ niche: "fysiotherapie", omzet12m: 5000, kosten12m: 1000 }) === "lokaal");
+check("lokale niche met een orderwaarde-segment: Lokaal", sj({ niche: "horeca", aovSegment: "hoog" }) === "lokaal");
+check("lokale niche via de oude sector met omzet: Lokaal", sj({ sector: "fysiotherapie", omzet12m: 5000 }) === "lokaal");
+check("lokale niche met een Merchant Center-account: E-commerce (hard signaal)", sj({ niche: "retail_lokaal", merchantAccountId: "123", omzet12m: 5000 }) === "ecommerce");
+check("lokale niche met sector ecommerce_*: E-commerce (hard signaal)", sj({ niche: "retail_lokaal", sector: "ecommerce_mid_ticket" }) === "ecommerce");
+check("niet-lokale niche met omzet: E-commerce zoals altijd", sj({ niche: "mode", omzet12m: 5000 }) === "ecommerce");
+check("lokale niche maar bedrijfsmodel b2b ingevuld: B2B gaat voor Lokaal", sj({ niche: "bouw_installatie", bedrijfsmodel: "b2b", omzet12m: 5000 }) === "leadgen_b2b");
 {
   // Geen enkele maandrij is onbekend, geen gemeten nul: dan geen Lokaal "zonder omzet".
   const v = stelSjabloonVoor({ omzet12m: null, kosten12m: null, bedrijfsmodel: "b2c", niche: "mode" });

@@ -28,6 +28,16 @@
 // opduiken); de finally ruimt ze op. Vóór 118 schrijft de viewer daar ook echt een bericht met de
 // rol assistant bij: precies wat de proef aantoont, en met hetzelfde merkteken opgeruimd.
 //
+// ── DE DASHBOARDINDELINGEN (migratie 119) ──────────────────────────────────
+//
+// dashboard_indelingen bewaart per bureau en per klant welk sjabloon (en straks welke blokken) het
+// Overzicht toont. Lezen volgt de klantgrens, schrijven kan alleen de server. Het script zet
+// proefrijen met het merkteken in `blokken` (een lijst met alleen dat merkteken; die tekent niets)
+// en eist: A ziet zijn eigen bureaurij en niet die van B, zonder sessie niets, niemand met een
+// sessie kan een rij toevoegen, en de viewer ziet de rij van zijn klant en de bureaustandaard, niet
+// die van de andere klant. Staat 119 nog niet live, dan is dit deel NIET GEDRAAID (exit 3, ook als de
+// rest groen is): een tabel die er niet is, is niet getoetst.
+//
 // ── DE VIEWS DOEN HIER (NOG) NIET AAN MEE ──────────────────────────────────
 //
 // De acht legacy-views draaien met de rechten van hun eigenaar; `security_invoker` staat uit. Ze
@@ -156,6 +166,14 @@ const groepen = [];
 const MERK = `rls-proef-${crypto.randomUUID()}`;
 let fouten = 0;
 let overgeslagen = null;
+// Of migratie 119 live staat; zonder de tabel slaat het deel van de indelingen over.
+const [{ er: indelingTabel }] = await sql("select to_regclass('public.dashboard_indelingen') is not null as er");
+/** De proefrijen van deze run in dashboard_indelingen, op het merkteken in `blokken`. */
+const indelingMerk = (extra = "") => `blokken=cs.${encodeURIComponent(JSON.stringify([MERK + extra]))}`;
+async function zetIndeling(bureau, klant) {
+  await sql(`insert into dashboard_indelingen (agency_id, client_id, sjabloon, blokken)
+             values ('${bureau}', ${klant ? `'${klant}'` : "null"}, 'standaard', '${JSON.stringify([MERK])}'::jsonb)`);
+}
 const eis = (label, waar, detail = "") => {
   console.log(`  ${waar ? "OK  " : "FOUT"}  ${label}${detail ? `   ${detail}` : ""}`);
   if (!waar) fouten += 1;
@@ -203,6 +221,24 @@ try {
   eis("zonder sessie geen enkele fact_core-rij", fAnon.rijen === 0, `kreeg ${fAnon.rijen} (http ${fAnon.status})`);
   eis("A en B zien niet hetzelfde", fA.rijen !== fB.rijen || factA === factB,
     `A=${fA.rijen} B=${fB.rijen}`);
+
+  // ── dashboard_indelingen: de bureaugrens (migratie 119) ─────────────────
+  if (indelingTabel) {
+    console.log("");
+    await zetIndeling(A.id, null);
+    await zetIndeling(B.id, null);
+    const iA = await telRijen(tokenA, `dashboard_indelingen?${indelingMerk()}`, "id");
+    const iAvanB = await telRijen(tokenA, `dashboard_indelingen?${indelingMerk()}&agency_id=eq.${B.id}`, "id");
+    const iAnon = await telRijen(anon, `dashboard_indelingen?${indelingMerk()}`, "id");
+    eis("A ziet de bureaustandaard van zijn eigen bureau", iA.rijen === 1, `kreeg ${iA.rijen}`);
+    eis("A ziet die van B niet", iAvanB.rijen === 0, `kreeg ${iAvanB.rijen}`);
+    eis("zonder sessie geen enkele indeling", iAnon.rijen === 0, `kreeg ${iAnon.rijen} (http ${iAnon.status})`);
+    const st = await probeer(tokenA, "POST", "dashboard_indelingen", { agency_id: A.id, client_id: null, sjabloon: "standaard", blokken: [`${MERK}-schrijf`] });
+    const n = await getal(`select count(*) as n from dashboard_indelingen where blokken @> '${JSON.stringify([`${MERK}-schrijf`])}'::jsonb`);
+    eis("A kan met zijn sessie geen indeling toevoegen (alleen de server schrijft)", n === 0, `http ${st}, ${n === null ? "niet vast te stellen" : `${n} rij(en)`}`);
+  } else {
+    console.log("\n  LET OP  dashboard_indelingen bestaat niet: migratie 119 is niet gedraaid, dat deel is niet getoetst.");
+  }
 
   // ── De views, die er (nog) omheen lezen ─────────────────────────────────
   // VÓÓR de klantgrens: die kan overslaan (geen bureau met twee klanten, inloggen mislukt), en dan
@@ -258,6 +294,12 @@ try {
   const [groep] = await sql(`insert into client_groups (name, agency_id, sort_order) values ('${MERK}', '${beperkt.bureau}', 9999) returning id`);
   groepen.push(groep.id);
   await sql(`insert into client_group_members (client_id, group_id) values ('${beperkt.klant}', '${groep.id}'), ('${beperkt.ander}', '${groep.id}')`);
+  if (indelingTabel) {
+    await zetIndeling(beperkt.bureau, beperkt.klant);
+    await zetIndeling(beperkt.bureau, beperkt.ander);
+    // De bureaustandaard van zijn bureau: staat er al als A dat bureau is, anders hier erbij.
+    if (beperkt.bureau !== A.id && beperkt.bureau !== B.id) await zetIndeling(beperkt.bureau, null);
+  }
   const tokenV = await logIn("rls-v@voorbeeld.invalid");
   const tokenV0 = await logIn("rls-v0@voorbeeld.invalid");
   if (!tokenV || !tokenV0) throw new Overslaan("inloggen viewer mislukt");
@@ -288,6 +330,11 @@ try {
   st = await probeer(tokenV, "PATCH", `chat_sessions?id=eq.${eigen}`, { titel: merkTitel });
   n = await getal(`select count(*) as n from chat_sessions where titel = '${merkTitel}'`);
   schrijven.push({ label: "de titel van zijn eigen gesprek wijzigen", status: st, effect: n === null ? null : n > 0 });
+  if (indelingTabel) {
+    st = await probeer(tokenV, "POST", "dashboard_indelingen", { agency_id: beperkt.bureau, client_id: beperkt.klant, sjabloon: "lokaal", blokken: [`${MERK}-viewer`] });
+    n = await getal(`select count(*) as n from dashboard_indelingen where blokken @> '${JSON.stringify([`${MERK}-viewer`])}'::jsonb`);
+    schrijven.push({ label: "een indeling voor zijn eigen klant opslaan", status: st, effect: n === null ? null : n > 0 });
+  }
 
   const oordeel = beoordeelBeperkteGebruiker(
     { klant: beperkt.klant, accounts: Number(acc), factCore: Number(fc), googleMetrics: Number(gm) },
@@ -301,6 +348,11 @@ try {
       anderBerichten: await telRijen(tokenV, `chat_messages?session_id=eq.${ander}`, "id"),
       portfolioSynthese: await telRijen(tokenV, `agency_analysis_output?section=eq.${MERK}`, "id"),
       groepsleden: await telRijen(tokenV, `client_group_members?group_id=eq.${groep.id}`, "client_id"),
+      indelingen: indelingTabel ? {
+        eigenKlant: await telRijen(tokenV, `dashboard_indelingen?${indelingMerk()}&client_id=eq.${encodeURIComponent(beperkt.klant)}`, "id"),
+        andereKlant: await telRijen(tokenV, `dashboard_indelingen?${indelingMerk()}&client_id=eq.${encodeURIComponent(beperkt.ander)}`, "id"),
+        bureaustandaard: await telRijen(tokenV, `dashboard_indelingen?${indelingMerk()}&client_id=is.null&agency_id=eq.${beperkt.bureau}`, "id"),
+      } : null,
       schrijven,
       zonderKlant: {
         accounts: await telRijen(tokenV0, "accounts", "id"),
@@ -331,11 +383,27 @@ try {
     if (groepen.length) await sql(`delete from client_group_members where group_id in (${groepen.map((g) => `'${g}'`).join(", ")})`);
     await sql(`delete from client_groups where name = '${MERK}'`);
   } catch (e) { console.error(`  LET OP: proefsynthese of proefgroep (${MERK}) niet opgeruimd: ${e.message}`); }
+  // Alles met het merkteken, ook wat een sessie eventueel toch kon schrijven (-schrijf, -viewer).
+  // Hier een FOUT en niet alleen LET OP: een proefrij is de nieuwste versie voor een echte klant of
+  // bureau. De app slaat zo'n rij over (alleen onbekende blokken, lib/indeling/keuze-opslag.ts), maar
+  // een rij die blijft staan hoort de poort rood te maken, niet in een regel tekst te verdwijnen.
+  if (indelingTabel) {
+    const metMerk = `exists (select 1 from jsonb_array_elements_text(blokken) b where b like '${MERK}%')`;
+    try {
+      await sql(`delete from dashboard_indelingen where ${metMerk}`);
+      const rest = await getal(`select count(*) as n from dashboard_indelingen where ${metMerk}`);
+      if (rest !== 0) throw new Error(rest === null ? "niet vast te stellen of ze weg zijn" : `${rest} rij(en) staan er nog`);
+    } catch (e) {
+      fouten++;
+      console.error(`  FOUT: proefindelingen (${MERK}) niet opgeruimd: ${e.message}. Ruim ze met de hand op.`);
+    }
+  }
   for (const id of gebruikers) await verwijderGebruiker(id);
 }
 // Een gemeten fout weegt zwaarder dan een overgeslagen deel: rood blijft rood, ook als de
 // klantgrens daarna niet gemeten kon worden.
 if (fouten === 0 && overgeslagen) slaOver("rls-scheiding", overgeslagen);
+if (fouten === 0 && !indelingTabel) slaOver("rls-scheiding", "dashboard_indelingen bestaat niet (migratie 119 niet gedraaid); dat deel is niet getoetst");
 
 if (fouten === 0) {
   console.log("\n  OK  de bureauscheiding houdt op de tabellen.");

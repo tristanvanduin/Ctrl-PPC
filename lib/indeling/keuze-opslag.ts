@@ -1,31 +1,40 @@
-// Waar de sjabloonkeuze per klant staat, tot de eigen tabel er is.
+// Waar de indeling per klant (en straks per bureau) staat: dashboard_indelingen (migratie 119) als
+// die er is, en anders app_settings, zoals in fase 1 en 2.
 //
-// ── WAAROM app_settings EN GEEN NIEUWE KOLOM ────────────────────────────────
+// ── TWEE BRONNEN, ÉÉN LEZER ─────────────────────────────────────────────────
 //
-// Het eindontwerp geeft de indeling een eigen tabel (dashboard_indelingen, migratie 119, fase 3),
-// met versies en RLS. Fase 1 en 2 bewaren alleen WELK sjabloon er gekozen is, en mogen geen migratie
-// nodig hebben. client_settings heeft geen vrij veld: elke jsonb-kolom daar heeft een eigen lezer
-// en een eigen vorm, en er een sleutel bij stoppen zou die lezers een veld laten zien dat ze niet
-// kennen. app_settings is een sleutel-waardetabel die er al is (key text, value jsonb).
+// Migratie 119 is klaargezet maar draait pas met akkoord van de eigenaar. De code moet dus werken
+// zonder de tabel (dan alleen app_settings, precies zoals nu) en met (dan schrijft hij nieuwe versies
+// in de tabel, en leest hij eerst daar). Bestaande keuzes uit app_settings blijven gelden tot er voor
+// die klant een rij in de tabel staat: niemand hoeft na de migratie opnieuw te kiezen, en er hoeft
+// niets overgezet te worden. Alle lezers (de route, de bulklijst, de proefmeting) gaan hierlangs,
+// zodat geen van drieën een keuze mist die de ander wel ziet.
+//
+// ── app_settings (fase 1 en 2) ──────────────────────────────────────────────
 //
 // Eén rij PER KLANT (dashboard_sjabloon:<client_id>) en niet één rij met een object voor iedereen:
-// twee mensen die tegelijk voor twee klanten kiezen, overschrijven elkaar dan niet. Een upsert op
-// `key` is atomair; een lees-wijzig-schrijf van één gedeelde rij niet.
+// twee mensen die tegelijk voor twee klanten kiezen, overschrijven elkaar dan niet. Schrijven kan
+// alleen met de service-rol (migratie 115). Lezen kan elke ingelogde gebruiker buiten de app om, van
+// elk bureau: een klant-id, een sjabloonnaam en wanneer. Bewust NIET wie koos (een gebruikers-id in
+// een tabel die elk bureau leest, zegt een ander bureau wie hier werkt). Dat staat in de tabel wel.
 //
-// ── WAT DIT KOST ────────────────────────────────────────────────────────────
+// ── dashboard_indelingen (fase 3) ───────────────────────────────────────────
 //
-// Schrijven kan alleen met de service-rol (migratie 115), dus alleen via de route
-// (app/api/indeling/sjabloon). Lezen kan elke ingelogde gebruiker buiten de app om, van elk bureau
-// (dezelfde beperking die 115 voor de klantenlijst in deze tabel noemt). Wat er dan te zien is: een
-// klant-id, een sjabloonnaam en wanneer die gekozen is. Bewust NIET wie koos: een gebruikers-id in
-// een tabel die elk bureau kan lezen, zegt een ander bureau wie hier werkt en wanneer. Dat hoort pas
-// terug met de eigen tabel en RLS. De app leest zelf ook alleen via de route, met de service-rol en
-// na de scopetoets. Met fase 3 verhuist de keuze naar dashboard_indelingen en verdwijnt dit.
+// Alleen toevoegen: elke keuze is een nieuwe rij, de hoogste versie per (bureau, klant, tab) geldt,
+// de oude blijven onzichtbaar bewaard (later een herstelknop). client_id null is de bureaustandaard.
+// Lezen gaat ook in de tabel via RLS per bureau en klant; schrijven alleen de service-rol, dus alleen
+// via de route na de rechten- en de pakkettoets. Een klant zonder bureau (accounts.agency_id leeg)
+// kan geen rij in de tabel krijgen en blijft in app_settings: alleen het platform raakt hem aan.
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { isSjabloonId, type SjabloonId } from "@/lib/benchmark/sjabloon-voorstel";
+import { isBlokId, type BlokId } from "./catalogus";
+import { leesIndeling } from "./valideer";
 
 export const KEUZE_VOORVOEGSEL = "dashboard_sjabloon:";
+export const INDELING_TABEL = "dashboard_indelingen";
+/** Nu alleen het Overzicht (de check in migratie 119 staat ook alleen deze waarde toe). */
+export const INDELING_TAB = "overzicht";
 
 export const keuzeSleutel = (clientId: string): string => `${KEUZE_VOORVOEGSEL}${clientId}`;
 
@@ -33,29 +42,174 @@ export interface OpgeslagenKeuze {
   sjabloon: SjabloonId;
   /** ISO-tijdstip van de keuze. */
   gekozenOp: string | null;
+  /** Eigen blokken (fase 4); null = het sjabloon volgen. In app_settings altijd null. */
+  blokken: readonly BlokId[] | null;
+  /** Waar hij vandaan kwam: voor de proefrun en de foutzoeker, niet voor de weergave. */
+  bron: "tabel" | "app_settings";
 }
 
-/** De waarde uit de rij, of null als hij er niet (meer) als geldige keuze staat. Een onbekend
- *  sjabloon (een naam die later vervalt) telt als "niets gekozen", niet als fout. */
+/** De waarde uit de app_settings-rij, of null als hij er niet (meer) als geldige keuze staat. Een
+ *  onbekend sjabloon (een naam die later vervalt) telt als "niets gekozen", niet als fout. */
 export function keuzeUitWaarde(value: unknown): OpgeslagenKeuze | null {
   const v = value as { sjabloon?: unknown; gekozen_op?: unknown } | null;
   if (!v || !isSjabloonId(v.sjabloon)) return null;
-  return { sjabloon: v.sjabloon, gekozenOp: typeof v.gekozen_op === "string" ? v.gekozen_op : null };
+  return { sjabloon: v.sjabloon, gekozenOp: typeof v.gekozen_op === "string" ? v.gekozen_op : null, blokken: null, bron: "app_settings" };
 }
 
-/** De rij zoals hij geschreven wordt. Zonder gebruikers-id: zie de kop. */
+/** De app_settings-rij zoals hij geschreven wordt. Zonder gebruikers-id: zie de kop. */
 export function keuzeRij(clientId: string, sjabloon: SjabloonId, nu: string): { key: string; value: Record<string, unknown>; updated_at: string } {
   return { key: keuzeSleutel(clientId), value: { sjabloon, gekozen_op: nu }, updated_at: nu };
 }
 
-/** De keuzes van deze klanten. Een klant zonder rij staat er niet in. */
+// ── Bestaat de tabel? ───────────────────────────────────────────────────────
+
+/** De fout die PostgREST of Postgres geeft voor een tabel die er niet is. */
+export function ontbreektTabel(fout: { code?: unknown; message?: unknown } | null | undefined): boolean {
+  if (!fout) return false;
+  if (fout.code === "42P01" || fout.code === "PGRST205") return true;
+  return /does not exist|could not find the table/i.test(String(fout.message ?? ""));
+}
+
+// "Gezien" wordt onthouden, "nog niet" na een minuut opnieuw gevraagd, zodat de route na het draaien
+// van 119 vanzelf overgaat zonder herstart. Wordt 119 teruggedraaid (de kop van de migratie zegt hoe),
+// dan meldt de eerstvolgende query op de tabel "bestaat niet"; dan vergeet hij "gezien" en valt hij in
+// dezelfde aanroep terug op app_settings (tabelVerdwenen). Zonder dat gaf elke warme instantie tot
+// haar herstart een 500 op elke GET en POST.
+let tabelGezien = false;
+let nietGezienTot = 0;
+const OPNIEUW_NA_MS = 60_000;
+
+/** De tabel bleek weg terwijl hij gezien was: behandel hem als "nog niet" (zie hierboven). */
+function tabelVerdwenen(): void {
+  tabelGezien = false;
+  nietGezienTot = Date.now() + OPNIEUW_NA_MS;
+}
+
+/** Of dashboard_indelingen er is. Een andere fout dan "bestaat niet" gooit: dat is geen "nee". */
+export async function indelingTabelBestaat(db: SupabaseClient): Promise<boolean> {
+  if (tabelGezien) return true;
+  if (Date.now() < nietGezienTot) return false;
+  const { error } = await db.from(INDELING_TABEL).select("id").limit(1);
+  if (!error) { tabelGezien = true; return true; }
+  if (ontbreektTabel(error)) { nietGezienTot = Date.now() + OPNIEUW_NA_MS; return false; }
+  throw new Error(`${INDELING_TABEL}: ${error.message}`);
+}
+
+/** Voor de tests: vergeet wat er over de tabel bekend is. */
+export function vergeetTabelstand(): void {
+  tabelGezien = false;
+  nietGezienTot = 0;
+}
+
+// ── Lezen ───────────────────────────────────────────────────────────────────
+
+interface TabelRij { agency_id: unknown; client_id: unknown; versie: unknown; sjabloon: unknown; blokken: unknown; created_at: unknown }
+
+/**
+ * Per sleutel de rij met de hoogste versie. In JavaScript en niet met een order op de query: zo hangt
+ * de uitkomst niet af van hoe de database (of een nagebootste) getallen sorteert.
+ */
+export function nieuwstePerSleutel<T extends { versie: unknown }>(rijen: readonly T[], sleutel: (r: T) => string): Map<string, T> {
+  const uit = new Map<string, T>();
+  for (const r of rijen) {
+    const k = sleutel(r);
+    const huidig = uit.get(k);
+    if (!huidig || Number(r.versie) > Number(huidig.versie)) uit.set(k, r);
+  }
+  return uit;
+}
+
+function keuzeUitTabelRij(r: TabelRij): OpgeslagenKeuze | null {
+  const i = leesIndeling(r.sjabloon, r.blokken);
+  if (!i) return null;
+  return { sjabloon: i.sjabloon, gekozenOp: typeof r.created_at === "string" ? r.created_at : null, blokken: i.blokken, bron: "tabel" };
+}
+
+/**
+ * Of een rij als keuze meetelt. Een rij met blokken waarvan GEEN ENKEL id bekend is, telt niet: de
+ * route schrijft zo'n rij nooit (valideerIndeling weigert "een indeling zonder blokken"), dus hij komt
+ * van buiten de app. Concreet: de proefrijen van scripts/check-rls-scheiding.mjs, met alleen een
+ * merkteken in `blokken`, voor ECHTE bureaus en klanten. Telden die mee, dan las de app ze als
+ * "Standaard" met de hoogste versie, en verdrong zo'n rij tijdens de run (of blijvend, als de opruiming
+ * mislukt) de echte keuze. Nu wint de hoogste BRUIKBARE versie, en anders app_settings. Prijs: vervallen
+ * ooit alle blokken van een echte keuze uit de catalogus, dan geldt de vorige versie in plaats van het
+ * kale sjabloon; ook dat is een keuze die de klant zelf maakte.
+ */
+export function rijTeltAlsKeuze(r: { sjabloon: unknown; blokken: unknown }): boolean {
+  if (!leesIndeling(r.sjabloon, r.blokken)) return false;
+  if (Array.isArray(r.blokken) && r.blokken.length > 0 && !r.blokken.some(isBlokId)) return false;
+  return true;
+}
+
+// ── Het bureau van een klant ────────────────────────────────────────────────
+
+/**
+ * Het bureau waaronder de keuze van een klant staat, uit al zijn bureaus (accounts.agency_id). Eén
+ * regel voor lezen, schrijven en de bureaustandaard: eerder koos de GET met een limit(1) zonder
+ * volgorde en de POST het laatste toegestane bureau, en bij een klant met accounts in twee bureaus
+ * hing dan van toeval af welke keuze en welke bureaustandaard golden. Het kleinste id is willekeurig
+ * maar vast, en dat volstaat: zo'n klant is een uitzondering.
+ */
+export function kiesBureau(bureaus: readonly (string | null)[] | undefined): string | null {
+  const echt = (bureaus ?? []).filter((b): b is string => typeof b === "string" && b.length > 0);
+  return echt.length === 0 ? null : [...echt].sort()[0];
+}
+
+/** Alle bureaus per klant, ook null voor een account zonder bureau: de bureaugrens toetst die. */
+export async function bureausVanKlanten(db: SupabaseClient, clientIds: readonly string[]): Promise<{ bureaus: Map<string, (string | null)[]>; error: string | null }> {
+  const bureaus = new Map<string, (string | null)[]>();
+  for (let i = 0; i < clientIds.length; i += 100) {
+    const { data, error } = await db.from("accounts").select("client_id, agency_id").in("client_id", clientIds.slice(i, i + 100));
+    if (error) return { bureaus, error: error.message };
+    for (const r of (data ?? []) as Array<{ client_id: unknown; agency_id: unknown }>) {
+      const id = String(r.client_id);
+      const lijst = bureaus.get(id) ?? [];
+      const b = r.agency_id ? String(r.agency_id) : null;
+      if (!lijst.includes(b)) lijst.push(b);
+      bureaus.set(id, lijst);
+    }
+  }
+  return { bureaus, error: null };
+}
+
+const KOLOMMEN = "agency_id, client_id, versie, sjabloon, blokken, created_at";
+
+/**
+ * De keuzes van deze klanten: eerst de tabel, dan app_settings. Een klant zonder keuze staat er niet in.
+ * Uit de tabel telt alleen de rij onder het bureau van de klant (kiesBureau), zodat een rij die een
+ * vorig bureau opsloeg niet voor het huidige geldt. De service-rol leest om RLS heen; dit is dus geen
+ * toegangsgrens (die toetst de route vooraf), wel de vraag welke keuze bij welk bureau hoort.
+ */
 export async function leesKeuzes(db: SupabaseClient, clientIds: readonly string[]): Promise<{ keuzes: Map<string, OpgeslagenKeuze>; error: string | null }> {
   const keuzes = new Map<string, OpgeslagenKeuze>();
   if (clientIds.length === 0) return { keuzes, error: null };
+  let metTabel: boolean;
+  try { metTabel = await indelingTabelBestaat(db); } catch (e) { return { keuzes, error: (e as Error).message }; }
+  let bureauVan = new Map<string, string | null>();
+  if (metTabel) {
+    const b = await bureausVanKlanten(db, clientIds);
+    if (b.error) return { keuzes, error: `bureaus: ${b.error}` };
+    bureauVan = new Map(clientIds.map((id) => [id, kiesBureau(b.bureaus.get(id))]));
+  }
   // In stukken: een .in() met honderden sleutels wordt een te lange URL.
   for (let i = 0; i < clientIds.length; i += 100) {
     const deel = clientIds.slice(i, i + 100);
-    const { data, error } = await db.from("app_settings").select("key, value").in("key", deel.map(keuzeSleutel));
+    if (metTabel) {
+      const { data, error } = await db.from(INDELING_TABEL).select(KOLOMMEN).eq("tab", INDELING_TAB).in("client_id", deel);
+      if (error && ontbreektTabel(error)) { tabelVerdwenen(); metTabel = false; }
+      else if (error) return { keuzes, error: error.message };
+      else {
+        const eigen = ((data ?? []) as TabelRij[]).filter((r) => rijTeltAlsKeuze(r) && String(r.agency_id) === bureauVan.get(String(r.client_id)));
+        for (const [id, r] of nieuwstePerSleutel(eigen, (r) => String(r.client_id))) {
+          const k = keuzeUitTabelRij(r);
+          if (k) keuzes.set(id, k);
+        }
+      }
+    }
+    // De terugval: wat in fase 1 en 2 gekozen is en nog geen rij in de tabel heeft.
+    const rest = deel.filter((id) => !keuzes.has(id));
+    if (rest.length === 0) continue;
+    const { data, error } = await db.from("app_settings").select("key, value").in("key", rest.map(keuzeSleutel));
     if (error) return { keuzes, error: error.message };
     for (const r of (data ?? []) as Array<{ key: string; value: unknown }>) {
       const k = keuzeUitWaarde(r.value);
@@ -65,12 +219,84 @@ export async function leesKeuzes(db: SupabaseClient, clientIds: readonly string[
   return { keuzes, error: null };
 }
 
+/** De bureaustandaard per bureau (client_id null). Zonder de tabel: geen enkele (fase 5 bouwt erop). */
+export async function leesBureaustandaarden(db: SupabaseClient, agencyIds: readonly string[]): Promise<{ standaarden: Map<string, OpgeslagenKeuze>; error: string | null }> {
+  const standaarden = new Map<string, OpgeslagenKeuze>();
+  const ids = [...new Set(agencyIds.filter(Boolean))];
+  if (ids.length === 0) return { standaarden, error: null };
+  let metTabel: boolean;
+  try { metTabel = await indelingTabelBestaat(db); } catch (e) { return { standaarden, error: (e as Error).message }; }
+  if (!metTabel) return { standaarden, error: null };
+  const { data, error } = await db.from(INDELING_TABEL).select(KOLOMMEN).eq("tab", INDELING_TAB).is("client_id", null).in("agency_id", ids);
+  if (error && ontbreektTabel(error)) { tabelVerdwenen(); return { standaarden, error: null }; }
+  if (error) return { standaarden, error: error.message };
+  for (const [id, r] of nieuwstePerSleutel(((data ?? []) as TabelRij[]).filter(rijTeltAlsKeuze), (r) => String(r.agency_id))) {
+    const k = keuzeUitTabelRij(r);
+    if (k) standaarden.set(id, k);
+  }
+  return { standaarden, error: null };
+}
+
+// ── Schrijven ───────────────────────────────────────────────────────────────
+
+export interface TeSchrijven {
+  clientId: string;
+  sjabloon: SjabloonId;
+  /** Eigen blokken, al door valideerIndeling; null = het sjabloon volgen. */
+  blokken?: readonly BlokId[] | null;
+}
+
+/**
+ * Waarom schrijven niet lukte. `kan_niet`: de aanvraag past niet op wat er is (eigen blokken zonder de
+ * tabel, of bij een klant zonder bureau); een voorspelbare weigering, de route maakt er een 409 met
+ * deze uitleg van. `opslag`: de database gaf een fout, een 500.
+ */
+export interface SchrijfFout { soort: "kan_niet" | "opslag"; melding: string }
+
+/**
+ * Schrijft de keuzes. Met de tabel een nieuwe versie per klant met een bureau (alleen toevoegen);
+ * zonder tabel, of voor een klant zonder bureau, de app_settings-rij zoals in fase 1 en 2.
+ * Eigen blokken passen niet in app_settings: dan een weigering, en niets geschreven.
+ */
 export async function schrijfKeuzes(
   db: SupabaseClient,
-  keuzes: ReadonlyArray<{ clientId: string; sjabloon: SjabloonId }>,
-): Promise<string | null> {
+  keuzes: readonly TeSchrijven[],
+  ctx: { bureauVan: ReadonlyMap<string, string | null>; door: string | null },
+): Promise<SchrijfFout | null> {
   if (keuzes.length === 0) return null;
+  let metTabel: boolean;
+  try { metTabel = await indelingTabelBestaat(db); } catch (e) { return { soort: "opslag", melding: (e as Error).message }; }
+  const inTabel = metTabel ? keuzes.filter((k) => ctx.bureauVan.get(k.clientId)) : [];
+  const inInstellingen = keuzes.filter((k) => !inTabel.includes(k));
+  const zonderPlek = inInstellingen.find((k) => k.blokken && k.blokken.length > 0);
+  if (zonderPlek) {
+    return {
+      soort: "kan_niet",
+      melding: metTabel
+        ? `klant ${zonderPlek.clientId} heeft geen bureau: een eigen indeling kan alleen bij een klant van een bureau`
+        : "een eigen indeling vraagt de tabel dashboard_indelingen (migratie 119), en die is er nog niet",
+    };
+  }
   const nu = new Date().toISOString();
-  const { error } = await db.from("app_settings").upsert(keuzes.map((k) => keuzeRij(k.clientId, k.sjabloon, nu)), { onConflict: "key" });
-  return error ? error.message : null;
+  if (inTabel.length > 0) {
+    // De versie geeft de database (een identity-kolom): twee gelijktijdige keuzes voor dezelfde klant
+    // krijgen elk een eigen, oplopend nummer, en de laatste wint zonder dat de eerste verdwijnt.
+    const { error } = await db.from(INDELING_TABEL).insert(inTabel.map((k) => ({
+      agency_id: ctx.bureauVan.get(k.clientId),
+      client_id: k.clientId,
+      tab: INDELING_TAB,
+      sjabloon: k.sjabloon,
+      blokken: k.blokken && k.blokken.length > 0 ? [...k.blokken] : null,
+      aangemaakt_door: ctx.door,
+    })));
+    // Teruggedraaid sinds hij gezien werd: er is niets geschreven, dus opnieuw zonder tabel. Dat
+    // eindigt: tabelVerdwenen zet "nog niet", en de tweede ronde komt hier niet meer.
+    if (error && ontbreektTabel(error)) { tabelVerdwenen(); return schrijfKeuzes(db, keuzes, ctx); }
+    if (error) return { soort: "opslag", melding: error.message };
+  }
+  if (inInstellingen.length > 0) {
+    const { error } = await db.from("app_settings").upsert(inInstellingen.map((k) => keuzeRij(k.clientId, k.sjabloon, nu)), { onConflict: "key" });
+    if (error) return { soort: "opslag", melding: error.message };
+  }
+  return null;
 }

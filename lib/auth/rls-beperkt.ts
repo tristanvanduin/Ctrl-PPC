@@ -64,6 +64,12 @@ export type BeperktGemeten = {
   portfolioSynthese: Telling;
   /** client_group_members van een proefgroep met zijn klant en een andere klant (hoort 1 te zijn). */
   groepsleden: Telling;
+  /**
+   * dashboard_indelingen (migratie 119) op de proefrijen: die van zijn klant (hoort 1), die van de
+   * andere klant van zijn bureau (hoort 0) en de bureaustandaard (hoort 1). Null: de tabel bestaat
+   * niet; het script meldt dat deel dan zelf als niet gedraaid.
+   */
+  indelingen?: { eigenKlant: Telling; andereKlant: Telling; bureaustandaard: Telling } | null;
   schrijven: Schrijfpoging[];
   /** De viewer zonder klant: hoort niets te zien. */
   zonderKlant: { accounts: Telling; factCore: Telling };
@@ -87,6 +93,10 @@ export function beoordeelBeperkteGebruiker(v: BeperktVerwacht, g: BeperktGemeten
     ["ander gesprek", g.anderGesprek], ["andere berichten", g.anderBerichten],
     ["portfolio-synthese", g.portfolioSynthese], ["groepsleden", g.groepsleden],
     ["zonder klant: accounts", g.zonderKlant.accounts], ["zonder klant: fact_core", g.zonderKlant.factCore],
+    ...(g.indelingen ? [
+      ["indeling eigen klant", g.indelingen.eigenKlant], ["indeling andere klant", g.indelingen.andereKlant],
+      ["indeling bureaustandaard", g.indelingen.bureaustandaard],
+    ] as Array<[string, Telling]> : []),
   ];
   for (const [naam, t] of lezingen) {
     if (tokenGeweigerd(t)) return { gemeten: false, reden: `${naam}: token geweigerd (http ${t.status})` };
@@ -119,6 +129,13 @@ export function beoordeelBeperkteGebruiker(v: BeperktVerwacht, g: BeperktGemeten
     eis("viewer zonder klant ziet geen account", g.zonderKlant.accounts.rijen === 0, `kreeg ${g.zonderKlant.accounts.rijen}`),
     eis("viewer zonder klant ziet geen fact_core", g.zonderKlant.factCore.rijen === 0, `kreeg ${g.zonderKlant.factCore.rijen}`),
   ];
+  if (g.indelingen) {
+    eisen.push(
+      eis("viewer ziet de indeling van zijn klant", g.indelingen.eigenKlant.rijen === 1, `kreeg ${g.indelingen.eigenKlant.rijen}`),
+      eis("viewer ziet de indeling van een andere klant van zijn bureau niet", g.indelingen.andereKlant.rijen === 0, `kreeg ${g.indelingen.andereKlant.rijen}`),
+      eis("viewer ziet de bureaustandaard van zijn bureau", g.indelingen.bureaustandaard.rijen === 1, `kreeg ${g.indelingen.bureaustandaard.rijen}`),
+    );
+  }
   for (const s of g.schrijven) {
     eisen.push(eis(`viewer kan niet: ${s.label}`, s.effect === false,
       s.effect ? `het staat erin (http ${s.status})` : `geweigerd (http ${s.status})`));
