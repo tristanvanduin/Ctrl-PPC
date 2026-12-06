@@ -585,8 +585,6 @@ ${toPromptTable(accountResult)}
   });
 
   await updateProgressPhase(supabase, { jobId, phaseKey: "run_step_2", message: "Stap 2: bleeders en creative fatigue (Meta)..." });
-  // WEEKLY_COMPACT (standaard uit): ook de dagrijen van stap 2 zonder technische en lege kolommen.
-  const compact = weeklyCompactAan();
   const step2 = await runStep({
     supabase, apiKey, clientId, sopType: "meta_weekly", periodStart, periodEnd,
     stepNumber: 2, stepName: "Ad Set en Ad Bleeders",
@@ -594,13 +592,14 @@ ${toPromptTable(accountResult)}
     systemPrompt: buildWeeklyStep2Prompt(goalsSection, accountType, "meta_ads"),
     userMessage: metaWeeklyStap2Bericht({
       clientId, periodStart, periodEnd, sharedContext, stap1: step1.output,
-      creatives: creativeTabel.tekst, adsetRijen: adsetRows, adRijen: adRows, compact,
+      creatives: creativeTabel.tekst, adsetRijen: adsetRows, adRijen: adRows,
     }),
   });
 
   await updateProgressPhase(supabase, { jobId, phaseKey: "run_step_3", message: "Stap 3: budget & spend anomalieën, weekoverzicht (Meta)..." });
   // WEEKLY_COMPACT (standaard uit): de weekvergelijking in code in plaats van 60 dagen dagrijen.
   // Zie lib/analysis/weekly-compact.ts; uit is de prompt byte voor byte die van voorheen.
+  const compact = weeklyCompactAan();
   const campagnedeel = stap3Campagnedeel(campaignRows, { compact, vensterStart: periodSpendStart });
   const step3 = await runStep({
     supabase, apiKey, clientId, sopType: "meta_weekly", periodStart, periodEnd,

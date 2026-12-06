@@ -7,7 +7,11 @@
 // getallen waar de seed ze op ontwierp. Vond de weekly ze eerder alleen via de context van oudere
 // analyses (docs/meting-weekly-compact-meta-2026-12.md), dan is dit de plek waar dat niet meer hoeft.
 
-import { bouwMetaCreativeTabel, metaWeeklyStap2Bericht, normaliseerDagRij, normaliseerPeriodeRij, MAX_CREATIVE_RIJEN, type CreativeRij } from "./meta-creative-tabel";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { bouwMetaCreativeTabel, haalMetaCreativeTabel, metaWeeklyStap2Bericht, normaliseerDagRij, normaliseerPeriodeRij, MAX_CREATIVE_RIJEN, type CreativeRij } from "./meta-creative-tabel";
+import { buildWeeklyStep2Prompt } from "@/lib/prompts/sop-prompts";
+import { META_CREATIVE_MELDING, LINKEDIN_WEEKLY } from "@/lib/prompts/weekly-channel-content";
 import { buildMetaCreativeSignals } from "@/lib/signals/meta-creative";
 import { shapeMetaAdInputs, type MetaDailyRow } from "./channel-signal-data";
 import { toPromptTable } from "./prompt-table";
@@ -134,11 +138,82 @@ ${toPromptTable(basis.adsetRijen)}
 \`\`\`
 ${toPromptTable(basis.adRijen)}
 \`\`\``;
-    check("zonder blok en compact gelijk aan voorheen", metaWeeklyStap2Bericht({ ...basis, creatives: "" }) === oud);
-    const ruw = [{ client_id: "demo-greentech", date: "2026-12-04", entity_id: "a", impressions: 10, raw: null, created_at: "x", updated_at: "y", video_p100: null }];
-    const compact = metaWeeklyStap2Bericht({ ...basis, adRijen: ruw, creatives: "", compact: true });
-    check("compact: geen technische kolommen in de dagrijen", !/client_id|created_at/.test(compact));
-    check("compact: lege kolom bij naam genoemd", compact.includes("video_p100"));
+    check("zonder blok gelijk aan voorheen", metaWeeklyStap2Bericht({ ...basis, creatives: "" }) === oud);
+    // De dagrijen blijven zoals ze waren, ook met technische kolommen: compacte dagrijen in stap 2
+    // zijn een aparte wijziging die eerst een eigen meting vraagt (kop van metaWeeklyStap2Bericht).
+    const ruw = [{ client_id: "demo-greentech", date: "2026-12-04", entity_id: "a", impressions: 10, created_at: "x" }];
+    const metRuw = metaWeeklyStap2Bericht({ ...basis, adRijen: ruw, creatives: "" });
+    check("dagrijen niet compact", metRuw.includes(toPromptTable(ruw)) && /client_id/.test(metRuw));
+  }
+
+  console.log("de systeemprompt van stap 2 spreekt het blok niet tegen");
+  {
+    const systeem = buildWeeklyStep2Prompt("", "ecommerce_roas", "meta_ads");
+    // Zonder deze verwijzing gold alleen "frequency boven de benchmark EN hook rate dalend WoW", en
+    // daarmee was Hero Video A (hook vlak 42%, frequentie 4,2 over 28 dagen) GEEN fatigue.
+    check("de signaalkolom is leidend", systeem.includes("kolom signaal daar\n  leidend"), systeem.slice(systeem.indexOf("## Stap 2"), systeem.indexOf("## Stap 2") + 900));
+    check("benchmarks heffen een signaal niet op", systeem.includes("heffen een\n  signaal uit die kolom niet op"));
+    check("ranking en hook/hold zijn toegestane meldingen", systeem.includes(META_CREATIVE_MELDING) && META_CREATIVE_MELDING.includes("RANKING|HOOK/HOLD"));
+    check("blok en systeemprompt noemen dezelfde meldingsvorm", tabel.tekst.includes(META_CREATIVE_MELDING));
+    check("de oude regel blijft als terugval zonder blok", systeem.includes("Ontbreekt dat blok") && systeem.includes("hook rate dalend WoW"));
+    check("de geen-melding dekt alle creative-signalen", systeem.includes("geen bleeders of creative-signalen boven drempel"));
+    // De andere kanalen houden hun stap 2.
+    check("LinkedIn ongewijzigd", buildWeeklyStep2Prompt("", "ecommerce_roas", "linkedin_ads").includes(LINKEDIN_WEEKLY.wasteStepBody)
+      && !buildWeeklyStep2Prompt("", "ecommerce_roas", "linkedin_ads").includes("CREATIVE ["));
+  }
+
+  console.log("de route geeft het blok echt mee");
+  {
+    // Broncontrole zoals in __weekly_compact_test: zonder deze bedrading blijven alle tests hier
+    // groen terwijl de weekly weer terug is bij signalen uit het geheugen.
+    const route = readFileSync(join(process.cwd(), "app/api/analysis/weekly/route.ts"), "utf8");
+    check("route haalt de tabel op", /const creativeTabel = await haalMetaCreativeTabel\(supabase, clientId, periodEnd\)/.test(route));
+    const start = route.indexOf('stepName: "Ad Set en Ad Bleeders"');
+    const stap2 = start < 0 ? "" : route.slice(start, route.indexOf('phaseKey: "run_step_3"', start));
+    check("stap 2 bouwt het bericht met metaWeeklyStap2Bericht", stap2.includes("metaWeeklyStap2Bericht("));
+    check("stap 2 geeft het blok mee", /creatives: creativeTabel\.tekst/.test(stap2), stap2.slice(0, 600));
+    check("stap 2 gebruikt de systeemprompt van Meta", stap2.includes('buildWeeklyStep2Prompt(goalsSection, accountType, "meta_ads")'));
+    const bron = route.match(/bronFeiten: \[[^\]]*creativeTabel\.tekst[^\]]*\]/);
+    check("het blok zit in de brondata voor de cijfercontrole", !!bron);
+  }
+
+  console.log("fouten bij het ophalen staan in het blok, niet stil");
+  {
+    const zonderPeriode = bouwMetaCreativeTabel({ dagRijen, namen, periodeFout: "relation \"meta_period_reach\" does not exist" });
+    check("queryfout heet geen 'niet gesynct'", zonderPeriode.tekst.includes("periodelezing kon niet worden opgehaald: relation") && !zonderPeriode.tekst.includes("niet gesynct"));
+    check("afgekapte periodelezing gemeld", bouwMetaCreativeTabel({ dagRijen, periodeRijen, namen, periodeAfgekapt: true }).tekst.includes("periodelezing is afgekapt"));
+    check("namenfout gemeld", bouwMetaCreativeTabel({ dagRijen, periodeRijen, namen: new Map(), namenFout: "meta_ads: boem" }).tekst.includes("namen konden niet worden opgehaald (meta_ads: boem)"));
+    check("zonder fouten geen foutregels", !/kon niet worden opgehaald|afgekapt|namen konden/.test(tabel.tekst));
+
+    // haalMetaCreativeTabel op een nagebootste client: een fout in de periodelezing laat de tabel staan.
+    const periodeRijenRuw = t["meta_period_reach"].filter((p) => p.level === "ad");
+    const nep = (opties: { periodeFout?: string; adsFout?: string }) => ({
+      from(tabelNaam: string) {
+        const filters: Record<string, unknown> = {};
+        let bereik: [number, number] | null = null;
+        const bouwer = {
+          select: () => bouwer,
+          eq: (k: string, v: unknown) => { filters[k] = v; return bouwer; },
+          gte: () => bouwer, lte: () => bouwer, order: () => bouwer, limit: () => bouwer,
+          range: (van: number, tot: number) => { bereik = [van, tot]; return bouwer; },
+          then(los: (r: { data: Rij[] | null; error: { message: string } | null }) => unknown) {
+            const deel = (rijen: Rij[]) => (bereik ? rijen.slice(bereik[0], bereik[1] + 1) : rijen);
+            if (tabelNaam === "meta_period_reach" && opties.periodeFout) return Promise.resolve(los({ data: null, error: { message: opties.periodeFout } }));
+            if (tabelNaam === "meta_ads" && opties.adsFout) return Promise.resolve(los({ data: null, error: { message: opties.adsFout } }));
+            const bron = tabelNaam === "meta_period_reach" ? periodeRijenRuw : (t[tabelNaam] ?? []);
+            return Promise.resolve(los({ data: deel(bron), error: null }));
+          },
+        };
+        return bouwer;
+      },
+    }) as unknown as Parameters<typeof haalMetaCreativeTabel>[0];
+
+    const goed = await haalMetaCreativeTabel(nep({}), "demo-greentech", "2026-12-04");
+    check("nagebootst: Hero A fatigue zoals uit de seed", goed.rijen.find((r) => r.advertentie === "Hero Video A")?.signaal === "fatigue", goed.tekst.slice(0, 400));
+    const pf = await haalMetaCreativeTabel(nep({ periodeFout: "timeout" }), "demo-greentech", "2026-12-04");
+    check("periodefout: tabel blijft, met de reden", pf.rijen.length === 4 && pf.tekst.includes("periodelezing kon niet worden opgehaald: meta_period_reach: timeout"), pf.tekst.slice(0, 1200));
+    const af = await haalMetaCreativeTabel(nep({ adsFout: "permission denied" }), "demo-greentech", "2026-12-04");
+    check("namenfout: tabel blijft, met de reden", af.rijen.length === 4 && af.tekst.includes("meta_ads: permission denied"), af.tekst.slice(0, 1200));
   }
 
   console.log("de brondata-toets herkent de getallen uit het blok");

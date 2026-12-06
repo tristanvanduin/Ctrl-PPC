@@ -22,25 +22,46 @@ export interface WeeklyChannelContent {
   spendAnomalyRootCauses: string;
 }
 
+/**
+ * De meldingsvorm voor een creative-signaal uit de voorberekende tabel van de Meta-weekly
+ * (lib/analysis/meta-creative-tabel.ts). Op één plek, omdat zowel de stapinstructie hieronder als
+ * het blok in het gebruikersbericht hem noemen: twee formuleringen gingen eerder uit elkaar lopen.
+ */
+export const META_CREATIVE_MELDING =
+  `"[URGENTIE] CREATIVE [FATIGUE|RANKING|HOOK/HOLD] — '[advertentie]' | [de getallen van het signaal, vorig → nu] | Aanbeveling: [actie]."`;
+
 export const META_WEEKLY: WeeklyChannelContent = {
   trackingTool: "Meta Pixel en Conversions API events in Events Manager",
   wasteStepTitle: "Ad Set & Creative Bleeders",
   wasteStepDataset: "meta_adset_daily, meta_ad_daily",
+  // De creative-regel verwijst naar de voorberekende signaalkolom. Eerder stond hier alleen
+  // "frequency boven de benchmark EN hook rate dalend WoW", en volgens die regel was Hero Video A
+  // (frequentie 4,2 over 28 dagen, hook vlak, CTR -42%) GEEN fatigue terwijl de tabel in hetzelfde
+  // bericht hem wel zo noemde: een model dat de systeemprompt volgt, liet het signaal dan liggen.
+  // De oude regel blijft als terugval voor als het blok ontbreekt (geen advertentiedata).
   wasteStepBody: `Identificeer bleeders op ad set- en advertentieniveau: cost > 2x gemiddelde account CPA,
-0 conversies. Vlag daarnaast creative fatigue: frequency boven de benchmark-drempel (zie
-Meta-benchmarks hierboven) EN hook rate dalend WoW -- dat is geen bleeder maar een winnende
-creative aan het einde van zijn levensduur.
+0 conversies. Vlag daarnaast creative-signalen -- geen bleeder maar een creative die aandacht vraagt:
+- Staat er een blok "## Creatives (voorberekend ...)" in de invoer, dan is de kolom signaal daar
+  leidend. Meld elke advertentie met een signaal (fatigue, ranking, hook/hold), met de getallen uit
+  die tabel. Die signalen zijn in code berekend met de drempels van de Meta-signaaldetectie (28
+  dagen, tegen de accountmediaan); de Meta-benchmarks hierboven zijn richtwaarden en heffen een
+  signaal uit die kolom niet op. Frequentie per dagrij is geen 28-dagenfrequentie.
+- Ontbreekt dat blok, dan: creative fatigue bij frequency boven de benchmark-drempel (zie
+  Meta-benchmarks hierboven) EN hook rate dalend WoW.
 
 ### Output format
 Alleen bij bleeders:
 "[URGENTIE] BLEEDER — Ad set/advertentie '[naam]' | €[cost] spend | 0 conversies |
 Campagne: [naam] | Aanbeveling: [pauzeren of budget herverdelen]."
 
-Bij creative fatigue:
+Bij een creative-signaal uit de tabel:
+${META_CREATIVE_MELDING}
+
+Bij creative fatigue zonder tabel:
 "[URGENTIE] CREATIVE FATIGUE — '[naam]' | Frequency [X] (boven de drempel) |
 Hook rate daalt van [X]% naar [Y]% WoW | Aanbeveling: nieuwe creative variant nodig."
 
-Geen bleeders: "Ad set/creative check: geen bleeders of fatigue-signalen boven drempel deze week."`,
+Geen bleeders: "Ad set/creative check: geen bleeders of creative-signalen boven drempel deze week."`,
   spendAnomalyRootCauses: `a. Learning phase nog niet afgerond? (nieuwe/gewijzigde ad set heeft tijd en volume nodig)
      b. Doelgroep te smal? (interesse-/lookalike-targeting te beperkt -> verbreden)
      c. Bod- of kostenplafond te laag? (advertenties winnen de auctie niet)

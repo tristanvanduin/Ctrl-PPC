@@ -49,6 +49,7 @@ import { toPromptTable } from "./prompt-table";
 import { alleRijen } from "./db-veilig";
 import { median } from "@/lib/util/stats";
 import { addDays } from "@/lib/reporting-date";
+import { META_CREATIVE_MELDING } from "@/lib/prompts/weekly-channel-content";
 
 /**
  * Hooguit zoveel advertenties in de tabel. Een account met honderd advertenties zou de stap
@@ -135,6 +136,12 @@ export function bouwMetaCreativeTabel(input: {
   namen: Map<string, { adName: string; campaignName?: string | null }>;
   /** Er waren meer rijen dan de ophaalgrens: dan is het vorige venster mogelijk onvolledig. */
   afgekapt?: boolean;
+  /** De periodelezing kon niet worden opgehaald (de fout); iets anders dan "niet gesynct". */
+  periodeFout?: string;
+  /** Meer periode-rijen dan de ophaalgrens: de oudste vallen af. */
+  periodeAfgekapt?: boolean;
+  /** De namen van advertenties of campagnes konden niet worden opgehaald (de fout). */
+  namenFout?: string;
 }): CreativeTabel {
   const { dagRijen, periodeRijen = [], namen } = input;
   const nu = shapeMetaAdInputs(dagRijen, namen, periodeRijen).filter((a) => a.impressions > 0);
@@ -212,9 +219,15 @@ export function bouwMetaCreativeTabel(input: {
     `- hook/hold zwak: onder ${Math.round(HOOK_HOLD_BENCH_FRAC * 100)}% van de accountmediaan${mediaan ? ` (${mediaan})` : ""}`,
     `- alleen advertenties met ≥ ${MIN_IMPRESSIONS} vertoningen in het venster.`,
     `frequentie_28d is vertoningen gedeeld door het over 28 dagen ontdubbelde bereik; dagfrequentie is het gemiddelde van de dagwaarden en alleen een trend, niet tegen een drempel te leggen.`,
-    ...(zonderFrequentie > 0 ? [`Frequentie_28d ontbreekt voor ${zonderFrequentie} advertentie(s) (periodelezing niet gesynct): fatigue is daar niet te beoordelen, meld dat in plaats van "geen fatigue".`] : []),
+    // Een queryfout is iets anders dan een periodelezing die (nog) niet gesynct is: de eerste
+    // vraagt om de data te herstellen, de tweede om de sync af te wachten.
+    ...(zonderFrequentie > 0
+      ? [`Frequentie_28d ontbreekt voor ${zonderFrequentie} advertentie(s) (${input.periodeFout ? `periodelezing kon niet worden opgehaald: ${input.periodeFout}` : "periodelezing niet gesynct"}): fatigue is daar niet te beoordelen, meld dat in plaats van "geen fatigue".`]
+      : []),
+    ...(input.periodeAfgekapt ? [`Let op: de periodelezing is afgekapt op de ophaalgrens; voor advertenties zonder frequentie_28d kan dat de reden zijn.`] : []),
+    ...(input.namenFout ? [`Let op: de namen konden niet worden opgehaald (${input.namenFout}); advertenties en campagnes staan met hun id.`] : []),
     `Rapporteer elke advertentie met een signaal, met de getallen uit deze tabel:`,
-    `"[URGENTIE] CREATIVE [FATIGUE|RANKING|HOOK/HOLD] — '[advertentie]' | [de getallen van het signaal, vorig → nu] | Aanbeveling: [actie]."`,
+    META_CREATIVE_MELDING,
     "```",
     toPromptTable(rijen, { compact: true, voet: (leeg) => (leeg.length > 0 ? `niet gemeten: ${leeg.join(", ")}` : "") }),
     "```",
@@ -246,16 +259,32 @@ export async function haalMetaCreativeTabel(supabase: SupabaseClient, clientId: 
           .range(van, tot),
         "meta_ad_daily",
       ),
-      supabase
-        .from("meta_period_reach")
-        .select("entity_id, period_start, period_end, impressions, reach")
-        .eq("client_id", clientId)
-        .eq("level", "ad")
-        .gte("period_end", sinds)
-        .limit(2000),
-      supabase.from("meta_ads").select("ad_id, name, campaign_id").eq("client_id", clientId).limit(2000),
-      supabase.from("meta_campaigns").select("campaign_id, name").eq("client_id", clientId).limit(2000),
+      // syncMetaPeriodReach bewaart elke dag een nieuwe rij per advertentie, dus over ruim 60 dagen
+      // komt een groot account boven een vaste limiet. Gepagineerd en NIEUWSTE eerst: valt er toch
+      // iets af, dan de oudste rijen en niet die van het huidige venster. Een fout hier laat de
+      // tabel staan (fatigue niet te beoordelen, met de reden); alleen de dagrijen zijn onmisbaar.
+      alleRijen<Record<string, unknown>>(
+        (van, tot) => supabase
+          .from("meta_period_reach")
+          .select("entity_id, period_start, period_end, impressions, reach")
+          .eq("client_id", clientId)
+          .eq("level", "ad")
+          .gte("period_end", sinds)
+          .order("period_end", { ascending: false })
+          .order("entity_id", { ascending: true })
+          .range(van, tot),
+        "meta_period_reach",
+      ).then(
+        (r) => ({ ...r, fout: null as string | null }),
+        (e: unknown) => ({ rijen: [] as Record<string, unknown>[], afgekapt: false, fout: e instanceof Error ? e.message : String(e) }),
+      ),
+      supabase.from("meta_ads").select("ad_id, name, campaign_id").eq("client_id", clientId).limit(5000),
+      supabase.from("meta_campaigns").select("campaign_id, name").eq("client_id", clientId).limit(5000),
     ]);
+    const namenFout = [
+      ads.error ? `meta_ads: ${ads.error.message}` : null,
+      campagnes.error ? `meta_campaigns: ${campagnes.error.message}` : null,
+    ].filter(Boolean).join("; ");
     const campagneNaam = new Map(((campagnes.data ?? []) as Record<string, unknown>[]).map((c) => [String(c.campaign_id), String(c.name ?? c.campaign_id)]));
     const namen = new Map(((ads.data ?? []) as Record<string, unknown>[]).map((a) => [
       String(a.ad_id),
@@ -263,9 +292,12 @@ export async function haalMetaCreativeTabel(supabase: SupabaseClient, clientId: 
     ]));
     return bouwMetaCreativeTabel({
       dagRijen: dag.rijen.map(normaliseerDagRij),
-      periodeRijen: periode.error ? [] : ((periode.data ?? []) as Record<string, unknown>[]).map(normaliseerPeriodeRij),
+      periodeRijen: periode.rijen.map(normaliseerPeriodeRij),
       namen,
       afgekapt: dag.afgekapt,
+      periodeFout: periode.fout ?? undefined,
+      periodeAfgekapt: periode.afgekapt,
+      namenFout: namenFout || undefined,
     });
   } catch (e) {
     const reden = e instanceof Error ? e.message : String(e);
@@ -273,7 +305,13 @@ export async function haalMetaCreativeTabel(supabase: SupabaseClient, clientId: 
   }
 }
 
-/** Het bericht van stap 2 van de Meta-weekly. Zonder creative-tabel en zonder compact is het dat van voorheen. */
+/**
+ * Het bericht van stap 2 van de Meta-weekly. Zonder creative-tabel is het dat van voorheen.
+ *
+ * De dagrijen gaan bewust NIET compact, ook niet met WEEKLY_COMPACT: anders landen twee
+ * wijzigingen aan stap 2 tegelijk (het blok en andere dagtabellen) en is een verschuiving in de
+ * uitkomst aan geen van beide toe te schrijven. Compacte dagrijen hier pas na een eigen meting.
+ */
 export function metaWeeklyStap2Bericht(input: {
   clientId: string;
   periodStart: string;
@@ -283,10 +321,7 @@ export function metaWeeklyStap2Bericht(input: {
   creatives: string;
   adsetRijen: unknown[];
   adRijen: unknown[];
-  /** WEEKLY_COMPACT: geen technische en geen overal lege kolommen in de dagrijen. */
-  compact?: boolean;
 }): string {
-  const opties = input.compact ? { compact: true } : {};
   const creatives = input.creatives ? `\n\n${input.creatives}` : "";
   return `Voer stap 2 uit voor client "${input.clientId}" (Meta Ads).
 Periode: ${input.periodStart} t/m ${input.periodEnd}.${input.sharedContext}
@@ -296,11 +331,11 @@ ${input.stap1}${creatives}
 
 ## Ad Set Performance (laatste 7 dagen + frequency/hook rate trend uit de 14-dagen ophaal, voor bleeders en creative fatigue)
 \`\`\`
-${toPromptTable(input.adsetRijen, opties)}
+${toPromptTable(input.adsetRijen)}
 \`\`\`
 
 ## Ad/Creative Performance (laatste 7 dagen, voor bleeders en creative fatigue)
 \`\`\`
-${toPromptTable(input.adRijen, opties)}
+${toPromptTable(input.adRijen)}
 \`\`\``;
 }
