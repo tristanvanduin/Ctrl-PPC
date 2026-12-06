@@ -47,8 +47,8 @@ function derive(agg: { impressions: number; clicks: number; cost: number; conver
 }
 
 /** Sommeert per maand de campagnes die bij de geo-clone horen; ratio's uit de maandtotalen. */
-export function aggregateCampaignMonthlyByGeoClone(rows: CampaignMonthlyRow[], geoClone: string): GeoCloneSummary {
-  const matched = rows.filter((r) => matchGeoCloneByCampaignName(r.campaign_name)?.abbreviation === geoClone);
+export function aggregateCampaignMonthlyByGeoClone(rows: CampaignMonthlyRow[], geoClone: string, catalog: GeoCloneVariant[] = FAIR_GEO_CLONES): GeoCloneSummary {
+  const matched = rows.filter((r) => matchGeoCloneByCampaignName(r.campaign_name, catalog)?.abbreviation === geoClone);
   const byMonth = new Map<string, { impressions: number; clicks: number; cost: number; conversions: number; conversionsValue: number }>();
   const campaigns = new Set<string>();
 

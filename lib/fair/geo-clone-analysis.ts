@@ -18,6 +18,7 @@ import { alignEditionsAtEqualDaysOut, isWithinWindow, type DailyPoint, type Edit
 import { forecastStream, type StreamForecast } from "./event-forecast";
 import { forecastAllChannels, type ChannelForecastInput, type ChannelForecastResult, type BlendedForecast } from "./multi-channel-forecast";
 import type { Edition as SettingsEdition } from "./geo-clone-settings";
+import type { GeoCloneVariant } from "./geo-clone-catalog";
 import { addDays } from "../analysis/helpers";
 
 export const FAIR_DURATION_DAYS = 3; // aanname: een beurs duurt enkele dagen; alleen de startdag is geconfigureerd
@@ -40,6 +41,12 @@ export interface GeoCloneAnalysisInput {
    * beurscampagnes. Zonder wordt de vergelijking niet ingekort.
    */
   channelConvPoints?: { channel: string; points: DailyPoint[]; target?: number | null; historyStart?: string | null }[];
+  /**
+   * De afkortingen waarop campagnes worden toegewezen. Standaard de vaste catalogus; de maandanalyse
+   * geeft de afkortingen uit de eigen beursinstellingen van de klant mee, zodat een beurs die niet in
+   * de catalogus staat toch zijn campagnes vindt.
+   */
+  catalog?: GeoCloneVariant[];
 }
 
 export interface GeoCloneAnalysisResult {
@@ -59,7 +66,7 @@ export interface GeoCloneAnalysisResult {
   markdown: string;
 }
 
-const ACTION_BEHIND_PCT = -0.15; // 15% achter op de vorige editie bij gelijke afstand is materieel
+export const ACTION_BEHIND_PCT = -0.15; // 15% achter op de vorige editie bij gelijke afstand is materieel
 // Hoeveel een projectie onder het doel mag uitkomen voor het een actiepunt wordt. Het venster van
 // een editie loopt van net na de vorige beurs tot de beurs (bij een jaarlijkse beurs 361 dagen),
 // het doel is een jaardoel: een account dat elke maand precies 100 haalt, projecteert zo 1.190
@@ -148,7 +155,7 @@ export function analyzeGeoClone(input: GeoCloneAnalysisInput): GeoCloneAnalysisR
     `beursvenster is een benadering: van net na de vorige editie tot en met de beursdag (+${FAIR_DURATION_DAYS} dagen beursduur)`,
   ];
 
-  const summary = aggregateCampaignMonthlyByGeoClone(input.rows, input.geoClone);
+  const summary = aggregateCampaignMonthlyByGeoClone(input.rows, input.geoClone, input.catalog);
   if (summary.months.length === 0) {
     return emptyResult(input, [...degradations, `geen campagnedata voor ${input.geoClone}; niets te vergelijken`]);
   }

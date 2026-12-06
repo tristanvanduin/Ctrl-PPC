@@ -66,6 +66,7 @@ import type { Ga4SupabaseLike } from "@/lib/ga4/data-access";
 import { crossChannelContext } from "@/lib/analysis/cross-channel-context";
 import { godViewContext } from "@/lib/analysis/god-view-context";
 import { geoCloneContext } from "@/lib/analysis/geo-clone-context";
+import { editieFeitenContext, metEditieFeiten } from "@/lib/analysis/editie-feiten";
 import { checkStepDataAvailability } from "@/lib/analysis/data-availability";
 import type { StepDataAvailability } from "@/lib/analysis/data-availability";
 import { checkDataFreshness } from "@/lib/sync/freshness";
@@ -2519,6 +2520,12 @@ ${runningContext}`,
     // stille degradatie naar "" bij een account zonder geo-clone-afkortingen in de campagnenamen
     // (verreweg de meeste klanten).
     const geoCloneGoogleText = (await geoCloneContext(supabase, clientId)).promptContext;
+    // Beursedities op gelijke afstand tot de beursdag (welke editie, eerste editie of niet, de
+    // aanloop tegen dezelfde fase van de vorige). Zonder beurs met afkorting "", en dan blijven
+    // stap 1 en stap 13 byte voor byte zoals ze waren. Alleen in de prompt, niet als eigen
+    // sectie in de deliverable: dan stond de status er los van wat het model zei, en telde de
+    // evaluatieset de code als vinder in plaats van de analyse.
+    const editieFeitenText = (await editieFeitenContext(supabase, clientId, periodEnd)).promptContext;
     const preparedInputs: MonthlyPreparedInputs = {
       analysisYear,
       lastCompleteMonth,
@@ -3188,7 +3195,7 @@ De analyse draait op de laatste volledige maand (${["Jan","Feb","Mrt","Apr","Mei
 
 ${reliabilityText}${ga4ContextText}
 
-${comparisonFactsText}
+${metEditieFeiten(comparisonFactsText, editieFeitenText)}
 
 ${preparedContext?.binding_facts_text || ""}
 
@@ -3460,7 +3467,7 @@ ${toPromptTable(checkpointOutputs)}
 \`\`\`
 
 ## Stapconclusies
-${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? `\n\n${crossChannelGoogleText}` : ""}${godViewGoogleText ? `\n\n${godViewGoogleText}` : ""}${geoCloneGoogleText ? `\n\n${geoCloneGoogleText}` : ""}`,
+${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? `\n\n${crossChannelGoogleText}` : ""}${godViewGoogleText ? `\n\n${godViewGoogleText}` : ""}${geoCloneGoogleText ? `\n\n${geoCloneGoogleText}` : ""}`, editieFeitenText)}`,
     });
     steps.push(conclusion);
     const conclusionPrior = conclusions.at(-1);
