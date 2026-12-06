@@ -26,6 +26,7 @@ import { today, addDays } from "@/lib/reporting-date";
 import { buildMonthlyHandoff, buildOpenPointsBlock } from "@/lib/analysis/monthly-handoff";
 import { toPromptTable } from "@/lib/analysis/prompt-table";
 import { weeklyCompactAan, stap3Campagnedeel, weeklyStap3Bericht } from "@/lib/analysis/weekly-compact";
+import { haalMetaCreativeTabel, metaWeeklyStap2Bericht } from "@/lib/analysis/meta-creative-tabel";
 import { laatsteZoektermStand, zoektermKop } from "@/lib/analysis/zoekterm-stand";
 import { fetchNameMap, fetchDaily as fetchMetaDaily } from "@/lib/meta/analysis-data";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -497,6 +498,10 @@ BELANGRIJK: Gebruik dit maandtarget als benchmark, NIET het jaardoel.`
   const adsetRows = withMetaNames(adsetResult.filter((r) => new Date(String(r.date)) >= new Date(periodBleederStart)), adsetNames);
   const adRows = withMetaNames(adResult.filter((r) => new Date(String(r.date)) >= new Date(periodBleederStart)), adNames);
   const campaignRows = withMetaNames(campaignResult, campaignNames);
+  // De creatives over twee vensters van 28 dagen, met de periodefrequentie: daar oordeelt de
+  // Meta-signaaldetectie op, en in de 7 dagen dagrijen van stap 2 is fatigue niet te zien (de
+  // CTR-daling van Hero Video A begon 28 dagen terug). Zie lib/analysis/meta-creative-tabel.ts.
+  const creativeTabel = await haalMetaCreativeTabel(supabase, clientId, periodEnd);
 
   // Dezelfde verrijkingslaag als het Google-pad. Hij werd hier nooit aangeroepen, waardoor Meta en
   // LinkedIn twee contextblokken kregen waar Google er acht kreeg.
@@ -580,32 +585,22 @@ ${toPromptTable(accountResult)}
   });
 
   await updateProgressPhase(supabase, { jobId, phaseKey: "run_step_2", message: "Stap 2: bleeders en creative fatigue (Meta)..." });
+  // WEEKLY_COMPACT (standaard uit): ook de dagrijen van stap 2 zonder technische en lege kolommen.
+  const compact = weeklyCompactAan();
   const step2 = await runStep({
     supabase, apiKey, clientId, sopType: "meta_weekly", periodStart, periodEnd,
     stepNumber: 2, stepName: "Ad Set en Ad Bleeders",
     niveau: "midden", runKey: jobId,
     systemPrompt: buildWeeklyStep2Prompt(goalsSection, accountType, "meta_ads"),
-    userMessage: `Voer stap 2 uit voor client "${clientId}" (Meta Ads).
-Periode: ${periodStart} t/m ${periodEnd}.${sharedContext}
-
-## Conclusie stap 1 (Account Health Check)
-${step1.output}
-
-## Ad Set Performance (laatste 7 dagen + frequency/hook rate trend uit de 14-dagen ophaal, voor bleeders en creative fatigue)
-\`\`\`
-${toPromptTable(adsetRows)}
-\`\`\`
-
-## Ad/Creative Performance (laatste 7 dagen, voor bleeders en creative fatigue)
-\`\`\`
-${toPromptTable(adRows)}
-\`\`\``,
+    userMessage: metaWeeklyStap2Bericht({
+      clientId, periodStart, periodEnd, sharedContext, stap1: step1.output,
+      creatives: creativeTabel.tekst, adsetRijen: adsetRows, adRijen: adRows, compact,
+    }),
   });
 
   await updateProgressPhase(supabase, { jobId, phaseKey: "run_step_3", message: "Stap 3: budget & spend anomalieën, weekoverzicht (Meta)..." });
   // WEEKLY_COMPACT (standaard uit): de weekvergelijking in code in plaats van 60 dagen dagrijen.
   // Zie lib/analysis/weekly-compact.ts; uit is de prompt byte voor byte die van voorheen.
-  const compact = weeklyCompactAan();
   const campagnedeel = stap3Campagnedeel(campaignRows, { compact, vensterStart: periodSpendStart });
   const step3 = await runStep({
     supabase, apiKey, clientId, sopType: "meta_weekly", periodStart, periodEnd,
@@ -654,7 +649,7 @@ ${step3.output}`),
     reliability: metaReliability,
     // Wat het model aan cijfers KREEG, voor de brondata-toets. Geen modeluitvoer: niet de
     // eerdere stappen, niet het geheugen of de maandoverdracht.
-    bronFeiten: [goalsSection, targetText, dimAvailText, reliabilityText, enrichment.strategicContext, enrichment.leadingIndicators, enrichment.sectorBenchmarks, enrichment.changeHistory, enrichment.geoContext, accountResult, adsetRows, adRows, campaignRows, adsetMetaResult.data, ...campagnedeel.bronFeiten],
+    bronFeiten: [goalsSection, targetText, dimAvailText, reliabilityText, enrichment.strategicContext, enrichment.leadingIndicators, enrichment.sectorBenchmarks, enrichment.changeHistory, enrichment.geoContext, accountResult, adsetRows, adRows, campaignRows, adsetMetaResult.data, creativeTabel.tekst, ...campagnedeel.bronFeiten],
     onPhase: async (phaseKey, message) => { await updateProgressPhase(supabase, { jobId, phaseKey, message }); },
   });
 
