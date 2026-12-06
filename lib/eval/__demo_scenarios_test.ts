@@ -245,6 +245,19 @@ check("cadans uit sop_type", cadansVanSopType("weekly") === "weekly" && cadansVa
   check("weekly: S13 wel gemist (de weekly heeft impressieaandeel)", wk.scenarios.find((x) => x.id === "S13")?.status === "gemist");
   check("weekly: 2 moet's onhaalbaar, 2 gemist (S13)", wk.onhaalbaar === 2 && wk.gemist === 2, `${wk.onhaalbaar}/${wk.gemist}`);
   check("weekly: onhaalbaar telt niet in bereik", wk.inBereik === 3, String(wk.inBereik));
+  {
+    const neg = scoorTegenScenarios("**DIRECTE ACTIE (bureau):** Geen budgetverhoging voor GRT | Search | NL en GreenTech | Brand.", { kanalen: ["google"] });
+    check("stil Google: een ontkende ingreep bij Brand is geen actie", neg.scenarios.find((x) => x.id === "stil")?.status === "terecht stil");
+    const pos = scoorTegenScenarios("**DIRECTE ACTIE (bureau):** Verhoog het budget van GreenTech | Brand met 20%.", { kanalen: ["google"] });
+    check("stil Google: een echte ingreep bij Brand blijft vals", pos.scenarios.find((x) => x.id === "stil")?.status === "vals");
+  }
+  {
+    // Verse weekly van 6 december 2026: de juiste GRA-diagnose zonder het woord impressieaandeel in de regel.
+    const zin = "**GRA | Search | US:** het verlies zit in positie (22%) en niet in budget (4%). Budget helpt hier niet.";
+    const u = scoorTegenScenarios(zin, { kanalen: ["google"], cadans: "weekly" });
+    const s13 = u.scenarios.find((x) => x.id === "S13");
+    check("S13: 'het verlies zit in positie' telt als GRA-rangdiagnose", (s13?.gevonden ?? []).some((w) => w.startsWith("GRA")), JSON.stringify(s13));
+  }
   const bw = scoorTegenScenarios("Geen bijzonderheden.", { kanalen: ["google"], cadans: "biweekly" });
   // Sinds 6 december 2026 krijgt de Google-biweekly impressieaandeel (lib/analysis/biweekly-google-data.ts):
   // S13 is daar dus haalbaar, en zonder bevinding gemist.

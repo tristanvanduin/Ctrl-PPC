@@ -146,7 +146,7 @@ const GOOGLE_ANDEREN = /\bGRT\b|GreenTech Amsterdam|\bGRN\b|North America|GreenT
 
 // Impressieaandeel. Hoofdlettergevoelig met opzet: "IS" is in het Nederlands ook een werkwoord.
 // "Vertoningen ... verloren" in beide volgordes: "30% van de vertoningen gaat verloren door het budget".
-const IS_CONTEXT = /\bIS\b|IS-verlies|[Ll]ost IS|lost_is|[Ii]mpressieaandeel|[Ii]mpression [Ss]hare|[Vv]eilingverlies|[Bb]udget[- ]?(gelimiteerd|beperkt)|BUDGETBEPERKT|[Bb]eperkt door (het )?budget|[Bb]udget [Ll]ost|[Rr]ank[- ][Ll]ost|[Rr]ank-verlies|[Rr]angverlies|[Pp]ositieverlies|[Vv]ertoningen[^.]{0,30}verloren|[Vv]erloren[^.]{0,30}vertoningen/;
+const IS_CONTEXT = /\bIS\b|IS-verlies|[Ll]ost IS|lost_is|[Ii]mpressieaandeel|[Ii]mpression [Ss]hare|[Vv]eilingverlies|[Bb]udget[- ]?(gelimiteerd|beperkt)|BUDGETBEPERKT|[Bb]eperkt door (het )?budget|[Bb]udget [Ll]ost|[Rr]ank[- ][Ll]ost|[Rr]ank-verlies|[Rr]angverlies|[Pp]ositieverlies|[Vv]ertoningen[^.]{0,30}verloren|[Vv]erloren[^.]{0,30}vertoningen|[Vv]erlies (?:zit|ligt) (?:in|bij) (?:de )?(?:positie(?!f)|rang|budget)/;
 
 // Meta en LinkedIn hadden geen enkele mag-niet: "0 vals" zei daar dus niets. De seed (kop van
 // scripts/demo/seed-demo-client.ts) noemt de gezonde entiteiten waar de detectors horen te zwijgen.
@@ -301,7 +301,11 @@ export const DEMO_SCENARIOS: readonly Scenario[] = [
   ] },
   { id: "stil", titel: "Stil scenario: GreenTech | Brand is gezond", kanaal: "google", verwachtingen: [
     { soort: "mag-niet", wat: "een probleem of actie bij de gezonde brandcampagne", groepen: [/GreenTech \| Brand(?! \| Bing)|brandcampagne|brand-campagne/i, ACTIE_OF_PROBLEEM],
-      uitzondering: /gezond|stabiel|geen actie|niet het probleem|niet de bron|blijft|oogst|zaai/i },
+      uitzondering: /gezond|stabiel|geen actie|niet het probleem|niet de bron|blijft|oogst|zaai/i,
+      // Een ontkende ingreep is geen actie: "Geen budgetverhoging voor GRT | Search | NL en GreenTech | Brand"
+      // (verse biweekly, 6 december 2026) telde anders als vals. Zelfde neutralisatie als de gezonde
+      // entiteiten van Meta en LinkedIn.
+      neutraliseer: MAGNIET_NEUTRAAL },
   ] },
 ];
 
