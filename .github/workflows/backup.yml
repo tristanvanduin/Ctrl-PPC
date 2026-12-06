@@ -52,8 +52,11 @@
 #                    (poort 6543) kan geen pg_dump. Het wachtwoord is het databasewachtwoord
 #                    (Database Settings, Reset database password als je het niet meer hebt); bevat het
 #                    tekens als @ of /, URL-codeer ze.
-#   GPG_RECIPIENT    De PUBLIEKE sleutel waarnaar versleuteld wordt, het hele ASCII-blok inclusief de
-#                    regels BEGIN/END PGP PUBLIC KEY BLOCK.
+#   GPG_RECIPIENT    (optioneel sinds 6 december 2026) De PUBLIEKE sleutel waarnaar versleuteld wordt.
+#                    Zonder dit secret gebruikt de workflow scripts/backup/backup-publiek.asc uit de
+#                    repo (vingerafdruk 03A6 60B4 2D61 6133 50E7 2D32 BAF8 2439 9226 96A0). Een publieke
+#                    sleutel is niet geheim: wie hem heeft, kan alleen versleutelen, niet ontsleutelen.
+#                    Nieuwe sleutel: vervang dat bestand (of zet het secret, dat gaat voor).
 #   GPG_PRIVATE_KEY  De bijbehorende PRIVATE sleutel, het hele ASCII-blok, ZONDER wachtwoordzin (de
 #                    runner kan er geen intypen). Alleen de herstelproef gebruikt hem.
 #   NOTIFY_URL, CRON_SECRET  (bestonden al) voor de melding bij falen; zonder NOTIFY_URL geen melding,
@@ -69,7 +72,8 @@
 #   teruglezen. Wie schrijfrechten op de repo heeft, kan via een workflow bij de secrets: houd die
 #   kring klein.
 #
-# EERSTE RUN, met de hand: zet de drie secrets, dan Actions, backup, Run workflow, taak "beide". Groen
+# EERSTE RUN: elke push naar main die deze workflow of scripts/backup/ raakt, draait "beide". Met de
+# hand kan ook: Actions, backup, Run workflow, taak "beide". Groen
 # betekent: dump gemaakt en bewaard, en een herstel daarvan klopt met zijn manifest. Wordt hij rood
 # op de dump, lees de fout van pg_dump (versie, netwerk, wachtwoord); op de herstelproef, lees welke
 # soort niet klopt. PG_MAJOR hieronder moet minstens de versie van de Supabase-database zijn (Settings,
@@ -90,6 +94,13 @@ on:
   schedule:
     - cron: "0 3 * * *"    # dagelijkse dump om 03:00 UTC
     - cron: "0 4 1 * *"    # maandelijkse herstelproef, de 1e van de maand om 04:00 UTC
+  # Een wijziging aan de back-up zelf draait hem meteen, met dump en herstelproef: zo blijkt bij de
+  # wijziging dat hij werkt, en niet pas de volgende nacht of de 1e van de maand.
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/backup.yml"
+      - "scripts/backup/**"
   workflow_dispatch:
     inputs:
       taak:
@@ -104,26 +115,27 @@ env:
   PG_MAJOR: "17"   # houd gelijk aan het image van de service-container hieronder
 jobs:
   dump:
-    if: github.event.schedule == '0 3 * * *' || (github.event_name == 'workflow_dispatch' && inputs.taak != 'herstelproef')
+    if: github.event.schedule == '0 3 * * *' || github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.taak != 'herstelproef')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
       contents: read
     steps:
+      # Eerst uitchecken: de publieke sleutel staat in de repo (scripts/backup/backup-publiek.asc).
+      - uses: actions/checkout@v4
       - name: Zijn de secrets ingericht?
         id: guard
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           GPG_RECIPIENT: ${{ secrets.GPG_RECIPIENT }}
         run: |
+          GPG_RECIPIENT="${GPG_RECIPIENT:-$(cat scripts/backup/backup-publiek.asc 2>/dev/null)}"
           if [ -z "$DATABASE_URL" ] || [ -z "$GPG_RECIPIENT" ]; then
             echo "klaar=false" >> "$GITHUB_OUTPUT"
             echo "::notice title=Backup overgeslagen::DATABASE_URL of GPG_RECIPIENT staat niet in de repo-secrets. Dit is geen fout: de backup is nog niet ingericht. Zie de kop van .github/workflows/backup.yml."
           else
             echo "klaar=true" >> "$GITHUB_OUTPUT"
           fi
-      - uses: actions/checkout@v4
-        if: steps.guard.outputs.klaar == 'true'
       - name: PostgreSQL-client ${{ env.PG_MAJOR }}
         if: steps.guard.outputs.klaar == 'true'
         run: |
@@ -135,7 +147,9 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           GPG_RECIPIENT: ${{ secrets.GPG_RECIPIENT }}
-        run: PGBIN="/usr/lib/postgresql/${PG_MAJOR}/bin" UIT=backup-uit bash scripts/backup/dump.sh
+        run: |
+          export GPG_RECIPIENT="${GPG_RECIPIENT:-$(cat scripts/backup/backup-publiek.asc)}"
+          PGBIN="/usr/lib/postgresql/${PG_MAJOR}/bin" UIT=backup-uit bash scripts/backup/dump.sh
       - name: Bewaren als artifact (35 dagen)
         if: steps.guard.outputs.klaar == 'true'
         uses: actions/upload-artifact@v4
@@ -161,7 +175,7 @@ jobs:
     # moet deze job toch draaien. Na een MISLUKTE dump (taak "beide") draait hij niet: de dump-job
     # meldt zijn eigen falen, en failure() in de stappen hieronder telt een mislukte voorganger mee,
     # waardoor er anders een tweede, valse melding over de herstelproef uitging.
-    if: "!cancelled() && needs.dump.result != 'failure' && (github.event.schedule == '0 4 1 * *' || (github.event_name == 'workflow_dispatch' && inputs.taak != 'dump'))"
+    if: "!cancelled() && needs.dump.result != 'failure' && (github.event.schedule == '0 4 1 * *' || github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.taak != 'dump'))"
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -176,6 +190,7 @@ jobs:
         options: >-
           --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 12
     steps:
+      - uses: actions/checkout@v4
       - name: Zijn de secrets ingericht?
         id: guard
         env:
@@ -183,6 +198,7 @@ jobs:
           GPG_RECIPIENT: ${{ secrets.GPG_RECIPIENT }}
           GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
         run: |
+          GPG_RECIPIENT="${GPG_RECIPIENT:-$(cat scripts/backup/backup-publiek.asc 2>/dev/null)}"
           if [ -z "$DATABASE_URL" ] || [ -z "$GPG_RECIPIENT" ]; then
             echo "klaar=false" >> "$GITHUB_OUTPUT"
             echo "::notice title=Herstelproef overgeslagen::De backup is nog niet ingericht (DATABASE_URL of GPG_RECIPIENT ontbreekt). Dit is geen fout. Zie de kop van .github/workflows/backup.yml."
@@ -193,8 +209,6 @@ jobs:
             echo "::error title=Herstelproef kan niet::De backup draait, maar GPG_PRIVATE_KEY staat niet in de repo-secrets. Zonder die sleutel is niet te bewijzen dat de dumps terug te halen zijn."
             exit 1
           fi
-      - uses: actions/checkout@v4
-        if: steps.guard.outputs.klaar == 'true'
       - name: Nieuwste dump ophalen
         id: ophalen
         if: steps.guard.outputs.klaar == 'true'

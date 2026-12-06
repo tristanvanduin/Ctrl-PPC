@@ -352,12 +352,15 @@ Wat niet meegaat:
 - `DATABASE_URL`: Supabase, Connect, **Session pooler** (`postgres.<ref>@aws-0-<regio>.pooler.supabase.com:5432`).
   Niet de directe verbinding: die is IPv6 en GitHub-runners hebben geen IPv6. Niet de transaction pooler
   (6543): daar werkt pg_dump niet.
-- `GPG_RECIPIENT`: de publieke sleutel (ASCII-blok). `GPG_PRIVATE_KEY`: de private, zonder wachtwoordzin.
+- `GPG_PRIVATE_KEY`: de private sleutel, zonder wachtwoordzin. De publieke staat sinds 6 december 2026 in
+  de repo (`scripts/backup/backup-publiek.asc`, vingerafdruk `03A6 60B4 ... 9226 96A0`); een secret
+  `GPG_RECIPIENT` mag nog en gaat dan voor.
   Maken met `gpg --quick-generate-key` plus `--quick-add-key ... cv25519 encr`; de private sleutel ook
   offline bewaren (kluis van het bedrijf, en op papier of USB in een kluis). Zonder die sleutel is elke
   dump waardeloos, en een repo-secret is niet terug te lezen.
 
-**Eerste run:** Actions, backup, Run workflow, taak `beide`. Zonder `DATABASE_URL`/`GPG_RECIPIENT` slaan
+**Eerste run:** elke push naar main die `backup.yml` of `scripts/backup/` raakt, draait `beide`; met de
+hand kan ook (Actions, backup, Run workflow, taak `beide`). Zonder `DATABASE_URL`/`GPG_RECIPIENT` slaan
 beide jobs over met een notice (niet ingericht is geen fout); staan ze er wel, dan faalt alles hard,
 ook een herstelproef zonder `GPG_PRIVATE_KEY` of zonder dump van hooguit drie dagen oud.
 
