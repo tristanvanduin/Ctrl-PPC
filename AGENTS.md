@@ -295,7 +295,7 @@ handmatige aanroepen, zoals `score-evaluatieset.mjs --vers`. Een handmatige curl
 zonder `dry_run` telt wel als gepland, want die draait het geplande pad. `createProgressJob` eist
 `triggeredBy`.
 
-**De cron aanzetten.** Klaar, maar nog niet gepland (besluit eigenaar). Het is deze ene regel in
+**De cron aanzetten.** Klaar, maar nog niet gepland. Besluit eigenaar (6 december 2026): pas aanzetten als er echte klanten in zitten; op alleen demo- en mockdata is elke geplande analyse weggegooid geld. Zet hem dus niet aan zonder dat akkoord. Het is deze ene regel in
 `crons` van `vercel.json`:
 
 ```
