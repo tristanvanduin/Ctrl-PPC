@@ -27,7 +27,9 @@ export type EntityScope =
   | "seniority"
   | "industry"
   | "company_size"
-  | "region";
+  | "region"
+  // Microsoft-specifiek, zelfde reden.
+  | "profile_segment";
 
 export interface EntityIdentity {
   entity_type: Finding["entity_type"];
@@ -147,6 +149,8 @@ export function defaultEntityScope(entityType: Finding["entity_type"]): EntitySc
       return "company_size";
     case "region":
       return "region";
+    case "profile_segment":
+      return "profile_segment";
   }
 }
 
@@ -218,6 +222,8 @@ export function buildDisplayLabel(identity: {
       return `Bedrijfsgrootte: ${canonical_entity_name}`;
     case "region":
       return `Regio: ${canonical_entity_name}`;
+    case "profile_segment":
+      return `Profielsegment: ${canonical_entity_name}`;
     default:
       return canonical_entity_name;
   }

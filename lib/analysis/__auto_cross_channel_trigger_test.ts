@@ -75,6 +75,32 @@ async function main() {
     check("geen exception bij een databasefout (faalt zacht, zie de toelichting in het bestand)", threw === false);
   }
 
+  const origLite = process.env.LITE_SYNTHESE;
+
+  // December 2026: de lite-synthese staat standaard uit (niemand leest zijn uitvoer). Zonder vlag
+  // mag hij niets aanraken, ook niet met een geldige sleutel: faalOpFrom maakt elke query hard
+  // zichtbaar, en een gegooide fout zou door de catch van de wrapper juist gemaskeerd worden, dus
+  // tellen we de aanroepen van .from() zelf.
+  for (const waarde of [undefined, "", "uit", "AAN", "aan "]) {
+    if (waarde === undefined) delete process.env.LITE_SYNTHESE; else process.env.LITE_SYNTHESE = waarde;
+    process.env.OPENROUTER_API_KEY = "test-sleutel";
+    let fromAanroepen = 0;
+    const supabase = { from: () => { fromAanroepen += 1; throw new Error("mag niet"); } } as unknown as SupabaseClient;
+    await triggerLiteCrossChannelSynthesisIfReady(supabase, "client-lite-uit", "weekly", "2026-08-04", "2026-08-18");
+    await triggerLiteCrossChannelSynthesisIfReady(supabase, "client-lite-uit", "biweekly", "2026-05-01", "2026-08-18");
+    check(`LITE_SYNTHESE=${JSON.stringify(waarde ?? null)}: geen enkele query (dus ook geen modelaanroep)`, fromAanroepen === 0, `${fromAanroepen} aanroepen`);
+  }
+
+  // Vanaf hier de paden zoals ze werken als iemand hem bewust weer aanzet.
+  process.env.LITE_SYNTHESE = "aan";
+  {
+    process.env.OPENROUTER_API_KEY = "test-sleutel";
+    let fromAanroepen = 0;
+    const supabase = { from: () => { fromAanroepen += 1; throw new Error("gesimuleerd"); } } as unknown as SupabaseClient;
+    await triggerLiteCrossChannelSynthesisIfReady(supabase, "client-lite-aan", "weekly", "2026-08-04", "2026-08-18");
+    check("LITE_SYNTHESE=aan: de trigger loopt wel door tot de database", fromAanroepen > 0);
+  }
+
   console.log("\n17.30: triggerLiteCrossChannelSynthesisIfReady (weekly/biweekly) -- zonder API-sleutel geen databaseaanroep");
   {
     delete process.env.GEMINI_API_KEY;
@@ -119,6 +145,7 @@ async function main() {
 
   if (origGemini === undefined) delete process.env.GEMINI_API_KEY; else process.env.GEMINI_API_KEY = origGemini;
   if (origOpenRouter === undefined) delete process.env.OPENROUTER_API_KEY; else process.env.OPENROUTER_API_KEY = origOpenRouter;
+  if (origLite === undefined) delete process.env.LITE_SYNTHESE; else process.env.LITE_SYNTHESE = origLite;
 
   console.log(`\n${passed} geslaagd, ${failed} gefaald`);
   if (failed > 0) process.exit(1);

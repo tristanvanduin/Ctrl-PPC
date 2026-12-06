@@ -63,10 +63,24 @@ export async function triggerCrossChannelSynthesisIfReady(supabase: SupabaseClie
   }
 }
 
+/** De lichte weekly/biweekly-synthese staat standaard UIT (6 december 2026). Hij draaide na elke
+ *  weekly en biweekly op het zware niveau, maar niets leest zijn opslagslot: geen pagina, geen PDF,
+ *  geen vervolgstap, en ook de maand- en portfoliosynthese niet (die lezen alleen
+ *  cross_channel_synthesis_v1 en de maandsecties). Dat was geld voor tekst die niemand zag
+ *  (docs/ai-kosten-besparing-2026-12.md, voorstel 2). De code blijft staan zodat hij terug kan
+ *  zodra er een lezer komt: zet dan LITE_SYNTHESE=aan of draai de standaard hier om, want
+ *  __lite_synthese_lezers_test.ts faalt op een lezer zolang de standaard uit is. Alleen precies "aan" telt: een typefout of een lege waarde
+ *  mag geen zware aanroep per weekly opleveren. Per aanroep gelezen, niet bij het laden van de
+ *  module, zodat de tests hem per geval kunnen omzetten. */
+export function liteSyntheseAan(): boolean {
+  return process.env.LITE_SYNTHESE === "aan";
+}
+
 // 17.30: dezelfde onvoorwaardelijke, faalzachte aanroep als hierboven, maar voor de lichte
 // weekly/biweekly-synthese (cross-channel-synthesis-lite.ts) -- eigen periode per cadence, want
 // weekly's venster (14 dagen) en biweekly's venster (3 maanden) zijn geen van beide "de laatste
-// volledige kalendermaand" die de maandtrigger hierboven gebruikt.
+// volledige kalendermaand" die de maandtrigger hierboven gebruikt. Sinds december 2026 achter
+// liteSyntheseAan(): zonder de vlag geen sleutelcontrole, geen query en geen modelaanroep.
 export async function triggerLiteCrossChannelSynthesisIfReady(
   supabase: SupabaseClient,
   clientId: string,
@@ -74,6 +88,7 @@ export async function triggerLiteCrossChannelSynthesisIfReady(
   periodStart: string,
   periodEnd: string
 ): Promise<void> {
+  if (!liteSyntheseAan()) return;
   try {
     const apiKey = getOpenRouterKey();
     if (!apiKey) return;

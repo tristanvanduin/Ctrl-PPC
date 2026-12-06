@@ -207,10 +207,12 @@ const LINKEDIN_ENTITY_ALIASES: Array<[RegExp, string]> = [
 export const linkedinAdsAdapter: ChannelAdapter = {
   channel: "linkedin_ads",
   sopTypeKey: "linkedin_monthly",
-  // F5 fase3: 6 pijlers (was 9 stappen). Aaneengesloten 1..6, dus expectedStepNumbers/
-  // expectedCheckpointCount volstaan met de standaard 1..stepCount-aanname.
+  // F5 fase3: 6 pijlers (was 9 stappen). Aaneengesloten 1..6, dus de standaard
+  // 1..stepCount-aanname van de acceptance volstaat voor de stapnummers.
+  // Geen checkpoint: de consolidatiepas die hier liep werd nergens gelezen en blokkeerde bij een
+  // mislukte JSON de hele maand (AC-11). De Google-checkpoint blijft, die voedt stap 13.
   stepCount: 6,
-  expectedCheckpointCount: 1,
+  expectedCheckpointCount: 0,
   benchmarks: LINKEDIN_BENCHMARKS,
   issueClusters: LINKEDIN_ISSUE_CLUSTERS,
   entityTypes: LINKEDIN_ENTITY_TYPES,

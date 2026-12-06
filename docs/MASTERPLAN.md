@@ -3862,6 +3862,21 @@ diepe root-cause-analyse en horen dus niet in dezelfde "1x per dag"-deduplicatie
 zelfde faalzachte vorm als de monthly-variant (17.25), aangeroepen vanaf alle 6 succes-paden
 (Google/Meta/LinkedIn × weekly/biweekly) in hun routes.
 
+**Uitgezet, 6 december 2026** (docs/ai-kosten-besparing-2026-12.md, voorstel 2): niets leest de twee
+lite-slots, geen pagina, PDF, vervolgstap of prompt, en ook de maand- en portfoliosynthese niet (die
+lezen `cross_channel_synthesis_v1` en de maandsecties). De trigger staat daarom achter de vlag
+`LITE_SYNTHESE=aan` (standaard uit; `liteSyntheseAan()` in `auto-cross-channel-trigger.ts`). De code en
+de after()-aanroepen in de routes blijven staan, zodat hij terug kan zodra er een lezer is.
+`lib/analysis/__lite_synthese_lezers_test.ts` faalt als er een lezer bijkomt terwijl de vlag standaard
+uit staat, ook een query op `sop_analysis_output` zonder sectiefilter die de rijen kan meepakken
+(in app/, components/, lib/ en scripts/, ook ruwe SQL).
+
+Let op bij het vergelijken van evaluatiescores: `scripts/score-evaluatieset.mjs --uit-db` voegt per
+sop_type alle secties van de laatste datum samen, en voor `cross_channel` zaten daar de lite-secties bij
+(op demo-greentech 1 september en 6 december 2026). De cross_channel-score van `--uit-db` is daarom voor
+en na 6 december niet vergelijkbaar: een verschuiving in gevonden/gemist/vals kan van de weggevallen
+lite-tekst komen, niet van een prompt. Alleen meting; de klant ziet het niet.
+
 **Live geverifieerd, geen mock**: alle 3 kanalen van `demo-greentech` hadden vandaag al een
 afgeronde weekly-run; één herhaalde Google-weekly-aanroep triggerde de synthese meteen (Grok 4.6,
 4906 tokens). Het resultaat is een sterke, niet-triviale synthese: het model herkende zelfstandig

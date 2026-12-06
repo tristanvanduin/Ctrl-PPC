@@ -240,10 +240,12 @@ const MICROSOFT_ENTITY_ALIASES: Array<[RegExp, string]> = [
 export const microsoftAdsAdapter: ChannelAdapter = {
   channel: "microsoft_ads",
   sopTypeKey: "microsoft_monthly",
-  // 6 pijlers in de F5-vorm, aaneengesloten 1..6 -- de standaard-aannames van de acceptance
-  // (expectedStepNumbers, checkpointCount) volstaan, net als bij Meta en LinkedIn.
+  // 6 pijlers in de F5-vorm, aaneengesloten 1..6: de standaard 1..stepCount-aanname van de
+  // acceptance volstaat voor de stapnummers, net als bij Meta en LinkedIn.
+  // Geen checkpoint: de consolidatiepas die hier liep werd nergens gelezen en blokkeerde bij een
+  // mislukte JSON de hele maand (AC-11). De Google-checkpoint blijft, die voedt stap 13.
   stepCount: 6,
-  expectedCheckpointCount: 1,
+  expectedCheckpointCount: 0,
   benchmarks: MICROSOFT_BENCHMARKS,
   issueClusters: MICROSOFT_ISSUE_CLUSTERS,
   entityTypes: MICROSOFT_ENTITY_TYPES,

@@ -24,24 +24,19 @@ export const GOOGLE_CHECKPOINT_AFTER: ReadonlyMap<number, string> = new Map([
   [12, "Checkpoint C"],
 ]);
 
-// W2.1 (M2b): Meta heeft 11 stappen; checkpoints na 3, 7 en 10 laten stap 11 als finale,
-// analoog aan Google. W2.2 (L2b): LinkedIn heeft 9 stappen; twee checkpoints na 3 en 6
-// laten stappen 7 tot 9 als slotcluster.
-export const META_CHECKPOINT_AFTER: ReadonlyMap<number, string> = new Map([
-  [3, "Checkpoint A"],
-  [7, "Checkpoint B"],
-  [10, "Checkpoint C"],
-]);
+// Meta, LinkedIn en Microsoft draaien geen checkpoint: hun stappen krijgen geen running context
+// uit een vorige consolidatie, en de ene consolidatiepas aan het eind is geschrapt omdat zijn
+// uitkomst nergens gelezen werd (expectedCheckpointCount 0 in hun adapters). Een plan met
+// checkpoints voor deze kanalen zou een hervatte run laten wachten op een sectie die nooit komt.
+// Vroeger stonden hier ontworpen posities (Meta na 3, 7, 10; LinkedIn na 3, 6) die de route
+// nooit zo gedraaid heeft.
+export const GEEN_CHECKPOINTS: ReadonlyMap<number, string> = new Map();
 
-export const LINKEDIN_CHECKPOINT_AFTER: ReadonlyMap<number, string> = new Map([
-  [3, "Checkpoint A"],
-  [6, "Checkpoint B"],
-]);
+const KANALEN_ZONDER_CHECKPOINT: ReadonlySet<string> = new Set(["meta_ads", "linkedin_ads", "microsoft_ads"]);
 
 // De checkpoint-posities voor een kanaal; valt terug op Google.
 export function checkpointAfterForChannel(channel: string): ReadonlyMap<number, string> {
-  if (channel === "meta_ads") return META_CHECKPOINT_AFTER;
-  if (channel === "linkedin_ads") return LINKEDIN_CHECKPOINT_AFTER;
+  if (KANALEN_ZONDER_CHECKPOINT.has(channel)) return GEEN_CHECKPOINTS;
   return GOOGLE_CHECKPOINT_AFTER;
 }
 

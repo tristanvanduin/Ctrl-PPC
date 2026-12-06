@@ -965,13 +965,9 @@ function isChannelStepFactsUnavailable(facts: unknown): { unavailable: boolean; 
   return { unavailable: false, note: "" };
 }
 
-// F5 fase1.3: lichte checkpoint voor Meta/LinkedIn's generieke stap-lus (geen runningContext-
-// propagatie tussen stappen zoals Google's runCheckpoint -- die infrastructuur bestaat hier niet
-// en is voor twee kanalen zonder bundeling nog geen aantoonbare winst). Eén consolidatiepas over
-// ALLE stap-outputs, vlak vóór de synthese, is voldoende om de acceptance-check zijn werk te laten
-// doen (dedupliceren, bevestigde patronen markeren, tegenspraken signaleren) en geeft
-// checkpointsRun eindelijk een echte waarde in plaats van de hardcoded 0.
-// F5 fase3 (19 aug 2026, live getest): opts.shared draagt via de aanroeper zijn eigen
+// Het schema van de Google-checkpoints (runCheckpoint, verderop). Meta, LinkedIn en Microsoft
+// hadden een eigen consolidatie-checkpoint; die is weg (zie finalizeChannelMonthlySynthesis).
+// F5 fase3 (19 aug 2026, live getest): de gedeelde stapopties dragen via de aanroeper hun eigen
 // jsonSchema mee ("monthly_step_output", voor narrative/top_3_findings/etc.) -- die schema-vorm
 // is fundamenteel onverenigbaar met wat een checkpoint teruggeeft (consolidated_findings/
 // primary_thread/running_context). Zonder expliciete override hierbeneden dwingt strict:true de
@@ -979,65 +975,8 @@ function isChannelStepFactsUnavailable(facts: unknown): { unavailable: boolean; 
 // checkpoint-velden "undefined") -- niet een incidentele modelfout maar een gegarandeerde mismatch.
 const CHECKPOINT_JSON_SCHEMA = { name: "monthly_checkpoint_output", schema: buildCheckpointJsonSchema() };
 
-async function runChannelCheckpoint(opts: {
-  shared: { supabase: SupabaseClient; apiKey: string; clientId: string; sopType: string; periodStart: string; periodEnd: string; runKey: string; channel: string; evalCapture: { fixtureSet: string } | null; niveau: Niveau };
-  name: string;
-  clusterSteps: ParsedStepOutput[];
-}): Promise<{ checkpointStep: StepResult; success: boolean }> {
-  const clusterStepsPayload = JSON.stringify(opts.clusterSteps.map((step) => ({
-    stepNumber: step.stepNumber,
-    stepName: step.stepName,
-    narrative: step.narrative,
-    log_entries: step.log_entries,
-    findings: step.findings,
-    status: step.status,
-    actions: step.actions,
-    step_conclusion: step.step_conclusion,
-  })), null, 2);
-
-  const checkpointStep = await runStep({
-    evalKind: "checkpoint",
-    ...opts.shared,
-    stepNumber: 200,
-    stepName: opts.name,
-    systemPrompt: buildMonthlyCheckpointPrompt(opts.name),
-    jsonMode: true,
-    jsonSchema: CHECKPOINT_JSON_SCHEMA,
-    userMessage: `Stap-outputs uit ${opts.name}:
-
-${clusterStepsPayload}
-
-Vorige running context:
-Nog geen checkpoint-context beschikbaar.`,
-  });
-  let parsed = parseCheckpointOutput(checkpointStep.output);
-  if (parsed.success) return { checkpointStep, success: true };
-
-  // Zelfde eenmalige jsonMode-repair als Google's runCheckpoint (route.ts, iets verderop):
-  // zonder dit had Meta/LinkedIn geen reparatiepad en faalde checkpointsRun permanent op één
-  // enkele parse-fout, terwijl Google die al wel automatisch herstelt.
-  const repairStep = await runStep({
-    evalKind: "repair",
-    ...opts.shared,
-    stepNumber: 200,
-    stepName: opts.name,
-    systemPrompt: buildMonthlyCheckpointPrompt(opts.name),
-    jsonMode: true,
-    jsonSchema: CHECKPOINT_JSON_SCHEMA,
-    userMessage: `Je vorige checkpoint-output voor ${opts.name} kon niet als JSON worden geparsed (${parsed.error}). Antwoord nu met EXACT een JSON-object conform het checkpoint-schema, zonder markdown code fence en zonder toelichting buiten JSON.
-
-Stap-outputs uit ${opts.name}:
-
-${clusterStepsPayload}
-
-Vorige running context:
-Nog geen checkpoint-context beschikbaar.`,
-  });
-  parsed = parseCheckpointOutput(repairStep.output);
-  return { checkpointStep: parsed.success ? repairStep : checkpointStep, success: parsed.success };
-}
-
-async function finalizeChannelMonthlySynthesis(opts: {
+// Geexporteerd voor lib/analysis/__kanaalcheckpoint_test.ts, die hem met een nep-database draait.
+export async function finalizeChannelMonthlySynthesis(opts: {
   supabase: SupabaseClient;
   adapter: ChannelAdapter;
   clientId: string;
@@ -1050,10 +989,12 @@ async function finalizeChannelMonthlySynthesis(opts: {
   curatedFindings: NormalizedFinding[];
   curatedClusters: IssueCluster[];
   conclusionText: string;
-  // F5 fase1.2/1.3: Meta/LinkedIn geven nu hun echte per-stap validaties en checkpoint-aantal
-  // door i.p.v. de eerdere hardcoded [] / 0 -- de acceptance-check en quality-gate hadden
-  // voor deze twee kanalen structureel geen tanden.
+  // F5 fase1.2: Meta/LinkedIn/Microsoft geven hun echte per-stap validaties door i.p.v. een
+  // hardcoded [] -- anders had de acceptance-check voor deze kanalen geen tanden.
   stepValidations?: StepValidationResult[];
+  // Geen van de kanaalpaden geeft dit nog mee: Meta, LinkedIn en Microsoft draaien geen checkpoint
+  // meer. Het blijft een invoer zodat de test de oude configuratie (1 van 1) naast de nieuwe kan
+  // leggen en kan laten zien dat alleen AC-11 verschilt.
   checkpointsRun?: number;
 }) {
   const { supabase, adapter, clientId, periodStart, periodEnd, analysisDate, parsedSteps, allSteps, canonical, curatedFindings, curatedClusters, conclusionText, stepValidations = [], checkpointsRun = 0 } = opts;
@@ -1092,6 +1033,11 @@ async function finalizeChannelMonthlySynthesis(opts: {
     finalSop: { recommendations: structured.final_sop.recommendations, tasks: structured.final_sop.tasks },
     coverage: structured.coverage,
     findings: curatedFindings,
+    // Deze kanalen draaien geen checkpoint meer (expectedCheckpointCount 0 in hun adapters). De
+    // consolidatie-checkpoint die vlak voor deze functie liep, kostte per run een aanroep op het
+    // middenniveau en zijn uitkomst werd nergens gelezen: niet hieronder, niet in de UI, niet in de
+    // PDF. Alleen DAT hij slaagde telde, en een mislukte JSON blokkeerde zo via AC-11 de hele maand.
+    // lib/analysis/__kanaalcheckpoint_test.ts bewaakt dat de deliverable er niet van afhing.
     checkpointsRun,
     stepValidations,
   });
@@ -1370,11 +1316,6 @@ async function runMetaMonthlyAnalysis(
     });
   }
 
-  // F5 fase1.3: één consolidatie-checkpoint over alle 11 stap-outputs, vlak vóór de synthese.
-  const metaCheckpoint = await runChannelCheckpoint({ shared, name: "Checkpoint Meta", clusterSteps: parsedSteps });
-  allSteps.push(metaCheckpoint.checkpointStep);
-  const metaCheckpointsRun = metaCheckpoint.success ? 1 : 0;
-
   const rawStepFindings = parsedSteps.flatMap((step) => step.findings);
   const canonical = canonicalizeFindings(rawStepFindings, {}, {
     entityAliases: adapter.entityAliases,
@@ -1389,7 +1330,6 @@ async function runMetaMonthlyAnalysis(
     parsedSteps, allSteps, canonical, curatedFindings, curatedClusters,
     conclusionText: conclusions.slice(-1)[0] ?? conclusions.join("\n\n"),
     stepValidations: metaStepValidations,
-    checkpointsRun: metaCheckpointsRun,
   });
 
   // De poort blokkeerde de deliverable: dit is een mislukte run, geen geslaagde met een
@@ -1656,11 +1596,6 @@ async function runLinkedinMonthlyAnalysis(
     });
   }
 
-  // F5 fase1.3: één consolidatie-checkpoint over alle 9 stap-outputs, vlak vóór de synthese.
-  const linkedinCheckpoint = await runChannelCheckpoint({ shared, name: "Checkpoint LinkedIn", clusterSteps: parsedSteps });
-  allSteps.push(linkedinCheckpoint.checkpointStep);
-  const linkedinCheckpointsRun = linkedinCheckpoint.success ? 1 : 0;
-
   const rawStepFindings = parsedSteps.flatMap((step) => step.findings);
   const canonical = canonicalizeFindings(rawStepFindings, {}, {
     entityAliases: adapter.entityAliases,
@@ -1675,7 +1610,6 @@ async function runLinkedinMonthlyAnalysis(
     parsedSteps, allSteps, canonical, curatedFindings, curatedClusters,
     conclusionText: conclusions.slice(-1)[0] ?? conclusions.join("\n\n"),
     stepValidations: linkedinStepValidations,
-    checkpointsRun: linkedinCheckpointsRun,
   });
 
   // De poort blokkeerde de deliverable: dit is een mislukte run, geen geslaagde met een
@@ -1933,10 +1867,6 @@ async function runMicrosoftMonthlyAnalysis(
     });
   }
 
-  const microsoftCheckpoint = await runChannelCheckpoint({ shared, name: "Checkpoint Microsoft", clusterSteps: parsedSteps });
-  allSteps.push(microsoftCheckpoint.checkpointStep);
-  const microsoftCheckpointsRun = microsoftCheckpoint.success ? 1 : 0;
-
   const rawStepFindings = parsedSteps.flatMap((step) => step.findings);
   const canonical = canonicalizeFindings(rawStepFindings, {}, {
     entityAliases: adapter.entityAliases,
@@ -1951,7 +1881,6 @@ async function runMicrosoftMonthlyAnalysis(
     parsedSteps, allSteps, canonical, curatedFindings, curatedClusters,
     conclusionText: conclusions.slice(-1)[0] ?? conclusions.join("\n\n"),
     stepValidations: microsoftStepValidations,
-    checkpointsRun: microsoftCheckpointsRun,
   });
 
   if (synthesis.geblokkeerd) {

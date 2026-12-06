@@ -58,12 +58,16 @@ async function uitDatabase(sopType) {
     with laatste as (
       select sop_type, max(analysis_date) as datum
       from sop_analysis_output
-      where client_id = '${KLANT}' ${sopType ? `and sop_type = '${sopType}'` : ""}
+      where client_id = '${KLANT}' and section not like 'cross_channel_synthesis_%weekly_v1'
+        ${sopType ? `and sop_type = '${sopType}'` : ""}
       group by sop_type
     )
     select o.sop_type, o.analysis_date, o.step_number, o.section, o.output
     from sop_analysis_output o join laatste l on l.sop_type = o.sop_type and l.datum = o.analysis_date
     where o.client_id = '${KLANT}'
+      -- De lite-synthese na weekly/biweekly (staat sinds 6 december 2026 uit) is geen analyse-uitvoer;
+      -- meelezen liet de cross_channel-score schuiven door tekst die de klant nooit zag.
+      and o.section not like 'cross_channel_synthesis_%weekly_v1'
     order by o.sop_type, o.step_number nulls last`);
   const perType = new Map();
   for (const r of rijen) {

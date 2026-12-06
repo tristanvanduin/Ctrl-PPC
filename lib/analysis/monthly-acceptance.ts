@@ -53,7 +53,7 @@ export function validateMonthlyAcceptance(opts: {
   expectedStepNumbers?: number[];
   // F4 fase2: verwacht aantal checkpoints (default 3 = A/B/C, ongewijzigd gedrag). Google
   // draait na het bundelen van stap 1-3 nog maar 2 checkpoints (B, C) -- Checkpoint A's
-  // consolidatiewerk zit nu in stap 1 zelf.
+  // consolidatiewerk zit nu in stap 1 zelf. Meta, LinkedIn en Microsoft verwachten 0.
   expectedCheckpointCount?: number;
   /**
    * De eindtekst zoals de lezer hem krijgt. AC-19 eist dat elke stap zonder data daarin bij naam
@@ -124,9 +124,11 @@ export function validateMonthlyAcceptance(opts: {
     detail: `${recommendations.length} aanbevelingen`,
   });
 
+  // Meta, LinkedIn en Microsoft verwachten 0: zij draaien geen checkpoint. Dan zegt het label
+  // dat, in plaats van "0 checkpoints uitgevoerd", wat in het beheer als een gemiste stap leest.
   criteria.push({
     id: "AC-11",
-    label: `${expectedCheckpointCount} checkpoints uitgevoerd`,
+    label: expectedCheckpointCount === 0 ? "Geen checkpoint voorzien" : `${expectedCheckpointCount} checkpoints uitgevoerd`,
     passed: checkpointsRun === expectedCheckpointCount,
     detail: `${checkpointsRun}/${expectedCheckpointCount} checkpoints`,
   });

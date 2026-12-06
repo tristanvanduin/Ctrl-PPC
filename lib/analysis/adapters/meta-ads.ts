@@ -228,10 +228,12 @@ const META_ENTITY_ALIASES: Array<[RegExp, string]> = [
 export const metaAdsAdapter: ChannelAdapter = {
   channel: "meta_ads",
   sopTypeKey: "meta_monthly",
-  // F5 fase3: 6 pijlers (was 11 stappen). Aaneengesloten 1..6, dus expectedStepNumbers/
-  // expectedCheckpointCount volstaan met de standaard 1..stepCount-aanname.
+  // F5 fase3: 6 pijlers (was 11 stappen). Aaneengesloten 1..6, dus de standaard
+  // 1..stepCount-aanname van de acceptance volstaat voor de stapnummers.
+  // Geen checkpoint: de consolidatiepas die hier liep werd nergens gelezen en blokkeerde bij een
+  // mislukte JSON de hele maand (AC-11). De Google-checkpoint blijft, die voedt stap 13.
   stepCount: 6,
-  expectedCheckpointCount: 1,
+  expectedCheckpointCount: 0,
   benchmarks: META_BENCHMARKS,
   issueClusters: META_ISSUE_CLUSTERS,
   entityTypes: META_ENTITY_TYPES,

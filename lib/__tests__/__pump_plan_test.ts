@@ -65,17 +65,19 @@ assert(contextCheckpointForStep(9) === "Checkpoint B", "stap 9 krijgt de context
 assert(contextCheckpointForStep(13) === "Checkpoint C", "stap 13 krijgt de context van Checkpoint C");
 assert(GOOGLE_CHECKPOINT_AFTER.size === 3, "drie vaste checkpointpunten");
 
-// ── W2.1/W2.2: per-kanaal checkpoint-posities ──
-const metaPlan = buildWorkPlan(11, checkpointAfterForChannel("meta_ads"));
-assert(metaPlan.length === 15, "Meta: 11 stappen plus 3 checkpoints plus finalize is 15 units");
-assert(metaPlan.filter((u) => u.kind === "checkpoint").length === 3, "Meta heeft drie checkpoints");
-assert(metaPlan[15 - 2].kind === "step" && (metaPlan[13] as { step: number }).step === 11, "Meta stap 11 is de finale stap na Checkpoint C");
-assert(contextCheckpointForStep(11, checkpointAfterForChannel("meta_ads")) === "Checkpoint C", "Meta stap 11 draait op de context van Checkpoint C");
-
-const liPlan = buildWorkPlan(9, checkpointAfterForChannel("linkedin_ads"));
-assert(liPlan.length === 12, "LinkedIn: 9 stappen plus 2 checkpoints plus finalize is 12 units");
-assert(liPlan.filter((u) => u.kind === "checkpoint").length === 2, "LinkedIn heeft twee checkpoints");
-assert(contextCheckpointForStep(9, checkpointAfterForChannel("linkedin_ads")) === "Checkpoint B", "LinkedIn stap 9 draait op de context van Checkpoint B");
+// ── Per kanaal: Meta, LinkedIn en Microsoft hebben geen checkpoint (zoals hun adapters) ──
+for (const [kanaal, stappen] of [["meta_ads", 6], ["linkedin_ads", 6], ["microsoft_ads", 6]] as const) {
+  const kanaalPlan = buildWorkPlan(stappen, checkpointAfterForChannel(kanaal));
+  assert(kanaalPlan.length === stappen + 1, `${kanaal}: ${stappen} stappen plus finalize, geen checkpoint`);
+  assert(kanaalPlan.every((u) => u.kind !== "checkpoint"), `${kanaal}: geen checkpoint-unit in het plan`);
+  assert(contextCheckpointForStep(stappen, checkpointAfterForChannel(kanaal)) === null, `${kanaal}: de laatste stap draait op de init-context`);
+  // Een oude "Checkpoint Meta"-rij (step_number 200) mag een hervatting niet in de war brengen.
+  const oud = savedProgressFromRows([
+    ...Array.from({ length: stappen }, (_, i) => ({ section: `stap ${i + 1}`, step_number: i + 1 })),
+    { section: "Checkpoint Meta", step_number: 200 },
+  ]);
+  assert(resolveResumeIndex(kanaalPlan, oud) === stappen, `${kanaal}: na alle stappen is de afronding aan de beurt`);
+}
 
 assert(checkpointAfterForChannel("google_ads") === GOOGLE_CHECKPOINT_AFTER, "onbekend of google valt terug op de Google-map");
 assert(checkpointAfterForChannel("iets_anders") === GOOGLE_CHECKPOINT_AFTER, "een onbekend kanaal valt terug op Google");

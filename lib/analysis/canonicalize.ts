@@ -443,6 +443,11 @@ function findingCoverageDimensions(finding: Finding, family: string): CoverageDi
     case "region":
       dims.add("geography");
       break;
+    // Microsoft: een profielsegment (branche, bedrijf, functie) is een doelgroepdimensie, net
+    // als de LinkedIn-pivots hierboven.
+    case "profile_segment":
+      dims.add("audience");
+      break;
   }
 
   if (family === "search_budget_cap" || family === "brand_leakage") dims.add("competitor");

@@ -749,8 +749,10 @@ export function buildStepOutputJsonSchema(
   };
 }
 
-// Structurele afdwinging voor checkpoint-calls (Google's "Checkpoint C" en Meta/LinkedIn's
-// gedeelde runChannelCheckpoint), analoog aan buildStepOutputJsonSchema hierboven. Checkpoints
+// Structurele afdwinging voor de checkpoint-call (alleen nog Google's "Checkpoint C" via
+// runCheckpoint in de maandroute: de consolidatie-checkpoint van Meta, LinkedIn en Microsoft is
+// geschrapt omdat zijn uitkomst nergens gelezen werd), analoog aan buildStepOutputJsonSchema
+// hierboven. Checkpoints
 // draaiden tot nu toe alleen op jsonMode zonder schema, terwijl ze exact hetzelfde "geneste of
 // gedegradeerde JSON"-risico lopen als de gewone stappen -- live getest op 19 augustus 2026 faalde
 // de primaire checkpoint-poging daardoor structureel (5 van 5 Google-runs), wat via de

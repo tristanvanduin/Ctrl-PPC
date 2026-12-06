@@ -31,6 +31,12 @@ export const EntityTypeEnum = z.enum([
   "adset", "ad", "placement", "platform", "age_gender",
   // LinkedIn-specifiek (L2)
   "campaign_group", "format", "job_function", "seniority", "industry", "company_size", "region",
+  // Microsoft-specifiek. Ontbrak hier tot 6 december 2026, met precies hetzelfde gevolg als bij
+  // Meta en LinkedIn hierboven: de Microsoft-adapter schrijft "profile_segment" voor (de
+  // LinkedIn-profieldimensies op Microsoft), het model volgt dat in stap 4 en 6, en die
+  // bevindingen vielen weg. lib/analysis/__adapter_enum_dekking_test.ts eist nu voor alle vier de
+  // adapters dat elk aangeboden entity_type hier staat.
+  "profile_segment",
 ]);
 export type EntityType = z.infer<typeof EntityTypeEnum>;
 
@@ -164,6 +170,16 @@ export const IssueClusterEnum = z.enum([
   "budget_pacing_issue",
   "bidding_inefficiency",
   "audience_network_leakage",
+  // Microsoft-specifieke clusters, zelfde bug als LinkedIn hierboven en ook pas na livegang
+  // gezien: op de Microsoft-maandruns van 5 en 6 december 2026 gooide de parser in stap 2 tot 6
+  // telkens 1 of 2 van de 3 bevindingen weg (import-drift, Audience Network, syndicatie,
+  // zoekwoordkwaliteit, profielkansen), waarna de herstelronde dezelfde waarden terugkreeg en
+  // niets oploste. search_term_waste, search_budget_cap e.d. deelt Microsoft met Google.
+  "keyword_quality_gap",
+  "import_drift",
+  "audience_network_waste",
+  "syndication_quality",
+  "profile_targeting_opportunity",
 ]);
 export type IssueCluster = z.infer<typeof IssueClusterEnum>;
 
