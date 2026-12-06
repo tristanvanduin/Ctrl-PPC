@@ -11,6 +11,14 @@
 // op LEES_MS: een trage database laat de pagina niet wachten, dan valt de browser terug op zijn eigen
 // verzoek, zoals vroeger.
 //
+// ALLEEN bij het documentverzoek (isDocumentVerzoek, net als het zaad). Een navigatie binnen de app
+// rendert de pagina ook (elke beursklik zet ?geo=), maar daar gooit de hook een nieuwe beginwaarde
+// weg (useState leest hem één keer), dus het wachten kocht niets en vertraagde elke klik.
+//
+// De ROL apart van de indeling: of de vrager een viewer is, is bekend zodra de sessie gelezen is, ook
+// als de queries daarna de grens niet halen. Zo hoeft de browser bij een trage database niet te raden
+// of hij Wat nu en het logboek mag tonen (client-dashboard.tsx valt bij een onbekende rol dicht).
+//
 // ── WAT ER IN HET ANTWOORD STAAT ────────────────────────────────────────────
 //
 //   keuze, bureaustandaard   zoals ze opgeslagen zijn, in de objectvorm (lib/indeling/valideer.ts);
@@ -91,12 +99,19 @@ export async function bouwIndelingAntwoord(
   return { antwoord: { ...zichtbaar, kijker, rechten, opslag: true }, fout: null };
 }
 
-/** Hoe lang de pagina op de indeling wacht. Daarna vraagt de browser hem zelf, zoals vroeger. */
-export const LEES_MS = 1200;
+/**
+ * Hoe lang de pagina op de indeling wacht. Daarna vraagt de browser hem zelf, zoals vroeger. Kort: de
+ * hele HTML wacht hierop (er is geen loading.tsx), ook voor een klant zonder keuze.
+ */
+export const LEES_MS = 600;
+
+/** Wat de pagina meekrijgt: het antwoord (of null), en los daarvan of de vrager een viewer is (null: onbekend). */
+export interface PaginaIndeling { antwoord: IndelingAntwoord | null; kijker: boolean | null }
 
 /**
- * Voor de klantpagina: het antwoord, of null (geen toegang, een fout, te traag). Gooit nooit: een
- * fout hier is geen kapotte pagina, alleen een indeling die de browser zelf ophaalt.
+ * Voor de klantpagina: het antwoord, of null (geen toegang, een fout, te traag), en de rol zodra die
+ * bekend is. Gooit nooit: een fout hier is geen kapotte pagina, alleen een indeling die de browser
+ * zelf ophaalt.
  *
  * @param deps alleen voor de test.
  */
@@ -105,10 +120,12 @@ export async function leesIndelingVoorPagina(clientId: string, deps: {
   afgedwongen?: boolean;
   database?: SupabaseClient | null;
   wachtMs?: number;
-} = {}): Promise<IndelingAntwoord | null> {
+} = {}): Promise<PaginaIndeling> {
+  let kijker: boolean | null = null;
   const werk = (async (): Promise<IndelingAntwoord | null> => {
     const afgedwongen = deps.afgedwongen ?? (await import("@/lib/auth/afdwingen")).authAfgedwongen();
     const g = afgedwongen ? await (deps.gebruiker ?? (async () => (await import("@/lib/auth/server")).getAuthUser()))() : null;
+    kijker = isKijker(g, afgedwongen);
     // Dezelfde toets als de GET-route: client:read en deze klant binnen de scope.
     if (afgedwongen && !(g && can(g.role, "client:read") && canAccessClient(g.scope, clientId))) return null;
     const db = deps.database !== undefined ? deps.database : (await import("@/lib/supabase-admin")).getSupabaseAdmin();
@@ -119,7 +136,8 @@ export async function leesIndelingVoorPagina(clientId: string, deps: {
   let klok: ReturnType<typeof setTimeout> | undefined;
   const teLaat = new Promise<null>((los) => { klok = setTimeout(() => los(null), deps.wachtMs ?? LEES_MS); });
   try {
-    return await Promise.race([werk, teLaat]);
+    const antwoord = await Promise.race([werk, teLaat]);
+    return { antwoord, kijker };
   } finally {
     clearTimeout(klok);
   }

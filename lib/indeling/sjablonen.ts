@@ -116,9 +116,11 @@ export type IndelingBron = "url" | "keuze" | "bureau" | "product";
  *
  * EEN KEUZE ZONDER EIGEN BLOKKEN VOLGT DE BUREAUSTANDAARD als die hetzelfde sjabloon heeft (fase 5).
  * `blokken` null betekent in de opslag "de bovenliggende indeling volgen" (ontwerp sectie 7). Zonder
- * deze regel kreeg een klant die met "Toepassen op alle" of "Terug naar standaard" de sjabloonkeuze
- * van de bureaustandaard kreeg, de kale lijst van dat sjabloon en niet de blokken van het bureau. Een
- * keuze voor een ANDER sjabloon blijft dat sjabloon: dat is een bewuste afwijking van het bureau.
+ * deze regel kreeg een klant die via de voorstelbalk of de bulklijst het sjabloon van de
+ * bureaustandaard koos, de kale lijst van dat sjabloon en niet de blokken van het bureau. Een keuze
+ * voor een ANDER sjabloon blijft dat sjabloon: dat is een bewuste afwijking van het bureau.
+ * "Terug naar standaard" en "ook toepassen" schrijven geen sjabloonkeuze maar een volg-versie, die
+ * hier als `keuze` null aankomt (lib/indeling/keuze-opslag.ts).
  *
  * NIET het voorstel: een voorstel wordt pas een indeling na "Gebruiken". Wie de voorstelbalk ziet,
  * ziet erboven nog het Overzicht van altijd; anders schoof het scherm om bij een regel die het

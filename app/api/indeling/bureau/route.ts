@@ -9,7 +9,7 @@ import { klantenUitAccounts, laadVoorstelRijen } from "@/lib/indeling/voorstel-b
 import { telPerSjabloon } from "@/lib/benchmark/sjabloon-voorstel";
 import { today } from "@/lib/reporting-date";
 import { magEigenIndeling, GEEN_EIGEN_INDELING_TEKST } from "@/lib/chat/toegang";
-import { bureausVanKlanten, kiesBureau, leesBureaustandaarden, leesKeuzes, schrijfBureaustandaard, schrijfKeuzes } from "@/lib/indeling/keuze-opslag";
+import { bureausVanKlanten, kiesBureau, leesBureaustandaarden, leesKeuzes, schrijfBureaustandaard, schrijfKeuzes, volgKeuze } from "@/lib/indeling/keuze-opslag";
 import { telProefrun } from "@/lib/indeling/bureaustandaard";
 import { valideerIndeling } from "@/lib/indeling/valideer";
 
@@ -25,8 +25,8 @@ import { valideerIndeling } from "@/lib/indeling/valideer";
  *                        de bureaustandaard opslaan (fase 5). Met `proef: true` alleen de telling:
  *                        hoeveel klanten hem gaan volgen en hoeveel een eigen indeling hebben (die
  *                        blijven standaard behouden). Met `ookEigen: true` krijgt elke klant met een
- *                        eigen indeling een nieuwe versie met het sjabloon van de standaard en blokken
- *                        null (lib/indeling/bureaustandaard.ts). `clientId` in plaats van `agencyId`:
+ *                        eigen indeling een volg-versie: geen keuze meer, dus de bureaustandaard, ook
+ *                        als die later een ander sjabloon wordt (lib/indeling/keuze-opslag.ts). `clientId` in plaats van `agencyId`:
  *                        het bureau van die klant (kiesBureau), voor de editor op het Overzicht.
  *
  * TOEGANG. De poortwachter eist hier alleen client:read (een GET zonder eigen regel). De lijst is
@@ -138,7 +138,9 @@ export async function POST(request: Request) {
   if (telling.teOverschrijven.length > 0) {
     // Dezelfde opslag als de voorstelbalk: een nieuwe versie per klant, de vorige blijft bewaard.
     const bureauVan = new Map(telling.teOverschrijven.map((id) => [id, agencyId] as const));
-    const f = await schrijfKeuzes(db, telling.teOverschrijven.map((clientId) => ({ clientId, sjabloon: v.indeling.sjabloon, blokken: null })), { bureauVan, door: user?.id ?? null });
+    // Een volg-versie en geen kopie van het sjabloon: anders liep de klant de volgende bureaustandaard
+    // met een ander sjabloon weer mis.
+    const f = await schrijfKeuzes(db, telling.teOverschrijven.map(volgKeuze), { bureauVan, door: user?.id ?? null });
     // De standaard staat er al; zeg eerlijk dat de klanten niet meegingen, in plaats van alles te weigeren.
     if (f) return Response.json({ opgeslagen: true, agencyId, ...telling, overschreven: 0, error: `De standaard is opgeslagen, de klanten met een eigen indeling niet: ${f.melding}` }, { status: f.soort === "kan_niet" ? 409 : 500 });
   }

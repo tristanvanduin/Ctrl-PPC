@@ -19,7 +19,7 @@
 
 import { z } from "zod";
 import { SJABLOON_IDS, isSjabloonId } from "@/lib/benchmark/sjabloon-voorstel";
-import { BLOK_CATALOGUS, MAX_BLOKKEN, isBlokId, isBlokMetric, kiesbareMetrics, type BlokId } from "./catalogus";
+import { BLOK_CATALOGUS, GEDEELDE_REEKS, MAX_BLOKKEN, isBlokId, isBlokMetric, kiesbareMetrics, type BlokId } from "./catalogus";
 import { STANDAARD_PER_WEERGAVE, voorKlantVan, type BlokInstelling, type DashboardIndeling } from "./sjablonen";
 
 const BlokInvoer = z.union([
@@ -80,6 +80,10 @@ export function valideerIndeling(ruw: unknown): Validatie {
   }
   if (blokken.length > MAX_BLOKKEN) return { ok: false, fout: `hooguit ${MAX_BLOKKEN} blokken, dit zijn er ${blokken.length}` };
   if (blokken.length === 0) return { ok: false, fout: "een indeling zonder blokken" };
+  const gedeeld = [...new Set(blokken.filter((b) => GEDEELDE_REEKS.includes(b.id) && b.metric).map((b) => b.metric))];
+  if (gedeeld.length > 1) {
+    return { ok: false, fout: `${GEDEELDE_REEKS.map((id) => BLOK_CATALOGUS[id].naam).join(" en ")} tekenen dezelfde reeks en kunnen geen verschillende metric hebben` };
+  }
   if (sjabloon === "standaard") {
     const weg = VERGRENDELD_IN_STANDAARD.filter((id) => !blokken.some((b) => b.id === id));
     if (weg.length > 0) {

@@ -226,6 +226,16 @@ export const METRIC_KEUZE: Readonly<Partial<Record<BlokId, readonly BlokMetric[]
   geo: ["conversies", "cpa"],
 };
 
+/**
+ * Blokken die één reeks DELEN: de jaarkaarten (Doel) en de jaargrafiek (Jaarprognose) tekenen samen
+ * dezelfde metric, en een klik op een jaarkaart zet de grafiek om. Twee losse keuzes konden dus niet
+ * allebei waar zijn: met Doel = Omzet en Jaarprognose = Conversies heette de grafiek "Conversies" en
+ * tekende hij omzet. De editor zet ze daarom samen (zetMetric), en de validator weigert twee
+ * verschillende. Een metric die het ene blok wel kent en het andere niet (ROAS: alleen Doel), staat
+ * bij het andere als "Standaard", en de titel volgt wat er werkelijk getekend wordt.
+ */
+export const GEDEELDE_REEKS: readonly BlokId[] = ["doel", "jaarprognose"];
+
 export function kiesbareMetrics(id: BlokId): readonly BlokMetric[] {
   return (METRIC_KEUZE[id] ?? []).filter((m) => BLOK_CATALOGUS[id].metrics.includes(m));
 }

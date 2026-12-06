@@ -2,7 +2,7 @@
 // in de galerij, wat er weg mag en wat er opgeslagen wordt. De component (components/dashboard/
 // indeling-editor.tsx) tekent alleen; zo zijn de regels te toetsen zonder iets te mounten.
 
-import { BLOK_CATALOGUS, BLOK_IDS, MAX_BLOKKEN, OMZET_METRICS, blokkenMetData, kiesbareMetrics, type BlokContext, type BlokId, type BlokMetric, type Weergave } from "./catalogus";
+import { BLOK_CATALOGUS, BLOK_IDS, GEDEELDE_REEKS, MAX_BLOKKEN, OMZET_METRICS, blokkenMetData, kiesbareMetrics, type BlokContext, type BlokId, type BlokMetric, type Weergave } from "./catalogus";
 import { instellingenVanIndeling, sjabloonBlokken, voorKlantVan, type BlokInstelling, type DashboardIndeling } from "./sjablonen";
 import { VERGRENDELD_IN_STANDAARD } from "./valideer";
 import type { SjabloonId } from "@/lib/benchmark/sjabloon-voorstel";
@@ -13,16 +13,32 @@ export interface Concept {
   blokken: BlokInstelling[];
   /** Afwijkend van het sjabloon. Zo niet, dan slaat de editor alleen de sjabloonkeuze op (blokken null). */
   aangepast: boolean;
+  /**
+   * De klant volgt (de bureaustandaard of de productstandaard) en er is nog niets veranderd. Dan
+   * schrijft Opslaan NIETS: met de blokken van het bureau als eigen blokken volgde hij het bureau
+   * niet meer, en met alleen het sjabloon werd het een vaste sjabloonkeuze. Elke wijziging zet dit uit.
+   */
+  volgt: boolean;
 }
 
-/** Het concept waarmee de editor opent: wat er nu staat. */
-export function beginConcept(i: DashboardIndeling, weergave: Weergave): Concept {
-  return { sjabloon: i.sjabloon, blokken: instellingenVanIndeling(i, weergave), aangepast: i.blokken !== null };
+/**
+ * Het concept waarmee de editor opent: wat er nu staat. `volgt`: er is geen eigen keuze (de bron is de
+ * bureaustandaard of de productstandaard), en dan is "wat er staat" niet iets van de klant zelf.
+ */
+export function beginConcept(i: DashboardIndeling, weergave: Weergave, volgt = false): Concept {
+  return { sjabloon: i.sjabloon, blokken: instellingenVanIndeling(i, weergave), aangepast: i.blokken !== null, volgt };
 }
 
 /** Een sjabloonchip: de lijst van dat sjabloon, zonder eigen afwijkingen. */
 export function kiesSjabloon(sjabloon: SjabloonId, weergave: Weergave): Concept {
-  return { sjabloon, blokken: sjabloonBlokken(sjabloon, weergave).map((id) => ({ id })), aangepast: false };
+  return { sjabloon, blokken: sjabloonBlokken(sjabloon, weergave).map((id) => ({ id })), aangepast: false, volgt: false };
+}
+
+/** Wat Opslaan doet: niets (een volger die niets veranderde) of deze indeling als keuze. */
+export type OpslagActie = { soort: "niets" } | { soort: "keuze"; indeling: DashboardIndeling };
+
+export function opslagActie(c: Concept): OpslagActie {
+  return c.volgt ? { soort: "niets" } : { soort: "keuze", indeling: conceptAlsIndeling(c) };
 }
 
 /** De indeling die het concept is: wat het Overzicht als voorbeeld toont en wat opgeslagen wordt. */
@@ -41,36 +57,43 @@ export function verplaats(c: Concept, van: number, naar: number): Concept {
   const lijst = [...c.blokken];
   const [b] = lijst.splice(van, 1);
   lijst.splice(naar, 0, b);
-  return { ...c, blokken: lijst, aangepast: true };
+  return { ...c, blokken: lijst, aangepast: true, volgt: false };
 }
 
 export function haalWeg(c: Concept, id: BlokId): Concept {
   if (isVast(c.sjabloon, id)) return c;
-  return { ...c, blokken: c.blokken.filter((b) => b.id !== id), aangepast: true };
+  return { ...c, blokken: c.blokken.filter((b) => b.id !== id), aangepast: true, volgt: false };
 }
 
 export function voegToe(c: Concept, id: BlokId): Concept {
   if (c.blokken.some((b) => b.id === id) || c.blokken.length >= MAX_BLOKKEN) return c;
-  return { ...c, blokken: [...c.blokken, { id }], aangepast: true };
+  return { ...c, blokken: [...c.blokken, { id }], aangepast: true, volgt: false };
 }
 
 /** Het oog: zichtbaar voor de klant of niet. Een vast blok blijft zichtbaar. */
 export function zetVoorKlant(c: Concept, id: BlokId, voorKlant: boolean): Concept {
   if (isVast(c.sjabloon, id) && !voorKlant) return c;
-  return { ...c, blokken: c.blokken.map((b) => (b.id === id ? { ...b, voorKlant } : b)), aangepast: true };
+  return { ...c, blokken: c.blokken.map((b) => (b.id === id ? { ...b, voorKlant } : b)), aangepast: true, volgt: false };
 }
 
-/** Een metric kiezen; null = de standaard van het blok. Alleen uit de lijst van de catalogus. */
+/**
+ * Een metric kiezen; null = de standaard van het blok. Alleen uit de lijst van de catalogus. Bij een
+ * blok met een gedeelde reeks (Doel en Jaarprognose, GEDEELDE_REEKS) gaat het andere mee: dezelfde
+ * metric als het die kent, anders "Standaard". Zo kan de editor geen twee keuzes maken die de
+ * tekening niet allebei kan volgen.
+ */
 export function zetMetric(c: Concept, id: BlokId, metric: BlokMetric | null): Concept {
   if (metric !== null && !kiesbareMetrics(id).includes(metric)) return c;
+  const samen = GEDEELDE_REEKS.includes(id) ? GEDEELDE_REEKS : [id];
   return {
     ...c,
     aangepast: true,
+    volgt: false,
     blokken: c.blokken.map((b) => {
-      if (b.id !== id) return b;
+      if (!samen.includes(b.id)) return b;
       const nieuw: BlokInstelling = { id: b.id };
       if (b.voorKlant !== undefined) nieuw.voorKlant = b.voorKlant;
-      if (metric) nieuw.metric = metric;
+      if (metric && kiesbareMetrics(b.id).includes(metric)) nieuw.metric = metric;
       return nieuw;
     }),
   };

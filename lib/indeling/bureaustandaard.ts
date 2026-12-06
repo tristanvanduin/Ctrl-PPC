@@ -2,13 +2,15 @@
 // en de test dezelfde telling lezen.
 //
 // DRIE GROEPEN per klant van het bureau:
-//   volgen         geen eigen keuze, of de keuze is het sjabloon van de standaard zonder eigen blokken
-//                  (die volgt de blokken van het bureau, kiesIndeling in lib/indeling/sjablonen.ts);
+//   volgen         geen eigen keuze (ook na "Terug naar standaard": een volg-versie leest als geen
+//                  keuze, lib/indeling/keuze-opslag.ts), of de keuze is het sjabloon van de standaard
+//                  zonder eigen blokken (die volgt de blokken van het bureau, kiesIndeling in
+//                  lib/indeling/sjablonen.ts);
 //   eigenSjabloon  een ander sjabloon gekozen (de voorstelbalk, de bulklijst): blijft dat sjabloon;
 //   eigenBlokken   een eigen indeling met blokken (de editor): blijft die indeling.
 // De laatste twee worden standaard BEHOUDEN (ontwerp sectie 2, stap 4). Met "ook toepassen op klanten
-// met een eigen indeling" krijgen ze een nieuwe versie met het sjabloon van de standaard en blokken
-// null; hun eerdere versie blijft bewaard (alleen toevoegen).
+// met een eigen indeling" krijgen ze een volg-versie (geen keuze meer, dus ook een latere standaard met
+// een ander sjabloon); hun eerdere versie blijft bewaard (alleen toevoegen).
 
 import type { SjabloonId } from "@/lib/benchmark/sjabloon-voorstel";
 import type { OpgeslagenKeuze } from "./keuze-opslag";

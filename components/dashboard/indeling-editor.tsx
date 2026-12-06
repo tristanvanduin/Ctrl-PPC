@@ -17,16 +17,21 @@
 //
 // De bureaustandaard (fase 5) staat er alleen met het recht indeling:bureau, en niet op een telefoon
 // (sectie 3d). Eerst een proefrun met de telling, dan bevestigen.
+//
+// Een dialoog, ook voor het toetsenbord: bij openen staat de focus in het paneel, Tab blijft erin,
+// Escape sluit vanaf overal, en bij sluiten gaat de focus terug naar de knop die hem opende. Zonder
+// dat bleef de focus op Aanpassen staan en liep Tab eerst door het hele Overzicht, dat op een
+// telefoon onzichtbaar onder het paneel ligt.
 
-import { useState, type DragEvent, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
 import { ArrowDown, ArrowUp, Eye, EyeOff, GripVertical, Lock, X } from "lucide-react";
 import { SJABLOON_IDS, SJABLOON_LABEL } from "@/lib/benchmark/sjabloon-voorstel";
-import { BLOK_CATALOGUS, MAX_BLOKKEN, METRIC_LABEL, type BlokContext, type BlokMetric, type Weergave } from "@/lib/indeling/catalogus";
+import { BLOK_CATALOGUS, GEDEELDE_REEKS, MAX_BLOKKEN, METRIC_LABEL, type BlokContext, type BlokMetric, type Weergave } from "@/lib/indeling/catalogus";
 import {
-  beginConcept, conceptAlsIndeling, galerij, haalWeg, isVast, kiesSjabloon, metricsVoorKlant, verplaats, voegToe,
+  beginConcept, conceptAlsIndeling, galerij, haalWeg, isVast, kiesSjabloon, metricsVoorKlant, opslagActie, verplaats, voegToe,
   zetMetric, zetVoorKlant, zichtbaarVoorKlant, type Concept,
 } from "@/lib/indeling/editor-staat";
-import { voorKlantVan, type BlokInstelling, type DashboardIndeling } from "@/lib/indeling/sjablonen";
+import { voorKlantVan, type BlokInstelling, type DashboardIndeling, type IndelingBron } from "@/lib/indeling/sjablonen";
 import { valideerIndeling } from "@/lib/indeling/valideer";
 import { proefrunZin, type Proefrun } from "@/lib/indeling/bureaustandaard";
 import { conversieWoorden, type Kanaaltaal } from "@/lib/indeling/kanaaltaal";
@@ -34,20 +39,23 @@ import type { IndelingRechten } from "@/lib/indeling/antwoord";
 
 const MAAT_LABEL = { S: "smal", M: "half", L: "breed" } as const;
 
+/** Wat er in het paneel met Tab bereikbaar is, voor de focusval. */
+const FOCUSBAAR = 'button:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
 function metricNaam(m: BlokMetric, taal: Kanaaltaal): string {
   if (m === "conversies") return conversieWoorden(taal).conversie;
   if (m === "cpa") return conversieWoorden(taal).prijs;
   return METRIC_LABEL[m];
 }
 
-export function IndelingEditor({ clientId, klantNaam, weergave, begin, ouder, context, taal, rechten, onConcept, onSluit, slaOp, onBureauOpgeslagen }: {
+export function IndelingEditor({ clientId, klantNaam, weergave, begin, bron, context, taal, rechten, onConcept, onSluit, slaOp, volg, onBureauOpgeslagen }: {
   clientId: string;
   klantNaam: string;
   weergave: Weergave;
   /** Wat er nu staat (zonder het concept). */
   begin: DashboardIndeling;
-  /** Waar "Terug naar standaard" naartoe gaat: de bureaustandaard, anders de productstandaard. */
-  ouder: DashboardIndeling;
+  /** Waar `begin` vandaan komt. Bureau of product: er is geen eigen keuze, de klant volgt. */
+  bron: IndelingBron;
   context: BlokContext;
   taal: Kanaaltaal;
   rechten: IndelingRechten;
@@ -55,9 +63,12 @@ export function IndelingEditor({ clientId, klantNaam, weergave, begin, ouder, co
   onConcept: (i: DashboardIndeling | null) => void;
   onSluit: () => void;
   slaOp: (sjabloon: DashboardIndeling["sjabloon"], blokken: readonly BlokInstelling[] | null) => Promise<string | null>;
+  /** Geen keuze meer: volg wat erboven geldt ("Terug naar standaard"). */
+  volg: () => Promise<string | null>;
   onBureauOpgeslagen: () => void;
 }) {
-  const [concept, setConcept] = useState<Concept>(() => beginConcept(begin, weergave));
+  const volgt = bron === "bureau" || bron === "product";
+  const [concept, setConcept] = useState<Concept>(() => beginConcept(begin, weergave, volgt));
   const [bezig, setBezig] = useState(false);
   const [fout, setFout] = useState<string | null>(null);
   const [doel, setDoel] = useState<"klant" | "bureau">("klant");
@@ -74,12 +85,31 @@ export function IndelingEditor({ clientId, klantNaam, weergave, begin, ouder, co
   };
   const sluit = () => { onConcept(null); onSluit(); };
 
+  // De focus: bij openen in het paneel, bij sluiten terug naar waar hij vandaan kwam (de knop
+  // Aanpassen). Alleen DOM, geen state: de lint-ratel staat geen setState in een effect toe.
+  const paneel = useRef<HTMLElement>(null);
+  const sluitKnop = useRef<HTMLButtonElement>(null);
+  const sluitRef = useRef(sluit);
+  useEffect(() => { sluitRef.current = sluit; });
+  useEffect(() => {
+    const vorige = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    sluitKnop.current?.focus();
+    // Escape vanaf overal zolang het paneel open is, niet alleen als de focus er al in staat.
+    const opToets = (e: globalThis.KeyboardEvent) => { if (e.key === "Escape") sluitRef.current(); };
+    document.addEventListener("keydown", opToets);
+    return () => {
+      document.removeEventListener("keydown", opToets);
+      if (vorige?.isConnected) vorige.focus();
+    };
+  }, []);
   const indeling = conceptAlsIndeling(concept);
   const validatie = valideerIndeling(indeling);
   const inGalerij = galerij(concept, context);
   const vol = concept.blokken.length >= MAX_BLOKKEN;
 
   async function opslaan() {
+    // Een volger die niets veranderde: niets schrijven, anders werd wat hij volgt een eigen keuze.
+    if (opslagActie(concept).soort === "niets") { sluit(); return; }
     if (!validatie.ok) { setFout(validatie.fout); return; }
     setBezig(true);
     setFout(null);
@@ -90,11 +120,13 @@ export function IndelingEditor({ clientId, klantNaam, weergave, begin, ouder, co
   }
 
   async function terugNaarStandaard() {
+    // Volgde hij al: dan is er niets terug te zetten, alleen het concept weg te gooien.
+    if (volgt) { sluit(); return; }
     setBezig(true);
     setFout(null);
-    // De keuze van de klant vervalt: een nieuwe versie met het sjabloon van wat erboven geldt en
-    // blokken null. Met dat sjabloon volgt hij ook de blokken van de bureaustandaard (kiesIndeling).
-    const melding = await slaOp(ouder.sjabloon, null);
+    // Geen keuze meer (een volg-versie, lib/indeling/keuze-opslag.ts), en niet het sjabloon van wat
+    // er nu boven geldt: dan bleef hij daarop staan als de bureaustandaard later een ander sjabloon werd.
+    const melding = await volg();
     setBezig(false);
     if (melding) { setFout(melding); return; }
     sluit();
@@ -128,18 +160,29 @@ export function IndelingEditor({ clientId, klantNaam, weergave, begin, ouder, co
     if (sleept !== null) wijzig(verplaats(concept, sleept, i));
     setSleept(null);
   };
-  const toets = (e: KeyboardEvent) => { if (e.key === "Escape") sluit(); };
+  // De focusval: Tab en Shift+Tab lopen rond binnen het paneel.
+  const toets = (e: KeyboardEvent) => {
+    if (e.key !== "Tab" || !paneel.current) return;
+    const focusbaar = [...paneel.current.querySelectorAll<HTMLElement>(FOCUSBAAR)];
+    if (focusbaar.length === 0) return;
+    const eerste = focusbaar[0], laatste = focusbaar[focusbaar.length - 1];
+    if (e.shiftKey && document.activeElement === eerste) { e.preventDefault(); laatste.focus(); }
+    else if (!e.shiftKey && document.activeElement === laatste) { e.preventDefault(); eerste.focus(); }
+  };
 
   return (
     <aside
+      ref={paneel}
       data-indeling-editor
-      aria-label="Indeling aanpassen"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="indeling-editor-kop"
       onKeyDown={toets}
       className="fixed inset-y-0 right-0 z-50 flex w-full flex-col border-l border-border bg-card shadow-xl sm:w-[440px]"
     >
       <div className="flex items-center gap-2 border-b border-border px-4 py-3">
-        <h2 className="min-w-0 grow truncate text-title font-semibold text-brand-gray">Aanpassen · {klantNaam} · Overzicht</h2>
-        <button type="button" onClick={sluit} aria-label="Sluiten" className="rounded p-1 text-muted-foreground hover:text-brand-gray">
+        <h2 id="indeling-editor-kop" className="min-w-0 grow truncate text-title font-semibold text-brand-gray">Aanpassen · {klantNaam} · Overzicht</h2>
+        <button ref={sluitKnop} type="button" onClick={sluit} aria-label="Sluiten" className="rounded p-1 text-muted-foreground hover:text-brand-gray">
           <X className="h-4 w-4" aria-hidden />
         </button>
       </div>
@@ -149,14 +192,16 @@ export function IndelingEditor({ clientId, klantNaam, weergave, begin, ouder, co
           <p className="mb-1.5 text-micro font-semibold uppercase tracking-wide text-muted-foreground">Sjabloon</p>
           <div className="flex flex-wrap gap-1.5">
             {SJABLOON_IDS.map((s) => (
-              <button key={s} type="button" aria-pressed={concept.sjabloon === s && !concept.aangepast}
+              <button key={s} type="button" aria-pressed={concept.sjabloon === s && !concept.aangepast && !concept.volgt}
                 onClick={() => wijzig(kiesSjabloon(s, weergave))}
                 className={`rounded-full border px-2.5 py-1 text-meta ${concept.sjabloon === s ? "border-brand-blue bg-brand-blue/10 font-medium text-brand-blue-ink" : "border-border text-brand-gray"}`}>
                 {SJABLOON_LABEL[s]}
               </button>
             ))}
           </div>
-          {concept.aangepast && <p className="mt-1 text-micro text-muted-foreground">Eigen indeling op basis van {SJABLOON_LABEL[concept.sjabloon]}.</p>}
+          {concept.volgt
+            ? <p className="mt-1 text-micro text-muted-foreground">Volgt de {bron === "bureau" ? "bureaustandaard" : "standaard"} ({SJABLOON_LABEL[concept.sjabloon]}). Pas iets aan om een eigen indeling te maken.</p>
+            : concept.aangepast && <p className="mt-1 text-micro text-muted-foreground">Eigen indeling op basis van {SJABLOON_LABEL[concept.sjabloon]}.</p>}
         </section>
 
         <section aria-label="Blokken">
@@ -214,6 +259,7 @@ export function IndelingEditor({ clientId, klantNaam, weergave, begin, ouder, co
                           {keuzes.map((m) => <option key={m} value={m}>{metricNaam(m, taal)}</option>)}
                         </select>
                       )}
+                      {keuzes.length > 0 && GEDEELDE_REEKS.includes(b.id) && <span>gaat samen met {GEDEELDE_REEKS.filter((id) => id !== b.id).map((id) => BLOK_CATALOGUS[id].naam).join(", ")}</span>}
                       {!voorKlant && <span className="text-amber-700">niet voor klant</span>}
                       {def.plek[weergave] === "kop" && <span>staat bovenaan, in de kop</span>}
                     </div>

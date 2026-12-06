@@ -95,9 +95,17 @@ function jaarMetricVan(g: Partial<Record<string, BlokMetric>>): ForecastMetric |
   return (m && JAAR_METRIC[m]) || null;
 }
 
-/** De kop van een blok met een gekozen metric: de titel volgt de metric (ontwerp sectie 6). */
-function metTitel(titel: string, m: BlokMetric | undefined): string {
-  return m ? `${titel}: ${METRIC_LABEL[m]}` : titel;
+/** Terug, voor de kop: de reeks die de jaarkaarten en de jaargrafiek tekenen, als metric van de indeling. */
+const JAAR_LABEL: Record<ForecastMetric, string> = { conversions: METRIC_LABEL.conversies, revenue: METRIC_LABEL.omzet, roas: METRIC_LABEL.roas, cpa: METRIC_LABEL.cpa };
+
+/**
+ * De kop van Doel en Jaarprognose als de indeling een metric koos: de titel volgt de reeks die er
+ * WERKELIJK getekend wordt (ontwerp sectie 6), niet de opgeslagen keuze. Die twee delen één reeks, en
+ * de kijker kan een andere jaarkaart aanklikken; een titel uit de keuze noemde dan iets anders dan de
+ * grafiek eronder. Zonder keuze de vaste titel, zoals altijd.
+ */
+function metTitel(titel: string, gekozen: boolean, getekend: ForecastMetric): string {
+  return gekozen ? `${titel}: ${JAAR_LABEL[getekend]}` : titel;
 }
 
 /** Vaste lege functies als standaard: dit component staat in memo. */
@@ -960,14 +968,14 @@ function CrossChannelViewRuw({ clientId, kanalen = [], edition, nieuw = false, a
       <CampaignTypeSplit clientId={clientId} toon={["kanaal"]} kanaalRijen={rows ?? []} samenvatten />
     )),
     doel: () => blendedForecast && (
-      <Sectie eerste icoon={<Target className="w-4.5 h-4.5 text-brand-blue-ink" />} titel={metTitel("Doel en voortgang", gekozenMetric.doel)}
+      <Sectie eerste icoon={<Target className="w-4.5 h-4.5 text-brand-blue-ink" />} titel={metTitel("Doel en voortgang", !!jaarMetricVan(gekozenMetric), jaaroverzichtMetric)}
         bijschrift="Jaardoel tegen de prognose, over alle kanalen samen" actie={<Vensterlabel soort="jaar" jaar={blendedForecast.data.currentYear} />}>
         <MetricCardsView smal forecast={blendedForecast.forecast} selected={jaaroverzichtMetric} onSelect={setJaaroverzichtMetric} />
       </Sectie>
     ),
     pacing: () => <BlendedPacing perKanaal={blended.perKanaal} dataStand={blended.dataStand} />,
     jaarprognose: () => blendedForecast && (
-      <Sectie eerste icoon={<TrendingUp className="w-4.5 h-4.5 text-brand-blue-ink" />} titel={metTitel("Jaarprognose", gekozenMetric.jaarprognose)}
+      <Sectie eerste icoon={<TrendingUp className="w-4.5 h-4.5 text-brand-blue-ink" />} titel={metTitel("Jaarprognose", !!jaarMetricVan(gekozenMetric), jaaroverzichtMetric)}
         bijschrift={`De som over de kanalen, elk met zijn eigen attributievenster: een bovengrens.${jaarUitgesloten ? ` ${jaarUitgesloten}` : ""}`}>
         <PerformanceChartView reeks="blended" clientData={blendedForecast.data} forecast={blendedForecast.forecast}
           metric={jaaroverzichtMetric} onMetricChange={setJaaroverzichtMetric} />

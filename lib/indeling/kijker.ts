@@ -5,6 +5,13 @@
 // verborgen wordt, staat nog in de DOM en in het antwoord; een klant die de broncode opent, leest dan
 // het logboek en de to-do's van het bureau.
 //
+// WEERGAVE, GEEN DATAGRENS. Dit bepaalt welke blokken de pagina van een viewer TEKENT, en dus welke
+// data hij ophaalt. De routes achter die blokken (/api/overzicht/logboek en de bronnen van Wat nu)
+// eisen client:read, en dat heeft de viewer: wie ze zelf aanroept, krijgt de data. Dat was voor fase 4
+// al zo (de vaste standaardopmaak toonde de viewer het logboek gewoon). Moet "niet voor klant" ook een
+// datagrens worden, dan horen die routes de viewer te weigeren; dat is een beslissing over de rol, niet
+// over de indeling, en hij is hier niet genomen.
+//
 // EEN SJABLOON WORDT UITGESCHREVEN. Zonder eigen blokken volgt een indeling de lijst van zijn
 // sjabloon, en daarin staan blokken die standaard niet voor de klant zijn (Wat nu, Weglekken,
 // Gezondheid, Logboek; de catalogus). Voor de viewer wordt die lijst dan een eigen lijst zonder die

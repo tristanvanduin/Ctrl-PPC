@@ -25,6 +25,21 @@
 // Lezen gaat ook in de tabel via RLS per bureau en klant; schrijven alleen de service-rol, dus alleen
 // via de route na de rechten- en de pakkettoets. Een klant zonder bureau (accounts.agency_id leeg)
 // kan geen rij in de tabel krijgen en blijft in app_settings: alleen het platform raakt hem aan.
+//
+// ── "VOLGEN": EEN RIJ MET EEN LEGE LIJST ────────────────────────────────────
+//
+// "Terug naar standaard" (de editor) en "ook toepassen" (de bureaustandaard) betekenen: geen eigen
+// keuze meer, volg wat erboven geldt. Dat kon niet als sjabloonkeuze met blokken null: die is een
+// BEWUSTE keuze voor dat sjabloon, en wordt de bureaustandaard later een ander sjabloon, dan bleef de
+// klant op het oude staan en telde de proefrun hem als "eigen indeling". Wissen kan ook niet, want
+// de tabel is alleen-toevoegen (de vorige versie moet terug te halen blijven). Dus een nieuwe versie
+// met `blokken` = [] (een lege lijst): die schrijft de app verder nooit (valideerIndeling weigert een
+// indeling zonder blokken, en schrijfKeuzes maakte er altijd null van), en migratie 119 staat hem toe
+// zonder schemawijziging. `sjabloon` is daar verplicht en betekenisloos ("standaard"). Wie de hoogste
+// versie leest en zo'n rij vindt, heeft GEEN keuze: niet die rij, niet een oudere versie en ook niet
+// app_settings. Code van vóór deze regel leest hem als "Standaard gekozen"; dat is de enige kant op
+// die een terugdraai iets verandert. In app_settings (geen tabel, of een klant zonder bureau) is
+// volgen gewoon de rij weghalen: daar is geen geschiedenis.
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { isSjabloonId, type SjabloonId } from "@/lib/benchmark/sjabloon-voorstel";
@@ -120,7 +135,13 @@ export function nieuwstePerSleutel<T extends { versie: unknown }>(rijen: readonl
   return uit;
 }
 
+/** Een volg-rij: "geen keuze meer" (zie de kop). */
+export function isVolgRij(r: { blokken: unknown }): boolean {
+  return Array.isArray(r.blokken) && r.blokken.length === 0;
+}
+
 function keuzeUitTabelRij(r: TabelRij): OpgeslagenKeuze | null {
+  if (isVolgRij(r)) return null;
   const i = leesIndeling(r.sjabloon, r.blokken);
   if (!i) return null;
   return { sjabloon: i.sjabloon, gekozenOp: typeof r.created_at === "string" ? r.created_at : null, blokken: i.blokken, bron: "tabel" };
@@ -188,6 +209,7 @@ export async function leesKeuzes(db: SupabaseClient, clientIds: readonly string[
   let metTabel: boolean;
   try { metTabel = await indelingTabelBestaat(db); } catch (e) { return { keuzes, error: (e as Error).message }; }
   let bureauVan = new Map<string, string | null>();
+  const volgt = new Set<string>();
   if (metTabel) {
     const b = await bureausVanKlanten(db, clientIds);
     if (b.error) return { keuzes, error: `bureaus: ${b.error}` };
@@ -203,13 +225,15 @@ export async function leesKeuzes(db: SupabaseClient, clientIds: readonly string[
       else {
         const eigen = ((data ?? []) as TabelRij[]).filter((r) => rijTeltAlsKeuze(r) && String(r.agency_id) === bureauVan.get(String(r.client_id)));
         for (const [id, r] of nieuwstePerSleutel(eigen, (r) => String(r.client_id))) {
+          // Een volg-rij als nieuwste: geen keuze, en ook geen terugval op app_settings hieronder.
+          if (isVolgRij(r)) { volgt.add(id); continue; }
           const k = keuzeUitTabelRij(r);
           if (k) keuzes.set(id, k);
         }
       }
     }
     // De terugval: wat in fase 1 en 2 gekozen is en nog geen rij in de tabel heeft.
-    const rest = deel.filter((id) => !keuzes.has(id));
+    const rest = deel.filter((id) => !keuzes.has(id) && !volgt.has(id));
     if (rest.length === 0) continue;
     const { data, error } = await db.from("app_settings").select("key, value").in("key", rest.map(keuzeSleutel));
     if (error) return { keuzes, error: error.message };
@@ -246,6 +270,13 @@ export interface TeSchrijven {
   sjabloon: SjabloonId;
   /** Eigen blokken, al door valideerIndeling (de objectvorm); null = het sjabloon volgen. */
   blokken?: readonly BlokInstelling[] | null;
+  /** Geen keuze meer: volg wat erboven geldt (een volg-rij, zie de kop). `sjabloon` telt dan niet. */
+  volgen?: boolean;
+}
+
+/** De keuze "volgen" voor een klant. Het sjabloon is verplicht in de tabel en betekent hier niets. */
+export function volgKeuze(clientId: string): TeSchrijven {
+  return { clientId, sjabloon: "standaard", blokken: null, volgen: true };
 }
 
 /**
@@ -270,7 +301,7 @@ export async function schrijfKeuzes(
   try { metTabel = await indelingTabelBestaat(db); } catch (e) { return { soort: "opslag", melding: (e as Error).message }; }
   const inTabel = metTabel ? keuzes.filter((k) => ctx.bureauVan.get(k.clientId)) : [];
   const inInstellingen = keuzes.filter((k) => !inTabel.includes(k));
-  const zonderPlek = inInstellingen.find((k) => k.blokken && k.blokken.length > 0);
+  const zonderPlek = inInstellingen.find((k) => !k.volgen && k.blokken && k.blokken.length > 0);
   if (zonderPlek) {
     return {
       soort: "kan_niet",
@@ -287,8 +318,8 @@ export async function schrijfKeuzes(
       agency_id: ctx.bureauVan.get(k.clientId),
       client_id: k.clientId,
       tab: INDELING_TAB,
-      sjabloon: k.sjabloon,
-      blokken: k.blokken && k.blokken.length > 0 ? k.blokken.map((b) => ({ ...b })) : null,
+      sjabloon: k.volgen ? "standaard" : k.sjabloon,
+      blokken: k.volgen ? [] : k.blokken && k.blokken.length > 0 ? k.blokken.map((b) => ({ ...b })) : null,
       aangemaakt_door: ctx.door,
     })));
     // Teruggedraaid sinds hij gezien werd: er is niets geschreven, dus opnieuw zonder tabel. Dat
@@ -296,8 +327,14 @@ export async function schrijfKeuzes(
     if (error && ontbreektTabel(error)) { tabelVerdwenen(); return schrijfKeuzes(db, keuzes, ctx); }
     if (error) return { soort: "opslag", melding: error.message };
   }
-  if (inInstellingen.length > 0) {
-    const { error } = await db.from("app_settings").upsert(inInstellingen.map((k) => keuzeRij(k.clientId, k.sjabloon, nu)), { onConflict: "key" });
+  const kiezen = inInstellingen.filter((k) => !k.volgen);
+  const volgen = inInstellingen.filter((k) => k.volgen);
+  if (kiezen.length > 0) {
+    const { error } = await db.from("app_settings").upsert(kiezen.map((k) => keuzeRij(k.clientId, k.sjabloon, nu)), { onConflict: "key" });
+    if (error) return { soort: "opslag", melding: error.message };
+  }
+  if (volgen.length > 0) {
+    const { error } = await db.from("app_settings").delete().in("key", volgen.map((k) => keuzeSleutel(k.clientId)));
     if (error) return { soort: "opslag", melding: error.message };
   }
   return null;

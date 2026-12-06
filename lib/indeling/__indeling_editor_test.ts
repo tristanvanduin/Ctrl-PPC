@@ -8,16 +8,19 @@ import { join } from "node:path";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { FakeSupabase } from "../decision/__fake_supabase";
 import { ALL_CLIENTS, can, CAPABILITIES, ROLES } from "../auth/roles";
-import { BLOK_CATALOGUS, MAX_BLOKKEN, kiesbareMetrics, metricsAlsTekst, metricsUitTekst } from "./catalogus";
+import { BLOK_CATALOGUS, GEDEELDE_REEKS, MAX_BLOKKEN, kiesbareMetrics, metricsAlsTekst, metricsUitTekst } from "./catalogus";
 import { leesIndeling, valideerIndeling } from "./valideer";
 import { kiesIndeling, blokkenVanIndeling, instellingenVanIndeling, PRODUCTSTANDAARD, STANDAARD_PER_WEERGAVE, voorKlantVan, type DashboardIndeling } from "./sjablonen";
 import { voorKijker } from "./kijker";
 import { filterVoorKijker, bouwIndelingAntwoord, indelingRechten, leesIndelingVoorPagina, type IndelingGebruikerServer } from "./indeling-server";
 import { weigeringVoorBureaustandaard, type IndelingGebruiker } from "./rechten";
 import { groepVan, proefrunZin, telProefrun } from "./bureaustandaard";
-import { INDELING_TABEL, rijTeltAlsKeuze, schrijfBureaustandaard, vergeetTabelstand, type OpgeslagenKeuze } from "./keuze-opslag";
+import {
+  INDELING_TABEL, isVolgRij, keuzeRij, keuzeSleutel, leesBureaustandaarden, leesKeuzes, rijTeltAlsKeuze, schrijfBureaustandaard, schrijfKeuzes,
+  vergeetTabelstand, volgKeuze, type OpgeslagenKeuze,
+} from "./keuze-opslag";
 import { indelingenUitAntwoord, rechtenUitAntwoord } from "./use-indeling";
-import { beginConcept, conceptAlsIndeling, galerij, haalWeg, kiesSjabloon, metricsVoorKlant, verplaats, voegToe, zetMetric, zetVoorKlant } from "./editor-staat";
+import { beginConcept, conceptAlsIndeling, galerij, haalWeg, kiesSjabloon, metricsVoorKlant, opslagActie, verplaats, voegToe, zetMetric, zetVoorKlant } from "./editor-staat";
 import { editorUitUrl } from "./indeling-url";
 
 let passed = 0, failed = 0;
@@ -213,22 +216,35 @@ async function main(): Promise<void> {
       { agency_id: "A", client_id: "k1", tab: "overzicht", versie: 1, sjabloon: "lokaal", blokken: ["pacing", "watnu"], created_at: "2026-12-05T00:00:00Z" },
       { agency_id: "A", client_id: null, tab: "overzicht", versie: 1, sjabloon: "beurs", blokken: null, created_at: "2026-12-05T00:00:00Z" },
     ]);
-    const a = await leesIndelingVoorPagina("k1", { afgedwongen: false, database: als(db) });
+    const a = (await leesIndelingVoorPagina("k1", { afgedwongen: false, database: als(db) })).antwoord;
     check("zonder afdwinging: de keuze (oude vorm als objecten), de bureaustandaard en de rechten van het pakket",
       !!a && ids(a.keuze) === "pacing,watnu" && a.bureaustandaard?.sjabloon === "beurs" && a.rechten.eigen && a.opslag, JSON.stringify(a));
     const viewer = async () => ({ id: "v", role: "viewer" as const, scope: ["k1"], agencyIds: ["A"], isPlatform: false });
-    const v = await leesIndelingVoorPagina("k1", { afgedwongen: true, gebruiker: viewer, database: als(db) });
-    check("een viewer: de keuze zonder Wat nu, en geen bureaustandaard ernaast", !!v && v.kijker && ids(v.keuze) === "pacing" && v.bureaustandaard === null, JSON.stringify(v));
+    const v = (await leesIndelingVoorPagina("k1", { afgedwongen: true, gebruiker: viewer, database: als(db) })).antwoord;
+    check("een viewer: de keuze zonder Wat nu, en geen bureaustandaard ernaast", !!v && v.kijker === true && ids(v.keuze) === "pacing" && v.bureaustandaard === null, JSON.stringify(v));
     const buiten = await leesIndelingVoorPagina("k2", { afgedwongen: true, gebruiker: viewer, database: als(db) });
-    check("buiten de scope: niets (de browser krijgt dan zijn 403 van de route)", buiten === null);
+    check("buiten de scope: niets (de browser krijgt dan zijn 403 van de route)", buiten.antwoord === null);
     const zonderLogin = await leesIndelingVoorPagina("k1", { afgedwongen: true, gebruiker: async () => null, database: als(db) });
-    check("zonder sessie: niets", zonderLogin === null);
-    const basis = await leesIndelingVoorPagina("k2", { afgedwongen: false, database: als(db) });
+    check("zonder sessie: niets", zonderLogin.antwoord === null);
+    const basis = (await leesIndelingVoorPagina("k2", { afgedwongen: false, database: als(db) })).antwoord;
     check("een basispakket: geen editor", !!basis && !basis.rechten.eigen && basis.rechten.schrijven);
     const zonderDb = await leesIndelingVoorPagina("k1", { afgedwongen: false, database: null });
-    check("zonder service-rol: geen keuze, geen opslag, geen fout", !!zonderDb && zonderDb.keuze === null && !zonderDb.opslag);
+    check("zonder service-rol: geen keuze, geen opslag, geen fout", !!zonderDb.antwoord && zonderDb.antwoord.keuze === null && !zonderDb.antwoord.opslag && zonderDb.kijker === false);
     const hangt = await leesIndelingVoorPagina("k1", { afgedwongen: true, gebruiker: () => new Promise(() => {}), database: als(db), wachtMs: 20 });
-    check("een sessie die blijft hangen: na de grens null, de pagina wacht niet", hangt === null);
+    check("een sessie die blijft hangen: na de grens null, en de rol onbekend", hangt.antwoord === null && hangt.kijker === null);
+    // Een database die blijft hangen terwijl de sessie er al is: de indeling haalt de grens niet, maar
+    // de rol wel. Zonder die rol toonde de browser een viewer eerst het logboek en Wat nu.
+    const hangendeQuery: unknown = new Proxy(function () {}, {
+      get: (_d, k) => (k === "then" ? (_los: unknown) => undefined : () => hangendeQuery),
+      apply: () => hangendeQuery,
+    });
+    const traag = { from: () => hangendeQuery } as unknown as SupabaseClient;
+    vergeetTabelstand();
+    const traagViewer = await leesIndelingVoorPagina("k1", { afgedwongen: true, gebruiker: viewer, database: traag, wachtMs: 20 });
+    check("een trage database: geen antwoord, maar wel de rol viewer", traagViewer.antwoord === null && traagViewer.kijker === true, JSON.stringify(traagViewer));
+    const traagMarketeer = await leesIndelingVoorPagina("k1", { afgedwongen: true, gebruiker: async () => ({ id: "m", role: "performance_marketeer" as const, scope: ["k1"], agencyIds: ["A"], isPlatform: false }), database: traag, wachtMs: 20 });
+    check("en voor een ander: de rol is bekend en geen viewer", traagMarketeer.antwoord === null && traagMarketeer.kijker === false);
+    vergeetTabelstand();
 
     // De browser leest hetzelfde antwoord: de beginwaarde is het antwoord van de route.
     const uitAntwoord = indelingenUitAntwoord(true, JSON.parse(JSON.stringify(a)));
@@ -237,10 +253,16 @@ async function main(): Promise<void> {
     vergeetTabelstand();
 
     const pagina = bron("app/(app)/client/[clientId]/page.tsx");
-    check("de pagina wacht op de indeling en geeft hem mee", /const indeling = await leesIndelingVoorPagina\(clientId\);/.test(pagina) && /indelingVanServer=\{indeling\}/.test(pagina));
     const dash = bron("components/dashboard/client-dashboard.tsx");
-    check("het dashboard geeft hem als beginwaarde aan de hook", /beginwaarde: indelingVanServer,/.test(dash));
     const hook = bron("lib/indeling/use-indeling.ts");
+    check("de pagina leest de indeling ALLEEN bij het documentverzoek, zoals het zaad, en geeft hem en de rol mee",
+      /const indeling = isDocumentVerzoek\(koppen\.get\("sec-fetch-dest"\)\) \? await leesIndelingVoorPagina\(clientId\) : null;/.test(pagina)
+      && /indelingVanServer=\{indeling\?\.antwoord \?\? null\} kijkerVanServer=\{indeling\?\.kijker \?\? null\}/.test(pagina)
+      && !/await leesIndelingVoorPagina\(clientId\);/.test(pagina));
+    check("de rol valt dicht zolang hij nergens bekend is",
+      /const kijkerOnbekend = !indeling\.kijkerBekend && toegang\.loading;/.test(dash) && /const kijker = indeling\.kijker \|\| toegang\.role === "viewer" \|\| kijkerOnbekend;/.test(dash));
+    check("de hook neemt de rol van de server over", /const kijker = bijKlant\?\.kijker \?\? kijkerVanServer \?\? false;/.test(hook) && /kijkerVanServer,\n  \}\);/.test(dash));
+    check("het dashboard geeft hem als beginwaarde aan de hook", /beginwaarde: indelingVanServer,/.test(dash));
     check("de hook begint met de beginwaarde en vraagt pas na een opslag opnieuw",
       /beginwaarde \? \{ clientId, versie: 0, \.\.\.gelezenUit\(true, beginwaarde\) \}/.test(hook) && /if \(alGelezen\) return;/.test(hook));
     check("de knop Aanpassen alleen met rechten.eigen, en de editor alleen dan",
@@ -270,6 +292,119 @@ async function main(): Promise<void> {
     check("de galerij: niet wat de klant niet kan (geo bij alleen Microsoft, beursweken zonder beurs), en niet wat er al staat",
       !g.includes("geo") && !g.includes("beursweken") && !g.includes("doel") && g.includes("weglekken") && g.includes("campagnes"), g.join());
     check("?editor=open", editorUitUrl("open") && !editorUitUrl("") && !editorUitUrl(null) && !editorUitUrl("ja"));
+  }
+
+  // ── Tweede ronde: de bevindingen van de review ──────────────────────────────
+
+  console.log("[10] een klant die de bureaustandaard volgt, blijft volgen als hij zonder wijziging opslaat");
+  {
+    const bureau: DashboardIndeling = { sjabloon: "standaard", blokken: [{ id: "kerncijfers" }, { id: "kanaaltotalen" }] };
+    const geldt = kiesIndeling({ url: null, keuze: null, bureau });
+    check("zonder keuze: de bureaustandaard", geldt.bron === "bureau");
+    const c = beginConcept(geldt.indeling, "nieuw", geldt.bron !== "keuze");
+    check("de editor opent als volger, en Opslaan zonder wijziging schrijft NIETS", c.volgt && opslagActie(c).soort === "niets", JSON.stringify(opslagActie(c)));
+    const om = verplaats(c, 0, 1);
+    check("na een wijziging wel: dan is het een eigen indeling", !om.volgt && opslagActie(om).soort === "keuze");
+    check("een sjabloonchip is ook een keuze", !kiesSjabloon("standaard", "nieuw").volgt);
+    const eigen = beginConcept({ sjabloon: "lokaal", blokken: [{ id: "pacing" }] }, "nieuw", false);
+    check("een eigen keuze opent niet als volger, en Opslaan schrijft hem", !eigen.volgt && opslagActie(eigen).soort === "keuze");
+    check("zonder bron (de oude aanroep): geen volger", !beginConcept(PRODUCTSTANDAARD, "oud").volgt);
+    const dash = bron("components/dashboard/client-dashboard.tsx");
+    check("het dashboard geeft de editor de bron mee", /bron=\{geldendeIndeling\.bron\}/.test(dash) && /volg=\{indeling\.volg\}/.test(dash));
+    const editor = bron("components/dashboard/indeling-editor.tsx");
+    check("de editor begint met de bron, en Opslaan vraagt eerst opslagActie",
+      /beginConcept\(begin, weergave, volgt\)/.test(editor) && /if \(opslagActie\(concept\)\.soort === "niets"\) \{ sluit\(\); return; \}/.test(editor));
+  }
+
+  console.log("[11] Terug naar standaard en ook toepassen: een volg-versie, geen sjabloonkeuze");
+  {
+    // De database geeft de versie (een identity-kolom); de nagebootste niet, dus hier nummeren.
+    const nummer = (db: FakeSupabase) => {
+      const rijen = db.tables[INDELING_TABEL] ?? [];
+      let hoogste = Math.max(0, ...rijen.map((r) => Number(r.versie) || 0));
+      for (const r of rijen) if (r.versie === undefined) r.versie = ++hoogste;
+    };
+    vergeetTabelstand();
+    const db = new FakeSupabase();
+    db.seed("accounts", [{ client_id: "k1", agency_id: "A" }, { client_id: "k2", agency_id: "A" }, { client_id: "k3", agency_id: null }]);
+    db.seed(INDELING_TABEL, [
+      { agency_id: "A", client_id: "k1", tab: "overzicht", versie: 1, sjabloon: "lokaal", blokken: [{ id: "pacing" }], created_at: "2026-12-05T00:00:00Z" },
+    ]);
+    // Een keuze uit fase 1 en 2 in app_settings: die mag na "volgen" niet terugkomen.
+    db.seed("app_settings", [keuzeRij("k1", "beurs", "2026-11-01T00:00:00Z"), keuzeRij("k3", "lokaal", "2026-11-01T00:00:00Z")]);
+    const bureauVan = new Map<string, string | null>([["k1", "A"], ["k2", "A"], ["k3", null]]);
+
+    // Het scenario van de review: terug naar standaard, DAARNA een bureaustandaard met een ander sjabloon.
+    check("volgen schrijven lukt", (await schrijfKeuzes(als(db), [volgKeuze("k1"), volgKeuze("k3")], { bureauVan, door: "u1" })) === null);
+    nummer(db);
+    const volgRij = (db.tables[INDELING_TABEL] ?? []).find((r) => r.client_id === "k1" && Number(r.versie) === 2);
+    check("in de tabel: een nieuwe versie met een lege lijst (de vorige blijft bewaard)", !!volgRij && isVolgRij({ blokken: volgRij.blokken }) && volgRij.sjabloon === "standaard"
+      && (db.tables[INDELING_TABEL] ?? []).filter((r) => r.client_id === "k1").length === 2, JSON.stringify(db.tables[INDELING_TABEL]));
+    check("een klant zonder bureau: de app_settings-rij is weg (daar is geen geschiedenis)",
+      !(db.tables.app_settings ?? []).some((r) => r.key === keuzeSleutel("k3")) && (db.tables.app_settings ?? []).some((r) => r.key === keuzeSleutel("k1")));
+    const na = await leesKeuzes(als(db), ["k1", "k2", "k3"]);
+    check("de volg-versie leest als GEEN keuze: niet de oudere versie, en ook niet app_settings", !na.error && !na.keuzes.has("k1") && !na.keuzes.has("k3"), JSON.stringify([...na.keuzes]));
+    check("schrijfBureaustandaard ecommerce", (await schrijfBureaustandaard(als(db), { agencyId: "A", sjabloon: "ecommerce", blokken: null, door: "u1" })) === null);
+    nummer(db);
+    const p = telProefrun(["k1", "k2"], na.keuzes, "ecommerce", false);
+    check("de proefrun telt de klant als volger, niet als eigen indeling", p.volgen === 2 && p.eigenSjabloon === 0 && p.eigenBlokken === 0, JSON.stringify(p));
+    const st = (await leesBureaustandaarden(als(db), ["A"])).standaarden.get("A") ?? null;
+    const k1 = kiesIndeling({ url: null, keuze: na.keuzes.get("k1") ?? null, bureau: st });
+    check("en het Overzicht toont de nieuwe bureaustandaard", k1.bron === "bureau" && k1.indeling.sjabloon === "ecommerce", JSON.stringify(k1));
+
+    // Een nieuwe keuze na het volgen telt weer.
+    check("een keuze na het volgen", (await schrijfKeuzes(als(db), [{ clientId: "k1", sjabloon: "beurs", blokken: null }], { bureauVan, door: "u1" })) === null);
+    nummer(db);
+    check("die geldt weer", (await leesKeuzes(als(db), ["k1"])).keuzes.get("k1")?.sjabloon === "beurs");
+    check("een volg-rij telt als rij (hij moet oudere versies verdringen), maar levert geen keuze",
+      rijTeltAlsKeuze({ sjabloon: "standaard", blokken: [] }) && isVolgRij({ blokken: [] }) && !isVolgRij({ blokken: null }));
+    vergeetTabelstand();
+
+    const editor = bron("components/dashboard/indeling-editor.tsx");
+    check("Terug naar standaard roept volg aan, niet slaOp met het sjabloon van de ouder", /const melding = await volg\(\);/.test(editor) && !/slaOp\(ouder/.test(editor));
+    const sjabloonRoute = bron("app/api/indeling/sjabloon/route.ts");
+    check("POST sjabloon kent volgen, vóór de sjabloontoets, en niet als blokken (geen pakket nodig)",
+      /if \(k\.volgen === true\) \{ keuzes\.push\(volgKeuze\(k\.clientId\.trim\(\)\)\); continue; \}/.test(sjabloonRoute)
+      && sjabloonRoute.indexOf("k.volgen === true") < sjabloonRoute.indexOf("isSjabloonId(k.sjabloon)")
+      && /!k\.volgen && k\.blokken && k\.blokken\.length > 0/.test(sjabloonRoute));
+    const bureauRoute = bron("app/api/indeling/bureau/route.ts");
+    check("ook toepassen schrijft volg-versies", /telling\.teOverschrijven\.map\(volgKeuze\)/.test(bureauRoute));
+  }
+
+  console.log("[12] Doel en Jaarprognose delen één reeks");
+  {
+    check("de gedeelde reeks", GEDEELDE_REEKS.join() === "doel,jaarprognose");
+    const basis = voegToe(voegToe(kiesSjabloon("lokaal", "nieuw"), "doel"), "jaarprognose");
+    const metric = (c: typeof basis, id: string) => c.blokken.find((b) => b.id === id)?.metric;
+    const omzet = zetMetric(basis, "doel", "omzet");
+    check("Doel op Omzet zet Jaarprognose mee", metric(omzet, "doel") === "omzet" && metric(omzet, "jaarprognose") === "omzet");
+    const conv = zetMetric(omzet, "jaarprognose", "conversies");
+    check("en andersom", metric(conv, "doel") === "conversies" && metric(conv, "jaarprognose") === "conversies");
+    const roas = zetMetric(conv, "doel", "roas");
+    check("ROAS kent Jaarprognose niet: die gaat naar Standaard", metric(roas, "doel") === "roas" && metric(roas, "jaarprognose") === undefined);
+    check("wat de editor zo maakt, laat de validator door", [omzet, conv, roas].every((c) => valideerIndeling(conceptAlsIndeling(c)).ok));
+    const tweeKeuzes = valideerIndeling({ sjabloon: "lokaal", blokken: [{ id: "doel", metric: "omzet" }, { id: "jaarprognose", metric: "conversies" }] });
+    check("twee verschillende metrics weigert de validator", !tweeKeuzes.ok && /dezelfde reeks/.test(tweeKeuzes.fout), JSON.stringify(tweeKeuzes));
+    check("dezelfde mag, en één van de twee ook", valideerIndeling({ sjabloon: "lokaal", blokken: [{ id: "doel", metric: "omzet" }, { id: "jaarprognose", metric: "omzet" }] }).ok
+      && valideerIndeling({ sjabloon: "lokaal", blokken: [{ id: "doel", metric: "roas" }, { id: "jaarprognose" }] }).ok);
+    const kaart = bron("components/dashboard/cross-channel-view.tsx");
+    check("de titels volgen de reeks die getekend wordt, niet de opgeslagen keuze",
+      /titel=\{metTitel\("Doel en voortgang", !!jaarMetricVan\(gekozenMetric\), jaaroverzichtMetric\)\}/.test(kaart)
+      && /titel=\{metTitel\("Jaarprognose", !!jaarMetricVan\(gekozenMetric\), jaaroverzichtMetric\)\}/.test(kaart)
+      && !/metTitel\([^)]*gekozenMetric\.(doel|jaarprognose)\)/.test(kaart));
+  }
+
+  console.log("[13] de editor met het toetsenbord, en het concept bij een wissel van tabblad of kanaal");
+  {
+    const editor = bron("components/dashboard/indeling-editor.tsx");
+    check("een dialoog met een kop", /role="dialog"/.test(editor) && /aria-modal="true"/.test(editor) && /aria-labelledby="indeling-editor-kop"/.test(editor) && /id="indeling-editor-kop"/.test(editor));
+    check("de focus gaat bij openen naar het paneel en bij sluiten terug", /sluitKnop\.current\?\.focus\(\);/.test(editor) && /if \(vorige\?\.isConnected\) vorige\.focus\(\);/.test(editor));
+    check("Escape vanaf overal (op document), en weer los bij sluiten",
+      /document\.addEventListener\("keydown", opToets\);/.test(editor) && /document\.removeEventListener\("keydown", opToets\);/.test(editor));
+    check("Tab blijft in het paneel", /e\.key !== "Tab"/.test(editor) && /laatste\.focus\(\)/.test(editor) && /eerste\.focus\(\)/.test(editor));
+    const dash = bron("components/dashboard/client-dashboard.tsx");
+    check("bij een wissel weg van Alle kanalen of het Overzicht: editor dicht en concept weg",
+      /const editorKan = activeTab === "dashboard" && channel === "blended";/.test(dash) && /if \(!editorKan\) \{ setEditorOpen\(false\); setConcept\(null\); \}/.test(dash));
   }
 }
 

@@ -49,14 +49,16 @@ export default async function ClientPage({ params }: Props) {
   // De dashboardindeling van deze klant (fase 4), hier gelezen en afgewacht, zodat de eerste HTML al
   // de indeling van de klant toont in plaats van eerst Standaard en dan een sprong. Begrensd
   // (LEES_MS in lib/indeling/indeling-server.ts): daarna vraagt de browser hem zelf, zoals vroeger.
-  // Voor een viewer zijn de blokken "niet voor klant" er hier al uit. Ook bij een navigatie binnen
-  // de app: een klant uit de klantenlijst openen is precies het moment van die sprong.
-  const indeling = await leesIndelingVoorPagina(clientId);
+  // Voor een viewer zijn de blokken "niet voor klant" er hier al uit. Alleen bij het documentverzoek,
+  // zoals het zaad: bij een navigatie binnen de app (een beursklik, ?geo=) gooit de hook een nieuwe
+  // beginwaarde toch weg, en dan was elk wachten verloren tijd. Een klant openen uit de klantenlijst
+  // houdt daardoor de sprong van fase 3; de rol komt dan uit de gedeelde /api/me (useAccess).
+  const indeling = isDocumentVerzoek(koppen.get("sec-fetch-dest")) ? await leesIndelingVoorPagina(clientId) : null;
   // Suspense: het dashboard leest ?geo= (beurs-scope uit het menu, Fase 3) via useSearchParams.
   return (
     <Suspense>
       <ClientDashboard client={{ id: clientId, name: clientId, source: "google-ads" }} bewaardeWeergave={bewaardeWeergave} kanaalbalkVanServer={kanaalbalk} blendedVanServer={zaad?.blended ?? null} instellingenVanServer={zaad?.instellingen ?? null}
-        googleVanServer={zaad?.google ?? null} periodeVanServer={bewaardePeriode} vandaagVanServer={vandaag} indelingVanServer={indeling} />
+        googleVanServer={zaad?.google ?? null} periodeVanServer={bewaardePeriode} vandaagVanServer={vandaag} indelingVanServer={indeling?.antwoord ?? null} kijkerVanServer={indeling?.kijker ?? null} />
     </Suspense>
   );
 }

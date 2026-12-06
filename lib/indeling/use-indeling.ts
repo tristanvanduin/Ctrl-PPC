@@ -49,12 +49,16 @@ export interface Indeling {
   kies: (sjabloon: SjabloonId) => Promise<string | null>;
   /** Een eigen indeling opslaan (de editor); blokken null = het sjabloon volgen. Foutmelding of null. */
   slaOp: (sjabloon: SjabloonId, blokken: readonly BlokInstelling[] | null) => Promise<string | null>;
+  /** "Terug naar standaard": geen keuze meer, de klant volgt weer wat erboven geldt. Foutmelding of null. */
+  volg: () => Promise<string | null>;
   /** Na een opslag elders (de bureaustandaard): opnieuw lezen. */
   herlees: () => void;
   /** Wat de knoppen mogen; GEEN_RECHTEN zolang onbekend. De routes toetsen zelf. */
   rechten: IndelingRechten;
   /** De vrager is een viewer: de server liet de blokken "niet voor klant" al weg. */
   kijker: boolean;
+  /** Of `kijker` ergens op berust (het antwoord, of de rol die de server meegaf), en niet op een gok. */
+  kijkerBekend: boolean;
 }
 
 /** Zuiver, voor de test: omzet en kosten over de laatste twaalf geladen maanden. */
@@ -132,8 +136,10 @@ export function useIndeling(p: {
   perKanaal: Parameters<typeof linkedinUitgavenTwaalfMaanden>[0];
   /** Het antwoord zoals de server het bij het renderen van de pagina las; null = zelf vragen. */
   beginwaarde?: IndelingAntwoord | null;
+  /** De rol die de server las, ook als de indeling zelf de grens niet haalde; null = onbekend. */
+  kijkerVanServer?: boolean | null;
 }): Indeling {
-  const { clientId, beginwaarde } = p;
+  const { clientId, beginwaarde, kijkerVanServer = null } = p;
   const [rij, setRij] = useState<{ clientId: string; rij: ClientSettingsRow | null } | null>(null);
   // De beginwaarde van de server als eerste stand: dan rendert de eerste HTML al de indeling van de
   // klant, en is er geen verzoek nodig. `versie` telt de opslagen: elke opslag leest opnieuw.
@@ -165,7 +171,8 @@ export function useIndeling(p: {
   const instellingen = rij?.clientId === clientId ? rij.rij : undefined;
   const bijKlant = keuze?.clientId === clientId ? keuze : null;
   const rechten = bijKlant?.rechten ?? GEEN_RECHTEN;
-  const kijker = bijKlant?.kijker ?? false;
+  const kijker = bijKlant?.kijker ?? kijkerVanServer ?? false;
+  const kijkerBekend = bijKlant !== null || kijkerVanServer !== null;
   const gekozen = bijKlant ? bijKlant.keuze : undefined;
   const klantIndeling = bijKlant ? bijKlant.klant : undefined;
   const bureauIndeling = bijKlant?.bureau ?? null;
@@ -226,11 +233,12 @@ export function useIndeling(p: {
 
   const herlees = useCallback(() => setVersie((v) => v + 1), []);
 
-  const slaOp = useCallback(async (sjabloon: SjabloonId, blokken: readonly BlokInstelling[] | null): Promise<string | null> => {
+  // Eén schrijfpad voor de editor: een eigen indeling, of "volgen" (geen keuze meer).
+  const schrijf = useCallback(async (keuze: Record<string, unknown>, nieuw: DashboardIndeling | null): Promise<string | null> => {
     const res = await fetch("/api/indeling/sjabloon", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ keuzes: [{ clientId, sjabloon, blokken }] }),
+      body: JSON.stringify({ keuzes: [{ clientId, ...keuze }] }),
     }).catch(() => null);
     if (!res) return "Geen verbinding.";
     if (!res.ok) {
@@ -240,10 +248,16 @@ export function useIndeling(p: {
     // Meteen de opgeslagen indeling tonen, zodat het Overzicht na het sluiten van de editor niet even
     // de vorige toont; daarna opnieuw lezen, want de server bepaalt wat er geldt (de bureaustandaard
     // kan het sjabloon volgen, en de validator kan iets hebben weggelaten).
-    setKeuze((oud) => (oud?.clientId === clientId ? { ...oud, keuze: sjabloon, klant: { sjabloon, blokken: blokken ? [...blokken] : null } } : oud));
+    setKeuze((oud) => (oud?.clientId === clientId ? { ...oud, keuze: nieuw?.sjabloon ?? null, klant: nieuw } : oud));
     herlees();
     return null;
   }, [clientId, herlees]);
 
-  return { taal, voorstel, keuze: gekozen, klantIndeling, bureauIndeling, kies, slaOp, herlees, rechten, kijker };
+  const slaOp = useCallback(
+    (sjabloon: SjabloonId, blokken: readonly BlokInstelling[] | null) => schrijf({ sjabloon, blokken }, { sjabloon, blokken: blokken ? [...blokken] : null }),
+    [schrijf],
+  );
+  const volg = useCallback(() => schrijf({ volgen: true }, null), [schrijf]);
+
+  return { taal, voorstel, keuze: gekozen, klantIndeling, bureauIndeling, kies, slaOp, volg, herlees, rechten, kijker, kijkerBekend };
 }

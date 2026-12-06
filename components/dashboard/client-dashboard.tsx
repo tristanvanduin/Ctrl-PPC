@@ -75,7 +75,7 @@ import { PeriodSummary } from "./period-summary";
 import { SjabloonVoorstelbalk } from "./sjabloon-voorstelbalk";
 import { useIndeling } from "@/lib/indeling/use-indeling";
 import { INDELING_PARAM, indelingUitUrl } from "@/lib/indeling/indeling-url";
-import { blokkenVanIndeling, instellingenVanIndeling, isStandaardOpmaak, kiesIndeling, PRODUCTSTANDAARD, type DashboardIndeling } from "@/lib/indeling/sjablonen";
+import { blokkenVanIndeling, instellingenVanIndeling, isStandaardOpmaak, kiesIndeling, type DashboardIndeling } from "@/lib/indeling/sjablonen";
 import { metricsAlsTekst, rasterBlokken } from "@/lib/indeling/catalogus";
 import { voorKijker } from "@/lib/indeling/kijker";
 import type { IndelingAntwoord } from "@/lib/indeling/antwoord";
@@ -297,7 +297,7 @@ function DashboardPeriodPicker({ jaarlijkseEditie, klaar, snelVanafTablet = fals
   );
 }
 
-export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVanServer = null, blendedVanServer = null, instellingenVanServer = null, googleVanServer = null, periodeVanServer = null, vandaagVanServer = null, indelingVanServer = null }: {
+export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVanServer = null, blendedVanServer = null, instellingenVanServer = null, googleVanServer = null, periodeVanServer = null, vandaagVanServer = null, indelingVanServer = null, kijkerVanServer = null }: {
   client: Client;
   /** De weergave zoals de server hem in de cookie las (lib/weergave.ts), zodat de eerste render al
    *  de gekozen kop toont in plaats van eerst de vertrouwde en dan de nieuwe. */
@@ -321,6 +321,8 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
   /** De indeling van deze klant zoals de server hem las (lib/indeling/indeling-server.ts), zodat het
    *  Overzicht niet eerst Standaard toont en dan omspringt. Null: de browser vraagt hem zelf. */
   indelingVanServer?: IndelingAntwoord | null;
+  /** Of de vrager een viewer is, zoals de server de sessie las; null = onbekend (zie use-indeling.ts). */
+  kijkerVanServer?: boolean | null;
 }) {
   // Het zaad klaarleggen VOOR de hooks hieronder hun eerste verzoek doen (dat gebeurt in een
   // effect, dus na deze render). Tijdens het renderen en niet in een effect: de effecten van de
@@ -478,6 +480,7 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
     blended: { data: blendedStand.data, laadt: blendedStand.loading },
     perKanaal: blendedStand.perKanaal,
     beginwaarde: indelingVanServer,
+    kijkerVanServer,
   });
   const toegang = useAccess();
   // De voorstelbalk alleen voor wie mag kiezen; een meekijker nooit (zie sjabloon-voorstelbalk.tsx).
@@ -526,9 +529,25 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
   // kaartoverloop openen zo het paneel), maar alleen voor wie mag aanpassen.
   const [editorOpen, setEditorOpen] = useState(() => editorUitUrl(searchParams.get(EDITOR_PARAM)));
   const [concept, setConcept] = useState<DashboardIndeling | null>(null);
+  // Verdwijnt de editor zonder te sluiten (een ander tabblad of kanaal), dan ook het concept en de
+  // open stand: anders toonde de pagina bij terugkeer nog het oude voorbeeld, terwijl de editor
+  // opnieuw begon bij wat opgeslagen is, en bewaarde Opslaan iets anders dan er stond. Tijdens het
+  // renderen en alleen bij de overgang (react.dev, "Adjusting some state when a prop changes"): zo
+  // blijft ?editor=open werken als het kanaal pas na het laden op Alle kanalen uitkomt.
+  const editorKan = activeTab === "dashboard" && channel === "blended";
+  const [editorKon, setEditorKon] = useState(editorKan);
+  if (editorKan !== editorKon) {
+    setEditorKon(editorKan);
+    if (!editorKan) { setEditorOpen(false); setConcept(null); }
+  }
   // "Niet voor klant": de server liet die blokken voor een viewer al weg (lib/indeling/kijker.ts).
-  // Hier nog eens, voor wat de server niet uitlevert: de productstandaard en ?indeling=.
-  const kijker = indeling.kijker || toegang.role === "viewer";
+  // Hier nog eens, voor wat de server niet uitlevert: de productstandaard en ?indeling=. Zolang de rol
+  // nergens bekend is (geen antwoord, geen rol van de server, /api/me nog onderweg), valt dit DICHT:
+  // anders zag een viewer bij een trage database eerst het logboek en Wat nu, die daarna verdwenen.
+  // Dat raakt alleen een eerste bezoek waar zelfs de sessielezing de grens niet haalde; bij een
+  // navigatie binnen de app is de rol er al (useAccess deelt één antwoord).
+  const kijkerOnbekend = !indeling.kijkerBekend && toegang.loading;
+  const kijker = indeling.kijker || toegang.role === "viewer" || kijkerOnbekend;
   const geldendeIndeling = useMemo(
     () => kiesIndeling({ url: null, keuze: indeling.klantIndeling, bureau: indeling.bureauIndeling }),
     [indeling.klantIndeling, indeling.bureauIndeling],
@@ -1249,7 +1268,7 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
           klantNaam="deze klant"
           weergave={indelingWeergave}
           begin={geldendeIndeling.indeling}
-          ouder={indeling.bureauIndeling ?? PRODUCTSTANDAARD}
+          bron={geldendeIndeling.bron}
           context={{
             kanalen: kanalen ?? [],
             maandRijen: blendedStand.perKanaal !== null,
@@ -1262,6 +1281,7 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
           onConcept={setConcept}
           onSluit={() => setEditorOpen(false)}
           slaOp={indeling.slaOp}
+          volg={indeling.volg}
           onBureauOpgeslagen={indeling.herlees}
         />
       )}

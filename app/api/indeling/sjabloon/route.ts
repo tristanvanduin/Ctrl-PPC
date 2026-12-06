@@ -5,7 +5,7 @@ import { getAuthUser, requireUser, vereisKlantToegangUitBody } from "@/lib/auth/
 import { authAfgedwongen } from "@/lib/auth/afdwingen";
 import { magBureau } from "@/lib/auth/bureaugrens";
 import { isSjabloonId, telPerSjabloon, type SjabloonId } from "@/lib/benchmark/sjabloon-voorstel";
-import { bureausVanKlanten, kiesBureau, leesKeuzes, schrijfKeuzes, type TeSchrijven } from "@/lib/indeling/keuze-opslag";
+import { bureausVanKlanten, kiesBureau, leesKeuzes, schrijfKeuzes, volgKeuze, type TeSchrijven } from "@/lib/indeling/keuze-opslag";
 import { bouwIndelingAntwoord, GEEN_RECHTEN } from "@/lib/indeling/indeling-server";
 import { weigeringVoorKeuzes } from "@/lib/indeling/rechten";
 import { valideerIndeling } from "@/lib/indeling/valideer";
@@ -21,6 +21,10 @@ import { magEigenIndeling, GEEN_EIGEN_INDELING_TEKST } from "@/lib/chat/toegang"
  *                                           Voor een viewer zijn de blokken "niet voor klant" er al uit.
  *   POST { keuzes: [{ clientId, sjabloon, blokken? }], proef? }
  *        blokken: een lijst { id, voorKlant?, metric? } of, de vorm van fase 3, een lijst ids.
+ *        Of { clientId, volgen: true }: geen keuze meer, de klant volgt weer de bureaustandaard of de
+ *        productstandaard ("Terug naar standaard" in de editor). Geen sjabloonkeuze met blokken null,
+ *        want die bleef op dat sjabloon staan als de bureaustandaard later wisselde; zie de kop van
+ *        lib/indeling/keuze-opslag.ts. Vraagt hetzelfde recht als een sjabloon kiezen, niet het pakket.
  *        Eén klant (de voorstelbalk op het Overzicht) of veel (de bulklijst in het beheer): het is
  *        dezelfde handeling, dus dezelfde route en dezelfde toets. Met `proef: true` schrijft hij
  *        niets en geeft hij de telling terug van wat er zou komen te staan.
@@ -70,12 +74,13 @@ const MAX_KEUZES = 500;
 
 export async function POST(request: Request) {
   const body = (await request.json().catch(() => null)) as { keuzes?: unknown; proef?: unknown } | null;
-  const ruw = Array.isArray(body?.keuzes) ? (body!.keuzes as Array<{ clientId?: unknown; sjabloon?: unknown; blokken?: unknown }>) : [];
+  const ruw = Array.isArray(body?.keuzes) ? (body!.keuzes as Array<{ clientId?: unknown; sjabloon?: unknown; blokken?: unknown; volgen?: unknown }>) : [];
   if (ruw.length === 0) return Response.json({ error: "geen keuzes" }, { status: 400 });
   if (ruw.length > MAX_KEUZES) return Response.json({ error: `hooguit ${MAX_KEUZES} klanten per keer` }, { status: 400 });
   const keuzes: TeSchrijven[] = [];
   for (const k of ruw) {
     if (typeof k?.clientId !== "string" || !k.clientId.trim()) return Response.json({ error: "clientId ontbreekt in een keuze" }, { status: 400 });
+    if (k.volgen === true) { keuzes.push(volgKeuze(k.clientId.trim())); continue; }
     if (!isSjabloonId(k.sjabloon)) return Response.json({ error: `onbekend sjabloon: ${String(k.sjabloon)}` }, { status: 400 });
     const v = valideerIndeling({ sjabloon: k.sjabloon, blokken: k.blokken ?? null });
     if (!v.ok) return Response.json({ error: v.fout }, { status: 400 });
@@ -111,7 +116,7 @@ export async function POST(request: Request) {
   }
 
   // Eigen blokken: het pakket van het bureau van elke klant die ze krijgt (zie de kop).
-  const metBlokken = uniek.filter((k) => k.blokken && k.blokken.length > 0);
+  const metBlokken = uniek.filter((k) => !k.volgen && k.blokken && k.blokken.length > 0);
   if (metBlokken.length > 0) {
     const bureaus = [...new Set(metBlokken.map((k) => bureauVan.get(k.clientId) ?? ""))];
     if (bureaus.includes("")) return Response.json({ error: "Een eigen indeling kan alleen bij een klant van een bureau" }, { status: 400 });
@@ -124,8 +129,8 @@ export async function POST(request: Request) {
   if (body?.proef === true) {
     const { keuzes: huidig, error } = await leesKeuzes(db, uniek.map((k) => k.clientId));
     if (error) return Response.json({ error: `Keuzes niet te lezen: ${error}` }, { status: 500 });
-    const gewijzigd = uniek.filter((k) => huidig.get(k.clientId)?.sjabloon !== k.sjabloon || (k.blokken?.length ?? 0) > 0).length;
-    return Response.json({ proef: true, aantal: uniek.length, gewijzigd, telling: telPerSjabloon(uniek.map((k) => k.sjabloon)) });
+    const gewijzigd = uniek.filter((k) => (k.volgen ? huidig.has(k.clientId) : huidig.get(k.clientId)?.sjabloon !== k.sjabloon || (k.blokken?.length ?? 0) > 0)).length;
+    return Response.json({ proef: true, aantal: uniek.length, gewijzigd, telling: telPerSjabloon(uniek.filter((k) => !k.volgen).map((k) => k.sjabloon)) });
   }
 
   const fout = await schrijfKeuzes(db, uniek, { bureauVan, door: user?.id ?? null });
