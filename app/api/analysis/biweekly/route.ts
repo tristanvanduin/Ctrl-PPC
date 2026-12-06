@@ -21,8 +21,9 @@ import { sanitizeOutput } from "@/lib/analysis/sanitize";
 import { checkDataFreshness } from "@/lib/sync/freshness";
 import { datastandVoorKlant, datastandBlokkade } from "@/lib/sync/datastand";
 import { kanaalDataOntbreekt } from "@/lib/analysis/kanaal-datapoort";
-import { computeComparisonFacts, formatComparisonFacts, computePacingFacts, formatPacingFacts, campagneTypeRijen } from "@/lib/analysis/comparison-facts";
-import { haalSectorBenchmarkRijen } from "@/lib/analysis/expert-layers";
+import { computePacingFacts, formatPacingFacts } from "@/lib/analysis/comparison-facts";
+import { sectorTabelMetLabelverwijzing } from "@/lib/analysis/expert-layers";
+import { bouwBiweeklyVergelijking, haalGoogleCampagneMaanden, haalGoogleCampagneTypen } from "@/lib/analysis/biweekly-google-vergelijking";
 import { buildMonthlyHandoff } from "@/lib/analysis/monthly-handoff";
 import { extractStructuredData } from "@/lib/analysis/extract-structured";
 import { rondExtractieAf } from "@/lib/analysis/run-afronding";
@@ -141,7 +142,7 @@ async function runGoogleBiWeeklyAnalysis(supabase: SupabaseClient, apiKey: strin
     impressionShareResult, searchTermResult, campaignMetaResult,
   ] = await Promise.all([
     supabase.from("ads_account_monthly").select("*").eq("client_id", clientId).gte("month", periodStart).order("month"),
-    supabase.from("ads_campaign_monthly").select("*").eq("client_id", clientId).gte("month", periodStart).order("month"),
+    haalGoogleCampagneMaanden(supabase, clientId, periodStart),
     supabase.from("ads_account_weekly").select("*").eq("client_id", clientId).gte("week_start", monthsAgo(1)).order("week_start"),
     supabase.from("ads_adgroup_monthly").select("*").eq("client_id", clientId).gte("month", periodStart).order("month"),
     // Beide secties, nieuwste eerst: structured_monthly_v2 draagt de hypotheses en de diagnose als
@@ -175,7 +176,7 @@ async function runGoogleBiWeeklyAnalysis(supabase: SupabaseClient, apiKey: strin
       .order("month", { ascending: false }).order("cost", { ascending: false }).limit(1000),
     // Het campagnetype voor de Search- en Shopping-benchmarks: bij echte klanten staat het alleen
     // hier, niet op ads_campaign_monthly (zie campagneTypeRijen).
-    supabase.from("ads_campaign_metadata").select("campaign_id, campaign_type").eq("client_id", clientId),
+    haalGoogleCampagneTypen(supabase, clientId),
   ]);
 
   const { goalsSection, accountType } = clientCtx;
@@ -254,13 +255,7 @@ async function runGoogleBiWeeklyAnalysis(supabase: SupabaseClient, apiKey: strin
   });
   const reliabilityText = `\n\n${biweeklyReliability.promptContext}`;
 
-  // Compute comparison facts for biweekly (same as monthly — uses account monthly data)
-  const lastMonth = currentMonth === 1 ? 12 : currentMonth - 1;
-  // Dezelfde sector en rijen als de benchmarktabel van de verrijking, die in dezelfde prompt staat.
-  const [{ rijen: bwBenchmarkRows }, { data: bwTargetRows }] = await Promise.all([
-    haalSectorBenchmarkRijen(supabase, accountType, clientId),
-    supabase.from("client_targets").select("channel, metric, target_value, valid_from, valid_to").eq("client_id", clientId).eq("channel", "google_ads"),
-  ]);
+  const { data: bwTargetRows } = await supabase.from("client_targets").select("channel, metric, target_value, valid_from, valid_to").eq("client_id", clientId).eq("channel", "google_ads");
   // client_targets in plaats van kpi_targets (fase 2, docs/MASTERPLAN.md): zelfde bron als
   // monthly/route.ts sinds migratie 082, zodat er geen tweede lezing van hetzelfde getal bestaat.
   const bwResolvedTargets = resolveTargets(
@@ -282,24 +277,16 @@ async function runGoogleBiWeeklyAnalysis(supabase: SupabaseClient, apiKey: strin
     roasDoel: bwResolvedTargets.roas ?? null,
     campagneRijen: (campaignResult.data ?? []) as Array<Record<string, unknown>>,
   });
-  const bwComparisonFacts = computeComparisonFacts({
-    accountData: accountData as Array<{ month: string; impressions: number; clicks: number; cost: number; conversions: number; conversions_value: number; ctr: number; avg_cpc: number; conversion_rate: number; cost_per_conversion: number; roas?: number }>,
+  // Het feitenblok met de sectorlabels; de queries en de campagnetypes zitten in
+  // lib/analysis/biweekly-google-vergelijking.ts, zodat een test ze op nep-rijen kan draaien.
+  const { tekst: bwComparisonText } = await bouwBiweeklyVergelijking({
+    supabase, clientId, accountType, accountData,
+    campagneMaanden: campaignResult.data as Record<string, unknown>[] | null,
+    campagneMetadata: campaignMetaResult.data as Record<string, unknown>[] | null,
     monthlyTargets: targetResult?.monthlyExpected ?? null,
-    kpiTargets: { roasTarget: bwResolvedTargets.roas ?? 0, cpaTarget: bwResolvedTargets.cpa ?? 0 },
-    sectorBenchmarks: bwBenchmarkRows,
-    lastCompleteMonth: lastMonth,
-    // Zonder dit bleven ctr_search, ctr_shopping en avg_cpc_* altijd "niet beoordeeld".
-    campaignTypeData: campagneTypeRijen((campaignResult.data ?? []) as Record<string, unknown>[], (campaignMetaResult.data ?? []) as Record<string, unknown>[]),
-    accountType,
+    doelen: { roas: bwResolvedTargets.roas ?? null, cpa: bwResolvedTargets.cpa ?? null },
+    now,
   });
-  // De maandnaam van het blok expliciet meegeven: dit gaat over de laatste AFGESLOTEN maand,
-  // terwijl de bi-weekly over de lopende maand gaat. Maand ÉN jaar uit dezelfde klok (`now`,
-  // waar lastMonth ook uit komt): het jaar kwam hier eerst uit today() (Amsterdam) naast de
-  // maand uit de serverklok, wat in het uur rond de jaarwisseling een niet-bestaande maand
-  // opleverde ("2027-11") -- precies in het blok waarvan de promptregel eist dat de periode
-  // letterlijk wordt overgenomen.
-  const afgeslotenMaand = `${lastMonth === 12 ? now.getFullYear() - 1 : now.getFullYear()}-${String(lastMonth).padStart(2, "0")}`;
-  const bwComparisonText = formatComparisonFacts(bwComparisonFacts, `${afgeslotenMaand} (de laatste afgesloten maand)`);
 
   // De maandpacing: waar komt de LOPENDE maand uit? Voorberekend, want de preambule liet dit tot nu
   // toe door het model doen met een rechte lijn die hij twee regels later zelf moest nuanceren.
@@ -348,7 +335,7 @@ async function runGoogleBiWeeklyAnalysis(supabase: SupabaseClient, apiKey: strin
   }));
   const sharedContext = `${geheugenMetTaken}${enrichment.strategicContext}${targetText}${dimAvailText}${reliabilityText}
 
-${bwComparisonText}${bwPacingText}${enrichment.hypothesisTracking}${enrichment.sectorBenchmarks}${enrichment.changeHistory}${enrichment.geoContext}`;
+${bwComparisonText}${bwPacingText}${enrichment.hypothesisTracking}${sectorTabelMetLabelverwijzing(enrichment.sectorBenchmarks, bwComparisonText)}${enrichment.changeHistory}${enrichment.geoContext}`;
 
   // De hypothese-tracking-instructie hoort specifiek bij stap 2 (zo stond het ook in de
   // ongesplitste versie: "beoordeel dan in stap 2 of het verwachte effect al zichtbaar is").

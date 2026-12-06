@@ -60,7 +60,7 @@ import {
 } from "@/lib/schema/analysis-schema";
 import { sanitizeOutput } from "@/lib/analysis/sanitize";
 import { computeComparisonFacts, formatComparisonFacts, computeCampaignMomFacts, computeAdGroupMomFacts, computeCampaignComparisonFacts, campagneTypeRijen } from "@/lib/analysis/comparison-facts";
-import { haalSectorBenchmarkRijen } from "@/lib/analysis/expert-layers";
+import { haalSectorBenchmarkRijen, sectorTabelMetLabelverwijzing } from "@/lib/analysis/expert-layers";
 import { computeDataReliability, type DataReliabilityAssessment } from "@/lib/analysis/data-reliability";
 import { channelGa4Context } from "@/lib/ga4/context";
 import type { Ga4SupabaseLike } from "@/lib/ga4/data-access";
@@ -3198,7 +3198,7 @@ ${preparedContext?.binding_facts_text || ""}
 
 ${preparedContext?.kpi_chain_text || ""}
 
-Gebruik de voorberekende keten en bindende actierichtingen als basis. Reken de account-keten niet opnieuw uit.${accountYoySection}${enrichment.sectorBenchmarks}${enrichment.leadingIndicators}${enrichment.changeHistory}${enrichment.geoContext}
+Gebruik de voorberekende keten en bindende actierichtingen als basis. Reken de account-keten niet opnieuw uit.${accountYoySection}${sectorTabelMetLabelverwijzing(enrichment.sectorBenchmarks, comparisonFactsText)}${enrichment.leadingIndicators}${enrichment.changeHistory}${enrichment.geoContext}
 
 ## NIVEAU 2 DATA — Campagnes
 

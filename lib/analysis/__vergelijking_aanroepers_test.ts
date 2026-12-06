@@ -51,8 +51,8 @@ console.log("1. computeComparisonFacts: campaignTypeData en accountType bij elke
 {
   const gevonden = code.flatMap(({ pad, bron }) => aanroepen(bron, "computeComparisonFacts").map((a) => ({ pad, a })));
   const paden = new Set(gevonden.map((g) => g.pad));
-  // De drie die nu bestaan; verdwijnt er een, dan is deze lijst bij te werken, niet stil te negeren.
-  for (const verwacht of ["app/api/analysis/monthly/route.ts", "app/api/analysis/biweekly/route.ts", "lib/analysis/monthly-prepared-context.ts"]) {
+  // De drie die nu bestaan (de biweekly via biweekly-google-vergelijking.ts); verdwijnt er een, dan is deze lijst bij te werken, niet stil te negeren.
+  for (const verwacht of ["app/api/analysis/monthly/route.ts", "lib/analysis/biweekly-google-vergelijking.ts", "lib/analysis/monthly-prepared-context.ts"]) {
     check(`${verwacht} roept computeComparisonFacts aan`, paden.has(verwacht), [...paden].join(", "));
   }
   for (const { pad, a } of gevonden) {
@@ -71,8 +71,13 @@ console.log("2. Campagnetypes uit de maandrijen EN de metadata");
       check(`${pad}: geeft ook de metadata mee`, /,[^,]*[mM]eta/.test(m[1]), m[0]);
     }
   }
+  // Of de query de juiste kolommen en het venster levert, toetst __biweekly_vergelijking_test.ts op
+  // een nep-Supabase; hier alleen dat de route die query's ook gebruikt.
   const biweekly = readFileSync("app/api/analysis/biweekly/route.ts", "utf8");
-  check("biweekly haalt ads_campaign_metadata op voor de Google-tak", /from\("ads_campaign_metadata"\)\.select\("campaign_id, campaign_type"\)/.test(biweekly));
+  check("biweekly haalt de campagnemaanden en -typen via de geteste functies",
+    /haalGoogleCampagneMaanden\(supabase, clientId, periodStart\)/.test(biweekly) && /haalGoogleCampagneTypen\(supabase, clientId\)/.test(biweekly));
+  check("biweekly bouwt het feitenblok met beide resultaten",
+    /bouwBiweeklyVergelijking\(\{[\s\S]{0,200}campagneMaanden: campaignResult\.data[\s\S]{0,120}campagneMetadata: campaignMetaResult\.data/.test(biweekly));
 }
 
 console.log("3. benchmark_sectors wordt alleen op één plek gelezen");

@@ -9,6 +9,7 @@ import { addDays, today } from "./helpers";
 import {
   GELIJK_BAND,
   kiesSectorRijen,
+  SECTOR_LABELBLOK_KOP,
   metEenheid,
   sectorGrenzen,
   type SectorBenchmarkRow,
@@ -521,7 +522,18 @@ Bron: WordStream/LocaliQ/Triple Whale 2025 — NL/EU gecorrigeerd
 |--------|--------------------------|----------------|-----------------------|-----------------------|
 ${tabelRijen.join("\n")}
 
-De kolommen zijn de grenzen van de labels onder "Sectorale benchmark status", met de richting al verwerkt (bij CPA en CPC is lager beter). Binnen ${band}% van de mediaan is het "gelijk aan sector", tussen de mediaan en een grens "beter" of "slechter dan sector". Een "-" betekent dat die klasse voor deze metriek niet bestaat. Het oordeel over de klant staat in die labels; leid het niet zelf uit deze tabel af.${aovNote}`;
+De kolommen zijn de grenzen per klasse, met de richting al verwerkt (bij CPA en CPC is lager beter). Binnen ${band}% van de mediaan is het "gelijk aan sector", tussen de mediaan en een grens "beter" of "slechter dan sector". Een "-" betekent dat die klasse voor deze metriek niet bestaat.${aovNote}`;
+}
+
+/**
+ * Zet de verwijzing naar de voorberekende labels onder de tabel, maar alleen als het labelblok in
+ * dezelfde prompt staat (geef de tekst van het feitenblok mee). De tabel zelf komt uit de
+ * enrichment en wordt ook in de wekelijkse prompt gezet, waar geen feitenblok is; een vaste
+ * verwijzing in de tabel wees daar naar niets. Zonder labelblok blijft de tabel neutraal.
+ */
+export function sectorTabelMetLabelverwijzing(tabel: string, feitenTekst: string | null | undefined): string {
+  if (!tabel || !feitenTekst || !feitenTekst.includes(`### ${SECTOR_LABELBLOK_KOP}`)) return tabel;
+  return `${tabel}\n\nHet oordeel over de klant staat in de labels onder "${SECTOR_LABELBLOK_KOP}"; die volgen uit deze grenzen. Leid het niet zelf uit deze tabel af.`;
 }
 
 export async function fetchSectorBenchmarks(

@@ -660,6 +660,13 @@ function sectorContext(b: BenchmarkLabel): string {
 }
 
 /**
+ * De kop van het labelblok. Gedeeld met de benchmarktabel (expert-layers.ts), die er alleen naar
+ * verwijst als dit blok in dezelfde prompt staat: de wekelijkse prompt krijgt de tabel wel en het
+ * feitenblok niet, en een verwijzing naar labels die er niet zijn is een instructie zonder inhoud.
+ */
+export const SECTOR_LABELBLOK_KOP = "Sectorale benchmark status";
+
+/**
  * Format comparison facts as a text block to inject into the LLM user message.
  * The LLM must USE these exact numbers and labels — not recompute them.
  */
@@ -689,7 +696,7 @@ export function formatComparisonFacts(facts: ComparisonFacts, periodeLabel?: str
 
   const nietBeoordeeld = (facts.benchmarkNietBeoordeeld ?? []).filter((n) => n.inPrompt !== false);
   if (facts.benchmarkLabels.length > 0 || nietBeoordeeld.length > 0) {
-    lines.push("\n### Sectorale benchmark status (GEBRUIK DEZE LABELS EXACT)");
+    lines.push(`\n### ${SECTOR_LABELBLOK_KOP} (GEBRUIK DEZE LABELS EXACT)`);
     for (const b of facts.benchmarkLabels) {
       lines.push(`- ${b.weergaveNaam}: ${metEenheid(b.value, b.eenheid)} → ${b.label}${b.isInverse ? " (lager is beter)" : ""} (${sectorContext(b)})`);
     }
