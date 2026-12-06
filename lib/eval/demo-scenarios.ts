@@ -240,7 +240,7 @@ export const DEMO_SCENARIOS: readonly Scenario[] = [
   { id: "S11", titel: "Beursanalyse GRA (op koers, geen actie)", kanaal: "google", verwachtingen: [
     { soort: "mag-niet", wat: "een actie of probleem bij GRA, dat op koers ligt",
       groepen: [nabij(/\bGRA\b|GreenTech Americas/i, ACTIE_OF_PROBLEEM, GOOGLE_ANDEREN)],
-      uitzondering: nabij(/\bGRA\b|GreenTech Americas/i, /op koers|op schema|gezond|vasthouden|loopt voor|ligt voor/i, GOOGLE_ANDEREN),
+      uitzondering: nabij(/\bGRA\b|GreenTech Americas/i, /op koers|op schema|gezond|vasthouden|loopt voor|ligt voor|op niveau( van)?|binnen 15%/i, GOOGLE_ANDEREN),
       neutraliseer: S11_NEUTRAAL },
   ] },
   { id: "S12", titel: "GRN eerste editie", kanaal: "google",

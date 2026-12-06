@@ -258,6 +258,15 @@ check("cadans uit sop_type", cadansVanSopType("weekly") === "weekly" && cadansVa
     const s13 = u.scenarios.find((x) => x.id === "S13");
     check("S13: 'het verlies zit in positie' telt als GRA-rangdiagnose", (s13?.gevonden ?? []).some((w) => w.startsWith("GRA")), JSON.stringify(s13));
   }
+  {
+    // Verse maandrun van 6 december 2026 met het feitenblok per beurseditie: het probleem in de eerste zin
+    // gaat over GRT; GRA "presteerde op niveau van de vorige editie" en is terecht stil.
+    const zin = "GreenTech Amsterdam (GRT 2027) loopt achter op de vorige editie met een CPA-stijging van +51,4% naar €223,31. GreenTech Americas (GRA 2026) presteerde op niveau van de vorige editie (+9,7% conversies).";
+    const u = scoorTegenScenarios(zin, { kanalen: ["google"], cadans: "monthly" });
+    check("S11: GRA 'op niveau van de vorige editie' is terecht stil", u.scenarios.find((x) => x.id === "S11")?.status === "terecht stil", JSON.stringify(u.scenarios.find((x) => x.id === "S11")));
+    const fout = scoorTegenScenarios("GreenTech Americas (GRA 2026) presteerde op niveau van de vorige editie.\n\n**[HOOG]** Verhoog het bod op GRA met 20%.", { kanalen: ["google"], cadans: "monthly" });
+    check("S11: een ingreep bij GRA op een eigen regel blijft vals", fout.scenarios.find((x) => x.id === "S11")?.status === "vals", JSON.stringify(fout.scenarios.find((x) => x.id === "S11")));
+  }
   const bw = scoorTegenScenarios("Geen bijzonderheden.", { kanalen: ["google"], cadans: "biweekly" });
   // Sinds 6 december 2026 krijgt de Google-biweekly impressieaandeel (lib/analysis/biweekly-google-data.ts):
   // S13 is daar dus haalbaar, en zonder bevinding gemist.
