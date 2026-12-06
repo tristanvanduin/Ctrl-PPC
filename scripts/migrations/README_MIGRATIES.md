@@ -78,7 +78,7 @@ registreert elke toegepaste migratie met checksum in schema_migrations.
   Voor platformbeheer en admin/performance_marketeer/it verandert niets. De poort rls-scheiding
   toetst het met een viewer met één klant; tijdens die proef staan er kort proefrijen met het merkteken `rls-proef-...` in de
   chat, agency_analysis_output en client_groups, die de poort zelf opruimt.
-- 119 dashboard_indelingen: NIET GEDRAAID (klaargezet 6 december 2026, dashboard-indelingen fase 3).
+- 119 dashboard_indelingen: GEDRAAID 6 december 2026 (dashboard-indelingen fase 3).
   Nieuwe tabel voor de indeling van het Overzicht per klant (client_id null = bureaustandaard), alleen
   toevoegen, hoogste versie geldt. RLS: lezen volgens de klantgrens van 118, schrijven alleen de
   service-rol (app/api/indeling/sjabloon). De app werkt zonder (app_settings, zoals fase 1 en 2) en

@@ -1033,6 +1033,17 @@
 "run_key",
 "created_at"
 ],
+"dashboard_indelingen": [
+"id",
+"agency_id",
+"client_id",
+"tab",
+"versie",
+"sjabloon",
+"blokken",
+"aangemaakt_door",
+"created_at"
+],
 "demo_requests": [
 "id",
 "naam",

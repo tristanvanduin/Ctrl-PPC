@@ -1,7 +1,7 @@
 -- 119: dashboard_indelingen. De indeling van het Overzicht per klant (en straks per bureau), met
 --      versies: welk sjabloon, en vanaf fase 4 welke eigen blokken.
 --
--- STATUS: NIET GEDRAAID. Klaargezet op 6 december 2026 bij fase 3 van de dashboard-indelingen.
+-- STATUS: GEDRAAID op 6 december 2026, met akkoord van de eigenaar (live nagekeken: RLS aan, een leespolicy, alleen SELECT voor authenticated). Klaargezet op 6 december 2026 bij fase 3 van de dashboard-indelingen.
 -- Draaien pas met akkoord van de eigenaar, in de SQL-editor van Supabase (als postgres), of:
 --   node scripts/supabase-sql.mjs --file scripts/migrations/119_dashboard_indelingen.sql
 -- Eén transactie; nog een keer draaien verandert niets (if not exists, drop policy if exists).
