@@ -1,20 +1,21 @@
 // Adoptie per bureau: wordt de tool eigenlijk gebruikt?
 //
-// Achter requireCapability("user:manage"), net als de rest van /api/admin. Dat is hier niet
-// formaliteit: de onderliggende functies lezen auth.users en auth.sessions, waar e-mailadressen,
+// Alleen voor de platformbeheerder (vereisPlatform). user:manage alleen liet de admin van elk
+// bureau de adoptie en de laatste activiteit van de gebruikers van ALLE bureaus lezen
+// (Supabase-veiligheidsonderzoek, A2). En dat is hier geen formaliteit: de onderliggende functies lezen auth.users en auth.sessions, waar e-mailadressen,
 // IP's en user-agents in staan. Ze draaien als SECURITY DEFINER en geven alleen tellingen en een
 // datum terug (migratie 055 en 056), maar het EXECUTE-recht ligt bij service_role — dus deze route
 // is de enige weg ernaartoe. Vanuit de browser zou de anon-sleutel dat recht moeten hebben, en die
 // zit in elke pagina.
 
-import { requireCapability } from "@/lib/auth/server";
+import { vereisPlatform } from "@/lib/auth/bureaugrens";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 
 /** Standaardvenster. 30 dagen: kort genoeg om een terugval te zien, lang genoeg om vakantie te overleven. */
 const VENSTER_DAGEN = 30;
 
 export async function GET(request: Request) {
-  const auth = await requireCapability("user:manage");
+  const auth = await vereisPlatform();
   if (auth instanceof Response) return auth;
 
   const admin = getSupabaseAdmin();

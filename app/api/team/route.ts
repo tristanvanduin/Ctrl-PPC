@@ -11,11 +11,17 @@
 // Deze levert daarom het minimum om een naam te tonen: id en weergavenaam, meer niet. Geen rol,
 // geen scope, geen laatste aanmelding, geen e-mailadres van iemand die je niet mag beheren.
 //
+// BUREAUGRENS (review van punt A2, 6 december 2026). listUsers is platformbreed. Zonder filter kreeg
+// een marketeer van bureau B de id's en namen van de gebruikers van ELK bureau, en kon hij die ook aan
+// taken toewijzen. Nu alleen wie een bureau met hem deelt (zichtbaarInLijst, lib/auth/bureaugrens.ts),
+// net als /api/admin/users. Een platformbeheerder ziet iedereen, zoals voorheen.
+//
 // De browser kan auth.users sowieso niet rechtstreeks lezen — dat is admin-API — dus een
 // server-route is hier niet optioneel maar de enige weg.
 
 import { requireCapability } from "@/lib/auth/server";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
+import { alleAuthGebruikers, zichtbaarInLijst } from "@/lib/auth/bureaugrens";
 
 /**
  * De naam die een mens herkent.
@@ -46,13 +52,16 @@ export async function GET() {
     return Response.json({ error: "SUPABASE_SERVICE_ROLE_KEY ontbreekt server-side" }, { status: 500 });
   }
 
-  const { data, error } = await admin.auth.admin.listUsers({ page: 1, perPage: 200 });
-  if (error) return Response.json({ error: error.message }, { status: 500 });
+  const { users: alle, error } = await alleAuthGebruikers(admin);
+  if (error) return Response.json({ error }, { status: 500 });
+  const filter = await zichtbaarInLijst(admin, auth);
+  if (filter.error !== null) return Response.json({ error: filter.error }, { status: 500 });
 
   // Gedeactiveerde accounts vallen af: iemand die niet meer kan inloggen kun je geen werk geven.
   // Bestaande toewijzingen blijven staan — die verliezen hun persoon pas als het account echt
   // verdwijnt, en dan zorgt `on delete set null` uit migratie 033 dat de kant behouden blijft.
-  const leden = data.users
+  const leden = alle
+    .filter((user) => filter.toon(user.id))
     .filter((user) => !(user as { banned_until?: string | null }).banned_until)
     .map((user) => ({ id: user.id, naam: weergavenaam(user) }))
     .sort((a, b) => a.naam.localeCompare(b.naam, "nl"));

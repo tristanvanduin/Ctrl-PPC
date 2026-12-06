@@ -202,6 +202,82 @@ export const MODEL_REGISTRATIE: Readonly<Record<Databeleid, Readonly<Record<Nive
   }),
 });
 
+// ── STAPINSTELLINGEN: één soort stap op een lagere inspanning (standaard UIT) ──
+//
+// De twee extractiestappen na weekly en biweekly (bevindingen en aanbevelingen naar JSON) draaien
+// op midden. Ze lezen een analyse terug en zetten hem om; dat vraagt minder denkwerk dan de
+// analysestappen op hetzelfde niveau. Dit is de plek om ALLEEN die stappen een lagere
+// redeneerinspanning te geven (voorstel 8 in docs/ai-kosten-besparing-2026-12.md).
+//
+// Waarom niet het niveau "licht": onder strikt is het licht-model een ander model zonder redeneren,
+// en de terugval van licht is zwakker. Een override hier verandert alleen de inspanning van HET
+// HOOFDMODEL VAN HET NIVEAU; de terugval en het model blijven die van midden. Onder strikt staat er
+// niets: daar draait het middenniveau op een ander model, en daarvoor is niets gemeten.
+//
+// STANDAARD UIT. Alleen EXTRACTIE_LAAG zet hem aan, en die kiest geen model maar alleen OF de
+// override geldt: "bevindingen" (eerst die stap, zo luidt het voorstel), "aan" of "beide" (ook de
+// aanbevelingen). Leeg, "uit" of een typefout: uit; een typefout mag productie nooit veranderen.
+// Aanzetten pas na de proefbank (scripts/proefbank.ts --extractie-laag --alleen-extractie).
+//
+// De reserve blijft die van medium (4000): de proef moet het effect van de inspanning meten, niet
+// van een krappere redeneerruimte.
+
+export type StapInstelling = "extractie_bevindingen" | "extractie_aanbevelingen";
+export const STAP_INSTELLINGEN: readonly StapInstelling[] = ["extractie_bevindingen", "extractie_aanbevelingen"] as const;
+
+export interface StapOverride {
+  /** Het niveau waarop de stap draait; de override geldt alleen daar. */
+  niveau: Niveau;
+  /** Hetzelfde model als het hoofdmodel van dat niveau, met een andere redeneerinstelling. */
+  hoofd: ModelKeuze;
+}
+
+export const STAP_OVERRIDES: Readonly<Record<Databeleid, Readonly<Partial<Record<StapInstelling, StapOverride>>>>> = Object.freeze({
+  strikt: Object.freeze({}),
+  safety_retention: Object.freeze({
+    extractie_bevindingen: { niveau: "midden" as const, hoofd: gemini("low", 4000) },
+    extractie_aanbevelingen: { niveau: "midden" as const, hoofd: gemini("low", 4000) },
+  }),
+});
+
+export const EXTRACTIE_LAAG_ENV = "EXTRACTIE_LAAG";
+
+/**
+ * Welke stapinstellingen aan staan. Leeg of "uit": geen. "bevindingen": alleen de bevindingen.
+ * "aan" of "beide": beide extractiestappen. Iets anders: geen, met `onleesbaar` om te melden.
+ */
+export function leesExtractieLaag(
+  env: Record<string, string | undefined> = process.env
+): { aan: readonly StapInstelling[]; onleesbaar: string | null } {
+  const ruw = (env[EXTRACTIE_LAAG_ENV] ?? "").trim().toLowerCase();
+  if (!ruw || ruw === "uit") return { aan: [], onleesbaar: null };
+  if (ruw === "bevindingen") return { aan: ["extractie_bevindingen"], onleesbaar: null };
+  if (ruw === "aan" || ruw === "beide") return { aan: STAP_INSTELLINGEN, onleesbaar: null };
+  return { aan: [], onleesbaar: ruw };
+}
+
+/** De override van een stap onder een beleid, ongeacht of hij aan staat; null als er geen is. */
+export function stapOverride(stap: StapInstelling, beleid: Databeleid): StapOverride | null {
+  return STAP_OVERRIDES[beleid][stap] ?? null;
+}
+
+/**
+ * Hoofdmodel en terugval voor een stap: de keten van het niveau, met het hoofdmodel vervangen door
+ * de override als die voor dit beleid en dit niveau bestaat EN aan staat. `override` zegt of dat
+ * gebeurde, zodat de vastlegging en het verbruik kunnen zeggen wat er werkelijk draaide.
+ */
+export function stapKeten(
+  niveau: Niveau,
+  beleid: Databeleid,
+  stap: StapInstelling | undefined,
+  aan: readonly StapInstelling[]
+): { keten: readonly [ModelKeuze, ModelKeuze]; override: boolean } {
+  const [hoofd, terugval] = niveauKeten(niveau, beleid);
+  const o = stap && aan.includes(stap) ? stapOverride(stap, beleid) : null;
+  if (!o || o.niveau !== niveau) return { keten: [hoofd, terugval], override: false };
+  return { keten: [o.hoofd, terugval], override: true };
+}
+
 // ── HET VIERDE NIVEAU: BESLISSEN ────────────────────────────────────────────
 //
 // Naast de drie chatniveaus is er een niveau voor een BESLISMODEL: geen tekst, maar een getypt
@@ -353,6 +429,7 @@ export function alleModellen(): string[] {
   const s = new Set<string>();
   for (const beleid of DATABELEIDEN) for (const n of NIVEAUS) for (const k of [...niveauKeten(n, beleid), ...PROEF_KANDIDATEN[beleid][n]]) s.add(k.model);
   for (const beleid of DATABELEIDEN) s.add(BESLIS_REGISTRATIE[beleid].hoofd.model);
+  for (const beleid of DATABELEIDEN) for (const o of Object.values(STAP_OVERRIDES[beleid])) if (o) s.add(o.hoofd.model);
   return [...s];
 }
 
@@ -361,6 +438,7 @@ export function schattingsprijzenUsd(): Record<string, { in: number; uit: number
   const uitkomst: Record<string, { in: number; uit: number }> = {};
   for (const beleid of DATABELEIDEN) for (const n of NIVEAUS) for (const k of [...niveauKeten(n, beleid), ...PROEF_KANDIDATEN[beleid][n]]) uitkomst[k.model] = k.schattingUsdPer1M;
   for (const beleid of DATABELEIDEN) uitkomst[BESLIS_REGISTRATIE[beleid].hoofd.model] = BESLIS_REGISTRATIE[beleid].hoofd.schattingUsdPer1M;
+  for (const beleid of DATABELEIDEN) for (const o of Object.values(STAP_OVERRIDES[beleid])) if (o) uitkomst[o.hoofd.model] = o.hoofd.schattingUsdPer1M;
   return uitkomst;
 }
 

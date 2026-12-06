@@ -63,6 +63,35 @@ function cel(waarde: unknown): string {
 export interface TabelOpties {
   /** Hoogste aantal rijen dat meegaat. Daarboven wordt afgekapt met een expliciete melding. */
   maxRijen?: number;
+  /**
+   * Laat de technische kolommen (TECHNISCHE_KOLOMMEN) weg en de kolommen die in elke getoonde rij
+   * leeg zijn, met één regel eronder die de lege bij naam noemt. Standaard uit: zonder deze optie
+   * is de uitvoer byte voor byte die van voorheen.
+   *
+   * Waarom het mag: de dagtabellen van Meta, LinkedIn en Microsoft komen met `select("*")` en
+   * dragen per rij een klant-id, een altijd lege `raw` en twee tijdstempels; op de demo zijn er
+   * daarnaast 14 tot 21 kolommen overal `null`. In weekly stap 3 was dat het grootste deel van de
+   * invoer. Waarom de regel eronder moet: een kolom die verdwijnt zonder melding leest als "bestaat
+   * niet" of erger als 0, en het verschil tussen niet gemeten en 0 is precies wat `null` bewaakt.
+   */
+  compact?: boolean;
+  /**
+   * Alleen met `compact`: de regel(s) onder de tabel voor de lege kolommen, in plaats van
+   * nietGemetenRegel. Voor een tabel die een uitsnede van een groter venster is: daar kan een kolom
+   * die in de getoonde rijen leeg is, eerder wel gemeten zijn, en dan klopt "niet gemeten" niet.
+   */
+  voet?: (leeg: readonly string[]) => string;
+}
+
+/**
+ * Kolommen zonder betekenis voor de analyse. `entity_id` en `entity_urn` staan hier bewust NIET:
+ * die onderscheiden twee campagnes met dezelfde naam.
+ */
+export const TECHNISCHE_KOLOMMEN: readonly string[] = ["client_id", "raw", "created_at", "updated_at"];
+
+/** De regel onder een compacte tabel; ook gebruikt waar een tabel zelf kolommen samenvat. */
+export function nietGemetenRegel(kolommen: readonly string[]): string {
+  return kolommen.length > 0 ? `niet gemeten in deze periode: ${kolommen.join(", ")}` : "";
 }
 
 /**
@@ -79,7 +108,15 @@ export function toPromptTable(data: unknown, opties: TabelOpties = {}): string {
   const alle = data;
   const max = opties.maxRijen ?? alle.length;
   const rijen = alle.slice(0, max);
-  const kolommen = kolommenVan(rijen);
+  const alleKolommen = kolommenVan(rijen);
+  // Leeg = in geen enkele getoonde rij een waarde. Een kolom met ergens een 0 blijft staan: 0 is
+  // gemeten.
+  const leeg = opties.compact
+    ? alleKolommen.filter((k) => !TECHNISCHE_KOLOMMEN.includes(k) && rijen.every((r) => r[k] === null || r[k] === undefined))
+    : [];
+  const kolommen = opties.compact
+    ? alleKolommen.filter((k) => !TECHNISCHE_KOLOMMEN.includes(k) && !leeg.includes(k))
+    : alleKolommen;
 
   const regels = [kolommen.join("\t")];
   let heeftNull = false;
@@ -100,7 +137,10 @@ export function toPromptTable(data: unknown, opties: TabelOpties = {}): string {
     ? `\n(${alle.length - rijen.length} van de ${alle.length} rijen niet getoond)`
     : "";
 
-  return `${kop}${regels.join("\n")}${staart}`;
+  const voet = leeg.length > 0 ? (opties.voet ?? nietGemetenRegel)(leeg) : "";
+  const nietGemeten = voet ? `\n${voet}` : "";
+
+  return `${kop}${regels.join("\n")}${staart}${nietGemeten}`;
 }
 
 /**

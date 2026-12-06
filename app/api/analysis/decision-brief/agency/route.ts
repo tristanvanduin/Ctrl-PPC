@@ -8,6 +8,7 @@
 
 import { NextRequest } from "next/server";
 import { requireCapability } from "@/lib/auth/server";
+import { zietHeleBureau } from "@/lib/auth/roles";
 import { getSupabase } from "@/lib/analysis/helpers";
 import { dataFoutNaarResponse } from "@/lib/analysis/db-veilig";
 import { opsomming } from "@/lib/util/tekst";
@@ -27,6 +28,9 @@ export async function GET(request: NextRequest) {
   const agencyId = request.nextUrl.searchParams.get("agency_id") || auth.agencyIds[0];
   if (!agencyId) return Response.json({ error: "agency_id parameter vereist (of geen bureau gekoppeld aan deze gebruiker)" }, { status: 400 });
   if (!auth.agencyIds.includes(agencyId)) return Response.json({ error: "Onvoldoende rechten" }, { status: 403 });
+  // Dit document toont alle klanten van het bureau; een rol die alleen eigen klanten heeft, krijgt
+  // het niet (zelfde regel als de policy op agency_analysis_output, migratie 118).
+  if (!auth.isPlatform && !zietHeleBureau(auth.role)) return Response.json({ error: "Onvoldoende rechten" }, { status: 403 });
 
   const supabase = getSupabase();
   if (!supabase) return Response.json({ error: "Supabase niet geconfigureerd" }, { status: 500 });

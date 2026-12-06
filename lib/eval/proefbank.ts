@@ -48,10 +48,12 @@ import type { NiveauVerzoek, ProefKeuze } from "@/lib/analysis/llm-router";
 import { verbruikVanFout, POGINGEN_PER_AANROEP, type OpenRouterResponse } from "@/lib/analysis/openrouter-client";
 import {
   NIVEAUS,
+  STAP_INSTELLINGEN,
   niveauInstelling,
   proefKandidaten,
   redeneerruimte,
   schattingsprijzenUsd,
+  stapOverride,
   type Databeleid,
   type ModelKeuze,
   type Niveau,
@@ -165,7 +167,11 @@ export interface Deelnemer {
 }
 
 export function beschrijfRedeneren(r: Redeneren): string {
-  return r.soort === "budget" ? `denkbudget ${r.tokens}` : `effort ${r.inspanning}`;
+  if (r.soort === "budget") return `denkbudget ${r.tokens}`;
+  // De reserve staat er alleen bij als hij afwijkt van de standaard: dan is het max_tokens wat de
+  // deelnemers onderscheidt ("huidig@medium" met de ruimte van het hoofdmodel tegen
+  // "huidig@medium:reserve:4000"), en zonder die toevoeging hadden ze hetzelfde id en dezelfde naam.
+  return r.reserve !== standaardReserve(r.inspanning) ? `effort ${r.inspanning}, reserve ${r.reserve}` : `effort ${r.inspanning}`;
 }
 
 export function deelnemerNaam(d: Pick<Deelnemer, "keuze">): string {
@@ -174,32 +180,100 @@ export function deelnemerNaam(d: Pick<Deelnemer, "keuze">): string {
 
 const INSPANNINGEN: readonly Inspanning[] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
 
+/** De reserve die de registratie en /api/eval/replay bij een inspanning aanhouden. */
+function standaardReserve(inspanning: Inspanning): number {
+  return inspanning === "none" ? 0 : inspanning === "max" || inspanning === "xhigh" ? 16000 : inspanning === "high" ? 8000 : 4000;
+}
+
 /**
- * Een ad-hockandidaat van de opdrachtregel: "niveau=aanbieder/model@effort" of
- * "niveau=aanbieder/model@budget:6000". De redeneerinstelling is verplicht: zonder scoort de proef
- * het model op zijn eigen standaard, en dat is niet wat er na een wissel zou draaien.
+ * De redeneerinstelling van een ad-hockandidaat, met minstens de redeneerruimte van het huidige
+ * hoofdmodel van zijn niveau.
+ *
+ * Waarom: het hoofdmodel van zwaar heeft een budget met een ruime marge, omdat het het budget als
+ * richtwaarde behandelt en erover gaat (zie de registratie). Een kandidaat met een kaal budget van
+ * 2000, of een inspanning met de vaste reserve van 4000, kapte daardoor af waar het hoofdmodel
+ * doorschreef: de proef mat dan het afkappen (een fout, drie pogingen, ongeldig) en niet de
+ * kwaliteit van de lagere instelling. Met dezelfde ruimte meet hij alleen het verschil in denken.
+ * Ongebruikte ruimte kost niets; alleen de bovengrens van de schatting gaat omhoog.
+ *
+ * Budget N: marge = de grootste van de marge van het hoofdmodel en wat er tot zijn totale ruimte
+ * ontbreekt. Inspanning: reserve = de grootste van de standaardreserve en de ruimte van het
+ * hoofdmodel. "none" denkt niet en houdt 0.
+ */
+export function kandidaatRedeneren(soort: { budget: number } | { inspanning: Inspanning }, hoofd: Pick<ModelKeuze, "redeneren">): Redeneren {
+  const ruimteHoofd = redeneerruimte(hoofd);
+  if ("budget" in soort) {
+    const margeHoofd = hoofd.redeneren.soort === "budget" ? hoofd.redeneren.marge ?? 0 : hoofd.redeneren.reserve;
+    return { soort: "budget", tokens: soort.budget, marge: Math.max(margeHoofd, ruimteHoofd - soort.budget, 0) };
+  }
+  if (soort.inspanning === "none") return { soort: "inspanning", inspanning: "none", reserve: 0 };
+  return { soort: "inspanning", inspanning: soort.inspanning, reserve: Math.max(standaardReserve(soort.inspanning), ruimteHoofd) };
+}
+
+/**
+ * Een ad-hockandidaat van de opdrachtregel: "niveau=aanbieder/model@effort",
+ * "niveau=aanbieder/model@budget:6000", of met "huidig" in plaats van een model-id: het huidige
+ * hoofdmodel van dat niveau onder het beleid met een andere redeneerinstelling ("zwaar=huidig@medium").
+ * Zo is een lagere inspanning van het huidige model te meten zonder een model-id over te typen. De
+ * redeneerinstelling is verplicht: zonder scoort de proef het model op zijn eigen standaard, en dat is
+ * niet wat er na een wissel zou draaien. De redeneerruimte volgt kandidaatRedeneren.
+ *
+ * "@effort:reserve:N" zet de reserve precies op N, ZONDER de ruimte van het hoofdmodel. Waarom: of
+ * OpenRouter het denkbudget bij een inspanning uit max_tokens afleidt, is voor het zware model niet
+ * vastgelegd. Een kandidaat met reserve 30000 kan dan meer denken dan productie nu. Dezelfde
+ * inspanning met en zonder die reserve naast elkaar laat aan de denktokens zien of max_tokens het
+ * denken stuurt, en dus welke reserve een productie-instelling moet krijgen. Het afkappen dat
+ * kandidaatRedeneren voorkomt, is hier bewust weer mogelijk; het rapport toont het als fout.
  */
 export function leesKandidaatArg(tekst: string, beleid: Databeleid): Deelnemer {
-  const m = /^(licht|midden|zwaar)=([a-z0-9-]+\/[a-z0-9.:_-]+)@(budget:(\d+)|[a-z]+)$/.exec(tekst.trim());
-  if (!m) throw new Error(`--kandidaat "${tekst}": verwacht niveau=aanbieder/model@effort of niveau=aanbieder/model@budget:tokens.`);
+  const m = /^(licht|midden|zwaar)=([a-z0-9-]+\/[a-z0-9.:_-]+|huidig)@(budget:(\d+)|([a-z]+)(?::reserve:(\d+))?)$/.exec(tekst.trim());
+  if (!m) throw new Error(`--kandidaat "${tekst}": verwacht niveau=aanbieder/model@effort, niveau=aanbieder/model@effort:reserve:tokens, niveau=aanbieder/model@budget:tokens of niveau=huidig@effort.`);
   const niveau = m[1] as Niveau;
+  const hoofd = niveauInstelling(niveau, beleid).hoofd;
+  const isHuidig = m[2] === "huidig";
+  const model = isHuidig ? hoofd.model : m[2];
   let redeneren: Redeneren;
-  if (m[4]) redeneren = { soort: "budget", tokens: Number(m[4]) };
-  else if (INSPANNINGEN.includes(m[3] as Inspanning)) {
-    const inspanning = m[3] as Inspanning;
-    // Dezelfde ruimte als de registratie en /api/eval/replay voor die inspanning aanhouden.
-    const reserve = inspanning === "none" ? 0 : inspanning === "max" || inspanning === "xhigh" ? 16000 : inspanning === "high" ? 8000 : 4000;
-    redeneren = { soort: "inspanning", inspanning, reserve };
-  } else throw new Error(`--kandidaat "${tekst}": onbekende inspanning ${m[3]} (${INSPANNINGEN.join(", ")}).`);
+  if (m[4]) redeneren = kandidaatRedeneren({ budget: Number(m[4]) }, hoofd);
+  else if (!INSPANNINGEN.includes(m[5] as Inspanning)) throw new Error(`--kandidaat "${tekst}": onbekende inspanning ${m[5]} (${INSPANNINGEN.join(", ")}).`);
+  else if (m[6] !== undefined) {
+    if (m[5] === "none") throw new Error(`--kandidaat "${tekst}": "none" denkt niet en heeft geen reserve.`);
+    redeneren = { soort: "inspanning", inspanning: m[5] as Inspanning, reserve: Number(m[6]) };
+  } else redeneren = kandidaatRedeneren({ inspanning: m[5] as Inspanning }, hoofd);
   const prijzen = schattingsprijzenUsd();
   return {
-    id: `${niveau}:${m[2]}:${beschrijfRedeneren(redeneren)}`,
+    id: `${niveau}:${isHuidig ? "huidig-model" : model}:${beschrijfRedeneren(redeneren)}`,
     rol: "kandidaat", niveau, beleid,
-    // Onder strikt slaat de proefbank voor een onbekend model google-vertex over, net als proefInstelling.
-    keuze: { model: m[2], redeneren, ...(beleid === "strikt" ? { negeer: ["google-vertex"] } : {}) },
-    schattingUsdPer1M: prijzen[m[2]] ?? null,
-    uitRegistratie: false,
+    // Het huidige model houdt zijn eigen overgeslagen aanbieders. Onder strikt slaat de proefbank voor
+    // een onbekend model google-vertex over, net als proefInstelling.
+    keuze: { model, redeneren, ...(isHuidig ? (hoofd.negeer ? { negeer: hoofd.negeer } : {}) : beleid === "strikt" ? { negeer: ["google-vertex"] } : {}) },
+    schattingUsdPer1M: prijzen[model] ?? null,
+    // Het huidige model staat in de registratie en is tegen de ZDR-lijst nagekeken; alleen zijn
+    // redeneerinstelling is nieuw, en die staat in de naam.
+    uitRegistratie: isHuidig,
   };
+}
+
+/**
+ * De stapinstelling van de extractie (STAP_OVERRIDES in de registratie) als kandidaat, één per
+ * verschillende instelling. Leeg onder een beleid zonder override (strikt). Hij hoort alleen op de
+ * extractiestappen te spelen: in productie geldt hij nergens anders (zie alleenExtractie).
+ */
+export function extractieLaagDeelnemers(beleid: Databeleid): Deelnemer[] {
+  const uit: Deelnemer[] = [];
+  for (const stap of STAP_INSTELLINGEN) {
+    const o = stapOverride(stap, beleid);
+    if (!o) continue;
+    const id = `${o.niveau}:extractie-laag:${beschrijfRedeneren(o.hoofd.redeneren)}`;
+    if (uit.some((d) => d.id === id)) continue;
+    uit.push({ id, rol: "kandidaat", niveau: o.niveau, beleid, keuze: o.hoofd, schattingUsdPer1M: o.hoofd.schattingUsdPer1M, uitRegistratie: true });
+  }
+  return uit;
+}
+
+/** Een extractiestap (bevindingen of aanbevelingen naar JSON), de enige plek waar de stapinstelling geldt. */
+export function isExtractieStap(f: ProefFixture): boolean {
+  const c = f.payload.controle;
+  return c?.soort === "extractie_bevindingen" || c?.soort === "extractie_aanbevelingen";
 }
 
 /** Per niveau in de fixtures: het huidige hoofdmodel en de kandidaten. */
@@ -263,6 +337,23 @@ export interface ControleUitkomst {
   meldingen: string[];
   /** Leesbare tekst voor de blinde lezing en de beoordelaar. */
   tekst: string;
+  /**
+   * Alleen bij een extractiestap: hoeveel bevindingen, aanbevelingen en taken er leesbaar uitkwamen,
+   * en bij de aanbevelingen naar welke bevindingen ze verwijzen (finding_index). De lat van voorstel 8
+   * vraagt evenveel (±10%) en dezelfde koppeling als de nulmeting; zonder deze tellingen is dat niet
+   * te toetsen, want "geldig" zegt niets over hoeveel er overbleef.
+   */
+  extractie?: ExtractieTelling | null;
+}
+
+export interface ExtractieTelling {
+  bevindingen: number;
+  aanbevelingen: number;
+  taken: number;
+  /** De finding_index'en waar aanbevelingen naar verwijzen (uniek, gesorteerd); null bij de bevindingenstap. */
+  findingIndexen: number[] | null;
+  /** Aanbevelingen met een finding_index buiten de bevindingen die de stap kreeg: die verliezen in productie hun koppeling. */
+  buitenBereik: number;
 }
 
 type MaandPoging = { step: StepResult; parsed: ReturnType<typeof parseStructuredStepOutput>["parsed"]; validation: StepValidationResult };
@@ -346,6 +437,7 @@ export function controleer(p: VastgelegdeAanroep, output: string, ctx: { bronFei
         soort: c.soort, geldig: r.success, poort: !afronding.mislukt,
         gemarkeerd: toets ? toets.bevindingenNietHerleidbaar : null, gemarkeerdBron: toets ? "productie" : null,
         meldingen, tekst: JSON.stringify(findings, null, 2),
+        extractie: { bevindingen: findings.length, aanbevelingen: 0, taken: 0, findingIndexen: null, buitenBereik: 0 },
       };
     }
     case "extractie_aanbevelingen": {
@@ -354,6 +446,7 @@ export function controleer(p: VastgelegdeAanroep, output: string, ctx: { bronFei
       const tasks = r.success ? r.data.tasks : [];
       recs = applyActionGating(c.bevindingen, recs, { channel: c.kanaal });
       const toets = c.bronFeiten ? toetsExtractie(c.bevindingen, recs, tasks, bouwBronFeiten(c.bronFeiten)) : null;
+      const indexen = recs.map((x) => x.finding_index).filter((i): i is number => typeof i === "number");
       return {
         soort: c.soort, geldig: r.success,
         // De route breekt niet af op onleesbare aanbevelingen, maar verliest ze dan allemaal: dat
@@ -362,6 +455,11 @@ export function controleer(p: VastgelegdeAanroep, output: string, ctx: { bronFei
         gemarkeerd: toets ? toets.cijfersNietHerleidbaar : null, gemarkeerdBron: toets ? "productie" : null,
         meldingen: r.success ? (r.dropped?.reasons ?? []) : [r.error],
         tekst: JSON.stringify({ recommendations: toets?.recommendations ?? recs, tasks: toets?.tasks ?? tasks }, null, 2),
+        extractie: {
+          bevindingen: 0, aanbevelingen: recs.length, taken: tasks.length,
+          findingIndexen: [...new Set(indexen)].sort((a, b) => a - b),
+          buitenBereik: indexen.filter((i) => i < 0 || i >= c.bevindingen.length).length,
+        },
       };
     }
     case "synthese": {
@@ -400,10 +498,17 @@ export interface StapResultaat {
   controle: ControleUitkomst["soort"];
   promptTokens: number;
   completionTokens: number;
+  /**
+   * Het denkdeel van completionTokens (usage.completion_tokens_details.reasoning_tokens), ook van
+   * mislukte pogingen; null als geen poging het meldde. Voorstel 9: hoeveel het zware model echt denkt.
+   */
+  reasoningTokens: number | null;
   /** Wat OpenRouter afrekende (usage.cost, dollar), ook voor mislukte pogingen; null als geen poging het meldde. */
   kostenUsd: number | null;
   duurMs: number;
   fout: string | null;
+  /** Alleen bij een extractiestap (zie ControleUitkomst.extractie). */
+  extractie: ExtractieTelling | null;
   /** De ruwe uitkomst (voor de scenarioscore) en de leesbare (voor de lezer en de beoordelaar). */
   output: string;
   tekst: string;
@@ -435,7 +540,9 @@ export async function speelStap(f: ProefFixture, d: Deelnemer, herhaling: number
   const nu = deps.nu ?? Date.now;
   const p = f.payload;
   let aanroepen = 0, promptTokens = 0, completionTokens = 0, kostenUsd: number | null = null, duurMs = 0;
+  let reasoningTokens: number | null = null;
   const telKosten = (k: number | null) => { if (k != null && Number.isFinite(k)) kostenUsd = (kostenUsd ?? 0) + k; };
+  const telDenken = (t: number | null | undefined) => { if (t != null && Number.isFinite(t)) reasoningTokens = (reasoningTokens ?? 0) + t; };
 
   const roep = async (userMessage: string): Promise<OpenRouterResponse> => {
     // De rem vóór de aanroep: past hij met al zijn pogingen vol niet meer onder het plafond, dan niet.
@@ -445,7 +552,7 @@ export async function speelStap(f: ProefFixture, d: Deelnemer, herhaling: number
     try {
       const r = await deps.roep(proefKeuzeVan(d), proefVerzoek(p, deps.apiKey, userMessage));
       duurMs += nu() - start;
-      promptTokens += r.promptTokens; completionTokens += r.completionTokens; telKosten(r.kostenUsd);
+      promptTokens += r.promptTokens; completionTokens += r.completionTokens; telKosten(r.kostenUsd); telDenken(r.reasoningTokens);
       deps.teller?.na(d.keuze.model, r);
       if (deps.registreer) await deps.registreer({ runKey: ctx.runKey, sopType: "eval", stepLabel: p.stepName, callLabel: `proefbank-${p.label}`, ...usageUitRespons(r) });
       return r;
@@ -453,7 +560,7 @@ export async function speelStap(f: ProefFixture, d: Deelnemer, herhaling: number
       duurMs += nu() - start;
       // Een mislukte aanroep is vaak wel afgerekend (afgekapt, leeg of onleesbaar antwoord).
       const v = verbruikVanFout(e);
-      promptTokens += v.promptTokens; completionTokens += v.completionTokens; telKosten(v.kostenUsd);
+      promptTokens += v.promptTokens; completionTokens += v.completionTokens; telKosten(v.kostenUsd); telDenken(v.reasoningTokens);
       deps.teller?.na(d.keuze.model, v);
       throw e;
     }
@@ -462,7 +569,8 @@ export async function speelStap(f: ProefFixture, d: Deelnemer, herhaling: number
   const basis = { fixtureSet: f.fixtureSet, step: f.step, stepName: p.stepName, niveau: d.niveau, deelnemer: d.id, herhaling };
   const uitkomst = (output: string, u: ControleUitkomst, herstelrondes: number, fout: string | null): StapResultaat => ({
     ...basis, aanroepen, herstelrondes, geldig: u.geldig, poort: u.poort, gemarkeerd: u.gemarkeerd, gemarkeerdBron: u.gemarkeerdBron,
-    controle: u.soort, promptTokens, completionTokens, kostenUsd, duurMs, fout, output, tekst: u.tekst, meldingen: u.meldingen,
+    controle: u.soort, promptTokens, completionTokens, reasoningTokens, kostenUsd, duurMs, fout, output, tekst: u.tekst, meldingen: u.meldingen,
+    extractie: u.extractie ?? null,
   });
 
   let eerste: OpenRouterResponse;
@@ -875,6 +983,12 @@ export interface Samenvatting {
   scenario: { gevonden: number; gemist: number; vals: number; valseIds: string[]; runs: number } | null;
   promptTokens: number;
   completionTokens: number;
+  /** Som van de denktokens over de stappen die ze meldden; null als geen stap ze meldde. */
+  reasoningTokens: number | null;
+  /** Hoeveel stappen hun denktokens meldden: een som over een deel van de stappen leest anders als een lage waarde. */
+  reasoningStappen: number;
+  /** Totaal over de extractiestappen; null zonder extractiestap. */
+  extractie: { stappen: number; bevindingen: number; aanbevelingen: number; taken: number; buitenBereik: number } | null;
   kostenEur: number | null;
   /** Wat de beoordelaar voor de paren van deze kandidaat afrekende; null als er geen paren zijn of niets het meldde. */
   beoordelaarKostenEur: number | null;
@@ -892,6 +1006,8 @@ export function vatSamen(uitkomst: ProefUitkomst, deelnemers: Deelnemer[]): Same
     const metPoort = st.filter((s) => s.poort !== null);
     const gem = st.filter((s) => s.gemarkeerd !== null);
     const kosten = st.filter((s) => s.kostenUsd !== null);
+    const denken = st.filter((s) => s.reasoningTokens !== null);
+    const ex = st.filter((s) => s.extractie);
     const sc = uitkomst.scenario.filter((s) => (d.rol === "huidig" ? s.deelnemer === "huidig" : s.deelnemer === d.id));
     const runs = new Set(st.map((s) => `${s.fixtureSet}#${s.herhaling}`)).size;
     const paren = uitkomst.paren.filter((p) => p.kandidaat === d.id);
@@ -913,6 +1029,15 @@ export function vatSamen(uitkomst: ProefUitkomst, deelnemers: Deelnemer[]): Same
       },
       promptTokens: st.reduce((a, s) => a + s.promptTokens, 0),
       completionTokens: st.reduce((a, s) => a + s.completionTokens, 0),
+      reasoningTokens: denken.length === 0 ? null : denken.reduce((a, s) => a + (s.reasoningTokens ?? 0), 0),
+      reasoningStappen: denken.length,
+      extractie: ex.length === 0 ? null : {
+        stappen: ex.length,
+        bevindingen: ex.reduce((a, s) => a + s.extractie!.bevindingen, 0),
+        aanbevelingen: ex.reduce((a, s) => a + s.extractie!.aanbevelingen, 0),
+        taken: ex.reduce((a, s) => a + s.extractie!.taken, 0),
+        buitenBereik: ex.reduce((a, s) => a + s.extractie!.buitenBereik, 0),
+      },
       kostenEur: kosten.length === 0 ? null : Math.round((kosten.reduce((a, s) => a + (s.kostenUsd ?? 0), 0) / USD_PER_EUR) * 10000) / 10000,
       beoordelaarKostenEur: paarKosten.length === 0 ? null : Math.round((paarKosten.reduce((a, p) => a + (p.kostenUsd ?? 0), 0) / USD_PER_EUR) * 10000) / 10000,
       beoordelaarConsistentPct: oordelen.length === 0 ? null : pct(oordelen.filter((p) => p.oordeel!.consistent).length, oordelen.length),
@@ -938,7 +1063,58 @@ export interface Beslissing {
 export const BEOORDELAAR_MIN_CONSISTENT_PCT = 70;
 
 /** De slagingsregels uit het modeladvies, kandidaat tegen de nulmeting (het huidige model). */
-export function beslis(huidig: Samenvatting, kandidaat: Samenvatting, paren: PaarResultaat[], gestopt: string | null = null): Beslissing {
+/** Hoeveel de aantallen van een extractie van de nulmeting mogen afwijken (voorstel 8: ±10%). */
+export const EXTRACTIE_MARGE_PCT = 10;
+
+/**
+ * De extra regels voor een extractiestap (voorstel 8): evenveel bevindingen, aanbevelingen en taken
+ * als de nulmeting (±10%), geen finding_index buiten bereik, en per aanbevelingenstap dezelfde
+ * gekoppelde bevindingen als de nulmeting (over alle herhalingen samen). Zonder extractiestappen bij
+ * beide: geen regels, want dan gaat het niet over de extractie.
+ */
+export function extractieRegels(huidig: Samenvatting, kandidaat: Samenvatting, stappen: StapResultaat[]): Beslissing["regels"] {
+  const he = huidig.extractie, ke = kandidaat.extractie;
+  if (!he && !ke) return [];
+  if (!he || !ke) return [{ naam: "extractie: aantallen ±" + EXTRACTIE_MARGE_PCT + "% van de nulmeting", stand: "niet gemeten", toelichting: "extractiestappen bij maar een van beide" }];
+  const regels: Beslissing["regels"] = [];
+  const binnen = (k: number, h: number) => (h === 0 ? k === 0 : Math.abs(k - h) / h <= EXTRACTIE_MARGE_PCT / 100);
+  const delen = (["bevindingen", "aanbevelingen", "taken"] as const).map((w) => ({ w, k: ke[w], h: he[w], ok: binnen(ke[w], he[w]) }));
+  regels.push({
+    naam: `extractie: aantallen ±${EXTRACTIE_MARGE_PCT}% van de nulmeting`,
+    stand: ke.stappen !== he.stappen ? "niet gemeten" : delen.every((d) => d.ok) ? "ja" : "nee",
+    toelichting: (ke.stappen !== he.stappen ? `ongelijk aantal stappen (kandidaat ${ke.stappen}, huidig ${he.stappen}); ` : "") + delen.map((d) => `${d.w} ${d.k} tegen ${d.h}`).join(", "),
+  });
+  // Per aanbevelingenstap: de bevindingen waar de aanbevelingen naar wijzen, over de herhalingen samen.
+  const koppeling = (deelnemer: string) => {
+    const m = new Map<string, Set<number>>();
+    for (const s of stappen) {
+      if (s.deelnemer !== deelnemer || !s.extractie?.findingIndexen) continue;
+      const k = `${s.fixtureSet}#${s.step}`;
+      const set = m.get(k) ?? new Set<number>();
+      for (const i of s.extractie.findingIndexen) set.add(i);
+      m.set(k, set);
+    }
+    return m;
+  };
+  const kk = koppeling(kandidaat.deelnemer), hk = koppeling(huidig.deelnemer);
+  if (hk.size === 0 && kk.size === 0) {
+    regels.push({ naam: "extractie: finding_index gelijk aan de nulmeting", stand: "niet gemeten", toelichting: "geen aanbevelingenstap gespeeld" });
+  } else {
+    const afwijkend: string[] = [];
+    for (const k of new Set([...kk.keys(), ...hk.keys()])) {
+      const a = [...(kk.get(k) ?? [])].sort((x, y) => x - y).join(","), b = [...(hk.get(k) ?? [])].sort((x, y) => x - y).join(",");
+      if (a !== b) afwijkend.push(`${k}: kandidaat [${a}], huidig [${b}]`);
+    }
+    regels.push({
+      naam: "extractie: finding_index gelijk aan de nulmeting",
+      stand: afwijkend.length === 0 && ke.buitenBereik === 0 ? "ja" : "nee",
+      toelichting: (ke.buitenBereik > 0 ? `${ke.buitenBereik} aanbeveling(en) buiten bereik; ` : "") + (afwijkend.length === 0 ? "dezelfde gekoppelde bevindingen" : afwijkend.join(" | ")),
+    });
+  }
+  return regels;
+}
+
+export function beslis(huidig: Samenvatting, kandidaat: Samenvatting, paren: PaarResultaat[], gestopt: string | null = null, stappen: StapResultaat[] = []): Beslissing {
   const regels: Beslissing["regels"] = [];
   // Een stap die niet afrondt of niet leesbaar is, telt nergens anders mee als hij geen poort heeft
   // (de vrije tekst van weekly en biweekly); in productie vangt de terugval hem op, hier is hij een afwijzing.
@@ -990,6 +1166,7 @@ export function beslis(huidig: Samenvatting, kandidaat: Samenvatting, paren: Paa
       toelichting: `${aandeel}% van ${consistent.length} consistente oordelen gelijk of beter (consistent: ${consistentPct}% van ${geoordeeld.length})` + (missend > 0 ? `; ${missend} zonder geldig oordeel` : ""),
     });
   }
+  regels.push(...extractieRegels(huidig, kandidaat, stappen));
   // Een run die op het plafond stopte, heeft niet elke deelnemer even vaak gespeeld: niet groen.
   if (gestopt) regels.push({ naam: "run helemaal gedraaid", stand: "niet gemeten", toelichting: gestopt });
   const uitslag = regels.some((r) => r.stand === "nee") ? "NIET GESLAAGD" : regels.some((r) => r.stand === "niet gemeten") ? "NIET VOLLEDIG GEMETEN" : "GESLAAGD";
@@ -1016,13 +1193,21 @@ export function maakRapport(input: Omit<Rapport, "samenvatting" | "beslissingen"
   for (const niveau of NIVEAUS) {
     const huidig = samenvatting.find((s) => s.niveau === niveau && s.rol === "huidig");
     if (!huidig) continue;
-    for (const k of samenvatting.filter((s) => s.niveau === niveau && s.rol === "kandidaat")) beslissingen.push(beslis(huidig, k, input.uitkomst.paren, input.uitkomst.gestopt ?? null));
+    for (const k of samenvatting.filter((s) => s.niveau === niveau && s.rol === "kandidaat")) beslissingen.push(beslis(huidig, k, input.uitkomst.paren, input.uitkomst.gestopt ?? null, input.uitkomst.stappen));
   }
   const { deelnemers: _d, ...rest } = input;
   return { ...rest, samenvatting, beslissingen };
 }
 
 const cel = (x: string | number | null) => (x === null ? "n.v.t." : String(x));
+
+/** Denktokens met hun aandeel in de uitvoer, en hoeveel stappen ze meldden als dat niet alle waren. */
+function denkCel(s: Samenvatting): string {
+  if (s.reasoningTokens === null) return "niet gemeld";
+  const aandeel = s.completionTokens > 0 ? ` (${Math.round((s.reasoningTokens / s.completionTokens) * 100)}%)` : "";
+  const deel = s.reasoningStappen < s.stappen ? `, ${s.reasoningStappen} van ${s.stappen} stappen` : "";
+  return `${s.reasoningTokens}${aandeel}${deel}`;
+}
 
 export function rapportMarkdown(r: Rapport): string {
   const regels: string[] = [];
@@ -1040,13 +1225,19 @@ export function rapportMarkdown(r: Rapport): string {
     const rijen = r.samenvatting.filter((s) => s.niveau === niveau);
     if (rijen.length === 0) continue;
     regels.push(`## Niveau ${niveau}`, "");
-    regels.push("| deelnemer | model | stappen | geldig | poort | herstel/run | gemarkeerd | scenario gevonden/gemist/vals | tokens in/uit | kosten € | beoordelaar € | consistent | duur ms (gem) | fouten |");
-    regels.push("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
+    regels.push("| deelnemer | model | stappen | geldig | poort | herstel/run | gemarkeerd | scenario gevonden/gemist/vals | tokens in/uit | waarvan denken | kosten € | beoordelaar € | consistent | duur ms (gem) | fouten |");
+    regels.push("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
     for (const s of rijen) {
       const sc = s.scenario ? `${s.scenario.gevonden}/${s.scenario.gemist}/${s.scenario.vals} (${s.scenario.runs} runs)` : "n.v.t.";
-      regels.push(`| ${s.rol}${s.uitRegistratie ? "" : " (ad hoc, niet nagekeken)"} | ${s.naam} | ${s.stappen} | ${s.geldigPct}% | ${s.poortPct === null ? "n.v.t." : `${s.poortPct}%`} | ${s.herstelPerRun} | ${cel(s.gemarkeerd)} | ${sc} | ${s.promptTokens}/${s.completionTokens} | ${s.kostenEur === null ? "onbekend" : s.kostenEur.toFixed(4)} | ${s.beoordelaarKostenEur === null ? "n.v.t." : s.beoordelaarKostenEur.toFixed(4)} | ${s.beoordelaarConsistentPct === null ? "n.v.t." : `${s.beoordelaarConsistentPct}%`} | ${s.duurMsGem} | ${s.fouten} |`);
+      regels.push(`| ${s.rol}${s.uitRegistratie ? "" : " (ad hoc, niet nagekeken)"} | ${s.naam} | ${s.stappen} | ${s.geldigPct}% | ${s.poortPct === null ? "n.v.t." : `${s.poortPct}%`} | ${s.herstelPerRun} | ${cel(s.gemarkeerd)} | ${sc} | ${s.promptTokens}/${s.completionTokens} | ${denkCel(s)} | ${s.kostenEur === null ? "onbekend" : s.kostenEur.toFixed(4)} | ${s.beoordelaarKostenEur === null ? "n.v.t." : s.beoordelaarKostenEur.toFixed(4)} | ${s.beoordelaarConsistentPct === null ? "n.v.t." : `${s.beoordelaarConsistentPct}%`} | ${s.duurMsGem} | ${s.fouten} |`);
     }
     regels.push("");
+    const metExtractie = rijen.filter((s) => s.extractie);
+    if (metExtractie.length > 0) {
+      regels.push("| deelnemer | extractiestappen | bevindingen | aanbevelingen | taken | finding_index buiten bereik |", "|---|---|---|---|---|---|");
+      for (const s of metExtractie) regels.push(`| ${s.rol} ${s.naam} | ${s.extractie!.stappen} | ${s.extractie!.bevindingen} | ${s.extractie!.aanbevelingen} | ${s.extractie!.taken} | ${s.extractie!.buitenBereik} |`);
+      regels.push("");
+    }
     for (const b of r.beslissingen.filter((x) => rijen.some((s) => s.deelnemer === x.kandidaat))) {
       const naam = rijen.find((s) => s.deelnemer === b.kandidaat)?.naam ?? b.kandidaat;
       regels.push(`### ${naam}: ${b.uitslag}`, "");
@@ -1057,6 +1248,7 @@ export function rapportMarkdown(r: Rapport): string {
   regels.push("## Wat deze proef niet meet", "");
   regels.push("- Elke stap krijgt de vastgelegde prompt, dus de uitkomst van de eerdere stappen uit de oorspronkelijke run; ketengedrag (een fout die doorwerkt) is niet gemeten.");
   regels.push("- De kwaliteitspoort is het stapdeel van de maandpoort; de acceptatie van de hele run, het herstel van de samengevoegde stap 7 en de checkpoints zijn niet afgespeeld.");
+  regels.push("- \"waarvan denken\" is usage.completion_tokens_details.reasoning_tokens zoals de aanbieder het meldt, ook van mislukte pogingen; het zit al in de uitvoertokens en de kosten. \"niet gemeld\" is geen nul.");
   regels.push("- \"gemarkeerd\" bij vrije tekst (stappen zonder productiecontrole) is een telling van de proefbank met de brondata-toets, geen productiecontrole.");
   regels.push("- De herstelronde volgt de maandroute ook in zijn teller: na meer dan 5 herstelrondes in een run alleen nog op fouten. Omdat elke stap de vastgelegde prompt krijgt, kan de volgorde van die rondes afwijken van een echte run.");
   regels.push("- De beoordelaar telt alleen oordelen die met de posities verwisseld gelijk bleven; onder " + BEOORDELAAR_MIN_CONSISTENT_PCT + "% consistent is die regel niet gemeten.");
@@ -1167,6 +1359,13 @@ export interface ProefbankOpties {
   kandidaten: string[];
   /** Alleen de ad-hockandidaten, niet de standaardlijst uit de registratie. */
   alleenExtra: boolean;
+  /**
+   * De stapinstelling van de extractie (STAP_OVERRIDES) als kandidaat. Impliceert alleenExtractie:
+   * in productie geldt hij alleen op de extractiestappen, dus elders spelen meet iets dat nooit draait.
+   */
+  extractieLaag?: boolean;
+  /** Alleen de extractiestappen (bevindingen en aanbevelingen) uit de sets afspelen. */
+  alleenExtractie?: boolean;
   herhalingen: number;
   beoordelaar: boolean;
   maxEuro: number | null;
@@ -1200,14 +1399,25 @@ export async function voerProefbankUit(o: ProefbankOpties, deps: ProefbankDeps):
     : deps.db && o.sets.length > 0 ? await laadFixturesUitDb(deps.db, o.sets) : { fixtures: [], afgewezen: [] };
   for (const a of geladen.afgewezen) deps.log(`Niet meegenomen: ${a}`);
   const niveausInSets = [...new Set(geladen.fixtures.map((f) => f.payload.niveau))];
-  const niveaus = niveausInSets.filter((n) => !o.niveaus || o.niveaus.includes(n));
-  const fixtures = geladen.fixtures.filter((f) => niveaus.includes(f.payload.niveau));
+  const alleenExtractie = o.alleenExtractie === true || o.extractieLaag === true;
+  const kiesbaar = alleenExtractie ? geladen.fixtures.filter(isExtractieStap) : geladen.fixtures;
+  if (alleenExtractie && kiesbaar.length < geladen.fixtures.length) deps.log(`Alleen de extractiestappen: ${kiesbaar.length} van de ${geladen.fixtures.length} stappen.`);
+  const niveaus = [...new Set(kiesbaar.map((f) => f.payload.niveau))].filter((n) => niveausInSets.includes(n) && (!o.niveaus || o.niveaus.includes(n)));
+  const fixtures = kiesbaar.filter((f) => niveaus.includes(f.payload.niveau));
   if (fixtures.length === 0) {
     deps.log(ZONDER_FIXTURES_UITLEG);
     return { code: 2, schatting: null, rapport: null };
   }
 
   const extra = o.kandidaten.map((k) => leesKandidaatArg(k, o.beleid));
+  if (o.extractieLaag) {
+    const laag = extractieLaagDeelnemers(o.beleid);
+    if (laag.length === 0) {
+      deps.log(`Onder ${o.beleid} staat geen stapinstelling voor de extractie in de registratie (STAP_OVERRIDES); er is niets te meten.`);
+      return { code: 2, schatting: null, rapport: null };
+    }
+    extra.push(...laag);
+  }
   const deelnemers = stelDeelnemersSamen({ niveaus, beleid: o.beleid, extra, alleenExtra: o.alleenExtra });
   for (const d of deelnemers.filter((x) => !x.uitRegistratie)) {
     deps.log(`Let op: ${deelnemerNaam(d)} staat niet in de registratie; of hij onder ${o.beleid} een endpoint heeft, is niet nagekeken (GET https://openrouter.ai/api/v1/endpoints/zdr).`);

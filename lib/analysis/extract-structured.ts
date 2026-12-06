@@ -151,6 +151,8 @@ ${analysisOutput}`;
     ...shared,
     stepNumber: stepOffset + 1,
     stepName: "Findings Extractie",
+    // Alleen met EXTRACTIE_LAAG een lagere inspanning (model-registratie.ts, STAP_OVERRIDES).
+    stapInstelling: "extractie_bevindingen",
     systemPrompt: findingsSystemPrompt,
     userMessage: findingsUserMessage,
     jsonMode: true,
@@ -181,6 +183,7 @@ ${analysisOutput}`;
     ...shared,
     stepNumber: stepOffset + 2,
     stepName: "Aanbevelingen & Taken",
+    stapInstelling: "extractie_aanbevelingen",
     systemPrompt: recsSystemPrompt,
     // De index staat als eigen kolom in de tabel. In de JSON-versie moest het model de positie
     // in de array tellen om `finding_index` in te vullen, terwijl de prompt nergens uitlegt dat

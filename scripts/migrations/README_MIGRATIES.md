@@ -53,6 +53,23 @@ registreert elke toegepaste migratie met checksum in schema_migrations.
   numeric(10,4) naar numeric(12,6) (een lichte aanroep werd op vier decimalen 0). Zonder de migratie schrijft
   recordUsage zonder die kolommen (de werkelijke kosten staan dan al in cost_eur) en toont het
   beheer "niveau onbekend" en geen budgetsignaal. Na het draaien: `node scripts/check-datagrond.mjs --vernieuw`.
+- 117 bureaugrens_rolbeheer: NIET GEDRAAID (Supabase-onderzoek punt A2, 6 december 2026). user_roles
+  en user_clients alleen nog lezen als het je eigen rij is, als platformbeheerder, of als admin
+  binnen je eigen bureau; alle schrijfgrants (ook TRUNCATE) op user_roles, user_clients en
+  user_agencies weg voor anon en authenticated. Alleen /api/admin/users schrijft, met de
+  service-rol. Vandaag verandert er niets voor de twee platformbeheerders. De code-kant van A2
+  (lib/auth/bureaugrens.ts, alle routes onder /api/admin) staat los hiervan en werkt ook zonder.
+- 118 klantgrens_binnen_bureau: NIET GEDRAAID (veiligheidsonderzoek A7, 6 december 2026). Draaien
+  met akkoord van de eigenaar, VOORDAT de eerste gebruiker met een beperkte rol (beurs_manager,
+  brand_strateeg, viewer) bestaat. accounts, fact_core, fact_dimension, *_metrics en de chat volgen
+  dezelfde klantgrens als app_zichtbare_klanten(); schrijven op de chat alleen nog met de service-role.
+  De portfolio-synthese (agency_analysis_output) alleen voor wie het hele bureau ziet, en van de
+  groepsleden alleen de eigen klanten. Draai 114 eerst. app_ziet_hele_bureau() kent ook de oude rol
+  'specialist', zoals normalizeRole in de app (anders verloor zo'n gebruiker na 118 al zijn klanten).
+  Voor platformbeheer en admin/performance_marketeer/it verandert niets. Tot hij gedraaid is staat
+  de poort rls-scheiding (en dus `scripts/gates.sh database`) terecht rood op de proef met een viewer
+  met één klant; tijdens die proef staan er kort proefrijen met het merkteken `rls-proef-...` in de
+  chat, agency_analysis_output en client_groups, die de poort zelf opruimt.
 
 ## De volgorde bij de O1-deploy
 

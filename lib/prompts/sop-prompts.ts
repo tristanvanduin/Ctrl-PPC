@@ -1976,19 +1976,35 @@ Geen bleeders: "Keyword/zoekterm check: geen bleeders boven drempel deze week."`
 export function buildWeeklyStep3Prompt(
   goalsSection: string,
   accountType: AccountType,
-  channel: PromptKanaal = "google_ads"
+  channel: PromptKanaal = "google_ads",
+  // De compacte invoer (WEEKLY_COMPACT, lib/analysis/weekly-compact.ts) rekent de weekvergelijking
+  // in code. De oude opdrachtzin "tel zelf op" zou het model dan laten overdoen wat al klopt, en
+  // bij twee bronnen voor hetzelfde getal kiest het soms zijn eigen som. Alleen voor de kanalen met
+  // dagrijen; Google heeft een maandtabel en negeert dit.
+  opties: { compact?: boolean } = {}
 ): string {
   const content = WEEKLY_CHANNEL_CONTENT[channel] ?? null;
+  const compact = !!opties.compact && !!content;
   return `${weeklyPreamble(goalsSection, accountType, channel)}
 
 ---
 
 ## Stap 3: Budget & Spend Anomalies
 
-Gebruik: ${content ? "de dagelijkse campagnereeks hierboven (week-over-week te vergelijken)" : "campaign_monthly (maandkorrel) plus de campagne-metadata met dagbudget"}
+Gebruik: ${compact
+  ? "de voorberekende weekvergelijking per campagne, de weektotalen over het hele venster en de dagrijen van de laatste 14 dagen hierboven"
+  : content ? "de dagelijkse campagnereeks hierboven (week-over-week te vergelijken)" : "campaign_monthly (maandkorrel) plus de campagne-metadata met dagbudget"}
 
 ### Werkwijze
-${content
+${compact
+  ? `1. Identificeer campagnes met onverwachte spend stijgingen of dalingen >30% WoW. De weekvergelijking is
+   voorberekend (laatste 7 dagen tegen de 7 daarvoor, verankerd aan de laatste dag met data): neem die
+   getallen over en tel niet zelf opnieuw op. De vlag "afwijking" markeert spend die meer dan 30% afwijkt;
+   een campagne met vlag "nieuw" heeft geen vergelijkingsbasis en is geen anomalie.
+   Plaats een afwijking daarna in de tijd met de weektotalen over het hele venster (sinds welke week,
+   eenmalig of een trend, ook in de funnel- en leadkolommen) en zoek in de laatste 14 dagen per dag de dag
+   waarop hij begon.`
+  : content
   ? `1. Identificeer campagnes met onverwachte spend stijgingen of dalingen >30% WoW. Je krijgt dagrijen,
    dus tel zelf de laatste 7 dagen en de 7 dagen daarvóór op en vergelijk die twee.`
   : `1. Spend-ontwikkeling. LET OP DE KORREL: de campagnedata is MAANDELIJKS, er bestaat geen

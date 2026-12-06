@@ -14,6 +14,20 @@
 // sterker bewijs dan een schermafdruk, want een scherm kan er goed uitzien terwijl het de
 // verkeerde rijen toont.
 //
+// ── DE KLANTGRENS BINNEN EEN BUREAU ────────────────────────────────────────
+//
+// Twee performance marketeers horen hun hele bureau te zien; daarmee is alleen de grens TUSSEN
+// bureaus getoetst. Een viewer met één klant hoort binnen zijn bureau alleen die klant te zien, ook
+// in accounts, fact_core, google_metrics en de chat, en nergens op de chat te kunnen schrijven
+// (migratie 118, veiligheidsonderzoek A7). Daarvoor maakt het script een viewer met één klant en een
+// viewer zonder klant, en twee proefgesprekken (over zijn klant en over een andere klant van zijn
+// bureau), en ruimt die in de finally weer op. Het oordeel staat in lib/auth/rls-beperkt.ts, met een
+// zelftest in lib/auth/__rls_beperkt_test.ts. Zolang 118 niet gedraaid is, is deze poort terecht rood.
+// Tijdens de run staan er proefrijen met een merkteken (rls-proef-...) in de chat, in
+// agency_analysis_output en in client_groups (een groep die in de zijbalk van een beheerder kan
+// opduiken); de finally ruimt ze op. Vóór 118 schrijft de viewer daar ook echt een bericht met de
+// rol assistant bij: precies wat de proef aantoont, en met hetzelfde merkteken opgeruimd.
+//
 // ── DE VIEWS DOEN HIER (NOG) NIET AAN MEE ──────────────────────────────────
 //
 // De acht legacy-views draaien met de rechten van hun eigenaar; `security_invoker` staat uit. Ze
@@ -25,6 +39,8 @@
 import { readFileSync } from "node:fs";
 import { sql, alleenLezen } from "./supabase-sql.mjs";
 import { slaOver, Overslaan } from "./poort-overslaan.mjs";
+// Rechtstreeks de .ts: node haalt de typen eraf. Zuiver en zonder imports.
+import { beoordeelBeperkteGebruiker } from "../lib/auth/rls-beperkt.ts";
 
 let env = "";
 try { env = readFileSync(".env.local", "utf8"); } catch { /* dan de omgeving */ }
@@ -50,7 +66,7 @@ async function maakGebruiker(email) {
 
 async function verwijderGebruiker(id) {
   // Elke stap los: faalt er een, dan moet de proefgebruiker zelf toch weg.
-  for (const q of [`delete from user_agencies where user_id = '${id}'`, `delete from user_roles where user_id = '${id}'`]) {
+  for (const q of [`delete from user_clients where user_id = '${id}'`, `delete from user_agencies where user_id = '${id}'`, `delete from user_roles where user_id = '${id}'`]) {
     try { await sql(q); } catch (e) { console.error(`  opruimen: ${e.message}`); }
   }
   const r = await fetch(`${url}/auth/v1/admin/users/${id}`, { method: "DELETE", headers: adminKop });
@@ -82,7 +98,8 @@ async function logIn(email) {
  * (de teller is dan `nul`, met een sterretje als bereik).
  */
 async function telRijen(token, relatie, kolom = "account_id") {
-  const r = await fetch(`${url}/rest/v1/${relatie}?select=${kolom}&limit=1`, {
+  const scheiding = relatie.includes("?") ? "&" : "?";
+  const r = await fetch(`${url}/rest/v1/${relatie}${scheiding}select=${kolom}&limit=1`, {
     headers: { apikey: anon, Authorization: `Bearer ${token}`, Prefer: "count=exact" },
   });
   const bereik = r.headers.get("content-range");
@@ -91,6 +108,21 @@ async function telRijen(token, relatie, kolom = "account_id") {
   // Terugval: geen teller gekregen. Dan de rijen zelf, met de kanttekening dat 1000 het plafond is.
   const body = await r.json().catch(() => null);
   return { status: r.status, rijen: Array.isArray(body) ? body.length : null, zonderTeller: true };
+}
+
+/** Een verzoek met de token van de gebruiker, zoals de browser het zou doen. Alleen de status telt. */
+async function probeer(token, methode, pad, body) {
+  const r = await fetch(`${url}/rest/v1/${pad}`, {
+    method: methode,
+    headers: { apikey: anon, Authorization: `Bearer ${token}`, "Content-Type": "application/json", Prefer: "return=minimal" },
+    body: JSON.stringify(body),
+  });
+  return r.status;
+}
+
+/** Een getal uit de database met de service-sleutel; null als dat niet lukt (dan: niet gemeten). */
+async function getal(q) {
+  try { return Number((await sql(q))[0]?.n); } catch { return null; }
 }
 
 const bureaus = await sql(`
@@ -105,7 +137,23 @@ if (bureaus.length < 2) slaOver("rls-scheiding", `${bureaus.length} bureau(s) me
 if (await alleenLezen()) slaOver("rls-scheiding", "de beheersleutel heeft alleen leesrecht; deze poort maakt proefgebruikers aan en heeft een sleutel met schrijfrecht op de database nodig");
 
 const [A, B] = bureaus;
+
+// Voor de klantgrens een bureau met minstens twee klanten, en daarin de klant met de meeste
+// fact_core-rijen: een klant zonder cijfers maakt "ziet precies zijn eigen rijen" een lege eis.
+const [beperkt] = await sql(`
+  select ac.agency_id as bureau, ac.client_id as klant,
+         (select o.client_id from accounts o where o.agency_id = ac.agency_id and o.client_id <> ac.client_id
+           order by o.client_id limit 1) as ander
+  from accounts ac
+  where (select count(distinct x.client_id) from accounts x where x.agency_id = ac.agency_id) >= 2
+  order by (select count(*) from fact_core f where f.account_id = ac.id) desc, ac.client_id
+  limit 1`);
 const gebruikers = [];
+/** Proefgesprekken van de klantgrens; de berichten gaan met on delete cascade mee. */
+const gesprekken = [];
+/** Proefgroep van de klantgrens (client_groups); de leden ruimt de finally expliciet op. */
+const groepen = [];
+const MERK = `rls-proef-${crypto.randomUUID()}`;
 let fouten = 0;
 let overgeslagen = null;
 const eis = (label, waar, detail = "") => {
@@ -157,6 +205,8 @@ try {
     `A=${fA.rijen} B=${fB.rijen}`);
 
   // ── De views, die er (nog) omheen lezen ─────────────────────────────────
+  // VÓÓR de klantgrens: die kan overslaan (geen bureau met twee klanten, inloggen mislukt), en dan
+  // werd deze meting, die er niet van afhangt, stilzwijgend mee overgeslagen.
   // Vergelijk tegen het WERKELIJKE totaal van de view zelf (via service role, die RLS toch al
   // omzeilt), niet tegen `ads_campaign_monthly_legacy`. Die tabel lijkt de fysieke naam achter de
   // view (zie het `fysiekeTabel()`-patroon uit de demo-seeder), maar `ads_campaign_monthly` is
@@ -178,17 +228,119 @@ try {
   } else {
     console.log(`  de views doen mee aan RLS: anon krijgt ${vAnon.rijen} van ${totaalCamp} rijen.`);
   }
+
+  // ── De klantgrens binnen een bureau ─────────────────────────────────────
+  console.log("");
+  if (!beperkt) {
+    console.log("  LET OP  geen bureau met twee klanten; de klantgrens is niet getoetst.");
+    throw new Overslaan("geen bureau met twee klanten voor de klantgrens");
+  }
+  for (const [email, klant] of [["rls-v@voorbeeld.invalid", beperkt.klant], ["rls-v0@voorbeeld.invalid", null]]) {
+    const id = await maakGebruiker(email);
+    if (!id) throw new Overslaan("kon geen viewer maken");
+    gebruikers.push(id);
+    await sql(`insert into user_roles (user_id, role) values ('${id}', 'viewer')
+               on conflict (user_id) do update set role = excluded.role`);
+    await sql(`insert into user_agencies (user_id, agency_id) values ('${id}', '${beperkt.bureau}') on conflict do nothing`);
+    if (klant) await sql(`insert into user_clients (user_id, client_id) values ('${id}', '${klant}') on conflict do nothing`);
+  }
+  for (const klant of [beperkt.klant, beperkt.ander]) {
+    const [rij] = await sql(`insert into chat_sessions (agency_id, client_id, titel)
+                             values ('${beperkt.bureau}', '${klant}', '${MERK}') returning id`);
+    gesprekken.push(rij.id);
+    await sql(`insert into chat_messages (session_id, rol, inhoud) values ('${rij.id}', 'user', '${MERK}')`);
+  }
+  const [eigen, ander] = gesprekken;
+  // Een proefsynthese (eigen section, dus geen lezer van portfolio_synthesis_v1 ziet hem) en een
+  // proefgroep met zijn klant en de andere: zonder rij is "nul rijen" geen bewijs.
+  await sql(`insert into agency_analysis_output (agency_id, section, analysis_date, period_start, period_end, output)
+             values ('${beperkt.bureau}', '${MERK}', current_date, current_date, current_date, '{}')`);
+  const [groep] = await sql(`insert into client_groups (name, agency_id, sort_order) values ('${MERK}', '${beperkt.bureau}', 9999) returning id`);
+  groepen.push(groep.id);
+  await sql(`insert into client_group_members (client_id, group_id) values ('${beperkt.klant}', '${groep.id}'), ('${beperkt.ander}', '${groep.id}')`);
+  const tokenV = await logIn("rls-v@voorbeeld.invalid");
+  const tokenV0 = await logIn("rls-v0@voorbeeld.invalid");
+  if (!tokenV || !tokenV0) throw new Overslaan("inloggen viewer mislukt");
+
+  const [{ acc, fc, gm }] = await sql(`
+    select (select count(*) from accounts where agency_id = '${beperkt.bureau}' and client_id = '${beperkt.klant}') as acc,
+           (select count(*) from fact_core f join accounts ac on ac.id = f.account_id
+             where ac.agency_id = '${beperkt.bureau}' and ac.client_id = '${beperkt.klant}') as fc,
+           (select count(*) from google_metrics m join accounts ac on ac.id = m.account_id
+             where ac.agency_id = '${beperkt.bureau}' and ac.client_id = '${beperkt.klant}') as gm`);
+
+  // Schrijven met de token van de viewer, op zijn EIGEN gesprek: ook dat hoort niet te kunnen, de
+  // route schrijft met de service-sleutel en zet zelf de rol van elk bericht.
+  const schrijven = [];
+  const merkBericht = `${MERK}-assistent`;
+  const merkGesprek = `${MERK}-nieuw`;
+  const merkTitel = `${MERK}-titel`;
+  let st = await probeer(tokenV, "POST", "chat_messages",
+    { session_id: eigen, rol: "assistant", inhoud: merkBericht });
+  let n = await getal(`select count(*) as n from chat_messages where inhoud = '${merkBericht}'`);
+  schrijven.push({ label: "een bericht met de rol assistant in zijn eigen gesprek zetten", status: st, effect: n === null ? null : n > 0 });
+  st = await probeer(tokenV, "POST", "chat_messages", { session_id: ander, rol: "assistant", inhoud: `${merkBericht}-ander` });
+  n = await getal(`select count(*) as n from chat_messages where inhoud = '${merkBericht}-ander'`);
+  schrijven.push({ label: "een bericht in het gesprek over een andere klant zetten", status: st, effect: n === null ? null : n > 0 });
+  st = await probeer(tokenV, "POST", "chat_sessions", { agency_id: beperkt.bureau, client_id: beperkt.klant, titel: merkGesprek });
+  n = await getal(`select count(*) as n from chat_sessions where titel = '${merkGesprek}'`);
+  schrijven.push({ label: "een gesprek aanmaken", status: st, effect: n === null ? null : n > 0 });
+  st = await probeer(tokenV, "PATCH", `chat_sessions?id=eq.${eigen}`, { titel: merkTitel });
+  n = await getal(`select count(*) as n from chat_sessions where titel = '${merkTitel}'`);
+  schrijven.push({ label: "de titel van zijn eigen gesprek wijzigen", status: st, effect: n === null ? null : n > 0 });
+
+  const oordeel = beoordeelBeperkteGebruiker(
+    { klant: beperkt.klant, accounts: Number(acc), factCore: Number(fc), googleMetrics: Number(gm) },
+    {
+      accounts: await telRijen(tokenV, "accounts", "id"),
+      factCore: await telRijen(tokenV, "fact_core"),
+      googleMetrics: await telRijen(tokenV, "google_metrics"),
+      eigenGesprek: await telRijen(tokenV, `chat_sessions?id=eq.${eigen}`, "id"),
+      eigenBerichten: await telRijen(tokenV, `chat_messages?session_id=eq.${eigen}`, "id"),
+      anderGesprek: await telRijen(tokenV, `chat_sessions?id=eq.${ander}`, "id"),
+      anderBerichten: await telRijen(tokenV, `chat_messages?session_id=eq.${ander}`, "id"),
+      portfolioSynthese: await telRijen(tokenV, `agency_analysis_output?section=eq.${MERK}`, "id"),
+      groepsleden: await telRijen(tokenV, `client_group_members?group_id=eq.${groep.id}`, "client_id"),
+      schrijven,
+      zonderKlant: {
+        accounts: await telRijen(tokenV0, "accounts", "id"),
+        factCore: await telRijen(tokenV0, "fact_core"),
+      },
+    });
+  if (!oordeel.gemeten) throw new Overslaan(`klantgrens niet gemeten: ${oordeel.reden}`);
+  console.log(`klantgrens: viewer met klant "${beperkt.klant}" in een bureau met meer klanten\n`);
+  const foutenVoor = fouten;
+  for (const e of oordeel.eisen) eis(e.label, e.ok, e.detail);
+  if (fouten > foutenVoor) {
+    console.log("\n  Staat migratie 118 (klantgrens binnen een bureau) nog niet live, dan is dit terecht rood:");
+    console.log("  zie scripts/migrations/118_klantgrens_binnen_bureau.sql. De proefrijen hierboven ruimt");
+    console.log(`  dit script zelf op (merkteken ${MERK}).`);
+  }
+
 } catch (e) {
   if (!(e instanceof Overslaan)) throw e;
   overgeslagen = e.reden;
 } finally {
+  // Ook wat de viewer eventueel toch heeft kunnen schrijven: alles met het merkteken van deze run.
+  try {
+    await sql(`delete from chat_sessions where titel like '${MERK}%'${gesprekken.length ? ` or id in (${gesprekken.map((g) => `'${g}'`).join(", ")})` : ""}`);
+    await sql(`delete from chat_messages where inhoud like '${MERK}%'`);
+  } catch (e) { console.error(`  LET OP: proefgesprekken (${MERK}) niet opgeruimd: ${e.message}`); }
+  try {
+    await sql(`delete from agency_analysis_output where section = '${MERK}'`);
+    if (groepen.length) await sql(`delete from client_group_members where group_id in (${groepen.map((g) => `'${g}'`).join(", ")})`);
+    await sql(`delete from client_groups where name = '${MERK}'`);
+  } catch (e) { console.error(`  LET OP: proefsynthese of proefgroep (${MERK}) niet opgeruimd: ${e.message}`); }
   for (const id of gebruikers) await verwijderGebruiker(id);
 }
-if (overgeslagen) slaOver("rls-scheiding", overgeslagen);
+// Een gemeten fout weegt zwaarder dan een overgeslagen deel: rood blijft rood, ook als de
+// klantgrens daarna niet gemeten kon worden.
+if (fouten === 0 && overgeslagen) slaOver("rls-scheiding", overgeslagen);
 
 if (fouten === 0) {
   console.log("\n  OK  de bureauscheiding houdt op de tabellen.");
   process.exit(0);
 }
+if (overgeslagen) console.log(`\n  Daarnaast niet gemeten: ${overgeslagen}`);
 console.log(`\n  ${fouten} probleem(en) in de RLS-scheiding. Zie scripts/migrations/058_rls_nieuwe_tabellen.sql.`);
 process.exit(1);

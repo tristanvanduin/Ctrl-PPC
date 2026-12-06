@@ -12,7 +12,7 @@
 // app/api/analysis/monthly/route.ts, lib/prompts/monthly-v2.ts of lib/scheduler/pump-plan.ts is
 // hiervoor gewijzigd. Deze route leest alleen tabellen die de audit toch al vulde.
 
-import { requireCapability } from "@/lib/auth/server";
+import { requireClientAccess } from "@/lib/auth/server";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { klantVanId } from "@/lib/tenancy/klanten";
 import { runGates, gewogenRankLostIs, type GateInput } from "@/lib/decision/quality-gates";
@@ -40,14 +40,15 @@ function alsEntityType(waarde: string): Finding["entity_type"] {
 }
 
 export async function GET(request: Request) {
-  const auth = await requireCapability("system:ops");
-  if (auth instanceof Response) return auth;
-  const admin = getSupabaseAdmin();
-  if (!admin) return adminUnavailable();
-
   const url = new URL(request.url);
   const clientId = url.searchParams.get("clientId");
   if (!clientId) return Response.json({ error: "clientId is verplicht" }, { status: 400 });
+  // Recht én klant: de route leest met de service-rol de analyses van die klant, dus de bureaugrens
+  // hoort hier zelf getoetst te worden en niet alleen in de middleware (punt A2).
+  const auth = await requireClientAccess("user:manage", clientId);
+  if (auth instanceof Response) return auth;
+  const admin = getSupabaseAdmin();
+  if (!admin) return adminUnavailable();
 
   const klant = await klantVanId(admin, clientId);
   if (!klant) return Response.json({ error: "onbekende klant" }, { status: 404 });

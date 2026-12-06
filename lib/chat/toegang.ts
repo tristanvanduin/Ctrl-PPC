@@ -67,3 +67,25 @@ export function normaliseerLicentie(waarde: unknown): Licentie {
   const tekst = String(waarde ?? "").toLowerCase().trim();
   return (LICENTIES as readonly string[]).includes(tekst) ? (tekst as Licentie) : "basis";
 }
+
+/**
+ * Hoort dit bestaande gesprek bij de klant (en het bureau) van het verzoek?
+ *
+ * De route leest en schrijft met de service-role, dus RLS houdt hier niets tegen: deze vergelijking
+ * IS de grens. Alleen het bureau vergelijken liet een gebruiker met één klant de gesprekken over de
+ * andere klanten van zijn bureau lezen, en zijn vraag aan zo'n gesprek hangen, waarna de
+ * geschiedenis daarvan als context naar het model ging (veiligheidsonderzoek 5 december 2026, A7).
+ * De klant van het verzoek is vooraf getoetst (vereisKlantToegangUitBody); daarom volstaat gelijkheid.
+ *
+ * Een gesprek zonder klant (over het bureau als geheel) hoort bij geen enkele klant en valt hier
+ * dus af: de chatroute maakt ze niet, en een beperkte gebruiker hoort ze niet te zien.
+ */
+export function gesprekHoortBij(
+  sessie: { agency_id?: unknown; client_id?: unknown } | null | undefined,
+  bureauId: string,
+  clientId: string,
+): boolean {
+  if (!sessie || !bureauId || !clientId) return false;
+  if (sessie.agency_id == null || sessie.client_id == null) return false;
+  return String(sessie.agency_id) === bureauId && String(sessie.client_id) === clientId;
+}

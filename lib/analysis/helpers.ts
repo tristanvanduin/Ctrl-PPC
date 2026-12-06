@@ -11,8 +11,8 @@ import {
   determineAccountType,
   type AccountType,
 } from "../prompts/sop-prompts";
-import { actiefDatabeleid, callNiveau, type Niveau } from "./llm-router";
-import { niveauKeten } from "./model-registratie";
+import { actiefDatabeleid, actieveStapInstellingen, callNiveau, type Niveau } from "./llm-router";
+import { stapKeten, type StapInstelling } from "./model-registratie";
 import { legAanroepVast, lopendeVastlegging, type Controle } from "@/lib/eval/vastlegging";
 import { daysAgo, today } from "../reporting-date";
 import { externAccountId } from "@/lib/tenancy/klanten";
@@ -337,6 +337,11 @@ export async function runStep(opts: {
    * stil op een standaardketen, en stap 13 kreeg op zijn nummer een ander model.
    */
   niveau: Niveau;
+  /**
+   * De soort stap, voor een override van de redeneerinstelling in de registratie (STAP_OVERRIDES,
+   * standaard uit). Kiest geen model; zonder override of met de schakelaar uit verandert er niets.
+   */
+  stapInstelling?: StapInstelling;
 }): Promise<StepResult> {
   const { supabase, apiKey, clientId, sopType, systemPrompt, userMessage, periodStart, periodEnd, stepNumber, stepName, jsonMode, jsonSchema } = opts;
   const analysisDate = today();
@@ -348,7 +353,8 @@ export async function runStep(opts: {
   const vastlegging = opts.evalCapture ?? lopendeVastlegging();
   if (vastlegging?.fixtureSet && opts.runKey) {
     const beleid = actiefDatabeleid();
-    const [hoofd] = niveauKeten(opts.niveau, beleid);
+    // Wat er werkelijk draait, ook met een override: de fixture is de nulmeting van de proefbank.
+    const [hoofd] = stapKeten(opts.niveau, beleid, opts.stapInstelling, opts.stapInstelling ? actieveStapInstellingen() : []).keten;
     await legAanroepVast(supabase, vastlegging, {
       runKey: opts.runKey,
       step: stepNumber,
@@ -370,6 +376,7 @@ export async function runStep(opts: {
     jsonMode,
     jsonSchema,
     label: stepLabel,
+    ...(opts.stapInstelling ? { stapInstelling: opts.stapInstelling } : {}),
   });
 
   if (opts.runKey) {

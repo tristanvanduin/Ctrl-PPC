@@ -25,6 +25,7 @@ import { rondExtractieAf } from "@/lib/analysis/run-afronding";
 import { today, addDays } from "@/lib/reporting-date";
 import { buildMonthlyHandoff, buildOpenPointsBlock } from "@/lib/analysis/monthly-handoff";
 import { toPromptTable } from "@/lib/analysis/prompt-table";
+import { weeklyCompactAan, stap3Campagnedeel, weeklyStap3Bericht } from "@/lib/analysis/weekly-compact";
 import { laatsteZoektermStand, zoektermKop } from "@/lib/analysis/zoekterm-stand";
 import { fetchNameMap, fetchDaily as fetchMetaDaily } from "@/lib/meta/analysis-data";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -600,31 +601,20 @@ ${toPromptTable(adRows)}
   });
 
   await updateProgressPhase(supabase, { jobId, phaseKey: "run_step_3", message: "Stap 3: budget & spend anomalieën, weekoverzicht (Meta)..." });
+  // WEEKLY_COMPACT (standaard uit): de weekvergelijking in code in plaats van 60 dagen dagrijen.
+  // Zie lib/analysis/weekly-compact.ts; uit is de prompt byte voor byte die van voorheen.
+  const compact = weeklyCompactAan();
+  const campagnedeel = stap3Campagnedeel(campaignRows, { compact, vensterStart: periodSpendStart });
   const step3 = await runStep({
     supabase, apiKey, clientId, sopType: "meta_weekly", periodStart, periodEnd,
     stepNumber: 3, stepName: "Budget Spend Anomalies",
     niveau: "zwaar", runKey: jobId,
-    systemPrompt: buildWeeklyStep3Prompt(goalsSection, accountType, "meta_ads"),
-    userMessage: `Voer stap 3 (Budget & Spend Anomalies) en het afsluitende Weekoverzicht uit voor client "${clientId}" (Meta Ads).
-Periode: ${periodStart} t/m ${periodEnd}.${sharedContext}
-
-## Conclusie stap 1 (Account Health Check)
-${step1.output}
-
-## Conclusie stap 2 (Ad Set en Ad Bleeders)
-${step2.output}
-
-## Campaign Performance (laatste 60 dagen, voor spend-anomalie WoW-check)
-\`\`\`
-${toPromptTable(campaignRows)}
-\`\`\`
-
-## Ad set-instellingen (dagbudget, optimalisatiedoel, learning-status -- voor de Budget vs. Vraag-analyse)
-\`\`\`
-${toPromptTable(adsetMetaResult.data ?? [])}
-\`\`\`
-
-Focus alleen op anomalies en bleeders die directe actie vereisen.`,
+    systemPrompt: buildWeeklyStep3Prompt(goalsSection, accountType, "meta_ads", { compact }),
+    userMessage: weeklyStap3Bericht({
+      kanaal: "meta_ads", clientId, periodStart, periodEnd, sharedContext,
+      stap1: step1.output, stap2: step2.output, campagnedeel: campagnedeel.tekst,
+      instellingen: adsetMetaResult.data ?? [],
+    }),
   });
 
   const result: AnalysisResult = {
@@ -662,7 +652,7 @@ ${step3.output}`),
     reliability: metaReliability,
     // Wat het model aan cijfers KREEG, voor de brondata-toets. Geen modeluitvoer: niet de
     // eerdere stappen, niet het geheugen of de maandoverdracht.
-    bronFeiten: [goalsSection, targetText, dimAvailText, reliabilityText, enrichment.strategicContext, enrichment.leadingIndicators, enrichment.sectorBenchmarks, enrichment.changeHistory, enrichment.geoContext, accountResult, adsetRows, adRows, campaignRows, adsetMetaResult.data],
+    bronFeiten: [goalsSection, targetText, dimAvailText, reliabilityText, enrichment.strategicContext, enrichment.leadingIndicators, enrichment.sectorBenchmarks, enrichment.changeHistory, enrichment.geoContext, accountResult, adsetRows, adRows, campaignRows, adsetMetaResult.data, ...campagnedeel.bronFeiten],
     onPhase: async (phaseKey, message) => { await updateProgressPhase(supabase, { jobId, phaseKey, message }); },
   });
 
@@ -891,31 +881,19 @@ ${toPromptTable(creativeRows)}
   });
 
   await updateProgressPhase(supabase, { jobId, phaseKey: "run_step_3", message: "Stap 3: budget & spend anomalieën, weekoverzicht (LinkedIn)..." });
+  // WEEKLY_COMPACT (standaard uit), zie het Meta-pad hierboven.
+  const compact = weeklyCompactAan();
+  const campagnedeel = stap3Campagnedeel(campaignSpendRowsNamed, { compact, vensterStart: periodSpendStart });
   const step3 = await runStep({
     supabase, apiKey, clientId, sopType: "linkedin_weekly", periodStart, periodEnd,
     stepNumber: 3, stepName: "Budget Spend Anomalies",
     niveau: "zwaar", runKey: jobId,
-    systemPrompt: buildWeeklyStep3Prompt(goalsSection, accountType, "linkedin_ads"),
-    userMessage: `Voer stap 3 (Budget & Spend Anomalies) en het afsluitende Weekoverzicht uit voor client "${clientId}" (LinkedIn Ads).
-Periode: ${periodStart} t/m ${periodEnd}.${sharedContext}
-
-## Conclusie stap 1 (Account Health Check)
-${step1.output}
-
-## Conclusie stap 2 (Campagne en Creative Bleeders)
-${step2.output}
-
-## Campaign Performance (laatste 60 dagen, voor spend-anomalie WoW-check)
-\`\`\`
-${toPromptTable(campaignSpendRowsNamed)}
-\`\`\`
-
-## Campagne-instellingen (dagbudget, biedstrategie, eenheidsprijs -- voor de Budget vs. Vraag-analyse)
-\`\`\`
-${toPromptTable(campaignMetaResult.data ?? [])}
-\`\`\`
-
-Focus alleen op anomalies en bleeders die directe actie vereisen.`,
+    systemPrompt: buildWeeklyStep3Prompt(goalsSection, accountType, "linkedin_ads", { compact }),
+    userMessage: weeklyStap3Bericht({
+      kanaal: "linkedin_ads", clientId, periodStart, periodEnd, sharedContext,
+      stap1: step1.output, stap2: step2.output, campagnedeel: campagnedeel.tekst,
+      instellingen: campaignMetaResult.data ?? [],
+    }),
   });
 
   const result: AnalysisResult = {
@@ -953,7 +931,7 @@ ${step3.output}`),
     reliability: linkedinReliability,
     // Wat het model aan cijfers KREEG, voor de brondata-toets. Geen modeluitvoer: niet de
     // eerdere stappen, niet het geheugen of de maandoverdracht.
-    bronFeiten: [goalsSection, targetText, dimAvailText, reliabilityText, enrichment.strategicContext, enrichment.leadingIndicators, enrichment.sectorBenchmarks, enrichment.changeHistory, enrichment.geoContext, accountRows, campaignRows, creativeRows, campaignSpendRowsNamed, campaignMetaResult.data],
+    bronFeiten: [goalsSection, targetText, dimAvailText, reliabilityText, enrichment.strategicContext, enrichment.leadingIndicators, enrichment.sectorBenchmarks, enrichment.changeHistory, enrichment.geoContext, accountRows, campaignRows, creativeRows, campaignSpendRowsNamed, campaignMetaResult.data, ...campagnedeel.bronFeiten],
     onPhase: async (phaseKey, message) => { await updateProgressPhase(supabase, { jobId, phaseKey, message }); },
   });
 
@@ -1163,36 +1141,20 @@ ${toPromptTable(netwerkWeek)}
   });
 
   await updateProgressPhase(supabase, { jobId, phaseKey: "run_step_3", message: "Stap 3: budget & spend anomalieën, weekoverzicht (Microsoft)..." });
+  // WEEKLY_COMPACT (standaard uit), zie het Meta-pad hierboven.
+  const compact = weeklyCompactAan();
+  const campagnedeel = stap3Campagnedeel(campaignRows, { compact, vensterStart: periodSpendStart });
   const step3 = await runStep({
     supabase, apiKey, clientId, sopType: "microsoft_weekly", periodStart, periodEnd,
     stepNumber: 3, stepName: "Budget Spend Anomalies",
     niveau: "zwaar", runKey: jobId,
-    systemPrompt: buildWeeklyStep3Prompt(goalsSection, accountType, "microsoft_ads"),
-    userMessage: `Voer stap 3 (Budget & Spend Anomalies) en het afsluitende Weekoverzicht uit voor client "${clientId}" (Microsoft Ads).
-Periode: ${periodStart} t/m ${periodEnd}.${sharedContext}
-
-## Conclusie stap 1 (Account Health Check)
-${step1.output}
-
-## Conclusie stap 2 (Keyword en Zoekterm Bleeders)
-${step2.output}
-
-## Campaign Performance (laatste 60 dagen, voor spend-anomalie WoW-check)
-\`\`\`
-${toPromptTable(campaignRows)}
-\`\`\`
-
-## Campagne-instellingen (dagbudget, biedstrategie, import_source -- voor de Budget vs. Vraag-analyse en de import-wortelooorzaak)
-\`\`\`
-${toPromptTable(campaignMetaResult.data ?? [])}
-\`\`\`
-
-## Impressieaandeel (budget_lost_is = aandeel gemist DOOR budget, rank_lost_is = gemist door positie)
-\`\`\`
-${toPromptTable(impressionShareResult.data ?? [])}
-\`\`\`
-
-Focus alleen op anomalies en bleeders die directe actie vereisen.`,
+    systemPrompt: buildWeeklyStep3Prompt(goalsSection, accountType, "microsoft_ads", { compact }),
+    userMessage: weeklyStap3Bericht({
+      kanaal: "microsoft_ads", clientId, periodStart, periodEnd, sharedContext,
+      stap1: step1.output, stap2: step2.output, campagnedeel: campagnedeel.tekst,
+      instellingen: campaignMetaResult.data ?? [],
+      impressieaandeel: impressionShareResult.data ?? [],
+    }),
   });
 
   const result: AnalysisResult = {
@@ -1230,7 +1192,7 @@ ${step3.output}`),
     reliability: microsoftReliability,
     // Wat het model aan cijfers KREEG, voor de brondata-toets. Geen modeluitvoer: niet de
     // eerdere stappen, niet het geheugen of de maandoverdracht.
-    bronFeiten: [goalsSection, targetText, dimAvailText, reliabilityText, enrichment.strategicContext, enrichment.leadingIndicators, enrichment.sectorBenchmarks, enrichment.changeHistory, enrichment.geoContext, accountResult, adgroupRows, keywordResult.data, netwerkWeek, campaignRows, campaignMetaResult.data, impressionShareResult.data],
+    bronFeiten: [goalsSection, targetText, dimAvailText, reliabilityText, enrichment.strategicContext, enrichment.leadingIndicators, enrichment.sectorBenchmarks, enrichment.changeHistory, enrichment.geoContext, accountResult, adgroupRows, keywordResult.data, netwerkWeek, campaignRows, campaignMetaResult.data, impressionShareResult.data, ...campagnedeel.bronFeiten],
     onPhase: async (phaseKey, message) => { await updateProgressPhase(supabase, { jobId, phaseKey, message }); },
   });
 

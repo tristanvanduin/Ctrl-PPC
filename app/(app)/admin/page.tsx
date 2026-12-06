@@ -679,17 +679,21 @@ export default function AdminPage() {
         De rol bepaalt wat iemand mag, de beurzen bepalen waarover. Alleen voor admins.
       </p>
 
-      <AdoptieSectie />
-
-      <AiKostenSectie />
-
-      <WhitelabelSectie />
-
-      <SegmentatieBulk />
+      {/* Platformbreed: adoptie, AI-kosten, whitelabel, segmentatie en benchmarkdekking gaan over alle
+          bureaus en hun routes eisen een platformbeheerder (lib/auth/bureaugrens.ts, vereisPlatform).
+          Een bureau-admin kreeg ze anders te zien als vijf 403-meldingen. */}
+      {access.isPlatform && (
+        <>
+          <AdoptieSectie />
+          <AiKostenSectie />
+          <WhitelabelSectie />
+          <SegmentatieBulk />
+        </>
+      )}
 
       <MacroTrendsPreview />
 
-      <BenchmarkSectie />
+      {access.isPlatform && <BenchmarkSectie />}
 
       <form onSubmit={invite} className="mb-8 rounded-lg border border-border bg-card p-4">
         <div className="flex flex-wrap items-end gap-3">

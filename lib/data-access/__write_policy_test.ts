@@ -149,5 +149,20 @@ check("select is geen schrijfbewerking", !isWriteOperation("select") && !isWrite
   check("een gedeelde tabel krijgt geen beurs-kolom", r.ok && !("client_id" in r.rows[0]));
 }
 
+// ── Gedeelde tabellen: alleen de platformbeheerder ─────────────────────────
+// Een tabel zonder beurs-kolom is van alle bureaus tegelijk. settings:write alleen (dat de admin en
+// de marketeer van elk bureau hebben) liet één bureau de klantenlijst en de scripts van iedereen
+// wijzigen (punten A2/A4). Elke tabel zonder beurs-grens moet daarom alleenPlatform dragen; een
+// nieuwe gedeelde tabel zonder die vlag faalt hier.
+for (const [tabel, policy] of Object.entries(WRITABLE_TABLES)) {
+  if (policy.clientColumn === null) {
+    check(`${tabel}: gedeeld, dus alleen platform`, policy.alleenPlatform === true);
+  } else {
+    check(`${tabel}: beurs-gebonden, geen platformvlag nodig`, !policy.alleenPlatform);
+  }
+}
+check("app_settings alleen platform", WRITABLE_TABLES.app_settings.alleenPlatform === true);
+check("scripts alleen platform", WRITABLE_TABLES.scripts.alleenPlatform === true);
+
 console.log(`\n${passed} geslaagd, ${failed} gefaald`);
 if (failed > 0) process.exit(1);

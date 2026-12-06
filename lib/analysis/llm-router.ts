@@ -30,18 +30,22 @@ import { classifyLLMError, type LLMErrorClassification } from "./llm-error";
 import {
   beslisInstelling,
   leesDatabeleid,
+  leesExtractieLaag,
   niveauInstelling,
   niveauKeten,
   redeneerruimte,
+  stapKeten,
   DATABELEID_ENV,
+  EXTRACTIE_LAAG_ENV,
   type Databeleid,
   type ModelKeuze,
   type Niveau,
   type Redeneren,
+  type StapInstelling,
 } from "./model-registratie";
 import { logger } from "@/lib/logger";
 
-export type { Niveau, Databeleid } from "./model-registratie";
+export type { Niveau, Databeleid, StapInstelling } from "./model-registratie";
 
 /** Wat een aanroeper meegeeft: alles behalve het model en de redeneer- en aanbiederinstellingen. */
 export type NiveauVerzoek = Omit<OpenRouterRequest, "model" | "reasoningMaxTokens" | "reasoningEffort" | "negeerAanbieders">;
@@ -58,6 +62,21 @@ export function actiefDatabeleid(env: Record<string, string | undefined> = proce
     logger.warn(`[llm-router] ${DATABELEID_ENV}="${onleesbaar}" is geen strikt of safety_retention; de aanroepen lopen onder strikt.`);
   }
   return beleid;
+}
+
+let extractieOnleesbaarGemeld = false;
+
+/**
+ * De stapinstellingen die in dit proces aan staan (EXTRACTIE_LAAG). Een onleesbare waarde zet niets
+ * aan, en dat wordt één keer gemeld: een typefout mag productie niet veranderen.
+ */
+export function actieveStapInstellingen(env: Record<string, string | undefined> = process.env): readonly StapInstelling[] {
+  const { aan, onleesbaar } = leesExtractieLaag(env);
+  if (onleesbaar !== null && !extractieOnleesbaarGemeld) {
+    extractieOnleesbaarGemeld = true;
+    logger.warn(`[llm-router] ${EXTRACTIE_LAAG_ENV}="${onleesbaar}" is geen uit, bevindingen, aan of beide; de extractie draait op de standaardinstelling.`);
+  }
+  return aan;
 }
 
 /**
@@ -153,16 +172,25 @@ function hoofdfout<T extends { soort: LLMErrorClassification }>(fouten: T[]): T 
  */
 export async function callNiveau(
   niveau: Niveau,
-  opts: NiveauVerzoek,
+  opts: NiveauVerzoek & {
+    /**
+     * Welke soort stap dit is, voor een override in de registratie (STAP_OVERRIDES). Kiest geen
+     * model: alleen als de override aan staat (EXTRACTIE_LAAG) en voor dit beleid en niveau bestaat,
+     * draait het hoofdmodel met de redeneerinstelling van de override. Anders verandert er niets.
+     */
+    stapInstelling?: StapInstelling;
+  },
   callFn: CallFn = callOpenRouter
 ): Promise<OpenRouterResponse> {
+  const { stapInstelling, ...verzoek } = opts;
   const beleid = actiefDatabeleid();
   const instelling = niveauInstelling(niveau, beleid);
-  const label = opts.label ?? "unknown";
+  const { keten } = stapKeten(niveau, beleid, stapInstelling, stapInstelling ? actieveStapInstellingen() : []);
+  const label = verzoek.label ?? "unknown";
   const response = await loopKeten(
-    [instelling.hoofd, instelling.terugval],
+    keten,
     `${niveau}/${label}`,
-    (keuze) => callFn(verzoekVoorKeuze(keuze, opts, instelling.maxTokens)),
+    (keuze) => callFn(verzoekVoorKeuze(keuze, verzoek, instelling.maxTokens)),
     `callNiveau: geen model voor niveau ${niveau}`
   );
   return { ...response, niveau, databeleid: beleid };

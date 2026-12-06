@@ -17,7 +17,17 @@
 //     --beleid strikt|safety_retention   standaard LLM_DATABELEID (leeg: safety_retention)
 //     --niveaus licht,midden,zwaar   alleen deze niveaus
 //     --kandidaat zwaar=aanbieder/model@high   extra kandidaat (herhaalbaar; ook @budget:6000)
+//     --kandidaat zwaar=huidig@medium          het huidige hoofdmodel van het niveau op een andere
+//                                    inspanning of budget (ook @low, @budget:2000). Een ad-hockandidaat
+//                                    krijgt minstens de redeneerruimte van het hoofdmodel, zodat de proef
+//                                    de kwaliteit meet en niet het afkappen (kandidaatRedeneren)
+//     --kandidaat zwaar=huidig@medium:reserve:4000   dezelfde inspanning met precies deze reserve, zonder
+//                                    de ruimte van het hoofdmodel: naast @medium gezet laten de denktokens
+//                                    zien of max_tokens het denken stuurt
 //     --alleen-kandidaat             alleen de --kandidaat's, niet de standaardlijst uit de registratie
+//     --extractie-laag               de stapinstelling van de extractie uit de registratie (STAP_OVERRIDES,
+//                                    in productie EXTRACTIE_LAAG) als kandidaat; speelt alleen de extractiestappen
+//     --alleen-extractie             alleen de extractiestappen (bevindingen, aanbevelingen) uit de sets
 //     --herhalingen 3                standaard 3
 //     --beoordelaar                  paarsgewijze beoordelaar (het hoofdmodel van zwaar)
 //     --modellijst pad.json          opgeslagen GET /api/v1/models; anders wordt hij opgehaald (gratis)
@@ -111,6 +121,8 @@ async function afspelen(): Promise<void> {
     niveaus: niveaus as Niveau[] | null,
     kandidaten: alle("kandidaat"),
     alleenExtra: heeft("alleen-kandidaat"),
+    extractieLaag: heeft("extractie-laag"),
+    alleenExtractie: heeft("alleen-extractie"),
     herhalingen,
     beoordelaar: heeft("beoordelaar"),
     maxEuro,

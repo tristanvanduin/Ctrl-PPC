@@ -3,18 +3,19 @@
 // klant zet dit voor zichzelf aan -- dit is precies waarom er geen zelfbedienings-toggle op de
 // eigen instellingenpagina staat, en met opzet geen klantnaam-check in de code (zie migratie 101).
 
-import { requireCapability, requireClientAccess } from "@/lib/auth/server";
+import { requireClientAccess } from "@/lib/auth/server";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 
 export async function GET(request: Request) {
-  const auth = await requireCapability("user:manage");
+  const clientId = new URL(request.url).searchParams.get("clientId");
+  if (!clientId) return Response.json({ error: "clientId is verplicht" }, { status: 400 });
+  // Zelf toetsen en niet op de middleware leunen: die toetst de querystring alleen als de controle
+  // afgedwongen wordt, en deze route is (zoals heel /api/admin) altijd achter een login.
+  const auth = await requireClientAccess("user:manage", clientId);
   if (auth instanceof Response) return auth;
 
   const admin = getSupabaseAdmin();
   if (!admin) return Response.json({ error: "SUPABASE_SERVICE_ROLE_KEY ontbreekt server-side" }, { status: 500 });
-
-  const clientId = new URL(request.url).searchParams.get("clientId");
-  if (!clientId) return Response.json({ error: "clientId is verplicht" }, { status: 400 });
 
   const { data, error } = await admin
     .from("client_settings")

@@ -62,6 +62,10 @@ export async function POST(request: Request, context: { params: Promise<{ table:
     if (!can(user.role, policy.capability)) {
       return Response.json({ error: "Onvoldoende rechten" }, { status: 403 });
     }
+    // Gedeelde tabellen zonder beurs-grens (app_settings, scripts): alleen het platform.
+    if (policy.alleenPlatform && !user.isPlatform) {
+      return Response.json({ error: "Alleen voor platformbeheerders" }, { status: 403 });
+    }
     inScope = policy.clientColumn ? canAccessClient(user.scope, body.clientId) : true;
   }
 

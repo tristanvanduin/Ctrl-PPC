@@ -67,8 +67,11 @@ console.log("\n2. Geen aanroeper kiest een model");
     return /\bcallProefModel\b/.test(zonderCommentaar(readFileSync(f, "utf8")));
   });
   // De proefbank: de replay-route en het afspeelscript (dat een kandidaat zonder terugval moet draaien).
-  const isProefbank = (f: string) => f.startsWith("app/api/eval/") || f === "scripts/proefbank.ts";
-  check("callProefModel alleen in de proefbank (app/api/eval, scripts/proefbank.ts)", proef.length > 0 && proef.every(isProefbank), proef.join(", "));
+  // scripts/meet-weekly-compact.ts speelt weekly stap 3 af met twee prompts op het HUIDIGE hoofdmodel
+  // (huidigeDeelnemer, uit de registratie): het kiest geen model, maar moet het vastpinnen zodat een
+  // terugval niet de helft van de paren op een ander model laat draaien.
+  const isProefbank = (f: string) => f.startsWith("app/api/eval/") || f === "scripts/proefbank.ts" || f === "scripts/meet-weekly-compact.ts";
+  check("callProefModel alleen in de proefbank (app/api/eval, scripts/proefbank.ts, scripts/meet-weekly-compact.ts)", proef.length > 0 && proef.every(isProefbank), proef.join(", "));
 
   // Een model in het verzoek aan callNiveau (bv. via een spread die het type ontloopt).
   const metModel = bestanden.filter((f) => {

@@ -24,11 +24,17 @@
 // in de middleware), en die heeft elke bureaubeheerder. GET gaf daardoor de klanten van alle
 // bureaus terug en POST schreef de segmentatie (die de benchmarks stuurt) van elke klant die je
 // noemde (Supabase-veiligheidsonderzoek 5 december 2026, punt A3). Nu toetst elke rij aan de
-// scope van de gebruiker: de platformbeheerder (ALL_CLIENTS) houdt alles, een bureaubeheerder
-// ziet en schrijft zijn eigen klanten. Eén rij buiten de scope weigert de hele upsert, niet
-// alleen die rij: een half doorgevoerde bulkwijziging is lastiger te zien dan een 403.
+// scope van de gebruiker. Eén rij buiten de scope weigert de hele upsert, niet alleen die rij: een
+// half doorgevoerde bulkwijziging is lastiger te zien dan een 403.
+//
+// ── ALLEEN DE PLATFORMBEHEERDER ─────────────────────────────────────────────
+//
+// Daarbovenop (punt A2): het scherm is alleen voor de platformbeheerder (vereisPlatform). De
+// segmentatie stuurt de benchmarkpool, en die is van het platform, niet van een bureau; een bureau
+// vult de niche van een eigen klant in via de klantinstellingen. De scopetoets per rij blijft staan
+// als tweede slot.
 
-import { requireCapability } from "@/lib/auth/server";
+import { vereisPlatform } from "@/lib/auth/bureaugrens";
 import { canAccessClient } from "@/lib/auth/roles";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { BEDRIJFSMODELLEN, normaliseerNiche, type Bedrijfsmodel } from "@/lib/benchmark/segment";
@@ -40,7 +46,7 @@ function adminUnavailable(): Response {
 const GELDIGE_MODELLEN = new Set<string>(BEDRIJFSMODELLEN.map((m) => m.waarde));
 
 export async function GET() {
-  const auth = await requireCapability("settings:write");
+  const auth = await vereisPlatform("settings:write");
   if (auth instanceof Response) return auth;
   const admin = getSupabaseAdmin();
   if (!admin) return adminUnavailable();
@@ -85,7 +91,7 @@ interface RijInput {
 }
 
 export async function POST(request: Request) {
-  const auth = await requireCapability("settings:write");
+  const auth = await vereisPlatform("settings:write");
   if (auth instanceof Response) return auth;
   const admin = getSupabaseAdmin();
   if (!admin) return adminUnavailable();

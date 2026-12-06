@@ -7,21 +7,77 @@
 // Supabase-config als toegestane URL staan.
 // =====================================================================
 
-import { requireCapability } from "@/lib/auth/server";
+//
+// BUREAUGRENS (punt A2 van het Supabase-veiligheidsonderzoek, 5 december 2026). user:manage heeft de
+// admin van ELK bureau, en deze route schrijft met de service-rol. Zonder eigen grens kon een
+// bureau-admin de gebruikers van het hele platform zien, aan zijn bureau trekken, degraderen en
+// deactiveren. Nu, voor wie geen platformbeheerder is (lib/auth/bureaugrens.ts):
+//   GET     alleen gebruikers die een bureau met hem delen (geen platformbeheerders);
+//   POST    alleen in een eigen bureau, alleen klanten uit zijn scope; een bestaand account alleen
+//           als het helemaal binnen zijn bureaus valt, en dat VOOR de uitnodiging getoetst;
+//   PATCH   alleen een gebruiker die helemaal binnen zijn bureaus valt, naar een eigen bureau;
+//           toegevoegde klanten uit zijn scope (weghalen mag altijd);
+//   DELETE  alleen een gebruiker die helemaal binnen zijn bureaus valt.
+// "Helemaal binnen" en niet "deelt een bureau": een wijziging raakt de hele gebruiker (al zijn
+// bureaus, al zijn klanten, de ban geldt overal), zie gebruikerInEigenBureau.
+// De platformbeheerder merkt hier niets van. De laatste-admin-telling kreeg er een tweede slot bij,
+// per bureau, alleen voor wie geen platformbeheerder is (zie laatsteAdminFout).
+
+import { requireCapability, type AuthUser } from "@/lib/auth/server";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
-import { ALL_CLIENTS, isRole, normalizeRole, ROLES, scopeFor } from "@/lib/auth/roles";
+import { ALL_CLIENTS, canAccessClient, isRole, normalizeRole, ROLES, scopeFor } from "@/lib/auth/roles";
+import {
+  alleAuthGebruikers, bureausZonderAndereAdmin, doelBinnenEigenBureaus, gebruikerInEigenBureau,
+  leesDoelgebruiker, magBureau, toegevoegdeKlanten, zichtbaarInLijst,
+} from "@/lib/auth/bureaugrens";
+
+type Admin = NonNullable<ReturnType<typeof getSupabaseAdmin>>;
+
+function weiger(): Response {
+  return Response.json({ error: "Onvoldoende rechten" }, { status: 403 });
+}
 
 function adminUnavailable(): Response {
   return Response.json({ error: "SUPABASE_SERVICE_ROLE_KEY ontbreekt server-side" }, { status: 500 });
 }
 
-// Telt de huidige admins; de guards voorkomen dat de laatste admin zichzelf buitensluit.
-async function countAdmins(admin: NonNullable<ReturnType<typeof getSupabaseAdmin>>): Promise<number> {
-  const { count } = await admin
-    .from("user_roles")
-    .select("user_id", { count: "exact", head: true })
-    .eq("role", "admin");
-  return count ?? 0;
+// De laatste-admin-telling. Twee sloten:
+//   1. platformbreed, zoals voorheen: er blijft altijd ergens een admin over;
+//   2. per bureau, als de handelende beheerder GEEN platformbeheerder is: in elk bureau dat deze
+//      gebruiker als admin verlaat, blijft een andere admin over. Anders kan een bureau-admin zijn
+//      eigen bureau onbeheerbaar maken (alleen het platform kan er dan nog gebruikers beheren).
+// Een platformbeheerder mag een bureau wel zonder eigen admin laten: hij beheert het zelf, en zo
+// verandert er voor de huidige gebruikers (allemaal platformbeheerder, elk de enige admin van
+// zijn bureau) niets aan wat ze vandaag kunnen.
+//
+// Geeft de foutmelding terug, of null als het mag.
+async function laatsteAdminFout(
+  admin: Admin,
+  auth: AuthUser,
+  userId: string,
+  verloren: readonly string[] | "alle",
+  wat: string,
+): Promise<string | null> {
+  const { data: adminRijen } = await admin.from("user_roles").select("user_id").eq("role", "admin");
+  const admins = new Set((adminRijen ?? []).map((r) => String(r.user_id)));
+  if (verloren === "alle" && [...admins].every((id) => id === userId)) {
+    return `De laatste admin kan niet ${wat} worden`;
+  }
+  if (auth.isPlatform) return null;
+  const { data: eigen } = await admin.from("user_agencies").select("agency_id").eq("user_id", userId);
+  const huidige = (eigen ?? []).map((r) => String(r.agency_id));
+  const weg = verloren === "alle" ? huidige : huidige.filter((b) => verloren.includes(b));
+  if (weg.length === 0) return null;
+  const { data: leden } = await admin.from("user_agencies").select("user_id, agency_id").in("agency_id", weg);
+  return bureausZonderAndereAdmin(userId, weg, leden ?? [], admins).length > 0
+    ? `De laatste admin van een bureau kan niet ${wat} worden`
+    : null;
+}
+
+// De huidige bureaus van een gebruiker behalve het opgegeven bureau: wat hij verlaat bij een wissel.
+async function bureausBehalve(admin: Admin, userId: string, behalve: string): Promise<string[]> {
+  const { data } = await admin.from("user_agencies").select("agency_id").eq("user_id", userId);
+  return (data ?? []).map((r) => String(r.agency_id)).filter((b) => b !== behalve);
 }
 
 export async function GET() {
@@ -30,8 +86,8 @@ export async function GET() {
   const admin = getSupabaseAdmin();
   if (!admin) return adminUnavailable();
 
-  const { data, error } = await admin.auth.admin.listUsers({ page: 1, perPage: 200 });
-  if (error) return Response.json({ error: error.message }, { status: 500 });
+  const { users: alle, error } = await alleAuthGebruikers(admin);
+  if (error) return Response.json({ error }, { status: 500 });
 
   const [{ data: roleRows }, { data: clientRows }, { data: agencyRows }] = await Promise.all([
     admin.from("user_roles").select("user_id, role"),
@@ -50,7 +106,14 @@ export async function GET() {
     agenciesByUser.set(key, [...(agenciesByUser.get(key) ?? []), String(row.agency_id)]);
   }
 
-  const users = data.users.map((user) => {
+  // Voor wie geen platformbeheerder is: alleen de gebruikers uit zijn eigen bureaus. De lijst van
+  // auth.users is platformbreed en bevat e-mailadressen; filteren gebeurt dus hier, niet in de UI.
+  // Een leesfout geeft een 500, geen ongefilterde lijst (zichtbaarInLijst).
+  const filter = await zichtbaarInLijst(admin, auth);
+  if (filter.error !== null) return Response.json({ error: filter.error }, { status: 500 });
+  const zichtbaar = alle.filter((user) => filter.toon(user.id));
+
+  const users = zichtbaar.map((user) => {
     const role = normalizeRole(roleByUser.get(user.id));
     return {
       id: user.id,
@@ -75,7 +138,7 @@ export async function GET() {
 // een beurs afnemen moet net zo makkelijk zijn als er een geven, en een PATCH die alleen
 // kan toevoegen levert scope die stilletjes blijft groeien.
 async function replaceClients(
-  admin: NonNullable<ReturnType<typeof getSupabaseAdmin>>,
+  admin: Admin,
   userId: string,
   clients: string[],
 ): Promise<string | null> {
@@ -100,7 +163,7 @@ async function replaceClients(
 // platformbeheerder zonder eigen bureau (platform_beheerders, migratie 057) heeft hier
 // niets om aan te koppelen, en dat blijft dan zoals het was.
 async function ensureAgencyLink(
-  admin: NonNullable<ReturnType<typeof getSupabaseAdmin>>,
+  admin: Admin,
   userId: string,
   agencyIds: readonly string[],
 ): Promise<string | null> {
@@ -121,7 +184,7 @@ async function ensureAgencyLink(
 // aanvullen. "Meestal precies één" bureau per gebruiker (zie AuthUser.agencyIds), dus vervangen
 // in plaats van toevoegen.
 async function setAgency(
-  admin: NonNullable<ReturnType<typeof getSupabaseAdmin>>,
+  admin: Admin,
   userId: string,
   agencyId: string,
 ): Promise<string | null> {
@@ -129,6 +192,12 @@ async function setAgency(
   if (delError) return delError.message;
   const { error } = await admin.from("user_agencies").insert({ user_id: userId, agency_id: agencyId });
   return error?.message ?? null;
+}
+
+// Klanten toewijzen kan alleen binnen de eigen scope: anders koppelt een bureau-admin een
+// gebruiker van zijn bureau aan een klant van een ander bureau, en ziet die gebruiker hem dan.
+function klantenBuitenScope(auth: AuthUser, clients: readonly string[]): boolean {
+  return clients.some((c) => c.trim() && !canAccessClient(auth.scope, c.trim()));
 }
 
 // Adminrechten TOEKENNEN is het enige recht dat je gelijkwaardig maakt aan wie je toewees -- een
@@ -177,6 +246,25 @@ export async function POST(request: Request) {
     );
   }
 
+  if (klantenBuitenScope(auth, clients)) return weiger();
+  const agencyId = body?.agencyId?.trim();
+  if (agencyId ? !magBureau(auth, agencyId) : !auth.isPlatform && auth.agencyIds.length === 0) {
+    // Zonder eigen bureau zou de nieuwe gebruiker nergens bij horen, en alleen het platform kan
+    // hem dan nog beheren. Dat is geen uitnodiging die een bureau-admin hoort te kunnen doen.
+    return weiger();
+  }
+
+  // Bestaat het adres al, dan toetsen we VOOR de uitnodiging: anders gaat de mail al de deur uit
+  // voordat de grens weigert, en of Supabase een bestaand (nog niet bevestigd) account bij een
+  // uitnodiging teruggeeft, hangt van GoTrue af. Een bestaand account zonder bureau is van niemand
+  // en dus alleen van het platform; hier geldt de uitzondering voor "nieuw" hieronder niet.
+  if (!auth.isPlatform) {
+    const { users: alle, error: lijstFout } = await alleAuthGebruikers(admin);
+    if (lijstFout) return Response.json({ error: lijstFout }, { status: 500 });
+    const bestaand = alle.find((u) => (u.email ?? "").trim().toLowerCase() === email.toLowerCase());
+    if (bestaand && !(await gebruikerInEigenBureau(admin, auth, bestaand.id))) return weiger();
+  }
+
   const origin = new URL(request.url).origin;
   const { data, error } = await admin.auth.admin.inviteUserByEmail(email, {
     redirectTo: `${origin}/auth/reset`,
@@ -185,11 +273,16 @@ export async function POST(request: Request) {
 
   const userId = data.user?.id ?? null;
   if (userId) {
+    // Vangnet naast de toets hierboven, voor een account dat tussen die toets en de uitnodiging is
+    // ontstaan: een nieuwe gebruiker heeft geen bureau en is geen platformbeheerder, en alleen zo
+    // iemand mag een bureau-admin hier inrichten.
+    const doel = await leesDoelgebruiker(admin, userId);
+    const nieuw = !doel.isPlatform && doel.agencyIds.length === 0;
+    if (!nieuw && !doelBinnenEigenBureaus(auth, userId, doel)) return weiger();
     const { error: roleError } = await admin.from("user_roles").upsert({ user_id: userId, role });
     if (roleError) return Response.json({ error: roleError.message }, { status: 500 });
     const clientError = await replaceClients(admin, userId, clients);
     if (clientError) return Response.json({ error: clientError }, { status: 500 });
-    const agencyId = body?.agencyId?.trim();
     const agencyError = agencyId
       ? await setAgency(admin, userId, agencyId)
       : await ensureAgencyLink(admin, userId, auth.agencyIds);
@@ -212,6 +305,16 @@ export async function PATCH(request: Request) {
   if (!userId || !isRole(role)) {
     return Response.json({ error: "userId en een geldige rol zijn verplicht" }, { status: 400 });
   }
+  if (!(await gebruikerInEigenBureau(admin, auth, userId))) return weiger();
+  const agencyId = body?.agencyId?.trim();
+  if (agencyId && !magBureau(auth, agencyId)) return weiger();
+  if (body?.clients && !auth.isPlatform) {
+    // Alleen wat erbij komt hoeft in de scope te vallen (toegevoegdeKlanten).
+    const { data: huidigRows, error: klantFout } = await admin.from("user_clients").select("client_id").eq("user_id", userId);
+    if (klantFout) return Response.json({ error: klantFout.message }, { status: 500 });
+    const huidig = (huidigRows ?? []).map((r) => String(r.client_id));
+    if (klantenBuitenScope(auth, toegevoegdeKlanten(huidig, body.clients))) return weiger();
+  }
 
   const { data: current } = await admin.from("user_roles").select("role").eq("user_id", userId).maybeSingle();
   const huidigeRol = current?.role ?? null;
@@ -220,8 +323,12 @@ export async function PATCH(request: Request) {
     return Response.json({ error: "Alleen een platformbeheerder mag adminrechten toekennen" }, { status: 403 });
   }
 
-  if (role !== "admin" && huidigeRol === "admin" && (await countAdmins(admin)) <= 1) {
-    return Response.json({ error: "De laatste admin kan niet gedegradeerd worden" }, { status: 400 });
+  // Een admin verlaat een bureau als admin door degradatie (alle bureaus) of door een
+  // bureauwissel (alle bureaus behalve het nieuwe; setAgency vervangt).
+  if (huidigeRol === "admin" && (role !== "admin" || agencyId)) {
+    const verloren = role !== "admin" ? "alle" as const : await bureausBehalve(admin, userId, agencyId!);
+    const fout = await laatsteAdminFout(admin, auth, userId, verloren, role !== "admin" ? "gedegradeerd" : "verplaatst");
+    if (fout) return Response.json({ error: fout }, { status: 400 });
   }
 
   const { error } = await admin.from("user_roles").upsert({ user_id: userId, role });
@@ -230,7 +337,6 @@ export async function PATCH(request: Request) {
   // Het bureau alleen aanraken als het is meegestuurd -- zelfde principe als clients hieronder.
   // De kiezer in het scherm stuurt hem altijd mee (ook ongewijzigd), dus dit raakt in de praktijk
   // alleen callers buiten die UI om.
-  const agencyId = body?.agencyId?.trim();
   if (agencyId) {
     const agencyError = await setAgency(admin, userId, agencyId);
     if (agencyError) return Response.json({ error: agencyError }, { status: 500 });
@@ -261,9 +367,12 @@ export async function DELETE(request: Request) {
     return Response.json({ error: "Je kunt jezelf niet deactiveren" }, { status: 400 });
   }
 
+  if (!(await gebruikerInEigenBureau(admin, auth, userId))) return weiger();
+
   const { data: current } = await admin.from("user_roles").select("role").eq("user_id", userId).maybeSingle();
-  if (current?.role === "admin" && (await countAdmins(admin)) <= 1) {
-    return Response.json({ error: "De laatste admin kan niet gedeactiveerd worden" }, { status: 400 });
+  if (current?.role === "admin") {
+    const fout = await laatsteAdminFout(admin, auth, userId, "alle", "gedeactiveerd");
+    if (fout) return Response.json({ error: fout }, { status: 400 });
   }
 
   // Deactiveren via een lange ban: omkeerbaar, in tegenstelling tot verwijderen.

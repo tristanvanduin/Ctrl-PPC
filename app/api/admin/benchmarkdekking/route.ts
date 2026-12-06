@@ -1,4 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
+import { vereisPlatform } from "@/lib/auth/bureaugrens";
 import { celoverzicht } from "@/lib/benchmark/cel";
 import { nicheLabel, type Bedrijfsmodel } from "@/lib/benchmark/segment";
 
@@ -34,7 +35,14 @@ function db() {
   return createClient(url, key);
 }
 
+// ── ALLEEN DE PLATFORMBEHEERDER ────────────────────────────────────────────
+//
+// De pool telt over alle bureaus heen (hoeveel bureaus en accounts per segment, wie toestemming
+// gaf), en de route leunde voor zijn toegang alleen op de middleware, die met het CRON_SECRET ook
+// open gaat (punten A2 en A9). Nu een eigen toets: recht én platformbeheerder.
 export async function GET() {
+  const auth = await vereisPlatform();
+  if (auth instanceof Response) return auth;
   const supabase = db();
   if (!supabase) return Response.json({ error: "Supabase niet geconfigureerd" }, { status: 500 });
 

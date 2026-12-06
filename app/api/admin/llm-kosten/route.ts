@@ -1,14 +1,15 @@
 // Kosten van het AI-verbruik, deze maand en vorige maand, per bureau en per niveau en stap, met het
 // budgetsignaal per bureau en de modelkeuze per niveau onder het actieve databeleid.
 //
-// Achter requireCapability("user:manage"), net als de rest van /api/admin: dit zijn bedragen van
-// alle bureaus naast elkaar.
+// Alleen voor de platformbeheerder (vereisPlatform): dit zijn bedragen van alle bureaus naast
+// elkaar, plus de stand van de OpenRouter-sleutel van het platform. user:manage alleen liet de admin
+// van elk bureau ze lezen (Supabase-veiligheidsonderzoek, A2).
 //
 // select("*") op llm_usage en agencies, bewust: zolang migratie 113 niet gedraaid is, bestaan
 // niveau, kosten_bron en llm_maandbudget_eur niet, en een expliciete kolomlijst zou dan een fout
 // geven in plaats van "niveau onbekend" en "geen budget".
 
-import { requireCapability } from "@/lib/auth/server";
+import { vereisPlatform } from "@/lib/auth/bureaugrens";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { alleRijen } from "@/lib/analysis/db-veilig";
 import { bouwKostenOverzicht, vorigeMaandStart, type BureauRij, type KostenRij } from "@/lib/analysis/llm-kosten-overzicht";
@@ -27,7 +28,7 @@ async function sleutel(): Promise<SleutelStand | { fout: string }> {
 }
 
 export async function GET() {
-  const auth = await requireCapability("user:manage");
+  const auth = await vereisPlatform();
   if (auth instanceof Response) return auth;
 
   const admin = getSupabaseAdmin();

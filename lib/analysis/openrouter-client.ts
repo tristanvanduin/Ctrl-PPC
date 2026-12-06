@@ -137,6 +137,12 @@ export interface OpenRouterResponse {
   verlorenKostenUsd?: number;
   /** De aanbieder die de aanroep bediende, als OpenRouter die meldt. */
   aanbieder: string | null;
+  /**
+   * Het deel van completionTokens dat denken was (`usage.completion_tokens_details.reasoning_tokens`),
+   * opgeteld over de afgerekende pogingen. Null of afwezig als geen poging het meldde. Alleen voor
+   * meting (de proefbank); het zit al in completionTokens en in de kosten.
+   */
+  reasoningTokens?: number | null;
   /** Door de router gezet: het niveau en het databeleid waaronder deze aanroep liep. */
   niveau?: Niveau;
   databeleid?: Databeleid;
@@ -152,6 +158,8 @@ interface RawApiResponse {
     total_tokens?: number;
     /** OpenAI-compatibel veld; Gemini vult hier zijn impliciete cachetreffers in. */
     prompt_tokens_details?: { cached_tokens?: number };
+    /** Het denkdeel van completion_tokens, als de aanbieder het meldt. */
+    completion_tokens_details?: { reasoning_tokens?: number | null };
     /** OpenRouter: wat deze aanroep kostte, in credits (dollar). Altijd meegeleverd (usage-accounting). */
     cost?: number | null;
   };
@@ -192,7 +200,13 @@ export interface Verbruik {
   completionTokens: number;
   tokensUsed: number;
   cachedPromptTokens: number;
+  /** Som van de denktokens over de pogingen die ze meldden; null of afwezig als geen enkele het meldde. */
+  reasoningTokens?: number | null;
 }
+
+/** Een getal of null opgeteld; null alleen als beide ontbreken (niet gemeld is geen nul). */
+const somOfNull = (a: number | null | undefined, b: number | null | undefined): number | null =>
+  a == null && b == null ? null : (a ?? 0) + (b ?? 0);
 
 export const geenVerbruik = (): Verbruik => ({ kostenUsd: null, promptTokens: 0, completionTokens: 0, tokensUsed: 0, cachedPromptTokens: 0 });
 
@@ -203,6 +217,7 @@ export function telVerbruik(a: Verbruik, b: Verbruik): Verbruik {
     completionTokens: a.completionTokens + b.completionTokens,
     tokensUsed: a.tokensUsed + b.tokensUsed,
     cachedPromptTokens: a.cachedPromptTokens + b.cachedPromptTokens,
+    reasoningTokens: somOfNull(a.reasoningTokens, b.reasoningTokens),
   };
 }
 
@@ -213,7 +228,14 @@ function verbruikUitRespons(data: Pick<RawApiResponse, "usage">): Verbruik {
     completionTokens: data.usage?.completion_tokens ?? 0,
     tokensUsed: data.usage?.total_tokens ?? 0,
     cachedPromptTokens: data.usage?.prompt_tokens_details?.cached_tokens ?? 0,
+    reasoningTokens: redeneerTokensUitRespons(data),
   };
+}
+
+/** `usage.completion_tokens_details.reasoning_tokens` als niet-negatief geheel getal, anders null. */
+export function redeneerTokensUitRespons(data: Pick<RawApiResponse, "usage">): number | null {
+  const r = data.usage?.completion_tokens_details?.reasoning_tokens;
+  return typeof r === "number" && Number.isFinite(r) && r >= 0 ? r : null;
 }
 
 const VERBRUIK = Symbol.for("ctrlppc.llmVerbruik");
@@ -235,7 +257,7 @@ export function metEerderVerbruik(r: OpenRouterResponse, eerder: Verbruik): Open
   if (eerder.kostenUsd == null && eerder.tokensUsed === 0 && eerder.promptTokens === 0 && eerder.completionTokens === 0) return r;
   const eigen: Verbruik = {
     kostenUsd: r.kostenUsd, promptTokens: r.promptTokens, completionTokens: r.completionTokens,
-    tokensUsed: r.tokensUsed, cachedPromptTokens: r.cachedPromptTokens,
+    tokensUsed: r.tokensUsed, cachedPromptTokens: r.cachedPromptTokens, reasoningTokens: r.reasoningTokens,
   };
   const som = telVerbruik(eigen, eerder);
   return {
@@ -245,6 +267,7 @@ export function metEerderVerbruik(r: OpenRouterResponse, eerder: Verbruik): Open
     completionTokens: som.completionTokens,
     tokensUsed: som.tokensUsed,
     cachedPromptTokens: som.cachedPromptTokens,
+    reasoningTokens: som.reasoningTokens,
     verlorenKostenUsd: (r.verlorenKostenUsd ?? 0) + (eerder.kostenUsd ?? 0),
   };
 }
@@ -488,6 +511,7 @@ export async function callOpenRouter(opts: OpenRouterRequest): Promise<OpenRoute
         parseStatus,
         kostenUsd: ditVerbruik.kostenUsd,
         aanbieder: aanbiederUitRespons(data),
+        reasoningTokens: ditVerbruik.reasoningTokens ?? null,
       };
 
       // Log success

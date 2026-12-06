@@ -275,7 +275,7 @@ async function main() {
   {
     const basis = (extra: Partial<Samenvatting>): Samenvatting => ({
       deelnemer: "midden:huidig", naam: "h", rol: "huidig", niveau: "midden", uitRegistratie: true, stappen: 6, geldigPct: 100, poortPct: 100,
-      herstelPerRun: 1, gemarkeerd: 0, scenario: { gevonden: 30, gemist: 3, vals: 0, valseIds: [], runs: 3 }, promptTokens: 0, completionTokens: 0, kostenEur: 0,
+      herstelPerRun: 1, gemarkeerd: 0, scenario: { gevonden: 30, gemist: 3, vals: 0, valseIds: [], runs: 3 }, promptTokens: 0, completionTokens: 0, reasoningTokens: null, reasoningStappen: 0, extractie: null, kostenEur: 0,
       beoordelaarKostenEur: null, beoordelaarConsistentPct: null, duurMsGem: 0, fouten: 0, ...extra,
     });
     const huidig = basis({});
@@ -366,7 +366,7 @@ async function main() {
   console.log("\n8. De blinde lezing en de scenarioscore per kandidaat");
   {
     const d = stelDeelnemersSamen({ niveaus: ["midden"], beleid: "safety_retention" });
-    const stap = (deelnemer: string, tekst: string, step = 1): StapResultaat => ({ fixtureSet: "demo-greentech:job", step, stepName: "Stap", niveau: "midden" as const, deelnemer, herhaling: 1, aanroepen: 1, herstelrondes: 0, geldig: true, poort: null, gemarkeerd: null, gemarkeerdBron: null, controle: "geen" as const, promptTokens: 0, completionTokens: 0, kostenUsd: null, duurMs: 0, fout: null, output: tekst, tekst, meldingen: [] });
+    const stap = (deelnemer: string, tekst: string, step = 1): StapResultaat => ({ fixtureSet: "demo-greentech:job", step, stepName: "Stap", niveau: "midden" as const, deelnemer, herhaling: 1, aanroepen: 1, herstelrondes: 0, geldig: true, poort: null, gemarkeerd: null, gemarkeerdBron: null, controle: "geen" as const, promptTokens: 0, completionTokens: 0, reasoningTokens: null, kostenUsd: null, duurMs: 0, fout: null, output: tekst, tekst, meldingen: [], extractie: null });
     const u = { stappen: [stap(d[0].id, "TEKST HUIDIG"), stap(d[1].id, "TEKST KANDIDAAT")], paren: [], scenario: [] };
     const b1 = maakBlindeLezing(u, d, "zaad-1");
     const pad = Object.keys(b1.teksten)[0];

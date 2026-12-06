@@ -2,8 +2,13 @@
 // kleine route in plaats van /api/admin/whitelabel hergebruiken: die retourneert toevallig ook
 // id+name, maar gaat over een heel ander besluit (mag dit bureau een eigen huisstijl tonen), en
 // dat moet niet de plek worden waar "welke bureaus bestaan er" vandaan komt.
+//
+// Alleen de EIGEN bureaus, behalve voor de platformbeheerder (punt A2). Gefilterd en niet
+// geweigerd: de kiezer moet voor een bureau-admin blijven werken, alleen zonder de namen van
+// andere bureaus, die hij toch niet mag kiezen (de users-route weigert ze met magBureau).
 
 import { requireCapability } from "@/lib/auth/server";
+import { eigenBureaus } from "@/lib/auth/bureaugrens";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 
 export async function GET() {
@@ -15,5 +20,5 @@ export async function GET() {
 
   const { data, error } = await admin.from("agencies").select("id, name").order("name");
   if (error) return Response.json({ error: error.message }, { status: 500 });
-  return Response.json({ agencies: data ?? [] });
+  return Response.json({ agencies: eigenBureaus(auth, data ?? []) });
 }

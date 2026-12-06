@@ -1,13 +1,16 @@
-// Whitelabel per bureau: aan/uit, alleen door een platformbeheerder. Zelfde poort als de rest
-// van /api/admin/* (requireCapability("user:manage"), zie de toelichting in
-// app/api/admin/adoptie/route.ts). Geen bureau zet dit voor zichzelf aan; het is een knop op het
-// beheerscherm, niet op de instellingenpagina van het bureau zelf.
+// Whitelabel per bureau: aan/uit, alleen door een platformbeheerder. Geen bureau zet dit voor
+// zichzelf aan; het is een knop op het beheerscherm, niet op de instellingenpagina van het bureau.
+//
+// "Alleen door een platformbeheerder" stond hier al, maar de poort was requireCapability
+// ("user:manage"), en dat recht heeft de admin van elk bureau: die kon whitelabel van elk bureau
+// aan- en uitzetten en de lijst van alle bureaus lezen (Supabase-veiligheidsonderzoek, A2). Nu
+// vereisPlatform, voor lezen en schrijven.
 
-import { requireCapability } from "@/lib/auth/server";
+import { vereisPlatform } from "@/lib/auth/bureaugrens";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 
 export async function GET() {
-  const auth = await requireCapability("user:manage");
+  const auth = await vereisPlatform();
   if (auth instanceof Response) return auth;
 
   const admin = getSupabaseAdmin();
@@ -19,7 +22,7 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  const auth = await requireCapability("user:manage");
+  const auth = await vereisPlatform();
   if (auth instanceof Response) return auth;
 
   const admin = getSupabaseAdmin();

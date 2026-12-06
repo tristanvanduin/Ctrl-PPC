@@ -30,7 +30,7 @@ import { callNiveau } from "@/lib/analysis/llm-router";
 import { controleerPlafond, schatNiveauKosten } from "@/lib/analysis/uitgavenplafond";
 import { recordUsage, usageUitRespons } from "@/lib/analysis/o2-targets-cost";
 import { realServerClient, supabaseForClient } from "@/lib/demo/server-supabase";
-import { magChatten, normaliseerLicentie, GEEN_LICENTIE_TEKST } from "@/lib/chat/toegang";
+import { magChatten, normaliseerLicentie, GEEN_LICENTIE_TEKST, gesprekHoortBij } from "@/lib/chat/toegang";
 import {
   bouwSysteemPrompt, bouwGebruikersbericht,
   type Beurt, type Campagneregel, type Hypotheseregel, type Maandregel,
@@ -141,7 +141,7 @@ export async function GET(request: NextRequest) {
     // liet een gebruiker met één klant de gesprekken over de andere klanten van zijn bureau lezen.
     const { data: sessie } = await db
       .from("chat_sessions").select("id, agency_id, client_id").eq("id", sessionId).maybeSingle();
-    if (!sessie || String(sessie.agency_id) !== bureau.agencyId || String(sessie.client_id) !== clientId) {
+    if (!gesprekHoortBij(sessie, bureau.agencyId, clientId)) {
       return Response.json({ error: "Gesprek niet gevonden" }, { status: 404 });
     }
     const { data: berichten } = await db
@@ -205,7 +205,7 @@ export async function POST(request: NextRequest) {
     // geschiedenis van een gesprek over een andere klant mee als context.
     const { data: sessie } = await db
       .from("chat_sessions").select("id, agency_id, client_id").eq("id", sessionId).maybeSingle();
-    if (!sessie || String(sessie.agency_id) !== bureau.agencyId || String(sessie.client_id) !== clientId) {
+    if (!gesprekHoortBij(sessie, bureau.agencyId, clientId)) {
       return Response.json({ error: "Gesprek niet gevonden" }, { status: 404 });
     }
     const { data: eerder } = await db

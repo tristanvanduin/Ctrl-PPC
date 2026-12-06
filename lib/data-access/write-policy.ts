@@ -39,6 +39,13 @@ export interface TableWritePolicy {
   operations: readonly WriteOperation[];
   /** Kolommen waarop een upsert samenvalt (onConflict). */
   conflictTarget?: string;
+  /**
+   * Alleen de platformbeheerder (platform_beheerders) mag schrijven. Voor tabellen die over alle
+   * bureaus gedeeld zijn: daar bestaat geen beurs-grens, dus het recht alleen (dat de admin en de
+   * marketeer van ELK bureau hebben) zou elk bureau de gedeelde inhoud van alle anderen laten
+   * wijzigen. De route toetst dit; hier staat alleen welke tabellen het zijn.
+   */
+  alleenPlatform?: boolean;
 }
 
 // Bewust zonder upsert: een upsert zonder conflictdoel valt terug op de primaire sleutel, en
@@ -104,17 +111,26 @@ export const WRITABLE_TABLES: Record<string, TableWritePolicy> = {
   // Hier staan de beurslijst en de zichtbaarheidsselectie in. Niet beurs-gebonden, en
   // settings:write omdat het de inrichting van de hele app raakt — een beurs_manager hoort
   // niet te kunnen bepalen welke beurzen er bestaan.
+  //
+  // alleenPlatform: de tabel is gedeeld over ALLE bureaus. Met alleen settings:write kon de admin
+  // of marketeer van bureau A de klantenlijst van iedereen overschrijven (review van migratie 115,
+  // punten A2/A4). Een bureaugebruiker die de zichtbaarheid wijzigt, houdt die nu alleen in zijn
+  // eigen browser (localStorage); de schrijfactie naar de gedeelde rij krijgt een 403, die
+  // lib/visible-clients.ts en lib/clients.ts al negeren.
   app_settings: {
     capability: "settings:write",
     clientColumn: null,
     operations: ["upsert", "delete"],
     conflictTarget: "key",
+    alleenPlatform: true,
   },
 
   // ── Scriptbibliotheek: niet beurs-gebonden ────────────────────────────────
   // De bibliotheek is gedeeld over alle beurzen. Daarom settings:write en geen beurs-check;
-  // een beurs_manager kan hier niet bij, en dat is de bedoeling.
-  scripts: { capability: "settings:write", clientColumn: null, operations: ["insert", "update", "delete"] },
+  // een beurs_manager kan hier niet bij, en dat is de bedoeling. alleenPlatform: de bureaus plakken
+  // deze scripts in hun eigen advertentieaccounts, dus wie hier schrijft, schrijft code die bij
+  // alle bureaus draait. Dat hoort niet bij de admin van één bureau.
+  scripts: { capability: "settings:write", clientColumn: null, operations: ["insert", "update", "delete"], alleenPlatform: true },
 };
 
 // De gesynchroniseerde ads_*-tabellen staan hier bewust NIET in. Die worden uitsluitend door

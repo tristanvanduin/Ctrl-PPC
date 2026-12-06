@@ -12,6 +12,7 @@
 
 import { NextRequest } from "next/server";
 import { requireCapability } from "@/lib/auth/server";
+import { zietHeleBureau } from "@/lib/auth/roles";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { heeftTenminste } from "@/lib/chat/toegang";
 import { lijstAccountsMetSops } from "@/lib/tenancy/sop-dekking";
@@ -32,6 +33,11 @@ export const maxDuration = 600;
 export async function GET(request: NextRequest) {
   const auth = await requireCapability("client:read");
   if (auth instanceof Response) return auth;
+  // De synthese bespreekt elke klant van het bureau; client:read heeft ook een viewer met één
+  // klant. Zelfde regel als de policy op agency_analysis_output (migratie 118).
+  if (!auth.isPlatform && !zietHeleBureau(auth.role)) {
+    return Response.json({ error: "Onvoldoende rechten" }, { status: 403 });
+  }
   const admin = getSupabaseAdmin();
   if (!admin) return Response.json({ error: "SUPABASE_SERVICE_ROLE_KEY ontbreekt server-side" }, { status: 500 });
 
