@@ -8,7 +8,7 @@ Proef van 4 en 5 december 2026 op de demo-klant (demo-greentech). De vragen ware
 
 Op 6 december volgde een volledige demomaand, onder beide beleiden (zie "Een volledige demomaand").
 
-De proefbank kostte werkelijk **€ 6,45**, uit `llm_usage`. De maandmeting kostte € 5,70 (ook uit `llm_usage`), plus ~€ 0,78 aan vier losse naspeelaanroepen die niet in `llm_usage` staan. Samen ~€ 12,90, binnen het budget van € 25. De proefbank per model:
+De proefbank kostte werkelijk **€ 6,45**, uit `llm_usage`. De maandmeting kostte € 5,70 en de nameting van de reparatie € 0,69 (beide uit `llm_usage`), plus ~€ 0,78 aan vier losse naspeelaanroepen die niet in `llm_usage` staan. Samen ~€ 13,60, binnen het budget van € 25. De proefbank per model:
 
 | Model | Kosten |
 |---|---|
@@ -129,6 +129,7 @@ Op Vercel stopt een analyse-route bij 600 s; vetgedrukt komt daar overheen.
 
 - **Oorzaak.** Max_tokens was 10.000 zichtbaar plus 6.000 denkbudget. Nagespeeld met dezelfde prompt dacht het model 8.208, 11.257, 11.927 en 17.898 tokens. Het budget is voor dit model dus een richtwaarde.
 - **Reparatie.** Er is een `marge` van 24.000 bovenop het budget, alleen in max_tokens en niet in het denkbudget (`lib/analysis/model-registratie.ts`). Met 32.000 ruimte slaagden drie van drie naspeelaanroepen in 128 tot 182 s, voor $ 0,21 tot 0,28. Ruimte die niet gebruikt wordt, kost niets; het zwaarste geval met 40.000 kost ~$ 0,40.
+- **Van begin tot eind nagemeten** op een nieuwe build onder safety retention. Tweewekelijks LinkedIn duurde 323 s (was 833) en Microsoft 294 s (was 587), allebei zonder terugval. Stap 4 kostte € 0,27 en € 0,22, de hele run ~€ 0,35.
 - **Bewaakt door** `lib/analysis/__llm_router_test.ts`.
 
 **Overige uitkomsten**
