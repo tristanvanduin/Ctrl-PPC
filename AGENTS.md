@@ -528,6 +528,10 @@ Een nieuwe plek die een model aanroept, logt dus ook, met een test die de insert
 
 `.github/workflows/pr-poorten.yml` draait op elke pull request hygiene, datagrond, tsc, de tests en de
 detectorcontrole van de demo (`seed-demo-client.ts --check`).
-Niet de build (geheimen), niet de databasepoorten (echte database), niet de browserpoorten (server)
-en nog niet lint; dat staat in de samenvatting van elke run, zodat groen daar niet gelezen wordt als
-"alle poorten groen".
+Niet de build (geheimen), niet de databasepoorten (echte database), niet de browserpoorten (server);
+dat staat in de samenvatting van elke run, zodat groen daar niet gelezen wordt als "alle poorten groen".
+
+Lint draait als **ratel**: `node scripts/check-lint-ratchet.mjs` faalt op elke lintfout die er per
+bestand en regel bij komt ten opzichte van `scripts/lint-basislijn.json` (199 fouten op 6 december
+2026, vooral React-hooks-regels van Next 16). Los je fouten op, verlaag de lijst dan met `--bijwerken`;
+verhogen weigert het script. Hij zit niet in `scripts/gates.sh`: eslint over de hele code duurt minuten.

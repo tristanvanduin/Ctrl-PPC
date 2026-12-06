@@ -9,8 +9,9 @@
 #   - De databasepoorten (rpc, views, bureaugrens, rls, analyses): die werken op de echte database
 #     en maken daar gebruikers aan. Niet vanuit een pull request.
 #   - De browserpoorten (rookproef, cijfercontrole): die hebben een draaiende server nodig.
-#   - Lint: er staan nog ongeveer 175 fouten open. Een poort die vanaf de eerste dag rood is, leert
-#     mensen hem te negeren; hij komt erbij zodra die fouten weg zijn.
+# Lint draait sinds 6 december 2026 als ratel (scripts/check-lint-ratchet.mjs): de 199 bestaande
+# fouten staan in scripts/lint-basislijn.json, en elke fout die erbij komt (per bestand en regel)
+# maakt de run rood. Opgeloste fouten: de basislijn verlagen met --bijwerken.
 # Dat deze drie groepen hier niet draaien, staat in de samenvatting van elke run (laatste stap),
 # zodat groen hier niet gelezen wordt als "alle poorten groen".
 
@@ -48,6 +49,8 @@ jobs:
         run: timeout 300 node scripts/run-tests.mjs
       # Triggeren de demoscenario's hun detector nog? Raakt geen database. EXACT --check: zonder
       # dat argument gaat het script seeden (en faalt hier dan op ontbrekende sleutels).
+      - name: lint (geen nieuwe fouten)
+        run: timeout 600 node scripts/check-lint-ratchet.mjs
       - name: demo-scenarios
         run: timeout 120 npx --yes tsx scripts/demo/seed-demo-client.ts --check
       - name: niet gedraaid
@@ -58,5 +61,5 @@ jobs:
             echo "- build (heeft geheimen nodig): lokaal \`scripts/gates.sh code\`"
             echo "- databasepoorten: lokaal \`scripts/gates.sh database\`"
             echo "- rookproef en cijfercontrole (draaiende server): lokaal \`scripts/gates.sh browser\`"
-            echo "- lint (nog ongeveer 175 fouten open)"
+            echo "- lint toetst alleen op nieuwe fouten; de basislijn (scripts/lint-basislijn.json) staat nog open"
           } >> "$GITHUB_STEP_SUMMARY"
