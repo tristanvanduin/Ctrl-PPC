@@ -103,7 +103,7 @@ function useGoogleHealth(clientId: string, googleData: ClientHistoricalData | nu
   return { health, laadt: aan && (!googleData || !klaar) };
 }
 
-function OverzichtBovenkantRuw({ clientId, channel, kanalen, onKies, onBeoordeel, onNaarInstellingen, googleData, googleStaat, route, band, bandKlaar, demo, reserveerKaarten = false, bandZaad = null, taal = "omzet" }: {
+function OverzichtBovenkantRuw({ clientId, channel, kanalen, onKies, onBeoordeel, onNaarInstellingen, googleData, googleStaat, route, band, bandKlaar, demo, reserveerKaarten = false, bandZaad = null, taal = "omzet", metGrafiek = true, metLogboek = true }: {
   clientId: string;
   /** Wat er getoond wordt: een kanaal, of "blended" voor alle kanalen. */
   channel: Kanaalkeuze;
@@ -142,6 +142,13 @@ function OverzichtBovenkantRuw({ clientId, channel, kanalen, onKies, onBeoordeel
   bandZaad?: BandZaad | null;
   /** De kanaaltaal van de kerncijfers (lib/indeling/kanaaltaal.ts); weglaten is "omzet". */
   taal?: Kanaaltaal;
+  /**
+   * De blokken Verloop per maand en Logboek van de indeling van de klant (lib/indeling/catalogus.ts:
+   * in deze weergave staan ze in de kop). Weglaten is aan: de standaard. Zonder een van beide neemt
+   * de ander de volle breedte; zonder allebei staat de rij er niet.
+   */
+  metGrafiek?: boolean;
+  metLogboek?: boolean;
 }) {
   const periode = usePeriod();
   const lijst = useMemo(() => ALLE_KANALEN.filter((k) => (kanalen ?? []).includes(k)), [kanalen]);
@@ -382,6 +389,7 @@ function OverzichtBovenkantRuw({ clientId, channel, kanalen, onKies, onBeoordeel
 
   return (
     <div className="flex flex-col gap-2">
+      {/* blok-nieuw:kanaalkaarten */}
       {toonKaarten ? (
         <Kanaalkaarten kaarten={kaarten} gekozen={channel} onKies={onKies} opbouw={speel} opbouwAantal={aantal} />
       ) : reserveerKaarten ? (
@@ -390,7 +398,9 @@ function OverzichtBovenkantRuw({ clientId, channel, kanalen, onKies, onBeoordeel
       {/* 1 HOE GAAT HET: de statusregel, dan de kerncijfers. 2 WAAR ZIT HET: de bijdrage per kanaal of
           de trechter van het kanaal. Daarna 3 WAAROM: de grafiek en het logboek, en onder deze bovenkant
           gezondheid en pacing. 4 WAT NU staat onderaan de pagina (overzicht-wat-nu.tsx). */}
-      <div className={`space-y-2 ${speel ? "opbouw" : ""}`} style={stap(voor)}>
+      {/* blok-nieuw:kerncijfers */}
+      {/* Zonder de rij eronder is dit het laatste blok van de opbouw, en eindigt die hier. */}
+      <div className={`space-y-2 ${speel ? "opbouw" : ""}`} style={stap(voor)} onAnimationEnd={metGrafiek || metLogboek ? undefined : opEinde}>
         {lijst.length > 0 && <StatusRegel tekst={status} />}
         {dagPad ? (
           <DagKerncijfers cijfers={bandKlaar ? dagTelling.getoond : null} laden={!bandKlaar || dagTelling.laden} taal={taal} />
@@ -415,8 +425,11 @@ function OverzichtBovenkantRuw({ clientId, channel, kanalen, onKies, onBeoordeel
           schuifvak, dus een regel die openklapt verschuift niets onder dit blok. Het logboek doet
           één verzoek bij het laden en geen bij een wissel van kanaal of periode; `herlees` is de
           ronde van de blended route (na een sync). */}
+      {(metGrafiek || metLogboek) && (
       <div className={`grid items-start gap-2 lg:grid-cols-12 ${speel ? "opbouw" : ""}`} style={stap(voor + 1)} onAnimationEnd={opEinde}>
-        <div className="order-2 min-w-0 lg:order-1 lg:col-span-8">
+        {/* blok-nieuw:maandtrend */}
+        {metGrafiek && (
+        <div className={`order-2 min-w-0 lg:order-1 ${metLogboek ? "lg:col-span-8" : "lg:col-span-12"}`}>
           {vakkenPad ? (
             <OverzichtHoofdgrafiek maanden={dagVakken?.vakken ?? null} kanalen={grafiekKanalen} gekozen={gekozen} laden={grafiekLaadt}
               korrel={dagVakken?.korrel} totalen={dagVakken?.totalen} vergelijking={dagVakken?.vergelijking} venster={dagVakken?.venster} />
@@ -424,10 +437,15 @@ function OverzichtBovenkantRuw({ clientId, channel, kanalen, onKies, onBeoordeel
             <OverzichtHoofdgrafiek maanden={maanden} kanalen={grafiekKanalen} gekozen={gekozen} laden={grafiekLaadt} />
           )}
         </div>
-        <div className="order-1 min-w-0 lg:order-2 lg:col-span-4">
+        )}
+        {/* blok-nieuw:logboek */}
+        {metLogboek && (
+        <div className={`order-1 min-w-0 lg:order-2 ${metGrafiek ? "lg:col-span-4" : "lg:col-span-12"}`}>
           <OverzichtLogboek clientId={clientId} channel={channel} kanalen={lijst} onKies={onKies} onBeoordeel={onBeoordeel} herlees={route.perKanaalTab} />
         </div>
+        )}
       </div>
+      )}
     </div>
   );
 }

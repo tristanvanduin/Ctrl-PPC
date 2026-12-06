@@ -61,7 +61,9 @@ const bureauRoute = readFileSync(join(wortel, "app/api/indeling/bureau/route.ts"
 const post = sjabloonRoute.slice(sjabloonRoute.indexOf("export async function POST"));
 check("POST toetst met weigeringVoorKeuzes", /weigeringVoorKeuzes\(user,/.test(post));
 check("   op het bureau uit accounts, niet uit de body", /from\("accounts"\)\.select\("client_id, agency_id"\)/.test(post));
-check("   en eist een gebruiker als de controle aan staat", /if \(authAfgedwongen\(\)\) \{\s*const user = await requireUser\(\);/.test(post));
+check("   en eist een gebruiker als de controle aan staat", /const user = authAfgedwongen\(\) \? await requireUser\(\) : null;\s*if \(user instanceof Response\) return user;/.test(post));
+check("   en toetst de rechten zodra er een gebruiker is", /if \(user\) \{\s*const weigering = weigeringVoorKeuzes\(user,/.test(post));
+check("   eigen blokken eisen het pakket (magEigenIndeling)", /magEigenIndeling\(/.test(post) && /GEEN_EIGEN_INDELING_TEKST/.test(post));
 check("GET toetst precies het ene klant-id", /vereisKlantToegangUitBody\(request, "client:read", clientId\)/.test(sjabloonRoute));
 check("de lijstroute toetst het bureau", /magBureauIndelen\(user, agencyId\)/.test(bureauRoute) && /canAccessClient\(user\.scope/.test(bureauRoute));
 check("de poortwachter eist settings:write voor het opslaan", capabilityForApi("/api/indeling/sjabloon", "POST") === "settings:write");

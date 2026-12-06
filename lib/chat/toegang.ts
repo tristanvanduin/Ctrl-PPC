@@ -52,6 +52,22 @@ export function magChatten(licentie: string | null | undefined): boolean {
   return heeftTenminste(licentie, "growth");
 }
 
+/**
+ * Mag dit bureau een EIGEN dashboardindeling maken: blokken aan en uit, slepen, een metric per blok,
+ * "niet voor klant" (ontwerp dashboard-indelingen, sectie 6)?
+ *
+ * Een sjabloon kiezen valt hier NIET onder: dat kan iedereen met settings:write, ook op basis. Deze
+ * grens geldt alleen als er blokken worden opgeslagen. Hier en niet in lib/indeling, omdat de
+ * pakketgrenzen op één plek horen te staan: naast de chat, met dezelfde rangregel. De route toetst
+ * hem zelf (app/api/indeling/sjabloon); een verborgen knop is geen slot.
+ */
+export function magEigenIndeling(licentie: string | null | undefined): boolean {
+  return heeftTenminste(licentie, "growth");
+}
+
+export const GEEN_EIGEN_INDELING_TEKST =
+  "Een eigen indeling hoort bij Growth en hoger. Een sjabloon kiezen kan altijd.";
+
 /** Nette uitleg voor wie niet mag. Wordt zowel in de UI als in het API-antwoord gebruikt. */
 export const GEEN_LICENTIE_TEKST =
   "De spar-assistent hoort bij Growth en hoger. Neem contact op om je bureau te upgraden.";

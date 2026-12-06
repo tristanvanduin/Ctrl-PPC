@@ -47,7 +47,9 @@ const doc = { ...knoop(9), activeElement: null, cookie: "", createElement: () =>
 const opslag = new Map<string, string>();
 const localStorage = { getItem: (k: string) => opslag.get(k) ?? null, setItem: (k: string, v: string) => { opslag.set(k, v); }, removeItem: (k: string) => { opslag.delete(k); } };
 Object.assign(globalThis, {
-  window: { document: doc, addEventListener: noop, removeEventListener: noop, getSelection: () => null, HTMLIFrameElement: class {}, localStorage },
+  // navigator: Next's error-grens (OnderdeelGrens, via de renderer van de indelingen in
+  // CrossChannelView) leest bij het laden window.navigator.userAgent.
+  window: { document: doc, addEventListener: noop, removeEventListener: noop, getSelection: () => null, HTMLIFrameElement: class {}, localStorage, navigator: { userAgent: "" } },
   document: doc,
   localStorage,
 });

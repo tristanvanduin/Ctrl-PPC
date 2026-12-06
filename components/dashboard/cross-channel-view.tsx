@@ -1,7 +1,16 @@
 "use client";
 
-import { useState, useMemo, memo } from "react";
+import { useState, useMemo, memo, type ReactNode } from "react";
 import { CalendarClock, Info, Layers, Loader2, Target, TrendingUp } from "lucide-react";
+import { IndelingRaster, type BlokTekening } from "./indeling-raster";
+import { OverzichtWatNu } from "./overzicht-wat-nu";
+import { OverzichtLogboek } from "./overzicht-logboek";
+import { CampaignsPerChannel } from "./campaigns-per-channel";
+import { CreativePerformance } from "./creative-performance";
+import { ChannelBleedersTable } from "./channel-bleeders-table";
+import { isBlokId, type BlokContext, type RasterBlokId } from "@/lib/indeling/catalogus";
+import { useJaardoelBereik } from "@/lib/client-data-provider";
+import { KANAAL_NAAM, type Kanaalkeuze } from "@/lib/kanalen/beschikbaar";
 import { GroupedMonthlyBars } from "./monthly-trend-chart";
 import { CampaignTypeSplit } from "./campaign-type-split";
 import { blendedReliability } from "@/lib/cross-channel/measurement-reliability";
@@ -75,7 +84,12 @@ function fmt(n: number | null): string {
   return new Intl.NumberFormat("nl-NL", { maximumFractionDigits: 0 }).format(n);
 }
 
-function CrossChannelViewRuw({ clientId, kanalen = [], edition, nieuw = false, alleenTabel = false, googleData = null }: {
+/** Vaste lege functies als standaard: dit component staat in memo. */
+const GEEN_KEUZE = () => {};
+const NAAR_NERGENS = () => {};
+
+function CrossChannelViewRuw({ clientId, kanalen = [], edition, nieuw = false, alleenTabel = false, googleData = null,
+  blokken = null, geoClone = null, onBeoordeel = NAAR_NERGENS, onKies = GEEN_KEUZE }: {
   clientId: string;
   kanalen?: Kanaal[];
   edition?: UpcomingEdition | null;
@@ -95,11 +109,28 @@ function CrossChannelViewRuw({ clientId, kanalen = [], edition, nieuw = false, a
    * kanaaltabel hier tonen (lib/overzicht/bron-verschil.ts); er wordt niets mee geteld.
    */
   googleData?: ClientHistoricalData | null;
+  /**
+   * De rasterblokken van de indeling van de klant, met komma's (components/dashboard/indeling-raster.tsx;
+   * fase 3 van de dashboard-indelingen). Null of leeg: de STANDAARD, en dan tekent dit tabblad
+   * precies wat het altijd tekende. Een tekst en geen lijst: dit component staat in memo, en een
+   * nieuwe lijst per render zou dat stil uitschakelen.
+   */
+  blokken?: string | null;
+  /** De beurs waarop gefilterd is; alleen het blok Campagnes leest hem (zoals op Campagnes). */
+  geoClone?: string | null;
+  /** Naar Bevindingen, voor Wat nu en het logboek in het raster. Een vaste functie (memo). */
+  onBeoordeel?: () => void;
+  /** Een kanaal kiezen vanuit het logboek in het raster. Een vaste functie (memo). */
+  onKies?: (keuze: Kanaalkeuze) => void;
 }) {
+  const rasterIds = useMemo(() => (blokken ? blokken.split(",").filter(isBlokId) : null), [blokken]);
   const [maandenOpen, toggleMaanden] = useRememberedOpen("cross-maanden", false);
   // Eén hook-aanroep voor beide geo-kaarten: de kaart en de cijfers eronder delen dezelfde
   // metric-keuze en dezelfde VS-drilldown. Twee aanroepen zouden twee losse states geven.
-  const geo = useGeoBreakdown({ clientId, channel: "blended", enabled: !alleenTabel });
+  // In een indeling zonder het blok Markten wordt de geo-route niet gelezen.
+  const geo = useGeoBreakdown({ clientId, channel: "blended", enabled: !alleenTabel && (rasterIds === null || rasterIds.includes("geo")) });
+  // Of er een jaardoel is ingevoerd: het blok Doel valt anders weg (een geschat doel is geen doel).
+  const doelBereik = useJaardoelBereik();
   // De blended historie voedt zowel de beurs-sectie als het jaaroverzicht. Eén hook, één forecast:
   // twee aanroepen zouden dezelfde route twee keer bevragen en twee keer dezelfde som uitrekenen.
   //
@@ -530,9 +561,13 @@ function CrossChannelViewRuw({ clientId, kanalen = [], edition, nieuw = false, a
   //
   // Alles leest dezelfde hook-aanroepen als hierboven: de herschikking kost geen verzoek, en een
   // wissel van kanaal of periode ook niet.
-  if (nieuw) {
-    return (
+  //
+  // Dit is de STANDAARDOPMAAK van de nieuwe weergave (sjabloon Standaard, lib/indeling/sjablonen.ts).
+  // De merktekens blok-nieuw:<id> zijn commentaar: ze staan niet in de DOM, en
+  // lib/indeling/__catalogus_sjablonen_test.ts legt hun volgorde naast STANDAARD_PER_WEERGAVE.
+  const standaardNieuw = () => (
       <div>
+        {/* blok-nieuw:geo */}
         {/* De markten bovenaan, zoals in de vertrouwde weergave (daar direct na gezondheid en pacing,
             voor de beurs). Bij GreenTech zijn de landen de beurzen: "waar zit het" is daar net zo
             goed een vraag per land als per kanaal. Op verzoek van de eigenaar weer hoog geplaatst;
@@ -552,6 +587,7 @@ function CrossChannelViewRuw({ clientId, kanalen = [], edition, nieuw = false, a
           />
         </div>
 
+        {/* blok-nieuw:beursweken */}
         {blendedForecast && edition && (
           <Sectie
             icoon={<CalendarClock className="w-4.5 h-4.5 text-brand-blue-ink" />}
@@ -570,7 +606,9 @@ function CrossChannelViewRuw({ clientId, kanalen = [], edition, nieuw = false, a
           {/* `items-start`: de twee kaarten rekken elkaar niet op. Klapt de onderbouwing van Health
               open, dan groeit alleen die kaart. */}
           <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-2">
+            {/* blok-nieuw:gezondheid */}
             <KanaalHealthRanking clientId={clientId} kanalen={kanalen} onderbouwingAchterKlik />
+            {/* blok-nieuw:verdeling */}
             {rows && rows.length > 0 && (
               chartMonths.length === 0 ? legePeriode : (
                 // De ringen achter een knop, met de verdeling van de kosten als één regel open: dezelfde
@@ -582,6 +620,8 @@ function CrossChannelViewRuw({ clientId, kanalen = [], edition, nieuw = false, a
             )}
           </div>
 
+          {/* blok-nieuw:pacing */}
+          {/* blok-nieuw:jaarprognose */}
           {blendedForecast && (
             <PacingJaaroverzicht
               data={blendedForecast.data}
@@ -601,6 +641,7 @@ function CrossChannelViewRuw({ clientId, kanalen = [], edition, nieuw = false, a
               bovenaan, en daarin komt Google live uit de Google-route; de ring en deze tabel lezen
               de gesynchroniseerde database. Lopen die twee uiteen, dan staat dat hier open, met
               beide bedragen, en niet pas achter de knop. */}
+          {/* blok-nieuw:kanaaltotalen */}
           {kanalen.length > 1 && (
             <section aria-label="Kanaaltotalen als tabel" className="overflow-hidden rounded-xl border border-border bg-card shadow-sm">
               <div className="flex flex-wrap items-center gap-2 px-5 py-3">
@@ -622,10 +663,10 @@ function CrossChannelViewRuw({ clientId, kanalen = [], edition, nieuw = false, a
 
         </Sectie>
       </div>
-    );
-  }
+  );
 
-  return (
+  // De STANDAARDOPMAAK van de vertrouwde weergave, met de merktekens blok-oud:<id> (zie hierboven).
+  const standaardOud = () => (
     <div>
       {/* ÉÉN KOP VOOR DE BLOKKEN MET EEN VAST VENSTER (bouwplan fase 2). Hier stonden vier secties
           door elkaar: "Markten" (met Account Health en Pacing erin), "Prestaties richting de
@@ -672,6 +713,7 @@ function CrossChannelViewRuw({ clientId, kanalen = [], edition, nieuw = false, a
             de volledige redenering achter de 1800px-grens. */}
         <div className="grid grid-cols-1 gap-4 min-[1800px]:grid-cols-2 min-[1800px]:items-stretch">
           <div className="flex flex-col gap-4">
+            {/* blok-oud:gezondheid */}
             <KanaalHealthRanking clientId={clientId} kanalen={kanalen} />
             {/* De opvanger van deze kolom. Pacing hoort hier ook inhoudelijk: de rangschikking
                 zegt hoe gezond elk kanaal is, pacing zegt of het geheel op tempo ligt. Gevoed uit
@@ -679,10 +721,12 @@ function CrossChannelViewRuw({ clientId, kanalen = [], edition, nieuw = false, a
                 blended_account_monthly: anders konden de twee blokken over hetzelfde jaar
                 verschillende getallen tonen (andere conversieselectie, wees-rollups, geen
                 Microsoft). */}
+            {/* blok-oud:pacing */}
             <div className="flex flex-1 flex-col">
               <BlendedPacing perKanaal={blended.perKanaal} dataStand={blended.dataStand} />
             </div>
           </div>
+          {/* blok-oud:geo */}
           <div className="flex flex-1 flex-col">
             <GeoMapCard state={geo} channel="blended" verdieping={<GeoRanglijstInKaart state={geo} />} />
           </div>
@@ -699,6 +743,7 @@ function CrossChannelViewRuw({ clientId, kanalen = [], edition, nieuw = false, a
             neemt; useBlendedClientData levert exact dezelfde twee vormen over Google, Meta,
             LinkedIn en Microsoft samen, inclusief hetzelfde jaardoel-mechanisme (vorig jaar plus
             groei zolang er niets is ingevoerd, zie lib/analysis/standaard-jaardoel.ts). */}
+        {/* blok-oud:beursweken */}
         {blendedForecast && edition && (
           <>
             <Deelkop
@@ -728,11 +773,13 @@ function CrossChannelViewRuw({ clientId, kanalen = [], edition, nieuw = false, a
               attributievenster: een bovengrens, geen exacte telling.
               {jaarUitgesloten && ` ${jaarUitgesloten}`}
             </p>
+            {/* blok-oud:doel */}
             <MetricCardsView
               forecast={blendedForecast.forecast}
               selected={jaaroverzichtMetric}
               onSelect={setJaaroverzichtMetric}
             />
+            {/* blok-oud:jaarprognose */}
             <PerformanceChartView
               reeks="blended"
               clientData={blendedForecast.data}
@@ -774,6 +821,7 @@ function CrossChannelViewRuw({ clientId, kanalen = [], edition, nieuw = false, a
               verzet leest als een fout, niet als een antwoord. */}
           {chartMonths.length === 0 ? legePeriode : (
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-3 lg:items-stretch">
+              {/* blok-oud:maandtrend */}
               <div className="lg:col-span-2">
                 <GroupedMonthlyBars
                   title="Spend per kanaal per maand"
@@ -784,6 +832,7 @@ function CrossChannelViewRuw({ clientId, kanalen = [], edition, nieuw = false, a
                   groeit
                 />
               </div>
+              {/* blok-oud:verdeling */}
               <CampaignTypeSplit clientId={clientId} toon={["kanaal"]} kanaalRijen={rows} />
             </div>
           )}
@@ -798,6 +847,7 @@ function CrossChannelViewRuw({ clientId, kanalen = [], edition, nieuw = false, a
           even bij het openen, als de kanalen nog niet bekend zijn. Zonder deze voorwaarde zou
           daar dan een halve tel "nog geen cross-channel data" staan voor een klant die vier
           kanalen heeft. De secties hierboven verschijnen op dezelfde manier pas met hun data. */}
+      {/* blok-oud:kanaaltotalen */}
       {kanalen.length > 1 && (
       <Sectie
         icoon={<Layers className="w-4.5 h-4.5 text-brand-blue-ink" />}
@@ -829,6 +879,89 @@ function CrossChannelViewRuw({ clientId, kanalen = [], edition, nieuw = false, a
       )}
     </div>
   );
+
+  // ── EEN ANDERE INDELING DAN DE STANDAARD (dashboard-indelingen fase 3) ──────────────────────────
+  //
+  // Dezelfde onderdelen, uit dezelfde hook-aanroepen hierboven, elk als één blok in het raster
+  // (components/dashboard/indeling-raster.tsx). Wat een blok niet heeft, valt daar weg op de
+  // voorwaarde uit de catalogus; hier staat alleen hoe het getekend wordt. De vormen volgen de
+  // nieuwe weergave (compact, onderbouwing achter een klik), ook met de schakelaar uit: een sjabloon
+  // is een keuze voor de klant, en twee versies van hetzelfde sjabloon waren twee keer zoveel om
+  // na te lopen in de rookproef en de kaartoverloop.
+  const context: BlokContext = {
+    kanalen,
+    maandRijen: !!rows && rows.length > 0,
+    jaarData: !!blendedForecast,
+    aankomendeBeurs: !!edition,
+    doelIngevoerd: doelBereik?.doelIngevoerd === true,
+  };
+  // Een blok per kanaal onder elkaar, onder één kop met zijn vaste venster: de onderdelen zelf
+  // noemen hun venster alleen in een zin, en op het Overzicht draagt elk blok een Vensterlabel.
+  const perKanaal = (titel: string, venster: string, lijst: readonly Kanaal[], teken: (k: Kanaal) => ReactNode) => (
+    <Sectie eerste icoon={<Layers className="w-4.5 h-4.5 text-brand-blue-ink" />} titel={titel}
+      actie={<Vensterlabel soort="vast" venster={venster} />}>
+      {lijst.filter((k) => kanalen.includes(k)).map((k) => (
+        <div key={k}>
+          <p className="mb-2 text-meta font-semibold text-brand-gray">{KANAAL_NAAM[k]}</p>
+          {teken(k)}
+        </div>
+      ))}
+    </Sectie>
+  );
+  const teken: Record<RasterBlokId, BlokTekening> = {
+    // Een periode zonder rijen: de zin dat hij leeg is, zoals in de standaardopmaak, geen lege grafiek.
+    maandtrend: () => (chartMonths.length === 0 ? legePeriode : (
+      <GroupedMonthlyBars title="Spend per kanaal per maand" venster={<Vensterlabel soort="periode" />}
+        months={chartMonths} series={chartSeries} data={chartData} groeit />
+    )),
+    kanaaltotalen: () => (
+      <section aria-label="Kanaaltotalen" className="overflow-hidden rounded-xl border border-border bg-card shadow-sm">
+        <div className="flex flex-wrap items-center gap-2 px-5 pt-3">
+          <Layers className="h-4 w-4 text-brand-blue-ink" aria-hidden />
+          <h3 className="text-title font-semibold text-brand-gray">Kanaaltotalen</h3>
+          <Vensterlabel soort="periode" />
+        </div>
+        {tabelMetVoorbehoud()}
+      </section>
+    ),
+    verdeling: () => (chartMonths.length === 0 ? legePeriode : (
+      <CampaignTypeSplit clientId={clientId} toon={["kanaal"]} kanaalRijen={rows ?? []} samenvatten />
+    )),
+    doel: () => blendedForecast && (
+      <Sectie eerste icoon={<Target className="w-4.5 h-4.5 text-brand-blue-ink" />} titel="Doel en voortgang"
+        bijschrift="Jaardoel tegen de prognose, over alle kanalen samen" actie={<Vensterlabel soort="jaar" jaar={blendedForecast.data.currentYear} />}>
+        <MetricCardsView forecast={blendedForecast.forecast} selected={jaaroverzichtMetric} onSelect={setJaaroverzichtMetric} />
+      </Sectie>
+    ),
+    pacing: () => <BlendedPacing perKanaal={blended.perKanaal} dataStand={blended.dataStand} />,
+    jaarprognose: () => blendedForecast && (
+      <Sectie eerste icoon={<TrendingUp className="w-4.5 h-4.5 text-brand-blue-ink" />} titel="Jaarprognose"
+        bijschrift={`De som over de kanalen, elk met zijn eigen attributievenster: een bovengrens.${jaarUitgesloten ? ` ${jaarUitgesloten}` : ""}`}>
+        <PerformanceChartView reeks="blended" clientData={blendedForecast.data} forecast={blendedForecast.forecast}
+          metric={jaaroverzichtMetric} onMetricChange={setJaaroverzichtMetric} />
+      </Sectie>
+    ),
+    campagnes: () => <CampaignsPerChannel clientId={clientId} geoClone={geoClone} nieuw={nieuw} />,
+    geo: () => (
+      <GeoMapCard state={geo} channel="blended" naast={<GeoRanglijstInKaart state={geo} naast />}
+        voet={<GeoTabelLade state={geo} toelichting={kanalen.includes("microsoft") ? MICROSOFT_UITLEG : undefined} />}
+        vensterToevoeging={kanalen.includes("microsoft") ? "zonder Microsoft" : undefined}
+        vensterUitleg={kanalen.includes("microsoft") ? MICROSOFT_UITLEG : undefined} />
+    ),
+    beursweken: () => blendedForecast && edition && (
+      <Sectie eerste icoon={<CalendarClock className="w-4.5 h-4.5 text-brand-blue-ink" />} titel="Prestaties richting de beurs"
+        bijschrift={`Per week: hoeveel weken zijn we van ${edition.eventName} en lopen we op schema?`}>
+        <FairWeeksView data={blendedForecast.data} forecast={blendedForecast.forecast} edition={edition} compact />
+      </Sectie>
+    ),
+    creatives: () => perKanaal("Beste advertenties", "laatste 180 dagen", ["google", "meta", "linkedin"], (k) => <CreativePerformance clientId={clientId} channel={k as "google" | "meta" | "linkedin"} />),
+    weglekken: () => perKanaal("Waar het weglekt", "laatste 28 dagen", ["meta", "linkedin", "microsoft"], (k) => <ChannelBleedersTable clientId={clientId} channel={k as "meta" | "linkedin" | "microsoft"} geoClone={geoClone} />),
+    gezondheid: () => <KanaalHealthRanking clientId={clientId} kanalen={kanalen} onderbouwingAchterKlik />,
+    watnu: () => <OverzichtWatNu clientId={clientId} channel="blended" onBeoordeel={onBeoordeel} herlees={blended.perKanaalTab} />,
+    logboek: () => <OverzichtLogboek clientId={clientId} channel="blended" kanalen={kanalen} onKies={onKies} onBeoordeel={onBeoordeel} herlees={blended.perKanaalTab} />,
+  };
+
+  return <IndelingRaster blokken={rasterIds} context={context} teken={teken} standaard={nieuw ? standaardNieuw : standaardOud} />;
 }
 
 // In memo: een kanaal- of periodewissel rendert ClientDashboard twee keer (de dringende render van

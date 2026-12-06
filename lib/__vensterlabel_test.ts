@@ -157,6 +157,9 @@ const GELABELD: Record<string, string> = {
   CampaignTypeSplit: "campaign-type-split.tsx",
   MonthlyTrendLine: "monthly-trend-line.tsx",
   MonthlyTrendBars: "monthly-trend-bars.tsx",
+  // De blokken van een andere indeling dan de standaard (dashboard-indelingen fase 3).
+  CampaignsPerChannel: "campaigns-per-channel.tsx",
+  OverzichtLogboek: "overzicht-logboek.tsx",
 };
 const ZONDER: Record<string, string> = {
   Sectie: "de sectie zelf", Deelkop: "een kop binnen een sectie", Vensterlabel: "het label",
@@ -176,6 +179,11 @@ const ZONDER: Record<string, string> = {
   CollapsiblePanel: "een uitklapblok ('Detail op aanvraag'); wat erin staat draagt zijn eigen label",
   LadeInhoud: "het vlak binnen een uitklapblok",
   Uitklap: "een knop in de voet van een kaart die zijn label al draagt (de ringen onder 'Spend per kanaal')",
+  // Dashboard-indelingen fase 3: het raster en de blokken die hun venster van de kop erboven krijgen.
+  IndelingRaster: "het raster zelf; elk blok erin staat hier apart",
+  CreativePerformance: "onder de kop 'Beste advertenties' met het label laatste 180 dagen (perKanaal)",
+  ChannelBleedersTable: "onder de kop 'Waar het weglekt' met het label laatste 28 dagen (perKanaal)",
+  OverzichtWatNu: "open voorstellen en to-do's: de stand van nu, geen cijfers over een venster",
 };
 const ICOON = /^(Calendar|CalendarClock|Target|Globe|LayoutGrid|TrendingUp|Sparkles|AlertTriangle|Users|Gauge|SearchIcon|Search|Megaphone|Briefcase|PieChart|Info|Layers|Loader2)$/;
 

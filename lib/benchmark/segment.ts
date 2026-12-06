@@ -106,6 +106,21 @@ export function nicheLabel(waarde: string | null | undefined): string | null {
   return NICHE_INDEX.get(waarde)?.label ?? waarde;
 }
 
+/**
+ * De niche uit de vaste lijst, ook als hij in een andere schrijfwijze is opgeslagen. Het
+ * instellingenscherm bewaart de niche door normaliseerNiche heen ("diensten-lokaal", met een
+ * streepje), de vaste lijst schrijft hem met een liggend streepje ("diensten_lokaal"). Een
+ * rechtstreekse vergelijking vond zo geen enkele niche van twee woorden terug: op 6 december 2026
+ * vielen "diensten-lokaal", "retail-lokaal", "zorg-overig" en "zakelijke-diensten" daardoor buiten
+ * elke regel van het sjabloonvoorstel. Beide kanten door dezelfde normalisatie, dan is het één
+ * vergelijking.
+ */
+export function vindNiche(ruw: string | null | undefined): NicheOptie | null {
+  const n = normaliseerNiche(ruw);
+  if (!n) return null;
+  return NICHES.find((o) => normaliseerNiche(o.waarde) === n) ?? null;
+}
+
 /** De niches gegroepeerd, in de volgorde waarin de groepen voorkomen. Voor de keuzelijst. */
 export function nichesPerGroep(): Array<{ groep: string; opties: NicheOptie[] }> {
   const uit: Array<{ groep: string; opties: NicheOptie[] }> = [];

@@ -1,0 +1,63 @@
+// De browserpoorten en de indelingen: de rookproef en de kaartoverloop openen elk sjabloon, en de
+// cijfercontrole opent elke klantpagina met ?indeling=standaard. Die scripts zijn .mjs en kunnen
+// lib/indeling niet laden; hier wordt hun kopie naast de echte lijsten gelegd.
+// Draaien: tsx --tsconfig ./tsconfig.json lib/indeling/__indeling_poorten_test.ts
+
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { SJABLOON_IDS } from "../benchmark/sjabloon-voorstel";
+import { MAX_BLOKKEN, rasterBlokken, verwachtKerncijfer, BLOK_IDS } from "./catalogus";
+import { blokkenVanIndeling } from "./sjablonen";
+import { indelingUitUrl } from "./indeling-url";
+
+let passed = 0, failed = 0;
+function check(label: string, cond: boolean, detail = ""): void {
+  if (cond) passed += 1;
+  else { failed += 1; console.error(`  FAIL  ${label}  ${detail}`); }
+}
+const bron = (pad: string) => readFileSync(join(__dirname, "..", "..", pad), "utf8");
+
+async function main(): Promise<void> {
+  const { INDELING_PROEFPAGINAS } = (await import("../../scripts/indeling-proefpaginas.mjs")) as {
+    INDELING_PROEFPAGINAS: Array<[string, string, boolean]>;
+  };
+
+  console.log("de proefpagina's van de rookproef en de kaartoverloop");
+  const sjablonen = INDELING_PROEFPAGINAS.map(([, w]) => w).filter((w) => w.startsWith("sjabloon:")).map((w) => w.slice(9));
+  check("elk sjabloon behalve Standaard als sjabloon:<naam>, en Standaard als standaard",
+    JSON.stringify(sjablonen) === JSON.stringify(SJABLOON_IDS.filter((s) => s !== "standaard")) && INDELING_PROEFPAGINAS.some(([, w]) => w === "standaard"), sjablonen.join(","));
+  for (const [naam, waarde, kerncijfer] of INDELING_PROEFPAGINAS) {
+    const i = indelingUitUrl(waarde);
+    check(`${naam}: ?indeling=${waarde} is geldig`, i !== null);
+    if (!i) continue;
+    for (const w of ["oud", "nieuw"] as const) {
+      check(`${naam} (${w}): de verwachting "kerncijfer" komt uit de catalogus`, kerncijfer === verwachtKerncijfer(blokkenVanIndeling(i, w)));
+    }
+    if (waarde.startsWith("blokken:")) check(`${naam}: precies het maximum van ${MAX_BLOKKEN} blokken`, (i.blokken ?? []).length === MAX_BLOKKEN);
+  }
+  {
+    // Samen dekken de twee lijsten van twaalf elk rasterblok, in elke weergave waar het in het raster kan.
+    const blokken = INDELING_PROEFPAGINAS.filter(([, w]) => w.startsWith("blokken:")).flatMap(([, w]) => indelingUitUrl(w)?.blokken ?? []);
+    for (const w of ["oud", "nieuw"] as const) {
+      const mist = rasterBlokken(BLOK_IDS, w).filter((id) => !blokken.includes(id));
+      check(`elk rasterblok van de ${w === "oud" ? "vertrouwde" : "nieuwe"} weergave staat in een proefindeling`, mist.length === 0, mist.join(","));
+    }
+  }
+  check("de rookproef opent ze, in beide weergaven", /import \{ INDELING_PROEFPAGINAS \} from "\.\/indeling-proefpaginas\.mjs"/.test(bron("scripts/rookproef.mjs"))
+    && /for \(const \[naam, waarde, kc\] of INDELING_PROEFPAGINAS\)/.test(bron("scripts/rookproef.mjs")));
+  check("de kaartoverloop opent ze", /INDELING_PROEFPAGINAS\.map/.test(bron("scripts/check-kaartoverloop.mjs")));
+
+  console.log("de cijfercontrole leest de standaard");
+  {
+    const s = bron("scripts/check-cijfers-gelijk.mjs");
+    check("INDELING is ?indeling=standaard", /export const INDELING = "indeling=standaard";/.test(s));
+    const adressen = [...s.matchAll(/`\$\{BASIS\}\/client\/\$\{KLANT\}\?[^`]*`/g)].map((m) => m[0]);
+    check("er zijn klantadressen", adressen.length >= 2, String(adressen.length));
+    check("elk klantadres draagt de standaardindeling", adressen.every((a) => a.includes("${INDELING}")), adressen.filter((a) => !a.includes("${INDELING}")).join(" | "));
+  }
+}
+
+main().catch((e) => check("draait", false, String(e))).finally(() => {
+  console.log(`\n${passed} geslaagd, ${failed} gefaald`);
+  if (failed > 0) process.exit(1);
+});

@@ -1,7 +1,7 @@
 // Het licentieslot. Deterministisch, geen IO.
 // Draaien: npx tsx lib/chat/__toegang_test.ts
 
-import { magChatten, normaliseerLicentie, heeftTenminste, LICENTIES } from "./toegang";
+import { magChatten, magEigenIndeling, normaliseerLicentie, heeftTenminste, LICENTIES } from "./toegang";
 
 let passed = 0, failed = 0;
 function check(label: string, cond: boolean, detail = ""): void {
@@ -58,6 +58,14 @@ check("het vervallen 'premium' normaliseert naar basis, niet naar growth",
 for (const l of LICENTIES) {
   check(`${l} overleeft normalisatie`, normaliseerLicentie(l) === l);
 }
+
+// Een eigen dashboardindeling: Growth en hoger, net als de chat; onbekend zakt naar basis.
+check("basis mag geen eigen indeling", !magEigenIndeling("basis"));
+check("core mag geen eigen indeling", !magEigenIndeling("core"));
+check("growth mag een eigen indeling", magEigenIndeling("growth"));
+check("enterprise mag een eigen indeling", magEigenIndeling("enterprise"));
+check("onbekend of leeg mag geen eigen indeling", !magEigenIndeling("premium") && !magEigenIndeling(null) && !magEigenIndeling(""));
+check("dezelfde grens als de chat, voor elke licentie", LICENTIES.every((l) => magEigenIndeling(l) === magChatten(l)));
 
 console.log(`\n${passed} geslaagd, ${failed} gefaald`);
 if (failed > 0) process.exit(1);

@@ -5,14 +5,17 @@ import { requireUser, vereisKlantToegangUitBody } from "@/lib/auth/server";
 import { authAfgedwongen } from "@/lib/auth/afdwingen";
 import { magBureau } from "@/lib/auth/bureaugrens";
 import { isSjabloonId, telPerSjabloon, type SjabloonId } from "@/lib/benchmark/sjabloon-voorstel";
-import { leesKeuzes, schrijfKeuzes } from "@/lib/indeling/keuze-opslag";
+import { leesBureaustandaarden, leesKeuzes, schrijfKeuzes, type TeSchrijven } from "@/lib/indeling/keuze-opslag";
 import { weigeringVoorKeuzes } from "@/lib/indeling/rechten";
+import { valideerIndeling } from "@/lib/indeling/valideer";
+import { magEigenIndeling, GEEN_EIGEN_INDELING_TEKST } from "@/lib/chat/toegang";
 
 /**
- * Het gekozen dashboardsjabloon per klant (fase 1 en 2 van de dashboard-indelingen).
+ * Het gekozen dashboardsjabloon per klant (fase 1 tot en met 3 van de dashboard-indelingen).
  *
- *   GET  ?client_id=<id>                    de keuze van één klant, of null.
- *   POST { keuzes: [{ clientId, sjabloon }], proef? }
+ *   GET  ?client_id=<id>                    de keuze van één klant (of null) en de bureaustandaard
+ *                                           van zijn bureau (of null; bestaat pas met migratie 119).
+ *   POST { keuzes: [{ clientId, sjabloon, blokken? }], proef? }
  *        Eén klant (de voorstelbalk op het Overzicht) of veel (de bulklijst in het beheer): het is
  *        dezelfde handeling, dus dezelfde route en dezelfde toets. Met `proef: true` schrijft hij
  *        niets en geeft hij de telling terug van wat er zou komen te staan.
@@ -26,8 +29,14 @@ import { weigeringVoorKeuzes } from "@/lib/indeling/rechten";
  *         Eén klant buiten bereik weigert de hele aanvraag.
  * Staat de controle uit (O1_AUTH_ENFORCED=false buiten Vercel), dan laat hij door, zoals elke route.
  *
- * OPSLAG. app_settings, één rij per klant; zie lib/indeling/keuze-opslag.ts waarom daar en wat dat
- * kost. Zonder service-rol (lokaal zonder sleutels) geeft GET "geen keuze" met een 200: de
+ * EIGEN BLOKKEN (fase 4, nog geen scherm). Een keuze met `blokken` gaat door de validator
+ * (lib/indeling/valideer.ts) en eist het pakket: magEigenIndeling voor het bureau van ELKE klant in de
+ * aanvraag (agencies.licentie). Een sjabloon kiezen zonder blokken blijft voor iedereen met
+ * settings:write. Ook met de toegangscontrole uit: het pakket is geen login-regel.
+ *
+ * OPSLAG. dashboard_indelingen (migratie 119) als die er is: een nieuwe versie per klant, alleen
+ * toevoegen. Zonder de tabel app_settings, één rij per klant, zoals in fase 1 en 2; bestaande keuzes
+ * daar blijven gelden. Zie lib/indeling/keuze-opslag.ts. Zonder service-rol (lokaal zonder sleutels) geeft GET "geen keuze" met een 200: de
  * voorstelbalk hoort dan gewoon het voorstel te tonen, en een 500 bij elke paginalaad zou de
  * rookproef rood maken om iets wat niet aan de pagina ligt.
  */
@@ -40,10 +49,19 @@ export async function GET(request: NextRequest) {
   if (geweigerd) return geweigerd;
 
   const db = getSupabaseAdmin();
-  if (!db) return Response.json({ keuze: null, opslag: false });
+  if (!db) return Response.json({ keuze: null, bureaustandaard: null, opslag: false });
   const { keuzes, error } = await leesKeuzes(db, [clientId]);
   if (error) return Response.json({ error: `Keuze niet te lezen: ${error}` }, { status: 500 });
-  return Response.json({ keuze: keuzes.get(clientId) ?? null, opslag: true });
+  // De bureaustandaard van het bureau van deze klant. Een fout hier maakt de keuze niet onleesbaar:
+  // zonder standaard is het de productstandaard, wat er vóór fase 5 altijd stond.
+  const { data: acc } = await db.from("accounts").select("agency_id").eq("client_id", clientId).not("agency_id", "is", null).limit(1);
+  const bureau = (acc as Array<{ agency_id: unknown }> | null)?.[0]?.agency_id;
+  const standaard = bureau ? await leesBureaustandaarden(db, [String(bureau)]) : null;
+  return Response.json({
+    keuze: keuzes.get(clientId) ?? null,
+    bureaustandaard: standaard && !standaard.error ? (standaard.standaarden.get(String(bureau)) ?? null) : null,
+    opslag: true,
+  });
 }
 
 /** Meer klanten in één keer is geen bulklijst meer maar een vergissing. */
@@ -51,41 +69,54 @@ const MAX_KEUZES = 500;
 
 export async function POST(request: Request) {
   const body = (await request.json().catch(() => null)) as { keuzes?: unknown; proef?: unknown } | null;
-  const ruw = Array.isArray(body?.keuzes) ? (body!.keuzes as Array<{ clientId?: unknown; sjabloon?: unknown }>) : [];
+  const ruw = Array.isArray(body?.keuzes) ? (body!.keuzes as Array<{ clientId?: unknown; sjabloon?: unknown; blokken?: unknown }>) : [];
   if (ruw.length === 0) return Response.json({ error: "geen keuzes" }, { status: 400 });
   if (ruw.length > MAX_KEUZES) return Response.json({ error: `hooguit ${MAX_KEUZES} klanten per keer` }, { status: 400 });
-  const keuzes: Array<{ clientId: string; sjabloon: SjabloonId }> = [];
+  const keuzes: TeSchrijven[] = [];
   for (const k of ruw) {
     if (typeof k?.clientId !== "string" || !k.clientId.trim()) return Response.json({ error: "clientId ontbreekt in een keuze" }, { status: 400 });
     if (!isSjabloonId(k.sjabloon)) return Response.json({ error: `onbekend sjabloon: ${String(k.sjabloon)}` }, { status: 400 });
-    keuzes.push({ clientId: k.clientId.trim(), sjabloon: k.sjabloon });
+    const v = valideerIndeling({ sjabloon: k.sjabloon, blokken: k.blokken ?? null });
+    if (!v.ok) return Response.json({ error: v.fout }, { status: 400 });
+    keuzes.push({ clientId: k.clientId.trim(), sjabloon: k.sjabloon as SjabloonId, blokken: v.indeling.blokken });
   }
   // Dezelfde klant twee keer: de laatste telt, zoals bij een upsert. Zonder dit weigert de upsert
   // het hele verzoek ("cannot affect row a second time").
   const uniek = [...new Map(keuzes.map((k) => [k.clientId, k])).values()];
 
   const db = getSupabaseAdmin();
-  if (authAfgedwongen()) {
-    const user = await requireUser();
-    if (user instanceof Response) return user;
-    if (!db) return Response.json({ error: "Opslag niet ingericht (SUPABASE_SERVICE_ROLE_KEY ontbreekt)" }, { status: 503 });
-    // Het bureau per klant, met de service-rol: dat is de grens, dus niet uit iets wat de browser stuurt.
-    const { data, error } = await db.from("accounts").select("client_id, agency_id").in("client_id", uniek.map((k) => k.clientId));
-    if (error) return Response.json({ error: `Bureaus niet te lezen: ${error.message}` }, { status: 500 });
-    const bureauVan = new Map<string, string | null>();
-    for (const r of (data ?? []) as Array<{ client_id: unknown; agency_id: unknown }>) {
-      const id = String(r.client_id);
-      // Een klant met accounts in twee bureaus: alleen als ELK bureau van jou is. Het eerste dat
-      // niet van jou is, blijft staan en weigert.
-      const bureau = r.agency_id ? String(r.agency_id) : null;
-      if (!bureauVan.has(id) || magBureau(user, bureauVan.get(id))) bureauVan.set(id, bureau);
-    }
+  const user = authAfgedwongen() ? await requireUser() : null;
+  if (user instanceof Response) return user;
+  if (!db) return Response.json({ error: "Opslag niet ingericht (SUPABASE_SERVICE_ROLE_KEY ontbreekt)" }, { status: 503 });
+  // Het bureau per klant, met de service-rol: dat is de grens, dus niet uit iets wat de browser stuurt.
+  // Ook zonder toegangscontrole: de tabel slaat de keuze op onder dat bureau.
+  const { data, error } = await db.from("accounts").select("client_id, agency_id").in("client_id", uniek.map((k) => k.clientId));
+  if (error) return Response.json({ error: `Bureaus niet te lezen: ${error.message}` }, { status: 500 });
+  const bureauVan = new Map<string, string | null>();
+  for (const r of (data ?? []) as Array<{ client_id: unknown; agency_id: unknown }>) {
+    const id = String(r.client_id);
+    const bureau = r.agency_id ? String(r.agency_id) : null;
+    // Een klant met accounts in twee bureaus: alleen als ELK bureau van jou is. Het eerste dat
+    // niet van jou is, blijft staan en weigert. Zonder gebruiker: het eerste bureau dat er is.
+    if (!bureauVan.has(id) || (user ? magBureau(user, bureauVan.get(id)) : !bureauVan.get(id))) bureauVan.set(id, bureau);
+  }
+  if (user) {
     const weigering = weigeringVoorKeuzes(user, uniek.map((k) => k.clientId), bureauVan);
     if (weigering) return Response.json({ error: weigering.error }, { status: weigering.status });
     // Tweede slot, letterlijk hier zodat lib/__klanttoegang_routes_test.ts hem ziet: de scope per klant.
     if (uniek.some((k) => !canAccessClient(user.scope, k.clientId))) return Response.json({ error: "Onvoldoende rechten" }, { status: 403 });
   }
-  if (!db) return Response.json({ error: "Opslag niet ingericht (SUPABASE_SERVICE_ROLE_KEY ontbreekt)" }, { status: 503 });
+
+  // Eigen blokken: het pakket van het bureau van elke klant die ze krijgt (zie de kop).
+  const metBlokken = uniek.filter((k) => k.blokken && k.blokken.length > 0);
+  if (metBlokken.length > 0) {
+    const bureaus = [...new Set(metBlokken.map((k) => bureauVan.get(k.clientId) ?? ""))];
+    if (bureaus.includes("")) return Response.json({ error: "Een eigen indeling kan alleen bij een klant van een bureau" }, { status: 400 });
+    const { data: lic, error: licFout } = await db.from("agencies").select("id, licentie").in("id", bureaus);
+    if (licFout) return Response.json({ error: `Pakket niet te lezen: ${licFout.message}` }, { status: 500 });
+    const licentie = new Map(((lic ?? []) as Array<{ id: unknown; licentie: unknown }>).map((r) => [String(r.id), String(r.licentie ?? "")]));
+    if (bureaus.some((b) => !magEigenIndeling(licentie.get(b)))) return Response.json({ error: GEEN_EIGEN_INDELING_TEKST }, { status: 403 });
+  }
 
   if (body?.proef === true) {
     const { keuzes: huidig, error } = await leesKeuzes(db, uniek.map((k) => k.clientId));
@@ -94,7 +125,7 @@ export async function POST(request: Request) {
     return Response.json({ proef: true, aantal: uniek.length, gewijzigd, telling: telPerSjabloon(uniek.map((k) => k.sjabloon)) });
   }
 
-  const fout = await schrijfKeuzes(db, uniek);
+  const fout = await schrijfKeuzes(db, uniek, { bureauVan, door: user?.id ?? null });
   if (fout) return Response.json({ error: `Opslaan mislukt: ${fout}` }, { status: 500 });
   return Response.json({ opgeslagen: uniek.length });
 }

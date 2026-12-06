@@ -17,7 +17,8 @@
 
 import { sql } from "./supabase-sql.mjs";
 import { bouwVoorstelRijen, INSTELLING_KOLOMMEN, klantenUitAccounts, type MaandRij } from "../lib/indeling/voorstel-bronnen";
-import { KEUZE_VOORVOEGSEL, keuzeUitWaarde } from "../lib/indeling/keuze-opslag";
+import { INDELING_TAB, INDELING_TABEL, KEUZE_VOORVOEGSEL, keuzeUitWaarde, nieuwstePerSleutel, ontbreektTabel } from "../lib/indeling/keuze-opslag";
+import { isSjabloonId } from "../lib/benchmark/sjabloon-voorstel";
 import { beginTwaalfMaanden, SJABLOON_LABEL, telPerSjabloon, type SjabloonId, type VoorstelInstellingen } from "../lib/benchmark/sjabloon-voorstel";
 import { today } from "../lib/reporting-date";
 
@@ -39,11 +40,23 @@ async function main(): Promise<void> {
     Array<{ key: string; value: unknown }>,
   ];
 
+  // De keuzes uit dashboard_indelingen (migratie 119) gaan voor die uit app_settings, zoals in de app
+  // (lib/indeling/keuze-opslag.ts). Zonder de tabel alleen app_settings.
+  let tabelRijen: Array<{ client_id: string; versie: number; sjabloon: string }> = [];
+  try {
+    tabelRijen = (await sql(`select client_id, versie, sjabloon from ${INDELING_TABEL} where tab = '${INDELING_TAB}' and client_id is not null`)) as typeof tabelRijen;
+  } catch (e) {
+    if (!ontbreektTabel({ message: (e as Error).message })) throw e;
+  }
   const klanten = klantenUitAccounts(accounts);
   const keuzes = new Map<string, SjabloonId>();
+  for (const [id, r] of nieuwstePerSleutel(tabelRijen, (r) => String(r.client_id))) {
+    if (isSjabloonId(r.sjabloon)) keuzes.set(id, r.sjabloon);
+  }
   for (const r of keuzeRijen) {
     const k = keuzeUitWaarde(r.value);
-    if (k) keuzes.set(r.key.slice(KEUZE_VOORVOEGSEL.length), k.sjabloon);
+    const id = r.key.slice(KEUZE_VOORVOEGSEL.length);
+    if (k && !keuzes.has(id)) keuzes.set(id, k.sjabloon);
   }
   const rijen = bouwVoorstelRijen({
     klanten,

@@ -1,0 +1,109 @@
+// De sjablonen als lijsten blok-ids (ontwerp dashboard-indelingen, sectie 4 en 7).
+//
+// Code en geen database: de rookproef, de cijfercontrole en de tests openen een sjabloon zonder
+// sleutels, en een sjabloon dat in de database zou staan, kon per omgeving anders zijn.
+//
+// ── STANDAARD IS HET OVERZICHT VAN VANDAAG ──────────────────────────────────
+//
+// Het ontwerp schetste Standaard als "Kanaalkaarten, Kerncijfers, Verloop, Kanaaltotalen,
+// Verdeling, Doel, Wat nu", maar zei er ook bij: gelijk aan het huidige Overzicht, zodat de
+// cijfercontrole ongewijzigd blijft. Het tweede wint. Het Overzicht heeft vandaag twee
+// weergaven met een andere volgorde (de vertrouwde en de nieuwe, lib/weergave.ts), dus Standaard
+// heeft er ook twee. Ze staan hieronder in de volgorde waarin de bron ze tekent; dat legt
+// lib/indeling/__catalogus_sjablonen_test.ts naast de merktekens "blok:<id>" in de bron. Met
+// Standaard tekent de pagina zijn eigen, ongewijzigde opmaak (isStandaardOpmaak); de lijst zegt
+// alleen WAT er staat, zodat de editor en de validator het kennen.
+//
+// Wat welk blok werd:
+//   vertrouwde weergave
+//     kerncijfers   de KPI-band onder de kanaaltabs (PeriodSummary, kop)
+//     gezondheid    Account Health per kanaal (KanaalHealthRanking)
+//     pacing        de pacing van de lopende maand (BlendedPacing)
+//     geo           de wereldkaart met de ranglijst eronder (GeoMapCard, GeoRanglijstCard)
+//     beursweken    "Prestaties richting de beurs" (FairWeeksView)
+//     doel          de jaarkaarten van het Jaaroverzicht: doel tegen prognose per KPI (MetricCardsView)
+//     jaarprognose  de jaargrafiek van het Jaaroverzicht (PerformanceChartView)
+//     maandtrend    "Spend per kanaal per maand" (GroupedMonthlyBars)
+//     verdeling     de ringen per kanaal (CampaignTypeSplit)
+//     kanaaltotalen de tabel "Cross-channel (blended)" met de merktekens kanaaltotaal-*
+//   nieuwe weergave
+//     kanaalkaarten, kerncijfers, maandtrend, logboek   de bovenkant (OverzichtBovenkant, kop)
+//     geo           de wereldkaart met de ranglijst ernaast
+//     beursweken    "Prestaties richting de beurs", compact
+//     gezondheid    de ranking, onderbouwing achter een klik
+//     verdeling     de kostenverdeling in één regel, de ringen achter een klik
+//     pacing, jaarprognose   de ene kaart PacingJaaroverzicht
+//     kanaaltotalen de tabel achter "Toon als tabel"
+//     watnu         de open voorstellen en to-do's onderaan (OverzichtWatNu)
+
+import { isSjabloonId, type SjabloonId } from "@/lib/benchmark/sjabloon-voorstel";
+import type { BlokId, Weergave } from "./catalogus";
+
+export const STANDAARD_PER_WEERGAVE: Readonly<Record<Weergave, readonly BlokId[]>> = {
+  oud: ["kerncijfers", "gezondheid", "pacing", "geo", "beursweken", "doel", "jaarprognose", "maandtrend", "verdeling", "kanaaltotalen"],
+  nieuw: ["kanaalkaarten", "kerncijfers", "maandtrend", "logboek", "geo", "beursweken", "gezondheid", "verdeling", "pacing", "jaarprognose", "kanaaltotalen", "watnu"],
+};
+
+/** De andere sjablonen, in de volgorde van ontwerp sectie 4; dezelfde lijst in beide weergaven. */
+export const SJABLOON_BLOKKEN: Readonly<Record<Exclude<SjabloonId, "standaard">, readonly BlokId[]>> = {
+  ecommerce: ["kerncijfers", "maandtrend", "kanaalkaarten", "doel", "jaarprognose", "campagnes", "pacing"],
+  leadgen_b2b: ["kerncijfers", "kanaalkaarten", "doel", "pacing", "maandtrend", "campagnes", "weglekken"],
+  lokaal: ["kerncijfers", "maandtrend", "kanaalkaarten", "pacing", "campagnes", "watnu"],
+  beurs: ["kerncijfers", "beursweken", "pacing", "kanaalkaarten", "geo", "campagnes"],
+  // Geen tabellen, hooguit vijf blokken: de keuze voor het klantrapport en de directeur.
+  management: ["kerncijfers", "doel", "maandtrend", "verdeling", "jaarprognose"],
+};
+
+export function sjabloonBlokken(sjabloon: SjabloonId, weergave: Weergave): readonly BlokId[] {
+  return sjabloon === "standaard" ? STANDAARD_PER_WEERGAVE[weergave] : SJABLOON_BLOKKEN[sjabloon];
+}
+
+/**
+ * Een indeling: welk sjabloon, en of de blokken daarvan afwijken. `blokken` null = het sjabloon
+ * volgen (zoals de opslag het ook schrijft: alleen de keuze, geen kopie van de lijst, zodat een
+ * sjabloon dat later verandert ook bij die klant verandert).
+ */
+export interface DashboardIndeling {
+  sjabloon: SjabloonId;
+  blokken: readonly BlokId[] | null;
+}
+
+export const PRODUCTSTANDAARD: DashboardIndeling = { sjabloon: "standaard", blokken: null };
+
+/** Tekent de pagina zijn eigen, ongewijzigde opmaak? Alleen bij Standaard zonder eigen blokken. */
+export function isStandaardOpmaak(i: DashboardIndeling): boolean {
+  return i.sjabloon === "standaard" && i.blokken === null;
+}
+
+/** De blokken van een indeling in deze weergave. */
+export function blokkenVanIndeling(i: DashboardIndeling, weergave: Weergave): readonly BlokId[] {
+  return i.blokken ?? sjabloonBlokken(i.sjabloon, weergave);
+}
+
+export type IndelingBron = "url" | "keuze" | "bureau" | "product";
+
+/**
+ * Welke indeling het Overzicht toont: de adresbalk (lib/indeling/indeling-url.ts), dan de keuze van
+ * de klant, dan de bureaustandaard, dan de productstandaard.
+ *
+ * NIET het voorstel: een voorstel wordt pas een indeling na "Gebruiken". Wie de voorstelbalk ziet,
+ * ziet erboven nog het Overzicht van altijd; anders schoof het scherm om bij een regel die het
+ * bureau nooit bevestigde. Zolang de keuze laadt (undefined) is het de standaard: wat er altijd
+ * stond.
+ */
+export function kiesIndeling(p: {
+  url: DashboardIndeling | null;
+  keuze: DashboardIndeling | null | undefined;
+  bureau: DashboardIndeling | null | undefined;
+}): { indeling: DashboardIndeling; bron: IndelingBron } {
+  if (p.url) return { indeling: p.url, bron: "url" };
+  if (p.keuze) return { indeling: p.keuze, bron: "keuze" };
+  if (p.bureau) return { indeling: p.bureau, bron: "bureau" };
+  return { indeling: PRODUCTSTANDAARD, bron: "product" };
+}
+
+/** Alleen een sjabloon, zonder eigen blokken: wat fase 1 en 2 opslaan. */
+export function alsIndeling(sjabloon: SjabloonId | null | undefined): DashboardIndeling | null {
+  return sjabloon && isSjabloonId(sjabloon) ? { sjabloon, blokken: null } : null;
+}
+

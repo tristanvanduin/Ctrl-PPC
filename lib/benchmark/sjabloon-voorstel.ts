@@ -15,17 +15,30 @@
 //
 // ── DE VOLGORDE IS DE REGEL ─────────────────────────────────────────────────
 //
-// De eerste regel die raakt, wint (ontwerp sectie 4):
-//   1. de opgeslagen keuze van de klant;  2. de bureaustandaard;  3. Beurs;  4. E-commerce;
-//   5. Leadgen B2B;  6. Lokaal;  7. Standaard.
+// De eerste regel die raakt, wint (ontwerp sectie 4, met de twee bijstellingen van de eigenaar
+// van 6 december 2026):
+//   1. de opgeslagen keuze van de klant;  2. de bureaustandaard;  3. Beurs;
+//   4a. E-commerce op een HARD webshopsignaal (Merchant Center-account, sector ecommerce_*);
+//   4b. E-commerce op omzet of een orderwaarde-segment, maar NIET bij een lokale niche;
+//   5. Leadgen B2B;  6. Lokaal, alleen bij een lokale niche of sector;  7. Standaard.
 // Beurs gaat vóór B2B omdat een beursorganisator bijna altijd ook B2B is, en dan is de aanloop
 // naar de editie wat het scherm moet tonen. E-commerce gaat vóór B2B omdat een B2B-webshop op
 // omzet stuurt, niet op leads.
 //
+// WAAROM LOKAAL VÓÓR DE OMZETREGEL. Een fysiotherapeut of een garage met een paar online
+// boekingen met waarde heeft "omzet", maar stuurt op aanvragen uit de buurt; als E-commerce zag hij
+// ROAS en orderwaarde. Omzet is daar een bijvangst van de meting, geen webshop. Alleen een signaal
+// dat er echt een winkel is (een productfeed in Merchant Center, of de sector die het bureau zelf als
+// e-commerce vastlegde) gaat dan nog voor.
+//
+// WAAROM LOKAAL ALLEEN BIJ EEN LOKALE NICHE. Eerst werd elke B2C-klant zonder omzet met een niche
+// Lokaal, ook "mode" of "opleidingen": dat zijn landelijke aanbieders, en het sjabloon met Wat nu,
+// pacing en aanvragen uit de buurt past daar niet. Die worden Standaard, met de reden erbij.
+//
 // Management komt nooit uit de regels: dat is een bewuste keuze voor het klantrapport en de
 // directeur, niet iets wat uit de data volgt.
 
-import { NICHES, uitOudeSector, type Bedrijfsmodel } from "./segment";
+import { uitOudeSector, vindNiche, type Bedrijfsmodel } from "./segment";
 import { resolveChannelConversionConfig, type ChannelConversionChannel } from "@/lib/analysis/channel-conversion-config";
 
 export const SJABLOON_IDS = ["standaard", "ecommerce", "leadgen_b2b", "lokaal", "beurs", "management"] as const;
@@ -46,7 +59,8 @@ export function isSjabloonId(v: unknown): v is SjabloonId {
 
 /**
  * De niches die als "lokaal" tellen. Een lijst en geen groep uit NICHES: "Retail" bevat ook mode
- * en elektronica, en een webshop in mode is geen lokale winkel.
+ * en elektronica, en een webshop in mode is geen lokale winkel. Vergeleken via vindNiche, dus ook
+ * in de opgeslagen schrijfwijze met een streepje ("diensten-lokaal").
  */
 export const LOKALE_NICHES: ReadonlySet<string> = new Set([
   "diensten_lokaal", "retail_lokaal", "fysiotherapie", "tandheelkunde", "zorg_overig",
@@ -94,11 +108,20 @@ const leeg = (s: string | null | undefined): boolean => !s || !s.trim();
 /** Het bedrijfsmodel: ingevuld, anders wat bij de niche hoort. Null als geen van beide het zegt. */
 export function effectiefModel(inv: Pick<VoorstelInvoer, "bedrijfsmodel" | "niche">): { model: Bedrijfsmodel | null; viaNiche: boolean } {
   if (inv.bedrijfsmodel === "b2b" || inv.bedrijfsmodel === "b2c") return { model: inv.bedrijfsmodel, viaNiche: false };
-  const n = NICHES.find((x) => x.waarde === inv.niche);
+  const n = vindNiche(inv.niche);
   return { model: n?.model ?? null, viaNiche: !!n?.model };
 }
 
-const nicheNaam = (waarde: string): string => NICHES.find((n) => n.waarde === waarde)?.label.toLowerCase() ?? waarde;
+const nicheNaam = (waarde: string): string => vindNiche(waarde)?.label.toLowerCase() ?? waarde;
+
+/**
+ * De lokale niche van deze klant, in de vorm van de vaste lijst, of null. De ingevulde niche, en
+ * anders wat de oude sector zegt ("fysiotherapie" als sector is net zo lokaal als als niche).
+ */
+export function lokaleNiche(inv: Pick<VoorstelInvoer, "niche" | "sector">): string | null {
+  const niche = vindNiche(inv.niche)?.waarde ?? vindNiche(uitOudeSector(inv.sector ?? "").niche)?.waarde ?? null;
+  return niche && LOKALE_NICHES.has(niche) ? niche : null;
+}
 
 const veelvoud = (v: number): string =>
   new Intl.NumberFormat("nl-NL", { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(v);
@@ -123,25 +146,25 @@ function uitRegels(inv: VoorstelInvoer): Voorstel {
   const omzet = inv.omzet12m ?? 0;
   const kosten = inv.kosten12m ?? 0;
   const sector = inv.sector ?? "";
-  if (omzet > 0 && omzet >= OMZET_DREMPEL_VAN_KOSTEN * kosten) {
-    return regel("ecommerce", kosten > 0 ? `omzet ${veelvoud(omzet / kosten)}× de kosten (12 mnd)` : "er is omzet gemeten (12 mnd)");
-  }
+  // 4a. De harde webshopsignalen: die gaan ook voor een lokale niche (een lokale winkel met een
+  // productfeed verkoopt online).
   if (!leeg(inv.merchantAccountId)) return regel("ecommerce", "er is een Merchant Center-account gekoppeld");
   if (/^ecommerce_/.test(sector)) return regel("ecommerce", "de sector is e-commerce");
-  if (!leeg(inv.aovSegment)) return regel("ecommerce", "er is een orderwaarde-segment ingevuld");
+
+  const lokaal = lokaleNiche(inv);
+  // 4b. Omzet en een orderwaarde-segment zijn zachte signalen: bij een lokale niche wint Lokaal.
+  if (!lokaal && omzet > 0 && omzet >= OMZET_DREMPEL_VAN_KOSTEN * kosten) {
+    return regel("ecommerce", kosten > 0 ? `omzet ${veelvoud(omzet / kosten)}× de kosten (12 mnd)` : "er is omzet gemeten (12 mnd)");
+  }
+  if (!lokaal && !leeg(inv.aovSegment)) return regel("ecommerce", "er is een orderwaarde-segment ingevuld");
 
   const { model, viaNiche } = effectiefModel(inv);
   if (model === "b2b") return regel("leadgen_b2b", viaNiche ? `de niche ${nicheNaam(inv.niche!)} is B2B` : "het bedrijfsmodel is B2B");
   if (inv.linkedinLeadsTellen) return regel("leadgen_b2b", "LinkedIn-leads tellen mee");
   if (/^b2b_/.test(sector)) return regel("leadgen_b2b", "de sector is B2B");
 
-  // De oude sector telt ook via zijn niche: "fysiotherapie" als sector is net zo lokaal als als niche.
-  const niche = inv.niche ?? uitOudeSector(sector).niche;
-  if (niche && LOKALE_NICHES.has(niche)) return regel("lokaal", `lokale niche (${nicheNaam(niche)})`);
+  if (lokaal) return regel("lokaal", `lokale niche (${nicheNaam(lokaal)})`);
   if (LOKALE_SECTOREN.has(sector)) return regel("lokaal", "de sector is lokaal");
-  // Op de GEMETEN nul en niet op `omzet` (dat is 0 ook als er geen enkele maandrij is): een klant
-  // zonder sync is onbekend, geen klant zonder omzet. Die valt naar Standaard, met "nog geen cijfers".
-  if (model === "b2c" && inv.omzet12m === 0 && !leeg(niche)) return regel("lokaal", `B2C zonder omzet, niche ${nicheNaam(niche!)}`);
 
   return regel("standaard", standaardReden(inv, model, omzet));
 }
@@ -153,6 +176,9 @@ function standaardReden(inv: VoorstelInvoer, model: Bedrijfsmodel | null, omzet:
   if (model === null) delen.push("geen bedrijfsmodel");
   else if (model === "b2c") delen.push("B2C");
   if (leeg(inv.niche) && leeg(inv.sector)) delen.push("geen niche");
+  // Een niche die er staat maar niet lokaal is: zeg dat, anders leest "B2C, geen omzet" alsof de
+  // niche niet was ingevuld. Bewust geen Lokaal (zie de kop).
+  else if (!leeg(inv.niche)) delen.push(`niche ${nicheNaam(inv.niche!)} is niet lokaal`);
   delen.push(omzet > 0 ? "omzet onder 20% van de kosten" : "geen omzet");
   return delen.join(", ");
 }

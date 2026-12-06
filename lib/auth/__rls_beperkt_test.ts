@@ -107,5 +107,22 @@ function falend(o: ReturnType<typeof beoordeelBeperkteGebruiker>): string[] {
   check("klant zonder account: niet gemeten", !j.gemeten);
 }
 
+// ── dashboard_indelingen (migratie 119) ──────────────────────────────────────
+{
+  const metIndelingen = (eigen: number, ander: number, bureau: number, status = 200): BeperktGemeten => ({
+    ...goed(), indelingen: { eigenKlant: t(eigen, status), andereKlant: t(ander, status), bureaustandaard: t(bureau, status) },
+  });
+  const o = beoordeelBeperkteGebruiker(verwacht, metIndelingen(1, 0, 1));
+  check("indelingen goed: geen eis faalt, drie eisen erbij", o.gemeten && falend(o).length === 0 && o.eisen.length === 18, falend(o).join(" | "));
+  const lek = falend(beoordeelBeperkteGebruiker(verwacht, metIndelingen(1, 1, 1)));
+  check("indelingen lek: de rij van de andere klant valt op", lek.length === 1 && lek[0].includes("andere klant"), lek.join(" | "));
+  const dicht = falend(beoordeelBeperkteGebruiker(verwacht, metIndelingen(0, 0, 0)));
+  check("indelingen dichtgetimmerd: eigen klant en bureaustandaard kwijt vallen op", dicht.length === 2, dicht.join(" | "));
+  const geweigerd = beoordeelBeperkteGebruiker(verwacht, metIndelingen(0, 0, 0, 403));
+  check("indelingen geweigerd: niet gemeten", !geweigerd.gemeten && geweigerd.reden.includes("indeling"));
+  const zonder = beoordeelBeperkteGebruiker(verwacht, { ...goed(), indelingen: null });
+  check("zonder de tabel (null): dezelfde 15 eisen als voorheen", zonder.gemeten && zonder.eisen.length === 15);
+}
+
 console.log(`\n${passed} geslaagd, ${failed} mislukt`);
 if (failed > 0) process.exit(1);
