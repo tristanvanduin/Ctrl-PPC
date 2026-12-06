@@ -59,7 +59,8 @@ import {
   MAATSTAF_LABEL,
 } from "@/lib/schema/analysis-schema";
 import { sanitizeOutput } from "@/lib/analysis/sanitize";
-import { computeComparisonFacts, formatComparisonFacts, computeCampaignMomFacts, computeAdGroupMomFacts, computeCampaignComparisonFacts } from "@/lib/analysis/comparison-facts";
+import { computeComparisonFacts, formatComparisonFacts, computeCampaignMomFacts, computeAdGroupMomFacts, computeCampaignComparisonFacts, campagneTypeRijen } from "@/lib/analysis/comparison-facts";
+import { haalSectorBenchmarkRijen, sectorTabelMetLabelverwijzing } from "@/lib/analysis/expert-layers";
 import { computeDataReliability, type DataReliabilityAssessment } from "@/lib/analysis/data-reliability";
 import { channelGa4Context } from "@/lib/ga4/context";
 import type { Ga4SupabaseLike } from "@/lib/ga4/data-access";
@@ -2465,17 +2466,8 @@ ${runningContext}`,
     // hierboven -- geen aparte kpi_targets-lezing meer voor dit derde gebruik van hetzelfde getal.
     const roasTarget = configuredTargets.roas ?? 0;
     const cpaTarget = configuredTargets.cpa ?? 0;
-    const { data: clientSectorData } = await supabase
-      .from("client_settings")
-      .select("sector, aov_segment")
-      .eq("client_id", clientId)
-      .maybeSingle();
-    const sectorKey = clientSectorData?.sector || (accountType.startsWith("ecommerce") ? "ecommerce_mid_ticket" : accountType.startsWith("leadgen") ? "leadgen_generiek" : null);
-    let benchmarkRows: Array<{ metric: string; low: number; median: number; high: number; top10: number }> = [];
-    if (sectorKey) {
-      const { data: bmData } = await supabase.from("benchmark_sectors").select("metric, low, median, high, top10").eq("sector", sectorKey);
-      benchmarkRows = (bmData ?? []) as typeof benchmarkRows;
-    }
+    // Dezelfde sector en rijen als de benchmarktabel van de verrijking, die in dezelfde prompt staat.
+    const { rijen: benchmarkRows } = await haalSectorBenchmarkRijen(supabase, accountType, clientId);
     // De rijen van de analysemaand en de elf maanden ervoor, niet het hele venster van dertien:
     // computeComparisonFacts zoekt de maand op maandnummer en vond dan dezelfde maand van vorig
     // jaar. Zo kreeg de prompt van 6 december "conversies: 99" en spend 11100 (november 2025)
@@ -2487,6 +2479,9 @@ ${runningContext}`,
           kpiTargets: { roasTarget, cpaTarget },
           sectorBenchmarks: benchmarkRows,
           lastCompleteMonth,
+          // Zonder dit bleven ctr_search, ctr_shopping en avg_cpc_* altijd "niet beoordeeld".
+          campaignTypeData: campagneTypeRijen(campaignData as Record<string, unknown>[], campaignMetaData as Record<string, unknown>[]),
+          accountType,
         })
       : null;
     const comparisonFactsText = comparisonFacts
@@ -3203,7 +3198,7 @@ ${preparedContext?.binding_facts_text || ""}
 
 ${preparedContext?.kpi_chain_text || ""}
 
-Gebruik de voorberekende keten en bindende actierichtingen als basis. Reken de account-keten niet opnieuw uit.${accountYoySection}${enrichment.sectorBenchmarks}${enrichment.leadingIndicators}${enrichment.changeHistory}${enrichment.geoContext}
+Gebruik de voorberekende keten en bindende actierichtingen als basis. Reken de account-keten niet opnieuw uit.${accountYoySection}${sectorTabelMetLabelverwijzing(enrichment.sectorBenchmarks, comparisonFactsText)}${enrichment.leadingIndicators}${enrichment.changeHistory}${enrichment.geoContext}
 
 ## NIVEAU 2 DATA — Campagnes
 

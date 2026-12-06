@@ -7,7 +7,9 @@ import {
   computeAdGroupComparisonFacts,
   formatCampaignComparisonTable,
   formatComparisonFacts,
+  campagneTypeRijen,
 } from "@/lib/analysis/comparison-facts";
+import { haalSectorBenchmarkRijen } from "@/lib/analysis/expert-layers";
 import { checkStepDataAvailability, type StepDataAvailability } from "@/lib/analysis/data-availability";
 import {
   computeDecisionRules,
@@ -125,25 +127,6 @@ function computeAnalysisWindow() {
     periodEnd: fmt(periodEndDate),
     periodStart: monthsAgo(13),
   };
-}
-
-async function fetchSectorBenchmarks(
-  supabase: SupabaseClient,
-  clientId: string,
-  accountType: MonthlyPreparedInputs["accountType"]
-) {
-  const { data: clientSectorData } = await supabase
-    .from("client_settings")
-    .select("sector")
-    .eq("client_id", clientId)
-    .maybeSingle();
-  const sectorKey = clientSectorData?.sector || (accountType.startsWith("ecommerce") ? "ecommerce_mid_ticket" : accountType.startsWith("leadgen") ? "leadgen_generiek" : null);
-  if (!sectorKey) return [];
-  const { data } = await supabase
-    .from("benchmark_sectors")
-    .select("metric, low, median, high, top10")
-    .eq("sector", sectorKey);
-  return (data ?? []) as Array<{ metric: string; low: number; median: number; high: number; top10: number }>;
 }
 
 export async function fetchMonthlyPreparedInputs(
@@ -385,7 +368,8 @@ export async function buildPreparedContextRow(
   const currentAccount = currentAccountRow ?? {};
   const previousAccount = previousAccountRow ?? {};
   const targetMonth = inputs.targetResult?.monthlyExpected?.[inputs.lastCompleteMonth - 1];
-  const benchmarks = await fetchSectorBenchmarks(supabase, clientId, inputs.accountType);
+  // Dezelfde sector en rijen als de benchmarktabel van de verrijking (expert-layers.ts).
+  const { rijen: benchmarks } = await haalSectorBenchmarkRijen(supabase, inputs.accountType, clientId);
   const { data: clientSettingsData } = await supabase
     .from("client_settings")
     .select("kpi_targets")
@@ -400,6 +384,8 @@ export async function buildPreparedContextRow(
     },
     sectorBenchmarks: benchmarks,
     lastCompleteMonth: inputs.lastCompleteMonth,
+    campaignTypeData: campagneTypeRijen(inputs.campaignData, inputs.campaignMetaData),
+    accountType: inputs.accountType,
   });
   // De uitkomstmetriek volgt het accounttype en niet de vraag of er toevallig data is.
   // Eerder werd hij afgeleid uit `conversions_value > 0` van de huidige maand: ontbrak die

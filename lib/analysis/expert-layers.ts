@@ -6,6 +6,15 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { AccountType } from "../prompts/sop-prompts";
 import { addDays, today } from "./helpers";
+import {
+  GELIJK_BAND,
+  kiesSectorRijen,
+  SECTOR_LABELBLOK_KOP,
+  metEenheid,
+  sectorGrenzen,
+  type SectorBenchmarkRow,
+  type SectorGrenzen,
+} from "./comparison-facts";
 
 // ── LAAG 1: Strategische context ────────────────────────────────────────────
 
@@ -398,10 +407,17 @@ const AOV_MAP: Record<string, string> = {
   high_ticket: "ecommerce_hoog_ticket",
 };
 
-function resolveSector(
+/**
+ * De sector waarop een klant tegen benchmark_sectors wordt gelegd. Eén plek voor alle aanroepers:
+ * de maand- en tweewekelijkse route rekenden met een eigen terugval (elk ecommerce-account naar
+ * ecommerce_mid_ticket, hybrid naar niets) en deze tabel met het AOV-segment, zodat een
+ * hoog-ticketklant zonder sector in dezelfde prompt labels tegen mid ticket kreeg en een tabel
+ * van hoog ticket.
+ */
+export function resolveSector(
   sectorFromDb: string | null | undefined,
   aovSegmentFromDb: string | null | undefined,
-  accountType: AccountType
+  accountType: AccountType | string
 ): string | null {
   if (sectorFromDb) return sectorFromDb;
 
@@ -413,103 +429,121 @@ function resolveSector(
   return null;
 }
 
-export async function fetchSectorBenchmarks(
+/**
+ * De sector van de klant en al zijn rijen uit benchmark_sectors, met account_type erbij.
+ *
+ * Alle rijen van de sector en niet alleen die van dit accounttype: welke rij per metriek telt,
+ * kiest kiesSectorRijen, voor de labels en voor de tabel hetzelfde. Eerder vroeg de tabel alleen
+ * het eigen accounttype op en de labels de hele sector, zodat een leadgen_volume-klant zonder
+ * sector wel labels kreeg (leadgen_generiek heeft alleen leadgen_cpa-rijen) maar geen tabel.
+ */
+export async function haalSectorBenchmarkRijen(
   supabase: SupabaseClient,
-  accountType: AccountType,
+  accountType: AccountType | string,
   clientId?: string
-): Promise<string> {
-  // Read sector + aov_segment from client_settings
+): Promise<{ sector: string | null; rijen: SectorBenchmarkRow[] }> {
   let sectorFromDb: string | null = null;
   let aovSegmentFromDb: string | null = null;
-
   if (clientId) {
     const { data: cs } = await supabase
       .from("client_settings")
       .select("sector, aov_segment")
       .eq("client_id", clientId)
       .maybeSingle();
-
     if (cs) {
       sectorFromDb = cs.sector as string | null;
       aovSegmentFromDb = cs.aov_segment as string | null;
     }
   }
-
   const sector = resolveSector(sectorFromDb, aovSegmentFromDb, accountType);
-  if (!sector) return "";
+  if (!sector) return { sector: null, rijen: [] };
+  const { data } = await supabase
+    .from("benchmark_sectors")
+    .select("metric, low, median, high, top10, account_type")
+    .eq("sector", sector);
+  return { sector, rijen: (data ?? []) as SectorBenchmarkRow[] };
+}
+
+// De volgorde in de tabel: eerst het account, dan Search en Shopping bij dezelfde grootheid.
+const TABEL_VOLGORDE = [
+  "ctr", "ctr_search", "ctr_shopping", "conversion_rate", "cpa", "roas",
+  "avg_cpc", "avg_cpc_search", "avg_cpc_shopping",
+];
+
+/**
+ * De benchmarktabel voor de prompt. Pure functie, zodat de test hem op echte rijen kan renderen.
+ *
+ * De kolommen zijn de grenzen waarop de voorberekende labels (comparison-facts.ts) van klasse
+ * wisselen, met de richting al verwerkt. De oude kolommen (Onder gem., Gemiddeld, Goed, Top 10%)
+ * werden voor cpa en avg_cpc op dezelfde manier omgedraaid, maar de twee rijen lopen in
+ * benchmark_sectors tegengesteld (cpa van duur naar goedkoop, avg_cpc van goedkoop naar duur). Zo
+ * stond bij CPC het duurste tiende onder "Top 10%" en "Onder gem. >€1" bij de goedkoopste
+ * klanten, terwijl het feitenblok in dezelfde prompt een CPC van €4 "ruim slechter dan sector"
+ * noemde. Het model kreeg twee tegengestelde lezingen van hetzelfde getal.
+ */
+export function formatSectorBenchmarkTabel(
+  sector: string,
+  rijen: readonly SectorBenchmarkRow[],
+  accountType?: string
+): string {
+  const gekozen = new Map<string, SectorGrenzen>();
+  for (const { metric, rij } of kiesSectorRijen(rijen, accountType)) {
+    // Een metriek zonder eenduidige rij staat in het feitenblok onder "Niet beoordeeld"; een
+    // tabelrij zou daar een sectorwaarde naast zetten die de labels juist weigeren te kiezen.
+    const grenzen = rij ? sectorGrenzen(rij) : null;
+    if (grenzen && grenzen.mediaan !== null) gekozen.set(metric, grenzen);
+  }
+  const metrieken = [
+    ...TABEL_VOLGORDE.filter((m) => gekozen.has(m)),
+    ...[...gekozen.keys()].filter((m) => !TABEL_VOLGORDE.includes(m)),
+  ];
+  if (metrieken.length === 0) return "";
+
+  const tabelRijen = metrieken.map((m) => {
+    const g = gekozen.get(m)!;
+    const slechter = g.isInverse ? "≥" : "≤";
+    const beter = g.isInverse ? "≤" : "≥";
+    const cel = (v: number | null, teken: string) => (v === null ? "-" : `${teken} ${metEenheid(v, g.eenheid)}`);
+    const naam = g.isInverse ? `${g.naam} (lager is beter)` : g.naam;
+    return `| ${naam} | ${cel(g.ruimSlechter, slechter)} | ${metEenheid(g.mediaan!, g.eenheid)} | ${cel(g.ruimBeter, beter)} | ${cel(g.top10, beter)} |`;
+  });
 
   const sectorLabel = SECTOR_LABELS[sector] ?? sector;
-
-  // Try exact match first (sector + accountType), then sector-only fallback
-  let { data } = await supabase
-    .from("benchmark_sectors")
-    .select("*")
-    .eq("sector", sector)
-    .eq("account_type", accountType);
-
-  // If no results with exact accountType match and sector was explicitly set,
-  // fetch any benchmarks for this sector regardless of accountType
-  if ((!data || data.length === 0) && sectorFromDb) {
-    const fallback = await supabase
-      .from("benchmark_sectors")
-      .select("*")
-      .eq("sector", sector);
-    data = fallback.data;
-  }
-
-  const rows = data ?? [];
-  if (rows.length === 0) return "";
-
-  // Build table rows
-  const metricOrder = ["ctr", "conversion_rate", "cpa", "roas", "avg_cpc"];
-  const metricLabels: Record<string, string> = {
-    ctr: "CTR",
-    conversion_rate: "Conv. Rate",
-    cpa: "CPA",
-    roas: "ROAS",
-    avg_cpc: "Avg. CPC",
-  };
-
-  const rowMap = new Map<string, Record<string, unknown>>();
-  for (const r of rows as Record<string, unknown>[]) {
-    rowMap.set(r.metric as string, r);
-  }
-
-  const isInverse = (m: string) => m === "cpa" || m === "avg_cpc"; // lower is better
-
-  const fmtVal = (metric: string, value: unknown): string => {
-    const v = Number(value);
-    if (isNaN(v)) return "-";
-    if (metric === "cpa" || metric === "avg_cpc") return `€${v}`;
-    if (metric === "ctr" || metric === "conversion_rate") return `${v}%`;
-    return `${v}`;
-  };
-
-  const tableRows = metricOrder
-    .filter((m) => rowMap.has(m))
-    .map((m) => {
-      const r = rowMap.get(m)!;
-      const label = (metricLabels[m] ?? m).padEnd(15);
-      if (isInverse(m)) {
-        // For CPA/CPC: low = bad (high number), top10 = good (low number)
-        return `| ${label} | >${fmtVal(m, r.low).padEnd(8)} | ${fmtVal(m, r.median).padEnd(9)} | ${fmtVal(m, r.high).padEnd(7)} | ${fmtVal(m, r.top10).padEnd(7)} |`;
-      }
-      return `| ${label} | <${fmtVal(m, r.low).padEnd(8)} | ${fmtVal(m, r.median).padEnd(9)} | ${fmtVal(m, r.high).padEnd(7)} | ${fmtVal(m, r.top10).padEnd(7)} |`;
-    });
-
   const isAov = sector.includes("ecommerce_") && sector.includes("ticket");
   const aovNote = isAov
     ? "\n\nBij een AOV in dit segment: beoordeel ROAS in context van de marge. Een lagere ROAS vereist hogere marges om winstgevend te blijven."
     : "";
+  const band = Math.round(GELIJK_BAND * 100);
 
   return `\n\n## Sectorale benchmarks: ${sectorLabel}
 Bron: WordStream/LocaliQ/Triple Whale 2025 — NL/EU gecorrigeerd
 
-| Metric          | Onder gem. | Gemiddeld | Goed    | Top 10% |
-|-----------------|-----------|-----------|---------|---------|
-${tableRows.join("\n")}
+| Metric | Ruim slechter dan sector | Mediaan sector | Ruim beter dan sector | Top 10% van de sector |
+|--------|--------------------------|----------------|-----------------------|-----------------------|
+${tabelRijen.join("\n")}
 
-Let op: CPA en CPC — lager is beter, dus kolommen zijn omgedraaid.${aovNote}`;
+De kolommen zijn de grenzen per klasse, met de richting al verwerkt (bij CPA en CPC is lager beter). Binnen ${band}% van de mediaan is het "gelijk aan sector", tussen de mediaan en een grens "beter" of "slechter dan sector". Een "-" betekent dat die klasse voor deze metriek niet bestaat.${aovNote}`;
+}
+
+/**
+ * Zet de verwijzing naar de voorberekende labels onder de tabel, maar alleen als het labelblok in
+ * dezelfde prompt staat (geef de tekst van het feitenblok mee). De tabel zelf komt uit de
+ * enrichment en wordt ook in de wekelijkse prompt gezet, waar geen feitenblok is; een vaste
+ * verwijzing in de tabel wees daar naar niets. Zonder labelblok blijft de tabel neutraal.
+ */
+export function sectorTabelMetLabelverwijzing(tabel: string, feitenTekst: string | null | undefined): string {
+  if (!tabel || !feitenTekst || !feitenTekst.includes(`### ${SECTOR_LABELBLOK_KOP}`)) return tabel;
+  return `${tabel}\n\nHet oordeel over de klant staat in de labels onder "${SECTOR_LABELBLOK_KOP}"; die volgen uit deze grenzen. Leid het niet zelf uit deze tabel af.`;
+}
+
+export async function fetchSectorBenchmarks(
+  supabase: SupabaseClient,
+  accountType: AccountType,
+  clientId?: string
+): Promise<string> {
+  const { sector, rijen } = await haalSectorBenchmarkRijen(supabase, accountType, clientId);
+  if (!sector || rijen.length === 0) return "";
+  return formatSectorBenchmarkTabel(sector, rijen, accountType);
 }
 
 // ── LAAG 6: Enhanced change history ─────────────────────────────────────────
