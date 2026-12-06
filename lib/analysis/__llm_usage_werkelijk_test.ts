@@ -102,6 +102,23 @@ async function main() {
   check("daarna meteen zonder (één insert per call, niet twee)", zonder.inserts.length === 3 && !("niveau" in zonder.inserts[2]), String(zonder.inserts.length));
   vergeetKolommen113();
 
+  // Een waarde die een check weigert (23514): de rij alsnog, zonder de kolommen, en niet onthouden.
+  const geweigerd: Record<string, unknown>[] = [];
+  const checkDb = {
+    from: (_t: string) => ({
+      insert: async (rij: Record<string, unknown>) => {
+        geweigerd.push(rij);
+        if (rij.niveau === "beslissen") return { error: { code: "23514", message: 'new row violates check constraint "llm_usage_niveau_check"' } };
+        return { error: null };
+      },
+    }),
+  };
+  await recordUsage(checkDb as never, { ...invoer, niveau: "beslissen" as never });
+  check("check geweigerd: daarna zonder de kolommen, met de kosten", geweigerd.length === 2 && !("niveau" in geweigerd[1]) && typeof geweigerd[1].cost_eur === "number", JSON.stringify(geweigerd));
+  await recordUsage(checkDb as never, invoer);
+  check("en de volgende geldige rij gaat weer met de kolommen", geweigerd.length === 3 && geweigerd[2].niveau === "licht", JSON.stringify(geweigerd[2]));
+  vergeetKolommen113();
+
   console.log(`\nRESULTAAT: ${passed} geslaagd, ${failed} gefaald\n`);
   if (failed > 0) process.exit(1);
 }

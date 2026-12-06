@@ -109,17 +109,19 @@ meer terug op het reservemodel: hij gaat door naar de aanroeper.
   (`cost_eur`, en exact in `cost_usd`), met `kosten_bron` = `openrouter`. Alleen als de respons geen
   bedrag meldt (de directe Gemini-route buiten OpenRouter) is `cost_eur` een schatting en staat er
   `schatting`. `usageUitRespons(response)` geeft alle velden in één keer door.
-- **Migratie 113** (`scripts/migrations/113_llm_usage_werkelijke_kosten.sql`, NIET gedraaid) voegt
+- **Migratie 113** (`scripts/migrations/113_llm_usage_werkelijke_kosten.sql`, gedraaid 6 december 2026) voegt
   `niveau`, `databeleid`, `aanbieder`, `duur_ms`, `kosten_bron`, `cost_usd` en
   `agencies.llm_maandbudget_eur` toe, en verbreedt `cost_eur` van `numeric(10,4)` naar
   `numeric(12,6)`. Zonder de migratie schrijft `recordUsage` de rij zonder die kolommen (één keer
   gemeld), met de werkelijke kosten in `cost_eur`, dat de database dan op vier decimalen afrondt:
   een lichte aanroep van een fractie van een cent wordt daar 0. Het plafond en het beheer tellen
   daarom `cost_usd` waar die gevuld is (`bedragEurVanRij`), en lezen zonder 113 alleen `cost_eur`.
+  Weigert een check een waarde (een niveau buiten licht/midden/zwaar), dan schrijft `recordUsage`
+  die ene rij zonder de 113-kolommen, met het bedrag, in plaats van hem te verliezen.
 - **Welke bedragen afgerekend zijn.** Alleen een rij met `kosten_bron = 'openrouter'`. Een rij met
   `schatting` of ZONDER `kosten_bron` telt in het beheer als geschat: dat zijn alle rijen van vóór de
   registratie (de oude prijstabel rekende het middenmodel tegen de halve prijs) en alle rijen
-  zolang migratie 113 niet gedraaid is.
+  van vóór migratie 113 (6 december 2026).
 - **Waar gelogd wordt.** Elke `runStep` (weekly, biweekly, maand, extractie), chat, zoektermen,
   de zes deep-dives, landing-audit, en sinds de registratie ook klantrapport, cross-channel (vol en
   lite), portfolio, master-synthese (met repairs), meta-briefing en meta-creatives. Wat niet in

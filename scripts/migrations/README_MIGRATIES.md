@@ -48,12 +48,12 @@ registreert elke toegepaste migratie met checksum in schema_migrations.
   periodelezing (bereik ontdubbeld over 28 dagen). Zonder de tabel meldt de Meta-signaalroute
   "frequentie niet te beoordelen"; met de tabel en een sync erin kunnen fatigue en saturatie
   weer echt oordelen.
-- 113 llm_usage_werkelijke_kosten: NIET GEDRAAID (modelregistratie, 4 december 2026). Kolommen
+- 113 llm_usage_werkelijke_kosten: GEDRAAID 6 december 2026 (modelregistratie, 4 december 2026). Kolommen
   niveau, databeleid, aanbieder, duur_ms, kosten_bron en cost_usd op llm_usage, plus
   agencies.llm_maandbudget_eur voor het budgetsignaal in het beheer, en cost_eur verbreed van
-  numeric(10,4) naar numeric(12,6) (een lichte aanroep werd op vier decimalen 0). Zonder de migratie schrijft
-  recordUsage zonder die kolommen (de werkelijke kosten staan dan al in cost_eur) en toont het
-  beheer "niveau onbekend" en geen budgetsignaal. Na het draaien: `node scripts/check-datagrond.mjs --vernieuw`.
+  numeric(10,4) naar numeric(12,6) (een lichte aanroep werd op vier decimalen 0). De 1675 rijen van vóór
+  6 december hebben die kolommen leeg (in het beheer "niveau onbekend"); vanaf nu vult recordUsage
+  ze. Het budgetsignaal staat per bureau uit tot llm_maandbudget_eur gezet is. De datagrond is ververst.
 - 114 agency_analysis_output_rls: GEDRAAID 6 december 2026 (Supabase-onderzoek punt A1). RLS op
   agency_analysis_output: lezen alleen het eigen bureau (en platformbeheer), schrijven alleen de
   service-role.

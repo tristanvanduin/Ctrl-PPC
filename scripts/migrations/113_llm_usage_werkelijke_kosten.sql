@@ -1,7 +1,7 @@
 -- 113: llm_usage per aanroep met niveau, databeleid, aanbieder, duur en de bron van het bedrag;
 --      en een AI-budget per bureau voor het signaal in het beheer.
 --
--- STATUS: NIET GEDRAAID. Klaargezet op 4 december 2026 bij de modelregistratie
+-- STATUS: GEDRAAID op 6 december 2026, met akkoord van de eigenaar (live nagekeken). Klaargezet op 4 december 2026 bij de modelregistratie
 -- (lib/analysis/model-registratie.ts). Wacht op akkoord van de eigenaar. De code werkt zonder:
 --   - recordUsage (lib/analysis/o2-targets-cost.ts) probeert de nieuwe kolommen, en schrijft bij
 --     een ontbrekende kolom (PGRST204/42703) de rij zonder die kolommen. cost_eur bevat dan al wel

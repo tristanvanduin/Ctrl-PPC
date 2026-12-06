@@ -716,7 +716,8 @@
 "benchmark_optin_by",
 "benchmark_optin_versie",
 "whitelabel_actief",
-"brand_guide"
+"brand_guide",
+"llm_maandbudget_eur"
 ],
 "agency_analysis_output": [
 "id",
@@ -1661,7 +1662,13 @@
 "cost_eur",
 "created_at",
 "cached_prompt_tokens",
-"agency_id"
+"agency_id",
+"niveau",
+"databeleid",
+"aanbieder",
+"duur_ms",
+"kosten_bron",
+"cost_usd"
 ],
 "merchant_product_snapshots": [
 "id",

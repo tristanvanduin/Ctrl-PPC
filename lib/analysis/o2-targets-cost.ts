@@ -492,6 +492,12 @@ export async function recordUsage(
       kolommen113Ontbreken = true;
       logger.warn("[llm_usage] kolommen van migratie 113 ontbreken; verbruik wordt zonder niveau, aanbieder en duur geschreven.");
       await supabase.from("llm_usage").insert(zonderKolommen113(rij));
+    } else if (error?.code === "23514") {
+      // Een waarde die een check van migratie 113 weigert (niveau, databeleid, kosten_bron): de rij
+      // alsnog schrijven zonder die kolommen. Anders ging het bedrag stil verloren, en dat telt in
+      // het plafond. Niet onthouden: de volgende rij heeft gewoon geldige waarden.
+      logger.warn(`[llm_usage] check geweigerd (${error.message}); deze rij zonder niveau, aanbieder en duur geschreven.`);
+      await supabase.from("llm_usage").insert(zonderKolommen113(rij));
     }
   } catch {
     // bewust stil: kostenregistratie is nooit een breekpunt voor de analyse
