@@ -17,8 +17,8 @@ import { flattenMonths } from "@/lib/period/apply-period";
 import { today } from "@/lib/reporting-date";
 import type { ClientHistoricalData } from "@/lib/types";
 import {
-  heeftLeadSignaal, stelSjabloonVoor, voorstelInvoerUitBronnen, voorstelUitRegels,
-  type SjabloonId, type Voorstel,
+  heeftLeadSignaal, linkedinUitgavenTwaalfMaanden, stelSjabloonVoor, voorstelInvoerUitBronnen, voorstelUitRegels,
+  isSjabloonId, type SjabloonId, type Voorstel,
 } from "@/lib/benchmark/sjabloon-voorstel";
 import { aankomendeBeurs } from "./beurs-editie";
 import { heeftOmzetIn, kiesKanaaltaal, type Kanaaltaal } from "./kanaaltaal";
@@ -30,7 +30,7 @@ export interface Indeling {
   taal: Kanaaltaal;
   /** Het voorstel uit de regels, alsof er niets gekozen is. Null zolang de invoer laadt. */
   voorstel: Voorstel | null;
-  /** De opgeslagen keuze; undefined zolang die laadt. */
+  /** De opgeslagen keuze; undefined zolang die laadt, en ook als hij niet te lezen was. */
   keuze: SjabloonId | null | undefined;
   /** Kiezen en opslaan. Geeft een foutmelding terug, of null. */
   kies: (sjabloon: SjabloonId) => Promise<string | null>;
@@ -59,10 +59,32 @@ export function omzetVanKlant(bronnen: readonly MaandBron[]): boolean | null {
   return heeftOmzetIn(metData);
 }
 
-export function useIndeling(p: { clientId: string; google: MaandBron; blended: MaandBron; heeftLinkedIn: boolean }): Indeling {
+/**
+ * Het antwoord van GET /api/indeling/sjabloon naar de keuze. Zuiver, voor de test.
+ *
+ * Null ("niets gekozen") alleen bij een geslaagd antwoord zonder keuze, ook met `opslag: false`
+ * (lokaal zonder sleutels: dan is er niets op te slaan en hoort het voorstel er te staan). Een fout,
+ * een netwerkfout of een onleesbaar antwoord is undefined: niet te lezen is iets anders dan niets
+ * gekozen. Met null toonde de voorstelbalk zich bij een tijdelijke leesfout, en overschreef
+ * "Gebruiken" een eerder bewust gekozen sjabloon zonder dat iemand het merkte.
+ */
+export function keuzeUitAntwoord(ok: boolean, body: unknown): SjabloonId | null | undefined {
+  if (!ok || !body || typeof body !== "object") return undefined;
+  const keuze = (body as { keuze?: { sjabloon?: unknown } | null }).keuze;
+  if (keuze === null || keuze === undefined) return null;
+  return isSjabloonId(keuze.sjabloon) ? keuze.sjabloon : undefined;
+}
+
+export function useIndeling(p: {
+  clientId: string;
+  google: MaandBron;
+  blended: MaandBron;
+  /** perKanaal van de blended route; null zolang hij laadt of na een fout. */
+  perKanaal: Parameters<typeof linkedinUitgavenTwaalfMaanden>[0];
+}): Indeling {
   const { clientId } = p;
   const [rij, setRij] = useState<{ clientId: string; rij: ClientSettingsRow | null } | null>(null);
-  const [keuze, setKeuze] = useState<{ clientId: string; keuze: SjabloonId | null } | null>(null);
+  const [keuze, setKeuze] = useState<{ clientId: string; keuze: SjabloonId | null | undefined } | null>(null);
 
   useEffect(() => {
     let levend = true;
@@ -73,10 +95,11 @@ export function useIndeling(p: { clientId: string; google: MaandBron; blended: M
   useEffect(() => {
     let levend = true;
     fetch(`/api/indeling/sjabloon?client_id=${encodeURIComponent(clientId)}`)
-      .then(async (res) => (res.ok ? ((await res.json()) as { keuze?: { sjabloon?: SjabloonId } | null }) : null))
-      .catch(() => null)
-      // Niet te lezen (geen sessie, geen opslag): dan geldt het voorstel. Dat is ook wat er stond.
-      .then((antwoord) => { if (levend) setKeuze({ clientId, keuze: antwoord?.keuze?.sjabloon ?? null }); });
+      .then(async (res) => keuzeUitAntwoord(res.ok, await res.json().catch(() => null)))
+      .catch(() => undefined)
+      // Niet te lezen: de keuze blijft onbekend (geen balk), en de taal volgt het voorstel. Een
+      // klant met omzet merkt daar niets van; zie keuzeUitAntwoord.
+      .then((gelezen) => { if (levend) setKeuze({ clientId, keuze: gelezen }); });
     return () => { levend = false; };
   }, [clientId]);
 
@@ -92,24 +115,27 @@ export function useIndeling(p: { clientId: string; google: MaandBron; blended: M
   // Alle kanalen als de blended route er is, anders Google: dat is de klant met alleen Google.
   const twaalf = useMemo(() => laatsteTwaalf(blendedData) ?? laatsteTwaalf(googleData), [blendedData, googleData]);
   const bronnenKlaar = !googleLaadt && !blendedLaadt;
+  // Pas na de blended route (bronnenKlaar wacht erop): perKanaal is dan gevuld, of null na een fout.
+  const heeftLinkedIn = useMemo(() => linkedinUitgavenTwaalfMaanden(p.perKanaal, today()), [p.perKanaal]);
 
   const { voorstel, taal } = useMemo(() => {
     if (instellingen === undefined || !bronnenKlaar) {
-      return { voorstel: null, taal: kiesKanaaltaal({ heeftOmzet, sjabloon: gekozen ?? null, leadSignaal: false }) };
+      return { voorstel: null, taal: kiesKanaaltaal({ heeftOmzet, sjabloon: gekozen ?? null, leadSignaal: false, bewust: !!gekozen }) };
     }
     const invoer = voorstelInvoerUitBronnen({
       instellingen,
       omzet12m: twaalf?.omzet ?? null,
       kosten12m: twaalf?.kosten ?? null,
-      heeftLinkedIn: p.heeftLinkedIn,
+      heeftLinkedIn,
       aankomendeBeurs: aankomendeBeurs(instellingen?.rai_events, today()),
       gekozen: gekozen ?? null,
     });
+    const geldt = stelSjabloonVoor(invoer);
     return {
       voorstel: voorstelUitRegels(invoer),
-      taal: kiesKanaaltaal({ heeftOmzet, sjabloon: stelSjabloonVoor(invoer).sjabloon, leadSignaal: heeftLeadSignaal(invoer) }),
+      taal: kiesKanaaltaal({ heeftOmzet, sjabloon: geldt.sjabloon, leadSignaal: heeftLeadSignaal(invoer), bewust: geldt.bron !== "regel" }),
     };
-  }, [instellingen, bronnenKlaar, twaalf?.omzet, twaalf?.kosten, p.heeftLinkedIn, gekozen, heeftOmzet]);
+  }, [instellingen, bronnenKlaar, twaalf?.omzet, twaalf?.kosten, heeftLinkedIn, gekozen, heeftOmzet]);
 
   const kies = useCallback(async (sjabloon: SjabloonId): Promise<string | null> => {
     const res = await fetch("/api/indeling/sjabloon", {

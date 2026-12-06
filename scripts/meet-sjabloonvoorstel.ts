@@ -16,9 +16,9 @@
 // lib/indeling/voorstel-bronnen.ts), alleen met rijen uit SQL in plaats van uit de service-rol.
 
 import { sql } from "./supabase-sql.mjs";
-import { beginTwaalfMaanden, bouwVoorstelRijen, INSTELLING_KOLOMMEN, klantenUitAccounts, type MaandRij } from "../lib/indeling/voorstel-bronnen";
+import { bouwVoorstelRijen, INSTELLING_KOLOMMEN, klantenUitAccounts, type MaandRij } from "../lib/indeling/voorstel-bronnen";
 import { KEUZE_VOORVOEGSEL, keuzeUitWaarde } from "../lib/indeling/keuze-opslag";
-import { SJABLOON_LABEL, telPerSjabloon, type SjabloonId, type VoorstelInstellingen } from "../lib/benchmark/sjabloon-voorstel";
+import { beginTwaalfMaanden, SJABLOON_LABEL, telPerSjabloon, type SjabloonId, type VoorstelInstellingen } from "../lib/benchmark/sjabloon-voorstel";
 import { today } from "../lib/reporting-date";
 
 const ALS_JSON = process.argv.includes("--json");

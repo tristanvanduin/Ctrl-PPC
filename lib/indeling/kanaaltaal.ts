@@ -31,13 +31,16 @@ export type Kanaaltaal = "omzet" | "conversies" | "leads";
  *                    een klant met omzet hoort tijdens het laden niet even "Leads" te zien.
  * @param sjabloon    het gekozen of voorgestelde sjabloon; null = nog niet bekend.
  * @param leadSignaal B2B of LinkedIn-leads (heeftLeadSignaal): beslist voor Beurs en Management.
+ * @param bewust      het sjabloon is een besluit (opgeslagen keuze of bureaustandaard), geen afleiding.
  */
-export function kiesKanaaltaal(p: { heeftOmzet: boolean | null; sjabloon: SjabloonId | null; leadSignaal: boolean }): Kanaaltaal {
+export function kiesKanaaltaal(p: { heeftOmzet: boolean | null; sjabloon: SjabloonId | null; leadSignaal: boolean; bewust: boolean }): Kanaaltaal {
   if (p.heeftOmzet !== false) return "omzet";
   switch (p.sjabloon) {
-    // Een bewust gekozen E-commerce zonder omzet: dan wil het bureau de omzet zien, ook als hij nul
-    // is (de tracking ontbreekt, en dat hoort op te vallen).
-    case "ecommerce": return "omzet";
+    // E-commerce zonder omzet: alleen als het bureau dat BESLOOT de omzet in beeld, ook als hij nul
+    // is (dan ontbreekt de tracking, en dat hoort op te vallen). Uit de regels (een Merchant
+    // Center-account, een orderwaarde-segment, een e-commercesector) is het een gok, en dan las een
+    // leadklant weer "Omzet € 0" en een lege ROAS: precies wat de kanaaltaal moest weghalen.
+    case "ecommerce": return p.bewust ? "omzet" : "conversies";
     case "leadgen_b2b": return "leads";
     case "beurs":
     case "management": return p.leadSignaal ? "leads" : "conversies";

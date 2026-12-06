@@ -17,7 +17,9 @@
 // Schrijven kan alleen met de service-rol (migratie 115), dus alleen via de route
 // (app/api/indeling/sjabloon). Lezen kan elke ingelogde gebruiker buiten de app om, van elk bureau
 // (dezelfde beperking die 115 voor de klantenlijst in deze tabel noemt). Wat er dan te zien is: een
-// klant-id en een sjabloonnaam. De app leest zelf ook alleen via de route, met de service-rol en
+// klant-id, een sjabloonnaam en wanneer die gekozen is. Bewust NIET wie koos: een gebruikers-id in
+// een tabel die elk bureau kan lezen, zegt een ander bureau wie hier werkt en wanneer. Dat hoort pas
+// terug met de eigen tabel en RLS. De app leest zelf ook alleen via de route, met de service-rol en
 // na de scopetoets. Met fase 3 verhuist de keuze naar dashboard_indelingen en verdwijnt dit.
 
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -31,25 +33,19 @@ export interface OpgeslagenKeuze {
   sjabloon: SjabloonId;
   /** ISO-tijdstip van de keuze. */
   gekozenOp: string | null;
-  /** Wie koos (gebruikers-id), of null als de controle uit stond. */
-  gekozenDoor: string | null;
 }
 
 /** De waarde uit de rij, of null als hij er niet (meer) als geldige keuze staat. Een onbekend
  *  sjabloon (een naam die later vervalt) telt als "niets gekozen", niet als fout. */
 export function keuzeUitWaarde(value: unknown): OpgeslagenKeuze | null {
-  const v = value as { sjabloon?: unknown; gekozen_op?: unknown; gekozen_door?: unknown } | null;
+  const v = value as { sjabloon?: unknown; gekozen_op?: unknown } | null;
   if (!v || !isSjabloonId(v.sjabloon)) return null;
-  return {
-    sjabloon: v.sjabloon,
-    gekozenOp: typeof v.gekozen_op === "string" ? v.gekozen_op : null,
-    gekozenDoor: typeof v.gekozen_door === "string" ? v.gekozen_door : null,
-  };
+  return { sjabloon: v.sjabloon, gekozenOp: typeof v.gekozen_op === "string" ? v.gekozen_op : null };
 }
 
-/** De rij zoals hij geschreven wordt. */
-export function keuzeRij(clientId: string, sjabloon: SjabloonId, door: string | null, nu: string): { key: string; value: Record<string, unknown>; updated_at: string } {
-  return { key: keuzeSleutel(clientId), value: { sjabloon, gekozen_op: nu, gekozen_door: door }, updated_at: nu };
+/** De rij zoals hij geschreven wordt. Zonder gebruikers-id: zie de kop. */
+export function keuzeRij(clientId: string, sjabloon: SjabloonId, nu: string): { key: string; value: Record<string, unknown>; updated_at: string } {
+  return { key: keuzeSleutel(clientId), value: { sjabloon, gekozen_op: nu }, updated_at: nu };
 }
 
 /** De keuzes van deze klanten. Een klant zonder rij staat er niet in. */
@@ -72,10 +68,9 @@ export async function leesKeuzes(db: SupabaseClient, clientIds: readonly string[
 export async function schrijfKeuzes(
   db: SupabaseClient,
   keuzes: ReadonlyArray<{ clientId: string; sjabloon: SjabloonId }>,
-  door: string | null,
 ): Promise<string | null> {
   if (keuzes.length === 0) return null;
   const nu = new Date().toISOString();
-  const { error } = await db.from("app_settings").upsert(keuzes.map((k) => keuzeRij(k.clientId, k.sjabloon, door, nu)), { onConflict: "key" });
+  const { error } = await db.from("app_settings").upsert(keuzes.map((k) => keuzeRij(k.clientId, k.sjabloon, nu)), { onConflict: "key" });
   return error ? error.message : null;
 }

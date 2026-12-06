@@ -12,7 +12,7 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
-  stelSjabloonVoor, voorstelInvoerUitBronnen, voorstelUitRegels,
+  beginTwaalfMaanden, stelSjabloonVoor, voorstelInvoerUitBronnen, voorstelUitRegels,
   type SjabloonId, type Voorstel, type VoorstelInstellingen,
 } from "@/lib/benchmark/sjabloon-voorstel";
 import { aankomendeBeurs } from "./beurs-editie";
@@ -43,13 +43,6 @@ const getal = (v: unknown): number => {
   return Number.isFinite(n) ? n : 0;
 };
 
-/** De eerste dag van de maand, elf maanden voor die van vandaag: twaalf maanden inclusief de lopende. */
-export function beginTwaalfMaanden(vandaag: string): string {
-  const [j, m] = vandaag.split("-").map(Number);
-  const index = j * 12 + (m - 1) - 11;
-  return `${Math.floor(index / 12)}-${String((index % 12) + 1).padStart(2, "0")}-01`;
-}
-
 /** Zuiver: de rijen naar een voorstel per klant, in de volgorde van `klanten`. */
 export function bouwVoorstelRijen(b: {
   klanten: readonly KlantBron[];
@@ -63,6 +56,7 @@ export function bouwVoorstelRijen(b: {
     const s = som.get(r.client_id) ?? { omzet: 0, kosten: 0, linkedin: false };
     s.omzet += getal(r.conversion_value);
     s.kosten += getal(r.spend);
+    // Dezelfde definitie als linkedinUitgavenTwaalfMaanden op het Overzicht; het venster zit hier in de query.
     if (r.channel === "linkedin_ads" && getal(r.spend) > 0) s.linkedin = true;
     som.set(r.client_id, s);
   }

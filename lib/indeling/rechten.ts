@@ -36,11 +36,13 @@ export function weigeringVoorKeuzes(
   clientIds: readonly string[],
   bureauVan: ReadonlyMap<string, string | null>,
 ): Weigering {
-  const weiger = { status: 403 as const, error: "Onvoldoende rechten" };
-  if (!can(user.role, "settings:write")) return weiger;
+  if (!can(user.role, "settings:write")) return { status: 403, error: "Onvoldoende rechten" };
+  // De klant bij naam: in de bulklijst weigert één rij de hele aanvraag, en dan moet je zien welke.
+  // Het id stuurde de aanvrager zelf mee, dus het zegt hem niets nieuws.
+  const weiger = (id: string) => ({ status: 403 as const, error: `Onvoldoende rechten voor klant ${id}` });
   for (const id of clientIds) {
-    if (!canAccessClient(user.scope, id)) return weiger;
-    if (!magBureau(user, bureauVan.get(id) ?? null)) return weiger;
+    if (!canAccessClient(user.scope, id)) return weiger(id);
+    if (!magBureau(user, bureauVan.get(id) ?? null)) return weiger(id);
   }
   return null;
 }

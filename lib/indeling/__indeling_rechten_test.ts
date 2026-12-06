@@ -31,6 +31,7 @@ console.log("de bureaugrens");
 check("een klant van bureau B niet, ook al zou de scope hem noemen",
   weigeringVoorKeuzes(gebruiker({ scope: ["a1", "b1"] }), ["b1"], bureauVan)?.status === 403);
 check("buiten de scope niet", weigeringVoorKeuzes(gebruiker({}), ["b1"], bureauVan)?.status === 403);
+check("de weigering noemt de klant", weigeringVoorKeuzes(gebruiker({}), ["a1", "b1"], bureauVan)?.error === "Onvoldoende rechten voor klant b1");
 check("één klant van een ander bureau weigert de hele aanvraag",
   weigeringVoorKeuzes(gebruiker({ scope: ["a1", "b1"] }), ["a1", "b1"], bureauVan)?.status === 403);
 check("een klant zonder bureau: alleen het platform", weigeringVoorKeuzes(gebruiker({ scope: ["los"] }), ["los"], bureauVan)?.status === 403
@@ -46,8 +47,10 @@ check("leeg bureau niet", !magBureauIndelen(gebruiker({}), "") && !magBureauInde
 
 console.log("de opslag");
 check("één sleutel per klant", keuzeSleutel("gads-1") === `${KEUZE_VOORVOEGSEL}gads-1`);
-const rij = keuzeRij("gads-1", "lokaal", "u", "2026-12-06T10:00:00Z");
-check("een geschreven rij leest terug", keuzeUitWaarde(rij.value)?.sjabloon === "lokaal" && keuzeUitWaarde(rij.value)?.gekozenDoor === "u");
+const rij = keuzeRij("gads-1", "lokaal", "2026-12-06T10:00:00Z");
+check("een geschreven rij leest terug", keuzeUitWaarde(rij.value)?.sjabloon === "lokaal" && keuzeUitWaarde(rij.value)?.gekozenOp === "2026-12-06T10:00:00Z");
+// app_settings is voor elke ingelogde gebruiker leesbaar, over bureaus heen (migratie 115).
+check("geen gebruikers-id in de opgeslagen waarde", Object.keys(rij.value).sort().join(",") === "gekozen_op,sjabloon", JSON.stringify(rij.value));
 check("een onbekend sjabloon telt als niets gekozen", keuzeUitWaarde({ sjabloon: "merkbekendheid" }) === null);
 check("rommel ook", keuzeUitWaarde(null) === null && keuzeUitWaarde("lokaal") === null);
 

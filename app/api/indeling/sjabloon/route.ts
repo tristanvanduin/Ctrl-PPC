@@ -65,7 +65,6 @@ export async function POST(request: Request) {
   const uniek = [...new Map(keuzes.map((k) => [k.clientId, k])).values()];
 
   const db = getSupabaseAdmin();
-  let door: string | null = null;
   if (authAfgedwongen()) {
     const user = await requireUser();
     if (user instanceof Response) return user;
@@ -85,7 +84,6 @@ export async function POST(request: Request) {
     if (weigering) return Response.json({ error: weigering.error }, { status: weigering.status });
     // Tweede slot, letterlijk hier zodat lib/__klanttoegang_routes_test.ts hem ziet: de scope per klant.
     if (uniek.some((k) => !canAccessClient(user.scope, k.clientId))) return Response.json({ error: "Onvoldoende rechten" }, { status: 403 });
-    door = user.id;
   }
   if (!db) return Response.json({ error: "Opslag niet ingericht (SUPABASE_SERVICE_ROLE_KEY ontbreekt)" }, { status: 503 });
 
@@ -96,7 +94,7 @@ export async function POST(request: Request) {
     return Response.json({ proef: true, aantal: uniek.length, gewijzigd, telling: telPerSjabloon(uniek.map((k) => k.sjabloon)) });
   }
 
-  const fout = await schrijfKeuzes(db, uniek, door);
+  const fout = await schrijfKeuzes(db, uniek);
   if (fout) return Response.json({ error: `Opslaan mislukt: ${fout}` }, { status: 500 });
   return Response.json({ opgeslagen: uniek.length });
 }

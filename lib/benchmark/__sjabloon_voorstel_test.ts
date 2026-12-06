@@ -3,10 +3,10 @@
 
 import {
   stelSjabloonVoor, voorstelUitRegels, telPerSjabloon, heeftLeadSignaal, linkedinTeltLeads,
-  voorstelInvoerUitBronnen, SJABLOON_IDS, type VoorstelInvoer,
+  voorstelInvoerUitBronnen, SJABLOON_IDS, beginTwaalfMaanden, linkedinUitgavenTwaalfMaanden, type VoorstelInvoer,
 } from "./sjabloon-voorstel";
 import { aankomendeBeurs } from "../indeling/beurs-editie";
-import { beginTwaalfMaanden, bouwVoorstelRijen, klantenUitAccounts } from "../indeling/voorstel-bronnen";
+import { bouwVoorstelRijen, klantenUitAccounts } from "../indeling/voorstel-bronnen";
 
 let passed = 0;
 let failed = 0;
@@ -54,6 +54,11 @@ check("een lokale niche", sj({ niche: "fysiotherapie" }) === "lokaal");
 check("een lokale niche via de oude sector", sj({ sector: "fysiotherapie" }) === "lokaal");
 check("sector leadgen_generiek", sj({ sector: "leadgen_generiek" }) === "lokaal");
 check("b2c zonder omzet met een niche", sj({ bedrijfsmodel: "b2c", niche: "reizen" }) === "lokaal");
+{
+  // Geen enkele maandrij is onbekend, geen gemeten nul: dan geen Lokaal "zonder omzet".
+  const v = stelSjabloonVoor({ omzet12m: null, kosten12m: null, bedrijfsmodel: "b2c", niche: "mode" });
+  check("b2c met een niche maar zonder cijfers: Standaard, niet Lokaal", v.sjabloon === "standaard" && v.reden === "nog geen cijfers over 12 maanden", JSON.stringify(v));
+}
 check("b2c MET wat omzet en een niet-lokale niche niet", sj({ bedrijfsmodel: "b2c", niche: "reizen", omzet12m: 50 }) === "standaard");
 
 console.log("Standaard: de reden zegt wat er ontbreekt");
@@ -73,6 +78,16 @@ console.log("de LinkedIn-selectie");
 check("geen selectie: de standaard telt lead-formulieren", linkedinTeltLeads(null));
 check("lead-formulieren gekozen", linkedinTeltLeads({ linkedin_ads: ["one_click_leads"] }));
 check("alleen website-conversies niet", !linkedinTeltLeads({ linkedin_ads: ["external_website_conversions"] }));
+check("alleen ongeldige velden: de standaard, zoals resolveChannelConversionConfig", linkedinTeltLeads({ linkedin_ads: ["foo"] }));
+check("geen object: de standaard", linkedinTeltLeads("rommel"));
+
+console.log("het LinkedIn-signaal op het Overzicht: zelfde venster als de bulklijst");
+const li = (month: string, adSpend: number) => [{ kanaal: "linkedin", maanden: [{ month, adSpend }] }];
+check("kosten binnen twaalf maanden: ja", linkedinUitgavenTwaalfMaanden(li("2026-01", 10), "2026-12-06"));
+check("alleen oude rijen: nee", !linkedinUitgavenTwaalfMaanden(li("2025-12", 10), "2026-12-06"));
+check("rijen zonder kosten: nee", !linkedinUitgavenTwaalfMaanden(li("2026-06", 0), "2026-12-06"));
+check("niet geladen of fout: nee", !linkedinUitgavenTwaalfMaanden(null, "2026-12-06"));
+check("een ander kanaal telt niet", !linkedinUitgavenTwaalfMaanden([{ kanaal: "meta", maanden: [{ month: "2026-06", adSpend: 5 }] }], "2026-12-06"));
 check("zonder LinkedIn-data telt de selectie niet",
   !voorstelInvoerUitBronnen({ instellingen: {}, omzet12m: 0, kosten12m: 0, heeftLinkedIn: false, aankomendeBeurs: null }).linkedinLeadsTellen);
 

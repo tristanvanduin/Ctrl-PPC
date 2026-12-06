@@ -465,10 +465,13 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
     clientId: client.id,
     google: { data: clientData.data, laadt: clientData.loading },
     blended: { data: blendedStand.data, laadt: blendedStand.loading },
-    heeftLinkedIn: (kanalen ?? []).includes("linkedin"),
+    perKanaal: blendedStand.perKanaal,
   });
   const toegang = useAccess();
   // De voorstelbalk alleen voor wie mag kiezen; een meekijker nooit (zie sjabloon-voorstelbalk.tsx).
+  // Hij staat ONDER de kerncijfers, niet erboven zoals schets (a): hij verschijnt pas als de keuze,
+  // de instellingen en beide routes binnen zijn, en de band staat er dan al (uit het zaad). Erboven
+  // schoof hij bij elke klant zonder keuze, ook een met omzet, het hele Overzicht 40 tot 90 px omlaag.
   const voorstelbalk = (
     <SjabloonVoorstelbalk voorstel={indeling.voorstel} keuze={indeling.keuze}
       kanKiezen={!toegang.loading && toegang.can("settings:write")} onKies={indeling.kies} />
@@ -848,7 +851,6 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
               zelf opzij schuift. */}
           <div className="max-w-full overflow-x-auto">{tabnav}</div>
           {codeRood}
-          {activeTab === "dashboard" && voorstelbalk}
           {activeTab === "dashboard" && !clientData.error && (
             <OverzichtBovenkant
               clientId={client.id}
@@ -868,6 +870,7 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
               reserveerKaarten={reserveerKaartenrij({ kanalenBekend: kanalen !== null, geheugen: balkGeheugen, nieuw: true, meerdereVerwacht: isDemoClientId(client.id) })}
             />
           )}
+          {activeTab === "dashboard" && voorstelbalk}
           {/* Dezelfde regel als in de vertrouwde weergave: de tegels lezen het account, niet de beurs. */}
           {!clientData.error && <GeenBeursfilter geo={geoClone} tekst={beursmelding?.tekst ?? null} />}
           {bronrij}
@@ -899,7 +902,6 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
           op via useChannelPeriodData(); op een gekozen kanaal toont hij alleen dat kanaal. De losse
           kanalen gaan mee als bronnen, zodat de vergelijking per kanaal paart. */}
       {codeRood}
-      {activeTab === "dashboard" && voorstelbalk}
       {activeTab === "dashboard" && !clientData.error && (
         <div className="space-y-6">
           <ChannelTabs channel={channel} onChange={setChannel} beschikbaar={kanalen ?? []} ladenMetBalk={kanalen === null && hadKanaalbalk} />
@@ -910,6 +912,7 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
           <GeenBeursfilter geo={geoClone} tekst={beursmelding?.tekst ?? null} />
         </div>
       )}
+      {activeTab === "dashboard" && voorstelbalk}
 
         </>
       )}

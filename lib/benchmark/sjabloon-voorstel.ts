@@ -26,6 +26,7 @@
 // directeur, niet iets wat uit de data volgt.
 
 import { NICHES, uitOudeSector, type Bedrijfsmodel } from "./segment";
+import { resolveChannelConversionConfig, type ChannelConversionChannel } from "@/lib/analysis/channel-conversion-config";
 
 export const SJABLOON_IDS = ["standaard", "ecommerce", "leadgen_b2b", "lokaal", "beurs", "management"] as const;
 export type SjabloonId = (typeof SJABLOON_IDS)[number];
@@ -138,7 +139,9 @@ function uitRegels(inv: VoorstelInvoer): Voorstel {
   const niche = inv.niche ?? uitOudeSector(sector).niche;
   if (niche && LOKALE_NICHES.has(niche)) return regel("lokaal", `lokale niche (${nicheNaam(niche)})`);
   if (LOKALE_SECTOREN.has(sector)) return regel("lokaal", "de sector is lokaal");
-  if (model === "b2c" && omzet === 0 && !leeg(niche)) return regel("lokaal", `B2C zonder omzet, niche ${nicheNaam(niche!)}`);
+  // Op de GEMETEN nul en niet op `omzet` (dat is 0 ook als er geen enkele maandrij is): een klant
+  // zonder sync is onbekend, geen klant zonder omzet. Die valt naar Standaard, met "nog geen cijfers".
+  if (model === "b2c" && inv.omzet12m === 0 && !leeg(niche)) return regel("lokaal", `B2C zonder omzet, niche ${nicheNaam(niche!)}`);
 
   return regel("standaard", standaardReden(inv, model, omzet));
 }
@@ -187,12 +190,39 @@ export interface VoorstelInstellingen {
   channel_conversion_config?: unknown;
 }
 
-/** Leest de lead-formulieren van LinkedIn uit de conversieselectie. Leeg of ongeldig telt als de
- *  standaard, en die telt de lead-formulieren mee (DEFAULT_CHANNEL_CONVERSION_CONFIG). */
+/** Of de lead-formulieren van LinkedIn meetellen. Via dezelfde normalisatie als elke andere lezer
+ *  van de selectie (resolveChannelConversionConfig): een eigen lezing filterde niet op toegestane
+ *  velden, en dan telde een selectie met alleen ongeldige velden als "geen leads" terwijl de rest van
+ *  de app dan op de standaard terugvalt, mét de lead-formulieren. */
 export function linkedinTeltLeads(config: unknown): boolean {
-  const lijst = (config as { linkedin_ads?: unknown } | null)?.linkedin_ads;
-  const geldig = Array.isArray(lijst) ? lijst.filter((f) => typeof f === "string") : [];
-  return geldig.length === 0 || geldig.includes("one_click_leads");
+  const opgeslagen = config && typeof config === "object" ? (config as Partial<Record<ChannelConversionChannel, unknown>>) : null;
+  return resolveChannelConversionConfig(opgeslagen).linkedin_ads.includes("one_click_leads");
+}
+
+/** De eerste dag van de maand, elf maanden voor die van vandaag: twaalf maanden inclusief de lopende.
+ *  Hier en niet in voorstel-bronnen.ts: het Overzicht in de browser rekent het LinkedIn-signaal met
+ *  hetzelfde venster als de bulklijst, en dit bestand trekt geen databasecode mee. */
+export function beginTwaalfMaanden(vandaag: string): string {
+  const [j, m] = vandaag.split("-").map(Number);
+  const index = j * 12 + (m - 1) - 11;
+  return `${Math.floor(index / 12)}-${String((index % 12) + 1).padStart(2, "0")}-01`;
+}
+
+/**
+ * Het LinkedIn-signaal op het Overzicht, met dezelfde definitie als de bulklijst (bouwVoorstelRijen):
+ * kosten groter dan 0 op LinkedIn in de twaalf maanden vanaf beginTwaalfMaanden. "Het kanaal heeft
+ * rijen" was ruimer (ook rijen van jaren terug), en dan stond een klant op het Overzicht als Leadgen
+ * B2B en in de bulklijst als Standaard.
+ *
+ * @param reeksen perKanaal van de blended route (maand als "YYYY-MM"); null = niet geladen of een fout,
+ *                dan geen signaal, net als een klant zonder LinkedIn-rij in de bulklijst.
+ */
+export function linkedinUitgavenTwaalfMaanden(
+  reeksen: ReadonlyArray<{ kanaal: string; maanden: ReadonlyArray<{ month: string; adSpend: number }> }> | null,
+  vandaag: string,
+): boolean {
+  const vanaf = beginTwaalfMaanden(vandaag).slice(0, 7);
+  return (reeksen ?? []).some((r) => r.kanaal === "linkedin" && r.maanden.some((m) => m.month.slice(0, 7) >= vanaf && (m.adSpend || 0) > 0));
 }
 
 export interface BeursEditie { naam: string; datum: string }

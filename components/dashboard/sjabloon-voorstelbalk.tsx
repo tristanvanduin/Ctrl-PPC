@@ -1,7 +1,12 @@
 "use client";
 
-// De voorstelbalk bovenaan het Overzicht: "Voorgesteld: Leadgen B2B, omdat het bedrijfsmodel B2B
-// is. [Gebruiken] [Ander sjabloon]". Eén klik legt het sjabloon voor deze klant vast.
+// De voorstelbalk op het Overzicht, onder de kerncijfers: "Voorgesteld: Leadgen B2B, omdat het
+// bedrijfsmodel B2B is. [Gebruiken] [Ander sjabloon]". Eén klik legt het sjabloon voor deze klant vast.
+// Onder en niet boven de kerncijfers: hij komt pas als alles geladen is, en erboven duwde hij de
+// band omlaag die er dan al stond (zie de plaatsing in client-dashboard.tsx).
+//
+// Alleen bij keuze === null, een gelezen "niets gekozen". Undefined (laadt, of niet te lezen) toont
+// niets: anders overschreef "Gebruiken" na een leesfout een eerder gemaakte keuze.
 //
 // Alleen zolang er nog niets gekozen is, en alleen voor wie mag kiezen (settings:write). Een
 // meekijker ziet hem nooit: hij kan er niets mee, en het voorstel is een interne afweging van het
