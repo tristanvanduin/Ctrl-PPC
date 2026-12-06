@@ -1,0 +1,51 @@
+// Wie een sjabloon mag kiezen, voor welke klant. Zuiver, zodat de route en de test dezelfde regel
+// lezen (lib/indeling/__indeling_rechten_test.ts).
+//
+// Drie toetsen, alle drie nodig:
+//   1. het recht settings:write. Een meekijker (viewer) heeft het niet, en ziet de voorstelbalk ook
+//      niet; de route weigert hem hoe dan ook, want een verborgen knop is geen slot.
+//   2. de klant valt in de scope van de gebruiker (lib/auth/scope.ts: de klanten van zijn eigen
+//      bureaus, of zijn toegewezen klanten).
+//   3. het bureau van de klant is een eigen bureau (lib/auth/bureaugrens.ts). De scope dekt dit
+//      vandaag al voor een organisatiebrede rol, maar de schrijfactie gebruikt de service-rol, en
+//      dan hoort de bureaugrens er zelf te staan en niet af te hangen van hoe de scope ooit wordt
+//      afgeleid. Een klant zonder bureau valt buiten elk bureau: alleen het platform raakt hem aan.
+//
+// Eén klant die niet mag, weigert de hele aanvraag. Een half doorgevoerde bulkwijziging is lastiger
+// te zien dan een 403 (zelfde keuze als de segmentatie in app/api/admin/segmentatie).
+
+import { can, canAccessClient, type ClientScope, type Role } from "@/lib/auth/roles";
+import { magBureau } from "@/lib/auth/bureaugrens";
+
+export interface IndelingGebruiker {
+  id: string;
+  role: Role | null;
+  scope: ClientScope;
+  agencyIds: string[];
+  isPlatform: boolean;
+}
+
+export type Weigering = { status: 403; error: string } | null;
+
+/**
+ * Null als alles mag, anders de weigering. `bureauVan` geeft het bureau (accounts.agency_id) per
+ * klant; een klant die er niet in staat, heeft geen bureau.
+ */
+export function weigeringVoorKeuzes(
+  user: IndelingGebruiker,
+  clientIds: readonly string[],
+  bureauVan: ReadonlyMap<string, string | null>,
+): Weigering {
+  const weiger = { status: 403 as const, error: "Onvoldoende rechten" };
+  if (!can(user.role, "settings:write")) return weiger;
+  for (const id of clientIds) {
+    if (!canAccessClient(user.scope, id)) return weiger;
+    if (!magBureau(user, bureauVan.get(id) ?? null)) return weiger;
+  }
+  return null;
+}
+
+/** Mag deze gebruiker de lijst van dit bureau zien en bewerken? Recht plus bureaugrens. */
+export function magBureauIndelen(user: IndelingGebruiker, agencyId: string | null | undefined): boolean {
+  return can(user.role, "settings:write") && magBureau(user, agencyId);
+}

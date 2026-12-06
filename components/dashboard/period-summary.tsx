@@ -21,6 +21,7 @@ import { BandLaadvlak } from "@/components/ui/laadvlak";
 import { Vensterlabel } from "@/components/ui/vensterlabel";
 import { nadrukIndex } from "@/lib/overzicht/bovenkant";
 import { Uitklap } from "@/components/ui/disclosure";
+import { tegelsInTaal, type Kanaaltaal } from "@/lib/indeling/kanaaltaal";
 
 // Eén keer gemaakt en niet per aanroep: de band rendert bij elke wissel van kanaal of periode, en
 // maakte dan per getal een nieuwe Intl.NumberFormat. Dezelfde opties, dus dezelfde tekst.
@@ -210,6 +211,12 @@ interface Props {
    * altijd.
    */
   zolangLaden?: ReactNode;
+  /**
+   * In welke woorden de cijfers staan (lib/indeling/kanaaltaal.ts). Weglaten of "omzet": de vijf
+   * cijfers zoals altijd. Een leadklant krijgt Leads, Advertentiekosten en CPL in plaats van een
+   * "Omzet € 0" en een ROAS die niets zegt.
+   */
+  taal?: Kanaaltaal;
 }
 
 /**
@@ -226,13 +233,13 @@ export function alsDelta(v: DeelVergelijking, hogerIsBeter: boolean, opmaak: (v:
   }
 }
 
-export function PeriodSummary({ data, compact, bronnen, laden = false, vorm = "band", zolangLaden }: Props) {
+export function PeriodSummary({ data, compact, bronnen, laden = false, vorm = "band", zolangLaden, taal = "omzet" }: Props) {
   const periode = usePeriod();
   // Zonder data en nog ladend: de ruimte van de band alvast innemen. De band kwam als laatste
   // binnen en duwde dan alles eronder 200 px omlaag; dat was de grootste verspringing op de pagina.
   // Heeft de server de cijfers al gerekend, dan die (zolangLaden), met het laadvlak als terugval.
   if (!data) return laden ? (zolangLaden ?? <BandLaadvlak compact={compact || vorm === "tegels"} />) : null;
-  return bandInhoud({ data, compact, bronnen, vorm }, periode);
+  return bandInhoud({ data, compact, bronnen, vorm, taal }, periode);
 }
 
 /**
@@ -241,7 +248,7 @@ export function PeriodSummary({ data, compact, bronnen, laden = false, vorm = "b
  * binnen opDag (lib/reporting-date.ts) met de dag van de server: elke tekst hier die van vandaag
  * afhangt (lastCompleteMonth in dataStandTekst) is dan op server en browser dezelfde.
  */
-export function bandInhoud({ data, compact, bronnen, vorm = "band" }: Pick<Props, "compact" | "bronnen" | "vorm"> & { data: ClientHistoricalData }, periode: PeriodState): ReactElement {
+export function bandInhoud({ data, compact, bronnen, vorm = "band", taal = "omzet" }: Pick<Props, "compact" | "bronnen" | "vorm" | "taal"> & { data: ClientHistoricalData }, periode: PeriodState): ReactElement {
   // Met de losse kanalen erbij: een kanaal dat in de vergelijkingsperiode nog niet liep, telt dan
   // niet als groei. De grote getallen blijven de hele periode; alleen de percentages zijn gepaard.
   const { current, deltas, perBron } = comparePeriods(data, periode.range, periode.compareRange, bronnen ?? undefined);
@@ -406,7 +413,7 @@ export function bandInhoud({ data, compact, bronnen, vorm = "band" }: Pick<Props
 
   if (vorm === "tegels") {
     // De vijf cijfers als één lijst, zodat de nadruk over alle vijf gekozen wordt (nadrukIndex).
-    const tegels = [
+    const tegels = tegelsInTaal([
       ...kaarten.map((k) => ({
         label: k.label, waarde: k.waarde, reeks: k.reeks, reeksBasis: "nul" as const,
         // De bandkop "vergeleken met ..." staat hier in de voetregel; per tegel zegt "was" waartegen.
@@ -418,7 +425,9 @@ export function bandInhoud({ data, compact, bronnen, vorm = "band" }: Pick<Props
       { label: "CPA", waarde: cpa === null ? "—" : euro(cpa), reeksBasis: "bereik" as const,
         reeks: reeksVerhouding((m) => (m.conversions > 0 ? m.adSpend / m.conversions : null)),
         delta: cpaDelta },
-    ];
+    ], taal);
+    // Drie cijfers (een leadklant) in drie kolommen: in vijf stonden er twee lege vakken naast.
+    const drie = tegels.length === 3;
     const nadruk = nadrukIndex(tegels.map((t) => t.delta?.pct));
     const heeftUitleg = !!(nietGepaard || standTekst || voorStart.length > 0 || gemetenNul.length > 0 || nietOpgehaald.length > 0 || nietGeladen.length > 0);
     return (
@@ -429,7 +438,7 @@ export function bandInhoud({ data, compact, bronnen, vorm = "band" }: Pick<Props
             achtergrond: op een telefoon is een bedrag van zes cijfers breder dan zijn halve
             kolom, en een buurtegel met een eigen vlak zou de laatste cijfers afdekken. De
             scheidslijn tussen de tegels staat er daarom alleen waar ze naast elkaar passen. */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5">
+        <div className={drie ? "grid grid-cols-2 sm:grid-cols-3" : "grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5"}>
           {tegels.map((t, i) => (
             // De nadruk is een streep boven de tegel en geen kleurvlak: het cijfer zelf blijft
             // even groot en even zwart als de andere vier. Een los streepje binnen de opvulling en
@@ -455,7 +464,7 @@ export function bandInhoud({ data, compact, bronnen, vorm = "band" }: Pick<Props
               telefoon (twee kolommen) staat hij in de zesde cel, naast CPA: anders stond die vijfde
               tegel alleen op een rij met een lege halve breedte ernaast. Vanaf sm over de volle
               breedte onder de tegels, zoals voorheen. Eén keer in de boom, alleen de plek wisselt. */}
-          <div data-tegelvoet className="flex items-center px-3 pb-2 pt-2.5 sm:col-span-3 sm:border-t sm:border-border sm:px-4 sm:pb-2 sm:pt-2 lg:col-span-5">
+          <div data-tegelvoet className={`flex items-center px-3 pb-2 pt-2.5 sm:col-span-3 sm:border-t sm:border-border sm:px-4 sm:pb-2 sm:pt-2 ${drie ? "" : "lg:col-span-5"}`}>
             <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-meta text-muted-foreground">
               <span className="font-medium text-brand-gray">{formatRange(periode.range)}</span>
               <Vensterlabel soort="periode" kaal />
@@ -467,6 +476,21 @@ export function bandInhoud({ data, compact, bronnen, vorm = "band" }: Pick<Props
       </section>
     );
   }
+
+  // De band als één lijst, zodat de kanaaltaal (tegelsInTaal) hier dezelfde regel volgt als de
+  // tegels hierboven. ROAS en CPA zijn verhoudingen en geen volumes, dus hun lijn loopt op het eigen
+  // bereik: vanaf nul zou een ROAS die tussen 1,4 en 1,7 beweegt een kaarsrechte streep worden en
+  // precies de beweging verbergen waarvoor je naar een ROAS kijkt. Een maand zonder spend of zonder
+  // conversies levert geen verhouding op — dat wordt een gat in de lijn en geen nul, want nul zou
+  // "verdiende niets" betekenen in plaats van "niet te berekenen". Geen conversies betekent geen
+  // CPA; een bedrag tonen zou een prijs per conversie suggereren die niet bestaat.
+  const bandTegels = tegelsInTaal([
+    ...kaarten.map((k) => ({ label: k.label, waarde: k.waarde, reeks: k.reeks, reeksBasis: undefined, delta: bandDelta(k) })),
+    { label: "ROAS", waarde: roas === null ? "—" : formatRoas(roas), reeksBasis: "bereik" as const,
+      reeks: reeksVerhouding((m) => (m.adSpend > 0 ? m.revenue / m.adSpend : null)), delta: roasDelta },
+    { label: "CPA", waarde: cpa === null ? "—" : euro(cpa), reeksBasis: "bereik" as const,
+      reeks: reeksVerhouding((m) => (m.conversions > 0 ? m.adSpend / m.conversions : null)), delta: cpaDelta },
+  ], taal);
 
   return (
     <div className="rounded-xl border border-border bg-card px-6 py-5 shadow-sm">
@@ -495,40 +519,18 @@ export function bandInhoud({ data, compact, bronnen, vorm = "band" }: Pick<Props
           vallen anders uit elkaar), het label klein en in kapitalen erbóven zodat je het leest
           vóór het getal, en de verandering eronder als aparte regel in plaats van ernaast — een
           percentage naast een bedrag concurreert met dat bedrag. */}
-      <div className="grid grid-cols-2 gap-x-8 gap-y-6 sm:grid-cols-3 lg:grid-cols-5">
-        {kaarten.map((k) => (
+      <div className={bandTegels.length === 3 ? "grid grid-cols-2 gap-x-8 gap-y-6 sm:grid-cols-3" : "grid grid-cols-2 gap-x-8 gap-y-6 sm:grid-cols-3 lg:grid-cols-5"}>
+        {bandTegels.map((t) => (
           <Kerncijfer
-            key={k.label}
-            label={k.label}
-            waarde={k.waarde}
-            reeks={k.reeks}
-            reeksLabel={`${k.label} per maand binnen ${formatRange(periode.range)}`}
-            delta={bandDelta(k)}
+            key={t.label}
+            label={t.label}
+            waarde={t.waarde}
+            reeks={t.reeks}
+            reeksLabel={`${t.label} per maand binnen ${formatRange(periode.range)}`}
+            reeksBasis={t.reeksBasis}
+            delta={t.delta}
           />
         ))}
-        {/* ROAS en CPA zijn verhoudingen en geen volumes, dus hun lijn loopt op het eigen bereik:
-            vanaf nul zou een ROAS die tussen 1,4 en 1,7 beweegt een kaarsrechte streep worden en
-            precies de beweging verbergen waarvoor je naar een ROAS kijkt. Een maand zonder spend of
-            zonder conversies levert geen verhouding op — dat wordt een gat in de lijn en geen nul,
-            want nul zou "verdiende niets" betekenen in plaats van "niet te berekenen". */}
-        <Kerncijfer
-          label="ROAS"
-          waarde={roas === null ? "—" : formatRoas(roas)}
-          reeks={reeksVerhouding((m) => (m.adSpend > 0 ? m.revenue / m.adSpend : null))}
-          reeksLabel={`ROAS per maand binnen ${formatRange(periode.range)}`}
-          reeksBasis="bereik"
-          delta={roasDelta}
-        />
-        {/* Geen conversies betekent geen CPA; een bedrag tonen zou een prijs per conversie
-            suggereren die niet bestaat. */}
-        <Kerncijfer
-          label="CPA"
-          waarde={cpa === null ? "—" : euro(cpa)}
-          reeks={reeksVerhouding((m) => (m.conversions > 0 ? m.adSpend / m.conversions : null))}
-          reeksLabel={`CPA per maand binnen ${formatRange(periode.range)}`}
-          reeksBasis="bereik"
-          delta={cpaDelta}
-        />
       </div>
 
       {uitleg}

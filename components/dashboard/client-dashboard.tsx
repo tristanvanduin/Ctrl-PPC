@@ -72,6 +72,9 @@ import { NIET_GOOGLE } from "@/lib/period/kanaal-maanden";
 import { PeriodSelector, PeriodeSnelkoppelingen } from "./period-selector";
 import { PeriodeKiezer } from "./periode-kiezer";
 import { PeriodSummary } from "./period-summary";
+import { SjabloonVoorstelbalk } from "./sjabloon-voorstelbalk";
+import { useIndeling } from "@/lib/indeling/use-indeling";
+import { useAccess } from "@/lib/auth/use-access";
 import { GeenBeursfilter } from "./geen-beursfilter";
 import { overzichtBeursmelding } from "@/lib/overzicht/beursfilter";
 import { kiezerOpTab } from "@/lib/period/kiezer-per-tab";
@@ -454,6 +457,23 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
   useEffect(() => { if (kanalenNu) setKanalenBekend({ clientId: client.id, kanalen: kanalenNu }); }, [client.id, kanalenNu]);
   const kanalen = kanalenNu ?? (kanalenBekend?.clientId === client.id ? kanalenBekend.kanalen : null);
 
+  // Het sjabloon van deze klant en de kanaaltaal van de kerncijfers (fase 1 van de
+  // dashboard-indelingen, lib/indeling/use-indeling.ts). Uit de twee routes die hierboven al laden;
+  // alleen de opgeslagen keuze is een eigen, klein verzoek. Een klant met omzet ziet precies wat hij
+  // zag; een leadklant Leads en CPL in plaats van "Omzet € 0" en een lege ROAS.
+  const indeling = useIndeling({
+    clientId: client.id,
+    google: { data: clientData.data, laadt: clientData.loading },
+    blended: { data: blendedStand.data, laadt: blendedStand.loading },
+    heeftLinkedIn: (kanalen ?? []).includes("linkedin"),
+  });
+  const toegang = useAccess();
+  // De voorstelbalk alleen voor wie mag kiezen; een meekijker nooit (zie sjabloon-voorstelbalk.tsx).
+  const voorstelbalk = (
+    <SjabloonVoorstelbalk voorstel={indeling.voorstel} keuze={indeling.keuze}
+      kanKiezen={!toegang.loading && toegang.can("settings:write")} onKies={indeling.kies} />
+  );
+
   // Wat er getoond wordt: het kanaal uit de adresbalk, bijgesteld zodra bekend is wat deze klant
   // heeft (geldigeKeuze, via kanaalkeuzeUitUrl). Zonder dat bijstellen blijf je hangen op een
   // kanaal dat deze klant niet heeft: ?kanaal=meta bij een klant met alleen Google liet een leeg
@@ -828,6 +848,7 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
               zelf opzij schuift. */}
           <div className="max-w-full overflow-x-auto">{tabnav}</div>
           {codeRood}
+          {activeTab === "dashboard" && voorstelbalk}
           {activeTab === "dashboard" && !clientData.error && (
             <OverzichtBovenkant
               clientId={client.id}
@@ -843,6 +864,7 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
               bandKlaar={bandKlaar}
               demo={demoModus}
               bandZaad={bandZaad}
+              taal={indeling.taal}
               reserveerKaarten={reserveerKaartenrij({ kanalenBekend: kanalen !== null, geheugen: balkGeheugen, nieuw: true, meerdereVerwacht: isDemoClientId(client.id) })}
             />
           )}
@@ -877,11 +899,12 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
           op via useChannelPeriodData(); op een gekozen kanaal toont hij alleen dat kanaal. De losse
           kanalen gaan mee als bronnen, zodat de vergelijking per kanaal paart. */}
       {codeRood}
+      {activeTab === "dashboard" && voorstelbalk}
       {activeTab === "dashboard" && !clientData.error && (
         <div className="space-y-6">
           <ChannelTabs channel={channel} onChange={setChannel} beschikbaar={kanalen ?? []} ladenMetBalk={kanalen === null && hadKanaalbalk} />
-          <PeriodSummary data={bandKlaar ? periodSummary.data : null} bronnen={periodSummary.bronnen} laden={!bandKlaar}
-            zolangLaden={bandZaad && <BandUitZaad zaad={bandZaad} />} />
+          <PeriodSummary data={bandKlaar ? periodSummary.data : null} bronnen={periodSummary.bronnen} laden={!bandKlaar} taal={indeling.taal}
+            zolangLaden={bandZaad && <BandUitZaad zaad={bandZaad} taal={indeling.taal} />} />
           {/* De band (en Alle kanalen) leest de accountreeksen, niet de beurs: zeg dat in plaats
               van accountcijfers onder "Beurs: GreenTech Amsterdam" te zetten. */}
           <GeenBeursfilter geo={geoClone} tekst={beursmelding?.tekst ?? null} />

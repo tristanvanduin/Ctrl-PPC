@@ -55,6 +55,7 @@ import { Kanaalkaarten, KAARTENRIJ_HOOGTE, type KaartHealth, type Kanaalkaart } 
 import { PeriodSummary } from "./period-summary";
 import { DagKerncijfers } from "./dag-kerncijfers";
 import { BandUitZaad, type BandZaad } from "./band-uit-zaad";
+import type { Kanaaltaal } from "@/lib/indeling/kanaaltaal";
 import { OverzichtHoofdgrafiek } from "./overzicht-hoofdgrafiek";
 import { dagGrafiek, googleVoorbehoud } from "@/lib/overzicht/grafiek-vakken";
 import { OverzichtLogboek } from "./overzicht-logboek";
@@ -102,7 +103,7 @@ function useGoogleHealth(clientId: string, googleData: ClientHistoricalData | nu
   return { health, laadt: aan && (!googleData || !klaar) };
 }
 
-function OverzichtBovenkantRuw({ clientId, channel, kanalen, onKies, onBeoordeel, onNaarInstellingen, googleData, googleStaat, route, band, bandKlaar, demo, reserveerKaarten = false, bandZaad = null }: {
+function OverzichtBovenkantRuw({ clientId, channel, kanalen, onKies, onBeoordeel, onNaarInstellingen, googleData, googleStaat, route, band, bandKlaar, demo, reserveerKaarten = false, bandZaad = null, taal = "omzet" }: {
   clientId: string;
   /** Wat er getoond wordt: een kanaal, of "blended" voor alle kanalen. */
   channel: Kanaalkeuze;
@@ -139,6 +140,8 @@ function OverzichtBovenkantRuw({ clientId, channel, kanalen, onKies, onBeoordeel
    * tegels zolang de band laadt. Null: het laadvlak, zoals altijd.
    */
   bandZaad?: BandZaad | null;
+  /** De kanaaltaal van de kerncijfers (lib/indeling/kanaaltaal.ts); weglaten is "omzet". */
+  taal?: Kanaaltaal;
 }) {
   const periode = usePeriod();
   const lijst = useMemo(() => ALLE_KANALEN.filter((k) => (kanalen ?? []).includes(k)), [kanalen]);
@@ -390,10 +393,10 @@ function OverzichtBovenkantRuw({ clientId, channel, kanalen, onKies, onBeoordeel
       <div className={`space-y-2 ${speel ? "opbouw" : ""}`} style={stap(voor)}>
         {lijst.length > 0 && <StatusRegel tekst={status} />}
         {dagPad ? (
-          <DagKerncijfers cijfers={bandKlaar ? dagTelling.getoond : null} laden={!bandKlaar || dagTelling.laden} />
+          <DagKerncijfers cijfers={bandKlaar ? dagTelling.getoond : null} laden={!bandKlaar || dagTelling.laden} taal={taal} />
         ) : (
-          <PeriodSummary data={bandKlaar ? band.data : null} bronnen={band.bronnen} laden={!bandKlaar} vorm="tegels"
-            zolangLaden={bandZaad && <BandUitZaad zaad={bandZaad} vorm="tegels" />} />
+          <PeriodSummary data={bandKlaar ? band.data : null} bronnen={band.bronnen} laden={!bandKlaar} vorm="tegels" taal={taal}
+            zolangLaden={bandZaad && <BandUitZaad zaad={bandZaad} vorm="tegels" taal={taal} />} />
         )}
         {trechterKanaal ? (
           <KanaalTrechter kanaal={trechterKanaal} trechter={trechterUitkomst} uitleg={trechterVergelijk?.uitleg ?? null} venster={trechterVenster}>
