@@ -481,7 +481,8 @@ export function parseCoverageLine(line: string): { dimension: string; statusLabe
  * Returns array of { heading, content } objects.
  */
 function parseMarkdownSections(
-  md: string
+  md: string,
+  opties: { legeKoppenBewaren?: boolean } = {}
 ): Array<{ heading: string; content: string }> {
   const lines = md.split("\n");
   const sections: Array<{ heading: string; content: string }> = [];
@@ -517,7 +518,63 @@ function parseMarkdownSections(
     });
   }
 
-  return sections.filter((s) => s.content.length > 0);
+  // legeKoppenBewaren: een kop zonder eigen tekst ("# Eindconclusie" met alleen ##-onderdelen
+  // eronder) is voor groepeerInhoudPerStap een paginagrens; weggefilterd liep de conclusie door
+  // op de pagina van de laatste stap.
+  return sections.filter((s) => s.content.length > 0 || (opties.legeKoppenBewaren && s.heading !== ""));
+}
+
+/** Kop die altijd een nieuwe pagina begint: een stap, de eindconclusie of het weekoverzicht. */
+const STAPKOP = /^(stap\s+(\d+)\b|eindconclusie\b|conclusie(\s*(&|en)\s*acties)?\s*$|weekoverzicht\b)/i;
+/** Afsluitende koppen die alleen een pagina beginnen als ze direct op een genummerde stap volgen
+ *  (oudere weekuitvoer: "## ACTIES DEZE WEEK" na stap 3). Onder het weekoverzicht of de
+ *  conclusie lopen ze door, zoals "## Samenvatting stap 1 en 2" onder "# Weekoverzicht". */
+const SLOTKOP = /^(acties deze week|samenvatting|eindoordeel)\b/i;
+
+/**
+ * Groepeert de ##-secties van een analyse tot pagina's: elke stapkop (STAPKOP) begint een pagina,
+ * de secties daarna lopen op die pagina door. De herhaalde kop van het model direct onder een
+ * lege kop van de route ("## Stap 4" en dan "# Stap 4: ..., demo") wordt een kop, met de tekst
+ * van het model, en de kop van het model als die meer zegt (het meetvenster). Lege secties tellen
+ * alleen als paginagrens, en een pagina zonder tekst valt weg. Zonder een enkele stapkop blijft
+ * het oude gedrag: een pagina per sectie. Geexporteerd voor de test.
+ */
+export function groepeerInhoudPerStap(
+  secties: Array<{ heading: string; content: string }>
+): Array<Array<{ heading: string; content: string }>> {
+  const heeftTekst = (sec: { content: string }) => sec.content.trim().length > 10;
+  if (!secties.some((sec) => STAPKOP.test(sec.heading.trim()))) {
+    return secties.filter(heeftTekst).map((sec) => [sec]);
+  }
+  const paginas: Array<Array<{ heading: string; content: string }>> = [];
+  let huidig: Array<{ heading: string; content: string }> = [];
+  let huidigeStap: string | null = null;
+  for (const sec of secties) {
+    const kop = sec.heading.trim();
+    const m = kop.match(STAPKOP);
+    const stapnummer = m?.[2] ?? null;
+    const zelfdeStap = Boolean(m && stapnummer && stapnummer === huidigeStap);
+    if (zelfdeStap && huidig.length === 1 && huidig[0].content.trim() === "") {
+      const routekop = huidig[0].heading.trim();
+      huidig[0] = {
+        heading: kop.toLowerCase().startsWith(routekop.toLowerCase()) ? kop : routekop,
+        content: sec.content,
+      };
+      continue;
+    }
+    const nieuwePagina = (m && !zelfdeStap) || (SLOTKOP.test(kop) && huidigeStap !== null);
+    if (nieuwePagina) {
+      if (huidig.length > 0) paginas.push(huidig);
+      huidig = [sec];
+      huidigeStap = stapnummer;
+      continue;
+    }
+    huidig.push(sec);
+  }
+  if (huidig.length > 0) paginas.push(huidig);
+  return paginas
+    .map((pagina) => pagina.filter((sec, j) => j === 0 || heeftTekst(sec)))
+    .filter((pagina) => pagina.some(heeftTekst));
 }
 
 function groupAppendixSections(
@@ -1995,41 +2052,60 @@ function SopAnalysisPdf(props: SopPdfProps) {
   // CONTENT PAGES — Full analysis text (all types)
   // ══════════════════════════════════════════════════════════════════
   // Filter out metadata sections (client, datum, periode, model, ---)
-  const contentSections = sections.filter((sec) => {
+  const contentSections = (monthlyView ? sections : parseMarkdownSections(fullOutput, { legeKoppenBewaren: true })).filter((sec) => {
     const h = sec.heading.toLowerCase();
     return (
       !h.includes("client:") &&
       !h.includes("datum:") &&
       !h.includes("periode:") &&
       !h.includes("model:") &&
-      !(sopType === "monthly" && monthlyView?.usesFinalSop) &&
-      sec.content.length > 10
+      !(sopType === "monthly" && monthlyView?.usesFinalSop)
     );
   });
+  // Alleen week en tweewekelijks: het maandpad zonder finalSop houdt een pagina per sectie (zijn
+  // operating-secties staan achter stap 13 en kwamen anders als onderdelen onder die stap).
+  const inhoudPaginas = monthlyView
+    ? contentSections.filter((sec) => sec.content.length > 10).map((sec) => [sec])
+    : groepeerInhoudPerStap(contentSections);
 
-  console.log(`[sop-pdf] ${contentSections.length} content sections after filtering (from ${sections.length} total)`);
-  for (const sec of contentSections) {
-    console.log(`  → "${sec.heading}" (${sec.content.length} chars)`);
-  }
+  console.log(`[sop-pdf] ${inhoudPaginas.length} content pages from ${contentSections.length} sections (from ${sections.length} total)`);
 
-  if (contentSections.length > 0 && !(sopType === "monthly" && monthlyView?.usesFinalSop)) {
-    // Each analysis step gets its own page(s) to prevent truncation
-    for (let i = 0; i < contentSections.length; i++) {
-      const sec = contentSections[i];
+  if (inhoudPaginas.length > 0 && !(sopType === "monthly" && monthlyView?.usesFinalSop)) {
+    // Per stap een pagina (die zelf doorloopt, wrap), met de onderdelen van die stap eronder.
+    // Eerst kreeg elke ##-sectie een eigen pagina; Meta en LinkedIn schrijven stap 4 en hun
+    // conclusie met # en ## in de stap, en zo stond een alinea van drie regels op een hele pagina
+    // (meta_biweekly 12, linkedin_biweekly 13 pagina's, tegen een grens van 10).
+    // Kop en tekst als losse broertjes in de Page, niet samen in een View: minPresenceAhead werkt
+    // alleen tegen eerdere broertjes binnen dezelfde ouder, dus als eerste kind van een View bleef
+    // een kop onderaan een pagina staan met zijn tekst op de volgende.
+    const blok = (sec: { heading: string; content: string }, kop: "stap" | "onder", key: string) => {
       // scrub() i.p.v. alleen cleanMarkdown(): parseMarkdownSections splitst alleen op ##
       // (H2) -- een ### (H3) als "Stap 1: Account Performance" middenin de tekst blijft dus
       // gewoon in sec.content staan, en cleanMarkdown() zelf haalt geen "Stap N"-referenties
       // weg (dat doet stripInternalRefs). Zonder scrub() lekt zo'n H3, of een losse regel als
       // "TOP 3 BEVINDINGEN STAP 1:", alsnog als rauwe pijplijntekst -- gevonden 20 augustus 2026
-      // specifiek in meta_biweekly/linkedin_biweekly (de enige twee combinaties die dit pad
-      // met dit soort brontekst raken).
+      // specifiek in meta_biweekly/linkedin_biweekly.
       const cleaned = scrub(cleanMarkdown(sec.content));
-      // Allow up to 8000 chars per section (was 3000 — fits on 2 landscape pages)
-      const text =
-        cleaned.length > 8000
-          ? cleaned.slice(0, 8000) + "\n\n[...ingekort voor PDF]"
-          : cleaned;
-
+      // Tot 8000 tekens per sectie (past op 2 liggende pagina's)
+      const text = cleaned.length > 8000 ? cleaned.slice(0, 8000) + "\n\n[...ingekort voor PDF]" : cleaned;
+      const kopTekst = scrub(sec.heading);
+      return [
+        ...(kopTekst
+          ? [React.createElement(
+              Text,
+              {
+                key: `${key}-kop`,
+                style: kop === "stap" ? s.contentHeading : { ...s.contentHeading, fontSize: 9, marginTop: 6 },
+                minPresenceAhead: 40,
+              },
+              kopTekst
+            )]
+          : []),
+        ...(text ? [React.createElement(Text, { key: `${key}-tekst`, style: { ...s.contentText, ...s.contentBlock } }, text)] : []),
+      ];
+    };
+    for (let i = 0; i < inhoudPaginas.length; i++) {
+      const pagina = inhoudPaginas[i];
       pages.push(
         React.createElement(
           Page,
@@ -2043,20 +2119,7 @@ function SopAnalysisPdf(props: SopPdfProps) {
           ...(i === 0
             ? [React.createElement(Text, { style: s.sectionTitle }, "Volledige Analyse")]
             : []),
-          React.createElement(
-            View,
-            { key: `sec-${i}`, style: s.contentBlock, wrap: true },
-            React.createElement(
-              Text,
-              { style: s.contentHeading },
-              scrub(sec.heading)
-            ),
-            React.createElement(
-              Text,
-              { style: s.contentText },
-              text
-            )
-          ),
+          ...pagina.flatMap((sec, j) => blok(sec, j === 0 ? "stap" : "onder", `sec-${i}-${j}`)),
           Footer({ clientName, sopType })
         )
       );

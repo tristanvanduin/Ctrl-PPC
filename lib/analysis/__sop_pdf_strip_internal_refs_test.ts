@@ -8,7 +8,7 @@
 //   2-koloms data-dekkingsgrid i.p.v. een lopend tekstblok.
 // Draaien: npx tsx lib/analysis/__sop_pdf_strip_internal_refs_test.ts
 
-import { stripInternalRefs, replaceRawClientId, findConcreteEvidence, formatEvidenceValue, parseCoverageLine, type SopFinding } from "./sop-pdf-renderer";
+import { groepeerInhoudPerStap, stripInternalRefs, replaceRawClientId, findConcreteEvidence, formatEvidenceValue, parseCoverageLine, type SopFinding } from "./sop-pdf-renderer";
 
 let passed = 0, failed = 0;
 function check(label: string, cond: boolean, detail = ""): void {
@@ -107,6 +107,54 @@ console.log("\n8. parseCoverageLine() parseert een coverage-appendix-regel naar 
 
   const noMatch = parseCoverageLine("Geen bullet-regel, dus geen match.");
   check("niet-matchende regel geeft null", noMatch === null);
+}
+
+console.log("9. groepeerInhoudPerStap: een pagina per stap, onderdelen erbij (meta/linkedin_biweekly 12-13 pagina's)");
+{
+  const sec = (heading: string, content = "tekst van meer dan tien tekens") => ({ heading, content });
+  // Zoals parseMarkdownSections(..., { legeKoppenBewaren: true }) Meta-biweekly teruggeeft: de
+  // route zet "## Stap 4", het model herhaalt "# Stap 4: ..." en schrijft ## onderdelen, en de
+  // conclusie is een lege "# Eindconclusie" met ## onderdelen.
+  const paginas = groepeerInhoudPerStap([
+    sec("Stap 1: Account Performance"),
+    sec("Stap 2: Campagne Performance"),
+    sec("Stap 4: Frequency & Verzadiging", ""),
+    sec("Stap 4: Frequency & Verzadiging, demo-greentech (Meta Ads)", "Status: OP SCHEMA op volume."),
+    sec("Beschikbaarheid frequency-data"),
+    sec("Indirecte verzadigingssignalen"),
+    sec("Eindconclusie", ""),
+    sec("Beoordeling hypotheses"),
+    sec("Maandprognose"),
+    sec("Leeg onderdeel", ""),
+  ]);
+  check("vier pagina's: stap 1, stap 2, stap 4, conclusie", paginas.length === 4, JSON.stringify(paginas.map((p) => p.map((s) => s.heading))));
+  check("stap 4 als een kop, die van het model (zegt meer), met zijn tekst", paginas[2]?.[0]?.heading === "Stap 4: Frequency & Verzadiging, demo-greentech (Meta Ads)" && paginas[2]?.[0]?.content === "Status: OP SCHEMA op volume.");
+  check("de onderdelen van stap 4 op dezelfde pagina", paginas[2]?.length === 3);
+  check("de conclusie op een eigen pagina, met kop", paginas[3]?.[0]?.heading === "Eindconclusie" && paginas[3]?.length === 3);
+  check("een leeg onderdeel valt weg", !paginas.flat().some((s) => s.heading === "Leeg onderdeel"));
+
+  const zonderStap = groepeerInhoudPerStap([sec("Samenvatting"), sec("Acties"), sec("Leeg", "")]);
+  check("zonder stapkop: het oude gedrag, een pagina per sectie", zonderStap.length === 2 && zonderStap.every((p) => p.length === 1));
+
+  const weekly = groepeerInhoudPerStap([sec("Stap 3: Budget"), sec("Spend WoW"), sec("Weekoverzicht", ""), sec("ACTIES DEZE WEEK")]);
+  check("weekoverzicht begint een pagina", weekly.length === 2 && weekly[1][0].heading === "Weekoverzicht");
+
+  // Review 6 december: samenvoegen alleen direct onder een lege routekop.
+  const volgorde = groepeerInhoudPerStap([sec("Stap 4: Frequency", ""), sec("Datakanttekeningen"), sec("Stap 4: Frequency, demo (Meta)", "hoofdtekst van het model")]);
+  check("modelkop na een onderdeel: blijft een onderdeel, volgorde als in de bron", volgorde.length === 1 && volgorde[0].map((s) => s.heading).join("|") === "Stap 4: Frequency|Datakanttekeningen|Stap 4: Frequency, demo (Meta)", JSON.stringify(volgorde));
+  const kort = groepeerInhoudPerStap([sec("Stap 4: Frequency", "Zie onder."), sec("Stap 4: Frequency, demo (Meta)", "hoofdtekst van het model")]);
+  check("korte routetekst wordt niet overschreven", kort.flat().some((s) => s.content === "Zie onder.") && kort.flat().some((s) => s.content === "hoofdtekst van het model"));
+  const anderekop = groepeerInhoudPerStap([sec("Stap 3: Budget", ""), sec("Stap 3: Iets anders", "tekst van het model hier")]);
+  check("modelkop die niet met de routekop begint: routekop blijft", anderekop[0]?.[0]?.heading === "Stap 3: Budget");
+  const conclusieStap = groepeerInhoudPerStap([sec("Stap 2: Campagnes"), sec("Conclusie stap 2"), sec("Details per campagne"), sec("Stap 3: Budget")]);
+  check("'Conclusie stap 2' blijft onder stap 2", conclusieStap.length === 2 && conclusieStap[0].length === 3);
+  const oudWeek = groepeerInhoudPerStap([sec("Stap 3: Budget"), sec("Spend WoW"), sec("ACTIES DEZE WEEK")]);
+  check("'ACTIES DEZE WEEK' na een genummerde stap: eigen pagina", oudWeek.length === 2 && oudWeek[1][0].heading === "ACTIES DEZE WEEK");
+  const nieuwWeek = groepeerInhoudPerStap([sec("Stap 3: Budget"), sec("Weekoverzicht", ""), sec("Samenvatting stap 1 en 2"), sec("ACTIES DEZE WEEK")]);
+  check("onder het weekoverzicht lopen samenvatting en acties door", nieuwWeek.length === 2 && nieuwWeek[1].length === 3);
+
+  const tweeStappen = groepeerInhoudPerStap([sec("Stap 1: A"), sec("Stap 2: B", ""), sec("Stap 3: C")]);
+  check("een lege stap zonder onderdelen valt weg", tweeStappen.length === 2);
 }
 
 console.log(`\n${passed} geslaagd, ${failed} gefaald`);
