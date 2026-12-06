@@ -130,12 +130,17 @@ export function alignEditionsAtEqualDaysOut(
   const historieH = previous ? historyHorizon(previous.edition, historyStart) : null;
   const horizon = previous ? gemeenschappelijkeHorizon(current.edition, previous.edition, historieH) : null;
   const currentCumulative = x == null ? 0 : cumulativeThroughDaysOut(current.points, current.edition, x, horizon);
+  // Zonder vergelijking is er niets om naast te leggen, dus ook niets om in te korten: de huidige
+  // stand is dan de hele opbouw tot nu. Met de gemeenschappelijke horizon werd hij 0 zodra de
+  // historie pas na het vergelijkbare punt begon (die horizon ligt dan onder x of is negatief), en
+  // las een nieuwe klant met 1.000 conversies in rapport en PDF "Conversies tot nu: 0; kosten €0,00".
+  const volledigeStand = x == null ? 0 : cumulativeThroughDaysOut(current.points, current.edition, x);
+  const nietVergelijkbaar = (reason: ComparabilityReason): EditionComparison =>
+    ({ comparable: false, reason, daysToFairNow: x, currentCumulative: volledigeStand, previousCumulativeAtSameDaysOut: null, deltaPct: null });
 
-  if (!previous) {
-    return { comparable: false, reason: "eerste_editie", daysToFairNow: x, currentCumulative, previousCumulativeAtSameDaysOut: null, deltaPct: null };
-  }
+  if (!previous) return nietVergelijkbaar("eerste_editie");
   if (previous.points.filter((p) => isWithinWindow(p.date, previous.edition)).length === 0) {
-    return { comparable: false, reason: "geen_vorige_data", daysToFairNow: x, currentCumulative, previousCumulativeAtSameDaysOut: null, deltaPct: null };
+    return nietVergelijkbaar("geen_vorige_data");
   }
 
   const curWindow = windowLengthDays(current.edition);
@@ -143,14 +148,15 @@ export function alignEditionsAtEqualDaysOut(
   if (curWindow != null && prevWindow != null && prevWindow > 0) {
     const diff = Math.abs(curWindow - prevWindow) / prevWindow;
     if (diff > MATERIAL_WINDOW_DIFF) {
-      return { comparable: false, reason: "materieel_ander_venster", daysToFairNow: x, currentCumulative, previousCumulativeAtSameDaysOut: null, deltaPct: null };
+      return nietVergelijkbaar("materieel_ander_venster");
     }
   }
 
   // De historie begint pas NA het vergelijkbare punt van de vorige editie: er is geen enkel
-  // stuk venster dat beide edities hebben.
+  // stuk venster dat beide edities hebben. Geen comparedFromDaysOut: er is niets vergeleken, en
+  // de rapporten schreven anders "vanaf <h> dagen voor de beurs tot nu" met h onder het huidige punt.
   if (historieH != null && x != null && historieH < x) {
-    return { comparable: false, reason: "onvolledige_historie", daysToFairNow: x, currentCumulative, previousCumulativeAtSameDaysOut: null, deltaPct: null, comparedFromDaysOut: historieH };
+    return nietVergelijkbaar("onvolledige_historie");
   }
 
   const previousCumulative = x == null ? 0 : cumulativeThroughDaysOut(previous.points, previous.edition, x, horizon);

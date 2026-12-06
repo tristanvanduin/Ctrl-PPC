@@ -75,6 +75,39 @@ const edKort: Edition = { editionId: "2025k", campaignStartDate: "2025-04-01", f
 const anderVenster = alignEditionsAtEqualDaysOut({ edition: ed2026, points: punten2026 }, { edition: edKort, points: punten2025 }, "2026-03-31");
 assert(!anderVenster.comparable && anderVenster.reason === "materieel_ander_venster", "sterk afwijkend venster: markering ipv stille vergelijking");
 
+// ── Niet vergelijkbaar: de huidige stand blijft de hele opbouw tot nu ──
+// Zonder vergelijking is er niets in te korten. Met de gemeenschappelijke horizon werd de stand 0
+// zodra de historie pas na het vergelijkbare punt begon: een nieuwe klant met 1.000 conversies las
+// dan "Conversies tot nu: 0; kosten €0,00".
+{
+  const nieuw: Edition = { editionId: "2027", campaignStartDate: "2026-06-14", fairStartDate: "2027-06-10", fairEndDate: "2027-06-12" };
+  const vorig: Edition = { editionId: "2026", campaignStartDate: "2025-06-15", fairStartDate: "2026-06-11", fairEndDate: "2026-06-13" };
+  const peil = "2027-03-01";
+  const huidig: DailyPoint[] = Array.from({ length: 100 }, (_, i) => ({ date: new Date(Date.UTC(2026, 10, 22 + i)).toISOString().slice(0, 10), value: 10 }));
+  assert(huidig[huidig.length - 1].date === peil, "100 dagen van 10 tot en met de peildatum");
+
+  // De historie begint na de vorige beurs: de vorige editie heeft geen data in zijn venster.
+  const geenVorige = alignEditionsAtEqualDaysOut({ edition: nieuw, points: huidig }, { edition: vorig, points: [] }, peil, "2026-11-22");
+  assert(geenVorige.reason === "geen_vorige_data" && geenVorige.currentCumulative === 1000, `geen_vorige_data houdt de hele stand (${geenVorige.currentCumulative})`);
+  assert(geenVorige.comparedFromDaysOut == null, "geen_vorige_data noemt geen vergeleken stuk");
+
+  // De historie begint midden in het vorige venster, maar na het vergelijkbare punt.
+  const vorigePunten: DailyPoint[] = [{ date: "2026-05-01", value: 50 }];
+  const onvolledig = alignEditionsAtEqualDaysOut({ edition: nieuw, points: huidig }, { edition: vorig, points: vorigePunten }, peil, "2026-05-01");
+  assert(onvolledig.reason === "onvolledige_historie" && onvolledig.currentCumulative === 1000, `onvolledige_historie houdt de hele stand (${onvolledig.currentCumulative})`);
+  assert(onvolledig.comparedFromDaysOut == null, "onvolledige_historie noemt geen vergeleken stuk: er is niets vergeleken");
+
+  // Een materieel ander venster: de huidige stand is niet ingekort tot het kortere vorige venster.
+  const vorigKort: Edition = { editionId: "2026k", campaignStartDate: "2026-05-01", fairStartDate: "2026-06-11", fairEndDate: "2026-06-13" };
+  const ander = alignEditionsAtEqualDaysOut({ edition: nieuw, points: huidig }, { edition: vorigKort, points: vorigePunten }, peil);
+  assert(ander.reason === "materieel_ander_venster" && ander.currentCumulative === 1000, `materieel_ander_venster houdt de hele stand (${ander.currentCumulative})`);
+
+  // Vergelijkbaar en ingekort blijft ingekort: daar moeten beide getallen hetzelfde stuk beslaan.
+  const vorigVol: DailyPoint[] = Array.from({ length: 120 }, (_, i) => ({ date: new Date(Date.UTC(2025, 10, 1 + i)).toISOString().slice(0, 10), value: 5 }));
+  const ingekort = alignEditionsAtEqualDaysOut({ edition: nieuw, points: huidig }, { edition: vorig, points: vorigVol }, peil, "2026-01-01");
+  assert(ingekort.comparable && ingekort.comparedFromDaysOut != null && ingekort.currentCumulative < 1000, `vergelijkbaar blijft ingekort (${ingekort.comparedFromDaysOut}, ${ingekort.currentCumulative})`);
+}
+
 assert(MATERIAL_WINDOW_DIFF === 0.2, "de venster-verschil-drempel is 20 procent");
 
 console.log(`\n=== Results: ${passed} passed, ${failed} failed ===\n`);
