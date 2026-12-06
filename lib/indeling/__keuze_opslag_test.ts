@@ -182,7 +182,7 @@ async function main(): Promise<void> {
     const code = sql.split("\n").filter((r) => !r.trim().startsWith("--")).join("\n");
     const lijst = (code.match(/sjabloon\s+text not null check \(sjabloon in \(([^)]*)\)\)/) ?? [])[1] ?? "";
     check("de sjablonen in de check zijn SJABLOON_IDS", JSON.stringify(lijst.split(",").map((s) => s.trim().replace(/'/g, ""))) === JSON.stringify([...SJABLOON_IDS]), lijst);
-    check("status: NIET GEDRAAID", /STATUS: NIET GEDRAAID/.test(sql));
+    check("status staat in de kop (gedraaid op 6 december 2026)", /STATUS: GEDRAAID op 2026-12-06|STATUS: GEDRAAID op 6 december 2026/.test(sql));
     check("idempotent: if not exists en drop policy if exists", /create table if not exists dashboard_indelingen/.test(code) && /create index if not exists/.test(code) && /drop policy if exists dashboard_indelingen_zichtbaar/.test(code));
     check("RLS aan", /alter table dashboard_indelingen enable row level security/.test(code));
     check("eerst alle rechten weg, dan alleen lezen voor authenticated", /revoke all on table dashboard_indelingen from public, anon, authenticated/.test(code) && /grant select on table dashboard_indelingen to authenticated/.test(code));
