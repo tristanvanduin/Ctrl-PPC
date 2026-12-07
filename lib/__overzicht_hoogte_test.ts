@@ -338,16 +338,20 @@ console.log("Na de klik: de noten open, de vaste uitleg achter een 'waarom'");
 }
 
 // ── Bijdrage per kanaal ─────────────────────────────────────────────────────────────────────────
-console.log("Bijdrage per kanaal: de uitleg achter een 'waarom', in de pagina");
+console.log("Bijdrage per kanaal: de uitleg achter de i in de kop");
 {
   const rij = (kanaal: "google" | "meta", k: number, c: number, kenmerk: BijdrageRij["kenmerk"]): BijdrageRij => ({
     kanaal, adSpend: k * 1000, conversions: c * 10, aandeelKosten: k, aandeelConversies: c, cpa: 50, kenmerk, cpaPaar: null, over: null, uitleg: null,
   });
   const html = renderToStaticMarkup(createElement(BijdragePerKanaal, { rijen: [rij("google", 70, 55, "duur"), rij("meta", 30, 45, "voordelig")], venster: { over: "jan 2026 - okt 2026", tegen: null } }));
-  const deel = uitklap(html, "bijdrage-waarom");
-  check("per kanaal staan het kenmerk en de aandelen open, vóór de knop", /data-kenmerk="duur"/.test(html) && /data-kenmerk="voordelig"/.test(html) && html.indexOf('data-bijdrage="meta"') < html.indexOf("aria-controls"));
-  check("de uitleg staat dicht achter een label dat zegt wat erachter zit, in de pagina",
-    deel !== null && !deel.open && deel.verborgen && /Waarom deze kenmerken/.test(deel.knop) && /tellen elk op tot 100/.test(deel.inhoud ?? ""), JSON.stringify(deel?.knop));
+  // Besluit eigenaar (7 december 2026): informatieteksten achter een i. De i staat in de kop, met een
+  // aria-label dat zegt wat erachter zit; de zin zelf staat niet meer als losse regel in de kaart.
+  const kop = html.slice(html.indexOf('id="bijdrage-kop"'), html.indexOf("</h2>"));
+  check("per kanaal staan het kenmerk en de aandelen open", /data-kenmerk="duur"/.test(html) && /data-kenmerk="voordelig"/.test(html) && /data-bijdrage="meta"/.test(html));
+  check("de uitleg staat achter een i-knop in de kop, met een label dat zegt wat erachter zit",
+    /aria-label="Waarom deze kenmerken en aandelen\?"/.test(kop), kop.slice(0, 200));
+  check("geen losse uitlegregel en geen tekstlink meer in de kaart",
+    !/tellen elk op tot 100/.test(html) && uitklap(html, "bijdrage-waarom") === null);
 }
 
 // ── De verdeling: de ring als één regel ─────────────────────────────────────────────────────────

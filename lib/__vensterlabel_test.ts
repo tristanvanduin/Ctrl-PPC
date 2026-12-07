@@ -184,6 +184,8 @@ const ZONDER: Record<string, string> = {
   CreativePerformance: "onder de kop 'Beste advertenties' met het label laatste 180 dagen (perKanaal)",
   ChannelBleedersTable: "onder de kop 'Waar het weglekt' met het label laatste 28 dagen (perKanaal)",
   OverzichtWatNu: "open voorstellen en to-do's: de stand van nu, geen cijfers over een venster",
+  // Besluit eigenaar (7 december 2026): informatieteksten achter een i.
+  Uitleg: "een i-knop naast een kop of label; uitleg over het blok, geen cijfers over een venster",
 };
 const ICOON = /^(Calendar|CalendarClock|Target|Globe|LayoutGrid|TrendingUp|Sparkles|AlertTriangle|Users|Gauge|SearchIcon|Search|Megaphone|Briefcase|PieChart|Info|Layers|Loader2)$/;
 

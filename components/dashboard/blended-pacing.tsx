@@ -11,6 +11,7 @@ import type { BlendedKanaalReeks } from "@/lib/api/blended-historical";
 import { uitgeslotenMetDag, type DataStandSamen } from "@/lib/sync/datastand";
 import { uitgeslotenZin } from "./period-summary";
 import { Vensterlabel } from "@/components/ui/vensterlabel";
+import { Uitleg } from "@/components/ui/uitleg";
 
 // Pacing over alle kanalen samen.
 //
@@ -207,7 +208,14 @@ export function useBlendedPacing(
   perKanaal: readonly BlendedKanaalReeks[] | null,
   dataStand: PacingDataStand,
   opties: { naastJaardoel?: boolean } = {},
-): { cijfers: BlendedPacingCijfers; voetregel: string } | null {
+): {
+  cijfers: BlendedPacingCijfers;
+  voetregel: string;
+  /** De voetregel zonder de zin over een kanaal dat als nul telt: de methode, voor achter de i. */
+  methode: string;
+  /** Alleen die zin (uitgeslotenZin), of null: een stand van de data, die zichtbaar blijft. */
+  weg: string | null;
+} | null {
   const totMaand = dataStand?.laatsteVolleMaand ?? null;
   const cijfers = useMemo(
     () => (perKanaal && perKanaal.length > 0 && totMaand ? blendedPacingCijfers(perKanaal, totMaand) : null),
@@ -216,10 +224,10 @@ export function useBlendedPacing(
   if (!cijfers) return null;
   // Alleen een bron die binnen het venster ophoudt: wie pas in de partiële maand erna stopt, is
   // t/m totMaand volledig en raakt dit verschil niet.
-  const voetregel = blendedPacingVoetregel(cijfers, dataStand?.partieel,
-    uitgeslotenMetDag(dataStand).filter((b) => !!b.dataTot && b.dataTot.slice(0, 7) <= cijfers.totMaand),
-    { naastJaardoel: opties.naastJaardoel });
-  return { cijfers, voetregel };
+  const uitgesloten = uitgeslotenMetDag(dataStand).filter((b) => !!b.dataTot && b.dataTot.slice(0, 7) <= cijfers.totMaand);
+  const voetregel = blendedPacingVoetregel(cijfers, dataStand?.partieel, uitgesloten, { naastJaardoel: opties.naastJaardoel });
+  const methode = blendedPacingVoetregel(cijfers, dataStand?.partieel, [], { naastJaardoel: opties.naastJaardoel });
+  return { cijfers, voetregel, methode, weg: uitgeslotenZin(uitgesloten) };
 }
 
 export function BlendedPacing({ perKanaal, dataStand }: {
@@ -230,7 +238,7 @@ export function BlendedPacing({ perKanaal, dataStand }: {
 
   if (!pacing) return null;
 
-  const { cijfers, voetregel } = pacing;
+  const { cijfers, methode, weg } = pacing;
   const { maanden, spend, conv, gepaard, spendRatio, convRatio, vergeleken } = cijfers;
 
   const eur = (v: number) => new Intl.NumberFormat("nl-NL", { style: "currency", currency: "EUR", maximumFractionDigits: 0 }).format(v);
@@ -260,6 +268,9 @@ export function BlendedPacing({ perKanaal, dataStand }: {
       <div className="flex items-center gap-2 mb-4 flex-wrap">
         <Zap className="w-4.5 h-4.5 text-brand-blue-ink" />
         <h3 className="text-sm font-semibold text-brand-blue-ink uppercase tracking-wide">Pacing — alle kanalen</h3>
+        {/* De methode van de voetregel achter de i (besluit eigenaar, 7 december 2026): wat er
+            vergeleken is en waarom het venster hier stopt. */}
+        <Uitleg label="Uitleg bij de pacing">{methode}</Uitleg>
         <Vensterlabel soort="jaar" jaar={Number(cijfers.totMaand.slice(0, 4))} />
         <span className="text-micro text-muted-foreground ml-auto">
           Jaar tot en met {formatMonth(cijfers.totMaand)} · {maanden} {maanden === 1 ? "maand" : "maanden"} · tegen dezelfde periode vorig jaar
@@ -328,9 +339,13 @@ export function BlendedPacing({ perKanaal, dataStand }: {
         </div>
       </div>
 
-      <p className="mt-4 border-t border-border pt-3 text-meta leading-snug text-muted-foreground">
-        {voetregel}
-      </p>
+      {/* Een kanaal dat na zijn laatste dag als nul telt, drukt het verschil: een stand van de data,
+          geen methode, dus zichtbaar. Zonder die zin las "lager dan vorig jaar" als een prestatie. */}
+      {weg && (
+        <p className="mt-4 border-t border-border pt-3 text-meta leading-snug text-muted-foreground">
+          {weg}
+        </p>
+      )}
     </div>
   );
 }

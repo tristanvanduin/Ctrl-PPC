@@ -25,6 +25,7 @@ import {
 } from "@/lib/overzicht/trechter";
 import { KANAAL_GLYPH } from "./kanaalkaarten";
 import { Uitklap } from "@/components/ui/disclosure";
+import { Uitleg } from "@/components/ui/uitleg";
 import { CPA_MOVE_MATERIAL } from "@/lib/analysis/kpi-relations";
 
 const AANTAL = new Intl.NumberFormat("nl-NL", { maximumFractionDigits: 0 });
@@ -136,28 +137,23 @@ export function BijdragePerKanaal({ rijen, venster }: { rijen: readonly Bijdrage
       <div className="mb-2 flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <h2 id="bijdrage-kop" className="flex items-center gap-1.5 text-title font-bold text-brand-blue-ink">
           <PieChart className="h-4 w-4" aria-hidden /> Bijdrage per kanaal
+          {/* De uitleg achter de i (besluit eigenaar, 7 december 2026): hij is voor elke klant en elke
+              periode dezelfde, en op een telefoon kostte hij vier regels onder elke blik op de kanalen.
+              Eerst stond hij achter een tekstlink "Waarom deze kenmerken en aandelen?". */}
+          <Uitleg label="Waarom deze kenmerken en aandelen?">
+            De aandelen gaan over alle kanalen samen en tellen elk op tot 100. Een kanaal krijgt een kenmerk als zijn aandeel in de
+            kosten minstens {BIJDRAGE_VERSCHIL_VANAF} punten van dat in de conversies afwijkt. De CPA-verandering gaat alleen over wat
+            in beide periodes liep, zoals de tegels erboven.
+          </Uitleg>
         </h2>
         <VensterRegel venster={venster} />
       </div>
       {rijen === null ? (
         <div className="h-24 rounded-lg bg-muted/40" aria-hidden />
       ) : (
-        <>
-          <ul className="grid sm:grid-cols-2 sm:gap-2 xl:grid-cols-4">
-            {rijen.map((r) => <BijdrageRegel key={r.kanaal} rij={r} />)}
-          </ul>
-          {/* De uitleg achter een "waarom": hij is voor elke klant en elke periode dezelfde, en op een
-              telefoon kostte hij vier regels onder elke blik op de kanalen. Hij blijft in de pagina. */}
-          <div className="mt-1">
-            <Uitklap id="bijdrage-waarom" vorm="regel" label="Waarom deze kenmerken en aandelen?" labelOpen="Verberg de uitleg">
-              <p className="pb-1 text-micro text-muted-foreground">
-                De aandelen gaan over alle kanalen samen en tellen elk op tot 100. Een kanaal krijgt een kenmerk als zijn aandeel in de
-                kosten minstens {BIJDRAGE_VERSCHIL_VANAF} punten van dat in de conversies afwijkt. De CPA-verandering gaat alleen over wat
-                in beide periodes liep, zoals de tegels erboven.
-              </p>
-            </Uitklap>
-          </div>
-        </>
+        <ul className="grid sm:grid-cols-2 sm:gap-2 xl:grid-cols-4">
+          {rijen.map((r) => <BijdrageRegel key={r.kanaal} rij={r} />)}
+        </ul>
       )}
     </section>
   );

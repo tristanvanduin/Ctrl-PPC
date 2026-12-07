@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useMemo, memo, type ReactNode } from "react";
-import { CalendarClock, Info, Layers, Loader2, Target, TrendingUp } from "lucide-react";
+import { CalendarClock, Layers, Loader2, Target, TrendingUp } from "lucide-react";
 import { IndelingRaster, type BlokTekening } from "./indeling-raster";
 import { OverzichtWatNu } from "./overzicht-wat-nu";
 import { OverzichtLogboek } from "./overzicht-logboek";
@@ -25,6 +25,7 @@ import { maandLabel } from "./chart-chrome";
 import { CHART_CATEGORICAL } from "@/lib/branding/chart-colors";
 import { Sectie, Deelkop } from "@/components/ui/sectie";
 import { Vensterlabel } from "@/components/ui/vensterlabel";
+import { Uitleg } from "@/components/ui/uitleg";
 import { usePeriod } from "@/lib/period/period-context";
 import { formatRange } from "@/lib/period/period-range";
 import { GeoMapCard } from "./geo-map-card";
@@ -519,32 +520,37 @@ function CrossChannelViewRuw({ clientId, kanalen = [], edition, nieuw = false, a
                 blended rekenen werkt. Een waarschuwing die nooit weggaat leert je de kleur
                 negeren, en daarmee ook de waarschuwing die er wel toe doet. Het cijfer blijft
                 staan, de alarmkleur niet. */}
+            {/* Het waarom staat achter de i (besluit eigenaar, 7 december 2026); het cijfer, de
+                bovengrens in conversies, blijft als korte regel staan. */}
             <div className="rounded-lg border border-border bg-gray-50/70 px-4 py-3 text-meta leading-snug text-muted-foreground">
-              <p className="mb-1 flex items-center gap-1.5 font-semibold text-brand-gray">
-                <Info className="h-3.5 w-3.5 shrink-0" />
+              <p className="flex items-center gap-1.5 font-semibold text-brand-gray">
                 Waarom &quot;blended&quot; indicatief is
+                <Uitleg label="Waarom blended indicatief is">
+                  Elk kanaal meet zijn eigen attributie, dus de som is geen exacte verdeling: dezelfde
+                  aankoop kan door twee kanalen geclaimd zijn. De bedragen zijn niet omgerekend: het
+                  totaal klopt alleen als alle kanalen in dezelfde valuta afrekenen.
+                </Uitleg>
               </p>
-              Elk kanaal meet zijn eigen attributie, dus de som is geen exacte verdeling: dezelfde
-              aankoop kan door twee kanalen geclaimd zijn.
               {betrouwbaarheid && (
-                <> In de gekozen periode claimen de kanalen samen{" "}
-                <strong className="text-brand-gray">{fmt(betrouwbaarheid.blendedSum)} conversies</strong>;
-                dat is een bovengrens.</>
-              )}{" "}
-              De bedragen zijn niet omgerekend: het totaal klopt alleen als alle kanalen in
-              dezelfde valuta afrekenen.
+                <p className="mt-1">
+                  In de gekozen periode claimen de kanalen samen{" "}
+                  <strong className="text-brand-gray">{fmt(betrouwbaarheid.blendedSum)} conversies</strong>;
+                  dat is een bovengrens.
+                </p>
+              )}
             </div>
             {/* De weggevallen kolom, één keer uitgelegd in plaats van zes keer een streepje.
                 Zie de opmerking bij `heeftWaarde` hierboven. */}
             {(() => { const b = dagTotalen ?? (rijenPeriode ?? []).map((r) => ({ waarde: r.conversion_value ?? 0 })); return b.length > 0 && b.every((r) => !(r.waarde > 0)); })() && (
               <div className="rounded-lg border border-border bg-gray-50/70 px-4 py-3 text-meta leading-snug text-muted-foreground">
                 <p className="mb-1 flex items-center gap-1.5 font-semibold text-brand-gray">
-                  <Info className="h-3.5 w-3.5 shrink-0" />
                   Geen conversiewaarde
+                  <Uitleg label="Uitleg bij geen conversiewaarde">
+                    Daarom staat die kolom er niet. Wil je op ROAS sturen, dan moet er in elk kanaal
+                    een waarde aan de conversie hangen.
+                  </Uitleg>
                 </p>
-                Geen van de kanalen levert in deze periode een conversiewaarde, dus die kolom staat
-                er niet. Sturen gaat hier op CPA. Wil je op ROAS sturen, dan moet er in elk kanaal
-                een waarde aan de conversie hangen.
+                Geen van de kanalen levert in deze periode een conversiewaarde: sturen gaat hier op CPA.
               </div>
             )}
           </aside>
@@ -559,7 +565,7 @@ function CrossChannelViewRuw({ clientId, kanalen = [], edition, nieuw = false, a
         eerste
         icoon={<Layers className="w-4.5 h-4.5 text-brand-blue-ink" />}
         titel="Kanaaltotalen"
-        bijschrift={perDag ? `Wat elk kanaal opleverde in de gekozen periode (${periodeWoorden}), per dag, en de maanden erachter` : `Wat elk kanaal opleverde ${inPeriode}, en de maanden erachter`}
+        uitleg={perDag ? `Wat elk kanaal opleverde in de gekozen periode (${periodeWoorden}), per dag, en de maanden erachter.` : `Wat elk kanaal opleverde ${inPeriode}, en de maanden erachter.`}
         actie={<Vensterlabel soort="periode" perDag={perDag} />}
       >
         <div className="overflow-hidden rounded-xl border border-border bg-card shadow-sm">
@@ -614,7 +620,7 @@ function CrossChannelViewRuw({ clientId, kanalen = [], edition, nieuw = false, a
           eerste
           icoon={<Target className="w-4.5 h-4.5 text-brand-blue-ink" />}
           titel="Gezondheid en pacing"
-          bijschrift="Elk blok zegt in zijn kop welk venster het gebruikt: het kalenderjaar, de gekozen periode of een eigen venster."
+          uitleg="Elk blok zegt in zijn kop welk venster het gebruikt: het kalenderjaar, de gekozen periode of een eigen venster."
         >
           {/* `items-start`: de twee kaarten rekken elkaar niet op. Klapt de onderbouwing van Health
               open, dan groeit alleen die kaart. */}
@@ -682,7 +688,7 @@ function CrossChannelViewRuw({ clientId, kanalen = [], edition, nieuw = false, a
           <Sectie
             icoon={<CalendarClock className="w-4.5 h-4.5 text-brand-blue-ink" />}
             titel="Prestaties richting de beurs"
-            bijschrift={`Per week: hoeveel weken zijn we van ${edition.eventName} en lopen we op schema?`}
+            uitleg={`Per week: hoeveel weken zijn we van ${edition.eventName} en lopen we op schema?`}
           >
             <FairWeeksView data={blendedForecast.data} forecast={blendedForecast.forecast} edition={edition} compact />
           </Sectie>
@@ -739,7 +745,7 @@ function CrossChannelViewRuw({ clientId, kanalen = [], edition, nieuw = false, a
         eerste
         icoon={<Target className="w-4.5 h-4.5 text-brand-blue-ink" />}
         titel="Jaar, beurs en markten"
-        bijschrift="Vaste vensters: het kalenderjaar, de beurs en waar het verkeer vandaan komt, over alle kanalen samen. Deze blokken volgen de periodekiezer niet; elk zegt in zijn kop welk venster het gebruikt."
+        uitleg="Vaste vensters: het kalenderjaar, de beurs en waar het verkeer vandaan komt, over alle kanalen samen. Deze blokken volgen de periodekiezer niet; elk zegt in zijn kop welk venster het gebruikt."
       >
         {/* DEZELFDE TWEE KAARTEN ALS DE KANAALTABBLADEN, en niet meer GeoBreakdown.
             GeoBreakdown is de oude, ongesplitste vorm: kaart links en ranglijst rechts in één
@@ -801,7 +807,7 @@ function CrossChannelViewRuw({ clientId, kanalen = [], edition, nieuw = false, a
             <Deelkop
               icoon={<CalendarClock className="w-4 h-4 text-brand-blue-ink" />}
               titel="Prestaties richting de beurs"
-              bijschrift={`Per week: hoeveel weken zijn we van ${edition.eventName} en lopen we op schema?`}
+              uitleg={`Per week: hoeveel weken zijn we van ${edition.eventName} en lopen we op schema?`}
             />
             <FairWeeksView data={blendedForecast.data} forecast={blendedForecast.forecast} edition={edition} />
           </>
@@ -812,19 +818,22 @@ function CrossChannelViewRuw({ clientId, kanalen = [], edition, nieuw = false, a
             <Deelkop
               icoon={<Target className="w-4 h-4 text-brand-blue-ink" />}
               titel="Jaaroverzicht"
-              bijschrift="Jaardoelen vs bijgestelde prognose op basis van weektrend, over alle kanalen samen"
+              uitleg={<>
+                Jaardoelen vs bijgestelde prognose op basis van weektrend, over alle kanalen samen. De
+                conversies hieronder zijn de som over de kanalen, elk met zijn eigen attributievenster: een
+                bovengrens, geen exacte telling.
+              </>}
               venster={<Vensterlabel soort="jaar" jaar={blendedForecast.data.currentYear} />}
             />
             {/* Het voorbehoud hoort hier en niet alleen bij de tabel verderop: elk kanaal claimt
                 zijn eigen conversies met zijn eigen attributievenster, dus de blended som is een
-                BOVENGRENS, en een prognose die daarop rekent erft dat. Maar als voetnoot en niet in
-                alarmkleur: dit is hoe blended rekenen werkt, niet iets wat vandaag is misgegaan en
-                wat je kunt verhelpen. */}
-            <p className="text-meta leading-snug text-muted-foreground">
-              De conversies hieronder zijn de som over de kanalen, elk met zijn eigen
-              attributievenster: een bovengrens, geen exacte telling.
-              {jaarUitgesloten && ` ${jaarUitgesloten}`}
-            </p>
+                BOVENGRENS, en een prognose die daarop rekent erft dat. Dat staat in de i van de
+                deelkop (besluit eigenaar, 7 december 2026): dit is hoe blended rekenen werkt, niet
+                iets wat vandaag is misgegaan. Een kanaal dat sinds een dag als nul telt, is wel een
+                stand van de data, en die blijft zichtbaar. */}
+            {jaarUitgesloten && (
+              <p className="text-meta leading-snug text-muted-foreground">{jaarUitgesloten}</p>
+            )}
             {/* blok-oud:doel */}
             <MetricCardsView
               forecast={blendedForecast.forecast}
@@ -851,7 +860,7 @@ function CrossChannelViewRuw({ clientId, kanalen = [], edition, nieuw = false, a
         <Sectie
           icoon={<TrendingUp className="w-4.5 h-4.5 text-brand-blue-ink" />}
           titel="Verdeling over de kanalen"
-          bijschrift={`Spend per kanaal per maand en de verdeling over de kanalen, ${inPeriode}`}
+          uitleg={`Spend per kanaal per maand en de verdeling over de kanalen, ${inPeriode}.`}
         >
           {/* De staven en de ringen naast elkaar, want het zijn twee helften van dezelfde vraag:
               de staven tonen het VERLOOP per maand, de ringen de VERDELING nu -- en de ringen ook
@@ -904,7 +913,7 @@ function CrossChannelViewRuw({ clientId, kanalen = [], edition, nieuw = false, a
       <Sectie
         icoon={<Layers className="w-4.5 h-4.5 text-brand-blue-ink" />}
         titel="Cross-channel (blended)"
-        bijschrift={`Wat elk kanaal opleverde ${inPeriode}, en de maanden erachter`}
+        uitleg={`Wat elk kanaal opleverde ${inPeriode}, en de maanden erachter.`}
         actie={<Vensterlabel soort="periode" />}
       >
       <div className="bg-card rounded-xl border border-border shadow-sm overflow-hidden">
@@ -981,14 +990,15 @@ function CrossChannelViewRuw({ clientId, kanalen = [], edition, nieuw = false, a
     )),
     doel: () => blendedForecast && (
       <Sectie eerste icoon={<Target className="w-4.5 h-4.5 text-brand-blue-ink" />} titel={metTitel("Doel en voortgang", !!jaarMetricVan(gekozenMetric), jaaroverzichtMetric)}
-        bijschrift="Jaardoel tegen de prognose, over alle kanalen samen" actie={<Vensterlabel soort="jaar" jaar={blendedForecast.data.currentYear} />}>
+        uitleg="Jaardoel tegen de prognose, over alle kanalen samen." actie={<Vensterlabel soort="jaar" jaar={blendedForecast.data.currentYear} />}>
         <MetricCardsView smal forecast={blendedForecast.forecast} selected={jaaroverzichtMetric} onSelect={setJaaroverzichtMetric} />
       </Sectie>
     ),
     pacing: () => <BlendedPacing perKanaal={blended.perKanaal} dataStand={blended.dataStand} />,
     jaarprognose: () => blendedForecast && (
       <Sectie eerste icoon={<TrendingUp className="w-4.5 h-4.5 text-brand-blue-ink" />} titel={metTitel("Jaarprognose", !!jaarMetricVan(gekozenMetric), jaaroverzichtMetric)}
-        bijschrift={`De som over de kanalen, elk met zijn eigen attributievenster: een bovengrens.${jaarUitgesloten ? ` ${jaarUitgesloten}` : ""}`}>
+        uitleg="De som over de kanalen, elk met zijn eigen attributievenster: een bovengrens."
+        bijschrift={jaarUitgesloten ?? undefined}>
         <PerformanceChartView reeks="blended" clientData={blendedForecast.data} forecast={blendedForecast.forecast}
           metric={jaaroverzichtMetric} onMetricChange={setJaaroverzichtMetric} />
       </Sectie>
@@ -1002,7 +1012,7 @@ function CrossChannelViewRuw({ clientId, kanalen = [], edition, nieuw = false, a
     ),
     beursweken: () => blendedForecast && edition && (
       <Sectie eerste icoon={<CalendarClock className="w-4.5 h-4.5 text-brand-blue-ink" />} titel="Prestaties richting de beurs"
-        bijschrift={`Per week: hoeveel weken zijn we van ${edition.eventName} en lopen we op schema?`}>
+        uitleg={`Per week: hoeveel weken zijn we van ${edition.eventName} en lopen we op schema?`}>
         <FairWeeksView data={blendedForecast.data} forecast={blendedForecast.forecast} edition={edition} compact />
       </Sectie>
     ),

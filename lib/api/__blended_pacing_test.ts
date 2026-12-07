@@ -177,7 +177,11 @@ console.log("Wat er op het scherm komt");
   check("conversies -7% (gepaard), niet +155% of +158%", html.includes("-7%") && !html.includes("+155%") && !html.includes("+158%"), html);
   check("de gepaarde getallen staan eronder (€ 84.000 tegen € 77.700)", /84\.000\s*tegen\s*€\s*77\.700/.test(html.replace(/ /g, " ")), html);
   check("het tempo over alle kanalen: € 130.200 / 7 = € 18.600 per maand", /18\.600/.test(html), html);
-  check("de voetregel noemt Meta en LinkedIn en de partiële augustus", html.includes("Meta (sinds februari 2026) en LinkedIn") && html.includes("Augustus telt nog niet mee"), html);
+  // Besluit eigenaar (7 december 2026): de methode van de voetregel staat achter de i naast de titel,
+  // niet meer als regel onder de cijfers. De zin zelf toetst de voetregel-test hierboven.
+  const ruw = render(demo, { laatsteVolleMaand: "2026-07", partieel: { maand: "2026-08", tmDag: 25, dagenInMaand: 31 } });
+  check("de methode staat achter een i-knop naast de titel", /Pacing — alle kanalen<\/h3><button[^>]*aria-label="Uitleg bij de pacing"/.test(ruw), ruw.slice(0, 600));
+  check("geen losse methoderegel meer onder de cijfers", !html.includes("Augustus telt nog niet mee") && !html.includes("gelijk-voor-gelijk"), html);
 
   // Met de demo-Microsoft erbij (negen dagen juli 2025): het blok blijft gelijk-voor-gelijk.
   const ms: BlendedKanaalReeks = { kanaal: "microsoft", vanaf: "2025-08", maanden: [

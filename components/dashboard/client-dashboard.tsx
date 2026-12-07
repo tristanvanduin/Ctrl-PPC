@@ -131,6 +131,7 @@ import { ClientDataProvider } from "@/lib/client-data-provider";
 import { AnalysisProvider } from "@/lib/analysis-context";
 import { Sectie } from "@/components/ui/sectie";
 import { CollapsiblePanel } from "@/components/ui/disclosure";
+import { Uitleg } from "@/components/ui/uitleg";
 import { OnderdeelGrens } from "@/app/(app)/foutgrens";
 
 interface Client {
@@ -1114,10 +1115,15 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
                 // kanalen) is de juiste tool. De kalenderjaar-prognose vertekent bij een event —
                 // die staat op "Hele account".
                 <>
+                  {/* De orientatie (welke beurs, welke prognose, waar de andere staat) blijft staan; waarom
+                      deze projectie de juiste is, staat achter de i (besluit eigenaar, 7 december 2026). */}
                   <div className="rounded-md border border-blue-200 bg-blue-50 px-4 py-2.5 text-meta text-blue-800">
                     Je zit in de beurs <strong>{geoClone}</strong>. Hieronder de <strong>event-relatieve prognose</strong>
-                    {" "}(dagen-tot-beurs, over alle kanalen) — de juiste projectie voor een beurs. De kalenderjaar-prognose
-                    per kanaal staat op <strong>← Hele account</strong>.
+                    <Uitleg label="Uitleg bij de event-relatieve prognose" className="mx-1 align-middle">
+                      Dagen-tot-beurs, over alle kanalen samen: de juiste projectie voor een beurs. De kalenderjaarprognose
+                      vertekent rond een event.
+                    </Uitleg>
+                    {" "}De kalenderjaar-prognose per kanaal staat op <strong>← Hele account</strong>.
                   </div>
                   <SignalAnalysisCard
                     clientId={client.id}
@@ -1152,21 +1158,22 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
                         eerste
                         icoon={<TrendingUp className="w-4.5 h-4.5 text-brand-blue-ink" />}
                         titel="Waar dit jaar op uitkomt"
-                        bijschrift="Jaarprognose over alle kanalen samen, tegen het jaardoel (ingevoerd in Instellingen, anders vorig jaar +10%)"
+                        uitleg="Jaarprognose over alle kanalen samen, tegen het jaardoel (ingevoerd in Instellingen, anders vorig jaar +10%)."
                       >
                         <ForecastSummaryTiles clientId={client.id} channel="blended" />
                       </Sectie>
                       <Sectie
                         icoon={<Target className="w-4.5 h-4.5 text-brand-blue-ink" />}
                         titel="Wat een budgetwijziging zou doen"
-                        bijschrift="Meta, LinkedIn en Microsoft Ads samen, zonder Google: Google rekent zijn eigen scenario op de Google-tab"
+                        bijschrift="Zonder Google"
+                        uitleg="Meta, LinkedIn en Microsoft Ads samen, zonder Google: Google rekent zijn eigen scenario op de Google-tab."
                       >
                         <ChannelBudgetScenario clientId={client.id} channel="blended" />
                       </Sectie>
                       <Sectie
                         icoon={<TrendingUp className="w-4.5 h-4.5 text-brand-blue-ink" />}
                         titel="Maandelijkse uitsplitsing"
-                        bijschrift="Gerealiseerd plus prognose per maand, over alle kanalen samen"
+                        uitleg="Gerealiseerd plus prognose per maand, over alle kanalen samen."
                       >
                         <ForecastTable clientId={client.id} channel="blended" />
                       </Sectie>
@@ -1414,9 +1421,11 @@ function InsightsTab({ clientId, onSopError, kanalen }: { clientId: string; onSo
   // eronder, zodat je alle analyses ziet zonder dat een volledige SOP-uitwerking ze wegduwt.
   // Optionele `extra` rechts in dezelfde regel -- alleen gebruikt bij "Losse analyses" (Google),
   // want alleen dáár verbruiken de analyses credits (lib/analysis/credit-costs.ts).
-  const Section = ({ children, extra }: { children: React.ReactNode; extra?: React.ReactNode }) => (
+  // `uitleg`: hoe je dit deel leest, achter een i direct na het label (besluit eigenaar, 7 december 2026).
+  const Section = ({ children, extra, uitleg }: { children: React.ReactNode; extra?: React.ReactNode; uitleg?: React.ReactNode }) => (
     <div className="flex items-center gap-3 pt-1">
       <span className="text-micro font-semibold text-brand-blue-ink uppercase tracking-wide whitespace-nowrap">{children}</span>
+      {uitleg && <Uitleg label="Uitleg bij dit deel">{uitleg}</Uitleg>}
       <span className="h-px flex-1 bg-border" />
       {extra}
     </div>
@@ -1429,12 +1438,12 @@ function InsightsTab({ clientId, onSopError, kanalen }: { clientId: string; onSo
 
       {analysisChannel === "google" && (
         <>
-          <CollapsiblePanel id="analyse-kern-google" icon={<Layers className="w-4 h-4 text-brand-blue-ink" />} title="Kern-analyses" subtitle="Losse analyses, direct uit de data" meta={<CreditBalanceBadge />}>
+          <CollapsiblePanel id="analyse-kern-google" icon={<Layers className="w-4 h-4 text-brand-blue-ink" />} title="Kern-analyses" uitleg="Losse analyses, direct uit de data." meta={<CreditBalanceBadge />}>
             <div className="p-4">
               <StandaloneAnalyses clientId={clientId} />
             </div>
           </CollapsiblePanel>
-          <CollapsiblePanel id="analyse-verdieping-google" defaultOpen={false} icon={<Search className="w-4 h-4 text-brand-blue-ink" />} title="Verdieping" subtitle="Funnel, KPI-verhoudingen, video/PMax, markten">
+          <CollapsiblePanel id="analyse-verdieping-google" defaultOpen={false} icon={<Search className="w-4 h-4 text-brand-blue-ink" />} title="Verdieping" uitleg="Funnel, KPI-verhoudingen, video/PMax, markten.">
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 p-4">
               <SignalAnalysisCard
                 clientId={clientId}
@@ -1474,14 +1483,14 @@ function InsightsTab({ clientId, onSopError, kanalen }: { clientId: string; onSo
       )}
       {analysisChannel === "meta" && (
         <>
-          <CollapsiblePanel id="analyse-kern-meta" icon={<Layers className="w-4 h-4 text-brand-blue-ink" />} title="Kern-analyses" subtitle="Creatives en structuur, direct uit de data">
+          <CollapsiblePanel id="analyse-kern-meta" icon={<Layers className="w-4 h-4 text-brand-blue-ink" />} title="Kern-analyses" uitleg="Creatives en structuur, direct uit de data.">
             <div className="space-y-4 p-4">
               <MetaCreativeAnalyses clientId={clientId} />
               {/* Deterministische structuur-analyse (plaatsing/leeftijd/device), direct uit de data. */}
               <ChannelStructureAnalysis clientId={clientId} channel="meta" />
             </div>
           </CollapsiblePanel>
-          <CollapsiblePanel id="analyse-verdieping-meta" defaultOpen={false} icon={<Search className="w-4 h-4 text-brand-blue-ink" />} title="Verdieping" subtitle="Funnel, KPI-verhoudingen, Meta-signalen">
+          <CollapsiblePanel id="analyse-verdieping-meta" defaultOpen={false} icon={<Search className="w-4 h-4 text-brand-blue-ink" />} title="Verdieping" uitleg="Funnel, KPI-verhoudingen, Meta-signalen.">
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 p-4">
               <SignalAnalysisCard
                 clientId={clientId}
@@ -1512,13 +1521,13 @@ function InsightsTab({ clientId, onSopError, kanalen }: { clientId: string; onSo
       )}
       {analysisChannel === "linkedin" && (
         <>
-          <CollapsiblePanel id="analyse-kern-linkedin" icon={<Layers className="w-4 h-4 text-brand-blue-ink" />} title="Kern-analyses" subtitle="Structuur, direct uit de data">
+          <CollapsiblePanel id="analyse-kern-linkedin" icon={<Layers className="w-4 h-4 text-brand-blue-ink" />} title="Kern-analyses" uitleg="Structuur, direct uit de data.">
             <div className="p-4">
               {/* Deterministische structuur-analyse (functie/seniority/industrie/bedrijfsgrootte), direct uit de data. */}
               <ChannelStructureAnalysis clientId={clientId} channel="linkedin" />
             </div>
           </CollapsiblePanel>
-          <CollapsiblePanel id="analyse-verdieping-linkedin" defaultOpen={false} icon={<Search className="w-4 h-4 text-brand-blue-ink" />} title="Verdieping" subtitle="ICP-fit, funnel, KPI-verhoudingen, LinkedIn-signalen">
+          <CollapsiblePanel id="analyse-verdieping-linkedin" defaultOpen={false} icon={<Search className="w-4 h-4 text-brand-blue-ink" />} title="Verdieping" uitleg="ICP-fit, funnel, KPI-verhoudingen, LinkedIn-signalen.">
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 p-4">
               <SignalAnalysisCard
                 clientId={clientId}
@@ -1560,7 +1569,7 @@ function InsightsTab({ clientId, onSopError, kanalen }: { clientId: string; onSo
               LinkedIn's structuur: het kanaaleigen rekenwerk (import-pariteit, netwerk-lek,
               volumerem) zit in de maand-SOP zelf, als prepared facts. De Verdieping biedt wel de
               gedeelde KPI-verhoudingen. */}
-          <CollapsiblePanel id="analyse-verdieping-microsoft" defaultOpen={false} icon={<Search className="w-4 h-4 text-brand-blue-ink" />} title="Verdieping" subtitle="KPI-verhoudingen">
+          <CollapsiblePanel id="analyse-verdieping-microsoft" defaultOpen={false} icon={<Search className="w-4 h-4 text-brand-blue-ink" />} title="Verdieping" uitleg="KPI-verhoudingen.">
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 p-4">
               <SignalAnalysisCard
                 clientId={clientId}
@@ -1578,7 +1587,7 @@ function InsightsTab({ clientId, onSopError, kanalen }: { clientId: string; onSo
       )}
       {analysisChannel === "blended" && (
         <>
-          <CollapsiblePanel id="analyse-kern-blended" icon={<Layers className="w-4 h-4 text-brand-blue-ink" />} title="Sub-analyses" subtitle="Cross-channel, uit één run">
+          <CollapsiblePanel id="analyse-kern-blended" icon={<Layers className="w-4 h-4 text-brand-blue-ink" />} title="Sub-analyses" uitleg="Cross-channel, uit één run.">
             <div className="p-4">
               {/* Cross-channel als losse sub-analyse-kaarten (net als de kanalen), uit één run. */}
               <CrossChannelAnalyses clientId={clientId} />
@@ -1588,7 +1597,7 @@ function InsightsTab({ clientId, onSopError, kanalen }: { clientId: string; onSo
               kanalen -- zelfde grootheid (kanalen.length > 1) als meerdereKanalen elders op deze
               pagina. Bij één kanaal is elke aanbeveling per definitie van dat ene kanaal. */}
           {kanalen.length > 1 && (
-            <CollapsiblePanel id="analyse-verdieping-blended" defaultOpen={false} icon={<Search className="w-4 h-4 text-brand-blue-ink" />} title="Pijler 6" subtitle="Master Synthesis, kanaaloverstijgend">
+            <CollapsiblePanel id="analyse-verdieping-blended" defaultOpen={false} icon={<Search className="w-4 h-4 text-brand-blue-ink" />} title="Pijler 6" uitleg="Master Synthesis, kanaaloverstijgend.">
               <div className="p-4">
                 <MasterSynthesisAnalysis clientId={clientId} />
               </div>
@@ -1599,13 +1608,15 @@ function InsightsTab({ clientId, onSopError, kanalen }: { clientId: string; onSo
 
       {/* Het overzicht staat onder elk kanaal, want de vraag "wat heb ik al gedraaid" is niet
           kanaalgebonden. Op "Alle kanalen" is het het hoofdgerecht: daar stond eerst één kaart. */}
-      <Section>Wat er klaarstaat</Section>
+      <Section
+        uitleg={<>
+          De uitkomsten (wachtrij, inzichten, aanbevelingen, hypotheses, taken) landen in het tabblad <strong>Bevindingen</strong>;
+          van de maand-SOP komt automatisch een <strong>PDF bij Bestanden</strong>.
+        </>}
+      >
+        Wat er klaarstaat
+      </Section>
       <AnalysisOverview clientId={clientId} onKiesKanaal={setAnalysisChannel} />
-
-      <p className="text-meta text-muted-foreground pt-2">
-        De uitkomsten (wachtrij, inzichten, aanbevelingen, hypotheses, taken) landen in het tabblad <strong>Bevindingen</strong>;
-        van de maand-SOP komt automatisch een <strong>PDF bij Bestanden</strong>.
-      </p>
     </div>
   );
 }
@@ -1620,10 +1631,14 @@ function GodViewTab({ clientId }: { clientId: string }) {
   useEffect(() => { setDemoModus(isDemoClient(clientId)); }, [clientId]);
 
   if (!demoModus) {
+    // Waar God View wel staat blijft zichtbaar; waarom hij hier niet staat, staat achter de i.
     return (
       <p className="rounded-lg border border-border bg-gray-50/70 px-3 py-2 text-body text-muted-foreground">
-        God View is platform-/bureaubreed en staat op een eigen pagina (God View in de zijbalk, voor wie
-        er toegang toe heeft), niet op een klantpagina — hier alleen zichtbaar in demo-modus.
+        God View staat op een eigen pagina: God View in de zijbalk.
+        <Uitleg label="Uitleg bij God View" className="ml-1.5 align-middle">
+          God View is platform-/bureaubreed en hoort niet op een klantpagina; hij staat in de zijbalk voor wie er
+          toegang toe heeft. Hier is hij alleen zichtbaar in demo-modus.
+        </Uitleg>
       </p>
     );
   }
@@ -1632,7 +1647,7 @@ function GodViewTab({ clientId }: { clientId: string }) {
       eerste
       icoon={<Crown className="w-4.5 h-4.5 text-brand-blue-ink" />}
       titel="Cross-account & God View (demo)"
-      bijschrift="Platform-/bureaubreed voorbeeld — hoort op de God View-pagina, hier alleen zichtbaar in demo-modus"
+      uitleg="Platform-/bureaubreed voorbeeld: hoort op de God View-pagina, hier alleen zichtbaar in demo-modus."
     >
       <GodViewDemo />
     </Sectie>
@@ -1660,7 +1675,7 @@ function OutcomesTab({ clientId }: { clientId: string }) {
       <Sectie
         icoon={<ClipboardCheck className="w-4.5 h-4.5 text-brand-blue-ink" />}
         titel="Wacht op je oordeel"
-        bijschrift="Voorstellen uit de analyses; accepteren zet ze in de sprintplanning"
+        uitleg="Voorstellen uit de analyses; accepteren zet ze in de sprintplanning."
       >
         <ProposalQueue clientId={clientId} refreshKey={refreshKey} channel={channelFilter} onWorkflowChange={() => setRefreshKey((k) => k + 1)} />
       </Sectie>
@@ -1690,7 +1705,7 @@ function OutcomesTab({ clientId }: { clientId: string }) {
       <Sectie
         icoon={<Kanban className="w-4.5 h-4.5 text-brand-blue-ink" />}
         titel="Wat eruit volgt"
-        bijschrift="Aanbevelingen, hypotheses en de taken die eruit voortkomen"
+        uitleg="Aanbevelingen, hypotheses en de taken die eruit voortkomen."
       >
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
           <div className="space-y-4">

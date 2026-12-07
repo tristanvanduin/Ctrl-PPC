@@ -412,8 +412,11 @@ console.log("De bedrading: de schakelaar bereikt elk tabblad");
   // en de toelichting in de lade zitten en de rangschikking erboven staat, staat hier op de bron
   // vast. Dat een dichte lade zijn inhoud niet maakt, is hierboven op gedrag getoetst ("De lade").
   const health = lees("components", "dashboard", "kanaal-health-ranking.tsx");
-  check("Health: de radar en de toelichting zitten in de lade, de rangschikking erboven",
-    /<Lade id="health-onderbouwing"[^>]*>\s*<div[^>]*>\s*\{onderbouwing\}\s*\{toelichting\}/.test(health) && health.indexOf("<KanaalKop kanaal={kanaal} health={health} />") < health.indexOf('<Lade id="health-onderbouwing"'));
+  // De toelichting (hoe de radar rekent) staat sinds 7 december 2026 achter de i in de kop (besluit
+  // eigenaar: informatieteksten achter een i), niet meer als alinea in de lade.
+  check("Health: de radar zit in de lade, de rangschikking erboven, de toelichting achter de i in de kop",
+    /<Lade id="health-onderbouwing"[^>]*>\s*<div[^>]*>\s*\{onderbouwing\}\s*<\/div>/.test(health) && health.indexOf("<KanaalKop kanaal={kanaal} health={health} />") < health.indexOf('<Lade id="health-onderbouwing"')
+      && /<Uitleg label="Uitleg bij Account Health per kanaal">\s*De radar is het gemiddelde per as/.test(health));
   // Google leest de provider van het klantdashboard en is hier niet los te renderen; de tak staat op de bron vast.
   const google = lees("components", "dashboard", "google-view.tsx");
   const takVanaf = google.indexOf("if (nieuw && !geoClone) {");

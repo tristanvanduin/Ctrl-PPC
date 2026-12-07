@@ -12,6 +12,7 @@ import { KanaalHealthRadar, type RadarReeks } from "./kanaal-health-radar";
 import type { RadarFactor } from "@/lib/health-radar";
 import { Vensterlabel } from "@/components/ui/vensterlabel";
 import { Lade } from "@/components/ui/disclosure";
+import { Uitleg } from "@/components/ui/uitleg";
 
 /**
  * Account Health per kanaal, naast elkaar en op volgorde — de opener van "Alle kanalen".
@@ -228,6 +229,17 @@ export function KanaalHealthRanking({ clientId, kanalen, onderbouwingAchterKlik 
       <div className="flex flex-wrap items-center gap-2 mb-4">
         <Activity className="w-4 h-4 text-brand-blue-ink" />
         <h3 className="text-sm font-semibold text-brand-blue-ink uppercase tracking-wide">Account Health per kanaal</h3>
+        {/* Hoe de radar en de scores berekend zijn: achter de i (besluit eigenaar, 7 december 2026).
+            Stond als alinea onder de onderbouwing. */}
+        <Uitleg label="Uitleg bij Account Health per kanaal">
+          De radar is het gemiddelde per as over de kanalen die die as meten. Een as die voor een
+          kanaal niet beoordeeld is, telt daar niet mee: Hygiëne (verspilling op zoektermen en ad
+          groups) staat alleen op het Google-tabblad, en Budget vraagt een budgetdoel of een vorig
+          jaar. Dat kan omdat de assen al genormaliseerd zijn: elk kanaal is tegen zijn eigen
+          maatstaf beoordeeld, met dezelfde prognose als op zijn eigen tabblad. Wat er bewust níét
+          staat is één samengesteld cijfer over de spend van alle kanalen samen: dat zou tegen één
+          doel moeten meten, en een doel dat voor het ene kanaal gezet is zegt niets over het andere.
+        </Uitleg>
         {/* Een jaarblok: elke score komt uit de jaarprognose van zijn kanaal, niet uit de gekozen periode. */}
         <Vensterlabel soort="jaar" />
         <span className="text-micro text-muted-foreground ml-auto">elk kanaal tegen zijn eigen maatstaf</span>
@@ -285,18 +297,6 @@ export function KanaalHealthRanking({ clientId, kanalen, onderbouwingAchterKlik 
       </div>
     </>
   );
-  const toelichting = (
-      <p className="mt-4 border-t border-border pt-3 text-meta leading-snug text-muted-foreground">
-        De radar is het gemiddelde per as over de kanalen die die as meten. Een as die voor een
-        kanaal niet beoordeeld is, telt daar niet mee: Hygiëne (verspilling op zoektermen en ad
-        groups) staat alleen op het Google-tabblad, en Budget vraagt een budgetdoel of een vorig
-        jaar. Dat kan omdat de assen al genormaliseerd zijn: elk kanaal is tegen zijn eigen
-        maatstaf beoordeeld, met dezelfde prognose als op zijn eigen tabblad. Wat er bewust níét
-        staat is één samengesteld cijfer over de spend van alle kanalen samen: dat zou tegen één
-        doel moeten meten, en een doel dat voor het ene kanaal gezet is zegt niets over het andere.
-      </p>
-  );
-
   if (onderbouwingAchterKlik) {
     return (
       <div className="@container overflow-hidden rounded-xl border border-border bg-card shadow-sm">
@@ -321,7 +321,6 @@ export function KanaalHealthRanking({ clientId, kanalen, onderbouwingAchterKlik 
         <Lade id="health-onderbouwing" label="Toon onderbouwing: radar en factoren" labelOpen="Verberg onderbouwing">
           <div className="px-5 py-4">
             {onderbouwing}
-            {toelichting}
           </div>
         </Lade>
       </div>
@@ -333,8 +332,6 @@ export function KanaalHealthRanking({ clientId, kanalen, onderbouwingAchterKlik 
       {kop}
 
       {onderbouwing}
-
-      {toelichting}
     </div>
   );
 }

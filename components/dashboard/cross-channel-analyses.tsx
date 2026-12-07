@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { Loader2, Radar, Sparkles, Calendar, AlertCircle, CheckCircle2, ChevronDown, ChevronUp, Info } from "lucide-react";
 import { Laadvlak } from "@/components/ui/laadvlak";
+import { Uitleg } from "@/components/ui/uitleg";
 
 // Cross-channel-analyse als losse sub-analyse-kaarten — net als de kanalen, maar uit ÉÉN
 // deterministische run. De route (/api/analysis/cross-channel) levert de groepen (funnel,
@@ -57,10 +58,13 @@ function SynthesisCard({ clientId }: { clientId: string }) {
       <div className="px-5 py-3 border-b border-border flex items-center gap-2">
         <Sparkles className="w-4.5 h-4.5 text-brand-orange-ink" />
         <div className="flex-1">
-          <h3 className="text-title font-semibold text-brand-gray">Kanaaloverstijgende synthese</h3>
-          <p className="text-micro text-muted-foreground mt-0.5">
-            Eén samenhangend verhaal uit de afgeronde maandanalyses van alle gekoppelde kanalen — niet de kanalen los naast elkaar.
-          </p>
+          {/* Wat dit is, staat achter de i (besluit eigenaar, 7 december 2026). */}
+          <h3 className="text-title font-semibold text-brand-gray">
+            Kanaaloverstijgende synthese
+            <Uitleg label="Uitleg bij de kanaaloverstijgende synthese" className="ml-1.5 align-middle">
+              Eén samenhangend verhaal uit de afgeronde maandanalyses van alle gekoppelde kanalen, niet de kanalen los naast elkaar.
+            </Uitleg>
+          </h3>
         </div>
       </div>
       <div className="px-5 py-4 space-y-3">
@@ -204,10 +208,12 @@ export function CrossChannelAnalyses({ clientId }: { clientId: string }) {
         <div className="px-5 py-3 border-b border-border flex items-center gap-2">
           <Radar className="w-4.5 h-4.5 text-brand-blue-ink" />
           <div className="flex-1">
-            <h3 className="text-title font-semibold text-brand-gray">Cross-channel-analyse</h3>
-            <p className="text-micro text-muted-foreground mt-0.5">
-              Eén deterministische run; de sub-analyses hieronder komen uit dezelfde detectie. Getriggerde signalen landen in de goedkeuringswachtrij.
-            </p>
+            <h3 className="text-title font-semibold text-brand-gray">
+              Cross-channel-analyse
+              <Uitleg label="Uitleg bij de cross-channel-analyse" className="ml-1.5 align-middle">
+                Eén deterministische run; de sub-analyses hieronder komen uit dezelfde detectie. Getriggerde signalen landen in de goedkeuringswachtrij.
+              </Uitleg>
+            </h3>
           </div>
           <button
             onClick={run}
