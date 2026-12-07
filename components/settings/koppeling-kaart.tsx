@@ -21,6 +21,8 @@ export interface KoppelingWeergave {
   lastRefreshedAt: string | null;
   lastError: string | null;
   heeftToken: boolean;
+  /** Kapot: 'verlopen', 'fout', of 'actief' zonder bruikbaar token in de kluis (/api/connections, R19). */
+  opnieuwKoppelen?: boolean;
 }
 
 function beoordeelVervalTekst(expiresAt: string | null): { toestand: "geen_verval" | "ruim" | "binnenkort" | "verlopen"; tekst: string | null } {
@@ -48,7 +50,10 @@ export function KoppelingKaart({ provider, label, beschrijving, koppeling, onGew
   const [bezig, setBezig] = useState(false);
   const [fout, setFout] = useState<string | null>(null);
 
-  const isActief = koppeling?.status === "actief" && koppeling.heeftToken;
+  const isActief = koppeling?.status === "actief" && koppeling.heeftToken && !koppeling.opnieuwKoppelen;
+  // 'actief' zonder bruikbaar token is kapot, geen "Niet verbonden" en geen "Verbonden": de syncs
+  // vallen dan niet terug op de omgeving (R19), dus hier staat dat het bureau opnieuw moet koppelen.
+  const actiefZonderToken = koppeling?.status === "actief" && !isActief;
   const verval = koppeling?.expiresAt ? beoordeelVervalTekst(koppeling.expiresAt) : null;
 
   function verbind() {
@@ -78,9 +83,9 @@ export function KoppelingKaart({ provider, label, beschrijving, koppeling, onGew
           <span className="flex items-center gap-1.5 text-xs font-semibold text-green-600">
             <CheckCircle2 className="w-4 h-4" /> Verbonden
           </span>
-        ) : koppeling?.status === "fout" || koppeling?.status === "verlopen" ? (
+        ) : koppeling?.status === "fout" || koppeling?.status === "verlopen" || actiefZonderToken ? (
           <span className="flex items-center gap-1.5 text-xs font-semibold text-amber-600">
-            <AlertTriangle className="w-4 h-4" /> {koppeling.status === "verlopen" ? "Verlopen" : "Fout"}
+            <AlertTriangle className="w-4 h-4" /> {actiefZonderToken ? "Opnieuw koppelen" : koppeling.status === "verlopen" ? "Verlopen" : "Fout"}
           </span>
         ) : (
           <span className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
@@ -106,6 +111,11 @@ export function KoppelingKaart({ provider, label, beschrijving, koppeling, onGew
         </div>
       ) : (
         <div className="space-y-4">
+          {actiefZonderToken && (
+            <div className="px-4 py-3 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-800">
+              De koppeling staat op actief, maar er is geen bruikbaar token. Opnieuw verbinden; tot dan synchroniseert dit platform niet.
+            </div>
+          )}
           {koppeling?.lastError && (
             <div className="px-4 py-3 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-800">
               Laatste fout: {koppeling.lastError}

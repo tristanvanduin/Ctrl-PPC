@@ -127,6 +127,12 @@ async function main() {
       { agency_id: "b1", provider: "meta", external_id: null, token_ref: "oauth_meta_b1", scopes: ["ads_read"], status: "actief", expires_at: null, connected_at: null, last_refreshed_at: null, last_error: null },
       { agency_id: "b1", provider: "linkedin", external_id: null, token_ref: null, scopes: [], status: "ingetrokken", expires_at: null, connected_at: null, last_refreshed_at: null, last_error: "x" },
     ]);
+    // De kluis heeft het Meta-geheim; zonder dat is 'actief' kapot (R19, zie hieronder).
+    const rpc = sb.rpc.bind(sb);
+    sb.rpc = async (naam: string, args?: Record<string, unknown>) => {
+      const uit = await rpc(naam, args);
+      return naam === "lees_oauth_geheim" && args?.p_naam === "oauth_meta_b1" ? { data: "meta-token", error: null } : uit;
+    };
     process.env.MICROSOFT_ADS_CLIENT_ID = "a"; process.env.MICROSOFT_ADS_CLIENT_SECRET = "b";
     process.env.MICROSOFT_ADS_DEVELOPER_TOKEN = "c"; process.env.MICROSOFT_ADS_REFRESH_TOKEN = "d";
     const stand = await bureauKoppelingStand(sb as never, "k1");

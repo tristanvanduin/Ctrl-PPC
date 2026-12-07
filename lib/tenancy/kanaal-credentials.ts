@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { bewaarKoppeling, leesKoppeling, leesRefreshToken, type Provider } from "./koppelingen";
+import { bewaarKoppeling, leesBureauToken, leesKoppeling, leesRefreshToken, type Provider } from "./koppelingen";
 import { klantVanId } from "./klanten";
 import type { CredentialBron } from "./credentials";
 
@@ -74,19 +74,23 @@ export function parseKanaalGeheim(raw: string | null): KanaalGeheim {
   return { ...leeg, refreshToken: tekst };
 }
 
-/**
- * Een KAPOTTE bureaukoppeling: 'verlopen' (het token werkt niet meer) of 'fout' (een herkoppeling
- * die mislukte). Dezelfde regel als credentialsVoorBureau voor Google (R14, kettingtest): zo'n
- * bureau valt NIET terug op het omgevingstoken. Het bureau brengt zijn eigen app en token mee; via
- * de sleutels van het platform praten is erger dan een mislukte call, en met de terugval verdween
- * de melding "opnieuw koppelen" na één nacht (R18). Alleen een bureau zonder rij, of met een
- * bewust ingetrokken koppeling, valt nog terug (O8).
- */
-export function isKapotteKoppeling(status: string | null | undefined): boolean {
-  return status === "verlopen" || status === "fout";
+/** Of een vault-geheim van Meta/LinkedIn/Microsoft een token bevat (een JSON-payload zonder refreshToken niet). */
+export function kanaalGeheimBruikbaar(raw: string): boolean {
+  return !!parseKanaalGeheim(raw).refreshToken;
 }
 
-/** "kapot": de rij staat op verlopen/fout; de aanroeper geeft dan null, zonder terugval. */
+/**
+ * "kapot": een KAPOTTE bureaukoppeling, en dan geeft de aanroeper null, zonder terugval op het
+ * omgevingstoken. Kapot is 'verlopen' (het token werkt niet meer), 'fout' (een herkoppeling die
+ * mislukte), of 'actief' zonder bruikbaar token (geen token_ref, een lege kluis, of een JSON-geheim
+ * zonder refreshToken). Dezelfde regel als credentialsVoorBureau voor Google (R14, kettingtest),
+ * via leesBureauToken (koppelingen.ts): het bureau brengt zijn eigen app en token mee; via de
+ * sleutels van het platform praten is erger dan een mislukte call, en met de terugval verdween de
+ * melding "opnieuw koppelen" na één nacht (R18). Een rij op 'actief' met een lege kluis viel tot R19
+ * nog stil terug.
+ *
+ * null: geen bureau, geen rij of een bewust ingetrokken koppeling; alleen dan mag de omgeving (O8).
+ */
 async function geheimVoorKlant(
   supabase: SupabaseClient,
   clientId: string,
@@ -95,11 +99,10 @@ async function geheimVoorKlant(
   const agencyId = (await klantVanId(supabase, clientId))?.agencyId ?? null;
   if (!agencyId) return null;
   const koppeling = await leesKoppeling(supabase, agencyId, provider);
-  if (koppeling && isKapotteKoppeling(koppeling.status)) return "kapot";
-  if (!koppeling || koppeling.status !== "actief" || !koppeling.heeftToken) return null;
-  const raw = await leesRefreshToken(supabase, agencyId, provider);
-  if (!raw) return null;
-  return { geheim: parseKanaalGeheim(raw), agencyId };
+  const token = await leesBureauToken(supabase, koppeling, kanaalGeheimBruikbaar);
+  if (token.toestand === "kapot") return "kapot";
+  if (token.toestand === "geen" || !token.geheim) return null;
+  return { geheim: parseKanaalGeheim(token.geheim), agencyId };
 }
 
 // ── Meta ────────────────────────────────────────────────────────────────────

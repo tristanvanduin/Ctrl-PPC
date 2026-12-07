@@ -1,9 +1,10 @@
 // Test voor het BYO-geheimformaat: JSON-payload naast de platte token-string.
-// En R18: geen stille terugval op de omgeving bij een kapotte bureaukoppeling (nep-database).
+// En R18/R19: geen stille terugval op de omgeving bij een kapotte bureaukoppeling ('verlopen', 'fout',
+// of 'actief' zonder bruikbaar token) (nep-database).
 // Deterministisch, geen netwerk. Draaien: npx tsx lib/tenancy/__kanaal_credentials_test.ts
 
 import {
-  parseKanaalGeheim, metaCredentialsVoorKlant, linkedinCredentialsVoorKlant, microsoftCredentialsVoorKlant, isKapotteKoppeling,
+  parseKanaalGeheim, metaCredentialsVoorKlant, linkedinCredentialsVoorKlant, microsoftCredentialsVoorKlant,
 } from "./kanaal-credentials";
 import { bureauKoppelingStand } from "../sync/kanaal-koppeling";
 import { FakeSupabase } from "../decision/__fake_supabase";
@@ -60,17 +61,23 @@ const KANALEN = [
   { naam: "microsoft", provider: "microsoft_ads", kanaal: "microsoft" as const, lees: microsoftCredentialsVoorKlant },
 ];
 
-/** Klant k1 bij bureau b1, per provider een koppeling in de gegeven status, en een geheim in de kluis. */
-function db(status: string | null): FakeSupabase {
+const GEHEIM = JSON.stringify({ refreshToken: "bureau-token", clientId: "bureau-app", clientSecret: "bureau-geheim", developerToken: "bureau-dev" });
+
+/**
+ * Klant k1 bij bureau b1, per provider een koppeling in de gegeven status, en een geheim in de kluis.
+ * `tokenRef` null: de rij heeft geen token_ref. `geheim`: wat lees_oauth_geheim teruggeeft (null of
+ * "" is een lege kluis).
+ */
+function db(status: string | null, opties: { tokenRef?: boolean; geheim?: string | null } = {}): FakeSupabase {
   const sb = new FakeSupabase();
   sb.seed("accounts", [{ id: "uuid-1", client_id: "k1", name: "Klant", source: "meta", external_id: null, agency_id: "b1" }]);
   if (status) {
     sb.seed("agency_connections", KANALEN.map((k) => ({
-      agency_id: "b1", provider: k.provider, external_id: null, token_ref: `oauth_${k.provider}_b1`, scopes: [],
+      agency_id: "b1", provider: k.provider, external_id: null, token_ref: opties.tokenRef === false ? null : `oauth_${k.provider}_b1`, scopes: [],
       status, expires_at: null, connected_at: null, last_refreshed_at: null, last_error: status === "actief" ? null : "invalid_grant",
     })));
   }
-  const geheim = JSON.stringify({ refreshToken: "bureau-token", clientId: "bureau-app", clientSecret: "bureau-geheim", developerToken: "bureau-dev" });
+  const geheim = "geheim" in opties ? opties.geheim : GEHEIM;
   const rpc = sb.rpc.bind(sb);
   sb.rpc = async (naam: string, args?: Record<string, unknown>) => {
     const uit = await rpc(naam, args);
@@ -82,24 +89,45 @@ function db(status: string | null): FakeSupabase {
 async function kapotteKoppeling(): Promise<void> {
   for (const [k, v] of Object.entries(OMGEVING)) process.env[k] = v;
 
-  assert(isKapotteKoppeling("verlopen") && isKapotteKoppeling("fout"), "verlopen en fout zijn kapot");
-  assert(!isKapotteKoppeling("actief") && !isKapotteKoppeling("ingetrokken") && !isKapotteKoppeling(null), "actief, ingetrokken en geen rij zijn niet kapot");
-
   for (const k of KANALEN) {
     const actief = await k.lees(db("actief") as never, "k1");
     assert(actief?.bron === "bureau", `${k.naam}: een actieve koppeling geeft bron bureau (kreeg ${JSON.stringify(actief?.bron)})`);
+    const standActief = (await bureauKoppelingStand(db("actief") as never, "k1")).perKanaal[k.kanaal];
+    assert(standActief.bruikbaar && standActief.bron === "bureau" && !standActief.opnieuwKoppelen,
+      `${k.naam}: Instellingen toont een gave actieve koppeling als bruikbaar via het bureau (kreeg ${JSON.stringify(standActief)})`);
 
     for (const st of ["verlopen", "fout"]) {
       const uit = await k.lees(db(st) as never, "k1");
       assert(uit === null, `${k.naam}: een koppeling op '${st}' geeft null, ook met een omgevingstoken (geen stille terugval; kreeg ${JSON.stringify(uit?.bron)})`);
       const stand = await bureauKoppelingStand(db(st) as never, "k1");
-      assert(!stand.perKanaal[k.kanaal].bruikbaar && stand.perKanaal[k.kanaal].bron === null,
-        `${k.naam}: Instellingen toont een koppeling op '${st}' als niet bruikbaar, ook met een omgevingstoken`);
+      assert(!stand.perKanaal[k.kanaal].bruikbaar && stand.perKanaal[k.kanaal].bron === null && stand.perKanaal[k.kanaal].opnieuwKoppelen,
+        `${k.naam}: Instellingen toont een koppeling op '${st}' als niet bruikbaar, opnieuw koppelen, ook met een omgevingstoken`);
+    }
+
+    // R19: 'actief' ZONDER bruikbaar token is net zo kapot als 'verlopen' of 'fout'. Voorheen gaf
+    // geheimVoorKlant dan null (niet "kapot"), en viel de sync stil terug op het platformtoken;
+    // Instellingen noemde het kanaal bruikbaar met bron omgeving.
+    const zonderToken: Array<[string, FakeSupabase]> = [
+      ["token_ref null", db("actief", { tokenRef: false })],
+      ["lege kluis (null)", db("actief", { geheim: null })],
+      ["lege kluis (\"\")", db("actief", { geheim: "" })],
+      ["JSON-geheim zonder refreshToken", db("actief", { geheim: JSON.stringify({ clientId: "bureau-app", clientSecret: "bureau-geheim" }) })],
+    ];
+    for (const [geval, sb] of zonderToken) {
+      const uit = await k.lees(sb as never, "k1");
+      assert(uit === null, `${k.naam}: 'actief' met ${geval} geeft null, ook met een omgevingstoken (geen stille terugval; kreeg ${JSON.stringify(uit?.bron)})`);
+      const stand = (await bureauKoppelingStand(sb as never, "k1")).perKanaal[k.kanaal];
+      assert(!stand.bruikbaar && stand.bron === null && stand.opnieuwKoppelen && /actief/.test(stand.reden ?? ""),
+        `${k.naam}: Instellingen toont 'actief' met ${geval} als niet bruikbaar, opnieuw koppelen, met de reden (kreeg ${JSON.stringify(stand)})`);
     }
 
     // De oorspronkelijke terugval blijft (O8): geen rij, of een bewust ingetrokken koppeling.
     assert((await k.lees(db(null) as never, "k1"))?.bron === "omgeving", `${k.naam}: een bureau zonder rij valt terug op de omgeving`);
     assert((await k.lees(db("ingetrokken") as never, "k1"))?.bron === "omgeving", `${k.naam}: een ingetrokken koppeling valt terug op de omgeving`);
+    const standGeen = (await bureauKoppelingStand(db(null) as never, "k1")).perKanaal[k.kanaal];
+    assert(standGeen.bruikbaar && standGeen.bron === "omgeving" && !standGeen.opnieuwKoppelen, `${k.naam}: Instellingen: zonder rij de omgeving, geen opnieuw koppelen`);
+    const standIn = (await bureauKoppelingStand(db("ingetrokken", { tokenRef: false, geheim: null }) as never, "k1")).perKanaal[k.kanaal];
+    assert(standIn.bruikbaar && standIn.bron === "omgeving" && !standIn.opnieuwKoppelen, `${k.naam}: Instellingen: ingetrokken valt terug, geen opnieuw koppelen`);
   }
 
   for (const k of Object.keys(OMGEVING)) delete process.env[k];

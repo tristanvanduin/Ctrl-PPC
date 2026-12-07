@@ -207,6 +207,42 @@ export async function leesRefreshToken(
 }
 
 /**
+ * Wat een bureaurij betekent voor de credentials van een sync. Eén regel voor alle kanalen
+ * (Google in credentials.ts, Meta/LinkedIn/Microsoft in kanaal-credentials.ts, Instellingen in
+ * lib/sync/kanaal-koppeling.ts en /api/connections):
+ *
+ *   "geen"        geen rij, of een bewust ingetrokken koppeling: de oorspronkelijke terugval op de
+ *                 omgeving mag (kettingtest O8);
+ *   "kapot"       'verlopen', 'fout', of 'actief' zonder bruikbaar token (token_ref leeg, of de
+ *                 kluis geeft niets of iets onbruikbaars): GEEN terugval, opnieuw koppelen (R14,
+ *                 R18, R19). Een rij op 'actief' waarvan het token ontbreekt, is een koppeling die
+ *                 stuk is, niet een bureau dat nooit koppelde: met de terugval draaide dat bureau
+ *                 stil op de sleutels van het platform;
+ *   "bruikbaar"   'actief' met een geheim uit de kluis; `geheim` is gezet.
+ *
+ * `bruikbaar` keurt de inhoud van het geheim (bij de kanalen: een JSON-payload zonder refreshToken
+ * telt als leeg). `reden` is leesbare tekst zonder het geheim, voor Instellingen en de foutmelding.
+ */
+export type BureauTokenToestand = "geen" | "kapot" | "bruikbaar";
+
+export async function leesBureauToken(
+  supabase: SupabaseClient,
+  koppeling: Koppeling | null,
+  bruikbaar: (geheim: string) => boolean = () => true
+): Promise<{ toestand: BureauTokenToestand; geheim: string | null; reden: string | null }> {
+  if (!koppeling || koppeling.status === "ingetrokken") return { toestand: "geen", geheim: null, reden: null };
+  if (koppeling.status !== "actief") {
+    return { toestand: "kapot", geheim: null, reden: `staat op '${koppeling.status}'${koppeling.lastError ? `: ${koppeling.lastError.slice(0, 300)}` : ""}` };
+  }
+  if (!koppeling.heeftToken) return { toestand: "kapot", geheim: null, reden: "staat op 'actief' zonder token" };
+  const geheim = await leesRefreshToken(supabase, koppeling.agencyId, koppeling.provider);
+  if (!geheim || !bruikbaar(geheim)) {
+    return { toestand: "kapot", geheim: null, reden: "staat op 'actief', maar de kluis geeft geen bruikbaar token" };
+  }
+  return { toestand: "bruikbaar", geheim, reden: null };
+}
+
+/**
  * Trekt een koppeling in: het geheim uit de kluis, de rij op 'ingetrokken'.
  *
  * De RIJ blijft staan en wordt niet verwijderd. Reden: je wilt kunnen zien dát er een koppeling

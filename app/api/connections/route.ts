@@ -9,7 +9,11 @@
  */
 import { getAuthUser } from "@/lib/auth/server";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
-import { leesKoppelingen, PROVIDERS, type Koppeling, type Provider } from "@/lib/tenancy/koppelingen";
+import { leesBureauToken, leesKoppelingen, PROVIDERS, type Koppeling, type Provider } from "@/lib/tenancy/koppelingen";
+import { kanaalGeheimBruikbaar } from "@/lib/tenancy/kanaal-credentials";
+
+/** De kanalen waarvan het geheim een JSON-payload kan zijn (kanaal-credentials.ts). */
+const KANAAL_GEHEIM: ReadonlySet<Provider> = new Set<Provider>(["meta", "linkedin", "microsoft_ads"]);
 
 export async function GET() {
   const googleAds = {
@@ -27,14 +31,18 @@ export async function GET() {
     hasAppCredentials: !!(process.env.META_ADS_APP_ID && process.env.META_ADS_APP_SECRET),
   };
 
-  const koppelingen: Partial<Record<Provider, Koppeling | null>> = {};
+  // opnieuwKoppelen: dezelfde regel als de syncs (leesBureauToken, R19). Een rij op 'actief' zonder
+  // bruikbaar token in de kluis is kapot; zonder deze vlag toonde de kaart hem groen "Verbonden".
+  const koppelingen: Partial<Record<Provider, (Koppeling & { opnieuwKoppelen: boolean }) | null>> = {};
   const user = await getAuthUser();
   if (user && user.agencyIds.length > 0) {
     const supabase = getSupabaseAdmin();
     if (supabase) {
       const rijen = await leesKoppelingen(supabase, user.agencyIds[0]);
       for (const provider of PROVIDERS) {
-        koppelingen[provider] = rijen.find((k) => k.provider === provider) ?? null;
+        const k = rijen.find((r) => r.provider === provider) ?? null;
+        const token = await leesBureauToken(supabase, k, KANAAL_GEHEIM.has(provider) ? kanaalGeheimBruikbaar : undefined);
+        koppelingen[provider] = k ? { ...k, opnieuwKoppelen: token.toestand === "kapot" } : null;
       }
     }
   }
@@ -42,7 +50,7 @@ export async function GET() {
   return Response.json({
     googleAds,
     metaAds,
-    anyConnected: googleAds.configured || metaAds.configured || Object.values(koppelingen).some((k) => k?.status === "actief"),
+    anyConnected: googleAds.configured || metaAds.configured || Object.values(koppelingen).some((k) => k?.status === "actief" && !k.opnieuwKoppelen),
     koppelingen,
   });
 }

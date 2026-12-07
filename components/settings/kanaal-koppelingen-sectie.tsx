@@ -17,7 +17,7 @@ import { vergeetBronnen } from "@/lib/data-access/bron-cache";
 
 type Kanaal = "meta" | "linkedin" | "microsoft";
 
-interface BureauStand { status: string | null; heeftToken: boolean; bruikbaar: boolean; bron: "bureau" | "omgeving" | null }
+interface BureauStand { status: string | null; heeftToken: boolean; bruikbaar: boolean; bron: "bureau" | "omgeving" | null; opnieuwKoppelen?: boolean; reden?: string | null }
 interface KanaalStand {
   kanaal: Kanaal;
   label: string;
@@ -252,14 +252,18 @@ function KanaalKaart({ clientId, stand, bureau, onGewijzigd }: { clientId: strin
     }
   }
 
+  // Een kapotte bureaukoppeling ('verlopen', 'fout', of 'actief' zonder bruikbaar token, R19) valt
+  // niet terug op de omgeving; dan zegt deze regel wat er is en dat opnieuw koppelen de oplossing is.
   const bureauTekst = bureau.bruikbaar
     ? `Bureautoken: ${bureau.bron === "bureau" ? "verbonden via OAuth" : "uit de omgevingsvariabelen"}`
-    : `Geen bruikbaar ${hint.bureauLabel}-token voor het bureau (status: ${bureau.status ?? "niet verbonden"}). Verbind het platform eerst hierboven.`;
+    : bureau.opnieuwKoppelen
+      ? `De ${hint.bureauLabel}-koppeling van het bureau ${bureau.reden ?? `staat op '${bureau.status}'`}. Opnieuw koppelen hierboven; tot dan synchroniseert dit kanaal niet.`
+      : `Geen bruikbaar ${hint.bureauLabel}-token voor het bureau (status: ${bureau.status ?? "niet verbonden"}). Verbind het platform eerst hierboven.`;
   // Amber alleen als er iets stuk is of vandaag om actie vraagt (82cde2d): de bureaukoppeling is
   // verlopen, fout of staat op actief zonder token, of deze klant IS gekoppeld en de nachtsync heeft
   // geen token. Een kanaal dat het bureau nooit verbond of zelf introk is een keuze en geen alarm;
   // anders staat het hier bij elke klant permanent amber en verdwijnt een echte storing ertussen.
-  const bureauVraagtActie = !bureau.bruikbaar && (stand.gekoppeld || (bureau.status !== null && bureau.status !== "ingetrokken"));
+  const bureauVraagtActie = !bureau.bruikbaar && (stand.gekoppeld || !!bureau.opnieuwKoppelen || (bureau.status !== null && bureau.status !== "ingetrokken"));
 
   return (
     <div className="rounded-lg border border-border p-4 space-y-3">

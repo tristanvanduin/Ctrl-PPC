@@ -18,8 +18,8 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { eis, DataLaagFout } from "@/lib/analysis/db-veilig";
 import { klantVanId } from "@/lib/tenancy/klanten";
-import { isKapotteKoppeling } from "@/lib/tenancy/kanaal-credentials";
-import { leesKoppelingen, type Provider, type KoppelingStatus } from "@/lib/tenancy/koppelingen";
+import { kanaalGeheimBruikbaar } from "@/lib/tenancy/kanaal-credentials";
+import { leesBureauToken, leesKoppelingen, type Provider, type KoppelingStatus } from "@/lib/tenancy/koppelingen";
 import { dagstandVoorKlant, DAGKANAAL_LABEL, type Dagstand } from "./datastand";
 import { KANAAL_TABELLEN, type SyncKanaal } from "./kanaal-runs";
 
@@ -191,6 +191,10 @@ export interface BureauKanaalStand {
   /** Of een sync voor dit kanaal aan credentials kan komen: bureau-OAuth of omgevingsterugval. */
   bruikbaar: boolean;
   bron: CredentialBronStand;
+  /** De bureaukoppeling is kapot ('verlopen', 'fout', of 'actief' zonder bruikbaar token): opnieuw koppelen. */
+  opnieuwKoppelen: boolean;
+  /** Waarom, zonder het geheim ("staat op 'actief', maar de kluis geeft geen bruikbaar token"). */
+  reden: string | null;
 }
 
 /** Puur: de omgevingsterugval, spiegel van kanaal-credentials.ts. */
@@ -210,15 +214,21 @@ export async function bureauKoppelingStand(
   const perKanaal = {} as Record<KoppelKanaal, BureauKanaalStand>;
   for (const kanaal of KOPPEL_KANALEN) {
     const k = koppelingen.find((x) => x.provider === KANAAL_PROVIDER[kanaal]) ?? null;
-    const bureauOk = !!k && k.status === "actief" && k.heeftToken;
-    // Spiegel van kanaal-credentials.ts (R18): een kapotte bureaukoppeling valt niet terug op de
-    // omgeving, dus is het kanaal dan niet bruikbaar en vraagt het scherm "opnieuw koppelen".
-    const omgevingOk = !isKapotteKoppeling(k?.status) && omgevingHeeftCredentials(kanaal);
+    // Spiegel van kanaal-credentials.ts (R18, R19): dezelfde regel (leesBureauToken), met de kluis
+    // erbij. Een kapotte bureaukoppeling ('verlopen', 'fout', of 'actief' zonder bruikbaar token)
+    // valt niet terug op de omgeving, dus is het kanaal dan niet bruikbaar en vraagt het scherm
+    // "opnieuw koppelen". Zonder de kluis te lezen noemde dit scherm een rij met token_ref maar een
+    // lege kluis "verbonden via OAuth", terwijl de sync er geen token uit kreeg.
+    const token = await leesBureauToken(supabase, k, kanaalGeheimBruikbaar);
+    const bureauOk = token.toestand === "bruikbaar";
+    const omgevingOk = token.toestand === "geen" && omgevingHeeftCredentials(kanaal);
     perKanaal[kanaal] = {
       status: k?.status ?? null,
       heeftToken: k?.heeftToken ?? false,
       bruikbaar: bureauOk || omgevingOk,
       bron: bureauOk ? "bureau" : omgevingOk ? "omgeving" : null,
+      opnieuwKoppelen: token.toestand === "kapot",
+      reden: token.reden,
     };
   }
   return { agencyId, perKanaal };

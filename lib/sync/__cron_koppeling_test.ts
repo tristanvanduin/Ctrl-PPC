@@ -10,6 +10,7 @@ import {
 import { checkDataFreshness } from "./freshness";
 import { FakeSupabase } from "../decision/__fake_supabase";
 import { badgeToestand, herrekendeFreshness } from "./badge-toestand";
+import { syncStatusVoorReden } from "./toegangsfout";
 
 let passed = 0, failed = 0;
 function check(label: string, cond: boolean, detail = ""): void {
@@ -47,7 +48,17 @@ async function main() {
   const redenFout = redenZonderCredentials(actief, "D", "google");
   check("reden noemt de status en de laatste fout", /staat op 'fout': invalid_grant bij herkoppelen; opnieuw koppelen/.test(redenFout), redenFout);
   check("reden noemt 'zonder token'", /staat op 'actief' zonder token/.test(redenZonderCredentials(actief, "C", "google")));
-  check("reden bij een gave koppeling wijst naar kluis/omgeving", /niet samen te stellen/.test(redenZonderCredentials(actief, "A", "google")));
+  check("reden zonder product-sleutels wijst naar kluis/omgeving, niet naar opnieuw koppelen",
+    /niet samen te stellen/.test(redenZonderCredentials(actief, "A", "google", geenEnv)) && !/opnieuw koppelen/.test(redenZonderCredentials(actief, "A", "google", geenEnv)));
+  // R19: 'actief' met token_ref terwijl de product-sleutels er zijn, en toch geen credentials: de
+  // kluis gaf geen bruikbaar token (credentialsVoorBureau valt niet meer terug). Dat is een kapotte
+  // koppeling, dus "opnieuw koppelen" en toestand toegang_verlopen, net als 'verlopen' of 'fout'.
+  const productEnv = { GOOGLE_ADS_DEVELOPER_TOKEN: "dev", GOOGLE_ADS_CLIENT_ID: "id", GOOGLE_ADS_CLIENT_SECRET: "geheim", GOOGLE_ADS_REFRESH_TOKEN: "platform-rt" };
+  const redenLeeg = redenZonderCredentials(actief, "A", "google", productEnv);
+  check("reden bij 'actief' met lege kluis: kluis geeft geen bruikbaar token; opnieuw koppelen (toegang_verlopen)",
+    /staat op 'actief', maar de kluis geeft geen bruikbaar token; opnieuw koppelen/.test(redenLeeg) && syncStatusVoorReden(redenLeeg) === "toegang_verlopen", redenLeeg);
+  const redenZonderRij = redenZonderCredentials(actief, "B", "google", productEnv);
+  check("een bureau zonder (actieve) rij krijgt die reden niet", !/opnieuw koppelen/.test(redenZonderRij), redenZonderRij);
   // Bevinding review ronde 1 (klein): bij een leesfout is niemand overgeslagen, dus ook een account
   // zonder koppeling komt in deze tak; dan mag de reden niet beweren dat er een koppeling is.
   const redenBlind = redenZonderCredentials(null, "B", "google");

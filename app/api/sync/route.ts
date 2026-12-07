@@ -63,9 +63,9 @@ export async function POST(request: NextRequest) {
   // niet stil blijft. Zie de kop van lib/tenancy/credentials.ts.
   const cred = await credentialsVoorBureau(supabase, klant.agencyId);
   if (!cred) {
-    // Ook bij een bureaukoppeling op 'verlopen' of 'fout': dan geen terugval op de omgeving
+    // Ook bij een bureaukoppeling op 'verlopen', 'fout' of 'actief' zonder bruikbaar token: dan geen terugval op de omgeving
     // (lib/tenancy/credentials.ts), en de knop hoort te zeggen wat de mens moet doen.
-    return Response.json({ error: "Google Ads credentials niet beschikbaar: de koppeling van dit bureau staat op verlopen of fout (opnieuw koppelen via Instellingen), of er is geen koppeling en geen terugval-token, of de product-sleutels ontbreken" }, { status: 500 });
+    return Response.json({ error: "Google Ads credentials niet beschikbaar: de koppeling van dit bureau staat op verlopen of fout, of op actief zonder bruikbaar token (opnieuw koppelen via Instellingen), of er is geen koppeling en geen terugval-token, of de product-sleutels ontbreken" }, { status: 500 });
   }
   if (cred.bron === "omgeving" && klant.agencyId) {
     logger.warn("[sync] bureau heeft geen eigen koppeling, terugval op de omgeving", {

@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { GoogleAdsCredentials } from "@/lib/api/google-ads";
-import { leesKoppeling, leesRefreshToken } from "./koppelingen";
+import { leesBureauToken, leesKoppeling } from "./koppelingen";
 import { klantVanId } from "./klanten";
 
 // ============================================================================
@@ -75,7 +75,8 @@ export function credentialsUitOmgeving(): GoogleAdsCredentials | null {
  * De credentials voor één bureau: product-deel uit de omgeving, bureau-deel uit zijn koppeling.
  *
  * Valt terug op de omgeving als het bureau (nog) geen koppeling heeft, of een ingetrokken; NIET bij
- * een koppeling op 'verlopen' of 'fout' (dan null, zie hieronder). `bron` zegt welke
+ * een koppeling op 'verlopen' of 'fout', of op 'actief' zonder bruikbaar token (dan null, zie
+ * hieronder). `bron` zegt welke
  * van de twee het werd; loggen op basis daarvan is de bedoeling.
  *
  * Null betekent: er zijn helemaal geen bruikbare credentials. Dat is iets anders dan "dit bureau
@@ -97,25 +98,25 @@ export async function credentialsVoorBureau(
     // (zie hieronder). Bovendien verdween zo na één nacht de melding "opnieuw koppelen": de cron
     // vond credentials en schreef success of failed in plaats van toegang_verlopen (review
     // kettingtest, december 2026). Null laat de cron redenZonderCredentials schrijven ("staat op
-    // 'verlopen' ...; opnieuw koppelen") en de route een duidelijke fout geven. De terugval blijft
-    // alleen voor een bureau zonder rij, of met een bewust ingetrokken koppeling.
-    if (koppeling && (koppeling.status === "verlopen" || koppeling.status === "fout")) return null;
-    if (koppeling && koppeling.status === "actief" && koppeling.heeftToken) {
-      const refreshToken = await leesRefreshToken(supabase, agencyId, "google_ads");
-      if (refreshToken) {
-        return {
-          credentials: {
-            ...p,
-            refreshToken,
-            // Het MCC-id van het bureau. Ontbreekt het, dan geen terugval op dat van de
-            // omgeving: dan zou dit bureau via ÉÉN ander manager-account praten, en dat is
-            // erger dan een mislukte call.
-            managerCustomerId: koppeling.externalId ?? undefined,
-          },
-          bron: "bureau",
-          agencyId,
-        };
-      }
+    // 'verlopen' ...; opnieuw koppelen") en de route een duidelijke fout geven. Hetzelfde geldt voor
+    // een rij op 'actief' zonder bruikbaar token (token_ref leeg, of de kluis leeg): die viel tot
+    // R19 nog stil terug. De terugval blijft alleen voor een bureau zonder rij, of met een bewust
+    // ingetrokken koppeling (leesBureauToken, O8).
+    const token = await leesBureauToken(supabase, koppeling);
+    if (token.toestand === "kapot") return null;
+    if (token.toestand === "bruikbaar" && koppeling && token.geheim) {
+      return {
+        credentials: {
+          ...p,
+          refreshToken: token.geheim,
+          // Het MCC-id van het bureau. Ontbreekt het, dan geen terugval op dat van de
+          // omgeving: dan zou dit bureau via ÉÉN ander manager-account praten, en dat is
+          // erger dan een mislukte call.
+          managerCustomerId: koppeling.externalId ?? undefined,
+        },
+        bron: "bureau",
+        agencyId,
+      };
     }
   }
 

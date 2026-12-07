@@ -5,6 +5,7 @@
 // sleutels van het platform praat, en dat merk je dan nergens aan.
 
 import { credentialsVoorBureau, credentialsUitOmgeving } from "./credentials";
+import { FakeSupabase } from "../decision/__fake_supabase";
 
 let passed = 0;
 let failed = 0;
@@ -98,14 +99,44 @@ async function main() {
   const ingetrokken = [{ ...GEKOPPELD[0], status: "ingetrokken" }];
   check("een ingetrokken koppeling telt niet",
     (await credentialsVoorBureau(nepDb(ingetrokken) as never, BUREAU_A))?.bron === "omgeving");
+  // R19 (review kettingtest ronde 3): 'actief' zonder bruikbaar token is een KAPOTTE koppeling, net
+  // als 'verlopen' of 'fout'. Voorheen viel die stil terug op het omgevingstoken en het MCC van het
+  // platform (bron "omgeving"); nu null, zodat de cron "opnieuw koppelen" schrijft.
   const zonderToken = [{ ...GEKOPPELD[0], token_ref: null, token: undefined }];
-  check("een koppeling zonder geheim telt niet",
-    (await credentialsVoorBureau(nepDb(zonderToken) as never, BUREAU_A))?.bron === "omgeving");
-  // De kluis leeg terwijl de tabel 'actief' zegt: dat is een kapotte koppeling, en de terugval
-  // hoort dan óók te melden dat hij terugviel.
+  const uitZonderRef = await credentialsVoorBureau(nepDb(zonderToken) as never, BUREAU_A);
+  check("'actief' zonder token_ref geeft null, ook met een omgevingstoken (geen stille terugval)", uitZonderRef === null, JSON.stringify(uitZonderRef?.bron));
   const leegInDeKluis = [{ ...GEKOPPELD[0], token: undefined }];
-  check("token_ref zonder waarde in de kluis telt niet",
-    (await credentialsVoorBureau(nepDb(leegInDeKluis) as never, BUREAU_A))?.bron === "omgeving");
+  const uitLeeg = await credentialsVoorBureau(nepDb(leegInDeKluis) as never, BUREAU_A);
+  check("'actief' met token_ref maar een lege kluis geeft null (geen stille terugval)", uitLeeg === null, JSON.stringify(uitLeeg?.bron));
+  const witruimte = [{ ...GEKOPPELD[0], token: "   " }];
+  check("'actief' met alleen witruimte in de kluis geeft null",
+    (await credentialsVoorBureau(nepDb(witruimte) as never, BUREAU_A)) === null);
+
+  // Dezelfde twee gevallen op de FakeSupabase van de kettingtest (agency_connections als tabel,
+  // lees_oauth_geheim als rpc zonder waarde = lege kluis).
+  const fake = (tokenRef: string | null, geheim: string | null) => {
+    const sb = new FakeSupabase();
+    sb.seed("agency_connections", [{
+      agency_id: BUREAU_A, provider: "google_ads", external_id: "222-222-2222", token_ref: tokenRef, scopes: [],
+      status: "actief", expires_at: null, connected_at: null, last_refreshed_at: null, last_error: null,
+    }]);
+    const rpc = sb.rpc.bind(sb);
+    sb.rpc = async (naam: string, args?: Record<string, unknown>) => {
+      const uit = await rpc(naam, args);
+      return naam === "lees_oauth_geheim" ? { data: geheim, error: null } : uit;
+    };
+    return sb;
+  };
+  check("FakeSupabase: 'actief' met token_ref null geeft null",
+    (await credentialsVoorBureau(fake(null, "refresh-van-bureau-a") as never, BUREAU_A)) === null);
+  check("FakeSupabase: 'actief' met een lege kluis geeft null",
+    (await credentialsVoorBureau(fake("oauth_google_ads_" + BUREAU_A, null) as never, BUREAU_A)) === null);
+  check("FakeSupabase: 'actief' met een gevulde kluis geeft het bureau",
+    (await credentialsVoorBureau(fake("oauth_google_ads_" + BUREAU_A, "refresh-van-bureau-a") as never, BUREAU_A))?.bron === "bureau");
+  const ingetrokkenLeeg = new FakeSupabase();
+  ingetrokkenLeeg.seed("agency_connections", [{ agency_id: BUREAU_A, provider: "google_ads", external_id: null, token_ref: null, scopes: [], status: "ingetrokken", expires_at: null, connected_at: null, last_refreshed_at: null, last_error: "ontkoppeld" }]);
+  check("FakeSupabase: een ingetrokken koppeling valt nog terug op de omgeving (O8)",
+    (await credentialsVoorBureau(ingetrokkenLeeg as never, BUREAU_A))?.bron === "omgeving");
 
   // Een KAPOTTE koppeling valt niet terug op de omgeving (review kettingtest, december 2026): het
   // bureau heeft een eigen MCC, en via dat van het platform praten is erger dan een mislukte call.

@@ -108,12 +108,18 @@ export async function leesKoppelingStanden(supabase: SupabaseClient): Promise<Ma
  * zoekt:
  *   - standen null (leesfout, niemand overgeslagen): neutraal, want het kan ook "nooit gekoppeld" zijn;
  *   - een kapotte koppeling: de status en de laatste fout, met "opnieuw koppelen";
- *   - een actieve koppeling met token of een terugval-token: de kluis of de omgeving is onvolledig.
+ *   - een actieve koppeling met token_ref terwijl de product-sleutels er wel zijn (Google): de kluis
+ *     gaf geen bruikbaar token, en dat is een kapotte koppeling (R19, leesBureauToken): "opnieuw
+ *     koppelen", zodat de statusrij toegang_verlopen wordt en niet een gewone failed;
+ *   - anders (een terugval-token, of de product-sleutels ontbreken): de kluis of de omgeving is
+ *     onvolledig. Zonder product-sleutels is opnieuw koppelen NIET de oplossing, dus daar geen
+ *     "opnieuw koppelen".
  */
 export function redenZonderCredentials(
   standen: ReadonlyMap<string, KoppelingStand> | null,
   agencyId: string | null,
-  bron: CronBron
+  bron: CronBron,
+  env: Record<string, string | undefined> = process.env
 ): string {
   const { provider, naam } = KOPPELING_VAN_BRON[bron];
   if (standen === null) {
@@ -124,6 +130,10 @@ export function redenZonderCredentials(
     const zonderToken = stand.heeftToken ? "" : " zonder token";
     const fout = stand.lastError ? `: ${stand.lastError.slice(0, 300)}` : "";
     return `geen credentials: de ${naam}-koppeling van dit bureau staat op '${stand.status}'${zonderToken}${fout}; opnieuw koppelen`;
+  }
+  const productCompleet = bron === "google" && ["GOOGLE_ADS_DEVELOPER_TOKEN", "GOOGLE_ADS_CLIENT_ID", "GOOGLE_ADS_CLIENT_SECRET"].every((k) => !!(env[k] ?? "").trim());
+  if (stand && productCompleet) {
+    return `geen credentials: de ${naam}-koppeling van dit bureau staat op 'actief', maar de kluis geeft geen bruikbaar token; opnieuw koppelen`;
   }
   return `geen credentials: er is een ${naam}-koppeling of terugval-token, maar de credentials zijn niet samen te stellen (kluis leeg, of de product-sleutels ontbreken in de omgeving)`;
 }

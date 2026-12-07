@@ -187,9 +187,13 @@ async function main() {
   //     van het EIGEN bureau van de ingelogde gebruiker.
   //   /api/health/client: system:ops in de middleware, die ook de clientId in de querystring op
   //     scope toetst (beursIdUitVerzoek, lib/auth/roles.ts); elke lezing filtert op die clientId.
+  //     De kluis wordt alleen gelezen via leesBureauToken op een rij UIT die lijst (R19: een rij op
+  //     'actief' met een lege kluis is kapot), dus nooit voor een ander bureau.
   const alleenEigenBureau = (t: string): boolean => {
     const bronnen = t.match(/\.from\(|\.rpc\(|leesKoppelingen?\(|leesRefreshToken\(/g) ?? [];
-    return /getAuthUser\(\)/.test(t) && bronnen.length === 1 && t.includes("leesKoppelingen(supabase, user.agencyIds[0])");
+    const kluis = [...t.matchAll(/leesBureauToken\(supabase, (\w+)/g)];
+    const kluisUitLijst = kluis.every((m) => new RegExp(`const ${m[1]} = rijen\\.find\\(`).test(t));
+    return /getAuthUser\(\)/.test(t) && bronnen.length === 1 && kluisUitLijst && t.includes("leesKoppelingen(supabase, user.agencyIds[0])");
   };
   const alleenDezeKlant = (t: string): boolean => {
     if (!/const clientId = new URL\(request\.url\)\.searchParams\.get\("clientId"\)/.test(t)) return false;
@@ -208,6 +212,8 @@ async function main() {
   // Zelftest: een query zonder bureau- of klantfilter wordt afgekeurd.
   const connKapot = conn.replace("leesKoppelingen(supabase, user.agencyIds[0])", '(await supabase.from("agency_connections").select("*")).data as never');
   check("N-statisch-zelftest: /api/connections met een query zonder bureaufilter wordt afgekeurd", connKapot !== conn && !alleenEigenBureau(connKapot));
+  const connKluisKapot = conn.replace("leesBureauToken(supabase, k,", "leesBureauToken(supabase, await leesKoppeling(supabase, ANDER_BUREAU, provider),");
+  check("N-statisch-zelftest: /api/connections die de kluis leest voor een rij buiten de eigen lijst wordt afgekeurd", connKluisKapot !== conn && !alleenEigenBureau(connKluisKapot));
   const healthKapot = health.replace('.from("ads_account_monthly")\n        .select("month, conversions")\n        .eq("client_id", clientId)', '.from("ads_account_monthly")\n        .select("month, conversions")');
   check("N-statisch-zelftest: /api/health/client met een lezing zonder klantfilter wordt afgekeurd", healthKapot !== health && !alleenDezeKlant(healthKapot));
 
