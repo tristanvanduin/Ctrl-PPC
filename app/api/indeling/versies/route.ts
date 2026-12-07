@@ -21,7 +21,15 @@ import { versiesVoorEditor } from "@/lib/indeling/versies-server";
  * settings:write OOK VOOR GET. De lijst is een voorbereiding op opslaan en bevat namen van collega's.
  * De poortwachter eist het via API_RULES (lib/auth/roles.ts), en de route toetst het zelf
  * (vereisKlantToegangUitBody, daarna weigeringVoorKeuzes of weigeringVoorBureaustandaard). Een
- * meekijker (viewer) komt er dus nooit in, ook niet als hij de URL zelf intikt.
+ * meekijker (viewer) komt er dus via DEZE ROUTE nooit in, ook niet als hij de URL zelf intikt.
+ *
+ * EEN SLOT OP DE ROUTE, GEEN DATAGRENS. De tabel zelf is wel leesbaar voor een viewer: migratie 119
+ * geeft authenticated SELECT op dashboard_indelingen, met een policy op bureau en zichtbare klant en
+ * zonder rol-toets. Met een eigen sessie en de publieke sleutel leest hij via PostgREST dus alle
+ * versies, met de blokken "niet voor klant" en de auteur-uuid's (al zo sinds migratie 119, niet door
+ * deze route). Een echte grens is eerst een besluit over de rol, en dan een migratie (een policy op de
+ * rol, of SELECT intrekken voor authenticated, want de app leest met de service-rol). Zie ook
+ * "Niet voor klant en de API" in AGENTS.md.
  *
  * 403 EN NOOIT 404. Een klant buiten bereik, ook binnen de scope maar van een ander bureau, geeft 403
  * met alleen { error }: "bestaat niet" mag niet te onderscheiden zijn van "niet van jou".

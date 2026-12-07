@@ -24,6 +24,10 @@
 // laat de lijst niet vallen: een naam is bijzaak. Met de controle uit: geen namen.
 //
 // Alleen lezen: geen insert, upsert, update of delete (lib/indeling/__indeling_versies_test.ts eist dat).
+//
+// Een slot op de route, geen datagrens: de tabel geeft authenticated SELECT zonder rol-toets
+// (migratie 119), dus een viewer met een sessie leest de versies via PostgREST wel. Zie de kop van
+// app/api/indeling/versies/route.ts.
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { canAccessClient } from "@/lib/auth/roles";

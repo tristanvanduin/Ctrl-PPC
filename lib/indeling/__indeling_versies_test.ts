@@ -23,8 +23,8 @@ import { bureauVoorToets } from "./rechten";
 import { MAX_VERSIES, aantalBlokkenTekst, datumVanVersie, herstelVersie, type Herstel, type IndelingVersie, type VersiesAntwoord } from "./versies";
 import { versiesVoorEditor, type VersieGebruiker } from "./versies-server";
 import {
-  antwoordGeldt, beginConcept, conceptUitVersie, haalWeg, leegTekst, lijstDoel, opslagActie, versieLijstUitAntwoord, versieRegel, versiesUrl,
-  voorbeeldTekst, voorbeeldVanConcept,
+  antwoordGeldt, beginConcept, conceptAlsIndeling, conceptUitVersie, conceptVoorDoel, haalWeg, kiesSjabloon, kiesSjabloonVoor, leegTekst, lijstDoel,
+  opslagActie, terugNaDoelWissel, versieLijstUitAntwoord, versieRegel, versiesUrl, voorbeeldTekst, voorbeeldVanConcept,
 } from "./editor-staat";
 
 let passed = 0, failed = 0;
@@ -434,6 +434,14 @@ async function main(): Promise<void> {
     check("T-E9 niet terug te zetten", rNiet.status?.startsWith("Niet terug te zetten: ") === true && !rNiet.kan && rNiet.wat === "Lokaal · 2 blokken", J(rNiet));
     check("T-E9 ok met meldingen: knop en de meldingen", rMeld.kan && rMeld.meldingen.length === 1 && rMeld.status === null && rMeld.wat === "Lokaal · 1 blok", J(rMeld));
     check("T-E9 alleen een sjabloon", rSjab.wat.includes(", het sjabloon · ") && rSjab.wat.endsWith(aantalBlokkenTekst(sjabloonBlokken("lokaal", "nieuw").length)), rSjab.wat);
+    // De meldingen van het herstel alleen bij een versie die terug kan (spec 2.2): onder "Nu in gebruik"
+    // las "is weggelaten" alsof de huidige indeling kapot was.
+    const metMelding = herstelVersie("lokaal", ["pacing", "topcampagnes"]);
+    const rActiefMeld = versieRegel(versie({ actief: true, herstel: metMelding, aantalOpgeslagen: 2 }), "klant", "nieuw");
+    check("T-E9 actief met herstelmeldingen: geen meldingen in de regel", rActiefMeld.status === "Nu in gebruik" && !rActiefMeld.kan && rActiefMeld.meldingen.length === 0, J(rActiefMeld));
+    const kapotMeld = versie({ sjabloon: "standaard", herstel: { ok: true, indeling: { sjabloon: "standaard", blokken: [{ id: "pacing" }] }, meldingen: ["het blok \"x\" bestaat niet meer en is weggelaten"] } });
+    const rKapotMeld = versieRegel(kapotMeld, "klant", "nieuw");
+    check("T-E9 niet terug te zetten met herstelmeldingen: alleen de reden", !rKapotMeld.kan && rKapotMeld.meldingen.length === 0 && /^Niet terug te zetten/.test(rKapotMeld.status ?? ""), J(rKapotMeld));
     check("T-E9 door: jij, een naam, of niets", versieRegel(versie({ doorJij: true }), "klant", "nieuw").door === "jij"
       && versieRegel(versie({ door: "Anna" }), "klant", "nieuw").door === "Anna" && rSjab.door === null);
 
@@ -471,6 +479,44 @@ async function main(): Promise<void> {
     const andere = conceptUitVersie(vb, "nieuw", { doel: "klant", bureau: { sjabloon: "beurs", blokken: [{ id: "pacing" }] } });
     check("T-E16 een bureau met een ander sjabloon: de sjabloonlijst", !!andere && andere.blokken.map((b) => b.id).join() === sjabloonBlokken("lokaal", "nieuw").join()
       && !versieRegel(vb, "klant", "nieuw", { sjabloon: "beurs", blokken: [{ id: "pacing" }] }).volgtBureau);
+    // De sjabloonchip volgt dezelfde regel als Bekijken: lijst en voorbeeld zijn wat er na het opslaan staat.
+    const chip = kiesSjabloonVoor("lokaal", "nieuw", "klant", bureau);
+    check("T-E16 chip met het sjabloon van het bureau: de blokken van het bureau, Opslaan schrijft { lokaal, null }",
+      chip.blokken.map((b) => b.id).join() === "pacing,watnu" && !chip.aangepast && !chip.volgt
+      && J((opslagActie(chip) as { indeling: DashboardIndeling }).indeling) === J({ sjabloon: "lokaal", blokken: null }), J(chip));
+    check("T-E16 chip en Bekijken geven hetzelfde concept en voorbeeld", !!cb && J(chip) === J(cb)
+      && J(voorbeeldVanConcept(chip, "klant", bureau)) === J(bureau));
+    check("T-E16 chip met een ander sjabloon, of als bureaustandaard: de kale sjabloonlijst",
+      J(kiesSjabloonVoor("beurs", "nieuw", "klant", bureau)) === J(kiesSjabloon("beurs", "nieuw"))
+      && J(kiesSjabloonVoor("lokaal", "nieuw", "bureau", bureau)) === J(kiesSjabloon("lokaal", "nieuw"))
+      && J(kiesSjabloonVoor("lokaal", "nieuw", "klant", null)) === J(kiesSjabloon("lokaal", "nieuw")));
+    const editorBron = bron("components/dashboard/indeling-editor.tsx");
+    check("T-E16 de chip en het standaardvoorbeeld van wijzig in de editor",
+      /onClick=\{\(\) => wijzig\(kiesSjabloonVoor\(s, weergave, huidigLijstDoel, bureauIndeling\)\)\}/.test(editorBron)
+      && /const wijzig = \(nieuw: Concept, voorbeeld: DashboardIndeling = voorbeeldVanConcept\(nieuw, huidigLijstDoel, bureauIndeling\)\)/.test(editorBron)
+      && !/wijzig\(kiesSjabloon\(/.test(editorBron));
+
+    // Een wissel van doel na Bekijken: terug naar het begin, want de banner verdwijnt en Bevestigen
+    // schreef anders een klantversie als bureaustandaard.
+    check("T-E17 terugNaDoelWissel", terugNaDoelWissel("klant", "bureau") && terugNaDoelWissel("bureau", "klant")
+      && !terugNaDoelWissel(null, "bureau") && !terugNaDoelWissel("klant", "klant"));
+    const kiesDoelBron = editorBron.slice(editorBron.indexOf("function kiesDoel("), editorBron.indexOf("function bekijkVersie("));
+    check("T-E17 kiesDoel zet een bekeken versie terug naar het begin, ook op het Overzicht",
+      /if \(terugNaDoelWissel\(bekeken\?\.doel \?\? null, nieuwLijst\)\) \{\s*(\/\/[^\n]*\n\s*)*setConcept\(beginConcept\(begin, weergave, volgt\)\);\s*onConcept\(null\);/.test(kiesDoelBron), kiesDoelBron);
+    // Een concept met alleen een sjabloon hangt van het doel af.
+    check("T-E17 conceptVoorDoel: klant naar bureau, de sjabloonlijst", !!cb && (() => {
+      const n = conceptVoorDoel(cb, "nieuw", "bureau", bureau);
+      return J(n) === J(kiesSjabloon("lokaal", "nieuw")) && J(conceptAlsIndeling(n)) === J({ sjabloon: "lokaal", blokken: null });
+    })());
+    check("T-E17 conceptVoorDoel: bureau naar klant, de blokken van het bureau",
+      J(conceptVoorDoel(kiesSjabloon("lokaal", "nieuw"), "nieuw", "klant", bureau)) === J(chip));
+    const eigen = haalWeg(chip, "watnu");
+    const volgerC = beginConcept(bureau, "nieuw", true);
+    const kaal = kiesSjabloon("beurs", "nieuw");
+    check("T-E17 conceptVoorDoel laat een eigen indeling, een volger en een ongewijzigd concept staan (hetzelfde object)",
+      conceptVoorDoel(eigen, "nieuw", "bureau", bureau) === eigen && conceptVoorDoel(volgerC, "nieuw", "bureau", bureau) === volgerC
+      && conceptVoorDoel(kaal, "nieuw", "klant", bureau) === kaal);
+    check("T-E17 kiesDoel leidt een sjabloonconcept opnieuw af", /const c = conceptVoorDoel\(concept, weergave, nieuwLijst, bureauIndeling\);/.test(kiesDoelBron));
     const alsBureau = conceptUitVersie(vb, "nieuw", { doel: "bureau", bureau });
     check("T-E16 bij het doel bureau geldt de regel niet (het is de standaard zelf)", !!alsBureau && J(voorbeeldVanConcept(alsBureau, "bureau", bureau)) === J({ sjabloon: "lokaal", blokken: null })
       && !versieRegel(vb, "bureau", "nieuw", bureau).volgtBureau);
@@ -504,6 +550,22 @@ async function main(): Promise<void> {
     check("T-S5 alleen het laatste antwoord telt, en een bewerking wist het voorbeeld",
       /if \(!antwoordGeldt\(nr, versieVerzoek\.current, versiesOpen\.current\)\) return;/.test(editor) && /setBekeken\(null\);\s*onConcept\(voorbeeld\);/.test(editor));
     check("T-S5 een bureauversie bekijken zet Ook toepassen uit", /if \(voor === "bureau"\) setOokEigen\(false\);/.test(editor));
+    // Terugzetten is een NIEUWE versie: de schrijvende routes en de opslag doen op de tabel alleen insert.
+    for (const pad of ["app/api/indeling/sjabloon/route.ts", "app/api/indeling/bureau/route.ts"]) {
+      check(`T-S7 ${pad}: geen insert, upsert, update of delete (alleen via de opslag)`, !/\.(insert|upsert|update|delete)\(/.test(zonderCommentaar(bron(pad))));
+    }
+    const opslag = zonderCommentaar(bron("lib/indeling/keuze-opslag.ts"));
+    const opTabel = [...opslag.matchAll(/from\((?:INDELING_TABEL|["']dashboard_indelingen["'])\)\s*\.(\w+)\(/g)].map((m) => m[1]);
+    check("T-S7 keuze-opslag: op dashboard_indelingen alleen select en insert", opTabel.length > 0 && opTabel.every((m) => m === "select" || m === "insert") && opTabel.includes("insert"), opTabel.join());
+    // De live regions zijn altijd gemount; alleen hun inhoud wisselt.
+    const regels = editor.split("\n");
+    for (const merk of ["data-versies-laden", "data-versie-status"]) {
+      const i = regels.findIndex((r) => r.includes(merk));
+      const vorige = regels.slice(0, i).reverse().find((r) => r.trim() !== "") ?? "";
+      check(`T-S8 ${merk}: altijd gemount`, i > -1 && /^\s*<div /.test(regels[i]) && !/&&\s*\($/.test(vorige.trim()) && /aria-live="polite"|role="status"/.test(regels[i]), `${vorige} | ${regels[i]}`);
+    }
+    check("T-S8 geen live region die met zijn inhoud verschijnt", (editor.match(/aria-live=|role="status"/g) ?? []).length === 2);
+    check("T-S9 de kop zegt: een slot op de route, geen datagrens", /GEEN DATAGRENS/.test(route) && /geen datagrens/i.test(server));
     const versies = bron("lib/indeling/versies.ts");
     const imports = [...versies.matchAll(/from\s+"([^"]+)"/g)].map((m) => m[1]);
     check("T-S6 versies.ts is browserveilig", imports.every((s) => !/keuze-opslag|@supabase|lib\/auth|server/.test(s)), imports.join());

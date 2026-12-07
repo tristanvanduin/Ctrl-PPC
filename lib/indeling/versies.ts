@@ -20,6 +20,11 @@
 // kopie die kan afwijken. De geschiedenis blijft compleet: de teruggezette versie staat er daarna nog,
 // met daarboven de nieuwe met dezelfde inhoud.
 //
+// Dus ook het pakket precies als opslaan: een versie met ALLEEN een sjabloon (blokken null) gaat zonder
+// pakketcontrole door POST /api/indeling/sjabloon, want een sjabloon kiezen mag iedereen met
+// settings:write, ook op Basis. Geen gat: dat kon zonder herstelknop al, en de versielijst zelf is
+// Growth+ (versies-server.ts). Eigen blokken terugzetten toetst de route wel op Growth+.
+//
 // De enige nieuwe route leest: GET /api/indeling/versies (app/api/indeling/versies/route.ts, met de
 // toetsen in lib/indeling/versies-server.ts). Hij eist settings:write, ook om te lezen, en Growth+.
 //

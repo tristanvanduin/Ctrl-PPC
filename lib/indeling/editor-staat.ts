@@ -237,10 +237,43 @@ function terugTeZetten(v: IndelingVersie): DashboardIndeling | null {
 export function conceptUitVersie(v: IndelingVersie, weergave: Weergave, ctx?: { doel: VersieDoel; bureau: DashboardIndeling | null | undefined }): Concept | null {
   const i = terugTeZetten(v);
   if (!i) return null;
-  if (ctx && volgtBureau(i, ctx.doel, ctx.bureau)) {
-    return { sjabloon: i.sjabloon, blokken: instellingenVanIndeling(ctx.bureau, weergave), aangepast: false, volgt: false };
-  }
+  if (ctx && i.blokken === null) return kiesSjabloonVoor(i.sjabloon, weergave, ctx.doel, ctx.bureau);
   return beginConcept(i, weergave, false);
+}
+
+/**
+ * Een sjabloonchip, zoals Bekijken van een versie met alleen dat sjabloon: Opslaan schrijft
+ * { sjabloon, blokken: null }, en volgt dat de bureaustandaard (zelfde sjabloon, doel klant), dan
+ * staan in de lijst de blokken van het bureau, zoals op het Overzicht na het opslaan. Zonder dit
+ * toonde de chip de kale sjabloonlijst en Bekijken van dezelfde inhoud de blokken van het bureau.
+ */
+export function kiesSjabloonVoor(sjabloon: SjabloonId, weergave: Weergave, doel: VersieDoel, bureau: DashboardIndeling | null | undefined): Concept {
+  const c = kiesSjabloon(sjabloon, weergave);
+  return volgtBureau(conceptAlsIndeling(c), doel, bureau) ? { ...c, blokken: instellingenVanIndeling(bureau, weergave) } : c;
+}
+
+/**
+ * Het concept na een wissel van doel (klant of bureaustandaard). Een concept met alleen een sjabloon
+ * (niet aangepast, geen volger) hangt van het doel af: voor de klant kan het de blokken van het bureau
+ * volgen, als bureaustandaard is het de sjabloonlijst. Dan opnieuw afleiden, anders bleef de lijst de
+ * blokken van het bureau tonen terwijl Bevestigen { sjabloon, null } schrijft. Verder ongewijzigd
+ * (hetzelfde object, zodat de editor niets hoeft te doen).
+ */
+export function conceptVoorDoel(c: Concept, weergave: Weergave, doel: VersieDoel, bureau: DashboardIndeling | null | undefined): Concept {
+  if (c.aangepast || c.volgt) return c;
+  const n = kiesSjabloonVoor(c.sjabloon, weergave, doel, bureau);
+  return JSON.stringify(n.blokken) === JSON.stringify(c.blokken) ? c : n;
+}
+
+/**
+ * Moet het concept terug naar het begin bij een wissel van doel? Ja als er een versie bekeken wordt
+ * (en nog niet bewerkt) van een ander doel dan het nieuwe: de banner van die versie verdwijnt bij de
+ * wissel, en zonder terugzetten schreef Proefrun en Bevestigen de inhoud van een klantversie
+ * ongemerkt als bureaustandaard (of omgekeerd). Een eigen bewerking na Bekijken is een gewoon
+ * concept en blijft staan (dan is `bekeken` al null).
+ */
+export function terugNaDoelWissel(bekekenDoel: VersieDoel | null, nieuwDoel: VersieDoel): boolean {
+  return bekekenDoel !== null && bekekenDoel !== nieuwDoel;
 }
 
 /**
@@ -275,7 +308,9 @@ export function versieRegel(v: IndelingVersie, doel: VersieDoel, weergave: Weerg
   const door = v.doorJij ? "jij" : v.door;
   const label = SJABLOON_LABEL[v.sjabloon];
   const kan = conceptUitVersie(v, weergave) !== null;
-  const meldingen = v.herstel?.ok ? [...v.herstel.meldingen] : [];
+  // De meldingen van het herstel alleen bij een versie die terug kan: bij "Nu in gebruik" of een
+  // versie zonder knop las "is weggelaten" alsof de huidige indeling kapot was.
+  const meldingen = kan && v.herstel?.ok ? [...v.herstel.meldingen] : [];
   let wat: string;
   let bureauVolgt = false;
   if (v.volgen) {

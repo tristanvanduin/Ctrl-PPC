@@ -33,9 +33,10 @@ import { ArrowDown, ArrowUp, Eye, EyeOff, GripVertical, Lock, X } from "lucide-r
 import { SJABLOON_IDS, SJABLOON_LABEL } from "@/lib/benchmark/sjabloon-voorstel";
 import { BLOK_CATALOGUS, GEDEELDE_REEKS, MAX_BLOKKEN, METRIC_LABEL, type BlokContext, type BlokMetric, type Weergave } from "@/lib/indeling/catalogus";
 import {
-  beginConcept, conceptAlsIndeling, galerij, haalWeg, isVast, kiesSjabloon, metricsVoorKlant, opslagActie, verplaats, voegToe,
+  beginConcept, conceptAlsIndeling, galerij, haalWeg, isVast, metricsVoorKlant, opslagActie, verplaats, voegToe,
   zetMetric, zetVoorKlant, zichtbaarVoorKlant, type Concept,
-  antwoordGeldt, conceptUitVersie, leegTekst, lijstDoel, versieLijstUitAntwoord, versieRegel, versiesUrl, voorbeeldTekst, voorbeeldVanConcept,
+  antwoordGeldt, conceptUitVersie, conceptVoorDoel, kiesSjabloonVoor, leegTekst, lijstDoel, terugNaDoelWissel, versieLijstUitAntwoord, versieRegel,
+  versiesUrl, voorbeeldTekst, voorbeeldVanConcept,
   type VersieLijst,
 } from "@/lib/indeling/editor-staat";
 import type { IndelingVersie, VersieDoel } from "@/lib/indeling/versies";
@@ -96,9 +97,13 @@ export function IndelingEditor({ clientId, klantNaam, weergave, begin, bron, bur
   const versieVerzoek = useRef(0);
   const versiesOpen = useRef(false);
 
+  // Van wie de versielijst is, en voor wie het voorbeeld geldt: volgt de doelkeuze (lijstDoel).
+  const huidigLijstDoel = lijstDoel(doel, rechten.bureau);
   // Elke wijziging gaat meteen als voorbeeld naar de pagina, en een eerdere proefrun telt niet meer.
-  // Een bewerking na Bekijken is een gewone bewerking: de banner van de versie verdwijnt.
-  const wijzig = (nieuw: Concept, voorbeeld: DashboardIndeling = conceptAlsIndeling(nieuw)) => {
+  // Een bewerking na Bekijken is een gewone bewerking: de banner van de versie verdwijnt. Het voorbeeld
+  // is wat er na het opslaan geldt (voorbeeldVanConcept): ook een sjabloonchip met het sjabloon van de
+  // bureaustandaard toont dan de blokken van het bureau, zoals Bekijken van dezelfde inhoud.
+  const wijzig = (nieuw: Concept, voorbeeld: DashboardIndeling = voorbeeldVanConcept(nieuw, huidigLijstDoel, bureauIndeling)) => {
     setConcept(nieuw);
     setProef(null);
     setFout(null);
@@ -176,7 +181,6 @@ export function IndelingEditor({ clientId, klantNaam, weergave, begin, bron, bur
 
   // De herstelknop. Ophalen in de klikhandler, nooit in een effect (de lint-ratel), en bij elke keer
   // openklappen opnieuw: een cache kon een net teruggezette versie missen.
-  const huidigLijstDoel = lijstDoel(doel, rechten.bureau);
   async function laadVersies(voor: VersieDoel) {
     const nr = ++versieVerzoek.current;
     versiesOpen.current = true;
@@ -194,8 +198,19 @@ export function IndelingEditor({ clientId, klantNaam, weergave, begin, bron, bur
     setVersies({ stand: "dicht" });
   }
   function kiesDoel(nieuw: "klant" | "bureau") {
+    const nieuwLijst = lijstDoel(nieuw, rechten.bureau);
     setDoel(nieuw);
     setProef(null);
+    setFout(null);
+    if (terugNaDoelWissel(bekeken?.doel ?? null, nieuwLijst)) {
+      // Een bekeken versie hoort bij zijn eigen doel: terug naar wat er stond, en het Overzicht ook.
+      setConcept(beginConcept(begin, weergave, volgt));
+      onConcept(null);
+    } else {
+      // Alleen een sjabloon: wat de lijst toont hangt van het doel af (conceptVoorDoel).
+      const c = conceptVoorDoel(concept, weergave, nieuwLijst, bureauIndeling);
+      if (c !== concept) { setConcept(c); onConcept(voorbeeldVanConcept(c, nieuwLijst, bureauIndeling)); }
+    }
     setBekeken(null);
     if (versies.stand !== "dicht") void laadVersies(lijstDoel(nieuw, rechten.bureau));
   }
@@ -253,9 +268,13 @@ export function IndelingEditor({ clientId, klantNaam, weergave, begin, bron, bur
               className="rounded-lg border border-border px-2.5 py-1 text-meta font-medium text-brand-gray hover:border-brand-blue">
               Eerdere versie terugzetten
             </button>
-            {versies.stand !== "dicht" && (versies.stand === "laadt" || versies.doel !== huidigLijstDoel) && (
-              <p aria-live="polite" className="mt-1.5 text-micro text-muted-foreground">Versies laden…</p>
-            )}
+            {/* Altijd gemount, alleen de tekst wisselt: een live region die met zijn inhoud tegelijk in de
+                DOM komt, kondigen schermlezers vaak niet aan. */}
+            <div data-versies-laden aria-live="polite">
+              {versies.stand !== "dicht" && (versies.stand === "laadt" || versies.doel !== huidigLijstDoel) && (
+                <p className="mt-1.5 text-micro text-muted-foreground">Versies laden…</p>
+              )}
+            </div>
             {versies.stand === "fout" && versies.doel === huidigLijstDoel && (
               <p role="alert" className="mt-1.5 break-words text-meta text-red-600">{versies.melding}</p>
             )}
@@ -293,12 +312,14 @@ export function IndelingEditor({ clientId, klantNaam, weergave, begin, bron, bur
                 </div>
               );
             })()}
-            {bekeken && bekeken.doel === huidigLijstDoel && (
-              <div data-versie-voorbeeld role="status" className="mt-1.5 break-words rounded-lg border border-border bg-gray-50/70 px-2 py-1.5 text-meta text-brand-gray">
-                <p>{voorbeeldTekst(bekeken.wanneer, bekeken.doel, bekeken.volgtBureau)}</p>
-                {bekeken.meldingen.map((m, i) => <p key={i} className="mt-0.5 text-micro text-amber-700">{m}</p>)}
-              </div>
-            )}
+            <div data-versie-status role="status">
+              {bekeken && bekeken.doel === huidigLijstDoel && (
+                <div data-versie-voorbeeld className="mt-1.5 break-words rounded-lg border border-border bg-gray-50/70 px-2 py-1.5 text-meta text-brand-gray">
+                  <p>{voorbeeldTekst(bekeken.wanneer, bekeken.doel, bekeken.volgtBureau)}</p>
+                  {bekeken.meldingen.map((m, i) => <p key={i} className="mt-0.5 text-micro text-amber-700">{m}</p>)}
+                </div>
+              )}
+            </div>
           </section>
         )}
 
@@ -307,7 +328,7 @@ export function IndelingEditor({ clientId, klantNaam, weergave, begin, bron, bur
           <div className="flex flex-wrap gap-1.5">
             {SJABLOON_IDS.map((s) => (
               <button key={s} type="button" aria-pressed={concept.sjabloon === s && !concept.aangepast && !concept.volgt}
-                onClick={() => wijzig(kiesSjabloon(s, weergave))}
+                onClick={() => wijzig(kiesSjabloonVoor(s, weergave, huidigLijstDoel, bureauIndeling))}
                 className={`rounded-full border px-2.5 py-1 text-meta ${concept.sjabloon === s ? "border-brand-blue bg-brand-blue/10 font-medium text-brand-blue-ink" : "border-border text-brand-gray"}`}>
                 {SJABLOON_LABEL[s]}
               </button>

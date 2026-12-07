@@ -47,6 +47,30 @@ De specificatie hieronder is ongewijzigd bewaard. De bouw wijkt op deze punten a
     met `bureauVoorToets`, en de test eist dat die in rechten.ts `kiesBureau(lijst)` aanroept. De import
     van `kiesBureau` en `magBureau` is uit de sjabloonroute weg.
 
+### Na de review van de bouw
+
+14. **Wissel van doel na Bekijken** zet het concept terug naar het begin (`beginConcept`, en het
+    Overzicht naar wat er stond) als de bekeken versie bij het andere doel hoort (`terugNaDoelWissel`).
+    Anders verdween de banner en schreef Proefrun en Bevestigen een klantversie ongemerkt als
+    bureaustandaard. Een eigen bewerking na Bekijken blijft staan. (T-E17)
+15. **De sjabloonchips** volgen nu dezelfde regel als Bekijken (afwijking 2 vervalt daarmee voor de chips):
+    `kiesSjabloonVoor` zet bij het sjabloon van de bureaustandaard de blokken van het bureau in de lijst,
+    en `wijzig` stuurt standaard `voorbeeldVanConcept` naar het Overzicht. Bij een wissel van doel leidt
+    `conceptVoorDoel` een concept met alleen een sjabloon opnieuw af, zodat de lijst niet de blokken van
+    het bureau toont terwijl Bevestigen `{ sjabloon, null }` schrijft. (T-E16, T-E17)
+16. **Herstelmeldingen** staan alleen bij een versie die terug kan, niet onder "Nu in gebruik" of
+    "Niet terug te zetten". (T-E9)
+17. **Live regions** (`data-versies-laden`, `data-versie-status`) zijn altijd gemount; alleen de inhoud
+    wisselt. (T-S8)
+18. **Alleen toevoegen** ook statisch: de POST-routes sjabloon en bureau schrijven niet zelf, en
+    keuze-opslag doet op `dashboard_indelingen` alleen select en insert. (T-S7)
+19. **Een slot op de route, geen datagrens.** Migratie 119 geeft authenticated SELECT zonder rol-toets;
+    een viewer met een sessie leest de versies via PostgREST. Dat staat nu in de kop van de route en van
+    versies-server.ts (T-S9). Een echte grens vraagt eerst een besluit over de rol; geen migratie
+    geschreven.
+20. **Een versie met alleen een sjabloon** terugzetten heeft geen pakketcontrole, net als een sjabloon
+    kiezen (bestaand gedrag, precies als opslaan); één zin in de kop van versies.ts.
+
 ---
 
 Basis: commit `0003d73`. Besluit eigenaar 7 december 2026: alle stappen bouwen, met hoge precisie.
