@@ -12,16 +12,18 @@
 // Wat hier vastligt (T1-T5; T6 staat in lib/__client_settings_opslag_kolommen_test.ts):
 //   T1  de lijst in lib/auth/betaalschakelaars.ts, zodat een schakelaar erbij of eraf bewust gebeurt;
 //   T2  elke schrijfroute roept zijn toets aan, als eerste; en een NIEUWE schrijver in app/, lib/ of
-//       components/ die niet in de lijst staat laat deze test falen;
+//       components/ die niet in de lijst staat laat deze test falen (T2d op de kolom, T2g op de tabel);
 //   T3  NIET_SCHRIJFBARE_KOLOMMEN volgt de lijst, en geen client_settings-schrijver stuurt zo'n kolom;
 //   T4  validateWrite weigert (403, niet strippen);
 //   T5  sopsSchakelBesluit: aanzetten alleen het platform, uitzetten het eigen bureau.
 //
-// GRENZEN VAN DE STATISCHE VANGER (T2d). Hij ziet een schrijfactie met een object-literal waarin de
-// kolom als sleutel staat, in één statement. Een payload via een tussenvariabele
-// (`const rij = {...}; .update(rij)`) ziet hij niet. Het tweede net: agencies, accounts en
-// credit_ledger staan niet in WRITABLE_TABLES, /api/data weigert de kolommen (T4), en migratie 120
-// trekt de schrijfrechten van anon/authenticated in de database in.
+// GRENZEN VAN DE STATISCHE VANGERS. T2d ziet een schrijfactie met een object-literal waarin de kolom
+// als sleutel staat, in één statement; een payload via een tussenvariabele (`const rij = {...};
+// .update(rij)`) ziet hij niet. Daarom T2g: elke directe schrijfactie op agencies, accounts,
+// client_settings en credit_ledger (`.from("<tabel>")` gevolgd door een schrijfmethode, of een
+// losgemaakte query) moet in SCHRIJVERS_SCHAKELTABELLEN staan, wat de payload ook is. Die ziet geen
+// `.from(tabel)` met een variabele (de generieke schrijfroute, die T4 toetst), en geen schrijver op een
+// ANDERE tabel die later een schakelaar krijgt: zet die tabel dan in de lijst.
 
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -195,6 +197,82 @@ const grootboekSchrijver = (tabel: string) =>
     // Andersom: een vermelding die niet meer schrijft, is een verouderde lijst.
     for (const b of toegestaan) {
       check(`T2d ${s.id}: ${b} schrijft hem echt (geen verouderde vermelding)`, gevonden.includes(b), JSON.stringify(gevonden));
+    }
+  }
+}
+
+// T2g De grove vanger: ELKE directe schrijver op een tabel met een schakelaar, wat de payload ook is.
+//
+// T2d ziet alleen een object-literal met de kolom als sleutel. Een route met de service-rol die
+// `const rij = { ...body }; admin.from("agencies").update(rij)` doet, glipt daar doorheen, en /api/data
+// en migratie 120 helpen dan niet (de service-rol omzeilt beide). Daarom: elk `.from("<tabel>")` op
+// agencies, accounts, client_settings of credit_ledger waarvan de eerstvolgende methode in de keten een
+// schrijfactie is, of waar géén methode direct op volgt (de query in een variabele, de schrijfactie
+// later), moet hieronder staan, met een reden. Een nieuwe schrijver faalt altijd en wordt bewust
+// toegevoegd. Een `.from(tabel)` met een variabele ziet hij niet; dat is de generieke schrijfroute
+// (lib/data-access, getoetst in T4).
+const SCHRIJVERS_SCHAKELTABELLEN: Record<string, Record<string, string>> = {
+  agencies: {
+    "app/api/admin/whitelabel/route.ts": "de schrijfroute van whitelabel_actief; vereisPlatform eerst (T2a)",
+    "app/api/agency/branding/route.ts": "schrijft alleen brand_guide (inhoud, geen schakelaar), en alleen voor een bureau waar whitelabel_actief al aan staat",
+  },
+  accounts: {
+    "app/api/tenancy/sop-dekking/route.ts": "de schrijfroute van sops_enabled; sopsSchakelBesluit vóór de update (T2c)",
+  },
+  client_settings: {
+    "app/api/admin/full-branding/route.ts": "de schrijfroute van full_branding_enabled; vereisPlatform eerst (T2a)",
+    "app/api/admin/segmentatie/route.ts": "bulk bedrijfsmodel en niche; de rij wordt op vaste sleutels opgebouwd (client_id, bedrijfsmodel, niche, updated_at)",
+  },
+  credit_ledger: {
+    "lib/analysis/credit-costs.ts": "recordCredit, het enige schrijfpunt van het grootboek (serverschrijver van credits)",
+  },
+};
+
+/** De tabellen met een schakelaar die deze bron direct schrijft (of waarvan hij de query losmaakt). */
+function schrijftSchakeltabel(bron: string): Set<string> {
+  const uit = new Set<string>();
+  const tabellen = Object.keys(SCHRIJVERS_SCHAKELTABELLEN).map(escape).join("|");
+  const re = new RegExp(`\\.from\\(\\s*["'\`](${tabellen})["'\`]\\s*\\)(?:\\s*\\.\\s*(\\w+)\\s*\\()?`, "g");
+  for (const m of bron.matchAll(re)) {
+    if (!m[2] || /^(insert|update|upsert|delete)$/.test(m[2])) uit.add(m[1]);
+  }
+  return uit;
+}
+
+{
+  check("T2g de tabellen zijn precies die van de schakelaars",
+    JSON.stringify(Object.keys(SCHRIJVERS_SCHAKELTABELLEN).sort()) === JSON.stringify([...new Set(BETAALSCHAKELAARS.map((s) => s.tabel))].sort()));
+  const vang = (s: string) => [...schrijftSchakeltabel(s)].join(",");
+  check("T2g zelftest: payload via een tussenvariabele (het tegenvoorbeeld van de review)",
+    vang(`const rij = { ...body };\n  await admin.from("agencies").update(rij).eq("id", user.agencyIds[0]);`) === "agencies");
+  check("T2g zelftest: over meerdere regels", vang(`await admin\n    .from("client_settings")\n    .upsert(rijen, { onConflict: "client_id" });`) === "client_settings");
+  check("T2g zelftest: de query in een variabele, de schrijfactie later", vang(`const q = admin.from('accounts');\nawait q.update(p);`) === "accounts");
+  check("T2g zelftest: een delete telt", vang("await db.from(`credit_ledger`).delete().eq('id', x);") === "credit_ledger");
+  check("T2g zelftest: lezen telt niet", vang(`admin.from("agencies").select("id, licentie"); admin.from("accounts").select("*").eq("x", 1)`) === "");
+  check("T2g zelftest: een andere tabel telt niet", vang(`admin.from("agency_logos").update(rij)`) === "");
+
+  const bronnen = bronbestanden();
+  const gezien: Record<string, Set<string>> = {};
+  for (const b of bronnen) {
+    for (const t of schrijftSchakeltabel(zonderCommentaar(lees(b)))) {
+      (gezien[t] ??= new Set()).add(b);
+      check(`T2g ${b} schrijft ${t} en staat in SCHRIJVERS_SCHAKELTABELLEN (een nieuwe schrijver op een schakelaartabel is een bewuste keuze)`,
+        Object.hasOwn(SCHRIJVERS_SCHAKELTABELLEN[t], b));
+    }
+  }
+  for (const [t, lijst] of Object.entries(SCHRIJVERS_SCHAKELTABELLEN)) {
+    for (const [b, reden] of Object.entries(lijst)) {
+      check(`T2g ${t}: ${b} schrijft hem echt (geen verouderde vermelding)`, gezien[t]?.has(b) === true);
+      check(`T2g ${t}: ${b} heeft een reden`, reden.trim().length >= 20 && !reden.includes("@"));
+      // Een schrijver die geen schrijfroute of serverschrijver van een schakelaar op deze tabel is,
+      // noemt geen enkele schakelaarkolom van die tabel als sleutel.
+      const eigenaar = BETAALSCHAKELAARS.some((s) => s.tabel === t &&
+        [...s.schrijfroutes.map((r) => r.bestand), ...s.serverschrijvers.map((w) => w.bestand)].includes(b));
+      if (eigenaar || !bestaat(b)) continue;
+      const bron = zonderCommentaar(lees(b));
+      for (const s of BETAALSCHAKELAARS.filter((x) => x.tabel === t && x.kolom !== "*")) {
+        check(`T2g ${b}: noemt ${t}.${s.kolom} nergens als sleutel`, !new RegExp(`["']?\\b${escape(s.kolom)}["']?\\s*:`).test(bron));
+      }
     }
   }
 }

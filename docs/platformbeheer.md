@@ -70,8 +70,10 @@ Er is geen `client_settings.sops_enabled`; de vlag staat alleen op `accounts`.
 
 ## Drie verdedigingslinies
 
-1. **De route.** Elke schrijfroute van een schakelaar roept `vereisPlatform` aan, als eerste, vóór het lezen van
-   de body (sops: `sopsSchakelBesluit`). Altijd afgedwongen, ook met `O1_AUTH_ENFORCED=false`.
+1. **De route.** De schrijfroutes van whitelabel en volledige branding roepen `vereisPlatform` aan, als eerste,
+   vóór het lezen van de body. De sops-route (`POST /api/tenancy/sop-dekking`) leest eerst de body en het account
+   (het besluit hangt af van `enabled` en van het bureau van het account) en roept `sopsSchakelBesluit` aan vóór
+   de schrijfactie. Altijd afgedwongen, ook met `O1_AUTH_ENFORCED=false`.
 2. **`/api/data`.** `NIET_SCHRIJFBARE_KOLOMMEN` in `lib/data-access/write-policy.ts` (afgeleid uit dezelfde lijst)
    weigert een schrijfactie die zo'n kolom bevat met een 403 en een melding die de kolom noemt. Niet stil gestript:
    wie hem meestuurt, probeert hem te zetten. Ook `false` of `null` weigert, en het geldt ook voor het platform
@@ -81,15 +83,30 @@ Er is geen `client_settings.sops_enabled`; de vlag staat alleen op `accounts`.
    dus RLS houdt elke schrijfactie met de anon- of sessiesleutel tegen. De tabelrechten staan wel nog op alles
    (de standaard van Supabase). Migratie `scripts/migrations/120_betaalschakelaars_schrijfrechten.sql` trekt die
    in (SELECT blijft). **Status: NIET GEDRAAID**, alleen met akkoord van de eigenaar. De poort `rls-scheiding`
-   (`scripts/check-rls-scheiding.mjs`) probeert met een sessie van een bureau de schakelaars te zetten en eist een
-   weigering, vóór en na 120.
+   (`scripts/check-rls-scheiding.mjs`, regels in `lib/auth/schakelaar-schrijfproef.ts`) probeert met een sessie van
+   een bureau te schrijven, vóór en na 120:
+   - **UPDATE** van `whitelabel_actief`, `licentie`, `sops_enabled` en `full_branding_enabled` op een rij van het
+     eigen bureau, met dezelfde waarde (er verandert niets);
+   - **INSERT** op alle vier de tabellen, ook `credit_ledger` (een toekenning) en `client_settings` voor een klant
+     zonder rij, met een bewust ongeldige waarde (een NOT NULL-kolom op null, `amount` 0). Postgres toetst RLS
+     vóór de constraints: komt de foutcode van die waarde terug, dan liet RLS hem door, en dat is rood. Zo schrijft
+     de proef nooit iets.
+   - **DELETE niet**: een doorgelaten delete gooit een echte rij weg (een afschrijving weg is tegoed erbij). Zonder
+     delete-policy filtert RLS hem tot nul rijen, en migratie 120 trekt ook het DELETE-recht in.
+
+   Geweigerd is alleen een 401/403 met code 42501, of een lege lijst op de UPDATE. Elk ander antwoord (een 400 om
+   een hernoemde kolom, een 500) en een proef waarvan de rij ontbreekt, is NIET GEMETEN (exit 3), niet groen.
 
 ## Een nieuwe schakelaar
 
 Eerst in `lib/auth/betaalschakelaars.ts`, met reden en schrijfroute; dan de route met `vereisPlatform` als eerste
 aanroep. Een route of een lib-functie die een schakelaarkolom schrijft zonder in de lijst te staan, laat
-`lib/auth/__betaalschakelaars_test.ts` falen (de vanger ziet een object-literal in de schrijfactie, geen payload
-via een tussenvariabele).
+`lib/auth/__betaalschakelaars_test.ts` falen. Twee vangers: T2d ziet de kolom als sleutel in een object-literal
+in de schrijfactie (ook buiten deze vier tabellen), T2g ziet ELKE directe schrijfactie (`.from("<tabel>")` gevolgd
+door insert, update, upsert of delete, of een losgemaakte query) op `agencies`, `accounts`, `client_settings` en
+`credit_ledger`, wat de payload ook is, ook via een tussenvariabele of spread. Zo'n schrijver moet met een reden
+in `SCHRIJVERS_SCHAKELTABELLEN` staan; een `.from(tabel)` met een variabele (de generieke schrijfroute) ziet hij
+niet, die toetst de write-policy.
 
 ## Gedragswijzigingen van 7 december 2026
 

@@ -45,8 +45,10 @@
 --    where relnamespace = 'public'::regnamespace
 --      and relname in ('agencies', 'client_settings', 'accounts', 'credit_ledger');
 --   -- verwacht per tabel: anon=r, authenticated=r, service_role en postgres ongewijzigd
--- Daarna scripts/gates.sh database: de poort rls-scheiding probeert met een sessie van bureau A de drie
--- schakelaars te zetten (met dezelfde waarde) en eist een weigering of een lege uitkomst.
+-- Daarna scripts/gates.sh database: de poort rls-scheiding probeert met een sessie van bureau A de schakelaars
+-- bij te werken (met dezelfde waarde) en op alle vier de tabellen een bewust ongeldige rij in te voegen, en eist
+-- een 401/403 met 42501 of een lege uitkomst (lib/auth/schakelaar-schrijfproef.ts). DELETE probeert hij niet;
+-- dat recht trekt deze migratie in.
 
 begin;
 -- Eerst alles weg en dan alleen select terug, zoals 115: neemt ook references, trigger, truncate en maintain
