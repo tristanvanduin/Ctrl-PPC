@@ -17,6 +17,7 @@ import Link from "next/link";
 import { ArrowRight, Search } from "lucide-react";
 import { getVisibleClients, loadVisibleClientIds } from "@/lib/visible-clients";
 import { loadApiClients } from "@/lib/clients";
+import { Uitleg } from "@/components/ui/uitleg";
 
 interface Rij {
   id: string;
@@ -60,23 +61,20 @@ export default function ClientsPage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-page font-bold text-brand-blue-ink">
+          <h1 className="flex flex-wrap items-center gap-x-2 text-page font-bold text-brand-blue-ink">
             Klanten{klanten && klanten.length > 0 && (
-              <span className="ml-2 align-middle text-title font-semibold text-muted-foreground">({klanten.length})</span>
+              <span className="align-middle text-title font-semibold text-muted-foreground">({klanten.length})</span>
             )}
+            {/* Hier stond "Overzicht van alle klantaccounts en hun prestaties." De prestaties staan
+                er niet: een kaart toont een naam, initialen en of het demodata is. Een ondertitel die
+                iets belooft wat het scherm eronder niet levert, is de goedkoopste manier om een
+                product minder te vertrouwen. Wie de cijfers per klant wil, leest achter de i waar ze
+                wél staan (besluit eigenaar, 7 december 2026: uitleg achter een i). Zonder link: een
+                tooltip is geen plek om te klikken, en Portfolio staat in de zijbalk. */}
+            <Uitleg label="Uitleg bij Klanten" side="bottom">
+              Kies een account om het dashboard te openen. Cijfers naast elkaar per klant staan onder Portfolio.
+            </Uitleg>
           </h1>
-          {/* Hier stond "Overzicht van alle klantaccounts en hun prestaties." De prestaties staan
-              er niet: een kaart toont een naam, initialen en of het demodata is. Een ondertitel die
-              iets belooft wat het scherm eronder niet levert, is de goedkoopste manier om een
-              product minder te vertrouwen. Wie de cijfers per klant wil, hoort hier te lezen waar
-              ze wél staan. */}
-          <p className="mt-1 text-body text-muted-foreground">
-            Kies een account om het dashboard te openen. Cijfers naast elkaar per klant staan onder{" "}
-            <Link href="/portfolio" className="font-medium text-brand-blue-ink underline underline-offset-2">
-              Portfolio
-            </Link>
-            .
-          </p>
         </div>
         {klanten && klanten.length > 5 && (
           <div className="relative w-full max-w-xs">

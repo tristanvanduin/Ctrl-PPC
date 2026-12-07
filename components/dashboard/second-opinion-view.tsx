@@ -11,6 +11,7 @@ import { getShortlistTemplate, getLonglistTemplate, type TemplateRow } from "@/l
 import { useGenerationProgress } from "@/lib/use-generation-progress";
 import { GenerationProgressCard } from "@/components/ui/generation-progress-card";
 import { Sectie } from "@/components/ui/sectie";
+import { Uitleg } from "@/components/ui/uitleg";
 import { BRAND_NAME } from "@/lib/branding/brand";
 
 interface Props { clientId: string; clientName: string; }
@@ -194,7 +195,7 @@ export function SecondOpinionView({ clientId, clientName }: Props) {
         eerste
         icoon={<ClipboardCheck className="w-4.5 h-4.5 text-brand-blue-ink" />}
         titel="Second opinion"
-        bijschrift={`Account-audit op het ${BRAND_NAME}-template`}
+        uitleg={`Account-audit op het ${BRAND_NAME}-template.`}
       >
 
       {/* ── Toegangsstaat: Second Opinion had hiervoor geen enkele poort. Foundation-klanten en
@@ -241,20 +242,21 @@ export function SecondOpinionView({ clientId, clientName }: Props) {
       {/* Wat een audit oplevert, vóórdat je hem draait. Deze pagina eindigde hiervoor onder de twee
           knoppen: zevenhonderd pixels wit, geen woord over wat er gebeurt als je klikt, hoe lang
           het duurt of waar de uitkomst landt. Zodra er een run is, is de uitkomst zelf het
-          antwoord en verdwijnt dit blok. */}
+          antwoord en verdwijnt dit blok. Wat een audit doet staat sinds 7 december 2026 achter de i
+          bij de kop (besluit eigenaar: uitleg achter een i); de dekking blijft zichtbaar, want die
+          zegt welk deel straks op jouw oordeel wacht. */}
       {!activeRun && runs.length === 0 && !loading && (
         <div className="bg-card rounded-lg border border-border px-5 py-4 space-y-3">
           <div className="flex items-center gap-2">
             <Eye className="w-4 h-4 text-muted-foreground" aria-hidden />
             <h3 className="text-lead font-semibold text-gray-900">Nog geen audit voor deze klant</h3>
+            <Uitleg label="Wat een audit doet">
+              Een audit loopt de controlepunten van het audit-template langs en geeft er per punt een
+              oordeel bij — <strong>Goed</strong>, <strong>Voldoende</strong> of{" "}
+              <strong>Onvoldoende</strong> — met de reden erbij en de impact ernaast. Elk oordeel is met
+              de hand aan te passen; de uitkomst is te downloaden als PDF.
+            </Uitleg>
           </div>
-          <p className="text-body text-muted-foreground leading-relaxed max-w-3xl">
-            Een audit loopt de controlepunten van het audit-template langs en geeft er per punt een
-            oordeel bij — <strong className="text-brand-gray">Goed</strong>,{" "}
-            <strong className="text-brand-gray">Voldoende</strong> of{" "}
-            <strong className="text-brand-gray">Onvoldoende</strong> — met de reden erbij en de impact
-            ernaast. Elk oordeel is met de hand aan te passen; de uitkomst is te downloaden als PDF.
-          </p>
           <p className="text-body text-muted-foreground leading-relaxed max-w-3xl">
             {dekking.volledig.niet > 0 ? (
               <>
@@ -279,7 +281,7 @@ export function SecondOpinionView({ clientId, clientName }: Props) {
       <Sectie
         icoon={<Eye className="w-4.5 h-4.5 text-brand-blue-ink" />}
         titel="De uitkomst"
-        bijschrift="Per controlepunt een oordeel met de reden erbij — met de hand aan te passen en te downloaden als PDF"
+        uitleg="Per controlepunt een oordeel met de reden erbij — met de hand aan te passen en te downloaden als PDF."
       >
       {(runningMode !== null || progress.job) && (
         <GenerationProgressCard

@@ -17,6 +17,7 @@ import { CHANNEL_CONFIG, type SopType, type SopChannel } from "@/lib/analysis/so
 import { isDemoClient } from "@/lib/demo/demo-mode";
 import { useAccess } from "@/lib/auth/use-access";
 import { sopBevestigVraag, sopStartBeleid } from "@/lib/sop-start";
+import { Uitleg } from "@/components/ui/uitleg";
 
 export type { SopChannel };
 
@@ -362,12 +363,16 @@ export function SopTriggerButtons({ clientId, onAnalysisComplete, onAnalysisErro
   return (
     <div className="bg-card rounded-xl border border-border shadow-sm overflow-hidden">
       <div className="px-5 py-3 border-b border-border">
-        <h3 className="text-title font-semibold text-brand-gray">SOP Analyse — {channelCfg.headerLabel}</h3>
-        <p className="text-micro text-muted-foreground mt-0.5">
-          {!beleid.mag
-            ? beleid.reden
-            : <>Klik op een analyse om deze handmatig uit te voeren. Output wordt opgeslagen bij Bestanden &gt; SOP&apos;s.</>}
-        </p>
+        <h3 className="flex items-center gap-1.5 text-title font-semibold text-brand-gray">
+          SOP Analyse — {channelCfg.headerLabel}
+          {beleid.mag && (
+            <Uitleg label="Uitleg bij SOP Analyse">Klik op een analyse om deze handmatig uit te voeren. Output wordt opgeslagen bij Bestanden &gt; SOP&apos;s.</Uitleg>
+          )}
+        </h3>
+        {/* Waarom je niet kunt draaien moet je zien zonder te zoeken: die reden blijft zichtbaar. */}
+        {!beleid.mag && (
+          <p className="text-micro text-muted-foreground mt-0.5">{beleid.reden}</p>
+        )}
       </div>
       <div className="px-5 py-4 flex gap-3 flex-wrap">
         {channelCfg.types.map((type) => {

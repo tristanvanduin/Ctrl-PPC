@@ -11,6 +11,7 @@ import { channelOfSopType, type InsightChannel } from "@/lib/insights/channel-of
 import { cpaTrendVanForecast } from "@/lib/analysis/trend";
 import { budgetCpaNaam, formatRoas } from "@/lib/forecast-format";
 import { jaardoelTekst } from "@/lib/analysis/standaard-jaardoel";
+import { Uitleg } from "@/components/ui/uitleg";
 
 type InsightType = "critical" | "warning" | "positive" | "info";
 
@@ -854,9 +855,13 @@ export function InsightsBlock({
 
   return (
     <div className="bg-card rounded-xl border border-border p-5 shadow-sm">
-      <div className="flex items-center justify-between mb-1">
-        <h3 className="text-sm font-semibold text-brand-blue-ink uppercase tracking-wide">
+      <div className={`flex items-center justify-between ${hasDbInsights ? "mb-1" : "mb-4"}`}>
+        <h3 className="flex items-center gap-1.5 text-sm font-semibold text-brand-blue-ink uppercase tracking-wide">
           Inzichten
+          {/* Bron en methode achter de i; de bediening (klik om te filteren) blijft zichtbaar. */}
+          <Uitleg label="Uitleg bij Inzichten">
+            {hasDbInsights ? "AI-analyse-inzichten uit de SOP-analyses." : "Automatisch geanalyseerd op basis van API data en SOP-methodiek."}
+          </Uitleg>
         </h3>
         {selectedInsightId && onSelectInsight && (
           <button
@@ -868,9 +873,9 @@ export function InsightsBlock({
           </button>
         )}
       </div>
-      <p className="text-micro text-muted-foreground mb-4">
-        {hasDbInsights ? "AI analyse inzichten — klik om aanbevelingen en taken te filteren" : "Automatisch geanalyseerd op basis van API data en SOP-methodiek"}
-      </p>
+      {hasDbInsights && (
+        <p className="text-micro text-muted-foreground mb-4">Klik om aanbevelingen en taken te filteren</p>
+      )}
 
       {/* AI-generated insights from sop_insights */}
       {hasDbInsights && (

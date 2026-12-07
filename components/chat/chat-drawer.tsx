@@ -22,6 +22,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { MessageSquare, X, Send, Loader2, AlertCircle } from "lucide-react";
 import { magChatten } from "@/lib/chat/toegang";
+import { Uitleg } from "@/components/ui/uitleg";
 
 /**
  * Het aanhechtingspunt in de bovenbalk. Deze id staat óók in components/layout/top-bar.tsx.
@@ -193,7 +194,20 @@ export function ChatDrawer({ clientId, klantnaam }: { clientId: string; klantnaa
           >
             <header className="flex items-center justify-between border-b border-border px-4 py-3">
               <div className="min-w-0">
-                <h2 className="truncate text-sm font-semibold text-brand-blue-ink">Sparren</h2>
+                <div className="flex items-center gap-1.5">
+                  <h2 className="truncate text-sm font-semibold text-brand-blue-ink">Sparren</h2>
+                  {/* Het verbruik van de laatste beurt, afleesbaar maar achter de i (besluit eigenaar,
+                      7 december 2026). De contextkosten zijn voor de gebruiker onzichtbaar terwijl ze
+                      het grootste deel van de rekening zijn -- dan horen ze op zijn minst afleesbaar
+                      te zijn, alleen niet als vaste regel boven het invoerveld op een telefoon. */}
+                  {laatsteVerbruik && (
+                    <Uitleg label="Verbruik van het laatste bericht" side="bottom">
+                      Laatste bericht: {laatsteVerbruik.prompt_tokens.toLocaleString("nl-NL")} tokens context
+                      {laatsteVerbruik.gecacht > 0 && ` (${laatsteVerbruik.gecacht.toLocaleString("nl-NL")} gecacht)`}
+                      , {laatsteVerbruik.completion_tokens.toLocaleString("nl-NL")} antwoord
+                    </Uitleg>
+                  )}
+                </div>
                 <p className="truncate text-meta text-muted-foreground">{naam}</p>
               </div>
               <button
@@ -245,19 +259,6 @@ export function ChatDrawer({ clientId, klantnaam }: { clientId: string; klantnaa
 
               <div ref={bodemRef} />
             </div>
-
-            {/* Het verbruik van de laatste beurt, zichtbaar. De contextkosten zijn voor de
-                gebruiker onzichtbaar terwijl ze het grootste deel van de rekening zijn -- dan
-                horen ze op zijn minst afleesbaar te zijn. */}
-            {laatsteVerbruik && (
-              <div className="border-t border-border px-4 py-1.5">
-                <p className="text-meta text-muted-foreground">
-                  Laatste bericht: {laatsteVerbruik.prompt_tokens.toLocaleString("nl-NL")} tokens context
-                  {laatsteVerbruik.gecacht > 0 && ` (${laatsteVerbruik.gecacht.toLocaleString("nl-NL")} gecacht)`}
-                  , {laatsteVerbruik.completion_tokens.toLocaleString("nl-NL")} antwoord
-                </p>
-              </div>
-            )}
 
             <div className="border-t border-border p-3">
               <div className="flex items-end gap-2">

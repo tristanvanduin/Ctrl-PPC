@@ -19,6 +19,7 @@ import { formatRoas } from "@/lib/forecast-format";
 import { CHART_CATEGORICAL } from "@/lib/branding/chart-colors";
 import { Tabel, Kop, KolomKop, SorteerKop, Body, Rij, NaamCel, Cel, GetalCel, AandeelCel, TotaalRij, TotaalCel } from "@/components/dashboard/data-table";
 import { Sparkline } from "@/components/ui/sparkline";
+import { Uitleg } from "@/components/ui/uitleg";
 
 const STIP_KLASSE: Record<StipKleur, string> = {
   grijs: "bg-gray-200", groen: "bg-green-400", oranje: "bg-amber-400", rood: "bg-red-400",
@@ -598,9 +599,11 @@ function PortfolioScoreboardBody() {
             Groepeer op merk
           </button>
           <span className="text-micro text-muted-foreground">
-            {merkGroepen.length} merk{merkGroepen.length !== 1 ? "en" : ""} &middot; alleen deze as,
-            want op de specialist-as kan een account bij meer mensen horen en telt een subtotaal dubbel
+            {merkGroepen.length} merk{merkGroepen.length !== 1 ? "en" : ""} &middot; alleen deze as
           </span>
+          <Uitleg label="Waarom alleen deze as">
+            Op de specialist-as kan een account bij meer mensen horen, en dan telt een subtotaal dubbel.
+          </Uitleg>
         </div>
       )}
 

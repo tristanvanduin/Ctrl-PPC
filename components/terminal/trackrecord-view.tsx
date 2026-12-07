@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
+import { Uitleg } from "@/components/ui/uitleg";
 
 // Fase 4 (docs/MASTERPLAN.md sectie 9), punt 5: het trackrecordscherm uit sectie 3.3 --
 // "Ctrl PPC publiceert zijn eigen trackrecord." Leest app/api/insights/trackrecord/route.ts
@@ -121,11 +122,13 @@ export function TrackrecordView({ clientId }: { clientId: string }) {
 
       {bySource.length > 0 && (
         <div className="rounded-xl border border-border bg-card p-4">
-          <h3 className="mb-2 text-meta font-semibold text-brand-blue-ink">Per bron</h3>
-          <p className="mb-3 text-micro text-muted-foreground">
-            Uitgesplitst naar waar de hypothese vandaan kwam — de fijnste indeling die vandaag
-            echt bestaat, niet gegokt op een signaaltype.
-          </p>
+          <h3 className="mb-3 flex items-center gap-1.5 text-meta font-semibold text-brand-blue-ink">
+            Per bron
+            <Uitleg label="Uitleg bij Per bron">
+              Uitgesplitst naar waar de hypothese vandaan kwam — de fijnste indeling die vandaag
+              echt bestaat, niet gegokt op een signaaltype.
+            </Uitleg>
+          </h3>
           <div className="space-y-1.5">
             {bySource.map((s) => (
               <div key={s.source} className="flex items-center justify-between gap-3 text-body">

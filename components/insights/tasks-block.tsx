@@ -14,6 +14,7 @@ import { cpaTrendVanForecast } from "@/lib/analysis/trend";
 import { BRAND_NAME } from "@/lib/branding/brand";
 import { useTruncatedList, MeerKnop } from "@/components/ui/disclosure";
 import { EERST_CONTROLEREN_TITEL } from "@/lib/analysis/advies-cijferpoort";
+import { Uitleg } from "@/components/ui/uitleg";
 
 /** Hoeveel AI-taken standaard zichtbaar zijn voordat "Toon N meer" verschijnt -- zonder limiet
  *  liep deze lijst (ongefilterd, geen scroll-container zoals de legacy-takenlijst eronder wel
@@ -417,19 +418,19 @@ export function TasksBlock({ clientId, selectedInsightId, refreshKey, channel }:
 
   return (
     <div className="bg-card rounded-xl border border-border p-5 shadow-sm">
-      <div className="flex items-center justify-between mb-1">
-        <h3 className="text-sm font-semibold text-brand-blue-ink uppercase tracking-wide">
+      <div className="flex items-center justify-between mb-3">
+        <h3 className="flex items-center gap-1.5 text-sm font-semibold text-brand-blue-ink uppercase tracking-wide">
           Taken
+          <Uitleg label="Uitleg bij Taken">
+            {cadence === "actions"
+              ? "Automatisch gegenereerd op basis van resultaten."
+              : `Analysechecklist op basis van de ${BRAND_NAME}-SOP.`}
+          </Uitleg>
         </h3>
         <span className="text-xs text-muted-foreground">
           {completed}/{tasks.length} afgerond
         </span>
       </div>
-      <p className="text-micro text-muted-foreground mb-3">
-        {cadence === "actions"
-          ? "Automatisch gegenereerd op basis van resultaten"
-          : `Analysechecklist op basis van de ${BRAND_NAME}-SOP`}
-      </p>
 
       {/* Cadence tabs */}
       <div className="flex flex-wrap gap-1 bg-gray-100 rounded-lg p-0.5 mb-4">
