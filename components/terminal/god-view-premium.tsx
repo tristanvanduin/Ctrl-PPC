@@ -1,12 +1,13 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Gem, ShieldAlert, ShieldQuestion, TrendingUp, AlertTriangle, Loader2, Filter } from "lucide-react";
+import { Gem, ShieldAlert, TrendingUp, AlertTriangle, Loader2, Filter } from "lucide-react";
 import { Tabel, Kop, KolomKop, Body, Rij, NaamCel, Cel, GetalCel } from "@/components/dashboard/data-table";
 import { CHURN_KLEUR } from "@/lib/branding/chart-colors";
 import { isDemoMode } from "@/lib/demo/demo-mode";
 import { DEMO_GOD_VIEW_CELLEN, DEMO_GOD_VIEW_CHURN_CELLEN } from "@/lib/demo/god-view-demo";
 import { BEDRIJFSMODELLEN, nichesPerGroep } from "@/lib/benchmark/segment";
+import { Uitleg } from "@/components/ui/uitleg";
 
 // ============================================================================
 // GOD VIEW PREMIUM: cross-agency benchmark + churn-concentratie
@@ -134,14 +135,17 @@ export function GodViewPremium() {
       <div className="flex flex-wrap items-center gap-2">
         <Gem className="h-5 w-5 text-indigo-600" />
         <h2 className="text-title font-bold text-brand-gray">God View</h2>
+        <Uitleg label="Uitleg bij God View">
+          Hoe presteert een account t.o.v. vergelijkbare accounts bij ANDERE bureaus, en waar in het
+          platform is churnrisico geconcentreerd? Altijd geaggregeerd en anoniem — nooit een
+          individueel bureau of account herleidbaar, gewaarborgd door {ratio.stand.bureausNodigVoorEersteCel === 1 ? "de testdrempel hieronder" : "een harde k-anonimiteitsdrempel"}.
+        </Uitleg>
         <span className="rounded-full bg-indigo-600 px-2 py-0.5 text-micro font-bold uppercase tracking-wide text-white">Premium</span>
         <span className="ml-auto text-meta text-muted-foreground">Voor C-level &amp; sales — niet alleen marketing</span>
       </div>
-      <p className="text-meta text-muted-foreground leading-relaxed">
-        Hoe presteert een account t.o.v. vergelijkbare accounts bij ANDERE bureaus, en waar in het
-        platform is churnrisico geconcentreerd? Altijd geaggregeerd en anoniem — nooit een
-        individueel bureau of account herleidbaar, gewaarborgd door {ratio.stand.bureausNodigVoorEersteCel === 1 ? "de testdrempel hieronder" : "een harde k-anonimiteitsdrempel"}.
-      </p>
+      {/* De privacybelofte blijft in één zin zichtbaar: wie andermans cijfers ziet, moet zonder te
+          tikken weten dat niemand herleidbaar is. Het hoe staat achter de i bij de titel. */}
+      <p className="text-meta text-muted-foreground">Altijd geaggregeerd en anoniem.</p>
 
       {!nietDeelbaar && (
         <div className="flex flex-wrap items-center gap-3 rounded-lg border border-indigo-200 bg-indigo-50/60 px-3 py-2.5">
@@ -242,6 +246,11 @@ export function GodViewPremium() {
             <div className="mb-2 flex items-center gap-2">
               <ShieldAlert className="h-4 w-4 text-red-500" />
               <h3 className="text-body font-semibold text-brand-gray">Churn-concentratie per branche</h3>
+              {churn.cellen.some((c) => c.churn === null) && (
+                <Uitleg label="Uitleg bij Churn-concentratie per branche">
+                  Segmenten onder de drempel tonen bewust geen telling.
+                </Uitleg>
+              )}
             </div>
             <div className="overflow-hidden rounded-lg border border-border">
               <Tabel>
@@ -268,11 +277,6 @@ export function GodViewPremium() {
                 </Body>
               </Tabel>
             </div>
-            {churn.cellen.some((c) => c.churn === null) && (
-              <p className="mt-1.5 flex items-center gap-1 text-micro text-muted-foreground">
-                <ShieldQuestion className="h-3 w-3" /> Segmenten onder de drempel tonen bewust geen telling.
-              </p>
-            )}
           </section>
         </div>
       )}

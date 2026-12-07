@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { AlertOctagon, ArrowLeft } from "lucide-react";
 import { useCodeRoodMeldingen } from "@/lib/adoptie/use-code-rood";
+import { Uitleg } from "@/components/ui/uitleg";
 
 // Het "Aanvalsplan"-dossier voor een geaccepteerde Code Rood-melding. Bewust minimaal: de volle
 // blauwdruk-spec (Marktperspectief via God View, Bewijslast & Roadmap 3-laags) vergt een
@@ -50,11 +51,13 @@ export function CodeRoodDossier({ clientId }: { clientId: string }) {
           </section>
 
           <section className="rounded-xl border border-border bg-card p-4">
-            <h2 className="text-title font-semibold text-brand-gray mb-2">Volgende stappen</h2>
-            <p className="text-body text-muted-foreground mb-3">
-              Nog geen automatisch aanvalsplan &mdash; dit is een checklist, geen analyse. Een
-              marktvergelijking via God View en een onderbouwde roadmap zijn nog niet gebouwd.
-            </p>
+            <h2 className="mb-3 flex items-center gap-1.5 text-title font-semibold text-brand-gray">
+              Volgende stappen
+              <Uitleg label="Uitleg bij Volgende stappen">
+                Nog geen automatisch aanvalsplan &mdash; dit is een checklist, geen analyse. Een
+                marktvergelijking via God View en een onderbouwde roadmap zijn nog niet gebouwd.
+              </Uitleg>
+            </h2>
             <ul className="space-y-1.5 text-body text-brand-gray">
               <li>&bull; Neem contact op met de klant &mdash; weet diegene waarom de cijfers afwijken?</li>
               <li>&bull; Controleer of de nieuwe gebruiker in de change history bekend is (intern, of een ander bureau?)</li>

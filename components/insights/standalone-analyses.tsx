@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback } from "react";
 import { Loader2, Calendar, CheckCircle2, AlertCircle, AlertTriangle, ChevronDown, ChevronUp } from "lucide-react";
 import { today } from "@/lib/reporting-date";
 import { dekkingUitPeriode, waarschuwingenUitDekking, voorbehoudenUitDekking, type DekkingRegel } from "@/lib/analysis/dekking-tekst";
+import { Uitleg } from "@/components/ui/uitleg";
 
 // De losse (standalone) Google-analyses. Elk endpoint deelt hetzelfde contract:
 // GET ?client_id= levert de laatst opgeslagen analyse, POST { client_id } draait hem opnieuw
@@ -121,10 +122,12 @@ export function StandaloneAnalyses({ clientId }: { clientId: string }) {
   return (
     <div className="bg-card rounded-xl border border-border shadow-sm overflow-hidden">
       <div className="px-5 py-3 border-b border-border">
-        <h3 className="text-title font-semibold text-brand-gray">Losse analyses (Google)</h3>
-        <p className="text-micro text-muted-foreground mt-0.5">
-          Deterministisch voorgerekend, door het model verwoord. Draai los van de maandanalyse; de output wordt opgeslagen bij de analyse-uitvoer.
-        </p>
+        <h3 className="flex items-center gap-1.5 text-title font-semibold text-brand-gray">
+          Losse analyses (Google)
+          <Uitleg label="Uitleg bij Losse analyses">
+            Deterministisch voorgerekend, door het model verwoord. Draai los van de maandanalyse; de output wordt opgeslagen bij de analyse-uitvoer.
+          </Uitleg>
+        </h3>
       </div>
       <div className="px-5 py-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
         {ANALYSES.map((a) => {

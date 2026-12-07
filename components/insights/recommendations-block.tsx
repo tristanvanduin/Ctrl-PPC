@@ -13,6 +13,7 @@ import { channelOfSopType, CHANNEL_LABEL, type InsightChannel } from "@/lib/insi
 import { cpaTrendVanForecast } from "@/lib/analysis/trend";
 import { leesAdviesLagen } from "@/lib/analysis/advies-cijferpoort";
 import { AdviesLagen, EerstControlerenLabel } from "./advies-lagen";
+import { Uitleg } from "@/components/ui/uitleg";
 
 type Priority = "high" | "medium" | "low";
 
@@ -361,14 +362,18 @@ export function RecommendationsBlock({
 
   return (
     <div className="bg-card rounded-xl border border-border p-5 shadow-sm">
-      <h3 className="text-sm font-semibold text-brand-blue-ink uppercase tracking-wide mb-1">
+      <h3 className={`flex items-center gap-1.5 text-sm font-semibold text-brand-blue-ink uppercase tracking-wide ${hasDbRecs ? "mb-1" : "mb-4"}`}>
         Aanbevelingen
+        {!hasDbRecs && (
+          <Uitleg label="Uitleg bij Aanbevelingen">Concrete acties op basis van campagne-analyse en SOP-methodiek.</Uitleg>
+        )}
       </h3>
-      <p className="text-micro text-muted-foreground mb-4">
-        {hasDbRecs
-          ? `Aanbevelingen gekoppeld aan inzichten${selectedInsightId ? " (gefilterd)" : ""} — gesorteerd op ICE score`
-          : "Concrete acties op basis van campagne-analyse en SOP-methodiek"}
-      </p>
+      {/* De sortering en het filter bepalen hoe je de lijst leest: die blijven zichtbaar. */}
+      {hasDbRecs && (
+        <p className="text-micro text-muted-foreground mb-4">
+          {`Aanbevelingen gekoppeld aan inzichten${selectedInsightId ? " (gefilterd)" : ""} — gesorteerd op ICE score`}
+        </p>
+      )}
 
       {/* AI-generated recommendations from sop_recommendations */}
       {hasDbRecs && (() => {
