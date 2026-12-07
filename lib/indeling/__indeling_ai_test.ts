@@ -14,7 +14,9 @@ import { FakeSupabase } from "../decision/__fake_supabase";
 import { capabilityForApi } from "../auth/roles";
 import { GEOCLONE_DEMO_IDS } from "../demo/geoclone-clients";
 import { controleerVerzoek, leesBeslisAntwoord } from "../analysis/beslis-api";
-import { LLMConfigFout, metVerbruik, type BeslisRespons, type OpenRouterResponse } from "../analysis/openrouter-client";
+import { LLMConfigFout, POGINGEN_PER_AANROEP, metVerbruik, type BeslisRespons, type OpenRouterResponse } from "../analysis/openrouter-client";
+import { computeCallCost } from "../analysis/o2-targets-cost";
+import { schatNiveauKosten } from "../analysis/uitgavenplafond";
 import type { BeslisNiveauVerzoek, NiveauVerzoek } from "../analysis/llm-router";
 import { voorstelUitRegels, type VoorstelInvoer } from "../benchmark/sjabloon-voorstel";
 import { GEEN_EIGEN_INDELING_TEKST } from "../chat/toegang";
@@ -233,6 +235,16 @@ async function main() {
     check("T11 beurs_manager (geen settings:write): 403", bm.r.status === 403 && bm.b.aanroepen.length === 0);
     const vreemd = await probeer({ gebruiker: { ...ADMIN, agencyIds: ["B2"] } });
     check("T12 admin van B2 voor een klant van B1: 403 met het client-id", vreemd.r.status === 403 && vreemd.r.body.error === "Onvoldoende rechten voor klant demo-greentech", JSON.stringify(vreemd.r));
+    // Een klant onder een eigen EN een vreemd bureau: de route kiest het vreemde, en weigert.
+    const dbTwee = maakDb();
+    dbTwee.tables.accounts = [{ client_id: "demo-greentech", agency_id: "B1" }, { client_id: "demo-greentech", agency_id: "B2" }];
+    const twee = await probeer({}, dbTwee);
+    check("T12b klant onder B1 en B2, admin van alleen B1: 403, 0 beslisaanroepen, 0 rpc",
+      twee.r.status === 403 && twee.r.body.error === "Onvoldoende rechten voor klant demo-greentech" && twee.b.aanroepen.length === 0 && twee.db.rpcAanroepen.length === 0, JSON.stringify(twee.r));
+    const dbTweeOm = maakDb();
+    dbTweeOm.tables.accounts = [{ client_id: "demo-greentech", agency_id: "B2" }, { client_id: "demo-greentech", agency_id: "B1" }];
+    const tweeOm = await probeer({}, dbTweeOm);
+    check("T12b ook in de andere volgorde: 403", tweeOm.r.status === 403 && tweeOm.b.aanroepen.length === 0 && tweeOm.db.rpcAanroepen.length === 0, JSON.stringify(tweeOm.r));
     const dbCore = maakDb();
     dbCore.tables.agencies = [{ id: "B1", licentie: "core" }];
     const core = await probeer({}, dbCore);
@@ -357,6 +369,18 @@ async function main() {
         t.r.status === 200 && t.body.bron === "regels" && t.body.sjabloon === regels.sjabloon && String(t.body.reden).includes(regels.reden) && t.n.aanroepen.length === 0, JSON.stringify(t.body));
     }
     check("T29 leesSjabloonBeslissing: management is ongeldig", leesSjabloonBeslissing(respons({ sjabloon: { type: "choice", keuze: "management", kansen: {}, zekerheid: 0.95 } })).soort === "ongeldig");
+    // Tegenstrijdig: het gekozen label heeft niet strikt de hoogste kans.
+    const tegen = leesSjabloonBeslissing(uitRuw({ type: "choice", choice: "beurs", confidence: 0.9, probabilities: { beurs: 0.3, standaard: 0.7 } }));
+    check("T29b tegenstrijdig (beurs 0,3 tegen standaard 0,7, zekerheid 0,9): ongeldig", tegen.soort === "ongeldig" && /tegenstrijdig/.test(tegen.soort === "ongeldig" ? tegen.reden : ""), JSON.stringify(tegen));
+    const gelijk = leesSjabloonBeslissing(uitRuw({ type: "choice", choice: "beurs", confidence: 0.9, probabilities: { beurs: 0.5, lokaal: 0.5 } }));
+    check("T29b gelijke stand: ongeldig", gelijk.soort === "ongeldig", JSON.stringify(gelijk));
+    const ontbreekt = leesSjabloonBeslissing(uitRuw({ type: "choice", choice: "beurs", confidence: 0.9, probabilities: { lokaal: 0.2 } }));
+    check("T29b het gekozen label staat niet in de kansen: ongeldig", ontbreekt.soort === "ongeldig", JSON.stringify(ontbreekt));
+    const hoogste = leesSjabloonBeslissing(uitRuw({ type: "choice", choice: "beurs", confidence: 0.9, probabilities: { beurs: 0.6, lokaal: 0.4 } }));
+    check("T29b het gekozen label strikt het hoogst: gekozen", hoogste.soort === "gekozen", JSON.stringify(hoogste));
+    const tegenRoute = await stap(nepBeslis(() => uitRuw({ type: "choice", choice: "beurs", confidence: 0.9, probabilities: { beurs: 0.3, standaard: 0.7 } })));
+    check("T29b tegenstrijdig via de route: de regels, niet Beurs", tegenRoute.body.bron === "regels" && tegenRoute.body.sjabloon === regels.sjabloon, JSON.stringify(tegenRoute.body));
+
     const cfg = await stap(nepBeslis(() => { throw new LLMConfigFout("geen model"); }));
     check("T30 LLMConfigFout: ook de regels, geen 5xx", cfg.r.status === 200 && cfg.body.bron === "regels", JSON.stringify(cfg.r));
 
@@ -407,7 +431,11 @@ async function main() {
     const geen = schoonAiBlokken(doelOmzet, "ecommerce", "nieuw", kenmerk({ revenue_signal: "none" }));
     check("T36 geen omzet: de omzetmetric valt weg", geen.stap === "toegepast" && JSON.stringify(geen.blokken) === '[{"id":"kerncijfers"},{"id":"doel"}]', JSON.stringify(geen));
     const onbekend = schoonAiBlokken(doelOmzet, "ecommerce", "nieuw", kenmerk({ revenue_signal: "no_data" }));
-    check("T36 omzet onbekend (no_data): de metric blijft, zoals de editor", onbekend.stap === "toegepast" && onbekend.blokken[1].metric === "omzet", JSON.stringify(onbekend));
+    check("T36 geen maandrijen (no_data): de omzetmetric valt ook weg", onbekend.stap === "toegepast" && JSON.stringify(onbekend.blokken) === '[{"id":"kerncijfers"},{"id":"doel"}]', JSON.stringify(onbekend));
+    const roasLead = schoonAiBlokken(JSON.stringify({ blokken: [{ id: "doel", metric: "roas" }] }), "leadgen_b2b", "nieuw", kenmerk({ revenue_signal: "no_data" }));
+    check("T36 het tegenvoorbeeld: doel met roas bij leadgen en no_data, zonder roas", roasLead.stap === "toegepast" && JSON.stringify(roasLead.blokken) === '[{"id":"doel"}]', JSON.stringify(roasLead));
+    const echt = schoonAiBlokken(doelOmzet, "ecommerce", "nieuw", kenmerk({ revenue_signal: "incidental" }));
+    check("T36 wel omzet (incidental): de metric blijft", echt.stap === "toegepast" && echt.blokken[1].metric === "omzet", JSON.stringify(echt));
 
     const zonderKanaal = schoonAiBlokken(JSON.stringify({ blokken: [{ id: "kerncijfers", metric: null }, { id: "pacing", metric: null }] }), "standaard", "nieuw", LEEG);
     check("T37 standaard zonder kanaaltotalen: achteraan aangevuld", zonderKanaal.stap === "toegepast" && zonderKanaal.blokken.at(-1)?.id === "kanaaltotalen", JSON.stringify(zonderKanaal));
@@ -422,6 +450,14 @@ async function main() {
     check("T38 geen JSON: weggevallen, sjabloon blijft, 200", t38.r.status === 200 && t38.body.blokkenStap === "weggevallen" && t38.body.blokken === null && t38.body.sjabloon === "lokaal" && /Alleen het sjabloon/.test(String(t38.body.reden)), JSON.stringify(t38.body));
     const alleenOnbekend = schoonAiBlokken(JSON.stringify({ blokken: [{ id: "x", metric: null }, { id: "y", metric: null }] }), "lokaal", "nieuw", LEEG);
     check("T39 alleen onbekende ids: weggevallen", alleenOnbekend.stap === "weggevallen" && alleenOnbekend.weggelaten.join() === "x,y");
+    const leegStd = schoonAiBlokken('{"blokken":[]}', "standaard", "nieuw", LEEG);
+    check("T39b Standaard met een lege lijst: weggevallen, niet alleen Kanaaltotalen", leegStd.stap === "weggevallen" && leegStd.blokken === null && /geen bruikbare blokken/.test(leegStd.stap === "weggevallen" ? leegStd.melding : ""), JSON.stringify(leegStd));
+    const fooStd = schoonAiBlokken('{"blokken":[{"id":"foo"},{"id":"bar"}]}', "standaard", "nieuw", LEEG);
+    check("T39b Standaard met alleen onbekende ids: weggevallen", fooStd.stap === "weggevallen" && fooStd.weggelaten.join() === "foo,bar", JSON.stringify(fooStd));
+    const n39 = nepNiveau(() => licht('{"blokken":[]}'));
+    const t39 = await flow(kiest("standaard"), n39);
+    check("T39b via de route: Standaard, alleen het sjabloon, geen 'aangepast'",
+      t39.body.sjabloon === "standaard" && t39.body.blokkenStap === "weggevallen" && t39.body.blokken === null && !/aangepast aan het profiel/.test(String(t39.body.reden)), JSON.stringify(t39.body));
     const n40 = nepNiveau(() => licht(JSON.stringify({ blokken: sjabloonBlokken("lokaal", "nieuw").map((id) => ({ id, metric: null })) })));
     const t40 = await flow(kiest("lokaal"), n40);
     check("T40 gelijk aan het sjabloon: gelijk, blokken null", t40.body.blokkenStap === "gelijk" && t40.body.blokken === null, JSON.stringify(t40.body));
@@ -440,6 +476,14 @@ async function main() {
       rHang.status === 200 && bHang.blokkenStap === "weggevallen" && /duurde te lang/.test(String(bHang.reden)) && Date.now() - start < 2000, JSON.stringify(bHang));
     check("T41b een schattingsrij voor de verloren aanroep, na de rij van stap 1",
       !!timeout && timeout.niveau === "licht" && timeout.kosten_bron === "schatting" && timeout.call_label === "indeling" && usage(dbHang)[0].step_label === "Indelingvoorstel: sjabloon", JSON.stringify(usage(dbHang)));
+    // De bovengrens, gelijk aan de schatting voor het maandplafond: alle pogingen, het duurste model.
+    const pt = Number(timeout?.prompt_tokens), ct = Number(timeout?.completion_tokens);
+    const perPoging = pt / POGINGEN_PER_AANROEP;
+    check("T41b de schattingsrij telt alle pogingen (POGINGEN_PER_AANROEP keer invoer en uitvoer)",
+      ct === BLOKKEN_MAX_TOKENS * POGINGEN_PER_AANROEP && Number.isInteger(perPoging) && perPoging > 100, JSON.stringify(timeout));
+    check("T41b ... op het duurste model van de lichte keten",
+      typeof timeout?.model === "string" && computeCallCost(String(timeout.model), perPoging, BLOKKEN_MAX_TOKENS) === schatNiveauKosten("licht", perPoging, BLOKKEN_MAX_TOKENS, "safety_retention"),
+      String(timeout?.model));
 
     const s = blokkenSchema() as { additionalProperties: boolean; properties: { blokken: { maxItems: number; items: { additionalProperties: boolean; properties: Record<string, { enum: unknown[] }> } } } };
     const items = s.properties.blokken.items;
@@ -473,8 +517,21 @@ async function main() {
     check("T45 de knophandler zet een concept, en slaat niet op", handler.includes("wijzig(conceptUitVoorstel(") && !handler.includes("slaOp(") && !handler.includes("/api/indeling/sjabloon"), handler.slice(0, 80));
     check("T45 een laat antwoord na sluiten wordt weggegooid", /if \(ctrl\.signal\.aborted\) return;/.test(handler) && /useEffect\(\(\) => \(\) => \{ aiVerzoek\.current\?\.abort\(\); \}, \[\]\);/.test(editor));
 
-    check("T46 zonder blokken: gelijk aan de sjabloonchip", JSON.stringify(conceptUitVoorstel("lokaal", null, "nieuw")) === JSON.stringify(kiesSjabloon("lokaal", "nieuw")));
-    const eigen = conceptUitVoorstel("ecommerce", [{ id: "kerncijfers" }, { id: "doel", metric: "omzet" }], "nieuw");
+    // Een handmatige wijziging breekt een lopend voorstel af; het voorstel zelf niet.
+    const wijzigSrc = /const wijzig = \(nieuw: Concept, vanAi = false\) => \{([\s\S]*?)\n {2}\};/.exec(editor)?.[1] ?? "";
+    check("T45b wijzig breekt een lopend AI-verzoek af, behalve voor het voorstel zelf",
+      /if \(!vanAi && aiVerzoek\.current\) \{\s*aiVerzoek\.current\.abort\(\);/.test(wijzigSrc) && /setAiBezig\(false\)/.test(wijzigSrc), wijzigSrc.slice(0, 120));
+    check("T45b het antwoord zet zijn concept met vanAi = true", /wijzig\(conceptUitVoorstel\([^;]*\), true\);/.test(handler));
+    check("T45b de aiVerzoek-ref staat vóór wijzig (anders is hij daar nog niet gedeclareerd)", editor.indexOf("const aiVerzoek = useRef") > 0 && editor.indexOf("const aiVerzoek = useRef") < editor.indexOf("const wijzig = "));
+
+    check("T46 zonder blokken: gelijk aan de sjabloonchip", JSON.stringify(conceptUitVoorstel("lokaal", null, "nieuw", "omzet")) === JSON.stringify(kiesSjabloon("lokaal", "nieuw")));
+    const lead = conceptUitVoorstel("leadgen_b2b", [{ id: "kerncijfers" }, { id: "doel", metric: "roas" }, { id: "jaarprognose", metric: "omzet" }], "nieuw", "leads");
+    check("T46b leadstaal: roas en omzet vallen uit het voorstel (de keuzelijst biedt ze niet)",
+      JSON.stringify(lead.blokken) === '[{"id":"kerncijfers"},{"id":"doel"},{"id":"jaarprognose"}]', JSON.stringify(lead.blokken));
+    const omzetTaal = conceptUitVoorstel("leadgen_b2b", [{ id: "doel", metric: "roas" }], "nieuw", "omzet");
+    check("T46b omzettaal: roas blijft", omzetTaal.blokken[0].metric === "roas", JSON.stringify(omzetTaal.blokken));
+    check("T46b de editor geeft zijn taal mee", /conceptUitVoorstel\(data\.sjabloon, data\.blokken, weergave, taal\)/.test(handler));
+    const eigen = conceptUitVoorstel("ecommerce", [{ id: "kerncijfers" }, { id: "doel", metric: "omzet" }], "nieuw", "omzet");
     check("T46 met blokken: aangepast, volgt niet, pas Opslaan schrijft", eigen.aangepast && !eigen.volgt && opslagActie(eigen).soort === "keuze");
     check("T46 en de validator laat het door", valideerIndeling(conceptAlsIndeling(eigen)).ok);
   }
@@ -508,10 +565,30 @@ async function main() {
     await behandelAiVoorstel({ clientId: "demo-greentech" }, deps(db4, { beslis: metV.fn }));
     const r4 = usage(db4);
     check("T50 een fout met verbruik: een rij '(mislukt)'", r4.length === 1 && r4[0].step_label === "Indelingvoorstel: sjabloon (mislukt)" && r4[0].cost_usd === 0.0002 && r4[0].niveau === null, JSON.stringify(r4));
-    const db5 = maakDb();
-    await behandelAiVoorstel({ clientId: "demo-greentech" }, deps(db5, { beslis: nepBeslis(() => { throw new Error("x"); }).fn }));
-    check("T50 zonder verbruik: geen rij", usage(db5).length === 0);
-    const alle = [...rijen, ...r2, ...usage(db3), ...r4];
+    // Zonder verbruik: nooit verstuurd (configuratie, budget op) of geweigerd met een status: geen rij.
+    for (const [naam, fout] of [
+      ["een onbekende fout", () => new Error("x")],
+      ["een LLMConfigFout", () => new LLMConfigFout("geen model")],
+      ["het budget op vóór de eerste poging", () => metVerbruik(new Error("Beslismodel (indeling-sjabloon): budget op vóór de eerste poging."), { kostenUsd: null, promptTokens: 0, completionTokens: 0, tokensUsed: 0, cachedPromptTokens: 0 })],
+      ["een HTTP-weigering", () => new Error("OpenRouter 503: geen aanbieder")],
+    ] as const) {
+      const db5 = maakDb();
+      await behandelAiVoorstel({ clientId: "demo-greentech" }, deps(db5, { beslis: nepBeslis(() => { throw fout(); }).fn }));
+      check(`T50 zonder verbruik, ${naam}: geen rij`, usage(db5).length === 0, JSON.stringify(usage(db5)));
+    }
+    // Verstuurd, geen antwoord (time-out van AbortSignal.timeout, netwerkfout): een schattingsrij.
+    const tijd = () => metVerbruik(Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" }), { kostenUsd: null, promptTokens: 0, completionTokens: 0, tokensUsed: 0, cachedPromptTokens: 0 });
+    const r6: Rij[] = [];
+    for (const [naam, fout] of [["een time-out", tijd], ["een netwerkfout", () => new TypeError("fetch failed")]] as const) {
+      const db6 = maakDb();
+      const t = await behandelAiVoorstel({ clientId: "demo-greentech" }, deps(db6, { beslis: nepBeslis(() => { throw fout(); }).fn }));
+      const rij = usage(db6)[0] ?? {};
+      r6.push(rij);
+      check(`T50b ${naam} zonder verbruik: een schattingsrij '(time-out)', niveau leeg, en de regels`,
+        usage(db6).length === 1 && rij.step_label === "Indelingvoorstel: sjabloon (time-out)" && rij.call_label === "beslissen" && rij.niveau === null
+        && rij.kosten_bron === "schatting" && Number(rij.prompt_tokens) > 0 && rij.sop_type === "indeling" && (t.body as Rij).bron === "regels", JSON.stringify(usage(db6)));
+    }
+    const alle = [...rijen, ...r2, ...usage(db3), ...r4, ...r6];
     check("T51 'beslissen' komt nooit in de kolom niveau", alle.every((u) => u.niveau === null || u.niveau === "licht"), JSON.stringify(alle.map((u) => u.niveau)));
   }
 

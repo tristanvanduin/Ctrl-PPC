@@ -12,6 +12,12 @@
 //
 // DE DEMO-GRENS staat hier in code, niet achter een vlag: ook met INDELING_AI=aan krijgt alleen een
 // demo-klant het voorstel, tot de eigenaar anders besluit. Opheffen is een codewijziging.
+//
+// LET OP: de grens rust op de ID-CONVENTIE ("demo-" vooraan, plus de vaste lijsten van demo-mode),
+// niet op de demo-status van het bureau; net als magVastleggen (lib/eval/vastlegging.ts) en het
+// opruimen van projecties. Vandaag kiest geen gebruiker zelf een client-id. Wordt een client-id ooit
+// vrij te kiezen (of te hernoemen), dan moet deze grens mee herzien worden: een echte klant die
+// "demo-acme" heet, krijgt anders met INDELING_AI=aan de knop en gaat zijn profiel naar het beslismodel.
 
 import { isDemoClientId } from "@/lib/demo/demo-mode";
 import { isDemoKlantId, isToetsKlantId } from "@/lib/demo/projectie-opruimen";

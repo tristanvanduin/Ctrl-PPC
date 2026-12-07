@@ -26,7 +26,9 @@
 // "Stel een indeling voor" (fase 8, lib/indeling/ai-voorstel.ts) staat er alleen met rechten.ai (de
 // server zet dat alleen met INDELING_AI=aan, een demo-klant en het recht op een eigen indeling). Het
 // voorstel gaat als concept naar het live voorbeeld, net als een sjabloonchip; er wordt NIETS opgeslagen
-// tot Opslaan. Een antwoord dat binnenkomt nadat het paneel dicht is, wordt weggegooid.
+// tot Opslaan. Een antwoord dat binnenkomt nadat het paneel dicht is, of nadat de gebruiker intussen zelf
+// iets veranderde, wordt weggegooid (het verzoek wordt afgebroken). Metrics die de editor in zijn taal
+// niet aanbiedt, vallen uit het voorstel (conceptUitVoorstel).
 
 import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
 import { ArrowDown, ArrowUp, Eye, EyeOff, GripVertical, Lock, Sparkles, X } from "lucide-react";
@@ -83,8 +85,20 @@ export function IndelingEditor({ clientId, klantNaam, weergave, begin, bron, con
   const [aiBezig, setAiBezig] = useState(false);
   const [aiStatus, setAiStatus] = useState<string | null>(null);
 
+  // Het AI-voorstel dat nog onderweg is. Bij sluiten afgebroken, zodat een laat antwoord geen concept
+  // meer naar een dicht paneel stuurt, en bij elke handmatige wijziging, zodat een laat antwoord niet
+  // stil overschrijft wat de gebruiker intussen deed. Alleen een ref, geen setState in het effect.
+  const aiVerzoek = useRef<AbortController | null>(null);
+  useEffect(() => () => { aiVerzoek.current?.abort(); }, []);
+
   // Elke wijziging gaat meteen als voorbeeld naar de pagina, en een eerdere proefrun telt niet meer.
-  const wijzig = (nieuw: Concept) => {
+  // Een handmatige wijziging breekt een lopend AI-voorstel af; alleen het voorstel zelf (vanAi) niet.
+  const wijzig = (nieuw: Concept, vanAi = false) => {
+    if (!vanAi && aiVerzoek.current) {
+      aiVerzoek.current.abort();
+      aiVerzoek.current = null;
+      setAiBezig(false);
+    }
     setConcept(nieuw);
     setProef(null);
     setFout(null);
@@ -110,10 +124,6 @@ export function IndelingEditor({ clientId, klantNaam, weergave, begin, bron, con
       if (vorige?.isConnected) vorige.focus();
     };
   }, []);
-  // Het AI-voorstel dat nog onderweg is. Bij sluiten afgebroken, zodat een laat antwoord geen concept
-  // meer naar een dicht paneel stuurt. Alleen een ref, geen setState in het effect (lint-ratel).
-  const aiVerzoek = useRef<AbortController | null>(null);
-  useEffect(() => () => { aiVerzoek.current?.abort(); }, []);
   const indeling = conceptAlsIndeling(concept);
   const validatie = valideerIndeling(indeling);
   const inGalerij = galerij(concept, context);
@@ -184,13 +194,14 @@ export function IndelingEditor({ clientId, klantNaam, weergave, begin, bron, con
       const nog = data.resterend <= 5 ? ` Nog ${data.resterend} voorstellen vandaag.` : "";
       if (data.soort === "voorstel") {
         // Alleen een concept voor het live voorbeeld; opslaan doet alleen de knop Opslaan.
-        wijzig(conceptUitVoorstel(data.sjabloon, data.blokken, weergave));
+        wijzig(conceptUitVoorstel(data.sjabloon, data.blokken, weergave, taal), true);
         setAiStatus(`${data.reden} Nog niet opgeslagen: kijk links en klik Opslaan, of Annuleren.${nog}`);
       } else {
         setAiStatus(`${data.reden}${nog}`);
       }
     } finally {
       if (!ctrl.signal.aborted) setAiBezig(false);
+      if (aiVerzoek.current === ctrl) aiVerzoek.current = null;
     }
   }
 

@@ -64,7 +64,11 @@
 // niveau; de schatting voor het maandplafond telt dat (ai-voorstel-server.ts). Elke aanroep logt in
 // llm_usage: stap 1 met usageUitBeslissing (niveau LEEG: de check llm_usage_niveau_check kent alleen
 // licht/midden/zwaar) en call_label "beslissen", stap 2 met usageUitRespons en call_label "indeling",
-// beide met sop_type "indeling". Een mislukte aanroep met verbruik krijgt een rij "(mislukt)".
+// beide met sop_type "indeling". Een mislukte aanroep met verbruik krijgt een rij "(mislukt)". Een
+// time-out of netwerkfout van stap 1 ZONDER gemeld verbruik is wel verstuurd en kan afgerekend zijn: die
+// krijgt een SCHATTINGSRIJ "Indelingvoorstel: sjabloon (time-out)" (kosten_bron "schatting", een
+// bovengrens: SJABLOON_POGINGEN keer de invoer). Een fout van vóór het versturen (LLMConfigFout, het
+// budget op vóór de eerste poging) of een HTTP-weigering krijgt geen rij (magAfgerekendZijn).
 //
 // ── TIJD ────────────────────────────────────────────────────────────────────
 //
@@ -73,13 +77,17 @@
 // poging), dus hij loopt in een race tegen BLOKKEN_BUDGET_MS (25 s): wie te laat is, valt weg ("de
 // blokkenstap duurde te lang") en het sjabloon van stap 1 blijft. Omdat de verloren aanroep al
 // betaald kan zijn, schrijft een time-out een SCHATTINGSRIJ in llm_usage (kosten_bron "schatting",
-// stap "Indelingvoorstel: blokken (time-out)"). Een antwoord dat daarna nog binnenkomt, wordt niet
-// meer gelogd (dat zou dubbel tellen). 15 + 25 + de databasewerk blijft ruim onder 60.
+// stap "Indelingvoorstel: blokken (time-out)"). De verloren aanroep loopt in de router door en kan nog
+// herhalen en naar de terugval gaan; een antwoord dat daarna nog binnenkomt, wordt niet meer gelogd
+// (dat zou dubbel tellen). Daarom is de rij een BOVENGRENS, gelijk aan de schatting voor het
+// maandplafond: POGINGEN_PER_AANROEP keer de volle invoer en BLOKKEN_MAX_TOKENS, op het duurste model
+// van de lichte keten (duursteLichtModel). 15 + 25 + de databasewerk blijft ruim onder 60.
 
 import { BESLIS_DREMPEL, type BeslisVraag } from "@/lib/analysis/beslis-api";
 import { callBeslissen, callNiveau, type BeslisNiveauVerzoek, type Databeleid, type NiveauVerzoek } from "@/lib/analysis/llm-router";
-import { LLMConfigFout, verbruikVanFout, type BeslisRespons, type OpenRouterResponse } from "@/lib/analysis/openrouter-client";
-import { usageUitBeslissing, usageUitRespons, type recordUsage } from "@/lib/analysis/o2-targets-cost";
+import { LLMConfigFout, POGINGEN_PER_AANROEP, verbruikVanFout, type BeslisRespons, type OpenRouterResponse } from "@/lib/analysis/openrouter-client";
+import { computeCallCost, usageUitBeslissing, usageUitRespons, type recordUsage } from "@/lib/analysis/o2-targets-cost";
+import { classifyLLMError } from "@/lib/analysis/llm-error";
 import { beslisInstelling, niveauKeten } from "@/lib/analysis/model-registratie";
 import {
   OMZET_DREMPEL_VAN_KOSTEN, SJABLOON_LABEL, effectiefModel, heeftLeadSignaal, lokaleNiche, voorstelUitRegels,
@@ -102,6 +110,8 @@ export type { AiVoorstelAntwoord } from "./antwoord";
 export const INDELING_AI_DAGPLAFOND = 20;
 /** Het zichtbare antwoord van de blokkenstap: twaalf korte objecten passen er ruim in. */
 export const BLOKKEN_MAX_TOKENS = 800;
+/** Hoeveel pogingen stap 1 hooguit doet (elk betaald); ook in de schatting voor het maandplafond. */
+export const SJABLOON_POGINGEN = 2;
 /** Hoe lang stap 1 hooguit mag duren (deadline van callBeslissing). */
 export const SJABLOON_DEADLINE_MS = 15_000;
 /** Hoe lang stap 2 hooguit mag duren; daarna valt hij weg. Zie de kop, "TIJD". */
@@ -223,6 +233,12 @@ export type SjabloonBeslissing =
  * Het antwoord van stap 1. Alles wat niet precies klopt is `ongeldig` (dan de regels), ook een label
  * buiten AI_SJABLONEN (Management of iets onbekends): dat toetst deze functie zelf, los van wat
  * leesBeslisAntwoord al deed. Een zekerheid onder BESLIS_DREMPEL is `onzeker` (dan geen voorstel).
+ *
+ * Ook TEGENSTRIJDIG is ongeldig: staan er kansen bij, dan moet het gekozen label daarin staan en
+ * strikt de hoogste kans hebben (over alle labels in het antwoord met een kans in 0..1, ook die buiten
+ * de vaste set; een waarde buiten 0..1 is geen kans en telt niet). Een
+ * gelijke stand of een ander label hoger: het antwoord spreekt zichzelf tegen, en dan volgt de code
+ * het niet, hoe hoog de zekerheid ook is. Zonder kansen alleen de zekerheid (kansen zijn optioneel).
  */
 export function leesSjabloonBeslissing(r: BeslisRespons | null | undefined): SjabloonBeslissing {
   const a = r?.antwoorden?.[SJABLOON_VRAAG];
@@ -232,6 +248,13 @@ export function leesSjabloonBeslissing(r: BeslisRespons | null | undefined): Sja
   if (!isAiSjabloon(a.keuze)) return { soort: "ongeldig", reden: `label ${JSON.stringify(a.keuze)} hoort niet bij de vaste set` };
   const z = a.zekerheid;
   if (typeof z !== "number" || !Number.isFinite(z) || z < 0 || z > 1) return { soort: "ongeldig", reden: "zekerheid buiten 0..1" };
+  const alle = Object.entries(a.kansen ?? {}).filter(([, p]) => typeof p === "number" && Number.isFinite(p) && p >= 0 && p <= 1);
+  if (alle.length > 0) {
+    const eigen = alle.find(([l]) => l === a.keuze)?.[1];
+    if (eigen === undefined) return { soort: "ongeldig", reden: `het gekozen label ${a.keuze} staat niet in de kansen` };
+    const hoger = alle.find(([l, p]) => l !== a.keuze && p >= eigen);
+    if (hoger) return { soort: "ongeldig", reden: `tegenstrijdig: ${hoger[0]} (${hoger[1]}) heeft minstens de kans van ${a.keuze} (${eigen})` };
+  }
   const kansen: Record<string, number> = {};
   for (const [l, p] of Object.entries(a.kansen ?? {})) {
     if (isAiSjabloon(l) && typeof p === "number" && Number.isFinite(p) && p >= 0 && p <= 1) kansen[l] = p;
@@ -297,13 +320,18 @@ export type SchoonBlokken =
 
 /**
  * De uitvoer van stap 2 naar blokken. Zuiver. Wat niet in de catalogus staat valt stil weg (in
- * `weggelaten`); een metric die het blok niet kent, of een omzetmetric bij een klant zonder omzet
- * (revenue_signal "none"), valt weg; de vergrendelde blokken van de standaard worden aangevuld. Pas
- * daarna de validator van de opslag; faalt die toch, dan alleen het sjabloon.
+ * `weggelaten`); een metric die het blok niet kent, of een omzetmetric bij een klant zonder gemeten
+ * omzet (revenue_signal "none" of "no_data"), valt weg. Blijft er van de AI geen enkel geldig blok
+ * over, dan valt de stap weg (alleen het sjabloon), en dat VÓÓR het aanvullen: anders werd een leeg
+ * antwoord bij Standaard een "aangepaste" indeling van alleen de vergrendelde blokken. Daarna worden
+ * de vergrendelde blokken van de standaard aangevuld en gaat het door de validator van de opslag;
+ * faalt die toch, dan alleen het sjabloon.
  *
- * Omzetmetrics vallen ALLEEN weg bij "none", niet bij "no_data": de editor beslist met kiesKanaaltaal,
- * en daar geeft een onbekende omzet de omzettaal (kanaaltaal.ts). Zo biedt de AI niets aan wat de
- * editor niet aanbiedt en omgekeerd.
+ * Omzetmetrics: "no_data" (geen maandrij in twaalf maanden) telt als geen omzet. De editor heeft dan
+ * heeftOmzet false (er is geladen, er staat niets) en biedt in de leads- of conversietaal geen omzet
+ * of ROAS aan. Laat de AI een omzetmetric weg die de editor wel kent, dan kost dat alleen de
+ * standaardmetric. De editor filtert het voorstel daarnaast zelf op zijn taal (conceptUitVoorstel):
+ * die taal hangt ook af van de opgeslagen keuze en van oudere maanden, en die ziet deze stap niet.
  */
 export function schoonAiBlokken(output: string, sjabloon: SjabloonId, weergave: Weergave, k: AiKenmerken): SchoonBlokken {
   let ruw: unknown;
@@ -311,6 +339,7 @@ export function schoonAiBlokken(output: string, sjabloon: SjabloonId, weergave: 
   const lijst = ruw && typeof ruw === "object" && Array.isArray((ruw as { blokken?: unknown }).blokken) ? (ruw as { blokken: unknown[] }).blokken : null;
   if (!lijst) return { stap: "weggevallen", blokken: null, weggelaten: [], melding: "de blokkenstap gaf geen leesbaar antwoord" };
 
+  const geenOmzet = k.revenue_signal === "none" || k.revenue_signal === "no_data";
   const weggelaten: string[] = [];
   const blokken: BlokInstelling[] = [];
   for (const el of lijst) {
@@ -320,7 +349,7 @@ export function schoonAiBlokken(output: string, sjabloon: SjabloonId, weergave: 
     if (!isBlokId(id)) { weggelaten.push(id); continue; }
     if (blokken.some((b) => b.id === id)) continue;
     const b: BlokInstelling = { id };
-    if (isBlokMetric(metric) && kiesbareMetrics(id).includes(metric) && !(OMZET_METRICS.includes(metric) && k.revenue_signal === "none")) b.metric = metric;
+    if (isBlokMetric(metric) && kiesbareMetrics(id).includes(metric) && !(OMZET_METRICS.includes(metric) && geenOmzet)) b.metric = metric;
     blokken.push(b);
   }
 
@@ -336,12 +365,13 @@ export function schoonAiBlokken(output: string, sjabloon: SjabloonId, weergave: 
     }
   }
 
+  // Vóór het aanvullen: wat hierna bijkomt, komt van de code en niet van de AI.
+  if (blokken.length === 0) return { stap: "weggevallen", blokken: null, weggelaten, melding: "de blokkenstap gaf geen bruikbare blokken" };
   const vast: readonly BlokId[] = sjabloon === "standaard" ? VERGRENDELD_IN_STANDAARD : [];
   for (const id of vast) if (!blokken.some((b) => b.id === id)) blokken.push({ id });
   for (let i = blokken.length - 1; blokken.length > MAX_BLOKKEN && i >= 0; i--) {
     if (!vast.includes(blokken[i].id)) blokken.splice(i, 1);
   }
-  if (blokken.length === 0) return { stap: "weggevallen", blokken: null, weggelaten, melding: "de blokkenstap gaf geen bruikbare blokken" };
 
   const v = valideerIndeling({ sjabloon, blokken });
   if (!v.ok) return { stap: "weggevallen", blokken: null, weggelaten, melding: `de blokkenstap gaf geen geldige indeling: ${v.fout}` };
@@ -436,7 +466,7 @@ export async function stelIndelingVoorMetAi(p: AiVoorstelParams): Promise<AiVoor
       state: sjabloonState(p.kenmerken),
       questions: { [SJABLOON_VRAAG]: vraag },
       label: "indeling-sjabloon",
-      pogingen: 2,
+      pogingen: SJABLOON_POGINGEN,
       deadline: (p.klok ?? Date.now)() + SJABLOON_DEADLINE_MS,
       beleid: p.beleid,
     });
@@ -449,6 +479,15 @@ export async function stelIndelingVoorMetAi(p: AiVoorstelParams): Promise<AiVoor
         model: beslisInstelling(p.beleid).hoofd.model,
         promptTokens: v.promptTokens, completionTokens: v.completionTokens, cachedPromptTokens: v.cachedPromptTokens,
         kostenUsd: v.kostenUsd, niveau: null, databeleid: p.beleid,
+      });
+    } else if (magAfgerekendZijn(e)) {
+      // Verstuurd, geen antwoord: een schattingsrij (bovengrens), zoals bij stap 2. Zie de kop, "KOSTEN".
+      const tekens = JSON.stringify(sjabloonState(p.kenmerken)).length + JSON.stringify({ [SJABLOON_VRAAG]: vraag }).length;
+      await p.registreer({
+        ...basis, stepLabel: "Indelingvoorstel: sjabloon (time-out)", callLabel: "beslissen",
+        model: beslisInstelling(p.beleid).hoofd.model,
+        promptTokens: Math.ceil(tekens / 2.5) * SJABLOON_POGINGEN, completionTokens: 0,
+        kostenUsd: null, niveau: null, databeleid: p.beleid,
       });
     }
     return uitTerugval(p, `de aanroep faalde (${(e as Error)?.message ?? String(e)})`);
@@ -477,6 +516,17 @@ export async function stelIndelingVoorMetAi(p: AiVoorstelParams): Promise<AiVoor
   };
 }
 
+/**
+ * Een fout zonder gemeld verbruik die toch afgerekend kan zijn: het verzoek ging de deur uit en er kwam
+ * geen antwoord (een time-out of een netwerkfout). Niet: een configuratiefout (nooit verstuurd), een
+ * HTTP-weigering (status zonder verbruik) of iets onbekends, zoals het budget op vóór de eerste poging.
+ */
+export function magAfgerekendZijn(e: unknown): boolean {
+  if (e instanceof LLMConfigFout) return false;
+  const soort = classifyLLMError(e).type;
+  return soort === "timeout" || soort === "network";
+}
+
 /** Het antwoord uit de regels. `waarom` gaat naar het log, niet naar de gebruiker. */
 function uitTerugval(p: AiVoorstelParams, waarom: string): AiVoorstelAntwoord {
   logger.warn(`[indeling-ai] terugval op de regels voor ${p.clientId}: ${waarom}`);
@@ -490,6 +540,18 @@ function uitTerugval(p: AiVoorstelParams, waarom: string): AiVoorstelAntwoord {
 
 const TE_LAAT = Symbol("te laat");
 
+/** Het model van de lichte keten dat deze aanroep het meest kost (zoals schatNiveauKosten rekent). */
+export function duursteLichtModel(beleid: Databeleid, invoer: number, uitvoer: number): string {
+  const keten = niveauKeten("licht", beleid);
+  let beste = keten[0].model;
+  let hoogste = -1;
+  for (const k of keten) {
+    const prijs = computeCallCost(k.model, invoer, uitvoer) ?? -1;
+    if (prijs > hoogste) { hoogste = prijs; beste = k.model; }
+  }
+  return beste;
+}
+
 async function blokkenStap(
   p: AiVoorstelParams,
   sjabloon: AiSjabloon,
@@ -502,6 +564,7 @@ async function blokkenStap(
     jsonMode: true, jsonSchema: { name: "indeling_blokken", schema: blokkenSchema() },
   };
   const lichtModel = niveauKeten("licht", p.beleid)[0].model;
+  const invoerTokens = Math.ceil((systemPrompt.length + userMessage.length) / 2.5);
   let klok: ReturnType<typeof setTimeout> | undefined;
   try {
     const aanroep = niveau("licht", verzoek);
@@ -510,10 +573,12 @@ async function blokkenStap(
     const grens = new Promise<typeof TE_LAAT>((los) => { klok = setTimeout(() => los(TE_LAAT), p.blokkenBudgetMs ?? BLOKKEN_BUDGET_MS); });
     const r = await Promise.race([aanroep, grens]);
     if (r === TE_LAAT) {
-      // Al betaald of niet: een schattingsrij, zodat het maandplafond en het beheer hem zien.
+      // Al betaald of niet: een schattingsrij (een bovengrens, zie de kop "TIJD"), zodat het
+      // maandplafond en het beheer hem zien.
       await p.registreer({
-        ...basis, stepLabel: "Indelingvoorstel: blokken (time-out)", callLabel: "indeling", model: lichtModel,
-        promptTokens: Math.ceil((systemPrompt.length + userMessage.length) / 2.5), completionTokens: BLOKKEN_MAX_TOKENS,
+        ...basis, stepLabel: "Indelingvoorstel: blokken (time-out)", callLabel: "indeling",
+        model: duursteLichtModel(p.beleid, invoerTokens, BLOKKEN_MAX_TOKENS),
+        promptTokens: invoerTokens * POGINGEN_PER_AANROEP, completionTokens: BLOKKEN_MAX_TOKENS * POGINGEN_PER_AANROEP,
         kostenUsd: null, niveau: "licht", databeleid: p.beleid,
       });
       return { stap: "weggevallen", blokken: null, weggelaten: [], melding: "de blokkenstap duurde te lang" };

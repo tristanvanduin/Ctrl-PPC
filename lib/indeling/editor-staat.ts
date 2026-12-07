@@ -37,10 +37,20 @@ export function kiesSjabloon(sjabloon: SjabloonId, weergave: Weergave): Concept 
 /**
  * Een AI-voorstel (fase 8) als concept: alleen het sjabloon (zoals een chip), of eigen blokken. Wordt
  * nooit opgeslagen zonder Opslaan: dit gaat alleen naar het live voorbeeld, net als elke wijziging.
+ *
+ * Een metric die de editor in deze `taal` niet aanbiedt (metricsVoorKlant: in de leads- of
+ * conversietaal geen omzet of ROAS) valt weg. Anders stond hij in het concept terwijl de keuzelijst
+ * "Standaard" toonde, en schreef Opslaan een metric die de gebruiker niet zag. De server schoont al op
+ * revenue_signal; de taal hangt hier ook af van de opgeslagen keuze en oudere maanden.
  */
-export function conceptUitVoorstel(sjabloon: SjabloonId, blokken: readonly BlokInstelling[] | null, weergave: Weergave): Concept {
+export function conceptUitVoorstel(sjabloon: SjabloonId, blokken: readonly BlokInstelling[] | null, weergave: Weergave, taal: Kanaaltaal): Concept {
   if (!blokken || blokken.length === 0) return kiesSjabloon(sjabloon, weergave);
-  return { sjabloon, blokken: blokken.map((b) => ({ ...b })), aangepast: true, volgt: false };
+  const schoon = blokken.map((b) => {
+    const kopie: BlokInstelling = { ...b };
+    if (kopie.metric !== undefined && !metricsVoorKlant(kopie.id, taal).includes(kopie.metric)) delete kopie.metric;
+    return kopie;
+  });
+  return { sjabloon, blokken: schoon, aangepast: true, volgt: false };
 }
 
 /** Wat Opslaan doet: niets (een volger die niets veranderde) of deze indeling als keuze. */

@@ -38,7 +38,7 @@ import { weigeringVoorKeuzes } from "./rechten";
 import { INSTELLING_KOLOMMEN, somPerKlant, type MaandRij } from "./voorstel-bronnen";
 import type { Weergave } from "./catalogus";
 import {
-  BLOKKEN_MAX_TOKENS, INDELING_AI_DAGPLAFOND, SJABLOON_VRAAG, herstartTijd, indelingAiAan, kenmerkenUitInvoer, leesClaim,
+  BLOKKEN_MAX_TOKENS, INDELING_AI_DAGPLAFOND, SJABLOON_POGINGEN, SJABLOON_VRAAG, herstartTijd, indelingAiAan, kenmerkenUitInvoer, leesClaim,
   magIndelingAiVoorKlant, sjabloonState, sjabloonVraag, stelIndelingVoorMetAi, type AiVoorstelParams, type Claim,
 } from "./ai-voorstel";
 
@@ -158,13 +158,14 @@ export async function behandelAiVoorstel(body: unknown, deps: AiVoorstelDeps): P
   if ("fout" in geladen) return { status: 500, body: { error: `Klantkenmerken niet te lezen: ${geladen.fout}` } };
   const kenmerken = kenmerkenUitInvoer(geladen.invoer, geladen.kanalen);
 
-  // Het maandplafond. De schatting telt de pogingen mee: stap 1 hooguit 2, stap 2 hooguit
-  // POGINGEN_PER_AANROEP (schatNiveauKosten neemt het duurste model van de keten).
+  // Het maandplafond. De schatting telt de pogingen mee: stap 1 hooguit SJABLOON_POGINGEN, stap 2 hooguit
+  // POGINGEN_PER_AANROEP (schatNiveauKosten neemt het duurste model van de keten). Dezelfde
+  // bovengrens als de schattingsrijen bij een time-out (ai-voorstel.ts).
   const { blokken: blokkenAan } = indelingAiAan(deps.env);
   const beleid = actiefDatabeleid(deps.env);
   const tekens = JSON.stringify(sjabloonState(kenmerken)).length + JSON.stringify({ [SJABLOON_VRAAG]: sjabloonVraag() }).length;
   const beslisPrijs = computeCallCost(beslisInstelling(beleid).hoofd.model, Math.ceil(tekens / 2.5), 0) ?? 0;
-  const schatting = beslisPrijs * 2 + (blokkenAan ? schatNiveauKosten("licht", 3000, BLOKKEN_MAX_TOKENS, beleid) * POGINGEN_PER_AANROEP : 0);
+  const schatting = beslisPrijs * SJABLOON_POGINGEN + (blokkenAan ? schatNiveauKosten("licht", 3000, BLOKKEN_MAX_TOKENS, beleid) * POGINGEN_PER_AANROEP : 0);
   const plafond = await (deps.plafond ?? controleerPlafond)(db, schatting, deps.nu, bureau);
   if (plafond.blokkeert) return { status: 429, body: { error: plafond.tekst, code: "maandplafond" } };
 
