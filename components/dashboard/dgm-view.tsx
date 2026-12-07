@@ -852,13 +852,12 @@ function KpiCard({
       <div>
         <Kerncijfer label={label} waarde={realized === null ? "—" : fmtVal(realized)} />
       </div>
-      {/* Het leesvoorbehoud van de balk achter een i ernaast (besluit eigenaar, 7 december 2026);
-          het stond als eigen regel op elke doelkaart. `min-w-0 flex-1`: de balk krimpt, de i niet. */}
-      <div className="mt-2 flex items-center gap-1.5">
-        <div className="h-2 min-w-0 flex-1 bg-gray-100 rounded-full overflow-hidden">
-          <div className={`h-full rounded-full ${barColor} transition-all`} style={{ width: `${barPct}%` }} />
-        </div>
-        <Uitleg label={`Uitleg bij de voortgang van ${label}`}>Voortgang tot nu toe — nog niet tijd-gecorrigeerd.</Uitleg>
+      {/* Het leesvoorbehoud "tot nu toe, niet tijd-gecorrigeerd" staat één keer zichtbaar boven de
+          kaartenrij (data-voortgang-voorbehoud), niet op elke kaart en niet achter een i: het is
+          geen methodetekst maar wat voorkomt dat "61% gehaald" en "35% achter" als tegenspraak
+          lezen. */}
+      <div className="mt-2 h-2 bg-gray-100 rounded-full overflow-hidden">
+        <div className={`h-full rounded-full ${barColor} transition-all`} style={{ width: `${barPct}%` }} />
       </div>
       <div className="flex items-center justify-between mt-1">
         <span className="text-micro text-muted-foreground">Doel: <span data-cijfer="jaardoel" data-kpi={kpi} data-reeks={reeks}>{fmtVal(target)}</span></span>
@@ -1050,17 +1049,22 @@ export function DgmView({ clientId, kanalen = null, geoClone = null }: {
                   Health score: {health.grade === "?" ? `niet te bepalen (${health.assessedCount}/5 factoren beoordeeld)` : `${health.total}/100 (${health.grade})`}
                 </span>
               </div>
-              <p className={`text-title font-medium ${sc.text}`}>
-                {traject.summary}
-                {/* Feedback: "omzet doel is 61% gehaald, tegelijk een donkerrode melding dat we 35%
-                    achterlopen -- hier moeten nuances komen." De twee cijfers zijn geen tegenspraak:
-                    de kaarten hieronder tonen de ruwe voortgang dit jaar (niet tijd-gecorrigeerd,
-                    logisch onder 100% zolang het jaar niet om is), deze regel toont de verwáchte
-                    afwijking op basis van de huidige trend. Die uitleg staat sinds 7 december 2026
-                    achter een i direct na de zin (besluit eigenaar). */}
-                <Uitleg label="Uitleg bij de verwachte afwijking" className="ml-1.5 align-middle">
-                  Verwachte afwijking op het jaardoel, op basis van de huidige trend — de kaarten
-                  hieronder tonen de ruwe voortgang tot nu toe (nog niet tijd-gecorrigeerd).
+              <p className={`text-title font-medium ${sc.text}`}>{traject.summary}</p>
+              {/* Feedback: "omzet doel is 61% gehaald, tegelijk een donkerrode melding dat we 35%
+                  achterlopen -- hier moeten nuances komen." De twee cijfers zijn geen tegenspraak:
+                  de kaarten hieronder tonen de ruwe voortgang dit jaar (niet tijd-gecorrigeerd,
+                  logisch onder 100% zolang het jaar niet om is), deze regel toont de verwáchte
+                  afwijking op basis van de huidige trend. Zonder dit label lezen ze als
+                  tegenstrijdig i.p.v. aanvullend. Het korte label blijft daarom ZICHTBAAR (dit
+                  tabblad gaat naar de klant); alleen het waarom staat achter de i (besluit
+                  eigenaar, 7 december 2026: informatieteksten achter een i). */}
+              <p className="text-micro text-muted-foreground mt-0.5" data-afwijking-voorbehoud>
+                Verwacht op het jaardoel bij de huidige trend; de kaarten hieronder tonen de voortgang
+                tot nu toe.
+                <Uitleg label="Uitleg bij de verwachte afwijking" className="ml-1 align-middle">
+                  Geen tegenspraak: de voortgang op de kaarten is niet tijd-gecorrigeerd en blijft
+                  onder 100% zolang het jaar loopt. Deze regel trekt de huidige trend door tot het
+                  eind van het jaar en zet die af tegen het jaardoel.
                 </Uitleg>
               </p>
               <p className="text-xs text-muted-foreground mt-1">
@@ -1085,9 +1089,15 @@ export function DgmView({ clientId, kanalen = null, geoClone = null }: {
 
       {/* ─── 2. KPI Cards ─── */}
       <div>
-        <h2 className="text-sm font-semibold text-brand-blue-ink uppercase tracking-wide mb-3">
-          Voortgang trajectdoelen
-        </h2>
+        <div className="mb-3 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+          <h2 className="text-sm font-semibold text-brand-blue-ink uppercase tracking-wide">
+            Voortgang trajectdoelen
+          </h2>
+          {/* Eén keer voor de hele rij, zichtbaar: zie KpiCard. */}
+          <span className="text-micro text-muted-foreground" data-voortgang-voorbehoud>
+            tot nu toe, niet tijd-gecorrigeerd
+          </span>
+        </div>
         {/* Vijf doelen op drie kolommen liet de zesde plek leeg, en die plek staat midden in het
             scherm. Vijf kolommen op de volle breedte is dezelfde indeling als de KPI-band op
             Overzicht, dus de twee schermen lezen hetzelfde. */}

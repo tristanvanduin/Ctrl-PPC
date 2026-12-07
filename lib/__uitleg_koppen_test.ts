@@ -9,12 +9,13 @@
 // (een knop in een knop is ongeldige HTML, en een tik op de i zou het paneel dichtklappen). En zonder
 // uitleg is de kop wat hij was.
 
-import { readFileSync } from "node:fs";
+import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Sectie, Deelkop } from "../components/ui/sectie";
 import { CollapsiblePanel } from "../components/ui/disclosure";
+import { Uitleg, UitlegKop } from "../components/ui/uitleg";
 
 let passed = 0, failed = 0;
 function check(label: string, cond: boolean, detail = ""): void {
@@ -89,6 +90,33 @@ for (const pad of ["components/ui/sectie.tsx", "components/ui/disclosure.tsx"]) 
   const bron = lees(pad);
   check(`${pad} importeert Uitleg`, /import \{ Uitleg \} from "@\/components\/ui\/uitleg"/.test(bron));
   check(`${pad} rendert de prop uitleg niet als losse alinea`, !/<(p|span)[^>]*>\{uitleg\}<\/(p|span)>/.test(bron));
+}
+
+// De i zelf. Tot 7 december 2026 was hij een Tooltip, en die opende op een telefoon niet (hover
+// alleen met de muis, focus alleen op :focus-visible; een tik geeft geen van beide), en de uitleg
+// kwam niet bij een schermlezer aan (alleen een aria-label, een geportalde laag zonder rol). Het
+// gedrag zelf toetst scripts/check-uitleg-tik.mjs in een browser met aanraakscherm; hier de opbouw
+// die dat gedrag geeft, zodat een terugval naar de Tooltip hier al faalt.
+console.log("De i: een popover, geen tooltip");
+{
+
+  const html = renderToStaticMarkup(createElement(Uitleg, { label: "Uitleg bij Proef", children: UITLEG }));
+  check("Uitleg: een knop met aria-label", /^<button type="button"[^>]*aria-label="Uitleg bij Proef"/.test(html), html);
+  // aria-expanded en aria-haspopup zet base-ui pas na het laden in de browser (de controle daar eist
+  // ze); op de server is de klik-trigger te herkennen aan zijn merkteken.
+  check("Uitleg: een klik-trigger (tik en klik wisselen open/dicht)", /data-base-ui-click-trigger=""/.test(html), html);
+  check("Uitleg: dicht staat de tekst niet in de opmaak", !html.includes(UITLEG), html);
+  const kop = renderToStaticMarkup(createElement(UitlegKop, { uitleg: UITLEG, children: "Kolom" }));
+  check("UitlegKop: dezelfde knop, met de kop als tekst", /^<button type="button"[^>]*data-base-ui-click-trigger=""[^>]*>Kolom<\/button>$/.test(kop), kop);
+
+  const bron = lees("components/ui/uitleg.tsx");
+  check("uitleg.tsx gebruikt de Popover van base-ui", /from "@base-ui\/react\/popover"/.test(bron));
+  check("uitleg.tsx gebruikt de Tooltip niet meer (die opent niet op tik)", !/components\/ui\/tooltip|@base-ui\/react\/tooltip/.test(bron));
+  check("beide triggers openen ook op hover met de muis", (bron.match(/<Popover\.Trigger\s+openOnHover/g) ?? []).length === 2);
+  check("de inhoud is de beschrijving van de dialog (aria-describedby voor een schermlezer)", /<Popover\.Description\b/.test(bron));
+  check("de bubbel heeft een naam (aria-label op de popup)", /<Popover\.Popup\s+aria-label=\{label\}/.test(bron));
+  check("een klik in de bubbel bubbelt niet door de portal naar de ouders", /onClick=\{\(e\) => e\.stopPropagation\(\)\}/.test(bron));
+  check("de browsercontrole bestaat", existsSync(join(wortel, "scripts", "check-uitleg-tik.mjs")));
 }
 
 console.log(`\n${passed} geslaagd, ${failed} mislukt`);

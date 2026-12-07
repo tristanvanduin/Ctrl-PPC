@@ -37,6 +37,15 @@ export function ChannelForecast({ clientId, channel, metGrafiek = true }: {
 
   return (
     <div className="space-y-4">
+      {/* Wat deze prognose NIET is, en over welke kanalen hij gaat, blijft zichtbaar in één korte
+          regel: dat is een leesvoorbehoud en een afbakening, geen methodetekst. Zonder deze regel
+          leest de projectie als doelprognose, en bij "blended" stond nergens dat Google er niet in
+          zit. De methode zelf staat achter de i bij "Lopende maand". */}
+      <p className="text-micro text-muted-foreground" data-prognose-afbakening>
+        Tempo-indicatie, geen doelprognose: zonder seizoenscorrectie.
+        {channel === "blended" && " Meta + LinkedIn samen; Google staat apart met zijn kalender-YoY-prognose."}
+      </p>
+
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         {/* Lopende maand */}
         <div className="bg-card rounded-xl border border-border shadow-sm p-4">
@@ -47,8 +56,8 @@ export function ChannelForecast({ clientId, channel, metGrafiek = true }: {
             <Uitleg label="Uitleg bij de run-rate-prognose">
               Run-rate-prognose: de lopende maand geprojecteerd op het tempo tot nu (dag {dayOfMonth} van {daysInMonth}),
               de volgende maand via een lichte trend over {monthsCount} volle maand{monthsCount === 1 ? "" : "en"}.
-              Geen meerjarige historie, dus <strong>geen seizoenscorrectie</strong> — dit is een tempo-indicatie, geen doelprognose.
-              {channel === "blended" && " Meta + LinkedIn samen; Google staat apart met zijn kalender-YoY-prognose."}
+              Geen meerjarige historie, dus <strong>geen seizoenscorrectie</strong>: een seizoenspiek of -dal van
+              vorig jaar zit er niet in.
             </Uitleg>
           </div>
           <div className="space-y-1.5 text-lead">

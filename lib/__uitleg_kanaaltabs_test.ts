@@ -132,8 +132,7 @@ const ACHTER_I: Record<string, string[]> = {
   "channel-pacing.tsx": ["Rechte lijn tot het eind van de maand, geen seizoensmodel"],
   "pacing-monitor.tsx": ["{convSeizoen}"],
   "dgm-view.tsx": [
-    "Voortgang tot nu toe — nog niet tijd-gecorrigeerd",
-    "Verwachte afwijking op het jaardoel, op basis van de huidige trend",
+    "Geen tegenspraak: de voortgang op de kaarten is niet tijd-gecorrigeerd",
   ],
   "fair-weeks-overview.tsx": [
     "Elke kolom is een week, aflopend naar de beursweek toe",
@@ -181,6 +180,12 @@ console.log("Wat zichtbaar blijft");
   const forecast = lees("channel-forecast.tsx");
   check("prognose: het voorbehoud bij weinig dagen blijft zichtbaar", toonwijze(forecast, "Nog weinig dagen deze maand") === "element");
   check("prognose: 'te weinig maanden voor een trend' blijft zichtbaar", toonwijze(forecast, "Te weinig maanden voor een trend") === "element");
+  // Review 7 december 2026: wat de prognose NIET is en over welke kanalen hij gaat, is een
+  // leesvoorbehoud en een afbakening, geen methode. Dat stond eerst alleen nog in de bubbel.
+  check("prognose: 'tempo-indicatie, geen doelprognose' blijft zichtbaar",
+    toonwijze(forecast, "Tempo-indicatie, geen doelprognose") === "element" && /data-prognose-afbakening/.test(forecast));
+  check("prognose: de kanaalafbakening van blended blijft zichtbaar (en staat niet ook nog in de bubbel)",
+    toonwijzen(forecast, "Meta + LinkedIn samen; Google staat apart").join() === "element");
   check("budgetscenario: het tekort met de actie blijft zichtbaar", toonwijze(lees("budget-scenario.tsx"), "conversies tekort. Verhoog het budget") === "element");
   check("kanaalpacing: de vensterregel blijft zichtbaar", toonwijze(lees("channel-pacing.tsx"), "Maand tot nu · dag") === "element");
   check("pacing: de vensterregel blijft zichtbaar", /Gerealiseerd t\/m \{MONTH_LABELS/.test(lees("pacing-monitor.tsx")));
@@ -189,6 +194,14 @@ console.log("Wat zichtbaar blijft");
   check("doelen: het merkteken data-cijfer=\"jaardoel\" staat er nog", /data-cijfer="jaardoel" data-kpi=\{kpi\} data-reeks=\{reeks\}/.test(dgm));
   check("doelen: de samenvattingszin met data-doel-bereik staat er nog", /data-doel-bereik=\{gebruikteReeks\}/.test(dgm));
   check("doelen: de factoruitleg (een oordeel per factor) blijft zichtbaar", toonwijze(dgm, "{f.description}") === "element");
+  // Review 7 december 2026: "Zonder dit label lezen ze als tegenstrijdig i.p.v. aanvullend" ("61%
+  // gehaald" naast "35% achter"). Een leesvoorbehoud tegen een verkeerde conclusie, op een tabblad
+  // dat naar de klant gaat: de korte vorm blijft zichtbaar, alleen het waarom staat achter de i.
+  check("doelen: 'tot nu toe, niet tijd-gecorrigeerd' staat zichtbaar boven de kaartenrij",
+    toonwijze(dgm, "tot nu toe, niet tijd-gecorrigeerd") === "element" && /data-voortgang-voorbehoud/.test(dgm));
+  check("doelen: onder de samenvattingszin staat zichtbaar wat de afwijking is",
+    toonwijze(dgm, "Verwacht op het jaardoel bij de huidige trend") === "element" && /data-afwijking-voorbehoud/.test(dgm));
+  check("doelen: de doelkaart zet het voorbehoud niet achter een i", !/Uitleg bij de voortgang van/.test(dgm));
 
   const fair = lees("fair-weeks-overview.tsx");
   check("beursweken: de melding over een ontbrekende beursdatum blijft zichtbaar", toonwijze(fair, "staat nog niet in de instellingen") === "element");
