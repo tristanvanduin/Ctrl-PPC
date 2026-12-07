@@ -12,6 +12,7 @@
 import React from "react";
 import { Document, Page, Text, View, Image, Font, Svg, Path, Circle as SvgCircle, Line as SvgLine, renderToBuffer } from "@react-pdf/renderer";
 import { formatPercent } from "@/lib/forecast-format";
+import { STANDAARD_OPBOUW, paginaPlan, rapportInTaal, type KpiCard, type MP, type MetricSection, type PdfPagina, type ReportPdfProps } from "./rapport-opbouw";
 
 Font.registerHyphenationCallback((word: string) => [word]);
 
@@ -29,36 +30,9 @@ const sp = { xs: 4, sm: 8, md: 14, lg: 22, xl: 30, xxl: 44, pad: 50 };
 const E = React.createElement;
 
 // ── Types ──
+// Sinds fase 6 in ./rapport-opbouw (de opbouw leest ze zonder React); de route importeert ze hier.
 
-interface MP { month: string; value: number }
-interface KpiCard { label: string; current: number; previous: number; changePct: number; yoyChangePct: number | null; format: "number" | "currency" | "percent" | "decimal" }
-interface MetricSection { id: string; label: string; heading: string; body: string; bullets: string[]; chartData: MP[]; chartData2?: MP[]; chartLabel: string; chartLabel2?: string; chartType: "bar" | "line"; chartType2?: "bar" | "line" }
-interface CountrySection {
-  countryCode: string;
-  countryName: string;
-  kpiCards: KpiCard[];
-  metricSections: MetricSection[];
-}
-// 23 augustus 2026: kanaal-equivalent van CountrySection, zie de toelichting in
-// app/api/client-reports/route.ts. Zelfde vorm, dus CountryDividerPage/CountrySummaryPage/
-// MetricPage hieronder werken ongewijzigd -- die functies tonen alleen de meegegeven naam/cijfers,
-// en weten niet of dat een land of een kanaal is.
-interface ChannelSection {
-  channelKey: string;
-  channelLabel: string;
-  kpiCards: KpiCard[];
-  metricSections: MetricSection[];
-}
-
-export interface ReportPdfProps {
-  clientName: string; title: string; reportMonth: string; reportYear: number;
-  generatedAt: string; kpiCards: KpiCard[]; metricSections: MetricSection[];
-  actionSection: { heading: string; body: string }; planningSection: { heading: string; body: string };
-  summaryHeadline?: string; summarySubtitle?: string;
-  countrySections?: CountrySection[];
-  channelSections?: ChannelSection[];
-  brandLogoUrl?: string; clientLogoUrl?: string; coverImageUrl?: string; closingImageUrl?: string;
-}
+export type { ReportPdfProps } from "./rapport-opbouw";
 
 // ── Helpers ──
 
@@ -71,7 +45,8 @@ function fmt(v: number, f: string): string {
   return new Intl.NumberFormat("nl-NL").format(Math.round(v));
 }
 function chgCol(pct: number, inv = false): string { return (inv ? pct < 0 : pct > 0) ? c.green : pct === 0 ? c.g500 : c.red; }
-function isInv(l: string): boolean { return l === "CPA" || l === "Kosten" || l === "ACOS"; }
+/** Lager is beter: dan is een daling groen. CPL (de leadtaal, fase 6) hoort bij CPA. */
+export function isInv(l: string): boolean { return l === "CPA" || l === "CPL" || l === "Kosten" || l === "ACOS"; }
 function fmtAx(v: number): string {
   if (v >= 1e6) return `${(v / 1e6).toFixed(1)}M`;
   if (v >= 1e3) return `${(v / 1e3).toFixed(0)}K`;
@@ -439,33 +414,33 @@ function CountrySummaryPage(p: { kpiCards: KpiCard[]; countryName: string; repor
 // DOCUMENT
 // ══════════════════════════════════════════════════════════════
 
-function Doc(p: ReportPdfProps) {
-  return E(Document, {},
-    CoverPage({ clientName: p.clientName, reportMonth: p.reportMonth, reportYear: p.reportYear, generatedAt: p.generatedAt, brandLogoUrl: p.brandLogoUrl, clientLogoUrl: p.clientLogoUrl, coverImageUrl: p.coverImageUrl }),
-    SummaryPage({ kpiCards: p.kpiCards, reportMonth: p.reportMonth, reportYear: p.reportYear, clientName: p.clientName, brandLogoUrl: p.brandLogoUrl, summaryHeadline: p.summaryHeadline, summarySubtitle: p.summarySubtitle }),
-    ...p.metricSections
-      .filter((section) => section.heading && section.heading.trim().length > 0 && (section.bullets.length > 0 || section.body.trim().length > 0 || section.chartData.length > 0))
-      .map((section) => MetricPage({ section, clientName: p.clientName, brandLogoUrl: p.brandLogoUrl })),
-    ActionPage({ actionSection: p.actionSection, planningSection: p.planningSection, clientName: p.clientName, brandLogoUrl: p.brandLogoUrl }),
-    // Channel sections (if multi-channel) -- vóór de landensecties: kanaal is de hogere
-    // uitsplitsing, landen zijn een verdieping binnen Google specifiek.
-    ...(p.channelSections ?? []).flatMap((cs) => [
-      CountryDividerPage({ countryName: cs.channelLabel, reportMonth: p.reportMonth, reportYear: p.reportYear, brandLogoUrl: p.brandLogoUrl }),
-      CountrySummaryPage({ kpiCards: cs.kpiCards, countryName: cs.channelLabel, reportMonth: p.reportMonth, reportYear: p.reportYear, clientName: p.clientName, brandLogoUrl: p.brandLogoUrl }),
-      ...cs.metricSections
-        .filter((section) => section.heading && section.heading.trim().length > 0 && (section.bullets.length > 0 || section.body.trim().length > 0 || section.chartData.length > 0))
-        .map((section) => MetricPage({ section, clientName: p.clientName, brandLogoUrl: p.brandLogoUrl })),
-    ]),
-    // Country sections (if multi-country)
-    ...(p.countrySections ?? []).flatMap((cs) => [
-      CountryDividerPage({ countryName: cs.countryName, reportMonth: p.reportMonth, reportYear: p.reportYear, brandLogoUrl: p.brandLogoUrl }),
-      CountrySummaryPage({ kpiCards: cs.kpiCards, countryName: cs.countryName, reportMonth: p.reportMonth, reportYear: p.reportYear, clientName: p.clientName, brandLogoUrl: p.brandLogoUrl }),
-      ...cs.metricSections
-        .filter((section) => section.heading && section.heading.trim().length > 0 && (section.bullets.length > 0 || section.body.trim().length > 0 || section.chartData.length > 0))
-        .map((section) => MetricPage({ section, clientName: p.clientName, brandLogoUrl: p.brandLogoUrl })),
-    ]),
-  );
+/**
+ * Eén pagina van het plan (rapport-opbouw.ts, paginaPlan), met precies de aanroep die de oude Doc per
+ * pagina deed. `q` is het rapport na rapportInTaal.
+ */
+function tekenPagina(pg: PdfPagina, q: ReportPdfProps) {
+  switch (pg.soort) {
+    case "omslag": return CoverPage({ clientName: q.clientName, reportMonth: q.reportMonth, reportYear: q.reportYear, generatedAt: q.generatedAt, brandLogoUrl: q.brandLogoUrl, clientLogoUrl: q.clientLogoUrl, coverImageUrl: q.coverImageUrl });
+    case "samenvatting": return SummaryPage({ kpiCards: q.kpiCards, reportMonth: q.reportMonth, reportYear: q.reportYear, clientName: q.clientName, brandLogoUrl: q.brandLogoUrl, summaryHeadline: q.summaryHeadline, summarySubtitle: q.summarySubtitle });
+    case "metriek": return MetricPage({ section: pg.sectie, clientName: q.clientName, brandLogoUrl: q.brandLogoUrl });
+    case "acties": return ActionPage({ actionSection: q.actionSection, planningSection: q.planningSection, clientName: q.clientName, brandLogoUrl: q.brandLogoUrl });
+    case "scheiding": return CountryDividerPage({ countryName: pg.naam, reportMonth: q.reportMonth, reportYear: q.reportYear, brandLogoUrl: q.brandLogoUrl });
+    case "deelsamenvatting": return CountrySummaryPage({ kpiCards: pg.kpiCards, countryName: pg.naam, reportMonth: q.reportMonth, reportYear: q.reportYear, clientName: q.clientName, brandLogoUrl: q.brandLogoUrl });
+  }
 }
+
+/**
+ * Het document: de takken van de opbouw (fase 6) in de kanaaltaal. Zonder opbouw de standaard, en dan
+ * precies de pagina's van de oude Doc (__rapport_pdf_golden_test.ts).
+ */
+function Doc(p: ReportPdfProps) {
+  const opbouw = p.opbouw ?? STANDAARD_OPBOUW;
+  const q = rapportInTaal(p, opbouw.taal);
+  return E(Document, {}, ...paginaPlan(q, opbouw).map((pg) => tekenPagina(pg, q)));
+}
+
+/** De elementboom van het document, zonder te renderen: voor de white-label-test. */
+export const bouwRapportDocument = Doc;
 
 export async function renderReportPdf(opts: ReportPdfProps): Promise<Buffer> {
   return await renderToBuffer(Doc(opts));

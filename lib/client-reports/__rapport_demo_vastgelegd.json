@@ -1,0 +1,2095 @@
+{
+ "bron": "client_reports 67719a26-759e-43f4-90bd-3b8b31ac6739 (demo-greentech, oktober 2026), gelezen 7 december 2026; afgeleid zoals app/api/client-reports/pdf/route.ts, zonder logo's",
+ "props": {
+  "clientName": "Greentech Demo",
+  "title": "Maandrapportage Oktober 2026 — GreenTech (demo)",
+  "reportMonth": "Oktober",
+  "reportYear": 2026,
+  "generatedAt": "2026-11-13 08:48:14.322786+00",
+  "kpiCards": [
+   {
+    "label": "Conversies",
+    "format": "number",
+    "current": 474.578,
+    "previous": 431.744,
+    "changePct": 9.9,
+    "yoyCurrent": 170.42,
+    "yoyPrevious": null,
+    "yoyChangePct": 178.5
+   },
+   {
+    "label": "Omzet",
+    "format": "currency",
+    "current": 73739.86,
+    "previous": 65694.48,
+    "changePct": 12.2,
+    "yoyCurrent": 32340.6,
+    "yoyPrevious": null,
+    "yoyChangePct": 128
+   },
+   {
+    "label": "Kosten",
+    "format": "currency",
+    "current": 26973,
+    "previous": 20540,
+    "changePct": 31.3,
+    "yoyCurrent": 11826,
+    "yoyPrevious": null,
+    "yoyChangePct": 128.1
+   },
+   {
+    "label": "ROAS",
+    "format": "percent",
+    "current": 273.38397656916175,
+    "previous": 319.8368062317429,
+    "changePct": -14.5,
+    "yoyCurrent": null,
+    "yoyPrevious": null,
+    "yoyChangePct": 0
+   },
+   {
+    "label": "CPA",
+    "format": "currency",
+    "current": 56.83575724117005,
+    "previous": 47.57448858582864,
+    "changePct": 19.5,
+    "yoyCurrent": null,
+    "yoyPrevious": null,
+    "yoyChangePct": -18.1
+   }
+  ],
+  "metricSections": [
+   {
+    "id": "impressies",
+    "body": "De accountprestaties laten een impressiegroei zien van 487.600 naar 588.620 (+20,7% m/m en +133,9% j/j), gedreven door uitbreiding van de advertentie-aanwezigheid over alle kanalen. Klikken groeien mee naar 11.972 (+13,1% m/m), maar minder hard dan de impressies, waardoor de CTR daalt van 2,17% naar 2,03% (-6,4% m/m en -29,8% j/j). Deze verwatering sluit aan bij de geïdentificeerde advertentiekwaliteitsproblemen in Display en Blog Traffic, waar creative-vermoeidheid en lage CTR (0,60%) expliciet als aandachtspunt zijn benoemd.",
+    "label": "Resultaten Okt | Impressies",
+    "bullets": [
+     "Impressies: 487.600 → 588.620 (+20.7% m/m)",
+     "Jaar-op-jaar: 251.640 → 588.620 (+133.9% YoY)",
+     "Klikken: 10.590 → 11.972 (+13.1% m/m)",
+     "Jaar-op-jaar: 7.294 → 11.972 (+64.1% YoY)",
+     "CTR: 2.17 → 2.03 (-6.4% m/m)",
+     "Jaar-op-jaar: 2.90 → 2.03 (-29.8% YoY)"
+    ],
+    "heading": "Bereik verdubbelt bijna jaar-op-jaar, maar dalende CTR wijst op verwaterende advertentiekwaliteit",
+    "chartData": [
+     {
+      "month": "Sep '25",
+      "value": 238000
+     },
+     {
+      "month": "Okt '25",
+      "value": 251640
+     },
+     {
+      "month": "Nov '25",
+      "value": 256600
+     },
+     {
+      "month": "Dec '25",
+      "value": 257220
+     },
+     {
+      "month": "Jan '26",
+      "value": 257220
+     },
+     {
+      "month": "Feb '26",
+      "value": 255360
+     },
+     {
+      "month": "Mrt '26",
+      "value": 257220
+     },
+     {
+      "month": "Apr '26",
+      "value": 265600
+     },
+     {
+      "month": "Mei '26",
+      "value": 267584
+     },
+     {
+      "month": "Jun '26",
+      "value": 444520
+     },
+     {
+      "month": "Jul '26",
+      "value": 495620
+     },
+     {
+      "month": "Aug '26",
+      "value": 495620
+     },
+     {
+      "month": "Sep '26",
+      "value": 487600
+     },
+     {
+      "month": "Okt '26",
+      "value": 588620
+     }
+    ],
+    "chartType": "bar",
+    "chartData2": [
+     {
+      "month": "Sep '25",
+      "value": 2.8151260504201683
+     },
+     {
+      "month": "Okt '25",
+      "value": 2.8985852805595296
+     },
+     {
+      "month": "Nov '25",
+      "value": 2.926734216679657
+     },
+     {
+      "month": "Dec '25",
+      "value": 2.930176502604774
+     },
+     {
+      "month": "Jan '26",
+      "value": 2.930176502604774
+     },
+     {
+      "month": "Feb '26",
+      "value": 2.919799498746867
+     },
+     {
+      "month": "Mrt '26",
+      "value": 2.930176502604774
+     },
+     {
+      "month": "Apr '26",
+      "value": 2.970632530120482
+     },
+     {
+      "month": "Mei '26",
+      "value": 2.9818673762257832
+     },
+     {
+      "month": "Jun '26",
+      "value": 2.274363358229101
+     },
+     {
+      "month": "Jul '26",
+      "value": 2.160324442112909
+     },
+     {
+      "month": "Aug '26",
+      "value": 2.160324442112909
+     },
+     {
+      "month": "Sep '26",
+      "value": 2.171862182116489
+     },
+     {
+      "month": "Okt '26",
+      "value": 2.0339098229757737
+     }
+    ],
+    "chartLabel": "Impressies",
+    "chartType2": "line",
+    "chartLabel2": "CTR (%)"
+   },
+   {
+    "id": "cpc",
+    "body": "De gemiddelde CPC loopt op van €1,94 naar €2,25 (+16,2% m/m en +39% j/j), wat direct doorwerkt in de hogere kosten per conversie deze maand. Deze stijging hangt samen met niet-geoptimaliseerde biedstrategieën, waaronder het ontbreken van een tCPA-cap op GRT | Performance Max en het nog actieve brede matchtype op 'greenhouse solutions'. De geplande audit van biedlimieten op accountniveau moet deze opwaartse druk op de CPC in november afremmen.",
+    "label": "Resultaten Okt | CPC",
+    "bullets": [
+     "CPC: €1,94 → €2,25 (+16.2% m/m)",
+     "Jaar-op-jaar: €1,62 → €2,25 (+39% YoY)"
+    ],
+    "heading": "CPC stijgt 16,2% naar €2,25 door bredere zoektermen en ongecontroleerde biedruimte in PMax",
+    "chartData": [
+     {
+      "month": "Sep '25",
+      "value": 1.664179104477612
+     },
+     {
+      "month": "Okt '25",
+      "value": 1.6213326021387442
+     },
+     {
+      "month": "Nov '25",
+      "value": 1.6031957390146472
+     },
+     {
+      "month": "Dec '25",
+      "value": 1.6150988456945734
+     },
+     {
+      "month": "Jan '26",
+      "value": 1.608464906461457
+     },
+     {
+      "month": "Feb '26",
+      "value": 1.6059549356223175
+     },
+     {
+      "month": "Mrt '26",
+      "value": 1.6150988456945734
+     },
+     {
+      "month": "Apr '26",
+      "value": 1.6463878326996197
+     },
+     {
+      "month": "Mei '26",
+      "value": 1.6258929690437398
+     },
+     {
+      "month": "Jun '26",
+      "value": 1.8832838773491591
+     },
+     {
+      "month": "Jul '26",
+      "value": 1.940132623517325
+     },
+     {
+      "month": "Aug '26",
+      "value": 1.93546278135799
+     },
+     {
+      "month": "Sep '26",
+      "value": 1.939565627950897
+     },
+     {
+      "month": "Okt '26",
+      "value": 2.2530070163715337
+     }
+    ],
+    "chartType": "line",
+    "chartLabel": "CPC"
+   },
+   {
+    "id": "conversies",
+    "body": "Het conversievolume stijgt naar 475 (+9,9% m/m en +178,5% j/j), ruim boven het maandtarget van circa 217 conversies  -  een overschrijding van 118,9%. Het account ligt daarmee OP SCHEMA qua volume. De kosten per conversie stijgen echter naar €56,84 (+19,5% m/m), 26,3% boven de CPA-target van €45,00, waarmee het account op kostenniveau NIET OP SCHEMA ligt. De combinatie van stijgende CPC en een licht dalende conversieratio (3,96% vs 4,08%) verklaart deze kostenstijging en onderstreept de urgentie van de openstaande containment-acties op Search NL en Performance Max.",
+    "label": "Resultaten Okt | Conversies",
+    "bullets": [
+     "Conversies: 432 → 475 (+9.9% m/m)",
+     "Jaar-op-jaar: 170 → 475 (+178.5% YoY)",
+     "Conversieratio: 4.08 → 3.96 (-2.8% m/m)",
+     "Jaar-op-jaar: 2.34 → 3.96 (+69.7% YoY)",
+     "Kosten per conversie: €47,57 → €56,84 (+19.5% m/m)",
+     "Jaar-op-jaar: €69,39 → €56,84 (-18.1% YoY)"
+    ],
+    "heading": "475 conversies ruim boven het maanddoel van 217, maar CPA van €56,84 ligt 26,3% boven de €45-target",
+    "chartData": [
+     {
+      "month": "Sep '25",
+      "value": 129
+     },
+     {
+      "month": "Okt '25",
+      "value": 170.42
+     },
+     {
+      "month": "Nov '25",
+      "value": 177.3
+     },
+     {
+      "month": "Dec '25",
+      "value": 167.91
+     },
+     {
+      "month": "Jan '26",
+      "value": 162.91
+     },
+     {
+      "month": "Feb '26",
+      "value": 156.07999999999998
+     },
+     {
+      "month": "Mrt '26",
+      "value": 169.91
+     },
+     {
+      "month": "Apr '26",
+      "value": 182.3
+     },
+     {
+      "month": "Mei '26",
+      "value": 200.87
+     },
+     {
+      "month": "Jun '26",
+      "value": 397.1
+     },
+     {
+      "month": "Jul '26",
+      "value": 447.90999999999997
+     },
+     {
+      "month": "Aug '26",
+      "value": 447.58500000000004
+     },
+     {
+      "month": "Sep '26",
+      "value": 431.744
+     },
+     {
+      "month": "Okt '26",
+      "value": 474.578
+     }
+    ],
+    "chartType": "bar",
+    "chartData2": [
+     {
+      "month": "Sep '25",
+      "value": 1.9253731343283582
+     },
+     {
+      "month": "Okt '25",
+      "value": 2.3364409103372634
+     },
+     {
+      "month": "Nov '25",
+      "value": 2.3608521970705727
+     },
+     {
+      "month": "Dec '25",
+      "value": 2.227809473265225
+     },
+     {
+      "month": "Jan '26",
+      "value": 2.1614700809340586
+     },
+     {
+      "month": "Feb '26",
+      "value": 2.0933476394849784
+     },
+     {
+      "month": "Mrt '26",
+      "value": 2.2543452301976914
+     },
+     {
+      "month": "Apr '26",
+      "value": 2.3105196451204058
+     },
+     {
+      "month": "Mei '26",
+      "value": 2.517483393909011
+     },
+     {
+      "month": "Jun '26",
+      "value": 3.9277942631058362
+     },
+     {
+      "month": "Jul '26",
+      "value": 4.183338003175492
+     },
+     {
+      "month": "Aug '26",
+      "value": 4.180302605771925
+     },
+     {
+      "month": "Sep '26",
+      "value": 4.076902738432484
+     },
+     {
+      "month": "Okt '26",
+      "value": 3.9640661543601734
+     }
+    ],
+    "chartLabel": "Conversies",
+    "chartType2": "line",
+    "chartLabel2": "Conversieratio (%)"
+   },
+   {
+    "id": "omzet_roas",
+    "body": "De conversiewaarde stijgt naar €73.739,86 (+12,2% m/m en +128% j/j), maar de kosten groeien met 31,3% naar €26.973,00  -  bijna drie keer zo hard. Hierdoor daalt de ROAS van 319,84% naar 273,38% (-14,5% m/m), al blijft het niveau jaar-op-jaar vrijwel gelijk (0% YoY). Deze margedruk bevestigt het beeld uit de conversiedata: het volume groeit, maar de efficiëntie staat onder druk door onvoldoende containment op verspillende campagnes zoals Display Prospecting (CPA €400) en Blog Traffic (CPA €73,33).",
+    "label": "Resultaten Okt | Omzet & ROAS",
+    "bullets": [
+     "Conversiewaarde: €65.694,48 → €73.739,86 (+12.2% m/m)",
+     "Jaar-op-jaar: €32.340,60 → €73.739,86 (+128% YoY)",
+     "Kosten: €20.540,00 → €26.973,00 (+31.3% m/m)",
+     "Jaar-op-jaar: €11.826,00 → €26.973,00 (+128.1% YoY)",
+     "ROAS: 319.84% → 273.38% (-14.5% m/m)",
+     "Jaar-op-jaar: 273.47% → 273.38% (0% YoY)"
+    ],
+    "heading": "Omzet groeit 12,2% naar €73.740, maar ROAS daalt naar 273% door een kostenstijging van 31,3%",
+    "chartData": [
+     {
+      "month": "Sep '25",
+      "value": 25020
+     },
+     {
+      "month": "Okt '25",
+      "value": 32340.6
+     },
+     {
+      "month": "Nov '25",
+      "value": 33448.99999999999
+     },
+     {
+      "month": "Dec '25",
+      "value": 31696.299999999992
+     },
+     {
+      "month": "Jan '26",
+      "value": 30556.299999999992
+     },
+     {
+      "month": "Feb '26",
+      "value": 29074.399999999994
+     },
+     {
+      "month": "Mrt '26",
+      "value": 31456.299999999992
+     },
+     {
+      "month": "Apr '26",
+      "value": 33348.99999999999
+     },
+     {
+      "month": "Mei '26",
+      "value": 36779.5
+     },
+     {
+      "month": "Jun '26",
+      "value": 61365
+     },
+     {
+      "month": "Jul '26",
+      "value": 67336.29999999999
+     },
+     {
+      "month": "Aug '26",
+      "value": 67821.05
+     },
+     {
+      "month": "Sep '26",
+      "value": 65694.48
+     },
+     {
+      "month": "Okt '26",
+      "value": 73739.86
+     }
+    ],
+    "chartType": "bar",
+    "chartData2": [
+     {
+      "month": "Sep '25",
+      "value": 224.39461883408072
+     },
+     {
+      "month": "Okt '25",
+      "value": 273.4703196347032
+     },
+     {
+      "month": "Nov '25",
+      "value": 277.8156146179401
+     },
+     {
+      "month": "Dec '25",
+      "value": 260.38199293518437
+     },
+     {
+      "month": "Jan '26",
+      "value": 252.0522972861502
+     },
+     {
+      "month": "Feb '26",
+      "value": 242.81276098212788
+     },
+     {
+      "month": "Mrt '26",
+      "value": 258.4104164955228
+     },
+     {
+      "month": "Apr '26",
+      "value": 256.7282525019245
+     },
+     {
+      "month": "Mei '26",
+      "value": 283.5080551915517
+     },
+     {
+      "month": "Jun '26",
+      "value": 322.2951680672269
+     },
+     {
+      "month": "Jul '26",
+      "value": 324.15298705049815
+     },
+     {
+      "month": "Aug '26",
+      "value": 327.2742846113015
+     },
+     {
+      "month": "Sep '26",
+      "value": 319.8368062317429
+     },
+     {
+      "month": "Okt '26",
+      "value": 273.38397656916175
+     }
+    ],
+    "chartLabel": "Omzet",
+    "chartType2": "line",
+    "chartLabel2": "ROAS (%)"
+   },
+   {
+    "id": "impression_share",
+    "body": "Er is deze maand geen impression share-data beschikbaar vanuit de rapportagebron. Dit sluit aan bij de bredere trackingproblematiek die dit kwartaal speelt, waaronder de device-synchronisatie in Google Ads en de discrepanties in Meta- en LinkedIn-conversiedata. Herstel van deze koppeling staat gepland zodat marktaandeel-inzicht vanaf de volgende rapportageperiode weer beschikbaar is.",
+    "label": "Resultaten Okt | Impression Share",
+    "bullets": [],
+    "heading": "Impression share-data ontbreekt deze maand door een openstaande datakoppeling",
+    "chartData": [
+     {
+      "month": "Okt '26",
+      "value": 0.7
+     }
+    ],
+    "chartType": "line",
+    "chartLabel": "Search Impression Share (%)"
+   }
+  ],
+  "actionSection": {
+   "body": "1. Zoekterm- en budgetcontainment Search NL: Uitsluiten van niet-commerciële en irrelevante zoektermen ('gratis kas', 'festival', 'tickets', 'vacature', 'hydroponics diy home') en pauzeren van het brede keyword 'greenhouse solutions' om circa €400+ aan verspilde spend te stoppen.\n2. Bijsturen Performance Max en Display: Instellen van een tCPA-cap van €45,00 op GRT | Performance Max en het dagbudget van Display Prospecting met 50% verlagen wegens een CPA van €400 tegenover de €45-target.\n3. Pauzeren van non-converterende campagnes: LinkedIn-campagnes demo1, demo3 en demo4 en de Blog Traffic-campagne (CPA €73,33) stopzetten om budgetverspilling direct te beperken.\n4. Herstel van trackingbetrouwbaarheid: Afronden van de Meta Pixel/CAPI-audit, de LinkedIn Insight Tag-reconciliatie en de GA4/UET-tag validatie om de huidige discrepanties (tot 183%) tussen account- en campagnedata op te lossen.\n5. Budget heralloceren naar schaalbare kanalen: Vrijgekomen budget verschuiven naar GRA | Awareness US (CPA €28,00) en de Kassen & Teelt-advertentiegroep om rendabel volume verder te benutten.",
+   "heading": "Containment op verspillende zoektermen en campagnes moet de CPA terugbrengen richting de €45-target"
+  },
+  "planningSection": {
+   "body": "De komende sprint ligt de prioriteit bij het volledig doorvoeren van de containment-acties op Search NL, Display en Performance Max, met als doel de accountbrede CPA binnen 14 dagen richting de €45-target te bewegen. Parallel wordt de trackingbetrouwbaarheid hersteld via de Meta-, LinkedIn- en GA4-audits, zodat vanaf december weer op volledig gevalideerde data gestuurd kan worden. Het conversievolume ligt ruim boven schema; de focus verschuift daarom van groei naar rendementsbescherming, met een tussentijdse evaluatie na drie dagen conversielag en de eerste resultaten van de budgetherallocatie.",
+   "heading": "November staat in het teken van CPA-herstel richting €45 bij behoud van het huidige conversievolume"
+  },
+  "summaryHeadline": "475 conversies overtreffen het maanddoel met 119%, terwijl de CPA van €56,84 26% boven target uitkomt",
+  "summarySubtitle": "Oktober laat sterke volumegroei zien over alle kanalen samen, maar oplopende kosten per klik en per conversie vragen om gerichte containment in november.",
+  "channelSections": [
+   {
+    "kpiCards": [
+     {
+      "label": "Conversies",
+      "format": "number",
+      "current": 113,
+      "previous": 125,
+      "changePct": -9.6,
+      "yoyCurrent": null,
+      "yoyPrevious": null,
+      "yoyChangePct": 0
+     },
+     {
+      "label": "Omzet",
+      "format": "currency",
+      "current": 21950,
+      "previous": 24250,
+      "changePct": -9.5,
+      "yoyCurrent": null,
+      "yoyPrevious": null,
+      "yoyChangePct": -0.5
+     },
+     {
+      "label": "Kosten",
+      "format": "currency",
+      "current": 12000,
+      "previous": 12050,
+      "changePct": -0.4,
+      "yoyCurrent": null,
+      "yoyPrevious": null,
+      "yoyChangePct": 8.1
+     },
+     {
+      "label": "ROAS",
+      "format": "percent",
+      "current": 182.91666666666666,
+      "previous": 201.24481327800828,
+      "changePct": -9.1,
+      "yoyCurrent": null,
+      "yoyPrevious": null,
+      "yoyChangePct": null
+     },
+     {
+      "label": "CPA",
+      "format": "currency",
+      "current": 106.19469026548673,
+      "previous": 96.4,
+      "changePct": 10.2,
+      "yoyCurrent": null,
+      "yoyPrevious": null,
+      "yoyChangePct": null
+     }
+    ],
+    "channelKey": "google",
+    "channelLabel": "Google Ads",
+    "metricSections": [
+     {
+      "id": "google_impressies",
+      "body": "Het aantal vertoningen bleef met 247.000 exact gelijk, terwijl het klikvolume met 2,5% toenam naar 7.260. Deze stijgende doorklikratio toont aan dat de advertentieboodschap beter aansluit op de zoekintentie van de doelgroep.",
+      "label": "Google Ads | Impressies",
+      "bullets": [
+       "Impressies: 247000 → 247000",
+       "Klikken: 7080 → 7260"
+      ],
+      "heading": "Stabiel bereik van 247.000 impressies levert meer verkeer op dankzij scherpere advertentierelevantie",
+      "chartData": [
+       {
+        "month": "Sep '25",
+        "value": 238000
+       },
+       {
+        "month": "Okt '25",
+        "value": 238000
+       },
+       {
+        "month": "Nov '25",
+        "value": 238000
+       },
+       {
+        "month": "Dec '25",
+        "value": 238000
+       },
+       {
+        "month": "Jan '26",
+        "value": 238000
+       },
+       {
+        "month": "Feb '26",
+        "value": 238000
+       },
+       {
+        "month": "Mrt '26",
+        "value": 238000
+       },
+       {
+        "month": "Apr '26",
+        "value": 247000
+       },
+       {
+        "month": "Mei '26",
+        "value": 247000
+       },
+       {
+        "month": "Jun '26",
+        "value": 247000
+       },
+       {
+        "month": "Jul '26",
+        "value": 247000
+       },
+       {
+        "month": "Aug '26",
+        "value": 247000
+       },
+       {
+        "month": "Sep '26",
+        "value": 247000
+       },
+       {
+        "month": "Okt '26",
+        "value": 247000
+       }
+      ],
+      "chartType": "bar",
+      "chartData2": [
+       {
+        "month": "Sep '25",
+        "value": 3
+       },
+       {
+        "month": "Okt '25",
+        "value": 3
+       },
+       {
+        "month": "Nov '25",
+        "value": 3
+       },
+       {
+        "month": "Dec '25",
+        "value": 3
+       },
+       {
+        "month": "Jan '26",
+        "value": 3
+       },
+       {
+        "month": "Feb '26",
+        "value": 3
+       },
+       {
+        "month": "Mrt '26",
+        "value": 3
+       },
+       {
+        "month": "Apr '26",
+        "value": 3
+       },
+       {
+        "month": "Mei '26",
+        "value": 3
+       },
+       {
+        "month": "Jun '26",
+        "value": 3
+       },
+       {
+        "month": "Jul '26",
+        "value": 3
+       },
+       {
+        "month": "Aug '26",
+        "value": 3
+       },
+       {
+        "month": "Sep '26",
+        "value": 3
+       },
+       {
+        "month": "Okt '26",
+        "value": 3
+       }
+      ],
+      "chartLabel": "Impressies (Google Ads)",
+      "chartType2": "line",
+      "chartLabel2": "CTR (Google Ads)"
+     },
+     {
+      "id": "google_cpc",
+      "body": "Door gerichtere biedsturing daalde de klikprijs van €1,70 naar €1,65. Hierdoor wisten we binnen het vrijwel ongewijzigde budget van €12.000 toch 180 extra bezoeken naar de website te leiden.",
+      "label": "Google Ads | CPC",
+      "bullets": [
+       "Kosten: €12.050,00 → €12.000,00"
+      ],
+      "heading": "Efficiëntere biedingen verlagen de gemiddelde CPC naar €1,65 binnen een constant budget",
+      "chartData": [
+       {
+        "month": "Sep '25",
+        "value": 1.66
+       },
+       {
+        "month": "Okt '25",
+        "value": 1.66
+       },
+       {
+        "month": "Nov '25",
+        "value": 1.65
+       },
+       {
+        "month": "Dec '25",
+        "value": 1.66
+       },
+       {
+        "month": "Jan '26",
+        "value": 1.66
+       },
+       {
+        "month": "Feb '26",
+        "value": 1.65
+       },
+       {
+        "month": "Mrt '26",
+        "value": 1.66
+       },
+       {
+        "month": "Apr '26",
+        "value": 1.69
+       },
+       {
+        "month": "Mei '26",
+        "value": 1.69
+       },
+       {
+        "month": "Jun '26",
+        "value": 1.7
+       },
+       {
+        "month": "Jul '26",
+        "value": 1.69
+       },
+       {
+        "month": "Aug '26",
+        "value": 1.69
+       },
+       {
+        "month": "Sep '26",
+        "value": 1.7
+       },
+       {
+        "month": "Okt '26",
+        "value": 1.65
+       }
+      ],
+      "chartType": "line",
+      "chartLabel": "CPC (Google Ads)"
+     },
+     {
+      "id": "google_conversies",
+      "body": "Het conversievolume liep terug met 9,6%, waardoor de kosten per conversie toenamen ondanks het stabiele verkeer. We richten de focus nu op het uitsluiten van minder converterende zoektermen en landingspagina-optimalisatie om de CPA te normaliseren.",
+      "label": "Google Ads | Conversies",
+      "bullets": [
+       "Conversies: 125 → 113"
+      ],
+      "heading": "Conversies dalen naar 113 en stuwen de CPA naar €106,19 door een lagere on-site conversieratio",
+      "chartData": [
+       {
+        "month": "Sep '25",
+        "value": 129
+       },
+       {
+        "month": "Okt '25",
+        "value": 113
+       },
+       {
+        "month": "Nov '25",
+        "value": 99
+       },
+       {
+        "month": "Dec '25",
+        "value": 87
+       },
+       {
+        "month": "Jan '26",
+        "value": 82
+       },
+       {
+        "month": "Feb '26",
+        "value": 83
+       },
+       {
+        "month": "Mrt '26",
+        "value": 89
+       },
+       {
+        "month": "Apr '26",
+        "value": 104
+       },
+       {
+        "month": "Mei '26",
+        "value": 115
+       },
+       {
+        "month": "Jun '26",
+        "value": 128
+       },
+       {
+        "month": "Jul '26",
+        "value": 126
+       },
+       {
+        "month": "Aug '26",
+        "value": 126
+       },
+       {
+        "month": "Sep '26",
+        "value": 125
+       },
+       {
+        "month": "Okt '26",
+        "value": 113
+       }
+      ],
+      "chartType": "bar",
+      "chartData2": [
+       {
+        "month": "Sep '25",
+        "value": 2
+       },
+       {
+        "month": "Okt '25",
+        "value": 2
+       },
+       {
+        "month": "Nov '25",
+        "value": 1
+       },
+       {
+        "month": "Dec '25",
+        "value": 1
+       },
+       {
+        "month": "Jan '26",
+        "value": 1
+       },
+       {
+        "month": "Feb '26",
+        "value": 1
+       },
+       {
+        "month": "Mrt '26",
+        "value": 1
+       },
+       {
+        "month": "Apr '26",
+        "value": 1
+       },
+       {
+        "month": "Mei '26",
+        "value": 2
+       },
+       {
+        "month": "Jun '26",
+        "value": 2
+       },
+       {
+        "month": "Jul '26",
+        "value": 2
+       },
+       {
+        "month": "Aug '26",
+        "value": 2
+       },
+       {
+        "month": "Sep '26",
+        "value": 2
+       },
+       {
+        "month": "Okt '26",
+        "value": 2
+       }
+      ],
+      "chartLabel": "Conversies (Google Ads)",
+      "chartType2": "line",
+      "chartLabel2": "Conversieratio (Google Ads)"
+     },
+     {
+      "id": "google_omzet",
+      "body": "De omzet kwam uit op €21.950 bij constante uitgaven (€12.000), waardoor het rendement onder het eerdere niveau van 201% zakte. We scherpen de tROAS-targets direct aan om het advertentiebudget prioriteit te geven aan de best converterende productgroepen.",
+      "label": "Google Ads | Omzet & ROAS",
+      "bullets": [
+       "Omzet: €24.250,00 → €21.950,00",
+       "ROAS: 201% → 183%"
+      ],
+      "heading": "ROAS daalt naar 183% door achterblijvende conversies bij een gelijkblijvende mediainvestering",
+      "chartData": [
+       {
+        "month": "Sep '25",
+        "value": 25020
+       },
+       {
+        "month": "Okt '25",
+        "value": 22060
+       },
+       {
+        "month": "Nov '25",
+        "value": 19430
+       },
+       {
+        "month": "Dec '25",
+        "value": 17210
+       },
+       {
+        "month": "Jan '26",
+        "value": 16070
+       },
+       {
+        "month": "Feb '26",
+        "value": 15990
+       },
+       {
+        "month": "Mrt '26",
+        "value": 16970
+       },
+       {
+        "month": "Apr '26",
+        "value": 19330
+       },
+       {
+        "month": "Mei '26",
+        "value": 21450
+       },
+       {
+        "month": "Jun '26",
+        "value": 23970
+       },
+       {
+        "month": "Jul '26",
+        "value": 23870
+       },
+       {
+        "month": "Aug '26",
+        "value": 24170
+       },
+       {
+        "month": "Sep '26",
+        "value": 24250
+       },
+       {
+        "month": "Okt '26",
+        "value": 21950
+       }
+      ],
+      "chartType": "bar",
+      "chartData2": [
+       {
+        "month": "Sep '25",
+        "value": 224.39461883408072
+       },
+       {
+        "month": "Okt '25",
+        "value": 198.73873873873873
+       },
+       {
+        "month": "Nov '25",
+        "value": 175.83710407239818
+       },
+       {
+        "month": "Dec '25",
+        "value": 154.34977578475338
+       },
+       {
+        "month": "Jan '26",
+        "value": 144.77477477477478
+       },
+       {
+        "month": "Feb '26",
+        "value": 144.70588235294116
+       },
+       {
+        "month": "Mrt '26",
+        "value": 152.19730941704034
+       },
+       {
+        "month": "Apr '26",
+        "value": 161.08333333333334
+       },
+       {
+        "month": "Mei '26",
+        "value": 179.4979079497908
+       },
+       {
+        "month": "Jun '26",
+        "value": 198.92116182572613
+       },
+       {
+        "month": "Jul '26",
+        "value": 198.91666666666669
+       },
+       {
+        "month": "Aug '26",
+        "value": 202.2594142259414
+       },
+       {
+        "month": "Sep '26",
+        "value": 201.24481327800828
+       },
+       {
+        "month": "Okt '26",
+        "value": 182.91666666666666
+       }
+      ],
+      "chartLabel": "Omzet (Google Ads)",
+      "chartType2": "line",
+      "chartLabel2": "ROAS (Google Ads)"
+     }
+    ]
+   },
+   {
+    "kpiCards": [
+     {
+      "label": "Conversies",
+      "format": "number",
+      "current": 186,
+      "previous": 180,
+      "changePct": 3.3,
+      "yoyCurrent": null,
+      "yoyPrevious": null,
+      "yoyChangePct": null
+     },
+     {
+      "label": "Omzet",
+      "format": "currency",
+      "current": 24180,
+      "previous": 23400,
+      "changePct": 3.3,
+      "yoyCurrent": null,
+      "yoyPrevious": null,
+      "yoyChangePct": null
+     },
+     {
+      "label": "Kosten",
+      "format": "currency",
+      "current": 4650,
+      "previous": 4500,
+      "changePct": 3.3,
+      "yoyCurrent": null,
+      "yoyPrevious": null,
+      "yoyChangePct": null
+     },
+     {
+      "label": "ROAS",
+      "format": "percent",
+      "current": 520,
+      "previous": 520,
+      "changePct": 0,
+      "yoyCurrent": null,
+      "yoyPrevious": null,
+      "yoyChangePct": null
+     },
+     {
+      "label": "CPA",
+      "format": "currency",
+      "current": 25,
+      "previous": 25,
+      "changePct": 0,
+      "yoyCurrent": null,
+      "yoyPrevious": null,
+      "yoyChangePct": null
+     }
+    ],
+    "channelKey": "meta",
+    "channelLabel": "Meta",
+    "metricSections": [
+     {
+      "id": "meta_impressies",
+      "body": "Het zichtbare volume binnen Meta steeg aanzienlijk doordat het algoritme creatives effectiever wist uit te serveren bij de doelgroep. Hierdoor werd voor vrijwel hetzelfde budget een substantiële toename in zichtbaarheid gerealiseerd.",
+      "label": "Meta | Impressies",
+      "bullets": [
+       "Impressies: 150000 → 217000",
+       "Klikken: 1350 → 1953"
+      ],
+      "heading": "Bereik groeit met 45% naar 217.000 impressies dankzij efficiëntere veilinguitbreiding en verbeterde advertentieresonantie",
+      "chartData": [
+       {
+        "month": "Jun '26",
+        "value": 120000
+       },
+       {
+        "month": "Jul '26",
+        "value": 155000
+       },
+       {
+        "month": "Aug '26",
+        "value": 155000
+       },
+       {
+        "month": "Sep '26",
+        "value": 150000
+       },
+       {
+        "month": "Okt '26",
+        "value": 217000
+       }
+      ],
+      "chartType": "bar",
+      "chartData2": [
+       {
+        "month": "Jun '26",
+        "value": 0.8999999999999999
+       },
+       {
+        "month": "Jul '26",
+        "value": 0.8999999999999999
+       },
+       {
+        "month": "Aug '26",
+        "value": 0.8999999999999999
+       },
+       {
+        "month": "Sep '26",
+        "value": 0.8999999999999999
+       },
+       {
+        "month": "Okt '26",
+        "value": 0.8999999999999999
+       }
+      ],
+      "chartLabel": "Impressies (Meta)",
+      "chartType2": "line",
+      "chartLabel2": "CTR (Meta)"
+     },
+     {
+      "id": "meta_cpc",
+      "body": "Door de toegenomen relevantiescores kon Meta aanzienlijk goedkoper verkeer inkopen, wat resulteerde in ruim 600 extra klikken. De daling van €3,33 naar €2,38 toont aan dat de advertenties aanslaan zonder dat er op biedingen hoefde te worden geforceerd.",
+      "label": "Meta | CPC",
+      "bullets": [
+       "Kosten: €4.500,00 → €4.650,00"
+      ],
+      "heading": "Klikprijs daalt met 28% naar €2,38 door een scherpere inkoop en hogere engagement op de uitingen",
+      "chartData": [
+       {
+        "month": "Jun '26",
+        "value": 3.3333333333333335
+       },
+       {
+        "month": "Jul '26",
+        "value": 3.3333333333333335
+       },
+       {
+        "month": "Aug '26",
+        "value": 3.3333333333333335
+       },
+       {
+        "month": "Sep '26",
+        "value": 3.3333333333333335
+       },
+       {
+        "month": "Okt '26",
+        "value": 2.380952380952381
+       }
+      ],
+      "chartType": "line",
+      "chartLabel": "CPC (Meta)"
+     },
+     {
+      "id": "meta_conversies",
+      "body": "Het extra verkeer leverde een directe toename in acties op zonder dat de efficiëntie onder druk kwam te staan. De acquisitiekosten per conversie bleven exact gelijk op het doelbedrag van €25,00.",
+      "label": "Meta | Conversies",
+      "bullets": [
+       "Conversies: 180 → 186"
+      ],
+      "heading": "Conversievolume groeit naar 186 stuks met een strak behoud van de gewenste CPA op €25,00",
+      "chartData": [
+       {
+        "month": "Jun '26",
+        "value": 144
+       },
+       {
+        "month": "Jul '26",
+        "value": 186
+       },
+       {
+        "month": "Aug '26",
+        "value": 186
+       },
+       {
+        "month": "Sep '26",
+        "value": 180
+       },
+       {
+        "month": "Okt '26",
+        "value": 186
+       }
+      ],
+      "chartType": "bar",
+      "chartData2": [
+       {
+        "month": "Jun '26",
+        "value": 13.333333333333334
+       },
+       {
+        "month": "Jul '26",
+        "value": 13.333333333333334
+       },
+       {
+        "month": "Aug '26",
+        "value": 13.333333333333334
+       },
+       {
+        "month": "Sep '26",
+        "value": 13.333333333333334
+       },
+       {
+        "month": "Okt '26",
+        "value": 9.523809523809524
+       }
+      ],
+      "chartLabel": "Conversies (Meta)",
+      "chartType2": "line",
+      "chartLabel2": "Conversieratio (Meta)"
+     },
+     {
+      "id": "meta_omzet",
+      "body": "De lichte budgetverhoging naar €4.650 heeft zich direct vertaald in proportionele omzetgroei met behoud van exact hetzelfde gezonde rendement. Dit toont aan dat Meta binnen het huidige bereik een betrouwbaar en winstgevend kanaal blijft.",
+      "label": "Meta | Omzet & ROAS",
+      "bullets": [
+       "Omzet: €23.400,00 → €24.180,00",
+       "ROAS: 520% → 520%"
+      ],
+      "heading": "ROAS blijft robuust op 520% waardoor de omzet parallel met het advertentiebudget meegroeit naar €24.180",
+      "chartData": [
+       {
+        "month": "Jun '26",
+        "value": 18720
+       },
+       {
+        "month": "Jul '26",
+        "value": 24180
+       },
+       {
+        "month": "Aug '26",
+        "value": 24180
+       },
+       {
+        "month": "Sep '26",
+        "value": 23400
+       },
+       {
+        "month": "Okt '26",
+        "value": 24180
+       }
+      ],
+      "chartType": "bar",
+      "chartData2": [
+       {
+        "month": "Jun '26",
+        "value": 520
+       },
+       {
+        "month": "Jul '26",
+        "value": 520
+       },
+       {
+        "month": "Aug '26",
+        "value": 520
+       },
+       {
+        "month": "Sep '26",
+        "value": 520
+       },
+       {
+        "month": "Okt '26",
+        "value": 520
+       }
+      ],
+      "chartLabel": "Omzet (Meta)",
+      "chartType2": "line",
+      "chartLabel2": "ROAS (Meta)"
+     }
+    ]
+   },
+   {
+    "kpiCards": [
+     {
+      "label": "Conversies",
+      "format": "number",
+      "current": 105,
+      "previous": 53,
+      "changePct": 98.1,
+      "yoyCurrent": null,
+      "yoyPrevious": null,
+      "yoyChangePct": null
+     },
+     {
+      "label": "Omzet",
+      "format": "currency",
+      "current": 14880,
+      "previous": 4800,
+      "changePct": 210,
+      "yoyCurrent": null,
+      "yoyPrevious": null,
+      "yoyChangePct": null
+     },
+     {
+      "label": "Kosten",
+      "format": "currency",
+      "current": 9300,
+      "previous": 3000,
+      "changePct": 210,
+      "yoyCurrent": null,
+      "yoyPrevious": null,
+      "yoyChangePct": null
+     },
+     {
+      "label": "ROAS",
+      "format": "percent",
+      "current": 160,
+      "previous": 160,
+      "changePct": 0,
+      "yoyCurrent": null,
+      "yoyPrevious": null,
+      "yoyChangePct": null
+     },
+     {
+      "label": "CPA",
+      "format": "currency",
+      "current": 88.57142857142857,
+      "previous": 56.60377358490566,
+      "changePct": 56.5,
+      "yoyCurrent": null,
+      "yoyPrevious": null,
+      "yoyChangePct": null
+     }
+    ],
+    "channelKey": "linkedin",
+    "channelLabel": "LinkedIn",
+    "metricSections": [
+     {
+      "id": "linkedin_impressies",
+      "body": "Het verhoogde mediabudget zorgde voor een toename naar 105.400 impressies binnen het zakelijke segment. Hiermee is het bereik onder relevante beslissers in de sector aanzienlijk verstevigd.",
+      "label": "LinkedIn | Impressies",
+      "bullets": [
+       "Impressies: 72000 → 105400",
+       "Klikken: 1350 → 1922"
+      ],
+      "heading": "Zichtbaarheid stijgt met 46% door gerichte uitbreiding van de B2B-doelgroepen",
+      "chartData": [
+       {
+        "month": "Jun '26",
+        "value": 57600
+       },
+       {
+        "month": "Jul '26",
+        "value": 74400
+       },
+       {
+        "month": "Aug '26",
+        "value": 74400
+       },
+       {
+        "month": "Sep '26",
+        "value": 72000
+       },
+       {
+        "month": "Okt '26",
+        "value": 105400
+       }
+      ],
+      "chartType": "bar",
+      "chartData2": [
+       {
+        "month": "Jun '26",
+        "value": 1.875
+       },
+       {
+        "month": "Jul '26",
+        "value": 1.875
+       },
+       {
+        "month": "Aug '26",
+        "value": 1.875
+       },
+       {
+        "month": "Sep '26",
+        "value": 1.875
+       },
+       {
+        "month": "Okt '26",
+        "value": 1.8235294117647058
+       }
+      ],
+      "chartLabel": "Impressies (LinkedIn)",
+      "chartType2": "line",
+      "chartLabel2": "CTR (LinkedIn)"
+     },
+     {
+      "id": "linkedin_cpc",
+      "body": "Door de sterke budgetverhoging concurreerden we in bredere en competitievere segmenten van de LinkedIn-veiling. We sturen komende periode op doelgroepverfijning om de klikprijs weer geleidelijk te laten dalen.",
+      "label": "LinkedIn | CPC",
+      "bullets": [
+       "Kosten: €3.000,00 → €9.300,00"
+      ],
+      "heading": "Stijging van de CPC naar €4,84 weerspiegelt de scherpere veilingdruk bij het bereiken van senior beslissers",
+      "chartData": [
+       {
+        "month": "Jun '26",
+        "value": 2.2222222222222223
+       },
+       {
+        "month": "Jul '26",
+        "value": 2.2222222222222223
+       },
+       {
+        "month": "Aug '26",
+        "value": 2.2222222222222223
+       },
+       {
+        "month": "Sep '26",
+        "value": 2.2222222222222223
+       },
+       {
+        "month": "Okt '26",
+        "value": 4.838709677419355
+       }
+      ],
+      "chartType": "line",
+      "chartLabel": "CPC (LinkedIn)"
+     },
+     {
+      "id": "linkedin_conversies",
+      "body": "Het conversievolume nam met 98% toe dankzij de verhoogde campagne-inzet. De stijging van de CPA naar €88,57 is het directe gevolg van de snelle schaalfase en vormt het voornaamste optimalisatiepunt voor volgende maand.",
+      "label": "LinkedIn | Conversies",
+      "bullets": [
+       "Conversies: 53 → 105"
+      ],
+      "heading": "Conversies verdubbelen naar 105 door intensivering van de leadgeneratiecampagnes",
+      "chartData": [
+       {
+        "month": "Jun '26",
+        "value": 42
+       },
+       {
+        "month": "Jul '26",
+        "value": 55
+       },
+       {
+        "month": "Aug '26",
+        "value": 55
+       },
+       {
+        "month": "Sep '26",
+        "value": 53
+       },
+       {
+        "month": "Okt '26",
+        "value": 105
+       }
+      ],
+      "chartType": "bar",
+      "chartData2": [
+       {
+        "month": "Jun '26",
+        "value": 3.888888888888889
+       },
+       {
+        "month": "Jul '26",
+        "value": 3.942652329749104
+       },
+       {
+        "month": "Aug '26",
+        "value": 3.942652329749104
+       },
+       {
+        "month": "Sep '26",
+        "value": 3.9259259259259256
+       },
+       {
+        "month": "Okt '26",
+        "value": 5.463059313215401
+       }
+      ],
+      "chartLabel": "Conversies (LinkedIn)",
+      "chartType2": "line",
+      "chartLabel2": "Conversieratio (LinkedIn)"
+     },
+     {
+      "id": "linkedin_omzet",
+      "body": "De gegenereerde omzet hield gelijke tred met de budgetintensivering, waardoor het rendement exact stabiel bleef op 160%. Dit toont aan dat het LinkedIn-kanaal schaalbaar is zonder direct rendementsverlies.",
+      "label": "LinkedIn | Omzet & ROAS",
+      "bullets": [
+       "Omzet: €4.800,00 → €14.880,00",
+       "ROAS: 160% → 160%"
+      ],
+      "heading": "Omzet verdrievoudigt naar €14.880 met behoud van 160% ROAS dankzij constante orderkwaliteit",
+      "chartData": [
+       {
+        "month": "Jun '26",
+        "value": 3840
+       },
+       {
+        "month": "Jul '26",
+        "value": 4800
+       },
+       {
+        "month": "Aug '26",
+        "value": 5040
+       },
+       {
+        "month": "Sep '26",
+        "value": 4800
+       },
+       {
+        "month": "Okt '26",
+        "value": 14880
+       }
+      ],
+      "chartType": "bar",
+      "chartData2": [
+       {
+        "month": "Jun '26",
+        "value": 160
+       },
+       {
+        "month": "Jul '26",
+        "value": 154.83870967741936
+       },
+       {
+        "month": "Aug '26",
+        "value": 162.5806451612903
+       },
+       {
+        "month": "Sep '26",
+        "value": 160
+       },
+       {
+        "month": "Okt '26",
+        "value": 160
+       }
+      ],
+      "chartLabel": "Omzet (LinkedIn)",
+      "chartType2": "line",
+      "chartLabel2": "ROAS (LinkedIn)"
+     }
+    ]
+   },
+   {
+    "kpiCards": [
+     {
+      "label": "Conversies",
+      "format": "number",
+      "current": 70.57799999999999,
+      "previous": 73.744,
+      "changePct": -4.3,
+      "yoyCurrent": null,
+      "yoyPrevious": null,
+      "yoyChangePct": 22.9
+     },
+     {
+      "label": "Omzet",
+      "format": "currency",
+      "current": 12729.859999999999,
+      "previous": 13244.480000000001,
+      "changePct": -3.9,
+      "yoyCurrent": null,
+      "yoyPrevious": null,
+      "yoyChangePct": 23.8
+     },
+     {
+      "label": "Kosten",
+      "format": "currency",
+      "current": 1023,
+      "previous": 990,
+      "changePct": 3.3,
+      "yoyCurrent": null,
+      "yoyPrevious": null,
+      "yoyChangePct": 40.9
+     },
+     {
+      "label": "ROAS",
+      "format": "percent",
+      "current": 1244.3655913978494,
+      "previous": 1337.8262626262626,
+      "changePct": -7,
+      "yoyCurrent": null,
+      "yoyPrevious": null,
+      "yoyChangePct": null
+     },
+     {
+      "label": "CPA",
+      "format": "currency",
+      "current": 14.494601717249003,
+      "previous": 13.424821002386635,
+      "changePct": 8,
+      "yoyCurrent": null,
+      "yoyPrevious": null,
+      "yoyChangePct": null
+     }
+    ],
+    "channelKey": "microsoft",
+    "channelLabel": "Microsoft Ads",
+    "metricSections": [
+     {
+      "id": "microsoft_impressies",
+      "body": "Het vertoningsvolume steeg met ruim 3% doordat de campagnes consistenter uitleverden binnen het Microsoft Netwerk. De doorklikratio bleef met 4,35% exact gelijk aan vorige maand, wat de aanhoudende relevantie van de advertenties bevestigt.",
+      "label": "Microsoft Ads | Impressies",
+      "bullets": [
+       "Impressies: 18600 → 19220",
+       "Klikken: 810 → 837"
+      ],
+      "heading": "Bereik groeit naar 19.220 vertoningen door stabiele zichtbaarheid op relevante zoekopdrachten",
+      "chartData": [
+       {
+        "month": "Okt '25",
+        "value": 13640
+       },
+       {
+        "month": "Nov '25",
+        "value": 18600
+       },
+       {
+        "month": "Dec '25",
+        "value": 19220
+       },
+       {
+        "month": "Jan '26",
+        "value": 19220
+       },
+       {
+        "month": "Feb '26",
+        "value": 17360
+       },
+       {
+        "month": "Mrt '26",
+        "value": 19220
+       },
+       {
+        "month": "Apr '26",
+        "value": 18600
+       },
+       {
+        "month": "Mei '26",
+        "value": 20584
+       },
+       {
+        "month": "Jun '26",
+        "value": 19920
+       },
+       {
+        "month": "Jul '26",
+        "value": 19220
+       },
+       {
+        "month": "Aug '26",
+        "value": 19220
+       },
+       {
+        "month": "Sep '26",
+        "value": 18600
+       },
+       {
+        "month": "Okt '26",
+        "value": 19220
+       }
+      ],
+      "chartType": "bar",
+      "chartData2": [
+       {
+        "month": "Okt '25",
+        "value": 4.354838709677419
+       },
+       {
+        "month": "Nov '25",
+        "value": 4.354838709677419
+       },
+       {
+        "month": "Dec '25",
+        "value": 4.354838709677419
+       },
+       {
+        "month": "Jan '26",
+        "value": 4.354838709677419
+       },
+       {
+        "month": "Feb '26",
+        "value": 4.354838709677419
+       },
+       {
+        "month": "Mrt '26",
+        "value": 4.354838709677419
+       },
+       {
+        "month": "Apr '26",
+        "value": 4.354838709677419
+       },
+       {
+        "month": "Mei '26",
+        "value": 4.367469879518072
+       },
+       {
+        "month": "Jun '26",
+        "value": 4.367469879518072
+       },
+       {
+        "month": "Jul '26",
+        "value": 4.354838709677419
+       },
+       {
+        "month": "Aug '26",
+        "value": 4.354838709677419
+       },
+       {
+        "month": "Sep '26",
+        "value": 4.354838709677419
+       },
+       {
+        "month": "Okt '26",
+        "value": 4.354838709677419
+       }
+      ],
+      "chartLabel": "Impressies (Microsoft Ads)",
+      "chartType2": "line",
+      "chartLabel2": "CTR (Microsoft Ads)"
+     },
+     {
+      "id": "microsoft_cpc",
+      "body": "De gemiddelde CPC bleef met €1,22 volledig stabiel, waardoor de budgetstijging van 3,3% zich direct vertaalde in een evenredige volumegroei naar 837 klikken. Hiermee blijft het kanaal zeer kostenefficiënt verkeer inkopen ten opzichte van andere kanalen.",
+      "label": "Microsoft Ads | CPC",
+      "bullets": [
+       "Kosten: €990,00 → €1.023,00"
+      ],
+      "heading": "Klikprijs stabiliseert op €1,22 dankzij beheerste biedingen ondanks een lichte budgetverhoging",
+      "chartData": [
+       {
+        "month": "Okt '25",
+        "value": 1.2222222222222223
+       },
+       {
+        "month": "Nov '25",
+        "value": 1.2222222222222223
+       },
+       {
+        "month": "Dec '25",
+        "value": 1.2222222222222223
+       },
+       {
+        "month": "Jan '26",
+        "value": 1.2222222222222223
+       },
+       {
+        "month": "Feb '26",
+        "value": 1.2222222222222223
+       },
+       {
+        "month": "Mrt '26",
+        "value": 1.2222222222222223
+       },
+       {
+        "month": "Apr '26",
+        "value": 1.2222222222222223
+       },
+       {
+        "month": "Mei '26",
+        "value": 1.1379310344827587
+       },
+       {
+        "month": "Jun '26",
+        "value": 1.1379310344827587
+       },
+       {
+        "month": "Jul '26",
+        "value": 1.2222222222222223
+       },
+       {
+        "month": "Aug '26",
+        "value": 1.2222222222222223
+       },
+       {
+        "month": "Sep '26",
+        "value": 1.2222222222222223
+       },
+       {
+        "month": "Okt '26",
+        "value": 1.2222222222222223
+       }
+      ],
+      "chartType": "line",
+      "chartLabel": "CPC (Microsoft Ads)"
+     },
+     {
+      "id": "microsoft_conversies",
+      "body": "Het conversievolume bleef met bijna 71 conversies solide, al zorgde een fractie lagere conversieratio voor een stijging in de acquisitiekosten van €13,42 naar €14,49. De zoektermen worden scherper gefilterd om de conversiekosten de komende periode weer omlaag te bewegen.",
+      "label": "Microsoft Ads | Conversies",
+      "bullets": [
+       "Conversies: 73.744 → 70.57799999999999"
+      ],
+      "heading": "CPA stijgt naar €14,49 door een marginale daling in conversieratio naar 71 conversies",
+      "chartData": [
+       {
+        "month": "Okt '25",
+        "value": 57.419999999999995
+       },
+       {
+        "month": "Nov '25",
+        "value": 78.3
+       },
+       {
+        "month": "Dec '25",
+        "value": 80.91
+       },
+       {
+        "month": "Jan '26",
+        "value": 80.91
+       },
+       {
+        "month": "Feb '26",
+        "value": 73.08
+       },
+       {
+        "month": "Mrt '26",
+        "value": 80.91
+       },
+       {
+        "month": "Apr '26",
+        "value": 78.3
+       },
+       {
+        "month": "Mei '26",
+        "value": 85.87
+       },
+       {
+        "month": "Jun '26",
+        "value": 83.10000000000001
+       },
+       {
+        "month": "Jul '26",
+        "value": 80.91
+       },
+       {
+        "month": "Aug '26",
+        "value": 80.58500000000001
+       },
+       {
+        "month": "Sep '26",
+        "value": 73.744
+       },
+       {
+        "month": "Okt '26",
+        "value": 70.57799999999999
+       }
+      ],
+      "chartType": "bar",
+      "chartData2": [
+       {
+        "month": "Okt '25",
+        "value": 9.666666666666664
+       },
+       {
+        "month": "Nov '25",
+        "value": 9.666666666666666
+       },
+       {
+        "month": "Dec '25",
+        "value": 9.666666666666666
+       },
+       {
+        "month": "Jan '26",
+        "value": 9.666666666666666
+       },
+       {
+        "month": "Feb '26",
+        "value": 9.666666666666666
+       },
+       {
+        "month": "Mrt '26",
+        "value": 9.666666666666666
+       },
+       {
+        "month": "Apr '26",
+        "value": 9.666666666666666
+       },
+       {
+        "month": "Mei '26",
+        "value": 9.551724137931036
+       },
+       {
+        "month": "Jun '26",
+        "value": 9.551724137931036
+       },
+       {
+        "month": "Jul '26",
+        "value": 9.666666666666666
+       },
+       {
+        "month": "Aug '26",
+        "value": 9.62783751493429
+       },
+       {
+        "month": "Sep '26",
+        "value": 9.104197530864196
+       },
+       {
+        "month": "Okt '26",
+        "value": 8.432258064516128
+       }
+      ],
+      "chartLabel": "Conversies (Microsoft Ads)",
+      "chartType2": "line",
+      "chartLabel2": "Conversieratio (Microsoft Ads)"
+     },
+     {
+      "id": "microsoft_omzet",
+      "body": "Hoewel de omzet met 3,9% afnam tot €12.729,86, blijft het rendement met een ROAS van 1244% ver boven de gestelde doelstellingen. Microsoft Ads bevestigt daarmee zijn positie als een winstgevend en stabiel kanaal binnen de totale advertentiemix.",
+      "label": "Microsoft Ads | Omzet & ROAS",
+      "bullets": [
+       "Omzet: €13.244,48 → €12.729,86",
+       "ROAS: 1338% → 1244%"
+      ],
+      "heading": "ROAS blijft met 1244% op een uitstekend niveau ondanks een lichte omzetcorrectie naar €12.730",
+      "chartData": [
+       {
+        "month": "Okt '25",
+        "value": 10280.599999999999
+       },
+       {
+        "month": "Nov '25",
+        "value": 14018.999999999993
+       },
+       {
+        "month": "Dec '25",
+        "value": 14486.299999999992
+       },
+       {
+        "month": "Jan '26",
+        "value": 14486.299999999992
+       },
+       {
+        "month": "Feb '26",
+        "value": 13084.399999999994
+       },
+       {
+        "month": "Mrt '26",
+        "value": 14486.299999999992
+       },
+       {
+        "month": "Apr '26",
+        "value": 14018.999999999993
+       },
+       {
+        "month": "Mei '26",
+        "value": 15329.5
+       },
+       {
+        "month": "Jun '26",
+        "value": 14835
+       },
+       {
+        "month": "Jul '26",
+        "value": 14486.299999999992
+       },
+       {
+        "month": "Aug '26",
+        "value": 14431.050000000001
+       },
+       {
+        "month": "Sep '26",
+        "value": 13244.480000000001
+       },
+       {
+        "month": "Okt '26",
+        "value": 12729.859999999999
+       }
+      ],
+      "chartType": "bar",
+      "chartData2": [
+       {
+        "month": "Okt '25",
+        "value": 1416.0606060606058
+       },
+       {
+        "month": "Nov '25",
+        "value": 1416.0606060606053
+       },
+       {
+        "month": "Dec '25",
+        "value": 1416.0606060606053
+       },
+       {
+        "month": "Jan '26",
+        "value": 1416.0606060606053
+       },
+       {
+        "month": "Feb '26",
+        "value": 1416.0606060606056
+       },
+       {
+        "month": "Mrt '26",
+        "value": 1416.0606060606053
+       },
+       {
+        "month": "Apr '26",
+        "value": 1416.0606060606053
+       },
+       {
+        "month": "Mei '26",
+        "value": 1498.4848484848485
+       },
+       {
+        "month": "Jun '26",
+        "value": 1498.4848484848485
+       },
+       {
+        "month": "Jul '26",
+        "value": 1416.0606060606053
+       },
+       {
+        "month": "Aug '26",
+        "value": 1410.659824046921
+       },
+       {
+        "month": "Sep '26",
+        "value": 1337.8262626262626
+       },
+       {
+        "month": "Okt '26",
+        "value": 1244.3655913978494
+       }
+      ],
+      "chartLabel": "Omzet (Microsoft Ads)",
+      "chartType2": "line",
+      "chartLabel2": "ROAS (Microsoft Ads)"
+     }
+    ]
+   }
+  ]
+ }
+}

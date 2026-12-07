@@ -11,11 +11,18 @@ import {
 import { GESTART_DOOR_HANDMATIG } from "@/lib/progress/gestart-door";
 import { logger } from "@/lib/logger";
 import { vereisKlantToegangVoorRij } from "@/lib/auth/klanttoegang";
+import { leesRapportOpbouw } from "@/lib/client-reports/rapport-indeling";
+import { today } from "@/lib/reporting-date";
 
 /**
  * GET /api/client-reports/pdf?report_id=xxx&client_name=yyy
  *
  * Generates PDF for a saved client report, saves to Rapportages folder.
+ *
+ * Fase 6 (dashboard-indelingen): de secties volgen de geldende indeling van de klant, zonder sessie
+ * gelezen (lib/client-reports/rapport-indeling.ts). Is die niet te lezen, dan een 503 en geen PDF:
+ * anders kon een storing pagina's tonen die het bureau "niet voor klant" zette. Wat er gekozen is,
+ * staat in generation_jobs.metadata.indeling.
  */
 export async function GET(request: NextRequest) {
   const supabase = getSupabase();
@@ -83,22 +90,42 @@ export async function GET(request: NextRequest) {
     // The sections column contains the full ReportData structure
     const rd = report.sections as Record<string, unknown>;
 
+    // De secties één keer afleiden: de opbouw leest ze, de renderer tekent ze.
+    const rapportInhoud = {
+      kpiCards: (rd.kpiCards as ReportPdfProps["kpiCards"]) ?? [],
+      metricSections: (rd.metricSections as ReportPdfProps["metricSections"]) ?? [],
+      countrySections: rd.countrySections as ReportPdfProps["countrySections"],
+      channelSections: rd.channelSections as ReportPdfProps["channelSections"],
+    };
+    const indeling = await leesRapportOpbouw(supabase, clientId, rapportInhoud, today());
+    if (!indeling.ok) {
+      logger.warn("[client-reports/pdf] indeling niet te lezen, geen PDF", { clientId, fout: indeling.fout });
+      await markProgressFailed(supabase, { jobId, errorMessage: `Indeling niet te lezen: ${indeling.fout}` });
+      return Response.json(
+        { error: `De rapportindeling van deze klant is nu niet te lezen (${indeling.fout}). Probeer het over een minuut opnieuw.` },
+        { status: 503 },
+      );
+    }
+    const { opbouw, verslag, bureauLogoUrl } = indeling;
+
     const pdfProps: ReportPdfProps = {
       clientName,
       title: (rd.title as string) ?? report.title as string,
       reportMonth: monthLabel,
       reportYear,
       generatedAt: report.created_at as string,
-      kpiCards: (rd.kpiCards as ReportPdfProps["kpiCards"]) ?? [],
-      metricSections: (rd.metricSections as ReportPdfProps["metricSections"]) ?? [],
+      kpiCards: rapportInhoud.kpiCards,
+      metricSections: rapportInhoud.metricSections,
       actionSection: (rd.actionSection as ReportPdfProps["actionSection"]) ?? { heading: "", body: "" },
       planningSection: (rd.planningSection as ReportPdfProps["planningSection"]) ?? { heading: "", body: "" },
       summaryHeadline: rd.summaryHeadline as string | undefined,
       summarySubtitle: rd.summarySubtitle as string | undefined,
-      countrySections: rd.countrySections as ReportPdfProps["countrySections"],
-      channelSections: rd.channelSections as ReportPdfProps["channelSections"],
-      brandLogoUrl,
+      countrySections: rapportInhoud.countrySections,
+      channelSections: rapportInhoud.channelSections,
+      // White label: het logo van het bureau in plaats van het merklogo (rapport-indeling.ts).
+      brandLogoUrl: bureauLogoUrl ?? brandLogoUrl,
       clientLogoUrl,
+      opbouw,
     };
 
     await updateProgressPhase(supabase, {
@@ -131,7 +158,7 @@ export async function GET(request: NextRequest) {
       await markProgressCompleted(supabase, {
         jobId,
         message: "Rapport PDF gereed (niet blijvend opgeslagen: upload mislukt).",
-        metadata: { report_id: reportId, storage_error: uploadError.message },
+        metadata: { report_id: reportId, storage_error: uploadError.message, indeling: verslag },
       });
       return new Response(new Uint8Array(pdfBuffer), {
         headers: {
@@ -166,7 +193,7 @@ export async function GET(request: NextRequest) {
     await markProgressCompleted(supabase, {
       jobId,
       message: "Rapport PDF gereed.",
-      metadata: { storage_path: storagePath, report_id: reportId },
+      metadata: { storage_path: storagePath, report_id: reportId, indeling: verslag },
     });
 
     return new Response(new Uint8Array(pdfBuffer), {
