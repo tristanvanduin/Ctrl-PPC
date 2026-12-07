@@ -6,7 +6,7 @@
 // Een renderfout in een onderdeel haalde de hele klantpagina onderuit terwijl tsc, 410 tests en de
 // build groen stonden. De twee browserscripts die er waren (meet-overzicht, check-kaartoverloop)
 // bezochten alleen het Overzicht en luisterden niet naar pageerror of mislukte antwoorden. Deze
-// proef bezoekt Vandaag, Portfolio, Klanten, en per klant elk tabblad in de vertrouwde en de nieuwe
+// proef bezoekt Vandaag, God View (demo), Portfolio, Klanten, en per klant elk tabblad in de vertrouwde en de nieuwe
 // weergave en elk kanaal, en faalt op:
 //   - een pageerror (een fout die niemand ving);
 //   - een consolefout (console.error, ook een fout die een error-grens ving en logde);
@@ -140,13 +140,15 @@ async function beoordeel(p, verzamel, { kerncijfer, eist = null }) {
 function schermen() {
   const klant = (weergave, extra = "") => `${BASIS}/client/${KLANT}?demo=1&weergave=${weergave}${extra}`;
   const uit = [
-    // Vandaag zonder sessie en met ?demo=1 is de God View-demo (app/(app)/vandaag/page.tsx), NIET de
-    // triagecockpit (TodayFeed). Het blok "Voorstellen die wachten, per klant" staat alleen in de
-    // cockpit, en die krijgt alleen een ingelogde bureaugebruiker met klanten: deze proef logt niet in
-    // en kan het blok dus niet zien. Een eis op [data-wachtend-per-klant] faalde hier daarom altijd
-    // (gemeten 7 december 2026). Het blok is gedekt door lib/overzicht/__wachtende_voorstellen_test.ts,
-    // niet in de browser.
-    ["vandaag", `${BASIS}/vandaag?demo=1`, [], true],
+    // Vandaag is sinds 7 december 2026 voor IEDEREEN de triagecockpit (TodayFeed), ook zonder sessie
+    // met ?demo=1 (besluit eigenaar: "God view mag nooit de standaard zijn", app/(app)/vandaag/page.tsx).
+    // Daarvoor was dit adres de God View-demo en kon deze proef het blok "Voorstellen die wachten, per
+    // klant" niet zien. Nu wel: in demomodus is demo-greentech zichtbaar en leest de hook
+    // (lib/feed/use-today-feed.ts) zijn wachtende voorstellen, dus het blok hoort er te staan.
+    ["vandaag", `${BASIS}/vandaag?demo=1`, [], true, "[data-wachtend-per-klant]"],
+    // God View op zijn eigen route: zonder sessie met ?demo=1 de demo (GodViewDemo, statische data uit
+    // lib/demo/god-view-demo.ts; app/(app)/god-view/page.tsx).
+    ["god-view demo", `${BASIS}/god-view?demo=1`, [], true],
     ["portfolio", `${BASIS}/portfolio?demo=1`, [], true],
     ["klanten", `${BASIS}/clients?demo=1`, [], false],
   ];

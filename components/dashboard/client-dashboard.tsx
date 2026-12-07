@@ -1622,8 +1622,8 @@ function GodViewTab({ clientId }: { clientId: string }) {
   if (!demoModus) {
     return (
       <p className="rounded-lg border border-border bg-gray-50/70 px-3 py-2 text-body text-muted-foreground">
-        God View is platform-/bureaubreed en hoort normaal op Vandaag, niet op een klantpagina — hier
-        alleen zichtbaar in demo-modus.
+        God View is platform-/bureaubreed en staat op een eigen pagina (God View in de zijbalk, voor wie
+        er toegang toe heeft), niet op een klantpagina — hier alleen zichtbaar in demo-modus.
       </p>
     );
   }
@@ -1632,7 +1632,7 @@ function GodViewTab({ clientId }: { clientId: string }) {
       eerste
       icoon={<Crown className="w-4.5 h-4.5 text-brand-blue-ink" />}
       titel="Cross-account & God View (demo)"
-      bijschrift="Platform-/bureaubreed voorbeeld — hoort normaal op Vandaag, hier alleen zichtbaar in demo-modus"
+      bijschrift="Platform-/bureaubreed voorbeeld — hoort op de God View-pagina, hier alleen zichtbaar in demo-modus"
     >
       <GodViewDemo />
     </Sectie>

@@ -59,7 +59,11 @@ const eur = (v: number): string => new Intl.NumberFormat("nl-NL", { style: "curr
 // tonen op een "wat vraagt vandaag aandacht"-triagescherm.
 const BAND_PAGE_SIZE = 15;
 
-export function TodayFeed() {
+// toonGodViewTeaser: alleen voor wie GEEN toegang tot God View heeft (de server beslist het,
+// app/(app)/vandaag/page.tsx met lib/auth/god-view-toegang.ts). Sinds het besluit van 7 december
+// 2026 ziet iedereen deze cockpit, ook de platformbeheerder en de performance_marketeer; die vinden
+// God View in de zijbalk en krijgen hier geen upsell voor iets wat ze al hebben.
+export function TodayFeed({ toonGodViewTeaser = false }: { toonGodViewTeaser?: boolean }) {
   const feed = useTodayFeed();
   const [owner, setOwner] = useState<OwnerFilter>("team");
   const [channel, setChannel] = useState<ChannelFilter>("all");
@@ -220,10 +224,11 @@ export function TodayFeed() {
             </section>
           )}
 
-          {/* Feedback: "tease god mode" voor bureaus zonder platformtoegang -- TodayFeed is precies
-              die doelgroep (zie app/(app)/vandaag/page.tsx: God Mode en Agency God View takken eerder
-              af). Onderaan, na de echte content, niet ervoor. */}
-          {!feed.demoMode && <GodViewTeaser />}
+          {/* Feedback: "tease god mode" voor bureaus zonder platformtoegang. Sinds 7 december 2026
+              ziet iedereen deze cockpit (God View staat op /god-view); de teaser is de upsell en
+              komt dus alleen bij wie geen toegang heeft (toonGodViewTeaser, door de server gezet).
+              Onderaan, na de echte content, niet ervoor. */}
+          {toonGodViewTeaser && !feed.demoMode && <GodViewTeaser />}
         </div>
 
         {/* Rechterkolom */}

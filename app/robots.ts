@@ -14,6 +14,7 @@ export default function robots(): MetadataRoute.Robots {
         "/login",
         "/auth/",
         "/vandaag",
+        "/god-view",
         "/portfolio",
         "/client/",
         "/clients",

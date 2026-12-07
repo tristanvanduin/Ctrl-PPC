@@ -98,11 +98,13 @@ async function main(): Promise<void> {
     const hook = readFileSync(join(import.meta.dirname, "../feed/use-today-feed.ts"), "utf8");
     check("de hook zet het blok in demo-modus niet meer op null", !/wachtendRes\.error \|\| demoMode/.test(hook) && /wachtendVoorVandaag\(rijen, \{ demo: demoMode/.test(hook));
     const rook = readFileSync(join(import.meta.dirname, "../../scripts/rookproef.mjs"), "utf8");
-    // De rookproef logt niet in, en /vandaag?demo=1 zonder sessie is de God View-demo: het blok is daar
-    // niet te zien. Hij eist het dus niet, en zegt waarom (anders faalde hij altijd).
-    check("de rookproef eist het blok niet waar hij het niet kan zien, en zegt waarom", !/\["vandaag",[^\n]*data-wachtend-per-klant/.test(rook) && /God View-demo/.test(rook));
+    // Sinds 7 december 2026 (besluit eigenaar: "God view mag nooit de standaard zijn") is /vandaag?demo=1
+    // zonder sessie de cockpit in demomodus, niet meer de God View-demo. De rookproef logt niet in en
+    // kan het blok dus nu wel zien: hij eist het daar.
+    check("de rookproef eist het blok op /vandaag?demo=1", /\["vandaag", `\$\{BASIS\}\/vandaag\?demo=1`, \[\], true, "\[data-wachtend-per-klant\]"\]/.test(rook));
     const pagina = readFileSync(join(import.meta.dirname, "../../app/(app)/vandaag/page.tsx"), "utf8");
-    check("... en dat klopt nog: zonder sessie met ?demo=1 is Vandaag de God View-demo", /if \(!user && \(await searchParams\)\.demo === "1"\) return <GodViewDemo \/>/.test(pagina));
+    check("... en dat klopt nog: Vandaag rendert altijd de cockpit, ook zonder sessie met ?demo=1",
+      /return <TodayFeed[ />]/.test(pagina) && !/GodViewDemo|GodMode|AgencyGodView|searchParams/.test(pagina));
   }
 
   console.log("Randen");

@@ -1,13 +1,13 @@
 // Statische, deterministische demo-data voor God Mode (platform-breed) en de portfolio-synthese
 // (cross-account binnen één bureau). Beide vereisen normaal een echte, ingelogde sessie met
-// platform-brede resp. performance_marketeer-scope (lib/auth/server.ts, app/(app)/vandaag/page.tsx)
+// platform-brede resp. performance_marketeer-scope (lib/auth/server.ts, app/(app)/god-view/page.tsx)
 // -- ?demo=1 alleen kan die sessie niet vervangen, want die routes lezen echte Supabase-auth-
 // cookies, geen queryparameter. Zonder deze mock zou "God View + cross-account in demo modus"
 // dus altijd een 403 blijven geven, ongeacht ?demo=1.
 //
 // Bewust GEEN echte database-call en GEEN echte LLM-aanroep: dit bestand is puur gepresenteerd
-// aan wie geen sessie heeft (VandaagPage's demo-tak rendert dit alleen als er ook echt geen
-// ingelogde gebruiker is, zie de kop van app/(app)/vandaag/page.tsx) -- veilig, kosteloos, en
+// aan wie geen sessie heeft (GodViewPage's demo-tak rendert dit alleen als er ook echt geen
+// ingelogde gebruiker is, zie de kop van app/(app)/god-view/page.tsx) -- veilig, kosteloos, en
 // nooit een echte klantnaam of echt cijfer.
 
 import type { GodModeRow } from "@/app/api/platform/god-mode/route";
