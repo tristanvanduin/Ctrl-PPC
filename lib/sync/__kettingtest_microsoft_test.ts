@@ -6,6 +6,7 @@
 // De gevallen (overzicht over de vier kanalen: docs/kettingtest.md):
 //   X-a        alle rapporten Success zonder download-url, terwijl er account-dagen in het venster staan
 //   X-a2       idem, geen dagen in het venster (legitiem leeg; regressie)
+//   X-a3       opnieuw gekoppeld aan een ander account dat nog leeg is; het oude account had rijen
 //   X-backfill een maandstuk van de backfill met bestaande dagen geeft een leeg rapport
 //   X-b1       refresh geweigerd (400 invalid_grant): token_probleem, expired (regressie)
 //   X-b2       token dood op de hele host: elke bingads-aanroep 401 (de v13-foutvorm met Errors[])
@@ -162,6 +163,15 @@ async function main() {
     zaaiDagen(sb, "k1", "555", dagen(60, 62));
     const u = await draaiMicrosoftSync(sb as never, "k1", "daily");
     check("X-a2: completed, last_sync_at nieuw", u.soort === "klaar" && u.ok && conn(sb, "k1").last_sync_at !== OUDE_SYNC, gefaald(u));
+  });
+
+  // ── X-a3: ander account gekoppeld, het nieuwe is nog leeg ───────────────────
+  await scenario("X-a3", microsoft(), async () => {
+    const sb = nieuweSb();
+    koppel(sb, "k1", "556");
+    zaaiDagen(sb, "k1", "555", dagen(3, 7));
+    const u = await draaiMicrosoftSync(sb as never, "k1", "daily");
+    check("X-a3: completed, last_sync_at nieuw (de rijen van het oude account tellen niet)", u.soort === "klaar" && u.ok && conn(sb, "k1").last_sync_at !== OUDE_SYNC, gefaald(u));
   });
 
   // ── X-backfill ──────────────────────────────────────────────────────────────

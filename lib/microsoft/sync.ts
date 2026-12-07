@@ -105,7 +105,7 @@ export async function syncMicrosoftDagen(ctx: MicrosoftSyncContext, since: strin
     // Leeg (Success zonder download-url) terwijl er in dit venster al account-dagen staan: niet als
     // geslaagd tellen (lib/sync/leeg-antwoord.ts). Alleen het accountrapport; ook in de backfill.
     if (spec.bron === "account" && rijen.length === 0) {
-      const leeg = await leegTerwijlDataBestond(ctx.supabase, { tabel: spec.tabel, clientId: ctx.clientId, kolom: "date", vanaf: since, tot: until, bron: "Microsoft (account)" });
+      const leeg = await leegTerwijlDataBestond(ctx.supabase, { tabel: spec.tabel, clientId: ctx.clientId, kolom: "date", vanaf: since, tot: until, bron: "Microsoft (account)", account: { kolom: "entity_id", waarde: ctx.cfg.accountId } });
       if (leeg) { uitkomsten[spec.bron] = { rows: 0, success: false, error: leeg }; continue; }
     }
     const dbRijen = rijen

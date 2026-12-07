@@ -107,6 +107,17 @@ async function main() {
   check("token_ref zonder waarde in de kluis telt niet",
     (await credentialsVoorBureau(nepDb(leegInDeKluis) as never, BUREAU_A))?.bron === "omgeving");
 
+  // Een KAPOTTE koppeling valt niet terug op de omgeving (review kettingtest, december 2026): het
+  // bureau heeft een eigen MCC, en via dat van het platform praten is erger dan een mislukte call.
+  // Zo bleef ook de melding "opnieuw koppelen" staan; met de terugval verdween hij na één nacht.
+  for (const st of ["verlopen", "fout"]) {
+    const kapot = [{ ...GEKOPPELD[0], status: st }];
+    const uit = await credentialsVoorBureau(nepDb(kapot) as never, BUREAU_A);
+    check(`een koppeling op '${st}' geeft null, ook met een omgevingstoken (geen stille terugval)`, uit === null, JSON.stringify(uit?.bron));
+  }
+  check("een ander bureau zonder rij valt nog steeds terug",
+    (await credentialsVoorBureau(nepDb([{ ...GEKOPPELD[0], status: "verlopen" }]) as never, BUREAU_B))?.bron === "omgeving");
+
   console.log("\nHet product-deel is een harde voorwaarde");
   zetOmgeving({ GOOGLE_ADS_DEVELOPER_TOKEN: undefined });
   check("zonder developer token: null, ook mét een gekoppeld bureau",

@@ -119,29 +119,97 @@ async function main() {
     "bureau-lid": () => /agencyIds\.includes\(/,
   };
   const DATA = [/\.from\(/, /syncClient\(/, /draai(Meta|Linkedin|Microsoft)Sync\(/, /klantVanId\(/, /credentialsVoorBureau\(/, /kanaalAccounts\(/, /koppelKanaal\(/, /ontkoppelKanaal\(/, /leesKanaalKoppelingen\(/, /verbreekKoppeling|ontkoppel\(/, /exchange\w*AuthCode\(/, /syncMerchantProductSnapshots\(/];
+  // Het slot alleen AANROEPEN is niet genoeg: de weigering moet ook terugkomen. Een handler met
+  // `await vereisKlantToegangUitBody(...)` zonder `if (toegang) return toegang` liet anders iedereen
+  // door en bleef hier groen (review kettingtest). Twee vormen: het resultaat in een const met
+  // daarna `if (x[ instanceof Response]) return ...` of `{ ... return ... }`, of het slot in de
+  // voorwaarde van een if met een return in de tak.
+  const takHeeftReturn = (naIf: string): boolean => {
+    const m = naIf.match(/^\s*(return\b|\{)/);
+    if (!m) return false;
+    if (m[1] === "return") return true;
+    const blok = naIf.slice(m[0].length);
+    const eind = blok.search(/\n\s*\}\s*(\n|$)/);
+    return /\breturn\b/.test(eind < 0 ? blok : blok.slice(0, eind));
+  };
+  const weigertMetReturn = (handler: string, slot: number): boolean => {
+    const regelStart = handler.lastIndexOf("\n", slot) + 1;
+    const regelEind = handler.indexOf("\n", slot);
+    const regel = handler.slice(regelStart, regelEind < 0 ? undefined : regelEind);
+    const toewijzing = regel.match(/^\s*const (\w+) = await /);
+    if (toewijzing) {
+      const rest = regelEind < 0 ? "" : handler.slice(regelEind + 1);
+      const m = rest.match(new RegExp(`^\\s*if \\(${toewijzing[1]}( instanceof Response)?\\)`));
+      return !!m && takHeeftReturn(rest.slice(m[0].length));
+    }
+    const voorwaarde = regel.match(/^\s*if \(.*\)(?=\s*(return\b|\{)\s*)/);
+    return !!voorwaarde && takHeeftReturn(handler.slice(regelStart + voorwaarde[0].length));
+  };
+  const handlerVan = (tekst: string, methode: string): string | null => {
+    const start = tekst.search(new RegExp(`export async function ${methode}\\b`));
+    if (start < 0) return null;
+    const rest = tekst.slice(start + 10);
+    const volgende = rest.search(/\nexport async function /);
+    return tekst.slice(start, volgende < 0 ? undefined : start + 10 + volgende);
+  };
   const gezien = new Set<string>();
   for (const r of RIJEN) {
     if (!r.bestand || !r.route) continue;
     const sleutel = `${r.bestand}|${r.methode}`;
     if (gezien.has(sleutel)) continue;
     gezien.add(sleutel);
-    const tekst = bron(r.bestand);
-    const start = tekst.search(new RegExp(`export async function ${r.methode}\\b`));
-    if (start < 0) { check(`N-statisch ${r.bestand} heeft een ${r.methode}-handler`, false); continue; }
-    const rest = tekst.slice(start + 10);
-    const volgende = rest.search(/\nexport async function /);
-    const handler = tekst.slice(start, volgende < 0 ? undefined : start + 10 + volgende);
+    const handler = handlerVan(bron(r.bestand), r.methode);
+    if (handler === null) { check(`N-statisch ${r.bestand} heeft een ${r.methode}-handler`, false); continue; }
     const slot = handler.search(SLOT[r.route](r.methode));
     const eersteData = Math.min(...DATA.map((p) => { const i = handler.search(p); return i < 0 ? Infinity : i; }));
     check(`N-statisch ${r.methode} ${r.bestand}: slot ${r.route}`, slot >= 0, "slot niet gevonden");
     check(`N-statisch ${r.methode} ${r.bestand}: slot vóór de eerste data-aanroep`, slot >= 0 && slot < eersteData, `slot ${slot}, data ${eersteData}`);
+    check(`N-statisch ${r.methode} ${r.bestand}: de weigering van het slot wordt teruggegeven`, slot >= 0 && weigertMetReturn(handler, slot));
   }
-  // Alleen de middleware: met reden.
-  const ALLEEN_MIDDLEWARE: Record<string, string> = {
-    "app/api/connections/route.ts": "leest alleen de bureaukoppelingen van de eigen bureaus; connection:manage staat in de middleware (API_RULES)",
-    "app/api/health/client/route.ts": "alleen lezen; system:ops staat in de middleware (API_RULES)",
+  // Zelftest: de controle hierboven keurt een slot zonder return af. Anders zei hij niets.
+  const syncPost = handlerVan(bron("app/api/sync/route.ts"), "POST") ?? "";
+  const slotSync = (h: string) => h.search(SLOT["sync:run"]("POST"));
+  check("N-statisch-zelftest: de echte sync-route geeft de weigering terug", weigertMetReturn(syncPost, slotSync(syncPost)));
+  for (const [naam, kapot] of [
+    ["zonder if", syncPost.replace("  if (toegang) return toegang;\n", "")],
+    ["if zonder return", syncPost.replace("if (toegang) return toegang;", "if (toegang) console.warn(toegang);")],
+    ["blok zonder return", syncPost.replace("if (toegang) return toegang;", "if (toegang) {\n    console.warn(toegang);\n  }")],
+  ] as const) {
+    check(`N-statisch-zelftest: een slot ${naam} wordt afgekeurd`, kapot !== syncPost && !weigertMetReturn(kapot, slotSync(kapot)));
+  }
+  const startGet = handlerVan(bron("app/api/oauth/[provider]/start/route.ts"), "GET") ?? "";
+  const startKapot = startGet.replace(/return settingsErrorRedirect\(origin, `\$\{provider\}_niet_geautoriseerd`\);/, "settingsErrorRedirect(origin, `${provider}_niet_geautoriseerd`);");
+  check("N-statisch-zelftest: een blok-tak zonder return (oauth/start) wordt afgekeurd", startKapot !== startGet && !weigertMetReturn(startKapot, startKapot.search(SLOT["connection:manage"]("GET"))));
+
+  // Alleen de middleware. Geen eigen slot in de handler, dus statisch toetsen dat hij niets leest
+  // buiten wat de middleware al afbakent. (Het middlewarerecht zelf staat in N-puur en N-mw.)
+  //   /api/connections: connection:manage in de middleware; de enige databron is de koppelingen
+  //     van het EIGEN bureau van de ingelogde gebruiker.
+  //   /api/health/client: system:ops in de middleware, die ook de clientId in de querystring op
+  //     scope toetst (beursIdUitVerzoek, lib/auth/roles.ts); elke lezing filtert op die clientId.
+  const alleenEigenBureau = (t: string): boolean => {
+    const bronnen = t.match(/\.from\(|\.rpc\(|leesKoppelingen?\(|leesRefreshToken\(/g) ?? [];
+    return /getAuthUser\(\)/.test(t) && bronnen.length === 1 && t.includes("leesKoppelingen(supabase, user.agencyIds[0])");
   };
-  for (const [pad, reden] of Object.entries(ALLEEN_MIDDLEWARE)) check(`N-statisch ${pad} alleen middleware: ${reden.slice(0, 40)}`, reden.length > 20 && !!bron(pad));
+  const alleenDezeKlant = (t: string): boolean => {
+    if (!/const clientId = new URL\(request\.url\)\.searchParams\.get\("clientId"\)/.test(t)) return false;
+    const stukken = t.split(/(?=\.from\()/).slice(1);
+    const elkeFrom = stukken.length > 0 && stukken.every((st) => {
+      const eind = st.search(/;|\n\s*supabase\b/);
+      return (eind < 0 ? st : st.slice(0, eind)).includes('.eq("client_id", clientId)');
+    });
+    const helpers = [...t.matchAll(/(datastandVoorKlant|dagstandVoorKlant)\(supabase, (\w+)/g)];
+    return elkeFrom && helpers.length > 0 && helpers.every((h) => h[2] === "clientId") && !/\.rpc\(/.test(t);
+  };
+  const conn = bron("app/api/connections/route.ts");
+  const health = bron("app/api/health/client/route.ts");
+  check("N-statisch /api/connections: leest alleen leesKoppelingen(supabase, user.agencyIds[0])", alleenEigenBureau(conn));
+  check("N-statisch /api/health/client: elke lezing filtert op de clientId uit de querystring", alleenDezeKlant(health));
+  // Zelftest: een query zonder bureau- of klantfilter wordt afgekeurd.
+  const connKapot = conn.replace("leesKoppelingen(supabase, user.agencyIds[0])", '(await supabase.from("agency_connections").select("*")).data as never');
+  check("N-statisch-zelftest: /api/connections met een query zonder bureaufilter wordt afgekeurd", connKapot !== conn && !alleenEigenBureau(connKapot));
+  const healthKapot = health.replace('.from("ads_account_monthly")\n        .select("month, conversions")\n        .eq("client_id", clientId)', '.from("ads_account_monthly")\n        .select("month, conversions")');
+  check("N-statisch-zelftest: /api/health/client met een lezing zonder klantfilter wordt afgekeurd", healthKapot !== health && !alleenDezeKlant(healthKapot));
 
   // ── N-mw: de echte middleware ───────────────────────────────────────────────
   console.log("N-mw");

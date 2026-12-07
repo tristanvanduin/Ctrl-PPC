@@ -536,6 +536,8 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
   if (monthlyRaw.length === 0) {
     const leeg = await leegTerwijlDataBestond(supabase, {
       tabel: schrijftabel("ads_account_monthly"), clientId, kolom: "month", vanaf: startDate, tot: endDate, bron: "Google Ads (accountmaanden)",
+      // Geen account-kolom op ads_account_monthly: telt de klant (docs/kettingtest.md, O12).
+      account: null,
     });
     if (leeg) voorafFout.ads_account_monthly = leeg;
   }
@@ -1043,7 +1045,7 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
         // tellen, anders schuift de dagstand op over dagen die nooit binnenkwamen. Alleen op
         // accountniveau; landen, regio's en de trechter mogen legitiem leeg zijn.
         if (tabel === "ads_account_daily" && rijen.length === 0) {
-          const leeg = await leegTerwijlDataBestond(supabase, { tabel, clientId, kolom: "date", vanaf: stuk.since, tot: stuk.until, bron: "Google Ads (accountdagen)" });
+          const leeg = await leegTerwijlDataBestond(supabase, { tabel, clientId, kolom: "date", vanaf: stuk.since, tot: stuk.until, bron: "Google Ads (accountdagen)", account: null });
           if (leeg) return { rijen, fout: leeg };
         }
         return { rijen, fout: null };

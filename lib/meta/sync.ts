@@ -207,7 +207,9 @@ export async function syncMetaLevel(ctx: SyncContext, level: MetaLevel, since: s
   // Leeg maar geldig terwijl er in dit venster al account-dagen staan: niet als geslaagd tellen
   // (lib/sync/leeg-antwoord.ts). Alleen op accountniveau; ook in de backfill, per maandstuk.
   if (level === "account" && insights.length === 0) {
-    const leeg = await leegTerwijlDataBestond(ctx.supabase, { tabel: LEVEL_TABLE.account, clientId: ctx.clientId, kolom: "date", vanaf: since, tot: until, bron: "Meta (account)" });
+    const leeg = await leegTerwijlDataBestond(ctx.supabase, { tabel: LEVEL_TABLE.account, clientId: ctx.clientId, kolom: "date", vanaf: since, tot: until, bron: "Meta (account)",
+      // entity_id zoals mapInsightsRow hem schrijft: het account_id van Meta, zonder act_.
+      account: { kolom: "entity_id", waarde: ctx.accountId.replace(/^act_/, "") } });
     if (leeg) return { rows: 0, success: false, error: leeg };
   }
   const dbRows = insights.map((r) => metaDailyToDbRow(mapInsightsRow(r), ctx.clientId, { includeRankings: level === "ad" }));

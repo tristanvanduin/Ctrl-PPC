@@ -74,7 +74,8 @@ export function credentialsUitOmgeving(): GoogleAdsCredentials | null {
 /**
  * De credentials voor één bureau: product-deel uit de omgeving, bureau-deel uit zijn koppeling.
  *
- * Valt terug op de omgeving als het bureau (nog) geen actieve koppeling heeft. `bron` zegt welke
+ * Valt terug op de omgeving als het bureau (nog) geen koppeling heeft, of een ingetrokken; NIET bij
+ * een koppeling op 'verlopen' of 'fout' (dan null, zie hieronder). `bron` zegt welke
  * van de twee het werd; loggen op basis daarvan is de bedoeling.
  *
  * Null betekent: er zijn helemaal geen bruikbare credentials. Dat is iets anders dan "dit bureau
@@ -90,6 +91,15 @@ export async function credentialsVoorBureau(
 
   if (agencyId) {
     const koppeling = await leesKoppeling(supabase, agencyId, "google_ads");
+    // Een KAPOTTE koppeling ('verlopen': invalid_grant, zie verwerkGoogleToegang; 'fout': een
+    // herkoppeling die mislukte) valt NIET terug op de omgeving. Dit bureau heeft een eigen MCC;
+    // het omgevingstoken praat via dat van het platform, en dat is erger dan een mislukte call
+    // (zie hieronder). Bovendien verdween zo na één nacht de melding "opnieuw koppelen": de cron
+    // vond credentials en schreef success of failed in plaats van toegang_verlopen (review
+    // kettingtest, december 2026). Null laat de cron redenZonderCredentials schrijven ("staat op
+    // 'verlopen' ...; opnieuw koppelen") en de route een duidelijke fout geven. De terugval blijft
+    // alleen voor een bureau zonder rij, of met een bewust ingetrokken koppeling.
+    if (koppeling && (koppeling.status === "verlopen" || koppeling.status === "fout")) return null;
     if (koppeling && koppeling.status === "actief" && koppeling.heeftToken) {
       const refreshToken = await leesRefreshToken(supabase, agencyId, "google_ads");
       if (refreshToken) {

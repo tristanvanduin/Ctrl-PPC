@@ -5,6 +5,7 @@
 // De gevallen (overzicht over de vier kanalen: docs/kettingtest.md):
 //   M-a       leeg maar geldig antwoord terwijl er account-dagen in het venster staan
 //   M-a2      leeg antwoord, alleen oudere dagen (legitiem leeg; regressie)
+//   M-a3      opnieuw gekoppeld aan een ander account dat nog leeg is; het oude account had rijen
 //   M-backfill een maandstuk van de backfill met bestaande dagen geeft een leeg antwoord
 //   M-b0      token dood op de hele host (ook de preflight): token_probleem, expired (regressie)
 //   M-b1      token verloopt midden in de run: create geeft 190 (HTTP 400)
@@ -178,6 +179,20 @@ async function main() {
     check("M-a2: last_sync_at nieuw", conn(sb, "k1").last_sync_at !== OUDE_SYNC_2);
     const stand = await dagstandVoorKlant(sb as never, "k1", "meta", VANDAAG);
     check("M-a2: dagstand zegt 'vermoedelijk geen besteding', nooit actueel", stand.syncDraait && stand.toestand !== "actueel" && stand.tekst.includes("vermoedelijk geen besteding"), JSON.stringify(stand));
+  });
+
+  // ── M-a3: opnieuw gekoppeld aan een ander account, dat nog leeg is ──────────
+  // De rijen van het oude account (act_111) staan nog in het venster. Het nieuwe account (act_222)
+  // geeft 0 rijen: dat is legitiem leeg, geen tegenspraak met de rijen van een ander account.
+  await scenario("M-a3", graph({}), async () => {
+    const sb = nieuweSb();
+    koppel(sb, "k1", "act_222", OUDE_SYNC_5);
+    zaaiDagen(sb, "k1", "act_111", dagen(10, 14));
+    const voor = foto(sb, "meta_account_daily_legacy");
+    const u = await draaiMetaSync(sb as never, "k1", "daily");
+    check("M-a3: completed (geen 'leeg antwoord' over de rijen van het oude account)", u.soort === "klaar" && u.ok && runs(sb, "k1")[0]?.status === "completed", gefaald(u));
+    check("M-a3: last_sync_at nieuw", conn(sb, "k1").last_sync_at !== OUDE_SYNC_5);
+    check("M-a3: de rijen van het oude account ongewijzigd", foto(sb, "meta_account_daily_legacy") === voor);
   });
 
   // ── M-backfill: een maandstuk met bestaande dagen geeft een leeg antwoord ─────

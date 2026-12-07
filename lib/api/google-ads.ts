@@ -260,8 +260,11 @@ async function queryGoogleAds(
   const rows: Record<string, unknown>[] = [];
   for (const batch of data) {
     if (batch?.error) {
-      const e = batch.error as { code?: number; status?: string; message?: string };
-      throw new Error(`Google Ads API error (stream ${e.code ?? "?"}): ${e.status ?? ""} ${e.message ?? JSON.stringify(e)}`.trim());
+      const e = batch.error as { code?: number; status?: string; message?: string; details?: unknown };
+      // De details mee: daarin staat de subcode (bijv. authenticationError CUSTOMER_NOT_FOUND), en
+      // die bepaalt of het een toegangsfout is (lib/sync/toegangsfout.ts).
+      const details = e.details && e.message ? ` ${JSON.stringify(e.details)}` : "";
+      throw new Error(`Google Ads API error (stream ${e.code ?? "?"}): ${e.status ?? ""} ${e.message ?? JSON.stringify(e)}${details}`.trim());
     }
     if (batch.results) {
       rows.push(...batch.results);

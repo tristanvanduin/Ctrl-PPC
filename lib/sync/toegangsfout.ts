@@ -53,9 +53,20 @@ const GEWEIGERD: readonly RegExp[] = [
   /InvalidCredentials/i,
 ];
 
+// Google geeft ook 401 UNAUTHENTICATED voor een AuthenticationError die over het KLANTaccount gaat,
+// niet over het token: CUSTOMER_NOT_FOUND (het customer_id in de klantinstellingen klopt niet).
+// Opnieuw koppelen lost dat niet op, dus geen toegangsfout: een gewone failed met de melding
+// (review kettingtest, december 2026). NOT_ADS_USER (het Google-account achter het token heeft geen
+// Ads-toegang) blijft WEL "geweigerd": daar is opnieuw koppelen met het goede account de oplossing.
+// Welke subcodes live voorkomen, is alleen met een echte koppeling te zien (docs/kettingtest.md §8).
+const GEEN_TOEGANGSFOUT: readonly RegExp[] = [
+  /CUSTOMER_NOT_FOUND/,
+];
+
 export function toegangsfout(melding: string | null | undefined): Toegangsfout | null {
   const m = String(melding ?? "");
   if (!m.trim()) return null;
+  if (GEEN_TOEGANGSFOUT.some((p) => p.test(m))) return null;
   if (INGETROKKEN.some((p) => p.test(m))) return "token_ingetrokken";
   if (GEWEIGERD.some((p) => p.test(m))) return "geweigerd";
   return null;
@@ -90,11 +101,10 @@ export function syncStatusVoorReden(reden: string): "toegang_verlopen" | "failed
  * een sync die een performance_marketeer startte (sync:run, geen connection:manage). Het geheim zelf
  * verandert niet.
  *
- * Let op de terugval: credentialsVoorBureau gebruikt een koppeling die niet "actief" is niet meer
- * (lib/tenancy/credentials.ts:93) en valt dan terug op het omgevingstoken als dat er is
- * (GOOGLE_ADS_REFRESH_TOKEN). Zonder omgevingstoken geeft de nachtcron de volgende nacht de reden
- * "... staat op 'verlopen' ...; opnieuw koppelen" (toegang_verlopen); MET omgevingstoken synct hij
- * de klanten van dit bureau met het platformtoken. Zie docs/kettingtest.md, open punt O8.
+ * Daarna geeft credentialsVoorBureau voor dit bureau null, OOK als de omgeving een
+ * GOOGLE_ADS_REFRESH_TOKEN heeft (lib/tenancy/credentials.ts): geen stille terugval op het
+ * platformtoken en het platform-MCC. De nachtcron schrijft dan elke nacht de reden "... staat op
+ * 'verlopen' ...; opnieuw koppelen" (toegang_verlopen) tot het bureau opnieuw koppelt.
  */
 export async function verwerkGoogleToegang(
   supabase: SupabaseClient,

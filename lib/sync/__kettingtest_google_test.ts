@@ -12,6 +12,7 @@
 //   G-c2  afgekapte stroom op een getter MET catch (zoekwoorden)
 //   G-c3  apparaten: accountvraag goed, campagnevraag 500 (de stille catch)
 //   G-c4  afgekapte stroom op een getter ZONDER catch (accountmaanden)
+//   G-b4  401 UNAUTHENTICATED met CUSTOMER_NOT_FOUND (HTTP en in de stroom): geen toegangsfout
 //   G-c5  stroom die halverwege breekt: HTTP 200 met een batch {error} (accountmaanden en zoekwoorden)
 //   G-c6  geo per maand 500 (de maandvraag noteerde zijn fout niet)
 //   G-d1  dagpad: leeg antwoord voor dagen waar al accountdagen staan
@@ -27,7 +28,8 @@ import { syncClient, type SyncResult } from "./orchestrator";
 import { checkDataFreshness } from "./freshness";
 import { datastandVoorKlant, dataTotVanMaandbron } from "./datastand";
 import { badgeToestand, herrekendeFreshness, type BadgeBasis } from "./badge-toestand";
-import { verwerkGoogleToegang } from "./toegangsfout";
+import { verwerkGoogleToegang, syncStatusVoorReden } from "./toegangsfout";
+import { leesKoppelingStanden, redenZonderCredentials } from "./cron-koppeling";
 import { credentialsVoorBureau } from "../tenancy/credentials";
 
 const { check, uitslag } = maakCheck();
@@ -193,14 +195,19 @@ async function main() {
     const m = await verwerkGoogleToegang(sb as never, { toegangsfout: r.toegangsfout, bron: "bureau", agencyId: "bureau-a", melding: r.errorSummary ?? "" });
     const k = (sb.tables.agency_connections ?? [])[0];
     check("G-b: bureaukoppeling op verlopen met de reden", m.gemarkeerd && k.status === "verlopen" && String(k.last_error).includes("invalid_grant"), JSON.stringify(k));
-    // Daarna: zonder omgevingstoken geen credentials meer voor dit bureau; met omgevingstoken de
-    // terugval op het platformtoken (open punt O8).
+    // Daarna: geen credentials meer voor dit bureau, ook niet MET omgevingstoken (geen stille
+    // terugval op het platformtoken en -MCC; review kettingtest). De cron meldt dan opnieuw koppelen.
     process.env.GOOGLE_ADS_DEVELOPER_TOKEN = "dev"; process.env.GOOGLE_ADS_CLIENT_ID = "gcid"; process.env.GOOGLE_ADS_CLIENT_SECRET = "gsec";
     const zonder = await credentialsVoorBureau(sb as never, "bureau-a");
     check("G-b: na de markering zonder omgevingstoken: geen credentials (de cron meldt opnieuw koppelen)", zonder === null, JSON.stringify(zonder));
     process.env.GOOGLE_ADS_REFRESH_TOKEN = "platform-rt";
     const met = await credentialsVoorBureau(sb as never, "bureau-a");
-    check("G-b: MET omgevingstoken valt hij terug op de omgeving (O8, vastgelegd)", met?.bron === "omgeving", JSON.stringify(met?.bron));
+    check("G-b: na de markering MET omgevingstoken: ook null, geen terugval op het platformtoken", met === null, JSON.stringify(met?.bron));
+    // De volgende nacht: de cron vindt geen credentials en schrijft toegang_verlopen met opnieuw koppelen.
+    const standen = await leesKoppelingStanden(sb as never);
+    const reden = redenZonderCredentials(standen, "bureau-a", "google");
+    check("G-b: nacht 2 met omgevingstoken: reden 'staat op verlopen ...; opnieuw koppelen' en toestand toegang_verlopen",
+      reden.includes("'verlopen'") && reden.includes("opnieuw koppelen") && syncStatusVoorReden(reden) === "toegang_verlopen", reden);
     wisKanaalEnv();
   });
 
@@ -335,6 +342,19 @@ async function main() {
     const r = await draai(sb, "k1", "111", "rt-g-c5c");
     check("G-c5: een 401 midden in de stroom is een toegangsfout", r.status === "failed" && r.toegangsfout === "geweigerd", `${r.status} ${r.toegangsfout} ${r.errorSummary}`);
   });
+
+  // ── G-b4: 401 UNAUTHENTICATED met CUSTOMER_NOT_FOUND (het customer_id, niet het token) ─
+  const klantNietGevonden = { code: 401, status: "UNAUTHENTICATED", message: "Request had invalid authentication credentials.", details: [{ "@type": "type.googleapis.com/google.ads.googleads.v23.errors.GoogleAdsFailure", errors: [{ errorCode: { authenticationError: "CUSTOMER_NOT_FOUND" }, message: "No customer found for the provided customer id." }] }] };
+  for (const [vorm, antwoord] of [["HTTP 401", { status: 401, json: { error: klantNietGevonden } }], ["401 in de stroom", { json: [{ error: klantNietGevonden }] }]] as const) {
+    await scenario(`G-b4 ${vorm}`, [tokenGoed, stroom("klant niet gevonden", () => true, antwoord as NepAntwoord)], async () => {
+      const sb = nieuweSb();
+      zaai(sb, "k1");
+      const r = await draai(sb, "k1", "111", `rt-g-b4-${vorm.length}`);
+      check(`G-b4 ${vorm}: failed, GEEN toegangsfout (opnieuw koppelen lost een fout customer_id niet op)`, r.status === "failed" && r.toegangsfout === null && String(r.errorSummary).includes("CUSTOMER_NOT_FOUND"), `${r.status} ${r.toegangsfout} ${r.errorSummary}`);
+      const st = status(sb, "k1")[0];
+      check(`G-b4 ${vorm}: statusrij failed/stale, niet toegang_verlopen`, st?.last_sync_status === "failed" && st?.freshness_status === "stale", JSON.stringify(st));
+    });
+  }
 
   // ── G-c6: geo per maand 500 ─────────────────────────────────────────────────
   await scenario("G-c6", [tokenGoed, stroom("geo maand 500", isGeoMaand, { status: 500, json: { error: { code: 500, status: "INTERNAL", message: "Internal error encountered." } } }), stroom("accountmaanden", isAccountMaanden, tweeMaanden), standaardLeeg], async () => {

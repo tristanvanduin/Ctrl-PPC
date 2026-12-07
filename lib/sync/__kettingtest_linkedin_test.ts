@@ -5,6 +5,7 @@
 // De gevallen (overzicht over de vier kanalen: docs/kettingtest.md):
 //   L-a        leeg maar geldig antwoord terwijl er account-dagen in het venster staan
 //   L-a2       leeg antwoord, geen dagen in het venster (legitiem leeg; regressie)
+//   L-a3       opnieuw gekoppeld aan een ander account dat nog leeg is; het oude account had rijen
 //   L-backfill een maandstuk van de backfill met bestaande dagen geeft een leeg antwoord
 //   L-b1       refresh geweigerd (400 invalid_grant): token_probleem, expired (regressie)
 //   L-b2       token dood op de hele host: elke api.linkedin.com-aanroep 401
@@ -139,6 +140,15 @@ async function main() {
     zaaiDagen(sb, "k1", ACC1, dagen(60, 62));
     const u = await draaiLinkedinSync(sb as never, "k1", "daily");
     check("L-a2: completed, last_sync_at nieuw", u.soort === "klaar" && u.ok && conn(sb, "k1").last_sync_at !== OUDE_SYNC, gefaald(u));
+  });
+
+  // ── L-a3: ander account gekoppeld, het nieuwe is nog leeg ───────────────────
+  await scenario("L-a3", linkedin(), async () => {
+    const sb = nieuweSb();
+    koppel(sb, "k1", ACC2);
+    zaaiDagen(sb, "k1", ACC1, dagen(3, 7));
+    const u = await draaiLinkedinSync(sb as never, "k1", "daily");
+    check("L-a3: completed, last_sync_at nieuw (de rijen van het oude account tellen niet)", u.soort === "klaar" && u.ok && conn(sb, "k1").last_sync_at !== OUDE_SYNC, gefaald(u));
   });
 
   // ── L-backfill ──────────────────────────────────────────────────────────────

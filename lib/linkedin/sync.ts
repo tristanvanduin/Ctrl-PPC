@@ -185,7 +185,9 @@ export async function syncLinkedinLevel(
   // Leeg maar geldig terwijl er in dit venster al account-dagen staan: niet als geslaagd tellen
   // (lib/sync/leeg-antwoord.ts). Alleen op accountniveau; ook in de backfill, per maandstuk.
   if (level === "account" && elements.length === 0) {
-    const leeg = await leegTerwijlDataBestond(ctx.supabase, { tabel: LEVEL_TABLE.account, clientId: ctx.clientId, kolom: "date", vanaf: since, tot: until, bron: "LinkedIn (account)" });
+    const leeg = await leegTerwijlDataBestond(ctx.supabase, { tabel: LEVEL_TABLE.account, clientId: ctx.clientId, kolom: "date", vanaf: since, tot: until, bron: "LinkedIn (account)",
+      // Op accountniveau is de enige entiteit het account zelf (entity_urn = pivotValues[0]).
+      account: entities.length === 1 ? { kolom: "entity_urn", waarde: entities[0] } : null });
     if (leeg) return { rows: 0, success: false, error: leeg };
   }
   const dbRows = elements.map((el) => linkedinDailyToDbRow(mapAnalyticsElement(el), ctx.clientId));

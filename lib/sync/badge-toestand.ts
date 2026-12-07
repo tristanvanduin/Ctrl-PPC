@@ -52,7 +52,13 @@ export function badgeToestand(inp: BadgeInvoer): BadgeKeuze {
   // te herstellen.
   if (freshnessStatus === "niet_gekoppeld" && !geenGoogleKanaal) return { basis: "niet_gekoppeld" };
   if (freshnessStatus === "toegang_verlopen" && !geenGoogleKanaal) return { basis: "toegang_verlopen" };
-  if (!datastand) return { basis: freshnessStatus };
+  // Zonder datastand (de lezing faalde) is de laatste run het enige wat er is: een mislukte of
+  // onvolledige run maakt een "fresh" uit de klok niet groen (review kettingtest).
+  if (!datastand) {
+    if (freshnessStatus === "fresh" && lastSyncStatus === "failed") return { basis: "stale" };
+    if (freshnessStatus === "fresh" && lastSyncStatus === "partial") return { basis: "partial" };
+    return { basis: freshnessStatus };
+  }
   if (geenGoogleKanaal || (datastand.syncDraait && datastand.toestand !== "actueel")) {
     return { basis: "unknown", label: geenGoogleKanaal ? "Geen Google-kanaal" : "Sync draait, geen nieuwe data", icoonCheck: true };
   }
@@ -69,9 +75,13 @@ export function badgeToestand(inp: BadgeInvoer): BadgeKeuze {
 /**
  * De versheid uit de uren sinds de laatste run, zoals de badge hem herrekent. Niet bij
  * niet_gekoppeld en toegang_verlopen (daar draait geen geslaagde run meer, en een last_sync_at van
- * gisteren las als "fresh"), en niet na een mislukte run: die maakte niets vers.
+ * gisteren las als "fresh"), en niet na een mislukte run: die maakte niets vers. Na een onvolledige
+ * run "partial" (binnen 24 uur) of "stale".
  */
 export function herrekendeFreshness(inp: { opgeslagen: BadgeBasis; lastSyncStatus: string | null; urenSindsSync: number }): BadgeBasis {
   if (inp.opgeslagen === "niet_gekoppeld" || inp.opgeslagen === "toegang_verlopen" || inp.lastSyncStatus === "failed") return inp.opgeslagen;
+  // Een onvolledige run maakt hooguit "onvolledig" vers, nooit "fresh": zonder datastand werd dat
+  // anders groen "Data actueel" naast een halve sync (review kettingtest, december 2026).
+  if (inp.lastSyncStatus === "partial") return inp.urenSindsSync <= 24 ? "partial" : "stale";
   return inp.urenSindsSync <= 24 ? "fresh" : "stale";
 }

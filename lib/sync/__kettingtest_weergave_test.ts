@@ -61,6 +61,9 @@ async function main() {
     "Microsoft API 401 op QueryByAccountId: geen details",
     'Microsoft API 400 op Submit: {"Errors":[{"Code":109,"ErrorCode":"AuthenticationTokenExpired"}]}',
     'Microsoft API 400 op Submit: {"Errors":[{"Code":105,"ErrorCode":"InvalidCredentials"}]}',
+    // NOT_ADS_USER: het Google-account achter het token heeft geen Ads-toegang; opnieuw koppelen
+    // met het goede account IS de oplossing.
+    'Google Ads API error (401): {"error":{"status":"UNAUTHENTICATED","details":[{"errors":[{"errorCode":{"authenticationError":"NOT_ADS_USER"}}]}]}}',
   ];
   for (const m of geweigerd) check(`W-tf geweigerd: ${m.slice(0, 60)}`, toegangsfout(m) === "geweigerd", String(toegangsfout(m)));
   const geen = [
@@ -74,6 +77,9 @@ async function main() {
     'Google OAuth2 token refresh failed: {"error": "invalid_client"}',
     "leeg antwoord: Meta (account) gaf 0 rijen",
     "Microsoft API 403 op Submit: UserIsNotAuthorized",
+    // 401 UNAUTHENTICATED over het klantaccount, niet over het token: opnieuw koppelen helpt niet.
+    'Google Ads API error (401): {"error":{"code":401,"status":"UNAUTHENTICATED","details":[{"errors":[{"errorCode":{"authenticationError":"CUSTOMER_NOT_FOUND"}}]}]}}',
+    'Google Ads API error (stream 401): UNAUTHENTICATED Request had invalid authentication credentials. [{"errors":[{"errorCode":{"authenticationError":"CUSTOMER_NOT_FOUND"}}]}]',
     "",
   ];
   for (const m of geen) check(`W-tf geen toegangsfout: ${m.slice(0, 60) || "(leeg)"}`, toegangsfout(m) === null, String(toegangsfout(m)));
@@ -96,10 +102,15 @@ async function main() {
     { client_id: "k", date: "2026-11-02" }, { client_id: "k", date: "2026-11-03" }, { client_id: "k", date: "2026-11-04" },
     { client_id: "k", date: "2026-10-01" }, { client_id: "k", date: "2026-12-30" }, { client_id: "ander", date: "2026-11-03" },
   ]);
-  const m4 = await leegTerwijlDataBestond(sbLeeg as never, { tabel: "t", clientId: "k", kolom: "date", vanaf: "2026-11-01", tot: "2026-11-30", bron: "Test" });
+  const m4 = await leegTerwijlDataBestond(sbLeeg as never, { tabel: "t", clientId: "k", kolom: "date", vanaf: "2026-11-01", tot: "2026-11-30", bron: "Test", account: null });
   check("W-leeg-4: telt alleen de rijen van de klant in het venster", m4?.includes("3 rijen") === true, String(m4));
+  const sbAcc = new FakeSupabase();
+  sbAcc.seed("t", [{ client_id: "k", date: "2026-11-02", entity_id: "oud" }, { client_id: "k", date: "2026-11-03", entity_id: "oud" }]);
+  check("W-leeg-6: alleen de rijen van het account dat nu gesynct wordt (opnieuw gekoppeld: oud account telt niet)",
+    (await leegTerwijlDataBestond(sbAcc as never, { tabel: "t", clientId: "k", kolom: "date", vanaf: "2026-11-01", tot: "2026-11-30", bron: "Test", account: { kolom: "entity_id", waarde: "nieuw" } })) === null
+      && (await leegTerwijlDataBestond(sbAcc as never, { tabel: "t", clientId: "k", kolom: "date", vanaf: "2026-11-01", tot: "2026-11-30", bron: "Test", account: { kolom: "entity_id", waarde: "oud" } }))?.includes("2 rijen") === true);
   sbLeeg.faalOp("t", "permission denied");
-  check("W-leeg-5: een telfout bewijst niets (null)", (await leegTerwijlDataBestond(sbLeeg as never, { tabel: "t", clientId: "k", kolom: "date", vanaf: "2026-11-01", tot: "2026-11-30", bron: "Test" })) === null);
+  check("W-leeg-5: een telfout bewijst niets (null)", (await leegTerwijlDataBestond(sbLeeg as never, { tabel: "t", clientId: "k", kolom: "date", vanaf: "2026-11-01", tot: "2026-11-30", bron: "Test", account: null })) === null);
 
   // ── Badge ────────────────────────────────────────────────────────────────────
   console.log("badge");
@@ -134,7 +145,15 @@ async function main() {
   check("W-her-2: fresh, success, 30 uur = stale", herrekendeFreshness({ opgeslagen: "fresh", lastSyncStatus: "success", urenSindsSync: 30 }) === "stale");
   check("W-her-3: stale, failed, 1 uur = stale (een mislukte run maakt niets vers)", herrekendeFreshness({ opgeslagen: "stale", lastSyncStatus: "failed", urenSindsSync: 1 }) === "stale");
   check("W-her-4: toegang_verlopen blijft toegang_verlopen", herrekendeFreshness({ opgeslagen: "toegang_verlopen", lastSyncStatus: "toegang_verlopen", urenSindsSync: 1 }) === "toegang_verlopen");
-  check("W-her-5: partial, 1 uur = fresh (zoals voorheen; de badge kleurt via lastSyncStatus)", herrekendeFreshness({ opgeslagen: "partial", lastSyncStatus: "partial", urenSindsSync: 1 }) === "fresh");
+  check("W-her-5: partial, 1 uur = partial (een onvolledige run maakt niets 'fresh')", herrekendeFreshness({ opgeslagen: "partial", lastSyncStatus: "partial", urenSindsSync: 1 }) === "partial");
+  check("W-her-6: partial, 30 uur = stale", herrekendeFreshness({ opgeslagen: "partial", lastSyncStatus: "partial", urenSindsSync: 30 }) === "stale");
+  // De keten van de review: een partial run, de datastand niet te lezen. Voorheen groen.
+  const zonderStand = badgeToestand({ freshnessStatus: herrekendeFreshness({ opgeslagen: "partial", lastSyncStatus: "partial", urenSindsSync: 2 }), lastSyncStatus: "partial", datastand: null, kanalen: ["google"] });
+  check("W-badge-8: partial run zonder datastand is niet groen", zonderStand.basis === "partial", JSON.stringify(zonderStand));
+  check("W-badge-9: zonder datastand gaat een mislukte of onvolledige laatste run vóór een 'fresh' uit de klok",
+    badgeToestand({ freshnessStatus: "fresh", lastSyncStatus: "failed", datastand: null, kanalen: null }).basis === "stale"
+      && badgeToestand({ freshnessStatus: "fresh", lastSyncStatus: "partial", datastand: null, kanalen: null }).basis === "partial"
+      && badgeToestand({ freshnessStatus: "fresh", lastSyncStatus: "success", datastand: null, kanalen: null }).basis === "fresh");
 
   // ── De knop ──────────────────────────────────────────────────────────────────
   console.log("knop");
