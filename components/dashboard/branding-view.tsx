@@ -8,6 +8,7 @@ import { dbUpsert } from "@/lib/data-access/client-write";
 import { vergeetClientSettingsRij } from "@/lib/client-settings";
 import { vergeetBlendedClientData } from "@/lib/use-blended-client-data";
 import { dbSelectOne } from "@/lib/data-access/client-read";
+import { Uitleg } from "@/components/ui/uitleg";
 
 // Branding-tab: de merk-identiteit per klant/account. Bewerkt client_settings.brand_guide
 // (jsonb, migratie 019). Dit is gezicht 1 (de visuele identiteit) van de brand guide; de
@@ -84,6 +85,10 @@ export function BrandingView({ clientId, clientName }: { clientId: string; clien
         <div className="px-5 py-4 border-b border-border flex items-center gap-2">
           <Palette className="w-5 h-5 text-brand-blue-ink" />
           <h3 className="text-title font-semibold text-brand-gray">Merk-identiteit</h3>
+          <Uitleg label="Uitleg bij Merk-identiteit">
+            Alleen geldige hex-kleuren (#RRGGBB) worden toegepast; anders valt het thema terug op de standaardkleuren.
+            Dit is de visuele identiteit; de creatieve regels (tone-of-voice, verboden woorden) volgen in een vervolgronde.
+          </Uitleg>
         </div>
         <div className="px-5 py-4 space-y-4">
           <label className="block">
@@ -151,10 +156,6 @@ export function BrandingView({ clientId, clientName }: { clientId: string; clien
             {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : saved ? <CheckCircle2 className="w-4 h-4" /> : <Save className="w-4 h-4" />}
             {saving ? "Opslaan..." : saved ? "Opgeslagen" : "Opslaan"}
           </button>
-          <p className="text-micro text-muted-foreground">
-            Alleen geldige hex-kleuren (#RRGGBB) worden toegepast; anders valt het thema terug op de standaardkleuren.
-            Dit is de visuele identiteit; de creatieve regels (tone-of-voice, verboden woorden) volgen in een vervolgronde.
-          </p>
         </div>
       </div>
 

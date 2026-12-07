@@ -14,6 +14,7 @@ import { CheckCircle2, XCircle, AlertTriangle, Info, Loader2, RefreshCw, Link2, 
 import { Button } from "@/components/ui/button";
 import { getAllClients, type Client } from "@/lib/clients";
 import { vergeetBronnen } from "@/lib/data-access/bron-cache";
+import { Uitleg } from "@/components/ui/uitleg";
 
 type Kanaal = "meta" | "linkedin" | "microsoft";
 
@@ -79,13 +80,15 @@ export function KanaalKoppelingenSectie() {
   return (
     <div className="bg-card rounded-xl border border-border p-6 shadow-sm">
       <div className="flex items-start justify-between gap-4 mb-2">
-        <div>
-          <h3 className="font-semibold text-brand-blue-ink text-title">Kanaalkoppelingen per klant</h3>
-          <p className="text-xs text-muted-foreground mt-1">
-            De platformkoppelingen hierboven geven het bureau een token. Hier zeg je welk Meta-, LinkedIn- of
-            Microsoft-account bij welke klant hoort; pas dan kan de nachtsync voor dat kanaal draaien en heeft
-            de kanaalanalyse data.
-          </p>
+        <div className="min-w-0">
+          <h3 className="font-semibold text-brand-blue-ink text-title">
+            Kanaalkoppelingen per klant
+            <Uitleg label="Uitleg bij Kanaalkoppelingen per klant" className="ml-1.5 align-middle">
+              De platformkoppelingen hierboven geven het bureau een token. Hier zeg je welk Meta-, LinkedIn- of
+              Microsoft-account bij welke klant hoort; pas dan kan de nachtsync voor dat kanaal draaien en heeft
+              de kanaalanalyse data.
+            </Uitleg>
+          </h3>
         </div>
         <Button variant="outline" size="sm" onClick={() => void laad()} disabled={laden || !clientId}>
           {laden ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}

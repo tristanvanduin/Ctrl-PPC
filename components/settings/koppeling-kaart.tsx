@@ -8,6 +8,7 @@
 import { useState } from "react";
 import { CheckCircle2, XCircle, AlertTriangle, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Uitleg } from "@/components/ui/uitleg";
 import type { Provider } from "@/lib/tenancy/koppelingen";
 
 export interface KoppelingWeergave {
@@ -73,7 +74,14 @@ export function KoppelingKaart({ provider, label, beschrijving, koppeling, onGew
   return (
     <div className="bg-card rounded-xl border border-border p-6 shadow-sm">
       <div className="flex items-center justify-between mb-4">
-        <h3 className="font-semibold text-brand-blue-ink text-title">{label}</h3>
+        {/* De beschrijving is uitleg (wat deze koppeling oplevert), geen status: achter de i, zodat
+            de vijf kaarten op mobiel niet elk met een alinea beginnen. De status staat ernaast. */}
+        <h3 className="font-semibold text-brand-blue-ink text-title">
+          {label}
+          <Uitleg label={`Uitleg bij ${label}`} className="ml-1.5 align-middle">
+            {beschrijving}
+          </Uitleg>
+        </h3>
         {isActief ? (
           <span className="flex items-center gap-1.5 text-xs font-semibold text-green-600">
             <CheckCircle2 className="w-4 h-4" /> Verbonden
@@ -88,8 +96,6 @@ export function KoppelingKaart({ provider, label, beschrijving, koppeling, onGew
           </span>
         )}
       </div>
-
-      <p className="text-body text-muted-foreground mb-4">{beschrijving}</p>
 
       {isActief ? (
         <div className="space-y-3">

@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Loader2, Palette } from "lucide-react";
 import { useAccess } from "@/lib/auth/use-access";
+import { Uitleg } from "@/components/ui/uitleg";
 
 // Zet client_settings.full_branding_enabled (migratie 101): laat het hele dashboard-chrome
 // (niet alleen de hero) meekleuren met deze klant se brand_guide. Alleen zichtbaar voor een
@@ -54,15 +55,15 @@ export function FullBrandingToggle({ clientId }: { clientId: string }) {
 
   return (
     <div className="bg-card rounded-xl border border-border p-6 shadow-sm">
-      <div className="flex items-center gap-2 mb-1">
-        <Palette className="w-5 h-5 text-brand-blue-ink" />
+      <div className="flex items-center gap-2 mb-4">
+        <Palette className="w-5 h-5 shrink-0 text-brand-blue-ink" />
         <h2 className="text-title font-semibold text-brand-blue-ink">Volledige branding (beheerder)</h2>
+        <Uitleg label="Uitleg bij Volledige branding">
+          Laat het hele dashboard-chrome — zijbalk, knoppen, accenten — meekleuren met de merkkleuren
+          hierboven, niet alleen de hero. Standaard uit: de meeste klanten zien het standaard
+          Ctrl PPC-dashboard. Alleen aan te zetten door een platformbeheerder.
+        </Uitleg>
       </div>
-      <p className="text-body text-muted-foreground mb-4">
-        Laat het hele dashboard-chrome — zijbalk, knoppen, accenten — meekleuren met de merkkleuren
-        hierboven, niet alleen de hero. Standaard uit: de meeste klanten zien het standaard
-        Ctrl PPC-dashboard. Alleen aan te zetten door een platformbeheerder.
-      </p>
       {error && <p className="text-meta text-red-500 mb-3">{error}</p>}
       {actief === null ? (
         // Een mislukte fetch zet nooit `actief` -- die blijft de initiele null-sentinel voor

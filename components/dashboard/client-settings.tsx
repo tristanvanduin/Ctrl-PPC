@@ -4,6 +4,7 @@ import { useState, useEffect, useRef } from "react";
 import { Save, RotateCcw, Check, CircleDot, CircleOff, Target, TrendingUp, DollarSign, BarChart3, CheckSquare, Square, Filter, Building2, AlertTriangle, Clock, ImageIcon, Upload, Trash2, Globe, X } from "lucide-react";
 import { COUNTRY_MAP, countryLabel, detectCountriesFromCampaigns } from "@/lib/countries";
 import { CollapsiblePanel } from "@/components/ui/disclosure";
+import { Uitleg } from "@/components/ui/uitleg";
 import { supabase } from "@/lib/supabase";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -397,14 +398,14 @@ export function ClientSettingsPanel({ clientId, clientName, kaarten }: Props) {
       {/* ── KPI Doelstellingen (bovenaan: waar stuurt de klant op) ── */}
       {toon("kpi") && (
       <div className="bg-card rounded-xl border border-border p-6 shadow-sm">
-        <div className="flex items-center gap-2 mb-1">
+        <div className="flex items-center gap-2 mb-5">
           <BarChart3 className="w-5 h-5 text-brand-blue-ink" />
           <h2 className="text-title font-semibold text-brand-blue-ink">KPI-doelstellingen</h2>
+          <Uitleg label="Uitleg bij KPI-doelstellingen">
+            Activeer de KPIs waar deze klant op stuurt. Vul alleen in wat relevant is — een KPI
+            zonder doel verschijnt ook niet als keuze in de topbar en grafieken van het dashboard.
+          </Uitleg>
         </div>
-        <p className="text-body text-muted-foreground mb-5">
-          Activeer de KPIs waar deze klant op stuurt. Vul alleen in wat relevant is — een KPI
-          zonder doel verschijnt ook niet als keuze in de topbar en grafieken van het dashboard.
-        </p>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <KpiCard
@@ -459,19 +460,19 @@ export function ClientSettingsPanel({ clientId, clientName, kaarten }: Props) {
       {/* ── Conversion Actions ── */}
       {toon("conversies") && (
       <div className="bg-card rounded-xl border border-border p-6 shadow-sm">
-        <div className="flex items-center justify-between mb-1">
-          <div className="flex items-center gap-2">
-            <Target className="w-5 h-5 text-brand-blue-ink" />
+        <div className="flex items-center justify-between gap-2 mb-4">
+          <div className="flex min-w-0 items-center gap-2">
+            <Target className="w-5 h-5 shrink-0 text-brand-blue-ink" />
             <h2 className="text-title font-semibold text-brand-blue-ink">Conversie-acties (Google)</h2>
+            <Uitleg label="Uitleg bij Conversie-acties (Google)">
+              Selecteer welke Google Ads-conversie-acties meegenomen worden in het dashboard. Meta en
+              LinkedIn hebben hun eigen selectie hieronder — andere platforms, andere conversielijst.
+            </Uitleg>
           </div>
           <span className="text-xs text-muted-foreground">
             {selectedCount} van {conversionActions.length} geselecteerd
           </span>
         </div>
-        <p className="text-body text-muted-foreground mb-4">
-          Selecteer welke Google Ads-conversie-acties meegenomen worden in het dashboard. Meta en
-          LinkedIn hebben hun eigen selectie hieronder — andere platforms, andere conversielijst.
-        </p>
 
         {/* Bulk actions + search */}
         <div className="flex items-center gap-3 mb-4">
@@ -554,13 +555,13 @@ export function ClientSettingsPanel({ clientId, clientName, kaarten }: Props) {
       {/* ── Sector & AOV ── */}
       {toon("sector") && (
       <div className="bg-card rounded-xl border border-border p-6 shadow-sm">
-        <div className="flex items-center gap-2 mb-1">
+        <div className="flex items-center gap-2 mb-5">
           <Building2 className="w-5 h-5 text-brand-blue-ink" />
           <h2 className="text-title font-semibold text-brand-blue-ink">Sector & Benchmarks</h2>
+          <Uitleg label="Uitleg bij Sector en Benchmarks">
+            Waar deze klant in valt. Bepaalt waarmee hij vergeleken wordt in de analyses.
+          </Uitleg>
         </div>
-        <p className="text-body text-muted-foreground mb-5">
-          Waar deze klant in valt. Bepaalt waarmee hij vergeleken wordt in de analyses.
-        </p>
 
         {/* ── Bedrijfsmodel en niche ────────────────────────────────────────────
             Twee velden en niet één, omdat het oude `sector`-veld drie dingen op één hoop gooide:
@@ -573,7 +574,12 @@ export function ClientSettingsPanel({ clientId, clientName, kaarten }: Props) {
             een grof segment dat klopt is meer waard dan een fijn segment dat te dun is. */}
         <div className="mb-5 grid grid-cols-1 gap-4 md:grid-cols-2">
           <div>
-            <label className="mb-1.5 block text-sm font-medium text-brand-gray">Bedrijfsmodel</label>
+            {/* De i staat NAAST het label en niet erin: een knop in een <label> wordt het gelabelde
+                element (een knop is labelable), en dan opent een klik op het label de uitleg. */}
+            <div className="mb-1.5 flex items-center gap-1.5">
+              <label className="block text-sm font-medium text-brand-gray">Bedrijfsmodel</label>
+              <Uitleg label="Uitleg bij Bedrijfsmodel">Weet je het niet zeker? Laat leeg — dat is beter dan gokken.</Uitleg>
+            </div>
             <div className="flex gap-2">
               {BEDRIJFSMODELLEN.map((m) => (
                 <button
@@ -593,13 +599,16 @@ export function ClientSettingsPanel({ clientId, clientName, kaarten }: Props) {
             </div>
             {/* Leeg laten mag. Er is bewust geen "beide": die keuze trekt elke twijfelaar aan en
                 levert dan drie dunne segmenten op in plaats van twee dikke. */}
-            <p className="mt-1 text-meta text-muted-foreground">
-              Weet je het niet zeker? Laat leeg — dat is beter dan gokken.
-            </p>
           </div>
 
           <div>
-            <label htmlFor="niche-keuze" className="mb-1.5 block text-sm font-medium text-brand-gray">Niche</label>
+            <div className="mb-1.5 flex items-center gap-1.5">
+              <label htmlFor="niche-keuze" className="block text-sm font-medium text-brand-gray">Niche</label>
+              <Uitleg label="Uitleg bij Niche">
+                Staat je niche er niet bij? Kies &ldquo;Anders&rdquo; en typ hem. Wat vaker voorkomt,
+                nemen we op in de lijst.
+              </Uitleg>
+            </div>
             <select
               id="niche-keuze"
               value={isBekendeNiche(niche) || !niche ? niche : "__vrij__"}
@@ -631,10 +640,6 @@ export function ClientSettingsPanel({ clientId, clientName, kaarten }: Props) {
                 className="mt-2 w-full rounded-lg border border-border px-3 py-2 text-sm focus:border-brand-blue focus:outline-none"
               />
             )}
-            <p className="mt-1 text-meta text-muted-foreground">
-              Staat je niche er niet bij? Kies &ldquo;Anders&rdquo; en typ hem. Wat vaker voorkomt,
-              nemen we op in de lijst.
-            </p>
           </div>
         </div>
 
@@ -681,7 +686,12 @@ export function ClientSettingsPanel({ clientId, clientName, kaarten }: Props) {
           {/* AOV segment dropdown — alleen bij e-commerce sectoren */}
           {sector.startsWith("ecommerce_") && (
             <div>
-              <label className="block text-sm font-medium text-brand-gray mb-1.5">AOV segment</label>
+              <div className="mb-1.5 flex items-center gap-1.5">
+                <label className="block text-sm font-medium text-brand-gray">AOV segment</label>
+                <Uitleg label="Uitleg bij AOV segment">
+                  Bepaalt de ROAS context: lager ticket = hogere ROAS nodig voor winstgevendheid.
+                </Uitleg>
+              </div>
               <select
                 value={aovSegment}
                 onChange={(e) => { setAovSegment(e.target.value); setSaved(false); }}
@@ -692,9 +702,6 @@ export function ClientSettingsPanel({ clientId, clientName, kaarten }: Props) {
                 <option value="mid_ticket">Mid ticket (AOV €50-€250)</option>
                 <option value="high_ticket">Hoog ticket (AOV &gt; €250)</option>
               </select>
-              <p className="text-meta text-muted-foreground mt-1">
-                Bepaalt de ROAS context: lager ticket = hogere ROAS nodig voor winstgevendheid.
-              </p>
             </div>
           )}
         </div>
@@ -709,15 +716,12 @@ export function ClientSettingsPanel({ clientId, clientName, kaarten }: Props) {
       <CollapsiblePanel
         id="doelen-conversielag"
         title="Conversielag"
-        subtitle="Aantal dagen dat conversies vertraagd binnenkomen"
+        uitleg="Aantal dagen dat conversies vertraagd binnenkomen. Voorkomt valse waarschuwingen in recente periodes."
         icon={<Clock className="w-5 h-5 text-amber-500" />}
         meta={<span className="text-meta text-muted-foreground">{conversionLagDays} dagen</span>}
         defaultOpen={false}
       >
         <div className="p-6 pt-5">
-          <p className="text-body text-muted-foreground mb-5">
-            Aantal dagen dat conversies vertraagd binnenkomen. Voorkomt valse waarschuwingen in recente periodes.
-          </p>
           <div className="flex items-center gap-3">
             <Input
               type="number"
@@ -738,7 +742,11 @@ export function ClientSettingsPanel({ clientId, clientName, kaarten }: Props) {
       <CollapsiblePanel
         id="doelen-handmatige-conversies"
         title="Handmatige conversiecijfers"
-        subtitle="Voor maanden waarin de tracking stuk was"
+        uitleg={<>
+          Voor maanden waarin de tracking stuk was. De prognose rekent dan met het getal dat je hier
+          invult in plaats van met de gemeten nul — een nul door kapotte meting is geen nul in de markt,
+          en zonder deze correctie trekt hij de hele jaarlijn omlaag.
+        </>}
         icon={<AlertTriangle className="w-5 h-5 text-brand-orange-ink" />}
         meta={Object.keys(convOverrides).length > 0
           ? <span className="text-meta text-brand-orange-ink font-medium">{Object.keys(convOverrides).length} override(s) actief</span>
@@ -746,11 +754,6 @@ export function ClientSettingsPanel({ clientId, clientName, kaarten }: Props) {
         defaultOpen={false}
       >
         <div className="p-6 pt-5">
-        <p className="text-body text-muted-foreground mb-5">
-          Voor maanden waarin de tracking stuk was. De prognose rekent dan met het getal dat je hier
-          invult in plaats van met de gemeten nul — een nul door kapotte meting is geen nul in de markt,
-          en zonder deze correctie trekt hij de hele jaarlijn omlaag.
-        </p>
 
         {/* ── ACHT VELDEN ONDER ELKAAR IS ACHT KEER NEGENHONDERD PIXELS NIETS ────
             Dit was één rij per maand: een label van 64 pixels, een veld van 128, en dan de rest
@@ -817,13 +820,13 @@ export function ClientSettingsPanel({ clientId, clientName, kaarten }: Props) {
       {/* ── Landen configuratie ── */}
       {toon("landen") && (
       <div className="bg-card rounded-xl border border-border p-6 shadow-sm">
-        <div className="flex items-center gap-2 mb-1">
+        <div className="flex items-center gap-2 mb-4">
           <Globe className="w-5 h-5 text-brand-orange-ink" />
           <h2 className="text-title font-semibold text-brand-orange-ink">Actieve landen</h2>
+          <Uitleg label="Uitleg bij Actieve landen">
+            Selecteer de landen waarin dit account actief adverteert. Wordt gebruikt voor land-filtering en multi-country rapportages.
+          </Uitleg>
         </div>
-        <p className="text-body text-muted-foreground mb-4">
-          Selecteer de landen waarin dit account actief adverteert. Wordt gebruikt voor land-filtering en multi-country rapportages.
-        </p>
 
         {/* Detected countries */}
         {detectedCountries.length > 0 && activeCountries.length === 0 && (
@@ -881,26 +884,28 @@ export function ClientSettingsPanel({ clientId, clientName, kaarten }: Props) {
       {/* ── Merchant Center ── */}
       {toon("merchant") && (
       <div className="bg-card rounded-xl border border-border p-6 shadow-sm">
-        <div className="flex items-center gap-2 mb-1">
+        <div className="flex items-center gap-2 mb-5">
           <Globe className="w-5 h-5 text-brand-blue-ink" />
           <h2 className="text-title font-semibold text-brand-blue-ink">Merchant Center</h2>
+          <Uitleg label="Uitleg bij Merchant Center">
+            Koppel hier de Merchant productbron voor deze klant. Deze instellingen worden gebruikt voor product-relevantie, Merchant snapshots en veiligere SOP-beslissingen.
+          </Uitleg>
         </div>
-        <p className="text-body text-muted-foreground mb-5">
-          Koppel hier de Merchant productbron voor deze klant. Deze instellingen worden gebruikt voor product-relevantie, Merchant snapshots en veiligere SOP-beslissingen.
-        </p>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div className="md:col-span-2">
-            <label className="block text-sm font-medium text-brand-gray mb-1.5">Merchant account ID</label>
+            <div className="mb-1.5 flex items-center gap-1.5">
+              <label className="block text-sm font-medium text-brand-gray">Merchant account ID</label>
+              <Uitleg label="Uitleg bij Merchant account ID">
+                Vereist voor Merchant API snapshots. Dit is het Merchant Center account waarvan processed products gelezen worden.
+              </Uitleg>
+            </div>
             <Input
               value={merchantAccountId}
               onChange={(e) => { setMerchantAccountId(e.target.value); setSaved(false); }}
               placeholder="bijv. 123456789"
               className="text-sm"
             />
-            <p className="text-meta text-muted-foreground mt-1">
-              Vereist voor Merchant API snapshots. Dit is het Merchant Center account waarvan processed products gelezen worden.
-            </p>
           </div>
 
           <div>
@@ -942,13 +947,13 @@ export function ClientSettingsPanel({ clientId, clientName, kaarten }: Props) {
       {/* ── Client Logo ── */}
       {toon("logo") && (
       <div className="bg-card rounded-xl border border-border p-6 shadow-sm">
-        <div className="flex items-center gap-2 mb-1">
+        <div className="flex items-center gap-2 mb-4">
           <ImageIcon className="w-5 h-5 text-brand-blue-ink" />
           <h2 className="text-title font-semibold text-brand-blue-ink">Client Logo</h2>
+          <Uitleg label="Uitleg bij Client Logo">
+            Upload het logo van de klant. Dit wordt gebruikt op de cover van maandrapportages.
+          </Uitleg>
         </div>
-        <p className="text-body text-muted-foreground mb-4">
-          Upload het logo van de klant. Dit wordt gebruikt op de cover van maandrapportages.
-        </p>
         <div className="flex items-center gap-4">
           {logoUrl ? (
             <div className="flex items-center gap-4">

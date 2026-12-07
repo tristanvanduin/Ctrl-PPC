@@ -6,6 +6,7 @@ import { supabase } from "@/lib/supabase";
 import { useAccess } from "@/lib/auth/use-access";
 import { AGENCY_LOGO_BUCKET, agencyLogoPath, agencyLogoUrl } from "@/lib/branding/agency-logo";
 import type { BrandVisualIdentity } from "@/lib/branding/theme";
+import { Uitleg } from "@/components/ui/uitleg";
 
 type GuideShape = { visual?: BrandVisualIdentity } & Record<string, unknown>;
 
@@ -71,14 +72,14 @@ function AgencyColorEditor({ agencyId }: { agencyId: string }) {
 
   return (
     <div className="mt-4 pt-4 border-t border-border">
-      <div className="flex items-center gap-2 mb-1">
+      <div className="flex items-center gap-2 mb-3">
         <Palette className="w-4 h-4 text-brand-blue-ink" />
         <h3 className="text-body font-semibold text-brand-gray">Bureaubrede kleuren</h3>
+        <Uitleg label="Uitleg bij Bureaubrede kleuren">
+          Deze kleuren gelden voor het hele dashboard, voor elke klant die je bureau beheert — anders
+          dan de merkkleuren op een klant se eigen instellingenpagina, die alleen die ene klant raken.
+        </Uitleg>
       </div>
-      <p className="text-meta text-muted-foreground mb-3">
-        Deze kleuren gelden voor het hele dashboard, voor elke klant die je bureau beheert — anders
-        dan de merkkleuren op een klant se eigen instellingenpagina, die alleen die ene klant raken.
-      </p>
       <div className="space-y-3 max-w-sm">
         {COLOR_FIELDS.map(({ key, label }) => {
           const val = (guide.visual?.[key] as string) ?? "";
@@ -165,14 +166,16 @@ export function AgencyBrandingSection() {
 
   return (
     <div className="bg-card rounded-xl border border-border p-6 shadow-sm">
-      <div className="flex items-center gap-2 mb-1">
+      <div className="flex items-center gap-2 mb-4">
         <ImageIcon className="w-5 h-5 text-brand-blue-ink" />
         <h2 className="text-title font-semibold text-brand-blue-ink">Huisstijl</h2>
+        {/* Geen aankooptekst nodig: deze sectie rendert alleen met afgenomen white label (hierboven),
+            dus wat hier staat is uitleg over het effect, niet wat er gekocht moet worden. */}
+        <Uitleg label="Uitleg bij Huisstijl">
+          Upload het eigen logo van je bureau. Dit vervangt het Ctrl PPC-icoon in de zijbalk voor
+          iedereen bij jouw bureau; zonder upload blijft het standaardicoon staan.
+        </Uitleg>
       </div>
-      <p className="text-body text-muted-foreground mb-4">
-        Upload het eigen logo van je bureau. Dit vervangt het Ctrl PPC-icoon in de zijbalk voor
-        iedereen bij jouw bureau; zonder upload blijft het standaardicoon staan.
-      </p>
       {error && <p className="mb-3 text-body text-red-600">{error}</p>}
       <div className="flex items-center gap-4">
         {exists !== false && (
