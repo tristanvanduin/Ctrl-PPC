@@ -123,7 +123,7 @@ export function VideoPerformance({ clientId }: { clientId: string }) {
       id="video-prestaties"
       icon={<PlayCircle className="w-4.5 h-4.5 text-brand-blue-ink" />}
       title="Video (YouTube)"
-      subtitle="beoordeeld op bereik en kijkgedrag — niet op klikken of CPA"
+      uitleg="Beoordeeld op bereik en kijkgedrag — niet op klikken of CPA."
       meta={<>
         <Vensterlabel soort="vast" venster="laatste 180 dagen" />
         <span className="text-micro text-muted-foreground">{aggs.length} campagne{aggs.length === 1 ? "" : "s"}</span>

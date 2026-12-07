@@ -6,6 +6,7 @@ import { Loader2, Grid3x3 } from "lucide-react";
 import { divergingColor, inkOn } from "@/lib/branding/chart-colors";
 import { stateLabel } from "@/lib/geo/us-fips";
 import { CollapsiblePanel } from "@/components/ui/disclosure";
+import { UitlegKop } from "@/components/ui/uitleg";
 import { maakBronCache } from "@/lib/data-access/bron-cache";
 import {
   matrixTotals, cellIndex, findMixDeviations, strongestPerCountry, isUnsplit, cpa, roas,
@@ -161,7 +162,16 @@ export function GeoChannelMatrix({ clientId }: { clientId: string }) {
   const hasUnsplit = totals.channels.some(isUnsplit);
 
   return (
-    <CollapsiblePanel {...panelProps} naadloos>
+    <CollapsiblePanel
+      {...panelProps}
+      naadloos
+      uitleg={<>
+        Kleur toont {metric.label} ten opzichte van het account (het getal naast de legenda).
+        Blauw is beter dan gemiddeld, rood slechter. Een streepje betekent dat dat kanaal in die
+        markt niet draait; &ldquo;0 conv.&rdquo; betekent dat er wél budget in ging en er niets uitkwam.
+        {hasUnsplit && " De PMax-kolom is bewust ongekleurd: daar is het budget per land bekend, maar de kanaalverdeling niet gemeten."}
+      </>}
+    >
     <section className="space-y-3 px-5 py-4">
       <header className="flex flex-wrap items-center justify-end gap-2">
         <div className="flex gap-1" role="group" aria-label="Metriek">
@@ -179,13 +189,6 @@ export function GeoChannelMatrix({ clientId }: { clientId: string }) {
           ))}
         </div>
       </header>
-
-      <p className="text-meta text-muted-foreground">
-        Kleur toont {metric.label} ten opzichte van het account ({metric.fmt(reference)}).
-        Blauw is beter dan gemiddeld, rood slechter. Een streepje betekent dat dat kanaal in die
-        markt niet draait; &ldquo;0 conv.&rdquo; betekent dat er wél budget in ging en er niets uitkwam.
-        {hasUnsplit && " De PMax-kolom is bewust ongekleurd: daar is het budget per land bekend, maar de kanaalverdeling niet gemeten."}
-      </p>
 
       <Tabel>
           <caption className="sr-only">
@@ -222,8 +225,9 @@ export function GeoChannelMatrix({ clientId }: { clientId: string }) {
                         {!cell ? (
                           <span className="text-muted-foreground" title="Dit kanaal draait niet in deze markt">—</span>
                         ) : isUnsplit(ch) ? (
-                          <span className="text-muted-foreground" title="Kanaalverdeling per land levert Google niet voor Performance Max">
-                            {eur(cell.cost)} <span className="text-micro">niet gemeten</span>
+                          <span className="text-muted-foreground">
+                            {eur(cell.cost)}{" "}
+                            <UitlegKop className="text-micro" uitleg="Kanaalverdeling per land levert Google niet voor Performance Max">niet gemeten</UitlegKop>
                           </span>
                         ) : isDeadSpend(cell) ? (
                           <span title={`${eur(cell.cost)} uitgegeven zonder één conversie`}>
@@ -265,15 +269,20 @@ export function GeoChannelMatrix({ clientId }: { clientId: string }) {
           </TotaalRij>
       </Tabel>
 
-      {/* Legenda: bij een kleurschaal is de schaal zelf de legenda. */}
-      <div className="flex items-center gap-2 text-micro text-muted-foreground">
+      {/* Legenda: bij een kleurschaal is de schaal zelf de legenda. Het referentiecijfer van het
+          account staat erbij en niet achter de i: zonder dat getal is "beter of slechter dan wat?"
+          niet af te lezen, en cijfers blijven op het scherm. */}
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-micro text-muted-foreground">
         <span>Beter</span>
         <span className="flex h-2 rounded-sm overflow-hidden" aria-hidden>
           {[-1, -0.66, -0.33, 0, 0.33, 0.66, 1].map((t) => (
             <span key={t} className="w-6" style={{ backgroundColor: divergingColor(t) }} />
           ))}
         </span>
-        <span>Slechter</span>
+        <span>
+          Slechter dan account-{metric.label}{" "}
+          <span className="tabular-nums font-medium text-foreground">{metric.fmt(reference)}</span>
+        </span>
       </div>
 
       {deviations.length > 0 && (
