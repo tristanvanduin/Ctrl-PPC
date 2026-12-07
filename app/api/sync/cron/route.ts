@@ -7,6 +7,11 @@ import { synckandidaten } from "@/lib/tenancy/klanten";
 import { credentialsVoorBureau } from "@/lib/tenancy/credentials";
 import { kanaalKoppelingen, KANAAL_RUNS, type SyncKanaal } from "@/lib/sync/kanaal-runs";
 import { noteerOvergeslagenSync, meldSyncStilstand } from "@/lib/sync/cron-sporen";
+import {
+  leesActieveKoppelingen, leesBureauPerKlant, splitsOpKoppeling, overgeslagenPerBureau, noteerNietGekoppeld,
+  type OvergeslagenBureau,
+} from "@/lib/sync/cron-koppeling";
+import { logger } from "@/lib/logger";
 import { sorteerOpStaleness, verdeelTijdbudget, draaiMetPool, GOOGLE_GELIJKTIJDIG } from "@/lib/sync/cron-planning";
 import { eis, dataFoutNaarResponse } from "@/lib/analysis/db-veilig";
 
@@ -95,15 +100,39 @@ export async function GET(request: NextRequest) {
       return dataFoutNaarResponse(e) ?? Response.json({ error: e instanceof Error ? e.message : "Onbekende fout" }, { status: 500 });
     }
   }
-  const clients = sorteerOpStaleness(kandidaten, laatsteSync);
+  const gesorteerd = sorteerOpStaleness(kandidaten, laatsteSync);
 
   // De kanaalkoppelingen (Meta/LinkedIn/Microsoft) staan los van de Google-lijst: een klant
   // kan best alleen een Microsoft-koppeling hebben. Alleen als BEIDE leeg zijn is er niets
   // te doen.
-  const { paren: koppelingen, fouten: koppelingFouten } = await kanaalKoppelingen(supabase);
-  if (clients.length === 0 && koppelingen.length === 0 && koppelingFouten.length === 0) {
+  const { paren: alleKoppelingen, fouten: koppelingFouten } = await kanaalKoppelingen(supabase);
+  if (gesorteerd.length === 0 && alleKoppelingen.length === 0 && koppelingFouten.length === 0) {
     return Response.json({ error: "Geen clients met een advertentiekoppeling" }, { status: 404 });
   }
+
+  // ── NIET GEKOPPELD: OVERSLAAN, NIET FALEN ─────────────────────────────────
+  //
+  // Een account waarvan het bureau voor die provider geen actieve koppeling heeft en de
+  // omgeving geen terugval-token, kan niet synchroniseren; dat is een toestand, geen fout. Hij
+  // schrijft geen failed-run meer (dat waren er 70 per nacht), telt als "overgeslagen: geen
+  // koppeling" met EEN regel per bureau, en zijn statusrij zegt 'niet_gekoppeld' zodat de UI hem
+  // niet als vers toont. Is agency_connections of accounts niet leesbaar, dan slaat hij niemand
+  // over. Zie lib/sync/cron-koppeling.ts.
+  const actieveKoppelingen = await leesActieveKoppelingen(supabase);
+  const googleSplitsing = splitsOpKoppeling(gesorteerd, (k) => k.agencyId, "google", actieveKoppelingen);
+  const clients = googleSplitsing.draaien;
+  const bureauPerKlant = actieveKoppelingen === null ? null : await leesBureauPerKlant(supabase, alleKoppelingen.map((p) => p.clientId));
+  const overgeslagen: OvergeslagenBureau[] = overgeslagenPerBureau("google", googleSplitsing.overgeslagen);
+  const koppelingen: typeof alleKoppelingen = [];
+  for (const kanaal of ["meta", "linkedin", "microsoft"] as const) {
+    const vanKanaal = alleKoppelingen.filter((p) => p.kanaal === kanaal);
+    const splitsing = splitsOpKoppeling(vanKanaal, (p) => bureauPerKlant?.get(p.clientId) ?? null, kanaal, bureauPerKlant === null ? null : actieveKoppelingen);
+    koppelingen.push(...splitsing.draaien);
+    overgeslagen.push(...overgeslagenPerBureau(kanaal, splitsing.overgeslagen));
+  }
+  for (const o of overgeslagen) logger.warn(`[sync-cron] ${o.regel}`);
+  const nietGekoppeldIds = [...googleSplitsing.overgeslagen.values()].flat().map((k) => k.clientId);
+  const nietGekoppeldSpoor = await noteerNietGekoppeld(supabase, nietGekoppeldIds);
 
   const budget = verdeelTijdbudget({ maxDurationMs: maxDuration * 1000, kanaalParen: koppelingen.length });
   const results: Array<{ clientId: string; status: string; rows: number; error?: string }> = [];
@@ -137,9 +166,12 @@ export async function GET(request: NextRequest) {
     try {
       const cred = await credsVoor(client.agencyId);
       if (!cred) {
-        // Een spoor in sync_runs en client_sync_status, anders staat de tabel maanden op
-        // "laatste run geslaagd" terwijl er elke nacht niets gebeurt (zie lib/sync/cron-sporen.ts).
-        const reden = "geen credentials: het bureau heeft geen actieve Google Ads-koppeling (agency_connections) en de omgeving heeft geen terugval-token";
+        // Hier komt alleen een account waarvan het bureau WEL een koppeling (of de omgeving een
+        // terugval-token) heeft: zonder koppeling is hij hierboven al overgeslagen. Dat er dan
+        // toch geen credentials zijn (kluis leeg, developer token of OAuth-client ontbreekt in de
+        // omgeving), is een echte fout: een spoor in sync_runs en client_sync_status, anders
+        // staat de tabel maanden op "laatste run geslaagd" (zie lib/sync/cron-sporen.ts).
+        const reden = "geen credentials: er is een Google Ads-koppeling of terugval-token, maar de credentials zijn niet samen te stellen (kluis leeg, of GOOGLE_ADS_DEVELOPER_TOKEN/CLIENT_ID/CLIENT_SECRET ontbreekt)";
         const spoor = await noteerOvergeslagenSync(db, { clientId: client.clientId, customerId: client.externId ?? null, reden });
         return { clientId: client.clientId, status: "failed", rows: 0, error: spoor.ok ? reden : `${reden}; spoor niet geschreven: ${spoor.fout}` };
       }
@@ -224,13 +256,21 @@ export async function GET(request: NextRequest) {
 
   return Response.json({
     timestamp: new Date().toISOString(),
-    totalClients: clients.length,
+    totalClients: gesorteerd.length,
     gestart: googleGestart,
     succeeded,
     failed,
     doorgeschoven: google.doorgeschoven.length,
     planning: { volgorde: "stalest-first", gelijktijdig: GOOGLE_GELIJKTIJDIG, googleStopMs: budget.googleStopMs, kanaalStopMs: budget.kanaalStopMs, duurMs: Date.now() - invocatieStart },
     results,
+    // Niet gesynct omdat het bureau niet gekoppeld is: geen fout, geen sync_run, één regel per
+    // bureau en bron. `statusFout` zegt of client_sync_status niet op 'niet_gekoppeld' kon.
+    overgeslagen: {
+      reden: "geen koppeling",
+      accounts: overgeslagen.reduce((s, o) => s + o.accounts, 0),
+      perBureau: overgeslagen,
+      statusFout: nietGekoppeldSpoor.fout,
+    },
     kanalen: {
       totaal: koppelingen.length,
       // Een koppelingstabel die niet gelezen kon worden: die kanalen zijn deze nacht NIET

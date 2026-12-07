@@ -6,6 +6,7 @@
  */
 
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { NIET_GEKOPPELD } from "./cron-koppeling";
 
 export type FreshnessStatus = "fresh" | "stale" | "missing" | "partial" | "unknown";
 
@@ -94,6 +95,23 @@ export async function checkDataFreshness(
       hasCampaignMonthly,
       message: `Sommige datasets ontbreken: ${missing}. De analyse kan beperkt zijn.`,
       canProceed: true, // proceed with what we have
+    };
+  }
+
+  // Het bureau heeft geen actieve Google Ads-koppeling: de nachtsync slaat dit account over
+  // (lib/sync/cron-koppeling.ts). De data die er staat is van vóór dat moment en wordt niet meer
+  // bijgewerkt; dat is nooit "fresh", ook niet als last_sync_at nog van gisteren is.
+  if (syncStatus?.last_sync_status === NIET_GEKOPPELD) {
+    return {
+      clientId,
+      freshnessStatus: "stale",
+      lastSyncAt,
+      hoursSinceSync,
+      hasAccountMonthly,
+      hasAccountWeekly,
+      hasCampaignMonthly,
+      message: "Niet gekoppeld: het bureau heeft geen actieve Google Ads-koppeling, dus deze data wordt niet meer bijgewerkt. Koppel Google Ads via Instellingen.",
+      canProceed: true,
     };
   }
 

@@ -2,26 +2,37 @@
 #
 # WAT HIJ DOET
 #   dump          (dagelijks 03:00 UTC) scripts/backup/dump.sh: pg_dump van public plus auth.users en
-#                 auth.identities, een leesbaar schemabestand en een manifest (rijen per tabel,
-#                 tabellen, RLS, views, functies, triggers, policies, rechten, dumptijd), samen in
-#                 EEN gpg-versleuteld bestand, bewaard als GitHub Actions-artifact.
+#                 auth.identities, een leesbaar schemabestand, de bestanden van alle storage-buckets
+#                 met hun instellingen (sinds 7 december 2026, zie STORAGE hieronder) en een manifest
+#                 (rijen per tabel, tabellen, RLS, views, functies, triggers, policies, rechten,
+#                 storage-objecten en bytes per bucket, dumptijd), samen in EEN gpg-versleuteld
+#                 bestand, bewaard als GitHub Actions-artifact.
 #   restore-test  (de 1e van de maand 04:00 UTC) haalt de nieuwste dump-artifact op, ontsleutelt
 #                 hem, herstelt hem in een postgres-service-container in de job zelf (dus geen
 #                 tweede database nodig) en eist dat het herstel klopt met het manifest
 #                 (scripts/backup/restore-test.sh): rijen, tabellen, RLS, views, functies,
-#                 triggers, policies, constraints, indexen en rechten, plus een zelftest die bewijst
-#                 dat de controle een ontbrekende tabel, policy, RLS, GRANT, constraint of index ziet.
+#                 triggers, policies, constraints, indexen en rechten, en het aantal storage-objecten
+#                 en hun bytes per bucket, plus een zelftest die bewijst dat de controle een
+#                 ontbrekende tabel, policy, RLS, GRANT, constraint, index of storage-object ziet.
+#   melding       (na elke run) scripts/backup/meld-issue.sh: een mislukte dump of herstelproef
+#                 opent een GitHub-issue (of reageert op het open issue met hetzelfde label), met de
+#                 link naar de run en de eerste foutregel; de eerstvolgende geslaagde run van
+#                 dezelfde soort sluit het met een reactie. Zie MELDING hieronder.
 #
 # WAT ER NIET IN ZIT
 #   - De vault (vault.secrets, de OAuth-tokens per bureau): elders onleesbaar. Na een herstel naar
 #     een ander project koppelen de bureaus opnieuw.
-#   - STORAGE GAAT NIET MEE. De bestanden in de buckets client-files (rapport- en analyse-PDF's,
-#     klantlogo's), agency-logos (bureaulogo's, migratie 068) en meta-creatives (creative-beelden)
-#     staan in de objectopslag van Supabase, niet in Postgres; ook de buckets en de policies op
-#     storage.objects zitten niet in de dump. Na een verloren project zijn die bestanden weg.
-#     Herstel elders: migratie 068 opnieuw draaien (bucket en policies van agency-logos),
-#     client-files en meta-creatives met de hand aanmaken (privé; ze staan in geen migratie), logo's
-#     opnieuw uploaden. Meer in de kop van scripts/backup/dump.sh.
+#   - Storage gaat mee SINDS 7 DECEMBER 2026, maar alleen met de secrets SUPABASE_URL en
+#     SUPABASE_SERVICE_ROLE_KEY (zie SECRETS). Dan haalt dump.sh via de Storage-API alle objecten
+#     van alle buckets op (live: agency-logos publiek, client-files prive; meta-creatives zodra die
+#     bucket bestaat), plus buckets.json (publiek/prive, groottegrens, mime-types) en de policies op
+#     storage.objects als tekst, en eist dat het aantal per bucket gelijk is aan storage.objects.
+#     Zonder die secrets gaat de databasedump door zonder bestanden (notice; manifest zegt
+#     storage.meegenomen: false), en eindigt de herstelproef op "GESLAAGD (ZONDER STORAGE)" met een
+#     waarschuwing: dan zijn de bestanden NIET bewaard. Terugzetten in een ander project is
+#     handwerk (buckets aanmaken volgens buckets.json, policies uit policies.json, bestanden
+#     uploaden) en is niet geautomatiseerd of getest; de herstelproef bewijst alleen dat de
+#     bestanden compleet en heel in de back-up zitten. Meer in de kop van scripts/backup/dump.sh.
 #   - Sessies en refresh tokens van auth: iedereen logt opnieuw in.
 #   - Niet gecontroleerd door de herstelproef (wel in de dump): sequencewaarden, default ACL's,
 #     kolomrechten en rechten van andere rollen dan anon/authenticated/service_role/PUBLIC.
@@ -59,8 +70,14 @@
 #                    Nieuwe sleutel: vervang dat bestand (of zet het secret, dat gaat voor).
 #   GPG_PRIVATE_KEY  De bijbehorende PRIVATE sleutel, het hele ASCII-blok, ZONDER wachtwoordzin (de
 #                    runner kan er geen intypen). Alleen de herstelproef gebruikt hem.
-#   NOTIFY_URL, CRON_SECRET  (bestonden al) voor de melding bij falen; zonder NOTIFY_URL geen melding,
-#                    de rode run blijft.
+#   SUPABASE_URL     (optioneel, voor storage) https://<project-ref>.supabase.co. Geen geheim, maar
+#                    als secret naast de sleutel. Zonder: storage overgeslagen, zie hierboven.
+#   SUPABASE_SERVICE_ROLE_KEY  (optioneel, voor storage) Supabase, Project Settings, API Keys: de
+#                    service_role-sleutel (legacy JWT) of een geheime sleutel (sb_secret_...). Hij
+#                    omzeilt RLS en mag alles in het project: alleen de dump-job krijgt hem, alleen
+#                    in de stap die dumpt. Hetzelfde geheim als in Vercel.
+#   NOTIFY_URL, CRON_SECRET  (bestonden al) voor de melding bij falen naar de app; zonder NOTIFY_URL
+#                    geen POST. De melding via een GitHub-issue (MELDING) heeft geen secret nodig.
 #   Een sleutelpaar maken, op je eigen machine:
 #     gpg --quick-generate-key "Ctrl PPC backup" ed25519 cert never
 #     gpg --quick-add-key <vingerafdruk> cv25519 encr never
@@ -79,15 +96,31 @@
 # soort niet klopt. PG_MAJOR hieronder moet minstens de versie van de Supabase-database zijn (Settings,
 # Infrastructure; het manifest noemt hem ook, `server_versie`); de service-container houdt die gelijk.
 #
+# MELDING. Een rode run opent een issue met label backup-dump-mislukt of
+# backup-herstelproef-mislukt (de job "melding", scripts/backup/meld-issue.sh). GitHub mailt de
+# eigenaar daarover zoals over elk issue in een repo die hij volgt (standaard bij je eigen repo;
+# Settings, Notifications, "Watching" en e-mail aan). Staat er al een open issue met dat label, dan
+# komt er een reactie bij in plaats van een tweede issue. De eerstvolgende geslaagde run van
+# DEZELFDE soort sluit het issue met een reactie; een geslaagde dump sluit dus geen issue over de
+# herstelproef. Alleen die job heeft issues: write (en actions: read, om de eerste foutregel uit het
+# log te lezen). Niet ingericht (de guard hieronder) opent en sluit niets.
+#
+# ACTIONS-VERSIES (7 december 2026): checkout@v7, setup-node@v7 en upload-artifact@v7, alle drie op
+# Node 24 (v4 draaide op Node 20, dat GitHub afbouwt). Nagekeken in action.yml en README van elke
+# versie: de inputs die hier gebruikt worden bestaan ongewijzigd. upload-artifact@v7 heeft een
+# nieuwe input `archive` met standaard true: de artifact blijft een zip, en de herstelproef haalt hem
+# zoals voorheen via de REST-API op en pakt hem uit. checkout v6+ bewaart het token in een apart
+# bestand in plaats van .git/config (hier wordt niet gepusht). download-artifact wordt niet gebruikt.
+#
 # DE GUARD: niet ingericht is geen fout. Zolang DATABASE_URL of GPG_RECIPIENT ontbreekt, slaan beide
 # jobs over met een notice in plaats van te falen. Anders komt er elke nacht een melding over iets
 # wat je al weet, en een alert die dagelijks afgaat traint je om alerts te negeren. Zijn ze er wel,
 # dan faalt alles hard: een dump die mislukt, een herstelproef zonder GPG_PRIVATE_KEY, en een
 # herstelproef die geen (recente) dump vindt. Bij falen gaat er een backup_failed- of
-# backup_restore_failed-event naar NOTIFY_URL met CRON_SECRET.
+# backup_restore_failed-event naar NOTIFY_URL met CRON_SECRET, en opent de job melding een issue.
 #
 # Twee bewuste kleinigheden. De dump-job installeert geen npm-pakketten: dump.sh is bash, psql,
-# pg_dump, jq en gpg. De herstelproef installeert alleen tsx (voor verify-restore.ts), niet de 900
+# pg_dump, jq en gpg, plus node (setup-node, zonder pakketten) voor storage-dump.mjs. De herstelproef installeert alleen tsx (voor verify-restore.ts), niet de 900
 # pakketten van de app.
 name: backup
 on:
@@ -120,9 +153,11 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+    outputs:
+      klaar: ${{ steps.guard.outputs.klaar }}
     steps:
       # Eerst uitchecken: de publieke sleutel staat in de repo (scripts/backup/backup-publiek.asc).
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Zijn de secrets ingericht?
         id: guard
         env:
@@ -141,18 +176,27 @@ jobs:
         run: |
           sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
           sudo apt-get install -y --no-install-recommends "postgresql-client-${PG_MAJOR}"
+      # Voor scripts/backup/storage-dump.mjs (fetch, geen pakketten). Vast op 22, niet op wat het
+      # runner-image toevallig meebrengt.
+      - uses: actions/setup-node@v7
+        if: steps.guard.outputs.klaar == 'true'
+        with:
+          node-version: "22"
       - name: Dump plus versleutelen
         id: dump
         if: steps.guard.outputs.klaar == 'true'
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           GPG_RECIPIENT: ${{ secrets.GPG_RECIPIENT }}
+          # Optioneel: zonder deze twee gaat de dump door zonder de storage-bestanden (notice).
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: |
           export GPG_RECIPIENT="${GPG_RECIPIENT:-$(cat scripts/backup/backup-publiek.asc)}"
           PGBIN="/usr/lib/postgresql/${PG_MAJOR}/bin" UIT=backup-uit bash scripts/backup/dump.sh
       - name: Bewaren als artifact (35 dagen)
         if: steps.guard.outputs.klaar == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ steps.dump.outputs.naam }}
           path: ${{ steps.dump.outputs.bestand }}
@@ -181,6 +225,8 @@ jobs:
     permissions:
       contents: read
       actions: read   # de artifacts van eerdere runs opvragen
+    outputs:
+      klaar: ${{ steps.guard.outputs.klaar }}
     services:
       postgres:
         image: postgres:17   # gelijk aan PG_MAJOR
@@ -190,7 +236,7 @@ jobs:
         options: >-
           --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 12
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Zijn de secrets ingericht?
         id: guard
         env:
@@ -256,3 +302,35 @@ jobs:
           if [ -n "$NOTIFY_URL" ]; then
             curl -fsS -X POST "$NOTIFY_URL" -H "x-cron-secret: $CRON_SECRET" -H "content-type: application/json" -d '{"type":"backup_restore_failed","kernfeit":"herstelproef mislukt"}' || true
           fi
+
+  # Een issue bij een rode dump of herstelproef, en het sluiten ervan bij de eerstvolgende groene
+  # van dezelfde soort (kop: MELDING). Alleen deze job mag issues schrijven.
+  melding:
+    needs: [dump, restore-test]
+    # always(): juist na een mislukte job. Niet als beide overgeslagen zijn (niets te melden).
+    if: always() && (needs.dump.result != 'skipped' || needs.restore-test.result != 'skipped')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+      actions: read   # de eerste foutregel uit het log van de mislukte job
+    steps:
+      - uses: actions/checkout@v7
+      - name: Dump
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOORT: dump
+          JOB_NAAM: dump
+          UITKOMST: ${{ needs.dump.result }}
+          KLAAR: ${{ needs.dump.outputs.klaar }}
+        run: bash scripts/backup/meld-issue.sh
+      - name: Herstelproef
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOORT: herstelproef
+          JOB_NAAM: restore-test
+          UITKOMST: ${{ needs.restore-test.result }}
+          KLAAR: ${{ needs.restore-test.outputs.klaar }}
+        run: bash scripts/backup/meld-issue.sh

@@ -5,12 +5,19 @@
 # constraints, indexen, rechten en tabellen met RLS aan (lib/backup/policy.ts, verifyInventaris).
 #
 # Wat hij NIET controleert (de kop van scripts/backup/inventaris.sql zegt waarom): sequencewaarden,
-# default ACL's, kolomrechten, rechten van andere rollen dan anon/authenticated/service_role/PUBLIC,
-# en storage (de bestanden in de buckets zitten niet in de dump; zie de kop van dump.sh). "HERSTEL OK"
-# betekent dus: wat hierboven staat klopt, niet dat het herstel in alles gelijk is.
+# default ACL's, kolomrechten en rechten van andere rollen dan anon/authenticated/service_role/PUBLIC.
+# "HERSTEL OK" betekent dus: wat hierboven staat klopt, niet dat het herstel in alles gelijk is.
+#
+# STORAGE (sinds 7 december 2026). Bevat de dump de bestanden uit de buckets (manifest.storage,
+# zie de kop van dump.sh), dan telt hij per bucket de uitgepakte bestanden en hun bytes en eist dat
+# die EXACT gelijk zijn aan het manifest. Hij uploadt niets: dit bewijst dat de bestanden compleet
+# in de back-up zitten, niet dat ze in een ander project terug te zetten zijn. Bevat de dump geen
+# storage (secrets niet gezet, of een oudere dump), dan zegt hij dat met een ::warning en eindigt
+# hij met "HERSTELPROEF GESLAAGD (ZONDER STORAGE)": de database is gecontroleerd, de bestanden niet.
 #
 # Daarna de ZELFTEST: in een transactie die wordt teruggedraaid haalt hij een policy weg, een tabel,
-# RLS van een tabel, een GRANT, een constraint en een index, en eist bij elk dat de controle FAALT. Slaagt de controle op een beschadigd
+# RLS van een tabel, een GRANT, een constraint en een index, en eist bij elk dat de controle FAALT; met
+# storage haalt hij ook een bestand weg uit de uitgepakte kopie. Slaagt de controle op een beschadigd
 # herstel, dan faalt dit script: dan zei "HERSTEL OK" hierboven niets. Zelfde regel als de andere
 # poorten in deze repo (AGENTS.md, "De zelftest hoort erbij").
 #
@@ -66,6 +73,11 @@ for f in manifest.json public.dump auth.dump schema.sql; do
   [ -s "$WORK/inhoud/$f" ] || { echo "::error title=Dump onvolledig::$f ontbreekt of is leeg in $(basename "$BESTAND")" >&2; exit 1; }
 done
 MANIFEST="$WORK/inhoud/manifest.json"
+STORAGE_MEE="$(jq -r '.storage.meegenomen // false' "$MANIFEST")"
+if [ "$STORAGE_MEE" = "true" ] && [ ! -s "$WORK/inhoud/storage/buckets.json" ]; then
+  echo "::error title=Dump onvolledig::Het manifest zegt dat storage is meegenomen, maar storage/buckets.json ontbreekt in $(basename "$BESTAND")" >&2
+  exit 1
+fi
 echo "Dump van $(jq -r '.dumptijd // "onbekend"' "$MANIFEST"): $(jq '.tabellen | length' "$MANIFEST") tabellen, $(jq '.policies | length' "$MANIFEST") policies"
 
 # 2. Het doel moet leeg zijn. Dit script gooit public weg; op een database met inhoud weigert hij.
@@ -119,7 +131,7 @@ fi
 # 5. De controle.
 psql_doel -tA -f "$HIER/inventaris.sql" > "$WORK/herstel.json"
 DUUR=$(( $(date +%s) - START ))
-if ! "$TSX" "$HIER/verify-restore.ts" "$MANIFEST" "$WORK/herstel.json"; then
+if ! "$TSX" "$HIER/verify-restore.ts" "$MANIFEST" "$WORK/herstel.json" --storage "$WORK/inhoud/storage"; then
   echo "::error title=Herstelproef mislukt::Het herstel van $(basename "$BESTAND") klopt niet met het manifest (zie hierboven)." >&2
   exit 1
 fi
@@ -162,4 +174,21 @@ zelftest "constraint ${EEN_CONSTRAINT}" \
   "$(jq -rn --arg p "$C_NAAM" '($p | index(".")) as $i | "alter table public.\"\($p[:$i])\" drop constraint \"\($p[$i+1:])\" cascade;"')"
 zelftest "index ${EEN_INDEX}" \
   "$(jq -rn --arg p "$EEN_INDEX" '($p | index(".")) as $i | "drop index public.\"\($p[$i+1:])\";"')"
-echo "HERSTELPROEF GESLAAGD: $(basename "$BESTAND")"
+
+# Storage: een bestand weg uit de uitgepakte kopie (de tar zelf blijft heel) moet afgekeurd worden.
+if [ "$STORAGE_MEE" = "true" ] && [ "$(jq -r '.storage.objecten // 0' "$MANIFEST")" -gt 0 ]; then
+  EEN_OBJECT="$(find "$WORK/inhoud/storage/objecten" -type f | sort | head -1)"
+  if [ -z "$EEN_OBJECT" ]; then
+    echo "::error title=Zelftest kan niet::Het manifest noemt storage-objecten, maar er staat geen bestand in de uitgepakte dump." >&2
+    exit 1
+  fi
+  rm -f "$EEN_OBJECT"
+  if "$TSX" "$HIER/verify-restore.ts" "$MANIFEST" "$WORK/herstel.json" --storage "$WORK/inhoud/storage" > "$WORK/storage-beschadigd.uit"; then
+    echo "::error title=Zelftest mislukt::De back-up zonder storage-object ${EEN_OBJECT#"$WORK"/inhoud/storage/objecten/} werd goedgekeurd. De storagecontrole zegt dus niets." >&2
+    exit 1
+  fi
+  echo "zelftest ok: zonder een storage-object afgekeurd ($(grep -m1 '^FAIL storage' "$WORK/storage-beschadigd.uit" | cut -c1-120))"
+  echo "HERSTELPROEF GESLAAGD: $(basename "$BESTAND")"
+else
+  echo "HERSTELPROEF GESLAAGD (ZONDER STORAGE): $(basename "$BESTAND"); de bestanden in de buckets zitten niet in deze dump"
+fi

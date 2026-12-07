@@ -347,25 +347,39 @@ er niet in. De volledige onderbouwing staat in de kop van `app/api/cron/trigger-
 ## Back-up met herstelproef
 
 `.github/workflows/backup.yml`: elke nacht om 03:00 UTC `scripts/backup/dump.sh` (pg_dump van public plus
-`auth.users` en `auth.identities`, een schemabestand en een manifest, samen EEN gpg-versleuteld bestand),
-bewaard als Actions-artifact voor 35 dagen. De 1e van de maand herstelt `scripts/backup/restore-test.sh`
+`auth.users` en `auth.identities`, een schemabestand, de storage-bestanden met hun buckets en een manifest,
+samen EEN gpg-versleuteld bestand), bewaard als Actions-artifact voor 35 dagen. De 1e van de maand herstelt `scripts/backup/restore-test.sh`
 de nieuwste dump in een postgres-service-container en eist dat rijen, tabellen, RLS, views, functies,
 triggers, policies, constraints, indexen en rechten kloppen met het manifest (`verifyInventaris` in
 `lib/backup/policy.ts`; beide kanten tellen met `scripts/backup/inventaris.sql`). Daarna beschadigt hij
 het herstel in een teruggedraaide transactie (een policy, een tabel, RLS, een GRANT, een constraint, een
-index) en eist dat de controle dat afkeurt. Niet gecontroleerd: sequencewaarden, default ACL's,
-kolomrechten en rechten van andere rollen dan anon/authenticated/service_role/PUBLIC (kop van
+index, en met storage een bestand) en eist dat de controle dat afkeurt. Niet gecontroleerd: sequencewaarden,
+default ACL's, kolomrechten en rechten van andere rollen dan anon/authenticated/service_role/PUBLIC (kop van
 `inventaris.sql`).
 
-Wat niet meegaat:
+**Storage gaat mee sinds 7 december 2026, mits de secrets er zijn.** Met `SUPABASE_URL` en
+`SUPABASE_SERVICE_ROLE_KEY` haalt `scripts/backup/storage-dump.mjs` alle objecten van alle buckets op via de
+Storage-API (live: `agency-logos` publiek, `client-files` privé, samen 91 objecten; `meta-creatives` zodra die
+bucket bestaat), met `buckets.json` (publiek/privé, grenzen) en de policies op `storage.objects` als tekst,
+en eist per bucket evenveel bestanden als `storage.objects` telt. Aantallen en bytes per bucket staan in
+`manifest.storage`; de herstelproef telt de uitgepakte bestanden na (`verifyStorage`), exact, zonder iets
+te uploaden. Zonder de secrets gaat de databasedump door zonder bestanden (notice, `storage.meegenomen:
+false`) en eindigt de herstelproef op "GESLAAGD (ZONDER STORAGE)" met een waarschuwing: dan zijn de
+bestanden NIET bewaard.
+
+Wat niet meegaat of niet getest is:
 
 - De vault (OAuth-tokens): elders onleesbaar; na een herstel koppelen bureaus opnieuw.
-- **Storage gaat niet mee.** De bestanden in de buckets `client-files` (rapport- en analyse-PDF's,
-  klantlogo's), `agency-logos` (bureaulogo's) en `meta-creatives` staan in de objectopslag van Supabase,
-  niet in Postgres, en ook de buckets en de policies op `storage.objects` zitten niet in de dump. Na een
-  verloren project zijn ze weg. Herstel elders: migratie 068 opnieuw (bucket en policies van
-  `agency-logos`), `client-files` en `meta-creatives` met de hand (privé; in geen migratie), logo's
-  opnieuw uploaden. Bestanden wel bewaren kan met een tweede artifact via de Storage-API; niet gebouwd.
+- Het terugzetten van storage in een ander project: buckets aanmaken volgens `buckets.json`, policies uit
+  `policies.json`, bestanden uploaden. Handwerk, niet geautomatiseerd en niet geoefend; de herstelproef
+  bewijst alleen dat de bestanden compleet in de back-up zitten.
+
+**Melding bij falen.** Een mislukte dump of herstelproef opent een GitHub-issue (label
+`backup-dump-mislukt` of `backup-herstelproef-mislukt`, `scripts/backup/meld-issue.sh`, job `melding` met
+als enige `issues: write`) met de link naar de run en de eerste foutregel; staat er al een open issue met
+dat label, dan komt er een reactie bij. De eerstvolgende geslaagde run van dezelfde soort sluit het met een
+reactie. GitHub mailt de eigenaar daarover zoals over elk issue in een repo die hij volgt. De POST naar
+`NOTIFY_URL` blijft daarnaast (dat secret staat nog niet).
 
 **Wat de eigenaar zet** (Settings, Secrets and variables, Actions), uitgelegd in de kop van backup.yml:
 
@@ -378,6 +392,8 @@ Wat niet meegaat:
   Maken met `gpg --quick-generate-key` plus `--quick-add-key ... cv25519 encr`; de private sleutel ook
   offline bewaren (kluis van het bedrijf, en op papier of USB in een kluis). Zonder die sleutel is elke
   dump waardeloos, en een repo-secret is niet terug te lezen.
+- `SUPABASE_URL` en `SUPABASE_SERVICE_ROLE_KEY` (optioneel, voor storage): dezelfde waarden als in Vercel.
+  De sleutel omzeilt RLS; alleen de dumpstap krijgt hem.
 
 **Eerste run:** elke push naar main die `backup.yml` of `scripts/backup/` raakt, draait `beide`; met de
 hand kan ook (Actions, backup, Run workflow, taak `beide`). Zonder `DATABASE_URL`/`GPG_RECIPIENT` slaan
@@ -549,8 +565,13 @@ Een nieuwe plek die een model aanroept, logt dus ook, met een test die de insert
 
 ## CI
 
-`.github/workflows/pr-poorten.yml` draait op elke pull request hygiene, datagrond, tsc, de tests en de
+`.github/workflows/pr-poorten.yml` draait op elke pull request **en op elke push naar main en naar
+`claude/**`** (sinds 7 december 2026) hygiene, datagrond, tsc, de tests, de lint-ratel en de
 detectorcontrole van de demo (`seed-demo-client.ts --check`).
+Dat houdt een push naar main NIET tegen: Vercel deployt main meteen, de run zegt achteraf of het groen
+was. Tegenhouden kan met een ruleset op main met de verplichte check `poorten` (zonder verplichte pull
+request): dan eerst naar een `claude/**`-branch pushen, groen afwachten, en dezelfde commit naar main.
+Dat zet de eigenaar zelf in GitHub (kop van `pr-poorten.yml`); het staat nog niet aan.
 Niet de build (geheimen), niet de databasepoorten (echte database), niet de browserpoorten (server);
 dat staat in de samenvatting van elke run, zodat groen daar niet gelezen wordt als "alle poorten groen".
 

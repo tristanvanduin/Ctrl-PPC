@@ -8,7 +8,10 @@ import { vergeetBronnen } from "@/lib/data-access/bron-cache";
 import { geledenLabel } from "@/lib/overzicht/logboek";
 import { useMinuutklok } from "@/lib/overzicht/use-minuutklok";
 
-type FreshnessStatus = "fresh" | "stale" | "missing" | "partial" | "unknown";
+// "niet_gekoppeld": de nachtsync slaat dit account over omdat het bureau geen actieve Google
+// Ads-koppeling heeft (lib/sync/cron-koppeling.ts). Letterlijk hier en niet geimporteerd: dat
+// bestand is servercode.
+type FreshnessStatus = "fresh" | "stale" | "missing" | "partial" | "unknown" | "niet_gekoppeld";
 
 interface SyncStatus {
   freshnessStatus: FreshnessStatus;
@@ -45,6 +48,13 @@ const STATUS_CONFIG: Record<
   },
   missing: {
     label: "Geen data",
+    color: "text-red-600",
+    bg: "bg-red-50",
+    border: "border-red-200",
+    icon: <XCircle className="w-3.5 h-3.5" />,
+  },
+  niet_gekoppeld: {
+    label: "Niet gekoppeld",
     color: "text-red-600",
     bg: "bg-red-50",
     border: "border-red-200",
@@ -119,10 +129,9 @@ export function SyncStatusBadge({ clientId, onSyncComplete, kanalen = null, eerl
 
       if (lastSyncAt) {
         hoursSinceSync = (Date.now() - new Date(lastSyncAt).getTime()) / (1000 * 60 * 60);
-        // Recalculate freshness based on actual hours
-        if (hoursSinceSync <= 24) freshnessStatus = "fresh";
-        else if (hoursSinceSync <= 48) freshnessStatus = "stale";
-        else freshnessStatus = "stale";
+        // Recalculate freshness based on actual hours. Niet bij 'niet_gekoppeld': daar draait geen
+        // run meer, en een last_sync_at van gisteren (het oude failed-spoor) las hier als "fresh".
+        if (freshnessStatus !== "niet_gekoppeld") freshnessStatus = hoursSinceSync <= 24 ? "fresh" : "stale";
       }
 
       setStatus({
@@ -219,6 +228,9 @@ export function SyncStatusBadge({ clientId, onSyncComplete, kanalen = null, eerl
   // stil, geen), altijd icoon plus woord, de run-tijd als bijzin, en geen pulse. Zonder datastand
   // (de lezing faalde) de oude run-badge.
   const config = (() => {
+    // Niet gekoppeld gaat vóór de datastand: die beoordeelt de rijen die er staan, maar er komen
+    // er geen meer bij. Alleen een klant zonder Google-kanaal heeft hier niets te herstellen.
+    if (status.freshnessStatus === "niet_gekoppeld" && !geenGoogleKanaal) return STATUS_CONFIG.niet_gekoppeld;
     if (!datastand) return STATUS_CONFIG[status.freshnessStatus];
     if (geenGoogleKanaal || (datastand.syncDraait && datastand.toestand !== "actueel")) {
       // Gepauzeerd account met een gezonde sync, of een klant zonder Google-kanaal: niets te
