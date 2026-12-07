@@ -76,6 +76,13 @@ async function main() {
     const Kijker = () => { gezien = usePeriod(); return null; };
     const root = createRoot(doc.createElement() as unknown as Element);
     root.render(createElement(PeriodProvider, { scope: "t", dataStand: dataStand as never, children: createElement(Kijker) }));
+    // Wachten tot de opgeslagen keuze is ingelezen (een effect ná de eerste render), met een ruime
+    // bovengrens, en dan nog één rust. Alleen de vaste rust van 60 ms was onder load te kort: in de
+    // poortronde van 7 december 2026 (suite 254 s in plaats van ~85 s) zag de test nog de standaard
+    // (twaalf maanden t/m de kalender) en faalden drie checks, terwijl het bestand los groen was.
+    const verwacht = (opgeslagen as { preset?: string } | null)?.preset;
+    const eindtijd = Date.now() + 10_000;
+    while (verwacht && (gezien as Periode | null)?.preset !== verwacht && Date.now() < eindtijd) await new Promise((r) => setTimeout(r, 5));
     await rust();
     root.unmount();
     return gezien as unknown as Periode;
