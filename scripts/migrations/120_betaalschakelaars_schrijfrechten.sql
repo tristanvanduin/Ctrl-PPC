@@ -1,0 +1,56 @@
+-- 120: agencies, client_settings, accounts en credit_ledger alleen nog lezen voor anon en authenticated;
+--      schrijven alleen met de service-rol (de app-routes).
+--
+-- STATUS: NIET GEDRAAID. Klaargezet op 7 december 2026 bij de betaalschakelaars (besluit eigenaar 7 december
+-- 2026: "Moet niet zijn dat iemand van een agency het zelf kan aanzetten"). Draaien alleen met akkoord van de
+-- eigenaar, in de SQL-editor van Supabase (als postgres) of met scripts/supabase-sql.mjs --file. Idempotent:
+-- nog een keer draaien verandert niets.
+--
+-- ── WAAROM ─────────────────────────────────────────────────────────────────
+--
+-- Op deze vier tabellen staan de betaal- en kostenschakelaars (agencies.whitelabel_actief, agencies.licentie,
+-- agencies.llm_maandbudget_eur, client_settings.full_branding_enabled, accounts.sops_enabled) en het
+-- creditgrootboek (lib/auth/betaalschakelaars.ts). Gelezen op 7 december 2026 (pg_class.relacl, pg_policies):
+-- RLS staat aan en er is per tabel alleen een SELECT-policy (bureau_zichtbaar, client_settings_zichtbaar,
+-- account_zichtbaar, credit_ledger_lezen). Vandaag houdt RLS dus elke INSERT/UPDATE/DELETE van anon en
+-- authenticated tegen: er is geen open pad. Maar de tabelrechten staan nog op alles (arwdDxtm, de standaard van
+-- Supabase), ook TRUNCATE, dat RLS niet toetst (PostgREST biedt het niet aan, het recht staat er wel). Eén
+-- permissieve policy erbij (zoals 087 en 081 op app_settings en scripts, zie 115) en een bureau zet zijn eigen
+-- whitelabel of licentie aan vanuit de browserconsole. Kolomrechten helpen niet naast een tabelbrede grant.
+-- Na deze migratie is schrijven met de anon- of sessiesleutel onmogelijk, wat er ook aan policies bijkomt.
+--
+-- Nagekeken op 7 december 2026: de app schrijft deze tabellen nergens met de anon- of sessiesleutel. De
+-- schrijvers:
+--   - getSupabaseAdmin() (service-rol): app/api/admin/whitelabel, app/api/admin/full-branding,
+--     app/api/admin/segmentatie, app/api/agency/branding, app/api/tenancy/sop-dekking, app/api/data/[table]
+--     (client_settings);
+--   - lib/analysis/credit-costs.ts (recordCredit, via verbruikCredit en second-opinion-trial): met de client die
+--     de route meegeeft. Dat is getSupabase() uit lib/analysis/helpers.ts of supabaseForClient() /
+--     realServerClient() uit lib/demo/server-supabase.ts. Die laatste valt terug op
+--     NEXT_PUBLIC_SUPABASE_ANON_KEY als SUPABASE_SERVICE_ROLE_KEY ontbreekt; schrijven werkt in die terugval
+--     nu al niet (RLS zonder schrijfpolicy), dus dit verandert er niets aan. In productie staat de sleutel er.
+--   - De trigger toeken_second_opinion_trial (security invoker) schrijft credit_ledger als de rol die
+--     agencies.licentie bijwerkt, en dat is alleen de service-rol. Geen andere functie in public raakt deze
+--     kolommen (pg_proc.prosrc, 7 december 2026).
+--   - scripts/toets/seed-toetsset.ts eist de service-rol; scripts/demo/seed-geoclone-clients.ts valt terug op
+--     de anon-sleutel, en die terugval werkt nu al niet (RLS zonder schrijfpolicy).
+--
+-- SELECT blijft voor anon en authenticated (RLS-policies ongewijzigd): geen leesgedrag verandert.
+--
+-- ── TERUGDRAAIEN ───────────────────────────────────────────────────────────
+--   grant all on table agencies, client_settings, accounts, credit_ledger to anon, authenticated;
+--
+-- ── NAKIJKEN ───────────────────────────────────────────────────────────────
+--   select relname, relacl::text from pg_class
+--    where relnamespace = 'public'::regnamespace
+--      and relname in ('agencies', 'client_settings', 'accounts', 'credit_ledger');
+--   -- verwacht per tabel: anon=r, authenticated=r, service_role en postgres ongewijzigd
+-- Daarna scripts/gates.sh database: de poort rls-scheiding probeert met een sessie van bureau A de drie
+-- schakelaars te zetten (met dezelfde waarde) en eist een weigering of een lege uitkomst.
+
+begin;
+-- Eerst alles weg en dan alleen select terug, zoals 115: neemt ook references, trigger, truncate en maintain
+-- mee zonder ze bij naam te noemen.
+revoke all on table agencies, client_settings, accounts, credit_ledger from anon, authenticated;
+grant select on table agencies, client_settings, accounts, credit_ledger to anon, authenticated;
+commit;

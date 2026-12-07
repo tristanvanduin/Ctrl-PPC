@@ -1,16 +1,28 @@
-// Volledige branding per klant: aan/uit, alleen door een platformbeheerder. Zelfde poort en
-// vorm als app/api/admin/whitelabel/route.ts, nu client_id-gesleuteld i.p.v. agency_id. Geen
-// klant zet dit voor zichzelf aan -- dit is precies waarom er geen zelfbedienings-toggle op de
-// eigen instellingenpagina staat, en met opzet geen klantnaam-check in de code (zie migratie 101).
+// Volledige branding per klant (client_settings.full_branding_enabled, migratie 101): aan/uit, alleen
+// door een platformbeheerder. Zelfde poort en vorm als app/api/admin/whitelabel/route.ts, nu
+// client_id-gesleuteld i.p.v. agency_id. Met opzet geen klantnaam-check in de code (zie migratie 101).
+//
+// "Alleen door een platformbeheerder" stond hier al, maar de poort was requireClientAccess
+// ("user:manage", clientId), en dat recht heeft de admin van elk bureau voor zijn eigen klanten: die
+// kon volledige branding (whitelabel per klant, een betaalde module) zelf aanzetten. Besluit eigenaar
+// 7 december 2026: "Moet niet zijn dat iemand van een agency het zelf kan aanzetten." Nu eerst
+// vereisPlatform, voor lezen en schrijven, vóór het lezen van de body. De klanttoets erna blijft staan
+// (voor een platformbeheerder een no-op: die heeft alle klanten), zodat de klanttoegangstest van de
+// body-id hem blijft zien. De lijst van zulke schakelaars: lib/auth/betaalschakelaars.ts.
+//
+// Het dashboard leest de vlag voor de weergave NIET hier maar via app/api/branding/scope/route.ts;
+// de enige lezer van deze GET is de beheerknop (components/dashboard/full-branding-toggle.tsx).
 
+import { vereisPlatform } from "@/lib/auth/bureaugrens";
 import { requireClientAccess } from "@/lib/auth/server";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 
 export async function GET(request: Request) {
+  const platform = await vereisPlatform();
+  if (platform instanceof Response) return platform;
+
   const clientId = new URL(request.url).searchParams.get("clientId");
   if (!clientId) return Response.json({ error: "clientId is verplicht" }, { status: 400 });
-  // Zelf toetsen en niet op de middleware leunen: die toetst de querystring alleen als de controle
-  // afgedwongen wordt, en deze route is (zoals heel /api/admin) altijd achter een login.
   const auth = await requireClientAccess("user:manage", clientId);
   if (auth instanceof Response) return auth;
 
@@ -27,12 +39,13 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  const platform = await vereisPlatform();
+  if (platform instanceof Response) return platform;
+
   const body = await request.json().catch(() => null) as { clientId?: string; actief?: boolean } | null;
   if (!body?.clientId || typeof body.actief !== "boolean") {
     return Response.json({ error: "clientId en actief (boolean) zijn verplicht" }, { status: 400 });
   }
-  // Recht én klant: user:manage alleen liet de beheerder van elk bureau de branding van elke
-  // klant zetten. Een platformbeheerder heeft alle klanten in zijn scope en merkt hier niets van.
   const auth = await requireClientAccess("user:manage", body.clientId);
   if (auth instanceof Response) return auth;
 

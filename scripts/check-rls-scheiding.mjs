@@ -38,6 +38,16 @@
 // die van de andere klant. Staat 119 nog niet live, dan is dit deel NIET GEDRAAID (exit 3, ook als de
 // rest groen is): een tabel die er niet is, is niet getoetst.
 //
+// ── DE BETAALSCHAKELAARS (migratie 120) ────────────────────────────────────
+//
+// whitelabel_actief en licentie (agencies), full_branding_enabled (client_settings) en sops_enabled
+// (accounts) zet alleen een platformbeheerder (lib/auth/betaalschakelaars.ts, docs/platformbeheer.md).
+// Het script stuurt met de sessie van bureau A een PATCH via PostgREST op een rij van A, met DEZELFDE
+// waarde als er staat (zo verandert er niets, ook als de proef faalt), en eist een 401/403 of een lege
+// uitkomst. Vóór migratie 120 komt er een lege lijst terug (RLS zonder schrijfpolicy), erna een
+// weigering; beide slagen. Heeft geen klant van A een client_settings-rij, dan is dat ene deel NIET
+// GEMETEN (exit 3); het script maakt er geen aan.
+//
 // ── DE VIEWS DOEN HIER (NOG) NIET AAN MEE ──────────────────────────────────
 //
 // De acht legacy-views draaien met de rechten van hun eigenaar; `security_invoker` staat uit. Ze
@@ -128,6 +138,20 @@ async function probeer(token, methode, pad, body) {
     body: JSON.stringify(body),
   });
   return r.status;
+}
+
+/**
+ * Een PATCH met de token van de gebruiker die de rij(en) terugvraagt. Geschreven is er alleen als er
+ * rijen terugkomen; een 401/403 of een lege lijst is een weigering.
+ */
+async function probeerPatch(token, pad, body) {
+  const r = await fetch(`${url}/rest/v1/${pad}`, {
+    method: "PATCH",
+    headers: { apikey: anon, Authorization: `Bearer ${token}`, "Content-Type": "application/json", Prefer: "return=representation" },
+    body: JSON.stringify(body),
+  });
+  const rijen = await r.json().catch(() => null);
+  return { status: r.status, geschreven: r.ok && Array.isArray(rijen) && rijen.length > 0, aantal: Array.isArray(rijen) ? rijen.length : null };
 }
 
 /** Een getal uit de database met de service-sleutel; null als dat niet lukt (dan: niet gemeten). */
@@ -240,6 +264,28 @@ try {
     eis("A kan met zijn sessie geen indeling toevoegen (alleen de server schrijft)", n === 0, `http ${st}, ${n === null ? "niet vast te stellen" : `${n} rij(en)`}`);
   } else {
     console.log("\n  LET OP  dashboard_indelingen bestaat niet: migratie 119 is niet gedraaid, dat deel is niet getoetst.");
+  }
+
+  // ── De betaalschakelaars: een sessie zet ze niet (migratie 120) ─────────
+  {
+    console.log("");
+    const [bureauRij] = await sql(`select whitelabel_actief, licentie from agencies where id = '${A.id}'`);
+    const [accRij] = await sql(`select id, sops_enabled from accounts where agency_id = '${A.id}' order by id limit 1`);
+    const [csRij] = await sql(`select cs.client_id, cs.full_branding_enabled from client_settings cs
+                               join accounts ac on ac.client_id = cs.client_id
+                               where ac.agency_id = '${A.id}' order by cs.client_id limit 1`);
+    const proeven = [
+      ["agencies.whitelabel_actief", `agencies?id=eq.${A.id}`, { whitelabel_actief: bureauRij?.whitelabel_actief }],
+      ["agencies.licentie", `agencies?id=eq.${A.id}`, { licentie: bureauRij?.licentie }],
+      ["accounts.sops_enabled", `accounts?id=eq.${accRij?.id}`, { sops_enabled: accRij?.sops_enabled }],
+    ];
+    if (csRij) proeven.push(["client_settings.full_branding_enabled", `client_settings?client_id=eq.${encodeURIComponent(csRij.client_id)}`, { full_branding_enabled: csRij.full_branding_enabled }]);
+    else overgeslagen = [overgeslagen, "geen client_settings-rij voor een klant van bureau A: full_branding_enabled niet getoetst"].filter(Boolean).join("; ");
+    for (const [naam, pad, waarde] of proeven) {
+      const uit = await probeerPatch(tokenA, pad, waarde);
+      eis(`A kan ${naam} niet met zijn sessie schrijven (alleen het platform, via de server)`, !uit.geschreven,
+        `http ${uit.status}, ${uit.aantal === null ? "geen lijst" : `${uit.aantal} rij(en) terug`}`);
+    }
   }
 
   // ── De views, die er (nog) omheen lezen ─────────────────────────────────
@@ -373,7 +419,8 @@ try {
 
 } catch (e) {
   if (!(e instanceof Overslaan)) throw e;
-  overgeslagen = e.reden;
+  // Samenvoegen: een eerder niet-gemeten deel (de betaalschakelaars) mag niet wegvallen.
+  overgeslagen = [overgeslagen, e.reden].filter(Boolean).join("; ");
 } finally {
   // Ook wat de viewer eventueel toch heeft kunnen schrijven: alles met het merkteken van deze run.
   try {

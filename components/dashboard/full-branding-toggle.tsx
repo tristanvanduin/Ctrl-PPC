@@ -6,25 +6,33 @@ import { useAccess } from "@/lib/auth/use-access";
 
 // Zet client_settings.full_branding_enabled (migratie 101): laat het hele dashboard-chrome
 // (niet alleen de hero) meekleuren met deze klant se brand_guide. Alleen zichtbaar voor een
-// platformbeheerder (user:manage) -- geen zelfbedieningsknop op de eigen instellingenpagina van
+// platformbeheerder (platform_beheerders, isPlatform; niet elke admin met user:manage: besluit
+// eigenaar 7 december 2026, lib/auth/betaalschakelaars.ts) -- geen zelfbedieningsknop op de eigen instellingenpagina van
 // een klant, zelfde reden als whitelabel_actief in agency-branding-section.tsx: dit is een knop
 // op het beheerscherm, niet iets dat een klant voor zichzelf aanzet. Met opzet geen naam- of
 // klant-specifieke check hier of in de API-route -- alleen deze generieke aan/uit-vlag.
 export function FullBrandingToggle({ clientId }: { clientId: string }) {
-  const { can, loading: accessLoading } = useAccess();
+  const { isPlatform, loading: accessLoading } = useAccess();
   const [actief, setActief] = useState<boolean | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // De route weigert (401/403): niets tonen, zoals WhitelabelSectie op het beheerscherm. De knop
+  // verschijnt alleen waar de route ja zegt.
+  const [geweigerd, setGeweigerd] = useState(false);
 
-  const magBeheren = can("user:manage");
+  const magBeheren = isPlatform;
 
   useEffect(() => {
     if (!magBeheren) return;
     let cancelled = false;
     fetch(`/api/admin/full-branding?clientId=${encodeURIComponent(clientId)}`)
-      .then((res) => res.json())
-      .then((data: { fullBrandingEnabled?: boolean; error?: string }) => {
+      .then(async (res) => {
+        if (res.status === 401 || res.status === 403) return { geweigerd: true } as const;
+        return (await res.json()) as { fullBrandingEnabled?: boolean; error?: string };
+      })
+      .then((data: { fullBrandingEnabled?: boolean; error?: string; geweigerd?: true }) => {
         if (cancelled) return;
+        if (data.geweigerd) { setGeweigerd(true); return; }
         if (data.error) { setError(data.error); return; }
         setActief(Boolean(data.fullBrandingEnabled));
       })
@@ -50,7 +58,7 @@ export function FullBrandingToggle({ clientId }: { clientId: string }) {
     }
   }
 
-  if (accessLoading || !magBeheren) return null;
+  if (accessLoading || !magBeheren || geweigerd) return null;
 
   return (
     <div className="bg-card rounded-xl border border-border p-6 shadow-sm">
