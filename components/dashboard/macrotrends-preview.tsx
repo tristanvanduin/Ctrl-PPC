@@ -11,6 +11,7 @@
 import { useEffect, useState } from "react";
 import { Tabel, Kop, KolomKop, Body, Rij, NaamCel, Cel, GetalCel } from "./data-table";
 import { segmentLabel } from "@/lib/macro/types";
+import { Uitleg } from "@/components/ui/uitleg";
 
 interface Cel_ {
   sleutel: { agencyId: string; channel: string; bedrijfsmodel: string | null; niche: string | null; maand: string };
@@ -64,15 +65,21 @@ export function MacroTrendsPreview() {
   return (
     <section className="mb-8">
       <div className="mb-2 flex flex-wrap items-center gap-2">
-        <h2 className="text-title font-semibold text-brand-gray">Agency macro trends</h2>
+        <h2 className="text-title font-semibold text-brand-gray">
+          Agency macro trends
+          <Uitleg label="Uitleg bij Agency macro trends" className="ml-1.5 align-middle">
+            Eigen portfolio per bureau, gesegmenteerd op bedrijfsmodel en niche — geen benchmark tussen
+            bureaus, wel het verschil tussen &ldquo;dit ene account daalt&rdquo; en &ldquo;heel dit
+            segment daalt&rdquo;.
+          </Uitleg>
+        </h2>
         <span className="text-meta text-muted-foreground">
           {data.aantalCellen} cellen over {data.aantalKlantenIngelezen} klanten sinds {data.vanaf}
         </span>
       </div>
+      {/* Welk venster getoond wordt is een label en blijft zichtbaar; wat dit blok is staat achter de i. */}
       <p className="mb-3 text-meta text-muted-foreground">
-        Eigen portfolio per bureau, gesegmenteerd op bedrijfsmodel en niche — geen benchmark tussen
-        bureaus, wel het verschil tussen &ldquo;dit ene account daalt&rdquo; en &ldquo;heel dit
-        segment daalt&rdquo;. Getoond: {laatsteMaand}, top 20 op spend.
+        Getoond: {laatsteMaand}, top 20 op spend.
       </p>
       <Tabel>
         <Kop>

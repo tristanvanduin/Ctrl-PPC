@@ -6,6 +6,7 @@ import { supabase } from "@/lib/supabase";
 import { useAccess } from "@/lib/auth/use-access";
 import { AGENCY_LOGO_BUCKET, agencyLogoPath, agencyLogoUrl } from "@/lib/branding/agency-logo";
 import type { BrandVisualIdentity } from "@/lib/branding/theme";
+import { Uitleg } from "@/components/ui/uitleg";
 
 type GuideShape = { visual?: BrandVisualIdentity } & Record<string, unknown>;
 
@@ -71,14 +72,14 @@ function AgencyColorEditor({ agencyId }: { agencyId: string }) {
 
   return (
     <div className="mt-4 pt-4 border-t border-border">
-      <div className="flex items-center gap-2 mb-1">
+      <div className="flex items-center gap-2 mb-3">
         <Palette className="w-4 h-4 text-brand-blue-ink" />
         <h3 className="text-body font-semibold text-brand-gray">Bureaubrede kleuren</h3>
+        <Uitleg label="Uitleg bij Bureaubrede kleuren">
+          Deze kleuren gelden voor het hele dashboard, voor elke klant die je bureau beheert — anders
+          dan de merkkleuren op een klant se eigen instellingenpagina, die alleen die ene klant raken.
+        </Uitleg>
       </div>
-      <p className="text-meta text-muted-foreground mb-3">
-        Deze kleuren gelden voor het hele dashboard, voor elke klant die je bureau beheert — anders
-        dan de merkkleuren op een klant se eigen instellingenpagina, die alleen die ene klant raken.
-      </p>
       <div className="space-y-3 max-w-sm">
         {COLOR_FIELDS.map(({ key, label }) => {
           const val = (guide.visual?.[key] as string) ?? "";

@@ -30,6 +30,7 @@ import { BLOK_CATALOGUS } from "@/lib/indeling/catalogus";
 import { leesIndeling } from "@/lib/indeling/valideer";
 import { voorKlantVan, type DashboardIndeling } from "@/lib/indeling/sjablonen";
 import { Tabel, Kop, KolomKop, Body, Rij, NaamCel, Cel } from "./data-table";
+import { Uitleg } from "@/components/ui/uitleg";
 
 interface Rijdata {
   clientId: string;
@@ -146,7 +147,14 @@ export function IndelingenBulk({ eigenBureau }: { eigenBureau: string | null }) 
   return (
     <section className="mb-8">
       <div className="mb-2 flex flex-wrap items-center gap-2">
-        <h2 className="text-title font-semibold text-brand-gray">Indelingen</h2>
+        <h2 className="text-title font-semibold text-brand-gray">
+          Indelingen
+          <Uitleg label="Uitleg bij Indelingen" className="ml-1.5 align-middle">
+            Het dashboardsjabloon per klant. Het voorstel volgt uit omzet, beurzen, bedrijfsmodel en niche; verbeter
+            de afwijkers in het menu. Klanten met een eigen keuze staan uit en worden alleen overschreven als je ze
+            aanvinkt. Het sjabloon bepaalt de blokken op het Overzicht en de woorden van de kerncijfers (leads of conversies).
+          </Uitleg>
+        </h2>
         {bureaus && bureaus.length > 1 && (
           <select value={bureau ?? ""} onChange={(e) => setBureau(e.target.value)} aria-label="Bureau"
             className="rounded border border-border bg-card px-2 py-1 text-meta focus:border-brand-blue focus:outline-none">
@@ -154,11 +162,6 @@ export function IndelingenBulk({ eigenBureau }: { eigenBureau: string | null }) 
           </select>
         )}
       </div>
-      <p className="mb-3 text-meta text-muted-foreground">
-        Het dashboardsjabloon per klant. Het voorstel volgt uit omzet, beurzen, bedrijfsmodel en niche; verbeter
-        de afwijkers in het menu. Klanten met een eigen keuze staan uit en worden alleen overschreven als je ze
-        aanvinkt. Het sjabloon bepaalt de blokken op het Overzicht en de woorden van de kerncijfers (leads of conversies).
-      </p>
       {standaard && (
         <p data-bureaustandaard className="mb-2 text-meta text-brand-gray">
           Bureaustandaard: {bureaustandaardZin(standaard)}. Klanten zonder eigen keuze volgen hem; aanpassen kan in de editor op het Overzicht.

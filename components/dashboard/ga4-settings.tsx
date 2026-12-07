@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useId } from "react";
 import { Loader2, Save, CheckCircle2, LineChart } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { dbUpsert } from "@/lib/data-access/client-write";
@@ -8,6 +8,7 @@ import { vergeetClientSettingsRij } from "@/lib/client-settings";
 import { vergeetBlendedClientData } from "@/lib/use-blended-client-data";
 import { dbSelectOne } from "@/lib/data-access/client-read";
 import type { Ga4Config } from "@/lib/ga4/types";
+import { Uitleg } from "@/components/ui/uitleg";
 
 // Per-klant GA4-configuratie: welke property, welke events tellen als key event, en de
 // funnelvolgorde. Opgeslagen in client_settings.ga4_config (migratie 094). Zonder propertyId +
@@ -19,6 +20,7 @@ function parseList(raw: string): string[] {
 }
 
 export function Ga4Settings({ clientId }: { clientId: string }) {
+  const veldId = useId();
   const [config, setConfig] = useState<Ga4Config | null>(null);
   const [keyEventsInput, setKeyEventsInput] = useState("");
   const [funnelStepsInput, setFunnelStepsInput] = useState("");
@@ -77,15 +79,15 @@ export function Ga4Settings({ clientId }: { clientId: string }) {
 
   return (
     <div className="bg-card rounded-xl border border-border p-6 shadow-sm">
-      <div className="flex items-center gap-2 mb-1">
+      <div className="flex items-center gap-2 mb-4">
         <LineChart className="w-5 h-5 text-brand-blue-ink" />
         <h2 className="text-base font-semibold text-brand-blue-ink">Google Analytics 4</h2>
+        <Uitleg label="Uitleg bij Google Analytics 4">
+          Verrijkt de kanaal-analyses met website-/funnelcontext (tracking, CRO, kanaal-
+          conversiekloof). Vereist een actieve GA4-koppeling bij het bureau (Instellingen →
+          Google Analytics 4) — deze kaart bepaalt alleen wélke property en events.
+        </Uitleg>
       </div>
-      <p className="text-meta text-muted-foreground mb-4">
-        Verrijkt de kanaal-analyses met website-/funnelcontext (tracking, CRO, kanaal-
-        conversiekloof). Vereist een actieve GA4-koppeling bij het bureau (Instellingen →
-        Google Analytics 4) — deze kaart bepaalt alleen wélke property en events.
-      </p>
 
       <div className="space-y-4">
         <label className="block">
@@ -99,29 +101,38 @@ export function Ga4Settings({ clientId }: { clientId: string }) {
           />
         </label>
 
-        <label className="block">
-          <span className="text-body font-medium text-brand-gray">Key events</span>
+        <div>
+          {/* Label en i naast elkaar, het veld eronder met een id: een knop BINNEN een <label> zou (als
+            eerste labelable element) het gelabelde element worden, en dan opent een klik op het label
+            de uitleg in plaats van het veld. */}
+          <div className="flex items-center gap-1.5">
+            <label htmlFor={`${veldId}-ga4-key-events`} className="text-body font-medium text-brand-gray">Key events</label>
+            <Uitleg label="Uitleg bij Key events">Kommagescheiden GA4-eventnamen die als conversie/key event tellen.</Uitleg>
+          </div>
           <input
+            id={`${veldId}-ga4-key-events`}
             type="text"
             value={keyEventsInput}
             onChange={(e) => setKeyEventsInput(e.target.value)}
             placeholder="form_submit, generate_lead"
             className="mt-1 w-full rounded-md border border-border px-3 py-2 text-body font-mono"
           />
-          <span className="block text-micro text-muted-foreground mt-1">Kommagescheiden GA4-eventnamen die als conversie/key event tellen.</span>
-        </label>
+        </div>
 
-        <label className="block">
-          <span className="text-body font-medium text-brand-gray">Funnelstappen</span>
+        <div>
+          <div className="flex items-center gap-1.5">
+            <label htmlFor={`${veldId}-ga4-funnelstappen`} className="text-body font-medium text-brand-gray">Funnelstappen</label>
+            <Uitleg label="Uitleg bij Funnelstappen">In volgorde — bepaalt de funnel-doorstroom die in de kanaal-SOP&apos;s wordt getoond.</Uitleg>
+          </div>
           <input
+            id={`${veldId}-ga4-funnelstappen`}
             type="text"
             value={funnelStepsInput}
             onChange={(e) => setFunnelStepsInput(e.target.value)}
             placeholder="session_start, view_item, form_start, form_submit"
             className="mt-1 w-full rounded-md border border-border px-3 py-2 text-body font-mono"
           />
-          <span className="block text-micro text-muted-foreground mt-1">In volgorde — bepaalt de funnel-doorstroom die in de kanaal-SOP&apos;s wordt getoond.</span>
-        </label>
+        </div>
       </div>
 
       {error && <p className="text-meta text-red-500 mt-3">{error}</p>}

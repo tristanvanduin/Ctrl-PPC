@@ -11,6 +11,7 @@ import { AccountEventPacing } from "./account-event-pacing";
 import { standardB2cEvents } from "@/lib/events/standard-b2c-events";
 import type { Edition } from "@/lib/fair/geo-clone-settings";
 import { editieDag, editieHint, eventsVoorOpslag, foutenVoorOpslag, valideerEditie, type EditieVeld } from "@/lib/events/editie-invoer";
+import { Uitleg } from "@/components/ui/uitleg";
 
 // Beurs-event-instellingen per klant: beurzen/geo-clones met cadans (jaarlijks/2-jaarlijks/anders)
 // en de datums van de afgelopen edities. Slaat op in client_settings.rai_events (migratie 024).
@@ -114,15 +115,15 @@ export function EventSettings({ clientId }: { clientId: string }) {
 
   return (
     <div className="bg-card rounded-xl border border-border p-6 shadow-sm">
-      <div className="flex items-center gap-2 mb-1">
+      <div className="flex items-center gap-2 mb-5">
         <CalendarClock className="w-5 h-5 text-brand-blue-ink" />
         <h2 className="text-base font-semibold text-brand-blue-ink">Beurzen & momenten</h2>
+        <Uitleg label="Uitleg bij Beurzen en momenten">
+          Leg per beurs, geo-clone of ander terugkerend moment (bijv. Black Friday) vast of het jaarlijks of
+          2-jaarlijks is en wanneer de afgelopen edities plaatsvonden. Dit bepaalt met welke vorige editie de
+          huidige data vergeleken wordt, en voedt de event-prognose.
+        </Uitleg>
       </div>
-      <p className="text-sm text-muted-foreground mb-5">
-        Leg per beurs, geo-clone of ander terugkerend moment (bijv. Black Friday) vast of het jaarlijks of
-        2-jaarlijks is en wanneer de afgelopen edities plaatsvonden. Dit bepaalt met welke vorige editie de
-        huidige data vergeleken wordt, en voedt de event-prognose.
-      </p>
 
       {suggested && (
         <div className="mb-4 rounded-md border border-brand-blue/20 bg-brand-blue/5 px-3 py-2 text-meta text-brand-blue-ink">

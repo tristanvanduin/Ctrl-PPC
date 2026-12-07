@@ -17,6 +17,7 @@ import { formatPercent } from "@/lib/forecast-format";
 import { useAccess } from "@/lib/auth/use-access";
 import { isDemoClient } from "@/lib/demo/demo-mode";
 import { rapportBevestigVraag, sopStartBeleid } from "@/lib/sop-start";
+import { Uitleg } from "@/components/ui/uitleg";
 
 // ── Types (matching API output) ────────────────────────────────────────────
 
@@ -286,10 +287,12 @@ export function ClientReporting({ clientId }: { clientId: string }) {
           <div className="w-9 h-9 rounded-lg bg-brand-blue/10 flex items-center justify-center shrink-0">
             <FileText className="w-4.5 h-4.5 text-brand-blue-ink" />
           </div>
-          <div>
-            <h2 className="text-title font-bold text-brand-gray leading-tight">Rapportage</h2>
-            <p className="text-xs text-muted-foreground">Maandrapportage — per metric, met grafieken en bewerkbare tekst</p>
-          </div>
+          <h2 className="text-title font-bold text-brand-gray leading-tight">
+            Rapportage
+            <Uitleg label="Uitleg bij Rapportage" className="ml-1.5 align-middle">
+              Maandrapportage — per metric, met grafieken en bewerkbare tekst
+            </Uitleg>
+          </h2>
         </div>
         <button onClick={generateReport} disabled={generating} className="flex items-center gap-2 px-4 py-2 rounded-lg bg-brand-blue text-white text-sm font-medium hover:bg-brand-blue/90 transition-colors disabled:opacity-50">
           {generating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
@@ -366,11 +369,13 @@ export function ClientReporting({ clientId }: { clientId: string }) {
             <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-brand-blue/10">
               <FileText className="h-6 w-6 text-brand-blue-ink" />
             </div>
-            <h3 className="text-title font-semibold text-brand-gray">Nog geen rapportages</h3>
-            <p className="mt-1.5 text-body text-muted-foreground">
-              Een rapport zet de maand van deze klant op papier: de cijfers, de grafieken en de
-              duiding erbij, in bewerkbare tekst die je zelf kunt aanpassen voordat je hem deelt.
-            </p>
+            <h3 className="text-title font-semibold text-brand-gray">
+              Nog geen rapportages
+              <Uitleg label="Wat een rapport is" className="ml-1.5 align-middle">
+                Een rapport zet de maand van deze klant op papier: de cijfers, de grafieken en de
+                duiding erbij, in bewerkbare tekst die je zelf kunt aanpassen voordat je hem deelt.
+              </Uitleg>
+            </h3>
             <ul className="mt-5 grid gap-2 text-left sm:grid-cols-3">
               {[
                 ["KPI-band", "conversies, omzet, kosten, ROAS en CPA tegenover dezelfde periode vorig jaar"],

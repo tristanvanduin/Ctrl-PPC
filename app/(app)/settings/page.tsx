@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { CheckCircle2, XCircle, Loader2, ExternalLink, Copy, Check, Eye, EyeOff, Building2, FolderPlus, Trash2, Pencil, Plus, X, FolderOpen, Sparkles, Globe, UserRound, Folder } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Uitleg } from "@/components/ui/uitleg";
 import { AgencyBrandingSection } from "@/components/dashboard/agency-branding-section";
 import { KoppelingKaart, type KoppelingWeergave } from "@/components/settings/koppeling-kaart";
 import { KanaalKoppelingenSectie } from "@/components/settings/kanaal-koppelingen-sectie";
@@ -102,9 +103,14 @@ function ClientVisibilitySection() {
     <div className="bg-card rounded-xl border border-border p-6 shadow-sm">
       <div className="flex items-center justify-between mb-4">
         <div>
-          <h3 className="font-semibold text-brand-blue-ink text-title">Klanten in sidebar</h3>
+          <h3 className="font-semibold text-brand-blue-ink text-title">
+            Klanten in sidebar
+            <Uitleg label="Uitleg bij Klanten in sidebar" className="ml-1.5 align-middle">
+              Selecteer welke klanten zichtbaar zijn in het menu.
+            </Uitleg>
+          </h3>
           <p className="text-xs text-muted-foreground mt-0.5">
-            Selecteer welke klanten zichtbaar zijn in het menu. {visibleCount} van {allClients.length} zichtbaar.
+            {visibleCount} van {allClients.length} zichtbaar.
             {allClients.length > 0 && allClients[0].source === "google-ads" && (
               <span className="text-green-600 font-medium ml-1">· Live vanuit Google Ads</span>
             )}
@@ -363,9 +369,14 @@ function ClientGroupsSection() {
     <div className="bg-card rounded-xl border border-border p-6 shadow-sm">
       <div className="flex items-center justify-between mb-4">
         <div>
-          <h3 className="font-semibold text-brand-blue-ink text-title">Klantgroepen</h3>
+          <h3 className="font-semibold text-brand-blue-ink text-title">
+            Klantgroepen
+            <Uitleg label="Uitleg bij Klantgroepen" className="ml-1.5 align-middle">
+              Bundel accounts en leg vast wat de bundel betekent.
+            </Uitleg>
+          </h3>
           <p className="text-xs text-muted-foreground mt-0.5">
-            Bundel accounts en leg vast wat de bundel betekent. {groups.length} groep{groups.length !== 1 ? "en" : ""}
+            {groups.length} groep{groups.length !== 1 ? "en" : ""}
             {onbevestigd > 0 ? `, waarvan ${onbevestigd} voorgesteld` : ""}
             {nogInTeDelen > 0 ? ` \u00b7 ${nogInTeDelen} nog niet ingedeeld` : ""}.
           </p>
@@ -486,14 +497,16 @@ function ClientGroupsSection() {
                   {redenTekst(group.reden) && (
                     <p className="mb-2 text-meta leading-snug text-amber-900">{redenTekst(group.reden)}</p>
                   )}
-                  <p className="mb-2 text-meta font-medium text-brand-gray">Klopt dit, en wat is het?</p>
+                  <p className="mb-2 text-meta font-medium text-brand-gray">
+                    Klopt dit, en wat is het?
+                    <Uitleg label="Uitleg bij de soort van deze groep" className="ml-1.5 align-middle">
+                      Ook &ldquo;dit is geen merk&rdquo; is een antwoord: kies dan Specialist of Vrije map.
+                      Verwijderen helpt niet &mdash; dan stelt het naamalgoritme deze groep bij de volgende
+                      ronde opnieuw voor.
+                    </Uitleg>
+                  </p>
                   <SoortKeuze waarde={null} voorgesteld={group.soort}
                     onKies={(soort) => handleSoort(group.id, soort, true)} />
-                  <p className="mt-2 text-micro leading-snug text-muted-foreground">
-                    Ook &ldquo;dit is geen merk&rdquo; is een antwoord: kies dan Specialist of Vrije map.
-                    Verwijderen helpt niet &mdash; dan stelt het naamalgoritme deze groep bij de volgende
-                    ronde opnieuw voor.
-                  </p>
                 </div>
               ) : (
                 <div className="mb-3 flex flex-wrap items-center gap-2">
@@ -713,12 +726,13 @@ export default function SettingsPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-page font-bold text-brand-blue-ink">Instellingen</h1>
-        <p className="mt-1 text-body text-muted-foreground">
-          API-koppelingen en dashboardconfiguratie. Verbind een platform met OAuth, of stel het
-          handmatig in via{" "}
-          <code className="bg-gray-100 px-1.5 py-0.5 rounded text-xs font-mono">.env.local</code>
-        </p>
+        <h1 className="text-page font-bold text-brand-blue-ink">
+          Instellingen
+          <Uitleg label="Uitleg bij Instellingen" className="ml-2 align-middle">
+            API-koppelingen en dashboardconfiguratie. Verbind een platform met OAuth, of stel het
+            handmatig in via <code className="font-mono">.env.local</code>
+          </Uitleg>
+        </h1>
       </div>
 
       {oauthBanner && (
@@ -903,18 +917,24 @@ export default function SettingsPage() {
       <div className="bg-card rounded-xl border border-border p-6 shadow-sm">
         <h3 className="font-semibold text-brand-blue-ink text-title mb-3">Architectuur</h3>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs text-muted-foreground">
-          <div className="space-y-1">
-            <p className="font-semibold text-brand-gray">API Calls</p>
-            <p>Alle API calls gaan via Next.js server-side routes. Credentials verlaten nooit de server.</p>
-          </div>
-          <div className="space-y-1">
-            <p className="font-semibold text-brand-gray">Data Flow</p>
-            <p>Google Ads + Meta → Unified Adapter → ClientHistoricalData → Forecast Engine → Dashboard</p>
-          </div>
-          <div className="space-y-1">
-            <p className="font-semibold text-brand-gray">Fallback</p>
-            <p>Zonder API keys draait het dashboard op deterministische demo data. Geen data gaat verloren.</p>
-          </div>
+          <p className="font-semibold text-brand-gray">
+            API Calls
+            <Uitleg label="Uitleg bij API Calls" className="ml-1.5 align-middle">
+              Alle API calls gaan via Next.js server-side routes. Credentials verlaten nooit de server.
+            </Uitleg>
+          </p>
+          <p className="font-semibold text-brand-gray">
+            Data Flow
+            <Uitleg label="Uitleg bij Data Flow" className="ml-1.5 align-middle">
+              Google Ads + Meta → Unified Adapter → ClientHistoricalData → Forecast Engine → Dashboard
+            </Uitleg>
+          </p>
+          <p className="font-semibold text-brand-gray">
+            Fallback
+            <Uitleg label="Uitleg bij Fallback" className="ml-1.5 align-middle">
+              Zonder API keys draait het dashboard op deterministische demo data. Geen data gaat verloren.
+            </Uitleg>
+          </p>
         </div>
       </div>
     </div>

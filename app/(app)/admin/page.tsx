@@ -16,6 +16,7 @@ import { Tabel, Kop, KolomKop, Body, Rij, NaamCel, Cel } from "@/components/dash
 import { SegmentatieBulk } from "@/components/dashboard/segmentatie-bulk";
 import { IndelingenBulk } from "@/components/dashboard/indelingen-bulk";
 import { MacroTrendsPreview } from "@/components/dashboard/macrotrends-preview";
+import { Uitleg } from "@/components/ui/uitleg";
 
 interface AdminUser {
   id: string;
@@ -116,7 +117,14 @@ function AdoptieSectie() {
   return (
     <section className="mb-8">
       <div className="mb-2 flex flex-wrap items-center gap-2">
-        <h2 className="text-title font-semibold text-brand-gray">Gebruik per bureau</h2>
+        <h2 className="text-title font-semibold text-brand-gray">
+          Gebruik per bureau
+          <Uitleg label="Uitleg bij Gebruik per bureau" className="ml-1.5 align-middle">
+            Aandeel gekoppelde gebruikers dat in dit venster actief was, en hoe lang het stil is.
+            Activiteit komt uit de sessies &mdash; niet uit de laatste login, want die beweegt niet mee
+            als iemand ingelogd blijft.
+          </Uitleg>
+        </h2>
         <span className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-micro font-medium ${LICHT_STIJL[totaal].vlak} ${LICHT_STIJL[totaal].tekst}`}>
           {/* Kleur nooit alleen: het bolletje staat naast een woord, zodat het ook leesbaar is
               voor wie geen kleurverschil ziet en in een afdruk. */}
@@ -133,12 +141,6 @@ function AdoptieSectie() {
           ))}
         </div>
       </div>
-      <p className="mb-3 text-meta text-muted-foreground">
-        Aandeel gekoppelde gebruikers dat in dit venster actief was, en hoe lang het stil is.
-        Activiteit komt uit de sessies &mdash; niet uit de laatste login, want die beweegt niet mee
-        als iemand ingelogd blijft.
-      </p>
-
       {fout && (
         <p className="mb-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-meta text-red-700">{fout}</p>
       )}
@@ -236,16 +238,18 @@ function BenchmarkSectie() {
   return (
     <section className="mb-8">
       <div className="mb-2 flex flex-wrap items-center gap-2">
-        <h2 className="text-title font-semibold text-brand-gray">Benchmarkdekking</h2>
+        <h2 className="text-title font-semibold text-brand-gray">
+          Benchmarkdekking
+          <Uitleg label="Uitleg bij Benchmarkdekking" className="ml-1.5 align-middle">
+            Een segment mag pas gedeeld worden bij genoeg accounts én genoeg verschillende bureaus.
+            Dat tweede is de belangrijkste: één bureau met tien vergelijkbare klanten is tien accounts,
+            maar verraadt het boek van dat ene bureau.
+          </Uitleg>
+        </h2>
         <span className="text-meta text-muted-foreground">
           {data.deelbaar} van {data.cellen.length} segmenten haalt de drempel
         </span>
       </div>
-      <p className="mb-3 text-meta text-muted-foreground">
-        Een segment mag pas gedeeld worden bij genoeg accounts én genoeg verschillende bureaus.
-        Dat tweede is de belangrijkste: één bureau met tien vergelijkbare klanten is tien accounts,
-        maar verraadt het boek van dat ene bureau.
-      </p>
 
       <div className="mb-3 grid gap-2 sm:grid-cols-4">
         {[
@@ -370,13 +374,15 @@ function AiKostenSectie() {
 
   return (
     <section className="mb-8">
-      <h2 className="mb-1 text-title font-semibold text-brand-gray">Kosten AI-verbruik</h2>
-      <p className="mb-3 text-meta text-muted-foreground">
-        Wat de modelaanroepen kostten. Alleen aanroepen waarvan OpenRouter het bedrag meldde, zijn
-        afgerekend; de rest is een schatting uit een prijstabel en staat als &ldquo;geschat&rdquo; bij het
-        totaal (alle rijen van vóór de modelregistratie, en alles zolang migratie 113 niet gedraaid
-        is). Een model wisselen gebeurt in de registratie, en pas na de proefbank.
-      </p>
+      <h2 className="mb-3 text-title font-semibold text-brand-gray">
+        Kosten AI-verbruik
+        <Uitleg label="Uitleg bij Kosten AI-verbruik" className="ml-1.5 align-middle">
+          Wat de modelaanroepen kostten. Alleen aanroepen waarvan OpenRouter het bedrag meldde, zijn
+          afgerekend; de rest is een schatting uit een prijstabel en staat als &ldquo;geschat&rdquo; bij het
+          totaal (alle rijen van vóór de modelregistratie, en alles zolang migratie 113 niet gedraaid
+          is). Een model wisselen gebeurt in de registratie, en pas na de proefbank.
+        </Uitleg>
+      </h2>
 
       {fout && <p className="mb-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-meta text-red-700">{fout}</p>}
       {anoniem && (
@@ -675,10 +681,12 @@ export default function AdminPage() {
 
   return (
     <div className="mx-auto max-w-5xl px-4 py-8">
-      <h1 className="mb-1 text-page font-bold text-brand-blue-ink">Gebruikersbeheer</h1>
-      <p className="mb-6 text-body text-muted-foreground">
-        De rol bepaalt wat iemand mag, de beurzen bepalen waarover. Alleen voor admins.
-      </p>
+      <h1 className="mb-6 text-page font-bold text-brand-blue-ink">
+        Gebruikersbeheer
+        <Uitleg label="Uitleg bij Gebruikersbeheer" className="ml-2 align-middle">
+          De rol bepaalt wat iemand mag, de beurzen bepalen waarover. Alleen voor admins.
+        </Uitleg>
+      </h1>
 
       {/* Platformbreed: adoptie, AI-kosten, whitelabel, segmentatie en benchmarkdekking gaan over alle
           bureaus en hun routes eisen een platformbeheerder (lib/auth/bureaugrens.ts, vereisPlatform).
