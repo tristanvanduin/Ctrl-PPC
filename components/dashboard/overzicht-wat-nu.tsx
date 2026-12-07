@@ -72,6 +72,12 @@ export function OverzichtWatNu({ clientId, channel, onBeoordeel, herlees }: {
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="block text-body text-brand-gray">{i.titel}</span>
+                  {/* Een voorstel dat de cijferpoort tegenhield: geen actie, eerst nagaan. */}
+                  {i.eerstControleren && (
+                    <span data-advies-status="eerst-controleren" className="block text-micro text-amber-800 dark:text-amber-200">
+                      <span className="font-semibold">Eerst controleren:</span> {i.eerstControleren[0]}{i.eerstControleren.length > 1 ? ` (en ${i.eerstControleren.length - 1} meer)` : ""}
+                    </span>
+                  )}
                   <span className="block text-micro text-muted-foreground">
                     {i.soort === "todo" ? "to-do" : "voorstel"}
                     {i.kanaal ? ` · ${KANAAL_NAAM[i.kanaal]}` : ""}

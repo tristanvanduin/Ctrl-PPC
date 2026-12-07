@@ -12,6 +12,8 @@ import { dbUpdate, dbInsert } from "@/lib/data-access/client-write";
 import { ChannelBadge } from "./channel-filter";
 import { metriekLabel } from "@/lib/util/tekst";
 import { OWNER_TEAM } from "@/lib/branding/brand";
+import { leesAdviesLagen, poortUitMetadata } from "@/lib/analysis/advies-cijferpoort";
+import { AdviesLagen, EerstControlerenLabel } from "./advies-lagen";
 
 // De goedkeuringswachtrij: ALLE pending voorstellen uit sprint_hypotheses, ongeacht bron
 // (zoektermen, losse analyses, second opinion, Meta/LinkedIn/cross-signalen). De maand-
@@ -39,7 +41,11 @@ export interface Proposal {
   /** Migratie 088, generiek. lib/second-opinion/findings-to-hypotheses.ts vult
    *  confidence_recalibration wanneer Loop 5's kalibratie de ice_confidence heeft bijgesteld op
    *  basis van de historische trefzekerheid van deze bron -- zie lib/learning/signal-calibration.ts. */
-  metadata?: { confidence_recalibration?: { base: number; calibrated: number; detail: string | null } } | null;
+  metadata?: {
+    confidence_recalibration?: { base: number; calibrated: number; detail: string | null };
+    /** De advies-cijferpoort van de Google-weekly (lib/analysis/advies-cijferpoort.ts); leest via poortUitMetadata. */
+    cijferpoort?: unknown;
+  } | null;
 }
 
 // De maand-bron heeft zijn eigen workflow-block; hier bewust uitgesloten (geen dubbele UI).
@@ -120,6 +126,9 @@ export function ProposalQueue({ clientId, refreshKey, channel, onWorkflowChange 
 
   async function decide(p: Proposal, action: "accept" | "reject") {
     if (!supabase) return;
+    // Een voorstel dat eerst gecontroleerd moet worden, is niet te accepteren: de knop staat er niet,
+    // en ook een oude tab of een dubbelklik komt hier niet langs.
+    if (action === "accept" && poortUitMetadata(p.metadata)?.status === "eerst_controleren") return;
     let reason = "";
     if (action === "reject") {
       reason = window.prompt("Waarom wijs je dit voorstel af?")?.trim() || "";
@@ -207,9 +216,13 @@ export function ProposalQueue({ clientId, refreshKey, channel, onWorkflowChange 
       </div>
 
       <div className="space-y-2">
-        {geordend.map((p) => (
+        {geordend.map((p) => {
+          const poort = poortUitMetadata(p.metadata);
+          const eerstControleren = poort?.status === "eerst_controleren";
+          return (
           <div
             key={p.id}
+            data-advies-poort={poort?.status}
             className={`rounded-lg border px-3 py-2.5 ${
               plaatsing.get(p.id)?.placement === "backlog"
                 ? "border-border bg-gray-50/60"
@@ -256,7 +269,12 @@ export function ProposalQueue({ clientId, refreshKey, channel, onWorkflowChange 
                     <span className="text-micro px-1.5 py-0.5 rounded bg-gray-100 text-muted-foreground font-medium">backlog</span>
                   )}
                 </div>
-                <p className="text-body text-brand-gray font-medium mt-1">{p.hypothesis}</p>
+                {eerstControleren && <EerstControlerenLabel redenen={poort.redenen} />}
+                {poort ? (
+                  <AdviesLagen observatie={poort.observatie} verklaringen={poort.verklaringen} advies={p.hypothesis} />
+                ) : (
+                  <p className="text-body text-brand-gray font-medium mt-1">{p.hypothesis}</p>
+                )}
                 {/* De cijfers waar het besluit op rust, op de kaart en niet achter "Detail". */}
                 {(p.expected_result || p.measurement_metric) && (
                   <p className="text-meta text-muted-foreground mt-0.5">
@@ -267,6 +285,8 @@ export function ProposalQueue({ clientId, refreshKey, channel, onWorkflowChange 
                 )}
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
+                {/* Geen uitvoerknop bij "eerst controleren": afwijzen (met reden) kan wel. */}
+                {!eerstControleren && (
                 <button
                   onClick={() => decide(p, "accept")}
                   disabled={busyId === p.id}
@@ -274,6 +294,7 @@ export function ProposalQueue({ clientId, refreshKey, channel, onWorkflowChange 
                 >
                   {busyId === p.id ? <Loader2 className="w-3 h-3 animate-spin" /> : <Check className="w-3 h-3" />} Accepteer
                 </button>
+                )}
                 <button
                   onClick={() => decide(p, "reject")}
                   disabled={busyId === p.id}
@@ -292,14 +313,16 @@ export function ProposalQueue({ clientId, refreshKey, channel, onWorkflowChange 
             </button>
             {expanded === p.id && (
               <div className="mt-2 space-y-1 text-meta text-muted-foreground">
-                {p.rationale && <p><span className="font-medium text-brand-gray">Onderbouwing:</span> {p.rationale}</p>}
+                {/* Met de poort staan status en lagen al op de kaart; hier alleen de onderbouwing zelf. */}
+                {p.rationale && <p><span className="font-medium text-brand-gray">Onderbouwing:</span> {leesAdviesLagen(p.rationale)?.onderbouwing ?? p.rationale}</p>}
                 {p.expected_result && <p><span className="font-medium text-brand-gray">Verwacht:</span> {p.expected_result}</p>}
                 {p.measurement_metric && <p><span className="font-medium text-brand-gray">Meting:</span> {metriekLabel(p.measurement_metric)}</p>}
                 {p.timeframe && <p><span className="font-medium text-brand-gray">Termijn:</span> {p.timeframe}</p>}
               </div>
             )}
           </div>
-        ))}
+          );
+        })}
       </div>
     </div>
   );

@@ -34,6 +34,10 @@ import { beoordeelMeetbaarheid, meetbaarheidTekst, type Meetbaarheid } from "@/l
 import { bouwEntiteitCorpus, toetsEntiteiten } from "./entiteitspoort";
 import { haalKanaalEntiteiten } from "./kanaal-entiteiten";
 import { CHANNEL_LABEL, channelOfSopType } from "@/lib/insights/channel-of";
+import {
+  feitenAlsBronDelen, feitenBlok, metEntiteitMarkeringen, pasAdviesPoortToe, poortMetadata, rationaleMetLagen,
+  type AdviesPoortUitkomst, type WeekFeitenSet,
+} from "./advies-cijferpoort";
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -63,6 +67,11 @@ export interface ExtractionResult {
   brondata: { bevindingenNietHerleidbaar: number; cijfersNietHerleidbaar: number } | null;
   /** Waarschuwingen voor de jobmelding en het antwoord: wat de gebruiker van deze run moet weten. */
   waarschuwingen: string[];
+  /**
+   * De advies-cijferpoort (lib/analysis/advies-cijferpoort.ts), per aanbeveling (zelfde index), of
+   * null als de aanroeper geen weekfeiten meegaf: dan draait hij niet.
+   */
+  adviesPoort?: { eerstControleren: number; uitkomsten: AdviesPoortUitkomst[] } | null;
 }
 
 interface ExtractionOptions {
@@ -100,6 +109,12 @@ interface ExtractionOptions {
    * buiten het uitgavenplafond, dat juist op llm_usage telt.
    */
   runKey?: string;
+  /**
+   * Alleen de Google-weekly: de voorberekende weekfeiten. Met deze set krijgt de aanbevelingenstap
+   * de feitentabel, en blokkeert de advies-cijferpoort elke aanbeveling die niet op een genoemd feit
+   * rust ("eerst controleren"). Zonder: alles zoals het was.
+   */
+  adviesFeiten?: WeekFeitenSet | null;
   /** Optional progress callback */
   onPhase?: (phaseKey: "extract_findings" | "extract_recommendations" | "save_outputs", message?: string) => Promise<void>;
 }
@@ -126,8 +141,11 @@ export async function extractStructuredData(opts: ExtractionOptions): Promise<Ex
     analysisDate, periodStart, periodEnd,
     analysisOutput, findingsSystemPrompt, recsSystemPrompt,
     stepOffset, analysisId, reliability, topFindings,
-    runKey, onPhase, bronFeiten,
+    runKey, onPhase, adviesFeiten,
   } = opts;
+  // De feiten zijn door code uit de database berekend: brondata, net als de rijen zelf. Zonder deze
+  // delen zou de brondata-toets een correct geciteerd weekcijfer als verzonnen markeren.
+  const bronFeiten = opts.bronFeiten && adviesFeiten ? [...opts.bronFeiten, ...feitenAlsBronDelen(adviesFeiten)] : opts.bronFeiten;
   const waarschuwingen: string[] = [];
 
   // Extractie naar JSON op "midden": tabellen lezen en omzetten, getoetst door de brondata-toets.
@@ -199,10 +217,12 @@ Gebruik de kolom finding_index als waarde voor "finding_index" in je uitvoer.
 ${toPromptTable(findings.map((f, i) => ({ finding_index: i, ...f })))}
 
 ## Volledige analyse tekst
-${analysisOutput}`,
+${analysisOutput}${adviesFeiten ? `
+
+${feitenBlok(adviesFeiten)}` : ""}`,
     jsonMode: true,
     maxTokens: EXTRACTIE_MAX_TOKENS,
-    evalControle: { soort: "extractie_aanbevelingen", bronFeiten: bronFeiten ?? null, bevindingen: findings, kanaal: kanaalVanSopType(sopType) },
+    evalControle: { soort: "extractie_aanbevelingen", bronFeiten: bronFeiten ?? null, bevindingen: findings, kanaal: kanaalVanSopType(sopType), adviesFeiten: adviesFeiten ?? null },
   });
   steps.push(recsStep);
 
@@ -248,6 +268,18 @@ ${analysisOutput}`,
   // "analysis" op één plek leesbaar blijft: dat is de maand, en niets anders.
   const voorstelBron = proposalSourceForSopType(sopType);
   recs = applyActionGating(findings, recs, { channel });
+
+  // De advies-cijferpoort, op de RUWE tekst: de brondata-toets hieronder vervangt niet-herleidbare
+  // getallen door een markering, en dan valt er niets meer na te rekenen. Hij blokkeert: een
+  // aanbeveling die niet op een genoemd feit van dezelfde campagne, metric en periode rust, of een
+  // ingreep op alleen een verklaring, wordt "eerst controleren" met de reden. Niets valt weg.
+  let poortUitkomsten: AdviesPoortUitkomst[] | null = null;
+  if (adviesFeiten) {
+    const poort = pasAdviesPoortToe(findings, recs, tasks, adviesFeiten);
+    recs = poort.recommendations;
+    tasks = poort.tasks;
+    poortUitkomsten = poort.uitkomsten;
+  }
 
   // De brondata-toets: elk bedrag, aantal en percentage in bevindingen, aanbevelingen en taken
   // tegen de cijfers die het model KREEG, niet tegen wat het model schreef. Zonder brondata valt de
@@ -304,6 +336,12 @@ ${analysisOutput}`,
     }
     recs = poort.recommendations;
     tasks = poort.tasks;
+    if (poortUitkomsten) {
+      // Een entiteit buiten de invoer is ook een reden om eerst te controleren.
+      const metEntiteit = metEntiteitMarkeringen(poortUitkomsten, poort.gemarkeerd, tasks, kanaalLabel);
+      poortUitkomsten = metEntiteit.uitkomsten;
+      tasks = metEntiteit.tasks;
+    }
     if (poort.gemarkeerd.length > 0) {
       const namen = [...new Set(poort.gemarkeerd.flatMap((g) => g.namen))].map((n) => `'${n}'`).join(", ");
       const aantalRecs = poort.gemarkeerd.filter((g) => g.soort === "aanbeveling").length;
@@ -311,6 +349,11 @@ ${analysisOutput}`,
       logger.warn(`[${sopType}] entiteitspoort: ${aantalRecs} aanbevelingen en ${aantalTaken} taken noemen ${namen}, niet in de invoer van dit kanaal`);
       waarschuwingen.push(`${aantalRecs} aanbevelingen en ${aantalTaken} taken noemen een entiteit die niet in de ${kanaalLabel}-invoer van deze run staat (${namen}); ze staan gemarkeerd en zijn niet als directe actie overgenomen.`);
     }
+  }
+
+  const eerstControleren = poortUitkomsten ? poortUitkomsten.filter((u) => u.status === "eerst_controleren").length : 0;
+  if (eerstControleren > 0) {
+    waarschuwingen.push(`${eerstControleren} van de ${recs.length} aanbevelingen rusten niet aantoonbaar op een berekend feit van dezelfde campagne en week, of grijpen in op alleen een verklaring; ze staan als "eerst controleren" bij Bevindingen, met de reden.`);
   }
 
   // Downgrade direct_actions if data reliability is low/critical
@@ -335,8 +378,11 @@ ${analysisOutput}`,
   if (nietMeetbaar > 0) {
     waarschuwingen.push(`${nietMeetbaar} van de ${recs.length} voorstellen zijn niet meetbaar geformuleerd en staan zo gemarkeerd.`);
   }
-  const rationaleMetMeetbaarheid = (rec: Recommendation, i: number): string =>
-    meetbaarheden[i]?.meetbaar === false ? `${meetbaarheidTekst(meetbaarheden[i])} ${rec.rationale}` : rec.rationale;
+  const rationaleMetMeetbaarheid = (rec: Recommendation, i: number): string => {
+    const basis = meetbaarheden[i]?.meetbaar === false ? `${meetbaarheidTekst(meetbaarheden[i])} ${rec.rationale}` : rec.rationale;
+    // Met de poort: de lagen en de status als vaste regels erbij (leesAdviesLagen leest ze terug).
+    return poortUitkomsten?.[i] ? rationaleMetLagen(basis, poortUitkomsten[i]) : basis;
+  };
 
   // ── Save to Supabase ─────────────────────────────────────────────
 
@@ -499,7 +545,10 @@ ${analysisOutput}`,
           status: "pending",
           source: voorstelBron,
           // Migratie 088 (metadata jsonb): wat de evaluator straks gaat meten, of waarom niet.
-          metadata: { meetbaarheid: meetbaarheden[i] },
+          metadata: {
+            meetbaarheid: meetbaarheden[i],
+            ...(poortUitkomsten?.[i] ? { cijferpoort: poortMetadata(poortUitkomsten[i]) } : {}),
+          },
         }));
       await saveProposalsReplacingPending(supabase, clientId, voorstelBron, hypotheseRows);
 
@@ -529,5 +578,6 @@ ${analysisOutput}`,
     steps,
     brondata,
     waarschuwingen,
+    adviesPoort: poortUitkomsten ? { eerstControleren, uitkomsten: poortUitkomsten } : null,
   };
 }

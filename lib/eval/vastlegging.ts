@@ -35,6 +35,7 @@ import type { EvalFixturePayload } from "./replay-core";
 import type { Databeleid, Niveau, Redeneren } from "@/lib/analysis/model-registratie";
 import type { StepDataAvailability } from "@/lib/analysis/data-availability";
 import type { Finding } from "@/lib/schema/analysis-schema";
+import type { WeekFeitenSet } from "@/lib/analysis/advies-cijferpoort";
 import { isDemoClientId } from "@/lib/demo/demo-mode";
 import { isDemoKlantId } from "@/lib/demo/projectie-opruimen";
 
@@ -69,6 +70,12 @@ export type Controle =
       /** De bevindingen die in de prompt stonden: de aanbevelingen worden daartegen getoetst. */
       bevindingen: Finding[];
       kanaal: string;
+      /**
+       * Alleen de Google-weekly (december 2026): de voorberekende weekfeiten waartegen de
+       * advies-cijferpoort toetst. Ontbreekt bij oudere fixtures en bij de andere kanalen; dan draait
+       * de poort in de proefbank niet, net als in productie.
+       */
+      adviesFeiten?: WeekFeitenSet | null;
     }
   | { soort: "synthese"; kanalen: string[]; toegestaan: number[] };
 // Geen controle (null): vrije tekst waar productie niets op toetst, zoals de signaleringsstappen en

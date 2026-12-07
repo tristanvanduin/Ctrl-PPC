@@ -322,9 +322,58 @@ export const RecommendationSchema = z.object({
   action_readiness: ActionReadinessEnum.optional(),
   evidence_level: EvidenceLevelEnum.optional(),
   confidence: ConfidenceEnum.optional(),
+  // De drie lagen en de feiten van de Google-weekanalyse (lib/analysis/advies-cijferpoort.ts).
+  // Optioneel: elke andere extractie en elke opgeslagen uitvoer van vóór december 2026 laat ze weg,
+  // en dan blijft alles zoals het was. Wat het model hier ruw invult, maakt
+  // normaliseerRuweAanbeveling eerst netjes, zodat een vormfout in een van deze velden nooit een
+  // verder geldige aanbeveling wegfiltert.
+  /** De id's van de voorberekende feiten (F1, F2, ...) waarop de aanbeveling leunt. */
+  feit_ids: z.array(z.string()).optional(),
+  /** Wat er in de data te zien is, met cijfers uit de genoemde feiten. */
+  observatie: z.string().optional(),
+  /** Mogelijke verklaringen: expliciet onzeker, nul of meer. */
+  verklaringen: z.array(z.string()).optional(),
+  /** Rust het advies op de observatie (gemeten) of op een verklaring (niet bewezen)? */
+  steunt_op: z.enum(["observatie", "verklaring"]).optional(),
 });
 
 export type Recommendation = z.infer<typeof RecommendationSchema>;
+
+/**
+ * Maakt de velden van de drie lagen netjes voordat het schema ze ziet. "F3, F7" en [3, "f7"] worden
+ * ["F3", "F7"], een losse verklaring wordt een lijst, en een veld van de verkeerde soort valt weg in
+ * plaats van de hele aanbeveling mee te nemen: dezelfde les als ice_total hierboven. Raakt geen
+ * ander veld.
+ */
+export function normaliseerRuweAanbeveling(raw: unknown): unknown {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+  const r = { ...(raw as Record<string, unknown>) };
+  if ("feit_ids" in r) {
+    const ruw = r.feit_ids;
+    const delen: unknown[] = Array.isArray(ruw) ? ruw : typeof ruw === "string" ? ruw.split(/[\s,;]+/) : [];
+    const ids = delen
+      .map((x) => (typeof x === "number" && Number.isInteger(x) ? `F${x}` : typeof x === "string" ? x.trim().toUpperCase() : ""))
+      .map((x) => (/^\d+$/.test(x) ? `F${x}` : x))
+      .filter((x) => x.length > 0);
+    // Een lege lijst blijft een lege lijst (het model zei expliciet: geen feiten); onleesbaar valt weg.
+    if (ids.length > 0 || Array.isArray(ruw)) r.feit_ids = [...new Set(ids)];
+    else delete r.feit_ids;
+  }
+  if ("observatie" in r) {
+    if (typeof r.observatie === "string" && r.observatie.trim()) r.observatie = r.observatie.trim();
+    else delete r.observatie;
+  }
+  if ("verklaringen" in r) {
+    const v = r.verklaringen;
+    const lijst = (Array.isArray(v) ? v : [v])
+      .filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+      .map((x) => x.trim());
+    if (lijst.length > 0 || Array.isArray(v)) r.verklaringen = lijst;
+    else delete r.verklaringen;
+  }
+  if ("steunt_op" in r && r.steunt_op !== "observatie" && r.steunt_op !== "verklaring") delete r.steunt_op;
+  return r;
+}
 
 // ── Task schema (step 8 output — tasks part) ──────────────────────────────
 
@@ -528,6 +577,9 @@ export function parseRecommendations(raw: string): ParseResult<RecommendationsOu
 
   try {
     const parsed = JSON.parse(json);
+    if (parsed && typeof parsed === "object" && Array.isArray(parsed.recommendations)) {
+      parsed.recommendations = parsed.recommendations.map(normaliseerRuweAanbeveling);
+    }
     const result = RecommendationsOutputSchema.safeParse(parsed);
 
     if (result.success) {

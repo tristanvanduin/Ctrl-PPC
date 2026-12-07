@@ -11,6 +11,8 @@ import { dbSelect } from "@/lib/data-access/client-read";
 import type { ImpressionShareData } from "@/lib/use-client-data";
 import { channelOfSopType, CHANNEL_LABEL, type InsightChannel } from "@/lib/insights/channel-of";
 import { cpaTrendVanForecast } from "@/lib/analysis/trend";
+import { leesAdviesLagen } from "@/lib/analysis/advies-cijferpoort";
+import { AdviesLagen, EerstControlerenLabel } from "./advies-lagen";
 
 type Priority = "high" | "medium" | "low";
 
@@ -309,6 +311,8 @@ interface DbRecommendation {
   ice_ease: number;
   ice_total: number;
   sop_type: string | null;
+  /** Bij de Google-weekly draagt deze de lagen en de status van de advies-cijferpoort. */
+  rationale: string | null;
 }
 
 export function RecommendationsBlock({
@@ -334,7 +338,7 @@ export function RecommendationsBlock({
 
   useEffect(() => {
     dbSelect<DbRecommendation>("sop_recommendations", {
-      select: "id, insight_id, hypothesis, expected_result, measurement_metric, timeframe, ice_impact, ice_confidence, ice_ease, ice_total, sop_type",
+      select: "id, insight_id, hypothesis, expected_result, measurement_metric, timeframe, ice_impact, ice_confidence, ice_ease, ice_total, sop_type, rationale",
       clientId,
       filters: [{ op: "notNull", column: "insight_id" }],
       // Ruimer ophalen en hier sorteren: de database sorteert op het opgeslagen totaal, en dat past
@@ -379,9 +383,13 @@ export function RecommendationsBlock({
               Geen aanbevelingen gekoppeld aan dit inzicht.
             </p>
           )}
-          {visibleFindingRecs.map((rec) => (
+          {visibleFindingRecs.map((rec) => {
+            // Null bij elke aanbeveling zonder poort (andere kanalen, oudere runs): dan zoals altijd.
+            const lagen = leesAdviesLagen(rec.rationale);
+            return (
             <div
               key={rec.id}
+              data-advies-poort={lagen?.status}
               className="p-3 rounded-lg bg-brand-blue/5 border border-brand-blue/10"
             >
               <div className="flex items-center gap-2 mb-2">
@@ -393,14 +401,23 @@ export function RecommendationsBlock({
                   I:{rec.ice_impact} C:{rec.ice_confidence} E:{rec.ice_ease}
                 </span>
               </div>
-              <p className="text-sm text-brand-gray leading-relaxed mb-1.5">{rec.hypothesis}</p>
+              {lagen ? (
+                <div className="mb-1.5">
+                  {lagen.status === "eerst_controleren" && <EerstControlerenLabel redenen={lagen.redenen} />}
+                  <AdviesLagen observatie={lagen.observatie} verklaringen={lagen.verklaringen} advies={rec.hypothesis} />
+                </div>
+              ) : (
+                <p className="text-sm text-brand-gray leading-relaxed mb-1.5">{rec.hypothesis}</p>
+              )}
               <div className="flex flex-wrap gap-x-4 gap-y-1 text-micro text-muted-foreground">
                 <span>Verwacht: {rec.expected_result}</span>
                 <span>Metric: {rec.measurement_metric}</span>
                 <span>Binnen: {rec.timeframe}</span>
+                {lagen && lagen.feitIds.length > 0 && <span>Feiten: {lagen.feitIds.join(", ")}</span>}
               </div>
             </div>
-          ))}
+            );
+          })}
           {findingRecs.length > 3 && (
             <button
               onClick={() => setIsExpanded(!isExpanded)}

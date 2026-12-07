@@ -139,7 +139,7 @@ export async function leesLogboek(
       .order("completed_at", { ascending: false }).limit(40)),
     // De voorstellen die wachten, voor de regels: de nieuwste binnen het venster.
     veilig("sprint_hypotheses", meld, supabase.from("sprint_hypotheses")
-      .select("id, hypothesis, expected_result, measurement_metric, timeframe, rationale, ice_total, source, created_at")
+      .select("id, hypothesis, expected_result, measurement_metric, timeframe, rationale, ice_total, source, created_at, metadata")
       .eq("client_id", clientId).eq("status", "pending").gte("created_at", vanaf).order("created_at", { ascending: false }).limit(200)),
     // En hoeveel er in totaal wachten, ook de oudere: een telling in de database. Hier stond de
     // lengte van de lijst hierboven, en die is afgekapt: bij driehonderd wachtende voorstellen

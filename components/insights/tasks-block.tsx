@@ -13,6 +13,7 @@ import { dbDelete, dbInsert, dbUpdate } from "@/lib/data-access/client-write";
 import { cpaTrendVanForecast } from "@/lib/analysis/trend";
 import { BRAND_NAME } from "@/lib/branding/brand";
 import { useTruncatedList, MeerKnop } from "@/components/ui/disclosure";
+import { EERST_CONTROLEREN_TITEL } from "@/lib/analysis/advies-cijferpoort";
 
 /** Hoeveel AI-taken standaard zichtbaar zijn voordat "Toon N meer" verschijnt -- zonder limiet
  *  liep deze lijst (ongefilterd, geen scroll-container zoals de legacy-takenlijst eronder wel
@@ -494,6 +495,12 @@ export function TasksBlock({ clientId, selectedInsightId, refreshKey, channel }:
                     <span className="text-xs text-muted-foreground block mt-1 ml-5">{at.description}</span>
                   )}
                   <div className="flex items-center gap-2 mt-1.5 ml-5">
+                    {/* Een taak van een advies dat de cijferpoort tegenhield: een controle, geen ingreep. */}
+                    {at.title.startsWith(EERST_CONTROLEREN_TITEL) && (
+                      <span data-advies-status="eerst-controleren" className="text-micro font-semibold px-1.5 py-0.5 rounded bg-amber-100 text-amber-900">
+                        Eerst controleren
+                      </span>
+                    )}
                     <span className={`text-micro font-semibold uppercase px-1.5 py-0.5 rounded ${PRIORITY_COLORS[at.priority] ?? ""}`}>
                       {at.priority}
                     </span>

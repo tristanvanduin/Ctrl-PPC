@@ -79,6 +79,7 @@ import { applyActionGating } from "@/lib/analysis/action-gating";
 import { bouwBronFeiten, toetsTekst } from "@/lib/analysis/brondata-toets";
 import { extractieUitkomst, toetsExtractie } from "@/lib/analysis/bevinding-weergave";
 import { bouwEntiteitCorpus, toetsEntiteiten } from "@/lib/analysis/entiteitspoort";
+import { metEntiteitMarkeringen, pasAdviesPoortToe } from "@/lib/analysis/advies-cijferpoort";
 import { CHANNEL_LABEL, channelOfSopType } from "@/lib/insights/channel-of";
 import { parseSynthesisOutput, pasCijferpoortToe } from "@/lib/analysis/cross-channel-synthesis";
 import type { SopChannel } from "@/lib/analysis/sop-channel-config";
@@ -357,6 +358,11 @@ export interface ExtractieTelling {
   findingIndexen: number[] | null;
   /** Aanbevelingen met een finding_index buiten de bevindingen die de stap kreeg: die verliezen in productie hun koppeling. */
   buitenBereik: number;
+  /**
+   * Aanbevelingen die de advies-cijferpoort "eerst controleren" maakte; null als de fixture geen
+   * weekfeiten draagt (alles van vóór december 2026, en elk ander kanaal dan Google).
+   */
+  eerstControleren?: number | null;
 }
 
 type MaandPoging = { step: StepResult; parsed: ReturnType<typeof parseStructuredStepOutput>["parsed"]; validation: StepValidationResult };
@@ -446,8 +452,13 @@ export function controleer(p: VastgelegdeAanroep, output: string, ctx: { bronFei
     case "extractie_aanbevelingen": {
       const r = parseRecommendations(output);
       let recs = r.success ? r.data.recommendations : [];
-      const tasks = r.success ? r.data.tasks : [];
+      let tasks = r.success ? r.data.tasks : [];
       recs = applyActionGating(c.bevindingen, recs, { channel: c.kanaal });
+      // De advies-cijferpoort, op de ruwe tekst en vóór de brondata-toets, zoals extract-structured.
+      // De vastgelegde bronFeiten bevatten de weekfeiten al: extract-structured voegt ze toe
+      // (feitenAlsBronDelen) voordat runStep de aanroep vastlegt.
+      const poort = c.adviesFeiten ? pasAdviesPoortToe(c.bevindingen, recs, tasks, c.adviesFeiten) : null;
+      if (poort) { recs = poort.recommendations; tasks = poort.tasks; }
       const toets = c.bronFeiten ? toetsExtractie(c.bevindingen, recs, tasks, bouwBronFeiten(c.bronFeiten)) : null;
       // De entiteitspoort, zoals extract-structured hem na de brondata-toets draait: zonder hem
       // scoort een kandidaat op een ongemarkeerde actie die productie als niet-uitvoerbaar wegschrijft.
@@ -457,6 +468,10 @@ export function controleer(p: VastgelegdeAanroep, output: string, ctx: { bronFei
       const entiteiten = c.bronFeiten && c.bronFeiten.length > 0
         ? toetsEntiteiten(c.bevindingen, toets?.recommendations ?? recs, toets?.tasks ?? tasks, bouwEntiteitCorpus(c.bronFeiten), CHANNEL_LABEL[channelOfSopType(c.kanaal)])
         : null;
+      const metEntiteit = poort && entiteiten
+        ? metEntiteitMarkeringen(poort.uitkomsten, entiteiten.gemarkeerd, entiteiten.tasks, CHANNEL_LABEL[channelOfSopType(c.kanaal)])
+        : null;
+      const uitkomsten = metEntiteit?.uitkomsten ?? poort?.uitkomsten ?? null;
       const indexen = recs.map((x) => x.finding_index).filter((i): i is number => typeof i === "number");
       return {
         soort: c.soort, geldig: r.success,
@@ -464,15 +479,23 @@ export function controleer(p: VastgelegdeAanroep, output: string, ctx: { bronFei
         // telt hier als niet door de poort.
         poort: r.success,
         gemarkeerd: toets ? toets.cijfersNietHerleidbaar : null, gemarkeerdBron: toets ? "productie" : null,
-        meldingen: r.success ? (r.dropped?.reasons ?? []) : [r.error],
+        meldingen: [
+          ...(r.success ? (r.dropped?.reasons ?? []) : [r.error]),
+          ...(uitkomsten ?? []).flatMap((u, i) => u.redenen.map((x) => `aanbeveling ${i}: eerst controleren: ${x}`)),
+        ],
+        // Alleen de status per aanbeveling in de tekst, niet de redenen: de tekst gaat naar de
+        // scenarioscore, en die hoort modeltekst te scoren, niet wat de poort erover schreef. De
+        // redenen staan in de meldingen.
         tekst: JSON.stringify({
-          recommendations: entiteiten?.recommendations ?? toets?.recommendations ?? recs,
-          tasks: entiteiten?.tasks ?? toets?.tasks ?? tasks,
+          recommendations: (entiteiten?.recommendations ?? toets?.recommendations ?? recs)
+            .map((x, i) => (uitkomsten ? { ...x, cijferpoort: uitkomsten[i].status } : x)),
+          tasks: metEntiteit?.tasks ?? entiteiten?.tasks ?? toets?.tasks ?? tasks,
         }, null, 2),
         extractie: {
           bevindingen: 0, aanbevelingen: recs.length, taken: tasks.length,
           findingIndexen: [...new Set(indexen)].sort((a, b) => a - b),
           buitenBereik: indexen.filter((i) => i < 0 || i >= c.bevindingen.length).length,
+          eerstControleren: uitkomsten ? uitkomsten.filter((u) => u.status === "eerst_controleren").length : null,
         },
       };
     }

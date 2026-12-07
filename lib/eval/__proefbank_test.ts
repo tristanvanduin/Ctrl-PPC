@@ -20,6 +20,7 @@ import {
 } from "./proefbank";
 import { voegPaarPassesSamen, type PaarPass } from "./judge-contract";
 import { USD_PER_EUR } from "../analysis/o2-targets-cost";
+import { berekenWeekFeiten } from "../analysis/advies-cijferpoort";
 
 let passed = 0, failed = 0;
 const check = (name: string, cond: boolean, detail = "") => {
@@ -183,6 +184,25 @@ async function main() {
     check("aanbevelingen: de entiteitspoort draait mee (Microsoft-zoekwoord gemarkeerd, Google-term niet)",
       entRecs[0].hypothesis.includes("'greenhouse solutions' [niet in de Google-invoer]") && entRecs[0].ice_confidence === 1
       && !entRecs[1].hypothesis.includes("[niet in de"), ent.tekst.slice(0, 500));
+
+    // De advies-cijferpoort van de Google-weekly draait mee als de fixture weekfeiten draagt, en
+    // alleen dan: een oudere fixture (zonder adviesFeiten) speelt af zoals hij altijd deed.
+    const dagen = Array.from({ length: 42 }, (_, i) => new Date(Date.UTC(2026, 9, 26 + i)).toISOString().slice(0, 10))
+      .map((date) => ({ date, campaign_name: "Shop", clicks: 5, cost: 10, conversions: 1 }));
+    const weekFeiten = berekenWeekFeiten(dagen, { vandaag: "2026-12-07" });
+    const kostenFeit = weekFeiten.feiten.find((f) => f.campagne === "Shop" && f.metric === "kosten")!;
+    const tweeRecs = JSON.stringify({
+      recommendations: [
+        { finding_index: null, source: "finding", hypothesis: "Houd Shop zoals hij is", expected_result: "stabiele kosten", measurement_metric: "kosten", timeframe: "2 weken", rationale: "De kosten waren € 70.", ice_impact: 5, ice_confidence: 5, ice_ease: 5, ice_total: 5, feit_ids: [kostenFeit.id], observatie: "Kosten € 70.", steunt_op: "observatie" },
+        { finding_index: null, source: "finding", hypothesis: "Verlaag het budget van Shop", expected_result: "lagere kosten", measurement_metric: "kosten", timeframe: "2 weken", rationale: "Verspilt € 2.400.", ice_impact: 5, ice_confidence: 5, ice_ease: 5, ice_total: 5 },
+      ],
+      tasks: [],
+    });
+    const metPoort = controleer(payload({ controle: { soort: "extractie_aanbevelingen", bronFeiten: null, bevindingen: [], kanaal: "google_ads", adviesFeiten: weekFeiten } }), tweeRecs, { bronFeitenVanSet: null });
+    check("aanbevelingen: de advies-cijferpoort draait mee met weekfeiten (1 van 2 eerst controleren, met reden)",
+      metPoort.geldig && metPoort.extractie?.eerstControleren === 1 && metPoort.meldingen.some((m) => m.includes("aanbeveling 1: eerst controleren")), JSON.stringify(metPoort.extractie) + metPoort.meldingen.join(" | "));
+    const zonderPoort = controleer(payload({ controle: { soort: "extractie_aanbevelingen", bronFeiten: null, bevindingen: [], kanaal: "google_ads" } }), tweeRecs, { bronFeitenVanSet: null });
+    check("aanbevelingen: zonder weekfeiten (oude fixture) geen poort, geen telling", zonderPoort.geldig && zonderPoort.extractie?.eerstControleren === null && !zonderPoort.tekst.includes("cijferpoort"), JSON.stringify(zonderPoort.extractie));
 
     // Een aanroep die gooit: ongeldig, op een maandstap niet door de poort, en wat de mislukte pogingen
     // kostten telt mee (metVerbruik, zoals callOpenRouter het aan de fout hangt).
