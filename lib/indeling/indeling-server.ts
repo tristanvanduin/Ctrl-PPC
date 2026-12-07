@@ -27,6 +27,9 @@
 //   rechten                  wat de knoppen mogen tonen: schrijven (een sjabloon kiezen), eigen (de
 //                            editor: Growth+ en settings:write), bureau (de bureaustandaard: ook
 //                            indeling:bureau). Alleen voor de knoppen; de routes toetsen zelf.
+//
+// Ook het klantrapport leest hier (lib/client-reports/rapport-indeling.ts, leesIndelingBronnen):
+// dezelfde bronnen, zonder sessie.
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { can, canAccessClient } from "@/lib/auth/roles";
@@ -71,16 +74,29 @@ export function filterVoorKijker(keuze: OpgeslagenKeuze | null, bureau: Opgeslag
   return { keuze: { ...keuze, ...voorKijker(geldt), sjabloon: keuze.sjabloon }, bureaustandaard: null };
 }
 
-/** Het antwoord voor één klant. De toegang tot de klant is vooraf getoetst door de aanroeper. */
-export async function bouwIndelingAntwoord(
+/** Wat de indeling van één klant bepaalt, zoals de opslag het teruggeeft. */
+export interface IndelingBronnen {
+  keuze: OpgeslagenKeuze | null;
+  bureaustandaard: OpgeslagenKeuze | null;
+  /** Het bureau waaronder de keuze staat (kiesBureau), of null. */
+  bureau: string | null;
+  licentie: string | undefined;
+  /** Het pakket van het bureau is gelezen (een bureau, en geen fout). */
+  licentieGelezen: boolean;
+}
+
+/**
+ * De bronnen van de indeling van één klant, zonder sessie: alleen `db`. De keuze die niet te lezen
+ * is, is een `fout` (geen bronnen). `onvolledig` noemt wat het dashboard stil overslaat (de bureaus of
+ * de bureaustandaard niet te lezen): daar is het de productstandaard, en dat is voor de pagina goed
+ * genoeg; het klantrapport weigert dan (lib/client-reports/rapport-indeling.ts).
+ */
+export async function leesIndelingBronnen(
   db: SupabaseClient,
   clientId: string,
-  g: IndelingGebruikerServer,
-  afgedwongen: boolean,
-): Promise<{ antwoord: IndelingAntwoord | null; fout: string | null }> {
-  const kijker = isKijker(g, afgedwongen);
+): Promise<{ bronnen: IndelingBronnen | null; fout: string | null; onvolledig: string | null }> {
   const [keuzes, bureaus] = await Promise.all([leesKeuzes(db, [clientId]), bureausVanKlanten(db, [clientId])]);
-  if (keuzes.error) return { antwoord: null, fout: `Keuze niet te lezen: ${keuzes.error}` };
+  if (keuzes.error) return { bronnen: null, fout: `Keuze niet te lezen: ${keuzes.error}`, onvolledig: null };
   // De bureaustandaard en het pakket van het bureau waaronder de keuze staat (kiesBureau). Een fout
   // hier maakt de keuze niet onleesbaar: zonder standaard is het de productstandaard, en zonder pakket
   // geen editor (de route weigert dan ook).
@@ -94,6 +110,21 @@ export async function bouwIndelingAntwoord(
   const keuze = keuzes.keuzes.get(clientId) ?? null;
   const bureaustandaard = bureau && standaard && !standaard.error ? (standaard.standaarden.get(bureau) ?? null) : null;
   const licentie = lic && !lic.error ? ((lic.data as { licentie?: unknown } | null)?.licentie as string | undefined) : undefined;
+  const onvolledig = bureaus.error ? `bureaus: ${bureaus.error}` : standaard?.error ? `bureaustandaard: ${standaard.error}` : null;
+  return { bronnen: { keuze, bureaustandaard, bureau, licentie, licentieGelezen: !!lic && !lic.error }, fout: null, onvolledig };
+}
+
+/** Het antwoord voor één klant. De toegang tot de klant is vooraf getoetst door de aanroeper. */
+export async function bouwIndelingAntwoord(
+  db: SupabaseClient,
+  clientId: string,
+  g: IndelingGebruikerServer,
+  afgedwongen: boolean,
+): Promise<{ antwoord: IndelingAntwoord | null; fout: string | null }> {
+  const kijker = isKijker(g, afgedwongen);
+  const { bronnen, fout } = await leesIndelingBronnen(db, clientId);
+  if (!bronnen) return { antwoord: null, fout };
+  const { keuze, bureaustandaard, bureau, licentie } = bronnen;
   const rechten = kijker ? GEEN_RECHTEN : indelingRechten(g, afgedwongen, bureau, licentie);
   const zichtbaar = kijker ? filterVoorKijker(keuze, bureaustandaard) : { keuze, bureaustandaard };
   return { antwoord: { ...zichtbaar, kijker, rechten, opslag: true }, fout: null };

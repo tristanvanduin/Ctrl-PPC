@@ -1,0 +1,1455 @@
+{
+ "bron": "synthetisch (7 december 2026): twee landen NL en DE, geen kanaalsecties, een bovenste metriekpagina met lege kop",
+ "props": {
+  "clientName": "Landen Proef",
+  "title": "Maandrapportage Oktober 2026 — Landen Proef",
+  "reportMonth": "Oktober",
+  "reportYear": 2026,
+  "generatedAt": "2026-11-02T09:00:00Z",
+  "kpiCards": [
+   {
+    "label": "Conversies",
+    "current": 300,
+    "previous": 280,
+    "changePct": 7.1,
+    "yoyChangePct": null,
+    "format": "number"
+   },
+   {
+    "label": "Omzet",
+    "current": 45000,
+    "previous": 42000,
+    "changePct": 7.1,
+    "yoyChangePct": null,
+    "format": "currency"
+   },
+   {
+    "label": "Kosten",
+    "current": 15000,
+    "previous": 14500,
+    "changePct": 3.4,
+    "yoyChangePct": null,
+    "format": "currency"
+   },
+   {
+    "label": "ROAS",
+    "current": 300,
+    "previous": 289.66,
+    "changePct": 3.6,
+    "yoyChangePct": null,
+    "format": "percent"
+   },
+   {
+    "label": "CPA",
+    "current": 50,
+    "previous": 51.79,
+    "changePct": -3.5,
+    "yoyChangePct": null,
+    "format": "currency"
+   }
+  ],
+  "metricSections": [
+   {
+    "id": "impressies",
+    "label": "Resultaten Okt | Impressies",
+    "heading": "Bereik groeit in beide markten",
+    "body": "Nederland en Duitsland groeien samen.",
+    "bullets": [
+     "Impressies: 200.000 → 215.000 (+7.5% m/m)",
+     "Jaar-op-jaar: 180.000 → 215.000 (+19.4% YoY)"
+    ],
+    "chartData": [
+     {
+      "month": "Okt '25",
+      "value": 180000
+     },
+     {
+      "month": "Nov '25",
+      "value": 183000
+     },
+     {
+      "month": "Dec '25",
+      "value": 186000
+     },
+     {
+      "month": "Jan '26",
+      "value": 189000
+     },
+     {
+      "month": "Feb '26",
+      "value": 192000
+     },
+     {
+      "month": "Mrt '26",
+      "value": 195000
+     },
+     {
+      "month": "Apr '26",
+      "value": 198000
+     },
+     {
+      "month": "Mei '26",
+      "value": 201000
+     },
+     {
+      "month": "Jun '26",
+      "value": 204000
+     },
+     {
+      "month": "Jul '26",
+      "value": 207000
+     },
+     {
+      "month": "Aug '26",
+      "value": 210000
+     },
+     {
+      "month": "Sep '26",
+      "value": 213000
+     },
+     {
+      "month": "Okt '26",
+      "value": 216000
+     }
+    ],
+    "chartData2": [
+     {
+      "month": "Okt '25",
+      "value": 2.5
+     },
+     {
+      "month": "Nov '25",
+      "value": 2.51
+     },
+     {
+      "month": "Dec '25",
+      "value": 2.52
+     },
+     {
+      "month": "Jan '26",
+      "value": 2.53
+     },
+     {
+      "month": "Feb '26",
+      "value": 2.54
+     },
+     {
+      "month": "Mrt '26",
+      "value": 2.55
+     },
+     {
+      "month": "Apr '26",
+      "value": 2.56
+     },
+     {
+      "month": "Mei '26",
+      "value": 2.57
+     },
+     {
+      "month": "Jun '26",
+      "value": 2.58
+     },
+     {
+      "month": "Jul '26",
+      "value": 2.59
+     },
+     {
+      "month": "Aug '26",
+      "value": 2.6
+     },
+     {
+      "month": "Sep '26",
+      "value": 2.61
+     },
+     {
+      "month": "Okt '26",
+      "value": 2.62
+     }
+    ],
+    "chartLabel": "Impressies",
+    "chartLabel2": "CTR (%)",
+    "chartType": "bar",
+    "chartType2": "line"
+   },
+   {
+    "id": "cpc",
+    "label": "Resultaten Okt | CPC",
+    "heading": "",
+    "body": "Zonder kop.",
+    "bullets": [
+     "CPC: €2,00 → €2,05 (+2.5% m/m)"
+    ],
+    "chartData": [
+     {
+      "month": "Okt '25",
+      "value": 1.9
+     },
+     {
+      "month": "Nov '25",
+      "value": 1.91
+     },
+     {
+      "month": "Dec '25",
+      "value": 1.92
+     },
+     {
+      "month": "Jan '26",
+      "value": 1.93
+     },
+     {
+      "month": "Feb '26",
+      "value": 1.94
+     },
+     {
+      "month": "Mrt '26",
+      "value": 1.95
+     },
+     {
+      "month": "Apr '26",
+      "value": 1.96
+     },
+     {
+      "month": "Mei '26",
+      "value": 1.97
+     },
+     {
+      "month": "Jun '26",
+      "value": 1.98
+     },
+     {
+      "month": "Jul '26",
+      "value": 1.99
+     },
+     {
+      "month": "Aug '26",
+      "value": 2
+     },
+     {
+      "month": "Sep '26",
+      "value": 2.01
+     },
+     {
+      "month": "Okt '26",
+      "value": 2.02
+     }
+    ],
+    "chartLabel": "CPC",
+    "chartType": "line"
+   },
+   {
+    "id": "conversies",
+    "label": "Resultaten Okt | Conversies",
+    "heading": "300 conversies, het hoogste van het jaar",
+    "body": "Beide markten dragen bij.",
+    "bullets": [
+     "Conversies: 280 → 300 (+7.1% m/m)",
+     "Jaar-op-jaar: 240 → 300 (+25% YoY)",
+     "Conversieratio: 4.10 → 4.30 (+4.9% m/m)",
+     "Kosten per conversie: €51,79 → €50,00 (-3.5% m/m)"
+    ],
+    "chartData": [
+     {
+      "month": "Okt '25",
+      "value": 240
+     },
+     {
+      "month": "Nov '25",
+      "value": 245
+     },
+     {
+      "month": "Dec '25",
+      "value": 250
+     },
+     {
+      "month": "Jan '26",
+      "value": 255
+     },
+     {
+      "month": "Feb '26",
+      "value": 260
+     },
+     {
+      "month": "Mrt '26",
+      "value": 265
+     },
+     {
+      "month": "Apr '26",
+      "value": 270
+     },
+     {
+      "month": "Mei '26",
+      "value": 275
+     },
+     {
+      "month": "Jun '26",
+      "value": 280
+     },
+     {
+      "month": "Jul '26",
+      "value": 285
+     },
+     {
+      "month": "Aug '26",
+      "value": 290
+     },
+     {
+      "month": "Sep '26",
+      "value": 295
+     },
+     {
+      "month": "Okt '26",
+      "value": 300
+     }
+    ],
+    "chartData2": [
+     {
+      "month": "Okt '25",
+      "value": 4
+     },
+     {
+      "month": "Nov '25",
+      "value": 4.03
+     },
+     {
+      "month": "Dec '25",
+      "value": 4.06
+     },
+     {
+      "month": "Jan '26",
+      "value": 4.09
+     },
+     {
+      "month": "Feb '26",
+      "value": 4.12
+     },
+     {
+      "month": "Mrt '26",
+      "value": 4.15
+     },
+     {
+      "month": "Apr '26",
+      "value": 4.18
+     },
+     {
+      "month": "Mei '26",
+      "value": 4.21
+     },
+     {
+      "month": "Jun '26",
+      "value": 4.24
+     },
+     {
+      "month": "Jul '26",
+      "value": 4.27
+     },
+     {
+      "month": "Aug '26",
+      "value": 4.3
+     },
+     {
+      "month": "Sep '26",
+      "value": 4.33
+     },
+     {
+      "month": "Okt '26",
+      "value": 4.36
+     }
+    ],
+    "chartLabel": "Conversies",
+    "chartLabel2": "Conversieratio (%)",
+    "chartType": "bar",
+    "chartType2": "line"
+   },
+   {
+    "id": "omzet_roas",
+    "label": "Resultaten Okt | Omzet & ROAS",
+    "heading": "Omzet groeit naar € 45.000",
+    "body": "De ROAS blijft rond 300%.",
+    "bullets": [
+     "Conversiewaarde: €42.000,00 → €45.000,00 (+7.1% m/m)",
+     "ROAS: 289.66% → 300% (+3.6% m/m)"
+    ],
+    "chartData": [
+     {
+      "month": "Okt '25",
+      "value": 38000
+     },
+     {
+      "month": "Nov '25",
+      "value": 38600
+     },
+     {
+      "month": "Dec '25",
+      "value": 39200
+     },
+     {
+      "month": "Jan '26",
+      "value": 39800
+     },
+     {
+      "month": "Feb '26",
+      "value": 40400
+     },
+     {
+      "month": "Mrt '26",
+      "value": 41000
+     },
+     {
+      "month": "Apr '26",
+      "value": 41600
+     },
+     {
+      "month": "Mei '26",
+      "value": 42200
+     },
+     {
+      "month": "Jun '26",
+      "value": 42800
+     },
+     {
+      "month": "Jul '26",
+      "value": 43400
+     },
+     {
+      "month": "Aug '26",
+      "value": 44000
+     },
+     {
+      "month": "Sep '26",
+      "value": 44600
+     },
+     {
+      "month": "Okt '26",
+      "value": 45200
+     }
+    ],
+    "chartData2": [
+     {
+      "month": "Okt '25",
+      "value": 280
+     },
+     {
+      "month": "Nov '25",
+      "value": 281.5
+     },
+     {
+      "month": "Dec '25",
+      "value": 283
+     },
+     {
+      "month": "Jan '26",
+      "value": 284.5
+     },
+     {
+      "month": "Feb '26",
+      "value": 286
+     },
+     {
+      "month": "Mrt '26",
+      "value": 287.5
+     },
+     {
+      "month": "Apr '26",
+      "value": 289
+     },
+     {
+      "month": "Mei '26",
+      "value": 290.5
+     },
+     {
+      "month": "Jun '26",
+      "value": 292
+     },
+     {
+      "month": "Jul '26",
+      "value": 293.5
+     },
+     {
+      "month": "Aug '26",
+      "value": 295
+     },
+     {
+      "month": "Sep '26",
+      "value": 296.5
+     },
+     {
+      "month": "Okt '26",
+      "value": 298
+     }
+    ],
+    "chartLabel": "Omzet",
+    "chartLabel2": "ROAS (%)",
+    "chartType": "bar",
+    "chartType2": "line"
+   }
+  ],
+  "actionSection": {
+   "heading": "Drie acties voor november",
+   "body": "1. Budget Duitsland: verhoog met 10%.\n2. Zoektermen: sluit irrelevante termen uit.\n3. Landingspagina: test een kortere variant."
+  },
+  "planningSection": {
+   "heading": "Vooruitblik",
+   "body": "In november richten we ons op de feestdagen in beide markten."
+  },
+  "summaryHeadline": "Groei in beide markten, met gelijke ROAS",
+  "summarySubtitle": "Synthetische proef voor de landenpagina's",
+  "countrySections": [
+   {
+    "countryCode": "NL",
+    "countryName": "Nederland",
+    "kpiCards": [
+     {
+      "label": "Conversies",
+      "current": 120,
+      "previous": 110,
+      "changePct": 9.1,
+      "yoyChangePct": null,
+      "format": "number"
+     },
+     {
+      "label": "Omzet",
+      "current": 18000,
+      "previous": 16500,
+      "changePct": 9.1,
+      "yoyChangePct": null,
+      "format": "currency"
+     },
+     {
+      "label": "Kosten",
+      "current": 6000,
+      "previous": 5800,
+      "changePct": 3.4,
+      "yoyChangePct": null,
+      "format": "currency"
+     },
+     {
+      "label": "ROAS",
+      "current": 300,
+      "previous": 284.48,
+      "changePct": 5.5,
+      "yoyChangePct": null,
+      "format": "percent"
+     },
+     {
+      "label": "CPA",
+      "current": 50,
+      "previous": 52.73,
+      "changePct": -5.2,
+      "yoyChangePct": null,
+      "format": "currency"
+     }
+    ],
+    "metricSections": [
+     {
+      "id": "NL_impressies",
+      "label": "Nederland | Impressies",
+      "heading": "Bereik in Nederland groeit gestaag",
+      "body": "Meer vertoningen in Nederland door bredere zoektermen.",
+      "bullets": [
+       "Impressies: 90000 → 98000",
+       "Klikken: 2400 → 2610"
+      ],
+      "chartData": [
+       {
+        "month": "Okt '25",
+        "value": 80000
+       },
+       {
+        "month": "Nov '25",
+        "value": 81500
+       },
+       {
+        "month": "Dec '25",
+        "value": 83000
+       },
+       {
+        "month": "Jan '26",
+        "value": 84500
+       },
+       {
+        "month": "Feb '26",
+        "value": 86000
+       },
+       {
+        "month": "Mrt '26",
+        "value": 87500
+       },
+       {
+        "month": "Apr '26",
+        "value": 89000
+       },
+       {
+        "month": "Mei '26",
+        "value": 90500
+       },
+       {
+        "month": "Jun '26",
+        "value": 92000
+       },
+       {
+        "month": "Jul '26",
+        "value": 93500
+       },
+       {
+        "month": "Aug '26",
+        "value": 95000
+       },
+       {
+        "month": "Sep '26",
+        "value": 96500
+       },
+       {
+        "month": "Okt '26",
+        "value": 98000
+       }
+      ],
+      "chartData2": [
+       {
+        "month": "Okt '25",
+        "value": 2.4
+       },
+       {
+        "month": "Nov '25",
+        "value": 2.42
+       },
+       {
+        "month": "Dec '25",
+        "value": 2.44
+       },
+       {
+        "month": "Jan '26",
+        "value": 2.46
+       },
+       {
+        "month": "Feb '26",
+        "value": 2.48
+       },
+       {
+        "month": "Mrt '26",
+        "value": 2.5
+       },
+       {
+        "month": "Apr '26",
+        "value": 2.52
+       },
+       {
+        "month": "Mei '26",
+        "value": 2.54
+       },
+       {
+        "month": "Jun '26",
+        "value": 2.56
+       },
+       {
+        "month": "Jul '26",
+        "value": 2.58
+       },
+       {
+        "month": "Aug '26",
+        "value": 2.6
+       },
+       {
+        "month": "Sep '26",
+        "value": 2.62
+       },
+       {
+        "month": "Okt '26",
+        "value": 2.64
+       }
+      ],
+      "chartLabel": "Impressies (Nederland)",
+      "chartLabel2": "CTR (Nederland)",
+      "chartType": "bar",
+      "chartType2": "line"
+     },
+     {
+      "id": "NL_cpc",
+      "label": "Nederland | CPC",
+      "heading": "CPC in Nederland stabiel",
+      "body": "De gemiddelde klikprijs bleef gelijk.",
+      "bullets": [
+       "Kosten: €5800,00 → €6000,00"
+      ],
+      "chartData": [
+       {
+        "month": "Okt '25",
+        "value": 2.1
+       },
+       {
+        "month": "Nov '25",
+        "value": 2.11
+       },
+       {
+        "month": "Dec '25",
+        "value": 2.12
+       },
+       {
+        "month": "Jan '26",
+        "value": 2.13
+       },
+       {
+        "month": "Feb '26",
+        "value": 2.14
+       },
+       {
+        "month": "Mrt '26",
+        "value": 2.15
+       },
+       {
+        "month": "Apr '26",
+        "value": 2.16
+       },
+       {
+        "month": "Mei '26",
+        "value": 2.17
+       },
+       {
+        "month": "Jun '26",
+        "value": 2.18
+       },
+       {
+        "month": "Jul '26",
+        "value": 2.19
+       },
+       {
+        "month": "Aug '26",
+        "value": 2.2
+       },
+       {
+        "month": "Sep '26",
+        "value": 2.21
+       },
+       {
+        "month": "Okt '26",
+        "value": 2.22
+       }
+      ],
+      "chartLabel": "CPC (Nederland)",
+      "chartType": "line"
+     },
+     {
+      "id": "NL_conversies",
+      "label": "Nederland | Conversies",
+      "heading": "Conversies in Nederland stijgen naar 120",
+      "body": "Betere landingspagina's tillen de ratio.",
+      "bullets": [
+       "Conversies: 110 → 120"
+      ],
+      "chartData": [
+       {
+        "month": "Okt '25",
+        "value": 90
+       },
+       {
+        "month": "Nov '25",
+        "value": 92
+       },
+       {
+        "month": "Dec '25",
+        "value": 94
+       },
+       {
+        "month": "Jan '26",
+        "value": 96
+       },
+       {
+        "month": "Feb '26",
+        "value": 98
+       },
+       {
+        "month": "Mrt '26",
+        "value": 100
+       },
+       {
+        "month": "Apr '26",
+        "value": 102
+       },
+       {
+        "month": "Mei '26",
+        "value": 104
+       },
+       {
+        "month": "Jun '26",
+        "value": 106
+       },
+       {
+        "month": "Jul '26",
+        "value": 108
+       },
+       {
+        "month": "Aug '26",
+        "value": 110
+       },
+       {
+        "month": "Sep '26",
+        "value": 112
+       },
+       {
+        "month": "Okt '26",
+        "value": 114
+       }
+      ],
+      "chartData2": [
+       {
+        "month": "Okt '25",
+        "value": 4.5
+       },
+       {
+        "month": "Nov '25",
+        "value": 4.55
+       },
+       {
+        "month": "Dec '25",
+        "value": 4.6
+       },
+       {
+        "month": "Jan '26",
+        "value": 4.65
+       },
+       {
+        "month": "Feb '26",
+        "value": 4.7
+       },
+       {
+        "month": "Mrt '26",
+        "value": 4.75
+       },
+       {
+        "month": "Apr '26",
+        "value": 4.8
+       },
+       {
+        "month": "Mei '26",
+        "value": 4.85
+       },
+       {
+        "month": "Jun '26",
+        "value": 4.9
+       },
+       {
+        "month": "Jul '26",
+        "value": 4.95
+       },
+       {
+        "month": "Aug '26",
+        "value": 5
+       },
+       {
+        "month": "Sep '26",
+        "value": 5.05
+       },
+       {
+        "month": "Okt '26",
+        "value": 5.1
+       }
+      ],
+      "chartLabel": "Conversies (Nederland)",
+      "chartLabel2": "Conversieratio (Nederland)",
+      "chartType": "bar",
+      "chartType2": "line"
+     },
+     {
+      "id": "NL_omzet",
+      "label": "Nederland | Omzet & ROAS",
+      "heading": "Omzet in Nederland groeit mee",
+      "body": "De omzet volgt de conversies.",
+      "bullets": [
+       "Omzet: €16500,00 → €18000,00",
+       "ROAS: 284% → 300%"
+      ],
+      "chartData": [
+       {
+        "month": "Okt '25",
+        "value": 15000
+       },
+       {
+        "month": "Nov '25",
+        "value": 15250
+       },
+       {
+        "month": "Dec '25",
+        "value": 15500
+       },
+       {
+        "month": "Jan '26",
+        "value": 15750
+       },
+       {
+        "month": "Feb '26",
+        "value": 16000
+       },
+       {
+        "month": "Mrt '26",
+        "value": 16250
+       },
+       {
+        "month": "Apr '26",
+        "value": 16500
+       },
+       {
+        "month": "Mei '26",
+        "value": 16750
+       },
+       {
+        "month": "Jun '26",
+        "value": 17000
+       },
+       {
+        "month": "Jul '26",
+        "value": 17250
+       },
+       {
+        "month": "Aug '26",
+        "value": 17500
+       },
+       {
+        "month": "Sep '26",
+        "value": 17750
+       },
+       {
+        "month": "Okt '26",
+        "value": 18000
+       }
+      ],
+      "chartData2": [
+       {
+        "month": "Okt '25",
+        "value": 270
+       },
+       {
+        "month": "Nov '25",
+        "value": 272.5
+       },
+       {
+        "month": "Dec '25",
+        "value": 275
+       },
+       {
+        "month": "Jan '26",
+        "value": 277.5
+       },
+       {
+        "month": "Feb '26",
+        "value": 280
+       },
+       {
+        "month": "Mrt '26",
+        "value": 282.5
+       },
+       {
+        "month": "Apr '26",
+        "value": 285
+       },
+       {
+        "month": "Mei '26",
+        "value": 287.5
+       },
+       {
+        "month": "Jun '26",
+        "value": 290
+       },
+       {
+        "month": "Jul '26",
+        "value": 292.5
+       },
+       {
+        "month": "Aug '26",
+        "value": 295
+       },
+       {
+        "month": "Sep '26",
+        "value": 297.5
+       },
+       {
+        "month": "Okt '26",
+        "value": 300
+       }
+      ],
+      "chartLabel": "Omzet (Nederland)",
+      "chartLabel2": "ROAS (Nederland)",
+      "chartType": "bar",
+      "chartType2": "line"
+     }
+    ]
+   },
+   {
+    "countryCode": "DE",
+    "countryName": "Duitsland",
+    "kpiCards": [
+     {
+      "label": "Conversies",
+      "current": 240,
+      "previous": 220,
+      "changePct": 9.1,
+      "yoyChangePct": null,
+      "format": "number"
+     },
+     {
+      "label": "Omzet",
+      "current": 36000,
+      "previous": 33000,
+      "changePct": 9.1,
+      "yoyChangePct": null,
+      "format": "currency"
+     },
+     {
+      "label": "Kosten",
+      "current": 12000,
+      "previous": 11600,
+      "changePct": 3.4,
+      "yoyChangePct": null,
+      "format": "currency"
+     },
+     {
+      "label": "ROAS",
+      "current": 300,
+      "previous": 284.48,
+      "changePct": 5.5,
+      "yoyChangePct": null,
+      "format": "percent"
+     },
+     {
+      "label": "CPA",
+      "current": 50,
+      "previous": 52.73,
+      "changePct": -5.2,
+      "yoyChangePct": null,
+      "format": "currency"
+     }
+    ],
+    "metricSections": [
+     {
+      "id": "DE_impressies",
+      "label": "Duitsland | Impressies",
+      "heading": "Bereik in Duitsland groeit gestaag",
+      "body": "Meer vertoningen in Duitsland door bredere zoektermen.",
+      "bullets": [
+       "Impressies: 180000 → 196000",
+       "Klikken: 4800 → 5220"
+      ],
+      "chartData": [
+       {
+        "month": "Okt '25",
+        "value": 160000
+       },
+       {
+        "month": "Nov '25",
+        "value": 163000
+       },
+       {
+        "month": "Dec '25",
+        "value": 166000
+       },
+       {
+        "month": "Jan '26",
+        "value": 169000
+       },
+       {
+        "month": "Feb '26",
+        "value": 172000
+       },
+       {
+        "month": "Mrt '26",
+        "value": 175000
+       },
+       {
+        "month": "Apr '26",
+        "value": 178000
+       },
+       {
+        "month": "Mei '26",
+        "value": 181000
+       },
+       {
+        "month": "Jun '26",
+        "value": 184000
+       },
+       {
+        "month": "Jul '26",
+        "value": 187000
+       },
+       {
+        "month": "Aug '26",
+        "value": 190000
+       },
+       {
+        "month": "Sep '26",
+        "value": 193000
+       },
+       {
+        "month": "Okt '26",
+        "value": 196000
+       }
+      ],
+      "chartData2": [
+       {
+        "month": "Okt '25",
+        "value": 2.4
+       },
+       {
+        "month": "Nov '25",
+        "value": 2.42
+       },
+       {
+        "month": "Dec '25",
+        "value": 2.44
+       },
+       {
+        "month": "Jan '26",
+        "value": 2.46
+       },
+       {
+        "month": "Feb '26",
+        "value": 2.48
+       },
+       {
+        "month": "Mrt '26",
+        "value": 2.5
+       },
+       {
+        "month": "Apr '26",
+        "value": 2.52
+       },
+       {
+        "month": "Mei '26",
+        "value": 2.54
+       },
+       {
+        "month": "Jun '26",
+        "value": 2.56
+       },
+       {
+        "month": "Jul '26",
+        "value": 2.58
+       },
+       {
+        "month": "Aug '26",
+        "value": 2.6
+       },
+       {
+        "month": "Sep '26",
+        "value": 2.62
+       },
+       {
+        "month": "Okt '26",
+        "value": 2.64
+       }
+      ],
+      "chartLabel": "Impressies (Duitsland)",
+      "chartLabel2": "CTR (Duitsland)",
+      "chartType": "bar",
+      "chartType2": "line"
+     },
+     {
+      "id": "DE_cpc",
+      "label": "Duitsland | CPC",
+      "heading": "CPC in Duitsland stabiel",
+      "body": "De gemiddelde klikprijs bleef gelijk.",
+      "bullets": [
+       "Kosten: €11600,00 → €12000,00"
+      ],
+      "chartData": [
+       {
+        "month": "Okt '25",
+        "value": 2.1
+       },
+       {
+        "month": "Nov '25",
+        "value": 2.11
+       },
+       {
+        "month": "Dec '25",
+        "value": 2.12
+       },
+       {
+        "month": "Jan '26",
+        "value": 2.13
+       },
+       {
+        "month": "Feb '26",
+        "value": 2.14
+       },
+       {
+        "month": "Mrt '26",
+        "value": 2.15
+       },
+       {
+        "month": "Apr '26",
+        "value": 2.16
+       },
+       {
+        "month": "Mei '26",
+        "value": 2.17
+       },
+       {
+        "month": "Jun '26",
+        "value": 2.18
+       },
+       {
+        "month": "Jul '26",
+        "value": 2.19
+       },
+       {
+        "month": "Aug '26",
+        "value": 2.2
+       },
+       {
+        "month": "Sep '26",
+        "value": 2.21
+       },
+       {
+        "month": "Okt '26",
+        "value": 2.22
+       }
+      ],
+      "chartLabel": "CPC (Duitsland)",
+      "chartType": "line"
+     },
+     {
+      "id": "DE_conversies",
+      "label": "Duitsland | Conversies",
+      "heading": "Conversies in Duitsland stijgen naar 240",
+      "body": "Betere landingspagina's tillen de ratio.",
+      "bullets": [
+       "Conversies: 220 → 240"
+      ],
+      "chartData": [
+       {
+        "month": "Okt '25",
+        "value": 180
+       },
+       {
+        "month": "Nov '25",
+        "value": 184
+       },
+       {
+        "month": "Dec '25",
+        "value": 188
+       },
+       {
+        "month": "Jan '26",
+        "value": 192
+       },
+       {
+        "month": "Feb '26",
+        "value": 196
+       },
+       {
+        "month": "Mrt '26",
+        "value": 200
+       },
+       {
+        "month": "Apr '26",
+        "value": 204
+       },
+       {
+        "month": "Mei '26",
+        "value": 208
+       },
+       {
+        "month": "Jun '26",
+        "value": 212
+       },
+       {
+        "month": "Jul '26",
+        "value": 216
+       },
+       {
+        "month": "Aug '26",
+        "value": 220
+       },
+       {
+        "month": "Sep '26",
+        "value": 224
+       },
+       {
+        "month": "Okt '26",
+        "value": 228
+       }
+      ],
+      "chartData2": [
+       {
+        "month": "Okt '25",
+        "value": 4.5
+       },
+       {
+        "month": "Nov '25",
+        "value": 4.55
+       },
+       {
+        "month": "Dec '25",
+        "value": 4.6
+       },
+       {
+        "month": "Jan '26",
+        "value": 4.65
+       },
+       {
+        "month": "Feb '26",
+        "value": 4.7
+       },
+       {
+        "month": "Mrt '26",
+        "value": 4.75
+       },
+       {
+        "month": "Apr '26",
+        "value": 4.8
+       },
+       {
+        "month": "Mei '26",
+        "value": 4.85
+       },
+       {
+        "month": "Jun '26",
+        "value": 4.9
+       },
+       {
+        "month": "Jul '26",
+        "value": 4.95
+       },
+       {
+        "month": "Aug '26",
+        "value": 5
+       },
+       {
+        "month": "Sep '26",
+        "value": 5.05
+       },
+       {
+        "month": "Okt '26",
+        "value": 5.1
+       }
+      ],
+      "chartLabel": "Conversies (Duitsland)",
+      "chartLabel2": "Conversieratio (Duitsland)",
+      "chartType": "bar",
+      "chartType2": "line"
+     },
+     {
+      "id": "DE_omzet",
+      "label": "Duitsland | Omzet & ROAS",
+      "heading": "Omzet in Duitsland groeit mee",
+      "body": "De omzet volgt de conversies.",
+      "bullets": [
+       "Omzet: €33000,00 → €36000,00",
+       "ROAS: 284% → 300%"
+      ],
+      "chartData": [
+       {
+        "month": "Okt '25",
+        "value": 30000
+       },
+       {
+        "month": "Nov '25",
+        "value": 30500
+       },
+       {
+        "month": "Dec '25",
+        "value": 31000
+       },
+       {
+        "month": "Jan '26",
+        "value": 31500
+       },
+       {
+        "month": "Feb '26",
+        "value": 32000
+       },
+       {
+        "month": "Mrt '26",
+        "value": 32500
+       },
+       {
+        "month": "Apr '26",
+        "value": 33000
+       },
+       {
+        "month": "Mei '26",
+        "value": 33500
+       },
+       {
+        "month": "Jun '26",
+        "value": 34000
+       },
+       {
+        "month": "Jul '26",
+        "value": 34500
+       },
+       {
+        "month": "Aug '26",
+        "value": 35000
+       },
+       {
+        "month": "Sep '26",
+        "value": 35500
+       },
+       {
+        "month": "Okt '26",
+        "value": 36000
+       }
+      ],
+      "chartData2": [
+       {
+        "month": "Okt '25",
+        "value": 270
+       },
+       {
+        "month": "Nov '25",
+        "value": 272.5
+       },
+       {
+        "month": "Dec '25",
+        "value": 275
+       },
+       {
+        "month": "Jan '26",
+        "value": 277.5
+       },
+       {
+        "month": "Feb '26",
+        "value": 280
+       },
+       {
+        "month": "Mrt '26",
+        "value": 282.5
+       },
+       {
+        "month": "Apr '26",
+        "value": 285
+       },
+       {
+        "month": "Mei '26",
+        "value": 287.5
+       },
+       {
+        "month": "Jun '26",
+        "value": 290
+       },
+       {
+        "month": "Jul '26",
+        "value": 292.5
+       },
+       {
+        "month": "Aug '26",
+        "value": 295
+       },
+       {
+        "month": "Sep '26",
+        "value": 297.5
+       },
+       {
+        "month": "Okt '26",
+        "value": 300
+       }
+      ],
+      "chartLabel": "Omzet (Duitsland)",
+      "chartLabel2": "ROAS (Duitsland)",
+      "chartType": "bar",
+      "chartType2": "line"
+     }
+    ]
+   }
+  ]
+ }
+}

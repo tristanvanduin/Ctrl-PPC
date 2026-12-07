@@ -43,6 +43,24 @@ const getal = (v: unknown): number => {
   return Number.isFinite(n) ? n : 0;
 };
 
+/**
+ * Omzet, kosten en het LinkedIn-signaal per klant, over de rijen die de aanroeper gaf (het venster
+ * zit in zijn query). Gedeeld door de bulklijst en de kanaaltaal van het klantrapport
+ * (lib/client-reports/rapport-indeling.ts): één optelling.
+ */
+export function somPerKlant(maanden: readonly MaandRij[]): Map<string, { omzet: number; kosten: number; linkedin: boolean }> {
+  const som = new Map<string, { omzet: number; kosten: number; linkedin: boolean }>();
+  for (const r of maanden) {
+    const s = som.get(r.client_id) ?? { omzet: 0, kosten: 0, linkedin: false };
+    s.omzet += getal(r.conversion_value);
+    s.kosten += getal(r.spend);
+    // Dezelfde definitie als linkedinUitgavenTwaalfMaanden op het Overzicht; het venster zit hier in de query.
+    if (r.channel === "linkedin_ads" && getal(r.spend) > 0) s.linkedin = true;
+    som.set(r.client_id, s);
+  }
+  return som;
+}
+
 /** Zuiver: de rijen naar een voorstel per klant, in de volgorde van `klanten`. */
 export function bouwVoorstelRijen(b: {
   klanten: readonly KlantBron[];
@@ -51,15 +69,7 @@ export function bouwVoorstelRijen(b: {
   keuzes: ReadonlyMap<string, SjabloonId>;
   vandaag: string;
 }): VoorstelRij[] {
-  const som = new Map<string, { omzet: number; kosten: number; linkedin: boolean }>();
-  for (const r of b.maanden) {
-    const s = som.get(r.client_id) ?? { omzet: 0, kosten: 0, linkedin: false };
-    s.omzet += getal(r.conversion_value);
-    s.kosten += getal(r.spend);
-    // Dezelfde definitie als linkedinUitgavenTwaalfMaanden op het Overzicht; het venster zit hier in de query.
-    if (r.channel === "linkedin_ads" && getal(r.spend) > 0) s.linkedin = true;
-    som.set(r.client_id, s);
-  }
+  const som = somPerKlant(b.maanden);
   return b.klanten.map((k) => {
     const s = som.get(k.clientId);
     const inst = b.instellingen.get(k.clientId) ?? null;
