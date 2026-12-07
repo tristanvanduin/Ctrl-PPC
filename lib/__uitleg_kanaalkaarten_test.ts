@@ -92,6 +92,11 @@ console.log("bewust zichtbaar gebleven");
     ["components/dashboard/creative-performance.tsx", 'subtitle="top op kosten, laatste 6 maanden"'],
     ["components/dashboard/channel-gap-card.tsx", "mediane CPA"],
     ["components/dashboard/geo-channel-matrix.tsx", "Nog geen land×kanaal-data."],
+    // Het referentiecijfer van de kleurschaal is een cijfer: bij de legenda, niet in de bubbel.
+    ["components/dashboard/geo-channel-matrix.tsx", "{metric.fmt(reference)}"],
+    // De wachttijd is status bij een lopende actie; start- en analysestaat noemen dezelfde bandbreedte.
+    ["components/dashboard/search-term-analysis-tab.tsx", "Dit duurt ca. 30-120 seconden"],
+    ["components/dashboard/search-term-analysis-tab.tsx", "Duurt ca. 30-120 seconden"],
     ["components/dashboard/geo-empty-state.tsx", "data-venster-uitleg>{voorbehoudUitleg}</p>"],
     ["components/dashboard/geo-map-card.tsx", "data-venster-uitleg>{toevoegingUitleg}</p>"],
   ];
@@ -99,6 +104,14 @@ console.log("bewust zichtbaar gebleven");
     const bron = lees(bestand);
     check(`${bestand}: "${t}" staat nog op het scherm`, bron.includes(t) && !uitlegBlokken(bron).some((b) => b.includes(plat(t))));
   }
+}
+
+{
+  const bron = lees("components/dashboard/search-term-analysis-tab.tsx");
+  check("zoektermanalyse: geen afwijkende wachttijd meer (30-60 s)", !/30-60 seconden/.test(bron));
+  const matrix = lees("components/dashboard/geo-channel-matrix.tsx");
+  check("land x kanaal: het referentiecijfer staat niet in de uitleg-bubbel",
+    !uitlegBlokken(matrix).some((b) => b.includes("metric.fmt(reference)")));
 }
 
 console.log(`\n${passed} geslaagd, ${failed} mislukt`);

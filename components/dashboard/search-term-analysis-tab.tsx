@@ -194,7 +194,7 @@ export function SearchTermAnalysisTab({ clientId }: Props) {
           Start Analyse
         </button>
         <p className="text-micro text-muted-foreground mt-2">
-          Duurt ca. 30-60 seconden
+          Duurt ca. 30-120 seconden, afhankelijk van het aantal termen
         </p>
       </div>
     );
@@ -208,8 +208,12 @@ export function SearchTermAnalysisTab({ clientId }: Props) {
         <p className="text-sm font-medium text-brand-gray mb-1 inline-flex items-center gap-1.5">
           Zoektermen analyseren...
           <Uitleg label="Uitleg bij de zoektermanalyse">
-            AI beoordeelt alle zoektermen met clicks op relevantie. Dit duurt ca. 30-120 seconden afhankelijk van het aantal termen.
+            AI beoordeelt alle zoektermen met clicks op relevantie.
           </Uitleg>
+        </p>
+        {/* De wachttijd is status bij een lopende actie: zichtbaar, niet achter de i. */}
+        <p className="text-micro text-muted-foreground">
+          Dit duurt ca. 30-120 seconden, afhankelijk van het aantal termen
         </p>
       </div>
     );

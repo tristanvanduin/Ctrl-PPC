@@ -166,7 +166,7 @@ export function GeoChannelMatrix({ clientId }: { clientId: string }) {
       {...panelProps}
       naadloos
       uitleg={<>
-        Kleur toont {metric.label} ten opzichte van het account ({metric.fmt(reference)}).
+        Kleur toont {metric.label} ten opzichte van het account (het getal naast de legenda).
         Blauw is beter dan gemiddeld, rood slechter. Een streepje betekent dat dat kanaal in die
         markt niet draait; &ldquo;0 conv.&rdquo; betekent dat er wél budget in ging en er niets uitkwam.
         {hasUnsplit && " De PMax-kolom is bewust ongekleurd: daar is het budget per land bekend, maar de kanaalverdeling niet gemeten."}
@@ -269,15 +269,20 @@ export function GeoChannelMatrix({ clientId }: { clientId: string }) {
           </TotaalRij>
       </Tabel>
 
-      {/* Legenda: bij een kleurschaal is de schaal zelf de legenda. */}
-      <div className="flex items-center gap-2 text-micro text-muted-foreground">
+      {/* Legenda: bij een kleurschaal is de schaal zelf de legenda. Het referentiecijfer van het
+          account staat erbij en niet achter de i: zonder dat getal is "beter of slechter dan wat?"
+          niet af te lezen, en cijfers blijven op het scherm. */}
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-micro text-muted-foreground">
         <span>Beter</span>
         <span className="flex h-2 rounded-sm overflow-hidden" aria-hidden>
           {[-1, -0.66, -0.33, 0, 0.33, 0.66, 1].map((t) => (
             <span key={t} className="w-6" style={{ backgroundColor: divergingColor(t) }} />
           ))}
         </span>
-        <span>Slechter</span>
+        <span>
+          Slechter dan account-{metric.label}{" "}
+          <span className="tabular-nums font-medium text-foreground">{metric.fmt(reference)}</span>
+        </span>
       </div>
 
       {deviations.length > 0 && (
