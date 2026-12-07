@@ -2,7 +2,7 @@
 // geprojecteerde tabellen, en een fout is een fout.
 // Draaien: npx tsx lib/demo/__projectie_opruimen_test.ts
 
-import { wisDemoProjectie, isDemoKlantId, GEPROJECTEERDE_TABELLEN } from "./projectie-opruimen";
+import { wisDemoProjectie, isDemoKlantId, isToetsKlantId, GEPROJECTEERDE_TABELLEN } from "./projectie-opruimen";
 import { FakeSupabase } from "../decision/__fake_supabase";
 
 let passed = 0, failed = 0;
@@ -17,6 +17,11 @@ async function main() {
   check("demo-gra is demo", isDemoKlantId("demo-gra"));
   check("gads-123 is geen demo", !isDemoKlantId("gads-1426896617"));
   check("een id dat 'demo' alleen bevat is geen demo", !isDemoKlantId("gads-demo-1") && !isDemoKlantId("demogreentech") && !isDemoKlantId("demo-"));
+
+  console.log("isToetsKlantId");
+  check("toets-01 is een toets-account", isToetsKlantId("toets-01"));
+  check("toets-1, toets-001, toets-01x en gads-toets-01 niet", ["toets-1", "toets-001", "toets-01x", "gads-toets-01", "toets-"].every((x) => !isToetsKlantId(x)));
+  check("een toets-account is geen demo", !isDemoKlantId("toets-01"));
 
   console.log("wisDemoProjectie");
   const sb = new FakeSupabase();
@@ -36,6 +41,12 @@ async function main() {
   try { await wisDemoProjectie(sb as never, "gads-1"); } catch (e) { weigering = e; }
   check("weigert een echte klant, voordat er iets gelezen wordt", weigering instanceof Error && String((weigering as Error).message).includes("weigert"));
   check("de echte klant staat er nog", (sb.tables["fact_core"] ?? []).some((r) => r.account_id === "acc-echt"));
+
+  const sbToets = new FakeSupabase();
+  sbToets.seed("accounts", [{ id: "acc-toets", client_id: "toets-03" }, { id: "acc-echt", client_id: "gads-1" }]);
+  sbToets.seed("fact_core", [{ account_id: "acc-toets" }, { account_id: "acc-echt" }]);
+  await wisDemoProjectie(sbToets as never, "toets-03");
+  check("een toets-account mag zijn projectie wissen; de echte klant blijft", (sbToets.tables["fact_core"] ?? []).length === 1 && sbToets.tables["fact_core"][0].account_id === "acc-echt", JSON.stringify(sbToets.tables["fact_core"]));
 
   const leeg = await wisDemoProjectie(new FakeSupabase() as never, "demo-onbekend");
   check("demo-klant zonder account: niets te doen, geen fout", leeg.accountIds.length === 0 && leeg.tabellen.length === 0);

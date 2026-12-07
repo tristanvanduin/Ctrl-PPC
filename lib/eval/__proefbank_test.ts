@@ -385,6 +385,13 @@ async function main() {
     ]);
     check("herstel valt eruit, een oude set (vóór versie 2) en een set met dubbele stap worden afgewezen",
       g.fixtures.length === 1 && g.fixtures[0].fixtureSet === "a" && g.afgewezen.length === 2, JSON.stringify(g.afgewezen));
+    const toets = kiesFixtures([
+      { fixture_set: "toets-04:job-1", step: 1, payload: p },
+      { fixture_set: "vrije-naam", step: 1, payload: { ...p, clientId: "toets-09" } },
+    ]);
+    check("een set van de toetsset (op naam of op klant) speelt de proefbank nooit af",
+      toets.fixtures.length === 0 && toets.afgewezen.length === 2 && toets.afgewezen.every((a) => a.includes("toetsset")), JSON.stringify(toets.afgewezen));
+    check("vastleggen voor een toets-account: geweigerd", !vastlegVerzoek({ cadans: "weekly", kanaal: "google_ads", klant: "toets-01", basisUrl: "http://localhost:3190", geheim: "g", nu: new Date("2026-12-04T10:00:00Z"), bevestigd: true }).ok);
     let fout = "";
     try { leesKandidaatArg("zwaar=proef/model-a", "safety_retention"); } catch (e) { fout = String(e); }
     check("een ad-hockandidaat zonder redeneerinstelling wordt geweigerd", fout.includes("verwacht"));

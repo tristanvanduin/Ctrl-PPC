@@ -37,7 +37,7 @@ import type { StepDataAvailability } from "@/lib/analysis/data-availability";
 import type { Finding } from "@/lib/schema/analysis-schema";
 import type { WeekFeitenSet } from "@/lib/analysis/advies-cijferpoort";
 import { isDemoClientId } from "@/lib/demo/demo-mode";
-import { isDemoKlantId } from "@/lib/demo/projectie-opruimen";
+import { isDemoKlantId, isToetsKlantId } from "@/lib/demo/projectie-opruimen";
 
 export const FIXTURE_VERSIE = 2 as const;
 
@@ -106,8 +106,15 @@ export interface Vastlegging {
 
 // ── Alleen demo-klanten ─────────────────────────────────────────────────────
 
-/** GreenTech, de geo-klonen en elk id dat met "demo-" begint. */
+/**
+ * GreenTech, de geo-klonen en elk id dat met "demo-" begint. NOOIT een account van de toetsset
+ * (toets-NN): wat vastgelegd is, belandt in de proefbank, en daarmee in het afstemmen van prompts en
+ * modellen. De toetsset meet de weekanalyse op cases die daar nooit aan hebben meegewerkt; een
+ * vastgelegde toets-run zou dat ongedaan maken (lib/eval/toetsset-google-week-data.ts). Vandaag sluit
+ * de "demo-"-eis hem al uit; de expliciete weigering houdt dat zo als die eis ooit verruimd wordt.
+ */
 export function magVastleggen(clientId: string): boolean {
+  if (isToetsKlantId(clientId)) return false;
   return isDemoClientId(clientId) || isDemoKlantId(clientId);
 }
 

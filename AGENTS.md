@@ -291,6 +291,46 @@ je een nieuwe vindt. Een verse run legt zijn prompts vast in `eval_fixtures`; `/
 ze af tegen een ander model en zet voor een fixture-set van demo-greentech de scenarioscore in de
 scorekaart.
 
+### De toetsset van de Google-weekanalyse
+
+Naast de evaluatieset staat een TOETSSET: veertien gesimuleerde Google-accounts (`toets-01` t/m
+`toets-14`, eigen bureau **Toetsset**, licentie growth) met dagdata per campagne over ruim dertien
+maanden, waarop vooraf is vastgelegd wat de weekanalyse moet vinden, wat terecht is, wat NIET mag, en
+waar "niets adviseren" of "eerst controleren" de juiste uitkomst is. De verwachtingen in gewone taal
+staan in `docs/toetsset-google-week.md` (eerst door de eigenaar goed te keuren), de data in
+`lib/eval/toetsset-google-week-data.ts`, de scorer in `lib/eval/toetsset-google-week.ts`.
+
+**De toetsset dient nooit om prompts af te stemmen.** De evaluatieset stuurt prompts bij; de toetsset
+meet daarna of het in het echt beter werd. Wie een prompt bijstelt tot de toetsset groen wordt, heeft
+geen toetsset meer. Daarom is hij overal uitgesloten: `capture_fixtures` weigert een toets-account
+(`magVastleggen`), de proefbank en `/api/eval/replay` spelen geen set van een toets-account af,
+`score-evaluatieset.mjs` weigert `--klant toets-*`, en de scorer leent geen regels van
+`demo-scenarios.ts`. Uit de lijsten van echte bureaus blijft hij vanzelf: eigen bureau, geen klantnummer
+(de sync slaat hem over), `sops_enabled` uit, en de seed raakt `app_settings.api_clients` niet.
+
+```
+tsx --tsconfig ./tsconfig.json scripts/toets/seed-toetsset.ts --check          # signalen in de data, geen database
+tsx --tsconfig ./tsconfig.json scripts/toets/seed-toetsset.ts --droog          # wat er zou gebeuren, alleen lezen
+tsx --tsconfig ./tsconfig.json scripts/toets/seed-toetsset.ts --wis-analyses   # schrijven (alleen Toetsset en toets-*)
+node scripts/score-toetsset.mjs --uit-db --bewaar runs/r1                      # laatste weekly per toets-account
+node scripts/score-toetsset.mjs --runs runs/r1,runs/r2,runs/r3                 # runs naast elkaar
+```
+
+De data is klokrelatief (tot gisteren): seed en draai op dezelfde MAANDAG (de seed weigert een andere
+dag: de route vergelijkt de laatste volle week, en alleen op maandag valt die tot en met gisteren), en
+seed opnieuw met `--wis-analyses` voor elke volgende run, anders leest de weekly zijn eigen open punten
+van de vorige run mee. De seed draait vóór het schrijven dezelfde signaalcontrole als `--check` en
+schrijft niets als een case zijn signaal niet heeft; er is geen vlag om dat te omzeilen. De scorer rapporteert per run en per case apart (gemist signaal, valse actie, cijferfout,
+terecht ingehouden, eerst controleren) en geeft met opzet geen totaal: een run die bij kapotte tracking
+budget laat verhogen is geen "93%". Een signaal dat de huidige route niet kan zien (geen dag- en geen
+vorig-jaarcijfers) staat er als onhaalbaar, niet als gemist. Een cijferfout is een bedrag of aantal
+buiten de week- en maandrijen en de vensters erover, of een percentage buiten de vergelijkingen die de
+route mogelijk maakt, getoetst tegen de metriek in dezelfde zin; ook dan is een verzonnen percentage
+nog ongeveer een op vier keer toevallig raak, dus "cijfer 0" is een ondergrens, geen bewijs. Een
+ontkende, afgeraden of beschreven ingreep telt niet als actie; de tegenvoorbeelden staan in
+`lib/eval/__toetsset_google_week_test.ts`, voeg er een toe als je een nieuwe vindt. Een wijziging aan de
+verwachtingen gaat eerst in het document, dan in de scorer, nooit andersom.
+
 ## Slagingspercentage van de analyses
 
 `scripts/check-analyse-slagingen.mjs` (ook `scripts/gates.sh analyses`) leest uit `generation_jobs`

@@ -18,8 +18,9 @@
 // meer dat geen bron heeft. Alle vijf de tabellen hebben `account_id ... on delete cascade` naar
 // accounts; wissen op account_id raakt dus precies dit ene account.
 //
-// HARDE GRENS: alleen voor client_id's die met "demo-" beginnen. Voor een echte klant zou dit de
-// historie wissen die de app toont, en zolang de Google-sync niet draait is die niet terug te halen.
+// HARDE GRENS: alleen voor client_id's die met "demo-" beginnen, en voor de gesimuleerde accounts
+// van de toetsset (precies "toets-NN", scripts/toets/seed-toetsset.ts). Voor een echte klant zou dit
+// de historie wissen die de app toont, en zolang de Google-sync niet draait is die niet terug te halen.
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 
@@ -27,6 +28,15 @@ export const GEPROJECTEERDE_TABELLEN = ["fact_core", "fact_dimension", "google_m
 
 export function isDemoKlantId(clientId: string): boolean {
   return /^demo-[a-z0-9-]+$/.test(clientId);
+}
+
+/**
+ * Een gesimuleerd account van de toetsset voor de Google-weekanalyse (lib/eval/toetsset-google-week-
+ * data.ts). Geen demo: hij mag NIET vastgelegd worden voor de proefbank (lib/eval/vastlegging.ts) en
+ * telt niet mee in de evaluatieset. Wel synthetisch, dus de seed mag zijn projectie wissen.
+ */
+export function isToetsKlantId(clientId: string): boolean {
+  return /^toets-\d{2}$/.test(clientId);
 }
 
 export interface OpruimVerslag {
@@ -41,8 +51,8 @@ export interface OpruimVerslag {
  * projecteert, maakt precies de weesrijen die dit moet voorkomen.
  */
 export async function wisDemoProjectie(db: SupabaseClient, clientId: string): Promise<OpruimVerslag> {
-  if (!isDemoKlantId(clientId)) {
-    throw new Error(`wisDemoProjectie weigert "${clientId}": alleen demo-klanten (client_id begint met "demo-")`);
+  if (!isDemoKlantId(clientId) && !isToetsKlantId(clientId)) {
+    throw new Error(`wisDemoProjectie weigert "${clientId}": alleen demo-klanten (client_id begint met "demo-") en toets-accounts (toets-NN)`);
   }
   const res = await db.from("accounts").select("id").eq("client_id", clientId);
   if (res.error) throw new Error(`accounts lezen voor ${clientId}: ${res.error.message}`);

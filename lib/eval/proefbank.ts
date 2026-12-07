@@ -85,6 +85,7 @@ import { parseSynthesisOutput, pasCijferpoortToe } from "@/lib/analysis/cross-ch
 import type { SopChannel } from "@/lib/analysis/sop-channel-config";
 import { scoorTegenScenarios, kanalenVanSopType, cadansVanSopType, type EvaluatieUitslag } from "./demo-scenarios";
 import { filterFixturesForReplay, runPaarsgewijs, type EvalFixtureRecord, type JudgeCallFn } from "./replay-core";
+import { isToetsKlantId } from "@/lib/demo/projectie-opruimen";
 import type { PaarOordeel } from "./judge-contract";
 import { isVolledigVastgelegd, type Controle, type VastgelegdeAanroep } from "./vastlegging";
 
@@ -117,6 +118,13 @@ export function kiesFixtures(rijen: Array<{ fixture_set: string; step: number; p
   }
   const fixtures: ProefFixture[] = [];
   for (const [set, rows] of perSet) {
+    // De toetsset (toets-NN) meet de weekanalyse op cases die nooit aan prompts of modelkeuze mogen
+    // meewerken; een set van zo'n account hoort hier niet te bestaan (vastleggen weigert hem), en als
+    // hij er toch is, speelt de proefbank hem niet af. Zie lib/eval/toetsset-google-week-data.ts.
+    if (isToetsKlantId(set.split(":")[0]) || rows.some((r) => isToetsKlantId(String((r.payload as { clientId?: unknown } | null)?.clientId ?? "")))) {
+      afgewezen.push(`${set}: een account van de toetsset; die dient nooit om prompts of modellen af te stemmen.`);
+      continue;
+    }
     const { fixtures: speelbaar, duplicateSteps } = filterFixturesForReplay(rows);
     if (duplicateSteps.length > 0) {
       afgewezen.push(`${set}: dubbele stap(pen) ${duplicateSteps.join(", ")}; leg een verse set vast.`);
