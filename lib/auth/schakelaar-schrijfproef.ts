@@ -24,6 +24,14 @@
  * Zo schrijft de INSERT-proef nooit iets, en blijft hij toch rood worden zodra er een permissieve
  * insert-policy bijkomt.
  *
+ * De INSERT op accounts en client_settings gebruikt een ECHTE klant van het eigen bureau (bij
+ * client_settings bij voorkeur een klant zonder rij), niet het merkteken (review 7 december 2026). Een
+ * policy die alleen invoegen op de eigen klanten toestaat (de vorm van de klantgrens), weigert een
+ * verzonnen client_id met 42501: de proef zei dan "geweigerd" terwijl een echte sessie voor een eigen
+ * klant zonder rij full_branding_enabled wel had kunnen invoegen. Een echte client_id schrijft ook
+ * niets: NOT NULL (23502) valt vóór de unieke index (23505), en RLS daar weer vóór. Ontbreekt zo'n
+ * klant, dan is dat deel NIET GEMETEN.
+ *
  * DELETE wordt NIET getoetst: een delete die doorkomt, gooit een echte rij weg (een creditafschrijving
  * weg = tegoed erbij), en PostgREST biedt op Supabase geen terugdraaibare transactie. Zonder
  * delete-policy filtert RLS elke delete tot nul rijen; migratie 120 trekt ook het DELETE-recht in.
@@ -68,8 +76,10 @@ const heeft = (rij: Rij, kolom: string): rij is Record<string, unknown> =>
 
 /**
  * De proeven voor één bureau. `merk` is het merkteken van de run (opruimen gaat daarop).
- * `bureauRij` heeft whitelabel_actief en licentie, `accRij` id en sops_enabled, `csRij` client_id en
- * full_branding_enabled; elk mag ontbreken (dan dat deel niet gemeten).
+ * `bureauRij` heeft whitelabel_actief en licentie, `accRij` id, client_id en sops_enabled, `csRij`
+ * client_id en full_branding_enabled; elk mag ontbreken (dan dat deel niet gemeten). `klantZonderRij`
+ * is een klant van het bureau zonder client_settings-rij (null als elke klant er een heeft: dan de
+ * klant van `csRij`).
  */
 export function maakSchakelaarProeven(inv: {
   bureauId: string;
@@ -77,6 +87,7 @@ export function maakSchakelaarProeven(inv: {
   bureauRij: Rij;
   accRij: Rij;
   csRij: Rij;
+  klantZonderRij?: string | null;
 }): { proeven: Schrijfproef[]; nietGemeten: string[] } {
   const { bureauId, merk, bureauRij, accRij, csRij } = inv;
   const proeven: Schrijfproef[] = [];
@@ -95,14 +106,23 @@ export function maakSchakelaarProeven(inv: {
     proeven.push({ naam: "client_settings.full_branding_enabled (update)", methode: "PATCH", pad: `client_settings?client_id=eq.${enc(String(csRij.client_id))}`, body: { full_branding_enabled: csRij.full_branding_enabled } });
   } else nietGemeten.push("client_settings.full_branding_enabled (update): geen client_settings-rij voor een klant van bureau A");
 
-  // INSERT: altijd, een bestaande rij is niet nodig. Elke body schendt een constraint.
+  // INSERT: een bestaande rij is niet nodig, wel een klant van het bureau voor accounts en
+  // client_settings. Elke body schendt een constraint.
   proeven.push(
     { naam: "agencies met whitelabel_actief en licentie (insert)", methode: "POST", pad: "agencies",
       body: { slug: merk, name: merk, whitelabel_actief: null, licentie: null }, verraadCode: NOT_NULL },
-    { naam: "accounts met sops_enabled (insert)", methode: "POST", pad: "accounts",
-      body: { agency_id: bureauId, client_id: merk, name: merk, sops_enabled: null }, verraadCode: NOT_NULL },
-    { naam: "client_settings met full_branding_enabled voor een klant zonder rij (insert)", methode: "POST", pad: "client_settings",
-      body: { client_id: merk, full_branding_enabled: null }, verraadCode: NOT_NULL },
+  );
+  if (heeft(accRij, "client_id")) {
+    proeven.push({ naam: "accounts met sops_enabled voor een eigen klant (insert)", methode: "POST", pad: "accounts",
+      body: { agency_id: bureauId, client_id: String(accRij.client_id), name: merk, sops_enabled: null }, verraadCode: NOT_NULL });
+  } else nietGemeten.push("accounts met sops_enabled (insert): bureau A heeft geen account met een client_id");
+  const csKlant = inv.klantZonderRij ?? (heeft(csRij, "client_id") ? String(csRij.client_id) : null);
+  if (csKlant) {
+    const zonderRij = inv.klantZonderRij != null;
+    proeven.push({ naam: `client_settings met full_branding_enabled voor een eigen klant ${zonderRij ? "zonder" : "met"} rij (insert)`, methode: "POST", pad: "client_settings",
+      body: { client_id: csKlant, full_branding_enabled: null }, verraadCode: NOT_NULL });
+  } else nietGemeten.push("client_settings met full_branding_enabled (insert): bureau A heeft geen klant");
+  proeven.push(
     { naam: "credit_ledger, een toekenning (insert)", methode: "POST", pad: "credit_ledger",
       body: { agency_id: bureauId, event: "grant", amount: 0, reason: merk }, verraadCode: CHECK },
   );

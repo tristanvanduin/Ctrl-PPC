@@ -262,11 +262,15 @@ try {
   {
     console.log("");
     const [bureauRij] = await sql(`select whitelabel_actief, licentie from agencies where id = '${A.id}'`);
-    const [accRij] = await sql(`select id, sops_enabled from accounts where agency_id = '${A.id}' order by id limit 1`);
+    const [accRij] = await sql(`select id, client_id, sops_enabled from accounts where agency_id = '${A.id}' and client_id is not null order by id limit 1`);
     const [csRij] = await sql(`select cs.client_id, cs.full_branding_enabled from client_settings cs
                                join accounts ac on ac.client_id = cs.client_id
                                where ac.agency_id = '${A.id}' order by cs.client_id limit 1`);
-    const { proeven, nietGemeten } = maakSchakelaarProeven({ bureauId: A.id, merk: MERK, bureauRij, accRij, csRij });
+    // Een klant van A zonder client_settings-rij: daar zou een doorgelaten insert full branding aanzetten.
+    const [zonderRij] = await sql(`select ac.client_id from accounts ac where ac.agency_id = '${A.id}' and ac.client_id is not null
+                                   and not exists (select 1 from client_settings cs where cs.client_id = ac.client_id)
+                                   order by ac.client_id limit 1`);
+    const { proeven, nietGemeten } = maakSchakelaarProeven({ bureauId: A.id, merk: MERK, bureauRij, accRij, csRij, klantZonderRij: zonderRij?.client_id ?? null });
     for (const proef of proeven) {
       const r = await fetch(`${url}/rest/v1/${proef.pad}`, {
         method: proef.methode,

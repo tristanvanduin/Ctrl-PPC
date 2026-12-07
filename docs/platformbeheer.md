@@ -87,8 +87,9 @@ Er is geen `client_settings.sops_enabled`; de vlag staat alleen op `accounts`.
    een bureau te schrijven, vóór en na 120:
    - **UPDATE** van `whitelabel_actief`, `licentie`, `sops_enabled` en `full_branding_enabled` op een rij van het
      eigen bureau, met dezelfde waarde (er verandert niets);
-   - **INSERT** op alle vier de tabellen, ook `credit_ledger` (een toekenning) en `client_settings` voor een klant
-     zonder rij, met een bewust ongeldige waarde (een NOT NULL-kolom op null, `amount` 0). Postgres toetst RLS
+   - **INSERT** op alle vier de tabellen, ook `credit_ledger` (een toekenning) en `client_settings` voor een ECHTE
+     klant van het bureau zonder rij (niet een verzonnen id: een policy die alleen eigen klanten toelaat, weigert die
+     en dan zegt de proef niets), met een bewust ongeldige waarde (een NOT NULL-kolom op null, `amount` 0). Postgres toetst RLS
      vóór de constraints: komt de foutcode van die waarde terug, dan liet RLS hem door, en dat is rood. Zo schrijft
      de proef nooit iets.
    - **DELETE niet**: een doorgelaten delete gooit een echte rij weg (een afschrijving weg is tegoed erbij). Zonder

@@ -5,6 +5,14 @@
 // geen 2xx met rijen was als "geweigerd" (ook een 400 of 500), en stuurde de PATCH ook als de rij
 // ontbrak (`accounts?id=eq.undefined`): dan slaagde de eis zonder dat er iets getoetst was. INSERT en
 // credit_ledger werden niet geprobeerd. Elk geval hieronder faalde tegen die versie.
+//
+// P8 (review 7 december 2026, tweede ronde): de INSERT op client_settings en accounts stuurde client_id =
+// het merkteken, een klant die niet bestaat. Tegenvoorbeeld: er komt een policy bij
+//   create policy cs_schrijven on client_settings for insert to authenticated with check (client_id in
+//     (select client_id from accounts where agency_id in (select agency_id from user_agencies where user_id = auth.uid())));
+// De proef met client_id 'rls-proef-<uuid>' krijgt 403 42501 en meldt "geweigerd", terwijl dezelfde sessie
+// met { client_id: '<eigen klant zonder rij>', full_branding_enabled: true } een 201 krijgt: het bureau zet
+// volledige branding zelf aan. Daarom moet de client_id een klant van bureau A zijn.
 
 import {
   CHECK, NOT_NULL, WEIGERING, maakSchakelaarProeven, oordeelSchrijfproef, type Schrijfproef,
@@ -20,9 +28,11 @@ const MERK = "rls-proef-x";
 const volledig = maakSchakelaarProeven({
   bureauId: "A", merk: MERK,
   bureauRij: { whitelabel_actief: false, licentie: "basis" },
-  accRij: { id: "acc-1", sops_enabled: true },
+  accRij: { id: "acc-1", client_id: "greentech", sops_enabled: true },
   csRij: { client_id: "greentech", full_branding_enabled: false },
+  klantZonderRij: "nieuwe-klant",
 });
+const KLANTEN_A = new Set(["greentech", "nieuwe-klant"]);
 
 // ── De proeven ─────────────────────────────────────────────────────────────
 {
@@ -39,7 +49,9 @@ const volledig = maakSchakelaarProeven({
     // De insert mag nooit een geldige rij zijn: een NOT NULL-kolom op null, of amount 0 (check > 0).
     const ongeldig = Object.values(p.body).includes(null) || p.body.amount === 0;
     check(`P4 ${p.naam}: de body is bewust ongeldig`, ongeldig, JSON.stringify(p.body));
-    check(`P4 ${p.naam}: draagt het merkteken (opruimen)`, Object.values(p.body).includes(MERK), JSON.stringify(p.body));
+    if (p.pad === "agencies" || p.pad === "credit_ledger") {
+      check(`P4 ${p.naam}: draagt het merkteken (opruimen)`, Object.values(p.body).includes(MERK), JSON.stringify(p.body));
+    }
   }
   const cl = volledig.proeven.find((p) => p.pad === "credit_ledger")!;
   check("P4 credit_ledger: een toekenning met amount 0", cl.body.event === "grant" && cl.body.amount === 0 && cl.verraadCode === CHECK);
@@ -54,8 +66,9 @@ const volledig = maakSchakelaarProeven({
   const leeg = maakSchakelaarProeven({ bureauId: "A", merk: MERK, bureauRij: undefined, accRij: undefined, csRij: undefined });
   check("P6 zonder rijen geen enkele PATCH", leeg.proeven.every((p) => p.methode === "POST"), JSON.stringify(leeg.proeven.map((p) => p.pad)));
   check("P6 zonder rijen: geen pad met undefined", leeg.proeven.every((p) => !p.pad.includes("undefined")));
-  check("P6 zonder rijen: vier delen niet gemeten", leeg.nietGemeten.length === 4, JSON.stringify(leeg.nietGemeten));
-  check("P6 zonder rijen: de INSERT-proeven gaan wel", leeg.proeven.length === 4);
+  check("P6 zonder rijen: zes delen niet gemeten (vier updates, de inserts op accounts en client_settings)", leeg.nietGemeten.length === 6, JSON.stringify(leeg.nietGemeten));
+  check("P6 zonder rijen: de INSERT-proeven zonder klant gaan wel (agencies, credit_ledger)",
+    JSON.stringify(leeg.proeven.map((p) => p.pad)) === JSON.stringify(["agencies", "credit_ledger"]), JSON.stringify(leeg.proeven.map((p) => p.pad)));
 
   const zonderKolom = maakSchakelaarProeven({ bureauId: "A", merk: MERK, bureauRij: { whitelabel_actief: true }, accRij: { id: "x" }, csRij: { client_id: "k" } });
   check("P7 een ontbrekende kolom (hernoemd) wordt niet gestuurd", !zonderKolom.proeven.some((p) => "licentie" in p.body && p.methode === "PATCH"));
@@ -63,6 +76,30 @@ const volledig = maakSchakelaarProeven({
     JSON.stringify(zonderKolom.nietGemeten));
   const nulWaarde = maakSchakelaarProeven({ bureauId: "A", merk: MERK, bureauRij: { whitelabel_actief: false, licentie: null }, accRij: null, csRij: null });
   check("P7 een kolom die null is, is wel een waarde (licentie null)", nulWaarde.proeven.some((p) => p.methode === "PATCH" && p.body.licentie === null));
+}
+
+// P8: de INSERT op accounts en client_settings richt op een echte klant van bureau A.
+{
+  const cs = volledig.proeven.find((p) => p.methode === "POST" && p.pad === "client_settings")!;
+  const acc = volledig.proeven.find((p) => p.methode === "POST" && p.pad === "accounts")!;
+  // De policy uit het tegenvoorbeeld: invoegen alleen op een eigen klant.
+  const policyEigenKlant = (body: Record<string, unknown>) => KLANTEN_A.has(String(body.client_id));
+  check("P8 client_settings-insert: de policy van de klantgrens laat hem door (zo is een lek zichtbaar)", policyEigenKlant(cs.body), JSON.stringify(cs.body));
+  check("P8 client_settings-insert: op de klant ZONDER rij", cs.body.client_id === "nieuwe-klant", JSON.stringify(cs.body));
+  check("P8 client_settings-insert: geen merkteken als client_id", !String(cs.body.client_id).startsWith("rls-proef"), JSON.stringify(cs.body));
+  check("P8 client_settings-insert: full_branding_enabled null (NOT NULL, schrijft nooit)", cs.body.full_branding_enabled === null && cs.verraadCode === NOT_NULL);
+  check("P8 accounts-insert: een klant en het bureau van A", policyEigenKlant(acc.body) && acc.body.agency_id === "A", JSON.stringify(acc.body));
+  check("P8 accounts-insert: sops_enabled null (NOT NULL, schrijft nooit)", acc.body.sops_enabled === null && acc.verraadCode === NOT_NULL);
+
+  const elkeKlantHeeftRij = maakSchakelaarProeven({ bureauId: "A", merk: MERK, bureauRij: null,
+    accRij: { id: "acc-1", client_id: "greentech", sops_enabled: true }, csRij: { client_id: "greentech", full_branding_enabled: false }, klantZonderRij: null });
+  const cs2 = elkeKlantHeeftRij.proeven.find((p) => p.methode === "POST" && p.pad === "client_settings");
+  check("P8 geen klant zonder rij: dan de klant van csRij (NOT NULL valt vóór de unieke index)", cs2?.body.client_id === "greentech", JSON.stringify(cs2?.body));
+  const zonderKlant = maakSchakelaarProeven({ bureauId: "A", merk: MERK, bureauRij: null, accRij: { id: "acc-1", sops_enabled: true }, csRij: null, klantZonderRij: null });
+  check("P8 geen klant van A bekend: geen insert op accounts of client_settings, wel niet gemeten",
+    !zonderKlant.proeven.some((p) => p.methode === "POST" && (p.pad === "accounts" || p.pad === "client_settings"))
+      && zonderKlant.nietGemeten.some((n) => n.startsWith("accounts met")) && zonderKlant.nietGemeten.some((n) => n.startsWith("client_settings met")),
+    JSON.stringify(zonderKlant.nietGemeten));
 }
 
 // ── Het oordeel ────────────────────────────────────────────────────────────
