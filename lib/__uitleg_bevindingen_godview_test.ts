@@ -1,12 +1,13 @@
-// De informatieteksten van Bevindingen, God View, Portfolio, Klanten, chat, Second opinion en het
-// Code Rood-dossier staan achter een i-knop (Uitleg, components/ui/uitleg.tsx), niet als losse
+// De informatieteksten van Bevindingen (ook Inzichten, Taken en de SOP-knoppen), God View, Vandaag,
+// Portfolio, Klanten, chat, Second opinion en het Code Rood-dossier staan achter een i-knop (Uitleg, components/ui/uitleg.tsx), niet als losse
 // alinea (besluit eigenaar, 7 december 2026: "Ik wil ook alle informatie teksten achter een 'i'
 // hebben. Zeker op mobiel neemt het teveel ruimte in beslag.").
 // Draaien: tsx --tsconfig ./tsconfig.json lib/__uitleg_bevindingen_godview_test.ts
 //
 // Per omgebouwd bestand: de uitlegtekst staat er nog precies een keer, en wel BINNEN een
-// <Uitleg>...</Uitleg> of in de prop `uitleg=` van Sectie/CollapsiblePanel (die via Uitleg loopt,
-// zie lib/__uitleg_koppen_test.ts). Een terugval naar een zichtbare <p> onder de titel faalt hier.
+// <Uitleg>...</Uitleg>, in de prop `uitleg=` van Sectie/CollapsiblePanel (die via Uitleg loopt,
+// zie lib/__uitleg_koppen_test.ts), of in een veld `uitleg:` van een tabel die via <Uitleg> rendert
+// (de banden van Vandaag; dat die tabel echt in een Uitleg belandt, toetst een aparte regel hieronder). Een terugval naar een zichtbare <p> onder de titel faalt hier.
 // En wat zichtbaar hoort te blijven (samenvattingszin, lege staat met actie, waarschuwing, de
 // dekking van de audit, de sortering van de aanbevelingen) staat er nog buiten een Uitleg.
 
@@ -26,7 +27,7 @@ const lees = (pad: string) => readFileSync(join(wortel, pad), "utf8");
 function plek(bron: string, index: number): "uitleg" | "prop" | "zichtbaar" {
   const voor = bron.slice(0, index);
   const regelStart = voor.lastIndexOf("\n") + 1;
-  if (/\buitleg=/.test(bron.slice(regelStart, index))) return "prop";
+  if (/\buitleg[=:]/.test(bron.slice(regelStart, index))) return "prop";
   const open = voor.lastIndexOf("<Uitleg");
   const dicht = voor.lastIndexOf("</Uitleg>");
   return open > dicht ? "uitleg" : "zichtbaar";
@@ -42,6 +43,23 @@ const ACHTER_I: Array<[string, string[]]> = [
   ["components/insights/hypotheses-block.tsx", ["Accepteren zet alle gekoppelde taken door naar sprintplanning"]],
   ["components/insights/proposal-queue.tsx", ["Voorstellen uit de losse analyses en signaal-detecties"]],
   ["components/insights/recommendations-block.tsx", ["Concrete acties op basis van campagne-analyse en SOP-methodiek"]],
+  ["components/insights/insights-block.tsx", [
+    "Automatisch geanalyseerd op basis van API data en SOP-methodiek",
+    "AI-analyse-inzichten uit de SOP-analyses",
+  ]],
+  ["components/insights/tasks-block.tsx", [
+    "Automatisch gegenereerd op basis van resultaten",
+    "Analysechecklist op basis van de ${BRAND_NAME}-SOP",
+  ]],
+  ["components/insights/sop-trigger-buttons.tsx", ["Klik op een analyse om deze handmatig uit te voeren"]],
+  ["components/today/today-feed.tsx", [
+    "Rood: tracking/sync kapot",
+    "Oranje: beslissing nodig",
+    "Geel: optimalisatiekans",
+    "Door de data voorbereid",
+    "Geen brand, kan wachten",
+    "Dezelfde feed, gefilterd op deadline vandaag of verlopen",
+  ]],
   ["components/insights/standalone-analyses.tsx", ["Deterministisch voorgerekend, door het model verwoord"]],
   ["components/insights/meta-creative-analyses.tsx", ["Losse creative-analyses; vereisen gesyncte Meta-data"]],
   ["components/terminal/agency-god-view.tsx", [
@@ -80,6 +98,14 @@ const ZICHTBAAR: Array<[string, string]> = [
   ["components/chat/chat-drawer.tsx", "Stel een vraag over de cijfers van"],
   ["components/dashboard/second-opinion-view.tsx", "niet uit accountdata"],
   ["components/adoptie/code-rood-paneel.tsx", "geen open meldingen"],
+  // De bediening blijft zichtbaar: zonder die zin weet je niet dat een inzicht een filter is.
+  ["components/insights/insights-block.tsx", "Klik om aanbevelingen en taken te filteren"],
+  // Waarom je een analyse niet kunt starten, moet je zien zonder te zoeken.
+  ["components/insights/sop-trigger-buttons.tsx", "{beleid.reden}"],
+  // De sortering bepaalt hoe je een band leest.
+  ["components/today/today-feed.tsx", "gesorteerd op € risico"],
+  ["components/today/today-feed.tsx", "gesorteerd op impact & ICE"],
+  ["components/today/today-feed.tsx", "{b.sortering}"],
 ];
 
 console.log("achter de i");
@@ -105,6 +131,16 @@ for (const [pad, f] of ZICHTBAAR) {
   check(`${pad}: "${f}" staat niet achter de i`, plekken.some((i) => plek(bron, i) === "zichtbaar"));
 }
 
+console.log("Vandaag: de kleurdefinities staan achter de i bij de band, niet als losse kaart");
+{
+  const feed = lees("components/today/today-feed.tsx");
+  check("de kaart 'Wanneer kleurt het?' is weg", !feed.includes("Wanneer kleurt het?"));
+  const i = feed.indexOf("{b.uitleg}");
+  check("het veld uitleg van een band rendert binnen <Uitleg>", i >= 0 && plek(feed, i) === "uitleg");
+  const j = feed.indexOf("{b.sortering}");
+  check("de sortering van een band rendert buiten een Uitleg", j >= 0 && plek(feed, j) === "zichtbaar");
+}
+
 console.log("data-merktekens die de browserpoorten lezen");
 check("wachtende voorstellen houdt data-wachtend-per-klant",
   lees("components/today/wachtende-voorstellen.tsx").includes("data-wachtend-per-klant="));
@@ -117,6 +153,8 @@ check("binnen <Uitleg> leest als uitleg",
 check("na </Uitleg> leest als zichtbaar",
   plek('<Uitleg label="x">a</Uitleg>\n<p>Uitleg hier</p>', 32) === "zichtbaar");
 check("een uitleg-prop leest als prop", plek('  uitleg="Uitleg hier"', 10) === "prop");
+check("een uitleg-veld leest als prop", plek('  { uitleg: "Uitleg hier" }', 14) === "prop");
+check("een ander veld leest als zichtbaar", plek('  { label: "Uitleg hier" }', 13) === "zichtbaar");
 
 console.log(`\n${passed} geslaagd, ${failed} mislukt`);
 if (failed > 0) process.exit(1);

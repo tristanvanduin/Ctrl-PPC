@@ -10,6 +10,7 @@ import { Kerncijfer } from "@/components/ui/kerncijfer";
 import { CodeRoodPaneel } from "@/components/adoptie/code-rood-paneel";
 import { GodViewTeaser } from "@/components/terminal/god-view-teaser";
 import { WachtendeVoorstellenPerKlant } from "./wachtende-voorstellen";
+import { Uitleg } from "@/components/ui/uitleg";
 
 // De "Vandaag"-cockpit: cross-client triage. Beantwoordt in één blik — is er iets kapot,
 // welke beslissingen wachten, wat moet vandaag, wat is nieuw, en wie is veilig buiten beeld.
@@ -18,10 +19,13 @@ import { WachtendeVoorstellenPerKlant } from "./wachtende-voorstellen";
 type OwnerFilter = "team" | "mine" | "unassigned";
 type ChannelFilter = "all" | FeedChannel;
 
-const BANDS: { key: FeedSeverity; label: string; lede: string; icon: React.ReactNode; dot: string; count: string }[] = [
-  { key: "critical", label: "Kapot / tijdkritisch", lede: "verloopt vandaag · gesorteerd op € risico", icon: <AlertTriangle className="w-4 h-4 text-red-500" />, dot: "bg-red-500", count: "bg-red-500 text-white" },
-  { key: "decision", label: "Beslissing gevraagd", lede: "door de data voorbereid · gesorteerd op impact & ICE", icon: <Scale className="w-4 h-4 text-amber-500" />, dot: "bg-amber-400", count: "bg-amber-400 text-white" },
-  { key: "watch", label: "Volgt / deze week", lede: "geen brand · kan wachten", icon: <Eye className="w-4 h-4 text-gray-400" />, dot: "bg-gray-300", count: "bg-gray-300 text-brand-gray" },
+// Per band: de sortering blijft zichtbaar (die bepaalt hoe je de lijst leest), wanneer iets in de
+// band komt staat achter de i (besluit eigenaar, 7 december 2026: informatieteksten achter een i).
+// Die drie definities stonden eerder als losse kaart over de kleuren in de rechterkolom.
+const BANDS: { key: FeedSeverity; label: string; sortering: string | null; uitleg: string; icon: React.ReactNode; dot: string; count: string }[] = [
+  { key: "critical", label: "Kapot / tijdkritisch", sortering: "gesorteerd op € risico", uitleg: "Rood: tracking/sync kapot, budget acuut fout, grote spend-anomalie, conversies vallen weg, deadline vandaag/verlopen. Schaars en vandaag actioneerbaar.", icon: <AlertTriangle className="w-4 h-4 text-red-500" />, dot: "bg-red-500", count: "bg-red-500 text-white" },
+  { key: "decision", label: "Beslissing gevraagd", sortering: "gesorteerd op impact & ICE", uitleg: "Oranje: beslissing nodig, substantiële afwijking, hoge ICE, budgetherallocatie. Door de data voorbereid.", icon: <Scale className="w-4 h-4 text-amber-500" />, dot: "bg-amber-400", count: "bg-amber-400 text-white" },
+  { key: "watch", label: "Volgt / deze week", sortering: null, uitleg: "Geel: optimalisatiekans, trendverslechtering, monitoring. Geen brand, kan wachten.", icon: <Eye className="w-4 h-4 text-gray-400" />, dot: "bg-gray-300", count: "bg-gray-300 text-brand-gray" },
 ];
 
 function Pulse({ label, value, tone }: { label: string; value: string; tone?: "warn" | "ok" }) {
@@ -172,7 +176,8 @@ export function TodayFeed({ toonGodViewTeaser = false }: { toonGodViewTeaser?: b
                 <span className={`w-2.5 h-2.5 rounded-full ${b.dot}`} />
                 <h2 className="text-sm font-bold text-brand-gray">{b.label}</h2>
                 <span className={`text-meta font-bold rounded-full px-2 py-0.5 tabular-nums ${b.count}`}>{bands[b.key].length}</span>
-                <span className="text-meta text-muted-foreground ml-auto text-right">{b.lede}</span>
+                <Uitleg label={`Wanneer staat iets in ${b.label}?`}>{b.uitleg}</Uitleg>
+                {b.sortering && <span className="text-meta text-muted-foreground ml-auto text-right">{b.sortering}</span>}
               </div>
               {bands[b.key].length === 0 ? (
                 <p className="text-body text-muted-foreground bg-card border border-border rounded-lg px-4 py-3">Niets in deze band{owner !== "team" || channel !== "all" ? " binnen dit filter" : ""}.</p>
@@ -234,11 +239,13 @@ export function TodayFeed({ toonGodViewTeaser = false }: { toonGodViewTeaser?: b
         {/* Rechterkolom */}
         <aside className="space-y-4 lg:sticky lg:top-4">
           <div className="bg-card rounded-xl border border-border shadow-sm p-4">
-            <div className="flex items-center justify-between mb-1">
-              <h3 className="text-meta font-mono uppercase tracking-wider text-muted-foreground">Mijn acties vandaag</h3>
+            <div className="flex items-center justify-between mb-2.5">
+              <h3 className="flex items-center gap-1.5 text-meta font-mono uppercase tracking-wider text-muted-foreground">
+                Mijn acties vandaag
+                <Uitleg label="Uitleg bij Mijn acties vandaag">Dezelfde feed, gefilterd op deadline vandaag of verlopen{feed.currentUser ? " of jouw naam" : ""}.</Uitleg>
+              </h3>
               <span className="text-body font-bold text-brand-blue-ink tabular-nums">{myActions.length}</span>
             </div>
-            <p className="text-[10.5px] text-gray-400 mb-2.5">= dezelfde feed, gefilterd op deadline vandaag/verlopen{feed.currentUser ? " of jouw naam" : ""}</p>
             {myActions.length === 0 ? (
               <p className="text-body text-muted-foreground">Geen acties met deadline vandaag.</p>
             ) : (
@@ -265,15 +272,6 @@ export function TodayFeed({ toonGodViewTeaser = false }: { toonGodViewTeaser?: b
               <span className="text-muted-foreground">Automatisch opgelost</span>
               <span className="font-mono font-bold tabular-nums text-emerald-600">{feed.pulse.autoResolved}</span>
             </div>
-          </div>
-
-          <div className="bg-card rounded-xl border border-border shadow-sm p-4">
-            <h3 className="text-meta font-mono uppercase tracking-wider text-muted-foreground mb-3">Wanneer kleurt het?</h3>
-            <ul className="space-y-2.5">
-              <li className="flex gap-2.5 text-body text-muted-foreground"><span className="w-2.5 h-2.5 rounded-sm bg-red-500 mt-1 shrink-0" /><span><strong className="text-brand-gray">Rood</strong> — tracking/sync kapot, budget acuut fout, grote spend-anomalie, conversies vallen weg, deadline vandaag/verlopen. Schaars &amp; vandaag actioneerbaar.</span></li>
-              <li className="flex gap-2.5 text-body text-muted-foreground"><span className="w-2.5 h-2.5 rounded-sm bg-amber-400 mt-1 shrink-0" /><span><strong className="text-brand-gray">Oranje</strong> — beslissing nodig, substantiële afwijking, hoge ICE, budgetherallocatie.</span></li>
-              <li className="flex gap-2.5 text-body text-muted-foreground"><span className="w-2.5 h-2.5 rounded-sm bg-gray-300 mt-1 shrink-0" /><span><strong className="text-brand-gray">Geel</strong> — optimalisatiekans, trendverslechtering, monitoring.</span></li>
-            </ul>
           </div>
         </aside>
       </div>
