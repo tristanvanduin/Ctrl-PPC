@@ -9,8 +9,10 @@
 #   schema.sql     alleen het schema van public, als leesbare tekst (diffen, nalezen, noodgeval
 #                  zonder pg_restore). --no-owner: de eigenaarsrollen van Supabase bestaan elders niet.
 #   manifest.json  scripts/backup/inventaris.sql op de bron plus `dumptijd`: rijen per tabel,
-#                  tabellen, RLS, views, functies, triggers, policies, rollen en extensies. De
+#                  tabellen, RLS, views, functies, triggers, policies, rollen en extensies, en
+#                  `storage` (per bucket objecten en bytes, of meegenomen: false met de reden). De
 #                  herstelproef (restore-test.sh) eist dat het herstel daarmee klopt.
+#   storage/       buckets.json, policies.json en objecten/<bucket>/<pad> (zie hieronder).
 #
 # Waarom -Fc en niet --no-owner --no-privileges bij het dumpen: het custom-formaat bewaart alles en
 # laat het herstel kiezen. restore-test.sh herstelt met --no-owner (supabase_admin en co bestaan
@@ -24,17 +26,20 @@
 # van het auth-schema (sessies, refresh tokens: na een herstel logt iedereen opnieuw in, en dat is
 # de bedoeling).
 #
-# STORAGE GAAT NIET MEE. De app gebruikt drie Supabase Storage-buckets: client-files (rapport- en
-# analyse-PDF's, logo's van klanten), agency-logos (logo's die bureaus uploaden, migratie 068) en
-# meta-creatives (beelden van Meta-creatives). storage.objects in de database is alleen de
-# metadata; de bestanden zelf staan in de objectopslag van Supabase, buiten Postgres, en pg_dump
-# ziet ze niet. Ook de buckets en de policies op storage.objects zitten niet in deze dump (hij dumpt
-# public, en van auth alleen users en identities). Na een verloren project zijn die bestanden dus
-# weg, en wijzen rijen in public die een storagepad noemen nergens meer naar. Herstel elders:
-# agency-logos en zijn vier policies komen terug door migratie 068 opnieuw te draaien; client-files
-# en meta-creatives staan in geen migratie en worden met de hand aangemaakt (privé); de logo's
-# uploaden bureaus opnieuw, de PDF's maak je opnieuw. Wie de bestanden wel wil bewaren: een tweede
-# artifact via de Storage-API met de service-role-sleutel. Dat is nog niet gebouwd.
+# STORAGE GAAT MEE, SINDS 7 DECEMBER 2026, ALS DE SECRETS ER ZIJN. De bestanden in de buckets
+# (client-files: rapport- en analyse-PDF's en klantlogo's; agency-logos: bureaulogo's, migratie 068;
+# en elke andere bucket die er staat, zoals meta-creatives zodra die bestaat) staan in de
+# objectopslag van Supabase, buiten Postgres; pg_dump ziet alleen de metadata in storage.objects.
+# Met SUPABASE_URL en SUPABASE_SERVICE_ROLE_KEY haalt scripts/backup/storage-dump.mjs ALLE objecten
+# van ALLE buckets op via de Storage-API, met de lijst van buckets en hun instellingen
+# (storage/buckets.json), en eist dat het aantal per bucket gelijk is aan storage.objects. De
+# policies op storage.objects gaan als tekst mee (storage/policies.json, uit pg_policies), om ze
+# elders met de hand terug te zetten. Alles in dezelfde versleutelde tar, en de aantallen en bytes
+# per bucket in manifest.storage; de herstelproef telt ze na. Zonder die twee secrets gaat de
+# databasedump door zonder bestanden, met een notice en `storage.meegenomen: false` in het
+# manifest. Terugzetten in een ander project is handwerk: buckets aanmaken volgens buckets.json
+# (publiek/prive), policies uit policies.json, bestanden uploaden. Dat is niet geautomatiseerd en
+# niet getest; de herstelproef bewijst alleen dat de bestanden compleet in de back-up zitten.
 #
 # No-go: nooit een onversleuteld bestand buiten de tijdelijke map (die wordt altijd opgeruimd), nooit
 # secrets in de repo. GPG_RECIPIENT is de PUBLIEKE sleutel (ASCII-armored blok); de runner heeft geen
@@ -46,7 +51,8 @@
 # Meestal een leesteken als @ # / ? % : in het wachtwoord (URL-codeer het, of reset naar alleen
 # letters en cijfers) of nog het oude wachtwoord.
 #
-# Omgeving: DATABASE_URL, GPG_RECIPIENT (verplicht); PGBIN (map met pg_dump/psql, standaard PATH);
+# Omgeving: DATABASE_URL, GPG_RECIPIENT (verplicht); SUPABASE_URL en SUPABASE_SERVICE_ROLE_KEY
+# (optioneel, voor storage; node 20+ op PATH); PGBIN (map met pg_dump/psql, standaard PATH);
 # UIT (doelmap, standaard ./backup-uit). Schrijft `bestand=<pad>` naar GITHUB_OUTPUT als die bestaat.
 set -euo pipefail
 : "${DATABASE_URL:?DATABASE_URL vereist}"
@@ -74,7 +80,32 @@ jq --arg t "$DUMPTIJD" --arg sha "$SHA" '. + {dumptijd: $t, git_sha: $sha}' "$WO
 "${PG}pg_dump" "$DATABASE_URL" -Fc --table=auth.users --table=auth.identities -f "$WORK/inhoud/auth.dump"
 "${PG}pg_dump" "$DATABASE_URL" --schema-only --schema=public --no-owner -f "$WORK/inhoud/schema.sql"
 
-# 3. Versleutelen. Alles in een tar, zodat de vier delen niet los van elkaar kunnen raken.
+# 2b. Storage. De policies en de telling uit storage.objects komen uit de database en mogen falen
+#     (een rol zonder leesrecht op storage): dan alleen geen tegenproef, met een waarschuwing. De
+#     bestanden zelf: alleen met beide secrets; een fout DAARIN laat de dump falen, want een
+#     back-up die zegt dat hij storage heeft maar bestanden mist, is erger dan geen.
+mkdir -p "$WORK/inhoud/storage"
+if ! "${PG}psql" "$DATABASE_URL" -X -q -v ON_ERROR_STOP=1 -tA -c "select coalesce(json_agg(json_build_object('naam', policyname, 'tabel', tablename, 'cmd', cmd, 'rollen', roles, 'permissive', permissive, 'using', qual, 'check', with_check) order by tablename, policyname), '[]') from pg_policies where schemaname = 'storage'" > "$WORK/inhoud/storage/policies.json"; then
+  echo "::warning title=Storage-policies niet gelezen::pg_policies voor schema storage was niet leesbaar; de policies zitten niet in deze dump."
+  echo '[]' > "$WORK/inhoud/storage/policies.json"
+fi
+TABEL_ARG=()
+if "${PG}psql" "$DATABASE_URL" -X -q -v ON_ERROR_STOP=1 -tA -c "select coalesce(json_object_agg(bucket_id, n), '{}') from (select bucket_id, count(*) n from storage.objects group by bucket_id) t" > "$WORK/storage-tabel.json"; then
+  TABEL_ARG=(--tabel "$WORK/storage-tabel.json")
+else
+  echo "::warning title=Geen tegenproef voor storage::storage.objects was niet leesbaar; de opgehaalde objecten worden niet tegen de tabel geteld."
+  echo 'null' > "$WORK/storage-tabel.json"
+fi
+if [ -n "${SUPABASE_URL:-}" ] && [ -n "${SUPABASE_SERVICE_ROLE_KEY:-}" ]; then
+  node "$HIER/storage-dump.mjs" "$WORK/inhoud/storage" "${TABEL_ARG[@]}" > "$WORK/storage.json"
+  jq --slurpfile t "$WORK/storage-tabel.json" '. + {tabel: $t[0]}' "$WORK/storage.json" > "$WORK/storage-met-tabel.json"
+else
+  echo "::notice title=Storage overgeslagen::SUPABASE_URL of SUPABASE_SERVICE_ROLE_KEY staat niet in de repo-secrets. De databasedump gaat door, ZONDER de bestanden in de buckets. Zie de kop van .github/workflows/backup.yml."
+  jq -n '{meegenomen: false, reden: "SUPABASE_URL of SUPABASE_SERVICE_ROLE_KEY niet gezet"}' > "$WORK/storage-met-tabel.json"
+fi
+jq --slurpfile s "$WORK/storage-met-tabel.json" '. + {storage: $s[0]}' "$WORK/inhoud/manifest.json" > "$WORK/manifest.tmp" && mv "$WORK/manifest.tmp" "$WORK/inhoud/manifest.json"
+
+# 3. Versleutelen. Alles in een tar, zodat de delen niet los van elkaar kunnen raken.
 if [[ "$GPG_RECIPIENT" == *"BEGIN PGP PUBLIC KEY BLOCK"* ]]; then
   export GNUPGHOME="$WORK/gnupg"
   mkdir -m 700 "$GNUPGHOME"
@@ -83,12 +114,13 @@ if [[ "$GPG_RECIPIENT" == *"BEGIN PGP PUBLIC KEY BLOCK"* ]]; then
 else
   ONTVANGER="$GPG_RECIPIENT"
 fi
-tar -cf - -C "$WORK/inhoud" manifest.json schema.sql public.dump auth.dump \
+tar -cf - -C "$WORK/inhoud" manifest.json schema.sql public.dump auth.dump storage \
   | gpg --batch --yes --trust-model always --encrypt --recipient "$ONTVANGER" --output "$UIT/${BASE}.tar.gpg"
 
 TABELLEN="$(jq '.tabellen | length' "$WORK/inhoud/manifest.json")"
 RIJEN="$(jq '[.rijen[]] | add // 0' "$WORK/inhoud/manifest.json")"
-echo "Dump klaar: $UIT/${BASE}.tar.gpg ($TABELLEN tabellen in public, $RIJEN rijen, $(du -h "$UIT/${BASE}.tar.gpg" | cut -f1))"
+STORAGE="$(jq -r 'if .storage.meegenomen then "\(.storage.objecten) storage-objecten in \(.storage.buckets | length) buckets" else "storage niet meegenomen" end' "$WORK/inhoud/manifest.json")"
+echo "Dump klaar: $UIT/${BASE}.tar.gpg ($TABELLEN tabellen in public, $RIJEN rijen, $STORAGE, $(du -h "$UIT/${BASE}.tar.gpg" | cut -f1))"
 if [ -n "${GITHUB_OUTPUT:-}" ]; then
   echo "bestand=$UIT/${BASE}.tar.gpg" >> "$GITHUB_OUTPUT"
   echo "naam=${BASE}" >> "$GITHUB_OUTPUT"

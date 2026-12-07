@@ -1,4 +1,5 @@
-# De poorten op elke pull request: hygiene, datagrond, typecheck, tests en de demoscenario-check.
+# De poorten op elke pull request EN op elke push naar main en claude/**: hygiene, datagrond,
+# typecheck, tests, de lint-ratel en de demoscenario-check.
 #
 # WAAROM. Tot 13 november deed de enige workflow alleen de back-up; de poorten draaiden alleen als
 # iemand lokaal scripts/gates.sh startte. Een merge naar main kon zonder een enkele poort.
@@ -14,26 +15,66 @@
 # maakt de run rood. Opgeloste fouten: de basislijn verlagen met --bijwerken.
 # Dat deze drie groepen hier niet draaien, staat in de samenvatting van elke run (laatste stap),
 # zodat groen hier niet gelezen wordt als "alle poorten groen".
+#
+# OOK OP PUSH (7 december 2026). Tot dan draaide deze workflow alleen op pull_request, terwijl
+# alles rechtstreeks naar main ging (de laatste pull request was van augustus): de poorten
+# draaiden in de praktijk dus nooit. Nu ook op elke push naar main en naar claude/**-branches.
+# Een push naar een claude/**-branch met een open pull request draait twee keer (push en
+# pull_request); dat kost minuten, geen correctheid. BEWUST zo gelaten: de voor de hand liggende
+# rem (de pull_request-run met een job-`if` overslaan als de push-run er al is) laat een check
+# `poorten` met de uitkomst "skipped" op dezelfde commit achter, en GitHub telt een overgeslagen
+# verplichte check als geslaagd. Onder de ruleset hieronder zou zo een commit met een rode
+# push-run toch naar main kunnen. Twee runs zijn goedkoper dan dat risico.
+#
+# WAT DIT NIET DOET: EEN PUSH NAAR MAIN TEGENHOUDEN. De run start pas na de push, en Vercel
+# deployt main op hetzelfde moment, of de poorten nu groen of rood worden. Rood hier betekent:
+# de fout staat al in productie, en de run zegt welke. Om het WEL tegen te houden zijn er twee
+# wegen; gekozen is de eerste, en die zet de eigenaar zelf (hier niet aangezet):
+#   1. GEKOZEN: een ruleset op main met een verplichte statuscheck. GitHub, Settings, Rules,
+#      Rulesets, New branch ruleset; doel: de standaardbranch (main); regel "Require status
+#      checks to pass" met de check `poorten` (de job hieronder; de naam moet gelijk blijven);
+#      GEEN "Require a pull request". Dan weigert GitHub een push naar main van een commit
+#      waarvoor `poorten` niet al groen is. De werkwijze wordt: eerst pushen naar een
+#      claude/**-branch (deze workflow draait daar), wachten op groen, dan DEZELFDE commit naar
+#      main (fast-forward). Een commit die alleen op main bestaat, kan niet meer. Voor een
+#      privérepo vraagt een ruleset om GitHub Pro of Team; staat de knop er niet, dan is dat de
+#      reden. Een noodgreep blijft: de eigenaar kan zichzelf in de ruleset als bypass zetten.
+#   2. Niet gekozen: Vercel, Project Settings, Git, "Ignored Build Step" met een script dat de
+#      checkstatus van de commit bij GitHub opvraagt. Vercel bouwt meteen na de push, als deze run
+#      nog loopt; het script moet dus wachten (tot 20 minuten), heeft een GitHub-token in Vercel
+#      nodig, en houdt alleen de deploy tegen, niet de commit op main.
 
 name: poorten
 on:
   pull_request:
+  push:
+    branches: [main, "claude/**"]
   workflow_dispatch: {}
 
 permissions:
   contents: read
 
 concurrency:
-  group: poorten-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  # Op main een groep PER COMMIT: elke commit daar staat al in productie en hoort zijn eigen
+  # uitslag te krijgen. cancel-in-progress: false alleen is daar niet genoeg: GitHub houdt per
+  # groep hooguit EEN wachtende run aan en annuleert een wachtende run zodra er een nieuwere
+  # binnenkomt, ook zonder cancel-in-progress. Bij drie snelle pushes (A draait, B wacht, C komt)
+  # kreeg B zo nooit een uitslag. Met een groep per sha deelt geen enkele main-run een groep.
+  # Op een pull request of een werkbranch telt alleen de nieuwste push: daar breekt een nieuwe
+  # push de lopende run af.
+  group: ${{ github.ref == 'refs/heads/main' && format('poorten-main-{0}', github.sha) || format('poorten-{0}', github.event.pull_request.number || github.ref) }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   poorten:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      # checkout@v7 en setup-node@v7 draaien op Node 24 (v4 op Node 20, dat GitHub afbouwt). Inputs ongewijzigd;
+      # setup-node v6+ cachet npm alleen vanzelf bij een packageManager-veld (staat er niet) en
+      # cache: npm staat hier expliciet, dus het cachegedrag is gelijk. Zie de kop van backup.yml.
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           # 22.18 of nieuwer: de poortscripts laden zuivere .ts-modules rechtstreeks met node.
           node-version: "22"
@@ -55,8 +96,17 @@ jobs:
         run: timeout 120 npx --yes tsx scripts/demo/seed-demo-client.ts --check
       - name: niet gedraaid
         if: always()
+        # Via env en niet als ${{ }} in het script: een branchnaam mag tekens als $( en ` bevatten.
+        env:
+          AANLEIDING: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          REF_NAAM: ${{ github.ref_name }}
         run: |
           {
+            echo "### Aanleiding: $AANLEIDING op \`$REF_NAAM\`"
+            if [ "$AANLEIDING" = "push" ] && [ "$REF" = "refs/heads/main" ]; then
+              echo "Deze commit staat al op main en is door Vercel al gedeployd: deze run houdt niets tegen, hij zegt alleen of de poorten groen zijn. Tegenhouden vraagt een ruleset op main met de verplichte check \`poorten\` (kop van .github/workflows/pr-poorten.yml)."
+            fi
             echo "### Niet gedraaid in deze workflow"
             echo "- build (heeft geheimen nodig): lokaal \`scripts/gates.sh code\`"
             echo "- databasepoorten: lokaal \`scripts/gates.sh database\`"

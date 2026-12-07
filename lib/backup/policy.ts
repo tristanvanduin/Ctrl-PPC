@@ -197,3 +197,58 @@ export function buildRestoreLogRow(input: {
     notes: input.notes ?? null,
   };
 }
+
+// ── Storage (sinds 7 december 2026) ─────────────────────────────────────────────────────────
+// dump.sh haalt met scripts/backup/storage-dump.mjs alle objecten van alle buckets op en zet per
+// bucket het aantal en de bytes in manifest.storage. De herstelproef telt de uitgepakte bestanden
+// na (telStorageMap in lib/backup/storage-telling.ts) en legt ze hier naast het manifest: EXACT
+// gelijk, per bucket, want hier speelt geen snapshotverschil (beide kanten zijn dezelfde tar).
+// Er wordt niets geupload: dit bewijst dat de bestanden in de back-up zitten en heel zijn, niet
+// dat ze in een ander project terug te zetten zijn.
+export interface StorageBucketManifest {
+  naam: string;
+  publiek: boolean;
+  objecten: number;
+  bytes: number;
+  file_size_limit?: number | null;
+  allowed_mime_types?: string[] | null;
+}
+
+export type StorageManifest =
+  | { meegenomen: true; buckets: StorageBucketManifest[]; objecten: number; bytes: number; tabel?: Record<string, number> | null }
+  | { meegenomen: false; reden: string };
+
+export type StorageTelling = Record<string, { objecten: number; bytes: number }>;
+
+export interface StorageUitslag {
+  // "gecontroleerd": aantallen en bytes vergeleken. "niet_meegenomen": de dump bevat geen storage
+  // (secrets niet gezet, of een dump van voor deze stap). Dat is geen fout van het herstel, maar
+  // ook geen controle: de herstelproef zegt het hardop.
+  status: "gecontroleerd" | "niet_meegenomen";
+  ok: boolean;
+  fouten: string[];
+  reden?: string;
+}
+
+export function verifyStorage(manifest: StorageManifest | undefined | null, gevonden: StorageTelling): StorageUitslag {
+  if (!manifest) return { status: "niet_meegenomen", ok: true, fouten: [], reden: "het manifest heeft geen storage (een dump van voor 7 december 2026)" };
+  if (manifest.meegenomen !== true) return { status: "niet_meegenomen", ok: true, fouten: [], reden: manifest.reden || "geen reden opgegeven" };
+  if (!Array.isArray(manifest.buckets)) {
+    return { status: "gecontroleerd", ok: false, fouten: ["storage: het manifest zegt meegenomen maar heeft geen bucketlijst"] };
+  }
+  const fouten: string[] = [];
+  const verwacht = new Map(manifest.buckets.map((b) => [b.naam, b]));
+  for (const naam of [...new Set([...verwacht.keys(), ...Object.keys(gevonden)])].sort()) {
+    const v = verwacht.get(naam);
+    const g = gevonden[naam] ?? { objecten: 0, bytes: 0 };
+    if (!v) { fouten.push(`storage ${naam}: ${g.objecten} objecten in de back-up, maar de bucket staat niet in het manifest`); continue; }
+    if (g.objecten !== v.objecten) fouten.push(`storage ${naam}: ${g.objecten} objecten, ${v.objecten} in het manifest`);
+    if (g.bytes !== v.bytes) fouten.push(`storage ${naam}: ${g.bytes} bytes, ${v.bytes} in het manifest`);
+  }
+  const totaalObjecten = Object.values(gevonden).reduce((s, b) => s + b.objecten, 0);
+  const totaalBytes = Object.values(gevonden).reduce((s, b) => s + b.bytes, 0);
+  if (totaalObjecten !== manifest.objecten || totaalBytes !== manifest.bytes) {
+    fouten.push(`storage totaal: ${totaalObjecten} objecten en ${totaalBytes} bytes, ${manifest.objecten} en ${manifest.bytes} in het manifest`);
+  }
+  return { status: "gecontroleerd", ok: fouten.length === 0, fouten };
+}
