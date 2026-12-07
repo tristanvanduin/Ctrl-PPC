@@ -110,6 +110,7 @@ export function TopBar() {
   const getTitle = () => {
     if (pathname === "/") return "Ctrl PPC";
     if (pathname === "/vandaag") return "Vandaag";
+    if (pathname === "/god-view") return "God View";
     if (pathname === "/portfolio") return "Klantoverzicht";
     if (pathname === "/settings") return "Instellingen";
     if (!mounted) return "Dashboard";

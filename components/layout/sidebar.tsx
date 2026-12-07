@@ -2,12 +2,13 @@
 
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
-import { Settings, Building2, Search, FileCode2, FolderOpen, FolderClosed, ChevronDown, ChevronRight, MapPin, ListChecks, LayoutGrid , ShieldCheck, X } from "lucide-react";
+import { Settings, Building2, Search, FileCode2, FolderOpen, FolderClosed, ChevronDown, ChevronRight, MapPin, ListChecks, LayoutGrid , ShieldCheck, X, Crown } from "lucide-react";
 import { useState, useEffect, useCallback, Suspense } from "react";
 import { getVisibleClients, loadVisibleClientIds } from "@/lib/visible-clients";
 import { loadApiClients } from "@/lib/clients";
 import { dbSelect } from "@/lib/data-access/client-read";
 import { useAccess } from "@/lib/auth/use-access";
+import { godViewToegangInBrowser, GOD_VIEW_PAD } from "@/lib/auth/god-view-toegang";
 import { useCodeRoodMeldingen } from "@/lib/adoptie/use-code-rood";
 import { migrateLocalStorageToSupabase } from "@/lib/migrate-to-supabase";
 import { loadClientGroups, type GroupWithMembers } from "@/lib/client-groups";
@@ -439,6 +440,23 @@ function SidebarInner() {
           <LayoutGrid className="w-4 h-4" />
           Portfolio
         </Link>
+        {/* God View: een upsell en exclusief (besluit eigenaar, 7 december 2026), dus alleen een
+            ingang voor wie er toegang toe heeft (lib/auth/god-view-toegang.ts). Bewust NIET
+            `access.can(...)`: dat valt zonder sessie open, en dan zou iedereen een ingang zien naar
+            een pagina die hem alleen de upsell toont. Wie geen toegang heeft, ziet de teaser
+            onderaan Vandaag. */}
+        {godViewToegangInBrowser(access) !== null && (
+          <Link
+            href={GOD_VIEW_PAD}
+            data-nav-god-view
+            className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm transition-colors ${
+              pathname === GOD_VIEW_PAD ? "bg-brand-orange text-white font-medium" : "text-white/70 hover:bg-white/10 hover:text-white"
+            }`}
+          >
+            <Crown className="w-4 h-4" />
+            God View
+          </Link>
+        )}
       </div>
 
       {/* Client list with groups */}

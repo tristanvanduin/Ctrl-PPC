@@ -10,8 +10,9 @@ import { isDemoMode } from "@/lib/demo/demo-mode";
 import { DEMO_GOD_MODE_DATA } from "@/lib/demo/god-view-demo";
 import { GodViewPremium } from "./god-view-premium";
 
-// Fase 5, Task 3: God Mode -- de startpagina voor platform-brede scope (zie app/vandaag/page.tsx
-// voor de rolcheck; deze component doet zelf GEEN autorisatie, dat is /api/admin/god-mode's
+// Fase 5, Task 3: God Mode -- God View voor platform-brede scope, op /god-view (zie
+// app/(app)/god-view/page.tsx voor de rolcheck; sinds 7 december 2026 niet meer de startpagina,
+// besluit eigenaar; deze component doet zelf GEEN autorisatie, dat is /api/admin/god-mode's
 // server-side taak). Ongefilterde top10/bottom10 en de volledige rauwe lijst, gevirtualiseerd
 // zodat een groeiend platform (5000+ accounts) evengoed 60fps blijft scrollen.
 //

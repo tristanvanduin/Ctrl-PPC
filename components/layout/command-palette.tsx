@@ -2,8 +2,10 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Search, ListChecks, LayoutGrid, Settings, Terminal, Building2, Radar } from "lucide-react";
+import { Search, ListChecks, LayoutGrid, Settings, Terminal, Building2, Radar, Crown } from "lucide-react";
 import { getVisibleClients } from "@/lib/visible-clients";
+import { useAccess } from "@/lib/auth/use-access";
+import { godViewToegangInBrowser, GOD_VIEW_PAD } from "@/lib/auth/god-view-toegang";
 
 // Fase 5, Task 2: Cmd+K/Ctrl+K quick-search. Er bestond nog geen command-palette in de app
 // (geverifieerd: geen cmdk-achtig patroon in components/). Bewust zonder externe library --
@@ -18,10 +20,13 @@ interface Item {
   icon: typeof Search;
 }
 
-function staticItems(): Item[] {
+// godView: alleen wie toegang heeft krijgt de ingang (besluit eigenaar 7 december 2026: God View is
+// een upsell en exclusief; lib/auth/god-view-toegang.ts). Dezelfde regel als in de zijbalk.
+function staticItems(godView: boolean): Item[] {
   return [
     { id: "vandaag", label: "Vandaag", sub: "Triagecockpit", href: "/vandaag", icon: ListChecks },
     { id: "portfolio", label: "Portfolio", sub: "Klantoverzicht", href: "/portfolio", icon: LayoutGrid },
+    ...(godView ? [{ id: "god-view", label: "God View", sub: "Portfolio- en marktbeeld", href: GOD_VIEW_PAD, icon: Crown }] : []),
     { id: "instellingen", label: "Instellingen", href: "/settings", icon: Settings },
     { id: "scripts", label: "Scripts", href: "/scripts", icon: Terminal },
     { id: "decision-terminal", label: "Decision Terminal", sub: "Hypotheses, attributie, decision log", href: "/decision-terminal", icon: Radar },
@@ -34,6 +39,8 @@ export function CommandPalette() {
   const [activeIdx, setActiveIdx] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const router = useRouter();
+  const access = useAccess();
+  const godView = godViewToegangInBrowser(access) !== null;
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
@@ -64,8 +71,8 @@ export function CommandPalette() {
       href: `/client/${c.id}`,
       icon: Building2,
     }));
-    return [...staticItems(), ...clientItems];
-  }, []);
+    return [...staticItems(godView), ...clientItems];
+  }, [godView]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();

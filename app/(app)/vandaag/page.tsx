@@ -1,38 +1,24 @@
 import { TodayFeed } from "@/components/today/today-feed";
-import { GodMode } from "@/components/terminal/god-mode";
-import { AgencyGodView } from "@/components/terminal/agency-god-view";
-import { GodViewDemo } from "@/components/terminal/god-view-demo";
 import { getAuthUser } from "@/lib/auth/server";
-import { ALL_CLIENTS } from "@/lib/auth/roles";
+import { godViewToegang } from "@/lib/auth/god-view-toegang";
 
-// De ingelogde landingspagina -- verplaatst van '/' (zie app/page.tsx voor de nieuwe publieke
-// marketingpagina uit Fase 5, Task 1). Wat je hier ziet is nu rolgebaseerd (Fase 5, Task 3):
+// De ingelogde landingspagina -- verplaatst van '/' (zie app/page.tsx voor de publieke
+// marketingpagina uit Fase 5, Task 1).
 //
-//   platform-brede scope (auth.scope === ALL_CLIENTS, membership in platform_beheerders,
-//   zie lib/auth/scope.ts) -> God Mode. NIET role === "admin": een agency-admin zonder
-//   platform_beheerders-rij is org-breed maar bureau-gescoped, precies als performance_marketeer.
-//   performance_marketeer                                     -> Agency God View
-//   iedereen anders (klant-gebonden scope)                    -> de bestaande Vandaag-
-//                                                                 triagecockpit (Client View),
-//                                                                 ongewijzigd.
+// Besluit eigenaar (7 december 2026, letterlijk): "God view mag nooit de standaard zijn. God view is
+// een upsell, en exclusief."
 //
-// Zonder sessie (O1_AUTH_ENFORCED uit, of geen ingelogde gebruiker) valt dit terug op de
-// bestaande cockpit -- exact het gedrag van vóór Fase 5, dus geen regressie voor wie nog geen
-// rol/sessie heeft.
+// Vandaag is daarom voor IEDEREEN de triagecockpit (TodayFeed): ook voor een platformbeheerder
+// (scope ALL_CLIENTS) en een performance_marketeer, en zonder sessie met ?demo=1 de cockpit in
+// demomodus. Tot dit besluit routeerde deze pagina op rol (Fase 5, Task 3: platformscope -> God Mode,
+// performance_marketeer -> Agency God View, geen sessie met ?demo=1 -> de God View-demo), en zag de
+// eigenaar op Vandaag nooit de cockpit, ook niet het blok "Voorstellen die wachten, per klant" dat hij
+// juist voor Vandaag vroeg.
 //
-// ?demo=1 EN geen echte sessie -> GodViewDemo (God Mode + portfolio-synthese, allebei op
-// statische lib/demo/god-view-demo.ts-data, zie de kop van dat bestand voor waarom: die twee
-// routes lezen echte Supabase-auth-cookies, dus ?demo=1 alleen kan ze nooit ontgrendelen). Bewust
-// ACHTER de "geen user"-check: een echt ingelogde gebruiker die per ongeluk ?demo=1 in de URL
-// heeft staan, moet zijn eigen, echte view blijven zien, niet stilzwijgend fictieve data.
-export default async function VandaagPage({
-  searchParams,
-}: {
-  searchParams: Promise<{ demo?: string }>;
-}) {
+// God View staat nu op een eigen route, app/(app)/god-view/page.tsx, met precies de toegangsregels
+// die hier stonden (lib/auth/god-view-toegang.ts). De teaser onderaan de cockpit is de upsell en
+// hoort alleen bij wie die toegang NIET heeft: wie hem wel heeft, vindt God View in de zijbalk.
+export default async function VandaagPage() {
   const user = await getAuthUser();
-  if (user?.scope === ALL_CLIENTS) return <GodMode />;
-  if (user?.role === "performance_marketeer") return <AgencyGodView />;
-  if (!user && (await searchParams).demo === "1") return <GodViewDemo />;
-  return <TodayFeed />;
+  return <TodayFeed toonGodViewTeaser={godViewToegang(user) === null} />;
 }

@@ -3,9 +3,11 @@
 import { Building2, Lock, Sparkles, TrendingUp } from "lucide-react";
 import { Tabel, Kop, KolomKop, Body, Rij, NaamCel, Cel, GetalCel } from "@/components/dashboard/data-table";
 
-// Feedback: "tease god mode" -- voor bureaus zonder platformtoegang (dus precies de gebruikers
-// die deze pagina, TodayFeed, te zien krijgen: app/(app)/vandaag/page.tsx routeert alleen hierheen
-// als de scope niet ALL_CLIENTS is en de rol niet performance_marketeer). Doel is laten zien wát
+// Feedback: "tease god mode" -- voor wie GEEN toegang tot God View heeft (scope niet ALL_CLIENTS
+// en rol niet performance_marketeer, lib/auth/god-view-toegang.ts). Twee plekken: onderaan de
+// Vandaag-cockpit (TodayFeed, alleen met toonGodViewTeaser; sinds 7 december 2026 ziet IEDEREEN die
+// cockpit, dus de teaser hangt niet meer vanzelf aan de doelgroep) en als de hele pagina op
+// /god-view voor wie er geen toegang heeft (app/(app)/god-view/page.tsx). Doel is laten zien wát
 // er ontgrendelt bij platformtoegang, niet een echt-maar-vervaagd getal tonen -- dat is met een
 // screenshot-scherpmaak-truc te reconstrueren. Daarom: fictieve, duidelijk als voorbeeld gelabelde
 // cijfers, in exact dezelfde tabelvorm als AgencyGodView's "Portfolio per segment"
