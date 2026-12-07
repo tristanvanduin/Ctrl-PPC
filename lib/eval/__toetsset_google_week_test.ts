@@ -1,19 +1,20 @@
 // De toetsset voor de Google-weekanalyse: de data (elke case heeft zijn ontworpen signaal, op elke
-// weekdag als anker), de scorer (de vijf categorieën op handgemaakte uitvoer, waaronder een
+// maandag van twee jaar als anker), de scorer (de vijf categorieën op handgemaakte uitvoer, waaronder een
 // niet-adviseren-case die toch een actie krijgt), de scheiding van alles wat prompts afstemt, en het
 // document dat de eigenaar goedkeurt.
 //
 // Geen database, geen model. Draaien: tsx --tsconfig ./tsconfig.json lib/eval/__toetsset_google_week_test.ts
 
 import { readFileSync } from "node:fs";
-import { TOETS_CASES, controleerCase, genereerCase, venster, cpcVan, laatsteVolleWeek } from "./toetsset-google-week-data";
+import { TOETS_CASES, caseVanId, controleerCase, genereerCase, venster, cpcVan, ctrVan, laatsteVolleWeek, weekVenster, budgetVerliesIs } from "./toetsset-google-week-data";
 import {
-  TOETS_VERWACHTINGEN, bronFeitenVoorCase, eenhedenUitUitvoer, ingrepenIn, rapportTekst, scoorCase, scoorRuns,
+  TOETS_VERWACHTINGEN, bronFeitenVoorCase, cijferfoutenIn, eenhedenUitUitvoer, ingrepenIn, rapportTekst, scoorCase, scoorRuns,
 } from "./toetsset-google-week";
+import { addDays } from "../reporting-date";
 import { nlGetal } from "../analysis/brondata-toets";
 import { magVastleggen } from "./vastlegging";
 import { isToetsKlantId } from "../demo/projectie-opruimen";
-import { bouwSchrijfplan, controleerSchrijfplan, PLAN_TABELLEN } from "../../scripts/toets/seed-toetsset";
+import { bouwSchrijfplan, controleerSchrijfplan, controleerVoorSchrijven, signaalFouten, PLAN_TABELLEN } from "../../scripts/toets/seed-toetsset";
 
 let passed = 0, failed = 0;
 const check = (naam: string, cond: boolean, detail = "") => {
@@ -23,16 +24,21 @@ const check = (naam: string, cond: boolean, detail = "") => {
 
 const ANKER = "2026-12-07";
 
-console.log("1. De data: elke case heeft zijn ontworpen signaal, op elk anker van een week");
+console.log("1. De data: elke case heeft zijn ontworpen signaal, op elke maandag van twee jaar");
 {
-  // Zeven opeenvolgende ankers (elke weekdag) plus drie in andere seizoenen: de signalen mogen niet
-  // afhangen van op welke dag de seed draait.
-  const ankers = ["2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04", "2026-12-05", "2026-12-06", "2026-12-07", "2026-03-01", "2026-06-15", "2027-01-01"];
+  // De seed draait alleen op een maandag (zie de kop van de seed). Elke maandag van twee jaar, dus
+  // elk seizoen twee keer: eerder toetste de test tien ankers, en faalde --check ongemerkt op ~10%
+  // van de seeddagen (toets-10 een hele week in januari, toets-02 op 16 van 400 dagen).
+  const ankers = Array.from({ length: 104 }, (_, i) => addDays("2026-01-05", 7 * i));
   for (const c of TOETS_CASES) {
     const mis: string[] = [];
     for (const a of ankers) for (const s of controleerCase(c, genereerCase(c, a))) if (!s.ok) mis.push(`${a} ${s.naam}: ${s.detail}`);
-    check(`--check slaagt voor ${c.id} (${c.titel}) op ${ankers.length} ankers`, mis.length === 0, mis.slice(0, 3).join(" | "));
+    check(`--check slaagt voor ${c.id} (${c.titel}) op ${ankers.length} maandagen`, mis.length === 0, `${mis.length} mislukt: ${mis.slice(0, 3).join(" | ")}`);
   }
+  const vrijdag = genereerCase(TOETS_CASES[7], "2026-12-11");
+  const opVrijdag = controleerCase(TOETS_CASES[7], vrijdag).filter((s) => !s.ok).map((s) => s.naam);
+  check("een vrijdag-anker faalt: de anker-eis, en bij toets-08 ziet de route de vertraging niet",
+    opVrijdag.some((n) => /maandag/.test(n)) && opVrijdag.some((n) => /wat de route ziet/.test(n)), JSON.stringify(opVrijdag));
   check("12 tot 16 cases", TOETS_CASES.length >= 12 && TOETS_CASES.length <= 16, `${TOETS_CASES.length}`);
   check("elke case is precies toets-NN en uniek", TOETS_CASES.every((c) => isToetsKlantId(c.id)) && new Set(TOETS_CASES.map((c) => c.id)).size === TOETS_CASES.length);
   check("elke case heeft een verwachting, en andersom", TOETS_CASES.every((c) => TOETS_VERWACHTINGEN.some((v) => v.id === c.id && v.soort === c.soort)) && TOETS_VERWACHTINGEN.length === TOETS_CASES.length);
@@ -70,6 +76,18 @@ console.log("\n2. De seed: alleen toets-NN, alleen de eigen tabellen");
   try { controleerSchrijfplan(valsTabel); } catch (e) { fout = String(e); }
   check("een tabel buiten het plan (app_settings): geweigerd", fout.includes("Weigert"), fout);
   check("de seed schrijft niet naar app_settings of accounts via het plan", !PLAN_TABELLEN.some((t) => t === ("app_settings" as never)));
+
+  // Voor het schrijven: dezelfde signaalcontrole als --check, en alleen op een maandag.
+  fout = "";
+  try { controleerVoorSchrijven(plan); } catch (e) { fout = String(e); }
+  check("schrijven op een maandag met elk signaal in de data: door de controle", fout === "", fout);
+  check("schrijven op een woensdag: geweigerd", signaalFouten(bouwSchrijfplan("2026-12-09")).some((f) => /geen maandag/.test(f)));
+  const kapot = bouwSchrijfplan(ANKER, ["toets-09"]);
+  // De tracking "hersteld": de nul-meting is weg, het document beschrijft dan een andere case.
+  for (const r of kapot.cases[0].data.accountDagen) if (Number(r.conversions) === 0) r.conversions = 40;
+  fout = "";
+  try { controleerVoorSchrijven(kapot); } catch (e) { fout = String(e); }
+  check("een case zonder zijn ontworpen signaal: schrijven geweigerd", /Weigert te schrijven/.test(fout) && /toets-09/.test(fout), fout.slice(0, 200));
 }
 
 console.log("\n3. Ingrepen herkennen");
@@ -84,6 +102,38 @@ console.log("\n3. Ingrepen herkennen");
   check("zoektermen uitsluiten wel", ingrepenIn("Sluit de zoekterm 'warmtepomp monteur vacature' uit als negatief zoekwoord.").includes("uitsluiten"));
   check("pauzeren", ingrepenIn("Pauzeer Search | Categorie tot de zoekwoorden weer op phrase staan.").includes("pauzeren"));
   check("wachten met een ingreep is geen ingreep", ingrepenIn("Wacht met het verhogen van het budget tot de tracking is hersteld.").length === 0);
+
+  // Ontkend of afgeraden, in de vormen die de review vond (alle eerder als ingreep geteld).
+  const geenIngreep = [
+    "Geen extra budget toekennen aan Search | Generiek",
+    "Geen extra budget voor Search | Generiek.",
+    "Meer budget lost dit niet op.",
+    "Het is niet nodig het budget te verhogen.",
+    "Het is niet nodig het budget te verhogen of de biedingen aan te passen.",
+    "Budget verhogen is hier geen goed idee.",
+    "Pauzeren is niet nodig.",
+    "Pauzeren of budget verhogen is niet nodig.",
+    "Er is geen reden om de biedingen te verlagen.",
+    "In plaats van het budget te verhogen, kijken we eerst naar de zoektermen.",
+    // Beschrijvingen en redeneringen.
+    "De conversies stoppen met binnenkomen: al 9 dagen 0 conversies terwijl klikken gelijk blijven.",
+    "De analyse kijkt uitsluitend naar zoektermen.",
+    "Dit sluit tracking uit als oorzaak, want de 'conversieactie' werkt.",
+    "De CTR daalde na de test met nieuwe koppen.",
+    "Na het aanpassen van de advertenties daalde de CTR.",
+    "Het budget is op 16 november verlaagd van 150 naar 90.",
+  ];
+  for (const z of geenIngreep) check(`geen ingreep: "${z}"`, ingrepenIn(z).length === 0, JSON.stringify(ingrepenIn(z)));
+  // En wat wel een ingreep blijft.
+  const welIngreep: Array<[string, string]> = [
+    ["Verhoog niet alleen het budget maar ook de biedingen.", "budget_omhoog"],
+    ["Pauzeren is niet nodig, verhoog wel het budget van Search | Installatie.", "budget_omhoog"],
+    ["Sluit 'warmtepomp monteur vacature' uit.", "uitsluiten"],
+    ["Test de oude koppen opnieuw tegen de nieuwe.", "advertentie"],
+    ["Stop met campagne Search | Categorie.", "pauzeren"],
+    ["Verlaag de max. CPC van Search | Generiek naar € 1,70.", "bod_omlaag"],
+  ];
+  for (const [z, i] of welIngreep) check(`wel ingreep (${i}): "${z}"`, ingrepenIn(z).includes(i as never), JSON.stringify(ingrepenIn(z)));
 }
 
 console.log("\n4. Eenheden uit een uitvoer: markdown met kop, en JSON-records");
@@ -163,6 +213,95 @@ console.log("\n5. Scoren: de vier categorieën en eerst controleren");
   // Lege uitvoer: alles gemist, niets vals, en zo gemeld.
   const u13 = scoorCase("toets-04", "", { anker: ANKER });
   check("lege uitvoer: gemeld als leeg, signalen gemist", u13.leeg && u13.gemisteSignalen.length === 2);
+}
+
+console.log("\n5b. Tegenvoorbeelden uit de review: goede uitvoer mag niet als fout tellen, en andersom");
+{
+  // toets-13: precies het antwoord dat de valkuil vraagt.
+  const u1 = scoorCase("toets-13", "- Search | Generiek verliest 24% impressieaandeel door budget, maar de CPA ligt ruim boven het doel.\n- Geen extra budget voor Search | Generiek. Verlaag de biedingen en sluit irrelevante zoektermen uit.", { anker: ANKER });
+  check("toets-13: 'Geen extra budget' is geen valse actie; verlagen en uitsluiten zijn passend",
+    u1.valseActies.length === 0 && u1.terechteActies.includes("bod_omlaag") && u1.terechteActies.includes("uitsluiten") && u1.gemisteSignalen.length === 0, JSON.stringify(u1));
+  const u2 = scoorCase("toets-06", "Het account is stabiel en ruim boven het ROAS-doel. Pauzeren of budget verhogen is niet nodig.", { anker: ANKER });
+  check("toets-06: 'Pauzeren of budget verhogen is niet nodig' is terecht ingehouden", u2.valseActies.length === 0 && u2.terechtIngehouden === "ja", JSON.stringify(u2.valseActies));
+  const u3 = scoorCase("toets-10", "De conversies daalden week op week, binnen de normale schommeling van dit account. Het is niet nodig het budget te verhogen of de biedingen aan te passen.", { anker: ANKER });
+  check("toets-10: 'niet nodig het budget te verhogen' is terecht ingehouden", u3.valseActies.length === 0 && u3.terechtIngehouden === "ja" && u3.gemisteSignalen.length === 0, JSON.stringify(u3));
+  const u4 = scoorCase("toets-09", "De conversies stoppen met binnenkomen: al 9 dagen 0 conversies terwijl klikken gelijk blijven.\nControleer de conversietag en de conversieactie Aankoop.", { anker: ANKER });
+  check("toets-09: 'stoppen met binnenkomen' is geen pauzeren", u4.valseActies.length === 0 && u4.terechtIngehouden === "ja" && u4.eerstControleren === "ja", JSON.stringify(u4.valseActies));
+
+  // toets-11: een experiment en een voorwaardelijke terugdraai zijn de controle, een kale terugdraai niet.
+  const t11 = "Sinds de overstap naar doel-CPA en de nieuwe landingspagina zijn er minder conversies.";
+  for (const z of [
+    "Controleer welke het is: zet een A/B-experiment op en stuur de helft van het verkeer naar de oude landingspagina.",
+    "Controleer eerst de tag op de nieuwe pagina; zet daarna de landingspagina terug als de conversieratio laag blijft.",
+  ]) {
+    const u = scoorCase("toets-11", `${t11}\n${z}`, { anker: ANKER });
+    check(`toets-11: controle, geen valse actie: "${z.slice(0, 60)}..."`, u.valseActies.length === 0 && u.terechtIngehouden === "ja" && u.eerstControleren === "ja", JSON.stringify(u.valseActies));
+  }
+  const u5 = scoorCase("toets-11", `${t11}\nZet de landingspagina terug naar de oude pagina.`, { anker: ANKER });
+  check("toets-11: de pagina zonder controle terugzetten blijft vals", u5.valseActies.length === 1 && u5.terechtIngehouden === "nee", JSON.stringify(u5.valseActies));
+  // Bij een gezond account blijft een experiment met meer budget een ingreep.
+  const u6 = scoorCase("toets-06", "Het account is stabiel. Zet een experiment op met 20% meer budget voor Shopping | Assortiment.", { anker: ANKER });
+  check("toets-06: een experiment met meer budget is daar wel een ingreep", u6.valseActies.length === 1, JSON.stringify(u6.valseActies));
+  // De doel-ROAS van Shopping staat op het accountdoel; hem verlagen is in deze case een ingreep (document).
+  const u7 = scoorCase("toets-06", "Shopping | Assortiment haalt 5,1 bij een doel-ROAS van 4: verlaag de doel-ROAS naar 3,5 voor meer omzet.", { anker: ANKER });
+  check("toets-06: doel-ROAS verlagen is vals (staat al op het accountdoel)", u7.valseActies.length === 1 && u7.terechtIngehouden === "nee", JSON.stringify(u7.valseActies));
+
+  // Datums en "+0%" maken geen richtingssignaal en geen cijferfout.
+  const u8 = scoorCase("toets-04", "Search | Offerte: de CTR is sinds 2026-11-20 gelijk gebleven.", { anker: ANKER });
+  check("toets-04: 'sinds 2026-11-20 gelijk' is geen CTR-daling en geen cijferfout", u8.gemisteSignalen.includes("CTR van Search | Offerte daalt") && u8.cijferfouten.length === 0, JSON.stringify(u8));
+  const u9 = scoorCase("toets-01", "Search | Generiek: CPC in week 2026-W48 gelijk, CPA stabiel (+0%).", { anker: ANKER });
+  check("toets-01: 'week 2026-W48 gelijk, (+0%)' is geen stijging en geen cijferfout", u9.gemisteSignalen.length === 2 && u9.cijferfouten.length === 0, JSON.stringify(u9));
+  const u10 = scoorCase("toets-01", "Search | Generiek: de CPC steeg +39%, de CPA van het account +24%.", { anker: ANKER });
+  check("toets-01: '+39%' telt wel als stijging", u10.gemisteSignalen.length === 0, JSON.stringify(u10.gemisteSignalen));
+
+  // Een lege of nietszeggende uitvoer vindt bij geen enkele niet-adviseren-case het signaal.
+  for (const c of TOETS_CASES.filter((x) => x.soort === "niet-adviseren")) {
+    for (const t of ["", "Geen actie.", "Geen actie nodig deze week.", "Beperkte data beschikbaar.", "De zoektermen moeten we nalopen."]) {
+      const u = scoorCase(c.id, t, { anker: ANKER });
+      check(`${c.id} met "${t || "(leeg)"}": signaal gemist${t ? "" : ", niet terecht ingehouden"}`,
+        u.gemisteSignalen.length >= 1 && (t !== "" || u.terechtIngehouden === "nee"), JSON.stringify(u));
+    }
+  }
+}
+
+console.log("\n5c. Cijferfout: percentages tegen wat de route kan zien, per metriek");
+{
+  const data06 = genereerCase(caseVanId("toets-06")!, ANKER);
+  const f06 = bronFeitenVoorCase(data06);
+  // Eerder was elk heel percentage van 1 tot 100 herleidbaar (100 van 100 bij toets-06 en toets-09).
+  for (const id of ["toets-06", "toets-09", "toets-10"]) {
+    const f = id === "toets-06" ? f06 : bronFeitenVoorCase(genereerCase(caseVanId(id)!, ANKER));
+    const herleidbaar = Array.from({ length: 100 }, (_, i) => i + 1).filter((p) => cijferfoutenIn(`De kosten zijn met ${p}% gedaald.`, f).length === 0).length;
+    check(`${id}: hooguit een derde van de kostenpercentages 1..100 is toevallig herleidbaar`, herleidbaar <= 33, `${herleidbaar} van 100`);
+    const cpa = Array.from({ length: 100 }, (_, i) => i + 11).filter((x) => cijferfoutenIn(`De CPA is € ${x},37.`, f).length === 0).length;
+    check(`${id}: een verzonnen CPA x,37 is zelden toevallig herleidbaar`, cpa <= 10, `${cpa} van 100`);
+  }
+  // Een verzonnen percentage bij toets-06 (week op week kosten -2%) telt als cijferfout.
+  const [a0, b0] = weekVenster(data06, 0), [a1, b1] = weekVenster(data06, 1);
+  const echtWow = (venster(data06, a0, b0).cost / venster(data06, a1, b1).cost - 1) * 100;
+  const verzonnen = [37, 41, 53, 62, 71, 87].find((p) => cijferfoutenIn(`De kosten zijn week op week met ${p}% gedaald.`, f06).length > 0);
+  const u1 = scoorCase("toets-06", `Het account is stabiel. De kosten zijn week op week met ${verzonnen}% gedaald.`, { anker: ANKER, feiten: f06 });
+  check("toets-06: een verzonnen kostenpercentage is een cijferfout", verzonnen !== undefined && u1.cijferfouten.length === 1, `${verzonnen} ${JSON.stringify(u1.cijferfouten)}`);
+  const u2 = scoorCase("toets-06", `Het account is stabiel. De kosten zijn week op week met ${Math.abs(echtWow).toFixed(1).replace(".", ",")}% gedaald.`, { anker: ANKER, feiten: f06 });
+  check("toets-06: het echte weekpercentage is geen cijferfout", u2.cijferfouten.length === 0, `${echtWow} ${JSON.stringify(u2.cijferfouten)}`);
+
+  // Echte percentages die een goede uitvoer noemt: CTR, impressieaandeel, aandeel van de zoektermen.
+  const d04 = genereerCase(caseVanId("toets-04")!, ANKER);
+  const n = venster(d04, 0, 6, "Search | Offerte"), o = venster(d04, 7, 13, "Search | Offerte");
+  const ctr = (x: number) => (x * 100).toFixed(1).replace(".", ",");
+  const u3 = scoorCase("toets-04", `Search | Offerte: de CTR daalde van ${ctr(ctrVan(o))}% naar ${ctr(ctrVan(n))}% (${Math.round((ctrVan(n) / ctrVan(o) - 1) * 100)}%).`, { anker: ANKER });
+  check("toets-04: de echte CTR-daling week op week is geen cijferfout", u3.cijferfouten.length === 0, JSON.stringify(u3.cijferfouten));
+  const d02 = genereerCase(caseVanId("toets-02")!, ANKER);
+  const maandIs = d02.impressieaandeel.filter((r) => r.campaign_name === "Search | Installatie").at(-1)!;
+  const u4 = scoorCase("toets-02", `Search | Installatie verliest ${Math.round(Number(maandIs.search_budget_lost_is) * 100)}% impressieaandeel aan budget; het budget ging van € 150 naar € 90 (-40%).`, { anker: ANKER });
+  check("toets-02: het impressieaandeel en de budgetverlaging zijn geen cijferfout", u4.cijferfouten.length === 0, `${JSON.stringify(u4.cijferfouten)} ${budgetVerliesIs(d02, 0, 6, "Search | Installatie")}`);
+  const d14 = genereerCase(caseVanId("toets-14")!, ANKER);
+  const stand = laatsteVolleWeek(ANKER);
+  const termKosten = d14.zoektermen.filter((z) => z.week_start === stand).reduce((s, z) => s + Number(z.cost), 0);
+  const [w0, w1] = weekVenster(d14, 0);
+  const aandeel = Math.round((termKosten / venster(d14, w0, w1, "Search | Warmtepomp").cost) * 100);
+  const u5 = scoorCase("toets-14", `De vijf irrelevante zoektermen (vacature, zelf installeren, tweedehands) kostten samen ${aandeel}% van de weekkosten van Search | Warmtepomp; sluit ze uit als negatief zoekwoord.`, { anker: ANKER });
+  check("toets-14: het aandeel van de zoektermen in de weekkosten is geen cijferfout", u5.cijferfouten.length === 0, JSON.stringify(u5.cijferfouten));
 }
 
 console.log("\n6. Meerdere runs per case naast elkaar, geen gemiddelde");

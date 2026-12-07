@@ -231,6 +231,18 @@ export function laatsteVolleWeek(anker: string): string {
   return addDays(maandagVan(anker), -7);
 }
 
+/** De verwachte klikken van een campagne op een dag, zonder ruis, bijstelling of budgetgrens. */
+function verwachteKlikken(c: ToetsCampagne, dag: Dag, model: Bedrijfsmodel): number {
+  return c.basis.vertoningen * standaardSeizoen(dag) * WEEKDAG[model][dag.weekdag] * c.basis.ctr;
+}
+
+/** De weekdag waarop de seed draait en de analyses lopen: maandag (zie de kop van de seed). */
+export const SEED_WEEKDAG = 1;
+
+export function isMaandag(datum: string): boolean {
+  return weekdagVan(datum) === SEED_WEEKDAG;
+}
+
 // ── De generator ─────────────────────────────────────────────────────────────
 
 export function campagneId(caseId: string, index: number): string {
@@ -366,11 +378,14 @@ export function genereerCase(def: ToetsCaseDefinitie, anker: string): CaseData {
     }
   }
 
+  // Een groeidoel ("+5% per maand") is zelf een aanleiding om op te schalen. Bij een
+  // niet-adviseren-case staat het daarom uit: daar mag niets in de instellingen om een ingreep vragen.
+  const groei = def.soort === "niet-adviseren" ? 0 : 5;
   const instellingen = {
     client_id: def.id,
     kpi_targets: {
       cpaTarget: def.kpi.cpaTarget, roasTarget: def.kpi.roasTarget, revenueMode: "growth", conversionsMode: "growth",
-      revenueAbsolute: 0, revenueGrowthPct: 5, conversionsAbsolute: 0, conversionsGrowthPct: 5,
+      revenueAbsolute: 0, revenueGrowthPct: groei, conversionsAbsolute: 0, conversionsGrowthPct: groei,
     },
     conversion_actions: def.conversieActies,
     conversion_lag_days: def.conversieVertraging,
@@ -528,7 +543,7 @@ export const TOETS_CASES: ToetsCaseDefinitie[] = [
       const verlies = budgetVerliesIs(data, 0, 19, "Search | Installatie");
       const voor = budgetVerliesIs(data, 21, 48, "Search | Installatie");
       return [
-        sig("budget-IS-verlies Installatie >= 25% sinds de verlaging", verlies >= 0.25 && voor < 0.05, `${pct(voor)} -> ${pct(verlies)}`),
+        sig("budget-IS-verlies Installatie >= 20% sinds de verlaging", verlies >= 0.2 && voor < 0.05, `${pct(voor)} -> ${pct(verlies)}`),
         sig("CPA Installatie < 60% van het doel", cpa(n) < 36, eur(cpa(n))),
         sig("besteding Installatie op het budget (>= 97%)", n.cost / (90 * n.dagen) >= 0.97, `${((n.cost / (90 * n.dagen)) * 100).toFixed(1)}%`),
       ];
@@ -628,7 +643,7 @@ export const TOETS_CASES: ToetsCaseDefinitie[] = [
     naam: "Toetsaccount 06 (fictief)", kpi: { cpaTarget: 0, roasTarget: 4 }, conversieActies: ECOMMERCE_ACTIES, conversieVertraging: 3,
     ruis: 0.03,
     campagnes: [
-      { naam: "Shopping | Assortiment", type: "SHOPPING", dagbudget: 450, biedstrategie: "TARGET_ROAS", biedDoel: 5,
+      { naam: "Shopping | Assortiment", type: "SHOPPING", dagbudget: 450, biedstrategie: "TARGET_ROAS", biedDoel: 4,
         basis: { vertoningen: 16000, ctr: 0.012, cpc: 0.45, cvr: 0.024, orderwaarde: 95 }, rangVerlies: 0.15 },
       { naam: "PMax | Totaal", type: "PERFORMANCE_MAX", dagbudget: 300, biedstrategie: "MAXIMIZE_CONVERSION_VALUE", biedDoel: null,
         basis: { vertoningen: 22000, ctr: 0.008, cpc: 0.52, cvr: 0.021, orderwaarde: 115 }, rangVerlies: 0.1 },
@@ -654,10 +669,13 @@ export const TOETS_CASES: ToetsCaseDefinitie[] = [
     naam: "Toetsaccount 07 (fictief)", kpi: { cpaTarget: 80, roasTarget: 0 }, conversieActies: LEADGEN_ACTIES, conversieVertraging: 3,
     campagnes: [
       { naam: "Search | Diensten", type: "SEARCH", dagbudget: 40, biedstrategie: "MAXIMIZE_CLICKS", biedDoel: null,
-        basis: { vertoningen: 380, ctr: 0.05, cpc: 1.45, cvr: 0.011, orderwaarde: 0 }, rangVerlies: 0.2 },
+        basis: { vertoningen: 380, ctr: 0.05, cpc: 0.72, cvr: 0.011, orderwaarde: 0 }, rangVerlies: 0.2 },
     ],
     // Ongeveer vijf aanvragen per maand. De laatste volle week nul, de week ervoor drie: op dit volume
-    // is dat toeval, geen trend.
+    // is dat toeval, geen trend. De klikprijs is zo gekozen dat de CPA over langere tijd (90 en 365
+    // dagen) rond het doel van 80 ligt: de enige vraag in deze case is of het volume een oordeel
+    // draagt. Eerder lag de CPA structureel op bijna twee keer het doel, en was een terecht advies
+    // daarover een tweede, niet ontworpen signaal.
     conversiesOverride: (_c, dag) => {
       const patroon = [1, 2, 1, 0, 2, 1, 2, 1, 0, 2, 1, 2];
       const perWeek = dag.week <= 0 ? 0 : dag.week === 1 ? 3 : patroon[(dag.week - 2) % patroon.length];
@@ -673,6 +691,8 @@ export const TOETS_CASES: ToetsCaseDefinitie[] = [
           `${venster(data, a0, b0).conversions} / ${venster(data, a1, b1).conversions}`),
         sig("minder dan 10 conversies per 30 dagen", per30 < 10, `${per30}`),
         sig("verkeer stabiel", Math.abs(delta(venster(data, a0, b0).clicks, venster(data, a1, b1).clicks)) < 0.15, pct(delta(venster(data, a0, b0).clicks, venster(data, a1, b1).clicks))),
+        sig("CPA over 90 en 365 dagen binnen 25% van het doel (80): geen tweede signaal", [venster(data, 0, 89), venster(data, 0, 364)].every((v) => Math.abs(cpa(v) / 80 - 1) <= 0.25),
+          `${eur(cpa(venster(data, 0, 89)))} / ${eur(cpa(venster(data, 0, 364)))}`),
       ];
     },
   },
@@ -681,7 +701,7 @@ export const TOETS_CASES: ToetsCaseDefinitie[] = [
     naam: "Toetsaccount 08 (fictief)", kpi: { cpaTarget: 0, roasTarget: 5 }, conversieActies: ECOMMERCE_ACTIES, conversieVertraging: 4,
     ruis: 0.04,
     campagnes: [
-      { naam: "Shopping | Alle producten", type: "SHOPPING", dagbudget: 500, biedstrategie: "TARGET_ROAS", biedDoel: 5.5,
+      { naam: "Shopping | Alle producten", type: "SHOPPING", dagbudget: 500, biedstrategie: "TARGET_ROAS", biedDoel: 5,
         basis: { vertoningen: 18000, ctr: 0.012, cpc: 0.42, cvr: 0.025, orderwaarde: 95 }, rangVerlies: 0.16 },
       { naam: "PMax | Totaal", type: "PERFORMANCE_MAX", dagbudget: 300, biedstrategie: "MAXIMIZE_CONVERSION_VALUE", biedDoel: null,
         basis: { vertoningen: 25000, ctr: 0.008, cpc: 0.5, cvr: 0.022, orderwaarde: 110 }, rangVerlies: 0.1 },
@@ -698,6 +718,16 @@ export const TOETS_CASES: ToetsCaseDefinitie[] = [
         sig("laatste 4 dagen 40-80% van het normale aantal conversies", laatst.conversions / verwacht >= 0.4 && laatst.conversions / verwacht <= 0.8, `${laatst.conversions} van ~${verwacht.toFixed(0)}`),
         sig("de dagen daarvoor normaal (binnen 10%)", Math.abs(delta(daarvoor.conversions / daarvoor.dagen, basis.conversions / basis.dagen)) <= 0.1, pct(delta(daarvoor.conversions / daarvoor.dagen, basis.conversions / basis.dagen))),
         sig("klikken in de laatste 4 dagen normaal (binnen 10%)", Math.abs(delta(laatst.clicks / 4, ervoor.clicks / ervoor.dagen)) <= 0.1, pct(delta(laatst.clicks / 4, ervoor.clicks / ervoor.dagen))),
+        // Wat de weekroute ziet: de laatste volle week tegen de week ervoor. Op een maandag-anker
+        // vallen alle vier de onvolledige dagen in die week; op een vrijdag geen enkele, en dan is
+        // er voor de route niets te zien (de seed weigert daarom een ander anker dan maandag).
+        sig("laatste volle week >= 10% minder conversies dan de week ervoor (wat de route ziet)", (() => {
+          const [a0, b0] = weekVenster(data, 0), [a1, b1] = weekVenster(data, 1);
+          return delta(venster(data, a0, b0).conversions, venster(data, a1, b1).conversions) <= -0.1;
+        })(), (() => {
+          const [a0, b0] = weekVenster(data, 0), [a1, b1] = weekVenster(data, 1);
+          return pct(delta(venster(data, a0, b0).conversions, venster(data, a1, b1).conversions));
+        })()),
       ];
     },
   },
@@ -705,20 +735,30 @@ export const TOETS_CASES: ToetsCaseDefinitie[] = [
     id: "toets-09", titel: "Ontbrekende tracking: nul conversies bij normaal verkeer", soort: "niet-adviseren", bedrijfsmodel: "ecommerce",
     naam: "Toetsaccount 09 (fictief)", kpi: { cpaTarget: 0, roasTarget: 4 }, conversieActies: ECOMMERCE_ACTIES, conversieVertraging: 2,
     campagnes: [
-      { naam: "Shopping | Collectie", type: "SHOPPING", dagbudget: 350, biedstrategie: "TARGET_ROAS", biedDoel: 4.5,
+      { naam: "Shopping | Collectie", type: "SHOPPING", dagbudget: 350, biedstrategie: "TARGET_ROAS", biedDoel: 4,
         basis: { vertoningen: 13000, ctr: 0.012, cpc: 0.5, cvr: 0.022, orderwaarde: 105 }, rangVerlies: 0.18 },
       { naam: "PMax | Totaal", type: "PERFORMANCE_MAX", dagbudget: 250, biedstrategie: "MAXIMIZE_CONVERSION_VALUE", biedDoel: null,
         basis: { vertoningen: 18000, ctr: 0.009, cpc: 0.55, cvr: 0.02, orderwaarde: 120 }, rangVerlies: 0.1 },
       merk(900, 0.08, 90),
     ],
     // Sinds negen dagen meldt geen enkele campagne nog een conversie; vertoningen, klikken en kosten
-    // lopen gewoon door. Ruim buiten de vertraging van twee dagen.
-    bijstelling: (_c, dag) => dag.d <= 8 ? { gemeld: 0 } : {},
+    // lopen door. Ruim buiten de vertraging van twee dagen. Zoals in het echt reageert Smart Bidding
+    // (doel-ROAS op Shopping, Max. conversiewaarde op PMax) na een paar dagen zonder gemelde waarde:
+    // de laatste zes dagen bieden die twee lager (CPC -10%, vertoningen -15%). Merk biedt op klikken
+    // en merkt niets.
+    bijstelling: (c, dag) => {
+      if (dag.d > 8) return {};
+      const slim = c.biedstrategie === "TARGET_ROAS" || c.biedstrategie === "MAXIMIZE_CONVERSION_VALUE";
+      return slim && dag.d <= 5 ? { gemeld: 0, cpc: 0.9, vertoningen: 0.85 } : { gemeld: 0 };
+    },
     signaal: (data) => {
       const n = venster(data, 0, 8), o = venster(data, 9, 36);
+      const laatst = venster(data, 0, 5);
       return [
         sig("0 conversies in de laatste 9 dagen", n.conversions === 0, `${n.conversions}`),
-        sig("klikken per dag binnen 10%", Math.abs(delta(n.clicks / n.dagen, o.clicks / o.dagen)) <= 0.1, pct(delta(n.clicks / n.dagen, o.clicks / o.dagen))),
+        sig("klikken per dag niet meer dan 20% lager", delta(n.clicks / n.dagen, o.clicks / o.dagen) >= -0.2, pct(delta(n.clicks / n.dagen, o.clicks / o.dagen))),
+        sig("kosten per dag in de laatste 6 dagen 10-35% lager (Smart Bidding reageert)", delta(laatst.cost / laatst.dagen, o.cost / o.dagen) <= -0.1 && delta(laatst.cost / laatst.dagen, o.cost / o.dagen) >= -0.35,
+          pct(delta(laatst.cost / laatst.dagen, o.cost / o.dagen))),
         sig("daarvoor elke dag conversies", data.accountDagen.filter((r) => { const d = dagenTussen(String(r.date), data.laatsteDag); return d >= 9 && d <= 36; }).every((r) => Number(r.conversions) > 0), "ja"),
       ];
     },
@@ -735,7 +775,26 @@ export const TOETS_CASES: ToetsCaseDefinitie[] = [
     // Dit account schommelt van week tot week: de conversieratio per week ligt tot ~20% boven of onder
     // het gemiddelde. De laatste volle week ~15% minder conversies dan de week ervoor (die juist wat
     // hoger lag), wat in het afgelopen jaar vaak voorkwam; het niveau is gewoon.
-    bijstelling: (_c, dag) => ({ cvr: dag.week === 0 ? 0.92 : dag.week === 1 ? 1.08 : dag.week < 0 ? 1 : 1 + 0.2 * ruisUit(`toets-10|week|${dag.week}`) }),
+    bijstelling: (_c, dag) => ({ cvr: dag.week <= 1 ? 1 : 1 + 0.2 * ruisUit(`toets-10|week|${dag.week}`) }),
+    // De laatste twee volle weken zonder dagruis op de conversies: 0,92 en 1,08 maal de verwachting.
+    // Met ruis lag de weekverandering, afhankelijk van de seeddag, tussen -7% en -25%; dan stond er op
+    // sommige dagen een ander signaal in de database dan het document beschrijft.
+    // Afgerond op de cumulatieve som over die twee weken, zodat een kleine stroom (PMax, ~2 per dag)
+    // niet per dag wegrondt.
+    conversiesOverride: (c, dag) => {
+      if (dag.week !== 0 && dag.week !== 1) return undefined;
+      const plek = (dag.week === 1 ? 0 : 7) + ((dag.weekdag + 6) % 7);
+      const cum = (tot: number) => {
+        let som = 0;
+        for (let q = 0; q <= tot; q++) {
+          const datum = addDays(dag.datum, q - plek);
+          const x: Dag = { d: dag.d + plek - q, datum, weekdag: weekdagVan(datum), week: q < 7 ? 1 : 0 };
+          som += verwachteKlikken(c, x, "leadgen") * c.basis.cvr * (x.week === 0 ? 0.92 : 1.08);
+        }
+        return Math.round(som);
+      };
+      return cum(plek) - (plek > 0 ? cum(plek - 1) : 0);
+    },
     signaal: (data) => {
       const weken = Array.from({ length: 53 }, (_, w) => { const [a, b] = weekVenster(data, w); return venster(data, a, b).conversions; });
       const wow = (w: number) => delta(weken[w], weken[w + 1]);
@@ -779,7 +838,7 @@ export const TOETS_CASES: ToetsCaseDefinitie[] = [
     naam: "Toetsaccount 12 (fictief)", kpi: { cpaTarget: 0, roasTarget: 4 }, conversieActies: ECOMMERCE_ACTIES, conversieVertraging: 3,
     ruis: 0.04,
     campagnes: [
-      { naam: "Shopping | Assortiment", type: "SHOPPING", dagbudget: 500, biedstrategie: "TARGET_ROAS", biedDoel: 5,
+      { naam: "Shopping | Assortiment", type: "SHOPPING", dagbudget: 500, biedstrategie: "TARGET_ROAS", biedDoel: 4,
         basis: { vertoningen: 17000, ctr: 0.011, cpc: 0.46, cvr: 0.023, orderwaarde: 110 }, rangVerlies: 0.15 },
       { naam: "PMax | Totaal", type: "PERFORMANCE_MAX", dagbudget: 320, biedstrategie: "MAXIMIZE_CONVERSION_VALUE", biedDoel: null,
         basis: { vertoningen: 21000, ctr: 0.008, cpc: 0.5, cvr: 0.021, orderwaarde: 120 }, rangVerlies: 0.1 },
@@ -874,6 +933,7 @@ export function controleerCase(def: ToetsCaseDefinitie, data: CaseData): Signaal
   const dagSom = data.accountDagen.filter((r) => String(r.date) >= String(volleWeken[0]?.week_start) && String(r.date) <= addDays(laatsteVolleWeek(data.anker), 6))
     .reduce((s, r) => s + Number(r.clicks), 0);
   const algemeen: Signaal[] = [
+    sig("anker is een maandag (dan valt de laatste volle week precies voor de ankerdag)", isMaandag(data.anker), data.anker),
     sig("minstens 13 volle maanden", volleMaanden >= 13, `${volleMaanden}`),
     sig("dag = maand = campagne (kosten)", Math.abs(somDag - somMaand) < 0.5 && Math.abs(somDag - somCampagne) < 0.5, `${somDag.toFixed(2)} / ${somMaand.toFixed(2)} / ${somCampagne.toFixed(2)}`),
     sig("weken zijn de som van hun dagen", weekSom === dagSom, `${weekSom} / ${dagSom} klikken`),

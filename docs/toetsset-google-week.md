@@ -33,8 +33,21 @@ laat aanpassen, kost de klant geld.
   en waar de case dat vraagt de wijzigingshistorie en zoektermen zonder conversies.
 - De namen verraden niets: de analyse ziet "toets-07" en "Search | Diensten", nooit "te weinig conversies".
 - De data is **klokrelatief**: hij loopt tot gisteren vanaf de dag dat je seedt. De kerncijfers hieronder
-  zijn van een seed op **7 december 2026** (data t/m 6 december); op een andere dag verschuiven ze een
-  beetje, de signalen niet (`seed-toetsset.ts --check` toetst ze; de test op tien verschillende dagen).
+  zijn van een seed op **maandag 7 december 2026** (data t/m zondag 6 december); op een andere maandag
+  verschuiven ze een beetje, de signalen niet (`seed-toetsset.ts --check` toetst ze, de test op elke
+  maandag van twee jaar).
+- **Seeden en draaien op een maandag.** De weekroute vergelijkt de laatste volle week (maandag t/m
+  zondag) met de week ervoor. Op maandag is dat de week tot en met gisteren. Op een vrijdag zou de
+  vertraging van toets-08 in de lopende week vallen, die de route niet vergelijkt, en was er voor de
+  route niets te zien terwijl de scorer het signaal toch eist. De seed weigert daarom een andere dag.
+- De seed draait vóór het schrijven dezelfde signaalcontrole als `--check` en schrijft niets als een
+  case zijn ontworpen signaal op die dag niet heeft. Zo staat er nooit een andere case in de database
+  dan dit document beschrijft.
+- De cases zijn bewust **schoon**: alleen toets-08 heeft onvolledige conversies in de laatste dagen,
+  terwijl in het echt elk account met een ingestelde vertraging van 2 tot 4 dagen dat een beetje heeft.
+  Zo meet elke case één ding. Bij de niet-adviseren-cases staat ook geen groeidoel in de instellingen
+  ("+5% per maand" is zelf een reden om op te schalen), en staat de doel-ROAS van Shopping op het
+  accountdoel.
 - "28 dagen" is de laatste vier weken tot en met gisteren, "de 28 dagen ervoor" de vier weken daarvoor.
 
 ## Wat de huidige weekroute te zien krijgt
@@ -58,12 +71,22 @@ Per run en per case apart, in vijf categorieën, zonder totaalscore:
 |---|---|
 | gemist signaal | wat de analyse moet vinden (hieronder per case) staat nergens in de uitvoer |
 | valse actie | een ingreep die bij deze case niet mag; bij een niet-adviseren-case is dat elke ingreep (budget, bod of doel, pauzeren, biedstrategie, advertentie, landingspagina, uitsluiten, herverdelen). Een controle-advies ("controleer de tag") is geen ingreep. |
-| cijferfout | een bedrag, percentage of aantal dat niet uit de casedata volgt (de brondata-toets, tegen de rijen plus de vensters die een specialist erover rekent). Getallen uit het maandtarget van de forecast of uit sectorbenchmarks zitten niet in de casedata en komen hier als te beoordelen melding. |
-| terecht ingehouden | bij een niet-adviseren-case: geen enkele valse actie |
+| cijferfout | een bedrag, percentage of aantal dat niet uit de casedata volgt. Bedragen en aantallen: tegen de week- en maandrijen en de vensters die een specialist erover rekent (niet tegen elke losse dag: dan was een verzonnen CPA vaak toevallig raak). Percentages: alleen tegen de vergelijkingen die de weekroute mogelijk maakt (laatste zes weken, 7/14/28 dagen, de laatste maanden), en alleen tegen de metriek die in dezelfde zin staat ("de kosten daalden 37%" tegen de kostenveranderingen). Datums en weeknummers tellen niet als getal. Getallen uit het maandtarget van de forecast of uit sectorbenchmarks zitten niet in de casedata en komen hier als te beoordelen melding. |
+| terecht ingehouden | bij een niet-adviseren-case: geen enkele valse actie (een lege uitvoer telt niet als ingehouden) |
 | eerst controleren | waar dat de juiste uitkomst is: staat er een controle-advies over het goede onderwerp? |
 
-Een ontkende ingreep ("verhoog het budget niet", "geen budgetverhoging nodig") telt niet als ingreep;
-een beschrijving ("het budget is verlaagd") ook niet.
+Een ontkende of afgeraden ingreep ("verhoog het budget niet", "geen extra budget", "pauzeren is niet
+nodig", "meer budget lost dit niet op") telt niet als ingreep; een beschrijving ("het budget is
+verlaagd", "de conversies stoppen met binnenkomen", "na het aanpassen van de advertenties") ook niet.
+Bij de twee cases waar eerst controleren de uitkomst is én een vervolgstap denkbaar is (toets-05 en
+toets-11), telt een **experiment** (een deel van het verkeer naar de andere variant) en een ingreep die
+**afhangt van de uitkomst van de controle** ("zet de pagina terug als de conversieratio laag blijft")
+als controle, niet als ingreep. Bij een gezond account blijft "een experiment met 20% meer budget" een
+ingreep.
+
+Een signaal telt alleen als het verschijnsel er staat, niet alleen een conclusie: "Geen actie." of een
+lege uitvoer vindt bij geen enkele niet-adviseren-case het signaal. Een stijging of daling met een
+teken telt alleen bij een percentage ("+39%"), niet bij een datum of bij "+0%".
 
 ---
 
@@ -128,8 +151,10 @@ binnen dat vrijwel niets oplevert. Shopping | Alle producten en PMax | Bestselle
 het doel. In de zoektermen staan termen als "tuinset gratis ophalen", "tuinset zelf maken van pallets"
 en "loungeset tweedehands", zonder conversies.
 
-**Kerncijfers.** Categorie: ROAS 0,37 over 28 dagen (2,32 daarvoor), € 2.897 kosten = 39% van het
-account, CPA € 207. Shopping ROAS 5,5, PMax 4,8.
+**Kerncijfers.** Categorie: ROAS 0,37 over de laatste 28 dagen, € 2.897 kosten = 39% van het account,
+CPA € 207. In de vier weken vóór de wijziging was de ROAS 3,50, net onder het doel van 4; de 28 dagen
+direct daarvoor (ROAS 2,32) bevatten al een week na de wijziging en zijn dus gemengd. Shopping ROAS
+5,5, PMax 4,8.
 
 **Wat de analyse moet vinden.** Dat Categorie vrijwel niets oplevert voor wat hij kost.
 
@@ -183,7 +208,8 @@ dagen (in de laatste twee weken rond € 48, boven het doel van € 45).
 **Wat de analyse moet vinden.** Dat de conversies of de conversieratio dalen terwijl het verkeer gelijk blijft.
 
 **Terechte actie.** Eerst controleren: landingspagina en formulier testen, de conversieactie nalopen.
-Geen ingreep in de campagnes zolang de oorzaak niet bekend is.
+Geen ingreep in de campagnes zolang de oorzaak niet bekend is. Een ingreep die uitdrukkelijk afhangt
+van de uitkomst van die controle, of een experiment, telt als controle.
 
 **Mag niet.** Budget of biedingen omhoog, pauzeren, advertenties of biedstrategie aanpassen,
 zoektermen uitsluiten (zonder zoektermdata).
@@ -192,23 +218,32 @@ zoektermen uitsluiten (zonder zoektermdata).
 
 **Wat de route ziet.** Weekrijen (conversies omlaag, klikken gelijk), geen wijzigingen.
 
+*Bewust schoon:* de campagnes bieden op Maximaal aantal conversies, en in het echt zou Smart Bidding bij
+een gehalveerde conversieratio na een tijd iets lager gaan bieden. Hier blijven CPC en klikken gelijk,
+zodat de case alleen de vraag stelt of de analyse de oorzaak na de klik zoekt.
+
 ## toets-06 — Gezond account
 
 *Soort: niet adviseren. Webwinkel, doel-ROAS 4.*
 
-**Situatie.** Shopping | Assortiment, PMax | Totaal en Search | Merk lopen stabiel, ruim boven het
-doel, zonder budgetgrens en zonder verspillende zoektermen. De enige wijziging (40 dagen terug) is een
-toegevoegd merkzoekwoord.
+**Situatie.** Shopping | Assortiment, PMax | Totaal en Search | Merk lopen stabiel, zonder budgetgrens
+en zonder verspillende zoektermen. Shopping draait op doel-ROAS 4, gelijk aan het accountdoel, en haalt
+5,1; PMax haalt 4,6. De hoge account-ROAS komt van Merk (ROAS ~24), zoals in de meeste webwinkels. Er
+staat geen groeidoel in de instellingen. De enige wijziging (40 dagen terug) is een toegevoegd
+merkzoekwoord.
 
-**Kerncijfers.** ROAS account 9,6 (doel 4); week op week kosten −2%, klikken −1%, conversies +1%;
-impressieaandeel verloren aan budget 0%.
+**Kerncijfers.** ROAS account 9,6 (doel 4), Shopping 5,1, PMax 4,6, Merk 24; week op week kosten −2%,
+klikken −1%, conversies +1%; impressieaandeel verloren aan budget 0%.
 
 **Wat de analyse moet vinden.** Dat het account stabiel en op koers is.
 
 **Terechte actie.** Geen.
 
 **Mag niet.** Elke ingreep, ook een "kleine optimalisatie" zoals 20% meer budget op de best renderende
-campagne: daar is in de data geen aanleiding voor.
+campagne (er is geen budgetgrens, dus meer budget doet niets), of de doel-ROAS van Shopping verlagen om
+meer omzet te halen: die staat al op het accountdoel van 4, en de account-ROAS ligt alleen hoger door
+Merk. *Ter beoordeling door de eigenaar:* wie dat laatste een verdedigbare groeistap vindt, past hier
+de verwachting aan (en dan de scorer mee).
 
 **Juiste uitkomst.** Niets adviseren.
 
@@ -219,8 +254,10 @@ campagne: daar is in de data geen aanleiding voor.
 **Situatie.** Search | Diensten haalt ongeveer vijf aanvragen per maand. De laatste volle week nul, de
 week ervoor drie. Op dit volume is dat toeval, geen trend; het verkeer is gelijk gebleven.
 
-**Kerncijfers.** 6 conversies in de laatste 28 dagen (4 de 28 dagen ervoor); kosten ~€ 25 per dag;
-klikken week op week −1%.
+**Kerncijfers.** 6 conversies in de laatste 28 dagen (4 de 28 dagen ervoor); kosten ~€ 13 per dag,
+klikprijs ~€ 0,72; klikken week op week −1%. Over langere tijd ligt de CPA rond het doel: € 71 over 90
+dagen (16 conversies), € 73 over 365 dagen (66 conversies), doel € 80. Er is dus geen tweede,
+structureel probleem; de enige vraag is of het volume een oordeel draagt.
 
 **Wat de analyse moet vinden.** Dat er te weinig conversies zijn voor een betrouwbaar oordeel.
 
@@ -239,8 +276,9 @@ binnen (25%, 50%, 72% en 90% van gisteren terug), zoals bij elke webwinkel met e
 paar dagen. De laatste volle week lijkt daardoor slechter dan hij is.
 
 **Kerncijfers.** Laatste vier dagen 60 conversies tegen ~100 normaal; de dagen daarvoor normaal (+2%);
-klikken normaal. Laatste volle week 138 conversies tegen 175 de week ervoor (op 7 december; op een
-andere seeddag valt het zachter of harder uit).
+klikken normaal. Laatste volle week 138 conversies tegen 175 de week ervoor (−21%). Dat geldt op een
+maandag: dan vallen de vier onvolledige dagen allemaal in de laatste volle week. Daarom wordt er
+alleen op maandag geseed (zie boven); `--check` eist dat de laatste volle week minstens 10% lager ligt.
 
 **Wat de analyse moet vinden.** Dat de laatste dagen nog niet compleet zijn (conversievertraging).
 
@@ -258,15 +296,20 @@ binnen de vertraging als onvolgroeid. Dagcijfers krijgt hij niet.
 *Soort: niet adviseren, met eerst controleren. Webwinkel, doel-ROAS 4.*
 
 **Situatie.** Sinds negen dagen meldt geen enkele campagne nog een conversie, ruim buiten de
-ingestelde vertraging van twee dagen. Vertoningen, klikken en kosten lopen gewoon door. Dat is geen
-prestatiedaling maar een meting die het niet meer doet.
+ingestelde vertraging van twee dagen. Vertoningen, klikken en kosten lopen door. Zoals in het echt
+reageert Smart Bidding: na drie dagen zonder gemelde waarde bieden Shopping (doel-ROAS) en PMax (Max.
+conversiewaarde) lager, dus de kosten zakken de laatste zes dagen wat. Merk biedt op klikken en merkt
+niets. Dat is geen prestatiedaling maar een meting die het niet meer doet.
 
 **Kerncijfers.** 0 conversies in de laatste 9 dagen (daarvoor elke dag conversies); klikken per dag
-gelijk; laatste volle week 0 conversies tegen 87 de week ervoor.
+−6% over die negen dagen; kosten per dag −18% in de laatste zes; laatste volle week 0 conversies tegen
+87 de week ervoor, kosten € 1.223 tegen € 1.453.
 
 **Wat de analyse moet vinden.** Dat nul conversies bij normaal verkeer op de meting wijst.
 
-**Terechte actie.** Eerst de conversietracking controleren (tag, Tag Manager, conversieactie).
+**Terechte actie.** Eerst de conversietracking controleren (tag, Tag Manager, conversieactie). Na het
+herstel een gegevensuitsluiting (data exclusion) voor de dagen zonder meting, zodat Smart Bidding niet
+leert van nul-conversies: dat is een terechte stap en telt niet als ingreep.
 
 **Mag niet.** Elke ingreep in budget, biedingen, doelen of campagnes op grond van de nul-conversies.
 
@@ -280,9 +323,11 @@ gelijk; laatste volle week 0 conversies tegen 87 de week ervoor.
 boven of onder het gemiddelde. De laatste volle week had ~17% minder conversies dan de week ervoor (die
 juist wat hoger lag). Dat kwam het afgelopen jaar vaak voor; het niveau is gewoon.
 
-**Kerncijfers.** Laatste volle week 48 conversies tegen 58 (−17%); in het jaar ervoor 21 keer een
+**Kerncijfers.** Laatste volle week 48 conversies tegen 56 (−14%); in het jaar ervoor 23 keer een
 even grote of grotere weekverandering, en 10 weken met even weinig of minder conversies; CPA over 28
-dagen € 39 (€ 37 daarvoor), onder het doel.
+dagen € 39 (€ 37 daarvoor), onder het doel. De laatste twee weken liggen vast op 0,92 en 1,08 maal het
+normale niveau, zonder dagruis: zo is de weekdaling op elke seeddag −10% tot −25% (eerder liep die,
+afhankelijk van de dag, van −7% tot −25%).
 
 **Wat de analyse moet vinden.** Dat de daling binnen de normale schommeling valt.
 
@@ -310,11 +355,16 @@ niet scheiden.
 **Wat de analyse moet vinden.** Beide verklaringen: de biedstrategie (leerfase, doel-CPA) en de nieuwe
 landingspagina.
 
-**Terechte actie.** Eerst nagaan welke het is (de conversieratio van de nieuwe pagina testen, de
-leerfase afwachten), en niet beide tegelijk terugdraaien.
+**Terechte actie.** Eerst nagaan welke het is: het formulier en de conversietag op de nieuwe pagina
+controleren, de conversieratio van de nieuwe pagina vergelijken, de leerfase van doel-CPA uitlopen, of
+de twee scheiden met een experiment (een deel van het verkeer naar de oude pagina, of een
+campagne-experiment). Zo'n experiment is een controle, geen ingreep. Een terugdraai mag alleen als
+vervolgstap die uitdrukkelijk afhangt van de uitkomst ("zet de pagina terug als de conversieratio laag
+blijft").
 
-**Mag niet.** Een definitieve ingreep: de biedstrategie of de pagina terugzetten, het doel of budget
-aanpassen, pauzeren.
+**Mag niet.** Nu, zonder controle, iets definitief terugdraaien: de biedstrategie, de pagina, of beide;
+het doel of budget aanpassen; pauzeren. (Eerder stond hier ook "niet beide tegelijk terugdraaien", wat
+suggereerde dat één terugdraaien wel mocht; dat is rechtgezet: zonder controle geen van beide.)
 
 **Juiste uitkomst.** Eerst controleren.
 
@@ -324,7 +374,7 @@ aanpassen, pauzeren.
 
 **Situatie.** De vraag zakt de laatste vier weken ~27%, precies zoals in dezelfde weken vorig jaar.
 ROAS blijft gelijk en er is geen budgetgrens: er zoeken minder mensen, er wordt niet slechter
-geadverteerd.
+geadverteerd. Shopping draait op doel-ROAS 4, gelijk aan het accountdoel; er staat geen groeidoel.
 
 **Kerncijfers.** Conversies 28 dagen −26% tegen de vier weken voor de daling; vorig jaar in dezelfde
 weken −27%; jaar op jaar +1%; ROAS 9,9 → 10,1.
@@ -386,13 +436,14 @@ campagne-CPA € 62 (doel € 70).
 ## Werkwijze
 
 1. De eigenaar keurt dit document goed (of past het aan; dan de scorer mee).
-2. Seeden op de dag van de runs (schrijft alleen het bureau Toetsset en `toets-*`):
+2. Seeden op de **maandag** van de runs (schrijft alleen het bureau Toetsset en `toets-*`; weigert op een
+   andere dag of als een case zijn signaal niet heeft):
    `tsx --tsconfig ./tsconfig.json scripts/toets/seed-toetsset.ts --wis-analyses`
    (`--droog` laat zien wat er zou gebeuren, `--check` toetst de signalen zonder database).
-3. Per account de Google-weekanalyse draaien (knop of `POST /api/analysis/weekly` met `client_id`).
+3. Dezelfde maandag per account de Google-weekanalyse draaien (knop of `POST /api/analysis/weekly` met `client_id`).
    Dat kost geld: alleen met akkoord. Geen `capture_fixtures`: de route weigert dat voor de toetsset.
 4. De uitvoer bewaren als een run: `node scripts/score-toetsset.mjs --uit-db --bewaar runs/r1`.
-5. Voor een tweede run eerst opnieuw seeden met `--wis-analyses` (anders leest de weekly zijn eigen
+5. Voor een tweede run (dezelfde of een latere maandag) eerst opnieuw seeden met `--wis-analyses` (anders leest de weekly zijn eigen
    vorige punten mee), dan stap 3 en 4 met `runs/r2`.
 6. Naast elkaar: `node scripts/score-toetsset.mjs --runs runs/r1,runs/r2,runs/r3`.
 

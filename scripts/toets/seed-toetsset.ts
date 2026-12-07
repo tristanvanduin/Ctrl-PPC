@@ -22,6 +22,17 @@
 // KLOKRELATIEF: de data loopt tot en met gisteren. Seed op de dag dat je de analyses draait; een run
 // een dag later ziet een dag zonder data. TOETS_VANDAAG=JJJJ-MM-DD zet de ankerdag vast.
 //
+// ALLEEN OP MAANDAG. De weekroute vergelijkt de laatste VOLLE week met de week ervoor. Op maandag is
+// dat de week tot en met gisteren, en vallen de onvolledige laatste dagen van toets-08 en de
+// nul-meting van toets-09 er helemaal in; op vrijdag valt de vertraging van toets-08 in de lopende
+// week, die de route niet vergelijkt, en is er voor de route niets te zien. De seed weigert daarom
+// een ander anker dan een maandag.
+//
+// EERST DE CONTROLE. Schrijven en de droogloop draaien eerst dezelfde signaalcontrole als --check, en
+// weigeren als een case zijn ontworpen signaal op dit anker niet heeft: anders beschrijft het
+// document een andere case dan er in de database staat, en merkt niemand dat. Er is geen vlag om
+// dat te omzeilen; een case die faalt, repareer je in de data.
+//
 // Draaien:
 //   tsx --tsconfig ./tsconfig.json scripts/toets/seed-toetsset.ts --check             # geen database
 //   tsx --tsconfig ./tsconfig.json scripts/toets/seed-toetsset.ts --droog             # leest alleen
@@ -34,7 +45,7 @@ import { fysiekeTabel } from "../../lib/data-access/feitentabellen";
 import { wisDemoProjectie, isToetsKlantId } from "../../lib/demo/projectie-opruimen";
 import { today } from "../../lib/reporting-date";
 import {
-  TOETS_BUREAU, TOETS_CASES, TOETS_KLANT_RE, controleerCase, genereerCase, type CaseData, type ToetsCaseDefinitie,
+  TOETS_BUREAU, TOETS_CASES, TOETS_KLANT_RE, controleerCase, genereerCase, isMaandag, type CaseData, type ToetsCaseDefinitie,
 } from "../../lib/eval/toetsset-google-week-data";
 
 type Rij = Record<string, unknown>;
@@ -100,6 +111,23 @@ export function controleerSchrijfplan(plan: Schrijfplan): void {
   }
 }
 
+/** Wat er mis is met dit plan voordat er iets geschreven mag worden: het anker en de signalen. */
+export function signaalFouten(plan: Schrijfplan): string[] {
+  const fouten: string[] = [];
+  if (!isMaandag(plan.anker)) fouten.push(`anker ${plan.anker} is geen maandag; seed en draai de analyses op een maandag`);
+  for (const c of plan.cases) {
+    for (const s of controleerCase(c.def, c.data)) if (!s.ok) fouten.push(`${c.def.id} ${s.naam}: ${s.detail}`);
+  }
+  return fouten;
+}
+
+/** De grens en de signaalcontrole samen; gooit bij de eerste fout. Draait voor elke schrijfactie. */
+export function controleerVoorSchrijven(plan: Schrijfplan): void {
+  controleerSchrijfplan(plan);
+  const fouten = signaalFouten(plan);
+  if (fouten.length > 0) throw new Error(`Weigert te schrijven: ${fouten.length} controle(s) mislukt.\n  ${fouten.join("\n  ")}`);
+}
+
 function argWaarde(naam: string): string | undefined {
   const i = process.argv.indexOf(`--${naam}`);
   return i > 0 && process.argv[i + 1] && !process.argv[i + 1].startsWith("--") ? process.argv[i + 1] : undefined;
@@ -136,6 +164,7 @@ function check(plan: Schrijfplan): number {
     for (const s of uitslag) if (!s.ok || process.argv.includes("--uitgebreid")) console.log(`        ${s.ok ? "ok  " : "FOUT"} ${s.naam}: ${s.detail}`);
   }
   try { controleerSchrijfplan(plan); } catch (e) { fouten += 1; console.log(`FOUT  schrijfplan: ${e instanceof Error ? e.message : String(e)}`); }
+  if (!isMaandag(plan.anker)) { fouten += 1; console.log(`FOUT  anker ${plan.anker} is geen maandag: de seed weigert dit anker.`); }
   console.log(fouten === 0
     ? `\nAlle ${plan.cases.length} cases hebben hun ontworpen signaal in de data.`
     : `\n${fouten} controle(s) mislukt.`);
@@ -176,8 +205,8 @@ async function droog(plan: Schrijfplan): Promise<void> {
     console.log(`${c.def.id}  ${c.def.naam}`);
     for (const t of c.tabellen) console.log(`   ${t.fysiek.padEnd(32)} wissen waar client_id = '${c.def.id}', dan ${t.rijen.length} rijen`);
   }
-  controleerSchrijfplan(plan);
-  console.log("\nSchrijfplan: elke rij op zijn eigen toets-id, alleen tabellen uit het plan.");
+  controleerVoorSchrijven(plan);
+  console.log("\nSchrijfplan: elke rij op zijn eigen toets-id, alleen tabellen uit het plan; elke case heeft zijn signaal.");
   if ((process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL) && process.env.SUPABASE_SERVICE_ROLE_KEY) {
     const grens = await grensUitDatabase(db(), plan.cases.map((c) => c.def.id));
     console.log(grens.bureauId
@@ -189,7 +218,7 @@ async function droog(plan: Schrijfplan): Promise<void> {
 }
 
 async function schrijf(plan: Schrijfplan, wisAnalyses: boolean): Promise<void> {
-  controleerSchrijfplan(plan);
+  controleerVoorSchrijven(plan);
   const sb = db();
   const ids = plan.cases.map((c) => c.def.id);
   let { bureauId } = await grensUitDatabase(sb, ids);

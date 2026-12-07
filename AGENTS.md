@@ -316,13 +316,20 @@ node scripts/score-toetsset.mjs --uit-db --bewaar runs/r1                      #
 node scripts/score-toetsset.mjs --runs runs/r1,runs/r2,runs/r3                 # runs naast elkaar
 ```
 
-De data is klokrelatief (tot gisteren): seed op de dag van de runs, en seed opnieuw met
-`--wis-analyses` voor elke volgende run, anders leest de weekly zijn eigen open punten van de vorige
-run mee. De scorer rapporteert per run en per case apart (gemist signaal, valse actie, cijferfout,
+De data is klokrelatief (tot gisteren): seed en draai op dezelfde MAANDAG (de seed weigert een andere
+dag: de route vergelijkt de laatste volle week, en alleen op maandag valt die tot en met gisteren), en
+seed opnieuw met `--wis-analyses` voor elke volgende run, anders leest de weekly zijn eigen open punten
+van de vorige run mee. De seed draait vóór het schrijven dezelfde signaalcontrole als `--check` en
+schrijft niets als een case zijn signaal niet heeft; er is geen vlag om dat te omzeilen. De scorer rapporteert per run en per case apart (gemist signaal, valse actie, cijferfout,
 terecht ingehouden, eerst controleren) en geeft met opzet geen totaal: een run die bij kapotte tracking
 budget laat verhogen is geen "93%". Een signaal dat de huidige route niet kan zien (geen dag- en geen
-vorig-jaarcijfers) staat er als onhaalbaar, niet als gemist. Een wijziging aan de verwachtingen gaat
-eerst in het document, dan in de scorer, nooit andersom.
+vorig-jaarcijfers) staat er als onhaalbaar, niet als gemist. Een cijferfout is een bedrag of aantal
+buiten de week- en maandrijen en de vensters erover, of een percentage buiten de vergelijkingen die de
+route mogelijk maakt, getoetst tegen de metriek in dezelfde zin; ook dan is een verzonnen percentage
+nog ongeveer een op vier keer toevallig raak, dus "cijfer 0" is een ondergrens, geen bewijs. Een
+ontkende, afgeraden of beschreven ingreep telt niet als actie; de tegenvoorbeelden staan in
+`lib/eval/__toetsset_google_week_test.ts`, voeg er een toe als je een nieuwe vindt. Een wijziging aan de
+verwachtingen gaat eerst in het document, dan in de scorer, nooit andersom.
 
 ## Slagingspercentage van de analyses
 
