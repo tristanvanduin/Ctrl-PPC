@@ -164,16 +164,39 @@ const zaadbak = maakZaadbak<GoogleAntwoord>();
  * cache staat.
  */
 export function zaaiClientData(clientId: string, belofte: Promise<Zaad<GoogleAntwoord> | null> | null | undefined): void {
+  // Onthouden welke belofte deze browser voor de klant zag, ook als de cache vers is: een
+  // verversing laat juist die vervallen (zaadVervallen). Alleen in de browser: op de server leeft
+  // deze module over verzoeken van verschillende gebruikers heen (zie zaadbak.ts).
+  if (typeof window !== "undefined" && belofte && !vervallenZaad.has(belofte)) zaadVanKlant.set(clientId, belofte);
   const cached = cache.get(clientId);
   if (cached && Date.now() - cached.timestamp < CACHE_TTL) return;
   zaadbak.zaai(clientId, belofte);
 }
 
+// De laatste belofte van de server per klant (zaaiClientData), en welke beloften een verversing
+// heeft laten vervallen. Een WeakSet: een belofte die niemand meer vasthoudt, hoeft niet bewaard.
+const zaadVanKlant = new Map<string, object>();
+const vervallenZaad = new WeakSet<object>();
+
+/**
+ * Is deze belofte van de server sinds de browser hem zag door een verversing vervallen? Dan zijn
+ * zijn cijfers aantoonbaar van vóór de wijziging (een andere conversieselectie), en hoort de band
+ * ze niet meer als "nu" te tonen (client-dashboard.tsx, bandZaad). Zonder dit hing dat af van de
+ * vraag of de band vóór de verversing één keer zelf klaar was geweest; viel de verversing eerder,
+ * dan stonden tijdens het verversen de cijfers van de paginalaad er weer (lib/__zaad_verversen_test.ts).
+ */
+export function zaadVervallen(belofte: object | null | undefined): boolean {
+  return !!belofte && vervallenZaad.has(belofte);
+}
+
 /** Invalidate cache for a specific client — triggers refetch */
 export function invalidateClientCache(clientId: string): void {
   cache.delete(clientId);
-  // Ook het zaad van de server: dat is van vóór de wijziging.
+  // Ook het zaad van de server: dat is van vóór de wijziging. Voor de hook (de bak) én voor de
+  // kerncijfers die de band er zolang uit rekent (zaadVervallen).
   zaadbak.vergeet(clientId);
+  const gezaaid = zaadVanKlant.get(clientId);
+  if (gezaaid) { vervallenZaad.add(gezaaid); zaadVanKlant.delete(clientId); }
   window.dispatchEvent(new CustomEvent("client-data-refresh", { detail: { clientId } }));
 }
 

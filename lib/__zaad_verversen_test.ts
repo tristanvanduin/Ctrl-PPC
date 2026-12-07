@@ -18,6 +18,18 @@
 //    de bovenkant bij zijn eerste render: bood het dashboard zaad aan, dan geen opbouw. Hier met
 //    een zaad dat pas NA de mount binnenkomt, en als controle zonder zaad, waar de opbouw wél speelt
 //    (anders zei "geen opbouw" niets: de detector moet hem kunnen zien).
+//
+// 3. VERVERSEN VOORDAT DE BAND OOIT ZELF KLAAR WAS. Het zaad gold tot de band één keer klaar was
+//    (klaarVoorKlant in client-dashboard.tsx). Komt de verversing eerder (de instellingen bewaard
+//    terwijl een route of client_settings nog laadt), dan was de band nooit klaar en toonde hij
+//    tijdens het verversen opnieuw de cijfers van de paginalaad, terwijl invalidateClientCache het
+//    zaad zelf al "van vóór de wijziging" noemde. Gevonden doordat deze test onder load rood werd: de
+//    vaste 300 ms na de mount waren dan niet genoeg om de band klaar te krijgen, en de verversing viel
+//    in precies dat gat. Nu vervalt het zaad bij de verversing zelf (zaadVervallen, use-client-data.ts).
+//
+// Wachten gebeurt op de toestand zelf, met een bovengrens (tot, hieronder), niet met vaste pauzes:
+// met de suite op vier processen en een load van 20 tot 40 kwam een vaste pauze van 150 of 300 ms
+// regelmatig te vroeg, en dan las de test een boom die nog niet bijgewerkt was.
 
 export {};
 
@@ -123,13 +135,22 @@ const BLENDED = {
 
 // fetch: de Google-route geeft het NIEUWE antwoord, maar pas als de test hem loslaat. De blended
 // route antwoordt meteen (voor de controle zonder zaad); al het andere is een 404.
-let laatGoogleLos: (() => void) | null = null;
+// ALLE wachtende verzoeken worden losgelaten, en wat na het loslaten nog binnenkomt antwoordt meteen:
+// elke useClientData in de boom vraagt zelf, en welke het laatst vertrok hangt af van de planning.
+// Met één onthouden resolver bleef onder load soms juist het verzoek van het dashboard hangen.
+let googleWachtend: (() => void)[] = [];
+let googleOpen = false;
 let googleVerzoeken = 0;
+function laatGoogleLos(): void {
+  googleOpen = true;
+  const nu = googleWachtend; googleWachtend = [];
+  for (const r of nu) r();
+}
 globalThis.fetch = (async (url: string) => {
   const u = String(url);
   if (u.includes("/api/google-ads/client-data")) {
     googleVerzoeken += 1;
-    await new Promise<void>((r) => { laatGoogleLos = r; });
+    if (!googleOpen) await new Promise<void>((r) => { googleWachtend.push(r); });
     return { ok: true, status: 200, json: async () => google(500) } as unknown as Response;
   }
   if (u.includes("/api/blended")) return { ok: true, status: 200, json: async () => BLENDED } as unknown as Response;
@@ -137,6 +158,19 @@ globalThis.fetch = (async (url: string) => {
 }) as typeof fetch;
 
 const wacht = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/**
+ * Wacht tot `waar()` geldt, hooguit `grensMs`. Geeft terug of het lukte; bij de grens een regel die
+ * zegt waarop gewacht werd, zodat een rode check niet leest als een fout in de pagina terwijl het de
+ * klok was. De grens is ruim: hij kost alleen tijd als de test toch al faalt.
+ */
+async function tot(waar: () => boolean, wat: string, grensMs = 15_000): Promise<boolean> {
+  const eind = Date.now() + grensMs;
+  while (!waar()) {
+    if (Date.now() > eind) { console.error(`  GRENS na ${grensMs} ms nog niet: ${wat}`); return false; }
+    await wacht(5);
+  }
+  return true;
+}
 /** Zoals React een belofte kent die hij al vervuld zag (de stroom van de server is binnen). */
 function vervuld<T>(w: T): Promise<T> {
   const p = Promise.resolve(w) as Promise<T> & { status?: string; value?: T };
@@ -155,7 +189,8 @@ async function main() {
   const PERIODE = { preset: "last_12m", custom: null, comparison: "previous_year" };
 
   // Elk geval een eigen klant: de cache van useClientData leeft per module, niet per boom.
-  function toon(id: string, weergave: "vertrouwd" | "nieuw", zaad: { google: Promise<unknown>; blended: Promise<unknown> } | null) {
+  function toon(id: string, weergave: "vertrouwd" | "nieuw", zaad: { google: Promise<unknown>; blended: Promise<unknown> } | null,
+    instellingen: Promise<unknown> = vervuld({ waarde: { rij: null } })) {
     const container = doc.createElement("div");
     const root = createRoot(container as unknown as Element, { onRecoverableError: () => {} });
     root.render(createElement(AppRouterContext.Provider, { value: router as never },
@@ -165,7 +200,7 @@ async function main() {
             client: { id, name: id, source: "google-ads" } as never,
             bewaardeWeergave: weergave === "nieuw" ? "nieuw" : null,
             blendedVanServer: (zaad?.blended ?? null) as never,
-            instellingenVanServer: (zaad ? vervuld({ waarde: { rij: null } }) : null) as never,
+            instellingenVanServer: (zaad ? instellingen : null) as never,
             googleVanServer: (zaad?.google ?? null) as never,
             periodeVanServer: PERIODE as never,
             vandaagVanServer: "2026-11-13",
@@ -179,7 +214,36 @@ async function main() {
       const j = t.indexOf("CPA", i);
       return t.slice(i, j < 0 ? i + 160 : j + 8);
     };
-    return { root, kern };
+    // Klaar geladen: de kanalen zijn bekend (het dashboard schrijft ze dan weg, client-dashboard.tsx)
+    // en de kerncijfers staan er. Pas dan is de band zelf klaar geweest, en daar gaat geval 2 over.
+    const geladen = (cijfer: RegExp) => opslag.has(`kanaalbalk:${id}`) && cijfer.test(kern() ?? "");
+    const gemount = () => container.childNodes.length > 0;
+    return { root, kern, geladen, gemount };
+  }
+
+  /**
+   * De gebruiker slaat een andere conversieselectie op (client-settings.tsx): tijdens het verversen
+   * het laadvlak, nooit de cijfers van de paginalaad, en daarna de nieuwe cijfers.
+   * Eerst wachten tot de route echt opnieuw gevraagd is: dan is de verversing in de boom verwerkt.
+   * Dan tot de band leeg is (het laadvlak). Dat is geen verzwakking van de oude check (één blik na
+   * 150 ms): toont de band tijdens het verversen de oude cijfers, dan blijven die staan zolang de
+   * route niet antwoordt, en loopt dit tegen de grens. En hij moet leeg BLIJVEN tot de route antwoordt.
+   */
+  async function verversEnToets(label: string, id: string, kern: () => string | null, ookLos: () => void = () => {}): Promise<void> {
+    invalidateClientCache(id);
+    // Minstens één: elke useClientData in de boom luistert zelf naar de ververs (al zo vóór het zaad).
+    await tot(() => googleVerzoeken >= 1, "het nieuwe verzoek aan de Google-route");
+    check(`[${label}] en de route wordt echt opnieuw gevraagd`, googleVerzoeken >= 1, String(googleVerzoeken));
+    await tot(() => kern() === null, "het laadvlak in de band tijdens het verversen", 5_000);
+    const tijdens = kern();
+    check(`[${label}] tijdens het verversen geen cijfers van de paginalaad, maar het laadvlak`, tijdens === null, String(tijdens));
+    await wacht(100);
+    check(`[${label}] en dat blijft zo tot de route antwoordt`, kern() === null, String(kern()));
+    ookLos();
+    laatGoogleLos();
+    await tot(() => /7\.534/.test(kern() ?? ""), "de nieuwe cijfers na het antwoord van de route");
+    const na = kern();
+    check(`[${label}] daarna de nieuwe cijfers`, na !== null && /7\.534/.test(na), String(na));
   }
 
   // ── 1. De opbouw van het eerste bezoek (nieuwe weergave) ───────────────────────────────────
@@ -189,14 +253,16 @@ async function main() {
   // route hoeft dan niet: de hooks nemen het zaad zodra het er is.
   console.log("Opbouw, zaad dat na de mount binnenkomt");
   {
-    opslag.clear(); opbouwGezien = false; googleVerzoeken = 0;
+    opslag.clear(); opbouwGezien = false; googleVerzoeken = 0; googleOpen = false;
     let geef: () => void = () => {};
     const later = new Promise<void>((r) => { geef = r; });
     const zaad = { google: later.then(() => ({ waarde: google(0) })), blended: later.then(() => ({ waarde: BLENDED })) };
-    const { root, kern } = toon("gads-1201", "nieuw", zaad);
-    await wacht(100);
+    const { root, kern, geladen, gemount } = toon("gads-1201", "nieuw", zaad);
+    // Na de mount (de eerste render staat in de container), en pas dan het zaad.
+    await tot(gemount, "de eerste render van het dashboard");
     geef();
-    await wacht(400);
+    // Tot de hooks klaar zijn: pas dan kan de opbouw spelen, en zegt "geen opbouw" iets.
+    await tot(() => geladen(/1\.534/), "de cijfers uit het zaad en de kanalen");
     check("de cijfers staan er, uit het zaad", /1\.534/.test(kern() ?? "") && googleVerzoeken === 0, `${kern()} / ${googleVerzoeken}`);
     check("en er is geen opbouw gespeeld over cijfers die al in de HTML stonden", !opbouwGezien);
     root.unmount();
@@ -205,11 +271,11 @@ async function main() {
   // vorige mount markeerde hem niet als gezien). Anders bewees de check hierboven niets.
   console.log("Opbouw, controle zonder zaad");
   {
-    opbouwGezien = false; googleVerzoeken = 0;
-    const { root, kern } = toon("gads-1202", "nieuw", null);
-    await wacht(150);
-    (laatGoogleLos as (() => void) | null)?.();
-    await wacht(400);
+    opbouwGezien = false; googleVerzoeken = 0; googleOpen = false;
+    const { root, kern, geladen } = toon("gads-1202", "nieuw", null);
+    await tot(() => googleVerzoeken >= 1, "het verzoek aan de Google-route");
+    laatGoogleLos();
+    await tot(() => geladen(/7\.534/), "de cijfers van de route en de kanalen");
     check("de cijfers komen van de route", /7\.534/.test(kern() ?? "") && googleVerzoeken === 1, `${kern()} / ${googleVerzoeken}`);
     check("en de opbouw speelt", opbouwGezien);
     root.unmount();
@@ -218,22 +284,29 @@ async function main() {
   // ── 2. Verversen na een andere conversieselectie: niet de cijfers van de paginalaad ─────────
   for (const [id, weergave] of [["gads-1101", "vertrouwd"], ["gads-1102", "nieuw"]] as const) {
     console.log(`Verversen, ${weergave} weergave`);
-    googleVerzoeken = 0;
-    const { root, kern } = toon(id, weergave, { google: vervuld({ waarde: google(0) }), blended: vervuld({ waarde: BLENDED }) });
-    await wacht(300);
-    const geladen = kern();
-    check(`[${weergave}] na het laden de kerncijfers, uit het zaad (geen verzoek aan de route)`, geladen !== null && /1\.534/.test(geladen) && googleVerzoeken === 0, `${geladen} / ${googleVerzoeken}`);
-    // De gebruiker slaat een andere conversieselectie op (client-settings.tsx).
-    invalidateClientCache(id);
-    await wacht(150);
-    const tijdens = kern();
-    check(`[${weergave}] tijdens het verversen geen cijfers van de paginalaad, maar het laadvlak`, tijdens === null, String(tijdens));
-    // Minstens één: elke useClientData in de boom luistert zelf naar de ververs (al zo vóór het zaad).
-    check(`[${weergave}] en de route wordt echt opnieuw gevraagd`, googleVerzoeken >= 1, String(googleVerzoeken));
-    (laatGoogleLos as (() => void) | null)?.();
-    await wacht(300);
-    const na = kern();
-    check(`[${weergave}] daarna de nieuwe cijfers`, na !== null && /7\.534/.test(na), String(na));
+    googleVerzoeken = 0; googleOpen = false;
+    const { root, kern, geladen } = toon(id, weergave, { google: vervuld({ waarde: google(0) }), blended: vervuld({ waarde: BLENDED }) });
+    await tot(() => geladen(/1\.534/), "de kerncijfers en de kanalen na het laden");
+    const eerst = kern();
+    check(`[${weergave}] na het laden de kerncijfers, uit het zaad (geen verzoek aan de route)`, eerst !== null && /1\.534/.test(eerst) && googleVerzoeken === 0, `${eerst} / ${googleVerzoeken}`);
+    await verversEnToets(weergave, id, kern);
+    root.unmount();
+  }
+
+  // ── 3. Verversen voordat de band ooit zelf klaar was ───────────────────────────────────────
+  // client_settings van de server blijft hangen: de blended hook wacht daarop (de doelen), dus de
+  // kanalen en de band worden niet klaar, terwijl de cijfers uit het zaad er al staan. Precies het
+  // gat waarin de verversing onder load viel. Zonder zaadVervallen bleef hier "1.534" staan.
+  for (const [id, weergave] of [["gads-1103", "vertrouwd"], ["gads-1104", "nieuw"]] as const) {
+    console.log(`Verversen voordat de band klaar was, ${weergave} weergave`);
+    googleVerzoeken = 0; googleOpen = false;
+    let geefInstellingen: () => void = () => {};
+    const instellingen = new Promise((r) => { geefInstellingen = () => r({ waarde: { rij: null } }); });
+    const { root, kern } = toon(id, weergave, { google: vervuld({ waarde: google(0) }), blended: vervuld({ waarde: BLENDED }) }, instellingen);
+    await tot(() => /1\.534/.test(kern() ?? ""), "de kerncijfers uit het zaad");
+    check(`[vroeg, ${weergave}] voorwaarde: de cijfers uit het zaad staan er en de kanalen zijn nog onbekend (de band was niet klaar)`,
+      /1\.534/.test(kern() ?? "") && !opslag.has(`kanaalbalk:${id}`) && googleVerzoeken === 0, `${kern()} / ${opslag.get(`kanaalbalk:${id}`)} / ${googleVerzoeken}`);
+    await verversEnToets(`vroeg, ${weergave}`, id, kern, geefInstellingen);
     root.unmount();
   }
 
