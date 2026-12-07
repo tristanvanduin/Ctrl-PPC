@@ -77,6 +77,8 @@ async function main() {
     check("geen fixture voor een echte klant, ook niet als de route het doorliet", fixtures(sb).length === 0);
     check("de analyse zelf draait gewoon door", fetchAanroepen === voor + 1);
     check("magVastleggen: GreenTech, geo-kloon-voorvoegsel, demo-*", magVastleggen("demo-greentech") && magVastleggen("gads-demo-greentech") && magVastleggen("demo-test") && !magVastleggen("klant-echt-bv"));
+    check("magVastleggen: nooit een account van de toetsset", !magVastleggen("toets-01") && !magVastleggen("toets-14"));
+    check("vastleggingUitVerzoek: een toets-account geeft een fout", vastleggingUitVerzoek({ capture_fixtures: true }, "toets-03", "job").fout !== null);
     const echt = vastleggingUitVerzoek({ capture_fixtures: true }, "klant-echt-bv", "j");
     check("het verzoek voor een echte klant geeft een fout (de route maakt er een 400 van)", echt.vastlegging === null && /alleen voor een demo-klant/.test(echt.fout ?? ""));
     const demo = vastleggingUitVerzoek({ capture_fixtures: true }, "demo-greentech", "j9");

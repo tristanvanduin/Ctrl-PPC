@@ -41,6 +41,9 @@ const arg = (naam, standaard = null) => {
 };
 const KLANT = arg("klant", "demo-greentech");
 if (!/^[a-z0-9_-]+$/i.test(KLANT)) { console.error(`--klant "${KLANT}" is geen geldig klant-id.`); process.exit(2); }
+// De toetsset (toets-NN) heeft zijn eigen verwachtingen en zijn eigen scorer, en hoort nooit in de
+// evaluatieset: die stuurt prompts bij, de toetsset meet ze. Zie scripts/score-toetsset.mjs.
+if (/^toets-/i.test(KLANT)) { console.error(`${KLANT} hoort bij de toetsset; scoor die met scripts/score-toetsset.mjs, niet tegen de demo-scenario's.`); process.exit(2); }
 
 const KANAAL_NAMEN = ["google", "meta", "linkedin", "microsoft", "cross"];
 const kanalenArg = arg("kanalen");
