@@ -175,11 +175,17 @@ De test bewaakt de route en de aggregerende functie, niet de tabellen: een nieuw
 
 ## De browser-rookproef
 
-`scripts/rookproef.mjs` opent op 390 px elke hoofdpagina van de demo-klant: Vandaag, Portfolio,
-Klanten, en per klant elk tabblad in de vertrouwde en de nieuwe weergave en elk kanaal. Hij faalt op
+`scripts/rookproef.mjs` opent op 390 px elke hoofdpagina van de demo-klant: Vandaag, God View (demo en
+upsell), Portfolio, Klanten, en per klant elk tabblad in de vertrouwde en de nieuwe weergave en elk kanaal. Hij faalt op
 een pageerror, een consolefout, een antwoord van 500 of hoger, de foutpagina van Next of een melding
 van een van onze error-grenzen (`data-foutgrens`), een pagina zonder een enkel kerncijfer waar er een
 hoort, zijwaartse scroll, en een tabbladknop die niet te vinden is.
+
+Sinds 7 december 2026 ("God view mag nooit de standaard zijn") is `/vandaag?demo=1` zonder sessie de
+cockpit in demomodus en eist de proef daar het blok "Voorstellen die wachten, per klant"
+(`[data-wachtend-per-klant]`, alleen aanwezigheid). Dat blok hangt af van de lezingen van de hook
+(`lib/feed/use-today-feed.ts`, firstErr): zonder service-sleutel op de server staat het er niet. God
+View staat op `/god-view`: met `?demo=1` de demo (GodViewDemo), zonder de upsell.
 
 **Wanneer:** na elke wijziging aan een pagina, een tabblad, een datahook of de opmaak, en altijd voor
 een merge. tsc, de tests en de build zien geen van deze fouten: een renderfout in een onderdeel haalde

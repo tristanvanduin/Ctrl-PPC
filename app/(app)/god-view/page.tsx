@@ -24,9 +24,10 @@ import { godViewToegang } from "@/lib/auth/god-view-toegang";
 // heeft, ziet zijn eigen view (of de upsell), nooit stilzwijgend fictieve data. En wie ingelogd is
 // zonder toegang krijgt met ?demo=1 dus ook de upsell, niet de demo.
 //
-// Dit is UI-gating. De data zelf schermen de API-routes af, ongewijzigd: /api/platform/god-mode,
-// god-view en god-view-churn alleen op ALL_CLIENTS, /api/platform/agency-churn en agency-macrotrends
-// op client:read plus het eigen bureau en de tier. De route is niet publiek (lib/auth/roles.ts,
+// Dit is UI-gating. De data zelf schermen de API-routes af: /api/platform/god-mode, god-view en
+// god-view-churn alleen op ALL_CLIENTS, /api/platform/agency-churn en agency-macrotrends op
+// client:read, het eigen bureau, de Growth-tier EN dezelfde regel als hier (godViewToegang): wie hier
+// de upsell krijgt, krijgt daar een 403. De route is niet publiek (lib/auth/roles.ts,
 // isPublicPath), staat in robots.ts onder disallow en niet in de sitemap.
 export default async function GodViewPage({
   searchParams,

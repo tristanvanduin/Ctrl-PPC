@@ -91,9 +91,30 @@ console.log("De ingang alleen voor wie toegang heeft");
   check("het pad is /god-view", GOD_VIEW_PAD === "/god-view");
 }
 
+console.log("Exclusief, ook op de API");
+{
+  // De bureauvariant leest /api/platform/agency-churn en agency-macrotrends. Met alleen client:read,
+  // bureau en tier kon elke rol van een bureau op Growth die lezen, ook wie op /god-view de upsell
+  // kreeg. Nu dezelfde regel als de pagina, in ELKE handler, direct na de sessiecheck.
+  for (const pad of ["app/api/platform/agency-churn/route.ts", "app/api/platform/agency-macrotrends/route.ts"]) {
+    const r = code(pad);
+    const handlers = [...r.matchAll(/export async function (GET|POST|PUT|PATCH|DELETE)\b/g)].map((m) => m[1]);
+    check(`${pad}: alleen een GET`, handlers.join() === "GET", handlers.join());
+    check(`${pad}: weigert zonder God View-toegang, vóór enige databaselezing`,
+      /const auth = await requireCapability\("client:read"\);\s*if \(auth instanceof Response\) return auth;\s*if \(godViewToegang\(auth\) === null\) \{\s*return Response\.json\(\{ error: "[^"]+" \}, \{ status: 403 \}\);\s*\}\s*const admin = getSupabaseAdmin\(\);/.test(r));
+    check(`${pad}: de regel komt uit de gedeelde module`, /import \{ godViewToegang \} from "@\/lib\/auth\/god-view-toegang";/.test(r));
+  }
+  // Wie de upsell krijgt, krijgt op die routes dus een 403: dezelfde functie, dezelfde uitkomst.
+  for (const rol of ROLES.filter((r) => r !== "performance_marketeer")) {
+    check(`${rol} van een bureau: upsell op de pagina en 403 op de agency-routes`, godViewToegang({ scope: ["a"], role: rol }) === null);
+  }
+}
+
 console.log("Niet publiek, niet in de sitemap");
 {
-  check("de route is niet publiek", !isPublicPath("/god-view") && !isPublicPath("/god-view?demo=1"));
+  // isPublicPath krijgt in de middleware alleen request.nextUrl.pathname, zonder querystring: ?demo=1
+  // telt in die beslissing niet mee. Wel een subpad en een slotschuine streep.
+  check("de route is niet publiek", !isPublicPath("/god-view") && !isPublicPath("/god-view/") && !isPublicPath("/god-view/iets"));
   const r = robots();
   const regels = Array.isArray(r.rules) ? r.rules : [r.rules];
   const disallow = regels.flatMap((x) => (Array.isArray(x.disallow) ? x.disallow : x.disallow ? [x.disallow] : []));

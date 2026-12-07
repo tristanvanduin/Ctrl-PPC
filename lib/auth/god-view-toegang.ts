@@ -13,9 +13,12 @@
 //   performance_marketeer                                     -> "bureau" (Agency God View)
 //   iedereen anders, ook zonder sessie                        -> null (de upsell, geen data)
 //
-// Dit is UI-gating, geen beveiliging: de data komt uit /api/platform/god-mode, god-view en
-// god-view-churn (hard op ALL_CLIENTS) en /api/platform/agency-* (client:read plus bureau en tier),
-// en die routes beslissen zelf. Deze functie maakt niets ruimer dan zij al toelaten.
+// Voor de pagina's is dit UI-gating: de data komt uit /api/platform/god-mode, god-view en
+// god-view-churn (hard op ALL_CLIENTS) en /api/platform/agency-churn en agency-macrotrends, en die
+// routes beslissen zelf. De twee agency-routes roepen deze functie OOK aan (sinds 7 december 2026,
+// bovenop client:read, het eigen bureau en de Growth-tier): daarvoor kon elke rol van een bureau op
+// Growth ze lezen, ook wie op /god-view de upsell kreeg. Deze functie maakt niets ruimer dan de
+// routes al toelaten.
 
 import { ALL_CLIENTS, type ClientScope, type Role } from "./roles";
 

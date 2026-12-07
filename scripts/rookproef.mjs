@@ -6,7 +6,7 @@
 // Een renderfout in een onderdeel haalde de hele klantpagina onderuit terwijl tsc, 410 tests en de
 // build groen stonden. De twee browserscripts die er waren (meet-overzicht, check-kaartoverloop)
 // bezochten alleen het Overzicht en luisterden niet naar pageerror of mislukte antwoorden. Deze
-// proef bezoekt Vandaag, God View (demo), Portfolio, Klanten, en per klant elk tabblad in de vertrouwde en de nieuwe
+// proef bezoekt Vandaag, God View (demo en upsell), Portfolio, Klanten, en per klant elk tabblad in de vertrouwde en de nieuwe
 // weergave en elk kanaal, en faalt op:
 //   - een pageerror (een fout die niemand ving);
 //   - een consolefout (console.error, ook een fout die een error-grens ving en logde);
@@ -143,12 +143,24 @@ function schermen() {
     // Vandaag is sinds 7 december 2026 voor IEDEREEN de triagecockpit (TodayFeed), ook zonder sessie
     // met ?demo=1 (besluit eigenaar: "God view mag nooit de standaard zijn", app/(app)/vandaag/page.tsx).
     // Daarvoor was dit adres de God View-demo en kon deze proef het blok "Voorstellen die wachten, per
-    // klant" niet zien. Nu wel: in demomodus is demo-greentech zichtbaar en leest de hook
-    // (lib/feed/use-today-feed.ts) zijn wachtende voorstellen, dus het blok hoort er te staan.
+    // klant" niet zien. Volgens de code nu wel, maar IN DE BROWSER NOG TE BEWIJZEN (eerste run met
+    // server na 7 december 2026): het blok staat er alleen als load() in lib/feed/use-today-feed.ts
+    // zover komt. Dat vraagt de service-sleutel op de server (/api/data geeft zonder een 500) en geen
+    // fout op sop_insights, sop_recommendations, sprint_hypotheses of sop_tasks: bij de eerste fout
+    // keert load() terug (firstErr) en blijft het blok weg. Faalt de eis hier, kijk dan eerst daar.
+    // De eis toetst alleen dat het BLOK er staat, niet dat er voorstellen van de demo in staan: het
+    // blok zet data-wachtend-per-klant ook bij 0 klanten. Bewust: de seed schrijft geen
+    // sprint_hypotheses (die komen uit analyseruns, herseed-demo laat ze staan), dus "pending bij
+    // demo-greentech" hangt af van wat er toevallig beoordeeld is, en dan faalt de proef om een
+    // reden die niets met de pagina te maken heeft.
     ["vandaag", `${BASIS}/vandaag?demo=1`, [], true, "[data-wachtend-per-klant]"],
     // God View op zijn eigen route: zonder sessie met ?demo=1 de demo (GodViewDemo, statische data uit
-    // lib/demo/god-view-demo.ts; app/(app)/god-view/page.tsx).
+    // lib/demo/god-view-demo.ts; app/(app)/god-view/page.tsx). Kerncijfer: dezelfde GodViewDemo stond
+    // tot 7 december 2026 met kerncijfer true op /vandaag?demo=1 in deze lijst.
     ["god-view demo", `${BASIS}/god-view?demo=1`, [], true],
+    // En zonder ?demo=1 de upsell (GodViewTeaser): wie geen toegang heeft, ziet dit. Vaste
+    // voorbeeldcijfers, geen data; getoetst op fouten en zijwaartse scroll, geen kerncijfer geëist.
+    ["god-view upsell", `${BASIS}/god-view`, [], false],
     ["portfolio", `${BASIS}/portfolio?demo=1`, [], true],
     ["klanten", `${BASIS}/clients?demo=1`, [], false],
   ];
