@@ -31,6 +31,7 @@ import { ALLE_KANALEN, KANAAL_NAAM, type Kanaal, type Kanaalkeuze } from "../kan
 import { channelOfSource } from "../insights/channel-of";
 import { REPORTING_TIMEZONE, addDays } from "../reporting-date";
 import { opsomming } from "../util/tekst";
+import { leesAdviesLagen, poortUitMetadata } from "../analysis/advies-cijferpoort";
 
 /** Hoe ver het logboek terugkijkt. Een open Code Rood blijft staan, hoe oud ook. */
 export const LOGBOEK_DAGEN = 30;
@@ -66,6 +67,11 @@ export interface LogboekItem {
   runs?: number;
   /** Bij een analyse: het jobtype (weekly_sop, monthly_sop, ...), voor de samenvatting per soort. */
   analyseSoort?: string;
+  /**
+   * Een voorstel dat de advies-cijferpoort tegenhield (lib/analysis/advies-cijferpoort.ts): de
+   * redenen waarom het eerst gecontroleerd moet worden. Afwezig bij alles wat uitvoerbaar is.
+   */
+  eerstControleren?: string[];
 }
 
 export type LogboekBronNaam = "code-rood" | "sync" | "analyses" | "voorstellen" | "hypothesen" | "notities";
@@ -390,6 +396,8 @@ export interface HypotheseRij {
   result_met?: boolean | null;
   learning?: string | null;
   evaluated_at?: string | null;
+  /** Migratie 088; de Google-weekly zet hier cijferpoort in. */
+  metadata?: unknown;
 }
 
 /** Het kanaal van een hypothese; cross-channel raakt de hele klant en heeft dus geen kanaal. */
@@ -405,19 +413,30 @@ export function voorstelItems(rijen: readonly HypotheseRij[], vanaf: string): Lo
     .filter((r) => !!r.created_at && r.created_at >= vanaf && !!kort(r.hypothesis))
     .sort((a, b) => tijdMs(b.created_at) - tijdMs(a.created_at) || (b.ice_total ?? 0) - (a.ice_total ?? 0))
     .slice(0, VOORSTELLEN_MAX)
-    .map((r): LogboekItem => ({
+    .map((r): LogboekItem => {
+      const poort = poortUitMetadata(r.metadata);
+      const controle = poort?.status === "eerst_controleren" ? poort.redenen : null;
+      // Met de poort staat de status al bovenaan; de onderbouwing dan zonder de lagenregels.
+      const onderbouwing = kort(leesAdviesLagen(r.rationale)?.onderbouwing ?? r.rationale);
+      return {
       id: `voorstel:${r.id}`, soort: "voorstel", kanaal: kanaalVanBron(r.source), tijd: r.created_at!,
       titel: kort(r.hypothesis),
       chip: typeof r.ice_total === "number" && Number.isFinite(r.ice_total) ? `ICE ${getal(r.ice_total)}` : null,
       toon: "voorstel",
+      ...(controle ? { eerstControleren: controle } : {}),
       detail: [
-        ...(kort(r.rationale) ? [kort(r.rationale)] : []),
+        ...(controle ? [`Eerst controleren: ${controle.join("; ")}.`] : []),
+        // De drie lagen, zoals in de Goedkeuringswachtrij: wat gemeten is, wat een vermoeden is.
+        ...(poort?.observatie ? [`Observatie: ${kort(poort.observatie)}`] : []),
+        ...(poort?.verklaringen ?? []).map((v) => `Mogelijke verklaring (onzeker): ${kort(v)}`),
+        ...(onderbouwing ? [onderbouwing] : []),
         ...(kort(r.expected_result) ? [`Verwacht: ${kort(r.expected_result)}`] : []),
         ...(kort(r.measurement_metric) ? [`Meten met ${kort(r.measurement_metric)}${kort(r.timeframe) ? `, ${kort(r.timeframe)}` : ""}.`] : []),
         ...(kort(r.source) ? [`Bron: ${kort(r.source)}.`] : []),
       ],
       beoordeelbaar: true,
-    }));
+      };
+    });
 }
 
 /** De hypothesen die in het venster beoordeeld zijn: geslaagd, niet geslaagd, of zonder uitspraak. */

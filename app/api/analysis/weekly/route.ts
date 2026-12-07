@@ -1,6 +1,6 @@
 import { NextRequest, after } from "next/server";
 import { metVastlegging, vastleggingUitVerzoek, type Vastlegging } from "@/lib/eval/vastlegging";
-import { buildWeeklyStep1Prompt, buildWeeklyStep2Prompt, buildWeeklyStep3Prompt, WEEKLY_FINDINGS_SYSTEM, WEEKLY_RECS_SYSTEM } from "@/lib/prompts/sop-prompts";
+import { buildWeeklyStep1Prompt, buildWeeklyStep2Prompt, buildWeeklyStep3Prompt, WEEKLY_FINDINGS_SYSTEM, WEEKLY_RECS_SYSTEM, WEEKLY_RECS_FEITEN_AANVULLING } from "@/lib/prompts/sop-prompts";
 import {
   getSupabase,
   getOpenRouterKey,
@@ -21,6 +21,8 @@ import { checkDataFreshness } from "@/lib/sync/freshness";
 import { weekstandVoorKlant, weekstandBlokkade } from "@/lib/sync/datastand";
 import { kanaalDataOntbreekt } from "@/lib/analysis/kanaal-datapoort";
 import { extractStructuredData } from "@/lib/analysis/extract-structured";
+import { berekenWeekFeiten, feitenBlok, FEITEN_DAGEN_TERUG, type CampagneDagRij, type WeekFeitenSet } from "@/lib/analysis/advies-cijferpoort";
+import { alleRijen } from "@/lib/analysis/db-veilig";
 import { rondExtractieAf } from "@/lib/analysis/run-afronding";
 import { today, addDays } from "@/lib/reporting-date";
 import { buildMonthlyHandoff, buildOpenPointsBlock } from "@/lib/analysis/monthly-handoff";
@@ -105,6 +107,36 @@ async function runGoogleWeeklyAnalysis(supabase: SupabaseClient, apiKey: string,
   ]);
 
   const { goalsSection, accountType } = clientCtx;
+
+  // ── De voorberekende weekfeiten (lib/analysis/advies-cijferpoort.ts) ─────────────────────────
+  //
+  // De CODE rekent per campagne en voor het account de laatste afgesloten week uit de dagdata, tegen
+  // de vorige week, het 4-weeks gemiddelde en het doel. Stap 3 en de aanbevelingenstap krijgen ze met
+  // een id; de poort in de extractie maakt elke aanbeveling die niet op een genoemd feit rust
+  // "eerst controleren". Een leesfout breekt de run niet af: dan zijn er geen feiten, staat dat in
+  // het blok, en wordt elke aanbeveling "eerst controleren" met die reden.
+  let weekFeiten: WeekFeitenSet;
+  try {
+    const { rijen, afgekapt } = await alleRijen<CampagneDagRij>(
+      (van, tot) => supabase.from("ads_campaign_daily")
+        .select("date, campaign_id, campaign_name, clicks, cost, conversions, conversions_value")
+        .eq("client_id", clientId).gte("date", daysAgo(FEITEN_DAGEN_TERUG))
+        .order("date", { ascending: true }).order("campaign_id", { ascending: true }).range(van, tot),
+      "ads_campaign_daily (weekfeiten)",
+    );
+    const doelen = clientCtx.goalsConfig ?? {};
+    weekFeiten = berekenWeekFeiten(rijen, {
+      vandaag: today(),
+      doelen: { cpa: Number(doelen.cpaTarget) || null, roas: Number(doelen.roasTarget) || null },
+    });
+    if (afgekapt) {
+      weekFeiten = { ...weekFeiten, melding: [weekFeiten.melding, "de dagdata is afgekapt op het maximum aantal rijen; de totalen kunnen te laag zijn"].filter(Boolean).join("; ") };
+    }
+  } catch (e) {
+    const reden = e instanceof Error ? e.message : String(e);
+    logger.error(`[weekly] weekfeiten niet te berekenen: ${reden}`);
+    weekFeiten = { ...berekenWeekFeiten([], { vandaag: today() }), melding: `de dagdata per campagne kon niet gelezen worden (${reden})` };
+  }
 
   const weeklyData = weeklyResult.data ?? [];
 
@@ -339,6 +371,9 @@ ${toPromptTable(campaignMetaResult.data ?? [])}
 ${toPromptTable(impressionShareResult.data ?? [])}
 \`\`\`
 
+${feitenBlok(weekFeiten)}
+Gebruik voor een uitspraak over een campagne in deze week deze feiten, met hun id, en niet de maandkorrel hierboven.
+
 Focus alleen op anomalies en bleeders die directe actie vereisen.`,
   });
 
@@ -378,7 +413,9 @@ ${step3.output}`),
     periodEnd,
     analysisOutput: result.output,
     findingsSystemPrompt: WEEKLY_FINDINGS_SYSTEM,
-    recsSystemPrompt: WEEKLY_RECS_SYSTEM,
+    // Alleen Google krijgt de feiten en de drie lagen; de andere kanalen houden de gedeelde prompt.
+    recsSystemPrompt: `${WEEKLY_RECS_SYSTEM}\n\n${WEEKLY_RECS_FEITEN_AANVULLING}`,
+    adviesFeiten: weekFeiten,
     stepOffset: 3, // 3 analyse-stappen (masterplan 17.11x); findings = step 4, recs = step 5
     analysisId: null, // weekly is losse runStep-calls, niet gekoppeld aan een analysis_id
     reliability: weeklyReliability,
@@ -414,6 +451,8 @@ ${step3.output}`),
       findingsParseOk: extraction.findingsParseOk,
       recsParseOk: extraction.recsParseOk,
       waarschuwingen: extraction.waarschuwingen,
+      eerstControleren: extraction.adviesPoort?.eerstControleren ?? null,
+      weekFeiten: { week: weekFeiten.week, aantal: weekFeiten.feiten.length, melding: weekFeiten.melding },
     },
   });
 }

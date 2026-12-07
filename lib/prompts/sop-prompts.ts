@@ -15,6 +15,7 @@ import { META_BENCHMARKS } from "../analysis/adapters/meta-ads";
 import { MICROSOFT_BENCHMARKS } from "../analysis/adapters/microsoft-ads";
 import { LINKEDIN_BENCHMARKS } from "../analysis/adapters/linkedin-ads";
 import { BenchmarkTypeEnum } from "../schema/analysis-schema";
+import { MAX_CAMPAGNES_PER_ADVIES, MAX_FEITEN_PER_ADVIES } from "../analysis/advies-cijferpoort";
 
 // ============================================================
 // HELPER: Accounttype bepalen op basis van kpi_targets
@@ -2259,6 +2260,28 @@ Retourneer ALLEEN valid JSON, geen andere tekst, geen markdown codeblokken.
     "due_date_days": number (max 14 voor weekly)
   }]
 }`;
+
+/**
+ * Alleen de GOOGLE-weekly: de aanbevelingenstap krijgt voorberekende feiten met een id, en de code
+ * toetst daarna elke aanbeveling ertegen (lib/analysis/advies-cijferpoort.ts). Meta, LinkedIn en
+ * Microsoft gebruiken WEEKLY_RECS_SYSTEM zonder deze aanvulling.
+ */
+export const WEEKLY_RECS_FEITEN_AANVULLING = `## Voorberekende feiten en de drie lagen (verplicht)
+In het bericht staat de tabel "Voorberekende feiten": door code uit de dagdata berekend, per campagne en voor het account, voor de laatste afgesloten week, elk met één vergelijking (vorige week, het gemiddelde per week over de 4 weken ervoor, of het doel). Elk feit heeft een id (F1, F2, ...) en is precies één campagne, één metric, één periode en één vergelijking.
+
+Geef bij ELKE aanbeveling vier extra velden:
+  "feit_ids": ["F3", "F7"]          -- de feiten waarop de aanbeveling leunt; minstens één
+  "observatie": "string"            -- wat je in de data ziet, alleen met cijfers uit de genoemde feiten
+  "verklaringen": ["string"]        -- mogelijke verklaringen, expliciet onzeker; leeg mag, meerdere mag
+  "steunt_op": "observatie"|"verklaring"  -- rust het advies op wat gemeten is, of op een verklaring die de data niet bewijst?
+
+Regels, de code controleert ze:
+- Noem alleen de feiten waarop de aanbeveling echt leunt: hooguit ${MAX_FEITEN_PER_ADVIES}, over hooguit ${MAX_CAMPAGNES_PER_ADVIES} campagnes (het account niet meegeteld).
+- Elk bedrag, percentage of aantal in hypothesis, rationale, observatie, verklaringen en in title, description en current_value van de taken is de waarde, de vergelijkingswaarde, het verschil of het verschil-% van een GENOEMD feit (afronden mag). De code leest per getal uit de zin bij welke campagne, metric en periode het hoort: schrijf de campagnenaam, de metric ("kosten", "CPA", "klikken", "conversies") en de periode ("deze week", "vorige week", "gemiddeld over 4 weken", "het doel") erbij, en de richting goed (gestegen of gedaald, + of -). Een cijfer van een andere campagne, een andere metric of een andere periode telt niet, ook niet als het in de analyse staat. Een accountcijfer alleen met het woord "account" of "totaal" erbij. Het doel uit de klantinstellingen mag altijd.
+- Een nieuw voorgesteld bedrag of percentage (een nieuw budget, een nieuw bod) zet je in expected_result of in target_value van de taak; in hypothesis of de taaktitel alleen als "verlaag naar € ..." of "nieuw dagbudget € ...".
+- Gaat de aanbeveling over een campagne, noem dan feiten van DIE campagne, en zet die campagne in affected_campaign van de taak. Noem je in hypothesis of rationale een campagne, noem dan ook een feit van die campagne.
+- Een advies dat ingrijpt (budget, bod, uitgaven, pauzeren, opschalen, verschuiven) mag niet rusten op alleen een verklaring of een vermoeden. Rust het op gemeten feiten, zet dan steunt_op "observatie" en vul observatie in, ook bij source "hypothesis"; zonder dat telt source "hypothesis" als vermoeden. Is de oorzaak onzeker, maak er dan een controle-actie van (bijvoorbeeld: controleer de conversietracking) met action_type "tracking" of "audit".
+- Wat niet aan deze regels voldoet, wordt geen uitvoerbare actie maar "eerst controleren", met de reden erbij.`;
 
 // ============================================================
 // STRUCTURED EXTRACTION PROMPTS — BIWEEKLY
