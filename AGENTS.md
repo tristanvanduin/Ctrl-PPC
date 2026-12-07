@@ -365,7 +365,9 @@ en eist per bucket evenveel bestanden als `storage.objects` telt. Aantallen en b
 `manifest.storage`; de herstelproef telt de uitgepakte bestanden na (`verifyStorage`), exact, zonder iets
 te uploaden. Zonder de secrets gaat de databasedump door zonder bestanden (notice, `storage.meegenomen:
 false`) en eindigt de herstelproef op "GESLAAGD (ZONDER STORAGE)" met een waarschuwing: dan zijn de
-bestanden NIET bewaard.
+bestanden NIET bewaard. Zijn de secrets er en de buckets leeg, dan zegt hij "(STORAGE MEEGENOMEN, 0
+OBJECTEN)". Elke download wordt bij de dump tegen `metadata.size` van Storage gelegd; korter is een
+mislukte dump, want het manifest telt wat er gedownload is en zou een afgebroken bestand anders goedkeuren.
 
 Wat niet meegaat of niet getest is:
 
@@ -376,7 +378,8 @@ Wat niet meegaat of niet getest is:
 
 **Melding bij falen.** Een mislukte dump of herstelproef opent een GitHub-issue (label
 `backup-dump-mislukt` of `backup-herstelproef-mislukt`, `scripts/backup/meld-issue.sh`, job `melding` met
-als enige `issues: write`) met de link naar de run en de eerste foutregel; staat er al een open issue met
+als enige `issues: write`) met de link naar de run en de eerste foutregel; ook een job die op zijn
+`timeout-minutes` stopt (die staat als `cancelled`, niet als `failure`). Staat er al een open issue met
 dat label, dan komt er een reactie bij. De eerstvolgende geslaagde run van dezelfde soort sluit het met een
 reactie. GitHub mailt de eigenaar daarover zoals over elk issue in een repo die hij volgt. De POST naar
 `NOTIFY_URL` blijft daarnaast (dat secret staat nog niet).
@@ -572,6 +575,9 @@ Dat houdt een push naar main NIET tegen: Vercel deployt main meteen, de run zegt
 was. Tegenhouden kan met een ruleset op main met de verplichte check `poorten` (zonder verplichte pull
 request): dan eerst naar een `claude/**`-branch pushen, groen afwachten, en dezelfde commit naar main.
 Dat zet de eigenaar zelf in GitHub (kop van `pr-poorten.yml`); het staat nog niet aan.
+Op main heeft elke commit een eigen concurrency-groep (een wachtende run vervalt anders zodra er een
+nieuwere binnenkomt, ook zonder `cancel-in-progress`). Een push naar `claude/**` met een open pull request
+draait twee keer; bewust, want een overgeslagen check `poorten` telt bij GitHub als geslaagd.
 Niet de build (geheimen), niet de databasepoorten (echte database), niet de browserpoorten (server);
 dat staat in de samenvatting van elke run, zodat groen daar niet gelezen wordt als "alle poorten groen".
 

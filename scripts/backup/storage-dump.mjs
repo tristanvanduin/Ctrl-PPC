@@ -62,7 +62,8 @@ export async function leesBuckets(fetchFn, basis, headers) {
 
 /**
  * Alle objecten van een bucket, recursief. Een regel zonder id is een map; daar gaat hij in.
- * Geeft [{ pad, bytes }] met bytes uit metadata.size (de echte grootte telt bij het ophalen).
+ * Geeft [{ pad, bytes }] met bytes uit metadata.size, of null als Storage geen grootte opgeeft.
+ * dumpStorage legt elke download daartegen (live 7 december 2026: alle 91 objecten hebben een size).
  */
 export async function lijstBucket(fetchFn, basis, headers, bucket, prefix = "") {
   const uit = [];
@@ -75,7 +76,10 @@ export async function lijstBucket(fetchFn, basis, headers, bucket, prefix = "") 
     for (const r of regels) {
       const pad = prefix ? `${prefix}/${r.name}` : r.name;
       if (r.id == null) uit.push(...(await lijstBucket(fetchFn, basis, headers, bucket, pad)));
-      else uit.push({ pad, bytes: Number(r.metadata?.size ?? 0) });
+      else {
+        const size = r.metadata?.size;
+        uit.push({ pad, bytes: size == null || !Number.isFinite(Number(size)) ? null : Number(size) });
+      }
     }
     if (regels.length < PAGINA) return uit;
   }
@@ -112,6 +116,12 @@ export async function dumpStorage({ fetchFn = fetch, basis, sleutel, doel, schri
       const res = await fetchFn(`${basis}/storage/v1/object/${encodeURIComponent(bucket)}/${codeerPad(o.pad)}`, { headers });
       if (!res.ok) throw new Error(`object ${bucket}/${o.pad} ophalen: HTTP ${res.status}`);
       const inhoud = Buffer.from(await res.arrayBuffer());
+      // Tegen de grootte die Storage zelf opgeeft. Zonder deze toets telt het manifest wat er
+      // gedownload is, en de herstelproef telt dezelfde tar na: een afgebroken stream die fetch
+      // niet als fout meldt, zou dan aan beide kanten even kort zijn en nergens opvallen.
+      if (o.bytes != null && inhoud.length !== o.bytes) {
+        throw new Error(`object ${bucket}/${o.pad} onvolledig: ${inhoud.length} bytes ontvangen, Storage zegt ${o.bytes}`);
+      }
       const pad = join(doel, "objecten", bucket, veiligPad(o.pad));
       await maakMap(dirname(pad), { recursive: true });
       await schrijf(pad, inhoud);

@@ -176,6 +176,13 @@ assert((workflow.match(/secrets\.SUPABASE_SERVICE_ROLE_KEY/g) ?? []).length === 
 assert(/"\$TSX" "\$HIER\/verify-restore\.ts" "\$MANIFEST" "\$WORK\/herstel\.json" --storage "\$WORK\/inhoud\/storage"/.test(herstelSh), "de herstelproef controleert storage tegen het manifest");
 assert(/rm -f "\$EEN_OBJECT"/.test(herstelSh) && herstelSh.includes("zelftest ok: zonder een storage-object afgekeurd"), "de zelftest haalt een storage-object weg en eist afkeuring");
 assert(herstelSh.includes("HERSTELPROEF GESLAAGD (ZONDER STORAGE)"), "zonder storage zegt de herstelproef dat hardop");
+// Review ronde 1: meegenomen met 0 objecten is NIET "zonder storage" (dan zoekt de eigenaar naar
+// secrets die er wel staan). De tak voor meegenomen moet vóór de else voor zonder storage staan.
+{
+  const mee0 = herstelSh.indexOf('elif [ "$STORAGE_MEE" = "true" ]; then');
+  const zonder = herstelSh.indexOf('echo "HERSTELPROEF GESLAAGD (ZONDER STORAGE)');
+  assert(mee0 > 0 && mee0 < zonder && herstelSh.includes("HERSTELPROEF GESLAAGD (STORAGE MEEGENOMEN, 0 OBJECTEN)"), "meegenomen met 0 objecten heeft een eigen slotregel");
+}
 assert(!/upload|curl/i.test(herstelSh.replace(/^#.*$/gm, "")), "de herstelproef uploadt niets");
 
 // ── verifyStorage: exact, per bucket ──
@@ -281,6 +288,14 @@ const nietIngericht = meld({ SOORT: "dump", UITKOMST: "success", JOB_NAAM: "dump
 assert(!/PATCH|comments|issues --input/.test(nietIngericht.calls), "geslaagd maar niet ingericht: niets sluiten");
 const overgeslagen = meld({ SOORT: "dump", UITKOMST: "skipped", JOB_NAAM: "dump", KLAAR: "" }, [9]);
 assert(!/PATCH|comments|issues --input/.test(overgeslagen.calls) && overgeslagen.status === 0, "overgeslagen: niets");
+// Review ronde 1: een job die zijn timeout-minutes haalt, staat in needs.<job>.result als
+// cancelled. Een hangende dump mag niet stil blijven.
+const afgebroken = meld({ SOORT: "dump", UITKOMST: "cancelled", JOB_NAAM: "dump", KLAAR: "true" }, []);
+assert(afgebroken.status === 0 && /repos\/o\/r\/issues --input/.test(afgebroken.calls) && afgebroken.calls.includes("is afgebroken (de tijdslimiet"), `afgebroken (timeout): een issue met "afgebroken" (${afgebroken.uit})`);
+assert(/"title":\s*"Back-up: de dagelijkse dump is afgebroken \(/.test(afgebroken.calls), "de titel zegt afgebroken, zonder de uitleg tussen haakjes");
+assert(/"title":\s*"Back-up: de dagelijkse dump is mislukt \(/.test(nieuw.calls), "de titel bij mislukt blijft gelijk");
+const afgebrokenNietIngericht = meld({ SOORT: "dump", UITKOMST: "cancelled", JOB_NAAM: "dump", KLAAR: "false" }, []);
+assert(!/issues --input/.test(afgebrokenNietIngericht.calls), "afgebroken maar niet ingericht: niets");
 
 // ── storage-dump.mjs met een nep-Storage-API ──
 async function storageDump() {
@@ -289,7 +304,7 @@ async function storageDump() {
     storageHeaders(s: string): Record<string, string>;
     codeerPad(p: string): string;
     veiligPad(p: string): string;
-    lijstBucket(f: unknown, b: string, h: Record<string, string>, bucket: string): Promise<{ pad: string; bytes: number }[]>;
+    lijstBucket(f: unknown, b: string, h: Record<string, string>, bucket: string): Promise<{ pad: string; bytes: number | null }[]>;
     vergelijkMetTabel(s: { buckets: { naam: string; objecten: number }[] }, t: Record<string, number>): string[];
     dumpStorage(o: { fetchFn: unknown; basis: string; sleutel: string; doel: string }): Promise<{ meegenomen: boolean; objecten: number; bytes: number; buckets: { naam: string; publiek: boolean; objecten: number; bytes: number }[] }>;
   };
@@ -342,6 +357,30 @@ async function storageDump() {
   assert(mod.vergelijkMetTabel(sam, { "client-files": veel + 3, "agency-logos": 1 })[0] === `client-files: ${veel + 2} opgehaald, ${veel + 3} in storage.objects`, "een object minder dan de tabel: afwijking bij naam");
   assert(mod.vergelijkMetTabel(sam, { "client-files": veel + 2, "agency-logos": 1, leeg: 2 }).length === 1, "een bucket die alleen in de tabel staat, telt ook");
   rmSync(doel, { recursive: true, force: true });
+
+  // Een download die korter binnenkomt dan metadata.size: de dump faalt, met het object bij naam.
+  const kort = async (url: string, init?: { method?: string; body?: string; headers?: Record<string, string> }) => {
+    const r = await nepFetch(url, init);
+    if (/\/object\/agency-logos\//.test(url)) return { ...r, arrayBuffer: async () => new ArrayBuffer(60) };
+    return r;
+  };
+  const doelKort = mkdtempSync(join(tmpdir(), "z2-dump-kort-"));
+  let kortFout = "";
+  try { await mod.dumpStorage({ fetchFn: kort, basis: "https://p.supabase.co", sleutel: "eyJ.x.y", doel: doelKort }); } catch (e) { kortFout = e instanceof Error ? e.message : String(e); }
+  assert(kortFout === "object agency-logos/bureau/logo.png onvolledig: 60 bytes ontvangen, Storage zegt 68", `een te korte download laat de dump falen (${kortFout})`);
+  rmSync(doelKort, { recursive: true, force: true });
+
+  // Geeft Storage geen size op, dan is er niets om tegen te leggen: geen fout, null in de lijst.
+  const zonderSize = async (url: string, init?: { method?: string; body?: string; headers?: Record<string, string> }) => {
+    const r = await nepFetch(url, init);
+    if (/\/object\/list\/agency-logos$/.test(url)) {
+      const regels = (await r.json()) as { metadata: unknown }[];
+      return { ...r, json: async () => regels.map((x) => ({ ...x, metadata: x.metadata ? {} : x.metadata })) };
+    }
+    return r;
+  };
+  const lijstZonder = await mod.lijstBucket(zonderSize, "https://p.supabase.co", {}, "agency-logos");
+  assert(lijstZonder.length === 1 && lijstZonder[0].bytes === null, "zonder metadata.size: bytes null, niet 0");
 }
 
 // ── Node 24: geen actie meer op een versie die op Node 20 draait ──

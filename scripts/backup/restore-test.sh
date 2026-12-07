@@ -14,6 +14,8 @@
 # in de back-up zitten, niet dat ze in een ander project terug te zetten zijn. Bevat de dump geen
 # storage (secrets niet gezet, of een oudere dump), dan zegt hij dat met een ::warning en eindigt
 # hij met "HERSTELPROEF GESLAAGD (ZONDER STORAGE)": de database is gecontroleerd, de bestanden niet.
+# Is storage wel meegenomen maar zijn alle buckets leeg, dan zegt hij "(STORAGE MEEGENOMEN, 0
+# OBJECTEN)": gecontroleerd, alleen de storage-zelftest kan dan niet.
 #
 # Daarna de ZELFTEST: in een transactie die wordt teruggedraaid haalt hij een policy weg, een tabel,
 # RLS van een tabel, een GRANT, een constraint en een index, en eist bij elk dat de controle FAALT; met
@@ -189,6 +191,11 @@ if [ "$STORAGE_MEE" = "true" ] && [ "$(jq -r '.storage.objecten // 0' "$MANIFEST
   fi
   echo "zelftest ok: zonder een storage-object afgekeurd ($(grep -m1 '^FAIL storage' "$WORK/storage-beschadigd.uit" | cut -c1-120))"
   echo "HERSTELPROEF GESLAAGD: $(basename "$BESTAND")"
+elif [ "$STORAGE_MEE" = "true" ]; then
+  # Storage IS meegenomen en gecontroleerd (de buckets bestaan, alleen leeg). Niet "zonder storage"
+  # zeggen: dan gaat de eigenaar zoeken naar secrets die er wel staan. Alleen de zelftest kan niet,
+  # want er is geen bestand om weg te halen.
+  echo "HERSTELPROEF GESLAAGD (STORAGE MEEGENOMEN, 0 OBJECTEN): $(basename "$BESTAND"); de buckets zijn leeg, de storage-zelftest kon daarom niet"
 else
   echo "HERSTELPROEF GESLAAGD (ZONDER STORAGE): $(basename "$BESTAND"); de bestanden in de buckets zitten niet in deze dump"
 fi

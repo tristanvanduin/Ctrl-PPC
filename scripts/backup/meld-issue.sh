@@ -10,9 +10,14 @@
 #   mislukt   -> staat er een OPEN issue met het label: een reactie erop (nog steeds mislukt, met
 #                deze run); anders een nieuw issue. Beide met de link naar de run en de eerste
 #                foutregel uit het log van de job.
+#   afgebroken -> (UITKOMST cancelled, behalve als KLAAR=false) als mislukt, met "afgebroken" in de
+#                tekst. Een job die zijn timeout-minutes haalt (een pg_dump die blijft hangen),
+#                eindigt in needs.<job>.result als `cancelled`, niet als `failure`; zonder deze tak
+#                bleef precies de hangende back-up stil. Prijs: een run die iemand met de hand
+#                annuleert, opent ook een issue; dat sluit vanzelf bij de volgende geslaagde run.
 #   geslaagd  -> (alleen als de job echt draaide, KLAAR=true) open issues met het label sluiten,
 #                met een reactie die de geslaagde run noemt.
-#   anders    -> niets (overgeslagen, geannuleerd, of niet ingericht).
+#   anders    -> niets (overgeslagen, of niet ingericht).
 # Twee labels, niet een: een geslaagde dagelijkse dump zegt niets over een mislukte maandelijkse
 # herstelproef, en mag dat issue dus niet sluiten.
 #
@@ -36,7 +41,12 @@ esac
 
 OPEN="$(gh api "repos/$R/issues?labels=$LABEL&state=open&per_page=20" --jq '[.[] | select(.pull_request | not) | .number] | join(" ")')"
 
-if [ "$UITKOMST" = "failure" ]; then
+if [ "$UITKOMST" = "failure" ] || { [ "$UITKOMST" = "cancelled" ] && [ "${KLAAR:-}" != "false" ]; }; then
+  if [ "$UITKOMST" = "cancelled" ]; then
+    HOE="is afgebroken (de tijdslimiet van de job verliep, of de run is met de hand geannuleerd)"
+  else
+    HOE="is mislukt"
+  fi
   # De eerste foutregel uit het log van de mislukte job. Lukt dat niet (log nog niet klaar, geen
   # rechten), dan de naam van de mislukte stap; nooit de melding laten vallen om de details.
   FOUT=""
@@ -47,7 +57,7 @@ if [ "$UITKOMST" = "failure" ]; then
     [ -n "$FOUT" ] || FOUT="stap '$(jq -r '[.steps[]? | select(.conclusion == "failure") | .name][0] // "onbekend"' <<< "$JOB")' mislukt (geen foutregel in het log gevonden)"
   fi
   [ -n "$FOUT" ] || FOUT="(foutregel niet op te halen; zie de run)"
-  TEKST="$WAT is mislukt in run $RUN_URL
+  TEKST="$WAT $HOE in run $RUN_URL
 
 Eerste foutregel:
 \`\`\`
@@ -57,13 +67,13 @@ $FOUT
 Lees de kop van .github/workflows/backup.yml voor wat er bij een rode dump of herstelproef te controleren is. Dit issue sluit vanzelf bij de eerstvolgende geslaagde run van dezelfde soort."
   if [ -n "$OPEN" ]; then
     for n in $OPEN; do
-      jq -n --arg b "Nog steeds mislukt. $TEKST" '{body: $b}' | gh api "repos/$R/issues/$n/comments" --input - > /dev/null
+      jq -n --arg b "Nog steeds niet geslaagd. $TEKST" '{body: $b}' | gh api "repos/$R/issues/$n/comments" --input - > /dev/null
       echo "issue #$n bijgewerkt"
     done
   else
     # Het label mag al bestaan (422); dat is geen fout.
     gh api "repos/$R/labels" -f name="$LABEL" -f color="d73a4a" -f description="Automatisch: $WAT van de back-up is mislukt" > /dev/null 2>&1 || true
-    jq -n --arg t "Back-up: $(tr '[:upper:]' '[:lower:]' <<< "${WAT:0:1}")${WAT:1} is mislukt ($(date -u +%Y-%m-%d))" --arg b "$TEKST" --arg l "$LABEL" \
+    jq -n --arg t "Back-up: $(tr '[:upper:]' '[:lower:]' <<< "${WAT:0:1}")${WAT:1} ${HOE%% (*} ($(date -u +%Y-%m-%d))" --arg b "$TEKST" --arg l "$LABEL" \
       '{title: $t, body: $b, labels: [$l]}' | gh api "repos/$R/issues" --input - --jq '"issue #\(.number) geopend"'
   fi
 elif [ "$UITKOMST" = "success" ] && [ "${KLAAR:-false}" = "true" ]; then

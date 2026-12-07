@@ -6,14 +6,16 @@
 // is leeg), en een tabel die elke nacht 70 keer "failed" zegt over iets wat je al weet, verstopt de
 // ene echte fout die er tussen komt te staan.
 //
-// DE REGEL. Een account wordt overgeslagen als zijn bureau voor die provider GEEN actieve
-// koppeling met token heeft (agency_connections: status 'actief' en token_ref gezet) EN de
-// omgeving geen terugval-token voor die provider heeft. Overgeslagen is geen sync_run en geen
+// DE REGEL. Een account wordt overgeslagen als zijn bureau voor die provider GEEN koppeling heeft
+// (geen rij in agency_connections, of een rij op 'ingetrokken') EN de omgeving geen terugval-token
+// voor die provider heeft. Een KAPOTTE koppeling ('fout', 'verlopen', 'actief' zonder token) wordt
+// niet overgeslagen: zie leesKoppelingStanden. Overgeslagen is geen sync_run en geen
 // failed-run; de cron noemt het per bureau in zijn antwoord en in het log, met het aantal.
 //
 // WAT EEN ECHTE FOUT BLIJFT:
-//   - Een bureau MET koppeling waarvan de sync faalt (kluis leeg, token kapot, API-fout): die loopt
-//     de gewone weg en schrijft zijn failed-run zoals voorheen.
+//   - Een bureau MET koppeling waarvan de sync faalt (kluis leeg, koppeling op 'fout' of 'verlopen',
+//     API-fout): die loopt de gewone weg en schrijft zijn failed-run zoals voorheen, met een reden
+//     die zegt wat er kapot is (redenZonderCredentials), en telt mee voor de stilstandmelding.
 //   - agency_connections of accounts niet leesbaar: dan slaat de cron NIETS over (fail-open naar
 //     het oude gedrag). Een leesfout mag nooit lezen als "niemand is gekoppeld": dan zou een
 //     storing van de koppelingstabel de hele nachtsync stil laten verdwijnen.
@@ -56,23 +58,74 @@ export const ZONDER_BUREAU = "(geen bureau)";
 /** De waarde in client_sync_status.last_sync_status/freshness_status voor een overgeslagen account. */
 export const NIET_GEKOPPELD = "niet_gekoppeld";
 
+/** De stand van een koppelingsrij, zonder het geheim. */
+export interface KoppelingStand {
+  status: string;
+  heeftToken: boolean;
+  lastError: string | null;
+}
+
 /**
- * De actieve koppelingen als set van "agency_id|provider". Null als de tabel niet te lezen is:
- * dan weet de cron niet wie gekoppeld is en slaat hij niemand over.
+ * De koppelingen per "agency_id|provider" die de cron NIET mag overslaan: elke rij behalve
+ * 'ingetrokken'. Dus ook 'fout', 'verlopen' en 'actief' zonder token_ref. Null als de tabel niet
+ * te lezen is: dan weet de cron niet wie gekoppeld is en slaat hij niemand over.
+ *
+ * Waarom een kapotte koppeling niet overgeslagen wordt: een herkoppeling die mislukt, zet de rij op
+ * 'fout' (markeerKoppelingFout) met token_ref nog gezet. Telde die als "geen koppeling", dan sloeg
+ * de cron alle accounts van dat bureau stil over: geen failed-run, geen stilstandmelding, en de
+ * badge zei "Niet gekoppeld" alsof er nooit een koppeling was. Juist een koppeling die stukgaat
+ * hoort zichtbaar te zijn. Zo'n account loopt de gewone weg, krijgt een failed-run met de status en
+ * last_error als reden (redenZonderCredentials), en telt mee voor meldSyncStilstand.
+ *
+ * Alleen 'ingetrokken' (bewust ontkoppeld, of het verwijderverzoek van Meta) en geen rij gelden als
+ * niet gekoppeld: dat is een toestand die het bureau zelf koos.
  */
-export async function leesActieveKoppelingen(supabase: SupabaseClient): Promise<Set<string> | null> {
+export async function leesKoppelingStanden(supabase: SupabaseClient): Promise<Map<string, KoppelingStand> | null> {
   try {
-    const res = await supabase.from("agency_connections").select("agency_id, provider, status, token_ref").limit(5000);
-    const rijen = eis(res, "agency_connections (nachtsync)") as { agency_id: unknown; provider: unknown; status: unknown; token_ref: unknown }[];
-    const set = new Set<string>();
+    const res = await supabase.from("agency_connections").select("agency_id, provider, status, token_ref, last_error").limit(5000);
+    const rijen = eis(res, "agency_connections (nachtsync)") as {
+      agency_id: unknown; provider: unknown; status: unknown; token_ref: unknown; last_error: unknown;
+    }[];
+    const standen = new Map<string, KoppelingStand>();
     for (const r of rijen) {
-      if (r.status === "actief" && r.token_ref != null && r.agency_id) set.add(`${String(r.agency_id)}|${String(r.provider)}`);
+      if (!r.agency_id || r.status === "ingetrokken") continue;
+      standen.set(`${String(r.agency_id)}|${String(r.provider)}`, {
+        status: r.status == null ? "onbekend" : String(r.status),
+        heeftToken: r.token_ref != null,
+        lastError: r.last_error == null ? null : String(r.last_error),
+      });
     }
-    return set;
+    return standen;
   } catch (e) {
     log.error(`agency_connections niet gelezen; de nachtsync slaat niemand over: ${e instanceof Error ? e.message : String(e)}`);
     return null;
   }
+}
+
+/**
+ * De reden voor een failed-run als er voor een account dat NIET is overgeslagen toch geen
+ * credentials zijn. De tekst volgt uit wat de cron weet, zodat wie de logs leest de goede kant op
+ * zoekt:
+ *   - standen null (leesfout, niemand overgeslagen): neutraal, want het kan ook "nooit gekoppeld" zijn;
+ *   - een kapotte koppeling: de status en de laatste fout, met "opnieuw koppelen";
+ *   - een actieve koppeling met token of een terugval-token: de kluis of de omgeving is onvolledig.
+ */
+export function redenZonderCredentials(
+  standen: ReadonlyMap<string, KoppelingStand> | null,
+  agencyId: string | null,
+  bron: CronBron
+): string {
+  const { provider, naam } = KOPPELING_VAN_BRON[bron];
+  if (standen === null) {
+    return `geen credentials: geen actieve ${naam}-koppeling of terugval-token, of de kluis/omgeving is onvolledig (agency_connections was niet leesbaar)`;
+  }
+  const stand = agencyId ? standen.get(`${agencyId}|${provider}`) : undefined;
+  if (stand && !(stand.status === "actief" && stand.heeftToken)) {
+    const zonderToken = stand.heeftToken ? "" : " zonder token";
+    const fout = stand.lastError ? `: ${stand.lastError.slice(0, 300)}` : "";
+    return `geen credentials: de ${naam}-koppeling van dit bureau staat op '${stand.status}'${zonderToken}${fout}; opnieuw koppelen`;
+  }
+  return `geen credentials: er is een ${naam}-koppeling of terugval-token, maar de credentials zijn niet samen te stellen (kluis leeg, of de product-sleutels ontbreken in de omgeving)`;
 }
 
 /** Het bureau per klant voor de kanaalparen. Null bij een leesfout (dan niets overslaan). */
@@ -90,9 +143,12 @@ export async function leesBureauPerKlant(supabase: SupabaseClient, clientIds: re
   }
 }
 
-/** Heeft dit bureau voor deze bron een actieve koppeling, of de omgeving een terugval-token? */
+/**
+ * Heeft dit bureau voor deze bron een koppeling die niet is ingetrokken (ook een kapotte: zie
+ * leesKoppelingStanden), of de omgeving een terugval-token?
+ */
 export function heeftKoppelingOfTerugval(
-  actief: ReadonlySet<string>,
+  actief: ReadonlyMap<string, KoppelingStand>,
   agencyId: string | null,
   bron: CronBron,
   env: Readonly<Record<string, string | undefined>> = process.env
@@ -113,7 +169,7 @@ export function splitsOpKoppeling<T>(
   items: readonly T[],
   bureauVan: (item: T) => string | null | undefined,
   bron: CronBron,
-  actief: ReadonlySet<string> | null,
+  actief: ReadonlyMap<string, KoppelingStand> | null,
   env: Readonly<Record<string, string | undefined>> = process.env
 ): Splitsing<T> {
   const draaien: T[] = [];
@@ -148,7 +204,7 @@ export function overgeslagenPerBureau<T>(bron: CronBron, overgeslagen: ReadonlyM
       bron,
       agencyId,
       accounts: items.length,
-      regel: `overgeslagen: geen koppeling -- ${naam}, bureau ${agencyId}: ${items.length} ${items.length === 1 ? "account" : "accounts"} (geen actieve koppeling in agency_connections, geen terugval-token)`,
+      regel: `overgeslagen: geen koppeling -- ${naam}, bureau ${agencyId}: ${items.length} ${items.length === 1 ? "account" : "accounts"} (geen of een ingetrokken koppeling in agency_connections, geen terugval-token)`,
     }));
 }
 

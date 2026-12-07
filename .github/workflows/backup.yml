@@ -103,7 +103,9 @@
 # komt er een reactie bij in plaats van een tweede issue. De eerstvolgende geslaagde run van
 # DEZELFDE soort sluit het issue met een reactie; een geslaagde dump sluit dus geen issue over de
 # herstelproef. Alleen die job heeft issues: write (en actions: read, om de eerste foutregel uit het
-# log te lezen). Niet ingericht (de guard hieronder) opent en sluit niets.
+# log te lezen). Niet ingericht (de guard hieronder) opent en sluit niets. Een job die op zijn
+# timeout-minutes stopt, heeft als uitkomst `cancelled` en niet `failure`; ook die opent een issue
+# ("afgebroken"), anders bleef precies een hangende dump stil. Een met de hand geannuleerde run ook.
 #
 # ACTIONS-VERSIES (7 december 2026): checkout@v7, setup-node@v7 en upload-artifact@v7, alle drie op
 # Node 24 (v4 draaide op Node 20, dat GitHub afbouwt). Nagekeken in action.yml en README van elke
@@ -142,6 +144,12 @@ on:
         options: [beide, dump, herstelproef]
         default: beide
 concurrency:
+  # Nooit twee back-upruns tegelijk (een lopende dump wordt niet afgebroken). Let op: GitHub houdt
+  # per groep hooguit EEN wachtende run aan; komt er een derde binnen terwijl er een draait en een
+  # wacht, dan vervalt de wachtende (ook zonder cancel-in-progress). Dat is hier aanvaard: de run
+  # die overblijft maakt zelf een verse dump of herstelproef, en een vervallen run laat geen half
+  # artifact achter. Alleen een handmatige run met taak `herstelproef` die een geplande run
+  # verdringt, slaat die nacht de dump over; de volgende nacht maakt hem weer.
   group: backup
   cancel-in-progress: false
 env:

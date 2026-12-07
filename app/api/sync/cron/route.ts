@@ -8,7 +8,7 @@ import { credentialsVoorBureau } from "@/lib/tenancy/credentials";
 import { kanaalKoppelingen, KANAAL_RUNS, type SyncKanaal } from "@/lib/sync/kanaal-runs";
 import { noteerOvergeslagenSync, meldSyncStilstand } from "@/lib/sync/cron-sporen";
 import {
-  leesActieveKoppelingen, leesBureauPerKlant, splitsOpKoppeling, overgeslagenPerBureau, noteerNietGekoppeld,
+  leesKoppelingStanden, redenZonderCredentials, leesBureauPerKlant, splitsOpKoppeling, overgeslagenPerBureau, noteerNietGekoppeld,
   type OvergeslagenBureau,
 } from "@/lib/sync/cron-koppeling";
 import { logger } from "@/lib/logger";
@@ -112,13 +112,15 @@ export async function GET(request: NextRequest) {
 
   // ── NIET GEKOPPELD: OVERSLAAN, NIET FALEN ─────────────────────────────────
   //
-  // Een account waarvan het bureau voor die provider geen actieve koppeling heeft en de
-  // omgeving geen terugval-token, kan niet synchroniseren; dat is een toestand, geen fout. Hij
+  // Een account waarvan het bureau voor die provider geen koppeling heeft (geen rij, of
+  // 'ingetrokken') en de omgeving geen terugval-token, kan niet synchroniseren; dat is een
+  // toestand, geen fout. Een KAPOTTE koppeling ('fout', 'verlopen') slaat hij niet over: die loopt
+  // de gewone weg, schrijft een failed-run en telt mee voor de stilstandmelding. Hij
   // schrijft geen failed-run meer (dat waren er 70 per nacht), telt als "overgeslagen: geen
   // koppeling" met EEN regel per bureau, en zijn statusrij zegt 'niet_gekoppeld' zodat de UI hem
   // niet als vers toont. Is agency_connections of accounts niet leesbaar, dan slaat hij niemand
   // over. Zie lib/sync/cron-koppeling.ts.
-  const actieveKoppelingen = await leesActieveKoppelingen(supabase);
+  const actieveKoppelingen = await leesKoppelingStanden(supabase);
   const googleSplitsing = splitsOpKoppeling(gesorteerd, (k) => k.agencyId, "google", actieveKoppelingen);
   const clients = googleSplitsing.draaien;
   const bureauPerKlant = actieveKoppelingen === null ? null : await leesBureauPerKlant(supabase, alleKoppelingen.map((p) => p.clientId));
@@ -166,12 +168,13 @@ export async function GET(request: NextRequest) {
     try {
       const cred = await credsVoor(client.agencyId);
       if (!cred) {
-        // Hier komt alleen een account waarvan het bureau WEL een koppeling (of de omgeving een
-        // terugval-token) heeft: zonder koppeling is hij hierboven al overgeslagen. Dat er dan
-        // toch geen credentials zijn (kluis leeg, developer token of OAuth-client ontbreekt in de
-        // omgeving), is een echte fout: een spoor in sync_runs en client_sync_status, anders
-        // staat de tabel maanden op "laatste run geslaagd" (zie lib/sync/cron-sporen.ts).
-        const reden = "geen credentials: er is een Google Ads-koppeling of terugval-token, maar de credentials zijn niet samen te stellen (kluis leeg, of GOOGLE_ADS_DEVELOPER_TOKEN/CLIENT_ID/CLIENT_SECRET ontbreekt)";
+        // Hier komt een account waarvan het bureau een koppeling heeft (ook een kapotte, op 'fout'
+        // of 'verlopen'), of de omgeving een terugval-token, of waarvan de koppelingen niet te
+        // lezen waren (dan is niemand overgeslagen). Dat er dan geen credentials zijn, is een
+        // echte fout: een spoor in sync_runs en client_sync_status, anders staat de tabel maanden
+        // op "laatste run geslaagd" (zie lib/sync/cron-sporen.ts). De reden zegt welk van de drie
+        // het is, zodat niemand bij een leesfout de kluis gaat nazoeken.
+        const reden = redenZonderCredentials(actieveKoppelingen, client.agencyId, "google");
         const spoor = await noteerOvergeslagenSync(db, { clientId: client.clientId, customerId: client.externId ?? null, reden });
         return { clientId: client.clientId, status: "failed", rows: 0, error: spoor.ok ? reden : `${reden}; spoor niet geschreven: ${spoor.fout}` };
       }

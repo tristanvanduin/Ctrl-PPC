@@ -20,7 +20,11 @@
 # alles rechtstreeks naar main ging (de laatste pull request was van augustus): de poorten
 # draaiden in de praktijk dus nooit. Nu ook op elke push naar main en naar claude/**-branches.
 # Een push naar een claude/**-branch met een open pull request draait twee keer (push en
-# pull_request); dat kost minuten, geen correctheid.
+# pull_request); dat kost minuten, geen correctheid. BEWUST zo gelaten: de voor de hand liggende
+# rem (de pull_request-run met een job-`if` overslaan als de push-run er al is) laat een check
+# `poorten` met de uitkomst "skipped" op dezelfde commit achter, en GitHub telt een overgeslagen
+# verplichte check als geslaagd. Onder de ruleset hieronder zou zo een commit met een rode
+# push-run toch naar main kunnen. Twee runs zijn goedkoper dan dat risico.
 #
 # WAT DIT NIET DOET: EEN PUSH NAAR MAIN TEGENHOUDEN. De run start pas na de push, en Vercel
 # deployt main op hetzelfde moment, of de poorten nu groen of rood worden. Rood hier betekent:
@@ -51,9 +55,14 @@ permissions:
   contents: read
 
 concurrency:
-  group: poorten-${{ github.event.pull_request.number || github.ref }}
-  # Op main niet afbreken: elke commit daar staat al in productie en hoort zijn eigen uitslag te
-  # krijgen. Op een pull request of een werkbranch telt alleen de nieuwste push.
+  # Op main een groep PER COMMIT: elke commit daar staat al in productie en hoort zijn eigen
+  # uitslag te krijgen. cancel-in-progress: false alleen is daar niet genoeg: GitHub houdt per
+  # groep hooguit EEN wachtende run aan en annuleert een wachtende run zodra er een nieuwere
+  # binnenkomt, ook zonder cancel-in-progress. Bij drie snelle pushes (A draait, B wacht, C komt)
+  # kreeg B zo nooit een uitslag. Met een groep per sha deelt geen enkele main-run een groep.
+  # Op een pull request of een werkbranch telt alleen de nieuwste push: daar breekt een nieuwe
+  # push de lopende run af.
+  group: ${{ github.ref == 'refs/heads/main' && format('poorten-main-{0}', github.sha) || format('poorten-{0}', github.event.pull_request.number || github.ref) }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:

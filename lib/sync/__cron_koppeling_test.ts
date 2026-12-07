@@ -4,7 +4,7 @@
 
 import { readFileSync } from "node:fs";
 import {
-  leesActieveKoppelingen, leesBureauPerKlant, splitsOpKoppeling, overgeslagenPerBureau, noteerNietGekoppeld,
+  leesKoppelingStanden, redenZonderCredentials, leesBureauPerKlant, splitsOpKoppeling, overgeslagenPerBureau, noteerNietGekoppeld,
   heeftKoppelingOfTerugval, NIET_GEKOPPELD,
 } from "./cron-koppeling";
 import { checkDataFreshness } from "./freshness";
@@ -23,27 +23,48 @@ async function main() {
   // ── Wie is gekoppeld ──────────────────────────────────────────────────────
   const sb = new FakeSupabase();
   sb.tables["agency_connections"] = [
-    { agency_id: "A", provider: "google_ads", status: "actief", token_ref: "oauth_google_ads_A" },
-    { agency_id: "B", provider: "google_ads", status: "verlopen", token_ref: "oauth_google_ads_B" },
-    { agency_id: "C", provider: "google_ads", status: "actief", token_ref: null },
-    { agency_id: "B", provider: "meta", status: "actief", token_ref: "oauth_meta_B" },
+    { agency_id: "A", provider: "google_ads", status: "actief", token_ref: "oauth_google_ads_A", last_error: null },
+    { agency_id: "B", provider: "google_ads", status: "ingetrokken", token_ref: null, last_error: "ontkoppeld" },
+    { agency_id: "C", provider: "google_ads", status: "actief", token_ref: null, last_error: null },
+    { agency_id: "D", provider: "google_ads", status: "fout", token_ref: "oauth_google_ads_D", last_error: "invalid_grant bij herkoppelen" },
+    { agency_id: "E", provider: "google_ads", status: "verlopen", token_ref: "oauth_google_ads_E", last_error: null },
+    { agency_id: "B", provider: "meta", status: "actief", token_ref: "oauth_meta_B", last_error: null },
   ];
-  const actief = await leesActieveKoppelingen(sb as never);
-  check("alleen actief MET token telt", actief !== null && [...actief].sort().join(",") === "A|google_ads,B|meta", JSON.stringify(actief && [...actief]));
+  const actief = await leesKoppelingStanden(sb as never);
+  check("alleen 'ingetrokken' (en geen rij) telt als niet gekoppeld", actief !== null && [...actief.keys()].sort().join(",") === "A|google_ads,B|meta,C|google_ads,D|google_ads,E|google_ads", JSON.stringify(actief && [...actief.keys()]));
+
+  // Bevinding review ronde 1: een koppeling op 'fout' (mislukte herkoppeling, token_ref blijft) of
+  // 'verlopen' mag NIET stil overgeslagen worden: dan verdwijnen de failed-runs en de
+  // stilstandmelding precies wanneer een koppeling stukgaat.
+  const geenEnv: Record<string, string | undefined> = {};
+  check("koppeling op 'fout' wordt niet overgeslagen", heeftKoppelingOfTerugval(actief!, "D", "google", geenEnv));
+  check("koppeling op 'verlopen' wordt niet overgeslagen", heeftKoppelingOfTerugval(actief!, "E", "google", geenEnv));
+  check("'actief' zonder token wordt niet overgeslagen", heeftKoppelingOfTerugval(actief!, "C", "google", geenEnv));
+  const kapotSplit = splitsOpKoppeling([{ id: "d1", a: "D" }, { id: "e1", a: "E" }, { id: "b1", a: "B" }], (k) => k.a, "google", actief, geenEnv);
+  check("kapotte koppelingen draaien (en falen zichtbaar), ingetrokken wordt overgeslagen",
+    kapotSplit.draaien.map((k) => k.id).join(",") === "d1,e1" && [...kapotSplit.overgeslagen.keys()].join(",") === "B");
+  const redenFout = redenZonderCredentials(actief, "D", "google");
+  check("reden noemt de status en de laatste fout", /staat op 'fout': invalid_grant bij herkoppelen; opnieuw koppelen/.test(redenFout), redenFout);
+  check("reden noemt 'zonder token'", /staat op 'actief' zonder token/.test(redenZonderCredentials(actief, "C", "google")));
+  check("reden bij een gave koppeling wijst naar kluis/omgeving", /niet samen te stellen/.test(redenZonderCredentials(actief, "A", "google")));
+  // Bevinding review ronde 1 (klein): bij een leesfout is niemand overgeslagen, dus ook een account
+  // zonder koppeling komt in deze tak; dan mag de reden niet beweren dat er een koppeling is.
+  const redenBlind = redenZonderCredentials(null, "B", "google");
+  check("reden bij een leesfout is neutraal", !/er is een/.test(redenBlind) && /niet leesbaar/.test(redenBlind), redenBlind);
 
   const kapot = new FakeSupabase();
   kapot.faalOp("agency_connections", "permission denied");
-  check("een leesfout is null, niet 'niemand gekoppeld'", (await leesActieveKoppelingen(kapot as never)) === null);
+  check("een leesfout is null, niet 'niemand gekoppeld'", (await leesKoppelingStanden(kapot as never)) === null);
 
   const leeg: Record<string, string | undefined> = {};
   check("A gekoppeld voor Google", heeftKoppelingOfTerugval(actief!, "A", "google", leeg));
-  check("B verlopen: niet gekoppeld", !heeftKoppelingOfTerugval(actief!, "B", "google", leeg));
+  check("B ingetrokken: niet gekoppeld", !heeftKoppelingOfTerugval(actief!, "B", "google", leeg));
   check("terugval-token telt als gekoppeld", heeftKoppelingOfTerugval(actief!, "B", "google", { GOOGLE_ADS_REFRESH_TOKEN: "x" }));
   check("leeg terugval-token telt niet", !heeftKoppelingOfTerugval(actief!, "B", "google", { GOOGLE_ADS_REFRESH_TOKEN: "  " }));
   check("geen bureau, geen terugval: niet gekoppeld", !heeftKoppelingOfTerugval(actief!, null, "google", leeg));
   check("Meta van B wel, Meta van A niet", heeftKoppelingOfTerugval(actief!, "B", "meta", leeg) && !heeftKoppelingOfTerugval(actief!, "A", "meta", leeg));
   check("Meta-terugval is META_ADS_ACCESS_TOKEN", heeftKoppelingOfTerugval(actief!, "A", "meta", { META_ADS_ACCESS_TOKEN: "t" }));
-  check("Microsoft-provider is microsoft_ads", heeftKoppelingOfTerugval(new Set(["A|microsoft_ads"]), "A", "microsoft", leeg));
+  check("Microsoft-provider is microsoft_ads", heeftKoppelingOfTerugval(new Map([["A|microsoft_ads", { status: "actief", heeftToken: true, lastError: null }]]), "A", "microsoft", leeg));
 
   // ── Splitsen en tellen: 70 accounts, één regel ───────────────────────────
   const klanten = [
@@ -95,6 +116,7 @@ async function main() {
 
   // ── De bedrading: cron en badge ───────────────────────────────────────────
   const route = zonderCommentaar(readFileSync("app/api/sync/cron/route.ts", "utf8"));
+  check("de failed-reden komt uit redenZonderCredentials", /const reden = redenZonderCredentials\(actieveKoppelingen, client\.agencyId, "google"\);/.test(route));
   check("de cron splitst Google vóór de pool", /splitsOpKoppeling\(gesorteerd, \(k\) => k\.agencyId, "google", actieveKoppelingen\)/.test(route) && /const clients = googleSplitsing\.draaien;/.test(route));
   check("de cron splitst elk kanaal", /for \(const kanaal of \["meta", "linkedin", "microsoft"\] as const\)/.test(route) && /splitsOpKoppeling\(vanKanaal/.test(route));
   check("een leesfout van accounts slaat geen kanaal over", /bureauPerKlant === null \? null : actieveKoppelingen/.test(route));
