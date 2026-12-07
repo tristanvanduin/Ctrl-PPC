@@ -305,7 +305,8 @@ console.log("De schakelaar");
   const ervoor = bron.slice(Math.max(0, watNu[0].index! - 120), watNu[0].index!);
   // Sinds de dashboard-indelingen (fase 3) ook achter de standaardopmaak: in een andere indeling
   // staat Wat nu op Alle kanalen in het raster (als het sjabloon hem heeft), niet hier.
-  check("Wat nu staat achter nieuweWeergave &&", /\{nieuweWeergave && \(standaardOpmaak \|\| kanaalOnder !== "blended"\) && \(\s*$/.test(ervoor), ervoor);
+  // En voor een viewer alleen als de route hem de data geeft (kijkerZiet, lib/indeling/kijker-toegang.ts).
+  check("Wat nu staat achter nieuweWeergave &&", /\{nieuweWeergave && \(standaardOpmaak \|\| kanaalOnder !== "blended"\) && kijkerZiet\("watnu"\) && \(\s*$/.test(ervoor), ervoor);
   const vertrouwd = bron.slice(oudeTak, bron.indexOf("{clientData.loading && <PaginaLaadvlak"));
   check("de vertrouwde tak kent geen statusregel, bijdrage of trechter",
     !/StatusRegel|BijdragePerKanaal|KanaalTrechter|OverzichtWatNu/.test(vertrouwd));

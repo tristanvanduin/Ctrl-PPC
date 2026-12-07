@@ -77,7 +77,7 @@ import { useIndeling } from "@/lib/indeling/use-indeling";
 import { INDELING_PARAM, indelingUitUrl } from "@/lib/indeling/indeling-url";
 import { blokkenVanIndeling, instellingenVanIndeling, isStandaardOpmaak, kiesIndeling, type DashboardIndeling } from "@/lib/indeling/sjablonen";
 import { metricsAlsTekst, rasterBlokken } from "@/lib/indeling/catalogus";
-import { voorKijker } from "@/lib/indeling/kijker";
+import { kijkerBlokIds, voorKijker } from "@/lib/indeling/kijker";
 import type { IndelingAntwoord } from "@/lib/indeling/antwoord";
 import { EDITOR_PARAM, editorUitUrl } from "@/lib/indeling/indeling-url";
 import { IndelingBalk } from "./indeling-balk";
@@ -574,7 +574,13 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
     <IndelingBalk indeling={concept ?? getoond.indeling} bron={concept ? "concept" : getoond.bron} open={editorOpen} onOpen={() => setEditorOpen(true)} />
   );
   const kopMetGrafiek = standaardOpmaak || channel !== "blended" || indelingBlokken.includes("maandtrend");
-  const kopMetLogboek = standaardOpmaak || channel !== "blended" || indelingBlokken.includes("logboek");
+  // Op een kanaal staan het logboek en Wat nu er los van de indeling. Een viewer krijgt ze daar alleen
+  // als zijn GELDENDE indeling ze toont (zonder ?indeling=, net als de route): de route
+  // /api/overzicht/logboek weigert hem anders met een 403 (lib/indeling/kijker-toegang.ts), en dan
+  // stond er een foutmelding op de plek van het blok.
+  const kijkerZicht = useMemo(() => (kijker ? kijkerBlokIds(geldendeIndeling.indeling) : null), [kijker, geldendeIndeling]);
+  const kijkerZiet = (id: "logboek" | "watnu") => kijkerZicht?.has(id) ?? true;
+  const kopMetLogboek = (standaardOpmaak || channel !== "blended" || indelingBlokken.includes("logboek")) && kijkerZiet("logboek");
   // En het adres zelf rechtzetten als er iets staat wat niet kan (een onbekend kanaal, een kanaal
   // dat deze klant niet heeft, of een kanaal bij een klant zonder kiezer): dan staat er geen adres
   // boven dat iets anders beweert dan het scherm. Alleen weghalen, nooit toevoegen, en als
@@ -1059,7 +1065,7 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
                   de weg naar Bevindingen. Met de schakelaar uit staat hier niets. */}
               {/* blok-nieuw:watnu. In een andere indeling dan de standaard staat Wat nu op "Alle
                   kanalen" in het raster (als het sjabloon hem heeft), niet hier. */}
-              {nieuweWeergave && (standaardOpmaak || kanaalOnder !== "blended") && (
+              {nieuweWeergave && (standaardOpmaak || kanaalOnder !== "blended") && kijkerZiet("watnu") && (
                 <OverzichtWatNu clientId={client.id} channel={channel} onBeoordeel={naarBeoordelen} herlees={blendedStand.perKanaalTab} />
               )}
             </div>

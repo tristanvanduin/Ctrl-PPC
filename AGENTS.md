@@ -153,6 +153,16 @@ van beide telt `false` niet: haal beide regels weg. De proefbank en `score-evalu
 CRON_SECRET mee. Ontbreekt de Supabase-configuratie, dan geeft de middleware een 503 op elk beveiligd
 pad (behalve met `false`).
 
+## "Niet voor klant" is ook een datagrens
+
+Een meekijker (rol viewer) krijgt de data van een blok dat voor hem verborgen is ook via de API niet
+(besluit eigenaar, 7 december 2026). Een route waarvan de data alleen bij zo'n blok hoort, roept
+`kijkerBesluit` en `weigeringVerborgenBlok` aan (`lib/indeling/kijker-toegang.ts`, 403) en staat in
+`VERBORGEN_BLOK_ROUTES`; vandaag alleen `/api/overzicht/logboek` (Logboek en Wat nu). De tabel blok ->
+routes, en waarom de andere blokken (gedeelde bronnen) niet geblokt zijn, staat in de kop van dat bestand.
+Een nieuwe route die `leesLogboek` (of een andere bron in `VERBORGEN_BLOK_BRONNEN`) aanroept zonder in de
+lijst te staan, laat `lib/indeling/__kijker_toegang_test.ts` falen.
+
 ## De browser-rookproef
 
 `scripts/rookproef.mjs` opent op 390 px elke hoofdpagina van de demo-klant: Vandaag, Portfolio,
