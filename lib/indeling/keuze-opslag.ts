@@ -40,12 +40,30 @@
 // app_settings. Code van vóór deze regel leest hem als "Standaard gekozen"; dat is de enige kant op
 // die een terugdraai iets verandert. In app_settings (geen tabel, of een klant zonder bureau) is
 // volgen gewoon de rij weghalen: daar is geen geschiedenis.
+//
+// ── DE KANAALTABBLADEN (fase 7) ─────────────────────────────────────────────
+//
+// Dezelfde tabel, met `tab` = het kanaal ('google', 'meta', 'linkedin', 'microsoft'): één rij per
+// (bureau, klant, kanaal) per versie, alleen toevoegen, de hoogste versie geldt, zodat een herstelknop
+// per kanaal later de versies van `tab = <kanaal>` kan tonen. `sjabloon` is verplicht in de tabel en
+// betekent op een kanaal niets ("standaard"); `blokken` is de eigen lijst, of [] (een volg-rij: geen
+// keuze meer, "Terug naar standaard"). Er is GEEN terugval op app_settings: een lijst past daar niet in.
+// De lezers van het Overzicht (leesKeuzes, leesBureaustandaarden, en via die twee de bulklijst, de
+// proefmeting en het klantrapport) filteren op tab = 'overzicht' en zien een kanaalrij dus nooit.
+//
+// Migratie 120 verruimt de check op `tab` (in 119 alleen 'overzicht'). Zonder 120 werkt alles zoals
+// nu: lezen geeft niets (dus de productstandaard), een kanaalkeuze opslaan faalt op de check en wordt een
+// weigering met MIGRATIE_120_TEKST (de route maakt er een 409 van), en "Terug naar standaard" zonder
+// bestaande kanaalkeuze schrijft niets.
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { isSjabloonId, type SjabloonId } from "@/lib/benchmark/sjabloon-voorstel";
+import type { Kanaal } from "@/lib/kanalen/beschikbaar";
 import { isBlokId } from "./catalogus";
 import type { BlokInstelling } from "./sjablonen";
 import { blokIdVan, leesIndeling } from "./valideer";
+import { KANAAL_TABS } from "./kanaal-catalogus";
+import { leesKanaalIndeling, type KanaalBlokInstelling } from "./kanaal-indeling";
 
 export const KEUZE_VOORVOEGSEL = "dashboard_sjabloon:";
 export const INDELING_TABEL = "dashboard_indelingen";
@@ -362,4 +380,177 @@ export async function schrijfBureaustandaard(
   if (error && ontbreektTabel(error)) { tabelVerdwenen(); return { soort: "kan_niet", melding: "de tabel dashboard_indelingen is er niet (meer)" }; }
   if (error) return { soort: "opslag", melding: error.message };
   return null;
+}
+
+// ── Kanaaltabbladen (fase 7) ────────────────────────────────────────────────
+
+/** De weigering als migratie 120 er nog niet is (de check op `tab` kent alleen 'overzicht'). */
+export const MIGRATIE_120_TEKST = "een indeling per kanaaltabblad vraagt migratie 120 (dashboard_indelingen voor de kanaaltabbladen), en die is er nog niet";
+
+/** De fout van de check op `tab` uit migratie 119: een kanaalrij zonder migratie 120. */
+export function ontbreektKanaalTab(fout: { code?: unknown; message?: unknown } | null | undefined): boolean {
+  return !!fout && /dashboard_indelingen_tab_check/.test(String(fout.message ?? ""));
+}
+
+export interface OpgeslagenKanaalKeuze {
+  blokken: KanaalBlokInstelling[];
+  /** ISO-tijdstip van de versie. */
+  gekozenOp: string | null;
+}
+
+interface KanaalRij extends TabelRij { tab: unknown }
+
+const alsKanaal = (tab: unknown): Kanaal | null => (typeof tab === "string" && (KANAAL_TABS as readonly string[]).includes(tab) ? (tab as Kanaal) : null);
+
+/**
+ * Of een kanaalrij meetelt: een volg-rij, of een rij met minstens één bekend blok van DAT kanaal. Een
+ * rij met alleen onbekende ids (de proefrijen van check-rls-scheiding) telt niet, zoals rijTeltAlsKeuze.
+ */
+function kanaalRijTelt(r: KanaalRij): boolean {
+  const k = alsKanaal(r.tab);
+  return k !== null && (isVolgRij(r) || leesKanaalIndeling(k, r.blokken) !== null);
+}
+
+function kanaalKeuzeUitRij(r: KanaalRij): OpgeslagenKanaalKeuze | null {
+  const k = alsKanaal(r.tab);
+  if (!k || isVolgRij(r)) return null;
+  const blokken = leesKanaalIndeling(k, r.blokken);
+  return blokken ? { blokken, gekozenOp: typeof r.created_at === "string" ? r.created_at : null } : null;
+}
+
+/**
+ * De kanaalkeuzes van deze klanten: per klant per kanaal de nieuwste rij die meetelt, onder het bureau
+ * van de klant (kiesBureau). Een volg-rij als nieuwste is geen keuze. Zonder de tabel, of zonder
+ * migratie 120 (dan staan er geen kanaalrijen): leeg, geen fout. `bureaus` alleen als de aanroeper ze
+ * al las, zodat er geen tweede lezing nodig is.
+ */
+export async function leesKanaalKeuzes(
+  db: SupabaseClient,
+  clientIds: readonly string[],
+  bureaus?: ReadonlyMap<string, readonly (string | null)[]>,
+): Promise<{ keuzes: Map<string, Partial<Record<Kanaal, OpgeslagenKanaalKeuze>>>; error: string | null }> {
+  const keuzes = new Map<string, Partial<Record<Kanaal, OpgeslagenKanaalKeuze>>>();
+  if (clientIds.length === 0) return { keuzes, error: null };
+  let metTabel: boolean;
+  try { metTabel = await indelingTabelBestaat(db); } catch (e) { return { keuzes, error: (e as Error).message }; }
+  if (!metTabel) return { keuzes, error: null };
+  let alleBureaus = bureaus;
+  if (!alleBureaus) {
+    const b = await bureausVanKlanten(db, clientIds);
+    if (b.error) return { keuzes, error: `bureaus: ${b.error}` };
+    alleBureaus = b.bureaus;
+  }
+  const bureauVan = new Map(clientIds.map((id) => [id, kiesBureau(alleBureaus.get(id))]));
+  for (let i = 0; i < clientIds.length; i += 100) {
+    const deel = clientIds.slice(i, i + 100);
+    const { data, error } = await db.from(INDELING_TABEL).select(`${KOLOMMEN}, tab`).in("tab", [...KANAAL_TABS]).in("client_id", deel);
+    if (error && ontbreektTabel(error)) { tabelVerdwenen(); return { keuzes: new Map(), error: null }; }
+    if (error) return { keuzes, error: error.message };
+    const eigen = ((data ?? []) as KanaalRij[]).filter((r) => kanaalRijTelt(r) && String(r.agency_id) === bureauVan.get(String(r.client_id)));
+    for (const r of nieuwstePerSleutel(eigen, (r) => `${String(r.client_id)}|${String(r.tab)}`).values()) {
+      const k = kanaalKeuzeUitRij(r);
+      if (!k) continue;
+      const id = String(r.client_id);
+      keuzes.set(id, { ...(keuzes.get(id) ?? {}), [r.tab as Kanaal]: k });
+    }
+  }
+  return { keuzes, error: null };
+}
+
+/** De bureaustandaard per bureau per kanaal (client_id null). Zonder de tabel of migratie 120: geen. */
+export async function leesKanaalBureaustandaarden(db: SupabaseClient, agencyIds: readonly string[]): Promise<{ standaarden: Map<string, Partial<Record<Kanaal, OpgeslagenKanaalKeuze>>>; error: string | null }> {
+  const standaarden = new Map<string, Partial<Record<Kanaal, OpgeslagenKanaalKeuze>>>();
+  const ids = [...new Set(agencyIds.filter(Boolean))];
+  if (ids.length === 0) return { standaarden, error: null };
+  let metTabel: boolean;
+  try { metTabel = await indelingTabelBestaat(db); } catch (e) { return { standaarden, error: (e as Error).message }; }
+  if (!metTabel) return { standaarden, error: null };
+  const { data, error } = await db.from(INDELING_TABEL).select(`${KOLOMMEN}, tab`).in("tab", [...KANAAL_TABS]).is("client_id", null).in("agency_id", ids);
+  if (error && ontbreektTabel(error)) { tabelVerdwenen(); return { standaarden, error: null }; }
+  if (error) return { standaarden, error: error.message };
+  const rijen = ((data ?? []) as KanaalRij[]).filter(kanaalRijTelt);
+  for (const r of nieuwstePerSleutel(rijen, (r) => `${String(r.agency_id)}|${String(r.tab)}`).values()) {
+    const k = kanaalKeuzeUitRij(r);
+    if (!k) continue;
+    const id = String(r.agency_id);
+    standaarden.set(id, { ...(standaarden.get(id) ?? {}), [r.tab as Kanaal]: k });
+  }
+  return { standaarden, error: null };
+}
+
+export interface KanaalTeSchrijven {
+  clientId: string;
+  kanaal: Kanaal;
+  /** De eigen lijst, al door valideerKanaalIndeling. */
+  blokken?: readonly KanaalBlokInstelling[] | null;
+  /** Geen keuze meer voor dit kanaal: een volg-rij, alleen als er nu een keuze staat. */
+  volgen?: boolean;
+}
+
+/** De fout van een insert op een kanaalrij, als weigering of als opslagfout. */
+function kanaalSchrijfFout(error: { code?: unknown; message?: unknown }): SchrijfFout {
+  if (ontbreektTabel(error)) { tabelVerdwenen(); return { soort: "kan_niet", melding: "de tabel dashboard_indelingen is er niet (meer)" }; }
+  if (ontbreektKanaalTab(error)) return { soort: "kan_niet", melding: MIGRATIE_120_TEKST };
+  return { soort: "opslag", melding: String(error.message ?? "onbekende fout") };
+}
+
+/**
+ * Schrijft kanaalkeuzes: een nieuwe versie per (klant, kanaal), alleen toevoegen. Volgen schrijft alleen
+ * een volg-rij als de klant voor dat kanaal NU een keuze heeft (anders niets: geen loze rijen, en "Terug
+ * naar standaard" werkt ook zonder migratie 120). Een lijst zonder de tabel, of bij een klant zonder
+ * bureau: een weigering, niets geschreven.
+ */
+export async function schrijfKanaalKeuzes(
+  db: SupabaseClient,
+  keuzes: readonly KanaalTeSchrijven[],
+  ctx: { bureauVan: ReadonlyMap<string, string | null>; door: string | null },
+): Promise<SchrijfFout | null> {
+  if (keuzes.length === 0) return null;
+  let metTabel: boolean;
+  try { metTabel = await indelingTabelBestaat(db); } catch (e) { return { soort: "opslag", melding: (e as Error).message }; }
+  const metLijst = keuzes.filter((k) => !k.volgen);
+  if (!metTabel) {
+    return metLijst.length > 0
+      ? { soort: "kan_niet", melding: "een indeling per kanaaltabblad vraagt de tabel dashboard_indelingen (migratie 119), en die is er nog niet" }
+      : null;
+  }
+  const zonderBureau = metLijst.find((k) => !ctx.bureauVan.get(k.clientId));
+  if (zonderBureau) return { soort: "kan_niet", melding: `klant ${zonderBureau.clientId} heeft geen bureau: een eigen indeling kan alleen bij een klant van een bureau` };
+  const volgers = keuzes.filter((k) => k.volgen && ctx.bureauVan.get(k.clientId));
+  let teVolgen: KanaalTeSchrijven[] = [];
+  if (volgers.length > 0) {
+    const huidig = await leesKanaalKeuzes(db, [...new Set(volgers.map((k) => k.clientId))]);
+    if (huidig.error) return { soort: "opslag", melding: huidig.error };
+    teVolgen = volgers.filter((k) => huidig.keuzes.get(k.clientId)?.[k.kanaal] !== undefined);
+  }
+  const rijen = [...metLijst, ...teVolgen].map((k) => ({
+    agency_id: ctx.bureauVan.get(k.clientId),
+    client_id: k.clientId,
+    tab: k.kanaal,
+    sjabloon: "standaard",
+    blokken: k.volgen ? [] : (k.blokken ?? []).map((b) => ({ ...b })),
+    aangemaakt_door: ctx.door,
+  }));
+  if (rijen.length === 0) return null;
+  const { error } = await db.from(INDELING_TABEL).insert(rijen);
+  return error ? kanaalSchrijfFout(error) : null;
+}
+
+/** De bureaustandaard voor één kanaal: een nieuwe versie met client_id null. Dezelfde foutregels. */
+export async function schrijfKanaalBureaustandaard(
+  db: SupabaseClient,
+  st: { agencyId: string; kanaal: Kanaal; blokken: readonly KanaalBlokInstelling[]; door: string | null },
+): Promise<SchrijfFout | null> {
+  let metTabel: boolean;
+  try { metTabel = await indelingTabelBestaat(db); } catch (e) { return { soort: "opslag", melding: (e as Error).message }; }
+  if (!metTabel) return { soort: "kan_niet", melding: "een bureaustandaard per kanaaltabblad vraagt de tabel dashboard_indelingen (migratie 119), en die is er nog niet" };
+  const { error } = await db.from(INDELING_TABEL).insert({
+    agency_id: st.agencyId,
+    client_id: null,
+    tab: st.kanaal,
+    sjabloon: "standaard",
+    blokken: st.blokken.map((b) => ({ ...b })),
+    aangemaakt_door: st.door,
+  });
+  return error ? kanaalSchrijfFout(error) : null;
 }

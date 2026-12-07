@@ -84,6 +84,12 @@ registreert elke toegepaste migratie met checksum in schema_migrations.
   service-rol (app/api/indeling/sjabloon). De app werkt zonder (app_settings, zoals fase 1 en 2) en
   met; bestaande keuzes in app_settings blijven gelden. De poort rls-scheiding toetst de tabel en meldt
   hem als niet gedraaid (exit 3) zolang hij er niet is.
+- 120 dashboard_indelingen_kanaaltabs: NIET GEDRAAID (klaargezet 7 december 2026, dashboard-indelingen
+  fase 7). Verruimt alleen de check op `tab` naar 'overzicht', 'google', 'meta', 'linkedin',
+  'microsoft', zodat een eigen indeling per kanaaltabblad in dezelfde tabel kan. RLS, grants en
+  indexen ongewijzigd. Zonder 120 werkt de app zoals nu: elk kanaaltabblad toont zijn standaard, en
+  opslaan op een kanaal geeft een 409 met de reden (app/api/indeling/kanaal). Draaien pas met akkoord
+  van de eigenaar; terugdraaien staat in de kop.
 
 ## De volgorde bij de O1-deploy
 

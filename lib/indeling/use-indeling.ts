@@ -28,6 +28,9 @@ import { heeftOmzetIn, kiesKanaaltaal, type Kanaaltaal } from "./kanaaltaal";
 import type { BlokInstelling, DashboardIndeling } from "./sjablonen";
 import { leesIndeling } from "./valideer";
 import { GEEN_RECHTEN, type IndelingAntwoord, type IndelingRechten } from "./antwoord";
+import type { Kanaal } from "@/lib/kanalen/beschikbaar";
+import { KANAAL_TABS } from "./kanaal-catalogus";
+import { leesKanaalIndeling, type KanaalBlokInstelling } from "./kanaal-indeling";
 
 /** Een bron van maanden: de data, en of hij nog laadt. Een fout telt als "klaar zonder data". */
 export interface MaandBron { data: ClientHistoricalData | null; laadt: boolean }
@@ -59,6 +62,19 @@ export interface Indeling {
   kijker: boolean;
   /** Of `kijker` ergens op berust (het antwoord, of de rol die de server meegaf), en niet op een gok. */
   kijkerBekend: boolean;
+  /**
+   * De kanaaltabbladen (fase 7): de keuze van de klant en de bureaustandaard per kanaal, zoals het
+   * antwoord ze geeft (voor een viewer al gefilterd; een lege lijst is dan een leeg raster). Leeg zolang
+   * ze laden of niet te lezen zijn; `kanalenGelezen` zegt welke van de twee (zonder geen kanaal-editor:
+   * niet te lezen is niet niets gekozen).
+   */
+  kanaalKeuze: Partial<Record<Kanaal, KanaalBlokInstelling[]>>;
+  kanaalBureau: Partial<Record<Kanaal, KanaalBlokInstelling[]>>;
+  kanalenGelezen: boolean;
+  /** Een eigen indeling voor dit kanaaltabblad opslaan. Foutmelding of null. */
+  slaKanaalOp: (kanaal: Kanaal, blokken: readonly KanaalBlokInstelling[]) => Promise<string | null>;
+  /** "Terug naar standaard" op dit kanaaltabblad: geen kanaalkeuze meer. Foutmelding of null. */
+  volgKanaal: (kanaal: Kanaal) => Promise<string | null>;
 }
 
 /** Zuiver, voor de test: omzet en kosten over de laatste twaalf geladen maanden. */
@@ -121,12 +137,49 @@ export function rechtenUitAntwoord(ok: boolean, body: unknown): { rechten: Indel
   return { rechten: { schrijven: r.schrijven === true, eigen: r.eigen === true, bureau: r.bureau === true }, kijker: b.kijker === true };
 }
 
-interface Gelezen { keuze: SjabloonId | null | undefined; klant: DashboardIndeling | null | undefined; bureau: DashboardIndeling | null; rechten: IndelingRechten; kijker: boolean }
+/**
+ * De kanaalindelingen uit hetzelfde antwoord (fase 7). Zuiver, voor de test. Niet ok, of `kanalen`
+ * null of weg: niets, en `gelezen` false (geen kanaal-editor). `gevraagd`: het antwoord noemt
+ * `kanalen` (ook null); zonder vroeg de server ze niet of niet op tijd, en vraagt de hook het zelf.
+ * Per kanaal door leesKanaalIndeling met `leegMag`: een lege lijst (een viewer voor wie alles
+ * verborgen is) blijft een lege lijst, en wordt niet "niets" (dan kwam de standaard terug).
+ */
+export function kanaalIndelingenUitAntwoord(ok: boolean, body: unknown): {
+  keuze: Partial<Record<Kanaal, KanaalBlokInstelling[]>>; bureau: Partial<Record<Kanaal, KanaalBlokInstelling[]>>; gelezen: boolean; gevraagd: boolean;
+} {
+  const leeg = { keuze: {}, bureau: {}, gelezen: false, gevraagd: false };
+  if (!ok || !body || typeof body !== "object") return leeg;
+  const gevraagd = "kanalen" in body;
+  const k = (body as { kanalen?: { keuze?: unknown; bureaustandaard?: unknown } | null }).kanalen;
+  if (!k || typeof k !== "object") return { ...leeg, gevraagd };
+  const lees = (bron: unknown) => {
+    const uit: Partial<Record<Kanaal, KanaalBlokInstelling[]>> = {};
+    if (!bron || typeof bron !== "object") return uit;
+    for (const kanaal of KANAAL_TABS) {
+      const lijst = leesKanaalIndeling(kanaal, (bron as Record<string, unknown>)[kanaal], { leegMag: true });
+      if (lijst) uit[kanaal] = lijst;
+    }
+    return uit;
+  };
+  return { keuze: lees(k.keuze), bureau: lees(k.bureaustandaard), gelezen: true, gevraagd };
+}
+
+interface Gelezen {
+  keuze: SjabloonId | null | undefined; klant: DashboardIndeling | null | undefined; bureau: DashboardIndeling | null; rechten: IndelingRechten; kijker: boolean;
+  kanaalKeuze: Partial<Record<Kanaal, KanaalBlokInstelling[]>>; kanaalBureau: Partial<Record<Kanaal, KanaalBlokInstelling[]>>; kanalenGelezen: boolean; kanalenGevraagd: boolean;
+}
 
 /** Het antwoord (van de route of van de server) naar wat de hook bewaart. */
 function gelezenUit(ok: boolean, body: unknown): Gelezen {
-  return { keuze: keuzeUitAntwoord(ok, body), ...indelingenUitAntwoord(ok, body), ...rechtenUitAntwoord(ok, body) };
+  const k = kanaalIndelingenUitAntwoord(ok, body);
+  return {
+    keuze: keuzeUitAntwoord(ok, body), ...indelingenUitAntwoord(ok, body), ...rechtenUitAntwoord(ok, body),
+    kanaalKeuze: k.keuze, kanaalBureau: k.bureau, kanalenGelezen: k.gelezen, kanalenGevraagd: k.gevraagd,
+  };
 }
+
+/** Eén vast leeg object: een nieuw object per render zou de useMemo's van het dashboard steeds opnieuw laten rekenen. */
+const GEEN_KANAALINDELING: Partial<Record<Kanaal, KanaalBlokInstelling[]>> = Object.freeze({});
 
 export function useIndeling(p: {
   clientId: string;
@@ -154,13 +207,18 @@ export function useIndeling(p: {
     return () => { levend = false; };
   }, [clientId]);
 
-  const alGelezen = keuze?.clientId === clientId && keuze.versie === versie;
+  // De beginwaarde van de server zonder kanalen (te laat, fase 7): één keer zelf vragen. Alleen de
+  // kanalen verschillen dan; het Overzicht houdt wat het had (zelfde bronnen).
+  const alGelezen = keuze?.clientId === clientId && keuze.versie === versie && keuze.kanalenGevraagd;
   useEffect(() => {
     if (alGelezen) return;
     let levend = true;
     fetch(`/api/indeling/sjabloon?client_id=${encodeURIComponent(clientId)}`)
-      .then(async (res): Promise<Gelezen> => gelezenUit(res.ok, await res.json().catch(() => null)))
-      .catch((): Gelezen => ({ keuze: undefined, klant: undefined, bureau: null, rechten: GEEN_RECHTEN, kijker: false }))
+      .then(async (res): Promise<Gelezen> => ({ ...gelezenUit(res.ok, await res.json().catch(() => null)), kanalenGevraagd: true }))
+      .catch((): Gelezen => ({
+        keuze: undefined, klant: undefined, bureau: null, rechten: GEEN_RECHTEN, kijker: false,
+        kanaalKeuze: {}, kanaalBureau: {}, kanalenGelezen: false, kanalenGevraagd: true,
+      }))
       // Niet te lezen: de keuze blijft onbekend (geen balk), en de taal volgt het voorstel. Een
       // klant met omzet merkt daar niets van; zie keuzeUitAntwoord. Na een opslag blijft de vorige
       // stand staan tot het nieuwe antwoord er is: geen terugval naar Standaard tussendoor.
@@ -222,12 +280,17 @@ export function useIndeling(p: {
       return data?.error ?? "Opslaan mislukt.";
     }
     // De bureaustandaard blijft wat hij was; alleen de klant kreeg een keuze.
-    setKeuze((oud) => ({
-      clientId, versie: oud?.versie ?? 0, keuze: sjabloon, klant: { sjabloon, blokken: null },
-      bureau: oud?.clientId === clientId ? oud.bureau : null,
-      rechten: oud?.clientId === clientId ? oud.rechten : GEEN_RECHTEN,
-      kijker: oud?.clientId === clientId ? oud.kijker : false,
-    }));
+    setKeuze((oud) => {
+      const zelfde = oud?.clientId === clientId ? oud : null;
+      return {
+        clientId, versie: oud?.versie ?? 0, keuze: sjabloon, klant: { sjabloon, blokken: null },
+        bureau: zelfde ? zelfde.bureau : null,
+        rechten: zelfde ? zelfde.rechten : GEEN_RECHTEN,
+        kijker: zelfde ? zelfde.kijker : false,
+        kanaalKeuze: zelfde?.kanaalKeuze ?? {}, kanaalBureau: zelfde?.kanaalBureau ?? {},
+        kanalenGelezen: zelfde?.kanalenGelezen ?? false, kanalenGevraagd: zelfde?.kanalenGevraagd ?? true,
+      };
+    });
     return null;
   }, [clientId]);
 
@@ -259,5 +322,38 @@ export function useIndeling(p: {
   );
   const volg = useCallback(() => schrijf({ volgen: true }, null), [schrijf]);
 
-  return { taal, voorstel, keuze: gekozen, klantIndeling, bureauIndeling, kies, slaOp, volg, herlees, rechten, kijker, kijkerBekend };
+  // De kanaaltabbladen (fase 7): een eigen route, dezelfde manier van opslaan en teruglezen.
+  const schrijfKanaal = useCallback(async (kanaal: Kanaal, body: Record<string, unknown>, nieuw: KanaalBlokInstelling[] | null): Promise<string | null> => {
+    const res = await fetch("/api/indeling/kanaal", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ clientId, kanaal, ...body }),
+    }).catch(() => null);
+    if (!res) return "Geen verbinding.";
+    if (!res.ok) {
+      const data = (await res.json().catch(() => null)) as { error?: string } | null;
+      return data?.error ?? "Opslaan mislukt.";
+    }
+    setKeuze((oud) => {
+      if (oud?.clientId !== clientId) return oud;
+      const kanaalKeuze = { ...oud.kanaalKeuze };
+      if (nieuw) kanaalKeuze[kanaal] = nieuw; else delete kanaalKeuze[kanaal];
+      return { ...oud, kanaalKeuze };
+    });
+    herlees();
+    return null;
+  }, [clientId, herlees]);
+  const slaKanaalOp = useCallback(
+    (kanaal: Kanaal, blokken: readonly KanaalBlokInstelling[]) => schrijfKanaal(kanaal, { blokken }, blokken.map((b) => ({ ...b }))),
+    [schrijfKanaal],
+  );
+  const volgKanaal = useCallback((kanaal: Kanaal) => schrijfKanaal(kanaal, { volgen: true }, null), [schrijfKanaal]);
+  const kanaalKeuze = bijKlant?.kanaalKeuze ?? GEEN_KANAALINDELING;
+  const kanaalBureau = bijKlant?.kanaalBureau ?? GEEN_KANAALINDELING;
+  const kanalenGelezen = bijKlant?.kanalenGelezen ?? false;
+
+  return {
+    taal, voorstel, keuze: gekozen, klantIndeling, bureauIndeling, kies, slaOp, volg, herlees, rechten, kijker, kijkerBekend,
+    kanaalKeuze, kanaalBureau, kanalenGelezen, slaKanaalOp, volgKanaal,
+  };
 }

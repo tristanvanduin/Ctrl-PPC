@@ -158,7 +158,8 @@ async function main(): Promise<void> {
     const post = bureauRoute.slice(bureauRoute.indexOf("export async function POST"));
     check("POST bureau: indeling:bureau en de bureaugrens, het pakket, de validator, en dat allemaal vóór het schrijven",
       ["weigeringVoorBureaustandaard(user, agencyId)", "magEigenIndeling(", "valideerIndeling("].every((t) => post.includes(t) && post.indexOf(t) < post.indexOf("schrijfBureaustandaard(db")));
-    check("POST bureau: ook toepassen alleen binnen de eigen scope", /canAccessClient\(scope, id\)/.test(bureauRoute));
+    // klantenVanBureau staat sinds fase 7 in lib/indeling/bureau-klanten.ts (gedeeld met de kanaaltabbladen).
+    check("POST bureau: ook toepassen alleen binnen de eigen scope", /klantenVanBureau\(db, agencyId, user \? user\.scope : null\)/.test(bureauRoute) && /canAccessClient\(scope, id\)/.test(bron("lib/indeling/bureau-klanten.ts")));
   }
 
   console.log("[6] de proefrun van de bureaustandaard");

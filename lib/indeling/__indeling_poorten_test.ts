@@ -8,7 +8,10 @@ import { join } from "node:path";
 import { SJABLOON_IDS } from "../benchmark/sjabloon-voorstel";
 import { MAX_BLOKKEN, rasterBlokken, verwachtKerncijfer, BLOK_IDS } from "./catalogus";
 import { blokkenVanIndeling } from "./sjablonen";
-import { indelingUitUrl } from "./indeling-url";
+import { EDITOR_PARAM, editorUitUrl, indelingUitUrl } from "./indeling-url";
+import type { Kanaal } from "../kanalen/beschikbaar";
+import { KANAAL_TABS, kanaalBlokken } from "./kanaal-catalogus";
+import { KANAAL_INDELING_PARAM, kanaalIndelingUitUrl, kanaalRasterTekst } from "./kanaal-indeling";
 
 let passed = 0, failed = 0;
 function check(label: string, cond: boolean, detail = ""): void {
@@ -43,7 +46,7 @@ async function main(): Promise<void> {
       check(`elk rasterblok van de ${w === "oud" ? "vertrouwde" : "nieuwe"} weergave staat in een proefindeling`, mist.length === 0, mist.join(","));
     }
   }
-  check("de rookproef opent ze, in beide weergaven", /import \{ INDELING_PROEFPAGINAS(, EDITOR_PROEFPAGINA)? \} from "\.\/indeling-proefpaginas\.mjs"/.test(bron("scripts/rookproef.mjs"))
+  check("de rookproef opent ze, in beide weergaven", /import \{ INDELING_PROEFPAGINAS(, [A-Z_]+)* \} from "\.\/indeling-proefpaginas\.mjs"/.test(bron("scripts/rookproef.mjs"))
     && /for \(const \[naam, waarde, kc\] of INDELING_PROEFPAGINAS\)/.test(bron("scripts/rookproef.mjs")));
   check("de kaartoverloop opent ze", /INDELING_PROEFPAGINAS\.map/.test(bron("scripts/check-kaartoverloop.mjs")));
   {
@@ -63,6 +66,44 @@ async function main(): Promise<void> {
   check("de kaartoverloop opent ze in beide weergaven",
     /\["oud", "nieuw"\]\.flatMap\(\(weergave\) => INDELING_PROEFPAGINAS\.map/.test(bron("scripts/check-kaartoverloop.mjs"))
     && /&weergave=\$\{weergave\}&indeling=/.test(bron("scripts/check-kaartoverloop.mjs")));
+
+  console.log("de kanaaltabbladen (fase 7)");
+  {
+    const { KANAAL_PROEFPAGINAS, KANAAL_EDITOR_PROEFPAGINA } = (await import("../../scripts/indeling-proefpaginas.mjs")) as unknown as {
+      KANAAL_PROEFPAGINAS: Array<[Kanaal, string, string]>; KANAAL_EDITOR_PROEFPAGINA: [string, string, string];
+    };
+    const ctx = { beurs: true, geoClone: false };
+    for (const [kanaal, naam, waarde] of KANAAL_PROEFPAGINAS) {
+      const v = kanaalIndelingUitUrl(kanaal, waarde, null);
+      check(`${kanaal} ${naam}: ?kanaalindeling=${waarde} is geldig`, Array.isArray(v), JSON.stringify(v));
+      if (!Array.isArray(v)) continue;
+      check(`${kanaal} ${naam}: geen enkel blok valt weg`, v.length === waarde.slice("blokken:".length).split(",").length);
+      for (const w of ["oud", "nieuw"] as const) {
+        check(`${kanaal} ${naam} (${w}): niet gelijk aan de standaard (anders is het raster niet getoetst)`, kanaalRasterTekst(kanaal, v, w, ctx) !== null);
+      }
+    }
+    for (const k of KANAAL_TABS) {
+      const gedekt = new Set(KANAAL_PROEFPAGINAS.filter(([kanaal]) => kanaal === k).flatMap(([, , w]) => (kanaalIndelingUitUrl(k, w, null) as { id: string }[] | null ?? []).map((b) => b.id)));
+      const mist = kanaalBlokken(k).filter((id) => !gedekt.has(id));
+      check(`${k}: elk blok uit de catalogus staat in een proefindeling`, mist.length === 0, mist.join(","));
+    }
+    const [, param, eist] = KANAAL_EDITOR_PROEFPAGINA;
+    const [sleutel, waarde] = param.split("=");
+    check("de kanaal-editorpagina gebruikt ?editor=open", sleutel === EDITOR_PARAM && editorUitUrl(waarde));
+    check("de pagina zet het merkteken dat de scripts eisen", eist === "[data-kanaal-indeling-editor]" && /data-kanaal-indeling-editor/.test(bron("components/dashboard/kanaal-indeling-editor.tsx")));
+    check("?kanaalindeling= is de parameter die de pagina leest", KANAAL_INDELING_PARAM === "kanaalindeling");
+    const rook = bron("scripts/rookproef.mjs");
+    const kaart = bron("scripts/check-kaartoverloop.mjs");
+    check("de rookproef opent de kanaalindelingen en de kanaal-editor",
+      /for \(const \[kanaal, naam, waarde\] of KANAAL_PROEFPAGINAS\)/.test(rook) && /&kanaalindeling=\$\{encodeURIComponent\(waarde\)\}/.test(rook)
+      && /KANAAL_EDITOR_PROEFPAGINA/.test(rook) && /\[kNaam, kParam, kEist\] = KANAAL_EDITOR_PROEFPAGINA/.test(rook));
+    check("de kaartoverloop opent ze, in beide weergaven, en eist het paneel",
+      /\["oud", "nieuw"\]\.flatMap\(\(weergave\) => KANAAL_PROEFPAGINAS\.map/.test(kaart) && /KANAAL_EDITOR_PROEFPAGINA\[2\]/.test(kaart));
+    // De bestaande kanaalpagina's staan op de standaard: een kanaalindeling op de demo verandert ze niet.
+    check("de rookproef: de kanaaltabbladen van altijd op ?kanaalindeling=standaard",
+      /klant\(weergave, `&kanaal=\$\{kanaal\}&kanaalindeling=standaard`\)/.test(rook));
+    check("de kaartoverloop: idem", ["Google Ads", "Meta", "LinkedIn", "Microsoft"].every((n) => new RegExp(`\\$\\{KLANT_URL\\}&kanaalindeling=standaard\`, \\[/\\^${n}\\$/\\]`).test(kaart)));
+  }
 
   console.log("de cijfercontrole leest de standaard");
   {

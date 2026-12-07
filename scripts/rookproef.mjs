@@ -40,7 +40,7 @@
 // hij er een niet af, dan faalt het script: dan zei "OK" hierboven niets.
 
 import { laadPlaywright } from "./playwright-laden.mjs";
-import { INDELING_PROEFPAGINAS, EDITOR_PROEFPAGINA } from "./indeling-proefpaginas.mjs";
+import { INDELING_PROEFPAGINAS, EDITOR_PROEFPAGINA, KANAAL_PROEFPAGINAS, KANAAL_EDITOR_PROEFPAGINA } from "./indeling-proefpaginas.mjs";
 
 const { chromium } = laadPlaywright();
 
@@ -185,8 +185,19 @@ function schermen() {
   ];
   for (const weergave of ["oud", "nieuw"]) {
     for (const [naam, knoppen, kc] of tabbladen) uit.push([`klant ${weergave} ${naam}`, klant(weergave), knoppen, kc]);
+    // Op de standaard vastgezet (fase 7): staat er op de demo ooit een eigen kanaalindeling, dan toetst
+    // deze pagina nog steeds de opbouw van altijd. De indelingen zelf staan hieronder.
     for (const kanaal of ["google", "meta", "linkedin", "microsoft"]) {
-      uit.push([`klant ${weergave} kanaal ${kanaal}`, klant(weergave, `&kanaal=${kanaal}`), [], true]);
+      uit.push([`klant ${weergave} kanaal ${kanaal}`, klant(weergave, `&kanaal=${kanaal}&kanaalindeling=standaard`), [], true]);
+    }
+    // De kanaaltabbladen per eigen indeling (fase 7): het raster, en elk blok in zijn eigen error-grens.
+    for (const [kanaal, naam, waarde] of KANAAL_PROEFPAGINAS) {
+      uit.push([`klant ${weergave} kanaal ${kanaal} indeling ${naam}`, klant(weergave, `&kanaal=${kanaal}&kanaalindeling=${encodeURIComponent(waarde)}`), [], true]);
+    }
+    // De kanaal-editor open, per kanaal.
+    for (const kanaal of ["google", "meta", "linkedin", "microsoft"]) {
+      const [kNaam, kParam, kEist] = KANAAL_EDITOR_PROEFPAGINA;
+      uit.push([`klant ${weergave} kanaal ${kanaal} ${kNaam}`, klant(weergave, `&kanaal=${kanaal}&${kParam}`), [], true, kEist]);
     }
     // Het Overzicht (Alle kanalen) per indeling: het raster, de blokken die wegvallen zonder data, en
     // elk blok in zijn eigen error-grens (een blok dat faalt, toont data-foutgrens en keurt af).

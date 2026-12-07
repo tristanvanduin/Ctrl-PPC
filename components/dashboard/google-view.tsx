@@ -41,6 +41,8 @@ import { SearchTermsTable } from "./search-terms-table";
 import { ForecastTable, ForecastSummaryTiles } from "./forecast-table";
 import { BudgetScenario } from "./budget-scenario";
 import { AudienceSplit } from "./audience-split";
+import { GoogleRaster } from "./kanaal-raster";
+import { kanaalIdsUitTekst } from "@/lib/indeling/kanaal-catalogus";
 
 // De Google-weergave, geëxtraheerd uit client-dashboard.tsx (was daar 1.070 van de 1.070 regels
 // gedeeld met Meta, LinkedIn en blended). Zelfde verdeling als Meta en LinkedIn al hadden:
@@ -53,6 +55,13 @@ import { AudienceSplit } from "./audience-split";
 // countryFilter, tijdas en upcomingEdition zijn props geworden in plaats van closures over de
 // staat van de oudercomponent — dat is wat een los bestand nodig heeft, niet een keuze over
 // wat het scherm doet.
+//
+// DASHBOARD-INDELINGEN FASE 7. Met een eigen indeling voor dit tabblad (de prop `indeling`, een
+// rastertekst) tekent GoogleRaster (kanaal-raster.tsx) de blokken in een raster; met de standaard
+// (null) staat hieronder de JSX van altijd, ongewijzigd. De merktekens {/* kblok-oud:<id> */} en
+// {/* kblok-nieuw:<id> */} staan voor elk blok van de standaard: lib/indeling/kanaal-catalogus.ts
+// (KANAAL_STANDAARD) wordt ertegen gelegd. De beursmodus blijft vast; alleen Account Health volgt daar
+// de lijst.
 
 // De as-keuze bij de prestatiekaart, alleen gebruikt door GoogleView (bij een events-klant met
 // een aankomende editie). Stond als losse functie in client-dashboard.tsx; had daar maar één
@@ -98,12 +107,13 @@ interface GoogleViewProps {
   /** De schakelaar "Nieuwe weergave" staat aan: de herschikte, ingekorte opbouw (bouwplan fase 5).
    *  Uit rendert dit tabblad precies wat het altijd renderde. */
   nieuw?: boolean;
+  indeling?: string | null;
 }
 
 /** De Overzicht-tab voor Google Ads. */
 function GoogleViewRuw({
   clientId, geoClone, edition, meerdereKanalen, detectedCountries,
-  countryFilter, onCountryFilterChange, tijdas, onTijdasChange, nieuw = false,
+  countryFilter, onCountryFilterChange, tijdas, onTijdasChange, nieuw = false, indeling = null,
 }: GoogleViewProps) {
   const beursAs = edition !== null && tijdas === "beurs";
   // Eén hook-aanroep: GeoMapCard en GeoRanglijstCard staan in de nieuwe 2x2-indeling niet meer
@@ -162,6 +172,8 @@ function GoogleViewRuw({
               ))}
             </div>
           );
+  const rasterIds = kanaalIdsUitTekst("google", indeling);
+  if (rasterIds !== null && !geoClone) return <GoogleRaster clientId={clientId} ids={rasterIds} edition={edition} meerdereKanalen={meerdereKanalen} countryFilter={countryFilter} onCountryFilterChange={onCountryFilterChange} tijdas={tijdas} tijdasKeuze={edition && <TijdasKeuze value={tijdas} onChange={onTijdasChange} />} nieuw={nieuw} geo={geo} kop={kop} landfilter={landfilter} />;
 
   // ── DE NIEUWE WEERGAVE (bouwplan fase 5) ─────────────────────────────────────────────────────
   //
@@ -196,6 +208,7 @@ function GoogleViewRuw({
         {landfilter}
         {/* De markten bovenaan, zoals op Alle kanalen en in de vertrouwde weergave: op verzoek van de
             eigenaar weer hoog. De kaart heeft een eigen kop. */}
+        {/* kblok-nieuw:geo */}
         <GeoMapCard
           state={geo}
           naast={<GeoRanglijstInKaart state={geo} naast />}
@@ -214,11 +227,14 @@ function GoogleViewRuw({
           {/* `items-start`: de twee kaarten rekken elkaar niet op. De grens van 1800 px is die van de
               vertrouwde weergave (zie de toelichting bij de hero hieronder). */}
           <div className="grid grid-cols-1 items-start gap-4 min-[1800px]:grid-cols-2">
+            {/* kblok-nieuw:gezondheid */}
             <HealthBadge clientId={clientId} samenvatten />
             {/* In een eigen div met automatische hoogte: de pacingkaart is `h-full`. */}
+            {/* kblok-nieuw:pacing */}
             <div><PacingMonitor clientId={clientId} countryFilter={countryFilter} edition={edition} stapelSmal samenvatten /></div>
           </div>
 
+          {/* kblok-nieuw:maandprestaties */}
           <Deelkop
             icoon={<Calendar className="w-4 h-4 text-brand-blue-ink" />}
             titel={
@@ -234,10 +250,12 @@ function GoogleViewRuw({
             ? <FairWeeksOverview clientId={clientId} countryFilter={countryFilter} edition={edition!} compact />
             : <MonthlyOverview clientId={clientId} countryFilter={countryFilter} />}
 
+          {/* kblok-nieuw:jaaroverzicht */}
           <PacingJaaroverzichtGoogle clientId={clientId} countryFilter={countryFilter} titelToevoeging={countryFilter ? countryLabel(countryFilter) : undefined} />
 
         </Sectie>
 
+        {/* kblok-nieuw:verdeling */}
         <Sectie
           icoon={<TrendingUp className="w-4.5 h-4.5 text-brand-blue-ink" />}
           titel="Verdeling"
@@ -252,6 +270,7 @@ function GoogleViewRuw({
           titel="Detail op aanvraag"
           bijschrift="De cijfers achter de grafiek en de tegels bovenaan. Dicht tot je erom vraagt; de pagina onthoudt wat je open liet."
         >
+          {/* kblok-nieuw:verloop */}
           <CollapsiblePanel
             id="google-nieuw-verloop"
             compact
@@ -268,6 +287,7 @@ function GoogleViewRuw({
               </div>
             </LadeInhoud>
           </CollapsiblePanel>
+          {/* kblok-nieuw:video */}
           <CollapsiblePanel
             id="google-nieuw-video"
             compact
@@ -283,6 +303,7 @@ function GoogleViewRuw({
               <VideoPlacements clientId={clientId} />
             </LadeInhoud>
           </CollapsiblePanel>
+          {/* kblok-nieuw:over */}
           <CollapsiblePanel
             id="kanaal-nieuw-over"
             compact
@@ -305,9 +326,10 @@ function GoogleViewRuw({
           de Google-weergave hebben" -- maar Google zelf gebruikte hem nooit. Toegevoegd 22 augustus
           2026 (feedback: "alle kanalen moeten een zelfde layout hebben... de structuur en layout
           moet exact hetzelfde voelen") zodat alle drie kanalen met dezelfde kop-kaart openen. */}
+      {/* kblok-oud:over */}
       {kop}
 
-      {geoClone && <HealthBadge clientId={clientId} />}
+      {geoClone && (rasterIds === null || rasterIds.includes("gezondheid")) && <HealthBadge clientId={clientId} />}
 
       {geoClone ? (
         // Beurs gekozen: her-geaggregeerd beursoverzicht (uit campagnedata) i.p.v. de
@@ -380,7 +402,9 @@ function GoogleViewRuw({
           >
             <div className="grid grid-cols-1 gap-4 min-[1800px]:grid-cols-2 min-[1800px]:items-stretch">
               <div className="flex flex-col gap-4">
+                {/* kblok-oud:gezondheid */}
                 <HealthBadge clientId={clientId} />
+                {/* kblok-oud:pacing */}
                 <div className="flex flex-1 flex-col">
                   <PacingMonitor clientId={clientId} countryFilter={countryFilter} edition={edition} />
                 </div>
@@ -392,6 +416,7 @@ function GoogleViewRuw({
                     kaart: die balken horen bij de projectie en vullen hem met inhoud. De
                     land x kanaal-matrix alleen bij meerdere kanalen -- met één kanaal is het een
                     landentabel met één kolom, precies wat de kaart al toont. */}
+                {/* kblok-oud:geo */}
                 <div className="flex flex-1 flex-col">
                   <GeoMapCard
                     state={geo}
@@ -417,6 +442,7 @@ function GoogleViewRuw({
                 eronder in hun eigen sectie. Dezelfde volgorde op alle vier de tabbladen, zodat een
                 tabwissel niets verplaatst. */}
 
+            {/* kblok-oud:maandprestaties */}
             <Deelkop
               icoon={<Calendar className="w-4 h-4 text-brand-blue-ink" />}
               titel={
@@ -434,6 +460,7 @@ function GoogleViewRuw({
 
             {/* Het jaaroverzicht direct bij de andere jaarblokken. Het stond tot fase 2 onder de
                 grafiekenrij; die volgt nu de periode en heeft hieronder zijn eigen sectie. */}
+            {/* kblok-oud:jaaroverzicht */}
             <Deelkop
               icoon={<Target className="w-4 h-4 text-brand-blue-ink" />}
               titel={countryFilter ? `Jaaroverzicht 2026 — ${countryLabel(countryFilter)}` : "Jaaroverzicht 2026"}
@@ -456,8 +483,10 @@ function GoogleViewRuw({
             bijschrift="CPA en conversies per maand binnen de gekozen periode, en waar de spend naartoe ging"
           >
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+              {/* kblok-oud:verloop */}
               <MonthlyTrendLine clientId={clientId} countryFilter={countryFilter} />
               <MonthlyTrendBars clientId={clientId} countryFilter={countryFilter} groeit />
+              {/* kblok-oud:verdeling */}
               <CampaignTypeSplit clientId={clientId} />
             </div>
           </Sectie>
@@ -476,6 +505,7 @@ function GoogleViewRuw({
               PERFORMANCE_MAX/SHOPPING/DISPLAY). Een vijfde tab toevoegen voor uitsluitend video
               is een eigen ontwerpvraag -- welke tabs verder nog meeveranderen (Scorecard,
               CampaignTable-filter, Zoektermen) -- die niet stilzwijgend hier meegenomen wordt. */}
+          {/* kblok-oud:video */}
           <Sectie
             icoon={<LayoutGrid className="w-4.5 h-4.5 text-brand-blue-ink" />}
             titel="Waar het budget landt"

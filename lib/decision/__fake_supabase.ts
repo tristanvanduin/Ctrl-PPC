@@ -132,6 +132,16 @@ class FakeQueryBuilder {
       return Promise.resolve(resolve({ data: this.wantSingle ? (geraakt[0] ?? null) : geraakt, error: null }));
     }
     if (this.pendingInsert) {
+      if (this.store.versieTeller) {
+        // Opt-in: een identity-kolom `versie`, oplopend over de hele tabel (dashboard_indelingen).
+        const hoogste = () => Math.max(0, ...(this.store.tables[this.table] ?? []).map((r) => Number(r.versie) || 0));
+        for (const r of this.pendingInsert) {
+          if (r.versie === undefined) r.versie = hoogste() + 1;
+          this.store.tables[this.table] = [...(this.store.tables[this.table] ?? []), r];
+        }
+        const inserted = this.pendingInsert;
+        return Promise.resolve(resolve({ data: this.wantSingle ? (inserted[0] ?? null) : inserted, error: null }));
+      }
       this.store.tables[this.table] = [...(this.store.tables[this.table] ?? []), ...this.pendingInsert];
       const inserted = this.pendingInsert;
       return Promise.resolve(resolve({ data: this.wantSingle ? (inserted[0] ?? null) : inserted, error: null }));
@@ -173,9 +183,16 @@ export class FakeSupabase {
   fouten: Record<string, string> = {};
   /** Zie upsert(): standaard uit, zodat bestaande tests het oude gedrag houden. */
   readonly upsertOpSleutel: boolean;
+  /**
+   * Opt-in (dashboard-indelingen fase 7): een insert zonder `versie` krijgt de hoogste versie van de
+   * tabel plus één, zoals de identity-kolom van dashboard_indelingen. Zonder dit is `versie` undefined,
+   * en dan wint bij "de hoogste versie" de eerste rij (NaN > x is onwaar).
+   */
+  readonly versieTeller: boolean;
 
-  constructor(opties: { upsertOpSleutel?: boolean } = {}) {
+  constructor(opties: { upsertOpSleutel?: boolean; versieTeller?: boolean } = {}) {
     this.upsertOpSleutel = opties.upsertOpSleutel ?? false;
+    this.versieTeller = opties.versieTeller ?? false;
   }
 
   /** Gezaaide rijen krijgen een id als ze er geen hebben: een `.in("id", ...)`-filter op rijen

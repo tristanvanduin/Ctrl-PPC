@@ -202,6 +202,11 @@ De zelftest serveert een reeks bewust kapotte pagina's via `page.route` op een n
 elk om de juiste reden wordt afgekeurd, en dat een gezonde pagina wordt goedgekeurd. Faalt de
 zelftest, dan faalt het script.
 
+De kanaaltabbladen opent hij op `&kanaalindeling=standaard` (dashboard-indelingen fase 7: een eigen
+kanaalindeling op de demo verandert die pagina's dan niet), en daarnaast per kanaal de proefindelingen
+uit `KANAAL_PROEFPAGINAS` (`?kanaalindeling=blokken:...`) en de kanaal-editor (`&kanaal=<k>&editor=open`).
+`?indeling=standaard` zet ook elk kanaaltabblad op de standaard.
+
 Welke pagina's een kerncijfer moeten tonen staat in `schermen()` in het script. Die lijst is gemaakt
 uit de code en nog niet tegen een draaiende server gelegd; de eerste echte run kan dus een pagina
 afkeuren die terecht geen groot getal toont. Pas dan de lijst aan, met een reden erbij, en niet de

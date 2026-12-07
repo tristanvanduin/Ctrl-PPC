@@ -28,6 +28,8 @@ import { dbSelect } from "@/lib/data-access/client-read";
 import { OBJECTIVE_EVAL_CRITERIA } from "@/lib/linkedin/campaign-types";
 import { buildLinkedInObjectiveBreakdown } from "@/lib/linkedin/objective-breakdown";
 import { ObjectiveInsights, type ObjectiveGroupLike } from "./objective-insights";
+import { KanaalRaster } from "./kanaal-raster";
+import { kanaalIdsUitTekst } from "@/lib/indeling/kanaal-catalogus";
 
 // LinkedIn Ads-tab. Zelfde opbouw als de Google- en Meta-weergave via de gedeelde
 // ChannelViewHeader. Het tabblad bestaat alleen als er LinkedIn-data is (lib/kanalen/beschikbaar.ts),
@@ -37,6 +39,12 @@ import { ObjectiveInsights, type ObjectiveGroupLike } from "./objective-insights
 //
 // Gesplitst om dezelfde reden als meta-view: deze view stond in zijn geheel op Overzicht én op
 // Campagnes met dezelfde props, en toonde daar elf identieke koppen. Zie de toelichting daar.
+//
+// DASHBOARD-INDELINGEN FASE 7. Met een eigen indeling voor dit tabblad (de prop `indeling`, een
+// rastertekst) tekent KanaalRaster (kanaal-raster.tsx) de blokken in een raster; met de standaard
+// (null) staat hieronder de JSX van altijd, ongewijzigd. De merktekens {/* kblok-oud:<id> */} staan
+// voor elk blok van de vertrouwde standaard (de nieuwe staan in kanaal-overzicht-nieuw.tsx):
+// lib/indeling/kanaal-catalogus.ts (KANAAL_STANDAARD) wordt ertegen gelegd.
 
 const SECTIONS = [
   "Campagnegroepen & campagnes",
@@ -46,7 +54,7 @@ const SECTIONS = [
   "Lead-forms",
 ];
 
-function LinkedInViewRuw({ clientId, geoClone, edition, meerdereKanalen = true, nieuw = false }: {
+function LinkedInViewRuw({ clientId, geoClone, edition, meerdereKanalen = true, nieuw = false, indeling = null }: {
   clientId: string;
   geoClone?: string | null;
   edition?: UpcomingEdition | null;
@@ -54,6 +62,7 @@ function LinkedInViewRuw({ clientId, geoClone, edition, meerdereKanalen = true, 
   /** De schakelaar "Nieuwe weergave" staat aan: de herschikte, ingekorte opbouw (bouwplan fase 5,
    *  kanaal-overzicht-nieuw.tsx). Uit rendert dit tabblad precies wat het altijd renderde. */
   nieuw?: boolean;
+  indeling?: string | null;
 }) {
   const demo = isDemoClient(clientId);
   // Eén hook-aanroep voor de opener: GeoMapCard en GeoRanglijstCard delen dezelfde metric-keuze
@@ -84,6 +93,8 @@ function LinkedInViewRuw({ clientId, geoClone, edition, meerdereKanalen = true, 
         }
       />
   );
+  const rasterIds = kanaalIdsUitTekst("linkedin", indeling);
+  if (rasterIds !== null) return <ChannelDataProvider clientId={clientId} channel="linkedin"><KanaalRaster kanaal="linkedin" clientId={clientId} ids={rasterIds} geoClone={geoClone} edition={edition} kop={kop} geo={geo} nieuw={nieuw} /></ChannelDataProvider>;
   if (nieuw) {
     return (
       <ChannelDataProvider clientId={clientId} channel="linkedin">
@@ -107,6 +118,7 @@ function LinkedInViewRuw({ clientId, geoClone, edition, meerdereKanalen = true, 
     // channel-data-provider.tsx voor wat er zonder gebeurde.
     <ChannelDataProvider clientId={clientId} channel="linkedin">
     <div className="space-y-6">
+      {/* kblok-oud:over */}
       {kop}
 
       {/* DE OPENER (23 augustus 2026, teruggezet naar 50/50): Account Health naast de wereldkaart,
@@ -151,13 +163,16 @@ function LinkedInViewRuw({ clientId, geoClone, edition, meerdereKanalen = true, 
       >
         <div className="grid grid-cols-1 gap-4 min-[1800px]:grid-cols-2 min-[1800px]:items-stretch">
           <div className="flex flex-col gap-4">
+            {/* kblok-oud:gezondheid */}
             <ChannelHealthBadge clientId={clientId} channel="linkedin" />
             {/* Pacing direct onder Account Health, net als op Google en Meta, en tegelijk de
                 opvanger van deze kolom. */}
+            {/* kblok-oud:pacing */}
             <div className="flex flex-1 flex-col">
               <ChannelPacing edition={edition} />
             </div>
           </div>
+          {/* kblok-oud:geo */}
           <div className="flex flex-1 flex-col">
             <GeoMapCard state={geo} channel="linkedin" verdieping={<GeoRanglijstInKaart state={geo} />} />
           </div>
@@ -173,6 +188,7 @@ function LinkedInViewRuw({ clientId, geoClone, edition, meerdereKanalen = true, 
       {/* "Prestaties richting de beurs" -- de sectie die Google al had en deze kanalen niet.
           Alleen als er een event gekozen is; zonder event is "nog N weken tot" een lege zin.
           Zie channel-fair-weeks.tsx voor waarom hij hier ontbrak: niet de cijfers maar de ingang. */}
+        {/* kblok-oud:beursweken */}
         {edition && (
           <>
             <Deelkop
@@ -188,6 +204,7 @@ function LinkedInViewRuw({ clientId, geoClone, edition, meerdereKanalen = true, 
             toelichting als bij Meta: computeForecast is al kanaalneutraal, dit levert alleen de
             LinkedIn-databron en het client_targets-jaardoel. Zie channel-forecast-overview.tsx.
             Stond tot fase 2 onder de ringenrij; nu direct bij de andere jaarblokken. */}
+        {/* kblok-oud:jaaroverzicht */}
         <Deelkop
           icoon={<Target className="w-4 h-4 text-brand-blue-ink" />}
           titel="Jaaroverzicht 2026"
@@ -206,7 +223,9 @@ function LinkedInViewRuw({ clientId, geoClone, edition, meerdereKanalen = true, 
         bijschrift="Wie we bereikten, en het maandverloop binnen de gekozen periode"
       >
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          {/* kblok-oud:verdeling */}
           <BreakdownDonuts clientId={clientId} channel="linkedin" groep="doelgroep" />
+          {/* kblok-oud:verloop */}
           <ChannelMonthlyChart />
         </div>
       </Sectie>
@@ -215,6 +234,7 @@ function LinkedInViewRuw({ clientId, geoClone, edition, meerdereKanalen = true, 
       {/* Wat er van de prestatie-view overblijft: de kerncijfers over 28 dagen en de maandtabel.
           Pacing staat nu in de hero en het maandverloop naast de landencijfers -- allebei
           losgetrokken omdat ze de vraag beantwoorden die je bovenaan stelt, niet onderaan. */}
+      {/* kblok-oud:maandprestaties */}
       <Sectie
         icoon={<Calendar className="w-4.5 h-4.5 text-brand-blue-ink" />}
         titel="Maandprestaties"
@@ -225,6 +245,7 @@ function LinkedInViewRuw({ clientId, geoClone, edition, meerdereKanalen = true, 
 
       {/* LinkedIn-equivalent van Google's "Waar het budget landt" (23 augustus 2026) -- alleen het
           campagne-niveau videodeel, zelfde toelichting als bij Meta. */}
+      {/* kblok-oud:video */}
       <Sectie
         icoon={<LayoutGrid className="w-4.5 h-4.5 text-brand-blue-ink" />}
         titel="Waar het budget landt"

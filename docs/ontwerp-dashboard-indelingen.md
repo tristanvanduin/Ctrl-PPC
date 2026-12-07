@@ -1,4 +1,4 @@
-<!-- Eindontwerp van de dashboard-indelingen (november/december 2026). Fase 0 t/m 5 zijn gebouwd en live; fase 6 (PDF) is gebouwd op 7 december 2026, met het bureaulabel als white label (docs/fase6-klantrapport-indeling.md, kop van lib/client-reports/rapport-opbouw.ts; nog niet live); fase 7 (kanaaltabs), 8 (AI) en de herstelknop staan ingepland (besluit eigenaar 7 december 2026: alle stappen bouwen). Afwijkingen die sindsdien besloten zijn staan in de koppen van lib/indeling/*.ts, niet hier. -->
+<!-- Eindontwerp van de dashboard-indelingen (november/december 2026). Fase 0 t/m 5 zijn gebouwd en live; fase 6 (PDF) is gebouwd op 7 december 2026, met het bureaulabel als white label (docs/fase6-klantrapport-indeling.md, kop van lib/client-reports/rapport-opbouw.ts; nog niet live); fase 7 (kanaaltabs) is gebouwd op 7 december 2026 met migratie 120 NIET GEDRAAID (docs/fase7-kanaaltabs-indeling.md, lib/indeling/kanaal-catalogus.ts); 8 (AI) en de herstelknop staan ingepland (besluit eigenaar 7 december 2026: alle stappen bouwen). Afwijkingen die sindsdien besloten zijn staan in de koppen van lib/indeling/*.ts, niet hier. -->
 
 # Dashboard-indelingen: eindontwerp
 
@@ -206,7 +206,7 @@ Een raster van 4 kolommen: S = 1 kolom, M = 2, L = 4. Op het Overzicht, en dus o
   - Topcampagnes: dubbel met Campagnes.
   - Bereik en frequentie, en Zichtbaarheid: die horen op de kanaaltabs.
 
-**Kanaaltabs (vast in v1).**
+**Kanaaltabs (vast in v1; sinds fase 7 indeelbaar, zie `lib/indeling/kanaal-catalogus.ts` en `docs/fase7-kanaaltabs-indeling.md`).**
 - Google, Meta, LinkedIn en Microsoft houden hun huidige JSX.
 - Ze volgen het sjabloon alleen in de taal (leads/CPL of conversies/CPA) en in "niet voor klant" voor Weglekken en Zoektermen.
 - Indelen per tab komt pas als er om gevraagd wordt, in deze volgorde:

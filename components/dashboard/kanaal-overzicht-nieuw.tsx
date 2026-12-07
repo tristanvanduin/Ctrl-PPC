@@ -41,6 +41,11 @@
 //
 // In de beursmodus (een gekozen beurs) blijft de kopkaart open bovenaan: daar staat dat de cijfers
 // per beurs her-geaggregeerd zijn, en dat is een voorbehoud bij alles eronder.
+//
+// DASHBOARD-INDELINGEN FASE 7. Dit is de STANDAARD van de nieuwe weergave van Meta, LinkedIn en
+// Microsoft, ongewijzigd. De merktekens {/* kblok-nieuw:<id> */} staan voor elk blok; per kanaal geldt
+// alleen wat zijn catalogus kent (lib/indeling/kanaal-catalogus.ts), en de view bepaalt met zijn props
+// (geo, verdeling, video) wat er staat. Met een eigen indeling tekent kanaal-raster.tsx de blokken.
 
 import type { ReactNode } from "react";
 import { Calendar, CalendarClock, Info, LayoutGrid, PieChart, Target, TrendingUp } from "lucide-react";
@@ -92,6 +97,7 @@ export function KanaalOverzichtNieuw({ clientId, kanaal, geoClone, edition, kop,
 
       {/* De markten bovenaan, zoals op Alle kanalen en in de vertrouwde weergave: op verzoek van de
           eigenaar weer hoog. De kaart heeft een eigen kop, dus geen sectiekop erboven. */}
+      {/* kblok-nieuw:geo */}
       {geo && (
         <GeoMapCard
           state={geo}
@@ -111,11 +117,14 @@ export function KanaalOverzichtNieuw({ clientId, kanaal, geoClone, edition, kop,
             dezelfde grens als de vertrouwde weergave: daaronder staat Account Health gestapeld en is
             hij in een halve kolom hoger dan over de volle breedte. */}
         <div className="grid grid-cols-1 items-start gap-4 min-[1800px]:grid-cols-2">
+          {/* kblok-nieuw:gezondheid */}
           <ChannelHealthBadge clientId={clientId} channel={kanaal} samenvatten />
           {/* In een eigen div met automatische hoogte: de pacingkaart is `h-full`. */}
+          {/* kblok-nieuw:pacing */}
           <div><ChannelPacing edition={edition} stapelSmal samenvatten /></div>
         </div>
 
+        {/* kblok-nieuw:beursweken */}
         {edition && (
           <>
             <Deelkop
@@ -127,10 +136,12 @@ export function KanaalOverzichtNieuw({ clientId, kanaal, geoClone, edition, kop,
           </>
         )}
 
+        {/* kblok-nieuw:jaaroverzicht */}
         <PacingJaaroverzichtKanaal kanaal={kanaal} />
 
       </Sectie>
 
+      {/* kblok-nieuw:verdeling */}
       {verdeling && (
         // De ringen renderen niets als het kanaal geen uitsplitsing levert (ze weten dat pas na hun
         // eigen data). Zonder deze wikkel stond er dan een sectiekop boven een lege plek. Een kaart
@@ -151,6 +162,7 @@ export function KanaalOverzichtNieuw({ clientId, kanaal, geoClone, edition, kop,
         titel="Detail op aanvraag"
         bijschrift="De cijfers achter de grafiek en de tegels bovenaan. Dicht tot je erom vraagt; de pagina onthoudt wat je open liet."
       >
+        {/* kblok-nieuw:verloop */}
         <CollapsiblePanel
           id="kanaal-nieuw-maandverloop"
           compact
@@ -162,6 +174,7 @@ export function KanaalOverzichtNieuw({ clientId, kanaal, geoClone, edition, kop,
         >
           <LadeInhoud><ChannelMonthlyChart /></LadeInhoud>
         </CollapsiblePanel>
+        {/* kblok-nieuw:maandprestaties */}
         <CollapsiblePanel
           id="kanaal-nieuw-maandprestaties"
           compact
@@ -181,6 +194,7 @@ export function KanaalOverzichtNieuw({ clientId, kanaal, geoClone, edition, kop,
         >
           <LadeInhoud><ChannelPerformance clientId={clientId} channel={kanaal} geoClone={geoClone} /></LadeInhoud>
         </CollapsiblePanel>
+        {/* kblok-nieuw:video */}
         {video && kanaal !== "microsoft" && (
           <CollapsiblePanel
             id="kanaal-nieuw-video"
@@ -195,6 +209,7 @@ export function KanaalOverzichtNieuw({ clientId, kanaal, geoClone, edition, kop,
             <LadeInhoud><ChannelVideoPerformance clientId={clientId} channel={kanaal} /></LadeInhoud>
           </CollapsiblePanel>
         )}
+        {/* kblok-nieuw:over */}
         {!geoClone && (
           <CollapsiblePanel
             id="kanaal-nieuw-over"

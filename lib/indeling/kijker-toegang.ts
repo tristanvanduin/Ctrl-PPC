@@ -90,6 +90,26 @@
 //                  meta_ads, meta_creatives, ...                   advertenties staat op de
 //                                                                  kanaaltabbladen.
 //
+// DE KANAALTABBLADEN (fase 7, lib/indeling/kanaal-catalogus.ts). Hun blokken heten soms hetzelfde
+// maar zijn een eigen catalogus; standaard niet voor klant zijn daar `weglekken` en `zoektermen`. Geen
+// van beide krijgt een slot op de route, en dus staat er niets bij in VERBORGEN_BLOK_ROUTES:
+//
+//   zoektermen     wastefulSearchTerms uit GET                     NEE: dezelfde route levert elk
+//   (Google)       /api/google-ads/client-data                     Google-blok (ClientDataProvider), en
+//                  (ClientDataProvider, getWastefulSearchTerms)     de tabel staat ook vast op
+//                                                                  Campagnes > Google.
+//   weglekken      /api/data/<kanaal>_campaign_daily en de         NEE: dezelfde rijen tekenen "Wat er
+//   (kanaal)       namentabel (dbSelect)                           draait", en de tabel staat ook vast
+//                                                                  op Campagnes > kanaal.
+//   de rest        ClientDataProvider, ChannelDataProvider,        NEE: gedeeld met de standaard van het
+//                  /api/geo?channel=<k>, /api/health/...,          tabblad en met Campagnes.
+//                  ads_creative_performance, meta_*, linkedin_*
+//
+// Wat dat betekent: "niet voor klant" op een kanaaltabblad bepaalt wat de pagina van een viewer TEKENT
+// (de server laat het blok weg, lib/indeling/kanaal-indeling.ts voorKijkerKanaal); de tabellen Waar
+// het weglekt en de zoektermen ziet hij wel op het tabblad Campagnes, dat vast is. Ook daar is een
+// echte afscherming een besluit over de rol.
+//
 // Wil "niet voor klant" voor die blokken ook een datagrens zijn, dan moet eerst de vraag beantwoord
 // worden wat de viewer op de kanaaltabbladen, Bevindingen, Sprintplanning en in de notities hoort te
 // zien: dat is een beslissing over de rol, niet over de indeling van het Overzicht.

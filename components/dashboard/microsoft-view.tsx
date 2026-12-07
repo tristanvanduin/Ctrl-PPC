@@ -17,6 +17,8 @@ import { Sectie, Deelkop } from "@/components/ui/sectie";
 import { Vensterlabel } from "@/components/ui/vensterlabel";
 import { isDemoClient } from "@/lib/demo/demo-mode";
 import { KanaalOverzichtNieuw } from "./kanaal-overzicht-nieuw";
+import { KanaalRaster } from "./kanaal-raster";
+import { kanaalIdsUitTekst } from "@/lib/indeling/kanaal-catalogus";
 
 // Microsoft Ads (Bing)-tab: DATA-weergave, zelfde opbouw als Meta en LinkedIn via de gedeelde
 // ChannelKind-bouwstenen (channel-performance.tsx's CONFIG kent "microsoft"). De analyses draaien
@@ -30,6 +32,12 @@ import { KanaalOverzichtNieuw } from "./kanaal-overzicht-nieuw";
 //
 // De kop zegt "Data aanwezig", geen "Gekoppeld" en geen "Nog geen data": het tabblad bestaat
 // alleen als er Microsoft-data is (lib/kanalen/beschikbaar.ts), ook na een verwijderde koppeling.
+//
+// DASHBOARD-INDELINGEN FASE 7. Met een eigen indeling voor dit tabblad (de prop `indeling`, een
+// rastertekst) tekent KanaalRaster (kanaal-raster.tsx) de blokken in een raster; met de standaard
+// (null) staat hieronder de JSX van altijd, ongewijzigd. De merktekens {/* kblok-oud:<id> */} staan
+// voor elk blok van de vertrouwde standaard (de nieuwe staan in kanaal-overzicht-nieuw.tsx):
+// lib/indeling/kanaal-catalogus.ts (KANAAL_STANDAARD) wordt ertegen gelegd.
 
 const SECTIONS = [
   "Campagnes & ad groups",
@@ -38,7 +46,7 @@ const SECTIONS = [
   "Netwerk & device, impressieaandeel, profieldimensies",
 ];
 
-function MicrosoftViewRuw({ clientId, geoClone, edition, meerdereKanalen = true, nieuw = false }: {
+function MicrosoftViewRuw({ clientId, geoClone, edition, meerdereKanalen = true, nieuw = false, indeling = null }: {
   clientId: string;
   geoClone?: string | null;
   edition?: UpcomingEdition | null;
@@ -46,6 +54,7 @@ function MicrosoftViewRuw({ clientId, geoClone, edition, meerdereKanalen = true,
   /** De schakelaar "Nieuwe weergave" staat aan: de herschikte, ingekorte opbouw (bouwplan fase 5,
    *  kanaal-overzicht-nieuw.tsx). Uit rendert dit tabblad precies wat het altijd renderde. */
   nieuw?: boolean;
+  indeling?: string | null;
 }) {
   const demo = isDemoClient(clientId);
   // De kopkaart, één keer gemaakt: de vertrouwde weergave zet hem bovenaan, de nieuwe achter "Over
@@ -71,6 +80,8 @@ function MicrosoftViewRuw({ clientId, geoClone, edition, meerdereKanalen = true,
         }
       />
   );
+  const rasterIds = kanaalIdsUitTekst("microsoft", indeling);
+  if (rasterIds !== null) return <ChannelDataProvider clientId={clientId} channel="microsoft"><KanaalRaster kanaal="microsoft" clientId={clientId} ids={rasterIds} geoClone={geoClone} edition={edition} kop={kop} geo={null} nieuw={nieuw} /></ChannelDataProvider>;
   if (nieuw) {
     // Geen wereldkaart, geen ringen en geen video: Microsoft levert die data niet (zie hierboven).
     return (
@@ -85,6 +96,7 @@ function MicrosoftViewRuw({ clientId, geoClone, edition, meerdereKanalen = true,
     // dagrijen en dezelfde forecast. Zie channel-data-provider.tsx.
     <ChannelDataProvider clientId={clientId} channel="microsoft">
     <div className="space-y-6">
+      {/* kblok-oud:over */}
       {kop}
 
       {/* Geen geo-kaart naast Account Health (Microsoft levert geen geodata): health en pacing
@@ -106,7 +118,9 @@ function MicrosoftViewRuw({ clientId, geoClone, edition, meerdereKanalen = true,
         bijschrift="Vaste vensters: het kalenderjaar en de beurs. Deze blokken volgen de periodekiezer niet; elk zegt in zijn kop welk venster het gebruikt."
       >
         <div className="grid grid-cols-1 gap-4 min-[1800px]:grid-cols-2 min-[1800px]:items-stretch">
+          {/* kblok-oud:gezondheid */}
           <ChannelHealthBadge clientId={clientId} channel="microsoft" />
+          {/* kblok-oud:pacing */}
           <div className="flex flex-col">
             <ChannelPacing edition={edition} />
           </div>
@@ -117,6 +131,7 @@ function MicrosoftViewRuw({ clientId, geoClone, edition, meerdereKanalen = true,
 
           "Prestaties richting de beurs" -- alleen als er een event gekozen is, zelfde regel als
           Meta en LinkedIn. */}
+        {/* kblok-oud:beursweken */}
         {edition && (
           <>
             <Deelkop
@@ -129,6 +144,7 @@ function MicrosoftViewRuw({ clientId, geoClone, edition, meerdereKanalen = true,
         )}
 
 
+        {/* kblok-oud:jaaroverzicht */}
         <Deelkop
           icoon={<Target className="w-4 h-4 text-brand-blue-ink" />}
           titel="Jaaroverzicht"
@@ -140,8 +156,10 @@ function MicrosoftViewRuw({ clientId, geoClone, edition, meerdereKanalen = true,
 
       {/* Het maandverloop volgt de gekozen periode en staat daarom ná de jaarblokken, niet er
           tussenin zoals tot fase 2. */}
+      {/* kblok-oud:verloop */}
       <ChannelMonthlyChart />
 
+      {/* kblok-oud:maandprestaties */}
       <Sectie
         icoon={<Calendar className="w-4.5 h-4.5 text-brand-blue-ink" />}
         titel="Maandprestaties"

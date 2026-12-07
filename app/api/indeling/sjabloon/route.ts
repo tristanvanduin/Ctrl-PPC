@@ -19,6 +19,9 @@ import { magEigenIndeling, GEEN_EIGEN_INDELING_TEKST } from "@/lib/chat/toegang"
  *                                           de rechten voor de knoppen (lib/indeling/indeling-server.ts;
  *                                           de klantpagina leest hetzelfde antwoord op de server).
  *                                           Voor een viewer zijn de blokken "niet voor klant" er al uit.
+ *                                           Sinds fase 7 ook `kanalen`: de indelingen van de
+ *                                           kanaaltabbladen (null = niet te lezen); opslaan daarvan
+ *                                           gaat via POST /api/indeling/kanaal.
  *   POST { keuzes: [{ clientId, sjabloon, blokken? }], proef? }
  *        blokken: een lijst { id, voorKlant?, metric? } of, de vorm van fase 3, een lijst ids.
  *        Of { clientId, volgen: true }: geen keuze meer, de klant volgt weer de bureaustandaard of de
@@ -64,7 +67,7 @@ export async function GET(request: NextRequest) {
   // viewer, en geen rechten voor knoppen die er dan niet zijn.
   const user = afgedwongen ? await getAuthUser() : null;
   if (!db) return Response.json({ keuze: null, bureaustandaard: null, kijker: afgedwongen && user?.role === "viewer", rechten: GEEN_RECHTEN, opslag: false });
-  const { antwoord, fout } = await bouwIndelingAntwoord(db, clientId, user, afgedwongen);
+  const { antwoord, fout } = await bouwIndelingAntwoord(db, clientId, user, afgedwongen, { metKanalen: true });
   if (!antwoord) return Response.json({ error: fout ?? "Keuze niet te lezen" }, { status: 500 });
   return Response.json(antwoord);
 }
