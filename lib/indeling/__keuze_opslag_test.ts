@@ -127,8 +127,13 @@ async function main(): Promise<void> {
     const route = readFileSync(join(__dirname, "..", "..", "app/api/indeling/sjabloon/route.ts"), "utf8");
     // De GET leest sinds fase 4 via bouwIndelingAntwoord (ook voor de klantpagina zelf).
     const server = readFileSync(join(__dirname, "indeling-server.ts"), "utf8");
+    // De POST kiest het bureau sinds de herstelknop via bureauVoorToets (lib/indeling/rechten.ts), die
+    // kiesBureau aanroept: één regel voor opslaan en voor de versielijst.
+    const rechtenBron = readFileSync(join(__dirname, "rechten.ts"), "utf8");
     check("de route kiest het bureau in GET en POST met kiesBureau, niet met limit(1)",
-      /kiesBureau\(/.test(route) && /bouwIndelingAntwoord\(db, clientId/.test(route) && /kiesBureau\(/.test(server)
+      /kiesBureau\(|bureauVoorToets\(/.test(route) && /bureauVoorToets\(user, bureaus\.get\(k\.clientId\)\)/.test(route)
+      && /export function bureauVoorToets[\s\S]*?kiesBureau\(lijst\)/.test(rechtenBron)
+      && /bouwIndelingAntwoord\(db, clientId/.test(route) && /kiesBureau\(/.test(server)
       && !/limit\(1\)/.test(route + server) && /bureausVanKlanten\(db, \[clientId\]\)/.test(server));
     check("de route geeft een weigering uit de opslag als 409, niet als 500",
       /fout\?\.soort === "kan_niet"\) return Response\.json\(\{ error: fout\.melding \}, \{ status: 409 \}\)/.test(route));

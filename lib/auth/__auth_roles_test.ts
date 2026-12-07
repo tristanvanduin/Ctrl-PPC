@@ -27,6 +27,11 @@ assert(normalizeRole("specialist") === "performance_marketeer", "de oude special
 assert(normalizeRole("viewer") === "viewer" && normalizeRole("admin") === "admin", "onveranderde waarden blijven");
 assert(normalizeRole("onbekend") === null && normalizeRole(null) === null, "onbekend wordt null, niet viewer");
 
+// De versielijst van de herstelknop: het recht van opslaan, ook om te lezen (een meekijker niet).
+assert(capabilityForApi("/api/indeling/versies", "GET") === "settings:write" && capabilityForApi("/api/indeling/versies", "POST") === "settings:write"
+  && !can("viewer", capabilityForApi("/api/indeling/versies", "GET")) && can("performance_marketeer", capabilityForApi("/api/indeling/versies", "GET")),
+  "de versies van een indeling eisen settings:write, ook voor GET");
+
 // ── Rechten per rol ────────────────────────────────────────────────────────
 
 assert(CAPABILITIES.every((c) => ROLE_CAPABILITIES.admin.includes(c)), "admin heeft elk recht");

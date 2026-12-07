@@ -235,6 +235,10 @@ const API_RULES: readonly { prefix: string; read?: Capability; write?: Capabilit
   // team op te vragen. Zonder deze regel zou de standaard `client:read` gelden en zou een
   // meekijker de lijst kunnen ophalen — de route weigert dat zelf ook, maar dan pas erna.
   { prefix: "/api/team", read: "sprint:write", write: "sprint:write" },
+  // De versies van een dashboardindeling (de herstelknop): een voorbereiding op opslaan, met namen van
+  // collega's, dus het recht van opslaan, ook om te lezen. Zonder deze regel gold client:read en kwam
+  // een meekijker tot in de route (die weigert hem zelf ook).
+  { prefix: "/api/indeling/versies", read: "settings:write", write: "settings:write" },
   { prefix: "/api/connections", read: "connection:manage", write: "connection:manage" },
   // De kanaalkoppeling per klant (Meta/LinkedIn/Microsoft-account aan een klant hangen): ook
   // het LEZEN toont accountlijsten onder het bureautoken, dus hetzelfde recht als de

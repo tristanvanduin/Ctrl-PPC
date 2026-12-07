@@ -16,6 +16,7 @@
 
 import { can, canAccessClient, type ClientScope, type Role } from "@/lib/auth/roles";
 import { magBureau } from "@/lib/auth/bureaugrens";
+import { kiesBureau } from "./keuze-opslag";
 
 export interface IndelingGebruiker {
   id: string;
@@ -45,6 +46,21 @@ export function weigeringVoorKeuzes(
     if (!magBureau(user, bureauVan.get(id) ?? null)) return weiger(id);
   }
   return null;
+}
+
+/**
+ * Het bureau waarop de toets en de opslag voor één klant draaien: POST /api/indeling/sjabloon en de
+ * herstelknop (lib/indeling/versies-server.ts), één regel. Een klant met accounts in meer bureaus: het
+ * eerste bureau dat NIET van de gebruiker is (dan weigert weigeringVoorKeuzes), anders kiesBureau,
+ * hetzelfde bureau dat leesKeuzes gebruikt. undefined: de klant heeft geen accountrij.
+ */
+export function bureauVoorToets(
+  user: Pick<IndelingGebruiker, "id" | "isPlatform" | "agencyIds"> | null,
+  lijst: readonly (string | null)[] | undefined,
+): string | null | undefined {
+  if (!lijst) return undefined;
+  const vreemd = user ? lijst.find((b) => !magBureau(user, b)) : undefined;
+  return vreemd !== undefined ? vreemd : kiesBureau(lijst);
 }
 
 /** Mag deze gebruiker de lijst van dit bureau zien en bewerken? Recht plus bureaugrens. */

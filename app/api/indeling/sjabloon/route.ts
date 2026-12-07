@@ -3,11 +3,10 @@ import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { clientIdsUitVerzoek, canAccessClient } from "@/lib/auth/roles";
 import { getAuthUser, requireUser, vereisKlantToegangUitBody } from "@/lib/auth/server";
 import { authAfgedwongen } from "@/lib/auth/afdwingen";
-import { magBureau } from "@/lib/auth/bureaugrens";
 import { isSjabloonId, telPerSjabloon, type SjabloonId } from "@/lib/benchmark/sjabloon-voorstel";
-import { bureausVanKlanten, kiesBureau, leesKeuzes, schrijfKeuzes, volgKeuze, type TeSchrijven } from "@/lib/indeling/keuze-opslag";
+import { bureausVanKlanten, leesKeuzes, schrijfKeuzes, volgKeuze, type TeSchrijven } from "@/lib/indeling/keuze-opslag";
 import { bouwIndelingAntwoord, GEEN_RECHTEN } from "@/lib/indeling/indeling-server";
-import { weigeringVoorKeuzes } from "@/lib/indeling/rechten";
+import { bureauVoorToets, weigeringVoorKeuzes } from "@/lib/indeling/rechten";
 import { valideerIndeling } from "@/lib/indeling/valideer";
 import { magEigenIndeling, GEEN_EIGEN_INDELING_TEKST } from "@/lib/chat/toegang";
 
@@ -100,13 +99,12 @@ export async function POST(request: Request) {
   if (error) return Response.json({ error: `Bureaus niet te lezen: ${error}` }, { status: 500 });
   // Per klant het bureau voor de toets en de opslag. Een klant met accounts in twee bureaus: alleen als
   // ELK bureau van jou is, dus het eerste dat niet van jou is komt hier te staan en weigert. Anders
-  // kiesBureau, hetzelfde bureau dat leesKeuzes en de GET gebruiken, zodat de keuze ook teruggelezen wordt.
+  // kiesBureau, hetzelfde bureau dat leesKeuzes en de GET gebruiken, zodat de keuze ook teruggelezen wordt
+  // (bureauVoorToets, ook voor de herstelknop).
   const bureauVan = new Map<string, string | null>();
   for (const k of uniek) {
-    const lijst = bureaus.get(k.clientId);
-    if (!lijst) continue;
-    const vreemd = user ? lijst.find((b) => !magBureau(user, b)) : undefined;
-    bureauVan.set(k.clientId, vreemd !== undefined ? vreemd : kiesBureau(lijst));
+    const b = bureauVoorToets(user, bureaus.get(k.clientId));
+    if (b !== undefined) bureauVan.set(k.clientId, b);
   }
   if (user) {
     const weigering = weigeringVoorKeuzes(user, uniek.map((k) => k.clientId), bureauVan);
