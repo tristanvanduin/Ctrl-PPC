@@ -1,0 +1,417 @@
+// KETTINGTEST GOOGLE ADS: de echte syncClient tegen een nagebootste Google Ads-API (fetch) en
+// FakeSupabase, en daarna de lezers (versheid, datastand, badge). Geen netwerk, geen database.
+// Draaien: tsx --tsconfig ./tsconfig.json lib/sync/__kettingtest_google_test.ts
+//
+// De gevallen, per scenario-id (zie docs/kettingtest.md voor het overzicht over de vier kanalen):
+//   G-a   leeg maar geldig antwoord terwijl er accountmaanden staan (twee lege vormen)
+//   G-a2  leeg antwoord voor een nieuwe klant (legitiem leeg; regressie)
+//   G-b   verlopen refresh token (invalid_grant), met en zonder bureaukoppeling
+//   G-b2  searchStream 401 UNAUTHENTICATED
+//   G-b3  searchStream 403 PERMISSION_DENIED (een rechtenprobleem, geen verlopen toegang)
+//   G-c1  twee klanten: de tweede 403 op zijn account; G-c1b: de tweede met een eigen, dood token
+//   G-c2  afgekapte stroom op een getter MET catch (zoekwoorden)
+//   G-c3  apparaten: accountvraag goed, campagnevraag 500 (de stille catch)
+//   G-c4  afgekapte stroom op een getter ZONDER catch (accountmaanden)
+//   G-b4  401 UNAUTHENTICATED met CUSTOMER_NOT_FOUND (HTTP en in de stroom): geen toegangsfout
+//   G-c5  stroom die halverwege breekt: HTTP 200 met een batch {error} (accountmaanden en zoekwoorden)
+//   G-c6  geo per maand 500 (de maandvraag noteerde zijn fout niet)
+//   G-d1  dagpad: leeg antwoord voor dagen waar al accountdagen staan
+//   G-d2  dagpad: 401 midden in de dagvensters
+//   G-net geen enkel verzoek zonder regel, in geen enkel scenario
+//
+// De peildag voor de lezers is 7 december 2026; de syncs zelf lopen op de echte klok, daarom toetst
+// deze test "ongewijzigd" tegen de gezaaide waarde en niet tegen een datum.
+
+import { FakeSupabase } from "../decision/__fake_supabase";
+import { installeerNepFetch, nepProjectie, zaaiBeide, foto, wisKanaalEnv, maakCheck, type NepRegel, type NepVerzoek, type NepAntwoord } from "./__nep_api";
+import { syncClient, type SyncResult } from "./orchestrator";
+import { checkDataFreshness } from "./freshness";
+import { datastandVoorKlant, dataTotVanMaandbron } from "./datastand";
+import { badgeToestand, herrekendeFreshness, type BadgeBasis } from "./badge-toestand";
+import { verwerkGoogleToegang, syncStatusVoorReden } from "./toegangsfout";
+import { leesKoppelingStanden, redenZonderCredentials } from "./cron-koppeling";
+import { credentialsVoorBureau } from "../tenancy/credentials";
+
+const { check, uitslag } = maakCheck();
+const NU = "2026-12-07";
+const OUDE_SYNC = "2026-12-05T05:00:00Z";
+const TOKEN = "https://oauth2.googleapis.com/token";
+const STREAM = "googleAds:searchStream";
+
+// ── Vragen herkennen ────────────────────────────────────────────────────────
+
+function gaql(v: NepVerzoek): string {
+  try { return String((JSON.parse(v.body) as { query?: string }).query ?? "").replace(/\s+/g, " "); } catch { return ""; }
+}
+const isStream = (v: NepVerzoek) => v.url.includes(STREAM);
+const vanKlant = (v: NepVerzoek, id: string) => v.url.includes(`/customers/${id}/`);
+const isAccountMaanden = (q: string) => /FROM customer\b/.test(q) && /segments\.month/.test(q) && !/segments\.device/.test(q) && !/conversion_action/.test(q);
+const isAccountDagen = (q: string) => /SELECT segments\.date,/.test(q) && /FROM customer\b/.test(q);
+const isZoekwoorden = (q: string) => /FROM keyword_view/.test(q);
+const isApparaatAccount = (q: string) => /segments\.device/.test(q) && /FROM customer\b/.test(q);
+const isApparaatCampagne = (q: string) => /segments\.device/.test(q) && /FROM campaign\b/.test(q);
+const isGeoMaand = (q: string) => /FROM geographic_view/.test(q) && /segments\.month/.test(q) && !/geo_target_state/.test(q);
+
+/** Een GAQL-rij zoals de REST-API hem geeft: camelCase, int64-metrieken als tekst. */
+function maandRij(maand: string, extra: Record<string, unknown> = {}): Record<string, unknown> {
+  return { segments: { month: maand, ...extra }, metrics: { impressions: "100", clicks: "5", costMicros: "100000000", conversions: 2, conversionsValue: 50 } };
+}
+function dagRij(dag: string): Record<string, unknown> {
+  return { segments: { date: dag }, metrics: { impressions: "10", clicks: "1", costMicros: "5000000", conversions: 1, conversionsValue: 5 } };
+}
+
+const tokenGoed: NepRegel = { naam: "token", past: (v) => v.url === TOKEN, antwoord: { json: { access_token: "at", expires_in: 3600, token_type: "Bearer" } } };
+function stroom(naam: string, past: (q: string, v: NepVerzoek) => boolean, antwoord: NepAntwoord | ((v: NepVerzoek) => NepAntwoord)): NepRegel {
+  return { naam, past: (v) => isStream(v) && past(gaql(v), v), antwoord };
+}
+const standaardLeeg: NepRegel = { naam: "rest leeg", past: isStream, antwoord: { json: [] } };
+
+// ── Opzet ───────────────────────────────────────────────────────────────────
+
+const MAANDEN = ["2025-10", "2025-11", "2025-12", "2026-01", "2026-02", "2026-03", "2026-04", "2026-05", "2026-06", "2026-07", "2026-08", "2026-09", "2026-10", "2026-11", "2026-12"];
+
+function zaai(sb: FakeSupabase, clientId: string, opties: { maanden?: boolean } = {}): void {
+  if (opties.maanden !== false) {
+    zaaiBeide(sb, "ads_account_monthly", MAANDEN.map((m) => ({ client_id: clientId, month: `${m}-01`, impressions: 1000, clicks: 50, cost: 100, conversions: 5, conversions_value: 500 })));
+    zaaiBeide(sb, "ads_campaign_monthly", MAANDEN.map((m) => ({ client_id: clientId, campaign_id: "c1", month: `${m}-01`, cost: 100 })));
+    sb.seed("ads_account_weekly", ["2026-11-09", "2026-11-16", "2026-11-23", "2026-11-30"].map((w) => ({ client_id: clientId, week_start: w, cost: 25 })));
+  }
+  sb.seed("client_sync_status", [{ client_id: clientId, last_sync_at: OUDE_SYNC, last_successful_sync_at: OUDE_SYNC, last_sync_status: "success", freshness_status: "fresh" }]);
+}
+
+function nieuweSb(opties: { dagpad?: boolean } = {}): FakeSupabase {
+  const sb = new FakeSupabase({ upsertOpSleutel: true });
+  if (!opties.dagpad) sb.faalOp("google_dag_stand", "Could not find the table 'public.google_dag_stand' in the schema cache");
+  return sb;
+}
+
+async function draai(sb: FakeSupabase, clientId: string, customerId: string, refreshToken: string): Promise<SyncResult> {
+  return syncClient({
+    supabase: sb as never,
+    credentials: { developerToken: "dev", clientId: "gcid", clientSecret: "gsec", refreshToken },
+    clientId, customerId, syncType: "manual", startDate: "2025-10-01", endDate: "2026-12-06",
+  });
+}
+
+const status = (sb: FakeSupabase, clientId: string) => (sb.tables.client_sync_status ?? []).filter((r) => r.client_id === clientId);
+const runs = (sb: FakeSupabase, clientId: string) => (sb.tables.sync_runs ?? []).filter((r) => r.client_id === clientId);
+const ds = (r: SyncResult, naam: string) => r.datasetResults.find((d) => d.name === naam);
+
+/** De badge zoals de component hem kiest: de opgeslagen statusrij, herrekend, plus de datastand. */
+async function badge(sb: FakeSupabase, clientId: string, kanalen: readonly string[] = ["google"]) {
+  const rij = status(sb, clientId)[0] ?? {};
+  const datastand = await datastandVoorKlant(sb as never, clientId, NU);
+  const opgeslagen = (rij.freshness_status as BadgeBasis) ?? "unknown";
+  const freshnessStatus = herrekendeFreshness({ opgeslagen, lastSyncStatus: (rij.last_sync_status as string) ?? null, urenSindsSync: 1 });
+  return badgeToestand({ freshnessStatus, lastSyncStatus: (rij.last_sync_status as string) ?? null, datastand, kanalen });
+}
+
+const ADS_TABELLEN = () => [
+  "ads_account_monthly_legacy", "ads_campaign_monthly_legacy", "ads_account_weekly", "ads_keyword_performance_monthly",
+  "ads_device_performance_monthly", "ads_geo_performance_monthly", "ads_search_terms_monthly", "ads_dimension_availability",
+];
+
+async function main() {
+  wisKanaalEnv();
+  const nep = installeerNepFetch([]);
+  const alleOnbekend: NepVerzoek[] = [];
+  async function scenario(naam: string, regels: NepRegel[], fn: () => Promise<void>): Promise<void> {
+    await nep.wachtTotStil();
+    nep.zet(regels);
+    console.log(naam);
+    await fn();
+    await nep.wachtTotStil();
+    check(`${naam}: G-net geen verzoek zonder regel`, nep.onbekend.length === 0, nep.onbekend.map((v) => v.url).join(", "));
+    alleOnbekend.push(...nep.onbekend);
+  }
+
+  // ── G-a: leeg maar geldig, terwijl er accountmaanden staan ────────────────
+  for (const [vorm, leeg] of [["[]", []], ["[{fieldMask, requestId}]", [{ fieldMask: "segments.month,metrics.impressions", requestId: "x" }]]] as const) {
+    await scenario(`G-a (${vorm})`, [tokenGoed, stroom("alles leeg", () => true, { json: leeg })], async () => {
+      const sb = nieuweSb();
+      zaai(sb, "k1");
+      const voor = foto(sb, "ads_account_monthly_legacy");
+      const r = await draai(sb, "k1", "111", `rt-g-a-${vorm.length}`);
+      nepProjectie(sb);
+      const acc = ds(r, "ads_account_monthly");
+      check(`G-a ${vorm}: accountmaanden niet als geslaagd`, acc?.success === false && String(acc?.error).startsWith("leeg antwoord:") && String(acc?.error).includes("Google Ads (accountmaanden)"), JSON.stringify(acc));
+      check(`G-a ${vorm}: de 15 legacy-rijen ongewijzigd`, foto(sb, "ads_account_monthly_legacy") === voor);
+      check(`G-a ${vorm}: run partial`, r.status === "partial", r.status);
+      check(`G-a ${vorm}: sync_runs partial met de reden`, runs(sb, "k1")[0]?.status === "partial" && String(runs(sb, "k1")[0]?.error_summary).includes("ads_account_monthly: leeg antwoord"), JSON.stringify(runs(sb, "k1")[0]?.error_summary));
+      const st = status(sb, "k1");
+      check(`G-a ${vorm}: één statusrij, partial/partial, oude laatste geslaagde sync`, st.length === 1 && st[0].last_sync_status === "partial" && st[0].freshness_status === "partial" && st[0].last_successful_sync_at === OUDE_SYNC, JSON.stringify(st));
+      const fr = await checkDataFreshness(sb as never, "k1");
+      check(`G-a ${vorm}: versheid partial, "onvolledig", nooit "actueel"`, fr.freshnessStatus === "partial" && fr.message.startsWith("De laatste sync (") && fr.message.includes("onvolledig") && !fr.message.includes("actueel"), JSON.stringify(fr));
+      const stand = await datastandVoorKlant(sb as never, "k1", NU);
+      check(`G-a ${vorm}: datastand houdt de oude geslaagde sync`, stand.laatsteGeslaagdeSync === OUDE_SYNC, String(stand.laatsteGeslaagdeSync));
+      check(`G-a ${vorm}: geen gemeten nul over de lopende maand (dataTot t/m de dag voor de oude sync)`, dataTotVanMaandbron(stand.laatsteMaand, stand.laatsteGeslaagdeSync) === "2026-12-04", String(dataTotVanMaandbron(stand.laatsteMaand, stand.laatsteGeslaagdeSync)));
+      const b = await badge(sb, "k1");
+      check(`G-a ${vorm}: badge amber "laatste sync onvolledig"`, b.basis === "partial" && b.label === "Cijfers actueel, laatste sync onvolledig", JSON.stringify(b));
+      const dim = (sb.tables.ads_dimension_availability ?? []).find((d) => d.dimension === "account");
+      check(`G-a ${vorm}: dimensiebeschikbaarheid noteert de reden (O1: is_available false terwijl de rijen staan)`, dim?.is_available === false && String(dim?.notes).startsWith("leeg antwoord"), JSON.stringify(dim));
+    });
+  }
+
+  // ── G-a2: legitiem leeg (geen accountmaanden in het venster) ───────────────
+  await scenario("G-a2", [tokenGoed, standaardLeeg], async () => {
+    const sb = nieuweSb();
+    zaai(sb, "k1", { maanden: false });
+    const r = await draai(sb, "k1", "111", "rt-g-a2");
+    check("G-a2: run success", r.status === "success", `${r.status} ${r.errorSummary}`);
+    check("G-a2: accountmaanden geslaagd met 0 rijen", ds(r, "ads_account_monthly")?.success === true && ds(r, "ads_account_monthly")?.rows === 0);
+    check("G-a2: toegangsfout null", r.toegangsfout === null, String(r.toegangsfout));
+  });
+
+  // ── G-b: verlopen refresh token ────────────────────────────────────────────
+  const tokenDood: NepRegel = { naam: "token dood", past: (v) => v.url === TOKEN, antwoord: { status: 400, json: { error: "invalid_grant", error_description: "Token has been expired or revoked." } } };
+  await scenario("G-b", [tokenDood, standaardLeeg], async () => {
+    const sb = nieuweSb();
+    zaai(sb, "k1");
+    sb.seed("agency_connections", [{ agency_id: "bureau-a", provider: "google_ads", status: "actief", token_ref: "vault-1" }]);
+    const fotos = Object.fromEntries(ADS_TABELLEN().map((t) => [t, foto(sb, t)]));
+    const r = await draai(sb, "k1", "111", "rt-g-b");
+    nepProjectie(sb);
+    check("G-b: failed", r.status === "failed", r.status);
+    check("G-b: toegangsfout token_ingetrokken", r.toegangsfout === "token_ingetrokken", String(r.toegangsfout));
+    check("G-b: samenvatting zegt opnieuw koppelen en draagt de oorspronkelijke melding", String(r.errorSummary).startsWith("Toegang verlopen of ingetrokken (opnieuw koppelen): ") && String(r.errorSummary).includes("invalid_grant"), String(r.errorSummary));
+    const rr = runs(sb, "k1");
+    check("G-b: één sync_runs-rij failed met dezelfde samenvatting", rr.length === 1 && rr[0].status === "failed" && rr[0].error_summary === r.errorSummary, JSON.stringify(rr));
+    const st = status(sb, "k1");
+    check("G-b: statusrij toegang_verlopen x2, oude geslaagde sync, run-id", st.length === 1 && st[0].last_sync_status === "toegang_verlopen" && st[0].freshness_status === "toegang_verlopen" && st[0].last_successful_sync_at === OUDE_SYNC && st[0].last_sync_run_id === rr[0]?.id, JSON.stringify(st));
+    check("G-b: geen verzoek naar googleads", nep.aantal("googleads.googleapis.com") === 0, String(nep.aantal("googleads.googleapis.com")));
+    check("G-b: geen enkele ads-tabel gewijzigd", ADS_TABELLEN().every((t) => foto(sb, t) === fotos[t]), ADS_TABELLEN().filter((t) => foto(sb, t) !== fotos[t]).join(","));
+    const fr = await checkDataFreshness(sb as never, "k1");
+    check("G-b: versheid stale, opnieuw koppelen via Instellingen", fr.freshnessStatus === "stale" && fr.message.includes("verlopen of ingetrokken") && fr.message.includes("Instellingen") && fr.message.includes("2026-12-05") && !fr.message.includes("actueel"), fr.message);
+    const b = await badge(sb, "k1");
+    check("G-b: badge toegang_verlopen (rood, opnieuw koppelen)", b.basis === "toegang_verlopen", JSON.stringify(b));
+    const zonderGoogle = await badge(sb, "k1", ["meta"]);
+    check("G-b: klant zonder Google-kanaal maar met Google-rijen: nog steeds opnieuw koppelen", zonderGoogle.basis === "toegang_verlopen", JSON.stringify(zonderGoogle));
+    const leegSb = nieuweSb();
+    leegSb.seed("client_sync_status", [{ client_id: "k9", last_sync_status: "toegang_verlopen", freshness_status: "toegang_verlopen" }]);
+    const geenGoogle = await badge(leegSb, "k9", ["meta"]);
+    check("G-b: klant zonder Google-kanaal en zonder Google-rijen: geen rode badge", geenGoogle.basis !== "toegang_verlopen", JSON.stringify(geenGoogle));
+
+    // De bureaukoppeling: alleen bij token_ingetrokken, bron bureau, met bureau.
+    const m = await verwerkGoogleToegang(sb as never, { toegangsfout: r.toegangsfout, bron: "bureau", agencyId: "bureau-a", melding: r.errorSummary ?? "" });
+    const k = (sb.tables.agency_connections ?? [])[0];
+    check("G-b: bureaukoppeling op verlopen met de reden", m.gemarkeerd && k.status === "verlopen" && String(k.last_error).includes("invalid_grant"), JSON.stringify(k));
+    // Daarna: geen credentials meer voor dit bureau, ook niet MET omgevingstoken (geen stille
+    // terugval op het platformtoken en -MCC; review kettingtest). De cron meldt dan opnieuw koppelen.
+    process.env.GOOGLE_ADS_DEVELOPER_TOKEN = "dev"; process.env.GOOGLE_ADS_CLIENT_ID = "gcid"; process.env.GOOGLE_ADS_CLIENT_SECRET = "gsec";
+    const zonder = await credentialsVoorBureau(sb as never, "bureau-a");
+    check("G-b: na de markering zonder omgevingstoken: geen credentials (de cron meldt opnieuw koppelen)", zonder === null, JSON.stringify(zonder));
+    process.env.GOOGLE_ADS_REFRESH_TOKEN = "platform-rt";
+    const met = await credentialsVoorBureau(sb as never, "bureau-a");
+    check("G-b: na de markering MET omgevingstoken: ook null, geen terugval op het platformtoken", met === null, JSON.stringify(met?.bron));
+    // De volgende nacht: de cron vindt geen credentials en schrijft toegang_verlopen met opnieuw koppelen.
+    const standen = await leesKoppelingStanden(sb as never);
+    const reden = redenZonderCredentials(standen, "bureau-a", "google");
+    check("G-b: nacht 2 met omgevingstoken: reden 'staat op verlopen ...; opnieuw koppelen' en toestand toegang_verlopen",
+      reden.includes("'verlopen'") && reden.includes("opnieuw koppelen") && syncStatusVoorReden(reden) === "toegang_verlopen", reden);
+    wisKanaalEnv();
+  });
+
+  // ── G-b2: 401 UNAUTHENTICATED ───────────────────────────────────────────────
+  await scenario("G-b2", [tokenGoed, stroom("401", () => true, { status: 401, json: { error: { code: 401, message: "Request is missing required authentication credential.", status: "UNAUTHENTICATED" } } })], async () => {
+    const sb = nieuweSb();
+    zaai(sb, "k1");
+    sb.seed("agency_connections", [{ agency_id: "bureau-a", provider: "google_ads", status: "actief" }]);
+    const r = await draai(sb, "k1", "111", "rt-g-b2");
+    check("G-b2: failed, toegangsfout geweigerd", r.status === "failed" && r.toegangsfout === "geweigerd", `${r.status} ${r.toegangsfout}`);
+    check("G-b2: statusrij toegang_verlopen", status(sb, "k1")[0]?.last_sync_status === "toegang_verlopen" && status(sb, "k1")[0]?.freshness_status === "toegang_verlopen", JSON.stringify(status(sb, "k1")));
+    const m = await verwerkGoogleToegang(sb as never, { toegangsfout: r.toegangsfout, bron: "bureau", agencyId: "bureau-a", melding: r.errorSummary ?? "" });
+    check("G-b2: een 401 laat de bureaukoppeling staan", !m.gemarkeerd && (sb.tables.agency_connections ?? [])[0].status === "actief");
+  });
+
+  // ── G-b3: 403 PERMISSION_DENIED ─────────────────────────────────────────────
+  const verboden: NepAntwoord = { status: 403, json: { error: { code: 403, message: "The caller does not have permission", status: "PERMISSION_DENIED", details: [{ "@type": "type.googleapis.com/google.ads.googleads.v23.errors.GoogleAdsFailure", errors: [{ errorCode: { authorizationError: "USER_PERMISSION_DENIED" } }] }] } } };
+  await scenario("G-b3", [tokenGoed, stroom("403", () => true, verboden)], async () => {
+    const sb = nieuweSb();
+    zaai(sb, "k1");
+    nepProjectie(sb);
+    const r = await draai(sb, "k1", "111", "rt-g-b3");
+    check("G-b3: failed, geen toegangsfout, API fetch failed", r.status === "failed" && r.toegangsfout === null && String(r.errorSummary).startsWith("API fetch failed:"), `${r.status} ${r.toegangsfout} ${r.errorSummary}`);
+    const st = status(sb, "k1")[0];
+    check("G-b3: statusrij nu WEL bijgewerkt: failed/stale, oude geslaagde sync", st?.last_sync_status === "failed" && st?.freshness_status === "stale" && st?.last_successful_sync_at === OUDE_SYNC, JSON.stringify(st));
+    const fr = await checkDataFreshness(sb as never, "k1");
+    check("G-b3: versheid stale, 'is mislukt'", fr.freshnessStatus === "stale" && fr.message.includes("is mislukt") && !fr.message.includes("actueel"), fr.message);
+    const b = await badge(sb, "k1");
+    check("G-b3: badge amber 'Laatste sync mislukt'", b.basis === "stale" && b.label === "Laatste sync mislukt", JSON.stringify(b));
+  });
+
+  // ── G-c1: twee klanten, de tweede 403 op zijn account ───────────────────────
+  const tweeMaanden = { json: [{ results: [maandRij("2026-11-01"), maandRij("2026-12-01")] }] };
+  await scenario("G-c1", [
+    tokenGoed,
+    stroom("222 verboden", (_q, v) => vanKlant(v, "222"), verboden),
+    stroom("111 accountmaanden", (q, v) => vanKlant(v, "111") && isAccountMaanden(q), tweeMaanden),
+    standaardLeeg,
+  ], async () => {
+    const sb = nieuweSb();
+    zaai(sb, "k1");
+    zaai(sb, "k2");
+    const k2voor = foto(sb, "ads_account_monthly_legacy");
+    const [r1, r2] = await Promise.all([draai(sb, "k1", "111", "rt-g-c1"), draai(sb, "k2", "222", "rt-g-c1")]);
+    const legacy = sb.tables.ads_account_monthly_legacy ?? [];
+    check("G-c1: k1 success", r1.status === "success", `${r1.status} ${r1.errorSummary}`);
+    check("G-c1: k1 schreef op sleutel (geen dubbele maanden: 15 voor k1)", legacy.filter((r) => r.client_id === "k1").length === 15 && legacy.find((r) => r.client_id === "k1" && r.month === "2026-11-01")?.cost === 100, String(legacy.filter((r) => r.client_id === "k1").length));
+    check("G-c1: k1 nieuwe laatste geslaagde sync", status(sb, "k1")[0]?.last_successful_sync_at !== OUDE_SYNC && status(sb, "k1")[0]?.last_sync_status === "success");
+    check("G-c1: k2 failed zonder toegangsfout (403 = rechten, geen verlopen token)", r2.status === "failed" && r2.toegangsfout === null, `${r2.status} ${r2.toegangsfout}`);
+    check("G-c1: k2 failed/stale, oude geslaagde sync", status(sb, "k2")[0]?.last_sync_status === "failed" && status(sb, "k2")[0]?.freshness_status === "stale" && status(sb, "k2")[0]?.last_successful_sync_at === OUDE_SYNC, JSON.stringify(status(sb, "k2")));
+    const k2nu = JSON.parse(foto(sb, "ads_account_monthly_legacy")).filter((r: Record<string, unknown>) => r.client_id === "k2");
+    check("G-c1: geen rij voor k2 geschreven", JSON.stringify(k2nu) === JSON.stringify(JSON.parse(k2voor).filter((r: Record<string, unknown>) => r.client_id === "k2")));
+    check("G-c1: twee sync_runs, elk bij zijn klant", runs(sb, "k1").length === 1 && runs(sb, "k2").length === 1 && runs(sb, "k1")[0].status === "success" && runs(sb, "k2")[0].status === "failed");
+  });
+
+  // ── G-c1b: twee klanten van twee bureaus, het token van de tweede is dood ──
+  await scenario("G-c1b", [
+    { naam: "token per bureau", past: (v) => v.url === TOKEN, antwoord: (v) => v.body.includes("rt-dood") ? { status: 400, json: { error: "invalid_grant", error_description: "Token has been expired or revoked." } } : { json: { access_token: "at", expires_in: 3600 } } },
+    stroom("111 accountmaanden", (q, v) => vanKlant(v, "111") && isAccountMaanden(q), tweeMaanden),
+    standaardLeeg,
+  ], async () => {
+    const sb = nieuweSb();
+    zaai(sb, "k1");
+    zaai(sb, "k2");
+    const [r1, r2] = await Promise.all([draai(sb, "k1", "111", "rt-levend-c1b"), draai(sb, "k2", "222", "rt-dood-c1b")]);
+    check("G-c1b: k1 success met zijn eigen token", r1.status === "success", `${r1.status} ${r1.errorSummary}`);
+    check("G-c1b: k2 toegang_verlopen met het dode token", r2.toegangsfout === "token_ingetrokken" && status(sb, "k2")[0]?.last_sync_status === "toegang_verlopen", JSON.stringify(status(sb, "k2")));
+    check("G-c1b: k1 blijft success", status(sb, "k1")[0]?.last_sync_status === "success");
+  });
+
+  // ── G-c2: afgekapte stroom op een getter met catch ─────────────────────────
+  await scenario("G-c2", [tokenGoed, stroom("zoekwoorden afgekapt", isZoekwoorden, { tekst: '[{"results":[{"keyw' }), stroom("accountmaanden", isAccountMaanden, tweeMaanden), standaardLeeg], async () => {
+    const sb = nieuweSb();
+    zaai(sb, "k1");
+    const r = await draai(sb, "k1", "111", "rt-g-c2");
+    const kw = ds(r, "ads_keyword_performance_monthly");
+    check("G-c2: zoekwoorden-dataset failed met de getter", kw?.success === false && String(kw?.error).includes("getKeywordPerformanceByMonth"), JSON.stringify(kw));
+    check("G-c2: zoekwoordentabel leeg", (sb.tables.ads_keyword_performance_monthly ?? []).length === 0);
+    check("G-c2: run partial, laatste geslaagde sync oud", r.status === "partial" && status(sb, "k1")[0]?.last_successful_sync_at === OUDE_SYNC, `${r.status}`);
+  });
+
+  // ── G-c3: apparaten, campagnevraag 500 ─────────────────────────────────────
+  await scenario("G-c3", [
+    tokenGoed,
+    stroom("apparaat-campagne 500", isApparaatCampagne, { status: 500, json: { error: { code: 500, status: "INTERNAL", message: "Internal error encountered." } } }),
+    stroom("apparaat-account 1 rij", isApparaatAccount, { json: [{ results: [maandRij("2026-11-01", { device: "MOBILE" })] }] }),
+    stroom("accountmaanden", isAccountMaanden, tweeMaanden),
+    standaardLeeg,
+  ], async () => {
+    const sb = nieuweSb();
+    zaai(sb, "k1");
+    const r = await draai(sb, "k1", "111", "rt-g-c3");
+    const dev = ds(r, "ads_device_performance_monthly");
+    check("G-c3: apparaten-dataset failed", dev?.success === false && String(dev?.error).includes("getDevicePerformanceByMonth"), JSON.stringify(dev));
+    check("G-c3: geen halve apparaattabel (ook de accountrij niet)", (sb.tables.ads_device_performance_monthly ?? []).length === 0, String((sb.tables.ads_device_performance_monthly ?? []).length));
+    check("G-c3: run partial", r.status === "partial", r.status);
+    check("G-c3: de oorspronkelijke melding staat in de foutregel", String(dev?.error).includes("500"), String(dev?.error));
+  });
+
+  // ── G-c4: afgekapte stroom op accountmaanden (geen catch) ───────────────────
+  await scenario("G-c4", [tokenGoed, stroom("accountmaanden afgekapt", isAccountMaanden, { tekst: '[{"results":[{"segments":{"mon' }), standaardLeeg], async () => {
+    const sb = nieuweSb();
+    zaai(sb, "k1");
+    const voor = foto(sb, "ads_account_monthly_legacy");
+    const r = await draai(sb, "k1", "111", "rt-g-c4");
+    check("G-c4: failed via het vroege pad", r.status === "failed" && String(r.errorSummary).startsWith("API fetch failed:"), `${r.status} ${r.errorSummary}`);
+    check("G-c4: niets geschreven", foto(sb, "ads_account_monthly_legacy") === voor);
+    check("G-c4: statusrij failed/stale", status(sb, "k1")[0]?.last_sync_status === "failed", JSON.stringify(status(sb, "k1")));
+  });
+
+  // ── G-c5: stroom die halverwege breekt (200 met een error-batch) ───────────
+  const halveStroom: NepAntwoord = { json: [{ results: [maandRij("2025-10-01")] }, { error: { code: 503, status: "UNAVAILABLE", message: "The service is currently unavailable." } }] };
+  await scenario("G-c5 accountmaanden", [tokenGoed, stroom("accountmaanden half", isAccountMaanden, halveStroom), standaardLeeg], async () => {
+    const sb = nieuweSb();
+    zaai(sb, "k1");
+    const voor = foto(sb, "ads_account_monthly_legacy");
+    const r = await draai(sb, "k1", "111", "rt-g-c5a");
+    check("G-c5: een halve stroom op accountmaanden is een mislukte run, geen volledige", r.status === "failed" && String(r.errorSummary).includes("stream"), `${r.status} ${r.errorSummary}`);
+    check("G-c5: niets geschreven", foto(sb, "ads_account_monthly_legacy") === voor);
+    check("G-c5: laatste geslaagde sync oud", status(sb, "k1")[0]?.last_successful_sync_at === OUDE_SYNC);
+  });
+  await scenario("G-c5 zoekwoorden", [tokenGoed, stroom("zoekwoorden half", isZoekwoorden, { json: [{ results: [] }, { error: { code: 500, status: "INTERNAL", message: "Internal error encountered." } }] }), stroom("accountmaanden", isAccountMaanden, tweeMaanden), standaardLeeg], async () => {
+    const sb = nieuweSb();
+    zaai(sb, "k1");
+    const r = await draai(sb, "k1", "111", "rt-g-c5b");
+    const kw = ds(r, "ads_keyword_performance_monthly");
+    check("G-c5: zoekwoorden met een error-batch: dataset failed, run partial", kw?.success === false && r.status === "partial", `${JSON.stringify(kw)} ${r.status}`);
+  });
+  await scenario("G-c5 401 in de stroom", [tokenGoed, stroom("accountmaanden 401 in stroom", isAccountMaanden, { json: [{ error: { code: 401, status: "UNAUTHENTICATED", message: "Request had invalid authentication credentials." } }] }), standaardLeeg], async () => {
+    const sb = nieuweSb();
+    zaai(sb, "k1");
+    const r = await draai(sb, "k1", "111", "rt-g-c5c");
+    check("G-c5: een 401 midden in de stroom is een toegangsfout", r.status === "failed" && r.toegangsfout === "geweigerd", `${r.status} ${r.toegangsfout} ${r.errorSummary}`);
+  });
+
+  // ── G-b4: 401 UNAUTHENTICATED met CUSTOMER_NOT_FOUND (het customer_id, niet het token) ─
+  const klantNietGevonden = { code: 401, status: "UNAUTHENTICATED", message: "Request had invalid authentication credentials.", details: [{ "@type": "type.googleapis.com/google.ads.googleads.v23.errors.GoogleAdsFailure", errors: [{ errorCode: { authenticationError: "CUSTOMER_NOT_FOUND" }, message: "No customer found for the provided customer id." }] }] };
+  for (const [vorm, antwoord] of [["HTTP 401", { status: 401, json: { error: klantNietGevonden } }], ["401 in de stroom", { json: [{ error: klantNietGevonden }] }]] as const) {
+    await scenario(`G-b4 ${vorm}`, [tokenGoed, stroom("klant niet gevonden", () => true, antwoord as NepAntwoord)], async () => {
+      const sb = nieuweSb();
+      zaai(sb, "k1");
+      const r = await draai(sb, "k1", "111", `rt-g-b4-${vorm.length}`);
+      check(`G-b4 ${vorm}: failed, GEEN toegangsfout (opnieuw koppelen lost een fout customer_id niet op)`, r.status === "failed" && r.toegangsfout === null && String(r.errorSummary).includes("CUSTOMER_NOT_FOUND"), `${r.status} ${r.toegangsfout} ${r.errorSummary}`);
+      const st = status(sb, "k1")[0];
+      check(`G-b4 ${vorm}: statusrij failed/stale, niet toegang_verlopen`, st?.last_sync_status === "failed" && st?.freshness_status === "stale", JSON.stringify(st));
+    });
+  }
+
+  // ── G-c6: geo per maand 500 ─────────────────────────────────────────────────
+  await scenario("G-c6", [tokenGoed, stroom("geo maand 500", isGeoMaand, { status: 500, json: { error: { code: 500, status: "INTERNAL", message: "Internal error encountered." } } }), stroom("accountmaanden", isAccountMaanden, tweeMaanden), standaardLeeg], async () => {
+    const sb = nieuweSb();
+    zaai(sb, "k1");
+    const r = await draai(sb, "k1", "111", "rt-g-c6");
+    const geo = ds(r, "ads_geo_performance_monthly");
+    check("G-c6: geo-dataset failed (niet 'geslaagd, 0 rijen')", geo?.success === false, JSON.stringify(geo));
+    check("G-c6: de landtabellen die uit geo komen ook", ds(r, "ads_country_monthly")?.success === false, JSON.stringify(ds(r, "ads_country_monthly")));
+    check("G-c6: run partial, laatste geslaagde sync oud", r.status === "partial" && status(sb, "k1")[0]?.last_successful_sync_at === OUDE_SYNC, r.status);
+  });
+
+  // ── G-d: het dagpad (google_dag_stand aanwezig) ─────────────────────────────
+  const DAGTABELLEN = ["ads_account_daily", "ads_country_daily", "ads_region_daily", "ads_campaign_daily", "google_ads_checkout_funnel_daily"];
+  function zaaiDagstand(sb: FakeSupabase): void {
+    sb.seed("google_dag_stand", DAGTABELLEN.map((tabel) => ({ client_id: "k1", tabel, vanaf: "2026-01-01", tot: "2026-11-30", conversie_selectie: "" })));
+    const dagen: string[] = [];
+    for (let d = 7; d <= 30; d++) dagen.push(`2026-11-${String(d).padStart(2, "0")}`);
+    sb.seed("ads_account_daily", dagen.map((date) => ({ client_id: "k1", date, cost: 5 })));
+  }
+  const totVan = (sb: FakeSupabase, tabel: string) => (sb.tables.google_dag_stand ?? []).find((r) => r.tabel === tabel)?.tot;
+  await scenario("G-d1", [tokenGoed, stroom("accountmaanden", isAccountMaanden, tweeMaanden), standaardLeeg], async () => {
+    const sb = nieuweSb({ dagpad: true });
+    zaai(sb, "k1");
+    zaaiDagstand(sb);
+    const voor = foto(sb, "ads_account_daily");
+    const r = await draai(sb, "k1", "111", "rt-g-d1");
+    const dag = ds(r, "ads_account_daily");
+    check("G-d1: leeg dagantwoord voor dagen met accountrijen: failed met leeg antwoord", dag?.success === false && String(dag?.error).includes("leeg antwoord"), JSON.stringify(dag));
+    check("G-d1: de dagstand van ads_account_daily schuift niet op", totVan(sb, "ads_account_daily") === "2026-11-30", String(totVan(sb, "ads_account_daily")));
+    check("G-d1: de accountdagen ongewijzigd", foto(sb, "ads_account_daily") === voor);
+    check("G-d1: tabellen die legitiem leeg mogen zijn, schuiven wel op", totVan(sb, "ads_country_daily") === "2026-12-06", String(totVan(sb, "ads_country_daily")));
+    check("G-d1: run partial", r.status === "partial", r.status);
+  });
+  await scenario("G-d2", [
+    tokenGoed,
+    stroom("dag december 401", (q) => isAccountDagen(q) && q.includes("'2026-12-01'"), { status: 401, json: { error: { code: 401, status: "UNAUTHENTICATED", message: "Request had invalid authentication credentials." } } }),
+    stroom("dag november", (q) => isAccountDagen(q), { json: [{ results: [dagRij("2026-11-29"), dagRij("2026-11-30")] }] }),
+    stroom("accountmaanden", isAccountMaanden, tweeMaanden),
+    standaardLeeg,
+  ], async () => {
+    const sb = nieuweSb({ dagpad: true });
+    zaai(sb, "k1");
+    zaaiDagstand(sb);
+    const r = await draai(sb, "k1", "111", "rt-g-d2");
+    const dag = ds(r, "ads_account_daily");
+    check("G-d2: 401 in het decemberstuk: dagtabel failed", dag?.success === false && String(dag?.error).includes("getAccountMetricsByDay"), JSON.stringify(dag));
+    check("G-d2: de stand blijft op het laatste geslaagde stuk (november)", totVan(sb, "ads_account_daily") === "2026-11-30", String(totVan(sb, "ads_account_daily")));
+    check("G-d2: run partial (de maandsync slaagde)", r.status === "partial", r.status);
+  });
+
+  await nep.wachtTotStil();
+  check("G-net: over alle scenario's geen verzoek zonder regel", alleOnbekend.length === 0, alleOnbekend.map((v) => v.url).join(", "));
+
+  const { passed, failed } = uitslag();
+  console.log(`\n${passed} geslaagd, ${failed} gefaald`);
+  process.exit(failed > 0 ? 1 : 0);
+}
+
+main().catch((e) => { console.error(e); process.exit(1); });

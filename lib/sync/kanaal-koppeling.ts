@@ -18,6 +18,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { eis, DataLaagFout } from "@/lib/analysis/db-veilig";
 import { klantVanId } from "@/lib/tenancy/klanten";
+import { isKapotteKoppeling } from "@/lib/tenancy/kanaal-credentials";
 import { leesKoppelingen, type Provider, type KoppelingStatus } from "@/lib/tenancy/koppelingen";
 import { dagstandVoorKlant, DAGKANAAL_LABEL, type Dagstand } from "./datastand";
 import { KANAAL_TABELLEN, type SyncKanaal } from "./kanaal-runs";
@@ -133,6 +134,9 @@ export interface KanaalKoppelingStand {
   label: string;
   /** Er is een rij en die staat niet op disabled. */
   gekoppeld: boolean;
+  /** De koppeling staat op "expired": de toegang is verlopen of ingetrokken, een sync haalt niets
+   *  meer op tot iemand opnieuw koppelt (kettingtest, december 2026). */
+  opnieuwKoppelen: boolean;
   accountId: string | null;
   customerId: string | null;
   status: string | null;
@@ -163,6 +167,7 @@ export async function leesKanaalKoppelingen(supabase: SupabaseClient, clientId: 
       kanaal,
       label: KANAAL_LABEL[kanaal],
       gekoppeld: rij !== null && status !== "disabled",
+      opnieuwKoppelen: status === "expired",
       accountId: rij ? tekst(rij[ACCOUNT_KOLOM[kanaal]]) : null,
       customerId: rij ? tekst(rij.customer_id) : null,
       status,
@@ -206,7 +211,9 @@ export async function bureauKoppelingStand(
   for (const kanaal of KOPPEL_KANALEN) {
     const k = koppelingen.find((x) => x.provider === KANAAL_PROVIDER[kanaal]) ?? null;
     const bureauOk = !!k && k.status === "actief" && k.heeftToken;
-    const omgevingOk = omgevingHeeftCredentials(kanaal);
+    // Spiegel van kanaal-credentials.ts (R18): een kapotte bureaukoppeling valt niet terug op de
+    // omgeving, dus is het kanaal dan niet bruikbaar en vraagt het scherm "opnieuw koppelen".
+    const omgevingOk = !isKapotteKoppeling(k?.status) && omgevingHeeftCredentials(kanaal);
     perKanaal[kanaal] = {
       status: k?.status ?? null,
       heeftToken: k?.heeftToken ?? false,

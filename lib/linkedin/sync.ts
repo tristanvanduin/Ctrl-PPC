@@ -20,7 +20,8 @@ import { buildAnalyticsQuery, splitFieldSets } from "./restli";
 import { trailingWindow, backfillWindow, monthlyChunks } from "./sync-windows";
 import { logger } from "@/lib/logger";
 import { schrijftabel } from "@/lib/data-access/feitentabellen";
-import { recordFetchFailure, withFetchFailures, hasFetchFailure } from "@/lib/api/fetch-failures";
+import { recordFetchFailure, withFetchFailures, hasFetchFailure, currentFetchFailures } from "@/lib/api/fetch-failures";
+import { leegTerwijlDataBestond } from "@/lib/sync/leeg-antwoord";
 
 // Pin een recente ondersteunde versie; verifieer in de docs bij een upgrade (versies
 // verouderen na circa een jaar). Geen verspreide literals: alles via deze constante.
@@ -126,7 +127,11 @@ async function fetchAnalytics(
     const query = buildAnalyticsQuery({
       pivot: opts.pivot,
       dateRange: { start: isoToDatePart(opts.since), end: isoToDatePart(opts.until) },
-      fields: fieldSet,
+      // dateRange en pivotValues uitdrukkelijk mee, in elke set: adAnalytics geeft alleen de
+      // gevraagde velden terug, en zonder die twee had elke rij datum null en entiteit null (de
+      // dedupe liet er dan één over) en kon mergeFieldSets de sets niet op dag en entiteit
+      // samenvoegen. Gevonden met de kettingtest (december 2026, L-velden).
+      fields: [...fieldSet, "dateRange", "pivotValues"],
       campaigns: opts.entities,
     });
     const page = await fetchAnalyticsPage(ctx, query, callCounter, source);
@@ -164,12 +169,26 @@ export async function syncLinkedinLevel(
   until: string,
   callCounter: { calls: number } = { calls: 0 }
 ): Promise<LinkedInSyncOutcome> {
+  // Geen entiteiten (een account zonder campagnes, of een mislukte entiteitenlijst die de kanaalrun
+  // al als fout boekt): niets op te vragen. Voorheen ging de vraag toch uit, zonder entiteitfilter.
+  if (entities.length === 0) return { rows: 0, success: true };
   const source = `linkedin:${level}`;
   const elements = await fetchAnalytics(ctx, { pivot: LEVEL_PIVOT[level], since, until, entities, fields: ANALYTICS_FIELDS }, callCounter, source);
   // De fetch noteert zijn eigen mislukking (fetchAnalyticsPage); hier alleen uitlezen -- zonder
   // deze check leest "elements is leeg" altijd als "niets te syncen", ook als het daarom leeg was.
   if (hasFetchFailure(source)) {
-    return { rows: 0, success: false, error: `ophalen mislukt voor ${level}` };
+    // De oorspronkelijke melding mee (kettingtest): "status 401" is wat de kanaalrun als verlopen
+    // token herkent (lib/sync/toegangsfout.ts); zonder de melding was elke fout gelijk.
+    const meldingen = [...new Set(currentFetchFailures().filter((f) => f.source === source).map((f) => f.message))];
+    return { rows: 0, success: false, error: `ophalen mislukt voor ${level}: ${meldingen.join("; ")}` };
+  }
+  // Leeg maar geldig terwijl er in dit venster al account-dagen staan: niet als geslaagd tellen
+  // (lib/sync/leeg-antwoord.ts). Alleen op accountniveau; ook in de backfill, per maandstuk.
+  if (level === "account" && elements.length === 0) {
+    const leeg = await leegTerwijlDataBestond(ctx.supabase, { tabel: LEVEL_TABLE.account, clientId: ctx.clientId, kolom: "date", vanaf: since, tot: until, bron: "LinkedIn (account)",
+      // Op accountniveau is de enige entiteit het account zelf (entity_urn = pivotValues[0]).
+      account: entities.length === 1 ? { kolom: "entity_urn", waarde: entities[0] } : null });
+    if (leeg) return { rows: 0, success: false, error: leeg };
   }
   const dbRows = elements.map((el) => linkedinDailyToDbRow(mapAnalyticsElement(el), ctx.clientId));
   const deduped = dedupeByKey(dbRows, ["client_id", "date", "entity_urn"]);

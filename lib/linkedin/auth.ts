@@ -53,7 +53,17 @@ export async function refreshAccessToken(
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body,
   });
-  const json = (await res.json()) as RefreshResponse;
+  // Null (= het token is geweigerd, de aanroeper zet de koppeling op expired) ALLEEN als LinkedIn het
+  // verzoek inhoudelijk afwijst: 400/401. Een storing (429, 5xx, een HTML-foutpagina) is geen
+  // verlopen token: dan gooien we, zodat de run als mislukt geboekt wordt zonder de klant te laten
+  // opnieuw koppelen (kettingtest, december 2026, L-b3/L-b4). Voorheen gaf elke !ok null.
+  const tekst = await res.text();
+  let json: RefreshResponse = {};
+  let leesbaar = true;
+  try { json = JSON.parse(tekst) as RefreshResponse; } catch { leesbaar = false; }
+  if ((!res.ok && res.status !== 400 && res.status !== 401) || (res.ok && !leesbaar)) {
+    throw new Error(`LinkedIn-tokenendpoint gaf ${res.status}: ${tekst.slice(0, 200)}`);
+  }
   if (!res.ok || !json.access_token) {
     log.error("Token-refresh faalde:", json.error_description ?? json.error ?? res.status);
     return null;

@@ -7,6 +7,7 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { NIET_GEKOPPELD } from "./cron-koppeling";
+import { TOEGANG_VERLOPEN } from "./toegangsfout";
 
 export type FreshnessStatus = "fresh" | "stale" | "missing" | "partial" | "unknown";
 
@@ -41,7 +42,7 @@ export async function checkDataFreshness(
   // Check client sync status
   const { data: syncStatus } = await supabase
     .from("client_sync_status")
-    .select("last_sync_at, last_sync_status, freshness_status, datasets_available")
+    .select("last_sync_at, last_sync_status, last_successful_sync_at, freshness_status, datasets_available")
     .eq("client_id", clientId)
     .maybeSingle();
 
@@ -111,6 +112,34 @@ export async function checkDataFreshness(
       hasAccountWeekly,
       hasCampaignMonthly,
       message: "Niet gekoppeld: het bureau heeft geen actieve Google Ads-koppeling, dus deze data wordt niet meer bijgewerkt. Koppel Google Ads via Instellingen.",
+      canProceed: true,
+    };
+  }
+
+  // De laatste run mislukte, was onvolledig of liep stuk op de toegang (kettingtest, december 2026,
+  // docs/kettingtest.md). last_sync_at zet ook een mislukte run, dus de 48-uursregel hieronder zei
+  // dan "Data is actueel" terwijl er niets binnenkwam. De data is van de laatste GESLAAGDE sync.
+  const laatsteGeslaagd = syncStatus?.last_successful_sync_at as string | null | undefined;
+  const sindsTekst = laatsteGeslaagd ? `de laatste geslaagde sync ${laatsteGeslaagd.slice(0, 10)}` : "vóór elke geslaagde sync (er is er nog geen)";
+  const dagLaatsteRun = lastSyncAt ? lastSyncAt.slice(0, 10) : "datum onbekend";
+  const runMelding: { status: FreshnessStatus; message: string } | null =
+    syncStatus?.last_sync_status === TOEGANG_VERLOPEN
+      ? { status: "stale", message: `Toegang tot Google Ads is verlopen of ingetrokken; de data is van ${sindsTekst}. Koppel Google Ads opnieuw via Instellingen.` }
+      : syncStatus?.last_sync_status === "failed"
+        ? { status: "stale", message: `De laatste sync (${dagLaatsteRun}) is mislukt; de data is van ${sindsTekst}. Zie de syncstatus voor de reden.` }
+        : syncStatus?.last_sync_status === "partial"
+          ? { status: "partial", message: `De laatste sync (${dagLaatsteRun}) was onvolledig: niet alle onderdelen zijn bijgewerkt; de data is van ${sindsTekst}. De analyse kan op deels oudere data draaien.` }
+          : null;
+  if (runMelding) {
+    return {
+      clientId,
+      freshnessStatus: runMelding.status,
+      lastSyncAt,
+      hoursSinceSync,
+      hasAccountMonthly,
+      hasAccountWeekly,
+      hasCampaignMonthly,
+      message: runMelding.message,
       canProceed: true,
     };
   }

@@ -1,0 +1,33 @@
+// De handmatige Google-sync: welke HTTP-status de route geeft en wat de knop ervan maakt. Puur.
+//
+// WAAROM (kettingtest, december 2026, docs/kettingtest.md). POST /api/sync gaf ALTIJD 200 met het
+// SyncResult, ook bij status "failed", en de knop keek alleen naar res.ok: een sync die op een
+// verlopen token stukliep, werd groen "Gesynchroniseerd". Een onvolledige sync ook.
+//   - failed  -> 502 met `error`, de knop rood met de reden;
+//   - partial, of een mislukte dataset -> 200, de knop amber "Deels gesynchroniseerd";
+//   - anders  -> 200, groen zoals voorheen.
+
+export function syncAntwoordStatus(r: { status: string }): 200 | 502 {
+  return r.status === "failed" ? 502 : 200;
+}
+
+export interface SyncKnopUitkomst {
+  soort: "gelukt" | "deels" | "mislukt";
+  tekst: string;
+}
+
+export function syncKnopUitkomst(httpOk: boolean, body: unknown): SyncKnopUitkomst {
+  const b = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
+  const tekst = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v : null);
+  if (!httpOk) return { soort: "mislukt", tekst: tekst(b.error) ?? "Sync mislukt" };
+  if (b.status === "failed") return { soort: "mislukt", tekst: tekst(b.errorSummary) ?? "Sync mislukt" };
+  const getal = (...v: unknown[]): number => {
+    for (const x of v) if (typeof x === "number" && Number.isFinite(x)) return x;
+    return 0;
+  };
+  const succeeded = getal(b.datasetsSucceeded, b.datasets_succeeded);
+  const failed = getal(b.datasetsFailed, b.datasets_failed);
+  const rows = getal(b.totalRowsWritten, b.total_rows_written);
+  const regel = `${succeeded} datasets, ${rows.toLocaleString("nl-NL")} rijen${failed > 0 ? `, ${failed} mislukt` : ""}`;
+  return { soort: failed > 0 || b.status === "partial" ? "deels" : "gelukt", tekst: regel };
+}

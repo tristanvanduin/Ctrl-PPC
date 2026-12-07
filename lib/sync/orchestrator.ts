@@ -68,7 +68,9 @@ import { logger } from "@/lib/logger";
 import { dashboardConversionActionIds } from "@/lib/analysis/channel-conversion-config";
 import { schrijftabel } from "@/lib/data-access/feitentabellen";
 import { projecteerNaarFactCore } from "./projectie";
-import { withFetchFailures, hasFetchFailure } from "../api/fetch-failures";
+import { withFetchFailures, hasFetchFailure, currentFetchFailures } from "../api/fetch-failures";
+import { toegangsfout as toegangsfoutVan, eersteToegangsfout, TOEGANG_VERLOPEN, type Toegangsfout } from "./toegangsfout";
+import { leegTerwijlDataBestond } from "./leeg-antwoord";
 import { maandagVanWeek } from "../api/google-weekvensters";
 import { buildRegionRows, overslaanSamenvatting } from "@/lib/geo/region-rows";
 import {
@@ -102,6 +104,10 @@ export interface SyncResult {
   dateRangeStart: string;
   dateRangeEnd: string;
   errorSummary: string | null;
+  /** Mislukt omdat de TOEGANG weg is (lib/sync/toegangsfout.ts): de route en de cron markeren
+   *  daarop de bureaukoppeling (verwerkGoogleToegang); client_sync_status staat dan op
+   *  toegang_verlopen. Null bij elke andere uitkomst. */
+  toegangsfout: Toegangsfout | null;
 }
 
 export interface SyncOptions {
@@ -489,21 +495,51 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
     ]);
   } catch (err) {
     const errMsg = err instanceof Error ? err.message : String(err);
+    // Kettingtest (december 2026, docs/kettingtest.md): dit pad werkte client_sync_status niet
+    // bij. Een verlopen token liet de statusrij dus op "success"/"fresh" staan en de badge groen.
+    // Nu zegt de statusrij failed, of toegang_verlopen als de toegang weg is; de laatste GESLAAGDE
+    // sync blijft staan (niet meegestuurd).
+    const toegang = toegangsfoutVan(errMsg);
+    const samenvatting = toegang ? `Toegang verlopen of ingetrokken (opnieuw koppelen): ${errMsg}` : `API fetch failed: ${errMsg}`;
+    const finishedAt = new Date().toISOString();
     if (runId) {
       await supabase.from("sync_runs").update({
         status: "failed",
-        finished_at: new Date().toISOString(),
-        error_summary: `API fetch failed: ${errMsg}`,
+        finished_at: finishedAt,
+        error_summary: samenvatting,
       }).eq("id", runId);
     }
+    const { error: statusFout } = await supabase.from("client_sync_status").upsert({
+      client_id: clientId,
+      last_sync_at: finishedAt,
+      last_sync_status: toegang ? TOEGANG_VERLOPEN : "failed",
+      last_sync_run_id: runId,
+      freshness_status: toegang ? TOEGANG_VERLOPEN : "stale",
+      updated_at: finishedAt,
+    }, { onConflict: "client_id" });
+    if (statusFout) logger.error(`[sync] client_sync_status na een mislukte ophaal niet bij te werken voor ${clientId}: ${statusFout.message}`);
     return {
       runId, clientId, status: "failed",
-      startedAt: now, finishedAt: new Date().toISOString(),
+      startedAt: now, finishedAt,
       datasetsAttempted: 18, datasetsSucceeded: 0, datasetsFailed: 18,
       totalRowsWritten: 0, datasetResults: [],
       dateRangeStart: startDate, dateRangeEnd: endDate,
-      errorSummary: `API fetch failed: ${errMsg}`,
+      errorSummary: samenvatting,
+      toegangsfout: toegang,
     };
+  }
+
+  // Een leeg maar geldig antwoord voor de accountmaanden, terwijl er in dit venster al maanden
+  // staan (lib/sync/leeg-antwoord.ts): niet schrijven en niet als geslaagd tellen. Anders schuift
+  // last_successful_sync_at op en telt de datastand de lopende maand als gemeten t/m gisteren.
+  const voorafFout: Record<string, string> = {};
+  if (monthlyRaw.length === 0) {
+    const leeg = await leegTerwijlDataBestond(supabase, {
+      tabel: schrijftabel("ads_account_monthly"), clientId, kolom: "month", vanaf: startDate, tot: endDate, bron: "Google Ads (accountmaanden)",
+      // Geen account-kolom op ads_account_monthly: telt de klant (docs/kettingtest.md, O12).
+      account: null,
+    });
+    if (leeg) voorafFout.ads_account_monthly = leeg;
   }
 
   const merchantSync = await syncMerchantProductSnapshots({
@@ -523,10 +559,19 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
   ): Promise<DatasetResult> {
     // Faalde de ophaal? Dan is er niets om weg te schrijven en is "geslaagd met nul rijen" een
     // leugen. Niet schrijven, wél als mislukt registreren.
+    const vooraf = voorafFout[name];
+    if (vooraf) {
+      const result = { name, rows: 0, success: false, error: vooraf };
+      datasetResults.push(result);
+      return result;
+    }
     const bronnen = FETCH_SOURCE_BY_DATASET[name] ?? [];
     const gefaald = bronnen.filter((b) => hasFetchFailure(b));
     if (gefaald.length > 0) {
-      const result = { name, rows: 0, success: false, error: `ophalen mislukt: ${gefaald.join(", ")}` };
+      // De oorspronkelijke melding mee (kettingtest): zonder die kon het eindpad een 401 niet als
+      // toegangsfout herkennen, en zag niemand in de run waarom een dataset faalde.
+      const meldingen = [...new Set(currentFetchFailures().filter((f) => gefaald.includes(f.source)).map((f) => f.message.slice(0, 300)))];
+      const result = { name, rows: 0, success: false, error: `ophalen mislukt: ${gefaald.join(", ")}${meldingen.length > 0 ? ` (${meldingen.join("; ")})` : ""}` };
       datasetResults.push(result);
       return result;
     }
@@ -995,7 +1040,15 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
     const uitkomsten = await syncGoogleDagen({
       haal: async (tabel, stuk) => {
         const rijen = await haal(tabel, stuk);
-        return { rijen, fout: hasFetchFailure(BRON[tabel]) ? BRON[tabel] : null };
+        if (hasFetchFailure(BRON[tabel])) return { rijen, fout: BRON[tabel] };
+        // Leeg terwijl er in dit stuk al accountdagen staan (kettingtest, G-d1): niet als gevuld
+        // tellen, anders schuift de dagstand op over dagen die nooit binnenkwamen. Alleen op
+        // accountniveau; landen, regio's en de trechter mogen legitiem leeg zijn.
+        if (tabel === "ads_account_daily" && rijen.length === 0) {
+          const leeg = await leegTerwijlDataBestond(supabase, { tabel, clientId, kolom: "date", vanaf: stuk.since, tot: stuk.until, bron: "Google Ads (accountdagen)", account: null });
+          if (leeg) return { rijen, fout: leeg };
+        }
+        return { rijen, fout: null };
       },
       schrijf: (tabel, rijen) => upsertBatch(supabase, tabel, rijen, DAG_SLEUTELS[tabel]),
       bewaarStand: async (tabel, st) => {
@@ -1025,6 +1078,9 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
 
   const finishedAt = new Date().toISOString();
   const errors = datasetResults.filter((d) => d.error).map((d) => `${d.name}: ${d.error}`);
+  // Alles mislukt op een toegangsfout (bv. een 401 op elke getter met een catch): dan is het geen
+  // gewone mislukking maar "opnieuw koppelen". Alleen bij failed: een partial run had toegang.
+  const toegang = status === "failed" ? eersteToegangsfout(errors) : null;
 
   // ── Update sync run ──
 
@@ -1043,11 +1099,11 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
 
   // ── Update client sync status ──
 
-  const freshnessStatus = status === "success" ? "fresh" : status === "partial" ? "partial" : "stale";
+  const freshnessStatus = toegang ? TOEGANG_VERLOPEN : status === "success" ? "fresh" : status === "partial" ? "partial" : "stale";
   await supabase.from("client_sync_status").upsert({
     client_id: clientId,
     last_sync_at: finishedAt,
-    last_sync_status: status,
+    last_sync_status: toegang ? TOEGANG_VERLOPEN : status,
     last_sync_run_id: runId,
     last_successful_sync_at: status === "success" ? finishedAt : undefined,
     datasets_available: succeeded,
@@ -1085,5 +1141,6 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
     dateRangeStart: startDate,
     dateRangeEnd: endDate,
     errorSummary: errors.length > 0 ? errors.join("; ") : null,
+    toegangsfout: toegang,
   };
 }

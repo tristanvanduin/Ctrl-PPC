@@ -10,11 +10,10 @@
 // geresolved en als accessToken doorgegeven.
 
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { logger } from "@/lib/logger";
 import { LINKEDIN_API_VERSION } from "./sync";
+import { recordFetchFailure } from "@/lib/api/fetch-failures";
 
 const REST_BASE = "https://api.linkedin.com/rest";
-const log = logger.child("linkedin-entities");
 
 export interface TargetingSummary {
   locations: string[];
@@ -140,33 +139,41 @@ interface FetchContext {
   accessToken: string;
 }
 
-async function getJson(ctx: FetchContext, path: string): Promise<Record<string, unknown>[]> {
-  const res = await fetch(`${REST_BASE}/${path}`, {
-    headers: {
-      Authorization: `Bearer ${ctx.accessToken}`,
-      "LinkedIn-Version": LINKEDIN_API_VERSION,
-      "X-Restli-Protocol-Version": "2.0.0",
-    },
-  });
-  if (!res.ok) {
-    log.error("Entiteit-fetch faalde:", path, res.status);
+// Een mislukte lijst is NIET "geen entiteiten" (kettingtest, december 2026, L-c1): de fout gaat naar
+// de foutverzamelaar, en de kanaalrun (lib/sync/kanaal-runs.ts) zet hem in `failed`. Voorheen
+// alleen een logregel en [], en las een mislukte campagnelijst als een account zonder campagnes.
+async function getJson(ctx: FetchContext, path: string, bron: string): Promise<Record<string, unknown>[]> {
+  try {
+    const res = await fetch(`${REST_BASE}/${path}`, {
+      headers: {
+        Authorization: `Bearer ${ctx.accessToken}`,
+        "LinkedIn-Version": LINKEDIN_API_VERSION,
+        "X-Restli-Protocol-Version": "2.0.0",
+      },
+    });
+    if (!res.ok) {
+      recordFetchFailure(`linkedin:entiteiten:${bron}`, `${bron} faalde met status ${res.status}`, "linkedin");
+      return [];
+    }
+    const body = (await res.json()) as { elements?: Record<string, unknown>[] };
+    return Array.isArray(body.elements) ? body.elements : [];
+  } catch (e) {
+    recordFetchFailure(`linkedin:entiteiten:${bron}`, `${bron} faalde: ${e instanceof Error ? e.message : String(e)}`, "linkedin");
     return [];
   }
-  const body = (await res.json()) as { elements?: Record<string, unknown>[] };
-  return Array.isArray(body.elements) ? body.elements : [];
 }
 
 // LIVE-ONGETEST. Haalt campaign groups, campagnes en creatives op voor een ad-account. De
 // exacte finder-paden en query-parameters horen per de preflight in Postman geverifieerd te
 // worden voor de app-tier.
 export async function fetchCampaignGroups(ctx: FetchContext, accountUrn: string): Promise<Record<string, unknown>[]> {
-  return getJson(ctx, `adCampaignGroups?q=search&search=(account:(values:List(${encodeURIComponent(accountUrn)})))`);
+  return getJson(ctx, `adCampaignGroups?q=search&search=(account:(values:List(${encodeURIComponent(accountUrn)})))`, "adCampaignGroups");
 }
 export async function fetchCampaigns(ctx: FetchContext, accountUrn: string): Promise<Record<string, unknown>[]> {
-  return getJson(ctx, `adCampaigns?q=search&search=(account:(values:List(${encodeURIComponent(accountUrn)})))`);
+  return getJson(ctx, `adCampaigns?q=search&search=(account:(values:List(${encodeURIComponent(accountUrn)})))`, "adCampaigns");
 }
 export async function fetchCreatives(ctx: FetchContext, campaignUrn: string): Promise<Record<string, unknown>[]> {
-  return getJson(ctx, `creatives?q=criteria&campaign=${encodeURIComponent(campaignUrn)}`);
+  return getJson(ctx, `creatives?q=criteria&campaign=${encodeURIComponent(campaignUrn)}`, "creatives");
 }
 
 // ── Ad-accounts onder het bureautoken (voor de koppelflow per klant) ─────────

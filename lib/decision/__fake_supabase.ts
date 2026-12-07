@@ -90,10 +90,20 @@ class FakeQueryBuilder {
     this.pendingInsert = (Array.isArray(rows) ? rows : [rows]).map((r) => ({ id: crypto.randomUUID(), created_at: "2026-03-01T00:00:00Z", ...r }));
     return this;
   }
-  // Geen echte conflict-resolutie (geen onConflict-matching): voor deze keten volstaat gewoon
-  // toevoegen, want de tests zaaien nooit een botsende rij vooraf.
-  upsert(rows: Row | Row[], _opts?: { onConflict?: string; ignoreDuplicates?: boolean }): this {
-    return this.insert(rows);
+  // Standaard geen echte conflict-resolutie (geen onConflict-matching): voor de meeste ketens
+  // volstaat gewoon toevoegen, want die tests zaaien nooit een botsende rij vooraf.
+  //
+  // Opt-in (`new FakeSupabase({ upsertOpSleutel: true })`, kettingtest december 2026): upsert op de
+  // onConflict-kolommen zoals PostgREST. Zonder dat stapelen statusrijen (client_sync_status) en
+  // lezen de lezers met .limit(1) de oude. Velden met `undefined` vallen weg, zoals in JSON, en
+  // overschrijven dus geen bestaande waarde. Niet standaard: dat zou tientallen bestaande tests raken.
+  private pendingUpsert: { rows: Row[]; sleutels: string[] } | null = null;
+  upsert(rows: Row | Row[], opts?: { onConflict?: string; ignoreDuplicates?: boolean }): this {
+    if (!this.store.upsertOpSleutel || !opts?.onConflict) return this.insert(rows);
+    const lijst = (Array.isArray(rows) ? rows : [rows]).map((r) =>
+      Object.fromEntries(Object.entries(r).filter(([, v]) => v !== undefined)));
+    this.pendingUpsert = { rows: lijst, sleutels: opts.onConflict.split(",").map((k) => k.trim()).filter(Boolean) };
+    return this;
   }
   delete(): this { this.pendingDelete = true; return this; }
 
@@ -106,6 +116,21 @@ class FakeQueryBuilder {
   then<T>(resolve: (value: { data: unknown; error: { message: string } | null; count?: number | null }) => T): Promise<T> {
     const fout = this.store.fouten[this.table];
     if (fout) return Promise.resolve(resolve({ data: null, error: { message: fout } }));
+    if (this.pendingUpsert) {
+      const { rows, sleutels } = this.pendingUpsert;
+      const tabel = (this.store.tables[this.table] ??= []);
+      const geraakt: Row[] = [];
+      for (const rij of rows) {
+        const bestaand = tabel.find((b) => sleutels.every((k) => b[k] === rij[k]));
+        if (bestaand) { Object.assign(bestaand, rij); geraakt.push(bestaand); }
+        else {
+          const nieuw = { id: crypto.randomUUID(), created_at: "2026-03-01T00:00:00Z", ...rij };
+          tabel.push(nieuw);
+          geraakt.push(nieuw);
+        }
+      }
+      return Promise.resolve(resolve({ data: this.wantSingle ? (geraakt[0] ?? null) : geraakt, error: null }));
+    }
     if (this.pendingInsert) {
       this.store.tables[this.table] = [...(this.store.tables[this.table] ?? []), ...this.pendingInsert];
       const inserted = this.pendingInsert;
@@ -146,6 +171,12 @@ class FakeQueryBuilder {
 export class FakeSupabase {
   tables: Record<string, Row[]> = {};
   fouten: Record<string, string> = {};
+  /** Zie upsert(): standaard uit, zodat bestaande tests het oude gedrag houden. */
+  readonly upsertOpSleutel: boolean;
+
+  constructor(opties: { upsertOpSleutel?: boolean } = {}) {
+    this.upsertOpSleutel = opties.upsertOpSleutel ?? false;
+  }
 
   /** Gezaaide rijen krijgen een id als ze er geen hebben: een `.in("id", ...)`-filter op rijen
    *  zonder id zou anders elke rij zonder id matchen (undefined === undefined). */

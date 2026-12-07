@@ -260,6 +260,26 @@ export async function markeerKoppelingFout(
   }
 }
 
+/**
+ * Markeert een koppeling als VERLOPEN: het platform heeft het token bewezen geweigerd
+ * (invalid_grant), zie verwerkGoogleToegang in lib/sync/toegangsfout.ts. Verandert het geheim niet;
+ * opnieuw koppelen via Instellingen zet hem weer op actief. Gooit nooit.
+ */
+export async function markeerKoppelingVerlopen(
+  supabase: SupabaseClient,
+  agencyId: string,
+  provider: Provider,
+  fout: string
+): Promise<void> {
+  try {
+    await supabase.from("agency_connections")
+      .update({ status: "verlopen", last_error: fout.slice(0, 500), updated_at: new Date().toISOString() })
+      .eq("agency_id", agencyId).eq("provider", provider);
+  } catch {
+    // Stil, zoals markeerKoppelingFout: het markeren mag geen tweede fout veroorzaken.
+  }
+}
+
 // ── Verloopbewaking ─────────────────────────────────────────────────────────
 
 /** Vanaf hoeveel dagen vóór het verlopen er gewaarschuwd wordt. */

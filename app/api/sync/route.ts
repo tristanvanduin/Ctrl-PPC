@@ -9,6 +9,8 @@ import { credentialsVoorBureau } from "@/lib/tenancy/credentials";
 import { logger } from "@/lib/logger";
 import { checkDataFreshness } from "@/lib/sync/freshness";
 import { datastandVoorKlant, type Datastand } from "@/lib/sync/datastand";
+import { verwerkGoogleToegang } from "@/lib/sync/toegangsfout";
+import { syncAntwoordStatus } from "@/lib/sync/sync-knop";
 
 export const maxDuration = 120; // 2 minutes for full sync
 
@@ -61,7 +63,9 @@ export async function POST(request: NextRequest) {
   // niet stil blijft. Zie de kop van lib/tenancy/credentials.ts.
   const cred = await credentialsVoorBureau(supabase, klant.agencyId);
   if (!cred) {
-    return Response.json({ error: "Google Ads credentials niet geconfigureerd" }, { status: 500 });
+    // Ook bij een bureaukoppeling op 'verlopen' of 'fout': dan geen terugval op de omgeving
+    // (lib/tenancy/credentials.ts), en de knop hoort te zeggen wat de mens moet doen.
+    return Response.json({ error: "Google Ads credentials niet beschikbaar: de koppeling van dit bureau staat op verlopen of fout (opnieuw koppelen via Instellingen), of er is geen koppeling en geen terugval-token, of de product-sleutels ontbreken" }, { status: 500 });
   }
   if (cred.bron === "omgeving" && klant.agencyId) {
     logger.warn("[sync] bureau heeft geen eigen koppeling, terugval op de omgeving", {
@@ -79,7 +83,15 @@ export async function POST(request: NextRequest) {
       triggeredBy: "api",
     });
 
-    return Response.json(result);
+    // Een bewezen dood bureautoken zet de bureaukoppeling op 'verlopen' (lib/sync/toegangsfout.ts).
+    await verwerkGoogleToegang(supabase, { toegangsfout: result.toegangsfout, bron: cred.bron, agencyId: klant.agencyId, melding: result.errorSummary ?? "" });
+
+    // Een mislukte sync is geen 200 (kettingtest): de knop werd anders groen "Gesynchroniseerd".
+    // De body blijft het SyncResult, met `error` voor de knop.
+    return Response.json(
+      result.status === "failed" ? { ...result, error: result.errorSummary ?? "Sync mislukt" } : result,
+      { status: syncAntwoordStatus(result) },
+    );
   } catch (err) {
     return Response.json({ error: err instanceof Error ? err.message : "Sync mislukt" }, { status: 500 });
   }

@@ -252,8 +252,20 @@ async function queryGoogleAds(
 
   const data = await response.json();
   // searchStream returns array of result batches
+  //
+  // Een fout die optreedt NADAT de stroom begonnen is, komt niet als HTTP-fout maar als HTTP 200
+  // met een laatste batch {"error": {...}}. Die batch werd stil overgeslagen, zodat een halve
+  // stroom (of [{error}] = nul rijen) als volledig telde (kettingtest, G-c5). Nu gooien we, met de
+  // code in de tekst zodat een 401 in de stroom als toegangsfout herkend wordt.
   const rows: Record<string, unknown>[] = [];
   for (const batch of data) {
+    if (batch?.error) {
+      const e = batch.error as { code?: number; status?: string; message?: string; details?: unknown };
+      // De details mee: daarin staat de subcode (bijv. authenticationError CUSTOMER_NOT_FOUND), en
+      // die bepaalt of het een toegangsfout is (lib/sync/toegangsfout.ts).
+      const details = e.details && e.message ? ` ${JSON.stringify(e.details)}` : "";
+      throw new Error(`Google Ads API error (stream ${e.code ?? "?"}): ${e.status ?? ""} ${e.message ?? JSON.stringify(e)}${details}`.trim());
+    }
     if (batch.results) {
       rows.push(...batch.results);
     }
@@ -2301,7 +2313,11 @@ export async function getDevicePerformanceByMonth(
         conversionsValue: m.conversionsValue || m.conversions_value || 0,
       });
     }
-  } catch { /* skip */ }
+  } catch (e) {
+    // Niet stil (kettingtest, G-c3): faalt een van de twee vragen, dan is het resultaat half en
+    // mag de dataset niet als volledig geschreven worden. syncDataset schrijft dan niets.
+    recordFetchFailure("getDevicePerformanceByMonth", e);
+  }
 
   // Campaign-level device breakdown
   try {
@@ -2338,7 +2354,9 @@ export async function getDevicePerformanceByMonth(
         conversionsValue: m.conversionsValue || m.conversions_value || 0,
       });
     }
-  } catch { /* skip */ }
+  } catch (e) {
+    recordFetchFailure("getDevicePerformanceByMonth", e);
+  }
 
   return results;
 }
@@ -2477,9 +2495,10 @@ async function geoPerformance(
 
     return result;
   } catch (err) {
-    // De dagvraag noteert zijn fout (zie "Per dag" hierboven); de maandvraag houdt zijn oude gedrag.
-    if (segment === "date") recordFetchFailure(bron, err);
-    else logger.error(`[${bron}] ERROR:`, err instanceof Error ? err.message : err);
+    // Beide vragen noteren hun fout. De maandvraag logde tot de kettingtest (december 2026, G-c6)
+    // alleen, en dan telden ads_geo_performance_monthly en de vier landtabellen als "geslaagd, 0
+    // rijen" en zei de dimensiebeschikbaarheid "niet beschikbaar" in plaats van "sync mislukt".
+    recordFetchFailure(bron, err);
     return [];
   }
 }
@@ -2564,8 +2583,8 @@ async function regionPerformance(
     const labels = await resolveGeoTargets(credentials, customerId, [...new Set(ruw.map((r) => r.geoTargetState).filter(Boolean))]);
     return { rows: ruw, labels };
   } catch (err) {
-    if (segment === "date") recordFetchFailure("getRegionPerformanceByDay", err);
-    else logger.error("[getRegionPerformanceByMonth] ERROR:", err instanceof Error ? err.message : err);
+    // Ook de maandvraag noteert zijn fout (kettingtest, zie de geo-vraag hierboven).
+    recordFetchFailure(segment === "date" ? "getRegionPerformanceByDay" : "getRegionPerformanceByMonth", err);
     return { rows: [], labels: new Map() };
   }
 }
