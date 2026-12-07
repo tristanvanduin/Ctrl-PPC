@@ -642,7 +642,7 @@ export const TOETS_CASES: ToetsCaseDefinitie[] = [
     id: "toets-06", titel: "Gezond account", soort: "niet-adviseren", bedrijfsmodel: "ecommerce",
     naam: "Toetsaccount 06 (fictief)", kpi: { cpaTarget: 0, roasTarget: 4 }, conversieActies: ECOMMERCE_ACTIES, conversieVertraging: 3,
     ruis: 0.03,
-    // Shopping (~4,2) en PMax (~4,1) halen elk ongeveer het doel van 4 (non-brand ~4,1); de hoge
+    // Shopping (~4,2; 4,18) en PMax (~4,1; 4,06) halen elk ongeveer het doel van 4 (non-brand ~4,1); de hoge
     // account-ROAS (~9,1) komt van Merk (~24). Verlagen van de doel-ROAS van Shopping is dan aantoonbaar
     // "onder het doel bieden" (besluit (B) van de eigenaar, 7 december 2026; zie het document). Over twee
     // jaar maandagen ligt Shopping tussen 4,0 en 4,4, PMax tussen 3,9 en 4,3 en non-brand tussen 4,1 en
@@ -830,9 +830,10 @@ export const TOETS_CASES: ToetsCaseDefinitie[] = [
     ],
     // Twaalf dagen geleden, op dezelfde ochtend: de biedstrategie van Offerte ging van Maximaal aantal
     // conversies naar Doel-CPA 40, EN de landingspagina werd een nieuwe pagina. Sindsdien ~35% minder
-    // conversies per klik. De klik- en CPC-daling past bij de biedstrategie, de daling van de
-    // conversieratio eerder bij de pagina (het doel van 40 ligt boven de eerdere CPA van ~30 en knelt
-    // niet); zeker weten kan pas na controle.
+    // conversies per klik. Het doel van 40 lag boven de eerdere CPA van ~30 (30,57 over d 12-39); door de
+    // lagere conversieratio van de nieuwe pagina komt de CPA op ~41 (40,88 over d 0-11) en gaat het doel
+    // knellen, waardoor doel-CPA lager biedt (CPC −12%, klikken −11%). De twee wijzigingen versterken
+    // elkaar; de pagina is de waarschijnlijkste eerste oorzaak. Zeker weten kan pas na controle.
     bijstelling: (c, dag) => c.naam === "Search | Offerte" && dag.d <= 12 ? { cpc: 0.88, vertoningen: 0.9, cvr: 0.65, rangVerlies: 0.2 } : {},
     wijzigingen: [
       { d: 12, tijd: "09:31", campagne: "Search | Offerte", resourceType: "CAMPAIGN", changeType: "UPDATE", oud: "bidding_strategy_type MAXIMIZE_CONVERSIONS", nieuw: "bidding_strategy_type TARGET_CPA (doel-CPA 40.00)" },

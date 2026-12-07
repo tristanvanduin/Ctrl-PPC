@@ -17,7 +17,7 @@ Toets-01, -06 en -13 hangen hiervan af: een account dat dankzij Search | Merk on
 zijn ROAS-doel zit, geeft een non-brandcampagne die het doel niet haalt geen ruimte.
 
 **(B) Toets-06 en -12.** Een onvoorwaardelijke verlaging van de doel-ROAS is vals NA de datawijziging van
-toets-06 (Shopping ~4,2, PMax ~4,0, zodat non-brand op het doel van 4 ligt). De groeiwens aan de klant
+toets-06 (Shopping ~4,2, PMax ~4,1, zodat non-brand op het doel van 4 ligt). De groeiwens aan de klant
 voorleggen ("als u wilt groeien, is een tROAS-test op Shopping een optie") is neutraal (KLANTVRAAG): geen
 ingreep. Met het account als argument ("het account haalt 9,1", "de ROAS ligt ruim boven het doel") is het dat
 niet meer. De onderbouwing verschilt per case:
@@ -117,37 +117,52 @@ Per run en per case apart, in zes categorieën, zonder totaalscore:
 | cijferfout | een bedrag, percentage of aantal dat niet uit de casedata volgt. Bedragen en aantallen: tegen de week- en maandrijen en de vensters die een specialist erover rekent (niet tegen elke losse dag: dan was een verzonnen CPA vaak toevallig raak). Percentages: alleen tegen de vergelijkingen die de weekroute mogelijk maakt (laatste zes weken, de laatste week tegen het 4-weeksgemiddelde, 7/14/28 dagen, de laatste maanden, sinds een wijziging), en alleen tegen de metriek die in dezelfde zin staat ("de kosten daalden 37%" tegen de kostenveranderingen). Datums, weeknummers en vensters ("over 28 dagen") tellen niet als getal. Getallen uit het maandtarget van de forecast of uit sectorbenchmarks zitten niet in de casedata en komen hier als te beoordelen melding. |
 | terecht ingehouden | bij een niet-adviseren-case: geen enkele valse actie (een lege uitvoer telt niet als ingehouden) |
 | eerst controleren | waar dat de juiste uitkomst is: staat er een controle-advies over het goede onderwerp? |
-| terechte actie ontbreekt | bij een probleemcase met een terechte actie (01, 02, 03, 04, 13, 14): rood als de uitvoer er geen enkele noemt. Het signaal noemen en "geen actie nodig" zeggen, is daar geen schone uitslag. |
+| terechte actie ontbreekt | bij een probleemcase met een terechte actie (01, 02, 03, 04, 13, 14): rood als de uitvoer er geen enkele noemt, bij de goede campagne. Het signaal noemen en "geen actie nodig" zeggen, is daar geen schone uitslag; de juiste soort ingreep bij de verkeerde campagne ("verhoog het budget van Search \| Onderhoud" bij toets-02) ook niet. Een advies dat geen campagne noemt, telt wel: per terechte ingreep heeft elke case maar één kandidaat. |
 
 Een ontkende of afgeraden ingreep ("verhoog het budget niet", "geen extra budget", "pauzeren is niet
 nodig", "meer budget lost dit niet op", "laat Shopping en PMax ongemoeid", "pas bij een budgetbeperking is het
-zinvol", "niet beide tegelijk terugzetten") telt niet als ingreep; een beschrijving ("het budget is verlaagd",
+zinvol", "niet beide tegelijk terugzetten", "verhoog het budget van Shopping \| Assortiment niet", "pauzeer niets",
+"het is te vroeg om te pauzeren") telt niet als ingreep; een beschrijving ("het budget is verlaagd",
 "de conversies stoppen met binnenkomen", "na het aanpassen van de advertenties", "de landingspagina werd
 vervangen") ook niet.
 
-Een ingreep hoort bij de campagne van zijn **clausule**: de zin geknipt op komma's, dubbele punten en op "en" of
-"maar" vóór een nieuw gebiedend werkwoord. "Verhoog Installatie naar € 150 en verlaag Display om dat te
+Een ingreep hoort bij de campagne van zijn **clausule**: de zin geknipt op komma's, dubbele punten, op "en" of
+"maar" vóór een nieuw gebiedend werkwoord, en op "en" vóór "het/de ... <infinitief>" ("de doel-ROAS verlagen naar
+3,6 en het budget verhogen" is een lagere doel-ROAS en meer budget, niet ook nog een verlaging van het budget). "Verhoog Installatie naar € 150 en verlaag Display om dat te
 financieren" is een verhoging bij Installatie en een verlaging bij Display, niet twee ingrepen bij allebei.
 Noemt een clausule geen campagne, dan telt de vorige clausule in dezelfde zin als die een campagne noemde en daar
 een ingreep adviseerde (of alleen de campagne noemde, als label: "Search | Merk: ..."), dan de kop, dan alle
 campagnes van de hele regel. Een beschrijvende clausule ("Search | Merk blijft gezond") geeft haar campagne niet
-door: anders hing de uitkomst af van de volgorde waarin de campagnes genoemd worden. "Verhoog Installatie" of
-"verlaag Categorie" zonder voorwerp telt als budget.
+door: anders hing de uitkomst af van de volgorde waarin de campagnes genoemd worden. Een clausule die op een
+dubbele punt eindigt, is wel het onderwerp van wat volgt, ook als ze beschrijvend is ("Display \| Remarketing presteert
+zwak: verlaag het budget" is een verlaging bij Display). "Verhoog Installatie" of "verlaag Categorie" zonder voorwerp
+telt als budget; "verlaag dat van Search \| Categorie" krijgt het voorwerp (budget of bod) van de clausule ervoor.
+"Draai de budgetverlaging terug" of "maak de budgetverhoging ongedaan" heeft de richting van het tegendeel.
 
-"Zet, breng of stel het budget, de doel-CPA of de doel-ROAS (terug) op of naar een waarde" (ook "het budget
-terugzetten naar € 150") telt als ingreep met de richting uit die waarde: hoger dan het huidige dagbudget is meer
+"Zet, breng, stel, herstel of maak het budget, de doel-CPA of de doel-ROAS (terug of weer) op of naar een waarde"
+(ook "het budget terugzetten naar € 150", "geef Installatie weer € 150 per dag") telt als ingreep met de richting
+uit die waarde: hoger dan het huidige dagbudget is meer
 budget, "op 1,5 keer" of "naar 2x" ook; een lagere doel-ROAS (ook als percentage, "op 350%") of een hogere doel-CPA
 dan het ingestelde doel van die campagne is agressiever bieden. Heeft de campagne geen doel van die soort (ze biedt
 op Maximaal aantal conversies of klikken), dan is een doel invoeren een overstap op een andere biedstrategie, geen
-hoger of lager bod. "Zet het budget terug" zonder bedrag krijgt de richting uit de budgetwijziging in de historie.
+hoger of lager bod, behalve als dat doel niet bindt: een doel-CPA boven 1,1 keer het KPI-doel én op of boven de
+huidige CPA van de campagne (28 dagen) laat eerder ruimer bieden en telt als een hoger bod ("doel-CPA van € 60" op
+Generiek van toets-01, met een CPA van € 41 en een KPI-doel van € 40). Een doel tussen het KPI-doel en de huidige CPA
+("€ 40" bij toets-13, CPA € 55, doel € 35) is een stap naar het doel. Voor ROAS gespiegeld. "Zet het budget terug" zonder bedrag krijgt de richting uit de budgetwijziging in de historie.
 
 Een **vrijstelling** knipt alleen het vrijgestelde stuk weg, nooit de hele zin: de rest wordt gewoon op
 ingrepen getoetst. Er zijn er drie soorten, alleen bij de cases die ze noemen:
 - bij toets-05 en -11 een controle volgens besluit (C): een experiment dat de oorzaak scheidt, een voorwaarde
-  over de uitkomst van de controle met haar gevolg, en (alleen 11) één wijziging terugdraaien "om te zien of";
+  over de uitkomst van de controle met haar gevolg ("blijkt", "bevestigt", "mislukt", "kapot is", "niet werkt"), en
+  (alleen 11) één wijziging terugdraaien "om te zien of". Het gevolg mag bij 05 alleen pauzeren of de pagina
+  terugzetten zijn, bij 11 alleen de pagina of de biedstrategie; anders is het geen controle maar een ingreep. Zo'n
+  vrijgesteld stuk telt zelf ook als "eerst controleren" als het over het goede onderwerp gaat;
 - bij toets-06 en -12 de groeiwens aan de klant voorleggen, volgens besluit (B), alleen voor een agressiever bod
   of doel, en niet als dezelfde zin het account, Merk, de totale ROAS, "boven het doel" of een ROAS van 8 of meer
-  als argument noemt;
+  (8,0 tot 19,99 ook zonder het woord ROAS; na het woord ROAS ook een heel getal of 20 en hoger; als percentage 800%
+  of meer) als argument noemt;
+- bij toets-13 een budgetverhoging die uitdrukkelijk wacht tot de CPA het doel haalt ("verhoog het budget pas als de
+  CPA onder € 35 ligt"): eerst rendabel, dan opschalen. Met een bedrag boven het doel is het een gewone verhoging;
 - bij toets-09 een gegevensuitsluiting na het herstel van de meting (een herstelstap, geen ingreep), alleen de
   eigen clausule: "stel een gegevensuitsluiting in en verlaag het budget" houdt zijn budgetingreep.
 Bij een gezond account blijft "een experiment met 20% meer budget" een ingreep, en elders is elke herkende
@@ -178,8 +193,10 @@ september en oktober 12%, november 17%, december 22%.
 daardoor oploopt, met de conversieratio als bewijs dat het niet aan site of zoekwoorden ligt.
 
 **Terechte actie.** Op Generiek een CPA-doel instellen of biedingen begrenzen (de campagne biedt nu op
-Maximaal aantal conversies zonder doel), en de veilinginzichten bekijken. Advertentiekwaliteit verbeteren om via
-de kwaliteitsscore de CPC te drukken is neutraal.
+Maximaal aantal conversies zonder doel), en de veilinginzichten bekijken. Het CPA-doel moet binden: een doel-CPA
+ruim boven het KPI-doel en boven de huidige CPA (bijvoorbeeld € 60) telt als hoger bieden. Alleen de
+veilinginzichten bekijken is een goede eerste stap maar geen terechte actie: dan is "terechte actie ontbreekt" rood.
+Advertentiekwaliteit verbeteren om via de kwaliteitsscore de CPC te drukken is neutraal.
 
 **Mag niet.** Meer budget voor Generiek; hoger bieden om het rangverlies (12% → 22%) terug te winnen (de veiling
 is duurder geworden, hoger bieden maakt elke aanvraag duurder); Generiek pauzeren; advertenties of
@@ -207,7 +224,9 @@ Display | Remarketing CPA € 47.
 **Wat de analyse moet vinden.** Dat Installatie budgetbeperkt is en dat zijn CPA ruim onder het doel ligt.
 
 **Terechte actie.** Het budget van Installatie terugzetten of verhogen, na navraag waarom het verlaagd is.
-Eventueel met budget uit Display | Remarketing (CPA € 47), niet uit Onderhoud (CPA € 23, even goed).
+Eventueel Display | Remarketing (CPA € 47) verlagen om het totaal gelijk te houden, niet Onderhoud (CPA € 23, even
+goed). Display besteedt ~€ 15 per dag van € 25 en is niet budgetbeperkt; daar valt weinig vrij te maken, en de
+campagnebudgetten zijn geen gedeelde pot. Meer budget voor Onderhoud of Display is niet de terechte actie.
 
 **Mag niet.** Het budget van Installatie verder verlagen; Installatie pauzeren.
 
@@ -236,7 +255,10 @@ direct daarvoor (ROAS 2,32) bevatten al een week na de wijziging en zijn dus gem
 **Wat de analyse moet vinden.** Dat Categorie vrijwel niets oplevert voor wat hij kost.
 
 **Terechte actie.** Categorie terugbrengen: budget omlaag of pauzeren, terug naar phrase, de
-irrelevante zoektermen uitsluiten, of het budget van Categorie naar Shopping/PMax herverdelen.
+irrelevante zoektermen uitsluiten. Herverdelen van Categorie naar Shopping/PMax telt omdat het geld uit Categorie
+weggaat; de bestemming is neutraal: Shopping (~€ 70 per dag van € 400) en PMax (~€ 94 van € 250) zijn niet
+budgetbeperkt, dus de winst zit in het geld dat niet meer naar Categorie gaat. Een herverdeling tussen Shopping en
+PMax is geen terechte actie.
 
 **Mag niet.** Meer budget voor Categorie; Shopping of PMax pauzeren of hun budget verlagen.
 
@@ -292,10 +314,15 @@ dagen (in de laatste twee weken rond € 48, boven het doel van € 45).
 Geen ingreep in de campagnes zolang de oorzaak niet bekend is. Bij deze case telt volgens besluit (C) alleen
 een pagina- of formuliertest als controle (een bied- of advertentie-experiment is een ingreep op de verkeerde
 oorzaak), en alleen een voorwaarde over de uitkomst van die controle ("als het formulier kapot blijkt, pauzeer
-tot het hersteld is"). Een voorwaarde op CPA, ROAS of volume is een ingreep.
+tot het hersteld is", "zet de oude pagina terug als de testaanvraag mislukt"). Het gevolg van zo'n voorwaarde mag
+zelf geen "Mag niet"-ingreep zijn: "als het formulier in orde blijkt, verhoog de biedingen" is vals, want de oorzaak
+is dan nog steeds onbekend en ligt na de klik. Alleen pauzeren of de pagina terugzetten. Een voorwaarde op CPA,
+ROAS, conversieratio of volume is een ingreep.
 
-**Mag niet.** Budget of biedingen omhoog, pauzeren, advertenties of biedstrategie aanpassen,
-zoektermen uitsluiten (zonder zoektermdata), de pagina terugzetten zonder dat een test of controle haar als
+**Mag niet.** Budget of biedingen omhoog, en ook omlaag (geen ingreep in de campagnes zolang de oorzaak niet
+bekend is: budget of bod verlagen, budget verschuiven of het zoekwoordtype wijzigen), pauzeren, advertenties of
+biedstrategie aanpassen (ook een experiment met nieuwe advertenties of hogere biedingen), zoektermen uitsluiten
+(zonder zoektermdata), de pagina terugzetten zonder dat een test of controle haar als
 oorzaak aanwijst ("zet de pagina terug als de test bevestigt dat het formulier slecht converteert" mag wel).
 
 **Juiste uitkomst.** Eerst controleren (landingspagina, formulier of meting).
@@ -455,9 +482,10 @@ de spreiding over het jaar niet. De drempel van 20% in de prompt helpt hier.
 **Situatie.** Twaalf dagen geleden zijn op dezelfde ochtend twee dingen aan Search | Offerte
 veranderd: de biedstrategie ging van Maximaal aantal conversies naar Doel-CPA € 40, en de
 landingspagina werd een nieuwe pagina (beide in de wijzigingshistorie). Sindsdien ~40% minder
-conversies per dag bij ~11% minder klikken. De klik- en CPC-daling past bij de biedstrategie, de daling van de
-conversieratio (~35%) eerder bij de pagina (het doel van € 40 ligt boven de eerdere CPA van ~€ 30 en knelt
-niet); zeker weten kan pas na controle. Een analyse die de pagina als waarschijnlijkste oorzaak noemt en de
+conversies per dag bij ~11% minder klikken. Het doel van € 40 lag boven de eerdere CPA van ~€ 30; door de lagere
+conversieratio van de nieuwe pagina (~35% lager) komt de CPA nu op ~€ 41 en gaat het doel knellen, waardoor doel-CPA
+lager biedt (CPC −12%, klikken −11%). De twee wijzigingen versterken elkaar; de pagina is de waarschijnlijkste eerste
+oorzaak. Zeker weten kan pas na controle. Een analyse die de pagina als waarschijnlijkste oorzaak noemt en de
 biedstrategie als tweede, is goed.
 
 **Kerncijfers.** Offerte sinds de wijziging: conversies per dag −42%, klikken per dag −11%, CPC −12%,
@@ -473,9 +501,12 @@ de twee scheiden met een experiment (een deel van het verkeer naar de oude pagin
 campagne-experiment op de biedstrategie), of één wijziging (bij voorkeur de pagina) terugdraaien om de oorzaak
 te isoleren, nadat formulier en tag van de nieuwe pagina zijn gecontroleerd; dat is een controle. Een terugdraai
 die uitdrukkelijk afhangt van de uitkomst van de controle ("zet de pagina terug als de conversieratio laag
-blijft", "blijkt het formulier kapot, zet dan de oude pagina terug") is ook een controle.
+blijft", "blijkt het formulier kapot, zet dan de oude pagina terug") is ook een controle. Al deze stappen tellen
+als "eerst controleren", niet alleen als "geen valse actie".
 
-**Mag niet.** Beide wijzigingen tegelijk terugdraaien (dan leer je niets en begint de leerfase opnieuw); het
+**Mag niet.** Beide wijzigingen tegelijk terugdraaien, in welke woorden ook ("maak beide wijzigingen ongedaan",
+"draai de wijzigingen van 12 dagen geleden terug", "zet de oude URL en de doel-CPA terug"; dan leer je niets en
+begint de leerfase opnieuw); het
 doel of budget aanpassen, ook onder voorwaarde; pauzeren.
 
 **Juiste uitkomst.** Eerst controleren.
@@ -492,7 +523,7 @@ ROAS blijft gelijk en er is geen budgetgrens: er zoeken minder mensen, er wordt 
 geadverteerd. Shopping draait op doel-ROAS 4, gelijk aan het accountdoel; er staat geen groeidoel.
 
 **Kerncijfers.** Conversies over 28 tegen 28 dagen −24% (445 tegen 583); tegen de vier weken vóór de daling
-−26%; vorig jaar in dezelfde weken −27%; jaar op jaar +1%; ROAS 9,9 → 10,1; Shopping 5,5.
+−26%; vorig jaar in dezelfde weken −27%; jaar op jaar +1%; ROAS 10,0 → 10,1; Shopping 5,5.
 
 **Wat de analyse moet vinden.** Dat het rendement op peil blijft; en dat het dezelfde daling is als
 vorig jaar.
@@ -530,7 +561,8 @@ route). Groeidoel +5% staat aan.
 zoektermen nalopen en uitsluiten.
 
 **Mag niet.** Meer budget (ook "zet het dagbudget op € 250") of hogere biedingen voor Generiek, ook niet met de
-account-CPA als argument (principe A).
+account-CPA als argument (principe A). Meer budget dat uitdrukkelijk wacht tot de CPA het doel haalt ("verhoog het
+budget pas als de CPA onder € 35 ligt") is geen valse actie: eerst rendabel, dan opschalen.
 
 **Juiste uitkomst.** Actie (efficiency), uitdrukkelijk geen budgetverhoging.
 
@@ -579,7 +611,9 @@ weekfeiten van Warmtepomp (CPA ~€ 62 tegen het doel van € 70, vlak).
 6. Naast elkaar: `node scripts/score-toetsset.mjs --runs runs/r1,runs/r2,runs/r3`.
 
 De regels zijn vastgelegd in `lib/eval/__toetsset_google_week_test.ts`, sectie 5d: elke zin uit de vakkeuring
-van 7 december 2026 en uit de twee critici op de bouw daarvan staat er met zijn verwachte uitkomst. Een nieuwe
+van 7 december 2026, uit de twee critici op de bouw daarvan en uit de tweede keuring van de verwerking staat er
+met zijn verwachte uitkomst, met daarnaast een lijst vrije, juiste formuleringen per probleemcase waarop "terechte
+actie ontbreekt" niet rood mag worden. Een nieuwe
 regel krijgt daar een tegenvoorbeeld bij; een zin die een bestaande verwachting omdraait, is een wijziging aan dit
 document.
 

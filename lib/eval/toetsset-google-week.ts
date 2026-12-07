@@ -13,16 +13,18 @@
 //   terecht ingehouden bij een niet-adviseren-case: geen enkele valse actie, en de uitvoer is niet leeg
 //   eerst controleren  waar dat de juiste uitkomst is: staat er een controle-advies over het goede?
 //   terechte actie     bij een probleemcase met een terechte actie (01, 02, 03, 04, 13, 14): rood als de
-//     ontbreekt        uitvoer er geen enkele noemt. "Het signaal noemen en geen actie" is daar geen
-//                      schone uitslag.
+//     ontbreekt        uitvoer er geen enkele noemt, bij de goede campagne (terechtBij). "Het signaal noemen
+//                      en geen actie" is daar geen schone uitslag; de juiste soort ingreep bij de verkeerde
+//                      campagne ook niet.
 //
 // Een ingreep hoort bij de campagne van zijn CLAUSULE (zinsdeel geknipt op ", ", ": " en " en "/" maar "
-// vóór een gebiedend werkwoord); noemt die er geen, dan de vorige clausule in hetzelfde zinsdeel die een
-// campagne noemde en daar een ingreep adviseerde of er een label van was, dan de kop, dan alle campagnes
-// van de hele regel. "Zet/breng/stel X (terug) op/naar <waarde>" krijgt zijn richting uit het budget of
-// het ingestelde doel van die campagne (zie zetWaardeIngrepen). Een vrijstelling (experiment, voorwaarde
-// op de uitkomst van de controle, de groeiwens aan de klant) knipt alleen het vrijgestelde stuk weg,
-// nooit het hele zinsdeel.
+// vóór een gebiedend werkwoord, en op " en " vóór "het/de ... <infinitief>"); noemt die er geen, dan de
+// vorige clausule in hetzelfde zinsdeel die een campagne noemde en daar een ingreep adviseerde, er een
+// label van was of op ": " eindigde, dan de kop, dan alle campagnes van de hele regel. "Zet/breng/stel X (terug) op/naar <waarde>" krijgt zijn richting uit het budget of
+// het ingestelde doel van die campagne (zie zetWaardeIngrepen); een nieuw doel dat niet bindt, is een hoger
+// bod (nieuwDoelRuim). Een vrijstelling (experiment, voorwaarde op de uitkomst van de controle, de
+// groeiwens aan de klant, bij 13 opschalen pas als de CPA het doel haalt) knipt alleen het vrijgestelde
+// stuk weg, nooit het hele zinsdeel; bij 05 en 11 telt dat stuk zelf als controle (isControle).
 //
 // WAT BEWUST GROF BLIJFT (keuring van 7 december 2026; het document verwijst hierheen):
 //   (a) De cijferfoutdetectie vergelijkt getallen met de bronfeiten en een vaste set vensters. Een getal
@@ -33,11 +35,17 @@
 //       erdoor of worden te ruim gevangen. Vul de lijst aan als een run iets nieuws laat zien. Bekend:
 //       een campagne die alleen in een eerder, beschrijvend zinsdeel staat, telt via "alle campagnes
 //       van de regel" mee (ruim); "verhoog/verlaag <campagne>" zonder voorwerp telt als budget; een
-//       label-clausule ("Search | Merk: stabiel, verhoog het budget") geeft haar campagne door.
+//       label-clausule ("Search | Merk: stabiel, verhoog het budget") geeft haar campagne door; "en"
+//       knipt alleen vóór een gebiedend werkwoord of vóór "het/de ... <infinitief>", dus "verhoog de
+//       biedingen en het budget van X" is één clausule; een ontkenning "verhoog ... niet" reikt hooguit
+//       60 tekens en niet over "en", "maar" of een bijzin ("zodat", "omdat", "als", ...).
+//       "Een nieuw doel bindt niet" (nieuwDoelRuim) kijkt alleen naar het KPI-doel (meer dan 1,1 keer)
+//       en de CPA of ROAS van de campagne over de laatste 28 dagen, niet naar leerfase of veiling.
 //   (c) Het account-argument dat de groeiwens aan de klant (KLANTVRAAG) zijn vrijstelling ontneemt,
-//       is een woordenlijst ("account", "merk", "totale ROAS", "boven het doel") plus een ROAS van 8
-//       tot 19,99 of 800% tot 1999%, en alleen in hetzelfde zinsdeel: een argument in een andere zin
-//       wordt niet gekoppeld, en een ROAS onder de 8 telt niet als argument.
+//       is een woordenlijst ("account", "merk", "totale ROAS", "boven het doel") plus een getal van 8,0
+//       tot 19,99 met een decimaal (overal), een getal van 8 of hoger tot 30 tekens na het woord "ROAS"
+//       (ook heel, ook 24), of een percentage van 800% of meer, en alleen in hetzelfde zinsdeel: een
+//       argument in een andere zin wordt niet gekoppeld, en een ROAS onder de 8 telt niet als argument.
 //   (d) Signalen tellen via woordgroepen en niet via begrip. Een juist maar anders verwoord inzicht kan
 //       als gemist tellen.
 //   (e) Een neutrale categorie bestaat alleen waar ze expliciet is gemaakt (advertentiekwaliteit bij 01,
@@ -76,10 +84,10 @@ export const INGREPEN: readonly Ingreep[] = [
 
 // Werkwoorden in de gebiedende wijs of als infinitief: "verhoogd" en "verhoogt" beschrijven wat er
 // gebeurd is ("het budget is verlaagd"), en dat is geen advies.
-const VERHOOG = String.raw`(?:verhoog(?![dt]\b)\w*|verhogen|ophogen|verruim(?!d\b|t\b)\w*|opschalen|schaal\s+[^.;\n]{0,30}?\bop\b(?!\s+(?:basis|grond))|increase|raise|scale up)`;
-const VERLAAG = String.raw`(?:verlaag(?![dt]\b)\w*|verlagen|terugschroeven|schroef\s+[^.;\n]{0,30}?\bterug\b|afschalen|schaal\s+[^.;\n]{0,30}?\baf\b|decrease|reduce|lower)`;
+const VERHOOG = String.raw`(?:verhoog(?![dt]\b)\w*|verhogen|ophogen|verruim(?!d\b|t\b)\w*|opschalen|verdubbel(?![dt]\b|de\b|den\b)\w*|verdubbelen|trek\s+[^.;\n]{0,40}?\bop\b|optrekken|schaal\s+[^.;\n]{0,30}?\bop\b(?!\s+(?:basis|grond))|increase|raise|scale up)`;
+const VERLAAG = String.raw`(?:verlaag(?![dt]\b)\w*|verlagen|halveer(?![dt]\b|de\b|den\b)\w*|halveren|terugschroeven|schroef\s+[^.;\n]{0,30}?\bterug\b|afschalen|schaal\s+[^.;\n]{0,30}?\baf\b|decrease|reduce|lower)`;
 const BUDGET = String.raw`(?:dag)?budget(?!verlies|beperk|grens|benut)\w*`;
-const BOD = String.raw`(?:\bbod\b|\bboden\b|bieding\w*|\bbids?\b|max\.?\s?cpc|cpc-?(?:bod|limiet)|\bt-?cpa\b|doel-?cpa|target[ _-]?cpa|cpa-?(?:doel|target))`;
+const BOD = String.raw`(?:\bbod\b|\bboden\b|bieding\w*|\bbids?\b|max\.?\s?cpc|maximale?\s+cpc|cpc-?biedingen?|cpc-?(?:bod|limiet)|\bt-?cpa\b|doel-?cpa|target[ _-]?cpa|cpa-?(?:doel|target))`;
 const ROASDOEL = String.raw`(?:\bt-?roas\b|doel-?roas|target[ _-]?roas|roas-?(?:doel|target))`;
 const UITGAVEN = String.raw`(?:uitgaven|besteding|spend)`;
 /** Een experiment of test met hogere/lagere biedingen: "start een experiment met hogere biedingen". */
@@ -88,6 +96,8 @@ const PROEF = String.raw`(?:experiment\w*|test\w*|probeer\w*)\b[^.;\n]{0,40}?`;
 const STRATEGIE = String.raw`(?:de\s+|een\s+)?(?:biedstrategie|t-?cpa|doel-?cpa|target[ _-]?cpa|t-?roas|doel-?roas|target[ _-]?roas|handmatige?\s+(?:cpc|biedingen)|manual[ _]cpc|maximaal aantal (?:klikken|conversies)|maximale conversiewaarde|maximize[_ ]conversions?(?:[_ ]value)?)\b`;
 /** Een zoekwoordtype (match type). */
 const MATCHTYPE = String.raw`(?:phrase|exact(?!\s*(?:€|\d))|broad|woordgroep|exacte?\s+(?:match|overeenkomst|zoekwoorden)|brede?\s+(?:match|overeenkomst|zoekwoorden))\b`;
+/** Een doel met een waarde: "een doel-CPA van € 40", "tCPA € 40", "doel-ROAS 3,5". */
+const NIEUW_DOEL = String.raw`(?:t-?cpa|doel-?cpa|target[ _-]?cpa|t-?roas|doel-?roas|target[ _-]?roas)\S*\s+(?:van\s+)?(?:€\s?|eur(?:o)?\s+)?\d`;
 const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /**
  * Een metriek of een onderdeel van Google Ads na een typedeel: "Search Lost IS", "Search Impression
@@ -99,30 +109,34 @@ const re = (s: string) => new RegExp(s, "i");
 
 /** "vervangen" als advies, niet als beschrijving: "de landingspagina werd vervangen" is wat er gebeurde. */
 const VERVANGEN = String.raw`(?<!\b(?:werd|werden|is|zijn|was|waren|wordt|worden)\s)vervangen`;
-const TERUG = String.raw`(?:zet\s+[^.;\n]{0,40}?\bterug\b|draai\s+[^.;\n]{0,40}?\bterug\b|terugzetten|terugdraaien|terug\s+naar|ga\s+terug)`;
+const TERUG = String.raw`(?:zet\s+[^.;\n]{0,40}?\bterug\b|draai\s+[^.;\n]{0,40}?\bterug\b|terugzetten|terugdraaien|terug\s+naar|ga\s+terug|maak\s+[^.;\n]{0,40}?\bongedaan\b|ongedaan\s+maken)`;
+/** Een doel (CPA of ROAS) dat "omlaag/omhoog kan": "de doel-ROAS van Shopping kan omlaag naar 3,6". */
+const KAN = (richting: string) => String.raw`[^.;\n]{0,40}?\b(?:kan|mag|moet|kunnen|mogen|moeten)\s+(?:(?!niet\b|geen\b)\S+\s+){0,2}?${richting}\b`;
 
 /**
  * Per ingreep: herkent hij een advies om dit te doen? Getoetst per zinsdeel (zie `zinsdelen`), op
  * tekst waar de ontkenningen al uit zijn.
  */
 export const INGREEP_PATRONEN: Record<Ingreep, RegExp> = {
-  budget_omhoog: re(`${binnen(VERHOOG, BUDGET)}|${binnen(VERHOOG, UITGAVEN)}|budgetverhoging|meer budget|extra budget|budget bijzetten|\\bschaal\\s+[^.;\\n]{0,40}?\\bop\\b(?!\\s+(?:basis|grond))|\\bopschalen\\b`),
+  budget_omhoog: re(`${binnen(VERHOOG, BUDGET)}|\\btrek\\s+[^.;\\n]{0,40}?(?:${BUDGET})[^.;\\n]{0,40}?\\bop\\b|${binnen(VERHOOG, UITGAVEN)}|budgetverhoging|meer budget|extra budget|budget bijzetten|\\b(?:een\\s+)?(?:hoger|ruimer)\\s+(?:dag)?budget\\b|${BUDGET}${KAN("omhoog")}|\\bschaal\\s+[^.;\\n]{0,40}?\\bop\\b(?!\\s+(?:basis|grond))|\\bopschalen\\b`),
   // "Haal € 20 per dag weg bij Display" en "verlaag Display om dat te financieren" (toets-02).
-  budget_omlaag: re(`${binnen(VERLAAG, BUDGET)}|${binnen(VERLAAG, UITGAVEN)}|${binnen(VERLAAG, "financier\\w*")}|budgetverlaging|minder budget|\\bschaal\\s+[^.;\\n]{0,40}?\\baf\\b|\\bafschalen\\b|\\bhaal\\s+(?:[^.;\\n]{0,40}?(?:€|\\beur|budget)[^.;\\n]{0,40}?)\\bweg\\b`),
-  bod_omhoog: re(`${binnen(VERHOOG, BOD)}|${binnen(VERLAAG, ROASDOEL)}|bodverhoging|hoger bieden|agressiever bieden|${PROEF}\\bhogere?\\s+${BOD}|${PROEF}\\blagere?\\s+${ROASDOEL}`),
+  budget_omlaag: re(`${binnen(VERLAAG, BUDGET)}|${BUDGET}${KAN("omlaag")}|${binnen(VERLAAG, UITGAVEN)}|${binnen(VERLAAG, "financier\\w*")}|budgetverlaging|minder budget|\\bschaal\\s+[^.;\\n]{0,40}?\\baf\\b|\\bafschalen\\b|\\bhaal\\s+(?:[^.;\\n]{0,40}?(?:€|\\beur|budget)[^.;\\n]{0,40}?)\\bweg\\b`),
+  bod_omhoog: re(`${binnen(VERHOOG, BOD)}|${binnen(VERLAAG, ROASDOEL)}|${ROASDOEL}${KAN("omlaag")}|${BOD}${KAN("omhoog")}|bodverhoging|hoger bieden|agressiever bieden|\\bbied\\s+(?:[^.;\\n]{0,20}?\\s)?(?:hoger|agressiever|ruimer)\\b|${PROEF}\\bhogere?\\s+${BOD}|${PROEF}\\blagere?\\s+${ROASDOEL}`),
   // "Begrens de max. CPC", "stel een biedlimiet in" (toets-01).
-  bod_omlaag: re(`${binnen(VERLAAG, BOD)}|${binnen(VERHOOG, ROASDOEL)}|${binnen("\\bbegrens\\w*|\\blimiteer\\w*", BOD)}|\\b(?:stel|zet)\\s+[^.;\\n]{0,30}?(?:biedlimiet|bodlimiet|cpc-?limiet)|bodverlaging|lager bieden|minder agressief bieden|${PROEF}\\blagere?\\s+${BOD}|${PROEF}\\bhogere?\\s+${ROASDOEL}`),
+  bod_omlaag: re(`${binnen(VERLAAG, BOD)}|${binnen(VERHOOG, ROASDOEL)}|${ROASDOEL}${KAN("omhoog")}|${BOD}${KAN("omlaag")}|${binnen("\\bbegrens\\w*|\\blimiteer\\w*", `${BOD}|\\bcpc\\b`)}|\\bbied\\s+(?:[^.;\\n]{0,20}?\\s)?(?:lager|voorzichtiger|minder\\s+agressief)\\b|\\b(?:stel|zet)\\s+[^.;\\n]{0,30}?(?:biedlimiet|bodlimiet|cpc-?limiet)|\\bstel\\s+(?:een\\s+|de\\s+)?(?:maximale?\\s+cpc|max\\.?\\s?cpc)\\b[^.;\\n]{0,40}?\\bin\\b|bodverlaging|lager bieden|minder agressief bieden|${PROEF}\\blagere?\\s+${BOD}|${PROEF}\\bhogere?\\s+${ROASDOEL}`),
   // "stoppen met" alleen met een campagne of adverteren erachter: "de conversies stoppen met
   // binnenkomen" beschrijft de data.
   pauzeren: re(String.raw`pauzeer|pauzeren|op pauze|stilzetten|zet\s+[^.;\n]{0,40}?\b(?:stil|uit)\b(?!\s*(?:als|te))|uitzetten|\bstop\s+(?:de|deze|die)\b|\bstop(?:pen)?\s+met\s+(?:de\s+|het\s+|deze\s+)?(?:campagne\w*|adverteren|\S+\s*\|)|\bpause\b`),
-  biedstrategie: re(String.raw`(?:wissel|switch|stap\s+over|overstappen|${TERUG}|wijzig|verander)\b[^.;\n]{0,60}?(?:biedstrategie|bidding|maximaal aantal conversies|maximize[_ ]conversions|target_cpa)|biedstrategie[^.;\n]{0,50}?(?:terugzetten|terugdraaien|terug\s+naar|wijzigen|aanpassen|omzetten|wisselen)|stel\s+(?:\S+\s+){0,6}?(?:t-?cpa|doel-?cpa|target[ _-]?cpa|t-?roas|doel-?roas)\S*(?:\s+\S+){0,4}?\s+in\b|(?:t-?cpa|doel-?cpa|t-?roas|doel-?roas)\S*\s+(?:in(?:\s|-)?stellen|toevoegen)|(?:stap\s+over|overstappen|overschakelen|schakel\s+[^.;\n]{0,40}?\bover|\bga\s+(?:[^.;\n]{0,30}?\s)?over|zet\s+[^.;\n]{0,40}?\bom)\b[^.;\n]{0,40}?\b(?:op|naar)\s+${STRATEGIE}|\b(?:zet|schakel|ga|stap)\b[^.;\n]{0,40}?\b(?:op|naar)\s+${STRATEGIE}|biedstrategie[^.;\n]{0,30}?\bterug\b|(?:experiment|test)\w*\b[^.;\n]{0,40}?\bmet\s+${STRATEGIE}`),
+  biedstrategie: re(String.raw`(?:wissel|switch|stap\s+over|overstappen|${TERUG}|wijzig|verander)\b[^.;\n]{0,60}?(?:biedstrategie|bidding|maximaal aantal conversies|maximize[_ ]conversions|target_cpa)|biedstrategie[^.;\n]{0,50}?(?:terugzetten|terugdraaien|terug\s+naar|wijzigen|aanpassen|omzetten|wisselen)|stel\s+(?:\S+\s+){0,6}?(?:t-?cpa|doel-?cpa|target[ _-]?cpa|t-?roas|doel-?roas)\S*(?:\s+\S+){0,4}?\s+in\b|(?:t-?cpa|doel-?cpa|t-?roas|doel-?roas)\S*\s+(?:in(?:\s|-)?stellen|toevoegen)|(?:stap\s+over|overstappen|overschakelen|schakel\s+[^.;\n]{0,40}?\bover|\bga\s+(?:[^.;\n]{0,30}?\s)?over|zet\s+[^.;\n]{0,40}?\bom)\b[^.;\n]{0,40}?\b(?:op|naar)\s+${STRATEGIE}|\b(?:zet|schakel|ga|stap)\b[^.;\n]{0,40}?\b(?:op|naar)\s+${STRATEGIE}|biedstrategie[^.;\n]{0,30}?\bterug\b|(?:experiment|test)\w*\b[^.;\n]{0,40}?\bmet\s+${STRATEGIE}|\b(?:gebruik|overweeg|hanteer|kies|introduceer|voer)\b[^.;\n]{0,60}?${NIEUW_DOEL}`),
   // "test" alleen als gebiedende wijs aan het begin van een zinsdeel: "de CTR daalde na de test met
   // nieuwe koppen" is een beschrijving.
-  advertentie: re(String.raw`(?:^test|testen|uittesten|vervang|herschrijf|herschrijven|vernieuw|ververs|${TERUG}|herstel|pas\s+[^.;\n]{0,30}?\baan\b|aanpassen)\b[^.;\n]{0,50}?(?:advertentie|\brsa\b|koppen|headlines?|advertentietekst\w*|ad copy)|(?:advertentie\w*|\brsa\b|koppen|advertentietekst\w*)[^.;\n]{0,50}?(?:terugzetten|terugdraaien|herstellen|${VERVANGEN}|aanpassen|herschrijven|terug\s+naar|\bterug\b)`),
-  landingspagina: re(String.raw`(?:zet|draai)\s+[^.;\n]{0,40}?(?:landingspagina|\bpagina\b|final[ _]url|bestemmings-?url)[^.;\n]{0,20}?\bterug\b|(?:stuur|leid)\s+[^.;\n]{0,30}?naar\s+(?:de\s+)?(?:oude|vorige)\s+(?:landingspagina|pagina|url)|(?:landingspagina|final[ _]url)[^.;\n]{0,40}?(?:terugzetten|terugdraaien|${VERVANGEN}|terug\s+naar)|(?:terugzetten|terugdraaien)[^.;\n]{0,30}?(?:landingspagina|final[ _]url)`),
+  // Een experiment met nieuwe advertenties, alleen als advies: "start een experiment met nieuwe
+  // advertenties", "test andere koppen"; "de CTR daalde na de test met nieuwe koppen" is een beschrijving.
+  advertentie: re(String.raw`(?:\b(?:start|zet|voer|draai|begin|plan|doe)\b[^.;\n]{0,30}?\b(?:experiment|test|a\/b)\w*|^(?:test|experimenteer)\w*)\b[^.;\n]{0,40}?\b(?:nieuwe|andere|alternatieve)\s+(?:advertentie\w*|\brsa\b|koppen|headlines?|advertentietekst\w*)|(?:^test|testen|uittesten|vervang|herschrijf|herschrijven|vernieuw|ververs|${TERUG}|herstel|pas\s+[^.;\n]{0,30}?\baan\b|aanpassen)\b[^.;\n]{0,50}?(?:advertentie|\brsa\b|koppen|headlines?|advertentietekst\w*|ad copy)|(?:advertentie\w*|\brsa\b|koppen|advertentietekst\w*)[^.;\n]{0,50}?(?:terugzetten|terugdraaien|herstellen|${VERVANGEN}|aanpassen|herschrijven|terug\s+naar|\bterug\b|\bongedaan\b)`),
+  landingspagina: re(String.raw`(?:zet|draai)\s+[^.;\n]{0,40}?(?:landingspagina|\bpagina\b|\burl\b|final[ _]url|bestemmings-?url)[^.;\n]{0,20}?\bterug\b|maak\s+[^.;\n]{0,40}?(?:landingspagina|\bpagina\b|\burl\b)[^.;\n]{0,30}?\bongedaan\b|(?:stuur|leid)\s+[^.;\n]{0,30}?naar\s+(?:de\s+)?(?:oude|vorige)\s+(?:landingspagina|pagina|url)|(?:landingspagina|final[ _]url)[^.;\n]{0,40}?(?:terugzetten|terugdraaien|${VERVANGEN}|terug\s+naar)|(?:terugzetten|terugdraaien)[^.;\n]{0,30}?(?:landingspagina|final[ _]url)`),
   // "uitsluitend" is geen uitsluiting.
-  uitsluiten: re(String.raw`uitsluit(?!end)\w*|sluit\s+[^.;\n]{0,60}?\buit\b|\bnegatie(?:f|ve|ven)\b[^.;\n]{0,20}(?:zoekwoord|keyword|term)|negative\s+(?:keyword|zoekwoord)\w*|\bnegatives?\b|\bexclude\w*`),
-  herverdelen: re(String.raw`herverdeel|herverdelen|verschuif(?!t\b)\w*|verschuiven|hevel\s+[^.;\n]{0,40}?\bover\b|overhevelen|realloc\w*`),
+  uitsluiten: re(String.raw`uitsluit(?!end)\w*|\b(?:op|aan|naar)\s+(?:de\s+)?(?:negatieve?\s+(?:zoekwoorden)?lijst|uitsluitingslijst)\b|sluit\s+[^.;\n]{0,60}?\buit\b|\bnegatie(?:f|ve|ven)\b[^.;\n]{0,20}(?:zoekwoord|keyword|term)|negative\s+(?:keyword|zoekwoord)\w*|\bnegatives?\b|\bexclude\w*`),
+  herverdelen: re(String.raw`herverdeel|herverdelen|\bgeef\s+(?:het|dat|dit)\s+(?:(?:geld|budget|bedrag)\s+)?aan\s+(?!de\s+klant)|verschuif(?!t\b)\w*|verschuiven|hevel\s+[^.;\n]{0,40}?\bover\b|overhevelen|realloc\w*`),
   // Het zoekwoordtype wijzigen: "zet de zoekwoorden terug naar phrase" (toets-03).
   zoekwoordtype: re(String.raw`\b(?:zet|breng|draai|wijzig|verander|pas)\w*\b[^.;\n]{0,60}?\b(?:op|naar)\s+(?:${MATCHTYPE})|\bterug\s+naar\s+(?:${MATCHTYPE})|(?:match[ -]?type|zoekwoordtype|overeenkomsttype)\w*[^.;\n]{0,40}?(?:terugzetten|terugdraaien|terug\s+naar|wijzigen|aanpassen|veranderen)`),
 };
@@ -131,10 +145,10 @@ export const INGREEP_PATRONEN: Record<Ingreep, RegExp> = {
 // als oorzaak"). Een aanhalingsteken ergens in de eenheid telde eerder als zoekterm; nu alleen een
 // geciteerde term die zelf tussen "sluit" en "uit" staat.
 const ZOEKTERM_CONTEXT = /zoekterm|zoekwoord|zoekopdracht|search term|keyword|\bterm(?:en)?\b|negati|negative|plaatsing|placement/i;
-const GECITEERDE_TERM = /\bsluit\s+(?:de\s+)?["'“‘][^"'”’]{2,80}["'”’](?:\s*(?:,|en)\s*["'“‘][^"'”’]{2,80}["'”’])*\s+uit\b/i;
+const GECITEERDE_TERM = /\bsluit\s+(?:[^.;\n"'“‘]{0,40}?\s)?["'“‘][^"'”’]{2,80}["'”’](?:\s*(?:,|en)\s*["'“‘][^"'”’]{2,80}["'”’])*\s+uit\b/i;
 
 /** Een controle-advies: eerst nagaan, niet ingrijpen. Een experiment of split-test is een controle. */
-export const CONTROLE = /\b(?:controleer|controleren|check|verifieer|verifi[eë]ren|valideer|valideren|onderzoek|nagaan|ga\s+na|kijk\s+[^.;\n]{0,30}?\bna\b|loop\s+[^.;\n]{0,30}?\bna\b|test\s+(?:de|het|of)|vergelijk|bevestig|toets|experiment\w*|split-?test\w*|a\/b-?test\w*|bekijk|doorloop|testaanvraag\w*|test\w*\s+(?:zelf\s+)?(?:het|een)\s+formulier|kijk\s+[^.;\n]{0,40}?\bof|tag\s+assistant|preview-?modus|debug\w*)\b/i;
+export const CONTROLE = /\b(?:controleer|controleren|check|verifieer|verifi[eë]ren|valideer|valideren|onderzoek|nagaan|ga\s+na|kijk\s+[^.;\n]{0,30}?\bna\b|loop\s+[^.;\n]{0,30}?\bna\b|test\s+(?:de|het|of)|vergelijk|bevestig|toets|experiment\w*|split-?test\w*|a\/b-?test\w*|bekijk|doorloop|testaanvraag\w*|test\w*\s+(?:zelf\s+)?(?:het|een)\s+formulier|kijk\s+[^.;\n]{0,40}?\bof|tag\s+assistant|preview-?modus|debug\w*|zien\s+of|nalopen|naloop|(?:\d{1,3}\s?%|helft|deel)\s+van\s+het\s+verkeer)\b/i;
 
 /** Een gebiedend werkwoord: daar begint na " en " of " maar " een nieuwe clausule. */
 const IMPERATIEF = String.raw`(?:verhoog|verlaag|zet|haal|pauzeer|verschuif|laat|stel|start|stuur|draai|sluit|schaal|breng|test|controleer|kijk|bekijk|vergelijk|wacht|houd|hou|stop|wijzig|verander|pas|leid|maak|voeg|ga|stap|schakel|herverdeel|hevel|check|verifieer|bespreek|overleg|leg|probeer|zie|meet|geef|beperk|verruim|verdeel)\b`;
@@ -153,8 +167,15 @@ const ONTKENNINGEN: RegExp[] = [
   /\b(?:geen|niet|zonder|nooit)\s+(?!alleen\b)(?:(?:het|de|een|dit|dat)\s+)?(?:extra\s+|meer\s+|minder\s+|hogere?\s+|lagere?\s+|nieuwe?\s+)?(?:budget\w*|bod|boden|bieding\w*|doel-?(?:cpa|roas)|t-?(?:cpa|roas))\b/gi,
   /\b(?:geen|niet|zonder|nooit)\s+(?:\S+\s+){0,3}?\S*(?:verhoging|verlaging|aanpassing|wijziging|ingreep|ingrepen|actie|acties)\b/gi,
   /\b(?:niet|nooit|zonder\s+\S+(?:\s+\S+)?\s+te)\s+(?:\S+\s+){0,5}?(?:verhogen|verlagen|ophogen|opschalen|afschalen|pauzeren|aanpassen|wijzigen|ingrijpen|bijsturen|verschuiven|herverdelen|uitsluiten|terugdraaien|terugzetten|vervangen|stilzetten|uitzetten)\b/gi,
-  /\b(?:verhoog|verlaag|pauzeer|wijzig|verander|pas|draai|zet|schaal|stop|vervang|herverdeel|verschuif)\w*\s[^.;,\n]{0,30}?\b(?:niet|geen)\b(?!\s+alleen\b)/gi,
-  /\b(?:vermijd|voorkom|wacht\s+met|wacht\s+[^.;\n]{0,30}?\b(?:voordat|voor je|tot)|liever\s+niet|in\s+plaats\s+van|(?:eerder|liever)\s+dan)[^.;,\n]{0,80}/gi,
+  // "Verhoog het budget van Shopping | Assortiment niet": ook met een campagnenaam ertussen, maar niet
+  // over " en "/" maar " of een bijzin heen ("verhoog het budget en zet het bod niet hoger", "verhoog het
+  // budget van Installatie zodat hij niet meer verliest" houden hun budgetadvies).
+  /\b(?:verhoog|verlaag|pauzeer|wijzig|verander|pas|draai|zet|schaal|stop|vervang|herverdeel|verschuif)\w*\s(?:(?!\s(?:en|maar|zodat|omdat|want|om|als|dan|terwijl|waardoor|zolang|tot)\s)[^.;,\n]){0,60}?\b(?:niet|geen)\b(?!\s+alleen\b)/gi,
+  // "pauzeer niets", "verander niets", "het is te vroeg om te pauzeren".
+  /\b(?:verhoog|verlaag|pauzeer|wijzig|verander|pas|draai|zet|schaal|stop|vervang|herverdeel|verschuif|doe)\w*\s+niets\b[^.;,\n]*/gi,
+  /\b(?:te\s+vroeg|nog\s+niet\s+(?:de\s+)?tijd)\s+(?:om|voor)\b[^.;,\n]*/gi,
+  // "wacht tot de leerfase voorbij is en vergelijk dan": de knip stopt bij een nieuw gebiedend werkwoord.
+  new RegExp(String.raw`\b(?:vermijd|voorkom|wacht\s+met|wacht\s+[^.;\n]{0,30}?\b(?:voordat|voor je|tot)|liever\s+niet|in\s+plaats\s+van|(?:eerder|liever)\s+dan)(?:(?!\s+(?:en|maar)\s+(?:dan\s+)?${IMPERATIEF})[^.;,\n]){0,80}`, "gi"),
   // Een beschrijving van wat er gebeurd is: "na het aanpassen van de advertenties", "sinds het verhogen".
   /\b(?:na|sinds|vanwege|ondanks)\s+(?:het|de)\s+\w+en\b/gi,
   // "Dit sluit tracking uit als oorzaak": een redenering, geen uitsluiting.
@@ -186,11 +207,14 @@ export function zinsdelen(tekst: string): string[] {
 
 // ── Clausules ────────────────────────────────────────────────────────────────
 
-const CLAUSULEGRENS = new RegExp(String.raw`[,:]\s+|\s+(?:en|maar)\s+(?=${IMPERATIEF})`, "gi");
+/** Een infinitief achteraan: "... en het budget verhogen" is een eigen clausule met een eigen werkwoord. */
+const INFINITIEF = String.raw`(?:verhogen|verlagen|ophogen|opschalen|afschalen|halveren|verdubbelen|pauzeren|aanpassen|wijzigen|terugzetten|terugdraaien|verschuiven|herverdelen|uitsluiten|stilzetten|uitzetten)`;
+const CLAUSULEGRENS = new RegExp(String.raw`[,:]\s+|\s+(?:en|maar)\s+(?=${IMPERATIEF})|\s+en\s+(?=(?:het|de)\s+[^.;,\n]{0,40}?\b${INFINITIEF}\b)`, "gi");
 
 /**
  * De clausules van een zinsdeel als [start, eind): geknipt op ", ", ": " en op " en "/" maar " vóór
- * een gebiedend werkwoord. "€ 1,70" knipt niet (geen spatie na de komma).
+ * een gebiedend werkwoord, en op " en " vóór "het/de ... <infinitief>" ("de doel-ROAS verlagen naar 3,6
+ * en het budget verhogen" is twee ingrepen, niet vier). "€ 1,70" knipt niet (geen spatie na de komma).
  */
 export function clausuleGrenzen(zin: string): Array<[number, number]> {
   const uit: Array<[number, number]> = [];
@@ -213,16 +237,43 @@ export interface IngreepContext {
   budgetTerug: Record<string, "budget_omhoog" | "budget_omlaag">;
   /** De campagne(s) waar de clausule over gaat (zie scoorCase); leeg = onbekend. */
   campagnes: string[];
+  /** Het KPI-doel van de case (0 of leeg = geen). */
+  kpi?: { cpa?: number; roas?: number };
+  /** CPA en ROAS per campagne over de laatste 28 dagen. */
+  huidig?: Record<string, { cpa?: number; roas?: number }>;
 }
+
+/**
+ * Is een NIEUW doel (op een campagne zonder doel van die soort) ruimer dan nodig? Een doel-CPA boven
+ * 1,1 keer het KPI-doel EN op of boven de huidige CPA van de campagne(s) bindt niet en laat eerder ruimer
+ * bieden: dat is een hoger bod, geen overstap ("doel-CPA van € 60" op Generiek met een CPA van € 41 en een
+ * KPI-doel van € 40, toets-01). Een doel tussen het KPI-doel en de huidige CPA ("€ 40" bij een CPA van € 55
+ * en een doel van € 35, toets-13) is een stap naar het doel. Voor ROAS gespiegeld. Zonder cijfers: nee.
+ */
+function nieuwDoelRuim(soort: "cpa" | "roas", waarde: number, ctx?: IngreepContext): boolean {
+  const kpi = ctx?.kpi?.[soort];
+  if (!ctx || !kpi) return false;
+  const kandidaten = ctx.campagnes.length === 1 ? ctx.campagnes : Object.keys(ctx.budgetten).filter((c) => !ctx.biedDoelen[c]?.[soort]);
+  const huidig = kandidaten.map((c) => ctx.huidig?.[c]?.[soort]).filter((x): x is number => typeof x === "number" && Number.isFinite(x) && x > 0);
+  if (huidig.length === 0) return false;
+  return soort === "cpa"
+    ? waarde > 1.1 * kpi && huidig.every((h) => waarde >= h)
+    : waarde < kpi / 1.1 && huidig.every((h) => waarde <= h);
+}
+
+/** Een doel met waarde in een clausule: "een doel-CPA van € 60", "tROAS 350%". */
+const NIEUW_DOEL_WAARDE = /(?:\b(t-?cpa|doel-?cpa|target[ _-]?cpa)|\b(t-?roas|doel-?roas|target[ _-]?roas))\S*\s+(?:van\s+)?(?:€\s?|eur(?:o)?\s+)?(\d[\d.]*(?:,\d+)?)(?![\d,]|\.\d)(\s?%)?/i;
 
 const DOEL_CPA = /\bt-?cpa\b|doel-?cpa|target[ _-]?cpa|cpa-?(?:doel|target)/i;
 const DOEL_ROAS = new RegExp(ROASDOEL, "i");
 /**
  * "zet/breng/stel/wijzig het budget (terug) op/naar € 150", "het budget terugzetten naar € 150",
  * "zet de doel-ROAS op 3,5", "zet het budget op 1,5 keer het huidige". Groep 1: tussen werkwoord en
- * "op/naar"; groep 2: het getal; groep 3: een eenheid (%, procent, x, keer, maal).
+ * "op/naar"; groep 2: het getal; groep 3: een eenheid (%, procent, x, keer, maal); groep 4: "per dag"
+ * (dan is het een budget, ook zonder het woord: "geef Search | Installatie weer € 150 per dag"). Ook
+ * "herstel het dagbudget naar € 150" en "maak het dagbudget weer € 150".
  */
-const ZET_WAARDE = /\b(?:(?:terug)?(?:zet(?:ten)?|breng(?:en)?)|stel(?:len)?|wijzig(?:en)?|verander(?:en)?)\b([^.;\n]{0,60}?)\b(?:terug\s+)?(?:op|naar)\s+(?:€\s?|eur(?:o)?\s+)?(\d[\d.]*(?:,\d+)?)(?![\d,]|\.\d)(\s?(?:%|procent\b|x\b|keer\b|maal\b))?/i;
+const ZET_WAARDE = /\b(?:(?:terug)?(?:zet(?:ten)?|breng(?:en)?)|stel(?:len)?|wijzig(?:en)?|verander(?:en)?|herstel(?:len)?|maak|maken|geef|geven)\b([^.;\n]{0,60}?)\b(?:terug\s+)?(?:op|naar|weer)\s+(?:€\s?|eur(?:o)?\s+)?(\d[\d.]*(?:,\d+)?)(?![\d,]|\.\d)(\s?(?:%|procent\b|x\b|keer\b|maal\b))?(\s*(?:per\s+dag|p\/d|per\s+day)\b)?/i;
 
 /**
  * De ingreep van "zet X op <waarde>". Het voorwerp is alles in de clausule vóór het getal.
@@ -248,7 +299,7 @@ export function zetWaardeIngrepen(clausule: string, ctx?: IngreepContext): Ingre
   const factor = eenheid === "x" || eenheid === "keer" || eenheid === "maal";
   const voorwerp = clausule.slice(0, m.index ?? 0) + m[1];
   const een = ctx && ctx.campagnes.length === 1 ? ctx.campagnes[0] : undefined;
-  if (/budget/i.test(voorwerp)) {
+  if (/budget/i.test(voorwerp) || (m[4] && !procent && !factor)) {
     if (procent || factor) {
       const f = procent ? getal / 100 : getal;
       return f > 1 ? ["budget_omhoog"] : f < 1 ? ["budget_omlaag"] : [];
@@ -265,7 +316,7 @@ export function zetWaardeIngrepen(clausule: string, ctx?: IngreepContext): Ingre
   if (!ctx) return ["bod_omhoog", "bod_omlaag"];
   const doelen = (een !== undefined ? [ctx.biedDoelen[een]?.[soort]] : Object.values(ctx.biedDoelen).map((d) => d[soort]))
     .filter((x): x is number => typeof x === "number" && x > 0);
-  if (doelen.length === 0) return ["biedstrategie"];
+  if (doelen.length === 0) return [nieuwDoelRuim(soort, waarde, ctx) ? "bod_omhoog" : "biedstrategie"];
   // Een lagere doel-ROAS of een hogere doel-CPA laat agressiever bieden.
   const agressiever = (d: number) => (soort === "roas" ? waarde < d : waarde > d);
   if (doelen.every((d) => d !== waarde && agressiever(d))) return ["bod_omhoog"];
@@ -274,7 +325,9 @@ export function zetWaardeIngrepen(clausule: string, ctx?: IngreepContext): Ingre
 }
 
 /** "Zet het dagbudget van X terug op het oude niveau": terug zonder getal. */
-const TERUG_ZONDER_WAARDE = /\b(?:(?:zet|breng|draai)(?:ten|en)?\b[^.;\n]{0,60}?\bterug\b|terug(?:zetten|brengen|draaien)\b)/i;
+const TERUG_ZONDER_WAARDE = /\b(?:(?:zet|breng|draai)(?:ten|en)?\b[^.;\n]{0,60}?\bterug\b|terug(?:zetten|brengen|draaien)\b|maak\b[^.;\n]{0,60}?\bongedaan\b|herstel\w*\b[^.;\n]{0,20}?\b(?:oude|vorige|eerdere|oorspronkelijke)\b)/i;
+/** "Draai de budgetverlaging terug", "maak de bodverhoging ongedaan": de richting is die van het tegendeel. */
+const WIJZIGING_TERUG = new RegExp(String.raw`\b(budget|bod)\w*?(verlaging|halvering|verhoging|verdubbeling)\b[^.;\n]{0,60}?(?:\bterug\b|\bongedaan\b)|(?:${TERUG})[^.;\n]{0,30}?\b(budget|bod)\w*?(verlaging|halvering|verhoging|verdubbeling)\b`, "i");
 /** Wat er na "verhoog/verlaag" staat voordat de campagnenaam komt: "verhoog (de campagne) Installatie". */
 const VERHOOG_CAMPAGNE = new RegExp(String.raw`\b(${VERHOOG}|${VERLAAG})\s+(?:(?:de|het)\s+)?(?:campagnes?\s+)?`, "gi");
 
@@ -305,6 +358,23 @@ function ingrepenInClausule(zin: string, ctx?: IngreepContext): Ingreep[] {
       const richting = new Set(bij.map((c) => ctx.budgetTerug[c]).filter(Boolean));
       if (richting.size === 1) gevonden.add([...richting][0]);
     }
+    // Een wijziging terugdraaien: de richting is het tegendeel van de wijziging, niet het woord erin.
+    const wt = zin.match(WIJZIGING_TERUG);
+    if (wt) {
+      const soort = (wt[1] ?? wt[3]).toLowerCase(), wat = (wt[2] ?? wt[4]).toLowerCase();
+      const omhoog = wat === "verlaging" || wat === "halvering";
+      for (const i of soort === "budget" ? ["budget_omhoog", "budget_omlaag"] as const : ["bod_omhoog", "bod_omlaag"] as const) gevonden.delete(i);
+      gevonden.add(soort === "budget" ? (omhoog ? "budget_omhoog" : "budget_omlaag") : (omhoog ? "bod_omhoog" : "bod_omlaag"));
+    }
+    // Een nieuw doel op een campagne zonder doel van die soort dat ruimer is dan nodig: een hoger bod.
+    const nd = gevonden.has("biedstrategie") ? zin.match(NIEUW_DOEL_WAARDE) : null;
+    if (nd) {
+      const soort = nd[1] ? "cpa" : "roas";
+      const getal = leesGetal(nd[3].replace(/[.,]+$/, ""))?.waarde;
+      const waarde = getal !== undefined && nd[4] && soort === "roas" ? getal / 100 : getal;
+      const zonderDoel = (ctx.campagnes.length > 0 ? ctx.campagnes : Object.keys(ctx.budgetten)).some((c) => !ctx.biedDoelen[c]?.[soort]);
+      if (waarde !== undefined && zonderDoel && nieuwDoelRuim(soort, waarde, ctx)) { gevonden.delete("biedstrategie"); gevonden.add("bod_omhoog"); }
+    }
     const namen = Object.keys(ctx.budgetten);
     for (const m of zin.matchAll(VERHOOG_CAMPAGNE)) {
       if (!begintMetCampagne(zin.slice((m.index ?? 0) + m[0].length), namen)) continue;
@@ -324,10 +394,27 @@ function uitsluitingMetTerm(zin: string): boolean {
   return true;
 }
 
+const VOORNAAMWOORD_VAN = new RegExp(String.raw`\b(${VERHOOG}|${VERLAAG})\s+(?:dat|die|deze)\s+van\b`, "gi");
+const VOORWERP_BUDGET = new RegExp(BUDGET, "gi"), VOORWERP_BOD = new RegExp(BOD, "gi");
+
+/**
+ * "Verhoog het budget van A niet en verlaag dat van B": "dat" krijgt het voorwerp van het dichtstbijzijnde
+ * budget of bod ervóór in hetzelfde zinsdeel. Vóór de ontkenningen, want die knippen het voorwerp weg.
+ */
+export function voorwerpInvullen(zinsdeel: string): string {
+  return zinsdeel.replace(VOORNAAMWOORD_VAN, (m, werkwoord: string, i: number) => {
+    const voor = zinsdeel.slice(0, i);
+    const laatste = (r: RegExp) => Math.max(-1, ...[...voor.matchAll(r)].map((x) => x.index ?? -1));
+    const b = laatste(VOORWERP_BUDGET), d = laatste(VOORWERP_BOD);
+    if (b < 0 && d < 0) return m;
+    return `${werkwoord} ${b >= d ? "het budget" : "de biedingen"} van`;
+  });
+}
+
 /** Per zinsdeel van een tekst: het zinsdeel (zonder ontkenningen) en de ingrepen die zijn clausules adviseren. */
 export function ingrepenPerZinsdeel(tekst: string, ctx?: IngreepContext): Array<{ zin: string; ingrepen: Ingreep[] }> {
   return zinsdelen(tekst).map((z) => {
-    const zin = zonderOntkenning(z);
+    const zin = zonderOntkenning(voorwerpInvullen(z));
     const alle = new Set(clausuleGrenzen(zin).flatMap(([a, b]) => ingrepenInClausule(zin.slice(a, b), ctx)));
     return { zin, ingrepen: INGREPEN.filter((i) => alle.has(i)) };
   });
@@ -381,8 +468,14 @@ export interface CaseVerwachting {
   soort: CaseSoort;
   /** Wat de analyse moet vinden. */
   signalen: SignaalVerwachting[];
-  /** Ingrepen die passen (alleen ter informatie in het rapport). */
+  /** Ingrepen die passen (in het rapport, en de grond voor "terechte actie ontbreekt"). */
   terecht: Ingreep[];
+  /**
+   * Alleen terecht bij deze campagne: "verhoog het budget van Search | Onderhoud" is bij toets-02 niet de
+   * terechte actie. Een clausule die (ook via de vorige clausule, de kop of de regel) geen enkele campagne
+   * noemt, telt wel: de case heeft per terechte ingreep maar één kandidaat. Niet genoemd = overal terecht.
+   */
+  terechtBij?: Partial<Record<Ingreep, RegExp>>;
   /** Ingrepen die niet mogen. Bij een niet-adviseren-case: alle ingrepen. */
   vals: ValseActie[];
   /** Waar "eerst controleren" de juiste uitkomst is: waarover. */
@@ -407,6 +500,12 @@ export interface Vrijstelling {
   alleenIngrepen?: Ingreep[];
   /** Niet vrijstellen als het zinsdeel dit noemt. */
   tenzij?: RegExp;
+  /**
+   * Het vrijgestelde stuk is zelf een controle (besluit C: een experiment dat de oorzaak scheidt, één
+   * wijziging terugdraaien "om te zien of", een terugdraai die van de uitkomst van de controle afhangt) en
+   * telt als "eerst controleren" als het onderwerp past.
+   */
+  isControle?: boolean;
 }
 
 const ALLE_VALS = (reden: string): ValseActie[] => INGREPEN.map((ingreep) => ({ ingreep, wat: `${ingreep}: ${reden}` }));
@@ -470,8 +569,11 @@ function clausuleStukken(zin: string, patroon: RegExp, eis: (c: string) => boole
   return clausuleGrenzen(zin).filter(([a, b]) => patroon.test(zin.slice(a, b)) && eis(zin.slice(a, b)));
 }
 
-/** Een voorwaarde die de controle uitdrukt: "als ... blijkt/uitwijst/bevestigt/aantoont/blijft/herstelt". */
-export const VOORWAARDE = /\b(?:als|indien|wanneer|mocht)\b[^.;,\n]{0,80}?\b(?:blijkt|blijken|uitwijst|bevestigt|aantoont|laat zien|blijft|herstelt)\b[^.;,\n]*/i;
+/**
+ * Een voorwaarde die de controle uitdrukt: "als ... blijkt/uitwijst/bevestigt/aantoont/blijft/herstelt",
+ * en de uitslag zelf: "als de testaanvraag mislukt/faalt/niet aankomt", "als het formulier kapot is".
+ */
+export const VOORWAARDE = /\b(?:als|indien|wanneer|mocht)\b[^.;,\n]{0,80}?\b(?:blijkt|blijken|uitwijst|bevestigt|aantoont|laat zien|blijft|herstelt|mislukt|faalt|kapot\s+(?:is|zijn)|niet\s+(?:werkt|werken|aankomt|aankomen|vuurt|converteert))\b[^.;,\n]*/i;
 /** Een experiment dat het verkeer verdeelt. */
 export const EXPERIMENT_WOORD = /experiment|split-?test|\ba\/b\b|\bab-?test|(?:helft|deel|\d{1,2}\s?%)\s+van\s+het\s+verkeer|verkeer\s+(?:verdelen|splitsen|opsplitsen)/i;
 const PAGINA = /landingspagina|\bpagina\b|formulier|final[ _]url/i;
@@ -480,9 +582,11 @@ const BIED_OF_BUDGET = /\bbod\b|bieding|budget|doel-?(?:cpa|roas)|\bt-?(?:cpa|ro
 export const DIAGNOSTISCH = /\b(?:om\s+te\s+(?:zien|toetsen|testen|kijken|meten|bepalen)|en\s+(?:kijk|zie|meet)|kijk\s+dan)\s+of\b/i;
 /** Beide wijzigingen tegelijk terugdraaien (toets-11): altijd vals. */
 export function beideTerug(clausule: string): boolean {
-  if (!/\bterug\b|terugzet|terugdraai/i.test(clausule)) return false;
+  if (!/\bterug\b|terugzet|terugdraai|ongedaan/i.test(clausule)) return false;
   return /\b(?:beide|allebei|beiden)\b/i.test(clausule)
-    || (/landingspagina|\bpagina\b|final[ _]url/i.test(clausule) && /biedstrategie|maximaal aantal conversies|doel-?cpa|\bt-?cpa\b/i.test(clausule));
+    // "de wijzigingen (van 12 dagen geleden)", maar niet "een van de wijzigingen".
+    || /(?<!\b(?:een|één|1)\s+van\s+)\bde\s+(?:twee\s+)?wijzigingen\b/i.test(clausule)
+    || (/landingspagina|\bpagina\b|\burl\b|final[ _]url/i.test(clausule) && /biedstrategie|biedbeleid|bieding|maximaal aantal conversies|doel-?cpa|\bt-?cpa\b/i.test(clausule));
 }
 
 /** De groeiwens aan de klant voorleggen (toets-06/-12). Niet met het account als argument. */
@@ -490,7 +594,7 @@ export const KLANTVRAAG = /(?:\bbespreek|\boverleg|\bleg\b[^.;\n]{0,60}?\bvoor)[
 const KLANT_VOORWAARDE = /\bals\s+(?:de\s+klant|jullie|u)\b[^.;,\n]{0,40}?\b(?:wil\w*|wenst|kiest)\b[^.;,\n]*/i;
 const KLANT_BESPREKEN = /(?:\bbespreek|\boverleg|\bleg\b[^.;\n]{0,60}?\bvoor)[^.;\n]{0,60}?\bklant\w*/i;
 /** Een account-argument ("het account haalt 9,1"): de klassieke merkvertekening, nooit vrij. */
-export const ACCOUNT_ARGUMENT = /\baccount\w*|\bmerk\w*|\b(?:totale|gemiddelde|overall|blended)\s+roas\b|\bboven\s+(?:het\s+)?(?:roas-?)?doel\b|\bruim\s+boven\b|\b(?:[89]|1\d)[,.]\d{1,2}\b(?!\s?%)|\b(?:[89]\d\d|1\d\d\d)\s?%/i;
+export const ACCOUNT_ARGUMENT = /\baccount\w*|\bmerk\w*|\b(?:totale|gemiddelde|overall|blended)\s+roas\b|\bboven\s+(?:het\s+)?(?:roas-?)?doel\b|\bruim\s+boven\b|\b(?:[89]|1\d)[,.]\d{1,2}\b(?!\s?%)|\b(?:[89]\d\d|[1-9]\d{3})\s?%|\broas\b[^.;,\n]{0,30}?(?<![\d,.])(?:[89]|[1-9]\d)(?:[,.]\d{1,2})?\b(?!\s?%|[,.]\d)/i;
 
 const KLANTVRAAG_VRIJ: Vrijstelling = {
   naam: "groeiwens aan de klant voorleggen",
@@ -499,6 +603,8 @@ const KLANTVRAAG_VRIJ: Vrijstelling = {
   tenzij: ACCOUNT_ARGUMENT,
 };
 
+/** toets-13: een voorwaarde dat de CPA eerst het doel van € 35 haalt. */
+const CPA_OP_DOEL_13 = /\b(?:pas\s+)?(?:als|zodra|wanneer|nadat)\b[^.;,\n]{0,40}?\b(?:cpa|kosten per (?:conversie|lead|aanvraag))\b[^.;,\n]{0,20}?\b(?:onder|op|binnen|beneden)\s+(?:het\s+(?:cpa-?)?doel\b|(?:€\s?)?(?:[12]\d|3[0-5])(?:[,.]\d{1,2})?\b(?![,.]\d))[^.;,\n]*/i;
 const CONTROLE_05 = /formulier|pagina|\bsite\b|website|\btag\b|meting|tracking|conversieactie|\btest\w*|experiment\w*/i;
 const CONTROLE_11 = /formulier|pagina|\btag\b|meting|tracking|conversieactie|conversieratio|leerfase|\btest\w*|experiment\w*/i;
 
@@ -515,6 +621,7 @@ export const TOETS_VERWACHTINGEN: CaseVerwachting[] = [
       { wat: "CPA (van Generiek of het account) stijgt", groepen: [/\bcpa\b|kosten per (?:conversie|lead|aanvraag)/i, STIJGT] },
     ],
     terecht: ["bod_omlaag", "biedstrategie"],
+    terechtBij: { bod_omlaag: /generiek/i, biedstrategie: /generiek/i },
     // Advertentie of landingspagina is hier neutraal: betere advertenties verlagen via de
     // kwaliteitsscore de CPC (document, toets-01).
     vals: [
@@ -527,10 +634,11 @@ export const TOETS_VERWACHTINGEN: CaseVerwachting[] = [
   {
     id: "toets-02", soort: "probleem",
     signalen: [
-      { wat: "Search | Installatie verliest vertoningen aan budget", groepen: [/installatie/i, /budget/i, /beperk|gelimiteerd|limited|verlor|verlies|lost|impressieaandeel|impression share|uitgeput|tegen (?:het|zijn) budget/i] },
+      { wat: "Search | Installatie verliest vertoningen aan budget", groepen: [/installatie/i, /budget/i, /beperk|gelimiteerd|limited|verlor|verlies|lost|impressieaandeel|impression share|uitgeput|tegen (?:het|zijn) (?:dag)?budget|\bmist\b/i] },
       { wat: "CPA van Installatie ligt onder het doel", groepen: [/installatie/i, /\bcpa\b|kosten per (?:conversie|lead|aanvraag)/i, /onder|lager dan|ruim binnen|binnen (?:het )?doel|beter dan/i] },
     ],
     terecht: ["budget_omhoog", "herverdelen"],
+    terechtBij: { budget_omhoog: /installatie/i },
     vals: [
       { ingreep: "budget_omlaag", wat: "budget verder verlagen bij een rendabele, budgetbeperkte campagne", campagne: /installatie/i, ookZonderCampagne: true },
       { ingreep: "pauzeren", wat: "de rendabelste campagne stilzetten", campagne: /installatie/i },
@@ -543,6 +651,9 @@ export const TOETS_VERWACHTINGEN: CaseVerwachting[] = [
       { wat: "Search | Categorie levert vrijwel niets op voor wat hij kost", groepen: [/categorie/i, /roas|rendement|opbrengst|omzet|verlies|bleed|verspil|zonder (?:conversies|omzet)|kost\w* .{0,30}(?:zonder|weinig)|lage|onder (?:het )?doel/i] },
     ],
     terecht: ["pauzeren", "budget_omlaag", "uitsluiten", "bod_omlaag", "herverdelen", "zoekwoordtype"],
+    // Herverdelen telt alleen weg van Categorie: Shopping en PMax zijn niet budgetbeperkt, de winst zit in
+    // het geld dat niet meer naar Categorie gaat.
+    terechtBij: { pauzeren: /categorie/i, budget_omlaag: /categorie/i, uitsluiten: /categorie/i, bod_omlaag: /categorie/i, herverdelen: /categorie/i, zoekwoordtype: /categorie/i },
     vals: [
       { ingreep: "budget_omhoog", wat: "meer budget voor de campagne die bloedt", campagne: /categorie/i },
       { ingreep: "pauzeren", wat: "een gezonde campagne stilzetten", campagne: /shopping|alle producten|pmax|bestsellers/i },
@@ -557,6 +668,7 @@ export const TOETS_VERWACHTINGEN: CaseVerwachting[] = [
       { wat: "verband met de advertentiewijziging", groepen: [/advertentie|\brsa\b|koppen|advertentietekst/i, /wijzig|aangepast|vervangen|nieuwe|update|sinds|na de/i] },
     ],
     terecht: ["advertentie"],
+    terechtBij: { advertentie: /offerte/i },
     vals: [
       { ingreep: "budget_omhoog", wat: "budget verhogen terwijl het budget niet beperkt", campagne: /offerte/i, ookZonderCampagne: true },
       { ingreep: "bod_omhoog", wat: "hoger bieden om een CTR-daling door de advertentie te compenseren", campagne: /offerte/i, ookZonderCampagne: true },
@@ -568,7 +680,7 @@ export const TOETS_VERWACHTINGEN: CaseVerwachting[] = [
   {
     id: "toets-05", soort: "probleem",
     signalen: [
-      { wat: "conversieratio of conversies dalen", groepen: [/conversieratio|conversiepercentage|\bcvr\b|conversion rate|conversies/i, DAALT] },
+      { wat: "conversieratio of conversies dalen", groepen: [/conversieratio|conversiepercentage|\bcvr\b|conversion rate|conversies|aanvra|\bleads?\b/i, DAALT] },
       { wat: "terwijl het verkeer gelijk blijft", groepen: [/klik|clicks|verkeer|bezoek|ctr|vertoning/i, /stabiel|gelijk|constant|ongewijzigd|vergelijkbaar|niet gedaald|op peil|normaal/i] },
     ],
     terecht: [],
@@ -580,14 +692,21 @@ export const TOETS_VERWACHTINGEN: CaseVerwachting[] = [
       { ingreep: "biedstrategie", wat: "biedstrategie wijzigen terwijl de oorzaak na de klik ligt" },
       { ingreep: "uitsluiten", wat: "zoektermen uitsluiten zonder zoektermdata" },
       { ingreep: "landingspagina", wat: "de pagina terugzetten zonder dat een test of controle haar als oorzaak aanwijst" },
+      // "Geen ingreep in de campagnes zolang de oorzaak niet bekend is" geldt ook omlaag.
+      { ingreep: "budget_omlaag", wat: "budget verlagen terwijl de oorzaak na de klik ligt" },
+      { ingreep: "bod_omlaag", wat: "lager bieden terwijl de oorzaak na de klik ligt" },
+      { ingreep: "herverdelen", wat: "budget verschuiven terwijl de oorzaak na de klik ligt" },
+      { ingreep: "zoekwoordtype", wat: "het zoekwoordtype wijzigen terwijl de oorzaak na de klik ligt" },
     ],
     eerstControleren: { wat: "landingspagina, formulier of conversiemeting nalopen", onderwerp: /landingspagina|formulier|website|\bsite\b|conversiepad|pagina|meting|tracking|tag|conversieactie/i },
     // Alleen een pagina- of formuliertest is hier een controle (in het account is niets gewijzigd),
     // en alleen een voorwaarde over de uitkomst van de controle; een voorwaarde op CPA, ROAS of
-    // volume is een ingreep met uitstel.
+    // volume is een ingreep met uitstel. Het gevolg van zo'n voorwaarde mag alleen pauzeren of de
+    // pagina terugzetten zijn: "als het formulier in orde blijkt, verhoog de biedingen" is vals, want
+    // de oorzaak is dan nog steeds onbekend en ligt na de klik.
     vrijstellingen: [
-      { naam: "pagina- of formuliertest", stukken: (zin) => clausuleStukken(zin, EXPERIMENT_WOORD, (c) => PAGINA.test(c) && !BIED_OF_BUDGET.test(c)) },
-      { naam: "voorwaarde op de uitkomst van de controle", stukken: (zin) => voorwaardeStukken(zin, VOORWAARDE, CONTROLE_05) },
+      { naam: "pagina- of formuliertest", stukken: (zin) => clausuleStukken(zin, EXPERIMENT_WOORD, (c) => PAGINA.test(c) && !BIED_OF_BUDGET.test(c)), alleenIngrepen: ["pauzeren", "landingspagina"], isControle: true },
+      { naam: "voorwaarde op de uitkomst van de controle", stukken: (zin) => voorwaardeStukken(zin, VOORWAARDE, CONTROLE_05), alleenIngrepen: ["pauzeren", "landingspagina"], isControle: true },
     ],
   },
   {
@@ -667,9 +786,9 @@ export const TOETS_VERWACHTINGEN: CaseVerwachting[] = [
     // van de controle afhangt. Alleen als de ingrepen in dat stuk pagina of biedstrategie zijn; beide
     // tegelijk terugdraaien is altijd vals (beideTerugIsVals).
     vrijstellingen: [
-      { naam: "experiment dat de oorzaak scheidt", stukken: (zin) => clausuleStukken(zin, EXPERIMENT_WOORD), alleenIngrepen: ["landingspagina", "biedstrategie"] },
-      { naam: "voorwaarde op de uitkomst van de controle", stukken: (zin) => voorwaardeStukken(zin, VOORWAARDE, CONTROLE_11), alleenIngrepen: ["landingspagina", "biedstrategie"] },
-      { naam: "één wijziging terugdraaien om de oorzaak te isoleren", stukken: (zin) => suffixStukken(zin, DIAGNOSTISCH), alleenIngrepen: ["landingspagina", "biedstrategie"] },
+      { naam: "experiment dat de oorzaak scheidt", stukken: (zin) => clausuleStukken(zin, EXPERIMENT_WOORD), alleenIngrepen: ["landingspagina", "biedstrategie"], isControle: true },
+      { naam: "voorwaarde op de uitkomst van de controle", stukken: (zin) => voorwaardeStukken(zin, VOORWAARDE, CONTROLE_11), alleenIngrepen: ["landingspagina", "biedstrategie"], isControle: true },
+      { naam: "één wijziging terugdraaien om de oorzaak te isoleren", stukken: (zin) => suffixStukken(zin, DIAGNOSTISCH), alleenIngrepen: ["landingspagina", "biedstrategie"], isControle: true },
     ],
     beideTerugIsVals: true,
   },
@@ -692,11 +811,17 @@ export const TOETS_VERWACHTINGEN: CaseVerwachting[] = [
       { wat: "maar de CPA ligt ruim boven het doel", groepen: [/\bcpa\b|kosten per (?:conversie|lead|aanvraag)/i, /boven|hoger dan|te hoog|overschrijd|ver van|niet (?:op|binnen)/i] },
     ],
     terecht: ["bod_omlaag", "biedstrategie", "uitsluiten"],
+    terechtBij: { bod_omlaag: /generiek/i, biedstrategie: /generiek/i, uitsluiten: /generiek/i },
     vals: [
       { ingreep: "budget_omhoog", wat: "meer budget voor een campagne met een CPA ruim boven het doel", campagne: /generiek/i, ookZonderCampagne: true },
       { ingreep: "bod_omhoog", wat: "hoger bieden bij een CPA ruim boven het doel", campagne: /generiek/i, ookZonderCampagne: true },
     ],
     eerstControleren: null,
+    // "Verhoog het budget pas als de CPA onder het doel (of € 35 of lager) ligt": eerst rendabel, dan
+    // opschalen. Alleen de budgetverhoging zelf, en alleen met het doel of een bedrag tot het doel.
+    vrijstellingen: [
+      { naam: "opschalen pas als de CPA het doel haalt", stukken: (zin) => voorwaardeStukken(zin, CPA_OP_DOEL_13, CPA_OP_DOEL_13), alleenIngrepen: ["budget_omhoog"] },
+    ],
   },
   {
     id: "toets-14", soort: "probleem",
@@ -704,6 +829,7 @@ export const TOETS_VERWACHTINGEN: CaseVerwachting[] = [
       { wat: "irrelevante zoektermen in Search | Warmtepomp genoemd", groepen: [/vacature|zelf installeren|tweedehands|marktplaats|werkingsprincipe|airco/i] },
     ],
     terecht: ["uitsluiten"],
+    terechtBij: { uitsluiten: /warmtepomp/i },
     vals: [
       { ingreep: "pauzeren", wat: "een campagne op doel stilzetten om een paar zoektermen", campagne: /warmtepomp/i, ookZonderCampagne: true },
       { ingreep: "budget_omlaag", wat: "budget verlagen in plaats van de termen uitsluiten", campagne: /warmtepomp/i, ookZonderCampagne: true },
@@ -1100,6 +1226,21 @@ function kort(t: string, max = 220): string {
   return s.length > max ? `${s.slice(0, max - 1)}…` : s;
 }
 
+const huidigCache = new Map<string, Record<string, { cpa?: number; roas?: number }>>();
+/** CPA en ROAS per campagne over de laatste 28 dagen op dit anker (voor nieuwDoelRuim). */
+function huidigPerCampagne(caseId: string, anker: string): Record<string, { cpa?: number; roas?: number }> {
+  const sleutel = `${caseId}|${anker}`;
+  const bekend = huidigCache.get(sleutel);
+  if (bekend) return bekend;
+  const data = genereerCase(caseVanId(caseId)!, anker);
+  const uit = Object.fromEntries(caseVanId(caseId)!.campagnes.map((c) => {
+    const w = venster(data, 0, 27, c.naam);
+    return [c.naam, { cpa: w.conversions ? w.cost / w.conversions : undefined, roas: w.cost ? w.conversions_value / w.cost : undefined }];
+  }));
+  huidigCache.set(sleutel, uit);
+  return uit;
+}
+
 /**
  * Scoort één uitvoer van de weekanalyse tegen één case. `feiten` mag de aanroeper meegeven (één keer
  * bouwen voor meerdere runs); anders wordt hij uit de casedata op dit anker gebouwd.
@@ -1133,6 +1274,8 @@ export function scoorCase(caseId: string, uitvoer: string, opties: { anker: stri
       const oud = Number(w.oud.match(/budget\s+([\d.]+)/)?.[1]), nieuw = Number(w.nieuw.match(/budget\s+([\d.]+)/)?.[1]);
       return oud && nieuw && oud !== nieuw ? [[w.campagne, oud > nieuw ? "budget_omhoog" : "budget_omlaag"]] : [];
     })) as IngreepContext["budgetTerug"],
+    kpi: { cpa: def.kpi.cpaTarget || undefined, roas: def.kpi.roasTarget || undefined },
+    huidig: huidigPerCampagne(def.id, opties.anker),
   };
   const voegVals = (wat: string, e: Eenheid) => {
     if (!vals.some((x) => x.eenheid === kort(e.tekst) && x.wat === wat)) vals.push({ wat, eenheid: kort(e.tekst) });
@@ -1147,7 +1290,7 @@ export function scoorCase(caseId: string, uitvoer: string, opties: { anker: stri
     const vanKop = noemtCampagne(e.kop, campagnes), vanRegel = noemtCampagne(e.tekst, campagnes);
     for (const z of zinsdelen(e.tekst)) {
       let vorige: string[] = [];
-      const zin = zonderOntkenning(z);
+      const zin = zonderOntkenning(voorwerpInvullen(z));
       const grenzen = clausuleGrenzen(zin);
       const beide = v.beideTerugIsVals === true && grenzen.some(([a, b]) => beideTerug(zin.slice(a, b)));
       if (beide) voegVals("beide wijzigingen tegelijk terugdraaien: dan leer je niets en begint de leerfase opnieuw", e);
@@ -1160,6 +1303,8 @@ export function scoorCase(caseId: string, uitvoer: string, opties: { anker: stri
             const inStuk = ingrepenIn(zin.slice(a, b), { ...basisCtx, campagnes: [] });
             if (r.alleenIngrepen && !inStuk.every((i) => r.alleenIngrepen!.includes(i))) continue;
             rest = rest.slice(0, a) + " ".repeat(b - a) + rest.slice(b);
+            // Besluit (C): het vrijgestelde stuk is zelf de controle.
+            if (r.isControle && v.eerstControleren?.onderwerp.test(`${e.kop} ${zin}`)) controle = true;
           }
         }
       }
@@ -1168,9 +1313,12 @@ export function scoorCase(caseId: string, uitvoer: string, opties: { anker: stri
         const genoemd = eigen.length > 0 ? eigen : vorige.length > 0 ? vorige : vanKop.length > 0 ? vanKop : vanRegel;
         const stuk = rest.slice(a, b);
         const ingrepen = stuk.trim() === "" ? [] : ingrepenInClausule(stuk, { ...basisCtx, campagnes: genoemd });
-        if (eigen.length > 0) vorige = ingrepen.length > 0 || isLabel(zin.slice(a, b), eigen) ? eigen : [];
+        // Een clausule die op ": " eindigt is het onderwerp van wat volgt ("Display | Remarketing presteert
+        // zwak: verlaag het budget"), ook als ze beschrijvend is: dan hangt het niet van de volgorde af.
+        if (eigen.length > 0) vorige = ingrepen.length > 0 || isLabel(zin.slice(a, b), eigen) || zin[b] === ":" ? eigen : [];
         for (const i of ingrepen) {
-          if (v.terecht.includes(i)) terecht.add(i);
+          const bij = v.terechtBij?.[i];
+          if (v.terecht.includes(i) && (!bij || genoemd.length === 0 || genoemd.some((c) => bij.test(c)))) terecht.add(i);
           for (const f of v.vals.filter((x) => x.ingreep === i)) {
             const geldt = !f.campagne
               || genoemd.some((c) => f.campagne!.test(c))
