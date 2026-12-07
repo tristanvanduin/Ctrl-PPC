@@ -114,7 +114,30 @@ export type Contextinvoer = {
   hypotheses: readonly Hypotheseregel[] | null;
   /** Waarom voorstellen en logboek ontbreken, in één zin; null als ze erin staan. */
   nietOpgenomen?: string | null;
+  /**
+   * Bronnen die NIET te lezen waren, met de melding. Zonder dit veld las een leesfout als "geen
+   * data": een time-out op client_settings gaf "nog niets gesynchroniseerd" in de prompt, en het
+   * model zei de specialist stellig dat de klant geen data had (review 7 december 2026). Geen data
+   * en niet kunnen kijken zijn verschillende uitkomsten.
+   */
+  leesfouten?: Leesfouten;
 };
+
+export type Leesfouten = {
+  /** De maandcijfers per kanaal (fetchBlendedHistoricalData); dan zijn ook de kanalen onbekend. */
+  maanden?: string | null;
+  /** De bevindingen (sop_insights). */
+  bevindingen?: string | null;
+  /** Het hypothese-logboek (sprint_hypotheses, niet meer wachtend). */
+  hypotheses?: string | null;
+  /** De beursstatus (editieFeitenContext). */
+  beurs?: string | null;
+};
+
+/** De zin bij een bron die niet te lezen was. */
+export function nietTeLezen(melding: string): string {
+  return `Niet te lezen (${inkorten(melding, 120)}). Dat zegt niets over of er data is; zeg dat als ernaar gevraagd wordt, en noem het geen nul of "geen data".`;
+}
 
 /**
  * De grenzen. Gekozen op "genoeg om over te praten, niet genoeg om de rekening te laten ontploffen";
@@ -227,6 +250,7 @@ export function aandeelPerKanaal(perKanaal: readonly KanaalReeks[], v: Venster):
 }
 
 function kanalenBlok(invoer: Contextinvoer): string {
+  if (invoer.leesfouten?.maanden) return `GEKOPPELDE KANALEN MET DATA: onbekend. ${nietTeLezen(invoer.leesfouten.maanden)}`;
   if (invoer.kanalen.length === 0) return "GEKOPPELDE KANALEN MET DATA: geen enkel kanaal met data";
   const zonder = ALLE_KANALEN.filter((k) => !invoer.kanalen.includes(k));
   return `GEKOPPELDE KANALEN MET DATA: ${invoer.kanalen.map(naam).join(", ")}${zonder.length ? ` (geen data: ${zonder.map(naam).join(", ")})` : ""}`;
@@ -245,6 +269,7 @@ function verdelingBlok(invoer: Contextinvoer): string {
 }
 
 function maandenBlok(invoer: Contextinvoer): string {
+  if (invoer.leesfouten?.maanden) return `MAANDCIJFERS PER KANAAL\n${nietTeLezen(invoer.leesfouten.maanden)}`;
   if (invoer.perKanaal.length === 0) {
     return "MAANDCIJFERS PER KANAAL\nGeen maandrijen gevonden voor deze klant. Dat betekent dat er nog niets gesynchroniseerd is, niet dat de prestaties nul waren.";
   }
@@ -271,10 +296,19 @@ function maandenBlok(invoer: Contextinvoer): string {
 
 /**
  * De campagnes per kanaal: de grootste MAX_CAMPAGNES_PER_KANAAL op kosten, en samen nooit meer dan
- * MAX_CAMPAGNES. De staart wordt OPGETELD en niet weggelaten: anders lijkt de som van de campagnes
- * niet te kloppen met de kanaalcijfers, en dan gaat het gesprek over dat verschil.
+ * MAX_CAMPAGNES. De staart wordt OPGETELD en niet weggelaten, zodat de campagnes samen het hele
+ * kanaal zijn en niet alleen de top.
+ *
+ * Dat de som dan precies het kanaalcijfer uit de verdeling is, is NIET beloofd: de campagnes tellen
+ * per dag tot vandaag (telCampagnes), de kanaalcijfers per maand (Google uit fact_core). Dag- en
+ * maandrijen komen uit twee syncmomenten en verschillen in de lopende maand (AGENTS.md, de
+ * cijfercontrole: op de demo november 2026 49 tegen 47,12 conversies). De kop zegt dat, zodat het
+ * model een klein verschil niet als datafout aanwijst (review 7 december 2026).
  */
+export const CAMPAGNES_TELLING = "per dag geteld, de kanaalcijfers per maand: lopende maand kan licht afwijken, geen datafout";
+
 function campagneBlok(invoer: Contextinvoer): string {
+  if (invoer.leesfouten?.maanden) return "CAMPAGNES PER KANAAL\nNiet gelezen: zonder maandcijfers zijn de kanalen niet bekend. Zeg dat als ernaar gevraagd wordt.";
   const metData = invoer.campagnes.filter((c) => c.fout || c.campagnes.length > 0);
   if (metData.length === 0) return "CAMPAGNES PER KANAAL\nGeen campagnerijen in het venster.";
   // De ruimte eerlijk verdelen: elk kanaal eerst zijn plekken tot het plafond, in de volgorde van de kanalen.
@@ -296,7 +330,7 @@ function campagneBlok(invoer: Contextinvoer): string {
     return `${naam(c.kanaal)} (top ${gebruikt.length} op kosten van ${gesorteerd.length})\n${regels.join("\n")}`;
   });
   const venster = invoer.venster ? ` (${venstertekst(invoer.venster)})` : "";
-  return `CAMPAGNES PER KANAAL${venster}\n${blokken.join("\n")}`;
+  return `CAMPAGNES PER KANAAL${venster}; ${CAMPAGNES_TELLING}\n${blokken.join("\n")}`;
 }
 
 const ERNST_RANG: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3, positive: 4 };
@@ -346,7 +380,8 @@ export function laatsteBevindingen(rijen: readonly InzichtRij[]): Bevindingregel
   });
 }
 
-function bevindingenBlok(bevindingen: readonly Bevindingregel[]): string {
+function bevindingenBlok(bevindingen: readonly Bevindingregel[], fout?: string | null): string {
+  if (fout) return `LAATSTE BEVINDINGEN PER KANAAL\n${nietTeLezen(fout)}`;
   if (bevindingen.length === 0) return "LAATSTE BEVINDINGEN PER KANAAL\nGeen bevindingen uit analyses vastgelegd.";
   const groepen = new Map<string, Bevindingregel[]>();
   for (const b of bevindingen) {
@@ -368,8 +403,9 @@ function voorstellenBlok(invoer: Contextinvoer): string {
   return `OPEN VOORSTELLEN (de bovenste ${regels.length} van ${aantal} die op een oordeel wachten, hoogste ICE eerst, zoals 'Wat nu')\n${regels.join("\n")}`;
 }
 
-function hypotheseBlok(hypotheses: readonly Hypotheseregel[] | null, nietOpgenomen: string | null | undefined): string {
+function hypotheseBlok(hypotheses: readonly Hypotheseregel[] | null, nietOpgenomen: string | null | undefined, fout?: string | null): string {
   if (hypotheses === null) return `HYPOTHESE-LOGBOEK\n${nietOpgenomen ?? "Niet opgenomen."}`;
+  if (fout) return `HYPOTHESE-LOGBOEK\n${nietTeLezen(fout)}`;
   if (hypotheses.length === 0) {
     return "HYPOTHESE-LOGBOEK\nNog geen beoordeelde of lopende hypotheses voor deze klant.";
   }
@@ -429,12 +465,13 @@ export function bouwSysteemPrompt(invoer: Contextinvoer): Contextresultaat {
     "",
     campagneBlok(invoer),
     "",
-    bevindingenBlok(invoer.bevindingen),
+    bevindingenBlok(invoer.bevindingen, invoer.leesfouten?.bevindingen),
     "",
-    ...(invoer.beurs.trim() ? [`BEURSSTATUS (voorberekend; gebruik deze status, niet zelf herberekenen)\n${invoer.beurs.trim()}`, ""] : []),
+    ...(invoer.leesfouten?.beurs ? [`BEURSSTATUS\n${nietTeLezen(invoer.leesfouten.beurs)}`, ""]
+      : invoer.beurs.trim() ? [`BEURSSTATUS (voorberekend; gebruik deze status, niet zelf herberekenen)\n${invoer.beurs.trim()}`, ""] : []),
     voorstellenBlok(invoer),
     "",
-    hypotheseBlok(invoer.hypotheses, invoer.nietOpgenomen),
+    hypotheseBlok(invoer.hypotheses, invoer.nietOpgenomen, invoer.leesfouten?.hypotheses),
   ];
   // Een leeg verdelingsblok (geen data) laat geen dubbele lege regel achter.
   const prompt = delen.filter((d, i) => !(d === "" && delen[i - 1] === "")).join("\n").replace(/\n{3,}/g, "\n\n");

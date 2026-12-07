@@ -15,6 +15,7 @@
 import { LOGBOEK_DAGEN, voorstelItems, type HypotheseRij } from "./logboek";
 import { watNuItems } from "./trechter";
 import type { Kanaal } from "../kanalen/beschikbaar";
+import { isDemoClientId } from "../demo/demo-mode";
 
 export interface ZwaarsteVoorstel {
   id: string;
@@ -92,4 +93,15 @@ export function wachtendePerKlant(rijen: readonly (HypotheseRij & { client_id: s
     })
     .filter((k) => k.aantal > 0)
     .sort((a, b) => (b.zwaarste?.ice ?? -1) - (a.zwaarste?.ice ?? -1) || b.aantal - a.aantal || a.clientId.localeCompare(b.clientId));
+}
+
+/**
+ * Wat de Vandaag-pagina per klant toont. In demo-modus alleen de demoklanten (GreenTech en de
+ * geo-klonen): de demo toont nooit echte klanten, maar de wachtende voorstellen van de demoklant
+ * staan WEL in de database, en "Wat nu" op zijn Overzicht leest precies die rijen. Eerder tekende het
+ * blok in demo-modus helemaal niet, en zag de rookproef (die Vandaag als ?demo=1 opent) het dus nooit
+ * (review 7 december 2026).
+ */
+export function wachtendVoorVandaag(rijen: readonly (HypotheseRij & { client_id: string })[], opties: { demo: boolean; nu?: Date }): WachtendPerKlant[] {
+  return wachtendePerKlant(opties.demo ? rijen.filter((r) => isDemoClientId(r.client_id)) : rijen, opties.nu);
 }

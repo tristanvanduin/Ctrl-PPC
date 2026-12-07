@@ -16,7 +16,7 @@ import {
 import { ga4SignalToFeedItem } from "./adapters-ga4";
 import type { SignalStory } from "@/lib/signals/types";
 import { demoFeedItems, DEMO_AUTO_RESOLVED } from "./owners-mock";
-import { wachtendePerKlant, type WachtendPerKlant } from "@/lib/overzicht/wachtende-voorstellen";
+import { wachtendVoorVandaag, type WachtendPerKlant } from "@/lib/overzicht/wachtende-voorstellen";
 import type { HypotheseRij } from "@/lib/overzicht/logboek";
 
 /**
@@ -72,7 +72,7 @@ export interface TodayFeed {
   newByBand: Record<FeedSeverity, number>;
   /**
    * Per klant de wachtende voorstellen en het zwaarste, met dezelfde regels als "Wat nu" op het
-   * Overzicht (lib/overzicht/wachtende-voorstellen.ts). null: niet gelezen (demo-modus, geen
+   * Overzicht (lib/overzicht/wachtende-voorstellen.ts). null: niet gelezen (geen
    * database, of de lezing faalde).
    */
   wachtend: WachtendeStand | null;
@@ -213,11 +213,13 @@ export function useTodayFeed(): TodayFeed {
           order: { column: "created_at", ascending: false }, limit: WACHTEND_MAX_RIJEN,
         });
         if (cancelled) return;
-        if (wachtendRes.error || demoMode) setWachtend(null);
+        // Ook in demo-modus, dan alleen de demoklanten (wachtendVoorVandaag): hun voorstellen staan
+        // echt in de database en zijn wat "Wat nu" op hun Overzicht toont.
+        if (wachtendRes.error) setWachtend(null);
         else {
           const rijen = (wachtendRes.data ?? []) as unknown as (HypotheseRij & { client_id: string })[];
           setWachtend({
-            perKlant: wachtendePerKlant(rijen, now).map((k) => ({ ...k, clientName: nm(k.clientId) })),
+            perKlant: wachtendVoorVandaag(rijen, { demo: demoMode, nu: now }).map((k) => ({ ...k, clientName: nm(k.clientId) })),
             afgekapt: rijen.length >= WACHTEND_MAX_RIJEN,
           });
         }

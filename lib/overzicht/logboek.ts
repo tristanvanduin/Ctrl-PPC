@@ -467,13 +467,23 @@ export function notitieItems(rijen: readonly NotitieRij[], vanaf: string): Logbo
 
 // ── Samenvoegen, filteren, de lege staat ────────────────────────────────────────────────────────
 
-/** De nieuwste eerst, hooguit LOGBOEK_MAX. Bij gelijke tijd een vaste volgorde (de id), zodat twee
- *  verzoeken dezelfde lijst geven. */
+/**
+ * De nieuwste eerst, hooguit LOGBOEK_MAX. Bij gelijke tijd een vaste volgorde (de id), zodat twee
+ * verzoeken dezelfde lijst geven.
+ *
+ * De voorstellen vallen nooit af. "Wat nu" kiest zijn zwaarste voorstel uit deze lijst, en Vandaag en
+ * de chat kiezen het uit de rijen zelf (lib/overzicht/wachtende-voorstellen.ts). Kapte het maximum
+ * alles samen af, dan viel bij een drukke maand (meer dan LOGBOEK_MAX regels) een ouder voorstel uit
+ * Wat nu terwijl Vandaag het als zwaarste toonde (review 7 december 2026). Het zijn er hooguit
+ * VOORSTELLEN_MAX (plus de demovoorbeelden); de andere regels vullen aan tot het maximum.
+ */
 export function sorteerLogboek(items: readonly LogboekItem[]): LogboekItem[] {
-  return [...items]
+  const geldig = [...items]
     .filter((i) => Number.isFinite(tijdMs(i.tijd)))
-    .sort((a, b) => tijdMs(b.tijd) - tijdMs(a.tijd) || a.id.localeCompare(b.id))
-    .slice(0, LOGBOEK_MAX);
+    .sort((a, b) => tijdMs(b.tijd) - tijdMs(a.tijd) || a.id.localeCompare(b.id));
+  const voorstellen = geldig.filter((i) => i.soort === "voorstel");
+  const rest = new Set(geldig.filter((i) => i.soort !== "voorstel").slice(0, Math.max(0, LOGBOEK_MAX - voorstellen.length)));
+  return geldig.filter((i) => i.soort === "voorstel" || rest.has(i)).slice(0, Math.max(LOGBOEK_MAX, voorstellen.length));
 }
 
 // ── Aandacht en routine (besluit eigenaar, 7 december 2026) ─────────────────────────────────────
@@ -521,27 +531,50 @@ function analyseSamenvatting(items: readonly LogboekItem[]): string {
 }
 
 /**
+ * Een mislukte sync waar later in de lijst een "slaagt weer" van hetzelfde kanaal op volgt: een
+ * storing die VOORBIJ is. Die hoort niet als rode regel bovenaan, want zo leest een storing van twee
+ * weken terug als een lopende, terwijl het herstel dichtgeklapt in de routine staat (review
+ * 7 december 2026). Hij gaat mee naar de routineregel van het herstel; een storing die nog loopt
+ * (geen herstel erna) blijft bovenaan.
+ */
+function isVoorbijeStoring(i: LogboekItem, items: readonly LogboekItem[]): boolean {
+  if (i.soort !== "datastand" || i.toon !== "alarm" || !i.kanaal) return false;
+  const t = tijdMs(i.tijd);
+  return items.some((j) => j.soort === "datastand" && j.toon === "goed" && j.kanaal === i.kanaal && tijdMs(j.tijd) > t);
+}
+
+/**
  * De lijst in tweeën: wat aandacht vraagt (als eigen regels, in de volgorde van de invoer) en de
  * routine, samengevat per soort. Zuiver: de kaart geeft er de lijst van de gekozen kanaalkeuze in.
+ *
+ * Naast `isRoutine` (per regel) kijkt dit naar de hele lijst: een mislukte sync met een herstel
+ * erna is routine (isVoorbijeStoring) en staat in dezelfde regel als dat herstel.
  */
 export function deelLogboek(items: readonly LogboekItem[]): { aandacht: LogboekItem[]; routine: RoutineGroep[] } {
-  const aandacht = items.filter((i) => !isRoutine(i));
-  const per = (soort: RoutineSoort) => items.filter((i) => i.soort === soort && isRoutine(i));
+  const routineRegel = (i: LogboekItem) => isRoutine(i) || isVoorbijeStoring(i, items);
+  const aandacht = items.filter((i) => !routineRegel(i));
+  const per = (soort: RoutineSoort) => items.filter((i) => i.soort === soort && routineRegel(i));
   const routine: RoutineGroep[] = [];
+  const hersteldeStoringen = items.filter((i) => isVoorbijeStoring(i, items));
   const syncs = per("sync");
   if (syncs.length > 0) {
-    // "alle" alleen als er bij deze keuze geen sync mislukte of half slaagde: anders staat die
-    // bovenaan, en is "alle" niet waar.
+    // "alle" alleen als er in de lijst geen sync mislukte of half slaagde. Loopt er een storing
+    // (bovenaan), dan "de andere"; was er een die al voorbij is (in de routine), dan "de laatste":
+    // "alle syncs geslaagd" naast "Google Ads-sync mislukt" in het uitklapvak spreekt zich tegen.
     const storing = aandacht.some((i) => i.soort === "datastand" || i.soort === "sync");
     const runs = syncs.reduce((s, i) => s + (i.runs ?? 1), 0);
-    routine.push({ soort: "sync", items: syncs, samenvatting: `${storing ? "de andere syncs" : "alle syncs"} geslaagd (${runs})` });
+    const woord = storing ? "de andere syncs" : hersteldeStoringen.length > 0 ? "de laatste syncs" : "alle syncs";
+    routine.push({ soort: "sync", items: syncs, samenvatting: `${woord} geslaagd (${runs})` });
   }
   const hersteld = per("datastand");
-  if (hersteld.length > 0) {
-    const kanalen = [...new Set(hersteld.flatMap((i) => (i.kanaal ? [KANAAL_NAAM[i.kanaal]] : [])))];
+  const weer = hersteld.filter((i) => i.toon === "goed");
+  if (weer.length > 0) {
+    const kanalen = [...new Set(weer.flatMap((i) => (i.kanaal ? [KANAAL_NAAM[i.kanaal]] : [])))];
+    const storingen = hersteldeStoringen.length;
     routine.push({
       soort: "datastand", items: hersteld,
-      samenvatting: `${hersteld.length === 1 ? "1 sync slaagt" : `${hersteld.length} syncs slagen`} weer${kanalen.length ? ` (${opsomming(kanalen)})` : ""}`,
+      samenvatting: `${weer.length === 1 ? "1 sync slaagt" : `${weer.length} syncs slagen`} weer${kanalen.length ? ` (${opsomming(kanalen)})` : ""}`
+        + (storingen > 0 ? `, na ${storingen === 1 ? "1 storing" : `${storingen} storingen`} in dit venster` : ""),
     });
   }
   const analyses = per("analyse");

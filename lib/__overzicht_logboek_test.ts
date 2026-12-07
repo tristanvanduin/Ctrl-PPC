@@ -203,6 +203,15 @@ async function main() {
     const gesorteerd = sorteerLogboek([item("b", terug(10)), item("a", terug(10)), item("c", terug(1)), item("stuk", "geen tijd")]);
     check("de nieuwste eerst, gelijke tijd op een vaste volgorde, zonder tijd valt af", gesorteerd.map((i) => i.id).join("") === "cab", gesorteerd.map((i) => i.id).join(""));
     check("nooit meer dan het maximum", sorteerLogboek(Array.from({ length: LOGBOEK_MAX + 15 }, (_, i) => item(`x${i}`, terug(i)))).length === LOGBOEK_MAX);
+    // Review 7 december 2026: een ouder voorstel viel bij meer dan LOGBOEK_MAX regels uit Wat nu,
+    // terwijl Vandaag het als zwaarste toonde.
+    const vol = sorteerLogboek([
+      ...Array.from({ length: LOGBOEK_MAX + 10 }, (_, i) => item(`x${i}`, terug(i))),
+      item("oud-voorstel", terug(LOGBOEK_MAX + 100), null, { soort: "voorstel", toon: "voorstel", chip: "ICE 9,5" }),
+    ]);
+    check("een voorstel valt niet af bij een vol logboek", vol.some((i) => i.id === "oud-voorstel"));
+    check("... en het maximum blijft", vol.length === LOGBOEK_MAX, String(vol.length));
+    check("... de nieuwste eerst, ook met het voorstel erin", vol[vol.length - 1].id === "oud-voorstel" && vol[0].id === "x0");
 
     const lijst = [item("g", terug(1), "google"), item("m", terug(2), "meta"), item("k", terug(3), null)];
     check("alle kanalen: alles", voorKanaal(lijst, "blended").length === 3);
@@ -544,7 +553,9 @@ async function main() {
     check("laden: de rijen zijn gereserveerd, en het staat er voor een schermlezer", /aria-busy="true"/.test(laden) && (laden.match(/min-h-\[52px\]/g) ?? []).length === LOGBOEK_ZICHTBAAR && platteTekst(laden).includes("het logboek wordt geladen"));
     const fout = platteTekst(render({ logboek: null, laadt: false, fout: "HTTP 500" }));
     check("een fout zegt dat het logboek niet geladen is, niet dat er niets gebeurde", fout.includes("kon niet geladen worden: HTTP 500") && !fout.includes("geen sync gedraaid"));
-    check("de kaart heeft in elke staat dezelfde minimale hoogte", [html, leeg, laden].every((h) => h.includes("min-h-[19rem]")));
+    // Review 7 december 2026: de minimumhoogte hoorde bij de plek naast de grafiek; over de volle
+    // breedte was het in rust een lege kaart van 19rem.
+    check("de kaart heeft geen vaste minimumhoogte meer (niet meer naast de grafiek)", [html, leeg, laden].every((h) => !h.includes("min-h-[19rem]")));
     check("het schuifvak is de plaatsbepaling voor de sr-only tekst erin", /class="relative min-h-0 lg:overflow-y-auto lg:max-h-\[13\.5rem\]"/.test(html));
   }
 
@@ -578,6 +589,26 @@ async function main() {
     check("een herstelde sync noemt het kanaal", routine[1].samenvatting === "1 sync slaagt weer (LinkedIn)", routine[1].samenvatting);
     const rustig = deelLogboek(items.filter((i) => isRoutine(i)));
     check("zonder storing: alle syncs geslaagd", rustig.aandacht.length === 0 && rustig.routine[0].samenvatting === "alle syncs geslaagd (12)", rustig.routine[0]?.samenvatting);
+
+    // Review 7 december 2026: een storing die al voorbij is, stond als rode regel bovenaan, met het
+    // herstel dichtgeklapt in de routine en "de andere syncs geslaagd" over de sync van hetzelfde kanaal.
+    const g = (dag: number, uitkomst: SyncRun["uitkomst"]): SyncRun =>
+      ({ id: `g${dag}`, tijd: `2026-${dag > 30 ? "12" : "11"}-${String(dag > 30 ? dag - 30 : dag).padStart(2, "0")}T05:05:00Z`, uitkomst, rijen: 10, fout: uitkomst === "mislukt" ? "time-out" : null });
+    const voorbij = deelLogboek(sorteerLogboek(syncItems("google", [g(20, "geslaagd"), g(21, "mislukt"), g(22, "geslaagd"), g(36, "geslaagd")])));
+    check("een herstelde storing staat niet bovenaan", voorbij.aandacht.length === 0, voorbij.aandacht.map((i) => i.titel).join());
+    check("... maar in de routineregel van het herstel, met het herstel erbij",
+      voorbij.routine.find((r) => r.soort === "datastand")?.items.map((i) => i.titel).join() === "Google Ads-sync slaagt weer,Google Ads-sync mislukt",
+      voorbij.routine.find((r) => r.soort === "datastand")?.items.map((i) => i.titel).join());
+    check("... die de storing noemt", voorbij.routine.find((r) => r.soort === "datastand")?.samenvatting === "1 sync slaagt weer (Google Ads), na 1 storing in dit venster",
+      voorbij.routine.find((r) => r.soort === "datastand")?.samenvatting);
+    check("... en de syncs zeggen niet 'alle' en niet 'de andere'", voorbij.routine[0].samenvatting === "de laatste syncs geslaagd (2)", voorbij.routine[0].samenvatting);
+    check("geen regel valt weg bij een herstelde storing", voorbij.aandacht.length + voorbij.routine.reduce((s, r) => s + r.items.length, 0) === 3);
+    const weerStuk = deelLogboek(sorteerLogboek(syncItems("google", [g(20, "geslaagd"), g(21, "mislukt"), g(22, "geslaagd"), g(35, "mislukt"), g(36, "mislukt")])));
+    check("hersteld en daarna weer stuk: alleen de lopende storing staat bovenaan",
+      weerStuk.aandacht.map((i) => i.id).join() === "datastand:google:g35", weerStuk.aandacht.map((i) => i.id).join());
+    check("... de vorige, herstelde, staat in de routine", weerStuk.routine.find((r) => r.soort === "datastand")?.items.some((i) => i.id === "datastand:google:g21") === true);
+    const andereKanaal = deelLogboek([...syncItems("meta", [g(20, "geslaagd"), g(21, "mislukt")]), ...syncItems("google", [g(20, "mislukt"), g(22, "geslaagd")])]);
+    check("een herstel van een ander kanaal maakt een storing niet voorbij", andereKanaal.aandacht.some((i) => i.kanaal === "meta" && i.toon === "alarm"));
 
     const kaart = (lijst: LogboekItem[]) => inPeriode("test-logboek-routine", createElement(LogboekKaart, {
       logboek: { items: lijst, bronnen: [{ bron: "sync", ok: true, aantal: 1 }], wachtOpOordeel: 0, opgehaaldOp: NU.toISOString(), dagen: 30 },

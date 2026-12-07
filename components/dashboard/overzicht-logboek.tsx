@@ -74,12 +74,12 @@ const TOON_CHIP: Record<LogboekToon, string> = {
   voorstel: "bg-brand-blue/10 text-brand-blue-ink",
 };
 
-// `lg:min-h`: de minimumhoogte is er om naast de grafiek te passen, en dat is pas vanaf lg. Onder lg
-// staat het logboek over de volle breedte BOVEN de grafiek; een leeg logboek hield daar op een
-// telefoon driehonderd pixels vast voor één zin.
-// `@container`: de regels schikken zich naar de breedte van DEZE kaart, niet naar het venster. De
-// kaart is juist op een breed scherm smal (vier van de twaalf kolommen naast de grafiek).
-const kaart = "@container relative flex flex-col rounded-xl border border-border bg-card px-1.5 pb-2 pt-3 shadow-sm lg:min-h-[19rem]";
+// Geen minimumhoogte meer. Die stond er om naast de grafiek te passen (vier van de twaalf kolommen);
+// sinds 7 december 2026 staat het logboek over de volle breedte onder Gezondheid en pacing of onder
+// het kanaaltabblad, en hield hij in rust (één zin plus twee routineregels) een grotendeels lege
+// kaart van 19rem vast. De kaart is nu zo hoog als wat erin staat.
+// `@container`: de regels schikken zich naar de breedte van DEZE kaart, niet naar het venster.
+const kaart = "@container relative flex flex-col rounded-xl border border-border bg-card px-1.5 pb-2 pt-3 shadow-sm";
 
 function Rij({ item, nieuw, open, onWissel, nu, bekijkKanaal, onBeoordeel, smalVerborgen = false }: {
   item: LogboekItem;
@@ -321,12 +321,11 @@ export function LogboekKaart({ logboek, laadt, fout, channel, kanalen, ijkpunt, 
           Niets dat aandacht vraagt in de laatste {logboek.dagen} dagen{channel === "blended" ? "" : ` voor ${KANAAL_NAAM[channel]}`}.
         </p>
       ) : (
-        // Een eigen schuifvak: een regel die openklapt of "toon meer" maakt de kaart niet hoger dan
-        // de grafiek ernaast en duwt niets onder de bovenkant omlaag. `relative`: de sr-only tekst
+        // Een eigen schuifvak vanaf lg: een regel die openklapt of "toon meer" maakt de kaart niet
+        // onbegrensd hoog en duwt Wat nu en de markten niet ver omlaag. `relative`: de sr-only tekst
         // in een regel is absoluut gepositioneerd en hoort met het vak mee te schuiven, niet de
-        // pagina langer te maken. Alleen naast de grafiek (vanaf lg): op een telefoon staat het
-        // logboek boven de grafiek over de volle breedte, en is een schuifvak in een schuivende
-        // pagina een val voor de duim. Daar groeit de kaart mee met wat je openklapt.
+        // pagina langer te maken. Onder lg geen schuifvak: een schuifvak in een schuivende pagina is
+        // een val voor de duim. Daar groeit de kaart mee met wat je openklapt.
         <div className={`relative min-h-0 lg:overflow-y-auto ${lijst.uitgeklapt ? "lg:max-h-[28rem]" : "lg:max-h-[13.5rem]"}`}>
           <ul className="flex flex-col">
             {lijst.zichtbaar.map((item, i) => (

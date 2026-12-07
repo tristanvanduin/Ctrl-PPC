@@ -7,7 +7,7 @@
 
 import {
   bouwSysteemPrompt, begrensHistorie, bouwGebruikersbericht, GEDRAGSREGELS, aandeelPerKanaal, laatsteBevindingen,
-  MAX_MAANDEN, MAX_CAMPAGNES, MAX_CAMPAGNES_PER_KANAAL, MAX_BEVINDINGEN_PER_KANAAL, MAX_VOORSTELLEN, MAX_HISTORIE, TEKENS_PER_TOKEN,
+  MAX_MAANDEN, MAX_CAMPAGNES, MAX_CAMPAGNES_PER_KANAAL, MAX_BEVINDINGEN_PER_KANAAL, MAX_VOORSTELLEN, MAX_HISTORIE, TEKENS_PER_TOKEN, CAMPAGNES_TELLING,
   type Contextinvoer, type KanaalMaand,
 } from "./context";
 import { haalKlantContext, NIET_VOOR_KIJKER, twaalfMaanden, beursTekst } from "./klantcontext";
@@ -315,7 +315,60 @@ async function viewer(): Promise<void> {
   check("het nieuwste staat er wel in", /bericht 25\b/.test(bericht));
 }
 
-viewer().catch((e) => check("de viewer-test draait", false, String(e))).finally(() => {
+// ── Een leesfout is geen "geen data" ─────────────────────────────────────
+//
+// Review 7 december 2026: `.catch(() => null)` op de blended lezer maakte van een time-out op
+// client_settings "geen enkel kanaal met data" en "nog niets gesynchroniseerd". Een fout in
+// sop_insights las als "geen bevindingen", een fout in het logboek als "nog geen hypotheses".
+
+async function leesfouten(): Promise<void> {
+  const nu = new Date("2026-12-07T09:00:00Z");
+  const prompt = async (faal: string[], kijker = false) => {
+    const sb = new FakeSupabase();
+    sb.seed("sprint_hypotheses", [{ id: "h1", client_id: "k1", hypothesis: "Iets", status: "accepted", created_at: "2026-11-01T08:00:00Z" }]);
+    sb.seed("accounts", [{ id: "acc1", client_id: "k1", name: "K", source: "google_ads", external_id: "1", agency_id: "b1" }]);
+    for (const t of faal) sb.faalOp(t, "time-out");
+    const ctx = await haalKlantContext(sb as unknown as SupabaseClient, "k1", { kijker, vandaag: "2026-12-07", nu });
+    return { ctx, prompt: bouwSysteemPrompt({ klantnaam: "K", clientId: "k1", ...ctx }).prompt };
+  };
+
+  const settings = await prompt(["client_settings"]);
+  check("blended lezer faalt: de fout gaat mee, niet 'geen data'", !!settings.ctx.leesfouten?.maanden, JSON.stringify(settings.ctx.leesfouten));
+  check("... de prompt zegt niet 'nog niets gesynchroniseerd' en niet 'geen enkel kanaal'",
+    !settings.prompt.includes("nog niets gesynchroniseerd") && !settings.prompt.includes("geen enkel kanaal met data"), settings.prompt.slice(0, 1500));
+  check("... maar 'niet te lezen', met de melding", /MAANDCIJFERS PER KANAAL\nNiet te lezen \(.*time-out/.test(settings.prompt) && /GEKOPPELDE KANALEN MET DATA: onbekend\. Niet te lezen/.test(settings.prompt));
+  check("... en de campagnes zeggen niet 'geen campagnerijen'", !settings.prompt.includes("Geen campagnerijen") && /CAMPAGNES PER KANAAL\nNiet gelezen/.test(settings.prompt));
+
+  const inzichten = await prompt(["sop_insights"]);
+  check("sop_insights faalt: 'niet te lezen', niet 'geen bevindingen'",
+    /LAATSTE BEVINDINGEN PER KANAAL\nNiet te lezen \(time-out\)/.test(inzichten.prompt) && !inzichten.prompt.includes("Geen bevindingen uit analyses vastgelegd"));
+
+  const hyp = await prompt(["sprint_hypotheses"]);
+  check("het logboek faalt: 'niet te lezen', niet 'nog geen hypotheses'",
+    /HYPOTHESE-LOGBOEK\nNiet te lezen \(time-out\)/.test(hyp.prompt) && !hyp.prompt.includes("Nog geen beoordeelde of lopende hypotheses"));
+  check("... de voorstellen ook", hyp.prompt.includes("De open voorstellen waren niet te lezen"));
+  const hypKijker = await prompt(["sprint_hypotheses"], true);
+  check("de viewer: nog steeds 'niet opgenomen', geen leesfout (er is niets gelezen)", hypKijker.prompt.includes(NIET_VOOR_KIJKER) && !/HYPOTHESE-LOGBOEK\nNiet te lezen/.test(hypKijker.prompt));
+
+  const gezond = await prompt([]);
+  check("zonder fout: geen 'niet te lezen' en wel 'nog niets gesynchroniseerd' bij een lege klant",
+    !gezond.prompt.includes("Niet te lezen (") && gezond.prompt.includes("nog niets gesynchroniseerd"), gezond.prompt.slice(0, 1200));
+
+  const zonderDb = bouwSysteemPrompt({ klantnaam: "K", clientId: "k1", ...(await haalKlantContext(null, "k1", { kijker: false })) }).prompt;
+  check("zonder database: 'niet te lezen', niet 'nog niets gesynchroniseerd'", !zonderDb.includes("nog niets gesynchroniseerd") && zonderDb.includes("geen databaseverbinding"));
+}
+
+// ── De campagnes per dag, de kanaalcijfers per maand ─────────────────────
+{
+  const p = bouwSysteemPrompt({
+    klantnaam: "K", clientId: "k1", kanalen: ["google"], perKanaal: [{ kanaal: "google", maanden: [{ month: "2026-11-01", kosten: 100, conversies: 4, omzet: 0 }] }],
+    venster: { start: "2026-01-01", eind: "2026-12-07" }, campagnes: [{ kanaal: "google", campagnes: [{ naam: "A", kosten: 101, conversies: 5, klikken: 1 }] }],
+    bevindingen: [], beurs: "", voorstellen: null, hypotheses: null,
+  }).prompt;
+  check("het campagneblok zegt dat campagnes per dag en kanaalcijfers per maand tellen", p.includes(CAMPAGNES_TELLING));
+}
+
+viewer().then(leesfouten).catch((e) => check("de viewer- en leesfouttest draaien", false, String(e))).finally(() => {
   console.log(`\n${passed} geslaagd, ${failed} gefaald`);
   if (failed > 0) process.exit(1);
 });

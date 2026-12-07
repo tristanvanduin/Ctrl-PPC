@@ -140,7 +140,10 @@ async function beoordeel(p, verzamel, { kerncijfer, eist = null }) {
 function schermen() {
   const klant = (weergave, extra = "") => `${BASIS}/client/${KLANT}?demo=1&weergave=${weergave}${extra}`;
   const uit = [
-    ["vandaag", `${BASIS}/vandaag?demo=1`, [], true],
+    // Vandaag eist het blok "Voorstellen die wachten, per klant": dat tekende in demo-modus eerst
+    // nooit, en dan ging een renderfout erin ongemerkt door deze proef (review 7 december 2026).
+    // Het staat er ook als er niets wacht (dan met die zin); ontbreekt het, dan is het niet getoetst.
+    ["vandaag", `${BASIS}/vandaag?demo=1`, [], true, "[data-wachtend-per-klant]"],
     ["portfolio", `${BASIS}/portfolio?demo=1`, [], true],
     ["klanten", `${BASIS}/clients?demo=1`, [], false],
   ];

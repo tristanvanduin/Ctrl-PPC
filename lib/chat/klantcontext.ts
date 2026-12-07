@@ -23,8 +23,10 @@
 // doorvertellen. (Vandaag kan een viewer niet chatten: POST eist settings:write. Dit is de tweede
 // grens, voor als dat ooit verandert.)
 //
-// Elke bron faalt zacht: een leeg of "niet te lezen" blok is beter dan een 500, en de prompt zegt
-// het dan (lib/chat/context.ts).
+// Elke bron faalt zacht: een "niet te lezen" blok is beter dan een 500. Maar een leesfout is nooit
+// "geen data": hij gaat als `leesfouten` mee en de prompt zegt "niet te lezen" (lib/chat/context.ts).
+// Eerder ving `.catch(() => null)` de DataLaagFout van de blended lezer weg (die juist gegooid wordt
+// om niet stil met een standaard te tellen), en las een time-out als "nog niets gesynchroniseerd".
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { ALLE_KANALEN, type Kanaal } from "@/lib/kanalen/beschikbaar";
@@ -57,6 +59,12 @@ export function twaalfMaanden(vandaag: string): Venster {
   const [j, m] = vandaag.split("-").map(Number);
   const start = new Date(Date.UTC(j, m - 1 - 11, 1)).toISOString().slice(0, 10);
   return { start, eind: vandaag };
+}
+
+/** De melding van een fout, kort: een Error, een PostgREST-fout ({ message }) of iets anders. */
+function foutTekst(e: unknown): string {
+  const m = e instanceof Error ? e.message : typeof e === "object" && e && "message" in e ? String((e as { message: unknown }).message) : String(e);
+  return m.slice(0, 120) || "onbekende fout";
 }
 
 /** De laatste dag van de vorige maand: de peildatum van de beursstatus, zoals in de maandanalyse. */
@@ -134,11 +142,19 @@ export async function haalKlantContext(db: SupabaseClient | null, clientId: stri
     kanalen: [], perKanaal: [], venster: null, campagnes: [], bevindingen: [], beurs: "",
     voorstellen: null, hypotheses: opties.kijker ? null : [],
     nietOpgenomen: opties.kijker ? NIET_VOOR_KIJKER : "Niet te lezen: er is geen databaseverbinding.",
+    // Zonder verbinding is niets gelezen; dat is iets anders dan "nog niets gesynchroniseerd".
+    leesfouten: {
+      maanden: "er is geen databaseverbinding", bevindingen: "er is geen databaseverbinding",
+      hypotheses: opties.kijker ? null : "er is geen databaseverbinding", beurs: "er is geen databaseverbinding",
+    },
   };
   if (!db) return leeg;
 
-  const [blended, settings, inzichten, wachtend, logboek, beurs] = await Promise.all([
-    fetchBlendedHistoricalData(db, clientId, vandaag).catch(() => null),
+  const [blendedUit, settings, inzichten, wachtend, logboek, beurs] = await Promise.all([
+    fetchBlendedHistoricalData(db, clientId, vandaag).then(
+      (data) => ({ data, fout: null as string | null }),
+      (e: unknown) => ({ data: null, fout: foutTekst(e) }),
+    ),
     db.from("client_settings").select("channel_conversion_config").eq("client_id", clientId).maybeSingle(),
     db.from("sop_insights").select("sop_type, title, severity, analysis_date, created_at")
       .eq("client_id", clientId).order("created_at", { ascending: false }).limit(300),
@@ -148,8 +164,16 @@ export async function haalKlantContext(db: SupabaseClient | null, clientId: stri
     opties.kijker ? Promise.resolve(null) : db.from("sprint_hypotheses")
       .select("hypothesis, status, expected_result, measurement_metric, outcome, learning, accepted_at, evaluated_at, created_at")
       .eq("client_id", clientId).neq("status", "pending").order("created_at", { ascending: false }).limit(40),
-    editieFeitenContext(db, clientId, eindeVorigeMaand(vandaag)).catch(() => ({ feiten: [], promptContext: "" })),
+    editieFeitenContext(db, clientId, eindeVorigeMaand(vandaag)).then(
+      (r) => ({ ...r, fout: null as string | null }),
+      (e: unknown) => ({ feiten: [], promptContext: "", fout: foutTekst(e) }),
+    ),
   ]);
+  const blended = blendedUit.data;
+  // null van de blended lezer is WEL "geen data": geen rij op geen enkel kanaal, of de klant staat
+  // niet in accounts. Alleen een worp (DataLaagFout) is een lezing die niet lukte. Eén gat blijft:
+  // klantVanId (lib/tenancy/klanten.ts) maakt van een leesfout op accounts bewust ook null.
+  const maandFout = blendedUit.fout;
 
   const perKanaal = ALLE_KANALEN.flatMap((k) => {
     const r = blended?.perKanaal.find((x) => x.kanaal === k);
@@ -161,7 +185,11 @@ export async function haalKlantContext(db: SupabaseClient | null, clientId: stri
   const conv = resolveChannelConversionConfig(
     (settings.data as { channel_conversion_config?: Partial<ChannelConversionConfig> | null } | null)?.channel_conversion_config ?? null,
   );
-  const campagnes = kanalen.length > 0 ? await campagnesPerKanaal(db, clientId, kanalen, venster, conv) : [];
+  // Zonder de conversieselectie geen campagnes: met de standaard tellen ze andere conversies dan het
+  // dashboard, en dat zou stil gebeuren.
+  const campagnes = kanalen.length === 0 ? []
+    : settings.error ? kanalen.map((kanaal): KanaalCampagnes => ({ kanaal, campagnes: [], fout: `conversieselectie niet te lezen: ${foutTekst(settings.error)}` }))
+      : await campagnesPerKanaal(db, clientId, kanalen, venster, conv);
 
   let voorstellen: KlantContext["voorstellen"] = null;
   let nietOpgenomen: string | null = opties.kijker ? NIET_VOOR_KIJKER : null;
@@ -183,6 +211,12 @@ export async function haalKlantContext(db: SupabaseClient | null, clientId: stri
     venster: kanalen.length > 0 ? venster : null,
     campagnes,
     bevindingen: inzichten.error ? [] : laatsteBevindingen((inzichten.data ?? []) as InzichtRij[]),
+    leesfouten: {
+      maanden: maandFout,
+      bevindingen: inzichten.error ? foutTekst(inzichten.error) : null,
+      hypotheses: !opties.kijker && logboek?.error ? foutTekst(logboek.error) : null,
+      beurs: beurs.fout,
+    },
     beurs: beursTekst(formatEditieFeitenRapport(beurs.feiten, eindeVorigeMaand(vandaag)), eindeVorigeMaand(vandaag)),
     voorstellen,
     hypotheses: opties.kijker ? null : (logboek && !logboek.error ? (logboek.data ?? []) as Hypotheseregel[] : []),

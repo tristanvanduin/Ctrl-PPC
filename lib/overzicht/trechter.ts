@@ -486,8 +486,12 @@ export function watNuItems(items: readonly LogboekItem[], keuze: Kanaalkeuze, ma
   const open = voorKanaal(items, keuze);
   const todos = open.filter((i) => i.soort === "todo" && i.chip === "open")
     .sort((a, b) => tijd(b) - tijd(a) || a.id.localeCompare(b.id));
+  // Een demovoorbeeld (verzonnen, `voorbeeld: true`) staat achter de echte voorstellen, ook met een
+  // hogere ICE: anders zette Wat nu op de demo een verzonnen voorstel bovenaan, terwijl Vandaag en
+  // de chat (die de echte rijen lezen) een ander als zwaarste noemden (review 7 december 2026).
   const voorstellen = open.filter((i) => i.soort === "voorstel")
-    .sort((a, b) => (iceUitChip(b.chip) ?? -1) - (iceUitChip(a.chip) ?? -1) || tijd(b) - tijd(a) || a.id.localeCompare(b.id));
+    .sort((a, b) => Number(!!a.voorbeeld) - Number(!!b.voorbeeld)
+      || (iceUitChip(b.chip) ?? -1) - (iceUitChip(a.chip) ?? -1) || tijd(b) - tijd(a) || a.id.localeCompare(b.id));
   // `max`: Wat nu toont er WAT_NU_MAX; de chatcontext neemt er met dezelfde volgorde meer
   // (lib/overzicht/wachtende-voorstellen.ts).
   return [...todos, ...voorstellen].slice(0, max);

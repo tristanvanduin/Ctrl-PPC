@@ -209,7 +209,7 @@ async function main() {
     check("de titel in de regel breekt in een smalle kaart over twee regels, in een brede over één", /class="line-clamp-2[^"]*@md:line-clamp-1"/.test(html) && !/sm:line-clamp-1/.test(html));
     check("de chip kan inkorten en staat in een smalle kaart onder de titel", /class="col-start-2 row-start-2 max-w-full justify-self-start truncate[^"]*@md:col-start-3 @md:row-start-1/.test(html));
     check("de kaart meet zijn eigen breedte", /<section[^>]*class="@container /.test(html));
-    check("de minimumhoogte geldt alleen naast de grafiek", /lg:min-h-\[19rem\]/.test(html) && !/class="[^"]*(?<![:\w-])min-h-\[19rem\]/.test(html));
+    check("geen minimumhoogte: het logboek staat niet meer naast de grafiek (7 december 2026)", !/min-h-\[19rem\]/.test(html));
 
     const live = [...html.matchAll(/<([a-z]+)[^>]*(?:aria-live="[^"]*"|role="status")[^>]*>([\s\S]*?)<\/\1>/g)].map((m) => tekst(m[2]));
     check("er is een aankondiging voor een schermlezer", live.length === 1 && live[0].includes("nieuw sinds je vorige bezoek"), live.join(" | "));
