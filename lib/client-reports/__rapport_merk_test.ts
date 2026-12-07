@@ -8,7 +8,7 @@ import { join } from "node:path";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { FakeSupabase } from "../decision/__fake_supabase";
 import {
-  MAX_BUREAULOGO_BYTES, beoordeelBureauLogo, leesRapportMerk, merkMeldingNodig, type MerkVerslag,
+  MAX_BUREAULOGO_BYTES, beoordeelBureauLogo, leesRapportMerk, merkMeldingNodig, merkMeldingVoorGebruiker, type MerkVerslag,
 } from "./rapport-merk";
 import { DEMO_LOGO, JPEG_FOTO, maakPng, metOpslag, pngKop } from "./__rapport_pdf_hulp";
 
@@ -61,6 +61,15 @@ async function main(): Promise<void> {
     check("M13 PNG met een kapotte IDAT: lichaam kapot (react-pdf zou hem stil weglaten)", gelijkDeel(beoordeelBureauLogo(kapot), { ok: false, reden: "logo_lichaam_kapot" }));
     check("M14 JPEG zonder EOI: lichaam kapot", gelijkDeel(beoordeelBureauLogo(JPEG_FOTO.subarray(0, JPEG_FOTO.length - 2)), { ok: false, reden: "logo_lichaam_kapot", soort: "jpeg" }));
     check("M15 een echte JPEG: geldig", gelijkDeel(beoordeelBureauLogo(JPEG_FOTO), { ok: true, soort: "jpeg", breedte: 1200, hoogte: 800 }));
+    // Dezelfde echte JPEG met 12 bits per component in de SOF (marker C1, extended): de PDF kent bij
+    // DCTDecode alleen 8 bits, dus het merk en niet een beeld dat de lezer leeg of kapot toont.
+    const twaalf = new Uint8Array(JPEG_FOTO);
+    for (let i = 2; i < twaalf.length - 4;) {
+      const m = twaalf[i + 1];
+      if (m === 0xc0 || m === 0xc1 || m === 0xc2) { twaalf[i + 1] = 0xc1; twaalf[i + 4] = 12; break; }
+      i += 2 + ((twaalf[i + 2] << 8) | twaalf[i + 3]);
+    }
+    check("M16 een echte JPEG met 12 bits per component: soort niet ondersteund", gelijkDeel(beoordeelBureauLogo(twaalf), { ok: false, reden: "logo_soort_niet_ondersteund" }), toon(beoordeelBureauLogo(twaalf)));
   }
 
   console.log("de lezer: white label");
@@ -154,6 +163,28 @@ async function main(): Promise<void> {
       (["logo_te_klein", "logo_ontbreekt", "logo_lichaam_kapot", "logo_niet_te_lezen", "te_traag"] as const).every((reden) => merkMeldingNodig(v({ reden, whitelabel: true }))));
     check("wel melding: wat het schema uitsluit en storingen",
       (["meerdere_bureaus", "account_zonder_bureau", "bureaus_niet_te_lezen", "whitelabel_niet_te_lezen", "te_traag"] as const).every((reden) => merkMeldingNodig(v({ reden, bureau: null, whitelabel: null }))));
+  }
+
+  console.log("de melding voor de gebruiker (voortgangskaart onder de PDF-knop)");
+  {
+    const v = (x: Partial<MerkVerslag>): MerkVerslag => ({ logo: "merk", reden: "geen_whitelabel", bureau: "a1", whitelabel: false, ...x });
+    // Het geval uit de review: white label betaald, de download te traag. Zonder melding zag de gebruiker niets.
+    const traag = merkMeldingVoorGebruiker(v({ reden: "te_traag", whitelabel: true }));
+    check("U1 white label en te traag: een zin met 'opnieuw'", !!traag && /bureaulogo/.test(traag) && /opnieuw/.test(traag), String(traag));
+    const redenen = ["logo_ontbreekt", "logo_niet_te_lezen", "logo_te_groot", "logo_geen_png_of_jpeg", "logo_kop_ongeldig", "logo_lichaam_kapot", "logo_soort_niet_ondersteund", "logo_te_klein", "logo_te_groot_afmeting", "te_traag"] as const;
+    const zinnen = redenen.map((reden) => merkMeldingVoorGebruiker(v({ reden, whitelabel: true })));
+    check("U2 elke logoreden met white label: een eigen zin", zinnen.every((z) => typeof z === "string" && z.startsWith("Let op:")) && new Set(zinnen).size === redenen.length, toon(zinnen));
+    check("U3 te klein noemt de minimummaat", /32 x 32/.test(merkMeldingVoorGebruiker(v({ reden: "logo_te_klein", whitelabel: true })) ?? ""));
+    check("U4 geen zin: bureaulogo, geen white label, white label onbekend (null)",
+      merkMeldingVoorGebruiker(v({ logo: "bureau", reden: "bureaulogo", whitelabel: true })) === null
+      && merkMeldingVoorGebruiker(v({})) === null
+      && merkMeldingVoorGebruiker(v({ reden: "te_traag", whitelabel: null })) === null
+      && merkMeldingVoorGebruiker(v({ reden: "meerdere_bureaus", bureau: null, whitelabel: null })) === null);
+    // De route zet de zin in BEIDE gereed-meldingen (opgeslagen en upload mislukt).
+    const route = readFileSync(join(__dirname, "..", "..", "app", "api", "client-reports", "pdf", "route.ts"), "utf8");
+    const gereedMeldingen = route.match(/markProgressCompleted\(supabase, \{[\s\S]*?message: [^\n]*/g) ?? [];
+    check("U5 de route geeft de zin mee in elke voltooide voortgangsmelding",
+      /merkMeldingVoorGebruiker\(merkVerslag\)/.test(route) && gereedMeldingen.length === 2 && gereedMeldingen.every((m) => /message: gereed\(/.test(m)), toon(gereedMeldingen));
   }
 
   console.log("de bron: geen tweede opzoeking van het bureau, geen branding/scope");

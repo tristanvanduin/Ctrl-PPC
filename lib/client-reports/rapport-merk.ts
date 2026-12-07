@@ -14,7 +14,7 @@
 //   1. de klant precies één bureau heeft (hieronder, HET BUREAU);
 //   2. dat bureau whitelabel_actief === true heeft (null, ontbrekend of false = nee);
 //   3. agency-logos/<bureau>/logo.png binnen RAPPORT_MERK_MS te downloaden is;
-//   4. het bestand een geldig logo is: PNG of baseline/progressieve JPEG met 1 of 3 componenten,
+//   4. het bestand een geldig logo is: PNG of baseline/progressieve JPEG van 8 bits met 1 of 3 componenten,
 //      kop EN lichaam heel (lib/branding/logo-kop.ts), hooguit MAX_BUREAULOGO_BYTES, de korte zijde
 //      minstens MIN_BUREAULOGO_PX en de lange hooguit MAX_BUREAULOGO_PX.
 // Anders precies het rapport van vóór deze wijziging (merklogo als het bestand er is, klantlogo zoals
@@ -70,7 +70,9 @@
 // ── VERSLAG ─────────────────────────────────────────────────────────────────
 //
 // leesRapportMerk geeft een MerkVerslag zonder bytes en zonder data-URI; de route zet het in
-// generation_jobs.metadata.merk en logt (merkMeldingNodig) als een betalend bureau zijn logo niet krijgt.
+// generation_jobs.metadata.merk en logt (merkMeldingNodig) als een betalend bureau zijn logo niet krijgt;
+// dan zet hij ook een zin in de gereed-melding van de voortgangskaart (merkMeldingVoorGebruiker), zodat
+// wie op de PDF-knop drukt het ziet, ook bij een time-out (te_traag).
 //
 // Grenzen: MAX_BUREAULOGO_BYTES houdt de data-URI klein (hij gaat in elk PDF-proces mee); hij spaart
 // GEEN download, want supabase-js geeft de Blob pas als hij helemaal binnen is. De downloadtijd begrenst
@@ -236,4 +238,31 @@ export function merkMeldingNodig(v: MerkVerslag): boolean {
   if (v.logo === "bureau") return false;
   if (v.whitelabel === true) return true;
   return ["meerdere_bureaus", "account_zonder_bureau", "bureaus_niet_te_lezen", "whitelabel_niet_te_lezen", "te_traag"].includes(v.reden);
+}
+
+/** Wat de gebruiker over elke reden hoort te weten: wat er mis is, en wat hij kan doen. */
+const REDEN_VOOR_GEBRUIKER: Partial<Record<MerkReden, string>> = {
+  logo_ontbreekt: "er staat geen bureaulogo. Upload er een onder Huisstijl",
+  logo_niet_te_lezen: "het bureaulogo kon niet worden opgehaald. Maak het rapport opnieuw",
+  te_traag: "het bureaulogo kwam niet op tijd binnen. Maak het rapport opnieuw",
+  logo_te_groot: `het bureaulogo is groter dan ${MAX_BUREAULOGO_BYTES / (1024 * 1024)} MB. Upload een kleiner bestand`,
+  logo_geen_png_of_jpeg: "het bureaulogo is geen PNG of JPEG. Upload een PNG of JPEG",
+  logo_kop_ongeldig: "het bureaulogo is geen leesbaar beeld. Upload het opnieuw als PNG of JPEG",
+  logo_lichaam_kapot: "het bureaulogo is beschadigd. Upload het opnieuw",
+  logo_soort_niet_ondersteund: "deze soort JPEG kan niet in een PDF (bijvoorbeeld CMYK of 12 bits). Upload een PNG of een gewone JPEG",
+  logo_te_klein: `het bureaulogo is kleiner dan ${MIN_BUREAULOGO_PX} x ${MIN_BUREAULOGO_PX} pixels. Upload een groter logo`,
+  logo_te_groot_afmeting: `het bureaulogo is groter dan ${MAX_BUREAULOGO_PX} pixels. Upload een kleiner logo`,
+};
+
+/**
+ * De zin voor de voortgangsmelding van de PDF (de kaart onder de PDF-knop), of null. Alleen als het bureau
+ * white label heeft (whitelabel === true) en het rapport toch het merk kreeg: anders gaat een rapport zonder
+ * bureaulogo naar de klant van een betalend bureau, en staat dat alleen in de serverlog. Zonder
+ * white label, of als niet vaststaat of het bureau white label heeft (whitelabel null), geen zin: dan is
+ * het merk de bedoeling, of weten we niet dat het fout is.
+ */
+export function merkMeldingVoorGebruiker(v: MerkVerslag): string | null {
+  if (v.logo === "bureau" || v.whitelabel !== true) return null;
+  const wat = REDEN_VOOR_GEBRUIKER[v.reden] ?? "het bureaulogo kon niet worden gebruikt. Maak het rapport opnieuw";
+  return `Let op: uw bureaulogo staat niet in deze PDF: ${wat}.`;
 }

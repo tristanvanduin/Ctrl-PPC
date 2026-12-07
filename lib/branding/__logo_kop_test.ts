@@ -60,6 +60,14 @@ check("K13 een scan vóór de SOF", gelijk(leesLogoKop(jpeg(APP0, SOS, sof(0xc0,
   const metVul = jpeg(APP0, [0xff], sof(0xc0, 41, 39, 1)); // een extra FF vóór de SOF-marker
   check("K14 vulbytes FF FF C0: de SOF wordt goed gelezen", gelijk(leesLogoKop(metVul), { ok: true, soort: "jpeg", breedte: 41, hoogte: 39 }), toon(leesLogoKop(metVul)));
 }
+{
+  // 12 bits per component (SOF1, extended sequential): react-pdf zet dat als BitsPerComponent 12 bij
+  // DCTDecode, wat de PDF-standaard niet kent. Ook in de baseline-SOF (C0) is alleen 8 geldig.
+  const twaalf = (m: number) => { const s = sof(m, 64, 64, 3); s[1][0] = 12; return s; };
+  check("K16 SOF1 met 12 bits: niet ondersteund", gelijk(leesLogoKop(jpeg(APP0, twaalf(0xc1), SOS, [1, 2, 3, 0xff, 0xd9])), { ok: false, fout: "jpeg_soort_niet_ondersteund" }));
+  check("K17 SOF0 met 12 bits: niet ondersteund", gelijk(leesLogoKop(jpeg(APP0, twaalf(0xc0))), { ok: false, fout: "jpeg_soort_niet_ondersteund" }));
+  check("K18 SOF1 met 8 bits: wel", gelijk(leesLogoKop(jpeg(APP0, sof(0xc1, 64, 64, 3))), { ok: true, soort: "jpeg", breedte: 64, hoogte: 64 }));
+}
 check("K15 JPEG zonder SOF", gelijk(leesLogoKop(jpeg(APP0)), { ok: false, fout: "kop_ongeldig" }));
 
 console.log("het lichaam");

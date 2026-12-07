@@ -14,7 +14,7 @@
 //   PNG:  alle chunks tot IEND met hun CRC, PLTE bij kleurtype 3, minstens één IDAT, en de IDAT-data
 //         uitgepakt (zlib) tot PRECIES de verwachte grootte, met een geldige filterbyte per regel (ook
 //         per Adam7-pas bij interlace).
-//   JPEG: na de SOF een SOS met een geldige kop, en daarna een EOI (FF D9).
+//   JPEG: een SOF van 8 bits per component, daarna een SOS met een geldige kop, en daarna een EOI (FF D9).
 // Dat is geen volledige decoder (de entropiedata van een JPEG wordt niet gedecodeerd), wel genoeg voor
 // elk bestand dat afgekapt of half overschreven is, en de PNG-kant is volledig: de pixels die de
 // PDF-laag uitpakt, zijn hier uitgepakt.
@@ -97,7 +97,11 @@ function leesJpegKop(b: Uint8Array): LogoKop {
     if (JPEG_SOF_WEL.has(m)) {
       const d = s.start + 4; // eerste byte na de lengte
       if (s.lengte < 8) return { ok: false, fout: "kop_ongeldig" };
-      const hoogte = u16(b, d + 1), breedte = u16(b, d + 3), componenten = b[d + 5];
+      const precisie = b[d], hoogte = u16(b, d + 1), breedte = u16(b, d + 3), componenten = b[d + 5];
+      // DCTDecode in PDF kent alleen 8 bits per component (PDF 32000-1, 7.4.8). react-pdf neemt de
+      // precisie uit de SOF over als BitsPerComponent; een JPEG van 12 bits (SOF1, "extended") geeft zo
+      // een beeld dat de lezer niet of kapot toont.
+      if (precisie !== 8) return { ok: false, fout: "jpeg_soort_niet_ondersteund" };
       if (componenten !== 1 && componenten !== 3) return { ok: false, fout: "jpeg_soort_niet_ondersteund" };
       if (breedte === 0 || hoogte === 0) return { ok: false, fout: "kop_ongeldig" };
       return { ok: true, soort: "jpeg", breedte, hoogte };

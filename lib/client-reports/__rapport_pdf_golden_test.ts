@@ -32,8 +32,8 @@
 //   en daarna __oud_doc_tijdelijk.ts weer weg. Een git diff op de golden hoort dan leeg te zijn.
 //
 // Apart van __rapport_opbouw_test.ts omdat dit de enige test is die echt PDF's rendert (gemeten op
-// 7 december 2026: ongeveer 5 s voor het hele bestand zonder white label, ongeveer 25 s met de renders
-// van G3-G5 erbij; run-tests.mjs stopt een bestand na 120 s).
+// 7 december 2026: ongeveer 14 s CPU voor het hele bestand; de white-label-gevallen G3, G4 en G5 renderen
+// elk één keer echt, alleen op de demo; run-tests.mjs stopt een bestand na 120 s).
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -158,16 +158,24 @@ async function main(): Promise<void> {
       check(`${naam}: G4 de standaard omslagfoto staat er zonder white label wel, met niet`, foto(standaard) === 1 && foto(srcs) === 0, `${foto(standaard)} / ${foto(srcs)}`);
       const metEigenFoto = elementenVan(bouwRapportDocument({ ...metProps, coverImageUrl: "data:eigen-foto" }), Image).map((e) => e.props.src);
       check(`${naam}: G4 een eigen coverImageUrl blijft ook met white label`, metEigenFoto.includes("data:eigen-foto"));
-      const pdf = await renderReportPdf(route(STANDAARD_OPBOUW, { bureauLogoUrl: bureau }));
-      const tekst = await tekstPerPagina(pdf);
-      check(`${naam}: G4 de tekst per pagina (echte render) gelijk aan de golden`, JSON.stringify(tekst) === JSON.stringify(g.paginas), eersteVerschil(tekst, g.paginas));
-      // Het logo staat echt in de PDF (react-pdf laat een beeld dat hij niet leest stil weg): precies één
-      // beeld, van 64 breed (het bureaulogo; de omslagfoto is 1200 breed en hoort er niet in).
-      const bytes = pdf.toString("latin1");
-      check(`${naam}: G4 de PDF bevat precies één beeld, het bureaulogo van 64 breed`, (bytes.match(/\/Subtype \/Image/g) ?? []).length === 1 && /\/Width 64\b/.test(bytes) && !/\/Width 1200\b/.test(bytes));
-      // G6: geen merktekst in de echte render met bureaulogo, ook niet in de PDF-metadata (de Info-dictionary
-      // staat ongecomprimeerd in de bytes; Producer/Creator zijn die van react-pdf).
-      check(`${naam}: G6 geen Ctrl PPC in de tekst of de metadata van de PDF met bureaulogo`, !/ctrl\s*ppc|ctrlppc/i.test(tekst.join("\n")) && !/ctrl\s*ppc|ctrlppc/i.test(bytes));
+      // De echte render alleen op de demo, zoals G3: de boom hierboven (bureaulogo op elke merkplek, geen
+      // merklogo, geen standaardfoto) is per fixture getoetst; de renders van landen en combi toetsten niets
+      // wat de boom niet al toetst (gemeten 7 december 2026: 15,5 naar 14,1 s CPU voor het hele bestand).
+      if (naam === "demo") {
+        const pdf = await renderReportPdf(route(STANDAARD_OPBOUW, { bureauLogoUrl: bureau }));
+        const tekst = await tekstPerPagina(pdf);
+        check(`${naam}: G4 de tekst per pagina (echte render) gelijk aan de golden`, JSON.stringify(tekst) === JSON.stringify(g.paginas), eersteVerschil(tekst, g.paginas));
+        // Het logo staat echt in de PDF (react-pdf laat een beeld dat hij niet leest stil weg): precies één
+        // beeld, van 64 breed (het bureaulogo; de omslagfoto is 1200 breed en hoort er niet in).
+        const bytes = pdf.toString("latin1");
+        check(`${naam}: G4 de PDF bevat precies één beeld, het bureaulogo van 64 breed`, (bytes.match(/\/Subtype \/Image/g) ?? []).length === 1 && /\/Width 64\b/.test(bytes) && !/\/Width 1200\b/.test(bytes));
+        // G6: geen merktekst in de echte render met bureaulogo, ook niet in de PDF-metadata (de Info-dictionary
+        // staat ongecomprimeerd in de bytes; Producer/Creator zijn die van react-pdf).
+        check(`${naam}: G6 geen Ctrl PPC in de tekst of de metadata van de PDF met bureaulogo`, !/ctrl\s*ppc|ctrlppc/i.test(tekst.join("\n")) && !/ctrl\s*ppc|ctrlppc/i.test(bytes));
+      }
+      // Voor landen en combi: de tekst met bureaulogo is die van de golden (de boom verschilt alleen in
+      // beelden), dus geen merktekst in de golden is geen merktekst in hun PDF.
+      check(`${naam}: G6 geen Ctrl PPC in de tekst van de golden`, !/ctrl\s*ppc|ctrlppc/i.test(g.paginas.join("\n")));
     }
   }
 

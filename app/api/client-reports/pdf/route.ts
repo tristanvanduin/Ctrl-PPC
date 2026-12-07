@@ -12,7 +12,7 @@ import { GESTART_DOOR_HANDMATIG } from "@/lib/progress/gestart-door";
 import { logger } from "@/lib/logger";
 import { vereisKlantToegangVoorRij } from "@/lib/auth/klanttoegang";
 import { leesRapportOpbouw } from "@/lib/client-reports/rapport-indeling";
-import { leesRapportMerk, merkMeldingNodig } from "@/lib/client-reports/rapport-merk";
+import { leesRapportMerk, merkMeldingNodig, merkMeldingVoorGebruiker } from "@/lib/client-reports/rapport-merk";
 import { pdfPropsUitRapport, rapportInhoudUit } from "@/lib/client-reports/rapport-opbouw";
 import { today } from "@/lib/reporting-date";
 
@@ -115,6 +115,10 @@ export async function GET(request: NextRequest) {
     if (merkMeldingNodig(merkVerslag)) {
       logger.warn("[client-reports/pdf] bureaulogo niet gebruikt, merklogo", { clientId, ...merkVerslag });
     }
+    // Een bureau met white label dat toch het merk kreeg, ziet dat in de voortgangskaart onder de
+    // PDF-knop (niet alleen in de log), zodat het de PDF niet zo naar de klant stuurt.
+    const merkZin = merkMeldingVoorGebruiker(merkVerslag);
+    const gereed = (zin: string) => (merkZin ? `${zin} ${merkZin}` : zin);
 
     // Zuiver samengesteld (rapport-opbouw.ts), zodat de golden-test precies dit pad toetst. Het
     // merklogo en het klantlogo zoals altijd; met white label en een geldig logo vervangt het
@@ -161,7 +165,7 @@ export async function GET(request: NextRequest) {
       logger.error("[client-reports-pdf] Storage-upload mislukt, client_files-rij overgeslagen:", uploadError);
       await markProgressCompleted(supabase, {
         jobId,
-        message: "Rapport PDF gereed (niet blijvend opgeslagen: upload mislukt).",
+        message: gereed("Rapport PDF gereed (niet blijvend opgeslagen: upload mislukt)."),
         metadata: { report_id: reportId, storage_error: uploadError.message, indeling: verslag, merk: merkVerslag },
       });
       return new Response(new Uint8Array(pdfBuffer), {
@@ -196,7 +200,7 @@ export async function GET(request: NextRequest) {
 
     await markProgressCompleted(supabase, {
       jobId,
-      message: "Rapport PDF gereed.",
+      message: gereed("Rapport PDF gereed."),
       metadata: { storage_path: storagePath, report_id: reportId, indeling: verslag, merk: merkVerslag },
     });
 
