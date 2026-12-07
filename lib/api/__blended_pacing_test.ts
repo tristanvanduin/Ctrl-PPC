@@ -168,6 +168,35 @@ if (typeof blendedPacingCijfers !== "function" || typeof blendedPacingVoetregel 
   check("niet meer 'vanaf de eigen eerste volle maand, in beide jaren'", !deelsG.includes("in beide jaren"), deelsG);
 }
 
+console.log("De voetregel in delen: stand zichtbaar, methode achter de i");
+{
+  const { blendedPacingVoetregelDelen } = pacing as unknown as { blendedPacingVoetregelDelen?: typeof pacing.blendedPacingVoetregelDelen };
+  if (typeof blendedPacingVoetregelDelen !== "function" || typeof blendedPacingCijfers !== "function" || typeof blendedPacingVoetregel !== "function") {
+    check("blendedPacingVoetregelDelen bestaat", false);
+  } else {
+    const uit = [{ bron: "linkedin", dataTot: "2026-05-15" }];
+    const gFeb: BlendedKanaalReeks = { kanaal: "google", vanaf: null, maanden: [...G25.slice(1), ...G26] };
+    for (const [naam, reeksen, partieel, u] of [
+      ["demo, partieel", demo, { maand: "2026-08", tmDag: 25, dagenInMaand: 31 }, []],
+      ["alleen Google", [demo[0]], null, []],
+      ["Google deels", [gFeb, ...demo.slice(1)], null, []],
+      ["geen paar", demo.slice(1), null, []],
+      ["met uitgesloten", demo, null, uit],
+    ] as const) {
+      const c = blendedPacingCijfers(reeksen as BlendedKanaalReeks[], "2026-07")!;
+      const d = blendedPacingVoetregelDelen(c, partieel, u);
+      const heel = blendedPacingVoetregel(c, partieel, u);
+      const woorden = (t: string) => t.split(/(?<=\.) /).sort().join("|");
+      check(`${naam}: stand en methode samen zijn de hele voetregel`, woorden([d.stand ?? "", d.methode].filter(Boolean).join(" ")) === woorden(heel), JSON.stringify([d, heel]));
+      check(`${naam}: de methode zegt niets over welk kanaal buiten valt`, !d.methode.includes("tellen alleen mee") && !d.methode.includes("telt alleen mee") && !d.methode.includes("telt in het verschil") && !d.methode.includes("houdt het venster niet tegen"), d.methode);
+    }
+    const demoD = blendedPacingVoetregelDelen(blendedPacingCijfers(demo, "2026-07")!, null);
+    check("demo: stand noemt Meta en LinkedIn, methode gelijk-voor-gelijk en het venster",
+      !!demoD.stand?.includes("tellen alleen mee in het tempo") && demoD.methode.includes("gelijk-voor-gelijk: Google Ads") && demoD.methode.includes("Het venster loopt"), JSON.stringify(demoD));
+    check("alleen Google: geen stand", blendedPacingVoetregelDelen(blendedPacingCijfers([demo[0]], "2026-07")!, null).stand === null);
+  }
+}
+
 console.log("Wat er op het scherm komt");
 {
   const html = tekst(render(demo, { laatsteVolleMaand: "2026-07", partieel: { maand: "2026-08", tmDag: 25, dagenInMaand: 31 } }));
@@ -182,6 +211,18 @@ console.log("Wat er op het scherm komt");
   const ruw = render(demo, { laatsteVolleMaand: "2026-07", partieel: { maand: "2026-08", tmDag: 25, dagenInMaand: 31 } });
   check("de methode staat achter een i-knop naast de titel", /Pacing — alle kanalen<\/h3><button[^>]*aria-label="Uitleg bij de pacing"/.test(ruw), ruw.slice(0, 600));
   check("geen losse methoderegel meer onder de cijfers", !html.includes("Augustus telt nog niet mee") && !html.includes("gelijk-voor-gelijk"), html);
+  // Review: de buiten-zin is een stand van de data, geen methode. Hij zegt dat het verschil alleen over
+  // Google gaat; achter de i las -7% onder "Pacing — alle kanalen" als alle kanalen.
+  check("de buiten-zin staat zichtbaar onder de cijfers",
+    html.includes("Meta Ads en LinkedIn Ads (sinds februari 2026) liepen in januari 2025 t/m juli 2025 nog niet en tellen alleen mee in het tempo.")
+      || /Meta[^.]*LinkedIn[^.]*liepen in [^.]* nog niet en tellen alleen mee in het tempo\./.test(html), html);
+  const gFebR: BlendedKanaalReeks = { kanaal: "google", vanaf: null, maanden: [...G25.slice(1), ...G26] };
+  const deelsHtml = tekst(render([gFebR, ...demo.slice(1)], { laatsteVolleMaand: "2026-07", partieel: null }));
+  check("de deels-zin staat zichtbaar onder de cijfers",
+    deelsHtml.includes("telt in het verschil alleen mee over februari 2026 t/m juli 2026 tegen februari 2025 t/m juli 2025."), deelsHtml);
+  check("met de deels-zin blijft de methode achter de i", !deelsHtml.includes("gelijk-voor-gelijk") && !deelsHtml.includes("Het venster loopt"), deelsHtml);
+  const alleenGoogle = tekst(render([demo[0]], { laatsteVolleMaand: "2026-07", partieel: null }));
+  check("alles gepaard: geen standregel onder de cijfers", !alleenGoogle.includes("tellen alleen mee") && !alleenGoogle.includes("telt in het verschil"), alleenGoogle);
 
   // Met de demo-Microsoft erbij (negen dagen juli 2025): het blok blijft gelijk-voor-gelijk.
   const ms: BlendedKanaalReeks = { kanaal: "microsoft", vanaf: "2025-08", maanden: [
@@ -196,6 +237,7 @@ console.log("Wat er op het scherm komt");
   const geen = tekst(render(demo.slice(1), { laatsteVolleMaand: "2026-07", partieel: null }));
   check("niets te paren: 'Geen vergelijking' en streepjes, geen '€ 0 tegen € 0'",
     geen.includes("Geen vergelijking") && !geen.includes("Geen vorig jaar") && !/€\s*0\s*tegen/.test(geen.replace(/ /g, " ")), geen);
+  check("niets te paren: waarom, zichtbaar", geen.includes("geen van de kanalen liep in januari 2025 t/m juli 2025 al"), geen);
   check("zonder datastand: niets (geen venster op de kalender)", render(demo, null) === "");
   check("zonder kanalen: niets", render(null, { laatsteVolleMaand: "2026-07", partieel: null }) === "");
 }

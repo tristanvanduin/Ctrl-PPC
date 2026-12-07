@@ -67,8 +67,17 @@ console.log("cross-channel-view.tsx");
   check("waarom blended indicatief is: in de i", inUitleg(b, "Elk kanaal meet zijn eigen attributie") && inUitleg(b, "dezelfde valuta afrekenen"));
   check("het cijfer (claimen samen X conversies, een bovengrens) blijft zichtbaar, buiten de i",
     /claimen de kanalen samen\{" "\}\s*<strong[^>]*>\{fmt\(betrouwbaarheid\.blendedSum\)\} conversies<\/strong>;\s*dat is een bovengrens\./.test(b) && !inUitleg(b, "claimen de kanalen samen"));
-  check("geen conversiewaarde: de kop en de stuurregel zichtbaar, de rest in de i",
-    /Geen conversiewaarde/.test(b) && /sturen gaat hier op CPA\./.test(b) && inUitleg(b, "Wil je op ROAS sturen"));
+  // Review: wat te doen (een waarde aan de conversie hangen) hoort bij de lege staat en blijft
+  // zichtbaar; in de i stond het los van de zin waar "daarom" op sloeg.
+  {
+    const kaart = b.match(/Geen conversiewaarde<\/p>[\s\S]*?<\/div>/)?.[0].replace(/\s+/g, " ") ?? "";
+    check("geen conversiewaarde: kop, reden, CPA en wat te doen voor ROAS zichtbaar",
+      kaart.includes("levert in deze periode een conversiewaarde, dus die kolom staat er niet")
+        && kaart.includes("sturen gaat hier op CPA.")
+        && kaart.includes("Voor ROAS moet er in elk kanaal een waarde aan de conversie hangen."), kaart);
+    check("geen conversiewaarde: niets ervan achter de i", !/<Uitleg[^>]*geen conversiewaarde/i.test(b)
+      && !inUitleg(b, "ROAS") && !inUitleg(b, "die kolom"));
+  }
   for (const t of ["Wat elk kanaal opleverde", "Elk blok zegt in zijn kop welk venster", "Per week: hoeveel weken zijn we van",
     "Vaste vensters: het kalenderjaar", "Spend per kanaal per maand en de verdeling", "Jaardoel tegen de prognose",
     "De som over de kanalen, elk met zijn eigen attributievenster"]) {
@@ -116,7 +125,7 @@ console.log("blended-pacing.tsx");
   check("importeert Uitleg", importeertUitleg(b));
   check("de methode van de voetregel in de i", /<Uitleg label="Uitleg bij de pacing">\{methode\}<\/Uitleg>/.test(b));
   check("geen voetregel-alinea onder de cijfers meer", !/\{voetregel\}/.test(b));
-  check("een kanaal dat als nul telt blijft zichtbaar", /\{weg && \(/.test(b));
+  check("de stand van de data (buiten, deels, als nul) blijft zichtbaar", /\{stand && \(/.test(b));
   check("de vensterregel blijft", /Jaar tot en met \{formatMonth\(cijfers\.totMaand\)\}/.test(b));
 }
 

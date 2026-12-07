@@ -114,6 +114,34 @@ export function blendedPacingVoetregel(
   c: BlendedPacingCijfers,
   partieel: DataStandSamen["partieel"] | null | undefined,
   uitgesloten: readonly { bron: string; dataTot: string | null }[] = [],
+  opties: { naastJaardoel?: boolean } = {},
+): string {
+  return blendedPacingZinnen(c, partieel, uitgesloten, opties).map((z) => z.zin).join(" ");
+}
+
+/**
+ * De voetregel in twee delen (besluit eigenaar, 7 december 2026: informatieteksten achter de i).
+ * `stand`: welke kanalen niet of maar deels in het zichtbare verschil zitten, en een kanaal dat als
+ * nul telt. Dat is de stand van de data voor deze klant en zegt waar het percentage en "Lager dan
+ * vorig jaar" over gaan; zonder die zin leest -7% als alle kanalen, terwijl het alleen Google kan
+ * zijn. Die blijft zichtbaar. `methode`: gelijk-voor-gelijk, tot waar het venster loopt, een maand
+ * die nog niet meetelt. Die gaat achter de i. Samen zijn ze precies blendedPacingVoetregel.
+ */
+export function blendedPacingVoetregelDelen(
+  c: BlendedPacingCijfers,
+  partieel: DataStandSamen["partieel"] | null | undefined,
+  uitgesloten: readonly { bron: string; dataTot: string | null }[] = [],
+  opties: { naastJaardoel?: boolean } = {},
+): { stand: string | null; methode: string } {
+  const zinnen = blendedPacingZinnen(c, partieel, uitgesloten, opties);
+  const stand = zinnen.filter((z) => z.stand).map((z) => z.zin).join(" ");
+  return { stand: stand || null, methode: zinnen.filter((z) => !z.stand).map((z) => z.zin).join(" ") };
+}
+
+function blendedPacingZinnen(
+  c: BlendedPacingCijfers,
+  partieel: DataStandSamen["partieel"] | null | undefined,
+  uitgesloten: readonly { bron: string; dataTot: string | null }[] = [],
   opties: {
     /**
      * De regel staat in een blok dat zelf een jaardoel toont ("Pacing & jaaroverzicht" in de nieuwe
@@ -123,8 +151,10 @@ export function blendedPacingVoetregel(
      */
     naastJaardoel?: boolean;
   } = {},
-): string {
-  const zinnen: string[] = [];
+): { zin: string; stand: boolean }[] {
+  const zinnen: { zin: string; stand: boolean }[] = [];
+  const stand = (zin: string) => { zinnen.push({ zin, stand: true }); };
+  const methode = (zin: string) => { zinnen.push({ zin, stand: false }); };
   // Een partiële eerste maand noemen: "sinds juli 2025" alleen zou de vraag oproepen waarom juli
   // niet in het verschil zit.
   const metStart = (b: BronPaar) => (!b.start ? naamVan(b.naam)
@@ -137,24 +167,24 @@ export function blendedPacingVoetregel(
     // Microsoft (negen dagen juli 2025, € 297) "geen van de kanalen liep ... al", terwijl dezelfde
     // reeks naast Google "nog geen volle maand" kreeg.
     const deelsGelopen = c.buiten.some((b) => b.ongepaardVorig > 0);
-    zinnen.push(
+    stand(
       `Geen vergelijking: geen van de kanalen liep in ${formatRange(c.vergelijking)} al${deelsGelopen ? " een volle maand" : ""}. ` +
       "Het tempo telt alle kanalen van dit jaar.",
     );
   } else if (c.buiten.length === 0 && c.deels.length === 0) {
-    zinnen.push(opties.naastJaardoel
+    methode(opties.naastJaardoel
       ? `Het verschil met vorig jaar is gelijk-voor-gelijk: ${opsomming(c.vergeleken.map(naamVan))}.`
       : "Tegen vorig jaar en niet tegen een doel: er staat voor deze kanalen geen jaardoel in het systeem, " +
         "en een verzonnen doel zou een percentage opleveren dat preciezer oogt dan het is.",
     );
   } else {
-    zinnen.push(`Het verschil is gelijk-voor-gelijk: ${opsomming(c.vergeleken.map(naamVan))}.`);
+    methode(`Het verschil is gelijk-voor-gelijk: ${opsomming(c.vergeleken.map(naamVan))}.`);
     if (c.buiten.length > 0) {
       const een = c.buiten.length === 1;
       // Data in de vergelijkingsperiode en toch geen paar: dan liep het kanaal daar wel, alleen geen
       // volle maand (Microsoft vanaf 23 juli 2025). "Liep nog niet" is dan onwaar.
       const deelsGelopen = c.buiten.some((b) => b.ongepaardVorig > 0);
-      zinnen.push(
+      stand(
         `${opsomming(c.buiten.map(metStart))} ${een ? "liep" : "liepen"} in ${formatRange(c.vergelijking)} ` +
         `${deelsGelopen ? "nog geen volle maand" : "nog niet"} en ${een ? "telt" : "tellen"} alleen mee in het tempo.`,
       );
@@ -171,7 +201,7 @@ export function blendedPacingVoetregel(
         const over = `${formatRange(b.bereik!.huidig)} tegen ${formatRange(b.bereik!.vorig)}`;
         groepen.set(over, [...(groepen.get(over) ?? []), b]);
       }
-      zinnen.push(`${[...groepen].map(([over, bs]) =>
+      stand(`${[...groepen].map(([over, bs]) =>
         `${opsomming(bs.map(metStart))} ${bs.length === 1 ? "telt" : "tellen"} in het verschil alleen mee over ${over}`).join("; ")}.`);
     }
   }
@@ -180,9 +210,9 @@ export function blendedPacingVoetregel(
   // "t/m juli" op 1 november als een vergissing.
   if (partieel && partieel.maand === addMonths(c.totMaand, 1)) {
     const naam = maandNaam(partieel.maand);
-    zinnen.push(`${naam.charAt(0).toUpperCase()}${naam.slice(1)} telt nog niet mee: de data loopt t/m ${partieel.tmDag} ${naam}.`);
+    methode(`${naam.charAt(0).toUpperCase()}${naam.slice(1)} telt nog niet mee: de data loopt t/m ${partieel.tmDag} ${naam}.`);
   } else {
-    zinnen.push(
+    methode(
       "Het venster loopt t/m de laatste maand die alle kanalen volledig gemeten hebben, " +
       "dus beide jaren zijn even lang.",
     );
@@ -191,8 +221,8 @@ export function blendedPacingVoetregel(
   // laatste dag als nul en drukt zo het verschil. Dezelfde zin als in de KPI-band, anders leest
   // "lager dan vorig jaar" als een prestatie in plaats van als een kanaal dat er niet meer is.
   const weg = uitgeslotenZin(uitgesloten);
-  if (weg) zinnen.push(weg);
-  return zinnen.join(" ");
+  if (weg) stand(weg);
+  return zinnen;
 }
 
 /** De stand van de route zoals de pacing hem nodig heeft. */
@@ -211,10 +241,13 @@ export function useBlendedPacing(
 ): {
   cijfers: BlendedPacingCijfers;
   voetregel: string;
-  /** De voetregel zonder de zin over een kanaal dat als nul telt: de methode, voor achter de i. */
+  /** De methode van de voetregel (gelijk-voor-gelijk, het venster), voor achter de i. */
   methode: string;
-  /** Alleen die zin (uitgeslotenZin), of null: een stand van de data, die zichtbaar blijft. */
-  weg: string | null;
+  /**
+   * De stand van de data, die zichtbaar blijft: welke kanalen buiten het verschil vallen of er maar
+   * deels in zitten, en een kanaal dat als nul telt (uitgeslotenZin). Null als er niets te melden is.
+   */
+  stand: string | null;
 } | null {
   const totMaand = dataStand?.laatsteVolleMaand ?? null;
   const cijfers = useMemo(
@@ -226,8 +259,8 @@ export function useBlendedPacing(
   // t/m totMaand volledig en raakt dit verschil niet.
   const uitgesloten = uitgeslotenMetDag(dataStand).filter((b) => !!b.dataTot && b.dataTot.slice(0, 7) <= cijfers.totMaand);
   const voetregel = blendedPacingVoetregel(cijfers, dataStand?.partieel, uitgesloten, { naastJaardoel: opties.naastJaardoel });
-  const methode = blendedPacingVoetregel(cijfers, dataStand?.partieel, [], { naastJaardoel: opties.naastJaardoel });
-  return { cijfers, voetregel, methode, weg: uitgeslotenZin(uitgesloten) };
+  const { stand, methode } = blendedPacingVoetregelDelen(cijfers, dataStand?.partieel, uitgesloten, { naastJaardoel: opties.naastJaardoel });
+  return { cijfers, voetregel, methode, stand };
 }
 
 export function BlendedPacing({ perKanaal, dataStand }: {
@@ -238,7 +271,7 @@ export function BlendedPacing({ perKanaal, dataStand }: {
 
   if (!pacing) return null;
 
-  const { cijfers, methode, weg } = pacing;
+  const { cijfers, methode, stand } = pacing;
   const { maanden, spend, conv, gepaard, spendRatio, convRatio, vergeleken } = cijfers;
 
   const eur = (v: number) => new Intl.NumberFormat("nl-NL", { style: "currency", currency: "EUR", maximumFractionDigits: 0 }).format(v);
@@ -339,11 +372,13 @@ export function BlendedPacing({ perKanaal, dataStand }: {
         </div>
       </div>
 
-      {/* Een kanaal dat na zijn laatste dag als nul telt, drukt het verschil: een stand van de data,
-          geen methode, dus zichtbaar. Zonder die zin las "lager dan vorig jaar" als een prestatie. */}
-      {weg && (
+      {/* De stand van de data, geen methode, dus zichtbaar: welke kanalen in het verschil zitten
+          (Meta en LinkedIn liepen vorig jaar niet; zonder die zin leest -7% als alle kanalen terwijl
+          het alleen Google is) en een kanaal dat na zijn laatste dag als nul telt (zonder die zin las
+          "lager dan vorig jaar" als een prestatie). */}
+      {stand && (
         <p className="mt-4 border-t border-border pt-3 text-meta leading-snug text-muted-foreground">
-          {weg}
+          {stand}
         </p>
       )}
     </div>

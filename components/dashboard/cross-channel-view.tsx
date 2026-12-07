@@ -543,14 +543,12 @@ function CrossChannelViewRuw({ clientId, kanalen = [], edition, nieuw = false, a
                 Zie de opmerking bij `heeftWaarde` hierboven. */}
             {(() => { const b = dagTotalen ?? (rijenPeriode ?? []).map((r) => ({ waarde: r.conversion_value ?? 0 })); return b.length > 0 && b.every((r) => !(r.waarde > 0)); })() && (
               <div className="rounded-lg border border-border bg-gray-50/70 px-4 py-3 text-meta leading-snug text-muted-foreground">
-                <p className="mb-1 flex items-center gap-1.5 font-semibold text-brand-gray">
-                  Geen conversiewaarde
-                  <Uitleg label="Uitleg bij geen conversiewaarde">
-                    Daarom staat die kolom er niet. Wil je op ROAS sturen, dan moet er in elk kanaal
-                    een waarde aan de conversie hangen.
-                  </Uitleg>
-                </p>
-                Geen van de kanalen levert in deze periode een conversiewaarde: sturen gaat hier op CPA.
+                <p className="mb-1 font-semibold text-brand-gray">Geen conversiewaarde</p>
+                {/* Wat te doen hoort bij de lege staat en blijft zichtbaar; er valt niets over te
+                    laten dat zonder deze zinnen te begrijpen is, dus geen i hier. */}
+                Geen van de kanalen levert in deze periode een conversiewaarde, dus die kolom staat
+                er niet: sturen gaat hier op CPA. Voor ROAS moet er in elk kanaal een waarde aan de
+                conversie hangen.
               </div>
             )}
           </aside>
