@@ -38,6 +38,20 @@
 // die van de andere klant. Staat 119 nog niet live, dan is dit deel NIET GEDRAAID (exit 3, ook als de
 // rest groen is): een tabel die er niet is, is niet getoetst.
 //
+// ── DE BETAALSCHAKELAARS (migratie 120) ────────────────────────────────────
+//
+// whitelabel_actief en licentie (agencies), full_branding_enabled (client_settings), sops_enabled
+// (accounts) en het creditgrootboek zet alleen een platformbeheerder (lib/auth/betaalschakelaars.ts,
+// docs/platformbeheer.md). Het script probeert ze met de sessie van bureau A te schrijven: een UPDATE
+// op een rij van A met DEZELFDE waarde (er verandert niets), en een INSERT op elke tabel met een bewust
+// ongeldige waarde (RLS wordt vóór de constraints getoetst, dus een doorgelaten insert schrijft niets
+// maar verraadt zich aan de foutcode). Geweigerd is alleen een 401/403 met 42501 of een lege lijst op
+// de UPDATE; elk ander antwoord, en een proef waarvan de rij ontbreekt, is NIET GEMETEN (exit 3).
+// DELETE wordt niet geprobeerd (een doorgelaten delete gooit een echte rij weg); dat dekt migratie 120.
+// De regels en de redenen: lib/auth/schakelaar-schrijfproef.ts, getoetst in
+// lib/auth/__schakelaar_schrijfproef_test.ts. Wat er onverhoopt toch geschreven wordt, ruimt de finally
+// op het merkteken op.
+//
 // ── DE VIEWS DOEN HIER (NOG) NIET AAN MEE ──────────────────────────────────
 //
 // De acht legacy-views draaien met de rechten van hun eigenaar; `security_invoker` staat uit. Ze
@@ -51,6 +65,7 @@ import { sql, alleenLezen } from "./supabase-sql.mjs";
 import { slaOver, Overslaan } from "./poort-overslaan.mjs";
 // Rechtstreeks de .ts: node haalt de typen eraf. Zuiver en zonder imports.
 import { beoordeelBeperkteGebruiker } from "../lib/auth/rls-beperkt.ts";
+import { maakSchakelaarProeven, oordeelSchrijfproef } from "../lib/auth/schakelaar-schrijfproef.ts";
 
 let env = "";
 try { env = readFileSync(".env.local", "utf8"); } catch { /* dan de omgeving */ }
@@ -242,6 +257,42 @@ try {
     console.log("\n  LET OP  dashboard_indelingen bestaat niet: migratie 119 is niet gedraaid, dat deel is niet getoetst.");
   }
 
+  // ── De betaalschakelaars: een sessie zet ze niet (migratie 120) ─────────
+  // Wat er gestuurd wordt en wat het antwoord betekent: lib/auth/schakelaar-schrijfproef.ts.
+  {
+    console.log("");
+    const [bureauRij] = await sql(`select whitelabel_actief, licentie from agencies where id = '${A.id}'`);
+    const [accRij] = await sql(`select id, client_id, sops_enabled from accounts where agency_id = '${A.id}' and client_id is not null order by id limit 1`);
+    const [csRij] = await sql(`select cs.client_id, cs.full_branding_enabled from client_settings cs
+                               join accounts ac on ac.client_id = cs.client_id
+                               where ac.agency_id = '${A.id}' order by cs.client_id limit 1`);
+    // Een klant van A zonder client_settings-rij: daar zou een doorgelaten insert full branding aanzetten.
+    const [zonderRij] = await sql(`select ac.client_id from accounts ac where ac.agency_id = '${A.id}' and ac.client_id is not null
+                                   and not exists (select 1 from client_settings cs where cs.client_id = ac.client_id)
+                                   order by ac.client_id limit 1`);
+    const { proeven, nietGemeten } = maakSchakelaarProeven({ bureauId: A.id, merk: MERK, bureauRij, accRij, csRij, klantZonderRij: zonderRij?.client_id ?? null });
+    for (const proef of proeven) {
+      const r = await fetch(`${url}/rest/v1/${proef.pad}`, {
+        method: proef.methode,
+        headers: {
+          apikey: anon, Authorization: `Bearer ${tokenA}`, "Content-Type": "application/json",
+          // PATCH: de rijen terug (geschreven = er komen er terug). POST: minimal, zodat geen
+          // SELECT-policy op de teruggegeven rij het antwoord kleurt.
+          Prefer: proef.methode === "PATCH" ? "return=representation" : "return=minimal",
+        },
+        body: JSON.stringify(proef.body),
+      });
+      const tekst = await r.text();
+      let body = null;
+      try { body = tekst ? JSON.parse(tekst) : null; } catch { /* geen JSON: niet gemeten */ }
+      const o = oordeelSchrijfproef(proef, { status: r.status, body });
+      if (o.uitkomst === "niet-gemeten") nietGemeten.push(`${proef.naam}: ${o.detail}`);
+      else eis(`A kan ${proef.naam} niet met zijn sessie schrijven (alleen het platform, via de server)`, o.uitkomst === "geweigerd", o.detail);
+    }
+    for (const n of nietGemeten) console.log(`  NIET GEMETEN  ${n}`);
+    if (nietGemeten.length) overgeslagen = [overgeslagen, `betaalschakelaars niet gemeten: ${nietGemeten.join("; ")}`].filter(Boolean).join("; ");
+  }
+
   // ── De views, die er (nog) omheen lezen ─────────────────────────────────
   // VÓÓR de klantgrens: die kan overslaan (geen bureau met twee klanten, inloggen mislukt), en dan
   // werd deze meting, die er niet van afhangt, stilzwijgend mee overgeslagen.
@@ -373,7 +424,8 @@ try {
 
 } catch (e) {
   if (!(e instanceof Overslaan)) throw e;
-  overgeslagen = e.reden;
+  // Samenvoegen: een eerder niet-gemeten deel (de betaalschakelaars) mag niet wegvallen.
+  overgeslagen = [overgeslagen, e.reden].filter(Boolean).join("; ");
 } finally {
   // Ook wat de viewer eventueel toch heeft kunnen schrijven: alles met het merkteken van deze run.
   try {
@@ -399,6 +451,22 @@ try {
       fouten++;
       console.error(`  FOUT: proefindelingen (${MERK}) niet opgeruimd: ${e.message}. Ruim ze met de hand op.`);
     }
+  }
+  // De insert-proeven van de betaalschakelaars schrijven niets (een bewust ongeldige waarde), maar
+  // komt er toch een rij door, dan staat hij op het merkteken. FOUT als er iets blijft staan.
+  try {
+    await sql(`delete from credit_ledger where reason like '${MERK}%'`);
+    await sql(`delete from client_settings where client_id like '${MERK}%'`);
+    await sql(`delete from accounts where client_id like '${MERK}%'`);
+    await sql(`delete from agencies where slug like '${MERK}%'`);
+    const rest = await getal(`select (select count(*) from credit_ledger where reason like '${MERK}%')
+      + (select count(*) from client_settings where client_id like '${MERK}%')
+      + (select count(*) from accounts where client_id like '${MERK}%')
+      + (select count(*) from agencies where slug like '${MERK}%') as n`);
+    if (rest !== 0) throw new Error(rest === null ? "niet vast te stellen of ze weg zijn" : `${rest} rij(en) staan er nog`);
+  } catch (e) {
+    fouten++;
+    console.error(`  FOUT: proefrijen van de betaalschakelaars (${MERK}) niet opgeruimd: ${e.message}. Ruim ze met de hand op.`);
   }
   for (const id of gebruikers) await verwijderGebruiker(id);
 }

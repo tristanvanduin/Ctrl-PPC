@@ -24,6 +24,7 @@ import {
   alleAuthGebruikers, bureausZonderAndereAdmin, doelBinnenEigenBureaus, doelInEigenBureau, eigenBureaus,
   gebruikerInEigenBureau, magBureau, toegevoegdeKlanten, zichtbaarInLijst, type Beheerder,
 } from "./bureaugrens";
+import { handlers, roept, zonderCommentaar } from "./__route_bron_hulp";
 
 let passed = 0, failed = 0;
 function check(label: string, cond: boolean, detail = ""): void {
@@ -188,6 +189,7 @@ const GRENS = [
 /** Per route het hulpje dat er in ELKE handler moet staan, met de reden. */
 const VERPLICHT: Record<string, { hulpje: string; reden: string }> = {
   "app/api/admin/whitelabel/route.ts": { hulpje: "vereisPlatform", reden: "whitelabel van elk bureau is een platformbesluit" },
+  "app/api/admin/full-branding/route.ts": { hulpje: "vereisPlatform", reden: "full branding is een betaalde schakelaar; alleen het platform (besluit eigenaar 7 december 2026)" },
   "app/api/admin/llm-kosten/route.ts": { hulpje: "vereisPlatform", reden: "kosten van alle bureaus naast elkaar" },
   "app/api/admin/adoptie/route.ts": { hulpje: "vereisPlatform", reden: "activiteit van de gebruikers van alle bureaus" },
   "app/api/admin/segmentatie/route.ts": { hulpje: "vereisPlatform", reden: "stuurt de benchmarkpool van het platform" },
@@ -217,41 +219,6 @@ function walk(dir: string, uit: string[] = []): string[] {
   }
   return uit;
 }
-
-/** Commentaar eruit: een hulpje in een uitleg is geen toets. */
-function zonderCommentaar(s: string): string {
-  return s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'`])\/\/.*$/gm, "$1");
-}
-
-/**
- * Per handler zijn eigen tekst plus de hulpfuncties van het bestand die hij aanroept. De
- * users-route toetst deels in een hulpfunctie; een toets in een hulpfunctie die de handler niet
- * aanroept telt niet.
- */
-function handlers(bron: string): Array<{ naam: string; tekst: string }> {
-  const schoon = zonderCommentaar(bron);
-  // Het bestand in stukken op elke declaratie aan het begin van een regel; een stuk loopt tot de
-  // volgende. Handlers zijn de geexporteerde GET/POST/...; de rest zijn hulpfuncties, waar ze ook staan.
-  const starts = [...schoon.matchAll(/^(?:export\s+)?(?:async\s+)?(?:function\s+(\w+)|const\s+\w+|type\s+\w+|interface\s+\w+)/gm)];
-  const stukken = starts.map((m, i) => ({ naam: m[1] ?? null, tekst: schoon.slice(m.index!, starts[i + 1]?.index ?? schoon.length) }));
-  const isHandler = (n: string | null) => n !== null && /^(GET|POST|PUT|PATCH|DELETE)$/.test(n);
-  const functies = stukken.filter((s) => s.naam && !isHandler(s.naam));
-  return stukken.filter((s) => isHandler(s.naam)).map((h) => {
-    let tekst = h.tekst;
-    // Ook hulpfuncties die door een hulpfunctie worden aangeroepen (een niveau dieper is genoeg hier,
-    // maar de lus loopt tot er niets meer bijkomt).
-    const erbij = new Set<string>();
-    for (let groei = true; groei;) {
-      groei = false;
-      for (const f of functies) {
-        if (!erbij.has(f.naam!) && new RegExp(`\\b${f.naam}\\s*\\(`).test(tekst)) { erbij.add(f.naam!); tekst += `\n${f.tekst}`; groei = true; }
-      }
-    }
-    return { naam: h.naam!, tekst };
-  });
-}
-
-const roept = (tekst: string, hulpje: string) => new RegExp(`\\b${hulpje}\\s*\\(`).test(tekst);
 
 const routes = walk(join(wortel, "app", "api", "admin")).map((p) => relative(wortel, p).split("\\").join("/"));
 check("er zijn admin-routes gevonden", routes.length >= 10, String(routes.length));

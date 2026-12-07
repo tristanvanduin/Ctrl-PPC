@@ -5,7 +5,16 @@
 // wat een performance marketeer voor zijn EIGEN bureau moet kunnen doen. De bureaugrens zit in de
 // POST: een account mag alleen gezet worden als het bij een van de eigen agencyIds hoort, anders
 // zou deze route een zijdeur zijn om een ander bureau se SOP's uit te zetten.
+//
+// AANZETTEN ALLEEN HET PLATFORM (7 december 2026). sops_enabled is kostendragend: automatische
+// analyses kosten AI-tegoed en het account telt mee in de prijs. Besluit eigenaar over betaalde
+// schakelaars: "Moet niet zijn dat iemand van een agency het zelf kan aanzetten." Uitzetten blijft
+// zelfbediening binnen het eigen bureau (om binnen de dekking te komen, migratie 072; de banner stuurt
+// alleen enabled:false); aanzetten alleen een platformbeheerder, die daarvoor elk bureau mag.
+// Gevolg: een bureau dat zelf uitzette, zet niet zelf weer aan, ook niet na een upgrade. De regel
+// staat in sopsSchakelBesluit (lib/auth/betaalschakelaars.ts).
 
+import { sopsSchakelBesluit } from "@/lib/auth/betaalschakelaars";
 import { requireCapability } from "@/lib/auth/server";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { controleerDekking } from "@/lib/tenancy/sop-dekking";
@@ -41,10 +50,11 @@ export async function POST(request: Request) {
   }
 
   // Bureaugrens: het account moet bij het eigen bureau horen, ongeacht wat de client meestuurt.
+  // Aanzetten: alleen het platform (sopsSchakelBesluit).
   const { data: account } = await admin.from("accounts").select("agency_id").eq("id", body.accountId).maybeSingle();
-  if (!account || !auth.agencyIds.includes(account.agency_id)) {
-    return Response.json({ error: "Onvoldoende rechten" }, { status: 403 });
-  }
+  if (!account) return Response.json({ error: "Onvoldoende rechten" }, { status: 403 });
+  const besluit = sopsSchakelBesluit(auth, account.agency_id, body.enabled);
+  if (!besluit.ok) return Response.json({ error: besluit.error }, { status: besluit.status });
 
   const { error } = await admin.from("accounts").update({ sops_enabled: body.enabled }).eq("id", body.accountId);
   if (error) return Response.json({ error: error.message }, { status: 500 });

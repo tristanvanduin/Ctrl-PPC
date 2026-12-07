@@ -84,6 +84,11 @@ registreert elke toegepaste migratie met checksum in schema_migrations.
   service-rol (app/api/indeling/sjabloon). De app werkt zonder (app_settings, zoals fase 1 en 2) en
   met; bestaande keuzes in app_settings blijven gelden. De poort rls-scheiding toetst de tabel en meldt
   hem als niet gedraaid (exit 3) zolang hij er niet is.
+- 120 betaalschakelaars_schrijfrechten: NIET GEDRAAID (klaargezet 7 december 2026, alleen met akkoord van de
+  eigenaar). Trekt de schrijfrechten van anon en authenticated in op agencies, client_settings, accounts en
+  credit_ledger (SELECT blijft): daar staan de betaal- en kostenschakelaars (lib/auth/betaalschakelaars.ts,
+  docs/platformbeheer.md). Vandaag houdt RLS (alleen SELECT-policies) het al tegen; dit is de tweede laag,
+  zoals 115. De app schrijft deze tabellen alleen met de service-rol.
 
 ## De volgorde bij de O1-deploy
 

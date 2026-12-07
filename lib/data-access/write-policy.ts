@@ -18,12 +18,19 @@
 // Wel: onbekende tabellen, verboden bewerkingen, ontbrekende rechten, schrijven buiten de
 // eigen beurs, en een update of delete zonder filter (die anders de hele tabel raakt).
 //
-// Niet: welke KOLOMMEN gezet mogen worden. Deze tabellen zijn app-configuratie en planning,
-// geen gebruikersrecords met rechten-kolommen erin, dus kolom-niveau levert hier weinig op
-// tegen veel onderhoud. Wie settings:write op zijn eigen beurs heeft, kan de kolommen van die
-// beurs zetten — net als nu, maar voortaan begrensd tot die beurs.
+// Kolommen alleen in één richting: NIET_SCHRIJFBARE_KOLOMMEN noemt de kolommen die hier nooit
+// doorheen mogen (betaal- en platformschakelaars, besluit eigenaar 7 december 2026: "Moet niet zijn
+// dat iemand van een agency het zelf kan aanzetten"). Een schrijfactie met zo'n kolom wordt
+// GEWEIGERD (403), niet stil gestript: wie hem meestuurt, probeert hem te zetten. Dat geldt ook voor
+// een platformbeheerder; die zet hem via de eigen route met vereisPlatform (lib/auth/betaalschakelaars.ts).
+//
+// Verder geen kolomfilter. Deze tabellen zijn app-configuratie en planning, geen
+// gebruikersrecords met rechten-kolommen erin, dus kolom-niveau levert hier weinig op tegen veel
+// onderhoud. Wie settings:write op zijn eigen beurs heeft, kan de overige kolommen van die beurs
+// zetten, begrensd tot die beurs.
 
 import type { Capability } from "../auth/roles";
+import { BETAALSCHAKELAARS } from "../auth/betaalschakelaars";
 
 export type WriteOperation = "insert" | "update" | "upsert" | "delete";
 
@@ -137,6 +144,38 @@ export const WRITABLE_TABLES: Record<string, TableWritePolicy> = {
 // de sync-orchestrator geschreven, server-side met de service role. Een van hen hier opnemen
 // zou een weg openen om meetdata vanuit de browser te muteren, en daar is geen scherm voor.
 
+/**
+ * Kolommen die via /api/data NOOIT geschreven mogen worden, per tabel, met de reden per kolom.
+ * Afgeleid uit BETAALSCHAKELAARS (één lijst, geen tweede die ervan afwijkt). Bevat ook kolommen van
+ * tabellen die hier niet schrijfbaar zijn (agencies, accounts): schaadt niet en documenteert. Ook een
+ * platformbeheerder schrijft ze hier niet: elke schakelaar heeft zijn eigen route met vereisPlatform.
+ */
+export const NIET_SCHRIJFBARE_KOLOMMEN: Readonly<Record<string, Readonly<Record<string, string>>>> = (() => {
+  const uit: Record<string, Record<string, string>> = {};
+  for (const s of BETAALSCHAKELAARS) {
+    if (s.kolom === "*") continue;
+    (uit[s.tabel] ??= {})[s.kolom.toLowerCase()] = s.reden;
+  }
+  return uit;
+})();
+
+/**
+ * De eerste verboden kolom in een rij of waardenobject, of null. Op de sleutel, getrimd en zonder
+ * hoofdletters; aanwezigheid is genoeg (ook false, null of 0 weigert).
+ */
+export function verbodenKolom(table: string, obj: Record<string, unknown>): { kolom: string; reden: string } | null {
+  const verboden = Object.hasOwn(NIET_SCHRIJFBARE_KOLOMMEN, table) ? NIET_SCHRIJFBARE_KOLOMMEN[table] : null;
+  if (!verboden) return null;
+  for (const k of Object.keys(obj)) {
+    const kolom = k.trim().toLowerCase();
+    if (Object.hasOwn(verboden, kolom)) return { kolom, reden: verboden[kolom] };
+  }
+  return null;
+}
+
+const isGewoonObject = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+
 export function isWritableTable(table: string): boolean {
   return Object.hasOwn(WRITABLE_TABLES, table);
 }
@@ -206,6 +245,22 @@ export function validateWrite(req: WriteRequest, inScope: boolean): WriteApprova
   }
   if (req.op === "update" && Object.keys(values).length === 0) {
     return { ok: false, status: 400, error: "update zonder waarden" };
+  }
+
+  // Betaal- en platformschakelaars: weigeren, niet strippen. Vóór de scope, zodat de melding voor
+  // iedereen dezelfde is (beide 403; de melding noemt alleen de kolom). Een rij die geen gewoon
+  // object is, is een kapot verzoek (400) en geen 500 verderop.
+  const teToetsen: unknown[] = req.op === "update" ? [values] : req.op === "delete" ? [] : rows;
+  for (const rij of teToetsen) {
+    if (!isGewoonObject(rij)) return { ok: false, status: 400, error: "rij is geen object" };
+    const treffer = verbodenKolom(req.table, rij);
+    if (treffer) {
+      return {
+        ok: false,
+        status: 403,
+        error: `kolom ${treffer.kolom} van ${req.table} is niet via /api/data te schrijven: ${treffer.reden}`,
+      };
+    }
   }
 
   if (policy.clientColumn) {

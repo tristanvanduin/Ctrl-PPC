@@ -173,6 +173,22 @@ De test bewaakt de route en de aggregerende functie, niet de tabellen: een nieuw
 (of een andere bron in `VERBORGEN_BLOK_BRONNEN`) aanroept zonder in de lijst te staan, laat
 `lib/indeling/__kijker_toegang_test.ts` falen; een `dbSelect("client_notes")` in een nieuw onderdeel niet.
 
+## Betaalschakelaars: alleen de platformbeheerder
+
+Besluit eigenaar (7 december 2026): "Moet niet zijn dat iemand van een agency het zelf kan aanzetten." Een
+schakelaar die iets betaalds of kostendragends ontgrendelt (whitelabel, volledige branding, licentie,
+automatische analyses aan, credits, AI-budget) zet alleen een platformbeheerder: een lid van
+`platform_beheerders`, niet elke admin. De lijst staat in `lib/auth/betaalschakelaars.ts`; elke schrijfroute
+roept `vereisPlatform` als eerste aan (sops: `sopsSchakelBesluit` vóór de schrijfactie; aanzetten alleen platform,
+uitzetten het bureau zelf), en `/api/data`
+weigert die kolommen met een 403 (`NIET_SCHRIJFBARE_KOLOMMEN` in `lib/data-access/write-policy.ts`), ook voor
+het platform, zonder te strippen. `lib/auth/__betaalschakelaars_test.ts` houdt dat vast en faalt op een nieuwe
+schrijver in app/, lib/ of components/ die niet in de lijst staat, ook met een payload via een tussenvariabele
+(T2g: elke directe schrijfactie op agencies, accounts, client_settings en credit_ledger staat in een vaste lijst).
+Nieuwe schakelaar: eerst in de lijst.
+Uitleg, wie platformbeheerder is, de open vragen en de databasekant (migratie 120, NIET GEDRAAID):
+`docs/platformbeheer.md`.
+
 ## De browser-rookproef
 
 `scripts/rookproef.mjs` opent op 390 px elke hoofdpagina van de demo-klant: Vandaag, God View (demo en
