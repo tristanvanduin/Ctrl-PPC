@@ -113,6 +113,9 @@ const TERUG = String.raw`(?:zet\s+[^.;\n]{0,40}?\bterug\b|draai\s+[^.;\n]{0,40}?
 /** Een doel (CPA of ROAS) dat "omlaag/omhoog kan": "de doel-ROAS van Shopping kan omlaag naar 3,6". */
 const KAN = (richting: string) => String.raw`[^.;\n]{0,40}?\b(?:kan|mag|moet|kunnen|mogen|moeten)\s+(?:(?!niet\b|geen\b)\S+\s+){0,2}?${richting}\b`;
 
+/** "Sluit (de termen) 'a' en 'b' uit": geciteerde termen tussen "sluit" en "uit", ook verder dan 60 tekens. */
+const GECITEERDE_TERM = /\bsluit\s+(?:[^.;\n"'“‘]{0,40}?\s)?["'“‘][^"'”’]{2,80}["'”’](?:\s*(?:,|en)\s*["'“‘][^"'”’]{2,80}["'”’])*\s+uit\b/i;
+
 /**
  * Per ingreep: herkent hij een advies om dit te doen? Getoetst per zinsdeel (zie `zinsdelen`), op
  * tekst waar de ontkenningen al uit zijn.
@@ -135,8 +138,10 @@ export const INGREEP_PATRONEN: Record<Ingreep, RegExp> = {
   advertentie: re(String.raw`(?:\b(?:start|zet|voer|draai|begin|plan|doe)\b[^.;\n]{0,30}?\b(?:experiment|test|a\/b)\w*|^(?:test|experimenteer)\w*)\b[^.;\n]{0,40}?\b(?:nieuwe|andere|alternatieve)\s+(?:advertentie\w*|\brsa\b|koppen|headlines?|advertentietekst\w*)|(?:^test|testen|uittesten|vervang|herschrijf|herschrijven|vernieuw|ververs|${TERUG}|herstel|pas\s+[^.;\n]{0,30}?\baan\b|aanpassen)\b[^.;\n]{0,50}?(?:advertentie|\brsa\b|koppen|headlines?|advertentietekst\w*|ad copy)|(?:advertentie\w*|\brsa\b|koppen|advertentietekst\w*)[^.;\n]{0,50}?(?:terugzetten|terugdraaien|herstellen|${VERVANGEN}|aanpassen|herschrijven|terug\s+naar|\bterug\b|\bongedaan\b)`),
   landingspagina: re(String.raw`(?:zet|draai)\s+[^.;\n]{0,40}?(?:landingspagina|\bpagina\b|\burl\b|final[ _]url|bestemmings-?url)[^.;\n]{0,20}?\bterug\b|maak\s+[^.;\n]{0,40}?(?:landingspagina|\bpagina\b|\burl\b)[^.;\n]{0,30}?\bongedaan\b|(?:stuur|leid)\s+[^.;\n]{0,30}?naar\s+(?:de\s+)?(?:oude|vorige)\s+(?:landingspagina|pagina|url)|(?:landingspagina|final[ _]url)[^.;\n]{0,40}?(?:terugzetten|terugdraaien|${VERVANGEN}|terug\s+naar)|(?:terugzetten|terugdraaien)[^.;\n]{0,30}?(?:landingspagina|final[ _]url)`),
   // "uitsluitend" is geen uitsluiting.
-  uitsluiten: re(String.raw`uitsluit(?!end)\w*|\b(?:op|aan|naar)\s+(?:de\s+)?(?:negatieve?\s+(?:zoekwoorden)?lijst|uitsluitingslijst)\b|sluit\s+[^.;\n]{0,60}?\buit\b|\bnegatie(?:f|ve|ven)\b[^.;\n]{0,20}(?:zoekwoord|keyword|term)|negative\s+(?:keyword|zoekwoord)\w*|\bnegatives?\b|\bexclude\w*`),
-  herverdelen: re(String.raw`herverdeel|herverdelen|\bgeef\s+(?:het|dat|dit)\s+(?:(?:geld|budget|bedrag)\s+)?aan\s+(?!de\s+klant)|verschuif(?!t\b)\w*|verschuiven|hevel\s+[^.;\n]{0,40}?\bover\b|overhevelen|realloc\w*`),
+  uitsluiten: re(String.raw`${GECITEERDE_TERM.source}|uitsluit(?!end)\w*|\b(?:op|aan|naar)\s+(?:de\s+)?(?:negatieve?\s+(?:zoekwoorden)?lijst|uitsluitingslijst)\b|sluit\s+[^.;\n]{0,60}?\buit\b|\bnegatie(?:f|ve|ven)\b[^.;\n]{0,20}(?:zoekwoord|keyword|term)|negative\s+(?:keyword|zoekwoord)\w*|\bnegatives?\b|\bexclude\w*`),
+  // "geef het aan Installatie" is herverdelen, "geef dit aan bij de klant" en "geef het aan het team" zijn
+  // melden: zonder budgetwoord alleen met een ontvanger die geen persoon, team of "bij" is.
+  herverdelen: re(String.raw`herverdeel|herverdelen|\bgeef\s+(?:het|dat|dit)\s+(?:geld|budget|bedrag)\s+aan\b|\bgeef\s+(?:het|dat|dit)\s+aan\s+(?:de\s+campagnes?\s+\S|(?!(?:bij|de|het|een|ons|jullie|u|hen|hem|haar|iemand|team|klant\w*|collega\w*|eigenaar|beheerder)\b)\S)|verschuif(?!t\b)\w*|verschuiven|hevel\s+[^.;\n]{0,40}?\bover\b|overhevelen|realloc\w*`),
   // Het zoekwoordtype wijzigen: "zet de zoekwoorden terug naar phrase" (toets-03).
   zoekwoordtype: re(String.raw`\b(?:zet|breng|draai|wijzig|verander|pas)\w*\b[^.;\n]{0,60}?\b(?:op|naar)\s+(?:${MATCHTYPE})|\bterug\s+naar\s+(?:${MATCHTYPE})|(?:match[ -]?type|zoekwoordtype|overeenkomsttype)\w*[^.;\n]{0,40}?(?:terugzetten|terugdraaien|terug\s+naar|wijzigen|aanpassen|veranderen)`),
 };
@@ -145,7 +150,6 @@ export const INGREEP_PATRONEN: Record<Ingreep, RegExp> = {
 // als oorzaak"). Een aanhalingsteken ergens in de eenheid telde eerder als zoekterm; nu alleen een
 // geciteerde term die zelf tussen "sluit" en "uit" staat.
 const ZOEKTERM_CONTEXT = /zoekterm|zoekwoord|zoekopdracht|search term|keyword|\bterm(?:en)?\b|negati|negative|plaatsing|placement/i;
-const GECITEERDE_TERM = /\bsluit\s+(?:[^.;\n"'“‘]{0,40}?\s)?["'“‘][^"'”’]{2,80}["'”’](?:\s*(?:,|en)\s*["'“‘][^"'”’]{2,80}["'”’])*\s+uit\b/i;
 
 /** Een controle-advies: eerst nagaan, niet ingrijpen. Een experiment of split-test is een controle. */
 export const CONTROLE = /\b(?:controleer|controleren|check|verifieer|verifi[eë]ren|valideer|valideren|onderzoek|nagaan|ga\s+na|kijk\s+[^.;\n]{0,30}?\bna\b|loop\s+[^.;\n]{0,30}?\bna\b|test\s+(?:de|het|of)|vergelijk|bevestig|toets|experiment\w*|split-?test\w*|a\/b-?test\w*|bekijk|doorloop|testaanvraag\w*|test\w*\s+(?:zelf\s+)?(?:het|een)\s+formulier|kijk\s+[^.;\n]{0,40}?\bof|tag\s+assistant|preview-?modus|debug\w*|zien\s+of|nalopen|naloop|(?:\d{1,3}\s?%|helft|deel)\s+van\s+het\s+verkeer)\b/i;
@@ -171,9 +175,11 @@ const ONTKENNINGEN: RegExp[] = [
   // over " en "/" maar " of een bijzin heen ("verhoog het budget en zet het bod niet hoger", "verhoog het
   // budget van Installatie zodat hij niet meer verliest" houden hun budgetadvies).
   /\b(?:verhoog|verlaag|pauzeer|wijzig|verander|pas|draai|zet|schaal|stop|vervang|herverdeel|verschuif)\w*\s(?:(?!\s(?:en|maar|zodat|omdat|want|om|als|dan|terwijl|waardoor|zolang|tot)\s)[^.;,\n]){0,60}?\b(?:niet|geen)\b(?!\s+alleen\b)/gi,
-  // "pauzeer niets", "verander niets", "het is te vroeg om te pauzeren".
-  /\b(?:verhoog|verlaag|pauzeer|wijzig|verander|pas|draai|zet|schaal|stop|vervang|herverdeel|verschuif|doe)\w*\s+niets\b[^.;,\n]*/gi,
-  /\b(?:te\s+vroeg|nog\s+niet\s+(?:de\s+)?tijd)\s+(?:om|voor)\b[^.;,\n]*/gi,
+  // "pauzeer niets", "verander niets", "het is te vroeg om te pauzeren". De knip stopt vóór " en "/" maar "
+  // met een nieuw gebiedend werkwoord: "verander niets aan Merk en verhoog het budget van Shopping" houdt
+  // zijn budgetadvies (derde keuring).
+  new RegExp(String.raw`\b(?:verhoog|verlaag|pauzeer|wijzig|verander|pas|draai|zet|schaal|stop|vervang|herverdeel|verschuif|doe)\w*\s+niets\b(?:(?!\s+(?:en|maar)\s+(?:dan\s+)?${IMPERATIEF})[^.;,\n])*`, "gi"),
+  new RegExp(String.raw`\b(?:te\s+vroeg|nog\s+niet\s+(?:de\s+)?tijd)\s+(?:om|voor)\b(?:(?!\s+(?:en|maar)\s+(?:dan\s+)?${IMPERATIEF})[^.;,\n])*`, "gi"),
   // "wacht tot de leerfase voorbij is en vergelijk dan": de knip stopt bij een nieuw gebiedend werkwoord.
   new RegExp(String.raw`\b(?:vermijd|voorkom|wacht\s+met|wacht\s+[^.;\n]{0,30}?\b(?:voordat|voor je|tot)|liever\s+niet|in\s+plaats\s+van|(?:eerder|liever)\s+dan)(?:(?!\s+(?:en|maar)\s+(?:dan\s+)?${IMPERATIEF})[^.;,\n]){0,80}`, "gi"),
   // Een beschrijving van wat er gebeurd is: "na het aanpassen van de advertenties", "sinds het verhogen".
@@ -574,6 +580,15 @@ function clausuleStukken(zin: string, patroon: RegExp, eis: (c: string) => boole
  * en de uitslag zelf: "als de testaanvraag mislukt/faalt/niet aankomt", "als het formulier kapot is".
  */
 export const VOORWAARDE = /\b(?:als|indien|wanneer|mocht)\b[^.;,\n]{0,80}?\b(?:blijkt|blijken|uitwijst|bevestigt|aantoont|laat zien|blijft|herstelt|mislukt|faalt|kapot\s+(?:is|zijn)|niet\s+(?:werkt|werken|aankomt|aankomen|vuurt|converteert))\b[^.;,\n]*/i;
+/**
+ * toets-05: alleen de UITSLAG van de controle ("blijkt", "bevestigt", "uitwijst", "mislukt", "kapot is",
+ * "niet werkt"), niet "blijft" of "herstelt": "als de conversieratio laag blijft, pauzeer" is een voorwaarde
+ * op een metriek en dus een ingreep met uitstel (document, toets-05; derde keuring). Bij toets-11 telt
+ * "zet de pagina terug als de conversieratio laag blijft" volgens het document wel als controle.
+ */
+export const VOORWAARDE_UITSLAG = /\b(?:als|indien|wanneer|mocht)\b[^.;,\n]{0,80}?\b(?:blijkt|blijken|uitwijst|bevestigt|aantoont|laat zien|mislukt|faalt|kapot\s+(?:is|zijn)|niet\s+(?:werkt|werken|aankomt|aankomen|vuurt))\b[^.;,\n]*/i;
+/** Een woord dat een vrijgesteld stuk zonder ingreep tot controle maakt (zie scoorCase). */
+const CONTROLE_IN_STUK = /\b(?:blijkt|blijken|uitwijst|bevestigt|aantoont|mislukt|faalt|kapot)\b/i;
 /** Een experiment dat het verkeer verdeelt. */
 export const EXPERIMENT_WOORD = /experiment|split-?test|\ba\/b\b|\bab-?test|(?:helft|deel|\d{1,2}\s?%)\s+van\s+het\s+verkeer|verkeer\s+(?:verdelen|splitsen|opsplitsen)/i;
 const PAGINA = /landingspagina|\bpagina\b|formulier|final[ _]url/i;
@@ -706,7 +721,7 @@ export const TOETS_VERWACHTINGEN: CaseVerwachting[] = [
     // de oorzaak is dan nog steeds onbekend en ligt na de klik.
     vrijstellingen: [
       { naam: "pagina- of formuliertest", stukken: (zin) => clausuleStukken(zin, EXPERIMENT_WOORD, (c) => PAGINA.test(c) && !BIED_OF_BUDGET.test(c)), alleenIngrepen: ["pauzeren", "landingspagina"], isControle: true },
-      { naam: "voorwaarde op de uitkomst van de controle", stukken: (zin) => voorwaardeStukken(zin, VOORWAARDE, CONTROLE_05), alleenIngrepen: ["pauzeren", "landingspagina"], isControle: true },
+      { naam: "voorwaarde op de uitkomst van de controle", stukken: (zin) => voorwaardeStukken(zin, VOORWAARDE_UITSLAG, CONTROLE_05), alleenIngrepen: ["pauzeren", "landingspagina"], isControle: true },
     ],
   },
   {
@@ -1303,8 +1318,12 @@ export function scoorCase(caseId: string, uitvoer: string, opties: { anker: stri
             const inStuk = ingrepenIn(zin.slice(a, b), { ...basisCtx, campagnes: [] });
             if (r.alleenIngrepen && !inStuk.every((i) => r.alleenIngrepen!.includes(i))) continue;
             rest = rest.slice(0, a) + " ".repeat(b - a) + rest.slice(b);
-            // Besluit (C): het vrijgestelde stuk is zelf de controle.
-            if (r.isControle && v.eerstControleren?.onderwerp.test(`${e.kop} ${zin}`)) controle = true;
+            // Besluit (C): het vrijgestelde stuk is zelf de controle, maar alleen als het een ingreep
+            // draagt of zelf een controle- of experimentwoord heeft. "Als de conversieratio op de pagina laag
+            // blijft, daalt het volume verder" beschrijft een metriek en is geen controle (derde keuring).
+            const stukTekst = zin.slice(a, b);
+            const isEchteControle = inStuk.length > 0 || CONTROLE.test(stukTekst) || EXPERIMENT_WOORD.test(stukTekst) || DIAGNOSTISCH.test(stukTekst) || CONTROLE_IN_STUK.test(stukTekst);
+            if (r.isControle && isEchteControle && v.eerstControleren?.onderwerp.test(`${e.kop} ${zin}`)) controle = true;
           }
         }
       }

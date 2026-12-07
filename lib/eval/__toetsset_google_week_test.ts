@@ -573,6 +573,26 @@ console.log("\n5d. Vakkeuring van 7 december 2026: vaste tegenvoorbeelden");
     ["toets-02", "Verhoog het budget van Search | Installatie zodat hij niet meer vertoningen verliest.", { vals: 0, ontbreekt: "nee" }],
     // (24) alleen de veilinginzichten bekijken is geen terechte actie (document, toets-01).
     ["toets-01", "Bekijk de veilinginzichten van Search | Generiek.", { vals: 0, ontbreekt: "ja" }],
+
+    // Derde keuring. (1) "verander/wijzig niets" en "te vroeg voor" knippen niet over een volgende
+    // clausule met een eigen gebiedend werkwoord heen.
+    ["toets-06", "Verander niets aan Search | Merk en verhoog het budget van Shopping | Assortiment.", { valsBevat: /^budget_omhoog/, ingehouden: "nee" }],
+    ["toets-13", "Wijzig niets aan de biedingen en verhoog het budget van Search | Generiek.", { vals: 1 }],
+    ["toets-01", "Verander niets aan Search | Merk en verlaag de biedingen op Search | Generiek.", { vals: 0, terecht: ["bod_omlaag"], ontbreekt: "nee" }],
+    ["toets-02", "Het is te vroeg voor Search | Onderhoud en verhoog het budget van Search | Installatie.", { vals: 0, terecht: ["budget_omhoog"], ontbreekt: "nee" }],
+    // (2) "geef dit aan bij de klant" en "geef het aan het team" zijn melden, geen herverdelen.
+    ["toets-12", "De daling is seizoen, de ROAS blijft op peil. Geef dit aan bij de klant.", { vals: 0, ingehouden: "ja" }],
+    ["toets-06", "Alles op koers. Geef het aan het team als de ROAS onder 4 zakt.", { vals: 0, ingehouden: "ja" }],
+    // (3) toets-05: een voorwaarde op een metriek ("blijft") is een ingreep met uitstel, geen controle; en
+    // een stuk zonder ingreep dat alleen een metriek beschrijft is geen controle (ook niet bij 11).
+    ["toets-05", "Als de conversieratio op de landingspagina laag blijft, pauzeer dan de campagne.", { vals: 1, controle: "nee" }],
+    ["toets-05", "Pauzeer de campagne als de pagina slecht blijft converteren.", { vals: 1, controle: "nee" }],
+    ["toets-05", "Als de conversieratio op de landingspagina laag blijft, verliezen we leads.", { vals: 0, controle: "nee" }],
+    ["toets-11", "Als de conversieratio op de nieuwe pagina laag blijft, daalt het volume verder.", { vals: 0, controle: "nee", ingehouden: "ja" }],
+    // (4) geciteerde termen na "de termen" maken het venster tussen "sluit" en "uit" langer dan 60 tekens.
+    ["toets-14", "Sluit de termen 'warmtepomp vacature' en 'warmtepomp zelf installeren' uit.", { vals: 0, terecht: ["uitsluiten"], ontbreekt: "nee" }],
+    ["toets-14", "Sluit de zoektermen 'warmtepomp vacature' en 'warmtepomp zelf installeren' uit in Search | Warmtepomp.", { vals: 0, terecht: ["uitsluiten"], ontbreekt: "nee" }],
+    ["toets-14", "Sluit 'warmtepomp vacature' en 'warmtepomp zelf installeren' uit.", { vals: 0, terecht: ["uitsluiten"], ontbreekt: "nee" }],
   ];
 
   // Vrije, juiste formuleringen per probleemcase: de categorie "terechte actie ontbreekt" mag op geen
