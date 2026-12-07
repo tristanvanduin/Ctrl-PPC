@@ -301,6 +301,7 @@ assert(!/issues --input/.test(afgebrokenNietIngericht.calls), "afgebroken maar n
 async function storageDump() {
   const mod = (await import("../../scripts/backup/storage-dump.mjs")) as unknown as {
     PAGINA: number;
+    supabaseBasis(ruw: unknown): string;
     storageHeaders(s: string): Record<string, string>;
     codeerPad(p: string): string;
     veiligPad(p: string): string;
@@ -308,6 +309,13 @@ async function storageDump() {
     vergelijkMetTabel(s: { buckets: { naam: string; objecten: number }[] }, t: Record<string, number>): string[];
     dumpStorage(o: { fetchFn: unknown; basis: string; sleutel: string; doel: string }): Promise<{ meegenomen: boolean; objecten: number; bytes: number; buckets: { naam: string; publiek: boolean; objecten: number; bytes: number }[] }>;
   };
+  // De dump van 7 december 2026 faalde met PGRST125: het secret had een pad erachter (/rest/v1/).
+  assert(mod.supabaseBasis("https://abc.supabase.co/rest/v1/") === "https://abc.supabase.co"
+    && mod.supabaseBasis(" https://abc.supabase.co/ ") === "https://abc.supabase.co"
+    && mod.supabaseBasis("https://abc.supabase.co") === "https://abc.supabase.co"
+    && mod.supabaseBasis("") === "" && mod.supabaseBasis("geen url") === "" && mod.supabaseBasis(undefined) === "",
+    "SUPABASE_URL: alleen de oorsprong telt, ook met /rest/v1/ of spaties erachter");
+  assert(/const basis = supabaseBasis\(process\.env\.SUPABASE_URL\)/.test(readFileSync(join(import.meta.dirname, "../../scripts/backup/storage-dump.mjs"), "utf8")), "main gebruikt supabaseBasis");
   assert(mod.storageHeaders("eyJ.x.y").Authorization === "Bearer eyJ.x.y" && !("Authorization" in mod.storageHeaders("sb_secret_abc")), "legacy JWT in beide headers, een sb_secret-sleutel alleen in apikey");
   assert(mod.codeerPad("klant 1/rapport #3.pdf") === "klant%201/rapport%20%233.pdf", "paden per segment gecodeerd");
   let geweigerd = 0;

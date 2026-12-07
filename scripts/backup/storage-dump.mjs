@@ -56,6 +56,16 @@ async function json(res, wat) {
 }
 
 /** Alle buckets. */
+/**
+ * Alleen de oorsprong van SUPABASE_URL (schema, host, poort). Een secret met een pad erachter, zoals
+ * de Data API-URL `https://<ref>.supabase.co/rest/v1/`, stuurde `/storage/v1/bucket` naar PostgREST:
+ * de dump van 7 december 2026 faalde zo met PGRST125 "Invalid path specified in request URL".
+ * Leeg of geen geldige URL: "" (main stopt dan met de gebruiksregel).
+ */
+export function supabaseBasis(ruw) {
+  try { return new URL(String(ruw ?? "").trim()).origin; } catch { return ""; }
+}
+
 export async function leesBuckets(fetchFn, basis, headers) {
   return json(await fetchFn(`${basis}/storage/v1/bucket`, { headers }), "buckets lezen");
 }
@@ -143,7 +153,7 @@ export async function dumpStorage({ fetchFn = fetch, basis, sleutel, doel, schri
 
 async function main() {
   const [doel, vlag, tabelPad] = process.argv.slice(2);
-  const basis = (process.env.SUPABASE_URL ?? "").replace(/\/+$/, "");
+  const basis = supabaseBasis(process.env.SUPABASE_URL);
   const sleutel = process.env.SUPABASE_SERVICE_ROLE_KEY ?? "";
   if (!doel || !basis || !sleutel || (vlag && vlag !== "--tabel") || (vlag && !tabelPad)) {
     console.error("Gebruik: SUPABASE_URL=... SUPABASE_SERVICE_ROLE_KEY=... node storage-dump.mjs <doelmap> [--tabel <json>]");
