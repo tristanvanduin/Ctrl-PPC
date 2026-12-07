@@ -209,7 +209,7 @@ function GoogleViewRuw({
         <Sectie
           icoon={<Target className="w-4.5 h-4.5 text-brand-blue-ink" />}
           titel="Gezondheid en pacing"
-          bijschrift="Elk blok zegt in zijn kop welk venster het gebruikt: het kalenderjaar, de lopende maand of een eigen venster."
+          uitleg="Elk blok zegt in zijn kop welk venster het gebruikt: het kalenderjaar, de lopende maand of een eigen venster."
         >
           {/* `items-start`: de twee kaarten rekken elkaar niet op. De grens van 1800 px is die van de
               vertrouwde weergave (zie de toelichting bij de hero hieronder). */}
@@ -225,7 +225,7 @@ function GoogleViewRuw({
               (beursAs ? "Prestaties richting de beurs" : "Maandprestaties")
               + (countryFilter ? ` — ${countryLabel(countryFilter)}` : "")
             }
-            bijschrift={beursAs
+            uitleg={beursAs
               ? `Per week: hoeveel weken zijn we van ${edition!.eventName} en lopen we op schema?`
               : "Per maand: waar staan we en wat is de trend?"}
             actie={edition && <TijdasKeuze value={tijdas} onChange={onTijdasChange} />}
@@ -241,7 +241,7 @@ function GoogleViewRuw({
         <Sectie
           icoon={<TrendingUp className="w-4.5 h-4.5 text-brand-blue-ink" />}
           titel="Verdeling"
-          bijschrift="Waar de spend naartoe ging, binnen de gekozen periode"
+          uitleg="Waar de spend naartoe ging, binnen de gekozen periode"
         >
           {/* De verdeling als regel open, de ringen achter een knop (zie CampaignTypeSplit). */}
           <CampaignTypeSplit clientId={clientId} samenvatten />
@@ -250,13 +250,13 @@ function GoogleViewRuw({
         <Sectie
           icoon={<LayoutGrid className="w-4.5 h-4.5 text-brand-blue-ink" />}
           titel="Detail op aanvraag"
-          bijschrift="De cijfers achter de grafiek en de tegels bovenaan. Dicht tot je erom vraagt; de pagina onthoudt wat je open liet."
+          uitleg="De cijfers achter de grafiek en de tegels bovenaan. Dicht tot je erom vraagt; de pagina onthoudt wat je open liet."
         >
           <CollapsiblePanel
             id="google-nieuw-verloop"
             compact
             title={countryFilter ? `CPA en conversies per maand — ${countryLabel(countryFilter)}` : "CPA en conversies per maand"}
-            subtitle="als twee eigen grafieken; de grafiek bovenaan toont ze samen"
+            uitleg="Als twee eigen grafieken; de grafiek bovenaan toont ze samen."
             icon={<TrendingUp className="w-4 h-4 text-brand-blue-ink" aria-hidden />}
             meta={<Vensterlabel soort="periode" />}
             defaultOpen={false}
@@ -287,7 +287,7 @@ function GoogleViewRuw({
             id="kanaal-nieuw-over"
             compact
             title="Over dit tabblad"
-            subtitle="de koppeling, wat dit kanaal levert en waar de analyses staan"
+            uitleg="De koppeling, wat dit kanaal levert en waar de analyses staan."
             icon={<Info className="w-4 h-4 text-brand-blue-ink" aria-hidden />}
             standVanNu
             defaultOpen={false}
@@ -376,7 +376,7 @@ function GoogleViewRuw({
           <Sectie
             icoon={<Target className="w-4.5 h-4.5 text-brand-blue-ink" />}
             titel="Jaar, beurs en markten"
-            bijschrift="Vaste vensters: het kalenderjaar, de beurs en waar het verkeer vandaan komt. Deze blokken volgen de periodekiezer niet; elk zegt in zijn kop welk venster het gebruikt."
+            uitleg="Vaste vensters: het kalenderjaar, de beurs en waar het verkeer vandaan komt. Deze blokken volgen de periodekiezer niet; elk zegt in zijn kop welk venster het gebruikt."
           >
             <div className="grid grid-cols-1 gap-4 min-[1800px]:grid-cols-2 min-[1800px]:items-stretch">
               <div className="flex flex-col gap-4">
@@ -423,7 +423,7 @@ function GoogleViewRuw({
                 (beursAs ? "Prestaties richting de beurs" : "Maandprestaties")
                 + (countryFilter ? ` — ${countryLabel(countryFilter)}` : "")
               }
-              bijschrift={beursAs
+              uitleg={beursAs
                 ? `Per week: hoeveel weken zijn we van ${edition!.eventName} en lopen we op schema?`
                 : "Per maand: waar staan we en wat is de trend?"}
               actie={edition && <TijdasKeuze value={tijdas} onChange={onTijdasChange} />}
@@ -437,7 +437,7 @@ function GoogleViewRuw({
             <Deelkop
               icoon={<Target className="w-4 h-4 text-brand-blue-ink" />}
               titel={countryFilter ? `Jaaroverzicht 2026 — ${countryLabel(countryFilter)}` : "Jaaroverzicht 2026"}
-              bijschrift="Jaardoelen vs bijgestelde prognose op basis van weektrend"
+              uitleg="Jaardoelen vs bijgestelde prognose op basis van weektrend"
               venster={<Vensterlabel soort="jaar" />}
             />
             <MetricCards clientId={clientId} countryFilter={countryFilter} selected={jaaroverzichtMetric} onSelect={setJaaroverzichtMetric} />
@@ -453,7 +453,7 @@ function GoogleViewRuw({
           <Sectie
             icoon={<TrendingUp className="w-4.5 h-4.5 text-brand-blue-ink" />}
             titel={countryFilter ? `Verloop en verdeling — ${countryLabel(countryFilter)}` : "Verloop en verdeling"}
-            bijschrift="CPA en conversies per maand binnen de gekozen periode, en waar de spend naartoe ging"
+            uitleg="CPA en conversies per maand binnen de gekozen periode, en waar de spend naartoe ging"
           >
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
               <MonthlyTrendLine clientId={clientId} countryFilter={countryFilter} />
@@ -556,7 +556,7 @@ export function GoogleCampagnes({ clientId, geoClone, countryFilter, onCountryFi
         eerste
         icoon={<Gauge className="w-4.5 h-4.5 text-brand-blue-ink" />}
         titel="Scorecard"
-        bijschrift="Hoe gezond is dit campagnetype — vijf factoren, per type verschillend"
+        uitleg="Hoe gezond is dit campagnetype — vijf factoren, per type verschillend"
         actie={<CampagneTypeTabs type={campagneType} onChange={setCampagneType} />}
       >
         <CampagneScorecard clientId={clientId} type={campagneType} />
@@ -576,7 +576,10 @@ export function GoogleCampagnes({ clientId, geoClone, countryFilter, onCountryFi
       <Sectie
         icoon={<LayoutGrid className="w-4.5 h-4.5 text-brand-blue-ink" />}
         titel="Wat er draait"
-        bijschrift={nieuw ? "Alle campagnes van dit account over de gekozen periode" : "Alle campagnes van dit account over de laatste 30 dagen"}
+        // In de nieuwe weergave draagt de tabel zelf een Vensterlabel, dus is dit uitleg; in de
+        // vertrouwde weergave staat het venster nergens anders en blijft het zichtbaar.
+        bijschrift={nieuw ? undefined : "Alle campagnes van dit account over de laatste 30 dagen"}
+        uitleg={nieuw ? "Alle campagnes van dit account over de gekozen periode" : undefined}
       >
         <CampaignTable clientId={clientId} geoClone={geoClone} countryFilter={countryFilter} onCountryFilterChange={onCountryFilterChange} nieuw={nieuw} />
       </Sectie>
@@ -588,7 +591,7 @@ export function GoogleCampagnes({ clientId, geoClone, countryFilter, onCountryFi
       <Sectie
         icoon={<Users className="w-4.5 h-4.5 text-brand-blue-ink" />}
         titel="Doelgroepsignalen"
-        bijschrift="Welk type doelgroep de campagnes bereikt, en wat het oplevert"
+        uitleg="Welk type doelgroep de campagnes bereikt, en wat het oplevert"
       >
         <AudienceSplit clientId={clientId} />
       </Sectie>
@@ -602,7 +605,7 @@ export function GoogleCampagnes({ clientId, geoClone, countryFilter, onCountryFi
       <Sectie
         icoon={<Sparkles className="w-4.5 h-4.5 text-brand-blue-ink" />}
         titel="De advertenties zelf"
-        bijschrift="Hoe de creatives eruitzien, wat ze opleverden, en of ze vermoeid raken"
+        uitleg="Hoe de creatives eruitzien, wat ze opleverden, en of ze vermoeid raken"
       >
         <CreativePerformance clientId={clientId} channel="google" />
         {/* Vermoeidheid + asset-uitsplitsing verhuisd van Bevindingen hierheen (feedback 22
@@ -613,7 +616,7 @@ export function GoogleCampagnes({ clientId, geoClone, countryFilter, onCountryFi
       <Sectie
         icoon={<AlertTriangle className="w-4.5 h-4.5 text-brand-blue-ink" />}
         titel="Waar het weglekt"
-        bijschrift="Zoektermen, ad groups en producten die kosten maken zonder conversie"
+        uitleg="Zoektermen, ad groups en producten die kosten maken zonder conversie"
       >
         <SearchTermsTable clientId={clientId} geoClone={geoClone} countryFilter={countryFilter} />
       </Sectie>
@@ -637,21 +640,21 @@ export function GoogleForecast({ clientId }: { clientId: string }) {
         eerste
         icoon={<TrendingUp className="w-4.5 h-4.5 text-brand-blue-ink" />}
         titel="Waar dit jaar op uitkomt"
-        bijschrift="Jaarprognose tegen het jaardoel (ingevoerd in Instellingen, anders vorig jaar +10%)"
+        uitleg="Jaarprognose tegen het jaardoel (ingevoerd in Instellingen, anders vorig jaar +10%)"
       >
         <ForecastSummaryTiles clientId={clientId} />
       </Sectie>
       <Sectie
         icoon={<Target className="w-4.5 h-4.5 text-brand-blue-ink" />}
         titel="Wat een budgetwijziging zou doen"
-        bijschrift="Doorrekening van een hoger of lager mediabudget op dezelfde efficiëntie"
+        uitleg="Doorrekening van een hoger of lager mediabudget op dezelfde efficiëntie"
       >
         <BudgetScenario clientId={clientId} />
       </Sectie>
       <Sectie
         icoon={<TrendingUp className="w-4.5 h-4.5 text-brand-blue-ink" />}
         titel="Maandelijkse uitsplitsing"
-        bijschrift="Gerealiseerd plus prognose per maand"
+        uitleg="Gerealiseerd plus prognose per maand"
       >
         <ForecastTable clientId={clientId} />
       </Sectie>

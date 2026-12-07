@@ -12,6 +12,7 @@ import { BeursAftelling, PacingRing } from "./pacing-monitor";
 import { Laadvlak } from "@/components/ui/laadvlak";
 import { Uitklap } from "@/components/ui/disclosure";
 import { Vensterlabel } from "@/components/ui/vensterlabel";
+import { Uitleg } from "@/components/ui/uitleg";
 
 // Pacing voor Meta en LinkedIn, als eigen kaart in de hero -- naast Account Health, op dezelfde
 // plek waar Google's PacingMonitor staat.
@@ -52,7 +53,7 @@ export function ChannelPacing({ edition, stapelSmal = false, samenvatten = false
   stapelSmal?: boolean;
   /**
    * De nieuwe weergave: de twee ringen met hun oordeel ("In de pas", "Loopt achter") en hun getal
-   * open, kleiner; het tempo per dag, de eindstand van de maand en de voetregel achter "Toon tempo
+   * open, kleiner; het tempo per dag, de eindstand van de maand (met zijn uitleg achter de i) achter "Toon tempo
    * en eindstand van de maand". Een kanaal dat achterloopt, staat zo in de samenvatting zelf: dat
    * oordeel IS de ring. Rood bestaat hier niet (zie kleurVan), dus er gaat niets vanzelf open.
    */
@@ -187,6 +188,13 @@ export function ChannelPacing({ edition, stapelSmal = false, samenvatten = false
           <div className="flex items-center gap-1.5 mb-1">
             <Flag className="w-3.5 h-3.5 text-muted-foreground" />
             <p className="text-micro font-semibold text-muted-foreground uppercase tracking-wider">Op dit tempo</p>
+            {/* De methode van de eindstand achter een i bij het label (besluit eigenaar, 7 december
+                2026); het stond als voetregel onder de kaart. Eén i voor beide eindstanden. */}
+            <Uitleg label="Uitleg bij de eindstand op dit tempo">
+              Rechte lijn tot het eind van de maand, geen seizoensmodel: voor dit kanaal is er geen
+              jaardoel en geen seizoenspatroon in het systeem, dus dit is wat het tempo van vandaag
+              oplevert als het niet verandert.
+            </Uitleg>
           </div>
           <span className="text-figure font-bold leading-none text-brand-gray">{eur(spendEindeMaand)}</span>
           <p className="text-micro mt-1 text-muted-foreground">spend eind van de maand</p>
@@ -202,13 +210,6 @@ export function ChannelPacing({ edition, stapelSmal = false, samenvatten = false
         </div>
         </>
       );
-      const voet = (
-      <p className="mt-4 border-t border-border pt-3 text-meta leading-snug text-muted-foreground">
-        Rechte lijn tot het eind van de maand, geen seizoensmodel: voor dit kanaal is er geen
-        jaardoel en geen seizoenspatroon in het systeem, dus dit is wat het tempo van vandaag
-        oplevert als het niet verandert.
-      </p>
-      );
       if (!samenvatten) {
         return (
           <>
@@ -216,7 +217,6 @@ export function ChannelPacing({ edition, stapelSmal = false, samenvatten = false
               {ringen}
               {tempo}
             </div>
-            {voet}
           </>
         );
       }
@@ -229,7 +229,6 @@ export function ChannelPacing({ edition, stapelSmal = false, samenvatten = false
             <Uitklap id="pacing-kanaal-tempo" label="Toon tempo per dag en eindstand van de maand" labelOpen="Verberg tempo en eindstand">
               <div className="px-5 pb-5 pt-3">
                 <div className="grid grid-cols-2 items-stretch gap-4 @6xl:grid-cols-4">{tempo}</div>
-                {voet}
               </div>
             </Uitklap>
           </div>

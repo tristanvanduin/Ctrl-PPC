@@ -13,6 +13,7 @@ import { Laadvlak } from "@/components/ui/laadvlak";
 import { Kerncijfer } from "@/components/ui/kerncijfer";
 import { useKanaalData } from "./channel-data-provider";
 import { Vensterlabel } from "@/components/ui/vensterlabel";
+import { Uitleg } from "@/components/ui/uitleg";
 import { usePeriod } from "@/lib/period/period-context";
 import type { PeriodRange } from "@/lib/period/period-range";
 
@@ -277,9 +278,14 @@ export function ChannelPerformance({ clientId, channel, geoClone }: { clientId: 
   return (
     <div className="space-y-6">
       {geoClone && (
+        // De status blijft zichtbaar; hoe de cijfers dan tot stand komen staat achter de i (besluit
+        // eigenaar, 7 december 2026).
         <div className="rounded-md border border-blue-200 bg-blue-50 px-4 py-2 text-meta text-blue-800">
-          Beurs-scope <strong>{geoClone}</strong> actief: alle cijfers hieronder zijn her-geaggregeerd uit de
-          campagnes die bij deze beurs horen (op basis van de campagnenaam).
+          Beurs-scope <strong>{geoClone}</strong> actief.
+          <Uitleg label="Uitleg bij de beurs-scope" className="ml-1.5 align-middle">
+            Alle cijfers hieronder zijn her-geaggregeerd uit de campagnes die bij deze beurs horen (op basis
+            van de campagnenaam).
+          </Uitleg>
         </div>
       )}
       {/* KPI-kaarten — in een getitelde kaart, zodat de opbouw rijmt met het Google-beursoverzicht. */}

@@ -306,7 +306,10 @@ console.log("Een kanaaltabblad in de nieuwe weergave");
   const t = tekst(html);
   check("Health, de pacing en Pacing & jaaroverzicht staan open", /Pacing &amp; jaaroverzicht 2026/.test(html) && /Microsoft Ads · t\/m aug/.test(t), t.slice(0, 500));
   check("de vier jaarkaarten en 'Prognose per maand' staan er niet meer los naast", !/Prognose per maand/.test(t) && !/Gerealiseerd YTD/.test(t));
-  const knoppen = [...html.matchAll(/<button type="button" aria-expanded="(true|false)"[^>]*>((?:(?!<\/button>).)*)<\/button>/g)].map((m) => ({ open: m[1] === "true", naam: tekst(m[2]) }));
+  // Een paneel met uitleg (de i naast de titel, besluit eigenaar 7 december 2026) heeft een lege
+  // knoplaag met de titel als aria-label; de naam is dan dat label.
+  const knoppen = [...html.matchAll(/<button type="button" aria-expanded="(true|false)"([^>]*)>((?:(?!<\/button>).)*)<\/button>/g)]
+    .map((m) => ({ open: m[1] === "true", naam: tekst(m[3]) || (/aria-label="([^"]*)"/.exec(m[2])?.[1] ?? "") }));
   const blok = (naam: string) => knoppen.find((k) => k.naam.includes(naam));
   for (const naam of ["Maandverloop als eigen grafiek", "Maandprestaties", "Over dit tabblad", "Verloop en prognose"]) {
     check(`'${naam}' is een knop met aria-expanded, dicht`, blok(naam)?.open === false, JSON.stringify(knoppen));
@@ -324,7 +327,8 @@ console.log("Een kanaaltabblad in de nieuwe weergave");
   const waarschuwing = toon({ waarschuwing: createElement("p", null, "DE KOPPELING IS VERLOPEN") });
   check("een probleem met de koppeling staat open bovenaan, niet achter een klik",
     waarschuwing.indexOf("DE KOPPELING IS VERLOPEN") > 0 && waarschuwing.indexOf("DE KOPPELING IS VERLOPEN") < waarschuwing.indexOf("Gezondheid en pacing"));
-  check("een uitklapblok dat de periode volgt, zegt dat in zijn kop", /Maandverloop als eigen grafiek(?:(?!<\/button>).)*data-venster="periode"/.test(html));
+  // De kop loopt tot het volgende paneel (data-paneel); met uitleg staat de titel naast de knoplaag.
+  check("een uitklapblok dat de periode volgt, zegt dat in zijn kop", /<h3[^>]*>Maandverloop als eigen grafiek(?:(?!data-paneel=).)*data-venster="periode"/.test(html));
 
   // De tabbladen zelf: met de schakelaar uit rendert elk tabblad wat het renderde, met hem aan de
   // nieuwe opbouw. Zonder data (de route is in een test niet te bereiken) zijn het de koppen en de

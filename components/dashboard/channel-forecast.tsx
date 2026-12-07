@@ -1,9 +1,9 @@
 "use client";
 
-import { Info } from "lucide-react";
 import { MonthlyTrendChart } from "./monthly-trend-chart";
 import { useChannelRunRateModel, type ChannelKind } from "@/lib/analysis/use-channel-run-rate";
 import { Laadvlak } from "@/components/ui/laadvlak";
+import { Uitleg } from "@/components/ui/uitleg";
 
 // Run-rate-prognose voor Meta/LinkedIn: lopende maand op tempo + volgende maand via een lichte
 // trend. Eerlijk over de beperking (geen meerjarige historie, dus geen seizoenscorrectie). De
@@ -37,20 +37,29 @@ export function ChannelForecast({ clientId, channel, metGrafiek = true }: {
 
   return (
     <div className="space-y-4">
-      <div className="rounded-md border border-blue-200 bg-blue-50 px-4 py-2.5 text-meta text-blue-800 flex gap-2">
-        <Info className="w-4 h-4 shrink-0 mt-0.5" />
-        <span>
-          Run-rate-prognose: de lopende maand geprojecteerd op het tempo tot nu (dag {dayOfMonth} van {daysInMonth}),
-          de volgende maand via een lichte trend over {monthsCount} volle maand{monthsCount === 1 ? "" : "en"}.
-          Geen meerjarige historie, dus <strong>geen seizoenscorrectie</strong> — dit is een tempo-indicatie, geen doelprognose.
-          {channel === "blended" && " Meta + LinkedIn samen; Google staat apart met zijn kalender-YoY-prognose."}
-        </span>
-      </div>
+      {/* Wat deze prognose NIET is, en over welke kanalen hij gaat, blijft zichtbaar in één korte
+          regel: dat is een leesvoorbehoud en een afbakening, geen methodetekst. Zonder deze regel
+          leest de projectie als doelprognose, en bij "blended" stond nergens dat Google er niet in
+          zit. De methode zelf staat achter de i bij "Lopende maand". */}
+      <p className="text-micro text-muted-foreground" data-prognose-afbakening>
+        Tempo-indicatie, geen doelprognose: zonder seizoenscorrectie.
+        {channel === "blended" && " Meta + LinkedIn samen; Google staat apart met zijn kalender-YoY-prognose."}
+      </p>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         {/* Lopende maand */}
         <div className="bg-card rounded-xl border border-border shadow-sm p-4">
-          <div className="text-meta font-semibold text-brand-blue-ink uppercase tracking-wide mb-2">Lopende maand (projectie)</div>
+          {/* De methode achter een i naast de kop (besluit eigenaar, 7 december 2026): het stond als
+              blauwe alinea boven de tegels en duwde ze op een telefoon onder de vouw. */}
+          <div className="mb-2 flex items-center gap-1.5 text-meta font-semibold text-brand-blue-ink uppercase tracking-wide">
+            <span>Lopende maand (projectie)</span>
+            <Uitleg label="Uitleg bij de run-rate-prognose">
+              Run-rate-prognose: de lopende maand geprojecteerd op het tempo tot nu (dag {dayOfMonth} van {daysInMonth}),
+              de volgende maand via een lichte trend over {monthsCount} volle maand{monthsCount === 1 ? "" : "en"}.
+              Geen meerjarige historie, dus <strong>geen seizoenscorrectie</strong>: een seizoenspiek of -dal van
+              vorig jaar zit er niet in.
+            </Uitleg>
+          </div>
           <div className="space-y-1.5 text-lead">
             <Row label="Spend tot nu" value={eur(curMtd.spend)} />
             <Row label="Spend geprojecteerd" value={eur(spendF.currentMonthProjected)} strong warn={!spendF.currentMonthReliable} />
@@ -62,14 +71,22 @@ export function ChannelForecast({ clientId, channel, metGrafiek = true }: {
 
         {/* Volgende maand */}
         <div className="bg-card rounded-xl border border-border shadow-sm p-4">
-          <div className="text-meta font-semibold text-brand-blue-ink uppercase tracking-wide mb-2">Volgende volle maand (trend)</div>
+          <div className="mb-2 flex items-center gap-1.5 text-meta font-semibold text-brand-blue-ink uppercase tracking-wide">
+            <span>Volgende volle maand (trend)</span>
+            {spendF.nextMonthMethod === "trend" && (
+              <Uitleg label="Uitleg bij de trend">Lineaire trend over de recente maanden, geklemd tegen wilde uitschieters.</Uitleg>
+            )}
+          </div>
           <div className="space-y-1.5 text-lead">
             <Row label="Spend verwacht" value={eur(spendF.nextMonthProjected)} strong />
             <Row label={`${cfg.convLabel} verwacht`} value={fmt(convF.nextMonthProjected)} strong />
           </div>
-          <p className="text-micro text-muted-foreground mt-2">
-            {spendF.nextMonthMethod === "trend" ? "Lineaire trend over de recente maanden, geklemd tegen wilde uitschieters." : spendF.nextMonthMethod === "laatste" ? "Te weinig maanden voor een trend — gelijk aan de laatste volle maand." : "Onvoldoende data."}
-          </p>
+          {/* Alleen de voorbehouden blijven zichtbaar; de methode van een gewone trend staat achter de i. */}
+          {spendF.nextMonthMethod !== "trend" && (
+            <p className="text-micro text-muted-foreground mt-2">
+              {spendF.nextMonthMethod === "laatste" ? "Te weinig maanden voor een trend — gelijk aan de laatste volle maand." : "Onvoldoende data."}
+            </p>
+          )}
         </div>
       </div>
 

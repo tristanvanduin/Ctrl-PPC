@@ -1,11 +1,12 @@
 "use client";
 
 import { useState, useMemo } from "react";
-import { Calculator, ArrowRight, DollarSign, Target, AlertTriangle, Info } from "lucide-react";
+import { Calculator, ArrowRight, DollarSign, Target, AlertTriangle } from "lucide-react";
 import { useClientHistoricalData, useClientDataState } from "@/lib/client-data-provider";
 import { computeForecast } from "@/lib/forecast";
 import { formatDeltaPercent, formatRoas } from "@/lib/forecast-format";
 import { today } from "@/lib/reporting-date";
+import { Uitleg } from "@/components/ui/uitleg";
 
 function fmt(v: number): string {
   return new Intl.NumberFormat("nl-NL", {
@@ -116,13 +117,24 @@ export function BudgetScenario({ clientId }: { clientId: string }) {
 
   return (
     <div className="bg-card rounded-xl border border-border p-6 shadow-sm">
-      <div className="flex items-center gap-2 mb-1">
-        <Calculator className="w-5 h-5 text-brand-blue-ink" />
-        <h3 className="text-title font-semibold text-brand-blue-ink">Budget Scenario Builder</h3>
+      {/* De methode en de aanname achter een i naast de titel (besluit eigenaar, 7 december 2026). */}
+      <div className="flex items-center gap-2 mb-5">
+        <Calculator className="w-5 h-5 shrink-0 text-brand-blue-ink" />
+        <h3 className="min-w-0 text-title font-semibold text-brand-blue-ink">
+          Budget Scenario Builder
+          <Uitleg label="Uitleg bij het budgetscenario" className="ml-1.5 align-middle">
+            <span className="block">
+              Wat levert een budgetwijziging op? Berekend met constante CPA ({fmt(currentCpa)}) — de prijs per conversie verandert niet.
+            </span>
+            <span className="mt-1.5 block">
+              Aanname: CPA blijft constant bij budgetwijziging (tCPA biedstrategie).
+              Extra conversies = extra spend ÷ huidige CPA ({scenarioTeRekenen ? fmt(currentCpa) : "nog niet bekend"}).
+              ROAS = omzet ÷ spend, verschuift minimaal bij constante AOV ({aov > 0 ? fmt(aov) : "n.v.t."}).
+              {headroomPct > 0 && ` IS headroom: ${headroomPct}% van impressies wordt nu gemist door budget.`}
+            </span>
+          </Uitleg>
+        </h3>
       </div>
-      <p className="text-body text-muted-foreground mb-5">
-        Wat levert een budgetwijziging op? Berekend met constante CPA ({fmt(currentCpa)}) — de prijs per conversie verandert niet.
-      </p>
 
       {/* Slider */}
       <div className="mb-6">
@@ -267,16 +279,6 @@ export function BudgetScenario({ clientId }: { clientId: string }) {
         </div>
       )}
 
-      {/* Methodology note */}
-      <div className="mt-4 flex items-start gap-2 text-meta text-muted-foreground">
-        <Info className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-        <span>
-          Aanname: CPA blijft constant bij budgetwijziging (tCPA biedstrategie).
-          Extra conversies = extra spend ÷ huidige CPA ({scenarioTeRekenen ? fmt(currentCpa) : "nog niet bekend"}).
-          ROAS = omzet ÷ spend, verschuift minimaal bij constante AOV ({aov > 0 ? fmt(aov) : "n.v.t."}).
-          {headroomPct > 0 && ` IS headroom: ${headroomPct}% van impressies wordt nu gemist door budget.`}
-        </span>
-      </div>
     </div>
   );
 }

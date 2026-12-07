@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useMemo } from "react";
-import { Loader2, MapPin, Info, TrendingUp } from "lucide-react";
+import { Loader2, MapPin, TrendingUp } from "lucide-react";
 import { dbSelect } from "@/lib/data-access/client-read";
 import { aggregateCampaignMonthlyByGeoClone, type CampaignMonthlyRow } from "@/lib/fair/geo-clone-aggregate";
 import { FAIR_GEO_CLONES } from "@/lib/fair/geo-clone-catalog";
@@ -12,6 +12,7 @@ import { Tabel, Kop, KolomKop, Body, Rij, NaamCel, GetalCel, AandeelCel, TotaalR
 import { formatRoas } from "@/lib/forecast-format";
 import { Kerncijfer } from "@/components/ui/kerncijfer";
 import { Vensterlabel } from "@/components/ui/vensterlabel";
+import { Uitleg } from "@/components/ui/uitleg";
 
 // Fase 1c: account-brede kaarten kunnen niet per geo-clone gesplitst worden (de account-tabel
 // draagt geen campagnenaam). Daarom her-aggregeren we de KPI's PER geo-clone uit
@@ -75,7 +76,16 @@ export function GeoCloneOverview({ clientId, geoClone }: { clientId: string; geo
     <div className="bg-card rounded-xl border border-border shadow-sm overflow-hidden">
       <div className="px-5 py-4 border-b border-border flex flex-wrap items-center gap-2">
         <MapPin className="w-5 h-5 text-brand-blue-ink" />
-        <h3 className="text-title font-semibold text-brand-gray">{label} — beursoverzicht</h3>
+        <h3 className="text-title font-semibold text-brand-gray">
+          {label} — beursoverzicht
+          {/* De methode achter een i direct na de titel (besluit eigenaar, 7 december 2026); het
+              stond als blauw blok boven de cijfers. */}
+          <Uitleg label="Uitleg bij het beursoverzicht" className="ml-1.5 align-middle">
+            Deze cijfers zijn <strong>her-geaggregeerd per beurs</strong> uit de campagnedata (op basis van de
+            afkorting <strong>{geoClone}</strong> in de campagnenaam). Ratio&apos;s (CPA, ROAS, CTR) komen uit de
+            maandtotalen, niet uit een gemiddelde van deelwaarden.
+          </Uitleg>
+        </h3>
         <span className="text-meta text-muted-foreground">({geoClone})</span>
         {/* Per beurs her-geaggregeerd uit de campagnemaanden; het venster is de aanloop, niet de
             gekozen periode. */}
@@ -83,15 +93,6 @@ export function GeoCloneOverview({ clientId, geoClone }: { clientId: string; geo
       </div>
 
       <div className="px-5 py-4 space-y-4">
-        <div className="rounded-md border border-blue-200 bg-blue-50 px-4 py-2.5 text-meta text-blue-800 flex gap-2">
-          <Info className="w-4 h-4 shrink-0 mt-0.5" />
-          <span>
-            Deze cijfers zijn <strong>her-geaggregeerd per beurs</strong> uit de campagnedata (op basis van de
-            afkorting <strong>{geoClone}</strong> in de campagnenaam). Ratio&apos;s (CPA, ROAS, CTR) komen uit de
-            maandtotalen, niet uit een gemiddelde van deelwaarden.
-          </span>
-        </div>
-
         {rows === null && !error && (
           <div className="flex items-center gap-2 text-body text-muted-foreground py-8 justify-center">
             <Loader2 className="w-4 h-4 animate-spin" /> Laden...
