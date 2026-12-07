@@ -140,10 +140,13 @@ async function beoordeel(p, verzamel, { kerncijfer, eist = null }) {
 function schermen() {
   const klant = (weergave, extra = "") => `${BASIS}/client/${KLANT}?demo=1&weergave=${weergave}${extra}`;
   const uit = [
-    // Vandaag eist het blok "Voorstellen die wachten, per klant": dat tekende in demo-modus eerst
-    // nooit, en dan ging een renderfout erin ongemerkt door deze proef (review 7 december 2026).
-    // Het staat er ook als er niets wacht (dan met die zin); ontbreekt het, dan is het niet getoetst.
-    ["vandaag", `${BASIS}/vandaag?demo=1`, [], true, "[data-wachtend-per-klant]"],
+    // Vandaag zonder sessie en met ?demo=1 is de God View-demo (app/(app)/vandaag/page.tsx), NIET de
+    // triagecockpit (TodayFeed). Het blok "Voorstellen die wachten, per klant" staat alleen in de
+    // cockpit, en die krijgt alleen een ingelogde bureaugebruiker met klanten: deze proef logt niet in
+    // en kan het blok dus niet zien. Een eis op [data-wachtend-per-klant] faalde hier daarom altijd
+    // (gemeten 7 december 2026). Het blok is gedekt door lib/overzicht/__wachtende_voorstellen_test.ts,
+    // niet in de browser.
+    ["vandaag", `${BASIS}/vandaag?demo=1`, [], true],
     ["portfolio", `${BASIS}/portfolio?demo=1`, [], true],
     ["klanten", `${BASIS}/clients?demo=1`, [], false],
   ];
