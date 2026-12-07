@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { ChevronDown } from "lucide-react";
+import { Uitleg } from "@/components/ui/uitleg";
 
 // Inklappen, op één plek.
 //
@@ -44,6 +45,7 @@ export function CollapsiblePanel({
   id,
   title,
   subtitle,
+  uitleg,
   icon,
   meta,
   defaultOpen = true,
@@ -55,7 +57,15 @@ export function CollapsiblePanel({
   /** Stabiele sleutel voor het onthouden van open/dicht. Verander hem niet zonder reden. */
   id: string;
   title: string;
+  /** Een kort label achter de titel. Uitleg over hoe je het paneel leest hoort in `uitleg`. */
   subtitle?: string;
+  /**
+   * Hoe je dit paneel leest of hoe het berekend is: achter een i-knop direct na de titel (besluit
+   * eigenaar, 7 december 2026). Zie de kop hieronder bij `metUitleg`: de i staat BUITEN de
+   * open/dicht-knop, want een knop in een knop is ongeldige HTML en een tik op de i zou het paneel
+   * dichtklappen.
+   */
+  uitleg?: React.ReactNode;
   icon?: React.ReactNode;
   /** Korte samenvatting die óók zichtbaar blijft als het paneel dicht is — anders is dichtklappen informatieverlies. */
   meta?: React.ReactNode;
@@ -98,47 +108,73 @@ export function CollapsiblePanel({
   }, [id]);
 
   const paneelId = `paneel-${id}`;
+  const metUitleg = !!uitleg;
+  // De i hoort direct na de titel, en ligt boven de knoplaag (z-10). Zonder uitleg: niets.
+  const i = metUitleg && (
+    <Uitleg label={`Uitleg bij ${title}`} className="relative z-10 self-center">{uitleg}</Uitleg>
+  );
+  const kopKlasse = compact
+    ? "flex min-h-11 w-full items-start gap-2 px-4 py-2.5 text-left transition-colors hover:bg-gray-50/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-blue sm:px-5 sm:py-3"
+    : "w-full px-5 py-3 flex items-center gap-2 text-left hover:bg-gray-50/70 transition-colors";
+  const kopInhoud = compact ? (
+    <>
+      {icon && <span className="mt-0.5 shrink-0">{icon}</span>}
+      <span className="min-w-0 flex-1">
+        <span className="flex flex-wrap items-baseline gap-x-2">
+          <h3 className="text-title font-semibold text-brand-gray">{title}</h3>
+          {i}
+          {subtitle && <span className="text-micro text-muted-foreground sm:text-meta">{subtitle}</span>}
+        </span>
+        {meta && <span className="mt-0.5 flex flex-wrap items-center gap-2">{meta}</span>}
+      </span>
+      <ChevronDown className={`mt-1 h-4 w-4 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none ${open ? "rotate-180" : ""}`} aria-hidden />
+    </>
+  ) : (
+    <>
+      {icon}
+      <h3 className="text-title font-semibold text-brand-gray">{title}</h3>
+      {i}
+      {subtitle && <span className="text-meta text-muted-foreground">{subtitle}</span>}
+      <span className="ml-auto flex items-center gap-2">
+        {meta}
+        <ChevronDown className={`w-4 h-4 text-muted-foreground transition-transform ${open ? "rotate-180" : ""}`} />
+      </span>
+    </>
+  );
 
   return (
     // data-paneel: de meting (scripts/meet-overzicht.mjs) ziet zo dat een dicht paneel geen cijfers
     // toont, en telt het dan niet als een blok dat bij een periodewissel had moeten veranderen.
     <div data-paneel={open ? "open" : "dicht"} data-venster={standVanNu ? "stand" : undefined} className={naadloos ? "border-t border-border" : "bg-card rounded-xl border border-border shadow-sm overflow-hidden"}>
-      {compact ? (
+      {metUitleg ? (
+        // MET UITLEG: de kop is een div, en de open/dicht-knop ligt er als onzichtbare laag over
+        // (absolute inset-0). Elke tik op de kop raakt die knop, behalve op de i, die met `relative
+        // z-10` erboven ligt. Zo staat de i naast de titel zonder in de knop te zitten. De knop
+        // heeft de titel als naam, want zijn eigen inhoud is leeg. Zonder uitleg blijft de kop de
+        // knop zelf, precies zoals hij was.
+        <div className={`relative ${kopKlasse}`}>
+          <button
+            type="button"
+            onClick={toggle}
+            aria-expanded={open}
+            aria-controls={open ? paneelId : undefined}
+            aria-label={title}
+            className="absolute inset-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-blue"
+          />
+          {kopInhoud}
+        </div>
+      ) : (
         <button
           type="button"
           onClick={toggle}
           aria-expanded={open}
+          // Alleen een verwijzing als het paneel er staat: dicht wordt het niet gerenderd, en een
+          // aria-controls naar een id dat niet bestaat is een dood spoor (dezelfde regel als Lade).
           aria-controls={open ? paneelId : undefined}
-          className="flex min-h-11 w-full items-start gap-2 px-4 py-2.5 text-left transition-colors hover:bg-gray-50/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-blue sm:px-5 sm:py-3"
+          className={kopKlasse}
         >
-          {icon && <span className="mt-0.5 shrink-0">{icon}</span>}
-          <span className="min-w-0 flex-1">
-            <span className="flex flex-wrap items-baseline gap-x-2">
-              <h3 className="text-title font-semibold text-brand-gray">{title}</h3>
-              {subtitle && <span className="text-micro text-muted-foreground sm:text-meta">{subtitle}</span>}
-            </span>
-            {meta && <span className="mt-0.5 flex flex-wrap items-center gap-2">{meta}</span>}
-          </span>
-          <ChevronDown className={`mt-1 h-4 w-4 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none ${open ? "rotate-180" : ""}`} aria-hidden />
+          {kopInhoud}
         </button>
-      ) : (
-      <button
-        type="button"
-        onClick={toggle}
-        aria-expanded={open}
-        // Alleen een verwijzing als het paneel er staat: dicht wordt het niet gerenderd, en een
-        // aria-controls naar een id dat niet bestaat is een dood spoor (dezelfde regel als Lade).
-        aria-controls={open ? paneelId : undefined}
-        className="w-full px-5 py-3 flex items-center gap-2 text-left hover:bg-gray-50/70 transition-colors"
-      >
-        {icon}
-        <h3 className="text-title font-semibold text-brand-gray">{title}</h3>
-        {subtitle && <span className="text-meta text-muted-foreground">{subtitle}</span>}
-        <span className="ml-auto flex items-center gap-2">
-          {meta}
-          <ChevronDown className={`w-4 h-4 text-muted-foreground transition-transform ${open ? "rotate-180" : ""}`} />
-        </span>
-      </button>
       )}
       {open && <div id={paneelId} className="border-t border-border">{children}</div>}
     </div>

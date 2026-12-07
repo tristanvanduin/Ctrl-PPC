@@ -46,7 +46,7 @@ export function Uitleg({
   /** Wat er in de knop-toelichting komt voor wie hem niet ziet maar hoort. */
   label = "Uitleg",
   side = "top",
-  /** Groter dan het icoon: 12px pictogram met een 24px raakvlak eromheen. */
+  /** Extra klassen voor de knop (plek, z-index). */
   className = "",
 }: {
   children: React.ReactNode;
@@ -58,7 +58,9 @@ export function Uitleg({
     <Tooltip>
       <TooltipTrigger
         aria-label={label}
-        className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-brand-blue-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-blue-ink ${className}`}
+        // 16 px in de opmaak, zodat hij naast een titel de regel niet hoger maakt; het raakvlak is met
+        // het ::after-vlak (-inset-1) 24 px, groot genoeg voor een duim op een telefoon.
+        className={`relative inline-flex h-4 w-4 shrink-0 after:absolute after:-inset-1 after:content-[''] items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-brand-blue-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-blue-ink ${className}`}
       >
         <Info className="h-3.5 w-3.5" />
       </TooltipTrigger>
