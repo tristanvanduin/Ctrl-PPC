@@ -166,14 +166,16 @@ export function AgencyBrandingSection() {
 
   return (
     <div className="bg-card rounded-xl border border-border p-6 shadow-sm">
-      <div className="flex items-center gap-2 mb-1">
+      <div className="flex items-center gap-2 mb-4">
         <ImageIcon className="w-5 h-5 text-brand-blue-ink" />
         <h2 className="text-title font-semibold text-brand-blue-ink">Huisstijl</h2>
+        {/* Geen aankooptekst nodig: deze sectie rendert alleen met afgenomen white label (hierboven),
+            dus wat hier staat is uitleg over het effect, niet wat er gekocht moet worden. */}
+        <Uitleg label="Uitleg bij Huisstijl">
+          Upload het eigen logo van je bureau. Dit vervangt het Ctrl PPC-icoon in de zijbalk voor
+          iedereen bij jouw bureau; zonder upload blijft het standaardicoon staan.
+        </Uitleg>
       </div>
-      <p className="text-body text-muted-foreground mb-4">
-        Upload het eigen logo van je bureau. Dit vervangt het Ctrl PPC-icoon in de zijbalk voor
-        iedereen bij jouw bureau; zonder upload blijft het standaardicoon staan.
-      </p>
       {error && <p className="mb-3 text-body text-red-600">{error}</p>}
       <div className="flex items-center gap-4">
         {exists !== false && (

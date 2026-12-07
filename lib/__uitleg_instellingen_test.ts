@@ -67,13 +67,15 @@ function uitlegInLabel(bron: string): boolean {
 const BESTANDEN: { pad: string; uitleg: string[]; zichtbaar?: string[] }[] = [
   { pad: "app/(app)/admin/page.tsx",
     uitleg: ["Activiteit komt uit de sessies", "Een segment mag pas gedeeld worden", "Wat de modelaanroepen kostten",
-      "De rol bepaalt wat iemand mag"],
+      "De rol bepaalt wat iemand mag", "Alleen bureaus met deze schakelaar aan"],
     zichtbaar: ["Deze cijfers zijn alleen zichtbaar als beheerder", "haalt de drempel"] },
   { pad: "app/(app)/settings/page.tsx",
     uitleg: ["Selecteer welke klanten zichtbaar zijn in het menu.", "Bundel accounts en leg vast wat de bundel betekent.",
-      "is een antwoord: kies dan Specialist of Vrije map", "API-koppelingen en dashboardconfiguratie",
+      "is een antwoord: kies dan Specialist of Vrije map", "het naamalgoritme hem bij elke ronde", "API-koppelingen en dashboardconfiguratie",
       "Credentials verlaten nooit de server", "Unified Adapter", "deterministische demo data"],
-    zichtbaar: ["{visibleCount} van {allClients.length} zichtbaar.", "{groups.length} groep", "om live data te gebruiken"] },
+    zichtbaar: ["{visibleCount} van {allClients.length} zichtbaar.", "{groups.length} groep", "om live data te gebruiken",
+      // Een waarschuwing bij de verwijderknop: wie hem niet ziet, verwijdert en krijgt de groep terug.
+      "Verwijderen helpt niet: de groep komt bij de volgende ronde terug."] },
   { pad: "components/dashboard/client-settings.tsx",
     uitleg: ["Activeer de KPIs waar deze klant op stuurt", "Selecteer welke Google Ads-conversie-acties",
       "Waar deze klant in valt.", "Weet je het niet zeker? Laat leeg", "Staat je niche er niet bij?",
@@ -81,7 +83,7 @@ const BESTANDEN: { pad: string; uitleg: string[]; zichtbaar?: string[] }[] = [
       "Selecteer de landen waarin dit account", "Koppel hier de Merchant productbron", "Vereist voor Merchant API snapshots",
       "Upload het logo van de klant"],
     zichtbaar: ["override(s) actief. De forecast gebruikt", "geselecteerd"] },
-  { pad: "components/dashboard/agency-branding-section.tsx", uitleg: ["Deze kleuren gelden voor het hele dashboard"] },
+  { pad: "components/dashboard/agency-branding-section.tsx", uitleg: ["Deze kleuren gelden voor het hele dashboard", "Upload het eigen logo van je bureau"] },
   { pad: "components/dashboard/branding-view.tsx", uitleg: ["Alleen geldige hex-kleuren (#RRGGBB)"] },
   { pad: "components/dashboard/full-branding-toggle.tsx", uitleg: ["Laat het hele dashboard-chrome"] },
   { pad: "components/dashboard/ga4-settings.tsx",
@@ -101,6 +103,10 @@ const BESTANDEN: { pad: string; uitleg: string[]; zichtbaar?: string[] }[] = [
   { pad: "components/dashboard/indelingen-bulk.tsx",
     uitleg: ["Het dashboardsjabloon per klant."], zichtbaar: ["Proefrun, nog niets opgeslagen"] },
   { pad: "components/dashboard/segmentatie-bulk.tsx", uitleg: ["Voor elke klant apart in te vullen bij Instellingen"] },
+  // De beschrijving van elke koppelingskaart (Google Ads, Meta, LinkedIn, GA4, Search Console) is de
+  // prop `beschrijving`; de kaart zet hem achter de i naast de titel, en de status blijft ernaast.
+  { pad: "components/settings/koppeling-kaart.tsx", uitleg: ["{beschrijving}"],
+    zichtbaar: ["Niet verbonden", "Laatste fout: {koppeling.lastError}"] },
   { pad: "components/settings/kanaal-koppelingen-sectie.tsx", uitleg: ["De platformkoppelingen hierboven geven het bureau een token"] },
   { pad: "components/dashboard/macrotrends-preview.tsx",
     uitleg: ["Eigen portfolio per bureau"], zichtbaar: ["Getoond: {laatsteMaand}, top 20 op spend."] },

@@ -517,11 +517,13 @@ function WhitelabelSectie() {
 
   return (
     <section className="mb-8">
-      <h2 className="mb-1 text-title font-semibold text-brand-gray">Whitelabel per bureau</h2>
-      <p className="mb-3 text-meta text-muted-foreground">
-        Alleen bureaus met deze schakelaar aan zien de huisstijl-sectie in hun instellingen en
-        mogen een eigen logo uploaden. Standaard uit: zonder upload blijft het Ctrl PPC-icoon staan.
-      </p>
+      <h2 className="mb-3 text-title font-semibold text-brand-gray">
+        Whitelabel per bureau
+        <Uitleg label="Uitleg bij Whitelabel per bureau" className="ml-1.5 align-middle">
+          Alleen bureaus met deze schakelaar aan zien de huisstijl-sectie in hun instellingen en
+          mogen een eigen logo uploaden. Standaard uit: zonder upload blijft het Ctrl PPC-icoon staan.
+        </Uitleg>
+      </h2>
       <ul className="space-y-1.5">
         {agencies.map((a) => (
           <li key={a.id} className="flex items-center justify-between rounded-lg border border-border bg-card px-3 py-2">

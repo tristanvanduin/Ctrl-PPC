@@ -501,12 +501,17 @@ function ClientGroupsSection() {
                     Klopt dit, en wat is het?
                     <Uitleg label="Uitleg bij de soort van deze groep" className="ml-1.5 align-middle">
                       Ook &ldquo;dit is geen merk&rdquo; is een antwoord: kies dan Specialist of Vrije map.
-                      Verwijderen helpt niet &mdash; dan stelt het naamalgoritme deze groep bij de volgende
-                      ronde opnieuw voor.
+                      De groep komt terug omdat het naamalgoritme hem bij elke ronde opnieuw uit de
+                      campagnenamen afleidt; alleen een gekozen soort legt dat vast.
                     </Uitleg>
                   </p>
                   <SoortKeuze waarde={null} voorgesteld={group.soort}
                     onKies={(soort) => handleSoort(group.id, soort, true)} />
+                  {/* Een waarschuwing bij de verwijderknop hierboven: zichtbaar, niet achter de i. Wie
+                      hem niet leest, verwijdert en krijgt de groep bij de volgende ronde terug. */}
+                  <p className="mt-2 text-micro text-amber-900">
+                    Verwijderen helpt niet: de groep komt bij de volgende ronde terug. Kies Specialist of Vrije map.
+                  </p>
                 </div>
               ) : (
                 <div className="mb-3 flex flex-wrap items-center gap-2">
