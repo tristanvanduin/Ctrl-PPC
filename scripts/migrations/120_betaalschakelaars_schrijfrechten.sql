@@ -1,7 +1,7 @@
 -- 120: agencies, client_settings, accounts en credit_ledger alleen nog lezen voor anon en authenticated;
 --      schrijven alleen met de service-rol (de app-routes).
 --
--- STATUS: NIET GEDRAAID. Klaargezet op 7 december 2026 bij de betaalschakelaars (besluit eigenaar 7 december
+-- STATUS: GEDRAAID 7 december 2026 (akkoord eigenaar; nagekeken: anon=r en authenticated=r op alle vier). Klaargezet op 7 december 2026 bij de betaalschakelaars (besluit eigenaar 7 december
 -- 2026: "Moet niet zijn dat iemand van een agency het zelf kan aanzetten"). Draaien alleen met akkoord van de
 -- eigenaar, in de SQL-editor van Supabase (als postgres) of met scripts/supabase-sql.mjs --file. Idempotent:
 -- nog een keer draaien verandert niets.
