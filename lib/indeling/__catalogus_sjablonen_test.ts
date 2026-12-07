@@ -100,8 +100,9 @@ console.log("[4] Standaard tegen de bron");
   check("de merktekens van de vertrouwde weergave staan in standaardOud", merktekens(oudDeel, "oud").length === merktekens(cross, "oud").length && oudDeel.length > 0);
   check("de pagina kiest de standaardopmaak via de renderer", /<IndelingRaster blokken=\{rasterIds\}[^>]*standaard=\{nieuw \? standaardNieuw : standaardOud\}/.test(cross));
   check("client-dashboard geeft null door bij de standaard", /const rasterTekst = standaardOpmaak \? null :/.test(dash) && /blokken=\{rasterTekst\}/.test(dash));
-  check("de bovenkant laat grafiek en logboek staan bij de standaard", /const kopMetGrafiek = standaardOpmaak \|\|/.test(dash) && /const kopMetLogboek = standaardOpmaak \|\|/.test(dash));
-  check("Wat nu staat bij de standaard waar hij stond", /nieuweWeergave && \(standaardOpmaak \|\| kanaalOnder !== "blended"\) && \(\s*<OverzichtWatNu/.test(dash));
+  check("de bovenkant laat grafiek en logboek staan bij de standaard", /const kopMetGrafiek = standaardOpmaak \|\|/.test(dash) && /const kopMetLogboek = \(standaardOpmaak \|\|/.test(dash));
+  // kijkerZiet: een viewer alleen als de route hem de data geeft (lib/indeling/kijker-toegang.ts); voor andere rollen true.
+  check("Wat nu staat bij de standaard waar hij stond", /nieuweWeergave && \(standaardOpmaak \|\| kanaalOnder !== "blended"\) && kijkerZiet\("watnu"\) && \(\s*<OverzichtWatNu/.test(dash));
 }
 
 // ── [5] de validator ──────────────────────────────────────────────────────────

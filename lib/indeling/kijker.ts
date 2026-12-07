@@ -5,12 +5,17 @@
 // verborgen wordt, staat nog in de DOM en in het antwoord; een klant die de broncode opent, leest dan
 // het logboek en de to-do's van het bureau.
 //
-// WEERGAVE, GEEN DATAGRENS. Dit bepaalt welke blokken de pagina van een viewer TEKENT, en dus welke
-// data hij ophaalt. De routes achter die blokken (/api/overzicht/logboek en de bronnen van Wat nu)
-// eisen client:read, en dat heeft de viewer: wie ze zelf aanroept, krijgt de data. Dat was voor fase 4
-// al zo (de vaste standaardopmaak toonde de viewer het logboek gewoon). Moet "niet voor klant" ook een
-// datagrens worden, dan horen die routes de viewer te weigeren; dat is een beslissing over de rol, niet
-// over de indeling, en hij is hier niet genomen.
+// WEERGAVE, EN MAAR EEN ROUTE DICHT (besluit eigenaar 7 december 2026). Dit bepaalt welke blokken de
+// pagina van een viewer TEKENT. Een route waarvan de data UITSLUITEND bij verborgen blokken hoort,
+// weigert de viewer bovendien met een 403 (lib/indeling/kijker-toegang.ts, met de tabel blok ->
+// routes in de kop); vandaag is dat /api/overzicht/logboek (Logboek en Wat nu). Dat is een slot op
+// de ROUTE, niet op de data: notities, to-do's, voorstellen, hypothesen, syncruns en Code Rood leest
+// de viewer ook elders met client:read (/api/data, ClientNotes, Bevindingen, /api/sync,
+// /api/adoptie/code-rood; LOGBOEK_BRONNEN_ELDERS). Alleen de analyseruns zitten er echt achter. De
+// andere blokken lezen data die ook een zichtbaar blok of een kanaaltabblad gebruikt (de blended
+// route, /api/data, /api/geo). Een echte datagrens is een besluit over de rol, niet over de indeling.
+// Blokken die de viewer wel ziet, bepaalt dezelfde regel als hieronder (kijkerBlokIds), zodat pagina
+// en route nooit iets anders zeggen.
 //
 // EEN SJABLOON WORDT UITGESCHREVEN. Zonder eigen blokken volgt een indeling de lijst van zijn
 // sjabloon, en daarin staan blokken die standaard niet voor de klant zijn (Wat nu, Weglekken,
@@ -23,15 +28,17 @@
 // Blijft er niets over (een indeling met alleen interne blokken), dan alleen de kerncijfers: een
 // lege lijst leest overal als "het sjabloon volgen", en dan kwam alles weer terug.
 
-import { SJABLOON_BLOKKEN, STANDAARD_PER_WEERGAVE, voorKlantVan, type BlokInstelling, type DashboardIndeling } from "./sjablonen";
+import { SJABLOON_BLOKKEN, STANDAARD_PER_WEERGAVE, idsVan, voorKlantVan, type BlokInstelling, type DashboardIndeling } from "./sjablonen";
 import type { BlokId } from "./catalogus";
 
 const STANDAARD_BEIDE: readonly BlokId[] = [...new Set([...STANDAARD_PER_WEERGAVE.nieuw, ...STANDAARD_PER_WEERGAVE.oud])];
 
+/** De blokken van een sjabloon zonder eigen lijst; Standaard in beide weergaven samen (de viewer wisselt zelf). */
+const sjabloonLijst = (i: DashboardIndeling): readonly BlokId[] => (i.sjabloon === "standaard" ? STANDAARD_BEIDE : SJABLOON_BLOKKEN[i.sjabloon]);
+
 /** De indeling zoals de viewer hem krijgt. Ongewijzigd als er niets voor hem verborgen is. */
 export function voorKijker(i: DashboardIndeling): DashboardIndeling {
-  const lijst: readonly BlokInstelling[] = i.blokken
-    ?? (i.sjabloon === "standaard" ? STANDAARD_BEIDE : SJABLOON_BLOKKEN[i.sjabloon]).map((id) => ({ id }));
+  const lijst: readonly BlokInstelling[] = i.blokken ?? sjabloonLijst(i).map((id) => ({ id }));
   const zichtbaar = lijst.filter(voorKlantVan);
   if (i.blokken === null && zichtbaar.length === lijst.length) return i;
   return { sjabloon: i.sjabloon, blokken: zichtbaar.length > 0 ? zichtbaar : [{ id: "kerncijfers" }] };
@@ -40,4 +47,13 @@ export function voorKijker(i: DashboardIndeling): DashboardIndeling {
 /** Hetzelfde voor een indeling die er misschien niet is. */
 export function voorKijkerOfNiets(i: DashboardIndeling | null): DashboardIndeling | null {
   return i ? voorKijker(i) : null;
+}
+
+/**
+ * De blokken die een viewer bij deze (geldende) indeling te zien krijgt, in elke weergave. Wat hier
+ * niet in staat, tekent zijn pagina niet; de routes van lib/indeling/kijker-toegang.ts weigeren het.
+ */
+export function kijkerBlokIds(i: DashboardIndeling): ReadonlySet<BlokId> {
+  const v = voorKijker(i);
+  return new Set(v.blokken ? idsVan(v.blokken) : sjabloonLijst(v));
 }

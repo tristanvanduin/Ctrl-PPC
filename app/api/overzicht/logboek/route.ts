@@ -3,7 +3,9 @@ import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { isDemoRequest } from "@/lib/demo/server-supabase";
 import { leesLogboek } from "@/lib/overzicht/logboek-lezer";
 import { clientIdsUitVerzoek } from "@/lib/auth/roles";
-import { vereisKlantToegangUitBody } from "@/lib/auth/server";
+import { getAuthUser, vereisKlantToegangUitBody } from "@/lib/auth/server";
+import { authAfgedwongen } from "@/lib/auth/afdwingen";
+import { kijkerBesluit, logboekVoorVrager, VERBORGEN_BLOK_ROUTES, weigeringVerborgenBlok } from "@/lib/indeling/kijker-toegang";
 
 /**
  * GET /api/overzicht/logboek?clientId=xxx
@@ -23,6 +25,12 @@ import { vereisKlantToegangUitBody } from "@/lib/auth/server";
  *      keer clientId), dan is het een 400. Er is dus geen id dat de één toetst en de ander leest.
  *   2. Op precies dat id toetst de route zelf het recht en de scope (vereisKlantToegangUitBody,
  *      achter dezelfde schakelaar O1_AUTH_ENFORCED als de poortwachter).
+ *   3. "Niet voor klant" (besluit eigenaar 7 december 2026): deze route levert de data van twee
+ *      blokken, Logboek en Wat nu, en van niets anders. Een meekijker (viewer) die geen van beide
+ *      ziet in de geldende indeling van de klant, krijgt een 403; ziet hij alleen Wat nu, dan alleen
+ *      de regels die Wat nu toont (lib/indeling/kijker-toegang.ts). Andere rollen: ongewijzigd.
+ *      De ROUTE is exclusief, de DATA niet: van de zes bronnen leest een viewer er vijf ook elders
+ *      met client:read (LOGBOEK_BRONNEN_ELDERS); alleen de analyseruns zitten er echt achter.
  *
  * ALLEEN LEZEN, met de service-role client net als de blended route. Voor de demoklant komen er
  * voorbeeldregels bij (klokrelatief, per stuk gemarkeerd); zonder Supabase-configuratie krijgt de
@@ -40,5 +48,10 @@ export async function GET(request: NextRequest) {
   const supabase = getSupabaseAdmin();
   if (!supabase && !demo) return Response.json({ error: "Supabase niet geconfigureerd" }, { status: 500 });
 
-  return Response.json(await leesLogboek(supabase, clientId, { demo }));
+  const afgedwongen = authAfgedwongen();
+  const besluit = await kijkerBesluit(supabase, afgedwongen ? await getAuthUser() : null, clientId, afgedwongen);
+  const verborgen = weigeringVerborgenBlok(besluit, VERBORGEN_BLOK_ROUTES["app/api/overzicht/logboek/route.ts"]);
+  if (verborgen) return verborgen;
+
+  return Response.json(logboekVoorVrager(await leesLogboek(supabase, clientId, { demo }), besluit));
 }
