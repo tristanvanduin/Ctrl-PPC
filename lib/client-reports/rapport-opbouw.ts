@@ -36,19 +36,30 @@
 // 1. Niet voor klant is een TAK-regel. Staat een blok op "niet voor klant", dan komt geen enkele
 //    pagina van zijn tak in de PDF, ook niet via een ander blok met dezelfde tak (kanaaltotalen uit,
 //    kanaalkaarten aan: geen kanaalpagina's, want die pagina's ZIJN de totalen per kanaal). En dat
-//    geldt in elk pad: na de licentieterugval en in het standaardpad (verborgenTakken).
+//    geldt in elk pad: na de licentieterugval en in het standaardpad (verborgenTakken). Is de tak
+//    kanalen verborgen, dan ook de verdeling (AFGELEIDE_TAK): die pagina zet dezelfde kosten en
+//    conversies per kanaal, uit dezelfde kanaaltegels, terug in de PDF. Andersom niet: een verborgen
+//    verdeling (een grafiek) verbergt de kanaalpagina's niet.
 // 2. De terugval op de samenvatting (blijft er niets over) geldt alleen als kerncijfers niet zelf op
 //    "niet voor klant" staat. kijker.ts valt op het dashboard wel terug op de kerncijfers, omdat een
 //    lege lijst daar leest als "het sjabloon volgen"; in de PDF is een lege lijst gewoon omslag plus
 //    acties, en eis 3 zegt NOOIT.
-// 3. De licentie. Ontwerp sectie 7 zet fase 6 op Growth+ en eis 6 zegt "anders de standaard". Zonder
-//    Growth+ (magEigenIndeling; een onbekende of onleesbare licentie telt als basis) tekent de PDF dus
-//    de standaardvolgorde, ook bij een sjabloonkeuze, MIN de takken van blokken die de opgeslagen
-//    indeling op "niet voor klant" zette (een bureau dat terugging van Growth naar Basis lekt zo niets).
-//    De kanaaltaal volgt wel het sjabloon (fase 1 is voor iedereen). Open vraag aan de eigenaar: krijgt
-//    Basis met een sjabloonkeuze de lijst van dat sjabloon?
+// 3. De licentie (eis 6: de volgorde uit een EIGEN indeling alleen voor Growth+). Een sjabloon kiezen
+//    kan elk pakket (GEEN_EIGEN_INDELING_TEKST), dus een indeling ZONDER eigen blokken (keuze of
+//    bureaustandaard) geldt voor iedereen, zoals het dashboard hem toont. Een indeling MET eigen
+//    blokken zonder Growth+ (magEigenIndeling; een onbekende of onleesbare licentie telt als basis)
+//    wordt ingeperkt tot de lijst van zijn sjabloon (spec 2.2 stap 3; bij "standaard" dus de
+//    standaardvolgorde), MIN de takken van blokken die de opgeslagen indeling op "niet voor klant"
+//    zette (een bureau dat terugging van Growth naar Basis lekt zo niets).
 // 4. Verdeling heeft een PDF-tak: de kosten en conversies per kanaal staan al in de kanaaltegels van het
-//    rapport, en MetricPage tekent ze als staafgrafiek met een vaste, door code gemaakte tekst.
+//    rapport, en MetricPage tekent ze als staafgrafiek met een vaste, door code gemaakte tekst. Zonder
+//    kosten (alles 0) geen pagina: een staafgrafiek van nullen is geen data.
+// 4b. De kopblokken (AlleenKopBlokId: kerncijfers, kanaalkaarten) staan op het dashboard altijd in de
+//    kop, waar ze ook in de lijst staan. In de PDF ook: eerst de samenvatting, dan de kanaalpagina's
+//    (KOP_VOLGORDE), daarna de rasterblokken in hun lijstvolgorde. Anders begon een Standaard met eigen
+//    blokken (STANDAARD_PER_WEERGAVE.nieuw begint met kanaalkaarten) met alle kanaalpagina's vóór de
+//    samenvatting. Kanaaltotalen is een rasterblok: zonder kanaalkaarten staan de kanaalpagina's op
+//    zijn plek in de lijst.
 // 5. maandRijen (de heeftData van maandtrend, verdeling en pacing) = er is minstens één toonbare
 //    metriekpagina, dezelfde regel als de inhoud van de tak. Zo verliest een rapport met tekst maar
 //    zonder grafiekdata zijn metriekpagina's niet onder een eigen indeling terwijl de standaard ze toont.
@@ -60,6 +71,14 @@
 //    "google"), anders ["google"] als het rapport kerncijfers of secties heeft. Alleen het AANTAL telt
 //    voor de blokken met een PDF-tak; welk kanaal het is raakt alleen geo, en de landentak bestaat
 //    alleen uit Google-landen.
+//
+// ── BRANDING ────────────────────────────────────────────────────────────────
+//
+// Eis 7: het label BLIJFT zoals het was, het merklogo en het klantlogo (pdfPropsUitRapport). Fase 6
+// voegt geen bureaulogo toe (spec 2.6, open vraag aan de eigenaar): een eerste versie deed dat wel, en
+// veranderde zo het standaardrapport van de demo (het logo van het demobureau is een placeholder van
+// 1x1, een zwart vlak op de omslag en in elke voet), en koos bij een klant onder twee bureaus het logo
+// van een ander bureau dan wie het rapport maakt.
 //
 // ── WEERGAVE, GEEN DATAGRENS ────────────────────────────────────────────────
 //
@@ -75,8 +94,8 @@
 // samenvatting, acties) blijft staan: tekstvervanging daarin is onbetrouwbaar, en een taalbewuste
 // prompt is een generatiewijziging met een evaluatie.
 
-import { BLOK_CATALOGUS, type BlokContext, type BlokId } from "@/lib/indeling/catalogus";
-import { instellingenVanIndeling, isStandaardOpmaak, kiesIndeling, voorKlantVan, type DashboardIndeling, type IndelingBron } from "@/lib/indeling/sjablonen";
+import { BLOK_CATALOGUS, type AlleenKopBlokId, type BlokContext, type BlokId } from "@/lib/indeling/catalogus";
+import { instellingenVanIndeling, isStandaardOpmaak, kiesIndeling, voorKlantVan, type BlokInstelling, type DashboardIndeling, type IndelingBron } from "@/lib/indeling/sjablonen";
 import { conversieWoorden, kiesKanaaltaal, tegelsInTaal, type Kanaaltaal } from "@/lib/indeling/kanaaltaal";
 import { heeftLeadSignaal, stelSjabloonVoor, type VoorstelInvoer } from "@/lib/benchmark/sjabloon-voorstel";
 import { magEigenIndeling } from "@/lib/chat/toegang";
@@ -164,7 +183,7 @@ export const GEEN_PDF_REDEN: Readonly<Partial<Record<BlokId, string>>> = {
 const TAK_LEEG: Readonly<Record<Exclude<RapportTak, "acties">, string>> = {
   samenvatting: "Het rapport heeft geen kerncijfers.",
   maandverloop: "Het rapport heeft geen metriekpagina's.",
-  verdeling: "Het rapport heeft geen kosten per kanaal voor minstens twee kanalen.",
+  verdeling: "Het rapport heeft geen kosten per kanaal voor minstens twee kanalen, of alle kosten zijn 0.",
   kanalen: "Het rapport heeft geen kanaalsecties.",
   landen: "Het rapport heeft geen landensecties.",
 };
@@ -244,6 +263,8 @@ export function verdelingSectie(r: RapportInhoud, taal: Kanaaltaal): MetricSecti
   });
   if (rijen.length < 2) return null;
   const totaalKosten = rijen.reduce((s, x) => s + x.kosten, 0);
+  // Geen kosten: geen verdeling (kop, punt 4). Ook NaN valt hier weg.
+  if (!(totaalKosten > 0)) return null;
   const totaalConv = rijen.reduce((s, x) => s + (x.conv ?? 0), 0);
   const aandeel = (deel: number, totaal: number): string => formatPercent(safeDiv(deel, totaal) ?? Number.NaN);
   const woord = w.conversie.toLowerCase();
@@ -291,13 +312,43 @@ export function verborgenTakkenVan(indeling: DashboardIndeling): Map<RapportTak,
     const tak = PDF_TAK[b.id];
     if (tak && !voorKlantVan(b) && !uit.has(tak)) uit.set(tak, b.id);
   }
+  // Een tak die dezelfde cijfers toont als een verborgen tak, valt mee weg (kop, punt 1).
+  for (const [afgeleid, bron] of Object.entries(AFGELEIDE_TAK) as Array<[RapportTak, RapportTak]>) {
+    const door = uit.get(bron);
+    if (door && !uit.has(afgeleid)) uit.set(afgeleid, door);
+  }
   return uit;
+}
+
+/**
+ * Een tak die de cijfers van een andere tak opnieuw toont: verborgen als die andere verborgen is.
+ * De verdelingspagina zet de kosten en conversies per kanaal uit de kanaaltegels, precies wat de
+ * kanaalpagina's tonen.
+ */
+export const AFGELEIDE_TAK: Readonly<Partial<Record<RapportTak, RapportTak>>> = { verdeling: "kanalen" };
+
+/** De kopblokken in de volgorde waarin de PDF ze vooraan zet (kop, punt 4b). Precies de AlleenKopBlokId. */
+export const KOP_VOLGORDE: readonly AlleenKopBlokId[] = ["kerncijfers", "kanaalkaarten"];
+
+/** De lijst van een indeling met de kopblokken vooraan (KOP_VOLGORDE), de rest in zijn eigen volgorde. */
+export function metKopVooraan(lijst: readonly BlokInstelling[]): BlokInstelling[] {
+  const isKop = (id: BlokId) => (KOP_VOLGORDE as readonly BlokId[]).includes(id);
+  return [...KOP_VOLGORDE.flatMap((id) => lijst.filter((b) => b.id === id)), ...lijst.filter((b) => !isKop(b.id))];
+}
+
+/**
+ * De indeling waarvan de PDF de volgorde volgt: met Growth+ de geldende indeling; zonder alleen een
+ * indeling zonder eigen blokken (een sjabloon kiezen kan iedereen), anders zijn sjabloon (kop, punt 3).
+ */
+export function volgordeIndeling(indeling: DashboardIndeling, eigenVolgorde: boolean): DashboardIndeling {
+  return eigenVolgorde || indeling.blokken === null ? indeling : { sjabloon: indeling.sjabloon, blokken: null };
 }
 
 /**
  * De takken van het rapport bij deze indeling. Zuiver.
  *
- * @param eigenVolgorde Growth+ (kiesRapportIndeling). Zonder: de standaardvolgorde min de verborgen takken.
+ * @param indeling      de geldende indeling ZOALS OPGESLAGEN (de verborgen takken komen daaruit, ook na inperking).
+ * @param eigenVolgorde Growth+ (kiesRapportIndeling). Zonder: eigen blokken worden de lijst van hun sjabloon.
  * @param rapport       de inhoud NA rapportInTaal (de verdelingspagina leest de tegels in de taal).
  */
 export function bouwOpbouw(p: { indeling: DashboardIndeling; taal: Kanaaltaal; rapport: RapportInhoud; eigenVolgorde: boolean }): {
@@ -305,7 +356,8 @@ export function bouwOpbouw(p: { indeling: DashboardIndeling; taal: Kanaaltaal; r
 } {
   const verborgen = verborgenTakkenVan(p.indeling);
   const verborgenTakken = [...verborgen.keys()];
-  if (!p.eigenVolgorde || isStandaardOpmaak(p.indeling)) {
+  const volgorde = volgordeIndeling(p.indeling, p.eigenVolgorde);
+  if (isStandaardOpmaak(volgorde)) {
     // De volgorde van de oude Doc, ongefilterd op inhoud (een lege tak tekent daar al niets, behalve
     // de samenvatting, die er altijd stond).
     return { opbouw: { takken: STANDAARD_TAKKEN.filter((t) => !verborgen.has(t)), taal: p.taal }, blokken: [], terugval: false, verborgenTakken };
@@ -314,12 +366,19 @@ export function bouwOpbouw(p: { indeling: DashboardIndeling; taal: Kanaaltaal; r
   const takken: RapportTak[] = [];
   const eersteVan = new Map<RapportTak, BlokId>();
   const blokken: BlokUitkomst[] = [];
-  for (const b of instellingenVanIndeling(p.indeling, "nieuw")) {
+  for (const b of metKopVooraan(instellingenVanIndeling(volgorde, "nieuw"))) {
     const tak = PDF_TAK[b.id];
     if (!voorKlantVan(b)) blokken.push({ id: b.id, uitkomst: "niet_voor_klant", reden: "Staat op niet voor klant." });
     else if (!tak) blokken.push({ id: b.id, uitkomst: "geen_pdf", reden: GEEN_PDF_REDEN[b.id] });
     else if (verborgen.has(tak)) {
-      blokken.push({ id: b.id, uitkomst: "niet_voor_klant", reden: `Dezelfde pagina's horen bij ${BLOK_CATALOGUS[verborgen.get(tak)!].naam}, en dat blok staat op niet voor klant.` });
+      const door = verborgen.get(tak)!;
+      const naam = BLOK_CATALOGUS[door].naam;
+      blokken.push({
+        id: b.id, uitkomst: "niet_voor_klant",
+        reden: PDF_TAK[door] === tak
+          ? `Dezelfde pagina's horen bij ${naam}, en dat blok staat op niet voor klant.`
+          : `Dezelfde cijfers per kanaal staan op de pagina's van ${naam}, en dat blok staat op niet voor klant.`,
+      });
     } else if (!BLOK_CATALOGUS[b.id].heeftData(ctx)) blokken.push({ id: b.id, uitkomst: "geen_data", reden: BLOK_CATALOGUS[b.id].voorwaarde });
     else if (!takHeeftInhoud(tak, p.rapport, p.taal)) blokken.push({ id: b.id, uitkomst: "geen_data", reden: TAK_LEEG[tak] });
     else if (eersteVan.has(tak)) blokken.push({ id: b.id, uitkomst: "dubbel", reden: `Staat al in het rapport via ${BLOK_CATALOGUS[eersteVan.get(tak)!].naam}.` });
@@ -348,7 +407,8 @@ export function kiesRapportIndeling(p: {
 }): { indeling: DashboardIndeling; bron: IndelingBron; eigenVolgorde: boolean; ingeperkt: boolean } {
   const { indeling, bron } = kiesIndeling({ url: null, keuze: p.keuze, bureau: p.bureau });
   const eigenVolgorde = magEigenIndeling(p.licentie);
-  return { indeling, bron, eigenVolgorde, ingeperkt: !eigenVolgorde && !isStandaardOpmaak(indeling) };
+  // Ingeperkt: alleen eigen blokken zonder Growth+ (kop, punt 3); een sjabloon geldt voor iedereen.
+  return { indeling, bron, eigenVolgorde, ingeperkt: !eigenVolgorde && indeling.blokken !== null };
 }
 
 /**
@@ -414,6 +474,57 @@ export interface RapportVerslag {
   blokken: BlokUitkomst[];
   terugval: boolean;
   verborgenTakken: RapportTak[];
-  whiteLabel: boolean;
   taalFout?: string;
+}
+
+// ── De props van de route ──
+
+export const MAANDNAMEN = ["Januari", "Februari", "Maart", "April", "Mei", "Juni", "Juli", "Augustus", "September", "Oktober", "November", "December"];
+
+/** De secties van een opgeslagen rapport (client_reports.sections), zoals de opbouw en de renderer ze lezen. */
+export function rapportInhoudUit(rd: Record<string, unknown>): RapportInhoud {
+  return {
+    kpiCards: (rd.kpiCards as ReportPdfProps["kpiCards"]) ?? [],
+    metricSections: (rd.metricSections as ReportPdfProps["metricSections"]) ?? [],
+    countrySections: rd.countrySections as ReportPdfProps["countrySections"],
+    channelSections: rd.channelSections as ReportPdfProps["channelSections"],
+  };
+}
+
+/**
+ * De props van de PDF zoals GET /api/client-reports/pdf ze samenstelt. Zuiver, zodat de golden-test
+ * precies dit pad naast de oude renderer legt, ook de logo's: het merklogo en het klantlogo, geen
+ * bureaulogo (kop, BRANDING).
+ */
+export function pdfPropsUitRapport(p: {
+  rd: Record<string, unknown>;
+  rapportTitel: string;
+  clientName: string;
+  reportMonth: number;
+  reportYear: number;
+  generatedAt: string;
+  brandLogoUrl: string | undefined;
+  clientLogoUrl: string | undefined;
+  opbouw: RapportOpbouw;
+}): ReportPdfProps {
+  const { rd } = p;
+  const inhoud = rapportInhoudUit(rd);
+  return {
+    clientName: p.clientName,
+    title: (rd.title as string) ?? p.rapportTitel,
+    reportMonth: MAANDNAMEN[p.reportMonth - 1] ?? `Maand ${p.reportMonth}`,
+    reportYear: p.reportYear,
+    generatedAt: p.generatedAt,
+    kpiCards: inhoud.kpiCards,
+    metricSections: inhoud.metricSections,
+    actionSection: (rd.actionSection as ReportPdfProps["actionSection"]) ?? { heading: "", body: "" },
+    planningSection: (rd.planningSection as ReportPdfProps["planningSection"]) ?? { heading: "", body: "" },
+    summaryHeadline: rd.summaryHeadline as string | undefined,
+    summarySubtitle: rd.summarySubtitle as string | undefined,
+    countrySections: inhoud.countrySections,
+    channelSections: inhoud.channelSections,
+    brandLogoUrl: p.brandLogoUrl,
+    clientLogoUrl: p.clientLogoUrl,
+    opbouw: p.opbouw,
+  };
 }

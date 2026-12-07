@@ -1,6 +1,6 @@
 // Fase 6: het klantrapport volgt de indeling. De koppeling catalogus naar PDF, niet voor klant, de
 // standaard, de volgorde en selectie van een eigen indeling, de licentiegrens, de kanaaltaal, de lezer
-// zonder sessie en het white label. De render tegen de oude renderer staat in __rapport_pdf_golden_test.ts.
+// zonder sessie en de branding (geen bureaulogo). De render tegen de oude renderer staat in __rapport_pdf_golden_test.ts.
 // Draaien: tsx --tsconfig ./tsconfig.json lib/client-reports/__rapport_opbouw_test.ts
 
 import { readFileSync } from "node:fs";
@@ -9,17 +9,17 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { Image } from "@react-pdf/renderer";
 import { FakeSupabase } from "../decision/__fake_supabase";
 import { BLOK_CATALOGUS, BLOK_IDS, type BlokId, type RasterBlokId } from "../indeling/catalogus";
-import { SJABLOON_BLOKKEN, type BlokInstelling, type DashboardIndeling } from "../indeling/sjablonen";
+import { SJABLOON_BLOKKEN, STANDAARD_PER_WEERGAVE, type BlokInstelling, type DashboardIndeling } from "../indeling/sjablonen";
 import { SJABLOON_IDS, voorstelInvoerUitBronnen, type SjabloonId } from "../benchmark/sjabloon-voorstel";
 import { INDELING_TABEL, keuzeRij, vergeetTabelstand } from "../indeling/keuze-opslag";
 import { bouwIndelingAntwoord, leesIndelingBronnen } from "../indeling/indeling-server";
 import { bouwVoorstelRijen, somPerKlant } from "../indeling/voorstel-bronnen";
 import {
-  GEEN_PDF_REDEN, PDF_TAK, STANDAARD_OPBOUW, STANDAARD_TAKKEN, bouwOpbouw, kiesRapportIndeling, paginaPlan,
+  AFGELEIDE_TAK, GEEN_PDF_REDEN, KOP_VOLGORDE, PDF_TAK, STANDAARD_OPBOUW, STANDAARD_TAKKEN, bouwOpbouw, kiesRapportIndeling, paginaPlan,
   rapportContext, rapportHeeftOmzet, rapportInTaal, rapportTaal, toonbareSecties, verdelingSectie,
   type PdfPagina, type RapportInhoud, type RapportOpbouw, type RapportTak, type ReportPdfProps,
 } from "./rapport-opbouw";
-import { leesBureauLogo, leesRapportOpbouw } from "./rapport-indeling";
+import { leesRapportOpbouw } from "./rapport-indeling";
 import { bouwRapportDocument, isInv } from "./pdf-renderer";
 import { elementenVan, fixture } from "./__rapport_pdf_hulp";
 
@@ -202,7 +202,7 @@ async function main(): Promise<void> {
       vergeetTabelstand();
       const db = new FakeSupabase();
       const u = await leesRapportOpbouw(als(db), "k1", demo, VANDAAG);
-      check("e. zonder rijen: de standaard, bron product, taal omzet", u.ok && gelijk(u.opbouw, STANDAARD_OPBOUW) && u.verslag.bron === "product" && u.verslag.taal === "omzet" && u.bureauLogoUrl === null, JSON.stringify(u));
+      check("e. zonder rijen: de standaard, bron product, taal omzet", u.ok && gelijk(u.opbouw, STANDAARD_OPBOUW) && u.verslag.bron === "product" && u.verslag.taal === "omzet", JSON.stringify(u));
     }
     {
       vergeetTabelstand();
@@ -220,7 +220,7 @@ async function main(): Promise<void> {
       db.seed("accounts", [{ client_id: "k1", agency_id: "a1" }]);
       db.seed("agencies", [{ id: "a1", licentie: "growth" }]);
       const u = await leesRapportOpbouw(als(db), "k1", demo, VANDAAG);
-      check("e. een keuze uit app_settings geldt: lokaal", u.ok && u.verslag.bron === "keuze" && u.verslag.sjabloon === "lokaal" && gelijk(u.opbouw.takken, ["samenvatting", "maandverloop", "kanalen", "acties"]), JSON.stringify(u.ok && u.verslag));
+      check("e. een keuze uit app_settings geldt: lokaal", u.ok && u.verslag.bron === "keuze" && u.verslag.sjabloon === "lokaal" && gelijk(u.opbouw.takken, ["samenvatting", "kanalen", "maandverloop", "acties"]), JSON.stringify(u.ok && u.verslag));
     }
     {
       vergeetTabelstand();
@@ -277,9 +277,10 @@ async function main(): Promise<void> {
     check("management: samenvatting, maandverloop, verdeling, acties", gelijk(sjabloon("management"), ["samenvatting", "maandverloop", "verdeling", "acties"]), JSON.stringify(sjabloon("management")));
     const m = takken({ sjabloon: "management", blokken: null });
     check("management: doel en jaarprognose zijn geen_pdf", ["doel", "jaarprognose"].every((id) => m.blokken.find((b) => b.id === id)?.uitkomst === "geen_pdf"));
-    check("ecommerce: samenvatting, maandverloop, kanalen, acties", gelijk(sjabloon("ecommerce"), ["samenvatting", "maandverloop", "kanalen", "acties"]));
+    // De kopblokken vooraan (kerncijfers, kanaalkaarten), zoals het dashboard ze in de kop tekent.
+    check("ecommerce: samenvatting, kanalen, maandverloop, acties", gelijk(sjabloon("ecommerce"), ["samenvatting", "kanalen", "maandverloop", "acties"]));
     check("leadgen_b2b: samenvatting, kanalen, maandverloop, acties", gelijk(sjabloon("leadgen_b2b"), ["samenvatting", "kanalen", "maandverloop", "acties"]));
-    check("lokaal: samenvatting, maandverloop, kanalen, acties", gelijk(sjabloon("lokaal"), ["samenvatting", "maandverloop", "kanalen", "acties"]));
+    check("lokaal: samenvatting, kanalen, maandverloop, acties", gelijk(sjabloon("lokaal"), ["samenvatting", "kanalen", "maandverloop", "acties"]));
     const beurs = takken({ sjabloon: "beurs", blokken: null });
     check("beurs: samenvatting, kanalen, acties; geo geen_data", gelijk(beurs.opbouw.takken, ["samenvatting", "kanalen", "acties"]) && beurs.blokken.find((b) => b.id === "geo")?.uitkomst === "geen_data");
     const beursLanden = takken({ sjabloon: "beurs", blokken: null }, landen);
@@ -288,15 +289,20 @@ async function main(): Promise<void> {
     check("de sjabloonlijsten worden afgelopen in hun eigen volgorde (leadgen: kanaalkaarten voor maandtrend)", SJABLOON_BLOKKEN.leadgen_b2b.indexOf("kanaalkaarten") < SJABLOON_BLOKKEN.leadgen_b2b.indexOf("maandtrend"));
 
     const vrij = takken(eigen(ids("geo", "kerncijfers", "kanaalkaarten", "maandtrend")), combi);
-    check("eigen [geo, kerncijfers, kanaalkaarten, maandtrend] op de combinatie: landen, samenvatting, kanalen, maandverloop, acties",
-      gelijk(vrij.opbouw.takken, ["landen", "samenvatting", "kanalen", "maandverloop", "acties"]), JSON.stringify(vrij.opbouw.takken));
-    const plan = paginaPlan(combi, vrij.opbouw);
-    check("en het plan begint na de omslag met de scheiding Nederland", plan[1]?.soort === "scheiding" && (plan[1] as { naam: string }).naam === "Nederland" && plan.at(-1)?.soort === "acties");
+    check("eigen [geo, kerncijfers, kanaalkaarten, maandtrend] op de combinatie: de kop vooraan, dan landen en maandverloop in lijstvolgorde",
+      gelijk(vrij.opbouw.takken, ["samenvatting", "kanalen", "landen", "maandverloop", "acties"]), JSON.stringify(vrij.opbouw.takken));
+    const vrij2 = takken(eigen(ids("geo", "kerncijfers", "maandtrend")), combi);
+    check("eigen [geo, kerncijfers, maandtrend]: samenvatting, landen, maandverloop, acties", gelijk(vrij2.opbouw.takken, ["samenvatting", "landen", "maandverloop", "acties"]), JSON.stringify(vrij2.opbouw.takken));
+    const plan = paginaPlan(combi, vrij2.opbouw);
+    check("en het plan begint na de omslag met de samenvatting, dan de scheiding Nederland", plan[1]?.soort === "samenvatting" && plan[2]?.soort === "scheiding" && (plan[2] as { naam: string }).naam === "Nederland" && plan.at(-1)?.soort === "acties");
 
     const dub = takken(eigen(ids("kanaaltotalen", "kanaalkaarten")));
-    const kk = dub.blokken.find((b) => b.id === "kanaalkaarten");
-    check("[kanaaltotalen, kanaalkaarten]: één keer kanalen, kanaalkaarten dubbel via Kanaaltotalen",
-      gelijk(dub.opbouw.takken, ["kanalen", "acties"]) && kk?.uitkomst === "dubbel" && /via Kanaaltotalen/.test(kk.reden ?? ""), JSON.stringify(dub));
+    const kt = dub.blokken.find((b) => b.id === "kanaaltotalen");
+    check("[kanaaltotalen, kanaalkaarten]: één keer kanalen (kanaalkaarten is kop), kanaaltotalen dubbel via Kanaalkaarten",
+      gelijk(dub.opbouw.takken, ["kanalen", "acties"]) && kt?.uitkomst === "dubbel" && /via Kanaalkaarten/.test(kt.reden ?? ""), JSON.stringify(dub));
+    const dub2 = takken(eigen(ids("maandtrend", "kanaaltotalen", "kerncijfers")));
+    check("[maandtrend, kanaaltotalen, kerncijfers]: kanaaltotalen is raster, dus de kanaalpagina's op zijn plek in de lijst",
+      gelijk(dub2.opbouw.takken, ["samenvatting", "maandverloop", "kanalen", "acties"]), JSON.stringify(dub2.opbouw.takken));
 
     const zonderKop = { ...demo, metricSections: demo.metricSections.map((s) => ({ ...s, heading: "" })) };
     const mt = takken(eigen(ids("maandtrend")), zonderKop);
@@ -323,6 +329,10 @@ async function main(): Promise<void> {
     const verLeads = verdelingSectie(rapportInTaal(demo, "leads"), "leads");
     check("verdeling in leads: Leads per kanaal en 'leads' in de bullet", verLeads?.chartLabel2 === "Leads per kanaal" && /leads \(/.test(verLeads.bullets[0]) && verLeads.heading === "Kosten en leads per kanaal");
     check("verdeling zonder twee kanalen: geen pagina, geen_data", verdelingSectie(landen, "omzet") === null && takken(eigen(ids("verdeling")), landen).blokken[0].uitkomst === "geen_data");
+    const nulKosten = { ...demo, channelSections: demo.channelSections!.map((c) => ({ ...c, kpiCards: c.kpiCards.map((k) => (k.label === "Kosten" ? { ...k, current: 0 } : k)) })) };
+    const nulU = takken(eigen(ids("kerncijfers", "verdeling")), nulKosten);
+    check("verdeling zonder kosten (alles 0): geen pagina, geen_data (de heeftData-regel)",
+      verdelingSectie(nulKosten, "omzet") === null && nulU.blokken.find((b) => b.id === "verdeling")?.uitkomst === "geen_data" && gelijk(nulU.opbouw.takken, ["samenvatting", "acties"]), JSON.stringify(nulU));
     check("verdeling staat in het plan als metriekpagina", paginaPlan(demo, { takken: ["verdeling"], taal: "omzet" }).some((p) => p.soort === "metriek" && p.sectie.id === "verdeling"));
   }
 
@@ -332,19 +342,27 @@ async function main(): Promise<void> {
     const keuze: DashboardIndeling = { sjabloon: "ecommerce", blokken: ids("maandtrend", "kerncijfers") };
     for (const lic of ["basis", "core", "premium", undefined]) {
       const k = kiesRapportIndeling({ keuze, bureau: null, licentie: lic });
-      check(`${lic ?? "geen licentie"}: geen eigen volgorde, ingeperkt, de standaardtakken`, !k.eigenVolgorde && k.ingeperkt && gelijk(takken(k.indeling, demo, { eigenVolgorde: k.eigenVolgorde }).opbouw.takken, STANDAARD_TAKKEN), JSON.stringify(k));
+      const t = takken(k.indeling, demo, { eigenVolgorde: k.eigenVolgorde }).opbouw.takken;
+      check(`${lic ?? "geen licentie"}: eigen blokken ingeperkt tot de lijst van hun sjabloon (ecommerce)`, !k.eigenVolgorde && k.ingeperkt && gelijk(t, ["samenvatting", "kanalen", "maandverloop", "acties"]), JSON.stringify([k, t]));
     }
+    const stdEigen = kiesRapportIndeling({ keuze: { sjabloon: "standaard", blokken: ids("maandtrend", "kerncijfers") }, bureau: null, licentie: "basis" });
+    check("eigen blokken op Standaard, basis: de standaardtakken", stdEigen.ingeperkt && gelijk(takken(stdEigen.indeling, demo, { eigenVolgorde: false }).opbouw.takken, STANDAARD_TAKKEN));
     for (const lic of ["growth", "scale", "professional", "enterprise"]) {
       const k = kiesRapportIndeling({ keuze, bureau: null, licentie: lic });
-      check(`${lic}: de blokken blijven`, k.eigenVolgorde && !k.ingeperkt && gelijk(takken(k.indeling, demo, { eigenVolgorde: true }).opbouw.takken, ["maandverloop", "samenvatting", "acties"]));
+      check(`${lic}: de eigen blokken blijven (kerncijfers als kop vooraan, geen kanalen)`, k.eigenVolgorde && !k.ingeperkt && gelijk(takken(k.indeling, demo, { eigenVolgorde: true }).opbouw.takken, ["samenvatting", "maandverloop", "acties"]));
     }
+    // Een sjabloon kiezen kan elk pakket: de lijst van het sjabloon geldt ook op basis (eis 6 gaat over EIGEN blokken).
     const lokaal = kiesRapportIndeling({ keuze: { sjabloon: "lokaal", blokken: null }, bureau: null, licentie: "basis" });
-    check("alleen een sjabloon op basis: het sjabloon geldt (taal), de volgorde is de standaard (afwijking van de spec, zie de kop)",
-      lokaal.indeling.sjabloon === "lokaal" && !lokaal.eigenVolgorde && lokaal.ingeperkt && gelijk(takken(lokaal.indeling, demo, { eigenVolgorde: false }).opbouw.takken, STANDAARD_TAKKEN));
+    const lokaalT = takken(lokaal.indeling, combi, { eigenVolgorde: false }).opbouw.takken;
+    check("alleen een sjabloon op basis (lokaal): niet ingeperkt, de lijst van het sjabloon, geen landen",
+      lokaal.indeling.sjabloon === "lokaal" && !lokaal.eigenVolgorde && !lokaal.ingeperkt && gelijk(lokaalT, ["samenvatting", "kanalen", "maandverloop", "acties"]), JSON.stringify(lokaalT));
+    const mgmt = kiesRapportIndeling({ keuze: { sjabloon: "management", blokken: null }, bureau: null, licentie: "basis" });
+    const mgmtT = takken(mgmt.indeling, combi, { eigenVolgorde: mgmt.eigenVolgorde }).opbouw.takken;
+    check("alleen een sjabloon op basis (management): samenvatting, maandverloop, verdeling, acties", !mgmt.ingeperkt && gelijk(mgmtT, ["samenvatting", "maandverloop", "verdeling", "acties"]), JSON.stringify(mgmtT));
     const bureau: DashboardIndeling = { sjabloon: "beurs", blokken: ids("kerncijfers", "geo") };
     const opBasis = kiesRapportIndeling({ keuze: { sjabloon: "beurs", blokken: null }, bureau, licentie: "basis" });
-    check("keuze beurs zonder blokken, bureau beurs met blokken, op basis: bron bureau, standaardvolgorde",
-      opBasis.bron === "bureau" && !opBasis.eigenVolgorde && gelijk(takken(opBasis.indeling, combi, { eigenVolgorde: false }).opbouw.takken, STANDAARD_TAKKEN));
+    check("keuze beurs zonder blokken, bureau beurs met blokken, op basis: bron bureau, ingeperkt tot de beurslijst",
+      opBasis.bron === "bureau" && !opBasis.eigenVolgorde && opBasis.ingeperkt && gelijk(takken(opBasis.indeling, combi, { eigenVolgorde: false }).opbouw.takken, ["samenvatting", "kanalen", "landen", "acties"]));
     const opGrowth = kiesRapportIndeling({ keuze: { sjabloon: "beurs", blokken: null }, bureau, licentie: "growth" });
     check("idem op growth: de blokken van het bureau", opGrowth.bron === "bureau" && gelijk(takken(opGrowth.indeling, combi).opbouw.takken, ["samenvatting", "landen", "acties"]));
     // Een downgrade lekt niets: wat het bureau verborg, blijft weg.
@@ -352,7 +370,8 @@ async function main(): Promise<void> {
       for (const lic of ["basis", undefined]) {
         const k = kiesRapportIndeling({ keuze: { sjabloon, blokken: [{ id: "kerncijfers" }, { id: "geo", voorKlant: false }] }, bureau: null, licentie: lic });
         const u = takken(k.indeling, combi, { eigenVolgorde: k.eigenVolgorde });
-        check(`na inperking (${sjabloon}, ${lic ?? "onbekend"}): geo blijft verborgen, geen landen`, !u.opbouw.takken.includes("landen") && gelijk(u.verborgenTakken, ["landen"]) && gelijk(u.opbouw.takken, ["samenvatting", "maandverloop", "acties", "kanalen"]), JSON.stringify(u.opbouw.takken));
+        const verwacht = sjabloon === "beurs" ? ["samenvatting", "kanalen", "acties"] : ["samenvatting", "maandverloop", "acties", "kanalen"];
+        check(`na inperking (${sjabloon}, ${lic ?? "onbekend"}): geo blijft verborgen, geen landen`, !u.opbouw.takken.includes("landen") && gelijk(u.verborgenTakken, ["landen"]) && gelijk(u.opbouw.takken, verwacht), JSON.stringify(u.opbouw.takken));
       }
     }
 
@@ -365,9 +384,9 @@ async function main(): Promise<void> {
       return db;
     };
     const basis = await leesRapportOpbouw(als(zaai("basis")), "k1", combi, VANDAAG);
-    check("via de lezer op basis: ingeperkt, de standaard min landen", basis.ok && basis.verslag.ingeperkt && !basis.verslag.eigenVolgorde && gelijk(basis.opbouw.takken, ["samenvatting", "maandverloop", "acties", "kanalen"]), JSON.stringify(basis.ok && basis.verslag));
+    check("via de lezer op basis: ingeperkt tot de ecommercelijst, zonder landen", basis.ok && basis.verslag.ingeperkt && !basis.verslag.eigenVolgorde && gelijk(basis.opbouw.takken, ["samenvatting", "kanalen", "maandverloop", "acties"]), JSON.stringify(basis.ok && basis.verslag));
     const growth = await leesRapportOpbouw(als(zaai("growth")), "k1", combi, VANDAAG);
-    check("via de lezer op growth: de takken van de blokken", growth.ok && !growth.verslag.ingeperkt && gelijk(growth.opbouw.takken, ["maandverloop", "samenvatting", "acties"]), JSON.stringify(growth.ok && growth.opbouw));
+    check("via de lezer op growth: de takken van de blokken", growth.ok && !growth.verslag.ingeperkt && gelijk(growth.opbouw.takken, ["samenvatting", "maandverloop", "acties"]), JSON.stringify(growth.ok && growth.opbouw));
     const onbekendDb = zaai(null);
     onbekendDb.faalOp("agencies", "time-out");
     const onbekend = await leesRapportOpbouw(als(onbekendDb), "k1", combi, VANDAAG);
@@ -462,8 +481,10 @@ async function main(): Promise<void> {
     const route = readFileSync(join(__dirname, "..", "..", "app/api/client-reports/pdf/route.ts"), "utf8");
     check("b. eerst de toegang, dan de indeling", route.indexOf("vereisKlantToegangVoorRij(") > 0 && route.indexOf("vereisKlantToegangVoorRij(") < route.indexOf("leesRapportOpbouw("));
     check("b. met de service-rol en de klant van de rij", /leesRapportOpbouw\(supabase, clientId,/.test(route));
-    const props = route.slice(route.indexOf("const pdfProps: ReportPdfProps = {"), route.indexOf("};", route.indexOf("const pdfProps: ReportPdfProps = {")));
-    check("b. opbouw en het white-label-logo in de props", /\n\s*opbouw,\n/.test(props) && /brandLogoUrl: bureauLogoUrl \?\? brandLogoUrl/.test(props));
+    const props = route.slice(route.indexOf("const pdfProps: ReportPdfProps = pdfPropsUitRapport({"), route.indexOf("});", route.indexOf("const pdfProps: ReportPdfProps = pdfPropsUitRapport({")));
+    check("b. de props via pdfPropsUitRapport, met opbouw en de logo's van altijd", /pdfPropsUitRapport\(\{/.test(props) && /\n\s*opbouw,\n/.test(props) && /\n\s*brandLogoUrl,\n/.test(props) && /\n\s*clientLogoUrl,\n/.test(props), props);
+    check("b. geen bureaulogo in de route (eis 7: het label blijft)", !/bureauLogoUrl|leesBureauLogo|agency-logo|agencyLogo|whitelabel_actief/.test(route));
+    check("b. geen bureaulogo in de lezer", !/bureauLogo|agency-logo|AGENCY_LOGO|whitelabel_actief|\.storage\b/.test(bron));
     check("b. indeling: verslag precies twee keer (beide markProgressCompleted)", (route.match(/indeling: verslag/g) ?? []).length === 2);
     check("b. niet te lezen: een 503, geen PDF", /if \(!indeling\.ok\)[\s\S]{0,600}status: 503/.test(route) && route.indexOf("status: 503") < route.indexOf("renderReportPdf("));
 
@@ -532,20 +553,58 @@ async function main(): Promise<void> {
       db.seed("agencies", [{ id: "a1", licentie: "growth", ...(whitelabel === null ? {} : { whitelabel_actief: whitelabel }) }]);
       return metOpslag(db, bestanden, gevraagd);
     };
-    const gevraagd: string[] = [];
-    const aan = await leesBureauLogo(als(zaai(true, { "agency-logos/a1/logo.png": PNG }, gevraagd)), "a1");
-    check("whitelabel aan met logo: een data-URI uit agency-logos/<bureau>/logo.png", aan === `data:image/png;base64,${Buffer.from(PNG).toString("base64")}` && gelijk(gevraagd, ["agency-logos/a1/logo.png"]), String(aan));
-    const uitGevraagd: string[] = [];
-    check("whitelabel uit: geen logo, en geen download", (await leesBureauLogo(als(zaai(false, { "agency-logos/a1/logo.png": PNG }, uitGevraagd)), "a1")) === null && uitGevraagd.length === 0);
-    check("whitelabel aan zonder logo: null", (await leesBureauLogo(als(zaai(true, {})), "a1")) === null);
-    check("geen bureau: null", (await leesBureauLogo(als(zaai(true, { "agency-logos/a1/logo.png": PNG })), null)) === null);
-    const kapot = zaai(true, { "agency-logos/a1/logo.png": PNG });
-    kapot.faalOp("agencies", "weg");
-    check("agencies niet te lezen: null", (await leesBureauLogo(als(kapot), "a1")) === null);
-    const viaLezer = await leesRapportOpbouw(als(zaai(true, { "agency-logos/a1/logo.png": PNG })), "k1", demo, VANDAAG);
-    check("via de lezer: het bureaulogo en whiteLabel in het verslag, de standaardtakken", viaLezer.ok && viaLezer.bureauLogoUrl === aan && viaLezer.verslag.whiteLabel && gelijk(viaLezer.opbouw, STANDAARD_OPBOUW));
-    const zonder = await leesRapportOpbouw(als(zaai(null, {})), "k1", demo, VANDAAG);
-    check("zonder white label: geen bureaulogo (het merklogo van altijd)", zonder.ok && zonder.bureauLogoUrl === null && !zonder.verslag.whiteLabel);
+    // Eis 7 (het label BLIJFT) en spec 2.6: geen bureaulogo in fase 6. Een bureau met white label en
+    // een logo (zoals Demo, met een placeholder van 1x1) verandert niets aan de opbouw en levert geen logo.
+    for (const [naam, accounts] of [
+      ["één bureau met white label", []],
+      ["twee bureaus, het kleinste id met white label", [{ client_id: "k1", agency_id: "b9" }]],
+    ] as const) {
+      const gevraagd: string[] = [];
+      const db = zaai(true, { "agency-logos/a1/logo.png": PNG }, gevraagd);
+      db.seed("accounts", [...accounts]);
+      const u = await leesRapportOpbouw(als(db), "k1", demo, VANDAAG);
+      check(`${naam}: de standaardtakken, geen download uit agency-logos, geen logo in de uitkomst`,
+        u.ok && gelijk(u.opbouw, STANDAARD_OPBOUW) && gevraagd.length === 0 && gelijk(Object.keys(u).sort(), ["ok", "opbouw", "verslag"]) && !("whiteLabel" in u.verslag), JSON.stringify([u, gevraagd]));
+    }
+  }
+
+  // ── Kopblokken, afgeleide takken ──
+  console.log("de kopblokken vooraan, de verdeling volgt de kanalen");
+  {
+    check("KOP_VOLGORDE is precies de blokken die in beide weergaven kop zijn",
+      gelijk([...KOP_VOLGORDE].sort(), BLOK_IDS.filter((id) => BLOK_CATALOGUS[id].plek.oud === "kop" && BLOK_CATALOGUS[id].plek.nieuw === "kop").sort()) && KOP_VOLGORDE[0] === "kerncijfers");
+    // De tegenvoorbeeld van de review: Standaard met eigen blokken (de nieuwe standaardlijst begint met
+    // kanaalkaarten), alleen geo op niet voor klant, growth.
+    const std = STANDAARD_PER_WEERGAVE.nieuw.map((id): BlokInstelling => (id === "geo" ? { id, voorKlant: false } : { id }));
+    const k = kiesRapportIndeling({ keuze: { sjabloon: "standaard", blokken: std }, bureau: null, licentie: "growth" });
+    const u = takken(k.indeling, combi, { eigenVolgorde: k.eigenVolgorde });
+    check("Standaard met eigen blokken, geo uit: de samenvatting eerst, dan de kanalen, dan de rasterblokken",
+      gelijk(u.opbouw.takken, ["samenvatting", "kanalen", "maandverloop", "verdeling", "acties"]), JSON.stringify(u.opbouw.takken));
+    const plan = paginaPlan(combi, u.opbouw);
+    check("en het plan begint na de omslag met de samenvatting", plan[1]?.soort === "samenvatting", JSON.stringify(plan.slice(0, 3)));
+    // Waar kanaalkaarten ook staat: de kanaalpagina's direct na de samenvatting.
+    let kopGoed = true;
+    for (let i = 0; i <= 3; i += 1) {
+      const lijst: BlokId[] = ["maandtrend", "geo", "verdeling"];
+      lijst.splice(i, 0, "kanaalkaarten");
+      const t = takken(eigen(ids(...lijst, "kerncijfers")), combi).opbouw.takken;
+      if (!gelijk(t.slice(0, 2), ["samenvatting", "kanalen"])) { kopGoed = false; console.error(lijst, t); }
+    }
+    check("property: kerncijfers en kanaalkaarten staan vooraan, ongeacht hun plek in de lijst", kopGoed);
+
+    check("AFGELEIDE_TAK: de verdeling volgt de kanalen", AFGELEIDE_TAK.verdeling === "kanalen");
+    const ver = takken(eigen([{ id: "kerncijfers" }, { id: "kanaaltotalen", voorKlant: false }, { id: "verdeling" }]));
+    const vb = ver.blokken.find((b) => b.id === "verdeling");
+    check("kanaaltotalen niet voor klant: ook geen verdelingspagina (dezelfde cijfers per kanaal)",
+      gelijk(ver.opbouw.takken, ["samenvatting", "acties"]) && vb?.uitkomst === "niet_voor_klant" && /Dezelfde cijfers per kanaal staan op de pagina's van Kanaaltotalen/.test(vb.reden ?? "") && ver.verborgenTakken.includes("verdeling"), JSON.stringify(ver));
+    const verKk = takken(eigen([{ id: "kanaalkaarten", voorKlant: false }, { id: "verdeling" }, { id: "kerncijfers" }]));
+    check("kanaalkaarten niet voor klant: ook geen verdelingspagina", !verKk.opbouw.takken.includes("verdeling") && !verKk.opbouw.takken.includes("kanalen"));
+    const andersom = takken(eigen([{ id: "kerncijfers" }, { id: "verdeling", voorKlant: false }, { id: "kanaalkaarten" }]));
+    check("andersom niet: verdeling niet voor klant laat de kanaalpagina's staan", gelijk(andersom.opbouw.takken, ["samenvatting", "kanalen", "acties"]), JSON.stringify(andersom.opbouw.takken));
+    // In elk pad: op basis (ingeperkt tot management, dat verdeling heeft) blijft de verdeling weg.
+    const basis = kiesRapportIndeling({ keuze: { sjabloon: "management", blokken: [{ id: "kanaaltotalen", voorKlant: false }, { id: "verdeling" }] }, bureau: null, licentie: "basis" });
+    const bu = takken(basis.indeling, combi, { eigenVolgorde: basis.eigenVolgorde });
+    check("na inperking tot management: kanaaltotalen verborgen, dus geen verdeling", basis.ingeperkt && !bu.opbouw.takken.includes("verdeling") && gelijk(bu.opbouw.takken, ["samenvatting", "maandverloop", "acties"]), JSON.stringify(bu.opbouw.takken));
   }
 
   // ── Kleine regels ──

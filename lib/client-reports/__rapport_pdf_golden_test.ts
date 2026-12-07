@@ -36,8 +36,12 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { FakeSupabase } from "../decision/__fake_supabase";
+import { vergeetTabelstand } from "../indeling/keuze-opslag";
 import { bouwRapportDocument, renderReportPdf } from "./pdf-renderer";
-import { STANDAARD_OPBOUW, bouwOpbouw, kiesRapportIndeling, rapportInTaal, type ReportPdfProps } from "./rapport-opbouw";
+import { MAANDNAMEN, STANDAARD_OPBOUW, bouwOpbouw, kiesRapportIndeling, pdfPropsUitRapport, rapportInTaal, rapportInhoudUit, type ReportPdfProps } from "./rapport-opbouw";
+import { leesRapportOpbouw } from "./rapport-indeling";
 import { FIXTURES, fixture, paginaVingerafdrukken, tekstPerPagina } from "./__rapport_pdf_hulp";
 
 let passed = 0, failed = 0;
@@ -80,6 +84,37 @@ async function main(): Promise<void> {
     const { opbouw } = bouwOpbouw({ indeling: gekozen.indeling, taal: "omzet", rapport: rapportInTaal(props, "omzet"), eigenVolgorde: gekozen.eigenVolgorde });
     const viaKeten = paginaVingerafdrukken(bouwRapportDocument({ ...props, opbouw }));
     check(`${naam}: via kiesRapportIndeling en bouwOpbouw (productstandaard) dezelfde boom`, JSON.stringify(viaKeten) === JSON.stringify(g.bomen), eersteVerschil(viaKeten, g.bomen));
+
+    // Het pad van de ROUTE: de opgeslagen secties (rd) door rapportInhoudUit, leesRapportOpbouw zonder
+    // sessie en pdfPropsUitRapport, voor een klant zonder keuze onder een bureau MET white label en een
+    // logo in agency-logos (zoals Demo). Het rapport hoort gelijk te blijven: geen bureaulogo (eis 7).
+    const { clientName, reportMonth, reportYear, generatedAt, ...rd } = props;
+    const gevraagd: string[] = [];
+    vergeetTabelstand();
+    const db = new FakeSupabase();
+    db.seed("accounts", [{ client_id: "k1", agency_id: "a1" }]);
+    db.seed("agencies", [{ id: "a1", licentie: "growth", whitelabel_actief: true }]);
+    (db as unknown as { storage: unknown }).storage = {
+      from: (bucket: string) => ({
+        download: async (pad: string) => {
+          gevraagd.push(`${bucket}/${pad}`);
+          return { data: new Blob([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])]), error: null };
+        },
+      }),
+    };
+    const uitkomst = await leesRapportOpbouw(db as unknown as SupabaseClient, "k1", rapportInhoudUit(rd), "2026-12-07");
+    check(`${naam}: de lezer (bureau met white label) geeft de standaard en vraagt geen logo`, uitkomst.ok && gevraagd.length === 0 && JSON.stringify(uitkomst.opbouw) === JSON.stringify(STANDAARD_OPBOUW), JSON.stringify([uitkomst, gevraagd]));
+    if (uitkomst.ok) {
+      const route = (logos: { brandLogoUrl?: string; clientLogoUrl?: string }) => pdfPropsUitRapport({
+        rd, rapportTitel: "titel van de rij", clientName, reportMonth: MAANDNAMEN.indexOf(reportMonth) + 1, reportYear, generatedAt,
+        brandLogoUrl: logos.brandLogoUrl, clientLogoUrl: logos.clientLogoUrl, opbouw: uitkomst.opbouw,
+      });
+      check(`${naam}: de maand komt terug als naam`, route({}).reportMonth === reportMonth && route({}).title === props.title);
+      const viaRoute = paginaVingerafdrukken(bouwRapportDocument(route({})));
+      check(`${naam}: het pad van de route, dezelfde boom`, JSON.stringify(viaRoute) === JSON.stringify(g.bomen), eersteVerschil(viaRoute, g.bomen));
+      const viaRouteLogos = paginaVingerafdrukken(bouwRapportDocument(route({ brandLogoUrl: "data:merk", clientLogoUrl: "data:klant" })));
+      check(`${naam}: het pad van de route met logo's, dezelfde boom (het merklogo, geen bureaulogo)`, JSON.stringify(viaRouteLogos) === JSON.stringify(g.bomenMetLogos), eersteVerschil(viaRouteLogos, g.bomenMetLogos));
+    }
   }
 
   console.log("een leads-PDF");

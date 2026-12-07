@@ -15,20 +15,19 @@
 // ("probeer opnieuw") en maakt geen PDF. Open vraag aan de eigenaar: liever open terugvallen (altijd
 // een PDF, bij een storing het volledige rapport)? Dat is één regel in de route.
 //
+// Ook een klant ZONDER eigen keuze valt dicht als de bureaus of de bureaustandaard niet te lezen zijn
+// (onvolledig): zonder het bureau is de bureaustandaard onbekend, en die kan blokken op "niet voor
+// klant" zetten. Een smallere terugval ("geen keuze, dan de standaard") zou precies daar lekken. Pas
+// als de keuze leesbaar leeg is, het bureau bekend en zijn standaard leesbaar leeg, is de standaard
+// zeker; dan is er ook geen fout.
+//
 // Wel open, omdat het niets verbergt:
-//   - de licentie niet te lezen: telt als basis (magEigenIndeling), dus de standaardvolgorde min de
-//     verborgen takken; het verslag zegt licentieOnbekend;
+//   - de licentie niet te lezen: telt als basis (magEigenIndeling), dus eigen blokken worden de lijst
+//     van hun sjabloon min de verborgen takken; het verslag zegt licentieOnbekend;
 //   - de taalinvoer (client_settings, blended_account_monthly) niet te lezen: de taal omzet, wat er
-//     altijd stond; het verslag zegt taalFout;
-//   - het white-label-logo niet te lezen: het merklogo van altijd.
+//     altijd stond; het verslag zegt taalFout.
 //
-// ── WHITE LABEL ─────────────────────────────────────────────────────────────
-//
-// Ontwerp fase 6: "met het bureaulabel". Heeft het bureau whitelabel_actief (een knop van de
-// platformbeheerder, app/api/admin/whitelabel) en staat er een logo in agency-logos, dan vervangt dat
-// logo het Ctrl PPC-logo op de omslag, de scheidingspagina's en in elke voet, zoals in de zijbalk
-// (components/layout/sidebar-logo.tsx). Anders het merklogo, ongewijzigd. Op 7 december 2026 hebben
-// alleen de twee demobureaus whitelabel aan (en alleen Demo een logo); geen echt bureau.
+// Geen white label: het rapport houdt het merklogo en het klantlogo (rapport-opbouw.ts, BRANDING).
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { leesIndelingBronnen } from "@/lib/indeling/indeling-server";
@@ -37,7 +36,6 @@ import { aankomendeBeurs } from "@/lib/indeling/beurs-editie";
 import { beginTwaalfMaanden, voorstelInvoerUitBronnen, type VoorstelInstellingen, type VoorstelInvoer } from "@/lib/benchmark/sjabloon-voorstel";
 import type { DashboardIndeling } from "@/lib/indeling/sjablonen";
 import { alleRijen } from "@/lib/analysis/db-veilig";
-import { AGENCY_LOGO_BUCKET, agencyLogoPath } from "@/lib/branding/agency-logo";
 import {
   bouwOpbouw, kiesRapportIndeling, rapportHeeftOmzet, rapportInTaal, rapportTaal,
   type RapportInhoud, type RapportOpbouw, type RapportVerslag,
@@ -47,7 +45,7 @@ import {
 export const RAPPORT_INDELING_MS = 8000;
 
 export type RapportIndelingUitkomst =
-  | { ok: true; opbouw: RapportOpbouw; verslag: RapportVerslag; bureauLogoUrl: string | null }
+  | { ok: true; opbouw: RapportOpbouw; verslag: RapportVerslag }
   | { ok: false; fout: string };
 
 type MaandRijMetMaand = MaandRij & { month: string };
@@ -83,21 +81,6 @@ async function leesTaalInvoer(
   return { invoer, omzetOoit: (ooit?.omzet ?? 0) > 0 };
 }
 
-/** Het white-label-logo als data-URI, of null (geen white label, geen logo, of een fout). Gooit nooit. */
-export async function leesBureauLogo(db: SupabaseClient, bureau: string | null): Promise<string | null> {
-  if (!bureau) return null;
-  try {
-    const { data, error } = await db.from("agencies").select("whitelabel_actief").eq("id", bureau).maybeSingle();
-    if (error || (data as { whitelabel_actief?: unknown } | null)?.whitelabel_actief !== true) return null;
-    const { data: bestand, error: fout } = await db.storage.from(AGENCY_LOGO_BUCKET).download(agencyLogoPath(bureau));
-    if (fout || !bestand) return null;
-    const bytes = Buffer.from(await bestand.arrayBuffer());
-    return bytes.length > 0 ? `data:image/png;base64,${bytes.toString("base64")}` : null;
-  } catch {
-    return null;
-  }
-}
-
 async function bouw(db: SupabaseClient, clientId: string, rapport: RapportInhoud, vandaag: string): Promise<RapportIndelingUitkomst> {
   const { bronnen, fout, onvolledig } = await leesIndelingBronnen(db, clientId);
   if (!bronnen) return { ok: false, fout: fout ?? "indeling niet te lezen" };
@@ -120,7 +103,6 @@ async function bouw(db: SupabaseClient, clientId: string, rapport: RapportInhoud
   const { opbouw, blokken, terugval, verborgenTakken } = bouwOpbouw({
     indeling: gekozen.indeling, taal, rapport: rapportInTaal(rapport, taal), eigenVolgorde: gekozen.eigenVolgorde,
   });
-  const bureauLogoUrl = await leesBureauLogo(db, bureau);
   const verslag: RapportVerslag = {
     sjabloon: gekozen.indeling.sjabloon,
     bron: gekozen.bron,
@@ -132,10 +114,9 @@ async function bouw(db: SupabaseClient, clientId: string, rapport: RapportInhoud
     blokken,
     terugval,
     verborgenTakken,
-    whiteLabel: bureauLogoUrl !== null,
     ...(taalFout ? { taalFout } : {}),
   };
-  return { ok: true, opbouw, verslag, bureauLogoUrl };
+  return { ok: true, opbouw, verslag };
 }
 
 /**

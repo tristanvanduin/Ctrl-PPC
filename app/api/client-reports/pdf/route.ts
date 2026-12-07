@@ -12,6 +12,7 @@ import { GESTART_DOOR_HANDMATIG } from "@/lib/progress/gestart-door";
 import { logger } from "@/lib/logger";
 import { vereisKlantToegangVoorRij } from "@/lib/auth/klanttoegang";
 import { leesRapportOpbouw } from "@/lib/client-reports/rapport-indeling";
+import { pdfPropsUitRapport, rapportInhoudUit } from "@/lib/client-reports/rapport-opbouw";
 import { today } from "@/lib/reporting-date";
 
 /**
@@ -49,8 +50,6 @@ export async function GET(request: NextRequest) {
   const clientId = report.client_id as string;
   const reportMonth = report.report_month as number;
   const reportYear = report.report_year as number;
-  const MONTH_NAMES = ["Januari", "Februari", "Maart", "April", "Mei", "Juni", "Juli", "Augustus", "September", "Oktober", "November", "December"];
-  const monthLabel = MONTH_NAMES[reportMonth - 1] ?? `Maand ${reportMonth}`;
 
   await createProgressJob(supabase, {
     jobId,
@@ -91,12 +90,7 @@ export async function GET(request: NextRequest) {
     const rd = report.sections as Record<string, unknown>;
 
     // De secties één keer afleiden: de opbouw leest ze, de renderer tekent ze.
-    const rapportInhoud = {
-      kpiCards: (rd.kpiCards as ReportPdfProps["kpiCards"]) ?? [],
-      metricSections: (rd.metricSections as ReportPdfProps["metricSections"]) ?? [],
-      countrySections: rd.countrySections as ReportPdfProps["countrySections"],
-      channelSections: rd.channelSections as ReportPdfProps["channelSections"],
-    };
+    const rapportInhoud = rapportInhoudUit(rd);
     const indeling = await leesRapportOpbouw(supabase, clientId, rapportInhoud, today());
     if (!indeling.ok) {
       logger.warn("[client-reports/pdf] indeling niet te lezen, geen PDF", { clientId, fout: indeling.fout });
@@ -106,27 +100,21 @@ export async function GET(request: NextRequest) {
         { status: 503 },
       );
     }
-    const { opbouw, verslag, bureauLogoUrl } = indeling;
+    const { opbouw, verslag } = indeling;
 
-    const pdfProps: ReportPdfProps = {
+    // Zuiver samengesteld (rapport-opbouw.ts), zodat de golden-test precies dit pad toetst. Het
+    // merklogo en het klantlogo zoals altijd; geen bureaulogo (eis 7: het label blijft).
+    const pdfProps: ReportPdfProps = pdfPropsUitRapport({
+      rd,
+      rapportTitel: report.title as string,
       clientName,
-      title: (rd.title as string) ?? report.title as string,
-      reportMonth: monthLabel,
+      reportMonth,
       reportYear,
       generatedAt: report.created_at as string,
-      kpiCards: rapportInhoud.kpiCards,
-      metricSections: rapportInhoud.metricSections,
-      actionSection: (rd.actionSection as ReportPdfProps["actionSection"]) ?? { heading: "", body: "" },
-      planningSection: (rd.planningSection as ReportPdfProps["planningSection"]) ?? { heading: "", body: "" },
-      summaryHeadline: rd.summaryHeadline as string | undefined,
-      summarySubtitle: rd.summarySubtitle as string | undefined,
-      countrySections: rapportInhoud.countrySections,
-      channelSections: rapportInhoud.channelSections,
-      // White label: het logo van het bureau in plaats van het merklogo (rapport-indeling.ts).
-      brandLogoUrl: bureauLogoUrl ?? brandLogoUrl,
+      brandLogoUrl,
       clientLogoUrl,
       opbouw,
-    };
+    });
 
     await updateProgressPhase(supabase, {
       jobId,
