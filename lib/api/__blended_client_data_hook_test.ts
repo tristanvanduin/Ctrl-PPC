@@ -26,6 +26,16 @@ function check(label: string, cond: boolean, detail = ""): void {
   else { failed += 1; console.error(`  FAIL  ${label}  ${detail}`); }
 }
 
+// loadClientSettings (lib/client-settings.ts) vraagt client_settings alleen op als er een
+// browser-Supabase is, en die komt uit NEXT_PUBLIC_SUPABASE_URL/_ANON_KEY bij het laden van
+// lib/supabase.ts. Zonder die variabelen (CI) gaf hij meteen de standaard terug, zonder verzoek: het
+// blok "De route antwoordt vóór client_settings" wachtte dan tien seconden op een verzoek dat nooit
+// kwam en faalde met het doel van de route (100), terwijl het lokaal (met .env) groen was. Vast
+// gezet, niet ??=, zodat de test overal hetzelfde draait; het netwerk is hieronder toch nep. Moet
+// vóór het laden van de hook staan (dat gebeurt in main, met een dynamische import).
+process.env.NEXT_PUBLIC_SUPABASE_URL = "http://localhost:54321";
+process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = "test-anon-key";
+
 // ── Nep-DOM: alleen wat createRoot nodig heeft voor een boom zonder DOM-knopen ─────────────
 // Moet er staan VOORDAT react-dom geladen wordt; die kijkt bij het laden of er een DOM is.
 const noop = () => {};
@@ -224,6 +234,10 @@ async function main() {
     INSTELLINGEN.c7 = { kpi_targets: { conversionsMode: "absolute", conversionsAbsolute: 5000 } };
     const root = mount({ naam: "doel", clientId: "c7" });
     await tot(() => wachtend.some((w) => w.klant === "c7") && wachtend.some((w) => w.klant === "instellingen:c7"));
+    // Zonder dit faalde het blok verderop met "doel 100", wat las als een fout in de hook; de echte
+    // oorzaak was dat er nooit om de instellingen gevraagd werd (geen browser-Supabase).
+    check("de hook vraagt client_settings op (anders toetst dit blok niets)", wachtend.some((w) => w.klant === "instellingen:c7"),
+      JSON.stringify(wachtend.map((w) => w.klant)));
     const route = wachtend.filter((w) => w.klant === "c7");
     wachtend = wachtend.filter((w) => w.klant !== "c7");
     for (const w of route) w.los();
