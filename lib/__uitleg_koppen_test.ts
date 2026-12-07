@@ -70,7 +70,15 @@ for (const compact of [false, true]) {
     /<button type="button" aria-expanded="true" aria-controls="paneel-proef" aria-label="Maandprestaties"/.test(html), html);
   check(`${naam}: de uitlegtekst staat niet zichtbaar in de kop`, !html.includes(UITLEG), html);
   check(`${naam}: data-paneel en de meta met data-venster blijven`, html.includes('data-paneel="open"') && html.includes('data-venster="vast"'), html);
+  // De meta ligt boven de onzichtbare knoplaag: een ingekort Vensterlabel heeft zijn volledige tekst
+  // alleen in `title`, en die verschijnt onder de laag niet bij hover; een link erin werd onklikbaar.
+  const metaSpan = html.match(/<span data-paneel-meta="" class="([^"]*)">([\s\S]*?)<\/span><\/span>/);
+  check(`${naam}: de meta-wrapper ligt boven de knoplaag (relative z-10)`,
+    !!metaSpan && /(^|\s)relative(\s|$)/.test(metaSpan[1]) && /(^|\s)z-10(\s|$)/.test(metaSpan[1]), html);
+  check(`${naam}: het vensterlabel staat in die wrapper`, !!metaSpan && metaSpan[2].includes('data-venster="vast"'), html);
+  check(`${naam}: de pijl staat niet in die wrapper (de pijl blijft de knop klappen)`, !!metaSpan && !metaSpan[2].includes("<svg"), html);
   const kaal = renderToStaticMarkup(createElement(CollapsiblePanel, { ...props, uitleg: undefined }));
+  check(`${naam}: zonder uitleg ligt er niets boven een laag (er is er geen)`, !kaal.includes("z-10"), kaal);
   check(`${naam}: zonder uitleg is de kop zelf de knop, met titel en ondertitel erin`,
     /^<div[^>]*><button type="button" aria-expanded="true" aria-controls="paneel-proef" class=/.test(kaal)
       && !kaal.includes("aria-label") && /<button[^>]*>[\s\S]*28 dagen[\s\S]*<\/button>/.test(kaal), kaal);

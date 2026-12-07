@@ -113,6 +113,11 @@ export function CollapsiblePanel({
   const i = metUitleg && (
     <Uitleg label={`Uitleg bij ${title}`} className="relative z-10 self-center">{uitleg}</Uitleg>
   );
+  // De meta ligt met uitleg ook boven de knoplaag. Daar staat vaak een Vensterlabel, dat in deze kop
+  // wordt ingekort en zijn volledige tekst (welk venster, waarom) alleen in `title` heeft; onder de
+  // laag verschijnt die bij hover niet meer. En een link in de meta (koppelstatus) zou onklikbaar
+  // zijn. `w-fit`: alleen de meta zelf ligt erboven, de rest van de regel klapt het paneel nog.
+  const metaBoven = metUitleg ? "relative z-10 " : "";
   const kopKlasse = compact
     ? "flex min-h-11 w-full items-start gap-2 px-4 py-2.5 text-left transition-colors hover:bg-gray-50/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-blue sm:px-5 sm:py-3"
     : "w-full px-5 py-3 flex items-center gap-2 text-left hover:bg-gray-50/70 transition-colors";
@@ -125,7 +130,7 @@ export function CollapsiblePanel({
           {i}
           {subtitle && <span className="text-micro text-muted-foreground sm:text-meta">{subtitle}</span>}
         </span>
-        {meta && <span className="mt-0.5 flex flex-wrap items-center gap-2">{meta}</span>}
+        {meta && <span data-paneel-meta="" className={`${metaBoven}mt-0.5 flex flex-wrap items-center gap-2${metUitleg ? " w-fit max-w-full" : ""}`}>{meta}</span>}
       </span>
       <ChevronDown className={`mt-1 h-4 w-4 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none ${open ? "rotate-180" : ""}`} aria-hidden />
     </>
@@ -136,7 +141,7 @@ export function CollapsiblePanel({
       {i}
       {subtitle && <span className="text-meta text-muted-foreground">{subtitle}</span>}
       <span className="ml-auto flex items-center gap-2">
-        {meta}
+        {meta && (metUitleg ? <span data-paneel-meta="" className={`${metaBoven}flex min-w-0 items-center gap-2`}>{meta}</span> : meta)}
         <ChevronDown className={`w-4 h-4 text-muted-foreground transition-transform ${open ? "rotate-180" : ""}`} />
       </span>
     </>
@@ -148,8 +153,8 @@ export function CollapsiblePanel({
     <div data-paneel={open ? "open" : "dicht"} data-venster={standVanNu ? "stand" : undefined} className={naadloos ? "border-t border-border" : "bg-card rounded-xl border border-border shadow-sm overflow-hidden"}>
       {metUitleg ? (
         // MET UITLEG: de kop is een div, en de open/dicht-knop ligt er als onzichtbare laag over
-        // (absolute inset-0). Elke tik op de kop raakt die knop, behalve op de i, die met `relative
-        // z-10` erboven ligt. Zo staat de i naast de titel zonder in de knop te zitten. De knop
+        // (absolute inset-0). Elke tik op de kop raakt die knop, behalve op de i en de meta, die met
+        // `relative z-10` erboven liggen. Zo staat de i naast de titel zonder in de knop te zitten. De knop
         // heeft de titel als naam, want zijn eigen inhoud is leeg. Zonder uitleg blijft de kop de
         // knop zelf, precies zoals hij was.
         <div className={`relative ${kopKlasse}`}>
