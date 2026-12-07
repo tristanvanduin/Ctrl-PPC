@@ -3,6 +3,7 @@
 import { useState, useEffect, useMemo } from "react";
 import { Search, Loader2, Sparkles, ShieldAlert, ShieldCheck, ShieldQuestion, Eye } from "lucide-react";
 import { useAnalysis } from "@/lib/analysis-context";
+import { Uitleg } from "@/components/ui/uitleg";
 import { Tabel, Kop, KolomKop, SorteerKop, Body, Rij, NaamCel, Cel, GetalCel } from "./data-table";
 
 function fmt(v: number): string {
@@ -204,9 +205,11 @@ export function SearchTermAnalysisTab({ clientId }: Props) {
     return (
       <div className="px-5 py-10 text-center">
         <Loader2 className="w-8 h-8 text-brand-blue-ink mx-auto mb-3 animate-spin" />
-        <p className="text-sm font-medium text-brand-gray mb-1">Zoektermen analyseren...</p>
-        <p className="text-xs text-muted-foreground">
-          AI beoordeelt alle zoektermen met clicks op relevantie. Dit duurt ca. 30-120 seconden afhankelijk van het aantal termen.
+        <p className="text-sm font-medium text-brand-gray mb-1 inline-flex items-center gap-1.5">
+          Zoektermen analyseren...
+          <Uitleg label="Uitleg bij de zoektermanalyse">
+            AI beoordeelt alle zoektermen met clicks op relevantie. Dit duurt ca. 30-120 seconden afhankelijk van het aantal termen.
+          </Uitleg>
         </p>
       </div>
     );

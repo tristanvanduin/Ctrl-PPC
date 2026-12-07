@@ -6,6 +6,7 @@ import { dbSelect } from "@/lib/data-access/client-read";
 import { summarizeCreatives, type CreativeRow } from "@/lib/analysis/creative-summary";
 import { CollapsiblePanel } from "@/components/ui/disclosure";
 import { Laadvlak } from "@/components/ui/laadvlak";
+import { Uitleg } from "@/components/ui/uitleg";
 
 // Creative Performance per kanaal: hoe de creatives eruit zien (preview), hoe ze presteerden
 // (metrics per creative) en een deterministische samenvatting + aanbevelingen eronder — zodat
@@ -274,8 +275,12 @@ export function CreativePerformance({ clientId, channel }: { clientId: string; c
       {/* Samenvatting + aanbevelingen */}
       {summary && (
         <div className="bg-card rounded-xl border border-border shadow-sm overflow-hidden">
-          <div className="px-5 py-3 border-b border-border">
+          <div className="px-5 py-3 border-b border-border flex items-center gap-2">
             <h3 className="text-title font-semibold text-brand-gray">Samenvatting</h3>
+            <Uitleg label="Uitleg bij Samenvatting">
+              Deterministisch afgeleid uit de creative-prestaties. Voor een geschreven diepteanalyse en briefing:
+              draai de creative-analyses hierboven (Google RSA-copy, Meta creative vision/briefing).
+            </Uitleg>
           </div>
           <div className="px-5 py-4 space-y-3">
             <p className="text-body text-brand-gray leading-relaxed">{summary.summaryText}</p>
@@ -291,10 +296,6 @@ export function CreativePerformance({ clientId, channel }: { clientId: string; c
                 </ul>
               </div>
             )}
-            <p className="text-micro text-muted-foreground">
-              Deterministisch afgeleid uit de creative-prestaties. Voor een geschreven diepteanalyse en briefing:
-              draai de creative-analyses hierboven (Google RSA-copy, Meta creative vision/briefing).
-            </p>
           </div>
         </div>
       )}

@@ -8,6 +8,7 @@ import { dbSelect } from "@/lib/data-access/client-read";
 import { analyzeCreativeFatigue, FATIGUE_DROP, SOFT_DROP, type CreativePeriodRow, type FatigueStatus } from "@/lib/analysis/creative-fatigue";
 import { analyzeAssetBreakdown, type AssetRow, type AssetVerdict } from "@/lib/analysis/asset-breakdown";
 import { Laadvlak } from "@/components/ui/laadvlak";
+import { Uitleg } from "@/components/ui/uitleg";
 import { useVorige } from "@/lib/use-vorige";
 import { Sparkline } from "@/components/ui/sparkline";
 
@@ -162,7 +163,7 @@ export function CreativeDeepDive({ clientId, channel }: { clientId: string; chan
           <TrendingDown className="w-4 h-4 text-brand-blue-ink" />
           <h3 className="text-title font-semibold text-brand-gray">Creative-vermoeidheid</h3>
           <KanaalMerk channel={channel} />
-          <span className="text-micro text-muted-foreground">CTR-traject per creative over de maanden</span>
+          <Uitleg label="Uitleg bij Creative-vermoeidheid">CTR-traject per creative over de maanden.</Uitleg>
         </div>
         {fatigue.length === 0 ? (
           <div className="px-5 py-4 text-body text-muted-foreground">Nog geen maanddata per creative voor een vermoeidheidsoordeel.</div>
@@ -214,7 +215,10 @@ export function CreativeDeepDive({ clientId, channel }: { clientId: string; chan
             <Layers className="w-4 h-4 text-brand-blue-ink" />
             <h3 className="text-title font-semibold text-brand-gray">Asset-uitsplitsing (RSA)</h3>
             <KanaalMerk channel={channel} />
-            <span className="text-micro text-muted-foreground">welke headlines/descriptions het gewicht trekken</span>
+            <Uitleg label="Uitleg bij Asset-uitsplitsing">
+              Welke headlines/descriptions het gewicht trekken. Oordeel uit Google&apos;s eigen performance-label
+              (BEST/LOW) gecombineerd met de CTR t.o.v. de mediaan binnen het veldtype.
+            </Uitleg>
           </div>
           <div className="px-5 py-3 space-y-3">
             <p className="text-body text-brand-gray leading-relaxed">{breakdown.summaryText}</p>
@@ -222,9 +226,6 @@ export function CreativeDeepDive({ clientId, channel }: { clientId: string; chan
               <AssetColumn title="Headlines" stats={breakdown.headlines} />
               <AssetColumn title="Descriptions" stats={breakdown.descriptions} />
             </div>
-            <p className="text-micro text-muted-foreground">
-              Oordeel uit Google&apos;s eigen performance-label (BEST/LOW) gecombineerd met de CTR t.o.v. de mediaan binnen het veldtype.
-            </p>
           </div>
         </div>
       )}
