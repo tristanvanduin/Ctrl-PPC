@@ -18,6 +18,7 @@ import { cpaPuntenMetSommen, cpaTrendFrom, cpaTrendVanForecast } from "@/lib/ana
 import { budgetCpaNaam, formatRoas, formatPercent } from "@/lib/forecast-format";
 import { Tabel, Kop, KolomKop, Body, Rij, NaamCel, GetalCel, AandeelCel, TotaalRij, TotaalCel } from "./data-table";
 import { Kerncijfer } from "@/components/ui/kerncijfer";
+import { Uitleg } from "@/components/ui/uitleg";
 import { metriekLabel } from "@/lib/util/tekst";
 import { useBlendedClientData } from "@/lib/use-blended-client-data";
 import { budgetAdvies, doelOordeel, gebruikteDoelReeks, jaardoelBereik, oordeelOverTekst, reeksVanDoel, scenarioVak, type DoelReeks, type DoelRichting } from "@/lib/doel/jaardoel";
@@ -851,10 +852,14 @@ function KpiCard({
       <div>
         <Kerncijfer label={label} waarde={realized === null ? "—" : fmtVal(realized)} />
       </div>
-      <div className="mt-2 h-2 bg-gray-100 rounded-full overflow-hidden">
-        <div className={`h-full rounded-full ${barColor} transition-all`} style={{ width: `${barPct}%` }} />
+      {/* Het leesvoorbehoud van de balk achter een i ernaast (besluit eigenaar, 7 december 2026);
+          het stond als eigen regel op elke doelkaart. `min-w-0 flex-1`: de balk krimpt, de i niet. */}
+      <div className="mt-2 flex items-center gap-1.5">
+        <div className="h-2 min-w-0 flex-1 bg-gray-100 rounded-full overflow-hidden">
+          <div className={`h-full rounded-full ${barColor} transition-all`} style={{ width: `${barPct}%` }} />
+        </div>
+        <Uitleg label={`Uitleg bij de voortgang van ${label}`}>Voortgang tot nu toe — nog niet tijd-gecorrigeerd.</Uitleg>
       </div>
-      <p className="text-micro text-muted-foreground/70 mt-1">Voortgang tot nu toe — nog niet tijd-gecorrigeerd</p>
       <div className="flex items-center justify-between mt-1">
         <span className="text-micro text-muted-foreground">Doel: <span data-cijfer="jaardoel" data-kpi={kpi} data-reeks={reeks}>{fmtVal(target)}</span></span>
         <span className={`text-micro font-semibold ${statusColor}`}>
@@ -1045,19 +1050,21 @@ export function DgmView({ clientId, kanalen = null, geoClone = null }: {
                   Health score: {health.grade === "?" ? `niet te bepalen (${health.assessedCount}/5 factoren beoordeeld)` : `${health.total}/100 (${health.grade})`}
                 </span>
               </div>
-              <p className={`text-title font-medium ${sc.text}`}>{traject.summary}</p>
+              <p className={`text-title font-medium ${sc.text}`}>
+                {traject.summary}
+                {/* Feedback: "omzet doel is 61% gehaald, tegelijk een donkerrode melding dat we 35%
+                    achterlopen -- hier moeten nuances komen." De twee cijfers zijn geen tegenspraak:
+                    de kaarten hieronder tonen de ruwe voortgang dit jaar (niet tijd-gecorrigeerd,
+                    logisch onder 100% zolang het jaar niet om is), deze regel toont de verwáchte
+                    afwijking op basis van de huidige trend. Die uitleg staat sinds 7 december 2026
+                    achter een i direct na de zin (besluit eigenaar). */}
+                <Uitleg label="Uitleg bij de verwachte afwijking" className="ml-1.5 align-middle">
+                  Verwachte afwijking op het jaardoel, op basis van de huidige trend — de kaarten
+                  hieronder tonen de ruwe voortgang tot nu toe (nog niet tijd-gecorrigeerd).
+                </Uitleg>
+              </p>
               <p className="text-xs text-muted-foreground mt-1">
                 Stand per {dateLabel()} · {traject.confidence}
-              </p>
-              {/* Feedback: "omzet doel is 61% gehaald, tegelijk een donkerrode melding dat we 35%
-                  achterlopen -- hier moeten nuances komen." De twee cijfers zijn geen tegenspraak:
-                  de kaarten hieronder tonen de ruwe voortgang dit jaar (niet tijd-gecorrigeerd,
-                  logisch onder 100% zolang het jaar niet om is), deze regel toont de verwáchte
-                  afwijking op basis van de huidige trend. Zonder dit label lezen ze als
-                  tegenstrijdig i.p.v. aanvullend. */}
-              <p className="text-micro text-muted-foreground mt-0.5">
-                Verwachte afwijking op het jaardoel, op basis van de huidige trend — de kaarten
-                hieronder tonen de ruwe voortgang tot nu toe (nog niet tijd-gecorrigeerd).
               </p>
               {/* Over welke kanalen dit oordeel gaat. Dit tabblad gaat naar de klant, en zei dat
                   nergens: de cijfers waren Google, het doel was voor het hele account. */}

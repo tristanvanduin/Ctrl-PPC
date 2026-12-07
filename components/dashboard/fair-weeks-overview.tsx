@@ -12,6 +12,7 @@ import { today } from "@/lib/reporting-date";
 import { PeriodPopover } from "@/components/ui/period-popover";
 import { Vensterlabel } from "@/components/ui/vensterlabel";
 import { Uitklap } from "@/components/ui/disclosure";
+import { Uitleg } from "@/components/ui/uitleg";
 import { WEEK_SOORT_LABEL, WEEK_SOORT_UITLEG, weekSoort } from "@/lib/overzicht/beursweek";
 
 const ALLE_METRICS: ForecastMetric[] = ["conversions", "revenue", "roas", "cpa"];
@@ -291,7 +292,17 @@ export function FairWeeksView({
         <div className="min-w-0">
           <h3 className="text-sm font-semibold text-brand-blue-ink uppercase tracking-wide flex flex-wrap items-center gap-2">
             <CalendarClock className="w-4 h-4" />
-            Weken tot {edition.eventName}
+            {/* De titel en de i in één span: in deze flex-kop met gap breekt de i zo nooit los van de
+                titel. De leesuitleg van de weekstrook en de ratio staat achter de i (besluit eigenaar,
+                7 december 2026); hij stond als regels onder de kop en onder de strook. */}
+            <span>
+              Weken tot {edition.eventName}
+              <Uitleg label={`Uitleg bij Weken tot ${edition.eventName}`} className="ml-1.5 align-middle">
+                Elke kolom is een week, aflopend naar de beursweek toe: W-8 is acht weken voor {edition.label}.
+                De oranje kolom is de beursweek zelf.
+                {heeftVerwachting && " De ratio geeft aan of je boven of onder verwachting zit."}
+              </Uitleg>
+            </span>
             {/* De weken rond de beurs, uit de maanden en de prognose van het lopende jaar: een
                 jaarblok op de beurs-as, los van de gekozen periode. */}
             <Vensterlabel soort="jaar" jaar={data.currentYear} toevoeging="weken rond de beurs" />
@@ -304,9 +315,7 @@ export function FairWeeksView({
                 : aftelling.fase === "aanloop"
                   ? <>Nog <strong className="text-brand-gray">{aftelling.weken} {aftelling.weken === 1 ? "week" : "weken"}</strong> tot {naam} ({edition.fairDate})</>
                   : <>{naam} ({edition.fairDate}) is geweest</>}
-            {heeftVerwachting
-              ? " · ratio geeft aan of je boven of onder verwachting zit"
-              : " · geen jaardoel ingesteld voor dit kanaal: gerealiseerd, en vooruit het huidige tempo"}
+            {!heeftVerwachting && " · geen jaardoel ingesteld voor dit kanaal: gerealiseerd, en vooruit het huidige tempo"}
           </p>
         </div>
         <div className="flex gap-1 bg-gray-100 rounded-lg p-0.5 shrink-0">
@@ -441,10 +450,6 @@ export function FairWeeksView({
               );
             })}
           </div>
-          <p className="text-micro text-muted-foreground mt-2">
-            Elke kolom is een week, aflopend naar de beursweek toe: W-8 is acht weken voor {edition.label}.
-            De oranje kolom is de beursweek zelf.
-          </p>
         </div>
       </div>
       );

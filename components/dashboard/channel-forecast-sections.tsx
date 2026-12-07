@@ -21,21 +21,21 @@ export function ChannelForecastSections({ clientId, channel }: { clientId: strin
         eerste
         icoon={<TrendingUp className="w-4.5 h-4.5 text-brand-blue-ink" />}
         titel="Waar dit tempo op uitkomt"
-        bijschrift="Lopende en volgende maand op run-rate — nog geen jaarprognose, daarvoor ontbreekt de meerjarige historie"
+        uitleg="Lopende en volgende maand op run-rate — nog geen jaarprognose, daarvoor ontbreekt de meerjarige historie"
       >
         <ChannelForecast clientId={clientId} channel={channel} metGrafiek={false} />
       </Sectie>
       <Sectie
         icoon={<Target className="w-4.5 h-4.5 text-brand-blue-ink" />}
         titel="Wat een budgetwijziging zou doen"
-        bijschrift="Doorrekening van een hoger of lager mediabudget op dezelfde CPA"
+        uitleg="Doorrekening van een hoger of lager mediabudget op dezelfde CPA"
       >
         <ChannelBudgetScenario clientId={clientId} channel={channel} />
       </Sectie>
       <Sectie
         icoon={<TrendingUp className="w-4.5 h-4.5 text-brand-blue-ink" />}
         titel="Volle maanden"
-        bijschrift="Spend en resultaat per maand, run-rate-basis"
+        uitleg="Spend en resultaat per maand, run-rate-basis"
       >
         <ChannelMonthlyTrend clientId={clientId} channel={channel} />
       </Sectie>

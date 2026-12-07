@@ -105,7 +105,7 @@ export function KanaalOverzichtNieuw({ clientId, kanaal, geoClone, edition, kop,
         eerste={!geoClone && !waarschuwing && !geo}
         icoon={<Target className="w-4.5 h-4.5 text-brand-blue-ink" />}
         titel="Gezondheid en pacing"
-        bijschrift="Elk blok zegt in zijn kop welk venster het gebruikt: het kalenderjaar, de lopende maand of een eigen venster."
+        uitleg="Elk blok zegt in zijn kop welk venster het gebruikt: het kalenderjaar, de lopende maand of een eigen venster."
       >
         {/* `items-start`: de twee kaarten rekken elkaar niet op. Pas naast elkaar vanaf 1800 px,
             dezelfde grens als de vertrouwde weergave: daaronder staat Account Health gestapeld en is
@@ -121,7 +121,7 @@ export function KanaalOverzichtNieuw({ clientId, kanaal, geoClone, edition, kop,
             <Deelkop
               icoon={<CalendarClock className="w-4 h-4 text-brand-blue-ink" />}
               titel="Prestaties richting de beurs"
-              bijschrift={`Per week: hoeveel weken zijn we van ${edition.eventName} en lopen we op schema?`}
+              uitleg={`Per week: hoeveel weken zijn we van ${edition.eventName} en lopen we op schema?`}
             />
             <ChannelFairWeeks edition={edition} compact />
           </>
@@ -139,7 +139,7 @@ export function KanaalOverzichtNieuw({ clientId, kanaal, geoClone, edition, kop,
           <Sectie
             icoon={<PieChart className="w-4.5 h-4.5 text-brand-blue-ink" />}
             titel="Verdeling"
-            bijschrift={verdelingBijschrift}
+            uitleg={verdelingBijschrift}
           >
             {verdeling}
           </Sectie>
@@ -149,13 +149,13 @@ export function KanaalOverzichtNieuw({ clientId, kanaal, geoClone, edition, kop,
       <Sectie
         icoon={<LayoutGrid className="w-4.5 h-4.5 text-brand-blue-ink" />}
         titel="Detail op aanvraag"
-        bijschrift="De cijfers achter de grafiek en de tegels bovenaan. Dicht tot je erom vraagt; de pagina onthoudt wat je open liet."
+        uitleg="De cijfers achter de grafiek en de tegels bovenaan. Dicht tot je erom vraagt; de pagina onthoudt wat je open liet."
       >
         <CollapsiblePanel
           id="kanaal-nieuw-maandverloop"
           compact
           title="Maandverloop als eigen grafiek"
-          subtitle="dezelfde maanden als de grafiek bovenaan"
+          uitleg="Dezelfde maanden als de grafiek bovenaan."
           icon={<TrendingUp className="w-4 h-4 text-brand-blue-ink" aria-hidden />}
           meta={<Vensterlabel soort="periode" />}
           defaultOpen={false}
@@ -166,7 +166,7 @@ export function KanaalOverzichtNieuw({ clientId, kanaal, geoClone, edition, kop,
           id="kanaal-nieuw-maandprestaties"
           compact
           title="Maandprestaties"
-          subtitle="kerncijfers over 28 dagen, en de maanden van de gekozen periode als tabel"
+          uitleg="Kerncijfers over 28 dagen, en de maanden van de gekozen periode als tabel."
           icon={<Calendar className="w-4 h-4 text-brand-blue-ink" aria-hidden />}
           // Twee vensters in één blok: de kerncijfers hebben een eigen venster, de maandtabel
           // volgt de periode (een beurs: zes maanden). Het label noemt het venster van de cijfers
@@ -200,7 +200,7 @@ export function KanaalOverzichtNieuw({ clientId, kanaal, geoClone, edition, kop,
             id="kanaal-nieuw-over"
             compact
             title="Over dit tabblad"
-            subtitle="de koppeling, wat dit kanaal levert en waar de analyses staan"
+            uitleg="De koppeling, wat dit kanaal levert en waar de analyses staan."
             icon={<Info className="w-4 h-4 text-brand-blue-ink" aria-hidden />}
             // De koppelstatus blijft dicht zichtbaar (de `meta` van het paneel): "Gekoppeld" of
             // "Status onbekend" hoort niet achter een klik, ook als er geen benoemd probleem is.

@@ -286,12 +286,11 @@ console.log("Pacing samengevat: de ringen open, het tempo erachter, rood open");
   // Schakelaar uit: zonder de prop dezelfde uitvoer, en geen enkel uitklapdeel.
   check("schakelaar uit: zonder de prop dezelfde uitvoer, zonder uitklapdeel, de grote ringcijfers", pm(data) === pm(data, false) && !/data-uitklap/.test(pm(data)) && /text-figure/.test(pm(data)));
   check("schakelaar uit: tempo en ringen in één raster, zoals altijd", /grid flex-1 grid-cols-2 items-stretch gap-4 @6xl:grid-cols-3/.test(pm(data)));
-  // De seizoensduiding verschijnt alleen bij een afwijking, en staat dan OPEN, vóór de knop.
-  for (const h of [opSchema, achter]) {
-    if (/data-pacing-duiding/.test(h)) check("de seizoensduiding staat open, vóór de knop", h.indexOf("data-pacing-duiding") < h.indexOf('aria-controls="uitklap-pacing-google-tempo"'));
-  }
+  // De seizoensduiding staat sinds 7 december 2026 achter een i bij "Volgens prognose" (besluit
+  // eigenaar: alle informatieteksten achter een i), niet meer als losse alinea onder de rij.
   const bron = readFileSync(join(__dirname, "..", "components", "dashboard", "pacing-monitor.tsx"), "utf8");
-  check("de duiding staat in de bron buiten het uitklapdeel", /\{duiding && <div data-pacing-duiding>\{duiding\}<\/div>\}\s*<div className="-mx-5 -mb-5 mt-4">/.test(bron));
+  check("de duiding loopt via Uitleg, met het merkteken erom", /<span data-pacing-duiding[^>]*>\s*<Uitleg[^>]*>\{convSeizoen\}<\/Uitleg>/.test(bron));
+  check("geen losse duidingsalinea meer", !/<p[^>]*>\s*\{convSeizoen\}\s*<\/p>/.test(bron));
 }
 
 // ── Pacing (kanaal): ChannelPacing ──────────────────────────────────────────────────────────────
@@ -310,8 +309,11 @@ console.log("Pacing per kanaal samengevat");
   const voor = tekst(html.slice(0, html.indexOf('aria-controls="uitklap-pacing-kanaal-tempo"')));
   check("de ringen met hun oordeel en hun percentage staan open", /In de pas|Loopt (voor|achter)/.test(voor) && /\d+%/.test(voor), voor.slice(0, 300));
   check("het tempo staat dicht achter aria-expanded=false, met een label", deel !== null && !deel.open && deel.verborgen && /tempo per dag/.test(deel.knop) && /eindstand van de maand/.test(deel.knop), JSON.stringify(deel?.knop));
-  check("en staat in de pagina: de eindstand en de voetregel 'Rechte lijn'", !!deel?.inhoud && /eind van de maand/.test(deel.inhoud) && /Rechte lijn/.test(deel.inhoud));
-  check("schakelaar uit: zonder de prop dezelfde uitvoer, zonder uitklapdeel, met de voetregel open", cp() === cp(false) && !/data-uitklap/.test(cp()) && /Rechte lijn/.test(cp()));
+  // De voetregel 'Rechte lijn' staat sinds 7 december 2026 achter een i bij "Op dit tempo" (besluit
+  // eigenaar); in de pagina staat dan de knop, de tekst pas bij hover, focus of tik.
+  const iEindstand = /aria-label="Uitleg bij de eindstand op dit tempo"/;
+  check("en staat in de pagina: de eindstand met de i voor 'Rechte lijn'", !!deel?.inhoud && /eind van de maand/.test(deel.inhoud) && iEindstand.test(deel.inhoud) && !/Rechte lijn/.test(deel.inhoud));
+  check("schakelaar uit: zonder de prop dezelfde uitvoer, zonder uitklapdeel, met de i bij de eindstand", cp() === cp(false) && !/data-uitklap/.test(cp()) && iEindstand.test(cp()));
 }
 
 // ── Na de klik ──────────────────────────────────────────────────────────────────────────────────
