@@ -74,14 +74,28 @@ export function parseKanaalGeheim(raw: string | null): KanaalGeheim {
   return { ...leeg, refreshToken: tekst };
 }
 
+/**
+ * Een KAPOTTE bureaukoppeling: 'verlopen' (het token werkt niet meer) of 'fout' (een herkoppeling
+ * die mislukte). Dezelfde regel als credentialsVoorBureau voor Google (R14, kettingtest): zo'n
+ * bureau valt NIET terug op het omgevingstoken. Het bureau brengt zijn eigen app en token mee; via
+ * de sleutels van het platform praten is erger dan een mislukte call, en met de terugval verdween
+ * de melding "opnieuw koppelen" na één nacht (R18). Alleen een bureau zonder rij, of met een
+ * bewust ingetrokken koppeling, valt nog terug (O8).
+ */
+export function isKapotteKoppeling(status: string | null | undefined): boolean {
+  return status === "verlopen" || status === "fout";
+}
+
+/** "kapot": de rij staat op verlopen/fout; de aanroeper geeft dan null, zonder terugval. */
 async function geheimVoorKlant(
   supabase: SupabaseClient,
   clientId: string,
   provider: Provider
-): Promise<{ geheim: KanaalGeheim; agencyId: string } | null> {
+): Promise<{ geheim: KanaalGeheim; agencyId: string } | "kapot" | null> {
   const agencyId = (await klantVanId(supabase, clientId))?.agencyId ?? null;
   if (!agencyId) return null;
   const koppeling = await leesKoppeling(supabase, agencyId, provider);
+  if (koppeling && isKapotteKoppeling(koppeling.status)) return "kapot";
   if (!koppeling || koppeling.status !== "actief" || !koppeling.heeftToken) return null;
   const raw = await leesRefreshToken(supabase, agencyId, provider);
   if (!raw) return null;
@@ -107,7 +121,9 @@ export async function metaCredentialsVoorKlant(
   supabase: SupabaseClient,
   clientId: string
 ): Promise<MetaSyncCredentials | null> {
-  const uitKluis = await geheimVoorKlant(supabase, clientId, "meta");
+  const kluis = await geheimVoorKlant(supabase, clientId, "meta");
+  if (kluis === "kapot") return null;
+  const uitKluis = kluis;
   const envAppId = process.env.META_ADS_APP_ID ?? "";
   const envAppSecret = process.env.META_ADS_APP_SECRET ?? "";
 
@@ -139,7 +155,9 @@ export async function linkedinCredentialsVoorKlant(
   supabase: SupabaseClient,
   clientId: string
 ): Promise<LinkedInSyncCredentials | null> {
-  const uitKluis = await geheimVoorKlant(supabase, clientId, "linkedin");
+  const kluis = await geheimVoorKlant(supabase, clientId, "linkedin");
+  if (kluis === "kapot") return null;
+  const uitKluis = kluis;
   const envId = process.env.LINKEDIN_CLIENT_ID ?? "";
   const envSecret = process.env.LINKEDIN_CLIENT_SECRET ?? "";
 
@@ -215,7 +233,9 @@ export async function microsoftCredentialsVoorKlant(
   supabase: SupabaseClient,
   clientId: string
 ): Promise<MicrosoftSyncCredentials | null> {
-  const uitKluis = await geheimVoorKlant(supabase, clientId, "microsoft_ads");
+  const kluis = await geheimVoorKlant(supabase, clientId, "microsoft_ads");
+  if (kluis === "kapot") return null;
+  const uitKluis = kluis;
   const envId = process.env.MICROSOFT_ADS_CLIENT_ID ?? "";
   const envSecret = process.env.MICROSOFT_ADS_CLIENT_SECRET ?? "";
   const envDev = process.env.MICROSOFT_ADS_DEVELOPER_TOKEN ?? "";

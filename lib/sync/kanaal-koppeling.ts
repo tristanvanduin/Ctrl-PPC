@@ -18,6 +18,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { eis, DataLaagFout } from "@/lib/analysis/db-veilig";
 import { klantVanId } from "@/lib/tenancy/klanten";
+import { isKapotteKoppeling } from "@/lib/tenancy/kanaal-credentials";
 import { leesKoppelingen, type Provider, type KoppelingStatus } from "@/lib/tenancy/koppelingen";
 import { dagstandVoorKlant, DAGKANAAL_LABEL, type Dagstand } from "./datastand";
 import { KANAAL_TABELLEN, type SyncKanaal } from "./kanaal-runs";
@@ -210,7 +211,9 @@ export async function bureauKoppelingStand(
   for (const kanaal of KOPPEL_KANALEN) {
     const k = koppelingen.find((x) => x.provider === KANAAL_PROVIDER[kanaal]) ?? null;
     const bureauOk = !!k && k.status === "actief" && k.heeftToken;
-    const omgevingOk = omgevingHeeftCredentials(kanaal);
+    // Spiegel van kanaal-credentials.ts (R18): een kapotte bureaukoppeling valt niet terug op de
+    // omgeving, dus is het kanaal dan niet bruikbaar en vraagt het scherm "opnieuw koppelen".
+    const omgevingOk = !isKapotteKoppeling(k?.status) && omgevingHeeftCredentials(kanaal);
     perKanaal[kanaal] = {
       status: k?.status ?? null,
       heeftToken: k?.heeftToken ?? false,

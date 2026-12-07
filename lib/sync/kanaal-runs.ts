@@ -186,7 +186,7 @@ export async function draaiMetaSync(supabase: SupabaseClient, clientId: string, 
 
   const creds = await metaCredentialsVoorKlant(supabase, clientId);
   if (!creds) {
-    const melding = "Meta-credentials niet geconfigureerd: het bureau heeft geen actieve Meta-koppeling (agency_connections) en de omgeving heeft geen META_ADS_ACCESS_TOKEN";
+    const melding = "Meta-credentials niet geconfigureerd: het bureau heeft geen actieve Meta-koppeling (agency_connections) en de omgeving heeft geen META_ADS_ACCESS_TOKEN, of de bureaukoppeling staat op 'verlopen' of 'fout' (geen terugval op de omgeving): opnieuw koppelen";
     await noteerKanaalRunMislukt(supabase, "meta_sync_runs", clientId, scope, melding);
     return { soort: "geen_credentials", melding };
   }
@@ -302,7 +302,7 @@ export async function draaiLinkedinSync(supabase: SupabaseClient, clientId: stri
 
   const creds = await linkedinCredentialsVoorKlant(supabase, clientId);
   if (!creds) {
-    const melding = "LinkedIn-credentials niet geconfigureerd: het bureau heeft geen actieve LinkedIn-koppeling (agency_connections) en de omgeving heeft geen LINKEDIN_REFRESH_TOKEN";
+    const melding = "LinkedIn-credentials niet geconfigureerd: het bureau heeft geen actieve LinkedIn-koppeling (agency_connections) en de omgeving heeft geen LINKEDIN_REFRESH_TOKEN, of de bureaukoppeling staat op 'verlopen' of 'fout' (geen terugval op de omgeving): opnieuw koppelen";
     await noteerKanaalRunMislukt(supabase, "linkedin_sync_runs", clientId, scope, melding);
     return { soort: "geen_credentials", melding };
   }
@@ -432,7 +432,7 @@ export async function draaiMicrosoftSync(supabase: SupabaseClient, clientId: str
 
   const creds = await microsoftCredentialsVoorKlant(supabase, clientId);
   if (!creds) {
-    const melding = "Microsoft-credentials niet geconfigureerd: het bureau heeft geen actieve Microsoft Advertising-koppeling (agency_connections) en de omgeving heeft geen MICROSOFT_ADS_*-terugval";
+    const melding = "Microsoft-credentials niet geconfigureerd: het bureau heeft geen actieve Microsoft Advertising-koppeling (agency_connections) en de omgeving heeft geen MICROSOFT_ADS_*-terugval, of de bureaukoppeling staat op 'verlopen' of 'fout' (geen terugval op de omgeving): opnieuw koppelen";
     await noteerKanaalRunMislukt(supabase, "microsoft_sync_runs", clientId, scope, melding);
     return { soort: "geen_credentials", melding };
   }
