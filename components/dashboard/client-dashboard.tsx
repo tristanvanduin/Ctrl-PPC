@@ -123,7 +123,7 @@ import { SectieKopBijeen } from "@/components/ui/sectie";
 import { ClientReporting } from "./client-reporting";
 import { BrandThemeProvider } from "../branding/brand-theme-provider";
 import { BrandHeaderBar } from "../branding/brand-header-bar";
-import { useClientData, zaaiClientData, type GoogleAntwoord } from "@/lib/use-client-data";
+import { useClientData, zaaiClientData, zaadVervallen, type GoogleAntwoord } from "@/lib/use-client-data";
 import { BandUitZaad, type BandZaad } from "./band-uit-zaad";
 import { useChannelPeriodData } from "@/lib/use-channel-period-data";
 import { useBlendedClientData, vergeetBlendedClientData, zaaiBlendedClientData, type BlendedAntwoord } from "@/lib/use-blended-client-data";
@@ -689,9 +689,14 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
   // antwoordde en ze versprongen (1.534 naar 7.534 in de toets). Nu het laadvlak, zoals vóór het zaad.
   // In een effect, dus pas na het hydrateren: de eerste render is op server en browser gelijk. Per
   // klant: met een andere klant in hetzelfde dashboard telt "was klaar" van de vorige niet.
+  // En ook als de band nog NIET klaar was: een verversing die eerder komt (opgeslagen terwijl een
+  // route of client_settings nog laadt) maakt het zaad net zo goed oud. invalidateClientCache merkt
+  // de belofte dan als vervallen (zaadVervallen, use-client-data.ts); de verversing zelf laat deze
+  // component opnieuw renderen, want useClientData hierboven zet zijn staat op laden. Zonder dit
+  // stonden in dat gat de cijfers van de paginalaad er weer (lib/__zaad_verversen_test.ts, geval 3).
   const [klaarVoorKlant, setKlaarVoorKlant] = useState<string | null>(null);
   useEffect(() => { if (bandKlaar) setKlaarVoorKlant(client.id); }, [bandKlaar, client.id]);
-  const bandZaad = klaarVoorKlant === client.id ? null : zaadAanbod;
+  const bandZaad = klaarVoorKlant === client.id || zaadVervallen(googleVanServer) ? null : zaadAanbod;
 
   // De datastand in woorden, voor de bronrij van de nieuwe weergave (bouwplan fase 4): tot welke
   // dag de cijfers op dit scherm lopen, voor het gekozen kanaal of voor alle kanalen samen. Dezelfde

@@ -21,6 +21,12 @@
 // "client-data-refresh" daar nooit draaide. Hier zijn de gebeurtenissen echt: een luisteraarlijst per
 // type, zoals in een browser. Het echte paneel in de echte provider op een nep-DOM; fetch is nep, en
 // het opslaan schrijft naar een lijst in deze test.
+//
+// Wachten gebeurt op de toestand zelf, met een bovengrens (tot, hieronder). Hier stonden vaste pauzes
+// voor `laatLos`: die beantwoordt alleen lezingen die al gevraagd zijn. Onder load (de suite op vier
+// processen, load 20 tot 40) was het paneel na 200 ms soms nog niet zover, ging het loslaten in het
+// niets en bleef de EERSTE lezing van client_settings openstaan. Die las de check "geen tweede
+// lezing" dan als een tweede, en het paneel toonde alleen wat er in localStorage stond.
 
 export {};
 
@@ -131,6 +137,24 @@ globalThis.fetch = (async (url: string, init?: { method?: string; body?: string 
 const laatLos = (id: string, ok = true) => { const l = wachtend.get(id) ?? []; wachtend.delete(id); for (const f of l) f(ok); return l.length; };
 const leesLoopt = (id: string) => (wachtend.get(id) ?? []).length;
 const rust = (ms = 60) => new Promise((r) => echteTimeout(r, ms));
+/**
+ * Wacht tot `waar()` geldt, hooguit `grensMs` (zoals tot() in lib/api/__blended_client_data_hook_test.ts).
+ * Bij de grens een regel die zegt waarop gewacht werd; de check erna faalt dan op zijn eigen voorwaarde.
+ */
+async function tot(waar: () => boolean, wat: string, grensMs = 15_000): Promise<boolean> {
+  const eind = Date.now() + grensMs;
+  while (!waar()) {
+    if (Date.now() > eind) { console.error(`  GRENS na ${grensMs} ms nog niet: ${wat}`); return false; }
+    await rust(5);
+  }
+  return true;
+}
+/** Wacht tot er voor deze klant een lezing van client_settings openstaat, en laat hem dan los. */
+async function laatLosZodraGevraagd(id: string, ok = true): Promise<number> {
+  await tot(() => leesLoopt(id) > 0, `een lezing van client_settings voor ${id}`);
+  return laatLos(id, ok);
+}
+const isInvoer = (h: Knoop, verwacht: string) => JSON.stringify(invoerWaarden(h)) === verwacht;
 const tekstVan = (n: Knoop): string => (n._t || n._nv || "") + n.childNodes.map(tekstVan).join("");
 const inBoom = (n: Knoop): Knoop[] => [n, ...n.childNodes.flatMap(inBoom)];
 const props = (n: Knoop) => Object.entries(n).find(([k]) => k.startsWith("__reactProps$"))?.[1] as Record<string, unknown> | undefined;
@@ -183,14 +207,26 @@ async function main() {
     const ID = "gads-mislukt";
     terugkerend(ID);
     const { h, root } = monteer(ID);
-    await rust(200); laatLos(ID); await rust(200);
+    await laatLosZodraGevraagd(ID);
+    await tot(() => isInvoer(h, '["2600","45"]'), "het paneel met het opgeslagen doel");
     check("voorwaarde: het paneel toont het opgeslagen doel", JSON.stringify(invoerWaarden(h)) === '["2600","45"]', JSON.stringify(invoerWaarden(h)));
-    typ(vindInvoer(h, "2600"), "2500"); await rust(100);
+    typ(vindInvoer(h, "2600"), "2500");
+    await tot(() => isInvoer(h, '["2500","45"]'), "de getypte 2.500 in het paneel");
     check("voorwaarde: de gebruiker typte 2.500", JSON.stringify(invoerWaarden(h)) === '["2500","45"]', JSON.stringify(invoerWaarden(h)));
     schrijfFaalt = true;
     const verversingenVoor = gestuurd.filter((t) => t === "client-data-refresh").length;
     check("voorwaarde: de opslaanknop is er", klikOpslaan(h));
-    // Op elk meetmoment: de melding staat er, het paneel is niet weg, de invoer staat er nog.
+    // Eerst tot de melding er staat: het opslaan is een verzoek, en hoe snel React daarna rendert
+    // hangt onder load af van de planning (de blik op +0 ms zag dan het paneel nog vóór de uitkomst).
+    // Elke blik onderweg telt mee: verdwijnt het paneel of springt de invoer terug, dan is dat rood.
+    let onderwegWeg = false;
+    const melding = await tot(() => {
+      if (!paneelStaat(h) || !isInvoer(h, '["2500","45"]')) onderwegWeg = true;
+      return foutZichtbaar(h);
+    }, 'de melding "Niet opgeslagen"');
+    check("de melding verschijnt", melding, tekstVan(h).slice(0, 40));
+    check("en tot dan verdween het paneel niet en bleef de invoer staan", !onderwegWeg);
+    // Op elk meetmoment daarna: de melding staat er nog, het paneel is niet weg, de invoer staat er nog.
     for (const ms of [0, 10, 50, 200, 500]) {
       await rust(ms);
       check(`+${ms} ms: de melding "Niet opgeslagen" is zichtbaar`, foutZichtbaar(h), tekstVan(h).slice(0, 40));
@@ -210,17 +246,18 @@ async function main() {
     schrijfFaalt = false;
     rijen.set(ID, { kpi_targets: { ...KPI_2600, conversionsAbsolute: 2500 } });
     klikOpslaan(h);
-    await rust(50);
+    await tot(() => gestuurd.filter((t) => t === "client-data-refresh").length > verversingenVoor, "de verversing na het geslaagde opslaan");
     check("de melding is weg", !foutZichtbaar(h), tekstVan(h).slice(0, 40));
     check("client-data-refresh is gestuurd", gestuurd.filter((t) => t === "client-data-refresh").length === verversingenVoor + 1, String(gestuurd.length));
     const na = cs.getClientSettings(ID);
     check("de cache heeft 2.500, opgeslagen", na.kpiTargets.conversionsAbsolute === 2500 && na.kpiDoelenOpgeslagen === true, JSON.stringify(na.kpiTargets));
     check("localStorage ook", JSON.parse(opslag.get(SLEUTEL + ID) ?? "{}").kpiTargets?.conversionsAbsolute === 2500);
-    await rust(100);
+    await tot(() => geschreven.some((g) => g.url.includes("client_targets") && JSON.stringify(g.body).includes('"cpa"')), "de CPA naar client_targets");
     const targets = geschreven.filter((g) => g.url.includes("client_targets"));
     check("de CPA gaat naar client_targets", targets.some((g) => JSON.stringify(g.body).includes('"cpa"')), JSON.stringify(targets).slice(0, 200));
     // De verversing laat het paneel opnieuw mounten en opnieuw lezen; na die lezing staat het nieuwe doel er.
-    await rust(200); laatLos(ID); await rust(200);
+    await laatLosZodraGevraagd(ID);
+    await tot(() => isInvoer(h, '["2500","45"]') && !foutZichtbaar(h) && doel?.conversions === 2500, "het paneel en het dashboard na de verversing");
     check("na de verversing toont het paneel 2.500 zonder melding", JSON.stringify(invoerWaarden(h)) === '["2500","45"]' && !foutZichtbaar(h), JSON.stringify(invoerWaarden(h)));
     check("en het dashboard rekent met 2.500", doel?.conversions === 2500, JSON.stringify(doel));
     root.unmount(); await rust(50);
@@ -231,9 +268,10 @@ async function main() {
     const ID = ok ? "gads-typt-ok" : "gads-typt-fout";
     terugkerend(ID);
     const { h, root } = monteer(ID);
-    await rust(200);
+    await tot(() => leesLoopt(ID) === 1 && paneelStaat(h), "het paneel uit de cache, met de lezing nog open");
     check(`${label}: voorwaarde: het lezen loopt nog en het paneel staat er (cache)`, leesLoopt(ID) === 1 && paneelStaat(h), `${leesLoopt(ID)} / ${tekstVan(h).slice(0, 30)}`);
-    typ(vindInvoer(h, "2600"), "2500"); await rust(100);
+    typ(vindInvoer(h, "2600"), "2500");
+    await tot(() => isInvoer(h, '["2500","45"]'), "de getypte 2.500 in het paneel");
     check(`${label}: voorwaarde: 2.500 getypt`, JSON.stringify(invoerWaarden(h)) === '["2500","45"]', JSON.stringify(invoerWaarden(h)));
     laatLos(ID, ok); await rust(250);
     check(`${label}: de invoer staat er nog (2.500, 45)`, JSON.stringify(invoerWaarden(h)) === '["2500","45"]', JSON.stringify(invoerWaarden(h)));
@@ -248,9 +286,10 @@ async function main() {
     const ID = "gads-laat";
     rijen.set(ID, { kpi_targets: KPI_2600 });
     const { h, root } = monteer(ID);
-    await rust(600);
+    await tot(() => /ten opzichte van vorig jaar/.test(tekstVan(h)), "het paneel met de standaard na de wachttijd van de provider");
     check("voorwaarde: na de wachttijd toont het paneel de standaard (+10%)", /ten opzichte van vorig jaar/.test(tekstVan(h)), tekstVan(h).slice(0, 40));
-    laatLos(ID); await rust(250);
+    laatLos(ID);
+    await tot(() => isInvoer(h, '["2600","45"]'), "het opgeslagen doel na het late antwoord");
     check("na het late antwoord toont het paneel 2.600 en 45", JSON.stringify(invoerWaarden(h)) === '["2600","45"]', JSON.stringify(invoerWaarden(h)));
     root.unmount(); await rust(50);
   }
@@ -260,17 +299,29 @@ async function main() {
     const A = "gads-zonder-rij", B = "gads-met-rij";
     rijen.set(A, null); rijen.set(B, { kpi_targets: KPI_2600 });
     const { h, root } = monteer(A);
-    await rust(200);
+    await tot(() => leesLoopt(A) === 1 && /cijfers worden geladen/.test(tekstVan(h)), "het laadvlak van de provider, met de lezing van A open");
     // De poort rendert het laadvlak van de pagina (components/ui/laadvlak.tsx); zijn schermlezertekst
     // is wat ervan in de tekst overblijft.
     check("eerste bezoek aan A: de provider wacht op het lezen", /cijfers worden geladen/.test(tekstVan(h)), tekstVan(h).slice(0, 30));
-    laatLos(A); await rust(150);
+    laatLos(A);
+    await tot(() => cs.heeftGecachteInstellingen(A), "de terugval van A in de cache");
     check("na het lezen (geen rij): de terugval staat in de cache", cs.heeftGecachteInstellingen(A));
     check("en geldt niet als ingevoerd doel", cs.kpiDoelenIngevoerd(cs.getClientSettings(A)) === false);
     check("niet in localStorage: daar hoort wat echt gelezen of opgeslagen is", opslag.get(SLEUTEL + A) === undefined);
-    zetKlant(B); await rust(200); laatLos(B); await rust(150);
-    zetKlant(A); await rust(200);
-    check("terug naar A: het dashboard staat er meteen, geen laadvlak", !/cijfers worden geladen/.test(tekstVan(h)) && paneelStaat(h), tekstVan(h).slice(0, 30));
+    zetKlant(B);
+    await laatLosZodraGevraagd(B);
+    await tot(() => cs.heeftGecachteInstellingen(B) && isInvoer(h, '["2600","45"]'), "het paneel van B met zijn opgeslagen doel");
+    zetKlant(A);
+    // Terug naar A, tot het dashboard van A er staat (het routedoel 1.938; B rekent met 2.600). Elke
+    // blik onderweg telt: een laadvlak verdwijnt hier vanzelf na de wachttijd van de provider (400 ms
+    // in deze test), dus alleen de eindtoestand bekijken zou het missen. Eerst stond hier één blik na
+    // 200 ms, die onder load ook nog de boom van B kon zien.
+    let laadvlakGezien = false;
+    await tot(() => {
+      if (/cijfers worden geladen/.test(tekstVan(h))) laadvlakGezien = true;
+      return paneelStaat(h) && doel?.conversions === 1938;
+    }, "het dashboard van A");
+    check("terug naar A: het dashboard staat er meteen, geen laadvlak", !laadvlakGezien && !/cijfers worden geladen/.test(tekstVan(h)) && paneelStaat(h), `${laadvlakGezien} / ${tekstVan(h).slice(0, 30)}`);
     check("terug naar A: het routedoel (1.938), niet dat van B", doel?.conversions === 1938, JSON.stringify(doel));
     laatLos(A); await rust(100);
     root.unmount(); await rust(50);
@@ -280,8 +331,7 @@ async function main() {
   {
     const F = "gads-lezen-faalt";
     const lezing = cs.loadClientSettings(F);
-    await rust(20);
-    laatLos(F, false);
+    await laatLosZodraGevraagd(F, false);
     const uit = await lezing;
     check("de terugval komt terug", uit.kpiDoelenOpgeslagen === false);
     check("maar staat niet in de cache: na een fout is er niets bekend", !cs.heeftGecachteInstellingen(F));

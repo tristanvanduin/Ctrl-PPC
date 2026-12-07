@@ -95,6 +95,19 @@ globalThis.fetch = (async (url: string, init?: { method?: string; body?: string 
 }) as typeof fetch;
 
 const rust = (ms = 40) => new Promise((r) => echteTimeout(r, ms));
+/**
+ * Wacht tot `waar()` geldt, hooguit `grensMs`. Hier stonden vaste pauzes van 200 ms; onder load (de
+ * suite op vier processen, load 20 tot 40 en meer) was het verzoek om de instellingen dan soms nog niet
+ * eens vertrokken ("loopt nog 0"). Bij de grens een regel die zegt waarop gewacht werd.
+ */
+async function tot(waar: () => boolean, wat: string, grensMs = 15_000): Promise<boolean> {
+  const eind = Date.now() + grensMs;
+  while (!waar()) {
+    if (Date.now() > eind) { console.error(`  GRENS na ${grensMs} ms nog niet: ${wat}`); return false; }
+    await rust(5);
+  }
+  return true;
+}
 const tekstVan = (n: Knoop): string => (n._t || n._nv || "") + n.childNodes.map(tekstVan).join("");
 
 async function main() {
@@ -123,25 +136,26 @@ async function main() {
   const houder = (doc.createElement as (t: string) => Knoop)("div");
   const root = createRoot(houder as unknown as Element);
   root.render(createElement(Dashboard));
-  await rust(200);
+  // Tot het verzoek loopt en de provider na zijn wachttijd met de standaard rendert (Doel leest dan).
+  await tot(() => instellingenLos.length > 0 && doel !== undefined, "het verzoek om de instellingen en het dashboard met de standaard");
 
   // De wachttijd is om, de instellingen zijn er nog niet: het dashboard rendert met de standaard, en
   // de gebruiker opent Instellingen.
   check("voorwaarde: het verzoek om de instellingen loopt nog", instellingenLos.length > 0, String(instellingenLos.length));
   zetTab("settings");
-  await rust(200);
   // Alleen wat nu in de boom hangt: vervangen knopen blijven in `alle` staan.
   const inBoom = (n: Knoop): Knoop[] => [n, ...n.childNodes.flatMap(inBoom)];
   const paneel = () => {
     const invoer = inBoom(houder).filter((n) => n.tagName === "INPUT").map((n) => (n as unknown as { value?: unknown }).value ?? n.attrs.value).filter((v) => v !== undefined && v !== "");
     return { groei: /ten opzichte van vorig jaar/.test(tekstVan(houder)), invoer: invoer.map(String) };
   };
+  await tot(() => paneel().groei, "het paneel met de standaard");
   check("voorwaarde: vóór het antwoord toont het paneel de standaard (+10%)", paneel().groei, JSON.stringify(paneel()));
 
   // Het antwoord komt alsnog.
   for (const los of instellingenLos) los();
   instellingenLos = [];
-  await rust(200);
+  await tot(() => doel?.conversions === 2600 && paneel().invoer.includes("2600"), "het dashboard en het paneel na het antwoord");
   check("na het antwoord: het dashboard rekent met 2.600 en € 117.000", doel?.conversions === 2600 && doel?.adSpend === 117000, JSON.stringify(doel));
   const na = paneel();
   check("na het antwoord: het paneel toont het opgeslagen doel (2.600, CPA 45), niet +10%", !na.groei && na.invoer.includes("2600") && na.invoer.includes("45"), JSON.stringify(na));
@@ -151,7 +165,7 @@ async function main() {
   const props = knop && (Object.entries(knop).find(([k]) => k.startsWith("__reactProps$"))?.[1] as { onClick?: (e: unknown) => void } | undefined);
   check("voorwaarde: de opslaanknop is er", typeof props?.onClick === "function");
   props?.onClick?.({ preventDefault: noop, stopPropagation: noop, isPropagationStopped: () => false, isDefaultPrevented: () => false, currentTarget: knop, target: knop, nativeEvent: {}, button: 0, detail: 1 });
-  await rust(200);
+  await tot(() => geschreven.some((g) => g.url.includes("/api/data/client_settings")), "het opslaan van client_settings");
   const rij = geschreven.find((g) => g.url.includes("/api/data/client_settings"))?.body as { op?: string; rows?: { kpi_targets?: Record<string, unknown> }[] } | undefined;
   check("voorwaarde: opslaan schrijft client_settings", rij?.op === "upsert", JSON.stringify(rij)?.slice(0, 200));
   const kpi = rij?.rows?.[0]?.kpi_targets;
