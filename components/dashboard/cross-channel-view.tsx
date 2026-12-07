@@ -607,38 +607,11 @@ function CrossChannelViewRuw({ clientId, kanalen = [], edition, nieuw = false, a
   // lib/indeling/__catalogus_sjablonen_test.ts legt hun volgorde naast STANDAARD_PER_WEERGAVE.
   const standaardNieuw = () => (
       <div>
-        {/* blok-nieuw:geo */}
-        {/* De markten bovenaan, zoals in de vertrouwde weergave (daar direct na gezondheid en pacing,
-            voor de beurs). Bij GreenTech zijn de landen de beurzen: "waar zit het" is daar net zo
-            goed een vraag per land als per kanaal. Op verzoek van de eigenaar weer hoog geplaatst;
-            hij stond in deze weergave eerst onderaan in "Gezondheid, pacing en markten". Geen eigen
-            sectiekop: de kaart heeft er zelf een. */}
-        <div>
-          <GeoMapCard
-            state={geo}
-            channel="blended"
-            naast={<GeoRanglijstInKaart state={geo} naast />}
-            voet={<GeoTabelLade state={geo} toelichting={kanalen.includes("microsoft") ? MICROSOFT_UITLEG : undefined} />}
-            vensterToevoeging={kanalen.includes("microsoft") ? "zonder Microsoft" : undefined}
-            // De volledige zin, zoals hij in de vertrouwde weergave boven de sectie staat: waar
-            // Microsoft WEL meetelt, waar niet, en waar de eigen cijfers staan. Alleen "zonder
-            // Microsoft" liet de vraag open of de andere blokken het dan wel meetellen.
-            vensterUitleg={kanalen.includes("microsoft") ? MICROSOFT_UITLEG : undefined}
-          />
-        </div>
-
-        {/* blok-nieuw:beursweken */}
-        {blendedForecast && edition && (
-          <Sectie
-            icoon={<CalendarClock className="w-4.5 h-4.5 text-brand-blue-ink" />}
-            titel="Prestaties richting de beurs"
-            bijschrift={`Per week: hoeveel weken zijn we van ${edition.eventName} en lopen we op schema?`}
-          >
-            <FairWeeksView data={blendedForecast.data} forecast={blendedForecast.forecast} edition={edition} compact />
-          </Sectie>
-        )}
-
+        {/* Gezondheid en pacing direct onder de kerncijfers en de maandgrafiek, vóór de markten
+            (besluit eigenaar 7 december 2026): "loopt het, en halen we het tempo" is de vraag na
+            de cijfers, niet "waar in de wereld". */}
         <Sectie
+          eerste
           icoon={<Target className="w-4.5 h-4.5 text-brand-blue-ink" />}
           titel="Gezondheid en pacing"
           bijschrift="Elk blok zegt in zijn kop welk venster het gebruikt: het kalenderjaar, de gekozen periode of een eigen venster."
@@ -702,6 +675,45 @@ function CrossChannelViewRuw({ clientId, kanalen = [], edition, nieuw = false, a
           )}
 
         </Sectie>
+
+        {/* blok-nieuw:beursweken */}
+        {/* Bij een aankomende beurseditie direct na Gezondheid en pacing. */}
+        {blendedForecast && edition && (
+          <Sectie
+            icoon={<CalendarClock className="w-4.5 h-4.5 text-brand-blue-ink" />}
+            titel="Prestaties richting de beurs"
+            bijschrift={`Per week: hoeveel weken zijn we van ${edition.eventName} en lopen we op schema?`}
+          >
+            <FairWeeksView data={blendedForecast.data} forecast={blendedForecast.forecast} edition={edition} compact />
+          </Sectie>
+        )}
+
+        {/* blok-nieuw:logboek */}
+        {/* Het logboek lager dan de grafiek (besluit eigenaar 7 december 2026): eerst de cijfers en
+            hoe het loopt, dan wat er gebeurde. Bovenaan alleen wat aandacht vraagt, de routine
+            samengevat (lib/overzicht/logboek.ts, deelLogboek). */}
+        <div className="mt-10">
+          <OverzichtLogboek clientId={clientId} channel="blended" kanalen={kanalen} onKies={onKies} onBeoordeel={onBeoordeel} herlees={blended.perKanaalTab} />
+        </div>
+
+        {/* blok-nieuw:geo */}
+        {/* De markten na Gezondheid en pacing, de beurs en het logboek; in de vertrouwde weergave
+            staan ze ook na gezondheid en pacing. Bij GreenTech zijn de landen de beurzen: "waar zit
+            het" is daar net zo goed een vraag per land als per kanaal. Geen eigen sectiekop: de
+            kaart heeft er zelf een. */}
+        <div className="mt-10">
+          <GeoMapCard
+            state={geo}
+            channel="blended"
+            naast={<GeoRanglijstInKaart state={geo} naast />}
+            voet={<GeoTabelLade state={geo} toelichting={kanalen.includes("microsoft") ? MICROSOFT_UITLEG : undefined} />}
+            vensterToevoeging={kanalen.includes("microsoft") ? "zonder Microsoft" : undefined}
+            // De volledige zin, zoals hij in de vertrouwde weergave boven de sectie staat: waar
+            // Microsoft WEL meetelt, waar niet, en waar de eigen cijfers staan. Alleen "zonder
+            // Microsoft" liet de vraag open of de andere blokken het dan wel meetellen.
+            vensterUitleg={kanalen.includes("microsoft") ? MICROSOFT_UITLEG : undefined}
+          />
+        </div>
       </div>
   );
 

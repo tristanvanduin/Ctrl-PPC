@@ -16,6 +16,12 @@
 // - "Nieuw" is nieuw voor jou: van na het einde van je vorige bezoek aan deze klant
 //   (lib/overzicht/bezoek.ts). Een herlaad wist dat niet.
 // - Leeg is leeg met een reden (legeStaat): niets gebeurd, of een bron die niet te lezen was.
+// - Bovenaan alleen wat aandacht vraagt; de routine (geslaagde syncs, afgeronde analyses, een sync
+//   die weer slaagt) staat eronder als één regel per soort die uitklapt (deelLogboek, besluit
+//   eigenaar 7 december 2026). Geen regel verdwijnt: de routine staat in het uitklapvak.
+// - Waar het staat: in de nieuwe weergave niet meer naast de grafiek in de bovenkant, maar lager,
+//   onder Gezondheid en pacing (cross-channel-view.tsx, standaardNieuw) en op een kanaaltabblad
+//   onder het tabblad, boven Wat nu.
 //
 // Beweging alleen als antwoord op een handeling: het openklappen (--duur-middel). Er bouwt niets
 // op en er knippert niets; "minder beweging" zet de duur op nul (app/globals.css).
@@ -26,8 +32,8 @@ import {
 } from "lucide-react";
 import { KANAAL_KLEUR, KANAAL_NAAM, type Kanaal, type Kanaalkeuze } from "@/lib/kanalen/beschikbaar";
 import {
-  SOORT_LABEL, bronnenMetLeesfout, legeStaat, tijdLabel, voorKanaal,
-  type Logboek, type LogboekItem, type LogboekSoort, type LogboekToon,
+  SOORT_LABEL, bronnenMetLeesfout, deelLogboek, legeStaat, tijdLabel, voorKanaal,
+  type Logboek, type LogboekItem, type LogboekSoort, type LogboekToon, type RoutineGroep,
 } from "@/lib/overzicht/logboek";
 import { isNieuwSinds } from "@/lib/overzicht/bezoek";
 import { useLogboek } from "@/lib/overzicht/use-logboek";
@@ -68,12 +74,12 @@ const TOON_CHIP: Record<LogboekToon, string> = {
   voorstel: "bg-brand-blue/10 text-brand-blue-ink",
 };
 
-// `lg:min-h`: de minimumhoogte is er om naast de grafiek te passen, en dat is pas vanaf lg. Onder lg
-// staat het logboek over de volle breedte BOVEN de grafiek; een leeg logboek hield daar op een
-// telefoon driehonderd pixels vast voor één zin.
-// `@container`: de regels schikken zich naar de breedte van DEZE kaart, niet naar het venster. De
-// kaart is juist op een breed scherm smal (vier van de twaalf kolommen naast de grafiek).
-const kaart = "@container relative flex flex-col rounded-xl border border-border bg-card px-1.5 pb-2 pt-3 shadow-sm lg:min-h-[19rem]";
+// Geen minimumhoogte meer. Die stond er om naast de grafiek te passen (vier van de twaalf kolommen);
+// sinds 7 december 2026 staat het logboek over de volle breedte onder Gezondheid en pacing of onder
+// het kanaaltabblad, en hield hij in rust (één zin plus twee routineregels) een grotendeels lege
+// kaart van 19rem vast. De kaart is nu zo hoog als wat erin staat.
+// `@container`: de regels schikken zich naar de breedte van DEZE kaart, niet naar het venster.
+const kaart = "@container relative flex flex-col rounded-xl border border-border bg-card px-1.5 pb-2 pt-3 shadow-sm";
 
 function Rij({ item, nieuw, open, onWissel, nu, bekijkKanaal, onBeoordeel, smalVerborgen = false }: {
   item: LogboekItem;
@@ -175,6 +181,42 @@ function Rij({ item, nieuw, open, onWissel, nu, bekijkKanaal, onBeoordeel, smalV
 }
 
 /**
+ * Eén regel routine: de samenvatting ("alle syncs geslaagd (12)") als knop, en de regels zelf in het
+ * uitklapvak. Dicht zijn de regels er wel (voor zoeken en een schermlezer die het vak opent), maar
+ * `hidden`, zoals het paneel van een gewone regel.
+ */
+function RoutineRegel({ groep, open, onWissel, rij }: {
+  groep: RoutineGroep;
+  open: boolean;
+  onWissel: () => void;
+  rij: (item: LogboekItem) => ReactNode;
+}) {
+  const paneel = `logboek-routine-${groep.soort}`;
+  const alleVoorbeeld = groep.items.every((i) => i.voorbeeld);
+  return (
+    <li className="border-t border-border/60" data-logboek-routine={groep.soort} data-logboek-routine-aantal={groep.items.length}>
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={paneel}
+        onClick={onWissel}
+        className="grid min-h-11 w-full grid-cols-[26px_minmax(0,1fr)_16px] items-center gap-x-2 rounded-lg px-2 py-1 text-left text-meta text-muted-foreground transition-colors hover:bg-muted/50 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-brand-blue-ink"
+      >
+        <span aria-hidden className="flex h-6 w-6 items-center justify-center rounded-md bg-muted text-muted-foreground">{SOORT_ICOON[groep.soort]}</span>
+        <span className="flex min-w-0 flex-wrap items-center gap-x-1.5">
+          <span data-logboek-samenvatting>{groep.samenvatting}</span>
+          {alleVoorbeeld && <span className="rounded border border-border px-1 text-micro font-medium uppercase tracking-wide">voorbeeld</span>}
+        </span>
+        <ChevronDown className={`h-3.5 w-3.5 transition-transform ${open ? "rotate-180" : ""}`} aria-hidden />
+      </button>
+      <div id={paneel} hidden={!open}>
+        <ul className="flex flex-col pl-4">{groep.items.map(rij)}</ul>
+      </div>
+    </li>
+  );
+}
+
+/**
  * Wat een schermlezer hoort als het aantal nieuwe regels verandert: hetzelfde als de regel onder
  * de kop, ZONDER het tijdstip. Dat tijdstip loopt mee met de klok ("31 min geleden", "32 min
  * geleden"); in een live-gebied werd het tot een uur lang elke minuut opnieuw voorgelezen.
@@ -216,9 +258,11 @@ export function LogboekKaart({ logboek, laadt, fout, channel, kanalen, ijkpunt, 
   nu?: Date;
 }) {
   const [open, setOpen] = useState<string | null>(null);
+  const [openGroep, setOpenGroep] = useState<string | null>(null);
   const alle = logboek?.items ?? [];
   const items = voorKanaal(alle, channel);
-  const lijst = useTruncatedList(items, LOGBOEK_ZICHTBAAR);
+  const { aandacht, routine } = deelLogboek(items);
+  const lijst = useTruncatedList(aandacht, LOGBOEK_ZICHTBAAR);
   const nieuw = items.filter((i) => isNieuwSinds(i.tijd, ijkpunt)).length;
   const nieuwElders = alle.filter((i) => isNieuwSinds(i.tijd, ijkpunt)).length - nieuw;
   const sub = logboek ? nieuwTekst({ bekend: bezoekBekend, eerste: eersteBezoek, ijkpunt, nieuw, nieuwElders, nu }) : null;
@@ -271,13 +315,17 @@ export function LogboekKaart({ logboek, laadt, fout, channel, kanalen, ijkpunt, 
         <p className="border-t border-border/60 px-2 pt-3 text-xs leading-relaxed text-muted-foreground" data-logboek-leeg>
           {legeStaat({ ...logboek, items: alle }, channel)}
         </p>
+      ) : aandacht.length === 0 ? (
+        // Wel iets gebeurd, maar alleen routine: dat zeggen, en de routine eronder.
+        <p className="border-t border-border/60 px-2 py-2 text-xs leading-relaxed text-muted-foreground" data-logboek-rustig>
+          Niets dat aandacht vraagt in de laatste {logboek.dagen} dagen{channel === "blended" ? "" : ` voor ${KANAAL_NAAM[channel]}`}.
+        </p>
       ) : (
-        // Een eigen schuifvak: een regel die openklapt of "toon meer" maakt de kaart niet hoger dan
-        // de grafiek ernaast en duwt niets onder de bovenkant omlaag. `relative`: de sr-only tekst
+        // Een eigen schuifvak vanaf lg: een regel die openklapt of "toon meer" maakt de kaart niet
+        // onbegrensd hoog en duwt Wat nu en de markten niet ver omlaag. `relative`: de sr-only tekst
         // in een regel is absoluut gepositioneerd en hoort met het vak mee te schuiven, niet de
-        // pagina langer te maken. Alleen naast de grafiek (vanaf lg): op een telefoon staat het
-        // logboek boven de grafiek over de volle breedte, en is een schuifvak in een schuivende
-        // pagina een val voor de duim. Daar groeit de kaart mee met wat je openklapt.
+        // pagina langer te maken. Onder lg geen schuifvak: een schuifvak in een schuivende pagina is
+        // een val voor de duim. Daar groeit de kaart mee met wat je openklapt.
         <div className={`relative min-h-0 lg:overflow-y-auto ${lijst.uitgeklapt ? "lg:max-h-[28rem]" : "lg:max-h-[13.5rem]"}`}>
           <ul className="flex flex-col">
             {lijst.zichtbaar.map((item, i) => (
@@ -298,8 +346,32 @@ export function LogboekKaart({ logboek, laadt, fout, channel, kanalen, ijkpunt, 
       )}
       {/* Buiten het schuifvak: vier regels vullen het vak al, en een knop onder de vouw daarvan
           ziet alleen wie in het vak schuift. Hier staat altijd in beeld dat er meer is. */}
-      {items.length > 0 && (
-        <MeerKnopPerBreedte totaal={items.length} smal={LOGBOEK_ZICHTBAAR_SMAL} breed={LOGBOEK_ZICHTBAAR} uitgeklapt={lijst.uitgeklapt} onToggle={lijst.toggle} />
+      {aandacht.length > 0 && (
+        <MeerKnopPerBreedte totaal={aandacht.length} smal={LOGBOEK_ZICHTBAAR_SMAL} breed={LOGBOEK_ZICHTBAAR} uitgeklapt={lijst.uitgeklapt} onToggle={lijst.toggle} />
+      )}
+      {routine.length > 0 && (
+        <ul className="flex flex-col" aria-label="Routine, samengevat">
+          {routine.map((g) => (
+            <RoutineRegel
+              key={g.soort}
+              groep={g}
+              open={openGroep === g.soort}
+              onWissel={() => setOpenGroep((v) => (v === g.soort ? null : g.soort))}
+              rij={(item) => (
+                <Rij
+                  key={item.id}
+                  item={item}
+                  nieuw={isNieuwSinds(item.tijd, ijkpunt)}
+                  open={open === item.id}
+                  onWissel={() => setOpen((v) => (v === item.id ? null : item.id))}
+                  nu={nu}
+                  bekijkKanaal={item.kanaal && item.kanaal !== channel && kanalen.includes(item.kanaal) ? () => onKies(item.kanaal!) : null}
+                  onBeoordeel={onBeoordeel}
+                />
+              )}
+            />
+          ))}
+        </ul>
       )}
       <div className="mt-auto flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-border/60 px-2 pt-2 text-meta text-muted-foreground">
         <button type="button" onClick={onBeoordeel} className="inline-flex min-h-11 items-center gap-1 font-medium text-brand-blue-ink hover:underline sm:min-h-6 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-blue-ink">

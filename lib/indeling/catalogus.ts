@@ -19,8 +19,9 @@
 // periode) en daaronder het raster. Een paar blokken zijn in een weergave deel van die kop, omdat ze
 // daar met de kanaalkeuze en de kerncijfers één geheel vormen en hun rekenwerk delen
 // (overzicht-bovenkant.tsx): in de nieuwe weergave de kanaalkaarten (dat IS de kanaalkeuze), de
-// kerncijfers, de hoofdgrafiek en het logboek. Een sjabloon kan de hoofdgrafiek en het logboek daar
-// aan- of uitzetten, niet verplaatsen. In de vertrouwde weergave is alleen de kerncijferband kop;
+// kerncijfers en de hoofdgrafiek. Een sjabloon kan de hoofdgrafiek daar aan- of uitzetten, niet
+// verplaatsen. Het logboek stond ook in die kop, naast de grafiek; sinds 7 december 2026 (besluit
+// eigenaar) staat het in beide weergaven in het raster, in de standaard onder Gezondheid en pacing. In de vertrouwde weergave is alleen de kerncijferband kop;
 // de kanaaltabs zijn daar de kanaalkeuze, en het blok kanaalkaarten valt daar dus samen met de kop.
 //
 // ── "HEEFT DATA" ───────────────────────────────────────────────────────────
@@ -202,7 +203,7 @@ const BLOKKEN: readonly BlokDefinitie[] = [
   },
   {
     id: "logboek", naam: "Logboek", component: "OverzichtLogboek", maat: "M", kanalen: "alle", metrics: [], vastVenster: null,
-    merkteken: [], vergrendeld: false, nietVoorKlant: true, toontKerncijfer: false, plek: { oud: "raster", nieuw: "kop" },
+    merkteken: [], vergrendeld: false, nietVoorKlant: true, toontKerncijfer: false, plek: RASTER,
     voorwaarde: "minstens één kanaal met data", heeftData: (c) => c.kanalen.length > 0,
   },
 ];

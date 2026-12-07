@@ -221,7 +221,8 @@ async function main() {
       && /const onderLooptAchter = kanaalOnder !== channel;/.test(dash));
     const boven = /<OverzichtBovenkant([\s\S]*?)\/>/.exec(dash)?.[1] ?? "";
     check("de bovenkant (kaarten, tegels, grafiek) krijgt het kanaal direct", /channel=\{channel\}/.test(boven) && !/kanaalOnder/.test(boven), boven.slice(0, 160));
-    check("met vaste functies als props", /onKies=\{setChannel\}/.test(boven) && /onBeoordeel=\{naarBeoordelen\}/.test(boven)
+    // De bovenkant heeft geen onBeoordeel meer: het logboek staat sinds 7 december 2026 lager.
+    check("met vaste functies als props", /onKies=\{setChannel\}/.test(boven) && /<OverzichtLogboek[^>]*onBeoordeel=\{naarBeoordelen\}/.test(dash)
       && /const naarBeoordelen = useCallback\(\(\) => setActiveTab\("outcomes"\), \[\]\);/.test(dash));
     check("CrossChannelView krijgt één vaste lege lijst, geen `?? []`", /kanalen=\{kanalen \?\? GEEN_KANALEN\}/.test(blok) && /const GEEN_KANALEN: Kanaal\[\] = \[\];/.test(dash));
     check("de KPI-band en de periode lezen het directe kanaal", /useChannelPeriodData\(\{ clientId: client\.id, channel, /.test(dash));

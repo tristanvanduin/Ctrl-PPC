@@ -100,9 +100,19 @@ console.log("[4] Standaard tegen de bron");
   check("de merktekens van de vertrouwde weergave staan in standaardOud", merktekens(oudDeel, "oud").length === merktekens(cross, "oud").length && oudDeel.length > 0);
   check("de pagina kiest de standaardopmaak via de renderer", /<IndelingRaster blokken=\{rasterIds\}[^>]*standaard=\{nieuw \? standaardNieuw : standaardOud\}/.test(cross));
   check("client-dashboard geeft null door bij de standaard", /const rasterTekst = standaardOpmaak \? null :/.test(dash) && /blokken=\{rasterTekst\}/.test(dash));
-  check("de bovenkant laat grafiek en logboek staan bij de standaard", /const kopMetGrafiek = standaardOpmaak \|\|/.test(dash) && /const kopMetLogboek = \(standaardOpmaak \|\|/.test(dash));
+  check("de bovenkant laat de grafiek staan bij de standaard", /const kopMetGrafiek = standaardOpmaak \|\|/.test(dash));
+  // Sinds 7 december 2026 staat het logboek niet meer in de kop (besluit eigenaar).
+  check("de bovenkant tekent geen logboek meer", !/OverzichtLogboek|metLogboek/.test(kop.replace(/\{\/\*[\s\S]*?\*\/\}/g, "").replace(/\/\/.*$/gm, "")));
+  // De volgorde die de eigenaar vroeg: Gezondheid en pacing direct na de kop, de beurs daarna, het
+  // logboek onder Gezondheid en pacing, de markten pas daarna.
+  const n = STANDAARD_PER_WEERGAVE.nieuw;
+  check("nieuw: gezondheid direct na de grafiek, voor de markten", n.indexOf("gezondheid") === n.indexOf("maandtrend") + 1 && n.indexOf("pacing") < n.indexOf("geo"));
+  check("nieuw: de beursweken direct na Gezondheid en pacing (met de kanaaltabel die in die sectie staat)", n.indexOf("beursweken") === n.indexOf("kanaaltotalen") + 1);
+  check("nieuw: het logboek onder Gezondheid en pacing en de beurs, voor de markten", n.indexOf("logboek") === n.indexOf("beursweken") + 1 && n.indexOf("logboek") < n.indexOf("geo"));
+  check("Beurs-sjabloon: pacing direct voor de beursweken", SJABLOON_BLOKKEN.beurs.indexOf("beursweken") === SJABLOON_BLOKKEN.beurs.indexOf("pacing") + 1);
   // kijkerZiet: een viewer alleen als de route hem de data geeft (lib/indeling/kijker-toegang.ts); voor andere rollen true.
   check("Wat nu staat bij de standaard waar hij stond", /nieuweWeergave && \(standaardOpmaak \|\| kanaalOnder !== "blended"\) && kijkerZiet\("watnu"\) && \(\s*<OverzichtWatNu/.test(dash));
+  check("het logboek op een kanaaltabblad volgt kijkerZiet", /nieuweWeergave && kanaalOnder !== "blended" && kijkerZiet\("logboek"\) && \(\s*<OverzichtLogboek/.test(dash));
 }
 
 // ── [5] de validator ──────────────────────────────────────────────────────────
@@ -155,9 +165,9 @@ check("een onbekend sjabloon telt als geen parameter", indelingUitUrl("sjabloon:
 check("blokken: door de validator", indelingUitUrl("blokken:pacing, watnu,onbekend")?.blokken?.map((b) => b.id).join() === "pacing,watnu");
 check("dertien blokken: geen parameter", indelingUitUrl(`blokken:${BLOK_IDS.slice(0, 13).join(",")}`) === null);
 check("leeg en rommel: geen parameter", indelingUitUrl(null) === null && indelingUitUrl("") === null && indelingUitUrl("nieuw") === null);
-check("rasterblokken per weergave: maandtrend en logboek alleen in de vertrouwde in het raster",
+check("rasterblokken per weergave: maandtrend alleen in de vertrouwde in het raster, het logboek in beide",
   rasterBlokken(["kerncijfers", "maandtrend", "logboek", "pacing"], "oud").join() === "maandtrend,logboek,pacing"
-  && rasterBlokken(["kerncijfers", "maandtrend", "logboek", "pacing"], "nieuw").join() === "pacing");
+  && rasterBlokken(["kerncijfers", "maandtrend", "logboek", "pacing"], "nieuw").join() === "logboek,pacing");
 // Ronde 1: een indeling met alleen kopblokken gaf in de nieuwe weergave een lege rastertekst, en die
 // las CrossChannelView als null, dus als de hele standaardpagina onder een ingekorte kop.
 {

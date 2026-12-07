@@ -133,7 +133,7 @@ const SCHERMEN = [
   ["app-instellingen", `${BASIS}/settings?demo=1`, []],
   ["beheer", `${BASIS}/admin?demo=1`, []],
   // In BEIDE weergaven: zonder &weergave= opent de pagina de standaardweergave (oud), en dan liepen
-  // het raster met de compacte vormen en de bovenkant zonder grafiek of logboek (de nieuwe weergave)
+  // het raster met de compacte vormen en de bovenkant zonder grafiek (de nieuwe weergave)
   // nooit door deze controle, terwijl de lijst wel "elke indeling" beloofde.
   ...["oud", "nieuw"].flatMap((weergave) => INDELING_PROEFPAGINAS.map(([naam, waarde]) =>
     [`overzicht ${weergave} indeling ${naam}`, `${KLANT_URL}&weergave=${weergave}&indeling=${encodeURIComponent(waarde)}`, []])),

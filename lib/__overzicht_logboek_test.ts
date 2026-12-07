@@ -22,7 +22,8 @@
 //   (?client_id=eigen&clientId=ander) is een weigering, geen logboek van de ander.
 // - DE KLOK: "zojuist" loopt mee op een scherm dat open blijft staan, en staat stil op een verborgen
 //   tabblad.
-// - DE SCHAKELAAR: het logboek zit in de nieuwe bovenkant en nergens anders; de migratie voor
+// - DE SCHAKELAAR: het logboek zit in de nieuwe weergave onder Gezondheid en pacing (Alle kanalen)
+//   of onder het kanaaltabblad, niet meer in de bovenkant; de migratie voor
 //   klant_bezoeken is klaargezet en op niets aangesloten.
 //
 // Alles met een vaste klok (een `nu` als argument); nergens wordt op een tijdsduur gewacht.
@@ -35,7 +36,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { FakeSupabase } from "./decision/__fake_supabase";
 import {
   LOGBOEK_DAGEN, LOGBOEK_MAX, VOORSTELLEN_MAX, ZOJUIST_BINNEN_MS,
-  codeRoodItems, demoVoorbeelden, geledenLabel, hypotheseItems, jobItems, legeStaat, notitieItems, sorteerLogboek,
+  codeRoodItems, deelLogboek, demoVoorbeelden, geledenLabel, isRoutine, hypotheseItems, jobItems, legeStaat, notitieItems, sorteerLogboek,
   syncItems, syncUitkomst, tijdLabel, voorKanaal, voorstelItems,
   type Logboek, type LogboekItem, type SyncRun,
 } from "./overzicht/logboek";
@@ -57,6 +58,9 @@ const wortel = join(import.meta.dirname, "..");
 const lees = (pad: string) => readFileSync(join(wortel, pad), "utf8");
 const zonderCommentaar = (s: string) => s.replace(/\{\/\*[\s\S]*?\*\/\}/g, "").replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
 const platteTekst = (html: string) => html.replace(/<!-- -->/g, "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+/** Een kaart binnen een PeriodProvider, als HTML. Eén plek voor de children-prop. */
+const inPeriode = (scope: string, kind: ReturnType<typeof createElement>) =>
+  renderToStaticMarkup(createElement(PeriodProvider, { scope, dataStand: null, children: kind }));
 
 // De vaste klok van deze test: donderdag 12 november 2026, 11:00 in Amsterdam (wintertijd).
 const NU = new Date("2026-11-12T10:00:00Z");
@@ -199,6 +203,15 @@ async function main() {
     const gesorteerd = sorteerLogboek([item("b", terug(10)), item("a", terug(10)), item("c", terug(1)), item("stuk", "geen tijd")]);
     check("de nieuwste eerst, gelijke tijd op een vaste volgorde, zonder tijd valt af", gesorteerd.map((i) => i.id).join("") === "cab", gesorteerd.map((i) => i.id).join(""));
     check("nooit meer dan het maximum", sorteerLogboek(Array.from({ length: LOGBOEK_MAX + 15 }, (_, i) => item(`x${i}`, terug(i)))).length === LOGBOEK_MAX);
+    // Review 7 december 2026: een ouder voorstel viel bij meer dan LOGBOEK_MAX regels uit Wat nu,
+    // terwijl Vandaag het als zwaarste toonde.
+    const vol = sorteerLogboek([
+      ...Array.from({ length: LOGBOEK_MAX + 10 }, (_, i) => item(`x${i}`, terug(i))),
+      item("oud-voorstel", terug(LOGBOEK_MAX + 100), null, { soort: "voorstel", toon: "voorstel", chip: "ICE 9,5" }),
+    ]);
+    check("een voorstel valt niet af bij een vol logboek", vol.some((i) => i.id === "oud-voorstel"));
+    check("... en het maximum blijft", vol.length === LOGBOEK_MAX, String(vol.length));
+    check("... de nieuwste eerst, ook met het voorstel erin", vol[vol.length - 1].id === "oud-voorstel" && vol[0].id === "x0");
 
     const lijst = [item("g", terug(1), "google"), item("m", terug(2), "meta"), item("k", terug(3), null)];
     check("alle kanalen: alles", voorKanaal(lijst, "blended").length === 3);
@@ -491,12 +504,9 @@ async function main() {
       ],
       bronnen: [{ bron: "sync", ok: true, aantal: 1 }], wachtOpOordeel: 7, opgehaaldOp: NU.toISOString(), dagen: 30,
     };
-    const render = (props: Partial<Parameters<typeof LogboekKaart>[0]> = {}) => renderToStaticMarkup(createElement(PeriodProvider, {
-      scope: "test-logboek", dataStand: null,
-      children: createElement(LogboekKaart, {
-        logboek, laadt: false, fout: null, channel: "blended", kanalen: ["google", "meta", "linkedin", "microsoft"],
-        ijkpunt, bezoekBekend: true, eersteBezoek: false, onKies: () => {}, onBeoordeel: () => {}, nu: NU, ...props,
-      }),
+    const render = (props: Partial<Parameters<typeof LogboekKaart>[0]> = {}) => inPeriode("test-logboek", createElement(LogboekKaart, {
+      logboek, laadt: false, fout: null, channel: "blended", kanalen: ["google", "meta", "linkedin", "microsoft"],
+      ijkpunt, bezoekBekend: true, eersteBezoek: false, onKies: () => {}, onBeoordeel: () => {}, nu: NU, ...props,
     }));
     const html = render(), txt = platteTekst(html);
     check("de kop, met zijn eigen venster", txt.includes("Wat er gebeurde") && /data-venster="vast"/.test(html) && txt.includes("laatste 30 dagen"));
@@ -543,16 +553,98 @@ async function main() {
     check("laden: de rijen zijn gereserveerd, en het staat er voor een schermlezer", /aria-busy="true"/.test(laden) && (laden.match(/min-h-\[52px\]/g) ?? []).length === LOGBOEK_ZICHTBAAR && platteTekst(laden).includes("het logboek wordt geladen"));
     const fout = platteTekst(render({ logboek: null, laadt: false, fout: "HTTP 500" }));
     check("een fout zegt dat het logboek niet geladen is, niet dat er niets gebeurde", fout.includes("kon niet geladen worden: HTTP 500") && !fout.includes("geen sync gedraaid"));
-    check("de kaart heeft in elke staat dezelfde minimale hoogte", [html, leeg, laden].every((h) => h.includes("min-h-[19rem]")));
+    // Review 7 december 2026: de minimumhoogte hoorde bij de plek naast de grafiek; over de volle
+    // breedte was het in rust een lege kaart van 19rem.
+    check("de kaart heeft geen vaste minimumhoogte meer (niet meer naast de grafiek)", [html, leeg, laden].every((h) => !h.includes("min-h-[19rem]")));
     check("het schuifvak is de plaatsbepaling voor de sr-only tekst erin", /class="relative min-h-0 lg:overflow-y-auto lg:max-h-\[13\.5rem\]"/.test(html));
+  }
+
+  console.log("\nAandacht bovenaan, routine samengevat (besluit eigenaar 7 december 2026)");
+  {
+    const it = (id: string, extra: Partial<LogboekItem>): LogboekItem =>
+      ({ id, soort: "notitie", kanaal: null, tijd: terug(10), titel: id, chip: null, toon: "neutraal", detail: [], beoordeelbaar: false, ...extra });
+    const items: LogboekItem[] = [
+      it("sync-g", { soort: "sync", kanaal: "google", toon: "neutraal", runs: 9 }),
+      it("sync-m", { soort: "sync", kanaal: "meta", toon: "neutraal", runs: 3 }),
+      it("sync-deels", { soort: "sync", kanaal: "linkedin", toon: "let-op", chip: "deels" }),
+      it("stuk", { soort: "datastand", kanaal: "microsoft", toon: "alarm" }),
+      it("hersteld", { soort: "datastand", kanaal: "linkedin", toon: "goed" }),
+      it("w1", { soort: "analyse", toon: "goed", analyseSoort: "weekly_sop" }),
+      it("w2", { soort: "analyse", toon: "goed", analyseSoort: "weekly_sop" }),
+      it("m1", { soort: "analyse", toon: "goed", analyseSoort: "monthly_sop" }),
+      it("mislukt", { soort: "analyse", toon: "alarm", analyseSoort: "monthly_sop" }),
+      it("rood", { soort: "code-rood", toon: "alarm" }),
+      it("voorstel", { soort: "voorstel", toon: "voorstel", beoordeelbaar: true }),
+      it("hyp", { soort: "hypothese", toon: "goed" }),
+      it("notitie", {}),
+    ];
+    const { aandacht, routine } = deelLogboek(items);
+    check("bovenaan: mislukte en halve sync, mislukte analyse, Code Rood, voorstel, hypothese, notitie",
+      aandacht.map((i) => i.id).join() === "sync-deels,stuk,mislukt,rood,voorstel,hyp,notitie", aandacht.map((i) => i.id).join());
+    check("routine: geslaagde syncs, een sync die weer slaagt, afgeronde analyses", routine.map((g) => g.soort).join() === "sync,datastand,analyse");
+    check("geen regel valt weg", aandacht.length + routine.reduce((s, g) => s + g.items.length, 0) === items.length);
+    check("de syncs tellen hun runs, en zeggen niet 'alle' als er een mislukte bovenaan staat",
+      routine[0].samenvatting === "de andere syncs geslaagd (12)", routine[0].samenvatting);
+    check("de analyses per soort, in woorden", routine[2].samenvatting === "2 weekanalyses en 1 maandanalyse afgerond", routine[2].samenvatting);
+    check("een herstelde sync noemt het kanaal", routine[1].samenvatting === "1 sync slaagt weer (LinkedIn)", routine[1].samenvatting);
+    const rustig = deelLogboek(items.filter((i) => isRoutine(i)));
+    check("zonder storing: alle syncs geslaagd", rustig.aandacht.length === 0 && rustig.routine[0].samenvatting === "alle syncs geslaagd (12)", rustig.routine[0]?.samenvatting);
+
+    // Review 7 december 2026: een storing die al voorbij is, stond als rode regel bovenaan, met het
+    // herstel dichtgeklapt in de routine en "de andere syncs geslaagd" over de sync van hetzelfde kanaal.
+    const g = (dag: number, uitkomst: SyncRun["uitkomst"]): SyncRun =>
+      ({ id: `g${dag}`, tijd: `2026-${dag > 30 ? "12" : "11"}-${String(dag > 30 ? dag - 30 : dag).padStart(2, "0")}T05:05:00Z`, uitkomst, rijen: 10, fout: uitkomst === "mislukt" ? "time-out" : null });
+    const voorbij = deelLogboek(sorteerLogboek(syncItems("google", [g(20, "geslaagd"), g(21, "mislukt"), g(22, "geslaagd"), g(36, "geslaagd")])));
+    check("een herstelde storing staat niet bovenaan", voorbij.aandacht.length === 0, voorbij.aandacht.map((i) => i.titel).join());
+    check("... maar in de routineregel van het herstel, met het herstel erbij",
+      voorbij.routine.find((r) => r.soort === "datastand")?.items.map((i) => i.titel).join() === "Google Ads-sync slaagt weer,Google Ads-sync mislukt",
+      voorbij.routine.find((r) => r.soort === "datastand")?.items.map((i) => i.titel).join());
+    check("... die de storing noemt", voorbij.routine.find((r) => r.soort === "datastand")?.samenvatting === "1 sync slaagt weer (Google Ads), na 1 storing in dit venster",
+      voorbij.routine.find((r) => r.soort === "datastand")?.samenvatting);
+    check("... en de syncs zeggen niet 'alle' en niet 'de andere'", voorbij.routine[0].samenvatting === "de laatste syncs geslaagd (2)", voorbij.routine[0].samenvatting);
+    check("geen regel valt weg bij een herstelde storing", voorbij.aandacht.length + voorbij.routine.reduce((s, r) => s + r.items.length, 0) === 3);
+    const weerStuk = deelLogboek(sorteerLogboek(syncItems("google", [g(20, "geslaagd"), g(21, "mislukt"), g(22, "geslaagd"), g(35, "mislukt"), g(36, "mislukt")])));
+    check("hersteld en daarna weer stuk: alleen de lopende storing staat bovenaan",
+      weerStuk.aandacht.map((i) => i.id).join() === "datastand:google:g35", weerStuk.aandacht.map((i) => i.id).join());
+    check("... de vorige, herstelde, staat in de routine", weerStuk.routine.find((r) => r.soort === "datastand")?.items.some((i) => i.id === "datastand:google:g21") === true);
+    const andereKanaal = deelLogboek([...syncItems("meta", [g(20, "geslaagd"), g(21, "mislukt")]), ...syncItems("google", [g(20, "mislukt"), g(22, "geslaagd")])]);
+    check("een herstel van een ander kanaal maakt een storing niet voorbij", andereKanaal.aandacht.some((i) => i.kanaal === "meta" && i.toon === "alarm"));
+
+    const kaart = (lijst: LogboekItem[]) => inPeriode("test-logboek-routine", createElement(LogboekKaart, {
+      logboek: { items: lijst, bronnen: [{ bron: "sync", ok: true, aantal: 1 }], wachtOpOordeel: 0, opgehaaldOp: NU.toISOString(), dagen: 30 },
+      laadt: false, fout: null, channel: "blended", kanalen: ["google", "meta", "linkedin", "microsoft"],
+      ijkpunt: null, bezoekBekend: true, eersteBezoek: true, onKies: () => {}, onBeoordeel: () => {}, nu: NU,
+    }));
+    const html = kaart(items);
+    const eersteRoutine = html.indexOf("data-logboek-routine=");
+    // De zichtbare aandachtregels (de eerste vier; de rest achter "toon meer") staan voor de routine.
+    const laatsteAandacht = html.lastIndexOf('data-logboek-soort="code-rood"');
+    check("in de kaart staat de routine onder wat aandacht vraagt", eersteRoutine > laatsteAandacht && laatsteAandacht > 0);
+    check("een routineregel per soort, dicht, met de samenvatting", (html.match(/data-logboek-routine="/g) ?? []).length === 3
+      && /aria-expanded="false" aria-controls="logboek-routine-sync"/.test(html) && platteTekst(html).includes("de andere syncs geslaagd (12)"));
+    check("de routineregels zelf staan in het (verborgen) uitklapvak", /id="logboek-routine-analyse" hidden=""/.test(html) && html.includes('data-logboek-soort="analyse"'));
+    const alleenRoutine = platteTekst(kaart(items.filter((i) => isRoutine(i))));
+    check("alleen routine: de kaart zegt dat niets aandacht vraagt", alleenRoutine.includes("Niets dat aandacht vraagt in de laatste 30 dagen") && alleenRoutine.includes("alle syncs geslaagd (12)"));
+    const demo = kaart(demoVoorbeelden(NU));
+    check("demo: het label voorbeeld blijft, ook op een samengevatte routineregel", /data-logboek-routine="analyse"[\s\S]*?voorbeeld<\/span>/.test(demo) && platteTekst(demo).includes("verzonnen voor de demo"));
   }
 
   console.log("\nAchter de schakelaar, en wat klaarstaat zonder aangesloten te zijn");
   {
     const dashboard = zonderCommentaar(lees("components/dashboard/client-dashboard.tsx"));
     const bovenkant = zonderCommentaar(lees("components/dashboard/overzicht-bovenkant.tsx"));
-    check("het logboek zit in de nieuwe bovenkant", /<OverzichtLogboek[\s\S]*?herlees=\{route\.perKanaalTab\}/.test(bovenkant));
-    check("... en het klantdashboard kent het niet rechtstreeks", !/OverzichtLogboek|LogboekKaart|useLogboek/.test(dashboard));
+    // Sinds 7 december 2026 (besluit eigenaar) niet meer naast de grafiek in de bovenkant, maar lager:
+    // op Alle kanalen onder Gezondheid en pacing (CrossChannelView), op een kanaal onder het tabblad.
+    const cross = zonderCommentaar(lees("components/dashboard/cross-channel-view.tsx"));
+    check("het logboek zit niet meer in de bovenkant", !/OverzichtLogboek/.test(bovenkant));
+    check("op Alle kanalen tekent CrossChannelView het, na Gezondheid en pacing", (() => {
+      const nieuwDeel = cross.slice(cross.indexOf("const standaardNieuw = () => ("), cross.indexOf("const standaardOud = () => ("));
+      const gp = nieuwDeel.indexOf('titel="Gezondheid en pacing"'), lb = nieuwDeel.indexOf("<OverzichtLogboek"), geo = nieuwDeel.indexOf("<GeoMapCard");
+      return gp > 0 && lb > gp && geo > lb;
+    })());
+    check("op een kanaal tekent het klantdashboard het onder het tabblad, alleen in de nieuwe weergave en voor een viewer alleen als zijn indeling het toont",
+      /\{nieuweWeergave && kanaalOnder !== "blended" && kijkerZiet\("logboek"\) && \(\s*<OverzichtLogboek[\s\S]*?herlees=\{blendedStand\.perKanaalTab\}/.test(dashboard));
+    check("... en het klantdashboard leest de data niet zelf", !/LogboekKaart|useLogboek/.test(dashboard));
     const [nieuw, oud] = (() => {
       const begin = dashboard.indexOf("{nieuweWeergave ? (");
       const midden = dashboard.indexOf(") : (", begin);
@@ -560,7 +652,7 @@ async function main() {
     })();
     check("de nieuwe bovenkant staat alleen in de tak van de nieuwe weergave", nieuw.includes("<OverzichtBovenkant") && !oud.includes("<OverzichtBovenkant"));
     // Een vaste functie (useCallback) en geen inline: de bovenkant staat in memo.
-    check("'Beoordeel' opent het tabblad Bevindingen", /onBeoordeel=\{naarBeoordelen\}/.test(nieuw)
+    check("'Beoordeel' opent het tabblad Bevindingen", /<OverzichtLogboek[^>]*onBeoordeel=\{naarBeoordelen\}/.test(dashboard)
       && /const naarBeoordelen = useCallback\(\(\) => setActiveTab\("outcomes"\), \[\]\);/.test(dashboard));
     check("de datastand in de bronrij alleen in de nieuwe weergave", /\{nieuweWeergave && standTekst && \(/.test(dashboard) && /data-datastand=/.test(dashboard));
     check("de eerlijke tijd op de badge alleen in de nieuwe weergave", /eerlijkeTijd=\{nieuweWeergave\}/.test(dashboard));

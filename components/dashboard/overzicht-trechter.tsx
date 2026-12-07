@@ -99,9 +99,10 @@ function BijdrageRegel({ rij }: { rij: BijdrageRij }) {
   return (
     <li data-bijdrage={rij.kanaal} data-kenmerk={rij.kenmerk ?? undefined}
       // Op een telefoon een rij in een lijst (een lijn eronder) in plaats van een kaartje met rand en
-      // opvulling: vier kaartjes onder elkaar kostten daar meer dan een scherm. Het kenmerk staat er
-      // in woorden, dus de donkerdere rand van "duur" draagt niets alleen.
-      className={`border-b py-2 last:border-b-0 sm:rounded-lg sm:border sm:px-3 sm:py-2.5 sm:last:border-b ${rij.kenmerk === "duur" ? "sm:border-brand-gray/40" : "sm:border-border/70"} border-border/70`}>
+      // opvulling: vier kaartjes onder elkaar kostten daar meer dan een scherm. Elk kanaal krijgt
+      // dezelfde rand: een donkerdere rand bij "duur" las als een opmaakfout (besluit eigenaar,
+      // 7 december 2026). Het label in woorden is het enige signaal.
+      className="border-b border-border/70 py-2 last:border-b-0 sm:rounded-lg sm:border sm:border-border/70 sm:px-3 sm:py-2.5 sm:last:border-b">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <span aria-hidden className="flex h-6 w-6 items-center justify-center rounded-md text-micro font-bold"
           style={{ color: kleur, background: `color-mix(in srgb, ${kleur} 14%, transparent)` }}>{KANAAL_GLYPH[rij.kanaal]}</span>

@@ -285,6 +285,12 @@ console.log("De blokken gerenderd");
   }));
   check("duur voor wat het levert staat er in woorden, niet alleen in kleur", bijdrage.includes("kost meer dan het levert"));
   check("geen rode alarmkleur in de bijdrage", !/text-red|bg-red|border-red/.test(bijdrage));
+  // Eén gelijke rand voor alle kanalen: de kaart van een duur kanaal kreeg eerst een donkerdere rand,
+  // en dat las als een opmaakfout. Het label is het enige signaal.
+  const lis = [...bijdrage.matchAll(/<li data-bijdrage="(\w+)"[^>]*class="([^"]*)"/g)];
+  check("de bijdrage heeft voor elk kanaal een kaart", lis.length === 2, String(lis.length));
+  check("elk kanaal in de bijdrage heeft dezelfde rand", lis.length === 2 && lis[0][2] === lis[1][2], lis.map((m) => m[2]).join(" | "));
+  check("geen donkerdere rand bij een duur kanaal", !bijdrage.includes("border-brand-gray/40"));
   const status = renderToStaticMarkup(createElement(StatusRegel, { tekst: "Conversies +12% tegen vorig jaar." }));
   check("de statusregel draagt zijn tekst", status.includes("Conversies +12% tegen vorig jaar.") && status.includes("data-statusregel"));
 }

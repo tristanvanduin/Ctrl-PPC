@@ -26,22 +26,26 @@
 //     maandtrend    "Spend per kanaal per maand" (GroupedMonthlyBars)
 //     verdeling     de ringen per kanaal (CampaignTypeSplit)
 //     kanaaltotalen de tabel "Cross-channel (blended)" met de merktekens kanaaltotaal-*
-//   nieuwe weergave
-//     kanaalkaarten, kerncijfers, maandtrend, logboek   de bovenkant (OverzichtBovenkant, kop)
-//     geo           de wereldkaart met de ranglijst ernaast
-//     beursweken    "Prestaties richting de beurs", compact
+//   nieuwe weergave (volgorde sinds 7 december 2026, besluit eigenaar: Gezondheid en pacing direct
+//   onder de kerncijfers en de grafiek, de beurs direct daarna, het logboek lager, de markten daarna)
+//     kanaalkaarten, kerncijfers, maandtrend   de bovenkant (OverzichtBovenkant, kop)
 //     gezondheid    de ranking, onderbouwing achter een klik
 //     verdeling     de kostenverdeling in één regel, de ringen achter een klik
 //     pacing, jaarprognose   de ene kaart PacingJaaroverzicht
 //     kanaaltotalen de tabel achter "Toon als tabel"
+//     beursweken    "Prestaties richting de beurs", compact
+//     logboek       "Wat er gebeurde": aandacht bovenaan, routine samengevat (OverzichtLogboek)
+//     geo           de wereldkaart met de ranglijst ernaast
 //     watnu         de open voorstellen en to-do's onderaan (OverzichtWatNu)
+//   De vertrouwde weergave had dit probleem niet: daar staan gezondheid en pacing al direct onder de
+//   kerncijfers, naast de wereldkaart; die volgorde is ongewijzigd.
 
 import { isSjabloonId, type SjabloonId } from "@/lib/benchmark/sjabloon-voorstel";
 import { BLOK_CATALOGUS, type BlokId, type BlokMetric, type Weergave } from "./catalogus";
 
 export const STANDAARD_PER_WEERGAVE: Readonly<Record<Weergave, readonly BlokId[]>> = {
   oud: ["kerncijfers", "gezondheid", "pacing", "geo", "beursweken", "doel", "jaarprognose", "maandtrend", "verdeling", "kanaaltotalen"],
-  nieuw: ["kanaalkaarten", "kerncijfers", "maandtrend", "logboek", "geo", "beursweken", "gezondheid", "verdeling", "pacing", "jaarprognose", "kanaaltotalen", "watnu"],
+  nieuw: ["kanaalkaarten", "kerncijfers", "maandtrend", "gezondheid", "verdeling", "pacing", "jaarprognose", "kanaaltotalen", "beursweken", "logboek", "geo", "watnu"],
 };
 
 /** De andere sjablonen, in de volgorde van ontwerp sectie 4; dezelfde lijst in beide weergaven. */
@@ -49,7 +53,8 @@ export const SJABLOON_BLOKKEN: Readonly<Record<Exclude<SjabloonId, "standaard">,
   ecommerce: ["kerncijfers", "maandtrend", "kanaalkaarten", "doel", "jaarprognose", "campagnes", "pacing"],
   leadgen_b2b: ["kerncijfers", "kanaalkaarten", "doel", "pacing", "maandtrend", "campagnes", "weglekken"],
   lokaal: ["kerncijfers", "maandtrend", "kanaalkaarten", "pacing", "campagnes", "watnu"],
-  beurs: ["kerncijfers", "beursweken", "pacing", "kanaalkaarten", "geo", "campagnes"],
+  // Pacing voor de beursweken (besluit eigenaar 7 december 2026): eerst het tempo, de beurs direct daarna.
+  beurs: ["kerncijfers", "pacing", "beursweken", "kanaalkaarten", "geo", "campagnes"],
   // Geen tabellen, hooguit vijf blokken: de keuze voor het klantrapport en de directeur.
   management: ["kerncijfers", "doel", "maandtrend", "verdeling", "jaarprognose"],
 };
