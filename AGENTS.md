@@ -216,6 +216,19 @@ root-layout. De melding zegt wat er misging, waar, de foutcode voor de serverlog
 om opnieuw te proberen. Een nieuw zelfstandig onderdeel dat eigen data ophaalt, kan in een eigen
 `<OnderdeelGrens onderdeel="...">`.
 
+## Het AI-voorstel voor een indeling (fase 8)
+
+"Stel een indeling voor" in de editor (`lib/indeling/ai-voorstel.ts`, route `/api/indeling/voorstel`)
+STAAT UIT: alleen met `INDELING_AI=aan` (de blokkenstap ook `INDELING_AI_BLOKKEN=aan`), en ook dan
+alleen voor demo-klanten; die tweede grens staat in code (`magIndelingAiVoorKlant`), niet achter een vlag.
+Stap 1 is het beslisniveau (sjabloon uit een vaste set zonder Management, drempel 0,8; eronder GEEN
+voorstel); bij een fout of ongeldig antwoord de regels van `stelSjabloonVoor`, nooit een ander model.
+Naar het model gaan alleen kenmerken (`AiKenmerken`): geen bedragen, namen of ids. De AI slaat nooit
+op: het voorstel is een concept, alleen Opslaan schrijft. Dagplafond 20 per bureau per UTC-dag via
+migratie 121 (NIET GEDRAAID; zonder: 503 en geen modelaanroep, fail closed), plus het maandplafond.
+Elke aanroep in `llm_usage` (sop_type `indeling`). Toets: `lib/indeling/__indeling_ai_test.ts`, met
+nep-beslis en nep-niveau; een echte proefbankronde is een aparte stap met akkoord. Spec: `docs/fase8-indeling-ai.md`.
+
 ## De cijfercontrole
 
 `scripts/check-cijfers-gelijk.mjs` leest dezelfde cijfers op meerdere pagina's af, allemaal op

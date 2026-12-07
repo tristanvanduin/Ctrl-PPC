@@ -17,7 +17,7 @@ database hoort dit bestand opnieuw tegen de code gelegd te worden. De publieksve
 | Vercel | Hosting van de webapplicatie, uitvoeren van de API-routes (alle analyses en modelaanroepen lopen door Vercel-functies), de geplande dagsync (`vercel.json`), applicatielogs (waaronder foutmeldingen van modelaanroepen) | **Niet uit de repo te bepalen.** `vercel.json` zet geen `regions` en geen route zet `preferredRegion`; de functieregio staat dan in het Vercel-projectinstellingen (Functions, Region). | `vercel.json` |
 | OpenRouter | Routeert elke modelaanroep naar een aanbieder. Krijgt de volledige prompt (systeemprompt + gebruikersbericht) en het antwoord | Niet uit de repo te bepalen; zie het contract en de privacyverklaring van OpenRouter | `lib/analysis/openrouter-client.ts` (de enige plek die OpenRouter aanroept) |
 | Modelaanbieders achter OpenRouter | Genereren de analysetekst. Krijgen dezelfde prompt en geven het antwoord | Per aanbieder, zie de tabel hieronder | `lib/analysis/llm-router.ts` |
-| TypeSafe (beslismodel, alleen achter een instelling) | Een getypt oordeel per zoekterm of over een concepttekst; krijgt de zoekterm met cijfers en de context van de adverteerder | Waarschijnlijk VS (TypeSafe AI, Inc.); niet in de EU-regio van OpenRouter; verwerkingslocatie niet gedocumenteerd | `lib/analysis/model-registratie.ts` (`BESLIS_REGISTRATIE`), `lib/analysis/openrouter-client.ts` (`callBeslissing`) |
+| TypeSafe (beslismodel, alleen achter een instelling) | Een getypt oordeel per zoekterm, over een concepttekst, of (indelingvoorstel, `INDELING_AI=aan`, alleen demo-klanten) een sjabloonkeuze; krijgt de zoekterm met cijfers en de context van de adverteerder, of bij het indelingvoorstel een profiel van categorieën en ja/nee-signalen zonder cijfers en zonder namen | Waarschijnlijk VS (TypeSafe AI, Inc.); niet in de EU-regio van OpenRouter; verwerkingslocatie niet gedocumenteerd | `lib/analysis/model-registratie.ts` (`BESLIS_REGISTRATIE`), `lib/analysis/openrouter-client.ts` (`callBeslissing`), `lib/indeling/ai-voorstel.ts` |
 
 Wat er in een prompt staat: campagne-, advertentiegroep-, zoekterm- en productnamen met hun
 cijfers, doelen en instellingen van de klant, de klantnaam, en bij de Meta-creatives-analyse een
@@ -74,11 +74,11 @@ actieve keuze. Stand bij het invoeren:
 
 | Model | Waar (niveau, beleid) | Aanbieders onder ZDR | Safety Retention |
 |---|---|---|---|
-| `google/gemini-3.7-flash` | hoofdmodel licht en midden onder `safety_retention` (de standaard) | Google (Vertex) | **ja, op elk endpoint**; onder `strikt` niet gebruikt |
+| `google/gemini-3.7-flash` | hoofdmodel licht en midden onder `safety_retention` (de standaard); ook de blokkenstap van het indelingvoorstel, alleen met `INDELING_AI_BLOKKEN=aan` | Google (Vertex) | **ja, op elk endpoint**; onder `strikt` niet gebruikt |
 | `deepseek/deepseek-v4.1-flash-1017` | hoofdmodel licht en midden onder `strikt`; terugval licht en midden onder `safety_retention`; terugval zwaar onder beide | ruim veertig open endpoints (o.a. CoreWeave, DeepInfra, Fireworks, Together, Nebius, Mistral) | alleen Google Vertex; onder `strikt` met `provider.ignore` overgeslagen |
 | `anthropic/claude-haiku-5.5` | terugval licht en midden onder `strikt` | Google (Vertex), Amazon Bedrock | nee |
 | `anthropic/claude-sonnet-5.5` | hoofdmodel zwaar onder beide beleiden | Google (Vertex), Amazon Bedrock | nee |
-| `typesafe/jev-1.14` (TypeSafe Jev 1.14, een beslismodel) | niveau `beslissen` onder beide beleiden (`BESLIS_REGISTRATIE`); draait ALLEEN met `ZOEKTERMEN_BESLISSER=beslismodel` (zoektermclassificatie) of `LLM_CASCADE=aan` (controle in de cascade), en op de proefbank. Standaard nergens. | TypeSafe (TypeSafe AI, Inc.), endpoint `typesafe/zdr` | nee (`safety_retention: false`); het andere endpoint `typesafe` staat niet in de ZDR-lijst en valt onder `zdr: true` af |
+| `typesafe/jev-1.14` (TypeSafe Jev 1.14, een beslismodel) | niveau `beslissen` onder beide beleiden (`BESLIS_REGISTRATIE`); draait ALLEEN met `ZOEKTERMEN_BESLISSER=beslismodel` (zoektermclassificatie) of `LLM_CASCADE=aan` (controle in de cascade) of `INDELING_AI=aan` (sjabloonkeuze voor een dashboardindeling, alleen demo-klanten), en op de proefbank. Standaard nergens. | TypeSafe (TypeSafe AI, Inc.), endpoint `typesafe/zdr` | nee (`safety_retention: false`); het andere endpoint `typesafe` staat niet in de ZDR-lijst en valt onder `zdr: true` af |
 | vrij te kiezen in de request-body (`model`, `judge_model`) of met `--kandidaat` | `app/api/eval/replay`, `app/api/eval/compare` en `scripts/proefbank.ts` (de proefbank, met de prompts van analyses van demo-klanten uit `eval_fixtures`) | elke aanbieder van het gekozen model die onder het beleid valt | hangt af van het model. Wie deze routes aanroept, kiest daarmee een subverwerker |
 
 De beeldherkenning van Meta-creatives stuurt een **afbeelding van de advertentie** mee en draait
@@ -91,7 +91,13 @@ Wat er bekend is, en wat niet:
 - **Wat het krijgt.** Bij de zoektermclassificatie per zoekterm: de term met campagne, adgroep,
   klikken, kosten, conversies en waarde, plus het contextblok van de route (bedrijfscontext,
   campagnestructuur, keywords, advertentieteksten en URL's, producten). Bij de cascade: de invoer
-  van de stap en de tekst die het goedkope model schreef. Geheimen en e-mailadressen worden er
+  van de stap en de tekst die het goedkope model schreef. Bij het indelingvoorstel (fase 8 van de
+  dashboard-indelingen): alleen de kenmerken uit `AiKenmerken` (bedrijfsmodel, niche uit de vaste lijst,
+  ja/nee-signalen, de kanalen met uitgaven, beurs ja/nee). Geen bedragen, geen namen van klant, campagne
+  of beurs, geen ids; `lib/indeling/__indeling_ai_test.ts` legt dat vast. Dat profiel kan buiten de EU
+  verwerkt worden (zie hieronder), en de blokkenstap (`INDELING_AI_BLOKKEN=aan`) gaat naar het
+  licht-model onder het standaardbeleid `safety_retention`. Aanvaardbaar omdat er geen cijfers, namen of
+  ids in zitten; geen nieuwe aanbieder (gecontroleerd 7 december 2026: beide staan al in deze lijst). Geheimen en e-mailadressen worden er
   eerst uitgehaald (`saneerState` in `lib/analysis/openrouter-client.ts`), net als bij de prompts.
 - **Hoe.** Via OpenRouter (`POST /api/alpha/decisions`, de Decisions API, "alpha"), met hetzelfde
   privacybeleid in de body (`zdr: true`, `data_collection: "deny"`). OpenRouter noemt één aanbieder,

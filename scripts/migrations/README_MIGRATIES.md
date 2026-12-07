@@ -84,6 +84,12 @@ registreert elke toegepaste migratie met checksum in schema_migrations.
   service-rol (app/api/indeling/sjabloon). De app werkt zonder (app_settings, zoals fase 1 en 2) en
   met; bestaande keuzes in app_settings blijven gelden. De poort rls-scheiding toetst de tabel en meldt
   hem als niet gedraaid (exit 3) zolang hij er niet is.
+- 121 indeling_ai_voorstellen: NIET GEDRAAID (klaargezet 7 december 2026, dashboard-indelingen fase 8).
+  Het dagplafond van het AI-voorstel ("Stel een indeling voor"): een tabel met een rij per voorstel en
+  de rpc claim_indeling_ai_voorstel (atomair, advisory lock per bureau en UTC-dag, hooguit 20). Alleen
+  de service-rol; RLS aan zonder policy. Zonder deze migratie geeft POST /api/indeling/voorstel een 503
+  en roept hij geen model aan (fail closed); INDELING_AI staat standaard uit. Draaien pas met akkoord
+  van de eigenaar. Terugweg in de kop van het bestand (alleen tellers).
 
 ## De volgorde bij de O1-deploy
 

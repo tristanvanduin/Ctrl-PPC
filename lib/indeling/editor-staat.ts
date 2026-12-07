@@ -34,6 +34,15 @@ export function kiesSjabloon(sjabloon: SjabloonId, weergave: Weergave): Concept 
   return { sjabloon, blokken: sjabloonBlokken(sjabloon, weergave).map((id) => ({ id })), aangepast: false, volgt: false };
 }
 
+/**
+ * Een AI-voorstel (fase 8) als concept: alleen het sjabloon (zoals een chip), of eigen blokken. Wordt
+ * nooit opgeslagen zonder Opslaan: dit gaat alleen naar het live voorbeeld, net als elke wijziging.
+ */
+export function conceptUitVoorstel(sjabloon: SjabloonId, blokken: readonly BlokInstelling[] | null, weergave: Weergave): Concept {
+  if (!blokken || blokken.length === 0) return kiesSjabloon(sjabloon, weergave);
+  return { sjabloon, blokken: blokken.map((b) => ({ ...b })), aangepast: true, volgt: false };
+}
+
 /** Wat Opslaan doet: niets (een volger die niets veranderde) of deze indeling als keuze. */
 export type OpslagActie = { soort: "niets" } | { soort: "keuze"; indeling: DashboardIndeling };
 

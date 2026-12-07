@@ -118,7 +118,10 @@ export function rechtenUitAntwoord(ok: boolean, body: unknown): { rechten: Indel
   if (!ok || !body || typeof body !== "object") return { rechten: GEEN_RECHTEN, kijker: false };
   const b = body as { rechten?: Partial<IndelingRechten> | null; kijker?: unknown };
   const r = b.rechten ?? {};
-  return { rechten: { schrijven: r.schrijven === true, eigen: r.eigen === true, bureau: r.bureau === true }, kijker: b.kijker === true };
+  return {
+    rechten: { schrijven: r.schrijven === true, eigen: r.eigen === true, bureau: r.bureau === true, ...(r.ai === true ? { ai: true as const } : {}) },
+    kijker: b.kijker === true,
+  };
 }
 
 interface Gelezen { keuze: SjabloonId | null | undefined; klant: DashboardIndeling | null | undefined; bureau: DashboardIndeling | null; rechten: IndelingRechten; kijker: boolean }
