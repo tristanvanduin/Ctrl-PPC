@@ -27,7 +27,8 @@
 //   - de taalinvoer (client_settings, blended_account_monthly) niet te lezen: de taal omzet, wat er
 //     altijd stond; het verslag zegt taalFout.
 //
-// Geen white label: het rapport houdt het merklogo en het klantlogo (rapport-opbouw.ts, BRANDING).
+// Het merk (merklogo, of het bureaulogo met white label) leest deze lezer niet: dat doet rapport-merk.ts,
+// los van de indeling, omdat een fout daar open terugvalt en hier dicht.
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { leesIndelingBronnen } from "@/lib/indeling/indeling-server";

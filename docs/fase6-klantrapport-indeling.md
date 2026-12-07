@@ -36,8 +36,8 @@ voor de klant is, zonder blokken zonder data, en in de kanaaltaal van het sjablo
    volgorde samenvatting, maandverloop, acties, kanalen, landen. Bewezen tegen een golden van de OUDE
    renderer (508fa55): tekst per pagina en een vingerafdruk van de elementboom per pagina, op de demo,
    een landenrapport en de combinatie (kanalen én landen). Ook langs het pad van de ROUTE
-   (`rapportInhoudUit`, `leesRapportOpbouw`, `pdfPropsUitRapport`), met een bureau dat white label aan
-   heeft en een logo: dezelfde boom.
+   (`rapportInhoudUit`, `leesRapportOpbouw`, `leesRapportMerk`, `pdfPropsUitRapport`): zonder white
+   label, en met white label maar een ongeldig logo, dezelfde boom.
 2. **Niet voor klant is een tak-regel.** Staat een blok op niet voor klant, dan komt geen pagina van zijn
    tak in de PDF, ook niet via een ander blok met dezelfde tak, en ook niet in het standaardpad of na een
    licentieterugval. Een verborgen kanalen-tak verbergt ook de verdeling (`AFGELEIDE_TAK`: dezelfde
@@ -56,10 +56,13 @@ voor de klant is, zonder blokken zonder data, en in de kanaaltaal van het sjablo
    heeftOmzet = omzet in dit rapport of in een maand van `blended_account_monthly`. Alleen vaste codetekst
    verandert (tegels, labels, grafieklabels, bulletprefixen); de omzetpagina's vallen weg; modeltekst
    blijft.
-7. **Branding.** Ongewijzigd: het merklogo en het klantlogo. Geen bureaulogo (eis 7: het label blijft;
-   spec 2.6). Een eerste versie zette het white-label-logo in de PDF; dat veranderde het standaardrapport
-   van de demo (het logo van Demo is een placeholder van 1x1: een zwart vlak op de omslag en in elke voet)
-   en koos bij een klant onder twee bureaus het logo van het bureau met het kleinste id.
+7. **Branding.** Besluit eigenaar (7 december 2026): "Bureau logo is white label, dit moet gekocht
+   worden." Zonder white label het merklogo en het klantlogo, gelijk aan de golden. Met white label en een
+   geldig logo vervangt het bureaulogo het merklogo op elke plek en vervalt de standaard omslagfoto. De
+   regel, het bureau, de logocontrole en wat er aan merktekens in de PDF staat:
+   `docs/whitelabel-klantrapport.md` en de kop van `lib/client-reports/rapport-merk.ts`. Een eerste
+   versie in fase 6 zette elk white-label-logo erin (ook het placeholderlogo van 1x1 van Demo, en bij
+   twee bureaus dat met het kleinste id); de nieuwe regel weigert allebei.
 8. **Fouten.** De keuze, het bureau of de bureaustandaard niet te lezen (of trager dan 8 s): een 503 en
    geen PDF (dicht, niet open), ook voor een klant zonder eigen keuze: zonder bureau of bureaustandaard is
    niet te weten of die blokken verbergt. Licentie niet te lezen: basis. Taalinvoer niet te lezen: omzet.
@@ -81,9 +84,8 @@ ingeperkt, taal, takken, de uitkomst per blok met reden, terugval en verborgen t
 
 1. Een leesfout van de indeling: 503 (nu) of het standaardrapport (altijd een PDF, bij een storing ook
    wat verborgen hoort)?
-2. White label in de PDF: een bureaulogo naast of in plaats van het merklogo? Dan eerst het placeholderlogo
-   van Demo vervangen, het logo valideren (formaat en afmeting uit de PNG-kop) en bepalen welk bureau het is
-   bij een klant onder meer bureaus (het bureau van wie het rapport maakt, niet het kleinste id).
+2. (Beantwoord 7 december 2026: het bureaulogo in plaats van het merklogo, alleen met white label; zie
+   `docs/whitelabel-klantrapport.md`.)
 3. Kanaaltaal ook bij de productstandaard (een leadklant zonder keuze ziet in de PDF nog "Omzet € 0")?
 4. De in-app weergave (Planning & rapportage > Rapportages) toont een viewer het volledige rapport. De
    PDF is een weergaveregel, geen datagrens. Filteren met dezelfde opbouw?
@@ -96,7 +98,8 @@ ingeperkt, taal, takken, de uitkomst per blok met reden, terugval en verborgen t
 
 - De route end-to-end (`GET /api/client-reports/pdf?report_id=67719a26-…`) schrijft een voortgangsrij,
   een upload en een `client_files`-rij: alleen met akkoord. Controleer dan de tekst tegen de golden en
-  `metadata.indeling` (bron product, standaardtakken), en dat er geen bureaulogo in staat.
+  `metadata.indeling` (bron product, standaardtakken), en `metadata.merk`: zonder white label geen
+  bureaulogo; met white label en een geldig logo het bureaulogo (Demo: `logo_te_klein`, het 1x1-logo).
 - `scripts/check-pdf-kwaliteit.mjs` toetst de SOP-PDF, niet dit rapport; draai hem in de gewone
   browserronde, er wordt geen verandering verwacht. Rookproef, kaartoverloop en cijfercontrole: het
   dashboard is niet veranderd.
