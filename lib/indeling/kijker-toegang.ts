@@ -1,7 +1,16 @@
-// "Niet voor klant" als DATAGRENS: een meekijker (rol viewer) haalt de data van een blok dat voor hem
-// verborgen is ook via de API niet op (besluit eigenaar, 7 december 2026). Tot dan liet alleen de
-// indeling het blok weg (lib/indeling/kijker.ts); de route erachter gaf de data aan iedereen met
-// client:read, en dat heeft de viewer.
+// "Niet voor klant" en de API: een meekijker (rol viewer) hoort de data van een blok dat voor hem
+// verborgen is ook via de API niet op te halen (besluit eigenaar, 7 december 2026). Tot dan liet
+// alleen de indeling het blok weg (lib/indeling/kijker.ts); de route erachter gaf de data aan
+// iedereen met client:read, en dat heeft de viewer.
+//
+// WAT DIT WEL EN NIET DICHTZET. Deze controle sluit een ROUTE, niet de TABELLEN erachter. Er is
+// vandaag een route die alleen data van verborgen blokken levert (/api/overzicht/logboek), en die
+// weigert de viewer. Maar van de zes bronnen van het logboek leest de viewer er vijf ook elders, met
+// hetzelfde client:read (LOGBOEK_BRONNEN_ELDERS hieronder; de test legt elke regel tegen de code).
+// Alleen de lijst met analyseruns (generation_jobs) krijgt hij nergens anders. Logboek en Wat nu zijn
+// voor een viewer dus GEEN datagrens: dat vraagt eerst een besluit over de rol (mag een viewer
+// client_notes en sprint_hypotheses lezen, dus notities, to-do's, voorstellen en hypothesen, en de
+// syncruns en Code Rood-meldingen?), niet over de indeling.
 //
 // ── EEN REGEL, DEZELFDE ALS DE PAGINA ──────────────────────────────────────
 //
@@ -27,14 +36,31 @@
 // daaronder de blokken die een bureau per klant op "niet voor klant" kan zetten.
 //
 //   blok           data                                            geblokt?
-//   logboek        GET /api/overzicht/logboek (leesLogboek)        JA: alleen het Overzicht leest deze
-//   watnu          GET /api/overzicht/logboek (zelfde lijst)       route, en alleen voor deze twee
-//                                                                  blokken. Ziet de viewer Wat nu wel
-//                                                                  en het Logboek niet, dan krijgt hij
-//                                                                  alleen wat Wat nu toont (de open
-//                                                                  to-do's en de voorstellen, met hun
-//                                                                  twee bronregels); ziet hij geen van
-//                                                                  beide, een 403.
+//   logboek        GET /api/overzicht/logboek (leesLogboek), uit   DEELS. De route is exclusief (alleen
+//                  zes bronnen: code-rood, sync, analyses,         Logboek en Wat nu lezen hem) en
+//                  voorstellen, hypothesen, notities               weigert de viewer met 403; de DATA
+//                                                                  is dat niet. Alleen de analyseruns
+//                                                                  (generation_jobs) leest hij nergens
+//                                                                  anders. Code Rood via GET
+//                                                                  /api/adoptie/code-rood (ook de
+//                                                                  banner), de syncruns via GET
+//                                                                  /api/sync[/kanaal] (de laatste vijf
+//                                                                  per kanaal), voorstellen en
+//                                                                  hypothesen via GET
+//                                                                  /api/data/sprint_hypotheses
+//                                                                  (Bevindingen, Sprintplanning),
+//                                                                  notities en to-do's via GET
+//                                                                  /api/data/client_notes (ClientNotes
+//                                                                  onder elk tabblad, ook het
+//                                                                  Overzicht). LOGBOEK_BRONNEN_ELDERS.
+//   watnu          GET /api/overzicht/logboek (zelfde lijst):      NEE, in feite. De route geeft een
+//                  open to-do's (client_notes) en wachtende        viewer die alleen Wat nu ziet alleen
+//                  voorstellen (sprint_hypotheses)                 die regels, en wie geen van beide
+//                                                                  ziet een 403. Maar beide bronnen
+//                                                                  leest hij elders: ClientNotes staat
+//                                                                  onder het blok op dezelfde pagina,
+//                                                                  de voorstellen staan op Bevindingen
+//                                                                  en in /api/data/sprint_hypotheses.
 //   weglekken      /api/data/<kanaal>_campaign_daily, de           NEE: dezelfde rijen tekenen het blok
 //                  campagnenamen en client_settings (dbSelect)     Campagnes en het kanaaltabblad ("Wat
 //                                                                  er draait"), en de tabel Waar het
@@ -65,11 +91,14 @@
 //                                                                  kanaaltabbladen.
 //
 // Wil "niet voor klant" voor die blokken ook een datagrens zijn, dan moet eerst de vraag beantwoord
-// worden wat de viewer op de kanaaltabbladen hoort te zien: dat is een beslissing over de rol, niet
-// over de indeling van het Overzicht.
+// worden wat de viewer op de kanaaltabbladen, Bevindingen, Sprintplanning en in de notities hoort te
+// zien: dat is een beslissing over de rol, niet over de indeling van het Overzicht.
 //
 // Elke route die deze controle hoort te hebben, staat in VERBORGEN_BLOK_ROUTES; de test
-// (lib/indeling/__kijker_toegang_test.ts) eist dat elk bestand daarin kijkerBesluit aanroept.
+// (lib/indeling/__kijker_toegang_test.ts) eist dat elk bestand daarin kijkerBesluit aanroept, en dat
+// elke route die leesLogboek aanroept in die lijst staat. Dat bewaakt de AGGREGERENDE functie, niet
+// de tabellen: een dbSelect("client_notes") of dbSelect("sprint_hypotheses") in een nieuw onderdeel
+// gaat gewoon door /api/data, en daar is client:read genoeg.
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { BlokId } from "./catalogus";
@@ -89,6 +118,26 @@ export const VERBORGEN_BLOK_ROUTES: Readonly<Record<string, readonly BlokId[]>> 
  * aanroept, hoort in VERBORGEN_BLOK_ROUTES te staan; de test zoekt ze in app/api.
  */
 export const VERBORGEN_BLOK_BRONNEN: readonly string[] = ["leesLogboek"];
+
+/**
+ * Per bron van het logboek: de tabellen, en waar een viewer (alleen client:read) dezelfde rijen ook
+ * leest zonder deze controle. Leeg = nergens anders, zover nagegaan op 7 december 2026. De test legt
+ * elke regel tegen de code (het leesbeleid van /api/data, capabilityForApi en de routes zelf); sluit
+ * iemand zo'n weg of opent hij er een, dan faalt de test tot deze lijst weer klopt. Dit is de eerlijke
+ * stand: de 403 op het logboek is een slot op de som, en alleen de analyseruns zitten er echt achter.
+ * (De chat leest sprint_hypotheses ook, maar alleen in de POST, en die eist settings:write.)
+ */
+export const LOGBOEK_BRONNEN_ELDERS: Readonly<Record<LogboekBronNaam, { tabellen: readonly string[]; elders: readonly string[] }>> = {
+  "code-rood": { tabellen: ["code_rood_meldingen"], elders: ["/api/adoptie/code-rood"] },
+  sync: {
+    tabellen: ["sync_runs", "meta_sync_runs", "linkedin_sync_runs", "microsoft_sync_runs"],
+    elders: ["/api/sync", "/api/sync/meta", "/api/sync/linkedin", "/api/sync/microsoft"],
+  },
+  analyses: { tabellen: ["generation_jobs"], elders: [] },
+  voorstellen: { tabellen: ["sprint_hypotheses"], elders: ["/api/data/sprint_hypotheses"] },
+  hypothesen: { tabellen: ["sprint_hypotheses"], elders: ["/api/data/sprint_hypotheses"] },
+  notities: { tabellen: ["client_notes"], elders: ["/api/data/client_notes"] },
+};
 
 /** De melding bij een 403. Kort, en zonder te zeggen wat er in het blok staat. */
 export const VERBORGEN_BLOK_TEKST = "Dit onderdeel is voor meekijkers niet beschikbaar";

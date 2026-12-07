@@ -578,7 +578,12 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
   // als zijn GELDENDE indeling ze toont (zonder ?indeling=, net als de route): de route
   // /api/overzicht/logboek weigert hem anders met een 403 (lib/indeling/kijker-toegang.ts), en dan
   // stond er een foutmelding op de plek van het blok.
-  const kijkerZicht = useMemo(() => (kijker ? kijkerBlokIds(geldendeIndeling.indeling) : null), [kijker, geldendeIndeling]);
+  // Alleen voor een BEKENDE viewer, niet zolang de rol nog onbekend is (kijkerOnbekend): anders zag
+  // elke andere rol bij een trage sessielezing op een kanaaltabblad eerst geen logboek en Wat nu, en
+  // sprong de kop daarna van col-span-12 naar 8. Een viewer die in die korte tijd nog onbekend is,
+  // krijgt het blok heel even te zien, maar de route geeft hem een 403 of 503 zonder data.
+  const kijkerZeker = indeling.kijker || toegang.role === "viewer";
+  const kijkerZicht = useMemo(() => (kijkerZeker ? kijkerBlokIds(geldendeIndeling.indeling) : null), [kijkerZeker, geldendeIndeling]);
   const kijkerZiet = (id: "logboek" | "watnu") => kijkerZicht?.has(id) ?? true;
   const kopMetLogboek = (standaardOpmaak || channel !== "blended" || indelingBlokken.includes("logboek")) && kijkerZiet("logboek");
   // En het adres zelf rechtzetten als er iets staat wat niet kan (een onbekend kanaal, een kanaal

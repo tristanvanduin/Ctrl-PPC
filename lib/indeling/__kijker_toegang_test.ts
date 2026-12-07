@@ -1,12 +1,14 @@
-// "Niet voor klant" als datagrens (besluit eigenaar 7 december 2026): een viewer haalt de data van een
-// blok dat voor hem verborgen is ook via de API niet op. Zie de kop van lib/indeling/kijker-toegang.ts.
+// "Niet voor klant" en de API (besluit eigenaar 7 december 2026): de route van een verborgen blok
+// weigert een viewer. Wat dat wel en niet dichtzet (een route, niet de tabellen; LOGBOEK_BRONNEN_ELDERS)
+// staat in de kop van lib/indeling/kijker-toegang.ts; [5] legt die lijst tegen de code.
 // Draaien: tsx --tsconfig ./tsconfig.json lib/indeling/__kijker_toegang_test.ts
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { FakeSupabase } from "../decision/__fake_supabase";
-import { ALL_CLIENTS, canAccessClient, ROLES, type Role } from "../auth/roles";
+import { ALL_CLIENTS, canAccessClient, capabilityForApi, isCronPath, ROLE_CAPABILITIES, ROLES, type Role } from "../auth/roles";
+import { readPolicyFor } from "../data-access/read-policy";
 import { magBureau } from "../auth/bureaugrens";
 import { BLOK_CATALOGUS, BLOK_IDS } from "./catalogus";
 import { INDELING_TABEL, vergeetTabelstand } from "./keuze-opslag";
@@ -14,7 +16,7 @@ import { PRODUCTSTANDAARD, voorKlantVan } from "./sjablonen";
 import { kijkerBlokIds, voorKijker } from "./kijker";
 import type { IndelingGebruikerServer } from "./indeling-server";
 import {
-  isWatNuRegel, kijkerBesluit, logboekVoorVrager, magKijkerBlokZien, VERBORGEN_BLOK_BRONNEN, VERBORGEN_BLOK_ROUTES,
+  isWatNuRegel, kijkerBesluit, LOGBOEK_BRONNEN_ELDERS, logboekVoorVrager, magKijkerBlokZien, VERBORGEN_BLOK_BRONNEN, VERBORGEN_BLOK_ROUTES,
   VERBORGEN_BLOK_TEKST, weigeringVerborgenBlok, zichtbaarVoorKijker,
 } from "./kijker-toegang";
 import type { Logboek, LogboekItem } from "../overzicht/logboek";
@@ -159,7 +161,66 @@ async function main(): Promise<void> {
     const dash = zonderCommentaar(bron("components/dashboard/client-dashboard.tsx"));
     check("de pagina toont een viewer op een kanaal het logboek en Wat nu alleen als de route ze ook geeft",
       /kijkerBlokIds\(geldendeIndeling\.indeling\)/.test(dash) && /kijkerZiet\("logboek"\)/.test(dash) && /kijkerZiet\("watnu"\)/.test(dash));
+    // Alleen een BEKENDE viewer: met `kijker` (dat ook waar is zolang de rol onbekend is) verdwenen
+    // logboek en Wat nu op een kanaaltabblad bij een trage sessielezing ook voor elke andere rol.
+    const zeker = /const kijkerZeker = ([^;]+);/.exec(dash)?.[1] ?? "";
+    check("op een kanaal verbergt de pagina het logboek alleen voor een bekende viewer, niet voor een onbekende rol",
+      /const kijkerZicht = useMemo\(\(\) => \(kijkerZeker \?/.test(dash) && /indeling\.kijker/.test(zeker) && /toegang\.role === "viewer"/.test(zeker) && !/kijkerOnbekend|\bkijker\b(?!Zeker)/.test(zeker.replace(/indeling\.kijker/g, "")), zeker);
   }
+
+  console.log("[5] eerlijkheid: waar de viewer de bronnen van het logboek ook leest");
+  {
+    // De 403 op het logboek sluit een ROUTE. LOGBOEK_BRONNEN_ELDERS zegt per bron waar dezelfde rijen
+    // ook met client:read te lezen zijn; deze controle legt dat tegen de code, beide kanten op.
+    const kijkerRechten = new Set<string>(ROLE_CAPABILITIES.viewer);
+    const api = walk(join(WORTEL, "app", "api")).filter((p) => /route\.tsx?$/.test(p));
+    const urlVan = (p: string) => "/" + relative(join(WORTEL, "app"), p).split("\\").join("/").replace(/\/route\.tsx?$/, "").replace(/\[[^\]]+\]/g, "x");
+    const getDeel = (code: string) => {
+      const start = code.search(/export (?:async )?function GET\b/);
+      if (start < 0) return "";
+      const rest = code.slice(start + 1);
+      const eind = rest.search(/export (?:async )?function (?:POST|PUT|PATCH|DELETE)\b/);
+      return eind < 0 ? rest : rest.slice(0, eind);
+    };
+    const leestTabel = (code: string, tabel: string) => new RegExp(`\\.from\\(\\s*"${tabel}"\\s*\\)`).test(code);
+
+    check("elke bron van het logboek staat in de lijst", Object.keys(LOGBOEK_BRONNEN_ELDERS).sort().join() === ["analyses", "code-rood", "hypothesen", "notities", "sync", "voorstellen"].join());
+    for (const [naam, { tabellen, elders }] of Object.entries(LOGBOEK_BRONNEN_ELDERS)) {
+      for (const pad of elders) {
+        check(`${naam}: ${pad} vraagt alleen wat een viewer heeft`, kijkerRechten.has(capabilityForApi(pad, "GET")) && !isCronPath(pad), capabilityForApi(pad, "GET"));
+        const dataTabel = /^\/api\/data\/(\w+)$/.exec(pad)?.[1];
+        if (dataTabel) {
+          const beleid = readPolicyFor(dataTabel);
+          check(`${naam}: ${dataTabel} staat open in het leesbeleid van /api/data voor client:read`, tabellen.includes(dataTabel) && beleid !== null && kijkerRechten.has(beleid.capability), JSON.stringify(beleid));
+        } else {
+          const bestand = api.find((p) => urlVan(p) === pad);
+          const get = bestand ? getDeel(zonderCommentaar(readFileSync(bestand, "utf8"))) : "";
+          check(`${naam}: ${pad} leest in zijn GET een tabel van deze bron`, tabellen.some((t) => leestTabel(get, t)), bestand ?? "geen route");
+        }
+      }
+      if (elders.length > 0) {
+        // Elke tabel van de bron is elders te lezen; anders zegt de lijst te veel.
+        const gedekt = (t: string) => elders.some((pad) => pad === `/api/data/${t}` || leestTabel(getDeel(zonderCommentaar(readFileSync(api.find((p) => urlVan(p) === pad) ?? __filename, "utf8"))), t));
+        check(`${naam}: elke tabel van de bron is langs een van die wegen te lezen`, tabellen.every(gedekt), tabellen.filter((t) => !gedekt(t)).join());
+      } else {
+        // Nergens anders: niet in het leesbeleid voor de viewer, en geen GET buiten de cron die de tabel noemt.
+        for (const t of tabellen) {
+          const beleid = readPolicyFor(t);
+          check(`${naam}: ${t} staat niet open in /api/data voor een viewer`, !beleid || !kijkerRechten.has(beleid.capability), JSON.stringify(beleid));
+          const open = api.filter((p) => !Object.keys(VERBORGEN_BLOK_ROUTES).includes(relative(WORTEL, p).split("\\").join("/")) && !isCronPath(urlVan(p))
+            && kijkerRechten.has(capabilityForApi(urlVan(p), "GET")) && getDeel(zonderCommentaar(readFileSync(p, "utf8"))).includes(`"${t}"`)).map(urlVan);
+          check(`${naam}: geen GET-route voor een viewer die ${t} noemt`, open.length === 0, open.join());
+        }
+      }
+    }
+    // De onderdelen die de pagina van de viewer zelf tekent, uit dezelfde tabellen.
+    check("ClientNotes staat in het dashboard en leest client_notes", /<ClientNotes\b/.test(dash()) && /dbSelect<\w+>\("client_notes"/.test(bron("components/dashboard/client-notes.tsx")));
+    check("Bevindingen (ProposalQueue) leest sprint_hypotheses", /dbSelect<\w+>\("sprint_hypotheses"/.test(bron("components/insights/proposal-queue.tsx")));
+  }
+}
+
+function dash(): string {
+  return zonderCommentaar(bron("components/dashboard/client-dashboard.tsx"));
 }
 
 main().catch((e) => check("draait", false, String((e as Error)?.stack ?? e))).finally(() => {

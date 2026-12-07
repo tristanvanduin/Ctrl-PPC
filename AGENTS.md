@@ -153,15 +153,25 @@ van beide telt `false` niet: haal beide regels weg. De proefbank en `score-evalu
 CRON_SECRET mee. Ontbreekt de Supabase-configuratie, dan geeft de middleware een 503 op elk beveiligd
 pad (behalve met `false`).
 
-## "Niet voor klant" is ook een datagrens
+## "Niet voor klant" en de API: een route dicht, de data niet
 
-Een meekijker (rol viewer) krijgt de data van een blok dat voor hem verborgen is ook via de API niet
-(besluit eigenaar, 7 december 2026). Een route waarvan de data alleen bij zo'n blok hoort, roept
+Besluit eigenaar (7 december 2026): een meekijker (rol viewer) hoort de data van een blok dat voor hem
+verborgen is ook via de API niet te krijgen. Een route waarvan de data alleen bij zo'n blok hoort, roept
 `kijkerBesluit` en `weigeringVerborgenBlok` aan (`lib/indeling/kijker-toegang.ts`, 403) en staat in
-`VERBORGEN_BLOK_ROUTES`; vandaag alleen `/api/overzicht/logboek` (Logboek en Wat nu). De tabel blok ->
+`VERBORGEN_BLOK_ROUTES`; vandaag alleen `/api/overzicht/logboek` (Logboek en Wat nu).
+
+**Dat is een slot op de route, geen datagrens.** Van de zes bronnen van het logboek leest een viewer er
+vijf ook elders met `client:read`: notities en to-do's (`client_notes`: ClientNotes onder elk tabblad,
+`/api/data/client_notes`), voorstellen en hypothesen (`sprint_hypotheses`: Bevindingen, Sprintplanning,
+`/api/data/sprint_hypotheses`), de syncruns (`GET /api/sync[/kanaal]`) en Code Rood
+(`/api/adoptie/code-rood`). Alleen de analyseruns (`generation_jobs`) zitten er echt achter. Wat nu leest
+dus niets wat de viewer niet elders krijgt. `LOGBOEK_BRONNEN_ELDERS` houdt dat per bron bij en de test
+legt elke regel tegen de code. Een echte datagrens is eerst een besluit over de rol. De tabel blok ->
 routes, en waarom de andere blokken (gedeelde bronnen) niet geblokt zijn, staat in de kop van dat bestand.
-Een nieuwe route die `leesLogboek` (of een andere bron in `VERBORGEN_BLOK_BRONNEN`) aanroept zonder in de
-lijst te staan, laat `lib/indeling/__kijker_toegang_test.ts` falen.
+
+De test bewaakt de route en de aggregerende functie, niet de tabellen: een nieuwe route die `leesLogboek`
+(of een andere bron in `VERBORGEN_BLOK_BRONNEN`) aanroept zonder in de lijst te staan, laat
+`lib/indeling/__kijker_toegang_test.ts` falen; een `dbSelect("client_notes")` in een nieuw onderdeel niet.
 
 ## De browser-rookproef
 

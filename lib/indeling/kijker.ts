@@ -5,15 +5,17 @@
 // verborgen wordt, staat nog in de DOM en in het antwoord; een klant die de broncode opent, leest dan
 // het logboek en de to-do's van het bureau.
 //
-// OOK EEN DATAGRENS, WAAR DAT KAN (besluit eigenaar 7 december 2026). Tot dan bepaalde dit alleen
-// welke blokken de pagina van een viewer TEKENT; de routes erachter eisten client:read, en wie ze zelf
-// aanriep kreeg de data. Nu weigert een route waarvan de data UITSLUITEND bij een blok hoort, de
-// viewer met een 403 als dat blok voor hem verborgen is (lib/indeling/kijker-toegang.ts, met de
-// tabel blok -> routes in de kop). Vandaag is dat /api/overzicht/logboek (Logboek en Wat nu). De
+// WEERGAVE, EN MAAR EEN ROUTE DICHT (besluit eigenaar 7 december 2026). Dit bepaalt welke blokken de
+// pagina van een viewer TEKENT. Een route waarvan de data UITSLUITEND bij verborgen blokken hoort,
+// weigert de viewer bovendien met een 403 (lib/indeling/kijker-toegang.ts, met de tabel blok ->
+// routes in de kop); vandaag is dat /api/overzicht/logboek (Logboek en Wat nu). Dat is een slot op
+// de ROUTE, niet op de data: notities, to-do's, voorstellen, hypothesen, syncruns en Code Rood leest
+// de viewer ook elders met client:read (/api/data, ClientNotes, Bevindingen, /api/sync,
+// /api/adoptie/code-rood; LOGBOEK_BRONNEN_ELDERS). Alleen de analyseruns zitten er echt achter. De
 // andere blokken lezen data die ook een zichtbaar blok of een kanaaltabblad gebruikt (de blended
-// route, /api/data, /api/geo); daar blijft "niet voor klant" een weergavekeuze, en de kop van
-// kijker-toegang.ts zegt per blok waarom. Blokken die de viewer wel ziet, bepaalt dezelfde regel als
-// hieronder (kijkerBlokIds), zodat pagina en route nooit iets anders zeggen.
+// route, /api/data, /api/geo). Een echte datagrens is een besluit over de rol, niet over de indeling.
+// Blokken die de viewer wel ziet, bepaalt dezelfde regel als hieronder (kijkerBlokIds), zodat pagina
+// en route nooit iets anders zeggen.
 //
 // EEN SJABLOON WORDT UITGESCHREVEN. Zonder eigen blokken volgt een indeling de lijst van zijn
 // sjabloon, en daarin staan blokken die standaard niet voor de klant zijn (Wat nu, Weglekken,

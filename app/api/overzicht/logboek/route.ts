@@ -29,6 +29,8 @@ import { kijkerBesluit, logboekVoorVrager, VERBORGEN_BLOK_ROUTES, weigeringVerbo
  *      blokken, Logboek en Wat nu, en van niets anders. Een meekijker (viewer) die geen van beide
  *      ziet in de geldende indeling van de klant, krijgt een 403; ziet hij alleen Wat nu, dan alleen
  *      de regels die Wat nu toont (lib/indeling/kijker-toegang.ts). Andere rollen: ongewijzigd.
+ *      De ROUTE is exclusief, de DATA niet: van de zes bronnen leest een viewer er vijf ook elders
+ *      met client:read (LOGBOEK_BRONNEN_ELDERS); alleen de analyseruns zitten er echt achter.
  *
  * ALLEEN LEZEN, met de service-role client net als de blended route. Voor de demoklant komen er
  * voorbeeldregels bij (klokrelatief, per stuk gemarkeerd); zonder Supabase-configuratie krijgt de
