@@ -1,8 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Info } from "lucide-react";
-import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
+import { Uitleg } from "@/components/ui/uitleg";
 import { formatCurrency, formatNumber, formatPercent, formatRoas } from "@/lib/forecast-format";
 
 // Feedback punt 29+31: "onder elk campagnetype hangen verschillende kanalen en verschillende
@@ -55,14 +54,8 @@ function MetricCard({ criterion, value }: { criterion: EvalCriterionLike; value:
     <div className="rounded-lg border border-border bg-gray-50/60 px-3 py-2.5">
       <div className="flex items-start justify-between gap-2">
         <span className="text-meta font-medium text-brand-gray">{criterion.label}</span>
-        <Tooltip>
-          <TooltipTrigger className="shrink-0 cursor-help text-muted-foreground hover:text-brand-blue-ink">
-            <Info className="w-3.5 h-3.5" />
-          </TooltipTrigger>
-          <TooltipContent side="top" className="max-w-64 items-start text-left leading-snug">
-            <span className="block">{criterion.why}</span>
-          </TooltipContent>
-        </Tooltip>
+        {/* Waarom dit criterium telt, achter de i (het ene Uitleg-onderdeel: opent ook op tik). */}
+        <Uitleg label={`Waarom ${criterion.label}`}>{criterion.why}</Uitleg>
       </div>
       {criterion.available ? (
         <p className="mt-1 text-lead font-bold text-brand-blue-ink">

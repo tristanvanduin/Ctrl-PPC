@@ -92,6 +92,10 @@ const win: Record<string, unknown> = {
   navigator: { userAgent: "node" },
 };
 win.window = win; win.self = win;
+// De i (components/ui/uitleg.tsx) is sinds 7 december 2026 een Popover van base-ui; die vraagt bij
+// het opruimen van zijn knop `getWindow(el).HTMLElement` op (floating-ui), en dat venster is dit
+// nepvenster. Zonder deze drie gaf `instanceof` een TypeError en viel het Overzicht in zijn foutgrens.
+Object.assign(win, { HTMLElement: N, Element: N, Node: N });
 Object.assign(globalThis, {
   window: win, document: doc, localStorage: ls, sessionStorage: ls, ResizeObserver: win.ResizeObserver,
   IntersectionObserver: win.IntersectionObserver, requestAnimationFrame: win.requestAnimationFrame,

@@ -154,7 +154,8 @@ console.log("De kaart, gerenderd");
   const verwachtVerschil = verschilTekst(ytd / conv2025)!;
   check(`tegen vorig jaar: ${verwachtVerschil} bij de conversies`, t.includes(verwachtVerschil), t.slice(0, 600));
   check("het tempo per maand staat in de voetregel", t.includes(`Gemiddeld per maand: ${formatNumber(ytd / 8)} conversies`), t);
-  check("het voorbehoud van de optelling staat erbij", /een bovengrens, geen exacte telling/.test(t));
+  // Achter de i sinds 7 december 2026 (de tekst bewaakt lib/__uitleg_eindkeuring_test.ts).
+  check("het voorbehoud van de optelling staat achter de i", /aria-label="Uitleg bij het jaaroverzicht"/.test(html));
   check("waar het doel vandaan komt, in plaats van 'geen jaardoel in het systeem'", /jaardoel/.test(t) && !/geen jaardoel in het systeem/.test(t));
 
   check("de lade is een knop, dicht", /<button[^>]*aria-expanded="false"[^>]*>(?:(?!<\/button>).)*Verloop en prognose/.test(html));

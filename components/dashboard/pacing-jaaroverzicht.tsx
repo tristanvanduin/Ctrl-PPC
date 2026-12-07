@@ -37,6 +37,7 @@ import { doelVoetregel, gemiddeldPerMaand, pacingJaarRijen, verschilTekst, verge
 import type { BlendedKanaalReeks } from "@/lib/api/blended-historical";
 import { Vensterlabel } from "@/components/ui/vensterlabel";
 import { Lade, Uitklap } from "@/components/ui/disclosure";
+import { Uitleg } from "@/components/ui/uitleg";
 import { useBlendedPacing, type BlendedPacingCijfers, type PacingDataStand } from "./blended-pacing";
 import { BudgetAdvies, PerformanceChartView } from "./performance-chart";
 import { useKanaalData } from "./channel-data-provider";
@@ -226,9 +227,13 @@ export function PacingJaaroverzicht({ data, forecast, perKanaal = null, dataStan
           {/* Waar het doel vandaan komt, in plaats van een voetnoot die zegt dat er geen is, en over
               welke kanalen het oordeel gaat (lib/doel/jaardoel.ts). */}
           {doelVoetregel(bereik, reeks, forecast, rijen.map((r) => r.sleutel))}
-          {" "}Kosten hebben geen doel en dus geen oordeel.
-          {metVorigJaar && " De conversies zijn de som over de kanalen, elk met zijn eigen attributievenster: een bovengrens, geen exacte telling."}
           {uitgesloten && ` ${uitgesloten}`}
+          {/* Hoe het gerekend is achter de i (besluit eigenaar, 7 december 2026); welke kanalen
+              buiten het oordeel vallen blijft zichtbaar. */}
+          {" "}<Uitleg label="Uitleg bij het jaaroverzicht" className="align-middle">
+            Kosten hebben geen doel en dus geen oordeel.
+            {metVorigJaar && " De conversies zijn de som over de kanalen, elk met zijn eigen attributievenster: een bovengrens, geen exacte telling."}
+          </Uitleg>
         </p>
         </div>
         </Uitklap>
@@ -239,8 +244,10 @@ export function PacingJaaroverzicht({ data, forecast, perKanaal = null, dataStan
         <PerformanceChartView clientData={data} forecast={forecast} metric={getoondeMetriek} onMetricChange={onMetricChange} inLade beginWeergave={grafiekBegin} reeks={reeks} />
         {c && pacing && (
           <div className="border-t border-border px-5 py-4">
-            <h4 className="text-meta font-semibold uppercase tracking-wider text-muted-foreground">
+            <h4 className="flex items-center gap-1.5 text-meta font-semibold uppercase tracking-wider text-muted-foreground">
               De vergelijking met vorig jaar · jaar tot en met {formatMonth(c.totMaand)}
+              {/* De methode van de voetregel achter de i, zoals in de pacing van Alle kanalen. */}
+              <Uitleg label="Uitleg bij de vergelijking met vorig jaar">{pacing.methode}</Uitleg>
             </h4>
             {/* De twee bedragen achter het percentage in de tabel: dezelfde kanalen aan beide
                 kanten, dus niet het jaartotaal uit de kolom hierboven als een kanaal later begon. */}
@@ -266,7 +273,7 @@ export function PacingJaaroverzicht({ data, forecast, perKanaal = null, dataStan
                 </div>
               )}
             </dl>
-            <p className="mt-3 text-meta leading-snug text-muted-foreground">{pacing.voetregel}</p>
+            {pacing.stand && <p className="mt-3 text-meta leading-snug text-muted-foreground">{pacing.stand}</p>}
           </div>
         )}
       </Lade>

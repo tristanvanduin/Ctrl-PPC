@@ -193,7 +193,9 @@ console.log("Pacing & jaaroverzicht samengevat");
   const deel = uitklap(html, "pacing-tabel");
   check("de tabel staat dicht achter aria-expanded=false, met een label dat zegt wat erachter zit",
     deel !== null && !deel.open && deel.verborgen && /gerealiseerd/.test(deel.knop) && /jaardoel/.test(deel.knop), JSON.stringify(deel?.knop));
-  check("de tabel en de voetregel staan in de pagina", !!deel?.inhoud && /<table/.test(deel.inhoud) && /Kosten hebben geen doel/.test(deel.inhoud) && /een bovengrens/.test(deel.inhoud));
+  // De methode van de voetregel ("Kosten hebben geen doel", "een bovengrens") staat sinds 7 december
+  // 2026 achter de i; de tekst zelf bewaakt lib/__uitleg_eindkeuring_test.ts.
+  check("de tabel en de voetregel staan in de pagina, de methode achter de i", !!deel?.inhoud && /<table/.test(deel.inhoud) && /aria-label="Uitleg bij het jaaroverzicht"/.test(deel.inhoud));
   check("de samenvatting staat vóór de knop", html.indexOf("data-pacing-samenvatting") < html.indexOf('aria-controls="uitklap-pacing-tabel"'));
   const achter = toon(forecastAchter, dataAchter);
   const lijstAchter = achter.slice(achter.indexOf("data-pacing-samenvatting"), achter.indexOf("</ul>", achter.indexOf("data-pacing-samenvatting")));

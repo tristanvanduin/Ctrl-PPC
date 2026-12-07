@@ -12,7 +12,7 @@ import {
   type VideoCampaignRow, type VideoDiagnosis,
 } from "@/lib/video/video-performance";
 import { Laadvlak } from "@/components/ui/laadvlak";
-import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
+import { UitlegKop } from "@/components/ui/uitleg";
 import { Vensterlabel } from "@/components/ui/vensterlabel";
 
 // YouTube/Demand Gen-prestaties met de maten die bij video horen: CPM (wat kost bereik), CPV (wat
@@ -168,20 +168,15 @@ export function VideoPerformance({ clientId }: { clientId: string }) {
                         binnen bereik van toetsenbord en aanraking, wat een title-attribuut geen
                         van beide doet. */}
                     <Cel>
-                      <Tooltip>
-                        <TooltipTrigger
-                          className={`inline-block cursor-help rounded-md border px-1.5 py-0.5 text-micro font-medium whitespace-nowrap ${DIAGNOSIS_STYLE[d]}`}
-                        >
-                          {VIDEO_DIAGNOSIS_LABEL[d]}
-                        </TooltipTrigger>
-                        {/* In een `block`, net als in components/ui/uitleg.tsx: de bubbel is een
-                            inline-flex met gap, dus losse kinderen worden kolommen. Hier is het nu
-                            één string en zou het goed gaan, maar de volgende die er een <strong>
-                            bij zet ziet de tekst uiteenvallen zonder te weten waarom. */}
-                        <TooltipContent side="left" className="max-w-72 items-start text-left leading-snug">
-                          <span className="block">{VIDEO_DIAGNOSIS_EXPLAIN[d]}</span>
-                        </TooltipContent>
-                      </Tooltip>
+                      {/* Het label is zelf de trigger (UitlegKop, zoals een kolomkop): een los
+                          icoon naast het label maakt de cel breder dan nodig. Opent op tik, hover en
+                          Enter; de oude Tooltip opende op een telefoon niet. */}
+                      <UitlegKop
+                        uitleg={VIDEO_DIAGNOSIS_EXPLAIN[d]}
+                        className={`inline-block rounded-md border px-1.5 py-0.5 text-micro font-medium whitespace-nowrap ${DIAGNOSIS_STYLE[d]}`}
+                      >
+                        {VIDEO_DIAGNOSIS_LABEL[d]}
+                      </UitlegKop>
                     </Cel>
                   </Rij>
                 );
