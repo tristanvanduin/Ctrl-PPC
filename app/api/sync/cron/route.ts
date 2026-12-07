@@ -7,6 +7,7 @@ import { synckandidaten } from "@/lib/tenancy/klanten";
 import { credentialsVoorBureau } from "@/lib/tenancy/credentials";
 import { kanaalKoppelingen, KANAAL_RUNS, type SyncKanaal } from "@/lib/sync/kanaal-runs";
 import { noteerOvergeslagenSync, meldSyncStilstand } from "@/lib/sync/cron-sporen";
+import { syncStatusVoorReden, verwerkGoogleToegang } from "@/lib/sync/toegangsfout";
 import {
   leesKoppelingStanden, redenZonderCredentials, leesBureauPerKlant, splitsOpKoppeling, overgeslagenPerBureau, noteerNietGekoppeld,
   type OvergeslagenBureau,
@@ -175,7 +176,7 @@ export async function GET(request: NextRequest) {
         // op "laatste run geslaagd" (zie lib/sync/cron-sporen.ts). De reden zegt welk van de drie
         // het is, zodat niemand bij een leesfout de kluis gaat nazoeken.
         const reden = redenZonderCredentials(actieveKoppelingen, client.agencyId, "google");
-        const spoor = await noteerOvergeslagenSync(db, { clientId: client.clientId, customerId: client.externId ?? null, reden });
+        const spoor = await noteerOvergeslagenSync(db, { clientId: client.clientId, customerId: client.externId ?? null, reden, toestand: syncStatusVoorReden(reden) });
         return { clientId: client.clientId, status: "failed", rows: 0, error: spoor.ok ? reden : `${reden}; spoor niet geschreven: ${spoor.fout}` };
       }
 
@@ -189,6 +190,10 @@ export async function GET(request: NextRequest) {
         syncType: "scheduled",
         triggeredBy: "cron",
       });
+
+      // Een bewezen dood bureautoken (invalid_grant) zet de bureaukoppeling op 'verlopen'
+      // (lib/sync/toegangsfout.ts); de volgende nacht vraagt de reden dan om opnieuw koppelen.
+      await verwerkGoogleToegang(db, { toegangsfout: result.toegangsfout, bron: cred.bron, agencyId: client.agencyId, melding: result.errorSummary ?? "" });
 
       await syncMerchantProductSnapshots({
         supabase: db,

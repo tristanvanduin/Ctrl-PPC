@@ -133,6 +133,9 @@ export interface KanaalKoppelingStand {
   label: string;
   /** Er is een rij en die staat niet op disabled. */
   gekoppeld: boolean;
+  /** De koppeling staat op "expired": de toegang is verlopen of ingetrokken, een sync haalt niets
+   *  meer op tot iemand opnieuw koppelt (kettingtest, december 2026). */
+  opnieuwKoppelen: boolean;
   accountId: string | null;
   customerId: string | null;
   status: string | null;
@@ -163,6 +166,7 @@ export async function leesKanaalKoppelingen(supabase: SupabaseClient, clientId: 
       kanaal,
       label: KANAAL_LABEL[kanaal],
       gekoppeld: rij !== null && status !== "disabled",
+      opnieuwKoppelen: status === "expired",
       accountId: rij ? tekst(rij[ACCOUNT_KOLOM[kanaal]]) : null,
       customerId: rij ? tekst(rij.customer_id) : null,
       status,

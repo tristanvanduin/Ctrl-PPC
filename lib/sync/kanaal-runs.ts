@@ -34,6 +34,8 @@ import { syncMicrosoftBackfill, syncMicrosoftDaily, type MicrosoftSyncContext } 
 import { controleerIngest, metaIngestChecks, linkedinIngestChecks, microsoftIngestChecks } from "@/lib/sync/invarianten";
 import { DataLaagFout, eis } from "@/lib/analysis/db-veilig";
 import { projecteerNaarFactCore } from "./projectie";
+import { eersteToegangsfout } from "./toegangsfout";
+import { withFetchFailures } from "@/lib/api/fetch-failures";
 import { logger } from "@/lib/logger";
 
 const log = logger.child("kanaal-runs");
@@ -156,9 +158,15 @@ async function schrijfConnectie(
   // last_sync_at is "laatste GESLAAGDE sync": een mislukte run laat hem staan en zet alleen de
   // fout. Voorheen schoof hij bij elke poging op, en las "gesynct: vannacht" als "data van
   // vannacht" terwijl de run gefaald was.
+  //
+  // De status: "expired" als de run op een verlopen of geweigerd token stukliep (Meta code 190,
+  // LinkedIn 401, Microsoft 401; lib/sync/toegangsfout.ts). Voorheen zette elke run de koppeling
+  // terug op "active", ook als het token midden in de run verliep: Instellingen bleef dan groen
+  // en niemand werd gevraagd opnieuw te koppelen (kettingtest, december 2026). Een andere fout
+  // (rechten, een leeg antwoord, een storing) laat hem active, met de fout in last_error.
   await supabase.from(tabel).update({
     ...(success ? { last_sync_at: new Date().toISOString() } : {}),
-    status: "active",
+    status: success ? "active" : eersteToegangsfout(failed) ? "expired" : "active",
     last_error: success ? null : failed.join("; ").slice(0, 500),
     updated_at: new Date().toISOString(),
   }).eq("client_id", clientId);
@@ -186,7 +194,15 @@ export async function draaiMetaSync(supabase: SupabaseClient, clientId: string, 
 
   // Preflight: is de token nog levend? Eén goedkope GET in plaats van vier async-jobs die
   // allemaal op dezelfde dode token stuklopen. Foutcode 190 is Meta's "invalid/expired token".
-  const ping = (await (await fetch(`${META_GRAPH_BASE}/${accountId}?fields=account_status&access_token=${creds.accessToken}`)).json()) as { error?: { code?: number; message?: string } };
+  // Een netwerkfout hier liet geen run-rij na (kettingtest, M-b3): nu een failed-rij met de reden,
+  // en de fout gaat daarna gewoon door naar de aanroeper (route: 500; cron: zijn samenvatting).
+  let ping: { error?: { code?: number; message?: string } };
+  try {
+    ping = (await (await fetch(`${META_GRAPH_BASE}/${accountId}?fields=account_status&access_token=${creds.accessToken}`)).json()) as typeof ping;
+  } catch (e) {
+    await noteerKanaalRunMislukt(supabase, "meta_sync_runs", clientId, scope, `Meta-preflight onbereikbaar: ${e instanceof Error ? e.message : String(e)}`);
+    throw e;
+  }
   if (ping.error) {
     await supabase.from("meta_connections").update({
       status: ping.error.code === 190 ? "expired" : "error",
@@ -292,7 +308,16 @@ export async function draaiLinkedinSync(supabase: SupabaseClient, clientId: stri
   }
   log.info(`linkedin ${clientId}: bron=${creds.bron}, eigenApp=${creds.eigenApp}`);
 
-  const accessToken = await linkedinAccessToken(supabase, creds);
+  // Een storing op het tokenendpoint (429, 5xx; refreshAccessToken gooit dan) is geen verlopen token:
+  // een failed-run met de reden, de koppeling ongemoeid, en de fout door naar de aanroeper (route:
+  // 500; cron: zijn samenvatting). Voorheen werd dat "expired", of bleef er geen run-rij over.
+  let accessToken: string | null;
+  try {
+    accessToken = await linkedinAccessToken(supabase, creds);
+  } catch (e) {
+    await noteerKanaalRunMislukt(supabase, "linkedin_sync_runs", clientId, scope, `LinkedIn-tokenendpoint onbereikbaar of tijdelijk fout (geen verlopen token): ${e instanceof Error ? e.message : String(e)}`);
+    throw e;
+  }
   if (!accessToken) {
     await supabase.from("linkedin_connections").update({ status: "expired", last_error: "Token-refresh faalde", updated_at: new Date().toISOString() }).eq("client_id", clientId);
     await noteerKanaalRunMislukt(supabase, "linkedin_sync_runs", clientId, scope, "LinkedIn token-refresh faalde");
@@ -305,21 +330,37 @@ export async function draaiLinkedinSync(supabase: SupabaseClient, clientId: stri
     const entityCtx = { accessToken };
 
     // Entiteiten ophalen en upserten; verzamel de URNs voor de analytics-sync.
-    const groups = await fetchCampaignGroups(entityCtx, accountUrn);
-    if (groups.length > 0) await supabase.from("linkedin_campaign_groups").upsert(groups.map((g) => campaignGroupToDbRow(g, clientId)), { onConflict: "group_urn" });
-
-    const campaigns = await fetchCampaigns(entityCtx, accountUrn);
-    if (campaigns.length > 0) await supabase.from("linkedin_campaigns").upsert(campaigns.map((c) => campaignToDbRow(c, clientId)), { onConflict: "campaign_urn" });
-    const campaignUrns = campaigns.map((c) => String(c.id ?? c.urn)).filter(Boolean);
-
-    const creativeUrns: string[] = [];
-    for (const campaignUrn of campaignUrns) {
-      const creatives = await fetchCreatives(entityCtx, campaignUrn);
-      if (creatives.length > 0) {
-        await supabase.from("linkedin_creatives").upsert(creatives.map((cr) => creativeToDbRow(cr, clientId)), { onConflict: "creative_urn" });
-        creativeUrns.push(...creatives.map((cr) => String(cr.id ?? cr.urn)).filter(Boolean));
+    //
+    // Binnen een eigen foutverzamelaar (kettingtest, L-c1): een mislukte entiteitenlijst las als
+    // "geen campagnes", en een mislukte upsert werd genegeerd. Nu komen beide in `failed`, en een
+    // niveau zonder entiteiten wordt niet opgevraagd (syncLinkedinLevel).
+    const schrijfFouten: string[] = [];
+    const { result: entiteiten, failures: entiteitFouten } = await withFetchFailures(async () => {
+      const groups = await fetchCampaignGroups(entityCtx, accountUrn);
+      if (groups.length > 0) {
+        const { error } = await supabase.from("linkedin_campaign_groups").upsert(groups.map((g) => campaignGroupToDbRow(g, clientId)), { onConflict: "group_urn" });
+        if (error) schrijfFouten.push(`entiteiten: linkedin_campaign_groups: ${error.message}`);
       }
-    }
+
+      const campaigns = await fetchCampaigns(entityCtx, accountUrn);
+      if (campaigns.length > 0) {
+        const { error } = await supabase.from("linkedin_campaigns").upsert(campaigns.map((c) => campaignToDbRow(c, clientId)), { onConflict: "campaign_urn" });
+        if (error) schrijfFouten.push(`entiteiten: linkedin_campaigns: ${error.message}`);
+      }
+      const campaignUrns = campaigns.map((c) => String(c.id ?? c.urn)).filter(Boolean);
+
+      const creativeUrns: string[] = [];
+      for (const campaignUrn of campaignUrns) {
+        const creatives = await fetchCreatives(entityCtx, campaignUrn);
+        if (creatives.length > 0) {
+          const { error } = await supabase.from("linkedin_creatives").upsert(creatives.map((cr) => creativeToDbRow(cr, clientId)), { onConflict: "creative_urn" });
+          if (error) schrijfFouten.push(`entiteiten: linkedin_creatives: ${error.message}`);
+          creativeUrns.push(...creatives.map((cr) => String(cr.id ?? cr.urn)).filter(Boolean));
+        }
+      }
+      return { campaignUrns, creativeUrns };
+    });
+    const { campaignUrns, creativeUrns } = entiteiten;
 
     const entitiesByLevel: Record<LinkedInLevel, string[]> = {
       account: [accountUrn],
@@ -334,15 +375,15 @@ export async function draaiLinkedinSync(supabase: SupabaseClient, clientId: stri
     const dailyEnd = linkedinTodayUTC();
 
     let rowsUpserted: Record<string, unknown>;
-    let failed: string[] = [];
+    const failed: string[] = [...entiteitFouten.map((f) => `entiteiten: ${f.message}`), ...schrijfFouten];
     if (scope === "backfill") {
       const outcome = await syncLinkedinBackfill(ctx, backfillEnd, entitiesByLevel);
       rowsUpserted = { backfill: outcome.rows };
-      failed = outcome.failedChunks;
+      failed.push(...outcome.failedChunks);
     } else {
       const outcome = await syncLinkedinDaily(ctx, dailyEnd, entitiesByLevel);
       rowsUpserted = Object.fromEntries(Object.entries(outcome).map(([level, o]) => [level, o.rows]));
-      failed = Object.entries(outcome).filter(([, o]) => !o.success).map(([level, o]) => `${level}: ${o.error ?? "onbekende fout"}`);
+      failed.push(...Object.entries(outcome).filter(([, o]) => !o.success).map(([level, o]) => `${level}: ${o.error ?? "onbekende fout"}`));
     }
 
     const invariantVenster = scope === "backfill" ? addDaysISO(backfillEnd, -62) : addDaysISO(dailyEnd, -30);
@@ -401,7 +442,14 @@ export async function draaiMicrosoftSync(supabase: SupabaseClient, clientId: str
   const customerId = conn?.customer_id ?? creds.customerId;
   if (!customerId) return { soort: "geen_koppeling", melding: "Geen customer_id bekend (microsoft_connections noch kluis-payload)" };
 
-  const accessToken = await microsoftAccessToken(supabase, creds);
+  // Zelfde regel als bij LinkedIn: een storing op het tokenendpoint is geen verlopen token.
+  let accessToken: string | null;
+  try {
+    accessToken = await microsoftAccessToken(supabase, creds);
+  } catch (e) {
+    await noteerKanaalRunMislukt(supabase, "microsoft_sync_runs", clientId, scope, `Microsoft-tokenendpoint onbereikbaar of tijdelijk fout (geen verlopen token): ${e instanceof Error ? e.message : String(e)}`);
+    throw e;
+  }
   if (!accessToken) {
     await supabase.from("microsoft_connections").update({ status: "expired", last_error: "Token-refresh faalde", updated_at: new Date().toISOString() }).eq("client_id", clientId);
     await noteerKanaalRunMislukt(supabase, "microsoft_sync_runs", clientId, scope, "Microsoft token-refresh faalde");

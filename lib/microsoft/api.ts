@@ -51,8 +51,20 @@ export async function refreshMicrosoftToken(creds: {
     scope: SCOPE,
   });
   const res = await fetch(TOKEN_URL, { method: "POST", body });
-  if (!res.ok) return null;
-  const data = (await res.json()) as { access_token?: string; expires_in?: number; refresh_token?: string };
+  // Null (= geweigerd, de aanroeper zet de koppeling op expired) alleen bij 400/401: dan wijst het
+  // tokenendpoint het refresh token inhoudelijk af (invalid_grant). Een storing (429, 5xx, een
+  // HTML-foutpagina) is geen verlopen token en gooit (kettingtest, december 2026, X-b3/X-b4).
+  // Voorheen gaf elke !ok null, en zette één slechte nacht bij Microsoft elke koppeling op expired.
+  if (!res.ok) {
+    if (res.status === 400 || res.status === 401) return null;
+    throw new Error(`Microsoft-tokenendpoint gaf ${res.status}: ${(await res.text()).slice(0, 200)}`);
+  }
+  let data: { access_token?: string; expires_in?: number; refresh_token?: string };
+  try {
+    data = (await res.json()) as typeof data;
+  } catch (e) {
+    throw new Error(`Microsoft-tokenendpoint gaf geen JSON: ${e instanceof Error ? e.message : String(e)}`);
+  }
   if (!data.access_token) return null;
   return {
     accessToken: data.access_token,

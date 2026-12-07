@@ -19,13 +19,16 @@ export interface OvergeslagenSync {
   customerId: string | null;
   reden: string;
   triggeredBy?: string;
+  /** "toegang_verlopen" als de reden om opnieuw koppelen vraagt (syncStatusVoorReden in
+   *  lib/sync/toegangsfout.ts): dan zegt de statusrij dat ook, niet alleen sync_runs. Standaard failed. */
+  toestand?: "failed" | "toegang_verlopen";
 }
 
 /** Schrijft de failed-run en de statusrij. Faalt zacht (de cron mag hier niet op omvallen),
  *  maar geeft terug of het lukte, zodat de aanroeper het kan melden. */
 export async function noteerOvergeslagenSync(
   supabase: SupabaseClient,
-  { clientId, customerId, reden, triggeredBy = "cron" }: OvergeslagenSync
+  { clientId, customerId, reden, triggeredBy = "cron", toestand = "failed" }: OvergeslagenSync
 ): Promise<{ ok: boolean; fout: string | null }> {
   const nu = new Date().toISOString();
   const run = await supabase.from("sync_runs").insert({
@@ -50,8 +53,9 @@ export async function noteerOvergeslagenSync(
   const status = await supabase.from("client_sync_status").upsert({
     client_id: clientId,
     last_sync_at: nu,
-    last_sync_status: "failed",
-    freshness_status: "stale",
+    // sync_runs.status hierboven blijft failed (een SyncStatus); de statusrij zegt wat er te doen is.
+    last_sync_status: toestand,
+    freshness_status: toestand === "toegang_verlopen" ? "toegang_verlopen" : "stale",
     updated_at: nu,
   }, { onConflict: "client_id" });
   if (status.error) {

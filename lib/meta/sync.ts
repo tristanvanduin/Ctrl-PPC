@@ -19,7 +19,8 @@ import { trailingWindow, backfillWindow, monthlyChunks } from "./sync-windows";
 import { logger } from "@/lib/logger";
 import { META_GRAPH_BASE } from "./api-version";
 import { schrijftabel } from "@/lib/data-access/feitentabellen";
-import { recordFetchFailure, withFetchFailures, hasFetchFailure } from "@/lib/api/fetch-failures";
+import { recordFetchFailure, withFetchFailures, hasFetchFailure, currentFetchFailures } from "@/lib/api/fetch-failures";
+import { leegTerwijlDataBestond } from "@/lib/sync/leeg-antwoord";
 
 // De versie staat in lib/meta/api-version.ts, zodat hij niet opnieuw uit de pas kan lopen met
 // het koppelscherm. Blijft hier herge-exporteerd voor bestaande importeurs.
@@ -64,6 +65,17 @@ export function fieldsFor(breakdowns?: string): string {
   return INSIGHTS_FIELDS.split(",").filter((f) => !UNIQUE_FIELDS.includes(f)).join(",");
 }
 
+// Het id-veld per niveau, voor mapInsightsRow (entity_id). Zie fetchInsightsAsync.
+const ID_VELD: Record<MetaLevel, string> = { account: "account_id", campaign: "campaign_id", adset: "adset_id", ad: "ad_id" };
+
+interface GraphFout { message?: string; code?: number; type?: string; error_subcode?: number }
+
+/** De melding van een Graph-fout MET de code: "(code 190)" is wat lib/sync/toegangsfout.ts als
+ *  verlopen token herkent; voorheen ging de code verloren en bleef alleen de tekst. */
+function graphFout(e?: GraphFout | null): string {
+  return `${e?.message ?? "onbekende Graph-fout"}${typeof e?.code === "number" ? ` (code ${e.code})` : ""}`;
+}
+
 export interface SyncContext {
   supabase: SupabaseClient;
   clientId: string;
@@ -88,7 +100,11 @@ export async function fetchInsightsAsync(
   const params = new URLSearchParams({
     level: opts.level,
     time_range: JSON.stringify({ since: opts.since, until: opts.until }),
-    fields: opts.periode ? PERIOD_FIELDS : fieldsFor(opts.breakdowns),
+    // Het id van de entiteit uitdrukkelijk mee: Graph geeft alleen de gevraagde velden (plus
+    // date_start/date_stop). Zonder dit veld was entity_id in het echt null (mapInsightsRow leest
+    // het uit ad_id/adset_id/campaign_id/account_id) en vielen alle campagnes van een dag op één
+    // sleutel samen. Gevonden met de kettingtest (december 2026, M-velden).
+    fields: `${opts.periode ? PERIOD_FIELDS : fieldsFor(opts.breakdowns)},${ID_VELD[opts.level]}`,
     access_token: ctx.accessToken,
   });
   // Zonder time_increment geeft Meta een rij per entiteit over het hele venster, met het bereik
@@ -97,42 +113,63 @@ export async function fetchInsightsAsync(
   if (!opts.periode) params.set("time_increment", "1");
   if (opts.breakdowns) params.set("breakdowns", opts.breakdowns);
 
-  const createRes = await fetch(`${GRAPH}/${ctx.accountId}/insights`, { method: "POST", body: params });
-  const created = (await createRes.json()) as { report_run_id?: string; error?: { message?: string } };
-  if (!created.report_run_id) {
-    recordFetchFailure(source, created.error?.message ?? "geen report_run_id van Meta", "meta");
-    return [];
-  }
-
-  // Poll tot het rapport klaar is (max een redelijk aantal pogingen).
-  let completed = false;
-  for (let attempt = 0; attempt < 30; attempt++) {
-    await new Promise((r) => setTimeout(r, 2000));
-    const statusRes = await fetch(`${GRAPH}/${created.report_run_id}?access_token=${ctx.accessToken}`);
-    const status = (await statusRes.json()) as { async_status?: string; async_percent_completion?: number };
-    if (status.async_status === "Job Completed") { completed = true; break; }
-    if (status.async_status === "Job Failed") {
-      recordFetchFailure(source, `Meta insights-job faalde voor ${opts.level} ${opts.since}..${opts.until}`, "meta");
+  // Alles in één try: een netwerkfout of een antwoord dat geen JSON is (een 502 met HTML tijdens het
+  // pagineren) ging ongevangen omhoog en brak de hele run af in plaats van dit ene niveau
+  // (kettingtest, M-c3). Bewust GEEN res.ok-check: Graph zet zijn fout in de body, ook bij 4xx/5xx.
+  try {
+    const createRes = await fetch(`${GRAPH}/${ctx.accountId}/insights`, { method: "POST", body: params });
+    const created = (await createRes.json()) as { report_run_id?: string; error?: GraphFout };
+    if (!created.report_run_id) {
+      recordFetchFailure(source, created.error ? graphFout(created.error) : "geen report_run_id van Meta", "meta");
       return [];
     }
-  }
-  // Alle 30 pogingen op, nooit "Job Completed" of "Job Failed" gezien: dit las voorheen gewoon
-  // door naar de resultaat-pull, met een (mogelijk halfklaar) rapport als bron -- een timeout is
-  // geen bevestigde leegte, dus telt hier ook als mislukt in plaats van als stilzwijgend "klaar".
-  if (!completed) {
-    recordFetchFailure(source, `polling voor ${opts.level} ${opts.since}..${opts.until} timed out na 30 pogingen`, "meta");
+
+    // Poll tot het rapport klaar is (max een redelijk aantal pogingen).
+    let completed = false;
+    for (let attempt = 0; attempt < 30; attempt++) {
+      await new Promise((r) => setTimeout(r, 2000));
+      const statusRes = await fetch(`${GRAPH}/${created.report_run_id}?access_token=${ctx.accessToken}`);
+      const status = (await statusRes.json()) as { async_status?: string; async_percent_completion?: number; error?: GraphFout };
+      // Een fout in de poll (een token dat midden in de run verloopt: code 190) werd genegeerd: de
+      // lus pollde dertig keer door tot de time-out, en de foutcode ging verloren (M-b2).
+      if (status.error) {
+        recordFetchFailure(source, `polling faalde voor ${opts.level} ${opts.since}..${opts.until}: ${graphFout(status.error)}`, "meta");
+        return [];
+      }
+      if (status.async_status === "Job Completed") { completed = true; break; }
+      if (status.async_status === "Job Failed") {
+        recordFetchFailure(source, `Meta insights-job faalde voor ${opts.level} ${opts.since}..${opts.until}`, "meta");
+        return [];
+      }
+    }
+    // Alle 30 pogingen op, nooit "Job Completed" of "Job Failed" gezien: dit las voorheen gewoon
+    // door naar de resultaat-pull, met een (mogelijk halfklaar) rapport als bron -- een timeout is
+    // geen bevestigde leegte, dus telt hier ook als mislukt in plaats van als stilzwijgend "klaar".
+    if (!completed) {
+      recordFetchFailure(source, `polling voor ${opts.level} ${opts.since}..${opts.until} timed out na 30 pogingen`, "meta");
+      return [];
+    }
+
+    // Haal de resultaten op met paginatie. Een pagina met een fout of zonder data beëindigde de lus
+    // stil, en wat er al was telde als volledig (M-c1). Nu: het hele niveau mislukt en er wordt
+    // NIETS van geschreven, ook de eerdere pagina's niet: schrijven verschuift de nieuwste dag en
+    // daarmee de dagstand naar "actueel" terwijl er dagen ontbreken.
+    const rows: MetaInsightsRow[] = [];
+    let next: string | null = `${GRAPH}/${created.report_run_id}/insights?limit=500&access_token=${ctx.accessToken}`;
+    while (next) {
+      const page = (await (await fetch(next)).json()) as { data?: MetaInsightsRow[]; paging?: { next?: string }; error?: GraphFout };
+      if (page.error || !Array.isArray(page.data)) {
+        recordFetchFailure(source, `paginering brak af na ${rows.length} rijen voor ${opts.level} ${opts.since}..${opts.until}: ${graphFout(page.error)}`, "meta");
+        return [];
+      }
+      rows.push(...page.data);
+      next = page.paging?.next ?? null;
+    }
+    return rows;
+  } catch (e) {
+    recordFetchFailure(source, `Meta-aanroep faalde: ${e instanceof Error ? e.message : String(e)}`, "meta");
     return [];
   }
-
-  // Haal de resultaten op met paginatie.
-  const rows: MetaInsightsRow[] = [];
-  let next: string | null = `${GRAPH}/${created.report_run_id}/insights?limit=500&access_token=${ctx.accessToken}`;
-  while (next) {
-    const page = (await (await fetch(next)).json()) as { data?: MetaInsightsRow[]; paging?: { next?: string } };
-    if (Array.isArray(page.data)) rows.push(...page.data);
-    next = page.paging?.next ?? null;
-  }
-  return rows;
 }
 
 // Dedupliceert op de samengestelde sleutel voor we upserten (zelfde discipline als de
@@ -162,7 +199,16 @@ export async function syncMetaLevel(ctx: SyncContext, level: MetaLevel, since: s
   // Zonder deze check leest "insights is leeg" altijd als "niets te syncen", ook wanneer de
   // fetch juist daarom leeg was.
   if (hasFetchFailure(`meta:${level}`)) {
-    return { rows: 0, success: false, error: `ophalen mislukt voor ${level}` };
+    // De oorspronkelijke melding mee (kettingtest): zonder die zag niemand WAAROM, en kon de
+    // kanaalrun een verlopen token (code 190) niet van een andere fout onderscheiden.
+    const meldingen = [...new Set(currentFetchFailures().filter((f) => f.source === `meta:${level}`).map((f) => f.message))];
+    return { rows: 0, success: false, error: `ophalen mislukt voor ${level}: ${meldingen.join("; ")}` };
+  }
+  // Leeg maar geldig terwijl er in dit venster al account-dagen staan: niet als geslaagd tellen
+  // (lib/sync/leeg-antwoord.ts). Alleen op accountniveau; ook in de backfill, per maandstuk.
+  if (level === "account" && insights.length === 0) {
+    const leeg = await leegTerwijlDataBestond(ctx.supabase, { tabel: LEVEL_TABLE.account, clientId: ctx.clientId, kolom: "date", vanaf: since, tot: until, bron: "Meta (account)" });
+    if (leeg) return { rows: 0, success: false, error: leeg };
   }
   const dbRows = insights.map((r) => metaDailyToDbRow(mapInsightsRow(r), ctx.clientId, { includeRankings: level === "ad" }));
   const deduped = dedupeByKey(dbRows, ["client_id", "date", "entity_id"]);

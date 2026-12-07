@@ -27,6 +27,8 @@ interface KanaalStand {
   status: string | null;
   laatsteSync: string | null;
   laatsteFout: string | null;
+  /** status "expired": de toegang is verlopen of ingetrokken (lib/sync/kanaal-koppeling.ts). */
+  opnieuwKoppelen?: boolean;
   valuta: string | null;
   laatsteRun: { status: string | null; gestart: string | null; fout: string | null } | null;
   dagstand: { toestand: "actueel" | "achter" | "dood" | "geen"; tekst: string; laatsteDag: string | null; syncDraait?: boolean };
@@ -263,7 +265,11 @@ function KanaalKaart({ clientId, stand, bureau, onGewijzigd }: { clientId: strin
     <div className="rounded-lg border border-border p-4 space-y-3">
       <div className="flex items-center justify-between">
         <h4 className="font-semibold text-sm text-brand-blue-ink">{stand.label}</h4>
-        {stand.gekoppeld ? (
+        {stand.gekoppeld && stand.opnieuwKoppelen ? (
+          // Een koppeling op expired is geen groen "Gekoppeld": er komt niets meer binnen tot iemand
+          // opnieuw koppelt (kettingtest, december 2026).
+          <span className="flex items-center gap-1 text-xs font-semibold text-amber-700"><AlertTriangle className="w-3.5 h-3.5" /> Opnieuw koppelen</span>
+        ) : stand.gekoppeld ? (
           <span className="flex items-center gap-1 text-xs font-semibold text-green-600"><CheckCircle2 className="w-3.5 h-3.5" /> Gekoppeld</span>
         ) : (
           <span className="flex items-center gap-1 text-xs font-semibold text-muted-foreground"><XCircle className="w-3.5 h-3.5" /> Niet gekoppeld</span>

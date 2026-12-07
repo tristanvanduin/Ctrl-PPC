@@ -25,6 +25,7 @@ import { recordFetchFailure, withFetchFailures } from "@/lib/api/fetch-failures"
 import { landcodeUitNaam } from "@/lib/geo/land-namen";
 import { regionNameToUsps } from "@/lib/geo/us-fips";
 import { logger } from "@/lib/logger";
+import { leegTerwijlDataBestond } from "@/lib/sync/leeg-antwoord";
 
 const log = logger.child("microsoft-sync");
 
@@ -101,6 +102,12 @@ export async function syncMicrosoftDagen(ctx: MicrosoftSyncContext, since: strin
       columns: ["TimePeriod", ...spec.extra, ...METRIEKEN],
     }));
     if (fout) { uitkomsten[spec.bron] = { rows: 0, success: false, error: fout }; continue; }
+    // Leeg (Success zonder download-url) terwijl er in dit venster al account-dagen staan: niet als
+    // geslaagd tellen (lib/sync/leeg-antwoord.ts). Alleen het accountrapport; ook in de backfill.
+    if (spec.bron === "account" && rijen.length === 0) {
+      const leeg = await leegTerwijlDataBestond(ctx.supabase, { tabel: spec.tabel, clientId: ctx.clientId, kolom: "date", vanaf: since, tot: until, bron: "Microsoft (account)" });
+      if (leeg) { uitkomsten[spec.bron] = { rows: 0, success: false, error: leeg }; continue; }
+    }
     const dbRijen = rijen
       .map((r) => naarDagRij(r, ctx.clientId, spec.idKolom ? (r[spec.idKolom] ?? "").trim() : ctx.cfg.accountId))
       .filter((r): r is Record<string, unknown> => r !== null);

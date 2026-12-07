@@ -9,6 +9,7 @@ import {
 } from "./cron-koppeling";
 import { checkDataFreshness } from "./freshness";
 import { FakeSupabase } from "../decision/__fake_supabase";
+import { badgeToestand, herrekendeFreshness } from "./badge-toestand";
 
 let passed = 0, failed = 0;
 function check(label: string, cond: boolean, detail = ""): void {
@@ -124,8 +125,12 @@ async function main() {
   check("de kanaallus draait alleen de gekoppelde paren", /for \(const \{ clientId, kanaal \} of koppelingen\)/.test(route) && /const koppelingen: typeof alleKoppelingen = \[\]/.test(route));
   const badge = zonderCommentaar(readFileSync("components/dashboard/sync-status-badge.tsx", "utf8"));
   check("de badge kent 'Niet gekoppeld'", /niet_gekoppeld: \{\s*label: "Niet gekoppeld"/.test(badge));
-  check("de badge rekent niet_gekoppeld niet om naar fresh", /if \(freshnessStatus !== "niet_gekoppeld"\) freshnessStatus = hoursSinceSync <= 24 \? "fresh" : "stale";/.test(badge));
-  check("niet gekoppeld gaat vóór de datastand", /if \(status\.freshnessStatus === "niet_gekoppeld" && !geenGoogleKanaal\) return STATUS_CONFIG\.niet_gekoppeld;\s*if \(!datastand\)/.test(badge));
+  // Sinds de kettingtest (december 2026) staat de keuze puur in lib/sync/badge-toestand.ts; de
+  // bedoeling van deze twee checks blijft: gedrag getoetst, en de badge roept de functies aan.
+  check("de badge rekent niet_gekoppeld niet om naar fresh",
+    herrekendeFreshness({ opgeslagen: "niet_gekoppeld", lastSyncStatus: "niet_gekoppeld", urenSindsSync: 1 }) === "niet_gekoppeld" && /herrekendeFreshness\(/.test(badge));
+  check("niet gekoppeld gaat vóór de datastand",
+    badgeToestand({ freshnessStatus: "niet_gekoppeld", lastSyncStatus: null, datastand: { toestand: "actueel", bron: "Google" }, kanalen: ["google"] }).basis === "niet_gekoppeld" && /badgeToestand\(/.test(badge));
 
   console.log(`\n${passed} geslaagd, ${failed} gefaald`);
   if (failed > 0) process.exit(1);

@@ -1,0 +1,204 @@
+# Kettingtest: de sync met nagebootste API-antwoorden
+
+Copilot stap 3 (plan "best of both worlds"), 7 december 2026. Vier kettingtests draaien de ECHTE
+synccode per kanaal tegen een nagebootste API op `fetch`-niveau en `FakeSupabase`. Daarna lezen ze
+wat de lezers van het resultaat maken: versheid, datastand en dagstand, de badge, de koppelingstand
+en de syncknop. Daarnaast is er een weergavetest en een niet-admintest. Er gaat geen netwerk uit, er
+wordt niets in een database geschreven en er wordt geen model aangeroepen.
+
+## 1. Draaien
+
+```
+TSX=$(ls ~/.npm/_npx/*/node_modules/.bin/tsx | head -1)      # één keer opzoeken
+$TSX --tsconfig ./tsconfig.json lib/sync/__kettingtest_google_test.ts
+$TSX --tsconfig ./tsconfig.json lib/sync/__kettingtest_meta_test.ts
+$TSX --tsconfig ./tsconfig.json lib/sync/__kettingtest_linkedin_test.ts
+$TSX --tsconfig ./tsconfig.json lib/sync/__kettingtest_microsoft_test.ts
+$TSX --tsconfig ./tsconfig.json lib/sync/__kettingtest_weergave_test.ts
+$TSX --tsconfig ./tsconfig.json lib/auth/__niet_admin_routes_test.ts
+```
+
+Ze draaien vanzelf mee in `node scripts/run-tests.mjs` (naam `__*_test.ts`). De hulpen
+`lib/sync/__nep_api.ts` en `lib/auth/__nep_supabase_http.ts` zijn geen test.
+
+**Geen netwerk.** `installeerNepFetch` vervangt `globalThis.fetch` voor de rest van het proces en zet
+de echte nooit terug. Een Google-run die vroeg mislukt, wijst zijn `Promise.all` af op de eerste
+fout, maar de andere ophalers lopen nog door. Een teruggezette echte fetch zou die naar buiten laten
+gaan. Tussen scenario's wacht de test tot er geen verzoek meer loopt (`wachtTotStil`). Elk verzoek
+zonder passende regel komt in `onbekend`, en elk scenario eist dat die lijst leeg is (G/M/L/X-net).
+
+**De nep volgt de API, niet onze aanname.** Meta en LinkedIn geven alleen de velden terug die in
+`fields` gevraagd zijn (Meta plus `date_start`/`date_stop`). Een verlopen token faalt op de hele host,
+niet op één endpoint. Microsoft-rapporten zijn deflated zips met een BOM en kolommen tussen
+aanhalingstekens. Google-rijen zijn camelCase met int64 als tekst. Fouten komen met de HTTP-status
+die het platform gebruikt: Meta 190 en 200 met 400, code 1 met 500.
+
+## 2. Wat er getoetst is, per kanaal
+
+Geval (a) is een leeg maar geldig antwoord, (b) verlopen toegang, (c) een gedeeltelijk mislukte sync.
+
+| | Google Ads | Meta | LinkedIn | Microsoft |
+|---|---|---|---|---|
+| (a) leeg, er stond data | G-a (twee lege vormen: `[]` en een batch zonder `results`), G-d1 (dagpad) | M-a, M-backfill | L-a, L-backfill | X-a, X-backfill |
+| (a) leeg, legitiem | G-a2 | M-a2 | L-a2 | X-a2 |
+| (b) token geweigerd bij verversen | G-b (`invalid_grant`, met bureaukoppeling en terugval op de omgeving) | M-b0 (hele host 190, ook de preflight) | L-b1 | X-b1 |
+| (b) token dood op de hele API | G-b2 (401 UNAUTHENTICATED), G-c5 (401 in de stroom) | M-b0 | L-b2 | X-b2 |
+| (b) token verloopt midden in de run | - | M-b1 (create 190), M-b2 (poll 190) | L-b2m (alleen adAnalytics 401) | X-b2m (alleen Submit 401) |
+| (b) storing, geen verlopen token | G-b3 (403 PERMISSION_DENIED) | M-b3 (preflight onbereikbaar) | L-b3 (tokenendpoint 503 HTML), L-b4 (429) | X-b3 (503 HTML), X-b4 (429) |
+| (c) een van twee accounts faalt | G-c1 (403 op k2), G-c1b (k2 eigen dood token) | M-c2 (code 200 op k2) | L-c2 (403 op k2) | X-c3 (403 op k2) |
+| (c) halverwege afgebroken | G-c2 (afgekapte JSON, getter met catch), G-c4 (idem zonder catch), G-c5 (HTTP 200 met een `error`-batch), G-d2 (401 midden in de dagvensters) | M-c1 (pagina 2 code 1), M-c3 (pagina 2 502 HTML) | L-c1 (adCampaigns 500) | X-c1 (campagnerapport Error), X-c2 (afgekapte zip) |
+| (c) een deel van een getter faalt | G-c3 (apparaten: campagnevraag 500), G-c6 (geo per maand 500) | - | - | - |
+| velden van het antwoord | rijvorm REST | M-velden | L-velden | - |
+
+Elk scenario toetst de run (status, reden), wat er geschreven is (rijen voor en na), de
+koppelings- of statusrij (`last_sync_at`/`last_successful_sync_at`, `status`, `last_error`) en daarna
+de lezer.
+
+## 3. De keten tot de lezers
+
+| Na | Wat de lezer zegt |
+|---|---|
+| G-a (leeg) | `client_sync_status` partial/partial, `last_successful_sync_at` blijft oud; `checkDataFreshness` partial "onvolledig"; datastand houdt de oude geslaagde sync en `dataTotVanMaandbron` telt de lopende maand niet als gemeten; badge amber "Cijfers actueel, laatste sync onvolledig". |
+| G-b, G-b2 (toegang) | statusrij `toegang_verlopen`; `checkDataFreshness` stale "Koppel Google Ads opnieuw via Instellingen"; badge rood "Opnieuw koppelen" (niet bij een klant zonder Google-kanaal en zonder Google-rijen). Bij `invalid_grant` met bureaucredentials ook de bureaukoppeling op `verlopen`. |
+| G-b3, G-c4 (mislukt) | statusrij failed/stale; versheid "is mislukt"; badge amber "Laatste sync mislukt". |
+| G-c2/c3/c5/c6 (deels) | dataset failed, niets van die dataset geschreven, run partial. |
+| M/L/X-a | run failed, `last_sync_at` oud, `last_error` gezet; de dagstand rekent vanaf de oude geslaagde sync en zegt nooit "actueel" door deze run. |
+| M/L/X-b | koppeling `expired`; `leesKanaalKoppelingen` geeft `opnieuwKoppelen: true`; Instellingen toont "Opnieuw koppelen" (amber) in plaats van groen "Gekoppeld". |
+| M/L/X-c | het mislukte niveau of rapport is failed met de reden, de rest staat er; de koppeling blijft active met `last_error`. |
+| knop (POST /api/sync) | failed: 502, rood met de reden; partial of een mislukte dataset: amber "Deels gesynchroniseerd". |
+
+**Wat de analyses er NIET van zien (open punt O9).** Weekly, biweekly en monthly roepen
+`checkDataFreshness` alleen aan als er geen data is. Monthly blokkeert verder alleen op de datastand.
+Na G-a of G-b staat de data er nog en is de datastand "actueel", dus de analyse draait zonder melding
+over de mislukte of onvolledige laatste sync. De kanaalanalyses kijken alleen naar dag- en maandstand
+(O6). Wel gerepareerd: de melding die `checkDataFreshness` geeft, klopt nu ook in die tak.
+
+## 4. Gevonden en gerepareerd
+
+Elke reparatie heeft een test die op de ongewijzigde code faalde. "Op 508fa55" geeft de check en
+de uitkomst van de eerste run zonder reparatie. Totalen op 508fa55: Google 51 van 98 checks rood,
+Meta 23 van 48, LinkedIn 19 van 38, Microsoft 14 van 38. De weergavetest draaide niet, omdat de
+modules die hij toetst nog niet bestonden.
+
+| # | Wat | Test | Op 508fa55 | Reparatie |
+|---|---|---|---|---|
+| R1 | Google: leeg antwoord op de accountmaanden telde als geslaagde sync | G-a | run success, `last_successful_sync_at` = nu, dataTot t/m gisteren, badge groen | `lib/sync/leeg-antwoord.ts`; `voorafFout` in `syncClient` (lib/sync/orchestrator.ts) |
+| R1b | Google-dagpad: leeg antwoord schoof de dagstand op | G-d1 | `ads_account_daily` geslaagd, `tot` naar 2026-12-06 | leeg-regel in de `haal` van `syncGoogleDagen` (orchestrator.ts) |
+| R2 | `checkDataFreshness` zei "Data is actueel" na een mislukte, onvolledige of geweigerde run | W-fresh-1..3, G-a, G-b, G-b3 | "Data is 61 uur oud" / "Data is actueel" | drie blokken in lib/sync/freshness.ts op `last_sync_status` |
+| R3 | Google: het vroege pad (verlopen token) liet `client_sync_status` op success/fresh | G-b, G-b2, G-b3, G-c4 | statusrij ongewijzigd success/fresh, badge groen | upsert in het vroege pad, `toegangsfout` in het resultaat, samenvatting "opnieuw koppelen" |
+| R3b | Google: het eindpad herkende een toegangsfout nooit (de melding stond niet in de datasetfout) | G-c5 (401 in de stroom) | toegangsfout leeg | `syncDataset` neemt de geregistreerde melding op |
+| R3c | De bureaukoppeling bleef `actief` na `invalid_grant` | G-b, W-markeer-1..4 | `actief` | `verwerkGoogleToegang` + `markeerKoppelingVerlopen`, aangeroepen in de route en de cron |
+| R4 | Google: `getDevicePerformanceByMonth` slikte fouten stil | G-c3 | 1 rij geschreven, dataset geslaagd | `recordFetchFailure` in beide catches (lib/api/google-ads.ts) |
+| R4b | Google: geo en regio per maand noteerden hun fout niet | G-c6 | geo en vier landtabellen "geslaagd, 0 rijen", run success | `recordFetchFailure` ook bij `segment === "month"` |
+| R4c | Google: een stroom die halverwege brak (HTTP 200, laatste batch `{error}`) telde als volledig | G-c5 | run success, halve data geschreven | `queryGoogleAds` gooit op een `error`-batch, met de code in de tekst |
+| R5 | POST /api/sync gaf 200 bij failed; de knop werd groen, ook bij partial | W-knop-1..6, W-bedrading | altijd 200, groen | `lib/sync/sync-knop.ts`; 502 bij failed; knop amber "Deels gesynchroniseerd" |
+| R6 | Meta: paginering die brak telde als volledig, een poll-fout werd genegeerd (30 keer doorpollen), de foutcode viel weg, een netwerkfout of HTML-body brak de hele run af | M-c1, M-b2, M-b1, M-c3 | pagina 1 geschreven; 330 polls voor 11 pulls; geen `(code 190)`; SyntaxError | lib/meta/sync.ts: `graphFout`, try/catch om de hele pull, poll- en paginacontrole |
+| R6b | Meta: het entiteits-id werd niet gevraagd, dus `entity_id` was in het echt null | M-velden | `entity_id` null op alle niveaus | `ID_VELD` per niveau in `fields` |
+| R7 | Meta/LinkedIn/Microsoft: een token dat midden in de run verliep, zette de koppeling terug op `active` | M-b1, M-b2, L-b2, L-b2m, X-b2, X-b2m | `active` | `schrijfConnectie`: `expired` bij `eersteToegangsfout(failed)` (lib/sync/kanaal-runs.ts) |
+| R8 | LinkedIn: een mislukte entiteitenlijst las als "geen campagnes", upsertfouten werden genegeerd, een lege lijst werd toch opgevraagd | L-c1, L-b2 | geen fout; CAMPAIGN en CREATIVE toch opgevraagd | `getJson` registreert (lib/linkedin/entities.ts); entiteitenblok in `withFetchFailures`; `syncLinkedinLevel` slaat lege entiteiten over |
+| R8b | LinkedIn: `dateRange` en `pivotValues` werden niet gevraagd, dus datum en entiteit waren null | L-velden, L-c1 | `date` en `entity_urn` null | beide velden in elke veldenset |
+| R9 | Meta/LinkedIn/Microsoft: leeg antwoord op accountniveau telde als geslaagd, ook in de backfill | M-a, L-a, X-a, M/L/X-backfill | completed, `last_sync_at` nieuw, dagstand "actueel" | leeg-regel in `syncMetaLevel`, `syncLinkedinLevel`, `syncMicrosoftDagen` |
+| R10 | Google-nachtcron: "opnieuw koppelen" stond alleen in sync_runs | W-spoor-1/2, W-bedrading | statusrij failed/stale | `noteerOvergeslagenSync(..., toestand)`; de cron geeft `syncStatusVoorReden(reden)` mee |
+| R11 | Meta: een netwerkfout op de preflight liet geen run-rij na | M-b3 | geen rij | try/catch met `noteerKanaalRunMislukt`, daarna doorgooien |
+| R12 | Instellingen toonde groen "Gekoppeld" bij `expired` | M-b0, L-b2, X-b2, W-bedrading | geen `opnieuwKoppelen` | `KanaalKoppelingStand.opnieuwKoppelen`; kop "Opnieuw koppelen" (amber) |
+| R13 | LinkedIn/Microsoft: een storing op het tokenendpoint (429, 5xx, HTML) zette de koppeling op `expired` | L-b3, L-b4, X-b3, X-b4 | `expired` (LinkedIn bij 429; bij 503 HTML zelfs geen run-rij) | `refreshAccessToken`/`refreshMicrosoftToken` geven alleen null bij 400/401 en gooien anders; de kanaalrun boekt een failed-run "tokenendpoint ... (geen verlopen token)" en gooit door |
+
+Nieuwe modules: `lib/sync/toegangsfout.ts`, `lib/sync/leeg-antwoord.ts`, `lib/sync/badge-toestand.ts`
+(puur, client-veilig) en `lib/sync/sync-knop.ts`. `FakeSupabase` kreeg upsert-op-sleutel als opt-in
+(`new FakeSupabase({ upsertOpSleutel: true })`; zonder de optie blijft het gedrag gelijk, zie W-fake-1).
+De badge-keuze is uit de component gehaald. W-badge-regressie legt alle 720 oude combinaties naast
+een letterlijke kopie van de oude logica.
+
+Er is geen migratie nodig. `client_sync_status.last_sync_status` en `freshness_status` hebben geen
+CHECK; `expired` mag al in `meta_connections` en `microsoft_connections`.
+
+## 5. Open punten (niet in deze stap gebouwd)
+
+| # | Punt | Waar | Waarom niet klein |
+|---|---|---|---|
+| O1 | Een mislukte of lege dataset zet `ads_dimension_availability.is_available` op false en `months_available` op 0, terwijl de oude rijen blijven staan. De analyse zegt dan "dimensie niet beschikbaar" in plaats van "sync mislukt". R1 en R4 raken dit vaker, want account en device komen nu ook op failed. In G-a staat `notes` wel op de leeg-melding. | lib/sync/orchestrator.ts:977-990; lezer lib/analysis/dimension-availability.ts | verandert wat de maandanalyse meeneemt; vergt een besluit over `is_partial` en een toets op de analyse-uitvoer |
+| O2 | `getProductPerformanceByMonth` slikt fouten stil (twee vragen). | lib/api/google-ads.ts:2083, :2125 | het commentaar gaat ervan uit dat een account zonder Shopping/PMax een FOUT geeft; dat is alleen live te bewijzen. Ten onrechte registreren maakt bij zulke accounts elke run partial. |
+| O3 | LinkedIn geeft `campaigns=<account-urn>` mee voor de ACCOUNT-pivot. | lib/linkedin/sync.ts:135 | alleen tegen de echte API te bewijzen of dat 400 geeft of genegeerd wordt |
+| O4 | LinkedIn-entiteiten zonder paginering; de paden `adCampaignGroups?q=search`, `adCampaigns?q=search` en `creatives?q=criteria&campaign=` volgen niet de versie-API (`/rest/adAccounts/{id}/...`, creatives met `campaigns=List(...)`). | lib/linkedin/entities.ts:145-180 | alleen live vast te stellen. Gevolg van R8: is een pad fout, dan is elke LinkedIn-run rood (failed, `last_sync_at` bevroren) terwijl de accountcijfers wel binnenkomen. Dat is eerlijk, maar wel rood. |
+| O5 | LinkedIn- en Microsoft-tabblad tonen geen koppelwaarschuwing (Meta wel). | components/dashboard/linkedin-view.tsx, microsoft-view.tsx; voorbeeld meta-view.tsx:96-104 | hoort bij Fase 7 (kanaaltabs indelen) |
+| O6 | Kanaalanalyses kijken niet naar de laatste run: een run die het campagneniveau miste, levert een analyse op actuele accountcijfers en verouderde campagnecijfers, zonder melding. | lib/analysis/kanaal-datapoort.ts:29-45 | raakt de analyse-uitvoer en de prompt; eigen meting nodig |
+| O7 | Meta: code 190 zet alleen de klantkoppeling op `expired`, niet de bureaukoppeling (het token is per bureau). | lib/sync/kanaal-runs.ts:208 en `schrijfConnectie` | bureaubrede gevolgen; zelfde besluit als vraag 2 hieronder, maar dan voor Meta |
+| O8 | Google: na `markeerKoppelingVerlopen` valt `credentialsVoorBureau` terug op de omgeving als `GOOGLE_ADS_REFRESH_TOKEN` gezet is. De cron synct de klanten van dat bureau dan met het platformtoken in plaats van "opnieuw koppelen" te melden. De markering geldt ook voor elke andere aanroeper van `credentialsVoorBureau` voor dat bureau. In G-b vastgelegd, met en zonder omgevingstoken. | lib/tenancy/credentials.ts:93-113; app/api/sync/cron/route.ts | dezelfde terugval staat voor bureaus die nog niet gekoppeld hebben; uitzetten is een besluit over de terugval zelf |
+| O9 | Google-analyses (weekly, biweekly, monthly) melden een mislukte of onvolledige laatste sync niet als er nog data staat (zie sectie 3). | app/api/analysis/weekly/route.ts:142-149; biweekly/route.ts:189-207; monthly/route.ts:2191-2192 en :2237-2238 | een melding in de analyse-invoer verandert de prompt (evaluatieset en proefbank opnieuw, kost geld); een veld in het antwoord ziet niemand zonder UI. Eerst kiezen waar de melding hoort. |
+| O10 | Meta/LinkedIn-backfill: `hasFetchFailure(meta:<niveau>)` blijft over de hele backfill staan. Faalt maandstuk 3, dan tellen alle latere stukken van dat niveau ook als mislukt en worden niet geschreven. | lib/meta/sync.ts:201 met :394; lib/linkedin/sync.ts (`syncLinkedinBackfillRun`) | per stuk een eigen verzamelaar is een kleine wijziging, maar het verandert wat een backfill schrijft na een fout; met eigen test, apart |
+| O11 | Microsoft: een afgekapte CSV in een geldige zip (een rij met een ander veldental) wordt stil overgeslagen. | lib/microsoft/transform.ts:19-21 | of het voorkomt, is alleen live te zien; de regel is bewust gekozen tegen voetteksten |
+
+## 6. Rechten
+
+`lib/auth/__niet_admin_routes_test.ts` toetst drie lagen. De **echte middleware** draait met een echte
+`@supabase/ssr`-client en een sessiecookie per rol, tegen een nagebootste Supabase op HTTP-niveau.
+Een zelftest stopt alles als de nep-sessie niet herkend wordt. De **rechtentabel** is gedragsmatig
+getoetst. Wat elke **route-handler** zelf eist, is statisch getoetst, plus het gedrag zonder sessie
+(401 of de redirect met `oauth_error`, zonder enig verzoek).
+
+Effectief, middleware en route samen:
+
+| pad | middleware | route | viewer, brand_strateeg, beurs_manager | performance_marketeer | it | admin |
+|---|---|---|---|---|---|---|
+| POST /api/sync, /sync/meta, /linkedin, /microsoft, /merchant | sync:run | sync:run | nee | ja | ja | ja |
+| GET /api/connections | connection:manage | - | nee | nee | ja | ja |
+| GET/POST/DELETE /api/kanaal-koppeling | connection:manage | connection:manage | nee | nee | ja | ja |
+| GET /api/oauth/{p}/start en /callback | client:read | connection:manage | nee | nee | ja | ja |
+| POST /api/oauth/{p}/disconnect | settings:write | connection:manage | nee | nee | **nee** | ja |
+| /api/admin/users (GET/POST/PATCH/DELETE), /admin/agencies, /admin/full-branding | user:manage | user:manage | nee | nee | nee | ja |
+| /api/admin/whitelabel, /admin/segmentatie, /api/platform/god-view | user:manage of client:read | platform | nee | nee | nee | alleen platformbeheerder |
+| /api/health, /api/eval, /api/generation-jobs | system:ops | - | nee | nee | ja | ja |
+| PATCH /api/agency/branding | settings:write | lid van het bureau | nee | **ja** | nee | ja |
+
+Alleen met een echte sessie te bewijzen: de route-laag MET een rol. `cookies()` werkt alleen binnen
+een Next-verzoek, en een testnaad om een gebruiker in te prikken komt er niet. Te doen: inloggen als
+viewer en als performance_marketeer en POST /api/sync, POST /api/oauth/google_ads/disconnect en GET
+/api/admin/users proberen. Verwacht voor de viewer 403/403/403, voor de marketeer het sync-pad/403/403.
+
+## 7. Vragen aan de eigenaar (voorlopig antwoord zoals gebouwd)
+
+1. **"Een rol lager dan admin kan geen sync starten."** De rechtentabel geeft performance_marketeer en
+   it `sync:run`, en it ook `connection:manage` en `system:ops` (lib/auth/roles.ts:96-112). Voorlopig is
+   dat zo gelaten en vastgelegd in N-puur. Een sync door een marketeer kan via `verwerkGoogleToegang`
+   de bureaukoppeling op `verlopen` zetten. Dat is een systeemmarkering op grond van een bewezen
+   `invalid_grant`, geen gebruikersactie, en het geheim verandert niet.
+2. **Bureaukoppeling bij een toegangsfout.** Alleen `invalid_grant` bij de tokenwissel van Google zet
+   de bureaukoppeling op `verlopen`. Dat is de enige melding die zeker over het bureautoken gaat. Een
+   401 op een API-aanroep laat hem staan. Meta (O7) en de omgevingsterugval (O8) wachten op hetzelfde
+   besluit.
+3. **De badge bij actuele cijfers en een mislukte laatste sync** is amber ("Laatste sync mislukt" of
+   "laatste sync onvolledig"), niet groen. De cijfers kloppen, maar groen naast een mislukte run is de
+   stille groene badge waar deze test naar zocht.
+4. **PATCH /api/agency/branding**: een performance_marketeer kan de brand_guide van het hele bureau
+   wijzigen (middleware `settings:write`, route alleen lid van het bureau). Zo gelaten en vastgelegd.
+   Moet dat `user:manage` worden?
+5. **it kan een bureaukoppeling maken maar niet ontkoppelen** (disconnect valt in de middleware onder
+   `settings:write`, en dat recht heeft it niet). Dat is strenger dan bedoeld, geen lek. Zo gelaten.
+
+## 8. Alleen met een echte koppeling te bewijzen
+
+- De exacte foutteksten bij een verlopen token: Google `invalid_grant` en 401 `UNAUTHENTICATED` (ook
+  in de stroom), Meta code 190 in de poll en op een resultatenpagina, LinkedIn 401 op adAnalytics en
+  de entiteiten, Microsoft 401 met `AuthenticationTokenExpired`. Geeft Microsoft REST een 200 met een
+  foutbody, dan valt dat nu NIET onder de toegangsfout en blijft de koppeling active.
+- Welke velden de API's werkelijk teruggeven. De reparaties R6b en R8b gaan uit van de documentatie:
+  alleen wat in `fields` staat.
+- De vorm van Meta's paginering (`paging.next`) en van een fout halverwege.
+- De paden van de LinkedIn-entiteiten en hun paginering (O3, O4).
+- Of een leeg antwoord ooit legitiem is voor een venster waarin wij al rijen hebben. De leeg-regel
+  gaat ervan uit dat dat niet zo is.
+- `refresh_fact_from_legacy`: dat een ongewijzigde legacy-tabel ongewijzigde views geeft. Hier is dat
+  nagebootst met `nepProjectie`.
+- Of LinkedIn en Microsoft bij een ingetrokken refresh token 400 of 401 geven. R13 rekent beide als
+  geweigerd.
+- De cron-volgorde onder echte tijdsdruk (`maxDuration`).
+
+## 9. Wat de nep-API niet is
+
+Geen contracttest. De antwoorden volgen de documentatie van de platforms en onze eigen parsers, niet
+een opname van echt verkeer. Een groene kettingtest bewijst dat de keten klopt GEGEVEN deze
+antwoorden: dat een lege, geweigerde of halve sync niet als vers en volledig gemeld wordt. Hij bewijst
+niet dat de platforms zo antwoorden. Dat is sectie 8.
+
+Ook niet getoetst in tsx, wel nodig na deze wijziging: de rookproef (de badge-component en de
+koppelingskop zijn omgebouwd), en de knop en de koppen in de browser met een server.

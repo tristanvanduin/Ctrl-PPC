@@ -7,14 +7,19 @@ import { dbSelectOne } from "@/lib/data-access/client-read";
 import { vergeetBronnen } from "@/lib/data-access/bron-cache";
 import { geledenLabel } from "@/lib/overzicht/logboek";
 import { useMinuutklok } from "@/lib/overzicht/use-minuutklok";
+import { badgeToestand, herrekendeFreshness, isGeenGoogleKanaal } from "@/lib/sync/badge-toestand";
+import { syncKnopUitkomst } from "@/lib/sync/sync-knop";
 
 // "niet_gekoppeld": de nachtsync slaat dit account over omdat het bureau geen actieve Google
 // Ads-koppeling heeft (lib/sync/cron-koppeling.ts). Letterlijk hier en niet geimporteerd: dat
-// bestand is servercode.
-type FreshnessStatus = "fresh" | "stale" | "missing" | "partial" | "unknown" | "niet_gekoppeld";
+// bestand is servercode. "toegang_verlopen": de laatste sync liep stuk op een verlopen of
+// ingetrokken token (lib/sync/toegangsfout.ts, kettingtest december 2026).
+type FreshnessStatus = "fresh" | "stale" | "missing" | "partial" | "unknown" | "niet_gekoppeld" | "toegang_verlopen";
 
 interface SyncStatus {
   freshnessStatus: FreshnessStatus;
+  /** client_sync_status.last_sync_status: success, partial, failed, toegang_verlopen, ... */
+  lastSyncStatus: string | null;
   lastSyncAt: string | null;
   hoursSinceSync: number | null;
   datasetsAvailable: number | null;
@@ -60,6 +65,13 @@ const STATUS_CONFIG: Record<
     border: "border-red-200",
     icon: <XCircle className="w-3.5 h-3.5" />,
   },
+  toegang_verlopen: {
+    label: "Opnieuw koppelen",
+    color: "text-red-600",
+    bg: "bg-red-50",
+    border: "border-red-200",
+    icon: <XCircle className="w-3.5 h-3.5" />,
+  },
   unknown: {
     label: "Status onbekend",
     color: "text-gray-500",
@@ -96,13 +108,14 @@ export function SyncStatusBadge({ clientId, onSyncComplete, kanalen = null, eerl
   useMinuutklok(eerlijkeTijd);
   const [status, setStatus] = useState<SyncStatus>({
     freshnessStatus: "unknown",
+    lastSyncStatus: null,
     lastSyncAt: null,
     hoursSinceSync: null,
     datasetsAvailable: null,
     datasetsTotal: null,
   });
   const [syncing, setSyncing] = useState(false);
-  const [syncResult, setSyncResult] = useState<"success" | "error" | null>(null);
+  const [syncResult, setSyncResult] = useState<"success" | "deels" | "error" | null>(null);
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
   // De datastand uit de data zelf (/api/sync GET): tot welke maand er rijen staan en wanneer de
   // laatste sync slaagde. De uren-teller hierboven zegt hoe oud de laatste RUN is; dit zegt hoe
@@ -114,28 +127,32 @@ export function SyncStatusBadge({ clientId, onSyncComplete, kanalen = null, eerl
 
     const { data } = await dbSelectOne<{
       last_sync_at: string | null;
+      last_sync_status: string | null;
       freshness_status: string | null;
       datasets_available: number | null;
       datasets_total: number | null;
     }>("client_sync_status", {
-      select: "last_sync_at, freshness_status, datasets_available, datasets_total",
+      select: "last_sync_at, last_sync_status, freshness_status, datasets_available, datasets_total",
       clientId,
     });
 
     if (data) {
       const lastSyncAt = data.last_sync_at as string | null;
+      const lastSyncStatus = (data.last_sync_status as string | null) ?? null;
       let hoursSinceSync: number | null = null;
       let freshnessStatus = (data.freshness_status as FreshnessStatus) || "unknown";
 
       if (lastSyncAt) {
         hoursSinceSync = (Date.now() - new Date(lastSyncAt).getTime()) / (1000 * 60 * 60);
-        // Recalculate freshness based on actual hours. Niet bij 'niet_gekoppeld': daar draait geen
-        // run meer, en een last_sync_at van gisteren (het oude failed-spoor) las hier als "fresh".
-        if (freshnessStatus !== "niet_gekoppeld") freshnessStatus = hoursSinceSync <= 24 ? "fresh" : "stale";
+        // Recalculate freshness based on actual hours. Niet bij 'niet_gekoppeld' en
+        // 'toegang_verlopen', en niet na een mislukte run: een last_sync_at van gisteren las hier
+        // anders als "fresh" (lib/sync/badge-toestand.ts).
+        freshnessStatus = herrekendeFreshness({ opgeslagen: freshnessStatus, lastSyncStatus, urenSindsSync: hoursSinceSync });
       }
 
       setStatus({
         freshnessStatus,
+        lastSyncStatus,
         lastSyncAt,
         hoursSinceSync,
         datasetsAvailable: data.datasets_available as number | null,
@@ -174,16 +191,13 @@ export function SyncStatusBadge({ clientId, onSyncComplete, kanalen = null, eerl
 
       const data = await res.json();
 
-      if (!res.ok) {
-        throw new Error(data.error || "Sync mislukt");
-      }
+      // Mislukt (502, of een body met status failed) is rood; een onvolledige sync amber, niet
+      // groen (lib/sync/sync-knop.ts, kettingtest december 2026).
+      const uitkomst = syncKnopUitkomst(res.ok, data);
+      if (uitkomst.soort === "mislukt") throw new Error(uitkomst.tekst);
 
-      const succeeded = data.datasetsSucceeded ?? data.datasets_succeeded ?? 0;
-      const failed = data.datasetsFailed ?? data.datasets_failed ?? 0;
-      const rows = data.totalRowsWritten ?? data.total_rows_written ?? 0;
-
-      setSyncResult("success");
-      setSyncMessage(`${succeeded} datasets, ${rows.toLocaleString("nl-NL")} rijen${failed > 0 ? `, ${failed} mislukt` : ""}`);
+      setSyncResult(uitkomst.soort === "gelukt" ? "success" : "deels");
+      setSyncMessage(uitkomst.tekst);
 
       // Refresh status
       await loadStatus();
@@ -216,9 +230,7 @@ export function SyncStatusBadge({ clientId, onSyncComplete, kanalen = null, eerl
   // is daar een eigenschap van het account, geen storing (zelfde regel als de conversielag-chip).
   // Alleen bij een echte lezing -- de leesfout-variant hierboven heeft geen `bron` -- en alleen als
   // de kanalen bekend zijn. "dood" en "achter" houden hun kleur: dan stáán er Google-rijen.
-  const geenGoogleKanaal =
-    datastand?.toestand === "geen" && datastand.bron === "Google" &&
-    !!kanalen && kanalen.length > 0 && !kanalen.includes("google");
+  const geenGoogleKanaal = isGeenGoogleKanaal(datastand, kanalen);
 
   // De badge volgt de DATA, niet de klok van de laatste run. Hij stond groen op "Data actueel
   // (3u geleden)" naast een datastand die zei dat de data tot april liep: de run was vers, de
@@ -227,23 +239,16 @@ export function SyncStatusBadge({ clientId, onSyncComplete, kanalen = null, eerl
   // niets meer aan (bouwplan fase 0). Nu: kleur en woord uit beoordeelDatastand (actueel, achter,
   // stil, geen), altijd icoon plus woord, de run-tijd als bijzin, en geen pulse. Zonder datastand
   // (de lezing faalde) de oude run-badge.
-  const config = (() => {
-    // Niet gekoppeld gaat vóór de datastand: die beoordeelt de rijen die er staan, maar er komen
-    // er geen meer bij. Alleen een klant zonder Google-kanaal heeft hier niets te herstellen.
-    if (status.freshnessStatus === "niet_gekoppeld" && !geenGoogleKanaal) return STATUS_CONFIG.niet_gekoppeld;
-    if (!datastand) return STATUS_CONFIG[status.freshnessStatus];
-    if (geenGoogleKanaal || (datastand.syncDraait && datastand.toestand !== "actueel")) {
-      // Gepauzeerd account met een gezonde sync, of een klant zonder Google-kanaal: niets te
-      // herstellen, dus geen kleur (lib/sync/datastand.ts, SYNC_DRAAIT_BINNEN_DAGEN).
-      return { ...STATUS_CONFIG.unknown, label: geenGoogleKanaal ? "Geen Google-kanaal" : "Sync draait, geen nieuwe data", icon: <CheckCircle2 className="w-3.5 h-3.5" /> };
-    }
-    switch (datastand.toestand) {
-      case "actueel": return { ...STATUS_CONFIG.fresh, label: "Cijfers actueel" };
-      case "achter": return { ...STATUS_CONFIG.stale, label: "Cijfers lopen achter" };
-      case "dood": return { ...STATUS_CONFIG.missing, label: "Sync staat stil" };
-      default: return { ...STATUS_CONFIG.missing, label: "Geen data" };
-    }
-  })();
+  //
+  // De keuze staat in lib/sync/badge-toestand.ts (puur, getoetst in __kettingtest_weergave_test.ts):
+  // niet gekoppeld en toegang verlopen gaan vóór de datastand, en een mislukte of onvolledige laatste
+  // sync naast actuele cijfers is amber, niet groen.
+  const keuze = badgeToestand({ freshnessStatus: status.freshnessStatus, lastSyncStatus: status.lastSyncStatus, datastand, kanalen });
+  const config = {
+    ...STATUS_CONFIG[keuze.basis],
+    ...(keuze.label ? { label: keuze.label } : {}),
+    ...(keuze.icoonCheck ? { icon: <CheckCircle2 className="w-3.5 h-3.5" /> } : {}),
+  };
 
   return (
     <div className="flex flex-wrap items-center gap-2">
@@ -280,6 +285,8 @@ export function SyncStatusBadge({ clientId, onSyncComplete, kanalen = null, eerl
             ? "bg-brand-blue/5 border-brand-blue/20 text-brand-blue-ink cursor-wait"
             : syncResult === "success"
             ? "bg-green-50 border-green-200 text-green-600"
+            : syncResult === "deels"
+            ? "bg-amber-50 border-amber-200 text-amber-700"
             : syncResult === "error"
             ? "bg-red-50 border-red-200 text-red-600"
             : needsSync
@@ -292,17 +299,19 @@ export function SyncStatusBadge({ clientId, onSyncComplete, kanalen = null, eerl
           <Loader2 className="w-3.5 h-3.5 animate-spin" />
         ) : syncResult === "success" ? (
           <CheckCircle2 className="w-3.5 h-3.5" />
+        ) : syncResult === "deels" ? (
+          <AlertTriangle className="w-3.5 h-3.5" />
         ) : (
           <RefreshCw className="w-3.5 h-3.5" />
         )}
-        {syncing ? "Synchroniseren..." : syncResult === "success" ? "Gesynchroniseerd" : "Sync"}
+        {syncing ? "Synchroniseren..." : syncResult === "success" ? "Gesynchroniseerd" : syncResult === "deels" ? "Deels gesynchroniseerd" : "Sync"}
       </button>
 
       {/* Result message */}
       {syncMessage && (
         <span
           className={`text-micro ${
-            syncResult === "success" ? "text-green-600" : "text-red-500"
+            syncResult === "success" ? "text-green-600" : syncResult === "deels" ? "text-amber-700" : "text-red-500"
           }`}
         >
           {syncMessage}
