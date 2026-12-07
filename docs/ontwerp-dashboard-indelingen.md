@@ -1,4 +1,4 @@
-<!-- Eindontwerp van de dashboard-indelingen (november/december 2026). Fase 0 t/m 5 zijn gebouwd en live; fase 6 (PDF) is gebouwd op 7 december 2026, met het bureaulabel als white label (docs/fase6-klantrapport-indeling.md, kop van lib/client-reports/rapport-opbouw.ts; nog niet live); fase 7 (kanaaltabs), 8 (AI) en de herstelknop staan ingepland (besluit eigenaar 7 december 2026: alle stappen bouwen). Afwijkingen die sindsdien besloten zijn staan in de koppen van lib/indeling/*.ts, niet hier. -->
+<!-- Eindontwerp van de dashboard-indelingen (november/december 2026). Fase 0 t/m 5 zijn gebouwd en live; fase 6 (PDF) is gebouwd op 7 december 2026, met het bureaulabel als white label (docs/fase6-klantrapport-indeling.md, kop van lib/client-reports/rapport-opbouw.ts; nog niet live); fase 7 (kanaaltabs) en 8 (AI) staan ingepland (besluit eigenaar 7 december 2026: alle stappen bouwen); de herstelknop is gebouwd op 7 december 2026 (lib/indeling/versies.ts, docs/herstelknop-dashboard-indelingen.md; nog niet live). Afwijkingen die sindsdien besloten zijn staan in de koppen van lib/indeling/*.ts, niet hier. -->
 
 # Dashboard-indelingen: eindontwerp
 

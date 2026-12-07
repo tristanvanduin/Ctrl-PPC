@@ -1286,6 +1286,7 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
           weergave={indelingWeergave}
           begin={geldendeIndeling.indeling}
           bron={geldendeIndeling.bron}
+          bureauIndeling={indeling.bureauIndeling}
           context={{
             kanalen: kanalen ?? [],
             maandRijen: blendedStand.perKanaal !== null,

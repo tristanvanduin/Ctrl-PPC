@@ -4,8 +4,9 @@
 
 import { BLOK_CATALOGUS, BLOK_IDS, GEDEELDE_REEKS, MAX_BLOKKEN, OMZET_METRICS, blokkenMetData, kiesbareMetrics, type BlokContext, type BlokId, type BlokMetric, type Weergave } from "./catalogus";
 import { instellingenVanIndeling, sjabloonBlokken, voorKlantVan, type BlokInstelling, type DashboardIndeling } from "./sjablonen";
-import { VERGRENDELD_IN_STANDAARD } from "./valideer";
-import type { SjabloonId } from "@/lib/benchmark/sjabloon-voorstel";
+import { VERGRENDELD_IN_STANDAARD, valideerIndeling } from "./valideer";
+import { SJABLOON_LABEL, isSjabloonId, type SjabloonId } from "@/lib/benchmark/sjabloon-voorstel";
+import { MAX_VERSIES, aantalBlokkenTekst, datumVanVersie, type Herstel, type IndelingVersie, type VersieDoel, type VersiesAntwoord } from "./versies";
 import type { Kanaaltaal } from "./kanaaltaal";
 
 export interface Concept {
@@ -121,4 +122,200 @@ export function zichtbaarVoorKlant(c: Concept): number {
 
 export function naamVan(id: BlokId): string {
   return BLOK_CATALOGUS[id].naam;
+}
+
+// ── De herstelknop (lib/indeling/versies.ts) ────────────────────────────────
+//
+// De lijst met eerdere versies in de editor, zonder React. De component haalt de lijst op in de
+// klikhandler (nooit in een effect: de lint-ratel) en tekent wat hier staat.
+
+/** De lijst in de editor: dicht, aan het laden, mislukt, of binnen. */
+export type VersieLijst =
+  | { stand: "dicht" }
+  | { stand: "laadt"; doel: VersieDoel }
+  | { stand: "fout"; doel: VersieDoel; melding: string }
+  | { stand: "klaar"; doel: VersieDoel; antwoord: VersiesAntwoord };
+
+export function versiesUrl(clientId: string, doel: VersieDoel): string {
+  return `/api/indeling/versies?client_id=${encodeURIComponent(clientId)}&doel=${doel}`;
+}
+
+/**
+ * Van wie de lijst is: de bureaustandaard alleen met het recht en het doel "Als bureaustandaard". Volgt
+ * de doelkeuze van de editor, en die is alleen via de radio's te wijzigen, die op een telefoon verborgen
+ * zijn (de bureaustandaard niet op een telefoon, ontwerp sectie 3d). De voet (Opslaan of Proefrun)
+ * volgt dezelfde keuze, dus lijst en opslag lopen niet uiteen.
+ */
+export function lijstDoel(doel: "klant" | "bureau", magBureau: boolean): VersieDoel {
+  return doel === "bureau" && magBureau ? "bureau" : "klant";
+}
+
+/**
+ * Geldt een antwoord nog? Alleen het laatste verzoek, en alleen als de lijst intussen niet dicht is
+ * gegaan. Zonder dit kon een traag antwoord voor de klant NA een snel antwoord voor het bureau
+ * binnenkomen: dan stonden er klantversies onder het doel bureaustandaard, en schreef Bevestigen een
+ * klantindeling als bureaustandaard. En dichtklappen tijdens het laden klapte hem bij het antwoord
+ * vanzelf weer open. De component telt de verzoeken in een ref en verhoogt de teller ook bij dichtklappen.
+ */
+export function antwoordGeldt(verzoek: number, laatste: number, open: boolean): boolean {
+  return open && verzoek === laatste;
+}
+
+const isTekstOfNull = (v: unknown): v is string | null => v === null || typeof v === "string";
+
+function herstelUit(ruw: unknown): Herstel | null | undefined {
+  if (ruw === null) return null;
+  if (!ruw || typeof ruw !== "object") return undefined;
+  const h = ruw as { ok?: unknown; fout?: unknown; indeling?: unknown; meldingen?: unknown };
+  if (h.ok === false) return typeof h.fout === "string" ? { ok: false, fout: h.fout } : undefined;
+  if (h.ok !== true || !h.indeling || typeof h.indeling !== "object") return undefined;
+  if (!Array.isArray(h.meldingen) || !h.meldingen.every((m) => typeof m === "string")) return undefined;
+  return { ok: true, indeling: h.indeling as DashboardIndeling, meldingen: h.meldingen as string[] };
+}
+
+/** Eén versie uit het antwoord, defensief gelezen; null als hij niet klopt (dan valt hij weg). */
+function versieUit(ruw: unknown): IndelingVersie | null {
+  if (!ruw || typeof ruw !== "object") return null;
+  const v = ruw as Record<string, unknown>;
+  if (typeof v.id !== "string" || v.id === "") return null;
+  if (typeof v.versie !== "number" || !Number.isFinite(v.versie)) return null;
+  if (!isSjabloonId(v.sjabloon)) return null;
+  if (typeof v.actief !== "boolean" || typeof v.volgen !== "boolean" || typeof v.doorJij !== "boolean") return null;
+  if (!isTekstOfNull(v.door) || !isTekstOfNull(v.opgeslagenOp)) return null;
+  if (!(v.aantalOpgeslagen === null || (typeof v.aantalOpgeslagen === "number" && Number.isFinite(v.aantalOpgeslagen)))) return null;
+  const herstel = herstelUit(v.herstel);
+  if (herstel === undefined) return null;
+  return {
+    id: v.id, versie: v.versie, opgeslagenOp: v.opgeslagenOp, door: v.door, doorJij: v.doorJij, actief: v.actief,
+    volgen: v.volgen, sjabloon: v.sjabloon, aantalOpgeslagen: v.aantalOpgeslagen as number | null, herstel,
+  };
+}
+
+/** Het antwoord van GET /api/indeling/versies als lijststand. `res` null: geen verbinding. */
+export function versieLijstUitAntwoord(doel: VersieDoel, res: { ok: boolean; status: number } | null, body: unknown): VersieLijst {
+  if (res === null) return { stand: "fout", doel, melding: "Geen verbinding." };
+  if (!res.ok) {
+    const e = body && typeof body === "object" ? (body as { error?: unknown }).error : null;
+    return { stand: "fout", doel, melding: typeof e === "string" && e.trim() !== "" ? e : `Versies niet te laden (${res.status})` };
+  }
+  const b = body as { versies?: unknown; geschiedenis?: unknown; meer?: unknown } | null;
+  if (!b || typeof b !== "object" || !Array.isArray(b.versies) || typeof b.geschiedenis !== "boolean" || typeof b.meer !== "boolean") {
+    return { stand: "fout", doel, melding: "Onleesbaar antwoord." };
+  }
+  const versies = b.versies.map(versieUit).filter((v): v is IndelingVersie => v !== null).slice(0, MAX_VERSIES);
+  // Het doel van de aanroep, niet wat de body zegt: de lijst hoort bij het verzoek.
+  return { stand: "klaar", doel, antwoord: { doel, versies, geschiedenis: b.geschiedenis, meer: b.meer } };
+}
+
+type MetBlokken = DashboardIndeling & { blokken: readonly BlokInstelling[] };
+
+/**
+ * Volgt deze indeling na het terugzetten de bureaustandaard? Een klantkeuze met alleen een sjabloon
+ * (blokken null) toont de blokken van de bureaustandaard als die hetzelfde sjabloon heeft
+ * (kiesIndeling in lib/indeling/sjablonen.ts). Dan moet het voorbeeld die blokken laten zien, en niet
+ * de kale sjabloonlijst: anders toonde Bekijken iets anders dan er na Opslaan stond.
+ */
+function volgtBureau(i: DashboardIndeling, doel: VersieDoel, bureau: DashboardIndeling | null | undefined): bureau is MetBlokken {
+  return doel === "klant" && i.blokken === null && !!bureau?.blokken && bureau.blokken.length > 0 && bureau.sjabloon === i.sjabloon;
+}
+
+/** De herstelde indeling, opnieuw door de validator; null als hij niet terug kan. */
+function terugTeZetten(v: IndelingVersie): DashboardIndeling | null {
+  if (v.volgen || v.actief || !v.herstel || !v.herstel.ok) return null;
+  const val = valideerIndeling(v.herstel.indeling);
+  return val.ok ? val.indeling : null;
+}
+
+/**
+ * Het concept van een eerdere versie, voor Bekijken; null als hij niet terug kan (de nieuwste, een
+ * volg-versie, een die de validator nu weigert, ook een gemanipuleerd antwoord). Nooit `volgt`: wie
+ * een versie terugzet, wil dat Opslaan hem schrijft. Alleen een sjabloon: `aangepast` false, dus
+ * Opslaan schrijft precies { sjabloon, blokken: null }, wat die versie was. Volgt dat de
+ * bureaustandaard (volgtBureau, alleen met `ctx`), dan staan in de lijst van de editor de blokken van
+ * het bureau, zoals op het Overzicht na het opslaan; een bewerking maakt er een eigen indeling van.
+ */
+export function conceptUitVersie(v: IndelingVersie, weergave: Weergave, ctx?: { doel: VersieDoel; bureau: DashboardIndeling | null | undefined }): Concept | null {
+  const i = terugTeZetten(v);
+  if (!i) return null;
+  if (ctx && volgtBureau(i, ctx.doel, ctx.bureau)) {
+    return { sjabloon: i.sjabloon, blokken: instellingenVanIndeling(ctx.bureau, weergave), aangepast: false, volgt: false };
+  }
+  return beginConcept(i, weergave, false);
+}
+
+/**
+ * Wat het Overzicht als voorbeeld toont bij dit concept: wat er na het opslaan zou gelden. Gelijk aan
+ * conceptAlsIndeling, behalve bij een klantkeuze met alleen het sjabloon van de bureaustandaard.
+ */
+export function voorbeeldVanConcept(c: Concept, doel: VersieDoel, bureau: DashboardIndeling | null | undefined): DashboardIndeling {
+  const i = conceptAlsIndeling(c);
+  return volgtBureau(i, doel, bureau) ? { sjabloon: bureau.sjabloon, blokken: bureau.blokken.map((b) => ({ ...b })) } : i;
+}
+
+/** De regels van een versie in de lijst. */
+export interface VersieRegel {
+  /** Datum en tijd. */
+  wanneer: string;
+  /** "jij", een naam, of null (dan niets tonen). */
+  door: string | null;
+  /** Het sjabloon en het aantal blokken. */
+  wat: string;
+  /** Er staat een knop Bekijken. */
+  kan: boolean;
+  /** "Nu in gebruik", "Zelfde als Terug naar standaard", "Niet terug te zetten: …", of null. */
+  status: string | null;
+  /** Wat het herstel opschoonde, elk een regel. */
+  meldingen: string[];
+  /** Na het terugzetten volgt de klant de bureaustandaard (zelfde sjabloon); zie volgtBureau. */
+  volgtBureau: boolean;
+}
+
+export function versieRegel(v: IndelingVersie, doel: VersieDoel, weergave: Weergave, bureau?: DashboardIndeling | null): VersieRegel {
+  const wanneer = datumVanVersie(v.opgeslagenOp);
+  const door = v.doorJij ? "jij" : v.door;
+  const label = SJABLOON_LABEL[v.sjabloon];
+  const kan = conceptUitVersie(v, weergave) !== null;
+  const meldingen = v.herstel?.ok ? [...v.herstel.meldingen] : [];
+  let wat: string;
+  let bureauVolgt = false;
+  if (v.volgen) {
+    // Een volg-rij bij het bureau schrijft de app niet (schrijfBureaustandaard maakt van een lege lijst
+    // null); deze tekst is er defensief, voor een rij die van buiten de app kwam.
+    wat = doel === "bureau" ? "Geen bureaustandaard" : "Geen eigen indeling: volgde de standaard";
+  } else if (v.herstel?.ok) {
+    const i = v.herstel.indeling;
+    if (i.blokken !== null) wat = `${label} · ${aantalBlokkenTekst(i.blokken.length)}`;
+    else if (volgtBureau(i, doel, bureau)) {
+      bureauVolgt = true;
+      wat = `${label}, volgt de bureaustandaard · ${aantalBlokkenTekst(bureau.blokken.length)}`;
+    } else wat = `${label}, het sjabloon · ${aantalBlokkenTekst(sjabloonBlokken(i.sjabloon, weergave).length)}`;
+  } else {
+    wat = v.aantalOpgeslagen === null ? label : `${label} · ${aantalBlokkenTekst(v.aantalOpgeslagen)}`;
+  }
+  let status: string | null = null;
+  if (v.actief) status = "Nu in gebruik";
+  else if (v.volgen) status = "Zelfde als Terug naar standaard";
+  else if (v.herstel && !v.herstel.ok) status = `Niet terug te zetten: ${v.herstel.fout}`;
+  else if (!kan) {
+    const val = v.herstel?.ok ? valideerIndeling(v.herstel.indeling) : null;
+    status = `Niet terug te zetten: ${val && !val.ok ? val.fout : "onleesbare versie"}`;
+  }
+  return { wanneer, door, wat, kan, status, meldingen, volgtBureau: bureauVolgt };
+}
+
+/** De tekst bij een lege lijst (of zonder geschiedenis); null als er versies zijn. */
+export function leegTekst(a: VersiesAntwoord): string | null {
+  if (!a.geschiedenis) return "Er is nog geen versiegeschiedenis.";
+  if (a.versies.length > 0) return null;
+  return a.doel === "bureau"
+    ? "Er zijn nog geen eerdere versies van de bureaustandaard."
+    : "Er zijn nog geen eerdere versies van deze klant. Keuzes van vóór de versiegeschiedenis worden niet bewaard.";
+}
+
+/** De tekst van het voorbeeld (de banner) na Bekijken. */
+export function voorbeeldTekst(wanneer: string, doel: VersieDoel, bureauVolgt = false): string {
+  const kern = doel === "bureau"
+    ? `Voorbeeld van de versie van ${wanneer}. Nog niets opgeslagen: met Proefrun en Bevestigen komt hij terug als nieuwe bureaustandaard, de huidige blijft bewaard.`
+    : `Voorbeeld van de versie van ${wanneer}. Nog niets opgeslagen: met Opslaan komt hij terug als nieuwe versie, de huidige blijft bewaard.`;
+  return bureauVolgt ? `${kern} Deze versie koos alleen het sjabloon van de bureaustandaard, dus de klant volgt daarna de blokken van het bureau.` : kern;
 }

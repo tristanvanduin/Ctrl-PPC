@@ -18,6 +18,11 @@
 // De bureaustandaard (fase 5) staat er alleen met het recht indeling:bureau, en niet op een telefoon
 // (sectie 3d). Eerst een proefrun met de telling, dan bevestigen.
 //
+// De herstelknop ("Eerdere versie terugzetten"): de laatste 20 versies van deze klant, of van de
+// bureaustandaard als dat het doel is. Bekijken laadt een versie als concept (live voorbeeld, niets
+// opgeslagen); Opslaan of Proefrun en Bevestigen zet hem terug als NIEUWE versie, via dezelfde routes
+// als altijd. De regels staan in lib/indeling/versies.ts en lib/indeling/editor-staat.ts.
+//
 // Een dialoog, ook voor het toetsenbord: bij openen staat de focus in het paneel, Tab blijft erin,
 // Escape sluit vanaf overal, en bij sluiten gaat de focus terug naar de knop die hem opende. Zonder
 // dat bleef de focus op Aanpassen staan en liep Tab eerst door het hele Overzicht, dat op een
@@ -30,7 +35,10 @@ import { BLOK_CATALOGUS, GEDEELDE_REEKS, MAX_BLOKKEN, METRIC_LABEL, type BlokCon
 import {
   beginConcept, conceptAlsIndeling, galerij, haalWeg, isVast, kiesSjabloon, metricsVoorKlant, opslagActie, verplaats, voegToe,
   zetMetric, zetVoorKlant, zichtbaarVoorKlant, type Concept,
+  antwoordGeldt, conceptUitVersie, leegTekst, lijstDoel, versieLijstUitAntwoord, versieRegel, versiesUrl, voorbeeldTekst, voorbeeldVanConcept,
+  type VersieLijst,
 } from "@/lib/indeling/editor-staat";
+import type { IndelingVersie, VersieDoel } from "@/lib/indeling/versies";
 import { voorKlantVan, type BlokInstelling, type DashboardIndeling, type IndelingBron } from "@/lib/indeling/sjablonen";
 import { valideerIndeling } from "@/lib/indeling/valideer";
 import { proefrunZin, type Proefrun } from "@/lib/indeling/bureaustandaard";
@@ -48,7 +56,7 @@ function metricNaam(m: BlokMetric, taal: Kanaaltaal): string {
   return METRIC_LABEL[m];
 }
 
-export function IndelingEditor({ clientId, klantNaam, weergave, begin, bron, context, taal, rechten, onConcept, onSluit, slaOp, volg, onBureauOpgeslagen }: {
+export function IndelingEditor({ clientId, klantNaam, weergave, begin, bron, bureauIndeling, context, taal, rechten, onConcept, onSluit, slaOp, volg, onBureauOpgeslagen }: {
   clientId: string;
   klantNaam: string;
   weergave: Weergave;
@@ -56,6 +64,11 @@ export function IndelingEditor({ clientId, klantNaam, weergave, begin, bron, con
   begin: DashboardIndeling;
   /** Waar `begin` vandaan komt. Bureau of product: er is geen eigen keuze, de klant volgt. */
   bron: IndelingBron;
+  /**
+   * De bureaustandaard van deze klant (of null). Voor de herstelknop: een versie met alleen het sjabloon
+   * van de bureaustandaard volgt na het opslaan de blokken van het bureau, en het voorbeeld moet dat tonen.
+   */
+  bureauIndeling?: DashboardIndeling | null;
   context: BlokContext;
   taal: Kanaaltaal;
   rechten: IndelingRechten;
@@ -75,13 +88,22 @@ export function IndelingEditor({ clientId, klantNaam, weergave, begin, bron, con
   const [proef, setProef] = useState<Proefrun | null>(null);
   const [ookEigen, setOokEigen] = useState(false);
   const [sleept, setSleept] = useState<number | null>(null);
+  // De herstelknop: de lijst met eerdere versies, en de versie die nu als voorbeeld staat.
+  const [versies, setVersies] = useState<VersieLijst>({ stand: "dicht" });
+  const [bekeken, setBekeken] = useState<{ id: string; doel: VersieDoel; wanneer: string; meldingen: string[]; volgtBureau: boolean } | null>(null);
+  // Alleen het laatste verzoek telt, en niet meer na dichtklappen (antwoordGeldt). Refs, geen state:
+  // ze worden alleen in de handlers gelezen.
+  const versieVerzoek = useRef(0);
+  const versiesOpen = useRef(false);
 
   // Elke wijziging gaat meteen als voorbeeld naar de pagina, en een eerdere proefrun telt niet meer.
-  const wijzig = (nieuw: Concept) => {
+  // Een bewerking na Bekijken is een gewone bewerking: de banner van de versie verdwijnt.
+  const wijzig = (nieuw: Concept, voorbeeld: DashboardIndeling = conceptAlsIndeling(nieuw)) => {
     setConcept(nieuw);
     setProef(null);
     setFout(null);
-    onConcept(conceptAlsIndeling(nieuw));
+    setBekeken(null);
+    onConcept(voorbeeld);
   };
   const sluit = () => { onConcept(null); onSluit(); };
 
@@ -152,6 +174,42 @@ export function IndelingEditor({ clientId, klantNaam, weergave, begin, bron, con
     }
   }
 
+  // De herstelknop. Ophalen in de klikhandler, nooit in een effect (de lint-ratel), en bij elke keer
+  // openklappen opnieuw: een cache kon een net teruggezette versie missen.
+  const huidigLijstDoel = lijstDoel(doel, rechten.bureau);
+  async function laadVersies(voor: VersieDoel) {
+    const nr = ++versieVerzoek.current;
+    versiesOpen.current = true;
+    setVersies({ stand: "laadt", doel: voor });
+    const res = await fetch(versiesUrl(clientId, voor)).catch(() => null);
+    const body = res ? await res.json().catch(() => null) : null;
+    // Een traag antwoord voor een ander doel, of na dichtklappen: weggooien.
+    if (!antwoordGeldt(nr, versieVerzoek.current, versiesOpen.current)) return;
+    setVersies(versieLijstUitAntwoord(voor, res, body));
+  }
+  function wisselVersies() {
+    if (versies.stand === "dicht") { void laadVersies(huidigLijstDoel); return; }
+    versiesOpen.current = false;
+    versieVerzoek.current += 1;
+    setVersies({ stand: "dicht" });
+  }
+  function kiesDoel(nieuw: "klant" | "bureau") {
+    setDoel(nieuw);
+    setProef(null);
+    setBekeken(null);
+    if (versies.stand !== "dicht") void laadVersies(lijstDoel(nieuw, rechten.bureau));
+  }
+  function bekijkVersie(v: IndelingVersie, voor: VersieDoel) {
+    const c = conceptUitVersie(v, weergave, { doel: voor, bureau: bureauIndeling });
+    if (!c) return;
+    wijzig(c, voorbeeldVanConcept(c, voor, bureauIndeling));
+    // Een bureauversie terugzetten raakt alleen de bureaustandaard: "Ook toepassen" gaat uit, zodat
+    // Bevestigen niet ongemerkt ook de klanten met een eigen indeling meeneemt. Aanzetten kan daarna.
+    if (voor === "bureau") setOokEigen(false);
+    const r = versieRegel(v, voor, weergave, bureauIndeling);
+    setBekeken({ id: v.id, doel: voor, wanneer: r.wanneer, meldingen: r.meldingen, volgtBureau: r.volgtBureau });
+  }
+
   // Slepen: alleen de volgorde; de knoppen doen hetzelfde voor wie niet kan slepen.
   const sleepStart = (i: number) => (e: DragEvent) => { setSleept(i); e.dataTransfer.effectAllowed = "move"; };
   const sleepOver = (e: DragEvent) => { e.preventDefault(); e.dataTransfer.dropEffect = "move"; };
@@ -188,6 +246,62 @@ export function IndelingEditor({ clientId, klantNaam, weergave, begin, bron, con
       </div>
 
       <div className="min-h-0 grow space-y-4 overflow-y-auto px-4 py-3">
+        {/* De herstelknop. Verbergen is netheid: de route toetst zelf (settings:write, Growth+, de bureaugrens). */}
+        {rechten.eigen && (
+          <section aria-label="Eerdere versies" data-versies className="min-w-0">
+            <button type="button" data-versies-knop aria-expanded={versies.stand !== "dicht"} onClick={wisselVersies}
+              className="rounded-lg border border-border px-2.5 py-1 text-meta font-medium text-brand-gray hover:border-brand-blue">
+              Eerdere versie terugzetten
+            </button>
+            {versies.stand !== "dicht" && (versies.stand === "laadt" || versies.doel !== huidigLijstDoel) && (
+              <p aria-live="polite" className="mt-1.5 text-micro text-muted-foreground">Versies laden…</p>
+            )}
+            {versies.stand === "fout" && versies.doel === huidigLijstDoel && (
+              <p role="alert" className="mt-1.5 break-words text-meta text-red-600">{versies.melding}</p>
+            )}
+            {versies.stand === "klaar" && versies.doel === huidigLijstDoel && (() => {
+              const leeg = leegTekst(versies.antwoord);
+              const voor = versies.doel;
+              return (
+                <div className="mt-1.5 space-y-1.5">
+                  {leeg ? <p className="break-words text-micro text-muted-foreground">{leeg}</p> : (
+                    <ol data-versies-lijst className="space-y-1.5">
+                      {versies.antwoord.versies.map((v) => {
+                        const r = versieRegel(v, voor, weergave, bureauIndeling);
+                        return (
+                          <li key={v.id} data-versie={v.id} className="min-w-0 rounded-lg border border-border px-2 py-1.5">
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                              <div className="min-w-0 grow basis-40 break-words">
+                                <p className="text-meta text-brand-gray">{r.wanneer}{r.door && <span className="text-muted-foreground"> · door {r.door}</span>}</p>
+                                <p className="text-micro text-muted-foreground">{r.wat}</p>
+                              </div>
+                              {r.kan && (
+                                <button type="button" aria-label={`Versie van ${r.wanneer} bekijken`} onClick={() => bekijkVersie(v, voor)}
+                                  className="ml-auto shrink-0 rounded-lg border border-border px-2 py-0.5 text-micro font-medium text-brand-gray hover:border-brand-blue">
+                                  Bekijken
+                                </button>
+                              )}
+                            </div>
+                            {r.status && <p className={`mt-0.5 break-words text-micro ${r.status.startsWith("Niet terug") ? "text-amber-700" : "text-muted-foreground"}`}>{r.status}</p>}
+                            {r.meldingen.map((m, i) => <p key={i} className="mt-0.5 break-words text-micro text-amber-700">{m}</p>)}
+                          </li>
+                        );
+                      })}
+                    </ol>
+                  )}
+                  {versies.antwoord.meer && <p className="text-micro text-muted-foreground">Alleen de laatste 20 versies staan hier; oudere blijven bewaard.</p>}
+                </div>
+              );
+            })()}
+            {bekeken && bekeken.doel === huidigLijstDoel && (
+              <div data-versie-voorbeeld role="status" className="mt-1.5 break-words rounded-lg border border-border bg-gray-50/70 px-2 py-1.5 text-meta text-brand-gray">
+                <p>{voorbeeldTekst(bekeken.wanneer, bekeken.doel, bekeken.volgtBureau)}</p>
+                {bekeken.meldingen.map((m, i) => <p key={i} className="mt-0.5 text-micro text-amber-700">{m}</p>)}
+              </div>
+            )}
+          </section>
+        )}
+
         <section aria-label="Sjabloon">
           <p className="mb-1.5 text-micro font-semibold uppercase tracking-wide text-muted-foreground">Sjabloon</p>
           <div className="flex flex-wrap gap-1.5">
@@ -289,11 +403,11 @@ export function IndelingEditor({ clientId, klantNaam, weergave, begin, bron, con
           <fieldset className="hidden space-y-1 sm:block">
             <legend className="mb-1 text-micro font-semibold uppercase tracking-wide text-muted-foreground">Opslaan</legend>
             <label className="flex items-center gap-1.5 text-meta text-brand-gray">
-              <input type="radio" name="indeling-doel" checked={doel === "klant"} onChange={() => { setDoel("klant"); setProef(null); }} />
+              <input type="radio" name="indeling-doel" checked={doel === "klant"} onChange={() => kiesDoel("klant")} />
               Alleen voor {klantNaam}
             </label>
             <label className="flex items-center gap-1.5 text-meta text-brand-gray">
-              <input type="radio" name="indeling-doel" checked={doel === "bureau"} onChange={() => { setDoel("bureau"); setProef(null); }} />
+              <input type="radio" name="indeling-doel" checked={doel === "bureau"} onChange={() => kiesDoel("bureau")} />
               Als bureaustandaard
             </label>
             {doel === "bureau" && (

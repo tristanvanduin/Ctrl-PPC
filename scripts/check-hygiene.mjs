@@ -82,6 +82,9 @@ const GEDEELD = {
   // De regel waar het hele "geanonimiseerd"-verhaal op rust. Eén plek, met vaste drempels.
   beoordeelCel: "lib/benchmark/cel.ts",
   celoverzicht: "lib/benchmark/cel.ts",
+  // De naam van een gebruiker zoals een collega hem leest: twee schermen (team, de herstelknop van
+  // de dashboard-indelingen) mogen niet twee spellingen van dezelfde persoon tonen.
+  weergavenaam: "lib/auth/weergavenaam.ts",
 
   // ── Stap 0 (rekenfouten, 1 november 2026) ──
   //

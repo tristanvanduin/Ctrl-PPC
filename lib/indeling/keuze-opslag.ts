@@ -21,7 +21,8 @@
 // ── dashboard_indelingen (fase 3) ───────────────────────────────────────────
 //
 // Alleen toevoegen: elke keuze is een nieuwe rij, de hoogste versie per (bureau, klant, tab) geldt,
-// de oude blijven onzichtbaar bewaard (later een herstelknop). client_id null is de bureaustandaard.
+// de oude blijven onzichtbaar bewaard (de herstelknop leest ze: leesVersieRijen, lib/indeling/versies.ts).
+// client_id null is de bureaustandaard.
 // Lezen gaat ook in de tabel via RLS per bureau en klant; schrijven alleen de service-rol, dus alleen
 // via de route na de rechten- en de pakkettoets. Een klant zonder bureau (accounts.agency_id leeg)
 // kan geen rij in de tabel krijgen en blijft in app_settings: alleen het platform raakt hem aan.
@@ -261,6 +262,52 @@ export async function leesBureaustandaarden(db: SupabaseClient, agencyIds: reado
     if (k) standaarden.set(id, k);
   }
   return { standaarden, error: null };
+}
+
+// ── De versies (de herstelknop) ─────────────────────────────────────────────
+
+/** Een rij zoals de herstelknop hem leest: met id en wie hem opsloeg. */
+export interface VersieRij { id: unknown; agency_id: unknown; client_id: unknown; versie: unknown; sjabloon: unknown; blokken: unknown; aangemaakt_door: unknown; created_at: unknown }
+
+/** Hoeveel rijen er hooguit uit de database komen, vóór het filter op proefrijen. */
+export const VERSIES_OPHALEN = 100;
+
+const VERSIE_KOLOMMEN = "id, agency_id, client_id, versie, sjabloon, blokken, aangemaakt_door, created_at";
+
+/**
+ * De versies van één klant (clientId) of van de bureaustandaard (clientId null) onder één bureau, de
+ * nieuwste eerst, hooguit `max`. Dezelfde rijen en hetzelfde filter als leesKeuzes en
+ * leesBureaustandaarden (rijTeltAlsKeuze: geen proefrijen van check-rls-scheiding), zodat de eerste
+ * precies de rij is die geldt; volg-rijen blijven erin (de geschiedenis is compleet). Alleen onder
+ * `agencyId`: een rij die een vorig bureau van een verhuisde klant opsloeg, staat er niet in.
+ *
+ * Gesorteerd in JS en numeriek, zoals nieuwstePerSleutel: zo hangt de volgorde niet af van hoe de
+ * database (of een nagebootste) getallen sorteert. `meer`: er is meer dan `max`, of de database gaf
+ * er VERSIES_OPHALEN (dan kan er meer zijn). Zonder de tabel: geen geschiedenis, geen fout.
+ * Alleen lezen.
+ */
+export async function leesVersieRijen(
+  db: SupabaseClient,
+  st: { agencyId: string; clientId: string | null; max: number },
+): Promise<{ rijen: VersieRij[]; meer: boolean; geschiedenis: boolean; error: string | null }> {
+  const leeg = (geschiedenis: boolean, error: string | null) => ({ rijen: [] as VersieRij[], meer: false, geschiedenis, error });
+  let metTabel: boolean;
+  // indelingTabelBestaat gooit bij elke andere fout dan "bestaat niet": dat is een fout, geen "nee".
+  try { metTabel = await indelingTabelBestaat(db); } catch (e) { return leeg(true, (e as Error).message); }
+  if (!metTabel) return leeg(false, null);
+  const basis = db.from(INDELING_TABEL).select(VERSIE_KOLOMMEN).eq("tab", INDELING_TAB).eq("agency_id", st.agencyId);
+  const query = st.clientId === null ? basis.is("client_id", null) : basis.eq("client_id", st.clientId);
+  let data: unknown, error: { code?: unknown; message: string } | null;
+  try {
+    ({ data, error } = await query.order("versie", { ascending: false }).limit(VERSIES_OPHALEN));
+  } catch (e) {
+    return leeg(true, (e as Error).message);
+  }
+  if (error && ontbreektTabel(error)) { tabelVerdwenen(); return leeg(false, null); }
+  if (error) return leeg(true, error.message);
+  const ruw = (data ?? []) as VersieRij[];
+  const gefilterd = ruw.filter(rijTeltAlsKeuze).sort((a, b) => Number(b.versie) - Number(a.versie));
+  return { rijen: gefilterd.slice(0, st.max), meer: gefilterd.length > st.max || ruw.length === VERSIES_OPHALEN, geschiedenis: true, error: null };
 }
 
 // ── Schrijven ───────────────────────────────────────────────────────────────
