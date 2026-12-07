@@ -74,11 +74,15 @@
 //
 // ── BRANDING ────────────────────────────────────────────────────────────────
 //
-// Eis 7: het label BLIJFT zoals het was, het merklogo en het klantlogo (pdfPropsUitRapport). Fase 6
-// voegt geen bureaulogo toe (spec 2.6, open vraag aan de eigenaar): een eerste versie deed dat wel, en
-// veranderde zo het standaardrapport van de demo (het logo van het demobureau is een placeholder van
-// 1x1, een zwart vlak op de omslag en in elke voet), en koos bij een klant onder twee bureaus het logo
-// van een ander bureau dan wie het rapport maakt.
+// Besluit eigenaar, 7 december 2026: "Bureau logo is white label, dit moet gekocht worden." Zonder
+// white label het rapport van altijd: het merklogo en het klantlogo, gelijk aan de golden
+// (__rapport_pdf_golden_test.ts). Met white label en een geldig logo vervangt het bureaulogo het merklogo
+// op elke plek (omslag, voet, scheiding) en laat de omslag de standaardfoto weg (daarop staat het logo van
+// een ander bureau). Wie dat krijgt en waarom, staat in rapport-merk.ts; hier alleen de invoer
+// bureauLogoUrl van pdfPropsUitRapport. Merktekst staat er niet in de PDF (rapport-merk.ts, MERKTEKENS).
+// Een eerste versie in fase 6 zette elk white-label-logo erin; dat veranderde het demorapport (het logo
+// van het demobureau is een placeholder van 1x1) en koos bij twee bureaus het kleinste id. De nieuwe
+// regel weigert allebei.
 //
 // ── WEERGAVE, GEEN DATAGRENS ────────────────────────────────────────────────
 //
@@ -133,6 +137,8 @@ export interface ReportPdfProps {
   countrySections?: CountrySection[];
   channelSections?: ChannelSection[];
   brandLogoUrl?: string; clientLogoUrl?: string; coverImageUrl?: string; closingImageUrl?: string;
+  /** White label (rapport-merk.ts): geen standaard omslagfoto, het blauwe vlak. Alleen gezet met een bureaulogo. */
+  zonderStandaardOmslagfoto?: boolean;
   /** Fase 6: welke takken in welke taal. Ontbreekt het, dan STANDAARD_OPBOUW (het rapport van altijd). */
   opbouw?: RapportOpbouw;
 }
@@ -493,8 +499,9 @@ export function rapportInhoudUit(rd: Record<string, unknown>): RapportInhoud {
 
 /**
  * De props van de PDF zoals GET /api/client-reports/pdf ze samenstelt. Zuiver, zodat de golden-test
- * precies dit pad naast de oude renderer legt, ook de logo's: het merklogo en het klantlogo, geen
- * bureaulogo (kop, BRANDING).
+ * precies dit pad naast de oude renderer legt, ook de logo's. Zonder bureauLogoUrl het merklogo en het
+ * klantlogo, en precies de props van vóór white label; met bureauLogoUrl (alleen van leesRapportMerk)
+ * vervangt dat het merklogo en vervalt de standaard omslagfoto (kop, BRANDING).
  */
 export function pdfPropsUitRapport(p: {
   rd: Record<string, unknown>;
@@ -505,6 +512,8 @@ export function pdfPropsUitRapport(p: {
   generatedAt: string;
   brandLogoUrl: string | undefined;
   clientLogoUrl: string | undefined;
+  /** Het bureaulogo bij white label (rapport-merk.ts); leeg = het merklogo. */
+  bureauLogoUrl?: string;
   opbouw: RapportOpbouw;
 }): ReportPdfProps {
   const { rd } = p;
@@ -523,8 +532,9 @@ export function pdfPropsUitRapport(p: {
     summarySubtitle: rd.summarySubtitle as string | undefined,
     countrySections: inhoud.countrySections,
     channelSections: inhoud.channelSections,
-    brandLogoUrl: p.brandLogoUrl,
+    brandLogoUrl: p.bureauLogoUrl || p.brandLogoUrl,
     clientLogoUrl: p.clientLogoUrl,
     opbouw: p.opbouw,
+    ...(p.bureauLogoUrl ? { zonderStandaardOmslagfoto: true } : {}),
   };
 }

@@ -217,11 +217,12 @@ try {
 function CoverPage(p: {
   clientName: string; reportMonth: string; reportYear: number;
   generatedAt: string; brandLogoUrl?: string; clientLogoUrl?: string;
-  coverImageUrl?: string;
+  coverImageUrl?: string; zonderStandaardOmslagfoto?: boolean;
 }) {
   const hasClientLogo = !!p.clientLogoUrl;
   const hasBrandLogo = !!p.brandLogoUrl;
-  const photoSrc = p.coverImageUrl || defaultCoverPhotoUri;
+  // White label (rapport-merk.ts): de standaardfoto toont het logo van een ander bureau op het scherm.
+  const photoSrc = p.coverImageUrl || (p.zonderStandaardOmslagfoto ? undefined : defaultCoverPhotoUri);
   const hasPhoto = !!photoSrc;
 
   return E(Page, { size: "A4", orientation: "landscape", style: { padding: 0, fontFamily: "Helvetica", flexDirection: "row" } },
@@ -420,7 +421,7 @@ function CountrySummaryPage(p: { kpiCards: KpiCard[]; countryName: string; repor
  */
 function tekenPagina(pg: PdfPagina, q: ReportPdfProps) {
   switch (pg.soort) {
-    case "omslag": return CoverPage({ clientName: q.clientName, reportMonth: q.reportMonth, reportYear: q.reportYear, generatedAt: q.generatedAt, brandLogoUrl: q.brandLogoUrl, clientLogoUrl: q.clientLogoUrl, coverImageUrl: q.coverImageUrl });
+    case "omslag": return CoverPage({ clientName: q.clientName, reportMonth: q.reportMonth, reportYear: q.reportYear, generatedAt: q.generatedAt, brandLogoUrl: q.brandLogoUrl, clientLogoUrl: q.clientLogoUrl, coverImageUrl: q.coverImageUrl, zonderStandaardOmslagfoto: q.zonderStandaardOmslagfoto });
     case "samenvatting": return SummaryPage({ kpiCards: q.kpiCards, reportMonth: q.reportMonth, reportYear: q.reportYear, clientName: q.clientName, brandLogoUrl: q.brandLogoUrl, summaryHeadline: q.summaryHeadline, summarySubtitle: q.summarySubtitle });
     case "metriek": return MetricPage({ section: pg.sectie, clientName: q.clientName, brandLogoUrl: q.brandLogoUrl });
     case "acties": return ActionPage({ actionSection: q.actionSection, planningSection: q.planningSection, clientName: q.clientName, brandLogoUrl: q.brandLogoUrl });

@@ -1,6 +1,6 @@
 // Fase 6: het klantrapport volgt de indeling. De koppeling catalogus naar PDF, niet voor klant, de
 // standaard, de volgorde en selectie van een eigen indeling, de licentiegrens, de kanaaltaal, de lezer
-// zonder sessie en de branding (geen bureaulogo). De render tegen de oude renderer staat in __rapport_pdf_golden_test.ts.
+// zonder sessie en de branding (bureaulogo alleen met white label, in rapport-merk.ts; __rapport_merk_test.ts). De render tegen de oude renderer staat in __rapport_pdf_golden_test.ts.
 // Draaien: tsx --tsconfig ./tsconfig.json lib/client-reports/__rapport_opbouw_test.ts
 
 import { readFileSync } from "node:fs";
@@ -15,13 +15,13 @@ import { INDELING_TABEL, keuzeRij, vergeetTabelstand } from "../indeling/keuze-o
 import { bouwIndelingAntwoord, leesIndelingBronnen } from "../indeling/indeling-server";
 import { bouwVoorstelRijen, somPerKlant } from "../indeling/voorstel-bronnen";
 import {
-  AFGELEIDE_TAK, GEEN_PDF_REDEN, KOP_VOLGORDE, PDF_TAK, STANDAARD_OPBOUW, STANDAARD_TAKKEN, bouwOpbouw, kiesRapportIndeling, paginaPlan,
+  AFGELEIDE_TAK, GEEN_PDF_REDEN, KOP_VOLGORDE, PDF_TAK, STANDAARD_OPBOUW, STANDAARD_TAKKEN, bouwOpbouw, kiesRapportIndeling, paginaPlan, pdfPropsUitRapport,
   rapportContext, rapportHeeftOmzet, rapportInTaal, rapportTaal, toonbareSecties, verdelingSectie,
   type PdfPagina, type RapportInhoud, type RapportOpbouw, type RapportTak, type ReportPdfProps,
 } from "./rapport-opbouw";
 import { leesRapportOpbouw } from "./rapport-indeling";
 import { bouwRapportDocument, isInv } from "./pdf-renderer";
-import { elementenVan, fixture } from "./__rapport_pdf_hulp";
+import { elementenVan, fixture, metOpslag } from "./__rapport_pdf_hulp";
 
 let passed = 0, failed = 0;
 function check(label: string, cond: boolean, detail = ""): void {
@@ -76,22 +76,6 @@ function zonderOmzet<T extends RapportInhoud>(r: T): T {
   const nulSecties = (l: ReportPdfProps["metricSections"]) => l.map((s) => (s.id === "omzet_roas" || s.id.endsWith("_omzet") ? { ...s, chartData: s.chartData.map((p) => ({ ...p, value: 0 })) } : s));
   const deel = <D extends { kpiCards: ReportPdfProps["kpiCards"]; metricSections: ReportPdfProps["metricSections"] }>(d: D): D => ({ ...d, kpiCards: nulTegels(d.kpiCards), metricSections: nulSecties(d.metricSections) });
   return { ...r, kpiCards: nulTegels(r.kpiCards), metricSections: nulSecties(r.metricSections), channelSections: r.channelSections?.map(deel), countrySections: r.countrySections?.map(deel) };
-}
-
-/** Een FakeSupabase met storage (download), voor het white-label-logo. */
-type MetOpslag = FakeSupabase & { storage: { from: (b: string) => { download: (p: string) => Promise<{ data: Blob | null; error: { message: string } | null }> } } };
-function metOpslag(db: FakeSupabase, bestanden: Record<string, Uint8Array>, gevraagd: string[] = []): MetOpslag {
-  const m = db as MetOpslag;
-  m.storage = {
-    from: (bucket: string) => ({
-      download: async (pad: string) => {
-        gevraagd.push(`${bucket}/${pad}`);
-        const b = bestanden[`${bucket}/${pad}`];
-        return b ? { data: new Blob([new Uint8Array(b)]), error: null } : { data: null, error: { message: "Object not found" } };
-      },
-    }),
-  };
-  return m;
 }
 
 async function main(): Promise<void> {
@@ -482,9 +466,13 @@ async function main(): Promise<void> {
     check("b. eerst de toegang, dan de indeling", route.indexOf("vereisKlantToegangVoorRij(") > 0 && route.indexOf("vereisKlantToegangVoorRij(") < route.indexOf("leesRapportOpbouw("));
     check("b. met de service-rol en de klant van de rij", /leesRapportOpbouw\(supabase, clientId,/.test(route));
     const props = route.slice(route.indexOf("const pdfProps: ReportPdfProps = pdfPropsUitRapport({"), route.indexOf("});", route.indexOf("const pdfProps: ReportPdfProps = pdfPropsUitRapport({")));
-    check("b. de props via pdfPropsUitRapport, met opbouw en de logo's van altijd", /pdfPropsUitRapport\(\{/.test(props) && /\n\s*opbouw,\n/.test(props) && /\n\s*brandLogoUrl,\n/.test(props) && /\n\s*clientLogoUrl,\n/.test(props), props);
-    check("b. geen bureaulogo in de route (eis 7: het label blijft)", !/bureauLogoUrl|leesBureauLogo|agency-logo|agencyLogo|whitelabel_actief/.test(route));
-    check("b. geen bureaulogo in de lezer", !/bureauLogo|agency-logo|AGENCY_LOGO|whitelabel_actief|\.storage\b/.test(bron));
+    check("b. de props via pdfPropsUitRapport, met opbouw en de logo's van altijd plus het bureaulogo", /pdfPropsUitRapport\(\{/.test(props) && /\n\s*opbouw,\n/.test(props) && /\n\s*brandLogoUrl,\n/.test(props) && /\n\s*clientLogoUrl,\n/.test(props) && /\n\s*bureauLogoUrl: merk\.bureauLogoUrl,\n/.test(props), props);
+    // White label (besluit eigenaar 7 december 2026): het bureaulogo komt uit rapport-merk.ts, nergens anders.
+    check("b. het merk via leesRapportMerk, met de service-rol en de klant van de rij", /leesRapportMerk\(supabase, clientId\)/.test(route));
+    check("b. eerst de toegang, dan het merk", route.indexOf("vereisKlantToegangVoorRij(") > 0 && route.indexOf("vereisKlantToegangVoorRij(") < route.indexOf("leesRapportMerk("));
+    check("b. merk in beide markProgressCompleted", (route.match(/merk: merkVerslag/g) ?? []).length === 2);
+    check("b. de route kiest zelf geen bureau, leest zelf geen logo en geen full branding", !/kiesBureau|bureauVanKlant|agency-logos|AGENCY_LOGO|whitelabel_actief|full_branding|branding\/scope|\.download\(/.test(route));
+    check("b. de indelingslezer leest geen merk (dat doet rapport-merk.ts)", !/bureauLogo|agency-logo|AGENCY_LOGO|whitelabel_actief|\.storage\b|from "\.\/rapport-merk"|leesRapportMerk\(/.test(bron));
     check("b. indeling: verslag precies twee keer (beide markProgressCompleted)", (route.match(/indeling: verslag/g) ?? []).length === 2);
     check("b. niet te lezen: een 503, geen PDF", /if \(!indeling\.ok\)[\s\S]{0,600}status: 503/.test(route) && route.indexOf("status: 503") < route.indexOf("renderReportPdf("));
 
@@ -553,8 +541,23 @@ async function main(): Promise<void> {
       db.seed("agencies", [{ id: "a1", licentie: "growth", ...(whitelabel === null ? {} : { whitelabel_actief: whitelabel }) }]);
       return metOpslag(db, bestanden, gevraagd);
     };
-    // Eis 7 (het label BLIJFT) en spec 2.6: geen bureaulogo in fase 6. Een bureau met white label en
-    // een logo (zoals Demo, met een placeholder van 1x1) verandert niets aan de opbouw en levert geen logo.
+    // pdfPropsUitRapport: zonder bureauLogoUrl precies de props van altijd; met het bureaulogo vervangt dat
+    // het merklogo en vervalt de standaard omslagfoto (white label, rapport-merk.ts).
+    const pp = (o: { brandLogoUrl?: string; bureauLogoUrl?: string }) => pdfPropsUitRapport({
+      rd: { kpiCards: [], metricSections: [] }, rapportTitel: "t", clientName: "K", reportMonth: 3, reportYear: 2026, generatedAt: "2026-04-01",
+      brandLogoUrl: o.brandLogoUrl, clientLogoUrl: klant, bureauLogoUrl: o.bureauLogoUrl, opbouw: STANDAARD_OPBOUW,
+    });
+    const zonder = pp({ brandLogoUrl: merk });
+    check("pdfPropsUitRapport zonder bureaulogo: het merklogo, geen zonderStandaardOmslagfoto", zonder.brandLogoUrl === merk && zonder.clientLogoUrl === klant && !("zonderStandaardOmslagfoto" in zonder));
+    const met = pp({ brandLogoUrl: merk, bureauLogoUrl: "data:bureau" });
+    check("pdfPropsUitRapport met bureaulogo: dat in plaats van het merklogo, klantlogo ongewijzigd, geen standaardfoto",
+      met.brandLogoUrl === "data:bureau" && met.clientLogoUrl === klant && met.zonderStandaardOmslagfoto === true);
+    const geen = pp({});
+    check("pdfPropsUitRapport zonder merk- en bureaulogo: geen brandLogoUrl", geen.brandLogoUrl === undefined && !("zonderStandaardOmslagfoto" in geen));
+    check("pdfPropsUitRapport met bureaulogo zonder merklogobestand (vandaag): het bureaulogo", pp({ bureauLogoUrl: "data:bureau" }).brandLogoUrl === "data:bureau");
+
+    // De indelingslezer verandert niets aan de opbouw en downloadt niets, ook met white label; het logo komt
+    // uit rapport-merk.ts (__rapport_merk_test.ts).
     for (const [naam, accounts] of [
       ["één bureau met white label", []],
       ["twee bureaus, het kleinste id met white label", [{ client_id: "k1", agency_id: "b9" }]],
@@ -563,7 +566,7 @@ async function main(): Promise<void> {
       const db = zaai(true, { "agency-logos/a1/logo.png": PNG }, gevraagd);
       db.seed("accounts", [...accounts]);
       const u = await leesRapportOpbouw(als(db), "k1", demo, VANDAAG);
-      check(`${naam}: de standaardtakken, geen download uit agency-logos, geen logo in de uitkomst`,
+      check(`${naam}: de standaardtakken, de indelingslezer downloadt niets, geen logo in de uitkomst`,
         u.ok && gelijk(u.opbouw, STANDAARD_OPBOUW) && gevraagd.length === 0 && gelijk(Object.keys(u).sort(), ["ok", "opbouw", "verslag"]) && !("whiteLabel" in u.verslag), JSON.stringify([u, gevraagd]));
     }
   }

@@ -12,6 +12,7 @@ import { GESTART_DOOR_HANDMATIG } from "@/lib/progress/gestart-door";
 import { logger } from "@/lib/logger";
 import { vereisKlantToegangVoorRij } from "@/lib/auth/klanttoegang";
 import { leesRapportOpbouw } from "@/lib/client-reports/rapport-indeling";
+import { leesRapportMerk, merkMeldingNodig, merkMeldingVoorGebruiker } from "@/lib/client-reports/rapport-merk";
 import { pdfPropsUitRapport, rapportInhoudUit } from "@/lib/client-reports/rapport-opbouw";
 import { today } from "@/lib/reporting-date";
 
@@ -24,6 +25,11 @@ import { today } from "@/lib/reporting-date";
  * gelezen (lib/client-reports/rapport-indeling.ts). Is die niet te lezen, dan een 503 en geen PDF:
  * anders kon een storing pagina's tonen die het bureau "niet voor klant" zette. Wat er gekozen is,
  * staat in generation_jobs.metadata.indeling.
+ *
+ * White label (besluit eigenaar 7 december 2026, lib/client-reports/rapport-merk.ts): het bureaulogo
+ * vervangt het merklogo alleen als het bureau van de klant white label heeft afgenomen en het logo
+ * geldig is. Elke fout daar valt open terug op het merk (nooit een 503 om een logo); wat er gekozen is,
+ * staat in generation_jobs.metadata.merk.
  */
 export async function GET(request: NextRequest) {
   const supabase = getSupabase();
@@ -91,7 +97,11 @@ export async function GET(request: NextRequest) {
 
     // De secties één keer afleiden: de opbouw leest ze, de renderer tekent ze.
     const rapportInhoud = rapportInhoudUit(rd);
-    const indeling = await leesRapportOpbouw(supabase, clientId, rapportInhoud, today());
+    // De indeling en het merk naast elkaar: de indeling valt dicht (503), het merk open (rapport-merk.ts).
+    const [indeling, merk] = await Promise.all([
+      leesRapportOpbouw(supabase, clientId, rapportInhoud, today()),
+      leesRapportMerk(supabase, clientId),
+    ]);
     if (!indeling.ok) {
       logger.warn("[client-reports/pdf] indeling niet te lezen, geen PDF", { clientId, fout: indeling.fout });
       await markProgressFailed(supabase, { jobId, errorMessage: `Indeling niet te lezen: ${indeling.fout}` });
@@ -101,9 +111,18 @@ export async function GET(request: NextRequest) {
       );
     }
     const { opbouw, verslag } = indeling;
+    const merkVerslag = merk.verslag;
+    if (merkMeldingNodig(merkVerslag)) {
+      logger.warn("[client-reports/pdf] bureaulogo niet gebruikt, merklogo", { clientId, ...merkVerslag });
+    }
+    // Een bureau met white label dat toch het merk kreeg, ziet dat in de voortgangskaart onder de
+    // PDF-knop (niet alleen in de log), zodat het de PDF niet zo naar de klant stuurt.
+    const merkZin = merkMeldingVoorGebruiker(merkVerslag);
+    const gereed = (zin: string) => (merkZin ? `${zin} ${merkZin}` : zin);
 
     // Zuiver samengesteld (rapport-opbouw.ts), zodat de golden-test precies dit pad toetst. Het
-    // merklogo en het klantlogo zoals altijd; geen bureaulogo (eis 7: het label blijft).
+    // merklogo en het klantlogo zoals altijd; met white label en een geldig logo vervangt het
+    // bureaulogo het merklogo (zonder white label is bureauLogoUrl leeg en het rapport gelijk aan de golden).
     const pdfProps: ReportPdfProps = pdfPropsUitRapport({
       rd,
       rapportTitel: report.title as string,
@@ -113,6 +132,7 @@ export async function GET(request: NextRequest) {
       generatedAt: report.created_at as string,
       brandLogoUrl,
       clientLogoUrl,
+      bureauLogoUrl: merk.bureauLogoUrl,
       opbouw,
     });
 
@@ -145,8 +165,8 @@ export async function GET(request: NextRequest) {
       logger.error("[client-reports-pdf] Storage-upload mislukt, client_files-rij overgeslagen:", uploadError);
       await markProgressCompleted(supabase, {
         jobId,
-        message: "Rapport PDF gereed (niet blijvend opgeslagen: upload mislukt).",
-        metadata: { report_id: reportId, storage_error: uploadError.message, indeling: verslag },
+        message: gereed("Rapport PDF gereed (niet blijvend opgeslagen: upload mislukt)."),
+        metadata: { report_id: reportId, storage_error: uploadError.message, indeling: verslag, merk: merkVerslag },
       });
       return new Response(new Uint8Array(pdfBuffer), {
         headers: {
@@ -180,8 +200,8 @@ export async function GET(request: NextRequest) {
 
     await markProgressCompleted(supabase, {
       jobId,
-      message: "Rapport PDF gereed.",
-      metadata: { storage_path: storagePath, report_id: reportId, indeling: verslag },
+      message: gereed("Rapport PDF gereed."),
+      metadata: { storage_path: storagePath, report_id: reportId, indeling: verslag, merk: merkVerslag },
     });
 
     return new Response(new Uint8Array(pdfBuffer), {
