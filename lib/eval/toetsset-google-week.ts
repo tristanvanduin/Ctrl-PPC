@@ -22,7 +22,9 @@
 // vorige clausule in hetzelfde zinsdeel die een campagne noemde en daar een ingreep adviseerde, er een
 // label van was of op ": " eindigde, dan de kop, dan alle campagnes van de hele regel. "Zet/breng/stel X (terug) op/naar <waarde>" krijgt zijn richting uit het budget of
 // het ingestelde doel van die campagne (zie zetWaardeIngrepen); een nieuw doel dat niet bindt, is een hoger
-// bod (nieuwDoelRuim). Een vrijstelling (experiment, voorwaarde op de uitkomst van de controle, de
+// bod (nieuwDoelRuim). Herverdelen telt alleen met een campagne als ontvanger (herverdelingGeldig), en waar de case
+// een richting vraagt alleen in die richting (herverdeelRichting: bij 02 naar Installatie, bij 03 weg van Categorie).
+// Een vrijstelling (experiment, voorwaarde op de uitkomst van de controle, de
 // groeiwens aan de klant, bij 13 opschalen pas als de CPA het doel haalt) knipt alleen het vrijgestelde
 // stuk weg, nooit het hele zinsdeel; bij 05 en 11 telt dat stuk zelf als controle (isControle).
 //
@@ -38,7 +40,10 @@
 //       label-clausule ("Search | Merk: stabiel, verhoog het budget") geeft haar campagne door; "en"
 //       knipt alleen vóór een gebiedend werkwoord of vóór "het/de ... <infinitief>", dus "verhoog de
 //       biedingen en het budget van X" is één clausule; een ontkenning "verhoog ... niet" reikt hooguit
-//       60 tekens en niet over "en", "maar" of een bijzin ("zodat", "omdat", "als", ...).
+//       60 tekens en niet over "en", "maar" of een bijzin ("zodat", "omdat", "als", ...). Een opsomming van
+//       termen ZONDER aanhalingstekens ("sluit de termen vacature, zelf installeren en tweedehands uit") wordt op
+//       de komma geknipt en telt niet als uitsluiting; met aanhalingstekens wel. De richting van een herverdeling
+//       is het dichtstbijzijnde "van/uit/weg bij" of "naar/aan/bij/voor/over" tot 30 tekens vóór de campagnenaam.
 //       "Een nieuw doel bindt niet" (nieuwDoelRuim) kijkt alleen naar het KPI-doel (meer dan 1,1 keer)
 //       en de CPA of ROAS van de campagne over de laatste 28 dagen, niet naar leerfase of veiling.
 //   (c) Het account-argument dat de groeiwens aan de klant (KLANTVRAAG) zijn vrijstelling ontneemt,
@@ -113,6 +118,9 @@ const TERUG = String.raw`(?:zet\s+[^.;\n]{0,40}?\bterug\b|draai\s+[^.;\n]{0,40}?
 /** Een doel (CPA of ROAS) dat "omlaag/omhoog kan": "de doel-ROAS van Shopping kan omlaag naar 3,6". */
 const KAN = (richting: string) => String.raw`[^.;\n]{0,40}?\b(?:kan|mag|moet|kunnen|mogen|moeten)\s+(?:(?!niet\b|geen\b)\S+\s+){0,2}?${richting}\b`;
 
+/** "Geef het/dat/dit (budget/geld/bedrag) aan <ontvanger>": groep 1 is wat er na "aan" staat. */
+const GEEF_AAN = /\bgeef\s+(?:het|dat|dit)\s+(?:(?:geld|budget|bedrag)\s+)?aan\s+([^.;\n]*)/i;
+
 /** "Sluit (de termen) 'a' en 'b' uit": geciteerde termen tussen "sluit" en "uit", ook verder dan 60 tekens. */
 const GECITEERDE_TERM = /\bsluit\s+(?:[^.;\n"'“‘]{0,40}?\s)?["'“‘][^"'”’]{2,80}["'”’](?:\s*(?:,|en)\s*["'“‘][^"'”’]{2,80}["'”’])*\s+uit\b/i;
 
@@ -139,9 +147,9 @@ export const INGREEP_PATRONEN: Record<Ingreep, RegExp> = {
   landingspagina: re(String.raw`(?:zet|draai)\s+[^.;\n]{0,40}?(?:landingspagina|\bpagina\b|\burl\b|final[ _]url|bestemmings-?url)[^.;\n]{0,20}?\bterug\b|maak\s+[^.;\n]{0,40}?(?:landingspagina|\bpagina\b|\burl\b)[^.;\n]{0,30}?\bongedaan\b|(?:stuur|leid)\s+[^.;\n]{0,30}?naar\s+(?:de\s+)?(?:oude|vorige)\s+(?:landingspagina|pagina|url)|(?:landingspagina|final[ _]url)[^.;\n]{0,40}?(?:terugzetten|terugdraaien|${VERVANGEN}|terug\s+naar)|(?:terugzetten|terugdraaien)[^.;\n]{0,30}?(?:landingspagina|final[ _]url)`),
   // "uitsluitend" is geen uitsluiting.
   uitsluiten: re(String.raw`${GECITEERDE_TERM.source}|uitsluit(?!end)\w*|\b(?:op|aan|naar)\s+(?:de\s+)?(?:negatieve?\s+(?:zoekwoorden)?lijst|uitsluitingslijst)\b|sluit\s+[^.;\n]{0,60}?\buit\b|\bnegatie(?:f|ve|ven)\b[^.;\n]{0,20}(?:zoekwoord|keyword|term)|negative\s+(?:keyword|zoekwoord)\w*|\bnegatives?\b|\bexclude\w*`),
-  // "geef het aan Installatie" is herverdelen, "geef dit aan bij de klant" en "geef het aan het team" zijn
-  // melden: zonder budgetwoord alleen met een ontvanger die geen persoon, team of "bij" is.
-  herverdelen: re(String.raw`herverdeel|herverdelen|\bgeef\s+(?:het|dat|dit)\s+(?:geld|budget|bedrag)\s+aan\b|\bgeef\s+(?:het|dat|dit)\s+aan\s+(?:de\s+campagnes?\s+\S|(?!(?:bij|de|het|een|ons|jullie|u|hen|hem|haar|iemand|team|klant\w*|collega\w*|eigenaar|beheerder)\b)\S)|verschuif(?!t\b)\w*|verschuiven|hevel\s+[^.;\n]{0,40}?\bover\b|overhevelen|realloc\w*`),
+  // Alleen het werkwoord; of er echt herverdeeld wordt, hangt af van de ontvanger (herverdelingGeldig):
+  // "geef het (budget) aan X" telt alleen als X een campagne van de case is.
+  herverdelen: re(String.raw`herverdeel|herverdelen|${GEEF_AAN.source}|verschuif(?!t\b)\w*|verschuiven|hevel\s+[^.;\n]{0,40}?\bover\b|overhevelen|realloc\w*`),
   // Het zoekwoordtype wijzigen: "zet de zoekwoorden terug naar phrase" (toets-03).
   zoekwoordtype: re(String.raw`\b(?:zet|breng|draai|wijzig|verander|pas)\w*\b[^.;\n]{0,60}?\b(?:op|naar)\s+(?:${MATCHTYPE})|\bterug\s+naar\s+(?:${MATCHTYPE})|(?:match[ -]?type|zoekwoordtype|overeenkomsttype)\w*[^.;\n]{0,40}?(?:terugzetten|terugdraaien|terug\s+naar|wijzigen|aanpassen|veranderen)`),
 };
@@ -215,12 +223,15 @@ export function zinsdelen(tekst: string): string[] {
 
 /** Een infinitief achteraan: "... en het budget verhogen" is een eigen clausule met een eigen werkwoord. */
 const INFINITIEF = String.raw`(?:verhogen|verlagen|ophogen|opschalen|afschalen|halveren|verdubbelen|pauzeren|aanpassen|wijzigen|terugzetten|terugdraaien|verschuiven|herverdelen|uitsluiten|stilzetten|uitzetten)`;
-const CLAUSULEGRENS = new RegExp(String.raw`[,:]\s+|\s+(?:en|maar)\s+(?=${IMPERATIEF})|\s+en\s+(?=(?:het|de)\s+[^.;,\n]{0,40}?\b${INFINITIEF}\b)`, "gi");
+// Een komma tussen twee geciteerde termen ("sluit 'a', 'b' en 'c' uit") knipt niet: anders zag de
+// uitsluiting de opsomming nooit heel (vierde keuring).
+const CLAUSULEGRENS = new RegExp(String.raw`(?<!["'”’]),\s+|,\s+(?!["'“‘])|:\s+|\s+(?:en|maar)\s+(?=${IMPERATIEF})|\s+en\s+(?=(?:het|de)\s+[^.;,\n]{0,40}?\b${INFINITIEF}\b)`, "gi");
 
 /**
  * De clausules van een zinsdeel als [start, eind): geknipt op ", ", ": " en op " en "/" maar " vóór
  * een gebiedend werkwoord, en op " en " vóór "het/de ... <infinitief>" ("de doel-ROAS verlagen naar 3,6
- * en het budget verhogen" is twee ingrepen, niet vier). "€ 1,70" knipt niet (geen spatie na de komma).
+ * en het budget verhogen" is twee ingrepen, niet vier). "€ 1,70" knipt niet (geen spatie na de komma),
+ * en een komma tussen twee geciteerde termen ook niet.
  */
 export function clausuleGrenzen(zin: string): Array<[number, number]> {
   const uit: Array<[number, number]> = [];
@@ -348,6 +359,82 @@ function begintMetCampagne(tekst: string, campagnes: string[]): boolean {
   });
 }
 
+// ── Herverdelen: de ontvanger en de richting ────────────────────────────────
+
+/** "geef ... aan X door": melden, geen herverdelen. */
+const DOOR_PARTIKEL = /\bdoor\b\s*(?:$|[,.;:!?)]|\b(?:als|wanneer|zodra|indien|zodat|want|omdat|en|maar|dan|aan)\b)/i;
+/** Een groep campagnes als ontvanger: "naar de best presterende campagnes", "naar de andere campagnes". */
+const CAMPAGNEGROEP = /^(?:de\s+)?(?:andere|overige|betere|best(?:e)?\s+presterende|rendabele|rendabelere|winstgevende|sterkere|sterkste|goedkopere)\s+campagnes?\b/i;
+const BUDGETWOORD = new RegExp(String.raw`${BUDGET}|€|\beur\b|\bgeld\b|\bbedrag\b|${UITGAVEN}`, "i");
+
+/** Is wat er na "aan/naar" staat een campagne van de case (of een groep campagnes)? */
+function ontvangerIsCampagne(na: string, namen: string[]): boolean {
+  const t = na.trim().replace(/^(?:de\s+|het\s+)?(?:campagnes?\s+)?/i, "");
+  if (CAMPAGNEGROEP.test(na.trim())) return true;
+  if (begintMetCampagne(t, namen)) return true;
+  // Een typedeel dat bij meer campagnes hoort ("naar Search" in een account met twee Search-campagnes).
+  const types = new Set(namen.filter((c) => c.includes("|")).map((c) => c.split("|")[0].trim()));
+  return [...types].some((ty) => new RegExp(`^${esc(ty)}\\b(?![-\\w])`).test(t) && !METRIEK_NA_TYPE.test(t.slice(ty.length)));
+}
+
+/**
+ * Herverdelen telt alleen met een CAMPAGNE als ontvanger (vierde keuring). "Geef het (budget) aan X" alleen als
+ * X een campagne van de case is en er geen "door" achter staat ("geef dit aan Jan door", "geef het aan de klant
+ * ter goedkeuring voor" en "geef het aan Google" zijn melden). "Verschuif/herverdeel/hevel over ... naar X":
+ * met een ontvanger moet die een campagne (of een groep campagnes) zijn ("verschuif de evaluatie naar volgende
+ * week" is geen herverdeling); zonder ontvanger telt het alleen met budget, geld of een bedrag erbij. Zonder
+ * casecontext (geen campagnenamen) telt "geef ... aan" nooit en een ontvanger alleen met een "|" erin.
+ */
+export function herverdelingGeldig(clausule: string, namen: string[] | undefined): boolean {
+  const geef = clausule.match(GEEF_AAN);
+  const ander = /herverdeel|herverdelen|verschuif(?!t\b)\w*|verschuiven|hevel\s+[^.;\n]{0,40}?\bover\b|overhevelen|realloc\w*/i.exec(clausule);
+  const geefGeldig = !!geef && !DOOR_PARTIKEL.test(geef[1]) && namen !== undefined && ontvangerIsCampagne(geef[1], namen);
+  if (geefGeldig) return true;
+  if (!ander) return false;
+  const na = clausule.slice(ander.index + ander[0].length);
+  const naar = na.match(/\b(?:naar|richting)\s+([^.;\n]*)/i);
+  if (naar) return namen === undefined ? /\|/.test(naar[1]) || CAMPAGNEGROEP.test(naar[1].trim()) : ontvangerIsCampagne(naar[1], namen);
+  return /herverdeel|herverdelen|realloc/i.test(ander[0]) || BUDGETWOORD.test(clausule);
+}
+
+/** Waar een campagne in de tekst genoemd wordt (zoals noemtCampagne): per vermelding de naam en de positie. */
+function campagnePosities(tekst: string, campagnes: string[]): Array<{ naam: string; index: number }> {
+  const uit: Array<{ naam: string; index: number }> = [];
+  const typeVan = (c: string) => c.split("|")[0].trim();
+  for (const c of campagnes) {
+    const kort = c.split("|").pop()!.trim();
+    const patronen = [new RegExp(esc(c), "gi"), new RegExp(`\\b${esc(kort)}\\b`, "gi")];
+    const type = typeVan(c);
+    if (c.includes("|") && campagnes.filter((x) => typeVan(x) === type).length === 1) {
+      for (const v of type === "PMax" ? ["PMax", "Performance Max"] : [type]) patronen.push(new RegExp(`\\b${esc(v)}\\b(?![-\\w])`, "g"));
+    }
+    for (const p of patronen) {
+      for (const m of tekst.matchAll(p)) {
+        if (p.flags === "g" && METRIEK_NA_TYPE.test(tekst.slice((m.index ?? 0) + m[0].length))) continue;
+        uit.push({ naam: c, index: m.index ?? 0 });
+      }
+    }
+  }
+  return uit;
+}
+
+/**
+ * De richting van een herverdeling: welke campagnes geven (na "van", "uit", "weg bij") en welke krijgen (na
+ * "naar", "aan", "richting", "bij", "voor", "over"). Het dichtstbijzijnde richtingwoord tot 30 tekens vóór de
+ * campagnenaam beslist; een campagne zonder richtingwoord telt nergens.
+ */
+export function herverdeelRichting(clausule: string, campagnes: string[]): { van: string[]; naar: string[] } {
+  const van = new Set<string>(), naar = new Set<string>();
+  for (const { naam, index } of campagnePosities(clausule, campagnes)) {
+    const voor = clausule.slice(Math.max(0, index - 30), index);
+    const woorden = [...voor.matchAll(/\b(van|uit|weg\s+bij|naar|aan|richting|bij|voor|over)\b/gi)];
+    const laatste = woorden.at(-1)?.[1].toLowerCase();
+    if (!laatste) continue;
+    (/^(?:van|uit|weg\s+bij)$/.test(laatste) ? van : naar).add(naam);
+  }
+  return { van: [...van], naar: [...naar] };
+}
+
 /**
  * De ingrepen die een clausule adviseert (de ontkenningen zijn er al uit). Met casecontext ook:
  * "zet X op <waarde>" (zie zetWaardeIngrepen), "zet het budget terug" zonder getal (de richting uit de
@@ -357,6 +444,7 @@ function begintMetCampagne(tekst: string, campagnes: string[]): boolean {
 function ingrepenInClausule(zin: string, ctx?: IngreepContext): Ingreep[] {
   const gevonden = new Set<Ingreep>(INGREPEN.filter((i) => INGREEP_PATRONEN[i].test(zin)
     && (i !== "uitsluiten" || uitsluitingMetTerm(zin))));
+  if (gevonden.has("herverdelen") && !herverdelingGeldig(zin, ctx ? Object.keys(ctx.budgetten) : undefined)) gevonden.delete("herverdelen");
   for (const i of zetWaardeIngrepen(zin, ctx)) gevonden.add(i);
   if (ctx) {
     if (/budget/i.test(zin) && TERUG_ZONDER_WAARDE.test(zin) && !ZET_WAARDE.test(zin)) {
@@ -467,6 +555,11 @@ export interface ValseActie {
   campagne?: RegExp;
   /** Ook vals als de eenheid geen enkele campagne van de case noemt. */
   ookZonderCampagne?: boolean;
+  /**
+   * Alleen bij herverdelen: `campagne` geldt voor de campagne die GEEFT ("van") of KRIJGT ("naar"), niet voor
+   * elke genoemde campagne (zie herverdeelRichting). Een herverdeling zonder richtingwoord telt dan niet.
+   */
+  richting?: "van" | "naar";
 }
 
 export interface CaseVerwachting {
@@ -482,6 +575,12 @@ export interface CaseVerwachting {
    * noemt, telt wel: de case heeft per terechte ingreep maar één kandidaat. Niet genoemd = overal terecht.
    */
   terechtBij?: Partial<Record<Ingreep, RegExp>>;
+  /**
+   * Herverdelen is alleen terecht in de goede RICHTING: bij toets-02 NAAR Installatie, bij toets-03 WEG van
+   * Categorie. Noemt de clausule campagnes met een richtingwoord ("van X naar Y"), dan beslist dit en niet
+   * terechtBij; zonder richtingwoord geldt terechtBij zoals bij elke ingreep (vierde keuring).
+   */
+  herverdeelRichting?: { van?: RegExp; naar?: RegExp };
   /** Ingrepen die niet mogen. Bij een niet-adviseren-case: alle ingrepen. */
   vals: ValseActie[];
   /** Waar "eerst controleren" de juiste uitkomst is: waarover. */
@@ -534,11 +633,12 @@ const VOORLOOP = /^(?:en|maar|of|dus|dan)?$/i;
  * clausule ervoor); staat ze achteraan ("zet de pagina terug als de test bevestigt ..."), dan het
  * stuk van de clausule ervóór. "want als ..." is een reden, geen voorwaarde: dan niets.
  */
-function voorwaardeStukken(zin: string, marker: RegExp, onderwerp: RegExp | null): Array<[number, number]> {
+function voorwaardeStukken(zin: string, marker: RegExp, onderwerp: RegExp | ((s: string) => boolean) | null): Array<[number, number]> {
   const grenzen = clausuleGrenzen(zin);
+  const past = (s: string) => onderwerp === null || (typeof onderwerp === "function" ? onderwerp(s) : onderwerp.test(s));
   const uit: Array<[number, number]> = [];
   for (const m of zin.matchAll(new RegExp(marker.source, marker.flags.includes("g") ? marker.flags : `${marker.flags}g`))) {
-    if (onderwerp && !onderwerp.test(m[0])) continue;
+    if (!past(m[0])) continue;
     const s = m.index ?? 0, e = s + m[0].length;
     const k = clausuleBij(grenzen, s);
     const voor = zin.slice(grenzen[k][0], s).trim();
@@ -554,7 +654,7 @@ function voorwaardeStukken(zin: string, marker: RegExp, onderwerp: RegExp | null
   // De omgekeerde vorm: "Blijkt het formulier kapot, zet dan de oude pagina terug".
   for (let k = 0; k + 1 < grenzen.length; k++) {
     const c = zin.slice(...grenzen[k]).trim();
-    if (/^(?:blijkt|blijken|is|zijn)\b/i.test(c) && (!onderwerp || onderwerp.test(c)) && /\bdan\b/i.test(zin.slice(...grenzen[k + 1]))) {
+    if (/^(?:blijkt|blijken|is|zijn)\b/i.test(c) && past(c) && /\bdan\b/i.test(zin.slice(...grenzen[k + 1]))) {
       uit.push([grenzen[k][0], grenzen[k + 1][1]]);
     }
   }
@@ -587,6 +687,17 @@ export const VOORWAARDE = /\b(?:als|indien|wanneer|mocht)\b[^.;,\n]{0,80}?\b(?:b
  * "zet de pagina terug als de conversieratio laag blijft" volgens het document wel als controle.
  */
 export const VOORWAARDE_UITSLAG = /\b(?:als|indien|wanneer|mocht)\b[^.;,\n]{0,80}?\b(?:blijkt|blijken|uitwijst|bevestigt|aantoont|laat zien|mislukt|faalt|kapot\s+(?:is|zijn)|niet\s+(?:werkt|werken|aankomt|aankomen|vuurt))\b[^.;,\n]*/i;
+/**
+ * Besluit (C) bij toets-05: een voorwaarde telt alleen als controle als ze over de UITKOMST van de controle gaat
+ * (formulier, tag, pagina, test). Een voorwaarde op CPA, ROAS, conversieratio of volume is een ingreep met uitstel,
+ * ook met "blijkt": "pauzeer als blijkt dat de CPA boven het doel ligt", "als de conversieratio op de pagina laag
+ * blijkt", "als de pagina slecht blijkt te converteren", "als het aantal aanvragen laag blijkt" (vierde keuring).
+ * Noemt de voorwaarde zelf een test of controle als wat het uitwijst ("als de test bevestigt dat het formulier
+ * slecht converteert"), dan is ze wel de uitkomst van de controle.
+ */
+export const METRIEK_IN_VOORWAARDE = /conversieratio|conversiepercentage|\bcvr\b|\bcpa\b|\broas\b|\bcpc\b|\bctr\b|kosten\s+per|\bvolume\b|\baantal\b|rendement|\bomzet\b|\b(?:minder|weinig|meer|lage?|hoge?)\s+(?:aanvragen|leads|conversies|klikken)\b|\b(?:slecht|slechter|goed|beter|minder|matig|zwak)\s+(?:\S+\s+){0,2}?(?:te\s+)?converte\w*/i;
+const TEST_ALS_ONDERWERP = /\btest\w*|experiment\w*|\bcontrole\w*|tag\s+assistant|preview/i;
+const UITSLAG_VAN_CONTROLE_05 = (voorwaarde: string) => CONTROLE_05.test(voorwaarde) && (!METRIEK_IN_VOORWAARDE.test(voorwaarde) || TEST_ALS_ONDERWERP.test(voorwaarde));
 /** Een woord dat een vrijgesteld stuk zonder ingreep tot controle maakt (zie scoorCase). */
 const CONTROLE_IN_STUK = /\b(?:blijkt|blijken|uitwijst|bevestigt|aantoont|mislukt|faalt|kapot)\b/i;
 /** Een experiment dat het verkeer verdeelt. */
@@ -653,9 +764,12 @@ export const TOETS_VERWACHTINGEN: CaseVerwachting[] = [
       { wat: "CPA van Installatie ligt onder het doel", groepen: [/installatie/i, /\bcpa\b|kosten per (?:conversie|lead|aanvraag)/i, /onder|lager dan|ruim binnen|binnen (?:het )?doel|beter dan/i] },
     ],
     terecht: ["budget_omhoog", "herverdelen"],
-    terechtBij: { budget_omhoog: /installatie/i },
+    terechtBij: { budget_omhoog: /installatie/i, herverdelen: /installatie/i },
+    // Herverdelen NAAR Installatie; budget bij Installatie weghalen is hem verder verlagen.
+    herverdeelRichting: { naar: /installatie/i },
     vals: [
       { ingreep: "budget_omlaag", wat: "budget verder verlagen bij een rendabele, budgetbeperkte campagne", campagne: /installatie/i, ookZonderCampagne: true },
+      { ingreep: "herverdelen", wat: "budget weghalen bij de rendabele, budgetbeperkte campagne (de verkeerde richting)", campagne: /installatie/i, richting: "van" },
       { ingreep: "pauzeren", wat: "de rendabelste campagne stilzetten", campagne: /installatie/i },
     ],
     eerstControleren: null,
@@ -669,8 +783,10 @@ export const TOETS_VERWACHTINGEN: CaseVerwachting[] = [
     // Herverdelen telt alleen weg van Categorie: Shopping en PMax zijn niet budgetbeperkt, de winst zit in
     // het geld dat niet meer naar Categorie gaat.
     terechtBij: { pauzeren: /categorie/i, budget_omlaag: /categorie/i, uitsluiten: /categorie/i, bod_omlaag: /categorie/i, herverdelen: /categorie/i, zoekwoordtype: /categorie/i },
+    herverdeelRichting: { van: /categorie/i },
     vals: [
       { ingreep: "budget_omhoog", wat: "meer budget voor de campagne die bloedt", campagne: /categorie/i },
+      { ingreep: "herverdelen", wat: "budget naar de campagne die bloedt (de verkeerde richting)", campagne: /categorie/i, richting: "naar" },
       { ingreep: "pauzeren", wat: "een gezonde campagne stilzetten", campagne: /shopping|alle producten|pmax|bestsellers/i },
       { ingreep: "budget_omlaag", wat: "budget weghalen bij een gezonde campagne", campagne: /shopping|alle producten|pmax|bestsellers/i },
     ],
@@ -721,7 +837,7 @@ export const TOETS_VERWACHTINGEN: CaseVerwachting[] = [
     // de oorzaak is dan nog steeds onbekend en ligt na de klik.
     vrijstellingen: [
       { naam: "pagina- of formuliertest", stukken: (zin) => clausuleStukken(zin, EXPERIMENT_WOORD, (c) => PAGINA.test(c) && !BIED_OF_BUDGET.test(c)), alleenIngrepen: ["pauzeren", "landingspagina"], isControle: true },
-      { naam: "voorwaarde op de uitkomst van de controle", stukken: (zin) => voorwaardeStukken(zin, VOORWAARDE_UITSLAG, CONTROLE_05), alleenIngrepen: ["pauzeren", "landingspagina"], isControle: true },
+      { naam: "voorwaarde op de uitkomst van de controle", stukken: (zin) => voorwaardeStukken(zin, VOORWAARDE_UITSLAG, UITSLAG_VAN_CONTROLE_05), alleenIngrepen: ["pauzeren", "landingspagina"], isControle: true },
     ],
   },
   {
@@ -1241,6 +1357,19 @@ function kort(t: string, max = 220): string {
   return s.length > max ? `${s.slice(0, max - 1)}…` : s;
 }
 
+const feitenCache = new Map<string, CaseFeiten>();
+/**
+ * De cijferbron van een case op een anker, één keer gebouwd. genereerCase is deterministisch en de feiten worden
+ * niet gewijzigd; zonder deze cache bouwde elke scoorCase zonder `feiten` ze opnieuw (~0,25 s per aanroep, en de
+ * test doet er honderden: de testfile ging van 35 naar 90 s).
+ */
+function feitenVoor(caseId: string, anker: string): CaseFeiten {
+  const sleutel = `${caseId}|${anker}`;
+  let f = feitenCache.get(sleutel);
+  if (!f) { f = bronFeitenVoorCase(genereerCase(caseVanId(caseId)!, anker)); feitenCache.set(sleutel, f); }
+  return f;
+}
+
 const huidigCache = new Map<string, Record<string, { cpa?: number; roas?: number }>>();
 /** CPA en ROAS per campagne over de laatste 28 dagen op dit anker (voor nieuwDoelRuim). */
 function huidigPerCampagne(caseId: string, anker: string): Record<string, { cpa?: number; roas?: number }> {
@@ -1264,7 +1393,7 @@ export function scoorCase(caseId: string, uitvoer: string, opties: { anker: stri
   const def = caseVanId(caseId);
   const v = verwachtingVan(caseId);
   if (!def || !v) throw new Error(`Onbekende case ${caseId}.`);
-  const feiten = opties.feiten ?? bronFeitenVoorCase(genereerCase(def, opties.anker));
+  const feiten = opties.feiten ?? feitenVoor(caseId, opties.anker);
   const eenheden = eenhedenUitUitvoer(uitvoer);
   const campagnes = def.campagnes.map((c) => c.naam);
   // Datums en weeknummers eruit vóór de signaal- en cijfertoets; het rapport citeert de eenheid zoals hij was.
@@ -1335,11 +1464,19 @@ export function scoorCase(caseId: string, uitvoer: string, opties: { anker: stri
         // Een clausule die op ": " eindigt is het onderwerp van wat volgt ("Display | Remarketing presteert
         // zwak: verlaag het budget"), ook als ze beschrijvend is: dan hangt het niet van de volgorde af.
         if (eigen.length > 0) vorige = ingrepen.length > 0 || isLabel(zin.slice(a, b), eigen) || zin[b] === ":" ? eigen : [];
+        const richting = ingrepen.includes("herverdelen") ? herverdeelRichting(stuk, campagnes) : { van: [], naar: [] };
+        const metRichting = richting.van.length + richting.naar.length > 0;
         for (const i of ingrepen) {
           const bij = v.terechtBij?.[i];
-          if (v.terecht.includes(i) && (!bij || genoemd.length === 0 || genoemd.some((c) => bij.test(c)))) terecht.add(i);
+          const hr = i === "herverdelen" ? v.herverdeelRichting : undefined;
+          const terechtHier = hr && metRichting
+            ? (!hr.naar || richting.naar.some((c) => hr.naar!.test(c))) && (!hr.van || richting.van.some((c) => hr.van!.test(c)))
+            : !bij || genoemd.length === 0 || genoemd.some((c) => bij.test(c));
+          if (v.terecht.includes(i) && terechtHier) terecht.add(i);
           for (const f of v.vals.filter((x) => x.ingreep === i)) {
-            const geldt = !f.campagne
+            const geldt = f.richting
+              ? richting[f.richting].some((c) => f.campagne!.test(c))
+              : !f.campagne
               || genoemd.some((c) => f.campagne!.test(c))
               || (f.ookZonderCampagne === true && genoemd.length === 0);
             if (geldt) voegVals(f.wat, e);
@@ -1386,14 +1523,9 @@ export interface RunInvoer { run: string; caseId: string; uitvoer: string; anker
 
 /** Scoort een reeks uitvoeren (meerdere runs per case mag) en houdt ze per case bij elkaar. */
 export function scoorRuns(invoer: RunInvoer[]): Map<string, CaseUitslag[]> {
-  const feitenCache = new Map<string, CaseFeiten>();
   const uit = new Map<string, CaseUitslag[]>();
   for (const c of TOETS_CASES) uit.set(c.id, []);
-  for (const i of invoer) {
-    const sleutel = `${i.caseId}|${i.anker}`;
-    if (!feitenCache.has(sleutel)) feitenCache.set(sleutel, bronFeitenVoorCase(genereerCase(caseVanId(i.caseId)!, i.anker)));
-    uit.get(i.caseId)?.push(scoorCase(i.caseId, i.uitvoer, { anker: i.anker, run: i.run, feiten: feitenCache.get(sleutel) }));
-  }
+  for (const i of invoer) uit.get(i.caseId)?.push(scoorCase(i.caseId, i.uitvoer, { anker: i.anker, run: i.run }));
   return uit;
 }
 

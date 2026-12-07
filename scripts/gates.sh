@@ -12,7 +12,7 @@
 #
 # Gebruik:
 #   scripts/gates.sh            alles: code en database (zonder browser, zie hieronder)
-#   scripts/gates.sh code       alles wat zonder database en server draait (hygiene, datagrond, tsc, tests, demo, build)
+#   scripts/gates.sh code       alles wat zonder database en server draait (hygiene, datagrond, tsc, tests, demo, toetsset, build)
 #   scripts/gates.sh database   de databasepoorten (rpc, views, grens, rls, sleutels, analyses)
 #   scripts/gates.sh browser    rookproef en cijfercontrole, tegen een draaiende server op BASIS_URL
 #
@@ -29,6 +29,7 @@
 #   scripts/gates.sh tsc        alleen typecheck
 #   scripts/gates.sh test       alleen tests
 #   scripts/gates.sh demo       alleen de detectorcontrole van de demo-scenario's (seed --check, geen database)
+#   scripts/gates.sh toetsset   alleen de signaalcontrole van de toetsset op alle 104 maandagen (geen database)
 #   scripts/gates.sh build      alleen build
 #
 # Exitcode 0 als alles gedraaid heeft en slaagt, 124 bij een timeout, de code van de gefaalde stap
@@ -55,6 +56,8 @@ TSC_TIMEOUT=${TSC_TIMEOUT:-300}
 # vastloper drie keer zo snel als de oude 900s.
 TEST_TIMEOUT=${TEST_TIMEOUT:-300}
 BUILD_TIMEOUT=${BUILD_TIMEOUT:-900}
+# De toetsset op 104 maandagen: ~30 s op een belaste machine (load ~40 op 4 kernen).
+TOETSSET_TIMEOUT=${TOETSSET_TIMEOUT:-180}
 # Rookproef en cijfercontrole openen samen enkele tientallen pagina's met wachttijden erin.
 BROWSER_TIMEOUT=${BROWSER_TIMEOUT:-900}
 
@@ -205,6 +208,16 @@ if is_doel alles code demo; then
   TSX=node_modules/.bin/tsx
   [ -x "$TSX" ] || TSX="npx tsx"
   stap demo-scenarios "$HYGIENE_TIMEOUT" $TSX scripts/demo/seed-demo-client.ts --check || falen=$?
+fi
+
+# Heeft elke toetsset-case zijn ontworpen signaal op ELKE maandag van twee jaar? De gewone test draait
+# een steekproef van 20; de volle 104 kostten daar ~30 s van de 120 s per testbestand. --check
+# --alle-maandagen raakt geen database (kop van scripts/toets/seed-toetsset.ts); EXACT --check, anders seedt
+# het script.
+if is_doel alles code toetsset; then
+  TSX=node_modules/.bin/tsx
+  [ -x "$TSX" ] || TSX="npx tsx"
+  stap toetsset-maandagen "$TOETSSET_TIMEOUT" $TSX --tsconfig ./tsconfig.json scripts/toets/seed-toetsset.ts --check --alle-maandagen || falen=$?
 fi
 
 # Hoe vaak rondt een analyse af, per cadans? Leest generation_jobs, schrijft niets. Een maandanalyse

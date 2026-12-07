@@ -94,6 +94,9 @@ jobs:
         run: timeout 600 node scripts/check-lint-ratchet.mjs
       - name: demo-scenarios
         run: timeout 120 npx --yes tsx scripts/demo/seed-demo-client.ts --check
+      # De toetsset op alle 104 maandagen (de test draait een steekproef). Raakt geen database; EXACT --check.
+      - name: toetsset-maandagen
+        run: timeout 180 npx --yes tsx --tsconfig ./tsconfig.json scripts/toets/seed-toetsset.ts --check --alle-maandagen
       - name: niet gedraaid
         if: always()
         # Via env en niet als ${{ }} in het script: een branchnaam mag tekens als $( en ` bevatten.

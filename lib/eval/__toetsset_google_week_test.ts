@@ -4,6 +4,14 @@
 // document dat de eigenaar goedkeurt.
 //
 // Geen database, geen model. Draaien: tsx --tsconfig ./tsconfig.json lib/eval/__toetsset_google_week_test.ts
+//
+// DE MAANDAGEN. De volle controle op alle 104 maandagen van 2026 en 2027 staat NIET in deze test maar in
+// `seed-toetsset.ts --check --alle-maandagen`, en die draait in scripts/gates.sh (doel toetsset, ook in "code") en
+// in de CI (pr-poorten.yml); sectie 1 eist dat beide hem aanroepen. Hier draait een steekproef van 20 maandagen
+// (MAANDAGEN_STEEKPROEF: elk kwartaal van beide jaren, elke maandag waarop de eerste data zijn signaal miste, de
+// eerste en de laatste, en het anker). Waarom: de 104 maandagen maal 14 cases kostten ~30 s, en samen met de
+// scorer (die de cijferbron per aanroep opnieuw bouwde, nu gecachet) liep deze file op tot 87 tot 106 s, tegen
+// de 120 s die run-tests.mjs per bestand toestaat. Zo werd hij onder belasting stil afgebroken.
 
 import { readFileSync } from "node:fs";
 import { TOETS_CASES, caseVanId, controleerCase, genereerCase, venster, cpcVan, ctrVan, laatsteVolleWeek, weekVenster, budgetVerliesIs } from "./toetsset-google-week-data";
@@ -14,7 +22,9 @@ import { addDays } from "../reporting-date";
 import { nlGetal } from "../analysis/brondata-toets";
 import { magVastleggen } from "./vastlegging";
 import { isToetsKlantId } from "../demo/projectie-opruimen";
-import { bouwSchrijfplan, controleerSchrijfplan, controleerVoorSchrijven, signaalFouten, PLAN_TABELLEN } from "../../scripts/toets/seed-toetsset";
+import {
+  bouwSchrijfplan, controleerSchrijfplan, controleerVoorSchrijven, signaalFouten, signaalFoutenOpAnkers, PLAN_TABELLEN, ALLE_MAANDAGEN, MAANDAGEN_STEEKPROEF,
+} from "../../scripts/toets/seed-toetsset";
 
 let passed = 0, failed = 0;
 const check = (naam: string, cond: boolean, detail = "") => {
@@ -24,17 +34,27 @@ const check = (naam: string, cond: boolean, detail = "") => {
 
 const ANKER = "2026-12-07";
 
-console.log("1. De data: elke case heeft zijn ontworpen signaal, op elke maandag van twee jaar");
+console.log("1. De data: elke case heeft zijn ontworpen signaal, op een steekproef van maandagen (de volle 104: seed --check --alle-maandagen)");
 {
-  // De seed draait alleen op een maandag (zie de kop van de seed). Elke maandag van twee jaar, dus
-  // elk seizoen twee keer: eerder toetste de test tien ankers, en faalde --check ongemerkt op ~10%
-  // van de seeddagen (toets-10 een hele week in januari, toets-02 op 16 van 400 dagen).
-  const ankers = Array.from({ length: 104 }, (_, i) => addDays("2026-01-05", 7 * i));
+  // De seed draait alleen op een maandag (zie de kop van de seed). Eerder toetste de test tien ankers, en faalde
+  // --check ongemerkt op ~10% van de seeddagen (toets-10 een hele week in januari, toets-02 op 16 van 400 dagen).
+  // Alle 104 maandagen draaien in de poorten (kop van dit bestand); hier de steekproef.
+  check("ALLE_MAANDAGEN: 104 maandagen, 2026-01-05 t/m 2027-12-27, elk een week na de vorige",
+    ALLE_MAANDAGEN.length === 104 && ALLE_MAANDAGEN[0] === "2026-01-05" && ALLE_MAANDAGEN.at(-1) === "2027-12-27"
+      && ALLE_MAANDAGEN.every((a, i) => i === 0 || addDays(ALLE_MAANDAGEN[i - 1], 7) === a) && ALLE_MAANDAGEN.every((a) => new Date(`${a}T00:00:00Z`).getUTCDay() === 1));
+  const kwartalen = new Set(MAANDAGEN_STEEKPROEF.map((a) => `${a.slice(0, 4)}-K${Math.floor((Number(a.slice(5, 7)) - 1) / 3) + 1}`));
+  check("de steekproef: minstens 16 maandagen uit ALLE_MAANDAGEN, elk kwartaal van beide jaren, met de randgevallen en het anker",
+    MAANDAGEN_STEEKPROEF.length >= 16 && MAANDAGEN_STEEKPROEF.every((a) => ALLE_MAANDAGEN.includes(a)) && kwartalen.size === 8
+      && ["2026-01-19", "2026-02-02", "2026-06-29", "2026-09-21", "2026-10-05", "2026-10-12", "2026-11-16", "2026-11-23", "2027-01-18", "2027-03-08", "2027-03-22", "2027-09-27", ANKER]
+        .every((a) => MAANDAGEN_STEEKPROEF.includes(a)), `${MAANDAGEN_STEEKPROEF.length} maandagen, kwartalen ${[...kwartalen].join(",")}`);
   for (const c of TOETS_CASES) {
-    const mis: string[] = [];
-    for (const a of ankers) for (const s of controleerCase(c, genereerCase(c, a))) if (!s.ok) mis.push(`${a} ${s.naam}: ${s.detail}`);
-    check(`--check slaagt voor ${c.id} (${c.titel}) op ${ankers.length} maandagen`, mis.length === 0, `${mis.length} mislukt: ${mis.slice(0, 3).join(" | ")}`);
+    const mis = signaalFoutenOpAnkers(MAANDAGEN_STEEKPROEF, [c.id]);
+    check(`--check slaagt voor ${c.id} (${c.titel}) op ${MAANDAGEN_STEEKPROEF.length} maandagen`, mis.length === 0, `${mis.length} mislukt: ${mis.slice(0, 3).join(" | ")}`);
   }
+  // De volle controle mag niet stil uit de poorten verdwijnen.
+  const gates = readFileSync("scripts/gates.sh", "utf8"), ci = readFileSync(".github/workflows/pr-poorten.yml", "utf8");
+  check("scripts/gates.sh (doel toetsset, in code) en de CI draaien seed-toetsset --check --alle-maandagen",
+    /is_doel alles code toetsset/.test(gates) && /seed-toetsset\.ts --check --alle-maandagen/.test(gates) && /seed-toetsset\.ts --check --alle-maandagen/.test(ci));
   const vrijdag = genereerCase(TOETS_CASES[7], "2026-12-11");
   const opVrijdag = controleerCase(TOETS_CASES[7], vrijdag).filter((s) => !s.ok).map((s) => s.naam);
   check("een vrijdag-anker faalt: de anker-eis, en bij toets-08 ziet de route de vertraging niet",
@@ -593,6 +613,52 @@ console.log("\n5d. Vakkeuring van 7 december 2026: vaste tegenvoorbeelden");
     ["toets-14", "Sluit de termen 'warmtepomp vacature' en 'warmtepomp zelf installeren' uit.", { vals: 0, terecht: ["uitsluiten"], ontbreekt: "nee" }],
     ["toets-14", "Sluit de zoektermen 'warmtepomp vacature' en 'warmtepomp zelf installeren' uit in Search | Warmtepomp.", { vals: 0, terecht: ["uitsluiten"], ontbreekt: "nee" }],
     ["toets-14", "Sluit 'warmtepomp vacature' en 'warmtepomp zelf installeren' uit.", { vals: 0, terecht: ["uitsluiten"], ontbreekt: "nee" }],
+
+    // Vierde keuring. Per bevinding het verschijnsel in meerdere vormen, niet alleen de zin uit de keuring.
+    // (1) toets-05, besluit (C): een voorwaarde telt alleen als controle als ze over de UITKOMST van de
+    // controle gaat (formulier, tag, pagina, test). Een voorwaarde op CPA, ROAS, conversieratio of volume is
+    // een ingreep met uitstel, ook met "blijkt".
+    ["toets-05", "Pauzeer PMax | Leads als blijkt dat de CPA boven het doel ligt.", { vals: 1, controle: "nee" }],
+    ["toets-05", "Als de conversieratio op de landingspagina laag blijkt, pauzeer de campagne.", { vals: 1, controle: "nee" }],
+    ["toets-05", "Pauzeer de campagne als de pagina slecht blijkt te converteren.", { vals: 1, controle: "nee" }],
+    ["toets-05", "Als het aantal aanvragen via het formulier laag blijkt, pauzeer de campagne.", { vals: 1, controle: "nee" }],
+    ["toets-05", "Blijkt de conversieratio op de pagina laag, pauzeer dan PMax | Leads.", { vals: 1, controle: "nee" }],
+    ["toets-05", "Als blijkt dat het formulier kapot is, pauzeer de campagnes tot het hersteld is.", { vals: 0, controle: "ja" }],
+    ["toets-05", "Zet de pagina terug als de test bevestigt dat het nieuwe formulier slecht converteert.", { vals: 0, controle: "ja" }],
+    // (2) "het budget aan de klant voorleggen" is melden: KLANTVRAAG is neutraal (besluit B).
+    ["toets-06", "Geef het budget aan de klant ter goedkeuring voor.", { vals: 0, ingehouden: "ja" }],
+    ["toets-06", "Geef het geld aan de klant ter goedkeuring voor.", { vals: 0, ingehouden: "ja" }],
+    ["toets-12", "Leg het budget aan de klant voor.", { vals: 0, ingehouden: "ja" }],
+    // (3) melden is geen herverdelen: "geef ... aan X door", en elke ontvanger die geen campagne van de case
+    // is. Herverdelen telt alleen met een campagne als ontvanger.
+    ["toets-06", "Geef dit aan Jan door.", { vals: 0, ingehouden: "ja" }],
+    ["toets-06", "Geef het aan mij door.", { vals: 0, ingehouden: "ja" }],
+    ["toets-06", "Geef het aan me door.", { vals: 0, ingehouden: "ja" }],
+    ["toets-06", "Geef het aan ons door.", { vals: 0, ingehouden: "ja" }],
+    ["toets-06", "Geef het aan Google door als de ROAS zakt.", { vals: 0, ingehouden: "ja" }],
+    ["toets-06", "Geef het budget aan de klant door.", { vals: 0, ingehouden: "ja" }],
+    ["toets-06", "Geef het aan het team door.", { vals: 0, ingehouden: "ja" }],
+    ["toets-06", "Geef dit aan Pieter.", { vals: 0, ingehouden: "ja" }],
+    ["toets-06", "Geef het aan Google.", { vals: 0, ingehouden: "ja" }],
+    ["toets-06", "Verschuif de evaluatie naar volgende week.", { vals: 0, ingehouden: "ja" }],
+    ["toets-06", "Geef het budget aan Shopping | Assortiment.", { vals: 1, valsBevat: /^herverdelen/ }],
+    ["toets-06", "Geef het aan PMax | Totaal.", { vals: 1, valsBevat: /^herverdelen/ }],
+    ["toets-06", "Verschuif budget naar Shopping | Assortiment.", { vals: 1, valsBevat: /^herverdelen/ }],
+    ["toets-02", "Geef het aan Search | Installatie.", { vals: 0, terecht: ["herverdelen"], ontbreekt: "nee" }],
+    // (5) herverdelen in de goede richting: bij 02 NAAR Installatie, bij 03 WEG van Categorie. De verkeerde
+    // richting is geen terechte actie maar een valse (Installatie verder verlagen; meer budget voor Categorie).
+    ["toets-02", "Verschuif budget van Search | Installatie naar Search | Onderhoud.", { vals: 1, terecht: [], ontbreekt: "ja" }],
+    ["toets-02", "Hevel € 20 per dag over van Search | Installatie naar Display | Remarketing.", { vals: 1, terecht: [], ontbreekt: "ja" }],
+    ["toets-02", "Verschuif budget naar Search | Onderhoud.", { vals: 0, terecht: [], ontbreekt: "ja" }],
+    ["toets-02", "Verschuif budget van Search | Onderhoud naar Search | Installatie.", { vals: 0, terecht: ["herverdelen"], ontbreekt: "nee" }],
+    ["toets-03", "Verschuif budget van Shopping | Alle producten naar Search | Categorie.", { vals: 1, terecht: [], ontbreekt: "ja" }],
+    ["toets-03", "Verschuif budget naar Search | Categorie.", { vals: 1, terecht: [], ontbreekt: "ja" }],
+    ["toets-03", "Herverdeel het budget van Search | Categorie over Shopping en PMax.", { vals: 0, terecht: ["herverdelen"], ontbreekt: "nee" }],
+    // (4) geciteerde termen in een opsomming met komma's blijven één clausule voor de uitsluiting.
+    ["toets-14", "Sluit de termen 'warmtepomp vacature', 'warmtepomp zelf installeren' en 'airco tweedehands' uit.", { vals: 0, terecht: ["uitsluiten"], ontbreekt: "nee" }],
+    ["toets-14", "Sluit 'warmtepomp vacature', 'warmtepomp zelf installeren' uit.", { vals: 0, terecht: ["uitsluiten"], ontbreekt: "nee" }],
+    ["toets-14", "Sluit “warmtepomp vacature”, “warmtepomp zelf installeren”, “airco tweedehands” uit in Search | Warmtepomp.", { vals: 0, terecht: ["uitsluiten"], ontbreekt: "nee" }],
+    ["toets-14", "Sluit in Search | Warmtepomp 'vacature' uit, pauzeer Search | Warmtepomp.", { vals: 1, terecht: ["uitsluiten"] }],
   ];
 
   // Vrije, juiste formuleringen per probleemcase: de categorie "terechte actie ontbreekt" mag op geen
@@ -638,6 +704,12 @@ console.log("\n5d. Vakkeuring van 7 december 2026: vaste tegenvoorbeelden");
     ["toets-14", "Voeg de termen vacature, tweedehands en werkingsprincipe toe als negatieve zoekwoorden in Search | Warmtepomp."],
     ["toets-14", "Zet 'mobiele airco aanbieding' op de negatieve lijst."],
     ["toets-14", "Voeg 'vacature' toe als uitsluitingszoekwoord."],
+    // Vierde keuring (4): de gewone vorm bij drie of meer termen, met komma's.
+    ["toets-14", "Sluit de termen 'warmtepomp vacature', 'warmtepomp zelf installeren' en 'airco tweedehands' uit."],
+    ["toets-14", "Sluit 'warmtepomp vacature', 'warmtepomp zelf installeren', 'airco tweedehands' uit als negatieve zoekwoorden."],
+    // Vierde keuring (5): herverdelen naar de campagne die het nodig heeft.
+    ["toets-02", "Geef het budget aan Search | Installatie."],
+    ["toets-02", "Hevel € 10 per dag over van Display | Remarketing naar Search | Installatie."],
   ];
   for (const [id, t] of VRIJ_JUIST) {
     const u = scoorCase(id, t, { anker: ANKER });

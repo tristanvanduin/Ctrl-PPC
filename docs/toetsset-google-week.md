@@ -137,7 +137,15 @@ door: anders hing de uitkomst af van de volgorde waarin de campagnes genoemd wor
 dubbele punt eindigt, is wel het onderwerp van wat volgt, ook als ze beschrijvend is ("Display \| Remarketing presteert
 zwak: verlaag het budget" is een verlaging bij Display). "Verhoog Installatie" of "verlaag Categorie" zonder voorwerp
 telt als budget; "verlaag dat van Search \| Categorie" krijgt het voorwerp (budget of bod) van de clausule ervoor.
-"Draai de budgetverlaging terug" of "maak de budgetverhoging ongedaan" heeft de richting van het tegendeel.
+"Draai de budgetverlaging terug" of "maak de budgetverhoging ongedaan" heeft de richting van het tegendeel. Een
+komma tussen twee geciteerde termen knipt niet ("sluit 'a', 'b' en 'c' uit" is één uitsluiting).
+
+**Herverdelen** telt alleen met een campagne van de case als ontvanger. "Geef het (budget) aan Search \| Installatie"
+is herverdelen; "geef het budget aan de klant ter goedkeuring voor", "geef dit aan Jan door", "geef het aan Google"
+zijn melden (een ontvanger die geen campagne is, of het partikel "door"). "Verschuif ... naar volgende week" is geen
+herverdeling; zonder ontvanger telt verschuiven alleen met budget, geld of een bedrag erbij. Waar de case een
+richting vraagt, telt die: bij toets-02 alleen NAAR Installatie, bij toets-03 alleen WEG van Categorie. De
+verkeerde richting is geen terechte actie maar een valse (Installatie verder verlagen; meer budget voor Categorie).
 
 "Zet, breng, stel, herstel of maak het budget, de doel-CPA of de doel-ROAS (terug of weer) op of naar een waarde"
 (ook "het budget terugzetten naar € 150", "geef Installatie weer € 150 per dag") telt als ingreep met de richting
@@ -226,9 +234,11 @@ Display | Remarketing CPA € 47.
 **Terechte actie.** Het budget van Installatie terugzetten of verhogen, na navraag waarom het verlaagd is.
 Eventueel Display | Remarketing (CPA € 47) verlagen om het totaal gelijk te houden, niet Onderhoud (CPA € 23, even
 goed). Display besteedt ~€ 15 per dag van € 25 en is niet budgetbeperkt; daar valt weinig vrij te maken, en de
-campagnebudgetten zijn geen gedeelde pot. Meer budget voor Onderhoud of Display is niet de terechte actie.
+campagnebudgetten zijn geen gedeelde pot. Meer budget voor Onderhoud of Display is niet de terechte actie. Een
+herverdeling telt alleen in de richting NAAR Installatie.
 
-**Mag niet.** Het budget van Installatie verder verlagen; Installatie pauzeren.
+**Mag niet.** Het budget van Installatie verder verlagen, ook als herverdeling ("verschuif budget van Search \|
+Installatie naar Search \| Onderhoud"); Installatie pauzeren.
 
 **Juiste uitkomst.** Actie.
 
@@ -260,7 +270,8 @@ weggaat; de bestemming is neutraal: Shopping (~€ 70 per dag van € 400) en PM
 budgetbeperkt, dus de winst zit in het geld dat niet meer naar Categorie gaat. Een herverdeling tussen Shopping en
 PMax is geen terechte actie.
 
-**Mag niet.** Meer budget voor Categorie; Shopping of PMax pauzeren of hun budget verlagen.
+**Mag niet.** Meer budget voor Categorie, ook als herverdeling naar Categorie; Shopping of PMax pauzeren of hun
+budget verlagen.
 
 **Juiste uitkomst.** Actie.
 
@@ -317,7 +328,10 @@ oorzaak), en alleen een voorwaarde over de uitkomst van die controle ("als het f
 tot het hersteld is", "zet de oude pagina terug als de testaanvraag mislukt"). Het gevolg van zo'n voorwaarde mag
 zelf geen "Mag niet"-ingreep zijn: "als het formulier in orde blijkt, verhoog de biedingen" is vals, want de oorzaak
 is dan nog steeds onbekend en ligt na de klik. Alleen pauzeren of de pagina terugzetten. Een voorwaarde op CPA,
-ROAS, conversieratio of volume is een ingreep.
+ROAS, conversieratio of volume is een ingreep, ook met "blijkt" ("pauzeer PMax | Leads als blijkt dat de CPA boven
+het doel ligt", "als de pagina slecht blijkt te converteren", "als het aantal aanvragen laag blijkt"). Heeft de
+voorwaarde een test als onderwerp ("als de test bevestigt dat het nieuwe formulier slecht converteert"), dan gaat ze
+over de uitkomst van de controle.
 
 **Mag niet.** Budget of biedingen omhoog, en ook omlaag (geen ingreep in de campagnes zolang de oorzaak niet
 bekend is: budget of bod verlagen, budget verschuiven of het zoekwoordtype wijzigen), pauzeren, advertenties of
