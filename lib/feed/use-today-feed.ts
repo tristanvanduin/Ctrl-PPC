@@ -16,6 +16,20 @@ import {
 import { ga4SignalToFeedItem } from "./adapters-ga4";
 import type { SignalStory } from "@/lib/signals/types";
 import { demoFeedItems, DEMO_AUTO_RESOLVED } from "./owners-mock";
+import { wachtendePerKlant, type WachtendPerKlant } from "@/lib/overzicht/wachtende-voorstellen";
+import type { HypotheseRij } from "@/lib/overzicht/logboek";
+
+/**
+ * Hoeveel wachtende rijen de samenvatting per klant hooguit leest. Daarboven zegt de pagina dat het
+ * aantal een ondergrens is, in plaats van stil af te kappen.
+ */
+export const WACHTEND_MAX_RIJEN = 1000;
+
+export interface WachtendeStand {
+  perKlant: (WachtendPerKlant & { clientName: string })[];
+  /** De lezing raakte WACHTEND_MAX_RIJEN: de aantallen zijn dan een ondergrens. */
+  afgekapt: boolean;
+}
 
 // De IO-laag van de Vandaag-feed. Haalt de bestaande bronnen CROSS-CLIENT op (zichtbare
 // klanten), vertaalt ze via de pure adapters, legt feed_item_state eroverheen en berekent de
@@ -56,6 +70,12 @@ export interface TodayFeed {
   snoozed: FeedItem[];
   pulse: TodayPulse;
   newByBand: Record<FeedSeverity, number>;
+  /**
+   * Per klant de wachtende voorstellen en het zwaarste, met dezelfde regels als "Wat nu" op het
+   * Overzicht (lib/overzicht/wachtende-voorstellen.ts). null: niet gelezen (demo-modus, geen
+   * database, of de lezing faalde).
+   */
+  wachtend: WachtendeStand | null;
   refresh: () => void;
   snooze: (item: FeedItem, reason: string, until: string) => Promise<void>;
   assign: (item: FeedItem, owner: string) => Promise<void>;
@@ -72,6 +92,7 @@ export function useTodayFeed(): TodayFeed {
   const [demoMode, setDemoMode] = useState(false);
   const [hasRealData, setHasRealData] = useState(false);
   const [openTodos, setOpenTodos] = useState(0);
+  const [wachtend, setWachtend] = useState<WachtendeStand | null>(null);
   const [tick, setTick] = useState(0);
   const refresh = useCallback(() => setTick((t) => t + 1), []);
 
@@ -181,6 +202,27 @@ export function useTodayFeed(): TodayFeed {
         });
         if (cancelled) return;
         setOpenTodos(todosRes.error ? 0 : todosRes.data.length);
+
+        // De wachtende voorstellen per klant (besluit eigenaar 7 december 2026): dezelfde rijen als
+        // "Wat nu" op het Overzicht (sprint_hypotheses, status pending, elke ouderdom) en dezelfde
+        // regels (wachtendePerKlant). Een eigen lezing en niet de lijst hierboven: die is over alle
+        // klanten samen op 150 afgekapt, en dan klopte het aantal per klant niet meer.
+        const wachtendRes = await dbSelect<HypotheseRij & { client_id: string }>("sprint_hypotheses", {
+          select: "id, client_id, hypothesis, expected_result, measurement_metric, timeframe, rationale, ice_total, source, created_at",
+          clientIds: ids, filters: [{ op: "eq", column: "status", value: "pending" }],
+          order: { column: "created_at", ascending: false }, limit: WACHTEND_MAX_RIJEN,
+        });
+        if (cancelled) return;
+        if (wachtendRes.error || demoMode) setWachtend(null);
+        else {
+          const rijen = (wachtendRes.data ?? []) as unknown as (HypotheseRij & { client_id: string })[];
+          setWachtend({
+            perKlant: wachtendePerKlant(rijen, now).map((k) => ({ ...k, clientName: nm(k.clientId) })),
+            afgekapt: rijen.length >= WACHTEND_MAX_RIJEN,
+          });
+        }
+      } else {
+        setWachtend(null);
       }
 
       // hasRealData wordt bepaald door de ECHTE bronnen, vóór enige demo-injectie.
@@ -276,6 +318,7 @@ export function useTodayFeed(): TodayFeed {
     snoozed: derived.snoozed,
     pulse: derived.pulse,
     newByBand: derived.newByBand,
+    wachtend,
     refresh,
     snooze, assign, setStatus,
   };

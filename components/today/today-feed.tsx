@@ -9,6 +9,7 @@ import { FeedCard } from "./feed-card";
 import { Kerncijfer } from "@/components/ui/kerncijfer";
 import { CodeRoodPaneel } from "@/components/adoptie/code-rood-paneel";
 import { GodViewTeaser } from "@/components/terminal/god-view-teaser";
+import { WachtendeVoorstellenPerKlant } from "./wachtende-voorstellen";
 
 // De "Vandaag"-cockpit: cross-client triage. Beantwoordt in één blik — is er iets kapot,
 // welke beslissingen wachten, wat moet vandaag, wat is nieuw, en wie is veilig buiten beeld.
@@ -63,6 +64,7 @@ export function TodayFeed() {
   const [owner, setOwner] = useState<OwnerFilter>("team");
   const [channel, setChannel] = useState<ChannelFilter>("all");
   const [expanded, setExpanded] = useState<Record<FeedSeverity, boolean>>({ critical: false, decision: false, watch: false });
+  const [wachtendAlles, setWachtendAlles] = useState(false);
 
   const match = useMemo(() => (i: FeedItem): boolean => {
     if (channel !== "all" && i.channel !== channel) return false;
@@ -153,6 +155,12 @@ export function TodayFeed() {
               koptekst van code-rood-paneel.tsx voor waarom dit een eigen vocabulaire heeft. Toont
               zichzelf niet (null) zolang er niets open staat. */}
           <CodeRoodPaneel />
+
+          {/* Welke beslissingen wachten, per klant: aantal en zwaarste voorstel uit dezelfde bron als
+              "Wat nu" op het Overzicht. Los van de filters hierboven (die gaan over de feedkaarten). */}
+          {feed.wachtend && (
+            <WachtendeVoorstellenPerKlant stand={feed.wachtend} alles={wachtendAlles} onAlles={() => setWachtendAlles(true)} />
+          )}
 
           {BANDS.map((b) => (
             <section key={b.key}>

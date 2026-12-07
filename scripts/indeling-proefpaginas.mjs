@@ -17,7 +17,8 @@ export const INDELING_PROEFPAGINAS = [
   ["sjabloon management", "sjabloon:management", true],
   // Twaalf rasterblokken, het maximum: alles wat in de nieuwe weergave in het raster kan staan.
   ["12 blokken A", "blokken:kanaaltotalen,verdeling,doel,pacing,jaarprognose,campagnes,geo,beursweken,creatives,weglekken,gezondheid,watnu", true],
-  // De blokken die alleen in de vertrouwde weergave in het raster staan (maandtrend, logboek), met de rest.
+  // Maandtrend (alleen in de vertrouwde weergave in het raster) en het logboek (sinds 7 december 2026
+  // in beide weergaven in het raster), met de rest.
   ["12 blokken B", "blokken:kerncijfers,kanaalkaarten,maandtrend,logboek,kanaaltotalen,pacing,geo,campagnes,gezondheid,watnu,weglekken,verdeling", true],
 ];
 

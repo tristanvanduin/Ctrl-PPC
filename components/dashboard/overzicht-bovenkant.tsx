@@ -12,8 +12,10 @@
 // vastgelegd. Net als de band staat het BUITEN de datapoort van ClientDataProvider: het eerste
 // cijfer wacht op de routes, niet op de instellingen.
 //
-// Fase 4 zet het logboek "Wat er gebeurde" naast de grafiek (overzicht-logboek.tsx). Dat is het
-// enige blok hier dat zelf iets ophaalt: één verzoek bij het laden, niets bij een wissel.
+// Fase 4 zette het logboek "Wat er gebeurde" naast de grafiek (overzicht-logboek.tsx). Sinds
+// 7 december 2026 (besluit eigenaar) staat het lager: onder Gezondheid en pacing op Alle kanalen
+// (cross-channel-view.tsx) en onder het kanaaltabblad op een kanaal (client-dashboard.tsx). De
+// grafiek heeft hier de volle breedte.
 //
 // EEN PERIODE PER DAG (stap 3 van het periodemodel). Kiest de gebruiker een event, vrije datums of
 // een vergelijking die maanden niet kunnen, dan rekenen de tegels en de kaarten via
@@ -58,7 +60,6 @@ import { BandUitZaad, type BandZaad } from "./band-uit-zaad";
 import type { Kanaaltaal } from "@/lib/indeling/kanaaltaal";
 import { OverzichtHoofdgrafiek } from "./overzicht-hoofdgrafiek";
 import { dagGrafiek, googleVoorbehoud } from "@/lib/overzicht/grafiek-vakken";
-import { OverzichtLogboek } from "./overzicht-logboek";
 import { BijdragePerKanaal, KanaalTrechter, StatusRegel, type TrechterVenster } from "./overzicht-trechter";
 import { KanaalNaDeKlik, NaDeKlikPerKanaal } from "./overzicht-na-de-klik";
 
@@ -103,7 +104,7 @@ function useGoogleHealth(clientId: string, googleData: ClientHistoricalData | nu
   return { health, laadt: aan && (!googleData || !klaar) };
 }
 
-function OverzichtBovenkantRuw({ clientId, channel, kanalen, onKies, onBeoordeel, onNaarInstellingen, googleData, googleStaat, route, band, bandKlaar, demo, reserveerKaarten = false, bandZaad = null, taal = "omzet", metGrafiek = true, metLogboek = true }: {
+function OverzichtBovenkantRuw({ clientId, channel, kanalen, onKies, onNaarInstellingen, googleData, googleStaat, route, band, bandKlaar, demo, reserveerKaarten = false, bandZaad = null, taal = "omzet", metGrafiek = true }: {
   clientId: string;
   /** Wat er getoond wordt: een kanaal, of "blended" voor alle kanalen. */
   channel: Kanaalkeuze;
@@ -111,8 +112,6 @@ function OverzichtBovenkantRuw({ clientId, channel, kanalen, onKies, onBeoordeel
   kanalen: readonly Kanaal[] | null;
   /** Zet het kanaal (in de adresbalk, via het klantdashboard). */
   onKies: (keuze: Kanaalkeuze) => void;
-  /** Naar het tabblad Bevindingen: daar wordt beslist, het logboek wijst er alleen naar. */
-  onBeoordeel: () => void;
   /** Naar de instellingen, waar de conversietrechter staat: voor een blok zonder stappen na de klik. */
   onNaarInstellingen?: () => void;
   googleData: ClientHistoricalData | null;
@@ -143,12 +142,10 @@ function OverzichtBovenkantRuw({ clientId, channel, kanalen, onKies, onBeoordeel
   /** De kanaaltaal van de kerncijfers (lib/indeling/kanaaltaal.ts); weglaten is "omzet". */
   taal?: Kanaaltaal;
   /**
-   * De blokken Verloop per maand en Logboek van de indeling van de klant (lib/indeling/catalogus.ts:
-   * in deze weergave staan ze in de kop). Weglaten is aan: de standaard. Zonder een van beide neemt
-   * de ander de volle breedte; zonder allebei staat de rij er niet.
+   * Het blok Verloop per maand van de indeling van de klant (lib/indeling/catalogus.ts: in deze
+   * weergave staat het in de kop). Weglaten is aan: de standaard. Zonder grafiek staat de rij er niet.
    */
   metGrafiek?: boolean;
-  metLogboek?: boolean;
 }) {
   const periode = usePeriod();
   const lijst = useMemo(() => ALLE_KANALEN.filter((k) => (kanalen ?? []).includes(k)), [kanalen]);
@@ -396,11 +393,11 @@ function OverzichtBovenkantRuw({ clientId, channel, kanalen, onKies, onBeoordeel
         <div className={`${KAARTENRIJ_HOOGTE} rounded-xl bg-muted/40`} aria-hidden />
       ) : null}
       {/* 1 HOE GAAT HET: de statusregel, dan de kerncijfers. 2 WAAR ZIT HET: de bijdrage per kanaal of
-          de trechter van het kanaal. Daarna 3 WAAROM: de grafiek en het logboek, en onder deze bovenkant
-          gezondheid en pacing. 4 WAT NU staat onderaan de pagina (overzicht-wat-nu.tsx). */}
+          de trechter van het kanaal. Daarna 3 WAAROM: de grafiek, en onder deze bovenkant
+          gezondheid en pacing, daarna het logboek. 4 WAT NU staat onderaan de pagina (overzicht-wat-nu.tsx). */}
       {/* blok-nieuw:kerncijfers */}
       {/* Zonder de rij eronder is dit het laatste blok van de opbouw, en eindigt die hier. */}
-      <div className={`space-y-2 ${speel ? "opbouw" : ""}`} style={stap(voor)} onAnimationEnd={metGrafiek || metLogboek ? undefined : opEinde}>
+      <div className={`space-y-2 ${speel ? "opbouw" : ""}`} style={stap(voor)} onAnimationEnd={metGrafiek ? undefined : opEinde}>
         {lijst.length > 0 && <StatusRegel tekst={status} />}
         {dagPad ? (
           <DagKerncijfers cijfers={bandKlaar ? dagTelling.getoond : null} laden={!bandKlaar || dagTelling.laden} taal={taal} />
@@ -419,30 +416,17 @@ function OverzichtBovenkantRuw({ clientId, channel, kanalen, onKies, onBeoordeel
           </>
         ) : null}
       </div>
-      {/* De grafiek en het logboek naast elkaar (8 en 4 van de 12 kolommen); op een telefoon onder
-          elkaar met het logboek EERST: wat er gebeurde lees je voor je het verloop bekijkt.
-          `items-start`: de twee kaarten rekken elkaar niet op, en het logboek heeft een eigen
-          schuifvak, dus een regel die openklapt verschuift niets onder dit blok. Het logboek doet
-          één verzoek bij het laden en geen bij een wissel van kanaal of periode; `herlees` is de
-          ronde van de blended route (na een sync). */}
-      {(metGrafiek || metLogboek) && (
-      <div className={`grid items-start gap-2 lg:grid-cols-12 ${speel ? "opbouw" : ""}`} style={stap(voor + 1)} onAnimationEnd={opEinde}>
+      {/* De grafiek over de volle breedte. Het logboek stond hier naast (8 en 4 van de 12 kolommen);
+          het staat nu lager op de pagina (besluit eigenaar 7 december 2026), zodat kerncijfers,
+          grafiek en dan Gezondheid en pacing direct onder elkaar staan. */}
+      {metGrafiek && (
+      <div className={`min-w-0 ${speel ? "opbouw" : ""}`} style={stap(voor + 1)} onAnimationEnd={opEinde}>
         {/* blok-nieuw:maandtrend */}
-        {metGrafiek && (
-        <div className={`order-2 min-w-0 lg:order-1 ${metLogboek ? "lg:col-span-8" : "lg:col-span-12"}`}>
-          {vakkenPad ? (
-            <OverzichtHoofdgrafiek maanden={dagVakken?.vakken ?? null} kanalen={grafiekKanalen} gekozen={gekozen} laden={grafiekLaadt}
-              korrel={dagVakken?.korrel} totalen={dagVakken?.totalen} vergelijking={dagVakken?.vergelijking} venster={dagVakken?.venster} />
-          ) : (
-            <OverzichtHoofdgrafiek maanden={maanden} kanalen={grafiekKanalen} gekozen={gekozen} laden={grafiekLaadt} />
-          )}
-        </div>
-        )}
-        {/* blok-nieuw:logboek */}
-        {metLogboek && (
-        <div className={`order-1 min-w-0 lg:order-2 ${metGrafiek ? "lg:col-span-4" : "lg:col-span-12"}`}>
-          <OverzichtLogboek clientId={clientId} channel={channel} kanalen={lijst} onKies={onKies} onBeoordeel={onBeoordeel} herlees={route.perKanaalTab} />
-        </div>
+        {vakkenPad ? (
+          <OverzichtHoofdgrafiek maanden={dagVakken?.vakken ?? null} kanalen={grafiekKanalen} gekozen={gekozen} laden={grafiekLaadt}
+            korrel={dagVakken?.korrel} totalen={dagVakken?.totalen} vergelijking={dagVakken?.vergelijking} venster={dagVakken?.venster} />
+        ) : (
+          <OverzichtHoofdgrafiek maanden={maanden} kanalen={grafiekKanalen} gekozen={gekozen} laden={grafiekLaadt} />
         )}
       </div>
       )}
@@ -452,6 +436,6 @@ function OverzichtBovenkantRuw({ clientId, channel, kanalen, onKies, onBeoordeel
 
 // In memo: een wissel van kanaal of periode rendert ClientDashboard twee keer (de dringende render
 // van de klik, daarna die van Next op het gewijzigde adres). De tweede keer zijn de props dezelfde:
-// de band is één object zolang zijn delen dat zijn (useChannelPeriodData), en onKies en onBeoordeel
-// zijn vaste functies. Zonder memo rekende de hoofdgrafiek elke wissel twee keer.
+// de band is één object zolang zijn delen dat zijn (useChannelPeriodData), en onKies is een
+// vaste functie. Zonder memo rekende de hoofdgrafiek elke wissel twee keer.
 export const OverzichtBovenkant = memo(OverzichtBovenkantRuw);

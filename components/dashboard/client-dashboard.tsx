@@ -88,6 +88,7 @@ import { overzichtBeursmelding } from "@/lib/overzicht/beursfilter";
 import { kiezerOpTab } from "@/lib/period/kiezer-per-tab";
 import { OverzichtBovenkant } from "./overzicht-bovenkant";
 import { OverzichtWatNu } from "./overzicht-wat-nu";
+import { OverzichtLogboek } from "./overzicht-logboek";
 import { WeergaveSchakelaar } from "./weergave-schakelaar";
 import { useWeergave } from "@/lib/use-weergave";
 import { WEERGAVE_PARAM } from "@/lib/weergave";
@@ -574,7 +575,6 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
     <IndelingBalk indeling={concept ?? getoond.indeling} bron={concept ? "concept" : getoond.bron} open={editorOpen} onOpen={() => setEditorOpen(true)} />
   );
   const kopMetGrafiek = standaardOpmaak || channel !== "blended" || indelingBlokken.includes("maandtrend");
-  const kopMetLogboek = standaardOpmaak || channel !== "blended" || indelingBlokken.includes("logboek");
   // En het adres zelf rechtzetten als er iets staat wat niet kan (een onbekend kanaal, een kanaal
   // dat deze klant niet heeft, of een kanaal bij een klant zonder kiezer): dan staat er geen adres
   // boven dat iets anders beweert dan het scherm. Alleen weghalen, nooit toevoegen, en als
@@ -932,7 +932,6 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
               channel={channel}
               kanalen={kanalen}
               onKies={setChannel}
-              onBeoordeel={naarBeoordelen}
               onNaarInstellingen={naarInstellingen}
               googleData={clientData.data}
               googleStaat={clientData}
@@ -944,7 +943,6 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
               taal={indeling.taal}
               reserveerKaarten={reserveerKaartenrij({ kanalenBekend: kanalen !== null, geheugen: balkGeheugen, nieuw: true, meerdereVerwacht: isDemoClientId(client.id) })}
               metGrafiek={kopMetGrafiek}
-              metLogboek={kopMetLogboek}
             />
           )}
           {activeTab === "dashboard" && voorstelbalk}
@@ -1059,7 +1057,15 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
                   de weg naar Bevindingen. Met de schakelaar uit staat hier niets. */}
               {/* blok-nieuw:watnu. In een andere indeling dan de standaard staat Wat nu op "Alle
                   kanalen" in het raster (als het sjabloon hem heeft), niet hier. */}
-              {nieuweWeergave && (standaardOpmaak || kanaalOnder !== "blended") && (
+              {/* Het logboek op een kanaaltabblad (nieuwe weergave): onder het tabblad, boven Wat nu. Het
+                  stond naast de grafiek in de bovenkant; sinds 7 december 2026 lager (besluit
+                  eigenaar). Op Alle kanalen tekent CrossChannelView het, onder Gezondheid en pacing.
+                  Niet voor een viewer: het logboek en Wat nu zijn "niet voor klant" (catalogus),
+                  en op een kanaaltabblad ging dat eerder langs de indeling heen. */}
+              {nieuweWeergave && kanaalOnder !== "blended" && !kijker && (
+                <OverzichtLogboek clientId={client.id} channel={channel} kanalen={kanalen ?? GEEN_KANALEN} onKies={setChannel} onBeoordeel={naarBeoordelen} herlees={blendedStand.perKanaalTab} />
+              )}
+              {nieuweWeergave && (standaardOpmaak || (kanaalOnder !== "blended" && !kijker)) && (
                 <OverzichtWatNu clientId={client.id} channel={channel} onBeoordeel={naarBeoordelen} herlees={blendedStand.perKanaalTab} />
               )}
             </div>

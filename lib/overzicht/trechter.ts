@@ -482,11 +482,13 @@ const tijd = (i: LogboekItem) => Date.parse(i.tijd);
  * voorstellen van de laatste LOGBOEK_DAGEN dagen (de hoogste ICE is dus de hoogste van DIE), de
  * to-do's van dezelfde dagen, en geen aanbevelingen uit sop_recommendations.
  */
-export function watNuItems(items: readonly LogboekItem[], keuze: Kanaalkeuze): LogboekItem[] {
+export function watNuItems(items: readonly LogboekItem[], keuze: Kanaalkeuze, max: number = WAT_NU_MAX): LogboekItem[] {
   const open = voorKanaal(items, keuze);
   const todos = open.filter((i) => i.soort === "todo" && i.chip === "open")
     .sort((a, b) => tijd(b) - tijd(a) || a.id.localeCompare(b.id));
   const voorstellen = open.filter((i) => i.soort === "voorstel")
     .sort((a, b) => (iceUitChip(b.chip) ?? -1) - (iceUitChip(a.chip) ?? -1) || tijd(b) - tijd(a) || a.id.localeCompare(b.id));
-  return [...todos, ...voorstellen].slice(0, WAT_NU_MAX);
+  // `max`: Wat nu toont er WAT_NU_MAX; de chatcontext neemt er met dezelfde volgorde meer
+  // (lib/overzicht/wachtende-voorstellen.ts).
+  return [...todos, ...voorstellen].slice(0, max);
 }

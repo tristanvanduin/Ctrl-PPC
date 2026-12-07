@@ -1,5 +1,6 @@
-// De spar-assistent: één gesprek per klant, met de actuele cijfers en het hypothese-logboek als
-// verborgen context.
+// De spar-assistent: één gesprek per klant, met de actuele cijfers per kanaal, de laatste
+// bevindingen, de beursstatus, de open voorstellen en het hypothese-logboek als verborgen context
+// (lib/chat/context.ts en lib/chat/klantcontext.ts).
 //
 // ── WAAROM DIT EEN ROUTE HANDLER IS EN GEEN EDGE FUNCTION ───────────────────
 //
@@ -29,14 +30,13 @@ import { getOpenRouterKey } from "@/lib/analysis/helpers";
 import { callNiveau } from "@/lib/analysis/llm-router";
 import { controleerPlafond, schatNiveauKosten } from "@/lib/analysis/uitgavenplafond";
 import { recordUsage, usageUitRespons } from "@/lib/analysis/o2-targets-cost";
-import { realServerClient, supabaseForClient } from "@/lib/demo/server-supabase";
+import { realServerClient } from "@/lib/demo/server-supabase";
 import { magChatten, normaliseerLicentie, GEEN_LICENTIE_TEKST, gesprekHoortBij } from "@/lib/chat/toegang";
-import {
-  bouwSysteemPrompt, bouwGebruikersbericht,
-  type Beurt, type Campagneregel, type Hypotheseregel, type Maandregel,
-} from "@/lib/chat/context";
+import { bouwSysteemPrompt, bouwGebruikersbericht, type Beurt } from "@/lib/chat/context";
+import { haalKlantContext } from "@/lib/chat/klantcontext";
 import { logger } from "@/lib/logger";
-import { vereisKlantToegangUitBody } from "@/lib/auth/server";
+import { getAuthUser, vereisKlantToegangUitBody } from "@/lib/auth/server";
+import { authAfgedwongen } from "@/lib/auth/afdwingen";
 
 export const maxDuration = 60;
 
@@ -72,44 +72,14 @@ async function zoekBureau(clientId: string): Promise<Bureaugegevens | null> {
   };
 }
 
-/** De cijfers die als verborgen context meegaan. Faalt zacht: een leeg blok is beter dan een 500. */
-async function haalContext(clientId: string): Promise<{
-  kanalen: string[]; maanden: Maandregel[]; campagnes: Campagneregel[]; hypotheses: Hypotheseregel[];
-}> {
-  const db = supabaseForClient(clientId);
-  const leeg = { kanalen: [], maanden: [], campagnes: [], hypotheses: [] };
-  if (!db) return leeg;
-
-  // Alles naast elkaar: vier onafhankelijke vragen, en de traagste bepaalt de wachttijd.
-  const [maandRes, campagneRes, hypotheseRes, metaRes, linkedinRes] = await Promise.all([
-    db.from("ads_account_monthly")
-      .select("month, cost, clicks, impressions, conversions, conversions_value")
-      .eq("client_id", clientId).order("month", { ascending: false }).limit(24),
-    db.from("ads_campaign_monthly")
-      .select("campaign_name, cost, clicks, conversions, conversions_value")
-      .eq("client_id", clientId).order("cost", { ascending: false }).limit(60),
-    db.from("sprint_hypotheses")
-      .select("hypothesis, status, expected_result, measurement_metric, outcome, learning, accepted_at, evaluated_at, created_at")
-      .eq("client_id", clientId).order("created_at", { ascending: false }).limit(40),
-    db.from("meta_account_daily").select("date").eq("client_id", clientId).limit(1),
-    db.from("linkedin_account_daily").select("date").eq("client_id", clientId).limit(1),
-  ]);
-
-  const maanden = (maandRes.data ?? []) as Maandregel[];
-  // Google telt als aanwezig zodra er een maandrij is -- dezelfde maatstaf als de kanaaltabs in
-  // het dashboard, zodat de chat en het scherm niet van mening verschillen over wat er draait.
-  const kanalen = [
-    maanden.length > 0 ? "Google Ads" : null,
-    (metaRes.data ?? []).length > 0 ? "Meta" : null,
-    (linkedinRes.data ?? []).length > 0 ? "LinkedIn" : null,
-  ].filter((k): k is string => k !== null);
-
-  return {
-    kanalen,
-    maanden,
-    campagnes: (campagneRes.data ?? []) as Campagneregel[],
-    hypotheses: (hypotheseRes.data ?? []) as Hypotheseregel[],
-  };
+/**
+ * Is de gebruiker een viewer ("Meekijker")? Dan gaan de open voorstellen en het hypothese-logboek
+ * niet mee in de context (lib/chat/klantcontext.ts). Alleen als de toegangscontrole aan staat, zoals
+ * isKijker in lib/indeling/indeling-server.ts: zonder afdwinging is er geen rol.
+ */
+async function isKijkerSessie(): Promise<boolean> {
+  if (!authAfgedwongen()) return false;
+  return (await getAuthUser())?.role === "viewer";
 }
 
 /**
@@ -228,14 +198,17 @@ export async function POST(request: NextRequest) {
   }
 
   // ── De verborgen context ──────────────────────────────────────────────────
-  const context = await haalContext(clientId);
+  //
+  // Per kanaal en voorberekend, uit dezelfde lezers als het dashboard (lib/chat/klantcontext.ts),
+  // en alleen van DEZE klant: het client_id dat hierboven getoetst is. Uit de echte database, niet
+  // uit de demo-fixtures van supabaseForClient: de blended lezer leest bewust de databaserijen, ook
+  // voor de demo (zie app/api/blended/client-data/route.ts), zodat de chat dezelfde cijfers ziet
+  // als het scherm.
+  const context = await haalKlantContext(db, clientId, { kijker: await isKijkerSessie() });
   const { prompt: systeemPrompt, geschatteTokens } = bouwSysteemPrompt({
     klantnaam: bureau.klantnaam,
     clientId,
-    kanalen: context.kanalen,
-    maanden: context.maanden,
-    campagnes: context.campagnes,
-    hypotheses: context.hypotheses,
+    ...context,
   });
 
   // ── Het maandplafond ──────────────────────────────────────────────────────

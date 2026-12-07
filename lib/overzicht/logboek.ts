@@ -62,6 +62,10 @@ export interface LogboekItem {
   beoordeelbaar: boolean;
   /** Een verzonnen regel voor de demo. Staat op de regel zelf. */
   voorbeeld?: boolean;
+  /** Bij een geslaagde sync: hoeveel runs op rij er in het venster slaagden (de samenvatting telt ze). */
+  runs?: number;
+  /** Bij een analyse: het jobtype (weekly_sop, monthly_sop, ...), voor de samenvatting per soort. */
+  analyseSoort?: string;
 }
 
 export type LogboekBronNaam = "code-rood" | "sync" | "analyses" | "voorstellen" | "hypothesen" | "notities";
@@ -288,7 +292,7 @@ export function syncItems(kanaal: Kanaal, runs: readonly SyncRun[]): LogboekItem
     const beginAlGemeld = n < rij.length && uit.some((u) => u.id === `datastand:${kanaal}:${rij[rij.length - n].id}`);
     if (slaagt(laatste)) {
       uit.push({
-        id: `sync:${kanaal}:${laatste.id}`, soort: "sync", kanaal, tijd: laatste.tijd!,
+        id: `sync:${kanaal}:${laatste.id}`, soort: "sync", kanaal, tijd: laatste.tijd!, runs: n,
         // De titel noemt geen dag: "bijgewerkt t/m" zou een datastand beweren die een run zonder
         // nieuwe rijen niet heeft, en de chip in de bronrij ("Stil sinds ...") tegenspreken.
         titel: laatste.uitkomst === "deels" ? `${naam}-sync deels geslaagd` : `${naam}-sync geslaagd`,
@@ -356,7 +360,7 @@ export function jobItems(rijen: readonly JobRij[], vanaf: string): LogboekItem[]
     const periode = r.period_start && r.period_end
       ? `Over ${dagLabel(r.period_start)} t/m ${dagLabel(r.period_end)}.` : null;
     return [{
-      id: `analyse:${r.job_id}`, soort: "analyse", kanaal, tijd,
+      id: `analyse:${r.job_id}`, soort: "analyse", kanaal, tijd, analyseSoort: r.job_type ?? undefined,
       titel: `${naam}${kanaal ? ` ${KANAAL_NAAM[kanaal]}` : ""} ${klaar ? "afgerond" : "mislukt"}`,
       chip: klaar ? "klaar" : "mislukt", toon: klaar ? "goed" : "alarm",
       detail: [
@@ -470,6 +474,79 @@ export function sorteerLogboek(items: readonly LogboekItem[]): LogboekItem[] {
     .filter((i) => Number.isFinite(tijdMs(i.tijd)))
     .sort((a, b) => tijdMs(b.tijd) - tijdMs(a.tijd) || a.id.localeCompare(b.id))
     .slice(0, LOGBOEK_MAX);
+}
+
+// ── Aandacht en routine (besluit eigenaar, 7 december 2026) ─────────────────────────────────────
+//
+// Bovenaan staat alleen wat om aandacht vraagt: een mislukte of half geslaagde sync, een Code Rood
+// of Amber, een mislukte analyse, een voorstel dat op een beslissing wacht, een beoordeelde
+// hypothese, een notitie of to-do. De routine (geslaagde syncs, afgeronde analyses, een sync die
+// weer slaagt) is één regel per soort die uitklapt: "alle syncs geslaagd (12)". Zo staat de
+// mislukte sync niet tussen vier regels "sync geslaagd" in.
+
+export type RoutineSoort = "sync" | "datastand" | "analyse";
+
+export interface RoutineGroep {
+  soort: RoutineSoort;
+  /** De regels van deze soort, de nieuwste eerst (de volgorde van de invoer). */
+  items: LogboekItem[];
+  /** De samenvatting op één regel, zoals hij dicht op het scherm staat. */
+  samenvatting: string;
+}
+
+/** Is dit routine (samengevat), of vraagt het aandacht (bovenaan, als eigen regel)? */
+export function isRoutine(i: LogboekItem): boolean {
+  if (i.soort === "sync") return i.toon === "neutraal"; // geslaagd; "deels" (let-op) vraagt aandacht
+  if (i.soort === "datastand") return i.toon === "goed"; // slaagt weer; "mislukt" (alarm) vraagt aandacht
+  if (i.soort === "analyse") return i.toon === "goed"; // afgerond; "mislukt" vraagt aandacht
+  return false;
+}
+
+/** Enkelvoud en meervoud per jobtype, in de volgorde van de samenvatting. */
+const ANALYSE_WOORD: ReadonlyArray<[string, string, string]> = [
+  ["weekly_sop", "weekanalyse", "weekanalyses"],
+  ["biweekly_sop", "tweewekelijkse analyse", "tweewekelijkse analyses"],
+  ["monthly_sop", "maandanalyse", "maandanalyses"],
+  ["second_opinion", "second opinion", "second opinions"],
+  ["report_generation", "rapport", "rapporten"],
+];
+
+function analyseSamenvatting(items: readonly LogboekItem[]): string {
+  const telling = new Map<string, number>();
+  for (const i of items) telling.set(i.analyseSoort ?? "", (telling.get(i.analyseSoort ?? "") ?? 0) + 1);
+  const delen = ANALYSE_WOORD.filter(([t]) => telling.has(t)).map(([t, een, meer]) => `${telling.get(t)} ${telling.get(t) === 1 ? een : meer}`);
+  const overig = [...telling.entries()].filter(([t]) => !ANALYSE_WOORD.some(([w]) => w === t)).reduce((s, [, n]) => s + n, 0);
+  if (overig > 0) delen.push(`${overig} ${overig === 1 ? "andere analyse" : "andere analyses"}`);
+  return `${opsomming(delen)} afgerond`;
+}
+
+/**
+ * De lijst in tweeën: wat aandacht vraagt (als eigen regels, in de volgorde van de invoer) en de
+ * routine, samengevat per soort. Zuiver: de kaart geeft er de lijst van de gekozen kanaalkeuze in.
+ */
+export function deelLogboek(items: readonly LogboekItem[]): { aandacht: LogboekItem[]; routine: RoutineGroep[] } {
+  const aandacht = items.filter((i) => !isRoutine(i));
+  const per = (soort: RoutineSoort) => items.filter((i) => i.soort === soort && isRoutine(i));
+  const routine: RoutineGroep[] = [];
+  const syncs = per("sync");
+  if (syncs.length > 0) {
+    // "alle" alleen als er bij deze keuze geen sync mislukte of half slaagde: anders staat die
+    // bovenaan, en is "alle" niet waar.
+    const storing = aandacht.some((i) => i.soort === "datastand" || i.soort === "sync");
+    const runs = syncs.reduce((s, i) => s + (i.runs ?? 1), 0);
+    routine.push({ soort: "sync", items: syncs, samenvatting: `${storing ? "de andere syncs" : "alle syncs"} geslaagd (${runs})` });
+  }
+  const hersteld = per("datastand");
+  if (hersteld.length > 0) {
+    const kanalen = [...new Set(hersteld.flatMap((i) => (i.kanaal ? [KANAAL_NAAM[i.kanaal]] : [])))];
+    routine.push({
+      soort: "datastand", items: hersteld,
+      samenvatting: `${hersteld.length === 1 ? "1 sync slaagt" : `${hersteld.length} syncs slagen`} weer${kanalen.length ? ` (${opsomming(kanalen)})` : ""}`,
+    });
+  }
+  const analyses = per("analyse");
+  if (analyses.length > 0) routine.push({ soort: "analyse", items: analyses, samenvatting: analyseSamenvatting(analyses) });
+  return { aandacht, routine };
 }
 
 /**
@@ -594,7 +671,7 @@ export function demoVoorbeelden(nu: Date = new Date()): LogboekItem[] {
       ],
     }),
     v({
-      id: "voorbeeld:analyse-meta", soort: "analyse", kanaal: "meta", tijd: op(1, 14, 38),
+      id: "voorbeeld:analyse-meta", soort: "analyse", kanaal: "meta", tijd: op(1, 14, 38), analyseSoort: "biweekly_sop",
       titel: "Tweewekelijkse analyse Meta afgerond", chip: "klaar", toon: "goed",
       detail: ["Zo staat een afgeronde analyse in het logboek; de voorstellen die eruit komen wachten in Bevindingen op een oordeel.", ECHT],
     }),
