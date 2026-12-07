@@ -35,7 +35,7 @@ import { bouwEntiteitCorpus, toetsEntiteiten } from "./entiteitspoort";
 import { haalKanaalEntiteiten } from "./kanaal-entiteiten";
 import { CHANNEL_LABEL, channelOfSopType } from "@/lib/insights/channel-of";
 import {
-  feitenAlsBronDelen, feitenBlok, metEntiteitMarkeringen, pasAdviesPoortToe, poortMetadata, rationaleMetLagen,
+  feitenAlsBronDelen, feitenBlok, metControleTaken, metEntiteitMarkeringen, pasAdviesPoortToe, poortMetadata, rationaleMetLagen,
   type AdviesPoortUitkomst, type WeekFeitenSet,
 } from "./advies-cijferpoort";
 
@@ -273,11 +273,13 @@ ${feitenBlok(adviesFeiten)}` : ""}`,
   // getallen door een markering, en dan valt er niets meer na te rekenen. Hij blokkeert: een
   // aanbeveling die niet op een genoemd feit van dezelfde campagne, metric en periode rust, of een
   // ingreep op alleen een verklaring, wordt "eerst controleren" met de reden. Niets valt weg.
+  // De taken blijven hier nog zoals het model ze schreef: ze worden pas na de brondata-toets en de
+  // entiteitspoort controletaken (metControleTaken), anders toetst de brondata-toets de redenen van
+  // deze poort als modeltekst en telt hij de cijfers die daarin geciteerd staan als verzonnen.
   let poortUitkomsten: AdviesPoortUitkomst[] | null = null;
   if (adviesFeiten) {
     const poort = pasAdviesPoortToe(findings, recs, tasks, adviesFeiten);
     recs = poort.recommendations;
-    tasks = poort.tasks;
     poortUitkomsten = poort.uitkomsten;
   }
 
@@ -351,6 +353,7 @@ ${feitenBlok(adviesFeiten)}` : ""}`,
     }
   }
 
+  if (poortUitkomsten) tasks = metControleTaken(tasks, poortUitkomsten);
   const eerstControleren = poortUitkomsten ? poortUitkomsten.filter((u) => u.status === "eerst_controleren").length : 0;
   if (eerstControleren > 0) {
     waarschuwingen.push(`${eerstControleren} van de ${recs.length} aanbevelingen rusten niet aantoonbaar op een berekend feit van dezelfde campagne en week, of grijpen in op alleen een verklaring; ze staan als "eerst controleren" bij Bevindingen, met de reden.`);

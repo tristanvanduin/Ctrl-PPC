@@ -79,7 +79,7 @@ import { applyActionGating } from "@/lib/analysis/action-gating";
 import { bouwBronFeiten, toetsTekst } from "@/lib/analysis/brondata-toets";
 import { extractieUitkomst, toetsExtractie } from "@/lib/analysis/bevinding-weergave";
 import { bouwEntiteitCorpus, toetsEntiteiten } from "@/lib/analysis/entiteitspoort";
-import { metEntiteitMarkeringen, pasAdviesPoortToe } from "@/lib/analysis/advies-cijferpoort";
+import { metControleTaken, metEntiteitMarkeringen, pasAdviesPoortToe } from "@/lib/analysis/advies-cijferpoort";
 import { CHANNEL_LABEL, channelOfSopType } from "@/lib/insights/channel-of";
 import { parseSynthesisOutput, pasCijferpoortToe } from "@/lib/analysis/cross-channel-synthesis";
 import type { SopChannel } from "@/lib/analysis/sop-channel-config";
@@ -457,8 +457,10 @@ export function controleer(p: VastgelegdeAanroep, output: string, ctx: { bronFei
       // De advies-cijferpoort, op de ruwe tekst en vóór de brondata-toets, zoals extract-structured.
       // De vastgelegde bronFeiten bevatten de weekfeiten al: extract-structured voegt ze toe
       // (feitenAlsBronDelen) voordat runStep de aanroep vastlegt.
+      // De taken worden net als in productie pas na de brondata-toets en de entiteitspoort
+      // controletaken (metControleTaken hieronder).
       const poort = c.adviesFeiten ? pasAdviesPoortToe(c.bevindingen, recs, tasks, c.adviesFeiten) : null;
-      if (poort) { recs = poort.recommendations; tasks = poort.tasks; }
+      if (poort) recs = poort.recommendations;
       const toets = c.bronFeiten ? toetsExtractie(c.bevindingen, recs, tasks, bouwBronFeiten(c.bronFeiten)) : null;
       // De entiteitspoort, zoals extract-structured hem na de brondata-toets draait: zonder hem
       // scoort een kandidaat op een ongemarkeerde actie die productie als niet-uitvoerbaar wegschrijft.
@@ -472,6 +474,8 @@ export function controleer(p: VastgelegdeAanroep, output: string, ctx: { bronFei
         ? metEntiteitMarkeringen(poort.uitkomsten, entiteiten.gemarkeerd, entiteiten.tasks, CHANNEL_LABEL[channelOfSopType(c.kanaal)])
         : null;
       const uitkomsten = metEntiteit?.uitkomsten ?? poort?.uitkomsten ?? null;
+      const modelTaken = entiteiten?.tasks ?? toets?.tasks ?? tasks;
+      if (uitkomsten) tasks = metControleTaken(modelTaken, uitkomsten);
       const indexen = recs.map((x) => x.finding_index).filter((i): i is number => typeof i === "number");
       return {
         soort: c.soort, geldig: r.success,
@@ -483,13 +487,17 @@ export function controleer(p: VastgelegdeAanroep, output: string, ctx: { bronFei
           ...(r.success ? (r.dropped?.reasons ?? []) : [r.error]),
           ...(uitkomsten ?? []).flatMap((u, i) => u.redenen.map((x) => `aanbeveling ${i}: eerst controleren: ${x}`)),
         ],
-        // Alleen de status per aanbeveling in de tekst, niet de redenen: de tekst gaat naar de
-        // scenarioscore, en die hoort modeltekst te scoren, niet wat de poort erover schreef. De
-        // redenen staan in de meldingen.
+        // Alleen de status per aanbeveling en per taak in de tekst, niet de redenen: de tekst gaat
+        // naar de scenarioscore, en die hoort modeltekst te scoren, niet wat de poort erover schreef.
+        // Daarom ook de taken zoals het model ze schreef (na de markeringen van de brondata-toets en
+        // de entiteitspoort) en niet de controletaken, waarvan de beschrijving de redenen draagt.
+        // De redenen staan in de meldingen.
         tekst: JSON.stringify({
           recommendations: (entiteiten?.recommendations ?? toets?.recommendations ?? recs)
             .map((x, i) => (uitkomsten ? { ...x, cijferpoort: uitkomsten[i].status } : x)),
-          tasks: metEntiteit?.tasks ?? entiteiten?.tasks ?? toets?.tasks ?? tasks,
+          tasks: uitkomsten
+            ? modelTaken.map((t) => ({ ...t, cijferpoort: uitkomsten[t.recommendation_index]?.status ?? null }))
+            : modelTaken,
         }, null, 2),
         extractie: {
           bevindingen: 0, aanbevelingen: recs.length, taken: tasks.length,

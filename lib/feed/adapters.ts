@@ -6,6 +6,7 @@
 import { channelOfSource, channelOfSopType, type InsightChannel } from "@/lib/insights/channel-of";
 import type { FeedItem, FeedChannel, FeedSeverity, ImpactDirection } from "./feed-item";
 import { isOverdue } from "./feed-item";
+import { poortUitMetadata } from "@/lib/analysis/advies-cijferpoort";
 
 const asChannel = (c: InsightChannel): FeedChannel => c; // zelfde union
 
@@ -94,8 +95,32 @@ export function recommendationToFeedItem(row: RecommendationRow, clientName: str
 export interface HypothesisRow {
   id: string; client_id: string; source: string | null; hypothesis: string | null;
   expected_result: string | null; rationale: string | null; ice_total: number | null; status: string | null; created_at: string | null;
+  /** Migratie 088; de Google-weekly zet hier de uitkomst van de advies-cijferpoort in. */
+  metadata?: unknown;
 }
 export function hypothesisToFeedItem(row: HypothesisRow, clientName: string): FeedItem {
+  // Een voorstel dat de advies-cijferpoort tegenhield, is in de wachtrij niet te accepteren: dan
+  // geen "wacht op goedkeuring" met een goedkeurknop, maar "eerst controleren" met de reden.
+  const poort = poortUitMetadata(row.metadata);
+  if (poort?.status === "eerst_controleren") {
+    return base({
+      id: `queue:${row.client_id}:${row.id}`,
+      clientId: row.client_id, clientName,
+      source: "queue",
+      channel: asChannel(channelOfSource(row.source)),
+      severity: "decision",
+      type: "decision",
+      status: "new",
+      title: clip(str(row.hypothesis) || "Voorstel in wachtrij", 90),
+      explanation: clip(`Eerst controleren: ${poort.redenen[0] ?? "het advies rust niet op een bewezen cijfer"}`, 160),
+      iceScore: num(row.ice_total),
+      impactType: "estimated", impactDirection: "neutral",
+      impactLabel: "eerst controleren",
+      createdAt: row.created_at ?? nowIso(),
+      primaryAction: { kind: "investigate", label: "Eerst controleren" },
+      secondaryActions: [{ kind: "assign", label: "Wijs toe" }, { kind: "snooze", label: "Snooze" }],
+    });
+  }
   return base({
     id: `queue:${row.client_id}:${row.id}`,
     clientId: row.client_id, clientName,

@@ -117,7 +117,8 @@ export function useTodayFeed(): TodayFeed {
             order: { column: "created_at", ascending: false }, limit: 150,
           }),
           dbSelect<HypothesisRow>("sprint_hypotheses", {
-            select: "id, client_id, source, hypothesis, expected_result, rationale, ice_total, status, created_at",
+            // metadata (migratie 088): de uitkomst van de advies-cijferpoort, voor "eerst controleren".
+            select: "id, client_id, source, hypothesis, expected_result, rationale, ice_total, status, created_at, metadata",
             clientIds: ids, filters: [{ op: "eq", column: "status", value: "pending" }],
             order: { column: "created_at", ascending: false }, limit: 150,
           }),

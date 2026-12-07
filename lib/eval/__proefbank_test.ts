@@ -21,6 +21,7 @@ import {
 import { voegPaarPassesSamen, type PaarPass } from "./judge-contract";
 import { USD_PER_EUR } from "../analysis/o2-targets-cost";
 import { berekenWeekFeiten } from "../analysis/advies-cijferpoort";
+import { OWNER_TEAM } from "../branding/brand";
 
 let passed = 0, failed = 0;
 const check = (name: string, cond: boolean, detail = "") => {
@@ -196,11 +197,15 @@ async function main() {
         { finding_index: null, source: "finding", hypothesis: "Houd Shop zoals hij is", expected_result: "stabiele kosten", measurement_metric: "kosten", timeframe: "2 weken", rationale: "De kosten waren € 70.", ice_impact: 5, ice_confidence: 5, ice_ease: 5, ice_total: 5, feit_ids: [kostenFeit.id], observatie: "Kosten € 70.", steunt_op: "observatie" },
         { finding_index: null, source: "finding", hypothesis: "Verlaag het budget van Shop", expected_result: "lagere kosten", measurement_metric: "kosten", timeframe: "2 weken", rationale: "Verspilt € 2.400.", ice_impact: 5, ice_confidence: 5, ice_ease: 5, ice_total: 5 },
       ],
-      tasks: [],
+      tasks: [{ recommendation_index: 1, title: "Verlaag het budget van Shop", description: "Van € 2.400 naar minder.", action_type: "budget", owner: OWNER_TEAM, affected_campaign: "Shop", affected_adgroup: null, affected_keyword: null, current_value: null, target_value: null, priority: "high", frequency: "weekly", due_date_days: 7 }],
     });
     const metPoort = controleer(payload({ controle: { soort: "extractie_aanbevelingen", bronFeiten: null, bevindingen: [], kanaal: "google_ads", adviesFeiten: weekFeiten } }), tweeRecs, { bronFeitenVanSet: null });
     check("aanbevelingen: de advies-cijferpoort draait mee met weekfeiten (1 van 2 eerst controleren, met reden)",
       metPoort.geldig && metPoort.extractie?.eerstControleren === 1 && metPoort.meldingen.some((m) => m.includes("aanbeveling 1: eerst controleren")), JSON.stringify(metPoort.extractie) + metPoort.meldingen.join(" | "));
+    const tekstPoort = JSON.parse(metPoort.tekst) as { tasks: Array<{ title: string; description: string; cijferpoort?: string }> };
+    check("aanbevelingen: de scenariotekst draagt de taken zoals het model ze schreef, met alleen de status (geen redenen van de poort)",
+      tekstPoort.tasks.length === 1 && tekstPoort.tasks[0].cijferpoort === "eerst_controleren" && !tekstPoort.tasks[0].title.startsWith("Eerst controleren") && !tekstPoort.tasks[0].description.includes("Niet uitvoeren"), metPoort.tekst.slice(0, 800));
+    check("aanbevelingen: de taak telt nog steeds mee", metPoort.extractie?.taken === 1);
     const zonderPoort = controleer(payload({ controle: { soort: "extractie_aanbevelingen", bronFeiten: null, bevindingen: [], kanaal: "google_ads" } }), tweeRecs, { bronFeitenVanSet: null });
     check("aanbevelingen: zonder weekfeiten (oude fixture) geen poort, geen telling", zonderPoort.geldig && zonderPoort.extractie?.eerstControleren === null && !zonderPoort.tekst.includes("cijferpoort"), JSON.stringify(zonderPoort.extractie));
 

@@ -422,6 +422,9 @@ export function voorstelItems(rijen: readonly HypotheseRij[], vanaf: string): Lo
       ...(controle ? { eerstControleren: controle } : {}),
       detail: [
         ...(controle ? [`Eerst controleren: ${controle.join("; ")}.`] : []),
+        // De drie lagen, zoals in de Goedkeuringswachtrij: wat gemeten is, wat een vermoeden is.
+        ...(poort?.observatie ? [`Observatie: ${kort(poort.observatie)}`] : []),
+        ...(poort?.verklaringen ?? []).map((v) => `Mogelijke verklaring (onzeker): ${kort(v)}`),
         ...(onderbouwing ? [onderbouwing] : []),
         ...(kort(r.expected_result) ? [`Verwacht: ${kort(r.expected_result)}`] : []),
         ...(kort(r.measurement_metric) ? [`Meten met ${kort(r.measurement_metric)}${kort(r.timeframe) ? `, ${kort(r.timeframe)}` : ""}.`] : []),

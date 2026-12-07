@@ -4,7 +4,7 @@
 
 import {
   ACCOUNT_TOTAAL, alsControleTaak, berekenWeekFeiten, EERST_CONTROLEREN_TITEL, feitenAlsBronDelen, feitenBlok,
-  isIngrijpend, leesAdviesLagen, metEntiteitMarkeringen, pasAdviesPoortToe, poortMetadata, poortUitMetadata,
+  isIngrijpend, leesAdviesLagen, MAX_FEITEN_PER_ADVIES, metEntiteitMarkeringen, pasAdviesPoortToe, poortMetadata, poortUitMetadata,
   rationaleMetLagen, toetsAdvies, type CampagneDagRij, type WeekFeit, type WeekFeitenSet,
 } from "./advies-cijferpoort";
 import { parseRecommendations, normaliseerRuweAanbeveling, type Recommendation, type Task } from "../schema/analysis-schema";
@@ -12,6 +12,7 @@ import { bouwBronFeiten, toetsTekst } from "./brondata-toets";
 import { addDays } from "../reporting-date";
 import { OWNER_TEAM } from "../branding/brand";
 import { voorstelItems } from "../overzicht/logboek";
+import { hypothesisToFeedItem } from "../feed/adapters";
 
 let passed = 0, failed = 0;
 function check(label: string, cond: boolean, detail = ""): void {
@@ -164,6 +165,100 @@ console.log("\nEen ingreep op alleen een verklaring wordt eerst controleren; een
   check("een budgettaak maakt het wel een ingreep, ook zonder het woord", isIngrijpend({ hypothesis: "Schuif ruimte naar Merk" }, [{ action_type: "budget" }]));
 }
 
+console.log("\nTweede ronde: elk getal in zijn eigen context (campagne, metric, periode, richting)");
+{
+  const accKosten = zoek(ACCOUNT_TOTAAL, "kosten", "vorige_week");
+  const shopKlik = zoek("Shop | Search", "klikken", "vorige_week");
+  const shopConv = zoek("Shop | Search", "conversies", "vorige_week");
+  const merkKlik = zoek("Merk", "klikken", "vorige_week");
+  const kaal = { observatie: undefined, verklaringen: [] as string[] };
+
+  // Probe 1: het accounttotaal als campagnecijfer, met het accountfeit erbij genoemd.
+  const accAlsCamp = toetsAdvies(rec({ ...kaal, feit_ids: [kostenVw.id, accKosten.id], rationale: "Shop | Search kostte deze week € 245." }), [taak()], undefined, set);
+  check("accountcijfer als campagnecijfer (account-feit wel genoemd): eerst controleren", accAlsCamp.status === "eerst_controleren" && accAlsCamp.redenen.some((r) => r.includes("€ 245") && r.includes(accKosten.id)), accAlsCamp.redenen.join(" | "));
+  const accMetWoord = toetsAdvies(rec({ ...kaal, feit_ids: [kostenVw.id, accKosten.id], rationale: "Het account kostte deze week € 245, waarvan Shop | Search € 105." }), [taak()], undefined, set);
+  check("met 'account' in de zin mag het accountcijfer wel", accMetWoord.status === "uitvoerbaar", accMetWoord.redenen.join(" | "));
+  const accZonderWoord = toetsAdvies(rec({ ...kaal, feit_ids: [kostenVw.id, accKosten.id], rationale: "De kosten waren deze week € 245." }), [taak()], undefined, set);
+  check("zonder 'account' of 'totaal' leest een cijfer als cijfer van de campagne van het advies", accZonderWoord.status === "eerst_controleren", accZonderWoord.redenen.join(" | "));
+
+  // Probe 2: klikken als conversies.
+  const klikAlsConv = toetsAdvies(rec({ ...kaal, feit_ids: [shopKlik.id, shopConv.id], rationale: "Shop | Search had deze week 35 conversies." }), [taak()], undefined, set);
+  check("35 klikken als 35 conversies: eerst controleren", klikAlsConv.status === "eerst_controleren" && klikAlsConv.redenen.some((r) => r.includes("35 conversies")), klikAlsConv.redenen.join(" | "));
+  const klikGoed = toetsAdvies(rec({ ...kaal, feit_ids: [shopKlik.id, shopConv.id], rationale: "Shop | Search had deze week 35 klikken en 1,75 conversies." }), [taak()], undefined, set);
+  check("en 35 klikken met 1,75 conversies gaat door", klikGoed.status === "uitvoerbaar", klikGoed.redenen.join(" | "));
+
+  // Probe 3: vorige week als deze week.
+  const vwAlsNu = toetsAdvies(rec({ ...kaal, feit_ids: [kostenVw.id], rationale: "Shop | Search kostte deze week € 70." }), [taak()], undefined, set);
+  check("het cijfer van vorige week als dit van deze week: eerst controleren", vwAlsNu.status === "eerst_controleren" && vwAlsNu.redenen.some((r) => r.includes("€ 70") && r.includes("deze week")), vwAlsNu.redenen.join(" | "));
+  const nuAlsVw = toetsAdvies(rec({ ...kaal, feit_ids: [kostenVw.id], rationale: "Vorige week kostte Shop | Search € 105." }), [taak()], undefined, set);
+  check("en andersom: deze week als vorige week ook", nuAlsVw.status === "eerst_controleren", nuAlsVw.redenen.join(" | "));
+  const beide = toetsAdvies(rec({ ...kaal, feit_ids: [kostenVw.id], rationale: "Shop | Search kostte deze week € 105 tegen € 70 vorige week, € 35 meer." }), [taak()], undefined, set);
+  check("deze week, vorige week en het verschil op hun plek: door", beide.status === "uitvoerbaar", beide.redenen.join(" | "));
+  const verschilAlsWaarde = toetsAdvies(rec({ ...kaal, feit_ids: [kostenVw.id], rationale: "Shop | Search kostte € 35." }), [taak()], undefined, set);
+  check("het verschil (€ 35) als bedrag zonder 'meer' of 'steeg': eerst controleren", verschilAlsWaarde.status === "eerst_controleren", verschilAlsWaarde.redenen.join(" | "));
+
+  // Probe 4: alle feit-id's tegelijk.
+  const alles = toetsAdvies(rec({ ...kaal, feit_ids: set.feiten.map((f) => f.id), hypothesis: "Verlaag het budget van Shop | Search", rationale: "Shop | Search kostte € 140 en had 70 klikken." }), [taak({ action_type: "budget" })], undefined, set);
+  check("alle feit-id's noemen schakelt de poort niet uit: te veel feiten is een reden", alles.status === "eerst_controleren" && alles.redenen.some((r) => r.includes(`hooguit ${MAX_FEITEN_PER_ADVIES}`)), alles.redenen.join(" | "));
+  check("en de cijfers van Merk onder de naam Shop vallen ook", alles.redenen.some((r) => r.includes("€ 140")) && alles.redenen.some((r) => r.includes("70 klikken") && r.includes(merkKlik.id)), alles.redenen.join(" | "));
+  const tweeCamp = toetsAdvies(rec({ ...kaal, feit_ids: [kostenVw.id, merkKosten.id], hypothesis: "Verschuif budget van Merk naar Shop | Search", rationale: "Merk kostte deze week € 140, Shop | Search € 105." }), [taak({ action_type: "budget", affected_campaign: null })], undefined, set);
+  check("twee campagnes met elk een eigen feit en cijfer: door", tweeCamp.status === "uitvoerbaar", tweeCamp.redenen.join(" | "));
+  const omgedraaid = toetsAdvies(rec({ ...kaal, feit_ids: [kostenVw.id, merkKosten.id], hypothesis: "Verschuif budget van Merk naar Shop | Search", rationale: "Merk kostte deze week € 105, Shop | Search € 140." }), [taak({ action_type: "budget", affected_campaign: null })], undefined, set);
+  check("dezelfde cijfers bij de verkeerde campagne: eerst controleren", omgedraaid.status === "eerst_controleren", omgedraaid.redenen.join(" | "));
+
+  // Probe 5: de richting.
+  const richting = toetsAdvies(rec({ ...kaal, feit_ids: [kostenVw.id], rationale: "De kosten daalden met 50% naar € 105." }), [taak()], undefined, set);
+  check("een stijging van 50% als daling: eerst controleren, de reden noemt de richting", richting.status === "eerst_controleren" && richting.redenen.some((r) => r.includes("50%") && r.includes("richting")), richting.redenen.join(" | "));
+  const minTeken = toetsAdvies(rec({ ...kaal, feit_ids: [kostenVw.id], rationale: "Kosten -50% tegen vorige week." }), [taak()], undefined, set);
+  check("ook met een minteken", minTeken.status === "eerst_controleren", minTeken.redenen.join(" | "));
+  const daaldeBedrag = toetsAdvies(rec({ ...kaal, feit_ids: [kostenVw.id], rationale: "De kosten daalden met € 35." }), [taak()], undefined, set);
+  check("en een bedrag: 'daalde met € 35' bij een stijging van € 35", daaldeBedrag.status === "eerst_controleren", daaldeBedrag.redenen.join(" | "));
+  const goedeRichting = toetsAdvies(rec({ ...kaal, feit_ids: [kostenVw.id], rationale: "De kosten stegen met 50% (€ 35 meer dan vorige week)." }), [taak()], undefined, set);
+  check("de goede richting gaat door", goedeRichting.status === "uitvoerbaar", goedeRichting.redenen.join(" | "));
+
+  // Probe 6: een verzonnen cijfer in de taak.
+  const inTaak = toetsAdvies(rec({ ...kaal, rationale: "De CPA steeg met 50%." }), [taak({ action_type: "budget", title: "Budget Shop € 999 -> € 50", description: "CPA was € 999 deze week", current_value: "€ 999" })], undefined, set);
+  check("een verzonnen bedrag in de taaktitel, -beschrijving of current_value: eerst controleren", inTaak.status === "eerst_controleren" && inTaak.redenen.some((r) => r.includes("€ 999")), inTaak.redenen.join(" | "));
+  check("het voorgestelde doel na de pijl (€ 50) wordt niet getoetst", !inTaak.redenen.some((r) => r.includes("€ 50")), inTaak.redenen.join(" | "));
+  const voorstel = toetsAdvies(rec({ ...kaal, hypothesis: "Verlaag het doel-CPA-bod van Shop | Search naar € 50", rationale: "De CPA steeg van € 40 naar € 60." }), [taak({ title: "Verlaag de doel-CPA naar € 50", current_value: "CPA € 60" })], undefined, set);
+  check("een nieuw voorgesteld bedrag ('verlaag naar € 50') in het advies of de taak mag", voorstel.status === "uitvoerbaar", voorstel.redenen.join(" | "));
+  const meting = toetsAdvies(rec({ ...kaal, hypothesis: "Verlaag het bod: de CPA steeg naar € 99" }), [taak()], undefined, set);
+  check("maar 'Verlaag het bod: de CPA steeg naar € 99' is een meting en wordt getoetst", meting.status === "eerst_controleren" && meting.redenen.some((r) => r.includes("€ 99")), meting.redenen.join(" | "));
+
+  // Gewone, correcte zinnen moeten er wel door: een strenge poort die juiste uitvoer afrekent, stuurt
+  // het model de verkeerde kant op.
+  const doelFeit2 = zoek("Shop | Search", "cpa", "doel");
+  const zin1 = toetsAdvies(rec({ ...kaal, feit_ids: [cpaVw.id, doelFeit2.id], rationale: "De CPA van Shop | Search liep op van € 40 vorige week naar € 60 deze week, € 15 boven het doel van € 45 (+33,3%)." }), [taak()], undefined, set);
+  check("correct: CPA van vorige week naar deze week, boven het doel", zin1.status === "uitvoerbaar", zin1.redenen.join(" | "));
+  const zin2 = toetsAdvies(rec({ ...kaal, feit_ids: [kostenGem.id], rationale: "Shop | Search gaf deze week € 105 uit, tegen gemiddeld € 80,50 per week over de vier weken ervoor (+30,4%)." }), [taak()], undefined, set);
+  check("correct: 'tegen gemiddeld € 80,50' is de vergelijking zelf", zin2.status === "uitvoerbaar", zin2.redenen.join(" | "));
+  const zin3 = toetsAdvies(rec({ ...kaal, feit_ids: [kostenVw.id], rationale: "€ 105 deze week tegen vorige week is 50% meer." }), [taak()], undefined, set);
+  check("correct: '€ 105 ... tegen vorige week' is een cijfer van deze week", zin3.status === "uitvoerbaar", zin3.redenen.join(" | "));
+
+  // Probe 8: een andere campagne bij naam, zonder taak.
+  const andere = toetsAdvies(rec({ ...kaal, feit_ids: [accKosten.id], hypothesis: "Verlaag het budget van Merk", rationale: "Kosten stegen met € 35." }), [], undefined, set);
+  check("een advies over Merk zonder feit van Merk (en zonder taak): eerst controleren", andere.status === "eerst_controleren" && andere.redenen.some((r) => r.includes("campagne Merk")), andere.redenen.join(" | "));
+}
+
+console.log("\nTweede ronde: ingrepen in andere woorden, en source hypothesis op feiten");
+{
+  const pauze = toetsAdvies(rec({ source: "hypothesis", evidence_level: "hypothesis", steunt_op: "verklaring", hypothesis: "Zet Shop | Search op pauze" }), [taak({ action_type: "structure", title: "Zet Shop op pauze" })], undefined, set);
+  check("'op pauze' met een structure-taak is een ingreep: eerst controleren", pauze.ingrijpend && pauze.status === "eerst_controleren", pauze.redenen.join(" | "));
+  const uitgaven = toetsAdvies(rec({ steunt_op: "verklaring", hypothesis: "Verhoog de uitgaven aan Shop | Search" }), [taak({ action_type: "targeting", title: "Meer bereik" })], undefined, set);
+  check("'verhoog de uitgaven' met een targeting-taak ook", uitgaven.ingrijpend && uitgaven.status === "eerst_controleren", uitgaven.redenen.join(" | "));
+  check("een taak met 'pauzeer' in de titel grijpt in, welke soort ook", isIngrijpend({ hypothesis: "Ruim de campagnes op" }, [{ action_type: "structure", title: "Pauzeer Shop | Search" }]));
+  check("opschalen en verschuiven zijn ingrepen", isIngrijpend({ hypothesis: "Schaal Shop | Search op" }, []) && isIngrijpend({ hypothesis: "Verschuif ruimte naar Merk" }, []));
+  check("een controletaak die het budget noemt, grijpt niet in", !isIngrijpend({ hypothesis: "Controleer het budget van Shop" }, [{ action_type: "audit", title: "Controleer of het dagbudget opraakt" }]));
+
+  // Review 2: source "hypothesis" (de Goedkeuringswachtrij) op gemeten feiten.
+  const opFeiten = toetsAdvies(rec({ source: "hypothesis", steunt_op: "observatie", verklaringen: [], hypothesis: "Verlaag het budget van Shop | Search" }), [taak({ action_type: "budget" })], undefined, set);
+  check("source hypothesis met steunt_op observatie, geldige feiten en een observatie: uitvoerbaar", opFeiten.status === "uitvoerbaar" && opFeiten.ingrijpend, opFeiten.redenen.join(" | "));
+  const zonderObs = toetsAdvies(rec({ source: "hypothesis", steunt_op: "observatie", observatie: undefined, verklaringen: [], hypothesis: "Verlaag het budget van Shop | Search" }), [taak({ action_type: "budget" })], undefined, set);
+  check("zonder observatie blijft source hypothesis een vermoeden, met een reden die geen verklaring verzint", zonderObs.status === "eerst_controleren" && zonderObs.redenen.some((r) => r.includes("vermoeden") && r.includes("source")) && !zonderObs.redenen.some((r) => r.includes("controleer eerst die verklaring")), zonderObs.redenen.join(" | "));
+  const zelfVermoeden = toetsAdvies(rec({ source: "hypothesis", steunt_op: "observatie", evidence_level: "hypothesis", verklaringen: [], hypothesis: "Verlaag het budget van Shop | Search" }), [taak({ action_type: "budget" })], undefined, set);
+  check("evidence_level hypothesis blijft een vermoeden, ook met steunt_op observatie", zelfVermoeden.status === "eerst_controleren", zelfVermoeden.redenen.join(" | "));
+}
+
 console.log("\nOude uitvoer zonder feit-id's breekt niet");
 {
   // Een aanbeveling zoals de extractie hem tot december 2026 schreef: geen feit_ids, geen lagen.
@@ -248,6 +343,13 @@ console.log("\nWat nu: een voorstel dat eerst gecontroleerd moet worden, zegt da
   ], "2026-11-01");
   check("het tegengehouden voorstel draagt de redenen, en de ICE-chip blijft (Wat nu sorteert erop)", JSON.stringify(items[0].eerstControleren) === JSON.stringify(u.redenen) && items[0].chip === "ICE 7" && items[0].detail[0].startsWith("Eerst controleren:"), JSON.stringify(items[0]));
   check("een gewoon voorstel niet", items[1].eerstControleren === undefined);
+  check("de drie lagen staan ook in het Logboek: observatie en verklaring (onzeker)",
+    items[0].detail.some((d) => d.startsWith("Observatie: CPA € 60")) && items[0].detail.some((d) => d.startsWith("Mogelijke verklaring (onzeker): mogelijk hogere CPC")), JSON.stringify(items[0].detail));
+  const feed = hypothesisToFeedItem({ id: "a", client_id: "c1", source: "weekly", hypothesis: "Verlaag het bod", expected_result: null, rationale: rationaleMetLagen("Verspilt € 2.400.", u), ice_total: 7, status: "pending", created_at: "2026-12-07T06:00:00Z", metadata: { cijferpoort: poortMetadata(u) } }, "Klant");
+  check("Vandaag: geen 'wacht op goedkeuring' met goedkeurknop, maar 'eerst controleren' met de reden",
+    feed.status !== "awaiting_approval" && feed.primaryAction.kind !== "approve" && feed.primaryAction.label === "Eerst controleren" && feed.explanation.startsWith("Eerst controleren: ") && feed.explanation.includes("€ 2.400"), JSON.stringify(feed));
+  const gewoon = hypothesisToFeedItem({ id: "b", client_id: "c1", source: "weekly", hypothesis: "Test", expected_result: "meer", rationale: "x", ice_total: 6, status: "pending", created_at: "2026-12-07T06:00:00Z", metadata: null }, "Klant");
+  check("Vandaag: een gewoon voorstel wacht op goedkeuring zoals altijd", gewoon.status === "awaiting_approval" && gewoon.primaryAction.kind === "approve");
 }
 
 console.log(`\n${passed} geslaagd, ${failed} mislukt`);
