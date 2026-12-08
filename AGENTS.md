@@ -238,6 +238,24 @@ uit de code en nog niet tegen een draaiende server gelegd; de eerste echte run k
 afkeuren die terecht geen groot getal toont. Pas dan de lijst aan, met een reden erbij, en niet de
 detector.
 
+## Privacy en voorwaarden op de site
+
+`/privacy` (Nederlands, gaat voor) en `/privacy/en` (Engels) renderen `docs/juridisch/privacy-statement.md` en
+`privacy-statement.en.md`; ze gaan samen live of geen van beide (ze linken naar elkaar). Footer: "Privacy" naar
+`/privacy/en`, "Privacy (NL)" naar `/privacy`; de Branding-URL in Google Auth Platform moet exact een van beide
+zijn. `/privacybeleid` stuurt door. `/voorwaarden` blijft dicht tot er een onderneming met KvK en btw is (de
+afzender is nu een natuurlijk persoon). De gegevens staan alleen in `lib/juridisch/bedrijfsgegevens.ts`.
+
+Tekst wijzigen: in BEIDE `.md`'s, daarna `lib/juridisch/__juridisch_test.ts`. Die faalt op een plaatshouder, op
+zichtbaar onaf ("te bevestigen", "TBD", ...), op een ontbrekende of gewijzigde Limited Use-zin (letterlijk, met
+link), op ongelijke opbouw NL/EN, en op een bewering die de code niet meer waarmaakt (groep G: cookies,
+browseropslag, trackers, bronnen, Google Ads-resources, alleen lezen, AI-privacybeleid, zoektermretentie,
+ontkoppelen, back-ups, toegang van platformbeheerders). Nieuwe cookie, `setItem`, tracker, AI-aanbieder, databron,
+zoektermtabel of GAQL-resource: eerst paragraaf 2.3, 4, 6, 7 of 10 in beide talen, dan de lijst in de test.
+Stand en open vragen: `tsx --tsconfig ./tsconfig.json scripts/juridisch-status.ts`. Open punt: versie 1.0 is niet
+door een jurist gecontroleerd; verder God Mode en de accountlijst-route tegenover Limited Use, vóór het indienen
+(`docs/juridische-paginas.md`).
+
 ## De error-grenzen
 
 `app/(app)/foutgrens.tsx` heeft de melding en `OnderdeelGrens` (Next's `unstable_catchError`). Er zijn

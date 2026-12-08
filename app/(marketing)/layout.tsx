@@ -2,6 +2,8 @@ import Link from "next/link";
 import { Plus_Jakarta_Sans, JetBrains_Mono } from "next/font/google";
 import { Logo } from "@/components/ui/logo";
 import { MobileNav } from "@/components/marketing/mobile-nav";
+import { JuridischeLinks } from "@/components/marketing/juridische-links";
+import { juridischePublicatie } from "@/lib/juridisch/documenten";
 
 const jakarta = Plus_Jakarta_Sans({
   variable: "--font-jakarta",
@@ -119,6 +121,10 @@ export default function MarketingLayout({
             <Link href="/faq" className="py-2.5 hover:text-off-white">FAQ</Link>
             <Link href="/blog" className="py-2.5 hover:text-off-white">Blog</Link>
             <Link href="/demo" className="py-2.5 hover:text-off-white">Demo</Link>
+            {/* Privacy en Terms alleen als de pagina publiceerbaar is (geen plaatshouder meer), zie
+                lib/juridisch/documenten.ts. Leest de .md ook per verzoek (/vs wordt opnieuw
+                gerenderd); daarom outputFileTracingIncludes in next.config.ts. */}
+            <JuridischeLinks publicatie={juridischePublicatie()} />
             <span>&copy; {new Date().getFullYear()} Ctrl PPC</span>
           </div>
         </div>

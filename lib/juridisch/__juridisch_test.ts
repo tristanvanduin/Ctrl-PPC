@@ -1,0 +1,1094 @@
+// /privacy, /privacy/en en /voorwaarden: nooit een plaatshouder live, de juridische tekst ongewijzigd, en
+// het privacybeleid klopt met de code.
+// Draaien: tsx --tsconfig ./tsconfig.json lib/juridisch/__juridisch_test.ts
+//
+// Wat deze test vasthoudt (uitleg, de tabel "bewering -> code" en besluiten: docs/juridische-paginas.md):
+//   1. Een plaatshouder ([...], {...}, (…), PLACEHOLDER/TODO/XXX in hoofdletters) wordt gevonden, en
+//      een pagina met een overgebleven plaatshouder is niet publiceerbaar (404, geen footerlink, niet in
+//      de sitemap). Tekst die zichtbaar onaf is ("te bevestigen", "TBD") ook niet (ONAF_PATRONEN).
+//   2. De vultabel past bij de .md's: elke sleutel komt voor, NL en EN even vaak, en de bron heeft geen
+//      plaatshouder die niet in de tabel staat.
+//   3. Invullen verandert NIETS buiten de plaatshouders (segmenten).
+//   4. Met de gegevens zoals ze in de repo staan, zijn /privacy en /privacy/en publiceerbaar, met de
+//      gegevens van de eigenaar, en /voorwaarden niet (geen onderneming, geen KvK).
+//   5. De Limited Use-zin van Google staat letterlijk in beide talen, met de link naar de policy.
+//   6. Groep G: wat de tekst over de code beweert (cookies, opslag, trackers, alleen lezen, scopes,
+//      bronnen, AI-privacybeleid, zoektermretentie, ontkoppelen, back-ups, toegang van beheerders),
+//      getoetst tegen de code. Faalt er een, dan eerst paragraaf 2.3, 4, 6, 7 of 10 in BEIDE talen
+//      bijwerken, dan de lijst hier.
+//
+// .ts, geen .tsx: de runner pakt alleen __*_test.ts op. Elementen dus met React.createElement.
+
+import { createRequire } from "node:module";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { join } from "node:path";
+import type { Bedrijfsgegevens, PrivacyGegevens, VoorwaardenGegevens } from "./bedrijfsgegevens";
+import { SUPABASE_REGIO, SUPABASE_REGIO_EN } from "./bedrijfsgegevens";
+import {
+  AANTAL_TOKEN, PRIVACY_SLEUTELS, SLOT_VOORWAARDEN, TERMIJN_30, VOORWAARDEN_SLEUTELS,
+  formatJuridischeDatum, naamMetRechtsvorm, veiligeWaarde, verwijderSlotnotitie, vindInterneMdLinks,
+  vindPlaatshouders, vulPrivacyIn, vulVoorwaardenIn, type Taal,
+} from "./plaatshouders";
+import {
+  LIMITED_USE_ZIN, OPEN_VRAGEN, PRIVACY_BRON, PRIVACY_EN_BRON, USER_DATA_POLICY_URL, VOORWAARDEN_BRON,
+  geldendeOpenVragen, juridischePublicatie, juridischeSitemapRegels, leesAlgemeneVoorwaarden,
+  indienbaarBijGoogle, leesPrivacyStatement, leesPrivacyStatementEn, privacyTekstwijzigingen, statusTekst, type Lezer,
+} from "./documenten";
+import { JuridischDocument, JuridischePagina } from "../../components/marketing/juridisch-document";
+import PrivacyPage, { metadata as privacyMetadata } from "../../app/(marketing)/privacy/page";
+import PrivacyEnPage, { metadata as privacyEnMetadata } from "../../app/(marketing)/privacy/en/page";
+import VoorwaardenPage, { metadata as voorwaardenMetadata } from "../../app/(marketing)/voorwaarden/page";
+import { JuridischeLinks } from "../../components/marketing/juridische-links";
+import robots from "../../app/robots";
+import sitemap from "../../app/sitemap";
+import nextConfig from "../../next.config";
+import { getPublishedBlogPosts } from "../marketing/blog-posts";
+import { CANONIEK_DOMEIN } from "../domein";
+import { afdwingStand } from "../auth/afdwingen";
+import { OPENROUTER_PRIVACYBELEID, isOpenRouterBasis } from "../analysis/llm-privacy";
+import { directeTerugvalGeweigerd } from "../analysis/openrouter-client";
+import { ROLES, can } from "../auth/roles";
+import { sanitizeLLMPayload } from "../security/sanitize-llm-payload";
+import { buildUsageRow } from "../analysis/o2-targets-cost";
+import { OAUTH_PROVIDERS } from "../tenancy/oauth-providers";
+import { MIN_ACCOUNTS, MIN_BUREAUS } from "../benchmark/cel";
+
+const req = createRequire(__filename);
+const React = req("react") as typeof import("react");
+const { renderToStaticMarkup } = req("react-dom/server") as typeof import("react-dom/server");
+
+let passed = 0, failed = 0;
+function check(label: string, cond: boolean, detail = ""): void {
+  if (cond) passed += 1;
+  else { failed += 1; console.error(`  FAIL  ${label}  ${detail}`); }
+}
+function deel(label: string, f: () => void | Promise<void>): Promise<void> {
+  console.log(label);
+  return Promise.resolve().then(f).catch((e) => check(`${label}: draait`, false, String(e)));
+}
+
+const ROOT = join(__dirname, "..", "..");
+const lees = (pad: string) => readFileSync(join(ROOT, pad), "utf8");
+/** Broncode zonder commentaar: een tak in een uitlegregel telt niet. */
+const code = (pad: string) => lees(pad).replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'`\\])\/\/.*$/gm, "$1");
+const echteLezer: Lezer = (pad) => lees(pad);
+const PRIVACY_MD = lees(PRIVACY_BRON);
+const PRIVACY_EN_MD = lees(PRIVACY_EN_BRON);
+const VOORWAARDEN_MD = lees(VOORWAARDEN_BRON);
+const TALEN: readonly [Taal, string, string][] = [["nl", PRIVACY_MD, PRIVACY_BRON], ["en", PRIVACY_EN_MD, PRIVACY_EN_BRON]];
+const regioVan = (taal: Taal) => (taal === "en" ? SUPABASE_REGIO_EN : SUPABASE_REGIO);
+const leesVan = (taal: Taal) => (taal === "en" ? leesPrivacyStatementEn : leesPrivacyStatement);
+
+const html = (markdown: string, taal: Taal = "nl") => renderToStaticMarkup(React.createElement(JuridischDocument, { markdown, taal }));
+const tekst = (h: string) =>
+  h.replace(/<[^>]+>/g, " ")
+    .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, "\"").replace(/&#x27;/g, "'").replace(/&amp;/g, "&")
+    .replace(/\s+/g, " ").trim();
+/** Voor de Limited Use-zin: tags weg ZONDER spatie (anders "Policy , including"), dan entiteiten en witruimte. */
+const zinTekst = (h: string) =>
+  h.replace(/<[^>]+>/g, "")
+    .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, "\"").replace(/&#x27;/g, "'").replace(/&#39;/g, "'").replace(/&amp;/g, "&")
+    .replace(/\s+/g, " ").trim();
+const telAantal = (s: string, deel: string) => s.split(deel).length - 1;
+
+/** Alle bronbestanden (geen tests) onder de gegeven mappen, met relatieve paden. */
+function bronbestanden(mappen: string[], ext = /\.(ts|tsx|mjs|js)$/): string[] {
+  const uit: string[] = [];
+  const loop = (rel: string) => {
+    const abs = join(ROOT, rel);
+    if (!existsSync(abs)) return;
+    if (statSync(abs).isDirectory()) {
+      for (const n of readdirSync(abs)) if (n !== "node_modules" && !n.startsWith(".")) loop(join(rel, n));
+    } else if (ext.test(rel) && !/(^|\/)__[^/]*_test\.ts$/.test(rel)) {
+      uit.push(rel);
+    }
+  };
+  for (const m of mappen) loop(m);
+  return uit.sort();
+}
+const CODE_MAPPEN = ["app", "lib", "components", "middleware.ts"];
+
+// Fictief en duidelijk nep.
+const VOL_BEDRIJF: Bedrijfsgegevens = {
+  handelsnaam: "Proefbedrijf",
+  rechtsvorm: "B.V.",
+  natuurlijkPersoon: "",
+  kvkNummer: "12345678",
+  btwNummer: "NL123456789B01",
+  vestigingsplaats: "Proefstad",
+  vestigingsadres: "Proefstraat 1, 1234 AB Proefstad",
+  contactEmail: "privacy@proef.test",
+};
+const NP_BEDRIJF: Bedrijfsgegevens = {
+  ...VOL_BEDRIJF, handelsnaam: "Proefinitiatief", rechtsvorm: "natuurlijk persoon", natuurlijkPersoon: "Piet Proef", kvkNummer: "", btwNummer: "",
+};
+const VOL_PRIVACY: PrivacyGegevens = { versie: "1.0", datum: "2026-12-08", vercelRegio: "EU: Dublin (dub1)" };
+const VOL_VOORWAARDEN: VoorwaardenGegevens = {
+  versie: "1.0",
+  datum: "2026-12-08",
+  betalingstermijnDagen: 14,
+  tariefAankondigingDagen: 30,
+  overmachtDagen: 60,
+  wijzigingAankondigingDagen: 31,
+  opzegtermijn: "één kalendermaand",
+  aansprakelijkheidMaanden: { woord: "twaalf", getal: 12 },
+  maximumbedragEuro: 25000,
+  bevoegdeRechterPlaats: "Proefstad",
+  openPuntenBevestigd: true,
+};
+const VOL = { lees: echteLezer, bedrijf: VOL_BEDRIJF, privacy: VOL_PRIVACY, voorwaarden: VOL_VOORWAARDEN };
+
+/** Rendert een element; een gegooide fout komt terug in plaats van de HTML. */
+function render(el: Parameters<typeof renderToStaticMarkup>[0]): { html: string } | { fout: unknown } {
+  try { return { html: renderToStaticMarkup(el) }; } catch (e) { return { fout: e }; }
+}
+const is404 = (r: { html: string } | { fout: unknown }) =>
+  "fout" in r && typeof r.fout === "object" && r.fout !== null && (r.fout as { digest?: unknown }).digest === "NEXT_HTTP_ERROR_FALLBACK;404";
+
+/** De bron opgeknipt op de sleutels, in volgorde van voorkomen: vaste stukken en de tokens ertussen. */
+function segmenten(bron: string, sleutels: readonly string[]): { vast: string[]; tokens: string[] } {
+  const vast: string[] = [], tokens: string[] = [];
+  let p = 0;
+  for (;;) {
+    let best: { i: number; s: string } | null = null;
+    for (const s of sleutels) {
+      const i = bron.indexOf(s, p);
+      if (i >= 0 && (!best || i < best.i || (i === best.i && s.length > best.s.length))) best = { i, s };
+    }
+    if (!best) { vast.push(bron.slice(p)); return { vast, tokens }; }
+    vast.push(bron.slice(p, best.i));
+    tokens.push(best.s);
+    p = best.i + best.s.length;
+  }
+}
+/** Verwachte tekst: de vaste stukken met tussen elk paar de waarde voor dat (n-de voorkomen van het) token. */
+function verwacht(bron: string, sleutels: readonly string[], waarde: (token: string, n: number) => string): string {
+  const { vast, tokens } = segmenten(bron, sleutels);
+  const geteld = new Map<string, number>();
+  let uit = vast[0];
+  tokens.forEach((t, k) => {
+    const n = geteld.get(t) ?? 0;
+    geteld.set(t, n + 1);
+    uit += waarde(t, n) + vast[k + 1];
+  });
+  return uit;
+}
+/** De slotnotitie met de --- erboven weg, onafhankelijk van verwijderSlotnotitie berekend. */
+function zonderSlot(t: string): string {
+  return t.slice(0, t.lastIndexOf("\n---\n")).replace(/\s+$/, "") + "\n";
+}
+/** Een lezer die één bron aanpast. */
+const metAangepast = (pad: string, pas: (md: string) => string): Lezer => (p) => (p === pad ? pas(echteLezer(p)) : echteLezer(p));
+/** Het stuk van een bron onder een kop, tot de volgende kop van hetzelfde niveau. */
+/** De alinea die met `**<kop>**` begint ("" als hij er niet is). */
+function alinea(md: string, kop: string): string {
+  const i = md.indexOf(`\n**${kop}**`);
+  if (i < 0) return "";
+  const j = md.indexOf("\n\n", i + 1);
+  return md.slice(i + 1, j < 0 ? undefined : j);
+}
+function sectie(md: string, kopBegin: string): string {
+  const i = md.indexOf(`\n## ${kopBegin}`);
+  if (i < 0) return "";
+  const j = md.indexOf("\n## ", i + 1);
+  return md.slice(i, j < 0 ? undefined : j);
+}
+
+async function main(): Promise<void> {
+  await deel("Plaatshouders vinden (T1-T3)", () => {
+    const t1 = vindPlaatshouders("a [X] b [Y](./y.md) c [z] d");
+    check("T1: links tellen niet, [X] en [z] wel", JSON.stringify(t1) === JSON.stringify(["[X]", "[z]"]), JSON.stringify(t1));
+    for (const s of ["een ] los", "[open", "(…)", "(...)", "[ ]", "{x}", "een } los", "TODO", "PLACEHOLDER", "XXX", "REGIO BEVESTIGEN", "AANVULLEN"]) {
+      const v = vindPlaatshouders(s);
+      check(`T2: "${s}" is één vondst`, v.length === 1, JSON.stringify(v));
+    }
+    check("T2: een woord binnen haken telt één keer", vindPlaatshouders("[PLACEHOLDER — x]").length === 1);
+    check("T3: tekst zonder haken", vindPlaatshouders("Gewone tekst, met (haakjes) en een e-mail a@b.nl.").length === 0);
+    check("T3: 'te bevestigen' in kleine letters is geen plaatshouder (wel zichtbaar onaf, T28)", vindPlaatshouders("per aanbieder te bevestigen").length === 0);
+    check("interne .md-links: alleen onbekende", JSON.stringify(vindInterneMdLinks("[a](./privacy-statement.md) [b](./ander.md) [c](https://x.test)")) === JSON.stringify(["./ander.md"]));
+  });
+
+  await deel("De vultabel past bij de .md's (T4, T4b, T5, T7)", () => {
+    for (const [taal, bron] of TALEN) {
+      for (const s of PRIVACY_SLEUTELS) check(`T4 ${taal}: sleutel komt voor: ${s}`, bron.includes(s));
+      for (const v of vindPlaatshouders(bron)) {
+        check(`T4 ${taal}: plaatshouder staat in de vultabel: ${v.slice(0, 50)}`, (PRIVACY_SLEUTELS as readonly string[]).includes(v));
+      }
+      check(`T7 ${taal}: geen slotnotitie meer (geen PLACEHOLDER, geen regel *[)`, !bron.includes("PLACEHOLDER") && !/^\*\[/m.test(bron));
+    }
+    const totaal = (bron: string) => PRIVACY_SLEUTELS.reduce((n, s) => n + telAantal(bron, s), 0);
+    for (const s of PRIVACY_SLEUTELS) {
+      check(`T4b: ${s} even vaak in NL en EN`, telAantal(PRIVACY_MD, s) === telAantal(PRIVACY_EN_MD, s), `${telAantal(PRIVACY_MD, s)} tegen ${telAantal(PRIVACY_EN_MD, s)}`);
+    }
+    check("T4b: 16 tokens per bron", totaal(PRIVACY_MD) === 16 && totaal(PRIVACY_EN_MD) === 16, `${totaal(PRIVACY_MD)}, ${totaal(PRIVACY_EN_MD)}`);
+
+    for (const s of VOORWAARDEN_SLEUTELS) check(`T5 voorwaarden: sleutel komt voor: ${s.slice(0, 50)}`, VOORWAARDEN_MD.includes(s));
+    for (const v of vindPlaatshouders(VOORWAARDEN_MD)) {
+      check(`T5 voorwaarden: plaatshouder staat in de vultabel: ${v.slice(0, 50)}`, VOORWAARDEN_SLEUTELS.some((s) => s.includes(v)));
+    }
+    check("T5: [TERMIJN, bijv. 30] precies twee keer", telAantal(VOORWAARDEN_MD, TERMIJN_30) === 2);
+    const kopVoor = (i: number) => [...VOORWAARDEN_MD.slice(0, i).matchAll(/^## (Artikel \d+)/gm)].at(-1)?.[1];
+    const eerste = VOORWAARDEN_MD.indexOf(TERMIJN_30);
+    const tweede = VOORWAARDEN_MD.indexOf(TERMIJN_30, eerste + 1);
+    check("T5: het eerste voorkomen staat onder Artikel 11", kopVoor(eerste) === "Artikel 11", String(kopVoor(eerste)));
+    check("T5: het tweede voorkomen staat onder Artikel 15", kopVoor(tweede) === "Artikel 15", String(kopVoor(tweede)));
+    check("bron: de slotnotitie van de voorwaarden staat als laatste regel", VOORWAARDEN_MD.endsWith(`*${SLOT_VOORWAARDEN}*\n`));
+  });
+
+  await deel("Privacy invullen (T6, T6b-T6f)", () => {
+    for (const [taal, bron] of TALEN) {
+      const r = vulPrivacyIn(bron, VOL_BEDRIJF, VOL_PRIVACY, regioVan(taal), taal);
+      check(`T6 ${taal}: niets over, niets ongeldig, niets ontbrekend`, r.overgebleven.length === 0 && r.ongeldig.length === 0 && r.ontbrekend.length === 0,
+        JSON.stringify([r.overgebleven, r.ongeldig, r.ontbrekend]));
+      const moet = taal === "nl"
+        ? ["Proefbedrijf B.V.", ", KvK-nummer 12345678", "8 december 2026", SUPABASE_REGIO, "EU: Dublin (dub1)"]
+        : ["Proefbedrijf B.V.", ", Dutch Chamber of Commerce (KvK) number 12345678", "8 December 2026", SUPABASE_REGIO_EN, "EU: Dublin (dub1)"];
+      for (const s of moet) check(`T6 ${taal}: tekst bevat ${s}`, r.tekst.includes(s));
+
+      const np = vulPrivacyIn(bron, NP_BEDRIJF, VOL_PRIVACY, regioVan(taal), taal);
+      check(`T6b ${taal}: natuurlijk persoon zonder KvK: niets over`, np.overgebleven.length === 0 && np.ongeldig.length === 0 && np.ontbrekend.length === 0, JSON.stringify([np.overgebleven, np.ongeldig, np.ontbrekend]));
+      check(`T6b ${taal}: publiceerbaar`, leesVan(taal)({ ...VOL, bedrijf: NP_BEDRIJF }).publiceerbaar, String(leesVan(taal)({ ...VOL, bedrijf: NP_BEDRIJF }).reden));
+      const aanhef = taal === "nl" ? "Proefinitiatief, een initiatief van Piet Proef (Proefstraat 1, 1234 AB Proefstad; hierna" : "Proefinitiatief, an initiative of Piet Proef (Proefstraat 1, 1234 AB Proefstad; ";
+      check(`T6b ${taal}: aanhef`, np.tekst.includes(aanhef));
+      const contact = taal === "nl"
+        ? "**Proefinitiatief, een initiatief van Piet Proef**\nProefstraat 1, 1234 AB Proefstad\nprivacy@proef.test"
+        : "**Proefinitiatief, an initiative of Piet Proef**\nProefstraat 1, 1234 AB Proefstad\nprivacy@proef.test";
+      check(`T6b ${taal}: contactblok exact, zonder KvK`, np.tekst.includes(contact));
+
+      const npKvk = vulPrivacyIn(bron, { ...NP_BEDRIJF, kvkNummer: "12345678" }, VOL_PRIVACY, regioVan(taal), taal);
+      check(`T6c ${taal}: natuurlijk persoon met KvK: ongeldig`, npKvk.ongeldig.some((o) => o.startsWith("bedrijf.kvkNummer:")), JSON.stringify(npKvk.ongeldig));
+      check(`T6c ${taal}: niet publiceerbaar`, !leesVan(taal)({ ...VOL, bedrijf: { ...NP_BEDRIJF, kvkNummer: "12345678" } }).publiceerbaar);
+
+      const zonderPersoon = vulPrivacyIn(bron, { ...NP_BEDRIJF, natuurlijkPersoon: "" }, VOL_PRIVACY, regioVan(taal), taal);
+      check(`T6d ${taal}: persoon leeg: ontbrekend noemt het veld`, zonderPersoon.ontbrekend.includes("bedrijf.natuurlijkPersoon"), JSON.stringify(zonderPersoon.ontbrekend));
+      check(`T6d ${taal}: persoon leeg: alleen [AFZENDER] over`, JSON.stringify(zonderPersoon.overgebleven) === JSON.stringify(["[AFZENDER]"]), JSON.stringify(zonderPersoon.overgebleven));
+      check(`T6d ${taal}: niet publiceerbaar`, !leesVan(taal)({ ...VOL, bedrijf: { ...NP_BEDRIJF, natuurlijkPersoon: "" } }).publiceerbaar);
+      const opmaak = vulPrivacyIn(bron, { ...NP_BEDRIJF, natuurlijkPersoon: "*x*" }, VOL_PRIVACY, regioVan(taal), taal);
+      check(`T6d ${taal}: persoon met opmaak: ongeldig`, opmaak.ongeldig.some((o) => o.startsWith("bedrijf.natuurlijkPersoon:")), JSON.stringify(opmaak.ongeldig));
+
+      const een = vulPrivacyIn(bron, { ...VOL_BEDRIJF, rechtsvorm: "eenmanszaak" }, VOL_PRIVACY, regioVan(taal), taal);
+      check(`T6e ${taal}: eenmanszaak`, een.tekst.includes(taal === "en" ? "Proefbedrijf (sole proprietorship)" : "Proefbedrijf (eenmanszaak)"));
+
+      const bvZonderKvk = vulPrivacyIn(bron, { ...VOL_BEDRIJF, kvkNummer: "" }, VOL_PRIVACY, regioVan(taal), taal);
+      check(`T6f ${taal}: B.V. zonder KvK: ontbrekend`, bvZonderKvk.ontbrekend.includes("bedrijf.kvkNummer"));
+      check(`T6f ${taal}: B.V. zonder KvK: alleen [KVK-VERMELDING] over`, JSON.stringify(bvZonderKvk.overgebleven) === JSON.stringify(["[KVK-VERMELDING]"]), JSON.stringify(bvZonderKvk.overgebleven));
+      check(`T6f ${taal}: niet publiceerbaar`, !leesVan(taal)({ ...VOL, bedrijf: { ...VOL_BEDRIJF, kvkNummer: "" } }).publiceerbaar);
+    }
+    check("volledig ingevuld is publiceerbaar (NL en EN)", leesPrivacyStatement(VOL).publiceerbaar && leesPrivacyStatementEn(VOL).publiceerbaar, String(leesPrivacyStatement(VOL).reden));
+  });
+
+  await deel("Eén veld leeg (T8)", () => {
+    const privacyVelden: [string, string[], Partial<Bedrijfsgegevens>, Partial<PrivacyGegevens>][] = [
+      ["handelsnaam", ["[AFZENDER]"], { handelsnaam: "" }, {}],
+      ["rechtsvorm", ["[AFZENDER]", "[KVK-VERMELDING]"], { rechtsvorm: "" }, {}],
+      ["vestigingsadres", ["[VESTIGINGSADRES]"], { vestigingsadres: "" }, {}],
+      ["contactEmail", ["[E-MAILADRES]"], { contactEmail: "" }, {}],
+      ["kvkNummer", ["[KVK-VERMELDING]"], { kvkNummer: "" }, {}],
+      ["versie", ["[VERSIENUMMER]"], {}, { versie: "" }],
+      ["datum", ["[DATUM]"], {}, { datum: "" }],
+      ["vercelRegio", ["[VERCEL-REGIO]"], {}, { vercelRegio: "" }],
+    ];
+    for (const [taal, bron] of TALEN) {
+      for (const [veld, sleutels, b, p] of privacyVelden) {
+        const bedrijf = { ...VOL_BEDRIJF, ...b }, privacy = { ...VOL_PRIVACY, ...p };
+        const r = vulPrivacyIn(bron, bedrijf, privacy, regioVan(taal), taal);
+        check(`T8 ${taal} ${veld} leeg: precies de eigen sleutels over`, JSON.stringify([...r.overgebleven].sort()) === JSON.stringify([...sleutels].sort()), JSON.stringify(r.overgebleven));
+        check(`T8 ${taal} ${veld} leeg: geen ongeldig-regel`, r.ongeldig.length === 0, JSON.stringify(r.ongeldig));
+        check(`T8 ${taal} ${veld} leeg: niet publiceerbaar`, !leesVan(taal)({ ...VOL, bedrijf, privacy }).publiceerbaar);
+      }
+      check(`T8 ${taal}: btw-nummer en vestigingsplaats leeg raken de privacy niet`,
+        leesVan(taal)({ ...VOL, bedrijf: { ...VOL_BEDRIJF, btwNummer: "", vestigingsplaats: "" } }).publiceerbaar);
+      check(`T8 ${taal}: Supabase-regio leeg laat de plaatshouder staan`, vulPrivacyIn(bron, VOL_BEDRIJF, VOL_PRIVACY, "", taal).overgebleven.includes("[SUPABASE-REGIO]"));
+    }
+
+    const voorwaardenVelden: [string, Partial<VoorwaardenGegevens> | Partial<Bedrijfsgegevens>, "b" | "v", string[]][] = [
+      ["btwNummer", { btwNummer: "" }, "b", ["[BTW-NUMMER]"]],
+      ["betalingstermijnDagen", { betalingstermijnDagen: null }, "v", ["[BETALINGSTERMIJN, bijv. 14]"]],
+      ["tariefAankondigingDagen", { tariefAankondigingDagen: null }, "v", [TERMIJN_30]],
+      ["wijzigingAankondigingDagen", { wijzigingAankondigingDagen: null }, "v", [TERMIJN_30]],
+      ["overmachtDagen", { overmachtDagen: null }, "v", ["[TERMIJN, bijv. 60]"]],
+      ["opzegtermijn", { opzegtermijn: "" }, "v", ["[OPZEGTERMIJN, bijv. één kalendermaand]"]],
+      ["aansprakelijkheidMaanden", { aansprakelijkheidMaanden: { woord: "", getal: 12 } }, "v", ["[AANTAL]", "(…)"]],
+      ["maximumbedragEuro", { maximumbedragEuro: null }, "v", ["[MAXIMUMBEDRAG, optioneel]"]],
+      ["bevoegdeRechterPlaats", { bevoegdeRechterPlaats: "" }, "v", ["[ARRONDISSEMENT/VESTIGINGSPLAATS]"]],
+    ];
+    for (const [veld, wijz, waar, verwachtOver] of voorwaardenVelden) {
+      const b = waar === "b" ? { ...VOL_BEDRIJF, ...wijz } : VOL_BEDRIJF;
+      const v = waar === "v" ? { ...VOL_VOORWAARDEN, ...wijz } : VOL_VOORWAARDEN;
+      const r = vulVoorwaardenIn(VOORWAARDEN_MD, b as Bedrijfsgegevens, v as VoorwaardenGegevens);
+      check(`T8 voorwaarden ${veld} leeg: precies de eigen sleutels over`, JSON.stringify([...r.overgebleven].sort()) === JSON.stringify([...verwachtOver].sort()), JSON.stringify(r.overgebleven));
+      check(`T8 voorwaarden ${veld} leeg: niet publiceerbaar`, !leesAlgemeneVoorwaarden({ ...VOL, bedrijf: b as Bedrijfsgegevens, voorwaarden: v as VoorwaardenGegevens }).publiceerbaar);
+    }
+  });
+
+  await deel("Ongeldige waarden (T9)", () => {
+    const gevallen: [string, Partial<Bedrijfsgegevens>, Partial<PrivacyGegevens>][] = [
+      ["bedrijf.kvkNummer", { kvkNummer: "1234" }, {}],
+      ["bedrijf.kvkNummer", { kvkNummer: "1234567a" }, {}],
+      ["bedrijf.contactEmail", { contactEmail: "geen-at" }, {}],
+      ["privacy.datum", {}, { datum: "2026-13-01" }],
+      ["privacy.datum", {}, { datum: "8-12-2026" }],
+      ["privacy.versie", {}, { versie: "v1" }],
+      ["privacy.vercelRegio", {}, { vercelRegio: "EU | VS" }],
+      ["privacy.vercelRegio", {}, { vercelRegio: "[EU]" }],
+      ["privacy.vercelRegio", {}, { vercelRegio: "a\nb" }],
+      ["privacy.vercelRegio", {}, { vercelRegio: "<b>" }],
+      ["privacy.vercelRegio", {}, { vercelRegio: "TODO" }],
+      ["privacy.vercelRegio", {}, { vercelRegio: "REGIO BEVESTIGEN" }],
+      ["privacy.vercelRegio", {}, { vercelRegio: "n.v.t." }],
+      ["privacy.vercelRegio", {}, { vercelRegio: "nog invullen" }],
+      ["privacy.vercelRegio", {}, { vercelRegio: "{regio}" }],
+      ["bedrijf.handelsnaam/rechtsvorm", { handelsnaam: "*x*" }, {}],
+      ["bedrijf.vestigingsadres", { vestigingsadres: "# Straat 1" }, {}],
+      ["bedrijf.vestigingsadres", { vestigingsadres: "- Straat 1" }, {}],
+      ["bedrijf.vestigingsadres", { vestigingsadres: "1. Straat" }, {}],
+      ["bedrijf.natuurlijkPersoon", { ...NP_BEDRIJF, natuurlijkPersoon: "TODO" }, {}],
+      ["bedrijf.handelsnaam/rechtsvorm", { ...NP_BEDRIJF, handelsnaam: "_Proef_" }, {}],
+    ];
+    for (const [taal, bron] of TALEN) {
+      for (const [veld, b, p] of gevallen) {
+        const opties = { ...VOL, bedrijf: { ...VOL_BEDRIJF, ...b }, privacy: { ...VOL_PRIVACY, ...p } };
+        const r = vulPrivacyIn(bron, opties.bedrijf, opties.privacy, regioVan(taal), taal);
+        const waarde = JSON.stringify(Object.values({ ...b, ...p }).at(-1) ?? "");
+        check(`T9 ${taal} ${veld} = ${waarde}: ongeldig noemt het veld`, r.ongeldig.some((o) => o.startsWith(`${veld}:`)), JSON.stringify(r.ongeldig));
+        check(`T9 ${taal} ${veld} = ${waarde}: niet vervangen`, r.overgebleven.length > 0);
+        check(`T9 ${taal} ${veld} = ${waarde}: niet publiceerbaar`, !leesVan(taal)(opties).publiceerbaar);
+      }
+    }
+    check("veiligeWaarde: een gewone zin mag", veiligeWaarde("VS: Washington D.C. (iad1); doorgifte op basis van Standard Contractual Clauses"));
+    check("veiligeWaarde: een e-mail met underscore in het woord mag", veiligeWaarde("privacy_team@proef.test"));
+    check("veiligeWaarde: leeg of spaties niet", !veiligeWaarde("") && !veiligeWaarde("   "));
+    const vv = vulVoorwaardenIn(VOORWAARDEN_MD, { ...VOL_BEDRIJF, btwNummer: "NL12345678B01", vestigingsplaats: "_Proefstad_" },
+      { ...VOL_VOORWAARDEN, overmachtDagen: 0, maximumbedragEuro: 12.5, aansprakelijkheidMaanden: { woord: "twaalf2", getal: 12 } });
+    for (const v of ["bedrijf.btwNummer", "bedrijf.vestigingsplaats", "voorwaarden.overmachtDagen", "voorwaarden.maximumbedragEuro", "voorwaarden.aansprakelijkheidMaanden"]) {
+      check(`T9 voorwaarden: ${v} ongeldig`, vv.ongeldig.some((o) => o.startsWith(`${v}:`)), JSON.stringify(vv.ongeldig));
+    }
+  });
+
+  await deel("Hulpjes (T10-T12)", () => {
+    const b = (handelsnaam: string, rechtsvorm: Bedrijfsgegevens["rechtsvorm"], natuurlijkPersoon = "") => ({ ...VOL_BEDRIJF, handelsnaam, rechtsvorm, natuurlijkPersoon });
+    check("T10: eenmanszaak", naamMetRechtsvorm(b("X", "eenmanszaak")) === "X (eenmanszaak)");
+    check("T10: eenmanszaak, en", naamMetRechtsvorm(b("X", "eenmanszaak"), "en") === "X (sole proprietorship)");
+    check("T10: B.V.", naamMetRechtsvorm(b("X", "B.V.")) === "X B.V." && naamMetRechtsvorm(b("X", "B.V."), "en") === "X B.V.");
+    check("T10: niet dubbel", naamMetRechtsvorm(b("X B.V.", "B.V.")) === "X B.V.");
+    check("T10: V.O.F.", naamMetRechtsvorm(b("X", "V.O.F.")) === "X V.O.F.");
+    check("T10: natuurlijk persoon", naamMetRechtsvorm(b("X", "natuurlijk persoon", "P")) === "X, een initiatief van P");
+    check("T10: natuurlijk persoon, en", naamMetRechtsvorm(b("X", "natuurlijk persoon", "P"), "en") === "X, an initiative of P");
+    check("T10: natuurlijk persoon zonder persoon", naamMetRechtsvorm(b("X", "natuurlijk persoon", " ")) === null);
+    check("T10: rechtsvorm leeg", naamMetRechtsvorm(b("X", "")) === null);
+    check("T10: naam leeg", naamMetRechtsvorm(b("", "B.V.")) === null);
+    check("T11: 8 december 2026", formatJuridischeDatum("2026-12-08") === "8 december 2026", String(formatJuridischeDatum("2026-12-08")));
+    check("T11: 8 December 2026", formatJuridischeDatum("2026-12-08", "en") === "8 December 2026", String(formatJuridischeDatum("2026-12-08", "en")));
+    check("T11: 30 februari bestaat niet (nl en en)", formatJuridischeDatum("2026-02-30") === null && formatJuridischeDatum("2026-02-30", "en") === null);
+    check("T11: leeg", formatJuridischeDatum("") === null);
+    const tok = "[NOTITIE]";
+    const goed = "tekst\n\n---\n\n*[NOTITIE]*\n";
+    check("T12: verwachte vorm: notitie en --- weg, één \\n", verwijderSlotnotitie(goed, tok) === "tekst\n");
+    const extra = "tekst\n\n---\n\n*[NOTITIE]* en meer\n";
+    check("T12: extra tekst op de regel: ongewijzigd", verwijderSlotnotitie(extra, tok) === extra);
+    const zonder = "tekst\n\n*[NOTITIE]*\n";
+    check("T12: zonder --- erboven: ongewijzigd", verwijderSlotnotitie(zonder, tok) === zonder);
+    const anders = "tekst\n\nalinea\n\n*[NOTITIE]*\n";
+    check("T12: andere regel erboven: ongewijzigd", verwijderSlotnotitie(anders, tok) === anders);
+  });
+
+  await deel("De tekst blijft ongewijzigd buiten de plaatshouders (T13, segmenten)", () => {
+    for (const [taal, bron] of TALEN) {
+      const waarde = (t: string): string => ({
+        "[VERSIENUMMER]": "1.0",
+        "[DATUM]": taal === "en" ? "8 December 2026" : "8 december 2026",
+        "[AFZENDER]": "Proefbedrijf B.V.",
+        "[VESTIGINGSADRES]": VOL_BEDRIJF.vestigingsadres,
+        "[KVK-VERMELDING]": taal === "en" ? ", Dutch Chamber of Commerce (KvK) number 12345678" : ", KvK-nummer 12345678",
+        "[E-MAILADRES]": VOL_BEDRIJF.contactEmail,
+        "[SUPABASE-REGIO]": regioVan(taal),
+        "[VERCEL-REGIO]": VOL_PRIVACY.vercelRegio,
+      } as Record<string, string>)[t];
+      const ingevuld = vulPrivacyIn(bron, VOL_BEDRIJF, VOL_PRIVACY, regioVan(taal), taal).tekst;
+      check(`T13 privacy ${taal}: vaste stukken + verwachte waarden, geen slotstap`, ingevuld === verwacht(bron, PRIVACY_SLEUTELS, waarde));
+      check(`T13 privacy ${taal}: 16 tokens`, segmenten(bron, PRIVACY_SLEUTELS).tokens.length === 16, String(segmenten(bron, PRIVACY_SLEUTELS).tokens.length));
+    }
+
+    const naam = naamMetRechtsvorm(VOL_BEDRIJF) ?? "";
+    const voorwaardenWaarde = (t: string, n: number): string => {
+      if (t === TERMIJN_30) return n === 0 ? "30" : "31";
+      return ({
+        "[VERSIENUMMER]": "1.0",
+        "[DATUM]": "8 december 2026",
+        "[HANDELSNAAM/EENMANSZAAK]": naam,
+        "[VESTIGINGSPLAATS]": VOL_BEDRIJF.vestigingsplaats,
+        "[KVK-NUMMER]": VOL_BEDRIJF.kvkNummer,
+        "[BTW-NUMMER]": VOL_BEDRIJF.btwNummer,
+        "[BETALINGSTERMIJN, bijv. 14]": "14",
+        "[OPZEGTERMIJN, bijv. één kalendermaand]": "één kalendermaand",
+        [AANTAL_TOKEN]: "twaalf (12)",
+        "[MAXIMUMBEDRAG, optioneel]": "25.000",
+        "[TERMIJN, bijv. 60]": "60",
+        "[ARRONDISSEMENT/VESTIGINGSPLAATS]": "Proefstad",
+        [SLOT_VOORWAARDEN]: SLOT_VOORWAARDEN,
+      } as Record<string, string>)[t];
+    };
+    const vVerwacht = verwacht(VOORWAARDEN_MD, VOORWAARDEN_SLEUTELS, voorwaardenWaarde);
+    const vOpen = vulVoorwaardenIn(VOORWAARDEN_MD, VOL_BEDRIJF, { ...VOL_VOORWAARDEN, openPuntenBevestigd: false }).tekst;
+    check("T13 voorwaarden met slotnotitie: vaste stukken + verwachte waarden", vOpen === vVerwacht);
+    const vVol = vulVoorwaardenIn(VOORWAARDEN_MD, VOL_BEDRIJF, VOL_VOORWAARDEN).tekst;
+    check("T13 voorwaarden zonder slotnotitie: idem, alleen de slotnotitie weg", vVol === zonderSlot(vVerwacht));
+    check("T13: de link naar het privacystatement staat er nog letterlijk", vVol.includes("[Privacy Statement](./privacy-statement.md)"));
+  });
+
+  await deel("Lezen en publiceren (T14, T17, T18, T20, T36)", () => {
+    const weg: Lezer = () => { throw new Error("weg"); };
+    for (const taal of ["nl", "en"] as const) {
+      let p: ReturnType<typeof leesPrivacyStatement> | null = null;
+      try { p = leesVan(taal)({ lees: weg }); } catch { p = null; }
+      check(`T14 ${taal}: geen throw`, p !== null);
+      check(`T14 ${taal}: niet publiceerbaar, reden begint met 'bron onleesbaar'`, !!p && !p.publiceerbaar && (p.reden ?? "").startsWith("bron onleesbaar"), String(p?.reden));
+    }
+    const v = leesAlgemeneVoorwaarden({ ...VOL, privacy: { ...VOL_PRIVACY, vercelRegio: "" } });
+    check("T17: voorwaarden vol, privacy niet publiceerbaar: niet publiceerbaar", !v.publiceerbaar);
+    check("T17: de reden noemt de privacy", (v.reden ?? "").includes("privacy statement niet publiceerbaar"), String(v.reden));
+    const metLink = metAangepast(VOORWAARDEN_BRON, (md) => md.replace("## Artikel 17", "Zie [x](./ander.md).\n\n## Artikel 17"));
+    const l = leesAlgemeneVoorwaarden({ ...VOL, lees: metLink });
+    check("T18: een onbekende .md-link: niet publiceerbaar", !l.publiceerbaar);
+    check("T18: de reden noemt ./ander.md", (l.reden ?? "").includes("./ander.md"), String(l.reden));
+    check("T20: lezen faalt: niets gepubliceerd", JSON.stringify(juridischePublicatie({ lees: weg })) === JSON.stringify({ privacy: false, voorwaarden: false }));
+    check("volledig: beide gepubliceerd", JSON.stringify(juridischePublicatie(VOL)) === JSON.stringify({ privacy: true, voorwaarden: true }));
+    const een = leesAlgemeneVoorwaarden({ ...VOL, bedrijf: { ...VOL_BEDRIJF, rechtsvorm: "eenmanszaak" } });
+    check("eenmanszaak + 'statutair gevestigd' in de voorwaarden: niet publiceerbaar", !een.publiceerbaar && (een.reden ?? "").includes("statutair"), String(een.reden));
+    check("eenmanszaak: de privacy wel", leesPrivacyStatement({ ...VOL, bedrijf: { ...VOL_BEDRIJF, rechtsvorm: "eenmanszaak" } }).publiceerbaar);
+    const npV = leesAlgemeneVoorwaarden({ ...VOL, bedrijf: { ...NP_BEDRIJF, kvkNummer: "12345678", btwNummer: "NL123456789B01" } });
+    // De reden moet de regel voor de rechtsvorm zelf zijn: anders blijven de voorwaarden alleen dicht doordat de
+    // privacy met een KvK-nummer bij een natuurlijk persoon niet publiceerbaar is, en merkt niemand het als die regel wegvalt.
+    check("natuurlijk persoon: voorwaarden niet publiceerbaar, ook met KvK en btw ingevuld, om de rechtsvorm",
+      !npV.publiceerbaar && (npV.reden ?? "").startsWith("rechtsvorm natuurlijk persoon"), String(npV.reden));
+    const scheef = metAangepast(VOORWAARDEN_BRON, (md) => md.replace(TERMIJN_30, "dertig"));
+    const s = leesAlgemeneVoorwaarden({ ...VOL, lees: scheef });
+    check("[TERMIJN, bijv. 30] maar één keer: niet ingevuld, ongeldig", !s.publiceerbaar && s.ongeldig.some((o) => o.includes("verwacht 2 keer, gevonden 1")), JSON.stringify(s.ongeldig));
+
+    // T36: de twee talen zijn gekoppeld.
+    const zonderEn: Lezer = (p) => { if (p === PRIVACY_EN_BRON) throw new Error("weg"); return echteLezer(p); };
+    const zonderNl: Lezer = (p) => { if (p === PRIVACY_BRON) throw new Error("weg"); return echteLezer(p); };
+    const nl1 = leesPrivacyStatement({ ...VOL, lees: zonderEn });
+    check("T36: EN onleesbaar: NL niet publiceerbaar, met de reden", !nl1.publiceerbaar && (nl1.reden ?? "").startsWith("Engelse versie (/privacy/en) niet publiceerbaar"), String(nl1.reden));
+    const en1 = leesPrivacyStatementEn({ ...VOL, lees: zonderNl });
+    check("T36: NL onleesbaar: EN niet publiceerbaar, met de reden", !en1.publiceerbaar && (en1.reden ?? "").startsWith("Nederlandse versie (/privacy) niet publiceerbaar"), String(en1.reden));
+    check("T36: de voorwaarden volgen", !leesAlgemeneVoorwaarden({ ...VOL, lees: zonderEn }).publiceerbaar && !leesAlgemeneVoorwaarden({ ...VOL, lees: zonderNl }).publiceerbaar);
+    check("T36: footer en sitemap volgen", JSON.stringify(juridischePublicatie({ ...VOL, lees: zonderEn })) === JSON.stringify({ privacy: false, voorwaarden: false }));
+  });
+
+  await deel("Zichtbaar onaf blokkeert (T28)", () => {
+    const varianten = ["te bevestigen", "Te\n bevestigen", "nog in te vullen", "nader te bepalen", "to be confirmed", "to be determined", "TBD", "TBC"];
+    for (const [taal, , pad] of TALEN) {
+      const ander = taal === "nl" ? leesPrivacyStatementEn : leesPrivacyStatement;
+      for (const v of varianten) {
+        const lezer = metAangepast(pad, (md) => md.replace("\n## 1.", `\nDeze waarde is ${v}.\n\n## 1.`));
+        const toegepast = lezer(pad).includes(`Deze waarde is ${v}.`);
+        const d = leesVan(taal)({ ...VOL, lees: lezer });
+        const label = `T28 ${taal} ${JSON.stringify(v)}`;
+        check(`${label}: de variant is echt toegepast`, toegepast);
+        check(`${label}: niet publiceerbaar`, !d.publiceerbaar);
+        check(`${label}: tekstwijzigingNodig noemt het pad en de tekst`,
+          d.tekstwijzigingNodig.some((t) => t.includes(pad) && t.includes(v.replace(/\s+/g, " "))), JSON.stringify(d.tekstwijzigingNodig));
+        check(`${label}: de reden zegt tekstwijziging nodig`, (d.reden ?? "").includes("tekstwijziging nodig"), String(d.reden));
+        check(`${label}: de andere taal volgt`, !ander({ ...VOL, lees: lezer }).publiceerbaar);
+        check(`${label}: footer en sitemap volgen`, JSON.stringify(juridischePublicatie({ ...VOL, lees: lezer })) === JSON.stringify({ privacy: false, voorwaarden: false }));
+      }
+    }
+    check("T28: 'bevestiging' en 'determined' los zijn geen vondst",
+      privacyTekstwijzigingen("x", `${PRIVACY_MD}\nEen bevestiging; determined.`).length === 0);
+  });
+
+  await deel("Tekstwijziging nodig: los van de gegevens zichtbaar (T34)", () => {
+    const leegBedrijf: Bedrijfsgegevens = { handelsnaam: "", rechtsvorm: "", natuurlijkPersoon: "", kvkNummer: "", btwNummer: "", vestigingsplaats: "", vestigingsadres: "", contactEmail: "" };
+    const metTbd = metAangepast(PRIVACY_BRON, (md) => md.replace("\n## 1.", "\nDe regio is TBD.\n\n## 1."));
+    const d = leesPrivacyStatement({ ...VOL, bedrijf: leegBedrijf, lees: metTbd });
+    check("T34: niet publiceerbaar, de reden is een plaatshouder", !d.publiceerbaar && (d.reden ?? "").includes("plaatshouders over"), String(d.reden));
+    check("T34: tekstwijzigingNodig noemt het onaf-punt toch", d.tekstwijzigingNodig.some((t) => t.includes("TBD")), JSON.stringify(d.tekstwijzigingNodig));
+    check("T34: met de echte bron: niets nodig", leesPrivacyStatement(VOL).tekstwijzigingNodig.length === 0 && leesPrivacyStatementEn(VOL).tekstwijzigingNodig.length === 0);
+    check("T34: statusTekst toont TEKSTWIJZIGING NODIG als de lijst niet leeg is",
+      statusTekst({ ...VOL, lees: metTbd }).includes("TEKSTWIJZIGING NODIG") && !statusTekst(VOL).includes("TEKSTWIJZIGING NODIG"));
+  });
+
+  await deel("Tekenverwijzingen: wat de lezer ziet telt (T29)", () => {
+    check("T29: &lsqb;X&rsqb; is een plaatshouder", JSON.stringify(vindPlaatshouders("a &lsqb;KVK-NUMMER&rsqb; b")) === JSON.stringify(["[KVK-NUMMER]"]));
+    check("T29: &#91;X&#93; is een plaatshouder", vindPlaatshouders("a &#91;X&#93; b").includes("[X]"));
+    check("T29: &#x5B;X&#x5D; is een plaatshouder", vindPlaatshouders("a &#x5B;X&#x5D; b").includes("[X]"));
+    check("T29: een onbekende benoemde verwijzing is zelf een vondst", JSON.stringify(vindPlaatshouders("a &onbekend; b")) === JSON.stringify(["&onbekend;"]));
+    check("T29: een gedecodeerde link is letterlijke tekst, geen link", vindPlaatshouders("&lsqb;x&rsqb;(./y)").length > 0);
+    check("T29: een gewone & zonder ; is geen vondst", vindPlaatshouders("Jansen & Zn, A&B").length === 0);
+    check("T29: &amp; is geen vondst", vindPlaatshouders("Jansen &amp; Zn").length === 0);
+    const adres = { ...VOL, bedrijf: { ...VOL_BEDRIJF, vestigingsadres: "Straat 1 &lsqb;KVK-NUMMER&rsqb;" } };
+    const d = leesPrivacyStatement(adres);
+    check("T29: een waarde met &lsqb;...&rsqb;: niet publiceerbaar", !d.publiceerbaar, String(d.reden));
+    check("T29: en de gerenderde tekst had de haak echt getoond", tekst(html(d.markdown)).includes("Straat 1 [KVK-NUMMER]"));
+    const inBron = metAangepast(PRIVACY_EN_BRON, (md) => md.replace("\n## 1.", "\nSee &#91;SOMETHING&#93;.\n\n## 1."));
+    check("T29: &#91;...&#93; in de EN-bron zelf: niet publiceerbaar", inBron(PRIVACY_EN_BRON).includes("&#91;") && !leesPrivacyStatementEn({ ...VOL, lees: inBron }).publiceerbaar);
+  });
+
+  await deel("Rendering (T15-T16)", () => {
+    for (const [taal, bron] of TALEN) {
+      const p = leesVan(taal)(VOL);
+      const h = html(p.markdown, taal);
+      const t = tekst(h);
+      check(`T15 ${taal}: geen [ of ] in de zichtbare tekst`, !t.includes("[") && !t.includes("]"));
+      check(`T15 ${taal}: tabellen`, h.includes("<table"));
+      const mails = telAantal(h, 'href="mailto:privacy@proef.test"');
+      check(`T15 ${taal}: een mailto-link per [E-MAILADRES] (6)`, mails === telAantal(bron, "[E-MAILADRES]") && mails === 6, String(mails));
+      check(`T15 ${taal}: geen script`, !h.includes("<script"));
+      const regio = regioVan(taal).replace(/[()]/g, (c) => `\\${c}`);
+      check(`T15 ${taal}: de Supabase-regio staat in een td`, new RegExp(`<td[^>]*>${regio}</td>`).test(h));
+      const kvk = taal === "en" ? ", Dutch Chamber of Commerce \\(KvK\\) number 12345678" : ", KvK-nummer 12345678";
+      check(`T15 ${taal}: het contactblok is één alinea: naam, adres met KvK, e-mail`,
+        new RegExp(`<p[^>]*><strong[^>]*>Proefbedrijf B\\.V\\.</strong>\\nProefstraat 1, 1234 AB Proefstad${kvk}\\n<a[^>]*>privacy@proef\\.test</a></p>`).test(h));
+    }
+    check("T15: rauwe HTML in de bron rendert niet", !html("tekst <script>alert(1)</script> <b>x</b>").includes("<script"));
+
+    const v = leesAlgemeneVoorwaarden(VOL);
+    check("T16: voorwaarden publiceerbaar", v.publiceerbaar, String(v.reden));
+    const vh = html(v.markdown);
+    const vt = tekst(vh);
+    check("T16: de link naar het privacystatement wordt /privacy", vh.includes('href="/privacy"') && !vh.includes("privacy-statement.md"));
+    check("T16: geen [ of ] in de zichtbare tekst", !vt.includes("[") && !vt.includes("]"));
+    check("T16: twaalf (12)", vt.includes("gedurende de twaalf (12) maanden"));
+    check("T16: 25.000", vt.includes("€ 25.000 per kalenderjaar"));
+    const artikel = (n: number) => {
+      const i = v.markdown.indexOf(`## Artikel ${n} `);
+      return v.markdown.slice(i, v.markdown.indexOf("\n## ", i + 1));
+    };
+    check("T16: 30 dagen staat in Artikel 11", artikel(11).includes("ten minste 30 dagen") && !artikel(11).includes("ten minste 31 dagen"));
+    check("T16: 31 dagen staat in Artikel 15", artikel(15).includes("ten minste 31 dagen") && !artikel(15).includes("ten minste 30 dagen"));
+  });
+
+  await deel("Limited Use (T35), kruislinks (T37), pariteit (T38)", () => {
+    for (const [taal] of TALEN) {
+      const d = leesVan(taal)();
+      const h = html(d.markdown, taal);
+      check(`T35a ${taal}: de Limited Use-zin letterlijk in de zichtbare tekst`, zinTekst(h).includes(LIMITED_USE_ZIN));
+      check(`T35a ${taal}: met de link naar de User Data Policy`, h.includes(`<a href="${USER_DATA_POLICY_URL}"`));
+    }
+    const luNl = alinea(PRIVACY_MD, "Limited Use.");
+    check("T35 nl: de Nederlandse zin is een toelichting, geen tweede verklaring", luNl.includes("Toelichting (de Engelse zin hiervoor is de verklaring)") && !luNl.includes("In het Nederlands:"), luNl.slice(0, 120));
+    check("T35 nl: de toelichting volgt het origineel (gebruik en doorgifte, 'zullen voldoen aan')", luNl.includes("zullen voldoen aan de Google API Services User Data Policy"));
+    check("T35: de zin met de rechte apostrof", LIMITED_USE_ZIN.includes("Ctrl PPC's use") && !LIMITED_USE_ZIN.includes("’"));
+    const gevallen: [string, (md: string) => string][] = [
+      ["(b) zin weg", (md) => md.replace(LIMITED_USE_ZIN.slice(0, 40), "Our use of Google data")],
+      ["(c) krullende apostrof", (md) => md.replace("Ctrl PPC's use and transfer", "Ctrl PPC’s use and transfer")],
+      ["(d) link weg", (md) => md.replace(`[Google API Services User Data Policy](${USER_DATA_POLICY_URL})`, "Google API Services User Data Policy")],
+      ["(e) link van de zin naar een andere alinea", (md) => md
+        .replace(`[Google API Services User Data Policy](${USER_DATA_POLICY_URL})`, "Google API Services User Data Policy")
+        .replace("\n## 5.", `\nSee also the [Google API Services User Data Policy](${USER_DATA_POLICY_URL}).\n\n## 5.`)],
+    ];
+    for (const [naam, pas] of gevallen) {
+      const lezer = metAangepast(PRIVACY_EN_BRON, pas);
+      check(`T35${naam}: de wijziging is echt toegepast`, lezer(PRIVACY_EN_BRON) !== PRIVACY_EN_MD);
+      const en = leesPrivacyStatementEn({ ...VOL, lees: lezer });
+      check(`T35${naam}: EN niet publiceerbaar, reden noemt Limited Use`, !en.publiceerbaar && (en.reden ?? "").includes("Limited Use"), String(en.reden));
+      check(`T35${naam}: NL volgt`, !leesPrivacyStatement({ ...VOL, lees: lezer }).publiceerbaar);
+    }
+    check("T35: ook in de NL-bron weg: niet publiceerbaar", !leesPrivacyStatement({ ...VOL, lees: metAangepast(PRIVACY_BRON, gevallen[0][1]) }).publiceerbaar);
+
+    const nlH = html(leesPrivacyStatement().markdown, "nl"), enH = html(leesPrivacyStatementEn().markdown, "en");
+    check("T37: NL linkt naar /privacy/en", nlH.includes('href="/privacy/en"'));
+    check("T37: EN linkt naar /privacy", enH.includes('href="/privacy"'));
+    check("T37: EN zegt dat de Nederlandse versie voorgaat", tekst(enH).includes("the Dutch version prevails"));
+    check("T37: NL zegt dat de Nederlandse versie voorgaat", tekst(nlH).includes("gaat deze Nederlandse versie voor"));
+
+    const tel = (md: string, re: RegExp) => (md.match(re) ?? []).length;
+    for (const [naam, re] of [["## ", /^## /gm], ["### ", /^### /gm], ["tabelregels", /^\|/gm], ["lijstpunten", /^\* /gm], ["vetgedrukte alineakoppen", /^\*\*[^*]+\.\*\*/gm]] as const) {
+      check(`T38: evenveel ${naam} in NL en EN`, tel(PRIVACY_MD, re) === tel(PRIVACY_EN_MD, re), `${tel(PRIVACY_MD, re)} tegen ${tel(PRIVACY_EN_MD, re)}`);
+    }
+    const links = (md: string) => [...new Set([...md.matchAll(/\]\((https:\/\/[^)]+)\)/g)].map((m) => m[1]))].sort();
+    check("T38: dezelfde https-links", JSON.stringify(links(PRIVACY_MD)) === JSON.stringify(links(PRIVACY_EN_MD)), JSON.stringify([links(PRIVACY_MD), links(PRIVACY_EN_MD)]));
+    for (const s of ["Microsoft Advertising", "Google Analytics 4", "Google Search Console", "Google Merchant Center", "myaccount.google.com/permissions", "adwords", "35", "Performance Max", "GitHub", "OpenRouter"]) {
+      check(`T38: beide noemen ${s}`, PRIVACY_MD.includes(s) && PRIVACY_EN_MD.includes(s));
+    }
+  });
+
+  await deel("Footer en sitemap (T19, T21, T22)", () => {
+    const links = (privacy: boolean, voorwaarden: boolean) =>
+      renderToStaticMarkup(React.createElement(JuridischeLinks, { publicatie: { privacy, voorwaarden } }));
+    check("T19: niets publiceerbaar: geen link", !links(false, false).includes("<a"));
+    const een = links(true, false);
+    const eersteA = een.slice(0, een.indexOf("</a>"));
+    check("T19: alleen privacy: precies twee links", telAantal(een, "<a") === 2, een);
+    check("T19: eerst /privacy/en, tekst Privacy, hreflang en", eersteA.includes('href="/privacy/en"') && /hreflang="en"/i.test(eersteA) && eersteA.endsWith(">Privacy"), eersteA);
+    const tweedeA = een.slice(een.indexOf("</a>") + 4);
+    check("T19: dan /privacy, tekst Privacy (NL), hreflang nl", tweedeA.includes('href="/privacy"') && /hreflang="nl"/i.test(tweedeA) && tweedeA.includes(">Privacy (NL)</a>"), tweedeA);
+    const twee = links(true, true);
+    check("T19: beide: drie links, /voorwaarden laatst", telAantal(twee, "<a") === 3 && twee.lastIndexOf('href="/voorwaarden"') > twee.lastIndexOf('href="/privacy"'));
+    const basis = "https://ctrlppc.com";
+    const r1 = juridischeSitemapRegels({ privacy: true, voorwaarden: false }, basis);
+    check("T21: privacy: /privacy en /privacy/en, in die volgorde", r1.length === 2 && r1[0].url === `${basis}/privacy` && r1[1].url === `${basis}/privacy/en`);
+    check("T21: niets", juridischeSitemapRegels({ privacy: false, voorwaarden: false }, basis).length === 0);
+    const r2 = juridischeSitemapRegels({ privacy: true, voorwaarden: true }, basis);
+    check("T21: beide: drie, /voorwaarden laatst", r2.length === 3 && r2[2].url === `${basis}/voorwaarden`);
+
+    const echt = juridischePublicatie();
+    const urls = sitemap().map((s) => s.url);
+    const b = `https://${CANONIEK_DOMEIN}`;
+    check("T22: /privacy en /privacy/en in de sitemap dan en slechts dan als publiceerbaar",
+      urls.includes(`${b}/privacy`) === echt.privacy && urls.includes(`${b}/privacy/en`) === echt.privacy);
+    check("T22: /voorwaarden idem", urls.includes(`${b}/voorwaarden`) === echt.voorwaarden);
+    const vast = [b, `${b}/how-it-works`, `${b}/demo`, `${b}/pricing`, `${b}/vs`, `${b}/faq`, `${b}/blog`,
+      ...getPublishedBlogPosts().map((p) => `${b}/blog/${p.slug}`)];
+    const zonder = urls.filter((u) => u !== `${b}/privacy` && u !== `${b}/privacy/en` && u !== `${b}/voorwaarden`);
+    check("T22: zonder de juridische regels gelijk aan de vaste lijst", JSON.stringify(zonder) === JSON.stringify(vast), JSON.stringify(zonder));
+  });
+
+  await deel("Met de gegevens uit de repo (T23, T39)", () => {
+    for (const [naam, d] of [["privacy", leesPrivacyStatement()], ["privacy en", leesPrivacyStatementEn()], ["voorwaarden", leesAlgemeneVoorwaarden()]] as const) {
+      if (d.publiceerbaar) {
+        const t = tekst(html(d.markdown, d.taal));
+        check(`T23 ${naam}: publiceerbaar, dus zonder haken in de tekst`, !t.includes("[") && !t.includes("]") && vindPlaatshouders(d.markdown).length === 0);
+      } else {
+        check(`T23 ${naam}: niet publiceerbaar, dus met een reden`, d.reden !== null);
+      }
+    }
+    const pub = juridischePublicatie();
+    check("T23: de footer volgt dezelfde beslissing", pub.privacy === leesPrivacyStatement().publiceerbaar && pub.privacy === leesPrivacyStatementEn().publiceerbaar && pub.voorwaarden === leesAlgemeneVoorwaarden().publiceerbaar);
+    check("T23: voorwaarden nooit zonder privacy", !pub.voorwaarden || pub.privacy);
+
+    const nl = leesPrivacyStatement(), en = leesPrivacyStatementEn();
+    for (const [taal, d] of [["nl", nl], ["en", en]] as const) {
+      check(`T39a ${taal}: publiceerbaar met de gegevens van de eigenaar`, d.publiceerbaar, String(d.reden));
+      check(`T39a ${taal}: niets over, ongeldig, ontbrekend of te wijzigen`,
+        d.overgebleven.length + d.ongeldig.length + d.ontbrekend.length + d.tekstwijzigingNodig.length === 0,
+        JSON.stringify([d.overgebleven, d.ongeldig, d.ontbrekend, d.tekstwijzigingNodig]));
+    }
+    const nlT = tekst(html(nl.markdown, "nl")), enT = tekst(html(en.markdown, "en"));
+    for (const s of ["Ctrl PPC, een initiatief van Tristan van Duin", "Waddenstraat 711, Haarlem", "info@ctrlppc.com", "EU: Dublin (dub1)", "EU: AWS-regio eu-west-1 (Ierland)", "8 december 2026"]) {
+      check(`T39b nl: bevat ${s}`, nlT.includes(s));
+    }
+    for (const s of ["Ctrl PPC, an initiative of Tristan van Duin", "Waddenstraat 711, Haarlem", "info@ctrlppc.com", "EU: Dublin (dub1)", "EU: AWS region eu-west-1 (Ireland)", "8 December 2026"]) {
+      check(`T39b en: bevat ${s}`, enT.includes(s));
+    }
+    check("T39b: geen KvK-nummer op de pagina (er is geen)", !nlT.includes("KvK-nummer 1") && !enT.includes("(KvK) number"));
+    for (const [naam, Pagina] of [["privacy", PrivacyPage], ["privacy en", PrivacyEnPage]] as const) {
+      const r = render(React.createElement(Pagina));
+      check(`T39c ${naam}: rendert (geen 404) zonder haken`, "html" in r && !tekst(r.html).includes("[") && !tekst(r.html).includes("]"), "fout" in r ? String(r.fout) : "");
+    }
+    const v = leesAlgemeneVoorwaarden();
+    check("T39d: voorwaarden niet publiceerbaar, met een reden", !v.publiceerbaar && (v.reden ?? "") !== "");
+    check("T39d: juridischePublicatie() = { privacy: true, voorwaarden: false }", JSON.stringify(pub) === JSON.stringify({ privacy: true, voorwaarden: false }), JSON.stringify(pub));
+    const st = statusTekst();
+    check("T39e: statusTekst: NL publiceerbaar", st.includes("Privacybeleid NL (/privacy)\n  PUBLICEERBAAR"), st.slice(0, 300));
+    check("T39e: statusTekst: EN publiceerbaar", st.includes("Privacy Policy EN (/privacy/en)\n  PUBLICEERBAAR"));
+    check("T39e: statusTekst: voorwaarden niet", /\/voorwaarden[^\n]*\n {2}NIET PUBLICEERBAAR/.test(st));
+    check("T39e: het statusscript drukt statusTekst af", code("scripts/juridisch-status.ts").includes("console.log(statusTekst())"));
+  });
+
+  await deel("Broncontroles (T24-T27)", async () => {
+    for (const [pad, functie] of [
+      ["app/(marketing)/privacy/page.tsx", "leesPrivacyStatement"],
+      ["app/(marketing)/privacy/en/page.tsx", "leesPrivacyStatementEn"],
+      ["app/(marketing)/voorwaarden/page.tsx", "leesAlgemeneVoorwaarden"],
+    ] as const) {
+      const c = code(pad);
+      check(`T24 ${pad}: force-static`, c.includes('export const dynamic = "force-static"'));
+      check(`T24 ${pad}: de enige return is JuridischePagina met doc=${functie}()`,
+        (c.match(/\breturn\b/g) ?? []).length === 1 && new RegExp(`return\\s*<JuridischePagina\\s+doc=\\{${functie}\\(\\)\\}\\s*/>`).test(c));
+      check(`T24 ${pad}: geen eigen markdown of JuridischDocument naast de pagina`, !c.includes("<JuridischDocument") && !c.includes("markdown="));
+      check(`T24 ${pad}: geen overflow-wrap:anywhere`, !c.includes("anywhere"));
+    }
+    const comp = code("components/marketing/juridisch-document.tsx");
+    check("T24: JuridischePagina zet lang={doc.taal ?? \"nl\"}", comp.includes('lang={doc.taal ?? "nl"}'));
+    check("T24: nergens overflow-wrap:anywhere in de juridische opmaak (T31)", !comp.includes("anywhere"));
+    const layout = code("app/(marketing)/layout.tsx");
+    const footer = layout.slice(layout.indexOf("<footer"));
+    const volgorde = ["/how-it-works", "/pricing", "/vs", "/faq", "/blog", "/demo"].map((h) => footer.indexOf(`href="${h}"`));
+    check("T25: de zes footerlinks in dezelfde volgorde", volgorde.every((i, k) => i >= 0 && (k === 0 || i > volgorde[k - 1])), JSON.stringify(volgorde));
+    const jl = footer.indexOf("<JuridischeLinks publicatie={juridischePublicatie()} />");
+    const copy = footer.indexOf("&copy;");
+    check("T25: JuridischeLinks na Demo en vóór het copyright", jl > volgorde[5] && copy > jl);
+    check("T25: na het copyright geen link meer", !footer.slice(copy).includes("<Link"));
+    check("T25: geen losse link naar /privacy of /voorwaarden in de layout", !layout.includes('href="/privacy') && !layout.includes('href="/voorwaarden"'));
+
+    const redirects = nextConfig.redirects ? await nextConfig.redirects() : [];
+    check("T26: /privacybeleid -> /privacy, permanent", redirects.some((r) => r.source === "/privacybeleid" && r.destination === "/privacy" && r.permanent === true));
+    check("T26: de .md's gaan mee in de functie (sleutel /* uit de docs)", (nextConfig.outputFileTracingIncludes?.["/*"] ?? []).includes("./docs/juridisch/*.md"));
+    check("T26b: de EN-bron valt onder die glob", PRIVACY_EN_BRON.startsWith("docs/juridisch/") && PRIVACY_EN_BRON.endsWith(".md") && !PRIVACY_EN_BRON.slice("docs/juridisch/".length).includes("/"));
+
+    const r = robots();
+    const regels = Array.isArray(r.rules) ? r.rules : [r.rules];
+    const allow = regels.flatMap((x) => (Array.isArray(x.allow) ? x.allow : x.allow ? [x.allow] : []));
+    const disallow = regels.flatMap((x) => (Array.isArray(x.disallow) ? x.disallow : x.disallow ? [x.disallow] : []));
+    check("T27: allow bevat /privacy en /voorwaarden", allow.includes("/privacy") && allow.includes("/voorwaarden"));
+    check("T27: disallow ongewijzigd", JSON.stringify(disallow) === JSON.stringify(["/login", "/auth/", "/vandaag", "/god-view", "/portfolio", "/client/", "/clients", "/settings", "/admin", "/decision-terminal", "/scripts", "/insights", "/api/"]));
+    check("T27b: /privacy/en valt onder een allow-prefix en onder geen disallow-prefix",
+      allow.some((a) => "/privacy/en".startsWith(a)) && !disallow.some((d) => "/privacy/en".startsWith(d)));
+  });
+
+  await deel("De pagina's: gedrag, opmaak, toegankelijkheid, metadata (T30-T33)", () => {
+    const dicht = render(React.createElement(JuridischePagina, { doc: { publiceerbaar: false, markdown: "# Tekst [KVK-NUMMER]" } }));
+    check("T30: niet publiceerbaar: notFound (NEXT_HTTP_ERROR_FALLBACK;404)", is404(dicht), "fout" in dicht ? String(dicht.fout) : "rendert");
+    for (const [taal] of TALEN) {
+      const doc = leesVan(taal)(VOL);
+      const open = render(React.createElement(JuridischePagina, { doc }));
+      const oh = "html" in open ? open.html : "";
+      check(`T30 ${taal}: publiceerbaar: rendert precies doc.markdown, in een article lang=${taal}`, oh !== "" && oh === renderToStaticMarkup(React.createElement("article", {
+        lang: taal, className: "mx-auto max-w-2xl px-6 pt-14 pb-20 [overflow-wrap:break-word] sm:pt-20",
+      }, React.createElement(JuridischDocument, { markdown: doc.markdown, taal }))));
+      check(`T31 ${taal}: het artikel breekt met break-word, niet anywhere`, oh.includes("[overflow-wrap:break-word]") && !oh.includes("anywhere"));
+      check(`T31 ${taal}: de tabel zet overflow-wrap terug op normal`, /<table[^>]*class="[^"]*\[overflow-wrap:normal\]/.test(oh));
+      const kaders = [...oh.matchAll(/<div([^>]*)><table/g)].map((m) => m[1]);
+      const label = taal === "en" ? "Table, scrolls horizontally" : "Tabel, scrolt zijwaarts";
+      check(`T32 ${taal}: er zijn tabellen`, kaders.length > 0);
+      check(`T32 ${taal}: elk scrollkader heeft tabindex=0, role=region en het label in de eigen taal`,
+        kaders.every((a) => a.includes('tabindex="0"') && a.includes('role="region"') && a.includes(`aria-label="${label}"`) && a.includes("overflow-x-auto")), JSON.stringify(kaders));
+    }
+    for (const [naam, Pagina, lezen] of [["privacy", PrivacyPage, leesPrivacyStatement], ["privacy en", PrivacyEnPage, leesPrivacyStatementEn], ["voorwaarden", VoorwaardenPage, leesAlgemeneVoorwaarden]] as const) {
+      const d = lezen();
+      const r = render(React.createElement(Pagina));
+      if (d.publiceerbaar) check(`T30 ${naam}: met de gegevens uit de repo publiceerbaar, dus zonder haken`, "html" in r && !tekst(r.html).includes("[") && !tekst(r.html).includes("]"));
+      else check(`T30 ${naam}: met de gegevens uit de repo niet publiceerbaar, dus een 404`, is404(r), "fout" in r ? String(r.fout) : "rendert");
+    }
+    const enPagina = render(React.createElement(PrivacyEnPage));
+    check("T30 en: article lang=en", "html" in enPagina && enPagina.html.startsWith('<article lang="en"'));
+    for (const [naam, m] of [["privacy", privacyMetadata], ["privacy en", privacyEnMetadata], ["voorwaarden", voorwaardenMetadata]] as const) {
+      const og = m.openGraph as { title?: unknown; description?: unknown; type?: unknown } | undefined;
+      check(`T33 ${naam}: openGraph met dezelfde titel en omschrijving, type website`,
+        !!og && og.title === m.title && og.description === m.description && og.type === "website", JSON.stringify(og));
+    }
+    for (const [naam, m, canoniek] of [["privacy", privacyMetadata, "/privacy"], ["privacy en", privacyEnMetadata, "/privacy/en"]] as const) {
+      check(`T33 ${naam}: canonical en alternates.languages`, m.alternates?.canonical === canoniek &&
+        JSON.stringify(m.alternates?.languages) === JSON.stringify({ nl: "/privacy", en: "/privacy/en" }), JSON.stringify(m.alternates));
+    }
+  });
+
+  await deel("Open vragen", () => {
+    const bronnen = [PRIVACY_BRON, PRIVACY_EN_BRON, VOORWAARDEN_BRON];
+    check("elke open vraag hoort bij een van de drie bronnen", OPEN_VRAGEN.every((v) => bronnen.includes(v.bron)));
+    check("geen veld blokkeert of patroon meer", OPEN_VRAGEN.every((v) => !("blokkeert" in v) && !("patroon" in v)));
+    check("onleesbare bron: alleen vragen zonder fragment", geldendeOpenVragen(() => { throw new Error("weg"); }).length === OPEN_VRAGEN.filter((v) => !v.fragment).length);
+    const vandaag = geldendeOpenVragen(echteLezer);
+    check("met de bron van vandaag gelden ze allemaal (fragmenten letterlijk gekopieerd)", vandaag.length === OPEN_VRAGEN.length, String(vandaag.length));
+    check("geen vraag noemt nog de opgeloste punten", OPEN_VRAGEN.every((v) => !/gefaseerd|te bevestigen|Platform en de website raadpleegbaar/.test(v.vraag)));
+    check("de jurist-check staat erin (versie 1.0 niet gecontroleerd)", OPEN_VRAGEN.some((v) => v.vraag.includes("niet door een jurist gecontroleerd")));
+    check("statusTekst noemt de open vragen", statusTekst().includes("niet door een jurist gecontroleerd"));
+  });
+
+  await deel("Publiceerbaar is niet indienbaar (review r3)", () => {
+    // Bevinding 1: de tekst beschrijft God Mode (namen en cijfers per klant, met Google Ads) naast de Limited
+    // Use-verklaring. Zolang dat zo is, mag de pagina live maar niet bij Google worden ingediend, en zegt de
+    // status dat hardop.
+    const godMode = OPEN_VRAGEN.find((v) => v.fragment === "intern overzicht van alle klanten");
+    check("R1a: de God Mode-vraag houdt het indienen tegen", godMode?.houdtTegen === "indienen");
+    for (const frag of ["bestemd voor de gebruikers van het bureau dat koppelde", "platformbrede totalen"]) {
+      check(`R1a: "${frag}" houdt het indienen tegen`, OPEN_VRAGEN.find((v) => v.fragment === frag)?.houdtTegen === "indienen");
+    }
+    const st = statusTekst();
+    check("R1b: status NL: PUBLICEERBAAR, NIET INDIENBAAR BIJ GOOGLE",
+      st.includes("Privacybeleid NL (/privacy)\n  PUBLICEERBAAR, NIET INDIENBAAR BIJ GOOGLE"), st.slice(0, 300));
+    check("R1b: status EN: PUBLICEERBAAR, NIET INDIENBAAR BIJ GOOGLE",
+      st.includes("Privacy Policy EN (/privacy/en)\n  PUBLICEERBAAR, NIET INDIENBAAR BIJ GOOGLE"));
+    const blokIndienen = st.split("HOUDEN HET INDIENEN BIJ GOOGLE TEGEN")[1]?.split("\n\n")[0] ?? "";
+    check("R1c: de God Mode-vraag staat onder 'houden het indienen tegen', niet onder de overige",
+      blokIndienen.includes("God Mode") && !(st.split("Overige open vragen")[1] ?? "").includes("God Mode"));
+    const ind = indienbaarBijGoogle();
+    check("R1d: indienbaarBijGoogle: nee, met God Mode als reden", !ind.indienbaar && ind.tegen.some((t) => t.includes("God Mode")));
+    // Zonder de fragmenten in de bron (tekst teruggebracht tot de vier gevallen) en zonder merge-punt: indienbaar.
+    const zonderFragmenten: Lezer = (pad) => {
+      let t = echteLezer(pad);
+      for (const v of OPEN_VRAGEN) if (v.fragment && v.houdtTegen) t = t.split(v.fragment).join("");
+      return t;
+    };
+    const tegenZonder = indienbaarBijGoogle({ lees: zonderFragmenten }).tegen;
+    check("R1e: zonder de fragmenten houdt alleen nog het merge-punt het indienen tegen",
+      tegenZonder.length === OPEN_VRAGEN.filter((v) => v.houdtTegen === "merge").length, JSON.stringify(tegenZonder.map((t) => t.slice(0, 60))));
+
+    // Bevinding 2: op Vercel valt callOpenRouter dicht zonder LLM_BASE_URL. Die omgevingscontrole moet een
+    // zichtbaar punt VÓÓR de merge blijven tot de eigenaar hem afvinkt.
+    const merge = OPEN_VRAGEN.filter((v) => v.houdtTegen === "merge");
+    check("R2a: er is een merge-punt over LLM_BASE_URL in Production en Preview",
+      merge.some((v) => v.vraag.includes("LLM_BASE_URL") && v.vraag.includes("Production") && v.vraag.includes("Preview") && !v.fragment));
+    check("R2b: de status toont het onder VÓÓR DE MERGE CONTROLEREN",
+      (st.split("VÓÓR DE MERGE CONTROLEREN")[1]?.split("\n\n")[0] ?? "").includes("LLM_BASE_URL"));
+    const client = code("lib/analysis/openrouter-client.ts");
+    check("R2c: het merge-punt hoort bij de code die dichtvalt (directeTerugvalGeweigerd bestaat)",
+      client.includes("directeTerugvalGeweigerd"), "verdwijnt de weigering, haal dan het merge-punt weg");
+    const doc = lees("docs/juridische-paginas.md");
+    check("R2d: docs/juridische-paginas.md noemt de controle vóór de merge en niet meer als 'vervallen'",
+      /LLM_BASE_URL[^\n]*vóór de merge|vóór de merge[^\n]*LLM_BASE_URL/i.test(doc) && !/\(vervallen 8 december 2026: op Vercel weigert/.test(doc));
+  });
+
+  // ── Groep G: de tekst tegen de code ─────────────────────────────────────────
+  const NL_EN = [["nl", PRIVACY_MD], ["en", PRIVACY_EN_MD]] as const;
+  const NIEUW = "nieuwe cookie, opslag of tracker: eerst paragraaf 10 (en 2.5) van beide privacyteksten bijwerken, dan deze lijst";
+
+  await deel("G1: cookies, lokale opslag en trackers", () => {
+    const pkg = JSON.parse(lees("package.json")) as { dependencies?: Record<string, string>; devDependencies?: Record<string, string> };
+    const deps = Object.keys({ ...pkg.dependencies, ...pkg.devDependencies });
+    const trackers = deps.filter((d) => /analytics|speed-insights|gtag|tagmanager|posthog|plausible|hotjar|mixpanel|amplitude|clarity|matomo|fathom|segment/i.test(d));
+    check("G1a: geen analytics- of trackerpakket", trackers.length === 0, `${JSON.stringify(trackers)}: ${NIEUW}`);
+
+    const marketing = bronbestanden(["app/(marketing)", "components/marketing"]);
+    const opMarketing = marketing.filter((f) => /next\/script|document\.cookie|localStorage|sessionStorage/.test(code(f)));
+    check("G1b: de website zet geen script, cookie of browseropslag", opMarketing.length === 0, `${JSON.stringify(opMarketing)}: ${NIEUW}`);
+    const iframes = bronbestanden(["app/(marketing)"]).filter((f) => code(f).includes("<iframe"));
+    check("G1c: geen iframe op de website", iframes.length === 0, JSON.stringify(iframes));
+    const marketingMetIframe = bronbestanden(["components/marketing"]).filter((f) => code(f).includes("<iframe")).map((f) => f.replace(/\.(tsx?|jsx?)$/, ""));
+    const importeurs = bronbestanden(["app"]).filter((f) => marketingMetIframe.some((m) => code(f).includes(`@/${m}"`)));
+    check("G1c: geen pagina importeert een marketingonderdeel met een iframe", importeurs.length === 0, JSON.stringify(importeurs));
+
+    const alle = bronbestanden(CODE_MAPPEN);
+    const zetCookie = alle.filter((f) => /cookies\.set\(|cookieStore\.set\(|cookies\(\)\)\.set\(/.test(code(f)));
+    check("G1d: cookies.set alleen in de middleware (sessie) en de OAuth-start (state)",
+      JSON.stringify(zetCookie) === JSON.stringify(["app/api/oauth/[provider]/start/route.ts", "middleware.ts"]), `${JSON.stringify(zetCookie)}: ${NIEUW}`);
+    const docCookie = alle.filter((f) => /document\.cookie\s*=(?!=)/.test(code(f)));
+    check("G1d: document.cookie = alleen voor de drie voorkeuren",
+      JSON.stringify(docCookie) === JSON.stringify(["components/dashboard/client-dashboard.tsx", "lib/period/period-context.tsx", "lib/use-weergave.ts"]), `${JSON.stringify(docCookie)}: ${NIEUW}`);
+    const browserClient = alle.filter((f) => code(f).includes("createBrowserClient"));
+    check("G1d: de Supabase-browserclient (sessiecookie) alleen in lib/supabase.ts", JSON.stringify(browserClient) === JSON.stringify(["lib/supabase.ts"]), JSON.stringify(browserClient));
+    const opslag = alle.filter((f) => /(localStorage|sessionStorage)\.setItem\(/.test(code(f)));
+    const OPSLAG = [
+      "components/dashboard/client-dashboard.tsx", "components/dashboard/periode-kiezer.tsx", "components/insights/tasks-block.tsx",
+      "components/layout/sidebar.tsx", "components/ui/disclosure.tsx", "components/ui/thema-schakelaar.tsx", "lib/beweging.ts",
+      "lib/client-settings.ts", "lib/clients.ts", "lib/demo/demo-mode.ts", "lib/migrate-to-supabase.ts",
+      "lib/overzicht/use-vorig-bezoek.ts", "lib/period/period-context.tsx", "lib/use-weergave.ts", "lib/visible-clients.ts",
+    ];
+    check("G1d: browseropslag (setItem) alleen in de bekende bestanden; paragraaf 10 noemt voorkeuren en de kopie van accountlijst, klantinstellingen en taken",
+      JSON.stringify(opslag) === JSON.stringify(OPSLAG), `${JSON.stringify(opslag.filter((f) => !OPSLAG.includes(f)))} nieuw, ${JSON.stringify(OPSLAG.filter((f) => !opslag.includes(f)))} weg: eerst paragraaf 10 bijwerken`);
+    for (const [taal, md] of NL_EN) {
+      const p10 = sectie(md, "10.");
+      const woorden = taal === "nl" ? ["lokale opslag", "advertentieaccounts", "klantinstellingen", "taken"] : ["local storage", "advertising accounts", "client settings", "tasks"];
+      check(`G1d ${taal}: paragraaf 10 noemt de browseropslag en wat erin staat`, woorden.every((w) => p10.includes(w)), p10.slice(0, 80));
+      // De kanaalbalk-cookie zet het dashboard zelf (een effect op de zichtbare kanaaltabs), niet een keuze van de gebruiker.
+      if (/useEffect\([\s\S]{0,600}kanaalbalkCookieRegel\(/.test(code("components/dashboard/client-dashboard.tsx"))) {
+        check(`G1d ${taal}: de cookies voor de weergave heten niet 'die u zelf kiest'`,
+          !/voorkeuren die u zelf kiest|preferences you choose/.test(p10) && p10.includes(taal === "nl" ? "weergave-instellingen die het Platform onthoudt" : "display settings the Platform remembers"), p10.slice(0, 80));
+      }
+    }
+    check("G1e: de OAuth-state verloopt na tien minuten", code("app/api/oauth/[provider]/start/route.ts").includes("maxAge: 600"));
+    for (const f of ["lib/weergave.ts", "lib/period/periode-cookie.ts", "lib/overzicht/kaartenrij.ts"]) {
+      check(`G1e: ${f} bewaart een jaar`, lees(f).includes("max-age=31536000"));
+    }
+    const fonts = bronbestanden(["app", "components"]).filter((f) => lees(f).includes("fonts.googleapis.com"));
+    check("G1f: geen lettertypen van fonts.googleapis.com", fonts.length === 0, JSON.stringify(fonts));
+  });
+
+  await deel("G2: alleen lezen", () => {
+    const alle = bronbestanden(["app", "lib"]);
+    const mutate = alle.filter((f) => code(f).includes(":mutate"));
+    check("G2: geen :mutate in app/ of lib/ (zonder tests)", mutate.length === 0, JSON.stringify(mutate));
+    const ga = code("lib/api/google-ads.ts");
+    const aanroepen = [...ga.matchAll(/\$\{BASE_URL\}([^`]*)`/g)].map((m) => m[1].replace(/\$\{[^}]+\}/g, "*")).sort();
+    check("G2: de enige Google Ads-aanroepen zijn searchStream en listAccessibleCustomers",
+      JSON.stringify(aanroepen) === JSON.stringify(["/customers/*/googleAds:searchStream", "/customers:listAccessibleCustomers"]), JSON.stringify(aanroepen));
+    const host = alle.filter((f) => f !== "lib/api/google-ads.ts" && lees(f).includes("googleads.googleapis.com"));
+    check("G2: geen ander niet-testbestand praat met googleads.googleapis.com", host.length === 0, JSON.stringify(host));
+  });
+
+  await deel("G3-G6: toegang, AI-privacy, scopes, bronnen", () => {
+    for (const env of [{}, { O1_AUTH_ENFORCED: "false", VERCEL: "1" }, { O1_AUTH_ENFORCED: "0" }]) {
+      check(`G3: toegangscontrole staat aan met ${JSON.stringify(env)}`, afdwingStand(env).afgedwongen === true);
+    }
+    check("G4: OpenRouter-privacybeleid", JSON.stringify(OPENROUTER_PRIVACYBELEID) === JSON.stringify({ data_collection: "deny", zdr: true }));
+    const client = code("lib/analysis/openrouter-client.ts");
+    check("G4: systeemprompt en gebruikersbericht gaan door de sanering", client.includes("sanitizeLLMPayload(systemPrompt") && client.includes("sanitizeLLMPayload(userMessage"));
+    check("G4: e-mailadressen worden gemaskeerd", !sanitizeLLMPayload("zie a@b.nl").sanitized.includes("a@b.nl"));
+    // De tekst rust op LLM_BASE_URL = OpenRouter in productie. Buiten OpenRouter waarschuwt de client;
+    // die waarschuwing en de open vraag voor de Vercel-controle moeten blijven zolang de terugval bestaat.
+    check("G4: OpenRouter wordt als OpenRouter herkend", isOpenRouterBasis("https://openrouter.ai/api/v1"));
+    // De tekst belooft het beleid bij ELKE aanroep. De directe terugval (zonder LLM_BASE_URL) mag dus op Vercel
+    // niet gebeuren: callOpenRouter weigert hem daar vóór de fetch (lib/analysis/__llm_privacy_test.ts sectie 6).
+    if (client.includes("generativelanguage.googleapis.com")) {
+      check("G4: de terugval wordt op Vercel geweigerd (VERCEL of VERCEL_ENV)",
+        directeTerugvalGeweigerd("https://generativelanguage.googleapis.com/v1beta/openai", { VERCEL: "1" }) &&
+        directeTerugvalGeweigerd("https://generativelanguage.googleapis.com/v1beta/openai", { VERCEL_ENV: "production" }) &&
+        !directeTerugvalGeweigerd("https://openrouter.ai/api/v1", { VERCEL: "1" }));
+      const call = client.slice(client.indexOf("export async function callOpenRouter"));
+      check("G4: callOpenRouter toetst dat vóór de eerste fetch",
+        call.includes("if (directeTerugvalGeweigerd(basis))") && call.indexOf("if (directeTerugvalGeweigerd(basis))") < call.indexOf("await fetch("));
+      check("G4: lokaal waarschuwt de terugval in de log", client.includes("[privacy] LLM-aanroepen gaan niet via OpenRouter"));
+    }
+    for (const [taal, md] of NL_EN) {
+      check(`G4 ${taal}: paragraaf 2.3 zegt dat een aanroep buiten OpenRouter niet gebeurt`, md.includes(taal === "nl"
+        ? "Een aanroep die niet via OpenRouter met deze instellingen zou lopen, voert het Platform niet uit."
+        : "The Platform does not make a request that would not go through OpenRouter with these settings."));
+    }
+    check("G5: Google Ads vraagt adwords", OAUTH_PROVIDERS.google_ads.scope === "https://www.googleapis.com/auth/adwords");
+    check("G5: GA4 alleen lezen", OAUTH_PROVIDERS.google_analytics.scope.endsWith("analytics.readonly"));
+    check("G5: Search Console alleen lezen", OAUTH_PROVIDERS.search_console.scope.endsWith("webmasters.readonly"));
+    check("G6: Microsoft Advertising wordt gesynchroniseerd en beide teksten noemen het",
+      existsSync(join(ROOT, "lib/microsoft/sync.ts")) && PRIVACY_MD.includes("Microsoft Advertising") && PRIVACY_EN_MD.includes("Microsoft Advertising"));
+    check("G6: Merchant Center leest met het platformtoken (de tekst: 'een eigen koppeling van Ctrl PPC')",
+      code("app/api/sync/merchant/route.ts").includes("credentialsUitOmgeving()") && PRIVACY_MD.includes("eigen koppeling van Ctrl PPC") && PRIVACY_EN_MD.includes("connection of Ctrl PPC itself"));
+  });
+
+  await deel("G7: zoektermen en hun bewaartermijn", () => {
+    check("G7: de sync roept de opruiming aan", code("lib/sync/orchestrator.ts").includes('rpc("prune_zoekterm_historie"'));
+    const mig = lees("scripts/migrations/077_zoekterm_retentie.sql");
+    const gesnoeid = [...new Set([...mig.matchAll(/delete from (\w+)/g)].map((m) => m[1]))].sort();
+    check("G7: 077 snoeit precies drie tabellen", JSON.stringify(gesnoeid) === JSON.stringify(["ads_search_terms_monthly", "ads_search_terms_wasteful", "fact_dimension"]), JSON.stringify(gesnoeid));
+    // Elke tabel met zoektermen staat in 077 of is een uitzondering die paragraaf 7 bij naam noemt.
+    const UITZONDERINGEN: Record<string, [string, string]> = {
+      search_term_analysis: ["zoektermanalyses", "search term analyses"],
+      microsoft_search_terms_monthly: ["zoektermen van Microsoft Advertising", "search terms from Microsoft Advertising"],
+      ads_pmax_search_categories: ["zoektermcategorieën van Performance Max", "search term categories of Performance Max"],
+      sprint_hypotheses: ["voorstellen", "proposals"],
+    };
+    const sql = bronbestanden(["scripts"], /\.sql$/);
+    const metKolom = new Set<string>();
+    for (const f of sql) {
+      for (const m of lees(f).matchAll(/create table (?:if not exists )?(?:public\.)?(\w+)\s*\(([\s\S]*?)\n\);/gi)) {
+        if (/\bsearch_term\b/.test(m[2])) metKolom.add(m[1]);
+      }
+      for (const m of lees(f).matchAll(/alter table (?:if exists )?(?:public\.)?(\w+)\s+add column (?:if not exists )?search_term\b/gi)) metKolom.add(m[1]);
+    }
+    const inCode = new Set<string>();
+    for (const f of bronbestanden(["app", "lib"])) {
+      for (const m of code(f).matchAll(/(?:\.from\(|upsert\([^,"]*,\s*|replaceBatch\([^,"]*,\s*|syncDataset\()\s*"([a-z_]*search[a-z_]*)"/g)) inCode.add(m[1]);
+    }
+    const alle = [...new Set([...metKolom, ...inCode])].sort();
+    const onbekend = alle.filter((t) => !gesnoeid.includes(t) && !(t in UITZONDERINGEN));
+    check("G7: elke zoektermtabel wordt gesnoeid of staat als uitzondering in de tekst", onbekend.length === 0,
+      `${JSON.stringify(onbekend)}: nieuwe zoektermtabel; eerst paragraaf 7 (en 4) in beide talen, dan UITZONDERINGEN`);
+    check("G7: de scan vindt de bekende tabellen", ["ads_search_terms_monthly", "search_term_analysis", "microsoft_search_terms_monthly"].every((t) => alle.includes(t)), JSON.stringify(alle));
+    for (const [taal, md] of NL_EN) {
+      const p7 = sectie(md, "7.");
+      for (const [t, [nl, en]] of Object.entries(UITZONDERINGEN)) {
+        check(`G7 ${taal}: paragraaf 7 noemt de uitzondering ${t}`, p7.includes(taal === "nl" ? nl : en));
+      }
+      check(`G7 ${taal}: geen belofte dat zoektermen de enige automatisch opgeruimde categorie zijn of overal na twee maanden weg zijn`,
+        !/de enige categorie|the only category|Zoektermen bewaren wij automatisch maximaal|We automatically keep search terms for at most/.test(md));
+    }
+  });
+
+  await deel("G8-G11: ontkoppelen, back-ups, gebruiksstatistiek, benchmarks", () => {
+    const kop = code("lib/tenancy/koppelingen.ts");
+    const trek = kop.slice(kop.indexOf("export async function trekKoppelingIn"));
+    check("G8: trekKoppelingIn wist het geheim", trek.includes('rpc("wis_oauth_geheim"'));
+    check("G8: de disconnect-route roept trekKoppelingIn aan", code("app/api/oauth/[provider]/disconnect/route.ts").includes("trekKoppelingIn("));
+    const kaart = code("components/settings/koppeling-kaart.tsx");
+    check("G8: de knoppen heten zoals de tekst zegt", kaart.includes("Ontkoppelen") && kaart.includes("Verbinden met {label}") && OAUTH_PROVIDERS.google_ads.label === "Google Ads");
+    for (const [taal, md] of NL_EN) {
+      check(`G8 ${taal}: de tekst belooft geen intrekking bij Google door Ctrl PPC`, !/wij trekken[^.]*bij Google|we revoke/i.test(md));
+    }
+    const yml = lees(".github/workflows/backup.yml");
+    check("G9: back-ups 35 dagen", yml.includes("retention-days: 35"));
+    // De herstelproef ontsleutelt op een runner van GitHub met een repo-secret: de tekst mag niet zeggen
+    // dat alleen Ctrl PPC de sleutel heeft of dat GitHub de inhoud niet kan lezen.
+    if (yml.includes("secrets.GPG_PRIVATE_KEY")) {
+      for (const [taal, md] of NL_EN) {
+        check(`G9 ${taal}: geen 'alleen Ctrl PPC heeft de sleutel' / 'niet leesbaar voor GitHub'`,
+          !/alleen Ctrl PPC|only Ctrl PPC|niet leesbaar|cannot be read by GitHub/i.test(md));
+        check(`G9 ${taal}: de tekst zegt dat GitHub de gegevens verwerkt`, sectie(md, "6.").includes(taal === "nl" ? "op servers van GitHub verwerkt" : "processed on GitHub servers"));
+      }
+    }
+    const rij = buildUsageRow({ runKey: "x", model: "m", promptTokens: 1, completionTokens: 1 });
+    const tekstSleutels = Object.keys(rij).filter((k) => /text|message|content|output|antwoord|response/i.test(k));
+    check("G10: de gebruiksstatistiek heeft geen tekstkolom", tekstSleutels.length === 0, JSON.stringify(tekstSleutels));
+    check("G11: benchmarks pas boven een drempel", MIN_ACCOUNTS > 1 && MIN_BUREAUS > 1);
+  });
+
+  await deel("G12: welke Google Ads-gegevens de tekst noemt", () => {
+    // Nieuwe resource in een GAQL-query: eerst paragraaf 4 ("Welke gegevens wij lezen") in beide talen.
+    const ga = code("lib/api/google-ads.ts");
+    const resources = [...new Set([...ga.matchAll(/\bFROM\s+([a-z_]+)/g)].map((m) => m[1]))].sort();
+    const BEKEND = [
+      "ad_group", "ad_group_ad", "ad_group_ad_asset_view", "ad_group_audience_view", "ad_group_criterion", "asset_group",
+      "asset_group_asset", "asset_group_listing_group_filter", "asset_group_product_group_view", "campaign", "campaign_criterion",
+      "campaign_search_term_insight", "campaign_shared_set", "change_event", "conversion_action", "customer", "customer_client",
+      "detail_placement_view", "geo_target_constant", "geographic_view", "group_placement_view", "keyword_view",
+      "performance_max_placement_view", "search_term_view", "shared_criterion", "shopping_performance_view",
+    ];
+    check("G12: de GAQL-resources zijn de bekende lijst", JSON.stringify(resources) === JSON.stringify(BEKEND),
+      `${JSON.stringify(resources.filter((r) => !BEKEND.includes(r)))} nieuw: eerst paragraaf 4 in beide talen, dan BEKEND`);
+    const woorden: [string, string, string][] = [
+      ["placement-views", "plaatsingen", "placements"],
+      ["assets", "assets (afbeeldingen, video's en teksten", "assets (images, videos and texts"],
+      ["campaign_shared_set", "gedeelde uitsluitingslijsten", "shared exclusion lists"],
+      ["campaign_search_term_insight", "zoektermcategorieën van Performance Max", "search term categories of Performance Max"],
+      ["change_event", "laatste 14 dagen", "last 14 days"],
+      ["conversion_action", "conversieacties", "conversion actions"],
+    ];
+    // Ook de segmenten (per apparaat, netwerk, tijdstip, conversieactie) en de instellingen die de second-opinion leest.
+    const segmenten = [...new Set([...ga.matchAll(/\bsegments\.([a-z_]+)/g)].map((m) => m[1]))].sort();
+    const SEGMENTEN = [
+      "ad_network_type", "conversion_action", "conversion_action_name", "date", "day_of_week", "device", "geo_target_state",
+      "hour", "month", "product_custom_attribute", "product_item_id", "product_title", "product_type_l", "search_term_match_type", "week",
+    ];
+    check("G12: de GAQL-segmenten zijn de bekende lijst", JSON.stringify(segmenten) === JSON.stringify(SEGMENTEN),
+      `${JSON.stringify(segmenten.filter((r) => !SEGMENTEN.includes(r)))} nieuw: eerst paragraaf 4 in beide talen, dan SEGMENTEN`);
+    if (segmenten.includes("device")) woorden.push(["segments.device", "apparaat", "device"]);
+    if (segmenten.includes("ad_network_type")) woorden.push(["segments.ad_network_type", "netwerk", "network"]);
+    if (segmenten.includes("hour") || segmenten.includes("day_of_week")) woorden.push(["segments.hour/day_of_week", "per weekdag en uur", "per day of the week and hour"]);
+    if (segmenten.includes("conversion_action")) woorden.push(["segments.conversion_action (checkout)", "stappen van de checkout", "checkout steps"]);
+    if (/campaign\.frequency_caps/.test(ga)) woorden.push(["campaign.frequency_caps", "frequentie-instellingen", "frequency settings"]);
+    if (/targeting_setting/.test(ga)) woorden.push(["targeting_setting", "targeting- en frequentie-instellingen", "targeting and frequency settings"]);
+    if (/FROM campaign_criterion/.test(ga) && /campaign_criterion\.location/.test(ga)) woorden.push(["campaign_criterion.location", "locatietargets", "location targets"]);
+    for (const [wat, nl, en] of woorden) {
+      check(`G12: paragraaf 4 noemt ${wat}`, sectie(PRIVACY_MD, "4.").includes(nl) && sectie(PRIVACY_EN_MD, "4.").includes(en));
+    }
+  });
+
+  await deel("G13: wie de gegevens ziet", () => {
+    // Platformbeheerders hebben ALL_CLIENTS: de tekst zegt dat, en de enige toekenning zonder bureaugrens is die.
+    const scope = code("lib/auth/scope.ts");
+    const toekenningen = scope.split("\n").filter((r) => r.includes("scope: ALL_CLIENTS"));
+    check("G13: ALL_CLIENTS alleen voor platformbeheerders", toekenningen.length === 1 && toekenningen[0].includes("if (isPlatform)"), JSON.stringify(toekenningen));
+    check("G13: beide teksten noemen de toegang van de platformbeheerders",
+      sectie(PRIVACY_MD, "4.").includes("platformbeheerders van Ctrl PPC") && sectie(PRIVACY_EN_MD, "4.").includes("platform administrators"));
+    if (existsSync(join(ROOT, "app/api/platform/god-mode/route.ts"))) {
+      check("G13: God Mode bestaat: de tekst noemt het interne overzicht en de open vraag staat er",
+        PRIVACY_MD.includes("intern overzicht van alle klanten") && PRIVACY_EN_MD.includes("internal overview of all clients") &&
+        geldendeOpenVragen(echteLezer).some((v) => v.vraag.includes("God Mode") && v.vraag.includes("VÓÓR HET INDIENEN BIJ GOOGLE")));
+      // God Mode geeft per klant de naam met cijfers over alle kanalen (dus ook Google Ads), zonder anonimisering en
+      // zonder aanleiding. Dan mag "Wie ze inziet" niet zeggen dat medewerkers ALLEEN in de vier Limited Use-gevallen
+      // lezen: die zin moet het overzicht uitzonderen, en het overzicht moet zeggen wat het is.
+      const gm = code("app/api/platform/god-mode/route.ts");
+      if (gm.includes('from("blended_account_monthly")') && /from\("accounts"\)\.select\("[^"]*\bname\b/.test(gm)) {
+        for (const [taal, md] of NL_EN) {
+          const wie = alinea(md, taal === "nl" ? "Wie ze inziet." : "Who views it.");
+          const [uitzondering, beperking, eerlijk] = taal === "nl"
+            ? ["Buiten dat overzicht lezen medewerkers van Ctrl PPC Google-gebruikersgegevens alleen met", "Google-gebruikersgegevens alleen met", ["inclusief Google Ads", "niet geanonimiseerd", "vraagt geen aanleiding"]]
+            : ["Outside that overview, Ctrl PPC staff only read Google user data with", "only read Google user data with", ["including Google Ads", "not anonymised", "requires no specific reason"]];
+          check(`G13 ${taal}: 'Wie ze inziet' zondert het God Mode-overzicht uit van de vier gevallen`,
+            wie.includes(uitzondering) && wie.split(beperking).length === 2, wie.slice(0, 120));
+          check(`G13 ${taal}: en zegt wat dat overzicht is (Google Ads, niet geanonimiseerd, zonder aanleiding)`, eerlijk.every((w) => wie.includes(w)), wie.slice(0, 120));
+        }
+      }
+    }
+    // Google Ads-cijfers tellen mee in de publieke totalen en in benchmarks voor andere bureaus: dan mag "Waarvoor"
+    // niet zeggen dat ze UITSLUITEND voor het bureau dat koppelde worden gebruikt.
+    if (code("app/api/public/platform-pulse/route.ts").includes('from("blended_account_monthly")')) {
+      for (const [taal, md] of NL_EN) {
+        const doel = alinea(md, taal === "nl" ? "Waarvoor." : "What we use it for.");
+        check(`G13 ${taal}: 'Waarvoor' noemt de benchmarks en de platformbrede totalen`,
+          doel.includes("benchmarks") && doel.includes(taal === "nl" ? "platformbrede totalen" : "platform-wide totals") && doel.includes(taal === "nl" ? "alleen in geaggregeerde vorm" : "only in aggregated form"), doel.slice(0, 120));
+        check(`G13 ${taal}: geen 'uitsluitend ... voor het bureau dat koppelde'`,
+          !/Uitsluitend om de functies van het Platform voor het bureau dat koppelde|Solely to provide and improve the Platform's features for the agency that connected/.test(doel));
+      }
+    }
+    const gads = code("app/api/google-ads/route.ts");
+    if (gads.includes('action !== "customers"')) {
+      check("G13: de accountlijst-route heeft geen bureaucontrole: de tekst zegt 'bestemd voor', met een open vraag",
+        PRIVACY_MD.includes("bestemd voor de gebruikers van het bureau dat koppelde") && PRIVACY_EN_MD.includes("intended for the users of the agency that connected") &&
+        geldendeOpenVragen(echteLezer).some((v) => v.vraag.includes("action=customers")));
+    }
+    const koppelaars = ROLES.filter((r) => can(r, "connection:manage"));
+    check("G13: precies de rollen admin en it hebben connection:manage", JSON.stringify(koppelaars) === JSON.stringify(["admin", "it"]), JSON.stringify(koppelaars));
+    for (const route of ["app/api/oauth/[provider]/start/route.ts", "app/api/oauth/[provider]/disconnect/route.ts"]) {
+      check(`G13: ${route} eist connection:manage`, code(route).includes('requireCapability("connection:manage")'));
+    }
+    check("G13: de tekst noemt die rollen bij het koppelen",
+      sectie(PRIVACY_MD, "4.").includes("(de rollen Admin en IT)") && sectie(PRIVACY_EN_MD, "4.").includes("(the Admin and IT roles)"));
+  });
+
+  await deel("G14: adviesgeschiedenis en opslag", () => {
+    check("G14: agency_memory_events is append-only (trigger)", lees("scripts/migrations/091_agency_memory_events.sql").includes("append-only"));
+    for (const [taal, md] of NL_EN) {
+      const p4 = sectie(md, "4.");
+      check(`G14 ${taal}: Verwijderen noemt de uitzondering van de adviesgeschiedenis`, p4.includes(taal === "nl" ? "met uitzondering van de adviesgeschiedenis" : "except for the advice history"));
+      check(`G14 ${taal}: de opslag noemt de back-ups in de VS naast de EU-database`,
+        p4.includes(taal === "nl" ? "De database staat in de EU (Ierland)" : "The database is located in the EU (Ireland)") &&
+        p4.includes(taal === "nl" ? "Verenigde Staten" : "United States"));
+      check(`G14 ${taal}: geen bewering 'geen persoonsgegevens' over de adviesgeschiedenis`, !/Bevat geen persoonsgegevens van individuen|contains no personal data of individuals/.test(md));
+    }
+  });
+
+  console.log(`\n${passed} geslaagd, ${failed} gefaald`);
+  if (failed > 0) process.exit(1);
+}
+
+void main();

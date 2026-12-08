@@ -176,6 +176,24 @@ assert(isPublicPath("/api/public/platform-pulse"), "de platform-pulse-aggregaten
 assert(isPublicPath("/pricing") && isPublicPath("/faq"), "pricing en faq zijn publiek (Fase 7)");
 assert(isPublicPath("/blog") && isPublicPath("/blog/gemiddelde-cpa-verkeerde-vraag"), "blog en blogartikelen zijn publiek (Fase 7)");
 assert(isPublicPath("/demo") && isPublicPath("/api/public/demo-request"), "de demo-CTA en zijn formulierroute zijn publiek (Fase 7)");
+// Privacy en voorwaarden (8 december 2026): Google's controleur heeft geen sessie. /sitemap.xml ging
+// naar /login omdat de extensieregex .txt kende maar niet .xml; exact pad, geen verruiming.
+assert(
+  isPublicPath("/privacy") && isPublicPath("/privacybeleid") && isPublicPath("/voorwaarden") &&
+    isPublicPath("/sitemap.xml") && isPublicPath("/robots.txt"),
+  "privacy, privacybeleid, voorwaarden, sitemap.xml en robots.txt zijn publiek",
+);
+assert(
+  !isPublicPath("/privacy/x") && !isPublicPath("/api/privacy") && !isPublicPath("/sitemap.xmlx") &&
+    !isPublicPath("/voorwaarden-oud") && !isPublicPath("/x.xml"),
+  "alleen de exacte paden: geen subpad, geen API-pad, geen andere .xml",
+);
+// De Engelse versie van het privacybeleid (8 december 2026): exact pad, de rest van /privacy/ blijft dicht.
+assert(isPublicPath("/privacy/en"), "/privacy/en is publiek");
+assert(
+  !isPublicPath("/privacy/en/x") && !isPublicPath("/privacy/enx") && !isPublicPath("/privacy/x") && !isPublicPath("/privacy/nl"),
+  "alleen /privacy/en exact: geen dieper subpad, geen langere naam",
+);
 assert(!isPublicPath("/vandaag") && !isPublicPath("/dashboard"), "de ingelogde app is niet publiek");
 assert(!isPublicPath("/api/analysis/monthly"), "API-routes zijn niet publiek");
 assert(!isPublicPath("/api/public/god-mode"), "alleen platform-pulse is publiek, niet elk /api/public-pad per ongeluk");

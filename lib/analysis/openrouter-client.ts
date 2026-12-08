@@ -32,6 +32,20 @@ function llmBasis(): string {
   return process.env.LLM_BASE_URL ?? "https://generativelanguage.googleapis.com/v1beta/openai";
 }
 
+/**
+ * Op Vercel (VERCEL of VERCEL_ENV gezet, zoals lib/auth/afdwingen.ts) gaat een modelaanroep ALLEEN via
+ * OpenRouter: het privacybeleid belooft dat elke aanroep zdr en data_collection deny draagt (paragraaf
+ * 2.3 en 4 van docs/juridisch/privacy-statement.md), en dat bestaat alleen daar. Een omgeving zonder
+ * LLM_BASE_URL faalt dicht in plaats van stil naar de directe terugval te gaan. Lokaal blijft de
+ * terugval een noodgreep, met de waarschuwing in de log.
+ */
+export function directeTerugvalGeweigerd(
+  basis: string,
+  env: { VERCEL?: string; VERCEL_ENV?: string } = { VERCEL: process.env.VERCEL, VERCEL_ENV: process.env.VERCEL_ENV },
+): boolean {
+  return !isOpenRouterBasis(basis) && (!!env.VERCEL || !!env.VERCEL_ENV);
+}
+
 // De directe Gemini-route kent het `provider`-veld van OpenRouter niet; daar geldt het
 // privacybeleid dus niet. Eenmaal per proces hardop, niet bij elke aanroep.
 let buitenOpenRouterGemeld = false;
@@ -416,6 +430,9 @@ export async function callOpenRouter(opts: OpenRouterRequest): Promise<OpenRoute
   const naarOpenRouter = isOpenRouterBasis(basis);
   if (naarOpenRouter && opts.negeerAanbieders && opts.negeerAanbieders.length > 0) {
     body.provider = { ignore: [...opts.negeerAanbieders] };
+  }
+  if (directeTerugvalGeweigerd(basis)) {
+    throw new LLMConfigFout(`callOpenRouter (${label}): LLM_BASE_URL wijst niet naar OpenRouter; op Vercel gaat geen modelaanroep buiten OpenRouter om (privacybeleid: zdr, data_collection deny).`);
   }
   const verzendBody = naarOpenRouter ? metPrivacybeleid(body) : body;
   if (!naarOpenRouter && !buitenOpenRouterGemeld) {

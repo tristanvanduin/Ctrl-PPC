@@ -197,6 +197,13 @@ export function isPublicPath(pathname: string): boolean {
   // De demo-CTA: het formulier zelf en de route waar het naar post moeten allebei zonder
   // sessie werken, want een bezoeker die een demo aanvraagt heeft er per definitie nog geen.
   if (pathname === "/demo" || pathname === "/api/public/demo-request") return true;
+  // Privacy en voorwaarden: Google's controleur (OAuth-inlogscherm, Branding) en elke bezoeker
+  // hebben geen sessie. Ook als de pagina nog een 404 is (plaatshouders), nooit naar /login.
+  // /privacy/en is de Engelse versie (exact pad: /privacy/en/x en /privacy/enx blijven dicht).
+  if (pathname === "/privacy" || pathname === "/privacy/en" || pathname === "/privacybeleid" || pathname === "/voorwaarden") return true;
+  // De regex hierboven kent .txt (robots) maar niet .xml: /sitemap.xml ging in productie naar
+  // /login. Exact pad; de extensieregex bewust NIET verruimd.
+  if (pathname === "/sitemap.xml") return true;
   // Het verwijderverzoek van Meta draagt geen sessie; de route controleert zelf de handtekening
   // met het app-geheim (lib/meta/gegevensverwijdering.ts). Achter de inlogwal zou Meta een 401
   // krijgen en bleef elk verzoek onverwerkt.

@@ -228,11 +228,29 @@ async function run() {
 
   console.log("\n6. Buiten OpenRouter (directe Gemini-terugval): geen provider-veld, dat kent die endpoint niet");
   {
+    const origVercel = process.env.VERCEL, origVercelEnv = process.env.VERCEL_ENV;
+    delete process.env.VERCEL; delete process.env.VERCEL_ENV;
     delete process.env.LLM_BASE_URL;
     const log = mockFetch((b) => okAntwoord(String(b.model)));
     await callOpenRouter({ apiKey: "t", systemPrompt: "s", userMessage: "u", label: "privacy-direct", model: "test/model-a" });
     check("de aanroep ging niet naar OpenRouter", !log[0].url.includes("openrouter.ai"), log[0].url);
     check("en droeg geen provider-veld", !("provider" in log[0].body));
+    // Op Vercel (VERCEL of VERCEL_ENV) faalt hij dicht: het privacybeleid belooft zdr bij elke aanroep.
+    for (const [naam, waarde] of [["VERCEL", "1"], ["VERCEL_ENV", "production"], ["VERCEL_ENV", "preview"]] as const) {
+      delete process.env.VERCEL; delete process.env.VERCEL_ENV;
+      process.env[naam] = waarde;
+      const opVercel = mockFetch((b) => okAntwoord(String(b.model)));
+      let fout: unknown = null;
+      try { await callOpenRouter({ apiKey: "t", systemPrompt: "s", userMessage: "u", label: "privacy-vercel", model: "test/model-a" }); } catch (e) { fout = e; }
+      check(`op Vercel (${naam}=${waarde}) zonder LLM_BASE_URL: geweigerd, geen fetch`, fout instanceof Error && fout.name === "LLMConfigFout" && opVercel.length === 0, String(fout));
+    }
+    process.env.LLM_BASE_URL = OPENROUTER;
+    process.env.VERCEL = "1";
+    const viaOr = mockFetch((b) => okAntwoord(String(b.model)));
+    await callOpenRouter({ apiKey: "t", systemPrompt: "s", userMessage: "u", label: "privacy-vercel-or", model: "test/model-a" });
+    check("op Vercel via OpenRouter: gewoon, met het beleid", viaOr.length === 1 && heeftBeleid(viaOr[0].body));
+    if (origVercel === undefined) delete process.env.VERCEL; else process.env.VERCEL = origVercel;
+    if (origVercelEnv === undefined) delete process.env.VERCEL_ENV; else process.env.VERCEL_ENV = origVercelEnv;
   }
   if (origBasis === undefined) delete process.env.LLM_BASE_URL; else process.env.LLM_BASE_URL = origBasis;
   global.fetch = origFetch;
