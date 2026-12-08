@@ -447,7 +447,9 @@ export async function klantGegevens(credentials: GoogleAdsCredentials, customerI
  * ZONDER login-customer-id: ook als de credentials een MCC dragen, want de vraag is juist welke
  * MCC's er zijn. Hoogstens `max` (100) klanten worden bekeken, `parallel` (5) tegelijk; wat erbuiten
  * valt, staat in `afgekapt`, en `alleIds` is de VOLLEDIGE lijst van Google (ook wat niet bekeken is),
- * zodat een id buiten de eerste 100 gericht opgevraagd kan worden (klantGegevens). Een klant waarvan
+ * zodat een id buiten de eerste 100 gericht opgevraagd kan worden (klantGegevens). `onbekeken` zijn
+ * precies de ids NA de eerste `max`: niet bekeken. Dat is iets anders dan "in alleIds zonder bruikbare
+ * uitkomst" (dat telt ook gesloten en overgeslagen klanten binnen de 100 mee). Een klant waarvan
  * de query faalt omdat hij gesloten is (CUSTOMER_NOT_ENABLED), telt in `gesloten`: dat is zeker geen
  * bruikbaar MCC of account. Elke andere fout telt in `overgeslagen` (de lijst is dan onvolledig).
  * Faalt de lijst zelf, dan gooit hij.
@@ -455,7 +457,7 @@ export async function klantGegevens(credentials: GoogleAdsCredentials, customerI
 export async function toegankelijkeKlanten(
   credentials: GoogleAdsCredentials,
   opties: { max?: number; parallel?: number } = {}
-): Promise<{ klanten: GoogleKlantKeuze[]; afgekapt: boolean; overgeslagen: number; gesloten: number; alleIds: string[] }> {
+): Promise<{ klanten: GoogleKlantKeuze[]; afgekapt: boolean; overgeslagen: number; gesloten: number; alleIds: string[]; onbekeken: string[] }> {
   const max = opties.max ?? 100;
   const parallel = Math.max(1, opties.parallel ?? 5);
   const cred: GoogleAdsCredentials = { ...credentials, managerCustomerId: undefined };
@@ -491,7 +493,7 @@ export async function toegankelijkeKlanten(
     }
   }
   await Promise.all(Array.from({ length: Math.min(parallel, teBekijken.length) }, () => werker()));
-  return { klanten: uitkomst.filter((k): k is GoogleKlantKeuze => k !== null), afgekapt, overgeslagen, gesloten, alleIds: ids };
+  return { klanten: uitkomst.filter((k): k is GoogleKlantKeuze => k !== null), afgekapt, overgeslagen, gesloten, alleIds: ids, onbekeken: ids.slice(max) };
 }
 
 /**

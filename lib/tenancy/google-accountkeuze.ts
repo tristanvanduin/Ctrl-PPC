@@ -220,9 +220,12 @@ export function veiligeGoogleFout(e: unknown): string {
 export interface GoogleLijstDeps {
   /** Standaard bureauGoogleCredentials. */
   credentials?: (db: SupabaseClient, agencyId: string) => Promise<BureauCredUitkomst>;
-  /** Standaard toegankelijkeKlanten. `alleIds` (de volledige lijst) en `gesloten` mogen ontbreken. */
+  /**
+   * Standaard toegankelijkeKlanten. `alleIds` (de volledige lijst), `onbekeken` (de ids na de eerste
+   * 100) en `gesloten` mogen ontbreken.
+   */
   lijst?: (credentials: GoogleAdsCredentials) => Promise<{
-    klanten: GoogleKlantKeuze[]; afgekapt: boolean; overgeslagen: number; gesloten?: number; alleIds?: string[];
+    klanten: GoogleKlantKeuze[]; afgekapt: boolean; overgeslagen: number; gesloten?: number; alleIds?: string[]; onbekeken?: string[];
   }>;
   /** Standaard klantGegevens: één rechtstreeks toegankelijke klant, voor een id buiten de eerste 100. */
   enkele?: (credentials: GoogleAdsCredentials, customerId: string) => Promise<GoogleKlantKeuze | null>;
@@ -374,8 +377,11 @@ export async function leesMccKeuze(db: SupabaseClient, agencyId: string, deps: G
   try {
     const t = await (deps.lijst ?? toegankelijkeKlanten)(cred.credentials);
     const managers = t.klanten.filter((k) => k.isManager).map((k) => ({ customerId: k.customerId, naam: k.naam }));
-    // Een MCC buiten de eerste 100 staat wel in de lijst van Google, alleen niet bekeken.
-    const buiten = nietBekeken(t.alleIds, t.klanten);
+    // Een MCC buiten de eerste 100 staat wel in de lijst van Google, alleen niet bekeken: dat is geen
+    // "staat niet in de lijst". Alleen ECHT buiten de 100 (`onbekeken`), niet nietBekeken: daar zitten
+    // ook de gesloten en overgeslagen ids binnen de 100 in, en een gesloten MCC is wel degelijk weg
+    // (anders verdwijnt de waarschuwing en geeft de accountlijst een 502 "probeer later opnieuw").
+    const buiten = new Set((t.onbekeken ?? []).filter((id) => GOOGLE_ID.test(id)));
     return {
       ok: true,
       mcc: cred.mcc,

@@ -15,6 +15,7 @@
 //   T-K15/T-K16 gesloten accounts nooit toevoegen, en zonder MCC telt de volledige lijst (niet de
 //   eerste 100); T-W6 een MCC buiten de eerste 100 kiezen; T-L8 mccInLijst buiten de 100; T-CB10
 //   meer_bureaus; T-X9 t/m T-X16.
+//   Ronde 3: T-L9/T-L10 een gesloten of overgeslagen MCC BINNEN de bekeken lijst is niet "in de lijst".
 // Geen netwerk: Google via deps of via de nep-fetch van de kettingtests; de database is een nep.
 
 import { readFileSync } from "node:fs";
@@ -426,9 +427,23 @@ async function main(): Promise<void> {
     // "staat niet in de lijst" (die waarschuwing klopte niet).
     const r3 = await leesMccKeuze(nepDb() as never, A, {
       credentials: credOk("8888888880"),
-      lijst: async () => ({ klanten: [manager(Z), klant(X, "x")], afgekapt: true, overgeslagen: 0, gesloten: 2, alleIds: [Z, X, "8888888880"] }),
+      lijst: async () => ({ klanten: [manager(Z), klant(X, "x")], afgekapt: true, overgeslagen: 0, gesloten: 2, alleIds: [Z, X, "8888888880"], onbekeken: ["8888888880"] }),
     });
     check("T-L8 MCC buiten de bekeken 100 -> mccInLijst true, gesloten doorgegeven", r3.ok && r3.mccInLijst === true && r3.gesloten === 2, JSON.stringify(r3));
+    // Ronde 3: een opgeslagen MCC BINNEN de bekeken lijst dat gesloten is (of overgeslagen) staat in
+    // alleIds maar niet bij de klanten. Dat is geen "buiten de 100": mccInLijst false, zodat de
+    // waarschuwing blijft en de keuzelijst opengaat.
+    const M = "1111111111", K = "2222222222";
+    const r4 = await leesMccKeuze(nepDb() as never, A, {
+      credentials: credOk(M),
+      lijst: async () => ({ klanten: [klant(K, "k")], afgekapt: false, overgeslagen: 0, gesloten: 1, alleIds: [M, K], onbekeken: [] }),
+    });
+    check("T-L9 gesloten MCC binnen de bekeken lijst -> mccInLijst false", r4.ok && r4.mccInLijst === false, JSON.stringify(r4));
+    const r5 = await leesMccKeuze(nepDb() as never, A, {
+      credentials: credOk(M),
+      lijst: async () => ({ klanten: [klant(K, "k")], afgekapt: false, overgeslagen: 1, gesloten: 0, alleIds: [M, K] }),
+    });
+    check("T-L10 overgeslagen MCC binnen de lijst, zonder onbekeken -> mccInLijst false", r5.ok && r5.mccInLijst === false, JSON.stringify(r5));
   }
   {
     // T-N13: listAccessibleCustomers geeft [MCC, gesloten account]; de query op het gesloten account

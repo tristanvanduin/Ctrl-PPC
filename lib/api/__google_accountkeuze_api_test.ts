@@ -96,6 +96,7 @@ async function main(): Promise<void> {
     check("T-G3 precies 100 searchStream-verzoeken", nep.aantal("searchStream") === 100, String(nep.aantal("searchStream")));
     check("T-G3 afgekapt true, 100 klanten", uit.afgekapt && uit.klanten.length === 100);
     check("T-G6 alleIds is de volledige lijst van 120, in de volgorde van Google", uit.alleIds.length === 120 && uit.alleIds[119] === ids[119]);
+    check("T-G6 onbekeken zijn precies de 20 ids na de eerste 100", uit.onbekeken.length === 20 && uit.onbekeken[0] === ids[100] && uit.onbekeken[19] === ids[119]);
     check("T-G3 nooit meer dan 5 tegelijk open", piek <= 5 && piek > 1, `piek ${piek}`);
     check("T-G5 geen onbekende verzoeken", nep.onbekend.length === 0);
   }
