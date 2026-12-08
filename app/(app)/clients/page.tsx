@@ -21,10 +21,9 @@ import { Uitleg } from "@/components/ui/uitleg";
 
 export default function ClientsPage() {
   // De lijst komt uit GET /api/klanten (lib/clients.ts): de klanten van het eigen bureau, uit
-  // `accounts`. Tijdens het laden skeletten (null), behalve als er al iets te tonen is: in demo-modus
-  // staat de demoklant er direct, zonder op het netwerk te wachten (gemeten op localhost zonder
-  // backend: de oude lading settelde niet binnen zeven seconden, en de pagina bleef op zijn
-  // skeletten staan). Tot de mount is de lijst leeg, zoals op de server.
+  // `accounts`. Tijdens het laden skeletten (null), behalve als er al iets te tonen is (een eerdere
+  // lading). De demoklant komt er in demo-modus pas bij na de lading, als vaststaat dat er geen sessie
+  // is (lib/clients.ts, DE DEMOKLANT). Tot de mount is de lijst leeg, zoals op de server.
   const { stand, zichtbaar, herlaad } = useKlanten();
   const access = useAccess();
   const klanten = stand.status === "laden" && zichtbaar.length === 0 ? null : zichtbaar;
@@ -88,7 +87,14 @@ export default function ClientsPage() {
           ))}
         </div>
       ) : klanten.length === 0 ? (
-        stand.status === "fout" ? null : access.unrestricted || access.can("connection:manage") ? (
+        stand.status === "fout" ? null : stand.zonderBureau ? (
+          // Lid van geen bureau: de lijst is leeg, ook als hem klanten zijn toegewezen (de regel van
+          // klantenlijstVoor). "Aan geen klant gekoppeld" zou dan niet kloppen.
+          <div className="rounded-xl border border-border bg-card p-6 shadow-sm" data-zonder-bureau>
+            <p className="text-body text-brand-gray">Je account hangt nog aan geen bureau.</p>
+            <p className="text-meta text-muted-foreground mt-1">Vraag de beheerder om je aan een bureau te koppelen; daarna staan je klanten hier.</p>
+          </div>
+        ) : access.unrestricted || access.can("connection:manage") ? (
           <div className="rounded-xl border border-border bg-card p-6 shadow-sm">
             <p className="text-body text-brand-gray">Er zijn nog geen klantaccounts gekoppeld.</p>
             <p className="text-meta text-muted-foreground mt-1">

@@ -12,6 +12,7 @@ import { ALL_CLIENTS, ROLES, ROL_LABEL, scopeFor, type Role } from "@/lib/auth/r
 import { useAccess } from "@/lib/auth/use-access";
 import { beoordeel, zwaarste, type Licht } from "@/lib/adoptie/stoplicht";
 import { useKlanten } from "@/lib/clients";
+import { beursOpties } from "@/lib/auth/beurs-opties";
 import { Tabel, Kop, KolomKop, Body, Rij, NaamCel, Cel } from "@/components/dashboard/data-table";
 import { SegmentatieBulk } from "@/components/dashboard/segmentatie-bulk";
 import { IndelingenBulk } from "@/components/dashboard/indelingen-bulk";
@@ -608,22 +609,13 @@ export default function AdminPage() {
     if (access.agencyId && !inviteAgencyId) setInviteAgencyId(access.agencyId);
   }, [access.agencyId, inviteAgencyId]);
 
-  // Beurzen die aan iemand zijn toegewezen maar niet (meer) in de lijst staan, blijven
-  // zichtbaar. Anders verdwijnt een toewijzing stilletjes uit beeld terwijl hij nog geldt.
-  //
-  // Per bureau: een gebruiker van bureau N krijgt alleen de klanten van bureau N als keuze (de server
-  // weigert een klant van een ander bureau toch). Een klant zonder bureau (de client-side demoklant)
-  // valt bij een filter weg. `bureaus` null of leeg: alle klanten in de lijst.
-  const beursOptiesVoor = useCallback((bureaus: readonly string[] | null, toewijzingen: readonly string[]) => {
-    const filter = bureaus && bureaus.length > 0 ? new Set(bureaus) : null;
-    const bekend = new Map(
-      beurzen.filter((c) => !filter || (c.agencyId != null && filter.has(c.agencyId))).map((c) => [c.id, c.name]),
-    );
-    const naam = new Map(beurzen.map((c) => [c.id, c.name]));
-    for (const id of toewijzingen) if (!bekend.has(id)) bekend.set(id, naam.has(id) ? naam.get(id)! : `${id} (onbekend)`);
-    return [...bekend.entries()].map(([id, name]) => ({ id, name }));
-  }, [beurzen]);
-  const beursOpties = useMemo(
+  // De keuzes per bureau (lib/auth/beurs-opties.ts): null = alle, [] (gebruiker zonder bureau) = geen
+  // keuzes, alleen de bestaande toewijzingen.
+  const beursOptiesVoor = useCallback(
+    (bureaus: readonly string[] | null, toewijzingen: readonly string[]) => beursOpties(beurzen, bureaus, toewijzingen),
+    [beurzen],
+  );
+  const uitnodigOpties = useMemo(
     () => beursOptiesVoor(inviteAgencyId ? [inviteAgencyId] : null, users.flatMap((u) => u.clients)),
     [beursOptiesVoor, inviteAgencyId, users],
   );
@@ -794,7 +786,7 @@ export default function AdminPage() {
             )}
           </p>
           <div className="flex flex-wrap gap-2">
-            {beursOpties.map((beurs) => (
+            {uitnodigOpties.map((beurs) => (
               <label
                 key={beurs.id}
                 className={`flex items-center gap-2 rounded-md border px-3 py-1.5 text-body ${
@@ -812,7 +804,7 @@ export default function AdminPage() {
                 {beurs.name}
               </label>
             ))}
-            {beursOpties.length === 0 && (
+            {uitnodigOpties.length === 0 && (
               <p className="text-body text-muted-foreground">Nog geen beurzen bekend.</p>
             )}
           </div>
@@ -917,7 +909,11 @@ export default function AdminPage() {
                             </button>
                           );
                         })}
-                        {user.clients.length === 0 && (
+                        {user.agencyIds.length === 0 ? (
+                          <span className="text-meta text-amber-700">
+                            koppel eerst een bureau — zonder bureau ziet hij geen klant
+                          </span>
+                        ) : user.clients.length === 0 && (
                           <span className="text-meta text-amber-700">
                             geen beurs toegewezen — ziet niets
                           </span>

@@ -249,7 +249,9 @@ function SoortKeuze({ waarde, onKies, compact = false, voorgesteld = null }: {
 
 function ClientGroupsSection() {
   const [groups, setGroups] = useState<GroupWithMembers[]>([]);
-  const allClients = useKlanten().stand.klanten;
+  // Met de demoklant (useKlanten().klanten), zoals de zijbalk: anders stond demo-greentech in demo-modus
+  // wel in een groep in de zijbalk en niet onder die groep hier.
+  const allClients = useKlanten().klanten;
   const [loading, setLoading] = useState(true);
   const [newGroupName, setNewGroupName] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);

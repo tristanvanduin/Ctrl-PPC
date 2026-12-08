@@ -24,15 +24,24 @@
  *   3. vergeetKlanten (uitloggen) zet de begintoestand terug en verhoogt de generatie: het antwoord van
  *      een verzoek van de vorige gebruiker landt daarna nergens meer.
  *
- * DE DEMOKLANT. In demo-modus (isDemoMode) zet getAllClients demo-greentech vooraan, als hij er nog
- * niet in staat, maar alleen ZONDER sessie (de rookproef, een presentatie zonder login). Met een sessie
- * bepaalt de server het: het platform krijgt de demo's uit `accounts`; een bureaugebruiker niet, want
- * de middleware laat hem /client/demo-greentech toch niet openen (een link die alleen terugstuurt naar
- * /vandaag is erger dan geen link).
+ * DE DEMOKLANT. In demo-modus (isDemoMode) voegt getAllClients demo-greentech toe, als hij er nog
+ * niet in staat, maar alleen als VASTSTAAT dat er geen sessie is: na een lading (geslaagd of mislukt)
+ * met `sessie: false` (de rookproef, een presentatie zonder login). Zolang de lijst laadt, is dat nog
+ * niet bekend, en dan voegt hij hem NIET toe: anders zag een ingelogde bureaugebruiker op ?demo=1 de
+ * demoklant even verschijnen en weer verdwijnen, met tussendoor een demolading die de middleware hem
+ * weigert (403). Met een sessie bepaalt de server het: het platform krijgt de demo's uit `accounts`;
+ * een bureaugebruiker niet, want de middleware laat hem /client/demo-greentech toch niet openen (een
+ * link die alleen terugstuurt naar /vandaag is erger dan geen link).
+ *
+ * VOLGORDE. De server sorteert op naam met de demo's achteraan (lib/tenancy/klanten.ts). In
+ * demo-modus staat demo-greentech hier VOORAAN, ook als hij van de server komt (platform met sessie):
+ * wie ?demo=1 opent, wil de demoklant bovenaan de zijbalk, het palet en Portfolio, niet na zeventig
+ * echte klanten. Buiten demo-modus blijft de volgorde van de server.
  *
  * HYDRATATIE. Op de server is isDemoMode() altijd false en is er geen lading. useKlanten geeft daarom
- * tot de mount de begintoestand (laden, geen klanten), en pas daarna de echte stand met de demoklant:
- * anders rendert de browser bij ?demo=1 een andere eerste render dan de server, en dat is een
+ * tot de mount een lege lijst (de klanten-useMemo, getoetst in T-B15); de stand zelf is tijdens de
+ * hydratatie al de begintoestand, want useSyncExternalStore geeft dan de serversnapshot. Zonder die
+ * lege lijst rendert de browser bij ?demo=1 een andere eerste render dan de server, en dat is een
  * hydratatiefout (console.error, en de rookproef keurt de pagina af).
  *
  * Bewust ZONDER "use client" (zoals lib/data-access/client-read.ts): de module wordt ook in
@@ -82,11 +91,17 @@ export interface KlantenStand {
   sessie: boolean;
   /** Alleen voor het platform een lijst; null = alles zichtbaar. */
   zichtbareIds: string[] | null;
+  /**
+   * Ingelogd, geen platformbeheerder en lid van geen enkel bureau. De lijst is dan leeg (de regel van
+   * klantenlijstVoor), ook als er user_clients-rijen zijn; het scherm zegt dat apart in plaats van
+   * "je bent aan geen klant gekoppeld".
+   */
+  zonderBureau: boolean;
   fout: string | null;
 }
 
 const BEGIN: KlantenStand = Object.freeze({
-  status: "laden", klanten: [], isPlatform: false, sessie: false, zichtbareIds: null, fout: null,
+  status: "laden", klanten: [], isPlatform: false, sessie: false, zichtbareIds: null, zonderBureau: false, fout: null,
 }) as KlantenStand;
 
 /** Vijf minuten, zoals /api/me. */
@@ -160,6 +175,7 @@ export function laadKlanten(opties: { forceer?: boolean } = {}): Promise<Klanten
           zichtbareIds: Array.isArray(payload.zichtbareIds)
             ? (payload.zichtbareIds as unknown[]).filter((v): v is string => typeof v === "string")
             : null,
+          zonderBureau: payload.zonderBureau === true,
           fout: null,
         };
       } else {
@@ -198,9 +214,12 @@ export function zetZichtbareIds(ids: string[] | null): void {
   meld("visible-clients-changed");
 }
 
-/** Wordt de demoklant client-side toegevoegd? Alleen in demo-modus en zonder sessie (zie de kop). */
+/**
+ * Wordt de demoklant client-side toegevoegd? Alleen in demo-modus, na een lading, en zonder sessie
+ * (zie de kop: tijdens het laden is "geen sessie" nog niet bekend).
+ */
 function voegtDemoToe(s: KlantenStand): boolean {
-  return isDemoMode() && !s.sessie && !s.klanten.some((c) => c.id === DEMO_GREENTECH_ID);
+  return isDemoMode() && s.status !== "laden" && !s.sessie && !s.klanten.some((c) => c.id === DEMO_GREENTECH_ID);
 }
 
 const DEMOKLANT: Client = Object.freeze({
@@ -208,7 +227,10 @@ const DEMOKLANT: Client = Object.freeze({
 }) as Client;
 
 function alleKlantenUit(s: KlantenStand): Client[] {
-  return voegtDemoToe(s) ? [DEMOKLANT, ...s.klanten] : s.klanten;
+  if (voegtDemoToe(s)) return [DEMOKLANT, ...s.klanten];
+  // In demo-modus de demoklant van de server vooraan (zie VOLGORDE in de kop).
+  const i = isDemoMode() ? s.klanten.findIndex((c) => c.id === DEMO_GREENTECH_ID) : -1;
+  return i > 0 ? [s.klanten[i], ...s.klanten.slice(0, i), ...s.klanten.slice(i + 1)] : s.klanten;
 }
 
 /** De ids die zichtbaar zijn: alles bij geen selectie; anders de selectie, plus de client-side demoklant. */
@@ -225,8 +247,8 @@ function zichtbaarUit(s: KlantenStand, alle: readonly Client[]): Client[] {
 }
 
 /**
- * Alle klanten die deze gebruiker ziet, in de volgorde van de server, met in demo-modus zonder sessie
- * demo-greentech vooraan. Voor klikhandlers; een component gebruikt useKlanten.
+ * Alle klanten die deze gebruiker ziet, in de volgorde van de server, met in demo-modus demo-greentech
+ * vooraan (zonder sessie client-side toegevoegd). Voor klikhandlers; een component gebruikt useKlanten.
  */
 export function getAllClients(): Client[] {
   return alleKlantenUit(stand);
@@ -239,14 +261,15 @@ const welGemount = () => true;
 const nietGemount = () => false;
 
 /**
- * De klantenlijst in een component. Tot de mount de begintoestand (zie HYDRATATIE in de kop), daarna
+ * De klantenlijst in een component. Tot de mount een lege lijst (zie HYDRATATIE in de kop), daarna
  * de winkel. Start bij de eerste mount een lading (gedeeld, zie laadKlanten).
  */
 export function useKlanten(): { stand: KlantenStand; klanten: Client[]; zichtbaar: Client[]; herlaad: () => Promise<void> } {
-  const huidig = useSyncExternalStore(abonneer, klantenStand, beginStand);
+  // Tijdens SSR en hydratatie geeft useSyncExternalStore de serversnapshot (BEGIN); daarna de winkel.
+  // De bescherming tegen een hydratatieverschil zit in `klanten` hieronder, niet in de stand.
+  const s = useSyncExternalStore(abonneer, klantenStand, beginStand);
   const gemount = useSyncExternalStore(geenAbonnement, welGemount, nietGemount);
   useEffect(() => { void laadKlanten(); }, []);
-  const s = gemount ? huidig : BEGIN;
   const klanten = useMemo(() => (gemount ? alleKlantenUit(s) : []), [s, gemount]);
   const zichtbaar = useMemo(() => zichtbaarUit(s, klanten), [s, klanten]);
   return { stand: s, klanten, zichtbaar, herlaad };

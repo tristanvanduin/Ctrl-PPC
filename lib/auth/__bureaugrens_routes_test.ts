@@ -22,7 +22,7 @@ import { join, relative } from "node:path";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   alleAuthGebruikers, bureausZonderAndereAdmin, doelBinnenEigenBureaus, doelInEigenBureau, eigenBureaus,
-  gebruikerInEigenBureau, magBureau, toegevoegdeKlanten, zichtbaarInLijst, type Beheerder,
+  gebruikerInEigenBureau, magBureau, toegevoegdeKlanten, uitnodigingZonderBureau, zichtbaarInLijst, type Beheerder,
 } from "./bureaugrens";
 import { handlers, roept, zonderCommentaar } from "./__route_bron_hulp";
 
@@ -75,6 +75,15 @@ check("handelen: platform mag de gedeelde gebruiker", doelBinnenEigenBureaus(pla
 check("handelen: zonder bureau niet", !doelBinnenEigenBureaus(adminA, "u", { isPlatform: false, agencyIds: [] }));
 check("handelen: platformbeheerder in eigen bureau niet", !doelBinnenEigenBureaus(adminA, "u", { isPlatform: true, agencyIds: [A] }));
 check("handelen: jezelf wel", doelBinnenEigenBureaus(adminA, adminA.id, { isPlatform: false, agencyIds: [A] }));
+
+// Uitnodigen zonder bureau: een platformbeheerder zonder eigen bureau die geen bureau kiest, zou een
+// gebruiker opleveren die aan niets hangt (lege klantenlijst, maar wel toegang tot zijn user_clients).
+const platformZonderBureau: Beheerder = { id: "p0", isPlatform: true, agencyIds: [] };
+check("uitnodigen: platform zonder eigen bureau en zonder keuze = zonder bureau", uitnodigingZonderBureau(platformZonderBureau, undefined));
+check("uitnodigen: idem met een lege of witte keuze", uitnodigingZonderBureau(platformZonderBureau, "") && uitnodigingZonderBureau(platformZonderBureau, "  "));
+check("uitnodigen: platform zonder eigen bureau MET keuze = in orde", !uitnodigingZonderBureau(platformZonderBureau, B));
+check("uitnodigen: platform met eigen bureau zonder keuze = in orde (koppelt aan zijn bureau)", !uitnodigingZonderBureau(platform, undefined));
+check("uitnodigen: admin van A zonder keuze = in orde", !uitnodigingZonderBureau(adminA, null));
 
 // Alleen toegevoegde klanten hoeven in de scope; weghalen mag altijd (review A2: een verhuisde klant
 // blokkeerde elke wijziging aan de gebruiker).
@@ -200,7 +209,7 @@ const VERPLICHT: Record<string, { hulpje: string; reden: string }> = {
 /** Per route en handler een verplicht hulpje (de users-route heeft per handler een ander). */
 const VERPLICHT_PER_HANDLER: Record<string, string[]> = {
   "app/api/admin/users/route.ts:GET": ["zichtbaarInLijst"],
-  "app/api/admin/users/route.ts:POST": ["magBureau", "canAccessClient", "gebruikerInEigenBureau", "doelBinnenEigenBureaus"],
+  "app/api/admin/users/route.ts:POST": ["magBureau", "canAccessClient", "gebruikerInEigenBureau", "doelBinnenEigenBureaus", "uitnodigingZonderBureau"],
   "app/api/admin/users/route.ts:PATCH": ["gebruikerInEigenBureau", "magBureau", "canAccessClient", "toegevoegdeKlanten"],
   "app/api/admin/users/route.ts:DELETE": ["gebruikerInEigenBureau"],
 };

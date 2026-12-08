@@ -82,6 +82,16 @@ for (const p of [
 const losseLezers = BESTANDEN.filter((p) => !["lib/visible-clients.ts"].includes(p) && /\bgetVisibleClients\(/.test(code(p)));
 check("T-R5 geen component roept getVisibleClients() nog los aan", losseLezers.length === 0, losseLezers.join(", "));
 
+// Klantgroepen op Instellingen tonen hun leden uit dezelfde lijst als de zijbalk (met de client-side
+// demoklant). Met stand.klanten stond demo-greentech in demo-modus wel in een groep in de zijbalk en
+// niet onder die groep in Instellingen.
+const groepen = code("app/(app)/settings/page.tsx");
+const groepenSectie = groepen.slice(groepen.indexOf("function ClientGroupsSection"));
+check("T-R5 Klantgroepen (Instellingen) leest useKlanten().klanten, niet de serverlijst zonder demoklant",
+  /const allClients = useKlanten\(\)\.klanten;/.test(groepenSectie) && !/useKlanten\(\)\.stand\.klanten/.test(groepenSectie));
+// Een gebruiker zonder bureau krijgt een eigen melding op Klanten (zonderBureau uit /api/klanten).
+check("T-R5 Klanten toont de melding voor een gebruiker zonder bureau", /stand\.zonderBureau \?/.test(code("app/(app)/clients/page.tsx")));
+
 console.log("\nT-R6: de effecten hangen aan de sleutel van de lijst");
 for (const p of ["components/portfolio/portfolio-scoreboard.tsx", "lib/feed/use-today-feed.ts"]) {
   check(`T-R6 ${p}: klantenSleutel in een deps-array`, /\[[^\]]*klantenSleutel[^\]]*\]\);/.test(code(p)));

@@ -103,12 +103,12 @@ export function useTodayFeed(): TodayFeed {
 
   // De klanten uit GET /api/klanten (lib/clients.ts). Het effect hangt aan de SLEUTEL van de lijst
   // (id en naam, als tekst) en niet aan de stand zelf: een nieuwe stand met dezelfde klanten start
-  // geen nieuwe ronde. `wacht` is alleen buiten demo-modus waar: daar is "nog laden" geen lege
-  // lijst (rawItems blijft null = laden). In demo-modus staat de demoklant er direct en zou wachten
-  // op de lading de feed twee keer laten laden, met een flits van de laadstaat ertussen.
+  // geen nieuwe ronde. `wacht`: "nog laden" is geen lege lijst (rawItems blijft null = laden). Ook in
+  // demo-modus: de demoklant komt er pas bij als vaststaat dat er geen sessie is (lib/clients.ts, DE
+  // DEMOKLANT), en zonder wachten laadde de feed eerst zonder en dan met de demoklant.
   const { stand: klantenStand, zichtbaar } = useKlanten();
   const klantenSleutel = JSON.stringify(zichtbaar.map((c) => [c.id, c.name]));
-  const wacht = !demoMode && klantenStand.status === "laden";
+  const wacht = klantenStand.status === "laden";
   const klantenFout = klantenStand.status === "fout" ? klantenStand.fout ?? "onbekende fout" : null;
 
   useEffect(() => {

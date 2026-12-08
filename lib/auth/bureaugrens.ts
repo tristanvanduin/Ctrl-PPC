@@ -56,6 +56,17 @@ export function magBureau(user: Beheerder, agencyId: string | null | undefined):
 }
 
 /**
+ * Zou een uitnodiging een gebruiker zonder bureau opleveren? Zonder gekozen bureau koppelt de route
+ * de nieuwe gebruiker aan de bureaus van de uitnodiger (ensureAgencyLink); heeft die er geen (een
+ * platformbeheerder zonder eigen bureau), dan hangt de nieuwe gebruiker nergens aan. Hij ziet dan
+ * geen enkele klant in zijn lijst (klantenlijstVoor), terwijl de middleware hem zijn user_clients wel
+ * laat openen: lijst en toegang lopen uit elkaar. Zo'n uitnodiging weigert de route dus (400).
+ */
+export function uitnodigingZonderBureau(user: Beheerder, agencyId: string | null | undefined): boolean {
+  return !agencyId?.trim() && user.agencyIds.length === 0;
+}
+
+/**
  * De bureaus uit een lijst die deze beheerder mag zien. Voor de bureaukiezer: filteren in plaats
  * van weigeren, anders valt de kiezer leeg voor iedereen die geen platformbeheerder is.
  */

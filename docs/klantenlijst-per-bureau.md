@@ -32,8 +32,10 @@ route).
    `?demo=1` niet. De eerste render in de browser zou dus de demoklant tonen en de server-HTML niet: een
    hydratatiefout (console.error), die de rookproef afkeurt. De hook gebruikt nu `useSyncExternalStore`
    met een server-snapshot (de begintoestand) en een tweede `useSyncExternalStore` als "gemount"-vlag:
-   tot de mount geen klanten, daarna de winkel. Geen setState in een effect (lint-ratel). Getoetst met
-   `renderToString` terwijl de winkel al gevuld is (T-B15).
+   tot de mount geen klanten (de `klanten`-useMemo), daarna de winkel. Geen setState in een effect
+   (lint-ratel). Getoetst met `renderToString` terwijl de winkel al gevuld is (T-B15). De stand zelf gaat
+   niet langs de vlag: tijdens SSR en hydratatie geeft `useSyncExternalStore` al de server-snapshot (een
+   tweede voorwaarde daar was dode code, review ronde 2).
 2. **De zichtbaarheidsselectie van het platform verbergt nieuwe klanten niet meer.** Vandaag is elke live
    gebruiker platformbeheerder (`docs/platformbeheer.md`), en `visible_client_ids` (5 ids, van 21 augustus)
    filterde zijbalk, Klanten, Portfolio, Vandaag, palet en terminal. Volgens de specificatie bleef een net
@@ -47,6 +49,8 @@ route).
    op 25 van de 74 plaatsen staat in het blob een andere klant dan bij alfabetische volgorde; het was de
    volgorde van het Google-antwoord bij "Verbinding testen". De demo's stonden wel achteraan. De lijst is nu
    alfabetisch (nl, hoofdletterongevoelig), demo's achteraan: de zijbalk van het platform springt eenmalig.
+   In demo-modus zet de winkel demo-greentech VOORAAN, ook als hij van de server komt (platform met sessie
+   op `?demo=1`), zoals `getAllClients` dat vroeger deed; buiten demo-modus de volgorde van de server (T-B3).
 4. **Winkelregels.** Drie regels toegevoegd (de specificatie was er onvolledig of tegenstrijdig in): een
    fout wist het tijdstip van de laatste geslaagde lading (de volgende aanroep probeert opnieuw);
    `forceer` start altijd een nieuw verzoek, ook als er een loopt, en elk verzoek draagt een generatie (een
@@ -54,11 +58,15 @@ route).
    antwoord van een verzoek van de vorige gebruiker nergens meer landt (T-B13).
 5. **Effecten van Vandaag en Portfolio.** Niet `stand.status` in de deps (dat herstartte het effect bij elke
    overgang, met dubbel laden en een flits van de laadstaat in demo-modus), maar de sleutel van de lijst
-   (`klantenSleutel`, de inhoud als JSON) plus één boolean: bij Vandaag `wacht` (alleen buiten demo-modus
-   waar), bij Portfolio `klaar`. Portfolio doet bij "laden" zonder demoklant niets en blijft op "laden"
+   (`klantenSleutel`, de inhoud als JSON) plus één boolean: bij Vandaag `wacht` (ook in demo-modus, zie
+   6), bij Portfolio `klaar`. Portfolio doet bij "laden" zonder demoklant niets en blijft op "laden"
    staan in plaats van een lege, geladen tabel te tonen.
 6. **De demoklant voor een bureaugebruiker.** De client-side toevoeging van demo-greentech gebeurt alleen
-   ZONDER sessie (rookproef, presentatie). Een bureaugebruiker met sessie krijgt hem niet: de middleware
+   ZONDER sessie (rookproef, presentatie), en pas NA de lading (geslaagd of mislukt): tijdens het laden is
+   nog niet bekend of er een sessie is. Eerder stond hij er tijdens het laden wel, en zag een ingelogde
+   bureaugebruiker op `?demo=1` hem even verschijnen en verdwijnen, met een demolading van Portfolio die de
+   middleware weigert (403) (T-B3c, review ronde 2). Prijs: zonder sessie verschijnt de demoklant pas na
+   één antwoord van `/api/klanten`. Een bureaugebruiker met sessie krijgt hem niet: de middleware
    laat hem `/client/demo-greentech` toch niet openen (`middleware.ts`), en een link die terugstuurt naar
    `/vandaag` is erger dan geen link. Het platform krijgt de demo's uit `accounts`. Bewuste wijziging: een
    bureaugebruiker zag de demo's tot nu toe via het platformblob.
@@ -85,7 +93,21 @@ route).
     lokaal met `O1_AUTH_ENFORCED=false`, bewust geaccepteerd zodat het slot het gewone, herkenbare slot
     blijft. Een platformbeheerder zonder `user_roles`-rij krijgt een 403 (`can(null, "client:read")`);
     live hebben beide platformbeheerders een rol (gemeten 8 december 2026).
-13. **Commentaar** bijgewerkt dat onwaar werd: `lib/data-access/write-policy.ts` (localStorage, "negeren de
+13. **Gebruiker zonder bureau** (review ronde 2). Een beperkte rol zonder `user_agencies`-rij krijgt een
+    lege lijst (T-S7, de RLS van 118), terwijl de middleware hem zijn `user_clients` wel laat openen. Live
+    op 8 december 2026: zulke gebruikers zijn er niet (`user_clients` except `user_agencies` is leeg).
+    Drie sloten: `POST /api/admin/users` weigert een uitnodiging die zonder bureau zou eindigen (400,
+    `uitnodigingZonderBureau`; alleen nog bereikbaar voor een platformbeheerder zonder eigen bureau); de
+    route geeft `zonderBureau: true` en Klanten zegt "je account hangt nog aan geen bureau" in plaats van
+    "aan geen klant gekoppeld"; en het beheerscherm toont bij een gebruiker zonder bureau geen keuzes meer
+    (alleen zijn bestaande toewijzingen, met "koppel eerst een bureau"): een lege bureaulijst is niet
+    "alle" (`lib/auth/beurs-opties.ts`). Alleen `null` (nog geen bureau gekozen bij uitnodigen) is alle.
+14. **De route met een echte sessie** (`lib/__klantenlijst_route_test.ts`): de echte handler, met de
+    gebruiker uit een sessiecookie via de request-opslag van Next en de nagebootste Supabase van de
+    middlewaretest. Gads-9 (alleen in accounts, bureau N) komt bij bureau N en niet bij A; de viewer, de
+    viewer met een rij naar een ander bureau en de gebruiker zonder bureau ernaast. Geen testnaad in de
+    productiecode.
+15. **Commentaar** bijgewerkt dat onwaar werd: `lib/data-access/write-policy.ts` (localStorage, "negeren de
     403"), `lib/indeling/__indeling_rechten_test.ts` (app_settings leesbaar, tot 123),
     `lib/tenancy/google-accountkeuze.ts`, `docs/google-accountkeuze.md` (open vraag 1 OPGELOST),
     `docs/toetsset-google-week.md`, `scripts/toets/seed-toetsset.ts`. De kop van migratie 123 noemt alle
@@ -103,7 +125,8 @@ route).
    wel als rij in Portfolio, maar krijgt een foutrij of geen cijfers (en geen meldingen in de topbalk).
    Staat het account toevallig ook onder het MCC van het platform, dan komen de cijfers via de credentials
    van het platform. Dat is een eigen bouwstap: overview per bureau met `credentialsVoorBureau`. Niet in
-   deze bouw.
+   deze bouw. Tot die er is, kan de rij op Portfolio een eigen label krijgen ("cijfers via eigen koppeling
+   nog niet beschikbaar") in plaats van een kale foutrij; ook dat hoort bij die bouwstap.
 3. **Zichtbaarheid per bureau.** De selectie "Klanten in sidebar" is één globale platformrij; een
    bureaugebruiker ziet al zijn klanten en krijgt de sectie niet. Een eigen selectie per bureau of per
    gebruiker is een eigen bouwstap.

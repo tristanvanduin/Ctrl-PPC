@@ -31,7 +31,7 @@ const GEEN_CACHE = { "Cache-Control": "no-store" };
 export async function GET() {
   if (!authAfgedwongen()) {
     const u = await getAuthUser();
-    if (!u) return Response.json({ sessie: false, isPlatform: false, zichtbareIds: null, klanten: [] }, { headers: GEEN_CACHE });
+    if (!u) return Response.json({ sessie: false, isPlatform: false, zichtbareIds: null, zonderBureau: false, klanten: [] }, { headers: GEEN_CACHE });
   }
 
   const user = await requireCapability("client:read");
@@ -46,7 +46,15 @@ export async function GET() {
     return Response.json({ error: "Klantenlijst niet te lezen" }, { status: 500, headers: GEEN_CACHE });
   }
   return Response.json(
-    { sessie: true, isPlatform: user.isPlatform, zichtbareIds: uit.zichtbareIds, klanten: uit.klanten },
+    {
+      sessie: true,
+      isPlatform: user.isPlatform,
+      zichtbareIds: uit.zichtbareIds,
+      // Lid van geen bureau: de lijst is leeg, ook met user_clients (zie klantenlijstVoor). Het scherm
+      // zegt dat apart, want de middleware laat zo iemand zijn user_clients wel openen.
+      zonderBureau: !user.isPlatform && user.agencyIds.length === 0,
+      klanten: uit.klanten,
+    },
     { headers: GEEN_CACHE },
   );
 }

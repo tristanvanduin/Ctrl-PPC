@@ -1,8 +1,10 @@
 // De klantenwinkel in de browser (lib/clients.ts, lib/visible-clients.ts).
 //
 // Wat hier vastligt: de lijst komt uit GET /api/klanten en NIET meer uit localStorage (de oude kopie
-// van het platformblob wordt opgeruimd en nooit gelezen); de demoklant staat er in demo-modus zonder
-// sessie bij; één verzoek tegelijk en vijf minuten bewaren; een fout bewaart niets en laat de vorige
+// van het platformblob wordt opgeruimd en nooit gelezen); de demoklant staat er in demo-modus pas bij
+// als na de lading vaststaat dat er geen sessie is (geen flits bij een ingelogde bureaugebruiker), en
+// in demo-modus vooraan; een gebruiker zonder bureau krijgt dat apart te horen (zonderBureau); een
+// mislukte opslag van de zichtbaarheid herlaadt de lijst en gooit; één verzoek tegelijk en vijf minuten bewaren; een fout bewaart niets en laat de vorige
 // lijst staan; forceer start altijd een nieuw verzoek en een ouder antwoord overschrijft geen nieuwer;
 // uitloggen maakt een lopend verzoek ongeldig; en de server rendert de begintoestand, ook als de
 // winkel al gevuld is (anders een hydratatiefout bij ?demo=1). Zie docs/klantenlijst-per-bureau.md.
@@ -42,9 +44,12 @@ let fetches: string[] = [];
 let antwoord: Antwoord = { status: 200, body: { sessie: false, isPlatform: false, zichtbareIds: null, klanten: [] } };
 let openhouden = false;
 let open: Array<(a: Antwoord) => void> = [];
+/** Het antwoord van /api/data/* (de opslag van de zichtbaarheid). */
+let dataAntwoord: Antwoord = { status: 200, body: { data: [] } };
 function nepFetch(url: string): Promise<Response> {
   fetches.push(url);
   const maak = (a: Antwoord) => new Response(JSON.stringify(a.body), { status: a.status, headers: { "content-type": "application/json" } });
+  if (url.startsWith("/api/data/")) return Promise.resolve(maak(dataAntwoord));
   if (openhouden) return new Promise((los) => { open.push((a) => los(maak(a))); });
   return Promise.resolve(maak(antwoord));
 }
@@ -84,7 +89,7 @@ async function main() {
   reset();
   loc.search = "?demo=1";
   antwoord = { status: 200, body: { sessie: false, isPlatform: false, zichtbareIds: null, klanten: [] } };
-  check("T-B2 vóór laden: demo-greentech", ids(getAllClients()) === "demo-greentech", ids(getAllClients()));
+  check("T-B2 vóór laden: nog geen demoklant (of er een sessie is, is nog niet bekend)", ids(getAllClients()) === "", ids(getAllClients()));
   await laadKlanten();
   check("T-B2 na laden zonder sessie: demo-greentech", ids(getAllClients()) === "demo-greentech", ids(getAllClients()));
   check("T-B2 zichtbaar idem", ids(zicht.getVisibleClients()) === "demo-greentech", ids(zicht.getVisibleClients()));
@@ -92,13 +97,31 @@ async function main() {
   loc.search = "?demo=1";
   antwoord = { status: 200, body: { sessie: true, isPlatform: true, zichtbareIds: null, klanten: [KLANT("gads-1", "Een"), { ...KLANT("demo-greentech", "DEMO"), source: "demo" }] } };
   await laadKlanten();
-  check("T-B3 platform met de demo van de server: geen dubbele", ids(getAllClients()) === "gads-1,demo-greentech", ids(getAllClients()));
+  check("T-B3 platform met de demo van de server: geen dubbele, en in demo-modus vooraan", ids(getAllClients()) === "demo-greentech,gads-1", ids(getAllClients()));
+  loc.search = ""; session.clear();
+  check("T-B3 buiten demo-modus: de volgorde van de server", ids(getAllClients()) === "gads-1,demo-greentech", ids(getAllClients()));
   reset();
   loc.search = "?demo=1";
   antwoord = { status: 200, body: { sessie: true, isPlatform: false, zichtbareIds: null, klanten: [KLANT("gads-9", "Nieuwe Klant")] } };
   await laadKlanten();
   check("T-B3b bureaugebruiker MET sessie in demo-modus: geen client-side demoklant (de middleware laat hem er niet in)",
     ids(getAllClients()) === "gads-9", ids(getAllClients()));
+  // De flits: zolang de lijst laadt, mag de demoklant er niet staan. Anders zag een ingelogde
+  // bureaugebruiker hem even, en startte Portfolio een demolading die de middleware weigert.
+  reset();
+  loc.search = "?demo=1";
+  openhouden = true;
+  const bureauLading = laadKlanten();
+  check("T-B3c tijdens het laden in demo-modus: geen demoklant in de lijst", ids(getAllClients()) === "", ids(getAllClients()));
+  check("T-B3c tijdens het laden: ook niet zichtbaar", zicht.getVisibleClientIds().length === 0, zicht.getVisibleClientIds().join(","));
+  open[0]({ status: 200, body: { sessie: true, isPlatform: false, zichtbareIds: null, klanten: [KLANT("gads-9", "Nieuwe Klant")] } });
+  await bureauLading;
+  check("T-B3c na de lading met sessie: nog steeds geen", ids(getAllClients()) === "gads-9", ids(getAllClients()));
+  reset();
+  loc.search = "?demo=1";
+  antwoord = { status: 401, body: { error: "Niet ingelogd" } };
+  await laadKlanten();
+  check("T-B3d een mislukte lading zonder sessie (401): de demoklant staat er", ids(getAllClients()) === "demo-greentech", ids(getAllClients()));
 
   console.log("\nT-B4/T-B5: één verzoek, vijf minuten");
   reset();
@@ -135,6 +158,38 @@ async function main() {
   await laadKlanten();
   check("T-B8 demo-modus: de client-side demoklant is altijd zichtbaar",
     zicht.getVisibleClientIds().join(",") === "demo-greentech,gads-1", zicht.getVisibleClientIds().join(","));
+
+  console.log("\nT-B7b: een mislukte opslag van de zichtbaarheid herlaadt en gooit");
+  reset();
+  antwoord = { status: 200, body: { sessie: true, isPlatform: true, zichtbareIds: ["gads-1"], klanten: [KLANT("gads-1", "Een"), KLANT("gads-2", "Twee")] } };
+  await laadKlanten();
+  dataAntwoord = { status: 403, body: { error: "verboden" } };
+  const voorOpslag = fetches.length;
+  let gegooid: unknown = null;
+  try { await zicht.setVisibleClientIds(["gads-2"]); } catch (e) { gegooid = e; }
+  dataAntwoord = { status: 200, body: { data: [] } };
+  check("T-B7b de fout wordt doorgegooid", gegooid instanceof Error && gegooid.message === "verboden", String(gegooid));
+  const naOpslag = fetches.slice(voorOpslag);
+  check("T-B7b na de mislukte opslag volgt een geforceerde lading van /api/klanten",
+    naOpslag.length === 2 && naOpslag[0] === "/api/data/app_settings" && naOpslag[1] === "/api/klanten", naOpslag.join(","));
+  check("T-B7b de selectie is weer die van de server, niet de lokaal gezette",
+    zicht.getVisibleClientIds().join(",") === "gads-1", zicht.getVisibleClientIds().join(","));
+  dataAntwoord = { status: 200, body: { data: [] } };
+  const voorGoed = fetches.length;
+  await zicht.setVisibleClientIds(["gads-2"]);
+  check("T-B7b een geslaagde opslag: geen herlading, de nieuwe selectie blijft",
+    fetches.length === voorGoed + 1 && zicht.getVisibleClientIds().join(",") === "gads-2", `${fetches.slice(voorGoed).join(",")} ${zicht.getVisibleClientIds().join(",")}`);
+
+  console.log("\nT-B16: zonder bureau");
+  reset();
+  antwoord = { status: 200, body: { sessie: true, isPlatform: false, zichtbareIds: null, zonderBureau: true, klanten: [] } };
+  await laadKlanten();
+  check("T-B16 zonderBureau uit het antwoord komt in de stand", klantenStand().zonderBureau === true, JSON.stringify(klantenStand()));
+  reset();
+  antwoord = { status: 200, body: { sessie: true, isPlatform: false, zichtbareIds: null, klanten: [KLANT("gads-1", "Een")] } };
+  await laadKlanten();
+  check("T-B16 zonder het veld: false", klantenStand().zonderBureau === false, JSON.stringify(klantenStand()));
+  check("T-B16 de begintoestand: false", (vergeetKlanten(), klantenStand().zonderBureau === false));
 
   console.log("\nT-B9: vergeetKlanten");
   reset();
