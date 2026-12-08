@@ -111,7 +111,8 @@ indienen met een uitleg die niet klopt met wat de reviewer ziet, is de snelste a
    koppeling meteen op 'verlopen' en geeft de vaste 409 "koppel opnieuw" (`lib/tenancy/google-leesfout.ts`),
    niet pas na de nachtsync. Gesynchroniseerde data blijft staan tot een verwijderverzoek. Toetsen:
    `lib/api/__google_revoke_test.ts` (T-V13 tot T-V15), `lib/api/__google_routes_bureau_test.ts` (T-R10),
-   kettingtest G-ing en G-geen (nu met het cronpad: splitsing, credentials, syncClient).
+   kettingtest G-ing en G-geen (geen credentials, de splitsing slaat over, en los daarvan: ook als
+   de splitsing de klant had doorgelaten, start de credentials-laag geen sync en gaat er geen verzoek uit).
 
    Was: **Na ontkoppelen leest de app door via het platform.** `credentialsVoorBureau`
    (`lib/tenancy/credentials.ts` r.77) valt terug op de omgeving als een bureau geen koppeling heeft

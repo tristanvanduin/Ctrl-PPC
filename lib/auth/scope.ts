@@ -57,18 +57,31 @@ export async function bepaalScope(supabase: ScopeClient, userId: string): Promis
     supabase.from("user_roles").select("role").eq("user_id", userId).maybeSingle(),
     supabase.from("user_clients").select("client_id").eq("user_id", userId),
     supabase.from("platform_beheerders").select("user_id").eq("user_id", userId).maybeSingle(),
-    supabase.from("user_agencies").select("agency_id").eq("user_id", userId),
+    supabase.from("user_agencies").select("agency_id, created_at").eq("user_id", userId),
   ]);
 
   const role = normalizeRole((roleRow.data as { role?: unknown } | null)?.role);
   const isPlatform = Boolean(platformRow.data);
-  // Gesorteerd, zodat agencyIds[0] per verzoek hetzelfde bureau is. Koppelen (callback), Verbinding
-  // testen (google-accountlijst.ts), ontkoppelen, Instellingen (/api/connections) en een reeks andere
-  // routes nemen [0]; user_agencies komt zonder volgorde terug, en bij een gebruiker met twee bureaus
-  // toetste Verbinding testen dan de ene keer het ene en de andere keer het andere bureau.
-  const bureaus = ((bureauRows.data ?? []) as Array<{ agency_id: unknown }>)
-    .map((r) => String(r.agency_id))
-    .sort();
+  // Vaste volgorde, zodat agencyIds[0] per verzoek hetzelfde bureau is: eerst gekoppeld eerst
+  // (user_agencies.created_at, NOT NULL default now()), bij gelijke tijd op agency_id. Dat is
+  // APP-BREED, niet alleen voor Google: koppelen (callback), Verbinding testen (google-accountlijst.ts),
+  // ontkoppelen, Instellingen (/api/connections), /api/me, /api/credits, de portfolio-synthese,
+  // decision-brief/agency, sop-dekking, datastand, de platformpagina's en admin nemen allemaal [0].
+  // Zonder ORDER BY kwam user_agencies in de praktijk meestal in invoegvolgorde terug, maar zonder
+  // garantie: bij een gebruiker met twee bureaus toetste Verbinding testen dan de ene keer het ene
+  // en de andere keer het andere bureau. Sorteren op created_at legt die oude praktijk (het eerst
+  // toegevoegde bureau) vast; een eerdere versie sorteerde op het UUID en maakte zo stil het
+  // bureau met het laagste id tot het "eigen" bureau (review, 8 december 2026). Op 8 december
+  // 2026 had geen gebruiker live meer dan een bureau (2 rijen, 2 gebruikers).
+  const bureaus = ((bureauRows.data ?? []) as Array<{ agency_id: unknown; created_at?: unknown }>)
+    .map((r) => ({ id: String(r.agency_id), t: Date.parse(String(r.created_at ?? "")) }))
+    .sort((a, b) => {
+      const ta = Number.isFinite(a.t) ? a.t : Number.POSITIVE_INFINITY;
+      const tb = Number.isFinite(b.t) ? b.t : Number.POSITIVE_INFINITY;
+      if (ta !== tb) return ta < tb ? -1 : 1;
+      return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+    })
+    .map((r) => r.id);
 
   if (isPlatform) return { role, isPlatform, scope: ALL_CLIENTS, agencyIds: bureaus };
 

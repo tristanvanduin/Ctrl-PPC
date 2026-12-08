@@ -71,10 +71,15 @@ accountkeuze, `external_id`, `accounts` schrijven) valt buiten deze bouw. Geen m
 - `fetchClientContext` (weekly, biweekly, monthly, rapporten, code-rood en de andere analyses) doet voor
   een gekoppeld bureau nu een kluislezing en een live `getConversionActions`, en de analyse-invoer krijgt
   de live status erbij. Live gebeurde dat nooit (geen omgevingstoken). Niet per run bewaard.
-- Bureau uit de sessie is `user.agencyIds[0]`. Sinds 8 december 2026 sorteert `bepaalScope` de bureaus,
-  dus voor een gebruiker met meer bureaus is dat per verzoek hetzelfde (het laagste agency_id), voor
-  koppelen, testen, ontkoppelen en Instellingen. Welk bureau dat is, kiest de gebruiker niet: een
-  bureaukiezer is een aparte bouw.
+- Bureau uit de sessie is `user.agencyIds[0]`. Sinds 8 december 2026 legt `bepaalScope` de volgorde
+  vast: eerst toegevoegd eerst (`user_agencies.created_at`), bij gelijke tijd op agency_id. Dat is
+  APP-BREED, niet alleen voor koppelen, testen, ontkoppelen en Instellingen: ook `/api/me`,
+  `/api/credits`, de portfolio-synthese, decision-brief/agency, sop-dekking, datastand, de
+  platformpagina's en admin nemen [0]. Zonder ORDER BY gaf Postgres in de praktijk meestal de
+  invoegvolgorde, dus deze sortering bewaart die praktijk en maakt hem vast (een eerste versie sorteerde
+  op het id en verschoof zo stil het "eigen" bureau; review ronde 3). Op 8 december 2026 had live geen
+  gebruiker meer dan een bureau (`user_agencies`: 2 rijen, 2 gebruikers), dus er verschoof niets.
+  Welk bureau het is, kiest de gebruiker niet: een bureaukiezer is een aparte bouw.
 
 ## Toetsen
 

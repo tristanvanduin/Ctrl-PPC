@@ -51,7 +51,7 @@ Geval (a) is een leeg maar geldig antwoord, (b) verlopen toegang, (c) een gedeel
 | (c) een deel van een getter faalt | G-c3 (apparaten: campagnevraag 500), G-c6 (geo per maand 500) | - | - | - |
 | velden van het antwoord | rijvorm REST | M-velden | L-velden | - |
 | zonder developer token | G-dt (sync slaagt, geen developer-token-header, op een bureaukoppeling) | - | - | - |
-| geen of ingetrokken koppeling, omgevingstoken staat er | G-ing (ingetrokken), G-geen (geen rij): geen credentials, overgeslagen, en het cronpad (splitsing, credentials, syncClient) doet nul verzoeken (sinds 8 december 2026 geen terugval) | - (terugval O8) | - (terugval O8) | - (terugval O8) |
+| geen of ingetrokken koppeling, omgevingstoken staat er | G-ing (ingetrokken), G-geen (geen rij): geen credentials, overgeslagen, en ook als de splitsing de klant had doorgelaten geeft de credentials-laag niets, dus syncClient doet nul verzoeken (los getoetst; sinds 8 december 2026 geen terugval) | - (terugval O8) | - (terugval O8) | - (terugval O8) |
 
 Elk scenario toetst de run (status, reden), wat er geschreven is (rijen voor en na), de
 koppelings- of statusrij (`last_sync_at`/`last_successful_sync_at`, `status`, `last_error`) en daarna

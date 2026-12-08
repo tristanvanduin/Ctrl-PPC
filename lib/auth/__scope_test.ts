@@ -21,6 +21,8 @@ function nepDb(inhoud: {
   klanten?: string[];
   platform?: boolean;
   bureaus?: string[];
+  /** created_at per bureau in user_agencies; ontbreekt hij, dan geen created_at in de rij. */
+  bureauSinds?: Record<string, string>;
   accountsPerBureau?: Record<string, string[]>;
 }) {
   const gezien: string[] = [];
@@ -29,7 +31,8 @@ function nepDb(inhoud: {
       select: () => {
         const rijen = (): unknown[] => {
           if (tabel === "user_clients") return (inhoud.klanten ?? []).map((c) => ({ client_id: c }));
-          if (tabel === "user_agencies") return (inhoud.bureaus ?? []).map((b) => ({ agency_id: b }));
+          if (tabel === "user_agencies") return (inhoud.bureaus ?? []).map((b) =>
+            (inhoud.bureauSinds?.[b] ? { agency_id: b, created_at: inhoud.bureauSinds[b] } : { agency_id: b }));
           return [];
         };
         const bouw = (waarden?: string[]) => ({
@@ -131,6 +134,22 @@ async function main(): Promise<void> {
     const r = await bepaalScope(client as never, "u");
     check(`agencyIds gesorteerd, ongeacht de volgorde van user_agencies (${volgorde.join(",")})`,
       r.agencyIds.join(",") === "bureau-a,bureau-b", JSON.stringify(r.agencyIds));
+  }
+
+  // ── [0] is het eerst toegevoegde bureau, niet het laagste id ──────────────
+  // De volgorde is app-breed (/api/me, /api/credits, portfolio-synthese, koppelen ...). Een sortering
+  // op het id maakte stil een ander bureau tot het "eigen" bureau dan de invoegvolgorde die
+  // user_agencies in de praktijk teruggaf (review ronde 3). Hier heeft het later toegevoegde bureau
+  // het lagere id; beide leesvolgordes moeten het eerst toegevoegde bureau voorop zetten.
+  for (const volgorde of [["zz-ranking", "aa-demo"], ["aa-demo", "zz-ranking"]]) {
+    const { client } = nepDb({
+      rol: "admin",
+      bureaus: volgorde,
+      bureauSinds: { "zz-ranking": "2026-03-01T10:00:00Z", "aa-demo": "2026-09-01T10:00:00Z" },
+    });
+    const r = await bepaalScope(client as never, "u");
+    check(`agencyIds[0] is het eerst toegevoegde bureau (${volgorde.join(",")})`,
+      r.agencyIds.join(",") === "zz-ranking,aa-demo", JSON.stringify(r.agencyIds));
   }
 }
 
