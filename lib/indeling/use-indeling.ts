@@ -10,6 +10,12 @@
 //     omspringt. Alleen zonder beginwaarde (te traag, een fout) één klein verzoek naar
 //     /api/indeling/sjabloon, en daarna opnieuw na elke opslag (herlees).
 //
+// Zonder beginwaarde (een navigatie binnen de app: de server leest alleen bij het documentverzoek, of
+// een server die te traag was) is er tot de eerste eigen lezing GEEN indeling: `overzichtLaadt` en
+// `kanalenLaden` zeggen dat, en het dashboard tekent dan een laadvlak in plaats van de standaard die
+// daarna omsprong (taak 6, 8 december 2026; indelingLaadStaat). Begrensd op INDELING_WACHT_MS; daarna
+// de standaard, zoals vroeger. Waarom zo en niet met een serverlezing: docs/indeling-laden.md.
+//
 // Wat het oplevert verandert in fase 1 alleen de WOORDEN en welke kerncijfers er staan (zie
 // lib/indeling/kanaaltaal.ts), niet de blokken. Zolang iets nog laadt is de taal "omzet": dat is wat
 // er altijd stond, dus een klant met omzet ziet nooit iets anders, ook niet even.
@@ -80,6 +86,14 @@ export interface Indeling {
   slaKanaalOp: (kanaal: Kanaal, blokken: readonly KanaalBlokInstelling[]) => Promise<string | null>;
   /** "Terug naar standaard" op dit kanaaltabblad: geen kanaalkeuze meer. Foutmelding of null. */
   volgKanaal: (kanaal: Kanaal) => Promise<string | null>;
+  /**
+   * De eerste lezing van het Overzicht-deel voor deze klant is er nog niet (geen beginwaarde van de
+   * server, het antwoord of de nieuwe poging is onderweg) en INDELING_WACHT_MS is niet voorbij. Het
+   * dashboard tekent dan een laadvlak op Alle kanalen, niet de standaard (taak 6). Zie indelingLaadStaat.
+   */
+  overzichtLaadt: boolean;
+  /** Idem voor de kanaaltabbladen: alleen bij de eerste laad, zolang de kanaalrijen niet gelezen en niet mislukt zijn. */
+  kanalenLaden: boolean;
 }
 
 /** Zuiver, voor de test: omzet en kosten over de laatste twaalf geladen maanden. */
@@ -200,6 +214,72 @@ export function kanalenMisluktUit(s: KanaalLeesStaat | null): boolean {
   return !!s && s.kanalenGevraagd && !s.kanalenGelezen && s.kanaalPogingen >= KANAAL_LEESPOGINGEN;
 }
 
+/**
+ * Hoe lang het dashboard zonder beginwaarde op de eerste lezing van deze klant wacht voordat het de
+ * standaard tekent. Daarna de standaard, en springt het bij een later antwoord alsnog om (zoals vóór
+ * taak 6, maar pas na deze tijd). Gelijk aan PROEFJE_WACHT_MS (lib/kanalen/beschikbaar.ts). De klok
+ * loopt vanaf het moment dat deze klant in de hook staat (de mount), dus OOK tijdens de datapoort van
+ * het dashboard: laadt de Google-route lang, dan is het laadvlak van de indeling kort of afwezig.
+ */
+export const INDELING_WACHT_MS = 2000;
+
+/** Wat er nog laadt. Waar = het dashboard tekent een laadvlak, niet de standaard. */
+export interface IndelingLaadStaat { overzicht: boolean; kanalen: boolean }
+
+/**
+ * Zuiver, voor de test. `stand` is de stand van DEZE klant (bijKlant), of null. `versie` 0 is de eerste
+ * laad van deze klant (de versie telt per klant, zie useIndeling).
+ *
+ * - Wacht voorbij: niets laadt meer (dan de standaard, zoals vroeger).
+ * - Geen stand: beide laden (geen beginwaarde, het eerste antwoord is er nog niet).
+ * - Het Overzicht laadt bij de eerste laad zolang zijn deel niet te lezen was EN de nieuwe poging nog
+ *   loopt (kanalenKlaar false: de hook vraagt de hele route opnieuw). Zonder die tweede regel tekende
+ *   een tijdelijke fout eerst de standaard en sprong de pagina na de geslaagde tweede poging alsnog om.
+ *   Zijn de pogingen op, dan de standaard, zoals vroeger na een fout.
+ * - De kanalen laden bij de eerste laad zolang ze niet gelezen en niet mislukt zijn. Een nieuwe lezing
+ *   na een opslag of "Opnieuw proberen" (versie >= 1) toont nooit opnieuw een laadvlak: daar staat de
+ *   laatste stand, of de melding.
+ */
+export function indelingLaadStaat(
+  stand: (Pick<Gelezen, "keuze" | "klant" | "kanalenGelezen" | "kanalenGevraagd" | "kanaalPogingen"> & { versie: number }) | null,
+  wachtVoorbij: boolean,
+): IndelingLaadStaat {
+  if (wachtVoorbij) return { overzicht: false, kanalen: false };
+  if (!stand) return { overzicht: true, kanalen: true };
+  const eerste = stand.versie === 0;
+  return {
+    overzicht: eerste && !overzichtGelezen(stand) && !kanalenKlaar(stand),
+    kanalen: eerste && !stand.kanalenGelezen && !kanalenMisluktUit(stand),
+  };
+}
+
+/** Zuiver, voor de test: wacht het tabblad Alle kanalen op de indeling? Niet met een indeling uit de adresbalk of een concept. */
+export function wachtOpOverzicht(p: { laadt: boolean; metUrl: boolean; metConcept: boolean }): boolean {
+  return p.laadt && !p.metUrl && !p.metConcept;
+}
+
+/**
+ * Zuiver, voor de test: wacht een kanaaltabblad op zijn indeling? Een niet-viewer niet als de adresbalk
+ * een lijst of "standaard" geeft; een viewer (of een rol die nog nergens bekend is) wel, want bij hem mag
+ * de adresbalk alleen inperken wat gelezen is (kanaalLijstVoorPagina).
+ */
+export function wachtOpKanaal(p: { laden: boolean; kijker: boolean; metUrl: boolean }): boolean {
+  return p.laden && (p.kijker || !p.metUrl);
+}
+
+/**
+ * Wat het tabblad onder de bovenkant tekent, voor het merkteken data-indeling-stand (de browsercontrole
+ * van docs/indeling-laden.md). `raster` is de tekst die het tabblad krijgt: null = de standaardopmaak,
+ * "" = een leeg raster (een viewer voor wie alles verborgen is, of wiens kanaalrijen niet te lezen waren),
+ * anders de eigen indeling.
+ */
+export type IndelingStand = "laadt" | "standaard" | "indeling" | "leeg";
+export function indelingStandUit(p: { wacht: boolean; raster: string | null }): IndelingStand {
+  if (p.wacht) return "laadt";
+  if (p.raster === null) return "standaard";
+  return p.raster === "" ? "leeg" : "indeling";
+}
+
 /** Het antwoord (van de route of van de server) naar wat de hook bewaart. Zuiver, voor de test. */
 export function gelezenUit(ok: boolean, body: unknown): Gelezen {
   const k = kanaalIndelingenUitAntwoord(ok, body);
@@ -212,7 +292,7 @@ export function gelezenUit(ok: boolean, body: unknown): Gelezen {
 }
 
 /** Of het Overzicht-deel (de keuze en de indelingen) van een lezing te lezen was. */
-const overzichtGelezen = (g: Gelezen): boolean => g.keuze !== undefined && g.klant !== undefined;
+const overzichtGelezen = (g: Pick<Gelezen, "keuze" | "klant">): boolean => g.keuze !== undefined && g.klant !== undefined;
 
 /**
  * Een nieuwe lezing (een nieuwe poging, of opnieuw na een opslag) samenvoegen met de stand die er al
@@ -273,7 +353,11 @@ export function useIndeling(p: {
   const [keuze, setKeuze] = useState<{ clientId: string; versie: number } & Gelezen | null>(
     () => (beginwaarde ? { clientId, versie: 0, ...gelezenUit(true, beginwaarde) } : null),
   );
-  const [versie, setVersie] = useState(0);
+  // Per klant: een andere clientId in hetzelfde gemounte dashboard begint weer bij 0 (de eerste laad,
+  // indelingLaadStaat). Met één teller voor alle klanten kreeg klant B na een opslag bij klant A nooit
+  // het laadvlak op een kanaaltabblad.
+  const [versieStaat, setVersieStaat] = useState<{ clientId: string; v: number }>(() => ({ clientId, v: 0 }));
+  const versie = versieStaat.clientId === clientId ? versieStaat.v : 0;
 
   useEffect(() => {
     let levend = true;
@@ -307,6 +391,18 @@ export function useIndeling(p: {
 
   const instellingen = rij?.clientId === clientId ? rij.rij : undefined;
   const bijKlant = keuze?.clientId === clientId ? keuze : null;
+  // Taak 6: zonder beginwaarde geen standaard vóór de eerste lezing (indelingLaadStaat), begrensd op
+  // INDELING_WACHT_MS. Per klant: een andere clientId in hetzelfde dashboard wacht opnieuw. Eenmaal
+  // voorbij blijft voorbij voor deze klant; de klok loopt alleen zolang er iets laadt. De setState staat
+  // in de setTimeout, niet in de render en niet synchroon in het effect.
+  const [wachtVoorbij, setWachtVoorbij] = useState<string | null>(null);
+  const laadStaat = indelingLaadStaat(bijKlant, wachtVoorbij === clientId);
+  const wachtNodig = laadStaat.overzicht || laadStaat.kanalen;
+  useEffect(() => {
+    if (!wachtNodig) return;
+    const klok = setTimeout(() => setWachtVoorbij(clientId), INDELING_WACHT_MS);
+    return () => clearTimeout(klok);
+  }, [clientId, wachtNodig]);
   const rechten = bijKlant?.rechten ?? GEEN_RECHTEN;
   const { kijker, kijkerBekend } = kijkerUitStand(bijKlant, kijkerVanServer);
   const gekozen = bijKlant ? bijKlant.keuze : undefined;
@@ -373,7 +469,7 @@ export function useIndeling(p: {
     return null;
   }, [clientId]);
 
-  const herlees = useCallback(() => setVersie((v) => v + 1), []);
+  const herlees = useCallback(() => setVersieStaat((s) => ({ clientId, v: (s.clientId === clientId ? s.v : 0) + 1 })), [clientId]);
 
   // Eén schrijfpad voor de editor: een eigen indeling, of "volgen" (geen keuze meer).
   const schrijf = useCallback(async (keuze: Record<string, unknown>, nieuw: DashboardIndeling | null): Promise<string | null> => {
@@ -435,5 +531,6 @@ export function useIndeling(p: {
   return {
     taal, voorstel, keuze: gekozen, klantIndeling, bureauIndeling, kies, slaOp, volg, herlees, rechten, kijker, kijkerBekend,
     kanaalKeuze, kanaalBureau, kanalenGelezen, kanalenMislukt, slaKanaalOp, volgKanaal,
+    overzichtLaadt: laadStaat.overzicht, kanalenLaden: laadStaat.kanalen,
   };
 }

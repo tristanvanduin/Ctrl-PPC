@@ -52,7 +52,9 @@ export default async function ClientPage({ params }: Props) {
   // Voor een viewer zijn de blokken "niet voor klant" er hier al uit. Alleen bij het documentverzoek,
   // zoals het zaad: bij een navigatie binnen de app (een beursklik, ?geo=) gooit de hook een nieuwe
   // beginwaarde toch weg, en dan was elk wachten verloren tijd. Een klant openen uit de klantenlijst
-  // houdt daardoor de sprong van fase 3; de rol komt dan uit de gedeelde /api/me (useAccess).
+  // krijgt daardoor geen beginwaarde: het tabblad toont dan een laadvlak tot de eigen lezing van de
+  // browser er is (taak 6, overzichtLaadt in lib/indeling/use-indeling.ts), niet eerst de standaard.
+  // De rol komt dan uit de gedeelde /api/me (useAccess).
   const indeling = isDocumentVerzoek(koppen.get("sec-fetch-dest")) ? await leesIndelingVoorPagina(clientId) : null;
   // Suspense: het dashboard leest ?geo= (beurs-scope uit het menu, Fase 3) via useSearchParams.
   return (

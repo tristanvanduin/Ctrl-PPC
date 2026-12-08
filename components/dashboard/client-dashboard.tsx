@@ -73,10 +73,10 @@ import { PeriodSelector, PeriodeSnelkoppelingen } from "./period-selector";
 import { PeriodeKiezer } from "./periode-kiezer";
 import { PeriodSummary } from "./period-summary";
 import { SjabloonVoorstelbalk } from "./sjabloon-voorstelbalk";
-import { kijkerVoorPagina, useIndeling } from "@/lib/indeling/use-indeling";
+import { indelingStandUit, kijkerVoorPagina, useIndeling, wachtOpKanaal, wachtOpOverzicht } from "@/lib/indeling/use-indeling";
 import { INDELING_PARAM, indelingUitUrl } from "@/lib/indeling/indeling-url";
 import { blokkenVanIndeling, instellingenVanIndeling, isStandaardOpmaak, kiesIndeling, type DashboardIndeling } from "@/lib/indeling/sjablonen";
-import { metricsAlsTekst, rasterBlokken } from "@/lib/indeling/catalogus";
+import { metricsAlsTekst, rasterBlokken, type BlokId } from "@/lib/indeling/catalogus";
 import { kijkerBlokIds, voorKijker } from "@/lib/indeling/kijker";
 import type { IndelingAntwoord } from "@/lib/indeling/antwoord";
 import { EDITOR_PARAM, editorUitUrl } from "@/lib/indeling/indeling-url";
@@ -154,6 +154,10 @@ type Channel = "google" | "meta" | "linkedin" | "microsoft" | "blended";
 // Eén vaste lege lijst: `kanalen ?? []` maakte bij elke render een nieuwe, en dan ziet de memo om
 // CrossChannelView elke keer een andere prop.
 const GEEN_KANALEN: Kanaal[] = [];
+
+// Een bekende viewer zolang het Overzicht-deel van zijn indeling niet gelezen is (het laadt, of het was
+// niet te lezen): geen logboek en geen Wat nu op een kanaaltabblad (taak 6, docs/indeling-laden.md).
+const GEEN_KIJKERBLOKKEN: ReadonlySet<BlokId> = new Set<BlokId>();
 
 const CHANNELS: { id: Channel; label: string; icon: React.ReactNode }[] = [
   { id: "blended", label: "Alle kanalen", icon: <Layers className="w-3.5 h-3.5" /> },
@@ -587,7 +591,12 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
     const gekozen = concept ?? getoond.indeling;
     return kijker ? voorKijker(gekozen) : gekozen;
   }, [concept, getoond, kijker]);
-  const standaardOpmaak = isStandaardOpmaak(dashboardIndeling);
+  // Taak 6: zonder beginwaarde (een navigatie binnen de app) is er tot de eerste lezing GEEN indeling, en
+  // tekent Alle kanalen een laadvlak in plaats van de standaard die daarna omsprong. Niet met ?indeling=
+  // of een concept: die hangen niet van de lezing af. Tijdens het wachten is het ook geen standaardopmaak,
+  // zodat Wat nu niet eerst los staat en daarna het raster in springt.
+  const overzichtWacht = wachtOpOverzicht({ laadt: indeling.overzichtLaadt, metUrl: getoond.bron === "url", metConcept: concept !== null });
+  const standaardOpmaak = !overzichtWacht && isStandaardOpmaak(dashboardIndeling);
   const indelingWeergave = nieuweWeergave ? "nieuw" : "oud";
   const indelingBlokken = blokkenVanIndeling(dashboardIndeling, indelingWeergave);
   // Een tekst en geen lijst: CrossChannelView staat in memo.
@@ -599,7 +608,11 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
   // kanaal (magAanpassenKanaal, hieronder). Zonder die rechten: niets, ook geen uitgegrijsde knop; dat
   // eigen indelingen bij Growth horen, staat in het beheer.
   const magAanpassen = indeling.rechten.eigen && !kijker;
-  const kopMetGrafiek = standaardOpmaak || channel !== "blended" || indelingBlokken.includes("maandtrend");
+  // Tijdens het wachten (taak 6) staat op Alle kanalen het laadvlak van de grafiek, niet de grafiek: het
+  // beurssjabloon (en een eigen lijst) heeft hem niet, en dan stond hij er eerst en verdween hij daarna.
+  // Nu wordt het vlak de grafiek, of verdwijnt een laadvlak.
+  const kopMetGrafiek = standaardOpmaak || overzichtWacht || channel !== "blended" || indelingBlokken.includes("maandtrend");
+  const grafiekWacht = overzichtWacht && channel === "blended";
   // Op een kanaal staan het logboek en Wat nu er los van de indeling. Een viewer krijgt ze daar alleen
   // als zijn GELDENDE indeling ze toont (zonder ?indeling=, net als de route): de route
   // /api/overzicht/logboek weigert hem anders met een 403 (lib/indeling/kijker-toegang.ts), en dan
@@ -609,7 +622,10 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
   // sprong de opmaak daarna. Een viewer die in die korte tijd nog onbekend is, krijgt het blok heel
   // even te zien, maar de route geeft hem een 403 of 503 zonder data.
   const kijkerZeker = indeling.kijker || toegang.role === "viewer";
-  const kijkerZicht = useMemo(() => (kijkerZeker ? kijkerBlokIds(geldendeIndeling.indeling) : null), [kijkerZeker, geldendeIndeling]);
+  // Fail-closed (taak 6): zolang het Overzicht-deel niet gelezen is (het laadt, of het bleef na de nieuwe
+  // poging onleesbaar: klantIndeling undefined), krijgt een bekende viewer ze niet, ook niet na de wacht.
+  // Anders gaf de productstandaard ze hem, en weigerde de route daarna met een 403.
+  const kijkerZicht = useMemo(() => (kijkerZeker ? (indeling.klantIndeling === undefined ? GEEN_KIJKERBLOKKEN : kijkerBlokIds(geldendeIndeling.indeling)) : null), [kijkerZeker, indeling.klantIndeling, geldendeIndeling]);
   const kijkerZiet = (id: "logboek" | "watnu") => kijkerZicht?.has(id) ?? true;
   // En het adres zelf rechtzetten als er iets staat wat niet kan (een onbekend kanaal, een kanaal
   // dat deze klant niet heeft, of een kanaal bij een klant zonder kiezer): dan staat er geen adres
@@ -699,6 +715,14 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
   // overschreef Opslaan een keuze die niet te zien was.
   const magAanpassenKanaal = indeling.rechten.eigen && !kijker && indeling.kanalenGelezen;
   const kanaalOmschrijving = (k: Kanaal) => (kanaalTekst[k] === null ? "standaard" : "eigen indeling");
+  // Taak 6: het kanaaltabblad onder de bovenkant wacht ook op zijn eerste lezing (wachtOpKanaal), op
+  // kanaalOnder (het tabblad dat getoond wordt) en met dezelfde adresbalkregel als kanaalTekst.
+  const tabbladWacht = kanaalOnder === "blended"
+    ? overzichtWacht
+    : wachtOpKanaal({ laden: indeling.kanalenLaden, kijker, metUrl: kanaalIndelingUitUrl(kanaalOnder, kanaalOnder === channel ? kanaalParam : null, indelingParam) !== null });
+  // Het merkteken data-indeling-stand (docs/indeling-laden.md): wat het tabblad nu tekent, uit dezelfde
+  // tekst die het tabblad krijgt (null = de standaardopmaak, "" = een leeg raster).
+  const indelingStand = indelingStandUit({ wacht: tabbladWacht, raster: kanaalOnder === "blended" ? rasterTekst : kanaalTekst[kanaalOnder] });
   // Wat de knop "Pagina aanpassen" opent (null: geen knop, geen weergaveregel, geen link, geen hint;
   // lib/indeling/pagina-aanpassen.ts), en waar het paneel opent: bovenaan (de knop) of bij "Blok
   // toevoegen" (de link onderaan het Overzicht). Staat het paneel al open, dan zet de link die stap in
@@ -1074,6 +1098,7 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
               taal={indeling.taal}
               reserveerKaarten={reserveerKaartenrij({ kanalenBekend: kanalen !== null, geheugen: balkGeheugen, nieuw: true, meerdereVerwacht: isDemoClientId(client.id) })}
               metGrafiek={kopMetGrafiek}
+              grafiekWacht={grafiekWacht}
             />
           )}
           {activeTab === "dashboard" && voorstelbalk}
@@ -1162,6 +1187,7 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
               className={`space-y-6 transition-opacity ${onderLooptAchter ? "opacity-60" : ""}`}
               aria-busy={onderLooptAchter || undefined}
               data-tabblad-kanaal={kanaalOnder}
+              data-indeling-stand={indelingStand}
             >
               {/* De kanaaltabs en de KPI-band staan hierboven, buiten de datapoort. */}
               {/* Een viewer bij wie de kanaalindeling ook na de nieuwe poging niet te lezen was: het raster
@@ -1176,27 +1202,38 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
                   </button>
                 </div>
               )}
-              {/* Op kanaalOnder en niet op channel: het tabblad volgt de klik een render later
-                  (zie useDeferredValue hierboven). De tabbladen staan in memo. */}
-              {kanaalOnder === "meta" && <MetaView clientId={client.id} geoClone={geoClone} edition={upcomingEdition} meerdereKanalen={(kanalen?.length ?? 0) > 1} nieuw={nieuweWeergave} indeling={kanaalTekst.meta} />}
-              {kanaalOnder === "linkedin" && <LinkedInView clientId={client.id} geoClone={geoClone} edition={upcomingEdition} meerdereKanalen={(kanalen?.length ?? 0) > 1} nieuw={nieuweWeergave} indeling={kanaalTekst.linkedin} />}
-              {kanaalOnder === "microsoft" && <MicrosoftView clientId={client.id} geoClone={geoClone} edition={upcomingEdition} meerdereKanalen={(kanalen?.length ?? 0) > 1} nieuw={nieuweWeergave} indeling={kanaalTekst.microsoft} />}
-              {kanaalOnder === "blended" && <CrossChannelView clientId={client.id} kanalen={kanalen ?? GEEN_KANALEN} edition={upcomingEdition} nieuw={nieuweWeergave} googleData={nieuweWeergave ? clientData.data : null}
-                blokken={rasterTekst} metrics={metricsTekst} geoClone={geoClone} onBeoordeel={naarBeoordelen} onKies={setChannel} />}
-              {kanaalOnder === "google" && (
-                <GoogleView
-                  clientId={client.id}
-                  geoClone={geoClone}
-                  edition={upcomingEdition}
-                  meerdereKanalen={(kanalen?.length ?? 0) > 1}
-                  detectedCountries={clientData.detectedCountries}
-                  countryFilter={countryFilter}
-                  onCountryFilterChange={setCountryFilter}
-                  tijdas={tijdas}
-                  onTijdasChange={setTijdas}
-                  nieuw={nieuweWeergave}
-                  indeling={kanaalTekst.google}
-                />
+              {/* Taak 6: zolang de eerste lezing van deze klant er niet is, een laadvlak en niet de
+                  standaard (die daarna omsprong). Hetzelfde vlak als de datapoort, zodat het naadloos
+                  aansluit. Binnen OnderdeelGrens en de tab-div, zoals de views. */}
+              {tabbladWacht ? (
+                <div data-indeling-laadt aria-busy="true">
+                  <PaginaLaadvlak metBand={false} />
+                </div>
+              ) : (
+                <>
+                  {/* Op kanaalOnder en niet op channel: het tabblad volgt de klik een render later
+                      (zie useDeferredValue hierboven). De tabbladen staan in memo. */}
+                  {kanaalOnder === "meta" && <MetaView clientId={client.id} geoClone={geoClone} edition={upcomingEdition} meerdereKanalen={(kanalen?.length ?? 0) > 1} nieuw={nieuweWeergave} indeling={kanaalTekst.meta} />}
+                  {kanaalOnder === "linkedin" && <LinkedInView clientId={client.id} geoClone={geoClone} edition={upcomingEdition} meerdereKanalen={(kanalen?.length ?? 0) > 1} nieuw={nieuweWeergave} indeling={kanaalTekst.linkedin} />}
+                  {kanaalOnder === "microsoft" && <MicrosoftView clientId={client.id} geoClone={geoClone} edition={upcomingEdition} meerdereKanalen={(kanalen?.length ?? 0) > 1} nieuw={nieuweWeergave} indeling={kanaalTekst.microsoft} />}
+                  {kanaalOnder === "blended" && <CrossChannelView clientId={client.id} kanalen={kanalen ?? GEEN_KANALEN} edition={upcomingEdition} nieuw={nieuweWeergave} googleData={nieuweWeergave ? clientData.data : null}
+                    blokken={rasterTekst} metrics={metricsTekst} geoClone={geoClone} onBeoordeel={naarBeoordelen} onKies={setChannel} />}
+                  {kanaalOnder === "google" && (
+                    <GoogleView
+                      clientId={client.id}
+                      geoClone={geoClone}
+                      edition={upcomingEdition}
+                      meerdereKanalen={(kanalen?.length ?? 0) > 1}
+                      detectedCountries={clientData.detectedCountries}
+                      countryFilter={countryFilter}
+                      onCountryFilterChange={setCountryFilter}
+                      tijdas={tijdas}
+                      onTijdasChange={setTijdas}
+                      nieuw={nieuweWeergave}
+                      indeling={kanaalTekst.google}
+                    />
+                  )}
+                </>
               )}
               {/* Het einde van de trechter in de nieuwe weergave: de open voorstellen en to-do's, met
                   de weg naar Bevindingen. Met de schakelaar uit staat hier niets. */}
