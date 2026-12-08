@@ -1,6 +1,6 @@
 -- 125: videokwartielen in google_metrics als fractie, niet als geheel getal
 --
--- NIET GEDRAAID. Alleen met akkoord van de eigenaar.
+-- GEDRAAID op 8 december 2026, met akkoord van de eigenaar.
 --
 -- Aanleiding (8 december 2026, eerste echte sync): Google geeft video_quartile_p25..p100 als
 -- fractie (0,0069 = 0,69%). ads_campaign_monthly_legacy bewaart ze als numeric, maar
