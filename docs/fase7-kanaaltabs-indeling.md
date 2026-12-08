@@ -1,7 +1,7 @@
 # Fase 7: de kanaaltabbladen indeelbaar (Google, Meta, LinkedIn, Microsoft)
 
 Gebouwd op 7 december 2026 (besluit eigenaar: alle stappen van `docs/ontwerp-dashboard-indelingen.md`
-bouwen). Migratie 122 is GESCHREVEN en NIET GEDRAAID. Dit document is de bouwspecificatie na de
+bouwen). Migratie 122 is GEDRAAID op 8 december 2026 (akkoord eigenaar). Dit document is de bouwspecificatie na de
 kritiekronde, ingekort tot wat geldt. De regels zelf staan in de koppen van
 `lib/indeling/kanaal-catalogus.ts`, `kanaal-indeling.ts`, `keuze-opslag.ts` (sectie Kanaaltabbladen)
 en `components/dashboard/kanaal-raster.tsx`.

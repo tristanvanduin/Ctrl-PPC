@@ -188,12 +188,12 @@ async function main(): Promise<void> {
   {
     const m = bron("scripts/migrations/122_dashboard_indelingen_kanaaltabs.sql");
     const code = m.split("\n").filter((r) => !r.trim().startsWith("--")).join("\n");
-    check("status NIET GEDRAAID", /STATUS: NIET GEDRAAID/.test(m));
+    check("status GEDRAAID (8 december 2026, akkoord eigenaar)", /STATUS: GEDRAAID 8 december 2026/.test(m));
     check("de oude check weg, de nieuwe met vijf waarden, in één transactie",
       /drop constraint if exists dashboard_indelingen_tab_check/.test(code) && /check \(tab in \('overzicht', 'google', 'meta', 'linkedin', 'microsoft'\)\)/.test(code)
       && /^begin;/m.test(code) && /^commit;/m.test(code));
     check("geen drop table, geen grant, geen policy", !/drop table|grant |policy/i.test(code));
-    check("README_MIGRATIES noemt 122 als niet gedraaid", /- 122 dashboard_indelingen_kanaaltabs: NIET GEDRAAID/.test(bron("scripts/migrations/README_MIGRATIES.md")));
+    check("README_MIGRATIES noemt 122 als gedraaid", /- 122 dashboard_indelingen_kanaaltabs: GEDRAAID 8 december 2026/.test(bron("scripts/migrations/README_MIGRATIES.md")));
   }
 
   console.log("T-P de route: rechten, pakket, migratie 122");

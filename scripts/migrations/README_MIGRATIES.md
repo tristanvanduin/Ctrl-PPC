@@ -89,13 +89,13 @@ registreert elke toegepaste migratie met checksum in schema_migrations.
   credit_ledger (SELECT blijft): daar staan de betaal- en kostenschakelaars (lib/auth/betaalschakelaars.ts,
   docs/platformbeheer.md). Vandaag houdt RLS (alleen SELECT-policies) het al tegen; dit is de tweede laag,
   zoals 115. De app schrijft deze tabellen alleen met de service-rol.
-- 121 indeling_ai_voorstellen: NIET GEDRAAID (klaargezet 7 december 2026, dashboard-indelingen fase 8).
+- 121 indeling_ai_voorstellen: GEDRAAID 8 december 2026 (akkoord eigenaar; klaargezet 7 december 2026, dashboard-indelingen fase 8).
   Het dagplafond van het AI-voorstel ("Stel een indeling voor"): een tabel met een rij per voorstel en
   de rpc claim_indeling_ai_voorstel (atomair, advisory lock per bureau en UTC-dag, hooguit 20). Alleen
   de service-rol; RLS aan zonder policy. Zonder deze migratie geeft POST /api/indeling/voorstel een 503
   en roept hij geen model aan (fail closed); INDELING_AI staat standaard uit. Draaien pas met akkoord
   van de eigenaar. Terugweg in de kop van het bestand (alleen tellers).
-- 122 dashboard_indelingen_kanaaltabs: NIET GEDRAAID (klaargezet 7 december 2026, dashboard-indelingen
+- 122 dashboard_indelingen_kanaaltabs: GEDRAAID 8 december 2026 (akkoord eigenaar; klaargezet 7 december 2026, dashboard-indelingen
   fase 7). Verruimt alleen de check op `tab` naar 'overzicht', 'google', 'meta', 'linkedin',
   'microsoft', zodat een eigen indeling per kanaaltabblad in dezelfde tabel kan. RLS, grants en
   indexen ongewijzigd. Zonder 122 werkt de app zoals nu: elk kanaaltabblad toont zijn standaard, en

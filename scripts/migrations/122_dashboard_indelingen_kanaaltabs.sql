@@ -1,6 +1,6 @@
 -- 122: dashboard_indelingen voor de kanaaltabbladen (dashboard-indelingen fase 7).
 --
--- STATUS: NIET GEDRAAID. Klaargezet op 7 december 2026 (fase 7). Draaien pas met akkoord van de
+-- STATUS: GEDRAAID 8 december 2026 (akkoord eigenaar; nagekeken: de check staat overzicht, google, meta, linkedin en microsoft toe). Klaargezet op 7 december 2026 (fase 7). Draaien pas met akkoord van de
 -- eigenaar, in de SQL-editor van Supabase (als postgres), of:
 --   node scripts/supabase-sql.mjs --file scripts/migrations/122_dashboard_indelingen_kanaaltabs.sql
 -- Eén transactie; nog een keer draaien verandert niets (drop constraint if exists, dan dezelfde check).

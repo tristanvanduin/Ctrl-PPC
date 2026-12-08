@@ -58,7 +58,7 @@
 // ── KOSTEN ──────────────────────────────────────────────────────────────────
 //
 // Dagplafond per bureau (INDELING_AI_DAGPLAFOND, 20 voorstellen, UTC-dag), geclaimd in de database
-// vóór de eerste aanroep (migratie 121, NIET GEDRAAID; zonder: 503, fail closed). Ook het
+// vóór de eerste aanroep (migratie 121, gedraaid op 8 december 2026; zonder die tabel: 503, fail closed). Ook het
 // maandplafond per bureau (controleerPlafond). Eén voorstel kan meer betaalde pogingen zijn: stap 1
 // hooguit 2 (pogingen: 2), stap 2 hooguit POGINGEN_PER_AANROEP per model in de keten van het lichte
 // niveau; de schatting voor het maandplafond telt dat (ai-voorstel-server.ts). Elke aanroep logt in

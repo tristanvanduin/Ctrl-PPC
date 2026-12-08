@@ -23,7 +23,7 @@ import { verwerkKanaalAanvraag } from "@/lib/indeling/kanaal-aanvraag";
  * het recht, de bureaugrens en het pakket. Staat de controle uit (O1_AUTH_ENFORCED=false buiten Vercel),
  * dan alleen het pakket.
  *
- * MIGRATIE 122 (NIET GEDRAAID): zonder de verruimde check op `tab` een 409 met de reden, en niets
+ * MIGRATIE 122 (gedraaid op 8 december 2026): zonder de verruimde check op `tab` een 409 met de reden, en niets
  * geschreven. Zie scripts/migrations/122_dashboard_indelingen_kanaaltabs.sql.
  */
 export async function POST(request: Request) {

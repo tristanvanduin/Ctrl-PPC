@@ -246,7 +246,7 @@ Stap 1 is het beslisniveau (sjabloon uit een vaste set zonder Management, drempe
 voorstel); bij een fout of ongeldig antwoord de regels van `stelSjabloonVoor`, nooit een ander model.
 Naar het model gaan alleen kenmerken (`AiKenmerken`): geen bedragen, namen of ids. De AI slaat nooit
 op: het voorstel is een concept, alleen Opslaan schrijft. Dagplafond 20 per bureau per UTC-dag via
-migratie 121 (NIET GEDRAAID; zonder: 503 en geen modelaanroep, fail closed), plus het maandplafond.
+migratie 121 (GEDRAAID op 8 december 2026; zonder die tabel: 503 en geen modelaanroep, fail closed), plus het maandplafond.
 Elke aanroep in `llm_usage` (sop_type `indeling`). Toets: `lib/indeling/__indeling_ai_test.ts`, met
 nep-beslis en nep-niveau; een echte proefbankronde is een aparte stap met akkoord. Spec: `docs/fase8-indeling-ai.md`.
 

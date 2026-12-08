@@ -1,6 +1,6 @@
 -- 121_indeling_ai_voorstellen.sql
 --
--- STATUS: NIET GEDRAAID. Klaargezet op 7 december 2026 bij fase 8 van de dashboard-indelingen
+-- STATUS: GEDRAAID 8 december 2026 (akkoord eigenaar; nagekeken: RLS aan, alleen service_role op tabel en functie). Klaargezet op 7 december 2026 bij fase 8 van de dashboard-indelingen
 -- ("Stel een indeling voor", lib/indeling/ai-voorstel.ts).
 --
 -- Draaien pas met akkoord van de eigenaar:

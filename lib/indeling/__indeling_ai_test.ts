@@ -316,8 +316,8 @@ async function main() {
     check("T23 maandplafond: 429, 0 rpc, 0 aanroepen", r23.status === 429 && r23.body.code === "maandplafond" && r23.body.error === "X" && dm.rpcAanroepen.length === 0 && bm.aanroepen.length === 0, JSON.stringify(r23));
 
     const sql = bron("scripts/migrations/121_indeling_ai_voorstellen.sql");
-    check("T24 migratie: NIET GEDRAAID, RLS, revoke, geen policy",
-      /STATUS: NIET GEDRAAID/.test(sql) && /enable row level security/.test(sql) && /revoke all on table indeling_ai_voorstellen from public, anon, authenticated/.test(sql) && !/create policy/i.test(sql));
+    check("T24 migratie: GEDRAAID (8 december 2026), RLS, revoke, geen policy",
+      /STATUS: GEDRAAID 8 december 2026/.test(sql) && /enable row level security/.test(sql) && /revoke all on table indeling_ai_voorstellen from public, anon, authenticated/.test(sql) && !/create policy/i.test(sql));
     check("T24 migratie: slot, grens, rechten op de functie, geen security definer",
       /pg_advisory_xact_lock/.test(sql) && /if v_aantal >= p_max/.test(sql)
       && /revoke execute on function claim_indeling_ai_voorstel\(uuid, text, uuid, text, integer\) from public, anon, authenticated/.test(sql)
