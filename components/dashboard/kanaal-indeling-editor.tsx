@@ -36,7 +36,7 @@ import {
 import { blokMenuActies, buurIndex } from "@/lib/indeling/editor-staat";
 import { kanaalProefrunZin, type Proefrun } from "@/lib/indeling/bureaustandaard";
 import type { IndelingRechten } from "@/lib/indeling/antwoord";
-import { TOEVOEG_KOP_ID, type PaneelStap } from "@/lib/indeling/pagina-aanpassen";
+import { TOEVOEG_KOP_ID, VAST_UITLEG, type PaneelStap } from "@/lib/indeling/pagina-aanpassen";
 import {
   ANNULEER_KLASSE, BlokMenu, DoelKeuze, Groepkop, KlantZietSchakelaar, PaneelKop, PaneelUitleg, PRIMAIR_KLASSE, Stap, TERUG_KLASSE, ToevoegRij,
   VoetKnoppen, escapeVoorIetsAnders, zichtbaarFocusbaar,
@@ -247,7 +247,7 @@ export function KanaalIndelingEditor({ clientId, klantNaam, kanaal, weergave, be
                 const omhoog = buurIndex(groep, i, -1);
                 const omlaag = buurIndex(groep, i, 1);
                 const uitleg: string[] = [];
-                if (vast) uitleg.push("Vergrendeld: de cijfercontrole leest de cijfers in dit blok. Daarom kan het in deze indeling niet weg en niet verborgen worden voor de klant.");
+                if (vast) uitleg.push(VAST_UITLEG);
                 // Een blok zonder iets te tonen (de beursweken zonder beurs) staat er wel, en komt terug
                 // zodra het er is; het tabblad laat het nu weg.
                 if (leeg) uitleg.push(`Nu leeg: ${def.voorwaarde}. Het blok blijft in de lijst en verschijnt zodra er iets te tonen is.`);
@@ -270,7 +270,8 @@ export function KanaalIndelingEditor({ clientId, klantNaam, kanaal, weergave, be
                             </PaneelUitleg>
                           )}
                         </div>
-                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-micro text-muted-foreground">
+                        {/* relative: boven het raakvlak van de i, zie indeling-editor.tsx. */}
+                        <div data-blok-tweede-regel className="relative flex flex-wrap items-center gap-x-2 gap-y-0.5 text-micro text-muted-foreground">
                           <span>{MAAT_TEKST[def.maat]}</span>
                           {leeg && <span className="rounded bg-gray-100 px-1.5 py-px text-micro text-muted-foreground">nu leeg</span>}
                           <span className="ml-auto">

@@ -17,9 +17,9 @@ import { KANAAL_TABS, kanaalBlokken, kanaalDefinitie } from "./kanaal-catalogus"
 import { PRODUCTSTANDAARD, SJABLOON_UITLEG, STANDAARD_PER_WEERGAVE, type DashboardIndeling } from "./sjablonen";
 import { GEEN_RECHTEN, indelingRechten, isKijker, type IndelingGebruikerServer } from "./indeling-server";
 import { kijkerVoorPagina } from "./use-indeling";
-import { beginConcept, blokGroepen, blokMenuActies, buurIndex, galerij, isAltijdBovenaan, isVast, kiesSjabloon, verplaats, zetVoorKlant } from "./editor-staat";
+import { beginConcept, blokGroepen, blokMenuActies, buurIndex, galerij, isAltijdBovenaan, isVast, kiesSjabloon, kiesSjabloonVoor, opslagActie, verplaats, zetVoorKlant } from "./editor-staat";
 import {
-  HINT_VOORVOEGSEL, TOEVOEG_KOP_ID, hintSleutel, leesHintGezien, markeerHintGezien, paginaAanpassenDoel, toonHint, weergaveTekstKanaal,
+  HINT_VOORVOEGSEL, KOP_IN_WEERGAVE_UITLEG, TOEVOEG_KOP_ID, VAST_UITLEG, hintSleutel, leesHintGezien, markeerHintGezien, paginaAanpassenDoel, toonHint, weergaveTekstKanaal,
   weergaveTekstOverzicht,
 } from "./pagina-aanpassen";
 import { IndelingEditor } from "../../components/dashboard/indeling-editor";
@@ -77,7 +77,11 @@ console.log("[K] rechten op de knop: dezelfde booleans als de oude balk");
   check("T-K6 de link alleen achter aanpasDoel", tel(dash, /<VoegBlokToeLink /g) === 1 && /\{aanpasDoel !== null && <VoegBlokToeLink /.test(dash));
   check("T-K6 zonder regel tekent de tabrij precies als vroeger (geen lege rij voor een viewer of Basis)",
     /\) : <div className="max-w-full overflow-x-auto">\{tabnav\}<\/div>\}/.test(dash)
-    && /if \(rechts\) \{\s*return \(/.test(dash) && /rechts = null \}/.test(dash));
+    && /if \(rechts && \(zichtbareTabs\(beschikbaar\)\.length > 0 \|\| ladenMetBalk\)\) \{\s*return \(/.test(dash) && /rechts = null \}/.test(dash));
+  // Ronde 2: bij een klant met één kanaal kwam er voor wie mag aanpassen een nieuwe rij boven de band
+  // zodra de rechten binnen waren (de band sprong omlaag). Nu alleen naast tabs of hun gereserveerde plek.
+  check("T-K7 de weergaveregel maakt nooit een eigen rij: zonder tabs (en zonder gereserveerde plek) geen regel",
+    !/if \(rechts\) \{/.test(dash) && /if \(rechts && \(zichtbareTabs\(beschikbaar\)\.length > 0 \|\| ladenMetBalk\)\)/.test(dash));
 }
 
 // ── De knop opent de juiste editor per tab ─────────────────────────────────────────────────────
@@ -93,6 +97,11 @@ console.log("[D] de knop opent de editor van het tabblad");
     /if \(aanpasDoel === "overzicht"\) setEditorOpen\(true\);/.test(open) && /else if \(aanpasDoel === "kanaal"\) setKanaalEditorOpen\(true\);/.test(open), open);
   check("T-D2 de knop opent bovenaan, beide editors krijgen de stap",
     /onOpen=\{\(\) => openPaneel\("sjabloon"\)\}/.test(dash) && tel(dash, /beginStap=\{paneelStap\}/g) === 2);
+  check("T-D2 paneelStap terug op 'sjabloon' bij elk sluiten en bij ?editor=open (geen stap 3 die blijft hangen)",
+    tel(dash, /onSluit=\{\(\) => \{ set(?:Kanaal)?EditorOpen\(false\); setPaneelStap\("sjabloon"\); \}\}/g) === 2
+    && /setKanaalEditorOpen\(true\); setEditorOpen\(false\); setPaneelStap\("sjabloon"\);/.test(dash)
+    && tel(dash, /setKanaalEditorOpen\(true\)|setEditorOpen\(true\)/g) === 3
+    && dash.indexOf("const [paneelStap, setPaneelStap]") < dash.indexOf('setPaneelStap("sjabloon"); }\n'));
   check("T-D2 de editors zelf: dezelfde voorwaarden als vóór het herontwerp",
     /editorOpen && magAanpassen && activeTab === "dashboard" && channel === "blended" && \(\s*<IndelingEditor/.test(dash)
     && /kanaalEditorOpen && magAanpassenKanaal && activeTab === "dashboard" && channel !== "blended" && \(\s*<KanaalIndelingEditor/.test(dash));
@@ -106,7 +115,7 @@ console.log("[D] de knop opent de editor van het tabblad");
   const ssr = html(h(PaginaAanpassenKnop, { doel: "overzicht", open: false, onOpen: () => {} }));
   check("T-D3 bij SSR: alleen de telefoonvariant in de kopregel, niets dat daarna naar de bovenbalk springt",
     /useSyncExternalStore\(geenAbonnement, \(\) => document\.getElementById\(TOPBALK_SLOT\), \(\) => undefined\)/.test(knopBron)
-    && /<div class="relative order-2 sm:hidden" data-pagina-aanpassen-plek="kopregel">/.test(ssr) && tel(ssr, /data-pagina-aanpassen-plek=/g) === 1
+    && /<div class="sm:relative order-2 sm:hidden" data-pagina-aanpassen-plek="kopregel">/.test(ssr) && tel(ssr, /data-pagina-aanpassen-plek=/g) === 1
     && /if \(aanhechting === null\) return knop\("kopregel", "order-2 sm:order-4"\);/.test(knopBron), ssr.slice(0, 200));
   check("T-D3 op een telefoon tekst én icoon (schets Plaatsing), ook in de SSR-render",
     /<svg[^>]*lucide-pencil[\s\S]*Pagina aanpassen<\/button>/.test(ssr) && /aria-expanded="false"/.test(ssr), ssr.slice(0, 600));
@@ -242,6 +251,52 @@ const rij = (html_: string, id: string) => html_.match(new RegExp(`<li[^>]*data-
   check("T-P10 geen losse uitlegteksten meer in de rijen", !/staat bovenaan, in de kop|gaat samen met|niet voor klant<\/span>/.test(std));
   check("T-P10 die uitleg staat nu achter een i", /Uitleg bij Doel en voortgang/.test(mgmt) && /Uitleg bij altijd bovenaan/.test(std) && /Uitleg bij de blokken/.test(std));
 
+  // ── Ronde 2 van de review ──
+  // Op een telefoon kon een volger (standaard of bureaustandaard) zijn sjabloon niet meer vastzetten: de
+  // keuzelijst vuurt geen onChange op hetzelfde sjabloon, en de knop stond er alleen bij "aangepast".
+  const mobiel = (x: string) => x.slice(x.indexOf('class="space-y-2 sm:hidden"'), x.indexOf("2 · Blokken"));
+  const bureauVolger = editor({ begin: { sjabloon: "leadgen_b2b", blokken: null }, bron: "bureau", bureauIndeling: { sjabloon: "leadgen_b2b", blokken: null } });
+  check("T-P13 mobiel, volger (bureaustandaard): een knop zet het huidige sjabloon vast als eigen keuze",
+    /<button type="button" data-sjabloon-opnieuw="true"[^>]*>Gebruik Leadgen B2B als eigen keuze<\/button>/.test(mobiel(bureauVolger)), mobiel(bureauVolger).slice(0, 900));
+  check("T-P13 mobiel, volger (productstandaard): ook", />Gebruik Standaard als eigen keuze<\/button>/.test(mobiel(std)));
+  check("T-P13 mobiel, eigen keuze zonder aanpassing: geen knop (er is niets vast te zetten)", !/data-sjabloon-opnieuw/.test(mobiel(mgmt)));
+  check("T-P13 de knop is de klik op het huidige kaartje (kiesSjabloonVoor via kiesSjabloonKaart), ook bij volgt",
+    /\{\(concept\.aangepast \|\| concept\.volgt\) && \(\s*<button type="button" data-sjabloon-opnieuw onClick=\{\(\) => kiesSjabloonKaart\(concept\.sjabloon\)\}/.test(editorBron));
+  const vastgezet = kiesSjabloonVoor("leadgen_b2b", "nieuw", "klant", { sjabloon: "leadgen_b2b", blokken: null });
+  check("T-P13 en die klik maakt van de volger een eigen keuze (zoals de oude chip)", !vastgezet.volgt && opslagActie(vastgezet).soort !== "niets", JSON.stringify(opslagActie(vastgezet)));
+
+  // De uitleg "staat bovenaan, in de kop" was voor Verloop per maand in de nieuwe weergave verdwenen.
+  // De inhoud van een bubbel rendert niet bij SSR (een gesloten popover): de i zelf in de html, de zin in de bron.
+  check("T-P14 nieuwe weergave: Verloop per maand heeft een i, en die zegt dat hij in de kop staat",
+    /aria-label="Uitleg bij Verloop per maand"/.test(rij(mgmt, "maandtrend")) && KOP_IN_WEERGAVE_UITLEG.includes("in de kop")
+    && /if \(!kop && def\.plek\[weergave\] === "kop"\) uitleg\.push\(KOP_IN_WEERGAVE_UITLEG\);/.test(editorBron)
+    && BLOK_CATALOGUS.maandtrend.plek.nieuw === "kop" && BLOK_CATALOGUS.maandtrend.plek.oud === "raster" && !isAltijdBovenaan("maandtrend"));
+  const mgmtOud = editor({ begin: { sjabloon: "management", blokken: null }, bron: "keuze", weergave: "oud" });
+  check("T-P14 vertrouwde weergave: daar staat hij in het raster, dus geen i", !/Uitleg bij Verloop per maand/.test(rij(mgmtOud, "maandtrend")));
+  check("T-P14 de kopblokken zelf ('Altijd bovenaan') krijgen geen i (alleen vast of gedeelde reeks)", !/Uitleg bij Kerncijfers|Uitleg bij Kanaalkaarten/i.test(std));
+
+  // Geen interne vaktaal in de i van een rij.
+  const kanaalHtml = html(h(KanaalIndelingEditor, {
+    clientId: "k1", klantNaam: "deze klant", kanaal: "google", weergave: "nieuw", begin: null, bron: "product",
+    context: { beurs: false, geoClone: false }, rechten: { schrijven: true, eigen: true, bureau: true }, bureaustandaardStaat: false,
+    onConcept: () => {}, slaOp: async () => null, volg: async () => null, onSluit: () => {}, onBureauOpgeslagen: () => {},
+  }));
+  for (const [naam, x] of [["Standaard", std], ["Management", mgmt], ["Lokaal", editor({ begin: { sjabloon: "lokaal", blokken: null }, bron: "keuze" })], ["kanaal", kanaalHtml]] as const) {
+    check(`T-P15 ${naam}: geen 'cijfercontrole' of 'merktekens' in het paneel`, !/cijfercontrole|merkteken/i.test(x));
+  }
+  // De bubbels zelf renderen niet bij SSR: daarom ook de bron, zonder commentaarregels.
+  const code = (src: string) => src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
+  check("T-P15 geen 'cijfercontrole' of 'merkteken' in een tekst van de editors (alleen in commentaar)",
+    !/cijfercontrole|merkteken/i.test(code(editorBron)) && !/cijfercontrole|merkteken/i.test(code(kanaalBron)), (code(editorBron) + code(kanaalBron)).match(/.*(cijfercontrole|merkteken).*/i)?.[0] ?? "");
+  check("T-P15 vergrendeld: de gewone uitleg, in beide editors, en een i bij het vergrendelde blok",
+    /if \(vast\) uitleg\.push\(VAST_UITLEG\);/.test(editorBron) && /if \(vast\) uitleg\.push\(VAST_UITLEG\);/.test(kanaalBron)
+    && /aria-label="Uitleg bij Kanaaltotalen"/.test(rij(std, "kanaaltotalen")) && /kan niet weg of verborgen worden voor de klant/.test(VAST_UITLEG) && !/cijfercontrole|merkteken/i.test(VAST_UITLEG));
+
+  // De tweede regel van een rij ligt boven het raakvlak van de i (een tik op de keuzelijst opent de keuzelijst).
+  check("T-A7 de tweede regel van een rij is relative (boven het raakvlak van de i), beide editors",
+    /<div data-blok-tweede-regel="true" class="relative /.test(rij(mgmt, "doel"))
+    && /data-blok-tweede-regel className="relative /.test(kanaalBron) && /data-blok-tweede-regel className="relative /.test(editorBron));
+
   const sel = mgmt.match(/<select[^>]*aria-label="Metric van Doel en voortgang"[\s\S]*?<\/select>/)?.[0] ?? "";
   check("T-P11 de metric-keuze blijft per blok (compacte keuzelijst)", /value="roas"/.test(sel), sel);
   const lead = editor({ begin: { sjabloon: "management", blokken: null }, bron: "keuze", taal: "leads" });
@@ -337,7 +392,14 @@ console.log("[Z] de rekenregels");
   check("T-Z5 kanaal", weergaveTekstKanaal("standaard", "product").naam === "Standaard" && weergaveTekstKanaal("eigen indeling", "keuze").naam === "Eigen indeling"
     && JSON.stringify(weergaveTekstKanaal("eigen indeling", "bureau")) === '{"naam":"Aangepast","achter":" · bureaustandaard"}');
   const r = html(h(WeergaveRegel, weergaveTekstOverzicht({ sjabloon: "beurs", blokken: null }, "concept")));
-  check("T-Z5 de regel als tekst", r.includes("Weergave: <strong") && r.includes(">Beurs</strong> · voorbeeld, nog niet opgeslagen"), r);
+  check("T-Z5 de regel als tekst", r.includes("Weergave: <strong") && r.includes(">Beurs</strong></span>") && r.includes(">· voorbeeld, nog niet opgeslagen</span>"), r);
+  // Ronde 2: op 390 px kneep de regel de tabs en werd zelf afgekapt; vanaf een tablet kapt alleen de herkomst af.
+  check("T-Z6 de regel niet op een telefoon, de naam kapt niet af, de volle tekst in de title",
+    /class="[^"]*max-sm:hidden[^"]*"/.test(r) && /title="Weergave: Beurs · voorbeeld, nog niet opgeslagen"/.test(r)
+    && /<span class="shrink-0 whitespace-nowrap">Weergave: <strong[^>]*>Beurs<\/strong><\/span>/.test(r)
+    && /<span class="min-w-0 truncate[^"]*">· voorbeeld/.test(r), r);
+  const rKaal = html(h(WeergaveRegel, weergaveTekstOverzicht(PRODUCTSTANDAARD, "product")));
+  check("T-Z6 zonder herkomst geen lege tweede span", tel(rKaal, /<span/g) === 1, rKaal);
 }
 
 // ── Toegankelijkheid ───────────────────────────────────────────────────────────────────────────
@@ -365,10 +427,21 @@ console.log("[A] toegankelijkheid");
     && /aria-haspopup="menu" aria-expanded=\{open\}/.test(paneelBron) && /ArrowDown/.test(paneelBron));
   check("T-A3 de knop", /aria-label="Pagina aanpassen" aria-haspopup="dialog" aria-expanded=\{open\}/.test(knopBron) && /<Pencil /.test(knopBron)
     && /<Pencil className="h-4 w-4 shrink-0" aria-hidden \/>\s*Pagina aanpassen\s*<\/button>/.test(knopBron));
-  check("T-A4 de i in het paneel heeft een raakvlak van 44 px (een prop, geen botsende klasse)",
-    /raakvlak="groot"/.test(paneelBron) && /after:-inset-\[14px\]/.test(html(h(Uitleg, { label: "x", raakvlak: "groot", children: "y" })))
-    && !/after:-inset-1 /.test(html(h(Uitleg, { label: "x", raakvlak: "groot", children: "y" })))
+  // Ronde 2: 44 px alleen op een telefoon (op een desktop opende de bubbel anders al bij hover over de
+  // regel eronder); de twee klassen botsen niet, max-sm en sm sluiten elkaar uit.
+  const groot = html(h(Uitleg, { label: "x", raakvlak: "groot", children: "y" }));
+  check("T-A4 de i in het paneel heeft een raakvlak van 44 px op een telefoon, 24 px vanaf een tablet",
+    /raakvlak="groot"/.test(paneelBron) && / max-sm:after:-inset-\[14px\] sm:after:-inset-1 /.test(groot)
+    && !/ after:-inset-\[14px\]/.test(groot) && !/ after:-inset-1 /.test(groot)
     && /after:-inset-1 /.test(html(h(Uitleg, { label: "x", children: "y" }))));
+  const kruisje = /aria-label="Melding sluiten" onClick=\{\(\) => markeer\(email\)\}\s*className="([^"]*)"/.exec(knopBron)?.[1] ?? "";
+  check("T-A5 het kruisje van de hint: 44 px op een telefoon, 32 px vanaf een tablet",
+    /(^| )h-11( |$)/.test(kruisje) && /(^| )w-11( |$)/.test(kruisje) && /sm:h-8/.test(kruisje) && !/(^| )h-8( |$)/.test(kruisje), kruisje);
+  // Ronde 2: max-sm:fixed zonder top bleef bij scrollen over de cijfers zweven.
+  const hintKlasse = /data-pagina-aanpassen-hint\s*className="([^"]*)"/.exec(knopBron)?.[1] ?? "";
+  check("T-A5 de hint scrolt mee: absolute onder de kopregel op een telefoon, nooit fixed, onder de bovenbalk",
+    !/fixed/.test(hintKlasse) && /(^| )absolute( |$)/.test(hintKlasse) && /max-sm:inset-x-0/.test(hintKlasse) && /(^| )z-30( |$)/.test(hintKlasse)
+    && /className=\{`sm:relative \$\{klasse\}`\}/.test(knopBron) && tel(dash, /<div data-kopregel className="relative /g) === 2, hintKlasse);
   check("T-A5 raakdoelen op een telefoon: 44 px (sluiten, menu, omhoog, schakelaar, toevoegen, voet)",
     /h-11 w-11/.test(paneelBron) && /inline-flex min-h-11 shrink-0 items-center gap-1\.5/.test(paneelBron)
     && /min-h-11 items-center justify-center rounded-lg bg-brand-blue-ink/.test(paneelBron) && /inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border/.test(editorBron));

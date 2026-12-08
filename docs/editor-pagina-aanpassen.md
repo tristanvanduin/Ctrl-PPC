@@ -51,11 +51,16 @@ knop, geen "Weergave:", geen link, geen hint, ook geen uitgegrijsde knop.
 - **De hint** "Nieuw: pas deze pagina aan voor deze klant": eenmalig, weg na een klik op de knop of op
   het kruisje, onthouden per gebruiker in `localStorage` (`ctrl-ppc:hint:pagina-aanpassen:v1:<email>`, elke
   lees- en schrijfactie in try/catch, met een geheugen als terugval). Alleen met een echte sessie: de
-  browserpoorten (zonder login) zien hem nooit.
+  browserpoorten (zonder login) zien hem nooit. Op een telefoon hangt hij `absolute` onder de kopregel
+  (`data-kopregel`, relative) over de volle breedte en scrolt hij mee, onder de bovenbalk (z-30); het
+  kruisje is daar 44 px.
 - **"Weergave: <naam>"** rechts in de tabrij, als platte tekst: in de vertrouwde weergave naast de
-  kanaaltabs (`ChannelTabs rechts=`), in de nieuwe naast de tabnavigatie. Op dezelfde rij zonder wrap
-  (afgekapt met …), zodat hij niets omlaag duwt waar er al tabs staan. Zonder regel (viewer, Basis) is de
-  markup precies die van vroeger. Op een kanaal heet een eigen lijst van het bureau "Aangepast ·
+  kanaaltabs (`ChannelTabs rechts=`), in de nieuwe naast de tabnavigatie. Op dezelfde rij zonder wrap,
+  zodat hij niets omlaag duwt waar er al tabs staan; zonder tabs (een klant met één kanaal) staat hij er
+  niet, want een eigen rij zou de band na het laden van de rechten omlaag duwen. Vanaf een tablet kapt
+  alleen de herkomst af (de naam niet), met de volle tekst in de `title`. Op een telefoon staat hij er
+  niet: hij kneep de tabs tot de helft en werd zelf onleesbaar (de naam staat in stap 1 van het paneel).
+  Zonder regel (viewer, Basis) is de markup precies die van vroeger. Op een kanaal heet een eigen lijst van het bureau "Aangepast ·
   bureaustandaard" (niet "Eigen indeling · bureaustandaard").
 - **"Mist er iets? Voeg een blok toe"** onderaan het Overzicht (Alle kanalen en elk kanaal): opent het
   paneel bij "Blok toevoegen", met de kop in beeld en in focus. Staat het paneel al open, dan doet de klik
@@ -115,5 +120,9 @@ voet vast, rijen `min-w-0` en afgekapt.
 
 Rookproef en kaartoverloop met het paneel open (beide weergaven, elk kanaal, 390 en 1280 px), de
 cijfercontrole als regressie, de knop links van Sparren, Escape/Tab-gedrag, de voet in beeld bij
-scrollen, 44 px raakvlakken, CLS van de weergaveregel (een klant met één kanaal in de vertrouwde weergave
-krijgt voor wie mag aanpassen een regel boven de band), en de hint met een echte login.
+scrollen, 44 px raakvlakken, de hint met een echte login (ook scrollen op 390 px), en de breedte van de
+weergaveregel tussen 640 en 1024 px.
+
+Aan de eigenaar voor te leggen: het woord "Weergave:" in de tabrij botst met de schakelaar "Nieuwe
+weergave" in de kopregel. Het staat zo in de goedgekeurde schets en is daarom niet eigenmachtig veranderd;
+alternatieven zijn "Indeling: <naam>" of "Sjabloon: <naam>".

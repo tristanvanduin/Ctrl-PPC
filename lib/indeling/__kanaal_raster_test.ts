@@ -195,7 +195,7 @@ console.log("R4 RasterCellen, IndelingRaster en KanaalIndelingRaster");
   // "Indeling: ... [Aanpassen]"): dezelfde vraag, de regel noemt wat er staat en op een kanaal het kanaal.
   const regel = renderToStaticMarkup(h(WeergaveRegel, weergaveTekstOverzicht({ sjabloon: "standaard", blokken: null }, "product")));
   check("WeergaveRegel zonder kanaal: 'Weergave: Standaard', zonder herkomst bij de productstandaard",
-    /data-indeling-weergave/.test(regel) && /Weergave: <strong[^>]*>Standaard<\/strong><\/p>$/.test(regel) && !/data-kanaal/.test(regel) && !/·/.test(regel), regel);
+    /data-indeling-weergave/.test(regel) && /Weergave: <strong[^>]*>Standaard<\/strong><\/span><\/p>$/.test(regel) && !/data-kanaal/.test(regel) && !/·/.test(regel), regel);
   const kanaalRegel = renderToStaticMarkup(h(WeergaveRegel, { kanaal: "meta", ...weergaveTekstKanaal("eigen indeling", "keuze") }));
   check("WeergaveRegel op een kanaal: 'Weergave: Eigen indeling' en data-kanaal",
     /data-kanaal="meta"/.test(kanaalRegel) && /Weergave: <strong[^>]*>Eigen indeling<\/strong>/.test(kanaalRegel), kanaalRegel);

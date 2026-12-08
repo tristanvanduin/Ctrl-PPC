@@ -183,7 +183,10 @@ function ChannelTabs({ channel, onChange, beschikbaar, ladenMetBalk = false, rec
    */
   rechts?: React.ReactNode;
 }) {
-  if (rechts) {
+  // Alleen naast echte tabs (of hun gereserveerde plek): bij een klant met één kanaal kwam er anders een
+  // nieuwe rij boven de band zodra de rechten binnen waren, en die duwde de band omlaag (dezelfde
+  // verschuiving die ladenMetBalk wegwerkt). Zonder tabs dus ook geen regel.
+  if (rechts && (zichtbareTabs(beschikbaar).length > 0 || ladenMetBalk)) {
     return (
       <div className="flex min-w-0 items-center gap-3">
         <div className="min-w-0"><ChannelTabs channel={channel} onChange={onChange} beschikbaar={beschikbaar} ladenMetBalk={ladenMetBalk} /></div>
@@ -656,6 +659,9 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
   // klant met één kanaal, of ?kanaal=); komt hij uit op Alle kanalen, dan is het de Overzicht-editor, en
   // gaat de kanaal-editor bij een latere klik op een kanaal niet ongevraagd open.
   const [kanaalEditorOpen, setKanaalEditorOpen] = useState(false);
+  // Waar het paneel opent (beginStap). Terug op "sjabloon" bij elk sluiten en bij ?editor=open: anders
+  // opende een volgende open zonder openPaneel nog bij "Blok toevoegen" na de link.
+  const [paneelStap, setPaneelStap] = useState<PaneelStap>("sjabloon");
   const [kanaalEditorWacht, setKanaalEditorWacht] = useState(() => editorUitUrl(searchParams.get(EDITOR_PARAM)));
   const [kanaalConcept, setKanaalConcept] = useState<KanaalBlokInstelling[] | null>(null);
   const kanaalEditorSleutel = activeTab === "dashboard" && channel !== "blended" ? channel : null;
@@ -670,7 +676,7 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
   // ongevraagd open (ook nadat de kanaal-editor gesloten was).
   if (kanaalEditorWacht && kanalen !== null) {
     setKanaalEditorWacht(false);
-    if (kanaalEditorSleutel !== null) { setKanaalEditorOpen(true); setEditorOpen(false); }
+    if (kanaalEditorSleutel !== null) { setKanaalEditorOpen(true); setEditorOpen(false); setPaneelStap("sjabloon"); }
   }
   const kanaalContext: KanaalBlokContext = { beurs: !!upcomingEdition, geoClone: !!geoClone };
   const kanaalBeurs = kanaalContext.beurs;
@@ -695,8 +701,8 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
   // Wat de knop "Pagina aanpassen" opent (null: geen knop, geen weergaveregel, geen link, geen hint;
   // lib/indeling/pagina-aanpassen.ts), en waar het paneel opent: bovenaan (de knop) of bij "Blok
   // toevoegen" (de link onderaan het Overzicht). Staat het paneel al open, dan zet de link die stap in
-  // beeld (toonToevoegStap); anders doet de editor dat bij openen (beginStap).
-  const [paneelStap, setPaneelStap] = useState<PaneelStap>("sjabloon");
+  // beeld (toonToevoegStap); anders doet de editor dat bij openen (beginStap). paneelStap staat hoger
+  // (bij kanaalEditorOpen): ook ?editor=open zet hem terug.
   const aanpasDoel = paginaAanpassenDoel({ activeTab, channel, magAanpassen, magAanpassenKanaal });
   const openPaneel = (stap: PaneelStap) => {
     setPaneelStap(stap);
@@ -1027,7 +1033,8 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
         // op de kaarten, en de rij kostte vierenvijftig pixels boven het eerste cijfer. Hij is er
         // nog, met dezelfde knop.
         <div className="space-y-2">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          {/* relative: op een telefoon hangt de eenmalige hint van de knop onder deze rij (pagina-aanpassen.tsx). */}
+          <div data-kopregel className="relative flex flex-wrap items-center gap-x-3 gap-y-2">
             <BrandHeaderBar compact geoClone={geoClone} fallbackName={client.name} edition={upcomingEdition} />
             {/* Op een telefoon staat de schakelaar naast de naam en de kiezer op de regel eronder;
                 vanaf een tablet staat alles op één regel, met de schakelaar rechts. */}
@@ -1080,7 +1087,7 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
           ertegenaan geklemd maakte hem smal. */}
       {/* flex-wrap: op een telefoon staan de snelkoppelingen op een eigen regel boven de kiezer in
           plaats van hem uit beeld te duwen. */}
-      <div className="flex flex-wrap items-center justify-end gap-2 -mt-3">
+      <div data-kopregel className="relative flex flex-wrap items-center justify-end gap-2 -mt-3">
         {periodeKiezer}
         {schakelaar}
         {aanpasKnop}
@@ -1427,7 +1434,7 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
           taal={indeling.taal}
           rechten={indeling.rechten}
           onConcept={setConcept}
-          onSluit={() => setEditorOpen(false)}
+          onSluit={() => { setEditorOpen(false); setPaneelStap("sjabloon"); }}
           slaOp={indeling.slaOp}
           volg={indeling.volg}
           onBureauOpgeslagen={indeling.herlees}
@@ -1449,7 +1456,7 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
           rechten={indeling.rechten}
           bureaustandaardStaat={indeling.kanaalBureau[channel] !== undefined}
           onConcept={setKanaalConcept}
-          onSluit={() => setKanaalEditorOpen(false)}
+          onSluit={() => { setKanaalEditorOpen(false); setPaneelStap("sjabloon"); }}
           slaOp={(blokken) => indeling.slaKanaalOp(channel, blokken)}
           volg={() => indeling.volgKanaal(channel)}
           onBureauOpgeslagen={indeling.herlees}

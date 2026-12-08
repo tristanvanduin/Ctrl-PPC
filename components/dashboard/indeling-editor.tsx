@@ -74,7 +74,7 @@ import { valideerIndeling } from "@/lib/indeling/valideer";
 import { proefrunZin, type Proefrun } from "@/lib/indeling/bureaustandaard";
 import { conversieWoorden, type Kanaaltaal } from "@/lib/indeling/kanaaltaal";
 import type { AiVoorstelAntwoord, IndelingRechten } from "@/lib/indeling/antwoord";
-import { TOEVOEG_KOP_ID, type PaneelStap } from "@/lib/indeling/pagina-aanpassen";
+import { KOP_IN_WEERGAVE_UITLEG, TOEVOEG_KOP_ID, VAST_UITLEG, type PaneelStap } from "@/lib/indeling/pagina-aanpassen";
 import {
   ANNULEER_KLASSE, BlokMenu, DoelKeuze, Groepkop, KlantZietSchakelaar, PaneelKop, PaneelUitleg, PRIMAIR_KLASSE, Stap, TERUG_KLASSE, ToevoegRij,
   VoetKnoppen, escapeVoorIetsAnders, zichtbaarFocusbaar,
@@ -364,8 +364,13 @@ export function IndelingEditor({ clientId, klantNaam, weergave, begin, bron, bur
     const omlaag = buurIndex(groep, iVol, 1);
     // Wat er over dit blok te weten is, achter één i (en alleen als er iets is).
     const uitleg: string[] = [];
-    if (vast) uitleg.push("Vergrendeld: de cijfercontrole leest de cijfers in dit blok. Daarom kan het in deze indeling niet weg en niet verborgen worden voor de klant.");
-    else if (def.vergrendeld) uitleg.push("Dit blok draagt de merktekens van de cijfercontrole; in dit sjabloon mag het toch weg.");
+    // In gewone taal: de reden (de cijfercontrole leest de merktekens in dit blok, isVast) is intern.
+    // Een blok met merktekens dat in dit sjabloon wel weg mag, krijgt geen uitleg: er is niets bijzonders.
+    if (vast) uitleg.push(VAST_UITLEG);
+    // Een blok dat in deze weergave in de kop staat maar niet bij "Altijd bovenaan" hoort (Verloop per
+    // maand in de nieuwe weergave): verplaatsen verandert het scherm hier niet, alleen de vertrouwde
+    // weergave en de PDF. Dat stond vroeger als "staat bovenaan, in de kop" in de rij.
+    if (!kop && def.plek[weergave] === "kop") uitleg.push(KOP_IN_WEERGAVE_UITLEG);
     if (keuzes.length > 0 && GEDEELDE_REEKS.includes(b.id)) {
       uitleg.push(`Gaat samen met ${GEDEELDE_REEKS.filter((id) => id !== b.id).map((id) => BLOK_CATALOGUS[id].naam).join(", ")}: beide tonen hetzelfde cijfer, dus een keuze hier geldt ook daar.`);
     }
@@ -387,7 +392,9 @@ export function IndelingEditor({ clientId, klantNaam, weergave, begin, bron, bur
                 </PaneelUitleg>
               )}
             </div>
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-micro text-muted-foreground">
+            {/* relative: deze regel ligt boven het onzichtbare raakvlak van de i erboven, zodat een tik op
+                de keuzelijst de keuzelijst raakt en niet de bubbel. */}
+            <div data-blok-tweede-regel className="relative flex flex-wrap items-center gap-x-2 gap-y-0.5 text-micro text-muted-foreground">
               <span>{MAAT_TEKST[def.maat]}</span>
               {keuzes.length > 0 && (
                 <label className="inline-flex items-center gap-1">
@@ -461,10 +468,13 @@ export function IndelingEditor({ clientId, klantNaam, weergave, begin, bron, bur
             </select>
             <p className="rounded-[10px] bg-brand-blue/10 px-3 py-2 text-micro text-brand-gray">{SJABLOON_UITLEG[concept.sjabloon]}</p>
             {/* Een keuzelijst kan hetzelfde sjabloon niet opnieuw kiezen: dit is de klik op het huidige kaartje. */}
-            {concept.aangepast && (
-              <button type="button" onClick={() => kiesSjabloonKaart(concept.sjabloon)}
-                className="inline-flex min-h-11 items-center text-meta font-medium text-brand-blue-ink underline underline-offset-2">
-                Terug naar de blokken van {SJABLOON_LABEL[concept.sjabloon]}
+            {/* Ook bij een volger: de klik op het huidige kaartje zet dat sjabloon vast als eigen keuze. */}
+            {(concept.aangepast || concept.volgt) && (
+              <button type="button" data-sjabloon-opnieuw onClick={() => kiesSjabloonKaart(concept.sjabloon)}
+                className="inline-flex min-h-11 items-center text-left text-meta font-medium text-brand-blue-ink underline underline-offset-2">
+                {concept.aangepast
+                  ? <>Terug naar de blokken van {SJABLOON_LABEL[concept.sjabloon]}</>
+                  : <>Gebruik {SJABLOON_LABEL[concept.sjabloon]} als eigen keuze</>}
               </button>
             )}
           </div>
@@ -488,7 +498,7 @@ export function IndelingEditor({ clientId, klantNaam, weergave, begin, bron, bur
           rechts={<span data-teller className="text-micro font-medium text-muted-foreground">{concept.blokken.length} van {MAX_BLOKKEN} blokken</span>}
           uitleg={{
             label: "Uitleg bij de blokken",
-            tekst: `De klant ziet ${zichtbaarVoorKlant(concept)} van deze ${concept.blokken.length} blokken. Staat "Klant ziet dit" uit, dan ziet de meekijker van de klant het blok niet; jij en je collega's wel. Ze staan in de volgorde van het scherm.`,
+            tekst: `De klant ziet ${zichtbaarVoorKlant(concept)} van deze ${concept.blokken.length} blokken. Staat "Klant ziet dit" uit, dan ziet de meekijker van de klant het blok niet; jij en je collega's wel. Ze staan in de volgorde van het scherm; een blok dat daarvan afwijkt, zegt dat achter zijn eigen i.`,
           }}>
           {groepen.kop.length > 0 && (
             <div className="space-y-1.5">

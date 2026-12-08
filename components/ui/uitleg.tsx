@@ -84,7 +84,8 @@ export function Uitleg({
   className = "",
   /**
    * Het onzichtbare raakvlak rond de 16 px-knop: "normaal" 24 px, "groot" 44 px (het aanpaspaneel op
-   * een telefoon, waar elk raakdoel 44 px is). Een prop en geen extra klasse: twee after:-inset-klassen
+   * een telefoon, waar elk raakdoel 44 px is; vanaf een tablet 24 px, zodat de bubbel niet al opent bij hover
+   * over de regel eronder). Een prop en geen extra klasse: twee after:-inset-klassen
    * naast elkaar winnen op de volgorde in de CSS, niet op die in className.
    */
   raakvlak = "normaal",
@@ -103,7 +104,7 @@ export function Uitleg({
         aria-label={label}
         // 16 px in de opmaak, zodat hij naast een titel de regel niet hoger maakt; het raakvlak is met
         // het ::after-vlak (-inset-1) 24 px, groot genoeg voor een duim op een telefoon.
-        className={`relative inline-flex h-4 w-4 shrink-0 after:absolute ${raakvlak === "groot" ? "after:-inset-[14px]" : "after:-inset-1"} after:content-[''] items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-brand-blue-ink data-[popup-open]:text-brand-blue-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-blue-ink ${className}`}
+        className={`relative inline-flex h-4 w-4 shrink-0 after:absolute ${raakvlak === "groot" ? "max-sm:after:-inset-[14px] sm:after:-inset-1" : "after:-inset-1"} after:content-[''] items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-brand-blue-ink data-[popup-open]:text-brand-blue-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-blue-ink ${className}`}
       >
         <Info className="h-3.5 w-3.5" aria-hidden="true" />
       </Popover.Trigger>

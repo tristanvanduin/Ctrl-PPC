@@ -19,6 +19,15 @@ export type PaneelStap = "sjabloon" | "toevoegen";
 export const TOEVOEG_KOP_ID = "stap-toevoegen";
 
 /**
+ * De i bij een vergrendeld blok, in gewone taal. De echte reden (de cijfercontrole leest de merktekens in
+ * dit blok, isVast) is intern en hoort niet in het paneel.
+ */
+export const VAST_UITLEG = "Vergrendeld: dit blok hoort bij de vaste cijfers van deze indeling en kan niet weg of verborgen worden voor de klant.";
+
+/** De i bij een blok dat in deze weergave in de kop staat, maar niet bij "Altijd bovenaan" (Verloop per maand, nieuwe weergave). */
+export const KOP_IN_WEERGAVE_UITLEG = "In deze weergave staat dit blok altijd bovenaan, in de kop. Zijn plek in de lijst geldt voor de vertrouwde weergave en de PDF.";
+
+/**
  * Wat de knop opent, of null: dan staat er niets (geen knop, geen weergaveregel, geen link, geen hint),
  * ook geen uitgegrijsde knop. Alleen op het tabblad Overzicht.
  */

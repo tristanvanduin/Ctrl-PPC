@@ -508,7 +508,7 @@ console.log("[10] client-dashboard en de kanaaltaal");
   check("een wissel van kanaal of tabblad sluit de kanaal-editor en gooit het concept weg",
     /if \(kanaalEditorSleutel !== kanaalEditorVoor\) \{\s*setKanaalEditorVoor\(kanaalEditorSleutel\);\s*setKanaalEditorOpen\(false\);\s*setKanaalConcept\(null\);\s*\}/.test(dash));
   check("?editor=open opent de kanaal-editor alleen als de pagina op een kanaal uitkomt (niet later bij een klik), en dan niet ook de Overzicht-editor",
-    /if \(kanaalEditorWacht && kanalen !== null\) \{\s*setKanaalEditorWacht\(false\);\s*if \(kanaalEditorSleutel !== null\) \{ setKanaalEditorOpen\(true\); setEditorOpen\(false\); \}\s*\}/.test(dash)
+    /if \(kanaalEditorWacht && kanalen !== null\) \{\s*setKanaalEditorWacht\(false\);\s*if \(kanaalEditorSleutel !== null\) \{ setKanaalEditorOpen\(true\); setEditorOpen\(false\); setPaneelStap\("sjabloon"\); \}\s*\}/.test(dash)
     && /const \[kanaalEditorOpen, setKanaalEditorOpen\] = useState\(false\);/.test(dash));
   // Sinds het herontwerp (7-8 december 2026) geen balk meer: de regel "Weergave: ..." staat in de tabrij van
   // beide weergaven (nieuw: naast de tabnavigatie; vertrouwd: rechts in ChannelTabs), voor Overzicht en kanaal.

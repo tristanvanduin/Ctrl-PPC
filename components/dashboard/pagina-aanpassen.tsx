@@ -91,7 +91,10 @@ export function PaginaAanpassenKnop({ doel, open, onOpen }: {
   const knop = (plek: Plek, klasse: string) => {
     const hintId = `${HINT_ID}-${plek}`;
     return (
-      <div className={`relative ${klasse}`} data-pagina-aanpassen-plek={plek}>
+      // sm:relative: vanaf een tablet hangt de hint onder de knop. Op een telefoon hangt hij onder de hele
+      // kopregel (data-kopregel in client-dashboard.tsx is relative): over de volle breedte, nooit buiten
+      // het scherm, en hij scrolt mee met de pagina (fixed bleef hij over de cijfers zweven).
+      <div className={`sm:relative ${klasse}`} data-pagina-aanpassen-plek={plek}>
         <button type="button" data-pagina-aanpassen data-doel={doel} aria-label="Pagina aanpassen" aria-haspopup="dialog" aria-expanded={open}
           aria-describedby={hint ? hintId : undefined}
           onClick={() => { markeer(email); onOpen(); }}
@@ -100,12 +103,12 @@ export function PaginaAanpassenKnop({ doel, open, onOpen }: {
           Pagina aanpassen
         </button>
         {hint && (
-          // Op een telefoon over de volle breedte (min de marge), zodat hij nooit buiten het scherm valt.
+          // Op een telefoon onder de kopregel over de volle breedte, en onder de sticky bovenbalk (z-30 < z-40).
           <div id={hintId} data-pagina-aanpassen-hint
-            className="z-50 mt-2 flex items-start gap-2 rounded-lg bg-foreground px-3 py-2 text-meta text-background shadow-lg max-sm:fixed max-sm:inset-x-4 sm:absolute sm:right-0 sm:top-full sm:w-64">
+            className="absolute top-full z-30 mt-2 flex items-start gap-2 rounded-lg bg-foreground px-3 py-2 text-meta text-background shadow-lg max-sm:inset-x-0 sm:right-0 sm:z-50 sm:w-64">
             <span className="min-w-0 grow">Nieuw: pas deze pagina aan voor deze klant</span>
             <button type="button" aria-label="Melding sluiten" onClick={() => markeer(email)}
-              className="-my-1 -mr-1 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded text-background/80 hover:text-background">
+              className="-my-2.5 -mr-2.5 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded text-background/80 hover:text-background sm:-my-1 sm:-mr-1 sm:h-8 sm:w-8">
               <X className="h-4 w-4" aria-hidden />
             </button>
           </div>
@@ -124,11 +127,22 @@ export function PaginaAanpassenKnop({ doel, open, onOpen }: {
   );
 }
 
-/** "Weergave: Management (aangepast) · bureaustandaard": platte tekst rechts in de tabrij. */
+/**
+ * "Weergave: Management (aangepast) · bureaustandaard": platte tekst rechts in de tabrij.
+ *
+ * Niet op een telefoon: daar deelde hij een rij zonder wrap met de tabs, kneep die tot de helft en werd
+ * zelf tot "Weergave: Manag…" afgekapt (de mobiele schets heeft hem ook niet; de naam staat in stap 1 van
+ * het paneel). Een wrap zou hem na het laden van de rechten op een eigen regel zetten en de band omlaag
+ * duwen. Vanaf een tablet: de naam kapt nooit af (shrink-0), alleen de herkomst erachter, en de volle
+ * tekst staat in de title.
+ */
 export function WeergaveRegel({ naam, achter, kanaal }: { naam: string; achter: string; kanaal?: string }) {
   return (
-    <p data-indeling-weergave data-kanaal={kanaal} className="ml-auto min-w-0 max-w-[60%] shrink truncate text-meta text-muted-foreground">
-      Weergave: <strong className="font-semibold text-brand-gray">{naam}</strong>{achter}
+    <p data-indeling-weergave data-kanaal={kanaal} title={`Weergave: ${naam}${achter}`}
+      className="ml-auto flex min-w-0 max-w-[60%] text-meta text-muted-foreground max-sm:hidden">
+      <span className="shrink-0 whitespace-nowrap">Weergave: <strong className="font-semibold text-brand-gray">{naam}</strong></span>
+      {/* De spatie vooraan als opvulling: aan het begin van een flex-item valt witruimte weg. */}
+      {achter && <span className="min-w-0 truncate pl-[0.25em]">{achter.trimStart()}</span>}
     </p>
   );
 }
