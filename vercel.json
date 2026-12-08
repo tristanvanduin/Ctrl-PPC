@@ -3,6 +3,10 @@
     {
       "path": "/api/sync/cron",
       "schedule": "0 5 * * *"
+    },
+    {
+      "path": "/api/cron/google-ontdekking",
+      "schedule": "40 4 * * *"
     }
   ]
 }

@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { canAccessClient, type ClientScope } from "@/lib/auth/roles";
 import { isToetsKlantId } from "@/lib/demo/projectie-opruimen";
+import { uitDeSyncPerBureau } from "./google-geheugen";
 
 // ============================================================================
 // WELKE KLANTEN ER ZIJN, EN VAN WELK BUREAU
@@ -158,10 +159,17 @@ export async function externAccountId(
  * vandaag platformbreed en dat gedrag mag niet stilletjes veranderen. Maar de parameter is er
  * wél, zodat de dag dat er een tweede bureau komt de aanroeper alleen zijn eigen bureau hoeft
  * mee te geven -- en niet eerst deze functie moet herschrijven.
+ *
+ * `alleenActief` (8 december 2026, Google-accounts automatisch toevoegen): laat Google-klanten weg die
+ * in het geheugen van migratie 124 uitgezet, verdwenen of gesloten zijn (lib/tenancy/google-geheugen.ts,
+ * per bureau en klantnummer). De rij in accounts blijft (historie, zijbalk); alleen de nachtsync, de
+ * datastandbanner en Code Rood slaan hem over. Alleen voor bron "google-ads". Ontbreekt de tabel of
+ * faalt het lezen: geen filter (het gedrag van daarvoor; niets valt stil weg). De knop "Nu
+ * synchroniseren" (POST /api/sync, één klant) gebruikt dit niet: daar vroeg een mens erom.
  */
 export async function synckandidaten(
   supabase: SupabaseClient,
-  opties: { bron?: string; agencyId?: string | null } = {}
+  opties: { bron?: string; agencyId?: string | null; alleenActief?: boolean } = {}
 ): Promise<Klant[]> {
   try {
     let q = supabase.from("accounts").select(KOLOMMEN).not("external_id", "is", null);
@@ -169,8 +177,14 @@ export async function synckandidaten(
     if (opties.agencyId) q = q.eq("agency_id", opties.agencyId);
     const { data, error } = await q;
     if (error || !data) return [];
+    let uit: ReadonlySet<string> | null = null;
+    if (opties.alleenActief && opties.bron === "google-ads") {
+      const u = await uitDeSyncPerBureau(supabase);
+      if (u.ok) uit = u.sleutels;
+    }
     return (data as AccountRij[])
       .filter((r) => (r.external_id ?? "").trim() !== "")
+      .filter((r) => !uit || !uit.has(`${r.agency_id ?? ""}|${String(r.external_id ?? "").replace(/\D/g, "")}`))
       .map(naarKlant)
       // Vaste volgorde: een cron die elke nacht in een andere volgorde draait, is bij een
       // afgebroken run niet te vergelijken met de vorige.

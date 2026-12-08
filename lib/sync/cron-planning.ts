@@ -94,3 +94,29 @@ export async function draaiMetPool<T, R>(
   const doorgeschoven = items.slice(volgende);
   return { uitkomsten: uitkomsten.slice(0, volgende), doorgeschoven };
 }
+
+/**
+ * Hoogstens `max` NOOIT gesynchroniseerde klanten per nacht (8 december 2026, Google-accounts automatisch
+ * toevoegen). Een eerste sync haalt 13 maanden historie op en kost ruim 200 Google-operaties; de Explorer-quota
+ * is 2.880 per dag voor het hele platform (MAX_EERSTE_SYNCS_PER_NACHT in
+ * lib/tenancy/google-accountkeuze-tekst.ts). Zonder grens zouden tientallen automatisch toegevoegde accounts
+ * vooraan (stalest-first) de quota opmaken, en vallen daarna de bestaande klanten van alle bureaus om. Wat
+ * uitgesteld is, blijft nooit gesynct en staat dus de volgende nacht weer vooraan: zo gaan er elke nacht
+ * `max` bij. De volgorde van `klanten` blijft.
+ */
+export function begrensEersteSyncs<T extends { clientId: string }>(
+  klanten: readonly T[],
+  laatsteSync: ReadonlyMap<string, string | null>,
+  max: number,
+): { draaien: T[]; uitgesteld: T[] } {
+  const draaien: T[] = [];
+  const uitgesteld: T[] = [];
+  let eerste = 0;
+  for (const k of klanten) {
+    const nooit = !laatsteSync.get(k.clientId);
+    if (nooit && eerste >= max) { uitgesteld.push(k); continue; }
+    if (nooit) eerste++;
+    draaien.push(k);
+  }
+  return { draaien, uitgesteld };
+}

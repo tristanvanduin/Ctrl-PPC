@@ -34,6 +34,7 @@ import {
   syncBelofte, zoekveldNodig, MAX_SYNC_ALLE,
 } from "./google-accountkeuze-tekst";
 import { zonderCommentaar } from "../auth/__route_bron_hulp";
+import { nepDb, type Rij as NepRij } from "./__nep_db_google";
 
 const { check, uitslag } = maakCheck();
 const wortel = join(import.meta.dirname, "..", "..");
@@ -48,117 +49,9 @@ delete process.env.GOOGLE_ADS_DEVELOPER_TOKEN;
 delete process.env.GOOGLE_ADS_REFRESH_TOKEN;
 delete process.env.GOOGLE_ADS_MANAGER_CUSTOMER_ID;
 
-// ── De nep-database ─────────────────────────────────────────────────────────
+// ── De nep-database (gedeeld met __google_automatisch_test.ts) ──────────────
 
-type Rij = Record<string, unknown>;
-interface Schrijf { tabel: string; soort: "insert" | "update"; payload: Rij; filters: [string, string, unknown][] }
-
-/** Een PostgREST-filter als `a.in.(x,y),b.is.null,c.eq.` (alleen de vormen die de module gebruikt). */
-function orPredikaat(expr: string): (r: Rij) => boolean {
-  const delen: string[] = [];
-  let diepte = 0, start = 0;
-  for (let i = 0; i < expr.length; i++) {
-    if (expr[i] === "(") diepte++;
-    else if (expr[i] === ")") diepte--;
-    else if (expr[i] === "," && diepte === 0) { delen.push(expr.slice(start, i)); start = i + 1; }
-  }
-  delen.push(expr.slice(start));
-  const preds = delen.map((d) => {
-    const [kolom, op, ...rest] = d.split(".");
-    const waarde = rest.join(".");
-    if (op === "in") {
-      const set = new Set(waarde.replace(/^\(|\)$/g, "").split(","));
-      return (r: Rij) => r[kolom] != null && set.has(String(r[kolom]));
-    }
-    if (op === "is" && waarde === "null") return (r: Rij) => r[kolom] == null;
-    if (op === "eq") return (r: Rij) => String(r[kolom] ?? "\u0000") === waarde;
-    throw new Error(`nep-db: onbekend filter ${d}`);
-  });
-  return (r) => preds.some((p) => p(r));
-}
-
-function nepDb(opties: {
-  accounts?: Rij[];
-  koppelingen?: Rij[];
-  kluis?: Record<string, string>;
-  /** Een fout op een insert in accounts, per client_id. */
-  insertFout?: (rij: Rij) => { code?: string; message: string } | null;
-  /** Gooit bij elke leesactie (netwerkfout). */
-  leesGooit?: boolean;
-  /** Een leesfout (time-out) op agency_connections, zonder te gooien. */
-  koppelingLeesFout?: boolean;
-  updateGooit?: boolean;
-} = {}) {
-  const tabellen: Record<string, Rij[]> = {
-    accounts: (opties.accounts ?? []).map((r) => ({ ...r })),
-    agency_connections: (opties.koppelingen ?? []).map((r) => ({ ...r })),
-  };
-  const kluis = new Map(Object.entries(opties.kluis ?? {}));
-  const schrijf: Schrijf[] = [];
-  const db = {
-    tabellen, schrijf,
-    rpc(naam: string, args: Record<string, string>) {
-      if (naam === "lees_oauth_geheim") return Promise.resolve({ data: kluis.get(args.p_naam) ?? null, error: null });
-      return Promise.resolve({ data: null, error: { message: "onbekende rpc" } });
-    },
-    from(tabel: string) {
-      const rijen = () => (tabellen[tabel] ??= []);
-      const filters: [string, string, unknown][] = [];
-      let pred: (r: Rij) => boolean = () => true;
-      const voeg = (p: (r: Rij) => boolean) => { const oud = pred; pred = (r) => oud(r) && p(r); };
-      const keten = (eind: () => { data: unknown; error: unknown }) => {
-        const k = {
-          eq(kol: string, v: unknown) { filters.push([kol, "eq", v]); voeg((r) => r[kol] === v); return k; },
-          not(kol: string, op: string, v: unknown) {
-            filters.push([kol, `not.${op}`, v]);
-            if (op === "is" && v === null) voeg((r) => r[kol] != null);
-            return k;
-          },
-          or(expr: string) { filters.push(["or", "or", expr]); voeg(orPredikaat(expr)); return k; },
-          in(kol: string, w: unknown[]) { filters.push([kol, "in", w]); voeg((r) => w.includes(r[kol])); return k; },
-          select() { return k; },
-          maybeSingle() {
-            const u = eind() as { data: Rij[] | null; error: unknown };
-            return Promise.resolve({ data: (u.data ?? [])[0] ?? null, error: u.error });
-          },
-          then<T>(res: (v: { data: unknown; error: unknown }) => T, rej?: (e: unknown) => T) {
-            try { return Promise.resolve(res(eind())); } catch (e) { return rej ? Promise.resolve(rej(e)) : Promise.reject(e); }
-          },
-        };
-        return k;
-      };
-      return {
-        select() {
-          if (opties.leesGooit) throw new Error("netwerk weg");
-          if (opties.koppelingLeesFout && tabel === "agency_connections") return keten(() => ({ data: null, error: { message: "time-out" } }));
-          return keten(() => ({ data: rijen().filter(pred).map((r) => ({ ...r })), error: null }));
-        },
-        insert(rij: Rij) {
-          schrijf.push({ tabel, soort: "insert", payload: { ...rij }, filters: [] });
-          const fout = opties.insertFout?.(rij) ?? null;
-          if (!fout) {
-            if (tabel === "accounts" && rijen().some((r) => r.client_id === rij.client_id)) {
-              return Promise.resolve({ error: { code: "23505", message: "duplicate key value violates unique constraint" } });
-            }
-            rijen().push({ ...rij });
-          }
-          return Promise.resolve({ error: fout });
-        },
-        update(payload: Rij) {
-          if (opties.updateGooit) throw new Error("netwerk weg");
-          const s: Schrijf = { tabel, soort: "update", payload: { ...payload }, filters };
-          schrijf.push(s);
-          return keten(() => {
-            const geraakt = rijen().filter(pred);
-            for (const r of geraakt) Object.assign(r, payload);
-            return { data: geraakt.map((r) => ({ ...r })), error: null };
-          });
-        },
-      };
-    },
-  };
-  return db;
-}
+type Rij = NepRij;
 
 function koppelingRij(agencyId: string, extra: Rij = {}): Rij {
   return {
@@ -287,7 +180,9 @@ async function main(): Promise<void> {
   }
   {
     const db = nepDb({ koppelingen: [koppelingRij(A)], kluis: kluisA, accounts: [{ agency_id: A, client_id: `gads-${X}`, name: "x", source: "google-ads", external_id: X }] });
-    const u = await bepaalMccNaKoppelen(db as never, A, null, { lijst: lijstVan([manager(Z)]) });
+    // Sinds het automatische besluit (8 december 2026) vraagt hij bij één manager en eigen klanten de
+    // hiërarchie op: hier zonder de eigen klant X eronder, dus nog steeds kiezen (en geen netwerk).
+    const u = await bepaalMccNaKoppelen(db as never, A, null, { lijst: lijstVan([manager(Z)]), hierarchie: async () => ({ submanagers: [], klanten: [] }) });
     check("T-N10 bureau met eigen Google-klanten en geen MCC: één manager -> kiezen, niets geschreven",
       u === "kiezen" && db.tabellen.agency_connections[0].external_id === null, u);
   }
@@ -551,7 +446,7 @@ async function main(): Promise<void> {
     check("T-K6 de rij houdt zijn sops_enabled", db.tabellen.accounts.find((x) => x.client_id === `gads-${Z}`)?.sops_enabled === true);
     const db2 = nepDb({ accounts: basisRijen() });
     const r2 = await verwerkAccountKeuzes(db2 as never, ctxA, [{ customerId: Z, actie: "nieuw" }], lijstK);
-    check("T-K6b nieuw op een eigen rij zonder account -> gekoppeld (geen tweede rij)", r2.ok && r2.resultaten[0].uitkomst === "gekoppeld" && db2.schrijf.every((s) => s.soort === "update"));
+    check("T-K6b nieuw op een eigen rij zonder account -> gekoppeld (geen tweede rij)", r2.ok && r2.resultaten[0].uitkomst === "gekoppeld" && db2.schrijf.filter((s) => s.tabel === "accounts").every((s) => s.soort === "update"));
   }
   {
     const db = nepDb({ accounts: basisRijen() });
@@ -568,7 +463,9 @@ async function main(): Promise<void> {
     await verwerkAccountKeuzes(db as never, ctxA, [
       { customerId: W, actie: "nieuw" }, { customerId: Z, actie: "bestaand" }, { customerId: Y, actie: "nieuw" }, { customerId: X, actie: "nieuw" },
     ], lijstK);
-    check("T-K9 er is geschreven", db.schrijf.length === 2);
+    // Alleen `accounts` geteld: sinds 8 december 2026 komt er na toevoegen/koppelen ook een geheugenrij bij.
+    const opAccounts = db.schrijf.filter((s) => s.tabel === "accounts");
+    check("T-K9 er is geschreven", opAccounts.length === 2, JSON.stringify(db.schrijf.map((s) => s.tabel)));
     check("T-K9 elke schrijfactie draagt bureau A in payload of filter, nooit een ander",
       db.schrijf.every((s) => (s.payload.agency_id === A || s.filters.some(([k, , v]) => k === "agency_id" && v === A))
         && s.payload.agency_id !== B && !s.filters.some(([k, , v]) => k === "agency_id" && v !== A)), JSON.stringify(db.schrijf));
@@ -576,7 +473,7 @@ async function main(): Promise<void> {
   {
     const db = nepDb({ accounts: basisRijen() });
     const r = await verwerkAccountKeuzes(db as never, ctxA, [{ customerId: W, actie: "overslaan" }], lijstK);
-    check("T-K10 overslaan -> overgeslagen, geen schrijfactie", r.ok && r.resultaten[0].uitkomst === "overgeslagen" && db.schrijf.length === 0);
+    check("T-K10 overslaan -> overgeslagen, geen schrijfactie op accounts", r.ok && r.resultaten[0].uitkomst === "overgeslagen" && db.schrijf.filter((s) => s.tabel === "accounts").length === 0);
   }
   {
     const extra = "6666666666";
@@ -622,8 +519,9 @@ async function main(): Promise<void> {
     check("T-K15b CLOSED + bestaand (eigen rij zonder account) -> gesloten", uk(C2) === "gesloten");
     check("T-K15c SUSPENDED + nieuw -> toegevoegd (lezen werkt daar)", uk(S1) === "toegevoegd");
     check("T-K15d een al gekoppeld gesloten account blijft al_gekoppeld", uk(X) === "al_gekoppeld");
+    const opAccounts = db.schrijf.filter((s) => s.tabel === "accounts");
     check("T-K15e alleen voor het opgeschorte account is geschreven",
-      db.schrijf.length === 1 && db.schrijf[0].soort === "insert" && db.schrijf[0].payload.external_id === S1, JSON.stringify(db.schrijf));
+      opAccounts.length === 1 && opAccounts[0].soort === "insert" && opAccounts[0].payload.external_id === S1, JSON.stringify(db.schrijf));
   }
 
   // ── T-K16 zonder MCC: de volledige lijst, niet alleen de eerste 100 ────────
@@ -651,7 +549,8 @@ async function main(): Promise<void> {
     check("T-K16b gericht opgevraagd en gesloten -> gesloten", uk(DICHT) === "gesloten");
     check("T-K16c niet in de volledige lijst -> niet_onder_mcc, en niet opgevraagd", uk(VREEMD) === "niet_onder_mcc" && !gevraagd.includes(VREEMD));
     check("T-K16d een manager wordt geen klant -> niet_onder_mcc", uk(MGR) === "niet_onder_mcc");
-    check("T-K16e alleen VER geschreven, voor bureau A", db.schrijf.length === 1 && db.schrijf[0].payload.external_id === VER && db.schrijf[0].payload.agency_id === A);
+    const opAccounts = db.schrijf.filter((s) => s.tabel === "accounts");
+    check("T-K16e alleen VER geschreven, voor bureau A", opAccounts.length === 1 && opAccounts[0].payload.external_id === VER && opAccounts[0].payload.agency_id === A);
     const r2 = await verwerkAccountKeuzes(nepDb({ accounts: basisRijen() }) as never, ctxA, [{ customerId: VER, actie: "nieuw" }],
       { ...deps, credentials: credOk("9999999990"), onderManager: async () => [klant(W, "w")] });
     check("T-K16f MET MCC geldt alleen de lijst onder het MCC", r2.ok && r2.resultaten[0].uitkomst === "niet_onder_mcc", JSON.stringify(r2));

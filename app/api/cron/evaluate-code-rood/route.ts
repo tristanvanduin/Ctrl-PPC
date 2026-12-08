@@ -75,7 +75,7 @@ export async function GET(request: Request) {
 
   const klanten = clientFilter
     ? [{ clientId: clientFilter }]
-    : await synckandidaten(admin, { bron: "google-ads", agencyId: agencyFilter });
+    : await synckandidaten(admin, { bron: "google-ads", agencyId: agencyFilter, alleenActief: true });
 
   const resultaten: { clientId: string; status: string; licht?: string; error?: string }[] = [];
 

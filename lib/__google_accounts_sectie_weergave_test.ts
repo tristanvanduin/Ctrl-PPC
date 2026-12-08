@@ -72,6 +72,22 @@ for (const status of ["CANCELED", "CLOSED"] as const) {
   check("390 px: de knop is w-full sm:w-auto", alle.includes("w-full sm:w-auto"));
 }
 
+console.log("\nautomatisch (8 december 2026)");
+{
+  const metKnoppen = (a: AccountRegel) => renderToStaticMarkup(createElement(AccountKaartje, {
+    account: a, keuze: "overslaan", onKeuze: nop, resultaat: null, sync: null, onSync: nop, syncUit: false, onUitzetten: nop, onNietAutomatisch: nop,
+  }));
+  const gekoppeld = metKnoppen(regel({ stand: "gekoppeld", klant: { clientId: "gads-1234567890", naam: "Groen-Tech" } }));
+  check("gekoppeld met onUitzetten: knop Uitzetten", gekoppeld.includes("Uitzetten"), gekoppeld);
+  const uit = metKnoppen(regel({ stand: "gekoppeld", klant: { clientId: "gads-1234567890", naam: "Groen-Tech" }, geheugen: { stand: "uitgezet", bron: "gebruiker", reden: null, kosten90dMicros: null } }));
+  check("uitgezet: geen knop, wel de melding", !uit.includes(">Uitzetten<") && uit.includes("data-uitgezet"), uit);
+  const nieuw = metKnoppen(regel({}));
+  check("nieuw met onNietAutomatisch: knop Niet automatisch toevoegen", nieuw.includes("Niet automatisch toevoegen"), nieuw);
+  const overgeslagen = metKnoppen(regel({ geheugen: { stand: "overgeslagen", bron: "gebruiker", reden: null, kosten90dMicros: null } }));
+  check("al overgeslagen: die knop niet nog eens", !overgeslagen.includes("Niet automatisch toevoegen"));
+  check("zonder de nieuwe props: geen nieuwe knoppen (de oude weergave blijft)", !render(regel({ stand: "gekoppeld", klant: { clientId: "gads-1", naam: "k" } })).includes("Uitzetten") && !render(regel({})).includes("Niet automatisch"));
+}
+
 console.log("\nbron van de sectie");
 {
   const bron = readFileSync(join(import.meta.dirname, "..", "components", "settings", "google-accounts-sectie.tsx"), "utf8");

@@ -156,9 +156,12 @@ De specificatie verwees naar vier open vragen die er niet in stonden. Per vraag 
    richtingen: (a) een vrijgeef- of verplaatsroute alleen voor de platformbeheerder (`vereisPlatform`), of
    (b) vóór het toevoegen de toegang van de login tot het account controleren (`customer_user_access` of
    `access_role`) en alleen beheertoegang laten vastleggen.
+   Sinds 8 december 2026 gebeurt dit zonder klik voor elk actief account (automatisch toevoegen); zie open
+   vraag A1 onder "Automatisch toevoegen".
 6. **De nachtcron is platformbreed** (`maxDuration` 600, 3 tegelijk). Honderden nieuwe accounts van één
    bureau duren meerdere nachten en kunnen klanten van andere bureaus uit het venster duwen (nooit
-   gesynchroniseerde klanten sorteren vooraan). Niet gewijzigd; een eerlijke verdeling per bureau is een besluit.
+   gesynchroniseerde klanten sorteren vooraan). Sinds 8 december 2026 hoogstens drie eerste syncs per nacht
+   (begrensEersteSyncs, quota); een eerlijke verdeling per bureau is nog een besluit.
 7. **Google-quota bij veel rechtstreekse accounts.** Zonder MCC haalt elke paginalading de rechtstreekse lijst
    twee keer op (GET mcc en GET accounts, elk tot 1 + 100 Google-verzoeken, 5 tegelijk), en elk POST-blok nog
    eens (de server vertrouwt alleen een verse lijst). Bij 100 rechtstreekse accounts is één keer Vernieuwen
@@ -173,6 +176,7 @@ De specificatie verwees naar vier open vragen die er niet in stonden. Per vraag 
 tsx --tsconfig ./tsconfig.json lib/tenancy/__google_accountkeuze_test.ts      # T-M, T-N, T-T, T-C, T-L, T-V, T-K, T-W, T-F, T-R, T-CB, T-X
 tsx --tsconfig ./tsconfig.json lib/api/__google_accountkeuze_api_test.ts      # T-G1 t/m T-G6 (nep-fetch)
 tsx --tsconfig ./tsconfig.json lib/__google_accounts_sectie_weergave_test.ts  # het kaartje per stand (render) en de sectie (bron)
+tsx --tsconfig ./tsconfig.json lib/tenancy/__google_automatisch_test.ts      # automatisch toevoegen: T-AM t/m T-AX (8 december 2026)
 ```
 
 Plus de bestaande `lib/auth/__betaalschakelaars_test.ts` (met T2h), `lib/__klanttoegang_routes_test.ts`,
@@ -192,3 +196,157 @@ Plus de bestaande `lib/auth/__betaalschakelaars_test.ts` (met T2h), `lib/__klant
    `/settings` de sectie niet (geen sessie, geen koppeling): dat vergt een ingelogde admin met een actieve
    koppeling, of een nep via `page.route` op `/api/connections` en `/api/connections/google-ads/*`.
 6. `scripts/check-kaartoverloop.mjs` na de opmaak, en de lint-ratel als geheel vóór een merge.
+
+## Automatisch toevoegen (8 december 2026)
+
+Besluit eigenaar: "Ik vind het vervelend dat ik zelf een MCC moet kiezen en dan alle klanten aan moet zetten. Dit
+moet automatisch gaan." Code: `lib/tenancy/google-automatisch.ts` (de ontdekking), `besluitMccAutomatisch` en
+`voegGoogleKlantToe` in `lib/tenancy/google-accountkeuze.ts`, het geheugen in `lib/tenancy/google-geheugen.ts`,
+migratie 124 (NIET GEDRAAID). Tests: `lib/tenancy/__google_automatisch_test.ts`.
+
+### De keten
+
+```
+OAuth-callback (ongewijzigd)        Instellingen (direct erna)                        Nacht
+  bewaarKoppeling                     POST /api/connections/google-ads/automatisch      04:40 UTC /api/cron/google-ontdekking
+  bepaalMccNaKoppelen (8 s)  ──▶      MCC nog leeg? opnieuw beslissen; ontdekking;      per bureau met actieve koppeling:
+  redirect google_mcc=<uitkomst>      directe sync (MAX_DIRECTE_SYNC, na elkaar)         ontdekking (aanleiding nacht)
+                                                                                       05:00 UTC /api/sync/cron
+```
+
+De callback is byte-identiek gebleven: de automatische stap is een aparte aanvraag die Instellingen zelf doet
+(één keer per paginalading, na `google_mcc` = automatisch, behouden, geen of onbekend). Een fout daarin raakt de
+koppeling per constructie niet. Sluit iemand de pagina eerder, dan doet de nacht het.
+
+### Het MCC
+
+`besluitMccAutomatisch` (puur), de eerste regel die past:
+
+| # | Situatie | Uitkomst |
+|---|---|---|
+| 1 | er stond al een MCC | exact `besluitMcc`: behouden / onbekend / vorige_onbereikbaar (nooit vervangen) |
+| 1b | de gebruiker koos bewust "geen MCC" (stand `mcc_bron` gebruiker, mcc null) | geen, niets schrijven |
+| 2 | lijst onvolledig (afgekapt of overgeslagen) | kiezen |
+| 3 | 0 managers | geen (de accounts van de login zelf) |
+| 4-6 | 1 manager | automatisch (`enige`) als er geen eigen klanten zijn, of als elke eigen klant eronder hangt; anders kiezen |
+| 7 | 2+ managers zonder volledige hiërarchie | kiezen |
+| 8 | precies één top (een manager die onder geen andere toegankelijke manager valt) | die (`hoogste`) |
+| 9 | 2+ top | meeste actieve accounts (ENABLED, geen manager, geen test), dan meeste totaal, dan laagste id (`meeste_klanten`) |
+| 10 | 0 top (kring) | kiezen |
+| 11 | eigen klanten en niet allemaal onder de kandidaat | kiezen |
+
+De hiërarchie (`hierarchieOnderManager`, één Google-operatie per manager, 5 tegelijk) wordt alleen gevraagd bij
+2 tot 20 managers, of bij 1 manager met eigen klanten. Instellingen toont welk MCC gekozen is en waarom, met
+"Wijzig"; bij `meeste_klanten` ook hoeveel andere top-MCC's de login ziet. Een handmatige keuze (ook "geen MCC")
+staat als bron `gebruiker` in de stand en wordt niet overschreven, ook niet bij een nieuwe koppeling (met 124).
+
+### De ontdekking (tabel C)
+
+Per account onder het MCC (zonder MCC: van de login), op id, met de stand tegen `accounts` en het geheugen:
+
+| Stand | Geheugen | Google | Wat er gebeurt |
+|---|---|---|---|
+| ander_bureau | | | niets (nooit claimen, niets van dat bureau noemen) |
+| conflict, klant_zonder_account | | | niets automatisch (handwerk) |
+| gekoppeld | uitgezet | elke | niets |
+| gekoppeld | geen, toegevoegd, verdwenen, niet_actief, overgeslagen | CANCELED/CLOSED | geheugen gesloten |
+| gekoppeld | gesloten | CANCELED/CLOSED | niets |
+| gekoppeld | verdwenen, gesloten | ENABLED/SUSPENDED | geheugen toegevoegd (hersteld) |
+| gekoppeld | verdwenen, gesloten | UNKNOWN | niets |
+| gekoppeld | geen (of tegenstrijdig) | ENABLED/SUSPENDED/UNKNOWN | geheugen toegevoegd (al klant) |
+| nieuw | overgeslagen, uitgezet | elke | niets (een keuze blijft staan) |
+| nieuw | toegevoegd, verdwenen, gesloten | elke | de rij is bewust verwijderd (vrijgeven): geheugen overgeslagen, reden verwijderd; niet opnieuw claimen |
+| nieuw | anders | niet ENABLED | niet_actief (status; CANCELED/CLOSED: gesloten) |
+| nieuw | anders | testaccount | niet_actief (testaccount) |
+| nieuw | niet_actief, jonger dan 7 dagen gecontroleerd | ENABLED | niets |
+| nieuw | anders | ENABLED, geen test | kostencheck: kosten > 0 in de laatste 90 dagen (tot en met gisteren, UTC) -> toevoegen; 0 -> niet_actief geen_kosten; CUSTOMER_NOT_ENABLED -> niet_actief gesloten; andere fout -> volgende keer |
+
+Toevoegen gaat alleen via `voegGoogleKlantToe` (één insert, `sops_enabled: false`, 23505 opnieuw gelezen). Vlak
+vóór het toevoegen leest de run het geheugen van die accounts opnieuw: klikte iemand intussen "Niet automatisch
+toevoegen", dan gaat dat voor. Een automatische schrijfactie overschrijft nooit een rij met bron `gebruiker` en
+stand overgeslagen of uitgezet (insert met ON CONFLICT DO NOTHING, een update met een voorwaarde).
+
+**Verdwenen.** Alleen met een volledige lijst met minstens één account: een eigen klant die er niet meer in
+staat, wordt `verdwenen` (zonder MCC: een gesloten account dat Google als CUSTOMER_NOT_ENABLED teruggeeft,
+`gesloten`). Massarem: meer dan 2 en meer dan de helft van de eigen klanten -> niets markeren,
+`verdachtVerdwenen` (Instellingen zegt het, met de weg: uitzetten). Een bevestigde MCC-wissel (`wijzigMcc` met
+`bevestig`) markeert de klanten die de gebruiker zag meteen als verdwenen (bron gebruiker), zodat de rem niet
+blijft hangen. Een rij in `accounts` wordt nooit verwijderd of gewijzigd. Gemarkeerd (uitgezet, verdwenen,
+gesloten) betekent: blijft in de zijbalk, maar `synckandidaten({ alleenActief: true })` laat hem weg uit de
+nachtsync, de datastandbanner en Code Rood. De knop "Nu synchroniseren" werkt wel.
+
+### De overgang (afwijking van de specificatie, na de review)
+
+Een bureau met eigen Google-klanten en een leeg geheugen koos vóór deze bouw zelf welke accounts klant werden;
+wat het toen niet koos, is nergens onthouden (overslaan schreef niets). Zonder regel zou de eerste run na
+migratie 124 al die accounts alsnog toevoegen (Tristan Performance: 29 klanten, MCC gezet). Daarom: bij die
+eerste run wordt elke kandidaat `overgeslagen` (bron automatisch, reden `overgang`), zonder kostencheck, en
+staat hij in Instellingen onder "Overgeslagen" met "Toch toevoegen". Nieuwe accounts daarna gaan gewoon
+automatisch. **Besluit eigenaar nodig** (open vraag A2): zo laten, of na een droge run met akkoord alles toevoegen.
+
+### De beperkte modus (zonder migratie 124)
+
+| Waar | Met 124 | Zonder |
+|---|---|---|
+| na koppelen | volledig | alleen toevoegen als het bureau nog geen Google-klant had; anders niets (`beperkt: geen_geheugen`) |
+| nacht | volledig | niets toevoegen, niets markeren, geen Google-operaties (`geen_geheugen`) |
+| synckandidaten | filter | geen filter (het gedrag van daarvoor) |
+| overslaan / uitzetten | onthouden | overslaan zoals vroeger; uitzetten "Uitzetten kan nog niet: de database mist migratie 124." |
+| Instellingen | samenvatting | plus de melding dat automatisch bijhouden nog niet volledig aanstaat |
+
+Een leesfout op het geheugen die geen ontbrekende tabel is, telt als "zonder" (fail closed), met
+`database_fout`.
+
+### Quota (Explorer: 2.880 operaties per dag, platformbreed)
+
+Gemeten met de nep-API van de kettingtest (T-AQ1): een eerste sync (13 maanden, dagpad) kost 219 searchStream-
+verzoeken plus 1 per actieve PMax-campagne; een gewone nachtsync 44 plus 1 per PMax-campagne. Met marge en 20
+aangenomen PMax-campagnes: `OPERATIES_PER_SYNC` 284, `OPERATIES_PER_NACHTSYNC` 80. Daaruit:
+
+- `MAX_DIRECTE_SYNC` = 2 (20% van de dag): direct na het toevoegen synchroniseert de browser de twee duurste, na
+  elkaar; de rest gaat met de nacht mee, en de tekst zegt hoeveel nachten.
+- `MAX_EERSTE_SYNCS_PER_NACHT` = 3 (30%): de nachtsync neemt platformbreed hoogstens drie nooit gesynchroniseerde
+  klanten mee (`begrensEersteSyncs`); de rest staat de volgende nacht weer vooraan. Ook `syncBelofte` en "Nu
+  synchroniseren (alle n)" volgen deze grenzen.
+- `MAX_KOSTENCHECKS_PER_NACHT` = 150 (platformbreed), 150 per run per bureau; een RESOURCE_EXHAUSTED stopt de
+  kostenchecks meteen.
+- `BESTAANDE_KLANTEN_BINNEN_QUOTA` = 16: wat er dan overblijft voor de gewone nachtsync van bestaande klanten,
+  conservatief gerekend. Tristan Performance heeft er al 29 (bij 44 operaties zonder PMax past dat net). Zie
+  open vraag A6.
+- "Opnieuw zoeken" hoogstens eens per 10 minuten per bureau.
+
+### Open vragen voor de eigenaar (met de standaard die nu geldt)
+
+- **A1. Wie het eerst komt, legt het account vast (open vraag 5 hierboven) wordt groter.** Tot nu toe vroeg dat
+  een klik met bevestiging; nu legt elke koppeling en elke nacht elk actief account vast, ook bij een login met
+  alleen leestoegang (een freelancer, een vorig bureau). Standaard: zo gebouwd, omdat het besluit "automatisch"
+  en "losse accounts: die accounts zelf" zegt. Richtingen: alleen automatisch met beheertoegang
+  (`customer_user_access`), of eerst "gevonden, nog niet vastgelegd" tonen. **Vóór een tweede echt bureau
+  beslissen.** Een verwijderde rij (vrijgeven door het platform) wordt niet opnieuw geclaimd (reden `verwijderd`).
+- **A2. De overgang** (hierboven): bestaande handmatige selecties blijven staan. Alternatief: droge run
+  (`/api/cron/google-ontdekking?agency_id=<id>&dry_run=true`, lokaal, kost Google-operaties) en dan met akkoord
+  alles toevoegen.
+- **A3. Demobureaus** (slug `demo` of `demo-...`, zoals het bureau met slug `demo-portfolio` dat live een actieve
+  koppeling zonder MCC heeft): daar gebeurt niets automatisch, na koppelen niet en 's nachts niet.
+- **A4. De rol `it`** (open vraag 4 hierboven) mag ook nu klanten laten toevoegen, uitzetten en aanzetten.
+- **A5. Een account dat steeds faalt bij de kostencheck** neemt elke nacht een plaats in; er is geen eigen
+  terugkijktermijn. Een klant die nooit slaagt, telt als "nooit gesynchroniseerd" en neemt een van de drie
+  plaatsen voor eerste syncs.
+- **A6. De quota.** De meting is met nep-data; een echt account met veel PMax-campagnes kost meer. De rekensom
+  laat met Explorer-toegang ruimte voor ongeveer 16 tot 29 bestaande klanten. Daarboven is Basic-toegang nodig.
+  Na de eerste nacht het verbruik in de Cloud Console naast 2.880 leggen. Lijstoperaties (GET mcc en GET accounts
+  zonder MCC: tot 101 per keer, open vraag 7 hierboven) staan niet in de rekensom.
+
+### Alleen met server, browser of database te bewijzen
+
+1. Migratie 124 draaien (met akkoord), dan lezen: beide tabellen, RLS aan, geen rechten voor authenticated;
+   `scripts/gates.sh database` (rls-aan) groen.
+2. Een echte OAuth-ronde (Tristan Performance: `behouden`): POST automatisch na de redirect, de samenvatting
+   klopt met Google; eerst de droge run hierboven om te zien wat er gemarkeerd en overgeslagen zou worden.
+3. De GAQL live: `customer_client` zonder WHERE onder een MCC met sub-MCC's, en `metrics.cost_micros FROM
+   customer` met `segments.date BETWEEN` onder het MCC en rechtstreeks.
+4. Hiërarchie live: een sub-MCC onder een hoofd-MCC (`hoogste`), twee losse (`meeste_klanten`).
+5. De directe sync in de browser ("i van n"), elke `POST /api/sync` binnen 120 s.
+6. De cron in de Vercel-logs om 04:40, daarna de nachtsync met de uitgestelde eerste syncs.
+7. 390 px op `/settings` met de lijsten "Niet actief", "Overgeslagen" en "Gemarkeerd"; `check-kaartoverloop.mjs`
+   en de lint-ratel.

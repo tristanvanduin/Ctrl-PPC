@@ -2,6 +2,7 @@
 // instellingenpagina en de sectie ze kunnen laden; de regels zelf staan in ./google-accountkeuze.ts.
 
 import type { MccUitkomst } from "./google-accountkeuze";
+import type { GeheugenReden, GeheugenStand, MccReden } from "./google-geheugen";
 
 const UITKOMSTEN: readonly MccUitkomst[] = ["onbekend", "behouden", "automatisch", "geen", "kiezen", "vorige_onbereikbaar", "meer_bureaus"];
 
@@ -19,11 +20,11 @@ export function mccKeuzeOpenNaKoppelen(u: MccUitkomst | null): boolean {
 export function mccBanner(u: MccUitkomst | null): { tekst: string; let_op: boolean } {
   switch (u) {
     case "automatisch":
-      return { tekst: "Google Ads is verbonden. Je MCC is automatisch gekozen; kies hieronder welke accounts klanten worden.", let_op: false };
+      return { tekst: "Google Ads is verbonden. Je MCC is automatisch gekozen; de actieve accounts worden hieronder automatisch als klant toegevoegd.", let_op: false };
     case "behouden":
-      return { tekst: "Google Ads is verbonden. Je MCC is ongewijzigd; kies hieronder welke accounts klanten worden.", let_op: false };
+      return { tekst: "Google Ads is verbonden. Je MCC is ongewijzigd; nieuwe actieve accounts worden hieronder automatisch als klant toegevoegd.", let_op: false };
     case "geen":
-      return { tekst: "Google Ads is verbonden. Er is geen MCC gevonden; hieronder staan de accounts waar deze Google-login rechtstreeks toegang toe heeft.", let_op: false };
+      return { tekst: "Google Ads is verbonden. Er is geen MCC gevonden; de actieve accounts van deze Google-login worden hieronder automatisch als klant toegevoegd.", let_op: false };
     case "vorige_onbereikbaar":
       return {
         tekst: "Google Ads is verbonden, maar deze Google-login bereikt je vorige MCC niet (rechtstreeks). Het MCC is niet gewijzigd. Koppel opnieuw met de Google-login van dat MCC, of kies hieronder een ander; tot dan kan de synchronisatie van je bestaande klanten mislukken.",
@@ -61,10 +62,54 @@ export function googleStatusLabel(status: string): string {
   }
 }
 
-/** Tot hoeveel klanten "Nu synchroniseren (alle n)" aangeboden wordt: na elkaar, tot 120 s per stuk. */
-export const MAX_SYNC_ALLE = 10;
-/** Boven dit aantal belooft de tekst niet "vannacht": de nachtcron is platformbreed en begrensd. */
-export const MAX_EEN_NACHT = 20;
+// ── De quota van Google (Explorer-toegang) ──────────────────────────────────
+//
+// Google Ads API met Explorer-toegang: 2.880 operaties per dag, per developer token, dus voor het hele
+// platform samen (docs/platformtoegang.md, toegangsniveaus; de eenheid "per developer token" staat in de
+// quotadocumentatie van Google, niet in de repo: live na te kijken in de Cloud Console, docs open vraag A6).
+// Een operatie is één searchStream-verzoek (of één listAccessibleCustomers).
+//
+// Gemeten (lib/tenancy/__google_automatisch_test.ts, T-AQ1: syncClient tegen de nep-API van de kettingtest,
+// het aantal searchStream-verzoeken geteld):
+//   eerste sync (13 maanden, dagpad aan):            219 + 1 per actieve PMax-campagne
+//   gewone nachtsync (dagpad tot gisteren bijgewerkt):  44 + 1 per actieve PMax-campagne
+// Naar boven afgerond op een tiental, plus 20%, plus een aangenomen 20 PMax-campagnes. Een echt account met
+// meer PMax-campagnes kost meer; dat staat als open vraag in de docs (live meten in de Cloud Console).
+
+export const GOOGLE_DAGQUOTA = 2880;
+/** T-AQ1 eist dat de meting hier niet boven komt. */
+export const OPERATIES_EERSTE_SYNC_GEMETEN = 219;
+export const OPERATIES_NACHTSYNC_GEMETEN = 44;
+export const OPERATIES_PER_PMAX_CAMPAGNE = 1;
+export const AANGENOMEN_PMAX_CAMPAGNES = 20;
+const metMarge = (n: number) => Math.ceil(Math.ceil(n / 10) * 10 * 1.2);
+/** Een EERSTE sync (13 maanden historie), conservatief. */
+export const OPERATIES_PER_SYNC = metMarge(OPERATIES_EERSTE_SYNC_GEMETEN) + OPERATIES_PER_PMAX_CAMPAGNE * AANGENOMEN_PMAX_CAMPAGNES;
+/** Een gewone nachtsync van een bestaande klant, conservatief. */
+export const OPERATIES_PER_NACHTSYNC = metMarge(OPERATIES_NACHTSYNC_GEMETEN) + OPERATIES_PER_PMAX_CAMPAGNE * AANGENOMEN_PMAX_CAMPAGNES;
+/** Het deel van de dagquota voor de directe eerste sync na koppelen (in de browser, na elkaar). */
+export const DIRECTE_SYNC_AANDEEL = 0.2;
+/** Het deel van de dagquota voor eerste syncs in de nachtsync (platformbreed, lib/sync/cron-planning.ts). */
+export const EERSTE_SYNC_NACHT_AANDEEL = 0.3;
+/** Hoogstens zoveel accounts synchroniseren direct na het automatisch toevoegen; de rest gaat met de nacht mee. */
+export const MAX_DIRECTE_SYNC = Math.max(1, Math.min(5, Math.floor((GOOGLE_DAGQUOTA * DIRECTE_SYNC_AANDEEL) / OPERATIES_PER_SYNC)));
+/** Hoogstens zoveel nooit gesynchroniseerde klanten per nacht, platformbreed (app/api/sync/cron). */
+export const MAX_EERSTE_SYNCS_PER_NACHT = Math.max(1, Math.floor((GOOGLE_DAGQUOTA * EERSTE_SYNC_NACHT_AANDEEL) / OPERATIES_PER_SYNC));
+/** Hoogstens zoveel kostenchecks per nacht, platformbreed (app/api/cron/google-ontdekking); één per account. */
+export const MAX_KOSTENCHECKS_PER_NACHT = 150;
+/**
+ * Wat er na de directe sync, de eerste syncs van de nacht en de kostenchecks over is, gedeeld door een gewone
+ * nachtsync: zoveel bestaande Google-klanten passen er platformbreed in de Explorer-quota. Daarboven is
+ * Basic-toegang nodig (docs/google-accountkeuze.md, open vraag A6).
+ */
+export const BESTAANDE_KLANTEN_BINNEN_QUOTA = Math.floor(
+  (GOOGLE_DAGQUOTA - MAX_DIRECTE_SYNC * OPERATIES_PER_SYNC - MAX_EERSTE_SYNCS_PER_NACHT * OPERATIES_PER_SYNC - MAX_KOSTENCHECKS_PER_NACHT) / OPERATIES_PER_NACHTSYNC,
+);
+
+/** Tot hoeveel klanten "Nu synchroniseren (alle n)" aangeboden wordt: na elkaar, tot 120 s per stuk, binnen de quota. */
+export const MAX_SYNC_ALLE = MAX_DIRECTE_SYNC;
+/** Boven dit aantal belooft de tekst niet "vannacht": de nachtsync neemt hoogstens zoveel eerste syncs mee. */
+export const MAX_EEN_NACHT = MAX_EERSTE_SYNCS_PER_NACHT;
 
 /** Wat er na het vastleggen over de eerste synchronisatie gezegd wordt. */
 export function syncBelofte(n: number): string {
@@ -125,4 +170,112 @@ export function opslaanSamenvatting(
   if (!stop) return basis;
   const n = stop.nietVerstuurd;
   return `Opslaan gestopt: ${stop.fout}. ${basis} ${n} keuze${n === 1 ? " is" : "s zijn"} niet verstuurd en ${n === 1 ? "staat" : "staan"} nog klaar; probeer Opslaan opnieuw.`;
+}
+
+// ── Automatisch toevoegen (8 december 2026) ─────────────────────────────────
+
+/** Na deze callback-uitkomsten start Instellingen zelf de automatische stap; bij de andere moet eerst een mens iets doen. */
+export function moetAutomatischNaKoppelen(u: MccUitkomst | null): boolean {
+  return u === "automatisch" || u === "behouden" || u === "geen" || u === "onbekend";
+}
+
+/** Hoe het MCC gekozen is, achter de naam. Leeg als het onbekend is. */
+export function mccKeuzeTekst(bron: "automatisch" | "gebruiker" | null | undefined, reden: MccReden | null | undefined): string {
+  if (bron === "gebruiker") return "(door jou gekozen)";
+  if (bron !== "automatisch") return "";
+  switch (reden) {
+    case "enige": return "(automatisch: het enige MCC in je Google-login)";
+    case "hoogste": return "(automatisch: het bovenste MCC in je login)";
+    case "meeste_klanten": return "(automatisch: van je MCC's het MCC met de meeste actieve accounts)";
+    default: return "";
+  }
+}
+
+/** De wachttijd voor wat niet direct synchroniseert. */
+function nachtenTekst(later: number): string {
+  if (later <= MAX_EERSTE_SYNCS_PER_NACHT) return "vannacht (05:00 UTC)";
+  const nachten = Math.ceil(later / MAX_EERSTE_SYNCS_PER_NACHT);
+  return `de komende nachten (vanaf 05:00 UTC, ${MAX_EERSTE_SYNCS_PER_NACHT} per nacht, ongeveer ${nachten} nachten)`;
+}
+
+/** De regel over de eerste synchronisatie na het automatisch toevoegen. `n` loopt nu, `later` gaat met de nacht mee. */
+export function directeSyncTekst(n: number, later: number): string {
+  if (n <= 0 && later <= 0) return "";
+  const klanten = (k: number) => `${k} klant${k === 1 ? "" : "en"}`;
+  if (n <= 0) return `De eerste synchronisatie van ${klanten(later)} gaat ${nachtenTekst(later)}. Google staat per dag maar een beperkt aantal opvragingen toe; daarom niet alles tegelijk.`;
+  if (later <= 0) return `De eerste synchronisatie van ${klanten(n)} loopt nu, na elkaar. Laat deze pagina open; sluit je hem, dan gaat de rest vannacht (05:00 UTC) mee.`;
+  return `De eerste synchronisatie loopt nu voor ${klanten(n)}, na elkaar; de andere ${later} ${nachtenTekst(later)}. `
+    + "Google staat per dag maar een beperkt aantal opvragingen toe; daarom niet alles tegelijk.";
+}
+
+export interface AutomatischTelling {
+  toegevoegd: number; nietActief: number; alKlant: number; anderBureau: number;
+  verdwenen: number; gesloten: number; nietGecontroleerd: number; overgang?: number;
+}
+
+/** De samenvatting van één automatische run, in gewone taal. `mccNaam` null: zonder MCC (de login zelf). */
+export function automatischSamenvatting(t: AutomatischTelling, mccNaam: string | null = null): string {
+  const n = t.toegevoegd;
+  if (n === 0 && t.nietActief === 0 && t.alKlant > 0 && t.anderBureau === 0 && t.verdwenen + t.gesloten === 0 && t.nietGecontroleerd === 0 && !t.overgang) {
+    return `Alle actieve accounts onder ${mccNaam ? `MCC ${mccNaam}` : "je login"} zijn al klant.`;
+  }
+  let s = `${n} klant${n === 1 ? "" : "en"} automatisch toegevoegd, ${t.nietActief} niet actief (niet toegevoegd)`;
+  if (t.alKlant > 0) s += `, ${t.alKlant} stond${t.alKlant === 1 ? "" : "en"} er al`;
+  if (t.anderBureau > 0) s += `, ${t.anderBureau} bij een ander bureau`;
+  if (t.verdwenen + t.gesloten > 0) s += `, ${t.verdwenen + t.gesloten} gesloten of verdwenen (synchronisatie gestopt, historie blijft)`;
+  if (t.nietGecontroleerd > 0) s += `, ${t.nietGecontroleerd} nog niet gecontroleerd (vannacht verder)`;
+  if (t.overgang) s += `, ${t.overgang} niet toegevoegd omdat je ze eerder niet koos (zie "Overgeslagen")`;
+  return `${s}.`;
+}
+
+/** Waarom een account niet actief is (de lijst "Niet actief, niet toegevoegd"). */
+export function nietActiefReden(reden: GeheugenReden | null | undefined, googleStatus?: string | null): string {
+  switch (reden) {
+    case "geen_kosten": return "geen kosten in de laatste 90 dagen";
+    case "testaccount": return "testaccount";
+    case "gesloten": return "gesloten";
+    case "status": return googleStatus === "SUSPENDED" ? "opgeschort" : "niet actief bij Google";
+    default: return "niet actief";
+  }
+}
+
+/** Waarom een account overgeslagen is (de lijst "Overgeslagen"). */
+export function overgeslagenReden(bron: "automatisch" | "gebruiker", reden: GeheugenReden | null | undefined): string {
+  if (bron === "gebruiker") return "door jou overgeslagen";
+  if (reden === "overgang") return "stond er niet bij toen je zelf koos; niet automatisch toegevoegd";
+  if (reden === "verwijderd") return "was klant en is verwijderd; niet opnieuw automatisch toegevoegd";
+  return "niet automatisch toegevoegd";
+}
+
+/** Waarom een eigen klant gemarkeerd is (de lijst "Gemarkeerd"). */
+export function gemarkeerdReden(stand: GeheugenStand): string {
+  switch (stand) {
+    case "verdwenen": return "staat niet meer onder het MCC of je login";
+    case "gesloten": return "gesloten bij Google";
+    case "uitgezet": return "door jou uitgezet";
+    default: return "";
+  }
+}
+
+export type AutomatischFoutReden = "demo_bureau" | "mcc_kiezen" | "google_fout" | "database_fout" | "geen_geheugen" | "te_vroeg" | "koppeling";
+
+/** De melding als de automatische stap niets deed. */
+export function automatischFoutTekst(reden: AutomatischFoutReden | string, error?: string | null): { tekst: string; let_op: boolean } {
+  switch (reden) {
+    case "mcc_kiezen":
+      return { tekst: "Kies hieronder je MCC; daarna voegen we de actieve accounts automatisch toe.", let_op: true };
+    case "google_fout":
+      return { tekst: `Automatisch toevoegen lukte nu niet${error ? ` (${error})` : ""}. De koppeling werkt; vannacht proberen we het opnieuw, of voeg hieronder zelf accounts toe.`, let_op: true };
+    case "demo_bureau":
+      return { tekst: "Bij een demobureau voegen we accounts niet automatisch toe; kies ze hieronder zelf.", let_op: false };
+    case "te_vroeg":
+      return { tekst: "Er is net al gezocht; probeer het over een paar minuten opnieuw.", let_op: false };
+    case "geen_geheugen":
+      return { tekst: "Automatisch bijhouden staat nog niet volledig aan (de database mist een aanpassing). Nieuwe accounts komen er pas bij na die aanpassing; tot dan kun je ze hieronder zelf toevoegen.", let_op: true };
+    case "koppeling":
+      return { tekst: error || "De Google Ads-koppeling van het bureau is nu niet bruikbaar.", let_op: true };
+    case "database_fout":
+    default:
+      return { tekst: "Automatisch toevoegen lukte nu niet (database). Probeer het later opnieuw.", let_op: true };
+  }
 }

@@ -8,7 +8,7 @@ import { AgencyBrandingSection } from "@/components/dashboard/agency-branding-se
 import { KoppelingKaart, type KoppelingWeergave } from "@/components/settings/koppeling-kaart";
 import { KanaalKoppelingenSectie } from "@/components/settings/kanaal-koppelingen-sectie";
 import { GoogleAccountsSectie } from "@/components/settings/google-accounts-sectie";
-import { leesMccUitkomst, mccBanner, mccKeuzeOpenNaKoppelen } from "@/lib/tenancy/google-accountkeuze-tekst";
+import { leesMccUitkomst, mccBanner, mccKeuzeOpenNaKoppelen, moetAutomatischNaKoppelen } from "@/lib/tenancy/google-accountkeuze-tekst";
 import type { Provider } from "@/lib/tenancy/koppelingen";
 import { useKlanten, zichtbareIdsUit } from "@/lib/clients";
 import { setVisibleClientIds } from "@/lib/visible-clients";
@@ -657,6 +657,10 @@ export default function SettingsPage() {
   // dat effect erbij. Bij SSR is er geen window: dan dicht (de sectie rendert pas na het laden).
   const [openMccKeuze] = useState(() =>
     typeof window !== "undefined" && mccKeuzeOpenNaKoppelen(leesMccUitkomst(new URLSearchParams(window.location.search).get("google_mcc"))));
+  // Na de callback met google_mcc automatisch/behouden/geen/onbekend start de sectie zelf de automatische stap
+  // (accounts toevoegen, 8 december 2026). Zelfde patroon: gelezen bij de eerste render, vóór de replaceState.
+  const [automatischNaKoppelen] = useState(() =>
+    typeof window !== "undefined" && moetAutomatischNaKoppelen(leesMccUitkomst(new URLSearchParams(window.location.search).get("google_mcc"))));
 
   const refetchStatus = useCallback(() => {
     fetch("/api/connections")
@@ -967,7 +971,7 @@ export default function SettingsPage() {
       </div>
 
       {/* ── Google Ads: MCC en accounts van het bureau (lib/tenancy/google-accountkeuze.ts) ── */}
-      {googleActief && <GoogleAccountsSectie openMccKeuze={openMccKeuze} />}
+      {googleActief && <GoogleAccountsSectie openMccKeuze={openMccKeuze} automatischNaKoppelen={automatischNaKoppelen} />}
 
       {/* ── Kanaalkoppelingen per klant (Meta / LinkedIn / Microsoft) ─────── */}
       <KanaalKoppelingenSectie />

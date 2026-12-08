@@ -13,7 +13,8 @@ import {
   type OvergeslagenBureau,
 } from "@/lib/sync/cron-koppeling";
 import { logger } from "@/lib/logger";
-import { sorteerOpStaleness, verdeelTijdbudget, draaiMetPool, GOOGLE_GELIJKTIJDIG } from "@/lib/sync/cron-planning";
+import { sorteerOpStaleness, verdeelTijdbudget, draaiMetPool, begrensEersteSyncs, GOOGLE_GELIJKTIJDIG } from "@/lib/sync/cron-planning";
+import { MAX_EERSTE_SYNCS_PER_NACHT } from "@/lib/tenancy/google-accountkeuze-tekst";
 import { eis, dataFoutNaarResponse } from "@/lib/analysis/db-veilig";
 
 /**
@@ -83,7 +84,7 @@ export async function GET(request: NextRequest) {
   // ?agency_id=; zonder dat blijft het gedrag platformbreed, zoals het vandaag is. Zie de kop
   // van lib/tenancy/klanten.ts.
   const agencyFilter = request.nextUrl.searchParams.get("agency_id");
-  const kandidaten = await synckandidaten(supabase, { bron: "google-ads", agencyId: agencyFilter });
+  const kandidaten = await synckandidaten(supabase, { bron: "google-ads", agencyId: agencyFilter, alleenActief: true });
 
   // Stalest-first (zie lib/sync/cron-planning.ts): wie het langst niet gesynct is gaat voor,
   // en wat vannacht buiten het tijdbudget valt staat morgen vooraan. Een onleesbare
@@ -210,7 +211,10 @@ export async function GET(request: NextRequest) {
 
   // Drie tegelijk, stalest-first, en geen nieuwe klant meer zodra Googles deel van het budget
   // op is. Wat overblijft is "doorgeschoven": geen mislukking, morgen vooraan.
-  const google = await draaiMetPool(clients, GOOGLE_GELIJKTIJDIG, () => Date.now() - invocatieStart < budget.googleStopMs, syncEenKlant);
+  // Hoogstens MAX_EERSTE_SYNCS_PER_NACHT nooit gesynchroniseerde klanten (Google-quota; zie begrensEersteSyncs).
+  // De rest blijft nooit gesynct en staat morgen weer vooraan.
+  const eersteSyncs = begrensEersteSyncs(clients, laatsteSync, MAX_EERSTE_SYNCS_PER_NACHT);
+  const google = await draaiMetPool(eersteSyncs.draaien, GOOGLE_GELIJKTIJDIG, () => Date.now() - invocatieStart < budget.googleStopMs, syncEenKlant);
   for (const uitkomst of google.uitkomsten) {
     results.push(uitkomst);
     if (uitkomst.status === "success" || uitkomst.status === "partial") succeeded++;
@@ -218,6 +222,9 @@ export async function GET(request: NextRequest) {
   }
   for (const client of google.doorgeschoven) {
     results.push({ clientId: client.clientId, status: "doorgeschoven", rows: 0, error: "tijdbudget op; volgende nacht als eerste aan de beurt" });
+  }
+  for (const client of eersteSyncs.uitgesteld) {
+    results.push({ clientId: client.clientId, status: "doorgeschoven", rows: 0, error: "eerste synchronisatie uitgesteld (Google-quota: hoogstens " + MAX_EERSTE_SYNCS_PER_NACHT + " per nacht)" });
   }
   const googleGestart = google.uitkomsten.length;
 
@@ -269,7 +276,7 @@ export async function GET(request: NextRequest) {
     gestart: googleGestart,
     succeeded,
     failed,
-    doorgeschoven: google.doorgeschoven.length,
+    doorgeschoven: google.doorgeschoven.length + eersteSyncs.uitgesteld.length,
     planning: { volgorde: "stalest-first", gelijktijdig: GOOGLE_GELIJKTIJDIG, googleStopMs: budget.googleStopMs, kanaalStopMs: budget.kanaalStopMs, duurMs: Date.now() - invocatieStart },
     results,
     // Niet gesynct omdat het bureau niet gekoppeld is: geen fout, geen sync_run, één regel per
