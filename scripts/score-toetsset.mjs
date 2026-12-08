@@ -1,6 +1,6 @@
 // Scoort uitvoer van de Google-weekanalyse tegen de TOETSSET (toets-01 t/m toets-14): per run en per
-// case apart, in vijf categorieën (gemist signaal, valse actie, cijferfout, terecht ingehouden advies,
-// eerst controleren). Geen totaalscore, met opzet. De verwachtingen staan in
+// case apart, in zes categorieën (gemist signaal, valse actie, cijferfout, terecht ingehouden advies,
+// eerst controleren, terechte actie ontbreekt). Geen totaalscore, met opzet. De verwachtingen staan in
 // lib/eval/toetsset-google-week.ts, in gewone taal in docs/toetsset-google-week.md.
 //
 // Dit script roept NOOIT een model aan en schrijft nooit naar de database. De runs maak je apart (de
@@ -22,7 +22,8 @@
 //     node scripts/score-toetsset.mjs --uit-db [--alle-runs] [--bewaar runs/r1]
 //
 //   Extra: --anker JJJJ-MM-DD (de seeddag; anders uit de bestanden of de database), --json,
-//   --alleen toets-03,toets-09, --streng (exit 1 bij een valse actie, gemist signaal of cijferfout).
+//   --alleen toets-03,toets-09, --streng (exit 1 bij een valse actie, gemist signaal, cijferfout,
+//   ontbrekende controle of ontbrekende terechte actie).
 //
 // Het anker is de dag waarop de toetsset gezaaid is: de casedata is klokrelatief, en de cijfertoets
 // bouwt de data op dat anker opnieuw op. --bewaar zet het anker als eerste regel in elk bestand.

@@ -33,8 +33,16 @@
 // document een andere case dan er in de database staat, en merkt niemand dat. Er is geen vlag om
 // dat te omzeilen; een case die faalt, repareer je in de data.
 //
+// ELKE MAANDAG VAN TWEE JAAR. De data hangt af van het anker (seizoen, weekdag van de wijzigingen), en een
+// case kan op een enkele maandag zijn signaal missen: eerder faalde --check ongemerkt op ~10% van de
+// seeddagen. --check --alle-maandagen draait de signaalcontrole van --check op alle 104 maandagen van
+// ALLE_MAANDAGEN (2026 en 2027, elk seizoen twee keer); scripts/gates.sh (doel toetsset, ook in "code") en de CI
+// draaien hem. De gewone test draait alleen MAANDAGEN_STEEKPROEF: de volle 104 kostten daar ~30 s van de
+// 120 s die run-tests.mjs per bestand toestaat.
+//
 // Draaien:
 //   tsx --tsconfig ./tsconfig.json scripts/toets/seed-toetsset.ts --check             # geen database
+//   tsx --tsconfig ./tsconfig.json scripts/toets/seed-toetsset.ts --check --alle-maandagen   # 104 ankers, geen database
 //   tsx --tsconfig ./tsconfig.json scripts/toets/seed-toetsset.ts --droog             # leest alleen
 //   tsx --tsconfig ./tsconfig.json scripts/toets/seed-toetsset.ts [--wis-analyses] [--alleen toets-03,toets-09]
 // Schrijven vraagt SUPABASE_URL (of NEXT_PUBLIC_SUPABASE_URL) en SUPABASE_SERVICE_ROLE_KEY.
@@ -43,7 +51,7 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { fysiekeTabel } from "../../lib/data-access/feitentabellen";
 import { wisDemoProjectie, isToetsKlantId } from "../../lib/demo/projectie-opruimen";
-import { today } from "../../lib/reporting-date";
+import { addDays, today } from "../../lib/reporting-date";
 import {
   TOETS_BUREAU, TOETS_CASES, TOETS_KLANT_RE, controleerCase, genereerCase, isMaandag, type CaseData, type ToetsCaseDefinitie,
 } from "../../lib/eval/toetsset-google-week-data";
@@ -119,6 +127,44 @@ export function signaalFouten(plan: Schrijfplan): string[] {
     for (const s of controleerCase(c.def, c.data)) if (!s.ok) fouten.push(`${c.def.id} ${s.naam}: ${s.detail}`);
   }
   return fouten;
+}
+
+/** Elke maandag van 2026 en 2027 (104 ankers): de volle controle van --check --alle-maandagen. */
+export const ALLE_MAANDAGEN: readonly string[] = Array.from({ length: 104 }, (_, i) => addDays("2026-01-05", 7 * i));
+
+/**
+ * De steekproef van de gewone test: 20 van de 104 maandagen, over twee jaar gespreid (elk kwartaal), met elke
+ * maandag waarop de eerste versie van de data zijn signaal miste (toets-02 op 5 en 12 oktober, 16 en 23 november
+ * 2026 en 27 september 2027; toets-10 op 19 januari, 2 februari, 29 juni, 21 september en 23 november 2026, 18
+ * januari, 8 en 22 maart 2027), de eerste en laatste maandag, en 7 december 2026 (het anker van de test).
+ */
+export const MAANDAGEN_STEEKPROEF: readonly string[] = [
+  "2026-01-05", "2026-01-19", "2026-02-02", "2026-04-06", "2026-06-29", "2026-08-03", "2026-09-21", "2026-10-05",
+  "2026-10-12", "2026-11-16", "2026-11-23", "2026-12-07", "2027-01-18", "2027-03-08", "2027-03-22", "2027-05-31",
+  "2027-07-12", "2027-09-27", "2027-11-08", "2027-12-27",
+];
+
+/** De signaalcontrole van --check op een reeks ankers: per mislukte controle "anker case naam: detail". */
+export function signaalFoutenOpAnkers(ankers: readonly string[], alleen?: string[]): string[] {
+  const fouten: string[] = [];
+  for (const a of ankers) {
+    for (const c of TOETS_CASES.filter((x) => !alleen || alleen.includes(x.id))) {
+      for (const s of controleerCase(c, genereerCase(c, a))) if (!s.ok) fouten.push(`${a} ${c.id} ${s.naam}: ${s.detail}`);
+    }
+  }
+  return fouten;
+}
+
+/** --check --alle-maandagen: de signaalcontrole op alle 104 maandagen. */
+function checkAlleMaandagen(alleen?: string[]): number {
+  const fouten = signaalFoutenOpAnkers(ALLE_MAANDAGEN, alleen);
+  const aantal = alleen ? alleen.length : TOETS_CASES.length;
+  for (const f of fouten.slice(0, 40)) console.log(`FOUT  ${f}`);
+  if (fouten.length > 40) console.log(`... en nog ${fouten.length - 40}`);
+  console.log(fouten.length === 0
+    ? `Alle ${aantal} cases hebben hun ontworpen signaal op alle ${ALLE_MAANDAGEN.length} maandagen (${ALLE_MAANDAGEN[0]} t/m ${ALLE_MAANDAGEN.at(-1)}).`
+    : `\n${fouten.length} controle(s) mislukt op ${new Set(fouten.map((f) => f.slice(0, 10))).size} van de ${ALLE_MAANDAGEN.length} maandagen.`);
+  return fouten.length;
 }
 
 /** De grens en de signaalcontrole samen; gooit bij de eerste fout. Draait voor elke schrijfactie. */
@@ -265,6 +311,9 @@ async function schrijf(plan: Schrijfplan, wisAnalyses: boolean): Promise<void> {
 // nooit iets schrijven.
 const isMain = typeof process.argv[1] === "string" && /seed-toetsset\.(ts|js)$/.test(process.argv[1]);
 if (isMain) {
+  if (process.argv.includes("--check") && process.argv.includes("--alle-maandagen")) {
+    process.exit(checkAlleMaandagen(alleenUitArg()) > 0 ? 1 : 0);
+  }
   const plan = bouwSchrijfplan(ankerUitOmgeving(), alleenUitArg());
   if (process.argv.includes("--check")) {
     process.exit(check(plan) > 0 ? 1 : 0);

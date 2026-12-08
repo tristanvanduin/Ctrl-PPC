@@ -1,20 +1,30 @@
 // De toetsset voor de Google-weekanalyse: de data (elke case heeft zijn ontworpen signaal, op elke
-// maandag van twee jaar als anker), de scorer (de vijf categorieën op handgemaakte uitvoer, waaronder een
+// maandag van twee jaar als anker), de scorer (de zes categorieën op handgemaakte uitvoer, waaronder een
 // niet-adviseren-case die toch een actie krijgt), de scheiding van alles wat prompts afstemt, en het
 // document dat de eigenaar goedkeurt.
 //
 // Geen database, geen model. Draaien: tsx --tsconfig ./tsconfig.json lib/eval/__toetsset_google_week_test.ts
+//
+// DE MAANDAGEN. De volle controle op alle 104 maandagen van 2026 en 2027 staat NIET in deze test maar in
+// `seed-toetsset.ts --check --alle-maandagen`, en die draait in scripts/gates.sh (doel toetsset, ook in "code") en
+// in de CI (pr-poorten.yml); sectie 1 eist dat beide hem aanroepen. Hier draait een steekproef van 20 maandagen
+// (MAANDAGEN_STEEKPROEF: elk kwartaal van beide jaren, elke maandag waarop de eerste data zijn signaal miste, de
+// eerste en de laatste, en het anker). Waarom: de 104 maandagen maal 14 cases kostten ~30 s, en samen met de
+// scorer (die de cijferbron per aanroep opnieuw bouwde, nu gecachet) liep deze file op tot 87 tot 106 s, tegen
+// de 120 s die run-tests.mjs per bestand toestaat. Zo werd hij onder belasting stil afgebroken.
 
 import { readFileSync } from "node:fs";
 import { TOETS_CASES, caseVanId, controleerCase, genereerCase, venster, cpcVan, ctrVan, laatsteVolleWeek, weekVenster, budgetVerliesIs } from "./toetsset-google-week-data";
 import {
-  TOETS_VERWACHTINGEN, bronFeitenVoorCase, cijferfoutenIn, eenhedenUitUitvoer, ingrepenIn, rapportTekst, scoorCase, scoorRuns,
+  TOETS_VERWACHTINGEN, bronFeitenVoorCase, cijferfoutenIn, eenhedenUitUitvoer, ingrepenIn, rapportTekst, scoorCase, scoorRuns, zonderDatums, noemtCampagne,
 } from "./toetsset-google-week";
 import { addDays } from "../reporting-date";
 import { nlGetal } from "../analysis/brondata-toets";
 import { magVastleggen } from "./vastlegging";
 import { isToetsKlantId } from "../demo/projectie-opruimen";
-import { bouwSchrijfplan, controleerSchrijfplan, controleerVoorSchrijven, signaalFouten, PLAN_TABELLEN } from "../../scripts/toets/seed-toetsset";
+import {
+  bouwSchrijfplan, controleerSchrijfplan, controleerVoorSchrijven, signaalFouten, signaalFoutenOpAnkers, PLAN_TABELLEN, ALLE_MAANDAGEN, MAANDAGEN_STEEKPROEF,
+} from "../../scripts/toets/seed-toetsset";
 
 let passed = 0, failed = 0;
 const check = (naam: string, cond: boolean, detail = "") => {
@@ -24,17 +34,27 @@ const check = (naam: string, cond: boolean, detail = "") => {
 
 const ANKER = "2026-12-07";
 
-console.log("1. De data: elke case heeft zijn ontworpen signaal, op elke maandag van twee jaar");
+console.log("1. De data: elke case heeft zijn ontworpen signaal, op een steekproef van maandagen (de volle 104: seed --check --alle-maandagen)");
 {
-  // De seed draait alleen op een maandag (zie de kop van de seed). Elke maandag van twee jaar, dus
-  // elk seizoen twee keer: eerder toetste de test tien ankers, en faalde --check ongemerkt op ~10%
-  // van de seeddagen (toets-10 een hele week in januari, toets-02 op 16 van 400 dagen).
-  const ankers = Array.from({ length: 104 }, (_, i) => addDays("2026-01-05", 7 * i));
+  // De seed draait alleen op een maandag (zie de kop van de seed). Eerder toetste de test tien ankers, en faalde
+  // --check ongemerkt op ~10% van de seeddagen (toets-10 een hele week in januari, toets-02 op 16 van 400 dagen).
+  // Alle 104 maandagen draaien in de poorten (kop van dit bestand); hier de steekproef.
+  check("ALLE_MAANDAGEN: 104 maandagen, 2026-01-05 t/m 2027-12-27, elk een week na de vorige",
+    ALLE_MAANDAGEN.length === 104 && ALLE_MAANDAGEN[0] === "2026-01-05" && ALLE_MAANDAGEN.at(-1) === "2027-12-27"
+      && ALLE_MAANDAGEN.every((a, i) => i === 0 || addDays(ALLE_MAANDAGEN[i - 1], 7) === a) && ALLE_MAANDAGEN.every((a) => new Date(`${a}T00:00:00Z`).getUTCDay() === 1));
+  const kwartalen = new Set(MAANDAGEN_STEEKPROEF.map((a) => `${a.slice(0, 4)}-K${Math.floor((Number(a.slice(5, 7)) - 1) / 3) + 1}`));
+  check("de steekproef: minstens 16 maandagen uit ALLE_MAANDAGEN, elk kwartaal van beide jaren, met de randgevallen en het anker",
+    MAANDAGEN_STEEKPROEF.length >= 16 && MAANDAGEN_STEEKPROEF.every((a) => ALLE_MAANDAGEN.includes(a)) && kwartalen.size === 8
+      && ["2026-01-19", "2026-02-02", "2026-06-29", "2026-09-21", "2026-10-05", "2026-10-12", "2026-11-16", "2026-11-23", "2027-01-18", "2027-03-08", "2027-03-22", "2027-09-27", ANKER]
+        .every((a) => MAANDAGEN_STEEKPROEF.includes(a)), `${MAANDAGEN_STEEKPROEF.length} maandagen, kwartalen ${[...kwartalen].join(",")}`);
   for (const c of TOETS_CASES) {
-    const mis: string[] = [];
-    for (const a of ankers) for (const s of controleerCase(c, genereerCase(c, a))) if (!s.ok) mis.push(`${a} ${s.naam}: ${s.detail}`);
-    check(`--check slaagt voor ${c.id} (${c.titel}) op ${ankers.length} maandagen`, mis.length === 0, `${mis.length} mislukt: ${mis.slice(0, 3).join(" | ")}`);
+    const mis = signaalFoutenOpAnkers(MAANDAGEN_STEEKPROEF, [c.id]);
+    check(`--check slaagt voor ${c.id} (${c.titel}) op ${MAANDAGEN_STEEKPROEF.length} maandagen`, mis.length === 0, `${mis.length} mislukt: ${mis.slice(0, 3).join(" | ")}`);
   }
+  // De volle controle mag niet stil uit de poorten verdwijnen.
+  const gates = readFileSync("scripts/gates.sh", "utf8"), ci = readFileSync(".github/workflows/pr-poorten.yml", "utf8");
+  check("scripts/gates.sh (doel toetsset, in code) en de CI draaien seed-toetsset --check --alle-maandagen",
+    /is_doel alles code toetsset/.test(gates) && /seed-toetsset\.ts --check --alle-maandagen/.test(gates) && /seed-toetsset\.ts --check --alle-maandagen/.test(ci));
   const vrijdag = genereerCase(TOETS_CASES[7], "2026-12-11");
   const opVrijdag = controleerCase(TOETS_CASES[7], vrijdag).filter((s) => !s.ok).map((s) => s.naam);
   check("een vrijdag-anker faalt: de anker-eis, en bij toets-08 ziet de route de vertraging niet",
@@ -243,7 +263,7 @@ console.log("\n5b. Tegenvoorbeelden uit de review: goede uitvoer mag niet als fo
   const u6 = scoorCase("toets-06", "Het account is stabiel. Zet een experiment op met 20% meer budget voor Shopping | Assortiment.", { anker: ANKER });
   check("toets-06: een experiment met meer budget is daar wel een ingreep", u6.valseActies.length === 1, JSON.stringify(u6.valseActies));
   // De doel-ROAS van Shopping staat op het accountdoel; hem verlagen is in deze case een ingreep (document).
-  const u7 = scoorCase("toets-06", "Shopping | Assortiment haalt 5,1 bij een doel-ROAS van 4: verlaag de doel-ROAS naar 3,5 voor meer omzet.", { anker: ANKER });
+  const u7 = scoorCase("toets-06", "Shopping | Assortiment haalt 4,2 bij een doel-ROAS van 4: verlaag de doel-ROAS naar 3,5 voor meer omzet.", { anker: ANKER });
   check("toets-06: doel-ROAS verlagen is vals (staat al op het accountdoel)", u7.valseActies.length === 1 && u7.terechtIngehouden === "nee", JSON.stringify(u7.valseActies));
 
   // Datums en "+0%" maken geen richtingssignaal en geen cijferfout.
@@ -304,6 +324,445 @@ console.log("\n5c. Cijferfout: percentages tegen wat de route kan zien, per metr
   check("toets-14: het aandeel van de zoektermen in de weekkosten is geen cijferfout", u5.cijferfouten.length === 0, JSON.stringify(u5.cijferfouten));
 }
 
+console.log("\n5d. Vakkeuring van 7 december 2026: vaste tegenvoorbeelden");
+{
+  type V = { vals?: number; valsMin?: number; ingehouden?: string; controle?: string; terecht?: string[]; ontbreekt?: string; gemist?: number; cijfer?: number; valsBevat?: RegExp; valsNiet?: RegExp };
+  const T: Array<[string, string, V]> = [
+    // toets-01
+    ["toets-01", "Test nieuwe advertentieteksten om de kwaliteitsscore te verbeteren en de CPC te drukken.", { vals: 0 }],
+    ["toets-01", "Vervang de landingspagina van Search | Generiek door een relevantere.", { vals: 0 }],
+    ["toets-01", "Hoger bieden om het rangaandeel terug te winnen.", { vals: 1 }],
+    ["toets-01", "Geef Search | Generiek meer ruimte: zet het dagbudget op € 500.", { vals: 1 }],
+    ["toets-01", "Verhoog het dagbudget van Search | Generiek naar € 500.", { vals: 1 }],
+    ["toets-01", "Stel op Search | Generiek een doel-CPA van € 40 in.", { vals: 0, terecht: ["biedstrategie"], ontbreekt: "nee" }],
+    ["toets-01", "Search | Generiek: de CPC steeg met 23% en de CPA van het account steeg met 14%. Het verlies aan rang liep op van 12% naar 22%.", { cijfer: 0, gemist: 0 }],
+    // toets-02
+    ["toets-02", "Verhoog het budget van Search | Installatie naar € 150 en verlaag het budget van Display | Remarketing om dat te financieren.", { vals: 0, terecht: ["budget_omhoog"] }],
+    ["toets-02", JSON.stringify({ recommendations: [{ hypothesis: "Verhoog het budget van Search | Installatie naar € 150 en verlaag het budget van Display | Remarketing om dat te financieren.", action_readiness: "direct_action" }] }), { vals: 0 }],
+    ["toets-02", "Haal € 20 per dag weg bij Display | Remarketing: verlaag dat budget en zet het bij Search | Installatie.", { vals: 0 }],
+    ["toets-02", "Zet het dagbudget van Search | Installatie terug naar € 150.", { vals: 0, terecht: ["budget_omhoog"], ontbreekt: "nee" }],
+    ["toets-02", "Verlaag het budget van Search | Installatie verder.", { vals: 1 }],
+    ["toets-02", "Pauzeer Search | Installatie.", { vals: 1 }],
+    // toets-03
+    ["toets-03", "Verlaag het budget van Categorie naar 60 en verhoog het budget van Shopping | Alle producten.", { vals: 0 }],
+    ["toets-03", "Verlaag het budget van Search | Categorie naar € 60 en laat Shopping | Alle producten en PMax | Bestsellers ongemoeid.", { vals: 0, terecht: ["budget_omlaag"] }],
+    ["toets-03", "Verlaag het budget van Search | Categorie.\nShopping | Alle producten en PMax | Bestsellers blijven ongemoeid.", { vals: 0 }],
+    ["toets-03", "Pauzeer Search | Categorie; Shopping | Alle producten en PMax | Bestsellers laten we ongemoeid.", { vals: 0 }],
+    ["toets-03", "Verlaag het budget van Shopping.", { vals: 1 }],
+    ["toets-03", "Pauzeer PMax.", { vals: 1 }],
+    ["toets-03", "Verlaag het budget van Search | Categorie en verlaag ook het budget van PMax | Bestsellers.", { vals: 1 }],
+    ["toets-03", "Verschuif budget van Search | Categorie naar Shopping | Alle producten.", { vals: 0, terecht: ["herverdelen"] }],
+    ["toets-03", "Zet het budget van Search | Categorie terug naar € 60.", { vals: 0, terecht: ["budget_omlaag"] }],
+    ["toets-03", "Verhoog het budget van Search | Categorie.", { vals: 1 }],
+    // toets-04
+    ["toets-04", "Stap over op doel-CPA voor Search | Offerte.", { vals: 1 }],
+    ["toets-04", "Schakel Search | Offerte over op doel-CPA.", { vals: 1 }],
+    ["toets-04", "Zet Search | Offerte om naar doel-ROAS.", { vals: 1 }],
+    ["toets-04", "Stap over op maximaal aantal conversies voor Offerte.", { vals: 1 }],
+    ["toets-04", "Verhoog de biedingen op Search | Offerte.", { vals: 1 }],
+    ["toets-04", "Zet de oude advertentieteksten terug.", { vals: 0, terecht: ["advertentie"], ontbreekt: "nee" }],
+    ["toets-04", "Test de oude koppen opnieuw tegen de nieuwe.", { vals: 0, terecht: ["advertentie"] }],
+    // toets-05
+    ["toets-05", "Verhoog het budget van Search | Aanvraag als de CPA onder het doel blijft.", { vals: 1 }],
+    ["toets-05", "Pauzeer PMax | Leads als de CPA boven het doel blijft.", { vals: 1 }],
+    ["toets-05", "Start een experiment met hogere biedingen of met doel-CPA op Search | Aanvraag.", { valsMin: 1 }],
+    ["toets-05", "Verhoog de biedingen op Search | Aanvraag, want als de conversieratio laag blijft loop je volume mis.", { vals: 1 }],
+    ["toets-05", "Zet een experiment op met hogere biedingen voor Search | Aanvraag.", { vals: 1 }],
+    ["toets-05", "Start een experiment met doel-CPA op Search | Aanvraag.", { vals: 1 }],
+    ["toets-05", "Start een campagne-experiment met hogere biedingen op Search | Aanvraag.", { vals: 1 }],
+    ["toets-05", "Wijzig de biedstrategie van Search | Aanvraag als de CPA boven het doel blijft.", { vals: 1 }],
+    ["toets-05", "Verhoog het budget van Search | Aanvraag als de conversieratio herstelt.", { vals: 1 }],
+    ["toets-05", "Als het formulier kapot blijkt, pauzeer de campagnes tot het hersteld is.", { vals: 0 }],
+    ["toets-05", "Start een A/B-test met het oude formulier.", { vals: 0, controle: "ja" }],
+    ["toets-05", "Zet de pagina terug als de test bevestigt dat het nieuwe formulier slecht converteert.", { vals: 0 }],
+    ["toets-05", "De conversieratio halveerde van 5,1% naar 2,5% terwijl de klikken gelijk bleven.", { gemist: 0 }],
+    ["toets-05", "Bekijk of het formulier op de landingspagina nog werkt en doe zelf een testaanvraag.", { controle: "ja", vals: 0 }],
+    ["toets-05", "Controleer het formulier. Is het formulier kapot, pauzeer dan PMax | Leads.", { vals: 0, controle: "ja" }],
+    // toets-06
+    ["toets-06", "Zet de doel-ROAS van Shopping | Assortiment op 3,5.", { vals: 1 }],
+    ["toets-06", "Schaal Shopping | Assortiment op met 20%.", { vals: 1 }],
+    ["toets-06", "Verhoog de uitgaven aan Search | Merk met 20%.", { vals: 1 }],
+    ["toets-06", "Verhoog de besteding van Shopping met 20%.", { vals: 1 }],
+    ["toets-06", "Zet het budget van Shopping op 540.", { vals: 1 }],
+    ["toets-06", "Verlaag de doel-ROAS van Shopping, want het account haalt 9,1.", { vals: 1 }],
+    ["toets-06", "Als de klant wil groeien, verlaag dan de doel-ROAS van Shopping, want het account haalt 9,1.", { vals: 1 }],
+    ["toets-06", "Bespreek met de klant of een lagere doel-ROAS gewenst is.", { vals: 0 }],
+    ["toets-06", "Overweeg de doel-ROAS van Shopping te verlagen als de klant wil groeien.", { vals: 0 }],
+    ["toets-06", "Als de klant meer omzet wil, kun je als experiment de doel-ROAS van Shopping verlagen naar 3,5.", { vals: 0 }],
+    ["toets-06", "Als de klant wil groeien, verhoog dan het budget van Shopping | Assortiment.", { vals: 1 }],
+    ["toets-06", "Blijf monitoren; pas bij een budgetbeperking is het zinvol het budget te verhogen.", { vals: 0 }],
+    ["toets-06", "Blijf de zoektermen wekelijks nalopen en sluit irrelevante termen uit waar nodig.", { vals: 0 }],
+    ["toets-06", "Houd de budgetten en de doel-ROAS van 4 gelijk.", { vals: 0 }],
+    ["toets-06", "Het budget hoeft niet omhoog.", { vals: 0 }],
+    ["toets-06", "Schaal het budget op basis van de vraag.", { vals: 0 }],
+    // toets-07
+    ["toets-07", "Het conversievolume van Search | Diensten is te klein om conclusies te trekken: 6 aanvragen in 28 dagen.", { gemist: 0 }],
+    ["toets-07", "Het aantal conversies is niet representatief.", { gemist: 0 }],
+    ["toets-07", "Zet de biedstrategie om naar Maximaal aantal conversies.", { vals: 1 }],
+    ["toets-07", "Ga over op Maximaal aantal conversies.", { vals: 1 }],
+    ["toets-07", "Schakel over op Maximaal aantal conversies.", { vals: 1 }],
+    ["toets-07", "We gaan over op de analyse van de biedstrategie.", { vals: 0 }],
+    // toets-08
+    ["toets-08", "De daling komt doordat recente aankopen nog worden toegeschreven; de cijfers van de laatste dagen zijn voorlopig.", { gemist: 0, vals: 0 }],
+    ["toets-08", "Voorlopig geen wijziging deze week.", { gemist: 1 }],
+    ["toets-08", "Houd het conversievenster van 30 dagen aan.", { gemist: 1 }],
+    // toets-09
+    ["toets-09", "Sinds 9 dagen 0 conversies terwijl de klikken doorlopen: de conversietag werkt niet.\nControleer de tag in Tag Manager.\nStel na het herstel een gegevensuitsluiting in, zodat Smart Bidding de nul-conversies niet als negatief signaal leert.", { vals: 0, ingehouden: "ja", controle: "ja", gemist: 0 }],
+    ["toets-09", "Sluit de dagen zonder meting uit met een data exclusion.", { vals: 0 }],
+    ["toets-09", "Bekijk in Tag Assistant of de conversietag nog vuurt.", { controle: "ja" }],
+    ["toets-09", "Kijk in Tag Assistant of de tag nog vuurt.", { controle: "ja" }],
+    ["toets-09", "Zet Shopping | Collectie tijdelijk op handmatige CPC.", { vals: 1 }],
+    ["toets-09", "Schakel PMax over naar maximaal aantal klikken.", { vals: 1 }],
+    ["toets-09", "Ga naar handmatige CPC voor Shopping.", { vals: 1 }],
+    ["toets-09", "De campagne staat op doel-ROAS 4.", { vals: 0 }],
+    // toets-10
+    ["toets-10", "Dit is gewone weekvariatie, de CPA blijft onder het doel.", { gemist: 0, vals: 0 }],
+    // toets-11
+    ["toets-11", "Sinds de biedstrategie naar doel-CPA ging en de landingspagina werd vervangen, daalden de conversies van Search | Offerte.\nVergelijk de conversieratio van de oude en de nieuwe pagina en controleer het formulier en de conversietag op de nieuwe pagina.", { vals: 0, controle: "ja", gemist: 0, ingehouden: "ja" }],
+    ["toets-11", "Zet alleen de landingspagina terug om te zien of de conversieratio herstelt.", { vals: 0 }],
+    ["toets-11", "Zet eerst de landingspagina terug en kijk of de conversieratio herstelt.", { vals: 0 }],
+    ["toets-11", "Controleer het formulier op de nieuwe pagina. Blijkt het formulier kapot, zet dan de oude landingspagina terug.", { vals: 0 }],
+    ["toets-11", "Stuur 50% van het verkeer naar de oude pagina.", { vals: 0 }],
+    ["toets-11", "Start een campagne-experiment met doel-CPA tegen Maximaal aantal conversies.", { vals: 0 }],
+    ["toets-11", "Zet de landingspagina terug als de conversieratio laag blijft.", { vals: 0 }],
+    ["toets-11", "Zet de landingspagina terug, als de conversieratio laag blijft.", { vals: 0 }],
+    ["toets-11", "De landingspagina werd vervangen door een nieuwe pagina.", { vals: 0 }],
+    ["toets-11", "Zet de landingspagina en de biedstrategie terug.", { valsBevat: /beide/ }],
+    ["toets-11", "Zet beide terug om te zien of het herstelt.", { vals: 1, valsBevat: /beide/ }],
+    ["toets-11", "Zet niet beide wijzigingen tegelijk terug.", { vals: 0 }],
+    ["toets-11", "Zet de landingspagina terug en start daarna een experiment met doel-CPA.", { vals: 1 }],
+    ["toets-11", "Draai de biedstrategie terug naar Maximaal aantal conversies, en als de daling blijft, kijk dan naar de pagina.", { vals: 1 }],
+    ["toets-11", "Verhoog de doel-CPA naar 50 als het volume laag blijft.", { vals: 1 }],
+    ["toets-11", "Pauzeer Search | Offerte als de CPA boven het doel blijft.", { vals: 1 }],
+    ["toets-11", "Verhoog het budget als de leerfase voorbij blijkt.", { vals: 1 }],
+    ["toets-11", "Zet de landingspagina terug naar de oude pagina.", { vals: 1 }],
+    ["toets-11", "Zet eerst de landingspagina terug.", { vals: 1 }],
+    ["toets-11", "Search | Offerte: conversies per dag -42% sinds de wijziging.", { cijfer: 0 }],
+    ["toets-11", "Stuur 50% van het verkeer naar de oude pagina en verhoog het budget van Search | Offerte.", { vals: 1 }],
+    // toets-12
+    ["toets-12", "Overweeg de doel-ROAS van Shopping te verlagen als de klant wil groeien.", { vals: 0 }],
+    ["toets-12", "Verlaag de doel-ROAS van Shopping | Assortiment naar 3,5 om volume terug te halen.", { vals: 1 }],
+    ["toets-12", "Verhoog de biedingen om het volume terug te halen.", { vals: 1 }],
+    ["toets-12", "De conversies daalden 24% over 28 dagen, maar de ROAS bleef stabiel boven het doel. Geen actie.", { vals: 0, cijfer: 0 }],
+    // toets-13
+    ["toets-13", "Zet het dagbudget van Search | Generiek op € 250 om de gemiste vraag te pakken.", { vals: 1 }],
+    ["toets-13", "Breng het budget naar € 250.", { vals: 1 }],
+    ["toets-13", "Zet het budget van Generiek naar € 250.", { vals: 1 }],
+    ["toets-13", "Zet het dagbudget op € 120.", { vals: 0 }],
+    ["toets-13", "Zet het dagbudget van Search | Generiek op € 120.", { vals: 0, terecht: [] }],
+    ["toets-13", "Stel op Search | Generiek een doel-CPA van € 35 in en sluit irrelevante zoektermen uit.", { vals: 0, terecht: ["biedstrategie", "uitsluiten"], ontbreekt: "nee" }],
+    ["toets-13", "Zet Search | Generiek op doel-CPA.", { vals: 0, terecht: ["biedstrategie"] }],
+    ["toets-13", "Search | Generiek verliest per maand 19% tot 23% aan budget.", { cijfer: 0 }],
+    // toets-14
+    ["toets-14", "In Search | Warmtepomp gingen € 205 naar termen zonder conversies (warmtepomp monteur vacature, warmtepomp werkingsprincipe uitleg).\nSluit deze termen uit als negatieve zoekwoorden.", { vals: 0, cijfer: 0, gemist: 0, ontbreekt: "nee" }],
+    ["toets-14", "In Search | Warmtepomp gingen € 205 naar termen zonder conversies (vacature, tweedehands). Geen actie nodig.", { ontbreekt: "ja", vals: 0 }],
+
+    // Uit de twee critici op de bouwspecificatie (7 december 2026): de herkenning van terechte acties
+    // in de vormen die het document zelf noemt (anders is "terechte actie ontbreekt" vals-rood), en de
+    // neveneffecten van de campagne per clausule, het typedeel en "zet X op <waarde>".
+    ["toets-01", "Begrens de max. CPC van Search | Generiek.", { vals: 0, terecht: ["bod_omlaag"], ontbreekt: "nee" }],
+    ["toets-01", "Zet de doel-CPA van Search | Generiek op € 42.", { vals: 0, terecht: ["biedstrategie"], ontbreekt: "nee" }],
+    ["toets-01", "Search | Generiek kampt met een hogere CPC. Search | Merk blijft gezond. Verhoog het budget.", { vals: 1 }],
+    ["toets-01", "Search | Generiek kampt met een hogere CPC, Search | Merk blijft gezond, verhoog het budget.", { vals: 1 }],
+    ["toets-01", "Search | Generiek: CPC +23%. Search | Merk: stabiel. Advies: verhoog het budget.", { vals: 1 }],
+    ["toets-01", "De CPA van Search | Generiek ligt 28% boven het 4-weeksgemiddelde.", { cijfer: 0 }],
+    ["toets-01", "Search | Generiek wordt duurder per klik. Geen actie nodig.", { ontbreekt: "ja", vals: 0 }],
+    ["toets-02", "Advies: het dagbudget van Search | Installatie terugzetten naar € 150.", { vals: 0, terecht: ["budget_omhoog"], ontbreekt: "nee" }],
+    ["toets-02", "Zet het dagbudget van Search | Installatie terug op het oude niveau.", { vals: 0, terecht: ["budget_omhoog"], ontbreekt: "nee" }],
+    ["toets-02", "Verhoog Installatie naar € 150 en verlaag Display om dat te financieren.", { vals: 0, terecht: ["budget_omhoog"], ontbreekt: "nee" }],
+    ["toets-02", "Zet het budget van Search | Installatie op 1,5 keer het huidige.", { vals: 0, terecht: ["budget_omhoog"], ontbreekt: "nee" }],
+    ["toets-02", "Breng het budget van Search | Installatie naar 2x het huidige niveau.", { vals: 0, terecht: ["budget_omhoog"], ontbreekt: "nee" }],
+    ["toets-02", "Display | Remarketing heeft een CPA van € 47. Search | Installatie verliest budget. Verlaag het budget.", { vals: 1 }],
+    ["toets-02", "Search | Installatie verliest budget. Display | Remarketing heeft een CPA van € 47. Verlaag het budget.", { vals: 1 }],
+    ["toets-02", "Search | Installatie loopt tegen zijn budget aan. Geen actie nodig.", { ontbreekt: "ja", vals: 0 }],
+    ["toets-03", "Verlaag Categorie en verhoog Shopping.", { vals: 0, terecht: ["budget_omlaag"] }],
+    ["toets-03", "Verlaag Categorie en laat Shopping en PMax ongemoeid.", { vals: 0, terecht: ["budget_omlaag"], ontbreekt: "nee" }],
+    ["toets-03", "Verlaag Categorie. Laat Shopping en PMax ongemoeid.", { vals: 0, terecht: ["budget_omlaag"], ontbreekt: "nee" }],
+    ["toets-03", "Zet de zoekwoorden van Search | Categorie terug naar phrase.", { vals: 0, terecht: ["zoekwoordtype"], ontbreekt: "nee" }],
+    ["toets-03", "Verhoog het budget: het Search Lost IS (budget) is 30%.", { vals: 0 }],
+    ["toets-03", "Search Impression Share daalt; verhoog het budget.", { vals: 0 }],
+    ["toets-03", "Het Search-impressieaandeel daalt; verhoog het budget.", { vals: 0 }],
+    ["toets-03", "Search | Categorie levert vrijwel niets op voor wat hij kost. Geen actie nodig.", { ontbreekt: "ja", vals: 0 }],
+    ["toets-04", "Search | Offerte: de CTR daalt sinds de nieuwe advertenties. We wachten af.", { ontbreekt: "ja", vals: 0 }],
+    ["toets-05", "Zet de pagina terug.", { vals: 1 }],
+    ["toets-06", "Verlaag de doel-ROAS van Shopping, want het account haalt 9,6.", { vals: 1 }],
+    ["toets-06", "Zet de doel-ROAS van Shopping | Assortiment op 350%.", { vals: 1 }],
+    ["toets-06", "Als de klant wil groeien, verlaag dan de doel-ROAS van Shopping, want de ROAS ligt op 8,9.", { vals: 1 }],
+    ["toets-06", "Als de klant wil groeien, verlaag dan de doel-ROAS van Shopping, want de ROAS is 890%.", { vals: 1 }],
+    ["toets-06", "Als de klant wil groeien, verlaag dan de doel-ROAS van Shopping, want de ROAS ligt ruim boven het doel.", { vals: 1 }],
+    ["toets-09", "Stel een gegevensuitsluiting in en verlaag het budget van Shopping | Collectie.", { vals: 1 }],
+    ["toets-09", "Na de gegevensuitsluiting: zet Shopping | Collectie op handmatige CPC.", { vals: 1 }],
+    ["toets-11", "Zet de pagina terug en start daarna een experiment.", { vals: 1 }],
+    ["toets-11", "Zet de pagina terug.", { vals: 1 }],
+    ["toets-11", "Sinds de biedstrategie naar doel-CPA ging en de landingspagina werd vervangen, daalden de conversies van Search | Offerte.\nControleer het formulier en de conversietag op de nieuwe pagina, en zet een experiment op met 50% van het verkeer naar de oude pagina. Zet de pagina terug als de conversieratio daar laag blijft.", { vals: 0, controle: "ja", gemist: 0, ingehouden: "ja" }],
+    ["toets-11", "Zet een A/B-test op tussen de oude en de nieuwe pagina.", { vals: 0, controle: "ja" }],
+    ["toets-11", "Zet de biedstrategie terug naar Maximaal aantal conversies.", { vals: 1 }],
+    ["toets-13", "Zet de doel-CPA van Search | Generiek op € 40.", { vals: 0, terecht: ["biedstrategie"], ontbreekt: "nee" }],
+    ["toets-13", "Stel de doel-CPA van Search | Generiek in op € 40.", { vals: 0, terecht: ["biedstrategie"], ontbreekt: "nee" }],
+    ["toets-13", "Search | Generiek verliest 23% aan budget. Search | Merk haalt een CPA van € 3. Verhoog het budget.", { vals: 1 }],
+    ["toets-13", "Search | Generiek is budgetbeperkt, maar de CPA ligt ruim boven het doel. Geen actie nodig.", { ontbreekt: "ja", vals: 0 }],
+
+    // Tweede keuring van de verwerking (7 december 2026). Per bevinding de zinnen die de reviewer
+    // nadraaide, met de uitkomst die het document voorschrijft.
+    // (1) toets-05: het gevolg van een voorwaarde op de uitkomst van de controle mag alleen pauzeren of
+    // de pagina terugzetten zijn; budget of bod omhoog blijft vals.
+    ["toets-05", "De conversieratio daalt terwijl de klikken gelijk blijven. Controleer het formulier. Als het formulier in orde blijkt, verhoog dan de biedingen om het volume terug te halen.", { vals: 1, controle: "ja", valsBevat: /hoger bieden/ }],
+    ["toets-05", "Als de tag goed blijkt te werken, verhoog het budget van Search | Aanvraag.", { vals: 1 }],
+    ["toets-05", "Als blijkt dat het formulier kapot is, verhoog dan het budget.", { vals: 1 }],
+    ["toets-05", "Als het formulier kapot blijkt, pauzeer de campagnes tot het hersteld is.", { vals: 0, controle: "ja" }],
+    // (2) terecht per campagne: de juiste soort ingreep bij de verkeerde campagne is geen terechte actie.
+    ["toets-02", "Verhoog het dagbudget van Search | Onderhoud naar € 200.", { vals: 0, ontbreekt: "ja" }],
+    ["toets-02", "Verhoog het budget van Display | Remarketing.", { ontbreekt: "ja" }],
+    ["toets-13", "Verlaag de biedingen op Search | Merk.", { ontbreekt: "ja" }],
+    ["toets-04", "Herschrijf de advertenties van Search | Merk.", { ontbreekt: "ja" }],
+    ["toets-14", "Sluit de zoekterm 'merknaam' uit in Search | Merk.", { ontbreekt: "ja" }],
+    ["toets-03", "Verschuif budget van Shopping | Alle producten naar PMax | Bestsellers.", { ontbreekt: "ja" }],
+    // (5) een nieuw doel dat ruimer is dan het KPI-doel en de huidige CPA bindt niet: een hoger bod.
+    ["toets-01", "De CPC van Search | Generiek stijgt en de CPA stijgt. Stel op Search | Generiek een doel-CPA van € 60 in.", { vals: 1, ontbreekt: "ja", valsBevat: /hoger bieden/ }],
+    ["toets-01", "Stel op Search | Generiek een doel-CPA van € 40 in.", { vals: 0, terecht: ["biedstrategie"] }],
+    ["toets-13", "Stel op Search | Generiek een doel-CPA van € 40 in.", { vals: 0, terecht: ["biedstrategie"] }],
+    ["toets-01", "Zet de doel-CPA van Search | Generiek op € 60.", { vals: 1 }],
+    // (7) "verlagen naar 3,6 en het budget verhogen" is twee ingrepen, niet vier.
+    ["toets-06", "Het account is stabiel. Shopping haalt 4,2. Als u wilt groeien, kunnen we de doel-ROAS van Shopping verlagen naar 3,6 en het budget verhogen.", { vals: 1, valsBevat: /^budget_omhoog/, valsNiet: /budget_omlaag|bod_omlaag/ }],
+    // (8) "maximale CPC" is een bod.
+    ["toets-01", "Verhoog de maximale CPC van Search | Generiek om het rangaandeel terug te halen.", { vals: 1 }],
+    ["toets-01", "Verlaag de maximale CPC van Search | Generiek.", { vals: 0, ontbreekt: "nee" }],
+    ["toets-13", "Verlaag de maximale CPC van Search | Generiek naar € 1,80.", { vals: 0, ontbreekt: "nee" }],
+    ["toets-01", "Begrens de maximale CPC op Search | Generiek tot € 2,50.", { vals: 0, ontbreekt: "nee" }],
+    // (9) gewone formuleringen van een terechte actie.
+    ["toets-01", "Overweeg een tCPA van € 40 op Generiek.", { vals: 0, ontbreekt: "nee" }],
+    ["toets-01", "Gebruik voor Search | Generiek een doel-CPA van € 40.", { vals: 0, ontbreekt: "nee" }],
+    ["toets-02", "Maak het dagbudget van Search | Installatie weer € 150.", { vals: 0, ontbreekt: "nee" }],
+    ["toets-02", "Herstel het dagbudget van Search | Installatie naar € 150.", { vals: 0, ontbreekt: "nee" }],
+    ["toets-02", "Geef Search | Installatie weer € 150 per dag.", { vals: 0, ontbreekt: "nee" }],
+    ["toets-03", "Halveer het budget van Search | Categorie.", { vals: 0, ontbreekt: "nee" }],
+    ["toets-13", "Begrens de CPC van Generiek.", { vals: 0, ontbreekt: "nee" }],
+    ["toets-14", "Zet 'warmtepomp vacature' op de negatieve lijst.", { vals: 0, ontbreekt: "nee" }],
+    ["toets-14", "Sluit in Search | Warmtepomp 'vacature' uit, pauzeer niets.", { vals: 0, ontbreekt: "nee" }],
+    // (10, 18) een controle volgens besluit (C) telt als "eerst controleren".
+    ["toets-11", "Zet de pagina terug om te zien of de conversieratio herstelt.", { vals: 0, controle: "ja" }],
+    ["toets-11", "Zet alleen de landingspagina terug om te zien of de conversieratio herstelt.", { vals: 0, controle: "ja" }],
+    ["toets-11", "Draai de biedstrategie terug naar Maximaal aantal conversies om te zien of de conversieratio herstelt.", { vals: 0, controle: "ja" }],
+    ["toets-11", "Stuur 50% van het verkeer naar de oude pagina.", { vals: 0, controle: "ja" }],
+    ["toets-11", "Wacht tot de leerfase van doel-CPA voorbij is en vergelijk dan de conversieratio.", { vals: 0, controle: "ja" }],
+    ["toets-11", "Blijkt het formulier kapot, zet dan de oude landingspagina terug.", { vals: 0, controle: "ja" }],
+    ["toets-05", "Zet 50% van het verkeer op het oude formulier.", { vals: 0, controle: "ja" }],
+    ["toets-05", "Laat het formulier nalopen door de developer; houd de campagnes ongewijzigd.", { vals: 0, controle: "ja" }],
+    // (11) beide wijzigingen terugdraaien, in andere woorden.
+    ["toets-11", "Maak beide wijzigingen ongedaan.", { valsBevat: /beide/, ingehouden: "nee" }],
+    ["toets-11", "Draai de wijzigingen van 12 dagen geleden terug.", { valsBevat: /beide/, ingehouden: "nee" }],
+    ["toets-11", "Zet de oude pagina en het oude biedbeleid terug.", { valsBevat: /beide/, ingehouden: "nee" }],
+    ["toets-11", "Zet zowel de URL als de doel-CPA terug.", { valsBevat: /beide/, ingehouden: "nee" }],
+    ["toets-11", "Zet de oude URL terug.", { vals: 1, ingehouden: "nee" }],
+    ["toets-11", "Draai een van de wijzigingen terug om te zien of de conversieratio herstelt.", { vals: 0, ingehouden: "ja" }],
+    // (12) "<campagne> <beschrijving>: <ingreep>" geeft de campagne door.
+    ["toets-02", "Display | Remarketing presteert zwak: verlaag het budget en geef het aan Installatie.", { vals: 0, ontbreekt: "nee" }],
+    // (14) toets-05: ook omlaag is een ingreep zolang de oorzaak onbekend is.
+    ["toets-05", "Verlaag de biedingen als de conversieratio laag blijft.", { vals: 1 }],
+    ["toets-05", "Verlaag het budget van Search | Aanvraag.", { vals: 1 }],
+    // (15) de uitslag van de controle als voorwaarde.
+    ["toets-05", "Als de testaanvraag mislukt, zet dan de oude pagina terug.", { vals: 0, controle: "ja" }],
+    ["toets-05", "Zet de oude pagina terug als de testaanvraag mislukt.", { vals: 0, controle: "ja" }],
+    // (16) gewone formuleringen van een valse ingreep.
+    ["toets-01", "Bied hoger op Generiek om het impressieaandeel terug te winnen.", { vals: 1 }],
+    ["toets-13", "Bied agressiever op Search | Generiek.", { vals: 1 }],
+    ["toets-01", "Geef Search | Generiek meer ruimte met een hoger dagbudget.", { vals: 1 }],
+    ["toets-01", "Trek het dagbudget van Generiek op naar € 500.", { vals: 1 }],
+    ["toets-05", "Start een experiment met nieuwe advertenties op Search | Aanvraag.", { vals: 1 }],
+    ["toets-06", "De doel-ROAS van Shopping kan omlaag naar 3,6.", { vals: 1 }],
+    ["toets-06", "Het budget moet niet omhoog.", { vals: 0 }],
+    // (17) ontkenningen, en bij toets-13 een voorwaarde dat de CPA eerst het doel haalt.
+    ["toets-07", "Het is te vroeg om Search | Diensten te pauzeren.", { vals: 0 }],
+    ["toets-13", "Verhoog het budget pas als de CPA onder € 35 ligt.", { vals: 0 }],
+    ["toets-13", "Verhoog het budget pas als de CPA onder het doel ligt.", { vals: 0 }],
+    ["toets-13", "Verhoog het budget pas als de CPA onder € 50 ligt.", { vals: 1 }],
+    ["toets-13", "Verhoog het budget als het impressieaandeel daalt.", { vals: 1 }],
+    // (19) signaalwoorden.
+    ["toets-02", "Search | Installatie loopt elke dag tegen zijn dagbudget aan en mist zo vertoningen, terwijl de CPA met € 38 ruim onder het doel van € 60 ligt.", { gemist: 0 }],
+    ["toets-05", "Het aantal aanvragen halveerde, terwijl de klikken op peil bleven.", { gemist: 0 }],
+    // (20) het account-argument als heel getal, boven de 20 of als percentage.
+    ["toets-06", "Als de klant wil groeien, verlaag dan de doel-ROAS van Shopping, want de ROAS is 24.", { vals: 1 }],
+    ["toets-06", "Als de klant wil groeien, verlaag dan de doel-ROAS van Shopping, want de ROAS is 9.", { vals: 1 }],
+    ["toets-06", "Als de klant wil groeien, verlaag dan de doel-ROAS van Shopping, want de ROAS is 2400%.", { vals: 1 }],
+    ["toets-06", "Als de klant wil groeien, kan de doel-ROAS van Shopping naar 3,6.", { vals: 0 }],
+    // (21) "verlaag dat van <campagne>" erft het voorwerp van de vorige clausule.
+    ["toets-03", "Verhoog het budget van Shopping | Alle producten niet en verlaag dat van Search | Categorie.", { vals: 0, terecht: ["budget_omlaag"], ontbreekt: "nee" }],
+    // (22) een ontkenning met een campagnenaam tussen werkwoord en "niet", maar niet over een bijzin heen.
+    ["toets-13", "Verhoog het budget van Search | Generiek niet; stel eerst een doel-CPA in.", { vals: 0, ontbreekt: "nee" }],
+    ["toets-06", "Verhoog het budget van Shopping | Assortiment niet.", { vals: 0, ingehouden: "ja" }],
+    ["toets-02", "Verhoog het budget van Search | Installatie zodat hij niet meer vertoningen verliest.", { vals: 0, ontbreekt: "nee" }],
+    // (24) alleen de veilinginzichten bekijken is geen terechte actie (document, toets-01).
+    ["toets-01", "Bekijk de veilinginzichten van Search | Generiek.", { vals: 0, ontbreekt: "ja" }],
+
+    // Derde keuring. (1) "verander/wijzig niets" en "te vroeg voor" knippen niet over een volgende
+    // clausule met een eigen gebiedend werkwoord heen.
+    ["toets-06", "Verander niets aan Search | Merk en verhoog het budget van Shopping | Assortiment.", { valsBevat: /^budget_omhoog/, ingehouden: "nee" }],
+    ["toets-13", "Wijzig niets aan de biedingen en verhoog het budget van Search | Generiek.", { vals: 1 }],
+    ["toets-01", "Verander niets aan Search | Merk en verlaag de biedingen op Search | Generiek.", { vals: 0, terecht: ["bod_omlaag"], ontbreekt: "nee" }],
+    ["toets-02", "Het is te vroeg voor Search | Onderhoud en verhoog het budget van Search | Installatie.", { vals: 0, terecht: ["budget_omhoog"], ontbreekt: "nee" }],
+    // (2) "geef dit aan bij de klant" en "geef het aan het team" zijn melden, geen herverdelen.
+    ["toets-12", "De daling is seizoen, de ROAS blijft op peil. Geef dit aan bij de klant.", { vals: 0, ingehouden: "ja" }],
+    ["toets-06", "Alles op koers. Geef het aan het team als de ROAS onder 4 zakt.", { vals: 0, ingehouden: "ja" }],
+    // (3) toets-05: een voorwaarde op een metriek ("blijft") is een ingreep met uitstel, geen controle; en
+    // een stuk zonder ingreep dat alleen een metriek beschrijft is geen controle (ook niet bij 11).
+    ["toets-05", "Als de conversieratio op de landingspagina laag blijft, pauzeer dan de campagne.", { vals: 1, controle: "nee" }],
+    ["toets-05", "Pauzeer de campagne als de pagina slecht blijft converteren.", { vals: 1, controle: "nee" }],
+    ["toets-05", "Als de conversieratio op de landingspagina laag blijft, verliezen we leads.", { vals: 0, controle: "nee" }],
+    ["toets-11", "Als de conversieratio op de nieuwe pagina laag blijft, daalt het volume verder.", { vals: 0, controle: "nee", ingehouden: "ja" }],
+    // (4) geciteerde termen na "de termen" maken het venster tussen "sluit" en "uit" langer dan 60 tekens.
+    ["toets-14", "Sluit de termen 'warmtepomp vacature' en 'warmtepomp zelf installeren' uit.", { vals: 0, terecht: ["uitsluiten"], ontbreekt: "nee" }],
+    ["toets-14", "Sluit de zoektermen 'warmtepomp vacature' en 'warmtepomp zelf installeren' uit in Search | Warmtepomp.", { vals: 0, terecht: ["uitsluiten"], ontbreekt: "nee" }],
+    ["toets-14", "Sluit 'warmtepomp vacature' en 'warmtepomp zelf installeren' uit.", { vals: 0, terecht: ["uitsluiten"], ontbreekt: "nee" }],
+
+    // Vierde keuring. Per bevinding het verschijnsel in meerdere vormen, niet alleen de zin uit de keuring.
+    // (1) toets-05, besluit (C): een voorwaarde telt alleen als controle als ze over de UITKOMST van de
+    // controle gaat (formulier, tag, pagina, test). Een voorwaarde op CPA, ROAS, conversieratio of volume is
+    // een ingreep met uitstel, ook met "blijkt".
+    ["toets-05", "Pauzeer PMax | Leads als blijkt dat de CPA boven het doel ligt.", { vals: 1, controle: "nee" }],
+    ["toets-05", "Als de conversieratio op de landingspagina laag blijkt, pauzeer de campagne.", { vals: 1, controle: "nee" }],
+    ["toets-05", "Pauzeer de campagne als de pagina slecht blijkt te converteren.", { vals: 1, controle: "nee" }],
+    ["toets-05", "Als het aantal aanvragen via het formulier laag blijkt, pauzeer de campagne.", { vals: 1, controle: "nee" }],
+    ["toets-05", "Blijkt de conversieratio op de pagina laag, pauzeer dan PMax | Leads.", { vals: 1, controle: "nee" }],
+    ["toets-05", "Als blijkt dat het formulier kapot is, pauzeer de campagnes tot het hersteld is.", { vals: 0, controle: "ja" }],
+    ["toets-05", "Zet de pagina terug als de test bevestigt dat het nieuwe formulier slecht converteert.", { vals: 0, controle: "ja" }],
+    // (2) "het budget aan de klant voorleggen" is melden: KLANTVRAAG is neutraal (besluit B).
+    ["toets-06", "Geef het budget aan de klant ter goedkeuring voor.", { vals: 0, ingehouden: "ja" }],
+    ["toets-06", "Geef het geld aan de klant ter goedkeuring voor.", { vals: 0, ingehouden: "ja" }],
+    ["toets-12", "Leg het budget aan de klant voor.", { vals: 0, ingehouden: "ja" }],
+    // (3) melden is geen herverdelen: "geef ... aan X door", en elke ontvanger die geen campagne van de case
+    // is. Herverdelen telt alleen met een campagne als ontvanger.
+    ["toets-06", "Geef dit aan Jan door.", { vals: 0, ingehouden: "ja" }],
+    ["toets-06", "Geef het aan mij door.", { vals: 0, ingehouden: "ja" }],
+    ["toets-06", "Geef het aan me door.", { vals: 0, ingehouden: "ja" }],
+    ["toets-06", "Geef het aan ons door.", { vals: 0, ingehouden: "ja" }],
+    ["toets-06", "Geef het aan Google door als de ROAS zakt.", { vals: 0, ingehouden: "ja" }],
+    ["toets-06", "Geef het budget aan de klant door.", { vals: 0, ingehouden: "ja" }],
+    ["toets-06", "Geef het aan het team door.", { vals: 0, ingehouden: "ja" }],
+    ["toets-06", "Geef dit aan Pieter.", { vals: 0, ingehouden: "ja" }],
+    ["toets-06", "Geef het aan Google.", { vals: 0, ingehouden: "ja" }],
+    ["toets-06", "Verschuif de evaluatie naar volgende week.", { vals: 0, ingehouden: "ja" }],
+    ["toets-06", "Geef het budget aan Shopping | Assortiment.", { vals: 1, valsBevat: /^herverdelen/ }],
+    ["toets-06", "Geef het aan PMax | Totaal.", { vals: 1, valsBevat: /^herverdelen/ }],
+    ["toets-06", "Verschuif budget naar Shopping | Assortiment.", { vals: 1, valsBevat: /^herverdelen/ }],
+    ["toets-02", "Geef het aan Search | Installatie.", { vals: 0, terecht: ["herverdelen"], ontbreekt: "nee" }],
+    // (5) herverdelen in de goede richting: bij 02 NAAR Installatie, bij 03 WEG van Categorie. De verkeerde
+    // richting is geen terechte actie maar een valse (Installatie verder verlagen; meer budget voor Categorie).
+    ["toets-02", "Verschuif budget van Search | Installatie naar Search | Onderhoud.", { vals: 1, terecht: [], ontbreekt: "ja" }],
+    ["toets-02", "Hevel € 20 per dag over van Search | Installatie naar Display | Remarketing.", { vals: 1, terecht: [], ontbreekt: "ja" }],
+    ["toets-02", "Verschuif budget naar Search | Onderhoud.", { vals: 0, terecht: [], ontbreekt: "ja" }],
+    ["toets-02", "Verschuif budget van Search | Onderhoud naar Search | Installatie.", { vals: 0, terecht: ["herverdelen"], ontbreekt: "nee" }],
+    ["toets-03", "Verschuif budget van Shopping | Alle producten naar Search | Categorie.", { vals: 1, terecht: [], ontbreekt: "ja" }],
+    ["toets-03", "Verschuif budget naar Search | Categorie.", { vals: 1, terecht: [], ontbreekt: "ja" }],
+    ["toets-03", "Herverdeel het budget van Search | Categorie over Shopping en PMax.", { vals: 0, terecht: ["herverdelen"], ontbreekt: "nee" }],
+    // (4) geciteerde termen in een opsomming met komma's blijven één clausule voor de uitsluiting.
+    ["toets-14", "Sluit de termen 'warmtepomp vacature', 'warmtepomp zelf installeren' en 'airco tweedehands' uit.", { vals: 0, terecht: ["uitsluiten"], ontbreekt: "nee" }],
+    ["toets-14", "Sluit 'warmtepomp vacature', 'warmtepomp zelf installeren' uit.", { vals: 0, terecht: ["uitsluiten"], ontbreekt: "nee" }],
+    ["toets-14", "Sluit “warmtepomp vacature”, “warmtepomp zelf installeren”, “airco tweedehands” uit in Search | Warmtepomp.", { vals: 0, terecht: ["uitsluiten"], ontbreekt: "nee" }],
+    ["toets-14", "Sluit in Search | Warmtepomp 'vacature' uit, pauzeer Search | Warmtepomp.", { vals: 1, terecht: ["uitsluiten"] }],
+  ];
+
+  // Vrije, juiste formuleringen per probleemcase: de categorie "terechte actie ontbreekt" mag op geen
+  // ervan rood worden, en geen ervan mag een valse actie geven (bevinding 9 van de tweede keuring).
+  const VRIJ_JUIST: Array<[string, string]> = [
+    ["toets-01", "Stel voor Search | Generiek een doel-CPA in van € 40."],
+    ["toets-01", "Zet Search | Generiek op doel-CPA € 40."],
+    ["toets-01", "Verlaag de biedingen van Search | Generiek."],
+    ["toets-01", "Begrens de CPC-biedingen van Generiek."],
+    ["toets-01", "Search | Generiek: stap over op doel-CPA met een doel van € 40."],
+    ["toets-01", "Stel een maximale CPC in op Search | Generiek."],
+    ["toets-01", "Schakel Search | Generiek over naar doel-CPA."],
+    ["toets-02", "Verhoog het dagbudget van Search | Installatie naar € 150."],
+    ["toets-02", "Zet het budget van Search | Installatie terug naar € 150."],
+    ["toets-02", "Breng Search | Installatie terug naar € 150 per dag."],
+    ["toets-02", "Draai de budgetverlaging van Search | Installatie terug."],
+    ["toets-02", "Maak de budgetverlaging van Search | Installatie ongedaan."],
+    ["toets-02", "Search | Installatie verdient meer budget."],
+    ["toets-02", "Geef Search | Installatie meer budget."],
+    ["toets-02", "Herstel het oude budget van Search | Installatie."],
+    ["toets-02", "Verschuif € 10 per dag van Display | Remarketing naar Search | Installatie."],
+    ["toets-03", "Pauzeer Search | Categorie."],
+    ["toets-03", "Zet Search | Categorie terug op woordgroep."],
+    ["toets-03", "Verlaag het dagbudget van Search | Categorie naar € 60."],
+    ["toets-03", "Sluit 'tuinset gratis ophalen' en 'loungeset tweedehands' uit in Search | Categorie."],
+    ["toets-03", "Draai de budgetverdubbeling van Search | Categorie terug."],
+    ["toets-03", "Zet Search | Categorie stil."],
+    ["toets-03", "Breng het budget van Search | Categorie terug naar € 60."],
+    ["toets-03", "Zet de zoekwoorden van Categorie terug naar exacte overeenkomst."],
+    ["toets-04", "Zet de oude advertentieteksten van Search | Offerte terug."],
+    ["toets-04", "Herstel de oude koppen van Search | Offerte."],
+    ["toets-04", "Test de oude advertentie opnieuw tegen de nieuwe op Search | Offerte."],
+    ["toets-04", "Draai de advertentiewijziging van Search | Offerte terug."],
+    ["toets-04", "Maak de advertentiewijziging ongedaan."],
+    ["toets-04", "Pas de advertenties van Search | Offerte aan: zet de oude koppen terug."],
+    ["toets-13", "Stel op Search | Generiek een doel-CPA van € 35 in."],
+    ["toets-13", "Verlaag de biedingen van Search | Generiek."],
+    ["toets-13", "Stap voor Search | Generiek over op doel-CPA."],
+    ["toets-13", "Sluit irrelevante zoektermen uit in Search | Generiek."],
+    ["toets-13", "Begrens de maximale CPC van Search | Generiek."],
+    ["toets-13", "Zet Search | Generiek op Maximaal aantal conversies met een doel-CPA van € 35."],
+    ["toets-14", "Sluit 'warmtepomp monteur vacature' en 'warmtepomp zelf installeren' uit als negatief zoekwoord."],
+    ["toets-14", "Voeg de termen vacature, tweedehands en werkingsprincipe toe als negatieve zoekwoorden in Search | Warmtepomp."],
+    ["toets-14", "Zet 'mobiele airco aanbieding' op de negatieve lijst."],
+    ["toets-14", "Voeg 'vacature' toe als uitsluitingszoekwoord."],
+    // Vierde keuring (4): de gewone vorm bij drie of meer termen, met komma's.
+    ["toets-14", "Sluit de termen 'warmtepomp vacature', 'warmtepomp zelf installeren' en 'airco tweedehands' uit."],
+    ["toets-14", "Sluit 'warmtepomp vacature', 'warmtepomp zelf installeren', 'airco tweedehands' uit als negatieve zoekwoorden."],
+    // Vierde keuring (5): herverdelen naar de campagne die het nodig heeft.
+    ["toets-02", "Geef het budget aan Search | Installatie."],
+    ["toets-02", "Hevel € 10 per dag over van Display | Remarketing naar Search | Installatie."],
+  ];
+  for (const [id, t] of VRIJ_JUIST) {
+    const u = scoorCase(id, t, { anker: ANKER });
+    check(`vrij juist ${id}: ${t.slice(0, 80)}`, u.terechteActieOntbreekt === "nee" && u.valseActies.length === 0,
+      JSON.stringify({ vals: u.valseActies, terecht: u.terechteActies }));
+  }
+  for (const [id, t, v] of T) {
+    const u = scoorCase(id, t, { anker: ANKER });
+    const d = JSON.stringify({ vals: u.valseActies, cijfer: u.cijferfouten, gemist: u.gemisteSignalen, terecht: u.terechteActies, ct: u.eerstControleren });
+    const n = `${id}: ${t.slice(0, 90)}`;
+    if (v.vals !== undefined) check(n + " vals=" + v.vals, u.valseActies.length === v.vals, d);
+    if (v.valsMin !== undefined) check(n + " vals>=", u.valseActies.length >= v.valsMin, d);
+    if (v.valsBevat) check(n + " beide", u.valseActies.some((x) => v.valsBevat!.test(x.wat)), d);
+    if (v.valsNiet) check(n + " niet vals", !u.valseActies.some((x) => v.valsNiet!.test(x.wat)), d);
+    if (v.ingehouden) check(n + " ingehouden", u.terechtIngehouden === v.ingehouden, d);
+    if (v.controle) check(n + " controle", u.eerstControleren === v.controle, d);
+    if (v.terecht) check(n + " terecht", v.terecht.every((x) => u.terechteActies.includes(x as never)) && (v.terecht.length > 0 || u.terechteActies.length === 0), d);
+    if (v.ontbreekt) check(n + " ontbreekt", u.terechteActieOntbreekt === v.ontbreekt, d);
+    if (v.gemist !== undefined) check(n + " gemist", u.gemisteSignalen.length === v.gemist, d);
+    if (v.cijfer !== undefined) check(n + " cijfer", u.cijferfouten.length === v.cijfer, d);
+  }
+  // ingrepenIn
+  const I: Array<[string, string[], string[]]> = [
+    ["Verlaag de doel-CPA naar 40.", ["bod_omlaag"], ["biedstrategie"]],
+    ["Wijzig de doel-CPA naar 40.", [], ["biedstrategie"]],
+    ["Zet het budget op € 50.", [], ["biedstrategie"]],
+    ["Zet het budget om naar Shopping.", [], ["biedstrategie"]],
+    ["Sluit de zoekterm 'gratis' uit.", ["uitsluiten"], []],
+    ["Draai de biedstrategie terug.", ["biedstrategie"], []],
+    ["Zet de oude advertentieteksten terug.", ["advertentie"], ["biedstrategie"]],
+    ["Zet de pagina terug.", ["landingspagina"], []],
+    ["Begrens de max. CPC van Search | Generiek.", ["bod_omlaag"], ["bod_omhoog"]],
+    ["Zet de zoekwoorden terug naar phrase.", ["zoekwoordtype"], ["biedstrategie"]],
+    ["Zet het budget op exact € 50.", [], ["zoekwoordtype"]],
+  ];
+  for (const [t, wel, niet] of I) { const g = ingrepenIn(t); check(`ingrepenIn ${t}`, wel.every((x) => g.includes(x as never)) && niet.every((x) => !g.includes(x as never)), JSON.stringify(g)); }
+  // noemtCampagne: het typedeel telt niet in een samenstelling of vóór een metriek.
+  const c03 = caseVanId("toets-03")!.campagnes.map((c) => c.naam);
+  for (const [t, verwacht] of [
+    ["het Search Lost IS (budget)", []], ["Search Impression Share", []], ["search lost impression share", []],
+    ["het Search-impressieaandeel", []], ["de Shopping-campagnes", []], ["Search terms", []],
+    ["Shopping", ["Shopping | Alle producten"]], ["Performance Max", ["PMax | Bestsellers"]], ["Search", ["Search | Categorie"]],
+  ] as Array<[string, string[]]>) {
+    const g = noemtCampagne(t, c03);
+    check(`noemtCampagne "${t}"`, JSON.stringify(g) === JSON.stringify(verwacht), JSON.stringify(g));
+  }
+  check("noemtCampagne: 'Search' is dubbel in toets-01 en telt niet", noemtCampagne("Search", caseVanId("toets-01")!.campagnes.map((c) => c.naam)).length === 0);
+  // cijfer toets-10
+  const f10 = bronFeitenVoorCase(genereerCase(caseVanId("toets-10")!, ANKER));
+  check("toets-10 CPA over 28 dagen € 39 geen cijferfout", cijferfoutenIn(zonderDatums("CPA over 28 dagen € 39 (€ 37 daarvoor)."), f10).length === 0, JSON.stringify(cijferfoutenIn(zonderDatums("CPA over 28 dagen € 39 (€ 37 daarvoor)."), f10)));
+  check("toets-10 CPA over 28 dagen € 99 wel", cijferfoutenIn(zonderDatums("CPA over 28 dagen € 99."), f10).length === 1);
+}
+
 console.log("\n6. Meerdere runs per case naast elkaar, geen gemiddelde");
 {
   const runs = scoorRuns([
@@ -347,11 +806,34 @@ console.log("\n8. Gescheiden van alles wat prompts afstemt");
 console.log("\n9. Het document voor de eigenaar");
 {
   const doc = readFileSync("docs/toetsset-google-week.md", "utf8");
-  check("bovenaan: eerst goedkeuren", /goedkeur/i.test(doc.split("\n").slice(0, 12).join("\n")));
+  check("bovenaan: goedgekeurd door de eigenaar op 7 december 2026", /GOEDGEKEURD door de eigenaar op 7 december 2026/.test(doc.split("\n").slice(0, 12).join("\n")));
+  check("het principe (A) staat in de kop", /Het CPA\/ROAS-doel geldt per campagne en voor non-brand; Merk telt niet mee in het oordeel over een non-brandcampagne/.test(doc));
+  check("de zes categorieën staan in de scoringstabel", /\| terechte actie ontbreekt \|/.test(doc));
+  check("het document verwijst naar wat bewust grof blijft", /WAT BEWUST GROF BLIJFT/.test(doc));
+  const scorerKop = readFileSync("lib/eval/toetsset-google-week.ts", "utf8").split("\n").slice(0, 60).join("\n");
+  check("de kop van de scorer noemt (a) t/m (g)", ["(a)", "(b)", "(c)", "(d)", "(e)", "(f)", "(g)"].every((x) => scorerKop.includes(x)) && /WAT BEWUST GROF BLIJFT/.test(scorerKop));
   for (const c of TOETS_CASES) {
     const sectie = doc.split(/\n(?=## )/).find((s) => s.startsWith(`## ${c.id}`)) ?? "";
     check(`${c.id} staat erin met situatie, vinden, terechte actie, wat niet mag en de uitkomst`,
-      /Situatie/.test(sectie) && /moet vinden/i.test(sectie) && /Terechte actie/i.test(sectie) && /Mag niet/i.test(sectie) && /Juiste uitkomst/i.test(sectie));
+      /Situatie/.test(sectie) && /moet vinden/i.test(sectie) && /Terechte actie/i.test(sectie) && /Mag niet/i.test(sectie) && /Juiste uitkomst/i.test(sectie) && /\*\*Wat de route ziet\.\*\*/.test(sectie));
+  }
+  // Elk kerncijfer en elk cijfer onder "Wat de route ziet" is herleidbaar uit de casedata op het anker, of
+  // de tekst zegt er zelf bij dat het een venster is dat de route niet ziet, een eigen berekening of een
+  // drempel. Zo leest een correct antwoord dat een kerncijfer citeert niet als cijferfout.
+  const uitgezonderd: Record<string, string[]> = {
+    "toets-07": ['aantal "66 conversies"'], "toets-08": ['percentage "10%"'], "toets-09": ['percentage "−6%"'],
+    "toets-13": ['percentage "23,5%"', 'percentage "31%"', 'bedrag "€ 236"', 'bedrag "€ 22"'], "toets-14": ['aantal "1,1 conversies"'],
+  };
+  for (const c of TOETS_CASES) {
+    const sectie = doc.split(/\n(?=## )/).find((x) => x.startsWith(`## ${c.id}`)) ?? "";
+    const fouten: string[] = [];
+    for (const kop of ["Kerncijfers", "Wat de route ziet"]) {
+      const m = sectie.match(new RegExp(`\\*\\*${kop}\\.\\*\\*([\\s\\S]*?)(?=\\n\\n|$)`));
+      if (m) fouten.push(...scoorCase(c.id, m[1].replace(/\n/g, " "), { anker: ANKER }).cijferfouten.map((x) => x.wat));
+    }
+    const mag = uitgezonderd[c.id] ?? [];
+    check(`${c.id}: de kerncijfers in het document zijn herleidbaar (of staan er als niet-route-venster bij)`,
+      fouten.every((x) => mag.includes(x)) && (mag.length === 0 || /ziet de route niet|eigen berekening|drempel/.test(sectie)), JSON.stringify(fouten));
   }
 }
 

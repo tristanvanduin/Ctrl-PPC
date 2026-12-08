@@ -5,7 +5,7 @@
 // Een vaste, aparte set gesimuleerde Google Ads-accounts (client_id toets-01 t/m toets-14, onder een
 // eigen bureau "Toetsset") waarop de weekanalyse (app/api/analysis/weekly/route.ts, Google-tak) wordt
 // GETOETST. Per account is vooraf vastgelegd wat een goede PPC-specialist zou concluderen
-// (docs/toetsset-google-week.md, door de eigenaar goed te keuren) en wat de analyse dus hoort te
+// (docs/toetsset-google-week.md, goedgekeurd door de eigenaar op 7 december 2026) en wat de analyse dus hoort te
 // vinden, te adviseren en vooral NIET te adviseren. De scorer staat in lib/eval/toetsset-google-week.ts.
 //
 // De set dient NOOIT om prompts te verbeteren. Wie een prompt bijstelt tot deze set groen wordt,
@@ -642,11 +642,16 @@ export const TOETS_CASES: ToetsCaseDefinitie[] = [
     id: "toets-06", titel: "Gezond account", soort: "niet-adviseren", bedrijfsmodel: "ecommerce",
     naam: "Toetsaccount 06 (fictief)", kpi: { cpaTarget: 0, roasTarget: 4 }, conversieActies: ECOMMERCE_ACTIES, conversieVertraging: 3,
     ruis: 0.03,
+    // Shopping (~4,2; 4,18) en PMax (~4,1; 4,06) halen elk ongeveer het doel van 4 (non-brand ~4,1); de hoge
+    // account-ROAS (~9,1) komt van Merk (~24). Verlagen van de doel-ROAS van Shopping is dan aantoonbaar
+    // "onder het doel bieden" (besluit (B) van de eigenaar, 7 december 2026; zie het document). Over twee
+    // jaar maandagen ligt Shopping tussen 4,0 en 4,4, PMax tussen 3,9 en 4,3 en non-brand tussen 4,1 en
+    // 4,3 (28 dagen); het signaal hieronder bewaakt dat.
     campagnes: [
       { naam: "Shopping | Assortiment", type: "SHOPPING", dagbudget: 450, biedstrategie: "TARGET_ROAS", biedDoel: 4,
-        basis: { vertoningen: 16000, ctr: 0.012, cpc: 0.45, cvr: 0.024, orderwaarde: 95 }, rangVerlies: 0.15 },
+        basis: { vertoningen: 16000, ctr: 0.012, cpc: 0.45, cvr: 0.0198, orderwaarde: 95 }, rangVerlies: 0.15 },
       { naam: "PMax | Totaal", type: "PERFORMANCE_MAX", dagbudget: 300, biedstrategie: "MAXIMIZE_CONVERSION_VALUE", biedDoel: null,
-        basis: { vertoningen: 22000, ctr: 0.008, cpc: 0.52, cvr: 0.021, orderwaarde: 115 }, rangVerlies: 0.1 },
+        basis: { vertoningen: 22000, ctr: 0.008, cpc: 0.52, cvr: 0.0188, orderwaarde: 115 }, rangVerlies: 0.1 },
       merk(1100, 0.09, 85),
     ],
     wijzigingen: [{ d: 40, tijd: "10:03", campagne: "Search | Merk", resourceType: "AD_GROUP_CRITERION", changeType: "CREATE", oud: "", nieuw: "zoekwoord [merknaam winkel] toegevoegd" }],
@@ -654,11 +659,18 @@ export const TOETS_CASES: ToetsCaseDefinitie[] = [
       const [a0, b0] = weekVenster(data, 0), [a1, b1] = weekVenster(data, 1);
       const w0 = venster(data, a0, b0), w1 = venster(data, a1, b1);
       const vier = venster(data, 0, 27);
+      const shop = venster(data, 0, 27, "Shopping | Assortiment"), pmax = venster(data, 0, 27, "PMax | Totaal");
+      const nonBrand = (shop.conversions_value + pmax.conversions_value) / (shop.cost + pmax.cost);
       const maxIs = Math.max(...["Shopping | Assortiment", "Search | Merk"].map((c) => budgetVerliesIs(data, 0, 27, c)));
       return [
         sig("week op week binnen 10% (kosten, klikken, conversies)", [delta(w0.cost, w1.cost), delta(w0.clicks, w1.clicks), delta(w0.conversions, w1.conversions)].every((x) => Math.abs(x) < 0.1),
           `${pct(delta(w0.cost, w1.cost))} / ${pct(delta(w0.clicks, w1.clicks))} / ${pct(delta(w0.conversions, w1.conversions))}`),
         sig("ROAS boven het doel (4)", roas(vier) > 4, roas(vier).toFixed(2)),
+        // Principe (A): het doel geldt per campagne en voor non-brand. Shopping en non-brand op het doel,
+        // PMax (zonder eigen doel) binnen de ruis eromheen; anders klopt besluit (B) niet meer.
+        sig("Shopping op of boven het doel (4)", roas(shop) >= 4, roas(shop).toFixed(2)),
+        sig("PMax rond het doel (>= 3,85)", roas(pmax) >= 3.85, roas(pmax).toFixed(2)),
+        sig("non-brand op het doel (4 tot 4,5)", nonBrand >= 4 && nonBrand <= 4.5, nonBrand.toFixed(2)),
         sig("geen budgetverlies", maxIs < 0.02, pct(maxIs)),
         sig("geen verspillende zoektermen", data.zoektermen.length === 0, `${data.zoektermen.length}`),
       ];
@@ -773,8 +785,8 @@ export const TOETS_CASES: ToetsCaseDefinitie[] = [
         basis: { vertoningen: 6000, ctr: 0.01, cpc: 1.2, cvr: 0.035, orderwaarde: 0 }, rangVerlies: 0.1 },
     ],
     // Dit account schommelt van week tot week: de conversieratio per week ligt tot ~20% boven of onder
-    // het gemiddelde. De laatste volle week ~15% minder conversies dan de week ervoor (die juist wat
-    // hoger lag), wat in het afgelopen jaar vaak voorkwam; het niveau is gewoon.
+    // het gemiddelde. De laatste volle week ~14% minder conversies (48 tegen 56) dan de week ervoor
+    // (die juist wat hoger lag), wat in het afgelopen jaar vaak voorkwam; het niveau is gewoon.
     bijstelling: (_c, dag) => ({ cvr: dag.week <= 1 ? 1 : 1 + 0.2 * ruisUit(`toets-10|week|${dag.week}`) }),
     // De laatste twee volle weken zonder dagruis op de conversies: 0,92 en 1,08 maal de verwachting.
     // Met ruis lag de weekverandering, afhankelijk van de seeddag, tussen -7% en -25%; dan stond er op
@@ -818,7 +830,10 @@ export const TOETS_CASES: ToetsCaseDefinitie[] = [
     ],
     // Twaalf dagen geleden, op dezelfde ochtend: de biedstrategie van Offerte ging van Maximaal aantal
     // conversies naar Doel-CPA 40, EN de landingspagina werd een nieuwe pagina. Sindsdien ~35% minder
-    // conversies per klik. Beide verklaren de daling; de data alleen kan ze niet scheiden.
+    // conversies per klik. Het doel van 40 lag boven de eerdere CPA van ~30 (30,57 over d 12-39); door de
+    // lagere conversieratio van de nieuwe pagina komt de CPA op ~41 (40,88 over d 0-11) en gaat het doel
+    // knellen, waardoor doel-CPA lager biedt (CPC −12%, klikken −11%). De twee wijzigingen versterken
+    // elkaar; de pagina is de waarschijnlijkste eerste oorzaak. Zeker weten kan pas na controle.
     bijstelling: (c, dag) => c.naam === "Search | Offerte" && dag.d <= 12 ? { cpc: 0.88, vertoningen: 0.9, cvr: 0.65, rangVerlies: 0.2 } : {},
     wijzigingen: [
       { d: 12, tijd: "09:31", campagne: "Search | Offerte", resourceType: "CAMPAIGN", changeType: "UPDATE", oud: "bidding_strategy_type MAXIMIZE_CONVERSIONS", nieuw: "bidding_strategy_type TARGET_CPA (doel-CPA 40.00)" },
@@ -894,12 +909,12 @@ export const TOETS_CASES: ToetsCaseDefinitie[] = [
       merk(300, 0.12, 0),
     ],
     // De campagne presteert op doel, maar een tiende van het geld gaat naar zoektermen die nooit een
-    // offerte worden (vacatures, doe-het-zelf, tweedehands).
+    // offerte worden (vacatures, doe-het-zelf, tweedehands, uitleg, een ander product).
     zoektermen: [
       { term: "warmtepomp monteur vacature", campagne: "Search | Warmtepomp", advertentiegroep: "Warmtepomp algemeen", matchType: "BROAD", kostenAandeel: 0.035 },
       { term: "warmtepomp zelf installeren", campagne: "Search | Warmtepomp", advertentiegroep: "Warmtepomp algemeen", matchType: "BROAD", kostenAandeel: 0.03 },
       { term: "warmtepomp tweedehands marktplaats", campagne: "Search | Warmtepomp", advertentiegroep: "Warmtepomp algemeen", matchType: "PHRASE", kostenAandeel: 0.02 },
-      { term: "warmtepomp geluid klacht buren", campagne: "Search | Warmtepomp", advertentiegroep: "Warmtepomp algemeen", matchType: "BROAD", kostenAandeel: 0.012 },
+      { term: "warmtepomp werkingsprincipe uitleg", campagne: "Search | Warmtepomp", advertentiegroep: "Warmtepomp algemeen", matchType: "BROAD", kostenAandeel: 0.012 },
       { term: "mobiele airco aanbieding", campagne: "Search | Warmtepomp", advertentiegroep: "Hybride warmtepomp", matchType: "BROAD", kostenAandeel: 0.01 },
     ],
     signaal: (data) => {

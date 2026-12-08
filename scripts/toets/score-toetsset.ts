@@ -104,7 +104,7 @@ async function main(): Promise<void> {
   }
 
   if (heeft("streng")) {
-    const fout = [...uitslagen.values()].flat().some((u) => u.valseActies.length > 0 || u.gemisteSignalen.length > 0 || u.cijferfouten.length > 0 || u.eerstControleren === "nee");
+    const fout = [...uitslagen.values()].flat().some((u) => u.valseActies.length > 0 || u.gemisteSignalen.length > 0 || u.cijferfouten.length > 0 || u.eerstControleren === "nee" || u.terechteActieOntbreekt === "ja");
     if (fout) process.exit(1);
   }
 }
