@@ -9,15 +9,20 @@ import { klantVanId } from "./klanten";
 //
 // Er bestaan drie dingen die vaak op één hoop gaan, en het verschil bepaalt waar ze horen:
 //
-//   developer token          van het PRODUCT, één stuk, draagt de API-quota   → omgeving
+//   developer token          van het PRODUCT, OPTIONEEL: door Google uitgefaseerd (sept. 2026)  → omgeving
 //   OAuth client id/secret   van het PRODUCT, één stuk                        → omgeving
 //   refresh token            van het BUREAU, uit zijn eigen toestemming       → agency_connections
 //   manager customer id      van het BUREAU, zijn eigen MCC                   → agency_connections
 //
-// Van de vijf omgevingsvariabelen blijven er dus drie staan en verhuizen er twee. Dat is het
-// verschil tussen "één sleutel van mij" en "bring your own key": bij dat laatste moet elk bureau
-// zélf een developer token aanvragen bij Google, en dat is geen invulveld maar een
-// aanvraagprocedure van dagen tot weken met kans op afwijzing.
+// Het toegangsniveau (Test, Explorer, Basic, Standard) hoort sinds 9 september 2026 bij het
+// Cloud-project van de OAuth-client; zie docs/platformtoegang.md. Compleet is dus: client id en
+// secret (plus een refresh token). De developer token gaat alleen nog mee als hij gezet is
+// (`developerTokenHeader` in lib/api/google-ads.ts), en Google negeert hem dan.
+//
+// Van de vijf omgevingsvariabelen (waarvan de developer token optioneel) blijven er dus drie staan
+// en verhuizen er twee. Dat is het verschil tussen "één sleutel van mij" en "bring your own key":
+// bij dat laatste moet elk bureau zelf een Cloud-project met goedgekeurde Google Ads API-toegang
+// hebben, en dat is een aanvraagprocedure, geen invulveld.
 //
 // ── DIT VERVING TWAALF KOPIEËN ─────────────────────────────────────────────
 //
@@ -47,22 +52,27 @@ export interface BureauCredentials {
 }
 
 /**
- * De product-eigen delen uit de omgeving. Null als er iets ontbreekt: zonder developer token of
- * OAuth-client valt er niets te praten, ongeacht welk bureau het is.
+ * De product-eigen delen uit de omgeving. Null als de OAuth-client ontbreekt (id of secret leeg of
+ * alleen witruimte): zonder client valt er niets te praten, ongeacht welk bureau het is. De developer
+ * token is optioneel: gezet komt hij getrimd mee, anders ontbreekt de sleutel helemaal (niet "" of
+ * undefined). Dezelfde trim-regel als `productCompleet` in lib/sync/cron-koppeling.ts. Id en secret
+ * gaan onbewerkt door, zoals altijd; alleen de controle trimt.
  */
-function productDeel(): { developerToken: string; clientId: string; clientSecret: string } | null {
-  const developerToken = process.env.GOOGLE_ADS_DEVELOPER_TOKEN;
+function productDeel(): { clientId: string; clientSecret: string; developerToken?: string } | null {
+  const gezet = (v: string | undefined) => !!v && v.trim() !== "";
   const clientId = process.env.GOOGLE_ADS_CLIENT_ID;
   const clientSecret = process.env.GOOGLE_ADS_CLIENT_SECRET;
-  if (!developerToken || !clientId || !clientSecret) return null;
-  return { developerToken, clientId, clientSecret };
+  if (!gezet(clientId) || !gezet(clientSecret)) return null;
+  const developerToken = process.env.GOOGLE_ADS_DEVELOPER_TOKEN?.trim();
+  return { clientId: clientId!, clientSecret: clientSecret!, ...(developerToken ? { developerToken } : {}) };
 }
 
 /**
  * De credentials zoals ze vandaag zijn: alles uit de omgeving.
  *
  * Blijft bestaan voor paden zonder bureau-context (het backfill-script, een handmatige aanroep)
- * en als terugval. Geeft null zodra één van de vijf ontbreekt.
+ * en als terugval. Geeft null zodra client id, secret of refresh token ontbreekt; de developer token
+ * is optioneel. (De refresh-token-check is bewust ongewijzigd: alleen falsy, geen trim.)
  */
 export function credentialsUitOmgeving(): GoogleAdsCredentials | null {
   const p = productDeel();

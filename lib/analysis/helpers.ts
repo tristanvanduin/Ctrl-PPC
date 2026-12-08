@@ -4,7 +4,8 @@ import { recordUsage, channelFromSopType, usageUitRespons } from "@/lib/analysis
  */
 
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import { getConversionActions, type GoogleAdsCredentials } from "../api/google-ads";
+import { getConversionActions } from "../api/google-ads";
+import { credentialsUitOmgeving } from "@/lib/tenancy/credentials";
 import { mergeConversionActionsWithLiveStatus } from "../client-settings";
 import {
   buildGoalsSection,
@@ -48,25 +49,6 @@ export interface ClientContext {
   goalsConfig?: Record<string, unknown>;
 }
 
-function getGoogleAdsCredentials(): GoogleAdsCredentials | null {
-  const developerToken = process.env.GOOGLE_ADS_DEVELOPER_TOKEN;
-  const clientId = process.env.GOOGLE_ADS_CLIENT_ID;
-  const clientSecret = process.env.GOOGLE_ADS_CLIENT_SECRET;
-  const refreshToken = process.env.GOOGLE_ADS_REFRESH_TOKEN;
-
-  if (!developerToken || !clientId || !clientSecret || !refreshToken) {
-    return null;
-  }
-
-  return {
-    developerToken,
-    clientId,
-    clientSecret,
-    refreshToken,
-    managerCustomerId: process.env.GOOGLE_ADS_MANAGER_CUSTOMER_ID,
-  };
-}
-
 // Het customer-id kwam uit het globale app_settings-blob; nu uit accounts, waar ook het bureau
 // staat. Zie de kop van lib/tenancy/klanten.ts voor waarom dat blob weg moest.
 async function getCustomerId(supabase: SupabaseClient, clientId: string): Promise<string | null> {
@@ -97,7 +79,8 @@ export async function fetchClientContext(
       : [];
 
     let effectiveActions = storedActions;
-    const credentials = getGoogleAdsCredentials();
+    // Dezelfde omgevingscredentials als overal (lib/tenancy/credentials.ts): de developer token is optioneel.
+    const credentials = credentialsUitOmgeving();
     const customerId = credentials ? await getCustomerId(supabase, clientId) : null;
     if (credentials && customerId) {
       try {

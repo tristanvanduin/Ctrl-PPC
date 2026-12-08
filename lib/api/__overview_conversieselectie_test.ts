@@ -15,7 +15,8 @@
 // bovenste namen met elk ander los testscript.
 export {};
 
-process.env.GOOGLE_ADS_DEVELOPER_TOKEN = "t";
+// Zonder developer token: door Google uitgefaseerd; de route hoort zonder te werken.
+delete process.env.GOOGLE_ADS_DEVELOPER_TOKEN;
 process.env.GOOGLE_ADS_CLIENT_ID = "c";
 process.env.GOOGLE_ADS_CLIENT_SECRET = "s";
 process.env.GOOGLE_ADS_REFRESH_TOKEN = "r";
@@ -45,6 +46,9 @@ const INSTELLINGEN = [
 let instellingenFout = false;
 const googleVragen: { klant: string; vraag: string }[] = [];
 const supabaseVragen: string[] = [];
+// Per searchStream-verzoek: stond er een developer-token-header in? Via de Headers-constructor, zodat
+// een header met waarde undefined (de tekst "undefined") als AANWEZIG telt, niet als afwezig.
+const devHeaders: boolean[] = [];
 
 function maanden(van: string, tot: string): string[] {
   const uit: string[] = [];
@@ -71,6 +75,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     return json([]);
   }
   if (url.includes("googleAds:searchStream")) {
+    devHeaders.push(new Headers(init?.headers as HeadersInit).has("developer-token"));
     const klant = url.match(/customers\/(\d+)\//)?.[1] ?? "?";
     const vraag = String(JSON.parse(String(init?.body ?? "{}")).query ?? "").replace(/\s+/g, " ").trim();
     googleVragen.push({ klant, vraag });
@@ -116,6 +121,9 @@ async function main() {
   const fout = await overview.GET(vraag());
   check("een leesfout op client_settings wordt een 500, geen stille terugval op ongefilterd", fout.status === 500, String(fout.status));
   instellingenFout = false;
+
+  check("zonder developer token: de route vraagt Google zonder developer-token-header",
+    devHeaders.length > 0 && devHeaders.every((h) => h === false), JSON.stringify(devHeaders));
 
   console.log(`\n${passed} geslaagd, ${failed} gefaald`);
   process.exit(failed > 0 ? 1 : 0);

@@ -789,7 +789,7 @@ export default function SettingsPage() {
             <div className="space-y-4">
               <p>Of voeg deze variabelen toe aan je <code className="font-mono">.env.local</code>:</p>
               <div className="space-y-2">
-                <div className="flex items-center justify-between"><EnvVar name="GOOGLE_ADS_DEVELOPER_TOKEN" /><span className="text-micro">Verplicht</span></div>
+                <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1"><EnvVar name="GOOGLE_ADS_DEVELOPER_TOKEN" /><span className="text-micro">Optioneel, door Google uitgefaseerd</span></div>
                 <div className="flex items-center justify-between"><EnvVar name="GOOGLE_ADS_CLIENT_ID" /><span className="text-micro">Verplicht</span></div>
                 <div className="flex items-center justify-between"><EnvVar name="GOOGLE_ADS_CLIENT_SECRET" /><span className="text-micro">Verplicht</span></div>
                 <div className="flex items-center justify-between"><EnvVar name="GOOGLE_ADS_REFRESH_TOKEN" /><span className="text-micro">Verplicht</span></div>
@@ -797,7 +797,7 @@ export default function SettingsPage() {
               </div>
               <ol className="space-y-1.5 list-decimal list-inside">
                 <li>Ga naar <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener" className="text-brand-blue-ink hover:underline inline-flex items-center gap-0.5">Google Cloud Console <ExternalLink className="w-3 h-3" /></a> en maak een OAuth2 Client ID aan (type: Web application)</li>
-                <li>Ga naar <a href="https://ads.google.com/aw/apicenter" target="_blank" rel="noopener" className="text-brand-blue-ink hover:underline inline-flex items-center gap-0.5">Google Ads API Center <ExternalLink className="w-3 h-3" /></a> voor je Developer Token</li>
+                <li>Zet in hetzelfde Cloud-project de Google Ads API aan en vraag op de pagina <em>Google Ads API Overview</em> toegang aan (Explorer of Basic). Een developer token is niet meer nodig.</li>
                 <li>Genereer een Refresh Token via de <a href="https://developers.google.com/oauthplayground/" target="_blank" rel="noopener" className="text-brand-blue-ink hover:underline inline-flex items-center gap-0.5">OAuth Playground <ExternalLink className="w-3 h-3" /></a> met scope <code className="font-mono text-micro">https://www.googleapis.com/auth/adwords</code></li>
                 <li>Kopieer alles naar <code className="font-mono">.env.local</code> en herstart de dev server</li>
               </ol>

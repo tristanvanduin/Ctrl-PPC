@@ -17,8 +17,8 @@ const KANAAL_GEHEIM: ReadonlySet<Provider> = new Set<Provider>(["meta", "linkedi
 
 export async function GET() {
   const googleAds = {
+    // De developer token telt niet mee: door Google uitgefaseerd (docs/platformtoegang.md).
     configured: !!(
-      process.env.GOOGLE_ADS_DEVELOPER_TOKEN &&
       process.env.GOOGLE_ADS_CLIENT_ID &&
       process.env.GOOGLE_ADS_CLIENT_SECRET &&
       process.env.GOOGLE_ADS_REFRESH_TOKEN

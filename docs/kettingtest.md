@@ -50,6 +50,7 @@ Geval (a) is een leeg maar geldig antwoord, (b) verlopen toegang, (c) een gedeel
 | (c) halverwege afgebroken | G-c2 (afgekapte JSON, getter met catch), G-c4 (idem zonder catch), G-c5 (HTTP 200 met een `error`-batch), G-d2 (401 midden in de dagvensters) | M-c1 (pagina 2 code 1), M-c3 (pagina 2 502 HTML) | L-c1 (adCampaigns 500) | X-c1 (campagnerapport Error), X-c2 (afgekapte zip) |
 | (c) een deel van een getter faalt | G-c3 (apparaten: campagnevraag 500), G-c6 (geo per maand 500) | - | - | - |
 | velden van het antwoord | rijvorm REST | M-velden | L-velden | - |
+| zonder developer token | G-dt (sync slaagt, geen developer-token-header) | - | - | - |
 
 Elk scenario toetst de run (status, reden), wat er geschreven is (rijen voor en na), de
 koppelings- of statusrij (`last_sync_at`/`last_successful_sync_at`, `status`, `last_error`) en daarna

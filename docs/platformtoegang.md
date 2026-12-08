@@ -50,9 +50,42 @@ het Cloud-project. Een project met Test Account-toegang krijgt op productieaccou
 `CLOUD_PROJECT_NOT_APPROVED_FOR_PRODUCTION`.
 Bron: https://developers.google.com/ads/blog/posts/2026/09/new-onboarding-experience-for-google-ads-api
 
-Gevolg voor de code (niet in dit spoor aangepast): `lib/api/google-ads.ts` stuurt nog een
-`developer-token`-header mee, uit `GOOGLE_ADS_DEVELOPER_TOKEN` (`lib/tenancy/credentials.ts`). Volgens Google werkt dat
-voorlopig, maar het hoort eruit voordat Google de header gaat weigeren.
+**Gevolg voor de code (aangepast op 8 december 2026).** De developer token is optioneel. Compleet is:
+`GOOGLE_ADS_CLIENT_ID` en `GOOGLE_ADS_CLIENT_SECRET` (plus een refresh token van het bureau of uit de
+omgeving), in `productDeel()` (`lib/tenancy/credentials.ts`) en in `productCompleet`
+(`lib/sync/cron-koppeling.ts`), beide met dezelfde regel: gezet is niet leeg na trim. Zonder
+`GOOGLE_ADS_DEVELOPER_TOKEN` stuurt `lib/api/google-ads.ts` geen `developer-token`-header mee
+(`developerTokenHeader`), ook geen lege; staat hij wel in de omgeving, dan gaat hij nog mee en negeert
+Google hem. Instellingen toont hem als "Optioneel, door Google uitgefaseerd", en de vlag `configured` van
+`/api/connections` telt hem niet meer mee. `lib/analysis/helpers.ts` had een eigen kopie van de
+omgevingscredentials die de token eiste; die gebruikt nu `credentialsUitOmgeving()`.
+Toetsen: `lib/api/__google_ads_developer_token_test.ts`, `lib/tenancy/__credentials_test.ts`,
+`lib/sync/__cron_koppeling_test.ts`, `lib/api/__overview_conversieselectie_test.ts`, kettingtest G-dt.
+
+Haal de token uit de omgeving zodra de nieuwe client werkt; dan is de code al klaar voor de dag dat
+Google de header weigert. **Wie `API_VERSION` in `lib/api/google-ads.ts` ophoogt**, controleert of die
+versie de header weigert; zo ja, dan moet `GOOGLE_ADS_DEVELOPER_TOKEN` eerst uit elke omgeving (de
+constante draagt dezelfde waarschuwing).
+
+**De wissel naar het nieuwe Cloud-project is meer dan twee variabelen.** Een refresh token hoort bij de
+OAuth-client die hem uitgaf. Met een nieuwe `GOOGLE_ADS_CLIENT_ID`/`_SECRET` wisselen de bestaande tokens
+niet meer om: `GOOGLE_ADS_REFRESH_TOKEN` in de omgeving moet opnieuw gegenereerd worden
+(`scripts/get-refresh-token.ts`, met de nieuwe client), en elk bureau moet opnieuw koppelen (Instellingen,
+"Verbinden met Google Ads"). Wat de nachtsync in de tussentijd schrijft, hangt af van Googles antwoord op
+de tokenwissel, en dat is niet live gezien:
+- `invalid_grant`: `toegangsfout` herkent het als `token_ingetrokken`, de run wordt `toegang_verlopen`
+  en een actieve bureaukoppeling gaat op `verlopen` met de melding (kettingtest G-b). De aanwijzing
+  "opnieuw koppelen" klopt dan.
+- `unauthorized_client` (of een andere tekst): geen patroon in `lib/sync/toegangsfout.ts` past, dus een
+  gewone `failed` met "Google OAuth2 token refresh failed: ..." in de melding, ZONDER "opnieuw koppelen".
+  Ook dan is opnieuw koppelen de oplossing.
+Plan de wissel dus samen met het opnieuw koppelen, niet ervoor.
+
+Wie de echte proef doet met een project op Test-toegang tegen een productieaccount: op v23 (de versie
+van de code) is de melding volgens Google `ACTION_NOT_PERMITTED`, vanaf v25
+`CLOUD_PROJECT_NOT_APPROVED_FOR_PRODUCTION`. Welke HTTP-status dat geeft en hoe `toegangsfout` hem
+indeelt (een 403 is een gewone `failed`, een 401 wordt "geweigerd" en zegt "opnieuw koppelen", wat hier
+de verkeerde aanwijzing zou zijn), is bij die proef vast te leggen (docs/kettingtest.md §8).
 
 **Niveaus.** Explorer: tot 2.880 operaties per dag op productieaccounts. Basic: 15.000 per dag.
 Standard: onbeperkt. Explorer gaat meestal automatisch.

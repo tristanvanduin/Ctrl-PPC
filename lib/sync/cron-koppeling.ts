@@ -108,7 +108,8 @@ export async function leesKoppelingStanden(supabase: SupabaseClient): Promise<Ma
  * zoekt:
  *   - standen null (leesfout, niemand overgeslagen): neutraal, want het kan ook "nooit gekoppeld" zijn;
  *   - een kapotte koppeling: de status en de laatste fout, met "opnieuw koppelen";
- *   - een actieve koppeling met token_ref terwijl de product-sleutels er wel zijn (Google): de kluis
+ *   - een actieve koppeling met token_ref terwijl de product-sleutels er wel zijn (Google: OAuth client
+ *     id en secret; de developer token telt niet meer mee, door Google uitgefaseerd): de kluis
  *     gaf geen bruikbaar token, en dat is een kapotte koppeling (R19, leesBureauToken): "opnieuw
  *     koppelen", zodat de statusrij toegang_verlopen wordt en niet een gewone failed;
  *   - anders (een terugval-token, of de product-sleutels ontbreken): de kluis of de omgeving is
@@ -131,7 +132,7 @@ export function redenZonderCredentials(
     const fout = stand.lastError ? `: ${stand.lastError.slice(0, 300)}` : "";
     return `geen credentials: de ${naam}-koppeling van dit bureau staat op '${stand.status}'${zonderToken}${fout}; opnieuw koppelen`;
   }
-  const productCompleet = bron === "google" && ["GOOGLE_ADS_DEVELOPER_TOKEN", "GOOGLE_ADS_CLIENT_ID", "GOOGLE_ADS_CLIENT_SECRET"].every((k) => !!(env[k] ?? "").trim());
+  const productCompleet = bron === "google" && ["GOOGLE_ADS_CLIENT_ID", "GOOGLE_ADS_CLIENT_SECRET"].every((k) => !!(env[k] ?? "").trim());
   if (stand && productCompleet) {
     return `geen credentials: de ${naam}-koppeling van dit bureau staat op 'actief', maar de kluis geeft geen bruikbaar token; opnieuw koppelen`;
   }

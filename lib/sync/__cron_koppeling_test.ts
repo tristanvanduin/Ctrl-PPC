@@ -59,6 +59,16 @@ async function main() {
     /staat op 'actief', maar de kluis geeft geen bruikbaar token; opnieuw koppelen/.test(redenLeeg) && syncStatusVoorReden(redenLeeg) === "toegang_verlopen", redenLeeg);
   const redenZonderRij = redenZonderCredentials(actief, "B", "google", productEnv);
   check("een bureau zonder (actieve) rij krijgt die reden niet", !/opnieuw koppelen/.test(redenZonderRij), redenZonderRij);
+  // De developer token telt niet meer mee (door Google uitgefaseerd, docs/platformtoegang.md):
+  // product-sleutels compleet = client id + secret, met dezelfde trim-regel als productDeel().
+  const k1 = redenZonderCredentials(actief, "A", "google", { GOOGLE_ADS_CLIENT_ID: "id", GOOGLE_ADS_CLIENT_SECRET: "geheim" });
+  check("K1: id+secret zonder developer token is compleet: 'actief' met lege kluis wordt opnieuw koppelen (toegang_verlopen)",
+    /staat op 'actief', maar de kluis geeft geen bruikbaar token; opnieuw koppelen/.test(k1) && syncStatusVoorReden(k1) === "toegang_verlopen", k1);
+  const k2 = redenZonderCredentials(actief, "A", "google", { GOOGLE_ADS_DEVELOPER_TOKEN: "dev", GOOGLE_ADS_CLIENT_ID: "id" });
+  check("K2: developer token zonder secret is niet compleet: niet samen te stellen, geen opnieuw koppelen",
+    /niet samen te stellen/.test(k2) && !/opnieuw koppelen/.test(k2), k2);
+  const k3 = redenZonderCredentials(actief, "A", "google", { GOOGLE_ADS_CLIENT_ID: "id", GOOGLE_ADS_CLIENT_SECRET: "   " });
+  check("K3: secret van alleen witruimte is niet compleet", /niet samen te stellen/.test(k3), k3);
   // Bevinding review ronde 1 (klein): bij een leesfout is niemand overgeslagen, dus ook een account
   // zonder koppeling komt in deze tak; dan mag de reden niet beweren dat er een koppeling is.
   const redenBlind = redenZonderCredentials(null, "B", "google");

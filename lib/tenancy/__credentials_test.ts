@@ -6,6 +6,8 @@
 
 import { credentialsVoorBureau, credentialsUitOmgeving } from "./credentials";
 import { FakeSupabase } from "../decision/__fake_supabase";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 let passed = 0;
 let failed = 0;
@@ -149,11 +151,47 @@ async function main() {
   check("een ander bureau zonder rij valt nog steeds terug",
     (await credentialsVoorBureau(nepDb([{ ...GEKOPPELD[0], status: "verlopen" }]) as never, BUREAU_B))?.bron === "omgeving");
 
-  console.log("\nHet product-deel is een harde voorwaarde");
+  // Sinds 9 september 2026 negeert Google de developer token (docs/platformtoegang.md): compleet is
+  // client id + secret. Zonder token ontbreekt de SLEUTEL, zodat er geen lege header meegaat.
+  console.log("\nHet product-deel: client id en secret verplicht, developer token optioneel");
   zetOmgeving({ GOOGLE_ADS_DEVELOPER_TOKEN: undefined });
-  check("zonder developer token: null, ook mét een gekoppeld bureau",
+  const c1 = credentialsUitOmgeving();
+  check("C1: zonder developer token: omgevingscredentials, zonder developerToken-sleutel",
+    c1 !== null && c1.refreshToken === OMGEVING.GOOGLE_ADS_REFRESH_TOKEN && !("developerToken" in c1), JSON.stringify(c1));
+  const c2 = await credentialsVoorBureau(nepDb(GEKOPPELD) as never, BUREAU_A);
+  check("C2: zonder developer token: gekoppeld bureau werkt, bron bureau, zonder developerToken-sleutel",
+    c2?.bron === "bureau" && c2.credentials.refreshToken === "refresh-van-bureau-a"
+    && c2.credentials.managerCustomerId === "222-222-2222" && !("developerToken" in c2.credentials), JSON.stringify(c2));
+  check("C7: zonder developer token blijft een koppeling op 'verlopen' null (geen stille terugval)",
+    (await credentialsVoorBureau(nepDb([{ ...GEKOPPELD[0], status: "verlopen" }]) as never, BUREAU_A)) === null);
+  zetOmgeving(OMGEVING);
+
+  zetOmgeving({ GOOGLE_ADS_DEVELOPER_TOKEN: "   " });
+  const c3 = credentialsUitOmgeving();
+  check("C3: token van alleen witruimte telt als niet gezet", c3 !== null && !("developerToken" in c3), JSON.stringify(c3));
+  zetOmgeving({ GOOGLE_ADS_DEVELOPER_TOKEN: "  dev-token-van-het-product  " });
+  check("C4: token wordt getrimd", credentialsUitOmgeving()?.developerToken === "dev-token-van-het-product");
+  zetOmgeving(OMGEVING);
+
+  zetOmgeving({ GOOGLE_ADS_CLIENT_ID: undefined });
+  check("C5: zonder client id: null, ook mét een gekoppeld bureau",
     (await credentialsVoorBureau(nepDb(GEKOPPELD) as never, BUREAU_A)) === null);
-  zetOmgeving({ GOOGLE_ADS_DEVELOPER_TOKEN: OMGEVING.GOOGLE_ADS_DEVELOPER_TOKEN });
+  zetOmgeving(OMGEVING);
+  zetOmgeving({ GOOGLE_ADS_CLIENT_SECRET: "   " });
+  check("C6: secret van alleen witruimte: null, ook mét een gekoppeld bureau",
+    (await credentialsVoorBureau(nepDb(GEKOPPELD) as never, BUREAU_A)) === null);
+  zetOmgeving(OMGEVING);
+
+  // Broncheck: twee paden die de omgeving zelf lazen en de token eisten, zonder eigen gedragstest.
+  // helpers.ts (live-conversieacties in fetchClientContext) had een kopie van de omgevingscredentials;
+  // de vlag `configured` van /api/connections telde de token mee.
+  console.log("\nGeen eigen omgevingslezing meer die de developer token eist");
+  const wortel = join(import.meta.dirname, "..", "..");
+  const helpers = readFileSync(join(wortel, "lib/analysis/helpers.ts"), "utf8");
+  check("helpers.ts leest GOOGLE_ADS_DEVELOPER_TOKEN niet zelf", !helpers.includes("GOOGLE_ADS_DEVELOPER_TOKEN"));
+  check("helpers.ts gebruikt credentialsUitOmgeving", /credentialsUitOmgeving\(\)/.test(helpers));
+  const connections = readFileSync(join(wortel, "app/api/connections/route.ts"), "utf8");
+  check("/api/connections: configured telt de developer token niet mee", !connections.includes("GOOGLE_ADS_DEVELOPER_TOKEN"));
 
   console.log("\nZonder bureau");
   const geen = await credentialsVoorBureau(nepDb(GEKOPPELD) as never, null);

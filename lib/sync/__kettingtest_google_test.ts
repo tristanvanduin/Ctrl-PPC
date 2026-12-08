@@ -17,6 +17,7 @@
 //   G-c6  geo per maand 500 (de maandvraag noteerde zijn fout niet)
 //   G-d1  dagpad: leeg antwoord voor dagen waar al accountdagen staan
 //   G-d2  dagpad: 401 midden in de dagvensters
+//   G-dt  zonder developer token: sync slaagt, geen developer-token-header
 //   G-net geen enkel verzoek zonder regel, in geen enkel scenario
 //
 // De peildag voor de lezers is 7 december 2026; de syncs zelf lopen op de echte klok, daarom toetst
@@ -85,10 +86,11 @@ function nieuweSb(opties: { dagpad?: boolean } = {}): FakeSupabase {
   return sb;
 }
 
-async function draai(sb: FakeSupabase, clientId: string, customerId: string, refreshToken: string): Promise<SyncResult> {
+async function draai(sb: FakeSupabase, clientId: string, customerId: string, refreshToken: string, opties: { zonderDevToken?: boolean } = {}): Promise<SyncResult> {
   return syncClient({
     supabase: sb as never,
-    credentials: { developerToken: "dev", clientId: "gcid", clientSecret: "gsec", refreshToken },
+    // De developer token is optioneel (door Google uitgefaseerd, docs/platformtoegang.md); alleen G-dt laat hem weg.
+    credentials: { clientId: "gcid", clientSecret: "gsec", refreshToken, ...(opties.zonderDevToken ? {} : { developerToken: "dev" }) },
     clientId, customerId, syncType: "manual", startDate: "2025-10-01", endDate: "2026-12-06",
   });
 }
@@ -254,6 +256,8 @@ async function main() {
     const [r1, r2] = await Promise.all([draai(sb, "k1", "111", "rt-g-c1"), draai(sb, "k2", "222", "rt-g-c1")]);
     const legacy = sb.tables.ads_account_monthly_legacy ?? [];
     check("G-c1: k1 success", r1.status === "success", `${r1.status} ${r1.errorSummary}`);
+    const metToken = nep.verzoeken.filter((v) => v.url.includes("googleads.googleapis.com"));
+    check("G-c1: met developer token gaat de header mee", metToken.length > 0 && metToken.every((v) => v.headers["developer-token"] === "dev"), JSON.stringify(metToken.map((v) => v.headers["developer-token"])));
     check("G-c1: k1 schreef op sleutel (geen dubbele maanden: 15 voor k1)", legacy.filter((r) => r.client_id === "k1").length === 15 && legacy.find((r) => r.client_id === "k1" && r.month === "2026-11-01")?.cost === 100, String(legacy.filter((r) => r.client_id === "k1").length));
     check("G-c1: k1 nieuwe laatste geslaagde sync", status(sb, "k1")[0]?.last_successful_sync_at !== OUDE_SYNC && status(sb, "k1")[0]?.last_sync_status === "success");
     check("G-c1: k2 failed zonder toegangsfout (403 = rechten, geen verlopen token)", r2.status === "failed" && r2.toegangsfout === null, `${r2.status} ${r2.toegangsfout}`);
@@ -261,6 +265,19 @@ async function main() {
     const k2nu = JSON.parse(foto(sb, "ads_account_monthly_legacy")).filter((r: Record<string, unknown>) => r.client_id === "k2");
     check("G-c1: geen rij voor k2 geschreven", JSON.stringify(k2nu) === JSON.stringify(JSON.parse(k2voor).filter((r: Record<string, unknown>) => r.client_id === "k2")));
     check("G-c1: twee sync_runs, elk bij zijn klant", runs(sb, "k1").length === 1 && runs(sb, "k2").length === 1 && runs(sb, "k1")[0].status === "success" && runs(sb, "k2")[0].status === "failed");
+  });
+
+  // ── G-dt: zonder developer token (Google negeert hem sinds september 2026) ──
+  // De sync slaagt en er gaat geen developer-token-header mee: niet leeg, niet "undefined" (de nep
+  // legt een header met waarde undefined vast als de tekst "undefined", dus die zou hier falen).
+  await scenario("G-dt", [tokenGoed, stroom("111 accountmaanden", (q, v) => vanKlant(v, "111") && isAccountMaanden(q), tweeMaanden), standaardLeeg], async () => {
+    const sb = nieuweSb();
+    zaai(sb, "k1");
+    const r = await draai(sb, "k1", "111", "rt-g-dt", { zonderDevToken: true });
+    check("G-dt: sync zonder developer token slaagt", r.status === "success", `${r.status} ${r.errorSummary}`);
+    const g = nep.verzoeken.filter((v) => v.url.includes("googleads.googleapis.com"));
+    check("G-dt: geen developer-token-header, wel verzoeken", g.length > 0 && g.every((v) => !("developer-token" in v.headers)), JSON.stringify(g.map((v) => v.headers["developer-token"])));
+    check("G-dt: statusrij success", status(sb, "k1")[0]?.last_sync_status === "success", JSON.stringify(status(sb, "k1")));
   });
 
   // ── G-c1b: twee klanten van twee bureaus, het token van de tweede is dood ──

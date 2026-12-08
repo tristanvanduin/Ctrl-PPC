@@ -18,7 +18,8 @@ import { exchangeRefreshToken } from "./google-oauth";
 // ── Types ────────────────────────────────────────────────────────────────────
 
 export interface GoogleAdsCredentials {
-  developerToken: string;
+  /** Optioneel: door Google uitgefaseerd (september 2026). Alleen meegestuurd als hij gezet is. */
+  developerToken?: string;
   clientId: string;
   clientSecret: string;
   refreshToken: string;
@@ -143,6 +144,9 @@ export interface GoogleAdsConversionAction {
 
 // ── API Constants ────────────────────────────────────────────────────────────
 
+// Bij ophogen: controleer of deze versie de developer-token-header weigert (Google kondigde dat aan
+// voor "a future major version"). Zo ja: haal GOOGLE_ADS_DEVELOPER_TOKEN uit elke omgeving, of laat
+// developerTokenHeader niets meer sturen. Zie docs/platformtoegang.md.
 const API_VERSION = "v23";
 const BASE_URL = `https://googleads.googleapis.com/${API_VERSION}`;
 
@@ -154,6 +158,17 @@ const BASE_URL = `https://googleads.googleapis.com/${API_VERSION}`;
 
 export async function getAccessToken(credentials: GoogleAdsCredentials): Promise<string> {
   return exchangeRefreshToken(credentials.clientId, credentials.clientSecret, credentials.refreshToken);
+}
+
+/**
+ * De developer-token-header, alleen als er een token is. Sinds september 2026 negeert Google hem
+ * (het toegangsniveau hoort bij het Cloud-project van de OAuth-client) en kondigt aan hem later te
+ * weigeren; zie docs/platformtoegang.md. Zonder token GEEN header: een lege string of de tekst
+ * "undefined" is een ongeldige waarde, geen afwezige. Toets: lib/api/__google_ads_developer_token_test.ts.
+ */
+export function developerTokenHeader(credentials: Pick<GoogleAdsCredentials, "developerToken">): Record<string, string> {
+  const token = credentials.developerToken?.trim();
+  return token ? { "developer-token": token } : {};
 }
 
 // ── Campaign Metadata ───────────────────────────────────────────────────────
@@ -235,7 +250,7 @@ async function queryGoogleAds(
       method: "POST",
       headers: {
         "Authorization": `Bearer ${accessToken}`,
-        "developer-token": credentials.developerToken,
+        ...developerTokenHeader(credentials),
         "Content-Type": "application/json",
         ...(credentials.managerCustomerId
           ? { "login-customer-id": credentials.managerCustomerId.replace(/-/g, "") }
@@ -318,7 +333,7 @@ export async function listAccessibleCustomers(
     {
       headers: {
         "Authorization": `Bearer ${accessToken}`,
-        "developer-token": credentials.developerToken,
+        ...developerTokenHeader(credentials),
       },
     }
   );
