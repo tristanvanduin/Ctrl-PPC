@@ -76,7 +76,7 @@ export const AUDIT_TEMPLATE: TemplateRow[] = [
 
   // ── PMAX (6 items) ──
   { id: 21, section: "PMAX", controlPoint: "Zijn de juiste campagnedoelen geselecteerd in de Performance Max campagnes en is de data-input correct?", impact: "Hoog", complexity: "Midden", isShortlist: false, supportStatus: "partial", dataSources: ["ads_campaign_metadata"] },
-  { id: 22, section: "PMAX", controlPoint: "Wordt de uiteindelijke URL uitbreiding gebruikt? En zijn alle irrelevante URL's uitgesloten?", impact: "Midden", complexity: "Midden", isShortlist: false, supportStatus: "supported", dataSources: ["campaign.url_expansion_opt_out"] },
+  { id: 22, section: "PMAX", controlPoint: "Wordt de uiteindelijke URL uitbreiding gebruikt? En zijn alle irrelevante URL's uitgesloten?", impact: "Midden", complexity: "Midden", isShortlist: false, supportStatus: "supported", dataSources: ["campaign.asset_automation_settings"] },
   { id: 23, section: "PMAX", controlPoint: "Zijn alle branded zoektermen uitgesloten (via Google Support)? Zo ja, is er een branded standard shopping campagne om zichtbaarheid op Google Shopping te garanderen?", impact: "Hoog", complexity: "Midden", isShortlist: false, supportStatus: "partial", dataSources: ["ads_campaign_metadata", "ads_search_terms_monthly"] },
   { id: 24, section: "PMAX", controlPoint: "Worden Audience signals correct en optimaal ingezet?", impact: "Hoog", complexity: "Complex", isShortlist: false, supportStatus: "partial", dataSources: ["asset_group_signal"] },
   { id: 25, section: "PMAX", controlPoint: "Zijn assets toegevoegd en geoptimaliseerd? (indien van toepassing)", impact: "Hoog", complexity: "Midden", isShortlist: false, supportStatus: "partial", dataSources: ["ads_asset_group_performance_monthly"] },

@@ -121,15 +121,21 @@ export const MAX_SYNC_ALLE = MAX_DIRECTE_SYNC;
 /** Boven dit aantal belooft de tekst niet "vannacht": de nachtsync neemt hoogstens zoveel eerste syncs mee. */
 export const MAX_EEN_NACHT = MAX_EERSTE_SYNCS_PER_NACHT;
 
-/** Wat er na het vastleggen over de eerste synchronisatie gezegd wordt. */
-export function syncBelofte(n: number): string {
+/**
+ * Wat er na het vastleggen over de eerste synchronisatie gezegd wordt, voor de `n` klanten waarvoor de
+ * server GEEN eerste sync inplande (een oudere server). `metKnop`: staat "Nu synchroniseren" eronder?
+ * Zonder knop verwijst de tekst er niet naar.
+ */
+export function syncBelofte(n: number, metKnop: boolean = n <= MAX_SYNC_ALLE): string {
   const ww = n === 1 ? "wordt" : "worden";
   const wanneer = n <= MAX_EEN_NACHT
     ? `${ww} vannacht (05:00 UTC) voor het eerst gesynchroniseerd, met 13 maanden historie`
     : `${ww} de komende nachten (vanaf 05:00 UTC) voor het eerst gesynchroniseerd, met 13 maanden historie; de nachtelijke synchronisatie heeft een vaste tijd en neemt ze dus niet allemaal in één keer mee`;
-  const nu = n <= MAX_SYNC_ALLE
+  const nu = metKnop
     ? " Wil je niet wachten, start dan hieronder een synchronisatie."
-    : ` Wil je er een eerder zien, start dan per klant een synchronisatie (alle na elkaar kan tot ${MAX_SYNC_ALLE}).`;
+    : n > MAX_SYNC_ALLE
+      ? ` Wil je er een eerder zien, start dan per klant een synchronisatie (alle na elkaar kan tot ${MAX_SYNC_ALLE}).`
+      : "";
   return `${n === 1 ? "Deze klant" : "Deze klanten"} ${wanneer}.${nu}`;
 }
 

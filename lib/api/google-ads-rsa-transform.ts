@@ -105,6 +105,51 @@ export function mapAdMetaApiRow(row: ApiRow): AdMetaApiResult | null {
   };
 }
 
+/** Welke ad-groepkoppeling wint als dezelfde ad in meer ad groups staat: actief vóór gepauzeerd. */
+const STATUS_RANG: Record<string, number> = { ENABLED: 0, PAUSED: 1 };
+
+/**
+ * Eén rij per ad_id, voor google_ads_ad_meta (sleutel client_id, ad_id).
+ *
+ * WAAROM (8 december 2026, eerste echte sync). getAdMeta leest FROM ad_group_ad, en die resource is
+ * per (ad group, ad): `customers/{c}/adGroupAds/{ad_group_id}~{ad_id}`. Dezelfde ad kan in meer ad
+ * groups staan, en dan kwamen er twee rijen met dezelfde sleutel in één upsert. Postgres weigert dat
+ * hele blok ("ON CONFLICT DO UPDATE command cannot affect row a second time"), dus geen enkele ad
+ * kreeg zijn final URL.
+ *
+ * DE REGEL. De ad zelf (type, final_urls) hoort bij de ad en is in elke kopie gelijk; alleen de
+ * koppeling (campagne, ad group, status van de ad group-ad) verschilt. We houden de koppeling die het
+ * meest zegt over wat er nu draait: ENABLED vóór PAUSED vóór de rest, daarna de eerste op
+ * campagne- en ad-groupnaam (vast, dus elke sync dezelfde keuze). Een final URL die alleen in een
+ * andere kopie staat, nemen we over: die gaat niet verloren.
+ *
+ * Wat de tabel niet kan dragen: de tweede ad group van een gedeelde ad. De landingspagina-audit
+ * zoekt ads op ad_group_name en ziet een gedeelde ad dus onder één groep. Meer kan alleen met een
+ * andere sleutel (client_id, ad_group_id, ad_id), en dat is een migratie.
+ */
+export function eenRijPerAd(rijen: readonly AdMetaApiResult[]): AdMetaApiResult[] {
+  const rang = (r: AdMetaApiResult) => STATUS_RANG[r.status ?? ""] ?? 2;
+  const naam = (r: AdMetaApiResult) => `${r.campaignName ?? ""}\t${r.adGroupName ?? ""}`;
+  const perAd = new Map<string, AdMetaApiResult[]>();
+  for (const r of rijen) {
+    const lijst = perAd.get(r.adId);
+    if (lijst) lijst.push(r);
+    else perAd.set(r.adId, [r]);
+  }
+  const uit: AdMetaApiResult[] = [];
+  for (const lijst of perAd.values()) {
+    if (lijst.length === 1) { uit.push(lijst[0]); continue; }
+    const gesorteerd = [...lijst].sort((a, b) => rang(a) - rang(b) || (naam(a) < naam(b) ? -1 : naam(a) > naam(b) ? 1 : 0));
+    const winnaar = gesorteerd[0];
+    uit.push({
+      ...winnaar,
+      finalUrl: winnaar.finalUrl ?? gesorteerd.find((r) => r.finalUrl)?.finalUrl ?? null,
+      adType: winnaar.adType ?? gesorteerd.find((r) => r.adType)?.adType ?? null,
+    });
+  }
+  return uit;
+}
+
 // ── De database-rijen voor de upserts (migratie 020). ──
 
 export function rsaAssetToDbRow(result: RsaAssetApiResult, clientId: string): Record<string, unknown> {

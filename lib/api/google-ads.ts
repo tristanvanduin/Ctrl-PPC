@@ -4,6 +4,7 @@ import {
   type RsaAssetApiResult, type AdMetaApiResult, type DisplayImageAssetApiResult,
 } from "./google-ads-rsa-transform";
 import { recordFetchFailure } from "./fetch-failures";
+import { googleAdsHttpFout, googleAdsStroomFout } from "./google-ads-fout";
 import { logger } from "@/lib/logger";
 import type { RuweRegioRij, GeoDoelLabel } from "@/lib/geo/region-rows";
 import { exchangeRefreshToken } from "./google-oauth";
@@ -78,7 +79,16 @@ export interface GoogleAdsCampaignMetrics extends GoogleAdsMetrics {
   videoQuartileP100: number;
 }
 
-/** Campagnetypes waarbij video-metrics betekenis hebben (anders is het ruis). */
+/**
+ * Campagnetypes waarbij video-metrics betekenis hebben (anders is het ruis).
+ *
+ * Alleen voor het LEZEN van opgeslagen campaign_type: DISCOVERY staat erin voor rijen uit oudere syncs.
+ * In een GAQL-filter hoort DISCOVERY niet: AdvertisingChannelType kent die waarde in v23 niet meer
+ * (developers.google.com/google-ads/api/fields/v23/campaign#campaign.advertising_channel_type:
+ * DEMAND_GEN DISPLAY HOTEL LOCAL LOCAL_SERVICES MULTI_CHANNEL PERFORMANCE_MAX SEARCH SHOPPING SMART
+ * TRAVEL UNKNOWN UNSPECIFIED VIDEO), en Google weigert de hele query dan met queryError.BAD_ENUM_CONSTANT.
+ * lib/api/__gaql_enums_test.ts houdt de filters tegen die lijst.
+ */
 export const VIDEO_CAMPAIGN_TYPES = ["VIDEO", "DEMAND_GEN", "DISCOVERY", "MULTI_CHANNEL"];
 
 export function isVideoCampaignType(type: string | null | undefined): boolean {
@@ -271,8 +281,9 @@ async function queryGoogleAds(
   );
 
   if (!response.ok) {
-    const error = await response.text();
-    throw new Error(`Google Ads API error (${response.status}): ${error}`);
+    // De kern (status, errorCode, melding, veldpad, waarde) vooraan, de ruwe body erachter: zie
+    // lib/api/google-ads-fout.ts. Zonder dat viel de opgeslagen melding af vóór errorCode.
+    throw new Error(googleAdsHttpFout(response.status, await response.text()));
   }
 
   const data = await response.json();
@@ -287,9 +298,9 @@ async function queryGoogleAds(
     if (batch?.error) {
       const e = batch.error as { code?: number; status?: string; message?: string; details?: unknown };
       // De details mee: daarin staat de subcode (bijv. authenticationError CUSTOMER_NOT_FOUND), en
-      // die bepaalt of het een toegangsfout is (lib/sync/toegangsfout.ts).
-      const details = e.details && e.message ? ` ${JSON.stringify(e.details)}` : "";
-      throw new Error(`Google Ads API error (stream ${e.code ?? "?"}): ${e.status ?? ""} ${e.message ?? JSON.stringify(e)}${details}`.trim());
+      // die bepaalt of het een toegangsfout is (lib/sync/toegangsfout.ts). googleAdsStroomFout zet
+      // de errorCode, melding en het veldpad ook in de kern vooraan.
+      throw new Error(googleAdsStroomFout(e));
     }
     if (batch.results) {
       rows.push(...batch.results);
@@ -479,7 +490,7 @@ export async function toegankelijkeKlanten(
     headers: { "Authorization": `Bearer ${accessToken}`, ...developerTokenHeader(cred) },
   });
   if (!lijst.ok) {
-    throw new Error(`Google Ads API error (${lijst.status}): ${await lijst.text()}`);
+    throw new Error(googleAdsHttpFout(lijst.status, await lijst.text()));
   }
   const data = (await lijst.json()) as { resourceNames?: unknown[] };
   const ids = [...new Set((data.resourceNames ?? []).map((n) => String(n).replace(/\D/g, "")).filter(Boolean))];
@@ -1415,26 +1426,53 @@ export async function getCampaignLocationTargets(
   customerId: string
 ): Promise<CampaignLocationTarget[]> {
   try {
+    // geo_target_constant is geen attributed resource van campaign_criterion (v23): naam en
+    // type staan niet in dezelfde query. Eerst de resourcenamen, dan een aparte query FROM
+    // geo_target_constant, in batches zoals resolveGeoTargets.
     const rows = await queryGoogleAds(credentials, customerId, `
       SELECT
         campaign.name,
-        campaign_criterion.location.geo_target_constant,
-        geo_target_constant.name,
-        geo_target_constant.target_type
+        campaign_criterion.location.geo_target_constant
       FROM campaign_criterion
       WHERE campaign_criterion.type = 'LOCATION'
         AND campaign.status = 'ENABLED'
       LIMIT 1000
     `);
 
+    const doelVan = (row: Record<string, unknown>): string => {
+      const cc = (row.campaignCriterion || row.campaign_criterion) as Record<string, unknown> | undefined;
+      const loc = cc?.location as Record<string, string> | undefined;
+      return loc?.geoTargetConstant || loc?.geo_target_constant || "";
+    };
+
+    const namen = [...new Set(rows.map(doelVan).filter((r) => r))];
+    const geoInfo = new Map<string, { name: string; targetType: string }>();
+    for (let i = 0; i < namen.length; i += GEO_LABEL_BATCH) {
+      const lijst = namen.slice(i, i + GEO_LABEL_BATCH).map((r) => `'${r}'`).join(", ");
+      const geoRows = await queryGoogleAds(credentials, customerId, `
+        SELECT
+          geo_target_constant.resource_name,
+          geo_target_constant.name,
+          geo_target_constant.target_type
+        FROM geo_target_constant
+        WHERE geo_target_constant.resource_name IN (${lijst})
+      `);
+      for (const g of geoRows) {
+        const geo = (g.geoTargetConstant ?? g.geo_target_constant ?? {}) as Record<string, string>;
+        const rn = geo.resourceName ?? geo.resource_name;
+        if (!rn) continue;
+        geoInfo.set(rn, { name: geo.name ?? "", targetType: geo.targetType ?? geo.target_type ?? "" });
+      }
+    }
+
     return rows.map((row) => {
       const c = row.campaign as Record<string, string>;
-      const geo = (row.geoTargetConstant || row.geo_target_constant) as Record<string, string> | undefined;
+      const geo = geoInfo.get(doelVan(row));
 
       return {
         campaignName: c.name || "",
         locationName: geo?.name || "(onbekend)",
-        locationType: geo?.targetType || geo?.target_type || "",
+        locationType: geo?.targetType || "",
       };
     });
   } catch (e) { recordFetchFailure("getCampaignLocationTargets", e); return []; }
@@ -2819,7 +2857,19 @@ async function regionPerformance(
       };
     });
 
-    const labels = await resolveGeoTargets(credentials, customerId, [...new Set(ruw.map((r) => r.geoTargetState).filter(Boolean))]);
+    // Twee queries, één bron in de foutverzamelaar: zeg in de melding WELKE faalde. Live (8 december
+    // 2026) faalden ads_region_monthly en _daily met HTTP 400 INVALID_ARGUMENT, terwijl de geo-query
+    // op dezelfde view met dezelfde WHERE slaagde. Volgens de v23-referentie is deze query geldig
+    // (segments.geo_target_state mag met geographic_view in FROM, ook naast segments.date/month en
+    // deze metrics: developers.google.com/google-ads/api/fields/v23/segments#segments.geo_target_state),
+    // en de namenquery ook (geo_target_constant.resource_name is filterbaar). De oorzaak staat dus pas
+    // vast als de volgende sync de errorCode en het veldpad laat zien (lib/api/google-ads-fout.ts).
+    let labels: Map<string, GeoDoelLabel>;
+    try {
+      labels = await resolveGeoTargets(credentials, customerId, [...new Set(ruw.map((r) => r.geoTargetState).filter(Boolean))]);
+    } catch (e) {
+      throw new Error(`staatnamen (FROM geo_target_constant): ${e instanceof Error ? e.message : String(e)}`);
+    }
     return { rows: ruw, labels };
   } catch (err) {
     // Ook de maandvraag noteert zijn fout (kettingtest, zie de geo-vraag hierboven).
@@ -3188,10 +3238,14 @@ export async function getPMaxUrlExpansionSettings(
   customerId: string
 ): Promise<PMaxUrlExpansionInfo[]> {
   try {
+    // campaign.url_expansion_opt_out bestaat niet in v23. Final URL expansion staat nu in
+    // campaign.asset_automation_settings, als het item met asset_automation_type
+    // FINAL_URL_EXPANSION_TEXT_ASSET_AUTOMATION; uitgezet is asset_automation_status OPTED_OUT.
+    // Ontbreekt dat item, dan geldt de standaard van Google (aan), dus geen opt-out.
     const rows = await queryGoogleAds(credentials, customerId, `
       SELECT
         campaign.name,
-        campaign.url_expansion_opt_out,
+        campaign.asset_automation_settings,
         campaign.final_url_suffix
       FROM campaign
       WHERE campaign.advertising_channel_type = 'PERFORMANCE_MAX'
@@ -3199,9 +3253,14 @@ export async function getPMaxUrlExpansionSettings(
     `);
     return rows.map((row) => {
       const c = row.campaign as Record<string, unknown>;
+      const instellingen = (c.assetAutomationSettings ?? c.asset_automation_settings ?? []) as Array<Record<string, unknown>>;
+      const urlUitbreiding = Array.isArray(instellingen)
+        ? instellingen.find((i) => String(i?.assetAutomationType ?? i?.asset_automation_type ?? "") === "FINAL_URL_EXPANSION_TEXT_ASSET_AUTOMATION")
+        : undefined;
+      const status = String(urlUitbreiding?.assetAutomationStatus ?? urlUitbreiding?.asset_automation_status ?? "");
       return {
         campaignName: c.name as string || "",
-        urlExpansionOptOut: !!(c.urlExpansionOptOut ?? c.url_expansion_opt_out),
+        urlExpansionOptOut: status === "OPTED_OUT",
         finalUrlSuffix: (c.finalUrlSuffix ?? c.final_url_suffix ?? "") as string,
       };
     });
@@ -3250,6 +3309,8 @@ export async function getAdGroupTargetingSettings(
   customerId: string
 ): Promise<AdGroupTargetingInfo[]> {
   try {
+    // DEMAND_GEN en niet DISCOVERY: die waarde bestaat in v23 niet meer en maakt de query ongeldig
+    // (zie VIDEO_CAMPAIGN_TYPES). Discovery-campagnes zijn door Google omgezet naar Demand Gen.
     const rows = await queryGoogleAds(credentials, customerId, `
       SELECT
         campaign.name,
@@ -3258,7 +3319,7 @@ export async function getAdGroupTargetingSettings(
       FROM ad_group
       WHERE campaign.status = 'ENABLED'
         AND ad_group.status = 'ENABLED'
-        AND campaign.advertising_channel_type IN ('DISPLAY', 'VIDEO', 'DISCOVERY')
+        AND campaign.advertising_channel_type IN ('DISPLAY', 'VIDEO', 'DEMAND_GEN')
       LIMIT 100
     `);
     return rows.map((row) => {
@@ -3294,13 +3355,14 @@ export async function getCampaignFrequencyCaps(
   customerId: string
 ): Promise<FrequencyCapInfo[]> {
   try {
+    // DEMAND_GEN en niet DISCOVERY, zie getAdGroupTargetingSettings.
     const rows = await queryGoogleAds(credentials, customerId, `
       SELECT
         campaign.name,
         campaign.frequency_caps
       FROM campaign
       WHERE campaign.status = 'ENABLED'
-        AND campaign.advertising_channel_type IN ('DISPLAY', 'VIDEO', 'DISCOVERY')
+        AND campaign.advertising_channel_type IN ('DISPLAY', 'VIDEO', 'DEMAND_GEN')
     `);
     return rows.map((row) => {
       const c = row.campaign as Record<string, unknown>;
@@ -3418,7 +3480,6 @@ export async function getPmaxAssetPerformanceByMonth(
         asset_group.id,
         asset_group.name,
         asset_group_asset.field_type,
-        asset_group_asset.performance_label,
         asset.id,
         asset.type,
         asset.text_asset.text,
@@ -3450,7 +3511,11 @@ export async function getPmaxAssetPerformanceByMonth(
         assetType: String(aga?.fieldType || aga?.field_type || asset?.type || ""),
         assetText: textAsset?.text || "",
         assetUrl: fullSize?.url || (videoAsset?.youtubeVideoId ? `https://youtube.com/watch?v=${videoAsset.youtubeVideoId}` : ""),
-        performanceLabel: aga?.performanceLabel || aga?.performance_label || "UNSPECIFIED",
+        // asset_group_asset.performance_label bestaat niet meer (v23; ook niet in v21/v22) en
+        // heeft geen vervanger: primary_status gaat over de bediening, niet over prestaties.
+        // Het veld in de query maakte de hele ophaal ongeldig. De kolom blijft, met de waarde
+        // die hier altijd al de terugval was.
+        performanceLabel: "UNSPECIFIED",
       };
     });
   } catch (e) { recordFetchFailure("getPmaxAssetPerformanceByMonth", e); return []; }
@@ -3563,6 +3628,11 @@ export async function getVideoPlacementsByMonth(
   endDate: string
 ): Promise<VideoPlacementRow[]> {
   try {
+    // Geen 'DISCOVERY' in het filter: die enumwaarde bestaat in v23 niet meer (Discovery-campagnes
+    // zijn Demand Gen geworden), en één onbekende waarde maakt de hele query ongeldig (HTTP 400,
+    // queryError.BAD_ENUM_CONSTANT; live 8 december 2026, ads_video_placements). De velden zelf
+    // mogen met detail_placement_view in FROM, ook metrics.video_trueview_views
+    // (developers.google.com/google-ads/api/fields/v23/detail_placement_view, filter "Yes, it is").
     const rows = await queryGoogleAds(credentials, customerId, `
       SELECT
         campaign.id,
@@ -3579,7 +3649,7 @@ export async function getVideoPlacementsByMonth(
         metrics.video_trueview_views
       FROM detail_placement_view
       WHERE segments.date BETWEEN '${startDate}' AND '${endDate}'
-        AND campaign.advertising_channel_type IN ('VIDEO', 'DEMAND_GEN', 'DISCOVERY')
+        AND campaign.advertising_channel_type IN ('VIDEO', 'DEMAND_GEN')
         AND metrics.cost_micros > 0
       ORDER BY metrics.cost_micros DESC
       LIMIT 1000
@@ -3790,11 +3860,14 @@ export async function getPmaxSearchCategoriesByMonth(
       const id = camp?.id;
       if (!id) continue;
 
+      // segments.month is op campaign_search_term_insight niet selecteerbaar (v23: alleen
+      // ad_group, asset_group, date, search_subcategory en search_term). We halen per dag op en
+      // tellen hieronder zelf op naar de maand (eerste dag van de maand, zoals segments.month gaf).
       const rows = await queryGoogleAds(credentials, customerId, `
         SELECT
           campaign_search_term_insight.campaign_id,
           campaign_search_term_insight.category_label,
-          segments.month,
+          segments.date,
           metrics.impressions,
           metrics.clicks,
           metrics.conversions,
@@ -3805,24 +3878,39 @@ export async function getPmaxSearchCategoriesByMonth(
         ORDER BY metrics.impressions DESC
       `);
 
+      const perMaand = new Map<string, PmaxSearchCategoryRow>();
       for (const row of rows) {
         const insight = (row.campaignSearchTermInsight || row.campaign_search_term_insight) as Record<string, string>;
         const s = row.segments as Record<string, string>;
-        const m = row.metrics as Record<string, number>;
-        uit.push({
-          date: s?.month ?? "",
-          campaignId: String(id),
-          // De naam komt uit de campagne-query hierboven: op deze bron is campaign.name niet
-          // selecteerbaar, en een lege naam maakt elke groepering in de UI naamloos.
-          campaignName: camp.name || "",
-          categoryLabel: insight?.categoryLabel || insight?.category_label || "",
-          impressions: m?.impressions || 0,
-          clicks: m?.clicks || 0,
-          cost: null,
-          conversions: m?.conversions || 0,
-          conversionsValue: m?.conversionsValue || m?.conversions_value || 0,
-        });
+        const m = row.metrics as Record<string, number | string>;
+        const dag = s?.date ?? "";
+        const maand = dag.length >= 7 ? `${dag.slice(0, 7)}-01` : "";
+        const categoryLabel = insight?.categoryLabel || insight?.category_label || "";
+        const sleutel = `${maand}|${categoryLabel}`;
+        let doel = perMaand.get(sleutel);
+        if (!doel) {
+          doel = {
+            date: maand,
+            campaignId: String(id),
+            // De naam komt uit de campagne-query hierboven: op deze bron is campaign.name niet
+            // selecteerbaar, en een lege naam maakt elke groepering in de UI naamloos.
+            campaignName: camp.name || "",
+            categoryLabel,
+            impressions: 0,
+            clicks: 0,
+            cost: null,
+            conversions: 0,
+            conversionsValue: 0,
+          };
+          perMaand.set(sleutel, doel);
+        }
+        doel.impressions += Number(m?.impressions || 0);
+        doel.clicks += Number(m?.clicks || 0);
+        doel.conversions += Number(m?.conversions || 0);
+        doel.conversionsValue += Number(m?.conversionsValue || m?.conversions_value || 0);
       }
+      // Volgorde zoals de query (ORDER BY impressies), nu per maand opgeteld.
+      uit.push(...[...perMaand.values()].sort((a, b) => b.impressions - a.impressions));
     }
     return uit;
   } catch (e) { recordFetchFailure("getPmaxSearchCategoriesByMonth", e); return []; }

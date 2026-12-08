@@ -22,6 +22,7 @@ import { Uitleg } from "@/components/ui/uitleg";
 import { syncKnopUitkomst, type SyncKnopUitkomst } from "@/lib/sync/sync-knop";
 import { vergeetBronnen } from "@/lib/data-access/bron-cache";
 import { laadKlanten } from "@/lib/clients";
+import { eersteSyncTekst, leesEersteSync, type EersteSyncAntwoord } from "@/lib/sync/eerste-sync-tekst";
 import type { AccountRegel, KeuzeResultaat, MccReden } from "@/lib/tenancy/google-accountkeuze";
 import type { AutomatischOverzicht, OntdekSamenvatting } from "@/lib/tenancy/google-automatisch";
 import type { OntdekStand } from "@/lib/tenancy/google-geheugen";
@@ -105,6 +106,8 @@ export function GoogleAccountsSectie({ openMccKeuze, automatischNaKoppelen = fal
   const [resultaten, setResultaten] = useState<Record<string, KeuzeResultaat>>({});
   const [samenvatting, setSamenvatting] = useState<string | null>(null);
   const [nieuweKlanten, setNieuweKlanten] = useState<{ clientId: string; naam: string }[]>([]);
+  // De eerste sync die de server zelf op de achtergrond startte (lib/sync/eerste-sync.ts).
+  const [eersteSync, setEersteSync] = useState<EersteSyncAntwoord>({ nu: [], nacht: [], redenen: [] });
 
   const [syncStand, setSyncStand] = useState<Record<string, SyncStand>>({});
   const [reeks, setReeks] = useState<{ i: number; n: number } | null>(null);
@@ -247,6 +250,7 @@ export function GoogleAccountsSectie({ openMccKeuze, automatischNaKoppelen = fal
     setOpslaanBezig(true);
     setSamenvatting(null);
     const alle: KeuzeResultaat[] = [];
+    const automatisch: EersteSyncAntwoord = { nu: [], nacht: [], redenen: [] };
     let verstuurd = 0;
     let stop: { fout: string; nietVerstuurd: number } | null = null;
     try {
@@ -259,6 +263,10 @@ export function GoogleAccountsSectie({ openMccKeuze, automatischNaKoppelen = fal
         const data = await leesJson(res);
         if (!res.ok) throw new Error(foutTekst(res, data));
         alle.push(...((data.resultaten as KeuzeResultaat[]) ?? []));
+        const es = leesEersteSync(data.eersteSync);
+        automatisch.nu.push(...es.nu);
+        automatisch.nacht.push(...es.nacht);
+        automatisch.redenen.push(...es.redenen);
         verstuurd = Math.min(lijst.length, i + BLOK);
       }
     } catch (e) {
@@ -269,6 +277,13 @@ export function GoogleAccountsSectie({ openMccKeuze, automatischNaKoppelen = fal
     const mislukt = alle.filter((r) => !["toegevoegd", "gekoppeld", "al_gekoppeld", "overgeslagen"].includes(r.uitkomst)).length;
     setResultaten((oud) => ({ ...oud, ...Object.fromEntries(alle.map((r) => [r.customerId, r])) }));
     setSamenvatting(opslaanSamenvatting({ toegevoegd, gekoppeld, mislukt }, stop));
+    if (automatisch.nu.length > 0 || automatisch.nacht.length > 0) {
+      setEersteSync((oud) => ({
+        nu: [...new Set([...oud.nu, ...automatisch.nu])],
+        nacht: [...new Set([...oud.nacht, ...automatisch.nacht])],
+        redenen: [...new Set([...oud.redenen, ...automatisch.redenen])],
+      }));
+    }
     const nieuw = alle
       .filter((r) => (r.uitkomst === "toegevoegd" || r.uitkomst === "gekoppeld") && r.clientId)
       .map((r) => ({ clientId: r.clientId!, naam: r.naam ?? r.clientId! }));
@@ -283,6 +298,10 @@ export function GoogleAccountsSectie({ openMccKeuze, automatischNaKoppelen = fal
     // Wat niet verstuurd is, blijft gekozen: de gebruiker hoeft het niet opnieuw aan te vinken.
     await laadAccounts(Object.fromEntries(lijst.slice(verstuurd).map((k) => [k.customerId, k.actie])));
   }
+
+  // De nieuwe klanten waarvoor de server geen eerste sync plande (niet nu, niet in de nacht).
+  const gepland = new Set([...eersteSync.nu, ...eersteSync.nacht]);
+  const zelfTeSyncenLijst = nieuweKlanten.filter((k) => !gepland.has(k.clientId));
 
   // ── Stap 3: synchroniseren ───────────────────────────────────────────────
   async function synchroniseer(clientId: string): Promise<SyncKnopUitkomst> {
@@ -304,7 +323,10 @@ export function GoogleAccountsSectie({ openMccKeuze, automatischNaKoppelen = fal
   }
 
   async function synchroniseerAlle() {
-    const lijst = nieuweKlanten.slice(0, MAX_SYNC_ALLE);
+    // Alleen de klanten die de server NIET zelf inplande (een oudere server). Niet die van `nu` (dubbel
+    // werk) en ook niet die van `nacht`: die stelde de server juist uit om de Google-quota te sparen, en
+    // een reeks van tien handmatige syncs zou die quota alsnog opmaken (review 8 december 2026).
+    const lijst = zelfTeSyncenLijst.slice(0, MAX_SYNC_ALLE);
     for (let i = 0; i < lijst.length; i++) {
       // Na elkaar, nooit parallel. Verlaat de gebruiker de pagina, dan stopt de reeks: wat niet liep,
       // gaat vannacht mee.
@@ -316,6 +338,8 @@ export function GoogleAccountsSectie({ openMccKeuze, automatischNaKoppelen = fal
   }
 
   const syncBezig = Object.values(syncStand).some((s) => s.soort === "bezig");
+  const zelfTeSyncen = zelfTeSyncenLijst.length;
+  const eersteSyncMelding = eersteSyncTekst(eersteSync.nu.length, eersteSync.nacht.length, eersteSync.redenen);
 
   // ── Automatisch ──────────────────────────────────────────────────────────
   // De eerste synchronisatie van wat automatisch is toegevoegd: hoogstens MAX_DIRECTE_SYNC (Google-quota), na
@@ -415,11 +439,13 @@ export function GoogleAccountsSectie({ openMccKeuze, automatischNaKoppelen = fal
             Google Ads-accounts
             <Uitleg label="Uitleg bij Google Ads-accounts" className="ml-1.5 align-middle">
               Na het koppelen kiest Ctrl PPC je MCC en voegt het elk actief account (status actief, geen MCC of
-              testaccount, kosten in de laatste 90 dagen) toe als klant van je bureau. Elke nacht komen nieuwe actieve
-              accounts erbij; gesloten of verdwenen accounts worden gemarkeerd en niet meer gesynchroniseerd, met
-              behoud van hun historie. Een account dat je uitzet of overslaat, voegen we niet opnieuw toe. Een klant
-              in Ctrl PPC is precies één Google Ads-account: het klant-id wordt gads-&lt;klantnummer&gt;. Automatische
-              analyses staan voor een nieuwe klant uit; aanzetten doet het platform.
+              testaccount, kosten in de laatste 90 dagen) toe als klant van je bureau. Van een nieuwe klant haalt Ctrl
+              PPC de cijfers de eerste keer meteen op de achtergrond op (een paar accounts per keer, de rest in de
+              nacht), daarna elke nacht (05:00 UTC). Elke nacht komen ook nieuwe actieve accounts erbij; gesloten of
+              verdwenen accounts worden gemarkeerd en niet meer gesynchroniseerd, met behoud van hun historie. Een
+              account dat je uitzet of overslaat, voegen we niet opnieuw toe. Een klant in Ctrl PPC is precies één
+              Google Ads-account: het klant-id wordt gads-&lt;klantnummer&gt;. Automatische analyses staan voor een
+              nieuwe klant uit; aanzetten doet het platform, omdat het account dan meetelt in de prijs.
             </Uitleg>
           </h3>
         </div>
@@ -632,7 +658,8 @@ export function GoogleAccountsSectie({ openMccKeuze, automatischNaKoppelen = fal
       {/* Stap 3: eerste synchronisatie */}
       {nieuweKlanten.length > 0 && (
         <div className="mt-4 rounded-lg border border-blue-200 bg-blue-50 p-3 text-xs text-brand-blue-ink space-y-2">
-          <p>{syncBelofte(nieuweKlanten.length)}</p>
+          {eersteSyncMelding && <p data-eerste-sync>{eersteSyncMelding}</p>}
+          {zelfTeSyncen > 0 && <p>{syncBelofte(zelfTeSyncen, zelfTeSyncen <= MAX_SYNC_ALLE)}</p>}
           <p>
             Nieuwe klanten staan nu in de zijbalk en onder Klanten.
             <Uitleg label="Uitleg bij de zijbalk" className="ml-1 align-middle">
@@ -640,11 +667,11 @@ export function GoogleAccountsSectie({ openMccKeuze, automatischNaKoppelen = fal
               beheerder hem eraan koppelt.
             </Uitleg>
           </p>
-          {nieuweKlanten.length <= MAX_SYNC_ALLE && (
+          {zelfTeSyncen > 0 && zelfTeSyncen <= MAX_SYNC_ALLE && (
             <div className="flex flex-wrap items-center gap-2">
               <Button size="sm" variant="outline" onClick={() => void synchroniseerAlle()} disabled={syncBezig || reeks !== null} className="w-full sm:w-auto">
                 {reeks ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RotateCw className="w-3.5 h-3.5" />}
-                Nu synchroniseren (alle {nieuweKlanten.length})
+                Nu synchroniseren ({zelfTeSyncen === nieuweKlanten.length ? `alle ${zelfTeSyncen}` : `de andere ${zelfTeSyncen}`})
               </Button>
               {reeks && <span>{reeks.i} van {reeks.n}</span>}
             </div>

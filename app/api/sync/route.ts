@@ -10,6 +10,7 @@ import { checkDataFreshness } from "@/lib/sync/freshness";
 import { datastandVoorKlant, type Datastand } from "@/lib/sync/datastand";
 import { verwerkGoogleToegang } from "@/lib/sync/toegangsfout";
 import { syncAntwoordStatus } from "@/lib/sync/sync-knop";
+import { lopendeSync } from "@/lib/sync/eerste-sync";
 
 export const maxDuration = 120; // 2 minutes for full sync
 
@@ -62,6 +63,14 @@ export async function POST(request: NextRequest) {
   // moet doen (409, "koppel opnieuw" waar dat helpt), en alleen een ontbrekende OAuth-client is 500.
   const google = await googleToegangVoorBureau(supabase, klant.agencyId);
   if (!google.ok) return googleToegangAntwoord(google);
+
+  // Loopt er al een sync voor deze klant (de automatische eerste sync, lib/sync/eerste-sync.ts, of een
+  // eerdere klik), dan geen tweede ernaast: dat is dubbel werk tegen dezelfde Google-quota. Zo hoeft de
+  // knop niet blijvend uit te staan zolang de eerste sync loopt (review 8 december 2026).
+  const loopt = await lopendeSync(supabase, clientId, Date.now());
+  if (loopt) {
+    return Response.json({ error: `Er loopt al een synchronisatie voor deze klant (gestart ${loopt.slice(11, 16)} UTC). De cijfers verschijnen als die klaar is.` }, { status: 409 });
+  }
   const cred = { credentials: google.credentials, bron: "bureau" as const };
 
   try {

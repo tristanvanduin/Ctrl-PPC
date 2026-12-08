@@ -20,6 +20,10 @@
 //   G-dt  zonder developer token: sync slaagt, geen developer-token-header (op een bureaukoppeling)
 //   G-ing ingetrokken bureaukoppeling met omgevingstoken en MCC: geen credentials, overgeslagen
 //   G-geen geen bureaukoppeling met omgevingstoken: idem (niet_gekoppeld); geen terugval meer
+//   G-e1  eerste echte sync (8 december 2026): 400 INVALID_ARGUMENT met GoogleAdsFailure op de
+//         regio-query: de errorCode, melding en het veldpad staan in dataset_results (maand en dag)
+//   G-e2  geen 'DISCOVERY' meer in een query (Google weigert die enumwaarde in v23): video-placements slaagt
+//   G-e3  dezelfde ad in twee ad groups: google_ads_ad_meta slaagt met één rij per ad
 //   G-net geen enkel verzoek zonder regel, in geen enkel scenario
 //
 // De peildag voor de lezers is 7 december 2026; de syncs zelf lopen op de echte klok, daarom toetst
@@ -490,6 +494,81 @@ async function main() {
     check("G-d2: de stand blijft op het laatste geslaagde stuk (november)", totVan(sb, "ads_account_daily") === "2026-11-30", String(totVan(sb, "ads_account_daily")));
     check("G-d2: run partial (de maandsync slaagde)", r.status === "partial", r.status);
   });
+
+  // ── G-e: de eerste echte sync (8 december 2026, sync_runs 16c3493a) ─────────
+  const FAILURE = "type.googleapis.com/google.ads.googleads.v23.errors.GoogleAdsFailure";
+  const ongeldig = (code: Record<string, string>, melding: string, veld: string): NepAntwoord => ({
+    status: 400,
+    json: { error: { code: 400, message: "Request contains an invalid argument.", status: "INVALID_ARGUMENT", details: [{ "@type": FAILURE, errors: [{ errorCode: code, message: melding, location: { fieldPathElements: [{ fieldName: veld }] } }], requestId: "req-1" }] } },
+  });
+  const isRegio = (q: string) => /FROM geographic_view/.test(q) && /segments\.geo_target_state/.test(q);
+  // LET OP: de foutcodes en meldingen bij de regioquery hieronder zijn VERZONNEN (NEP_...). De echte
+  // oorzaak van de live 400 op ads_region_* is nog ONBEKEND: volgens de v23-referentie is de query
+  // geldig (zie docs/kettingtest.md, open punt O13). Deze test toetst alleen dat
+  // een GoogleAdsFailure leesbaar in de melding en in sync_runs.dataset_results komt.
+  await scenario("G-e1 maand", [tokenGoed, stroom("regio 400", (q) => isRegio(q) && /segments\.month/.test(q), ongeldig({ queryError: "NEP_FOUTCODE_MAAND" }, "NEP: verzonnen melding voor de test, niet de live oorzaak.", "query")), standaardLeeg], async () => {
+    const sb = nieuweSb();
+    zaai(sb, "k1");
+    const r = await draai(sb, "k1", "111", "rt-g-e1");
+    const regio = ds(r, "ads_region_monthly");
+    const fout = String(regio?.error);
+    check("G-e1: regio-dataset failed", regio?.success === false, JSON.stringify(regio));
+    check("G-e1: de errorCode in de opgeslagen melding", fout.includes("queryError.NEP_FOUTCODE_MAAND"), fout);
+    check("G-e1: de melding van Google erbij", fout.includes("NEP: verzonnen melding voor de test"), fout);
+    check("G-e1: het veldpad erbij", fout.includes("[veld: query]"), fout);
+    check("G-e1: zonder de ruwe body", !fout.includes("@type") && !fout.includes("|| ruw:"), fout);
+    const opgeslagen = JSON.stringify(runs(sb, "k1")[0]?.dataset_results ?? []);
+    check("G-e1: zo ook in sync_runs.dataset_results", opgeslagen.includes("queryError.NEP_FOUTCODE_MAAND") && opgeslagen.includes("[veld: query]"), opgeslagen.slice(0, 300));
+    check("G-e1: de rest van de run gaat door (partial)", r.status === "partial", r.status);
+  });
+  await scenario("G-e1 dag", [
+    tokenGoed,
+    stroom("regio per dag 400", (q) => isRegio(q) && !/segments\.month/.test(q), ongeldig({ queryError: "NEP_FOUTCODE_DAG" }, "NEP: verzonnen melding voor de test, niet de live oorzaak.", "query")),
+    stroom("accountmaanden", isAccountMaanden, tweeMaanden),
+    standaardLeeg,
+  ], async () => {
+    const sb = nieuweSb({ dagpad: true });
+    zaai(sb, "k1");
+    const r = await draai(sb, "k1", "111", "rt-g-e1d");
+    const dag = ds(r, "ads_region_daily");
+    check("G-e1 dag: ads_region_daily failed met de getter EN de kern", dag?.success === false && String(dag?.error).includes("getRegionPerformanceByDay") && String(dag?.error).includes("queryError.NEP_FOUTCODE_DAG"), JSON.stringify(dag));
+  });
+
+  const isVideoPlacements = (q: string) => /FROM detail_placement_view/.test(q);
+  const isAdMeta = (q: string) => /FROM ad_group_ad\b/.test(q) && /ad_group_ad\.ad\.final_urls/.test(q);
+  const gezien: string[] = [];
+  await scenario("G-e2/G-e3", [
+    tokenGoed,
+    // Zoals Google: een query met een enumwaarde die v23 niet kent, is ongeldig.
+    stroom("DISCOVERY is geen enumwaarde", (q) => { gezien.push(q); return /'DISCOVERY'/.test(q); }, ongeldig({ queryError: "BAD_ENUM_CONSTANT" }, "Invalid enum value: DISCOVERY.", "query")),
+    stroom("video placements", isVideoPlacements, { json: [{ results: [{ campaign: { id: "c9", name: "YouTube" }, detailPlacementView: { placement: "UCx", displayName: "Kanaal", placementType: "YOUTUBE_CHANNEL", targetUrl: "" }, metrics: { impressions: "100", clicks: "2", costMicros: "3000000", conversions: 0, conversionsValue: 0, videoTrueviewViews: "40" } }] }] }),
+    stroom("ad meta: dezelfde ad in twee ad groups", isAdMeta, { json: [{ results: [
+      { campaign: { name: "Zoeken" }, adGroup: { name: "Groep B" }, adGroupAd: { status: "PAUSED", ad: { id: "777", type: "RESPONSIVE_SEARCH_AD", finalUrls: ["https://voorbeeld.nl/a"] } } },
+      { campaign: { name: "Zoeken" }, adGroup: { name: "Groep A" }, adGroupAd: { status: "ENABLED", ad: { id: "777", type: "RESPONSIVE_SEARCH_AD", finalUrls: ["https://voorbeeld.nl/a"] } } },
+      { campaign: { name: "Zoeken" }, adGroup: { name: "Groep A" }, adGroupAd: { status: "ENABLED", ad: { id: "778", type: "RESPONSIVE_SEARCH_AD", finalUrls: ["https://voorbeeld.nl/b"] } } },
+    ] }] }),
+    standaardLeeg,
+  ], async () => {
+    const sb = nieuweSb();
+    zaai(sb, "k1");
+    const r = await draai(sb, "k1", "111", "rt-g-e2");
+    check("G-e2: geen enkele query noemt DISCOVERY", gezien.length > 0 && !gezien.some((q) => /'DISCOVERY'/.test(q)), String(gezien.filter((q) => /'DISCOVERY'/.test(q)).length));
+    const vp = ds(r, "ads_video_placements");
+    check("G-e2: ads_video_placements geslaagd", vp?.success === true && vp.rows === 1, JSON.stringify(vp));
+    const meta = ds(r, "google_ads_ad_meta");
+    check("G-e3: google_ads_ad_meta geslaagd (geen 'cannot affect row a second time')", meta?.success === true && meta.rows === 2, JSON.stringify(meta));
+    const rijen = (sb.tables.google_ads_ad_meta ?? []).filter((x) => x.client_id === "k1");
+    const ad777 = rijen.filter((x) => x.ad_id === "777");
+    check("G-e3: één rij voor de gedeelde ad, de actieve koppeling", ad777.length === 1 && ad777[0].ad_group_name === "Groep A" && ad777[0].status === "ENABLED" && ad777[0].final_url === "https://voorbeeld.nl/a", JSON.stringify(ad777));
+  });
+
+  // De nep zelf: twee rijen met dezelfde sleutel in één upsert is een fout, zoals in Postgres. Anders
+  // bewijst G-e3 niets.
+  {
+    const sb = new FakeSupabase({ upsertOpSleutel: true });
+    const { error } = await (sb.from("google_ads_ad_meta").upsert([{ client_id: "k1", ad_id: "1" }, { client_id: "k1", ad_id: "1" }], { onConflict: "client_id,ad_id" }) as unknown as Promise<{ error: { message: string } | null }>);
+    check("G-e3: de nep weigert een dubbele sleutel in één upsert", String(error?.message).includes("cannot affect row a second time"), JSON.stringify(error));
+  }
 
   await nep.wachtTotStil();
   check("G-net: over alle scenario's geen verzoek zonder regel", alleOnbekend.length === 0, alleOnbekend.map((v) => v.url).join(", "));
