@@ -55,7 +55,7 @@ import { today } from "../reporting-date";
 // gaan en er langs twee rekenwijzen een ander oordeel over geven, is erger dan één streng oordeel.
 import { analyseerAssetdekking, TYPES } from "../pmax/assetdekking";
 import { externAccountId } from "@/lib/tenancy/klanten";
-import { credentialsUitOmgeving } from "@/lib/tenancy/credentials";
+import { credentialsVoorKlant } from "@/lib/tenancy/credentials";
 
 // ── Account data context (loaded once per audit) ───────────────────────────
 
@@ -202,8 +202,13 @@ async function loadAccountContext(
   let conversionActions = (settingsData?.conversion_actions ?? []) as AccountContext["conversionActions"];
   const kpiTargets = (settingsData?.kpi_targets ?? null) as Record<string, unknown> | null;
 
-  const credentials = credentialsUitOmgeving();
+  // De Google Ads-koppeling van het bureau van DEZE klant (lib/tenancy/credentials.ts), één keer
+  // gelezen en gebruikt voor alle drie de live-aanvullingen hieronder: de conversieacties, de
+  // auditdata in loadFromSupabase en het volledige live-pad (loadFromGoogleAds) als
+  // ads_account_monthly leeg is. Zonder koppeling: null, dus geen enkel Google-verzoek (nooit het
+  // token of de MCC van het platform).
   const customerId = await getCustomerId(supabase, clientId);
+  const credentials = customerId ? (await credentialsVoorKlant(supabase, clientId))?.credentials ?? null : null;
 
   if (credentials && customerId) {
     try {
@@ -228,7 +233,7 @@ async function loadAccountContext(
 
   // If Supabase has monthly data → load everything from Supabase
   if (latestMonth) {
-    return loadFromSupabase(supabase, clientId, latestMonth, conversionActions, kpiTargets);
+    return loadFromSupabase(supabase, clientId, latestMonth, conversionActions, kpiTargets, credentials, customerId);
   }
 
   // No Supabase data → try live Google Ads API
@@ -267,6 +272,8 @@ async function loadFromSupabase(
   latestMonth: string,
   conversionActions: AccountContext["conversionActions"],
   kpiTargets: Record<string, unknown> | null,
+  creds: GoogleAdsCredentials | null,
+  custId: string | null,
 ): Promise<AccountContext> {
   const [
     campaignsRes, keywordsRes, isRes, networkRes,
@@ -294,8 +301,6 @@ async function loadFromSupabase(
   let adGroupTargeting: AdGroupTargetingInfo[] = [];
   let frequencyCaps: FrequencyCapInfo[] = [];
 
-  const creds = credentialsUitOmgeving();
-  const custId = await getCustomerId(supabase, clientId);
   if (creds && custId) {
     const [locRes, urlRes, shopRes, tgtRes, freqRes] = await Promise.all([
       getCampaignLocationTargets(creds, custId).catch(() => []),

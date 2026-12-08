@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { isOntbrekendeTabel } from "@/lib/meta/sync";
+import { trekGoogleTokenIn, type RevokeUitkomst } from "@/lib/api/google-oauth";
 
 // ============================================================================
 // DE PLATFORMKOPPELING PER BUREAU
@@ -211,8 +212,10 @@ export async function leesRefreshToken(
  * (Google in credentials.ts, Meta/LinkedIn/Microsoft in kanaal-credentials.ts, Instellingen in
  * lib/sync/kanaal-koppeling.ts en /api/connections):
  *
- *   "geen"        geen rij, of een bewust ingetrokken koppeling: de oorspronkelijke terugval op de
- *                 omgeving mag (kettingtest O8);
+ *   "geen"        geen rij, of een bewust ingetrokken koppeling: voor de KANALEN mag de terugval op de
+ *                 omgeving (kettingtest O8); voor Google telt `geen` sinds 8 december 2026 niet meer
+ *                 als terugval (googleToegangVoorBureau in credentials.ts maakt daar "niet gekoppeld"
+ *                 of "ingetrokken" van);
  *   "kapot"       'verlopen', 'fout', of 'actief' zonder bruikbaar token (token_ref leeg, of de
  *                 kluis geeft niets of iets onbruikbaars): GEEN terugval, opnieuw koppelen (R14,
  *                 R18, R19). Een rij op 'actief' waarvan het token ontbreekt, is een koppeling die
@@ -254,30 +257,118 @@ export async function trekKoppelingIn(
   agencyId: string,
   provider: Provider,
   reden = "ingetrokken door het bureau"
-): Promise<{ ok: boolean; fout?: string }> {
+): Promise<{ ok: boolean; fout?: string; kluisGewist?: boolean }> {
+  // kluisGewist: of het geheim aantoonbaar uit de kluis is. Mislukt daarna de rij-update, dan is ok
+  // false maar het token wel weg; ontkoppelEnTrekIn trekt het dan toch bij Google in (anders bleef
+  // het daar geldig zonder dat Ctrl PPC het nog had om in te trekken).
+  let kluisGewist = false;
   try {
     // Supabase gooit bij een mislukte rpc niet, maar geeft { error } terug. Dat werd hier genegeerd,
     // zodat een kluis die niet wiste toch ok gaf: de ontkoppelknop zei "ontkoppeld" en het
     // verwijderverzoek van Meta gaf een bevestigingscode, terwijl het token er nog stond. Mislukt
     // het wissen, dan blijft ook de rij zoals hij was: "actief" met een token klopt dan nog.
     const { error: kluisFout } = await supabase.rpc("wis_oauth_geheim", { p_naam: geheimNaam(agencyId, provider) });
-    if (kluisFout) return { ok: false, fout: `vault: ${kluisFout.message}` };
+    if (kluisFout) return { ok: false, fout: `vault: ${kluisFout.message}`, kluisGewist };
+    kluisGewist = true;
     const { error } = await supabase
       .from("agency_connections")
       .update({ status: "ingetrokken", token_ref: null, last_error: reden, updated_at: new Date().toISOString() })
       .eq("agency_id", agencyId).eq("provider", provider);
-    if (error) return { ok: false, fout: error.message };
+    if (error) return { ok: false, fout: error.message, kluisGewist };
     if (provider === "meta") {
       // Wie bij dit bureau Meta-toestemming gaf (migratie 112, lib/meta/gegevensverwijdering.ts).
       // Zonder token is er niets meer om dat id voor te bewaren. Een ontbrekende tabel is geen
       // fout: dan was er ook niets vastgelegd.
       const { error: e2 } = await supabase.from("meta_app_gebruikers").delete().eq("agency_id", agencyId);
-      if (e2 && !isOntbrekendeTabel(e2)) return { ok: false, fout: `meta_app_gebruikers: ${e2.message}` };
+      if (e2 && !isOntbrekendeTabel(e2)) return { ok: false, fout: `meta_app_gebruikers: ${e2.message}`, kluisGewist };
     }
-    return { ok: true };
+    return { ok: true, kluisGewist };
   } catch (e) {
-    return { ok: false, fout: e instanceof Error ? e.message : String(e) };
+    return { ok: false, fout: e instanceof Error ? e.message : String(e), kluisGewist };
   }
+}
+
+// ── ONTKOPPELEN MET INTREKKEN BIJ GOOGLE (blokkade 4, 8 december 2026) ──────────────────────────
+//
+// trekKoppelingIn blijft ongewijzigd voor Meta en het verwijderverzoek (lib/meta/gegevensverwijdering.ts).
+// Voor de knop Ontkoppelen komt daar bij Google de revoke bij (lib/api/google-oauth.ts):
+//
+//   1. het token uit de kluis lezen, VOOR het wissen (ook bij een rij op 'verlopen' met een geheim);
+//   2. lokaal intrekken. Mislukt het kluiswissen zelf, dan geen revoke: de rij blijft actief met een
+//      werkend token, en een ingetrokken token bij Google naast een actieve rij hier klopt niet.
+//      Is de kluis WEL gewist maar faalt de rij-update, dan wel revoke: het token bestaat dan alleen
+//      nog in het geheugen van deze aanroep, en anders bleef het bij Google voorgoed geldig;
+//   3. revoke. Een mislukte revoke maakt het ontkoppelen NIET ongedaan: lokaal is het token weg en
+//      Ctrl PPC leest niet meer (credentials.ts kent geen terugval). De route geeft een waarschuwing.
+//
+// Google trekt bij een revoke de hele toestemming van dat Google-account voor deze OAuth-client in.
+// Google Ads, GA4 en Search Console delen die client (oauth-providers.ts). Heeft dit bureau nog een
+// andere Google-koppeling die niet is ingetrokken, dan zou de revoke die waarschijnlijk ook breken
+// (de volgende lezing geeft invalid_grant, de koppeling gaat op 'verlopen'). Daarom dan GEEN revoke
+// ("overgeslagen") en een waarschuwing: lokaal is het token weg, de toestemming bij Google blijft tot
+// de laatste Google-koppeling van het bureau ontkoppeld wordt of iemand hem zelf intrekt. Over
+// bureaus heen is dat niet te zien (een Google-account zonder naam in de rij): koppelen twee bureaus
+// met hetzelfde Google-account, dan maakt ontkoppelen bij het ene het token van het andere ongeldig.
+// Geen datalek; dat bureau ziet "opnieuw koppelen". Vastgelegd in docs/google-verificatie-aanvraag.md.
+
+export const GOOGLE_PROVIDERS: ReadonlySet<Provider> = new Set<Provider>(["google_ads", "google_analytics", "search_console"]);
+
+export type RevokeStand =
+  | RevokeUitkomst["soort"]
+  /** Google-provider zonder geheim in de kluis: niets om in te trekken. */
+  | "geen_token"
+  /** Geen Google-provider. */
+  | "niet_van_toepassing"
+  /** Een andere Google-koppeling van dit bureau leeft nog; zie de kop hierboven. */
+  | "overgeslagen"
+  /** Lokaal intrekken mislukte vóór het kluiswissen: bewust geen revoke. */
+  | "niet_geprobeerd";
+
+export interface OntkoppelUitkomst {
+  ok: boolean;
+  /** Alleen bij !ok: wat er lokaal misging. */
+  fout?: string;
+  revoke: RevokeStand;
+  /** Bij revoke "mislukt": de reden, zonder het token. */
+  revokeFout?: string;
+  /** Bij revoke "overgeslagen": de Google-koppelingen die nog leven. */
+  andereGoogleKoppelingen?: Provider[];
+}
+
+export async function ontkoppelEnTrekIn(
+  supabase: SupabaseClient,
+  agencyId: string,
+  provider: Provider,
+  opties: { trekIn?: (token: string) => Promise<RevokeUitkomst> } = {}
+): Promise<OntkoppelUitkomst> {
+  const google = GOOGLE_PROVIDERS.has(provider);
+  const token = google ? await leesRefreshToken(supabase, agencyId, provider) : null;
+  const andere: Provider[] = [];
+  if (google && token) {
+    for (const p of GOOGLE_PROVIDERS) {
+      if (p === provider) continue;
+      const k = await leesKoppeling(supabase, agencyId, p);
+      if (k && k.status !== "ingetrokken") andere.push(p);
+    }
+  }
+
+  const lokaal = await trekKoppelingIn(supabase, agencyId, provider);
+  const fout = lokaal.ok ? undefined : (lokaal.fout ?? "Ontkoppelen mislukt");
+  if (!lokaal.ok && !lokaal.kluisGewist) return { ok: false, fout, revoke: "niet_geprobeerd" };
+  if (!google) return { ok: lokaal.ok, fout, revoke: "niet_van_toepassing" };
+  if (!token) return { ok: lokaal.ok, fout, revoke: "geen_token" };
+  if (andere.length > 0) return { ok: lokaal.ok, fout, revoke: "overgeslagen", andereGoogleKoppelingen: andere };
+
+  let uit: RevokeUitkomst;
+  try {
+    uit = await (opties.trekIn ?? trekGoogleTokenIn)(token);
+  } catch (e) {
+    // trekGoogleTokenIn gooit niet; een ingeprikte variant zou het kunnen.
+    uit = { soort: "mislukt", fout: (e instanceof Error ? e.message : String(e)).split(token).join("[token]") };
+  }
+  return uit.soort === "mislukt"
+    ? { ok: lokaal.ok, fout, revoke: "mislukt", revokeFout: uit.fout }
+    : { ok: lokaal.ok, fout, revoke: uit.soort };
 }
 
 /** Markeert een koppeling als kapot, met de reden erbij. Verandert het geheim niet. */

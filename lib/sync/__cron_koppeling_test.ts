@@ -112,7 +112,10 @@ async function main() {
   const leeg: Record<string, string | undefined> = {};
   check("A gekoppeld voor Google", heeftKoppelingOfTerugval(actief!, "A", "google", leeg));
   check("B ingetrokken: niet gekoppeld", !heeftKoppelingOfTerugval(actief!, "B", "google", leeg));
-  check("terugval-token telt als gekoppeld", heeftKoppelingOfTerugval(actief!, "B", "google", { GOOGLE_ADS_REFRESH_TOKEN: "x" }));
+  // Sinds 8 december 2026 kent Google geen terugval-token meer (lib/tenancy/credentials.ts): het
+  // platformtoken leest de app niet, dus telt het hier ook niet als "gekoppeld".
+  check("Google: het omgevingstoken telt NIET meer als gekoppeld (B ingetrokken)", !heeftKoppelingOfTerugval(actief!, "B", "google", { GOOGLE_ADS_REFRESH_TOKEN: "x" }));
+  check("Google: geen bureau met omgevingstoken: niet gekoppeld", !heeftKoppelingOfTerugval(actief!, null, "google", { GOOGLE_ADS_REFRESH_TOKEN: "x" }));
   check("leeg terugval-token telt niet", !heeftKoppelingOfTerugval(actief!, "B", "google", { GOOGLE_ADS_REFRESH_TOKEN: "  " }));
   check("geen bureau, geen terugval: niet gekoppeld", !heeftKoppelingOfTerugval(actief!, null, "google", leeg));
   check("Meta van B wel, Meta van A niet", heeftKoppelingOfTerugval(actief!, "B", "meta", leeg) && !heeftKoppelingOfTerugval(actief!, "A", "meta", leeg));
@@ -131,6 +134,16 @@ async function main() {
   check("één regel per bureau, niet per account", regels.length === 2 && regels.find((r) => r.agencyId === "B")?.accounts === 70, JSON.stringify(regels.map((r) => [r.agencyId, r.accounts])));
   check("de regel zegt 'overgeslagen: geen koppeling' en het aantal", /^overgeslagen: geen koppeling -- Google Ads, bureau B: 70 accounts/.test(regels.find((r) => r.agencyId === "B")!.regel));
   check("een klant zonder bureau staat onder '(geen bureau)'", regels.some((r) => r.agencyId === "(geen bureau)" && r.accounts === 1 && / 1 account /.test(r.regel)));
+
+  const metToken = splitsOpKoppeling(klanten, (k) => k.agencyId, "google", actief, { GOOGLE_ADS_REFRESH_TOKEN: "x" });
+  check("met GOOGLE_ADS_REFRESH_TOKEN in de omgeving blijven de 70 accounts van B overgeslagen",
+    metToken.draaien.map((k) => k.clientId).join(",") === "a-1" && metToken.overgeslagen.get("B")?.length === 70);
+  const googleRegel = regels.find((r) => r.agencyId === "B")!.regel;
+  check("de Google-regel noemt geen terugval-token", !/terugval-token/.test(googleRegel), googleRegel);
+  const metaRegel = overgeslagenPerBureau("meta", new Map([["B", [1]]]))[0].regel;
+  check("de Meta-regel noemt het terugval-token nog wel", /geen terugval-token/.test(metaRegel), metaRegel);
+  check("redenZonderCredentials bij een leesfout: Google zonder 'terugval-token', Meta met",
+    !/terugval-token/.test(redenZonderCredentials(null, "B", "google")) && /terugval-token/.test(redenZonderCredentials(null, "B", "meta")));
 
   const blind = splitsOpKoppeling(klanten, (k) => k.agencyId, "google", null, leeg);
   check("onbekende koppelingen (leesfout): niets overslaan", blind.draaien.length === klanten.length && blind.overgeslagen.size === 0);

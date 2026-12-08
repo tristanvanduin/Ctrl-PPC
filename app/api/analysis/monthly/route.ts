@@ -110,7 +110,7 @@ import { buildGoogleSignalsSection, type CampaignIsRow, type CampaignMonthlyRow,
 import { today } from "@/lib/reporting-date";
 import { toPromptTable } from "@/lib/analysis/prompt-table";
 import { callLogMark, logCacheSummary } from "@/lib/analysis/openrouter-client";
-import { credentialsUitOmgeving } from "@/lib/tenancy/credentials";
+import { googleToegangVoorKlant } from "@/lib/tenancy/credentials";
 import { triggerCrossChannelSynthesisIfReady } from "@/lib/analysis/auto-cross-channel-trigger";
 import { triggerPortfolioSynthesisIfReady } from "@/lib/analysis/auto-portfolio-synthesis-trigger";
 
@@ -1949,7 +1949,6 @@ export async function POST(request: NextRequest) {
 
   const apiKey = getOpenRouterKey();
   if (!apiKey) return Response.json({ error: "OPENROUTER_API_KEY niet geconfigureerd" }, { status: 500 });
-  const googleAdsCredentials = credentialsUitOmgeving();
 
   // Alleen de cron (app/api/cron/trigger-sops) zet deze vlag; de handmatige knop laat 'm weg.
   let automatisch = false;
@@ -2283,10 +2282,19 @@ export async function POST(request: NextRequest) {
       ...productData.map((row: Record<string, unknown>) => String(row.product_title || "")),
     ].map((term) => term.toLowerCase().trim()).filter((term) => term.length >= 3)));
     const checkoutData = checkoutRes.data ?? [];
+    // Merchant live alleen met de Google Ads-koppeling van het bureau van deze klant, nooit het
+    // platformtoken (lib/tenancy/credentials.ts). Niet blokkeren: de maandanalyse leest de
+    // gesynchroniseerde tabellen; zonder koppeling valt alleen de live Merchant-aanvulling weg
+    // (cache of "unavailable"). Hier en niet vóór de kanaalsplitsing: Meta, LinkedIn en Microsoft
+    // hebben deze lezing niet nodig.
+    const googleToegang = await googleToegangVoorKlant(supabase, clientId);
+    if (!googleToegang.ok && googleToegang.toestand !== "niet_gekoppeld") {
+      logger.warn("[monthly] geen Google-toegang voor Merchant", { clientId, toestand: googleToegang.toestand, reden: googleToegang.reden });
+    }
     const merchantSync = await syncMerchantProductSnapshots({
       supabase,
       clientId,
-      credentials: googleAdsCredentials,
+      credentials: googleToegang.ok ? googleToegang.credentials : null,
     });
 
     // Phase 2: Build enrichment context via enrichment matrix (parallel)

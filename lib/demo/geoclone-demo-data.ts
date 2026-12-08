@@ -1,6 +1,6 @@
 // De 3 losse geo-clone-demo-klanten (GRT/GRA/GRN, scripts/demo/seed-geoclone-clients.ts) op de
 // Overzicht-dashboardweergave: /api/google-ads/client-data belde voor deze klanten altijd de
-// ECHTE Google Ads API (via credentialsUitOmgeving()), want alleen "demo-greentech" had een
+// ECHTE Google Ads API (toen met de omgevingscredentials), want alleen "demo-greentech" had een
 // bypass (isGreentechDemo in greentech-mock.ts). Deze drie zijn wel degelijk in de database
 // geseed -- ads_account_monthly/ads_account_weekly/ads_campaign_monthly (via fysiekeTabel(), zie
 // het seedscript) -- maar dat zijn niet-gekoppelde accounts, dus de live aanroep faalt altijd

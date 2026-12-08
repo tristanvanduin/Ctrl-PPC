@@ -5,7 +5,7 @@ import { recordUsage, channelFromSopType, usageUitRespons } from "@/lib/analysis
 
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { getConversionActions } from "../api/google-ads";
-import { credentialsUitOmgeving } from "@/lib/tenancy/credentials";
+import { credentialsVoorKlant } from "@/lib/tenancy/credentials";
 import { mergeConversionActionsWithLiveStatus } from "../client-settings";
 import {
   buildGoalsSection,
@@ -79,9 +79,14 @@ export async function fetchClientContext(
       : [];
 
     let effectiveActions = storedActions;
-    // Dezelfde omgevingscredentials als overal (lib/tenancy/credentials.ts): de developer token is optioneel.
-    const credentials = credentialsUitOmgeving();
-    const customerId = credentials ? await getCustomerId(supabase, clientId) : null;
+    // De live status van de conversieacties, met de Google Ads-koppeling van het bureau van DEZE klant
+    // (lib/tenancy/credentials.ts), nooit het token van het platform. Bewust (8 december 2026): voor
+    // een gekoppeld bureau doet elke aanroep (weekly, biweekly, monthly, rapporten, code-rood en de
+    // andere analyses) nu een kluislezing en een live getConversionActions, en de analyse-invoer
+    // krijgt de live status erbij. Live gebeurde dat tot nu nooit (geen omgevingstoken). Zonder
+    // koppeling: de opgeslagen acties, zoals voorheen; de demo heeft geen koppeling en blijft gelijk.
+    const customerId = await getCustomerId(supabase, clientId);
+    const credentials = customerId ? (await credentialsVoorKlant(supabase, clientId))?.credentials ?? null : null;
     if (credentials && customerId) {
       try {
         const liveActions = await getConversionActions(credentials, customerId);

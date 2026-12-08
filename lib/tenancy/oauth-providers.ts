@@ -116,3 +116,24 @@ export function providerHeeftClient(provider: Provider): boolean {
   const cfg = OAUTH_PROVIDERS[provider];
   return Boolean(cfg.clientId() && cfg.clientSecret());
 }
+
+// ── GOOGLE ANALYTICS 4 EN SEARCH CONSOLE STAAN UIT (8 december 2026) ────────────────────────────
+//
+// Hun scopes (analytics.readonly, webmasters.readonly) vragen bij Google een eigen verificatie,
+// los van Google Ads (docs/google-verificatie-aanvraag.md, blokkade 5). Tot die er is, kan geen
+// bureau ze koppelen: de kaart staat niet op Instellingen en start/callback weigeren vóór de
+// sessiecheck, zodat ook wie de URL raadt nooit bij het consent-scherm van Google uitkomt.
+// Ontkoppelen kent geen vlag: een bestaande koppeling moet altijd weg kunnen.
+//
+// Alleen precies "aan" (na trim) zet ze aan; "true", "1", "AAN" en leeg zijn uit, zoals INDELING_AI.
+// Niet in Vercel zetten zonder die verificatie. Nooit NEXT_PUBLIC_: de pagina leest het via
+// /api/connections (`aangeboden`).
+export const GOOGLE_EXTRA_KOPPELEN_VLAG = "GOOGLE_GA4_SC_KOPPELEN";
+
+export function providerAangeboden(
+  provider: Provider,
+  env: Readonly<Record<string, string | undefined>> = process.env
+): boolean {
+  if (provider !== "google_analytics" && provider !== "search_console") return true;
+  return (env[GOOGLE_EXTRA_KOPPELEN_VLAG] ?? "").trim() === "aan";
+}

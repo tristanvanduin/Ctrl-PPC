@@ -104,3 +104,43 @@ export async function exchangeAuthCode(
     scope: typeof data.scope === "string" ? data.scope : undefined,
   };
 }
+
+// ── INTREKKEN BIJ GOOGLE (ontkoppelen, blokkade 4) ──────────────────────────────────────────────
+//
+// Ontkoppelen wist het token uit de kluis; daarnaast vraagt Ctrl PPC Google het token in te trekken,
+// zodat de toestemming ook bij Google weg is (myaccount.google.com/permissions). Let op: Google trekt
+// dan de hele toestemming van dat Google-account voor deze OAuth-client in, dus ook andere tokens
+// van hetzelfde account voor dezelfde client (GA4/SC van dit bureau, of een koppeling bij een ander
+// bureau met hetzelfde Google-account). Zie ontkoppelEnTrekIn in lib/tenancy/koppelingen.ts.
+export const REVOKE_URL = "https://oauth2.googleapis.com/revoke";
+
+export type RevokeUitkomst = { soort: "ingetrokken" } | { soort: "al_ongeldig" } | { soort: "mislukt"; fout: string };
+
+/** Hoe lang de revoke mag duren. Ontkoppelen wacht erop; daarna telt hij als mislukt. */
+export const REVOKE_TIMEOUT_MS = 5000;
+
+/**
+ * Vraagt Google een (refresh) token in te trekken. Gooit nooit: elk probleem is `mislukt` met een
+ * leesbare reden ZONDER het token. HTTP 400 met invalid_token telt als al ingetrokken.
+ */
+export async function trekGoogleTokenIn(token: string, doeFetch: typeof fetch = fetch): Promise<RevokeUitkomst> {
+  const zonderToken = (t: string) => (token ? t.split(token).join("[token]") : t);
+  try {
+    const res = await doeFetch(REVOKE_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ token }),
+      signal: AbortSignal.timeout(REVOKE_TIMEOUT_MS),
+    });
+    if (res.ok) return { soort: "ingetrokken" };
+    const tekst = await res.text().catch(() => "");
+    let json: { error?: unknown; error_description?: unknown } = {};
+    try { json = JSON.parse(tekst); } catch { /* geen JSON */ }
+    if (res.status === 400 && json.error === "invalid_token") return { soort: "al_ongeldig" };
+    const uitleg = typeof json.error_description === "string" ? json.error_description
+      : typeof json.error === "string" ? json.error : tekst.slice(0, 200);
+    return { soort: "mislukt", fout: zonderToken(`HTTP ${res.status}: ${uitleg}`) };
+  } catch (e) {
+    return { soort: "mislukt", fout: zonderToken(e instanceof Error ? e.message : String(e)) };
+  }
+}

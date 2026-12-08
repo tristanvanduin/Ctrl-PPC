@@ -17,10 +17,28 @@ NU doet, niet wat er gepland is.
 ## Status: nog niet indienen
 
 Getoetst tegen de code op 8 december 2026. De flow die Deel A en de video beschrijven, voert de code
-op vijf punten niet zo uit. Elk punt is óf in de code op te lossen, óf de tekst moet het weglaten;
+op vijf punten niet zo uit.
+
+**Bijgewerkt 8 december 2026: blokkade 1, 3, 4 en 5 zijn in de code opgelost** (branch
+`wt/google-bureautoken`); live pas bewezen na deploy en de browserstappen hieronder (draaiboek stap 11
+en 14, en de GA4/SC-kaarten). Blokkade 2 staat nog open, en daarmee is blokkade 3 functioneel
+afhankelijk van blokkade 2 (zie daar). De kop blijft "nog niet indienen": blokkade 2 en de privacy- en
+termspagina's staan nog open. De bouwkeuzes staan in de kop van `lib/tenancy/credentials.ts`,
+`lib/tenancy/google-accountlijst.ts` en `lib/tenancy/koppelingen.ts` (`ontkoppelEnTrekIn`). Elk punt is óf in de code op te lossen, óf de tekst moet het weglaten;
 indienen met een uitleg die niet klopt met wat de reviewer ziet, is de snelste afwijzing.
 
-1. **"Verbinding testen" gebruikt het token van het platform, niet dat van het bureau.**
+1. **Opgelost in de code (8 december 2026).** `GET /api/google-ads?action=customers` vraagt
+   `connection:manage` en leest met de Google Ads-koppeling van het EIGEN bureau (het eerste bureau uit
+   de sessie, nooit uit de query; `accountlijstVoorGebruiker` in `lib/tenancy/google-accountlijst.ts`).
+   Zonder bruikbare koppeling een 409 met "nog niet gekoppeld" of "koppel opnieuw", en geen verzoek naar
+   Google. Een platformbeheerder krijgt de lijst van zijn eigen eerste bureau, niet van het platform.
+   De knop toont alleen het aantal accounts en slaat niets meer op (`saveApiClients` is uit `testGoogle`:
+   die zette de accountlijst van het bureau in de gedeelde rij `app_settings.api_clients`, die elke
+   ingelogde gebruiker van elk bureau leest).
+   Toetsen: `lib/tenancy/__google_accountlijst_test.ts`, `lib/api/__google_routes_bureau_test.ts` (T-R7),
+   `lib/auth/__niet_admin_routes_test.ts` (401 zonder sessie, nul verzoeken).
+
+   Was: **"Verbinding testen" gebruikt het token van het platform, niet dat van het bureau.**
    `testGoogle` roept `/api/google-ads?action=customers` aan, en die route
    (`app/api/google-ads/route.ts` r.16) gebruikt `credentialsUitOmgeving()`: `GOOGLE_ADS_REFRESH_TOKEN`
    en `GOOGLE_ADS_MANAGER_CUSTOMER_ID` uit de env, niet het token dat de callback net in de kluis zette.
@@ -43,8 +61,27 @@ indienen met een uitleg die niet klopt met wat de reviewer ziet, is de snelste a
    "Gekoppeld via OAuth" zonder accountregel.
    **Oplossing:** de MCC- en accountkeuze bouwen (externalId zetten, accounts per bureau vastleggen),
    óf in de tekst alleen beloven wat er is. Deel A is hieronder al zonder "kiezen hun MCC" geschreven.
+   **Stand 8 december 2026: nog open.** "Verbinding testen" toont nu de accounts van de
+   bureaukoppeling, maar legt ze nog steeds niet als klant vast (en schrijft ook niet meer in
+   `app_settings.api_clients`).
 
-3. **Alleen de sync gebruikt het bureautoken.** `/api/sync` en `/api/sync/cron` gebruiken
+3. **Opgelost in de code (8 december 2026), functioneel afhankelijk van blokkade 2.** Elke
+   Google-leesroute leest met de koppeling van het bureau van de klant (`googleToegangVoorKlant` /
+   `credentialsVoorKlant`): monthly (alleen de Merchant-aanvulling), search-terms (weigert vóór de
+   creditcontrole), client-data, overview (per account, één bureau zonder koppeling maakt de rest niet
+   leeg), `/api/google-ads`, `/api/sync/merchant`, de second opinion en `fetchClientContext`.
+   `credentialsUitOmgeving` staat alleen nog in `scripts/backfill-google-ads.ts`; een test faalt op elke
+   aanroep in `app/` of `lib/`. Twee kanttekeningen: (a) zolang blokkade 2 open is, is `external_id` na
+   een OAuth-koppeling leeg en gaat er geen `login-customer-id` mee, dus live lezen werkt alleen voor
+   accounts die het gekoppelde Google-account direct ziet, niet voor accounts die alleen via een MCC
+   bereikbaar zijn; (b) Merchant Center werkt met de Google Ads-koppeling niet: die vraagt alleen de
+   scope `adwords`, de Merchant API vraagt `content`. De handmatige Merchant-sync zegt dat (409), de
+   analyses gebruiken dan de opgeslagen producten, en de terugval op `GOOGLE_MERCHANT_ACCOUNT_ID` (een
+   platformaccount) is weg. Een eigen Merchant-scope is een aparte toestemming en dus een aparte
+   verificatie. Toetsen: `lib/api/__google_routes_bureau_test.ts` (bureau B krijgt nooit de data van
+   bureau A of het platformtoken), `lib/tenancy/__credentials_test.ts` (T-C9).
+
+   Was: **Alleen de sync gebruikt het bureautoken.** `/api/sync` en `/api/sync/cron` gebruiken
    `credentialsVoorBureau`; deze routes gebruiken het env-token van het platform:
    `app/api/analysis/monthly/route.ts`, `app/api/analysis/search-terms/route.ts`,
    `app/api/google-ads/client-data/route.ts`, `app/api/google-ads/overview/route.ts`,
@@ -53,7 +90,21 @@ indienen met een uitleg die niet klopt met wat de reviewer ziet, is de snelste a
    **Oplossing:** die routes omzetten, óf in de tekst alleen zeggen wat het bureautoken voedt (de
    dagelijkse sync naar de dashboards; de analyses werken op die gesynchroniseerde data).
 
-4. **Na ontkoppelen leest de app door via het platform.** `credentialsVoorBureau`
+4. **Opgelost in de code (8 december 2026).** Er is voor Google geen terugval op de omgeving meer,
+   ook niet voor de demo of het eigen bureau: geen rij is "nog niet gekoppeld", een ingetrokken rij is
+   "ingetrokken, koppel opnieuw", en de nachtsync slaat die accounts over, ook met
+   `GOOGLE_ADS_REFRESH_TOKEN` in de omgeving. Ontkoppelen (`ontkoppelEnTrekIn`) wist het token uit de
+   kluis en vraagt Google het in te trekken (`oauth2.googleapis.com/revoke`, 5 s time-out). Mislukt de
+   revoke, dan is er toch lokaal ontkoppeld en toont Instellingen een waarschuwing met de verwijzing
+   naar myaccount.google.com/permissions. Google trekt bij een revoke de hele toestemming van dat
+   Google-account voor deze OAuth-client in; Google Ads, GA4 en Search Console delen die client. Heeft
+   het bureau nog een andere Google-koppeling die niet is ingetrokken, dan doet Ctrl PPC daarom GEEN
+   revoke (wel lokaal intrekken) en zegt dat. Over bureaus heen is dat niet te zien: koppelen twee
+   bureaus met hetzelfde Google-account, dan maakt ontkoppelen bij het ene het token van het andere
+   ongeldig (geen datalek; dat bureau ziet "opnieuw koppelen"). Gesynchroniseerde data blijft staan
+   tot een verwijderverzoek. Toetsen: `lib/api/__google_revoke_test.ts`, kettingtest G-ing en G-geen.
+
+   Was: **Na ontkoppelen leest de app door via het platform.** `credentialsVoorBureau`
    (`lib/tenancy/credentials.ts` r.77) valt terug op de omgeving als een bureau geen koppeling heeft
    of een ingetrokken. Na "Ontkoppelen" loopt de sync voor dat bureau dus door op het platformtoken
    (als dat gezet is). Dat botst met "after disconnecting, Ctrl PPC no longer reads".
@@ -65,7 +116,15 @@ indienen met een uitleg die niet klopt met wat de reviewer ziet, is de snelste a
    liefst de revoke-aanroep toevoegen. Anders moeten uitleg en privacybeleid het eerlijk zeggen.
    Deel A gebruikt de formulering die zonder revoke klopt.
 
-5. **De app vraagt in productie al scopes aan die niet in de aanvraag staan.** De kaarten
+5. **Opgelost in de code (8 december 2026).** De kaarten Google Analytics 4 en Google Search Console
+   staan alleen op Instellingen met `GOOGLE_GA4_SC_KOPPELEN=aan` (standaard uit; niet in Vercel zetten
+   zonder hun eigen verificatie). Zonder vlag staat er één regel "nog niet te koppelen" met de uitleg
+   achter de i, en weigeren `/api/oauth/<provider>/start` en `/callback` vóór de sessiecheck, zodat ook
+   wie de URL raadt nooit bij het toestemmingsscherm van Google uitkomt. Een bestaande koppeling blijft
+   zichtbaar en te ontkoppelen (live zijn er geen: `agency_connections` was op 8 december 2026 leeg).
+   Toetsen: `lib/tenancy/__google_extra_koppelen_test.ts`, `lib/tenancy/__credentials_test.ts` (T-C11).
+
+   Was: **De app vraagt in productie al scopes aan die niet in de aanvraag staan.** De kaarten
    Google Analytics 4 (`analytics.readonly`) en Google Search Console (`webmasters.readonly`) staan
    live op `/settings` (`app/(app)/settings/page.tsx` ca. r.879 en r.899). Volgens 13463817 geven
    aangevraagde maar niet goedgekeurde scopes het waarschuwingsscherm, en "do not use them before
@@ -93,8 +152,10 @@ Daarnaast, niet in de flow maar wel blokkerend: het privacybeleid staat nog niet
 - De dagelijkse sync (`/api/sync/cron`, 05:00 UTC, de enige cron in `vercel.json`) leest per bureau
   met zijn eigen koppeling (`credentialsVoorBureau`). Geplande analyses staan uit (besluit eigenaar);
   analyses worden door de gebruiker gestart.
-- "Ontkoppelen" doet POST naar `app/api/oauth/[provider]/disconnect/route.ts` (`trekKoppelingIn`):
-  geheim uit de kluis, koppeling op ingetrokken. Geen revoke bij Google (blokkade 4).
+- "Ontkoppelen" doet POST naar `app/api/oauth/[provider]/disconnect/route.ts` (`ontkoppelEnTrekIn`):
+  geheim uit de kluis, koppeling op ingetrokken, en het token wordt ook bij Google ingetrokken
+  (`oauth2.googleapis.com/revoke`), behalve als het bureau nog een andere Google-koppeling heeft
+  (blokkade 4). Daarna leest Ctrl PPC niet meer voor dat bureau (geen terugval).
 - Alleen lezen: `googleAds:searchStream` en `customers:listAccessibleCustomers` in
   `lib/api/google-ads.ts`, geen `:mutate` of upload (`docs/platformtoegang.md`, "Schrijft de code").
   `getChangeHistory` leest alleen.
@@ -152,15 +213,17 @@ Nederlandse UI-labels staan tussen haakjes, zodat de reviewer ze in de video her
 > general models. Ctrl PPC's use and transfer of information received from Google APIs to any other
 > app will adhere to the Google API Services User Data Policy, including the Limited Use
 > requirements. An agency can disconnect at any time on the Settings (Instellingen) page with
-> "Ontkoppelen" (Disconnect): the stored token is then deleted from our systems. Users can also
+> "Ontkoppelen" (Disconnect): the stored token is then deleted from our systems and we ask Google to
+> revoke it, after which Ctrl PPC no longer reads the account. Users can also
 > revoke access at myaccount.google.com/permissions. Synced data is deleted on request.
 
 Let op bij die laatste alinea:
 
-- "only visible to users of that agency": klopt pas als blokkade 1 is opgelost (nu kan elke
-  ingelogde gebruiker via `action=customers` de accountlijst van het platform-MCC opvragen).
-- "the stored token is deleted": klopt (kluis). Zeg niet "access is revoked" zolang er geen
-  revoke-aanroep is, en niet "Ctrl PPC stops reading" zolang de terugval op het platformtoken er is.
+- "only visible to users of that agency": klopt (blokkade 1 opgelost in de code): `action=customers`
+  toont alleen de accounts van de koppeling van het eigen bureau.
+- "the stored token is deleted": klopt (kluis). "Ctrl PPC no longer reads" klopt nu (geen terugval).
+  Schrijf "we ask Google to revoke it" en niet "access is revoked": de revoke kan mislukken (dan een
+  waarschuwing), en wordt bewust overgeslagen als het bureau nog GA4 of Search Console gekoppeld heeft.
 - "stored in the EU (Ireland)": Supabase staat in Ierland. `vercel.json` zet geen `regions` en geen
   route zet `preferredRegion`; controleer in het Vercel-dashboard dat de functies in Dublin (dub1)
   draaien. Verwerking door dienstverleners buiten de EU niet ontkennen; het privacybeleid noemt die.
@@ -189,10 +252,10 @@ Vooraf:
    token met alleen testtoegang leest geen echte accounts.
 4. Inloggen op https://www.ctrlppc.com (met www, zie redirect-URI in de checklist) met een gebruiker
    die de koppeling mag beheren (rol met `connection:manage`, admin van het bureau).
-5. Op `/settings` staan zolang er niets gekoppeld is de demobanner ("Dashboard draait op demo data,
-   Configureer de API keys in .env.local", `page.tsx` r.752) en de inklapbare sectie "Alternatief:
-   handmatig via .env.local" (OAuth Playground, `GOOGLE_ADS_REFRESH_TOKEN`). Die horen niet in de
-   video: verberg beide voor productiegebruikers, of laat de sectie in elk geval dicht.
+5. Op `/settings` staat zolang er niets gekoppeld is de demobanner ("Dashboard draait op demo data,
+   Configureer de API keys in .env.local"). De inklapbare sectie van de Google Ads-kaart heet sinds
+   8 december 2026 "Wat is hiervoor nodig?" en noemt geen OAuth Playground en geen
+   `GOOGLE_ADS_REFRESH_TOKEN` meer. Laat die sectie dicht; de banner hoort niet in de video.
 
 Opname, per klik:
 
@@ -220,12 +283,13 @@ Opname, per klik:
 9. Klik **Continue / Allow**.
 10. **Terug in de app.** Je komt op `/settings?oauth_success=google_ads` met de groene melding
     **"Google Ads is verbonden."** Laat de adresbalk zien.
-11. **Alleen als blokkade 1 is opgelost:** klik op de Google Ads-kaart **"Verbinding testen"**.
-    Laat de melding met het aantal gevonden accounts zien: dit is `listAccessibleCustomers` met het
-    token van deze koppeling. Laat de klant-id zien en houd hem in beeld bij stap 12. Is blokkade 1
-    niet opgelost: deze stap schrappen.
-12. **Hoe de data gebruikt wordt** (alleen als blokkade 2 en 3 zijn opgelost, anders toont dit
-    data uit de env-koppeling of de demo-seed en niet van dit account). Ga naar **Portfolio**
+11. Klik op de Google Ads-kaart **"Verbinding testen"**. Laat de melding "Verbonden: N account(s)
+    bereikbaar met de Google Ads-koppeling van dit bureau." zien: dit is `listAccessibleCustomers` met
+    het token van deze koppeling (blokkade 1, opgelost in de code; eerst live bevestigen). De melding
+    noemt geen klant-id; die volgt pas met de accountkeuze (blokkade 2).
+12. **Hoe de data gebruikt wordt** (alleen als blokkade 2 is opgelost; blokkade 3 is in de code
+    opgelost, maar zonder accountkeuze staat dit account niet als klant in de app en toont dit
+    alleen de demo-seed). Ga naar **Portfolio**
     (`/portfolio`): de klanten met hun kosten en conversies. Open de klant van dit account
     (`/client/<id>`) en laat zien dat de klant-id gelijk is aan het account uit stap 11. Laat de
     tabbladen **Overzicht**, **Campagnes** en **Prognose** zien: kosten, klikken en conversies uit
@@ -234,11 +298,12 @@ Opname, per klik:
 13. **Read-only aantonen.** Laat in Google Ads zelf (ads.google.com) de **Change history** zien:
     leeg voor de periode. Liefst echt, niet alleen een tekstregel.
 14. **Intrekken.** Terug naar `/settings`, kaart Google Ads, **"Ontkoppelen"** (Disconnect). Open
-    daarna myaccount.google.com/permissions en laat Ctrl PPC daar zien (en verwijder hem daar, zolang
-    de app zelf het token niet bij Google intrekt).
+    daarna myaccount.google.com/permissions. Pas als de browserproef bevestigde dat de revoke werkt:
+    laat zien dat Ctrl PPC daar niet meer staat. Tot dan: laat Ctrl PPC daar zien en verwijder hem daar.
 
-Geen andere Google-scopes in beeld: koppel tijdens de opname NIET Google Analytics 4 of Google
-Search Console (en zie blokkade 5: die knoppen horen in productie weg te zijn).
+Geen andere Google-scopes in beeld: Google Analytics 4 en Google Search Console staan in productie uit
+(blokkade 5, `GOOGLE_GA4_SC_KOPPELEN` niet gezet); op Instellingen staat alleen de regel "nog niet te
+koppelen".
 
 Geen echte klantnamen of bedragen van derden in beeld; gebruik een eigen klein account. De
 demo-klant is geen vervanging: Google wil zien wat er met de data van déze koppeling gebeurt.
@@ -250,10 +315,11 @@ demo-klant is geen vervanging: Google wil zien wat er met de data van déze kopp
 - [x] **Domein geverifieerd.** `ctrlppc.com` als domein-property in Google Search Console, met
       hetzelfde Google-account dat eigenaar is van het Cloud-project (bevestigd door de eigenaar).
       In Branding staat `ctrlppc.com` onder Authorized domains.
-- [ ] **Blokkade 1 tot en met 5** hierboven opgelost, of de bijbehorende tekst en videostappen
-      geschrapt.
-- [ ] **GA4- en Search Console-knoppen** in productie verborgen (vlag) of meegenomen in de aanvraag
-      (blokkade 5).
+- [ ] **Blokkade 1, 3, 4, 5** opgelost in de code (8 december 2026); live bewijzen na deploy
+      (draaiboek stap 11 en 14). **Blokkade 2** open: oplossen, of de bijbehorende tekst en
+      videostappen schrappen.
+- [ ] **GA4- en Search Console-knoppen** in productie verborgen (vlag `GOOGLE_GA4_SC_KOPPELEN`, in de
+      code sinds 8 december 2026). Pas afvinken als live bevestigd is dat ze er niet staan.
 - [ ] **Developer token heeft Basic access** (`docs/platformtoegang.md` noemt dat al als stap).
 - [ ] **100-gebruikerslimiet.** Zonder verificatie kunnen hooguit 100 nieuwe gebruikers de
       gevoelige scope toestaan. Die limiet geldt over de hele levensduur van het project en is niet
@@ -277,8 +343,9 @@ demo-klant is geen vervanging: Google wil zien wat er met de data van déze kopp
     toestemming van de gebruiker, voor beveiliging of wettelijke plicht; en dat de data niet
     gebruikt wordt om algemene modellen te trainen (zonder dat laatste eist Google volgens 13464321
     een toestemmingsflow in de video).
-  - als ontkoppelen het token niet bij Google intrekt en de sync terugvalt op het platformtoken
-    (blokkade 4): dat eerlijk beschrijven, of eerst in de code oplossen.
+  - ontkoppelen: het token wordt gewist en bij Google ingetrokken, daarna leest Ctrl PPC niet meer
+    (blokkade 4, in de code opgelost). Beschrijf de uitzonderingen eerlijk: een mislukte revoke, en
+    geen revoke zolang het bureau nog een andere Google-koppeling heeft.
   - placeholders invullen: [HANDELSNAAM], [VESTIGINGSPLAATS], [KVK-NUMMER], [E-MAILADRES],
     [E-MAILADRES PRIVACY/CONTACT], [REGIO BEVESTIGEN] / [REGIO/SCC'S BEVESTIGEN] en het slotblok.
   - een Engelse versie (of Engelse tekst naast de Nederlandse): de reviewer moet de passage over

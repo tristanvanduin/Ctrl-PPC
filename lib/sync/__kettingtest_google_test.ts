@@ -17,7 +17,9 @@
 //   G-c6  geo per maand 500 (de maandvraag noteerde zijn fout niet)
 //   G-d1  dagpad: leeg antwoord voor dagen waar al accountdagen staan
 //   G-d2  dagpad: 401 midden in de dagvensters
-//   G-dt  zonder developer token: sync slaagt, geen developer-token-header
+//   G-dt  zonder developer token: sync slaagt, geen developer-token-header (op een bureaukoppeling)
+//   G-ing ingetrokken bureaukoppeling met omgevingstoken en MCC: geen credentials, overgeslagen
+//   G-geen geen bureaukoppeling met omgevingstoken: idem (niet_gekoppeld); geen terugval meer
 //   G-net geen enkel verzoek zonder regel, in geen enkel scenario
 //
 // De peildag voor de lezers is 7 december 2026; de syncs zelf lopen op de echte klok, daarom toetst
@@ -30,8 +32,8 @@ import { checkDataFreshness } from "./freshness";
 import { datastandVoorKlant, dataTotVanMaandbron } from "./datastand";
 import { badgeToestand, herrekendeFreshness, type BadgeBasis } from "./badge-toestand";
 import { verwerkGoogleToegang, syncStatusVoorReden } from "./toegangsfout";
-import { leesKoppelingStanden, redenZonderCredentials } from "./cron-koppeling";
-import { credentialsVoorBureau } from "../tenancy/credentials";
+import { leesKoppelingStanden, redenZonderCredentials, splitsOpKoppeling } from "./cron-koppeling";
+import { credentialsVoorBureau, googleToegangVoorBureau } from "../tenancy/credentials";
 import type { GoogleAdsCredentials } from "../api/google-ads";
 
 const { check, uitslag } = maakCheck();
@@ -276,20 +278,59 @@ async function main() {
     const sb = nieuweSb();
     zaai(sb, "k1");
     // De hele keten (review ronde 2): omgeving zonder GOOGLE_ADS_DEVELOPER_TOKEN -> credentialsVoorBureau
-    // (productDeel) -> syncClient -> verzoeken. Geen bureau: dan komen ze uit de omgeving.
+    // (productDeel + de koppeling van het bureau) -> syncClient -> verzoeken. Sinds 8 december 2026 op
+    // een BUREAUKOPPELING: zonder bureau zijn er geen credentials meer. Het platformtoken staat er
+    // wel, om te laten zien dat het niet gebruikt wordt.
+    sb.seed("agency_connections", [{ agency_id: "bureau-a", provider: "google_ads", external_id: null, token_ref: "oauth_google_ads_bureau-a", scopes: [], status: "actief", expires_at: null, connected_at: null, last_refreshed_at: null, last_error: null }]);
+    const rpc = sb.rpc.bind(sb);
+    sb.rpc = async (naam: string, args?: Record<string, unknown>) => {
+      const uit = await rpc(naam, args);
+      return naam === "lees_oauth_geheim" ? { data: "rt-g-dt", error: null } : uit;
+    };
     delete process.env.GOOGLE_ADS_DEVELOPER_TOKEN;
-    process.env.GOOGLE_ADS_CLIENT_ID = "gcid"; process.env.GOOGLE_ADS_CLIENT_SECRET = "gsec"; process.env.GOOGLE_ADS_REFRESH_TOKEN = "rt-g-dt";
-    const bc = await credentialsVoorBureau(sb as never, null);
+    process.env.GOOGLE_ADS_CLIENT_ID = "gcid"; process.env.GOOGLE_ADS_CLIENT_SECRET = "gsec"; process.env.GOOGLE_ADS_REFRESH_TOKEN = "rt-platform";
+    const bc = await credentialsVoorBureau(sb as never, "bureau-a");
     wisKanaalEnv();
-    check("G-dt: credentials uit een omgeving zonder developer token, zonder de sleutel developerToken",
-      bc !== null && bc.bron === "omgeving" && !("developerToken" in bc.credentials), JSON.stringify(bc?.credentials ?? null));
+    check("G-dt: credentials van het bureau (rt-g-dt), zonder de sleutel developerToken",
+      bc !== null && bc.bron === "bureau" && bc.credentials.refreshToken === "rt-g-dt" && !("developerToken" in bc.credentials), JSON.stringify(bc?.bron ?? null));
     if (!bc) return;
     const r = await draai(sb, "k1", "111", "rt-g-dt", { credentials: bc.credentials });
     check("G-dt: sync zonder developer token slaagt", r.status === "success", `${r.status} ${r.errorSummary}`);
     const g = nep.verzoeken.filter((v) => v.url.includes("googleads.googleapis.com"));
     check("G-dt: geen developer-token-header, wel verzoeken", g.length > 0 && g.every((v) => !("developer-token" in v.headers)), JSON.stringify(g.map((v) => v.headers["developer-token"])));
+    const wissels = nep.verzoeken.filter((v) => v.url === TOKEN);
+    check("G-dt: de tokenwissel gebruikt rt-g-dt, nooit rt-platform",
+      wissels.length > 0 && wissels.every((v) => v.body.includes("rt-g-dt") && !v.body.includes("rt-platform")), JSON.stringify(wissels.map((v) => v.body.includes("rt-platform"))));
     check("G-dt: statusrij success", status(sb, "k1")[0]?.last_sync_status === "success", JSON.stringify(status(sb, "k1")));
   });
+
+  // ── G-ing en G-geen: geen terugval op de omgeving (8 december 2026) ────────
+  // Tot 8 december 2026 las een bureau zonder of met een ingetrokken koppeling met het token en de
+  // MCC van het platform. Nu: geen credentials, de nachtsync slaat de accounts over, nul verzoeken
+  // (G-net vangt elk verzoek, want deze scenario's hebben geen enkele regel).
+  for (const [naam, rijen, toestand] of [
+    ["G-ing", [{ agency_id: "bureau-a", provider: "google_ads", external_id: null, token_ref: null, scopes: [], status: "ingetrokken", expires_at: null, connected_at: null, last_refreshed_at: null, last_error: "ingetrokken door het bureau" }], "ingetrokken"],
+    ["G-geen", [], "niet_gekoppeld"],
+  ] as const) {
+    await scenario(naam, [], async () => {
+      const sb = nieuweSb();
+      zaai(sb, "k1");
+      if (rijen.length > 0) sb.seed("agency_connections", [...rijen]);
+      process.env.GOOGLE_ADS_CLIENT_ID = "gcid"; process.env.GOOGLE_ADS_CLIENT_SECRET = "gsec";
+      process.env.GOOGLE_ADS_REFRESH_TOKEN = "rt-platform"; process.env.GOOGLE_ADS_MANAGER_CUSTOMER_ID = "999";
+      const bc = await credentialsVoorBureau(sb as never, "bureau-a");
+      check(`${naam}: credentialsVoorBureau null, ook met omgevingstoken en MCC`, bc === null, JSON.stringify(bc?.bron ?? null));
+      const t = await googleToegangVoorBureau(sb as never, "bureau-a");
+      check(`${naam}: googleToegangVoorBureau zegt ${toestand}`, !t.ok && t.toestand === toestand, JSON.stringify(t));
+      if (toestand === "ingetrokken") check(`${naam}: de melding zegt 'Koppel opnieuw'`, !t.ok && t.melding.includes("Koppel opnieuw"));
+      const standen = await leesKoppelingStanden(sb as never);
+      const split = splitsOpKoppeling([{ clientId: "k1", agencyId: "bureau-a" }], (k) => k.agencyId, "google", standen, process.env);
+      check(`${naam}: de nachtsync slaat k1 over (geen terugval-token voor Google)`,
+        split.draaien.length === 0 && split.overgeslagen.get("bureau-a")?.[0]?.clientId === "k1", JSON.stringify({ draaien: split.draaien, over: [...split.overgeslagen.keys()] }));
+      check(`${naam}: nul verzoeken`, nep.verzoeken.length === 0, nep.verzoeken.map((v) => v.url).join(", "));
+      wisKanaalEnv();
+    });
+  }
 
   // ── G-c1b: twee klanten van twee bureaus, het token van de tweede is dood ──
   await scenario("G-c1b", [

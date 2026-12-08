@@ -8,7 +8,7 @@ import { AgencyBrandingSection } from "@/components/dashboard/agency-branding-se
 import { KoppelingKaart, type KoppelingWeergave } from "@/components/settings/koppeling-kaart";
 import { KanaalKoppelingenSectie } from "@/components/settings/kanaal-koppelingen-sectie";
 import type { Provider } from "@/lib/tenancy/koppelingen";
-import { getAllClients, saveApiClients, type Client } from "@/lib/clients";
+import { getAllClients, type Client } from "@/lib/clients";
 import { getVisibleClientIds, setVisibleClientIds } from "@/lib/visible-clients";
 import {
   loadClientGroups, createGroup, renameGroup, deleteGroup,
@@ -17,10 +17,15 @@ import {
 } from "@/lib/client-groups";
 
 interface ConnectionStatus {
-  googleAds: { configured: boolean; hasManagerId: boolean };
+  /** configured: de OAuth-client van het product staat er (koppelen kan), geen verbinding. */
+  googleAds: { configured: boolean };
   metaAds: { configured: boolean; hasAppCredentials: boolean };
   anyConnected: boolean;
   koppelingen: Partial<Record<Provider, KoppelingWeergave | null>>;
+  /** Welke koppelkaarten getoond worden (GA4/SC alleen met de vlag of een bestaande koppeling). */
+  aangeboden?: Partial<Record<Provider, boolean>>;
+  /** Waar Verbinden kan (GA4/SC alleen met GOOGLE_GA4_SC_KOPPELEN=aan). */
+  koppelbaar?: Partial<Record<Provider, boolean>>;
 }
 
 function StatusBadge({ connected }: { connected: boolean }) {
@@ -645,7 +650,7 @@ export default function SettingsPage() {
   const [testingMeta, setTestingMeta] = useState(false);
   const [googleResult, setGoogleResult] = useState<string | null>(null);
   const [metaResult, setMetaResult] = useState<string | null>(null);
-  const [oauthBanner, setOauthBanner] = useState<{ soort: "ok" | "fout"; tekst: string } | null>(null);
+  const [oauthBanner, setOauthBanner] = useState<{ soort: "ok" | "fout" | "waarschuwing"; tekst: string } | null>(null);
 
   const refetchStatus = useCallback(() => {
     fetch("/api/connections")
@@ -654,6 +659,13 @@ export default function SettingsPage() {
       .catch(() => setStatus(null))
       .finally(() => setLoading(false));
   }, []);
+
+  // Na (ont)koppelen: de waarschuwing van de route (revoke bij Google mislukt of overgeslagen) in de
+  // pagina-state, niet in de kaart: die kan na het verversen verdwijnen (GA4/SC zonder vlag).
+  const naKoppelingWijziging = useCallback((waarschuwing?: string) => {
+    if (waarschuwing) setOauthBanner({ soort: "waarschuwing", tekst: waarschuwing });
+    refetchStatus();
+  }, [refetchStatus]);
 
   useEffect(() => {
     refetchStatus();
@@ -687,15 +699,11 @@ export default function SettingsPage() {
       if (data.error) {
         setGoogleResult(`Fout: ${data.error}`);
       } else if (data.customers) {
-        // Save accounts as selectable clients
-        const apiClients: Client[] = data.customers.map((c: { customerId: string; descriptiveName: string }) => ({
-          id: `gads-${c.customerId}`,
-          name: c.descriptiveName || c.customerId,
-          googleAdsCustomerId: c.customerId,
-          source: "google-ads" as const,
-        }));
-        saveApiClients(apiClients);
-        setGoogleResult(`Verbonden! ${data.customers.length} account(s) gevonden en beschikbaar als klanten.`);
+        // Alleen tonen, NIET opslaan: dit toetst de koppeling van het eigen bureau. Opslaan in
+        // app_settings.api_clients zette de accounts van dit bureau in een rij die elke ingelogde
+        // gebruiker van elk bureau leest (migratie 115). Accounts per bureau vastleggen is blokkade 2
+        // (docs/google-verificatie-aanvraag.md).
+        setGoogleResult(`Verbonden: ${data.customers.length} account(s) bereikbaar met de Google Ads-koppeling van dit bureau.`);
       }
     } catch (e) {
       setGoogleResult(`Verbinding mislukt: ${e instanceof Error ? e.message : "Onbekende fout"}`);
@@ -742,7 +750,9 @@ export default function SettingsPage() {
 
       {oauthBanner && (
         <div className={`px-4 py-3 rounded-lg border text-sm ${
-          oauthBanner.soort === "ok" ? "bg-green-50 border-green-200 text-green-800" : "bg-red-50 border-red-200 text-red-800"
+          oauthBanner.soort === "ok" ? "bg-green-50 border-green-200 text-green-800"
+            : oauthBanner.soort === "waarschuwing" ? "bg-amber-50 border-amber-200 text-amber-800"
+            : "bg-red-50 border-red-200 text-red-800"
         }`}>
           {oauthBanner.tekst}
         </div>
@@ -775,7 +785,7 @@ export default function SettingsPage() {
           label="Google Ads"
           beschrijving="Campagnedata van het gekoppelde Google Ads-account of MCC."
           koppeling={status?.koppelingen.google_ads ?? null}
-          onGewijzigd={refetchStatus}
+          onGewijzigd={naKoppelingWijziging}
           actiefExtra={
             <div className="mt-3 pt-3 border-t border-green-200">
               <Button onClick={testGoogle} variant="outline" size="sm" className="w-full gap-2" disabled={testingGoogle}>
@@ -785,31 +795,23 @@ export default function SettingsPage() {
               {googleResult && <p className="text-xs text-green-800 mt-2">{googleResult}</p>}
             </div>
           }
+          envFallbackLabel="Wat is hiervoor nodig?"
           envFallback={
             <div className="space-y-4">
-              <p>Of voeg deze variabelen toe aan je <code className="font-mono">.env.local</code>:</p>
+              <p>
+                Koppelen gaat via OAuth, met het eigen Google-account van het bureau. Het platform heeft daarvoor
+                één Google Cloud-project nodig, met deze variabelen:
+              </p>
               <div className="space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1"><EnvVar name="GOOGLE_ADS_DEVELOPER_TOKEN" /><span className="text-micro">Optioneel, door Google uitgefaseerd</span></div>
                 <div className="flex items-center justify-between"><EnvVar name="GOOGLE_ADS_CLIENT_ID" /><span className="text-micro">Verplicht</span></div>
                 <div className="flex items-center justify-between"><EnvVar name="GOOGLE_ADS_CLIENT_SECRET" /><span className="text-micro">Verplicht</span></div>
-                <div className="flex items-center justify-between"><EnvVar name="GOOGLE_ADS_REFRESH_TOKEN" /><span className="text-micro">Verplicht</span></div>
-                <div className="flex items-center justify-between"><EnvVar name="GOOGLE_ADS_MANAGER_CUSTOMER_ID" /><span className="text-micro">Optioneel (MCC)</span></div>
+                <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1"><EnvVar name="GOOGLE_ADS_DEVELOPER_TOKEN" /><span className="text-micro">Optioneel, door Google uitgefaseerd</span></div>
               </div>
               <ol className="space-y-1.5 list-decimal list-inside">
                 <li>Ga naar <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener" className="text-brand-blue-ink hover:underline inline-flex items-center gap-0.5">Google Cloud Console <ExternalLink className="w-3 h-3" /></a> en maak een OAuth2 Client ID aan (type: Web application)</li>
                 <li>Zet in hetzelfde Cloud-project de Google Ads API aan en vraag op de pagina <em>Google Ads API Overview</em> toegang aan (Explorer of Basic). Een developer token is niet meer nodig.</li>
-                <li>Genereer een Refresh Token via de <a href="https://developers.google.com/oauthplayground/" target="_blank" rel="noopener" className="text-brand-blue-ink hover:underline inline-flex items-center gap-0.5">OAuth Playground <ExternalLink className="w-3 h-3" /></a> met scope <code className="font-mono text-micro">https://www.googleapis.com/auth/adwords</code></li>
-                <li>Kopieer alles naar <code className="font-mono">.env.local</code> en herstart de dev server</li>
+                <li>Daarna koppelt elk bureau hier met de knop Verbinden. Een refresh token in de omgeving leest de app niet meer.</li>
               </ol>
-              {status?.googleAds.configured && (
-                <div className="pt-2 border-t border-border">
-                  <Button onClick={testGoogle} variant="outline" size="sm" className="w-full gap-2" disabled={testingGoogle}>
-                    {testingGoogle ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
-                    Env-verbinding testen
-                  </Button>
-                  {googleResult && <p className="mt-2">{googleResult}</p>}
-                </div>
-              )}
             </div>
           }
         />
@@ -820,7 +822,7 @@ export default function SettingsPage() {
           label="Meta Ads"
           beschrijving="Campagnedata van het gekoppelde Meta-advertentieaccount."
           koppeling={status?.koppelingen.meta ?? null}
-          onGewijzigd={refetchStatus}
+          onGewijzigd={naKoppelingWijziging}
           envFallback={
             <div className="space-y-4">
               <p>Of voeg deze variabelen toe aan je <code className="font-mono">.env.local</code>:</p>
@@ -855,7 +857,7 @@ export default function SettingsPage() {
           label="LinkedIn Ads"
           beschrijving="Campagnedata van het gekoppelde LinkedIn-advertentieaccount."
           koppeling={status?.koppelingen.linkedin ?? null}
-          onGewijzigd={refetchStatus}
+          onGewijzigd={naKoppelingWijziging}
           envFallback={
             <div className="space-y-4">
               <p>Of voeg deze variabelen toe aan je <code className="font-mono">.env.local</code>:</p>
@@ -874,45 +876,65 @@ export default function SettingsPage() {
           }
         />
 
-        {/* ── GA4 ─────────────────────────────────────────────── */}
-        <KoppelingKaart
-          provider="google_analytics"
-          label="Google Analytics 4"
-          beschrijving="Website-/funnelcontext die de kanaal-SOP's verrijkt (tracking, CRO, kanaal-conversiekloof). Geen los kanaal — een verklarende laag naast Google Ads/Meta/LinkedIn."
-          koppeling={status?.koppelingen.google_analytics ?? null}
-          onGewijzigd={refetchStatus}
-          envFallbackLabel="Wat is hiervoor nodig?"
-          envFallback={
-            <div className="space-y-2">
-              <p>Geen aparte env-vars — dit hergebruikt dezelfde OAuth-client als Google Ads.</p>
-              <ol className="space-y-1.5 list-decimal list-inside">
-                <li>Zorg dat <code className="font-mono text-micro">GOOGLE_ADS_CLIENT_ID</code>/<code className="font-mono text-micro">GOOGLE_ADS_CLIENT_SECRET</code> gezet zijn (zelfde Google Cloud-project)</li>
-                <li>Schakel de <a href="https://console.cloud.google.com/apis/library/analyticsdata.googleapis.com" target="_blank" rel="noopener" className="text-brand-blue-ink hover:underline inline-flex items-center gap-0.5">Google Analytics Data API <ExternalLink className="w-3 h-3" /></a> in voor dat project</li>
-                <li>Vul per klant de GA4-property en key events in bij de klantinstellingen</li>
-              </ol>
-            </div>
-          }
-        />
+        {/* ── GA4 ──────────────────────────────────────────────
+            GA4 en Search Console staan uit tot hun eigen Google-verificatie (GOOGLE_GA4_SC_KOPPELEN=aan,
+            lib/tenancy/oauth-providers.ts). Een bestaande koppeling blijft zichtbaar om te ontkoppelen. */}
+        {status?.aangeboden?.google_analytics && (
+          <KoppelingKaart
+            provider="google_analytics"
+            label="Google Analytics 4"
+            beschrijving="Website-/funnelcontext die de kanaal-SOP's verrijkt (tracking, CRO, kanaal-conversiekloof). Geen los kanaal — een verklarende laag naast Google Ads/Meta/LinkedIn."
+            koppeling={status?.koppelingen.google_analytics ?? null}
+            onGewijzigd={naKoppelingWijziging}
+            koppelenUit={!status?.koppelbaar?.google_analytics}
+            envFallbackLabel="Wat is hiervoor nodig?"
+            envFallback={
+              <div className="space-y-2">
+                <p>Geen aparte env-vars — dit hergebruikt dezelfde OAuth-client als Google Ads.</p>
+                <ol className="space-y-1.5 list-decimal list-inside">
+                  <li>Zorg dat <code className="font-mono text-micro">GOOGLE_ADS_CLIENT_ID</code>/<code className="font-mono text-micro">GOOGLE_ADS_CLIENT_SECRET</code> gezet zijn (zelfde Google Cloud-project)</li>
+                  <li>Schakel de <a href="https://console.cloud.google.com/apis/library/analyticsdata.googleapis.com" target="_blank" rel="noopener" className="text-brand-blue-ink hover:underline inline-flex items-center gap-0.5">Google Analytics Data API <ExternalLink className="w-3 h-3" /></a> in voor dat project</li>
+                  <li>Vul per klant de GA4-property en key events in bij de klantinstellingen</li>
+                </ol>
+              </div>
+            }
+          />
+        )}
 
         {/* ── Search Console ──────────────────────────────────── */}
-        <KoppelingKaart
-          provider="search_console"
-          label="Google Search Console"
-          beschrijving="Organisch zoekverkeer per query/pagina — verifieert merk-cannibalisatie en signaleert positieverval, onafhankelijk van de advertentieplatforms."
-          koppeling={status?.koppelingen.search_console ?? null}
-          onGewijzigd={refetchStatus}
-          envFallbackLabel="Wat is hiervoor nodig?"
-          envFallback={
-            <div className="space-y-2">
-              <p>Geen aparte env-vars — dit hergebruikt dezelfde OAuth-client als Google Ads.</p>
-              <ol className="space-y-1.5 list-decimal list-inside">
-                <li>Zorg dat <code className="font-mono text-micro">GOOGLE_ADS_CLIENT_ID</code>/<code className="font-mono text-micro">GOOGLE_ADS_CLIENT_SECRET</code> gezet zijn (zelfde Google Cloud-project)</li>
-                <li>Schakel de <a href="https://console.cloud.google.com/apis/library/searchconsole.googleapis.com" target="_blank" rel="noopener" className="text-brand-blue-ink hover:underline inline-flex items-center gap-0.5">Search Console API <ExternalLink className="w-3 h-3" /></a> in voor dat project</li>
-                <li>Vul per klant de site-URL en merktermenlijst in bij de klantinstellingen</li>
-              </ol>
-            </div>
-          }
-        />
+        {status?.aangeboden?.search_console && (
+          <KoppelingKaart
+            provider="search_console"
+            label="Google Search Console"
+            beschrijving="Organisch zoekverkeer per query/pagina — verifieert merk-cannibalisatie en signaleert positieverval, onafhankelijk van de advertentieplatforms."
+            koppeling={status?.koppelingen.search_console ?? null}
+            onGewijzigd={naKoppelingWijziging}
+            koppelenUit={!status?.koppelbaar?.search_console}
+            envFallbackLabel="Wat is hiervoor nodig?"
+            envFallback={
+              <div className="space-y-2">
+                <p>Geen aparte env-vars — dit hergebruikt dezelfde OAuth-client als Google Ads.</p>
+                <ol className="space-y-1.5 list-decimal list-inside">
+                  <li>Zorg dat <code className="font-mono text-micro">GOOGLE_ADS_CLIENT_ID</code>/<code className="font-mono text-micro">GOOGLE_ADS_CLIENT_SECRET</code> gezet zijn (zelfde Google Cloud-project)</li>
+                  <li>Schakel de <a href="https://console.cloud.google.com/apis/library/searchconsole.googleapis.com" target="_blank" rel="noopener" className="text-brand-blue-ink hover:underline inline-flex items-center gap-0.5">Search Console API <ExternalLink className="w-3 h-3" /></a> in voor dat project</li>
+                  <li>Vul per klant de site-URL en merktermenlijst in bij de klantinstellingen</li>
+                </ol>
+              </div>
+            }
+          />
+        )}
+
+        {status && (!status.aangeboden?.google_analytics || !status.aangeboden?.search_console) && (
+          <p className="text-xs text-muted-foreground lg:col-span-2">
+            {[
+              !status.aangeboden?.google_analytics ? "Google Analytics 4" : null,
+              !status.aangeboden?.search_console ? "Google Search Console" : null,
+            ].filter(Boolean).join(" en ")}: nog niet te koppelen.
+            <Uitleg label="Uitleg bij Google Analytics 4 en Search Console" className="ml-1.5 align-middle">
+              Deze koppelingen vragen een eigen Google-verificatie van hun toegangsrechten, los van Google Ads. Tot die er is, staan ze uit.
+            </Uitleg>
+          </p>
+        )}
       </div>
 
       {/* ── Kanaalkoppelingen per klant (Meta / LinkedIn / Microsoft) ─────── */}

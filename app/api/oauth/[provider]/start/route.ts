@@ -12,7 +12,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { randomBytes } from "node:crypto";
 import { requireCapability } from "@/lib/auth/server";
-import { OAUTH_PROVIDERS, providerHeeftClient } from "@/lib/tenancy/oauth-providers";
+import { OAUTH_PROVIDERS, providerAangeboden, providerHeeftClient } from "@/lib/tenancy/oauth-providers";
 import type { Provider } from "@/lib/tenancy/koppelingen";
 
 export const dynamic = "force-dynamic";
@@ -35,6 +35,12 @@ export async function GET(req: NextRequest, context: { params: Promise<{ provide
 
   if (!isProvider(provider)) {
     return settingsErrorRedirect(origin, "onbekende_provider");
+  }
+
+  // GA4 en Search Console staan uit tot hun eigen Google-verificatie (providerAangeboden). Vóór de
+  // sessiecheck: ook wie de URL raadt, komt nooit bij het consent-scherm van Google.
+  if (!providerAangeboden(provider)) {
+    return settingsErrorRedirect(origin, `${provider}_uitgeschakeld`);
   }
 
   const user = await requireCapability("connection:manage");
