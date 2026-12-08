@@ -493,7 +493,8 @@ async function main(): Promise<void> {
     const editorBron = bron("components/dashboard/indeling-editor.tsx");
     check("T-E16 de chip en het standaardvoorbeeld van wijzig in de editor",
       /onClick=\{\(\) => wijzig\(kiesSjabloonVoor\(s, weergave, huidigLijstDoel, bureauIndeling\)\)\}/.test(editorBron)
-      && /const wijzig = \(nieuw: Concept, voorbeeld: DashboardIndeling = voorbeeldVanConcept\(nieuw, huidigLijstDoel, bureauIndeling\)\)/.test(editorBron)
+      && /const wijzig = \(nieuw: Concept, vanAi = false, voorbeeld: DashboardIndeling = voorbeeldVanConcept\(nieuw, huidigLijstDoel, bureauIndeling\)\)/.test(editorBron)
+      && /wijzig\(c, false, voorbeeldVanConcept\(c, voor, bureauIndeling\)\);/.test(editorBron)
       && !/wijzig\(kiesSjabloon\(/.test(editorBron));
 
     // Een wissel van doel na Bekijken: terug naar het begin, want de banner verdwijnt en Bevestigen
@@ -545,7 +546,11 @@ async function main(): Promise<void> {
       && /editorOpen && magAanpassen && activeTab === "dashboard"/.test(dash) && /bureauIndeling=\{indeling\.bureauIndeling\}/.test(dash));
     const editor = bron("components/dashboard/indeling-editor.tsx");
     check("T-S5 de knop, het voorbeeld en het concept uit de versie", /data-versies-knop/.test(editor) && /data-versie-voorbeeld/.test(editor) && /conceptUitVersie\(/.test(editor));
-    check("T-S5 nog steeds precies twee effecten (ophalen in de klikhandler)", (editor.match(/useEffect\(/g) ?? []).length === 2);
+    // Fase 8 voegde één effect toe dat alleen bij het sluiten het AI-verzoek afbreekt (geen ophalen, geen
+    // setState; __indeling_ai_test T45 eist hem letterlijk). Zonder dat effect: nog steeds precies twee.
+    const aiOpruimEffect = "useEffect(() => () => { aiVerzoek.current?.abort(); }, []);";
+    check("T-S5 nog steeds precies twee effecten (ophalen in de klikhandler), naast het opruimeffect van fase 8",
+      (editor.split(aiOpruimEffect).join("").match(/useEffect\(/g) ?? []).length === 2 && editor.split(aiOpruimEffect).length <= 2);
     check("T-S5 de knop alleen bij rechten.eigen", editor.indexOf("{rechten.eigen && (") > -1 && editor.indexOf("{rechten.eigen && (") < editor.indexOf("data-versies-knop"));
     check("T-S5 alleen het laatste antwoord telt, en een bewerking wist het voorbeeld",
       /if \(!antwoordGeldt\(nr, versieVerzoek\.current, versiesOpen\.current\)\) return;/.test(editor) && /setBekeken\(null\);\s*onConcept\(voorbeeld\);/.test(editor));
@@ -559,12 +564,13 @@ async function main(): Promise<void> {
     check("T-S7 keuze-opslag: op dashboard_indelingen alleen select en insert", opTabel.length > 0 && opTabel.every((m) => m === "select" || m === "insert") && opTabel.includes("insert"), opTabel.join());
     // De live regions zijn altijd gemount; alleen hun inhoud wisselt.
     const regels = editor.split("\n");
-    for (const merk of ["data-versies-laden", "data-versie-status"]) {
+    // data-ai-voorstel (fase 8) staat binnen {rechten.ai && (: gemount met het paneel, want rechten wisselen niet terwijl het open is.
+    for (const merk of ["data-versies-laden", "data-versie-status", "data-ai-voorstel role"]) {
       const i = regels.findIndex((r) => r.includes(merk));
       const vorige = regels.slice(0, i).reverse().find((r) => r.trim() !== "") ?? "";
       check(`T-S8 ${merk}: altijd gemount`, i > -1 && /^\s*<div /.test(regels[i]) && !/&&\s*\($/.test(vorige.trim()) && /aria-live="polite"|role="status"/.test(regels[i]), `${vorige} | ${regels[i]}`);
     }
-    check("T-S8 geen live region die met zijn inhoud verschijnt", (editor.match(/aria-live=|role="status"/g) ?? []).length === 2);
+    check("T-S8 geen live region die met zijn inhoud verschijnt", (editor.match(/aria-live=|role="status"/g) ?? []).length === 3);
     check("T-S9 de kop zegt: een slot op de route, geen datagrens", /GEEN DATAGRENS/.test(route) && /geen datagrens/i.test(server));
     const versies = bron("lib/indeling/versies.ts");
     const imports = [...versies.matchAll(/from\s+"([^"]+)"/g)].map((m) => m[1]);

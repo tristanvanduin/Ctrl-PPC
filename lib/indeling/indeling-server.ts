@@ -26,7 +26,10 @@
 //                            al weg (lib/indeling/kijker.ts), niet pas in de browser;
 //   rechten                  wat de knoppen mogen tonen: schrijven (een sjabloon kiezen), eigen (de
 //                            editor: Growth+ en settings:write), bureau (de bureaustandaard: ook
-//                            indeling:bureau). Alleen voor de knoppen; de routes toetsen zelf.
+//                            indeling:bureau), en ai (fase 8, "Stel een indeling voor": eigen, plus
+//                            INDELING_AI=aan en een demo-klant; de sleutel staat er ALLEEN als het waar
+//                            is, zodat het antwoord zonder vlag byte-gelijk blijft aan dat van voor fase 8).
+//                            Alleen voor de knoppen; de routes toetsen zelf.
 //
 // Ook het klantrapport leest hier (lib/client-reports/rapport-indeling.ts, leesIndelingBronnen):
 // dezelfde bronnen, zonder sessie.
@@ -40,6 +43,7 @@ import { bureausVanKlanten, kiesBureau, leesBureaustandaarden, leesKeuzes, type 
 import { kiesIndeling } from "./sjablonen";
 import { voorKijker, voorKijkerOfNiets } from "./kijker";
 import { GEEN_RECHTEN, type IndelingAntwoord, type IndelingRechten } from "./antwoord";
+import { leesIndelingAi, magIndelingAiVoorKlant } from "./ai-vlag";
 
 export { GEEN_RECHTEN, type IndelingAntwoord, type IndelingRechten };
 
@@ -120,14 +124,19 @@ export async function bouwIndelingAntwoord(
   clientId: string,
   g: IndelingGebruikerServer,
   afgedwongen: boolean,
+  /** env alleen voor de test; standaard process.env. */
+  opties: { env?: Record<string, string | undefined> } = {},
 ): Promise<{ antwoord: IndelingAntwoord | null; fout: string | null }> {
   const kijker = isKijker(g, afgedwongen);
   const { bronnen, fout } = await leesIndelingBronnen(db, clientId);
   if (!bronnen) return { antwoord: null, fout };
   const { keuze, bureaustandaard, bureau, licentie } = bronnen;
   const rechten = kijker ? GEEN_RECHTEN : indelingRechten(g, afgedwongen, bureau, licentie);
+  const metAi: IndelingRechten = !kijker && rechten.eigen && leesIndelingAi(opties.env ?? process.env).aan && magIndelingAiVoorKlant(clientId)
+    ? { ...rechten, ai: true as const }
+    : rechten;
   const zichtbaar = kijker ? filterVoorKijker(keuze, bureaustandaard) : { keuze, bureaustandaard };
-  return { antwoord: { ...zichtbaar, kijker, rechten, opslag: true }, fout: null };
+  return { antwoord: { ...zichtbaar, kijker, rechten: metAi, opslag: true }, fout: null };
 }
 
 /**

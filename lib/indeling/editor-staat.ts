@@ -35,6 +35,32 @@ export function kiesSjabloon(sjabloon: SjabloonId, weergave: Weergave): Concept 
   return { sjabloon, blokken: sjabloonBlokken(sjabloon, weergave).map((id) => ({ id })), aangepast: false, volgt: false };
 }
 
+/**
+ * Een AI-voorstel (fase 8) als concept: alleen het sjabloon (zoals een chip), of eigen blokken. Wordt
+ * nooit opgeslagen zonder Opslaan: dit gaat alleen naar het live voorbeeld, net als elke wijziging.
+ *
+ * Een metric die de editor in deze `taal` niet aanbiedt (metricsVoorKlant: in de leads- of
+ * conversietaal geen omzet of ROAS) valt weg. Anders stond hij in het concept terwijl de keuzelijst
+ * "Standaard" toonde, en schreef Opslaan een metric die de gebruiker niet zag. De server schoont al op
+ * revenue_signal; de taal hangt hier ook af van de opgeslagen keuze en oudere maanden.
+ *
+ * Alleen een sjabloon is precies een sjabloonchip: met `ctx` (doel en bureaustandaard, zoals de editor
+ * hem meegeeft) via kiesSjabloonVoor, zodat de lijst de blokken van het bureau toont als het Overzicht
+ * die na het opslaan ook toont (herstelknop, T-E16). Zonder `ctx` de kale sjabloonlijst.
+ */
+export function conceptUitVoorstel(
+  sjabloon: SjabloonId, blokken: readonly BlokInstelling[] | null, weergave: Weergave, taal: Kanaaltaal,
+  ctx?: { doel: VersieDoel; bureau: DashboardIndeling | null | undefined },
+): Concept {
+  if (!blokken || blokken.length === 0) return ctx ? kiesSjabloonVoor(sjabloon, weergave, ctx.doel, ctx.bureau) : kiesSjabloon(sjabloon, weergave);
+  const schoon = blokken.map((b) => {
+    const kopie: BlokInstelling = { ...b };
+    if (kopie.metric !== undefined && !metricsVoorKlant(kopie.id, taal).includes(kopie.metric)) delete kopie.metric;
+    return kopie;
+  });
+  return { sjabloon, blokken: schoon, aangepast: true, volgt: false };
+}
+
 /** Wat Opslaan doet: niets (een volger die niets veranderde) of deze indeling als keuze. */
 export type OpslagActie = { soort: "niets" } | { soort: "keuze"; indeling: DashboardIndeling };
 

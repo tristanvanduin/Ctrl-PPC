@@ -27,13 +27,20 @@
 // Escape sluit vanaf overal, en bij sluiten gaat de focus terug naar de knop die hem opende. Zonder
 // dat bleef de focus op Aanpassen staan en liep Tab eerst door het hele Overzicht, dat op een
 // telefoon onzichtbaar onder het paneel ligt.
+//
+// "Stel een indeling voor" (fase 8, lib/indeling/ai-voorstel.ts) staat er alleen met rechten.ai (de
+// server zet dat alleen met INDELING_AI=aan, een demo-klant en het recht op een eigen indeling). Het
+// voorstel gaat als concept naar het live voorbeeld, net als een sjabloonchip; er wordt NIETS opgeslagen
+// tot Opslaan. Een antwoord dat binnenkomt nadat het paneel dicht is, of nadat de gebruiker intussen zelf
+// iets veranderde, wordt weggegooid (het verzoek wordt afgebroken). Metrics die de editor in zijn taal
+// niet aanbiedt, vallen uit het voorstel (conceptUitVoorstel).
 
 import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
-import { ArrowDown, ArrowUp, Eye, EyeOff, GripVertical, Lock, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Eye, EyeOff, GripVertical, Lock, Sparkles, X } from "lucide-react";
 import { SJABLOON_IDS, SJABLOON_LABEL } from "@/lib/benchmark/sjabloon-voorstel";
 import { BLOK_CATALOGUS, GEDEELDE_REEKS, MAX_BLOKKEN, METRIC_LABEL, type BlokContext, type BlokMetric, type Weergave } from "@/lib/indeling/catalogus";
 import {
-  beginConcept, conceptAlsIndeling, galerij, haalWeg, isVast, metricsVoorKlant, opslagActie, verplaats, voegToe,
+  beginConcept, conceptAlsIndeling, conceptUitVoorstel, galerij, haalWeg, isVast, metricsVoorKlant, opslagActie, verplaats, voegToe,
   zetMetric, zetVoorKlant, zichtbaarVoorKlant, type Concept,
   antwoordGeldt, conceptUitVersie, conceptVoorDoel, kiesSjabloonVoor, leegTekst, lijstDoel, terugNaDoelWissel, versieLijstUitAntwoord, versieRegel,
   versiesUrl, voorbeeldTekst, voorbeeldVanConcept,
@@ -44,7 +51,7 @@ import { voorKlantVan, type BlokInstelling, type DashboardIndeling, type Indelin
 import { valideerIndeling } from "@/lib/indeling/valideer";
 import { proefrunZin, type Proefrun } from "@/lib/indeling/bureaustandaard";
 import { conversieWoorden, type Kanaaltaal } from "@/lib/indeling/kanaaltaal";
-import type { IndelingRechten } from "@/lib/indeling/antwoord";
+import type { AiVoorstelAntwoord, IndelingRechten } from "@/lib/indeling/antwoord";
 
 const MAAT_LABEL = { S: "smal", M: "half", L: "breed" } as const;
 
@@ -96,6 +103,14 @@ export function IndelingEditor({ clientId, klantNaam, weergave, begin, bron, bur
   // ze worden alleen in de handlers gelezen.
   const versieVerzoek = useRef(0);
   const versiesOpen = useRef(false);
+  const [aiBezig, setAiBezig] = useState(false);
+  const [aiStatus, setAiStatus] = useState<string | null>(null);
+
+  // Het AI-voorstel dat nog onderweg is. Bij sluiten afgebroken, zodat een laat antwoord geen concept
+  // meer naar een dicht paneel stuurt, en bij elke handmatige wijziging, zodat een laat antwoord niet
+  // stil overschrijft wat de gebruiker intussen deed. Alleen een ref, geen setState in het effect.
+  const aiVerzoek = useRef<AbortController | null>(null);
+  useEffect(() => () => { aiVerzoek.current?.abort(); }, []);
 
   // Van wie de versielijst is, en voor wie het voorbeeld geldt: volgt de doelkeuze (lijstDoel).
   const huidigLijstDoel = lijstDoel(doel, rechten.bureau);
@@ -103,10 +118,18 @@ export function IndelingEditor({ clientId, klantNaam, weergave, begin, bron, bur
   // Een bewerking na Bekijken is een gewone bewerking: de banner van de versie verdwijnt. Het voorbeeld
   // is wat er na het opslaan geldt (voorbeeldVanConcept): ook een sjabloonchip met het sjabloon van de
   // bureaustandaard toont dan de blokken van het bureau, zoals Bekijken van dezelfde inhoud.
-  const wijzig = (nieuw: Concept, voorbeeld: DashboardIndeling = voorbeeldVanConcept(nieuw, huidigLijstDoel, bureauIndeling)) => {
+  // Een handmatige wijziging (ook Bekijken van een versie) breekt een lopend AI-voorstel af; alleen het
+  // voorstel zelf (vanAi) niet.
+  const wijzig = (nieuw: Concept, vanAi = false, voorbeeld: DashboardIndeling = voorbeeldVanConcept(nieuw, huidigLijstDoel, bureauIndeling)) => {
+    if (!vanAi && aiVerzoek.current) {
+      aiVerzoek.current.abort();
+      aiVerzoek.current = null;
+      setAiBezig(false);
+    }
     setConcept(nieuw);
     setProef(null);
     setFout(null);
+    setAiStatus(null);
     setBekeken(null);
     onConcept(voorbeeld);
   };
@@ -199,6 +222,13 @@ export function IndelingEditor({ clientId, klantNaam, weergave, begin, bron, bur
   }
   function kiesDoel(nieuw: "klant" | "bureau") {
     const nieuwLijst = lijstDoel(nieuw, rechten.bureau);
+    // Een lopend AI-voorstel hoort bij het oude doel (zijn concept en voorbeeld zijn daarvoor afgeleid):
+    // afbreken, zoals bij elke handmatige wijziging.
+    if (aiVerzoek.current) {
+      aiVerzoek.current.abort();
+      aiVerzoek.current = null;
+      setAiBezig(false);
+    }
     setDoel(nieuw);
     setProef(null);
     setFout(null);
@@ -217,12 +247,43 @@ export function IndelingEditor({ clientId, klantNaam, weergave, begin, bron, bur
   function bekijkVersie(v: IndelingVersie, voor: VersieDoel) {
     const c = conceptUitVersie(v, weergave, { doel: voor, bureau: bureauIndeling });
     if (!c) return;
-    wijzig(c, voorbeeldVanConcept(c, voor, bureauIndeling));
+    wijzig(c, false, voorbeeldVanConcept(c, voor, bureauIndeling));
     // Een bureauversie terugzetten raakt alleen de bureaustandaard: "Ook toepassen" gaat uit, zodat
     // Bevestigen niet ongemerkt ook de klanten met een eigen indeling meeneemt. Aanzetten kan daarna.
     if (voor === "bureau") setOokEigen(false);
     const r = versieRegel(v, voor, weergave, bureauIndeling);
     setBekeken({ id: v.id, doel: voor, wanneer: r.wanneer, meldingen: r.meldingen, volgtBureau: r.volgtBureau });
+  }
+
+  async function vraagVoorstel() {
+    aiVerzoek.current?.abort();
+    const ctrl = new AbortController();
+    aiVerzoek.current = ctrl;
+    setAiBezig(true);
+    setFout(null);
+    setAiStatus(null);
+    try {
+      const res = await fetch("/api/indeling/voorstel", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ clientId, weergave }),
+        signal: ctrl.signal,
+      }).catch(() => null);
+      const data = (await res?.json().catch(() => null)) as (AiVoorstelAntwoord & { error?: string }) | null;
+      if (ctrl.signal.aborted) return;
+      if (!res || !res.ok || !data) { setFout(data?.error ?? (res ? `Mislukt (${res.status})` : "Geen verbinding.")); return; }
+      const nog = data.resterend <= 5 ? ` Nog ${data.resterend} voorstellen vandaag.` : "";
+      if (data.soort === "voorstel") {
+        // Alleen een concept voor het live voorbeeld; opslaan doet alleen de knop Opslaan.
+        wijzig(conceptUitVoorstel(data.sjabloon, data.blokken, weergave, taal, { doel: huidigLijstDoel, bureau: bureauIndeling }), true);
+        setAiStatus(`${data.reden} Nog niet opgeslagen: kijk links en klik Opslaan, of Annuleren.${nog}`);
+      } else {
+        setAiStatus(`${data.reden}${nog}`);
+      }
+    } finally {
+      if (!ctrl.signal.aborted) setAiBezig(false);
+      if (aiVerzoek.current === ctrl) aiVerzoek.current = null;
+    }
   }
 
   // Slepen: alleen de volgorde; de knoppen doen hetzelfde voor wie niet kan slepen.
@@ -337,6 +398,17 @@ export function IndelingEditor({ clientId, klantNaam, weergave, begin, bron, bur
           {concept.volgt
             ? <p className="mt-1 text-micro text-muted-foreground">Volgt de {bron === "bureau" ? "bureaustandaard" : "standaard"} ({SJABLOON_LABEL[concept.sjabloon]}). Pas iets aan om een eigen indeling te maken.</p>
             : concept.aangepast && <p className="mt-1 text-micro text-muted-foreground">Eigen indeling op basis van {SJABLOON_LABEL[concept.sjabloon]}.</p>}
+          {rechten.ai && (
+            <div className="mt-2 space-y-1">
+              <button type="button" data-ai-voorstel-knop disabled={aiBezig || bezig} onClick={vraagVoorstel}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-border px-2.5 py-1 text-meta font-medium text-brand-gray hover:border-brand-blue disabled:opacity-40">
+                <Sparkles className="h-3.5 w-3.5" aria-hidden />
+                {aiBezig ? "Bezig…" : "Stel een indeling voor"}
+              </button>
+              {/* Altijd gemount (met de knop): een live region die pas met zijn inhoud verschijnt, wordt niet altijd voorgelezen. */}
+              <div data-ai-voorstel role="status" className="text-micro text-muted-foreground">{aiStatus}</div>
+            </div>
+          )}
         </section>
 
         <section aria-label="Blokken">
