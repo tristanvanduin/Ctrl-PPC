@@ -8,7 +8,8 @@
 //
 // DE REGEL. Een account wordt overgeslagen als zijn bureau voor die provider GEEN koppeling heeft
 // (geen rij in agency_connections, of een rij op 'ingetrokken') EN de omgeving geen terugval-token
-// voor die provider heeft. Een KAPOTTE koppeling ('fout', 'verlopen', 'actief' zonder token) wordt
+// voor die provider heeft. Voor Google telt sinds 8 december 2026 alleen de koppeling: het
+// omgevingstoken leest de app niet meer (lib/tenancy/credentials.ts). Een KAPOTTE koppeling ('fout', 'verlopen', 'actief' zonder token) wordt
 // niet overgeslagen: zie leesKoppelingStanden. Overgeslagen is geen sync_run en geen
 // failed-run; de cron noemt het per bureau in zijn antwoord en in het log, met het aantal.
 //
@@ -45,9 +46,14 @@ const log = logger.child("cron-koppeling");
 
 export type CronBron = "google" | SyncKanaal;
 
-/** Provider in agency_connections en de omgevingsvariabele met het terugval-token, per bron. */
-export const KOPPELING_VAN_BRON: Record<CronBron, { provider: Provider; terugvalToken: string; naam: string }> = {
-  google: { provider: "google_ads", terugvalToken: "GOOGLE_ADS_REFRESH_TOKEN", naam: "Google Ads" },
+/**
+ * Provider in agency_connections en de omgevingsvariabele met het terugval-token, per bron. Google
+ * heeft er sinds 8 december 2026 geen (null): het token van het platform leest de app niet meer
+ * (lib/tenancy/credentials.ts), dus een Google-account van een bureau zonder (of met een ingetrokken)
+ * koppeling wordt overgeslagen, ook met GOOGLE_ADS_REFRESH_TOKEN in de omgeving.
+ */
+export const KOPPELING_VAN_BRON: Record<CronBron, { provider: Provider; terugvalToken: string | null; naam: string }> = {
+  google: { provider: "google_ads", terugvalToken: null, naam: "Google Ads" },
   meta: { provider: "meta", terugvalToken: "META_ADS_ACCESS_TOKEN", naam: "Meta" },
   linkedin: { provider: "linkedin", terugvalToken: "LINKEDIN_REFRESH_TOKEN", naam: "LinkedIn" },
   microsoft: { provider: "microsoft_ads", terugvalToken: "MICROSOFT_ADS_REFRESH_TOKEN", naam: "Microsoft Ads" },
@@ -122,9 +128,11 @@ export function redenZonderCredentials(
   bron: CronBron,
   env: Record<string, string | undefined> = process.env
 ): string {
-  const { provider, naam } = KOPPELING_VAN_BRON[bron];
+  const { provider, naam, terugvalToken } = KOPPELING_VAN_BRON[bron];
   if (standen === null) {
-    return `geen credentials: geen actieve ${naam}-koppeling of terugval-token, of de kluis/omgeving is onvolledig (agency_connections was niet leesbaar)`;
+    return terugvalToken === null
+      ? `geen credentials: geen actieve ${naam}-koppeling, of de kluis is onvolledig (agency_connections was niet leesbaar)`
+      : `geen credentials: geen actieve ${naam}-koppeling of terugval-token, of de kluis/omgeving is onvolledig (agency_connections was niet leesbaar)`;
   }
   const stand = agencyId ? standen.get(`${agencyId}|${provider}`) : undefined;
   if (stand && !(stand.status === "actief" && stand.heeftToken)) {
@@ -136,7 +144,9 @@ export function redenZonderCredentials(
   if (stand && productCompleet) {
     return `geen credentials: de ${naam}-koppeling van dit bureau staat op 'actief', maar de kluis geeft geen bruikbaar token; opnieuw koppelen`;
   }
-  return `geen credentials: er is een ${naam}-koppeling of terugval-token, maar de credentials zijn niet samen te stellen (kluis leeg, of de product-sleutels ontbreken in de omgeving)`;
+  return terugvalToken === null
+    ? `geen credentials: er is een ${naam}-koppeling, maar de credentials zijn niet samen te stellen (kluis leeg, of de product-sleutels ontbreken in de omgeving)`
+    : `geen credentials: er is een ${naam}-koppeling of terugval-token, maar de credentials zijn niet samen te stellen (kluis leeg, of de product-sleutels ontbreken in de omgeving)`;
 }
 
 /** Het bureau per klant voor de kanaalparen. Null bij een leesfout (dan niets overslaan). */
@@ -166,6 +176,8 @@ export function heeftKoppelingOfTerugval(
 ): boolean {
   const { provider, terugvalToken } = KOPPELING_VAN_BRON[bron];
   if (agencyId && actief.has(`${agencyId}|${provider}`)) return true;
+  // Google: alleen de koppeling telt (geen terugval-token meer).
+  if (terugvalToken === null) return false;
   return !!(env[terugvalToken] ?? "").trim();
 }
 
@@ -208,14 +220,15 @@ export interface OvergeslagenBureau {
 
 /** Eén regel per bureau, voor het cron-antwoord en het log. Nooit een regel per account. */
 export function overgeslagenPerBureau<T>(bron: CronBron, overgeslagen: ReadonlyMap<string, readonly T[]>): OvergeslagenBureau[] {
-  const { naam } = KOPPELING_VAN_BRON[bron];
+  const { naam, terugvalToken } = KOPPELING_VAN_BRON[bron];
+  const zonderTerugval = terugvalToken === null ? "" : ", geen terugval-token";
   return [...overgeslagen.entries()]
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([agencyId, items]) => ({
       bron,
       agencyId,
       accounts: items.length,
-      regel: `overgeslagen: geen koppeling -- ${naam}, bureau ${agencyId}: ${items.length} ${items.length === 1 ? "account" : "accounts"} (geen of een ingetrokken koppeling in agency_connections, geen terugval-token)`,
+      regel: `overgeslagen: geen koppeling -- ${naam}, bureau ${agencyId}: ${items.length} ${items.length === 1 ? "account" : "accounts"} (geen of een ingetrokken koppeling in agency_connections${zonderTerugval})`,
     }));
 }
 

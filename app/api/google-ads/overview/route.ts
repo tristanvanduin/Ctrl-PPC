@@ -1,17 +1,16 @@
 import { NextRequest } from "next/server";
-import {
-  getAccountMetricsByMonth,
-  type GoogleAdsCredentials,
-} from "@/lib/api/google-ads";
+import { getAccountMetricsByMonth } from "@/lib/api/google-ads";
 import { googleAdsMonthlyToApiData } from "@/lib/api/adapter";
 import { HISTORIE_JAREN, googleMaandReeks, jaarOpJaar } from "@/lib/api/google-vergelijking";
 import { today } from "@/lib/reporting-date";
 import { addMonths, isValidMonth, monthIndex, type Month } from "@/lib/period/period-range";
-import { credentialsUitOmgeving } from "@/lib/tenancy/credentials";
+import { googleToegangAntwoord, googleToegangVoorBureau, googleProductGeconfigureerd, GOOGLE_TOEGANG_MELDING, type GoogleToegang } from "@/lib/tenancy/credentials";
+import { leesBureauPerKlant } from "@/lib/sync/cron-koppeling";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { eis } from "@/lib/analysis/db-veilig";
 import { dashboardConversionActionIds } from "@/lib/analysis/channel-conversion-config";
 import { toegestaneKlanten, klantIdVanGoogleKlant } from "@/lib/auth/klanttoegang";
+import { googleLeesfout } from "@/lib/tenancy/google-leesfout";
 
 /** De laatste dag van een maand, als YYYY-MM-DD. Dag 0 van de volgende maand. */
 function laatsteDag(m: Month): string {
@@ -53,9 +52,9 @@ export async function GET(request: NextRequest) {
     return Response.json({ error: "customerIds required" }, { status: 400 });
   }
 
-  const credentials = credentialsUitOmgeving();
-  if (!credentials) {
-    return Response.json({ error: "Not configured" }, { status: 500 });
+  // Zonder OAuth-client is er voor geen enkel bureau iets te lezen: dat is een serverfout, vóór de lus.
+  if (!googleProductGeconfigureerd()) {
+    return googleToegangAntwoord({ ok: false, toestand: "geen_product", agencyId: null, reden: null, melding: GOOGLE_TOEGANG_MELDING.geen_product, opnieuwKoppelen: false });
   }
 
   // Elk klantnummer is een klant, en de middleware ziet ze niet (hij kent alleen client_id en
@@ -83,28 +82,49 @@ export async function GET(request: NextRequest) {
   // dashboard alleen de aangevinkte, en stond één klant in hetzelfde venster op twee getallen. Eén
   // lezing voor alle accounts in plaats van één per account. Een leesfout wordt een 500 en geen
   // stille terugval op "alles": ongefilterde cijfers zien er net zo geloofwaardig uit. Zonder
-  // Supabase-configuratie (lokaal zonder database) is er geen selectie om te lezen.
+  // Supabase-configuratie is er ook geen bureau per klant, dus niets te lezen: 500.
   const selectie = new Map<string, string[] | undefined>();
   const sb = getSupabaseAdmin();
-  if (sb) {
-    try {
-      const rijen = eis(
-        await sb.from("client_settings").select("client_id, conversion_actions").in("client_id", customerIds.map((id) => `gads-${id}`)),
-        "client_settings (conversieacties)",
-      ) as { client_id?: string; conversion_actions?: unknown }[];
-      for (const rij of rijen) {
-        if (rij.client_id?.startsWith("gads-")) selectie.set(rij.client_id.slice(5), dashboardConversionActionIds(rij.conversion_actions));
-      }
-    } catch (error) {
-      return Response.json({ error: error instanceof Error ? error.message : "Onbekende fout" }, { status: 500 });
+  if (!sb) return Response.json({ error: "Supabase niet geconfigureerd" }, { status: 500 });
+  try {
+    const rijen = eis(
+      await sb.from("client_settings").select("client_id, conversion_actions").in("client_id", customerIds.map((id) => `gads-${id}`)),
+      "client_settings (conversieacties)",
+    ) as { client_id?: string; conversion_actions?: unknown }[];
+    for (const rij of rijen) {
+      if (rij.client_id?.startsWith("gads-")) selectie.set(rij.client_id.slice(5), dashboardConversionActionIds(rij.conversion_actions));
     }
+  } catch (error) {
+    return Response.json({ error: error instanceof Error ? error.message : "Onbekende fout" }, { status: 500 });
   }
+
+  // De koppeling per BUREAU (lib/tenancy/credentials.ts): elk account leest met het token van het
+  // bureau van zijn eigen klant, nooit met dat van het platform. Eén accounts-lezing voor alle
+  // klanten en één toegang per bureau; een account zonder bruikbare koppeling krijgt zijn eigen
+  // melding en wordt bij Google niet opgevraagd, de rest gaat door (een platformbeheerder met een
+  // ontkoppeld bureau in de lijst houdt zo de andere rijen).
+  const bureauPerKlant = await leesBureauPerKlant(sb, customerIds.map((id) => `gads-${id}`));
+  if (!bureauPerKlant) return Response.json({ error: "accounts niet leesbaar" }, { status: 500 });
+  const toegangPerBureau = new Map<string, Promise<GoogleToegang>>();
+  const toegangVoor = (customerId: string): Promise<GoogleToegang> => {
+    const agencyId = bureauPerKlant.get(`gads-${customerId}`) ?? null;
+    if (!agencyId) return googleToegangVoorBureau(sb, null);
+    if (!toegangPerBureau.has(agencyId)) toegangPerBureau.set(agencyId, googleToegangVoorBureau(sb, agencyId));
+    return toegangPerBureau.get(agencyId)!;
+  };
 
   // Het bereik loopt tot de laatste dag van de eindmaand; anders snijdt een .lte op de eerste
   // van de maand de hele maand eraf.
   const results = await Promise.allSettled(
     customerIds.map(async (customerId) => {
+      let gelezenMet: GoogleToegang | null = null;
       try {
+        const toegang = await toegangVoor(customerId);
+        if (!toegang.ok) {
+          return { customerId, error: toegang.melding, toestand: toegang.toestand, opnieuwKoppelen: toegang.opnieuwKoppelen };
+        }
+        gelezenMet = toegang;
+        const credentials = toegang.credentials;
         const convActionIds = selectie.get(customerId);
         const [monthlyRaw, historieRaw] = await Promise.all([
           getAccountMetricsByMonth(credentials, customerId, `${start}-01`, laatsteDag(end), convActionIds),
@@ -157,6 +177,9 @@ export async function GET(request: NextRequest) {
           monthlyConversions: monthly.map((m) => m.conversions),
         };
       } catch (err) {
+        // Een dood bureautoken (invalid_grant): de koppeling op 'verlopen' en de vaste melding.
+        const kapot = await googleLeesfout(sb, gelezenMet, err);
+        if (kapot) return { customerId, error: kapot.body.error, toestand: kapot.body.toestand, opnieuwKoppelen: true };
         return { customerId, error: err instanceof Error ? err.message : "Failed" };
       }
     })

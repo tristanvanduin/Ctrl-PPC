@@ -32,7 +32,7 @@ import { fetchStrategicContext } from "@/lib/analysis/expert-layers";
 import { syncMerchantProductSnapshots } from "@/lib/api/merchant-products";
 import { logger } from "@/lib/logger";
 import { supabaseForClient } from "@/lib/demo/server-supabase";
-import { credentialsUitOmgeving } from "@/lib/tenancy/credentials";
+import { googleToegangAntwoord, googleToegangVoorKlant } from "@/lib/tenancy/credentials";
 import { verbruikCredit, controleerSaldo } from "@/lib/analysis/credit-costs";
 import { vereisKlantToegangUitBody } from "@/lib/auth/server";
 import { klantIdVanGoogleKlant } from "@/lib/auth/klanttoegang";
@@ -126,9 +126,6 @@ export async function POST(request: NextRequest) {
   const apiKey = getOpenRouterKey();
   if (!apiKey) return Response.json({ error: "OPENROUTER_API_KEY niet geconfigureerd" }, { status: 500 });
 
-  const credentials = credentialsUitOmgeving();
-  if (!credentials) return Response.json({ error: "Google Ads API niet geconfigureerd" }, { status: 500 });
-
   let clientId: string;
   let customerId: string;
   try {
@@ -153,6 +150,13 @@ export async function POST(request: NextRequest) {
   if (klantIdVanGoogleKlant(String(customerId)) !== clientId) {
     return Response.json({ error: "Onvoldoende rechten" }, { status: 403 });
   }
+
+  // De Google Ads-koppeling van het bureau van DEZE klant (lib/tenancy/credentials.ts), nooit het
+  // token of de MCC van het platform. Vóór de creditcontrole: zonder koppeling geen credit en geen
+  // modelaanroep.
+  const toegang = await googleToegangVoorKlant(supabase, clientId);
+  if (!toegang.ok) return googleToegangAntwoord(toegang);
+  const credentials = toegang.credentials;
 
   try {
     const analysisDate = fmt(new Date());

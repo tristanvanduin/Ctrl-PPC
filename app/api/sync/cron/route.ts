@@ -114,7 +114,8 @@ export async function GET(request: NextRequest) {
   // ── NIET GEKOPPELD: OVERSLAAN, NIET FALEN ─────────────────────────────────
   //
   // Een account waarvan het bureau voor die provider geen koppeling heeft (geen rij, of
-  // 'ingetrokken') en de omgeving geen terugval-token, kan niet synchroniseren; dat is een
+  // 'ingetrokken') en, voor de kanalen, de omgeving geen terugval-token (Google kent sinds
+  // 8 december 2026 geen terugval meer), kan niet synchroniseren; dat is een
   // toestand, geen fout. Een KAPOTTE koppeling ('fout', 'verlopen') slaat hij niet over: die loopt
   // de gewone weg, schrijft een failed-run en telt mee voor de stilstandmelding. Hij
   // schrijft geen failed-run meer (dat waren er 70 per nacht), telt als "overgeslagen: geen

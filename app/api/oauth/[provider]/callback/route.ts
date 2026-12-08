@@ -13,7 +13,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { getAuthUser } from "@/lib/auth/server";
 import { can } from "@/lib/auth/roles";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
-import { OAUTH_PROVIDERS } from "@/lib/tenancy/oauth-providers";
+import { OAUTH_PROVIDERS, providerAangeboden } from "@/lib/tenancy/oauth-providers";
 import { bewaarKoppeling, leesKoppeling, markeerKoppelingFout, type Provider } from "@/lib/tenancy/koppelingen";
 import { bepaalMccNaKoppelen, type MccUitkomst } from "@/lib/tenancy/google-accountkeuze";
 import { exchangeAuthCode } from "@/lib/api/google-oauth";
@@ -39,6 +39,13 @@ export async function GET(req: NextRequest, context: { params: Promise<{ provide
 
   if (!isProvider(provider)) {
     return settingsRedirect(origin, "oauth_error=onbekende_provider");
+  }
+
+  // Zelfde vlag als de start-route: een uitgeschakelde provider wisselt nooit een code om.
+  if (!providerAangeboden(provider)) {
+    const res = settingsRedirect(origin, `oauth_error=${provider}_uitgeschakeld`);
+    res.cookies.delete(`oauth_state_${provider}`);
+    return res;
   }
 
   const providerError = searchParams.get("error");

@@ -7,8 +7,8 @@ import {
   type GoogleAdsCredentials, type GoogleKlantKeuze,
 } from "@/lib/api/google-ads";
 import { isGeslotenStatus } from "./google-accountkeuze-tekst";
-import { credentialsVoorBureau, googleProductsleutelsAanwezig } from "./credentials";
-import { leesKoppeling, zetKoppelingExternId } from "./koppelingen";
+import { googleToegangVoorBureau } from "./credentials";
+import { zetKoppelingExternId } from "./koppelingen";
 
 // ============================================================================
 // GOOGLE ADS: HET MCC EN DE ACCOUNTS VAN EEN BUREAU KIEZEN (blokkade 2 van de verificatie)
@@ -40,9 +40,9 @@ import { leesKoppeling, zetKoppelingExternId } from "./koppelingen";
 // zonder volgorde, dus "het eerste" bureau kan per verzoek een ander zijn, en hier volgen blijvende
 // inserts uit. (Live op 8 december 2026: geen enkele gebruiker in meer dan één bureau.)
 //
-// Credentials (bureauGoogleCredentials): alleen die van de BUREAUKOPPELING. Een terugval op de omgeving
-// (het platformtoken) telt als "geen bureaukoppeling": een bureaulijst ophalen met het token van het
-// platform zou de accounts van het platform-MCC aan dit bureau tonen.
+// Credentials (bureauGoogleCredentials): alleen die van de BUREAUKOPPELING, via googleToegangVoorBureau
+// (geen terugval op de omgeving sinds 8 december 2026, docs/google-bureautoken.md): een bureaulijst
+// ophalen met het token van het platform zou de accounts van het platform-MCC aan dit bureau tonen.
 //
 // Eén klant is één Google Ads-account. `accounts.client_id` is uniek (accounts_client_id_key), en een
 // Google-klant heet altijd gads-<klantnummer> (klantIdVanGoogleKlant; de topbalk, het scorebord, de
@@ -82,7 +82,7 @@ import { leesKoppeling, zetKoppelingExternId } from "./koppelingen";
 //
 // ── HET MCC NA KOPPELEN: NOOIT EEN VORIG MCC WISSEN ──────────────────────────
 //
-// credentialsVoorBureau gebruikt external_id als login-customer-id voor ALLE Google-syncs van het
+// googleToegangVoorBureau gebruikt external_id als login-customer-id voor ALLE Google-syncs van het
 // bureau. Een automatische wijziging na koppelen raakt dus elke bestaande klant, en de handmatige weg
 // (wijzigMcc) eist voor precies dat geval een bevestiging (nietBereikbaar). Daarom schrijft de callback
 // ALLEEN in het ene geval zonder twijfel: er stond geen MCC, het bureau heeft nog geen eigen
@@ -167,25 +167,31 @@ export function toegangGoogleAccountkeuze(user: AuthUser | null): ToegangUitkoms
 
 export type BureauCredUitkomst =
   | { ok: true; credentials: GoogleAdsCredentials; mcc: string | null }
-  | { ok: false; status: 409 | 503; reden: "geen_bureaukoppeling" | "koppeling_kapot" | "geen_productsleutels"; error: string };
+  | { ok: false; status: 409 | 503; reden: "geen_bureaukoppeling" | "koppeling_kapot" | "koppeling_onleesbaar" | "geen_productsleutels"; error: string };
 
+/**
+ * De credentials van de BUREAUKOPPELING, via googleToegangVoorBureau (lib/tenancy/credentials.ts),
+ * die sinds 8 december 2026 nooit meer op de omgeving terugvalt. Elke toestand zonder toegang krijgt
+ * hier een eigen reden, zodat de sectie in Instellingen niet "opnieuw verbinden" zegt waar dat niets
+ * oplost (productsleutels weg, koppeling tijdelijk niet leesbaar).
+ */
 export async function bureauGoogleCredentials(db: SupabaseClient, agencyId: string): Promise<BureauCredUitkomst> {
-  // Eerst de productsleutels: zonder die geeft credentialsVoorBureau ook null, en dan zou de melding
-  // "opnieuw verbinden" zeggen terwijl dat niets oplost.
-  if (!googleProductsleutelsAanwezig()) {
-    return { ok: false, status: 503, reden: "geen_productsleutels", error: "De Google-productsleutels ontbreken op de server. Neem contact op met support." };
+  const t = await googleToegangVoorBureau(db, agencyId);
+  if (t.ok) {
+    const mcc = normaliseerGoogleId(t.credentials.managerCustomerId ?? "");
+    return { ok: true, credentials: t.credentials, mcc };
   }
-  const cred = await credentialsVoorBureau(db, agencyId);
-  if (cred && cred.bron === "bureau") {
-    const mcc = normaliseerGoogleId(cred.credentials.managerCustomerId ?? "");
-    return { ok: true, credentials: cred.credentials, mcc };
+  switch (t.toestand) {
+    case "geen_product":
+      return { ok: false, status: 503, reden: "geen_productsleutels", error: "De Google-productsleutels ontbreken op de server. Neem contact op met support." };
+    case "niet_leesbaar":
+      return { ok: false, status: 503, reden: "koppeling_onleesbaar", error: "De Google Ads-koppeling van het bureau kon nu niet gelezen worden. Probeer het over een paar minuten opnieuw." };
+    case "kapot":
+      return { ok: false, status: 409, reden: "koppeling_kapot", error: "De Google Ads-koppeling van het bureau moet opnieuw verbonden worden." };
+    default:
+      // geen_bureau, niet_gekoppeld, ingetrokken: NOOIT het platformtoken gebruiken.
+      return { ok: false, status: 409, reden: "geen_bureaukoppeling", error: "Verbind Google Ads eerst met het eigen bureauaccount (knop hierboven)." };
   }
-  const koppeling = await leesKoppeling(db, agencyId, "google_ads");
-  if (koppeling && koppeling.status !== "ingetrokken") {
-    return { ok: false, status: 409, reden: "koppeling_kapot", error: "De Google Ads-koppeling van het bureau moet opnieuw verbonden worden." };
-  }
-  // Geen rij, een ingetrokken rij, of een terugval op de omgeving: NOOIT het platformtoken gebruiken.
-  return { ok: false, status: 409, reden: "geen_bureaukoppeling", error: "Verbind Google Ads eerst met het eigen bureauaccount (knop hierboven)." };
 }
 
 // ── Veilige foutmelding ─────────────────────────────────────────────────────

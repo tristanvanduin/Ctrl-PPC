@@ -57,10 +57,12 @@ omgeving), in `productDeel()` (`lib/tenancy/credentials.ts`) en in `productCompl
 `GOOGLE_ADS_DEVELOPER_TOKEN` stuurt `lib/api/google-ads.ts` geen `developer-token`-header mee
 (`developerTokenHeader`), ook geen lege; staat hij wel in de omgeving, dan gaat hij nog mee en negeert
 Google hem. Instellingen toont hem als "Optioneel, door Google uitgefaseerd", en de vlag `configured` van
-`/api/connections` is `credentialsUitOmgeving() !== null`, dus dezelfde regel als de sync (id of secret van
-alleen witruimte telt als leeg). Dat de twee lijsten van `productDeel()` en `productCompleet` gelijk blijven,
+`/api/connections` is `googleProductGeconfigureerd()` (sinds 8 december 2026: de OAuth-client staat er,
+koppelen kan; een refresh token in de omgeving telt niet meer mee), dus dezelfde regel als `productDeel()`
+(id of secret van alleen witruimte telt als leeg). Dat de twee lijsten van `productDeel()` en `productCompleet` gelijk blijven,
 toetst `lib/sync/__cron_koppeling_test.ts` (K-pariteit) over een reeks omgevingen. `lib/analysis/helpers.ts` had een eigen kopie van de
-omgevingscredentials die de token eiste; die gebruikt nu `credentialsUitOmgeving()`.
+omgevingscredentials die de token eiste; die gebruikt sinds 8 december 2026 `credentialsVoorKlant` (de
+koppeling van het bureau van de klant, geen terugval op de omgeving).
 Toetsen: `lib/api/__google_ads_developer_token_test.ts`, `lib/tenancy/__credentials_test.ts`,
 `lib/sync/__cron_koppeling_test.ts`, `lib/api/__overview_conversieselectie_test.ts`, kettingtest G-dt.
 
@@ -71,8 +73,9 @@ constante draagt dezelfde waarschuwing).
 
 **De wissel naar het nieuwe Cloud-project is meer dan twee variabelen.** Een refresh token hoort bij de
 OAuth-client die hem uitgaf. Met een nieuwe `GOOGLE_ADS_CLIENT_ID`/`_SECRET` wisselen de bestaande tokens
-niet meer om: `GOOGLE_ADS_REFRESH_TOKEN` in de omgeving moet opnieuw gegenereerd worden
-(`scripts/get-refresh-token.ts`, met de nieuwe client), en elk bureau moet opnieuw koppelen (Instellingen,
+niet meer om: `GOOGLE_ADS_REFRESH_TOKEN` in de omgeving (sinds 8 december 2026 alleen nog voor scripts
+zonder bureaucontext, zoals `scripts/backfill-google-ads.ts`; de app leest hem niet meer) moet opnieuw
+gegenereerd worden (`scripts/get-refresh-token.ts`, met de nieuwe client), en elk bureau moet opnieuw koppelen (Instellingen,
 "Verbinden met Google Ads"). Wat de nachtsync in de tussentijd schrijft, hangt af van Googles antwoord op
 de tokenwissel, en dat is niet live gezien:
 - `invalid_grant`: `toegangsfout` herkent het als `token_ingetrokken`, de run wordt `toegang_verlopen`

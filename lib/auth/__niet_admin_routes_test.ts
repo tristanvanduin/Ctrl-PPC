@@ -69,6 +69,9 @@ const RIJEN: Rij[] = [
   // is; of dat de bedoeling is, is een vraag aan de eigenaar (docs/kettingtest.md).
   { pad: "/api/agency/branding", methode: "PATCH", mw: "settings:write", route: "bureau-lid", bestand: "app/api/agency/branding/route.ts" },
   { pad: "/api/platform/god-view", methode: "GET", mw: "client:read", route: "platform", bestand: "app/api/platform/god-view/route.ts" },
+  // "Verbinding testen": de accountlijst van de Google Ads-koppeling van het EIGEN bureau
+  // (blokkade 1, 8 december 2026). Tot dan zonder enig slot, met het token van het platform.
+  { pad: "/api/google-ads?action=customers", methode: "GET", mw: "client:read", route: "connection:manage", bestand: "app/api/google-ads/route.ts" },
 ];
 
 const padZonderQuery = (p: string) => p.split("?")[0];
@@ -118,7 +121,9 @@ async function main() {
     platform: () => /vereisPlatform\(|isPlatform|scope !== ALL_CLIENTS/,
     "bureau-lid": () => /agencyIds\.includes\(/,
   };
-  const DATA = [/\.from\(/, /syncClient\(/, /draai(Meta|Linkedin|Microsoft)Sync\(/, /klantVanId\(/, /credentialsVoorBureau\(/, /kanaalAccounts\(/, /koppelKanaal\(/, /ontkoppelKanaal\(/, /leesKanaalKoppelingen\(/, /verbreekKoppeling|ontkoppel\(/, /exchange\w*AuthCode\(/, /syncMerchantProductSnapshots\(/];
+  const DATA = [/\.from\(/, /syncClient\(/, /draai(Meta|Linkedin|Microsoft)Sync\(/, /klantVanId\(/, /credentialsVoorBureau\(/, /kanaalAccounts\(/, /koppelKanaal\(/, /ontkoppelKanaal\(/, /leesKanaalKoppelingen\(/, /verbreekKoppeling|ontkoppel\(/, /exchange\w*AuthCode\(/, /syncMerchantProductSnapshots\(/,
+    // De Google-toegang van een bureau of klant (8 december 2026): ook een lezing, dus ná het slot.
+    /googleToegangVoor(Bureau|Klant)\(/, /credentialsVoorKlant\(/, /accountlijstVoorGebruiker\(/, /ontkoppelEnTrekIn\(/, /leesBureauPerKlant\(/];
   // Het slot alleen AANROEPEN is niet genoeg: de weigering moet ook terugkomen. Een handler met
   // `await vereisKlantToegangUitBody(...)` zonder `if (toegang) return toegang` liet anders iedereen
   // door en bleef hier groen (review kettingtest). Twee vormen: het resultaat in een const met
@@ -289,6 +294,7 @@ async function main() {
   await status("DELETE /api/kanaal-koppeling", kk.DELETE(post("/api/kanaal-koppeling", { client_id: "k1", kanaal: "meta" }, "DELETE")));
   await status("POST /api/oauth/google_ads/disconnect", (await import("../../app/api/oauth/[provider]/disconnect/route")).POST(new NextRequest("http://x/api/oauth/google_ads/disconnect", { method: "POST" }), ctx));
   await status("GET /api/admin/users", (await import("../../app/api/admin/users/route")).GET());
+  await status("GET /api/google-ads?action=customers", (await import("../../app/api/google-ads/route")).GET(new NextRequest("http://x/api/google-ads?action=customers")));
   await status("PATCH /api/agency/branding", (await import("../../app/api/agency/branding/route")).PATCH(post("/api/agency/branding", { agencyId: "bureau-a", brandGuide: {} }, "PATCH")));
   const start = await (await import("../../app/api/oauth/[provider]/start/route")).GET(new NextRequest("http://x/api/oauth/google_ads/start"), ctx);
   check("N-route oauth/start zonder sessie: redirect met oauth_error=google_ads_niet_geautoriseerd", start.status >= 300 && start.status < 400 && String(start.headers.get("location")).includes("oauth_error=google_ads_niet_geautoriseerd"), `${start.status} ${start.headers.get("location")}`);

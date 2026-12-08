@@ -1,9 +1,16 @@
 "use client";
 
 // Gedeelde kaart voor een platformkoppeling op de settingspagina. Toont de echte OAuth-status
-// (agency_connections via /api/connections) met een "Verbinden"/"Ontkoppelen"-knop, en valt terug
-// op de env-var-instructies (envFallback) zolang er geen koppeling is — zelfde tweesporen-gedrag
-// als credentialsVoorBureau in lib/tenancy/credentials.ts.
+// (agency_connections via /api/connections) met een "Verbinden"/"Ontkoppelen"-knop, en onder
+// "envFallback" wat er voor koppelen nodig is. Voor Google is er sinds 8 december 2026 geen tweede
+// spoor meer: de app leest het token van het platform uit de omgeving niet (lib/tenancy/credentials.ts),
+// dus alleen de OAuth-koppeling van het bureau telt. De kanalen houden hun env-terugval (O8).
+//
+// Ontkoppelen kan bij elke rij die niet is ingetrokken, ook een kapotte: anders bleef een verlopen
+// koppeling (met een geheim in de kluis en een toestemming bij Google) staan zonder knop om hem weg
+// te halen. Een waarschuwing van de route (revoke bij Google mislukt of overgeslagen) gaat via
+// onGewijzigd naar de PAGINA: deze kaart kan na het verversen verdwijnen (GA4/SC zonder vlag), en
+// dan ging een waarschuwing in zijn eigen state mee verloren.
 
 import { useState } from "react";
 import { CheckCircle2, XCircle, AlertTriangle, Loader2 } from "lucide-react";
@@ -39,15 +46,21 @@ interface KoppelingKaartProps {
   label: string;
   beschrijving: string;
   koppeling: KoppelingWeergave | null;
-  onGewijzigd: () => void;
+  /** Na (ont)koppelen; `waarschuwing` is de tekst van de route die de pagina moet tonen. */
+  onGewijzigd: (waarschuwing?: string) => void;
   envFallback: React.ReactNode;
+  /**
+   * Koppelen staat uit voor deze provider (GA4/SC zonder GOOGLE_GA4_SC_KOPPELEN): geen knop
+   * Verbinden, want de start-route weigert die toch. Een bestaande koppeling blijft te ontkoppelen.
+   */
+  koppelenUit?: boolean;
   /** Standaard "Alternatief: handmatig via .env.local" — pas aan voor providers zonder los env-pad. */
   envFallbackLabel?: string;
   /** Extra info-regel als de koppeling actief is, bv. het gekozen MCC/property/site. */
   actiefExtra?: React.ReactNode;
 }
 
-export function KoppelingKaart({ provider, label, beschrijving, koppeling, onGewijzigd, envFallback, envFallbackLabel, actiefExtra }: KoppelingKaartProps) {
+export function KoppelingKaart({ provider, label, beschrijving, koppeling, onGewijzigd, envFallback, envFallbackLabel, actiefExtra, koppelenUit }: KoppelingKaartProps) {
   const [bezig, setBezig] = useState(false);
   const [fout, setFout] = useState<string | null>(null);
 
@@ -56,6 +69,8 @@ export function KoppelingKaart({ provider, label, beschrijving, koppeling, onGew
   // vallen dan niet terug op de omgeving (R19), dus hier staat dat het bureau opnieuw moet koppelen.
   const actiefZonderToken = koppeling?.status === "actief" && !isActief;
   const verval = koppeling?.expiresAt ? beoordeelVervalTekst(koppeling.expiresAt) : null;
+  // Ook een kapotte koppeling is te ontkoppelen (en daarmee bij Google in te trekken).
+  const ontkoppelbaar = koppeling != null && koppeling.status !== "ingetrokken";
 
   function verbind() {
     window.location.href = `/api/oauth/${provider}/start`;
@@ -68,7 +83,7 @@ export function KoppelingKaart({ provider, label, beschrijving, koppeling, onGew
       const res = await fetch(`/api/oauth/${provider}/disconnect`, { method: "POST" });
       const data = await res.json();
       if (!res.ok || !data.ok) throw new Error(data.error ?? "Ontkoppelen mislukt");
-      onGewijzigd();
+      onGewijzigd(typeof data.waarschuwing === "string" ? data.waarschuwing : undefined);
     } catch (e) {
       setFout(e instanceof Error ? e.message : "Ontkoppelen mislukt");
     } finally {
@@ -127,14 +142,26 @@ export function KoppelingKaart({ provider, label, beschrijving, koppeling, onGew
               Laatste fout: {koppeling.lastError}
             </div>
           )}
-          <Button onClick={verbind} className="w-full gap-2">
-            Verbinden met {label}
-          </Button>
+          {koppelenUit ? (
+            <p className="text-xs text-muted-foreground">Koppelen staat uit voor {label}.</p>
+          ) : (
+            <Button onClick={verbind} className="w-full gap-2">
+              Verbinden met {label}
+            </Button>
+          )}
+          {ontkoppelbaar && (
+            <Button onClick={ontkoppel} variant="outline" className="w-full gap-2" disabled={bezig}>
+              {bezig ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
+              Ontkoppelen
+            </Button>
+          )}
           {fout && <p className="text-xs text-red-700">{fout}</p>}
-          <details className="text-xs text-muted-foreground">
-            <summary className="cursor-pointer font-semibold text-brand-gray">{envFallbackLabel ?? "Alternatief: handmatig via .env.local"}</summary>
-            <div className="mt-3">{envFallback}</div>
-          </details>
+          {!koppelenUit && (
+            <details className="text-xs text-muted-foreground">
+              <summary className="cursor-pointer font-semibold text-brand-gray">{envFallbackLabel ?? "Alternatief: handmatig via .env.local"}</summary>
+              <div className="mt-3">{envFallback}</div>
+            </details>
+          )}
         </div>
       )}
     </div>

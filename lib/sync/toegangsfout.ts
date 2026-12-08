@@ -101,9 +101,8 @@ export function syncStatusVoorReden(reden: string): "toegang_verlopen" | "failed
  * een sync die een performance_marketeer startte (sync:run, geen connection:manage). Het geheim zelf
  * verandert niet.
  *
- * Daarna geeft credentialsVoorBureau voor dit bureau null, OOK als de omgeving een
- * GOOGLE_ADS_REFRESH_TOKEN heeft (lib/tenancy/credentials.ts): geen stille terugval op het
- * platformtoken en het platform-MCC. De nachtcron schrijft dan elke nacht de reden "... staat op
+ * Daarna geeft credentialsVoorBureau voor dit bureau null (lib/tenancy/credentials.ts): Google kent
+ * sinds 8 december 2026 geen terugval op de omgeving meer, punt. De nachtcron schrijft dan elke nacht de reden "... staat op
  * 'verlopen' ...; opnieuw koppelen" (toegang_verlopen) tot het bureau opnieuw koppelt.
  */
 export async function verwerkGoogleToegang(

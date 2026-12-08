@@ -13,13 +13,15 @@
 // Een module en geen los script: de route komt pas binnen (dynamisch) nadat fetch en de omgeving
 // hieronder vervangen zijn, en zonder import of export deelt dit bestand voor tsc zijn
 // bovenste namen met elk ander los testscript.
-export {};
+import { nepBureauSupabase, nieuweBureauStaat } from "./__nep_bureau_supabase";
 
 // Zonder developer token: door Google uitgefaseerd; de route hoort zonder te werken.
 delete process.env.GOOGLE_ADS_DEVELOPER_TOKEN;
 process.env.GOOGLE_ADS_CLIENT_ID = "c";
 process.env.GOOGLE_ADS_CLIENT_SECRET = "s";
-process.env.GOOGLE_ADS_REFRESH_TOKEN = "r";
+// Geen GOOGLE_ADS_REFRESH_TOKEN: sinds 8 december 2026 leest de route met de koppeling van het
+// bureau van de klant (lib/tenancy/credentials.ts). Beide klanten horen bij bureau A.
+delete process.env.GOOGLE_ADS_REFRESH_TOKEN;
 delete process.env.GOOGLE_ADS_MANAGER_CUSTOMER_ID;
 process.env.NEXT_PUBLIC_SUPABASE_URL = "http://sb.invalid";
 process.env.SUPABASE_URL = "http://sb.invalid";
@@ -46,6 +48,10 @@ const INSTELLINGEN = [
 let instellingenFout = false;
 const googleVragen: { klant: string; vraag: string }[] = [];
 const supabaseVragen: string[] = [];
+const bureau = nieuweBureauStaat({
+  accounts: { "gads-123": "A", "gads-456": "A" },
+  koppelingen: { A: { status: "actief", token: "rt-A" } },
+});
 // Per searchStream-verzoek: stond er een developer-token-header in? Via de Headers-constructor, zodat
 // een header met waarde undefined (de tekst "undefined") als AANWEZIG telt, niet als afwezig.
 const devHeaders: boolean[] = [];
@@ -67,6 +73,8 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
   if (url.includes("oauth2") || url.includes("/token")) return json({ access_token: "a", expires_in: 3600 });
   if (url.startsWith("http://sb.invalid")) {
+    const nep = await nepBureauSupabase(bureau, url, init);
+    if (nep) return nep;
     supabaseVragen.push(decodeURIComponent(url));
     if (url.includes("client_settings")) {
       if (instellingenFout) return json({ message: "verbinding weg", code: "XX000" }, 500);
@@ -124,6 +132,16 @@ async function main() {
 
   check("zonder developer token: de route vraagt Google zonder developer-token-header",
     devHeaders.length > 0 && devHeaders.every((h) => h === false), JSON.stringify(devHeaders));
+
+  // Zonder koppeling van het bureau: geen enkel verzoek naar Google (geen terugval op de omgeving,
+  // ook niet met een platformtoken erin).
+  bureau.koppelingen = {};
+  process.env.GOOGLE_ADS_REFRESH_TOKEN = "rt-PLATFORM";
+  googleVragen.length = 0;
+  const zonderKoppeling = await overview.GET(vraag());
+  const zk = await zonderKoppeling.json() as { accounts: { customerId: string; toestand?: string }[] };
+  check("zonder koppeling: geen enkel searchStream-verzoek, ook met een platformtoken in de omgeving",
+    googleVragen.length === 0 && zk.accounts.every((x) => x.toestand === "niet_gekoppeld"), JSON.stringify({ n: googleVragen.length, zk }));
 
   console.log(`\n${passed} geslaagd, ${failed} gefaald`);
   process.exit(failed > 0 ? 1 : 0);

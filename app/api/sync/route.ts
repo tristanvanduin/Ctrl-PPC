@@ -5,8 +5,7 @@ import { syncClient } from "@/lib/sync/orchestrator";
 import type { GoogleAdsCredentials } from "@/lib/api/google-ads";
 import { supabaseForClient } from "@/lib/demo/server-supabase";
 import { klantVanId } from "@/lib/tenancy/klanten";
-import { credentialsVoorBureau } from "@/lib/tenancy/credentials";
-import { logger } from "@/lib/logger";
+import { googleToegangAntwoord, googleToegangVoorBureau } from "@/lib/tenancy/credentials";
 import { checkDataFreshness } from "@/lib/sync/freshness";
 import { datastandVoorKlant, type Datastand } from "@/lib/sync/datastand";
 import { verwerkGoogleToegang } from "@/lib/sync/toegangsfout";
@@ -58,20 +57,12 @@ export async function POST(request: NextRequest) {
     return Response.json({ error: `Client "${clientId}" heeft geen Google Ads koppeling` }, { status: 404 });
   }
 
-  // De credentials van het BUREAU van deze klant. Valt terug op de omgeving zolang het bureau nog
-  // niet gekoppeld heeft; `bron` maakt zichtbaar welke van de twee het werd, zodat een terugval
-  // niet stil blijft. Zie de kop van lib/tenancy/credentials.ts.
-  const cred = await credentialsVoorBureau(supabase, klant.agencyId);
-  if (!cred) {
-    // Ook bij een bureaukoppeling op 'verlopen', 'fout' of 'actief' zonder bruikbaar token: dan geen terugval op de omgeving
-    // (lib/tenancy/credentials.ts), en de knop hoort te zeggen wat de mens moet doen.
-    return Response.json({ error: "Google Ads credentials niet beschikbaar: de koppeling van dit bureau staat op verlopen of fout, of op actief zonder bruikbaar token (opnieuw koppelen via Instellingen), of er is geen koppeling en geen terugval-token, of de product-sleutels ontbreken" }, { status: 500 });
-  }
-  if (cred.bron === "omgeving" && klant.agencyId) {
-    logger.warn("[sync] bureau heeft geen eigen koppeling, terugval op de omgeving", {
-      clientId, agencyId: klant.agencyId,
-    });
-  }
+  // De credentials van het BUREAU van deze klant (lib/tenancy/credentials.ts). Geen terugval op de
+  // omgeving meer: zonder bruikbare koppeling (geen, ingetrokken, kapot) zegt de knop wat de mens
+  // moet doen (409, "koppel opnieuw" waar dat helpt), en alleen een ontbrekende OAuth-client is 500.
+  const google = await googleToegangVoorBureau(supabase, klant.agencyId);
+  if (!google.ok) return googleToegangAntwoord(google);
+  const cred = { credentials: google.credentials, bron: "bureau" as const };
 
   try {
     const result = await syncClient({

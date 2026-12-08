@@ -69,6 +69,14 @@ const GEDEELD = {
   credentialsUitOmgeving: "lib/tenancy/credentials.ts",
   credentialsVoorBureau: "lib/tenancy/credentials.ts",
   credentialsVoorKlant: "lib/tenancy/credentials.ts",
+  // De bureaugrens voor Google (8 december 2026): één plek, anders leest een vergeten kopie weer
+  // via het token en de MCC van het platform.
+  googleToegangVoorBureau: "lib/tenancy/credentials.ts",
+  googleToegangVoorKlant: "lib/tenancy/credentials.ts",
+  googleToegangAntwoord: "lib/tenancy/credentials.ts",
+  trekGoogleTokenIn: "lib/api/google-oauth.ts",
+  ontkoppelEnTrekIn: "lib/tenancy/koppelingen.ts",
+  providerAangeboden: "lib/tenancy/oauth-providers.ts",
   // De OAuth-koppeling en het geheim erachter. Eén deur naar de vault.
   leesKoppeling: "lib/tenancy/koppelingen.ts",
   bewaarKoppeling: "lib/tenancy/koppelingen.ts",

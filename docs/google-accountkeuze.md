@@ -28,7 +28,7 @@ Geen migratie: het MCC staat in `agency_connections.external_id`, de klant in `a
 
 ## Het MCC na koppelen
 
-`credentialsVoorBureau` gebruikt `external_id` als `login-customer-id` voor ALLE Google-syncs van het bureau.
+`googleToegangVoorBureau` (en `credentialsVoorBureau` erboven) gebruikt `external_id` als `login-customer-id` voor ALLE Google-syncs van het bureau.
 De callback schrijft daarom alleen in het ene geval zonder twijfel, en wist nooit een vorig MCC:
 
 | Situatie | Schrijft | `google_mcc=` |
@@ -68,8 +68,10 @@ op (`klantGegevens`, FROM customer): alleen een manager wordt geaccepteerd. Zond
 
 - Recht `connection:manage` (admin, it). Viewer, beurs_manager, brand_strateeg en performance_marketeer: 403.
   Geen sessie: 401. Het bureau komt uit de sessie, nooit uit het verzoek.
-- Alleen de credentials van de BUREAUKOPPELING; een terugval op de omgeving telt als "geen bureaukoppeling"
-  (409), nooit het platformtoken. Ontbreken de productsleutels: 503, niet "opnieuw verbinden".
+- Alleen de credentials van de BUREAUKOPPELING, via `googleToegangVoorBureau` (geen terugval op de omgeving,
+  `docs/google-bureautoken.md`), nooit het platformtoken. Geen rij of ingetrokken: 409 "geen bureaukoppeling";
+  kapot: 409 "opnieuw verbinden"; rij niet leesbaar: 503 (`koppeling_onleesbaar`); productsleutels weg: 503,
+  niet "opnieuw verbinden".
 - Eén klant is één Google Ads-account (`accounts.client_id` is uniek). Een Google-klant heet altijd
   `gads-<klantnummer>`; de browser stuurt geen klant-id mee.
 - De server vertrouwt alleen zijn eigen verse lijst (`niet_onder_mcc` anders); zonder MCC is dat de volledige

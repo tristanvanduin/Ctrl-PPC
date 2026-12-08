@@ -1,16 +1,21 @@
-// Trekt een platformkoppeling in: het geheim uit de vault, de rij op 'ingetrokken'. Zie
-// trekKoppelingIn (lib/tenancy/koppelingen.ts) voor waarom de rij blijft staan.
+// Trekt een platformkoppeling in: het geheim uit de vault, de rij op 'ingetrokken', en bij Google
+// ook het token bij Google zelf (oauth2.googleapis.com/revoke). Zie ontkoppelEnTrekIn
+// (lib/tenancy/koppelingen.ts) voor de volgorde en waarom de rij blijft staan.
+//
+// Geen vlag: ook een uitgeschakelde provider (GA4, Search Console) moet altijd te ontkoppelen zijn.
 import type { NextRequest } from "next/server";
 import { requireCapability } from "@/lib/auth/server";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { OAUTH_PROVIDERS } from "@/lib/tenancy/oauth-providers";
-import { trekKoppelingIn, type Provider } from "@/lib/tenancy/koppelingen";
+import { ontkoppelEnTrekIn, type Provider } from "@/lib/tenancy/koppelingen";
 
 export const dynamic = "force-dynamic";
 
 function isProvider(v: string): v is Provider {
   return Object.prototype.hasOwnProperty.call(OAUTH_PROVIDERS, v);
 }
+
+const MYACCOUNT = "myaccount.google.com/permissions";
 
 export async function POST(_req: NextRequest, context: { params: Promise<{ provider: string }> }) {
   const { provider } = await context.params;
@@ -25,7 +30,37 @@ export async function POST(_req: NextRequest, context: { params: Promise<{ provi
   const supabase = getSupabaseAdmin();
   if (!supabase) return Response.json({ error: "Database niet geconfigureerd" }, { status: 500 });
 
-  const result = await trekKoppelingIn(supabase, user.agencyIds[0], provider);
-  if (!result.ok) return Response.json({ error: result.fout ?? "Ontkoppelen mislukt" }, { status: 500 });
-  return Response.json({ ok: true });
+  const agencyId = user.agencyIds[0];
+  const result = await ontkoppelEnTrekIn(supabase, agencyId, provider);
+  if (result.revoke === "mislukt") {
+    // Nooit het token: alleen bureau, provider en de reden van Google.
+    console.warn(`[oauth-disconnect] revoke bij Google mislukt voor bureau ${agencyId}, ${provider}: ${result.revokeFout}`);
+  }
+  if (!result.ok) {
+    const bijGoogle = result.revoke === "ingetrokken" || result.revoke === "al_ongeldig"
+      ? " Het token is wel uit de kluis gewist en bij Google ingetrokken."
+      : result.revoke === "niet_geprobeerd" ? "" : " Het token is wel uit de kluis gewist.";
+    return Response.json({ error: `${result.fout ?? "Ontkoppelen mislukt"}.${bijGoogle}`, revoke: result.revoke }, { status: 500 });
+  }
+
+  if (result.revoke === "mislukt") {
+    return Response.json({
+      ok: true, revoke: result.revoke,
+      waarschuwing: `Ontkoppeld: het token is uit Ctrl PPC verwijderd. Het intrekken bij Google is niet bevestigd (${result.revokeFout}). Verwijder Ctrl PPC zo nodig zelf bij ${MYACCOUNT}.`,
+    });
+  }
+  if (result.revoke === "overgeslagen") {
+    const label = (ps: readonly Provider[] | undefined) => (ps ?? []).map((p) => OAUTH_PROVIDERS[p].label).join(" en ");
+    const namen = label(result.andereGoogleKoppelingen);
+    const onleesbaar = label(result.onleesbareGoogleKoppelingen);
+    const waarom = [
+      namen ? `dit bureau ook ${namen} gekoppeld heeft` : "",
+      onleesbaar ? `de koppeling ${onleesbaar} nu niet te lezen was` : "",
+    ].filter(Boolean).join(", en ");
+    return Response.json({
+      ok: true, revoke: result.revoke,
+      waarschuwing: `Ontkoppeld: het token is uit Ctrl PPC verwijderd. De toestemming bij Google is niet ingetrokken, omdat ${waarom}: Google trekt per Google-account de hele toestemming in, en dan zou die koppeling ook stoppen. Ontkoppel die eerst, of verwijder Ctrl PPC zelf bij ${MYACCOUNT}.`,
+    });
+  }
+  return Response.json({ ok: true, revoke: result.revoke });
 }

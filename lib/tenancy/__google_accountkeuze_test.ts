@@ -85,6 +85,8 @@ function nepDb(opties: {
   insertFout?: (rij: Rij) => { code?: string; message: string } | null;
   /** Gooit bij elke leesactie (netwerkfout). */
   leesGooit?: boolean;
+  /** Een leesfout (time-out) op agency_connections, zonder te gooien. */
+  koppelingLeesFout?: boolean;
   updateGooit?: boolean;
 } = {}) {
   const tabellen: Record<string, Rij[]> = {
@@ -128,6 +130,7 @@ function nepDb(opties: {
       return {
         select() {
           if (opties.leesGooit) throw new Error("netwerk weg");
+          if (opties.koppelingLeesFout && tabel === "agency_connections") return keten(() => ({ data: null, error: { message: "time-out" } }));
           return keten(() => ({ data: rijen().filter(pred).map((r) => ({ ...r })), error: null }));
         },
         insert(rij: Rij) {
@@ -343,6 +346,15 @@ async function main(): Promise<void> {
   {
     const r = await bureauGoogleCredentials(nepDb({ koppelingen: [koppelingRij(A)], kluis: {} }) as never, A);
     check("T-C6 actief zonder bruikbaar token in de kluis -> koppeling_kapot", !r.ok && r.reden === "koppeling_kapot", JSON.stringify(r));
+  }
+  {
+    // Na de samenvoeging met de bureautoken-bouw: een leesfout op agency_connections is geen "geen rij"
+    // en geen "opnieuw verbinden", maar 503 (googleToegangVoorBureau, niet_leesbaar). Ook met
+    // omgevingstoken: nooit het platformtoken.
+    process.env.GOOGLE_ADS_REFRESH_TOKEN = "PLATFORM-RT";
+    const r = await bureauGoogleCredentials(nepDb({ koppelingen: [koppelingRij(A)], kluis: kluisA, koppelingLeesFout: true }) as never, A);
+    check("T-C7 koppeling niet leesbaar -> 503 koppeling_onleesbaar", !r.ok && r.status === 503 && r.reden === "koppeling_onleesbaar", JSON.stringify(r));
+    delete process.env.GOOGLE_ADS_REFRESH_TOKEN;
   }
 
   // ── T-L de accountlijst, met de echte Google-functies achter een nep-fetch ─

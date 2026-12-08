@@ -25,7 +25,8 @@ import {
   googleAdsWeeklyByYear,
   type YearDataInput,
 } from "@/lib/api/adapter";
-import { credentialsUitOmgeving } from "@/lib/tenancy/credentials";
+import { googleToegangAntwoord, googleToegangVoorKlant } from "@/lib/tenancy/credentials";
+import { googleLeesfout } from "@/lib/tenancy/google-leesfout";
 import { standaardJaardoel } from "@/lib/analysis/standaard-jaardoel";
 import { vereisKlantToegangUitBody } from "@/lib/auth/server";
 import { klantIdVanGoogleKlant } from "@/lib/auth/klanttoegang";
@@ -63,17 +64,14 @@ export async function GET(request: NextRequest) {
     }
   }
 
-  const credentials = credentialsUitOmgeving();
-  if (!credentials) {
-    return Response.json({ error: "Google Ads API not configured" }, { status: 500 });
-  }
-
-  const customerId = request.nextUrl.searchParams.get("customerId");
-  if (!customerId) {
-    return Response.json({ error: "customerId is required" }, { status: 400 });
-  }
-
+  const customerId = demoCid;
+  // De koppeling van het bureau van DEZE klant (lib/tenancy/credentials.ts), na het slot. Geen
+  // terugval op het token of de MCC van het platform: zonder koppeling een 409 met de melding.
   const sb = getSupabaseAdmin();
+  if (!sb) return Response.json({ error: "Supabase niet geconfigureerd" }, { status: 500 });
+  const toegang = await googleToegangVoorKlant(sb, klantIdVanGoogleKlant(customerId));
+  if (!toegang.ok) return googleToegangAntwoord(toegang);
+  const credentials = toegang.credentials;
 
   try {
     // Welke conversieacties meetellen, uit client_settings.conversion_actions: dezelfde lijst
@@ -402,6 +400,9 @@ export async function GET(request: NextRequest) {
       changeHistory: changeHistoryRaw,
     });
   } catch (error) {
+    // Een dood bureautoken (invalid_grant): de koppeling op 'verlopen' en de vaste 409, niet de ruwe tekst.
+    const kapot = await googleLeesfout(sb, toegang, error);
+    if (kapot) return Response.json(kapot.body, { status: kapot.status });
     const message = error instanceof Error ? error.message : "Unknown error";
     return Response.json({ error: message }, { status: 500 });
   }

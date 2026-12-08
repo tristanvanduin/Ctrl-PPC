@@ -5,6 +5,23 @@ import { logger } from "@/lib/logger";
 const MERCHANT_API_BASE = "https://merchantapi.googleapis.com/products/v1";
 const DEFAULT_CACHE_HOURS = 24;
 
+/**
+ * De scope die de Merchant API vraagt. De Google Ads-koppeling van een bureau vraagt alleen adwords
+ * (lib/tenancy/oauth-providers.ts), dus met een bureautoken is Merchant live NIET te lezen: Google
+ * gaf dan een 403 (onvoldoende scope) die hier als "sync faalde" las. Een eigen Merchant-scope is
+ * een aparte toestemming en dus een aparte Google-verificatie; tot die er is, leest Merchant alleen
+ * uit de opgeslagen snapshots (docs/google-verificatie-aanvraag.md).
+ */
+export const MERCHANT_SCOPE = "https://www.googleapis.com/auth/content";
+
+/** Ontbreekt de Merchant-scope aantoonbaar? Undefined scopes (omgeving, scripts) = onbekend = niet. */
+export function merchantScopeOntbreekt(credentials: GoogleAdsCredentials): boolean {
+  return credentials.scopes !== undefined && !credentials.scopes.includes(MERCHANT_SCOPE);
+}
+
+export const MERCHANT_GEEN_SCOPE_MELDING =
+  "De Google Ads-koppeling van dit bureau geeft geen toegang tot Merchant Center (de toestemming dekt alleen Google Ads). Merchant leest daarom alleen de opgeslagen producten.";
+
 function isMissingTableError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
   return /merchant_product_snapshots/i.test(message) && /schema cache|does not exist|relation/i.test(message);
@@ -160,10 +177,9 @@ async function readMerchantConfig(
     .maybeSingle();
 
   return {
-    merchantAccountId:
-      (data?.merchant_account_id as string | null | undefined) ??
-      process.env.GOOGLE_MERCHANT_ACCOUNT_ID ??
-      null,
+    // Alleen het account van de KLANT. Hier stond een terugval op GOOGLE_MERCHANT_ACCOUNT_ID: een
+    // platformaccount, gelezen met het token van een bureau voor een klant zonder eigen account.
+    merchantAccountId: (data?.merchant_account_id as string | null | undefined) ?? null,
     feedLabel: (data?.merchant_feed_label as string | null | undefined) ?? process.env.GOOGLE_MERCHANT_FEED_LABEL ?? null,
     contentLanguage:
       (data?.merchant_content_language as string | null | undefined) ??
@@ -262,6 +278,14 @@ export async function syncMerchantProductSnapshots(opts: {
       message: cached.length > 0
         ? "Merchant cache gebruikt omdat live Merchant-config ontbreekt."
         : "Geen Merchant-accountconfig beschikbaar.",
+    };
+  }
+
+  if (merchantScopeOntbreekt(credentials)) {
+    return {
+      tracker: cached.length > 0 ? "stale_cache" : "unavailable",
+      products: cached,
+      message: MERCHANT_GEEN_SCOPE_MELDING,
     };
   }
 

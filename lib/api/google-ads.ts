@@ -24,6 +24,12 @@ export interface GoogleAdsCredentials {
   clientSecret: string;
   refreshToken: string;
   managerCustomerId?: string;
+  /**
+   * De scopes die de bureaukoppeling toekende (agency_connections.scopes). Undefined = onbekend
+   * (credentials uit de omgeving, alleen scripts). Merchant leest alleen live met de content-scope
+   * (lib/api/merchant-products.ts); de Google Ads-koppeling vraagt alleen adwords.
+   */
+  scopes?: readonly string[];
 }
 
 export interface GoogleAdsCustomer {

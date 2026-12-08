@@ -73,11 +73,13 @@ const BESTANDEN: { pad: string; uitleg: string[]; zichtbaar?: string[] }[] = [
     uitleg: ["Selecteer welke klanten zichtbaar zijn in het menu.", "Bundel accounts en leg vast wat de bundel betekent.",
       "is een antwoord: kies dan Specialist of Vrije map", "het naamalgoritme hem bij elke ronde", "API-koppelingen en dashboardconfiguratie",
       "Credentials verlaten nooit de server", "Unified Adapter", "deterministische demo data",
-      "gebruikt de koppeling van het platform, niet die van je bureau"],
+      "telt de accounts die de koppeling van je bureau bereikt",
+      // GA4 en Search Console staan uit tot hun eigen Google-verificatie (8 december 2026).
+      "vragen een eigen Google-verificatie van hun toegangsrechten"],
     zichtbaar: ["{visibleCount} van {allClients.length} zichtbaar.", "{groups.length} groep", "om live data te gebruiken",
       "Klanten van je bureau kies je onder Google Ads-accounts hieronder.",
       // Een waarschuwing bij de verwijderknop: wie hem niet ziet, verwijdert en krijgt de groep terug.
-      "Verwijderen helpt niet: de groep komt bij de volgende ronde terug."] },
+      "Verwijderen helpt niet: de groep komt bij de volgende ronde terug.", "nog niet te koppelen."] },
   { pad: "components/dashboard/client-settings.tsx",
     uitleg: ["Activeer de KPIs waar deze klant op stuurt", "Selecteer welke Google Ads-conversie-acties",
       "Waar deze klant in valt.", "Weet je het niet zeker? Laat leeg", "Staat je niche er niet bij?",
