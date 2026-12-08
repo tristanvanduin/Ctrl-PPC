@@ -61,7 +61,9 @@ Object.assign(globalThis, {
   window: {
     document: doc, location: { search: "", pathname: "/", href: "http://x/", hostname: "x" },
     addEventListener: noop, removeEventListener: noop, dispatchEvent: noop, getSelection: () => null,
-    HTMLIFrameElement: Leeg, HTMLElement: Leeg, matchMedia: () => ({ matches: false, addEventListener: noop, removeEventListener: noop }),
+    // Element en Node ook op window: de i-knoppen (Uitleg, Base UI-tooltip) laten floating-ui
+    // `instanceof getWindow(el).Element` doen, en zonder deze twee is dat een TypeError.
+    HTMLIFrameElement: Leeg, HTMLElement: Leeg, Element: Leeg, Node: Leeg, matchMedia: () => ({ matches: false, addEventListener: noop, removeEventListener: noop }),
   },
   document: doc, HTMLElement: Leeg, HTMLInputElement: Leeg, Element: Leeg, Node: Leeg,
 });

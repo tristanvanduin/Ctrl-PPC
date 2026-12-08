@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { Loader2, Sparkles, Calendar, AlertCircle, AlertTriangle, CheckCircle2, Info } from "lucide-react";
 import { isDemoClient } from "@/lib/demo/demo-mode";
+import { Uitleg } from "@/components/ui/uitleg";
 import { dekkingUitPeriode, type DekkingRegel } from "@/lib/analysis/dekking-tekst";
 
 // Master Synthesis (Pijler 6): kanaaloverstijgende hypotheses uit de al-berekende
@@ -118,10 +119,13 @@ export function MasterSynthesisAnalysis({ clientId }: { clientId: string }) {
         <div className="px-5 py-3 border-b border-border flex items-center gap-2">
           <Sparkles className="w-4.5 h-4.5 text-brand-blue-ink" />
           <div className="flex-1">
-            <h3 className="text-title font-semibold text-brand-gray">Master Synthesis</h3>
-            <p className="text-micro text-muted-foreground mt-0.5">
-              Synthetiseert de laatste kanaal-aanbevelingen en de cross-channel-feiten tot hypotheses die alleen zichtbaar worden door kanalen samen te lezen. Landt in de goedkeuringswachtrij.
-            </p>
+            {/* Wat deze analyse doet, staat achter de i (besluit eigenaar, 7 december 2026). */}
+            <h3 className="text-title font-semibold text-brand-gray">
+              Master Synthesis
+              <Uitleg label="Uitleg bij Master Synthesis" className="ml-1.5 align-middle">
+                Synthetiseert de laatste kanaal-aanbevelingen en de cross-channel-feiten tot hypotheses die alleen zichtbaar worden door kanalen samen te lezen. Landt in de goedkeuringswachtrij.
+              </Uitleg>
+            </h3>
           </div>
           <button
             onClick={run}

@@ -187,6 +187,7 @@ function HypothesesWorkflow({ clientId, refreshKey, onWorkflowChange, workflowCh
       icon={<Beaker className="w-4 h-4 text-purple-500" />}
       title={`Hypotheses workflow — ${WF_LABEL[workflowChannel]}`}
       defaultOpen={pendingCount > 0}
+      uitleg="Bron: laatste structured_monthly_v2 output. Accepteren zet alle gekoppelde taken door naar sprintplanning."
       meta={
         <span className={`px-2 py-0.5 text-micro font-bold rounded-full ${pendingCount > 0 ? "bg-purple-100 text-purple-600" : "bg-gray-100 text-muted-foreground"}`}>
           {pendingCount} pending / {hypotheses.length} totaal
@@ -194,9 +195,6 @@ function HypothesesWorkflow({ clientId, refreshKey, onWorkflowChange, workflowCh
       }
     >
       <div className="p-5">
-      <p className="text-micro text-muted-foreground mb-4">
-        Bron: laatste `structured_monthly_v2` output. Accepteren zet alle gekoppelde taken door naar sprintplanning.
-      </p>
 
       <div className="space-y-3">
         {hypotheses.map((item) => {

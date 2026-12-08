@@ -1,9 +1,10 @@
 "use client";
 
 import { useState } from "react";
-import { Calculator, ArrowRight, Info } from "lucide-react";
+import { Calculator, ArrowRight } from "lucide-react";
 import { useChannelRunRateModel, type ChannelKind } from "@/lib/analysis/use-channel-run-rate";
 import { Laadvlak } from "@/components/ui/laadvlak";
+import { Uitleg } from "@/components/ui/uitleg";
 
 // Budgetscenario-equivalent van BudgetScenario.tsx (Google), voor Meta/LinkedIn. Zelfde UX
 // (slider, presets, before/after-kaarten, constante-CPA-aanname), maar op de run-rate-basis in
@@ -46,14 +47,24 @@ export function ChannelBudgetScenario({ clientId, channel }: { clientId: string;
 
   return (
     <div className="bg-card rounded-xl border border-border p-6 shadow-sm">
-      <div className="flex items-center gap-2 mb-1">
-        <Calculator className="w-5 h-5 text-brand-blue-ink" />
-        <h3 className="text-title font-semibold text-brand-blue-ink">Budgetscenario — {cfg.label}</h3>
+      {/* De methode en de aanname achter een i naast de titel (besluit eigenaar, 7 december 2026). */}
+      <div className="flex items-center gap-2 mb-5">
+        <Calculator className="w-5 h-5 shrink-0 text-brand-blue-ink" />
+        <h3 className="min-w-0 text-title font-semibold text-brand-blue-ink">
+          Budgetscenario — {cfg.label}
+          <Uitleg label="Uitleg bij het budgetscenario" className="ml-1.5 align-middle">
+            <span className="block">
+              Wat levert een budgetwijziging op voor de volgende volle maand? Berekend met constante CPA
+              {scenarioTeRekenen ? ` (${fmt(currentCpa)})` : ""} — geen seizoenscorrectie, dezelfde run-rate-basis als hierboven.
+            </span>
+            <span className="mt-1.5 block">
+              Aanname: CPA blijft constant bij budgetwijziging. Extra {cfg.convLabel.toLowerCase()} = extra spend ÷ huidige CPA
+              {scenarioTeRekenen ? ` (${fmt(currentCpa)})` : ""}. Baseline is de volgende-maand-trend, geen jaardoel — daarvoor
+              ontbreekt de meerjarige historie die Google's kalenderjaar-prognose wel heeft.
+            </span>
+          </Uitleg>
+        </h3>
       </div>
-      <p className="text-body text-muted-foreground mb-5">
-        Wat levert een budgetwijziging op voor de volgende volle maand? Berekend met constante CPA
-        {scenarioTeRekenen ? ` (${fmt(currentCpa)})` : ""} — geen seizoenscorrectie, dezelfde run-rate-basis als hierboven.
-      </p>
 
       <div className="mb-6">
         <div className="flex items-center justify-between mb-2">
@@ -110,14 +121,6 @@ export function ChannelBudgetScenario({ clientId, channel }: { clientId: string;
         <div className="text-center py-4 text-body text-muted-foreground">Verschuif de slider om een scenario te berekenen</div>
       )}
 
-      <div className="mt-4 flex items-start gap-2 text-meta text-muted-foreground">
-        <Info className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-        <span>
-          Aanname: CPA blijft constant bij budgetwijziging. Extra {cfg.convLabel.toLowerCase()} = extra spend ÷ huidige CPA
-          {scenarioTeRekenen ? ` (${fmt(currentCpa)})` : ""}. Baseline is de volgende-maand-trend, geen jaardoel — daarvoor
-          ontbreekt de meerjarige historie die Google's kalenderjaar-prognose wel heeft.
-        </span>
-      </div>
     </div>
   );
 }

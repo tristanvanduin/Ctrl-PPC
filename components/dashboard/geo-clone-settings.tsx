@@ -7,6 +7,7 @@ import { getClientSettings } from "@/lib/client-settings";
 import { FAIR_GEO_CLONES } from "@/lib/fair/geo-clone-catalog";
 import { dbUpsert } from "@/lib/data-access/client-write";
 import { dbSelectOne } from "@/lib/data-access/client-read";
+import { Uitleg } from "@/components/ui/uitleg";
 import {
   resolveGeoCloneSettings,
   type AccountSettings,
@@ -169,9 +170,13 @@ export function GeoCloneSettingsPanel({ clientId, geoClone }: { clientId: string
 
   return (
     <div className="space-y-6">
-      <div className="rounded-md border border-blue-200 bg-blue-50 px-4 py-2.5 text-meta text-blue-800">
-        Instellingen voor <strong>{label}</strong> ({geoClone}). Laat je een veld leeg, dan <strong>erft</strong> deze
-        beurs de waarde van het account. Alleen afwijkingen worden per beurs opgeslagen.
+      {/* Welke beurs dit is blijft zichtbaar; hoe het erven werkt staat achter de i. */}
+      <div className="flex items-center gap-1.5 rounded-md border border-blue-200 bg-blue-50 px-4 py-2.5 text-meta text-blue-800">
+        <span className="min-w-0">Instellingen voor <strong>{label}</strong> ({geoClone})</span>
+        <Uitleg label={`Uitleg bij instellingen voor ${label}`}>
+          Laat je een veld leeg, dan <strong>erft</strong> deze beurs de waarde van het account. Alleen
+          afwijkingen worden per beurs opgeslagen.
+        </Uitleg>
       </div>
 
       {/* Branding */}

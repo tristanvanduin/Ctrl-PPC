@@ -19,6 +19,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { BEDRIJFSMODELLEN, isBekendeNiche, nichesPerGroep, normaliseerNiche } from "@/lib/benchmark/segment";
 import { Tabel, Kop, KolomKop, Body, Rij, NaamCel, Cel } from "./data-table";
+import { Uitleg } from "@/components/ui/uitleg";
 
 interface KlantRij {
   clientId: string;
@@ -137,15 +138,17 @@ export function SegmentatieBulk() {
   return (
     <section className="mb-8">
       <div className="mb-2 flex flex-wrap items-center gap-2">
-        <h2 className="text-title font-semibold text-brand-gray">Bedrijfsmodel & niche</h2>
+        <h2 className="text-title font-semibold text-brand-gray">
+          Bedrijfsmodel & niche
+          <Uitleg label="Uitleg bij Bedrijfsmodel en niche" className="ml-1.5 align-middle">
+            Voor elke klant apart in te vullen bij Instellingen; hier in één tabel voor alle klanten
+            tegelijk. Wijzigingen worden pas geschreven bij &ldquo;Opslaan&rdquo;.
+          </Uitleg>
+        </h2>
         <span className="text-meta text-muted-foreground">
           {metModel} van {rijen.length} met bedrijfsmodel · {metNiche} van {rijen.length} met niche
         </span>
       </div>
-      <p className="mb-3 text-meta text-muted-foreground">
-        Voor elke klant apart in te vullen bij Instellingen; hier in één tabel voor alle klanten
-        tegelijk. Wijzigingen worden pas geschreven bij &ldquo;Opslaan&rdquo;.
-      </p>
 
       <div className="mb-3 flex flex-wrap items-center gap-3">
         <label className="flex items-center gap-1.5 text-meta text-brand-gray">

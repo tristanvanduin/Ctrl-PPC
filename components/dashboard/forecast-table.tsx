@@ -3,6 +3,7 @@
 import { useState, useEffect } from "react";
 import { useClientHistoricalData, useForecast, useJaardoelBereik } from "@/lib/client-data-provider";
 import { oordeelOverTekst } from "@/lib/doel/jaardoel";
+import { Uitleg } from "@/components/ui/uitleg";
 import { useBlendedClientData } from "@/lib/use-blended-client-data";
 import { actieveMetrics, computeForecast, jaarprognoseVerhouding, MONTH_LABELS, type ForecastMetric, type ClientForecast } from "@/lib/forecast";
 import { dbSelectOne } from "@/lib/data-access/client-read";
@@ -133,16 +134,19 @@ export function ForecastSummaryTiles({ clientId, channel = "google" }: { clientI
         </div>
 
         <div className="bg-card rounded-xl border border-border shadow-sm p-4">
-          <div className="text-meta font-semibold text-brand-blue-ink uppercase tracking-wide mb-2">Bandbreedte</div>
+          {/* Hoe de bandbreedte berekend is, achter de i (besluit eigenaar, 7 december 2026). */}
+          <div className="mb-2 flex items-center gap-1.5 text-meta font-semibold uppercase tracking-wide text-brand-blue-ink">
+            Bandbreedte
+            {!isRatio && result.kpi.forecastSpreadPct > 0 && (
+              <Uitleg label="Uitleg bij de bandbreedte">
+                Op basis van de spreiding in gerealiseerde maanden (±{result.kpi.forecastSpreadPct}%).
+              </Uitleg>
+            )}
+          </div>
           {!isRatio && result.kpi.forecastSpreadPct > 0 ? (
-            <>
-              <div className="text-lead font-semibold text-brand-gray">
-                {fmt(result.kpi.forecastLow)} – {fmt(result.kpi.forecastHigh)}
-              </div>
-              <p className="text-micro text-muted-foreground mt-2">
-                O.b.v. de spreiding in gerealiseerde maanden (±{result.kpi.forecastSpreadPct}%).
-              </p>
-            </>
+            <div className="text-lead font-semibold text-brand-gray">
+              {fmt(result.kpi.forecastLow)} – {fmt(result.kpi.forecastHigh)}
+            </div>
           ) : (
             <p className="text-meta text-muted-foreground">Geen bandbreedte voor een verhoudingsgetal — zie de maandtabel voor het verloop.</p>
           )}

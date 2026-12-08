@@ -329,8 +329,12 @@ console.log("7. Schakelaar uit: de vertrouwde tabellen zoals in de basis (de3960
     return bron.slice(start, bron.indexOf("\n}\n", start));
   };
   const vinger = (s: string) => createHash("sha256").update(s).digest("hex");
+  // Bijgewerkt op 7 december 2026 (besluit eigenaar: informatieteksten achter een i): de enige
+  // wijziging in de romp is dat de zin "Volgt de gekozen periode niet: elk kanaal noemt zijn eigen
+  // venster." van het bijschrift naar de prop `uitleg` van Sectie ging; de telling per kanaal staat er
+  // ongewijzigd. lib/__uitleg_overzicht_alle_kanalen_test.ts legt dat vast.
   check("CampaignsVastVenster is de romp van de basis",
-    vinger(romp("components/dashboard/campaigns-per-channel.tsx", "function CampaignsVastVenster(")) === "13b01c2b868b1b4ef39245e56aaf5f42bb3760f9465561fe189d18ecd8d4935c");
+    vinger(romp("components/dashboard/campaigns-per-channel.tsx", "function CampaignsVastVenster(")) === "7b085701d4d73786fedc1c23e517a3a47f95b1d65ce6648ca07f29e32cd22346");
   check("ChannelCampaignTableVast is de romp van de basis",
     vinger(romp("components/dashboard/channel-campaign-table.tsx", "function ChannelCampaignTableVast(")) === "32c19305930364f0eb6538dc42a493b70cc41649862d875a146c9c2002e799be");
   // En de render (react-dom/server, dus vóór de data: het laadvlak). De vingerafdrukken zijn met

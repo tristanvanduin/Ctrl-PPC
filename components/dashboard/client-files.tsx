@@ -10,6 +10,7 @@ import { dbDelete, dbInsert } from "@/lib/data-access/client-write";
 import { dbSelect } from "@/lib/data-access/client-read";
 import { importSprintCsv, type SprintCsvImportSummary } from "@/lib/learning/sprint-csv-import";
 import { MarkdownFileViewer } from "./markdown-file-viewer";
+import { Uitleg } from "@/components/ui/uitleg";
 import type { SopError } from "../insights/sop-trigger-buttons";
 
 function isMarkdownFile(file: { content_type: string | null; file_name: string }): boolean {
@@ -318,10 +319,12 @@ export function ClientFiles({ clientId, sopErrors, onDismissError, onDismissAllE
 
       <div className="bg-card rounded-xl border border-border shadow-sm overflow-hidden">
       <div className="px-5 pt-5 pb-4">
-        <h3 className="text-sm font-semibold text-brand-blue-ink uppercase tracking-wide">Bestanden</h3>
-        <p className="text-micro text-muted-foreground mt-0.5">
-          SOP's, rapportages en andere documenten per klant
-        </p>
+        <h3 className="text-sm font-semibold text-brand-blue-ink uppercase tracking-wide">
+          Bestanden
+          <Uitleg label="Uitleg bij Bestanden" className="ml-1.5 align-middle normal-case tracking-normal">
+            SOP&apos;s, rapportages en andere documenten per klant
+          </Uitleg>
+        </h3>
       </div>
 
       <div className="flex min-h-[300px]">

@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { Loader2, AlertCircle, CheckCircle2 } from "lucide-react";
+import { Uitleg } from "@/components/ui/uitleg";
 
 // De losse Meta creative-analyses (M3 vision, M4 briefing). Verhuisd uit de Meta-kanaaltab:
 // alle analyses draaien vanaf het Analyses-tabblad, per kanaal; de kanaaltabs blijven
@@ -38,8 +39,10 @@ export function MetaCreativeAnalyses({ clientId }: { clientId: string }) {
   return (
     <div className="bg-card rounded-xl border border-border shadow-sm overflow-hidden">
       <div className="px-5 py-3 border-b border-border">
-        <h3 className="text-title font-semibold text-brand-gray">Creative-analyses (Meta)</h3>
-        <p className="text-micro text-muted-foreground mt-0.5">Losse creative-analyses; vereisen gesyncte Meta-data.</p>
+        <h3 className="flex items-center gap-1.5 text-title font-semibold text-brand-gray">
+          Creative-analyses (Meta)
+          <Uitleg label="Uitleg bij Creative-analyses">Losse creative-analyses; vereisen gesyncte Meta-data.</Uitleg>
+        </h3>
       </div>
       <div className="px-5 py-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
         {META_ANALYSES.map((a) => {

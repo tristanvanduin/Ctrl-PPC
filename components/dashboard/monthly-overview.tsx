@@ -12,6 +12,7 @@ import type { ClientHistoricalData } from "@/lib/types";
 import { PeriodPopover } from "@/components/ui/period-popover";
 import { actieveJaardagen } from "./pacing-monitor";
 import { Vensterlabel } from "@/components/ui/vensterlabel";
+import { Uitleg } from "@/components/ui/uitleg";
 
 const ALLE_METRICS: ForecastMetric[] = ["conversions", "revenue", "roas", "cpa"];
 
@@ -309,13 +310,17 @@ export function MonthlyOverviewView({ data, forecast, vandaag }: {
       <div className="px-5 pt-5 pb-4 flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
           <h3 className="flex flex-wrap items-center gap-2 text-sm font-semibold text-brand-blue-ink uppercase tracking-wide">
-            Maandprestaties
+            {/* De titel en de i in één span: in deze flex-kop breekt de i zo nooit los naar een eigen
+                regel. De leesuitleg achter de i (besluit eigenaar, 7 december 2026). */}
+            <span>
+              Maandprestaties
+              <Uitleg label="Uitleg bij Maandprestaties" className="ml-1.5 align-middle">
+                Vorige, huidige en volgende maand · ratio geeft aan of je boven of onder verwachting zit.
+              </Uitleg>
+            </span>
             {/* De maanden van het lopende jaar tegen de jaarprognose: een jaarblok. */}
             <Vensterlabel soort="jaar" jaar={data.currentYear} />
           </h3>
-          <p className="text-meta text-muted-foreground mt-0.5">
-            Vorige, huidige en volgende maand · ratio geeft aan of je boven of onder verwachting zit
-          </p>
         </div>
         <div className="flex gap-1 bg-gray-100 rounded-lg p-0.5">
           {/* Feedback #27: alleen de KPI's met een doel voor deze klant, niet altijd alle vier. */}

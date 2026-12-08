@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback } from "react";
 import { Loader2, Radar, Calendar, AlertCircle, AlertTriangle, CheckCircle2, ChevronDown, ChevronUp } from "lucide-react";
+import { Uitleg } from "@/components/ui/uitleg";
 import { dekkingUitPeriode, waarschuwingenUitDekking, voorbehoudenUitDekking, type DekkingRegel } from "@/lib/analysis/dekking-tekst";
 
 // Gedeelde kaart voor de deterministische signaal-analyses (Meta, LinkedIn, cross-channel).
@@ -85,9 +86,11 @@ export function SignalAnalysisCard({ clientId, endpoint, title, description, ext
     <div className="bg-card rounded-xl border border-border shadow-sm overflow-hidden">
       <div className="px-5 py-3 border-b border-border flex items-center gap-2">
         <Radar className="w-4.5 h-4.5 text-brand-blue-ink" />
-        <div className="flex-1">
+        <div className="flex min-w-0 flex-1 items-center gap-1.5">
           <h3 className="text-title font-semibold text-brand-gray">{title}</h3>
-          <p className="text-micro text-muted-foreground mt-0.5">{description}</p>
+          {/* Wat de analyse doet, achter de i (besluit eigenaar, 7 december 2026): de titel en de
+              knop zeggen genoeg om hem te draaien. */}
+          <Uitleg label={`Uitleg bij ${title}`}>{description}</Uitleg>
         </div>
         <button
           onClick={run}

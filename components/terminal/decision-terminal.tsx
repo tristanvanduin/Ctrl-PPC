@@ -10,6 +10,7 @@ import { HypothesisBoard } from "./hypothesis-board";
 import { AttributionView } from "./attribution-view";
 import { DecisionLog } from "./decision-log";
 import { TrackrecordView } from "./trackrecord-view";
+import { Uitleg } from "@/components/ui/uitleg";
 
 // Fase 2, Task 4: de Decision Terminal. Losse, geisoleerde pagina (geen onderdeel van
 // analysis-catalog.ts of de bestaande klant-tabs) die read-only laat zien wat de Decision Core
@@ -167,10 +168,10 @@ function LiveSignalsPanel({ clientId }: { clientId: string }) {
   return (
     <div className="terminal rounded-lg border border-dashed border-border bg-card p-4">
       <div className="mb-2 flex items-center justify-between gap-2">
-        <div>
-          <h3 className="text-meta font-semibold text-brand-gray">Live signalen (Decision Core)</h3>
-          <p className="text-micro text-muted-foreground">Vers berekend, niet opgeslagen. Los van het Hypothesis Board hierboven.</p>
-        </div>
+        <h3 className="flex min-w-0 items-center gap-1.5 text-meta font-semibold text-brand-gray">
+          Live signalen (Decision Core)
+          <Uitleg label="Uitleg bij Live signalen">Vers berekend, niet opgeslagen. Los van het Hypothesis Board hierboven.</Uitleg>
+        </h3>
         <button
           onClick={haalOp}
           disabled={loading}

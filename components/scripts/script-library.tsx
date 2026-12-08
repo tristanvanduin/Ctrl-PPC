@@ -6,6 +6,7 @@ import { supabase, type Script } from "@/lib/supabase";
 import { dbDelete } from "@/lib/data-access/client-write";
 import { ScriptCard } from "./script-card";
 import { ScriptEditor } from "./script-editor";
+import { Uitleg } from "@/components/ui/uitleg";
 
 export function ScriptLibrary() {
   const [scripts, setScripts] = useState<Script[]>([]);
@@ -176,10 +177,12 @@ export function ScriptLibrary() {
               <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-brand-blue/10">
                 <FileCode2 className="h-6 w-6 text-brand-blue-ink" />
               </div>
-              <p className="text-title font-semibold text-brand-gray">Nog geen scripts opgeslagen</p>
-              <p className="mt-1.5 text-body text-muted-foreground">
-                Bewaar hier de Google Ads-scripts die je bij meerdere accounts gebruikt, met een
-                beschrijving en tags erbij, zodat een collega ze terugvindt zonder te vragen.
+              <p className="text-title font-semibold text-brand-gray">
+                Nog geen scripts opgeslagen
+                <Uitleg label="Waar de scriptbibliotheek voor is" className="ml-1.5 align-middle">
+                  Bewaar hier de Google Ads-scripts die je bij meerdere accounts gebruikt, met een
+                  beschrijving en tags erbij, zodat een collega ze terugvindt zonder te vragen.
+                </Uitleg>
               </p>
               <ul className="mx-auto mt-5 grid gap-2 text-left sm:grid-cols-3">
                 {[

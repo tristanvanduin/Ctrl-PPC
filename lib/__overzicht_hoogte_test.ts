@@ -193,7 +193,9 @@ console.log("Pacing & jaaroverzicht samengevat");
   const deel = uitklap(html, "pacing-tabel");
   check("de tabel staat dicht achter aria-expanded=false, met een label dat zegt wat erachter zit",
     deel !== null && !deel.open && deel.verborgen && /gerealiseerd/.test(deel.knop) && /jaardoel/.test(deel.knop), JSON.stringify(deel?.knop));
-  check("de tabel en de voetregel staan in de pagina", !!deel?.inhoud && /<table/.test(deel.inhoud) && /Kosten hebben geen doel/.test(deel.inhoud) && /een bovengrens/.test(deel.inhoud));
+  // De methode van de voetregel ("Kosten hebben geen doel", "een bovengrens") staat sinds 7 december
+  // 2026 achter de i; de tekst zelf bewaakt lib/__uitleg_eindkeuring_test.ts.
+  check("de tabel en de voetregel staan in de pagina, de methode achter de i", !!deel?.inhoud && /<table/.test(deel.inhoud) && /aria-label="Uitleg bij het jaaroverzicht"/.test(deel.inhoud));
   check("de samenvatting staat vóór de knop", html.indexOf("data-pacing-samenvatting") < html.indexOf('aria-controls="uitklap-pacing-tabel"'));
   const achter = toon(forecastAchter, dataAchter);
   const lijstAchter = achter.slice(achter.indexOf("data-pacing-samenvatting"), achter.indexOf("</ul>", achter.indexOf("data-pacing-samenvatting")));
@@ -286,12 +288,11 @@ console.log("Pacing samengevat: de ringen open, het tempo erachter, rood open");
   // Schakelaar uit: zonder de prop dezelfde uitvoer, en geen enkel uitklapdeel.
   check("schakelaar uit: zonder de prop dezelfde uitvoer, zonder uitklapdeel, de grote ringcijfers", pm(data) === pm(data, false) && !/data-uitklap/.test(pm(data)) && /text-figure/.test(pm(data)));
   check("schakelaar uit: tempo en ringen in één raster, zoals altijd", /grid flex-1 grid-cols-2 items-stretch gap-4 @6xl:grid-cols-3/.test(pm(data)));
-  // De seizoensduiding verschijnt alleen bij een afwijking, en staat dan OPEN, vóór de knop.
-  for (const h of [opSchema, achter]) {
-    if (/data-pacing-duiding/.test(h)) check("de seizoensduiding staat open, vóór de knop", h.indexOf("data-pacing-duiding") < h.indexOf('aria-controls="uitklap-pacing-google-tempo"'));
-  }
+  // De seizoensduiding staat sinds 7 december 2026 achter een i bij "Volgens prognose" (besluit
+  // eigenaar: alle informatieteksten achter een i), niet meer als losse alinea onder de rij.
   const bron = readFileSync(join(__dirname, "..", "components", "dashboard", "pacing-monitor.tsx"), "utf8");
-  check("de duiding staat in de bron buiten het uitklapdeel", /\{duiding && <div data-pacing-duiding>\{duiding\}<\/div>\}\s*<div className="-mx-5 -mb-5 mt-4">/.test(bron));
+  check("de duiding loopt via Uitleg, met het merkteken erom", /<span data-pacing-duiding[^>]*>\s*<Uitleg[^>]*>\{convSeizoen\}<\/Uitleg>/.test(bron));
+  check("geen losse duidingsalinea meer", !/<p[^>]*>\s*\{convSeizoen\}\s*<\/p>/.test(bron));
 }
 
 // ── Pacing (kanaal): ChannelPacing ──────────────────────────────────────────────────────────────
@@ -310,8 +311,11 @@ console.log("Pacing per kanaal samengevat");
   const voor = tekst(html.slice(0, html.indexOf('aria-controls="uitklap-pacing-kanaal-tempo"')));
   check("de ringen met hun oordeel en hun percentage staan open", /In de pas|Loopt (voor|achter)/.test(voor) && /\d+%/.test(voor), voor.slice(0, 300));
   check("het tempo staat dicht achter aria-expanded=false, met een label", deel !== null && !deel.open && deel.verborgen && /tempo per dag/.test(deel.knop) && /eindstand van de maand/.test(deel.knop), JSON.stringify(deel?.knop));
-  check("en staat in de pagina: de eindstand en de voetregel 'Rechte lijn'", !!deel?.inhoud && /eind van de maand/.test(deel.inhoud) && /Rechte lijn/.test(deel.inhoud));
-  check("schakelaar uit: zonder de prop dezelfde uitvoer, zonder uitklapdeel, met de voetregel open", cp() === cp(false) && !/data-uitklap/.test(cp()) && /Rechte lijn/.test(cp()));
+  // De voetregel 'Rechte lijn' staat sinds 7 december 2026 achter een i bij "Op dit tempo" (besluit
+  // eigenaar); in de pagina staat dan de knop, de tekst pas bij hover, focus of tik.
+  const iEindstand = /aria-label="Uitleg bij de eindstand op dit tempo"/;
+  check("en staat in de pagina: de eindstand met de i voor 'Rechte lijn'", !!deel?.inhoud && /eind van de maand/.test(deel.inhoud) && iEindstand.test(deel.inhoud) && !/Rechte lijn/.test(deel.inhoud));
+  check("schakelaar uit: zonder de prop dezelfde uitvoer, zonder uitklapdeel, met de i bij de eindstand", cp() === cp(false) && !/data-uitklap/.test(cp()) && iEindstand.test(cp()));
 }
 
 // ── Na de klik ──────────────────────────────────────────────────────────────────────────────────
@@ -338,16 +342,20 @@ console.log("Na de klik: de noten open, de vaste uitleg achter een 'waarom'");
 }
 
 // ── Bijdrage per kanaal ─────────────────────────────────────────────────────────────────────────
-console.log("Bijdrage per kanaal: de uitleg achter een 'waarom', in de pagina");
+console.log("Bijdrage per kanaal: de uitleg achter de i in de kop");
 {
   const rij = (kanaal: "google" | "meta", k: number, c: number, kenmerk: BijdrageRij["kenmerk"]): BijdrageRij => ({
     kanaal, adSpend: k * 1000, conversions: c * 10, aandeelKosten: k, aandeelConversies: c, cpa: 50, kenmerk, cpaPaar: null, over: null, uitleg: null,
   });
   const html = renderToStaticMarkup(createElement(BijdragePerKanaal, { rijen: [rij("google", 70, 55, "duur"), rij("meta", 30, 45, "voordelig")], venster: { over: "jan 2026 - okt 2026", tegen: null } }));
-  const deel = uitklap(html, "bijdrage-waarom");
-  check("per kanaal staan het kenmerk en de aandelen open, vóór de knop", /data-kenmerk="duur"/.test(html) && /data-kenmerk="voordelig"/.test(html) && html.indexOf('data-bijdrage="meta"') < html.indexOf("aria-controls"));
-  check("de uitleg staat dicht achter een label dat zegt wat erachter zit, in de pagina",
-    deel !== null && !deel.open && deel.verborgen && /Waarom deze kenmerken/.test(deel.knop) && /tellen elk op tot 100/.test(deel.inhoud ?? ""), JSON.stringify(deel?.knop));
+  // Besluit eigenaar (7 december 2026): informatieteksten achter een i. De i staat in de kop, met een
+  // aria-label dat zegt wat erachter zit; de zin zelf staat niet meer als losse regel in de kaart.
+  const kop = html.slice(html.indexOf('id="bijdrage-kop"'), html.indexOf("</h2>"));
+  check("per kanaal staan het kenmerk en de aandelen open", /data-kenmerk="duur"/.test(html) && /data-kenmerk="voordelig"/.test(html) && /data-bijdrage="meta"/.test(html));
+  check("de uitleg staat achter een i-knop in de kop, met een label dat zegt wat erachter zit",
+    /aria-label="Waarom deze kenmerken en aandelen\?"/.test(kop), kop.slice(0, 200));
+  check("geen losse uitlegregel en geen tekstlink meer in de kaart",
+    !/tellen elk op tot 100/.test(html) && uitklap(html, "bijdrage-waarom") === null);
 }
 
 // ── De verdeling: de ring als één regel ─────────────────────────────────────────────────────────

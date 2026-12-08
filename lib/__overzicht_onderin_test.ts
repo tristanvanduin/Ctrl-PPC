@@ -154,7 +154,8 @@ console.log("De kaart, gerenderd");
   const verwachtVerschil = verschilTekst(ytd / conv2025)!;
   check(`tegen vorig jaar: ${verwachtVerschil} bij de conversies`, t.includes(verwachtVerschil), t.slice(0, 600));
   check("het tempo per maand staat in de voetregel", t.includes(`Gemiddeld per maand: ${formatNumber(ytd / 8)} conversies`), t);
-  check("het voorbehoud van de optelling staat erbij", /een bovengrens, geen exacte telling/.test(t));
+  // Achter de i sinds 7 december 2026 (de tekst bewaakt lib/__uitleg_eindkeuring_test.ts).
+  check("het voorbehoud van de optelling staat achter de i", /aria-label="Uitleg bij het jaaroverzicht"/.test(html));
   check("waar het doel vandaan komt, in plaats van 'geen jaardoel in het systeem'", /jaardoel/.test(t) && !/geen jaardoel in het systeem/.test(t));
 
   check("de lade is een knop, dicht", /<button[^>]*aria-expanded="false"[^>]*>(?:(?!<\/button>).)*Verloop en prognose/.test(html));
@@ -306,7 +307,10 @@ console.log("Een kanaaltabblad in de nieuwe weergave");
   const t = tekst(html);
   check("Health, de pacing en Pacing & jaaroverzicht staan open", /Pacing &amp; jaaroverzicht 2026/.test(html) && /Microsoft Ads · t\/m aug/.test(t), t.slice(0, 500));
   check("de vier jaarkaarten en 'Prognose per maand' staan er niet meer los naast", !/Prognose per maand/.test(t) && !/Gerealiseerd YTD/.test(t));
-  const knoppen = [...html.matchAll(/<button type="button" aria-expanded="(true|false)"[^>]*>((?:(?!<\/button>).)*)<\/button>/g)].map((m) => ({ open: m[1] === "true", naam: tekst(m[2]) }));
+  // Een paneel met uitleg (de i naast de titel, besluit eigenaar 7 december 2026) heeft een lege
+  // knoplaag met de titel als aria-label; de naam is dan dat label.
+  const knoppen = [...html.matchAll(/<button type="button" aria-expanded="(true|false)"([^>]*)>((?:(?!<\/button>).)*)<\/button>/g)]
+    .map((m) => ({ open: m[1] === "true", naam: tekst(m[3]) || (/aria-label="([^"]*)"/.exec(m[2])?.[1] ?? "") }));
   const blok = (naam: string) => knoppen.find((k) => k.naam.includes(naam));
   for (const naam of ["Maandverloop als eigen grafiek", "Maandprestaties", "Over dit tabblad", "Verloop en prognose"]) {
     check(`'${naam}' is een knop met aria-expanded, dicht`, blok(naam)?.open === false, JSON.stringify(knoppen));
@@ -324,7 +328,8 @@ console.log("Een kanaaltabblad in de nieuwe weergave");
   const waarschuwing = toon({ waarschuwing: createElement("p", null, "DE KOPPELING IS VERLOPEN") });
   check("een probleem met de koppeling staat open bovenaan, niet achter een klik",
     waarschuwing.indexOf("DE KOPPELING IS VERLOPEN") > 0 && waarschuwing.indexOf("DE KOPPELING IS VERLOPEN") < waarschuwing.indexOf("Gezondheid en pacing"));
-  check("een uitklapblok dat de periode volgt, zegt dat in zijn kop", /Maandverloop als eigen grafiek(?:(?!<\/button>).)*data-venster="periode"/.test(html));
+  // De kop loopt tot het volgende paneel (data-paneel); met uitleg staat de titel naast de knoplaag.
+  check("een uitklapblok dat de periode volgt, zegt dat in zijn kop", /<h3[^>]*>Maandverloop als eigen grafiek(?:(?!data-paneel=).)*data-venster="periode"/.test(html));
 
   // De tabbladen zelf: met de schakelaar uit rendert elk tabblad wat het renderde, met hem aan de
   // nieuwe opbouw. Zonder data (de route is in een test niet te bereiken) zijn het de koppen en de
@@ -412,8 +417,11 @@ console.log("De bedrading: de schakelaar bereikt elk tabblad");
   // en de toelichting in de lade zitten en de rangschikking erboven staat, staat hier op de bron
   // vast. Dat een dichte lade zijn inhoud niet maakt, is hierboven op gedrag getoetst ("De lade").
   const health = lees("components", "dashboard", "kanaal-health-ranking.tsx");
-  check("Health: de radar en de toelichting zitten in de lade, de rangschikking erboven",
-    /<Lade id="health-onderbouwing"[^>]*>\s*<div[^>]*>\s*\{onderbouwing\}\s*\{toelichting\}/.test(health) && health.indexOf("<KanaalKop kanaal={kanaal} health={health} />") < health.indexOf('<Lade id="health-onderbouwing"'));
+  // De toelichting (hoe de radar rekent) staat sinds 7 december 2026 achter de i in de kop (besluit
+  // eigenaar: informatieteksten achter een i), niet meer als alinea in de lade.
+  check("Health: de radar zit in de lade, de rangschikking erboven, de toelichting achter de i in de kop",
+    /<Lade id="health-onderbouwing"[^>]*>\s*<div[^>]*>\s*\{onderbouwing\}\s*<\/div>/.test(health) && health.indexOf("<KanaalKop kanaal={kanaal} health={health} />") < health.indexOf('<Lade id="health-onderbouwing"')
+      && /<Uitleg label="Uitleg bij Account Health per kanaal">\s*De radar is het gemiddelde per as/.test(health));
   // Google leest de provider van het klantdashboard en is hier niet los te renderen; de tak staat op de bron vast.
   const google = lees("components", "dashboard", "google-view.tsx");
   const takVanaf = google.indexOf("if (nieuw && !geoClone) {");

@@ -11,6 +11,7 @@ import { Laadvlak } from "@/components/ui/laadvlak";
 import { isDemoMode } from "@/lib/demo/demo-mode";
 import { DEMO_PORTFOLIO_SYNTHESIS } from "@/lib/demo/god-view-demo";
 import { GodViewPremiumTeaser } from "./god-view-premium-teaser";
+import { Uitleg } from "@/components/ui/uitleg";
 
 // Portfolio-synthese (masterplan 17.15): dezelfde soort kaart als SynthesisCard in
 // cross-channel-analyses.tsx, maar tussen KLANTEN van het bureau i.p.v. tussen kanalen van 1
@@ -65,12 +66,12 @@ export function PortfolioSynthesisCard() {
     <div className="bg-card rounded-xl border border-border shadow-sm overflow-hidden">
       <div className="px-5 py-3 border-b border-border flex items-center gap-2">
         <Sparkles className="w-4.5 h-4.5 text-brand-orange-ink" />
-        <div className="flex-1">
-          <h2 className="text-title font-semibold text-brand-gray">Portfolio-synthese</h2>
-          <p className="text-micro text-muted-foreground mt-0.5">
+        <h2 className="flex flex-1 items-center gap-1.5 text-title font-semibold text-brand-gray">
+          Portfolio-synthese
+          <Uitleg label="Uitleg bij Portfolio-synthese">
             Eén samenhangend verhaal uit de meest recente eindconclusies van je klanten — patronen die bij meerdere klanten terugkomen, niet elke klant los.
-          </p>
-        </div>
+          </Uitleg>
+        </h2>
       </div>
       <div className="px-5 py-4 space-y-3">
         {isDemoMode() && (
@@ -194,13 +195,13 @@ function AgencyChurnPerSegment() {
       <div className="mb-2 flex flex-wrap items-center gap-2">
         <ShieldAlert className="h-4 w-4 text-red-500" />
         <h2 className="text-title font-semibold text-brand-gray">Churn-concentratie per segment</h2>
+        <Uitleg label="Uitleg bij Churn-concentratie per segment">
+          Eigen portfolio, waar zit het churnrisico (Code Rood/Amber) geconcentreerd — geen benchmark
+          tussen bureaus, wel het verschil tussen &ldquo;deze ene klant staat rood&rdquo; en &ldquo;dit
+          hele segment loopt risico&rdquo;.
+        </Uitleg>
         <span className="text-meta text-muted-foreground">{data.aantalKlantenIngelezen} klanten met een segment</span>
       </div>
-      <p className="mb-3 text-meta text-muted-foreground">
-        Eigen portfolio, waar zit het churnrisico (Code Rood/Amber) geconcentreerd — geen benchmark
-        tussen bureaus, wel het verschil tussen &ldquo;deze ene klant staat rood&rdquo; en &ldquo;dit
-        hele segment loopt risico&rdquo;.
-      </p>
       <Tabel>
         <Kop>
           <KolomKop breed>Segment</KolomKop>
@@ -301,16 +302,16 @@ export function AgencyGodView() {
       <section>
         <div className="mb-2 flex flex-wrap items-center gap-2">
           <h2 className="text-title font-semibold text-brand-gray">Portfolio per segment</h2>
+          <Uitleg label="Uitleg bij Portfolio per segment">
+            Eigen portfolio, gesegmenteerd op bedrijfsmodel en niche — geen benchmark tussen bureaus,
+            wel het verschil tussen &ldquo;dit ene account daalt&rdquo; en &ldquo;heel dit segment
+            daalt&rdquo;. Een cel onder {MIN_ACCOUNTS_VOOR_TREND} accounts is eigen data en blijft
+            zichtbaar, maar leest niet als een portfoliobeweging.
+          </Uitleg>
           <span className="text-meta text-muted-foreground">
             {data.aantalCellen} cellen sinds {data.vanaf}
           </span>
         </div>
-        <p className="mb-3 text-meta text-muted-foreground">
-          Eigen portfolio, gesegmenteerd op bedrijfsmodel en niche — geen benchmark tussen bureaus,
-          wel het verschil tussen &ldquo;dit ene account daalt&rdquo; en &ldquo;heel dit segment
-          daalt&rdquo;. Een cel onder {MIN_ACCOUNTS_VOOR_TREND} accounts is eigen data en blijft
-          zichtbaar, maar leest niet als een portfoliobeweging.
-        </p>
         <Tabel>
           <Kop>
             <KolomKop breed>Segment</KolomKop>

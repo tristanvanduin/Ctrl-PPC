@@ -13,6 +13,7 @@ import { jaardoelTekst, metToelichting } from "@/lib/analysis/standaard-jaardoel
 import { Vensterlabel } from "@/components/ui/vensterlabel";
 import { RINGCEL, RING_SAMENGEVAT } from "./channel-pacing";
 import { Uitklap } from "@/components/ui/disclosure";
+import { Uitleg } from "@/components/ui/uitleg";
 
 function fmt(v: number): string {
   return new Intl.NumberFormat("nl-NL", {
@@ -149,7 +150,7 @@ export function PacingMonitor({ clientId, countryFilter, edition, stapelSmal = f
    * open en kleiner; het tempo per dag, wat er nodig is, waar het jaar op uitkomt en de duiding
    * achter "Toon tempo en waar het jaar uitkomt". Loopt een van beide STERK achter (rood), dan
    * staat dat deel open: dan is "nodig per dag" precies de vraag die volgt. De seizoensduiding
-   * staat altijd open: hij verschijnt alleen bij een afwijking.
+   * staat achter een i bij "Volgens prognose" (besluit eigenaar, 7 december 2026).
    */
   samenvatten?: boolean;
 }) {
@@ -392,20 +393,21 @@ export function PacingMonitorView({ data, edition, stapelSmal = false, samenvatt
             <div className="flex items-center gap-1.5 mb-1">
               <Target className="w-3.5 h-3.5 text-muted-foreground" />
               <p className="text-micro font-semibold text-muted-foreground uppercase tracking-wider">Volgens prognose</p>
+              {/* De seizoensduiding achter een i bij dit label (besluit eigenaar, 7 december 2026:
+                  "alle informatieteksten achter een i"). Hij zegt waarom dit getal van "Op dit tempo"
+                  ernaast afwijkt, dus hoort hij bij dit blok. Alleen bij een afwijking boven
+                  SEIZOEN_DREMPEL; data-pacing-duiding blijft het merkteken. */}
+              {convSeizoen && (
+                <span data-pacing-duiding className="inline-flex">
+                  <Uitleg label="Waarom de prognose afwijkt van de rechte lijn">{convSeizoen}</Uitleg>
+                </span>
+              )}
             </div>
             <span className="text-figure font-bold leading-none text-brand-gray">{num(convLanding.volgensPrognose)}</span>
             <p className="text-micro mt-1 text-muted-foreground">seizoen meegerekend</p>
           </div>
         )}
         </>
-      );
-      // De duiding onder de hele rij en niet in een kolom: het is een zin over het VERSCHIL tussen
-      // twee van die blokken, dus hij hoort bij geen van beide alleen. Alleen bij een afwijking
-      // die ertoe doet -- een zin over elke afwijking leert de lezer hem over te slaan.
-      const duiding = convSeizoen && (
-        <p className="mt-4 border-t border-border pt-3 text-meta leading-snug text-muted-foreground">
-          {convSeizoen}
-        </p>
       );
       if (!samenvatten) {
         return (
@@ -416,19 +418,14 @@ export function PacingMonitorView({ data, edition, stapelSmal = false, samenvatt
               {ringen}
               {tempo}
             </div>
-            {duiding}
           </>
         );
       }
       // Rood (sterk achter) is een afwijking: dan staat het tempo en wat er nodig is open.
       const rood = convStatus === "Sterk achter" || spendStatus === "Sterk achter";
-      // De seizoensduiding staat OPEN, onder de ringen en buiten de knop: hij verschijnt alleen bij
-      // een verschil boven SEIZOEN_DREMPEL tussen de prognose en de rechte lijn, en is dus per
-      // definitie iets dat afwijkt.
       return (
         <>
           <div className="grid grid-cols-2 items-start gap-3">{ringen}</div>
-          {duiding && <div data-pacing-duiding>{duiding}</div>}
           <div className="-mx-5 -mb-5 mt-4">
             <Uitklap id="pacing-google-tempo" label="Toon tempo per dag en waar het jaar uitkomt" labelOpen="Verberg tempo en eindstand" afwijkend={rood}>
               <div className="px-5 pb-5 pt-3">

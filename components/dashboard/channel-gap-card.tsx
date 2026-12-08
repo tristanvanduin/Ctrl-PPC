@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Lightbulb, Loader2 } from "lucide-react";
+import { Uitleg } from "@/components/ui/uitleg";
 
 interface ChannelGap {
   channel: string;
@@ -53,11 +54,11 @@ export function ChannelGapCard({ clientId }: { clientId: string }) {
     <div className="bg-card rounded-xl border border-border shadow-sm overflow-hidden">
       <div className="px-5 py-3 border-b border-border flex items-center gap-2">
         <Lightbulb className="w-4.5 h-4.5 text-brand-blue-ink" />
-        <div className="flex-1">
+        <div className="flex flex-1 items-center gap-2">
           <h3 className="text-title font-semibold text-brand-gray">Kanaalaanbeveling</h3>
-          <p className="text-micro text-muted-foreground mt-0.5">
+          <Uitleg label="Uitleg bij Kanaalaanbeveling">
             Op basis van vergelijkbare accounts in hetzelfde segment (God View, anoniem)
-          </p>
+          </Uitleg>
         </div>
         {testMode && (
           <span className="text-micro font-semibold text-amber-700 bg-amber-50 border border-amber-200 rounded-full px-2 py-0.5 shrink-0">

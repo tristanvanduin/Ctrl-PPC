@@ -21,6 +21,7 @@ import { ArrowRight, CheckSquare, Lightbulb } from "lucide-react";
 import { KANAAL_NAAM, type Kanaalkeuze } from "@/lib/kanalen/beschikbaar";
 import { LOGBOEK_DAGEN, VOORSTELLEN_MAX, tijdLabel } from "@/lib/overzicht/logboek";
 import { useLogboek } from "@/lib/overzicht/use-logboek";
+import { Uitleg } from "@/components/ui/uitleg";
 import { watNuItems } from "@/lib/overzicht/trechter";
 
 export function OverzichtWatNu({ clientId, channel, onBeoordeel, herlees }: {
@@ -41,9 +42,16 @@ export function OverzichtWatNu({ clientId, channel, onBeoordeel, herlees }: {
   return (
     <section aria-labelledby="wat-nu-kop" data-trechterblok="wat-nu" className="rounded-xl border border-border bg-card px-4 py-3 shadow-sm">
       <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-2">
-        <h2 id="wat-nu-kop" className="text-title font-bold text-brand-blue-ink">Wat nu</h2>
+        {/* Het venster blijft zichtbaar; welke selectie dit is, staat achter de i (besluit eigenaar,
+            7 december 2026). De titel en de i in één h2, zodat de i nooit los naar een regel breekt. */}
+        <h2 id="wat-nu-kop" className="text-title font-bold text-brand-blue-ink">
+          Wat nu
+          <Uitleg label="Uitleg bij Wat nu" className="ml-1.5 align-middle">
+            De {VOORSTELLEN_MAX} nieuwste voorstellen uit de wachtrij en de open to-do&apos;s{waar}.
+          </Uitleg>
+        </h2>
         <span className="text-meta text-muted-foreground" data-venster="vast">
-          de {VOORSTELLEN_MAX} nieuwste voorstellen uit de wachtrij en de open to-do&apos;s{waar} · laatste {LOGBOEK_DAGEN} dagen
+          laatste {LOGBOEK_DAGEN} dagen
         </span>
         <button type="button" onClick={onBeoordeel}
           className="ml-auto inline-flex min-h-11 items-center gap-1 rounded-md border border-border px-3 text-meta font-medium text-brand-blue-ink hover:bg-muted/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-blue-ink sm:min-h-8">

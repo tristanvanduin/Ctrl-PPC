@@ -103,7 +103,7 @@ function MicrosoftViewRuw({ clientId, geoClone, edition, meerdereKanalen = true,
       <Sectie
         icoon={<Target className="w-4.5 h-4.5 text-brand-blue-ink" />}
         titel="Jaar en beurs"
-        bijschrift="Vaste vensters: het kalenderjaar en de beurs. Deze blokken volgen de periodekiezer niet; elk zegt in zijn kop welk venster het gebruikt."
+        uitleg="Vaste vensters: het kalenderjaar en de beurs. Deze blokken volgen de periodekiezer niet; elk zegt in zijn kop welk venster het gebruikt."
       >
         <div className="grid grid-cols-1 gap-4 min-[1800px]:grid-cols-2 min-[1800px]:items-stretch">
           <ChannelHealthBadge clientId={clientId} channel="microsoft" />
@@ -122,7 +122,7 @@ function MicrosoftViewRuw({ clientId, geoClone, edition, meerdereKanalen = true,
             <Deelkop
               icoon={<CalendarClock className="w-4 h-4 text-brand-blue-ink" />}
               titel="Prestaties richting de beurs"
-              bijschrift={`Per week: hoeveel weken zijn we van ${edition.eventName} en lopen we op schema?`}
+              uitleg={`Per week: hoeveel weken zijn we van ${edition.eventName} en lopen we op schema?`}
             />
             <ChannelFairWeeks edition={edition} />
           </>
@@ -132,7 +132,7 @@ function MicrosoftViewRuw({ clientId, geoClone, edition, meerdereKanalen = true,
         <Deelkop
           icoon={<Target className="w-4 h-4 text-brand-blue-ink" />}
           titel="Jaaroverzicht"
-          bijschrift="Jaardoelen vs bijgestelde prognose op basis van weektrend"
+          uitleg="Jaardoelen vs bijgestelde prognose op basis van weektrend"
           venster={<Vensterlabel soort="jaar" />}
         />
         <ChannelForecastOverview />
@@ -145,7 +145,7 @@ function MicrosoftViewRuw({ clientId, geoClone, edition, meerdereKanalen = true,
       <Sectie
         icoon={<Calendar className="w-4.5 h-4.5 text-brand-blue-ink" />}
         titel="Maandprestaties"
-        bijschrift="Kerncijfers over 28 dagen, en de maanden van de gekozen periode"
+        uitleg="Kerncijfers over 28 dagen, en de maanden van de gekozen periode"
       >
         <ChannelPerformance clientId={clientId} channel="microsoft" geoClone={geoClone} />
       </Sectie>
@@ -166,7 +166,10 @@ export function MicrosoftCampagnes({ clientId, geoClone, nieuw = false }: { clie
         eerste
         icoon={<Calendar className="w-4.5 h-4.5 text-brand-blue-ink" />}
         titel="Wat er draait"
-        bijschrift={nieuw ? "Campagnes over de gekozen periode" : "Campagnes over de laatste 28 dagen"}
+        // In de nieuwe weergave draagt de tabel zelf een Vensterlabel, dus is dit uitleg; in de
+        // vertrouwde weergave staat het venster nergens anders en blijft het zichtbaar.
+        bijschrift={nieuw ? undefined : "Campagnes over de laatste 28 dagen"}
+        uitleg={nieuw ? "Campagnes over de gekozen periode" : undefined}
       >
         <ChannelCampaignTable clientId={clientId} channel="microsoft" geoClone={geoClone} nieuw={nieuw} />
       </Sectie>

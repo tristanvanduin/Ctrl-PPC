@@ -14,6 +14,7 @@ import { metriekLabel } from "@/lib/util/tekst";
 import { OWNER_TEAM } from "@/lib/branding/brand";
 import { leesAdviesLagen, poortUitMetadata } from "@/lib/analysis/advies-cijferpoort";
 import { AdviesLagen, EerstControlerenLabel } from "./advies-lagen";
+import { Uitleg } from "@/components/ui/uitleg";
 
 // De goedkeuringswachtrij: ALLE pending voorstellen uit sprint_hypotheses, ongeacht bron
 // (zoektermen, losse analyses, second opinion, Meta/LinkedIn/cross-signalen). De maand-
@@ -189,14 +190,14 @@ export function ProposalQueue({ clientId, refreshKey, channel, onWorkflowChange 
 
   return (
     <div className="bg-card rounded-xl border border-border p-5 shadow-sm">
-      <div className="flex items-center gap-2 mb-1">
+      <div className="flex flex-wrap items-center gap-2 mb-3">
         <Inbox className="w-4 h-4 text-brand-blue-ink" />
         <h3 className="text-sm font-semibold text-brand-blue-ink uppercase tracking-wide">Goedkeuringswachtrij</h3>
+        <Uitleg label="Uitleg bij Goedkeuringswachtrij">
+          Voorstellen uit de losse analyses en signaal-detecties. Accepteren zet ze in de sprintplanning; afwijzen bewaart de reden.
+        </Uitleg>
         <span className="text-micro text-muted-foreground">{filtered.length} voorstel{filtered.length === 1 ? "" : "len"}</span>
       </div>
-      <p className="text-micro text-muted-foreground mb-3">
-        Voorstellen uit de losse analyses en signaal-detecties. Accepteren zet ze in de sprintplanning; afwijzen bewaart de reden.
-      </p>
 
       {/* Het plan in één regel: wat past er in de sprint, en domineert één bron de wachtrij? */}
       <div className="flex items-center gap-2 flex-wrap mb-3 text-micro">

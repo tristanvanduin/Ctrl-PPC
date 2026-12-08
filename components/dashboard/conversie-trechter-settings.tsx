@@ -27,6 +27,7 @@ import {
   type GooglePositie, type Sjabloon, type StapBron, type StapInstelling,
 } from "@/lib/overzicht/conversiestappen";
 import { laadConversiestappen, vergeetConversiestappen } from "@/lib/overzicht/use-conversiestappen";
+import { Uitleg } from "@/components/ui/uitleg";
 
 /** De dagkanalen: hun kolommen zijn de bronnen. Google komt uit de conversieacties. */
 const DAGKANALEN: readonly Kanaal[] = ["meta", "linkedin", "microsoft"];
@@ -146,15 +147,15 @@ export function ConversieTrechterSettings({ clientId }: { clientId: string }) {
 
   return (
     <section aria-labelledby="conversietrechter-kop" className="rounded-xl border border-border bg-card p-4 shadow-sm sm:p-6">
-      <h2 id="conversietrechter-kop" className="mb-1 flex items-center gap-2 text-base font-semibold text-brand-blue-ink">
+      <h2 id="conversietrechter-kop" className="mb-3 flex items-center gap-2 text-base font-semibold text-brand-blue-ink">
         <Filter className="h-5 w-5" aria-hidden /> Conversietrechter
+        <Uitleg label="Uitleg bij Conversietrechter">
+          De stappen na de klik, zoals het Overzicht ze per kanaal toont. Per stap kies je welke conversieacties en events erbij
+          horen; je ziet alleen wat bij deze klant echt voorkomt. Google telt per dag alleen winkelwagen, afrekenen en aankoop: een
+          stap met die betekenis (op naam, of op zijn Google-acties), vanaf de volgende sync. Diezelfde drie gebruikt de
+          maandanalyse. De landingspagina van Meta staat altijd direct na de klik.
+        </Uitleg>
       </h2>
-      <p className="mb-3 text-meta text-muted-foreground">
-        De stappen na de klik, zoals het Overzicht ze per kanaal toont. Per stap kies je welke conversieacties en events erbij
-        horen; je ziet alleen wat bij deze klant echt voorkomt. Google telt per dag alleen winkelwagen, afrekenen en aankoop: een
-        stap met die betekenis (op naam, of op zijn Google-acties), vanaf de volgende sync. Diezelfde drie gebruikt de
-        maandanalyse. De landingspagina van Meta staat altijd direct na de klik.
-      </p>
       {!geladen.eigen && (
         <p className="mb-3 rounded-md bg-muted/50 px-3 py-2 text-meta text-brand-gray">
           Nog niets gekozen: hieronder staat de herkenning op naam, en die geldt nu op het Overzicht. Google telt tot het opslaan
@@ -220,9 +221,12 @@ export function ConversieTrechterSettings({ clientId }: { clientId: string }) {
                         {KANAAL_NAAM[k]}
                         {k === "google" && keuze.size > 0 && (
                           <span className="ml-1 font-normal text-muted-foreground">
+                            {/* Dat Google de stap niet telt is een status en blijft staan; waarom staat achter de i. */}
                             {positie
                               ? `(telt als ${POSITIE_NAAM[positie]})`
-                              : "(Google telt deze stap niet: hij is geen winkelwagen, afrekenen of aankoop, of een eerdere stap telt die al)"}
+                              : <>(Google telt deze stap niet)<Uitleg label="Waarom Google deze stap niet telt" className="ml-1 align-middle">
+                                  Hij is geen winkelwagen, afrekenen of aankoop, of een eerdere stap telt die al.
+                                </Uitleg></>}
                           </span>
                         )}
                       </legend>

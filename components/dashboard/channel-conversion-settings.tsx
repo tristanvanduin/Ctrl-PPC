@@ -8,6 +8,7 @@ import { dbSelectOne } from "@/lib/data-access/client-read";
 import { vergeetBlendedClientData } from "@/lib/use-blended-client-data";
 import { vergeetClientSettingsRij } from "@/lib/client-settings";
 import { meldKanaalselectieOpgeslagen } from "@/lib/use-channel-period-data";
+import { Uitleg } from "@/components/ui/uitleg";
 import {
   conversionSourcesFor,
   resolveChannelConversionConfig,
@@ -85,16 +86,20 @@ export function ChannelConversionSettings({ clientId }: { clientId: string }) {
 
   return (
     <div className="bg-card rounded-xl border border-border p-6 shadow-sm">
-      <div className="flex items-center gap-2 mb-1">
-        <Target className="w-5 h-5 text-brand-blue-ink" />
-        <h2 className="text-base font-semibold text-brand-blue-ink">Conversie-selectie (Meta, LinkedIn &amp; Microsoft)</h2>
+      <div className="flex items-center gap-2 mb-4">
+        <Target className="w-5 h-5 shrink-0 text-brand-blue-ink" />
+        {/* De i IN de kop: bij deze lange titel loopt hij op een telefoon om, en zo blijft de knop
+            achter het laatste woord in plaats van los naast een blok van twee regels. */}
+        <h2 className="text-base font-semibold text-brand-blue-ink">
+          Conversie-selectie (Meta, LinkedIn &amp; Microsoft)
+          <Uitleg label="Uitleg bij Conversie-selectie" className="ml-1.5 align-middle">
+            Google heeft zijn eigen conversie-acties hierboven; Meta, LinkedIn en Microsoft hebben geen
+            vergelijkbare actielijst, alleen een vaste set velden om uit te kiezen. Deze selectie werkt door in de
+            KPI&apos;s, pacing en forecasts. Laat je alles uit, dan valt het kanaal terug op de standaard
+            (de conversie wordt nooit 0).
+          </Uitleg>
+        </h2>
       </div>
-      <p className="text-meta text-muted-foreground mb-4">
-        Google heeft zijn eigen conversie-acties hierboven; Meta, LinkedIn en Microsoft hebben geen
-        vergelijkbare actielijst, alleen een vaste set velden om uit te kiezen. Deze selectie werkt door in de
-        KPI&apos;s, pacing en forecasts. Laat je alles uit, dan valt het kanaal terug op de standaard
-        (de conversie wordt nooit 0).
-      </p>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         {CHANNELS.map(({ channel, label }) => {

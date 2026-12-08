@@ -1,10 +1,11 @@
 "use client";
 
-import { Loader2, AlertCircle, CheckCircle2, ArrowRight, Info } from "lucide-react";
+import { Loader2, AlertCircle, CheckCircle2, ArrowRight } from "lucide-react";
+import { Uitleg } from "@/components/ui/uitleg";
 
 // Gedeelde kanaal-header voor de kanaaltabs (Meta, LinkedIn) zodat ze dezelfde opbouw als de
-// Google-weergave hebben: een getitelde kaart met kanaalnaam + koppelstatus, een blauwe
-// context-regel (zoals het Google-beursoverzicht) en de "dit kanaal levert"-lijst ingeklapt —
+// Google-weergave hebben: een getitelde kaart met kanaalnaam + koppelstatus, de context-regel
+// achter een i naast de titel en de "dit kanaal levert"-lijst ingeklapt —
 // zodat de weergave met data leidt, niet met een feature-lijst. De drie kanalen ogen zo gelijk.
 
 type Status =
@@ -51,15 +52,15 @@ export function ChannelViewHeader({
       <div className="px-5 py-4 border-b border-border flex items-center gap-2">
         {icon}
         <h3 className="text-title font-semibold text-brand-gray">{title}</h3>
+        {/* Wat dit tabblad toont en hoe de cijfers tot stand komen, achter de i naast de titel
+            (besluit eigenaar, 7 december 2026). Dat de cijfers over een beurs gaan, zegt de regel
+            "— beurs ..." ernaast; de waarschuwing hieronder blijft zichtbaar. */}
+        <Uitleg label={`Uitleg bij ${title}`}>{blurb}</Uitleg>
         {geoClone && <span className="text-meta text-muted-foreground">— beurs {geoClone}</span>}
         <StatusBadge status={status} />
       </div>
       <div className="px-5 py-4 space-y-3">
         {warning}
-        <div className="rounded-md border border-blue-200 bg-blue-50 px-4 py-2.5 text-meta text-blue-800 flex gap-2">
-          <Info className="w-4 h-4 shrink-0 mt-0.5" />
-          <span>{blurb}</span>
-        </div>
         <details className="group">
           <summary className="cursor-pointer text-meta text-muted-foreground hover:text-brand-gray select-none">
             Wat dit kanaal levert

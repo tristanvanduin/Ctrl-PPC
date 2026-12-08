@@ -83,7 +83,9 @@ Object.assign(globalThis, {
     removeEventListener(t: string, f: (e: unknown) => void) { luisteraars[t] = (luisteraars[t] ?? []).filter((g) => g !== f); },
     dispatchEvent(e: { type: string }) { gestuurd.push(e.type); for (const f of [...(luisteraars[e.type] ?? [])]) f(e); return true; },
     getSelection: () => null,
-    HTMLIFrameElement: Leeg, HTMLElement: Leeg, matchMedia: () => ({ matches: false, addEventListener: noop, removeEventListener: noop }),
+    // Element en Node ook op window: de i-knoppen (Uitleg, Base UI-tooltip) laten floating-ui
+    // `instanceof getWindow(el).Element` doen, en zonder deze twee is dat een TypeError.
+    HTMLIFrameElement: Leeg, HTMLElement: Leeg, Element: Leeg, Node: Leeg, matchMedia: () => ({ matches: false, addEventListener: noop, removeEventListener: noop }),
   },
   document: doc, HTMLElement: Leeg, HTMLInputElement: Leeg, Element: Leeg, Node: Leeg,
 });

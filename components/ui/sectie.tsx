@@ -16,6 +16,7 @@
 // sectie. Genoeg om als scheiding te lezen, niet zoveel dat de pagina uit elkaar valt.
 
 import { createContext, useContext, type ReactNode } from "react";
+import { Uitleg } from "@/components/ui/uitleg";
 
 /**
  * Staan het icoon en de titel van een kop als één blok bij elkaar (de nieuwe weergave van het
@@ -35,13 +36,17 @@ export function Sectie({
   icoon,
   titel,
   bijschrift,
+  uitleg,
   actie,
   children,
   eerste = false,
 }: {
   icoon?: ReactNode;
   titel: string;
+  /** Een kort label onder de titel dat iemand moet zien. Uitleg hoort in `uitleg`. */
   bijschrift?: string;
+  /** Hoe je deze sectie leest of hoe hij berekend is: achter een i-knop naast de titel (UitlegBijTitel). */
+  uitleg?: ReactNode;
   /** Rechts uitgelijnd naast de kop: een keuzeknop die bij deze sectie hoort. */
   actie?: ReactNode;
   children: ReactNode;
@@ -60,7 +65,7 @@ export function Sectie({
           het icoon overblijft, dus stond het icoon alleen op een regel met de titel eronder. */}
       <div className="mb-4 flex flex-wrap items-center gap-3 gap-y-2">
         <Kop icoon={icoon} maat="h-9 w-9">
-          <h2 className="text-base font-bold text-brand-blue-ink">{titel}</h2>
+          <h2 className="text-base font-bold text-brand-blue-ink">{titel}<UitlegBijTitel titel={titel} uitleg={uitleg} /></h2>
           {bijschrift && <p className="text-xs text-muted-foreground">{bijschrift}</p>}
         </Kop>
         {actie && <div className="ml-auto shrink-0">{actie}</div>}
@@ -73,6 +78,21 @@ export function Sectie({
       <div className="space-y-4 sectie-kaarten">{children}</div>
     </section>
   );
+}
+
+/**
+ * De uitleg van een kop, achter een i-knop direct na de titel (besluit eigenaar, 7 december 2026:
+ * "alle informatieteksten achter een i, zeker op mobiel neemt het teveel ruimte in beslag").
+ *
+ * IN de kop en niet ernaast: zo staat de knop altijd na het laatste woord van de titel, ook als die
+ * op een telefoon omloopt, en hoeft de omloop van de kop eromheen (icoon, titel, actie) niet te
+ * veranderen. Zonder uitleg rendert er niets en is de kop letterlijk wat hij was.
+ * `align-middle` en `ml-1.5`: de knop is 16 px, even hoog als de regel van de titel, dus hij duwt de
+ * regel niet hoger en veroorzaakt geen eigen regel.
+ */
+function UitlegBijTitel({ titel, uitleg }: { titel: string; uitleg?: ReactNode }) {
+  if (!uitleg) return null;
+  return <Uitleg label={`Uitleg bij ${titel}`} className="ml-1.5 align-middle">{uitleg}</Uitleg>;
 }
 
 /**
@@ -110,10 +130,13 @@ function Kop({ icoon, maat, children }: { icoon?: ReactNode; maat: string; child
  * `venster` is de plek voor het Vensterlabel van dit deel, als de kaarten eronder er zelf geen
  * dragen.
  */
-export function Deelkop({ icoon, titel, bijschrift, actie, venster }: {
+export function Deelkop({ icoon, titel, bijschrift, uitleg, actie, venster }: {
   icoon?: ReactNode;
   titel: string;
+  /** Een kort label onder de titel. Uitleg hoort in `uitleg`. */
   bijschrift?: string;
+  /** Hoe je dit deel leest: achter een i-knop direct na de titel, vóór het vensterlabel. */
+  uitleg?: ReactNode;
   actie?: ReactNode;
   venster?: ReactNode;
 }) {
@@ -123,7 +146,9 @@ export function Deelkop({ icoon, titel, bijschrift, actie, venster }: {
     <div className="flex flex-wrap items-center gap-3 gap-y-2 pt-4">
       <Kop icoon={icoon} maat="h-8 w-8">
         <h3 className="flex flex-wrap items-center gap-x-2 gap-y-1 text-title font-bold text-brand-blue-ink">
-          {titel}
+          {/* De titel en de i samen in één span: in deze flex-kop met gap is elk kind een eigen item, en
+              zo breekt de i nooit los van de titel naar een eigen regel. */}
+          {uitleg ? <span>{titel}<UitlegBijTitel titel={titel} uitleg={uitleg} /></span> : titel}
           {venster}
         </h3>
         {bijschrift && <p className="text-xs text-muted-foreground">{bijschrift}</p>}

@@ -200,8 +200,9 @@ function CampaignsVastVenster({ clientId, geoClone }: { clientId: string; geoClo
         bijschrift={
           activeChannels.length === 0
             ? "Geen actieve campagnes gevonden voor deze scope."
-            : `Actief op ${activeChannels.length} ${activeChannels.length === 1 ? "kanaal" : "kanalen"}: ${activeChannels.map((b) => `${b.label} (${b.campaigns.length})`).join(" · ")}. Volgt de gekozen periode niet: elk kanaal noemt zijn eigen venster.`
+            : `Actief op ${activeChannels.length} ${activeChannels.length === 1 ? "kanaal" : "kanalen"}: ${activeChannels.map((b) => `${b.label} (${b.campaigns.length})`).join(" · ")}`
         }
+        uitleg={activeChannels.length === 0 ? undefined : "Volgt de gekozen periode niet: elk kanaal noemt zijn eigen venster."}
       >
 
       {activeChannels.map((block) => (
@@ -362,8 +363,9 @@ export function CampagneTabellenPeriode({ blokken, geoClone, fouten = [], vergel
         bijschrift={
           blokken.length === 0
             ? "Geen campagnes die in deze periode liepen, voor deze scope."
-            : `Actief op ${blokken.length} ${blokken.length === 1 ? "kanaal" : "kanalen"}: ${blokken.map((b) => `${b.label} (${b.vergelijking.regels.length})`).join(" · ")}. Volgt de gekozen periode per dag.`
+            : `Actief op ${blokken.length} ${blokken.length === 1 ? "kanaal" : "kanalen"}: ${blokken.map((b) => `${b.label} (${b.vergelijking.regels.length})`).join(" · ")}`
         }
+        uitleg={blokken.length === 0 ? undefined : "Volgt de gekozen periode per dag."}
       >
         {fouten.length > 0 && (
           <div role="status" className="rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-body text-amber-800">

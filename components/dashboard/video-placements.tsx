@@ -13,6 +13,7 @@ import { useTruncatedList, MeerKnop } from "@/components/ui/disclosure";
 import { Tabel, Kop, KolomKop, Body, Rij, NaamCel, Cel, GetalCel, AandeelCel } from "./data-table";
 import { Laadvlak } from "@/components/ui/laadvlak";
 import { Vensterlabel } from "@/components/ui/vensterlabel";
+import { Uitleg } from "@/components/ui/uitleg";
 
 // Waar het videobudget landde, met een voorstel welke placements uit te sluiten. Bij YouTube kiest
 // Google de plek; dit maakt zichtbaar wat dat oplevert. Bewust een voorstel met onderbouwing en
@@ -109,6 +110,11 @@ export function VideoPlacements({ clientId }: { clientId: string }) {
       <div className="px-5 py-3 border-b border-border flex items-center gap-2 flex-wrap">
         <Ban className="w-4.5 h-4.5 text-brand-blue-ink" />
         <h3 className="text-title font-semibold text-brand-gray">Waar je video&apos;s draaien</h3>
+        <Uitleg label="Uitleg bij Waar je video's draaien">
+          Uit te sluiten in Google Ads via de campagne → Content → Uitsluitingen; voor Performance Max
+          alleen accountbreed. Dit dashboard doet het niet automatisch: eenmaal uitgesloten leer je
+          niets meer over die plek.
+        </Uitleg>
         <span className="text-meta text-muted-foreground">voorstel welke placements uit te sluiten</span>
         <Vensterlabel soort="vast" venster="laatste 180 dagen" className="ml-auto" />
       </div>
@@ -128,11 +134,6 @@ export function VideoPlacements({ clientId }: { clientId: string }) {
               Google geeft daar geen kosten of conversies bij, dus wat die precies kosten is niet te zeggen.
             </p>
           )}
-          <p className="text-meta text-muted-foreground">
-            Uit te sluiten in Google Ads via de campagne → Content → Uitsluitingen; voor Performance Max
-            alleen accountbreed. Dit dashboard doet het niet automatisch: eenmaal uitgesloten leer je
-            niets meer over die plek.
-          </p>
         </div>
       )}
 

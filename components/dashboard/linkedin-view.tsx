@@ -147,7 +147,7 @@ function LinkedInViewRuw({ clientId, geoClone, edition, meerdereKanalen = true, 
       <Sectie
         icoon={<Target className="w-4.5 h-4.5 text-brand-blue-ink" />}
         titel="Jaar, beurs en markten"
-        bijschrift="Vaste vensters: het kalenderjaar, de beurs en waar het verkeer vandaan komt. Deze blokken volgen de periodekiezer niet; elk zegt in zijn kop welk venster het gebruikt."
+        uitleg="Vaste vensters: het kalenderjaar, de beurs en waar het verkeer vandaan komt. Deze blokken volgen de periodekiezer niet; elk zegt in zijn kop welk venster het gebruikt."
       >
         <div className="grid grid-cols-1 gap-4 min-[1800px]:grid-cols-2 min-[1800px]:items-stretch">
           <div className="flex flex-col gap-4">
@@ -178,7 +178,7 @@ function LinkedInViewRuw({ clientId, geoClone, edition, meerdereKanalen = true, 
             <Deelkop
               icoon={<CalendarClock className="w-4 h-4 text-brand-blue-ink" />}
               titel="Prestaties richting de beurs"
-              bijschrift={`Per week: hoeveel weken zijn we van ${edition.eventName} en lopen we op schema?`}
+              uitleg={`Per week: hoeveel weken zijn we van ${edition.eventName} en lopen we op schema?`}
             />
             <ChannelFairWeeks edition={edition} />
           </>
@@ -191,7 +191,7 @@ function LinkedInViewRuw({ clientId, geoClone, edition, meerdereKanalen = true, 
         <Deelkop
           icoon={<Target className="w-4 h-4 text-brand-blue-ink" />}
           titel="Jaaroverzicht 2026"
-          bijschrift="Jaardoelen vs bijgestelde prognose op basis van weektrend"
+          uitleg="Jaardoelen vs bijgestelde prognose op basis van weektrend"
           venster={<Vensterlabel soort="jaar" />}
         />
         <ChannelForecastOverview />
@@ -203,7 +203,7 @@ function LinkedInViewRuw({ clientId, geoClone, edition, meerdereKanalen = true, 
       <Sectie
         icoon={<PieChart className="w-4.5 h-4.5 text-brand-blue-ink" />}
         titel="Verdeling en verloop"
-        bijschrift="Wie we bereikten, en het maandverloop binnen de gekozen periode"
+        uitleg="Wie we bereikten, en het maandverloop binnen de gekozen periode"
       >
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           <BreakdownDonuts clientId={clientId} channel="linkedin" groep="doelgroep" />
@@ -218,7 +218,7 @@ function LinkedInViewRuw({ clientId, geoClone, edition, meerdereKanalen = true, 
       <Sectie
         icoon={<Calendar className="w-4.5 h-4.5 text-brand-blue-ink" />}
         titel="Maandprestaties"
-        bijschrift="Kerncijfers over 28 dagen, en de maanden van de gekozen periode"
+        uitleg="Kerncijfers over 28 dagen, en de maanden van de gekozen periode"
       >
         <ChannelPerformance clientId={clientId} channel="linkedin" geoClone={geoClone} />
       </Sectie>
@@ -300,7 +300,7 @@ export function LinkedInCampagnes({ clientId, geoClone, nieuw = false }: { clien
         eerste
         icoon={<Target className="w-4.5 h-4.5 text-brand-blue-ink" />}
         titel="Per objective"
-        bijschrift="Welke campagnes bij welk doel horen, en welke cijfers daar het meest toe doen"
+        uitleg="Welke campagnes bij welk doel horen, en welke cijfers daar het meest toe doen"
       >
         {objectiveGroups === null ? (
           <div className="h-40 animate-pulse rounded-lg bg-gray-100" />
@@ -319,7 +319,10 @@ export function LinkedInCampagnes({ clientId, geoClone, nieuw = false }: { clien
       <Sectie
         icoon={<LayoutGrid className="w-4.5 h-4.5 text-brand-blue-ink" />}
         titel="Wat er draait"
-        bijschrift={nieuw ? "Alle campagnes van dit account over de gekozen periode" : "Alle campagnes van dit account over de laatste 28 dagen"}
+        // In de nieuwe weergave draagt de tabel zelf een Vensterlabel, dus is dit uitleg; in de
+        // vertrouwde weergave staat het venster nergens anders en blijft het zichtbaar.
+        bijschrift={nieuw ? undefined : "Alle campagnes van dit account over de laatste 28 dagen"}
+        uitleg={nieuw ? "Alle campagnes van dit account over de gekozen periode" : undefined}
       >
         <ChannelCampaignTable clientId={clientId} channel="linkedin" geoClone={geoClone} nieuw={nieuw} />
       </Sectie>
@@ -333,7 +336,7 @@ export function LinkedInCampagnes({ clientId, geoClone, nieuw = false }: { clien
       <Sectie
         icoon={<Users className="w-4.5 h-4.5 text-brand-blue-ink" />}
         titel="Doelgroepsignalen"
-        bijschrift="Welke functies, senioriteit, industrieën en bedrijfsgroottes de campagnes bereiken, en wat het oplevert"
+        uitleg="Welke functies, senioriteit, industrieën en bedrijfsgroottes de campagnes bereiken, en wat het oplevert"
       >
         <BreakdownDonuts clientId={clientId} channel="linkedin" groep="doelgroep" />
       </Sectie>
@@ -342,7 +345,7 @@ export function LinkedInCampagnes({ clientId, geoClone, nieuw = false }: { clien
       <Sectie
         icoon={<Sparkles className="w-4.5 h-4.5 text-brand-blue-ink" />}
         titel="De advertenties zelf"
-        bijschrift="Creatives, hun prestaties en vermoeidheid"
+        uitleg="Creatives, hun prestaties en vermoeidheid"
       >
         <CreativePerformance clientId={clientId} channel="linkedin" />
         {/* Verhuisd van Bevindingen hierheen (feedback 22 augustus): het bijschrift beloofde
@@ -356,7 +359,7 @@ export function LinkedInCampagnes({ clientId, geoClone, nieuw = false }: { clien
       <Sectie
         icoon={<AlertTriangle className="w-4.5 h-4.5 text-brand-blue-ink" />}
         titel="Waar het weglekt"
-        bijschrift="Campagnes die kosten maken zonder conversie"
+        uitleg="Campagnes die kosten maken zonder conversie"
       >
         <ChannelBleedersTable clientId={clientId} channel="linkedin" geoClone={geoClone} />
       </Sectie>
