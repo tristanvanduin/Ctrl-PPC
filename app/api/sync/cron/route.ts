@@ -91,12 +91,15 @@ export async function GET(request: NextRequest) {
   // statustabel is een fout die de hele run stopt -- zonder volgorde zou dezelfde staart elke
   // nacht buiten de boot vallen, en dat is precies wat deze cron niet meer mag.
   const laatsteSync = new Map<string, string | null>();
+  // De laatste POGING (ook mislukt of deels): alleen wie nooit geprobeerd is, telt als eerste sync (begrensEersteSyncs).
+  const laatstePoging = new Map<string, string | null>();
   if (kandidaten.length > 0) {
-    const statusRes = await supabase.from("client_sync_status").select("client_id, last_successful_sync_at")
+    const statusRes = await supabase.from("client_sync_status").select("client_id, last_successful_sync_at, last_sync_at")
       .in("client_id", kandidaten.map((k) => k.clientId)).limit(2000);
     try {
-      for (const r of eis(statusRes, "client_sync_status (cronvolgorde)") as { client_id: unknown; last_successful_sync_at: unknown }[]) {
+      for (const r of eis(statusRes, "client_sync_status (cronvolgorde)") as { client_id: unknown; last_successful_sync_at: unknown; last_sync_at: unknown }[]) {
         laatsteSync.set(String(r.client_id ?? ""), r.last_successful_sync_at ? String(r.last_successful_sync_at) : null);
+        laatstePoging.set(String(r.client_id ?? ""), r.last_sync_at ? String(r.last_sync_at) : null);
       }
     } catch (e) {
       return dataFoutNaarResponse(e) ?? Response.json({ error: e instanceof Error ? e.message : "Onbekende fout" }, { status: 500 });
@@ -213,7 +216,7 @@ export async function GET(request: NextRequest) {
   // op is. Wat overblijft is "doorgeschoven": geen mislukking, morgen vooraan.
   // Hoogstens MAX_EERSTE_SYNCS_PER_NACHT nooit gesynchroniseerde klanten (Google-quota; zie begrensEersteSyncs).
   // De rest blijft nooit gesynct en staat morgen weer vooraan.
-  const eersteSyncs = begrensEersteSyncs(clients, laatsteSync, MAX_EERSTE_SYNCS_PER_NACHT);
+  const eersteSyncs = begrensEersteSyncs(clients, laatsteSync, MAX_EERSTE_SYNCS_PER_NACHT, laatstePoging);
   const google = await draaiMetPool(eersteSyncs.draaien, GOOGLE_GELIJKTIJDIG, () => Date.now() - invocatieStart < budget.googleStopMs, syncEenKlant);
   for (const uitkomst of google.uitkomsten) {
     results.push(uitkomst);

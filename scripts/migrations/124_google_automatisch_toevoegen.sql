@@ -20,9 +20,14 @@
 -- Waarom geen app_settings: die tabel is leesbaar voor elke ingelogde gebruiker zolang 123 niet gedraaid is,
 -- en dit is per bureau. Waarom geen kolom op accounts: een overgeslagen account heeft geen rij in accounts.
 --
--- NA HET DRAAIEN, de overgang: een bureau dat al Google-klanten heeft en nog geen geheugen, voegt bij de
--- eerste run NIETS toe; de actieve accounts die het toen niet koos, komen als "overgeslagen" (reden overgang)
--- in Instellingen met een knop "Toch toevoegen". Zo blijft een handmatige selectie van vóór deze bouw staan.
+-- NA HET DRAAIEN, de overgang: een bureau dat al Google-klanten had van VÓÓR deze bouw (accounts.created_at),
+-- nog geen geheugen en nog nooit een run, voegt bij de eerste run NIETS toe; de actieve accounts (met kosten)
+-- die het toen niet koos, komen als "overgeslagen" (reden overgang) in Instellingen, met "Toch toevoegen" en
+-- "Alle actieve toevoegen". Accounts zonder kosten worden gewoon "niet actief" en gaan later vanzelf mee.
+--
+-- Bijgewerkt na de tweede review (8 december 2026, nog steeds NIET GEDRAAID): reden 'kostenfout' (een
+-- kostencheck die faalde, met een terugvaltijd), en in de stand laatste_run_mcc (de knoprem herkent een echte
+-- MCC-wissel), overgang en verdacht_verdwenen (de massarem blijft zichtbaar in Instellingen).
 --
 -- TERUGWEG (alleen dit geheugen; accounts en klantdata blijven):
 --   drop table if exists google_account_keuzes;
@@ -35,7 +40,7 @@ create table if not exists google_account_keuzes (
   customer_id              text not null check (customer_id ~ '^[0-9]{10}$'),
   stand                    text not null check (stand in ('toegevoegd','niet_actief','overgeslagen','uitgezet','verdwenen','gesloten')),
   bron                     text not null check (bron in ('automatisch','gebruiker')),
-  reden                    text check (reden is null or reden in ('status','testaccount','geen_kosten','gesloten','niet_onder_mcc','overgang','verwijderd')),
+  reden                    text check (reden is null or reden in ('status','testaccount','geen_kosten','gesloten','niet_onder_mcc','overgang','verwijderd','kostenfout')),
   naam                     text check (naam is null or char_length(naam) <= 200),
   google_status            text check (google_status is null or google_status in ('ENABLED','SUSPENDED','CANCELED','CLOSED','UNKNOWN')),
   kosten_90d_micros        bigint check (kosten_90d_micros is null or kosten_90d_micros >= 0),
@@ -56,6 +61,7 @@ create table if not exists google_ontdekking_stand (
   mcc_reden           text check (mcc_reden is null or mcc_reden in ('enige','hoogste','meeste_klanten')),
   andere_top_mccs     integer not null default 0,
   laatste_run_at      timestamptz,
+  laatste_run_mcc     text check (laatste_run_mcc is null or laatste_run_mcc ~ '^[0-9]{10}$'),
   aanleiding          text check (aanleiding is null or aanleiding in ('koppelen','mcc_gewijzigd','handmatig','nacht')),
   toegevoegd          integer not null default 0,
   niet_actief         integer not null default 0,
@@ -65,6 +71,8 @@ create table if not exists google_ontdekking_stand (
   gesloten            integer not null default 0,
   hersteld            integer not null default 0,
   niet_gecontroleerd  integer not null default 0,
+  overgang            integer not null default 0,
+  verdacht_verdwenen  integer not null default 0,
   fout                text check (fout is null or char_length(fout) <= 200),
   bijgewerkt_at       timestamptz not null default now()
 );

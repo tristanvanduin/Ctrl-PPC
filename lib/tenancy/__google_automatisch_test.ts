@@ -13,6 +13,9 @@
 // klant wordt niet opnieuw geclaimd, T-AW een klik van een mens tussen lezen en schrijven gaat voor, T-AD één
 // deadline, T-AE de stroomonderbreker op RESOURCE_EXHAUSTED, T-AC hoogstens n eerste syncs per nacht, T-AY een
 // bevestigde MCC-wissel markeert, T-AZ zonder MCC een gesloten klant als gesloten, T-AU de knoprem.
+// De tweede review (T-B1 ... T-B17, één blok per bevinding): de overgang alleen bij de eerste run van een bureau van
+// vóór deze bouw en met kostencheck, de massarem in de stand, de beperkte tekst, de kostenfout-terugval, de rem
+// voor elke aanleiding, eerste syncs alleen zonder poging, de lijstoperaties in het nachtbudget, de teksten.
 // Geen netwerk: Google via deps of de nep-fetch van de kettingtests; de database is een nep.
 
 import { readFileSync } from "node:fs";
@@ -33,12 +36,13 @@ import {
 } from "./google-accountkeuze";
 import {
   automatischNaKoppelen, beoordeelVoorAutomatisch, kostenVenster, leesAanleiding, ontdekAlleBureaus, ontdekGoogleAccounts,
-  planDirecteSync, MAX_KOSTENCHECKS, type OntdekDeps, type OntdekUitkomst,
+  planDirecteSync, AUTOMATISCH_SINDS, MAX_KOSTENCHECKS, type OntdekDeps, type OntdekUitkomst,
 } from "./google-automatisch";
 import {
   automatischFoutTekst, automatischSamenvatting, directeSyncTekst, mccBanner, mccKeuzeOpenNaKoppelen, mccKeuzeTekst,
   moetAutomatischNaKoppelen, BESTAANDE_KLANTEN_BINNEN_QUOTA, DIRECTE_SYNC_AANDEEL, EERSTE_SYNC_NACHT_AANDEEL, GOOGLE_DAGQUOTA,
   MAX_DIRECTE_SYNC, MAX_EERSTE_SYNCS_PER_NACHT, MAX_KOSTENCHECKS_PER_NACHT, OPERATIES_EERSTE_SYNC_GEMETEN,
+  LIJST_MAX_OPERATIES, MAX_ONTDEK_OPERATIES_PER_NACHT, actieveOvergeslagen, inStapTwee, mccRegelTekst, overgeslagenReden, standSamenvatting, syncBelofte,
   OPERATIES_NACHTSYNC_GEMETEN, OPERATIES_PER_NACHTSYNC, OPERATIES_PER_PMAX_CAMPAGNE, OPERATIES_PER_SYNC,
 } from "./google-accountkeuze-tekst";
 import { synckandidaten } from "./klanten";
@@ -261,7 +265,9 @@ async function main(): Promise<void> {
       !!u && u.toegevoegd.map((x) => x.customerId).join() === a && insert.length === 1 && insert[0].payload.sops_enabled === false && insert[0].payload.agency_id === A, JSON.stringify(u));
     check("T-AF6 b niet_actief geen_kosten, kosten 0", keuzeVan(db, A, b)?.stand === "niet_actief" && keuzeVan(db, A, b)?.reden === "geen_kosten" && keuzeVan(db, A, b)?.kosten_90d_micros === 0);
     check("T-AF6 c niet_actief gesloten", keuzeVan(db, A, c)?.stand === "niet_actief" && keuzeVan(db, A, c)?.reden === "gesloten");
-    check("T-AF6 d geen geheugen, nietGecontroleerd 1", !keuzeVan(db, A, d) && u?.nietGecontroleerd === 1, JSON.stringify(u));
+    check("T-AF6 d (andere fout) niet_actief kostenfout met datum, nietGecontroleerd 1",
+      keuzeVan(db, A, d)?.stand === "niet_actief" && keuzeVan(db, A, d)?.reden === "kostenfout" && !!keuzeVan(db, A, d)?.kosten_gecontroleerd_at && u?.nietGecontroleerd === 1, JSON.stringify(u));
+    check("T-AF6 c (gesloten) met kosten_gecontroleerd_at", !!keuzeVan(db, A, c)?.kosten_gecontroleerd_at);
     check("T-AF6 a in het geheugen als toegevoegd (bron automatisch, met kosten)", keuzeVan(db, A, a)?.stand === "toegevoegd" && keuzeVan(db, A, a)?.bron === "automatisch" && keuzeVan(db, A, a)?.kosten_90d_micros === 12_000_000);
   }
   check("T-AF7 kostenVenster: 90 dagen inclusief tot en met gisteren (afwijking spec: 09-09, niet 09-08)",
@@ -573,11 +579,13 @@ async function main(): Promise<void> {
   console.log("\nT-AT/AV/AW/AD/AE/AY/AZ/AU (review)");
   {
     // De overgang: Tristan Performance koos zelf 29 accounts; met een leeg geheugen voegt de eerste run NIETS toe.
-    const db = nepDb({ accounts: [eigen(A, a)] });
+    // De kandidaten krijgen wel de kostencheck (tweede review): met kosten overgeslagen, zonder niet actief.
+    const db = nepDb({ accounts: [{ ...eigen(A, a), created_at: "2026-08-19T10:00:00Z" }] });
     let gevraagd = 0;
     const x = ok(await nacht(db, deps({ onder: [K(a), K(b), K(c)], kosten: async () => { gevraagd++; return 9_000_000; } })));
-    check("T-AT1 bureau met eigen klanten en leeg geheugen: niets toegevoegd, de rest overgeslagen (overgang), geen kostencheck",
-      !!x && x.toegevoegd.length === 0 && x.overgang === 2 && gevraagd === 0 && keuzeVan(db, A, b)?.reden === "overgang" && keuzeVan(db, A, a)?.stand === "toegevoegd", JSON.stringify(x));
+    check("T-AT1 bureau met eigen klanten van vóór deze bouw en leeg geheugen: niets toegevoegd, de actieve overgeslagen (overgang, met kosten)",
+      !!x && x.toegevoegd.length === 0 && x.overgang === 2 && gevraagd === 2 && keuzeVan(db, A, b)?.reden === "overgang" && keuzeVan(db, A, b)?.kosten_90d_micros === 9_000_000
+        && keuzeVan(db, A, a)?.stand === "toegevoegd", JSON.stringify(x));
     const y = ok(await nacht(db, deps({ onder: [K(a), K(b), K(c)] })));
     check("T-AT2 de volgende nacht ook niet (nietAutomatisch 2)", !!y && y.toegevoegd.length === 0 && y.nietAutomatisch === 2, JSON.stringify(y));
   }
@@ -650,11 +658,183 @@ async function main(): Promise<void> {
       !!x && x.gesloten === 1 && x.verdwenen === 0 && keuzeVan(db, A, c)?.stand === "gesloten", JSON.stringify(x));
   }
   {
-    const db = nepDb({ stand: [{ agency_id: A, laatste_run_at: new Date(NU.getTime() - 2 * 60_000).toISOString() }] });
+    const db = nepDb({ stand: [{ agency_id: A, laatste_run_at: new Date(NU.getTime() - 2 * 60_000).toISOString() }], koppelingen: [koppeling(A, { last_refreshed_at: new Date(NU.getTime() - 60_000).toISOString() })] });
     const u = await automatischNaKoppelen(db as never, A, "handmatig", "u1", { nu: NU, deps: deps({ onder: [K(a)] }) });
     const u2 = await automatischNaKoppelen(db as never, A, "koppelen", "u1", { nu: NU, deps: deps({ onder: [K(a)] }) });
-    check("T-AU1 Opnieuw zoeken binnen 10 minuten -> te_vroeg; na koppelen geldt de rem niet", !u.ok && u.reden === "te_vroeg" && u2.ok, JSON.stringify(u));
+    check("T-AU1 Opnieuw zoeken binnen 10 minuten -> te_vroeg; na een verse koppeling (nog geen run sindsdien) geldt de rem niet", !u.ok && u.reden === "te_vroeg" && u2.ok, JSON.stringify([u, u2]));
   }
+
+  // ── Tweede review (één blok per bevinding) ────────────────────────────────
+  console.log("\nT-B tweede review");
+  {
+    // B1a: run 1 (koppelen) voegt a en b toe; het geheugen wegschrijven mislukt, de stand staat wel.
+    const db = nepDb({ koppelingen: [koppeling(A, { external_id: MCC })] });
+    const r1 = ok(await ontdek(db, A, deps({ onder: [K(a), K(b)], extra: { schrijfGeheugen: async () => ({ ok: false }) } })));
+    const r2 = ok(await nacht(db, deps({ onder: [K(a), K(b), K(c)] })));
+    check("T-B1a geheugen-schrijffout in run 1: run 2 voegt een nieuw actief account wel toe (geen overgang)",
+      !!r1 && r1.toegevoegd.length === 2 && !!r2 && r2.toegevoegd.map((t) => t.customerId).join() === c && r2.overgang === 0 && keuzeVan(db, A, c)?.stand === "toegevoegd", JSON.stringify(r2));
+  }
+  {
+    // B1b: klanten van ná deze bouw (bijvoorbeeld uit de beperkte modus vóór migratie 124): geen overgang.
+    const na = "2026-12-09T10:00:00Z";
+    const db = nepDb({ accounts: [{ ...eigen(A, a), created_at: na }, { ...eigen(A, b), created_at: na }] });
+    const x = ok(await nacht(db, deps({ onder: [K(a), K(b), K(c)] })));
+    check("T-B1b klanten aangemaakt na AUTOMATISCH_SINDS, leeg geheugen: c gewoon toegevoegd",
+      Date.parse(na) > Date.parse(AUTOMATISCH_SINDS) && !!x && x.toegevoegd.map((t) => t.customerId).join() === c && x.overgang === 0, JSON.stringify(x));
+  }
+  {
+    // B1c: stand onleesbaar, leeg geheugen, eigen klanten: niet uit te maken of het de overgang is.
+    const db = nepDb({ accounts: [eigen(A, a)], leesFoutOp: ["google_ontdekking_stand"] });
+    const x = ok(await nacht(db, deps({ onder: [K(a), K(c)] })));
+    check("T-B1c stand onleesbaar bij een leeg geheugen: niets toegevoegd (fail closed)", !!x && x.toegevoegd.length === 0 && opAccounts(db).length === 0, JSON.stringify(x));
+  }
+  {
+    // B2: de overgang doet de kostencheck; een account zonder kosten wordt later, als het actief wordt, gewoon toegevoegd.
+    const db = nepDb({ accounts: [{ ...eigen(A, a), created_at: "2026-08-19T10:00:00Z" }] });
+    const x = ok(await nacht(db, deps({ onder: [K(a), K(b), K(c)], kosten: async (_c, id) => (id === b ? 5_000_000 : 0) })));
+    check("T-B2a overgang: b (kosten) overgeslagen, c (geen kosten) niet_actief geen_kosten",
+      !!x && x.overgang === 1 && x.nietActief === 1 && keuzeVan(db, A, b)?.stand === "overgeslagen" && keuzeVan(db, A, c)?.stand === "niet_actief" && keuzeVan(db, A, c)?.reden === "geen_kosten", JSON.stringify(x));
+    const later = new Date(NU.getTime() + 12 * 86_400_000);
+    const y = ok(await ontdek(db, A, deps({ onder: [K(a), K(b), K(c)], kosten: async () => 9_000_000 }), { aanleiding: "nacht", nu: later }));
+    check("T-B2b 12 dagen later heeft c kosten -> c automatisch toegevoegd, b blijft overgeslagen",
+      !!y && y.toegevoegd.map((t) => t.customerId).join() === c && keuzeVan(db, A, b)?.stand === "overgeslagen", JSON.stringify(y));
+  }
+  {
+    // B2c/d: de overgang met een kostengrens: wat niet gecontroleerd is, blijft in de overgang, en wordt de volgende
+    // run gecontroleerd zonder toegevoegd te worden.
+    const lijst = Array.from({ length: 4 }, (_, i) => K(String(6400000000 + i)));
+    const db = nepDb({ accounts: [{ ...eigen(A, a), created_at: "2026-08-19T10:00:00Z" }] });
+    const x = ok(await ontdek(db, A, deps({ onder: [K(a), ...lijst], kosten: async () => 0 }), { aanleiding: "nacht", maxKostenchecks: 1 }));
+    const open = lijst.filter((k) => keuzeVan(db, A, k.customerId)?.stand === "overgeslagen" && !keuzeVan(db, A, k.customerId)?.kosten_gecontroleerd_at).length;
+    check("T-B2c overgang met grens 1: 1 niet actief, 3 in de overgang zonder kostencheck, niets toegevoegd",
+      !!x && x.nietActief === 1 && x.overgang === 3 && open === 3 && x.toegevoegd.length === 0, JSON.stringify(x));
+    const y = ok(await ontdek(db, A, deps({ onder: [K(a), ...lijst], kosten: async (_c, id) => (id === lijst[1].customerId ? 7_000_000 : 0) }), { aanleiding: "nacht" }));
+    check("T-B2d de volgende run controleert ze: met kosten blijft overgeslagen (niet toegevoegd), zonder wordt niet actief",
+      !!y && y.toegevoegd.length === 0 && keuzeVan(db, A, lijst[1].customerId)?.stand === "overgeslagen" && !!keuzeVan(db, A, lijst[1].customerId)?.kosten_gecontroleerd_at
+        && keuzeVan(db, A, lijst[2].customerId)?.stand === "niet_actief", JSON.stringify(y));
+  }
+  {
+    const db = nepDb(bureauMet([a, b, c, d, e]));
+    await nacht(db, deps({ onder: [K(a), K(b)] }));
+    const s = db.tabellen.google_ontdekking_stand.find((r) => r.agency_id === A);
+    check("T-B3 de massarem staat in de stand (verdacht_verdwenen 3), zodat Instellingen hem ook na de nacht toont", s?.verdacht_verdwenen === 3, JSON.stringify(s));
+  }
+  {
+    const t = { toegevoegd: 0, nietActief: 0, alKlant: 1, anderBureau: 0, verdwenen: 0, gesloten: 0, nietGecontroleerd: 3 };
+    const beperkt = automatischSamenvatting({ ...t, beperkt: "geen_geheugen" });
+    check("T-B4 beperkte modus: geen belofte 'vannacht verder'", !beperkt.includes("vannacht") && beperkt.includes("pas na de database-aanpassing") && automatischSamenvatting(t).includes("vannacht verder"), beperkt);
+    const db = nepDb({ accounts: [eigen(A, f)], ontbrekend: ["google_account_keuzes", "google_ontdekking_stand"], koppelingen: [koppeling(A, { last_refreshed_at: new Date(NU.getTime() - 60_000).toISOString() })] });
+    const u = await automatischNaKoppelen(db as never, A, "koppelen", "u1", { nu: NU, deps: { ...deps({ onder: [K(a), K(b), K(f)] }), recenteRuns: new Map() } });
+    check("T-B4b en de tekst van zo'n run (beperkt, 2 niet gecontroleerd) belooft het ook niet",
+      u.ok && u.beperkt === "geen_geheugen" && u.nietGecontroleerd === 2 && !automatischSamenvatting({ ...u, toegevoegd: u.toegevoegd.length }).includes("vannacht"), JSON.stringify(u));
+  }
+  {
+    const fout = (uren: number) => ({ stand: "niet_actief" as const, bron: "automatisch" as const, reden: "kostenfout" as const, kostenGecontroleerdAt: new Date(NU.getTime() - uren * 3_600_000).toISOString() });
+    check("T-B5a kostenfout 2 uur geleden -> niet opnieuw; 25 uur -> wel", beoordeelVoorAutomatisch(K(a), fout(2), NU).soort === "klaar" && beoordeelVoorAutomatisch(K(a), fout(25), NU).soort === "kostencheck");
+    // 150 accounts met lage id's die steeds falen, en 20 nieuwe actieve: na twee runs zijn de 20 toegevoegd.
+    const falend = Array.from({ length: 150 }, (_, i) => K(String(5000000000 + i)));
+    const nieuw = Array.from({ length: 20 }, (_, i) => K(String(8000000000 + i)));
+    const falendIds = new Set(falend.map((k) => k.customerId));
+    const kosten = async (_c: unknown, id: string) => { if (falendIds.has(id)) throw new Error("Google Ads API error (403): PERMISSION_DENIED"); return 3_000_000; };
+    const db = nepDb(bureauMet([f]));
+    await nacht(db, deps({ onder: [...falend, ...nieuw, K(f)], kosten }));
+    const y = ok(await ontdek(db, A, deps({ onder: [...falend, ...nieuw, K(f)], kosten }), { aanleiding: "nacht", nu: new Date(NU.getTime() + 3_600_000) }));
+    check("T-B5b blijvend falende accounts houden de nieuwe niet buiten de grens: na twee runs 20 toegevoegd",
+      !!y && y.toegevoegd.length === 20 && y.kostenchecks === 20, JSON.stringify(y && { t: y.toegevoegd.length, k: y.kostenchecks }));
+  }
+  {
+    let n = 0;
+    const d = deps({ onder: [K(a)], extra: { onderManager: async () => { n++; return [K(a)]; } } });
+    // Met 124: een run 1 minuut geleden, de koppeling 3 uur oud: "koppelen" of "mcc_gewijzigd" in de body helpt niet.
+    const db = nepDb({ stand: [{ agency_id: A, laatste_run_at: new Date(NU.getTime() - 60_000).toISOString(), laatste_run_mcc: MCC }], koppelingen: [koppeling(A)] });
+    const u1 = await automatischNaKoppelen(db as never, A, "koppelen", "u1", { nu: NU, deps: d });
+    const u2 = await automatischNaKoppelen(db as never, A, "mcc_gewijzigd", "u1", { nu: NU, deps: d });
+    check("T-B6a binnen 10 minuten: koppelen (oude koppeling) en mcc_gewijzigd (zelfde MCC) -> te_vroeg, geen Google-lijst",
+      !u1.ok && u1.reden === "te_vroeg" && !u2.ok && u2.reden === "te_vroeg" && n === 0, JSON.stringify([u1, u2, n]));
+    const db2 = nepDb({ stand: [{ agency_id: A, laatste_run_at: new Date(NU.getTime() - 60_000).toISOString(), laatste_run_mcc: "1231231230" }] });
+    const u3 = await automatischNaKoppelen(db2 as never, A, "mcc_gewijzigd", "u1", { nu: NU, deps: deps({ onder: [K(a)] }) });
+    check("T-B6b mcc_gewijzigd met een ander MCC dan de laatste run -> draait", u3.ok, JSON.stringify(u3));
+    const db3 = nepDb({ stand: [{ agency_id: A, laatste_run_at: new Date(NU.getTime() - 60_000).toISOString() }], koppelingen: [koppeling(A, { last_refreshed_at: new Date(NU.getTime() - 3 * 60_000).toISOString() })] });
+    const u4 = await automatischNaKoppelen(db3 as never, A, "koppelen", "u1", { nu: NU, deps: deps({ onder: [K(a)] }) });
+    check("T-B6c verse koppeling maar al een run sindsdien -> te_vroeg", !u4.ok && u4.reden === "te_vroeg", JSON.stringify(u4));
+    await automatischNaKoppelen(nepDb({ stand: [] }) as never, A, "handmatig", "u1", { nu: NU, deps: { ...deps({ onder: [K(a)] }), zetStand: async (_db, _id, deel) => { db2.tabellen.google_ontdekking_stand.push({ agency_id: "x", laatste_run_mcc: deel.mcc }); return { ok: true }; } } });
+    check("T-B6f de run legt zijn MCC vast (laatste_run_mcc)", db2.tabellen.google_ontdekking_stand.some((r) => r.agency_id === "x" && r.laatste_run_mcc === MCC));
+  }
+  {
+    // Zonder 124 (beide tabellen weg): fail closed.
+    const weg = ["google_account_keuzes", "google_ontdekking_stand"];
+    let n = 0;
+    const d = deps({ onder: [K(a)], extra: { onderManager: async () => { n++; return [K(a)]; } } });
+    const recent = new Map<string, number>();
+    const oud = nepDb({ ontbrekend: weg, koppelingen: [koppeling(A)] });
+    const h = await automatischNaKoppelen(oud as never, A, "handmatig", "u1", { nu: NU, deps: { ...d, recenteRuns: recent } });
+    const k = await automatischNaKoppelen(oud as never, A, "koppelen", "u1", { nu: NU, deps: { ...d, recenteRuns: recent } });
+    check("T-B6d zonder 124: handmatig, en koppelen met een oude koppeling -> niets, geen Google-lijst", !h.ok && h.reden === "geen_geheugen" && !k.ok && n === 0, JSON.stringify([h, k]));
+    const vers = nepDb({ ontbrekend: weg, koppelingen: [koppeling(A, { last_refreshed_at: new Date(NU.getTime() - 60_000).toISOString() })] });
+    const k1 = await automatischNaKoppelen(vers as never, A, "koppelen", "u1", { nu: NU, deps: { ...d, recenteRuns: recent } });
+    const k2 = await automatischNaKoppelen(vers as never, A, "koppelen", "u1", { nu: NU, deps: { ...d, recenteRuns: recent } });
+    check("T-B6e zonder 124, verse koppeling: één run, de tweede binnen 10 minuten te_vroeg (één Google-lijst)", k1.ok && !k2.ok && k2.reden === "te_vroeg" && n === 1, JSON.stringify([k1.ok, k2, n]));
+  }
+  {
+    const poging = new Map<string, string | null>([["f1", "2026-12-07T05:01:00Z"], ["f2", "2026-12-07T05:02:00Z"], ["f3", "2026-12-07T05:03:00Z"]]);
+    const laatste = new Map<string, string | null>([["f1", null], ["f2", null], ["f3", null], ["n1", null]]);
+    const klanten = ["f1", "f2", "f3", "n1"].map((clientId) => ({ clientId }));
+    const r = begrensEersteSyncs(klanten, laatste, 3, poging);
+    check("T-B7 drie klanten die nooit slaagden (wel geprobeerd) nemen de plaatsen van een nieuwe niet in", r.draaien.map((x) => x.clientId).includes("n1") && r.uitgesteld.length === 0, JSON.stringify(r));
+  }
+  {
+    const ids = [1, 2, 3, 4, 5].map((i) => `0000000${i}-0000-4000-8000-00000000000${i}`);
+    const db = nepDb({ koppelingen: ids.map((id) => koppeling(id)), agencies: ids.map((id) => ({ id, slug: `bureau-${id.slice(7, 8)}` })) });
+    const honderd = Array.from({ length: 100 }, (_, i) => K(String(7100000000 + i)));
+    const u = await ontdekAlleBureaus(db as never, { nu: NU }, { ontdekDeps: deps({
+      mcc: null, lijst: async () => ({ klanten: honderd, afgekapt: false, overgeslagen: 0, alleIds: honderd.map((k) => k.customerId) }), kosten: async () => 0,
+    }) });
+    const ops = u.bureaus.reduce((t, x) => t + x.kostenchecks, 0) + u.bureaus.filter((x) => x.ok).length * LIJST_MAX_OPERATIES;
+    check("T-B8 de lijstoperaties tellen mee: 5 bureaus zonder MCC met 100 accounts blijven binnen MAX_ONTDEK_OPERATIES_PER_NACHT",
+      u.ok && (u.operaties ?? Infinity) <= MAX_ONTDEK_OPERATIES_PER_NACHT && ops <= MAX_ONTDEK_OPERATIES_PER_NACHT && u.doorgeschoven.length >= 3,
+      JSON.stringify({ ops: u.operaties, b: u.bureaus.length, d: u.doorgeschoven.length }));
+  }
+  {
+    const st = { laatsteRunAt: "2026-12-09T04:40:00Z", aanleiding: "nacht" as const, toegevoegd: 3, nietActief: 2, alKlant: 0, anderBureau: 0, verdwenen: 1, gesloten: 0, nietGecontroleerd: 0, overgang: 0, fout: null };
+    const t = standSamenvatting(st);
+    check("T-B9 de samenvatting uit de opgeslagen stand, met datum en aanleiding",
+      t.startsWith("Laatste controle 9 dec 04:40 UTC ('s nachts): 3 klanten automatisch toegevoegd, 2 niet actief") && standSamenvatting(null) === "" && standSamenvatting({ ...st, laatsteRunAt: null }) === "", t);
+    const bron = lees("components/settings/google-accounts-sectie.tsx");
+    check("T-B9b de sectie geeft de stand uit het overzicht door", /stand=\{overzicht\?\.stand \?\? null\}/.test(bron));
+  }
+  {
+    const regel = (stand: "nieuw" | "gekoppeld", g: "niet_actief" | "overgeslagen" | "toegevoegd" | null) =>
+      ({ stand, geheugen: g ? { stand: g, bron: "automatisch" as const, reden: null, kosten90dMicros: null } : null });
+    check("T-B10 stap 2 zonder niet_actief en overgeslagen; met nieuw zonder geheugen en gekoppeld",
+      !inStapTwee(regel("nieuw", "niet_actief")) && !inStapTwee(regel("nieuw", "overgeslagen")) && inStapTwee(regel("nieuw", null)) && inStapTwee(regel("gekoppeld", "toegevoegd")));
+    const bron = lees("components/settings/google-accounts-sectie.tsx");
+    check("T-B10b de sectie filtert stap 2 (zichtbaar en gewijzigd) met inStapTwee",
+      /const zichtbaar = useMemo\(\(\) => \(accounts \?\? \[\]\)\.filter\(\(a\) =>\s*inStapTwee\(a\)/.test(bron) && /const gewijzigd = \(accounts \?\? \[\]\)\.filter\(\(a\) => inStapTwee\(a\)/.test(bron));
+  }
+  {
+    const t = automatischSamenvatting({ toegevoegd: 0, nietActief: 0, alKlant: 29, anderBureau: 0, verdwenen: 0, gesloten: 0, nietGecontroleerd: 0, overgang: 12 });
+    const r = overgeslagenReden("automatisch", "overgang");
+    check("T-B11 neutrale tekst bij de overgang (niet 'eerder niet koos')", !/eerder niet/.test(t + r) && t.includes("je bureau de accounts al zelf koos") && r.includes("je bureau koos de accounts al zelf"), `${t} | ${r}`);
+    const g = (bron: "automatisch" | "gebruiker", reden: "overgang" | null, kosten: number | null) => ({ stand: "overgeslagen" as const, bron, reden, kosten90dMicros: kosten });
+    const acc = [
+      { stand: "nieuw" as const, status: "ENABLED" as const, geheugen: g("automatisch", "overgang", 5) },
+      { stand: "nieuw" as const, status: "ENABLED" as const, geheugen: g("gebruiker", null, 5) },
+      { stand: "nieuw" as const, status: "ENABLED" as const, geheugen: g("automatisch", "overgang", null) },
+      { stand: "nieuw" as const, status: "CLOSED" as const, geheugen: g("automatisch", "overgang", 5) },
+    ];
+    check("T-B11b 'Alle actieve toevoegen': alleen de overgang met kosten, niet door de gebruiker overgeslagen, niet gesloten",
+      actieveOvergeslagen(acc).length === 1 && actieveOvergeslagen(acc)[0] === acc[0]);
+  }
+  {
+    check("T-B15 de MCC-regel: gekozen, nog niet gekozen (keuzelijst open), geen MCC",
+      mccRegelTekst({ mcc: Z, mccNaam: "Hoofd (111-111-1111)", keuzeTekst: "(door jou gekozen)", managers: 1, keuzelijstOpen: false }) === "MCC Hoofd (111-111-1111) gekozen (door jou gekozen)"
+        && mccRegelTekst({ mcc: null, mccNaam: "geen MCC", keuzeTekst: "", managers: 2, keuzelijstOpen: true }) === "Nog geen MCC gekozen."
+        && mccRegelTekst({ mcc: null, mccNaam: "geen MCC", keuzeTekst: "", managers: 0, keuzelijstOpen: false }).startsWith("Geen MCC"));
+    const bron = lees("components/settings/google-accounts-sectie.tsx");
+    check("T-B15b stap 1 toont het MCC niet nog eens", !bron.includes("MCC:</span>") && bron.includes("mccRegelTekst("));
+  }
+  check("T-B17 syncBelofte boven het maximum zegt 'na elkaar', niet 'tegelijk'", !syncBelofte(MAX_DIRECTE_SYNC + 3).includes("tegelijk") && syncBelofte(MAX_DIRECTE_SYNC + 3).includes("na elkaar"));
+
 
   // ── T-AQ quota ────────────────────────────────────────────────────────────
   console.log("\nT-AQ quota");
@@ -708,9 +888,9 @@ async function main(): Promise<void> {
     check("T-AQ7 de directe reeks: for-lus met await synchroniseer, MAX_DIRECTE_SYNC, geen Promise.all",
       /for \(let i = 0; i < lijst\.length; i\+\+\)/.test(reeks) && /await synchroniseer\(lijst\[i\]\)/.test(reeks) && reeks.includes("MAX_DIRECTE_SYNC") && !bron.includes("Promise.all"), reeks.slice(0, 200));
   }
-  check("T-AQ8 de rekensom past: directe + eerste syncs per nacht + kostenchecks + bestaande klanten <= 2.880",
-    BESTAANDE_KLANTEN_BINNEN_QUOTA >= 1 && EERSTE_SYNC_NACHT_AANDEEL + DIRECTE_SYNC_AANDEEL < 1
-      && MAX_DIRECTE_SYNC * OPERATIES_PER_SYNC + MAX_EERSTE_SYNCS_PER_NACHT * OPERATIES_PER_SYNC + MAX_KOSTENCHECKS_PER_NACHT + BESTAANDE_KLANTEN_BINNEN_QUOTA * OPERATIES_PER_NACHTSYNC <= GOOGLE_DAGQUOTA,
+  check("T-AQ8 de rekensom past: directe + eerste syncs per nacht + ontdekking (lijsten en kostenchecks) + bestaande klanten <= 2.880",
+    BESTAANDE_KLANTEN_BINNEN_QUOTA >= 1 && EERSTE_SYNC_NACHT_AANDEEL + DIRECTE_SYNC_AANDEEL < 1 && MAX_ONTDEK_OPERATIES_PER_NACHT >= MAX_KOSTENCHECKS_PER_NACHT + LIJST_MAX_OPERATIES
+      && MAX_DIRECTE_SYNC * OPERATIES_PER_SYNC + MAX_EERSTE_SYNCS_PER_NACHT * OPERATIES_PER_SYNC + MAX_ONTDEK_OPERATIES_PER_NACHT + BESTAANDE_KLANTEN_BINNEN_QUOTA * OPERATIES_PER_NACHTSYNC <= GOOGLE_DAGQUOTA,
     `bestaand ${BESTAANDE_KLANTEN_BINNEN_QUOTA}`);
   {
     const laatste = new Map<string, string | null>([["k1", "2026-12-01"], ["n1", null], ["n2", null], ["k2", "2026-12-02"], ["n3", null]]);
@@ -718,7 +898,8 @@ async function main(): Promise<void> {
     const r = begrensEersteSyncs(klanten, laatste, 2);
     check("T-AC1 hoogstens n nooit gesynchroniseerde klanten per nacht; bestaande altijd", r.draaien.map((x) => x.clientId).join() === "n1,n2,k1,k2" && r.uitgesteld.map((x) => x.clientId).join() === "n3", JSON.stringify(r));
     const cron = zonderCommentaar(lees("app/api/sync/cron/route.ts"));
-    check("T-AC2 de nachtsync begrenst de eerste syncs vóór de pool", /begrensEersteSyncs\(clients, laatsteSync, MAX_EERSTE_SYNCS_PER_NACHT\)/.test(cron) && /draaiMetPool\(eersteSyncs\.draaien,/.test(cron));
+    check("T-AC2 de nachtsync begrenst de eerste syncs vóór de pool, met de laatste poging", /begrensEersteSyncs\(clients, laatsteSync, MAX_EERSTE_SYNCS_PER_NACHT, laatstePoging\)/.test(cron)
+      && /draaiMetPool\(eersteSyncs\.draaien,/.test(cron) && /last_successful_sync_at, last_sync_at/.test(cron));
   }
 
   // ── T-AB een fout maakt de koppeling niet kapot ───────────────────────────

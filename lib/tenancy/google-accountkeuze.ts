@@ -378,15 +378,21 @@ export async function rijenVoorIds(db: SupabaseClient, ids: readonly string[]): 
   return uit;
 }
 
-/** De eigen Google-klanten van het bureau met een external_id. Gooit bij een fout. */
-export async function eigenGoogleKlanten(db: SupabaseClient, agencyId: string): Promise<{ clientId: string; naam: string; externId: string }[]> {
+/**
+ * De eigen Google-klanten van het bureau met een external_id. Gooit bij een fout. `aangemaakt` is
+ * accounts.created_at (null als de lezer hem niet geeft); de overgang van google-automatisch.ts kijkt ernaar.
+ */
+export async function eigenGoogleKlanten(db: SupabaseClient, agencyId: string): Promise<{ clientId: string; naam: string; externId: string; aangemaakt: string | null }[]> {
   const { data, error } = await db.from("accounts")
-    .select("client_id, name, external_id")
+    .select("client_id, name, external_id, created_at")
     .eq("agency_id", agencyId).eq("source", "google-ads").not("external_id", "is", null);
   if (error) throw new Error("accounts lezen mislukt");
-  return ((data ?? []) as AccountRij[])
+  return ((data ?? []) as (AccountRij & { created_at?: string | null })[])
     .filter((r) => (r.external_id ?? "").trim() !== "")
-    .map((r) => ({ clientId: r.client_id, naam: r.name ?? r.client_id, externId: String(r.external_id).replace(/\D/g, "") }));
+    .map((r) => ({
+      clientId: r.client_id, naam: r.name ?? r.client_id, externId: String(r.external_id).replace(/\D/g, ""),
+      aangemaakt: r.created_at == null ? null : String(r.created_at),
+    }));
 }
 
 const leeg = (v: string | null | undefined) => (v ?? "").trim() === "";
@@ -505,6 +511,11 @@ export interface OntdekLijst {
   managersInLogin: number;
   /** Zonder MCC en volledig: ids die Google kent maar die gesloten zijn (CUSTOMER_NOT_ENABLED). */
   geslotenIds: string[];
+  /**
+   * Hoeveel Google-operaties deze lijst kostte (de nachtquota telt ze mee): met MCC één (customer_client),
+   * zonder MCC één listAccessibleCustomers plus één klantGegevens per bekeken id (hoogstens 100).
+   */
+  operaties: number;
 }
 
 /**
@@ -521,9 +532,10 @@ export interface OntdekLijst {
 export async function lijstVoorOntdekking(credentials: GoogleAdsCredentials, mcc: string | null, deps: GoogleLijstDeps = {}): Promise<OntdekLijst> {
   if (mcc) {
     const onder = await (deps.onderManager ?? accountsOnderManager)(credentials, mcc);
-    return { modus: "mcc", klanten: ontdubbel(onder.filter((k) => !k.isManager && GOOGLE_ID.test(k.customerId))), volledig: true, managersInLogin: 0, geslotenIds: [] };
+    return { modus: "mcc", klanten: ontdubbel(onder.filter((k) => !k.isManager && GOOGLE_ID.test(k.customerId))), volledig: true, managersInLogin: 0, geslotenIds: [], operaties: 1 };
   }
   const t = await (deps.lijst ?? toegankelijkeKlanten)(credentials);
+  const bekekenAantal = t.alleIds ? Math.min(100, t.alleIds.length) : t.klanten.length + t.overgeslagen + (t.gesloten ?? 0);
   const volledig = !t.afgekapt && t.overgeslagen === 0;
   const bekeken = new Set(t.klanten.map((k) => k.customerId));
   const geslotenIds = volledig && (t.gesloten ?? 0) > 0
@@ -535,6 +547,7 @@ export async function lijstVoorOntdekking(credentials: GoogleAdsCredentials, mcc
     volledig,
     managersInLogin: t.klanten.filter((k) => k.isManager).length,
     geslotenIds,
+    operaties: 1 + bekekenAantal,
   };
 }
 

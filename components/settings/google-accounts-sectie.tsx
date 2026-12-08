@@ -24,10 +24,12 @@ import { vergeetBronnen } from "@/lib/data-access/bron-cache";
 import { laadKlanten } from "@/lib/clients";
 import type { AccountRegel, KeuzeResultaat, MccReden } from "@/lib/tenancy/google-accountkeuze";
 import type { AutomatischOverzicht, OntdekSamenvatting } from "@/lib/tenancy/google-automatisch";
+import type { OntdekStand } from "@/lib/tenancy/google-geheugen";
 import {
-  automatischFoutTekst, automatischSamenvatting, directeSyncTekst, gemarkeerdReden, googleIdMetStreepjes, googleStatusLabel,
-  isGeslotenStatus, legeAccountsTekst, mccKeuzeTekst, nietActiefReden, opslaanSamenvatting, overgeslagenReden, pastBijZoek,
-  zoekveldNodig, MAX_DIRECTE_SYNC, MAX_SYNC_ALLE, syncBelofte,
+  actieveOvergeslagen, automatischFoutTekst, automatischSamenvatting, beperktTekst, directeSyncKlaarTekst, directeSyncTekst,
+  gemarkeerdReden, googleIdMetStreepjes, googleStatusLabel, inStapTwee, isGeslotenStatus, legeAccountsTekst, mccKeuzeTekst,
+  mccRegelTekst, nietActiefReden, opslaanSamenvatting, overgeslagenReden, pastBijZoek, standSamenvatting, zoekveldNodig,
+  MAX_DIRECTE_SYNC, MAX_SYNC_ALLE, syncBelofte,
 } from "@/lib/tenancy/google-accountkeuze-tekst";
 
 interface MccData {
@@ -43,7 +45,8 @@ interface MccData {
 }
 
 /** Het antwoord van POST automatisch: een samenvatting, of ok false met een reden. */
-type AutomatischAntwoord = ({ ok: true; droog: boolean } & OntdekSamenvatting) | { ok: false; reden: string; error?: string | null };
+export type AutomatischOk = { ok: true; droog: boolean } & OntdekSamenvatting;
+type AutomatischAntwoord = AutomatischOk | { ok: false; reden: string; error?: string | null };
 
 type Keuze = "overslaan" | "nieuw" | "bestaand";
 type SyncStand = { soort: "bezig" } | SyncKnopUitkomst;
@@ -107,8 +110,13 @@ export function GoogleAccountsSectie({ openMccKeuze, automatischNaKoppelen = fal
   const [reeks, setReeks] = useState<{ i: number; n: number } | null>(null);
   const aanwezig = useRef(true);
 
-  // Automatisch (8 december 2026): het laatste antwoord van POST automatisch, de stand en de gemarkeerde klanten.
-  const [automatisch, setAutomatisch] = useState<AutomatischAntwoord | null>(null);
+  // Automatisch (8 december 2026): het laatste GESLAAGDE antwoord van POST automatisch, apart de melding van een
+  // run die niets deed (te_vroeg, mcc_kiezen, ...): zo wist "Opnieuw zoeken" binnen de rem de vorige uitkomst niet.
+  const [automatisch, setAutomatisch] = useState<AutomatischOk | null>(null);
+  const [automatischMelding, setAutomatischMelding] = useState<{ reden: string; error?: string | null } | null>(null);
+  // Na de directe reeks: hoeveel er liepen en hoeveel mislukten (de regel zegt dan niet meer "loopt nu").
+  const [reeksKlaar, setReeksKlaar] = useState<{ n: number; mislukt: number } | null>(null);
+  const [bulkBezig, setBulkBezig] = useState(false);
   const [automatischBezig, setAutomatischBezig] = useState(false);
   const [automatischFout, setAutomatischFout] = useState<string | null>(null);
   const [overzicht, setOverzicht] = useState<AutomatischOverzicht | null>(null);
@@ -217,11 +225,13 @@ export function GoogleAccountsSectie({ openMccKeuze, automatischNaKoppelen = fal
   // Standaard Overslaan, ook bij klant_zonder_account: bewuste afwijking van de spec
   // (docs/google-accountkeuze.md, afwijkingen punt 7): koppelen gebeurt alleen op een keuze.
   const keuzeVan = (a: AccountRegel): Keuze => keuzes[a.customerId] ?? "overslaan";
+  // Wat al in "Niet actief" of "Overgeslagen" staat, staat niet nog eens hier (inStapTwee): anders nam "Alle nieuwe
+  // accounts toevoegen" precies de accounts mee die bewust niet zijn toegevoegd.
   const zichtbaar = useMemo(() => (accounts ?? []).filter((a) =>
-    (!alleenNieuw || a.stand === "nieuw") && pastBijZoek(a.naam, a.customerId, zoek)), [accounts, zoek, alleenNieuw]);
+    inStapTwee(a) && (!alleenNieuw || a.stand === "nieuw") && pastBijZoek(a.naam, a.customerId, zoek)), [accounts, zoek, alleenNieuw]);
   // Een gesloten account kan geen klant worden (verwerkAccountKeuzes: "gesloten"), dus ook niet in bulk.
   const nieuwZichtbaar = zichtbaar.filter((a) => a.stand === "nieuw" && !isGeslotenStatus(a.status));
-  const gewijzigd = (accounts ?? []).filter((a) => keuzeVan(a) !== "overslaan" && !isGeslotenStatus(a.status)
+  const gewijzigd = (accounts ?? []).filter((a) => inStapTwee(a) && keuzeVan(a) !== "overslaan" && !isGeslotenStatus(a.status)
     && (a.stand === "nieuw" || a.stand === "klant_zonder_account"));
 
   function alleNieuweToevoegen() {
@@ -276,7 +286,7 @@ export function GoogleAccountsSectie({ openMccKeuze, automatischNaKoppelen = fal
   }
 
   // ── Stap 3: synchroniseren ───────────────────────────────────────────────
-  async function synchroniseer(clientId: string): Promise<void> {
+  async function synchroniseer(clientId: string): Promise<SyncKnopUitkomst> {
     setSyncStand((s) => ({ ...s, [clientId]: { soort: "bezig" } }));
     let uitkomst: SyncKnopUitkomst;
     try {
@@ -291,6 +301,7 @@ export function GoogleAccountsSectie({ openMccKeuze, automatischNaKoppelen = fal
     }
     if (uitkomst.soort !== "mislukt") vergeetBronnen(`${clientId}|`);
     if (aanwezig.current) setSyncStand((s) => ({ ...s, [clientId]: uitkomst }));
+    return uitkomst;
   }
 
   async function synchroniseerAlle() {
@@ -312,12 +323,17 @@ export function GoogleAccountsSectie({ openMccKeuze, automatischNaKoppelen = fal
   // elkaar, nooit parallel. Verlaat de gebruiker de pagina, dan stopt de reeks: de rest gaat met de nacht mee.
   async function directeSync(ids: readonly string[]) {
     const lijst = ids.slice(0, MAX_DIRECTE_SYNC);
+    setReeksKlaar(null);
+    let mislukt = 0;
     for (let i = 0; i < lijst.length; i++) {
       if (!aanwezig.current) return;
       setReeks({ i: i + 1, n: lijst.length });
-      await synchroniseer(lijst[i]);
+      const u = await synchroniseer(lijst[i]);
+      if (u.soort === "mislukt") mislukt++;
     }
-    if (aanwezig.current) setReeks(null);
+    if (!aanwezig.current) return;
+    setReeks(null);
+    setReeksKlaar({ n: lijst.length, mislukt });
   }
 
   async function voerAutomatischUit(aanleiding: "koppelen" | "mcc_gewijzigd" | "handmatig") {
@@ -338,9 +354,11 @@ export function GoogleAccountsSectie({ openMccKeuze, automatischNaKoppelen = fal
       if (aanwezig.current) setAutomatischFout(e instanceof Error ? e.message : "Automatisch toevoegen mislukt");
     }
     if (!aanwezig.current) return;
-    setAutomatisch(antwoord);
     setAutomatischBezig(false);
     if (!antwoord) return;
+    // Een geslaagde run vervangt de vorige uitkomst; een run die niets deed (te_vroeg, ...) is alleen een melding.
+    if (antwoord.ok) { setAutomatisch(antwoord); setAutomatischMelding(null); setReeksKlaar(null); }
+    else setAutomatischMelding({ reden: antwoord.reden, error: antwoord.error ?? null });
     // De navigatie leest accounts: na een geforceerde herlading staan de nieuwe klanten in de zijbalk.
     if (antwoord.ok && antwoord.toegevoegd.length > 0) void laadKlanten({ forceer: true });
     // Een MCC staat (eventueel net automatisch gekozen): de keuzelijst dicht. Moet er gekozen worden: open.
@@ -380,13 +398,48 @@ export function GoogleAccountsSectie({ openMccKeuze, automatischNaKoppelen = fal
     await laad();
   }
 
+  /** "Alle actieve toevoegen" in de lijst Overgeslagen: na elkaar in blokken van BLOK, met een bevestiging. */
+  async function alleActieveToevoegen() {
+    const lijst = actieveOvergeslagen(accounts ?? []);
+    const n = lijst.length;
+    if (n === 0) return;
+    const vraag = `${n} actie${n === 1 ? "f account" : "ve accounts"} als klant van je bureau toevoegen?\n\nEen toegevoegd account kan een ander bureau daarna niet meer toevoegen; losmaken gaat alleen via support.`;
+    if (typeof window !== "undefined" && !window.confirm(vraag)) return;
+    setBulkBezig(true);
+    const alle: KeuzeResultaat[] = [];
+    try {
+      for (let i = 0; i < lijst.length; i += BLOK) {
+        const res = await fetch("/api/connections/google-ads/accounts", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ keuzes: lijst.slice(i, i + BLOK).map((a) => ({ customerId: a.customerId, actie: "nieuw" })) }),
+        });
+        const data = await leesJson(res);
+        if (!res.ok) throw new Error(foutTekst(res, data));
+        alle.push(...((data.resultaten as KeuzeResultaat[]) ?? []));
+      }
+    } catch (e) {
+      setSamenvatting(e instanceof Error ? e.message : "Toevoegen mislukt");
+    }
+    setResultaten((oud) => ({ ...oud, ...Object.fromEntries(alle.map((r) => [r.customerId, r])) }));
+    const nieuw = alle.filter((r) => r.uitkomst === "toegevoegd" && r.clientId).map((r) => ({ clientId: r.clientId!, naam: r.naam ?? r.clientId! }));
+    if (nieuw.length > 0) {
+      setNieuweKlanten((oud) => [...oud.filter((k) => !nieuw.some((x) => x.clientId === k.clientId)), ...nieuw]);
+      void laadKlanten({ forceer: true });
+    }
+    setBulkBezig(false);
+    await laad();
+  }
+
   const nietActief = (accounts ?? []).filter((a) => a.stand === "nieuw" && a.geheugen?.stand === "niet_actief");
   const overgeslagenLijst = (accounts ?? []).filter((a) => a.stand === "nieuw" && a.geheugen?.stand === "overgeslagen");
+  const actieveOvergang = actieveOvergeslagen(accounts ?? []);
   const gemarkeerd = overzicht?.gemarkeerd ?? [];
   const mccRegel = mccData
-    ? mccData.mcc
-      ? `MCC ${mccNaam(mccData.mcc)} gekozen ${mccKeuzeTekst(mccData.keuze?.bron, mccData.keuze?.reden)}`.trim()
-      : "Geen MCC: de accounts van je Google-login zelf."
+    ? mccRegelTekst({
+      mcc: mccData.mcc, mccNaam: mccNaam(mccData.mcc), keuzeTekst: mccKeuzeTekst(mccData.keuze?.bron, mccData.keuze?.reden),
+      managers: mccData.managers.length, keuzelijstOpen: toonKeuzelijst,
+    })
     : "";
 
   return (
@@ -426,7 +479,7 @@ export function GoogleAccountsSectie({ openMccKeuze, automatischNaKoppelen = fal
           <div className="flex flex-wrap items-center gap-2">
             <span className="min-w-0 break-words">{mccRegel}</span>
             {!toonKeuzelijst && kanKiezen && (
-              <Button size="sm" variant="outline" onClick={() => setKeuzeOpen(true)} className="w-full sm:w-auto">Wijzig</Button>
+              <Button size="sm" variant="outline" onClick={() => setKeuzeOpen(true)} className="w-full sm:w-auto">{mccData.mcc ? "Wijzig" : "MCC kiezen"}</Button>
             )}
           </div>
           {mccData.keuze?.reden === "meeste_klanten" && (mccData.andereTopMccs ?? 0) > 0 && (
@@ -434,39 +487,11 @@ export function GoogleAccountsSectie({ openMccKeuze, automatischNaKoppelen = fal
               Je Google-login ziet nog {mccData.andereTopMccs} {mccData.andereTopMccs === 1 ? "ander MCC" : "andere MCC's"}; de accounts daaronder zijn niet toegevoegd.
             </p>
           )}
-          {automatischBezig && <p className="text-xs text-muted-foreground">Bezig met zoeken naar actieve accounts…</p>}
-          {automatisch?.ok && (
-            <p className="text-xs text-brand-blue-ink" data-automatisch-samenvatting>
-              {automatischSamenvatting({ ...automatisch, toegevoegd: automatisch.toegevoegd.length }, mccData.mcc ? mccNaam(mccData.mcc) : null)}
-            </p>
-          )}
-          {automatisch?.ok && automatisch.verdachtVerdwenen > 0 && (
-            <p className="flex items-start gap-1.5 text-xs text-amber-700">
-              <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
-              <span>
-                {automatisch.verdachtVerdwenen} van je klanten staan niet in de lijst die Google nu geeft. Dat is te veel om
-                zomaar te markeren; ze blijven gesynchroniseerd. Klopt het (bijvoorbeeld na een ander MCC), zet ze dan hieronder uit.
-              </span>
-            </p>
-          )}
-          {automatisch?.ok && automatisch.beperkt && (
-            <p className="text-xs text-amber-700">{automatischFoutTekst("geen_geheugen").tekst}</p>
-          )}
-          {automatisch?.ok && automatisch.directeSync.length + automatisch.laterSync > 0 && (
-            <p className="text-xs text-brand-blue-ink">
-              {directeSyncTekst(automatisch.directeSync.length, automatisch.laterSync)}
-              {reeks ? ` ${reeks.i} van ${reeks.n}.` : ""}
-            </p>
-          )}
-          {automatisch && !automatisch.ok && (
-            <p className={`text-xs ${automatischFoutTekst(automatisch.reden, automatisch.error).let_op ? "text-amber-700" : "text-muted-foreground"}`}>
-              {automatischFoutTekst(automatisch.reden, automatisch.error).tekst}
-            </p>
-          )}
+          <AutomatischMeldingen
+            antwoord={automatisch} melding={automatischMelding} stand={overzicht?.stand ?? null} geheugen={overzicht ? overzicht.geheugen : null}
+            mccNaam={mccData.mcc ? mccNaam(mccData.mcc) : null} bezig={automatischBezig} reeks={reeks} reeksKlaar={reeksKlaar}
+          />
           {automatischFout && <p className="text-xs text-red-700">{automatischFout}</p>}
-          {overzicht && !overzicht.geheugen && !automatisch?.ok && (
-            <p className="text-xs text-amber-700">{automatischFoutTekst("geen_geheugen").tekst}</p>
-          )}
 
           {nietActief.length > 0 && (
             <AutomatischLijst titel={`Niet actief, niet toegevoegd (${nietActief.length})`} open={nietActief.length <= 5}>
@@ -479,6 +504,14 @@ export function GoogleAccountsSectie({ openMccKeuze, automatischNaKoppelen = fal
           )}
           {overgeslagenLijst.length > 0 && (
             <AutomatischLijst titel={`Overgeslagen (${overgeslagenLijst.length})`} open={overgeslagenLijst.length <= 5}>
+              {actieveOvergang.length > 0 && (
+                <li className="flex flex-wrap items-center gap-2 text-xs" data-alle-actieve>
+                  <Button size="sm" variant="outline" onClick={() => void alleActieveToevoegen()} disabled={bulkBezig || schakelBezig !== null} className="w-full sm:w-auto">
+                    {bulkBezig ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}
+                    Alle actieve toevoegen ({actieveOvergang.length})
+                  </Button>
+                </li>
+              )}
               {overgeslagenLijst.map((a) => (
                 <LijstRegel key={a.customerId} naam={a.naam} id={a.customerId} reden={overgeslagenReden(a.geheugen?.bron ?? "automatisch", a.geheugen?.reden)}
                   knop={isGeslotenStatus(a.status) ? null : "Toch toevoegen"}
@@ -501,19 +534,7 @@ export function GoogleAccountsSectie({ openMccKeuze, automatischNaKoppelen = fal
       {/* Stap 1: MCC */}
       {mccData && (
         <div className="mt-3 space-y-2 text-sm">
-          {mccData.mcc ? (
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="min-w-0 break-words"><span className="font-semibold text-brand-gray">MCC:</span> {mccNaam(mccData.mcc)}</span>
-            </div>
-          ) : !kanKiezen ? (
-            <p className="text-muted-foreground">Geen MCC: je werkt met de accounts waar deze Google-login rechtstreeks toegang toe heeft.</p>
-          ) : !toonKeuzelijst ? (
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="min-w-0 text-muted-foreground">Geen MCC gekozen: hieronder staan de accounts waar je rechtstreeks toegang toe hebt.</span>
-              <Button size="sm" variant="outline" onClick={() => setKeuzeOpen(true)} className="w-full sm:w-auto">MCC kiezen</Button>
-            </div>
-          ) : null}
-
+          {/* Het MCC zelf staat in het blok Automatisch hierboven (mccRegelTekst, met Wijzig / MCC kiezen). */}
           {mccNietInLijst && (
             <p className="flex items-start gap-1.5 text-xs text-amber-700">
               <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
@@ -686,7 +707,58 @@ function AutomatischLijst({ titel, open, children }: { titel: string; open: bool
   );
 }
 
-function LijstRegel({ naam, id, reden, knop, bezig, onKnop, resultaat }: {
+/**
+ * De meldingen van het blok Automatisch. Puur (alleen props), zodat de weergave zonder browser te toetsen is
+ * (lib/__google_accounts_sectie_weergave_test.ts). Zonder vers antwoord komt de samenvatting uit de opgeslagen
+ * stand (na een herlading, of na een nachtrun).
+ */
+export function AutomatischMeldingen({ antwoord, melding, stand, geheugen, mccNaam, bezig, reeks, reeksKlaar }: {
+  antwoord: AutomatischOk | null;
+  melding: { reden: string; error?: string | null } | null;
+  stand: OntdekStand | null;
+  /** overzicht.geheugen; null zonder overzicht. */
+  geheugen: boolean | null;
+  mccNaam: string | null;
+  bezig: boolean;
+  reeks: { i: number; n: number } | null;
+  reeksKlaar: { n: number; mislukt: number } | null;
+}) {
+  const samenvatting = antwoord
+    ? automatischSamenvatting({ ...antwoord, toegevoegd: antwoord.toegevoegd.length }, mccNaam)
+    : standSamenvatting(stand, mccNaam);
+  const verdacht = antwoord ? antwoord.verdachtVerdwenen : stand?.verdachtVerdwenen ?? 0;
+  // geen_geheugen staat al hieronder als geheugen false is: niet twee keer.
+  const fout = melding && !(melding.reden === "geen_geheugen" && geheugen === false) ? automatischFoutTekst(melding.reden, melding.error) : null;
+  return (
+    <>
+      {bezig && <p className="text-xs text-muted-foreground">Bezig met zoeken naar actieve accounts…</p>}
+      {samenvatting && <p className="text-xs text-brand-blue-ink" data-automatisch-samenvatting>{samenvatting}</p>}
+      {verdacht > 0 && (
+        <p className="flex items-start gap-1.5 text-xs text-amber-700" data-verdacht-verdwenen>
+          <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+          <span>
+            {verdacht} van je klanten {verdacht === 1 ? "staat" : "staan"} niet in de lijst die Google nu geeft. Dat is te veel om
+            zomaar te markeren; ze blijven gesynchroniseerd. Klopt het (bijvoorbeeld na een ander MCC), zet ze dan hieronder uit.
+          </span>
+        </p>
+      )}
+      {antwoord?.beperkt && <p className="text-xs text-amber-700" data-beperkt>{beperktTekst(antwoord.beperkt, antwoord.toegevoegd.length)}</p>}
+      {antwoord && antwoord.directeSync.length + antwoord.laterSync > 0 && (
+        <p className="text-xs text-brand-blue-ink" data-directe-sync>
+          {reeksKlaar
+            ? directeSyncKlaarTekst(reeksKlaar.n, reeksKlaar.mislukt, antwoord.laterSync)
+            : `${directeSyncTekst(antwoord.directeSync.length, antwoord.laterSync)}${reeks ? ` ${reeks.i} van ${reeks.n}.` : ""}`}
+        </p>
+      )}
+      {fout && <p className={`text-xs ${fout.let_op ? "text-amber-700" : "text-muted-foreground"}`} data-automatisch-melding>{fout.tekst}</p>}
+      {geheugen === false && !antwoord?.beperkt && (
+        <p className="text-xs text-amber-700">{automatischFoutTekst("geen_geheugen").tekst}</p>
+      )}
+    </>
+  );
+}
+
+export function LijstRegel({ naam, id, reden, knop, bezig, onKnop, resultaat }: {
   naam: string; id: string; reden: string; knop: string | null; bezig: boolean; onKnop: () => void; resultaat: KeuzeResultaat | null;
 }) {
   return (

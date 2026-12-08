@@ -1,8 +1,8 @@
 // De teksten van de Google-accountkeuze (Instellingen). Puur en zonder serverimports, zodat de
 // instellingenpagina en de sectie ze kunnen laden; de regels zelf staan in ./google-accountkeuze.ts.
 
-import type { MccUitkomst } from "./google-accountkeuze";
-import type { GeheugenReden, GeheugenStand, MccReden } from "./google-geheugen";
+import type { AccountRegel, MccUitkomst } from "./google-accountkeuze";
+import type { Aanleiding, GeheugenReden, GeheugenStand, MccReden, OntdekStand } from "./google-geheugen";
 
 const UITKOMSTEN: readonly MccUitkomst[] = ["onbekend", "behouden", "automatisch", "geen", "kiezen", "vorige_onbereikbaar", "meer_bureaus"];
 
@@ -97,13 +97,23 @@ export const MAX_DIRECTE_SYNC = Math.max(1, Math.min(5, Math.floor((GOOGLE_DAGQU
 export const MAX_EERSTE_SYNCS_PER_NACHT = Math.max(1, Math.floor((GOOGLE_DAGQUOTA * EERSTE_SYNC_NACHT_AANDEEL) / OPERATIES_PER_SYNC));
 /** Hoogstens zoveel kostenchecks per nacht, platformbreed (app/api/cron/google-ontdekking); één per account. */
 export const MAX_KOSTENCHECKS_PER_NACHT = 150;
+/** Wat één accountlijst hoogstens kost: zonder MCC één listAccessibleCustomers plus 100 klantGegevens. */
+export const LIJST_MAX_OPERATIES = 101;
 /**
- * Wat er na de directe sync, de eerste syncs van de nacht en de kostenchecks over is, gedeeld door een gewone
- * nachtsync: zoveel bestaande Google-klanten passen er platformbreed in de Explorer-quota. Daarboven is
- * Basic-toegang nodig (docs/google-accountkeuze.md, open vraag A6).
+ * Alle Google-operaties van de nachtelijke ontdekking samen, platformbreed: de lijsten (per bureau 1, zonder MCC
+ * tot LIJST_MAX_OPERATIES) plus de kostenchecks. Een bureau start alleen als zijn duurste lijst nog past.
+ */
+export const MAX_ONTDEK_OPERATIES_PER_NACHT = 300;
+/**
+ * Wat er na de directe sync, de eerste syncs van de nacht en de ontdekking (lijsten plus kostenchecks) over is,
+ * gedeeld door een gewone nachtsync: zoveel bestaande Google-klanten passen er platformbreed in de
+ * Explorer-quota. Daarboven is Basic-toegang nodig (docs/google-accountkeuze.md, open vraag A6). NIET in deze
+ * som: de directe sync is per koppeling begrensd, niet per dag (twee bureaus die op één dag koppelen, gebruiken
+ * samen twee keer MAX_DIRECTE_SYNC), en de lijsten, kostenchecks en hiërarchievragen overdag (per run hoogstens
+ * LIJST_MAX_OPERATIES x 2 + MAX_KOSTENCHECKS + 20, door de knoprem hoogstens eens per 10 minuten per bureau).
  */
 export const BESTAANDE_KLANTEN_BINNEN_QUOTA = Math.floor(
-  (GOOGLE_DAGQUOTA - MAX_DIRECTE_SYNC * OPERATIES_PER_SYNC - MAX_EERSTE_SYNCS_PER_NACHT * OPERATIES_PER_SYNC - MAX_KOSTENCHECKS_PER_NACHT) / OPERATIES_PER_NACHTSYNC,
+  (GOOGLE_DAGQUOTA - MAX_DIRECTE_SYNC * OPERATIES_PER_SYNC - MAX_EERSTE_SYNCS_PER_NACHT * OPERATIES_PER_SYNC - MAX_ONTDEK_OPERATIES_PER_NACHT) / OPERATIES_PER_NACHTSYNC,
 );
 
 /** Tot hoeveel klanten "Nu synchroniseren (alle n)" aangeboden wordt: na elkaar, tot 120 s per stuk, binnen de quota. */
@@ -119,7 +129,7 @@ export function syncBelofte(n: number): string {
     : `${ww} de komende nachten (vanaf 05:00 UTC) voor het eerst gesynchroniseerd, met 13 maanden historie; de nachtelijke synchronisatie heeft een vaste tijd en neemt ze dus niet allemaal in één keer mee`;
   const nu = n <= MAX_SYNC_ALLE
     ? " Wil je niet wachten, start dan hieronder een synchronisatie."
-    : ` Wil je er een eerder zien, start dan per klant een synchronisatie (alle tegelijk kan tot ${MAX_SYNC_ALLE}).`;
+    : ` Wil je er een eerder zien, start dan per klant een synchronisatie (alle na elkaar kan tot ${MAX_SYNC_ALLE}).`;
   return `${n === 1 ? "Deze klant" : "Deze klanten"} ${wanneer}.${nu}`;
 }
 
@@ -211,9 +221,14 @@ export function directeSyncTekst(n: number, later: number): string {
 export interface AutomatischTelling {
   toegevoegd: number; nietActief: number; alKlant: number; anderBureau: number;
   verdwenen: number; gesloten: number; nietGecontroleerd: number; overgang?: number;
+  /** De beperkte modus (zonder migratie 124 of met een leesfout): de nacht gaat dan niet verder. */
+  beperkt?: "geen_geheugen" | "database_fout" | null;
 }
 
-/** De samenvatting van één automatische run, in gewone taal. `mccNaam` null: zonder MCC (de login zelf). */
+/**
+ * De samenvatting van één automatische run, in gewone taal. `mccNaam` null: zonder MCC (de login zelf).
+ * In de beperkte modus belooft hij geen "vannacht verder": de nacht doet zonder geheugen niets.
+ */
 export function automatischSamenvatting(t: AutomatischTelling, mccNaam: string | null = null): string {
   const n = t.toegevoegd;
   if (n === 0 && t.nietActief === 0 && t.alKlant > 0 && t.anderBureau === 0 && t.verdwenen + t.gesloten === 0 && t.nietGecontroleerd === 0 && !t.overgang) {
@@ -223,9 +238,80 @@ export function automatischSamenvatting(t: AutomatischTelling, mccNaam: string |
   if (t.alKlant > 0) s += `, ${t.alKlant} stond${t.alKlant === 1 ? "" : "en"} er al`;
   if (t.anderBureau > 0) s += `, ${t.anderBureau} bij een ander bureau`;
   if (t.verdwenen + t.gesloten > 0) s += `, ${t.verdwenen + t.gesloten} gesloten of verdwenen (synchronisatie gestopt, historie blijft)`;
-  if (t.nietGecontroleerd > 0) s += `, ${t.nietGecontroleerd} nog niet gecontroleerd (vannacht verder)`;
-  if (t.overgang) s += `, ${t.overgang} niet toegevoegd omdat je ze eerder niet koos (zie "Overgeslagen")`;
+  if (t.nietGecontroleerd > 0) {
+    s += `, ${t.nietGecontroleerd} nog niet gecontroleerd ${t.beperkt ? "(pas na de database-aanpassing)" : "(vannacht verder)"}`;
+  }
+  if (t.overgang) s += `, ${t.overgang} actie${t.overgang === 1 ? "f" : "ve"} niet automatisch toegevoegd omdat je bureau de accounts al zelf koos (zie "Overgeslagen")`;
   return `${s}.`;
+}
+
+const MAANDEN = ["jan", "feb", "mrt", "apr", "mei", "jun", "jul", "aug", "sep", "okt", "nov", "dec"];
+/** 2026-12-09T04:40:00Z -> "9 dec 04:40 UTC". Leeg bij een onleesbare datum. */
+export function korteUtc(iso: string): string {
+  const d = new Date(iso);
+  if (!Number.isFinite(d.getTime())) return "";
+  const tt = (n: number) => String(n).padStart(2, "0");
+  return `${d.getUTCDate()} ${MAANDEN[d.getUTCMonth()]} ${tt(d.getUTCHours())}:${tt(d.getUTCMinutes())} UTC`;
+}
+
+const AANLEIDING_TEKST: Record<Aanleiding, string> = {
+  koppelen: "na het koppelen", mcc_gewijzigd: "na de MCC-wissel", handmatig: "met de hand", nacht: "'s nachts",
+};
+
+/**
+ * De samenvatting uit de opgeslagen stand (migratie 124), voor als er geen vers antwoord is: na een herlading
+ * of na een nachtrun. Leeg als er nog nooit een run was.
+ */
+export function standSamenvatting(stand: Pick<OntdekStand, "laatsteRunAt" | "aanleiding" | "toegevoegd" | "nietActief" | "alKlant" | "anderBureau" | "verdwenen" | "gesloten" | "nietGecontroleerd" | "overgang" | "fout"> | null, mccNaam: string | null = null): string {
+  if (!stand?.laatsteRunAt) return "";
+  const wanneer = korteUtc(stand.laatsteRunAt);
+  const hoe = stand.aanleiding ? ` (${AANLEIDING_TEKST[stand.aanleiding] ?? ""})` : "";
+  const kop = `Laatste controle ${wanneer}${hoe}: `;
+  if (stand.fout) return `${kop}niet afgerond (${stand.fout}); de volgende nacht probeert het opnieuw.`;
+  return kop + automatischSamenvatting(stand, mccNaam);
+}
+
+/** De tekst bij de beperkte modus. Met toevoegingen in dezelfde run: niet "pas daarna", maar wat er ontbreekt. */
+export function beperktTekst(beperkt: "geen_geheugen" | "database_fout", toegevoegd: number): string {
+  if (beperkt === "database_fout") {
+    return "Het geheugen van de automatische stap kon nu niet gelezen worden; er is niets onthouden of gemarkeerd. Vannacht proberen we het opnieuw.";
+  }
+  if (toegevoegd > 0) {
+    return "Onthouden en 's nachts bijhouden kan pas na een aanpassing van de database; tot dan zoeken we niet zelf naar nieuwe accounts en kun je ze hieronder toevoegen.";
+  }
+  return automatischFoutTekst("geen_geheugen").tekst;
+}
+
+/** Na de directe reeks: wat er gebeurd is, en wat nog met de nacht meegaat. */
+export function directeSyncKlaarTekst(n: number, mislukt: number, later: number): string {
+  if (n <= 0) return "";
+  const klanten = `${n} klant${n === 1 ? "" : "en"}`;
+  const fout = mislukt > 0 ? ` (${mislukt} mislukt; die proberen we vannacht opnieuw)` : "";
+  const rest = later > 0 ? ` De andere ${later} gaan ${nachtenTekst(later)}.` : "";
+  return `Eerste synchronisatie klaar voor ${klanten}${fout}.${rest}`;
+}
+
+/**
+ * De MCC-regel in het blok Automatisch (de enige plek waar het MCC staat). `keuzelijstOpen`: de keuzelijst
+ * staat eronder open, dus is er nog niets gekozen.
+ */
+export function mccRegelTekst(o: { mcc: string | null; mccNaam: string; keuzeTekst: string; managers: number; keuzelijstOpen: boolean }): string {
+  if (o.mcc) return `MCC ${o.mccNaam} gekozen ${o.keuzeTekst}`.trim();
+  if (o.keuzelijstOpen && o.managers > 0) return "Nog geen MCC gekozen.";
+  return "Geen MCC: de accounts van je Google-login zelf.";
+}
+
+/** Staat dit account in stap 2 (de handmatige keuze)? Niet als het al in "Niet actief" of "Overgeslagen" staat. */
+export function inStapTwee(a: Pick<AccountRegel, "stand" | "geheugen">): boolean {
+  if (a.stand !== "nieuw") return true;
+  const g = a.geheugen?.stand;
+  return g !== "niet_actief" && g !== "overgeslagen";
+}
+
+/** De accounts voor "Alle actieve toevoegen": overgeslagen in de overgang, met kosten, niet gesloten. */
+export function actieveOvergeslagen<T extends Pick<AccountRegel, "stand" | "geheugen" | "status">>(accounts: readonly T[]): T[] {
+  return accounts.filter((a) => a.stand === "nieuw" && a.geheugen?.stand === "overgeslagen" && a.geheugen.bron === "automatisch"
+    && a.geheugen.reden === "overgang" && (a.geheugen.kosten90dMicros ?? 0) > 0 && !isGeslotenStatus(a.status));
 }
 
 /** Waarom een account niet actief is (de lijst "Niet actief, niet toegevoegd"). */
@@ -235,6 +321,7 @@ export function nietActiefReden(reden: GeheugenReden | null | undefined, googleS
     case "testaccount": return "testaccount";
     case "gesloten": return "gesloten";
     case "status": return googleStatus === "SUSPENDED" ? "opgeschort" : "niet actief bij Google";
+    case "kostenfout": return "kosten konden niet gecontroleerd worden; we proberen het morgen opnieuw";
     default: return "niet actief";
   }
 }
@@ -242,7 +329,7 @@ export function nietActiefReden(reden: GeheugenReden | null | undefined, googleS
 /** Waarom een account overgeslagen is (de lijst "Overgeslagen"). */
 export function overgeslagenReden(bron: "automatisch" | "gebruiker", reden: GeheugenReden | null | undefined): string {
   if (bron === "gebruiker") return "door jou overgeslagen";
-  if (reden === "overgang") return "stond er niet bij toen je zelf koos; niet automatisch toegevoegd";
+  if (reden === "overgang") return "actief, maar niet automatisch toegevoegd: je bureau koos de accounts al zelf";
   if (reden === "verwijderd") return "was klant en is verwijderd; niet opnieuw automatisch toegevoegd";
   return "niet automatisch toegevoegd";
 }

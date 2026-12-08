@@ -18,7 +18,7 @@ import { ontbreektTabel } from "@/lib/util/ontbrekende-tabel";
 
 export type GeheugenStand = "toegevoegd" | "niet_actief" | "overgeslagen" | "uitgezet" | "verdwenen" | "gesloten";
 export type GeheugenBron = "automatisch" | "gebruiker";
-export type GeheugenReden = "status" | "testaccount" | "geen_kosten" | "gesloten" | "niet_onder_mcc" | "overgang" | "verwijderd";
+export type GeheugenReden = "status" | "testaccount" | "geen_kosten" | "gesloten" | "niet_onder_mcc" | "overgang" | "verwijderd" | "kostenfout";
 export type MccReden = "enige" | "hoogste" | "meeste_klanten";
 export type Aanleiding = "koppelen" | "mcc_gewijzigd" | "handmatig" | "nacht";
 
@@ -192,6 +192,8 @@ export interface OntdekStand {
   mccReden: MccReden | null;
   andereTopMccs: number;
   laatsteRunAt: string | null;
+  /** Het MCC waarmee de laatste run draaide (null: zonder MCC). Zo kan de knoprem een echte MCC-wissel herkennen. */
+  laatsteRunMcc: string | null;
   aanleiding: Aanleiding | null;
   toegevoegd: number;
   nietActief: number;
@@ -201,6 +203,10 @@ export interface OntdekStand {
   gesloten: number;
   hersteld: number;
   nietGecontroleerd: number;
+  /** In de laatste run in de overgang gezet of gehouden (bestaand bureau, eerste run). */
+  overgang: number;
+  /** De massarem van de laatste run: zoveel eigen klanten ontbraken, niets gemarkeerd. */
+  verdachtVerdwenen: number;
   fout: string | null;
 }
 
@@ -213,9 +219,11 @@ function standUitDb(r: Record<string, unknown>): OntdekStand {
     mccReden: (r.mcc_reden ?? null) as MccReden | null,
     andereTopMccs: n(r.andere_top_mccs),
     laatsteRunAt: r.laatste_run_at == null ? null : String(r.laatste_run_at),
+    laatsteRunMcc: r.laatste_run_mcc == null ? null : String(r.laatste_run_mcc),
     aanleiding: (r.aanleiding ?? null) as Aanleiding | null,
     toegevoegd: n(r.toegevoegd), nietActief: n(r.niet_actief), alKlant: n(r.al_klant), anderBureau: n(r.ander_bureau),
     verdwenen: n(r.verdwenen), gesloten: n(r.gesloten), hersteld: n(r.hersteld), nietGecontroleerd: n(r.niet_gecontroleerd),
+    overgang: n(r.overgang), verdachtVerdwenen: n(r.verdacht_verdwenen),
     fout: r.fout == null ? null : String(r.fout),
   };
 }
@@ -257,12 +265,16 @@ async function upsertStand(db: Db, rij: Record<string, unknown>): Promise<Geheug
 export async function zetOntdekStand(
   db: Db,
   agencyId: string,
-  deel: { aanleiding: Aanleiding; nu: Date; toegevoegd: number; nietActief: number; alKlant: number; anderBureau: number; verdwenen: number; gesloten: number; hersteld: number; nietGecontroleerd: number; fout?: string | null },
+  deel: {
+    aanleiding: Aanleiding; nu: Date; mcc: string | null; toegevoegd: number; nietActief: number; alKlant: number; anderBureau: number; verdwenen: number;
+    gesloten: number; hersteld: number; nietGecontroleerd: number; overgang: number; verdachtVerdwenen: number; fout?: string | null;
+  },
 ): Promise<GeheugenSchrijf> {
   return upsertStand(db, {
-    agency_id: agencyId, laatste_run_at: deel.nu.toISOString(), aanleiding: deel.aanleiding,
+    agency_id: agencyId, laatste_run_at: deel.nu.toISOString(), laatste_run_mcc: deel.mcc, aanleiding: deel.aanleiding,
     toegevoegd: deel.toegevoegd, niet_actief: deel.nietActief, al_klant: deel.alKlant, ander_bureau: deel.anderBureau,
     verdwenen: deel.verdwenen, gesloten: deel.gesloten, hersteld: deel.hersteld, niet_gecontroleerd: deel.nietGecontroleerd,
+    overgang: deel.overgang, verdacht_verdwenen: deel.verdachtVerdwenen,
     fout: deel.fout ? deel.fout.slice(0, 200) : null, bijgewerkt_at: deel.nu.toISOString(),
   });
 }
