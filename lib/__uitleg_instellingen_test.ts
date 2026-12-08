@@ -72,8 +72,10 @@ const BESTANDEN: { pad: string; uitleg: string[]; zichtbaar?: string[] }[] = [
   { pad: "app/(app)/settings/page.tsx",
     uitleg: ["Selecteer welke klanten zichtbaar zijn in het menu.", "Bundel accounts en leg vast wat de bundel betekent.",
       "is een antwoord: kies dan Specialist of Vrije map", "het naamalgoritme hem bij elke ronde", "API-koppelingen en dashboardconfiguratie",
-      "Credentials verlaten nooit de server", "Unified Adapter", "deterministische demo data"],
+      "Credentials verlaten nooit de server", "Unified Adapter", "deterministische demo data",
+      "gebruikt de koppeling van het platform, niet die van je bureau"],
     zichtbaar: ["{visibleCount} van {allClients.length} zichtbaar.", "{groups.length} groep", "om live data te gebruiken",
+      "Klanten van je bureau kies je onder Google Ads-accounts hieronder.",
       // Een waarschuwing bij de verwijderknop: wie hem niet ziet, verwijdert en krijgt de groep terug.
       "Verwijderen helpt niet: de groep komt bij de volgende ronde terug."] },
   { pad: "components/dashboard/client-settings.tsx",
@@ -108,6 +110,10 @@ const BESTANDEN: { pad: string; uitleg: string[]; zichtbaar?: string[] }[] = [
   { pad: "components/settings/koppeling-kaart.tsx", uitleg: ["{beschrijving}"],
     zichtbaar: ["Niet verbonden", "Laatste fout: {koppeling.lastError}"] },
   { pad: "components/settings/kanaal-koppelingen-sectie.tsx", uitleg: ["De platformkoppelingen hierboven geven het bureau een token"] },
+  // De Google Ads-accountkeuze: de uitleg achter de i, wat de gebruiker moet weten om te kiezen ernaast.
+  { pad: "components/settings/google-accounts-sectie.tsx",
+    uitleg: ["Kies welke Google Ads-accounts klanten van je bureau worden.", "De zijbalk en de klantenkiezer lezen hun lijst nog"],
+    zichtbaar: ["Eén klant is één Google Ads-account.", "Nieuwe klanten staan nog niet in de zijbalk en de klantenkiezer"] },
   { pad: "components/dashboard/macrotrends-preview.tsx",
     uitleg: ["Eigen portfolio per bureau"], zichtbaar: ["Getoond: {laatsteMaand}, top 20 op spend."] },
   { pad: "components/dashboard/client-reporting.tsx",

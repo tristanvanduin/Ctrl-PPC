@@ -4,16 +4,20 @@
 //
 //   T-G1 toegankelijkeKlanten stuurt NOOIT een login-customer-id, ook niet als de credentials een MCC dragen
 //        (de vraag is juist welke MCC's er zijn);
-//   T-G2 een klant waarvan de query faalt, wordt overgeslagen en geteld; de rest komt terug;
+//   T-G2 een klant waarvan de query faalt, wordt overgeslagen en geteld; de rest komt terug; een GESLOTEN
+//        klant (CUSTOMER_NOT_ENABLED) telt apart in `gesloten`, niet in `overgeslagen` (die maakt de lijst
+//        onvolledig en blokkeert de automatische MCC-keuze);
 //   T-G3 hoogstens 100 klanten bekeken (afgekapt), nooit meer dan 5 searchStream-verzoeken tegelijk open;
 //   T-G4 accountsOnderManager stuurt login-customer-id = het MCC, leest camelCase en snake_case, zonder
 //        statusfilter, ontdubbeld, zonder managers;
-//   T-G5 geen verzoek zonder regel.
+//   T-G5 geen verzoek zonder regel;
+//   T-G6 alleIds is de VOLLEDIGE lijst (ook buiten de 100); klantGegevens vraagt één klant zonder
+//        login-customer-id.
 // Elk scenario een eigen refresh token: de accesstoken-cache is per client id + refresh token.
 // Draaien: tsx --tsconfig ./tsconfig.json lib/api/__google_accountkeuze_api_test.ts
 
 import { installeerNepFetch, maakCheck, type NepRegel } from "../sync/__nep_api";
-import { accountsOnderManager, toegankelijkeKlanten } from "./google-ads";
+import { accountsOnderManager, klantGegevens, toegankelijkeKlanten } from "./google-ads";
 
 const { check, uitslag } = maakCheck();
 const basis = { clientId: "c", clientSecret: "s" };
@@ -48,15 +52,18 @@ async function main(): Promise<void> {
   console.log("\nT-G2 een klant met een queryfout wordt overgeslagen");
   {
     await nep.wachtTotStil();
-    nep.zet([token, lijstRegel(["1111111111", "2222222222", "3333333333"]), {
+    nep.zet([token, lijstRegel(["1111111111", "2222222222", "3333333333", "4444444444"]), {
       naam: "klant", past: (v) => v.url.includes("googleAds:searchStream"),
       antwoord: (v) => idVan(v.url) === "2222222222"
         ? { status: 400, tekst: '{"error":{"status":"PERMISSION_DENIED","message":"CUSTOMER_NOT_ENABLED"}}' }
-        : { json: [{ results: [{ customer: { id: idVan(v.url), descriptive_name: "snake", manager: false, status: "CLOSED" } }] }] },
+        : idVan(v.url) === "4444444444"
+          ? { status: 403, tekst: '{"error":{"status":"PERMISSION_DENIED","message":"USER_PERMISSION_DENIED"}}' }
+          : { json: [{ results: [{ customer: { id: idVan(v.url), descriptive_name: "snake", manager: false, status: "CLOSED" } }] }] },
     }]);
     const uit = await toegankelijkeKlanten({ ...basis, refreshToken: "rt-g2" });
     await nep.wachtTotStil();
-    check("T-G2 overgeslagen 1", uit.overgeslagen === 1, JSON.stringify(uit));
+    check("T-G2 de gesloten klant (CUSTOMER_NOT_ENABLED) telt in gesloten, niet in overgeslagen", uit.gesloten === 1, JSON.stringify(uit));
+    check("T-G2 een andere queryfout telt in overgeslagen", uit.overgeslagen === 1, JSON.stringify(uit));
     check("T-G2 de andere twee komen terug", uit.klanten.map((k) => k.customerId).sort().join(",") === "1111111111,3333333333");
     check("T-G2 snake_case en status CLOSED gelezen", uit.klanten.every((k) => k.naam === "snake" && k.status === "CLOSED"));
     check("T-G5 geen onbekende verzoeken", nep.onbekend.length === 0);
@@ -88,6 +95,7 @@ async function main(): Promise<void> {
     globalThis.fetch = nepFetch;
     check("T-G3 precies 100 searchStream-verzoeken", nep.aantal("searchStream") === 100, String(nep.aantal("searchStream")));
     check("T-G3 afgekapt true, 100 klanten", uit.afgekapt && uit.klanten.length === 100);
+    check("T-G6 alleIds is de volledige lijst van 120, in de volgorde van Google", uit.alleIds.length === 120 && uit.alleIds[119] === ids[119]);
     check("T-G3 nooit meer dan 5 tegelijk open", piek <= 5 && piek > 1, `piek ${piek}`);
     check("T-G5 geen onbekende verzoeken", nep.onbekend.length === 0);
   }
@@ -114,6 +122,21 @@ async function main(): Promise<void> {
     const snake = uit.find((k) => k.customerId === "2222222222");
     check("T-G4 camelCase omgezet", camel?.naam === "Camel" && camel.valuta === "EUR" && camel.tijdzone === "Europe/Amsterdam" && camel.isTestaccount === true, JSON.stringify(camel));
     check("T-G4 snake_case omgezet", snake?.naam === "Snake" && snake.valuta === "USD" && snake.tijdzone === "America/New_York" && snake.status === "SUSPENDED" && !snake.isTestaccount, JSON.stringify(snake));
+    check("T-G5 geen onbekende verzoeken", nep.onbekend.length === 0);
+  }
+
+  console.log("\nT-G6 klantGegevens");
+  {
+    await nep.wachtTotStil();
+    nep.zet([token, {
+      naam: "een", past: (v) => v.url.includes("customers/7777777777/googleAds:searchStream"),
+      antwoord: { json: [{ results: [{ customer: { id: "7777777777", descriptiveName: "Ver MCC", manager: true, status: "ENABLED" } }] }] },
+    }]);
+    const k = await klantGegevens({ ...basis, refreshToken: "rt-g6", managerCustomerId: "9999999999" }, "777-777-7777");
+    await nep.wachtTotStil();
+    const stroom = nep.verzoeken.filter((v) => v.url.includes("searchStream"));
+    check("T-G6 één verzoek zonder login-customer-id", stroom.length === 1 && !("login-customer-id" in stroom[0].headers), JSON.stringify(stroom.map((v) => v.headers)));
+    check("T-G6 manager-vlag en naam", k?.isManager === true && k.naam === "Ver MCC" && k.customerId === "7777777777", JSON.stringify(k));
     check("T-G5 geen onbekende verzoeken", nep.onbekend.length === 0);
   }
 

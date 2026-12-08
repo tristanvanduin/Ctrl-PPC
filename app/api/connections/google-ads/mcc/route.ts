@@ -21,7 +21,7 @@ export async function GET() {
   if (!uit.ok) return Response.json({ error: uit.error, reden: uit.reden ?? null }, { status: uit.status });
   return Response.json({
     mcc: uit.mcc, mccInLijst: uit.mccInLijst, managers: uit.managers,
-    aantalRechtstreeks: uit.aantalRechtstreeks, afgekapt: uit.afgekapt, overgeslagen: uit.overgeslagen,
+    aantalRechtstreeks: uit.aantalRechtstreeks, afgekapt: uit.afgekapt, overgeslagen: uit.overgeslagen, gesloten: uit.gesloten,
   });
 }
 

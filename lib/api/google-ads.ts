@@ -380,7 +380,10 @@ export async function listAccessibleCustomers(
 //
 // Twee lijsten naast listAccessibleCustomers, die ongewijzigd blijft (hij voedt de knop "Verbinding
 // testen" op het platformtoken). Het verschil: deze twee geven de manager-vlag, de status en het
-// testaccount-kenmerk mee, en filteren NIET op status: een gesloten account heeft nog historie.
+// testaccount-kenmerk mee, en filteren NIET op status: de keuzelijst toont ook een gesloten account,
+// zodat de gebruiker ziet waarom het er niet bij kan. TOEVOEGEN kan een gesloten account (CANCELED,
+// CLOSED) niet: Google geeft op elke query naar zo'n account CUSTOMER_NOT_ENABLED, de historie is via
+// de API dus niet op te halen, en de klant zou elke nacht falen (verwerkAccountKeuzes: "gesloten").
 
 export type GoogleKlantStatus = "ENABLED" | "SUSPENDED" | "CANCELED" | "CLOSED" | "UNKNOWN";
 
@@ -419,17 +422,40 @@ function keuzeUitRij(r: Record<string, unknown> | undefined, terugvalId: string)
   };
 }
 
+/** Een klantquery faalde omdat het account gesloten is (Google: CUSTOMER_NOT_ENABLED). */
+export function isGeslotenFout(e: unknown): boolean {
+  return e instanceof Error && /CUSTOMER_NOT_ENABLED/.test(e.message);
+}
+
+/**
+ * Eén klant waar deze login RECHTSTREEKS toegang toe heeft (FROM customer, zonder login-customer-id),
+ * met de manager-vlag en de status; null als Google geen rij geeft. Gooit bij een fout van Google.
+ */
+export async function klantGegevens(credentials: GoogleAdsCredentials, customerId: string): Promise<GoogleKlantKeuze | null> {
+  const id = customerId.replace(/\D/g, "");
+  const rijen = await queryGoogleAds({ ...credentials, managerCustomerId: undefined }, id, `
+    SELECT customer.id, customer.descriptive_name, customer.currency_code, customer.time_zone,
+           customer.manager, customer.status, customer.test_account
+    FROM customer
+    LIMIT 1
+  `);
+  return keuzeUitRij(rijen[0]?.customer as Record<string, unknown> | undefined, id);
+}
+
 /**
  * De klanten waar deze Google-login RECHTSTREEKS toegang toe heeft, met de manager-vlag. Altijd
  * ZONDER login-customer-id: ook als de credentials een MCC dragen, want de vraag is juist welke
  * MCC's er zijn. Hoogstens `max` (100) klanten worden bekeken, `parallel` (5) tegelijk; wat erbuiten
- * valt, staat in `afgekapt`. Een klant waarvan de query faalt (bijvoorbeeld een gesloten account)
- * telt in `overgeslagen`. Faalt de lijst zelf, dan gooit hij.
+ * valt, staat in `afgekapt`, en `alleIds` is de VOLLEDIGE lijst van Google (ook wat niet bekeken is),
+ * zodat een id buiten de eerste 100 gericht opgevraagd kan worden (klantGegevens). Een klant waarvan
+ * de query faalt omdat hij gesloten is (CUSTOMER_NOT_ENABLED), telt in `gesloten`: dat is zeker geen
+ * bruikbaar MCC of account. Elke andere fout telt in `overgeslagen` (de lijst is dan onvolledig).
+ * Faalt de lijst zelf, dan gooit hij.
  */
 export async function toegankelijkeKlanten(
   credentials: GoogleAdsCredentials,
   opties: { max?: number; parallel?: number } = {}
-): Promise<{ klanten: GoogleKlantKeuze[]; afgekapt: boolean; overgeslagen: number }> {
+): Promise<{ klanten: GoogleKlantKeuze[]; afgekapt: boolean; overgeslagen: number; gesloten: number; alleIds: string[] }> {
   const max = opties.max ?? 100;
   const parallel = Math.max(1, opties.parallel ?? 5);
   const cred: GoogleAdsCredentials = { ...credentials, managerCustomerId: undefined };
@@ -448,32 +474,29 @@ export async function toegankelijkeKlanten(
 
   const uitkomst: (GoogleKlantKeuze | null)[] = new Array(teBekijken.length).fill(null);
   let overgeslagen = 0;
+  let gesloten = 0;
   let volgende = 0;
   async function werker(): Promise<void> {
     while (volgende < teBekijken.length) {
       const i = volgende++;
       const id = teBekijken[i];
       try {
-        const rijen = await queryGoogleAds(cred, id, `
-          SELECT customer.id, customer.descriptive_name, customer.currency_code, customer.time_zone,
-                 customer.manager, customer.status, customer.test_account
-          FROM customer
-          LIMIT 1
-        `);
-        const keuze = keuzeUitRij(rijen[0]?.customer as Record<string, unknown> | undefined, id);
+        const keuze = await klantGegevens(cred, id);
         if (keuze) uitkomst[i] = keuze;
         else overgeslagen++;
-      } catch {
-        overgeslagen++;
+      } catch (e) {
+        if (isGeslotenFout(e)) gesloten++;
+        else overgeslagen++;
       }
     }
   }
   await Promise.all(Array.from({ length: Math.min(parallel, teBekijken.length) }, () => werker()));
-  return { klanten: uitkomst.filter((k): k is GoogleKlantKeuze => k !== null), afgekapt, overgeslagen };
+  return { klanten: uitkomst.filter((k): k is GoogleKlantKeuze => k !== null), afgekapt, overgeslagen, gesloten, alleIds: ids };
 }
 
 /**
- * De advertentieaccounts (manager = false) onder een MCC, alle niveaus en ALLE statussen, met dat
+ * De advertentieaccounts (manager = false) onder een MCC, alle niveaus en ALLE statussen (ook gesloten:
+ * de lijst toont ze, toevoegen weigert ze), met dat
  * MCC als login-customer-id. Ontdubbeld op customerId (een account onder twee sub-MCC's komt twee
  * keer terug). Gooit bij een fout van Google.
  */

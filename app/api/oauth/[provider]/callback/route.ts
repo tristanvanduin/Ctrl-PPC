@@ -169,7 +169,8 @@ export async function GET(req: NextRequest, context: { params: Promise<{ provide
       // koppeling: het token staat al in de kluis. bepaalMccNaKoppelen verwerpt zelf niet, en deze
       // eigen try/catch houdt het ook dan buiten de catch hieronder (die zet de rij op 'fout').
       // Met meer dan één bureau slaat hij over: de keuze hoort bij één bureau, zie toegangGoogleAccountkeuze.
-      let mcc: MccUitkomst = "onbekend";
+      // Dan een eigen uitkomst: de sectie geeft die gebruiker een 409, dus de banner vraagt niet om te kiezen.
+      let mcc: MccUitkomst = user.agencyIds.length === 1 ? "onbekend" : "meer_bureaus";
       if (user.agencyIds.length === 1) {
         try {
           mcc = await bepaalMccNaKoppelen(supabase, agencyId, vorigeMcc);

@@ -18,7 +18,7 @@ export async function GET() {
 
   const uit = await leesAccountsVoorKeuze(db, toegang.agencyId);
   if (!uit.ok) return Response.json({ error: uit.error, reden: uit.reden ?? null }, { status: uit.status });
-  return Response.json({ mcc: uit.mcc, accounts: uit.accounts, afgekapt: uit.afgekapt, overgeslagen: uit.overgeslagen });
+  return Response.json({ mcc: uit.mcc, accounts: uit.accounts, afgekapt: uit.afgekapt, overgeslagen: uit.overgeslagen, gesloten: uit.gesloten });
 }
 
 export async function POST(request: Request) {

@@ -10,7 +10,11 @@
 //   T-L  de accountlijst en de standen (eigen bureau, ander bureau, nieuw);
 //   T-V  de body valideren; T-K de keuzes verwerken (alleen het eigen bureau, dubbel koppelen geweigerd);
 //   T-W  het MCC wijzigen; T-F een veilige foutmelding; T-R/T-CB de bron van routes en callback;
-//   T-X  de teksten (banner, sync-belofte).
+//   T-X  de teksten (banner, sync-belofte, lege lijst, zoeken, samenvatting na een gestopt opslaan).
+//   Ronde 2 (reviewbevindingen): T-N13 een gesloten klant blokkeert de automatische keuze niet;
+//   T-K15/T-K16 gesloten accounts nooit toevoegen, en zonder MCC telt de volledige lijst (niet de
+//   eerste 100); T-W6 een MCC buiten de eerste 100 kiezen; T-L8 mccInLijst buiten de 100; T-CB10
+//   meer_bureaus; T-X9 t/m T-X16.
 // Geen netwerk: Google via deps of via de nep-fetch van de kettingtests; de database is een nep.
 
 import { readFileSync } from "node:fs";
@@ -24,7 +28,10 @@ import {
   MCC_UITKOMSTEN, type BureauCredUitkomst, type GoogleLijstDeps,
 } from "./google-accountkeuze";
 import { geheimNaam } from "./koppelingen";
-import { googleIdMetStreepjes, leesMccUitkomst, mccBanner, mccKeuzeOpenNaKoppelen, syncBelofte, MAX_SYNC_ALLE } from "./google-accountkeuze-tekst";
+import {
+  googleIdMetStreepjes, legeAccountsTekst, leesMccUitkomst, mccBanner, mccKeuzeOpenNaKoppelen, opslaanSamenvatting, pastBijZoek,
+  syncBelofte, zoekveldNodig, MAX_SYNC_ALLE,
+} from "./google-accountkeuze-tekst";
 import { zonderCommentaar } from "../auth/__route_bron_hulp";
 
 const { check, uitslag } = maakCheck();
@@ -286,7 +293,8 @@ async function main(): Promise<void> {
     check("T-N11 een klant overgeslagen -> geen automatisch", u === "kiezen" && db.schrijf.length === 0, u);
   }
   check("T-N12 de vaste set uitkomsten bevat precies wat de callback in de URL zet",
-    JSON.stringify([...MCC_UITKOMSTEN].sort()) === JSON.stringify(["automatisch", "behouden", "geen", "kiezen", "onbekend", "vorige_onbereikbaar"]));
+    JSON.stringify([...MCC_UITKOMSTEN].sort()) === JSON.stringify(["automatisch", "behouden", "geen", "kiezen", "meer_bureaus", "onbekend", "vorige_onbereikbaar"]));
+  check("T-N12b de tekstmodule kent dezelfde set (leesMccUitkomst)", MCC_UITKOMSTEN.every((u) => leesMccUitkomst(u) === u));
 
   // ── T-T toegang ───────────────────────────────────────────────────────────
   console.log("\nT-T toegangGoogleAccountkeuze");
@@ -414,6 +422,33 @@ async function main(): Promise<void> {
     const r2 = await leesMccKeuze(nepDb() as never, A, { credentials: credOk("7777777777"), lijst: lijstVan([manager(Z)]) });
     check("T-L6 MCC niet (meer) in de lijst -> mccInLijst false", r2.ok && r2.mccInLijst === false);
     check("T-L7 geen geheim in het antwoord", !JSON.stringify(r).includes("GEHEIM"));
+    // Een MCC buiten de eerste 100: staat in alleIds, niet bij de bekeken klanten. Dan is het geen
+    // "staat niet in de lijst" (die waarschuwing klopte niet).
+    const r3 = await leesMccKeuze(nepDb() as never, A, {
+      credentials: credOk("8888888880"),
+      lijst: async () => ({ klanten: [manager(Z), klant(X, "x")], afgekapt: true, overgeslagen: 0, gesloten: 2, alleIds: [Z, X, "8888888880"] }),
+    });
+    check("T-L8 MCC buiten de bekeken 100 -> mccInLijst true, gesloten doorgegeven", r3.ok && r3.mccInLijst === true && r3.gesloten === 2, JSON.stringify(r3));
+  }
+  {
+    // T-N13: listAccessibleCustomers geeft [MCC, gesloten account]; de query op het gesloten account
+    // geeft CUSTOMER_NOT_ENABLED. Dat is zeker geen MCC: de lijst is volledig en er komt een
+    // automatische keuze. Met de echte toegankelijkeKlanten achter de nep-fetch.
+    await nep.wachtTotStil();
+    const gesloten = "2222222229";
+    nep.zet([tokenRegel,
+      { naam: "lijst", past: (v) => v.url.endsWith("customers:listAccessibleCustomers"), antwoord: { json: { resourceNames: [`customers/${Z}`, `customers/${gesloten}`] } } },
+      { naam: "klant", past: (v) => v.url.includes("googleAds:searchStream"), antwoord: (v) => v.url.includes(gesloten)
+        ? { status: 403, tekst: '{"error":{"status":"PERMISSION_DENIED","details":[{"errors":[{"errorCode":{"authorizationError":"CUSTOMER_NOT_ENABLED"}}]}]}}' }
+        : { json: [{ results: [{ customer: { id: Z, descriptiveName: "Het MCC", manager: true, status: "ENABLED" } }] }] } },
+    ]);
+    const db = nepDb({ koppelingen: [koppelingRij(A)], kluis: kluisA });
+    let gezet: string | null = null;
+    const u = await bepaalMccNaKoppelen(db as never, A, null, {
+      credentials: credOk(null), zet: async (_d, _a, _p, id) => { gezet = id; return { ok: true } as never; },
+    });
+    await nep.wachtTotStil();
+    check("T-N13 één MCC plus een gesloten account -> automatisch dat MCC", u === "automatisch" && gezet === Z, `${u} ${gezet}`);
   }
 
   // ── T-V keuzes valideren ──────────────────────────────────────────────────
@@ -539,6 +574,62 @@ async function main(): Promise<void> {
         && db.tabellen.accounts.find((x) => x.external_id === W)?.agency_id === A, JSON.stringify(rB));
   }
 
+  // ── T-K15 gesloten accounts ───────────────────────────────────────────────
+  console.log("\nT-K15 gesloten accounts");
+  {
+    const C1 = "6100000001", C2 = "6100000002", S1 = "6100000003";
+    const rijen = () => [
+      ...basisRijen(),
+      { agency_id: A, client_id: `gads-${C2}`, name: "Klant C2", source: null, external_id: null, sops_enabled: true },
+    ];
+    const deps = { credentials: credOk("9999999990"), onderManager: async () => [
+      klant(C1, "Weg bv", { status: "CANCELED" }), klant(C2, "Dicht bv", { status: "CLOSED" }),
+      klant(S1, "Opgeschort bv", { status: "SUSPENDED" }), klant(X, "X bv", { status: "CANCELED" }),
+    ] };
+    const db = nepDb({ accounts: rijen() });
+    const r = await verwerkAccountKeuzes(db as never, ctxA, [
+      { customerId: C1, actie: "nieuw" }, { customerId: C2, actie: "bestaand" }, { customerId: S1, actie: "nieuw" }, { customerId: X, actie: "nieuw" },
+    ], deps);
+    const uk = (id: string) => (r.ok ? r.resultaten.find((x) => x.customerId === id)?.uitkomst : undefined);
+    check("T-K15a CANCELED + nieuw -> gesloten", uk(C1) === "gesloten", JSON.stringify(r));
+    check("T-K15b CLOSED + bestaand (eigen rij zonder account) -> gesloten", uk(C2) === "gesloten");
+    check("T-K15c SUSPENDED + nieuw -> toegevoegd (lezen werkt daar)", uk(S1) === "toegevoegd");
+    check("T-K15d een al gekoppeld gesloten account blijft al_gekoppeld", uk(X) === "al_gekoppeld");
+    check("T-K15e alleen voor het opgeschorte account is geschreven",
+      db.schrijf.length === 1 && db.schrijf[0].soort === "insert" && db.schrijf[0].payload.external_id === S1, JSON.stringify(db.schrijf));
+  }
+
+  // ── T-K16 zonder MCC: de volledige lijst, niet alleen de eerste 100 ────────
+  console.log("\nT-K16 zonder MCC, buiten de bekeken 100");
+  {
+    const VER = "7100000001", DICHT = "7100000002", VREEMD = "7100000003", MGR = "7100000004";
+    const gevraagd: string[] = [];
+    const deps: GoogleLijstDeps = {
+      credentials: credOk(null),
+      // Deze keer kwamen VER, DICHT en MGR niet bij de eerste 100 (Google garandeert geen volgorde).
+      lijst: async () => ({ klanten: [klant(W, "w")], afgekapt: true, overgeslagen: 0, alleIds: [W, VER, DICHT, MGR] }),
+      enkele: async (_c, id) => {
+        gevraagd.push(id);
+        if (id === DICHT) throw new Error('Google Ads API error (403): {"errorCode":{"authorizationError":"CUSTOMER_NOT_ENABLED"}}');
+        if (id === MGR) return manager(MGR);
+        return klant(id, "Ver bv");
+      },
+    };
+    const db = nepDb({ accounts: basisRijen() });
+    const r = await verwerkAccountKeuzes(db as never, ctxA, [
+      { customerId: VER, actie: "nieuw" }, { customerId: DICHT, actie: "nieuw" }, { customerId: VREEMD, actie: "nieuw" }, { customerId: MGR, actie: "nieuw" },
+    ], deps);
+    const uk = (id: string) => (r.ok ? r.resultaten.find((x) => x.customerId === id)?.uitkomst : undefined);
+    check("T-K16a buiten de 100 maar in de volledige lijst -> gericht opgevraagd en toegevoegd", uk(VER) === "toegevoegd", JSON.stringify(r));
+    check("T-K16b gericht opgevraagd en gesloten -> gesloten", uk(DICHT) === "gesloten");
+    check("T-K16c niet in de volledige lijst -> niet_onder_mcc, en niet opgevraagd", uk(VREEMD) === "niet_onder_mcc" && !gevraagd.includes(VREEMD));
+    check("T-K16d een manager wordt geen klant -> niet_onder_mcc", uk(MGR) === "niet_onder_mcc");
+    check("T-K16e alleen VER geschreven, voor bureau A", db.schrijf.length === 1 && db.schrijf[0].payload.external_id === VER && db.schrijf[0].payload.agency_id === A);
+    const r2 = await verwerkAccountKeuzes(nepDb({ accounts: basisRijen() }) as never, ctxA, [{ customerId: VER, actie: "nieuw" }],
+      { ...deps, credentials: credOk("9999999990"), onderManager: async () => [klant(W, "w")] });
+    check("T-K16f MET MCC geldt alleen de lijst onder het MCC", r2.ok && r2.resultaten[0].uitkomst === "niet_onder_mcc", JSON.stringify(r2));
+  }
+
   // ── T-W MCC wijzigen ──────────────────────────────────────────────────────
   console.log("\nT-W wijzigMcc");
   const mccDeps = (db: ReturnType<typeof nepDb>) => ({
@@ -585,6 +676,33 @@ async function main(): Promise<void> {
     check("T-F5 hoogstens 200 tekens", veiligeGoogleFout(new Error(`(500) ${'"status":"A_B",'.repeat(5)}${Array.from({ length: 60 }, (_, i) => `"errorCode":{"x":"CODE_${"ABCDEFGHIJ"[i % 10]}${"ABCDEFGHIJ"[Math.floor(i / 10)]}"}`).join(",")}`)).length <= 200);
   }
 
+  // ── T-W6 een MCC buiten de eerste 100 ─────────────────────────────────────
+  console.log("\nT-W6 MCC buiten de bekeken 100");
+  {
+    const VER = "8800000001", GEEN_MGR = "8800000002", ONBEKEND = "8800000003";
+    const gevraagd: string[] = [];
+    const deps = (db: ReturnType<typeof nepDb>) => ({
+      credentials: credOk(null),
+      lijst: async () => ({ klanten: [klant(W, "w")], afgekapt: true, overgeslagen: 0, alleIds: [W, VER, GEEN_MGR] }),
+      enkele: async (_c: GoogleAdsCredentials, id: string) => { gevraagd.push(id); return id === VER ? manager(VER) : klant(id, "geen mcc"); },
+      onderManager: async () => [klant(W, "w")],
+      zet: async (_d: unknown, _a: string, _p: unknown, id: string | null) => { db.tabellen.agency_connections[0].external_id = id; return { ok: true }; },
+    });
+    const db = nepDb({ koppelingen: [koppelingRij(A)] });
+    const r = await wijzigMcc(db as never, A, VER, false, deps(db));
+    check("T-W6a MCC in de volledige lijst, buiten de 100, en een manager -> ok", r.ok && db.tabellen.agency_connections[0].external_id === VER, JSON.stringify(r));
+    const db2 = nepDb({ koppelingen: [koppelingRij(A)] });
+    const r2 = await wijzigMcc(db2 as never, A, GEEN_MGR, false, deps(db2));
+    check("T-W6b buiten de 100 maar geen manager -> 400, niets gezet", !r2.ok && r2.status === 400 && db2.tabellen.agency_connections[0].external_id === null);
+    const db3 = nepDb({ koppelingen: [koppelingRij(A)] });
+    const r3 = await wijzigMcc(db3 as never, A, ONBEKEND, false, deps(db3));
+    check("T-W6c niet in de volledige lijst -> 400 en niet bij Google opgevraagd", !r3.ok && r3.status === 400 && !gevraagd.includes(ONBEKEND));
+    // Zonder MCC: een eigen klant buiten de bekeken 100 is wel bereikbaar (geen valse nietBereikbaar).
+    const db4 = nepDb({ koppelingen: [koppelingRij(A, { external_id: VER })], accounts: [{ agency_id: A, client_id: `gads-${GEEN_MGR}`, name: "Ver weg", source: "google-ads", external_id: GEEN_MGR }] });
+    const r4 = await wijzigMcc(db4 as never, A, null, false, deps(db4));
+    check("T-W6d naar geen MCC: eigen klant buiten de 100 telt als bereikbaar", r4.ok, JSON.stringify(r4));
+  }
+
   // ── T-R / T-CB de bron van routes en callback ─────────────────────────────
   console.log("\nT-R routes, T-CB callback (bron)");
   for (const pad of ["app/api/connections/google-ads/mcc/route.ts", "app/api/connections/google-ads/accounts/route.ts"]) {
@@ -623,6 +741,8 @@ async function main(): Promise<void> {
     check("T-CB8 het vorige MCC gaat mee in bewaarKoppeling, alleen voor google_ads",
       /\.\.\.\(provider === "google_ads" \? \{ externalId: vorigeMcc \} : \{\}\)/.test(cb));
     check("T-CB9 de Meta-tak staat nog vóór de algemene bewaarKoppeling", cb.indexOf("bewaarMetaKoppeling(") > 0 && cb.indexOf("bewaarMetaKoppeling(") < bewaar);
+    check("T-CB10 meer dan één bureau -> google_mcc=meer_bureaus (niet onbekend)",
+      /let mcc: MccUitkomst = user\.agencyIds\.length === 1 \? "onbekend" : "meer_bureaus";/.test(cb.slice(tak, takEind)));
   }
 
   // ── T-X teksten ───────────────────────────────────────────────────────────
@@ -636,6 +756,25 @@ async function main(): Promise<void> {
   check("T-X6 sync-belofte: veel klanten 'de komende nachten', geen 'vannacht'", syncBelofte(200).includes("komende nachten") && !syncBelofte(200).includes("vannacht"));
   check("T-X7 sync-belofte boven de grens van alle-tegelijk noemt de grens", syncBelofte(MAX_SYNC_ALLE + 1).includes(`tot ${MAX_SYNC_ALLE}`));
   check("T-X8 id met streepjes", googleIdMetStreepjes("1234567890") === "123-456-7890" && googleIdMetStreepjes("abc") === "abc");
+  check("T-X9 meer_bureaus: amber, vraagt NIET om te kiezen, keuze dicht",
+    mccBanner("meer_bureaus").let_op && !/Kies hieronder/.test(mccBanner("meer_bureaus").tekst) && mccBanner("meer_bureaus").tekst.includes("meer dan één bureau")
+      && !mccKeuzeOpenNaKoppelen("meer_bureaus"), mccBanner("meer_bureaus").tekst);
+  check("T-X10 onbekend zegt 'kijk na', niet 'kies je MCC' (het MCC kan al gezet zijn)",
+    !mccBanner("onbekend").tekst.includes("Kies hieronder je MCC") && mccBanner("onbekend").tekst.includes("kijk hieronder"), mccBanner("onbekend").tekst);
+  check("T-X11 lege lijst zonder MCC maar met managers: kies eerst je MCC, geen herkoppeladvies",
+    legeAccountsTekst(null, 2).includes("Kies hierboven je MCC") && !/ontkoppel|verbind opnieuw/.test(legeAccountsTekst(null, 2)));
+  check("T-X12 lege lijst zonder managers, of onder een gezet MCC: wel het herkoppeladvies",
+    legeAccountsTekst(null, 0).includes("verbind opnieuw") && legeAccountsTekst("1234567890", 3).includes("Onder dit MCC") && legeAccountsTekst("1234567890", 3).includes("verbind opnieuw"));
+  check("T-X13 zoeken: een naam met een streepje is te vinden", pastBijZoek("Groen-Tech BV", "1234567890", "groen-tech"));
+  check("T-X14 zoeken: id met streepjes, leeg, en geen valse treffer",
+    pastBijZoek("x", "1234567890", "123-456") && pastBijZoek("x", "1234567890", "  ") && !pastBijZoek("Groen BV", "1234567890", "rood") && !pastBijZoek("Groen BV", "1234567890", "-"));
+  {
+    const t = opslaanSamenvatting({ toegevoegd: 200, gekoppeld: 0, mislukt: 0 }, { fout: "Er ging iets mis (HTTP 502)", nietVerstuurd: 250 });
+    check("T-X15 gestopt opslaan noemt hoeveel er niet verstuurd zijn en dat ze klaarstaan",
+      t.startsWith("Opslaan gestopt: Er ging iets mis (HTTP 502).") && t.includes("200 toegevoegd") && t.includes("250 keuzes zijn niet verstuurd") && t.includes("Opslaan opnieuw"), t);
+    check("T-X15b zonder stop alleen de telling", opslaanSamenvatting({ toegevoegd: 1, gekoppeld: 2, mislukt: 3 }, null) === "1 toegevoegd, 2 gekoppeld, 3 niet gelukt.");
+  }
+  check("T-X16 zoekveld pas boven 10 regels", !zoekveldNodig(0) && !zoekveldNodig(10) && zoekveldNodig(11) && zoekveldNodig(50));
 
   const { passed, failed } = uitslag();
   console.log(`\n${passed} geslaagd, ${failed} mislukt`);

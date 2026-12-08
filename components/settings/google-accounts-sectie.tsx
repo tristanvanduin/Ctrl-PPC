@@ -18,7 +18,10 @@ import { Uitleg } from "@/components/ui/uitleg";
 import { syncKnopUitkomst, type SyncKnopUitkomst } from "@/lib/sync/sync-knop";
 import { vergeetBronnen } from "@/lib/data-access/bron-cache";
 import type { AccountRegel, KeuzeResultaat } from "@/lib/tenancy/google-accountkeuze";
-import { googleIdMetStreepjes, googleStatusLabel, MAX_SYNC_ALLE, syncBelofte } from "@/lib/tenancy/google-accountkeuze-tekst";
+import {
+  googleIdMetStreepjes, googleStatusLabel, isGeslotenStatus, legeAccountsTekst, opslaanSamenvatting, pastBijZoek,
+  zoekveldNodig, MAX_SYNC_ALLE, syncBelofte,
+} from "@/lib/tenancy/google-accountkeuze-tekst";
 
 interface MccData {
   mcc: string | null;
@@ -27,6 +30,7 @@ interface MccData {
   aantalRechtstreeks: number;
   afgekapt: boolean;
   overgeslagen: number;
+  gesloten?: number;
 }
 
 type Keuze = "overslaan" | "nieuw" | "bestaand";
@@ -55,6 +59,7 @@ const UITKOMST_TEKST: Record<KeuzeResultaat["uitkomst"], { tekst: string; kleur:
   ander_bureau: { tekst: "Dit account is in Ctrl PPC al aan een ander bureau gekoppeld. Neem contact op met support om het te verplaatsen.", kleur: "text-amber-700" },
   niet_onder_mcc: { tekst: "Dit account staat niet (meer) onder je MCC of login; vernieuw de lijst.", kleur: "text-amber-700" },
   klant_bezet: { tekst: "De klant voor dit account bestaat al met een ander account; neem contact op met support.", kleur: "text-amber-700" },
+  gesloten: { tekst: "Dit account is bij Google gesloten; Google geeft er geen cijfers van, dus het kan geen klant worden.", kleur: "text-amber-700" },
   fout: { tekst: "Opslaan mislukt", kleur: "text-red-700" },
 };
 
@@ -65,6 +70,9 @@ export function GoogleAccountsSectie({ openMccKeuze }: { openMccKeuze: boolean }
   const [keuzeOpen, setKeuzeOpen] = useState(openMccKeuze);
   const [gekozenMcc, setGekozenMcc] = useState<string | null>(null);
   const [mccZoek, setMccZoek] = useState("");
+  // Een MCC buiten de eerste 100 die Google teruggaf: intypen (de server toetst het bij Google).
+  const [handmatig, setHandmatig] = useState(false);
+  const [handId, setHandId] = useState("");
   const [mccBezig, setMccBezig] = useState(false);
   const [nietBereikbaar, setNietBereikbaar] = useState<{ clientId: string; naam: string }[] | null>(null);
   const [mccMelding, setMccMelding] = useState<string | null>(null);
@@ -87,14 +95,15 @@ export function GoogleAccountsSectie({ openMccKeuze }: { openMccKeuze: boolean }
     return () => { aanwezig.current = false; };
   }, []);
 
-  const laadAccounts = useCallback(async () => {
+  // `behoud`: keuzes die blijven staan (na een gestopt opslaan de keuzes die niet verstuurd zijn).
+  const laadAccounts = useCallback(async (behoud: Record<string, Keuze> = {}) => {
     setAccountsFout(null);
     try {
       const res = await fetch("/api/connections/google-ads/accounts");
       const data = await leesJson(res);
       if (!res.ok) throw new Error(foutTekst(res, data));
       setAccounts((data.accounts as AccountRegel[]) ?? []);
-      setKeuzes({});
+      setKeuzes(behoud);
     } catch (e) {
       setAccounts(null);
       setAccountsFout(e instanceof Error ? e.message : "Accounts laden mislukt");
@@ -112,6 +121,8 @@ export function GoogleAccountsSectie({ openMccKeuze }: { openMccKeuze: boolean }
       await laadAccounts();
     } catch (e) {
       setMccData(null);
+      // Ook de accountlijst weg: anders blijven verouderde keuzes en een klikbare Opslaan staan.
+      setAccounts(null);
       setMccFout(e instanceof Error ? e.message : "MCC laden mislukt");
     } finally {
       setLaden(false);
@@ -122,14 +133,14 @@ export function GoogleAccountsSectie({ openMccKeuze }: { openMccKeuze: boolean }
 
   // ── Stap 1: MCC ──────────────────────────────────────────────────────────
   const mccNietInLijst = !!mccData?.mcc && mccData.mccInLijst === false;
-  const toonKeuzelijst = !!mccData && (mccData.managers.length > 0 || mccNietInLijst) && (keuzeOpen || mccNietInLijst);
+  // Afgekapt: een MCC kan buiten de bekeken 100 vallen, dus ook zonder managers valt er te kiezen (intypen).
+  const kanKiezen = !!mccData && (mccData.managers.length > 0 || mccData.afgekapt);
+  const toonKeuzelijst = !!mccData && (kanKiezen || mccNietInLijst) && (keuzeOpen || mccNietInLijst);
   const voorkeuze = mccData ? (mccData.mcc ?? (mccData.managers.length === 1 ? mccData.managers[0].customerId : "")) : "";
-  const gekozen = gekozenMcc ?? voorkeuze;
-  const managersGefilterd = useMemo(() => {
-    const z = mccZoek.trim().toLowerCase().replace(/-/g, "");
-    const lijst = mccData?.managers ?? [];
-    return z ? lijst.filter((m) => m.naam.toLowerCase().includes(z) || m.customerId.includes(z)) : lijst;
-  }, [mccData, mccZoek]);
+  const gekozen = handmatig ? handId.replace(/\D/g, "") : (gekozenMcc ?? voorkeuze);
+  const managersGefilterd = useMemo(
+    () => (mccData?.managers ?? []).filter((m) => pastBijZoek(m.naam, m.customerId, mccZoek)),
+    [mccData, mccZoek]);
   const mccNaam = (id: string | null) => {
     if (!id) return "geen MCC";
     const m = mccData?.managers.find((x) => x.customerId === id);
@@ -154,6 +165,8 @@ export function GoogleAccountsSectie({ openMccKeuze }: { openMccKeuze: boolean }
       setNietBereikbaar(null);
       setKeuzeOpen(false);
       setGekozenMcc(null);
+      setHandmatig(false);
+      setHandId("");
       await laad();
     } catch (e) {
       setMccMelding(e instanceof Error ? e.message : "Opslaan mislukt");
@@ -163,15 +176,15 @@ export function GoogleAccountsSectie({ openMccKeuze }: { openMccKeuze: boolean }
   }
 
   // ── Stap 2: accounts ─────────────────────────────────────────────────────
+  // Standaard Overslaan, ook bij klant_zonder_account: bewuste afwijking van de spec
+  // (docs/google-accountkeuze.md, afwijkingen punt 7): koppelen gebeurt alleen op een keuze.
   const keuzeVan = (a: AccountRegel): Keuze => keuzes[a.customerId] ?? "overslaan";
-  const zichtbaar = useMemo(() => {
-    const z = zoek.trim().toLowerCase().replace(/-/g, "");
-    return (accounts ?? []).filter((a) =>
-      (!alleenNieuw || a.stand === "nieuw")
-      && (!z || a.naam.toLowerCase().includes(z) || a.customerId.includes(z)));
-  }, [accounts, zoek, alleenNieuw]);
-  const nieuwZichtbaar = zichtbaar.filter((a) => a.stand === "nieuw");
-  const gewijzigd = (accounts ?? []).filter((a) => keuzeVan(a) !== "overslaan" && (a.stand === "nieuw" || a.stand === "klant_zonder_account"));
+  const zichtbaar = useMemo(() => (accounts ?? []).filter((a) =>
+    (!alleenNieuw || a.stand === "nieuw") && pastBijZoek(a.naam, a.customerId, zoek)), [accounts, zoek, alleenNieuw]);
+  // Een gesloten account kan geen klant worden (verwerkAccountKeuzes: "gesloten"), dus ook niet in bulk.
+  const nieuwZichtbaar = zichtbaar.filter((a) => a.stand === "nieuw" && !isGeslotenStatus(a.status));
+  const gewijzigd = (accounts ?? []).filter((a) => keuzeVan(a) !== "overslaan" && !isGeslotenStatus(a.status)
+    && (a.stand === "nieuw" || a.stand === "klant_zonder_account"));
 
   function alleNieuweToevoegen() {
     const n = nieuwZichtbaar.length;
@@ -187,6 +200,8 @@ export function GoogleAccountsSectie({ openMccKeuze }: { openMccKeuze: boolean }
     setOpslaanBezig(true);
     setSamenvatting(null);
     const alle: KeuzeResultaat[] = [];
+    let verstuurd = 0;
+    let stop: { fout: string; nietVerstuurd: number } | null = null;
     try {
       for (let i = 0; i < lijst.length; i += BLOK) {
         const res = await fetch("/api/connections/google-ads/accounts", {
@@ -197,21 +212,23 @@ export function GoogleAccountsSectie({ openMccKeuze }: { openMccKeuze: boolean }
         const data = await leesJson(res);
         if (!res.ok) throw new Error(foutTekst(res, data));
         alle.push(...((data.resultaten as KeuzeResultaat[]) ?? []));
+        verstuurd = Math.min(lijst.length, i + BLOK);
       }
     } catch (e) {
-      setSamenvatting(`Opslaan gestopt: ${e instanceof Error ? e.message : "onbekende fout"}`);
+      stop = { fout: e instanceof Error ? e.message : "onbekende fout", nietVerstuurd: lijst.length - verstuurd };
     }
     const toegevoegd = alle.filter((r) => r.uitkomst === "toegevoegd").length;
     const gekoppeld = alle.filter((r) => r.uitkomst === "gekoppeld").length;
     const mislukt = alle.filter((r) => !["toegevoegd", "gekoppeld", "al_gekoppeld", "overgeslagen"].includes(r.uitkomst)).length;
     setResultaten((oud) => ({ ...oud, ...Object.fromEntries(alle.map((r) => [r.customerId, r])) }));
-    setSamenvatting((oud) => oud ?? `${toegevoegd} toegevoegd, ${gekoppeld} gekoppeld, ${mislukt} niet gelukt.`);
+    setSamenvatting(opslaanSamenvatting({ toegevoegd, gekoppeld, mislukt }, stop));
     const nieuw = alle
       .filter((r) => (r.uitkomst === "toegevoegd" || r.uitkomst === "gekoppeld") && r.clientId)
       .map((r) => ({ clientId: r.clientId!, naam: r.naam ?? r.clientId! }));
     if (nieuw.length > 0) setNieuweKlanten((oud) => [...oud.filter((k) => !nieuw.some((x) => x.clientId === k.clientId)), ...nieuw]);
     setOpslaanBezig(false);
-    await laadAccounts();
+    // Wat niet verstuurd is, blijft gekozen: de gebruiker hoeft het niet opnieuw aan te vinken.
+    await laadAccounts(Object.fromEntries(lijst.slice(verstuurd).map((k) => [k.customerId, k.actie])));
   }
 
   // ── Stap 3: synchroniseren ───────────────────────────────────────────────
@@ -274,11 +291,11 @@ export function GoogleAccountsSectie({ openMccKeuze }: { openMccKeuze: boolean }
           {mccData.mcc ? (
             <div className="flex flex-wrap items-center gap-2">
               <span className="min-w-0 break-words"><span className="font-semibold text-brand-gray">MCC:</span> {mccNaam(mccData.mcc)}</span>
-              {!toonKeuzelijst && mccData.managers.length > 0 && (
+              {!toonKeuzelijst && kanKiezen && (
                 <Button size="sm" variant="outline" onClick={() => setKeuzeOpen(true)} className="w-full sm:w-auto">Ander MCC kiezen</Button>
               )}
             </div>
-          ) : mccData.managers.length === 0 ? (
+          ) : !kanKiezen ? (
             <p className="text-muted-foreground">Geen MCC: je werkt met de accounts waar deze Google-login rechtstreeks toegang toe heeft.</p>
           ) : !toonKeuzelijst ? (
             <div className="flex flex-wrap items-center gap-2">
@@ -297,7 +314,7 @@ export function GoogleAccountsSectie({ openMccKeuze }: { openMccKeuze: boolean }
           {toonKeuzelijst && (
             <fieldset className="rounded-lg border border-border p-3 space-y-2">
               <legend className="px-1 text-xs font-semibold text-brand-gray">Kies je MCC</legend>
-              {mccData.managers.length > 10 && (
+              {zoekveldNodig(mccData.managers.length) && (
                 <label className="flex items-center gap-2 rounded-lg border border-border px-2 py-1.5">
                   <Search className="w-3.5 h-3.5 shrink-0 text-muted-foreground" />
                   <input className="min-w-0 flex-1 bg-transparent text-sm outline-none" placeholder="Zoek op naam of id" value={mccZoek} onChange={(e) => setMccZoek(e.target.value)} />
@@ -305,16 +322,31 @@ export function GoogleAccountsSectie({ openMccKeuze }: { openMccKeuze: boolean }
               )}
               {managersGefilterd.map((m) => (
                 <label key={m.customerId} className="flex items-start gap-2 text-sm">
-                  <input type="radio" name="google-mcc" className="mt-1 shrink-0" checked={gekozen === m.customerId} onChange={() => setGekozenMcc(m.customerId)} />
+                  <input type="radio" name="google-mcc" className="mt-1 shrink-0" checked={!handmatig && gekozen === m.customerId} onChange={() => { setHandmatig(false); setGekozenMcc(m.customerId); }} />
                   <span className="min-w-0 break-words">{m.naam} <span className="font-mono text-xs text-muted-foreground">({googleIdMetStreepjes(m.customerId)})</span></span>
                 </label>
               ))}
               <label className="flex items-start gap-2 text-sm">
-                <input type="radio" name="google-mcc" className="mt-1 shrink-0" checked={gekozen === ""} onChange={() => setGekozenMcc("")} />
+                <input type="radio" name="google-mcc" className="mt-1 shrink-0" checked={!handmatig && gekozen === ""} onChange={() => { setHandmatig(false); setGekozenMcc(""); }} />
                 <span className="min-w-0">Geen MCC (alleen rechtstreeks toegankelijke accounts)</span>
               </label>
+              {mccData.afgekapt && (
+                <div className="space-y-1">
+                  <label className="flex items-start gap-2 text-sm">
+                    <input type="radio" name="google-mcc" className="mt-1 shrink-0" checked={handmatig} onChange={() => setHandmatig(true)} />
+                    <span className="min-w-0">Een ander MCC-id (staat niet in deze lijst van 100)</span>
+                  </label>
+                  {handmatig && (
+                    <input
+                      className="block w-full rounded-lg border border-border bg-background px-3 py-2 text-sm font-mono"
+                      inputMode="numeric" placeholder="123-456-7890" aria-label="MCC-id"
+                      value={handId} onChange={(e) => setHandId(e.target.value)}
+                    />
+                  )}
+                </div>
+              )}
               <div className="flex flex-wrap gap-2 pt-1">
-                <Button size="sm" onClick={() => void slaMccOp(false)} disabled={mccBezig} className="w-full sm:w-auto">
+                <Button size="sm" onClick={() => void slaMccOp(false)} disabled={mccBezig || (handmatig && !/^\d{10}$/.test(gekozen))} className="w-full sm:w-auto">
                   {mccBezig ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
                   Opslaan
                 </Button>
@@ -338,10 +370,11 @@ export function GoogleAccountsSectie({ openMccKeuze }: { openMccKeuze: boolean }
             </fieldset>
           )}
 
-          {(mccData.afgekapt || mccData.overgeslagen > 0) && (
+          {(mccData.afgekapt || mccData.overgeslagen > 0 || (mccData.gesloten ?? 0) > 0) && (
             <p className="text-micro text-muted-foreground">
-              {mccData.afgekapt ? "Google gaf meer dan 100 accounts; alleen de eerste 100 zijn bekeken. " : ""}
-              {mccData.overgeslagen > 0 ? `${mccData.overgeslagen} account${mccData.overgeslagen === 1 ? "" : "s"} kon${mccData.overgeslagen === 1 ? "" : "den"} niet gelezen worden.` : ""}
+              {mccData.afgekapt ? "Google gaf meer dan 100 accounts; alleen de eerste 100 zijn bekeken. Staat je MCC er niet bij, typ dan het id in bij MCC kiezen. " : ""}
+              {mccData.overgeslagen > 0 ? `${mccData.overgeslagen} account${mccData.overgeslagen === 1 ? "" : "s"} kon${mccData.overgeslagen === 1 ? "" : "den"} niet gelezen worden. ` : ""}
+              {(mccData.gesloten ?? 0) > 0 ? `${mccData.gesloten} gesloten account${mccData.gesloten === 1 ? "" : "s"} overgeslagen.` : ""}
             </p>
           )}
         </div>
@@ -352,13 +385,10 @@ export function GoogleAccountsSectie({ openMccKeuze }: { openMccKeuze: boolean }
       {accounts && (
         <div className="mt-4 space-y-3">
           {accounts.length === 0 ? (
-            <p className="text-sm text-muted-foreground">
-              Onder {mccData?.mcc ? "dit MCC" : "deze login"} staan geen advertentieaccounts. Zie je hier niets, dan heeft deze
-              Google-login geen toegang: ontkoppel Google Ads hierboven en verbind opnieuw met de Google-login van je MCC.
-            </p>
+            <p className="text-sm text-muted-foreground">{legeAccountsTekst(mccData?.mcc ?? null, mccData?.managers.length ?? 0)}</p>
           ) : (
             <>
-              {accounts.length > 10 && (
+              {zoekveldNodig(accounts.length) && (
                 <div className="flex flex-wrap items-center gap-2">
                   <label className="flex min-w-0 flex-1 basis-52 items-center gap-2 rounded-lg border border-border px-2 py-1.5">
                     <Search className="w-3.5 h-3.5 shrink-0 text-muted-foreground" />
@@ -434,7 +464,7 @@ export function GoogleAccountsSectie({ openMccKeuze }: { openMccKeuze: boolean }
   );
 }
 
-function AccountKaartje({ account: a, keuze, onKeuze, resultaat, sync, onSync, syncUit }: {
+export function AccountKaartje({ account: a, keuze, onKeuze, resultaat, sync, onSync, syncUit }: {
   account: AccountRegel;
   keuze: Keuze;
   onKeuze: (k: Keuze) => void;
@@ -444,6 +474,7 @@ function AccountKaartje({ account: a, keuze, onKeuze, resultaat, sync, onSync, s
   syncUit: boolean;
 }) {
   const statusKleur = a.status === "ENABLED" ? "text-green-700 bg-green-50" : "text-muted-foreground bg-muted";
+  const gesloten = isGeslotenStatus(a.status);
   return (
     <li className="rounded-lg border border-border p-3 space-y-2">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -486,7 +517,13 @@ function AccountKaartje({ account: a, keuze, onKeuze, resultaat, sync, onSync, s
           <span>De klant voor dit account bestaat al met een ander account; neem contact op met support.</span>
         </p>
       )}
-      {(a.stand === "nieuw" || a.stand === "klant_zonder_account") && (
+      {(a.stand === "nieuw" || a.stand === "klant_zonder_account") && gesloten && (
+        <p className="flex items-start gap-1.5 text-xs text-muted-foreground" data-gesloten>
+          <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+          <span>{UITKOMST_TEKST.gesloten.tekst}</span>
+        </p>
+      )}
+      {(a.stand === "nieuw" || a.stand === "klant_zonder_account") && !gesloten && (
         <select
           className="block w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"
           value={keuze}
