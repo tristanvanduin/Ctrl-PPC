@@ -32,7 +32,7 @@ import {
 import {
   LIMITED_USE_ZIN, OPEN_VRAGEN, PRIVACY_BRON, PRIVACY_EN_BRON, USER_DATA_POLICY_URL, VOORWAARDEN_BRON,
   geldendeOpenVragen, juridischePublicatie, juridischeSitemapRegels, leesAlgemeneVoorwaarden,
-  leesPrivacyStatement, leesPrivacyStatementEn, privacyTekstwijzigingen, statusTekst, type Lezer,
+  indienbaarBijGoogle, leesPrivacyStatement, leesPrivacyStatementEn, privacyTekstwijzigingen, statusTekst, type Lezer,
 } from "./documenten";
 import { JuridischDocument, JuridischePagina } from "../../components/marketing/juridisch-document";
 import PrivacyPage, { metadata as privacyMetadata } from "../../app/(marketing)/privacy/page";
@@ -765,6 +765,50 @@ async function main(): Promise<void> {
     check("geen vraag noemt nog de opgeloste punten", OPEN_VRAGEN.every((v) => !/gefaseerd|te bevestigen|Platform en de website raadpleegbaar/.test(v.vraag)));
     check("de jurist-check staat erin (versie 1.0 niet gecontroleerd)", OPEN_VRAGEN.some((v) => v.vraag.includes("niet door een jurist gecontroleerd")));
     check("statusTekst noemt de open vragen", statusTekst().includes("niet door een jurist gecontroleerd"));
+  });
+
+  await deel("Publiceerbaar is niet indienbaar (review r3)", () => {
+    // Bevinding 1: de tekst beschrijft God Mode (namen en cijfers per klant, met Google Ads) naast de Limited
+    // Use-verklaring. Zolang dat zo is, mag de pagina live maar niet bij Google worden ingediend, en zegt de
+    // status dat hardop.
+    const godMode = OPEN_VRAGEN.find((v) => v.fragment === "intern overzicht van alle klanten");
+    check("R1a: de God Mode-vraag houdt het indienen tegen", godMode?.houdtTegen === "indienen");
+    for (const frag of ["bestemd voor de gebruikers van het bureau dat koppelde", "platformbrede totalen"]) {
+      check(`R1a: "${frag}" houdt het indienen tegen`, OPEN_VRAGEN.find((v) => v.fragment === frag)?.houdtTegen === "indienen");
+    }
+    const st = statusTekst();
+    check("R1b: status NL: PUBLICEERBAAR, NIET INDIENBAAR BIJ GOOGLE",
+      st.includes("Privacybeleid NL (/privacy)\n  PUBLICEERBAAR, NIET INDIENBAAR BIJ GOOGLE"), st.slice(0, 300));
+    check("R1b: status EN: PUBLICEERBAAR, NIET INDIENBAAR BIJ GOOGLE",
+      st.includes("Privacy Policy EN (/privacy/en)\n  PUBLICEERBAAR, NIET INDIENBAAR BIJ GOOGLE"));
+    const blokIndienen = st.split("HOUDEN HET INDIENEN BIJ GOOGLE TEGEN")[1]?.split("\n\n")[0] ?? "";
+    check("R1c: de God Mode-vraag staat onder 'houden het indienen tegen', niet onder de overige",
+      blokIndienen.includes("God Mode") && !(st.split("Overige open vragen")[1] ?? "").includes("God Mode"));
+    const ind = indienbaarBijGoogle();
+    check("R1d: indienbaarBijGoogle: nee, met God Mode als reden", !ind.indienbaar && ind.tegen.some((t) => t.includes("God Mode")));
+    // Zonder de fragmenten in de bron (tekst teruggebracht tot de vier gevallen) en zonder merge-punt: indienbaar.
+    const zonderFragmenten: Lezer = (pad) => {
+      let t = echteLezer(pad);
+      for (const v of OPEN_VRAGEN) if (v.fragment && v.houdtTegen) t = t.split(v.fragment).join("");
+      return t;
+    };
+    const tegenZonder = indienbaarBijGoogle({ lees: zonderFragmenten }).tegen;
+    check("R1e: zonder de fragmenten houdt alleen nog het merge-punt het indienen tegen",
+      tegenZonder.length === OPEN_VRAGEN.filter((v) => v.houdtTegen === "merge").length, JSON.stringify(tegenZonder.map((t) => t.slice(0, 60))));
+
+    // Bevinding 2: op Vercel valt callOpenRouter dicht zonder LLM_BASE_URL. Die omgevingscontrole moet een
+    // zichtbaar punt VÓÓR de merge blijven tot de eigenaar hem afvinkt.
+    const merge = OPEN_VRAGEN.filter((v) => v.houdtTegen === "merge");
+    check("R2a: er is een merge-punt over LLM_BASE_URL in Production en Preview",
+      merge.some((v) => v.vraag.includes("LLM_BASE_URL") && v.vraag.includes("Production") && v.vraag.includes("Preview") && !v.fragment));
+    check("R2b: de status toont het onder VÓÓR DE MERGE CONTROLEREN",
+      (st.split("VÓÓR DE MERGE CONTROLEREN")[1]?.split("\n\n")[0] ?? "").includes("LLM_BASE_URL"));
+    const client = code("lib/analysis/openrouter-client.ts");
+    check("R2c: het merge-punt hoort bij de code die dichtvalt (directeTerugvalGeweigerd bestaat)",
+      client.includes("directeTerugvalGeweigerd"), "verdwijnt de weigering, haal dan het merge-punt weg");
+    const doc = lees("docs/juridische-paginas.md");
+    check("R2d: docs/juridische-paginas.md noemt de controle vóór de merge en niet meer als 'vervallen'",
+      /LLM_BASE_URL[^\n]*vóór de merge|vóór de merge[^\n]*LLM_BASE_URL/i.test(doc) && !/\(vervallen 8 december 2026: op Vercel weigert/.test(doc));
   });
 
   // ── Groep G: de tekst tegen de code ─────────────────────────────────────────

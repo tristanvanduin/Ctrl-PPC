@@ -206,11 +206,19 @@ export function juridischeSitemapRegels(publicatie: { privacy: boolean; voorwaar
 /**
  * Open punten voor de eigenaar en de jurist: ALLEEN wat na de herschrijving van 8 december 2026 echt open
  * is (de tekst is toen tegen de code gelegd; de bewaking zit in lib/juridisch/__juridisch_test.ts, groep G).
- * Geen van deze punten houdt publicatie tegen: dat doen plaatshouders, ONAF_PATRONEN en de Limited
- * Use-zin. `fragment` is letterlijke tekst uit de bron: zolang die er staat, noemt
+ * Geen van deze punten houdt PUBLICATIE op de site tegen: dat doen plaatshouders, ONAF_PATRONEN en de
+ * Limited Use-zin. `fragment` is letterlijke tekst uit de bron: zolang die er staat, noemt
  * scripts/juridisch-status.ts het punt. Zonder fragment blijft de vraag staan tot hij hier weg gaat.
+ *
+ * `houdtTegen` scheidt publiceren van de volgende stappen. Publiceerbaar is niet hetzelfde als indienbaar:
+ *   - "indienen": de pagina mag live, maar NIET als privacybeleid bij Google worden ingediend zolang dit
+ *     punt geldt (de tekst beschrijft een gebruik buiten Limited Use, en de beoordelaar leest dat naast de
+ *     Limited Use-verklaring). statusTekst meldt dan "PUBLICEERBAAR, NIET INDIENBAAR BIJ GOOGLE".
+ *   - "merge": een omgevingscontrole die vóór het samenvoegen afgevinkt moet zijn (de code valt anders
+ *     dicht in productie). Er is geen fragment dat dit kan zien; het punt blijft staan tot het hier weg gaat.
  */
-export interface OpenVraag { bron: string; fragment?: string; vraag: string }
+export type HoudtTegen = "indienen" | "merge";
+export interface OpenVraag { bron: string; fragment?: string; vraag: string; houdtTegen?: HoudtTegen }
 
 export const OPEN_VRAGEN: OpenVraag[] = [
   {
@@ -220,17 +228,25 @@ export const OPEN_VRAGEN: OpenVraag[] = [
   {
     bron: PRIVACY_BRON,
     fragment: "intern overzicht van alle klanten",
+    houdtTegen: "indienen",
     vraag: "Paragraaf 4, Wie ze inziet: de tekst zegt nu wat de code doet: de platformbeheerders hebben technisch toegang tot alle bureaus (lib/auth/scope.ts, ALL_CLIENTS) en zien in God Mode (app/api/platform/god-mode/route.ts) per klant de naam met kosten, conversies, conversiewaarde en ROAS van de vorige maand, over alle kanalen en dus met Google Ads, niet geanonimiseerd en zonder aanleiding. Dat valt buiten de vier gevallen waarin Limited Use lezen door mensen toestaat (toestemming, beveiliging, wet, geaggregeerd en geanonimiseerd). MOET GESLOTEN ZIJN VÓÓR HET INDIENEN BIJ GOOGLE: God Mode anonimiseren of Google Ads eruit halen (code), en daarna deze passage in beide talen terugbrengen tot de vier gevallen. De test (G13) eist dat de tekst het overzicht noemt zolang de route namen en cijfers per klant geeft.",
   },
   {
     bron: PRIVACY_BRON,
     fragment: "bestemd voor de gebruikers van het bureau dat koppelde",
+    houdtTegen: "indienen",
     vraag: "Paragraaf 4, Met wie wij ze delen: GET /api/google-ads?action=customers geeft elke ingelogde gebruiker, zonder bureaucontrole, de accountlijst van het platform-MCC (app/api/google-ads/route.ts; blokkade 1 in docs/google-verificatie-aanvraag.md), en saveApiClients schrijft die lijst naar de gedeelde rij app_settings.api_clients. De tekst zegt daarom \"bestemd voor\". Vóór het indienen de route afschermen (credentialsVoorBureau, bureau uit de sessie); daarna mag de zin sterker.",
   },
   {
     bron: PRIVACY_BRON,
     fragment: "platformbrede totalen",
+    houdtTegen: "indienen",
     vraag: "Paragrafen 2.4 en 4: Google Ads-cijfers tellen mee in de publieke totalen op de homepage (app/api/public/platform-pulse/route.ts, zonder minimumaantal klanten) en in de benchmarks die bureau B ziet met cijfers van bureau A (lib/benchmark/cel.ts, met drempel). De tekst zegt dat. Besluit eigenaar vóór het indienen bij Google: passen de homepage-teller en de benchmarks bij Limited Use? Zo niet, Google-data daaruit weren (code) en deze passages in beide talen aanpassen.",
+  },
+  {
+    bron: PRIVACY_BRON,
+    houdtTegen: "merge",
+    vraag: "LLM_BASE_URL staat in Vercel Production EN Preview op de API-basis van OpenRouter (zoals lib/analysis/llm-privacy.ts hem herkent); controleren VÓÓR DE MERGE (vercel env ls, of het dashboard), niet aannemen. Sinds deze ronde weigert de OpenRouter-client op Vercel (VERCEL=1, VERCEL_ENV=production/preview) elke aanroep buiten OpenRouter (directeTerugvalGeweigerd in lib/analysis/openrouter-client.ts): dat maakt paragraaf 2.3 (\"bij elke aanroep\") waar, maar zonder die variabele falen alle analyses, de zoektermbeoordeling en de chat dicht waar ze vroeger via de directe terugval werkten. Afvinken = deze vraag hier weghalen.",
   },
   {
     bron: PRIVACY_BRON,
@@ -271,13 +287,25 @@ export const OPEN_VRAGEN: OpenVraag[] = [
 ];
 
 /** De open vragen die nog gelden: zonder fragment altijd, met fragment zolang het in de bron staat. */
-export function geldendeOpenVragen(lees: Lezer = standaardLezer): { bron: string; vraag: string }[] {
+export function geldendeOpenVragen(lees: Lezer = standaardLezer): { bron: string; vraag: string; houdtTegen?: HoudtTegen }[] {
   const cache = new Map<string, string>();
   const bron = (pad: string) => {
     if (!cache.has(pad)) { try { cache.set(pad, lees(pad)); } catch { cache.set(pad, ""); } }
     return cache.get(pad) ?? "";
   };
-  return OPEN_VRAGEN.filter((v) => !v.fragment || staatOpenPuntInTekst(v, bron(v.bron))).map(({ bron: b, vraag }) => ({ bron: b, vraag }));
+  return OPEN_VRAGEN.filter((v) => !v.fragment || staatOpenPuntInTekst(v, bron(v.bron))).map(({ bron: b, vraag, houdtTegen }) => (houdtTegen ? { bron: b, vraag, houdtTegen } : { bron: b, vraag }));
+}
+
+/**
+ * Mag /privacy (of /privacy/en) bij Google worden ingediend als privacybeleid? Alleen als hij publiceerbaar
+ * is EN geen geldende open vraag met houdtTegen "indienen" of "merge" over is (een niet-gemergede of in
+ * productie dichtvallende versie dient men niet in). `tegen` noemt de punten.
+ */
+export function indienbaarBijGoogle(opties: Opties = {}): { indienbaar: boolean; tegen: string[] } {
+  const tegen: string[] = [];
+  if (!leesPrivacyStatement(opties).publiceerbaar) tegen.push("/privacy is niet publiceerbaar");
+  for (const v of geldendeOpenVragen(opties.lees ?? standaardLezer)) if (v.houdtTegen) tegen.push(v.vraag);
+  return { indienbaar: tegen.length === 0, tegen };
 }
 
 /**
@@ -287,9 +315,15 @@ export function geldendeOpenVragen(lees: Lezer = standaardLezer): { bron: string
  */
 export function statusTekst(opties: Opties = {}): string {
   const regels: string[] = [];
-  const druk = (naam: string, d: JuridischDocument) => {
+  const vragen = geldendeOpenVragen(opties.lees ?? standaardLezer);
+  const voorIndienen = vragen.filter((v) => v.houdtTegen === "indienen");
+  const voorMerge = vragen.filter((v) => v.houdtTegen === "merge");
+  const overig = vragen.filter((v) => !v.houdtTegen);
+  const druk = (naam: string, d: JuridischDocument, googlePagina = false) => {
     regels.push("", naam);
-    regels.push(`  ${d.publiceerbaar ? "PUBLICEERBAAR" : "NIET PUBLICEERBAAR"}${d.reden ? `: ${d.reden}` : ""}`);
+    const nietIndienbaar = googlePagina && d.publiceerbaar && (voorIndienen.length > 0 || voorMerge.length > 0)
+      ? `, NIET INDIENBAAR BIJ GOOGLE: ${voorIndienen.length + voorMerge.length} punt(en) hieronder` : "";
+    regels.push(`  ${d.publiceerbaar ? "PUBLICEERBAAR" : "NIET PUBLICEERBAAR"}${nietIndienbaar}${d.reden ? `: ${d.reden}` : ""}`);
     if (d.tekstwijzigingNodig.length > 0) {
       regels.push("  TEKSTWIJZIGING NODIG: deze punten houden publicatie tegen, ook als alle velden in");
       regels.push("  lib/juridisch/bedrijfsgegevens.ts zijn ingevuld. Alleen een aanpassing in de .md lost ze op:");
@@ -308,13 +342,20 @@ export function statusTekst(opties: Opties = {}): string {
       for (const p of d.overgebleven) regels.push(`    - ${p.length > 100 ? `${p.slice(0, 97)}...` : p}`);
     }
   };
-  druk("Privacybeleid NL (/privacy)", leesPrivacyStatement(opties));
-  druk("Privacy Policy EN (/privacy/en)", leesPrivacyStatementEn(opties));
+  druk("Privacybeleid NL (/privacy)", leesPrivacyStatement(opties), true);
+  druk("Privacy Policy EN (/privacy/en)", leesPrivacyStatementEn(opties), true);
   druk("Algemene Voorwaarden (/voorwaarden, wacht ook op /privacy)", leesAlgemeneVoorwaarden(opties));
-  const vragen = geldendeOpenVragen(opties.lees ?? standaardLezer);
-  if (vragen.length > 0) {
-    regels.push("", "Open vragen (eigenaar of jurist; houden publicatie niet tegen):");
-    for (const v of vragen) regels.push(`  - ${v.bron}: ${v.vraag}`);
+  if (voorMerge.length > 0) {
+    regels.push("", "VÓÓR DE MERGE CONTROLEREN (anders valt de code in productie dicht):");
+    for (const v of voorMerge) regels.push(`  - ${v.bron}: ${v.vraag}`);
+  }
+  if (voorIndienen.length > 0) {
+    regels.push("", "HOUDEN HET INDIENEN BIJ GOOGLE TEGEN (publiceren op de site mag wel):");
+    for (const v of voorIndienen) regels.push(`  - ${v.bron}: ${v.vraag}`);
+  }
+  if (overig.length > 0) {
+    regels.push("", "Overige open vragen (eigenaar of jurist; houden publicatie en indienen niet tegen):");
+    for (const v of overig) regels.push(`  - ${v.bron}: ${v.vraag}`);
   }
   return regels.join("\n");
 }

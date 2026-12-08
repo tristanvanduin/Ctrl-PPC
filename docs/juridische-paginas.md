@@ -10,8 +10,16 @@ publiceerbaar privacybeleid voor de Google-verificatie). Code: `lib/juridisch/` 
 `privacy/en/page.tsx` en `voorwaarden/page.tsx`. Test: `lib/juridisch/__juridisch_test.ts` (plus
 `lib/auth/__auth_roles_test.ts` voor de publieke paden). Stand: `tsx --tsconfig ./tsconfig.json scripts/juridisch-status.ts`.
 
-Stand met de gegevens in de repo: **/privacy en /privacy/en PUBLICEERBAAR**, /voorwaarden NIET (geen onderneming,
-dus geen KvK en btw; zie "Gegevens").
+Stand met de gegevens in de repo: **/privacy en /privacy/en PUBLICEERBAAR, NIET INDIENBAAR BIJ GOOGLE**,
+/voorwaarden NIET (geen onderneming, dus geen KvK en btw; zie "Gegevens").
+
+Publiceren op de site en indienen bij Google zijn twee stappen. De tekst moet eerlijk zeggen wat de code doet, en
+vandaag doet de code drie dingen die buiten Limited Use vallen of daar dicht tegenaan liggen (God Mode met
+klantnamen en cijfers, de accountlijst-route zonder bureaucontrole, de homepage-teller en benchmarks). Zolang die
+passages in de tekst staan, zegt `scripts/juridisch-status.ts` "PUBLICEERBAAR, NIET INDIENBAAR BIJ GOOGLE" en noemt
+hij ze onder "HOUDEN HET INDIENEN BIJ GOOGLE TEGEN" (`houdtTegen: "indienen"` in `OPEN_VRAGEN`,
+`indienbaarBijGoogle`). Daarnaast staat er een controle die **vóór de merge** afgevinkt moet zijn: `LLM_BASE_URL`
+in Vercel Production en Preview (`houdtTegen: "merge"`, open vraag 7).
 
 ## Waarom
 
@@ -102,33 +110,38 @@ advertentieplatform toevoegt, laat de test falen en past eerst paragraaf 2.3, 4,
 | Limited Use-zin letterlijk, met link, in beide talen (4) | `LIMITED_USE_ZIN`, `USER_DATA_POLICY_URL` | T35 |
 | NL en EN gelijk van opbouw | koppen, tabellen, lijsten, links | T38 |
 
-Wat de toetsen NIET zien: of `LLM_BASE_URL` in productie op OpenRouter staat (zonder faalt elke analyse op Vercel
-dicht, `directeTerugvalGeweigerd`; dat is een werkingsvraag, geen privacyvraag meer), welke scope het
+Wat de toetsen NIET zien: of `LLM_BASE_URL` in Vercel Production en Preview op OpenRouter staat (zonder faalt elke
+analyse op Vercel dicht, `directeTerugvalGeweigerd`; controle VÓÓR de merge, open vraag 7), welke scope het
 platformtoken heeft, de bewaartermijn van logs bij Vercel en Supabase, en of de verwerkersvoorwaarden zijn
 aanvaard. Die staan als open vraag hieronder.
 
 ## Open vragen voor de eigenaar
 
-Ook in `OPEN_VRAGEN` (`lib/juridisch/documenten.ts`); ze houden publicatie niet tegen.
+Ook in `OPEN_VRAGEN` (`lib/juridisch/documenten.ts`). Geen ervan houdt publicatie op de site tegen; punten 2, 3
+en 4 houden het **indienen bij Google** tegen en punt 7 de **merge** (het statusscript zet ze apart en hardop).
 
 1. **Jurist**: versie 1.0 (NL en EN) is niet door een jurist gecontroleerd. Daarbij: past een afzender zonder
    onderneming (natuurlijk persoon, geen KvK) bij de facturatie, de AWR-bewaarplicht en de
    verwerkersovereenkomst die de tekst noemt, of komt er een inschrijving (dan rechtsvorm eenmanszaak en KvK)?
-2. **God Mode en Limited Use** (MOET GESLOTEN ZIJN VÓÓR HET INDIENEN BIJ GOOGLE): de tekst zegt nu wat de code doet:
+2. **God Mode en Limited Use** (HOUDT HET INDIENEN BIJ GOOGLE TEGEN): de tekst zegt nu wat de code doet:
    platformbeheerders zien in God Mode per klant naam, kosten, conversies, conversiewaarde en ROAS (alle kanalen,
    dus ook Google Ads), niet geanonimiseerd en zonder aanleiding. Dat valt buiten de vier gevallen waarin Limited
    Use lezen door mensen toestaat. Anonimiseren of Google Ads eruit (code); daarna de passage in beide talen
    terugbrengen tot de vier gevallen.
-3. **Accountlijst-route** (blokkade 1 in `docs/google-verificatie-aanvraag.md`): `GET /api/google-ads?action=customers`
+3. **Accountlijst-route** (HOUDT HET INDIENEN TEGEN) (blokkade 1 in `docs/google-verificatie-aanvraag.md`): `GET /api/google-ads?action=customers`
    heeft geen bureaucontrole. Afschermen vóór indienen; daarna mag "bestemd voor" sterker.
-4. **Homepage-teller en benchmarks en Limited Use** (besluit vóór indienen): Google Ads-cijfers tellen mee in de
+4. **Homepage-teller en benchmarks en Limited Use** (HOUDT HET INDIENEN TEGEN tot het besluit): Google Ads-cijfers tellen mee in de
    publieke totalen (zonder minimumaantal) en in de benchmarks die andere bureaus zien (met drempel).
 5. **Adviesgeschiedenis**: verwijderen kan alleen met de trigger tijdelijk uit; draaiboek of code.
 6. **Doorgifte buiten de EER**: gelden de SCC's/DPF in de voorwaarden van Supabase, Vercel, OpenRouter, Google
    Cloud, AWS en GitHub, en is de verwerkersovereenkomst van OpenRouter aanvaard? De locatie van OpenRouter
    ("buiten de EER, onder meer de Verenigde Staten") komt uit de voorwaarden van OpenRouter Inc., niet uit de repo.
-7. (vervallen 8 december 2026: op Vercel weigert `callOpenRouter` elke aanroep buiten OpenRouter, dus §2.3 "bij
-   elke aanroep" hangt niet meer van een omgevingsvariabele af; `lib/analysis/__llm_privacy_test.ts` sectie 6.)
+7. **`LLM_BASE_URL` vóór de merge** (HOUDT DE MERGE TEGEN): op Vercel weigert `callOpenRouter` sinds deze ronde elke
+   aanroep buiten OpenRouter (`directeTerugvalGeweigerd`; `lib/analysis/__llm_privacy_test.ts` sectie 6). Dat maakt
+   §2.3 "bij elke aanroep" waar, maar waar `LLM_BASE_URL` in Production of Preview niet op
+   `https://openrouter.ai/api/v1` staat, falen alle analyses, de zoektermbeoordeling en de chat, die vroeger via de
+   directe terugval werkten. Controleren vóór de merge met `vercel env ls` (of het dashboard), niet aannemen;
+   afvinken = de vraag uit `OPEN_VRAGEN` halen.
 8. **Merchant Center**: met welke scope is `GOOGLE_ADS_REFRESH_TOKEN` uitgegeven, en valt Merchant onder de aanvraag?
 9. **Logs**: de bewaartermijn bij Vercel en Supabase uit de dashboards halen.
 10. **Google-verificatie**: de Branding-URL moet exact een footerlink zijn (aanbevolen `https://www.ctrlppc.com/privacy/en`);
@@ -205,5 +218,7 @@ nemen", maar twee critici vonden beweringen die de code niet waarmaakt; die zijn
 4. 390 px: `ALLEEN=privacy node scripts/rookproef.mjs` (de rookproef kent beide pagina's nu, met `article[lang=nl|en]`).
 5. In de browser: Limited Use-zin zichtbaar met werkende link; de taalwissellinks werken; `<link rel="alternate" hreflang>`
    en canonical in de `<head>`.
-6. Op Vercel na de merge: beide 200 (bewijst dat beide `.md`'s in de functie zitten); functieregio Dublin (dub1);
-   `LLM_BASE_URL` op OpenRouter (anders falen de analyses dicht). Daarna de gekozen URL in Google Auth Platform, Branding.
+6. VÓÓR de merge: `LLM_BASE_URL` in Vercel Production en Preview op OpenRouter (open vraag 7; anders falen de
+   analyses dicht). Op Vercel na de merge: beide 200 (bewijst dat beide `.md`'s in de functie zitten); functieregio
+   Dublin (dub1). De gekozen URL pas in Google Auth Platform, Branding, als het statusscript niet meer "NIET
+   INDIENBAAR BIJ GOOGLE" zegt.
