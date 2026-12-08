@@ -248,7 +248,10 @@ Vercel-regio, termijnen) staan alleen in `lib/juridisch/bedrijfsgegevens.ts`. Ee
 plaatshouder (`[`, `]`, `{`, `}`, `(…)`, PLACEHOLDER/TODO/XXX) is een 404 en staat niet in footer en sitemap;
 de voorwaarden ook zolang de privacy dat is. Na deze bouw zijn beide dus een 404: dat is de begintoestand.
 Stand en ontbrekende velden: `tsx --tsconfig ./tsconfig.json scripts/juridisch-status.ts` (noemt ook de open
-vragen over verouderde passages; eerst die, dan `openPuntenBevestigd: true`). Wie invult, controleert de pagina
+vragen over verouderde passages; eerst die, dan `openPuntenBevestigd: true`). Let op: zolang "te bevestigen" in
+sectie 5 van het privacystatement staat, blijft /privacy een 404, ook met alle gegevens ingevuld (`blokkeert` in
+`OPEN_VRAGEN`, strenger dan de bouwspec). Of dat zo blijft, is een open besluit van de eigenaar
+(`docs/juridische-paginas.md`, "Open besluit"). Wie invult, controleert de pagina
 op 390 px en met de toegangscontrole aan zonder sessie (geen 307). Uitleg: `docs/juridische-paginas.md`.
 
 ## De error-grenzen

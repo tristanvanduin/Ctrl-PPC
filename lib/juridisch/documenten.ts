@@ -20,7 +20,7 @@ import {
   BEDRIJF, PRIVACY, SUPABASE_REGIO, VOORWAARDEN,
   type Bedrijfsgegevens, type PrivacyGegevens, type VoorwaardenGegevens,
 } from "./bedrijfsgegevens";
-import { vindInterneMdLinks, vulPrivacyIn, vulVoorwaardenIn, type Invulling } from "./plaatshouders";
+import { SLOT_PRIVACY, SLOT_VOORWAARDEN, vindInterneMdLinks, vulPrivacyIn, vulVoorwaardenIn, type Invulling } from "./plaatshouders";
 
 export const PRIVACY_BRON = "docs/juridisch/privacy-statement.md";
 export const VOORWAARDEN_BRON = "docs/juridisch/algemene-voorwaarden.md";
@@ -33,6 +33,12 @@ export interface JuridischDocument {
   ongeldig: string[];
   /** Velden die publicatie tegenhouden (leeg, ongeldig of niet bevestigd). */
   ontbrekend: string[];
+  /**
+   * Open punten in de TEKST die publicatie tegenhouden (OPEN_VRAGEN met `blokkeert`), los van de reden
+   * en ook als er nog plaatshouders zijn: het invullen van lib/juridisch/bedrijfsgegevens.ts lost ze
+   * niet op, alleen een wijziging in de .md. Het statusscript noemt ze daarom altijd.
+   */
+  tekstwijzigingNodig: string[];
   reden: string | null;
 }
 
@@ -49,42 +55,57 @@ const standaardLezer: Lezer = (pad) => readFileSync(join(process.cwd(), pad), "u
 
 function onleesbaar(e: unknown): JuridischDocument {
   const melding = e instanceof Error ? e.message : String(e);
-  return { publiceerbaar: false, markdown: "", overgebleven: [], ongeldig: [], ontbrekend: [], reden: `bron onleesbaar: ${melding}` };
+  return { publiceerbaar: false, markdown: "", overgebleven: [], ongeldig: [], ontbrekend: [], tekstwijzigingNodig: [], reden: `bron onleesbaar: ${melding}` };
 }
 
-function beoordeel(inv: Invulling, extra: string[] = []): JuridischDocument {
+function beoordeel(inv: Invulling, extra: string[] = [], tekstwijzigingNodig: string[] = []): JuridischDocument {
   const links = vindInterneMdLinks(inv.tekst);
   let reden: string | null = null;
   if (inv.overgebleven.length > 0) reden = `${inv.overgebleven.length} plaatshouders over: ${inv.overgebleven.map((p) => (p.length > 60 ? `${p.slice(0, 57)}...` : p)).join(", ")}`;
   else if (inv.ongeldig.length > 0) reden = `ongeldig: ${inv.ongeldig.join("; ")}`;
   else if (links.length > 0) reden = `interne link: ${links.join(", ")}`;
   else if (extra.length > 0) reden = extra[0];
+  else if (tekstwijzigingNodig.length > 0) reden = tekstwijzigingNodig[0];
   return {
     publiceerbaar: reden === null,
     markdown: inv.tekst,
     overgebleven: inv.overgebleven,
     ongeldig: inv.ongeldig,
     ontbrekend: inv.ontbrekend,
+    tekstwijzigingNodig,
     reden,
   };
 }
 
 /**
- * Open punten met `blokkeert` waarvan het fragment nog in de ingevulde tekst staat: tekst die zichtbaar
- * onaf is maar geen plaatshouder volgens de definitie (kleine letters). Zolang hij er staat, gaat het
- * document niet live, ook niet met openPuntenBevestigd.
+ * Staat het open punt in de tekst? Met `patroon` wordt op de WOORDEN gezocht, niet op de opmaak: een
+ * uitgelijnde tabelcel ("te bevestigen   |") of een rij zonder slotpipe (mag in GFM) telt ook. De
+ * slotnotities worden eerst weggehaald: die zijn een plaatshouder en houden publicatie al tegen, en ze
+ * staan altijd in de bron (de code haalt ze weg, niet de jurist), dus zouden het punt anders nooit
+ * laten vervallen.
+ */
+export function staatOpenPuntInTekst(v: OpenVraag, tekst: string): boolean {
+  if (!v.fragment) return false;
+  const zonderSlot = tekst.split(SLOT_PRIVACY).join("").split(SLOT_VOORWAARDEN).join("");
+  return v.patroon ? v.patroon.test(zonderSlot) : zonderSlot.includes(v.fragment);
+}
+
+/**
+ * Open punten met `blokkeert` die nog in de ingevulde tekst staan: tekst die zichtbaar onaf is maar geen
+ * plaatshouder volgens de definitie (kleine letters). Zolang hij er staat, gaat het document niet live,
+ * ook niet met openPuntenBevestigd.
  */
 function blokkerendeOpenPunten(pad: string, tekst: string): string[] {
   return OPEN_VRAGEN
-    .filter((v) => v.blokkeert && v.bron === pad && v.fragment && tekst.includes(v.fragment))
-    .map((v) => `open punt in de tekst ("${v.fragment}"): ${v.vraag}`);
+    .filter((v) => v.blokkeert && v.bron === pad && staatOpenPuntInTekst(v, tekst))
+    .map((v) => `tekstwijziging nodig in ${pad} ("${v.fragment}"; bedrijfsgegevens invullen lost dit niet op): ${v.vraag}`);
 }
 
 export function leesPrivacyStatement(opties: Opties = {}): JuridischDocument {
   let bron: string;
   try { bron = (opties.lees ?? standaardLezer)(PRIVACY_BRON); } catch (e) { return onleesbaar(e); }
   const inv = vulPrivacyIn(bron, opties.bedrijf ?? BEDRIJF, opties.privacy ?? PRIVACY, SUPABASE_REGIO);
-  return beoordeel(inv, blokkerendeOpenPunten(PRIVACY_BRON, inv.tekst));
+  return beoordeel(inv, [], blokkerendeOpenPunten(PRIVACY_BRON, inv.tekst));
 }
 
 function beoordeelVoorwaarden(opties: Opties, privacyPubliceerbaar: boolean): JuridischDocument {
@@ -98,7 +119,7 @@ function beoordeelVoorwaarden(opties: Opties, privacyPubliceerbaar: boolean): Ju
   }
   if (!privacyPubliceerbaar) extra.push("privacy statement niet publiceerbaar; artikel 10 linkt ernaar");
   const inv = vulVoorwaardenIn(bron, b, opties.voorwaarden ?? VOORWAARDEN);
-  return beoordeel(inv, [...extra, ...blokkerendeOpenPunten(VOORWAARDEN_BRON, inv.tekst)]);
+  return beoordeel(inv, extra, blokkerendeOpenPunten(VOORWAARDEN_BRON, inv.tekst));
 }
 
 export function leesAlgemeneVoorwaarden(opties: Opties = {}): JuridischDocument {
@@ -134,8 +155,16 @@ export function juridischeSitemapRegels(publicatie: { privacy: boolean; voorwaar
  * ook met openPuntenBevestigd. Voor tekst die de lezer als onaf ziet ("te bevestigen" in een tabelcel)
  * maar die geen plaatshouder is. De andere punten zijn inhoudelijk verouderd, niet zichtbaar onaf: die
  * bewaakt de eigenaar met openPuntenBevestigd en scripts/juridisch-status.ts.
+ * OPEN BESLUIT VAN DE EIGENAAR (docs/juridische-paginas.md): `blokkeert` is strenger dan de bouwspec
+ * (die kende alleen plaatshouders, ongeldige waarden en interne links). Gevolg: /privacy gaat pas live
+ * na een tekstwijziging in de .md, niet alleen na het invullen van de gegevens. Weghalen van `blokkeert`
+ * hieronder draait dat terug.
+ *
+ * `patroon`: zoek op dit patroon in plaats van letterlijk op `fragment` (dat dan alleen de weergave is).
  */
-export const OPEN_VRAGEN: { bron: string; fragment?: string; vraag: string; blokkeert?: true }[] = [
+export interface OpenVraag { bron: string; fragment?: string; patroon?: RegExp; vraag: string; blokkeert?: true }
+
+export const OPEN_VRAGEN: OpenVraag[] = [
   {
     bron: PRIVACY_BRON,
     fragment: "wordt gefaseerd geactiveerd",
@@ -153,7 +182,8 @@ export const OPEN_VRAGEN: { bron: string; fragment?: string; vraag: string; blok
   },
   {
     bron: PRIVACY_BRON,
-    fragment: "te bevestigen |",
+    fragment: "te bevestigen",
+    patroon: /\bte\s+bevestigen\b/i,
     vraag: "Sectie 5, rijen OpenRouter en modelaanbieders: \"te bevestigen\" staat als gewone tekst in de tabel. Geen plaatshouder, maar zichtbaar onaf: /privacy blijft een 404 tot de jurist beide cellen in de .md heeft afgemaakt.",
     blokkeert: true,
   },
@@ -181,5 +211,5 @@ export function geldendeOpenVragen(lees: Lezer = standaardLezer): { bron: string
     if (!cache.has(pad)) { try { cache.set(pad, lees(pad)); } catch { cache.set(pad, ""); } }
     return cache.get(pad) ?? "";
   };
-  return OPEN_VRAGEN.filter((v) => !v.fragment || bron(v.bron).includes(v.fragment)).map(({ bron: b, vraag }) => ({ bron: b, vraag }));
+  return OPEN_VRAGEN.filter((v) => !v.fragment || staatOpenPuntInTekst(v, bron(v.bron))).map(({ bron: b, vraag }) => ({ bron: b, vraag }));
 }

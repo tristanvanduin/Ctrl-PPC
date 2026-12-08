@@ -386,14 +386,42 @@ async function main(): Promise<void> {
     // "te bevestigen" in twee tabelcellen. Dat is de URL die Google beoordeelt.
     const p = leesPrivacyStatement({ ...VOL, lees: echteLezer });
     check("T28: 'te bevestigen |' in de bron: niet publiceerbaar", !p.publiceerbaar);
-    check("T28: de reden noemt het fragment", (p.reden ?? "").includes("te bevestigen |"), String(p.reden));
+    check("T28: de reden noemt het fragment", (p.reden ?? "").includes("te bevestigen"), String(p.reden));
+    check("T28: de reden zegt dat er een tekstwijziging nodig is", (p.reden ?? "").includes("tekstwijziging nodig in docs/juridisch/privacy-statement.md"), String(p.reden));
     check("T28: geen plaatshouder volgens de definitie (het is de open-puntenregel die blokkeert)", p.overgebleven.length === 0, JSON.stringify(p.overgebleven));
     check("T28: de voorwaarden volgen (artikel 10 linkt naar de privacy)", !leesAlgemeneVoorwaarden({ ...VOL, lees: echteLezer }).publiceerbaar);
     check("T28: de footer en sitemap volgen", JSON.stringify(juridischePublicatie({ ...VOL, lees: echteLezer })) === JSON.stringify({ privacy: false, voorwaarden: false }));
     const half: Lezer = (pad) => pad === PRIVACY_BRON ? PRIVACY_MD.replace("te bevestigen |", "volgens de proefovereenkomst |") : echteLezer(pad);
     check("T28: één van de twee cellen afgemaakt: nog steeds niet publiceerbaar", !leesPrivacyStatement({ ...VOL, lees: half }).publiceerbaar);
     check("T28: beide afgemaakt: publiceerbaar", leesPrivacyStatement(VOL).publiceerbaar, String(leesPrivacyStatement(VOL).reden));
-    check("T28: alleen het privacystatement-fragment blokkeert", OPEN_VRAGEN.filter((v) => v.blokkeert).every((v) => v.bron === PRIVACY_BRON && v.fragment === "te bevestigen |"));
+    check("T28: alleen het privacystatement-punt blokkeert", OPEN_VRAGEN.filter((v) => v.blokkeert).every((v) => v.bron === PRIVACY_BRON && v.fragment === "te bevestigen"));
+
+    // Op de woorden, niet op de opmaak: een uitgelijnde tabel of een rij zonder slotpipe (GFM) blijft onaf.
+    const varianten: [string, (md: string) => string][] = [
+      ["uitgelijnd", (md) => md.split("te bevestigen |").join("te bevestigen   |")],
+      ["zonder slotpipe", (md) => md.split("te bevestigen |").join("te bevestigen")],
+      ["hoofdletter en regeleinde", (md) => md.split("te bevestigen |").join("Te\n bevestigen |")],
+    ];
+    for (const [naam, pas] of varianten) {
+      const lees: Lezer = (pad) => pad === PRIVACY_BRON ? pas(PRIVACY_MD) : echteLezer(pad);
+      const d = leesPrivacyStatement({ ...VOL, lees });
+      check(`T28: ${naam}: de variant is echt toegepast`, !lees(PRIVACY_BRON).includes("te bevestigen |"));
+      check(`T28: ${naam}: niet publiceerbaar`, !d.publiceerbaar, String(d.reden));
+      check(`T28: ${naam}: geldt nog als open vraag`, geldendeOpenVragen(lees).some((v) => v.vraag.includes("te bevestigen")));
+    }
+  });
+
+  await deel("Tekstwijziging nodig: los van de gegevens zichtbaar (T34)", () => {
+    // Met de gegevens van vandaag (niets ingevuld) is de reden een plaatshouder; het statusscript moet
+    // dan toch al zeggen dat /privacy ook na invullen niet live gaat zonder een wijziging in de .md.
+    const leeg = leesPrivacyStatement({ lees: echteLezer });
+    check("T34: niet publiceerbaar", !leeg.publiceerbaar);
+    check("T34: de reden is (nog) iets anders", !(leeg.reden ?? "").includes("tekstwijziging"), String(leeg.reden));
+    check("T34: tekstwijzigingNodig noemt de bron, ook dan", leeg.tekstwijzigingNodig.length === 1 && leeg.tekstwijzigingNodig[0].includes(PRIVACY_BRON), JSON.stringify(leeg.tekstwijzigingNodig));
+    check("T34: afgemaakte bron: niets nodig", leesPrivacyStatement(VOL).tekstwijzigingNodig.length === 0);
+    check("T34: het statusscript drukt het af", readFileSync(join(process.cwd(), "scripts/juridisch-status.ts"), "utf8").includes("d.tekstwijzigingNodig"));
+    check("T34: de slotnotitie ('nog te bevestigen') laat het punt niet hangen na het afmaken van de cellen",
+      !geldendeOpenVragen(afgerondeLezer).some((v) => v.vraag.includes("te bevestigen")) && afgerondeLezer(PRIVACY_BRON).includes("nog te bevestigen"));
   });
 
   await deel("Tekenverwijzingen: wat de lezer ziet telt (T29)", () => {
@@ -523,13 +551,13 @@ async function main(): Promise<void> {
     // T30: het gedrag, niet de schrijfwijze. Niet publiceerbaar: de 404 van Next (digest). Wel: precies
     // doc.markdown, zonder haken in de zichtbare tekst.
     const dicht = render(React.createElement(JuridischePagina, { doc: { publiceerbaar: false, markdown: "# Tekst [KVK-NUMMER]" } }));
-    check("T30: niet publiceerbaar: notFound (NEXT_HTTP_ERROR_FALLBACK;404)", is404(dicht), "fout" in dicht ? String(dicht.fout) : "rendert");
+    check("T34: niet publiceerbaar: notFound (NEXT_HTTP_ERROR_FALLBACK;404)", is404(dicht), "fout" in dicht ? String(dicht.fout) : "rendert");
     const doc = leesPrivacyStatement(VOL);
     const open = render(React.createElement(JuridischePagina, { doc }));
-    check("T30: publiceerbaar: rendert", "html" in open, "fout" in open ? String(open.fout) : "");
+    check("T34: publiceerbaar: rendert", "html" in open, "fout" in open ? String(open.fout) : "");
     const oh = "html" in open ? open.html : "";
-    check("T30: publiceerbaar: geen haken in de zichtbare tekst", oh !== "" && !tekst(oh).includes("[") && !tekst(oh).includes("]"));
-    check("T30: publiceerbaar: precies doc.markdown, in een article lang=nl", oh === renderToStaticMarkup(React.createElement("article", {
+    check("T34: publiceerbaar: geen haken in de zichtbare tekst", oh !== "" && !tekst(oh).includes("[") && !tekst(oh).includes("]"));
+    check("T34: publiceerbaar: precies doc.markdown, in een article lang=nl", oh === renderToStaticMarkup(React.createElement("article", {
       lang: "nl", className: "mx-auto max-w-2xl px-6 pt-14 pb-20 [overflow-wrap:break-word] sm:pt-20",
     }, React.createElement(JuridischDocument, { markdown: doc.markdown }))));
     for (const [naam, Pagina, lezen] of [["privacy", PrivacyPage, leesPrivacyStatement], ["voorwaarden", VoorwaardenPage, leesAlgemeneVoorwaarden]] as const) {

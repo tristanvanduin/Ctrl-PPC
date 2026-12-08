@@ -27,7 +27,7 @@ een link ernaar vanaf de homepage. De URL hoort in Google Auth Platform onder **
   toont: HTML-tekenverwijzingen (`&lsqb;`, `&#91;`) worden eerst gedecodeerd, en een onbekende benoemde
   verwijzing telt zelf als plaatshouder.
 - **Publiceerbaar** = bron leesbaar, na invullen nul plaatshouders, geen ongeldige waarde, geen link naar
-  een onbekende `.md`, en geen fragment van een open punt met `blokkeert` in de tekst. Voor de voorwaarden ook: de privacy is publiceerbaar (artikel 10 linkt ernaar), en
+  een onbekende `.md`, en geen open punt met `blokkeert` in de tekst (strenger dan de spec; zie "Open besluit"). Voor de voorwaarden ook: de privacy is publiceerbaar (artikel 10 linkt ernaar), en
   niet de combinatie rechtsvorm eenmanszaak met "statutair gevestigd" in de tekst.
 - **Niet publiceerbaar** = `notFound()` in `JuridischePagina` (404 met noindex), geen footerlink, niet in de sitemap. Elke
   leesfout telt als niet publiceerbaar, nooit als crash.
@@ -65,7 +65,24 @@ statusscript noemt ze zolang de passage er letterlijk staat.
    niet meer).
 4. Privacy, sectie 5: "te bevestigen" staat als gewone tekst in de rijen OpenRouter en modelaanbieders.
    Geen plaatshouder, maar zichtbaar onaf: dit punt heeft `blokkeert: true`, dus /privacy blijft een 404
-   zolang `te bevestigen |` in de bron staat, ook met alle velden en `openPuntenBevestigd: true`.
+   zolang de woorden "te bevestigen" (hoofdletterongevoelig, ook uitgelijnd of zonder slotpipe) in de
+   ingevulde tekst staan, ook met alle velden en `openPuntenBevestigd: true`. De slotnotitie ("nog te
+   bevestigen") telt niet mee: die is een plaatshouder en gaat met `openPuntenBevestigd` weg. Het
+   statusscript noemt dit punt altijd onder TEKSTWIJZIGING NODIG, ook zolang er nog velden ontbreken.
+
+## Open besluit voor de eigenaar: blokkeert "te bevestigen" /privacy?
+
+De bouwspec definieerde publiceerbaar als: nul plaatshouders, nul ongeldige waarden, geen interne
+`.md`-link. De regel `blokkeert` (open vraag 4) is daar in de reviewronde bovenop gekomen en is dus
+strenger dan de spec. Gevolg: alleen de gegevens invullen zet /privacy NIET live (de URL die Google
+eist); eerst moeten de twee cellen in `docs/juridisch/privacy-statement.md` worden afgemaakt.
+
+- **Laten staan** (huidige stand, fail closed): Google en bezoekers zien geen zichtbaar onafgemaakte
+  tekst. Kost een tekstwijziging door de jurist voordat de pagina live kan.
+- **Terugdraaien**: `blokkeert: true` weghalen bij dat punt in `OPEN_VRAGEN` (`lib/juridisch/documenten.ts`)
+  en T28 in de test aanpassen. Dan gaat /privacy live met "te bevestigen" in twee tabelcellen.
+
+Nog niet besloten; tot dan blijft de blokkade staan.
 5. Privacy, sectie 10: "via het Platform en de website raadpleegbaar". De link staat alleen in de footer
    van de website, niet in het ingelogde product.
 6. Voorwaarden, aanhef: "statutair gevestigd" past alleen bij een B.V. Bij een eenmanszaak blokkeert de
