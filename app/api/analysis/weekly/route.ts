@@ -1,6 +1,6 @@
 import { NextRequest, after } from "next/server";
 import { metVastlegging, vastleggingUitVerzoek, type Vastlegging } from "@/lib/eval/vastlegging";
-import { buildWeeklyStep1Prompt, buildWeeklyStep2Prompt, buildWeeklyStep3Prompt, WEEKLY_FINDINGS_SYSTEM, WEEKLY_RECS_SYSTEM, WEEKLY_RECS_FEITEN_AANVULLING } from "@/lib/prompts/sop-prompts";
+import { buildWeeklyStep1Prompt, buildWeeklyStep2Prompt, buildWeeklyStep3Prompt, WEEKLY_FINDINGS_SYSTEM, WEEKLY_RECS_SYSTEM, WEEKLY_RECS_FEITEN_AANVULLING, bepaalNormBron } from "@/lib/prompts/sop-prompts";
 import {
   getSupabase,
   getOpenRouterKey,
@@ -293,6 +293,8 @@ BELANGRIJK: Gebruik dit maandtarget als benchmark, NIET het jaardoel.`
   const ketenContext = `\n\n${maandHandoff.tekst}${buildOpenPointsBlock((eigenOpen.data ?? []) as Parameters<typeof buildOpenPointsBlock>[0])}`;
 
   const sharedContext = `${ketenContext}${geheugenMetTaken}${enrichment.strategicContext}${targetText}${dimAvailText}${reliabilityText}${enrichment.leadingIndicators}${enrichment.sectorBenchmarks}${enrichment.changeHistory}${enrichment.geoContext}`;
+  // Eén norm per analyse: de sectortabel staat in sharedContext; dan geen vaste bereiken in de system prompt.
+  const normBron = bepaalNormBron({ sectorTabel: enrichment.sectorBenchmarks });
 
   // Drie losse calls i.p.v. één grote (masterplan 17.11x): elke stap kiest zijn eigen niveau en
   // wordt apart gelogd in llm_usage.
@@ -313,7 +315,7 @@ BELANGRIJK: Gebruik dit maandtarget als benchmark, NIET het jaardoel.`
     supabase, apiKey, clientId, sopType: "weekly", periodStart, periodEnd,
     stepNumber: 1, stepName: "Account Health Check",
     niveau: "midden", runKey: jobId,
-    systemPrompt: buildWeeklyStep1Prompt(goalsSection, accountType),
+    systemPrompt: buildWeeklyStep1Prompt(goalsSection, accountType, "google_ads", { normBron }),
     userMessage: `Voer stap 1 (Account Health Check & Tracking Verificatie) uit voor client "${clientId}".
 Periode: ${periodStart} t/m ${periodEnd}.${sharedContext}
 
@@ -328,7 +330,7 @@ ${toPromptTable(weekTabel)}
     supabase, apiKey, clientId, sopType: "weekly", periodStart, periodEnd,
     stepNumber: 2, stepName: "Keyword Zoekterm Bleeders",
     niveau: "midden", runKey: jobId,
-    systemPrompt: buildWeeklyStep2Prompt(goalsSection, accountType),
+    systemPrompt: buildWeeklyStep2Prompt(goalsSection, accountType, "google_ads", { normBron }),
     userMessage: `Voer stap 2 (${"Keyword & Zoekterm Bleeders"}) uit voor client "${clientId}".
 Periode: ${periodStart} t/m ${periodEnd}.${sharedContext}
 
@@ -346,7 +348,7 @@ ${toPromptTable(zoektermRijen)}
     supabase, apiKey, clientId, sopType: "weekly", periodStart, periodEnd,
     stepNumber: 3, stepName: "Budget Spend Anomalies",
     niveau: "zwaar", runKey: jobId,
-    systemPrompt: buildWeeklyStep3Prompt(goalsSection, accountType),
+    systemPrompt: buildWeeklyStep3Prompt(goalsSection, accountType, "google_ads", { normBron }),
     userMessage: `Voer stap 3 (Budget & Spend Anomalies) en het afsluitende Weekoverzicht uit voor client "${clientId}".
 Periode: ${periodStart} t/m ${periodEnd}.${sharedContext}
 

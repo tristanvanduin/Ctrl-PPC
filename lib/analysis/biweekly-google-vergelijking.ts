@@ -40,7 +40,7 @@ export async function bouwBiweeklyVergelijking(opts: {
   monthlyTargets: Parameters<typeof computeComparisonFacts>[0]["monthlyTargets"];
   doelen: { roas?: number | null; cpa?: number | null };
   now: Date;
-}): Promise<{ tekst: string; afgeslotenMaand: string }> {
+}): Promise<{ tekst: string; afgeslotenMaand: string; aantalSectorlabels: number }> {
   const { supabase, clientId, accountType, now } = opts;
   const currentMonth = now.getMonth() + 1;
   const lastMonth = currentMonth === 1 ? 12 : currentMonth - 1;
@@ -63,5 +63,10 @@ export async function bouwBiweeklyVergelijking(opts: {
   // ("2027-11") -- precies in het blok waarvan de promptregel eist dat de periode letterlijk
   // wordt overgenomen.
   const afgeslotenMaand = `${lastMonth === 12 ? now.getFullYear() - 1 : now.getFullYear()}-${String(lastMonth).padStart(2, "0")}`;
-  return { tekst: formatComparisonFacts(facts, `${afgeslotenMaand} (de laatste afgesloten maand)`), afgeslotenMaand };
+  // aantalSectorlabels: telt mee in bepaalNormBron (sop-prompts.ts), één norm per analyse.
+  return {
+    tekst: formatComparisonFacts(facts, `${afgeslotenMaand} (de laatste afgesloten maand)`),
+    afgeslotenMaand,
+    aantalSectorlabels: facts.benchmarkLabels.length,
+  };
 }

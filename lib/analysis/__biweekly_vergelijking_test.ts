@@ -21,6 +21,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { bouwBiweeklyVergelijking, haalGoogleCampagneMaanden, haalGoogleCampagneTypen } from "./biweekly-google-vergelijking";
 import { fetchSectorBenchmarks, formatSectorBenchmarkTabel, sectorTabelMetLabelverwijzing } from "./expert-layers";
 import { SECTOR_LABELBLOK_KOP } from "./comparison-facts";
+import { bepaalNormBron } from "../prompts/sop-prompts";
 
 let passed = 0, failed = 0;
 function check(name: string, cond: boolean, detail = "") {
@@ -93,13 +94,13 @@ async function draai(tabellen: Record<string, Rij[]>) {
     ...tabellen,
   });
   const [maanden, typen] = await Promise.all([haalGoogleCampagneMaanden(sb, KLANT, VENSTER), haalGoogleCampagneTypen(sb, KLANT)]);
-  const { tekst } = await bouwBiweeklyVergelijking({
+  const { tekst, aantalSectorlabels } = await bouwBiweeklyVergelijking({
     supabase: sb, clientId: KLANT, accountType: "ecommerce_roas", accountData: ACCOUNT_NOV,
     campagneMaanden: maanden.data as Rij[] | null, campagneMetadata: typen.data as Rij[] | null,
     monthlyTargets: null, doelen: { roas: null, cpa: null }, now: NU,
   });
   const tabel = await fetchSectorBenchmarks(sb, "ecommerce_roas", KLANT);
-  return { maanden: (maanden.data ?? []) as Rij[], typen: (typen.data ?? []) as Rij[], tekst, tabel };
+  return { maanden: (maanden.data ?? []) as Rij[], typen: (typen.data ?? []) as Rij[], tekst, tabel, aantalSectorlabels };
 }
 
 const SEARCH_CTR = "- CTR Search-campagnes: 5.27% → beter dan sector";
@@ -170,6 +171,30 @@ async function main() {
     // Weekly heeft geen feitenblok; noemt hij de verwijzing toch, dan is er een gebouwd en hoort deze
     // test mee te veranderen.
     check("weekly: geen feitenblok en geen verwijzing", !week.includes("formatComparisonFacts") && !week.includes("sectorTabelMetLabelverwijzing"));
+  }
+
+  console.log("\n6. Het aantal sectorlabels, voor de ene norm per analyse (bepaalNormBron)");
+  {
+    // T12: het aantal is het aantal labelregels in het blok, niet een eigen telling. De grens van het
+    // blok ligt vast: vanaf de kop tot "Niet beoordeeld" of de eerste lege regel, want de regels van
+    // de doelen en de maand-op-maandvergelijking dragen ook een " → ".
+    const { tekst, tabel, aantalSectorlabels } = await draai({ ads_campaign_monthly: CAMPAGNES, ads_campaign_metadata: [] });
+    const blok = (tekst.split("### " + SECTOR_LABELBLOK_KOP)[1] ?? "").split("\nNiet beoordeeld")[0].split("\n\n")[0];
+    const labelregels = blok.split("\n").filter((r) => r.startsWith("- ") && r.includes(" → "));
+    check("T12 demovorm: labels geteld", aantalSectorlabels > 0, String(aantalSectorlabels));
+    check("T12 gelijk aan de labelregels in het blok", aantalSectorlabels === labelregels.length, `${aantalSectorlabels} tegen ${labelregels.length}\n${blok}`);
+    check("T14 demovorm: normbron sector", bepaalNormBron({ sectorTabel: tabel, sectorLabels: aantalSectorlabels }) === "sector");
+
+    // T13: een sector zonder rijen: geen labels en geen tabel, dus de vuistregel.
+    const sb = nepSupabase({ client_settings: [{ client_id: KLANT, sector: null, aov_segment: null }], benchmark_sectors: [], ads_campaign_monthly: CAMPAGNES, ads_campaign_metadata: [] });
+    const leeg = await bouwBiweeklyVergelijking({
+      supabase: sb, clientId: KLANT, accountType: "ecommerce_roas", accountData: ACCOUNT_NOV,
+      campagneMaanden: CAMPAGNES, campagneMetadata: [], monthlyTargets: null, doelen: {}, now: NU,
+    });
+    const legeTabel = await fetchSectorBenchmarks(sb, "ecommerce_roas", KLANT);
+    check("T13 zonder sectorrijen: 0 labels", leeg.aantalSectorlabels === 0, String(leeg.aantalSectorlabels));
+    check("T13 zonder sectorrijen: lege tabel", legeTabel.trim() === "", legeTabel);
+    check("T13 zonder sectorrijen: normbron vuistregel", bepaalNormBron({ sectorTabel: legeTabel, sectorLabels: leeg.aantalSectorlabels }) === "vuistregel");
   }
 
   console.log(`\n${passed} geslaagd, ${failed} gefaald`);

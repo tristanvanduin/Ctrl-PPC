@@ -41,7 +41,7 @@ import { magSopDraaien } from "@/lib/tenancy/sop-dekking";
 import { vereisKlantToegangUitBody } from "@/lib/auth/server";
 import { controleerPlafond, schatSopRunKosten } from "@/lib/analysis/uitgavenplafond";
 import { klantVanId } from "@/lib/tenancy/klanten";
-import { buildGoalsSection } from "@/lib/prompts/sop-prompts";
+import { buildGoalsSection, bepaalNormBron } from "@/lib/prompts/sop-prompts";
 import type { LinkedInIcp } from "@/lib/linkedin/icp-fit";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import "@/lib/analysis/adapters/google-ads"; // registreert de Google-adapter in de registry
@@ -60,7 +60,7 @@ import {
 } from "@/lib/schema/analysis-schema";
 import { sanitizeOutput } from "@/lib/analysis/sanitize";
 import { computeComparisonFacts, formatComparisonFacts, computeCampaignMomFacts, computeAdGroupMomFacts, computeCampaignComparisonFacts, campagneTypeRijen } from "@/lib/analysis/comparison-facts";
-import { haalSectorBenchmarkRijen, sectorTabelMetLabelverwijzing } from "@/lib/analysis/expert-layers";
+import { formatSectorBenchmarkTabel, haalSectorBenchmarkRijen, sectorTabelMetLabelverwijzing } from "@/lib/analysis/expert-layers";
 import { computeDataReliability, type DataReliabilityAssessment } from "@/lib/analysis/data-reliability";
 import { channelGa4Context } from "@/lib/ga4/context";
 import type { Ga4SupabaseLike } from "@/lib/ga4/data-access";
@@ -2467,7 +2467,7 @@ ${runningContext}`,
     const roasTarget = configuredTargets.roas ?? 0;
     const cpaTarget = configuredTargets.cpa ?? 0;
     // Dezelfde sector en rijen als de benchmarktabel van de verrijking, die in dezelfde prompt staat.
-    const { rijen: benchmarkRows } = await haalSectorBenchmarkRijen(supabase, accountType, clientId);
+    const { sector: benchmarkSector, rijen: benchmarkRows } = await haalSectorBenchmarkRijen(supabase, accountType, clientId);
     // De rijen van de analysemaand en de elf maanden ervoor, niet het hele venster van dertien:
     // computeComparisonFacts zoekt de maand op maandnummer en vond dan dezelfde maand van vorig
     // jaar. Zo kreeg de prompt van 6 december "conversies: 99" en spend 11100 (november 2025)
@@ -2487,6 +2487,13 @@ ${runningContext}`,
     const comparisonFactsText = comparisonFacts
       ? formatComparisonFacts(comparisonFacts, `${maandLabelVoorPrompt(analysisYear, lastCompleteMonth)} (de geanalyseerde maand; dezelfde maand als de KPI-keten en de campagnetabel)`)
       : "## Deterministische accountfacts\nPrepared monthly context geladen; account- en campagnedelta's komen uit de voorberekende context.";
+    // Eén norm per run, ook voor de stappen zonder sectortabel in hun invoer: zie bepaalNormBron. De
+    // tabel gaat met de norm mee in de system prompt van elke stap (buildMonthlyStepPrompt), maar
+    // alleen de rijen voor CTR, conversieratio en CPC: CPA en ROAS hebben in die stappen het doel van
+    // de klant als norm, en een sectorrij ernaast gaf daar weer twee normen. De volledige tabel staat
+    // alleen in de invoer van stap 1, zoals voorheen.
+    const normBron = bepaalNormBron({ sectorTabel: enrichment.sectorBenchmarks, sectorLabels: comparisonFacts?.benchmarkLabels.length ?? 0 });
+    const normTabel = benchmarkSector ? formatSectorBenchmarkTabel(benchmarkSector, benchmarkRows, accountType, { alleenNorm: true }) : "";
     const { data: settingsForLag } = await supabase
       .from("client_settings")
       .select("conversion_lag_days")
@@ -2694,7 +2701,8 @@ ${runningContext}`,
           `${runningContext}\n\n${conclusions.slice(-2).join("\n\n")}`,
           adapter,
           geheugenMetTaken,
-          signalsSection
+          signalsSection,
+          { normBron, sectorTabel: normTabel }
         ),
         userMessage: stapBericht,
         jsonMode: true,
@@ -2730,7 +2738,8 @@ ${runningContext}`,
             `${runningContext}\n\n${conclusions.slice(-2).join("\n\n")}`,
             adapter,
             geheugenMetTaken,
-            signalsSection
+            signalsSection,
+            { normBron, sectorTabel: normTabel }
           ),
           userMessage: repairMessage,
         });
@@ -2925,7 +2934,8 @@ ${runningContext}`,
           `${runningContext}\n\n${conclusions.slice(-2).join("\n\n")}`,
           adapter,
           geheugenMetTaken,
-          signalsSection
+          signalsSection,
+          { normBron, sectorTabel: normTabel }
         ),
         userMessage: `${baseInstruction}
 
@@ -2973,7 +2983,8 @@ ${runningContext}`,
           `${runningContext}\n\n${conclusions.slice(-2).join("\n\n")}\n\n## Uitkomst deel A\n${parsed7a.step_conclusion}`,
           adapter,
           geheugenMetTaken,
-          signalsSection
+          signalsSection,
+          { normBron, sectorTabel: normTabel }
         ),
         userMessage: `${baseInstruction}
 
@@ -3062,7 +3073,8 @@ ${runningContext}`,
             `${runningContext}\n\n${conclusions.slice(-2).join("\n\n")}`,
             adapter,
             geheugenMetTaken,
-            signalsSection
+            signalsSection,
+            { normBron, sectorTabel: normTabel }
           ),
           userMessage: repairMessage,
         });
@@ -3455,7 +3467,7 @@ ${buildStep12AvailabilityInstruction(stepAvailabilityByStep.get(12))}`);
       }),
       stepNumber: 13,
       stepName: "Hypotheses & Sprintplanning",
-      systemPrompt: buildMonthlyStepPrompt(goalsSection, accountType, adapter.stepInstructions[13], runningContext, adapter, geheugenMetTaken, signalsSection),
+      systemPrompt: buildMonthlyStepPrompt(goalsSection, accountType, adapter.stepInstructions[13], runningContext, adapter, geheugenMetTaken, signalsSection, { normBron, sectorTabel: normTabel }),
       userMessage: `Bouw de synthese voor client "${clientId}" op basis van checkpoint C en alle voorgaande analyse-stappen.
 
 ## Checkpoints

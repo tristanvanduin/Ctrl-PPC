@@ -50,65 +50,123 @@ export function determineAccountType(config: {
 }
 
 // ============================================================
-// HELPER: Benchmarks per accounttype
+// HELPER: Benchmarks per accounttype, en EEN norm per analyse
 // ============================================================
+//
+// Waarom gesplitst (taak 10, 8 december 2026; gevallen en beslissingen in docs/benchmark-norm.md):
+// de system prompt van elke Google-analyse gaf vaste "Gezonde CTR / Conv. Rate / CPC"-bereiken, en
+// de invoer van dezelfde analyse de sectorbenchmark uit benchmark_sectors (tabel, en in maand en
+// biweekly ook de voorberekende labels). Die twee spraken elkaar tegen: bij ecommerce_mid_ticket is
+// een Search-CTR van 3,0% volgens de bereiken "gezond" (3%-8%) en volgens de sector "slechter dan
+// sector" (mediaan 4,5%), en een Search-CPC van €2,05 "te hoog" (€0,50-€2,00) tegenover "gelijk aan
+// sector". Het model kreeg twee normen en koos zelf.
+//
+// Nu: de drempels en werkregels (PMAX-leerfase, IS-alarm, MoM-fluctuatie, breuklijn, IS-target, ...)
+// staan altijd in de prompt; de CTR-, conversieratio- en CPC-bereiken alleen als terugval, onder een
+// kop die ze "algemene vuistregel" noemt. Welke van de twee een analyse krijgt, beslist
+// bepaalNormBron, één keer per run. Meta, LinkedIn en Microsoft hebben nooit een sectorbenchmark
+// (de verrijkingslaag is alleen voor Google) en houden hun eigen richtwaarden, ongewijzigd.
 
-function getBenchmarks(accountType: AccountType): string {
-  const benchmarks: Record<AccountType, string> = {
-    ecommerce_roas: `
+/** De ene norm voor CTR, conversieratio en CPC van een analyse. */
+export type NormBron = "sector" | "vuistregel";
+
+/**
+ * Eén norm per analyse: de sectorbenchmark als die in de invoer staat (tabel of labels), anders de
+ * vuistregel. Eén waarde per run, niet per stap of per metriek: een KPI zonder sectorwaarde krijgt
+ * dan geen norm (alleen historie en doel), in plaats van alsnog een vuistregel naast de sector.
+ *
+ * Een tabel met nul labels (bijvoorbeeld een maand zonder klikken, alles "Niet beoordeeld") is
+ * "sector": de tabel staat in de invoer, en daar is dan terecht niets te beoordelen.
+ */
+export function bepaalNormBron(opts: { sectorTabel?: string | null; sectorLabels?: number | null }): NormBron {
+  if ((opts.sectorTabel ?? "").trim().length > 0) return "sector";
+  if ((opts.sectorLabels ?? 0) > 0) return "sector";
+  return "vuistregel";
+}
+
+export const SECTOR_NORM_KOP = "### Norm voor CTR, conversieratio en CPC";
+export const VUISTREGEL_KOP = "### Algemene vuistregels voor CTR, conversieratio en CPC";
+
+// "Sectorale benchmarks" is het begin van de kop van formatSectorBenchmarkTabel, "Sectorale benchmark
+// status" letterlijk SECTOR_LABELBLOK_KOP (comparison-facts.ts). Bewust niet geïmporteerd: deze
+// promptmodule importeert niets uit de rekenlaag; __benchmark_norm_test.ts legt ze tegen elkaar.
+const SECTOR_NORM_TEKST = `${SECTOR_NORM_KOP}
+De enige norm voor CTR, conversieratio en CPC is de sectorbenchmark van deze klant: het blok "Sectorale benchmarks" en, waar dat er staat, de labels onder "Sectorale benchmark status". Staan die labels er, neem ze dan over en leid het oordeel niet zelf uit de tabel af. Gebruik voor deze drie KPI's geen vaste bereiken en geen eigen kennis als norm. Heeft een KPI daar geen sectorwaarde of label, of staat het blok niet in deze instructies of in de invoer van deze stap, vergelijk die KPI dan alleen met de eigen historie en de doelstelling en noem geen norm.`;
+
+const VUISTREGEL_INLEIDING = `${VUISTREGEL_KOP}
+In de invoer van deze analyse staat geen sectorbenchmark. De bereiken hieronder zijn algemene vuistregels, geen sectorcijfers. Noem ze in je tekst "algemene vuistregel", nooit "sector", "sectorgemiddelde" of "sectorbenchmark", en geef een vergelijking ermee nooit benchmark_type "sector_benchmark".`;
+
+function normBlok(bereiken: string, normBron: NormBron, sectorTabel?: string): string {
+  if (normBron === "vuistregel") return `${VUISTREGEL_INLEIDING}\n${bereiken}`;
+  const tabel = (sectorTabel ?? "").trim();
+  return tabel.length > 0 ? `${SECTOR_NORM_TEKST}\n\n${tabel}` : SECTOR_NORM_TEKST;
+}
+
+// De drempels en werkregels per accounttype (lange vorm, weekly en biweekly). Zonder de CTR-,
+// conversieratio- en CPC-bereiken: die staan in GOOGLE_ALGEMENE_BEREIKEN en komen alleen terug als
+// vuistregel (zie bepaalNormBron).
+export const GOOGLE_BENCHMARK_REGELS: Record<AccountType, string> = {
+  ecommerce_roas: `
 ## Benchmarks (E-commerce ROAS-gestuurd)
 Gebruik deze benchmarks als referentie bij het beoordelen van performance:
-- Gezonde CTR Shopping: 0,5% - 1,5% | Search: 3% - 8%
-- Gezonde Conv. Rate Shopping: 1% - 3% | Search: 2% - 5%
-- Gezonde CPC Shopping: €0,20 - €0,80 | Search: €0,50 - €2,00
 - PMAX leerfase: minimaal ${PMAX_LEARNING_WEEKS} weken, ${PMAX_LEARNING_CONVERSIONS}+ conversies nodig
 - Impression Share verlies door budget: alarm bij >${IS_LOSS_ALARM_PCT}%
 - MoM fluctuatie normaal: ±15% op conversies, ±20% op cost
 - Breuklijn signaal: >30% MoM daling op conversies of ROAS`,
 
-    ecommerce_cpa: `
+  ecommerce_cpa: `
 ## Benchmarks (E-commerce CPA-gestuurd)
 Gebruik deze benchmarks als referentie bij het beoordelen van performance:
-- Gezonde CTR Shopping: 0,5% - 1,5% | Search: 3% - 8%
-- Gezonde Conv. Rate: 1% - 4%
 - CPA schommeling normaal: ±20% MoM
 - PMAX leerfase: minimaal ${PMAX_LEARNING_WEEKS} weken, ${PMAX_LEARNING_CONVERSIONS}+ conversies nodig
 - MoM fluctuatie normaal: ±15% op conversies
 - Breuklijn signaal: >30% MoM daling op conversies of stijging CPA`,
 
-    leadgen_cpa: `
+  leadgen_cpa: `
 ## Benchmarks (Lead generatie CPA-gestuurd)
 Gebruik deze benchmarks als referentie bij het beoordelen van performance:
-- Gezonde CTR Search: 4% - 12% (hoog intent zoekwoorden)
-- Gezonde Conv. Rate Search: 3% - 8%
-- Gezonde CPC Search: €1,00 - €5,00 afhankelijk van sector
 - CPA schommeling normaal: ±20% MoM
 - Impression Share target: >60% voor branded, >30% non-branded
 - Breuklijn signaal: >25% MoM daling op conversies of stijging CPA
 - Let op: maandeinde heeft vaak hogere conv. rate door deadline-effect`,
 
-    leadgen_volume: `
+  leadgen_volume: `
 ## Benchmarks (Lead generatie volume-gestuurd)
 Gebruik deze benchmarks als referentie bij het beoordelen van performance:
-- Gezonde CTR Search: 4% - 12%
-- Gezonde Conv. Rate Search: 3% - 8%
 - Volume groei verwachting: +5% tot +15% MoM bij actieve optimalisatie
 - Impression Share target: >60% voor branded, >30% non-branded
 - Breuklijn signaal: >25% MoM daling op conversies
 - Let op: seizoenspatronen sterk aanwezig bij lokale leadgen`,
 
-    hybrid: `
+  hybrid: `
 ## Benchmarks (Hybrid account)
 Gebruik deze benchmarks als referentie bij het beoordelen van performance:
-- Shopping CTR: 0,5% - 1,5% | Search CTR: 3% - 8%
-- Shopping Conv. Rate: 1% - 3% | Search Conv. Rate: 2% - 6%
 - Beoordeel Shopping en Search campagnes apart op hun eigen KPI's
 - PMAX leerfase: minimaal ${PMAX_LEARNING_WEEKS} weken, ${PMAX_LEARNING_CONVERSIONS}+ conversies nodig
 - MoM fluctuatie normaal: ±15% op conversies
 - Breuklijn signaal: >30% MoM daling op de primaire doelstelling`,
-  };
+};
 
-  return benchmarks[accountType];
+// De CTR-, conversieratio- en CPC-bereiken (lange vorm), letterlijk zoals ze vóór de splitsing
+// stonden, op drie woorden na: "afhankelijk van sector" bij de leadgen-CPC is weg, want onder de
+// kop "algemene vuistregel" wees het juist weer naar een sector.
+export const GOOGLE_ALGEMENE_BEREIKEN: Record<AccountType, string> = {
+  ecommerce_roas: `- Gezonde CTR Shopping: 0,5% - 1,5% | Search: 3% - 8%
+- Gezonde Conv. Rate Shopping: 1% - 3% | Search: 2% - 5%
+- Gezonde CPC Shopping: €0,20 - €0,80 | Search: €0,50 - €2,00`,
+  ecommerce_cpa: `- Gezonde CTR Shopping: 0,5% - 1,5% | Search: 3% - 8%
+- Gezonde Conv. Rate: 1% - 4%`,
+  leadgen_cpa: `- Gezonde CTR Search: 4% - 12% (hoog intent zoekwoorden)
+- Gezonde Conv. Rate Search: 3% - 8%
+- Gezonde CPC Search: €1,00 - €5,00`,
+  leadgen_volume: `- Gezonde CTR Search: 4% - 12%
+- Gezonde Conv. Rate Search: 3% - 8%`,
+  hybrid: `- Shopping CTR: 0,5% - 1,5% | Search CTR: 3% - 8%
+- Shopping Conv. Rate: 1% - 3% | Search Conv. Rate: 2% - 6%`,
+};
+
+function getBenchmarks(accountType: AccountType, normBron: NormBron = "vuistregel"): string {
+  return `${GOOGLE_BENCHMARK_REGELS[accountType]}\n\n${normBlok(GOOGLE_ALGEMENE_BEREIKEN[accountType], normBron)}`;
 }
 
 // ============================================================
@@ -498,34 +556,41 @@ Schrijf GEEN uitgebreid verhaal over waarom data ontbreekt. Ga direct door naar 
 const NUMBER_DISCIPLINE = `## Cijferdiscipline
 Een hard percentage of eurobedrag mag ALLEEN voorkomen als het herleidbaar is uit de aangeleverde data of de targets. Verzin geen verbeteringspercentages of bedragen in aanbevelingen. Claim je een effect, formuleer dat kwalitatief (richting plus metric plus meetvenster), tenzij de exacte waarde uit de data volgt.`;
 
+// De drempels en werkregels van de maandanalyse (korte vorm). Zonder de CTR-, conversieratio- en
+// CPC-bereiken: die staan in MONTHLY_ALGEMENE_BEREIKEN en komen alleen als gelabelde vuistregel terug
+// (zie bepaalNormBron en buildMonthlyStepPrompt). Zelfde constante als googleAdsAdapter.benchmarks.
 export const MONTHLY_BENCHMARKS: Record<AccountType, string> = {
   ecommerce_roas: `## Benchmarks (E-commerce ROAS-gestuurd)
-- Gezonde CTR Shopping: 0,5%-1,5% | Search: 3%-8%
-- Gezonde Conv. Rate Shopping: 1%-3% | Search: 2%-5%
 - PMAX leerfase: min ${PMAX_LEARNING_WEEKS} weken, ${PMAX_LEARNING_CONVERSIONS}+ conversies nodig
 - IS verlies door budget: alarm bij >${IS_LOSS_ALARM_PCT}%
 - MoM fluctuatie normaal: ±15% conversies, ±20% cost
 - Breuklijn signaal: >30% MoM daling conversies of ROAS`,
   ecommerce_cpa: `## Benchmarks (E-commerce CPA-gestuurd)
-- Gezonde CTR Shopping: 0,5%-1,5% | Search: 3%-8%
 - CPA schommeling normaal: ±20% MoM
 - PMAX leerfase: min ${PMAX_LEARNING_WEEKS} weken, ${PMAX_LEARNING_CONVERSIONS}+ conversies nodig
 - Breuklijn signaal: >30% MoM daling conversies of stijging CPA`,
   leadgen_cpa: `## Benchmarks (Lead generatie CPA-gestuurd)
-- Gezonde CTR Search: 4%-12% | Conv. Rate: 3%-8%
 - CPA schommeling normaal: ±20% MoM
 - IS target: >60% branded, >30% non-branded
 - Breuklijn signaal: >25% MoM daling conversies of stijging CPA`,
   leadgen_volume: `## Benchmarks (Lead generatie volume-gestuurd)
-- Gezonde CTR Search: 4%-12% | Conv. Rate: 3%-8%
 - Volume groei: +5% tot +15% MoM bij actieve optimalisatie
 - IS target: >60% branded, >30% non-branded
 - Breuklijn signaal: >25% MoM daling conversies`,
   hybrid: `## Benchmarks (Hybrid account)
-- Shopping CTR: 0,5%-1,5% | Search CTR: 3%-8%
 - Beoordeel Shopping en Search apart op eigen KPI's
 - PMAX leerfase: min ${PMAX_LEARNING_WEEKS} weken, ${PMAX_LEARNING_CONVERSIONS}+ conversies nodig
 - Breuklijn signaal: >30% MoM daling primaire doelstelling`,
+};
+
+// De weggehaalde bereiken van de maandanalyse, letterlijk zoals ze in MONTHLY_BENCHMARKS stonden.
+export const MONTHLY_ALGEMENE_BEREIKEN: Record<AccountType, string> = {
+  ecommerce_roas: `- Gezonde CTR Shopping: 0,5%-1,5% | Search: 3%-8%
+- Gezonde Conv. Rate Shopping: 1%-3% | Search: 2%-5%`,
+  ecommerce_cpa: `- Gezonde CTR Shopping: 0,5%-1,5% | Search: 3%-8%`,
+  leadgen_cpa: `- Gezonde CTR Search: 4%-12% | Conv. Rate: 3%-8%`,
+  leadgen_volume: `- Gezonde CTR Search: 4%-12% | Conv. Rate: 3%-8%`,
+  hybrid: `- Shopping CTR: 0,5%-1,5% | Search CTR: 3%-8%`,
 };
 
 export const MONTHLY_STEP_OUTPUT_SCHEMA = `
@@ -1313,7 +1378,8 @@ Elke bevinding:
 
 /**
  * Build the system prompt for a specific monthly analysis step.
- * Combines base role + goals + benchmarks + step instruction + optional previous conclusions.
+ * Combines base role + goals + drempels plus één norm (zie bepaalNormBron) + step instruction +
+ * optional previous conclusions.
  */
 // De kanaal-specifieke stukken die buildMonthlyStepPrompt nodig heeft. Een ChannelAdapter
 // voldoet structureel aan deze vorm, dus de route geeft de adapter rechtstreeks door. Geen
@@ -1335,16 +1401,30 @@ export function buildMonthlyStepPrompt(
   previousConclusions?: string,
   channel?: ChannelPromptConfig,
   clientMemorySection?: string,
-  signalsSection?: string
+  signalsSection?: string,
+  // normBron: één per run (bepaalNormBron in de route), voor elke stap dezelfde. sectorTabel: de
+  // normtabel (formatSectorBenchmarkTabel met alleenNorm: CTR, conversieratio, CPC). De maandroute zet de volledige tabel alleen in de invoer
+  // van stap 1; hier staat hij in elke stap, zodat stap 2 t/m 13 (match type, zoekwoord, creative,
+  // device) dezelfde ene norm zien in plaats van geen. Per run gelijk, dus de cache-prefix binnen
+  // de run blijft gelijk.
+  opties: { normBron?: NormBron; sectorTabel?: string } = {}
 ): string {
   const benchmarks = channel?.benchmarks ?? MONTHLY_BENCHMARKS;
+  // Op het kanaal beslissen, niet op de referentie van het record: een kopie van MONTHLY_BENCHMARKS
+  // zou anders stil zonder bereiken en zonder norm blijven. Meta, LinkedIn en Microsoft hebben hun
+  // eigen richtwaarden en nooit een sectorbenchmark; die blijven exact zoals ze waren.
+  // Zonder channel-veld is het Google, zoals ChannelPromptConfig.channel zegt.
+  const isGoogle = (channel?.channel ?? "google_ads") === "google_ads";
+  const benchmarkBlok = isGoogle
+    ? `${benchmarks[accountType]}\n\n${normBlok(MONTHLY_ALGEMENE_BEREIKEN[accountType], opties.normBron ?? "vuistregel", opties.sectorTabel)}`
+    : benchmarks[accountType];
   // E1-wiring: het client-geheugen wordt na WORLD_KNOWLEDGE_GROUNDING geweven. Leeg blok
   // betekent geen wijziging, dus een klant zonder geheugen krijgt een byte-identieke prompt.
   const memoryBlock = clientMemorySection && clientMemorySection.length > 0 ? `\n\n${clientMemorySection}` : "";
   // A-track: de deterministisch gedetecteerde signalen en cross-checks. Zelfde principe als
   // het geheugenblok: leeg blok betekent een byte-identieke prompt.
   const signalsBlock = signalsSection && signalsSection.length > 0 ? `\n\n${signalsSection}` : "";
-  let prompt = `${MONTHLY_BASE_ROLE(channel?.channel)}\n\n${MONTHLY_OUTPUT_DISCIPLINE}\n\n${WORLD_KNOWLEDGE_GROUNDING}${memoryBlock}${signalsBlock}\n\n${goalsSection}\n\n${benchmarks[accountType]}\n\n---\n\n${stepInstruction}`;
+  let prompt = `${MONTHLY_BASE_ROLE(channel?.channel)}\n\n${MONTHLY_OUTPUT_DISCIPLINE}\n\n${WORLD_KNOWLEDGE_GROUNDING}${memoryBlock}${signalsBlock}\n\n${goalsSection}\n\n${benchmarkBlok}\n\n---\n\n${stepInstruction}`;
   if (previousConclusions) {
     prompt += `\n\n---\n\n## Context: Conclusies vorige stappen\n${previousConclusions}`;
   }
@@ -1687,12 +1767,13 @@ function biWeeklyPreamble(
   goalsSection: string,
   accountType: AccountType,
   previousMonthlyOutput: string,
-  channel: PromptKanaal = "google_ads"
+  channel: PromptKanaal = "google_ads",
+  normBron: NormBron = "vuistregel"
 ): string {
   const benchmarks = channel === "meta_ads" ? META_BENCHMARKS[accountType]
     : channel === "linkedin_ads" ? LINKEDIN_BENCHMARKS[accountType]
     : channel === "microsoft_ads" ? MICROSOFT_BENCHMARKS[accountType]
-    : getBenchmarks(accountType);
+    : getBenchmarks(accountType, normBron);
 
   return `
 Je bent een ${rolVoorKanaal(channel)} die een bi-weekly check-in uitvoert.
@@ -1750,9 +1831,10 @@ export function buildBiWeeklyStep1Prompt(
   goalsSection: string,
   accountType: AccountType,
   previousMonthlyOutput: string,
-  channel: PromptKanaal = "google_ads"
+  channel: PromptKanaal = "google_ads",
+  opties: { normBron?: NormBron } = {}
 ): string {
-  return `${biWeeklyPreamble(goalsSection, accountType, previousMonthlyOutput, channel)}
+  return `${biWeeklyPreamble(goalsSection, accountType, previousMonthlyOutput, channel, opties.normBron)}
 
 ---
 
@@ -1788,9 +1870,10 @@ export function buildBiWeeklyStep2Prompt(
   goalsSection: string,
   accountType: AccountType,
   previousMonthlyOutput: string,
-  channel: PromptKanaal = "google_ads"
+  channel: PromptKanaal = "google_ads",
+  opties: { normBron?: NormBron } = {}
 ): string {
-  return `${biWeeklyPreamble(goalsSection, accountType, previousMonthlyOutput, channel)}
+  return `${biWeeklyPreamble(goalsSection, accountType, previousMonthlyOutput, channel, opties.normBron)}
 
 ---
 
@@ -1822,10 +1905,11 @@ export function buildBiWeeklyStep3Prompt(
   goalsSection: string,
   accountType: AccountType,
   previousMonthlyOutput: string,
-  channel: PromptKanaal = "google_ads"
+  channel: PromptKanaal = "google_ads",
+  opties: { normBron?: NormBron } = {}
 ): string {
   const content = BIWEEKLY_CHANNEL_CONTENT[channel] ?? null;
-  return `${biWeeklyPreamble(goalsSection, accountType, previousMonthlyOutput, channel)}
+  return `${biWeeklyPreamble(goalsSection, accountType, previousMonthlyOutput, channel, opties.normBron)}
 
 ---
 
@@ -1851,7 +1935,7 @@ export function buildBiWeeklyStep4Prompt(
   accountType: AccountType,
   previousMonthlyOutput: string,
   channel: PromptKanaal = "google_ads",
-  opties: { stap4ZonderData?: boolean } = {}
+  opties: { stap4ZonderData?: boolean; normBron?: NormBron } = {}
 ): string {
   const content = BIWEEKLY_CHANNEL_CONTENT[channel] ?? null;
   // Zonder device-rijen had stap 4 niets om over te schrijven en leverde hij toch drie bevindingen.
@@ -1864,7 +1948,7 @@ Voor stap 4 (${content ? content.step4Title : "Device & Engagement"}) zijn deze 
 aangeleverd. Die stap is al als "geen data" vastgelegd. Schrijf GEEN stap 4, geen bevindingen en
 geen TOP 3 voor stap 4, en noem geen device-cijfers. Schrijf alleen de Eindconclusie hieronder.`
     : `## Stap 4: ${content ? content.step4Title : "Device & Engagement"}`;
-  return `${biWeeklyPreamble(goalsSection, accountType, previousMonthlyOutput, channel)}
+  return `${biWeeklyPreamble(goalsSection, accountType, previousMonthlyOutput, channel, opties.normBron)}
 
 ---
 
@@ -1918,12 +2002,13 @@ ${buildHypotheseInstructies(channel)}
 function weeklyPreamble(
   goalsSection: string,
   accountType: AccountType,
-  channel: PromptKanaal = "google_ads"
+  channel: PromptKanaal = "google_ads",
+  normBron: NormBron = "vuistregel"
 ): string {
   const benchmarks = channel === "meta_ads" ? META_BENCHMARKS[accountType]
     : channel === "linkedin_ads" ? LINKEDIN_BENCHMARKS[accountType]
     : channel === "microsoft_ads" ? MICROSOFT_BENCHMARKS[accountType]
-    : getBenchmarks(accountType);
+    : getBenchmarks(accountType, normBron);
   const content = WEEKLY_CHANNEL_CONTENT[channel] ?? null;
 
   return `
@@ -1978,9 +2063,10 @@ export function buildWeeklyPrompt(
 export function buildWeeklyStep1Prompt(
   goalsSection: string,
   accountType: AccountType,
-  channel: PromptKanaal = "google_ads"
+  channel: PromptKanaal = "google_ads",
+  opties: { normBron?: NormBron } = {}
 ): string {
-  return `${weeklyPreamble(goalsSection, accountType, channel)}
+  return `${weeklyPreamble(goalsSection, accountType, channel, opties.normBron)}
 
 ---
 
@@ -2040,10 +2126,11 @@ Geen afwijkingen: "Account health: geen significante anomalies (alle KPI's binne
 export function buildWeeklyStep2Prompt(
   goalsSection: string,
   accountType: AccountType,
-  channel: PromptKanaal = "google_ads"
+  channel: PromptKanaal = "google_ads",
+  opties: { normBron?: NormBron } = {}
 ): string {
   const content = WEEKLY_CHANNEL_CONTENT[channel] ?? null;
-  return `${weeklyPreamble(goalsSection, accountType, channel)}
+  return `${weeklyPreamble(goalsSection, accountType, channel, opties.normBron)}
 
 ---
 
@@ -2079,11 +2166,11 @@ export function buildWeeklyStep3Prompt(
   // in code. De oude opdrachtzin "tel zelf op" zou het model dan laten overdoen wat al klopt, en
   // bij twee bronnen voor hetzelfde getal kiest het soms zijn eigen som. Alleen voor de kanalen met
   // dagrijen; Google heeft een maandtabel en negeert dit.
-  opties: { compact?: boolean } = {}
+  opties: { compact?: boolean; normBron?: NormBron } = {}
 ): string {
   const content = WEEKLY_CHANNEL_CONTENT[channel] ?? null;
   const compact = !!opties.compact && !!content;
-  return `${weeklyPreamble(goalsSection, accountType, channel)}
+  return `${weeklyPreamble(goalsSection, accountType, channel, opties.normBron)}
 
 ---
 
@@ -2191,6 +2278,8 @@ Elke bevinding:
   "confidence": "high"|"medium"|"low",
   "benchmark_type": null|"monthly_target"|"pace_target"|"annual_goal"|"sector_benchmark"|"account_average"|"campaign_average"|"previous_month"|"previous_year"
 }
+
+benchmark_type "sector_benchmark" alleen bij een vergelijking met de sectorbenchmark. Een vergelijking met een "algemene vuistregel" of met een richtwaarde van Meta, LinkedIn of Microsoft is nooit "sector_benchmark": die kanalen hebben geen sectorbenchmark.
 
 ## Evidence level regels (weekly):
 - "deterministic": exact berekend verschil uit weekdata (bijv. spend steeg 35% WoW)
@@ -2313,6 +2402,8 @@ Elke bevinding:
   "confidence": "high"|"medium"|"low",
   "benchmark_type": null|"monthly_target"|"pace_target"|"annual_goal"|"sector_benchmark"|"account_average"|"campaign_average"|"previous_month"|"previous_year"
 }
+
+benchmark_type "sector_benchmark" alleen bij een vergelijking met de sectorbenchmark. Een vergelijking met een "algemene vuistregel" of met een richtwaarde van Meta, LinkedIn of Microsoft is nooit "sector_benchmark": die kanalen hebben geen sectorbenchmark.
 
 ## Evidence level regels (biweekly):
 - "deterministic": exact berekend uit de data (bijv. campagne X daalde 25% MoM)

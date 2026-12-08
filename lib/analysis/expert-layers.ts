@@ -470,6 +470,11 @@ const TABEL_VOLGORDE = [
   "avg_cpc", "avg_cpc_search", "avg_cpc_shopping",
 ];
 
+/** De metrieken waarvoor de sectorbenchmark de ene norm is (CTR, conversieratio, CPC): bepaalNormBron in sop-prompts.ts. */
+export const NORM_METRIEKEN: readonly string[] = [
+  "ctr", "ctr_search", "ctr_shopping", "conversion_rate", "avg_cpc", "avg_cpc_search", "avg_cpc_shopping",
+];
+
 /**
  * De benchmarktabel voor de prompt. Pure functie, zodat de test hem op echte rijen kan renderen.
  *
@@ -484,10 +489,16 @@ const TABEL_VOLGORDE = [
 export function formatSectorBenchmarkTabel(
   sector: string,
   rijen: readonly SectorBenchmarkRow[],
-  accountType?: string
+  accountType?: string,
+  // alleenNorm: alleen de rijen van NORM_METRIEKEN, zonder de margezin. Voor de system prompt van
+  // elke maandstap, waar deze tabel de norm is voor precies die drie KPI's. CPA en ROAS hebben daar
+  // het doel van de klant als norm; een sectorrij ernaast gaf weer twee normen (een ROAS van 4x
+  // "beter dan sector" bij een doel van 5x). Zonder optie: byte-gelijk aan vroeger.
+  opties: { alleenNorm?: boolean } = {}
 ): string {
   const gekozen = new Map<string, SectorGrenzen>();
   for (const { metric, rij } of kiesSectorRijen(rijen, accountType)) {
+    if (opties.alleenNorm && !NORM_METRIEKEN.includes(metric)) continue;
     // Een metriek zonder eenduidige rij staat in het feitenblok onder "Niet beoordeeld"; een
     // tabelrij zou daar een sectorwaarde naast zetten die de labels juist weigeren te kiezen.
     const grenzen = rij ? sectorGrenzen(rij) : null;
@@ -509,7 +520,7 @@ export function formatSectorBenchmarkTabel(
   });
 
   const sectorLabel = SECTOR_LABELS[sector] ?? sector;
-  const isAov = sector.includes("ecommerce_") && sector.includes("ticket");
+  const isAov = !opties.alleenNorm && sector.includes("ecommerce_") && sector.includes("ticket");
   const aovNote = isAov
     ? "\n\nBij een AOV in dit segment: beoordeel ROAS in context van de marge. Een lagere ROAS vereist hogere marges om winstgevend te blijven."
     : "";
@@ -522,7 +533,7 @@ Bron: WordStream/LocaliQ/Triple Whale 2025 — NL/EU gecorrigeerd
 |--------|--------------------------|----------------|-----------------------|-----------------------|
 ${tabelRijen.join("\n")}
 
-De kolommen zijn de grenzen per klasse, met de richting al verwerkt (bij CPA en CPC is lager beter). Binnen ${band}% van de mediaan is het "gelijk aan sector", tussen de mediaan en een grens "beter" of "slechter dan sector". Een "-" betekent dat die klasse voor deze metriek niet bestaat.${aovNote}`;
+De kolommen zijn de grenzen per klasse, met de richting al verwerkt (${opties.alleenNorm ? "bij CPC is lager beter" : "bij CPA en CPC is lager beter"}). Binnen ${band}% van de mediaan is het "gelijk aan sector", tussen de mediaan en een grens "beter" of "slechter dan sector". Een "-" betekent dat die klasse voor deze metriek niet bestaat.${aovNote}`;
 }
 
 /**
