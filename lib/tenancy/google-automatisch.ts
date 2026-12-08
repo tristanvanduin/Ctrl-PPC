@@ -35,7 +35,7 @@
 //
 // AFWIJKINGEN VAN DE SPECIFICATIE (na de review; reden in docs/google-accountkeuze.md):
 //   - de overgang: een bureau met Google-klanten van vóór deze bouw (AUTOMATISCH_SINDS), een leeg geheugen en
-//     nog nooit een run, voegt bij die eerste run niets toe. De kandidaten krijgen wel de kostencheck: met
+//     nog nooit een GESLAAGDE run (laatste_run_at; een mislukte poging zet alleen laatste_poging_at), voegt bij die eerste run niets toe. De kandidaten krijgen wel de kostencheck: met
 //     kosten "overgeslagen" (bron automatisch, reden overgang, met "Toch toevoegen" en "Alle actieve
 //     toevoegen"), zonder kosten gewoon "niet actief" (die gaan later vanzelf mee als ze actief worden);
 //   - een account dat klant WAS (geheugen toegevoegd/verdwenen/gesloten) en nu geen rij meer heeft, is bewust
@@ -46,10 +46,12 @@
 //     eerste syncs per nacht; een RESOURCE_EXHAUSTED stopt de kostenchecks (stroomonderbreker);
 //   - de knoprem: hoogstens eens per 10 minuten per bureau, voor ELKE aanleiding, behalve wat de server zelf
 //     kan bewijzen (koppelen: de koppeling is vers en er was sinds die koppeling nog geen run; mcc_gewijzigd: het
-//     MCC verschilt van dat van de laatste run). Zonder migratie 124 fail closed: alleen koppelen met een verse
+//     MCC verschilt van dat van de laatste poging). De rem kijkt naar de laatste POGING (laatste_poging_at), die
+//     vóór de eerste Google-aanroep wordt vastgelegd, ook als de run daarna op MCC kiezen blijft staan. Zonder migratie 124 fail closed: alleen koppelen met een verse
 //     koppeling, en dan nog hoogstens eens per 10 minuten per serverproces;
 //   - een kostencheck die faalt (geen quota): niet_actief reden kostenfout, opnieuw na KOSTENFOUT_UREN; de
-//     kandidaten gaan nooit gecontroleerd eerst, dan de oudste controle (geen vaste kop die altijd faalt).
+//     kandidaten gaan nooit gecontroleerd eerst, dan de oudste controle (geen vaste kop die altijd faalt). In de
+//     overgang hetzelfde: overgeslagen (overgang) met een datum en zonder kosten, opnieuw na KOSTENFOUT_UREN.
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { isGeslotenFout, isQuotaFout, kostenLaatsteDagen, type GoogleAdsCredentials, type GoogleKlantKeuze } from "@/lib/api/google-ads";
@@ -60,7 +62,7 @@ import {
   type MccUitkomst, type OntdekLijst,
 } from "./google-accountkeuze";
 import {
-  isBeschermd, leesGeheugen, leesLaatsteRuns, leesOntdekStand, schrijfGeheugen, zetOntdekStand, UIT_DE_SYNC,
+  isBeschermd, laatsteVan, leesGeheugen, leesLaatsteRuns, leesOntdekStand, schrijfGeheugen, zetOntdekPoging, zetOntdekStand, UIT_DE_SYNC,
   type Aanleiding, type GeheugenLezing, type GeheugenReden, type GeheugenRij, type GeheugenStand, type MccReden, type OntdekStand,
 } from "./google-geheugen";
 import { LIJST_MAX_OPERATIES, MAX_DIRECTE_SYNC, MAX_KOSTENCHECKS_PER_NACHT, MAX_ONTDEK_OPERATIES_PER_NACHT } from "./google-accountkeuze-tekst";
@@ -142,7 +144,7 @@ const isGesloten = (s: string) => s === "CANCELED" || s === "CLOSED";
  */
 export function beoordeelVoorAutomatisch(
   account: Pick<GoogleKlantKeuze, "status" | "isTestaccount" | "isManager">,
-  geheugen: Pick<GeheugenRij, "stand" | "bron" | "reden" | "kostenGecontroleerdAt"> | null,
+  geheugen: (Pick<GeheugenRij, "stand" | "bron" | "reden" | "kostenGecontroleerdAt"> & Partial<Pick<GeheugenRij, "kosten90dMicros">>) | null,
   nu: Date = new Date(),
   stand: AccountStand = "nieuw",
 ): Beoordeling {
@@ -171,8 +173,16 @@ export function beoordeelVoorAutomatisch(
   }
 
   // stand === "nieuw"
-  // In de overgang gezet zonder kostencheck (de budgetgrens): nog niet beslist of hij actief is.
-  const overgangOpen = g === "overgeslagen" && geheugen?.bron === "automatisch" && geheugen.reden === "overgang" && !geheugen.kostenGecontroleerdAt;
+  // In de overgang gezet zonder kostencheck (de budgetgrens): nog niet beslist of hij actief is. Of de kostencheck
+  // faalde (datum, geen kosten): na KOSTENFOUT_UREN opnieuw, net als niet_actief kostenfout; daarvoor niet, zodat
+  // een vaste groep die steeds faalt de nieuwe accounts niet elke nacht buiten de grens houdt.
+  const inOvergang = g === "overgeslagen" && geheugen?.bron === "automatisch" && geheugen.reden === "overgang";
+  const overgangFoutOud = (() => {
+    if (!inOvergang || !geheugen?.kostenGecontroleerdAt || geheugen.kosten90dMicros != null) return false;
+    const leeftijd = nu.getTime() - Date.parse(geheugen.kostenGecontroleerdAt);
+    return !(Number.isFinite(leeftijd) && leeftijd < KOSTENFOUT_UREN * 3_600_000);
+  })();
+  const overgangOpen = inOvergang && (!geheugen?.kostenGecontroleerdAt || overgangFoutOud);
   if (!overgangOpen && (g === "overgeslagen" || g === "uitgezet")) {
     return klaar(geheugen?.bron === "gebruiker" ? "overgeslagenDoorGebruiker" : "nietAutomatisch");
   }
@@ -244,6 +254,8 @@ export interface OntdekDeps extends GoogleLijstDeps {
   /** Standaard leesOntdekStand / zetOntdekStand. */
   leesStand?: typeof leesOntdekStand;
   zetStand?: typeof zetOntdekStand;
+  /** Standaard zetOntdekPoging (de knoprem, en de fout van een poging die niets wegschreef). */
+  zetPoging?: typeof zetOntdekPoging;
   /** Standaard voegGoogleKlantToe. */
   voegToe?: typeof voegGoogleKlantToe;
   /** Standaard de slug uit `agencies`. */
@@ -351,7 +363,8 @@ async function ontdekIntern(db: SupabaseClient, agencyId: string, opties: Ontdek
   try {
     lijst = await lijstVoorOntdekking(cred.credentials, cred.mcc, deps);
   } catch (e) {
-    if (!droog && !beperkt) await zetStandVeilig(deps, db, agencyId, { aanleiding: opties.aanleiding, nu, mcc: cred.mcc, ...nulTellers(), fout: veiligeGoogleFout(e) });
+    // Alleen een poging (met de fout): laatste_run_at blijft leeg of oud, zodat de overgang niet vervalt.
+    if (!droog && !beperkt) await zetPogingVeilig(deps, db, agencyId, { aanleiding: opties.aanleiding, nu, mcc: cred.mcc, fout: veiligeGoogleFout(e) });
     return { ok: false, reden: "google_fout", error: veiligeGoogleFout(e), operaties: 1 };
   }
   // Zonder MCC maar met managers in de login: eerst een MCC (de nacht beslist daar nooit over). Behalve als
@@ -369,9 +382,10 @@ async function ontdekIntern(db: SupabaseClient, agencyId: string, opties: Ontdek
     return { ok: false, reden: "database_fout", operaties: lijst.operaties };
   }
   // De overgang: een bureau dat VÓÓR deze bouw zelf klanten koos (een eigen klant van vóór AUTOMATISCH_SINDS;
-  // zonder datum telt hij als oud), met een leeg geheugen en nog nooit een vastgelegde run. Wat het toen niet
-  // koos, wordt nu niet alsnog toegevoegd (zie de kop). NIET bij: een run die al liep maar het geheugen niet kon
-  // wegschrijven (laatsteRunAt staat), of klanten die pas na deze bouw kwamen (ook uit de beperkte modus).
+  // zonder datum telt hij als oud), met een leeg geheugen en nog nooit een GESLAAGDE run (laatsteRunAt: alleen een
+  // run die de lijst las en het geheugen wegschreef; een mislukte poging zet alleen laatstePogingAt). Wat het toen
+  // niet koos, wordt nu niet alsnog toegevoegd (zie de kop). NIET bij klanten die pas na deze bouw kwamen (ook uit
+  // de beperkte modus).
   const leegBestaand = !beperkt && perId.size === 0 && eigen.length > 0;
   const vanVoorDezeBouw = eigen.some((k) => !k.aangemaakt || !(Date.parse(k.aangemaakt) >= Date.parse(AUTOMATISCH_SINDS)));
   const overgang = leegBestaand && standGelezen && !stand?.laatsteRunAt && vanVoorDezeBouw;
@@ -443,6 +457,12 @@ async function ontdekIntern(db: SupabaseClient, agencyId: string, opties: Ontdek
           afgehandeld.add(k.customerId);
           teller.nietGecontroleerd++;
           schrijf.push(geheugenRij(agencyId, k, "niet_actief", "kostenfout", { kostenGecontroleerdAt: nuIso }));
+        } else {
+          // In de overgang hetzelfde: blijft overgeslagen (nooit toevoegen), met een datum en zonder kosten, zodat
+          // beoordeelVoorAutomatisch hem pas na KOSTENFOUT_UREN weer een kostencheck geeft.
+          afgehandeld.add(k.customerId);
+          teller.overgang++;
+          schrijf.push(geheugenRij(agencyId, k, "overgeslagen", "overgang", { kosten90dMicros: null, kostenGecontroleerdAt: nuIso }));
         }
       }
     }
@@ -519,17 +539,25 @@ async function ontdekIntern(db: SupabaseClient, agencyId: string, opties: Ontdek
   // ── stap G: wegschrijven ──────────────────────────────────────────────────
   // Best-effort: een fout hier maakt de toevoegingen niet ongedaan (de volgende run schrijft het geheugen bij:
   // gekoppeld zonder geheugen wordt toegevoegd).
+  // Mislukt het geheugen, dan telt de run niet als geslaagd: de stand krijgt de tellers en de poging, maar geen
+  // laatste_run_at. Zo blijft de overgang van een bureau van vóór deze bouw gelden (anders zag de volgende run een
+  // leeg geheugen met een run erop en voegde hij alles toe wat het bureau toen niet koos).
+  let geheugenGeschreven = true;
   if (!droog && !beperkt && schrijf.length > 0) {
     try {
-      await (deps.schrijfGeheugen ?? schrijfGeheugen)(db, schrijf, { modus: "automatisch", bestaand: new Set(perId.keys()), nu });
-    } catch { /* ingeslikt */ }
+      const w = await (deps.schrijfGeheugen ?? schrijfGeheugen)(db, schrijf, { modus: "automatisch", bestaand: new Set(perId.keys()), nu });
+      geheugenGeschreven = w?.ok !== false;
+    } catch {
+      geheugenGeschreven = false;
+    }
   }
   if (!droog && !beperkt) {
     await zetStandVeilig(deps, db, agencyId, {
       aanleiding: opties.aanleiding, nu, mcc: cred.mcc, toegevoegd: toegevoegd.length, nietActief: teller.nietActief, alKlant: teller.alKlant,
       anderBureau: teller.anderBureau, verdwenen: teller.verdwenen, gesloten: teller.gesloten, hersteld: teller.hersteld,
       nietGecontroleerd: teller.nietGecontroleerd, overgang: teller.overgang, verdachtVerdwenen: teller.verdachtVerdwenen,
-      fout: quotaOp ? "Google-quota op (RESOURCE_EXHAUSTED)" : null,
+      fout: !geheugenGeschreven ? "Het geheugen kon niet worden weggeschreven" : quotaOp ? "Google-quota op (RESOURCE_EXHAUSTED)" : null,
+      geslaagd: geheugenGeschreven,
     });
   }
 
@@ -549,8 +577,10 @@ async function zetStandVeilig(deps: OntdekDeps, db: SupabaseClient, agencyId: st
   } catch { /* best-effort */ }
 }
 
-function nulTellers() {
-  return { toegevoegd: 0, nietActief: 0, alKlant: 0, anderBureau: 0, verdwenen: 0, gesloten: 0, hersteld: 0, nietGecontroleerd: 0, overgang: 0, verdachtVerdwenen: 0 };
+async function zetPogingVeilig(deps: OntdekDeps, db: SupabaseClient, agencyId: string, deel: Parameters<typeof zetOntdekPoging>[2]): Promise<void> {
+  try {
+    await (deps.zetPoging ?? zetOntdekPoging)(db, agencyId, deel);
+  } catch { /* best-effort */ }
 }
 
 // ── Direct na het koppelen (POST /api/connections/google-ads/automatisch) ───
@@ -640,15 +670,24 @@ export async function automatischNaKoppelen(
       if (!vers) return { ok: false, reden: s.ontbreekt ? "geen_geheugen" : "database_fout" };
       if (vorige !== undefined && nu.getTime() - vorige >= 0 && nu.getTime() - vorige < remMs) return { ok: false, reden: "te_vroeg" };
       recent.set(agencyId, nu.getTime());
-    } else if (binnen(stand?.laatsteRunAt, remMs)) {
-      let uitzondering = false;
-      if (aanleiding === "koppelen") {
-        const vers = await verseKoppeling();
-        uitzondering = !!vers && Date.parse(stand!.laatsteRunAt!) < Date.parse(vers);
-      } else if (aanleiding === "mcc_gewijzigd") {
-        uitzondering = (stand?.laatsteRunMcc ?? null) !== (cred.mcc ?? null);
+    } else {
+      // De rem kijkt naar de laatste POGING (ook een die op MCC kiezen of een Google-fout bleef staan), niet alleen
+      // naar de laatste geslaagde run: anders kost elke klik op een bureau dat blijft hangen een volle ronde.
+      const laatst = laatsteVan(stand?.laatsteRunAt, stand?.laatstePogingAt);
+      if (binnen(laatst, remMs)) {
+        const laatstMcc = laatst && laatst === (stand?.laatstePogingAt ?? null) ? stand?.laatstePogingMcc ?? null : stand?.laatsteRunMcc ?? null;
+        let uitzondering = false;
+        if (aanleiding === "koppelen") {
+          const vers = await verseKoppeling();
+          uitzondering = !!vers && Date.parse(laatst!) < Date.parse(vers);
+        } else if (aanleiding === "mcc_gewijzigd") {
+          uitzondering = laatstMcc !== (cred.mcc ?? null);
+        }
+        if (!uitzondering) return { ok: false, reden: "te_vroeg" };
       }
-      if (!uitzondering) return { ok: false, reden: "te_vroeg" };
+      // De poging vastleggen vóór er iets naar Google gaat: ook een uitkomst die niets wegschrijft (MCC kiezen,
+      // geen accountlijst), en een tweede klik die tegelijk binnenkomt, valt dan onder de rem.
+      await zetPogingVeilig(deps, db, agencyId, { nu, mcc: cred.mcc });
     }
     const bewustGeen = !!stand && stand.mccBron === "gebruiker" && stand.mcc === null;
     if (!cred.mcc && !bewustGeen) {

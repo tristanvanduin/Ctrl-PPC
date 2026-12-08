@@ -262,9 +262,11 @@ const AANLEIDING_TEKST: Record<Aanleiding, string> = {
  * De samenvatting uit de opgeslagen stand (migratie 124), voor als er geen vers antwoord is: na een herlading
  * of na een nachtrun. Leeg als er nog nooit een run was.
  */
-export function standSamenvatting(stand: Pick<OntdekStand, "laatsteRunAt" | "aanleiding" | "toegevoegd" | "nietActief" | "alKlant" | "anderBureau" | "verdwenen" | "gesloten" | "nietGecontroleerd" | "overgang" | "fout"> | null, mccNaam: string | null = null): string {
-  if (!stand?.laatsteRunAt) return "";
-  const wanneer = korteUtc(stand.laatsteRunAt);
+export function standSamenvatting(stand: (Pick<OntdekStand, "laatsteRunAt" | "aanleiding" | "toegevoegd" | "nietActief" | "alKlant" | "anderBureau" | "verdwenen" | "gesloten" | "nietGecontroleerd" | "overgang" | "fout"> & Partial<Pick<OntdekStand, "laatstePogingAt">>) | null, mccNaam: string | null = null): string {
+  // Een fout hoort bij de laatste poging (die zet geen laatste_run_at); de tellers bij de laatste geslaagde run.
+  const tijd = stand?.fout ? stand.laatstePogingAt ?? stand.laatsteRunAt : stand?.laatsteRunAt;
+  if (!stand || !tijd) return "";
+  const wanneer = korteUtc(tijd);
   const hoe = stand.aanleiding ? ` (${AANLEIDING_TEKST[stand.aanleiding] ?? ""})` : "";
   const kop = `Laatste controle ${wanneer}${hoe}: `;
   if (stand.fout) return `${kop}niet afgerond (${stand.fout}); de volgende nacht probeert het opnieuw.`;

@@ -835,6 +835,89 @@ async function main(): Promise<void> {
   }
   check("T-B17 syncBelofte boven het maximum zegt 'na elkaar', niet 'tegelijk'", !syncBelofte(MAX_DIRECTE_SYNC + 3).includes("tegelijk") && syncBelofte(MAX_DIRECTE_SYNC + 3).includes("na elkaar"));
 
+  // ── Derde review (één blok per bevinding) ─────────────────────────────────
+  console.log("\nT-C derde review");
+  const oudBureau = () => nepDb({ accounts: [{ ...eigen(A, a), created_at: "2026-08-19T10:00:00Z" }] });
+  const dagLater = (n: number) => new Date(NU.getTime() + n * 86_400_000);
+  {
+    // C1: de eerste run van een bureau van vóór deze bouw mislukt (Google-lijst 500). De overgang moet blijven.
+    const db = oudBureau();
+    const r1 = await nacht(db, deps({ onder: [K(a), K(b), K(c)], extra: { onderManager: async () => { throw new Error("Google Ads API error (500)"); } } }));
+    const s1 = { ...db.tabellen.google_ontdekking_stand.find((r) => r.agency_id === A) };
+    check("T-C1a mislukte eerste run: google_fout, de stand heeft een poging met de fout maar geen laatste_run_at",
+      !r1.ok && r1.reden === "google_fout" && !!s1 && !s1.laatste_run_at && s1.laatste_poging_at === NU.toISOString() && !!s1.fout, JSON.stringify([r1, s1]));
+    const r2 = ok(await ontdek(db, A, deps({ onder: [K(a), K(b), K(c)] }), { aanleiding: "nacht", nu: dagLater(1) }));
+    check("T-C1b de nacht erna is nog steeds de overgang: b en c overgeslagen (overgang), niets toegevoegd",
+      !!r2 && r2.toegevoegd.length === 0 && r2.overgang === 2 && opAccounts(db).length === 0 && keuzeVan(db, A, b)?.reden === "overgang", JSON.stringify(r2));
+    check("T-C1c de stand na een mislukte poging zegt 'niet afgerond' met het tijdstip van de poging",
+      standSamenvatting({ laatsteRunAt: null, laatstePogingAt: "2026-12-09T04:40:00Z", aanleiding: "nacht", toegevoegd: 0, nietActief: 0, alKlant: 0, anderBureau: 0, verdwenen: 0, gesloten: 0, nietGecontroleerd: 0, overgang: 0, fout: "Google Ads API error (500)" })
+        .startsWith("Laatste controle 9 dec 04:40 UTC ('s nachts): niet afgerond"));
+  }
+  {
+    // C2: de overgangsrun kan het geheugen niet wegschrijven ({ok:false}, of het gooit); de stand lukt wel.
+    for (const [naam, schrijf] of [
+      ["ok:false", async () => ({ ok: false })],
+      ["gooit", async () => { throw new Error("netwerk weg"); }],
+    ] as const) {
+      const db = oudBureau();
+      const r1 = ok(await nacht(db, deps({ onder: [K(a), K(b), K(c)], kosten: async () => 5_000_000, extra: { schrijfGeheugen: schrijf as OntdekDeps["schrijfGeheugen"] } })));
+      const s1 = { ...db.tabellen.google_ontdekking_stand.find((r) => r.agency_id === A) };
+      const r2 = ok(await ontdek(db, A, deps({ onder: [K(a), K(b), K(c)], kosten: async () => 5_000_000 }), { aanleiding: "nacht", nu: dagLater(1) }));
+      check(`T-C2 (${naam}) overgangsrun zonder geheugen: geen laatste_run_at, en de nacht erna voegt b en c niet toe`,
+        !!r1 && r1.overgang === 2 && !!s1 && !s1.laatste_run_at && !!r2 && r2.toegevoegd.length === 0 && r2.overgang === 2 && opAccounts(db).length === 0,
+        JSON.stringify([s1, r2 && { t: r2.toegevoegd.map((x) => x.customerId), o: r2.overgang }]));
+    }
+    // En een geslaagde run zet laatste_run_at wel (de overgang is daarna voorbij voor nieuwe accounts).
+    const db = oudBureau();
+    await nacht(db, deps({ onder: [K(a), K(b)], kosten: async () => 5_000_000 }));
+    check("T-C2c een geslaagde overgangsrun zet laatste_run_at", db.tabellen.google_ontdekking_stand.find((r) => r.agency_id === A)?.laatste_run_at === NU.toISOString());
+  }
+  {
+    // C3: de knoprem ook bij een uitkomst die niets wegschrijft (MCC kiezen, Google-fout).
+    let bepaald = 0;
+    const db = nepDb({ stand: [], koppelingen: [koppeling(A)] });
+    const d = deps({ mcc: null, extra: { bepaal: async () => { bepaald++; return "kiezen" as const; } } });
+    const uit: string[] = [];
+    for (let i = 0; i < 5; i++) {
+      const u = await automatischNaKoppelen(db as never, A, "handmatig", "u1", { nu: new Date(NU.getTime() + i * 1000), deps: d });
+      uit.push(u.ok ? "ok" : u.reden);
+    }
+    check("T-C3a vijf klikken binnen 5 s op een bureau dat op MCC kiezen staat: één keer mcc_kiezen, daarna te_vroeg (één beslissing)",
+      uit.join() === "mcc_kiezen,te_vroeg,te_vroeg,te_vroeg,te_vroeg" && bepaald === 1, `${uit.join()} ${bepaald}`);
+    const u2 = await automatischNaKoppelen(db as never, A, "mcc_gewijzigd", "u1", { nu: new Date(NU.getTime() + 60_000), deps: d });
+    check("T-C3b mcc_gewijzigd zonder ander MCC dan de vorige poging -> te_vroeg", !u2.ok && u2.reden === "te_vroeg" && bepaald === 1, JSON.stringify(u2));
+    const u3 = await automatischNaKoppelen(db as never, A, "handmatig", "u1", { nu: new Date(NU.getTime() + 11 * 60_000), deps: d });
+    check("T-C3c na 10 minuten mag het weer", !u3.ok && u3.reden === "mcc_kiezen" && bepaald === 2, JSON.stringify(u3));
+    // Google-lijst faalt: ook dan remt de tweede klik.
+    let lijsten = 0;
+    const db2 = nepDb({ stand: [], accounts: [eigen(A, f)], keuzes: [gRij(A, f, "toegevoegd")], koppelingen: [koppeling(A, { external_id: MCC })] });
+    const d2 = deps({ extra: { onderManager: async () => { lijsten++; throw new Error("Google Ads API error (500)"); } } });
+    const g1 = await automatischNaKoppelen(db2 as never, A, "handmatig", "u1", { nu: NU, deps: d2 });
+    const g2 = await automatischNaKoppelen(db2 as never, A, "handmatig", "u1", { nu: new Date(NU.getTime() + 2000), deps: d2 });
+    check("T-C3d na een Google-fout: tweede klik te_vroeg, één Google-lijst",
+      !g1.ok && g1.reden === "google_fout" && !g2.ok && g2.reden === "te_vroeg" && lijsten === 1, JSON.stringify([g1, g2, lijsten]));
+  }
+  {
+    // C4: in de overgang falende kostenchecks (geen quota) houden een nieuw account niet buiten de grens.
+    const ov = (uren: number, kosten: number | null) => ({ stand: "overgeslagen" as const, bron: "automatisch" as const, reden: "overgang" as const, kosten90dMicros: kosten,
+      kostenGecontroleerdAt: new Date(NU.getTime() - uren * 3_600_000).toISOString() });
+    check("T-C4a overgang met kostenfout 2 uur geleden -> geen kostencheck; 25 uur -> wel; met kosten nooit",
+      beoordeelVoorAutomatisch(K(a), ov(2, null), NU).soort === "klaar" && beoordeelVoorAutomatisch(K(a), ov(25, null), NU).soort === "kostencheck"
+        && beoordeelVoorAutomatisch(K(a), ov(25, 5_000_000), NU).soort === "klaar");
+    const falend = Array.from({ length: MAX_KOSTENCHECKS }, (_, i) => K(String(5000000000 + i)));
+    const falendIds = new Set(falend.map((k) => k.customerId));
+    const kosten = async (_c: unknown, id: string) => { if (falendIds.has(id)) throw new Error("Google Ads API error (403): PERMISSION_DENIED"); return 3_000_000; };
+    const db = oudBureau();
+    const n1 = ok(await nacht(db, deps({ onder: [K(a), ...falend], kosten })));
+    const nieuw = K("8000000001");
+    const n2 = ok(await ontdek(db, A, deps({ onder: [K(a), ...falend, nieuw], kosten }), { aanleiding: "nacht", nu: new Date(NU.getTime() + 3_600_000) }));
+    check("T-C4b nacht 1 in de overgang: 150 checks die falen, overgeslagen met datum, niets toegevoegd",
+      !!n1 && n1.toegevoegd.length === 0 && n1.overgang === MAX_KOSTENCHECKS && !!keuzeVan(db, A, falend[0].customerId)?.kosten_gecontroleerd_at, JSON.stringify(n1 && { o: n1.overgang, k: n1.kostenchecks }));
+    check("T-C4c nacht 2: het nieuwe actieve account wordt gecontroleerd en toegevoegd; de falende niet opnieuw (1 check)",
+      !!n2 && n2.toegevoegd.map((t) => t.customerId).join() === "8000000001" && n2.kostenchecks === 1 && keuzeVan(db, A, falend[0].customerId)?.stand === "overgeslagen",
+      JSON.stringify(n2 && { t: n2.toegevoegd.length, k: n2.kostenchecks, ng: n2.nietGecontroleerd }));
+  }
+
 
   // ── T-AQ quota ────────────────────────────────────────────────────────────
   console.log("\nT-AQ quota");

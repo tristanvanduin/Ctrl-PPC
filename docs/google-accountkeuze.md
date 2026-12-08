@@ -259,7 +259,7 @@ Per account onder het MCC (zonder MCC: van de login), op id, met de stand tegen 
 | nieuw | anders | niet ENABLED | niet_actief (status; CANCELED/CLOSED: gesloten) |
 | nieuw | anders | testaccount | niet_actief (testaccount) |
 | nieuw | niet_actief, jonger dan 7 dagen gecontroleerd (kostenfout: 24 uur) | ENABLED | niets |
-| nieuw | overgeslagen in de overgang, nog zonder kostencheck | ENABLED, geen test | kostencheck in de overgang: kosten > 0 -> blijft overgeslagen (met datum en kosten); 0 -> niet_actief geen_kosten |
+| nieuw | overgeslagen in de overgang, nog zonder kostencheck (of de kostencheck faalde, ouder dan 24 uur) | ENABLED, geen test | kostencheck in de overgang: kosten > 0 -> blijft overgeslagen (met datum en kosten); 0 -> niet_actief geen_kosten; andere fout -> blijft overgeslagen met datum en zonder kosten, opnieuw na 24 uur |
 | nieuw | anders | ENABLED, geen test | kostencheck: kosten > 0 in de laatste 90 dagen (tot en met gisteren, UTC) -> toevoegen; 0 -> niet_actief geen_kosten; CUSTOMER_NOT_ENABLED -> niet_actief gesloten (met datum); andere fout -> niet_actief kostenfout (met datum, opnieuw na 24 uur); RESOURCE_EXHAUSTED -> stroomonderbreker, volgende keer |
 
 De kostenchecks gaan op volgorde: nooit gecontroleerd eerst, dan de oudste controle, dan id. Zo houdt een vaste
@@ -286,10 +286,12 @@ Een bureau met eigen Google-klanten koos vóór deze bouw zelf welke accounts kl
 is nergens onthouden (overslaan schreef niets). Zonder regel zou de eerste run na migratie 124 al die accounts
 alsnog toevoegen (Tristan Performance: 29 klanten, MCC gezet).
 
-**Wanneer.** Alleen bij de EERSTE run van zo'n bureau: geheugen leeg, nog nooit een vastgelegde run
-(`laatste_run_at` leeg) en minstens één eigen Google-klant van vóór deze bouw (`accounts.created_at` vóór
-`AUTOMATISCH_SINDS`, 8 december 2026 19:27 UTC). Dus NIET als een eerdere run het geheugen niet kon wegschrijven
-(de stand staat dan wel), en niet voor een bureau dat pas na deze bouw klanten kreeg (ook niet uit de beperkte
+**Wanneer.** Alleen bij de EERSTE run van zo'n bureau: geheugen leeg, nog nooit een GESLAAGDE run
+(`laatste_run_at` leeg; die zet alleen een run die de lijst las en het geheugen wegschreef, een mislukte poging zet
+alleen `laatste_poging_at`, na de derde review) en minstens één eigen Google-klant van vóór deze bouw (`accounts.created_at` vóór
+`AUTOMATISCH_SINDS`, 8 december 2026 19:27 UTC). Een eerste run die mislukt (Google-lijst) of het geheugen niet
+kon wegschrijven, beëindigt de overgang dus NIET; een nieuw bureau valt er ook dan niet onder (zijn klanten zijn
+van na deze bouw). En niet voor een bureau dat pas na deze bouw klanten kreeg (ook niet uit de beperkte
 modus vóór migratie 124). Kan de stand niet gelezen worden bij een leeg geheugen met eigen klanten, dan voegt de
 run niets toe (niet uit te maken of het de overgang is).
 
@@ -348,7 +350,10 @@ aangenomen PMax-campagnes: `OPERATIES_PER_SYNC` 284, `OPERATIES_PER_NACHTSYNC` 8
   aanleiding. De aanleiding komt uit de body; alleen wat de server zelf kan bewijzen gaat erlangs: `koppelen` als
   de koppeling vers is (`connected_at` of `last_refreshed_at` binnen 10 minuten) en er sinds die koppeling nog geen
   run was, `mcc_gewijzigd` als het MCC verschilt van dat van de laatste run (`laatste_run_mcc`). Zonder migratie
-  124 fail closed (zie de beperkte modus).
+  124 fail closed (zie de beperkte modus). Na de derde review telt elke POGING (`laatste_poging_at`,
+  `laatste_poging_mcc`), niet alleen een geslaagde run: de poging wordt vastgelegd vóór er iets naar Google gaat,
+  dus ook een uitkomst die niets wegschrijft (MCC kiezen, geen accountlijst) en een tweede klik tegelijk vallen
+  onder de rem.
 
 ### Open vragen voor de eigenaar (met de standaard die nu geldt)
 
@@ -373,7 +378,8 @@ aangenomen PMax-campagnes: `OPERATIES_PER_SYNC` 284, `OPERATIES_PER_NACHTSYNC` 8
 - **A4. De rol `it`** (open vraag 4 hierboven) mag ook nu klanten laten toevoegen, uitzetten en aanzetten.
 - **A5. Een account dat steeds faalt bij de kostencheck** (opgelost na de tweede review): het krijgt
   `niet_actief` reden `kostenfout` en komt pas na 24 uur terug, achter de accounts die nog nooit gecontroleerd
-  zijn. Een klant die al eens geprobeerd is maar nooit slaagde, telt niet meer als eerste sync.
+  zijn. Een klant die al eens geprobeerd is maar nooit slaagde, telt niet meer als eerste sync. Na de derde review
+  ook in de overgang: daar blijft hij `overgeslagen` (reden `overgang`) met een datum en zonder kosten.
 - **A6. De quota.** De meting is met nep-data; een echt account met veel PMax-campagnes kost meer. De rekensom
   laat met Explorer-toegang ruimte voor ongeveer 14 tot 29 bestaande klanten. Daarboven is Basic-toegang nodig.
   Na de eerste nacht het verbruik in de Cloud Console naast 2.880 leggen. De lijsten van de NACHT staan sinds de

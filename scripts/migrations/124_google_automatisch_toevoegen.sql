@@ -29,6 +29,11 @@
 -- kostencheck die faalde, met een terugvaltijd), en in de stand laatste_run_mcc (de knoprem herkent een echte
 -- MCC-wissel), overgang en verdacht_verdwenen (de massarem blijft zichtbaar in Instellingen).
 --
+-- Bijgewerkt na de derde review (8 december 2026, nog steeds NIET GEDRAAID): laatste_run_at is alleen nog een
+-- GESLAAGDE run (lijst gelezen en het geheugen weggeschreven); elke poging, ook een die faalde of op "MCC kiezen"
+-- bleef staan, zet laatste_poging_at en laatste_poging_mcc. Zo blijft de overgang gelden na een mislukte eerste
+-- run, en remt de knop ook pogingen die niets wegschreven.
+--
 -- TERUGWEG (alleen dit geheugen; accounts en klantdata blijven):
 --   drop table if exists google_account_keuzes;
 --   drop table if exists google_ontdekking_stand;
@@ -62,6 +67,8 @@ create table if not exists google_ontdekking_stand (
   andere_top_mccs     integer not null default 0,
   laatste_run_at      timestamptz,
   laatste_run_mcc     text check (laatste_run_mcc is null or laatste_run_mcc ~ '^[0-9]{10}$'),
+  laatste_poging_at   timestamptz,
+  laatste_poging_mcc  text check (laatste_poging_mcc is null or laatste_poging_mcc ~ '^[0-9]{10}$'),
   aanleiding          text check (aanleiding is null or aanleiding in ('koppelen','mcc_gewijzigd','handmatig','nacht')),
   toegevoegd          integer not null default 0,
   niet_actief         integer not null default 0,

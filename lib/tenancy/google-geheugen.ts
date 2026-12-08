@@ -191,9 +191,16 @@ export interface OntdekStand {
   mccBron: GeheugenBron | null;
   mccReden: MccReden | null;
   andereTopMccs: number;
+  /** De laatste GESLAAGDE run: lijst gelezen en het geheugen weggeschreven. Leeg = nog nooit (de overgang). */
   laatsteRunAt: string | null;
   /** Het MCC waarmee de laatste run draaide (null: zonder MCC). Zo kan de knoprem een echte MCC-wissel herkennen. */
   laatsteRunMcc: string | null;
+  /**
+   * De laatste POGING, ook een die faalde of op "MCC kiezen" bleef staan (een geslaagde run zet hem ook). De
+   * knoprem kijkt hiernaar; de overgang niet. Niet in de rij (oudere stand): null.
+   */
+  laatstePogingAt?: string | null;
+  laatstePogingMcc?: string | null;
   aanleiding: Aanleiding | null;
   toegevoegd: number;
   nietActief: number;
@@ -220,6 +227,8 @@ function standUitDb(r: Record<string, unknown>): OntdekStand {
     andereTopMccs: n(r.andere_top_mccs),
     laatsteRunAt: r.laatste_run_at == null ? null : String(r.laatste_run_at),
     laatsteRunMcc: r.laatste_run_mcc == null ? null : String(r.laatste_run_mcc),
+    laatstePogingAt: r.laatste_poging_at == null ? null : String(r.laatste_poging_at),
+    laatstePogingMcc: r.laatste_poging_mcc == null ? null : String(r.laatste_poging_mcc),
     aanleiding: (r.aanleiding ?? null) as Aanleiding | null,
     toegevoegd: n(r.toegevoegd), nietActief: n(r.niet_actief), alKlant: n(r.al_klant), anderBureau: n(r.ander_bureau),
     verdwenen: n(r.verdwenen), gesloten: n(r.gesloten), hersteld: n(r.hersteld), nietGecontroleerd: n(r.niet_gecontroleerd),
@@ -240,13 +249,28 @@ export async function leesOntdekStand(db: Db, agencyId: string): Promise<StandLe
   }
 }
 
-/** De laatste run per bureau, voor de volgorde van de nacht (nooit gedraaid eerst). Leesfout: lege kaart. */
+/** Het laatste van twee tijdstippen (ISO); null als geen van beide leesbaar is. */
+export function laatsteVan(...tijden: (string | null | undefined)[]): string | null {
+  let beste: string | null = null;
+  for (const t of tijden) {
+    if (!t || !Number.isFinite(Date.parse(t))) continue;
+    if (beste === null || Date.parse(t) > Date.parse(beste)) beste = t;
+  }
+  return beste;
+}
+
+/**
+ * De laatste run of poging per bureau, voor de volgorde van de nacht (nooit geprobeerd eerst; een bureau dat
+ * steeds faalt, schuift zo achteraan). Leesfout: lege kaart.
+ */
 export async function leesLaatsteRuns(db: Db): Promise<Map<string, string | null>> {
   const uit = new Map<string, string | null>();
   try {
-    const { data, error } = await db.from("google_ontdekking_stand").select("agency_id, laatste_run_at");
+    const { data, error } = await db.from("google_ontdekking_stand").select("agency_id, laatste_run_at, laatste_poging_at");
     if (error) return uit;
-    for (const r of (data ?? []) as Record<string, unknown>[]) uit.set(String(r.agency_id), r.laatste_run_at == null ? null : String(r.laatste_run_at));
+    for (const r of (data ?? []) as Record<string, unknown>[]) {
+      uit.set(String(r.agency_id), laatsteVan(r.laatste_run_at == null ? null : String(r.laatste_run_at), r.laatste_poging_at == null ? null : String(r.laatste_poging_at)));
+    }
   } catch { /* lege kaart: dan op agency_id */ }
   return uit;
 }
@@ -261,21 +285,45 @@ async function upsertStand(db: Db, rij: Record<string, unknown>): Promise<Geheug
   }
 }
 
-/** De tellers van de laatste run. Best-effort, gooit nooit. */
+/**
+ * De tellers van de laatste run. Best-effort, gooit nooit. `geslaagd` false (het geheugen kon niet weggeschreven
+ * worden): de tellers en de poging wel, laatste_run_at en laatste_run_mcc NIET, zodat de overgang van een bureau
+ * van vóór deze bouw blijft gelden tot een run echt geslaagd is.
+ */
 export async function zetOntdekStand(
   db: Db,
   agencyId: string,
   deel: {
     aanleiding: Aanleiding; nu: Date; mcc: string | null; toegevoegd: number; nietActief: number; alKlant: number; anderBureau: number; verdwenen: number;
     gesloten: number; hersteld: number; nietGecontroleerd: number; overgang: number; verdachtVerdwenen: number; fout?: string | null;
+    geslaagd?: boolean;
   },
 ): Promise<GeheugenSchrijf> {
+  const nu = deel.nu.toISOString();
   return upsertStand(db, {
-    agency_id: agencyId, laatste_run_at: deel.nu.toISOString(), laatste_run_mcc: deel.mcc, aanleiding: deel.aanleiding,
+    agency_id: agencyId, ...(deel.geslaagd === false ? {} : { laatste_run_at: nu, laatste_run_mcc: deel.mcc }),
+    laatste_poging_at: nu, laatste_poging_mcc: deel.mcc, aanleiding: deel.aanleiding,
     toegevoegd: deel.toegevoegd, niet_actief: deel.nietActief, al_klant: deel.alKlant, ander_bureau: deel.anderBureau,
     verdwenen: deel.verdwenen, gesloten: deel.gesloten, hersteld: deel.hersteld, niet_gecontroleerd: deel.nietGecontroleerd,
     overgang: deel.overgang, verdacht_verdwenen: deel.verdachtVerdwenen,
     fout: deel.fout ? deel.fout.slice(0, 200) : null, bijgewerkt_at: deel.nu.toISOString(),
+  });
+}
+
+/**
+ * Alleen een poging vastleggen (geen tellers, geen laatste_run_at): de knoprem bij een run die niets wegschreef
+ * (MCC kiezen, de lijst van Google mislukt). `aanleiding` en `fout` alleen als ze meegegeven zijn. Gooit nooit.
+ */
+export async function zetOntdekPoging(
+  db: Db,
+  agencyId: string,
+  deel: { nu: Date; mcc: string | null; aanleiding?: Aanleiding; fout?: string | null },
+): Promise<GeheugenSchrijf> {
+  const nu = deel.nu.toISOString();
+  return upsertStand(db, {
+    agency_id: agencyId, laatste_poging_at: nu, laatste_poging_mcc: deel.mcc, bijgewerkt_at: nu,
+    ...(deel.aanleiding ? { aanleiding: deel.aanleiding } : {}),
+    ...(deel.fout !== undefined ? { fout: deel.fout ? deel.fout.slice(0, 200) : null } : {}),
   });
 }
 
