@@ -12,8 +12,11 @@
 //   4. Met de gegevens zoals ze in de repo staan, zijn /privacy en /privacy/en publiceerbaar, met de
 //      gegevens van de eigenaar, en /voorwaarden niet (geen onderneming, geen KvK).
 //   5. De Limited Use-zin van Google staat letterlijk in beide talen, met de link naar de policy.
-//   6. Groep G: wat de tekst over de code beweert (cookies, opslag, trackers, alleen lezen, scopes,
-//      bronnen, AI-privacybeleid, zoektermretentie, ontkoppelen, back-ups, toegang van beheerders),
+//   5b. Een open vraag die het indienen tegenhoudt, geldt zolang de passage in een van BEIDE talen staat
+//      (fragment en fragmentEn; R3).
+//   6. Groep G: wat de tekst over de code beweert (cookies, opslag, trackers, alleen lezen, geen
+//      platformtoken, scopes en de GA4/SC-vlag, bronnen en Merchant, AI-privacybeleid, zoektermretentie,
+//      ontkoppelen met intrekken bij Google, back-ups, toegang van beheerders en de accountlijst),
 //      getoetst tegen de code. Faalt er een, dan eerst paragraaf 2.3, 4, 6, 7 of 10 in BEIDE talen
 //      bijwerken, dan de lijst hier.
 //
@@ -50,7 +53,10 @@ import { directeTerugvalGeweigerd } from "../analysis/openrouter-client";
 import { ROLES, can } from "../auth/roles";
 import { sanitizeLLMPayload } from "../security/sanitize-llm-payload";
 import { buildUsageRow } from "../analysis/o2-targets-cost";
-import { OAUTH_PROVIDERS } from "../tenancy/oauth-providers";
+import { GOOGLE_EXTRA_KOPPELEN_VLAG, OAUTH_PROVIDERS, providerAangeboden } from "../tenancy/oauth-providers";
+import { MERCHANT_GEEN_SCOPE_MELDING, MERCHANT_SCOPE, merchantScopeOntbreekt, syncMerchantProductSnapshots } from "../api/merchant-products";
+import { googleToegangVoorBureau } from "../tenancy/credentials";
+import { REVOKE_URL } from "../api/google-oauth";
 import { MIN_ACCOUNTS, MIN_BUREAUS } from "../benchmark/cel";
 
 const req = createRequire(__filename);
@@ -192,6 +198,49 @@ function sectie(md: string, kopBegin: string): string {
   if (i < 0) return "";
   const j = md.indexOf("\n## ", i + 1);
   return md.slice(i, j < 0 ? undefined : j);
+}
+
+// ── Nep-databases voor de gedragstoetsen van G6 ─────────────────────────────────
+const PROEF_BUREAU = "aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa";
+/** Eén actieve google_ads-koppeling van PROEF_BUREAU met de gegeven scopes (null = kolom leeg). */
+function nepKoppelDb(scopes: readonly string[] | null) {
+  const rij = {
+    agency_id: PROEF_BUREAU, provider: "google_ads", external_id: null, token_ref: "oauth_google_ads_proef",
+    scopes, status: "actief", expires_at: null, connected_at: null, last_refreshed_at: null, last_error: null,
+  };
+  const keten = (rijen: Record<string, unknown>[]): Record<string, unknown> => ({
+    eq: (k: string, v: unknown) => keten(rijen.filter((r) => r[k] === v)),
+    maybeSingle: () => Promise.resolve({ data: rijen[0] ?? null, error: null }),
+  });
+  return {
+    rpc: (naam: string) => Promise.resolve({ data: naam === "lees_oauth_geheim" ? "proef-refresh-token" : null, error: null }),
+    from: (tabel: string) => {
+      if (tabel !== "agency_connections") throw new Error(`nepKoppelDb: onverwachte tabel ${tabel}`);
+      return { select: () => keten([rij]) };
+    },
+  };
+}
+/** Een klant met een Merchant-account en een lege snapshot-cache; schrijven mag (er komt niets binnen). */
+function nepMerchantDb() {
+  const leeg = { data: [] as unknown[], error: null };
+  const keten: Record<string, unknown> = {};
+  Object.assign(keten, {
+    eq: () => keten, order: () => Promise.resolve(leeg),
+    maybeSingle: () => Promise.resolve({ data: { merchant_account_id: "123456" }, error: null }),
+  });
+  return {
+    from: (tabel: string) => {
+      if (tabel !== "merchant_product_snapshots" && tabel !== "client_settings") throw new Error(`nepMerchantDb: onverwachte tabel ${tabel}`);
+      return { select: () => keten, upsert: () => Promise.resolve({ error: null }) };
+    },
+  };
+}
+async function metOmgeving<T>(waarden: Record<string, string>, f: () => Promise<T>): Promise<T> {
+  const oud: Record<string, string | undefined> = {};
+  for (const [k, v] of Object.entries(waarden)) { oud[k] = process.env[k]; process.env[k] = v; }
+  try { return await f(); } finally {
+    for (const [k, v] of Object.entries(oud)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  }
 }
 
 async function main(): Promise<void> {
@@ -763,6 +812,21 @@ async function main(): Promise<void> {
     const vandaag = geldendeOpenVragen(echteLezer);
     check("met de bron van vandaag gelden ze allemaal (fragmenten letterlijk gekopieerd)", vandaag.length === OPEN_VRAGEN.length, String(vandaag.length));
     check("geen vraag noemt nog de opgeloste punten", OPEN_VRAGEN.every((v) => !/gefaseerd|te bevestigen|Platform en de website raadpleegbaar/.test(v.vraag)));
+    // Per taal een fragment (review 8 december 2026).
+    for (const v of OPEN_VRAGEN.filter((x) => x.fragment)) {
+      const naam = (v.fragment ?? "").slice(0, 40);
+      check(`OV1: fragment "${naam}" staat letterlijk in ${v.bron}`, lees(v.bron).includes(v.fragment ?? "\u0000"));
+      if (v.bron === PRIVACY_BRON) {
+        check(`OV2: privacyvraag "${naam}" heeft een fragmentEn`, typeof v.fragmentEn === "string" && v.fragmentEn.trim() !== "");
+        check(`OV3: fragmentEn van "${naam}" staat letterlijk in de Engelse tekst`, PRIVACY_EN_MD.includes(v.fragmentEn ?? "\u0000"), String(v.fragmentEn));
+      } else {
+        check(`OV4: "${naam}" (voorwaarden) heeft geen fragmentEn`, v.fragmentEn === undefined);
+      }
+    }
+    check("OV5: geen fragmentEn zonder fragment", OPEN_VRAGEN.every((v) => !v.fragmentEn || Boolean(v.fragment)));
+    check("OV6: opgelost en dus weg: accountlijst zonder bureaucontrole, Merchant met het platformtoken, ontkoppelen zonder revoke",
+      OPEN_VRAGEN.every((v) => !/zonder bureaucontrole|Merchant Center wordt gelezen met het token|geen revoke bij Google|beëindigt hem niet/.test(v.vraag + (v.fragment ?? ""))),
+      JSON.stringify(OPEN_VRAGEN.filter((v) => /zonder bureaucontrole|Merchant Center wordt gelezen met het token|geen revoke bij Google|beëindigt hem niet/.test(v.vraag + (v.fragment ?? ""))).map((v) => v.vraag.slice(0, 60))));
     check("de jurist-check staat erin (versie 1.0 niet gecontroleerd)", OPEN_VRAGEN.some((v) => v.vraag.includes("niet door een jurist gecontroleerd")));
     check("statusTekst noemt de open vragen", statusTekst().includes("niet door een jurist gecontroleerd"));
   });
@@ -789,12 +853,15 @@ async function main(): Promise<void> {
     // Zonder de fragmenten in de bron (tekst teruggebracht tot de vier gevallen) en zonder merge-punt: indienbaar.
     const zonderFragmenten: Lezer = (pad) => {
       let t = echteLezer(pad);
-      for (const v of OPEN_VRAGEN) if (v.fragment && v.houdtTegen) t = t.split(v.fragment).join("");
+      for (const v of OPEN_VRAGEN) {
+        if (!v.houdtTegen) continue;
+        for (const f of [v.fragment, v.fragmentEn]) if (f) t = t.split(f).join("");
+      }
       return t;
     };
     const tegenZonder = indienbaarBijGoogle({ lees: zonderFragmenten }).tegen;
-    check("R1e: zonder de fragmenten houdt alleen nog het merge-punt het indienen tegen",
-      tegenZonder.length === OPEN_VRAGEN.filter((v) => v.houdtTegen === "merge").length, JSON.stringify(tegenZonder.map((t) => t.slice(0, 60))));
+    check("R1e: zonder de fragmenten houden alleen nog de punten zonder fragment het indienen tegen (merge-punt, vlagcontrole)",
+      tegenZonder.length === OPEN_VRAGEN.filter((v) => v.houdtTegen && !v.fragment).length, JSON.stringify(tegenZonder.map((t) => t.slice(0, 60))));
 
     // Bevinding 2: op Vercel valt callOpenRouter dicht zonder LLM_BASE_URL. Die omgevingscontrole moet een
     // zichtbaar punt VÓÓR de merge blijven tot de eigenaar hem afvinkt.
@@ -809,6 +876,34 @@ async function main(): Promise<void> {
     const doc = lees("docs/juridische-paginas.md");
     check("R2d: docs/juridische-paginas.md noemt de controle vóór de merge en niet meer als 'vervallen'",
       /LLM_BASE_URL[^\n]*vóór de merge|vóór de merge[^\n]*LLM_BASE_URL/i.test(doc) && !/\(vervallen 8 december 2026: op Vercel weigert/.test(doc));
+
+    // Review 8 december 2026: een open vraag die het indienen tegenhoudt, lette alleen op de Nederlandse tekst.
+    // Een passage die alleen nog in de Engelse tekst (de Branding-URL) staat, moet het indienen ook tegenhouden.
+    const indienVragen = OPEN_VRAGEN.filter((v) => v.houdtTegen === "indienen" && v.fragment);
+    check("R3: er zijn open vragen met houdtTegen indienen en een fragment", indienVragen.length >= 3, String(indienVragen.length));
+    const zonder = (pad: string, f: string | undefined): Lezer => metAangepast(pad, (md) => (f ? md.split(f).join("") : md));
+    const beide = (v: (typeof OPEN_VRAGEN)[number]): Lezer => (p) => {
+      let t = echteLezer(p);
+      for (const f of [v.fragment, v.fragmentEn]) if (f) t = t.split(f).join("");
+      return t;
+    };
+    for (const v of indienVragen) {
+      const kort = (v.fragment ?? "").slice(0, 40);
+      const geldt = (lezer: Lezer) => geldendeOpenVragen(lezer).some((g) => g.vraag === v.vraag);
+      const tegen = (lezer: Lezer) => indienbaarBijGoogle({ lees: lezer }).tegen.includes(v.vraag);
+      const alleenEn = zonder(PRIVACY_BRON, v.fragment);
+      check(`R3a "${kort}": NL-fragment weg, EN-passage staat er nog: de wijziging is echt toegepast`,
+        !alleenEn(PRIVACY_BRON).includes(v.fragment ?? "\u0000") && alleenEn(PRIVACY_EN_BRON).includes(v.fragmentEn ?? "\u0000"));
+      check(`R3a "${kort}": dan geldt de vraag nog en houdt hij het indienen tegen`, geldt(alleenEn) && tegen(alleenEn));
+      const alleenNl = zonder(PRIVACY_EN_BRON, v.fragmentEn);
+      check(`R3b "${kort}": alleen in de Nederlandse tekst: houdt nog tegen`, geldt(alleenNl) && tegen(alleenNl));
+      check(`R3c "${kort}": in geen van beide: geldt niet meer`, !geldt(beide(v)) && !tegen(beide(v)));
+      const enOnleesbaar: Lezer = (p) => { if (p === PRIVACY_EN_BRON) throw new Error("weg"); return echteLezer(p); };
+      check(`R3d "${kort}": Engelse bron onleesbaar, NL-fragment staat er: geldt (geen crash)`, geldt(enOnleesbaar));
+    }
+    const enGodMode: Lezer = zonder(PRIVACY_BRON, "intern overzicht van alle klanten");
+    check("R3e: God Mode alleen nog in de Engelse tekst: de status zegt NIET INDIENBAAR met God Mode",
+      (statusTekst({ lees: enGodMode }).split("HOUDEN HET INDIENEN BIJ GOOGLE TEGEN")[1] ?? "").includes("God Mode"));
   });
 
   // ── Groep G: de tekst tegen de code ─────────────────────────────────────────
@@ -873,12 +968,60 @@ async function main(): Promise<void> {
     const ga = code("lib/api/google-ads.ts");
     const aanroepen = [...ga.matchAll(/\$\{BASE_URL\}([^`]*)`/g)].map((m) => m[1].replace(/\$\{[^}]+\}/g, "*")).sort();
     check("G2: de enige Google Ads-aanroepen zijn searchStream en listAccessibleCustomers",
-      JSON.stringify(aanroepen) === JSON.stringify(["/customers/*/googleAds:searchStream", "/customers:listAccessibleCustomers"]), JSON.stringify(aanroepen));
+      JSON.stringify([...new Set(aanroepen)]) === JSON.stringify(["/customers/*/googleAds:searchStream", "/customers:listAccessibleCustomers"]), JSON.stringify(aanroepen));
+    // Twee lijstpaden: listAccessibleCustomers ("Verbinding testen") en toegankelijkeKlanten (MCC- en accountkeuze).
+    const functies = [...ga.matchAll(/export async function (\w+)/g)].map((m) => ({ naam: m[1], i: m.index ?? 0 }));
+    const lijstIn = [...ga.matchAll(/\$\{BASE_URL\}\/customers:listAccessibleCustomers`/g)].map((m) => functies.filter((f) => f.i < (m.index ?? 0)).at(-1)?.naam).sort();
+    check("G2: listAccessibleCustomers wordt alleen aangeroepen in listAccessibleCustomers en toegankelijkeKlanten",
+      JSON.stringify(lijstIn) === JSON.stringify(["listAccessibleCustomers", "toegankelijkeKlanten"]), `${JSON.stringify(lijstIn)}: nieuw lijstpad, eerst paragraaf 4 (accountlijst) in beide talen`);
+    const lijstGebruikers = alle.filter((f) => f !== "lib/api/google-ads.ts" && /\b(listAccessibleCustomers|toegankelijkeKlanten|accountsOnderManager|klantGegevens)\b/.test(code(f)));
+    check("G2: de lijsten worden alleen gebruikt door de accountlijst en de MCC- en accountkeuze",
+      JSON.stringify(lijstGebruikers) === JSON.stringify(["lib/tenancy/google-accountkeuze.ts", "lib/tenancy/google-accountlijst.ts"]), JSON.stringify(lijstGebruikers));
+    // Geen terugval op een platformtoken: de tekst (paragraaf 4) zegt dat het Platform alleen met de koppeling van het bureau leest.
+    const omgeving = alle.filter((f) => !/(^|\/)__/.test(f) && !f.startsWith("lib/juridisch/") && /credentialsUitOmgeving\s*\(|GOOGLE_ADS_REFRESH_TOKEN|GOOGLE_ADS_MANAGER_CUSTOMER_ID/.test(code(f)));
+    check("G2: het platformtoken (GOOGLE_ADS_REFRESH_TOKEN, credentialsUitOmgeving) staat alleen nog in lib/tenancy/credentials.ts",
+      JSON.stringify(omgeving) === JSON.stringify(["lib/tenancy/credentials.ts"]), `${JSON.stringify(omgeving)}: een terugval op het platformtoken; dan klopt "geen koppeling of token van Ctrl PPC waarop het terugvalt" (paragraaf 4) niet meer`);
+    const cred = code("lib/tenancy/credentials.ts");
+    const toegang = cred.slice(cred.indexOf("export async function googleToegangVoorBureau"), cred.indexOf("export function googleToegangStatus"));
+    check("G2: googleToegangVoorBureau en -Klant lezen geen omgevingstoken", toegang.includes("export async function googleToegangVoorKlant") && !/GOOGLE_ADS_REFRESH_TOKEN|credentialsUitOmgeving/.test(toegang));
+    check("G2: de nachtsync heeft voor Google geen terugvaltoken", /google:\s*\{[^}]*terugvalToken:\s*null/.test(code("lib/sync/cron-koppeling.ts")));
+    for (const [taal, md] of NL_EN) {
+      check(`G2 ${taal}: paragraaf 4 zegt dat het Platform niet terugvalt op een koppeling of token van Ctrl PPC`, sectie(md, "4.").includes(taal === "nl"
+        ? "Het Platform leest Google-gegevens alleen met de koppeling van het bureau zelf en valt niet terug op een eigen koppeling of token van Ctrl PPC."
+        : "The Platform only reads Google data through the agency's own connection and does not fall back on Ctrl PPC's own connection or token."));
+      // De zin gaat over het Platform, niet over Ctrl PPC als geheel: er bestaat nog een eigen token (review 8 december 2026).
+      check(`G2 ${taal}: de tekst zegt niet dat Ctrl PPC geen eigen token heeft`,
+        !/er is geen koppeling of token van Ctrl PPC|there is no connection or token of Ctrl PPC/.test(md));
+    }
+    // Scripts buiten het Platform die met het omgevingstoken lezen (backfill-google-ads.ts, get-refresh-token.ts).
+    // Zolang er een is, geldt de open vraag over het eigen token van Ctrl PPC, houdt hij het indienen tegen
+    // en noemt hij elk zo'n script bij naam. Is er geen meer, dan hoort de vraag weg.
+    const scriptsMetToken = bronbestanden(["scripts"]).filter((f) => /credentialsUitOmgeving\s*\(|GOOGLE_ADS_REFRESH_TOKEN|GOOGLE_ADS_MANAGER_CUSTOMER_ID/.test(code(f)));
+    const tokenVraag = geldendeOpenVragen(echteLezer).find((v) => v.vraag.includes("credentialsUitOmgeving") && v.vraag.includes("GOOGLE_ADS_REFRESH_TOKEN"));
+    if (scriptsMetToken.length > 0 || omgeving.length > 0) {
+      check("G2: er is een eigen token van Ctrl PPC (scripts of credentialsUitOmgeving): de open vraag geldt en houdt het indienen tegen",
+        tokenVraag?.houdtTegen === "indienen", JSON.stringify(scriptsMetToken));
+      const ongenoemd = scriptsMetToken.filter((f) => !(tokenVraag?.vraag ?? "").includes(f));
+      check("G2: de open vraag noemt elk script dat met het omgevingstoken leest", ongenoemd.length === 0,
+        `${JSON.stringify(ongenoemd)}: nieuw script met het platformtoken; eerst de open vraag (en zo nodig paragraaf 4) bijwerken`);
+    } else {
+      check("G2: geen eigen token meer: de open vraag erover is weg", !tokenVraag, "haal de vraag over credentialsUitOmgeving uit OPEN_VRAGEN");
+    }
+    // GA4 en Search Console: ook daar geen terugval op een token uit de omgeving (paragraaf 4: "zonder koppeling niets").
+    const gaSc = bronbestanden(["lib/ga4", "lib/search-console"]);
+    check("G2: lib/ga4 en lib/search-console bestaan", gaSc.includes("lib/ga4/credentials.ts") && gaSc.includes("lib/search-console/credentials.ts"), JSON.stringify(gaSc));
+    const gaScToken = gaSc.filter((f) => /process\.env\.[A-Z_]*(REFRESH|ACCESS)_TOKEN|credentialsUitOmgeving/.test(code(f)));
+    check("G2: GA4 en Search Console lezen geen token uit de omgeving", gaScToken.length === 0, JSON.stringify(gaScToken));
+    for (const f of ["lib/ga4/credentials.ts", "lib/search-console/credentials.ts"]) {
+      const env = [...code(f).matchAll(/process\.env\.([A-Z0-9_]+)/g)].map((m) => m[1]).filter((n) => n !== "GOOGLE_ADS_CLIENT_ID" && n !== "GOOGLE_ADS_CLIENT_SECRET");
+      check(`G2: ${f} leest uit de omgeving alleen de OAuth-client`, env.length === 0, JSON.stringify(env));
+    }
     const host = alle.filter((f) => f !== "lib/api/google-ads.ts" && lees(f).includes("googleads.googleapis.com"));
     check("G2: geen ander niet-testbestand praat met googleads.googleapis.com", host.length === 0, JSON.stringify(host));
   });
 
-  await deel("G3-G6: toegang, AI-privacy, scopes, bronnen", () => {
+  await deel("G3-G6: toegang, AI-privacy, scopes, bronnen", async () => {
+    const alle6 = bronbestanden(["app", "lib"]);
     for (const env of [{}, { O1_AUTH_ENFORCED: "false", VERCEL: "1" }, { O1_AUTH_ENFORCED: "0" }]) {
       check(`G3: toegangscontrole staat aan met ${JSON.stringify(env)}`, afdwingStand(env).afgedwongen === true);
     }
@@ -911,8 +1054,89 @@ async function main(): Promise<void> {
     check("G5: Search Console alleen lezen", OAUTH_PROVIDERS.search_console.scope.endsWith("webmasters.readonly"));
     check("G6: Microsoft Advertising wordt gesynchroniseerd en beide teksten noemen het",
       existsSync(join(ROOT, "lib/microsoft/sync.ts")) && PRIVACY_MD.includes("Microsoft Advertising") && PRIVACY_EN_MD.includes("Microsoft Advertising"));
-    check("G6: Merchant Center leest met het platformtoken (de tekst: 'een eigen koppeling van Ctrl PPC')",
-      code("app/api/sync/merchant/route.ts").includes("credentialsUitOmgeving()") && PRIVACY_MD.includes("eigen koppeling van Ctrl PPC") && PRIVACY_EN_MD.includes("connection of Ctrl PPC itself"));
+    // GA4 en Search Console staan uit (GOOGLE_GA4_SC_KOPPELEN, precies "aan"); de tekst zegt dat.
+    check("G5b: GA4 en Search Console standaard niet aangeboden",
+      !providerAangeboden("google_analytics", {}) && !providerAangeboden("search_console", {}) &&
+      !providerAangeboden("google_analytics", { [GOOGLE_EXTRA_KOPPELEN_VLAG]: "true" }) &&
+      providerAangeboden("google_analytics", { [GOOGLE_EXTRA_KOPPELEN_VLAG]: "aan" }) && providerAangeboden("google_ads", {}));
+    for (const route of ["app/api/oauth/[provider]/start/route.ts", "app/api/oauth/[provider]/callback/route.ts"]) {
+      check(`G5b: ${route} weigert een provider die niet aangeboden wordt`, code(route).includes("providerAangeboden("));
+    }
+    for (const [taal, md] of NL_EN) {
+      check(`G5b ${taal}: paragraaf 4 zegt dat GA4 en Search Console op dit moment uit staan`, sectie(md, "4.").includes(taal === "nl"
+        ? "die mogelijkheid staat op dit moment uit, zodat een bureau ze nu niet kan koppelen"
+        : "that option is currently switched off, so an agency cannot connect them now"),
+        `staat ${GOOGLE_EXTRA_KOPPELEN_VLAG} in Vercel aan, dan klopt deze zin niet meer: eerst paragraaf 4 in beide talen`);
+    }
+    // Merchant Center: de Google Ads-koppeling (scope adwords) dekt Merchant niet, en geen provider vraagt de Merchant-scope.
+    check("G6: geen OAuth-provider vraagt de Merchant-scope", Object.values(OAUTH_PROVIDERS).every((p) => !p.scope.includes(MERCHANT_SCOPE) && !p.scope.includes("auth/content")),
+      "een provider vraagt Merchant: eerst paragraaf 2.2, 3, 4 en 6 in beide talen");
+    check("G6: met alleen adwords (en met lege scopes) leest Merchant niet live",
+      merchantScopeOntbreekt({ scopes: [OAUTH_PROVIDERS.google_ads.scope] } as never) && merchantScopeOntbreekt({ scopes: [] } as never));
+    // Gedrag, geen tekstpositie (review 8 december 2026): een koppelrij zonder scopes (null) moet bij
+    // googleToegangVoorBureau uitkomen als scopes [] en dus als "Merchant-scope ontbreekt". Undefined telt
+    // in merchantScopeOntbreekt als "onbekend" en zou Merchant live laten lezen.
+    for (const [naam, scopes] of [["null", null], ["[adwords]", [OAUTH_PROVIDERS.google_ads.scope]]] as const) {
+      const toegang = await metOmgeving({ GOOGLE_ADS_CLIENT_ID: "proef-client", GOOGLE_ADS_CLIENT_SECRET: "proef-geheim" },
+        () => googleToegangVoorBureau(nepKoppelDb(scopes) as never, PROEF_BUREAU));
+      const cr = toegang.ok ? toegang.credentials : null;
+      check(`G6: koppelrij met scopes ${naam}: credentials.scopes is een lijst zonder de Merchant-scope, en merchantScopeOntbreekt is waar`,
+        !!cr && Array.isArray(cr.scopes) && !cr.scopes.includes(MERCHANT_SCOPE) && merchantScopeOntbreekt(cr),
+        JSON.stringify(toegang));
+    }
+    {
+      // Controle dat de nep-database echt credentials oplevert: met de Merchant-scope ontbreekt hij niet.
+      const toegang = await metOmgeving({ GOOGLE_ADS_CLIENT_ID: "proef-client", GOOGLE_ADS_CLIENT_SECRET: "proef-geheim" },
+        () => googleToegangVoorBureau(nepKoppelDb([MERCHANT_SCOPE]) as never, PROEF_BUREAU));
+      check("G6: tegenproef: een koppelrij met de Merchant-scope geeft credentials waarbij de scope niet ontbreekt",
+        toegang.ok && !merchantScopeOntbreekt(toegang.credentials), JSON.stringify(toegang));
+    }
+    const mRoute = code("app/api/sync/merchant/route.ts");
+    check("G6: /api/sync/merchant: bureaukoppeling, scope-toets vóór de sync, geen platformtoken",
+      mRoute.includes("googleToegangVoorKlant(") && mRoute.indexOf("merchantScopeOntbreekt(") > 0 &&
+      mRoute.indexOf("merchantScopeOntbreekt(") < mRoute.indexOf("syncMerchantProductSnapshots(") && !mRoute.includes("credentialsUitOmgeving"));
+    const mp = code("lib/api/merchant-products.ts");
+    const mSync = mp.slice(mp.indexOf("export async function syncMerchantProductSnapshots"));
+    check("G6: syncMerchantProductSnapshots toetst de scope vóór elke live lezing",
+      mSync.indexOf("merchantScopeOntbreekt(credentials)") > 0 && mSync.indexOf("merchantScopeOntbreekt(credentials)") < mSync.indexOf("fetchProcessedMerchantProducts("));
+    // Gedrag: met alleen adwords geen enkele aanroep naar de Merchant API (ook niet naar het tokenadres), tracker
+    // unavailable met de scopemelding. De tegenproef met de Merchant-scope eist dat de nep-fetch de Merchant API
+    // WEL ziet, zodat "nul aanroepen" hierboven niet leeg slaagt.
+    const merchantProef = async (scopes: string[]) => {
+      const gezien: string[] = [];
+      const echteFetch = globalThis.fetch;
+      globalThis.fetch = (async (invoer: string | URL | Request) => {
+        const url = typeof invoer === "string" ? invoer : invoer instanceof URL ? invoer.toString() : invoer.url;
+        gezien.push(url);
+        const body = url.includes("oauth2.googleapis.com") ? { access_token: "proef-toegang", expires_in: 3600 } : { products: [] };
+        return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+      }) as typeof fetch;
+      try {
+        const uit = await syncMerchantProductSnapshots({
+          supabase: nepMerchantDb() as never, clientId: "proef-klant", forceRefresh: true,
+          credentials: { clientId: "proef-client", clientSecret: "proef-geheim", refreshToken: `proef-${scopes.length}-${Date.now()}`, scopes },
+        });
+        return { uit, gezien };
+      } finally {
+        globalThis.fetch = echteFetch;
+      }
+    };
+    const zonderScope = await merchantProef([OAUTH_PROVIDERS.google_ads.scope]);
+    check("G6: met alleen adwords leest de sync Merchant niet live: unavailable, de scopemelding, nul aanroepen",
+      zonderScope.uit.tracker === "unavailable" && zonderScope.uit.message === MERCHANT_GEEN_SCOPE_MELDING && zonderScope.gezien.length === 0,
+      JSON.stringify({ tracker: zonderScope.uit.tracker, gezien: zonderScope.gezien }));
+    const metScope = await merchantProef([MERCHANT_SCOPE]);
+    check("G6: tegenproef: met de Merchant-scope roept de sync de Merchant API wel aan (de nep-fetch werkt)",
+      metScope.gezien.some((u) => u.includes("merchantapi.googleapis.com")), JSON.stringify(metScope.gezien));
+    const mHost = alle6.filter((f) => lees(f).includes("merchantapi.googleapis.com"));
+    check("G6: alleen lib/api/merchant-products.ts praat met de Merchant API", JSON.stringify(mHost) === JSON.stringify(["lib/api/merchant-products.ts"]), JSON.stringify(mHost));
+    for (const [taal, md] of NL_EN) {
+      check(`G6 ${taal}: de tekst zegt dat Merchant Center niet gelezen wordt`, sectie(md, "4.").includes(taal === "nl"
+        ? "Google Merchant Center lezen wij niet: de scope \"adwords\" geeft daar geen toegang toe"
+        : "We do not read Google Merchant Center: the \"adwords\" scope gives no access to it"));
+      check(`G6 ${taal}: geen eigen koppeling van Ctrl PPC voor Merchant meer in de tekst`,
+        !/eigen koppeling van Ctrl PPC|koppeling van Ctrl PPC zelf|connection of Ctrl PPC itself/.test(md));
+    }
   });
 
   await deel("G7: zoektermen en hun bewaartermijn", () => {
@@ -958,11 +1182,29 @@ async function main(): Promise<void> {
     const kop = code("lib/tenancy/koppelingen.ts");
     const trek = kop.slice(kop.indexOf("export async function trekKoppelingIn"));
     check("G8: trekKoppelingIn wist het geheim", trek.includes('rpc("wis_oauth_geheim"'));
-    check("G8: de disconnect-route roept trekKoppelingIn aan", code("app/api/oauth/[provider]/disconnect/route.ts").includes("trekKoppelingIn("));
+    const dis = code("app/api/oauth/[provider]/disconnect/route.ts");
+    check("G8: de disconnect-route roept ontkoppelEnTrekIn aan, met connection:manage", dis.includes("ontkoppelEnTrekIn(") && dis.includes('requireCapability("connection:manage")'));
+    const ont = kop.slice(kop.indexOf("export async function ontkoppelEnTrekIn"));
+    check("G8: eerst lokaal (trekKoppelingIn), dan pas bij Google (trekGoogleTokenIn)",
+      ont.indexOf("trekKoppelingIn(") > 0 && ont.indexOf("trekKoppelingIn(") < ont.indexOf("trekGoogleTokenIn"));
+    check("G8: mislukt het kluiswissen, dan geen revoke (de tekst: 'vragen wij Google niets')",
+      ont.includes('if (!lokaal.ok && !lokaal.kluisGewist) return { ok: false, fout, revoke: "niet_geprobeerd" }'));
+    check("G8: overgeslagen bij een andere Google-koppeling (GA4, Search Console)",
+      /GOOGLE_PROVIDERS[^=]*=\s*new Set<Provider>\(\["google_ads", "google_analytics", "search_console"\]\)/.test(kop) && ont.includes('revoke: "overgeslagen"'));
+    check("G8: de revoke gaat naar Google", REVOKE_URL === "https://oauth2.googleapis.com/revoke" && code("lib/api/google-oauth.ts").includes("doeFetch(REVOKE_URL"));
+    check("G8: bij mislukt en overgeslagen geeft de route een waarschuwing",
+      /result\.revoke === "mislukt"\)\s*\{\s*return Response\.json\(\{[^}]*waarschuwing/.test(dis) && /result\.revoke === "overgeslagen"\)\s*\{[\s\S]*?waarschuwing/.test(dis));
     const kaart = code("components/settings/koppeling-kaart.tsx");
     check("G8: de knoppen heten zoals de tekst zegt", kaart.includes("Ontkoppelen") && kaart.includes("Verbinden met {label}") && OAUTH_PROVIDERS.google_ads.label === "Google Ads");
     for (const [taal, md] of NL_EN) {
-      check(`G8 ${taal}: de tekst belooft geen intrekking bij Google door Ctrl PPC`, !/wij trekken[^.]*bij Google|we revoke/i.test(md));
+      const p = alinea(md, taal === "nl" ? "Ontkoppelen en intrekken." : "Disconnecting and revoking access.");
+      const moet = taal === "nl"
+        ? ["vragen wij Google de toestemming in te trekken", "Dat doen wij niet als het bureau nog een andere Google-koppeling heeft", "kan ook mislukken", "meldt het Platform dat de toestemming bij Google niet is ingetrokken", "Lukt het verwijderen uit onze kluis niet", "myaccount.google.com/permissions",
+           "als het ontkoppelen in Ctrl PPC zelf lukt", "Een synchronisatie die op dat moment al loopt, kan nog afronden"]
+        : ["we ask Google to revoke the consent", "We do not do so if the agency still has another Google connection", "can also fail", "the Platform reports that the consent has not been revoked at Google", "If deleting the token from our vault fails", "myaccount.google.com/permissions",
+           "provided disconnecting in Ctrl PPC itself succeeds", "A sync already running at that moment may still finish"];
+      check(`G8 ${taal}: Ontkoppelen beschrijft de revoke, de uitzondering, het mislukken en de melding`, moet.every((w) => p.includes(w)), JSON.stringify(moet.filter((w) => !p.includes(w))));
+      check(`G8 ${taal}: geen belofte dat intrekken bij Google altijd lukt`, !/trekken wij[^.]*altijd[^.]*in|always revoke|is altijd ingetrokken/i.test(md));
     }
     const yml = lees(".github/workflows/backup.yml");
     check("G9: back-ups 35 dagen", yml.includes("retention-days: 35"));
@@ -1061,11 +1303,53 @@ async function main(): Promise<void> {
       }
     }
     const gads = code("app/api/google-ads/route.ts");
-    if (gads.includes('action !== "customers"')) {
-      check("G13: de accountlijst-route heeft geen bureaucontrole: de tekst zegt 'bestemd voor', met een open vraag",
-        PRIVACY_MD.includes("bestemd voor de gebruikers van het bureau dat koppelde") && PRIVACY_EN_MD.includes("intended for the users of the agency that connected") &&
-        geldendeOpenVragen(echteLezer).some((v) => v.vraag.includes("action=customers")));
+    const cust = gads.slice(gads.indexOf('if (action === "customers")'));
+    check("G13: action=customers eist connection:manage vóór de accountlijst",
+      gads.includes('if (action === "customers")') && cust.indexOf('requireCapability("connection:manage")') >= 0 &&
+      cust.indexOf('requireCapability("connection:manage")') < cust.indexOf("accountlijstVoorGebruiker("));
+    const al = code("lib/tenancy/google-accountlijst.ts");
+    check("G13: de accountlijst leest met de koppeling van het eerste eigen bureau, nooit uit de query",
+      al.includes("user.agencyIds[0]") && al.includes("googleToegangVoorBureau(deps.supabase, agencyId)") && !/searchParams|agency_id/.test(al));
+    const ak = code("lib/tenancy/google-accountkeuze.ts");
+    check("G13: de MCC- en accountkeuze eist connection:manage en leest met de bureaukoppeling",
+      ak.includes('can(user.role, "connection:manage")') && ak.includes("googleToegangVoorBureau(db, agencyId)"));
+    for (const [taal, md] of NL_EN) {
+      check(`G13 ${taal}: 'Met wie' zegt dat accountlijst en MCC-keuze alleen met de eigen koppeling en voor connection:manage gaan`,
+        alinea(md, taal === "nl" ? "Met wie wij ze delen." : "Who we share it with.").includes(taal === "nl"
+          ? "De accountlijst en de keuze van het MCC haalt het Platform alleen op met de koppeling van het eigen bureau, en alleen voor gebruikers van dat bureau met het recht om koppelingen te beheren."
+          : "The Platform only retrieves the account list and the MCC choice with the agency's own connection, and only for users of that agency with the right to manage connections."));
     }
+    // app_settings.api_clients: de gedeelde rij die elke ingelogde gebruiker leest. Zolang de browser hem leest,
+    // blijft "bestemd voor" met de open vraag (houdtTegen indienen).
+    // Zonder voorwaarde op een constante of een helper (review 8 december 2026: de oude G13-tak draaide stil niet
+    // meer toen de code veranderde): elk niet-testbestand in app/, lib/ en components/ dat in code zowel
+    // "api_clients" als "app_settings" noemt, raakt de gedeelde rij.
+    const apiClientsBestanden = bronbestanden(["app", "lib", "components"])
+      .filter((f) => !f.startsWith("lib/juridisch/") && code(f).includes("api_clients") && code(f).includes("app_settings"));
+    const apiClientsVraag = geldendeOpenVragen(echteLezer).find((v) => v.vraag.includes("app_settings.api_clients") && v.vraag.includes("bestemd voor"));
+    if (apiClientsBestanden.length > 0) {
+      check("G13: api_clients wordt nog gelezen of geschreven: de tekst zegt 'bestemd voor', met een open vraag die het indienen tegenhoudt",
+        PRIVACY_MD.includes("bestemd voor de gebruikers van het bureau dat koppelde") && PRIVACY_EN_MD.includes("intended for the users of the agency that connected") &&
+        apiClientsVraag?.houdtTegen === "indienen", JSON.stringify(apiClientsBestanden));
+      // Wie naar de rij schrijft, staat in de vraag; anders verandert de stand zonder dat de vraag het weet.
+      const schrijvend = apiClientsBestanden.filter((f) => /\b(dbUpsert|dbDelete|dbInsert|dbUpdate)\s*\(|\.(upsert|insert|update|delete)\s*\(/.test(code(f)));
+      const ongenoemd = schrijvend.filter((f) => !(apiClientsVraag?.vraag ?? "").includes(f));
+      check("G13: de open vraag noemt elk bestand dat naar app_settings.api_clients schrijft", ongenoemd.length === 0,
+        `${JSON.stringify(ongenoemd)}: nieuwe schrijver; eerst de open vraag (en zo nodig paragraaf 4) bijwerken`);
+      check("G13: de lezer van de rij is nog lib/clients.ts (de vraag noemt loadApiClients)",
+        !apiClientsBestanden.includes("lib/clients.ts") || (apiClientsVraag?.vraag ?? "").includes("loadApiClients"));
+    } else {
+      check("G13: niets leest of schrijft app_settings.api_clients meer: de open vraag erover is weg",
+        !geldendeOpenVragen(echteLezer).some((v) => v.vraag.includes("app_settings.api_clients") && v.vraag.includes("bestemd voor")),
+        "leg paragraaf 4 ('Met wie wij ze delen') opnieuw tegen de code; daarna mag de vraag weg en de zin sterker");
+    }
+    // Aanroepen per bestand tellen, de definitie zelf niet: ook een aanroep binnen lib/clients.ts telt.
+    const schrijvers = bronbestanden(["app", "lib", "components"]).filter((f) => {
+      const c = code(f);
+      const aanroepen = (c.match(/\bsaveApiClients\s*\(/g) ?? []).length - (c.match(/function saveApiClients\s*\(/g) ?? []).length;
+      return aanroepen > 0;
+    });
+    check("G13: niemand roept saveApiClients nog aan", schrijvers.length === 0, JSON.stringify(schrijvers));
     const koppelaars = ROLES.filter((r) => can(r, "connection:manage"));
     check("G13: precies de rollen admin en it hebben connection:manage", JSON.stringify(koppelaars) === JSON.stringify(["admin", "it"]), JSON.stringify(koppelaars));
     for (const route of ["app/api/oauth/[provider]/start/route.ts", "app/api/oauth/[provider]/disconnect/route.ts"]) {

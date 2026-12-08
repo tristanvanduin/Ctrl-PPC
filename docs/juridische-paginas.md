@@ -14,12 +14,14 @@ Stand met de gegevens in de repo: **/privacy en /privacy/en PUBLICEERBAAR, NIET 
 /voorwaarden NIET (geen onderneming, dus geen KvK en btw; zie "Gegevens").
 
 Publiceren op de site en indienen bij Google zijn twee stappen. De tekst moet eerlijk zeggen wat de code doet, en
-vandaag doet de code drie dingen die buiten Limited Use vallen of daar dicht tegenaan liggen (God Mode met
-klantnamen en cijfers, de accountlijst-route zonder bureaucontrole, de homepage-teller en benchmarks). Zolang die
+vandaag doet de code dingen die buiten Limited Use vallen of daar dicht tegenaan liggen (God Mode met
+klantnamen en cijfers, de gedeelde klantenlijst `app_settings.api_clients`, het eigen token van Ctrl PPC in een
+operatorscript, de homepage-teller en benchmarks; de accountlijst-route is sinds de derde ronde dicht). Zolang die
 passages in de tekst staan, zegt `scripts/juridisch-status.ts` "PUBLICEERBAAR, NIET INDIENBAAR BIJ GOOGLE" en noemt
 hij ze onder "HOUDEN HET INDIENEN BIJ GOOGLE TEGEN" (`houdtTegen: "indienen"` in `OPEN_VRAGEN`,
 `indienbaarBijGoogle`). Daarnaast staat er een controle die **vóór de merge** afgevinkt moet zijn: `LLM_BASE_URL`
-in Vercel Production en Preview (`houdtTegen: "merge"`, open vraag 7).
+in Vercel Production en Preview (`houdtTegen: "merge"`, open vraag 8). En vóór het indienen: `GOOGLE_GA4_SC_KOPPELEN`
+uit in Vercel (open vraag 9).
 
 ## Waarom
 
@@ -91,12 +93,13 @@ advertentieplatform toevoegt, laat de test falen en past eerst paragraaf 2.3, 4,
 |---|---|---|
 | Toegangscontrole staat altijd aan (8) | `lib/auth/afdwingen.ts` `afdwingStand` | G3 |
 | Microsoft Advertising is een bron (1, 2.2, 3) | `lib/microsoft/sync.ts` | G6 |
-| Merchant Center via een eigen koppeling van Ctrl PPC (2.2, 3, 4) | `app/api/sync/merchant/route.ts` (`credentialsUitOmgeving`) | G6 |
-| Scope `adwords`; GA4 en Search Console alleen lezen (4) | `lib/tenancy/oauth-providers.ts` | G5 |
-| Alleen lezen (2.2, 4) | `lib/api/google-ads.ts`: alleen `googleAds:searchStream` en `customers:listAccessibleCustomers`; geen `:mutate` | G2 |
+| Merchant Center wordt niet gelezen: geen provider vraagt de scope `content`; met alleen `adwords` slaat de sync over (2.2, 3, 4, 6) | `merchantScopeOntbreekt`, `syncMerchantProductSnapshots` (gedragstoets met nep-fetch: nul aanroepen), `app/api/sync/merchant/route.ts` (409 `geen_merchant_scope`), `koppelingen.ts` (`scopes ?? []`, gedragstoets op `googleToegangVoorBureau`) | G6 |
+| Scope `adwords`; GA4 en Search Console alleen lezen en standaard uit (`GOOGLE_GA4_SC_KOPPELEN`, precies `aan`) (4) | `lib/tenancy/oauth-providers.ts` (`providerAangeboden`), start- en callback-route | G5, G5b |
+| Alleen lezen (2.2, 4) | `lib/api/google-ads.ts`: alleen `googleAds:searchStream` en `customers:listAccessibleCustomers`; geen `:mutate`; twee lijstpaden (`listAccessibleCustomers`, `toegankelijkeKlanten`), alleen gebruikt door `google-accountlijst.ts` en `google-accountkeuze.ts` | G2 |
+| Het Platform valt niet terug op een eigen koppeling of token van Ctrl PPC (4) | `googleToegangVoorBureau`/`-Klant`; het omgevingstoken alleen in `credentialsUitOmgeving` (`lib/tenancy/credentials.ts`); nachtsync `terugvalToken: null`; GA4 en Search Console lezen uit de omgeving alleen de OAuth-client. Scripts met het omgevingstoken (`backfill-google-ads.ts`, `get-refresh-token.ts`) moeten in de open vraag staan | G2 |
 | Welke Google Ads-gegevens, incl. plaatsingen, assets, gedeelde uitsluitingslijsten, PMax-zoektermcategorieën, wijzigingsgeschiedenis 14 dagen (4) | de `FROM`-resources in `google-ads.ts` (vaste lijst) | G12 |
 | Koppelen en ontkoppelen door Admin en IT (`connection:manage`), knoppen "Verbinden met Google Ads" en "Ontkoppelen" (4) | `components/settings/koppeling-kaart.tsx`, `lib/auth/roles.ts` | G8, G13 |
-| Ontkoppelen wist het token direct; geen intrekking bij Google beloofd (4) | `trekKoppelingIn` (`rpc("wis_oauth_geheim")`); geen revoke in de code | G8 |
+| Ontkoppelen wist het token, daarna revoke bij Google; overgeslagen bij een andere Google-koppeling, kan mislukken (dan waarschuwing); kluiswissen mislukt = geen revoke; een lopende sync kan afronden (4) | `ontkoppelEnTrekIn`, `trekKoppelingIn` (`rpc("wis_oauth_geheim")`), `trekGoogleTokenIn` (`REVOKE_URL`), disconnect-route | G8 |
 | AI via OpenRouter met `data_collection: deny`, `zdr: true`; e-mail en geheimen gemaskeerd (2.3) | `lib/analysis/llm-privacy.ts`, `lib/security/sanitize-llm-payload.ts`, `openrouter-client.ts` | G4 |
 | Gebruiksstatistiek AI zonder prompttekst (7) | `buildUsageRow` | G10 |
 | Benchmarks alleen boven een drempel (2.4) | `lib/benchmark/cel.ts` | G11 |
@@ -104,21 +107,23 @@ advertentieplatform toevoegt, laat de test falen en past eerst paragraaf 2.3, 4,
 | Adviesgeschiedenis append-only, verwijdering pas bij einde overeenkomst (4, 7) | migraties 091 en 093 | G14 |
 | Database EU, back-ups bij GitHub in de VS, 35 dagen; GitHub verwerkt de gegevens (sleutel als repo-secret) (4, 6, 7) | `.github/workflows/backup.yml` | G9, G14 |
 | Platformbeheerders zien alle bureaus, ook een intern overzicht met klantnamen (4, 8) | `lib/auth/scope.ts` (ALL_CLIENTS alleen bij `isPlatform`), `app/api/platform/god-mode/route.ts` | G13 |
-| "Bestemd voor" (niet "alleen zichtbaar voor") het bureau (4) | `app/api/google-ads/route.ts` (customers zonder bureaucontrole) | G13 |
+| "Bestemd voor" (niet "alleen zichtbaar voor"): `app_settings.api_clients` is door elke ingelogde gebruiker leesbaar; accountlijst en MCC-keuze alleen met de eigen koppeling en `connection:manage` (4) | `lib/clients.ts` (`loadApiClients`), `lib/migrate-to-supabase.ts`, migratie 115; `app/api/google-ads/route.ts`, `google-accountlijst.ts`, `google-accountkeuze.ts` | G13 (zonder voorwaarde: elk bestand met `api_clients` en `app_settings`; elke schrijver staat in de open vraag) |
 | Website zonder cookies, trackers en iframes; lettertypen zelf gehost (2.5, 10) | geen trackerpakket; niets in `app/(marketing)`, `components/marketing` | G1 |
 | Platform: cookies sessie, OAuth-state (10 min), drie voorkeuren (1 jaar); browseropslag met voorkeuren en een kopie van accountlijst, klantinstellingen, taken (10) | `middleware.ts`, OAuth-start, `lib/use-weergave.ts`, `lib/period/period-context.tsx`, `client-dashboard.tsx`; `setItem` in een vaste lijst van 15 bestanden | G1 |
 | Limited Use-zin letterlijk, met link, in beide talen (4) | `LIMITED_USE_ZIN`, `USER_DATA_POLICY_URL` | T35 |
 | NL en EN gelijk van opbouw | koppen, tabellen, lijsten, links | T38 |
 
 Wat de toetsen NIET zien: of `LLM_BASE_URL` in Vercel Production en Preview op OpenRouter staat (zonder faalt elke
-analyse op Vercel dicht, `directeTerugvalGeweigerd`; controle VÓÓR de merge, open vraag 7), welke scope het
-platformtoken heeft, de bewaartermijn van logs bij Vercel en Supabase, en of de verwerkersvoorwaarden zijn
+analyse op Vercel dicht, `directeTerugvalGeweigerd`; controle VÓÓR de merge, open vraag 8), of
+`GOOGLE_GA4_SC_KOPPELEN` in Vercel uit staat (staat hij aan, dan klopt §4 niet meer; open vraag 9), of er
+Merchant-snapshots zijn opgeslagen (`merchant_product_snapshots`; "lezen wij niet" rust op 0 rijen), de bewaartermijn van logs bij Vercel en Supabase, en of de verwerkersvoorwaarden zijn
 aanvaard. Die staan als open vraag hieronder.
 
 ## Open vragen voor de eigenaar
 
-Ook in `OPEN_VRAGEN` (`lib/juridisch/documenten.ts`). Geen ervan houdt publicatie op de site tegen; punten 2, 3
-en 4 houden het **indienen bij Google** tegen en punt 7 de **merge** (het statusscript zet ze apart en hardop).
+Ook in `OPEN_VRAGEN` (`lib/juridisch/documenten.ts`). Geen ervan houdt publicatie op de site tegen; punten 2, 3,
+4, 5 en 9 houden het **indienen bij Google** tegen en punt 8 de **merge** (het statusscript zet ze apart en hardop).
+Een vraag met een tekstfragment geldt zolang de passage in de Nederlandse OF de Engelse tekst staat (`fragmentEn`).
 
 1. **Jurist**: versie 1.0 (NL en EN) is niet door een jurist gecontroleerd. Daarbij: past een afzender zonder
    onderneming (natuurlijk persoon, geen KvK) bij de facturatie, de AWR-bewaarplicht en de
@@ -128,29 +133,51 @@ en 4 houden het **indienen bij Google** tegen en punt 7 de **merge** (het status
    dus ook Google Ads), niet geanonimiseerd en zonder aanleiding. Dat valt buiten de vier gevallen waarin Limited
    Use lezen door mensen toestaat. Anonimiseren of Google Ads eruit (code); daarna de passage in beide talen
    terugbrengen tot de vier gevallen.
-3. **Accountlijst-route** (HOUDT HET INDIENEN TEGEN) (blokkade 1 in `docs/google-verificatie-aanvraag.md`): `GET /api/google-ads?action=customers`
-   heeft geen bureaucontrole. Afschermen vóór indienen; daarna mag "bestemd voor" sterker.
-4. **Homepage-teller en benchmarks en Limited Use** (HOUDT HET INDIENEN TEGEN tot het besluit): Google Ads-cijfers tellen mee in de
+3. **Gedeelde klantenlijst `app_settings.api_clients`** (HOUDT HET INDIENEN TEGEN): de accountlijst-route is
+   afgeschermd (blokkade 1, opgelost: `connection:manage` en alleen de koppeling van het eigen bureau), maar de rij
+   bevat nog 70 Google Ads-accounts (naam en id) uit het platform-MCC (74 met de demo's, laatst geschreven 19
+   augustus 2026) en elke ingelogde gebruiker van elk bureau leest hem (migratie 115, `loadApiClients`, met een
+   kopie in localStorage). Er schrijft ook nog code naar: de eenmalige migratie die de zijbalk bij elke start
+   aanroept (`lib/migrate-to-supabase.ts`, zolang de vlag `rm-dashboard-supabase-migrated` ontbreekt) en
+   `clearApiClients`; via `/api/data` lukt dat alleen een platformbeheerder. Herstel in deze volgorde: de
+   api_clients-stap uit de migratie halen; `loadApiClients` de lokale kopie laten wissen bij een lege of ontbrekende
+   rij; de navigatie uit `accounts` (open vraag 1 in `docs/google-accountkeuze.md`); pas dan de rij leegmaken.
+   Daarna mag "bestemd voor" sterker.
+4. **Eigen token van Ctrl PPC** (HOUDT HET INDIENEN TEGEN): het Platform valt niet terug op een platformtoken (G2),
+   maar `credentialsUitOmgeving` leest nog `GOOGLE_ADS_REFRESH_TOKEN` en `GOOGLE_ADS_MANAGER_CUSTOMER_ID`,
+   `scripts/backfill-google-ads.ts` leest daarmee met het MCC van het platform Google Ads-data voor de klanten uit
+   `app_settings.api_clients` en schrijft die weg, en `scripts/get-refresh-token.ts` maakt zo'n token aan. §4 zegt
+   daarom alleen dat het Platform niet terugvalt. Besluit: het script naar `googleToegangVoorKlant` omzetten en
+   `credentialsUitOmgeving` weghalen, of het platformtoken intrekken en uit `.env.local` en Vercel halen.
+5. **Homepage-teller en benchmarks en Limited Use** (HOUDT HET INDIENEN TEGEN tot het besluit): Google Ads-cijfers tellen mee in de
    publieke totalen (zonder minimumaantal) en in de benchmarks die andere bureaus zien (met drempel).
-5. **Adviesgeschiedenis**: verwijderen kan alleen met de trigger tijdelijk uit; draaiboek of code.
-6. **Doorgifte buiten de EER**: gelden de SCC's/DPF in de voorwaarden van Supabase, Vercel, OpenRouter, Google
+6. **Adviesgeschiedenis**: verwijderen kan alleen met de trigger tijdelijk uit; draaiboek of code.
+7. **Doorgifte buiten de EER**: gelden de SCC's/DPF in de voorwaarden van Supabase, Vercel, OpenRouter, Google
    Cloud, AWS en GitHub, en is de verwerkersovereenkomst van OpenRouter aanvaard? De locatie van OpenRouter
    ("buiten de EER, onder meer de Verenigde Staten") komt uit de voorwaarden van OpenRouter Inc., niet uit de repo.
-7. **`LLM_BASE_URL` vóór de merge** (HOUDT DE MERGE TEGEN): op Vercel weigert `callOpenRouter` sinds deze ronde elke
+8. **`LLM_BASE_URL` vóór de merge** (HOUDT DE MERGE TEGEN): op Vercel weigert `callOpenRouter` sinds deze ronde elke
    aanroep buiten OpenRouter (`directeTerugvalGeweigerd`; `lib/analysis/__llm_privacy_test.ts` sectie 6). Dat maakt
    §2.3 "bij elke aanroep" waar, maar waar `LLM_BASE_URL` in Production of Preview niet op
    `https://openrouter.ai/api/v1` staat, falen alle analyses, de zoektermbeoordeling en de chat, die vroeger via de
    directe terugval werkten. Controleren vóór de merge met `vercel env ls` (of het dashboard), niet aannemen;
    afvinken = de vraag uit `OPEN_VRAGEN` halen.
-8. **Merchant Center**: met welke scope is `GOOGLE_ADS_REFRESH_TOKEN` uitgegeven, en valt Merchant onder de aanvraag?
-9. **Logs**: de bewaartermijn bij Vercel en Supabase uit de dashboards halen.
-10. **Google-verificatie**: de Branding-URL moet exact een footerlink zijn (aanbevolen `https://www.ctrlppc.com/privacy/en`);
+9. **`GOOGLE_GA4_SC_KOPPELEN` uit** (HOUDT HET INDIENEN TEGEN tot de controle): §4 zegt dat GA4 en Search Console
+   "op dit moment uit" staan. Controleren met `vercel env ls` dat de variabele in Production en Preview niet op
+   `aan` staat; anders §4 in beide talen aanpassen. Afvinken = de vraag weghalen.
+10. **Logs**: de bewaartermijn bij Vercel en Supabase uit de dashboards halen.
+11. **Google-verificatie**: de Branding-URL moet exact een footerlink zijn (aanbevolen `https://www.ctrlppc.com/privacy/en`);
     de Limited Use-zin op de homepage of in de FAQ is een aparte, nog open stap. De checklist in
-    `docs/google-verificatie-aanvraag.md` (andere branch, r. 265-303) noemt nog `/privacy` als niet-bestaande
-    pagina: na het samenvoegen bijwerken (Branding-URL `/privacy/en`; pagina live, publiek, Limited Use-zin en
-    footerlink afvinken), en punt 2 hierboven als voorwaarde voor het indienen opnemen.
-11. `vercel.json` zet geen `regions` (Dublin staat alleen in het dashboard); het adres is zonder postcode opgegeven.
-12. Voorwaarden: "statutair gevestigd" en het maximumbedrag (zoals in de eerste ronde).
+    `docs/google-verificatie-aanvraag.md` (r. 216-245 en 334-382) noemt nog `/privacy` als niet-bestaande
+    pagina en zegt (r. 222, toelichting r. 237) dat "only visible to users of that agency" klopt; dat klopt pas als punt 3 dicht is.
+    Bijwerken: Branding-URL `/privacy/en`; pagina live, publiek, Limited Use-zin en footerlink afvinken; punten 2
+    tot en met 5 als voorwaarde voor het indienen opnemen.
+12. `vercel.json` zet geen `regions` (Dublin staat alleen in het dashboard); het adres is zonder postcode opgegeven.
+13. Voorwaarden: "statutair gevestigd" en het maximumbedrag (zoals in de eerste ronde).
+
+Opgelost en uit `OPEN_VRAGEN` gehaald (derde ronde): **ontkoppelen** (de code trekt nu in bij Google, G8) en
+**Merchant Center met het platformtoken** (Merchant wordt niet gelezen, G6). `AGENTS.md` noemt nog "God Mode en de
+accountlijst-route tegenover Limited Use" als open punt: de accountlijst-route is dicht, wat blijft is
+`app_settings.api_clients` (punt 3) en het eigen token (punt 4). `AGENTS.md` is in deze ronde bewust niet aangepast.
 
 ## Besloten in deze ronde
 
@@ -178,8 +205,9 @@ nemen", maar twee critici vonden beweringen die de code niet waarmaakt; die zijn
   (`sprint_hypotheses`) niet, en na het laatste synchroniseren blijven de laatste twee maanden staan. G7 eist nu
   dat elke tabel met zoektermen in 077 of in de tekst als uitzondering staat.
 - **Wie ziet de data** (§4, §8): platformbeheerders hebben toegang tot alle bureaus (ALL_CLIENTS) en God Mode
-  toont klantnamen. De tekst zegt dat; "alleen zichtbaar voor" werd "bestemd voor" (de accountlijst-route heeft
-  geen bureaucontrole). Beide als open vraag; G13.
+  toont klantnamen. De tekst zegt dat; "alleen zichtbaar voor" werd "bestemd voor" (de accountlijst-route had
+  toen geen bureaucontrole; sinds de Google-koppeling per bureau is hij afgeschermd, wat blijft is
+  `app_settings.api_clients`, zie open vraag 3). Beide als open vraag; G13.
 - **Back-ups** (§4, §6): niet "alleen Ctrl PPC heeft de sleutel" en niet "voor GitHub niet leesbaar": de
   private sleutel staat als repo-secret en de dump en de herstelproef draaien op GitHub-runners. §4 zegt nu
   "database in de EU; back-ups bij GitHub in de VS". G9 en G14. De wijziging "sleutel niet bij GitHub" aan
@@ -208,6 +236,60 @@ nemen", maar twee critici vonden beweringen die de code niet waarmaakt; die zijn
   De spec-vraag over Supabase/Vercel-regio's en de link vanuit de app zijn opgelost (EU en Dublin; §11 zegt "elke
   pagina van de website, ook de inlogpagina").
 
+## Derde ronde (8 december 2026): na de Google-koppeling per bureau
+
+De tekst was getoetst vóór de Google-koppeling per bureau (`docs/google-bureautoken.md`, `docs/google-accountkeuze.md`)
+en de peildatum (`docs/terugtest.md`). Daarna faalden G2 (een tweede `listAccessibleCustomers`-pad,
+`toegankelijkeKlanten`), G6 (Merchant leest niet meer met het platformtoken) en G8 (de disconnect-route roept
+`ontkoppelEnTrekIn` aan, met revoke bij Google). Wat er veranderde, in beide talen:
+
+1. **Geen terugval** (§4): "Het Platform leest Google-gegevens alleen met de koppeling van het bureau zelf en valt
+   niet terug op een eigen koppeling of token van Ctrl PPC." Bewust over het Platform en niet "er is geen token van
+   Ctrl PPC": dat token bestaat nog (backfill-script, open vraag 4). G2 eist dat elk script met het omgevingstoken in
+   die vraag staat, en dat GA4 en Search Console uit de omgeving alleen de OAuth-client lezen.
+2. **Merchant Center** (§2.2, §3, §4, §6): "lezen wij niet". De scope `adwords` dekt Merchant niet, geen
+   OAuth-provider vraagt `auth/content`, en met een bureaukoppeling slaat de sync over (`merchantScopeOntbreekt`,
+   409 `geen_merchant_scope` in de route; de cron, zoektermen, maandanalyse en orchestrator gaan door
+   `syncMerchantProductSnapshots`, dat vóór elke live lezing de scope toetst). Live op 8 december 2026 (alleen
+   lezen): 0 rijen in `merchant_product_snapshots`, twee `google_ads`-koppelingen met alleen `adwords`. G6 toetst
+   dat GEDRAG: een koppelrij met `scopes: null` geeft via `googleToegangVoorBureau` een lege lijst (dus
+   "ontbreekt"), en de sync doet met alleen `adwords` nul fetch-aanroepen, met een tegenproef die met de
+   Merchant-scope de Merchant API wel ziet (anders slaagde "nul aanroepen" leeg).
+3. **Ontkoppelen** (§4): token gewist, daarna geen nieuwe synchronisatie of opvraging via die koppeling. Een sync
+   die al loopt, kan afronden: de nachtsync bewaart de credentials per bureau voor de hele run (`credPerBureau` in
+   `app/api/sync/cron/route.ts`) en `exchangeRefreshToken` bewaart access tokens tot ze verlopen. Daarna revoke bij
+   Google, niet als een andere Google-koppeling nog kan werken of niet te lezen is, en het kan mislukken.
+   "Als het ontkoppelen in Ctrl PPC zelf lukt" staat erbij: wist de kluis wel maar faalt het bijwerken van de rij,
+   dan geeft de route een 500 die alleen zegt dat het token uit de kluis is, niet of Google is ingetrokken.
+   Mislukt het kluiswissen, dan geen revoke. G8.
+4. **GA4 en Search Console** (§4): kan apart, alleen lezen, maar staat op dit moment uit (`GOOGLE_GA4_SC_KOPPELEN`).
+   G5b toetst `providerAangeboden` en de routes; of de vlag in Vercel uit staat, is open vraag 9.
+5. **Accountlijst en MCC-keuze** (§4 "Met wie"): alleen met de koppeling van het eigen bureau en voor
+   `connection:manage`. G13 toetst nu zonder voorwaarde op een constante: elk bestand met `api_clients` en
+   `app_settings` houdt "bestemd voor" en open vraag 3 vast (is er geen meer, dan moet de vraag weg), elke schrijver
+   moet in die vraag staan, en `saveApiClients` wordt per aanroep geteld, ook binnen `lib/clients.ts`.
+6. **Open vragen per taal** (`fragmentEn`, R3): een open vraag met een fragment lette alleen op de Nederlandse
+   tekst, zodat een passage die alleen nog in de Engelse tekst stond het indienen niet meer tegenhield, terwijl de
+   Engelse pagina de Branding-URL is. Nu geldt een vraag zolang de passage in een van beide talen staat. OV1-OV6 en
+   R3a-e; met `geldendeOpenVragen` terug op alleen Nederlands falen R3a (vier keer) en R3e.
+
+Mutatieproeven (gedaan, daarna teruggezet): `scopes: koppeling.scopes.length ? koppeling.scopes : undefined` in
+`credentials.ts` laat G6 (koppelrij null) falen; `if (false && merchantScopeOntbreekt(credentials))` laat G6 (sync,
+nul aanroepen) falen; een `saveApiClients`-aanroep in `loadApiClients` laat G13 falen; een nieuw script met
+`credentialsUitOmgeving()` of een nieuw bestand dat `api_clients` in `app_settings` upsert, laat G2 of G13 falen;
+de constante `SUPABASE_CLIENTS_KEY` hernoemen houdt G13 groen EN draaiend; de oude Engelse G2-zin terug laat G2 en
+OV3 falen.
+
+Afwijkingen van de spec van deze ronde, met reden (twee critici): de G2-zin gaat over het Platform, niet "geen
+token van Ctrl PPC" (dat token bestaat; open vraag 4 in plaats van een verwijzing naar een vraag die niet bestond);
+de MCC-zin noemt "van het bureau of van Ctrl PPC" (Ctrl PPC heeft zelf een MCC met adverteerderstoegang); twee
+extra open vragen die het indienen tegenhouden (eigen token, `GOOGLE_GA4_SC_KOPPELEN`); vraag 3 noemt de migratie
+en `clearApiClients` als schrijvers, met het herstel in vier stappen; G6 en G13 als gedragstoets of zonder
+voorwaarde; "kan nog afronden" en "als het ontkoppelen zelf lukt" in de ontkoppelalinea. Daardoor zegt het
+statusscript nu 6 punten "niet indienbaar" (5 indienen + 1 merge) in plaats van 4. Niet overgenomen: een
+attributieregel met modelnaam (AGENTS.md: geen modelnamen in commitberichten) en `scripts/gates.sh` (in deze ronde
+niet toegestaan; tsc, hygiene en de tests apart gedraaid).
+
 ## Alleen met een server, browser of Vercel te bewijzen (niet gedaan)
 
 1. `npx next build` (zonder draaiende server): `/privacy` en `/privacy/en` statisch (○).
@@ -218,7 +300,15 @@ nemen", maar twee critici vonden beweringen die de code niet waarmaakt; die zijn
 4. 390 px: `ALLEEN=privacy node scripts/rookproef.mjs` (de rookproef kent beide pagina's nu, met `article[lang=nl|en]`).
 5. In de browser: Limited Use-zin zichtbaar met werkende link; de taalwissellinks werken; `<link rel="alternate" hreflang>`
    en canonical in de `<head>`.
-6. VÓÓR de merge: `LLM_BASE_URL` in Vercel Production en Preview op OpenRouter (open vraag 7; anders falen de
+6. VÓÓR de merge: `LLM_BASE_URL` in Vercel Production en Preview op OpenRouter (open vraag 8; anders falen de
    analyses dicht). Op Vercel na de merge: beide 200 (bewijst dat beide `.md`'s in de functie zitten); functieregio
    Dublin (dub1). De gekozen URL pas in Google Auth Platform, Branding, als het statusscript niet meer "NIET
    INDIENBAAR BIJ GOOGLE" zegt.
+7. **Ontkoppelen, live** (alleen met akkoord van de eigenaar: het is een echte intrekking): kaart naar "Niet
+   verbonden" zonder waarschuwing; Ctrl PPC staat niet meer in myaccount.google.com/permissions. Daarna opnieuw koppelen.
+8. **Vercel**: `GOOGLE_GA4_SC_KOPPELEN` in Production en Preview niet op `aan` (open vraag 9); `GOOGLE_ADS_REFRESH_TOKEN`
+   staat er niet (`docs/google-bureautoken.md` zegt dat; niet aannemen).
+9. **Database** (alleen lezen, `scripts/supabase-sql.mjs`): `merchant_product_snapshots` heeft 0 rijen (8 december
+   2026: 0). Zijn het er meer, dan klopt "lezen wij niet" niet meer en moeten §2.2 en §4 de opgeslagen gegevens noemen.
+   `app_settings.api_clients` (8 december 2026: 74, waarvan 70 Google Ads): zodra hij leeg is en de stappen uit open
+   vraag 3 gedaan zijn, mag die vraag weg.

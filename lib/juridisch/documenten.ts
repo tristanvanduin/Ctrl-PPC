@@ -122,6 +122,11 @@ export function staatOpenPuntInTekst(v: OpenVraag, tekst: string): boolean {
   return tekst.split(SLOT_VOORWAARDEN).join("").includes(v.fragment);
 }
 
+/** Staat het open punt in de Engelse privacytekst? Letterlijk op `fragmentEn`; zonder fragmentEn nooit. */
+export function staatOpenPuntInEngelseTekst(v: OpenVraag, tekst: string): boolean {
+  return Boolean(v.fragmentEn) && tekst.includes(v.fragmentEn as string);
+}
+
 /** Wat in de ingevulde privacytekst een tekstwijziging vraagt: zichtbaar onaf, of de Limited Use-zin of zijn link weg. */
 export function privacyTekstwijzigingen(pad: string, tekst: string): string[] {
   const uit: string[] = [];
@@ -210,15 +215,31 @@ export function juridischeSitemapRegels(publicatie: { privacy: boolean; voorwaar
  * Limited Use-zin. `fragment` is letterlijke tekst uit de bron: zolang die er staat, noemt
  * scripts/juridisch-status.ts het punt. Zonder fragment blijft de vraag staan tot hij hier weg gaat.
  *
+ * Per taal een fragment. Een vraag over het privacybeleid met `fragment` heeft ook `fragmentEn`: de
+ * letterlijke tekst van dezelfde passage in docs/juridisch/privacy-statement.en.md. De vraag geldt zolang
+ * de passage in een van BEIDE talen staat (review 8 december 2026: met alleen het Nederlandse fragment
+ * hield een passage die nog in de Engelse tekst stond, het indienen niet meer tegen, terwijl de Engelse
+ * pagina de Branding-URL is). De voorwaarden zijn er alleen in het Nederlands: daar geen fragmentEn.
+ *
  * `houdtTegen` scheidt publiceren van de volgende stappen. Publiceerbaar is niet hetzelfde als indienbaar:
  *   - "indienen": de pagina mag live, maar NIET als privacybeleid bij Google worden ingediend zolang dit
  *     punt geldt (de tekst beschrijft een gebruik buiten Limited Use, en de beoordelaar leest dat naast de
- *     Limited Use-verklaring). statusTekst meldt dan "PUBLICEERBAAR, NIET INDIENBAAR BIJ GOOGLE".
+ *     Limited Use-verklaring, of een bewering die alleen klopt als een instelling buiten de repo goed staat).
+ *     statusTekst meldt dan "PUBLICEERBAAR, NIET INDIENBAAR BIJ GOOGLE". Een vraag zonder fragment (de
+ *     controle van GOOGLE_GA4_SC_KOPPELEN in Vercel) blijft staan tot hij hier weg gaat.
  *   - "merge": een omgevingscontrole die vóór het samenvoegen afgevinkt moet zijn (de code valt anders
  *     dicht in productie). Er is geen fragment dat dit kan zien; het punt blijft staan tot het hier weg gaat.
  */
 export type HoudtTegen = "indienen" | "merge";
-export interface OpenVraag { bron: string; fragment?: string; vraag: string; houdtTegen?: HoudtTegen }
+export interface OpenVraag {
+  bron: string;
+  /** Letterlijk uit `bron` (de Nederlandse tekst). */
+  fragment?: string;
+  /** Letterlijk uit PRIVACY_EN_BRON; verplicht bij een privacyvraag met `fragment`. */
+  fragmentEn?: string;
+  vraag: string;
+  houdtTegen?: HoudtTegen;
+}
 
 export const OPEN_VRAGEN: OpenVraag[] = [
   {
@@ -228,18 +249,28 @@ export const OPEN_VRAGEN: OpenVraag[] = [
   {
     bron: PRIVACY_BRON,
     fragment: "intern overzicht van alle klanten",
+    fragmentEn: "internal overview of all clients",
     houdtTegen: "indienen",
     vraag: "Paragraaf 4, Wie ze inziet: de tekst zegt nu wat de code doet: de platformbeheerders hebben technisch toegang tot alle bureaus (lib/auth/scope.ts, ALL_CLIENTS) en zien in God Mode (app/api/platform/god-mode/route.ts) per klant de naam met kosten, conversies, conversiewaarde en ROAS van de vorige maand, over alle kanalen en dus met Google Ads, niet geanonimiseerd en zonder aanleiding. Dat valt buiten de vier gevallen waarin Limited Use lezen door mensen toestaat (toestemming, beveiliging, wet, geaggregeerd en geanonimiseerd). MOET GESLOTEN ZIJN VÓÓR HET INDIENEN BIJ GOOGLE: God Mode anonimiseren of Google Ads eruit halen (code), en daarna deze passage in beide talen terugbrengen tot de vier gevallen. De test (G13) eist dat de tekst het overzicht noemt zolang de route namen en cijfers per klant geeft.",
   },
   {
     bron: PRIVACY_BRON,
     fragment: "bestemd voor de gebruikers van het bureau dat koppelde",
+    fragmentEn: "intended for the users of the agency that connected",
     houdtTegen: "indienen",
-    vraag: "Paragraaf 4, Met wie wij ze delen: GET /api/google-ads?action=customers geeft elke ingelogde gebruiker, zonder bureaucontrole, de accountlijst van het platform-MCC (app/api/google-ads/route.ts; blokkade 1 in docs/google-verificatie-aanvraag.md), en saveApiClients schrijft die lijst naar de gedeelde rij app_settings.api_clients. De tekst zegt daarom \"bestemd voor\". Vóór het indienen de route afschermen (credentialsVoorBureau, bureau uit de sessie); daarna mag de zin sterker.",
+    vraag: "Paragraaf 4, Met wie wij ze delen: de accountlijst-route is afgeschermd (GET /api/google-ads?action=customers eist connection:manage en leest alleen met de koppeling van het eigen bureau, lib/tenancy/google-accountlijst.ts; G13), en saveApiClients heeft geen aanroeper meer. Wat nog geldt: de gedeelde rij app_settings.api_clients bevat nog de lijst die op 19 augustus 2026 voor het laatst is geschreven, met naam en id van 70 Google Ads-accounts uit het platform-MCC, en elke ingelogde gebruiker van elk bureau leest hem (RLS van migratie 115; de zijbalk en de pagina Klanten via loadApiClients in lib/clients.ts, met een kopie in localStorage, rm-dashboard-api-clients). Er schrijft ook nog code naar die rij: de eenmalige migratie die de zijbalk bij elke start aanroept (lib/migrate-to-supabase.ts) zet een lokale kopie terug zolang de vlag rm-dashboard-supabase-migrated ontbreekt, en clearApiClients (lib/clients.ts) verwijdert hem; via /api/data lukt dat alleen een platformbeheerder. Daarom blijft de tekst \"bestemd voor\" en niet \"alleen zichtbaar voor\". Vóór het indienen, in deze volgorde: (1) de api_clients-stap uit lib/migrate-to-supabase.ts halen; (2) loadApiClients de lokale kopie laten wissen als de rij leeg is of ontbreekt (nu blijft elke browser die hem had de accounts tonen via getApiClients); (3) de zijbalk en Klanten uit accounts laten lezen (open vraag 1 in docs/google-accountkeuze.md); (4) pas dan de rij api_clients leegmaken of verwijderen. Daarna mag de zin sterker, in beide talen.",
+  },
+  {
+    bron: PRIVACY_BRON,
+    fragment: "valt niet terug op een eigen koppeling of token van Ctrl PPC",
+    fragmentEn: "does not fall back on Ctrl PPC's own connection or token",
+    houdtTegen: "indienen",
+    vraag: "Paragraaf 4, Welke toegang wij vragen: het Platform (app/ en lib/) leest Google alleen met de koppeling van het bureau (googleToegangVoorBureau en -Klant in lib/tenancy/credentials.ts; de nachtsync zonder terugvaltoken; G2). Maar Ctrl PPC heeft nog een eigen token: de functie credentialsUitOmgeving in lib/tenancy/credentials.ts leest GOOGLE_ADS_REFRESH_TOKEN en GOOGLE_ADS_MANAGER_CUSTOMER_ID, scripts/backfill-google-ads.ts gebruikt dat om met het MCC van het platform Google Ads-data te lezen voor de klanten uit app_settings.api_clients en weg te schrijven naar dezelfde tabellen, en scripts/get-refresh-token.ts maakt zo'n token aan. De tekst zegt daarom alleen dat het Platform niet terugvalt, niet dat er geen token van Ctrl PPC bestaat. Een beoordelaar kan het lezen als \"Ctrl PPC heeft geen eigen toegang\". Besluit eigenaar vóór het indienen: het backfill-script naar googleToegangVoorKlant omzetten (lezen met de koppeling van het bureau) en credentialsUitOmgeving weghalen, of het platformtoken intrekken (myaccount.google.com/permissions) en uit .env.local en Vercel halen. Daarna deze vraag weg; G2 eist dat elk script met het omgevingstoken hier genoemd wordt.",
   },
   {
     bron: PRIVACY_BRON,
     fragment: "platformbrede totalen",
+    fragmentEn: "platform-wide totals",
     houdtTegen: "indienen",
     vraag: "Paragrafen 2.4 en 4: Google Ads-cijfers tellen mee in de publieke totalen op de homepage (app/api/public/platform-pulse/route.ts, zonder minimumaantal klanten) en in de benchmarks die bureau B ziet met cijfers van bureau A (lib/benchmark/cel.ts, met drempel). De tekst zegt dat. Besluit eigenaar vóór het indienen bij Google: passen de homepage-teller en de benchmarks bij Limited Use? Zo niet, Google-data daaruit weren (code) en deze passages in beide talen aanpassen.",
   },
@@ -250,12 +281,13 @@ export const OPEN_VRAGEN: OpenVraag[] = [
   },
   {
     bron: PRIVACY_BRON,
-    fragment: "beëindigt hem niet",
-    vraag: "Paragraaf 4, ontkoppelen: de tekst klopt zowel met de huidige code (na Ontkoppelen valt de sync terug op het platformtoken, credentialsVoorBureau; geen revoke bij Google; markeerKoppelingFout laat een bij Google ingetrokken token in de kluis staan tot Ontkoppelen) als zonder die terugval en met een revoke. Verandert dat in de code, leg deze passage dan opnieuw tegen de code (mag dan sterker, bijvoorbeeld 'wij trekken de toegang ook bij Google in').",
+    houdtTegen: "indienen",
+    vraag: "Paragraaf 4, Welke toegang wij vragen: de tekst zegt dat het koppelen van Google Analytics 4 en Google Search Console \"op dit moment uit\" staat. Dat hangt af van GOOGLE_GA4_SC_KOPPELEN in Vercel (alleen precies \"aan\" zet het aan, providerAangeboden in lib/tenancy/oauth-providers.ts), en dat ziet geen toets. Controleer vóór het indienen met vercel env ls (of het dashboard) dat die variabele in Production en Preview niet op aan staat, niet aannemen. Staat hij aan, dan paragraaf 4 in beide talen aanpassen. Afvinken = deze vraag hier weghalen.",
   },
   {
     bron: PRIVACY_BRON,
     fragment: "adviesgeschiedenis",
+    fragmentEn: "advice history",
     vraag: "Paragrafen 4 en 7: de adviesgeschiedenis (agency_memory_events) weigert elke DELETE via een trigger (migraties 091 en 093) en kan vrije tekst met zoekterm- en campagnenamen bevatten. De tekst belooft verwijdering bij het einde van de overeenkomst; dat kan vandaag alleen door een beheerder die de trigger tijdelijk uitzet. Besluit: zo vastleggen (draaiboek), of de opruiming in code bouwen.",
   },
   {
@@ -264,15 +296,11 @@ export const OPEN_VRAGEN: OpenVraag[] = [
   },
   {
     bron: PRIVACY_BRON,
-    vraag: "Paragrafen 2.2 en 4: Google Merchant Center wordt gelezen met het token van het platform uit de omgeving (app/api/sync/merchant/route.ts), op hetzelfde OAuth-project als Google Ads. Met welke scope is GOOGLE_ADS_REFRESH_TOKEN uitgegeven, en valt Merchant onder de verificatieaanvraag? De tekst zegt nu dat Merchant buiten de koppeling van het bureau valt.",
-  },
-  {
-    bron: PRIVACY_BRON,
     vraag: "Paragraaf 7, logs: de bewaartermijn van de applicatielogs bij Vercel en de logs bij Supabase staat niet in de repo. De tekst zegt \"volgens de bewaartermijn die die dienstverleners hanteren\"; de concrete termijn uit de dashboards halen en eventueel noemen.",
   },
   {
     bron: PRIVACY_BRON,
-    vraag: "Google-verificatie: de Branding-URL in Google Auth Platform moet exact gelijk zijn aan een footerlink. Aanbevolen: https://www.ctrlppc.com/privacy/en (Engels, voor de beoordelaar; de footerlink \"Privacy\"); https://www.ctrlppc.com/privacy (\"Privacy (NL)\") kan ook. Werk na het samenvoegen de checklist in docs/google-verificatie-aanvraag.md bij (die staat op een andere branch en noemt nog /privacy als niet-bestaande pagina): Branding-URL /privacy/en, en afvinken wat deze ronde oplost (pagina live, publiek, Limited Use-zin, footerlink). De Limited Use-zin op de homepage of in de FAQ is een aparte, nog open stap. Verder: vercel.json zet geen regions (de functieregio Dublin staat alleen in het dashboard), en het adres is zonder postcode opgegeven.",
+    vraag: "Google-verificatie: de Branding-URL in Google Auth Platform moet exact gelijk zijn aan een footerlink. Aanbevolen: https://www.ctrlppc.com/privacy/en (Engels, voor de beoordelaar; de footerlink \"Privacy\"); https://www.ctrlppc.com/privacy (\"Privacy (NL)\") kan ook. Werk na het samenvoegen de checklist in docs/google-verificatie-aanvraag.md bij (die noemt nog /privacy als niet-bestaande pagina, en zegt in \"Let op bij die laatste alinea\" dat \"only visible to users of that agency\" klopt; dat klopt pas als de vraag over app_settings.api_clients hierboven gesloten is): Branding-URL /privacy/en, en afvinken wat deze ronde oplost (pagina live, publiek, Limited Use-zin, footerlink). De Limited Use-zin op de homepage of in de FAQ is een aparte, nog open stap. Verder: vercel.json zet geen regions (de functieregio Dublin staat alleen in het dashboard), en het adres is zonder postcode opgegeven.",
   },
   {
     bron: VOORWAARDEN_BRON,
@@ -286,14 +314,16 @@ export const OPEN_VRAGEN: OpenVraag[] = [
   },
 ];
 
-/** De open vragen die nog gelden: zonder fragment altijd, met fragment zolang het in de bron staat. */
+/** De open vragen die nog gelden: zonder fragment altijd, met fragment zolang het in de bron staat of fragmentEn in de Engelse tekst. */
 export function geldendeOpenVragen(lees: Lezer = standaardLezer): { bron: string; vraag: string; houdtTegen?: HoudtTegen }[] {
   const cache = new Map<string, string>();
   const bron = (pad: string) => {
     if (!cache.has(pad)) { try { cache.set(pad, lees(pad)); } catch { cache.set(pad, ""); } }
     return cache.get(pad) ?? "";
   };
-  return OPEN_VRAGEN.filter((v) => !v.fragment || staatOpenPuntInTekst(v, bron(v.bron))).map(({ bron: b, vraag, houdtTegen }) => (houdtTegen ? { bron: b, vraag, houdtTegen } : { bron: b, vraag }));
+  return OPEN_VRAGEN.filter((v) =>
+    !v.fragment || staatOpenPuntInTekst(v, bron(v.bron)) || staatOpenPuntInEngelseTekst(v, bron(PRIVACY_EN_BRON)),
+  ).map(({ bron: b, vraag, houdtTegen }) => (houdtTegen ? { bron: b, vraag, houdtTegen } : { bron: b, vraag }));
 }
 
 /**
