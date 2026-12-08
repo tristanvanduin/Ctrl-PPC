@@ -4,6 +4,7 @@ import {
   type RsaAssetApiResult, type AdMetaApiResult, type DisplayImageAssetApiResult,
 } from "./google-ads-rsa-transform";
 import { recordFetchFailure } from "./fetch-failures";
+import { googleAdsHttpFout, googleAdsStroomFout } from "./google-ads-fout";
 import { logger } from "@/lib/logger";
 import type { RuweRegioRij, GeoDoelLabel } from "@/lib/geo/region-rows";
 import { exchangeRefreshToken } from "./google-oauth";
@@ -78,7 +79,16 @@ export interface GoogleAdsCampaignMetrics extends GoogleAdsMetrics {
   videoQuartileP100: number;
 }
 
-/** Campagnetypes waarbij video-metrics betekenis hebben (anders is het ruis). */
+/**
+ * Campagnetypes waarbij video-metrics betekenis hebben (anders is het ruis).
+ *
+ * Alleen voor het LEZEN van opgeslagen campaign_type: DISCOVERY staat erin voor rijen uit oudere syncs.
+ * In een GAQL-filter hoort DISCOVERY niet: AdvertisingChannelType kent die waarde in v23 niet meer
+ * (developers.google.com/google-ads/api/fields/v23/campaign#campaign.advertising_channel_type:
+ * DEMAND_GEN DISPLAY HOTEL LOCAL LOCAL_SERVICES MULTI_CHANNEL PERFORMANCE_MAX SEARCH SHOPPING SMART
+ * TRAVEL UNKNOWN UNSPECIFIED VIDEO), en Google weigert de hele query dan met queryError.BAD_ENUM_CONSTANT.
+ * lib/api/__gaql_enums_test.ts houdt de filters tegen die lijst.
+ */
 export const VIDEO_CAMPAIGN_TYPES = ["VIDEO", "DEMAND_GEN", "DISCOVERY", "MULTI_CHANNEL"];
 
 export function isVideoCampaignType(type: string | null | undefined): boolean {
@@ -271,8 +281,9 @@ async function queryGoogleAds(
   );
 
   if (!response.ok) {
-    const error = await response.text();
-    throw new Error(`Google Ads API error (${response.status}): ${error}`);
+    // De kern (status, errorCode, melding, veldpad, waarde) vooraan, de ruwe body erachter: zie
+    // lib/api/google-ads-fout.ts. Zonder dat viel de opgeslagen melding af vóór errorCode.
+    throw new Error(googleAdsHttpFout(response.status, await response.text()));
   }
 
   const data = await response.json();
@@ -287,9 +298,9 @@ async function queryGoogleAds(
     if (batch?.error) {
       const e = batch.error as { code?: number; status?: string; message?: string; details?: unknown };
       // De details mee: daarin staat de subcode (bijv. authenticationError CUSTOMER_NOT_FOUND), en
-      // die bepaalt of het een toegangsfout is (lib/sync/toegangsfout.ts).
-      const details = e.details && e.message ? ` ${JSON.stringify(e.details)}` : "";
-      throw new Error(`Google Ads API error (stream ${e.code ?? "?"}): ${e.status ?? ""} ${e.message ?? JSON.stringify(e)}${details}`.trim());
+      // die bepaalt of het een toegangsfout is (lib/sync/toegangsfout.ts). googleAdsStroomFout zet
+      // de errorCode, melding en het veldpad ook in de kern vooraan.
+      throw new Error(googleAdsStroomFout(e));
     }
     if (batch.results) {
       rows.push(...batch.results);
@@ -479,7 +490,7 @@ export async function toegankelijkeKlanten(
     headers: { "Authorization": `Bearer ${accessToken}`, ...developerTokenHeader(cred) },
   });
   if (!lijst.ok) {
-    throw new Error(`Google Ads API error (${lijst.status}): ${await lijst.text()}`);
+    throw new Error(googleAdsHttpFout(lijst.status, await lijst.text()));
   }
   const data = (await lijst.json()) as { resourceNames?: unknown[] };
   const ids = [...new Set((data.resourceNames ?? []).map((n) => String(n).replace(/\D/g, "")).filter(Boolean))];
@@ -2780,7 +2791,19 @@ async function regionPerformance(
       };
     });
 
-    const labels = await resolveGeoTargets(credentials, customerId, [...new Set(ruw.map((r) => r.geoTargetState).filter(Boolean))]);
+    // Twee queries, één bron in de foutverzamelaar: zeg in de melding WELKE faalde. Live (8 december
+    // 2026) faalden ads_region_monthly en _daily met HTTP 400 INVALID_ARGUMENT, terwijl de geo-query
+    // op dezelfde view met dezelfde WHERE slaagde. Volgens de v23-referentie is deze query geldig
+    // (segments.geo_target_state mag met geographic_view in FROM, ook naast segments.date/month en
+    // deze metrics: developers.google.com/google-ads/api/fields/v23/segments#segments.geo_target_state),
+    // en de namenquery ook (geo_target_constant.resource_name is filterbaar). De oorzaak staat dus pas
+    // vast als de volgende sync de errorCode en het veldpad laat zien (lib/api/google-ads-fout.ts).
+    let labels: Map<string, GeoDoelLabel>;
+    try {
+      labels = await resolveGeoTargets(credentials, customerId, [...new Set(ruw.map((r) => r.geoTargetState).filter(Boolean))]);
+    } catch (e) {
+      throw new Error(`staatnamen (FROM geo_target_constant): ${e instanceof Error ? e.message : String(e)}`);
+    }
     return { rows: ruw, labels };
   } catch (err) {
     // Ook de maandvraag noteert zijn fout (kettingtest, zie de geo-vraag hierboven).
@@ -3220,6 +3243,8 @@ export async function getAdGroupTargetingSettings(
   customerId: string
 ): Promise<AdGroupTargetingInfo[]> {
   try {
+    // DEMAND_GEN en niet DISCOVERY: die waarde bestaat in v23 niet meer en maakt de query ongeldig
+    // (zie VIDEO_CAMPAIGN_TYPES). Discovery-campagnes zijn door Google omgezet naar Demand Gen.
     const rows = await queryGoogleAds(credentials, customerId, `
       SELECT
         campaign.name,
@@ -3228,7 +3253,7 @@ export async function getAdGroupTargetingSettings(
       FROM ad_group
       WHERE campaign.status = 'ENABLED'
         AND ad_group.status = 'ENABLED'
-        AND campaign.advertising_channel_type IN ('DISPLAY', 'VIDEO', 'DISCOVERY')
+        AND campaign.advertising_channel_type IN ('DISPLAY', 'VIDEO', 'DEMAND_GEN')
       LIMIT 100
     `);
     return rows.map((row) => {
@@ -3264,13 +3289,14 @@ export async function getCampaignFrequencyCaps(
   customerId: string
 ): Promise<FrequencyCapInfo[]> {
   try {
+    // DEMAND_GEN en niet DISCOVERY, zie getAdGroupTargetingSettings.
     const rows = await queryGoogleAds(credentials, customerId, `
       SELECT
         campaign.name,
         campaign.frequency_caps
       FROM campaign
       WHERE campaign.status = 'ENABLED'
-        AND campaign.advertising_channel_type IN ('DISPLAY', 'VIDEO', 'DISCOVERY')
+        AND campaign.advertising_channel_type IN ('DISPLAY', 'VIDEO', 'DEMAND_GEN')
     `);
     return rows.map((row) => {
       const c = row.campaign as Record<string, unknown>;
@@ -3536,6 +3562,11 @@ export async function getVideoPlacementsByMonth(
   endDate: string
 ): Promise<VideoPlacementRow[]> {
   try {
+    // Geen 'DISCOVERY' in het filter: die enumwaarde bestaat in v23 niet meer (Discovery-campagnes
+    // zijn Demand Gen geworden), en één onbekende waarde maakt de hele query ongeldig (HTTP 400,
+    // queryError.BAD_ENUM_CONSTANT; live 8 december 2026, ads_video_placements). De velden zelf
+    // mogen met detail_placement_view in FROM, ook metrics.video_trueview_views
+    // (developers.google.com/google-ads/api/fields/v23/detail_placement_view, filter "Yes, it is").
     const rows = await queryGoogleAds(credentials, customerId, `
       SELECT
         campaign.id,
@@ -3552,7 +3583,7 @@ export async function getVideoPlacementsByMonth(
         metrics.video_trueview_views
       FROM detail_placement_view
       WHERE segments.date BETWEEN '${startDate}' AND '${endDate}'
-        AND campaign.advertising_channel_type IN ('VIDEO', 'DEMAND_GEN', 'DISCOVERY')
+        AND campaign.advertising_channel_type IN ('VIDEO', 'DEMAND_GEN')
         AND metrics.cost_micros > 0
       ORDER BY metrics.cost_micros DESC
       LIMIT 1000

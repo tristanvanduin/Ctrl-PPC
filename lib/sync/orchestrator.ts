@@ -57,7 +57,7 @@ import {
   type GoogleAdsCredentials,
 } from "../api/google-ads";
 import { addYears } from "../analysis/helpers";
-import { rsaAssetToDbRow, adMetaToDbRow, displayImageAssetToDbRow } from "../api/google-ads-rsa-transform";
+import { rsaAssetToDbRow, adMetaToDbRow, displayImageAssetToDbRow, eenRijPerAd } from "../api/google-ads-rsa-transform";
 // De zoekterm-query splitst rijen per match-type (segments.search_term_match_type); de
 // dedup verderop kent dat segment niet en zou een van de rijen weggooien MET zijn metrics.
 // Eerst optellen, dan pas dedupliceren.
@@ -69,6 +69,7 @@ import { dashboardConversionActionIds } from "@/lib/analysis/channel-conversion-
 import { schrijftabel } from "@/lib/data-access/feitentabellen";
 import { projecteerNaarFactCore } from "./projectie";
 import { withFetchFailures, hasFetchFailure, currentFetchFailures } from "../api/fetch-failures";
+import { foutKern } from "../api/google-ads-fout";
 import { toegangsfout as toegangsfoutVan, eersteToegangsfout, TOEGANG_VERLOPEN, type Toegangsfout } from "./toegangsfout";
 import { leegTerwijlDataBestond } from "./leeg-antwoord";
 import { maandagVanWeek } from "../api/google-weekvensters";
@@ -288,6 +289,17 @@ export async function appendBatch(
 }
 
 
+/**
+ * De meldingen van de gefaalde getters, ontdubbeld, als " (melding; melding)". Per melding de KERN
+ * (lib/api/google-ads-fout.ts: status, errorCode, Google-melding, veldpad, waarde), niet de eerste
+ * 300 tekens: die vielen bij een Google-fout vóór de errorCode af, en dan stond in
+ * sync_runs.dataset_results alleen "INVALID_ARGUMENT" (8 december 2026).
+ */
+function ophaalMeldingen(bronnen: readonly string[]): string {
+  const meldingen = [...new Set(currentFetchFailures().filter((f) => bronnen.includes(f.source)).map((f) => foutKern(f.message, 600)))];
+  return meldingen.length > 0 ? ` (${meldingen.join("; ")})` : "";
+}
+
 // Welke getter voedt welke dataset. Expliciet, want dit is de enige plek waar de koppeling
 // tussen "de API-call faalde" en "deze tabel is niet bijgewerkt" wordt gelegd — en die koppeling
 // moet je kunnen nalezen zonder de dertig-voudige Promise.all te ontrafelen.
@@ -500,7 +512,9 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
     // Nu zegt de statusrij failed, of toegang_verlopen als de toegang weg is; de laatste GESLAAGDE
     // sync blijft staan (niet meegestuurd).
     const toegang = toegangsfoutVan(errMsg);
-    const samenvatting = toegang ? `Toegang verlopen of ingetrokken (opnieuw koppelen): ${errMsg}` : `API fetch failed: ${errMsg}`;
+    // Herkennen op de volle melding, opslaan als kern (zonder de ruwe Google-body erachter).
+    const kern = foutKern(errMsg, 1000);
+    const samenvatting = toegang ? `Toegang verlopen of ingetrokken (opnieuw koppelen): ${kern}` : `API fetch failed: ${kern}`;
     const finishedAt = new Date().toISOString();
     if (runId) {
       await supabase.from("sync_runs").update({
@@ -570,8 +584,7 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
     if (gefaald.length > 0) {
       // De oorspronkelijke melding mee (kettingtest): zonder die kon het eindpad een 401 niet als
       // toegangsfout herkennen, en zag niemand in de run waarom een dataset faalde.
-      const meldingen = [...new Set(currentFetchFailures().filter((f) => gefaald.includes(f.source)).map((f) => f.message.slice(0, 300)))];
-      const result = { name, rows: 0, success: false, error: `ophalen mislukt: ${gefaald.join(", ")}${meldingen.length > 0 ? ` (${meldingen.join("; ")})` : ""}` };
+      const result = { name, rows: 0, success: false, error: `ophalen mislukt: ${gefaald.join(", ")}${ophaalMeldingen(gefaald)}` };
       datasetResults.push(result);
       return result;
     }
@@ -963,8 +976,10 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
     syncDataset("ads_negative_keywords", () => replaceBatch(supabase, "ads_negative_keywords",
       negativesToDbRows([...adGroupNegRaw, ...campaignNegRaw, ...sharedNegRaw], clientId, now) as unknown as Record<string, unknown>[],
       clientId)),
+    // Eén rij per ad: dezelfde ad in twee ad groups gaf twee rijen met sleutel (client_id, ad_id) in
+    // één upsert, en Postgres weigert dan het hele blok (eenRijPerAd, 8 december 2026).
     syncDataset("google_ads_ad_meta", () => upsertBatch(supabase, "google_ads_ad_meta",
-      adMetaRaw.map((r) => adMetaToDbRow(r, clientId)),
+      eenRijPerAd(adMetaRaw).map((r) => adMetaToDbRow(r, clientId)),
       "client_id,ad_id")),
   ]);
 
@@ -1040,7 +1055,9 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
     const uitkomsten = await syncGoogleDagen({
       haal: async (tabel, stuk) => {
         const rijen = await haal(tabel, stuk);
-        if (hasFetchFailure(BRON[tabel])) return { rijen, fout: BRON[tabel] };
+        // De melding mee, niet alleen de getternaam: anders zei ads_region_daily alleen "ophalen
+        // mislukt: getRegionPerformanceByDay" en stond de oorzaak nergens (8 december 2026).
+        if (hasFetchFailure(BRON[tabel])) return { rijen, fout: `${BRON[tabel]}${ophaalMeldingen([BRON[tabel]])}` };
         // Leeg terwijl er in dit stuk al accountdagen staan (kettingtest, G-d1): niet als gevuld
         // tellen, anders schuift de dagstand op over dagen die nooit binnenkwamen. Alleen op
         // accountniveau; landen, regio's en de trechter mogen legitiem leeg zijn.

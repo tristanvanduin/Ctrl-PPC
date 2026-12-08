@@ -2,13 +2,17 @@
 // van HET EIGEN bureau vastleggen in `accounts`. Alle regels staan in lib/tenancy/google-accountkeuze.ts
 // (eigen bureau uit de sessie, alleen de verse serverlijst, ander bureau geweigerd, één account per
 // klant); deze route doet alleen HTTP. Geen antwoord bevat een token of een ruwe Google-fout.
+import { after } from "next/server";
 import { getAuthUser } from "@/lib/auth/server";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { leesAccountsVoorKeuze, toegangGoogleAccountkeuze, valideerKeuzes, verwerkAccountKeuzes } from "@/lib/tenancy/google-accountkeuze";
+import { planEersteSync } from "@/lib/sync/eerste-sync";
 
 export const dynamic = "force-dynamic";
-// Een verse Google-lijst plus hoogstens 200 inserts na elkaar.
-export const maxDuration = 120;
+// Een verse Google-lijst plus hoogstens 200 inserts na elkaar, en daarna (na het antwoord, in after())
+// de eerste syncs van de nieuwe klanten: after() loopt binnen DEZE maxDuration (lib/sync/eerste-sync.ts).
+// 300 s: hoogstens drie syncs van tot 120 s, twee tegelijk. /api/sync/cron draait al met 600, dus het plan kan het.
+export const maxDuration = 300;
 
 export async function GET() {
   const toegang = toegangGoogleAccountkeuze(await getAuthUser());
@@ -22,6 +26,7 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
+  const startMs = Date.now();
   const toegang = toegangGoogleAccountkeuze(await getAuthUser());
   if (!toegang.ok) return Response.json({ error: toegang.error }, { status: toegang.status });
   const db = getSupabaseAdmin();
@@ -38,5 +43,8 @@ export async function POST(request: Request) {
 
   const uit = await verwerkAccountKeuzes(db, { agencyId: toegang.agencyId, scope: toegang.scope }, keuzes.keuzes);
   if (!uit.ok) return Response.json({ error: uit.error, reden: uit.reden ?? null }, { status: uit.status });
-  return Response.json({ resultaten: uit.resultaten });
+  // Nieuwe klanten krijgen hun eerste sync vanzelf, op de achtergrond: niemand hoeft per klant te klikken.
+  // Wat er nu niet in past (aantal, quota, tijd), pakt de nachtsync op.
+  const eersteSync = planEersteSync(db, { agencyId: toegang.agencyId, resultaten: uit.resultaten, startMs, maxDurationMs: maxDuration * 1000 }, after);
+  return Response.json({ resultaten: uit.resultaten, eersteSync });
 }

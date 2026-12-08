@@ -118,6 +118,17 @@ class FakeQueryBuilder {
     if (fout) return Promise.resolve(resolve({ data: null, error: { message: fout } }));
     if (this.pendingUpsert) {
       const { rows, sleutels } = this.pendingUpsert;
+      // Zoals Postgres: twee rijen met dezelfde sleutel in ÉÉN upsert is een fout voor het hele blok
+      // (google_ads_ad_meta, 8 december 2026: dezelfde ad in twee ad groups). Zonder dit liet de nep
+      // de tweede rij gewoon de eerste overschrijven en zag geen kettingtest het.
+      const inBlok = new Set<string>();
+      for (const rij of rows) {
+        const sleutel = JSON.stringify(sleutels.map((k) => rij[k] ?? null));
+        if (inBlok.has(sleutel)) {
+          return Promise.resolve(resolve({ data: null, error: { message: "ON CONFLICT DO UPDATE command cannot affect row a second time", code: "21000" } as { message: string } }));
+        }
+        inBlok.add(sleutel);
+      }
       const tabel = (this.store.tables[this.table] ??= []);
       const geraakt: Row[] = [];
       for (const rij of rows) {
