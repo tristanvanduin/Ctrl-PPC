@@ -286,6 +286,10 @@ export const OPEN_VRAGEN: OpenVraag[] = [
   },
   {
     bron: PRIVACY_BRON,
+    vraag: "Paragrafen 2.2 en 4, Merchant Center: de tekst zegt \"Productgegevens uit Google Merchant Center lezen wij niet\". Live lezen kan niet (de scope adwords dekt Merchant niet; syncMerchantProductSnapshots en /api/sync/merchant toetsen de scope vóór elke aanroep, G6), maar syncMerchantProductSnapshots in lib/api/merchant-products.ts geeft opgeslagen snapshots uit merchant_product_snapshots wel door (fresh_cache, en stale_cache ook als de scope ontbreekt), en de nachtsync en de analyses gebruiken die. De zin klopt dus alleen zolang die tabel leeg is: op 8 december 2026 gelezen 0 rijen (alleen lezen). Er komen geen rijen bij zonder Merchant-scope. Vóór het indienen nog een keer tellen; zijn er rijen, dan die wissen, of paragraaf 2.2 en 4 in beide talen aanpassen. Structureel: de cache niet meer teruggeven als de scope ontbreekt (code); dan kan deze vraag weg. G6 eist deze vraag zolang de sync opgeslagen snapshots zonder scope doorgeeft.",
+  },
+  {
+    bron: PRIVACY_BRON,
     fragment: "adviesgeschiedenis",
     fragmentEn: "advice history",
     vraag: "Paragrafen 4 en 7: de adviesgeschiedenis (agency_memory_events) weigert elke DELETE via een trigger (migraties 091 en 093) en kan vrije tekst met zoekterm- en campagnenamen bevatten. De tekst belooft verwijdering bij het einde van de overeenkomst; dat kan vandaag alleen door een beheerder die de trigger tijdelijk uitzet. Besluit: zo vastleggen (draaiboek), of de opruiming in code bouwen.",
@@ -314,6 +318,18 @@ export const OPEN_VRAGEN: OpenVraag[] = [
   },
 ];
 
+/**
+ * Geldt deze open vraag nog? Zonder fragment altijd; anders zolang `fragment` in zijn eigen bron staat, of,
+ * ALLEEN bij een vraag over het privacybeleid, `fragmentEn` in de Engelse privacytekst. De grens ligt hier en
+ * niet alleen in de test (OV4): een voorwaardenvraag met per ongeluk een fragmentEn mag niet gaan gelden op
+ * wat er in de Engelse privacytekst staat (review 8 december 2026).
+ */
+export function openVraagGeldt(v: OpenVraag, bron: (pad: string) => string): boolean {
+  if (!v.fragment) return true;
+  if (staatOpenPuntInTekst(v, bron(v.bron))) return true;
+  return v.bron === PRIVACY_BRON && staatOpenPuntInEngelseTekst(v, bron(PRIVACY_EN_BRON));
+}
+
 /** De open vragen die nog gelden: zonder fragment altijd, met fragment zolang het in de bron staat of fragmentEn in de Engelse tekst. */
 export function geldendeOpenVragen(lees: Lezer = standaardLezer): { bron: string; vraag: string; houdtTegen?: HoudtTegen }[] {
   const cache = new Map<string, string>();
@@ -321,9 +337,7 @@ export function geldendeOpenVragen(lees: Lezer = standaardLezer): { bron: string
     if (!cache.has(pad)) { try { cache.set(pad, lees(pad)); } catch { cache.set(pad, ""); } }
     return cache.get(pad) ?? "";
   };
-  return OPEN_VRAGEN.filter((v) =>
-    !v.fragment || staatOpenPuntInTekst(v, bron(v.bron)) || staatOpenPuntInEngelseTekst(v, bron(PRIVACY_EN_BRON)),
-  ).map(({ bron: b, vraag, houdtTegen }) => (houdtTegen ? { bron: b, vraag, houdtTegen } : { bron: b, vraag }));
+  return OPEN_VRAGEN.filter((v) => openVraagGeldt(v, bron)).map(({ bron: b, vraag, houdtTegen }) => (houdtTegen ? { bron: b, vraag, houdtTegen } : { bron: b, vraag }));
 }
 
 /**

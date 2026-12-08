@@ -116,7 +116,7 @@ advertentieplatform toevoegt, laat de test falen en past eerst paragraaf 2.3, 4,
 Wat de toetsen NIET zien: of `LLM_BASE_URL` in Vercel Production en Preview op OpenRouter staat (zonder faalt elke
 analyse op Vercel dicht, `directeTerugvalGeweigerd`; controle VÓÓR de merge, open vraag 8), of
 `GOOGLE_GA4_SC_KOPPELEN` in Vercel uit staat (staat hij aan, dan klopt §4 niet meer; open vraag 9), of er
-Merchant-snapshots zijn opgeslagen (`merchant_product_snapshots`; "lezen wij niet" rust op 0 rijen), de bewaartermijn van logs bij Vercel en Supabase, en of de verwerkersvoorwaarden zijn
+Merchant-snapshots zijn opgeslagen (`merchant_product_snapshots`; "lezen wij niet" rust op 0 rijen; open vraag 14), de bewaartermijn van logs bij Vercel en Supabase, en of de verwerkersvoorwaarden zijn
 aanvaard. Die staan als open vraag hieronder.
 
 ## Open vragen voor de eigenaar
@@ -173,11 +173,31 @@ Een vraag met een tekstfragment geldt zolang de passage in de Nederlandse OF de 
     tot en met 5 als voorwaarde voor het indienen opnemen.
 12. `vercel.json` zet geen `regions` (Dublin staat alleen in het dashboard); het adres is zonder postcode opgegeven.
 13. Voorwaarden: "statutair gevestigd" en het maximumbedrag (zoals in de eerste ronde).
+14. **Merchant-snapshots**: "Productgegevens uit Google Merchant Center lezen wij niet" (2.2, 4) klopt alleen zolang
+    `merchant_product_snapshots` leeg is: `syncMerchantProductSnapshots` geeft opgeslagen snapshots door, ook zonder
+    Merchant-scope (`stale_cache`), aan de nachtsync, de maandanalyse en de zoektermanalyse. Gelezen op 8 december
+    2026: 0 rijen; zonder scope komen er geen bij. Vóór het indienen opnieuw tellen; structureel de cache niet meer
+    teruggeven zonder scope. G6 eist deze vraag zolang de sync dat doet. Houdt niets tegen.
 
 Opgelost en uit `OPEN_VRAGEN` gehaald (derde ronde): **ontkoppelen** (de code trekt nu in bij Google, G8) en
 **Merchant Center met het platformtoken** (Merchant wordt niet gelezen, G6). `AGENTS.md` noemt nog "God Mode en de
 accountlijst-route tegenover Limited Use" als open punt: de accountlijst-route is dicht, wat blijft is
-`app_settings.api_clients` (punt 3) en het eigen token (punt 4). `AGENTS.md` is in deze ronde bewust niet aangepast.
+`app_settings.api_clients` (punt 3) en het eigen token (punt 4). `AGENTS.md` is ook in de review-ronde niet aangepast:
+het is projectinstructie (via `CLAUDE.md`), en die wijzigt de eigenaar. Voorstel voor de zin daar: "Open punt: versie
+1.0 is niet door een jurist gecontroleerd; verder God Mode, de gedeelde klantenlijst `app_settings.api_clients`, het
+eigen Google-token van Ctrl PPC (backfill-script), de homepage-teller en de benchmarks, en de vlag
+`GOOGLE_GA4_SC_KOPPELEN` in Vercel; de actuele lijst geeft `scripts/juridisch-status.ts`."
+
+Review-ronde (8 december 2026), elk met een toets die zonder de reparatie faalt:
+- **G2** toetst het platformtoken op een deelverzameling: is het token helemaal weg (de oplossing van punt 4), dan
+  faalt G2 niet meer met "een terugval"; de else-tak eist dan dat punt 4 weg is.
+- **Ontkoppelen**: de nachtsync bewaart de credentials per bureau voor de hele run (`credPerBureau`, maxDuration
+  600 s) en start daarna nog klanten van een ontkoppeld bureau. De tekst zegt nu "tot hooguit tien minuten na het
+  ontkoppelen", met de nachtelijke ronde bij naam; G8 eist die woorden, dat elke route die Google-credentials
+  ophaalt hooguit 600 s loopt, dat trigger-sops (800 s) er zelf geen ophaalt en dat `vercel.json` geen duur verlengt.
+- **Merchant-snapshots**: punt 14 (G6, gedragstoets met een oude snapshotrij).
+- **fragmentEn alleen bij het privacybeleid**: `openVraagGeldt` kijkt alleen bij een privacyvraag naar de Engelse
+  tekst (OV7).
 
 ## Besloten in deze ronde
 
