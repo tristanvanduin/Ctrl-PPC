@@ -1,0 +1,230 @@
+// De laatste laag van de Google-maandanalyse: samenvatting bovenaan, nabewerking en keuring.
+//
+// WAAROM
+//
+// De eerste echte maandanalyse (Meubelvoorbeeld.com, november 2026) kreeg van de jury 3,5 uit 10.
+// De kwaliteitspoort keurde hem goed, en de zelfscore zei "Why-score 8,7, Actionability 9,2, Red
+// flags: Geen". Wat de poort niet zag, en wat hier wordt gekeurd op de tekst zoals de lezer hem
+// krijgt:
+//
+//  K1  "Account: Account" als object (32 keer in het document).
+//  K2  Twee aanbevelingen met dezelfde beslisregel.
+//  K3  Dezelfde handeling in meer dan twee secties (vijf keer: Recommendations, Tasks,
+//      Route-to-task, Hypotheses, Execution detail).
+//  K4  Tegenstrijdige statussen: stap 1 "OP SCHEMA", stap 13 "KRITIEK".
+//  K5  Een bronstap zonder data ("Source steps: 1, 6, 7" terwijl stap 6 geen data had).
+//  K6  De zelfscore van het model in de tekst.
+//  K7  Interne veldnamen: "Materiële step-signalen", "previous_value", "Interne structured data
+//      verborgen".
+//  K8  "target" terwijl er geen doelen zijn ingesteld (client_targets leeg; 62 en 831 kwamen uit
+//      de prognose): dat is een verwachting.
+//  K9  "acute breuklijn" terwijl de maand binnen de spreiding van twaalf maanden valt.
+//  K10 "In week 2026-11-16 is een breuklijn te identificeren" zonder weekdata per campagne.
+//  K11 Geen samenvatting van hooguit tien regels bovenaan.
+//
+// De nabewerking repareert wat de code zelf kan repareren (target -> verwachting zonder ingestelde
+// doelen, weekclaims zonder weekdata); de keuring blokkeert wat dan nog overblijft.
+//
+// Geen valutateken: de opmaak van bedragen is van het valutaspoor.
+
+import type { MaandreeksAnalyse, TypeYoy } from "@/lib/analysis/maandreeks";
+import { vindOnterechteBreuktaal } from "@/lib/analysis/maandreeks";
+import { bevatWeekclaim, zonderWeekclaim } from "@/lib/analysis/maand-segmenten";
+
+export const SAMENVATTING_KOP = "## Samenvatting";
+export const MAX_SAMENVATTING_REGELS = 10;
+
+const nl = (v: number | null | undefined, dec = 0): string =>
+  v == null ? "n.v.t." : new Intl.NumberFormat("nl-NL", { minimumFractionDigits: dec, maximumFractionDigits: dec }).format(v);
+const metTeken = (v: number | null | undefined): string => (v == null ? "n.v.t." : `${v > 0 ? "+" : ""}${nl(v, 1)}%`);
+
+export interface SamenvattingInvoer {
+  maandreeks: MaandreeksAnalyse | null;
+  types?: readonly TypeYoy[];
+  aanbevelingen: ReadonlyArray<{ handeling: string; object: string }>;
+  stappenZonderData: ReadonlyArray<{ nummer: number; naam: string }>;
+}
+
+/** Hooguit tien regels, alleen uit berekende cijfers en de eindaanbevelingen. */
+export function bouwSamenvatting(invoer: SamenvattingInvoer): string {
+  const regels: string[] = [];
+  const a = invoer.maandreeks;
+  if (a?.focus) {
+    regels.push(`- ${a.focusMaand}: kosten ${nl(a.focus.kosten)}, ${nl(a.focus.conversies, 1)} conversies, conversiewaarde ${nl(a.focus.waarde)}, ROAS ${nl(a.focus.roas, 2)} (bedragen in de valuta van het account).`);
+    const s = a.spreiding.roas;
+    if (s) {
+      regels.push(`- ROAS ${a.buiten.roas ? "valt BUITEN" : "valt binnen"} de spreiding van de ${s.maanden} maanden ervoor (${nl(s.laagste, 2)} tot ${nl(s.hoogste, 2)}, mediaan ${nl(s.mediaan, 2)}).`);
+    }
+    if (a.yoy && a.vorigJaar) {
+      const grootsteDaler = [...(invoer.types ?? [])].sort((x, y) => x.impressiesVerschil - y.impressiesVerschil)[0];
+      const typeDeel = grootsteDaler && grootsteDaler.impressiesVerschil < 0 ? `; de grootste daling in impressies zit in ${grootsteDaler.type}` : "";
+      regels.push(`- Tegen ${a.vorigJaar.maand}: conversies ${metTeken(a.yoy.conversies)}, kosten ${metTeken(a.yoy.kosten)}, impressies ${metTeken(a.yoy.impressies)}${typeDeel}.`.replace(/\.\.$/, "."));
+    }
+  }
+  if (invoer.stappenZonderData.length > 0) {
+    regels.push(`- Niet bekeken, want geen data: ${invoer.stappenZonderData.map((s) => s.naam).join(", ")}.`);
+  }
+  const ruimte = MAX_SAMENVATTING_REGELS - regels.length - 1;
+  const acties = invoer.aanbevelingen.slice(0, Math.max(0, ruimte));
+  if (acties.length > 0) {
+    regels.push("- Acties:");
+    acties.forEach((r, i) => regels.push(`  ${i + 1}. ${r.handeling.replace(/[.\s]+$/, "")} (${r.object}).`));
+  }
+  return [SAMENVATTING_KOP, "", ...regels.slice(0, MAX_SAMENVATTING_REGELS)].join("\n");
+}
+
+// ── Nabewerking ─────────────────────────────────────────────────────────────
+
+// "target" als woord, niet in "targeting", "TARGET_SPEND" of een biedstrategie ("Target CPA").
+const TARGET = /\b(maand)?(T|t)arget(s)?\b(?!\s*(?:cpa|roas|impression|spend|_))/gi;
+
+/** "target" wordt "verwachting" als er geen doelen zijn ingesteld; de getallen komen dan uit de prognose. */
+export function targetWordtVerwachting(tekst: string): string {
+  return tekst.replace(TARGET, (_m, maand: string | undefined, _t: string, meervoud: string | undefined) =>
+    `${maand ? "maand" : ""}verwachting${meervoud ? "en" : ""}`);
+}
+
+export interface NabewerkingOpties {
+  targetsIngesteld: boolean;
+  weekdataPerEntiteit: boolean;
+}
+
+export function nabewerkMaandrapport(markdown: string, opties: NabewerkingOpties): string {
+  let uit = markdown;
+  if (!opties.targetsIngesteld) uit = targetWordtVerwachting(uit);
+  if (!opties.weekdataPerEntiteit) uit = uit.split("\n").map((r) => (bevatWeekclaim(r) ? zonderWeekclaim(r) : r)).join("\n");
+  return uit;
+}
+
+// ── Keuring ─────────────────────────────────────────────────────────────────
+
+export interface KeuringContext {
+  stappenZonderData: ReadonlyArray<{ nummer: number; naam: string }>;
+  stapStatussen?: ReadonlyArray<{ stap: number; status: string }>;
+  maandreeks?: MaandreeksAnalyse | null;
+  weekdataPerEntiteit?: boolean;
+  targetsIngesteld?: boolean;
+  eisSamenvatting?: boolean;
+}
+
+function secties(markdown: string): Array<{ kop: string; regels: string[] }> {
+  const uit: Array<{ kop: string; regels: string[] }> = [{ kop: "(begin)", regels: [] }];
+  for (const regel of markdown.split("\n")) {
+    const m = regel.match(/^##\s+(.+)$/);
+    if (m) uit.push({ kop: m[1].trim(), regels: [] });
+    else uit[uit.length - 1].regels.push(regel);
+  }
+  return uit;
+}
+
+const normaal = (t: string): string => t.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim();
+
+const ACTIEREGEL = /^(?:Handeling:|-\s*Route summary:|-\s*Task summary:|-\s*Validation or exploitation step:|Alternative route:\s*[a-z ]+:)\s*(.+)$/i;
+
+export function keurMaandrapport(markdown: string, ctx: KeuringContext): string[] {
+  const fouten: string[] = [];
+  const delen = secties(markdown);
+
+  // K1
+  const accountAccount = (markdown.match(/\bAccount:\s*Account\b/g) ?? []).length;
+  const accountObject = (markdown.match(/^Object:\s*Account\s*$/gm) ?? []).length;
+  if (accountAccount + accountObject > 0) {
+    fouten.push(`K1 sjabloonobject: "Account" als object (${accountAccount}x "Account: Account", ${accountObject}x "Object: Account").`);
+  }
+
+  // K2
+  const aanbevelingen = delen.find((d) => d.kop === "Recommendations")?.regels ?? [];
+  const regels = aanbevelingen.filter((r) => r.startsWith("Beslisregel:")).map((r) => normaal(r));
+  const dubbel = regels.filter((r, i) => regels.indexOf(r) !== i);
+  if (dubbel.length > 0) fouten.push(`K2 identieke beslisregels: ${dubbel.length} aanbeveling(en) met een beslisregel die er al stond.`);
+
+  // K3
+  const sectiesPerActie = new Map<string, Set<string>>();
+  for (const deel of delen) {
+    for (const regel of deel.regels) {
+      const m = regel.trim().match(ACTIEREGEL);
+      if (!m) continue;
+      const sleutel = normaal(m[1]).slice(0, 80);
+      if (sleutel.length < 15) continue;
+      const set = sectiesPerActie.get(sleutel) ?? new Set<string>();
+      set.add(deel.kop);
+      sectiesPerActie.set(sleutel, set);
+    }
+  }
+  const herhaald = [...sectiesPerActie.entries()].filter(([, set]) => set.size > 2);
+  if (herhaald.length > 0) {
+    fouten.push(`K3 herhaling: ${herhaald.length} handeling(en) staan in meer dan twee secties, bv. "${herhaald[0][0].slice(0, 60)}" in ${herhaald[0][1].size} secties.`);
+  }
+
+  // K4
+  const statussen = ctx.stapStatussen ?? [];
+  const opSchema = statussen.filter((s) => s.status === "OP SCHEMA").map((s) => s.stap);
+  const kritiek = statussen.filter((s) => s.status === "KRITIEK").map((s) => s.stap);
+  const kernstappen = [1, 13];
+  if (opSchema.some((s) => kernstappen.includes(s)) && kritiek.some((s) => kernstappen.includes(s))) {
+    fouten.push(`K4 tegenstrijdige statussen: stap ${opSchema.filter((s) => kernstappen.includes(s)).join(", ")} OP SCHEMA naast stap ${kritiek.filter((s) => kernstappen.includes(s)).join(", ")} KRITIEK.`);
+  }
+
+  // K5
+  const leeg = new Set(ctx.stappenZonderData.map((s) => s.nummer));
+  if (leeg.size > 0) {
+    const bronregels = markdown.split("\n").filter((r) => /Source steps:/i.test(r));
+    const metLeeg = bronregels.filter((r) => (r.split(":")[1] ?? "").split(/[,\s]+/).map(Number).some((n) => leeg.has(n)));
+    if (metLeeg.length > 0) fouten.push(`K5 bronstap zonder data: ${metLeeg.length} regel(s) noemen stap ${[...leeg].join(", ")} als bron.`);
+  }
+
+  // K6
+  if (/Why-score|Actionability-score|Red flags remaining:\s*Geen/i.test(markdown)) {
+    fouten.push("K6 zelfscore van het model in de tekst (Why-score / Actionability-score / Red flags: Geen).");
+  }
+
+  // K7
+  const intern = markdown.match(/Materiële step-signalen|previous_value|current_value|change_pct|top_3_findings|step_conclusion|Interne structured data verborgen/g) ?? [];
+  if (intern.length > 0) fouten.push(`K7 interne veldnamen in de tekst: ${[...new Set(intern)].join(", ")}.`);
+
+  // K8
+  if (ctx.targetsIngesteld === false) {
+    const targets = markdown.match(new RegExp(TARGET.source, "gi")) ?? [];
+    if (targets.length > 0) fouten.push(`K8 "target" zonder ingestelde doelen (${targets.length}x): dit is een verwachting uit de prognose.`);
+  }
+
+  // K9
+  const breuk = vindOnterechteBreuktaal(markdown, ctx.maandreeks ?? null);
+  if (breuk.length > 0) fouten.push(`K9 breuktaal binnen de spreiding (${breuk.length} zin(nen)), bv. "${breuk[0].slice(0, 90)}".`);
+
+  // K10
+  if (ctx.weekdataPerEntiteit === false) {
+    const week = markdown.split("\n").filter((r) => bevatWeekclaim(r));
+    if (week.length > 0) fouten.push(`K10 weekclaim zonder weekdata (${week.length} regel(s)), bv. "${week[0].trim().slice(0, 90)}".`);
+  }
+
+  // K11
+  if (ctx.eisSamenvatting) {
+    const s = delen.find((d) => `## ${d.kop}` === SAMENVATTING_KOP);
+    const eersteKop = delen.find((d) => d.kop !== "(begin)");
+    const aantal = s ? s.regels.filter((r) => r.trim() !== "").length : 0;
+    if (!s || eersteKop?.kop !== s.kop) fouten.push("K11 geen samenvatting bovenaan.");
+    else if (aantal > MAX_SAMENVATTING_REGELS) fouten.push(`K11 samenvatting te lang: ${aantal} regels (hooguit ${MAX_SAMENVATTING_REGELS}).`);
+  }
+
+  return fouten;
+}
+
+// ── Totalen van een run ─────────────────────────────────────────────────────
+
+interface StapTelling { stepNumber: number; tokensUsed: number; latencyMs: number }
+
+/**
+ * Tokens en duur van een maandrun. Stap 7 staat in `steps` als de samenvoeging van 7A en 7B (plus
+ * een eventuele herstelpoging), en 7A (71), 7B (72) en die herstelpoging (7) staan óók in
+ * `machineSteps`. De oude som telde ze dus twee keer: de maandrun van 8 december meldde 890.631
+ * tokens, llm_usage telde er 557.572; het verschil was precies 7A+7B (333.059).
+ * De duur van de samenvoeging telt alleen 7A en 7B, dus daar telt de herstelpoging wel apart.
+ */
+export function runTotalen(steps: readonly StapTelling[], machineSteps: readonly StapTelling[]): { tokens: number; latencyMs: number } {
+  const tokens = [...steps, ...machineSteps.filter((s) => s.stepNumber !== 71 && s.stepNumber !== 72 && s.stepNumber !== 7)]
+    .reduce((som, s) => som + (s.tokensUsed || 0), 0);
+  const latencyMs = [...steps, ...machineSteps.filter((s) => s.stepNumber !== 71 && s.stepNumber !== 72)]
+    .reduce((som, s) => som + (s.latencyMs || 0), 0);
+  return { tokens, latencyMs };
+}

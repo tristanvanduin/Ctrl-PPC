@@ -1,0 +1,338 @@
+// Segmenten, periodes en rangordes voor de maandanalyse, deterministisch voorberekend.
+//
+// WAAROM
+//
+// De eerste echte maandanalyse (Meubelvoorbeeld.com, november 2026) had vier fouten die allemaal
+// uit de invoer kwamen, niet uit het model:
+//
+// 1. "De hoogste non-converting search term is 'alfa leather sectional'" (339,72). Volgens
+//    ads_search_terms_monthly staat die term op plaats 6; "bravo furniture" (839,75), "bravo
+//    leather furniture", "alfa", "bravo leather" en "alfa furniture" staan hoger. Het model
+//    kreeg 500 rijen uit ads_search_terms_wasteful met select *, onder de kop "top 30", inclusief
+//    rijen uit december, en moest zelf rangschikken.
+// 2. Het uuradvies ("zondag 12-16 ROAS 11,70x", "zondag +20%, avonden -40%") stond op
+//    ads_ad_schedule_performance, dat één periode heeft: 2025-10-01 t/m 2026-12-08. De analyse
+//    noemde het "de laatste 2 maanden" en "de afgelopen 4 maanden". De route haalde de 200 duurste
+//    uurcellen op, dus het blok zondag 12-16 miste uren. En 85% van de waarde zat in twee
+//    uurcellen: een paar orders.
+// 3. Stap 7 stuurde twee keer ongeveer 163.000 prompttokens: de 500 zoektermrijen plus 300
+//    keywordrijen met alle kolommen (id, client_id, synced_at ...). Dat was 0,25 van de 0,54 euro.
+// 4. Apparaatadvies op één maand lead-CPA, zonder te zeggen hoeveel conversies erachter zaten.
+//
+// Hier staan de functies die de route gebruikt om de rijen vooraf samen te vatten: per term over
+// de focusmaand opgeteld, gerangschikt en met een vaste kolomlijst; het uurschema per dag en dagdeel
+// met de echte periode en een minimum aantal conversies per segment.
+//
+// Geen valutateken: de opmaak van bedragen is van het valutaspoor.
+
+import { safeDiv } from "@/lib/util/math";
+import { toPromptTable } from "@/lib/analysis/prompt-table";
+
+/** Onder dit aantal conversies in een segment geen uur- of apparaatadvies, maar "te weinig data". */
+export const MIN_CONVERSIES_PER_SEGMENT = 30;
+/** Rijen die stap 7 per tabel meekrijgt. */
+export const MAX_RIJEN_STAP7 = 30;
+
+const n = (v: unknown): number => {
+  const x = typeof v === "number" ? v : Number(v);
+  return Number.isFinite(x) ? x : 0;
+};
+const s = (v: unknown): string => String(v ?? "");
+const r2 = (v: number): number => Math.round(v * 100) / 100;
+const nl = (v: number | null, dec = 0): string =>
+  v == null ? "n.v.t." : new Intl.NumberFormat("nl-NL", { minimumFractionDigits: dec, maximumFractionDigits: dec }).format(v);
+
+function inMaand(datum: unknown, focusMaand: string): boolean {
+  return s(datum).slice(0, 7) === focusMaand;
+}
+
+// ── Zoektermen ──────────────────────────────────────────────────────────────
+
+export interface ZoektermRij {
+  rang: number;
+  search_term: string;
+  campaign_name: string;
+  ad_group_name: string;
+  match_type: string;
+  impressions: number;
+  clicks: number;
+  cost: number;
+  conversions: number;
+}
+
+/**
+ * ads_search_terms_wasteful (kolom week_start) beperkt tot de focusmaand en per term, campagne en
+ * advertentiegroep opgeteld, duurste eerst. De veldnamen blijven die van de tabel: de
+ * zoekterm-toets van de route leest dezelfde rijen.
+ */
+export function verspillendeTermenInFocusmaand(rijen: readonly Record<string, unknown>[], focusMaand: string): ZoektermRij[] {
+  const perSleutel = new Map<string, ZoektermRij>();
+  for (const rij of rijen) {
+    if (!inMaand(rij.week_start ?? rij.month, focusMaand)) continue;
+    const sleutel = [s(rij.search_term).toLowerCase(), s(rij.campaign_name), s(rij.ad_group_name)].join("\u0001");
+    const t = perSleutel.get(sleutel) ?? {
+      rang: 0, search_term: s(rij.search_term), campaign_name: s(rij.campaign_name), ad_group_name: s(rij.ad_group_name),
+      match_type: s(rij.match_type), impressions: 0, clicks: 0, cost: 0, conversions: 0,
+    };
+    t.impressions += n(rij.impressions);
+    t.clicks += n(rij.clicks);
+    t.cost += n(rij.cost);
+    t.conversions += n(rij.conversions);
+    perSleutel.set(sleutel, t);
+  }
+  return rangschik([...perSleutel.values()]);
+}
+
+function rangschik(rijen: ZoektermRij[]): ZoektermRij[] {
+  return rijen
+    .map((r) => ({ ...r, cost: r2(r.cost) }))
+    .sort((a, b) => b.cost - a.cost || a.search_term.localeCompare(b.search_term))
+    .map((r, i) => ({ ...r, rang: i + 1 }));
+}
+
+/**
+ * De termen zonder conversies in de focusmaand uit ads_search_terms_monthly, per term opgeteld
+ * over campagnes en matchtypes. Dit is de rangorde waar "hoogste" en "op één na" naar verwijzen.
+ */
+export function termenZonderConversies(rijen: readonly Record<string, unknown>[], focusMaand: string): ZoektermRij[] {
+  const perTerm = new Map<string, ZoektermRij>();
+  for (const rij of rijen) {
+    if (!inMaand(rij.month, focusMaand)) continue;
+    const sleutel = s(rij.search_term).toLowerCase().trim();
+    if (!sleutel) continue;
+    const t = perTerm.get(sleutel) ?? {
+      rang: 0, search_term: s(rij.search_term), campaign_name: "", ad_group_name: "", match_type: "", impressions: 0, clicks: 0, cost: 0, conversions: 0,
+    };
+    t.impressions += n(rij.impressions);
+    t.clicks += n(rij.clicks);
+    t.cost += n(rij.cost);
+    t.conversions += n(rij.conversions);
+    perTerm.set(sleutel, t);
+  }
+  return rangschik([...perTerm.values()].filter((t) => t.conversions === 0 && t.cost > 0));
+}
+
+/** De rangorde in woorden, zodat de prompt niet zelf hoeft te sorteren. */
+export function rangordeRegel(rijen: readonly ZoektermRij[], aantal = 10): string {
+  if (rijen.length === 0) return "Geen zoektermen zonder conversies in deze maand.";
+  return `Rangorde op kosten (berekend, 1 = hoogste): ${rijen.slice(0, aantal).map((r) => `${r.rang}. '${r.search_term}' ${nl(r.cost, 2)}`).join("; ")}. Noem een term alleen "de hoogste" als hij hier rang 1 heeft.`;
+}
+
+const ZOEKTERM_KOLOMMEN = ["rang", "search_term", "campaign_name", "ad_group_name", "match_type", "impressions", "clicks", "cost"] as const;
+
+export function zoektermTabel(rijen: readonly ZoektermRij[]): string {
+  const vast = rijen.map((r) => Object.fromEntries(ZOEKTERM_KOLOMMEN.map((k) => [k, r[k]])));
+  return toPromptTable(vast, { maxRijen: MAX_RIJEN_STAP7, compact: true });
+}
+
+// ── Zoekwoorden ─────────────────────────────────────────────────────────────
+
+export interface ZoekwoordRij {
+  keyword_text: string;
+  match_type: string;
+  campaign_name: string;
+  ad_group_name: string;
+  impressions: number;
+  clicks: number;
+  cost: number;
+  conversions: number;
+  cost_vorige_maand: number;
+  conversions_vorige_maand: number;
+  quality_score: number | null;
+}
+
+/**
+ * ads_keyword_performance_monthly per zoekwoord samengevat: de focusmaand met de maand ervoor
+ * ernaast, duurste eerst, zonder id's en tijdstempels. Vervangt 300 ruwe rijen in de prompt.
+ */
+export function zoekwoordenGeaggregeerd(rijen: readonly Record<string, unknown>[], focusMaand: string, vorigeMaand: string): ZoekwoordRij[] {
+  const perSleutel = new Map<string, ZoekwoordRij>();
+  for (const rij of rijen) {
+    const maand = s(rij.month).slice(0, 7);
+    if (maand !== focusMaand && maand !== vorigeMaand) continue;
+    const sleutel = [s(rij.keyword_text).toLowerCase(), s(rij.match_type), s(rij.campaign_name), s(rij.ad_group_name)].join("\u0001");
+    const k = perSleutel.get(sleutel) ?? {
+      keyword_text: s(rij.keyword_text), match_type: s(rij.match_type), campaign_name: s(rij.campaign_name), ad_group_name: s(rij.ad_group_name),
+      impressions: 0, clicks: 0, cost: 0, conversions: 0, cost_vorige_maand: 0, conversions_vorige_maand: 0, quality_score: null,
+    };
+    if (maand === focusMaand) {
+      k.impressions += n(rij.impressions);
+      k.clicks += n(rij.clicks);
+      k.cost += n(rij.cost);
+      k.conversions += n(rij.conversions);
+      if (rij.quality_score != null) k.quality_score = n(rij.quality_score);
+    } else {
+      k.cost_vorige_maand += n(rij.cost);
+      k.conversions_vorige_maand += n(rij.conversions);
+    }
+    perSleutel.set(sleutel, k);
+  }
+  return [...perSleutel.values()]
+    .map((k) => ({ ...k, cost: r2(k.cost), cost_vorige_maand: r2(k.cost_vorige_maand), conversions: r2(k.conversions), conversions_vorige_maand: r2(k.conversions_vorige_maand) }))
+    .sort((a, b) => b.cost - a.cost);
+}
+
+export function zoekwoordTabel(rijen: readonly ZoekwoordRij[]): string {
+  return toPromptTable(rijen as unknown as Record<string, unknown>[], { maxRijen: MAX_RIJEN_STAP7, compact: true });
+}
+
+/** De vergelijking tussen matchtypes, voorberekend: het model hoeft geen totalen op te tellen. */
+export function matchtypeVergelijking(rijen: readonly ZoekwoordRij[]): string {
+  const per = new Map<string, { impressions: number; clicks: number; cost: number; conversions: number }>();
+  for (const r of rijen) {
+    const t = per.get(r.match_type || "ONBEKEND") ?? { impressions: 0, clicks: 0, cost: 0, conversions: 0 };
+    t.impressions += r.impressions; t.clicks += r.clicks; t.cost += r.cost; t.conversions += r.conversions;
+    per.set(r.match_type || "ONBEKEND", t);
+  }
+  if (per.size === 0) return "";
+  const regels = [...per.entries()].sort((a, b) => b[1].cost - a[1].cost).map(([type, t]) =>
+    `- ${type}: ${nl(t.impressions)} impressies, ${nl(t.clicks)} klikken, kosten ${nl(t.cost, 2)}, ${nl(t.conversions, 1)} conversies, CTR ${nl(safeDiv(t.clicks, t.impressions) == null ? null : safeDiv(t.clicks, t.impressions)! * 100, 2)}%, CPC ${nl(safeDiv(t.cost, t.clicks), 2)}, CPA ${nl(safeDiv(t.cost, t.conversions), 2)}`
+  );
+  return ["Per matchtype in de focusmaand (berekend; gebruik deze getallen voor elke vergelijking tussen matchtypes):", ...regels].join("\n");
+}
+
+// ── Uurschema ───────────────────────────────────────────────────────────────
+
+const DAGDELEN: Array<{ naam: string; van: number; tot: number }> = [
+  { naam: "nacht 0-6", van: 0, tot: 6 },
+  { naam: "ochtend 6-12", van: 6, tot: 12 },
+  { naam: "middag 12-18", van: 12, tot: 18 },
+  { naam: "avond 18-24", van: 18, tot: 24 },
+];
+const DAGEN = ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"];
+
+export interface SchemaBlok {
+  dag: string;
+  dagdeel: string;
+  kosten: number;
+  conversies: number;
+  waarde: number;
+  roas: number | null;
+  cpa: number | null;
+  /** Aandeel van de waarde in de grootste uurcel van dit blok (0-1). */
+  waardeInGrootsteUur: number | null;
+  genoegData: boolean;
+}
+
+export interface SchemaSamenvatting {
+  periodes: string[];
+  blokken: SchemaBlok[];
+}
+
+export function schemaSamenvatting(rijen: readonly Record<string, unknown>[], minConversies = MIN_CONVERSIES_PER_SEGMENT): SchemaSamenvatting {
+  const periodes = [...new Set(rijen.map((r) => `${s(r.period_start).slice(0, 10)} t/m ${s(r.period_end).slice(0, 10)}`).filter((p) => p !== " t/m "))].sort();
+  const blokken = new Map<string, SchemaBlok & { uren: Map<number, number> }>();
+  for (const r of rijen) {
+    const dag = s(r.day_of_week).toUpperCase();
+    const uur = n(r.hour_of_day);
+    const deel = DAGDELEN.find((d) => uur >= d.van && uur < d.tot);
+    if (!deel) continue;
+    const sleutel = `${dag}|${deel.naam}`;
+    const b = blokken.get(sleutel) ?? { dag, dagdeel: deel.naam, kosten: 0, conversies: 0, waarde: 0, roas: null, cpa: null, waardeInGrootsteUur: null, genoegData: false, uren: new Map() };
+    b.kosten += n(r.cost);
+    b.conversies += n(r.conversions);
+    b.waarde += n(r.conversions_value);
+    b.uren.set(uur, (b.uren.get(uur) ?? 0) + n(r.conversions_value));
+    blokken.set(sleutel, b);
+  }
+  const lijst = [...blokken.values()].map(({ uren, ...b }) => ({
+    ...b,
+    kosten: r2(b.kosten),
+    conversies: r2(b.conversies),
+    waarde: r2(b.waarde),
+    roas: safeDiv(b.waarde, b.kosten),
+    cpa: safeDiv(b.kosten, b.conversies),
+    waardeInGrootsteUur: safeDiv(Math.max(0, ...uren.values()), b.waarde),
+    genoegData: b.conversies >= minConversies,
+  }));
+  lijst.sort((a, b) => DAGEN.indexOf(a.dag) - DAGEN.indexOf(b.dag) || a.dagdeel.localeCompare(b.dagdeel));
+  return { periodes, blokken: lijst };
+}
+
+/** De stap-12-sectie: echte periode, blokken, en wat er wel en niet als advies mag. */
+export function formatSchemaSectie(samenvatting: SchemaSamenvatting, minConversies = MIN_CONVERSIES_PER_SEGMENT): string {
+  if (samenvatting.blokken.length === 0) return "\n\nGeen schedule data beschikbaar.";
+  const periode = samenvatting.periodes.length === 1
+    ? `één periode: ${samenvatting.periodes[0]} (geen uitsplitsing per maand; noem dit NIET "de laatste 2 maanden" of "de afgelopen 4 maanden")`
+    : `${samenvatting.periodes.length} periodes: ${samenvatting.periodes.join(", ")}`;
+  const tabel = samenvatting.blokken.map((b) => ({
+    dag: b.dag,
+    dagdeel: b.dagdeel,
+    kosten: b.kosten,
+    conversies: b.conversies,
+    waarde: b.waarde,
+    roas: b.roas == null ? null : Math.round(b.roas * 100) / 100,
+    cpa: b.cpa == null ? null : Math.round(b.cpa * 100) / 100,
+    waarde_in_grootste_uur_pct: b.waardeInGrootsteUur == null ? null : Math.round(b.waardeInGrootsteUur * 100),
+    advies_toegestaan: b.genoegData ? "ja" : "te weinig data",
+  }));
+  const metData = samenvatting.blokken.filter((b) => b.genoegData && b.roas != null);
+  const rang = [...metData].sort((a, b) => (b.roas ?? 0) - (a.roas ?? 0));
+  const geconcentreerd = metData.filter((b) => (b.waardeInGrootsteUur ?? 0) >= 0.5);
+  return [
+    "",
+    "",
+    `## Ad Schedule Performance per dag en dagdeel (berekend uit ${periode})`,
+    "```",
+    toPromptTable(tabel),
+    "```",
+    `Regels: advies per dag of dagdeel alleen voor blokken met minstens ${minConversies} conversies ("advies_toegestaan": ja); bij de andere schrijf je "te weinig data". Kies geen losse uren binnen een blok. Rangorde op ROAS van de blokken met genoeg data (berekend): ${rang.slice(0, 5).map((b, i) => `${i + 1}. ${b.dag} ${b.dagdeel} ${nl(b.roas, 2)}`).join("; ") || "geen"}.`,
+    geconcentreerd.length > 0
+      ? `Let op: in ${geconcentreerd.map((b) => `${b.dag} ${b.dagdeel}`).join(", ")} zit minstens de helft van de waarde in één uur. Dat zijn waarschijnlijk enkele orders; stuur daar niet op ROAS.`
+      : "",
+  ].filter((r) => r !== "").join("\n");
+}
+
+// ── Apparaten ───────────────────────────────────────────────────────────────
+
+/** Per apparaat de conversies over het venster en in de focusmaand, met de advies-drempel. */
+export function apparaatDrempelSectie(rijen: readonly Record<string, unknown>[], focusMaand: string, minConversies = MIN_CONVERSIES_PER_SEGMENT): string {
+  const per = new Map<string, { kosten: number; conversies: number; waarde: number; kostenFocus: number; conversiesFocus: number; maanden: Set<string> }>();
+  for (const r of rijen) {
+    // Alleen accountniveau als de tabel ook campagnerijen draagt, anders tellen we dubbel.
+    if (r.level != null && s(r.level).toLowerCase() !== "account") continue;
+    const apparaat = s(r.device).toUpperCase();
+    if (!apparaat || s(r.month).slice(0, 7) > focusMaand) continue;
+    const t = per.get(apparaat) ?? { kosten: 0, conversies: 0, waarde: 0, kostenFocus: 0, conversiesFocus: 0, maanden: new Set<string>() };
+    t.kosten += n(r.cost); t.conversies += n(r.conversions); t.waarde += n(r.conversions_value);
+    t.maanden.add(s(r.month).slice(0, 7));
+    if (inMaand(r.month, focusMaand)) { t.kostenFocus += n(r.cost); t.conversiesFocus += n(r.conversions); }
+    per.set(apparaat, t);
+  }
+  if (per.size === 0) return "";
+  const regels = [...per.entries()].sort((a, b) => b[1].kosten - a[1].kosten).map(([apparaat, t]) => {
+    const genoeg = t.conversies >= minConversies;
+    return `- ${apparaat}: ${t.maanden.size} maanden samen ${nl(t.conversies, 1)} conversies, CPA ${nl(safeDiv(t.kosten, t.conversies), 2)}, ROAS ${nl(safeDiv(t.waarde, t.kosten), 2)}; in ${focusMaand} ${nl(t.conversiesFocus, 1)} conversies. ${genoeg ? "Advies toegestaan op dit venster." : "Te weinig data voor een apparaatadvies."}`;
+  });
+  return [
+    "",
+    `## Apparaten over het hele venster (berekend; drempel ${minConversies} conversies per apparaat)`,
+    ...regels,
+    "Baseer een biedaanpassing per apparaat op het hele venster, niet op één maand, en alleen waar advies is toegestaan. Bestaan de conversies grotendeels uit leads met een vaste waarde, zeg dat erbij.",
+  ].join("\n");
+}
+
+// ── Week-claims ─────────────────────────────────────────────────────────────
+
+const WEEKCLAIM = /\s*[-–]\s*(?:In|in) week [^,.;]*?(?:is een breuklijn te identificeren)[^]*$/;
+const SINDS_WEEK = /\bsinds (?:de )?week(?: van)? ([0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{1,2})\b/gi;
+
+/**
+ * Haalt een weekclaim uit een logregel als er geen weekdata per entiteit is. Het sjabloon van de
+ * SOP vraagt "In week [..] is een breuklijn te identificeren, sinds dit moment ..." en het model
+ * vult het in, ook zonder bron: "In week 2026-11-16 is een breuklijn te identificeren" stond in
+ * de run terwijl er voor dat account geen campagnecijfers per week bestaan.
+ */
+export function zonderWeekclaim(regel: string): string {
+  return regel
+    .replace(WEEKCLAIM, "")
+    .replace(SINDS_WEEK, (_m, w: string) => (/^\d{4}-\d{2}-\d{2}$/.test(w) ? `sinds de maand van ${w.slice(0, 7)}` : "sinds de vorige maand"))
+    .trim();
+}
+
+export function bevatWeekclaim(tekst: string): boolean {
+  return /\b(?:in|sinds) (?:de )?week(?: van)? (?:[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{1,2})\b/i.test(tekst);
+}
+
+/** De instructie voor stappen zonder weekdata per entiteit. */
+export const GEEN_WEEKDATA_INSTRUCTIE = "Er is geen weekdata per campagne, advertentiegroep of doelgroep. Laat in de logregels het weekdeel ('In week ... is een breuklijn te identificeren ...', 'sinds week ...') weg en eindig na de maandvergelijking.";

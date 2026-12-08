@@ -31,6 +31,8 @@ import { MONTHLY_FINAL_SOP_SECTIONS, MONTHLY_OPERATING_DETAIL_SECTIONS } from "@
 import { opsomming } from "@/lib/util/tekst";
 import { gateUngroundedNumbers, gegrondeLijst, type GegrondeLijst } from "@/lib/analysis/weekly-number-gate";
 import { isBedragKolom, leesCijfers, PERCENTAGE_METRIEK } from "@/lib/analysis/brondata-toets";
+import { zonderWeekclaim } from "@/lib/analysis/maand-segmenten";
+import { aanbevelingenUitStapacties, type StapAanbeveling } from "@/lib/analysis/maand-aanbevelingen";
 
 export type ActionPhase = "immediate" | "short_term" | "medium_term";
 
@@ -1674,15 +1676,36 @@ function sanitizeAppendixLogEntry(entry: string): string {
   return sanitizeBoilerplateLead(entry).replace(/\s+/g, " ").trim();
 }
 
+/** De melding die safePresentationText geeft voor tekst die JSON blijkt; die hoort niet in de uitvoer. */
+const VERBORGEN_DATA = "Interne structured data verborgen.";
+
+// Veldnamen uit het stapschema die het model in zijn tekst overneemt ("previous_value is de
+// desktop-CPA als referentie", stap 13 van de maandrun van 8 december). De lezer kent ze niet.
+const VELDNAMEN: Array<[RegExp, string]> = [
+  [/\bprevious_value\b/g, "vorige waarde"],
+  [/\bcurrent_value\b/g, "huidige waarde"],
+  [/\bchange_pct\b/g, "verandering"],
+  [/\btarget_value\b/g, "doelwaarde"],
+  [/\bstep_conclusion\b/g, "stapconclusie"],
+  [/\btop_3_findings\b/g, "bevindingen"],
+  [/\bentity_name\b/g, "onderdeel"],
+];
+
+function metLeesbareVeldnamen(text: string): string {
+  return VELDNAMEN.reduce((t, [patroon, vervanging]) => t.replace(patroon, vervanging), text);
+}
+
 function safePresentationText(value: unknown): string {
   if (typeof value !== "string") return "Interne structured data verborgen.";
   const text = value.trim();
   if (!text) return "";
   if (text === "[object Object]") return "Interne structured data verborgen.";
-  if (/^\s*[\[{]/.test(text) || /"[^"]+"\s*:/.test(text)) {
+  // Alleen echte JSON verbergen. "[Synthese A - Threads] Primaire thread: ..." (stap 13 van de
+  // maandrun van 8 december) begint met een blokhaak maar is gewone tekst, en verdween hier.
+  if (/^\s*(?:\{|\[\s*[{"\d\]])/.test(text) || /"[^"]+"\s*:/.test(text)) {
     return "Interne structured data verborgen.";
   }
-  return text
+  return metLeesbareVeldnamen(text)
     .replace(/[—–]/g, " - ")
     .replace(/\s+/g, " ")
     .replace(/\s*;\s*/g, "; ")
@@ -3660,7 +3683,8 @@ function buildFinalRecommendations(
 function buildTaskFromRecommendation(
   recommendation: FinalSopRecommendation,
   recommendationIndex: number,
-  phase: "execute" | "guardrail"
+  phase: "execute" | "guardrail",
+  opties: { meetingEerst?: boolean } = {}
 ): FinalSopTask {
   if (phase === "execute") {
     return {
@@ -3695,6 +3719,20 @@ function buildTaskFromRecommendation(
       beslisregel: `Rollback de schaalstap zodra efficiency verslechtert of volume groeit zonder rendementsbehoud.`,
     },
   };
+  // Met aanbevelingen uit de stapacties blokkeert de meetcontrole niet alles: alleen wat op
+  // rendement stuurt wacht erop. "Blokkeer vervolgwijzigingen op Account" (maandrun 8 december)
+  // sprak de mobiel- en remarketingacties van stap 13 tegen.
+  if (opties.meetingEerst && recommendation.route === "validation") {
+    return {
+      linked_recommendation: recommendationIndex + 1,
+      handeling: "Leg vast welke acties op ROAS of conversiewaarde sturen en zet die pas na de meetcontrole live",
+      object: recommendation.object,
+      meet_via: recommendation.meet_via,
+      voorwaarde: recommendation.voorwaarde,
+      beslisregel: "Acties op kosten, uitsluitingen en structuur gaan door; een bied- of budgetwijziging op rendement wacht op de uitkomst van de meetcontrole.",
+      risico: recommendation.risico,
+    };
+  }
   const guardrail = guardrailByRoute[recommendation.route];
   return {
     linked_recommendation: recommendationIndex + 1,
@@ -3707,12 +3745,24 @@ function buildTaskFromRecommendation(
   };
 }
 
-function buildFinalTasks(recommendations: FinalSopRecommendation[]): FinalSopTask[] {
+function buildFinalTasks(recommendations: FinalSopRecommendation[], opties: { meetingEerst?: boolean; uitStapacties?: boolean } = {}): FinalSopTask[] {
   const tasks: FinalSopTask[] = [];
-  recommendations.forEach((recommendation, index) => {
-    tasks.push(buildTaskFromRecommendation(recommendation, index, "execute"));
+  if (opties.uitStapacties) {
+    // Elke aanbeveling eerst haar eigen uitvoertaak; de bewakingstaken alleen waar dan nog ruimte
+    // is. Met vier aanbevelingen uit de stapacties viel de vierde anders buiten de zes taken.
+    const uitvoer = recommendations.map((recommendation, index) => buildTaskFromRecommendation(recommendation, index, "execute", opties));
+    const bewaking = recommendations
+      .map((recommendation, index) => ({ recommendation, index }))
+      .filter(({ recommendation }) => recommendation.route === "validation" || recommendation.route === "containment")
+      .map(({ recommendation, index }) => buildTaskFromRecommendation(recommendation, index, "guardrail", opties))
+      .slice(0, Math.max(0, MAX_FINAL_TASKS - uitvoer.length));
+    tasks.push(...[...uitvoer, ...bewaking].map((task, volgorde) => ({ task, volgorde }))
+      .sort((a, b) => a.task.linked_recommendation - b.task.linked_recommendation || a.volgorde - b.volgorde)
+      .map(({ task }) => task));
+  } else recommendations.forEach((recommendation, index) => {
+    tasks.push(buildTaskFromRecommendation(recommendation, index, "execute", opties));
     if (tasks.length < DEFAULT_FINAL_TASKS_MIN || recommendation.route === "validation" || recommendation.route === "containment") {
-      tasks.push(buildTaskFromRecommendation(recommendation, index, "guardrail"));
+      tasks.push(buildTaskFromRecommendation(recommendation, index, "guardrail", opties));
     }
   });
   const deduped: FinalSopTask[] = [];
@@ -4128,9 +4178,12 @@ function renderFinalSopMarkdown(finalSop: FinalSopSynthesis): string {
   lines.push("");
   lines.push(`Chosen primary thread: ${safePresentationText(finalSop.qa_self_check.chosen_primary_thread)}`);
   lines.push(`Rejected alternative threads: ${finalSop.qa_self_check.rejected_alternative_threads.map((item) => safePresentationText(item)).join("; ") || "Geen."}`);
-  lines.push(`Why-score estimate (0-10): ${finalSop.qa_self_check.why_score_estimate}`);
-  lines.push(`Actionability-score estimate (0-10): ${finalSop.qa_self_check.actionability_score_estimate}`);
-  lines.push(`Red flags remaining: ${finalSop.qa_self_check.red_flags_remaining.map((item) => safePresentationText(item)).join("; ") || "Geen."}`);
+  // Geen zelfscore meer in de tekst. "Why-score 8,7, Actionability 9,2, Red flags: Geen" stond
+  // boven een rapport met "Account: Account" als enig object (maandrun 8 december) en zei dus
+  // niets. De scores blijven in de data (decision-brief leest ze), de tekst toont alleen wat de
+  // code als open punt vond, en zwijgt als dat er niet is in plaats van "Geen" te beweren.
+  const openPunten = finalSop.qa_self_check.red_flags_remaining.map((item) => safePresentationText(item)).filter(Boolean);
+  if (openPunten.length > 0) lines.push(`Open punten: ${openPunten.join("; ")}`);
   return sanitizeOutput(lines.join("\n"));
 }
 
@@ -4397,7 +4450,14 @@ function samenvattingZonderDubbeling(handeling: string, object: string): string 
   return normalizeText(handeling).includes(normalizeText(object)) ? handeling : `${handeling} ${object}`;
 }
 
-function renderOperatingDetailMarkdown(layer: OperatingDetailLayer): string {
+/**
+ * Met `verwijs` herhaalt de operationele laag de handeling niet, maar verwijst naar het nummer van
+ * de aanbeveling of taak bovenaan. In de maandrun van 8 december stond dezelfde handeling ("Valideer
+ * tracking en conversiemeting voor Account: Account ...") in vijf secties: Recommendations, Tasks,
+ * Route-to-task, Hypotheses en Execution detail.
+ */
+function renderOperatingDetailMarkdown(layer: OperatingDetailLayer, opties: { verwijs?: boolean } = {}): string {
+  const verwijs = opties.verwijs === true;
   const lines: string[] = [];
   lines.push(`## ${MONTHLY_OPERATING_DETAIL_SECTIONS[0]}`);
   lines.push("");
@@ -4416,7 +4476,7 @@ function renderOperatingDetailMarkdown(layer: OperatingDetailLayer): string {
   lines.push("");
   layer.route_task_map.forEach((entry) => {
     lines.push(`Recommendation ${entry.recommendation_number} (${entry.route})`);
-    lines.push(`- Route summary: ${safePresentationText(entry.recommendation_summary)}`);
+    lines.push(`- Route summary: ${verwijs ? `zie aanbeveling ${entry.recommendation_number} hierboven.` : safePresentationText(entry.recommendation_summary)}`);
     lines.push(`- Why this route: ${safePresentationText(entry.rationale)}`);
     entry.supporting_evidence.forEach((line) => lines.push(`- Evidence tie-back: ${safePresentationText(line)}`));
     lines.push(`- Linked tasks: ${entry.linked_task_numbers.join(", ") || "Geen."}`);
@@ -4430,7 +4490,7 @@ function renderOperatingDetailMarkdown(layer: OperatingDetailLayer): string {
     lines.push(`Hypothesis ${entry.hypothesis_number} (${entry.route})`);
     lines.push(`- Hypothesis: ${safePresentationText(entry.hypothesis)}`);
     lines.push(`- Why we think this: ${safePresentationText(entry.why_we_think_this)}`);
-    lines.push(`- Validation or exploitation step: ${safePresentationText(entry.validation_or_exploitation_step)}`);
+    lines.push(`- Validation or exploitation step: ${verwijs ? `zie aanbeveling ${entry.hypothesis_number} hierboven.` : safePresentationText(entry.validation_or_exploitation_step)}`);
     lines.push(`- Success next month: ${safePresentationText(entry.success_next_month)}`);
     lines.push(`- Expected change: ${safePresentationText(entry.expected_change)}`);
     lines.push(`- Success metrics: ${entry.success_metrics.join(", ") || "Geen"}`);
@@ -4446,8 +4506,8 @@ function renderOperatingDetailMarkdown(layer: OperatingDetailLayer): string {
   layer.execution_detail.forEach((entry) => {
     lines.push(`Task ${entry.task_number}`);
     lines.push(`- Linked recommendation: ${entry.linked_recommendation}`);
-    lines.push(`- Task summary: ${safePresentationText(entry.task_summary)}`);
-    lines.push(`- Execution detail: ${safePresentationText(entry.execution_detail)}`);
+    lines.push(`- Task summary: ${verwijs ? `zie taak ${entry.task_number} hierboven.` : safePresentationText(entry.task_summary)}`);
+    if (!verwijs) lines.push(`- Execution detail: ${safePresentationText(entry.execution_detail)}`);
     lines.push(`- Supporting rationale: ${safePresentationText(entry.supporting_rationale)}`);
     lines.push(`- Source steps: ${entry.source_steps.join(", ") || "Geen directe stepreferentie."}`);
     lines.push("");
@@ -4476,10 +4536,21 @@ function buildOperatingDetailLayer(opts: {
   clusters: IssueCluster[];
   parsedSteps: ParsedStepOutput[];
   successScenario: SuccessScenario;
+  /** De bronstap per eindaanbeveling, als die uit de stapacties komen (zelfde volgorde). */
+  bronstapPerAanbeveling?: number[];
+  /** Stappen zonder data: die zijn nooit een bron (in de maandrun stond stap 6 overal als bron). */
+  stappenZonderData?: number[];
+  /** Verwijs naar aanbeveling- en taaknummers in plaats van de handeling te herhalen. */
+  verwijs?: boolean;
 }): OperatingDetailLayer {
   const primaryThread = opts.threads[0] ?? null;
+  const leeg = new Set(opts.stappenZonderData ?? []);
   const evidenceTrace = buildOperatingEvidenceTraceEntries(primaryThread, opts.clusters);
   const stepBackedRationale = buildStepBackedRationaleEntries(opts.parsedSteps, evidenceTrace);
+  const zonderLegeStappen = (stappen: number[]): number[] => {
+    const gefilterd = stappen.filter((stap) => !leeg.has(stap));
+    return gefilterd.length > 0 ? gefilterd : stappen;
+  };
   const routeTaskMap: OperatingRouteTrace[] = opts.finalSop.recommendations.map((recommendation, index) => {
     const linkedTasks = opts.finalSop.tasks
       .map((task, taskIndex) => ({ task, taskNumber: taskIndex + 1 }))
@@ -4490,16 +4561,21 @@ function buildOperatingDetailLayer(opts: {
         .slice(0, 2)
         .flatMap((entry) => entry.evidence_lines.slice(0, 1)),
     ]).slice(0, 3);
-    const sourceSteps = unique([
-      ...evidenceTrace.flatMap((entry) => entry.source_steps),
-      ...stepBackedRationale.slice(0, 3).map((entry) => entry.step_number),
-    ]).sort((a, b) => a - b).slice(0, 4);
+    // Komt de aanbeveling uit een stapactie, dan is die stap de bron, en niet "de eerste drie
+    // stappen met een conclusie": zo stond stap 6 (zonder data) onder elke aanbeveling.
+    const bronstap = opts.bronstapPerAanbeveling?.[index];
+    const sourceSteps = bronstap != null && bronstap > 0 && !leeg.has(bronstap)
+      ? [bronstap]
+      : zonderLegeStappen(unique([
+          ...evidenceTrace.flatMap((entry) => entry.source_steps),
+          ...stepBackedRationale.slice(0, 3).map((entry) => entry.step_number),
+        ]).sort((a, b) => a - b).slice(0, 4));
 
     return {
       recommendation_number: index + 1,
       route: recommendation.route,
       recommendation_summary: safePresentationText(samenvattingZonderDubbeling(recommendation.handeling, recommendation.object)),
-      rationale: safePresentationText(`${recommendation.doel} Beslisregel: ${recommendation.beslisregel}`),
+      rationale: safePresentationText(opts.verwijs ? recommendation.doel : `${recommendation.doel} Beslisregel: ${recommendation.beslisregel}`),
       supporting_evidence: supportingEvidence,
       source_steps: sourceSteps,
       linked_task_numbers: linkedTasks.map(({ taskNumber }) => taskNumber),
@@ -4532,6 +4608,9 @@ function buildOperatingDetailLayer(opts: {
   const dataGaps = unique([
     ...opts.finalSop.qa_self_check.red_flags_remaining,
     ...opts.parsedSteps
+      // Een stap zonder data staat al in de dekkingsregel bovenaan; hier hoort hij niet als
+      // "vraagt extra validatie" (in de maandrun stond stap 6 zo met "ontbrekende Merchant Center data").
+      .filter((step) => !leeg.has(step.stepNumber))
       .filter((step) => step.status !== "OP SCHEMA" || /beperkt bewijs|onvoldoende bewijs|parse/i.test(step.step_conclusion))
       .slice(0, 3)
       .map((step) => safePresentationText(`Stap ${step.stepNumber} (${step.stepName}) vraagt extra validatie: ${step.step_conclusion}`)),
@@ -4559,7 +4638,7 @@ function buildOperatingDetailLayer(opts: {
     }],
     markdown: "",
   };
-  layer.markdown = renderOperatingDetailMarkdown(layer);
+  layer.markdown = renderOperatingDetailMarkdown(layer, { verwijs: opts.verwijs });
   return layer;
 }
 
@@ -4854,6 +4933,8 @@ function buildFinalSopSynthesis(opts: {
   notProblem: string[];
   /** Waar de getallen van de finale laag op mogen leunen; zonder: alleen de clusters. */
   grondFinaleLaag?: FinaleGrond;
+  /** Eindaanbevelingen uit de stapacties (maand-aanbevelingen.ts); vanaf drie vervangen ze het sjabloon. */
+  stapAanbevelingen?: StapAanbeveling[];
 }): FinalSopSynthesis {
   const { threads, clusters, displayFindings, recommendations, notProblem } = opts;
   const primaryThread = threads[0] ?? null;
@@ -4899,11 +4980,16 @@ function buildFinalSopSynthesis(opts: {
         .slice(0, 2);
   // Het getallenherstel gaat voor de taken: die nemen voorwaarde en risico van hun aanbeveling over.
   const getallenFinaleLaag = opts.grondFinaleLaag ?? gegrondeGetallenFinaleLaag(clusters);
+  const uitStappen = (opts.stapAanbevelingen ?? []).length >= DEFAULT_FINAL_RECOMMENDATIONS
+    ? (opts.stapAanbevelingen ?? []).slice(0, MAX_FINAL_RECOMMENDATIONS).map(({ bronstap: _bronstap, ...rest }) => rest as FinalSopRecommendation)
+    : null;
   const { recommendations: finalRecommendations, hersteld: hersteldeGetallen } = herstelFinaleGetallen(
-    buildFinalRecommendations(threads, recommendations, clusters),
+    uitStappen ?? buildFinalRecommendations(threads, recommendations, clusters),
     getallenFinaleLaag
   );
-  const finalTasks = buildFinalTasks(finalRecommendations);
+  const finalTasks = buildFinalTasks(finalRecommendations, uitStappen
+    ? { meetingEerst: uitStappen[0]?.route === "validation", uitStapacties: true }
+    : {});
   const qa = buildFinalQa(primaryThread, threads, safeNotProblemBase, finalRecommendations, primaryCluster, normalizedSupportingEvidence, finalTasks, [], { allowed: getallenFinaleLaag, herstelde: hersteldeGetallen });
   const safeNotProblem = safeNotProblemBase.length > 0
     ? safeNotProblemBase
@@ -5069,6 +5155,15 @@ export function buildStructuredMonthlyOutput(opts: {
   extraQaRedFlags?: string[];
   /** Beurssectie uit de code, niet uit het model; leeg of afwezig laat de uitvoer ongewijzigd. */
   editieFeitenMarkdown?: string;
+  /**
+   * Google-maandanalyse (sinds de maandrun van 8 december): de eindaanbevelingen komen uit de
+   * stapacties (maand-aanbevelingen.ts), stappen zonder data zijn nooit een bron, en de
+   * operationele laag verwijst naar aanbeveling- en taaknummers in plaats van te herhalen.
+   * Afwezig: de oude opbouw, byte voor byte.
+   */
+  stapacties?: { stappenZonderData: number[]; campagnes: string[] };
+  /** false: geen weekdata per entiteit, dus het weekdeel van de SOP-logregels gaat eruit. */
+  weekdataPerEntiteit?: boolean;
 }): MonthlyStructuredOutput {
   const { parsedSteps, findings, clusters, coverage, conclusionText } = opts;
   const displaySidecars = buildDisplayFindings(parsedSteps);
@@ -5104,6 +5199,9 @@ export function buildStructuredMonthlyOutput(opts: {
   const resolvedTasks = buildTasksFromRecommendations(spreadResolvedRecommendations);
   const safeNotProblem = executiveSafeNotProblem(displayFindings, threads);
   const consistencyCounts = computeStructuredConsistencyCounts(displayFindings, spreadResolvedRecommendations, resolvedTasks);
+  const stapAanbevelingen = opts.stapacties
+    ? aanbevelingenUitStapacties(parsedSteps, { stappenZonderData: opts.stapacties.stappenZonderData, campagnes: opts.stapacties.campagnes, maxAanbevelingen: MAX_FINAL_RECOMMENDATIONS })
+    : undefined;
   const finalSop = buildFinalSopSynthesis({
     threads,
     clusters,
@@ -5111,7 +5209,9 @@ export function buildStructuredMonthlyOutput(opts: {
     recommendations: spreadResolvedRecommendations,
     notProblem: safeNotProblem,
     grondFinaleLaag: bouwFinaleGrond({ clusters, findings, parsedSteps }),
+    stapAanbevelingen,
   });
+  const aanbevelingenUitStappen = (stapAanbevelingen ?? []).length >= DEFAULT_FINAL_RECOMMENDATIONS;
 
   // W1.1d: extra QA-red-flags (zoals de target-plausibiliteitsflag) vooraan mergen,
   // zodat de self-check ze expliciet toont. Zonder extra flags byte-identiek.
@@ -5123,13 +5223,18 @@ export function buildStructuredMonthlyOutput(opts: {
   }
   const success = buildSuccessScenario(threads, spreadResolvedRecommendations);
   const coverageMarkdown = buildCoverageMarkdown(coverage, displaySidecars);
-  const appendixMarkdown = buildAppendixMarkdown(displaySidecars);
+  const appendixMarkdown = buildAppendixMarkdown(displaySidecars, { weekdataPerEntiteit: opts.weekdataPerEntiteit });
   const operatingDetail = buildOperatingDetailLayer({
     finalSop,
     threads,
     clusters,
     parsedSteps,
     successScenario: success,
+    ...(opts.stapacties ? {
+      stappenZonderData: opts.stapacties.stappenZonderData,
+      verwijs: true,
+      bronstapPerAanbeveling: aanbevelingenUitStappen ? (stapAanbevelingen ?? []).slice(0, finalSop.recommendations.length).map((a) => a.bronstap) : undefined,
+    } : {}),
   });
   const editieFeitenMarkdown = opts.editieFeitenMarkdown?.trim() ? opts.editieFeitenMarkdown : "";
   const deliverableMarkdown = buildMonthlyDeliverableMarkdown(finalSop, operatingDetail, coverageMarkdown, appendixMarkdown, editieFeitenMarkdown);
@@ -5171,16 +5276,20 @@ export function buildStructuredMonthlyOutput(opts: {
   return output;
 }
 
+// De huidige stapnummers van de Google-maandanalyse: 1 bundelt account, campagne en
+// advertentiegroep; 7 bundelt auction, zoekwoorden en zoektermen; 9 bundelt doelgroep en geo. De
+// oude nummers 2, 3, 4, 5 en 11 bestaan niet meer, en "adgroup: geen materieel signaal (stap 3)"
+// verwees in de maandrun van 8 december naar een stap die niet draaide.
 const COVERAGE_DIMENSION_STEPS: Record<CoverageDimension, number[]> = {
   account: [1],
-  campaign: [1, 2, 4, 7],
-  adgroup: [3],
-  competitor: [4],
-  search_term: [5, 7],
+  campaign: [1, 7],
+  adgroup: [1],
+  competitor: [7],
+  search_term: [7],
   creative: [8],
   audience: [9],
   device: [10],
-  geography: [11],
+  geography: [9],
   network: [12],
   schedule: [12],
   pmax_product_asset_groups: [6, 8],
@@ -5230,19 +5339,24 @@ export function buildCoverageMarkdown(coverage: SopCoverage[], parsedSteps: Pars
   return lines.join("\n");
 }
 
-export function buildAppendixMarkdown(parsedSteps: ParsedStepOutput[]): string {
+export function buildAppendixMarkdown(parsedSteps: ParsedStepOutput[], opties: { weekdataPerEntiteit?: boolean } = {}): string {
   const lines: string[] = [];
+  // Zonder weekdata per campagne of doelgroep haalt de code het weekdeel uit het SOP-sjabloon
+  // weg ("In week 2026-11-16 is een breuklijn te identificeren" had in de maandrun geen bron).
+  const zonderWeek = opties.weekdataPerEntiteit === false ? zonderWeekclaim : (t: string) => t;
 
   for (const step of parsedSteps) {
     lines.push(`## Stap ${step.stepNumber}: ${step.stepName}`);
 
     const cleanedLogEntries = step.log_entries
-      .map((entry) => sanitizeAppendixLogEntry(entry))
+      .map((entry) => zonderWeek(sanitizeAppendixLogEntry(entry)))
       .filter((entry) => entry.length > 10)
+      .map((entry) => safePresentationText(entry))
+      .filter((entry) => entry !== VERBORGEN_DATA)
       .slice(0, 6);
 
     for (const entry of cleanedLogEntries) {
-      lines.push(safePresentationText(entry));
+      lines.push(entry);
     }
     if (cleanedLogEntries.length > 0) {
       lines.push("");
@@ -5250,19 +5364,19 @@ export function buildAppendixMarkdown(parsedSteps: ParsedStepOutput[]): string {
 
     const renderFindings = step.displayFindings ?? step.findings;
     if (renderFindings.length > 0) {
-      lines.push("Materiële step-signalen:");
+      lines.push("Belangrijkste signalen:");
       for (const finding of renderFindings.slice(0, MAX_DISPLAY_FINDINGS_PER_STEP)) {
-        lines.push(safePresentationText(`- ${finding.entity_name}: ${finding.metric}${finding.change_pct != null ? ` (${finding.change_pct > 0 ? "+" : ""}${finding.change_pct}%)` : ""} — ${finding.cause}`));
+        lines.push(safePresentationText(zonderWeek(`- ${finding.entity_name}: ${finding.metric}${finding.change_pct != null ? ` (${finding.change_pct > 0 ? "+" : ""}${finding.change_pct}%)` : ""} — ${finding.cause}`)));
       }
       lines.push("");
     } else {
-      lines.push("Materiële step-signalen:");
+      lines.push("Belangrijkste signalen:");
       lines.push("- Geen materieel signaal in deze stap.");
       lines.push("");
     }
 
     if (step.step_conclusion) {
-      lines.push(`Conclusie: ${safePresentationText(step.step_conclusion)}`);
+      lines.push(`Conclusie: ${safePresentationText(zonderWeek(step.step_conclusion))}`);
     }
     lines.push("");
   }

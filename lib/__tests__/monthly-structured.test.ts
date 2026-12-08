@@ -495,8 +495,8 @@ console.log("16. Coverage appendix shows signal counts with step numbers");
 {
   const canonical = canonicalizeFindings([
     finding({ step: 1, entity_type: "account", entity_name: "Account", metric: "ROAS", issue_cluster: "tracking_cvr_drop" }),
-    finding({ step: 2, entity_type: "campaign", entity_name: "Campagne A", metric: "CPA", issue_cluster: "search_budget_cap" }),
-    finding({ step: 11, entity_type: "country", entity_name: "Duitsland", metric: "ROAS", issue_cluster: "geo_allocation" }),
+    finding({ step: 7, entity_type: "campaign", entity_name: "Campagne A", metric: "CPA", issue_cluster: "search_budget_cap" }),
+    finding({ step: 9, entity_type: "country", entity_name: "Duitsland", metric: "ROAS", issue_cluster: "geo_allocation" }),
   ], {
     account: true,
     campaign: true,
@@ -507,13 +507,15 @@ console.log("16. Coverage appendix shows signal counts with step numbers");
 
   const coverageMarkdown = buildCoverageMarkdown(canonical.coverage, [
     parsedStep({ stepNumber: 1, stepName: "Account Performance", log_entries: ["Accountlog"], findings: [finding({ step: 1, entity_type: "account", entity_name: "Account", metric: "ROAS" })] }),
-    parsedStep({ stepNumber: 2, stepName: "Campaign Performance", log_entries: ["Campagnelog"], findings: [finding({ step: 2, entity_name: "Campagne A", metric: "CPA" })] }),
-    parsedStep({ stepNumber: 11, stepName: "Geo Performance", log_entries: ["Geolog"], findings: [finding({ step: 11, entity_type: "country", entity_name: "Duitsland", metric: "ROAS" })] }),
+    // De huidige stapnummers (sinds de bundeling): campagnes in 1 en 7, geo in 9. De oude 2 en 11
+    // bestaan niet meer; de dekking verwees in de maandrun van 8 december nog naar "stap 3".
+    parsedStep({ stepNumber: 7, stepName: "Demand & Search Intelligence", log_entries: ["Campagnelog"], findings: [finding({ step: 7, entity_name: "Campagne A", metric: "CPA" })] }),
+    parsedStep({ stepNumber: 9, stepName: "Doelgroep- & Geosegmenten", log_entries: ["Geolog"], findings: [finding({ step: 9, entity_type: "country", entity_name: "Duitsland", metric: "ROAS" })] }),
   ]);
 
   assert(/account: gedekt \(\d+ signalen uit stap 1\)/i.test(coverageMarkdown), "account coverage should include step 1");
-  assert(/campaign: gedekt \(\d+ signalen uit stap 1, 2\)|campaign: gedekt \(\d+ signalen uit stap 2\)/i.test(coverageMarkdown), "campaign coverage should include surfaced steps");
-  assert(/geography: gedekt \(\d+ signalen uit stap 11\)/i.test(coverageMarkdown), "geography coverage should include step 11");
+  assert(/campaign: gedekt \(\d+ signalen uit stap 1, 7\)/i.test(coverageMarkdown), "campaign coverage should include surfaced steps");
+  assert(/geography: gedekt \(\d+ signalen uit stap 9\)/i.test(coverageMarkdown), "geography coverage should include step 9");
   assert(coverageMarkdown.includes("audience: data niet beschikbaar"), "data-unavailable dimensions should remain explicit");
 }
 

@@ -6752,7 +6752,7 @@ rechthoek in plaats van een afbeelding of de bestaande `ImageOff`-nettekst
 (`components/dashboard/creative-performance.tsx`). Eerst gemeten of dit aan het sandbox-netwerk
 lag (de afbeeldingen komen van `picsum.photos`, en deze omgevings-proxy blokkeert dat domein met
 `ERR_CONNECTION_RESET`, bevestigd met en zonder `--proxy-server`) — dat verklaart WAAROM de
-afbeelding hier niet laadt, maar niet WAAROM de UI daar niets van liet zien. De `<img>`-tag had
+afbeelding hier niet laadt, maar niet WAAROM de UI daar niets van liet zien. De `<delta>`-tag had
 geen `onError`: een gebroken externe afbeelding (dode link, ad-blocker, sandbox-netwerkbeleid)
 rendert in React stilzwijgend leeg, in plaats van terug te vallen op de nette fallback die er al
 voor "geen afbeelding gesynct" bestond. **Fix**: `onError` toegevoegd die de kaart naar de
@@ -6788,7 +6788,7 @@ brontekstfout; niet aangepast.
 
 Live geverifieerd met Playwright: de derde advertentiekaart toont na de fix de advertentietekst
 in plaats van een lege doos (de RSA-tekst bestond al voor die ad_id, viel voorheen nooit op
-omdat de gebroken `<img>` er stil overheen bleef staan); Vandaag daalt van 56.977px naar 8.196px
+omdat de gebroken `<delta>` er stil overheen bleef staan); Vandaag daalt van 56.977px naar 8.196px
 met zichtbare "Toon N meer"-knoppen per band. `POORTEN GROEN` (314/314 tests, schone rebuild).
 
 ### 17.88 Een spinner die nooit stopt: God View, Beheer, Bevindingen en client-Instellingen doorgelicht (22 augustus 2026)
