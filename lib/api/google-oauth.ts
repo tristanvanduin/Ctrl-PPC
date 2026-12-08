@@ -12,6 +12,8 @@
 // authorization code van Google om te wisselen voor een refresh token (met prompt=consent
 // aangevraagd, zie lib/tenancy/koppelingen.ts's opmerking daarover).
 
+import { weigerLiveInTerugtest } from "@/lib/terugtest/actief";
+
 const TOKEN_URL = "https://oauth2.googleapis.com/token";
 
 export interface GoogleTokenExchangeResult {
@@ -41,6 +43,8 @@ export async function exchangeRefreshToken(
   clientSecret: string,
   refreshToken: string
 ): Promise<string> {
+  // Terugtest (lib/terugtest/): geen live Google-aanroepen, ook geen token.
+  weigerLiveInTerugtest("Google OAuth-token");
   const key = cacheKey(clientId, refreshToken);
   const cached = accessTokenCache.get(key);
   if (cached && cached.expiresAt > Date.now() + 60_000) return cached.accessToken;

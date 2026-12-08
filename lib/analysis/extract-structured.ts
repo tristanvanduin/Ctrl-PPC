@@ -13,7 +13,7 @@
  */
 
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { runStep, type StepResult } from "./helpers";
+import { runStep, analyseNu, type StepResult } from "./helpers";
 import {
   parseFindings,
   parseRecommendations,
@@ -475,7 +475,7 @@ ${feitenBlok(adviesFeiten)}` : ""}`,
       const taskRows = tasks.map((task) => {
         const recIdx = task.recommendation_index;
         if (recIdx < 0 || recIdx >= recIds.length) verbrokenTaakKoppelingen += 1;
-        const dueDate = new Date();
+        const dueDate = analyseNu();
         dueDate.setDate(dueDate.getDate() + task.due_date_days);
 
         return {

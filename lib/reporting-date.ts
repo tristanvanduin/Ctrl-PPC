@@ -19,6 +19,15 @@
 //    dat is precies het probleem: om 00:30 Amsterdamse tijd op 1 augustus zegt UTC nog 31 juli,
 //    waardoor monthsAgo(0) op 2026-07-01 uitkomt in plaats van 2026-08-01 — een hele MAAND
 //    ernaast, elke nacht tussen middernacht en 02:00. Precies het venster van de syncs.
+//
+// DE DAGBRON VAN DE TERUGTEST
+//
+// Een terugtest (lib/terugtest/, docs/terugtest.md) draait een analyse alsof het een eerdere dag
+// is. Die run heeft awaits, dus `opDag` (alleen synchroon) kan hem niet dragen. Daarom kan er een
+// dagbron worden geregistreerd (`zetDagBron`): lib/terugtest/context.ts doet dat bij het laden, met
+// een AsyncLocalStorage per verzoek. Dit bestand blijft daarmee importloos (het gaat ook naar de
+// browser). Volgorde in `today()`: eerst `opDag`, dan de dagbron, dan de klok. Buiten een terugtest
+// geeft de dagbron null en verandert er niets; `analyseNu()` is dan letterlijk `new Date()`.
 
 export const REPORTING_TIMEZONE = "Europe/Amsterdam";
 
@@ -34,11 +43,49 @@ export function fmt(d: Date): string {
  */
 export function today(): string {
   if (vasteDag !== null) return vasteDag;
+  const bron = dagBron?.();
+  if (bron) return bron;
   return new Intl.DateTimeFormat("en-CA", { timeZone: REPORTING_TIMEZONE }).format(new Date());
 }
 
 // De dag die `opDag` vastzet, of null: dan is het de klok.
 let vasteDag: string | null = null;
+
+// De dagbron van een lopende terugtest (zie de kop), of null.
+let dagBron: (() => string | null) | null = null;
+
+/** Registreer de dagbron van de terugtest. Alleen lib/terugtest/context.ts roept dit aan. */
+export function zetDagBron(f: (() => string | null) | null): void {
+  dagBron = f;
+}
+
+/**
+ * Het moment waarop een analyse "nu" draait. Buiten een terugtest `new Date()`. Binnen een terugtest
+ * met peildatum P: P om 06:00 UTC (07:00 of 08:00 in Amsterdam, na de dagsync van 05:00). Dan geven
+ * `fmt()`, de UTC-datum en de Amsterdamse datum allemaal P, en `getMonth()` de maand van P.
+ *
+ * Voor de plekken die met een Date rekenen (vensters van 60 dagen, 12 maanden, de lopende maand).
+ */
+export function analyseNu(): Date {
+  const bron = vasteDag === null ? dagBron?.() : null;
+  return bron ? new Date(`${bron}T06:00:00Z`) : new Date();
+}
+
+/**
+ * Middernacht van `dag` in Amsterdam, als ISO-tijdstempel met offset: "2026-03-02T00:00:00+01:00".
+ * De offset is +01:00 of +02:00; welke, beslist Intl (zonder eigen zomertijdtabel). Middernacht valt
+ * altijd buiten het omschakeluur (02:00/03:00), dus er is precies één kandidaat die klopt.
+ */
+export function dagBeginInAmsterdam(dag: string): string {
+  const d = dag.slice(0, 10);
+  const uur = new Intl.DateTimeFormat("en-GB", { timeZone: REPORTING_TIMEZONE, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", hourCycle: "h23" });
+  for (const offset of ["+01:00", "+02:00"]) {
+    const kandidaat = `${d}T00:00:00${offset}`;
+    const delen = Object.fromEntries(uur.formatToParts(new Date(kandidaat)).map((p) => [p.type, p.value]));
+    if (`${delen.year}-${delen.month}-${delen.day}` === d && delen.hour === "00") return kandidaat;
+  }
+  return `${d}T00:00:00+01:00`;
+}
 
 /**
  * Reken `f` uit alsof het vandaag `dag` is, en geef de uitkomst terug.

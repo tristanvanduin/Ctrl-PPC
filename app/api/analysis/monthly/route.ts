@@ -90,7 +90,7 @@ import {
   type ProductTermAssessment,
   summarizeProductContext,
 } from "@/lib/analysis/product-context";
-import { syncMerchantProductSnapshots } from "@/lib/api/merchant-products";
+import { syncMerchantProductSnapshots, type MerchantSyncResult } from "@/lib/api/merchant-products";
 import { parseCheckpointOutput, type CheckpointOutput } from "@/lib/schema/monthly-pipeline-schema";
 import { buildMonthlyQualityGate, dekkingsRegel, validateMonthlyAcceptance } from "@/lib/analysis/monthly-acceptance";
 import { validateStepOutput, type StepValidationResult, type StepPurityRule } from "@/lib/analysis/step-validator";
@@ -107,7 +107,11 @@ import { logger } from "@/lib/logger";
 import { ruimVastgelopenRunsOp } from "@/lib/scheduler/vastgelopen-runs";
 import { buildGeheugenMetTaken } from "@/lib/analysis/geheugen-grounding";
 import { buildGoogleSignalsSection, type CampaignIsRow, type CampaignMonthlyRow, type KeywordMonthlyRow, type ChangeHistoryRow, type ScheduleRow, type NetworkMonthlyRow, type DeviceMonthlyRow, type SearchTermMonthlyLite, type NegativeKeywordRow } from "@/lib/analysis/signal-section";
-import { today } from "@/lib/reporting-date";
+import { today, analyseNu } from "@/lib/reporting-date";
+import { actieveTerugtest } from "@/lib/terugtest/actief";
+import { leesPeildatum, leesMaxEuro, terugtestWeigering } from "@/lib/terugtest/peildatum";
+import { vereisTerugtestToegang } from "@/lib/terugtest/toegang";
+import { draaiTerugtest } from "@/lib/terugtest/run";
 import { toPromptTable } from "@/lib/analysis/prompt-table";
 import { callLogMark, logCacheSummary } from "@/lib/analysis/openrouter-client";
 import { googleToegangVoorKlant } from "@/lib/tenancy/credentials";
@@ -925,7 +929,7 @@ async function persistMonthlyStructuredData(opts: {
     const recIds = (insertedRecs ?? []).map((row: { id: string }) => row.id);
 
     const taskRows = tasks.map((task) => {
-      const dueDate = new Date();
+      const dueDate = analyseNu();
       dueDate.setDate(dueDate.getDate() + task.due_date_days);
       return {
         client_id: clientId,
@@ -1957,8 +1961,10 @@ export async function POST(request: NextRequest) {
   let adapter: ChannelAdapter;
   let evalCapture: { fixtureSet: string } | null = null;
   let vastlegFout: string | null = null;
+  let ruweBody: Record<string, unknown> = {};
   try {
     const body = await request.json();
+    ruweBody = body ?? {};
     automatisch = body.automatisch === true;
     clientId = body.client_id;
     jobId = body.job_id || crypto.randomUUID();
@@ -1970,6 +1976,20 @@ export async function POST(request: NextRequest) {
     return Response.json({ error: "Verwacht: { client_id: string }" }, { status: 400 });
   }
   if (vastlegFout) return Response.json({ error: vastlegFout }, { status: 400 });
+
+  // Terugtest met peildatum (lib/terugtest/, docs/terugtest.md): alleen het CRON_SECRET of een
+  // platformbeheerder, alleen Google, alleen lokaal. Zonder het veld verandert er niets.
+  const { peildatum, fout: peildatumFout } = leesPeildatum(ruweBody, today());
+  if (peildatumFout) return Response.json({ error: peildatumFout }, { status: 400 });
+  const { maxEuro, fout: maxEuroFout } = leesMaxEuro(ruweBody);
+  if (peildatum) {
+    const weiger = await vereisTerugtestToegang(request);
+    if (weiger) return weiger;
+    const reden = terugtestWeigering({ kanaal: adapter.channel, automatisch, vastleggen: evalCapture !== null || ruweBody.capture_fixtures === true, clientId, jobIdUitBody: ruweBody.job_id, env: process.env });
+    if (reden) return Response.json({ error: reden.tekst }, { status: reden.status });
+    if (maxEuroFout) return Response.json({ error: maxEuroFout }, { status: 400 });
+    jobId = crypto.randomUUID();
+  }
 
   // Alleen AUTOMATISCHE runs zijn dekkingsgebonden. sops_enabled is de licentievlag voor
   // automatische SOP's (zie de kop van lib/tenancy/sop-dekking.ts); handmatig triggeren is testen en
@@ -1995,13 +2015,17 @@ export async function POST(request: NextRequest) {
 
   // Wat van een eerdere run van deze klant nog op "running" staat zonder update na een uur, is
   // vastgelopen: afsluiten met de reden, zodat hij niet als lopend of gedraaid blijft gelden.
-  await ruimVastgelopenRunsOp(supabase, { clientId });
+  // Niet in een terugtest: dat schrijft in generation_jobs.
+  if (!peildatum) await ruimVastgelopenRunsOp(supabase, { clientId });
 
   // Gepland (CRON_SECRET en de vlag automatisch, zie lib/progress/gestart-door.ts) of handmatig: naar
   // generation_jobs.triggered_by, zodat het slagingspercentage en het logboek die twee uit elkaar
   // kunnen houden.
-  const triggeredBy = gestartDoorUitVerzoek(request.headers, automatisch);
+  const triggeredBy = peildatum ? "terugtest" : gestartDoorUitVerzoek(request.headers, automatisch);
 
+  // De run zelf. In een terugtest krijgt hij de terugtestclient (lib/terugtest/client.ts) en gaat de
+  // uitvoer naar een bestand; de parameter heet bewust `supabase`, zodat de body gelijk blijft.
+  const voerUit = async (supabase: SupabaseClient): Promise<Response> => {
   try {
     if (adapter.channel === "meta_ads") {
       return await runMetaMonthlyAnalysis(supabase, adapter, clientId, jobId, triggeredBy, evalCapture);
@@ -2015,11 +2039,13 @@ export async function POST(request: NextRequest) {
     // Vanaf hier tellen de LLM-calls van deze run, zodat de cachesamenvatting aan het eind
     // niet die van een eerdere analyse in hetzelfde proces meepakt.
     const callMark = callLogMark();
-    const now = new Date();
+    const now = analyseNu();
     const currentMonth = now.getMonth() + 1;
     const analysisYear = currentMonth === 1 ? now.getFullYear() - 1 : now.getFullYear();
     const lastCompleteMonth = currentMonth === 1 ? 12 : currentMonth - 1;
-    const periodEndDate = new Date(analysisYear, lastCompleteMonth, 0);
+    // De laatste dag van de analysemaand als kalenderdatum (Date.UTC): met de lokale constructor
+    // gaf fmt() (toISOString) op een machine in Europe/Amsterdam de dag ervoor (28 feb werd 27 feb).
+    const periodEndDate = new Date(Date.UTC(analysisYear, lastCompleteMonth, 0));
     const periodEnd = fmt(periodEndDate);
     const periodStart = monthsAgo(13);
     // De voorbereide context wordt hier bewust NIET uit analysis_prepared_context gelezen, maar elke
@@ -2287,15 +2313,16 @@ export async function POST(request: NextRequest) {
     // gesynchroniseerde tabellen; zonder koppeling valt alleen de live Merchant-aanvulling weg
     // (cache of "unavailable"). Hier en niet vóór de kanaalsplitsing: Meta, LinkedIn en Microsoft
     // hebben deze lezing niet nodig.
-    const googleToegang = await googleToegangVoorKlant(supabase, clientId);
-    if (!googleToegang.ok && googleToegang.toestand !== "niet_gekoppeld") {
-      logger.warn("[monthly] geen Google-toegang voor Merchant", { clientId, toestand: googleToegang.toestand, reden: googleToegang.reden });
-    }
-    const merchantSync = await syncMerchantProductSnapshots({
-      supabase,
-      clientId,
-      credentials: googleToegang.ok ? googleToegang.credentials : null,
-    });
+    // In een terugtest niet: de Merchant API geeft de stand van NU, van na de peildatum. Dan wordt
+    // ook de koppeling niet opgezocht: een terugtest doet geen live Google-aanroep en vraagt dus geen
+    // bureaukoppeling.
+    const merchantSync = actieveTerugtest()
+      ? merchantOvergeslagenInTerugtest()
+      : await syncMerchantProductSnapshots({
+        supabase,
+        clientId,
+        credentials: await merchantCredentialsVanBureau(supabase, clientId),
+      });
 
     // Phase 2: Build enrichment context via enrichment matrix (parallel)
     await updateProgressPhase(supabase, {
@@ -3828,7 +3855,8 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
     const kwRijenLaatsteMaand = kwMaand ? (keywordData as Record<string, unknown>[]).filter((r) => String(r.month ?? "") === kwMaand) : [];
     const accountDataChrono = accountData as Record<string, unknown>[]; // al oplopend besteld (order("month"))
 
-    void bureauVanKlant(supabase, clientId).then((agencyId) => {
+    // Niet in een terugtest: beheerdata van een run die er in productie niet was.
+    if (!actieveTerugtest()) void bureauVanKlant(supabase, clientId).then((agencyId) => {
       const gateInput: GateInput = {
         runId: jobId,
         agencyId: agencyId ?? "onbekend",
@@ -3903,11 +3931,15 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
     // met zijn eigen extra 7A/7B-stap) duwde de opgetelde tijd de client's kant van de wachttijd
     // over de 300s heen, met Vercel's platte foutpagina i.p.v. JSON als gevolg ("Unexpected token
     // 'A'...", live gezien op demo-greentech).
-    after(async () => {
-      await triggerCrossChannelSynthesisIfReady(supabase, clientId);
-      // Idem voor cross-account: zie lib/analysis/auto-portfolio-synthesis-trigger.ts.
-      await triggerPortfolioSynthesisIfReady(supabase, clientId);
-    });
+    // Niet in een terugtest (lib/terugtest/): de syntheses zijn extra modelaanroepen (kosten), en na
+    // de respons is de klok van de terugtest niet gegarandeerd.
+    if (!actieveTerugtest()) {
+      after(async () => {
+        await triggerCrossChannelSynthesisIfReady(supabase, clientId);
+        // Idem voor cross-account: zie lib/analysis/auto-portfolio-synthesis-trigger.ts.
+        await triggerPortfolioSynthesisIfReady(supabase, clientId);
+      });
+    }
 
     return Response.json({
       jobId,
@@ -3960,4 +3992,26 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
     });
     return Response.json({ error: err instanceof Error ? err.message : "Onbekende fout" }, { status: 500 });
   }
+  };
+
+  if (peildatum) {
+    return draaiTerugtest({ supabase, peildatum, cadans: "monthly", clientId, jobId, maxEuro, voerUit });
+  }
+  return voerUit(supabase);
+}
+
+/** Wat de Merchant-sync in een terugtest teruggeeft: niets, met de reden (geen aanroep). */
+/** De Google Ads-credentials van het bureau van deze klant voor de live Merchant-aanvulling, of null. */
+async function merchantCredentialsVanBureau(supabase: SupabaseClient, clientId: string): Promise<GoogleAdsCredentials | null> {
+  const googleToegang = await googleToegangVoorKlant(supabase, clientId);
+  if (!googleToegang.ok && googleToegang.toestand !== "niet_gekoppeld") {
+    logger.warn("[monthly] geen Google-toegang voor Merchant", { clientId, toestand: googleToegang.toestand, reden: googleToegang.reden });
+  }
+  return googleToegang.ok ? googleToegang.credentials : null;
+}
+
+function merchantOvergeslagenInTerugtest(): MerchantSyncResult {
+  const tekst = "Merchant-producten overgeslagen in een terugtest (live stand, na de peildatum).";
+  actieveTerugtest()?.meld(tekst);
+  return { tracker: "unavailable", products: [], message: tekst };
 }

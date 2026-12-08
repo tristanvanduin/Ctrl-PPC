@@ -16,6 +16,8 @@
 // Een gesamplede claim die zich voordoet als exact breekt de vertrouwensdoctrine — daarom geeft
 // deze module dat expliciet door als `sampled`, en data-access.ts labelt de dataset als "partial".
 
+import { weigerLiveInTerugtest } from "@/lib/terugtest/actief";
+
 const GA4_BASE = "https://analyticsdata.googleapis.com/v1beta";
 
 export interface Ga4ReportRow {
@@ -37,6 +39,7 @@ interface RunReportBody {
 
 async function runReport(propertyId: string, accessToken: string, body: RunReportBody): Promise<Ga4ReportResult> {
   const property = propertyId.startsWith("properties/") ? propertyId : `properties/${propertyId}`;
+  weigerLiveInTerugtest("GA4 API");
   const response = await fetch(`${GA4_BASE}/${property}:runReport`, {
     method: "POST",
     headers: {

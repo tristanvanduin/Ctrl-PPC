@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { getAccessToken, type GoogleAdsCredentials } from "@/lib/api/google-ads";
 import { logger } from "@/lib/logger";
+import { weigerLiveInTerugtest } from "@/lib/terugtest/actief";
 
 const MERCHANT_API_BASE = "https://merchantapi.googleapis.com/products/v1";
 const DEFAULT_CACHE_HOURS = 24;
@@ -208,6 +209,7 @@ async function fetchProcessedMerchantProducts(
   credentials: GoogleAdsCredentials,
   accountId: string
 ): Promise<Record<string, unknown>[]> {
+  weigerLiveInTerugtest("Merchant API");
   const accessToken = await getAccessToken(credentials);
   const allProducts: Record<string, unknown>[] = [];
   let pageToken: string | null = null;

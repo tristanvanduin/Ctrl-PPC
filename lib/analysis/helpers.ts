@@ -1,3 +1,4 @@
+import { actieveTerugtest } from "@/lib/terugtest/actief";
 import { recordUsage, channelFromSopType, usageUitRespons } from "@/lib/analysis/o2-targets-cost";
 /**
  * Shared helpers for the /api/analysis/* routes.
@@ -85,7 +86,11 @@ export async function fetchClientContext(
     // andere analyses) nu een kluislezing en een live getConversionActions, en de analyse-invoer
     // krijgt de live status erbij. Live gebeurde dat tot nu nooit (geen omgevingstoken). Zonder
     // koppeling: de opgeslagen acties, zoals voorheen; de demo heeft geen koppeling en blijft gelijk.
-    const customerId = await getCustomerId(supabase, clientId);
+    // In een terugtest (lib/terugtest/) niet live en ook geen koppeling opgezocht: de opgeslagen
+    // acties, met een melding.
+    const terugtest = actieveTerugtest();
+    if (terugtest) terugtest.meld("Conversie-acties: opgeslagen stand, niet live opgehaald.");
+    const customerId = terugtest ? null : await getCustomerId(supabase, clientId);
     const credentials = customerId ? (await credentialsVoorKlant(supabase, clientId))?.credentials ?? null : null;
     if (credentials && customerId) {
       try {
@@ -414,5 +419,5 @@ export async function runStep(opts: {
 // omdat dit bestand client-settings importeert en dat weer een datum nodig heeft. Hier alleen
 // doorgegeven, zodat de bestaande imports uit helpers blijven werken.
 export {
-  REPORTING_TIMEZONE, fmt, today, addDays, addYears, monthsAgo, daysAgo,
+  REPORTING_TIMEZONE, fmt, today, addDays, addYears, monthsAgo, daysAgo, analyseNu,
 } from "../reporting-date";

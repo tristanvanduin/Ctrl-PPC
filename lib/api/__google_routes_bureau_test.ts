@@ -255,9 +255,16 @@ async function main() {
   check("T-R9: zoektermen lezen de toegang vóór controleerSaldo(", i1 > 0 && i1 < st.indexOf("controleerSaldo("), String(i1));
   check("T-R9: zoektermen lezen de toegang ná het klantslot", i1 > st.indexOf("vereisKlantToegangUitBody("));
   const mo = lees("app/api/analysis/monthly/route.ts");
-  const i2 = mo.indexOf("googleToegangVoorKlant(supabase, clientId)");
-  check("monthly: de toegang van dezelfde klant, vlak vóór de Merchant-aanvulling (na de kanaalsplitsing)",
-    i2 > 0 && i2 < mo.indexOf("syncMerchantProductSnapshots({") && mo.indexOf("credentials: googleToegang.ok ? googleToegang.credentials : null") > i2, String(i2));
+  // Sinds de terugtest (lib/terugtest/) staat de lezing in merchantCredentialsVanBureau, aangeroepen
+  // als argument van de Merchant-aanvulling: in een terugtest wordt de koppeling dan niet opgezocht.
+  const helperStart = mo.indexOf("async function merchantCredentialsVanBureau(");
+  const helper = helperStart >= 0 ? mo.slice(helperStart, mo.indexOf("\n}\n", helperStart)) : "";
+  const i2 = mo.indexOf("syncMerchantProductSnapshots({");
+  check("monthly: de toegang van dezelfde klant, als argument van de Merchant-aanvulling (na de kanaalsplitsing)",
+    i2 > 0 && /googleToegangVoorKlant\(supabase, clientId\)/.test(helper)
+    && /return googleToegang\.ok \? googleToegang\.credentials : null;/.test(helper)
+    && mo.indexOf("credentials: await merchantCredentialsVanBureau(supabase, clientId)") > i2
+    && (mo.match(/googleToegangVoorKlant\(/g) ?? []).length === 1, String(i2));
   const ev = lees("lib/second-opinion/evaluator.ts");
   check("second opinion: credentialsVoorKlant(supabase, clientId), één keer, doorgegeven aan loadFromSupabase",
     (ev.match(/credentialsVoorKlant\(supabase, clientId\)/g) ?? []).length === 1 && /loadFromSupabase\([^)]*credentials, customerId\)/.test(ev));

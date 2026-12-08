@@ -9,6 +9,7 @@
 //    verzinnen géén live cijfers zonder een echte OAuth-koppeling van het bureau).
 //  - config + koppeling aanwezig → echte GA4 Data API-aanroep; "partial" als GA4 zelf samplet.
 
+import { actieveTerugtest } from "@/lib/terugtest/actief";
 import { isGreentechDemo } from "@/lib/demo/greentech-mock";
 import { buildGa4DemoDataset } from "@/lib/demo/ga4-demo";
 import { fetchGa4SessionReport, fetchGa4EventReport } from "./api-client";
@@ -62,6 +63,14 @@ const absent = (limitation: string): Ga4Dataset => ({
 // Haalt het GA4-dataset voor een klant. Zie de module-header voor de gate-volgorde.
 export async function fetchGa4Dataset(clientId: string, deps: Ga4Deps = {}): Promise<Ga4Dataset> {
   const now = deps.now ?? new Date();
+
+  // 0) Terugtest (lib/terugtest/): GA4 is live data, van na de peildatum. Niet ophalen.
+  const terugtest = actieveTerugtest();
+  if (terugtest) {
+    const tekst = "GA4 overgeslagen in een terugtest: live data van na de peildatum";
+    terugtest.meld(tekst);
+    return absent(tekst);
+  }
 
   // 1) Demo-klant: gemockte dataset, geen backend nodig.
   if (isGreentechDemo(clientId)) return buildGa4DemoDataset(now);
