@@ -277,7 +277,8 @@ console.log("\nDe route: Google-pad leest IS en zoektermen, en roept geen model 
   check("zoektermquery sluit de lopende maand uit", /ads_search_terms_monthly[\s\S]{0,300}\.lte\("month", `\$\{afgeslotenMaandVan\(periodEnd\)\}-01`\)/.test(google));
   check("stap 3 kiest vasteStap zonder data", /!stap3HeeftData\([\s\S]{0,40}\)\s*\?\s*await vasteStap\(/.test(google));
   check("stap 3 krijgt geen '[]'-tabel meer", !google.includes("toPromptTable(adgroupResult.data"));
-  check("stap 4 geeft stap4ZonderData door", google.includes("{ stap4ZonderData }"));
+  // Naast normBron (één norm per analyse, __benchmark_norm_test.ts) in hetzelfde optie-object.
+  check("stap 4 geeft stap4ZonderData door", /\{ stap4ZonderData(, normBron)? \}/.test(google));
   check("de oude terugkoppelzin is weg", !google.includes("Koppel bevindingen terug aan de maandanalyse"));
   check("brondata-toets kent de getoonde rijen", /bronFeiten:[^\n]*impressieaandeel\.rijen, impressieaandeel\.acties, zoektermen\.rijen/.test(google));
 

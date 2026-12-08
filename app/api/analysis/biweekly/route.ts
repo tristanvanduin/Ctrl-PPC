@@ -1,6 +1,6 @@
 import { NextRequest, after } from "next/server";
 import { metVastlegging, vastleggingUitVerzoek, type Vastlegging } from "@/lib/eval/vastlegging";
-import { buildBiWeeklyStep1Prompt, buildBiWeeklyStep2Prompt, buildBiWeeklyStep3Prompt, buildBiWeeklyStep4Prompt, BIWEEKLY_FINDINGS_SYSTEM, BIWEEKLY_RECS_SYSTEM } from "@/lib/prompts/sop-prompts";
+import { buildBiWeeklyStep1Prompt, buildBiWeeklyStep2Prompt, buildBiWeeklyStep3Prompt, buildBiWeeklyStep4Prompt, BIWEEKLY_FINDINGS_SYSTEM, BIWEEKLY_RECS_SYSTEM, bepaalNormBron } from "@/lib/prompts/sop-prompts";
 import {
   getSupabase,
   getOpenRouterKey,
@@ -279,7 +279,7 @@ async function runGoogleBiWeeklyAnalysis(supabase: SupabaseClient, apiKey: strin
   });
   // Het feitenblok met de sectorlabels; de queries en de campagnetypes zitten in
   // lib/analysis/biweekly-google-vergelijking.ts, zodat een test ze op nep-rijen kan draaien.
-  const { tekst: bwComparisonText } = await bouwBiweeklyVergelijking({
+  const { tekst: bwComparisonText, aantalSectorlabels } = await bouwBiweeklyVergelijking({
     supabase, clientId, accountType, accountData,
     campagneMaanden: campaignResult.data as Record<string, unknown>[] | null,
     campagneMetadata: campaignMetaResult.data as Record<string, unknown>[] | null,
@@ -336,6 +336,9 @@ async function runGoogleBiWeeklyAnalysis(supabase: SupabaseClient, apiKey: strin
   const sharedContext = `${geheugenMetTaken}${enrichment.strategicContext}${targetText}${dimAvailText}${reliabilityText}
 
 ${bwComparisonText}${bwPacingText}${enrichment.hypothesisTracking}${sectorTabelMetLabelverwijzing(enrichment.sectorBenchmarks, bwComparisonText)}${enrichment.changeHistory}${enrichment.geoContext}`;
+  // Eén norm per analyse: staat de sectorbenchmark in sharedContext (tabel of labels), dan geen vaste
+  // bereiken in de system prompt; anders de bereiken als gelabelde vuistregel. Zie bepaalNormBron.
+  const normBron = bepaalNormBron({ sectorTabel: enrichment.sectorBenchmarks, sectorLabels: aantalSectorlabels });
 
   // De hypothese-tracking-instructie hoort specifiek bij stap 2 (zo stond het ook in de
   // ongesplitste versie: "beoordeel dan in stap 2 of het verwachte effect al zichtbaar is").
@@ -348,7 +351,7 @@ ${bwComparisonText}${bwPacingText}${enrichment.hypothesisTracking}${sectorTabelM
     supabase, apiKey, clientId, sopType: "biweekly", periodStart, periodEnd,
     stepNumber: 1, stepName: "Account Performance",
     niveau: "midden", runKey: jobId,
-    systemPrompt: buildBiWeeklyStep1Prompt(goalsSection, accountType, previousMonthlyOutput),
+    systemPrompt: buildBiWeeklyStep1Prompt(goalsSection, accountType, previousMonthlyOutput, "google_ads", { normBron }),
     userMessage: `Voer stap 1 (Account Performance) uit voor client "${clientId}".
 Periode: ${periodStart} t/m ${periodEnd}.${sharedContext}
 
@@ -368,7 +371,7 @@ ${toPromptTable(weeklyResult.data ?? [])}
     supabase, apiKey, clientId, sopType: "biweekly", periodStart, periodEnd,
     stepNumber: 2, stepName: "Campagne Performance",
     niveau: "midden", runKey: jobId,
-    systemPrompt: buildBiWeeklyStep2Prompt(goalsSection, accountType, previousMonthlyOutput),
+    systemPrompt: buildBiWeeklyStep2Prompt(goalsSection, accountType, previousMonthlyOutput, "google_ads", { normBron }),
     userMessage: `Voer stap 2 (Campagne Performance) uit voor client "${clientId}".
 Periode: ${periodStart} t/m ${periodEnd}.${sharedContext}
 
@@ -395,7 +398,7 @@ ${impressieaandeelBlok(impressieaandeel, toPromptTable)}${hypothesisInstructionF
     supabase, apiKey, clientId, sopType: "biweekly", periodStart, periodEnd,
     stepNumber: 3, stepName: "Ad Group Performance",
     niveau: "midden", runKey: jobId,
-    systemPrompt: buildBiWeeklyStep3Prompt(goalsSection, accountType, previousMonthlyOutput),
+    systemPrompt: buildBiWeeklyStep3Prompt(goalsSection, accountType, previousMonthlyOutput, "google_ads", { normBron }),
     userMessage: `Voer stap 3 (Ad Group & Zoektermen) uit voor client "${clientId}".
 Periode: ${periodStart} t/m ${periodEnd}.${sharedContext}
 
@@ -417,7 +420,7 @@ ${stap3DataBlokken({ adgroups: adgroupRijen, zoektermen, tabel: toPromptTable })
     supabase, apiKey, clientId, sopType: "biweekly", periodStart, periodEnd,
     stepNumber: 4, stepName: "Device Engagement",
     niveau: "zwaar", runKey: jobId,
-    systemPrompt: buildBiWeeklyStep4Prompt(goalsSection, accountType, previousMonthlyOutput, "google_ads", { stap4ZonderData }),
+    systemPrompt: buildBiWeeklyStep4Prompt(goalsSection, accountType, previousMonthlyOutput, "google_ads", { stap4ZonderData, normBron }),
     userMessage: `${stap4ZonderData ? "Stap 4 (Device & Engagement) heeft geen data en is al vastgelegd. Schrijf alleen de afsluitende Eindconclusie" : "Voer stap 4 (Device & Engagement) en de afsluitende Eindconclusie uit"} voor client "${clientId}".
 Periode: ${periodStart} t/m ${periodEnd}.${sharedContext}
 
