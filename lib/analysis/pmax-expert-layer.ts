@@ -16,6 +16,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { buildNetworkSplit, isBrowseNetwork } from "@/lib/pmax/network-split";
 import { lopendeMaandStart } from "./db-veilig";
+import { analyseNu } from "@/lib/reporting-date";
 
 // ── Maandrijen samenvoegen per entiteit ────────────────────────────────────
 // De PMax-tabellen dragen één rij per entiteit PER MAAND. Wie daar direct overheen filtert telt
@@ -54,7 +55,7 @@ const VENSTER_MAANDEN = 12;
 
 /** Eerste van de maand, VENSTER_MAANDEN terug. */
 function vensterStart(): string {
-  const d = new Date();
+  const d = analyseNu();
   d.setUTCMonth(d.getUTCMonth() - VENSTER_MAANDEN, 1);
   return d.toISOString().slice(0, 10);
 }
@@ -521,7 +522,7 @@ export async function computePmaxInsights(
     .from("ads_campaign_monthly")
     .select("campaign_name, month, cost, conversions, conversions_value")
     .eq("client_id", clientId)
-    .gte("month", new Date(Date.now() - 90 * 24 * 60 * 60 * 1000).toISOString().split("T")[0])
+    .gte("month", new Date(analyseNu().getTime() - 90 * 24 * 60 * 60 * 1000).toISOString().split("T")[0])
     .order("month");
 
   const cannibalisatie = campMonthly && campMonthly.length > 0

@@ -9,6 +9,7 @@ import { sanitizeLLMPayload } from "../security/sanitize-llm-payload";
 import { classifyLLMError, type LLMErrorClassification } from "./llm-error";
 import type { SleutelAntwoord } from "./openrouter-sleutel";
 import { logger } from "@/lib/logger";
+import { terugtestVoorModelaanroep } from "@/lib/terugtest/actief";
 import { metPrivacybeleid, isOpenRouterBasis, geenPrivacyAanbiederMelding } from "./llm-privacy";
 import type { Inspanning, Niveau, Databeleid } from "./model-registratie";
 import {
@@ -361,6 +362,8 @@ export async function callOpenRouter(opts: OpenRouterRequest): Promise<OpenRoute
     jsonSchema,
   } = opts;
   if (!model) throw new LLMConfigFout(`callOpenRouter (${label}): geen model. Een aanroep gaat via de router (callNiveau), die het model uit de registratie kiest.`);
+  // Terugtest met max_euro (lib/terugtest/): stop vóór de aanroep als de grens bereikt is.
+  terugtestVoorModelaanroep();
 
   // SEC1: weer secrets en maskeer PII voordat de payload naar de provider gaat.
   // Dit is het ene chokepoint, dus elke LLM-call is gedekt.
@@ -690,6 +693,7 @@ function isInFlightBudget(tekst: string): boolean {
 export async function callBeslissing(req: BeslisVerzoek): Promise<BeslisRespons> {
   const label = req.label ?? "beslissing";
   if (!req.model) throw new LLMConfigFout(`callBeslissing (${label}): geen model. Een beslissing gaat via de router (callBeslissen).`);
+  terugtestVoorModelaanroep();
   const fout = controleerVerzoek(req);
   if (fout) throw new LLMConfigFout(`callBeslissing (${label}): ${fout}.`);
   const basis = llmBasis();

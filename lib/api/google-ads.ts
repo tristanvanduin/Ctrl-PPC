@@ -1,3 +1,4 @@
+import { weigerLiveInTerugtest } from "@/lib/terugtest/actief";
 import {
   mapRsaAssetApiRow, mapAdMetaApiRow, mapDisplayImageAssetApiRow, applyAdText, buildAdTextMap,
   type RsaAssetApiResult, type AdMetaApiResult, type DisplayImageAssetApiResult,
@@ -244,6 +245,7 @@ async function queryGoogleAds(
   const accessToken = await getAccessToken(credentials);
   const cleanCustomerId = customerId.replace(/-/g, "");
 
+  weigerLiveInTerugtest("Google Ads API");
   const response = await fetch(
     `${BASE_URL}/customers/${cleanCustomerId}/googleAds:searchStream`,
     {
@@ -328,6 +330,7 @@ export async function listAccessibleCustomers(
 
   // Fallback: no MCC, use listAccessibleCustomers endpoint
   const accessToken = await getAccessToken(credentials);
+  weigerLiveInTerugtest("Google Ads API");
   const listResponse = await fetch(
     `${BASE_URL}/customers:listAccessibleCustomers`,
     {

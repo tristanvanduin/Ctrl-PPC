@@ -5,7 +5,7 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { AccountType } from "../prompts/sop-prompts";
-import { addDays, today } from "./helpers";
+import { addDays, today, analyseNu } from "./helpers";
 import {
   GELIJK_BAND,
   kiesSectorRijen,
@@ -553,7 +553,7 @@ export async function fetchEnhancedChangeHistory(
   clientId: string,
   daysBack: number = 60
 ): Promise<string> {
-  const since = new Date();
+  const since = analyseNu();
   since.setDate(since.getDate() - daysBack);
 
   const { data } = await supabase
@@ -613,7 +613,7 @@ export async function calculateGeoContext(
   // Fetch last 3 months of country data
   // UTC, en dag 1 vóór de maandverschuiving: anders rolt "31 februari" door naar maart en wijkt
   // de grens op maandeindes een hele maand af.
-  const nu = new Date();
+  const nu = analyseNu();
   const drieTerug = new Date(Date.UTC(nu.getUTCFullYear(), nu.getUTCMonth() - 3, 1));
   const startDate = drieTerug.toISOString().slice(0, 10);
 

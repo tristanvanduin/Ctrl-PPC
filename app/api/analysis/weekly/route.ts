@@ -8,6 +8,7 @@ import {
   runStep,
   daysAgo,
   fmt,
+  analyseNu,
   saveAnalysisOutputSection,
   type AnalysisResult,
 } from "@/lib/analysis/helpers";
@@ -49,6 +50,10 @@ import { klantVanId } from "@/lib/tenancy/klanten";
 import { logger } from "@/lib/logger";
 import { ruimVastgelopenRunsOp } from "@/lib/scheduler/vastgelopen-runs";
 import { triggerLiteCrossChannelSynthesisIfReady } from "@/lib/analysis/auto-cross-channel-trigger";
+import { actieveTerugtest } from "@/lib/terugtest/actief";
+import { leesPeildatum, leesMaxEuro, terugtestWeigering } from "@/lib/terugtest/peildatum";
+import { vereisTerugtestToegang } from "@/lib/terugtest/toegang";
+import { draaiTerugtest } from "@/lib/terugtest/run";
 
 // Zelfde reden als app/api/analysis/monthly/route.ts: zonder dit valt de route terug op Vercel's
 // (veel kortere) platformdefault en breekt een lange analyse af met een platte foutpagina i.p.v.
@@ -74,7 +79,7 @@ async function runGoogleWeeklyAnalysis(supabase: SupabaseClient, apiKey: string,
     message: "Wekelijkse performance- en waste-data ophalen...",
   });
   const periodStart = daysAgo(14);
-  const periodEnd = fmt(new Date());
+  const periodEnd = fmt(analyseNu());
 
   // Phase 1: Fetch data + client context + forecast targets in parallel
   const [
@@ -215,7 +220,7 @@ async function runGoogleWeeklyAnalysis(supabase: SupabaseClient, apiKey: string,
   });
 
   // Format monthly targets from forecast engine
-  const now = new Date();
+  const now = analyseNu();
   const currentMonth = now.getMonth() + 1;
   const targetText = targetResult
     ? `\n\n## Maandtargets (berekend door forecast engine)
@@ -436,9 +441,13 @@ ${step3.output}`),
   // Via after(): draait NA het versturen van de respons, telt dus niet meer mee in de tijd die de
   // client op dit fetch-antwoord wacht -- zelfde reden als de after()-wijziging in
   // app/api/analysis/monthly/route.ts.
-  after(async () => {
-    await triggerLiteCrossChannelSynthesisIfReady(supabase, clientId, "weekly", periodStart, periodEnd);
-  });
+  // Niet in een terugtest (lib/terugtest/): de synthese is een extra modelaanroep (kosten), en na de
+  // respons is de klok van de terugtest niet gegarandeerd.
+  if (!actieveTerugtest()) {
+    after(async () => {
+      await triggerLiteCrossChannelSynthesisIfReady(supabase, clientId, "weekly", periodStart, periodEnd);
+    });
+  }
 
   return Response.json({
     jobId,
@@ -1270,8 +1279,10 @@ export async function POST(request: NextRequest) {
   let channel = "google_ads";
   let vastlegging: Vastlegging | null = null;
   let vastlegFout: string | null = null;
+  let ruweBody: Record<string, unknown> = {};
   try {
     const body = await request.json();
+    ruweBody = body ?? {};
     automatisch = body.automatisch === true;
     clientId = body.client_id;
     jobId = body.job_id || crypto.randomUUID();
@@ -1284,6 +1295,20 @@ export async function POST(request: NextRequest) {
     return Response.json({ error: "Verwacht: { client_id: string }" }, { status: 400 });
   }
   if (vastlegFout) return Response.json({ error: vastlegFout }, { status: 400 });
+
+  // Terugtest met peildatum (lib/terugtest/, docs/terugtest.md): alleen het CRON_SECRET of een
+  // platformbeheerder, alleen Google, alleen lokaal. Zonder het veld verandert er niets.
+  const { peildatum, fout: peildatumFout } = leesPeildatum(ruweBody, today());
+  if (peildatumFout) return Response.json({ error: peildatumFout }, { status: 400 });
+  const { maxEuro, fout: maxEuroFout } = leesMaxEuro(ruweBody);
+  if (peildatum) {
+    const weiger = await vereisTerugtestToegang(request);
+    if (weiger) return weiger;
+    const reden = terugtestWeigering({ kanaal: channel, automatisch, vastleggen: vastlegging !== null || ruweBody.capture_fixtures === true, clientId, jobIdUitBody: ruweBody.job_id, env: process.env });
+    if (reden) return Response.json({ error: reden.tekst }, { status: reden.status });
+    if (maxEuroFout) return Response.json({ error: maxEuroFout }, { status: 400 });
+    jobId = crypto.randomUUID();
+  }
 
   // Een onbekend kanaal viel stilzwijgend terug op de volledige Google-analyse, op Google-tabellen.
   // Een typefout in body.channel gaf dus geen fout maar een verkeerd antwoord, en de monthly-route
@@ -1316,6 +1341,15 @@ export async function POST(request: NextRequest) {
 
   if (automatisch && !(await magSopDraaien(supabase, clientId))) {
     return Response.json({ error: "Automatische SOP's staan uit voor dit account (dekking). Handmatig triggeren kan wel." }, { status: 403 });
+  }
+
+  // Een terugtest: de Google-analyse op de terugtestclient, de uitvoer als bestand. Geen opruimen
+  // van vastgelopen runs (dat schrijft in generation_jobs).
+  if (peildatum) {
+    return draaiTerugtest({
+      supabase, peildatum, cadans: "weekly", clientId, jobId, maxEuro,
+      voerUit: (db) => runGoogleWeeklyAnalysis(db, apiKey, clientId, jobId, "terugtest"),
+    });
   }
 
   // Wat van een eerdere run van deze klant nog op "running" staat zonder update na een uur, is

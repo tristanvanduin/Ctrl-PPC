@@ -1,0 +1,397 @@
+// De tijdgrens van een terugtest: welke rijen en velden een analyse op peildatum P mag zien.
+// Puur: geen database, geen klok. Uitleg en keuzes: docs/terugtest.md.
+//
+// Uit P volgen vier grenzen (de analyse draait op de ochtend van P, na de dagsync; bekend is alles
+// tot en met gisteren):
+//   dagTot       P-1                      date <= dagTot
+//   weekStartTot P-7                      week_start <= weekStartTot (week W loopt W..W+6)
+//   maandVoor    eerste van de maand van P  month < maandVoor
+//   momentVoor   P 00:00 Amsterdam (ISO met offset)   tijdstempel < momentVoor
+//
+// TIJDREGELS legt per tabel vast hoe de grens op een lezing komt. Een tabel die er niet in staat,
+// gooit in een terugtest (fail closed; lib/terugtest/client.ts). De dekkingstest
+// (lib/terugtest/__tijdregels_dekking_test.ts) legt elke tabel die de Google-keten leest of
+// schrijft tegen deze lijst.
+
+import { addDays, dagBeginInAmsterdam } from "@/lib/reporting-date";
+
+export interface Tijdgrenzen {
+  peildatum: string;
+  dagTot: string;
+  weekStartTot: string;
+  maandVoor: string;
+  momentVoor: string;
+}
+
+export function tijdgrenzen(peildatum: string): Tijdgrenzen {
+  const p = peildatum.slice(0, 10);
+  return {
+    peildatum: p,
+    dagTot: addDays(p, -1),
+    weekStartTot: addDays(p, -7),
+    maandVoor: `${p.slice(0, 7)}-01`,
+    momentVoor: dagBeginInAmsterdam(p),
+  };
+}
+
+export type Soort =
+  | "dag" | "week" | "maand" | "periode" | "moment" | "analyse" | "momentopname" | "afgeleid"
+  | "configuratie" | "boekhouding" | "opvang" | "geblokkeerd";
+
+export type Rij = Record<string, unknown>;
+
+/** Een filter die de proxy na de select zet: [operator, kolom, waarde]. */
+export type GrensFilter = ["lt" | "lte", string, string];
+
+export interface Tijdregel {
+  soort: Soort;
+  /** De tijdkolom (dag, week, maand, periode, moment, momentopname). */
+  kolom?: string;
+  /** Extra filters naast die van de soort, bijv. implemented_at bij sop_hypothesis_tracking. */
+  extra?: Array<["lt" | "lte", string, keyof Omit<Tijdgrenzen, "peildatum"> | "peildatum"]>;
+  /**
+   * Kolommen die de terugrol nodig heeft. Selecteert de query ze niet (en is het geen `*`), dan
+   * voegt de proxy ze toe en haalt ze na de terugrol weer uit het resultaat.
+   */
+  nodig?: string[];
+  /** Haalt de terugrol rijen weg? Dan mag een head/count-query niet (die ziet de rijen niet). */
+  verwijdertRijen?: boolean;
+  /** Velden die de stand van later dragen: op null of herberekend. Puur. */
+  terugrol?: (rijen: Rij[], g: Tijdgrenzen, meld: (t: string) => void) => Rij[];
+  /** Toegestane embeds (kolomlijst met haakjes). */
+  embeds?: string[];
+  /** Voor geblokkeerd: waarom. */
+  reden?: string;
+  /** Voor het rapport: de regel in woorden. */
+  uitleg: string;
+}
+
+const isVanaf = (waarde: unknown, grens: string): boolean => {
+  if (waarde === null || waarde === undefined || waarde === "") return false;
+  const a = Date.parse(String(waarde));
+  const b = Date.parse(grens);
+  return Number.isFinite(a) && Number.isFinite(b) && a >= b;
+};
+
+/** Velden die ALTIJD de stand op het syncmoment dragen en geen ververste tijdstempel hebben. */
+function altijdNull(velden: string[], wat: string) {
+  return (rijen: Rij[], _g: Tijdgrenzen, meld: (t: string) => void): Rij[] => {
+    if (rijen.length > 0) meld(`${wat}: ${velden.join(", ")} leeg gelaten (stand van het syncmoment, niet te dateren).`);
+    return rijen.map((r) => {
+      const uit = { ...r };
+      for (const v of velden) if (v in uit) uit[v] = null;
+      return uit;
+    });
+  };
+}
+
+/** Velden op null als de ververste tijdstempel van de rij op of na P ligt. */
+function nullVanaf(tijdkolom: string, velden: string[], wat: string) {
+  return (rijen: Rij[], g: Tijdgrenzen, meld: (t: string) => void): Rij[] => {
+    let n = 0;
+    const uit = rijen.map((r) => {
+      if (!isVanaf(r[tijdkolom], g.momentVoor)) return r;
+      n += 1;
+      const kopie = { ...r };
+      for (const v of velden) if (v in kopie) kopie[v] = null;
+      return kopie;
+    });
+    if (n > 0) meld(`${wat}: ${velden.join(", ")} leeg gelaten op ${n} rij(en) gesynct na de peildatum.`);
+    return uit;
+  };
+}
+
+/** sop_tasks en sop_recommendations: geen statusgeschiedenis, dus herberekend per sop_type. */
+export function terugrolStatusPerRun(rijen: Rij[], _g: Tijdgrenzen, meld: (t: string) => void): Rij[] {
+  if (rijen.length === 0) return rijen;
+  const laatste = new Map<string, string>();
+  for (const r of rijen) {
+    const t = String(r.sop_type ?? "");
+    const d = String(r.analysis_date ?? "");
+    if (d > (laatste.get(t) ?? "")) laatste.set(t, d);
+  }
+  meld("Status van eerdere taken en aanbevelingen herberekend (geen geschiedenis): de laatste run vóór de peildatum open, eerdere vervangen.");
+  return rijen.map((r) => {
+    if (!("status" in r)) return r;
+    const l = laatste.get(String(r.sop_type ?? ""));
+    return { ...r, status: String(r.analysis_date ?? "") === l ? "open" : "vervangen" };
+  });
+}
+
+const HYPOTHESE_BESLUIT = ["accepted_at", "decided_at", "decided_by", "decision_reason"] as const;
+const HYPOTHESE_UITKOMST = ["outcome", "result_met", "learning", "verdict_metrics", "evaluated_at"] as const;
+
+export function terugrolHypothesen(rijen: Rij[], g: Tijdgrenzen, meld: (t: string) => void): Rij[] {
+  let besluit = 0;
+  let uitkomst = 0;
+  const uit = rijen.map((r) => {
+    const kopie = { ...r };
+    const status = String(r.status ?? "pending");
+    const geaccepteerdVoor = r.accepted_at != null && !isVanaf(r.accepted_at, g.momentVoor);
+    const besloten = r.decided_at != null && !isVanaf(r.decided_at, g.momentVoor);
+    const naP = isVanaf(r.accepted_at, g.momentVoor) || isVanaf(r.decided_at, g.momentVoor);
+    const ongedateerd = status !== "pending" && !geaccepteerdVoor && !besloten;
+    if (naP || ongedateerd) {
+      besluit += 1;
+      kopie.status = "pending";
+      for (const v of HYPOTHESE_BESLUIT) if (v in kopie) kopie[v] = null;
+    }
+    const geevalueerdVoor = r.evaluated_at != null && !isVanaf(r.evaluated_at, g.momentVoor);
+    const heeftUitkomst = r.outcome != null || r.learning != null || r.result_met != null || r.verdict_metrics != null;
+    if (heeftUitkomst && !geevalueerdVoor) {
+      uitkomst += 1;
+      for (const v of HYPOTHESE_UITKOMST) if (v in kopie) kopie[v] = null;
+    }
+    // "completed" zonder evaluatie vóór P: op P was hij hooguit geaccepteerd.
+    if (kopie.status === "completed" && !geevalueerdVoor) kopie.status = "accepted";
+    return kopie;
+  });
+  if (besluit > 0) meld(`Hypothesen: ${besluit} besluit(en) van na de peildatum of zonder datum teruggezet naar pending.`);
+  if (uitkomst > 0) meld(`Hypothesen: ${uitkomst} uitkomst(en) van na de peildatum of zonder datum leeg gelaten.`);
+  return uit;
+}
+
+export function terugrolRapporten(rijen: Rij[], g: Tijdgrenzen): Rij[] {
+  return rijen.map((r) => (isVanaf(r.updated_at, g.momentVoor) && "status" in r ? { ...r, status: "draft" } : r));
+}
+
+export function terugrolMetingen(rijen: Rij[], g: Tijdgrenzen): Rij[] {
+  return rijen.map((r) =>
+    isVanaf(r.measured_at, g.momentVoor) ? { ...r, measured_at: null, ...("measurement_result" in r ? { measurement_result: null } : {}) } : r,
+  );
+}
+
+/** De laatste volle maand vóór P, als YYYY-MM-01. */
+export function laatsteMaandVoor(g: Tijdgrenzen): string {
+  const [y, m] = g.maandVoor.split("-").map(Number);
+  const d = new Date(Date.UTC(y, m - 2, 1));
+  return d.toISOString().slice(0, 10);
+}
+
+const maandIndex = (iso: string): number => {
+  const [y, m] = iso.slice(0, 7).split("-").map(Number);
+  return y * 12 + (m - 1);
+};
+
+export function terugrolBeschikbaarheid(rijen: Rij[], g: Tijdgrenzen, meld: (t: string) => void): Rij[] {
+  const grens = laatsteMaandVoor(g);
+  let ingekort = 0;
+  const uit: Rij[] = [];
+  for (const r of rijen) {
+    const vroegst = r.earliest_month ? String(r.earliest_month).slice(0, 10) : null;
+    const laatst = r.latest_month ? String(r.latest_month).slice(0, 10) : null;
+    if (vroegst && vroegst >= g.maandVoor) continue;
+    if (!laatst || laatst <= grens) {
+      uit.push(r);
+      continue;
+    }
+    ingekort += 1;
+    const kopie: Rij = { ...r, latest_month: grens };
+    if (vroegst) {
+      const oud = Number(r.months_available) || (maandIndex(laatst) - maandIndex(vroegst) + 1);
+      const nieuw = maandIndex(grens) - maandIndex(vroegst) + 1;
+      if ("months_available" in r) kopie.months_available = nieuw;
+      if ("row_count" in r && r.row_count != null && oud > 0) kopie.row_count = Math.round((Number(r.row_count) * nieuw) / oud);
+    }
+    if ("is_partial" in r) kopie.is_partial = false;
+    uit.push(kopie);
+  }
+  if (ingekort > 0) meld(`Databeschikbaarheid: ${ingekort} dimensie(s) ingekort tot ${grens.slice(0, 7)}; row_count is een benadering (evenredig).`);
+  return uit;
+}
+
+/**
+ * ads_campaign_metadata draagt de stand van het syncmoment (budget, biedstrategie, status). Wat een
+ * vast kenmerk is (id, naam, type) blijft; de instellingen worden null. Een campagne die vóór P geen
+ * kosten had, gaat eruit (zie `bekendeCampagnes` in lib/terugtest/client.ts).
+ */
+export const METADATA_INSTELLINGEN = ["budget_amount", "budget_type", "bidding_strategy", "bidding_strategy_target", "serving_status", "updated_at"];
+
+export function terugrolMetadata(rijen: Rij[], g: Tijdgrenzen, bekend: Set<string>, meld: (t: string) => void): Rij[] {
+  let weg = 0;
+  let leeg = 0;
+  const uit: Rij[] = [];
+  for (const r of rijen) {
+    const id = r.campaign_id != null ? `id:${String(r.campaign_id)}` : null;
+    const naam = r.campaign_name != null ? `naam:${String(r.campaign_name)}` : null;
+    if (!(id && bekend.has(id)) && !(naam && bekend.has(naam))) {
+      weg += 1;
+      continue;
+    }
+    if (!isVanaf(r.updated_at, g.momentVoor)) {
+      uit.push(r);
+      continue;
+    }
+    leeg += 1;
+    const kopie = { ...r };
+    for (const v of METADATA_INSTELLINGEN) if (v in kopie) kopie[v] = null;
+    uit.push(kopie);
+  }
+  if (leeg > 0) meld(`Campagne-instellingen: budget, biedstrategie en status leeg op ${leeg} campagne(s) (stand van na de peildatum).`);
+  if (weg > 0) meld(`Campagne-instellingen: ${weg} campagne(s) zonder kosten vóór de peildatum weggelaten.`);
+  return uit;
+}
+
+const MAAND = (kolom = "month"): Tijdregel => ({ soort: "maand", kolom, uitleg: `${kolom} < eerste van de maand van P` });
+
+export const TIJDREGELS: Record<string, Tijdregel> = {
+  // Dag
+  ads_campaign_daily: { soort: "dag", kolom: "date", uitleg: "date <= P-1" },
+  google_ads_product_performance: {
+    soort: "dag", kolom: "date", uitleg: "date <= P-1; merchantvelden leeg (stand van het syncmoment)",
+    terugrol: altijdNull(["mc_availability", "mc_price", "mc_sale_price"], "Productprestaties"),
+  },
+  google_ads_checkout_funnel: { soort: "dag", kolom: "date", uitleg: "date <= P-1" },
+  // Week
+  ads_account_weekly: { soort: "week", kolom: "week_start", uitleg: "week_start <= P-7 (alleen volle weken)" },
+  ads_leading_indicators: { soort: "week", kolom: "week_start", uitleg: "week_start <= P-7" },
+  // Maand
+  ads_account_monthly: MAAND(),
+  ads_campaign_monthly: {
+    ...MAAND(), uitleg: "month < maand van P; campaign_status leeg als de rij na P gesynct is",
+    nodig: ["created_at"],
+    terugrol: nullVanaf("created_at", ["campaign_status"], "Campagnemaanden"),
+  },
+  ads_adgroup_monthly: MAAND(),
+  ads_campaign_impression_share: {
+    ...MAAND(), uitleg: "month < maand van P; daily_budget en budget_utilization leeg (created_at wordt bij een upsert niet ververst)",
+    terugrol: altijdNull(["daily_budget", "budget_utilization"], "Impressieaandeel"),
+  },
+  ads_device_performance_monthly: MAAND(),
+  ads_search_terms_monthly: MAAND(),
+  ads_creative_performance: MAAND(),
+  ads_audience_performance_monthly: MAAND(),
+  ads_country_monthly: MAAND(),
+  ads_network_performance_monthly: MAAND(),
+  ads_product_performance_monthly: MAAND(),
+  ads_keyword_performance_monthly: {
+    ...MAAND(), uitleg: "month < maand van P; quality_score leeg als gesynct na P",
+    nodig: ["synced_at"], terugrol: nullVanaf("synced_at", ["quality_score"], "Zoekwoorden"),
+  },
+  ads_pmax_search_categories: MAAND(),
+  ads_account_yoy: MAAND(),
+  ads_campaign_yoy: MAAND(),
+  ads_country_yoy: MAAND(),
+  ads_campaign_country_monthly: MAAND(),
+  ads_asset_group_performance_monthly: {
+    ...MAAND(), uitleg: "month < maand van P; asset_group_status leeg als gesynct na P",
+    nodig: ["synced_at"], terugrol: nullVanaf("synced_at", ["asset_group_status"], "Assetgroepen"),
+  },
+  ads_pmax_asset_performance: {
+    ...MAAND(), uitleg: "month < maand van P; performance_label leeg als gesynct na P",
+    nodig: ["synced_at"], terugrol: nullVanaf("synced_at", ["performance_label"], "PMax-assets"),
+  },
+  ads_pmax_network_breakdown: MAAND(),
+  ads_pmax_placements: MAAND(),
+  ads_portfolio_analysis: MAAND(),
+  blended_account_monthly: MAAND(),
+  ads_search_terms_wasteful: {
+    soort: "maand", kolom: "week_start",
+    uitleg: "maandstand (week_start = eerste van de maand) < maand van P; term_status leeg",
+    terugrol: altijdNull(["term_status"], "Zoektermen"),
+  },
+  // Periode
+  ads_ad_schedule_performance: { soort: "periode", kolom: "period_end", uitleg: "period_end <= P-1" },
+  // Moment
+  ads_change_history: { soort: "moment", kolom: "change_datetime", uitleg: "change_datetime < P 00:00" },
+  client_targets: { soort: "moment", kolom: "created_at", uitleg: "created_at < P 00:00" },
+  sop_client_context: { soort: "moment", kolom: "created_at", uitleg: "created_at < P 00:00" },
+  client_reports: {
+    soort: "moment", kolom: "created_at", uitleg: "created_at < P 00:00; status draft als bijgewerkt na P",
+    nodig: ["updated_at"], terugrol: (r, g) => terugrolRapporten(r, g),
+  },
+  agency_memory_events: {
+    soort: "moment", kolom: "created_at", uitleg: "created_at < P 00:00",
+    embeds: ["sprint_hypotheses(source)"],
+  },
+  sprint_hypotheses: {
+    soort: "moment", kolom: "created_at",
+    uitleg: "created_at < P 00:00; besluiten en uitkomsten van na P (of zonder datum) teruggezet",
+    nodig: ["status", "accepted_at", "decided_at", "evaluated_at", "outcome", "result_met", "learning", "verdict_metrics"],
+    terugrol: terugrolHypothesen,
+  },
+  sop_hypothesis_tracking: {
+    soort: "moment", kolom: "created_at", extra: [["lt", "implemented_at", "momentVoor"]],
+    uitleg: "created_at en implemented_at < P 00:00; metingen van na P leeg",
+    nodig: ["measured_at"], terugrol: (r, g) => terugrolMetingen(r, g),
+  },
+  // Eerdere analyses
+  sop_analysis_output: { soort: "analyse", uitleg: "analysis_date < P en created_at < P 00:00" },
+  sop_insights: { soort: "analyse", uitleg: "analysis_date < P en created_at < P 00:00" },
+  sop_recommendations: {
+    soort: "analyse", uitleg: "analysis_date < P en created_at < P 00:00; status herberekend",
+    nodig: ["sop_type", "analysis_date"], terugrol: terugrolStatusPerRun,
+  },
+  sop_tasks: {
+    soort: "analyse", uitleg: "analysis_date < P en created_at < P 00:00; status herberekend",
+    nodig: ["sop_type", "analysis_date"], terugrol: terugrolStatusPerRun,
+  },
+  agency_analysis_output: { soort: "analyse", uitleg: "analysis_date < P en created_at < P 00:00" },
+  // Momentopnamen
+  ads_campaign_metadata: {
+    soort: "afgeleid",
+    uitleg: "id, naam en type blijven; budget, biedstrategie en status leeg; alleen campagnes met kosten vóór P",
+    nodig: ["campaign_id", "campaign_name", "updated_at"], verwijdertRijen: true,
+  },
+  ads_negative_keywords: { soort: "momentopname", kolom: "synced_at", uitleg: "synced_at < P 00:00 (stand van na P valt weg)" },
+  client_sync_status: { soort: "momentopname", kolom: "updated_at", uitleg: "updated_at < P 00:00 (stand van na P valt weg)" },
+  ads_dimension_availability: {
+    soort: "afgeleid", uitleg: "ingekort tot de laatste volle maand vóór P (row_count evenredig benaderd)",
+    nodig: ["earliest_month", "latest_month", "months_available", "row_count", "is_partial"], verwijdertRijen: true,
+    terugrol: terugrolBeschikbaarheid,
+  },
+  // Configuratie: geen geschiedenis, de huidige stand
+  client_settings: { soort: "configuratie", uitleg: "huidige stand" },
+  sop_client_config: { soort: "configuratie", uitleg: "huidige stand" },
+  accounts: { soort: "configuratie", uitleg: "huidige stand" },
+  agencies: { soort: "configuratie", uitleg: "huidige stand" },
+  geo_clone_settings: { soort: "configuratie", uitleg: "huidige stand" },
+  benchmark_sectors: { soort: "configuratie", uitleg: "huidige stand" },
+  platform_beheerders: { soort: "configuratie", uitleg: "huidige stand" },
+  user_roles: { soort: "configuratie", uitleg: "huidige stand" },
+  user_clients: { soort: "configuratie", uitleg: "huidige stand" },
+  user_agencies: { soort: "configuratie", uitleg: "huidige stand" },
+  // Boekhouding: echt verbruik, echte tijd
+  llm_usage: { soort: "boekhouding", uitleg: "echt verbruik (sop_type terugtest)" },
+  // Opvang: geen rij in de database, lezen geeft leeg
+  generation_jobs: { soort: "opvang", uitleg: "opgevangen; lezen geeft leeg" },
+  generation_job_events: { soort: "opvang", uitleg: "opgevangen; lezen geeft leeg" },
+  // Geblokkeerd
+  fact_core: { soort: "geblokkeerd", reden: "het Google-pad leest de views, niet fact_core", uitleg: "geblokkeerd" },
+  analysis_prepared_context: { soort: "geblokkeerd", reden: "cache met klantdata van een eerdere run", uitleg: "geblokkeerd" },
+  merchant_product_snapshots: { soort: "geblokkeerd", reden: "live Merchant-stand, van na de peildatum", uitleg: "geblokkeerd" },
+  eval_fixtures: { soort: "geblokkeerd", reden: "een terugtest legt niets vast", uitleg: "geblokkeerd" },
+  quality_gate_observations: { soort: "geblokkeerd", reden: "beheerdata, niet voor een terugtest", uitleg: "geblokkeerd" },
+  agency_connections: { soort: "geblokkeerd", reden: "koppelingen: geen live aanroepen in een terugtest", uitleg: "geblokkeerd" },
+  meta_app_gebruikers: { soort: "geblokkeerd", reden: "alleen Meta", uitleg: "geblokkeerd" },
+};
+
+const PREFIX_GEBLOKKEERD = ["meta_", "linkedin_", "microsoft_"];
+
+/** De regel van een tabel, of undefined (dan gooit de proxy). */
+export function regelVoor(tabel: string): Tijdregel | undefined {
+  const r = TIJDREGELS[tabel];
+  if (r) return r;
+  if (PREFIX_GEBLOKKEERD.some((p) => tabel.startsWith(p))) {
+    return { soort: "geblokkeerd", reden: "alleen Google draait als terugtest", uitleg: "geblokkeerd (ander kanaal)" };
+  }
+  return undefined;
+}
+
+/** De filters die de proxy na de select zet. */
+export function grensFilters(regel: Tijdregel, g: Tijdgrenzen): GrensFilter[] {
+  const uit: GrensFilter[] = [];
+  const k = regel.kolom;
+  switch (regel.soort) {
+    case "dag": uit.push(["lte", k!, g.dagTot]); break;
+    case "week": uit.push(["lte", k!, g.weekStartTot]); break;
+    case "maand": uit.push(["lt", k!, g.maandVoor]); break;
+    case "periode": uit.push(["lte", k!, g.dagTot]); break;
+    case "moment":
+    case "momentopname": uit.push(["lt", k!, g.momentVoor]); break;
+    case "analyse": uit.push(["lt", "analysis_date", g.peildatum], ["lt", "created_at", g.momentVoor]); break;
+    default: break;
+  }
+  for (const [op, kolom, welke] of regel.extra ?? []) uit.push([op, kolom, g[welke]]);
+  return uit;
+}
