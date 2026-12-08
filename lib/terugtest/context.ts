@@ -9,6 +9,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { zetDagBron } from "@/lib/reporting-date";
 import { zetTerugtestBron, TerugtestBudgetFout, type ActieveTerugtest } from "./actief";
 import { tijdgrenzen, type Tijdgrenzen } from "./tijdgrens";
+import { USD_PER_EUR } from "@/lib/analysis/o2-targets-cost";
 
 export type Cadans = "weekly" | "biweekly" | "monthly";
 
@@ -33,7 +34,10 @@ export interface TerugtestContext {
   geweigerd: string[];
   toegepast: Record<string, string>;
   gelezen: Record<string, number>;
+  /** Wat er in llm_usage terechtkwam (geslaagde inserts): het rapport, gelijk aan de database. */
   kosten: { eur: number; aanroepen: number; schattingen: number };
+  /** usage.cost van elk modelantwoord, meteen bij het antwoord (terugtestModelKosten): voor de rem. */
+  remEur: number;
   /** Lopende llm_usage-inserts (fire-and-forget in runStep): vóór het wegschrijven afwachten. */
   lopend: Array<Promise<unknown>>;
 }
@@ -53,6 +57,7 @@ export function nieuweTerugtest(o: { peildatum: string; cadans: Cadans; clientId
     toegepast: {},
     gelezen: {},
     kosten: { eur: 0, aanroepen: 0, schattingen: 0 },
+    remEur: 0,
     lopend: [],
   };
 }
@@ -77,11 +82,17 @@ function alsActief(ctx: TerugtestContext): ActieveTerugtest {
     meld: (t) => meld(ctx, t),
     weiger: (t) => { if (!ctx.geweigerd.includes(t)) ctx.geweigerd.push(t); },
     voorModelaanroep: () => {
-      if (ctx.maxEuro !== null && ctx.kosten.eur >= ctx.maxEuro) {
-        const tekst = `Terugtest gestopt vóór de volgende modelaanroep: besteed € ${ctx.kosten.eur.toFixed(4)} >= max_euro € ${ctx.maxEuro}.`;
+      // Het hoogste van de twee tellers: remEur loopt niet achter op een fire-and-forget insert,
+      // kosten.eur telt ook schattingen (een antwoord zonder usage.cost).
+      const besteed = Math.max(ctx.kosten.eur, ctx.remEur);
+      if (ctx.maxEuro !== null && besteed >= ctx.maxEuro) {
+        const tekst = `Terugtest gestopt vóór de volgende modelaanroep: besteed € ${besteed.toFixed(4)} >= max_euro € ${ctx.maxEuro}.`;
         meld(ctx, tekst);
         throw new TerugtestBudgetFout(tekst);
       }
+    },
+    naModelantwoord: (kostenUsd) => {
+      if (typeof kostenUsd === "number" && Number.isFinite(kostenUsd) && kostenUsd > 0) ctx.remEur += kostenUsd / USD_PER_EUR;
     },
   };
 }

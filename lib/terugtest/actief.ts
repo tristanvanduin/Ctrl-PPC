@@ -17,6 +17,8 @@ export interface ActieveTerugtest {
   weiger(tekst: string): void;
   /** Gooit als het al bestede bedrag de grens van deze run (max_euro) heeft bereikt. */
   voorModelaanroep(): void;
+  /** Wat een modelantwoord kostte (usage.cost in dollar), meteen bij het antwoord, voor de rem. */
+  naModelantwoord(kostenUsd: number | null): void;
 }
 
 let bron: (() => ActieveTerugtest | null) | null = null;
@@ -60,4 +62,14 @@ export function weigerLiveInTerugtest(wat: string): void {
  */
 export function terugtestVoorModelaanroep(): void {
   actieveTerugtest()?.voorModelaanroep();
+}
+
+/**
+ * Direct na elk modelantwoord (ook een poging die daarna als afgekapt of onleesbaar wordt
+ * herhaald): de kosten tellen meteen voor de rem. Niet pas via de llm_usage-insert, want die is
+ * fire-and-forget (`void recordUsage` in runStep) en wacht eerst op het bureau: de volgende stap kon
+ * dan al starten voordat de vorige geteld was. Buiten een terugtest niets.
+ */
+export function terugtestModelKosten(kostenUsd: number | null): void {
+  actieveTerugtest()?.naModelantwoord(kostenUsd);
 }

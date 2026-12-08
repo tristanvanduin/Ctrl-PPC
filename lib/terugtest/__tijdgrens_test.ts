@@ -33,11 +33,11 @@ const soorten: Record<string, string> = {
   ads_account_weekly: "week", ads_leading_indicators: "week",
   ads_account_monthly: "maand", ads_campaign_monthly: "maand", ads_campaign_yoy: "maand", ads_search_terms_wasteful: "maand", blended_account_monthly: "maand",
   ads_ad_schedule_performance: "periode",
-  ads_change_history: "moment", client_targets: "moment", sop_client_context: "moment", client_reports: "moment", agency_memory_events: "moment", sprint_hypotheses: "moment", sop_hypothesis_tracking: "moment",
+  ads_change_history: "moment", sop_client_context: "moment", client_reports: "moment", agency_memory_events: "moment", sprint_hypotheses: "moment", sop_hypothesis_tracking: "moment",
   sop_analysis_output: "analyse", sop_insights: "analyse", sop_recommendations: "analyse", sop_tasks: "analyse", agency_analysis_output: "analyse",
   ads_negative_keywords: "momentopname", client_sync_status: "momentopname",
   ads_campaign_metadata: "afgeleid", ads_dimension_availability: "afgeleid",
-  client_settings: "configuratie", accounts: "configuratie", llm_usage: "boekhouding",
+  client_settings: "configuratie", client_targets: "configuratie", accounts: "configuratie", llm_usage: "boekhouding",
   generation_jobs: "opvang", generation_job_events: "opvang",
   fact_core: "geblokkeerd", analysis_prepared_context: "geblokkeerd", merchant_product_snapshots: "geblokkeerd",
   meta_campaigns: "geblokkeerd", linkedin_x: "geblokkeerd", microsoft_campaigns: "geblokkeerd",
@@ -51,6 +51,9 @@ check("filter dag", f("ads_campaign_daily") === JSON.stringify([["lte", "date", 
 check("filter analyse", f("sop_tasks") === JSON.stringify([["lt", "analysis_date", "2026-03-02"], ["lt", "created_at", "2026-03-02T00:00:00+01:00"]]));
 check("filter hypothesetracking met implemented_at", f("sop_hypothesis_tracking") === JSON.stringify([["lt", "created_at", "2026-03-02T00:00:00+01:00"], ["lt", "implemented_at", "2026-03-02T00:00:00+01:00"]]), f("sop_hypothesis_tracking"));
 check("configuratie zonder filter", f("client_settings") === "[]");
+// client_targets wordt in place ge-upsert (vaste valid_from); created_at is geen tijdgrens van de waarde.
+check("client_targets zonder filter (geen schijngrens op created_at)", f("client_targets") === "[]", f("client_targets"));
+check("client_targets: de uitleg zegt dat het de huidige stand is", /huidige stand/.test(TIJDREGELS.client_targets.uitleg) && !/created_at </.test(TIJDREGELS.client_targets.uitleg), TIJDREGELS.client_targets.uitleg);
 
 console.log("\nterugrol sop_tasks");
 const taken: Rij[] = [
@@ -77,6 +80,16 @@ check("accepted zonder tijdstempels -> pending", h[1].status === "pending");
 check("evaluated_at na P -> uitkomst null, status accepted", h[2].outcome === null && h[2].learning === null && h[2].result_met === null && h[2].evaluated_at === null && h[2].status === "accepted", JSON.stringify(h[2]));
 check("alles vóór P -> ongewijzigd", JSON.stringify(h[3]) === JSON.stringify({ status: "completed", accepted_at: "2026-01-10T10:00:00Z", evaluated_at: "2026-02-15T10:00:00Z", outcome: "geslaagd", learning: "l", result_met: true }));
 check("pending blijft pending", h[4].status === "pending");
+// Aangenomen vóór P, na P afgewezen: proposal-queue.tsx overschrijft dan alleen decided_at.
+const later = terugrolHypothesen([
+  { status: "rejected", accepted_at: "2026-02-10T10:00:00Z", decided_at: "2026-03-20T10:00:00Z", decided_by: "u", decision_reason: "werkte niet" },
+], G, stil)[0];
+check("aangenomen vóór P, afgewezen na P -> accepted, accepted_at blijft, latere besluit weg",
+  later.status === "accepted" && later.accepted_at === "2026-02-10T10:00:00Z" && later.decided_at === null && later.decided_by === null && later.decision_reason === null, JSON.stringify(later));
+const beide = terugrolHypothesen([
+  { status: "accepted", accepted_at: "2026-02-10T10:00:00Z", decided_at: "2026-02-10T10:00:00Z", decided_by: "u", decision_reason: null },
+], G, stil)[0];
+check("aangenomen en besloten vóór P -> ongewijzigd", beide.status === "accepted" && beide.decided_at === "2026-02-10T10:00:00Z" && beide.decided_by === "u");
 
 console.log("\nterugrol ads_campaign_monthly");
 const cm = TIJDREGELS.ads_campaign_monthly.terugrol!([

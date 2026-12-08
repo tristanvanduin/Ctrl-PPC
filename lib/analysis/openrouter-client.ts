@@ -9,7 +9,7 @@ import { sanitizeLLMPayload } from "../security/sanitize-llm-payload";
 import { classifyLLMError, type LLMErrorClassification } from "./llm-error";
 import type { SleutelAntwoord } from "./openrouter-sleutel";
 import { logger } from "@/lib/logger";
-import { terugtestVoorModelaanroep } from "@/lib/terugtest/actief";
+import { terugtestVoorModelaanroep, terugtestModelKosten } from "@/lib/terugtest/actief";
 import { metPrivacybeleid, isOpenRouterBasis, geenPrivacyAanbiederMelding } from "./llm-privacy";
 import type { Inspanning, Niveau, Databeleid } from "./model-registratie";
 import {
@@ -469,6 +469,7 @@ export async function callOpenRouter(opts: OpenRouterRequest): Promise<OpenRoute
       // Vanaf hier is de poging afgerekend, wat er ook met het antwoord gebeurt. Wordt hij niet het
       // antwoord (afgekapt, leeg, onleesbaar), dan telt de volgende ronde of het einde hem als verloren.
       const ditVerbruik = verbruikUitRespons(data);
+      terugtestModelKosten(ditVerbruik.kostenUsd);
       vorige = ditVerbruik;
       const rawOutput = data.choices?.[0]?.message?.content ?? "";
       const output = fixMojibake(rawOutput);
@@ -741,6 +742,7 @@ export async function callBeslissing(req: BeslisVerzoek): Promise<BeslisRespons>
         try { data = JSON.parse(tekst) as Record<string, unknown>; } catch { throw new Error(`Beslismodel (${label}): de respons is geen JSON.`); }
         const v = beslisVerbruik(data.usage);
         const ditVerbruik = { kostenUsd: v.kostenUsd, promptTokens: v.invoerTokens, completionTokens: v.uitvoerTokens, tokensUsed: v.invoerTokens + v.uitvoerTokens, cachedPromptTokens: v.gecacht };
+        terugtestModelKosten(ditVerbruik.kostenUsd);
         const antwoordenRuw = data.answers;
         if (!antwoordenRuw || typeof antwoordenRuw !== "object" || Array.isArray(antwoordenRuw)) {
           // Afgerekend of niet, er is niets te lezen; niet herhalen, de aanroeper valt terug.

@@ -110,6 +110,13 @@ async function main() {
   check("peildatum in de toekomst", /verleden/.test(fout(["--klant", "gads-1", "--peildatum", "2026-12-08", "--cadans", "weekly"])));
   check("klant met ../", /klant/.test(fout(["--klant", "../x", "--peildatum", "2026-03-02", "--cadans", "weekly"])));
   check("nakijken zonder cadans mag", leesArgumenten(["--nakijken", "--klant", "gads-1", "--peildatum", "2026-03-02"], {}, V).opties?.modus === "nakijken");
+  // Een kostengrens die zonder melding wegvalt: --max-euro zonder waarde, of een verkeerd gespelde vlag.
+  check("--max-euro zonder waarde vóór een andere vlag: fout", /max-euro mist een waarde/.test(fout([...BASIS, "--max-euro", "--bevestig-kosten"])), fout([...BASIS, "--max-euro", "--bevestig-kosten"]));
+  check("--max-euro als laatste argument zonder waarde: fout", /max-euro mist een waarde/.test(fout([...BASIS, "--bevestig-kosten", "--max-euro"])), fout([...BASIS, "--bevestig-kosten", "--max-euro"]));
+  check("--max-eur 2 (verkeerd gespeld): onbekende vlag", /onbekende vlag --max-eur\b/.test(fout([...BASIS, "--bevestig-kosten", "--max-eur", "2"])), fout([...BASIS, "--bevestig-kosten", "--max-eur", "2"]));
+  check("--bevestig-kosen (typefout): onbekende vlag", /onbekende vlag/.test(fout([...BASIS, "--bevestig-kosen"])));
+  check("los argument: fout", /onverwacht argument/.test(fout([...BASIS, "2"])));
+  check("--max-euro 2: geldig, maxEuro 2", leesArgumenten([...BASIS, "--bevestig-kosten", "--max-euro", "2"], {}, V).opties?.maxEuro === 2);
   check("BASIS_URL uit de omgeving", leesArgumenten(BASIS, { BASIS_URL: "http://127.0.0.1:4000" }, V).opties?.basis === "http://127.0.0.1:4000");
   console.log("\nweekly met P op een woensdag");
   {

@@ -34,7 +34,32 @@ export interface ScriptOpties {
 
 const CADANSEN: Cadans[] = ["weekly", "biweekly", "monthly"];
 
+/** Vlaggen met een waarde erachter, en schakelaars zonder. Alles daarbuiten wordt geweigerd. */
+const MET_WAARDE = ["klant", "peildatum", "cadans", "max-euro", "basis", "uit", "weken"];
+const SCHAKELAARS = ["bevestig-kosten", "zonder-nakijken", "nakijken"];
+
+/**
+ * Eerst de vorm: elke vlag bekend, elke waardevlag met een waarde, geen los argument. Een
+ * verkeerd gespelde `--max-eur 2` of een `--max-euro` zonder getal liet anders de kostengrens
+ * zonder melding vallen, terwijl de run met --bevestig-kosten gewoon draaide.
+ */
+function controleerVorm(argv: string[]): string | null {
+  for (let i = 0; i < argv.length; i += 1) {
+    const a = argv[i];
+    if (!a.startsWith("--")) return `onverwacht argument "${a}" (elke waarde hoort achter een vlag)`;
+    const naam = a.slice(2);
+    if (SCHAKELAARS.includes(naam)) continue;
+    if (!MET_WAARDE.includes(naam)) return `onbekende vlag ${a} (bekend: ${[...MET_WAARDE, ...SCHAKELAARS].map((n) => `--${n}`).join(", ")})`;
+    const waarde = argv[i + 1];
+    if (waarde === undefined || waarde.startsWith("--")) return `${a} mist een waarde`;
+    i += 1;
+  }
+  return null;
+}
+
 export function leesArgumenten(argv: string[], env: Record<string, string | undefined> = {}, vandaag = today()): { opties: ScriptOpties | null; fout: string | null } {
+  const vorm = controleerVorm(argv);
+  if (vorm) return { opties: null, fout: vorm };
   const heeft = (n: string) => argv.includes(`--${n}`);
   const arg = (n: string): string | null => {
     const i = argv.indexOf(`--${n}`);
@@ -136,7 +161,7 @@ export async function voerScriptUit(o: ScriptOpties, deps: ScriptDeps): Promise<
   const k = kostenVooraf(cadans);
   deps.log(`Terugtest ${o.klant}, ${periodeInWoorden(cadans, o.peildatum)}, peildatum ${o.peildatum}`);
   deps.log(`Grenzen: dagen t/m ${g.dagTot}, weken met week_start t/m ${g.weekStartTot}, maanden vóór ${g.maandVoor}, tijdstempels vóór ${g.momentVoor}`);
-  deps.log(`Kosten vooraf: schatting ${euro(k.schatting)} (zoals het plafond), ruime schatting ${euro(k.ruim)} (alles zwaar, dubbele tokens, maal ${POGINGEN_PER_AANROEP} pogingen). Geen harde grens; met --max-euro stopt de run vóór de volgende modelaanroep zodra het bestede bedrag de grens bereikt.`);
+  deps.log(`Kosten vooraf: schatting ${euro(k.schatting)} (zoals het plafond), ruime schatting ${euro(k.ruim)} (alles zwaar, dubbele tokens, maal ${POGINGEN_PER_AANROEP} pogingen). Geen harde grens; met --max-euro stopt de run vóór de volgende modelaanroep zodra het bestede bedrag de grens bereikt (één aanroep met zijn pogingen, of stappen die tegelijk starten, kunnen er nog overheen).`);
   if (cadans === "weekly" && maandagVan(o.peildatum) !== o.peildatum) {
     deps.log("let op: P is geen maandag; de weekly vergelijkt de laatste volle week vóór P");
   }

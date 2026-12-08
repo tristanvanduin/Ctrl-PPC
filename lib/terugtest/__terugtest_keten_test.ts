@@ -9,13 +9,21 @@
 // de opgevangen analyse; (g) niets geweigerd. Monthly ook: geen lezing van merchant_product_snapshots
 // en van analysis_prepared_context.
 //
+// Het nepmodel geeft geldige extracties en geldige maandstappen (nepModel hieronder), zodat elke cadans
+// tot het opslaan komt: sop_insights, sop_recommendations, sop_tasks, bij weekly en biweekly ook het
+// afsluiten van de vorige open punten (update "vervangen") en sprint_hypotheses (insert, delete), en de
+// monthly voorbij de acceptatie tot persistMonthlyStructuredData. Komt een cadans daar niet meer, dan
+// faalt de test: anders toetst (c) alleen het voorste deel van de run.
+//
 // T13: de weekly ZONDER peildatum op dezelfde database: echte schrijfacties, sop_type weekly, geen
-// grens, geen bestand. De nep-tekst van het model is geen geldige extractie-JSON, dus die run eindigt
-// op het foutpad (502 van rondExtractieAf, of 500 als after() buiten een Next-verzoek gooit); dat is
+// grens, geen bestand. Die run eindigt op 500 omdat after() buiten een Next-verzoek gooit; dat is
 // hier niet wat getoetst wordt: wel wat er binnenkwam en wegging.
 //
 // Draaien: tsx lib/terugtest/__terugtest_keten_test.ts
 
+// Eerst: zet AsyncLocalStorage op globalThis zoals `next start` doet, anders zijn de verzoek-stores
+// van Next nep-stores en werkt cookies() nergens (nodig voor de ingelogde bureau-admin hieronder).
+import "next/dist/server/node-environment-baseline";
 import { mkdtempSync, readdirSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -24,6 +32,9 @@ import { maakNepFetch, NEP_MODEL_ANTWOORD } from "./__nep_postgrest";
 import { regelVoor, grensFilters, tijdgrenzen } from "./tijdgrens";
 import { maandagVan } from "./nakijken";
 import { daysAgo } from "../reporting-date";
+import { workAsyncStorage } from "next/dist/server/app-render/work-async-storage.external";
+import { workUnitAsyncStorage } from "next/dist/server/app-render/work-unit-async-storage.external";
+import { RequestCookies } from "next/dist/server/web/spec-extension/cookies";
 
 let passed = 0, failed = 0;
 const check = (name: string, cond: boolean, detail = "") => {
@@ -136,10 +147,13 @@ const rijen: Record<string, Rij[]> = {
   sprint_hypotheses: [
     { id: "h1", client_id: K, hypothesis: "Merk Search dagbudget omhoog", status: "accepted", source: "weekly", ice_total: 6, accepted_at: "2026-02-10T10:00:00Z", created_at: "2026-02-05T10:00:00Z" },
     { id: "h2", client_id: K, hypothesis: "NA_PEIL hypothese", status: "pending", source: "weekly", ice_total: 6, created_at: "2026-03-20T10:00:00Z" },
+    // Een open voorstel van vóór P: een weekly met voorstellen ruimt hem op (delete). Dat moet opgevangen worden.
+    { id: "h3", client_id: K, hypothesis: "Zoekterm gratis kas uitsluiten", status: "pending", source: "weekly", ice_total: 5, created_at: "2026-02-20T10:00:00Z" },
   ],
   client_reports: [{ id: "c2", client_id: K, report_month: 3, report_year: 2026, report_date: "2026-04-02", title: "NA_PEIL rapport", status: "final", created_at: "2026-04-02T10:00:00Z", updated_at: "2026-04-02T10:00:00Z" }],
   sop_client_context: [{ id: "x2", client_id: K, title: "NA_PEIL context", description: "na de peildatum", valid_from: "2026-03-15", created_at: "2026-03-15T10:00:00Z" }],
-  client_targets: [{ id: "ct2", client_id: K, channel: "google_ads", metric: "cpa", target_value: NA, valid_from: "2026-03-15", created_at: "2026-03-15T10:00:00Z" }],
+  // Configuratie (huidige stand): een doel dat na P is ingesteld komt mee, net als kpi_targets.
+  client_targets: [{ id: "ct2", client_id: K, channel: "google_ads", metric: "cpa", target_value: 31, valid_from: "2000-01-01", created_at: "2026-03-15T10:00:00Z" }],
   agency_memory_events: [{ id: "e2", client_id: K, event_type: "NA_PEIL", reason: "na", created_at: "2026-03-20T10:00:00Z" }],
   ads_leading_indicators: weken.map((week_start) => ({ client_id: K, week_start, cost: week_start > G.weekStartTot ? NA : 250 })),
   google_ads_product_performance: dagen.map((date) => ({ client_id: K, date, product_title: date > G.dagTot ? "NA_PEIL product" : "Kas 2x3", cost: date > G.dagTot ? NA : 5, mc_price: NA, created_at: "2026-02-01T00:00:00Z" })),
@@ -162,11 +176,59 @@ for (const lijst of Object.values(rijen)) for (const r of lijst) {
 
 const TIJD_SOORTEN = new Set(["dag", "week", "maand", "periode", "moment", "momentopname", "analyse"]);
 
+// Het nepmodel. De twee extractiestappen (weekly, biweekly) krijgen een GELDIGE extractie, zodat de
+// run tot het opslaan komt: sop_insights, sop_recommendations, sop_tasks, het afsluiten van de vorige
+// open punten (update "vervangen") en sprint_hypotheses (insert, en delete van de oude pending). Juist
+// die schrijfacties zouden ECHTE open punten van een klant raken; de keten moet ze opvangen.
+const NEP_BEVINDINGEN = JSON.stringify({ findings: [{
+  step: 1, issue_cluster: "search_budget_cap", entity_type: "campaign", entity_name: "Merk Search", metric: "cpa",
+  current_value: 25, previous_value: 25, change_pct: 0, severity: "medium", insight_type: "performance",
+  is_seasonal: false, is_structural: false, cause: null, action_required: true,
+}] });
+const NEP_AANBEVELINGEN = JSON.stringify({
+  recommendations: [{
+    finding_index: 0, source: "hypothesis", hypothesis: "Verhoog het dagbudget van Merk Search", expected_result: "Meer conversies bij gelijke CPA",
+    measurement_metric: "conversies", timeframe: "4 weken", rationale: "Het budget beperkt de campagne", ice_impact: 6, ice_confidence: 6, ice_ease: 6, ice_total: 6,
+  }],
+  tasks: [{
+    recommendation_index: 0, title: "Dagbudget Merk Search verhogen", description: "Verhoog het dagbudget stapsgewijs", action_type: "budget", owner: "Bureau",
+    affected_campaign: "Merk Search", affected_adgroup: null, affected_keyword: null, current_value: null, target_value: null, priority: "medium", frequency: "weekly", due_date_days: 7,
+  }],
+});
+const nepBevinding = (i: number) => ({
+  step: 1, issue_cluster: "search_budget_cap", entity_type: "campaign", entity_name: i === 0 ? "Merk Search" : "Shopping Algemeen", metric: ["cpa", "roas", "conversies"][i],
+  current_value: 25, previous_value: 25, change_pct: 0, severity: "medium", insight_type: "performance",
+  is_seasonal: false, is_structural: false, cause: "budget", action_required: true, evidence_level: "deterministic", confidence: "medium",
+});
+const NEP_STAP = JSON.stringify({
+  narrative: "Merk Search draait op een CPA van 25 euro, gelijk aan de maand ervoor (0%); Shopping Algemeen houdt een ROAS van 4x vast.",
+  log_entries: ["Merk Search: CPA 25, gelijk aan vorige maand."],
+  top_3_findings: [0, 1, 2].map(nepBevinding),
+  status: "OP SCHEMA",
+  actions: [],
+  step_conclusion: "Geen ingreep nodig deze maand.",
+  evidence_basis: "platform",
+});
+const NEP_CHECKPOINT = JSON.stringify({
+  consolidated_findings: [{ entiteit: "Merk Search", metric: "cpa", ernst: "medium", samenvatting: "CPA stabiel op 25", bevestigd_door: ["stap 1"] }],
+  primary_thread: "Stabiele maand", confirmed_patterns: [], contradictions: [], running_context: "Stabiel.",
+});
+function nepModel(body: Record<string, unknown>): string {
+  const berichten = (body.messages ?? []) as Array<{ role: string; content: unknown }>;
+  const laatste = String(berichten[berichten.length - 1]?.content ?? "");
+  if (laatste.startsWith("Extraheer alle significante bevindingen")) return NEP_BEVINDINGEN;
+  if (laatste.includes("Gebruik de kolom finding_index")) return NEP_AANBEVELINGEN;
+  const schema = String(((body.response_format as { json_schema?: { name?: string } } | undefined)?.json_schema?.name) ?? "");
+  if (schema === "monthly_checkpoint_output") return NEP_CHECKPOINT;
+  if (schema === "monthly_step_output" || laatste.startsWith("Bouw de synthese")) return NEP_STAP;
+  return body.response_format ? "{}" : "Geen bijzonderheden.";
+}
+
 async function draai(cadans: "weekly" | "biweekly" | "monthly", metPeildatum: boolean, dataset: Record<string, Rij[]> = rijen) {
   const nep = maakNepFetch({
     supabaseUrl: "http://nep-supabase.test",
     rijen: dataset,
-    openrouter: (body) => NEP_MODEL_ANTWOORD(body.response_format ? "{}" : "Geen bijzonderheden."),
+    openrouter: (body) => NEP_MODEL_ANTWOORD(nepModel(body)),
   });
   globalThis.fetch = nep.fetch;
   const mod = cadans === "weekly" ? await import("../../app/api/analysis/weekly/route")
@@ -184,6 +246,24 @@ async function draai(cadans: "weekly" | "biweekly" | "monthly", metPeildatum: bo
   await new Promise((r) => setTimeout(r, 50));
   const nieuw = (existsSync(join(MAP, K)) ? readdirSync(join(MAP, K)) : []).filter((f) => !voor.has(f));
   return { nep, res, data, nieuw, ms: Date.now() - start };
+}
+
+/**
+ * Draai fn binnen een nagebootst Next-verzoek (work- en work-unit-store, fase "render") met een
+ * Supabase-sessiecookie voor deze gebruiker, zodat cookies() en dus getAuthUser werken zoals in de
+ * echte route. De sessie zelf beoordeelt /auth/v1/user van de nep-fetch.
+ */
+async function alsIngelogd<T>(gebruiker: { id: string; email: string }, fn: () => Promise<T>): Promise<T> {
+  const sessie = {
+    access_token: "nep-token", refresh_token: "nep-verversen", token_type: "bearer", expires_in: 3600,
+    expires_at: Math.floor(Date.now() / 1000) + 3600,
+    user: { id: gebruiker.id, aud: "authenticated", role: "authenticated", email: gebruiker.email, app_metadata: {}, user_metadata: {}, created_at: "2026-01-01T00:00:00Z" },
+  };
+  const waarde = `base64-${Buffer.from(JSON.stringify(sessie)).toString("base64url")}`;
+  const kop = new Headers({ cookie: `sb-nep-supabase-auth-token=${waarde}` });
+  const workStore = { route: "/api/analysis/weekly", forceStatic: false, dynamicShouldError: false, isStaticGeneration: false } as never;
+  const unitStore = { type: "request", phase: "render", cookies: new RequestCookies(kop), headers: kop } as never;
+  return workAsyncStorage.run(workStore, () => workUnitAsyncStorage.run(unitStore, fn));
 }
 
 function toetsTerugtest(cadans: "weekly" | "biweekly" | "monthly", r: Awaited<ReturnType<typeof draai>>) {
@@ -220,6 +300,28 @@ function toetsTerugtest(cadans: "weekly" | "biweekly" | "monthly", r: Awaited<Re
   check(`${cadans} (f): het antwoord noemt het bestand`, typeof data.bestand === "string" && String(data.bestand).startsWith(MAP));
   check(`${cadans} (g): niets geweigerd`, Array.isArray(data.geweigerd) && (data.geweigerd as unknown[]).length === 0, JSON.stringify(data.geweigerd));
   check(`${cadans}: geen generation_jobs in de database`, !nep.verzoeken.some((v) => v.tabel.startsWith("generation_job")));
+
+  // Het opslagpad. Het nepmodel geeft een geldige extractie (weekly, biweekly) en geldige stappen
+  // (monthly, tot voorbij de acceptatie), dus de run probeert weg te schrijven wat een klant ziet.
+  // Alles hoort opgevangen te zijn en niets als verzoek bij de database aan te komen.
+  const opg = opgevangen as Array<{ tabel: string; actie: string; rijen: Rij[] | null; filters: Array<[string, unknown[]]> }>;
+  const heeft = (tabel: string, actie: string) => opg.some((o) => o.tabel === tabel && o.actie === actie);
+  check(`${cadans}: de run kwam tot het opslaan (sop_insights, sop_recommendations, sop_tasks insert opgevangen)`,
+    heeft("sop_insights", "insert") && heeft("sop_recommendations", "insert") && heeft("sop_tasks", "insert"), JSON.stringify(opg.map((o) => `${o.actie} ${o.tabel}`)));
+  if (cadans !== "monthly") {
+    const vervang = opg.filter((o) => o.actie === "update" && (o.tabel === "sop_recommendations" || o.tabel === "sop_tasks"));
+    check(`${cadans}: het afsluiten van de vorige open punten (update vervangen) is opgevangen, voor beide tabellen`,
+      vervang.length === 2 && vervang.every((o) => o.rijen?.[0]?.status === "vervangen" && o.filters.some(([m, a]) => m === "eq" && a[0] === "status" && a[1] === "open")), JSON.stringify(vervang));
+    check(`${cadans}: sprint_hypotheses insert (nieuw voorstel) en agency_memory_events opgevangen`, heeft("sprint_hypotheses", "insert") && heeft("agency_memory_events", "insert"));
+  }
+  if (cadans === "weekly") {
+    const del = opg.filter((o) => o.tabel === "sprint_hypotheses" && o.actie === "delete");
+    check("weekly: sprint_hypotheses delete van de oude pending (h3) opgevangen", del.length === 1 && JSON.stringify(del[0].filters).includes("h3"), JSON.stringify(del));
+  }
+  const echteSchrijf = nep.schrijfacties();
+  check(`${cadans}: geen PATCH of DELETE bij de database, en geen schrijfverzoek buiten llm_usage`,
+    !echteSchrijf.some((v) => v.methode === "PATCH" || v.methode === "DELETE") && echteSchrijf.every((v) => v.tabel === "llm_usage"),
+    echteSchrijf.filter((v) => v.tabel !== "llm_usage").map((v) => `${v.methode} ${v.tabel}`).join(", "));
   return { nep, data };
 }
 
@@ -238,7 +340,9 @@ async function main() {
   check("biweekly: 200 zonder after()", br.res.status === 200, String(br.res.status));
 
   console.log("\nT12. monthly als terugtest");
-  const m = toetsTerugtest("monthly", await draai("monthly", true));
+  const mr = await draai("monthly", true);
+  const m = toetsTerugtest("monthly", mr);
+  check("monthly: 200, dus voorbij de acceptatie en persistMonthlyStructuredData", mr.res.status === 200, String(mr.res.status));
   check("monthly: geen lezing van merchant_product_snapshots (Merchant-sync overgeslagen)", m.nep.lezingen("merchant_product_snapshots").length === 0);
   check("monthly: geen lezing van analysis_prepared_context (de cache)", m.nep.lezingen("analysis_prepared_context").length === 0);
   check("monthly: de melding over Merchant staat in de uitvoer", ((m.data.meldingen ?? []) as string[]).some((x) => /Merchant/.test(x)), JSON.stringify(m.data.meldingen));
@@ -268,6 +372,42 @@ async function main() {
     }
     check("zonder het CRON_SECRET: naar vereisPlatform (401/403), geen modelaanroep, geen databaseschrijfactie",
       (zonderStatus === 401 || zonderStatus === 403 || zonderStatus === "cookies() buiten een verzoek") && nep.modelVerzoeken.length === 0 && nep.schrijfacties().length === 0, String(zonderStatus));
+
+    // Regel 1 van begin tot eind: een INGELOGDE bureau-admin (rol admin, dus wel analysis:run) die
+    // geen platformbeheerder is. De route draait binnen een nagebootst Next-verzoek met een echte
+    // sessiecookie; getAuthUser leest de gebruiker via /auth/v1/user en de rol uit de (nep)database.
+    // Verwacht: 403 van vereisPlatform, geen modelaanroep, geen schrijfverzoek. Als controle draait
+    // dezelfde sessie met de gebruiker in platform_beheerders: dan komt hij er wel langs (geen 401/403),
+    // zodat de 403 hierboven niet uit een kapotte sessie komt.
+    for (const platform of [false, true]) {
+      const gebruiker = { id: "00000000-0000-4000-8000-00000000ad01", email: "admin@bureau.test" };
+      const db = {
+        ...rijen,
+        user_roles: [{ user_id: gebruiker.id, role: "admin" }],
+        user_agencies: [{ user_id: gebruiker.id, agency_id: "bureau-1" }],
+        user_clients: [],
+        platform_beheerders: platform ? [{ user_id: gebruiker.id }] : [],
+      };
+      const nepSessie = maakNepFetch({ supabaseUrl: "http://nep-supabase.test", rijen: db, authGebruiker: gebruiker, openrouter: (body) => NEP_MODEL_ANTWOORD(nepModel(body)) });
+      globalThis.fetch = nepSessie.fetch;
+      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = "anon";
+      const res = await alsIngelogd(gebruiker, () => POST(new NextRequest("http://localhost/api/analysis/weekly", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ client_id: K, channel: "google_ads", peildatum: P }),
+      })));
+      delete process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+      const sessieGelezen = nepSessie.lezingen("user_roles").length > 0 && nepSessie.lezingen("platform_beheerders").length > 0;
+      if (!platform) {
+        const tekst = await res.clone().text();
+        check("ingelogde bureau-admin (analysis:run, geen platformbeheerder) met peildatum: 403 van vereisPlatform",
+          res.status === 403 && sessieGelezen && /platform/i.test(tekst), `${res.status} ${tekst.slice(0, 120)} sessie gelezen: ${sessieGelezen}`);
+        check("bureau-admin: geen modelaanroep en geen schrijfverzoek", nepSessie.modelVerzoeken.length === 0 && nepSessie.schrijfacties().length === 0,
+          `${nepSessie.modelVerzoeken.length} model, ${nepSessie.schrijfacties().map((v) => `${v.methode} ${v.tabel}`).join(", ")}`);
+      } else {
+        check("controle: dezelfde sessie als platformbeheerder komt langs de toegang (geen 401/403)", res.status !== 401 && res.status !== 403 && sessieGelezen, String(res.status));
+      }
+    }
+
     const meta = await POST(new NextRequest("http://localhost/api/analysis/weekly", {
       method: "POST", headers: { "content-type": "application/json", authorization: "Bearer s" },
       body: JSON.stringify({ client_id: K, channel: "meta_ads", peildatum: P }),

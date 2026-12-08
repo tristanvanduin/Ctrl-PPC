@@ -7,7 +7,9 @@
 // Draaien: tsx lib/terugtest/__terugtest_client_test.ts
 
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import { maakNepFetch } from "./__nep_postgrest";
+import { maakNepFetch, NEP_MODEL_ANTWOORD } from "./__nep_postgrest";
+import { recordUsage, vergeetKolommen113 } from "@/lib/analysis/o2-targets-cost";
+import { callOpenRouter } from "@/lib/analysis/openrouter-client";
 import { maakTerugtestClient, TerugtestFout } from "./client";
 import { metTerugtest, nieuweTerugtest } from "./context";
 import { terugtestVoorModelaanroep, TerugtestBudgetFout } from "./actief";
@@ -213,6 +215,60 @@ async function main() {
   check("precies één POST /rest/v1/llm_usage", post.length === 1 && post[0].methode === "POST" && post[0].tabel === "llm_usage");
   check("sop_type terugtest en call_label met peildatum", rij?.sop_type === "terugtest" && rij?.call_label === "terugtest:2026-03-02:weekly-step-1-x" && rij?.agency_id === "bureau-1", JSON.stringify(rij));
   check("ctx.kosten.eur = 0.012", Math.abs(ctx.kosten.eur - 0.012) < 1e-9 && ctx.kosten.aanroepen === 1 && ctx.kosten.schattingen === 0, JSON.stringify(ctx.kosten));
+
+  console.log("\nT8. een mislukte llm_usage-insert telt niet; de herhaling van recordUsage telt één keer");
+  {
+    // De eerste insert faalt zoals zonder migratie 113 (ontbrekende kolom); recordUsage schrijft dan
+    // dezelfde aanroep opnieuw zonder die kolommen. Eén aanroep van 1 USD hoort één keer te tellen.
+    const nepF = maakNepFetch({ supabaseUrl: URL_NEP, rijen: { accounts: [{ client_id: K, agency_id: "bureau-1" }] } });
+    let eersteGeweigerd = false;
+    const faalEerst = (async (invoer: string | URL | Request, init?: RequestInit) => {
+      const url = typeof invoer === "string" ? invoer : invoer instanceof URL ? invoer.toString() : invoer.url;
+      if (!eersteGeweigerd && url.includes("/rest/v1/llm_usage") && (init?.method ?? "GET").toUpperCase() === "POST") {
+        eersteGeweigerd = true;
+        return new Response(JSON.stringify({ code: "PGRST204", message: "Could not find the 'niveau' column of 'llm_usage' in the schema cache", details: null, hint: null }), { status: 400, headers: { "content-type": "application/json" } });
+      }
+      return nepF.fetch(invoer, init);
+    }) as typeof fetch;
+    const echtF = createClient(URL_NEP, "x", { global: { fetch: faalEerst }, auth: { persistSession: false } }) as SupabaseClient;
+    const ctxF = nieuweTerugtest({ peildatum: P, cadans: "weekly", clientId: K, jobId: "jf" });
+    vergeetKolommen113();
+    await metTerugtest(ctxF, () => recordUsage(maakTerugtestClient(echtF, ctxF), {
+      runKey: "jf", clientId: K, agencyId: "bureau-1", sopType: "weekly", stepLabel: "weekly-step-1", model: "nep/antwoord-1", promptTokens: 10, completionTokens: 5, kostenUsd: 1,
+    } as never));
+    vergeetKolommen113();
+    const posts = nepF.verzoeken.filter((v) => v.methode === "POST" && v.tabel === "llm_usage").length;
+    check("de herhaalde insert landde (1 POST bij de database na de weigering)", eersteGeweigerd && posts === 1, `${eersteGeweigerd} ${posts}`);
+    check("ctx.kosten telt die aanroep één keer (1 USD ≈ € 0,93), niet twee keer", ctxF.kosten.aanroepen === 1 && Math.abs(ctxF.kosten.eur - 1 / 1.08) < 1e-4, JSON.stringify(ctxF.kosten));
+  }
+  {
+    // Een insert die helemaal faalt, telt niet in het rapport (hij staat ook niet in llm_usage).
+    const altijdFout = (async () => new Response(JSON.stringify({ code: "42501", message: "geweigerd", details: null, hint: null }), { status: 403, headers: { "content-type": "application/json" } })) as typeof fetch;
+    const echtA = createClient(URL_NEP, "x", { global: { fetch: altijdFout }, auth: { persistSession: false } }) as SupabaseClient;
+    const ctxA = nieuweTerugtest({ peildatum: P, cadans: "weekly", clientId: K, jobId: "ja" });
+    const { error } = await maakTerugtestClient(echtA, ctxA).from("llm_usage").insert({ sop_type: "weekly", call_label: "x", cost_eur: 0.5, kosten_bron: "openrouter" });
+    check("een geweigerde insert: fout terug, 0 aanroepen en € 0 in ctx.kosten", !!error && ctxA.kosten.aanroepen === 0 && ctxA.kosten.eur === 0, JSON.stringify(ctxA.kosten));
+  }
+
+  console.log("\nBudgetrem telt het modelantwoord meteen, niet pas bij de llm_usage-insert");
+  {
+    // Twee aanroepen van callOpenRouter achter elkaar, ZONDER llm_usage-insert ertussen (zoals
+    // runStep met zijn fire-and-forget recordUsage die nog op het bureau wacht). De eerste kost
+    // 0,02 USD (≈ € 0,0185) en zit al boven max_euro 0,01: de tweede mag niet meer starten.
+    const nepM = maakNepFetch({ supabaseUrl: URL_NEP, rijen: {}, openrouter: () => ({ ...NEP_MODEL_ANTWOORD("ok"), usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15, cost: 0.02 } }) });
+    const vorigeFetch = globalThis.fetch;
+    globalThis.fetch = nepM.fetch;
+    process.env.LLM_BASE_URL = "https://openrouter.ai/api/v1";
+    const ctxM = nieuweTerugtest({ peildatum: P, cadans: "weekly", clientId: K, jobId: "jm", maxEuro: 0.01 });
+    let tweede: unknown = null;
+    await metTerugtest(ctxM, async () => {
+      await callOpenRouter({ apiKey: "x", systemPrompt: "s", userMessage: "u", model: "nep/antwoord-1", label: "rem-1" });
+      try { await callOpenRouter({ apiKey: "x", systemPrompt: "s", userMessage: "u", model: "nep/antwoord-1", label: "rem-2" }); } catch (e) { tweede = e; }
+    });
+    globalThis.fetch = vorigeFetch;
+    check("na een antwoord van € 0,0185 (grens € 0,01) start de tweede aanroep niet, ook zonder llm_usage-insert",
+      nepM.modelVerzoeken.length === 1 && tweede instanceof TerugtestBudgetFout && ctxM.kosten.aanroepen === 0, `${nepM.modelVerzoeken.length} modelverzoeken, ${String(tweede)}, remEur ${ctxM.remEur}`);
+  }
 
   console.log("\nBudgetrem (max_euro): stopt vóór de volgende modelaanroep");
   const rem = nieuweTerugtest({ peildatum: P, cadans: "weekly", clientId: K, jobId: "j2", maxEuro: 0.01 });

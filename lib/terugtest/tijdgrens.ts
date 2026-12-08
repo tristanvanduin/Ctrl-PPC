@@ -131,7 +131,13 @@ export function terugrolHypothesen(rijen: Rij[], g: Tijdgrenzen, meld: (t: strin
     const besloten = r.decided_at != null && !isVanaf(r.decided_at, g.momentVoor);
     const naP = isVanaf(r.accepted_at, g.momentVoor) || isVanaf(r.decided_at, g.momentVoor);
     const ongedateerd = status !== "pending" && !geaccepteerdVoor && !besloten;
-    if (naP || ongedateerd) {
+    if (geaccepteerdVoor && isVanaf(r.decided_at, g.momentVoor)) {
+      // Aangenomen vóór P, daarna (na P) nog een besluit: proposal-queue.tsx overschrijft bij een
+      // latere afwijzing alleen decided_at. Op P was hij aangenomen: alleen het latere besluit weg.
+      besluit += 1;
+      kopie.status = "accepted";
+      for (const v of ["decided_at", "decided_by", "decision_reason"]) if (v in kopie) kopie[v] = null;
+    } else if (naP || ongedateerd) {
       besluit += 1;
       kopie.status = "pending";
       for (const v of HYPOTHESE_BESLUIT) if (v in kopie) kopie[v] = null;
@@ -294,7 +300,6 @@ export const TIJDREGELS: Record<string, Tijdregel> = {
   ads_ad_schedule_performance: { soort: "periode", kolom: "period_end", uitleg: "period_end <= P-1" },
   // Moment
   ads_change_history: { soort: "moment", kolom: "change_datetime", uitleg: "change_datetime < P 00:00" },
-  client_targets: { soort: "moment", kolom: "created_at", uitleg: "created_at < P 00:00" },
   sop_client_context: { soort: "moment", kolom: "created_at", uitleg: "created_at < P 00:00" },
   client_reports: {
     soort: "moment", kolom: "created_at", uitleg: "created_at < P 00:00; status draft als bijgewerkt na P",
@@ -342,6 +347,11 @@ export const TIJDREGELS: Record<string, Tijdregel> = {
   },
   // Configuratie: geen geschiedenis, de huidige stand
   client_settings: { soort: "configuratie", uitleg: "huidige stand" },
+  // Geen moment-regel: client-settings.tsx upsert cpa en roas op één rij per metric met een vaste
+  // valid_from (2000-01-01). created_at blijft de eerste invoegtijd en dateert target_value dus niet;
+  // een filter op created_at liet een later gewijzigde waarde door en liet een doel dat pas na P is
+  // ingesteld weg, terwijl client_settings.kpi_targets (dezelfde waarde) het wel doorgaf.
+  client_targets: { soort: "configuratie", uitleg: "huidige stand (wordt per metric in place ge-upsert; created_at dateert de waarde niet)" },
   sop_client_config: { soort: "configuratie", uitleg: "huidige stand" },
   accounts: { soort: "configuratie", uitleg: "huidige stand" },
   agencies: { soort: "configuratie", uitleg: "huidige stand" },

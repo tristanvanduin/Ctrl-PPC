@@ -24,6 +24,8 @@ export interface NepOpties {
   rijen: Record<string, Rij[]>;
   /** Antwoord van OpenRouter; standaard een korte vaste tekst. */
   openrouter?: (body: Record<string, unknown>) => Record<string, unknown>;
+  /** De gebruiker achter elk access token op GET /auth/v1/user (een ingelogde sessie); zonder: 599. */
+  authGebruiker?: { id: string; email: string };
 }
 
 export const NEP_MODEL_ANTWOORD = (inhoud = "Geen bijzonderheden.") => ({
@@ -159,6 +161,10 @@ export function maakNepFetch(o: NepOpties) {
       const antwoord = o.openrouter ? o.openrouter(body) : NEP_MODEL_ANTWOORD();
       return new Response(JSON.stringify(antwoord), { status: 200, headers: { "content-type": "application/json" } });
     }
+    if (o.authGebruiker && url.startsWith(`${basis}/auth/v1/user`) && methode === "GET") {
+      const g = o.authGebruiker;
+      return new Response(JSON.stringify({ id: g.id, aud: "authenticated", role: "authenticated", email: g.email, app_metadata: {}, user_metadata: {}, created_at: "2026-01-01T00:00:00Z" }), { status: 200, headers: { "content-type": "application/json" } });
+    }
     if (!url.startsWith(`${basis}/rest/v1/`)) {
       overig.push(`${methode} ${url}`);
       return new Response("niet beschikbaar in de test", { status: 599 });
@@ -179,7 +185,9 @@ export function maakNepFetch(o: NepOpties) {
         const rijen = (Array.isArray(body) ? body : [body]).map((r, i) => ({ id: `nep-${verzoeken.length}-${i}`, ...(r as Rij) }));
         return new Response(JSON.stringify(rijen), { status: 201, headers: { "content-type": "application/json" } });
       }
-      return new Response(terug ? "[]" : "", { status: methode === "POST" ? 201 : 204 });
+      // Een 204 mag geen body hebben (de Response-constructor gooit dan); met representation 200.
+      if (methode !== "POST") return terug ? new Response("[]", { status: 200, headers: { "content-type": "application/json" } }) : new Response(null, { status: 204 });
+      return new Response(terug ? "[]" : "", { status: 201 });
     }
 
     let rijen = [...(o.rijen[tabel] ?? [])];

@@ -8,7 +8,7 @@
 //
 // SCHRIJVEN. Alles wordt opgevangen (geen verzoek, wel vastgelegd in ctx.opvang), behalve een
 // insert op llm_usage: dat is echt geld, het plafond moet het tellen. Die gaat echt de database in,
-// met sop_type "terugtest" en een call_label met de peildatum.
+// met sop_type "terugtest" en een call_label met de peildatum; ctx.kosten telt alleen wat landde.
 //
 // De rest van de client (rpc, storage, schema, functions, channel, realtime, auth) gooit: de
 // Google-keten gebruikt het niet, en een nieuwe aanroep moet zichtbaar falen in plaats van ongezien
@@ -128,13 +128,21 @@ function schrijfVerbruik(echt: SupabaseClient, ctx: TerugtestContext, waarde: un
     sop_type: "terugtest",
     call_label: `terugtest:${ctx.peildatum}:${String(r.call_label ?? r.step_label ?? "")}`,
   }));
-  for (const r of rijen) {
-    ctx.kosten.aanroepen += 1;
-    ctx.kosten.eur += Number(r.cost_eur) || 0;
-    if (r.kosten_bron !== "openrouter") ctx.kosten.schattingen += 1;
-  }
   const bouwer = echt.from("llm_usage").insert(Array.isArray(waarde) ? rijen : rijen[0], opties as never);
-  return volgThen(bouwer as unknown as Thenable, ctx, (r) => r);
+  // Pas tellen als de insert gelukt is. recordUsage doet bij een ontbrekende kolom of een
+  // check-fout (23514) een tweede insert van dezelfde aanroep; telde de eerste al mee, dan stond
+  // die aanroep twee keer in het rapport. Zo is ctx.kosten wat er echt in llm_usage staat. (De
+  // rem leunt hier niet op: die telt elk modelantwoord direct, zie remEur in context.ts.)
+  return volgThen(bouwer as unknown as Thenable, ctx, (res) => {
+    if (!res.error) {
+      for (const r of rijen) {
+        ctx.kosten.aanroepen += 1;
+        ctx.kosten.eur += Number(r.cost_eur) || 0;
+        if (r.kosten_bron !== "openrouter") ctx.kosten.schattingen += 1;
+      }
+    }
+    return res;
+  });
 }
 
 /** Wikkel een postgrest-bouwer: kettingmethoden blijven in de wikkel, `then` verwerkt na. */

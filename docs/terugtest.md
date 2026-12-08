@@ -62,8 +62,10 @@ Uit peildatum P (`lib/terugtest/tijdgrens.ts`):
    - `ads_dimension_availability`: ingekort tot de laatste volle maand vóór P (row_count evenredig).
    - `sop_tasks`, `sop_recommendations`: geen statusgeschiedenis, dus per `sop_type` de laatste run vóór P
      open en de eerdere vervangen.
-   - `sprint_hypotheses`: een besluit van na P of zonder datum wordt pending; een uitkomst van na P of
-     zonder evaluatiedatum wordt leeg; "completed" zonder evaluatie vóór P wordt "accepted".
+   - `sprint_hypotheses`: een besluit van na P of zonder datum wordt pending; aangenomen vóór P en pas
+     na P opnieuw besloten (een latere afwijzing overschrijft alleen `decided_at`) blijft "accepted" met
+     `accepted_at`, alleen het latere besluit valt weg; een uitkomst van na P of zonder evaluatiedatum
+     wordt leeg; "completed" zonder evaluatie vóór P wordt "accepted".
    - `client_reports`: status draft als bijgewerkt na P. `sop_hypothesis_tracking`: meting van na P leeg.
 4. **Schrijven.** Alles wordt opgevangen in het geheugen (geen verzoek), ook `generation_jobs`,
    `update status=vervangen` en de sprint-voorstellen. Alleen `llm_usage` gaat echt de database in, met
@@ -74,9 +76,13 @@ Uit peildatum P (`lib/terugtest/tijdgrens.ts`):
    (afwezig). Vangnetten die gooien in een terugtest: het OAuth-token, beide fetch-plekken van de Ads API,
    de Merchant API en GA4 (`weigerLiveInTerugtest`, `lib/terugtest/actief.ts`, een bladmodule).
 6. **Kosten.** De rem `max_euro` wordt vóór elke modelaanroep getoetst (`terugtestVoorModelaanroep` in
-   `callOpenRouter` en `callBeslissing`): is het bestede bedrag de grens bereikt, dan stopt de run. Eén
-   aanroep (met zijn pogingen) kan er dus nog overheen. De schatting vooraf in het script is een
-   schatting, geen bovengrens: zie het script.
+   `callOpenRouter` en `callBeslissing`): is het bestede bedrag de grens bereikt, dan stopt de run. Het
+   bestede bedrag telt elk modelantwoord meteen (`terugtestModelKosten`, `usage.cost`, ook van een
+   poging die daarna herhaald wordt), niet pas via de llm_usage-insert: die is fire-and-forget en kon
+   een stap achterlopen. Wat er dan nog overheen kan: één aanroep met zijn pogingen, en stappen die
+   tegelijk starten (elk passeert de toets voordat een van hen antwoordt). De kosten in het rapport
+   (`kosten`) zijn de geslaagde llm_usage-inserts, dus gelijk aan wat in de database staat. De schatting
+   vooraf in het script is een schatting, geen bovengrens: zie het script.
 7. **Caches.** `analysis_prepared_context` is de enige cache met klantdata; de monthly leest hem niet
    en in een terugtest is de tabel geblokkeerd (de keten-test eist dat er geen lezing is). De
    procescaches dragen geen data van na P (`bureauCache` alleen een bureau-id). De promptcache van de
@@ -88,7 +94,8 @@ Uit peildatum P (`lib/terugtest/tijdgrens.ts`):
 ## Wat niet kan (staat ook in elk rapport)
 
 - Conversievertraging: maandcijfers bevatten conversies die na P zijn bijgeboekt.
-- Instellingen zijn de huidige stand: doelen, conversie-acties, sector, `client_settings.rai_events`
+- Instellingen zijn de huidige stand: doelen (`client_settings.kpi_targets` en `client_targets`: die
+  laatste wordt per metric in place ge-upsert, `created_at` dateert de waarde niet), conversie-acties, sector, `client_settings.rai_events`
   (beursedities, ook die na P zijn ingevoerd), `geo_clone_settings`, `benchmark_sectors`.
 - Campagnenamen in de Google-maandviews zijn `fact_core.entity_name` van de laatste sync: een hernoeming
   na P staat ook bij oudere maanden.
