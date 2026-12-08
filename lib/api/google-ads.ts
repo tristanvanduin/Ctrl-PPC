@@ -1349,26 +1349,53 @@ export async function getCampaignLocationTargets(
   customerId: string
 ): Promise<CampaignLocationTarget[]> {
   try {
+    // geo_target_constant is geen attributed resource van campaign_criterion (v23): naam en
+    // type staan niet in dezelfde query. Eerst de resourcenamen, dan een aparte query FROM
+    // geo_target_constant, in batches zoals resolveGeoTargets.
     const rows = await queryGoogleAds(credentials, customerId, `
       SELECT
         campaign.name,
-        campaign_criterion.location.geo_target_constant,
-        geo_target_constant.name,
-        geo_target_constant.target_type
+        campaign_criterion.location.geo_target_constant
       FROM campaign_criterion
       WHERE campaign_criterion.type = 'LOCATION'
         AND campaign.status = 'ENABLED'
       LIMIT 1000
     `);
 
+    const doelVan = (row: Record<string, unknown>): string => {
+      const cc = (row.campaignCriterion || row.campaign_criterion) as Record<string, unknown> | undefined;
+      const loc = cc?.location as Record<string, string> | undefined;
+      return loc?.geoTargetConstant || loc?.geo_target_constant || "";
+    };
+
+    const namen = [...new Set(rows.map(doelVan).filter((r) => r))];
+    const geoInfo = new Map<string, { name: string; targetType: string }>();
+    for (let i = 0; i < namen.length; i += GEO_LABEL_BATCH) {
+      const lijst = namen.slice(i, i + GEO_LABEL_BATCH).map((r) => `'${r}'`).join(", ");
+      const geoRows = await queryGoogleAds(credentials, customerId, `
+        SELECT
+          geo_target_constant.resource_name,
+          geo_target_constant.name,
+          geo_target_constant.target_type
+        FROM geo_target_constant
+        WHERE geo_target_constant.resource_name IN (${lijst})
+      `);
+      for (const g of geoRows) {
+        const geo = (g.geoTargetConstant ?? g.geo_target_constant ?? {}) as Record<string, string>;
+        const rn = geo.resourceName ?? geo.resource_name;
+        if (!rn) continue;
+        geoInfo.set(rn, { name: geo.name ?? "", targetType: geo.targetType ?? geo.target_type ?? "" });
+      }
+    }
+
     return rows.map((row) => {
       const c = row.campaign as Record<string, string>;
-      const geo = (row.geoTargetConstant || row.geo_target_constant) as Record<string, string> | undefined;
+      const geo = geoInfo.get(doelVan(row));
 
       return {
         campaignName: c.name || "",
         locationName: geo?.name || "(onbekend)",
-        locationType: geo?.targetType || geo?.target_type || "",
+        locationType: geo?.targetType || "",
       };
     });
   } catch (e) { recordFetchFailure("getCampaignLocationTargets", e); return []; }
@@ -3122,10 +3149,14 @@ export async function getPMaxUrlExpansionSettings(
   customerId: string
 ): Promise<PMaxUrlExpansionInfo[]> {
   try {
+    // campaign.url_expansion_opt_out bestaat niet in v23. Final URL expansion staat nu in
+    // campaign.asset_automation_settings, als het item met asset_automation_type
+    // FINAL_URL_EXPANSION_TEXT_ASSET_AUTOMATION; uitgezet is asset_automation_status OPTED_OUT.
+    // Ontbreekt dat item, dan geldt de standaard van Google (aan), dus geen opt-out.
     const rows = await queryGoogleAds(credentials, customerId, `
       SELECT
         campaign.name,
-        campaign.url_expansion_opt_out,
+        campaign.asset_automation_settings,
         campaign.final_url_suffix
       FROM campaign
       WHERE campaign.advertising_channel_type = 'PERFORMANCE_MAX'
@@ -3133,9 +3164,14 @@ export async function getPMaxUrlExpansionSettings(
     `);
     return rows.map((row) => {
       const c = row.campaign as Record<string, unknown>;
+      const instellingen = (c.assetAutomationSettings ?? c.asset_automation_settings ?? []) as Array<Record<string, unknown>>;
+      const urlUitbreiding = Array.isArray(instellingen)
+        ? instellingen.find((i) => String(i?.assetAutomationType ?? i?.asset_automation_type ?? "") === "FINAL_URL_EXPANSION_TEXT_ASSET_AUTOMATION")
+        : undefined;
+      const status = String(urlUitbreiding?.assetAutomationStatus ?? urlUitbreiding?.asset_automation_status ?? "");
       return {
         campaignName: c.name as string || "",
-        urlExpansionOptOut: !!(c.urlExpansionOptOut ?? c.url_expansion_opt_out),
+        urlExpansionOptOut: status === "OPTED_OUT",
         finalUrlSuffix: (c.finalUrlSuffix ?? c.final_url_suffix ?? "") as string,
       };
     });
@@ -3352,7 +3388,6 @@ export async function getPmaxAssetPerformanceByMonth(
         asset_group.id,
         asset_group.name,
         asset_group_asset.field_type,
-        asset_group_asset.performance_label,
         asset.id,
         asset.type,
         asset.text_asset.text,
@@ -3384,7 +3419,11 @@ export async function getPmaxAssetPerformanceByMonth(
         assetType: String(aga?.fieldType || aga?.field_type || asset?.type || ""),
         assetText: textAsset?.text || "",
         assetUrl: fullSize?.url || (videoAsset?.youtubeVideoId ? `https://youtube.com/watch?v=${videoAsset.youtubeVideoId}` : ""),
-        performanceLabel: aga?.performanceLabel || aga?.performance_label || "UNSPECIFIED",
+        // asset_group_asset.performance_label bestaat niet meer (v23; ook niet in v21/v22) en
+        // heeft geen vervanger: primary_status gaat over de bediening, niet over prestaties.
+        // Het veld in de query maakte de hele ophaal ongeldig. De kolom blijft, met de waarde
+        // die hier altijd al de terugval was.
+        performanceLabel: "UNSPECIFIED",
       };
     });
   } catch (e) { recordFetchFailure("getPmaxAssetPerformanceByMonth", e); return []; }
@@ -3724,11 +3763,14 @@ export async function getPmaxSearchCategoriesByMonth(
       const id = camp?.id;
       if (!id) continue;
 
+      // segments.month is op campaign_search_term_insight niet selecteerbaar (v23: alleen
+      // ad_group, asset_group, date, search_subcategory en search_term). We halen per dag op en
+      // tellen hieronder zelf op naar de maand (eerste dag van de maand, zoals segments.month gaf).
       const rows = await queryGoogleAds(credentials, customerId, `
         SELECT
           campaign_search_term_insight.campaign_id,
           campaign_search_term_insight.category_label,
-          segments.month,
+          segments.date,
           metrics.impressions,
           metrics.clicks,
           metrics.conversions,
@@ -3739,24 +3781,39 @@ export async function getPmaxSearchCategoriesByMonth(
         ORDER BY metrics.impressions DESC
       `);
 
+      const perMaand = new Map<string, PmaxSearchCategoryRow>();
       for (const row of rows) {
         const insight = (row.campaignSearchTermInsight || row.campaign_search_term_insight) as Record<string, string>;
         const s = row.segments as Record<string, string>;
-        const m = row.metrics as Record<string, number>;
-        uit.push({
-          date: s?.month ?? "",
-          campaignId: String(id),
-          // De naam komt uit de campagne-query hierboven: op deze bron is campaign.name niet
-          // selecteerbaar, en een lege naam maakt elke groepering in de UI naamloos.
-          campaignName: camp.name || "",
-          categoryLabel: insight?.categoryLabel || insight?.category_label || "",
-          impressions: m?.impressions || 0,
-          clicks: m?.clicks || 0,
-          cost: null,
-          conversions: m?.conversions || 0,
-          conversionsValue: m?.conversionsValue || m?.conversions_value || 0,
-        });
+        const m = row.metrics as Record<string, number | string>;
+        const dag = s?.date ?? "";
+        const maand = dag.length >= 7 ? `${dag.slice(0, 7)}-01` : "";
+        const categoryLabel = insight?.categoryLabel || insight?.category_label || "";
+        const sleutel = `${maand}|${categoryLabel}`;
+        let doel = perMaand.get(sleutel);
+        if (!doel) {
+          doel = {
+            date: maand,
+            campaignId: String(id),
+            // De naam komt uit de campagne-query hierboven: op deze bron is campaign.name niet
+            // selecteerbaar, en een lege naam maakt elke groepering in de UI naamloos.
+            campaignName: camp.name || "",
+            categoryLabel,
+            impressions: 0,
+            clicks: 0,
+            cost: null,
+            conversions: 0,
+            conversionsValue: 0,
+          };
+          perMaand.set(sleutel, doel);
+        }
+        doel.impressions += Number(m?.impressions || 0);
+        doel.clicks += Number(m?.clicks || 0);
+        doel.conversions += Number(m?.conversions || 0);
+        doel.conversionsValue += Number(m?.conversionsValue || m?.conversions_value || 0);
       }
+      // Volgorde zoals de query (ORDER BY impressies), nu per maand opgeteld.
+      uit.push(...[...perMaand.values()].sort((a, b) => b.impressions - a.impressions));
     }
     return uit;
   } catch (e) { recordFetchFailure("getPmaxSearchCategoriesByMonth", e); return []; }
