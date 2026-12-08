@@ -71,6 +71,11 @@ export interface Indeling {
   kanaalKeuze: Partial<Record<Kanaal, KanaalBlokInstelling[]>>;
   kanaalBureau: Partial<Record<Kanaal, KanaalBlokInstelling[]>>;
   kanalenGelezen: boolean;
+  /**
+   * De kanaalrijen bleven na de nieuwe poging onleesbaar (kanalenMislukt). Het kanaaltabblad van een
+   * viewer toont dan een melding met "Opnieuw proberen" (herlees), geen stil leeg raster.
+   */
+  kanalenMislukt: boolean;
   /** Een eigen indeling voor dit kanaaltabblad opslaan. Foutmelding of null. */
   slaKanaalOp: (kanaal: Kanaal, blokken: readonly KanaalBlokInstelling[]) => Promise<string | null>;
   /** "Terug naar standaard" op dit kanaaltabblad: geen kanaalkeuze meer. Foutmelding of null. */
@@ -167,6 +172,27 @@ export function kanaalIndelingenUitAntwoord(ok: boolean, body: unknown): {
 interface Gelezen {
   keuze: SjabloonId | null | undefined; klant: DashboardIndeling | null | undefined; bureau: DashboardIndeling | null; rechten: IndelingRechten; kijker: boolean;
   kanaalKeuze: Partial<Record<Kanaal, KanaalBlokInstelling[]>>; kanaalBureau: Partial<Record<Kanaal, KanaalBlokInstelling[]>>; kanalenGelezen: boolean; kanalenGevraagd: boolean;
+  /** Hoe vaak de kanaalrijen voor deze versie gevraagd zijn (de server telt mee als hij ze vroeg). */
+  kanaalPogingen: number;
+}
+
+/**
+ * Hoe vaak de kanaalrijen per versie gevraagd worden voordat het tabblad "niet te laden" zegt: de
+ * eerste lezing (de server of de hook) en één nieuwe poging. Een tijdelijke fout (bureausVanKlanten,
+ * het netwerk) mag het kanaaltabblad van een viewer niet stil leeg laten.
+ */
+export const KANAAL_LEESPOGINGEN = 2;
+
+type KanaalLeesStaat = Pick<Gelezen, "kanalenGelezen" | "kanalenGevraagd" | "kanaalPogingen">;
+
+/** Zuiver, voor de test: hoeft de hook de kanaalrijen niet (meer) te vragen? Gelezen, of de pogingen op. */
+export function kanalenKlaar(s: KanaalLeesStaat | null): boolean {
+  return !!s && s.kanalenGevraagd && (s.kanalenGelezen || s.kanaalPogingen >= KANAAL_LEESPOGINGEN);
+}
+
+/** Zuiver, voor de test: gevraagd, niet gelezen, en de nieuwe poging is ook al mislukt. Laden is iets anders. */
+export function kanalenMisluktUit(s: KanaalLeesStaat | null): boolean {
+  return !!s && s.kanalenGevraagd && !s.kanalenGelezen && s.kanaalPogingen >= KANAAL_LEESPOGINGEN;
 }
 
 /** Het antwoord (van de route of van de server) naar wat de hook bewaart. */
@@ -175,6 +201,7 @@ function gelezenUit(ok: boolean, body: unknown): Gelezen {
   return {
     keuze: keuzeUitAntwoord(ok, body), ...indelingenUitAntwoord(ok, body), ...rechtenUitAntwoord(ok, body),
     kanaalKeuze: k.keuze, kanaalBureau: k.bureau, kanalenGelezen: k.gelezen, kanalenGevraagd: k.gevraagd,
+    kanaalPogingen: k.gevraagd ? 1 : 0,
   };
 }
 
@@ -207,9 +234,13 @@ export function useIndeling(p: {
     return () => { levend = false; };
   }, [clientId]);
 
-  // De beginwaarde van de server zonder kanalen (te laat, fase 7): één keer zelf vragen. Alleen de
+  // De beginwaarde van de server zonder kanalen (te laat, fase 7): zelf vragen. Kwamen de kanaalrijen
+  // niet mee of waren ze niet te lezen (kanalen: null, een fout), dan nog één keer (KANAAL_LEESPOGINGEN);
+  // daarna zegt het tabblad van een viewer dat het niet te laden is (kanalenMislukt). Alleen de
   // kanalen verschillen dan; het Overzicht houdt wat het had (zelfde bronnen).
-  const alGelezen = keuze?.clientId === clientId && keuze.versie === versie && keuze.kanalenGevraagd;
+  const dezeVersie = keuze?.clientId === clientId && keuze.versie === versie ? keuze : null;
+  const alGelezen = kanalenKlaar(dezeVersie);
+  const pogingen = dezeVersie?.kanaalPogingen ?? 0;
   useEffect(() => {
     if (alGelezen) return;
     let levend = true;
@@ -217,14 +248,16 @@ export function useIndeling(p: {
       .then(async (res): Promise<Gelezen> => ({ ...gelezenUit(res.ok, await res.json().catch(() => null)), kanalenGevraagd: true }))
       .catch((): Gelezen => ({
         keuze: undefined, klant: undefined, bureau: null, rechten: GEEN_RECHTEN, kijker: false,
-        kanaalKeuze: {}, kanaalBureau: {}, kanalenGelezen: false, kanalenGevraagd: true,
+        kanaalKeuze: {}, kanaalBureau: {}, kanalenGelezen: false, kanalenGevraagd: true, kanaalPogingen: 0,
       }))
       // Niet te lezen: de keuze blijft onbekend (geen balk), en de taal volgt het voorstel. Een
       // klant met omzet merkt daar niets van; zie keuzeUitAntwoord. Na een opslag blijft de vorige
       // stand staan tot het nieuwe antwoord er is: geen terugval naar Standaard tussendoor.
-      .then((gelezen) => { if (levend) setKeuze({ clientId, versie, ...gelezen }); });
+      .then((gelezen) => {
+        if (levend) setKeuze({ clientId, versie, ...gelezen, kanaalPogingen: pogingen + 1 });
+      });
     return () => { levend = false; };
-  }, [clientId, versie, alGelezen]);
+  }, [clientId, versie, alGelezen, pogingen]);
 
   const instellingen = rij?.clientId === clientId ? rij.rij : undefined;
   const bijKlant = keuze?.clientId === clientId ? keuze : null;
@@ -289,6 +322,7 @@ export function useIndeling(p: {
         kijker: zelfde ? zelfde.kijker : false,
         kanaalKeuze: zelfde?.kanaalKeuze ?? {}, kanaalBureau: zelfde?.kanaalBureau ?? {},
         kanalenGelezen: zelfde?.kanalenGelezen ?? false, kanalenGevraagd: zelfde?.kanalenGevraagd ?? true,
+        kanaalPogingen: zelfde?.kanaalPogingen ?? KANAAL_LEESPOGINGEN,
       };
     });
     return null;
@@ -351,9 +385,10 @@ export function useIndeling(p: {
   const kanaalKeuze = bijKlant?.kanaalKeuze ?? GEEN_KANAALINDELING;
   const kanaalBureau = bijKlant?.kanaalBureau ?? GEEN_KANAALINDELING;
   const kanalenGelezen = bijKlant?.kanalenGelezen ?? false;
+  const kanalenMislukt = kanalenMisluktUit(bijKlant);
 
   return {
     taal, voorstel, keuze: gekozen, klantIndeling, bureauIndeling, kies, slaOp, volg, herlees, rechten, kijker, kijkerBekend,
-    kanaalKeuze, kanaalBureau, kanalenGelezen, slaKanaalOp, volgKanaal,
+    kanaalKeuze, kanaalBureau, kanalenGelezen, kanalenMislukt, slaKanaalOp, volgKanaal,
   };
 }

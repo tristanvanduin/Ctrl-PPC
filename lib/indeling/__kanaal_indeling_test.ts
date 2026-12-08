@@ -24,7 +24,7 @@ import {
   beginKanaalConcept, haalWegKanaal, isVastKanaal, kanaalGalerij, kanaalOpslagActie, verplaatsKanaal, voegToeKanaal, zetVoorKlantKanaal,
   zichtbaarVoorKlantKanaal,
 } from "./kanaal-editor-staat";
-import { kanaalIndelingenUitAntwoord } from "./use-indeling";
+import { KANAAL_LEESPOGINGEN, kanaalIndelingenUitAntwoord, kanalenKlaar, kanalenMisluktUit } from "./use-indeling";
 
 let passed = 0, failed = 0;
 function check(label: string, cond: boolean, detail = ""): void {
@@ -311,6 +311,45 @@ console.log("[5b] de viewer op de pagina");
     kanaalLijstVoorPagina("google", { url: "standaard", keuze: [{ id: "geo" }], bureau: undefined, kijker: false, gelezen: false }) === null
     && gelijk(kanaalLijstVoorPagina("google", { url: null, keuze: [{ id: "geo" }], bureau: undefined, kijker: false, gelezen: true }), [{ id: "geo" }])
     && gelijk(kanaalLijstVoorPagina("google", { url: [{ id: "zoektermen" }], keuze: null, bureau: undefined, kijker: false, gelezen: true }), [{ id: "zoektermen" }]));
+}
+
+// ── [5c] onleesbare kanaalrijen: één nieuwe poging, daarna een melding (review r3) ──────────────
+console.log("[5c] onleesbare kanaalrijen");
+{
+  // Wat de hook bewaart na een antwoord: gevraagd/gelezen uit het antwoord, en de pogingen.
+  const na = (body: unknown, pogingen: number) => {
+    const k = kanaalIndelingenUitAntwoord(true, body);
+    return { kanalenGevraagd: k.gevraagd, kanalenGelezen: k.gelezen, kanaalPogingen: pogingen };
+  };
+  check("twee pogingen per versie (de eerste lezing en één nieuwe)", KANAAL_LEESPOGINGEN === 2);
+  check("nog niets: vragen, en geen melding (laden is niet mislukt)", !kanalenKlaar(null) && !kanalenMisluktUit(null));
+  const server = na({ kanalen: null }, 1); // de server vroeg ze, de lezing gaf null (bureausVanKlanten faalde)
+  check("de server gaf kanalen: null: de hook vraagt het nog één keer, nog geen melding", !kanalenKlaar(server) && !kanalenMisluktUit(server));
+  const weer = na({ kanalen: null }, 2);
+  check("ook de nieuwe poging gaf null: klaar met vragen, en de melding", kanalenKlaar(weer) && kanalenMisluktUit(weer));
+  const gelukt = na({ kanalen: { keuze: {}, bureaustandaard: {} } }, 2);
+  check("de nieuwe poging lukte: klaar, geen melding", kanalenKlaar(gelukt) && !kanalenMisluktUit(gelukt));
+  const zonder = na({ keuze: null }, 0);
+  check("de server vroeg ze niet (te laat): vragen, geen melding", !kanalenKlaar(zonder) && !kanalenMisluktUit(zonder));
+  const fout1 = { kanalenGevraagd: true, kanalenGelezen: false, kanaalPogingen: 1 };
+  check("een netwerkfout bij de eerste eigen lezing: nog één keer", !kanalenKlaar(fout1) && !kanalenMisluktUit(fout1));
+  check("in één keer gelezen: klaar", kanalenKlaar(na({ kanalen: { keuze: {}, bureaustandaard: {} } }, 1)));
+  // Het raster blijft dicht (geen productstandaard met een blok dat het bureau misschien verborg).
+  check("de viewer bij onleesbare rijen: het raster blijft leeg, de melding staat erboven",
+    gelijk(kanaalLijstVoorPagina("google", { url: null, keuze: undefined, bureau: undefined, kijker: true, gelezen: false }), []));
+
+  const hook = bron("lib/indeling/use-indeling.ts");
+  check("de hook: vraagt opnieuw tot kanalenKlaar, met de pogingen in de afhankelijkheden",
+    /const alGelezen = kanalenKlaar\(dezeVersie\);/.test(hook)
+    && /\}, \[clientId, versie, alGelezen, pogingen\]\);/.test(hook)
+    && /kanaalPogingen: pogingen \+ 1/.test(hook)
+    && /kanaalPogingen: k\.gevraagd \? 1 : 0/.test(hook));
+  check("de hook: kanalenMislukt komt uit kanalenMisluktUit en gaat mee naar buiten",
+    /const kanalenMislukt = kanalenMisluktUit\(bijKlant\);/.test(hook) && /kanalenGelezen, kanalenMislukt, slaKanaalOp/.test(hook));
+  const dash = bron("components/dashboard/client-dashboard.tsx");
+  check("client-dashboard: de melding met Opnieuw proberen voor een viewer op een kanaaltabblad",
+    /\{kanaalOnder !== "blended" && kijker && indeling\.kanalenMislukt && \(\s*<div role="status" data-kanaal-indeling-melding/.test(dash)
+    && /onClick=\{indeling\.herlees\}[\s\S]{0,200}Opnieuw proberen/.test(dash));
 }
 
 // ── [7] de editor-staat ─────────────────────────────────────────────────────────────────────────

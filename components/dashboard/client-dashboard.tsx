@@ -1110,6 +1110,18 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
               data-tabblad-kanaal={kanaalOnder}
             >
               {/* De kanaaltabs en de KPI-band staan hierboven, buiten de datapoort. */}
+              {/* Een viewer bij wie de kanaalindeling ook na de nieuwe poging niet te lezen was: het raster
+                  blijft dicht (kanaalLijstVoorPagina), maar niet stil. */}
+              {kanaalOnder !== "blended" && kijker && indeling.kanalenMislukt && (
+                <div role="status" data-kanaal-indeling-melding
+                  className="flex flex-wrap items-center gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+                  <span className="min-w-0 flex-1">De indeling van dit tabblad is nu niet te laden.</span>
+                  <button type="button" onClick={indeling.herlees}
+                    className="rounded-md bg-amber-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-amber-700">
+                    Opnieuw proberen
+                  </button>
+                </div>
+              )}
               {/* Op kanaalOnder en niet op channel: het tabblad volgt de klik een render later
                   (zie useDeferredValue hierboven). De tabbladen staan in memo. */}
               {kanaalOnder === "meta" && <MetaView clientId={client.id} geoClone={geoClone} edition={upcomingEdition} meerdereKanalen={(kanalen?.length ?? 0) > 1} nieuw={nieuweWeergave} indeling={kanaalTekst.meta} />}

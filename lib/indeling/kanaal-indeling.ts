@@ -154,8 +154,11 @@ export function voorKijkerKanaal(k: Kanaal, blokken: readonly KanaalBlokInstelli
  *
  * - Geen viewer: de keten van kiesKanaalIndeling, de adresbalk voorop.
  * - Viewer, de kanaalrijen nog niet gelezen (te laat, of niet te lezen): een LEGE lijst, dus een leeg
- *   raster onder de kop. Dicht, zoals de rol op het Overzicht: anders tekende het tabblad eerst de
- *   productstandaard, met de blokken die het bureau voor de klant verborg, en verdwenen die daarna.
+ *   raster onder de kop. Bewust strenger dan het Overzicht (dat valt bij een onleesbare indeling terug
+ *   op de productstandaard zonder de blokken "niet voor klant"): een kanaalrij die niet te lezen is, kan
+ *   een blok uit de standaard voor de klant verbergen (pacing, geo), en dat kwam met de standaard terug.
+ *   Leeg is hier niet stil: de hook vraagt het nog één keer (KANAAL_LEESPOGINGEN), en lukt dat niet,
+ *   dan zet client-dashboard een melding met "Opnieuw proberen" op het tabblad (kanalenMislukt).
  * - Viewer met een geldende lijst (die de server al zonder de verborgen blokken gaf): de adresbalk mag
  *   die alleen INPERKEN. ?kanaalindeling=standaard of ?indeling=standaard geeft de geldende lijst, een
  *   lijst uit de adresbalk alleen de blokken die er ook in staan. Anders haalde een viewer met de
