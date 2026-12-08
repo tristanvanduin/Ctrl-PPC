@@ -1,6 +1,6 @@
 # Geen standaardindeling vóór de eigen indeling (taak 6, 8 december 2026)
 
-Code: `lib/indeling/use-indeling.ts` (`indelingLaadStaat`, `wachtOpOverzicht`, `wachtOpKanaal`,
+Code: `lib/indeling/use-indeling.ts` (`indelingLaadStaat`, `wachtOpOverzicht`, `overzichtVoorPagina`, `KIJKER_DICHT`, `wachtOpKanaal`,
 `indelingStandUit`, `INDELING_WACHT_MS`), `components/dashboard/client-dashboard.tsx` (`overzichtWacht`,
 `tabbladWacht`, `indelingStand`, `grafiekWacht`, `GEEN_KIJKERBLOKKEN`), `components/dashboard/overzicht-bovenkant.tsx`
 (`grafiekWacht`). Test: `lib/indeling/__indeling_laden_test.ts`.
@@ -42,13 +42,14 @@ wacht niet gelezen zijn). Het volgt dezelfde tekst die het tabblad krijgt (`rast
 | **Navigatie binnen de app naar een klant met eigen indeling** (de bug) | **laadvlak** | eigen indeling, nooit eerst de standaard |
 | Navigatie naar een klant zonder keuze | laadvlak | standaard |
 | Eerste lezing mislukt (500, netwerkfout), nieuwe poging slaagt | laadvlak | eigen indeling (het Overzicht wacht op de nieuwe poging: zie hieronder) |
-| Beide pogingen mislukt | laadvlak | standaard (keuze `undefined`, zoals vroeger na een fout) |
+| Beide pogingen mislukt | laadvlak | standaard (keuze `undefined`, zoals vroeger na een fout); een viewer: alleen kerncijfers met een melding (zie hieronder) |
+| Viewer (of nog onbekende rol), geen antwoord na 2000 ms | laadvlak | laadvlak tot het antwoord er is; GEEN standaard na de grens (zie hieronder) |
 | `?indeling=...` in de adresbalk (rookproef, poorten) | de indeling uit de adresbalk, geen laadvlak | ongewijzigd |
 | Editor open met concept | concept, geen laadvlak | ongewijzigd |
 | Beursklik (`?geo=`, zelfde klant, geen remount) | de stand blijft, geen laadvlak | ongewijzigd |
 | Na opslaan of `herlees` | de laatste stand blijft, geen laadvlak | ongewijzigd (`voegLezingSamen`) |
 | Lokaal zonder sleutels (`opslag: false`) | standaard (het antwoord is gelezen) | ongewijzigd |
-| Hetzelfde gemounte dashboard krijgt een andere `clientId` | laadvlak | als bij navigatie (de versie telt per klant) |
+| Hetzelfde gemounte dashboard krijgt een andere `clientId` | laadvlak | als bij navigatie (versie en wacht beginnen opnieuw, ook bij een terugkeer A > B > A) |
 
 Tijdens het laadvlak op Alle kanalen:
 
@@ -64,6 +65,22 @@ Tijdens het laadvlak op Alle kanalen:
   af; de taal volgt zijn eigen regel in de kop van `use-indeling.ts`).
 - Weergaveregel, "Pagina aanpassen", "Voeg een blok toe": staan er niet, zoals vroeger (zonder lezing
   `GEEN_RECHTEN`).
+
+**Een viewer op Alle kanalen** (`kijkerVoorPagina` true: een bekende viewer, of een rol die nog nergens
+bekend is) krijgt de productstandaard niet zolang het Overzicht-deel van zijn indeling niet gelezen is
+(`overzichtVoorPagina` in de hook, `overzichtGelezen`/`overzichtMislukt` uit de hook). De productstandaard
+markeert zelf geen blok als "niet voor klant"; wat het bureau voor deze klant verborg (pacing, geo, het
+logboek in de standaardopmaak) kent de browser alleen uit de gelezen indeling. Vóór deze regel stond dat
+na de grens van 2000 ms voor de viewer op het scherm, en na twee mislukte lezingen blijvend. Nu:
+
+- zolang een poging loopt: het laadvlak, ook na de grens (geen tijdslimiet: een fetch die nooit antwoordt,
+  houdt het laadvlak staan; dat is de fail-closed kant);
+- zijn de pogingen op: `KIJKER_DICHT` (alleen kerncijfers, het minimum van `voorKijker`) met een melding
+  "De indeling van dit overzicht is nu niet te laden" en "Opnieuw proberen" (`data-overzicht-indeling-melding`),
+  zoals het kanaaltabblad (`kanalenMislukt`);
+- met `?indeling=` of een concept: ongewijzigd (de adresbalk door `voorKijker`).
+
+Een niet-viewer krijgt na de grens de standaard, zoals hierboven.
 
 ### Kanaaltabblad
 
@@ -106,12 +123,43 @@ Ongewijzigd. De poort staat alleen in de tak `activeTab === "dashboard"`.
 - De **kanalen** laden bij de eerste laad zolang ze niet gelezen en niet mislukt zijn.
 
 De **versie telt per klant** (`versieStaat` met `clientId`): met één teller voor alle klanten kreeg klant B,
-na een opslag bij klant A in hetzelfde gemounte dashboard, nooit het laadvlak op een kanaaltabblad.
+na een opslag bij klant A in hetzelfde gemounte dashboard, nooit het laadvlak op een kanaaltabblad. Bij
+elke wissel van `clientId` gaan de versie en de wacht terug naar het begin (`klantNu`, tijdens het
+renderen): anders gaf A > B > A bij de terugkeer de versie (na een opslag 1, dus geen laadvlak op een
+kanaaltabblad zolang de tweede poging liep) en de verlopen wacht (A laadde eerder langer dan 2 s, dus meteen
+de standaard) van het eerste bezoek. In de app mount een andere `[clientId]` de pagina opnieuw, dus dit
+pad is zeldzaam; verloop g en h in de test zetten het vast.
 
 De **klok** loopt vanaf het moment dat deze klant in de hook staat (de mount), dus ook tijdens de datapoort
 van het dashboard (`clientData.loading`, en het wachtvlak van `ClientDataProvider`). Laadt de Google-route
 lang, dan is het laadvlak van de indeling kort of afwezig: dat is geen fout, de indelingsroute liep
-parallel. De klok loopt alleen zolang er iets laadt; eenmaal voorbij blijft voorbij voor deze klant.
+parallel. De klok loopt alleen zolang er iets laadt; eenmaal voorbij blijft voorbij zolang deze klant in de
+hook staat (per bezoek).
+
+## Resterend (bekend, niet in deze taak)
+
+- **De kanaaltaal kan nog omspringen.** De bovenkant (kerncijfers, band) blijft tijdens het laadvlak staan en
+  krijgt `indeling.taal`. Zolang de keuze `undefined` is, rekent `kiesKanaaltaal` zonder sjabloon: een klant
+  zonder omzet met een eigen sjabloon `leadgen_b2b` ziet eerst "Conversies"/"CPA" en na de lezing
+  "Leads"/"CPL". Geen standaardindeling, wel tekst die verspringt; dit zat er al vóór taak 6. Opties: de band
+  zijn laadvlak laten houden zolang `overzichtLaadt`, of de taal pas doorgeven als het Overzicht-deel gelezen is.
+- **Terug/vooruit in de browser kan een oude beginwaarde terugbrengen** (niet in een browser nagelopen). Next
+  hergebruikt bij terug/vooruit de RSC-payload uit de router-cache, met de `indelingVanServer` van het
+  oorspronkelijke documentverzoek. Is die volledig, dan vraagt de hook niets opnieuw; wie bij A (volledige
+  laad) een andere indeling opslaat, wegnavigeert en terug gaat, kan de oude indeling zien tot een herlaad.
+  Eerst nalopen (open A met een volledige laad, sla iets anders op, ga naar B en terug); klopt het, dan een
+  aparte taak (na een opslag `router.refresh()`, of de beginwaarde laten vervallen na een eigen lezing).
+- **Een bekende viewer zonder leesbaar Overzicht-deel** krijgt op een kanaaltabblad geen logboek en geen Wat
+  nu (`GEEN_KIJKERBLOKKEN`), ook als de keuze wel bestaat maar in de browser niet door `leesIndeling` komt.
+  Bewust zo gelaten: de server stuurt alleen keuzes die `leesIndeling` al haalden (`rijTeltAlsKeuze` in
+  `keuze-opslag.ts`, en `voorKijker` laat nooit een lege lijst over), dus dat kan alleen bij een verschil in
+  versie tussen server en browser. Een aparte vlag "gelezen maar ongeldig" bestaat niet: `indelingenUitAntwoord`
+  geeft in beide gevallen `undefined`. Op Alle kanalen is het niet stil: daar staat dan de melding van
+  `KIJKER_DICHT`. Fail-closed, geen lek.
+- **De bedrading in het dashboard staat alleen met regexen vast** (sectie [6] van de test). Een herformattering
+  kan ze vals-rood maken, en een groene regex zegt niets over het gedrag van `ClientDashboard` zelf. Ze blijven
+  als vangnet; de browsercontrole hieronder (A tot en met D, plus de viewer) hoort vóór de merge te draaien en
+  staat nog niet als script in de repo.
 
 ## Afwijkingen van de bouwspecificatie, en waarom
 
@@ -170,6 +218,9 @@ controleer met `curl -s 'http://localhost:3190/api/indeling/sjabloon?client_id=d
   `indeling`. Bij een trage Google-route kan `laadt` ontbreken.
 - **Controle C, het documentverzoek.** Herlaad `/client/demo-greentech` zonder vertraging: geen `laadt` als
   de server binnen `LEES_MS` las (herhaal warm als de server koud was).
+- **Controle D2, viewer.** Als viewer (of met `/api/me` vertraagd: dan is de rol onbekend) binnen de app naar
+  de klant met een vertraging van 3000 ms op de indelingsroute: de reeks bevat nooit `standaard`; met de
+  route op 500: na twee pogingen `[data-overzicht-indeling-melding]` en alleen kerncijfers.
 - **Controle D, kanaaltabblad.** Binnen de app naar `?kanaal=meta` met de vertraging: `laadt`, dan
   `standaard` (geen kanaalkeuze). Met `&kanaalindeling=standaard`: zodra `/api/me` een rol gaf geen `laadt`
   meer (lokaal zonder login is de rol eerst onbekend). Een viewer met een leeg raster leest als `leeg`.

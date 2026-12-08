@@ -15,7 +15,8 @@
 // [4] wachtOpOverzicht, wachtOpKanaal (met de rolregel) en indelingStandUit;
 // [5] het verloop IN DE TIJD met react-dom/client en een nep-fetch die op commando antwoordt:
 //     laadt -> indeling zonder standaard ertussen, de grens van 2 s, een tijdelijke fout, herlees,
-//     en een andere klant in hetzelfde gemounte dashboard;
+//     een andere klant in hetzelfde gemounte dashboard, en de terugkeer naar een klant (A > B > A);
+//     daarnaast per frame wat een VIEWER ziet (overzichtVoorPagina): nooit de productstandaard;
 // [6] de bedrading in client-dashboard.tsx en overzicht-bovenkant.tsx (regex op de bron zonder commentaar).
 
 import { readFileSync } from "node:fs";
@@ -85,8 +86,9 @@ async function main() {
   const { createRoot } = await import("react-dom/client");
   const {
     indelingLaadStaat, wachtOpOverzicht, wachtOpKanaal, indelingStandUit, useIndeling, kijkerVoorPagina,
-    INDELING_WACHT_MS, KANAAL_LEESPOGINGEN,
+    overzichtVoorPagina, KIJKER_DICHT, INDELING_WACHT_MS, KANAAL_LEESPOGINGEN,
   } = await import("./use-indeling");
+  const { voorKijker } = await import("./kijker");
   const { kiesIndeling, isStandaardOpmaak, blokkenVanIndeling } = await import("./sjablonen");
   const { rasterBlokken } = await import("./catalogus");
   const { indelingUitUrl } = await import("./indeling-url");
@@ -125,12 +127,18 @@ async function main() {
   }
 
   // ── De beslisregel van het dashboard, met dezelfde functies (niet nagebouwd) ─────────────────────
-  type Uit = Pick<Indeling, "overzichtLaadt" | "kanalenLaden" | "klantIndeling" | "bureauIndeling">;
-  function standVan(i: Uit, url: string | null): IndelingStand {
+  type Uit = Pick<Indeling, "overzichtLaadt" | "kanalenLaden" | "klantIndeling" | "bureauIndeling" | "overzichtGelezen" | "overzichtMislukt">;
+  // Zoals client-dashboard: overzichtVoorPagina, dan KIJKER_DICHT of (voor een viewer) voorKijker.
+  // "dicht" is hier een eigen waarde; in de pagina leest het merkteken dan "indeling" (alleen kerncijfers).
+  function standVan(i: Uit, url: string | null, kijker = false): IndelingStand | "dicht" {
     const getoond = kiesIndeling({ url: indelingUitUrl(url), keuze: i.klantIndeling, bureau: i.bureauIndeling });
-    const wacht = wachtOpOverzicht({ laadt: i.overzichtLaadt, metUrl: getoond.bron === "url", metConcept: false });
-    const raster = isStandaardOpmaak(getoond.indeling) ? null : rasterBlokken(blokkenVanIndeling(getoond.indeling, "nieuw"), "nieuw").join(",");
-    return indelingStandUit({ wacht, raster });
+    const o = overzichtVoorPagina({ laadt: i.overzichtLaadt, kijker, gelezen: i.overzichtGelezen, mislukt: i.overzichtMislukt, metUrl: getoond.bron === "url", metConcept: false });
+    if (o.dicht) return "dicht";
+    const indeling = kijker ? voorKijker(getoond.indeling) : getoond.indeling;
+    // "standaard" = de productstandaard, ook als voorKijker er voor een viewer iets uit haalde (dan is het
+    // geen standaardopmaak meer, maar nog steeds niet de indeling van de klant).
+    const raster = isStandaardOpmaak(getoond.indeling) ? null : rasterBlokken(blokkenVanIndeling(indeling, "nieuw"), "nieuw").join(",");
+    return indelingStandUit({ wacht: o.wacht, raster });
   }
   const leeg = { data: null, laadt: true };
 
@@ -172,9 +180,14 @@ async function main() {
   console.log("[3] zelftest: de regel ziet de oude uitvoer als standaard");
   {
     // Zo gaf de hook het vóór taak 6 bij een navigatie: geen stand, keuze undefined, en geen laadvlag.
-    const oud: Uit = { overzichtLaadt: false, kanalenLaden: false, klantIndeling: undefined, bureauIndeling: null };
+    const oud: Uit = { overzichtLaadt: false, kanalenLaden: false, klantIndeling: undefined, bureauIndeling: null, overzichtGelezen: false, overzichtMislukt: false };
     check("zelftest: de oude uitvoer is 'standaard' (dan zou T1 falen)", standVan(oud, null) === "standaard", standVan(oud, null));
     check("zelftest: met de laadvlag 'laadt'", standVan({ ...oud, overzichtLaadt: true }, null) === "laadt");
+    // Zo gaf de pagina het een viewer vóór deze reparatie na INDELING_WACHT_MS (alleen overzichtLaadt
+    // telde): de productstandaard, met wat het bureau verborg. De nieuwe regel laat hem dan wachten.
+    const oudeViewer = wachtOpOverzicht({ laadt: oud.overzichtLaadt, metUrl: false, metConcept: false });
+    check("zelftest: de oude viewerregel na de wacht tekende de productstandaard", !oudeViewer && kiesIndeling({ url: null, keuze: undefined, bureau: null }).bron === "product");
+    check("zelftest: de nieuwe regel laat een viewer dan wachten", standVan(oud, null, true) === "laadt", String(standVan(oud, null, true)));
   }
 
   // ── [4] De zuivere regels voor de pagina ──────────────────────────────────────────────────────
@@ -194,13 +207,26 @@ async function main() {
     check("4.11 indelingStandUit: null is de standaard", indelingStandUit({ wacht: false, raster: null }) === "standaard");
     check("4.12 indelingStandUit: leeg raster is 'leeg', niet 'indeling'", indelingStandUit({ wacht: false, raster: "" }) === "leeg");
     check("4.13 indelingStandUit: een lijst is 'indeling'", indelingStandUit({ wacht: false, raster: "pacing,watnu" }) === "indeling");
+    // overzichtVoorPagina: een viewer (of een nog onbekende rol) krijgt nooit de productstandaard zolang
+    // het Overzicht-deel niet gelezen is, ook niet na de wacht.
+    const ovp = (laadt: boolean, kijker: boolean, gelezen: boolean, mislukt: boolean, metUrl = false, metConcept = false) =>
+      overzichtVoorPagina({ laadt, kijker, gelezen, mislukt, metUrl, metConcept });
+    const isOvp = (a: { wacht: boolean; dicht: boolean }, w: boolean, d: boolean) => a.wacht === w && a.dicht === d;
+    check("4.14 niet-viewer, wacht voorbij en ongelezen: de standaard (zoals vroeger)", isOvp(ovp(false, false, false, false), false, false));
+    check("4.15 viewer, wacht voorbij en ongelezen, poging loopt: blijft wachten", isOvp(ovp(false, true, false, false), true, false));
+    check("4.16 viewer, pogingen op: dicht, geen laadvlak", isOvp(ovp(false, true, false, true), false, true));
+    check("4.17 viewer, gelezen: gewoon tekenen", isOvp(ovp(false, true, true, false), false, false));
+    check("4.18 viewer met ?indeling=: de adresbalk (voorKijker), niet dicht", isOvp(ovp(false, true, false, true, true), false, false));
+    check("4.19 laadt, iedereen: wachten", isOvp(ovp(true, false, false, false), true, false) && isOvp(ovp(true, true, false, false), true, false));
+    check("4.20 KIJKER_DICHT is niet de standaardopmaak en toont alleen kerncijfers",
+      !isStandaardOpmaak(KIJKER_DICHT) && blokkenVanIndeling(KIJKER_DICHT, "nieuw").join(",") === "kerncijfers");
   }
 
   // ── [5] Het verloop in de tijd ────────────────────────────────────────────────────────────────
   console.log("[5] het verloop in de tijd (react-dom/client, nep-fetch)");
   {
     const maakRoot = () => createRoot(doc.createElement() as unknown as Element);
-    interface Frame { t: number; klant: string; stand: IndelingStand; kanalen: boolean }
+    interface Frame { t: number; klant: string; stand: IndelingStand | "dicht"; kijkerStand: IndelingStand | "dicht"; kanalen: boolean }
     type Hook = ReturnType<typeof useIndeling>;
     function proef(klant: string) {
       const frames: Frame[] = [];
@@ -209,7 +235,7 @@ async function main() {
       // Elke render meldt zich via een prop (geen toewijzing of klok in de render zelf: lint-ratel).
       const meld = (klantId: string, i: Hook) => {
         laatste = i;
-        frames.push({ t: Date.now() - begin, klant: klantId, stand: standVan(i, null), kanalen: i.kanalenLaden });
+        frames.push({ t: Date.now() - begin, klant: klantId, stand: standVan(i, null), kijkerStand: standVan(i, null, true), kanalen: i.kanalenLaden });
       };
       function Proef(p: { clientId: string; meld: typeof meld }) {
         const i = useIndeling({ clientId: p.clientId, google: leeg, blended: leeg, perKanaal: null, beginwaarde: null });
@@ -222,7 +248,7 @@ async function main() {
         frames, root,
         hook: () => laatste as Hook | null,
         naar: (c: string) => root.render(React.createElement(Proef, { clientId: c, meld })),
-        reeks: (c = klant) => frames.filter((f) => f.klant === c).map((f) => f.stand).filter((s, n, a) => n === 0 || a[n - 1] !== s),
+        reeks: (c = klant, vanaf = 0, kijker = false) => frames.slice(vanaf).filter((f) => f.klant === c).map((f) => (kijker ? f.kijkerStand : f.stand)).filter((s, n, a) => n === 0 || a[n - 1] !== s),
       };
     }
     const okEigen = (na: number): NepAntwoord => ({ na, status: 200, body: ANTWOORD(EIGEN, KANALEN) });
@@ -261,6 +287,7 @@ async function main() {
     check("c. na de nieuwe poging de eigen indeling", await tot(() => c.reeks().at(-1) === "indeling"), c.reeks().join(">"));
     check("c. reeks: laadt, indeling, ook na een tijdelijke fout geen standaard ertussen", c.reeks().join(">") === "laadt>indeling", c.reeks().join(">"));
     check("c. de route is twee keer gevraagd", gevraagd.get("t-c") === 2, String(gevraagd.get("t-c")));
+    check("c. een viewer ziet hetzelfde: laadt, indeling", c.reeks("t-c", 0, true).join(">") === "laadt>indeling", c.reeks("t-c", 0, true).join(">"));
     c.root.unmount();
 
     // d. Beide pogingen mislukt: de standaard (zoals vroeger na een fout), ruim vóór de grens.
@@ -269,6 +296,8 @@ async function main() {
     check("d. beide mislukt: de standaard", await tot(() => d.reeks().at(-1) === "standaard"), d.reeks().join(">"));
     const dStandaard = d.frames.find((f) => f.stand === "standaard");
     check("d. reeks: laadt, standaard; en niet pas na de grens", d.reeks().join(">") === "laadt>standaard" && (dStandaard?.t ?? 9999) < INDELING_WACHT_MS, `${d.reeks().join(">")} @${dStandaard?.t}`);
+    check("d. een viewer: laadt, dan dicht (melding), nooit de productstandaard", d.reeks("t-d", 0, true).join(">") === "laadt>dicht", d.reeks("t-d", 0, true).join(">"));
+    check("d. de hook zegt mislukt", d.hook()?.overzichtMislukt === true && d.hook()?.overzichtGelezen === false);
     d.root.unmount();
 
     // b. De grens: antwoord na 2600 ms. Laadvlak, na ~2000 ms de standaard, daarna omspringen.
@@ -278,7 +307,39 @@ async function main() {
     check("b. reeks: laadt, standaard, indeling", b.reeks().join(">") === "laadt>standaard>indeling", b.reeks().join(">"));
     const bStandaard = b.frames.find((f) => f.stand === "standaard")?.t ?? -1;
     check("b. de standaard pas na INDELING_WACHT_MS", bStandaard >= INDELING_WACHT_MS - 50 && bStandaard < INDELING_WACHT_MS + 500, String(bStandaard));
+    // Een viewer na de grens: geen productstandaard (die toonde de blokken die het bureau verborg).
+    check("b. een viewer wacht door tot het antwoord: laadt, indeling", b.reeks("t-b", 0, true).join(">") === "laadt>indeling", b.reeks("t-b", 0, true).join(">"));
+    // g. A > B > A in HETZELFDE gemounte dashboard, waarbij A de eerste keer langer dan de grens laadde.
+    // Bij de terugkeer hoort A opnieuw te wachten, niet meteen de standaard (de wacht is per bezoek).
+    rij.set("t-g", [{ na: 100, status: 200, body: ANTWOORD(EIGEN, KANALEN) }]);
+    b.naar("t-g");
+    check("g. tussenklant gelezen", await tot(() => b.reeks("t-g").at(-1) === "indeling"), b.reeks("t-g").join(">"));
+    rij.set("t-b", [okEigen(300)]);
+    const terugB = b.frames.length;
+    b.naar("t-b");
+    check("g. terug naar A: de eigen indeling komt", await tot(() => b.reeks("t-b", terugB).at(-1) === "indeling"), b.reeks("t-b", terugB).join(">"));
+    check("g. terug naar A: laadt, indeling, NIET eerst de standaard", b.reeks("t-b", terugB).join(">") === "laadt>indeling", b.reeks("t-b", terugB).join(">"));
     b.root.unmount();
+
+    // h. A > B > A in hetzelfde dashboard, na een opslag bij A (herlees: versie 1). Bij de terugkeer is
+    // het weer de eerste laad van A: komt de eerste lezing zonder kanaalrijen, dan laden de kanalen nog.
+    rij.set("t-h", [okEigen(50)]);
+    const h = proef("t-h");
+    check("h. A gelezen", await tot(() => h.reeks().at(-1) === "indeling" && h.hook()?.kanalenLaden === false));
+    rij.set("t-h", [okEigen(50)]);
+    h.hook()?.herlees();
+    check("h. A herlezen (versie 1)", await tot(() => (gevraagd.get("t-h") ?? 0) >= 2) && (await rust(150), true));
+    rij.set("t-h2", [okEigen(50)]);
+    h.naar("t-h2");
+    check("h. tussenklant gelezen", await tot(() => h.reeks("t-h2").at(-1) === "indeling" && h.hook()?.kanalenLaden === false));
+    rij.set("t-h", [{ na: 100, status: 200, body: ANTWOORD(EIGEN, { kanalen: null }) }, { na: 400, status: 200, body: ANTWOORD(EIGEN, KANALEN) }]);
+    const terugH = h.frames.length;
+    h.naar("t-h");
+    check("h. terug naar A: de eigen indeling", await tot(() => h.reeks("t-h", terugH).at(-1) === "indeling"), h.reeks("t-h", terugH).join(">"));
+    const hEerste = h.frames.slice(terugH).find((f) => f.klant === "t-h" && f.stand === "indeling");
+    check("h. terug naar A: de kanalen laden nog zolang de tweede poging loopt (versie weer 0)", hEerste?.kanalen === true, JSON.stringify(hEerste));
+    check("h. daarna gelezen", await tot(() => h.hook()?.kanalenGelezen === true && h.hook()?.kanalenLaden === false));
+    h.root.unmount();
   }
 
   // ── [6] De bedrading ──────────────────────────────────────────────────────────────────────────
@@ -294,8 +355,14 @@ async function main() {
       /setTimeout\(\(\) => setWachtVoorbij\(clientId\), INDELING_WACHT_MS\)/.test(hook) && /\}, \[clientId, wachtNodig\]\);/.test(hook));
     check("B4 de hook geeft beide vlaggen door", /overzichtLaadt: laadStaat\.overzicht, kanalenLaden: laadStaat\.kanalen/.test(hook));
     check("B4b de versie telt per klant", /const versie = versieStaat\.clientId === clientId \? versieStaat\.v : 0;/.test(hook));
-    check("B5 overzichtWacht",
-      /const overzichtWacht = wachtOpOverzicht\(\{ laadt: indeling\.overzichtLaadt, metUrl: getoond\.bron === "url", metConcept: concept !== null \}\);/.test(dash));
+    check("B5 overzichtWacht uit overzichtVoorPagina, met de rol",
+      /const overzichtPagina = overzichtVoorPagina\(\{\s*laadt: indeling\.overzichtLaadt, kijker, gelezen: indeling\.overzichtGelezen, mislukt: indeling\.overzichtMislukt,\s*metUrl: getoond\.bron === "url", metConcept: concept !== null,\s*\}\);/.test(dash)
+      && /const overzichtWacht = overzichtPagina\.wacht;/.test(dash) && /const overzichtDicht = overzichtPagina\.dicht;/.test(dash));
+    check("B5b dicht: KIJKER_DICHT in plaats van de productstandaard", /if \(overzichtDicht\) return KIJKER_DICHT;/.test(dash));
+    check("B5c dicht is niet stil: een melding met Opnieuw proberen op Alle kanalen",
+      /\{kanaalOnder === "blended" && overzichtDicht && \(\s*<div role="status" data-overzicht-indeling-melding[\s\S]*?onClick=\{indeling\.herlees\}/.test(dash));
+    check("B4c de hook zet versie en wacht terug bij een andere klant",
+      /if \(klantNu !== clientId\) \{\s*setKlantNu\(clientId\);\s*setWachtVoorbij\(null\);\s*setVersieStaat\(\{ clientId, v: 0 \}\);\s*\}/.test(hook));
     check("B6 tijdens het wachten geen standaardopmaak", /const standaardOpmaak = !overzichtWacht && isStandaardOpmaak\(dashboardIndeling\);/.test(dash));
     check("B7 de grafiekrij blijft tijdens het wachten (als laadvlak)",
       /const kopMetGrafiek = standaardOpmaak \|\| overzichtWacht \|\|/.test(dash) && /const grafiekWacht = overzichtWacht && channel === "blended";/.test(dash)

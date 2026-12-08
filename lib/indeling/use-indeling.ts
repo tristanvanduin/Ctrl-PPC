@@ -94,6 +94,14 @@ export interface Indeling {
   overzichtLaadt: boolean;
   /** Idem voor de kanaaltabbladen: alleen bij de eerste laad, zolang de kanaalrijen niet gelezen en niet mislukt zijn. */
   kanalenLaden: boolean;
+  /** Het Overzicht-deel (keuze en indeling van de klant) van deze klant is gelezen. */
+  overzichtGelezen: boolean;
+  /**
+   * Het Overzicht-deel bleef ook na de nieuwe poging onleesbaar (de pogingen zijn op). Los van de wacht:
+   * een viewer krijgt dan op Alle kanalen een melding met "Opnieuw proberen" en niet de productstandaard
+   * (overzichtVoorPagina).
+   */
+  overzichtMislukt: boolean;
 }
 
 /** Zuiver, voor de test: omzet en kosten over de laatste twaalf geladen maanden. */
@@ -259,6 +267,32 @@ export function wachtOpOverzicht(p: { laadt: boolean; metUrl: boolean; metConcep
 }
 
 /**
+ * Wat Alle kanalen een viewer toont als zijn Overzicht-deel ook na de nieuwe poging niet te lezen was
+ * (overzichtVoorPagina `dicht`): alleen de kerncijfers, het minimum dat voorKijker ook geeft. Niet de
+ * productstandaard: die kan blokken bevatten die het bureau voor deze klant verborg.
+ */
+export const KIJKER_DICHT: DashboardIndeling = { sjabloon: "standaard", blokken: [{ id: "kerncijfers" }] };
+
+/**
+ * Zuiver, voor de test: wat Alle kanalen tekent, voor iedereen en voor een viewer (of een rol die nog
+ * nergens bekend is, kijkerVoorPagina). `wacht`: het laadvlak. `dicht`: alleen de kerncijfers met een
+ * melding (KIJKER_DICHT), niet de productstandaard.
+ *
+ * Voor een viewer eindigt de wacht NIET op INDELING_WACHT_MS zolang het Overzicht-deel niet gelezen is:
+ * de productstandaard toont dan de blokken die het bureau voor deze klant op "niet voor klant" zette
+ * (voorKijker kent die alleen uit de gelezen indeling), en het logboek in de standaardopmaak, dat de
+ * route met een 403 weigert. Zijn de pogingen op (`mislukt`), dan dicht, zoals het kanaaltabblad van een
+ * viewer (kanaalLijstVoorPagina, kanalenMislukt). De adresbalk en een concept volgen hun eigen regel.
+ */
+export function overzichtVoorPagina(p: {
+  laadt: boolean; kijker: boolean; gelezen: boolean; mislukt: boolean; metUrl: boolean; metConcept: boolean;
+}): { wacht: boolean; dicht: boolean } {
+  const kijkerOngelezen = p.kijker && !p.gelezen && !p.metUrl && !p.metConcept;
+  const wacht = wachtOpOverzicht({ laadt: p.laadt || (kijkerOngelezen && !p.mislukt), metUrl: p.metUrl, metConcept: p.metConcept });
+  return { wacht, dicht: kijkerOngelezen && !wacht };
+}
+
+/**
  * Zuiver, voor de test: wacht een kanaaltabblad op zijn indeling? Een niet-viewer niet als de adresbalk
  * een lijst of "standaard" geeft; een viewer (of een rol die nog nergens bekend is) wel, want bij hem mag
  * de adresbalk alleen inperken wat gelezen is (kanaalLijstVoorPagina).
@@ -358,6 +392,21 @@ export function useIndeling(p: {
   // het laadvlak op een kanaaltabblad.
   const [versieStaat, setVersieStaat] = useState<{ clientId: string; v: number }>(() => ({ clientId, v: 0 }));
   const versie = versieStaat.clientId === clientId ? versieStaat.v : 0;
+  // Taak 6: zonder beginwaarde geen standaard vóór de eerste lezing (indelingLaadStaat), begrensd op
+  // INDELING_WACHT_MS. De setState van de klok staat in de setTimeout, niet synchroon in het effect.
+  const [wachtVoorbij, setWachtVoorbij] = useState<string | null>(null);
+  // Een andere clientId in hetzelfde gemounte dashboard begint opnieuw: de versie op 0 (de eerste laad)
+  // en de wacht niet voorbij. Zonder dit gaf A > B > A bij de terugkeer naar A de versie en de verlopen
+  // wacht van het eerste bezoek: laadde A eerder langer dan 2 s, dan meteen de standaard en daarna
+  // omspringen; had A een opslag gehad (versie 1), dan geen laadvlak op een kanaaltabblad zolang de
+  // tweede poging liep. Tijdens het renderen en alleen bij de overgang (react.dev, "Adjusting some state
+  // when a prop changes"), zodat het eerste frame van de terugkeer al klopt.
+  const [klantNu, setKlantNu] = useState(clientId);
+  if (klantNu !== clientId) {
+    setKlantNu(clientId);
+    setWachtVoorbij(null);
+    setVersieStaat({ clientId, v: 0 });
+  }
 
   useEffect(() => {
     let levend = true;
@@ -391,11 +440,8 @@ export function useIndeling(p: {
 
   const instellingen = rij?.clientId === clientId ? rij.rij : undefined;
   const bijKlant = keuze?.clientId === clientId ? keuze : null;
-  // Taak 6: zonder beginwaarde geen standaard vóór de eerste lezing (indelingLaadStaat), begrensd op
-  // INDELING_WACHT_MS. Per klant: een andere clientId in hetzelfde dashboard wacht opnieuw. Eenmaal
-  // voorbij blijft voorbij voor deze klant; de klok loopt alleen zolang er iets laadt. De setState staat
-  // in de setTimeout, niet in de render en niet synchroon in het effect.
-  const [wachtVoorbij, setWachtVoorbij] = useState<string | null>(null);
+  // De wacht (zie bij wachtVoorbij): per bezoek aan een klant. Eenmaal voorbij blijft voorbij zolang deze
+  // klant in de hook staat; de klok loopt alleen zolang er iets laadt.
   const laadStaat = indelingLaadStaat(bijKlant, wachtVoorbij === clientId);
   const wachtNodig = laadStaat.overzicht || laadStaat.kanalen;
   useEffect(() => {
@@ -532,5 +578,7 @@ export function useIndeling(p: {
     taal, voorstel, keuze: gekozen, klantIndeling, bureauIndeling, kies, slaOp, volg, herlees, rechten, kijker, kijkerBekend,
     kanaalKeuze, kanaalBureau, kanalenGelezen, kanalenMislukt, slaKanaalOp, volgKanaal,
     overzichtLaadt: laadStaat.overzicht, kanalenLaden: laadStaat.kanalen,
+    overzichtGelezen: !!bijKlant && overzichtGelezen(bijKlant),
+    overzichtMislukt: !!bijKlant && !overzichtGelezen(bijKlant) && kanalenKlaar(bijKlant),
   };
 }

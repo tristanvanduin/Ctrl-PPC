@@ -73,7 +73,7 @@ import { PeriodSelector, PeriodeSnelkoppelingen } from "./period-selector";
 import { PeriodeKiezer } from "./periode-kiezer";
 import { PeriodSummary } from "./period-summary";
 import { SjabloonVoorstelbalk } from "./sjabloon-voorstelbalk";
-import { indelingStandUit, kijkerVoorPagina, useIndeling, wachtOpKanaal, wachtOpOverzicht } from "@/lib/indeling/use-indeling";
+import { KIJKER_DICHT, indelingStandUit, kijkerVoorPagina, overzichtVoorPagina, useIndeling, wachtOpKanaal } from "@/lib/indeling/use-indeling";
 import { INDELING_PARAM, indelingUitUrl } from "@/lib/indeling/indeling-url";
 import { blokkenVanIndeling, instellingenVanIndeling, isStandaardOpmaak, kiesIndeling, type DashboardIndeling } from "@/lib/indeling/sjablonen";
 import { metricsAlsTekst, rasterBlokken, type BlokId } from "@/lib/indeling/catalogus";
@@ -587,15 +587,23 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
     () => kiesIndeling({ url: indelingUitUrl(indelingParam), keuze: indeling.klantIndeling, bureau: indeling.bureauIndeling }),
     [indelingParam, indeling.klantIndeling, indeling.bureauIndeling],
   );
-  const dashboardIndeling = useMemo(() => {
-    const gekozen = concept ?? getoond.indeling;
-    return kijker ? voorKijker(gekozen) : gekozen;
-  }, [concept, getoond, kijker]);
   // Taak 6: zonder beginwaarde (een navigatie binnen de app) is er tot de eerste lezing GEEN indeling, en
   // tekent Alle kanalen een laadvlak in plaats van de standaard die daarna omsprong. Niet met ?indeling=
   // of een concept: die hangen niet van de lezing af. Tijdens het wachten is het ook geen standaardopmaak,
-  // zodat Wat nu niet eerst los staat en daarna het raster in springt.
-  const overzichtWacht = wachtOpOverzicht({ laadt: indeling.overzichtLaadt, metUrl: getoond.bron === "url", metConcept: concept !== null });
+  // zodat Wat nu niet eerst los staat en daarna het raster in springt. Een viewer (of een nog onbekende
+  // rol) wacht tot het Overzicht-deel gelezen is, ook na INDELING_WACHT_MS, en krijgt als de pogingen op
+  // zijn KIJKER_DICHT met een melding: de productstandaard toonde hem de blokken die het bureau verborg.
+  const overzichtPagina = overzichtVoorPagina({
+    laadt: indeling.overzichtLaadt, kijker, gelezen: indeling.overzichtGelezen, mislukt: indeling.overzichtMislukt,
+    metUrl: getoond.bron === "url", metConcept: concept !== null,
+  });
+  const overzichtWacht = overzichtPagina.wacht;
+  const overzichtDicht = overzichtPagina.dicht;
+  const dashboardIndeling = useMemo(() => {
+    if (overzichtDicht) return KIJKER_DICHT;
+    const gekozen = concept ?? getoond.indeling;
+    return kijker ? voorKijker(gekozen) : gekozen;
+  }, [concept, getoond, kijker, overzichtDicht]);
   const standaardOpmaak = !overzichtWacht && isStandaardOpmaak(dashboardIndeling);
   const indelingWeergave = nieuweWeergave ? "nieuw" : "oud";
   const indelingBlokken = blokkenVanIndeling(dashboardIndeling, indelingWeergave);
@@ -1196,6 +1204,18 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
                 <div role="status" data-kanaal-indeling-melding
                   className="flex flex-wrap items-center gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
                   <span className="min-w-0 flex-1">De indeling van dit tabblad is nu niet te laden.</span>
+                  <button type="button" onClick={indeling.herlees}
+                    className="rounded-md bg-amber-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-amber-700">
+                    Opnieuw proberen
+                  </button>
+                </div>
+              )}
+              {/* Een viewer bij wie het Overzicht-deel ook na de nieuwe poging niet te lezen was: alleen de
+                  kerncijfers (KIJKER_DICHT), niet de productstandaard, en niet stil. */}
+              {kanaalOnder === "blended" && overzichtDicht && (
+                <div role="status" data-overzicht-indeling-melding
+                  className="flex flex-wrap items-center gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+                  <span className="min-w-0 flex-1">De indeling van dit overzicht is nu niet te laden.</span>
                   <button type="button" onClick={indeling.herlees}
                     className="rounded-md bg-amber-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-amber-700">
                     Opnieuw proberen
