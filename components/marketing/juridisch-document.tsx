@@ -1,5 +1,6 @@
 import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { notFound } from "next/navigation";
 import { INTERNE_LINKS } from "@/lib/juridisch/plaatshouders";
 
 // De juridische tekst (docs/juridisch/*.md, ingevuld door lib/juridisch/documenten.ts) in de
@@ -34,15 +35,35 @@ const COMPONENTEN: Components = {
       />
     );
   },
+  // Het scrollkader is een benoemde regio met tabIndex 0: anders komt een toetsenbordgebruiker er in
+  // Safari niet in en blijft de derde kolom op 390 px buiten beeld (axe: scrollable-region-focusable).
+  // De focusrand komt van :focus-visible in de marketing-scope (globals.css).
+  // [overflow-wrap:normal] op de tabel: een geërfde "anywhere" maakt de min-content van elke kolom één
+  // teken breed, en dan breekt de automatische tabelindeling samenstellingen midden in het woord.
   table: ({ node: _node, ...p }) => (
-    <div className="mt-6 overflow-x-auto rounded-[6px] border border-off-white/10">
-      <table {...p} className="w-full min-w-[36rem] border-collapse text-left text-sm" />
+    <div tabIndex={0} role="region" aria-label="Tabel, scrolt zijwaarts" className="mt-6 overflow-x-auto rounded-[6px] border border-off-white/10">
+      <table {...p} className="w-full min-w-[36rem] border-collapse text-left text-sm [overflow-wrap:normal]" />
     </div>
   ),
   th: ({ node: _node, ...p }) => <th {...p} className="bg-midnight-slate-raised px-3 py-2 align-top font-semibold text-off-white" />,
   td: ({ node: _node, ...p }) => <td {...p} className="border-t border-off-white/10 px-3 py-2 align-top text-off-white/70" />,
   hr: ({ node: _node, ...p }) => <hr {...p} className="my-10 border-off-white/10" />,
 };
+
+/**
+ * De hele pagina (/privacy, /voorwaarden): een 404 als het document niet publiceerbaar is, anders
+ * precies doc.markdown. Hier en niet in page.tsx, zodat de test beide takken kan renderen (een page.tsx
+ * mag geen eigen exports hebben). break-word en niet anywhere: lange tokens (e-mailadressen) breken nog,
+ * zonder de min-content van de tabelkolommen te veranderen.
+ */
+export function JuridischePagina({ doc }: { doc: { publiceerbaar: boolean; markdown: string } }) {
+  if (!doc.publiceerbaar) notFound();
+  return (
+    <article lang="nl" className="mx-auto max-w-2xl px-6 pt-14 pb-20 [overflow-wrap:break-word] sm:pt-20">
+      <JuridischDocument markdown={doc.markdown} />
+    </article>
+  );
+}
 
 export function JuridischDocument({ markdown }: { markdown: string }) {
   return (

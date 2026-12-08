@@ -69,10 +69,22 @@ function beoordeel(inv: Invulling, extra: string[] = []): JuridischDocument {
   };
 }
 
+/**
+ * Open punten met `blokkeert` waarvan het fragment nog in de ingevulde tekst staat: tekst die zichtbaar
+ * onaf is maar geen plaatshouder volgens de definitie (kleine letters). Zolang hij er staat, gaat het
+ * document niet live, ook niet met openPuntenBevestigd.
+ */
+function blokkerendeOpenPunten(pad: string, tekst: string): string[] {
+  return OPEN_VRAGEN
+    .filter((v) => v.blokkeert && v.bron === pad && v.fragment && tekst.includes(v.fragment))
+    .map((v) => `open punt in de tekst ("${v.fragment}"): ${v.vraag}`);
+}
+
 export function leesPrivacyStatement(opties: Opties = {}): JuridischDocument {
   let bron: string;
   try { bron = (opties.lees ?? standaardLezer)(PRIVACY_BRON); } catch (e) { return onleesbaar(e); }
-  return beoordeel(vulPrivacyIn(bron, opties.bedrijf ?? BEDRIJF, opties.privacy ?? PRIVACY, SUPABASE_REGIO));
+  const inv = vulPrivacyIn(bron, opties.bedrijf ?? BEDRIJF, opties.privacy ?? PRIVACY, SUPABASE_REGIO);
+  return beoordeel(inv, blokkerendeOpenPunten(PRIVACY_BRON, inv.tekst));
 }
 
 function beoordeelVoorwaarden(opties: Opties, privacyPubliceerbaar: boolean): JuridischDocument {
@@ -85,7 +97,8 @@ function beoordeelVoorwaarden(opties: Opties, privacyPubliceerbaar: boolean): Ju
     extra.push("rechtsvorm eenmanszaak met \"statutair gevestigd\" in de bron; een eenmanszaak heeft geen statutaire zetel");
   }
   if (!privacyPubliceerbaar) extra.push("privacy statement niet publiceerbaar; artikel 10 linkt ernaar");
-  return beoordeel(vulVoorwaardenIn(bron, b, opties.voorwaarden ?? VOORWAARDEN), extra);
+  const inv = vulVoorwaardenIn(bron, b, opties.voorwaarden ?? VOORWAARDEN);
+  return beoordeel(inv, [...extra, ...blokkerendeOpenPunten(VOORWAARDEN_BRON, inv.tekst)]);
 }
 
 export function leesAlgemeneVoorwaarden(opties: Opties = {}): JuridischDocument {
@@ -116,8 +129,13 @@ export function juridischeSitemapRegels(publicatie: { privacy: boolean; voorwaar
  * openPuntenBevestigd op true gaat. `fragment` is letterlijke tekst uit de bron: zolang die er staat,
  * noemt scripts/juridisch-status.ts het punt. Zonder fragment is het een vraag die altijd blijft
  * staan tot hij hier weg gaat. Vastgesteld op 8 december 2026 tegen de code.
+ *
+ * `blokkeert`: zolang het fragment in de (ingevulde) tekst staat, is het document NIET publiceerbaar,
+ * ook met openPuntenBevestigd. Voor tekst die de lezer als onaf ziet ("te bevestigen" in een tabelcel)
+ * maar die geen plaatshouder is. De andere punten zijn inhoudelijk verouderd, niet zichtbaar onaf: die
+ * bewaakt de eigenaar met openPuntenBevestigd en scripts/juridisch-status.ts.
  */
-export const OPEN_VRAGEN: { bron: string; fragment?: string; vraag: string }[] = [
+export const OPEN_VRAGEN: { bron: string; fragment?: string; vraag: string; blokkeert?: true }[] = [
   {
     bron: PRIVACY_BRON,
     fragment: "wordt gefaseerd geactiveerd",
@@ -136,7 +154,8 @@ export const OPEN_VRAGEN: { bron: string; fragment?: string; vraag: string }[] =
   {
     bron: PRIVACY_BRON,
     fragment: "te bevestigen |",
-    vraag: "Sectie 5, rijen OpenRouter en modelaanbieders: \"te bevestigen\" staat als gewone tekst in de tabel (geen plaatshouder, dus de pagina gaat er wel mee live).",
+    vraag: "Sectie 5, rijen OpenRouter en modelaanbieders: \"te bevestigen\" staat als gewone tekst in de tabel. Geen plaatshouder, maar zichtbaar onaf: /privacy blijft een 404 tot de jurist beide cellen in de .md heeft afgemaakt.",
+    blokkeert: true,
   },
   {
     bron: PRIVACY_BRON,

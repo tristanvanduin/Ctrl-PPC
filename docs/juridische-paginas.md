@@ -23,11 +23,13 @@ een link ernaar vanaf de homepage. De URL hoort in Google Auth Platform onder **
   een veld dat de eigenaar invult.
 - **Plaatshouder** = na het weghalen van markdownlinks elke `[`, `]`, `{`, `}`, `(…)`, `(...)`, en de woorden
   PLACEHOLDER, TODO, XXX, BEVESTIGEN, AANVULLEN in hoofdletters. Streng met opzet: een vals alarm kost een
-  404 op een concept, een gemiste plaatshouder staat live bij Google.
+  404 op een concept, een gemiste plaatshouder staat live bij Google. Gezocht wordt in wat de renderer
+  toont: HTML-tekenverwijzingen (`&lsqb;`, `&#91;`) worden eerst gedecodeerd, en een onbekende benoemde
+  verwijzing telt zelf als plaatshouder.
 - **Publiceerbaar** = bron leesbaar, na invullen nul plaatshouders, geen ongeldige waarde, geen link naar
-  een onbekende `.md`. Voor de voorwaarden ook: de privacy is publiceerbaar (artikel 10 linkt ernaar), en
+  een onbekende `.md`, en geen fragment van een open punt met `blokkeert` in de tekst. Voor de voorwaarden ook: de privacy is publiceerbaar (artikel 10 linkt ernaar), en
   niet de combinatie rechtsvorm eenmanszaak met "statutair gevestigd" in de tekst.
-- **Niet publiceerbaar** = `notFound()` (404 met noindex), geen footerlink, niet in de sitemap. Elke
+- **Niet publiceerbaar** = `notFound()` in `JuridischePagina` (404 met noindex), geen footerlink, niet in de sitemap. Elke
   leesfout telt als niet publiceerbaar, nooit als crash.
 - **Waarden** met een van de tekens [ ] { } | < > * # ~, een backtick of backslash, een regeleinde, een lijst- of kopbegin, of een opvulwoord
   (TODO, n.v.t., "nog invullen", BEVESTIGEN) worden geweigerd: de plaatshouder blijft dan staan.
@@ -62,7 +64,8 @@ statusscript noemt ze zolang de passage er letterlijk staat.
    `lib/analysis/model-registratie.ts` (terugval en beslismodel ontbreken; een genoemde aanbieder draait
    niet meer).
 4. Privacy, sectie 5: "te bevestigen" staat als gewone tekst in de rijen OpenRouter en modelaanbieders.
-   Dat is geen plaatshouder; de pagina gaat ermee live.
+   Geen plaatshouder, maar zichtbaar onaf: dit punt heeft `blokkeert: true`, dus /privacy blijft een 404
+   zolang `te bevestigen |` in de bron staat, ook met alle velden en `openPuntenBevestigd: true`.
 5. Privacy, sectie 10: "via het Platform en de website raadpleegbaar". De link staat alleen in de footer
    van de website, niet in het ingelogde product.
 6. Voorwaarden, aanhef: "statutair gevestigd" past alleen bij een B.V. Bij een eenmanszaak blokkeert de

@@ -5,8 +5,14 @@
 // een gemiste plaatshouder staat live bij Google): na het weghalen van markdownlinks ([tekst](url))
 // is elke overgebleven "[" of "]" een vondst, net als "{", "}", "(…)", "(...)" en de woorden
 // PLACEHOLDER, TODO, XXX, BEVESTIGEN en AANVULLEN in hoofdletters. Kleine letters tellen bij die
-// woorden niet: "te bevestigen" is in sectie 5 van het privacystatement gewone (wel open) tekst, zie
-// OPEN_VRAGEN in documenten.ts.
+// woorden niet: "te bevestigen" is in sectie 5 van het privacystatement gewone (wel open) tekst; die
+// houdt publicatie tegen via OPEN_VRAGEN (blokkeert) in documenten.ts, niet via deze definitie.
+//
+// Gezocht wordt in wat de lezer ZIET, niet in de letterlijke bron: een HTML-tekenverwijzing ("&lsqb;",
+// "&#91;", "&#x5B;") wordt bij het renderen een blokhaak. Daarom worden tekenverwijzingen vóór het
+// zoeken gedecodeerd, na het weghalen van de markdownlinks (een gedecodeerde "[x](y)" is voor de
+// renderer geen link maar letterlijke tekst). Een benoemde verwijzing die hier niet bekend is, telt
+// zelf als vondst: wat hij rendert is niet na te gaan, dus fail closed.
 //
 // Invullen verandert NIETS aan de tekst behalve de plaatshouders (en, alleen met een expliciete ja van
 // de eigenaar, de slotnotitie). Waarden met markdown- of HTML-tekens worden geweigerd: een "|" breekt
@@ -82,9 +88,33 @@ export const INTERNE_LINKS: Record<string, string> = { "./privacy-statement.md":
 const MARKDOWNLINK = /\[([^\]\n]*)\]\(([^)\s]*)\)/g;
 const WOORDEN = /\b(PLACEHOLDER|TODO|XXX|BEVESTIGEN|AANVULLEN)\b/g;
 
+/** Benoemde verwijzingen die we decoderen; elke andere benoemde verwijzing is zelf een vondst. */
+const BENOEMD: Record<string, string> = {
+  lsqb: "[", lbrack: "[", rsqb: "]", rbrack: "]", lcub: "{", lbrace: "{", rcub: "}", rbrace: "}",
+  lpar: "(", rpar: ")", hellip: "…", mldr: "…", period: ".", amp: "&", lt: "<", gt: ">", quot: "\"", apos: "'",
+  nbsp: " ", euro: "€", ndash: "–", mdash: "—",
+};
+/** Markeert een verwijzing waarvan niet vast te stellen is wat hij rendert. */
+const ONBEKEND = "\u0000";
+
+/**
+ * HTML-tekenverwijzingen zoals de markdownrenderer ze toont. Numeriek altijd; benoemd alleen uit
+ * BENOEMD. Een onbekende benoemde (of ongeldige numerieke) verwijzing krijgt ONBEKEND ervoor, en
+ * vindPlaatshouders telt hem als vondst.
+ */
+export function decodeerTekenverwijzingen(s: string): string {
+  return s.replace(/&(#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});/g, (heel, naam: string) => {
+    if (naam.startsWith("#")) {
+      const n = naam[1] === "x" || naam[1] === "X" ? parseInt(naam.slice(2), 16) : parseInt(naam.slice(1), 10);
+      return n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : ONBEKEND + heel;
+    }
+    return Object.hasOwn(BENOEMD, naam) ? BENOEMD[naam] : ONBEKEND + heel;
+  });
+}
+
 /** Alle plaatshouders, in volgorde van voorkomen, uniek. Zie de kop voor de definitie. */
 export function vindPlaatshouders(md: string): string[] {
-  const tekst = md.replace(MARKDOWNLINK, "$1");
+  const tekst = decodeerTekenverwijzingen(md.replace(MARKDOWNLINK, "$1"));
   const vondsten: { start: number; eind: number; s: string }[] = [];
   for (let i = 0; i < tekst.length; i++) {
     const c = tekst[i];
@@ -100,6 +130,11 @@ export function vindPlaatshouders(md: string): string[] {
       }
     } else if (c === "]" || c === "}") {
       vondsten.push({ start: i, eind: i + 1, s: c });
+    } else if (c === ONBEKEND) {
+      const m = /^\u0000(&#?[A-Za-z0-9]+;)?/.exec(tekst.slice(i));
+      const lengte = m?.[0].length ?? 1;
+      vondsten.push({ start: i, eind: i + lengte, s: m?.[1] ?? "onbekende tekenverwijzing" });
+      i += lengte - 1;
     }
   }
   for (const m of tekst.matchAll(/\((…|\.\.\.)\)/g)) {

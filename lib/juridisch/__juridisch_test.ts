@@ -29,7 +29,9 @@ import {
   OPEN_VRAGEN, PRIVACY_BRON, VOORWAARDEN_BRON, geldendeOpenVragen, juridischePublicatie, juridischeSitemapRegels,
   leesAlgemeneVoorwaarden, leesPrivacyStatement, type Lezer,
 } from "./documenten";
-import { JuridischDocument } from "../../components/marketing/juridisch-document";
+import { JuridischDocument, JuridischePagina } from "../../components/marketing/juridisch-document";
+import PrivacyPage, { metadata as privacyMetadata } from "../../app/(marketing)/privacy/page";
+import VoorwaardenPage, { metadata as voorwaardenMetadata } from "../../app/(marketing)/voorwaarden/page";
 import { JuridischeLinks } from "../../components/marketing/juridische-links";
 import robots from "../../app/robots";
 import sitemap from "../../app/sitemap";
@@ -97,7 +99,20 @@ const VOL_VOORWAARDEN: VoorwaardenGegevens = {
   bevoegdeRechterPlaats: "Proefstad",
   openPuntenBevestigd: true,
 };
-const VOL = { lees: echteLezer, bedrijf: VOL_BEDRIJF, privacy: VOL_PRIVACY, voorwaarden: VOL_VOORWAARDEN };
+/**
+ * De bron zoals de jurist hem afmaakt: de open cellen van sectie 5 ("te bevestigen", OPEN_VRAGEN met
+ * blokkeert) ingevuld. Proeftekst, niet de echte formulering.
+ */
+const afgerondeLezer: Lezer = (pad) =>
+  pad === PRIVACY_BRON ? PRIVACY_MD.split("te bevestigen |").join("volgens de proefovereenkomst |") : echteLezer(pad);
+const VOL = { lees: afgerondeLezer, bedrijf: VOL_BEDRIJF, privacy: VOL_PRIVACY, voorwaarden: VOL_VOORWAARDEN };
+
+/** Rendert een element; een gegooide fout komt terug in plaats van de HTML. */
+function render(el: Parameters<typeof renderToStaticMarkup>[0]): { html: string } | { fout: unknown } {
+  try { return { html: renderToStaticMarkup(el) }; } catch (e) { return { fout: e }; }
+}
+const is404 = (r: { html: string } | { fout: unknown }) =>
+  "fout" in r && typeof r.fout === "object" && r.fout !== null && (r.fout as { digest?: unknown }).digest === "NEXT_HTTP_ERROR_FALLBACK;404";
 
 /** De bron opgeknipt op de sleutels, in volgorde van voorkomen: vaste stukken en de tokens ertussen. */
 function segmenten(bron: string, sleutels: readonly string[]): { vast: string[]; tokens: string[] } {
@@ -350,7 +365,7 @@ async function main(): Promise<void> {
     const v = leesAlgemeneVoorwaarden({ ...VOL, privacy: { ...VOL_PRIVACY, vercelRegio: "" } });
     check("T17: voorwaarden vol, privacy niet publiceerbaar: niet publiceerbaar", !v.publiceerbaar);
     check("T17: de reden noemt de privacy", (v.reden ?? "").includes("privacy statement niet publiceerbaar"), String(v.reden));
-    const metLink: Lezer = (pad) => pad === VOORWAARDEN_BRON ? VOORWAARDEN_MD.replace("## Artikel 17", "Zie [x](./ander.md).\n\n## Artikel 17") : echteLezer(pad);
+    const metLink: Lezer = (pad) => pad === VOORWAARDEN_BRON ? VOORWAARDEN_MD.replace("## Artikel 17", "Zie [x](./ander.md).\n\n## Artikel 17") : afgerondeLezer(pad);
     const l = leesAlgemeneVoorwaarden({ ...VOL, lees: metLink });
     check("T18: een onbekende .md-link: niet publiceerbaar", !l.publiceerbaar);
     check("T18: de reden noemt ./ander.md", (l.reden ?? "").includes("./ander.md"), String(l.reden));
@@ -359,11 +374,43 @@ async function main(): Promise<void> {
     const een = leesAlgemeneVoorwaarden({ ...VOL, bedrijf: { ...VOL_BEDRIJF, rechtsvorm: "eenmanszaak" } });
     check("eenmanszaak + 'statutair gevestigd' in de voorwaarden: niet publiceerbaar", !een.publiceerbaar && (een.reden ?? "").includes("statutair"), String(een.reden));
     check("eenmanszaak: de privacy wel (die zegt alleen 'gevestigd te')", leesPrivacyStatement({ ...VOL, bedrijf: { ...VOL_BEDRIJF, rechtsvorm: "eenmanszaak" } }).publiceerbaar);
-    const scheef: Lezer = (pad) => pad === VOORWAARDEN_BRON ? VOORWAARDEN_MD.replace(TERMIJN_30, "dertig") : echteLezer(pad);
+    const scheef: Lezer = (pad) => pad === VOORWAARDEN_BRON ? VOORWAARDEN_MD.replace(TERMIJN_30, "dertig") : afgerondeLezer(pad);
     const s = leesAlgemeneVoorwaarden({ ...VOL, lees: scheef });
     check("[TERMIJN, bijv. 30] maar één keer: niet ingevuld, ongeldig", !s.publiceerbaar && s.ongeldig.some((o) => o.includes("verwacht 2 keer, gevonden 1")), JSON.stringify(s.ongeldig));
-    const andereSlot: Lezer = (pad) => pad === PRIVACY_BRON ? PRIVACY_MD.replace(`\n---\n\n*${SLOT_PRIVACY}*`, `\n*${SLOT_PRIVACY}*`) : echteLezer(pad);
+    const andereSlot: Lezer = (pad) => pad === PRIVACY_BRON ? afgerondeLezer(pad).replace(`\n---\n\n*${SLOT_PRIVACY}*`, `\n*${SLOT_PRIVACY}*`) : echteLezer(pad);
     check("slotnotitie in een andere vorm: blijft staan, niet publiceerbaar", !leesPrivacyStatement({ ...VOL, lees: andereSlot }).publiceerbaar);
+  });
+
+  await deel("Zichtbaar onaf in kleine letters blokkeert (T28)", () => {
+    // Alle gegevens geldig en openPuntenBevestigd, maar de bron van vandaag: sectie 5 zegt nog
+    // "te bevestigen" in twee tabelcellen. Dat is de URL die Google beoordeelt.
+    const p = leesPrivacyStatement({ ...VOL, lees: echteLezer });
+    check("T28: 'te bevestigen |' in de bron: niet publiceerbaar", !p.publiceerbaar);
+    check("T28: de reden noemt het fragment", (p.reden ?? "").includes("te bevestigen |"), String(p.reden));
+    check("T28: geen plaatshouder volgens de definitie (het is de open-puntenregel die blokkeert)", p.overgebleven.length === 0, JSON.stringify(p.overgebleven));
+    check("T28: de voorwaarden volgen (artikel 10 linkt naar de privacy)", !leesAlgemeneVoorwaarden({ ...VOL, lees: echteLezer }).publiceerbaar);
+    check("T28: de footer en sitemap volgen", JSON.stringify(juridischePublicatie({ ...VOL, lees: echteLezer })) === JSON.stringify({ privacy: false, voorwaarden: false }));
+    const half: Lezer = (pad) => pad === PRIVACY_BRON ? PRIVACY_MD.replace("te bevestigen |", "volgens de proefovereenkomst |") : echteLezer(pad);
+    check("T28: één van de twee cellen afgemaakt: nog steeds niet publiceerbaar", !leesPrivacyStatement({ ...VOL, lees: half }).publiceerbaar);
+    check("T28: beide afgemaakt: publiceerbaar", leesPrivacyStatement(VOL).publiceerbaar, String(leesPrivacyStatement(VOL).reden));
+    check("T28: alleen het privacystatement-fragment blokkeert", OPEN_VRAGEN.filter((v) => v.blokkeert).every((v) => v.bron === PRIVACY_BRON && v.fragment === "te bevestigen |"));
+  });
+
+  await deel("Tekenverwijzingen: wat de lezer ziet telt (T29)", () => {
+    check("T29: &lsqb;X&rsqb; is een plaatshouder", JSON.stringify(vindPlaatshouders("a &lsqb;KVK-NUMMER&rsqb; b")) === JSON.stringify(["[KVK-NUMMER]"]), JSON.stringify(vindPlaatshouders("a &lsqb;KVK-NUMMER&rsqb; b")));
+    check("T29: &#91;X&#93; is een plaatshouder", vindPlaatshouders("a &#91;X&#93; b").includes("[X]"));
+    check("T29: &#x5B;X&#x5D; is een plaatshouder", vindPlaatshouders("a &#x5B;X&#x5D; b").includes("[X]"));
+    check("T29: een onbekende benoemde verwijzing is zelf een vondst", JSON.stringify(vindPlaatshouders("a &onbekend; b")) === JSON.stringify(["&onbekend;"]), JSON.stringify(vindPlaatshouders("a &onbekend; b")));
+    check("T29: een gedecodeerde link is letterlijke tekst, geen link", vindPlaatshouders("&lsqb;x&rsqb;(./y)").length > 0);
+    check("T29: een gewone & zonder ; is geen vondst", vindPlaatshouders("Jansen & Zn, A&B").length === 0);
+    check("T29: &amp; is geen vondst", vindPlaatshouders("Jansen &amp; Zn").length === 0);
+
+    const adres = { ...VOL, bedrijf: { ...VOL_BEDRIJF, vestigingsadres: "Straat 1 &lsqb;KVK-NUMMER&rsqb;" } };
+    const d = leesPrivacyStatement(adres);
+    check("T29: een waarde met &lsqb;...&rsqb;: niet publiceerbaar", !d.publiceerbaar, String(d.reden));
+    check("T29: en de gerenderde tekst had de haak echt getoond (de controle volgt de renderer)", tekst(html(d.markdown)).includes("Straat 1 [KVK-NUMMER]"));
+    const inBron: Lezer = (pad) => pad === PRIVACY_BRON ? afgerondeLezer(pad).replace("## 1.", "Zie &#91;NOG IETS&#93;.\n\n## 1.") : echteLezer(pad);
+    check("T29: &#91;...&#93; in de bron zelf: niet publiceerbaar", inBron(PRIVACY_BRON).includes("&#91;") && !leesPrivacyStatement({ ...VOL, lees: inBron }).publiceerbaar);
   });
 
   await deel("Rendering (T15-T16)", () => {
@@ -438,14 +485,18 @@ async function main(): Promise<void> {
 
   await deel("Broncontroles (T24-T27)", async () => {
     for (const [pad, functie] of [["app/(marketing)/privacy/page.tsx", "leesPrivacyStatement"], ["app/(marketing)/voorwaarden/page.tsx", "leesAlgemeneVoorwaarden"]] as const) {
+      // Vangnet naast het gedrag (T30): de pagina geeft het document ongewijzigd aan JuridischePagina,
+      // die de 404 doet. Het gedrag zelf toetst T30.
       const c = code(pad);
-      const ret = c.indexOf("return");
       check(`T24 ${pad}: force-static`, c.includes('export const dynamic = "force-static"'));
-      check(`T24 ${pad}: leest via ${functie}`, c.includes(`const doc = ${functie}();`));
-      const nf = c.indexOf("if (!doc.publiceerbaar) notFound();");
-      check(`T24 ${pad}: 404 vóór de enige return`, nf >= 0 && nf < ret && (c.match(/\breturn\b/g) ?? []).length === 1);
-      check(`T24 ${pad}: lang="nl"`, c.includes('lang="nl"'));
+      check(`T24 ${pad}: de enige return is JuridischePagina met doc=${functie}()`,
+        (c.match(/\breturn\b/g) ?? []).length === 1 && new RegExp(`return\\s*<JuridischePagina\\s+doc=\\{${functie}\\(\\)\\}\\s*/>`).test(c));
+      check(`T24 ${pad}: geen eigen markdown of JuridischDocument naast de pagina`, !c.includes("<JuridischDocument") && !c.includes("markdown="));
+      check(`T24 ${pad}: geen overflow-wrap:anywhere`, !c.includes("anywhere"));
     }
+    const comp = code("components/marketing/juridisch-document.tsx");
+    check("T24: JuridischePagina zet lang=\"nl\"", comp.includes('lang="nl"'));
+    check("T24: nergens overflow-wrap:anywhere in de juridische opmaak (T31)", !comp.includes("anywhere"));
     const layout = code("app/(marketing)/layout.tsx");
     const footer = layout.slice(layout.indexOf("<footer"));
     const volgorde = ["/how-it-works", "/pricing", "/vs", "/faq", "/blog", "/demo"].map((h) => footer.indexOf(`href="${h}"`));
@@ -466,6 +517,47 @@ async function main(): Promise<void> {
     const disallow = regels.flatMap((x) => (Array.isArray(x.disallow) ? x.disallow : x.disallow ? [x.disallow] : []));
     check("T27: allow bevat /privacy en /voorwaarden", allow.includes("/privacy") && allow.includes("/voorwaarden"));
     check("T27: disallow ongewijzigd", JSON.stringify(disallow) === JSON.stringify(["/login", "/auth/", "/vandaag", "/god-view", "/portfolio", "/client/", "/clients", "/settings", "/admin", "/decision-terminal", "/scripts", "/insights", "/api/"]));
+  });
+
+  await deel("De pagina's: gedrag, opmaak, toegankelijkheid, metadata (T30-T33)", () => {
+    // T30: het gedrag, niet de schrijfwijze. Niet publiceerbaar: de 404 van Next (digest). Wel: precies
+    // doc.markdown, zonder haken in de zichtbare tekst.
+    const dicht = render(React.createElement(JuridischePagina, { doc: { publiceerbaar: false, markdown: "# Tekst [KVK-NUMMER]" } }));
+    check("T30: niet publiceerbaar: notFound (NEXT_HTTP_ERROR_FALLBACK;404)", is404(dicht), "fout" in dicht ? String(dicht.fout) : "rendert");
+    const doc = leesPrivacyStatement(VOL);
+    const open = render(React.createElement(JuridischePagina, { doc }));
+    check("T30: publiceerbaar: rendert", "html" in open, "fout" in open ? String(open.fout) : "");
+    const oh = "html" in open ? open.html : "";
+    check("T30: publiceerbaar: geen haken in de zichtbare tekst", oh !== "" && !tekst(oh).includes("[") && !tekst(oh).includes("]"));
+    check("T30: publiceerbaar: precies doc.markdown, in een article lang=nl", oh === renderToStaticMarkup(React.createElement("article", {
+      lang: "nl", className: "mx-auto max-w-2xl px-6 pt-14 pb-20 [overflow-wrap:break-word] sm:pt-20",
+    }, React.createElement(JuridischDocument, { markdown: doc.markdown }))));
+    for (const [naam, Pagina, lezen] of [["privacy", PrivacyPage, leesPrivacyStatement], ["voorwaarden", VoorwaardenPage, leesAlgemeneVoorwaarden]] as const) {
+      const d = lezen();
+      const r = render(React.createElement(Pagina));
+      if (d.publiceerbaar) {
+        check(`T30 ${naam}: met de gegevens uit de repo publiceerbaar, dus zonder haken`, "html" in r && !tekst(r.html).includes("[") && !tekst(r.html).includes("]"));
+      } else {
+        check(`T30 ${naam}: met de gegevens uit de repo niet publiceerbaar, dus een 404`, is404(r), "fout" in r ? String(r.fout) : "rendert");
+      }
+    }
+
+    // T31: break-word op het artikel, overflow-wrap normaal in de tabel (geen woordbreuk in tabelcellen).
+    check("T31: het artikel breekt met break-word, niet anywhere", oh.includes("[overflow-wrap:break-word]") && !oh.includes("anywhere"));
+    check("T31: de tabel zet overflow-wrap terug op normal", /<table[^>]*class="[^"]*\[overflow-wrap:normal\]/.test(oh));
+
+    // T32: het scrollkader is met het toetsenbord te bereiken en heeft een naam.
+    const kaders = [...oh.matchAll(/<div([^>]*)><table/g)].map((m) => m[1]);
+    check("T32: er zijn tabellen", kaders.length > 0);
+    check("T32: elk scrollkader heeft tabindex=0, role=region en een aria-label",
+      kaders.every((a) => a.includes('tabindex="0"') && a.includes('role="region"') && /aria-label="[^"]+"/.test(a) && a.includes("overflow-x-auto")), JSON.stringify(kaders));
+
+    // T33: Open Graph zoals de andere marketingpagina's.
+    for (const [naam, m] of [["privacy", privacyMetadata], ["voorwaarden", voorwaardenMetadata]] as const) {
+      const og = m.openGraph as { title?: unknown; description?: unknown; type?: unknown } | undefined;
+      check(`T33 ${naam}: openGraph met dezelfde titel en omschrijving, type website`,
+        !!og && og.title === m.title && og.description === m.description && og.type === "website", JSON.stringify(og));
+    }
   });
 
   await deel("Open vragen", () => {
