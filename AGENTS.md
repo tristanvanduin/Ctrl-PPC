@@ -135,6 +135,13 @@ Wie een poort toevoegt die soms niet kan draaien: gebruik `slaOver(naam, reden)`
 en roep `slaOver` pas na de `finally` aan: `process.exit` slaat de `finally` over, en zo bleef bij een
 mislukte login een proefgebruiker met een echte rol in de database staan.
 
+Een poort die op zijn tijd wordt gestopt, krijgt TERM en daarna `OPRUIM_TIJD` (45 s) tot KILL. Node stopt
+op TERM meteen en slaat dan ook de `finally` over: zo bleven op 8 december 2026 drie proefgebruikers van
+rls-scheiding staan. Die poort vangt TERM/INT nu af, laat daarna alleen het opruimen nog naar buiten
+(anders schrijft de proef na de delete nog proefrijen) en heeft een eigen `RLS_TIMEOUT` (240 s; een volle
+run duurt ~60 s, onder belasting meer). Een nieuwe poort die proefdata schrijft, doet hetzelfde
+(`lib/auth/__rls_opruimen_test.ts`).
+
 ## Lokaal zonder login: `O1_AUTH_ENFORCED=false`
 
 De toegangscontrole staat altijd aan (`lib/auth/afdwingen.ts`), ook als de vlag leeg is. De enige

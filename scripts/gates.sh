@@ -50,6 +50,12 @@ HYGIENE_TIMEOUT=${HYGIENE_TIMEOUT:-60}
 RPC_TIMEOUT=${RPC_TIMEOUT:-30}
 VIEW_TIMEOUT=${VIEW_TIMEOUT:-60}
 GRENS_TIMEOUT=${GRENS_TIMEOUT:-60}
+# rls-scheiding maakt proefgebruikers aan en logt echt in; met de proeven van de betaalschakelaars
+# (7 december 2026) paste hij niet meer in 60 s en werd hij halverwege gestopt.
+RLS_TIMEOUT=${RLS_TIMEOUT:-240}
+# Tijd tussen TERM en KILL: een poort die op TERM nog opruimt (rls-scheiding verwijdert dan zijn
+# proefgebruikers) moet die tijd krijgen, anders blijven ze alsnog staan.
+OPRUIM_TIJD=${OPRUIM_TIJD:-45}
 TSC_TIMEOUT=${TSC_TIMEOUT:-300}
 # De suite doet er ~32s over sinds de runner het tsx-binary rechtstreeks aanroept en
 # parallelliseert (was ~460s). 300s laat ruimte voor een tragere machine en vangt een
@@ -85,7 +91,7 @@ OVERGESLAGEN=3
 stap() {
   local naam=$1 limiet=$2; shift 2
   echo "── $naam (max ${limiet}s)"
-  timeout --signal=TERM --kill-after=10 "$limiet" "$@"
+  timeout --signal=TERM --kill-after="$OPRUIM_TIJD" "$limiet" "$@"
   local code=$?
   if [ $code -eq 124 ]; then
     echo "POORT $naam: TIJD OP na ${limiet}s — afgebroken, niet blijven hangen." >&2
@@ -171,7 +177,7 @@ fi
 # echte HTTP naar PostgREST, precies wat de browser doet. Een functie die "false" zegt bewijst nog
 # niet dat er een policy op de goede kolom staat.
 if is_doel alles database rls; then
-  stap rls-scheiding "$GRENS_TIMEOUT" node scripts/check-rls-scheiding.mjs || falen=$?
+  stap rls-scheiding "$RLS_TIMEOUT" node scripts/check-rls-scheiding.mjs || falen=$?
 fi
 
 # De breedte waar rls-scheiding de diepte doet: staat er op ELKE tabel in public RLS. Zonder RLS is
