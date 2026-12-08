@@ -502,24 +502,28 @@ async function main() {
     json: { error: { code: 400, message: "Request contains an invalid argument.", status: "INVALID_ARGUMENT", details: [{ "@type": FAILURE, errors: [{ errorCode: code, message: melding, location: { fieldPathElements: [{ fieldName: veld }] } }], requestId: "req-1" }] } },
   });
   const isRegio = (q: string) => /FROM geographic_view/.test(q) && /segments\.geo_target_state/.test(q);
-  await scenario("G-e1 maand", [tokenGoed, stroom("regio 400", (q) => isRegio(q) && /segments\.month/.test(q), ongeldig({ queryError: "PROHIBITED_FIELD_COMBINATION_IN_SELECT_CLAUSE" }, "The following pairs of fields may not be selected together: 'segments.geo_target_state' and 'segments.date'.", "query")), standaardLeeg], async () => {
+  // LET OP: de foutcodes en meldingen bij de regioquery hieronder zijn VERZONNEN (NEP_...). De echte
+  // oorzaak van de live 400 op ads_region_* is nog ONBEKEND: volgens de v23-referentie is de query
+  // geldig (zie docs/kettingtest.md, open punt O13). Deze test toetst alleen dat
+  // een GoogleAdsFailure leesbaar in de melding en in sync_runs.dataset_results komt.
+  await scenario("G-e1 maand", [tokenGoed, stroom("regio 400", (q) => isRegio(q) && /segments\.month/.test(q), ongeldig({ queryError: "NEP_FOUTCODE_MAAND" }, "NEP: verzonnen melding voor de test, niet de live oorzaak.", "query")), standaardLeeg], async () => {
     const sb = nieuweSb();
     zaai(sb, "k1");
     const r = await draai(sb, "k1", "111", "rt-g-e1");
     const regio = ds(r, "ads_region_monthly");
     const fout = String(regio?.error);
     check("G-e1: regio-dataset failed", regio?.success === false, JSON.stringify(regio));
-    check("G-e1: de errorCode in de opgeslagen melding", fout.includes("queryError.PROHIBITED_FIELD_COMBINATION_IN_SELECT_CLAUSE"), fout);
-    check("G-e1: de melding van Google erbij", fout.includes("may not be selected together"), fout);
+    check("G-e1: de errorCode in de opgeslagen melding", fout.includes("queryError.NEP_FOUTCODE_MAAND"), fout);
+    check("G-e1: de melding van Google erbij", fout.includes("NEP: verzonnen melding voor de test"), fout);
     check("G-e1: het veldpad erbij", fout.includes("[veld: query]"), fout);
     check("G-e1: zonder de ruwe body", !fout.includes("@type") && !fout.includes("|| ruw:"), fout);
     const opgeslagen = JSON.stringify(runs(sb, "k1")[0]?.dataset_results ?? []);
-    check("G-e1: zo ook in sync_runs.dataset_results", opgeslagen.includes("queryError.PROHIBITED_FIELD_COMBINATION_IN_SELECT_CLAUSE") && opgeslagen.includes("[veld: query]"), opgeslagen.slice(0, 300));
+    check("G-e1: zo ook in sync_runs.dataset_results", opgeslagen.includes("queryError.NEP_FOUTCODE_MAAND") && opgeslagen.includes("[veld: query]"), opgeslagen.slice(0, 300));
     check("G-e1: de rest van de run gaat door (partial)", r.status === "partial", r.status);
   });
   await scenario("G-e1 dag", [
     tokenGoed,
-    stroom("regio per dag 400", (q) => isRegio(q) && !/segments\.month/.test(q), ongeldig({ queryError: "BAD_FIELD_NAME" }, "Unrecognized field in the query: 'segments.geo_target_state'.", "query")),
+    stroom("regio per dag 400", (q) => isRegio(q) && !/segments\.month/.test(q), ongeldig({ queryError: "NEP_FOUTCODE_DAG" }, "NEP: verzonnen melding voor de test, niet de live oorzaak.", "query")),
     stroom("accountmaanden", isAccountMaanden, tweeMaanden),
     standaardLeeg,
   ], async () => {
@@ -527,7 +531,7 @@ async function main() {
     zaai(sb, "k1");
     const r = await draai(sb, "k1", "111", "rt-g-e1d");
     const dag = ds(r, "ads_region_daily");
-    check("G-e1 dag: ads_region_daily failed met de getter EN de kern", dag?.success === false && String(dag?.error).includes("getRegionPerformanceByDay") && String(dag?.error).includes("queryError.BAD_FIELD_NAME"), JSON.stringify(dag));
+    check("G-e1 dag: ads_region_daily failed met de getter EN de kern", dag?.success === false && String(dag?.error).includes("getRegionPerformanceByDay") && String(dag?.error).includes("queryError.NEP_FOUTCODE_DAG"), JSON.stringify(dag));
   });
 
   const isVideoPlacements = (q: string) => /FROM detail_placement_view/.test(q);

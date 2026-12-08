@@ -44,7 +44,8 @@ export async function POST(request: Request) {
   const uit = await verwerkAccountKeuzes(db, { agencyId: toegang.agencyId, scope: toegang.scope }, keuzes.keuzes);
   if (!uit.ok) return Response.json({ error: uit.error, reden: uit.reden ?? null }, { status: uit.status });
   // Nieuwe klanten krijgen hun eerste sync vanzelf, op de achtergrond: niemand hoeft per klant te klikken.
-  // Wat er nu niet in past (aantal, quota, tijd), pakt de nachtsync op.
-  const eersteSync = planEersteSync(db, { agencyId: toegang.agencyId, resultaten: uit.resultaten, startMs, maxDurationMs: maxDuration * 1000 }, after);
+  // Hier wordt alleen gecontroleerd en de plaats vastgelegd (een paar korte queries); de syncs zelf lopen
+  // in after(). Wat er nu niet in past (aantal, quota, koppeling), pakt de nachtsync op.
+  const eersteSync = await planEersteSync(db, { agencyId: toegang.agencyId, resultaten: uit.resultaten, startMs, maxDurationMs: maxDuration * 1000 }, after);
   return Response.json({ resultaten: uit.resultaten, eersteSync });
 }

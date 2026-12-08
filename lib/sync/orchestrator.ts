@@ -118,6 +118,8 @@ export interface SyncOptions {
   customerId: string;
   syncType: SyncType;
   triggeredBy?: string;
+  /** Een sync_runs-rij die al vastgelegd is (de reservering van de eerste sync); anders een nieuwe. */
+  runId?: string;
   /** Override date range (default: 13 months) */
   startDate?: string;
   endDate?: string;
@@ -374,19 +376,20 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
 
   // Create sync run record. Een run die niet geregistreerd kan worden is een mislukte stap:
   // zonder rij in sync_runs is de sync later niet van "nooit gedraaid" te onderscheiden.
-  const { data: runRow, error: runFout } = await supabase
-    .from("sync_runs")
-    .insert({
-      client_id: clientId,
-      google_ads_customer_id: customerId,
-      sync_type: syncType,
-      status: "running",
-      date_range_start: startDate,
-      date_range_end: endDate,
-      triggered_by: triggeredBy ?? "api",
-    })
-    .select("id")
-    .single();
+  // Met `opts.runId` bestaat de rij al: de eerste sync legt zijn plaats vast vóór hij start
+  // (lib/sync/eerste-sync.ts, het dagplafond); dan wordt die rij bijgewerkt in plaats van een tweede.
+  const runVelden = {
+    client_id: clientId,
+    google_ads_customer_id: customerId,
+    sync_type: syncType,
+    status: "running",
+    date_range_start: startDate,
+    date_range_end: endDate,
+    triggered_by: triggeredBy ?? "api",
+  };
+  const { data: runRow, error: runFout } = opts.runId
+    ? await supabase.from("sync_runs").update(runVelden).eq("id", opts.runId).select("id").single()
+    : await supabase.from("sync_runs").insert(runVelden).select("id").single();
   if (runFout) {
     console.error(`[sync] sync_runs-rij aanmaken mislukt voor ${clientId}: ${runFout.message}`);
     datasetResults.push({ name: "sync_runs", rows: 0, success: false, error: `run niet geregistreerd: ${runFout.message}` });

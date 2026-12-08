@@ -10,11 +10,13 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { FakeSupabase } from "../decision/__fake_supabase";
 import {
-  kiesEersteSync, planEersteSync, draaiEersteSync,
-  EERSTE_SYNC_PER_KEER, EERSTE_SYNC_PER_DAG, EERSTE_SYNC_GELIJKTIJDIG, EERSTE_SYNC_MARGE_MS, EERSTE_SYNC_BRON,
+  kiesEersteSync, planEersteSync, draaiEersteSync, reserveer, lopendeSync,
+  EERSTE_SYNC_PER_KEER, EERSTE_SYNC_PER_DAG, EERSTE_SYNC_GELIJKTIJDIG, EERSTE_SYNC_ACTIEF, EERSTE_SYNC_MARGE_MS, EERSTE_SYNC_BRON,
+  DAGPLAFOND_BRONNEN, LOPEND_BINNEN_MS,
   type EersteSyncDeps,
 } from "./eerste-sync";
 import { eersteSyncTekst, leesEersteSync } from "./eerste-sync-tekst";
+import { MAX_EEN_NACHT, MAX_SYNC_ALLE, syncBelofte } from "../tenancy/google-accountkeuze-tekst";
 import type { SyncResult } from "./orchestrator";
 import type { Klant } from "../tenancy/klanten";
 
@@ -44,7 +46,7 @@ function nepDeps(opties: { klanten?: Record<string, Klant | null>; toegangOk?: b
   let klok = NU;
   let actief = 0;
   let maxActief = 0;
-  const gesynct: { clientId: string; customerId: string; triggeredBy?: string; syncType: string }[] = [];
+  const gesynct: { clientId: string; customerId: string; triggeredBy?: string; syncType: string; runId?: string }[] = [];
   const toegangVerwerkt: string[] = [];
   const deps: EersteSyncDeps = {
     nu: () => klok,
@@ -52,10 +54,10 @@ function nepDeps(opties: { klanten?: Record<string, Klant | null>; toegangOk?: b
       ? { ok: false, toestand: "niet_gekoppeld", agencyId, melding: "x" }
       : { ok: true, credentials: { clientId: "c", clientSecret: "s", refreshToken: "r" }, agencyId }) as never,
     klant: (async (_db: unknown, id: string) => (opties.klanten && id in opties.klanten ? opties.klanten[id] : klant(id))) as never,
-    sync: (async (o: { clientId: string; customerId: string; triggeredBy?: string; syncType: string }) => {
+    sync: (async (o: { clientId: string; customerId: string; triggeredBy?: string; syncType: string; runId?: string }) => {
       actief++;
       maxActief = Math.max(maxActief, actief);
-      gesynct.push({ clientId: o.clientId, customerId: o.customerId, triggeredBy: o.triggeredBy, syncType: o.syncType });
+      gesynct.push({ clientId: o.clientId, customerId: o.customerId, triggeredBy: o.triggeredBy, syncType: o.syncType, runId: o.runId });
       await new Promise((r) => setTimeout(r, 5));
       klok += opties.duurMs ?? 1000;
       actief--;
@@ -74,6 +76,17 @@ function kapotteSb(): FakeSupabase {
   return sb;
 }
 
+/** Plant en draait in één keer, zoals de route plus after(): het plan, de ingeplande taken, de syncs. */
+async function plan(sb: FakeSupabase, ids: string[], n: ReturnType<typeof nepDeps>, uitkomst = "toegevoegd") {
+  const taken: (() => Promise<void>)[] = [];
+  const p = await planEersteSync(sb as never, { agencyId: A, resultaten: ids.map((clientId) => ({ uitkomst, clientId })), startMs: NU, maxDurationMs: MAX_MS }, (t) => { taken.push(t); }, n.deps);
+  return { p, taken };
+}
+
+function eersteSyncRijen(sb: FakeSupabase) {
+  return (sb.tables.sync_runs ?? []).filter((r) => r.triggered_by === EERSTE_SYNC_BRON);
+}
+
 async function main() {
   console.log("kiesEersteSync (puur)");
   {
@@ -90,92 +103,178 @@ async function main() {
     check("alleen toegevoegd en gekoppeld, ontdubbeld, in volgorde", JSON.stringify([...p.nu, ...p.nacht]) === JSON.stringify(["gads-1", "gads-3", "gads-5", "gads-6"]), JSON.stringify(p));
     check(`hoogstens ${EERSTE_SYNC_PER_KEER} nu, de rest naar de nacht`, p.nu.length === EERSTE_SYNC_PER_KEER && p.nacht.length === 1, JSON.stringify(p));
     check("al gekoppeld krijgt geen nieuwe eerste sync", !p.nu.includes("gads-2") && !p.nacht.includes("gads-2"));
-    check("de grenzen zijn klein (quota: ~220 operaties per eerste sync, 2.880 per dag)", EERSTE_SYNC_PER_KEER <= 3 && EERSTE_SYNC_PER_DAG <= 6 && EERSTE_SYNC_GELIJKTIJDIG <= 2);
+    check("de grenzen zijn klein (quota: ~220 operaties per eerste sync, 2.880 per dag)",
+      EERSTE_SYNC_PER_KEER <= 3 && EERSTE_SYNC_PER_DAG <= 6 && EERSTE_SYNC_GELIJKTIJDIG <= 2 && EERSTE_SYNC_ACTIEF <= 3);
+    check("het dagplafond telt ook de handmatige syncs (die halen ook 13 maanden op)", DAGPLAFOND_BRONNEN.includes("api" as never) && DAGPLAFOND_BRONNEN.includes(EERSTE_SYNC_BRON as never));
   }
 
-  console.log("planEersteSync: het werk staat achter het antwoord");
+  console.log("planEersteSync: beslist vóór het antwoord, het werk staat erachter");
   {
     const sb = new FakeSupabase();
     const n = nepDeps();
-    const taken: (() => Promise<void>)[] = [];
-    const plan = planEersteSync(sb as never, { agencyId: A, resultaten: [{ uitkomst: "toegevoegd", clientId: "gads-11" }], startMs: NU, maxDurationMs: MAX_MS }, (t) => { taken.push(t); }, n.deps);
-    check("plan meteen terug", JSON.stringify(plan) === JSON.stringify({ nu: ["gads-11"], nacht: [] }), JSON.stringify(plan));
-    check("één taak ingepland, nog niets gesynct (de aanvraag wacht niet)", taken.length === 1 && n.gesynct.length === 0);
+    const { p, taken } = await plan(sb, ["gads-11"], n);
+    check("plan: nu is wat echt gereserveerd is", JSON.stringify(p) === JSON.stringify({ nu: ["gads-11"], nacht: [], redenen: [] }), JSON.stringify(p));
+    const rij = eersteSyncRijen(sb);
+    check("de plaats staat vóór het antwoord in sync_runs (running, eerste_sync)", rij.length === 1 && rij[0].client_id === "gads-11" && rij[0].status === "running" && rij[0].google_ads_customer_id === "11", JSON.stringify(rij));
+    check("één taak ingepland, nog niets gesynct (de aanvraag wacht niet op de sync)", taken.length === 1 && n.gesynct.length === 0);
     await taken[0]();
-    check("de taak synct de klant, met triggeredBy eerste_sync", n.gesynct.length === 1 && n.gesynct[0].clientId === "gads-11" && n.gesynct[0].customerId === "11" && n.gesynct[0].triggeredBy === EERSTE_SYNC_BRON, JSON.stringify(n.gesynct));
+    check("de taak synct de klant op de GERESERVEERDE rij, met triggeredBy eerste_sync", n.gesynct.length === 1 && n.gesynct[0].clientId === "gads-11" && n.gesynct[0].customerId === "11" && n.gesynct[0].triggeredBy === EERSTE_SYNC_BRON && n.gesynct[0].runId === rij[0].id, JSON.stringify(n.gesynct));
     check("en verwerkt een eventuele toegangsfout voor het bureau", n.toegangVerwerkt.length === 1 && n.toegangVerwerkt[0] === A);
 
-    const niets: unknown[] = [];
-    const leeg = planEersteSync(sb as never, { agencyId: A, resultaten: [{ uitkomst: "al_gekoppeld", clientId: "gads-2" }], startMs: NU, maxDurationMs: MAX_MS }, (t) => { niets.push(t); }, n.deps);
-    check("geen nieuwe klant: niets ingepland", niets.length === 0 && leeg.nu.length === 0);
-
-    const zonderAfter = planEersteSync(sb as never, { agencyId: A, resultaten: [{ uitkomst: "toegevoegd", clientId: "gads-12" }], startMs: NU, maxDurationMs: MAX_MS }, () => { throw new Error("after buiten een aanvraag"); }, n.deps);
-    check("after werpt: geen fout naar de route, alles naar de nacht", zonderAfter.nu.length === 0 && zonderAfter.nacht.includes("gads-12"), JSON.stringify(zonderAfter));
-
-    const metFout = nepDeps({ toegangOk: true });
-    let taak: (() => Promise<void>) | null = null;
-    planEersteSync(kapotteSb() as never, { agencyId: A, resultaten: [{ uitkomst: "toegevoegd", clientId: "gads-13" }], startMs: NU, maxDurationMs: MAX_MS }, (t) => { taak = t; }, metFout.deps);
-    let geworpen = false;
-    try { await (taak as unknown as () => Promise<void>)(); } catch { geworpen = true; }
-    check("het achtergrondwerk werpt nooit", !geworpen);
+    const leeg = await plan(sb, ["gads-2"], n, "al_gekoppeld");
+    check("geen nieuwe klant: niets ingepland", leeg.taken.length === 0 && leeg.p.nu.length === 0 && leeg.p.nacht.length === 0);
   }
-
-  console.log("draaiEersteSync: grenzen");
+  {
+    const sb = new FakeSupabase();
+    const n = nepDeps();
+    const p = await planEersteSync(sb as never, { agencyId: A, resultaten: [{ uitkomst: "toegevoegd", clientId: "gads-12" }], startMs: NU, maxDurationMs: MAX_MS }, () => { throw new Error("after buiten een aanvraag"); }, n.deps);
+    check("after werpt: geen fout naar de route, alles naar de nacht", p.nu.length === 0 && p.nacht.includes("gads-12") && p.redenen.includes("planning"), JSON.stringify(p));
+    check("after werpt: de reservering is weer vrijgegeven", eersteSyncRijen(sb).length === 0, JSON.stringify(sb.tables.sync_runs));
+  }
   {
     const n = nepDeps();
-    const u = await draaiEersteSync(new FakeSupabase() as never, { agencyId: A, clientIds: ["gads-1", "gads-2", "gads-3"], startMs: NU, maxDurationMs: MAX_MS }, n.deps);
-    check(`hoogstens ${EERSTE_SYNC_GELIJKTIJDIG} tegelijk`, n.maxActief() <= EERSTE_SYNC_GELIJKTIJDIG && n.maxActief() >= 1, String(n.maxActief()));
-    check("alle drie gesynct, als manual met de eigen bron", u.filter((x) => x.status === "success").length === 3 && n.gesynct.every((g) => g.syncType === "manual" && g.triggeredBy === EERSTE_SYNC_BRON), JSON.stringify(u));
+    const { p, taken } = await plan(kapotteSb(), ["gads-13"], n);
+    check("sync_runs niet te lezen: niets gestart, naar de nacht (gedeelde quota)", p.nu.length === 0 && p.nacht.includes("gads-13") && taken.length === 0, JSON.stringify(p));
   }
   {
-    // Het dagplafond: er zijn vandaag al PER_DAG - 1 automatische eerste syncs gestart (en een van gisteren).
+    // Het achtergrondwerk werpt nooit, ook niet als de sync zelf werpt.
+    const sb = new FakeSupabase();
+    const n = nepDeps({ gooitBij: "gads-14" });
+    const { taken } = await plan(sb, ["gads-14"], n);
+    let geworpen = false;
+    try { await taken[0](); } catch { geworpen = true; }
+    check("het achtergrondwerk werpt nooit", !geworpen && taken.length === 1);
+  }
+
+  console.log("planEersteSync: alleen wat echt toegelaten is staat in nu");
+  {
+    // Het dagplafond: vandaag al PER_DAG - 2 eerste syncs en 1 handmatige; gisteren telt niet.
     const sb = new FakeSupabase();
     sb.seed("sync_runs", [
-      ...Array.from({ length: EERSTE_SYNC_PER_DAG - 1 }, (_, i) => ({ client_id: `oud-${i}`, triggered_by: EERSTE_SYNC_BRON, status: "success", started_at: "2026-12-08T08:00:00Z" })),
+      ...Array.from({ length: EERSTE_SYNC_PER_DAG - 2 }, (_, i) => ({ client_id: `oud-${i}`, triggered_by: EERSTE_SYNC_BRON, status: "success", started_at: "2026-12-08T08:00:00Z" })),
       { client_id: "gisteren", triggered_by: EERSTE_SYNC_BRON, status: "success", started_at: "2026-12-07T23:59:00Z" },
       { client_id: "handmatig", triggered_by: "api", status: "success", started_at: "2026-12-08T09:00:00Z" },
+      { client_id: "nacht", triggered_by: "cron", status: "success", started_at: "2026-12-08T05:01:00Z" },
     ]);
     const n = nepDeps();
-    const u = await draaiEersteSync(sb as never, { agencyId: A, clientIds: ["gads-1", "gads-2", "gads-3"], startMs: NU, maxDurationMs: MAX_MS }, n.deps);
-    check("dagplafond: nog één, de rest naar de nacht", n.gesynct.length === 1 && u.filter((x) => x.status === "nacht").length === 2, JSON.stringify(u));
-    check("dagplafond: de reden staat erbij", u.some((x) => x.status === "nacht" && String(x.reden).includes("dagplafond")));
+    const { p, taken } = await plan(sb, ["gads-1", "gads-2", "gads-3"], n);
+    check("dagplafond (handmatig telt mee, cron niet): nog één in nu, de rest naar de nacht", JSON.stringify(p.nu) === JSON.stringify(["gads-1"]) && JSON.stringify(p.nacht) === JSON.stringify(["gads-2", "gads-3"]), JSON.stringify(p));
+    check("dagplafond: de reden staat erbij", JSON.stringify(p.redenen) === JSON.stringify(["dagplafond"]), JSON.stringify(p.redenen));
+    check("dagplafond: alleen de toegelaten reservering blijft staan", eersteSyncRijen(sb).filter((r) => r.status === "running").map((r) => r.client_id).join() === "gads-1");
+    await taken[0]();
+    check("dagplafond: alleen die ene gesynct", n.gesynct.map((g) => g.clientId).join() === "gads-1");
   }
   {
+    // Review 8 december 2026: plafond bereikt gaf toch "loopt nu". Nu: nu = [].
+    const sb = new FakeSupabase();
+    sb.seed("sync_runs", Array.from({ length: EERSTE_SYNC_PER_DAG }, (_, i) => ({ client_id: `oud-${i}`, triggered_by: i % 2 ? "api" : EERSTE_SYNC_BRON, status: "success", started_at: "2026-12-08T10:00:00Z" })));
     const n = nepDeps();
-    const u = await draaiEersteSync(kapotteSb() as never, { agencyId: A, clientIds: ["gads-1"], startMs: NU, maxDurationMs: MAX_MS }, n.deps);
-    check("dagtelling niet te lezen: niet starten (gedeelde quota), naar de nacht", n.gesynct.length === 0 && u[0]?.status === "nacht", JSON.stringify(u));
+    const { p, taken } = await plan(sb, ["gads-1", "gads-2"], n);
+    check("dagplafond bereikt: nu is leeg, alles naar de nacht, niets ingepland", p.nu.length === 0 && p.nacht.length === 2 && taken.length === 0 && p.redenen.includes("dagplafond"), JSON.stringify(p));
+    check("dagplafond bereikt: geen reservering blijft staan", eersteSyncRijen(sb).filter((r) => r.status === "running").length === 0);
   }
   {
     const n = nepDeps({ toegangOk: false });
-    const u = await draaiEersteSync(new FakeSupabase() as never, { agencyId: A, clientIds: ["gads-1"], startMs: NU, maxDurationMs: MAX_MS }, n.deps);
-    check("geen bruikbare bureaukoppeling: overgeslagen, geen sync", n.gesynct.length === 0 && u[0]?.status === "overgeslagen" && String(u[0]?.reden).includes("niet_gekoppeld"), JSON.stringify(u));
+    const sb = new FakeSupabase();
+    const { p, taken } = await plan(sb, ["gads-1"], n);
+    check("geen bruikbare bureaukoppeling: nu leeg, reden koppeling, niets ingepland of vastgelegd", p.nu.length === 0 && p.nacht.includes("gads-1") && p.redenen.includes("koppeling") && taken.length === 0 && eersteSyncRijen(sb).length === 0, JSON.stringify(p));
   }
   {
     const n = nepDeps({ klanten: { "gads-1": klant("gads-1", "bureau-b"), "gads-2": klant("gads-2", A, null), "gads-3": null } });
-    const u = await draaiEersteSync(new FakeSupabase() as never, { agencyId: A, clientIds: ["gads-1", "gads-2", "gads-3", "gads-4"], startMs: NU, maxDurationMs: MAX_MS }, n.deps);
-    check("klant van een ander bureau, zonder klantnummer of onbekend: overgeslagen", u.filter((x) => x.status === "overgeslagen").length === 3, JSON.stringify(u));
-    // Het dagplafond (6) laat hier alle vier toe; alleen gads-4 is een eigen Google-klant.
-    check("alleen de eigen Google-klant gesynct", n.gesynct.length === 1 && n.gesynct[0].clientId === "gads-4", JSON.stringify(n.gesynct));
+    const sb = new FakeSupabase();
+    const { p, taken } = await plan(sb, ["gads-1", "gads-2", "gads-3"], n);
+    check("klant van een ander bureau, zonder klantnummer of onbekend: geen eerste sync, niet in nu", p.nu.length === 0 && taken.length === 0 && eersteSyncRijen(sb).length === 0, JSON.stringify(p));
   }
   {
     const sb = new FakeSupabase();
     sb.seed("sync_runs", [{ client_id: "gads-1", triggered_by: "api", status: "running", started_at: new Date(NU - 60_000).toISOString() }]);
     const n = nepDeps();
-    const u = await draaiEersteSync(sb as never, { agencyId: A, clientIds: ["gads-1", "gads-2"], startMs: NU, maxDurationMs: MAX_MS }, n.deps);
-    check("er loopt al een sync voor de klant: niet dubbel", n.gesynct.map((g) => g.clientId).join() === "gads-2" && u.find((x) => x.clientId === "gads-1")?.status === "overgeslagen", JSON.stringify(u));
+    const { p, taken } = await plan(sb, ["gads-1", "gads-2"], n);
+    await taken[0]?.();
+    check("er loopt al een sync voor de klant: hij loopt (nu), maar geen tweede", p.nu.includes("gads-1") && n.gesynct.map((g) => g.clientId).join() === "gads-2" && eersteSyncRijen(sb).every((r) => r.client_id === "gads-2"), JSON.stringify({ p, g: n.gesynct }));
+  }
+  {
+    // Platformbreed hoogstens EERSTE_SYNC_ACTIEF tegelijk: er lopen er al ACTIEF - 1 van een ander bureau.
+    const sb = new FakeSupabase();
+    sb.seed("sync_runs", Array.from({ length: EERSTE_SYNC_ACTIEF - 1 }, (_, i) => ({ client_id: `ander-${i}`, triggered_by: EERSTE_SYNC_BRON, status: "running", started_at: new Date(NU - 60_000).toISOString() })));
+    const n = nepDeps();
+    const { p } = await plan(sb, ["gads-1", "gads-2"], n);
+    check("gelijktijdig over aanvragen heen: nog één, de rest naar de nacht met reden actief", p.nu.length === 1 && p.nacht.length === 1 && p.redenen.includes("actief"), JSON.stringify(p));
+  }
+  {
+    // Review 8 december 2026: twee aanvragen tegelijk lazen dezelfde telling en kwamen samen boven het
+    // plafond. Nu: eerst reserveren, dan tellen. Er is ruimte voor 2 vandaag; twee bureaus vragen er elk 2.
+    const sb = new FakeSupabase();
+    sb.seed("sync_runs", Array.from({ length: EERSTE_SYNC_PER_DAG - 2 }, (_, i) => ({ client_id: `oud-${i}`, triggered_by: EERSTE_SYNC_BRON, status: "success", started_at: "2026-12-08T08:00:00Z" })));
+    const n1 = nepDeps();
+    const n2 = nepDeps();
+    const [a, b] = await Promise.all([plan(sb, ["gads-1", "gads-2"], n1), plan(sb, ["gads-3", "gads-4"], n2)]);
+    await Promise.all([...a.taken, ...b.taken].map((t) => t()));
+    const vandaag = (sb.tables.sync_runs ?? []).filter((r) => String(r.started_at) >= "2026-12-08" && DAGPLAFOND_BRONNEN.includes(r.triggered_by as never));
+    console.log(`    (gelijktijdig: ${a.p.nu.length} + ${b.p.nu.length} toegelaten van de 2 plaatsen)`);
+    check("twee gelijktijdige aanvragen: samen niet boven het dagplafond", a.p.nu.length + b.p.nu.length <= 2 && vandaag.length <= EERSTE_SYNC_PER_DAG, JSON.stringify({ a: a.p, b: b.p, n: vandaag.length }));
+    check("twee gelijktijdige aanvragen: gesynct is wat in nu stond", n1.gesynct.length + n2.gesynct.length === a.p.nu.length + b.p.nu.length);
+    // En de volgende aanvraag, na afloop, krijgt de resterende ruimte gewoon.
+    const n3 = nepDeps();
+    const c = await plan(sb, ["gads-5", "gads-6", "gads-7"], n3);
+    check("daarna: precies de resterende ruimte", c.p.nu.length === Math.max(0, 2 - (a.p.nu.length + b.p.nu.length)), JSON.stringify({ a: a.p.nu, b: b.p.nu, c: c.p }));
+  }
+  {
+    // Meer dan PER_KEER in één keer: de rest naar de nacht met reden per_keer.
+    const n = nepDeps();
+    const { p } = await plan(new FakeSupabase(), ["gads-1", "gads-2", "gads-3", "gads-4"], n);
+    check("meer dan per keer: reden per_keer", p.nu.length === EERSTE_SYNC_PER_KEER && JSON.stringify(p.nacht) === JSON.stringify(["gads-4"]) && p.redenen.includes("per_keer"), JSON.stringify(p));
+  }
+
+  console.log("draaiEersteSync: in after()");
+  {
+    const sb = new FakeSupabase();
+    const n = nepDeps();
+    const { taken } = await plan(sb, ["gads-1", "gads-2", "gads-3"], n);
+    await taken[0]();
+    check(`hoogstens ${EERSTE_SYNC_GELIJKTIJDIG} tegelijk`, n.maxActief() <= EERSTE_SYNC_GELIJKTIJDIG && n.maxActief() >= 1, String(n.maxActief()));
+    check("alle drie gesynct, als manual met de eigen bron", n.gesynct.length === 3 && n.gesynct.every((g) => g.syncType === "manual" && g.triggeredBy === EERSTE_SYNC_BRON), JSON.stringify(n.gesynct));
   }
   {
     // Tijd: elke sync kost 180 s. Na de eerste ronde (twee tegelijk) is er minder dan de marge over tot
-    // de maxDuration (300 s - 130 s = 170 s): de derde start niet meer.
+    // de maxDuration (300 s - 130 s = 170 s): de derde start niet meer, en zijn plaats komt vrij.
+    const sb = new FakeSupabase();
     const n = nepDeps({ duurMs: 180_000 });
-    const u = await draaiEersteSync(new FakeSupabase() as never, { agencyId: A, clientIds: ["gads-1", "gads-2", "gads-3"], startMs: NU, maxDurationMs: MAX_MS }, n.deps);
+    const { taken } = await plan(sb, ["gads-1", "gads-2", "gads-3"], n);
+    const r = eersteSyncRijen(sb);
+    const u = await draaiEersteSync(sb as never, { agencyId: A, credentials: { clientId: "c", clientSecret: "s", refreshToken: "r" } as never, reserveringen: r.map((x) => ({ clientId: String(x.client_id), customerId: String(x.google_ads_customer_id), runId: String(x.id) })), startMs: NU, maxDurationMs: MAX_MS }, n.deps);
     const nacht = u.filter((x) => x.status === "nacht").map((x) => x.clientId);
     check("tijd van de route op: geen nieuwe sync, naar de nacht", n.gesynct.length === 2 && JSON.stringify(nacht) === JSON.stringify(["gads-3"]), JSON.stringify(u));
+    check("tijd op: de reservering van de niet gestarte is vrijgegeven", !eersteSyncRijen(sb).some((x) => x.client_id === "gads-3"));
+    check("(de route plande één taak)", taken.length === 1);
   }
   {
+    const sb = new FakeSupabase();
     const n = nepDeps({ gooitBij: "gads-1" });
-    const u = await draaiEersteSync(new FakeSupabase() as never, { agencyId: A, clientIds: ["gads-1", "gads-2"], startMs: NU, maxDurationMs: MAX_MS }, n.deps);
+    const r = await reserveer(sb as never, [{ clientId: "gads-1", customerId: "1" }, { clientId: "gads-2", customerId: "2" }], NU);
+    const u = await draaiEersteSync(sb as never, { agencyId: A, credentials: {} as never, reserveringen: r.toegelaten, startMs: NU, maxDurationMs: MAX_MS }, n.deps);
     check("een sync die werpt: failed, de andere gaat door", u.find((x) => x.clientId === "gads-1")?.status === "failed" && u.find((x) => x.clientId === "gads-2")?.status === "success", JSON.stringify(u));
+  }
+
+  console.log("syncClient werkt de gereserveerde rij bij (geen tweede rij)");
+  {
+    const orch = readFileSync(join(process.cwd(), "lib/sync/orchestrator.ts"), "utf8");
+    check("syncClientRun: met runId een update op die rij, anders een insert", /opts\.runId\s*\?\s*await supabase\.from\("sync_runs"\)\.update\(runVelden\)\.eq\("id", opts\.runId\)/.test(orch));
+  }
+
+  console.log("POST /api/sync: geen tweede sync naast een lopende");
+  {
+    const sb = new FakeSupabase();
+    sb.seed("sync_runs", [
+      { client_id: "gads-1", triggered_by: EERSTE_SYNC_BRON, status: "running", started_at: new Date(NU - 60_000).toISOString() },
+      { client_id: "gads-2", triggered_by: "api", status: "running", started_at: new Date(NU - LOPEND_BINNEN_MS - 60_000).toISOString() },
+    ]);
+    check("lopendeSync: een running-rij van een minuut geleden", (await lopendeSync(sb as never, "gads-1", NU)) !== null);
+    check("lopendeSync: een running-rij van ouder dan het venster telt niet (vastgelopen)", (await lopendeSync(sb as never, "gads-2", NU)) === null);
+    check("lopendeSync: leesfout blokkeert de knop niet", (await lopendeSync(kapotteSb() as never, "gads-1", NU)) === null);
+    const route = readFileSync(join(process.cwd(), "app/api/sync/route.ts"), "utf8");
+    const post = route.slice(route.indexOf("export async function POST"), route.indexOf("export async function GET"));
+    check("de route vraagt lopendeSync vóór syncClient en geeft 409", post.indexOf("lopendeSync(") > 0 && post.indexOf("lopendeSync(") < post.indexOf("syncClient(") && /status:\s*409/.test(post));
   }
 
   console.log("De route (bron)");
@@ -185,6 +284,7 @@ async function main() {
     const verwerk = post.indexOf("verwerkAccountKeuzes(");
     const plan = post.indexOf("planEersteSync(");
     check("POST plant de eerste sync, na het vastleggen", verwerk > 0 && plan > verwerk);
+    check("en wacht op het plan (de controles en de reservering) vóór het antwoord", /await planEersteSync\(/.test(post));
     check("met after uit next/server", /import\s*\{[^}]*\bafter\b[^}]*\}\s*from\s*"next\/server"/.test(bron) && /planEersteSync\([^;]*,\s*after\s*\)/.test(post));
     check("het plan in het antwoord (voor 'eerste synchronisatie loopt')", /Response\.json\(\{\s*resultaten:\s*uit\.resultaten,\s*eersteSync\s*\}\)/.test(post));
     check("bureau uit de sessie (toegang.agencyId)", /planEersteSync\(db,\s*\{\s*agencyId:\s*toegang\.agencyId/.test(post));
@@ -198,9 +298,22 @@ async function main() {
     check("niets: geen melding", eersteSyncTekst(0, 0) === null);
     check("nu: loopt op de achtergrond", String(eersteSyncTekst(2, 0)).startsWith("De eerste synchronisatie loopt nu op de achtergrond voor 2 klanten"));
     check("enkelvoud", String(eersteSyncTekst(1, 1)).includes("voor 1 klant,") && String(eersteSyncTekst(1, 1)).includes("1 andere klant volgt"));
-    check("nacht noemt 05:00 UTC", String(eersteSyncTekst(0, 4)).includes("4 andere klanten volgen in de nachtelijke synchronisatie (05:00 UTC)"));
-    check("leesEersteSync: een oudere server zonder veld geeft leeg", JSON.stringify(leesEersteSync(undefined)) === JSON.stringify({ nu: [], nacht: [] }));
-    check("leesEersteSync: alleen tekst", JSON.stringify(leesEersteSync({ nu: ["a", 3], nacht: "x" })) === JSON.stringify({ nu: ["a"], nacht: [] }));
+    check("nacht noemt 05:00 UTC", String(eersteSyncTekst(1, 4)).includes("4 andere klanten volgen in de nachtelijke synchronisatie (05:00 UTC)"));
+    check("alleen nacht: niet 'andere'", String(eersteSyncTekst(0, 2)).startsWith("De 2 nieuwe klanten volgen"), String(eersteSyncTekst(0, 2)));
+    check("nacht boven MAX_EEN_NACHT: 'de komende nachten', net als syncBelofte", String(eersteSyncTekst(0, MAX_EEN_NACHT + 1)).includes("komende nachten") && !String(eersteSyncTekst(0, MAX_EEN_NACHT)).includes("komende nachten"));
+    check("de reden staat erin", String(eersteSyncTekst(0, 1, ["dagplafond"])).includes("handmatige synchronisaties tellen mee") && String(eersteSyncTekst(0, 1, ["koppeling"])).includes("koppel opnieuw"));
+    check("leesEersteSync: een oudere server zonder veld geeft leeg", JSON.stringify(leesEersteSync(undefined)) === JSON.stringify({ nu: [], nacht: [], redenen: [] }));
+    check("leesEersteSync: alleen tekst en bekende redenen", JSON.stringify(leesEersteSync({ nu: ["a", 3], nacht: "x", redenen: ["dagplafond", "verzonnen"] })) === JSON.stringify({ nu: ["a"], nacht: [], redenen: ["dagplafond"] }));
+    check("syncBelofte zonder knop verwijst niet naar een knop", !syncBelofte(3, false).includes("hieronder") && syncBelofte(3).includes("hieronder") && syncBelofte(MAX_SYNC_ALLE + 1, false).includes(`tot ${MAX_SYNC_ALLE}`));
+  }
+
+  console.log("Het scherm (bron)");
+  {
+    const ui = readFileSync(join(process.cwd(), "components/settings/google-accounts-sectie.tsx"), "utf8");
+    check("de handmatige reeks laat nu EN nacht weg (anders gaat de gespaarde quota alsnog op)", /new Set\(\[\.\.\.eersteSync\.nu, \.\.\.eersteSync\.nacht\]\)/.test(ui) && /const lijst = zelfTeSyncenLijst\.slice\(0, MAX_SYNC_ALLE\)/.test(ui));
+    check("de knop per account staat niet blijvend uit voor de eerste sync (de route geeft 409 zolang hij loopt)", !/syncUit=\{[^}]*eersteSync/.test(ui));
+    check("syncBelofte alleen voor wat zelf te syncen is, met of zonder knop", /syncBelofte\(zelfTeSyncen, zelfTeSyncen <= MAX_SYNC_ALLE\)/.test(ui) && !/syncBelofte\(nieuweKlanten\.length\)/.test(ui));
+    check("de melding krijgt de redenen", /eersteSyncTekst\(eersteSync\.nu\.length, eersteSync\.nacht\.length, eersteSync\.redenen\)/.test(ui));
   }
 
   console.log(`\n${passed} geslaagd, ${failed} gefaald`);

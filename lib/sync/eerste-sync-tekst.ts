@@ -1,25 +1,51 @@
 // Wat het accountscherm zegt over de automatische eerste synchronisatie (lib/sync/eerste-sync.ts).
 // Zonder serverimports, zodat de pagina hem kan laden.
 
+import { MAX_EEN_NACHT } from "@/lib/tenancy/google-accountkeuze-tekst";
+import type { NachtReden } from "./eerste-sync";
+
 /** De vorm die POST /api/connections/google-ads/accounts teruggeeft als `eersteSync`. */
-export interface EersteSyncAntwoord { nu: string[]; nacht: string[] }
+export interface EersteSyncAntwoord { nu: string[]; nacht: string[]; redenen: NachtReden[] }
+
+const REDENEN: readonly NachtReden[] = ["per_keer", "dagplafond", "actief", "koppeling", "planning"];
 
 /** Leest `eersteSync` uit een antwoord; iets anders (een oudere server) geeft leeg. */
 export function leesEersteSync(v: unknown): EersteSyncAntwoord {
-  const o = (v && typeof v === "object" ? v : {}) as { nu?: unknown; nacht?: unknown };
+  const o = (v && typeof v === "object" ? v : {}) as { nu?: unknown; nacht?: unknown; redenen?: unknown };
   const lijst = (x: unknown) => (Array.isArray(x) ? x.filter((s): s is string => typeof s === "string") : []);
-  return { nu: lijst(o.nu), nacht: lijst(o.nacht) };
+  return {
+    nu: lijst(o.nu),
+    nacht: lijst(o.nacht),
+    redenen: lijst(o.redenen).filter((r): r is NachtReden => (REDENEN as readonly string[]).includes(r)),
+  };
 }
 
+/** Waarom er klanten naar de nacht gaan, in gewone taal. */
+const REDEN_TEKST: Record<NachtReden, string> = {
+  per_keer: "er starten er hoogstens drie per keer",
+  dagplafond: "Google staat per dag maar een beperkt aantal opvragingen toe en het deel voor overdag is vandaag op (ook handmatige synchronisaties tellen mee)",
+  actief: "er lopen al andere eerste synchronisaties",
+  koppeling: "de Google-koppeling van je bureau werkt nu niet; koppel opnieuw, anders lukt ook de nachtelijke synchronisatie niet",
+  planning: "de achtergrondsynchronisatie kon nu niet worden ingepland",
+};
+
 /** De melding; null als er niets automatisch gestart of uitgesteld is. */
-export function eersteSyncTekst(nu: number, nacht: number): string | null {
+export function eersteSyncTekst(nu: number, nacht: number, redenen: readonly NachtReden[] = []): string | null {
   if (nu <= 0 && nacht <= 0) return null;
   const delen: string[] = [];
   if (nu > 0) {
     delen.push(`De eerste synchronisatie loopt nu op de achtergrond voor ${nu === 1 ? "1 klant" : `${nu} klanten`}, een paar minuten per klant. Je hoeft niets te doen; de cijfers verschijnen vanzelf.`);
   }
   if (nacht > 0) {
-    delen.push(`${nacht === 1 ? "1 andere klant volgt" : `${nacht} andere klanten volgen`} in de nachtelijke synchronisatie (05:00 UTC): Google staat per dag maar een beperkt aantal opvragingen toe.`);
+    const wie = nu > 0
+      ? (nacht === 1 ? "1 andere klant volgt" : `${nacht} andere klanten volgen`)
+      : (nacht === 1 ? "De nieuwe klant volgt" : `De ${nacht} nieuwe klanten volgen`);
+    // Dezelfde grens als syncBelofte: boven MAX_EEN_NACHT belooft de tekst geen enkele nacht.
+    const wanneer = nacht <= MAX_EEN_NACHT
+      ? "in de nachtelijke synchronisatie (05:00 UTC)"
+      : "in de nachtelijke synchronisaties van de komende nachten (vanaf 05:00 UTC)";
+    const waarom = redenen.map((r) => REDEN_TEKST[r]).filter(Boolean);
+    delen.push(`${wie} ${wanneer}${waarom.length > 0 ? `: ${waarom.join("; ")}` : ""}.`);
   }
   return delen.join(" ");
 }
