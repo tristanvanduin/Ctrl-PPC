@@ -85,7 +85,7 @@ import { IndelingEditor } from "./indeling-editor";
 import { KanaalIndelingEditor } from "./kanaal-indeling-editor";
 import { KANAAL_TABS, type KanaalBlokContext } from "@/lib/indeling/kanaal-catalogus";
 import {
-  KANAAL_INDELING_PARAM, kanaalIndelingUitUrl, kanaalRasterTekst, kiesKanaalIndeling, voorKijkerKanaal, type KanaalBlokInstelling,
+  KANAAL_INDELING_PARAM, kanaalIndelingUitUrl, kanaalLijstVoorPagina, kanaalRasterTekst, kiesKanaalIndeling, voorKijkerKanaal, type KanaalBlokInstelling,
 } from "@/lib/indeling/kanaal-indeling";
 import { useAccess } from "@/lib/auth/use-access";
 import { GeenBeursfilter } from "./geen-beursfilter";
@@ -650,22 +650,28 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
     setKanaalEditorOpen(false);
     setKanaalConcept(null);
   }
+  // Komt de pagina op een kanaal uit, dan was ?editor=open voor de kanaal-editor, en niet ook voor de
+  // Overzicht-editor: die bleef anders op open staan en ging bij een latere klik op Alle kanalen
+  // ongevraagd open (ook nadat de kanaal-editor gesloten was).
   if (kanaalEditorWacht && kanalen !== null) {
     setKanaalEditorWacht(false);
-    if (kanaalEditorSleutel !== null) setKanaalEditorOpen(true);
+    if (kanaalEditorSleutel !== null) { setKanaalEditorOpen(true); setEditorOpen(false); }
   }
   const kanaalContext: KanaalBlokContext = { beurs: !!upcomingEdition, geoClone: !!geoClone };
   const kanaalBeurs = kanaalContext.beurs;
   const kanaalGeoClone = kanaalContext.geoClone;
+  const kanalenGelezen = indeling.kanalenGelezen;
   const kanaalTekst = useMemo(() => {
     const ctx: KanaalBlokContext = { beurs: kanaalBeurs, geoClone: kanaalGeoClone };
     return Object.fromEntries(KANAAL_TABS.map((k) => {
+      // Een viewer: dicht zolang de kanaalrijen niet gelezen zijn, en de adresbalk mag de geldende
+      // lijst alleen inperken (kanaalLijstVoorPagina, kop daarvan).
       const lijst = kanaalEditorOpen && kanaalEditorVoor === k && kanaalConcept
-        ? kanaalConcept
-        : kiesKanaalIndeling({ url: kanaalIndelingUitUrl(k, k === channel ? kanaalParam : null, indelingParam), keuze: indeling.kanaalKeuze[k], bureau: indeling.kanaalBureau[k] }).blokken;
-      return [k, kanaalRasterTekst(k, kijker ? voorKijkerKanaal(k, lijst) : lijst, indelingWeergave, ctx)];
+        ? (kijker ? voorKijkerKanaal(k, kanaalConcept) : kanaalConcept)
+        : kanaalLijstVoorPagina(k, { url: kanaalIndelingUitUrl(k, k === channel ? kanaalParam : null, indelingParam), keuze: indeling.kanaalKeuze[k], bureau: indeling.kanaalBureau[k], kijker, gelezen: kanalenGelezen });
+      return [k, kanaalRasterTekst(k, lijst, indelingWeergave, ctx)];
     })) as Record<Kanaal, string | null>;
-  }, [kanaalEditorOpen, kanaalEditorVoor, kanaalConcept, channel, kanaalParam, indelingParam, indeling.kanaalKeuze, indeling.kanaalBureau, kijker, indelingWeergave, kanaalBeurs, kanaalGeoClone]);
+  }, [kanaalEditorOpen, kanaalEditorVoor, kanaalConcept, channel, kanaalParam, indelingParam, indeling.kanaalKeuze, indeling.kanaalBureau, kijker, kanalenGelezen, indelingWeergave, kanaalBeurs, kanaalGeoClone]);
   // Aanpassen op een kanaaltabblad: dezelfde rechten als op het Overzicht (Growth+ en settings:write),
   // en alleen als de kanaalrijen gelezen zijn: niet te lezen is niet niets gekozen, en anders
   // overschreef Opslaan een keuze die niet te zien was.
@@ -1377,6 +1383,7 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
           bron={kanaalGeldend[channel].bron}
           context={kanaalContext}
           rechten={indeling.rechten}
+          bureaustandaardStaat={indeling.kanaalBureau[channel] !== undefined}
           onConcept={setKanaalConcept}
           onSluit={() => setKanaalEditorOpen(false)}
           slaOp={(blokken) => indeling.slaKanaalOp(channel, blokken)}

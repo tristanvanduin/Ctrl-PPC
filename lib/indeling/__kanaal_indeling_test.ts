@@ -17,7 +17,7 @@ import {
   kanaalBlokken, kanaalBlokkenMetData, kanaalDefinitie, kanaalIdsUitTekst, vergrendeldInStandaard, type KanaalBlokContext, type KanaalBlokId,
 } from "./kanaal-catalogus";
 import {
-  isKanaalStandaardOpmaak, kanaalIndelingUitUrl, kanaalRasterTekst, kiesKanaalIndeling, leesKanaalIndeling, valideerKanaalIndeling,
+  isKanaalStandaardOpmaak, kanaalIndelingUitUrl, kanaalLijstVoorPagina, kanaalRasterTekst, kiesKanaalIndeling, leesKanaalIndeling, valideerKanaalIndeling,
   voorKijkerKanaal, voorKlantVanKanaal, type KanaalBlokInstelling,
 } from "./kanaal-indeling";
 import {
@@ -241,6 +241,14 @@ console.log("[4] de keten, de adresbalk en standaard-gelijk");
     for (const w of ["oud", "nieuw"] as const) {
       const ander = w === "oud" ? "nieuw" : "oud";
       check(`${kn} ${w}: de eigen standaard als lijst tekent de standaardopmaak`, isKanaalStandaardOpmaak(kn, als(KANAAL_STANDAARD[kn][w]), w, VOL));
+      // Het pad dat client-dashboard gebruikt: de rastertekst, niet alleen de vraag ervoor.
+      check(`${kn} ${w}: de eigen standaard als lijst geeft rastertekst null (de JSX van nu)`, kanaalRasterTekst(kn, als(KANAAL_STANDAARD[kn][w]), w, VOL) === null);
+      check(`${kn} ${w}: met voorKlant op elk blok ook null`, kanaalRasterTekst(kn, KANAAL_STANDAARD[kn][w].map((id) => ({ id, voorKlant: true })), w, VOL) === null);
+      if (KANAAL_STANDAARD[kn][w].includes("beursweken")) {
+        const zonderBw = als(KANAAL_STANDAARD[kn][w].filter((id) => id !== "beursweken"));
+        check(`${kn} ${w}: zonder beurs is de standaard zonder beursweken rastertekst null`, kanaalRasterTekst(kn, zonderBw, w, { beurs: false, geoClone: false }) === null);
+        check(`${kn} ${w}: met een beurs is diezelfde lijst een raster`, kanaalRasterTekst(kn, zonderBw, w, VOL) !== null);
+      }
       check(`${kn} ${w}: de standaard van de andere weergave is een raster`, !isKanaalStandaardOpmaak(kn, als(KANAAL_STANDAARD[kn][ander]), w, VOL));
       check(`${kn} ${w}: null is de standaardopmaak`, isKanaalStandaardOpmaak(kn, null, w, VOL) && kanaalRasterTekst(kn, null, w, VOL) === null);
       check(`${kn} ${w}: één blok minder is een raster`, !isKanaalStandaardOpmaak(kn, als(KANAAL_STANDAARD[kn][w].slice(1)), w, VOL));
@@ -277,6 +285,32 @@ console.log("[5] de viewer");
   check("het antwoord: zonder kanalen niet gelezen en niet gevraagd (de hook vraagt het zelf)", !zonder.gelezen && !zonder.gevraagd);
   check("het antwoord: rommel per kanaal valt weg", gelijk(kanaalIndelingenUitAntwoord(true, { kanalen: { keuze: { meta: "x", tiktok: [{ id: "geo" }], microsoft: [{ id: "geo" }] }, bureaustandaard: { google: [{ id: "zoektermen" }] } } }),
     { keuze: {}, bureau: { google: [{ id: "zoektermen" }] }, gelezen: true, gevraagd: true }));
+}
+
+// ── [5b] de viewer op de pagina: dicht tot gelezen, de adresbalk perkt alleen in ─────────────────
+console.log("[5b] de viewer op de pagina");
+{
+  const p = (over: Partial<Parameters<typeof kanaalLijstVoorPagina>[1]>) =>
+    kanaalLijstVoorPagina("google", { url: null, keuze: undefined, bureau: undefined, kijker: true, gelezen: true, ...over });
+  // De server gaf de viewer de bureaustandaard zonder pacing (het bureau zette pacing op niet voor klant).
+  const vanServer: KanaalBlokInstelling[] = KANAAL_STANDAARD.google.nieuw.filter((id) => id !== "pacing").map((id) => ({ id }));
+  check("viewer, ?kanaalindeling=standaard: de geldende lijst, geen standaardopmaak met pacing",
+    gelijk(p({ url: "standaard", bureau: vanServer }), vanServer) && kanaalRasterTekst("google", p({ url: "standaard", bureau: vanServer }), "nieuw", VOL) !== null);
+  check("viewer, ?kanaalindeling=blokken:pacing,geo: alleen geo (pacing staat niet in de geldende lijst)",
+    gelijk(p({ url: [{ id: "pacing" }, { id: "geo" }], bureau: vanServer }), [{ id: "geo" }]));
+  check("viewer, adresbalk perkt in en volgt zijn volgorde", gelijk(p({ url: [{ id: "verloop" }, { id: "geo" }], bureau: vanServer }), [{ id: "verloop" }, { id: "geo" }]));
+  check("viewer, voorKlant komt uit de geldende lijst, niet uit de adresbalk",
+    gelijk(p({ url: [{ id: "geo", voorKlant: true }], keuze: [{ id: "geo" }, { id: "zoektermen", voorKlant: true }] }), [{ id: "geo" }]));
+  check("viewer, zonder adresbalk: de geldende lijst", gelijk(p({ keuze: [{ id: "geo" }] }), [{ id: "geo" }]));
+  check("viewer zonder geldende lijst: de adresbalk zoals voor iedereen, zonder wat standaard niet voor klant is",
+    p({ url: "standaard" }) === null && gelijk(p({ url: [{ id: "zoektermen" }, { id: "pacing" }] }), [{ id: "pacing" }]) && p({}) === null);
+  check("viewer, kanaalrijen niet gelezen: een leeg raster (dicht), niet de productstandaard",
+    gelijk(p({ gelezen: false }), []) && kanaalRasterTekst("google", p({ gelezen: false }), "nieuw", VOL) === "");
+  check("viewer, niet gelezen, ook met ?kanaalindeling=standaard: dicht", gelijk(p({ gelezen: false, url: "standaard" }), []));
+  check("geen viewer: de gewone keten, de adresbalk voorop, ook niet gelezen",
+    kanaalLijstVoorPagina("google", { url: "standaard", keuze: [{ id: "geo" }], bureau: undefined, kijker: false, gelezen: false }) === null
+    && gelijk(kanaalLijstVoorPagina("google", { url: null, keuze: [{ id: "geo" }], bureau: undefined, kijker: false, gelezen: true }), [{ id: "geo" }])
+    && gelijk(kanaalLijstVoorPagina("google", { url: [{ id: "zoektermen" }], keuze: null, bureau: undefined, kijker: false, gelezen: true }), [{ id: "zoektermen" }]));
 }
 
 // ── [7] de editor-staat ─────────────────────────────────────────────────────────────────────────
@@ -331,14 +365,17 @@ console.log("[10] client-dashboard en de kanaaltaal");
     /kanaalEditorOpen && magAanpassenKanaal && activeTab === "dashboard" && channel !== "blended" && \(\s*<KanaalIndelingEditor/.test(dash));
   check("aanpassen op een kanaal: rechten.eigen, geen viewer, en de kanaalrijen gelezen",
     /const magAanpassenKanaal = indeling\.rechten\.eigen && !kijker && indeling\.kanalenGelezen;/.test(dash));
-  check("de viewer krijgt ook in de browser niets verborgens (ook bij een onbekende rol)",
-    /kanaalRasterTekst\(k, kijker \? voorKijkerKanaal\(k, lijst\) : lijst, indelingWeergave, ctx\)/.test(dash));
+  check("de viewer krijgt ook in de browser niets verborgens (ook bij een onbekende rol): kanaalLijstVoorPagina met kijker en gelezen",
+    /kanaalLijstVoorPagina\(k, \{ url: kanaalIndelingUitUrl\(k, k === channel \? kanaalParam : null, indelingParam\), keuze: indeling\.kanaalKeuze\[k\], bureau: indeling\.kanaalBureau\[k\], kijker, gelezen: kanalenGelezen \}\)/.test(dash)
+    && /const kanalenGelezen = indeling\.kanalenGelezen;/.test(dash)
+    && /\? \(kijker \? voorKijkerKanaal\(k, kanaalConcept\) : kanaalConcept\)/.test(dash)
+    && /return \[k, kanaalRasterTekst\(k, lijst, indelingWeergave, ctx\)\];/.test(dash));
   check("?kanaalindeling= alleen voor het getoonde kanaal, ?indeling= voor allemaal",
     /kanaalIndelingUitUrl\(k, k === channel \? kanaalParam : null, indelingParam\)/.test(dash));
   check("een wissel van kanaal of tabblad sluit de kanaal-editor en gooit het concept weg",
     /if \(kanaalEditorSleutel !== kanaalEditorVoor\) \{\s*setKanaalEditorVoor\(kanaalEditorSleutel\);\s*setKanaalEditorOpen\(false\);\s*setKanaalConcept\(null\);\s*\}/.test(dash));
-  check("?editor=open opent de kanaal-editor alleen als de pagina op een kanaal uitkomt (niet later bij een klik)",
-    /if \(kanaalEditorWacht && kanalen !== null\) \{\s*setKanaalEditorWacht\(false\);\s*if \(kanaalEditorSleutel !== null\) setKanaalEditorOpen\(true\);\s*\}/.test(dash)
+  check("?editor=open opent de kanaal-editor alleen als de pagina op een kanaal uitkomt (niet later bij een klik), en dan niet ook de Overzicht-editor",
+    /if \(kanaalEditorWacht && kanalen !== null\) \{\s*setKanaalEditorWacht\(false\);\s*if \(kanaalEditorSleutel !== null\) \{ setKanaalEditorOpen\(true\); setEditorOpen\(false\); \}\s*\}/.test(dash)
     && /const \[kanaalEditorOpen, setKanaalEditorOpen\] = useState\(false\);/.test(dash));
   check("de kanaalbalk naast de aanpasbalk, in beide weergaven", (dash.match(/\{activeTab === "dashboard" && kanaalAanpasbalk\}/g) ?? []).length === 2);
   check("de band en de bovenkant houden de kanaaltaal zoals nu", /taal=\{indeling\.taal\}/.test(dash));

@@ -11,6 +11,10 @@
 //                             pakket verliest, moet zijn eigen indeling nog kunnen loslaten);
 //   bureaustandaard per kanaal indeling:bureau (alleen admin) en de bureaugrens
 //                             (weigeringVoorBureaustandaard), en het pakket. Eerst een proefrun.
+//   bureau terug naar standaard  { doel: "bureau", volgen: true }: hetzelfde recht en dezelfde grens,
+//                             NIET het pakket (zoals volgen bij de klant). Een volg-rij voor het bureau
+//                             (client_id null, blokken []), alleen als er voor dit kanaal een
+//                             bureaustandaard staat; de klanten met een eigen indeling houden die.
 // Het pakket geldt ook met de toegangscontrole uit (`user` null): het is geen login-regel.
 //
 // MIGRATIE 120. Zonder de verruimde check op `tab` faalt het opslaan van een lijst op de database: dan
@@ -22,7 +26,7 @@ import { canAccessClient } from "@/lib/auth/roles";
 import { magBureau } from "@/lib/auth/bureaugrens";
 import { KANAAL_NAAM } from "@/lib/kanalen/beschikbaar";
 import { magEigenIndeling, GEEN_EIGEN_INDELING_TEKST } from "@/lib/chat/toegang";
-import { bureausVanKlanten, kiesBureau, leesKanaalKeuzes, schrijfKanaalBureaustandaard, schrijfKanaalKeuzes } from "./keuze-opslag";
+import { bureausVanKlanten, kiesBureau, leesKanaalKeuzes, schrijfKanaalBureaustandaard, schrijfKanaalKeuzes, volgKanaalBureaustandaard } from "./keuze-opslag";
 import { klantenVanBureau } from "./bureau-klanten";
 import { telProefrun, type TelbareKeuze } from "./bureaustandaard";
 import { isKanaalTab } from "./kanaal-catalogus";
@@ -51,7 +55,7 @@ export async function verwerkKanaalAanvraag(db: SupabaseClient, user: IndelingGe
   const volgen = body.volgen === true;
   const doel = body.doel === "bureau" ? "bureau" : "klant";
   let blokken: KanaalBlokInstelling[] = [];
-  if (!volgen || doel === "bureau") {
+  if (!volgen) {
     const v = valideerKanaalIndeling(kanaal, { blokken: body.blokken });
     if (!v.ok) return fout(400, v.fout);
     blokken = v.blokken;
@@ -74,6 +78,14 @@ export async function verwerkKanaalAanvraag(db: SupabaseClient, user: IndelingGe
     if (user) {
       const w = weigeringVoorBureaustandaard(user, bureau);
       if (w) return fout(w.status, w.error);
+    }
+    // Het bureau terug naar de productstandaard: geen lijst, geen pakket, geen proefrun (er verandert
+    // alleen iets voor de klanten die de bureaustandaard volgen; wie een eigen indeling heeft, houdt die).
+    if (volgen) {
+      const v = await volgKanaalBureaustandaard(db, { agencyId: bureau, kanaal, door: user?.id ?? null });
+      if (v.fout?.soort === "kan_niet") return { status: 409, body: { error: v.fout.melding } };
+      if (v.fout) return fout(500, `Opslaan mislukt: ${v.fout.melding}`);
+      return { status: 200, body: { opgeslagen: true, kanaal, volgen: true, verwijderd: v.verwijderd } };
     }
     const pakket = await pakketMag(db, bureau);
     if (pakket) return pakket;

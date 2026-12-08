@@ -39,7 +39,9 @@
 // geen kanaal-Overzicht). VERGRENDELD_IN_KANAALSTANDAARD is daarom voor alle vier de kanalen leeg; de
 // regel is wel dezelfde als op het Overzicht, zodat een merkteken dat later op een kanaal-Overzicht komt
 // vanzelf vergrendelt. De campagnetabel draagt zijn merktekens wel (campagnes-totaal-*) en is daarom als
-// galerijblok vergrendeld (het slotje in de editor); hij staat niet in de standaard.
+// `vergrendeld` gemarkeerd; hij staat niet in de standaard, dus vast zit hij nergens (isVastKanaal) en de
+// editor toont bij hem geen slotje. Eis (4) toetst op de kanaaltabs vandaag dus niets: geen enkel
+// standaardblok van een kanaal-Overzicht draagt een data-cijfer.
 
 import type { Kanaal } from "@/lib/kanalen/beschikbaar";
 import { MAX_BLOKKEN, type Maat, type Weergave } from "./catalogus";

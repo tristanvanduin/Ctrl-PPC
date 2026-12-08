@@ -33,7 +33,7 @@ const MAAT_LABEL = { S: "smal", M: "half", L: "breed" } as const;
 /** Wat er in het paneel met Tab bereikbaar is, voor de focusval. */
 const FOCUSBAAR = 'button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
-export function KanaalIndelingEditor({ clientId, klantNaam, kanaal, weergave, begin, bron, context, rechten, onConcept, onSluit, slaOp, volg, onBureauOpgeslagen }: {
+export function KanaalIndelingEditor({ clientId, klantNaam, kanaal, weergave, begin, bron, context, rechten, bureaustandaardStaat, onConcept, onSluit, slaOp, volg, onBureauOpgeslagen }: {
   clientId: string;
   klantNaam: string;
   kanaal: Kanaal;
@@ -44,6 +44,8 @@ export function KanaalIndelingEditor({ clientId, klantNaam, kanaal, weergave, be
   bron: KanaalIndelingBron;
   context: KanaalBlokContext;
   rechten: IndelingRechten;
+  /** Staat er voor dit kanaal een bureaustandaard? Dan kan een beheerder het bureau terugzetten. */
+  bureaustandaardStaat: boolean;
   /** Het live voorbeeld op het tabblad; null = geen concept meer (gesloten). */
   onConcept: (blokken: KanaalBlokInstelling[] | null) => void;
   onSluit: () => void;
@@ -132,6 +134,26 @@ export function KanaalIndelingEditor({ clientId, klantNaam, kanaal, weergave, be
     }
   }
 
+  // Het bureau terug naar de productstandaard van dit kanaal (een volg-rij voor het bureau). Wie een
+  // eigen indeling heeft, houdt die; zonder proefrun, want er komt niets nieuws bij.
+  async function bureauNaarStandaard() {
+    setBezig(true);
+    setFout(null);
+    try {
+      const res = await fetch("/api/indeling/kanaal", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ clientId, kanaal, doel: "bureau", volgen: true }),
+      }).catch(() => null);
+      const data = (await res?.json().catch(() => null)) as { error?: string } | null;
+      if (!res || !res.ok) { setFout(data?.error ?? (res ? `Mislukt (${res.status})` : "Geen verbinding.")); return; }
+      onBureauOpgeslagen();
+      sluit();
+    } finally {
+      setBezig(false);
+    }
+  }
+
   const sleepStart = (i: number) => (e: DragEvent) => { setSleept(i); e.dataTransfer.effectAllowed = "move"; };
   const sleepOver = (e: DragEvent) => { e.preventDefault(); e.dataTransfer.dropEffect = "move"; };
   const laatVallen = (i: number) => (e: DragEvent) => {
@@ -195,7 +217,10 @@ export function KanaalIndelingEditor({ clientId, klantNaam, kanaal, weergave, be
                         aria-label={vast ? `${def.naam} kan niet uit de standaard` : `${def.naam} uitzetten`} />
                       <span className="truncate font-medium">{def.naam}</span>
                       <span className="shrink-0 text-micro text-muted-foreground">{MAAT_LABEL[def.maat]}</span>
-                      {def.vergrendeld && (
+                      {/* Het slotje alleen als het blok hier ook echt vast zit (isVastKanaal): een blok dat
+                          merktekens draagt maar niet in de standaard staat (vandaag elk kanaalblok), kan
+                          gewoon weg, en een slotje naast een vinkje dat werkt sprak zichzelf tegen. */}
+                      {vast && (
                         <span title="Draagt de merktekens van de cijfercontrole" className="shrink-0 text-muted-foreground">
                           <Lock className="h-3.5 w-3.5" aria-label="vergrendeld" />
                         </span>
@@ -268,6 +293,12 @@ export function KanaalIndelingEditor({ clientId, klantNaam, kanaal, weergave, be
                   <input type="checkbox" checked={ookEigen} onChange={(e) => { setOokEigen(e.target.checked); setProef(null); }} />
                   Ook toepassen op klanten met een eigen indeling voor {naamKanaal}
                 </label>
+                {bureaustandaardStaat && (
+                  <button type="button" data-bureau-naar-standaard disabled={bezig} onClick={bureauNaarStandaard}
+                    className="rounded-lg border border-border px-2 py-1 text-meta font-medium text-brand-gray disabled:opacity-40">
+                    Bureau terug naar de standaard voor {naamKanaal}
+                  </button>
+                )}
                 {proef && <p data-bureau-proefrun className="rounded-lg border border-border bg-gray-50/70 px-2 py-1.5 text-meta text-brand-gray">Proefrun, nog niets opgeslagen: {kanaalProefrunZin(proef, ookEigen, naamKanaal)}</p>}
               </div>
             )}

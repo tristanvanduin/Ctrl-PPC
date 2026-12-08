@@ -236,6 +236,37 @@ async function main(): Promise<void> {
       JSON.stringify([r, nieuw]));
     const na = await leesKanaalKeuzes(als(db), ["k2"]);
     check("en daarna volgt die klant", !na.keuzes.get("k2")?.meta);
+    // Het bureau terug naar de productstandaard van een kanaal (volgen met doel bureau).
+    {
+      const bdb = database();
+      const admin = gebruiker({ role: "admin" });
+      const terug = { clientId: "k1", kanaal: "google", doel: "bureau", volgen: true };
+      let t = await verwerkKanaalAanvraag(als(bdb), admin, terug);
+      check("bureau terug zonder bureaustandaard: 200, niets geschreven", t.status === 200 && t.body.verwijderd === false && rijen(bdb).length === 0, JSON.stringify(t));
+      await schrijfKanaalBureaustandaard(als(bdb), { agencyId: "A", kanaal: "google", blokken: [{ id: "pacing" }], door: null });
+      await schrijfKanaalBureaustandaard(als(bdb), { agencyId: "A", kanaal: "meta", blokken: [{ id: "geo" }], door: null });
+      await schrijfKanaalKeuzes(als(bdb), [{ clientId: "k2", kanaal: "google", blokken: [{ id: "zoektermen" }] }], { bureauVan, door: null });
+      t = await verwerkKanaalAanvraag(als(bdb), gebruiker(), terug);
+      check("bureau terug als performance marketeer: 403", t.status === 403, JSON.stringify(t));
+      t = await verwerkKanaalAanvraag(als(bdb), gebruiker({ role: "admin", scope: ["kb"], agencyIds: ["B"] }), { ...terug, clientId: "kb" });
+      check("bureau terug voor een ander bureau verandert niets aan A", (await leesKanaalBureaustandaarden(als(bdb), ["A"])).standaarden.get("A")?.google !== undefined, JSON.stringify(t));
+      t = await verwerkKanaalAanvraag(als(bdb), gebruiker({ role: "admin", scope: ["k1", "k2", "kb"], agencyIds: ["B"] }), terug);
+      check("bureau terug voor een klant van een bureau dat niet het jouwe is: 403", t.status === 403, JSON.stringify(t));
+      bdb.tables.agencies = [{ id: "A", licentie: "basis" }];
+      t = await verwerkKanaalAanvraag(als(bdb), admin, terug);
+      const st = await leesKanaalBureaustandaarden(als(bdb), ["A"]);
+      check("bureau terug als admin (ook met pakket basis): 200, een volg-rij voor het bureau",
+        t.status === 200 && t.body.verwijderd === true && rijen(bdb).at(-1)?.client_id === null && rijen(bdb).at(-1)?.tab === "google" && gelijk(rijen(bdb).at(-1)?.blokken, []), JSON.stringify(t));
+      check("daarna: geen bureaustandaard Google meer, Meta blijft", st.standaarden.get("A")?.google === undefined && gelijk(st.standaarden.get("A")?.meta?.blokken, [{ id: "geo" }]), JSON.stringify([...st.standaarden]));
+      const k2 = await leesKanaalKeuzes(als(bdb), ["k2"]);
+      check("de klant met een eigen indeling houdt die", gelijk(k2.keuzes.get("k2")?.google?.blokken, [{ id: "zoektermen" }]));
+      const tel = rijen(bdb).length;
+      t = await verwerkKanaalAanvraag(als(bdb), admin, terug);
+      check("nog een keer: geen loze rij", t.status === 200 && t.body.verwijderd === false && rijen(bdb).length === tel);
+      const zonder = database({ met120: false });
+      t = await verwerkKanaalAanvraag(als(zonder), admin, terug);
+      check("zonder migratie 120: geen bureaustandaard te lezen, dus niets en geen fout", t.status === 200 && rijen(zonder).length === 0, JSON.stringify(t));
+    }
     db = database({ met120: false });
     r = await verwerkKanaalAanvraag(als(db), gebruiker(), meta());
     check("zonder migratie 120: 409 met de reden", r.status === 409 && r.body.error === MIGRATIE_120_TEKST, JSON.stringify(r));

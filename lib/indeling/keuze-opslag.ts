@@ -554,3 +554,28 @@ export async function schrijfKanaalBureaustandaard(
   });
   return error ? kanaalSchrijfFout(error) : null;
 }
+
+/**
+ * Het bureau terug op de productstandaard van dit kanaaltabblad: een volg-rij met client_id null
+ * (blokken []), alleen als er voor dat kanaal NU een bureaustandaard staat. Anders niets: geen loze
+ * rijen, en zonder tabel of zonder migratie 120 staat er geen bureaustandaard, dus ook geen fout. De
+ * eerdere versie blijft bewaard (alleen toevoegen), zodat een herstelknop per kanaal hem later terug
+ * kan zetten. `verwijderd` zegt of er een volg-rij geschreven is.
+ */
+export async function volgKanaalBureaustandaard(
+  db: SupabaseClient,
+  st: { agencyId: string; kanaal: Kanaal; door: string | null },
+): Promise<{ fout: SchrijfFout | null; verwijderd: boolean }> {
+  const huidig = await leesKanaalBureaustandaarden(db, [st.agencyId]);
+  if (huidig.error) return { fout: { soort: "opslag", melding: huidig.error }, verwijderd: false };
+  if (!huidig.standaarden.get(st.agencyId)?.[st.kanaal]) return { fout: null, verwijderd: false };
+  const { error } = await db.from(INDELING_TABEL).insert({
+    agency_id: st.agencyId,
+    client_id: null,
+    tab: st.kanaal,
+    sjabloon: "standaard",
+    blokken: [],
+    aangemaakt_door: st.door,
+  });
+  return error ? { fout: kanaalSchrijfFout(error), verwijderd: false } : { fout: null, verwijderd: true };
+}

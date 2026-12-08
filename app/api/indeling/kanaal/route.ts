@@ -14,6 +14,9 @@ import { verwerkKanaalAanvraag } from "@/lib/indeling/kanaal-aanvraag";
  *                                                       de bureaustandaard van het bureau van de klant
  *                                                       voor dit kanaal (alleen admin, Growth+); met
  *                                                       `proef: true` alleen de telling
+ *   POST { clientId, kanaal, doel: "bureau", volgen: true }
+ *                                                       het bureau terug naar de productstandaard van
+ *                                                       dit kanaal (alleen admin, geen pakket nodig)
  *
  * TOEGANG. De poortwachter eist voor een POST zonder eigen regel settings:write. De route schrijft met
  * de service-rol en toetst dus zelf: de scope (hieronder, letterlijk), en in lib/indeling/kanaal-aanvraag.ts

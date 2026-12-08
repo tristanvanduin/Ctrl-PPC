@@ -21,6 +21,7 @@ import { LinkedInView } from "../../components/dashboard/linkedin-view";
 import { MicrosoftView } from "../../components/dashboard/microsoft-view";
 import { IndelingRaster, KanaalIndelingRaster, RasterCellen } from "../../components/dashboard/indeling-raster";
 import { IndelingBalk } from "../../components/dashboard/indeling-balk";
+import { KanaalIndelingEditor } from "../../components/dashboard/kanaal-indeling-editor";
 import type { BlokContext } from "./catalogus";
 
 let passed = 0, failed = 0;
@@ -86,17 +87,28 @@ function functie(s: string, kop: string): string {
   const b = rest.search(/\n(export )?(function|const|interface|type) /);
   return kop + (b < 0 ? rest : rest.slice(0, b));
 }
-/** De functie zonder wat fase 7 erin zette: merktekens, de prop `indeling`, de rasterregel(s). Witruimte samengeperst. */
+/**
+ * De functie zonder wat fase 7 erin zette: merktekens, de prop `indeling`, de rasterregel(s). Witruimte samengeperst.
+ * Alleen de twee EXACTE regels van fase 7 vallen weg (`const rasterIds = kanaalIdsUitTekst(...)` en de
+ * `if (rasterIds !== null...) return <...Raster`-regel), niet elke regel met rasterIds: anders viel een
+ * latere wijziging aan de standaardtak op zo'n regel buiten de hash.
+ */
+const FASE7_REGEL = [
+  /^\s*const rasterIds = kanaalIdsUitTekst\("(google|meta|linkedin|microsoft)", indeling\);\s*$/,
+  /^\s*if \(rasterIds !== null( && !geoClone)?\) return <(GoogleRaster |ChannelDataProvider clientId=\{clientId\} channel="[a-z]+"><KanaalRaster )/,
+];
 function normaliseer(t: string): string {
   return t
     .replace(/\{\/\* kblok-(oud|nieuw):[a-z]+ \*\/\}/g, "")
     .replace(/\(rasterIds === null \|\| rasterIds\.includes\("gezondheid"\)\) && /g, "")
-    .split("\n").filter((r) => !/rasterIds/.test(r) && !/^\s*indeling\?: string \| null;\s*$/.test(r)).join("\n")
+    .split("\n").filter((r) => !FASE7_REGEL.some((re) => re.test(r)) && !/^\s*indeling\?: string \| null;\s*$/.test(r)).join("\n")
     .replace(/, indeling = null(?=[,\s])/g, "")
     .replace(/\s+/g, " ").trim();
 }
 const sha = (t: string) => createHash("sha256").update(t).digest("hex");
-// Berekend met deze normaliseer() op de bestanden van commit 0003d73.
+// Berekend met deze normaliseer() op de bestanden van commit 0003d73 (de stand vóór fase 7). ONDERHOUD: een
+// volgende, terechte wijziging aan een view vraagt een nieuwe hash; zet dan de commit erbij
+// ("BASIS van <sha>, reden") en pas de naam van de check aan, zodat "gelijk aan 0003d73" niet blijft staan.
 const BASIS: [string, string, string][] = [
   ["google-view.tsx", "function GoogleViewRuw(", "ddb2645f419827dfbcf470487431699c3ee4728d9e59bb0212586aa8cbd51fc4"],
   ["google-view.tsx", "export function GoogleCampagnes(", "06263e22ba40af96e9847439707e6b3cdc2061b1b729775d934318ad4a3055ef"],
@@ -114,6 +126,12 @@ for (const [bestand, kop, verwacht] of BASIS) {
   check(`${bestand} ${kop.replace(/\($/, "")}: gelijk aan 0003d73`, f.length > 100 && sha(normaliseer(f)) === verwacht, sha(normaliseer(f)));
 }
 {
+  // Een wijziging aan de standaardtak op een regel waar rasterIds in staat, valt NIET buiten de hash.
+  const g = functie(bron("components/dashboard/google-view.tsx"), "function GoogleViewRuw(");
+  const gemuteerd = g.replace("if (nieuw && !geoClone) {", "if (nieuw && !geoClone) {\n    if (rasterIds === null) console.log(\"x\");");
+  check("normaliseer: een extra regel met rasterIds in de standaardtak verandert de hash", gemuteerd !== g && sha(normaliseer(gemuteerd)) !== sha(normaliseer(g)));
+  check("normaliseer: alleen de twee exacte fase 7-regels vallen weg (per view twee)",
+    (["google", "meta", "linkedin", "microsoft"] as const).every((k) => bron(`components/dashboard/${k}-view.tsx`).split("\n").filter((r) => FASE7_REGEL.some((re) => re.test(r))).length === 2));
   // De Campagnes-functies zijn ongenormaliseerd ook al gelijk: geen merkteken, geen rasterregel.
   for (const [bestand, kop] of BASIS.filter(([, k]) => /Campagnes\(/.test(k))) {
     const f = functie(bron(`components/dashboard/${bestand}`), kop);
@@ -187,6 +205,30 @@ console.log("R5 de campagnetabel houdt zijn merktekens");
   check("de vertrouwde campagnetabel krijgt zijn venster van de Sectie",
     /actie=\{nieuw \? undefined : <Vensterlabel soort="vast" venster="laatste 30 dagen" \/>\}/.test(raster)
     && /actie=\{nieuw \? undefined : <Vensterlabel soort="vast" venster="laatste 28 dagen" \/>\}/.test(raster));
+}
+
+// ── R6: de kanaal-editor, het slotje en de knop voor het bureau ─────────────────────────────────
+console.log("R6 de kanaal-editor: geen slotje naast een vinkje dat werkt");
+{
+  const leeg = async () => null;
+  const html = renderToStaticMarkup(h(KanaalIndelingEditor, {
+    clientId: "k1", klantNaam: "Klant", kanaal: "google", weergave: "nieuw",
+    begin: [{ id: "campagnes" }, { id: "zoektermen" }, { id: "pacing" }], bron: "keuze",
+    context: { beurs: false, geoClone: false }, rechten: { schrijven: true, eigen: true, bureau: true }, bureaustandaardStaat: true,
+    onConcept: () => {}, onSluit: () => {}, slaOp: leeg, volg: leeg, onBureauOpgeslagen: () => {},
+  }));
+  const li = html.match(/<li[^>]*data-editor-blok="campagnes"[\s\S]*?<\/li>/)?.[0] ?? "";
+  check("campagnes (merktekens, niet in de standaard): geen slotje", li.length > 0 && !/aria-label="vergrendeld"/.test(li), li.slice(0, 400));
+  const vinkje = li.match(/<input type="checkbox"[^>]*>/)?.[0] ?? "";
+  check("campagnes: het vinkje werkt (niet disabled)", /uitzetten"/.test(vinkje) && !/disabled/.test(vinkje), vinkje);
+  check("nergens een slotje: VERGRENDELD_IN_KANAALSTANDAARD is leeg", !/aria-label="vergrendeld"/.test(html));
+  const editor = bron("components/dashboard/kanaal-indeling-editor.tsx");
+  check("het slotje hangt aan isVastKanaal, niet aan def.vergrendeld", /\{vast && \(\s*<span title="Draagt de merktekens/.test(editor) && !/\{def\.vergrendeld && /.test(editor));
+  check("de knop 'bureau terug naar de standaard': alleen met een bureaustandaard, POST doel bureau en volgen",
+    /\{bureaustandaardStaat && \(\s*<button type="button" data-bureau-naar-standaard/.test(editor)
+    && /body: JSON\.stringify\(\{ clientId, kanaal, doel: "bureau", volgen: true \}\)/.test(editor));
+  check("client-dashboard geeft mee of er een bureaustandaard staat",
+    /bureaustandaardStaat=\{indeling\.kanaalBureau\[channel\] !== undefined\}/.test(bron("components/dashboard/client-dashboard.tsx")));
 }
 
 console.log(`\n${passed} geslaagd, ${failed} gefaald`);

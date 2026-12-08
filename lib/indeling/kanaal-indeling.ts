@@ -149,6 +149,42 @@ export function voorKijkerKanaal(k: Kanaal, blokken: readonly KanaalBlokInstelli
   return blokken.filter((b) => isKanaalBlokId(k, b.id) && voorKlantVanKanaal(k, b)).map((b) => ({ ...b }));
 }
 
+/**
+ * De lijst die een kanaaltabblad tekent (vóór kanaalRasterTekst), met de regels voor een viewer:
+ *
+ * - Geen viewer: de keten van kiesKanaalIndeling, de adresbalk voorop.
+ * - Viewer, de kanaalrijen nog niet gelezen (te laat, of niet te lezen): een LEGE lijst, dus een leeg
+ *   raster onder de kop. Dicht, zoals de rol op het Overzicht: anders tekende het tabblad eerst de
+ *   productstandaard, met de blokken die het bureau voor de klant verborg, en verdwenen die daarna.
+ * - Viewer met een geldende lijst (die de server al zonder de verborgen blokken gaf): de adresbalk mag
+ *   die alleen INPERKEN. ?kanaalindeling=standaard of ?indeling=standaard geeft de geldende lijst, een
+ *   lijst uit de adresbalk alleen de blokken die er ook in staan. Anders haalde een viewer met de
+ *   adresbalk een blok terug dat het bureau op "niet voor klant" zette (de server liet het weg, dus de
+ *   browser weet niet meer dat het er was).
+ * - Viewer zonder geldende lijst (de productstandaard): de adresbalk zoals voor iedereen; de standaard
+ *   bevat geen blok dat standaard niet voor de klant is, en voorKijkerKanaal haalt de rest weg.
+ */
+export function kanaalLijstVoorPagina(k: Kanaal, p: {
+  url: KanaalBlokInstelling[] | "standaard" | null;
+  keuze: readonly KanaalBlokInstelling[] | null | undefined;
+  bureau: readonly KanaalBlokInstelling[] | null | undefined;
+  kijker: boolean;
+  /** Zijn de kanaalrijen gelezen (indeling.kanalenGelezen)? */
+  gelezen: boolean;
+}): KanaalBlokInstelling[] | null {
+  if (!p.kijker) return kiesKanaalIndeling({ url: p.url, keuze: p.keuze, bureau: p.bureau }).blokken;
+  if (!p.gelezen) return [];
+  const geldend = kiesKanaalIndeling({ url: null, keuze: p.keuze, bureau: p.bureau }).blokken;
+  let lijst: KanaalBlokInstelling[] | null;
+  if (geldend === null) lijst = kiesKanaalIndeling({ url: p.url, keuze: null, bureau: null }).blokken;
+  else if (p.url === null || p.url === "standaard") lijst = geldend;
+  else {
+    const toegestaan = new Map(geldend.map((b) => [b.id, b] as const));
+    lijst = p.url.filter((b) => toegestaan.has(b.id)).map((b) => ({ ...toegestaan.get(b.id)! }));
+  }
+  return voorKijkerKanaal(k, lijst);
+}
+
 /** ?kanaalindeling=: een vaste indeling voor het kanaal dat getoond wordt (de poorten). */
 export const KANAAL_INDELING_PARAM = "kanaalindeling";
 
