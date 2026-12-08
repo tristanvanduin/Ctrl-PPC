@@ -164,6 +164,22 @@ export function dedup(rows: Record<string, unknown>[], keyColumns: string[]): Re
   return Array.from(seen.values());
 }
 
+/**
+ * Voegt rijen met dezelfde sleutel samen en telt de opgegeven metrics op; de overige velden komen
+ * van de eerste rij. Voor tabellen waarvan de sleutel grover is dan de bron (geen ad group), zodat
+ * Postgres niet het hele blok weigert ("ON CONFLICT DO UPDATE command cannot affect row a second time").
+ */
+export function somOpSleutel(rows: Record<string, unknown>[], keyColumns: string[], somKolommen: string[]): Record<string, unknown>[] {
+  const per = new Map<string, Record<string, unknown>>();
+  for (const row of rows) {
+    const key = keyColumns.map((c) => String(row[c] ?? "")).join("|||");
+    const er = per.get(key);
+    if (!er) { per.set(key, { ...row }); continue; }
+    for (const k of somKolommen) er[k] = Math.round((Number(er[k] ?? 0) + Number(row[k] ?? 0)) * 100) / 100;
+  }
+  return Array.from(per.values());
+}
+
 export async function upsertBatch(
   supabase: SupabaseClient,
   table: string,
@@ -970,11 +986,14 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
       countryYoyRows, clientId)),
     syncDataset("ads_country_impression_share", () => replaceBatch(supabase, "ads_country_impression_share",
       countryIsRows, clientId)),
+    // Zelfde reden als ad_meta hieronder: een ad in twee ad groups geeft twee rijen met dezelfde
+    // sleutel. Bij de RSA-assets tellen de metrics op (de sleutel kent geen ad group, dus de rij is
+    // het totaal van het asset in die ad); bij de afbeeldingen is het metadata, dus één rij.
     syncDataset("google_ads_rsa_assets", () => upsertBatch(supabase, "google_ads_rsa_assets",
-      rsaAssetsRaw.map((r) => rsaAssetToDbRow(r, clientId)),
+      somOpSleutel(rsaAssetsRaw.map((r) => rsaAssetToDbRow(r, clientId)), ["client_id", "month", "ad_id", "asset_id"], ["impressions", "clicks", "conversions", "cost"]),
       "client_id,month,ad_id,asset_id")),
     syncDataset("google_ads_image_assets", () => upsertBatch(supabase, "google_ads_image_assets",
-      imageAssetsRaw.map((r) => displayImageAssetToDbRow(r, clientId)),
+      dedup(imageAssetsRaw.map((r) => displayImageAssetToDbRow(r, clientId)), ["client_id", "ad_id", "asset_id"]),
       "client_id,ad_id,asset_id")),
     syncDataset("ads_negative_keywords", () => replaceBatch(supabase, "ads_negative_keywords",
       negativesToDbRows([...adGroupNegRaw, ...campaignNegRaw, ...sharedNegRaw], clientId, now) as unknown as Record<string, unknown>[],
