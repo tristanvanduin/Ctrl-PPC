@@ -234,7 +234,8 @@ export type SjabloonBeslissing =
  * buiten AI_SJABLONEN (Management of iets onbekends): dat toetst deze functie zelf, los van wat
  * leesBeslisAntwoord al deed. Een zekerheid onder BESLIS_DREMPEL is `onzeker` (dan geen voorstel).
  *
- * Ook TEGENSTRIJDIG is ongeldig: staan er kansen bij, dan moet het gekozen label daarin staan en
+ * De drempel gaat voor: onder BESLIS_DREMPEL is het `onzeker`, ook met tegenstrijdige kansen.
+ * Daarboven is TEGENSTRIJDIG ongeldig: staan er kansen bij, dan moet het gekozen label daarin staan en
  * strikt de hoogste kans hebben (over alle labels in het antwoord met een kans in 0..1, ook die buiten
  * de vaste set; een waarde buiten 0..1 is geen kans en telt niet). Een
  * gelijke stand of een ander label hoger: het antwoord spreekt zichzelf tegen, en dan volgt de code
@@ -248,6 +249,14 @@ export function leesSjabloonBeslissing(r: BeslisRespons | null | undefined): Sja
   if (!isAiSjabloon(a.keuze)) return { soort: "ongeldig", reden: `label ${JSON.stringify(a.keuze)} hoort niet bij de vaste set` };
   const z = a.zekerheid;
   if (typeof z !== "number" || !Number.isFinite(z) || z < 0 || z > 1) return { soort: "ongeldig", reden: "zekerheid buiten 0..1" };
+  const kansen: Record<string, number> = {};
+  for (const [l, p] of Object.entries(a.kansen ?? {})) {
+    if (isAiSjabloon(l) && typeof p === "number" && Number.isFinite(p) && p >= 0 && p <= 1) kansen[l] = p;
+  }
+  // Eerst de drempel: onder 0,8 is het antwoord onzeker (geen voorstel), ook als de kansen elkaar
+  // tegenspreken. Anders zou een rijker onzeker antwoord via 'ongeldig' op de regels uitkomen, en
+  // dus juist wél een voorstel opleveren.
+  if (z < BESLIS_DREMPEL) return { soort: "onzeker", label: a.keuze, zekerheid: z, kansen };
   const alle = Object.entries(a.kansen ?? {}).filter(([, p]) => typeof p === "number" && Number.isFinite(p) && p >= 0 && p <= 1);
   if (alle.length > 0) {
     const eigen = alle.find(([l]) => l === a.keuze)?.[1];
@@ -255,13 +264,7 @@ export function leesSjabloonBeslissing(r: BeslisRespons | null | undefined): Sja
     const hoger = alle.find(([l, p]) => l !== a.keuze && p >= eigen);
     if (hoger) return { soort: "ongeldig", reden: `tegenstrijdig: ${hoger[0]} (${hoger[1]}) heeft minstens de kans van ${a.keuze} (${eigen})` };
   }
-  const kansen: Record<string, number> = {};
-  for (const [l, p] of Object.entries(a.kansen ?? {})) {
-    if (isAiSjabloon(l) && typeof p === "number" && Number.isFinite(p) && p >= 0 && p <= 1) kansen[l] = p;
-  }
-  return z >= BESLIS_DREMPEL
-    ? { soort: "gekozen", sjabloon: a.keuze, zekerheid: z, kansen }
-    : { soort: "onzeker", label: a.keuze, zekerheid: z, kansen };
+  return { soort: "gekozen", sjabloon: a.keuze, zekerheid: z, kansen };
 }
 
 /** De terugval: de regels van stelSjabloonVoor (3-7). Geen model, geen aanroep. */

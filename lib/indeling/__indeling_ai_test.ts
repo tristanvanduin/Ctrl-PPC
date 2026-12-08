@@ -381,6 +381,20 @@ async function main() {
     const tegenRoute = await stap(nepBeslis(() => uitRuw({ type: "choice", choice: "beurs", confidence: 0.9, probabilities: { beurs: 0.3, standaard: 0.7 } })));
     check("T29b tegenstrijdig via de route: de regels, niet Beurs", tegenRoute.body.bron === "regels" && tegenRoute.body.sjabloon === regels.sjabloon, JSON.stringify(tegenRoute.body));
 
+    // Onder de drempel gaat de zekerheid voor de tegenstrijdigheid: onzeker, dus geen voorstel en geen regels.
+    const onzekerGelijk = leesSjabloonBeslissing(uitRuw({ type: "choice", choice: "beurs", confidence: 0.45, probabilities: { beurs: 0.45, lokaal: 0.45, standaard: 0.1 } }));
+    check("T29b zekerheid 0,45 met gelijke stand: onzeker, niet ongeldig", onzekerGelijk.soort === "onzeker" && onzekerGelijk.zekerheid === 0.45, JSON.stringify(onzekerGelijk));
+    const onzekerHoger = leesSjabloonBeslissing(uitRuw({ type: "choice", choice: "beurs", confidence: 0.5, probabilities: { beurs: 0.3, lokaal: 0.5 } }));
+    check("T29b zekerheid 0,5 met een ander label hoger: onzeker", onzekerHoger.soort === "onzeker", JSON.stringify(onzekerHoger));
+    for (const [naam, ruw] of [
+      ["gelijke stand op 0,45", { type: "choice", choice: "beurs", confidence: 0.45, probabilities: { beurs: 0.45, lokaal: 0.45, standaard: 0.1 } }],
+      ["lokaal hoger op 0,5", { type: "choice", choice: "beurs", confidence: 0.5, probabilities: { beurs: 0.3, lokaal: 0.5 } }],
+    ] as const) {
+      const t = await stap(nepBeslis(() => uitRuw(ruw)));
+      check(`T29b via de route, ${naam}: geen voorstel en geen regels`,
+        t.body.soort === "geen_voorstel" && !("bron" in t.body) && t.n.aanroepen.length === 0, JSON.stringify(t.body));
+    }
+
     const cfg = await stap(nepBeslis(() => { throw new LLMConfigFout("geen model"); }));
     check("T30 LLMConfigFout: ook de regels, geen 5xx", cfg.r.status === 200 && cfg.body.bron === "regels", JSON.stringify(cfg.r));
 
