@@ -122,7 +122,7 @@ aanvaard. Die staan als open vraag hieronder.
 ## Open vragen voor de eigenaar
 
 Ook in `OPEN_VRAGEN` (`lib/juridisch/documenten.ts`). Geen ervan houdt publicatie op de site tegen; punten 2, 3,
-4, 5 en 9 houden het **indienen bij Google** tegen en punt 8 de **merge** (het statusscript zet ze apart en hardop).
+4, 5, 9 en 14 houden het **indienen bij Google** tegen en punt 8 de **merge** (het statusscript zet ze apart en hardop).
 Een vraag met een tekstfragment geldt zolang de passage in de Nederlandse OF de Engelse tekst staat (`fragmentEn`).
 
 1. **Jurist**: versie 1.0 (NL en EN) is niet door een jurist gecontroleerd. Daarbij: past een afzender zonder
@@ -170,14 +170,16 @@ Een vraag met een tekstfragment geldt zolang de passage in de Nederlandse OF de 
     `docs/google-verificatie-aanvraag.md` (r. 216-245 en 334-382) noemt nog `/privacy` als niet-bestaande
     pagina en zegt (r. 222, toelichting r. 237) dat "only visible to users of that agency" klopt; dat klopt pas als punt 3 dicht is.
     Bijwerken: Branding-URL `/privacy/en`; pagina live, publiek, Limited Use-zin en footerlink afvinken; punten 2
-    tot en met 5 als voorwaarde voor het indienen opnemen.
+    tot en met 5, 9 en 14 als voorwaarde voor het indienen opnemen.
 12. `vercel.json` zet geen `regions` (Dublin staat alleen in het dashboard); het adres is zonder postcode opgegeven.
 13. Voorwaarden: "statutair gevestigd" en het maximumbedrag (zoals in de eerste ronde).
-14. **Merchant-snapshots**: "Productgegevens uit Google Merchant Center lezen wij niet" (2.2, 4) klopt alleen zolang
+14. **Merchant-snapshots** (HOUDT HET INDIENEN TEGEN tot de telling): "Productgegevens uit Google Merchant Center lezen wij niet" (2.2, 4) klopt alleen zolang
     `merchant_product_snapshots` leeg is: `syncMerchantProductSnapshots` geeft opgeslagen snapshots door, ook zonder
     Merchant-scope (`stale_cache`), aan de nachtsync, de maandanalyse en de zoektermanalyse. Gelezen op 8 december
     2026: 0 rijen; zonder scope komen er geen bij. Vóór het indienen opnieuw tellen; structureel de cache niet meer
-    teruggeven zonder scope. G6 eist deze vraag zolang de sync dat doet. Houdt niets tegen.
+    teruggeven zonder scope. Afvinken = na een telling van 0 rijen de vraag weghalen. Houdt het indienen
+    tegen om dezelfde reden als punt 9: de zin rust op een feit buiten de repo, en staan er rijen, dan gaan die naar de analyses en dus naar het model. G6
+    eist deze vraag, met `houdtTegen: "indienen"`, zolang de sync dat doet.
 
 Opgelost en uit `OPEN_VRAGEN` gehaald (derde ronde): **ontkoppelen** (de code trekt nu in bij Google, G8) en
 **Merchant Center met het platformtoken** (Merchant wordt niet gelezen, G6). `AGENTS.md` noemt nog "God Mode en de
@@ -329,6 +331,7 @@ niet toegestaan; tsc, hygiene en de tests apart gedraaid).
 8. **Vercel**: `GOOGLE_GA4_SC_KOPPELEN` in Production en Preview niet op `aan` (open vraag 9); `GOOGLE_ADS_REFRESH_TOKEN`
    staat er niet (`docs/google-bureautoken.md` zegt dat; niet aannemen).
 9. **Database** (alleen lezen, `scripts/supabase-sql.mjs`): `merchant_product_snapshots` heeft 0 rijen (8 december
-   2026: 0). Zijn het er meer, dan klopt "lezen wij niet" niet meer en moeten §2.2 en §4 de opgeslagen gegevens noemen.
+   2026: 0). Zijn het er meer, dan klopt "lezen wij niet" niet meer en moeten §2.2 en §4 de opgeslagen gegevens noemen
+   (of de rijen gewist worden); bij 0 open vraag 14 weghalen, eerder is het niet indienbaar.
    `app_settings.api_clients` (8 december 2026: 74, waarvan 70 Google Ads): zodra hij leeg is en de stappen uit open
    vraag 3 gedaan zijn, mag die vraag weg.

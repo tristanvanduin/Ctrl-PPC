@@ -1152,6 +1152,11 @@ async function main(): Promise<void> {
     if (metCache.uit.products.length > 0) {
       check("G6: de sync geeft zonder scope opgeslagen snapshots door: de open vraag over merchant_product_snapshots staat er",
         Boolean(snapshotVraag) && metCache.gezien.length === 0, JSON.stringify({ tracker: metCache.uit.tracker, gezien: metCache.gezien }));
+      // De zin "lezen wij niet" rust dan op een telling buiten de repo, net als de GA4/SC-vraag: die vraag houdt het
+      // indienen tegen, en indienbaarBijGoogle noemt hem (review 8 december 2026, ronde 3).
+      check("G6: de open vraag over merchant_product_snapshots houdt het indienen tegen, en indienbaarBijGoogle noemt hem",
+        snapshotVraag?.houdtTegen === "indienen" && indienbaarBijGoogle().tegen.includes(snapshotVraag.vraag),
+        JSON.stringify({ houdtTegen: snapshotVraag?.houdtTegen }));
     } else {
       check("G6: geen cache zonder scope meer: de open vraag over merchant_product_snapshots is weg", !snapshotVraag);
     }

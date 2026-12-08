@@ -226,7 +226,8 @@ export function juridischeSitemapRegels(publicatie: { privacy: boolean; voorwaar
  *     punt geldt (de tekst beschrijft een gebruik buiten Limited Use, en de beoordelaar leest dat naast de
  *     Limited Use-verklaring, of een bewering die alleen klopt als een instelling buiten de repo goed staat).
  *     statusTekst meldt dan "PUBLICEERBAAR, NIET INDIENBAAR BIJ GOOGLE". Een vraag zonder fragment (de
- *     controle van GOOGLE_GA4_SC_KOPPELEN in Vercel) blijft staan tot hij hier weg gaat.
+ *     controle van GOOGLE_GA4_SC_KOPPELEN in Vercel, de telling van merchant_product_snapshots) blijft staan tot
+ *     hij hier weg gaat.
  *   - "merge": een omgevingscontrole die vóór het samenvoegen afgevinkt moet zijn (de code valt anders
  *     dicht in productie). Er is geen fragment dat dit kan zien; het punt blijft staan tot het hier weg gaat.
  */
@@ -286,7 +287,8 @@ export const OPEN_VRAGEN: OpenVraag[] = [
   },
   {
     bron: PRIVACY_BRON,
-    vraag: "Paragrafen 2.2 en 4, Merchant Center: de tekst zegt \"Productgegevens uit Google Merchant Center lezen wij niet\". Live lezen kan niet (de scope adwords dekt Merchant niet; syncMerchantProductSnapshots en /api/sync/merchant toetsen de scope vóór elke aanroep, G6), maar syncMerchantProductSnapshots in lib/api/merchant-products.ts geeft opgeslagen snapshots uit merchant_product_snapshots wel door (fresh_cache, en stale_cache ook als de scope ontbreekt), en de nachtsync en de analyses gebruiken die. De zin klopt dus alleen zolang die tabel leeg is: op 8 december 2026 gelezen 0 rijen (alleen lezen). Er komen geen rijen bij zonder Merchant-scope. Vóór het indienen nog een keer tellen; zijn er rijen, dan die wissen, of paragraaf 2.2 en 4 in beide talen aanpassen. Structureel: de cache niet meer teruggeven als de scope ontbreekt (code); dan kan deze vraag weg. G6 eist deze vraag zolang de sync opgeslagen snapshots zonder scope doorgeeft.",
+    houdtTegen: "indienen",
+    vraag: "Paragrafen 2.2 en 4, Merchant Center: de tekst zegt \"Productgegevens uit Google Merchant Center lezen wij niet\". Live lezen kan niet (de scope adwords dekt Merchant niet; syncMerchantProductSnapshots en /api/sync/merchant toetsen de scope vóór elke aanroep, G6), maar syncMerchantProductSnapshots in lib/api/merchant-products.ts geeft opgeslagen snapshots uit merchant_product_snapshots wel door (fresh_cache, en stale_cache ook als de scope ontbreekt), en de nachtsync en de analyses gebruiken die. De zin klopt dus alleen zolang die tabel leeg is: op 8 december 2026 gelezen 0 rijen (alleen lezen). Er komen geen rijen bij zonder Merchant-scope. Vóór het indienen nog een keer tellen (alleen lezen); zijn er rijen, dan die wissen, of paragraaf 2.2 en 4 in beide talen aanpassen. Afvinken = na een telling van 0 rijen deze vraag hier weghalen; daarom houdt hij het indienen tegen, net als de controle van GOOGLE_GA4_SC_KOPPELEN: de zin \"lezen wij niet\" rust op een feit buiten de repo, en staan er rijen, dan gaan die naar de nachtsync, de maandanalyse en de zoektermanalyse, en dus naar het model. Structureel: de cache niet meer teruggeven als de scope ontbreekt (code); dan kan deze vraag weg. G6 eist deze vraag, met houdtTegen indienen, zolang de sync opgeslagen snapshots zonder scope doorgeeft.",
   },
   {
     bron: PRIVACY_BRON,
