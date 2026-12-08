@@ -74,6 +74,7 @@ import { toegangsfout as toegangsfoutVan, eersteToegangsfout, TOEGANG_VERLOPEN, 
 import { leegTerwijlDataBestond } from "./leeg-antwoord";
 import { maandagVanWeek } from "../api/google-weekvensters";
 import { buildRegionRows, overslaanSamenvatting } from "@/lib/geo/region-rows";
+import { bewaarKlantValuta, valutaUitGoogleRijen } from "@/lib/tenancy/klant-valuta";
 import {
   accountDagRijen, campagneDagRijen, DAG_SLEUTELS, landDagRijen, leesGoogleDagStand, regioDagRijen,
   checkoutDagRijen, selectieSleutel, syncGoogleDagen, type DagTabel, type DagVenster,
@@ -574,6 +575,12 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
     });
     if (leeg) voorafFout.ads_account_monthly = leeg;
   }
+
+  // De valuta van het account kwam mee met de maandvraag (customer.currency_code). Bewaren per klant,
+  // zodat de analyses, de audit en de rapporten bedragen in de goede valuta schrijven. Faalt nooit
+  // de sync: zonder migratie 126 blijft de valuta onbekend (lib/tenancy/klant-valuta.ts).
+  const accountValuta = valutaUitGoogleRijen(monthlyRaw);
+  if (accountValuta) await bewaarKlantValuta(supabase, clientId, accountValuta);
 
   const merchantSync = await syncMerchantProductSnapshots({
     supabase,

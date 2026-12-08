@@ -28,6 +28,7 @@ import type { CrossChannelSynthesisResult } from "@/lib/analysis/cross-channel-s
 import type { PortfolioSynthesisResult } from "@/lib/analysis/portfolio-synthesis";
 import type { GodViewComparison } from "@/lib/analysis/god-view-context";
 import { fixMojibake } from "@/lib/analysis/sanitize";
+import { isEuro, metValutateken, zetBedragtekensOmDiep } from "@/lib/format/bedrag";
 
 // Load brand logo as base64 (cached at module level)
 let brandLogoDataUri: string | undefined;
@@ -81,6 +82,11 @@ interface SopTask {
 }
 
 export interface SopPdfProps {
+  /**
+   * De valuta van het account (lib/tenancy/klant-valuta.ts). Weggelaten: euro, zoals altijd. Anders
+   * elk bedrag in die valuta (null: zonder teken), en de marktmediaan van God View (in euro) eruit.
+   */
+  valuta?: string | null;
   clientName: string;
   clientId: string;
   sopType: SopType;
@@ -420,9 +426,12 @@ function pillBadge(text: string, key: string): React.ReactElement {
 // ondubbelzinnig is (Spend/CPA/CPC = euro, ROAS = "x") -- geen gok bij metrics als "Search Lost
 // IS" waar dezelfde data soms als 28 en soms als 0.28 is opgeslagen (twee testrondes, twee
 // schaalconventies); daar toont het gewoon het ruwe getal i.p.v. een verzonnen eenheid.
-export function formatEvidenceValue(metric: string, value: number): string {
+export function formatEvidenceValue(metric: string, value: number, valuta?: string | null): string {
   const m = metric.toLowerCase();
-  if (m === "spend" || m === "cpa" || m === "cpc") return `€${value.toLocaleString("nl-NL", { maximumFractionDigits: 0 })}`;
+  if (m === "spend" || m === "cpa" || m === "cpc") {
+    const getal = value.toLocaleString("nl-NL", { maximumFractionDigits: 0 });
+    return valuta === undefined ? `€${getal}` : metValutateken(getal, valuta);
+  }
   if (m === "roas") return `${value}x`;
   return String(value);
 }
@@ -1332,7 +1341,10 @@ function SopAnalysisPdf(props: SopPdfProps) {
                       Text,
                       { style: { ...s.infoText, color: dark } },
                       [
-                        marketBenchmark.medianCpa != null ? `Mediane CPA in dit segment: €${marketBenchmark.medianCpa.toFixed(2)}.` : null,
+                        // De marktmediaan is in euro gemeten: alleen naast een euroaccount.
+                        marketBenchmark.medianCpa != null && (props.valuta === undefined || isEuro(props.valuta))
+                          ? `Mediane CPA in dit segment: €${marketBenchmark.medianCpa.toFixed(2)}.`
+                          : marketBenchmark.medianCpa != null ? "Mediane CPA weggelaten: die is in euro gemeten en dit account rekent in een andere valuta." : null,
                         marketBenchmark.medianRoas != null ? `Mediane ROAS in dit segment: ${marketBenchmark.medianRoas.toFixed(2)}.` : null,
                       ].filter(Boolean).join(" ")
                     ),
@@ -1398,7 +1410,7 @@ function SopAnalysisPdf(props: SopPdfProps) {
             const badges: React.ReactElement[] = [];
             if (evidence) {
               badges.push(pillBadge(evidence.affected_entity, `obj-${i}`));
-              badges.push(pillBadge(`${evidence.metric}: ${formatEvidenceValue(evidence.metric, evidence.current_value ?? 0)}`, `met-${i}`));
+              badges.push(pillBadge(`${evidence.metric}: ${formatEvidenceValue(evidence.metric, evidence.current_value ?? 0, props.valuta)}`, `met-${i}`));
             } else {
               if (task.object) badges.push(pillBadge(task.object, `obj-${i}`));
               if (task.meet_via) badges.push(pillBadge(task.meet_via, `met-${i}`));
@@ -2131,7 +2143,16 @@ function SopAnalysisPdf(props: SopPdfProps) {
 
 // ── Public API ─────────────────────────────────────────────────────────────
 
+/**
+ * De elementboom, zonder te renderen (ook voor de valutatest). Een account in een andere valuta:
+ * eerst alle tekst omgezet (een analyse van voor 8 december 2026 schreef € bij elk bedrag).
+ */
+export function bouwSopDocument(opts: SopPdfProps) {
+  if (opts.valuta === undefined || isEuro(opts.valuta)) return SopAnalysisPdf(opts);
+  return SopAnalysisPdf({ ...zetBedragtekensOmDiep(opts, opts.valuta), valuta: opts.valuta });
+}
+
 export async function renderSopPdf(opts: SopPdfProps): Promise<Buffer> {
-  const doc = SopAnalysisPdf(opts);
+  const doc = bouwSopDocument(opts);
   return await renderToBuffer(doc);
 }

@@ -496,7 +496,7 @@ const OMLAAG = /\b(?:daalde|daalden|gedaald|daling|daal\w*|afname|afgenomen|nam 
 const RICHTING_WOORDEN: ReadonlyArray<readonly [RegExp, 1 | -1]> = [[OMHOOG, 1], [OMLAAG, -1]];
 
 /** Een nieuw voorgesteld getal in de adviestekst: "verlaag naar € 90", "€ 999 -> € 50", "nieuw dagbudget € 40". */
-const VOORSTEL_VOOR = /(?:(?:\bnaar|\btot|\bop)\s*(?:een\s+|het\s+|maximaal\s+|max\.?\s+|circa\s+|ca\.?\s+|ongeveer\s+)?|(?:->|→|=>)\s*|\b(?:nieuw\w*|maximaal|max\.?|maximum|plafond)\b[^\d€]{0,25})$/i;
+const VOORSTEL_VOOR = /(?:(?:\bnaar|\btot|\bop)\s*(?:een\s+|het\s+|maximaal\s+|max\.?\s+|circa\s+|ca\.?\s+|ongeveer\s+)?|(?:->|→|=>)\s*|\b(?:nieuw\w*|maximaal|max\.?|maximum|plafond)\b[^\d€$£]{0,25})$/i;
 const ACTIEWERKWOORD = /\b(?:verlaag|verhoog|zet|stel|breng|beperk|begrens|maximeer|verschuif|schuif|wijzig|pas|verander|update)\b/gi;
 /** Een werkwoord dat iets over de data zegt: na zo'n woord is "naar € 60" een meting, geen voorstel. */
 const MEETWERKWOORD = /\b(?:steeg|stegen|gestegen|daalde|daalden|gedaald|liep\w*|zakte\w*|gezakt|was|waren|is|kost\w*|bedroeg\w*|klom|klommen)\b/i;
@@ -509,7 +509,7 @@ const MEETWERKWOORD = /\b(?:steeg|stegen|gestegen|daalde|daalden|gedaald|liep\w*
  */
 function isVoorstel(ervoor: string): boolean {
   if (!VOORSTEL_VOOR.test(ervoor)) return false;
-  if (/(?:->|→|=>)\s*$/.test(ervoor) || /\b(?:nieuw\w*|maximaal|max\.?|maximum|plafond)\b[^\d€]{0,25}$/i.test(ervoor)) return true;
+  if (/(?:->|→|=>)\s*$/.test(ervoor) || /\b(?:nieuw\w*|maximaal|max\.?|maximum|plafond)\b[^\d€$£]{0,25}$/i.test(ervoor)) return true;
   const acties = [...ervoor.matchAll(ACTIEWERKWOORD)];
   if (acties.length === 0) return false;
   const laatste = acties[acties.length - 1];

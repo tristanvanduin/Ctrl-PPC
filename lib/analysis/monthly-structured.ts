@@ -2209,14 +2209,14 @@ function inferMetricFromAction(action: string, cluster?: IssueCluster | null): s
 
 function impactScore(text: string): number {
   const pctMatch = text.match(/(\d+[,.]?\d*)\s*%/);
-  const euroMatch = text.match(/€\s*(\d+[,.]?\d*)/);
+  const euroMatch = text.match(/(?:€|\$|£)\s*(\d+[,.]?\d*)/);
   const convMatch = text.match(/(\d+[,.]?\d*)\s*(extra\s*)?convers/i);
   return Number((pctMatch?.[1] || convMatch?.[1] || euroMatch?.[1] || "0").replace(",", "."));
 }
 
 function actionSpecificityScore(action: string): number {
   let score = 0;
-  if (/\d+[,.]?\d*\s*%|€\s*\d+/i.test(action)) score += 3;
+  if (/\d+[,.]?\d*\s*%|(?:€|\$|£)\s*\d+/i.test(action)) score += 3;
   if (/verlaag|verhoog|pauzeer|sluit uit|beperk|splits|corrigeer|valideer/i.test(action)) score += 2;
   if (action.trim().split(/\s+/).length >= 6) score += 1;
   if (/campagne|ad group|product|asset|dagbudget|tROAS|tCPA/i.test(action)) score += 1;
@@ -3868,7 +3868,7 @@ function buildFinalQa(
  * Alleen hele getallen, en niet direct na een metriek of valuta: "ROAS 4,8 week op week" is een
  * ROAS en geen venster van 8 weken.
  */
-const TIJDVENSTER = /(?<![\d.,])(?<!(?:€|\bEUR|\b(?:ROAS|CPA|CPC|CPM|CPL|CTR|CVR))\s{0,2})\b\d+(?:\s*[-–]\s*\d+)?\s*(?:dag|dagen|week|weken|maand|maanden)\b/gi;
+const TIJDVENSTER = /(?<![\d.,])(?<!(?:€|\$|£|\bEUR|\bUSD|\b(?:ROAS|CPA|CPC|CPM|CPL|CTR|CVR))\s{0,2})\b\d+(?:\s*[-–]\s*\d+)?\s*(?:dag|dagen|week|weken|maand|maanden)\b/gi;
 
 function zonderTijdvensters(text: string): string {
   return text.replace(TIJDVENSTER, (m) => " ".repeat(m.length));

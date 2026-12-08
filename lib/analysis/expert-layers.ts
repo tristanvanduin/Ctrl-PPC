@@ -6,6 +6,8 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { AccountType } from "../prompts/sop-prompts";
 import { addDays, today, analyseNu } from "./helpers";
+import { isEuro } from "@/lib/format/bedrag";
+import { leesKlantValuta } from "@/lib/tenancy/klant-valuta";
 import {
   GELIJK_BAND,
   kiesSectorRijen,
@@ -461,7 +463,23 @@ export async function haalSectorBenchmarkRijen(
     .from("benchmark_sectors")
     .select("metric, low, median, high, top10, account_type")
     .eq("sector", sector);
-  return { sector, rijen: (data ?? []) as SectorBenchmarkRow[] };
+  const rijen = (data ?? []) as SectorBenchmarkRow[];
+  // De bedragen in benchmark_sectors (CPA, CPC) zijn in euro vastgesteld. Voor een account in een
+  // andere of een onbekende valuta zeggen ze niets: "CPA ... sector mediaan €20" stond naast
+  // meubelorders van 1.350 tot 10.000 dollar (8 december 2026). Die rijen gaan eruit, dus ook uit
+  // de tabel en de labels die op deze rijen draaien; het valutablok van de stap zegt waarom
+  // (valutaInstructie). De verhoudingen (CTR, conversieratio, ROAS) blijven.
+  if (!clientId) return { sector, rijen };
+  return { sector, rijen: zonderEuroBedragen(rijen, await leesKlantValuta(supabase, clientId)) };
+}
+
+/** De metrieken van benchmark_sectors die een bedrag in euro zijn. */
+const EURO_BENCHMARK_METRIEKEN = /^(?:cpa|cpl|cpm|aov|avg_cpc)(?:_|$)/;
+
+/** De rijen zonder de eurobedragen, tenzij de klant in euro rekent. Onbekend is niet euro. */
+export function zonderEuroBedragen<T extends { metric: string }>(rijen: readonly T[], valuta: string | null): T[] {
+  if (isEuro(valuta)) return [...rijen];
+  return rijen.filter((r) => !EURO_BENCHMARK_METRIEKEN.test(r.metric));
 }
 
 // De volgorde in de tabel: eerst het account, dan Search en Shopping bij dezelfde grootheid.
