@@ -19,7 +19,7 @@ import { GEEN_RECHTEN, indelingRechten, isKijker, type IndelingGebruikerServer }
 import { kijkerVoorPagina } from "./use-indeling";
 import { beginConcept, blokGroepen, blokMenuActies, buurIndex, galerij, isAltijdBovenaan, isVast, kiesSjabloon, kiesSjabloonVoor, opslagActie, verplaats, zetVoorKlant } from "./editor-staat";
 import {
-  HINT_VOORVOEGSEL, KOP_IN_WEERGAVE_UITLEG, TOEVOEG_KOP_ID, VAST_UITLEG, hintSleutel, leesHintGezien, markeerHintGezien, paginaAanpassenDoel, toonHint, weergaveTekstKanaal,
+  HINT_VOORVOEGSEL, KOP_IN_WEERGAVE_UITLEG, TOEVOEG_KOP_ID, VAST_UITLEG, hintSleutel, leesHintGezien, markeerHintGezien, paginaAanpassenDoel, toonHint, weergaveRegelPlek, weergaveTekstKanaal,
   weergaveTekstOverzicht,
 } from "./pagina-aanpassen";
 import { IndelingEditor } from "../../components/dashboard/indeling-editor";
@@ -82,6 +82,26 @@ console.log("[K] rechten op de knop: dezelfde booleans als de oude balk");
   // zodra de rechten binnen waren (de band sprong omlaag). Nu alleen naast tabs of hun gereserveerde plek.
   check("T-K7 de weergaveregel maakt nooit een eigen rij: zonder tabs (en zonder gereserveerde plek) geen regel",
     !/if \(rechts\) \{/.test(dash) && /if \(rechts && \(zichtbareTabs\(beschikbaar\)\.length > 0 \|\| ladenMetBalk\)\)/.test(dash));
+  // Ronde 3: door T-K7 stond de regel in de vertrouwde weergave (de standaard) bij een klant met één kanaal
+  // (62 van de 71 accounts) NERGENS, ook niet met "voorbeeld, nog niet opgeslagen" terwijl het paneel
+  // open stond. Nu staat hij daar in de kopregel: een rij die er al is, dus nog steeds geen verschuiving.
+  check("T-K8 plek: vertrouwde weergave zonder tabs -> kopregel; met tabs of gereserveerde plek -> tabrij; nieuwe weergave altijd tabrij",
+    weergaveRegelPlek({ nieuweWeergave: false, tabsInRij: false }) === "kopregel"
+    && weergaveRegelPlek({ nieuweWeergave: false, tabsInRij: true }) === "tabrij"
+    && weergaveRegelPlek({ nieuweWeergave: true, tabsInRij: false }) === "tabrij"
+    && weergaveRegelPlek({ nieuweWeergave: true, tabsInRij: true }) === "tabrij");
+  check("T-K8 de pagina rekent de plek met dezelfde tabregel als ChannelTabs (tabs, of de gereserveerde plek)",
+    /const regelPlek = weergaveRegelPlek\(\{ nieuweWeergave, tabsInRij: zichtbareTabs\(kanalen \?\? \[\]\)\.length > 0 \|\| \(kanalen === null && hadKanaalbalk\) \}\);/.test(dash)
+    && tel(dash, /<WeergaveRegel plek=\{regelPlek\} /g) === 2
+    && dash.indexOf("const hadKanaalbalk =") < dash.indexOf("const regelPlek ="));
+  const oudeKop = /<div data-kopregel className="relative flex flex-wrap items-center justify-end gap-2 -mt-3">([\s\S]*?)<\/div>/.exec(dash)?.[1] ?? "";
+  check("T-K8 vertrouwde weergave: in de kopregel als er geen tabs zijn, in de tabrij alleen als die er is",
+    /\{regelPlek === "kopregel" && weergaveRegel\}/.test(oudeKop)
+    && /rechts=\{regelPlek === "tabrij" \? weergaveRegel : null\}/.test(dash), oudeKop);
+  const kopRegel = html(h(WeergaveRegel, { plek: "kopregel", ...weergaveTekstOverzicht({ sjabloon: "management", blokken: null }, "concept") }));
+  check("T-K8 in de kopregel: links (order-first), basis 0 (veroorzaakt zelf geen wrap, dus geen hogere rij), niet op een telefoon, met de herkomst",
+    /data-weergave-plek="kopregel"/.test(kopRegel) && ["order-first", "flex-1", "basis-0", "min-w-0", "max-sm:hidden"].every((c) => (/ class="([^"]*)"/.exec(kopRegel)?.[1] ?? "").split(" ").includes(c))
+    && kopRegel.includes(">Management</strong>") && kopRegel.includes(">· voorbeeld, nog niet opgeslagen</span>"), kopRegel);
 }
 
 // ── De knop opent de juiste editor per tab ─────────────────────────────────────────────────────

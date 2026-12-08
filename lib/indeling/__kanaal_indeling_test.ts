@@ -512,9 +512,12 @@ console.log("[10] client-dashboard en de kanaaltaal");
     && /const \[kanaalEditorOpen, setKanaalEditorOpen\] = useState\(false\);/.test(dash));
   // Sinds het herontwerp (7-8 december 2026) geen balk meer: de regel "Weergave: ..." staat in de tabrij van
   // beide weergaven (nieuw: naast de tabnavigatie; vertrouwd: rechts in ChannelTabs), voor Overzicht en kanaal.
+  // Reviewronde 3: in de vertrouwde weergave zonder kanaaltabs in de kopregel (weergaveRegelPlek,
+  // __pagina_aanpassen_test T-K8); met tabs nog steeds rechts in ChannelTabs.
   check("de weergaveregel in de tabrij, in beide weergaven, en geen balk meer",
     /\{weergaveRegel \? \(\s*<div className="flex min-w-0 items-center gap-3">\s*<div className="min-w-0 max-w-full overflow-x-auto">\{tabnav\}<\/div>\s*\{weergaveRegel\}/.test(dash)
-    && /<ChannelTabs [^>]*rechts=\{weergaveRegel\} \/>/.test(dash)
+    && /<ChannelTabs [^>]*rechts=\{regelPlek === "tabrij" \? weergaveRegel : null\} \/>/.test(dash)
+    && /\{regelPlek === "kopregel" && weergaveRegel\}/.test(dash)
     && !/kanaalAanpasbalk|aanpasbalk|IndelingBalk/.test(dash));
   check("de band en de bovenkant houden de kanaaltaal zoals nu", /taal=\{indeling\.taal\}/.test(dash));
 }

@@ -54,12 +54,19 @@ knop, geen "Weergave:", geen link, geen hint, ook geen uitgegrijsde knop.
   browserpoorten (zonder login) zien hem nooit. Op een telefoon hangt hij `absolute` onder de kopregel
   (`data-kopregel`, relative) over de volle breedte en scrolt hij mee, onder de bovenbalk (z-30); het
   kruisje is daar 44 px.
-- **"Weergave: <naam>"** rechts in de tabrij, als platte tekst: in de vertrouwde weergave naast de
-  kanaaltabs (`ChannelTabs rechts=`), in de nieuwe naast de tabnavigatie. Op dezelfde rij zonder wrap,
-  zodat hij niets omlaag duwt waar er al tabs staan; zonder tabs (een klant met één kanaal) staat hij er
-  niet, want een eigen rij zou de band na het laden van de rechten omlaag duwen. Vanaf een tablet kapt
-  alleen de herkomst af (de naam niet), met de volle tekst in de `title`. Op een telefoon staat hij er
-  niet: hij kneep de tabs tot de helft en werd zelf onleesbaar (de naam staat in stap 1 van het paneel).
+- **"Weergave: <naam>"** als platte tekst, voor wie mag aanpassen. Rechts in de tabrij waar die er is: in
+  de vertrouwde weergave naast de kanaaltabs (`ChannelTabs rechts=`, ook naast hun gereserveerde plek
+  tijdens het laden), in de nieuwe naast de tabnavigatie, op dezelfde rij zonder wrap. Zonder kanaaltabs
+  (vertrouwde weergave, een klant met één kanaal: de gewone situatie, 62 van de 71 accounts) links in de
+  kopregel naast periodekiezer en schakelaar (`weergaveRegelPlek`, reviewronde 3). Die rij staat er al
+  vóór de rechten binnen zijn en de regel heeft daar basis 0, dus hij maakt de rij niet hoger en duwt de
+  band niet omlaag; ronde 2 liet hem daar weg, waardoor ook "voorbeeld, nog niet opgeslagen" bij een open
+  paneel nergens stond. Komen de kanalen later binnen met meer dan één kanaal (zonder herinnering aan
+  een balk), dan verhuist de tekst van de kopregel naar de tabrij die dan verschijnt; de band schuift
+  daarbij niet meer dan hij door de tabs zelf al deed. In de tabrij kapt vanaf een tablet alleen de
+  herkomst af (de naam niet), in de kopregel de herkomst eerst; de volle tekst staat in de `title`. Op een
+  telefoon staat hij er niet: hij kneep de tabs tot de helft en werd zelf onleesbaar (de mobiele schets
+  heeft hem ook niet; de naam staat in stap 1 van het paneel).
   Zonder regel (viewer, Basis) is de markup precies die van vroeger. Op een kanaal heet een eigen lijst van het bureau "Aangepast ·
   bureaustandaard" (niet "Eigen indeling · bureaustandaard").
 - **"Mist er iets? Voeg een blok toe"** onderaan het Overzicht (Alle kanalen en elk kanaal): opent het

@@ -81,7 +81,7 @@ import { kijkerBlokIds, voorKijker } from "@/lib/indeling/kijker";
 import type { IndelingAntwoord } from "@/lib/indeling/antwoord";
 import { EDITOR_PARAM, editorUitUrl } from "@/lib/indeling/indeling-url";
 import { PaginaAanpassenKnop, VoegBlokToeLink, WeergaveRegel, toonToevoegStap } from "./pagina-aanpassen";
-import { paginaAanpassenDoel, weergaveTekstKanaal, weergaveTekstOverzicht, type PaneelStap } from "@/lib/indeling/pagina-aanpassen";
+import { paginaAanpassenDoel, weergaveRegelPlek, weergaveTekstKanaal, weergaveTekstOverzicht, type PaneelStap } from "@/lib/indeling/pagina-aanpassen";
 import { IndelingEditor } from "./indeling-editor";
 import { KanaalIndelingEditor } from "./kanaal-indeling-editor";
 import { KANAAL_TABS, type KanaalBlokContext } from "@/lib/indeling/kanaal-catalogus";
@@ -185,7 +185,8 @@ function ChannelTabs({ channel, onChange, beschikbaar, ladenMetBalk = false, rec
 }) {
   // Alleen naast echte tabs (of hun gereserveerde plek): bij een klant met één kanaal kwam er anders een
   // nieuwe rij boven de band zodra de rechten binnen waren, en die duwde de band omlaag (dezelfde
-  // verschuiving die ladenMetBalk wegwerkt). Zonder tabs dus ook geen regel.
+  // verschuiving die ladenMetBalk wegwerkt). Zonder tabs dus ook geen regel hier; de pagina zet hem dan
+  // in de kopregel (weergaveRegelPlek), en dit is alleen nog de vangrail.
   if (rechts && (zichtbareTabs(beschikbaar).length > 0 || ladenMetBalk)) {
     return (
       <div className="flex min-w-0 items-center gap-3">
@@ -710,12 +711,6 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
     else if (aanpasDoel === "kanaal") setKanaalEditorOpen(true);
     if (stap === "toevoegen") toonToevoegStap();
   };
-  // "Weergave: <naam>" rechts in de tabrij, alleen voor wie mag aanpassen.
-  const weergaveRegel = aanpasDoel === "overzicht"
-    ? <WeergaveRegel {...weergaveTekstOverzicht(concept ?? getoond.indeling, concept ? "concept" : getoond.bron)} />
-    : aanpasDoel === "kanaal" && channel !== "blended"
-      ? <WeergaveRegel kanaal={channel} {...weergaveTekstKanaal(kanaalOmschrijving(channel), kanaalEditorOpen && kanaalConcept ? "concept" : kiesKanaalIndeling({ url: kanaalIndelingUitUrl(channel, kanaalParam, indelingParam), keuze: indeling.kanaalKeuze[channel], bureau: indeling.kanaalBureau[channel] }).bron)} />
-      : null;
   // De knop zelf: via een portal in de bovenbalk, naast Sparren; zonder bovenbalk op deze plek in de kopregel.
   const aanpasKnop = aanpasDoel !== null && (
     <PaginaAanpassenKnop doel={aanpasDoel} open={aanpasDoel === "overzicht" ? editorOpen : kanaalEditorOpen} onOpen={() => openPaneel("sjabloon")} />
@@ -784,6 +779,14 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
       if (regel) document.cookie = regel;
     } catch { /* geen cookies: dan weet alleen de browser het */ }
   }, [client.id, kanalen, nieuweWeergave]);
+  // "Weergave: <naam>", alleen voor wie mag aanpassen: rechts in de tabrij, of, waar die er niet is (de
+  // vertrouwde weergave bij een klant met één kanaal), links in de kopregel (weergaveRegelPlek).
+  const regelPlek = weergaveRegelPlek({ nieuweWeergave, tabsInRij: zichtbareTabs(kanalen ?? []).length > 0 || (kanalen === null && hadKanaalbalk) });
+  const weergaveRegel = aanpasDoel === "overzicht"
+    ? <WeergaveRegel plek={regelPlek} {...weergaveTekstOverzicht(concept ?? getoond.indeling, concept ? "concept" : getoond.bron)} />
+    : aanpasDoel === "kanaal" && channel !== "blended"
+      ? <WeergaveRegel plek={regelPlek} kanaal={channel} {...weergaveTekstKanaal(kanaalOmschrijving(channel), kanaalEditorOpen && kanaalConcept ? "concept" : kiesKanaalIndeling({ url: kanaalIndelingUitUrl(channel, kanaalParam, indelingParam), keuze: indeling.kanaalKeuze[channel], bureau: indeling.kanaalBureau[channel] }).bron)} />
+      : null;
   const bandKlaar = kanalen !== null && eigenStandBekend;
   // Het zaad is ALLEEN voor de eerste laad. Is de band hier één keer zelf klaar geweest, dan is elke
   // latere laadstand een verversing (invalidateClientCache na een andere conversieselectie in de
@@ -1088,6 +1091,8 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
       {/* flex-wrap: op een telefoon staan de snelkoppelingen op een eigen regel boven de kiezer in
           plaats van hem uit beeld te duwen. */}
       <div data-kopregel className="relative flex flex-wrap items-center justify-end gap-2 -mt-3">
+        {/* Zonder kanaaltabs staat "Weergave: ..." hier (order-first, links); met tabs in hun rij. */}
+        {regelPlek === "kopregel" && weergaveRegel}
         {periodeKiezer}
         {schakelaar}
         {aanpasKnop}
@@ -1108,7 +1113,7 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
       {codeRood}
       {activeTab === "dashboard" && !clientData.error && (
         <div className="space-y-6">
-          <ChannelTabs channel={channel} onChange={setChannel} beschikbaar={kanalen ?? []} ladenMetBalk={kanalen === null && hadKanaalbalk} rechts={weergaveRegel} />
+          <ChannelTabs channel={channel} onChange={setChannel} beschikbaar={kanalen ?? []} ladenMetBalk={kanalen === null && hadKanaalbalk} rechts={regelPlek === "tabrij" ? weergaveRegel : null} />
           {/* blok-oud:kerncijfers (de kop van de standaardopmaak, lib/indeling/sjablonen.ts) */}
           <PeriodSummary data={bandKlaar ? periodSummary.data : null} bronnen={periodSummary.bronnen} laden={!bandKlaar} taal={indeling.taal}
             zolangLaden={bandZaad && <BandUitZaad zaad={bandZaad} taal={indeling.taal} />} />

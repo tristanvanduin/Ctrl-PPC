@@ -37,6 +37,18 @@ export function paginaAanpassenDoel(p: { activeTab: string; channel: string; mag
   return p.magAanpassenKanaal ? "kanaal" : null;
 }
 
+/**
+ * Waar de regel "Weergave: <naam>" staat. In de tabrij als er een is (de nieuwe weergave heeft altijd zijn
+ * tabnavigatie; de vertrouwde weergave alleen kanaaltabs bij meer dan één kanaal, of hun gereserveerde
+ * plek). Anders in de kopregel (periodekiezer en schakelaar), een rij die er al staat voordat de rechten
+ * binnen zijn: zo duwt hij niets omlaag en staat hij er ook bij een klant met één kanaal (de standaard:
+ * vertrouwde weergave, en 62 van de 71 accounts hebben alleen Google). Reviewronde 3.
+ */
+export type WeergavePlek = "tabrij" | "kopregel";
+export function weergaveRegelPlek(p: { nieuweWeergave: boolean; tabsInRij: boolean }): WeergavePlek {
+  return p.nieuweWeergave || p.tabsInRij ? "tabrij" : "kopregel";
+}
+
 export type WeergaveBron = IndelingBron | "concept";
 
 /** Het stukje na de naam: waar de getoonde indeling vandaan komt, als dat iets toevoegt. */

@@ -11,7 +11,7 @@ import { createPortal } from "react-dom";
 import { useSyncExternalStore } from "react";
 import { Pencil, X } from "lucide-react";
 import { useAccess } from "@/lib/auth/use-access";
-import { hintSleutel, leesHintGezien, markeerHintGezien, toonHint, TOEVOEG_KOP_ID, type AanpasDoel } from "@/lib/indeling/pagina-aanpassen";
+import { hintSleutel, leesHintGezien, markeerHintGezien, toonHint, TOEVOEG_KOP_ID, type AanpasDoel, type WeergavePlek } from "@/lib/indeling/pagina-aanpassen";
 
 /**
  * Het aanhechtingspunt in de bovenbalk. Deze id staat óók in components/layout/top-bar.tsx en in
@@ -136,13 +136,19 @@ export function PaginaAanpassenKnop({ doel, open, onOpen }: {
  * duwen. Vanaf een tablet: de naam kapt nooit af (shrink-0), alleen de herkomst erachter, en de volle
  * tekst staat in de title.
  */
-export function WeergaveRegel({ naam, achter, kanaal }: { naam: string; achter: string; kanaal?: string }) {
+export function WeergaveRegel({ naam, achter, kanaal, plek = "tabrij" }: { naam: string; achter: string; kanaal?: string; plek?: WeergavePlek }) {
+  // In de kopregel (geen tabs, weergaveRegelPlek): links op de rij die er al staat, met basis 0 zodat hij
+  // nooit zelf een wrap veroorzaakt (dan zou de rij hoger worden en de band alsnog zakken). Daar kapt de
+  // herkomst als eerste af (shrink 100), de naam pas als er echt geen ruimte is.
+  const kop = plek === "kopregel";
   return (
-    <p data-indeling-weergave data-kanaal={kanaal} title={`Weergave: ${naam}${achter}`}
-      className="ml-auto flex min-w-0 max-w-[60%] text-meta text-muted-foreground max-sm:hidden">
-      <span className="shrink-0 whitespace-nowrap">Weergave: <strong className="font-semibold text-brand-gray">{naam}</strong></span>
+    <p data-indeling-weergave data-weergave-plek={plek} data-kanaal={kanaal} title={`Weergave: ${naam}${achter}`}
+      className={kop
+        ? "order-first flex min-w-0 flex-1 basis-0 overflow-hidden text-meta text-muted-foreground max-sm:hidden"
+        : "ml-auto flex min-w-0 max-w-[60%] text-meta text-muted-foreground max-sm:hidden"}>
+      <span className={kop ? "min-w-0 truncate" : "shrink-0 whitespace-nowrap"}>Weergave: <strong className="font-semibold text-brand-gray">{naam}</strong></span>
       {/* De spatie vooraan als opvulling: aan het begin van een flex-item valt witruimte weg. */}
-      {achter && <span className="min-w-0 truncate pl-[0.25em]">{achter.trimStart()}</span>}
+      {achter && <span className={`min-w-0 truncate pl-[0.25em]${kop ? " shrink-[100]" : ""}`}>{achter.trimStart()}</span>}
     </p>
   );
 }
