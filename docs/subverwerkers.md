@@ -36,7 +36,10 @@ In `package.json` staat `@anthropic-ai/sdk`, maar geen bestand in `app/`, `lib/`
 OpenRouter, met één uitzondering: zonder `LLM_BASE_URL` valt de client terug op de directe
 OpenAI-compatibele endpoint van Google (`generativelanguage.googleapis.com`). Op die route geldt
 het privacybeleid hieronder NIET (dat veld bestaat alleen bij OpenRouter); de client meldt dat
-eenmaal per proces in de log. Zet in productie dus altijd `LLM_BASE_URL` op OpenRouter.
+eenmaal per proces in de log. Dat kan alleen lokaal: op Vercel (`VERCEL` of `VERCEL_ENV` gezet) weigert
+`callOpenRouter` sinds 8 december 2026 elke aanroep die niet naar OpenRouter gaat (`directeTerugvalGeweigerd`,
+een `LLMConfigFout` vóór de fetch). Zonder `LLM_BASE_URL` falen de analyses daar dus dicht; zet hem in
+productie altijd op OpenRouter.
 
 ## Het privacybeleid op elke modelaanroep
 

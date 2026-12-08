@@ -43,7 +43,7 @@ Through the advertising and analytics accounts the Customer connects, and with t
 The Platform uses language models to write analyses, summaries, hypotheses and recommendations based on the data mentioned in 2.2, and to answer questions in the chat. These models are accessed through **OpenRouter**, a routing service that forwards each request to a model provider (see section 6).
 
 * What a model receives: the figures, names and settings of campaigns, ad groups, keywords, search terms and products, the account's change history, the client's goals, the client's name, the questions and earlier messages in the chat and, for the analysis of Meta ads, an image of the ad. Email addresses and secrets (such as keys) are automatically removed from the text before sending; other content is not masked.
-* With every request we instruct OpenRouter to use only providers that do not collect or use data for training and that do not routinely retain inputs and outputs after processing (zero data retention). A provider may retain inputs and outputs temporarily for abuse monitoring; not for training.
+* With every request we instruct OpenRouter to use only providers that do not collect or use data for training and that do not routinely retain inputs and outputs after processing (zero data retention). A provider may retain inputs and outputs temporarily for abuse monitoring; not for training. The Platform does not make a request that would not go through OpenRouter with these settings.
 * Ctrl PPC does not train AI models on the Customer's data itself.
 * AI-generated output is automatically generated advice. No decision with legal or similarly significant effects for a natural person (within the meaning of Art. 22 GDPR) is taken solely by automated means: the output is campaign and marketing advice to a business (the Customer), not a decision about an individual data subject.
 
@@ -75,21 +75,22 @@ This section applies to all data Ctrl PPC receives through Google APIs after a u
 **What data we read.** Ctrl PPC only reads. From Google Ads we read:
 
 * the list of Google Ads accounts the connected Google account can access, with account ID, account name, currency and time zone;
-* performance reports (impressions, clicks, cost, conversions, conversion value, impression share) per account, campaign, ad group, keyword, ad, asset group, product, country and region, and audience segment;
-* the names, status, budgets and bidding strategies of campaigns, the texts and final URLs of ads, keywords and exclusions (including shared exclusion lists), and conversion actions;
+* performance reports (impressions, clicks, cost, conversions, conversion value, impression share) per account, campaign, ad group, keyword, ad, asset group, product, country and region, audience segment, device and network, and per day of the week and hour;
+* conversions per conversion action, including the checkout steps (add to cart, begin checkout, purchase);
+* the names, status, budgets and bidding strategies of campaigns, their targeting and frequency settings and location targets, the texts and final URLs of ads, keywords and exclusions (including shared exclusion lists), and conversion actions;
 * assets (images, videos and texts, with their URLs) with their performance, and placements: the websites, apps and videos where ads were shown;
 * search terms with their performance, and the search term categories of Performance Max;
 * at every sync, the changes made in the account in the last 14 days (change history), including the email address of the user who made a change.
 
 From Google Analytics 4 and Google Search Console, if connected, we read aggregated reports on visits, conversions and search performance of the client's website, including the search queries and pages from Search Console.
 
-**What we use it for.** Solely to provide and improve the Platform's features for the agency that connected: the daily sync to its clients' dashboards (such as Overview, Campaigns and Forecast), the portfolio view, reports, and the written analyses and recommendations the agency starts. Ctrl PPC never writes anything to Google Ads: no campaigns, budgets or bids are changed. We do not use Google user data for advertising, do not sell it, and do not transfer it to data brokers or information resellers.
+**What we use it for.** Solely to provide and improve the Platform's features: for the agency that connected, the daily sync to its clients' dashboards (such as Overview, Campaigns and Forecast), the portfolio view, reports, and the written analyses and recommendations the agency starts; and, only in aggregated form, the benchmarks and platform-wide totals described below ("Who we share it with") and in section 2.4. Ctrl PPC never writes anything to Google Ads: no campaigns, budgets or bids are changed. We do not use Google user data for advertising, do not sell it, and do not transfer it to data brokers or information resellers.
 
 **Who we share it with.** In the Platform, the data is intended for the users of the agency that connected and the client users that agency invites; Ctrl PPC's platform administrators also have access to it for administration and support (see "Who views it"). In addition, only the service providers listed in section 6 process it on our behalf, under their data processing terms, as far as necessary for these features: hosting, database and backups, and the AI processing that writes the analyses based on campaign data. In aggregated form the figures count towards benchmarks, only for groups that are large enough, and towards the platform-wide totals on our website, only as sums and counts without any name or ID (section 2.4). Beyond that, we only share it where the law requires us to, or as part of a merger or acquisition, with the user's prior consent.
 
 **No model training.** Ctrl PPC does not use Google user data to develop, improve or train AI or machine learning models, and only sends it to model providers that do not use it for training (section 2.3).
 
-**Who views it.** Ctrl PPC staff only read Google user data with the user's explicit consent (for example for a support request), where necessary for security purposes (such as investigating a bug or abuse), to comply with the law, or in aggregated and anonymised form for internal operations. Technically, Ctrl PPC's platform administrators have access to the data of all agencies, including an internal overview of all clients with their name, cost and results.
+**Who views it.** Technically, Ctrl PPC's platform administrators have access to the data of all agencies. In the administration area they also see an internal overview of all clients with their name and their cost, conversions, conversion value and ROAS for the previous month, summed across all channels and therefore including Google Ads; that overview is not anonymised and requires no specific reason. Outside that overview, Ctrl PPC staff only read Google user data with the user's explicit consent (for example for a support request), where necessary for security purposes (such as investigating a bug or abuse), to comply with the law, or in aggregated and anonymised form for internal operations.
 
 **Storage and security.** The database is located in the EU (Ireland). The nightly backups are made on GitHub servers in the United States and kept there, encrypted, for at most 35 days (section 6). To load the Platform faster, your browser keeps a copy of, among other things, the list of advertising accounts (section 10). The refresh token of the connection is kept encrypted in a separate vault and is only used server-side, for the agency that connected.
 
@@ -187,7 +188,7 @@ After signing in, the Platform only uses functional cookies that are needed for 
 
 * the login session, for as long as you are signed in;
 * a security cookie while connecting an advertising platform, which expires after ten minutes;
-* preferences you choose in the Platform yourself (such as the view, the selected period and showing the channel bar), kept for one year.
+* display settings the Platform remembers (such as the view, the selected period and whether the channel bar is shown), kept for one year.
 
 In addition, the Platform keeps in your browser's local storage your preferences (such as the theme and which clients you see) and, to load faster, a copy of, among other things, the list of advertising accounts, the client settings (such as goals and the selected conversions) and which tasks you have ticked off. Because these are exclusively functional cookies and functional storage, we do not ask for consent. You can always delete cookies and local storage through your browser settings; for the login session this means you will have to sign in again.
 

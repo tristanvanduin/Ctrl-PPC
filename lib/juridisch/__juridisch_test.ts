@@ -46,6 +46,8 @@ import { getPublishedBlogPosts } from "../marketing/blog-posts";
 import { CANONIEK_DOMEIN } from "../domein";
 import { afdwingStand } from "../auth/afdwingen";
 import { OPENROUTER_PRIVACYBELEID, isOpenRouterBasis } from "../analysis/llm-privacy";
+import { directeTerugvalGeweigerd } from "../analysis/openrouter-client";
+import { ROLES, can } from "../auth/roles";
 import { sanitizeLLMPayload } from "../security/sanitize-llm-payload";
 import { buildUsageRow } from "../analysis/o2-targets-cost";
 import { OAUTH_PROVIDERS } from "../tenancy/oauth-providers";
@@ -178,6 +180,13 @@ function zonderSlot(t: string): string {
 /** Een lezer die één bron aanpast. */
 const metAangepast = (pad: string, pas: (md: string) => string): Lezer => (p) => (p === pad ? pas(echteLezer(p)) : echteLezer(p));
 /** Het stuk van een bron onder een kop, tot de volgende kop van hetzelfde niveau. */
+/** De alinea die met `**<kop>**` begint ("" als hij er niet is). */
+function alinea(md: string, kop: string): string {
+  const i = md.indexOf(`\n**${kop}**`);
+  if (i < 0) return "";
+  const j = md.indexOf("\n\n", i + 1);
+  return md.slice(i + 1, j < 0 ? undefined : j);
+}
 function sectie(md: string, kopBegin: string): string {
   const i = md.indexOf(`\n## ${kopBegin}`);
   if (i < 0) return "";
@@ -448,7 +457,10 @@ async function main(): Promise<void> {
     check("eenmanszaak + 'statutair gevestigd' in de voorwaarden: niet publiceerbaar", !een.publiceerbaar && (een.reden ?? "").includes("statutair"), String(een.reden));
     check("eenmanszaak: de privacy wel", leesPrivacyStatement({ ...VOL, bedrijf: { ...VOL_BEDRIJF, rechtsvorm: "eenmanszaak" } }).publiceerbaar);
     const npV = leesAlgemeneVoorwaarden({ ...VOL, bedrijf: { ...NP_BEDRIJF, kvkNummer: "12345678", btwNummer: "NL123456789B01" } });
-    check("natuurlijk persoon: voorwaarden niet publiceerbaar, ook met KvK en btw ingevuld", !npV.publiceerbaar && (npV.reden ?? "").length > 0, String(npV.reden));
+    // De reden moet de regel voor de rechtsvorm zelf zijn: anders blijven de voorwaarden alleen dicht doordat de
+    // privacy met een KvK-nummer bij een natuurlijk persoon niet publiceerbaar is, en merkt niemand het als die regel wegvalt.
+    check("natuurlijk persoon: voorwaarden niet publiceerbaar, ook met KvK en btw ingevuld, om de rechtsvorm",
+      !npV.publiceerbaar && (npV.reden ?? "").startsWith("rechtsvorm natuurlijk persoon"), String(npV.reden));
     const scheef = metAangepast(VOORWAARDEN_BRON, (md) => md.replace(TERMIJN_30, "dertig"));
     const s = leesAlgemeneVoorwaarden({ ...VOL, lees: scheef });
     check("[TERMIJN, bijv. 30] maar één keer: niet ingevuld, ongeldig", !s.publiceerbaar && s.ongeldig.some((o) => o.includes("verwacht 2 keer, gevonden 1")), JSON.stringify(s.ongeldig));
@@ -554,11 +566,17 @@ async function main(): Promise<void> {
       check(`T35a ${taal}: de Limited Use-zin letterlijk in de zichtbare tekst`, zinTekst(h).includes(LIMITED_USE_ZIN));
       check(`T35a ${taal}: met de link naar de User Data Policy`, h.includes(`<a href="${USER_DATA_POLICY_URL}"`));
     }
+    const luNl = alinea(PRIVACY_MD, "Limited Use.");
+    check("T35 nl: de Nederlandse zin is een toelichting, geen tweede verklaring", luNl.includes("Toelichting (de Engelse zin hiervoor is de verklaring)") && !luNl.includes("In het Nederlands:"), luNl.slice(0, 120));
+    check("T35 nl: de toelichting volgt het origineel (gebruik en doorgifte, 'zullen voldoen aan')", luNl.includes("zullen voldoen aan de Google API Services User Data Policy"));
     check("T35: de zin met de rechte apostrof", LIMITED_USE_ZIN.includes("Ctrl PPC's use") && !LIMITED_USE_ZIN.includes("’"));
     const gevallen: [string, (md: string) => string][] = [
       ["(b) zin weg", (md) => md.replace(LIMITED_USE_ZIN.slice(0, 40), "Our use of Google data")],
       ["(c) krullende apostrof", (md) => md.replace("Ctrl PPC's use and transfer", "Ctrl PPC’s use and transfer")],
       ["(d) link weg", (md) => md.replace(`[Google API Services User Data Policy](${USER_DATA_POLICY_URL})`, "Google API Services User Data Policy")],
+      ["(e) link van de zin naar een andere alinea", (md) => md
+        .replace(`[Google API Services User Data Policy](${USER_DATA_POLICY_URL})`, "Google API Services User Data Policy")
+        .replace("\n## 5.", `\nSee also the [Google API Services User Data Policy](${USER_DATA_POLICY_URL}).\n\n## 5.`)],
     ];
     for (const [naam, pas] of gevallen) {
       const lezer = metAangepast(PRIVACY_EN_BRON, pas);
@@ -790,6 +808,11 @@ async function main(): Promise<void> {
       const p10 = sectie(md, "10.");
       const woorden = taal === "nl" ? ["lokale opslag", "advertentieaccounts", "klantinstellingen", "taken"] : ["local storage", "advertising accounts", "client settings", "tasks"];
       check(`G1d ${taal}: paragraaf 10 noemt de browseropslag en wat erin staat`, woorden.every((w) => p10.includes(w)), p10.slice(0, 80));
+      // De kanaalbalk-cookie zet het dashboard zelf (een effect op de zichtbare kanaaltabs), niet een keuze van de gebruiker.
+      if (/useEffect\([\s\S]{0,600}kanaalbalkCookieRegel\(/.test(code("components/dashboard/client-dashboard.tsx"))) {
+        check(`G1d ${taal}: de cookies voor de weergave heten niet 'die u zelf kiest'`,
+          !/voorkeuren die u zelf kiest|preferences you choose/.test(p10) && p10.includes(taal === "nl" ? "weergave-instellingen die het Platform onthoudt" : "display settings the Platform remembers"), p10.slice(0, 80));
+      }
     }
     check("G1e: de OAuth-state verloopt na tien minuten", code("app/api/oauth/[provider]/start/route.ts").includes("maxAge: 600"));
     for (const f of ["lib/weergave.ts", "lib/period/periode-cookie.ts", "lib/overzicht/kaartenrij.ts"]) {
@@ -822,9 +845,22 @@ async function main(): Promise<void> {
     // De tekst rust op LLM_BASE_URL = OpenRouter in productie. Buiten OpenRouter waarschuwt de client;
     // die waarschuwing en de open vraag voor de Vercel-controle moeten blijven zolang de terugval bestaat.
     check("G4: OpenRouter wordt als OpenRouter herkend", isOpenRouterBasis("https://openrouter.ai/api/v1"));
+    // De tekst belooft het beleid bij ELKE aanroep. De directe terugval (zonder LLM_BASE_URL) mag dus op Vercel
+    // niet gebeuren: callOpenRouter weigert hem daar vóór de fetch (lib/analysis/__llm_privacy_test.ts sectie 6).
     if (client.includes("generativelanguage.googleapis.com")) {
-      check("G4: de terugval buiten OpenRouter waarschuwt in de log", client.includes("[privacy] LLM-aanroepen gaan niet via OpenRouter"));
-      check("G4: en de Vercel-controle van LLM_BASE_URL staat in de open vragen", OPEN_VRAGEN.some((v) => v.vraag.includes("LLM_BASE_URL")));
+      check("G4: de terugval wordt op Vercel geweigerd (VERCEL of VERCEL_ENV)",
+        directeTerugvalGeweigerd("https://generativelanguage.googleapis.com/v1beta/openai", { VERCEL: "1" }) &&
+        directeTerugvalGeweigerd("https://generativelanguage.googleapis.com/v1beta/openai", { VERCEL_ENV: "production" }) &&
+        !directeTerugvalGeweigerd("https://openrouter.ai/api/v1", { VERCEL: "1" }));
+      const call = client.slice(client.indexOf("export async function callOpenRouter"));
+      check("G4: callOpenRouter toetst dat vóór de eerste fetch",
+        call.includes("if (directeTerugvalGeweigerd(basis))") && call.indexOf("if (directeTerugvalGeweigerd(basis))") < call.indexOf("await fetch("));
+      check("G4: lokaal waarschuwt de terugval in de log", client.includes("[privacy] LLM-aanroepen gaan niet via OpenRouter"));
+    }
+    for (const [taal, md] of NL_EN) {
+      check(`G4 ${taal}: paragraaf 2.3 zegt dat een aanroep buiten OpenRouter niet gebeurt`, md.includes(taal === "nl"
+        ? "Een aanroep die niet via OpenRouter met deze instellingen zou lopen, voert het Platform niet uit."
+        : "The Platform does not make a request that would not go through OpenRouter with these settings."));
     }
     check("G5: Google Ads vraagt adwords", OAUTH_PROVIDERS.google_ads.scope === "https://www.googleapis.com/auth/adwords");
     check("G5: GA4 alleen lezen", OAUTH_PROVIDERS.google_analytics.scope.endsWith("analytics.readonly"));
@@ -922,6 +958,21 @@ async function main(): Promise<void> {
       ["change_event", "laatste 14 dagen", "last 14 days"],
       ["conversion_action", "conversieacties", "conversion actions"],
     ];
+    // Ook de segmenten (per apparaat, netwerk, tijdstip, conversieactie) en de instellingen die de second-opinion leest.
+    const segmenten = [...new Set([...ga.matchAll(/\bsegments\.([a-z_]+)/g)].map((m) => m[1]))].sort();
+    const SEGMENTEN = [
+      "ad_network_type", "conversion_action", "conversion_action_name", "date", "day_of_week", "device", "geo_target_state",
+      "hour", "month", "product_custom_attribute", "product_item_id", "product_title", "product_type_l", "search_term_match_type", "week",
+    ];
+    check("G12: de GAQL-segmenten zijn de bekende lijst", JSON.stringify(segmenten) === JSON.stringify(SEGMENTEN),
+      `${JSON.stringify(segmenten.filter((r) => !SEGMENTEN.includes(r)))} nieuw: eerst paragraaf 4 in beide talen, dan SEGMENTEN`);
+    if (segmenten.includes("device")) woorden.push(["segments.device", "apparaat", "device"]);
+    if (segmenten.includes("ad_network_type")) woorden.push(["segments.ad_network_type", "netwerk", "network"]);
+    if (segmenten.includes("hour") || segmenten.includes("day_of_week")) woorden.push(["segments.hour/day_of_week", "per weekdag en uur", "per day of the week and hour"]);
+    if (segmenten.includes("conversion_action")) woorden.push(["segments.conversion_action (checkout)", "stappen van de checkout", "checkout steps"]);
+    if (/campaign\.frequency_caps/.test(ga)) woorden.push(["campaign.frequency_caps", "frequentie-instellingen", "frequency settings"]);
+    if (/targeting_setting/.test(ga)) woorden.push(["targeting_setting", "targeting- en frequentie-instellingen", "targeting and frequency settings"]);
+    if (/FROM campaign_criterion/.test(ga) && /campaign_criterion\.location/.test(ga)) woorden.push(["campaign_criterion.location", "locatietargets", "location targets"]);
     for (const [wat, nl, en] of woorden) {
       check(`G12: paragraaf 4 noemt ${wat}`, sectie(PRIVACY_MD, "4.").includes(nl) && sectie(PRIVACY_EN_MD, "4.").includes(en));
     }
@@ -937,7 +988,33 @@ async function main(): Promise<void> {
     if (existsSync(join(ROOT, "app/api/platform/god-mode/route.ts"))) {
       check("G13: God Mode bestaat: de tekst noemt het interne overzicht en de open vraag staat er",
         PRIVACY_MD.includes("intern overzicht van alle klanten") && PRIVACY_EN_MD.includes("internal overview of all clients") &&
-        geldendeOpenVragen(echteLezer).some((v) => v.vraag.includes("God Mode")));
+        geldendeOpenVragen(echteLezer).some((v) => v.vraag.includes("God Mode") && v.vraag.includes("VÓÓR HET INDIENEN BIJ GOOGLE")));
+      // God Mode geeft per klant de naam met cijfers over alle kanalen (dus ook Google Ads), zonder anonimisering en
+      // zonder aanleiding. Dan mag "Wie ze inziet" niet zeggen dat medewerkers ALLEEN in de vier Limited Use-gevallen
+      // lezen: die zin moet het overzicht uitzonderen, en het overzicht moet zeggen wat het is.
+      const gm = code("app/api/platform/god-mode/route.ts");
+      if (gm.includes('from("blended_account_monthly")') && /from\("accounts"\)\.select\("[^"]*\bname\b/.test(gm)) {
+        for (const [taal, md] of NL_EN) {
+          const wie = alinea(md, taal === "nl" ? "Wie ze inziet." : "Who views it.");
+          const [uitzondering, beperking, eerlijk] = taal === "nl"
+            ? ["Buiten dat overzicht lezen medewerkers van Ctrl PPC Google-gebruikersgegevens alleen met", "Google-gebruikersgegevens alleen met", ["inclusief Google Ads", "niet geanonimiseerd", "vraagt geen aanleiding"]]
+            : ["Outside that overview, Ctrl PPC staff only read Google user data with", "only read Google user data with", ["including Google Ads", "not anonymised", "requires no specific reason"]];
+          check(`G13 ${taal}: 'Wie ze inziet' zondert het God Mode-overzicht uit van de vier gevallen`,
+            wie.includes(uitzondering) && wie.split(beperking).length === 2, wie.slice(0, 120));
+          check(`G13 ${taal}: en zegt wat dat overzicht is (Google Ads, niet geanonimiseerd, zonder aanleiding)`, eerlijk.every((w) => wie.includes(w)), wie.slice(0, 120));
+        }
+      }
+    }
+    // Google Ads-cijfers tellen mee in de publieke totalen en in benchmarks voor andere bureaus: dan mag "Waarvoor"
+    // niet zeggen dat ze UITSLUITEND voor het bureau dat koppelde worden gebruikt.
+    if (code("app/api/public/platform-pulse/route.ts").includes('from("blended_account_monthly")')) {
+      for (const [taal, md] of NL_EN) {
+        const doel = alinea(md, taal === "nl" ? "Waarvoor." : "What we use it for.");
+        check(`G13 ${taal}: 'Waarvoor' noemt de benchmarks en de platformbrede totalen`,
+          doel.includes("benchmarks") && doel.includes(taal === "nl" ? "platformbrede totalen" : "platform-wide totals") && doel.includes(taal === "nl" ? "alleen in geaggregeerde vorm" : "only in aggregated form"), doel.slice(0, 120));
+        check(`G13 ${taal}: geen 'uitsluitend ... voor het bureau dat koppelde'`,
+          !/Uitsluitend om de functies van het Platform voor het bureau dat koppelde|Solely to provide and improve the Platform's features for the agency that connected/.test(doel));
+      }
     }
     const gads = code("app/api/google-ads/route.ts");
     if (gads.includes('action !== "customers"')) {
@@ -945,7 +1022,13 @@ async function main(): Promise<void> {
         PRIVACY_MD.includes("bestemd voor de gebruikers van het bureau dat koppelde") && PRIVACY_EN_MD.includes("intended for the users of the agency that connected") &&
         geldendeOpenVragen(echteLezer).some((v) => v.vraag.includes("action=customers")));
     }
-    check("G13: de rollen die koppelen hebben connection:manage (Admin en IT)", ["Admin", "IT"].every((r) => PRIVACY_MD.includes(r) && PRIVACY_EN_MD.includes(r)));
+    const koppelaars = ROLES.filter((r) => can(r, "connection:manage"));
+    check("G13: precies de rollen admin en it hebben connection:manage", JSON.stringify(koppelaars) === JSON.stringify(["admin", "it"]), JSON.stringify(koppelaars));
+    for (const route of ["app/api/oauth/[provider]/start/route.ts", "app/api/oauth/[provider]/disconnect/route.ts"]) {
+      check(`G13: ${route} eist connection:manage`, code(route).includes('requireCapability("connection:manage")'));
+    }
+    check("G13: de tekst noemt die rollen bij het koppelen",
+      sectie(PRIVACY_MD, "4.").includes("(de rollen Admin en IT)") && sectie(PRIVACY_EN_MD, "4.").includes("(the Admin and IT roles)"));
   });
 
   await deel("G14: adviesgeschiedenis en opslag", () => {

@@ -102,7 +102,8 @@ advertentieplatform toevoegt, laat de test falen en past eerst paragraaf 2.3, 4,
 | Limited Use-zin letterlijk, met link, in beide talen (4) | `LIMITED_USE_ZIN`, `USER_DATA_POLICY_URL` | T35 |
 | NL en EN gelijk van opbouw | koppen, tabellen, lijsten, links | T38 |
 
-Wat de toetsen NIET zien: of `LLM_BASE_URL` in productie op OpenRouter staat (Vercel-dashboard), welke scope het
+Wat de toetsen NIET zien: of `LLM_BASE_URL` in productie op OpenRouter staat (zonder faalt elke analyse op Vercel
+dicht, `directeTerugvalGeweigerd`; dat is een werkingsvraag, geen privacyvraag meer), welke scope het
 platformtoken heeft, de bewaartermijn van logs bij Vercel en Supabase, en of de verwerkersvoorwaarden zijn
 aanvaard. Die staan als open vraag hieronder.
 
@@ -113,9 +114,11 @@ Ook in `OPEN_VRAGEN` (`lib/juridisch/documenten.ts`); ze houden publicatie niet 
 1. **Jurist**: versie 1.0 (NL en EN) is niet door een jurist gecontroleerd. Daarbij: past een afzender zonder
    onderneming (natuurlijk persoon, geen KvK) bij de facturatie, de AWR-bewaarplicht en de
    verwerkersovereenkomst die de tekst noemt, of komt er een inschrijving (dan rechtsvorm eenmanszaak en KvK)?
-2. **God Mode en Limited Use** (besluit vóór indienen): de tekst zegt eerlijk dat platformbeheerders alle bureaus
-   zien, ook een overzicht met klantnamen, kosten en resultaten zonder anonimisering. Past dat bij de regel over
-   lezen door mensen? Zo niet: anonimiseren of Google-data eruit (code), en de passage aanpassen.
+2. **God Mode en Limited Use** (MOET GESLOTEN ZIJN VÓÓR HET INDIENEN BIJ GOOGLE): de tekst zegt nu wat de code doet:
+   platformbeheerders zien in God Mode per klant naam, kosten, conversies, conversiewaarde en ROAS (alle kanalen,
+   dus ook Google Ads), niet geanonimiseerd en zonder aanleiding. Dat valt buiten de vier gevallen waarin Limited
+   Use lezen door mensen toestaat. Anonimiseren of Google Ads eruit (code); daarna de passage in beide talen
+   terugbrengen tot de vier gevallen.
 3. **Accountlijst-route** (blokkade 1 in `docs/google-verificatie-aanvraag.md`): `GET /api/google-ads?action=customers`
    heeft geen bureaucontrole. Afschermen vóór indienen; daarna mag "bestemd voor" sterker.
 4. **Homepage-teller en benchmarks en Limited Use** (besluit vóór indienen): Google Ads-cijfers tellen mee in de
@@ -124,13 +127,15 @@ Ook in `OPEN_VRAGEN` (`lib/juridisch/documenten.ts`); ze houden publicatie niet 
 6. **Doorgifte buiten de EER**: gelden de SCC's/DPF in de voorwaarden van Supabase, Vercel, OpenRouter, Google
    Cloud, AWS en GitHub, en is de verwerkersovereenkomst van OpenRouter aanvaard? De locatie van OpenRouter
    ("buiten de EER, onder meer de Verenigde Staten") komt uit de voorwaarden van OpenRouter Inc., niet uit de repo.
-7. **`LLM_BASE_URL`** in Production op `https://openrouter.ai/api/v1` (controleren in Vercel); overweeg de terugval
-   naar de directe Google-API in productie te weigeren (code).
+7. (vervallen 8 december 2026: op Vercel weigert `callOpenRouter` elke aanroep buiten OpenRouter, dus §2.3 "bij
+   elke aanroep" hangt niet meer van een omgevingsvariabele af; `lib/analysis/__llm_privacy_test.ts` sectie 6.)
 8. **Merchant Center**: met welke scope is `GOOGLE_ADS_REFRESH_TOKEN` uitgegeven, en valt Merchant onder de aanvraag?
 9. **Logs**: de bewaartermijn bij Vercel en Supabase uit de dashboards halen.
 10. **Google-verificatie**: de Branding-URL moet exact een footerlink zijn (aanbevolen `https://www.ctrlppc.com/privacy/en`);
-    de Limited Use-zin op de homepage of in de FAQ is een aparte, nog open stap; de checklist in
-    `docs/google-verificatie-aanvraag.md` (andere branch) bijwerken na de keuze.
+    de Limited Use-zin op de homepage of in de FAQ is een aparte, nog open stap. De checklist in
+    `docs/google-verificatie-aanvraag.md` (andere branch, r. 265-303) noemt nog `/privacy` als niet-bestaande
+    pagina: na het samenvoegen bijwerken (Branding-URL `/privacy/en`; pagina live, publiek, Limited Use-zin en
+    footerlink afvinken), en punt 2 hierboven als voorwaarde voor het indienen opnemen.
 11. `vercel.json` zet geen `regions` (Dublin staat alleen in het dashboard); het adres is zonder postcode opgegeven.
 12. Voorwaarden: "statutair gevestigd" en het maximumbedrag (zoals in de eerste ronde).
 
@@ -201,4 +206,4 @@ nemen", maar twee critici vonden beweringen die de code niet waarmaakt; die zijn
 5. In de browser: Limited Use-zin zichtbaar met werkende link; de taalwissellinks werken; `<link rel="alternate" hreflang>`
    en canonical in de `<head>`.
 6. Op Vercel na de merge: beide 200 (bewijst dat beide `.md`'s in de functie zitten); functieregio Dublin (dub1);
-   `LLM_BASE_URL` op OpenRouter. Daarna de gekozen URL in Google Auth Platform, Branding.
+   `LLM_BASE_URL` op OpenRouter (anders falen de analyses dicht). Daarna de gekozen URL in Google Auth Platform, Branding.

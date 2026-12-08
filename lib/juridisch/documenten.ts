@@ -7,8 +7,9 @@
 // Publiceerbaar (privacy, per taal) = de bron is leesbaar, na het invullen staat er geen plaatshouder
 // meer in, geen ingevulde waarde is ongeldig, er is geen link naar een .md die de site niet kent, de
 // tekst is niet zichtbaar onaf (ONAF_PATRONEN: "te bevestigen", "TBD", ...; permanent, fail closed) en de
-// Limited Use-zin van Google staat er letterlijk in, met de link naar de User Data Policy. De twee talen
-// linken naar elkaar en zijn daarom gekoppeld: beide publiceerbaar of geen van beide.
+// Limited Use-zin van Google staat er letterlijk in, met de link naar de User Data Policy op de naam van de
+// policy in die zin. De twee talen linken naar elkaar en zijn daarom gekoppeld: beide publiceerbaar of geen
+// van beide.
 // De voorwaarden daarnaast alleen als het privacybeleid publiceerbaar is (artikel 10 linkt ernaar), en
 // niet bij een natuurlijk persoon (de voorwaarden vragen een ingeschreven onderneming).
 // Niet publiceerbaar = 404 op de pagina, geen footerlink, niet in de sitemap.
@@ -41,6 +42,10 @@ export const USER_DATA_POLICY_URL = "https://developers.google.com/terms/api-ser
  */
 export const LIMITED_USE_ZIN =
   "Ctrl PPC's use and transfer of information received from Google APIs to any other app will adhere to the Google API Services User Data Policy, including the Limited Use requirements.";
+/** De zin zoals hij in de bron staat: de naam van de policy IN de zin is de link (niet ergens anders op de pagina). */
+export const LIMITED_USE_ZIN_MET_LINK = LIMITED_USE_ZIN.replace(
+  "Google API Services User Data Policy", `[Google API Services User Data Policy](${USER_DATA_POLICY_URL})`,
+);
 /**
  * Zichtbaar onaf zonder plaatshouder te zijn. Houdt elk privacybeleid tegen, in beide talen, ook bij
  * een toekomstige tekstwijziging (besluit 8 december 2026: fail closed, geen open punt met een vlag).
@@ -125,8 +130,8 @@ export function privacyTekstwijzigingen(pad: string, tekst: string): string[] {
     if (m) uit.push(`tekstwijziging nodig in ${pad}: "${m[0].replace(/\s+/g, " ")}" staat in de tekst (zichtbaar onaf)`);
   }
   const plat = linksAlsTekst(tekst).replace(/\s+/g, " ");
-  if (!plat.includes(LIMITED_USE_ZIN) || !tekst.includes(`](${USER_DATA_POLICY_URL})`)) {
-    uit.push(`tekstwijziging nodig in ${pad}: de Limited Use-zin van Google ontbreekt letterlijk, of de link naar de User Data Policy ontbreekt`);
+  if (!plat.includes(LIMITED_USE_ZIN) || !tekst.replace(/\s+/g, " ").includes(LIMITED_USE_ZIN_MET_LINK)) {
+    uit.push(`tekstwijziging nodig in ${pad}: de Limited Use-zin van Google ontbreekt letterlijk, of de link naar de User Data Policy staat niet op de naam van de policy in die zin`);
   }
   return uit;
 }
@@ -215,7 +220,7 @@ export const OPEN_VRAGEN: OpenVraag[] = [
   {
     bron: PRIVACY_BRON,
     fragment: "intern overzicht van alle klanten",
-    vraag: "Paragraaf 4, Wie ze inziet: de tekst zegt dat de platformbeheerders technisch toegang hebben tot alle bureaus (lib/auth/scope.ts, ALL_CLIENTS) en een intern overzicht met klantnamen en cijfers zien (God Mode, app/api/platform/god-mode/route.ts, zonder anonimisering). Besluit vóór het indienen bij Google: past dat bij de Limited Use-regel over lezen door mensen (alleen met toestemming, voor beveiliging, voor de wet, of geaggregeerd en geanonimiseerd)? Zo niet: God Mode anonimiseren of Google-data eruit (code), en deze passage in beide talen aanpassen.",
+    vraag: "Paragraaf 4, Wie ze inziet: de tekst zegt nu wat de code doet: de platformbeheerders hebben technisch toegang tot alle bureaus (lib/auth/scope.ts, ALL_CLIENTS) en zien in God Mode (app/api/platform/god-mode/route.ts) per klant de naam met kosten, conversies, conversiewaarde en ROAS van de vorige maand, over alle kanalen en dus met Google Ads, niet geanonimiseerd en zonder aanleiding. Dat valt buiten de vier gevallen waarin Limited Use lezen door mensen toestaat (toestemming, beveiliging, wet, geaggregeerd en geanonimiseerd). MOET GESLOTEN ZIJN VÓÓR HET INDIENEN BIJ GOOGLE: God Mode anonimiseren of Google Ads eruit halen (code), en daarna deze passage in beide talen terugbrengen tot de vier gevallen. De test (G13) eist dat de tekst het overzicht noemt zolang de route namen en cijfers per klant geeft.",
   },
   {
     bron: PRIVACY_BRON,
@@ -243,10 +248,6 @@ export const OPEN_VRAGEN: OpenVraag[] = [
   },
   {
     bron: PRIVACY_BRON,
-    vraag: "Paragraaf 2.3 rust op LLM_BASE_URL naar OpenRouter (de API-basis van OpenRouter) in de productieomgeving van Vercel: zonder die variabele gaat lib/analysis/openrouter-client.ts naar de directe API van Google, waar het beleid zonder gegevensopslag niet geldt (de client waarschuwt dan in de log). Controleren in het Vercel-dashboard, niet aannemen; en overwegen de terugval in productie te weigeren (code).",
-  },
-  {
-    bron: PRIVACY_BRON,
     vraag: "Paragrafen 2.2 en 4: Google Merchant Center wordt gelezen met het token van het platform uit de omgeving (app/api/sync/merchant/route.ts), op hetzelfde OAuth-project als Google Ads. Met welke scope is GOOGLE_ADS_REFRESH_TOKEN uitgegeven, en valt Merchant onder de verificatieaanvraag? De tekst zegt nu dat Merchant buiten de koppeling van het bureau valt.",
   },
   {
@@ -255,7 +256,7 @@ export const OPEN_VRAGEN: OpenVraag[] = [
   },
   {
     bron: PRIVACY_BRON,
-    vraag: "Google-verificatie: de Branding-URL in Google Auth Platform moet exact gelijk zijn aan een footerlink (https://www.ctrlppc.com/privacy/en of https://www.ctrlppc.com/privacy; beide staan in de footer), en de Limited Use-zin op de homepage of in de FAQ is een aparte, nog open stap (checklist in docs/google-verificatie-aanvraag.md). Verder: vercel.json zet geen regions (de functieregio Dublin staat alleen in het dashboard), en het adres is zonder postcode opgegeven.",
+    vraag: "Google-verificatie: de Branding-URL in Google Auth Platform moet exact gelijk zijn aan een footerlink. Aanbevolen: https://www.ctrlppc.com/privacy/en (Engels, voor de beoordelaar; de footerlink \"Privacy\"); https://www.ctrlppc.com/privacy (\"Privacy (NL)\") kan ook. Werk na het samenvoegen de checklist in docs/google-verificatie-aanvraag.md bij (die staat op een andere branch en noemt nog /privacy als niet-bestaande pagina): Branding-URL /privacy/en, en afvinken wat deze ronde oplost (pagina live, publiek, Limited Use-zin, footerlink). De Limited Use-zin op de homepage of in de FAQ is een aparte, nog open stap. Verder: vercel.json zet geen regions (de functieregio Dublin staat alleen in het dashboard), en het adres is zonder postcode opgegeven.",
   },
   {
     bron: VOORWAARDEN_BRON,
