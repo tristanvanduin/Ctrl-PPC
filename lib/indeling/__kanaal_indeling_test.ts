@@ -24,7 +24,11 @@ import {
   beginKanaalConcept, haalWegKanaal, isVastKanaal, kanaalGalerij, kanaalOpslagActie, verplaatsKanaal, voegToeKanaal, zetVoorKlantKanaal,
   zichtbaarVoorKlantKanaal,
 } from "./kanaal-editor-staat";
-import { KANAAL_LEESPOGINGEN, kanaalIndelingenUitAntwoord, kanalenKlaar, kanalenMisluktUit } from "./use-indeling";
+import {
+  KANAAL_LEESPOGINGEN, gelezenUit, kanaalIndelingenUitAntwoord, kanalenKlaar, kanalenMisluktUit, kijkerUitStand, kijkerVoorPagina, voegLezingSamen, type Gelezen,
+} from "./use-indeling";
+import { kiesIndeling, voorKlantVan, type DashboardIndeling } from "./sjablonen";
+import { voorKijker } from "./kijker";
 
 let passed = 0, failed = 0;
 function check(label: string, cond: boolean, detail = ""): void {
@@ -342,7 +346,7 @@ console.log("[5c] onleesbare kanaalrijen");
   check("de hook: vraagt opnieuw tot kanalenKlaar, met de pogingen in de afhankelijkheden",
     /const alGelezen = kanalenKlaar\(dezeVersie\);/.test(hook)
     && /\}, \[clientId, versie, alGelezen, pogingen\]\);/.test(hook)
-    && /kanaalPogingen: pogingen \+ 1/.test(hook)
+    && /voegLezingSamen\(oud\?\.clientId === clientId \? oud : null, gelezen, pogingen\)/.test(hook)
     && /kanaalPogingen: k\.gevraagd \? 1 : 0/.test(hook));
   check("de hook: kanalenMislukt komt uit kanalenMisluktUit en gaat mee naar buiten",
     /const kanalenMislukt = kanalenMisluktUit\(bijKlant\);/.test(hook) && /kanalenGelezen, kanalenMislukt, slaKanaalOp/.test(hook));
@@ -350,6 +354,91 @@ console.log("[5c] onleesbare kanaalrijen");
   check("client-dashboard: de melding met Opnieuw proberen voor een viewer op een kanaaltabblad",
     /\{kanaalOnder !== "blended" && kijker && indeling\.kanalenMislukt && \(\s*<div role="status" data-kanaal-indeling-melding/.test(dash)
     && /onClick=\{indeling\.herlees\}[\s\S]{0,200}Opnieuw proberen/.test(dash));
+}
+
+// ── [5d] een mislukte nieuwe lezing houdt de laatste goede stand (review r4) ─────────────────────
+console.log("[5d] een mislukte nieuwe lezing");
+{
+  // Wat de pagina met een stand doet, zoals client-dashboard: de rol (kijkerUitStand, kijkerVoorPagina),
+  // het Overzicht (kiesIndeling, en voor een viewer voorKijker) en het kanaaltabblad (kanaalLijstVoorPagina).
+  const pagina = (stand: Gelezen | null, toegang: { role: string | null; loading: boolean }, kijkerVanServer: boolean | null = null) => {
+    const rol = kijkerUitStand(stand, kijkerVanServer);
+    const kijker = kijkerVoorPagina(rol, toegang);
+    const gekozen = kiesIndeling({ url: null, keuze: stand?.klant, bureau: stand?.bureau ?? null }).indeling;
+    const overzicht: DashboardIndeling = kijker ? voorKijker(gekozen) : gekozen;
+    const google = kanaalLijstVoorPagina("google", { url: null, keuze: stand?.kanaalKeuze.google, bureau: stand?.kanaalBureau.google, kijker, gelezen: stand?.kanalenGelezen ?? false });
+    return { kijker, overzicht, google, rechten: stand?.rechten };
+  };
+  const blokIds = (i: DashboardIndeling) => (i.blokken ?? []).map((b) => b.id).join(",");
+  const RECHTEN_VIEWER = { schrijven: false, eigen: false, bureau: false };
+  // De server las voor de viewer alleen kerncijfers en trend (het bureau verborg de rest), met kanalen: null.
+  const vanServer = {
+    keuze: { sjabloon: "standaard", blokken: [{ id: "kerncijfers" }, { id: "maandtrend" }] }, bureaustandaard: null, kijker: true,
+    rechten: RECHTEN_VIEWER, opslag: true, kanalen: null,
+  };
+  const begin = gelezenUit(true, vanServer);
+  check("de beginwaarde: rol bekend, Overzicht gelezen, kanalen nog niet", begin.kijkerBekend && begin.kijker && begin.klant !== undefined && !begin.kanalenGelezen && begin.kanaalPogingen === 1);
+  const goed = pagina(begin, { role: null, loading: false });
+  check("de viewer ziet eerst alleen kerncijfers en trend", goed.kijker && blokIds(goed.overzicht) === "kerncijfers,maandtrend");
+
+  for (const [naam, mislukt] of [["een 500", gelezenUit(false, { error: "Keuze niet te lezen" })], ["een netwerkfout", gelezenUit(false, null)]] as const) {
+    const na = voegLezingSamen(begin, mislukt, begin.kanaalPogingen);
+    const p = pagina(na, { role: null, loading: false });
+    check(`viewer, nieuwe poging met ${naam}: de rol blijft bekend en viewer`, na.kijkerBekend && na.kijker && p.kijker, JSON.stringify({ k: na.kijker, b: na.kijkerBekend }));
+    check(`viewer, nieuwe poging met ${naam}: de rechten blijven die van de server`, gelijk(na.rechten, RECHTEN_VIEWER));
+    check(`viewer, nieuwe poging met ${naam}: geen verborgen blokken, het Overzicht blijft wat de server gaf`,
+      blokIds(p.overzicht) === "kerncijfers,maandtrend" && gelijk(na.klant, begin.klant), blokIds(p.overzicht));
+    check(`viewer, nieuwe poging met ${naam}: het kanaaltabblad blijft dicht, met de melding`, gelijk(p.google, []) && kanalenMisluktUit(na) && kanalenKlaar(na));
+    // Ook als /api/me de viewer niet kent (geen sessie gelezen): de rol uit de stand draagt.
+    check(`viewer, nieuwe poging met ${naam}, /api/me nog onderweg: dicht`, pagina(na, { role: null, loading: true }).kijker);
+  }
+
+  // Een admin: de rechten en de eigen indeling blijven, de editor dus ook.
+  const admin = gelezenUit(true, { ...vanServer, kijker: false, rechten: { schrijven: true, eigen: true, bureau: true } });
+  const adminNa = voegLezingSamen(admin, gelezenUit(false, null), 1);
+  check("admin, mislukte nieuwe poging: rechten en eigen indeling blijven", adminNa.rechten.eigen && adminNa.kijkerBekend && !adminNa.kijker && gelijk(adminNa.klant, admin.klant)
+    && !pagina(adminNa, { role: "admin", loading: false }).kijker);
+
+  // Alleen het Overzicht-deel van het antwoord faalt (een onleesbare keuze, geen rol): de kanalen komen wel.
+  const kanalenGoed = { keuze: { google: [{ id: "geo" }] }, bureaustandaard: {} };
+  const half = gelezenUit(true, { keuze: { sjabloon: "bestaat-niet" }, bureaustandaard: null, kanalen: kanalenGoed });
+  check("een half antwoord: het Overzicht en de rol zijn onleesbaar, de kanalen niet", half.klant === undefined && !half.kijkerBekend && half.kanalenGelezen);
+  const naHalf = voegLezingSamen(begin, half, begin.kanaalPogingen);
+  const pHalf = pagina(naHalf, { role: null, loading: false });
+  check("alleen het Overzicht faalt: rol en rechten blijven", naHalf.kijkerBekend && naHalf.kijker && gelijk(naHalf.rechten, RECHTEN_VIEWER) && pHalf.kijker);
+  check("alleen het Overzicht faalt: geen verborgen blokken op het Overzicht", blokIds(pHalf.overzicht) === "kerncijfers,maandtrend", blokIds(pHalf.overzicht));
+  check("alleen het Overzicht faalt: de kanalen die wel kwamen, gelden", naHalf.kanalenGelezen && gelijk(pHalf.google, [{ id: "geo" }]) && !kanalenMisluktUit(naHalf));
+  // Het omgekeerde: de rol komt wel mee (kijker true), de keuze niet. De rol volgt het nieuwe antwoord.
+  const rolWel = gelezenUit(true, { keuze: { sjabloon: "bestaat-niet" }, bureaustandaard: null, kijker: true, rechten: RECHTEN_VIEWER, kanalen: null });
+  const naRol = voegLezingSamen(begin, rolWel, 1);
+  check("de keuze onleesbaar, de rol wel: het Overzicht blijft, de rol uit het antwoord", gelijk(naRol.klant, begin.klant) && naRol.kijker && naRol.kijkerBekend);
+
+  // Eerder gelezen kanaalrijen blijven staan als een latere lezing (na een opslag) ze niet geeft.
+  const metKanalen = gelezenUit(true, { ...vanServer, kanalen: kanalenGoed });
+  const naOpslag = voegLezingSamen(metKanalen, gelezenUit(false, null), 0);
+  check("eerder gelezen kanaalrijen blijven na een mislukte lezing", naOpslag.kanalenGelezen && gelijk(naOpslag.kanaalKeuze, kanalenGoed.keuze) && kanalenKlaar(naOpslag));
+  // Een goede nieuwe lezing werkt wel alles bij.
+  const nieuw = gelezenUit(true, { ...vanServer, keuze: { sjabloon: "standaard", blokken: [{ id: "kerncijfers" }] }, kanalen: kanalenGoed });
+  const naGoed = voegLezingSamen(begin, nieuw, 1);
+  check("een geslaagde lezing werkt Overzicht en kanalen bij", blokIds(naGoed.klant!) === "kerncijfers" && naGoed.kanalenGelezen && naGoed.kanaalPogingen === 2);
+
+  // Het bestaande geval: geen vorige stand en de eerste eigen lezing faalt. De rol is dan onbekend, en
+  // onbekend leest als viewer: de productstandaard zonder de blokken "niet voor klant".
+  const eerste = voegLezingSamen(null, gelezenUit(false, { error: "x" }), 0);
+  check("eerste eigen lezing faalt: de rol is onbekend, niet 'geen viewer'", !eerste.kijkerBekend && !kijkerUitStand(eerste, null).kijkerBekend);
+  const pOnbekend = pagina(eerste, { role: null, loading: false });
+  check("eerste eigen lezing faalt en /api/me kent geen rol: als viewer, niets wat niet voor klant is",
+    pOnbekend.kijker && (pOnbekend.overzicht.blokken ?? []).every(voorKlantVan) && gelijk(pOnbekend.google, []));
+  check("eerste eigen lezing faalt, /api/me zegt admin: geen viewer", !pagina(eerste, { role: "admin", loading: false }).kijker);
+  check("eerste eigen lezing faalt, de server kende de rol: die geldt", pagina(eerste, { role: null, loading: false }, false).kijker === false
+    && pagina(eerste, { role: null, loading: false }, true).kijker === true);
+
+  const hook = bron("lib/indeling/use-indeling.ts");
+  check("de hook voegt elke lezing samen met de vorige stand, ook bij een netwerkfout",
+    /\.catch\(\(\): Gelezen => gelezenUit\(false, null\)\)/.test(hook)
+    && /setKeuze\(\(oud\) => \(\{ clientId, versie, \.\.\.voegLezingSamen\(oud\?\.clientId === clientId \? oud : null, gelezen, pogingen\) \}\)\);/.test(hook)
+    && /const \{ kijker, kijkerBekend \} = kijkerUitStand\(bijKlant, kijkerVanServer\);/.test(hook));
+  check("client-dashboard: de rol uit kijkerVoorPagina", /const kijker = kijkerVoorPagina\(indeling, toegang\);/.test(bron("components/dashboard/client-dashboard.tsx")));
 }
 
 // ── [7] de editor-staat ─────────────────────────────────────────────────────────────────────────

@@ -73,7 +73,7 @@ import { PeriodSelector, PeriodeSnelkoppelingen } from "./period-selector";
 import { PeriodeKiezer } from "./periode-kiezer";
 import { PeriodSummary } from "./period-summary";
 import { SjabloonVoorstelbalk } from "./sjabloon-voorstelbalk";
-import { useIndeling } from "@/lib/indeling/use-indeling";
+import { kijkerVoorPagina, useIndeling } from "@/lib/indeling/use-indeling";
 import { INDELING_PARAM, indelingUitUrl } from "@/lib/indeling/indeling-url";
 import { PRODUCTSTANDAARD, blokkenVanIndeling, instellingenVanIndeling, isStandaardOpmaak, kiesIndeling, type DashboardIndeling } from "@/lib/indeling/sjablonen";
 import { metricsAlsTekst, rasterBlokken } from "@/lib/indeling/catalogus";
@@ -549,12 +549,12 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
   }
   // "Niet voor klant": de server liet die blokken voor een viewer al weg (lib/indeling/kijker.ts).
   // Hier nog eens, voor wat de server niet uitlevert: de productstandaard en ?indeling=. Zolang de rol
-  // nergens bekend is (geen antwoord, geen rol van de server, /api/me nog onderweg), valt dit DICHT:
-  // anders zag een viewer bij een trage database eerst het logboek en Wat nu, die daarna verdwenen.
-  // Dat raakt alleen een eerste bezoek waar zelfs de sessielezing de grens niet haalde; bij een
-  // navigatie binnen de app is de rol er al (useAccess deelt één antwoord).
-  const kijkerOnbekend = !indeling.kijkerBekend && toegang.loading;
-  const kijker = indeling.kijker || toegang.role === "viewer" || kijkerOnbekend;
+  // nergens bekend is (geen leesbaar antwoord, geen rol van de server, /api/me onderweg of zonder rol),
+  // valt dit DICHT (kijkerVoorPagina): anders zag een viewer bij een trage database eerst het logboek
+  // en Wat nu, die daarna verdwenen, en bij een mislukte lezing de productstandaard met de blokken die
+  // het bureau voor de klant verborg. Een mislukte nieuwe lezing maakt een bekende rol niet onbekend
+  // (voegLezingSamen in de hook).
+  const kijker = kijkerVoorPagina(indeling, toegang);
   const geldendeIndeling = useMemo(
     () => kiesIndeling({ url: null, keuze: indeling.klantIndeling, bureau: indeling.bureauIndeling }),
     [indeling.klantIndeling, indeling.bureauIndeling],

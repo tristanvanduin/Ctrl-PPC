@@ -19,7 +19,7 @@ import {
   INDELING_TABEL, isVolgRij, keuzeRij, keuzeSleutel, leesBureaustandaarden, leesKeuzes, rijTeltAlsKeuze, schrijfBureaustandaard, schrijfKeuzes,
   vergeetTabelstand, volgKeuze, type OpgeslagenKeuze,
 } from "./keuze-opslag";
-import { indelingenUitAntwoord, rechtenUitAntwoord } from "./use-indeling";
+import { indelingenUitAntwoord, kijkerUitStand, kijkerVoorPagina, rechtenUitAntwoord } from "./use-indeling";
 import { beginConcept, conceptAlsIndeling, galerij, haalWeg, kiesSjabloon, metricsVoorKlant, opslagActie, verplaats, voegToe, zetMetric, zetVoorKlant } from "./editor-staat";
 import { editorUitUrl } from "./indeling-url";
 
@@ -261,8 +261,14 @@ async function main(): Promise<void> {
       && /indelingVanServer=\{indeling\?\.antwoord \?\? null\} kijkerVanServer=\{indeling\?\.kijker \?\? null\}/.test(pagina)
       && !/await leesIndelingVoorPagina\(clientId\);/.test(pagina));
     check("de rol valt dicht zolang hij nergens bekend is",
-      /const kijkerOnbekend = !indeling\.kijkerBekend && toegang\.loading;/.test(dash) && /const kijker = indeling\.kijker \|\| toegang\.role === "viewer" \|\| kijkerOnbekend;/.test(dash));
-    check("de hook neemt de rol van de server over", /const kijker = bijKlant\?\.kijker \?\? kijkerVanServer \?\? false;/.test(hook) && /kijkerVanServer,\n  \}\);/.test(dash));
+      /const kijker = kijkerVoorPagina\(indeling, toegang\);/.test(dash)
+      && kijkerVoorPagina({ kijker: false, kijkerBekend: false }, { role: null, loading: true })
+      && kijkerVoorPagina({ kijker: false, kijkerBekend: false }, { role: null, loading: false })
+      && !kijkerVoorPagina({ kijker: false, kijkerBekend: false }, { role: "admin", loading: false })
+      && !kijkerVoorPagina({ kijker: false, kijkerBekend: true }, { role: null, loading: true }));
+    check("de hook neemt de rol van de server over", /const \{ kijker, kijkerBekend \} = kijkerUitStand\(bijKlant, kijkerVanServer\);/.test(hook) && /kijkerVanServer,\n  \}\);/.test(dash)
+      && kijkerUitStand(null, true).kijker && kijkerUitStand(null, true).kijkerBekend && !kijkerUitStand(null, null).kijkerBekend
+      && kijkerUitStand({ kijker: false, kijkerBekend: false }, true).kijker && !kijkerUitStand({ kijker: false, kijkerBekend: true }, true).kijker);
     check("het dashboard geeft hem als beginwaarde aan de hook", /beginwaarde: indelingVanServer,/.test(dash));
     check("de hook begint met de beginwaarde en vraagt pas na een opslag opnieuw",
       /beginwaarde \? \{ clientId, versie: 0, \.\.\.gelezenUit\(true, beginwaarde\) \}/.test(hook) && /if \(alGelezen\) return;/.test(hook));
