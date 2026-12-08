@@ -238,6 +238,19 @@ uit de code en nog niet tegen een draaiende server gelegd; de eerste echte run k
 afkeuren die terecht geen groot getal toont. Pas dan de lijst aan, met een reden erbij, en niet de
 detector.
 
+## Privacy en voorwaarden op de site
+
+`/privacy` (de URL voor Google Auth Platform, **Branding**, "Privacy policy link": `https://ctrlppc.com/privacy`;
+`/privacybeleid` stuurt door) en `/voorwaarden` renderen `docs/juridisch/*.md`. De tekst wijzigen gebeurt in die
+`.md`, nooit in de code; daarna `lib/juridisch/__juridisch_test.ts` draaien (faalt als een sleutel niet meer
+voorkomt of er een nieuwe plaatshouder bij kwam). De gegevens (handelsnaam, KvK, adres, e-mail, datum,
+Vercel-regio, termijnen) staan alleen in `lib/juridisch/bedrijfsgegevens.ts`. Een pagina met een overgebleven
+plaatshouder (`[`, `]`, `{`, `}`, `(…)`, PLACEHOLDER/TODO/XXX) is een 404 en staat niet in footer en sitemap;
+de voorwaarden ook zolang de privacy dat is. Na deze bouw zijn beide dus een 404: dat is de begintoestand.
+Stand en ontbrekende velden: `tsx --tsconfig ./tsconfig.json scripts/juridisch-status.ts` (noemt ook de open
+vragen over verouderde passages; eerst die, dan `openPuntenBevestigd: true`). Wie invult, controleert de pagina
+op 390 px en met de toegangscontrole aan zonder sessie (geen 307). Uitleg: `docs/juridische-paginas.md`.
+
 ## De error-grenzen
 
 `app/(app)/foutgrens.tsx` heeft de melding en `OnderdeelGrens` (Next's `unstable_catchError`). Er zijn

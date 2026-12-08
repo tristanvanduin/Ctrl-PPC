@@ -1,6 +1,7 @@
 import type { MetadataRoute } from "next";
 import { CANONIEK_DOMEIN } from "@/lib/domein";
 import { getPublishedBlogPosts } from "@/lib/marketing/blog-posts";
+import { juridischePublicatie, juridischeSitemapRegels } from "@/lib/juridisch/documenten";
 
 // Ontbrak volledig (404 op productie, gemeten). Alleen de publieke marketingpagina's -- de
 // ingelogde app hoort sowieso niet in een sitemap, en staat nu ook achter O1_AUTH_ENFORCED.
@@ -27,5 +28,6 @@ export default function sitemap(): MetadataRoute.Sitemap {
     changeFrequency: "yearly",
     priority: 0.5,
   }));
-  return [...statisch, ...artikelen];
+  // /privacy en /voorwaarden alleen als ze publiceerbaar zijn (anders zijn ze een 404).
+  return [...statisch, ...juridischeSitemapRegels(juridischePublicatie(), basis), ...artikelen];
 }
