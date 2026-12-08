@@ -135,12 +135,15 @@ Wie een poort toevoegt die soms niet kan draaien: gebruik `slaOver(naam, reden)`
 en roep `slaOver` pas na de `finally` aan: `process.exit` slaat de `finally` over, en zo bleef bij een
 mislukte login een proefgebruiker met een echte rol in de database staan.
 
-Een poort die op zijn tijd wordt gestopt, krijgt TERM en daarna `OPRUIM_TIJD` (45 s) tot KILL. Node stopt
-op TERM meteen en slaat dan ook de `finally` over: zo bleven op 8 december 2026 drie proefgebruikers van
-rls-scheiding staan. Die poort vangt TERM/INT nu af, laat daarna alleen het opruimen nog naar buiten
-(anders schrijft de proef na de delete nog proefrijen) en heeft een eigen `RLS_TIMEOUT` (240 s; een volle
-run duurt ~60 s, onder belasting meer). Een nieuwe poort die proefdata schrijft, doet hetzelfde
-(`lib/auth/__rls_opruimen_test.ts`).
+Een poort die op zijn tijd wordt gestopt, krijgt TERM en daarna `OPRUIM_TIJD` (90 s) tot KILL; moest er
+een KILL komen (exit 137), dan zegt `stap` dat het opruimen mogelijk niet af is. Node stopt op TERM meteen
+en slaat dan ook de `finally` over: zo bleven op 8 december 2026 drie proefgebruikers van rls-scheiding
+staan. Die poort vangt TERM/INT nu af en breekt wat onderweg is af (alleen het opruimen mag daarna nog
+naar buiten, elke aanroep met een eigen limiet), ruimt de gebruikers EERST op (ook op hun vaste proefadres:
+een aanmaak die aan onze kant werd afgebroken, heeft geen id) en de proefrijen daarna twee keer (een query
+die de server al had, kan na de eerste ronde nog landen). Eigen `RLS_TIMEOUT`: 240 s; een volle run duurt
+~60 s, onder belasting meer. `lib/auth/__rls_opruimen_test.ts` draait het echte script tegen een nep-Supabase
+en stopt het terwijl een aanvraag hangt. Een nieuwe poort die proefdata schrijft, doet hetzelfde.
 
 ## Lokaal zonder login: `O1_AUTH_ENFORCED=false`
 

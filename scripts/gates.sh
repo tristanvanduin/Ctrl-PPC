@@ -54,8 +54,9 @@ GRENS_TIMEOUT=${GRENS_TIMEOUT:-60}
 # (7 december 2026) paste hij niet meer in 60 s en werd hij halverwege gestopt.
 RLS_TIMEOUT=${RLS_TIMEOUT:-240}
 # Tijd tussen TERM en KILL: een poort die op TERM nog opruimt (rls-scheiding verwijdert dan zijn
-# proefgebruikers) moet die tijd krijgen, anders blijven ze alsnog staan.
-OPRUIM_TIJD=${OPRUIM_TIJD:-45}
+# proefgebruikers) moet die tijd krijgen, anders blijven ze alsnog staan. Gemeten 8 december 2026:
+# ~29 s voor rls-scheiding (gebruikers eerst, proefrijen twee rondes), zonder belasting.
+OPRUIM_TIJD=${OPRUIM_TIJD:-90}
 TSC_TIMEOUT=${TSC_TIMEOUT:-300}
 # De suite doet er ~32s over sinds de runner het tsx-binary rechtstreeks aanroept en
 # parallelliseert (was ~460s). 300s laat ruimte voor een tragere machine en vangt een
@@ -95,6 +96,11 @@ stap() {
   local code=$?
   if [ $code -eq 124 ]; then
     echo "POORT $naam: TIJD OP na ${limiet}s — afgebroken, niet blijven hangen." >&2
+  fi
+  if [ $code -eq 137 ]; then
+    # timeout geeft 137 als hij na TERM ook nog KILL moest sturen: de poort was na OPRUIM_TIJD nog
+    # bezig. Een poort die proefdata schrijft, kan dan niet klaar zijn met opruimen.
+    echo "POORT $naam: TIJD OP na ${limiet}s en na nog ${OPRUIM_TIJD}s hard gestopt (KILL). Opruimen is mogelijk niet afgemaakt: kijk of er proefgebruikers of proefrijen zijn blijven staan." >&2
   fi
   if [ $code -eq $OVERGESLAGEN ]; then
     overgeslagen+=("$naam")

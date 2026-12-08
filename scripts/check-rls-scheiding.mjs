@@ -71,14 +71,21 @@ import { maakSchakelaarProeven, oordeelSchrijfproef } from "../lib/auth/schakela
 // Na een stopsignaal mag alleen het opruimen nog naar buiten. Zonder dit liep de proef door terwijl
 // er werd opgeruimd, en schreef hij na de delete nog proefrijen (twee gesprekken, een groep, drie
 // indelingen bleven staan). Alle verkeer, ook sql() uit supabase-sql.mjs, gaat via fetch.
+// Wat bij het signaal al onderweg is, wordt afgebroken (aan onze kant; een query die de server al
+// had, kan nog landen: daarom ruimt het signaalpad de proefrijen twee keer op). Elke aanroep van het
+// opruimen zelf heeft een eigen tijdslimiet, zodat één hangende aanroep de rest niet tot de KILL
+// ophoudt.
 const opruimContext = new AsyncLocalStorage();
+const OPRUIM_AANROEP_MS = 8_000;
 let gestopt = false;
-let lopend = 0;
+const hoofdStop = new AbortController();
 const echteFetch = globalThis.fetch;
-globalThis.fetch = async (...args) => {
-  if (gestopt && !opruimContext.getStore()) throw new Error("gestopt: geen nieuwe aanroepen meer");
-  lopend += 1;
-  try { return await echteFetch(...args); } finally { lopend -= 1; }
+globalThis.fetch = (invoer, opties = {}) => {
+  const opruim = opruimContext.getStore();
+  if (gestopt && !opruim) return Promise.reject(new Error("gestopt: geen nieuwe aanroepen meer"));
+  const eigen = opruim ? AbortSignal.timeout(OPRUIM_AANROEP_MS) : hoofdStop.signal;
+  const signal = opties.signal ? AbortSignal.any([opties.signal, eigen]) : eigen;
+  return echteFetch(invoer, { ...opties, signal });
 };
 
 let env = "";
@@ -97,6 +104,11 @@ const WACHTWOORD = "proef-" + crypto.randomUUID();
 
 /** Elke proefgebruiker van deze run, bijgehouden zodra hij bestaat (ook bij een afbreking halverwege). */
 const gebruikers = [];
+/**
+ * De vaste adressen van de proefgebruikers. Het opruimen zoekt ze ook op adres: een gebruiker die de
+ * server aanmaakte terwijl zijn aanvraag aan onze kant werd afgebroken, heeft geen id in `gebruikers`.
+ */
+const PROEF_EMAILS = ["rls-a@voorbeeld.invalid", "rls-b@voorbeeld.invalid", "rls-v@voorbeeld.invalid", "rls-v0@voorbeeld.invalid"];
 
 async function maakGebruiker(email) {
   const r = await fetch(`${url}/auth/v1/admin/users`, {
@@ -113,8 +125,13 @@ async function verwijderGebruiker(id) {
   for (const q of [`delete from user_clients where user_id = '${id}'`, `delete from user_agencies where user_id = '${id}'`, `delete from user_roles where user_id = '${id}'`]) {
     try { await sql(q); } catch (e) { console.error(`  opruimen: ${e.message}`); }
   }
-  const r = await fetch(`${url}/auth/v1/admin/users/${id}`, { method: "DELETE", headers: adminKop });
-  if (r.status >= 300) console.error(`  LET OP: proefgebruiker ${id} niet verwijderd (${r.status}); ruim hem met de hand op.`);
+  // Ook een netwerkfout hier mag de lus over de andere proefgebruikers niet stoppen.
+  try {
+    const r = await fetch(`${url}/auth/v1/admin/users/${id}`, { method: "DELETE", headers: adminKop });
+    if (r.status >= 300 && r.status !== 404) console.error(`  LET OP: proefgebruiker ${id} niet verwijderd (${r.status}); ruim hem met de hand op.`);
+  } catch (e) {
+    console.error(`  LET OP: proefgebruiker ${id} niet verwijderd (${e.message}); ruim hem met de hand op.`);
+  }
 }
 
 /** Echt inloggen, zoals de browser. Geeft het access_token terug. */
@@ -218,52 +235,76 @@ const eis = (label, waar, detail = "") => {
  * werd gestopt (`timeout` stuurt TERM, node stopt dan meteen en slaat de finally over) drie
  * proefgebruikers met een echte rol in de database staan.
  */
-let opruimBelofte = null;
-function opruimen() {
-  opruimBelofte ??= opruimContext.run(true, async () => {
-    // Ook wat de viewer eventueel toch heeft kunnen schrijven: alles met het merkteken van deze run.
+/** Verwijdert de proefgebruikers: eerst die van deze run, dan wat er nog op een proefadres staat. */
+async function ruimGebruikersOp() {
+  // Leegmaken terwijl we gaan: een gebruiker die tijdens het opruimen nog ontstaat, komt in de lus mee.
+  while (gebruikers.length) await verwijderGebruiker(gebruikers.shift());
+  try {
+    const rest = await sql(`select id from auth.users where email in (${PROEF_EMAILS.map((e) => `'${e}'`).join(", ")})`);
+    for (const { id } of rest ?? []) await verwijderGebruiker(id);
+  } catch (e) {
+    console.error(`  LET OP: niet na te gaan of er proefgebruikers op een proefadres staan (${e.message}); kijk met de hand.`);
+  }
+}
+
+/** Verwijdert de proefrijen met het merkteken van deze run. */
+async function ruimMerkOp() {
+  // Ook wat de viewer eventueel toch heeft kunnen schrijven: alles met het merkteken van deze run.
+  try {
+    await sql(`delete from chat_sessions where titel like '${MERK}%'${gesprekken.length ? ` or id in (${gesprekken.map((g) => `'${g}'`).join(", ")})` : ""}`);
+    await sql(`delete from chat_messages where inhoud like '${MERK}%'`);
+  } catch (e) { console.error(`  LET OP: proefgesprekken (${MERK}) niet opgeruimd: ${e.message}`); }
+  try {
+    await sql(`delete from agency_analysis_output where section = '${MERK}'`);
+    if (groepen.length) await sql(`delete from client_group_members where group_id in (${groepen.map((g) => `'${g}'`).join(", ")})`);
+    await sql(`delete from client_groups where name = '${MERK}'`);
+  } catch (e) { console.error(`  LET OP: proefsynthese of proefgroep (${MERK}) niet opgeruimd: ${e.message}`); }
+  // Alles met het merkteken, ook wat een sessie eventueel toch kon schrijven (-schrijf, -viewer).
+  // Hier een FOUT en niet alleen LET OP: een proefrij is de nieuwste versie voor een echte klant of
+  // bureau. De app slaat zo'n rij over (alleen onbekende blokken, lib/indeling/keuze-opslag.ts), maar
+  // een rij die blijft staan hoort de poort rood te maken, niet in een regel tekst te verdwijnen.
+  if (indelingTabel) {
+    const metMerk = `exists (select 1 from jsonb_array_elements_text(blokken) b where b like '${MERK}%')`;
     try {
-      await sql(`delete from chat_sessions where titel like '${MERK}%'${gesprekken.length ? ` or id in (${gesprekken.map((g) => `'${g}'`).join(", ")})` : ""}`);
-      await sql(`delete from chat_messages where inhoud like '${MERK}%'`);
-    } catch (e) { console.error(`  LET OP: proefgesprekken (${MERK}) niet opgeruimd: ${e.message}`); }
-    try {
-      await sql(`delete from agency_analysis_output where section = '${MERK}'`);
-      if (groepen.length) await sql(`delete from client_group_members where group_id in (${groepen.map((g) => `'${g}'`).join(", ")})`);
-      await sql(`delete from client_groups where name = '${MERK}'`);
-    } catch (e) { console.error(`  LET OP: proefsynthese of proefgroep (${MERK}) niet opgeruimd: ${e.message}`); }
-    // Alles met het merkteken, ook wat een sessie eventueel toch kon schrijven (-schrijf, -viewer).
-    // Hier een FOUT en niet alleen LET OP: een proefrij is de nieuwste versie voor een echte klant of
-    // bureau. De app slaat zo'n rij over (alleen onbekende blokken, lib/indeling/keuze-opslag.ts), maar
-    // een rij die blijft staan hoort de poort rood te maken, niet in een regel tekst te verdwijnen.
-    if (indelingTabel) {
-      const metMerk = `exists (select 1 from jsonb_array_elements_text(blokken) b where b like '${MERK}%')`;
-      try {
-        await sql(`delete from dashboard_indelingen where ${metMerk}`);
-        const rest = await getal(`select count(*) as n from dashboard_indelingen where ${metMerk}`);
-        if (rest !== 0) throw new Error(rest === null ? "niet vast te stellen of ze weg zijn" : `${rest} rij(en) staan er nog`);
-      } catch (e) {
-        fouten++;
-        console.error(`  FOUT: proefindelingen (${MERK}) niet opgeruimd: ${e.message}. Ruim ze met de hand op.`);
-      }
-    }
-    // De insert-proeven van de betaalschakelaars schrijven niets (een bewust ongeldige waarde), maar
-    // komt er toch een rij door, dan staat hij op het merkteken. FOUT als er iets blijft staan.
-    try {
-      await sql(`delete from credit_ledger where reason like '${MERK}%'`);
-      await sql(`delete from client_settings where client_id like '${MERK}%'`);
-      await sql(`delete from accounts where client_id like '${MERK}%'`);
-      await sql(`delete from agencies where slug like '${MERK}%'`);
-      const rest = await getal(`select (select count(*) from credit_ledger where reason like '${MERK}%')
-        + (select count(*) from client_settings where client_id like '${MERK}%')
-        + (select count(*) from accounts where client_id like '${MERK}%')
-        + (select count(*) from agencies where slug like '${MERK}%') as n`);
+      await sql(`delete from dashboard_indelingen where ${metMerk}`);
+      const rest = await getal(`select count(*) as n from dashboard_indelingen where ${metMerk}`);
       if (rest !== 0) throw new Error(rest === null ? "niet vast te stellen of ze weg zijn" : `${rest} rij(en) staan er nog`);
     } catch (e) {
       fouten++;
-      console.error(`  FOUT: proefrijen van de betaalschakelaars (${MERK}) niet opgeruimd: ${e.message}. Ruim ze met de hand op.`);
+      console.error(`  FOUT: proefindelingen (${MERK}) niet opgeruimd: ${e.message}. Ruim ze met de hand op.`);
     }
-    // Leegmaken terwijl we gaan: een gebruiker die tijdens het opruimen nog ontstaat, komt in de lus mee.
-    while (gebruikers.length) await verwijderGebruiker(gebruikers.shift());
+  }
+  // De insert-proeven van de betaalschakelaars schrijven niets (een bewust ongeldige waarde), maar
+  // komt er toch een rij door, dan staat hij op het merkteken. FOUT als er iets blijft staan.
+  try {
+    await sql(`delete from credit_ledger where reason like '${MERK}%'`);
+    await sql(`delete from client_settings where client_id like '${MERK}%'`);
+    await sql(`delete from accounts where client_id like '${MERK}%'`);
+    await sql(`delete from agencies where slug like '${MERK}%'`);
+    const rest = await getal(`select (select count(*) from credit_ledger where reason like '${MERK}%')
+      + (select count(*) from client_settings where client_id like '${MERK}%')
+      + (select count(*) from accounts where client_id like '${MERK}%')
+      + (select count(*) from agencies where slug like '${MERK}%') as n`);
+    if (rest !== 0) throw new Error(rest === null ? "niet vast te stellen of ze weg zijn" : `${rest} rij(en) staan er nog`);
+  } catch (e) {
+    fouten++;
+    console.error(`  FOUT: proefrijen van de betaalschakelaars (${MERK}) niet opgeruimd: ${e.message}. Ruim ze met de hand op.`);
+  }
+}
+
+let opruimBelofte = null;
+function opruimen(viaSignaal = false) {
+  opruimBelofte ??= opruimContext.run(true, async () => {
+    // Gebruikers eerst: zij hebben een echte rol, en bij een stop onder belasting is de tijd tot de
+    // KILL krap. Daarna de proefrijen.
+    await ruimGebruikersOp();
+    await ruimMerkOp();
+    if (viaSignaal) {
+      // Een schrijfactie die de server al had toen we afbraken, kan na de eerste ronde nog landen.
+      await new Promise((r) => setTimeout(r, 3_000));
+      await ruimGebruikersOp();
+      await ruimMerkOp();
+    }
   });
   return opruimBelofte;
 }
@@ -271,10 +312,8 @@ for (const [sein, code] of [["SIGTERM", 143], ["SIGINT", 130]]) {
   process.once(sein, () => {
     console.error(`\n  ${sein}: gestopt voor het einde; ruim de proefgebruikers en proefrijen op.`);
     gestopt = true;
-    // Eerst wat al onderweg was laten landen (hooguit 15 s), anders schrijft dat na de delete nog.
-    const tot = Date.now() + 15_000;
-    const wacht = () => (lopend > 0 && Date.now() < tot ? new Promise((r) => setTimeout(r, 100)).then(wacht) : null);
-    Promise.resolve(wacht()).then(() => opruimen()).finally(() => process.exit(code));
+    hoofdStop.abort(new Error(`gestopt door ${sein}`));
+    opruimen(true).finally(() => process.exit(code));
   });
 }
 
