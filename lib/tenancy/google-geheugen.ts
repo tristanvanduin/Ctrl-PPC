@@ -266,7 +266,8 @@ export function laatsteVan(...tijden: (string | null | undefined)[]): string | n
 
 /**
  * De laatste run of poging per bureau, voor de volgorde van de nacht (nooit geprobeerd eerst; een bureau dat
- * steeds faalt, schuift zo achteraan). Leesfout: lege kaart.
+ * steeds faalt of op MCC kiezen blijft staan, schuift zo achteraan: ook die uitkomsten leggen een poging vast).
+ * Leesfout: lege kaart.
  */
 export async function leesLaatsteRuns(db: Db): Promise<Map<string, string | null>> {
   const uit = new Map<string, string | null>();

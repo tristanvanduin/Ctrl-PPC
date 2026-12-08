@@ -17,8 +17,11 @@ import { automatischNaKoppelen, leesAanleiding, leesAutomatischOverzicht } from 
 export const dynamic = "force-dynamic";
 // De ontdekking krijgt 100 s vanaf de start (zie POST). Daarna, in after(), de eerste syncs van de nieuwe klanten
 // (tot 120 s per stuk, twee tegelijk): een nieuwe start alleen zolang er EERSTE_SYNC_MARGE_MS (130 s) over is tot
-// deze maxDuration. 300 s, zoals de accounts-route: dan kan er tot 170 s na de start nog een sync beginnen.
-export const maxDuration = 300;
+// deze maxDuration. Ruimer dan de accounts-route (300 s), want de planning komt hier pas na de ontdekking: met 400 s
+// blijft er na een ontdekking van 100 s nog 170 s om syncs te starten, zodat de derde gereserveerde klant na twee
+// syncs van een paar minuten nog begint (met 300 s was dat 70 s en ging hij stil naar de nacht, terwijl het scherm
+// al "loopt" had gezegd). Zelfde ondergrens als in lib/sync/__eerste_sync_test.ts: >= 120 s na de marge.
+export const maxDuration = 400;
 
 const DEADLINE_MS = 100_000;
 

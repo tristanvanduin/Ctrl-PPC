@@ -282,7 +282,8 @@ stand overgeslagen of uitgezet (insert met ON CONFLICT DO NOTHING, een update me
 
 **Verdwenen.** Alleen met een volledige lijst met minstens één account: een eigen klant die er niet meer in
 staat, wordt `verdwenen` (zonder MCC: een gesloten account dat Google als CUSTOMER_NOT_ENABLED teruggeeft,
-`gesloten`). Massarem: meer dan 2 en meer dan de helft van de eigen klanten -> niets markeren,
+`gesloten`). Massarem: meer dan 2 en meer dan de helft van de eigen klanten die nog in de sync staan (niet al
+uitgezet, verdwenen of gesloten; anders kwam na een MCC-wissel een halve lijst door de rem) -> niets markeren,
 `verdachtVerdwenen` (Instellingen zegt het, met de weg: uitzetten; het getal staat ook in de stand,
 `verdacht_verdwenen`, zodat het na een nachtrun en na een herlading zichtbaar blijft). Een bevestigde MCC-wissel (`wijzigMcc` met
 `bevestig`) markeert de klanten die de gebruiker zag meteen als verdwenen (bron gebruiker), zodat de rem niet
@@ -315,7 +316,9 @@ aangenomen PMax-campagnes: `OPERATIES_PER_SYNC` 284, `OPERATIES_PER_NACHTSYNC` 8
   eerdere reeks in de browser, hoogstens 2 na elkaar, is weg). `automatischNaKoppelen` geeft de toegevoegde
   klanten, de duurste eerst (`eersteSyncVolgorde`); planEersteSync start er per aanvraag hoogstens 3, platformbreed
   3 tegelijk en `OVERDAG_SYNCS_PER_DAG` = 6 per UTC-dag samen met de handmatige syncs, in `after()` van de route
-  (maxDuration 300 s; de ontdekking krijgt de eerste 100 s). Wat niet past, gaat met de reden naar de nacht; het
+  (maxDuration 400 s; de ontdekking krijgt de eerste 100 s, en daarna blijft er net als in de accounts-route
+  minstens 120 s over om na de marge van 130 s nog een sync te starten: met 300 s ging de derde klant na twee
+  syncs van een paar minuten stil naar de nacht, terwijl het scherm al "loopt" had gezegd). Wat niet past, gaat met de reden naar de nacht; het
   blok Automatisch zegt het met `eersteSyncTekst`. 's Nachts en bij een droge run plant de ontdekking geen eerste
   sync: de nachtsync van 05:00 neemt ze mee.
 - `MAX_EERSTE_SYNCS_PER_NACHT` = 3 (30%): de nachtsync neemt platformbreed hoogstens drie NOOIT GEPROBEERDE
@@ -332,7 +335,10 @@ aangenomen PMax-campagnes: `OPERATIES_PER_SYNC` 284, `OPERATIES_PER_NACHTSYNC` 8
   kostenchecks meteen.
 - `MAX_ONTDEK_OPERATIES_PER_NACHT` = 300: alle Google-operaties van de nachtelijke ontdekking samen, de lijsten
   (met MCC 1 per bureau, zonder MCC 1 plus 1 per bekeken account, tot `LIJST_MAX_OPERATIES` = 101) plus de
-  kostenchecks. Een bureau start alleen als zijn duurste lijst nog past; de rest is "doorgeschoven".
+  kostenchecks. Een bureau start alleen als zijn duurste lijst nog past; de rest is "doorgeschoven". De volgorde
+  is de oudste run of poging eerst; ook een bureau dat 's nachts op "MCC kiezen" blijft staan, legt een poging
+  vast (fout "eerst een MCC kiezen") en schuift zo achteraan. Zonder die poging namen twee zulke bureaus met een
+  grote login elke nacht als eerste het budget en kwam een bureau erachter nooit aan de beurt.
 - `BESTAANDE_KLANTEN_BINNEN_QUOTA` = 0 (was 14 met de browserreeks van 2 per koppeling): wat er na 6 syncs
   overdag, 3 eerste syncs per nacht en de ontdekking overblijft voor de gewone nachtsync van bestaande klanten,
   conservatief gerekend (284 per eerste sync, 80 per nachtsync). Met de gemeten aantallen zonder PMax (219 en 44)
@@ -391,7 +397,7 @@ aangenomen PMax-campagnes: `OPERATIES_PER_SYNC` 284, `OPERATIES_PER_NACHTSYNC` 8
    customer` met `segments.date BETWEEN` onder het MCC en rechtstreeks.
 4. Hiërarchie live: een sub-MCC onder een hoofd-MCC (`hoogste`), twee losse (`meeste_klanten`).
 5. De eerste sync na automatisch toevoegen: in de Vercel-logs `[eerste-sync] bureau ...` na de POST automatisch,
-   en `sync_runs` met `triggered_by = 'eerste_sync'` voor hoogstens 3 klanten (de duurste), binnen de 300 s van
+   en `sync_runs` met `triggered_by = 'eerste_sync'` voor hoogstens 3 klanten (de duurste), binnen de 400 s van
    de route.
 6. De cron in de Vercel-logs om 04:40, daarna de nachtsync met de uitgestelde eerste syncs.
 7. 390 px op `/settings` met de lijsten "Niet actief", "Overgeslagen" en "Gemarkeerd"; `check-kaartoverloop.mjs` en de lint-ratel. Stap 2 (de handmatige keuze) toont geen accounts die

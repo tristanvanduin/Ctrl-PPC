@@ -16,7 +16,8 @@
 // De tweede review (T-B1 ... T-B17, één blok per bevinding): de massarem in de stand, de beperkte tekst, de
 // kostenfout-volgorde, de rem voor elke aanleiding, eerste syncs alleen zonder poging, de lijstoperaties in het
 // nachtbudget, de teksten. De derde review (T-C) en het besluit van 8 december 2026 (T-D): geen overgang, en de
-// knoprem kijkt naar de hele MCC-keuze (MCC en bron).
+// knoprem kijkt naar de hele MCC-keuze (MCC en bron). De vierde review (T-E): de massarem telt alleen de klanten
+// die nog in de sync staan, en MCC kiezen legt 's nachts een poging vast (de volgorde van de nacht).
 // Geen netwerk: Google via deps of de nep-fetch van de kettingtests; de database is een nep.
 
 import { readFileSync } from "node:fs";
@@ -37,7 +38,7 @@ import {
 } from "./google-accountkeuze";
 import {
   automatischNaKoppelen, beoordeelVoorAutomatisch, kostenVenster, leesAanleiding, ontdekAlleBureaus, ontdekGoogleAccounts,
-  eersteSyncVolgorde, keuzeBron, MAX_KOSTENCHECKS, type OntdekDeps, type OntdekUitkomst,
+  eersteSyncVolgorde, keuzeBron, teMarkerenVerdwenen, MAX_KOSTENCHECKS, type OntdekDeps, type OntdekUitkomst,
 } from "./google-automatisch";
 import {
   automatischFoutTekst, automatischSamenvatting, mccBanner, mccKeuzeOpenNaKoppelen, mccKeuzeTekst,
@@ -49,7 +50,7 @@ import {
 import { synckandidaten } from "./klanten";
 import { MCC_UITKOMSTEN } from "./google-accountkeuze";
 import { nepDb, type Rij } from "./__nep_db_google";
-import { zetMccKeuze } from "./google-geheugen";
+import { zetMccKeuze, type GeheugenRij } from "./google-geheugen";
 import { EERSTE_SYNC_MARGE_MS, EERSTE_SYNC_PER_DAG, EERSTE_SYNC_PER_KEER, type EersteSyncPlan } from "../sync/eerste-sync";
 
 const { check, uitslag } = maakCheck();
@@ -439,8 +440,8 @@ async function main(): Promise<void> {
   {
     const db = nepDb({ ...bureauMet([a]), koppelingen: [koppeling(A)] });
     const u = await nacht(db, deps({ mcc: null, lijst: async () => ({ klanten: [M(Z), K(a)], afgekapt: false, overgeslagen: 0 }) }));
-    check("T-AA8 nacht, geen MCC, een manager in de login -> mcc_kiezen, niets, agency_connections niet geraakt",
-      !u.ok && u.reden === "mcc_kiezen" && db.schrijf.length === 0, JSON.stringify(u));
+    check("T-AA8 nacht, geen MCC, een manager in de login -> mcc_kiezen, niets, agency_connections niet geraakt (alleen een poging in de stand)",
+      !u.ok && u.reden === "mcc_kiezen" && db.schrijf.every((w) => w.tabel === "google_ontdekking_stand") && opAccounts(db).length === 0, JSON.stringify([u, db.schrijf.map((w) => w.tabel)]));
     const db2 = nepDb({ ...bureauMet([a]), stand: [{ agency_id: A, mcc: null, mcc_bron: "gebruiker", mcc_reden: null }] });
     const u2 = await nacht(db2, deps({ mcc: null, lijst: async () => ({ klanten: [M(Z), K(a), K(b)], afgekapt: false, overgeslagen: 0 }) }));
     check("T-AA8b nacht met bewust geen MCC en managers in de login -> de losse accounts (b toegevoegd)", u2.ok && u2.toegevoegd.map((t) => t.customerId).join() === b, JSON.stringify(u2));
@@ -936,6 +937,67 @@ async function main(): Promise<void> {
     check("T-D5 na een geslaagde MCC-keuze (ook 'geen MCC') roept de sectie mcc_gewijzigd aan", /body: JSON\.stringify\(\{ mcc: gekozen \|\| null, bevestig \}\)[\s\S]*?voerAutomatischUit\("mcc_gewijzigd"\)/.test(bron));
   }
 
+  // ── Vierde review (8 december 2026) ───────────────────────────────────────
+  console.log("\nT-E vierde review");
+  {
+    // E1: de massarem rekent tegen de klanten die nog in de sync staan. 10 eigen klanten, 4 al verdwenen (bron
+    // gebruiker, na een bevestigde MCC-wissel), 6 toegevoegd; Google geeft er maar 1 van de 6.
+    const ids = Array.from({ length: 10 }, (_, i) => `41000000${String(i).padStart(2, "0")}`);
+    const db = nepDb({
+      accounts: ids.map((id) => eigen(A, id)),
+      keuzes: ids.map((id, i) => gRij(A, id, i < 4 ? "verdwenen" : "toegevoegd", i < 4 ? "gebruiker" : "automatisch")),
+    });
+    const x = ok(await nacht(db, deps({ onder: [K(ids[4])] })));
+    check("T-E1a 6 actieve klanten, 1 in de lijst (4 al verdwenen) -> massarem: niets gemarkeerd, verdachtVerdwenen 5",
+      !!x && x.verdwenen === 0 && x.verdachtVerdwenen === 5 && db.tabellen.google_account_keuzes.filter((r) => r.stand === "verdwenen").length === 4,
+      JSON.stringify(x && { v: x.verdwenen, d: x.verdachtVerdwenen }));
+    const ids2 = ids.slice(0, 6);
+    const db2 = nepDb({
+      accounts: ids2.map((id) => eigen(A, id)),
+      keuzes: ids2.map((id, i) => gRij(A, id, i < 2 ? "uitgezet" : "toegevoegd", i < 2 ? "gebruiker" : "automatisch")),
+    });
+    const y = ok(await nacht(db2, deps({ onder: [K(ids2[2])] })));
+    check("T-E1b 4 actieve klanten (2 uitgezet), 1 in de lijst -> massarem, verdachtVerdwenen 3",
+      !!y && y.verdwenen === 0 && y.verdachtVerdwenen === 3, JSON.stringify(y && { v: y.verdwenen, d: y.verdachtVerdwenen }));
+    const geh = new Map<string, { stand: GeheugenRij["stand"] }>([["x1", { stand: "verdwenen" }], ["x2", { stand: "verdwenen" }]]);
+    const eigenX = ["x1", "x2", "x3", "x4", "x5", "x6"].map((externId) => ({ externId }));
+    check("T-E1c puur: 2 van de 4 actieve ontbreken -> markeren (niet meer dan de helft); 3 van de 4 -> rem",
+      teMarkerenVerdwenen(eigenX, new Set(["x3", "x4", "z"]), geh, true).markeer.join() === "x5,x6"
+        && teMarkerenVerdwenen(eigenX, new Set(["x3", "z"]), geh, true).verdacht === 3);
+  }
+  {
+    // E2: twee bureaus die 's nachts op MCC kiezen blijven staan (geen MCC, een manager en 99 accounts in de
+    // login: 101 operaties per lijst) mogen het bureau erachter niet elke nacht doorschuiven.
+    const C = "cccccccc-0000-4000-8000-000000000003";
+    const db = nepDb({
+      koppelingen: [koppeling(A), koppeling(B), koppeling(C, { external_id: MCC })],
+      agencies: [{ id: A, slug: "a" }, { id: B, slug: "b" }, { id: C, slug: "c" }],
+      stand: [
+        { agency_id: A, laatste_poging_at: "2026-12-01T10:00:00Z" },
+        { agency_id: B, laatste_poging_at: "2026-12-01T10:00:00Z" },
+        { agency_id: C, laatste_run_at: "2026-12-02T04:40:00Z", laatste_poging_at: "2026-12-02T04:40:00Z", laatste_run_mcc: MCC },
+      ],
+    });
+    const groot = [M(Z), ...Array.from({ length: 99 }, (_, i) => K(`42000000${String(i).padStart(2, "0")}`))];
+    const ontdekDeps: OntdekDeps = {
+      credentials: async (_db, agencyId) => (agencyId === C ? credOk(MCC)() : credOk(null)()),
+      lijst: async () => ({ klanten: groot, afgekapt: false, overgeslagen: 0 }),
+      onderManager: async () => [K(a)],
+      kosten: async () => 12_000_000,
+    };
+    const nachten: string[] = [];
+    let cGedraaid = false;
+    for (let n = 0; n < 3; n++) {
+      const u = await ontdekAlleBureaus(db as never, { nu: new Date(NU.getTime() + n * 86_400_000) }, { ontdekDeps });
+      nachten.push(JSON.stringify({ b: u.bureaus.map((x) => `${x.agencyId.slice(0, 1)}:${x.ok ? "ok" : x.reden}`), door: u.doorgeschoven.map((x) => x.slice(0, 1)) }));
+      if (u.bureaus.some((x) => x.agencyId === C && x.ok)) cGedraaid = true;
+    }
+    const sA = db.tabellen.google_ontdekking_stand.find((r) => r.agency_id === A);
+    check("T-E2a drie nachten: het bureau met MCC komt aan de beurt, ook als twee bureaus op MCC kiezen blijven staan", cGedraaid, nachten.join(" | "));
+    check("T-E2b MCC kiezen 's nachts legt een poging vast (met de reden), geen run",
+      !!sA && !!sA.laatste_poging_at && sA.laatste_poging_at > "2026-12-02" && !sA.laatste_run_at && String(sA.fout ?? "").includes("MCC"), JSON.stringify(sA));
+  }
+
   // ── T-AQ quota ────────────────────────────────────────────────────────────
   console.log("\nT-AQ quota");
   {
@@ -1015,7 +1077,7 @@ async function main(): Promise<void> {
     const sectie = lees("components/settings/google-accounts-sectie.tsx");
     check("T-AQ7 één eerste sync: de route geeft after en zijn maxDuration door (ruimte voor een sync na de marge), de browser start geen reeks",
       /import \{ after \} from "next\/server"/.test(route) && /eersteSync:\s*\{\s*startMs: start, maxDurationMs: maxDuration \* 1000, naAfloop: after\s*\}/.test(route)
-        && max * 1000 - EERSTE_SYNC_MARGE_MS - 100_000 >= 0 && max <= 600 && !/directeSync|MAX_DIRECTE_SYNC|reeksKlaar/.test(sectie)
+        && max * 1000 - 100_000 - EERSTE_SYNC_MARGE_MS >= 120_000 && max <= 600 && /const DEADLINE_MS = 100_000;/.test(route) && !/directeSync|MAX_DIRECTE_SYNC|reeksKlaar/.test(sectie)
         && !/MAX_DIRECTE_SYNC|planDirecteSync/.test(zonderCommentaar(lees("lib/tenancy/google-automatisch.ts"))) && EERSTE_SYNC_PER_KEER >= 1,
       String(max));
   }

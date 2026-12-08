@@ -115,14 +115,14 @@ console.log("\nhet blok Automatisch (tweede review)");
   // De eerste sync plant de server (planEersteSync); het blok zegt alleen wat er loopt en wat naar de nacht gaat.
   const loopt = blok({ antwoord: antwoord() });
   check("B12: de eerste sync loopt op de achtergrond (eersteSyncTekst), zonder reeks in de browser",
-    loopt.includes("data-eerste-sync") && loopt.includes("De eerste synchronisatie loopt nu op de achtergrond voor 2 klanten") && !loopt.includes("van 2."), loopt);
+    loopt.includes("data-eerste-sync") && loopt.includes("De eerste synchronisatie is op de achtergrond gestart voor 2 klanten") && !loopt.includes("loopt nu") && !loopt.includes("van 2."), loopt);
   const nacht = blok({ antwoord: antwoord({ eersteSync: { nu: ["gads-4000000001"], nacht: ["gads-4000000002"], redenen: ["dagplafond"] } }) });
   check("B12: wat naar de nacht gaat, met de reden", nacht.includes("1 andere klant volgt in de nachtelijke synchronisatie") && nacht.includes("handmatige synchronisaties tellen mee"), nacht);
   const oud = blok({ antwoord: { ...antwoord(), eersteSync: undefined as never } });
   check("B12: een oudere server zonder eersteSync: geen melding, geen fout", !oud.includes("data-eerste-sync") && oud.includes("data-automatisch-samenvatting"), oud);
   const teVroeg = blok({ antwoord: antwoord(), melding: { reden: "te_vroeg" } });
   check("B13: te_vroeg laat de vorige samenvatting staan, met de melding erbij",
-    teVroeg.includes("2 klanten automatisch toegevoegd") && teVroeg.includes("Er is net al gezocht") && teVroeg.includes("data-eerste-sync"), teVroeg);
+    teVroeg.includes("2 klanten automatisch toegevoegd") && teVroeg.includes("Er is net al gezocht") && teVroeg.includes("data-eerste-sync") && !teVroeg.includes("loopt nu"), teVroeg);
   const beperktMet = blok({ antwoord: antwoord({ beperkt: "geen_geheugen" }) });
   check("B14: beperkt met toevoegingen spreekt de samenvatting niet tegen", !beperktMet.includes("Nieuwe accounts komen er pas bij") && beperktMet.includes("Onthouden en &#x27;s nachts bijhouden"), beperktMet);
   const dbFout = blok({ antwoord: antwoord({ beperkt: "database_fout", toegevoegd: [] }) });

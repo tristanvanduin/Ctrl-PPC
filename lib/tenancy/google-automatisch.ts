@@ -194,7 +194,9 @@ export function beoordeelVoorAutomatisch(
 
 /**
  * Stap F: welke eigen klanten verdwenen (of zonder MCC: gesloten) zijn. Alleen met een VOLLEDIGE lijst met
- * minstens één account. Massarem: meer dan 2 en meer dan de helft van de eigen klanten -> niets, `verdacht`.
+ * minstens één account. Massarem: meer dan 2 en meer dan de helft van de eigen klanten DIE NOG IN DE SYNC STAAN
+ * -> niets, `verdacht`. De noemer telt de klanten die al uitgezet, verdwenen of gesloten zijn niet mee: na een
+ * bevestigde MCC-wissel (wijzigMcc zet de klanten erbuiten op verdwenen) kwam een halve lijst anders door de rem.
  */
 export function teMarkerenVerdwenen(
   eigen: readonly { externId: string }[],
@@ -204,6 +206,8 @@ export function teMarkerenVerdwenen(
   geslotenIds: ReadonlySet<string> = new Set(),
 ): { markeer: string[]; gesloten: string[]; verdacht: number } {
   if (!volledig || lijstIds.size === 0) return { markeer: [], gesloten: [], verdacht: 0 };
+  const alGemarkeerd = (id: string) => { const g = geheugen.get(id)?.stand; return g === "uitgezet" || g === "verdwenen" || g === "gesloten"; };
+  const inDeSync = eigen.filter((k) => !alGemarkeerd(k.externId)).length;
   const markeer: string[] = [];
   const gesloten: string[] = [];
   for (const k of eigen) {
@@ -213,10 +217,10 @@ export function teMarkerenVerdwenen(
       if (g !== "gesloten" && g !== "uitgezet") gesloten.push(k.externId);
       continue;
     }
-    if (g === "uitgezet" || g === "verdwenen" || g === "gesloten") continue;
+    if (alGemarkeerd(k.externId)) continue;
     markeer.push(k.externId);
   }
-  if (markeer.length > 2 && markeer.length > eigen.length / 2) return { markeer: [], gesloten, verdacht: markeer.length };
+  if (markeer.length > 2 && markeer.length > inDeSync / 2) return { markeer: [], gesloten, verdacht: markeer.length };
   return { markeer, gesloten, verdacht: 0 };
 }
 
@@ -385,8 +389,13 @@ async function ontdekIntern(db: SupabaseClient, agencyId: string, opties: Ontdek
     return { ok: false, reden: "google_fout", error: veiligeGoogleFout(e), operaties: 1 };
   }
   // Zonder MCC maar met managers in de login: eerst een MCC (de nacht beslist daar nooit over). Behalve als
-  // de gebruiker bewust "geen MCC" koos: dan de accounts van de login zelf.
-  if (lijst.modus === "zonder_mcc" && lijst.managersInLogin > 0 && !bewustGeen) return { ok: false, reden: "mcc_kiezen", operaties: lijst.operaties };
+  // de gebruiker bewust "geen MCC" koos: dan de accounts van de login zelf. Wel een poging vastleggen: de nacht
+  // zet het bureau met de oudste run of poging vooraan, en een bureau dat zo blijft hangen, gebruikte anders elke
+  // nacht opnieuw als eerste het operatiebudget op (en schoof de bureaus erachter elke nacht door).
+  if (lijst.modus === "zonder_mcc" && lijst.managersInLogin > 0 && !bewustGeen) {
+    if (!droog && !beperkt) await zetPogingVeilig(deps, db, agencyId, { aanleiding: opties.aanleiding, nu, mcc: cred.mcc, mccBron, fout: "eerst een MCC kiezen" });
+    return { ok: false, reden: "mcc_kiezen", operaties: lijst.operaties };
+  }
 
   // ── stap B: wat er al is ──────────────────────────────────────────────────
   const klanten = [...lijst.klanten].sort((a, b) => a.customerId.localeCompare(b.customerId));

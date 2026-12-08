@@ -296,7 +296,7 @@ async function main() {
   console.log("De tekst op het scherm");
   {
     check("niets: geen melding", eersteSyncTekst(0, 0) === null);
-    check("nu: loopt op de achtergrond", String(eersteSyncTekst(2, 0)).startsWith("De eerste synchronisatie loopt nu op de achtergrond voor 2 klanten"));
+    check("nu: op de achtergrond gestart (verleden tijd: de melding blijft staan, ook als de syncs al klaar zijn)", String(eersteSyncTekst(2, 0)).startsWith("De eerste synchronisatie is op de achtergrond gestart voor 2 klanten") && !String(eersteSyncTekst(2, 0)).includes("loopt nu"));
     check("enkelvoud", String(eersteSyncTekst(1, 1)).includes("voor 1 klant,") && String(eersteSyncTekst(1, 1)).includes("1 andere klant volgt"));
     // MAX_EEN_NACHT volgt de grens van de nachtsync (MAX_EERSTE_SYNCS_PER_NACHT): tot daar belooft de tekst één nacht.
     const n = Math.max(2, MAX_EEN_NACHT);
