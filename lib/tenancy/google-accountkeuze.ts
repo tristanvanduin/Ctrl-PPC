@@ -378,21 +378,15 @@ export async function rijenVoorIds(db: SupabaseClient, ids: readonly string[]): 
   return uit;
 }
 
-/**
- * De eigen Google-klanten van het bureau met een external_id. Gooit bij een fout. `aangemaakt` is
- * accounts.created_at (null als de lezer hem niet geeft); de overgang van google-automatisch.ts kijkt ernaar.
- */
-export async function eigenGoogleKlanten(db: SupabaseClient, agencyId: string): Promise<{ clientId: string; naam: string; externId: string; aangemaakt: string | null }[]> {
+/** De eigen Google-klanten van het bureau met een external_id. Gooit bij een fout. */
+export async function eigenGoogleKlanten(db: SupabaseClient, agencyId: string): Promise<{ clientId: string; naam: string; externId: string }[]> {
   const { data, error } = await db.from("accounts")
-    .select("client_id, name, external_id, created_at")
+    .select("client_id, name, external_id")
     .eq("agency_id", agencyId).eq("source", "google-ads").not("external_id", "is", null);
   if (error) throw new Error("accounts lezen mislukt");
-  return ((data ?? []) as (AccountRij & { created_at?: string | null })[])
+  return ((data ?? []) as AccountRij[])
     .filter((r) => (r.external_id ?? "").trim() !== "")
-    .map((r) => ({
-      clientId: r.client_id, naam: r.name ?? r.client_id, externId: String(r.external_id).replace(/\D/g, ""),
-      aangemaakt: r.created_at == null ? null : String(r.created_at),
-    }));
+    .map((r) => ({ clientId: r.client_id, naam: r.name ?? r.client_id, externId: String(r.external_id).replace(/\D/g, "") }));
 }
 
 const leeg = (v: string | null | undefined) => (v ?? "").trim() === "";

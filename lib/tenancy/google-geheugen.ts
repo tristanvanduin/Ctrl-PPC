@@ -18,7 +18,7 @@ import { ontbreektTabel } from "@/lib/util/ontbrekende-tabel";
 
 export type GeheugenStand = "toegevoegd" | "niet_actief" | "overgeslagen" | "uitgezet" | "verdwenen" | "gesloten";
 export type GeheugenBron = "automatisch" | "gebruiker";
-export type GeheugenReden = "status" | "testaccount" | "geen_kosten" | "gesloten" | "niet_onder_mcc" | "overgang" | "verwijderd" | "kostenfout";
+export type GeheugenReden = "status" | "testaccount" | "geen_kosten" | "gesloten" | "niet_onder_mcc" | "verwijderd" | "kostenfout";
 export type MccReden = "enige" | "hoogste" | "meeste_klanten";
 export type Aanleiding = "koppelen" | "mcc_gewijzigd" | "handmatig" | "nacht";
 
@@ -191,16 +191,22 @@ export interface OntdekStand {
   mccBron: GeheugenBron | null;
   mccReden: MccReden | null;
   andereTopMccs: number;
-  /** De laatste GESLAAGDE run: lijst gelezen en het geheugen weggeschreven. Leeg = nog nooit (de overgang). */
+  /** De laatste GESLAAGDE run: lijst gelezen en het geheugen weggeschreven. Leeg = nog nooit. */
   laatsteRunAt: string | null;
   /** Het MCC waarmee de laatste run draaide (null: zonder MCC). Zo kan de knoprem een echte MCC-wissel herkennen. */
   laatsteRunMcc: string | null;
   /**
    * De laatste POGING, ook een die faalde of op "MCC kiezen" bleef staan (een geslaagde run zet hem ook). De
-   * knoprem kijkt hiernaar; de overgang niet. Niet in de rij (oudere stand): null.
+   * knoprem kijkt hiernaar. Niet in de rij (oudere stand): null.
    */
   laatstePogingAt?: string | null;
   laatstePogingMcc?: string | null;
+  /**
+   * De bron van de MCC-keuze bij die poging (mcc_bron, als `mcc` toen gelijk was aan dat van de koppeling; anders
+   * null). Zo ziet de knoprem ook een keuze die alleen in de bron verschilt: bewust "geen MCC" (null, gebruiker) na
+   * een poging zonder MCC (null, geen bron).
+   */
+  laatstePogingMccBron?: GeheugenBron | null;
   aanleiding: Aanleiding | null;
   toegevoegd: number;
   nietActief: number;
@@ -210,8 +216,6 @@ export interface OntdekStand {
   gesloten: number;
   hersteld: number;
   nietGecontroleerd: number;
-  /** In de laatste run in de overgang gezet of gehouden (bestaand bureau, eerste run). */
-  overgang: number;
   /** De massarem van de laatste run: zoveel eigen klanten ontbraken, niets gemarkeerd. */
   verdachtVerdwenen: number;
   fout: string | null;
@@ -229,10 +233,11 @@ function standUitDb(r: Record<string, unknown>): OntdekStand {
     laatsteRunMcc: r.laatste_run_mcc == null ? null : String(r.laatste_run_mcc),
     laatstePogingAt: r.laatste_poging_at == null ? null : String(r.laatste_poging_at),
     laatstePogingMcc: r.laatste_poging_mcc == null ? null : String(r.laatste_poging_mcc),
+    laatstePogingMccBron: (r.laatste_poging_mcc_bron ?? null) as GeheugenBron | null,
     aanleiding: (r.aanleiding ?? null) as Aanleiding | null,
     toegevoegd: n(r.toegevoegd), nietActief: n(r.niet_actief), alKlant: n(r.al_klant), anderBureau: n(r.ander_bureau),
     verdwenen: n(r.verdwenen), gesloten: n(r.gesloten), hersteld: n(r.hersteld), nietGecontroleerd: n(r.niet_gecontroleerd),
-    overgang: n(r.overgang), verdachtVerdwenen: n(r.verdacht_verdwenen),
+    verdachtVerdwenen: n(r.verdacht_verdwenen),
     fout: r.fout == null ? null : String(r.fout),
   };
 }
@@ -287,25 +292,25 @@ async function upsertStand(db: Db, rij: Record<string, unknown>): Promise<Geheug
 
 /**
  * De tellers van de laatste run. Best-effort, gooit nooit. `geslaagd` false (het geheugen kon niet weggeschreven
- * worden): de tellers en de poging wel, laatste_run_at en laatste_run_mcc NIET, zodat de overgang van een bureau
- * van vóór deze bouw blijft gelden tot een run echt geslaagd is.
+ * worden): de tellers en de poging wel, laatste_run_at en laatste_run_mcc NIET (Instellingen toont dan de fout
+ * van de poging, niet een geslaagde controle).
  */
 export async function zetOntdekStand(
   db: Db,
   agencyId: string,
   deel: {
-    aanleiding: Aanleiding; nu: Date; mcc: string | null; toegevoegd: number; nietActief: number; alKlant: number; anderBureau: number; verdwenen: number;
-    gesloten: number; hersteld: number; nietGecontroleerd: number; overgang: number; verdachtVerdwenen: number; fout?: string | null;
+    aanleiding: Aanleiding; nu: Date; mcc: string | null; mccBron?: GeheugenBron | null; toegevoegd: number; nietActief: number; alKlant: number;
+    anderBureau: number; verdwenen: number; gesloten: number; hersteld: number; nietGecontroleerd: number; verdachtVerdwenen: number; fout?: string | null;
     geslaagd?: boolean;
   },
 ): Promise<GeheugenSchrijf> {
   const nu = deel.nu.toISOString();
   return upsertStand(db, {
     agency_id: agencyId, ...(deel.geslaagd === false ? {} : { laatste_run_at: nu, laatste_run_mcc: deel.mcc }),
-    laatste_poging_at: nu, laatste_poging_mcc: deel.mcc, aanleiding: deel.aanleiding,
+    laatste_poging_at: nu, laatste_poging_mcc: deel.mcc, laatste_poging_mcc_bron: deel.mccBron ?? null, aanleiding: deel.aanleiding,
     toegevoegd: deel.toegevoegd, niet_actief: deel.nietActief, al_klant: deel.alKlant, ander_bureau: deel.anderBureau,
     verdwenen: deel.verdwenen, gesloten: deel.gesloten, hersteld: deel.hersteld, niet_gecontroleerd: deel.nietGecontroleerd,
-    overgang: deel.overgang, verdacht_verdwenen: deel.verdachtVerdwenen,
+    verdacht_verdwenen: deel.verdachtVerdwenen,
     fout: deel.fout ? deel.fout.slice(0, 200) : null, bijgewerkt_at: deel.nu.toISOString(),
   });
 }
@@ -317,11 +322,11 @@ export async function zetOntdekStand(
 export async function zetOntdekPoging(
   db: Db,
   agencyId: string,
-  deel: { nu: Date; mcc: string | null; aanleiding?: Aanleiding; fout?: string | null },
+  deel: { nu: Date; mcc: string | null; mccBron?: GeheugenBron | null; aanleiding?: Aanleiding; fout?: string | null },
 ): Promise<GeheugenSchrijf> {
   const nu = deel.nu.toISOString();
   return upsertStand(db, {
-    agency_id: agencyId, laatste_poging_at: nu, laatste_poging_mcc: deel.mcc, bijgewerkt_at: nu,
+    agency_id: agencyId, laatste_poging_at: nu, laatste_poging_mcc: deel.mcc, laatste_poging_mcc_bron: deel.mccBron ?? null, bijgewerkt_at: nu,
     ...(deel.aanleiding ? { aanleiding: deel.aanleiding } : {}),
     ...(deel.fout !== undefined ? { fout: deel.fout ? deel.fout.slice(0, 200) : null } : {}),
   });

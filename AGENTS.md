@@ -223,8 +223,9 @@ Gesloten of verdwenen klanten worden gemarkeerd, nooit verwijderd; overgeslagen 
 zo. Het geheugen staat in migratie 124, NIET GEDRAAID: zonder die tabellen draait de code in de beperkte modus
 (na koppelen alleen toevoegen bij een bureau zonder Google-klanten, 's nachts niets). De nachtsync, de datastand en
 Code Rood gebruiken `synckandidaten({ alleenActief: true })` (zonder 124: geen filter), en de nachtsync neemt
-hoogstens `MAX_EERSTE_SYNCS_PER_NACHT` nooit geprobeerde klanten mee (Google-quota). Uitleg, beslistabellen,
-de overgang voor bestaande bureaus en de open vragen: `docs/google-accountkeuze.md`, "Automatisch toevoegen".
+hoogstens `MAX_EERSTE_SYNCS_PER_NACHT` nooit geprobeerde klanten mee (Google-quota). Er is geen overgang voor
+bureaus van vóór deze bouw (besluit eigenaar 8 december 2026): bestaande klanten blijven, en elke run voegt de actieve
+accounts toe die nog geen klant zijn, behalve wat een mens oversloeg of uitzette. Uitleg, beslistabellen en de open vragen: `docs/google-accountkeuze.md`, "Automatisch toevoegen".
 
 ## De browser-rookproef
 

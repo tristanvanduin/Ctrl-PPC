@@ -26,7 +26,7 @@ import type { AccountRegel, KeuzeResultaat, MccReden } from "@/lib/tenancy/googl
 import type { AutomatischOverzicht, OntdekSamenvatting } from "@/lib/tenancy/google-automatisch";
 import type { OntdekStand } from "@/lib/tenancy/google-geheugen";
 import {
-  actieveOvergeslagen, automatischFoutTekst, automatischSamenvatting, beperktTekst, directeSyncKlaarTekst, directeSyncTekst,
+  automatischFoutTekst, automatischSamenvatting, beperktTekst, directeSyncKlaarTekst, directeSyncTekst,
   gemarkeerdReden, googleIdMetStreepjes, googleStatusLabel, inStapTwee, isGeslotenStatus, legeAccountsTekst, mccKeuzeTekst,
   mccRegelTekst, nietActiefReden, opslaanSamenvatting, overgeslagenReden, pastBijZoek, standSamenvatting, zoekveldNodig,
   MAX_DIRECTE_SYNC, MAX_SYNC_ALLE, syncBelofte,
@@ -116,7 +116,6 @@ export function GoogleAccountsSectie({ openMccKeuze, automatischNaKoppelen = fal
   const [automatischMelding, setAutomatischMelding] = useState<{ reden: string; error?: string | null } | null>(null);
   // Na de directe reeks: hoeveel er liepen en hoeveel mislukten (de regel zegt dan niet meer "loopt nu").
   const [reeksKlaar, setReeksKlaar] = useState<{ n: number; mislukt: number } | null>(null);
-  const [bulkBezig, setBulkBezig] = useState(false);
   const [automatischBezig, setAutomatischBezig] = useState(false);
   const [automatischFout, setAutomatischFout] = useState<string | null>(null);
   const [overzicht, setOverzicht] = useState<AutomatischOverzicht | null>(null);
@@ -398,42 +397,8 @@ export function GoogleAccountsSectie({ openMccKeuze, automatischNaKoppelen = fal
     await laad();
   }
 
-  /** "Alle actieve toevoegen" in de lijst Overgeslagen: na elkaar in blokken van BLOK, met een bevestiging. */
-  async function alleActieveToevoegen() {
-    const lijst = actieveOvergeslagen(accounts ?? []);
-    const n = lijst.length;
-    if (n === 0) return;
-    const vraag = `${n} actie${n === 1 ? "f account" : "ve accounts"} als klant van je bureau toevoegen?\n\nEen toegevoegd account kan een ander bureau daarna niet meer toevoegen; losmaken gaat alleen via support.`;
-    if (typeof window !== "undefined" && !window.confirm(vraag)) return;
-    setBulkBezig(true);
-    const alle: KeuzeResultaat[] = [];
-    try {
-      for (let i = 0; i < lijst.length; i += BLOK) {
-        const res = await fetch("/api/connections/google-ads/accounts", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ keuzes: lijst.slice(i, i + BLOK).map((a) => ({ customerId: a.customerId, actie: "nieuw" })) }),
-        });
-        const data = await leesJson(res);
-        if (!res.ok) throw new Error(foutTekst(res, data));
-        alle.push(...((data.resultaten as KeuzeResultaat[]) ?? []));
-      }
-    } catch (e) {
-      setSamenvatting(e instanceof Error ? e.message : "Toevoegen mislukt");
-    }
-    setResultaten((oud) => ({ ...oud, ...Object.fromEntries(alle.map((r) => [r.customerId, r])) }));
-    const nieuw = alle.filter((r) => r.uitkomst === "toegevoegd" && r.clientId).map((r) => ({ clientId: r.clientId!, naam: r.naam ?? r.clientId! }));
-    if (nieuw.length > 0) {
-      setNieuweKlanten((oud) => [...oud.filter((k) => !nieuw.some((x) => x.clientId === k.clientId)), ...nieuw]);
-      void laadKlanten({ forceer: true });
-    }
-    setBulkBezig(false);
-    await laad();
-  }
-
   const nietActief = (accounts ?? []).filter((a) => a.stand === "nieuw" && a.geheugen?.stand === "niet_actief");
   const overgeslagenLijst = (accounts ?? []).filter((a) => a.stand === "nieuw" && a.geheugen?.stand === "overgeslagen");
-  const actieveOvergang = actieveOvergeslagen(accounts ?? []);
   const gemarkeerd = overzicht?.gemarkeerd ?? [];
   const mccRegel = mccData
     ? mccRegelTekst({
@@ -504,14 +469,6 @@ export function GoogleAccountsSectie({ openMccKeuze, automatischNaKoppelen = fal
           )}
           {overgeslagenLijst.length > 0 && (
             <AutomatischLijst titel={`Overgeslagen (${overgeslagenLijst.length})`} open={overgeslagenLijst.length <= 5}>
-              {actieveOvergang.length > 0 && (
-                <li className="flex flex-wrap items-center gap-2 text-xs" data-alle-actieve>
-                  <Button size="sm" variant="outline" onClick={() => void alleActieveToevoegen()} disabled={bulkBezig || schakelBezig !== null} className="w-full sm:w-auto">
-                    {bulkBezig ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}
-                    Alle actieve toevoegen ({actieveOvergang.length})
-                  </Button>
-                </li>
-              )}
               {overgeslagenLijst.map((a) => (
                 <LijstRegel key={a.customerId} naam={a.naam} id={a.customerId} reden={overgeslagenReden(a.geheugen?.bron ?? "automatisch", a.geheugen?.reden)}
                   knop={isGeslotenStatus(a.status) ? null : "Toch toevoegen"}

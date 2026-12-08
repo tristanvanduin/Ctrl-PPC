@@ -71,9 +71,6 @@ export interface NepDbOpties {
   tussendoor?: { tabel: string; bijLezing: number; doe: (tabellen: Record<string, Rij[]>) => void };
 }
 
-/** created_at van een rij die de code zelf in accounts zet (na AUTOMATISCH_SINDS, zoals now() in de database). */
-export const NIEUWE_RIJ_AANGEMAAKT = "2026-12-09T00:00:00Z";
-
 export function nepDb(opties: NepDbOpties = {}) {
   const tabellen: Record<string, Rij[]> = {
     accounts: (opties.accounts ?? []).map((r) => ({ ...r })),
@@ -149,8 +146,7 @@ export function nepDb(opties: NepDbOpties = {}) {
             if (tabel === "accounts" && rijen().some((r) => r.client_id === rij.client_id)) {
               return Promise.resolve({ error: { code: "23505", message: "duplicate key value violates unique constraint" } });
             }
-            // Zoals de database (default now()): een nieuwe rij in accounts is van ná deze bouw.
-            rijen().push(tabel === "accounts" && rij.created_at === undefined ? { ...rij, created_at: NIEUWE_RIJ_AANGEMAAKT } : { ...rij });
+            rijen().push({ ...rij });
           }
           return Promise.resolve({ error: fout });
         },

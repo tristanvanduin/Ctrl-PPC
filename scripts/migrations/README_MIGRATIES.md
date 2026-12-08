@@ -109,8 +109,8 @@ registreert elke toegepaste migratie met checksum in schema_migrations.
   automatisch toevoegen", met akkoord eigenaar). Twee tabellen, alleen service_role, RLS aan zonder policy: het geheugen
   per bureau en account (google_account_keuzes) en de stand van de ontdekking (google_ontdekking_stand). Zonder 124
   draait de code in de beperkte modus (niets onthouden, 's nachts niets toevoegen of markeren, de sync zoals nu); zie
-  docs/google-accountkeuze.md. Na het draaien voegt een bureau met bestaande Google-klanten bij de eerste run niets
-  toe (de overgang, kop van het bestand).
+  docs/google-accountkeuze.md. Na het draaien voegt de eerste run ook bij een bureau met bestaande Google-klanten de
+  actieve accounts toe die nog geen klant zijn (geen overgang, besluit eigenaar 8 december 2026; kop van het bestand).
 
 ## De volgorde bij de O1-deploy
 

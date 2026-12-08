@@ -94,13 +94,13 @@ console.log("\nhet blok Automatisch (tweede review)");
   const stand: OntdekStand = {
     agencyId: "a", mcc: "1111111111", mccBron: "automatisch", mccReden: "enige", andereTopMccs: 0, laatsteRunAt: "2026-12-09T04:40:00Z",
     laatsteRunMcc: "1111111111", aanleiding: "nacht", toegevoegd: 3, nietActief: 2, alKlant: 26, anderBureau: 0, verdwenen: 1, gesloten: 0,
-    hersteld: 0, nietGecontroleerd: 0, overgang: 0, verdachtVerdwenen: 0, fout: null,
+    hersteld: 0, nietGecontroleerd: 0, verdachtVerdwenen: 0, fout: null,
   };
   const antwoord = (extra: Partial<AutomatischOk> = {}): AutomatischOk => ({
     ok: true, droog: false, modus: "mcc", mcc: "1111111111", mccKeuze: null, andereTopMccs: 0, geheugen: true, beperkt: null,
     toegevoegd: [{ clientId: "gads-4000000001", customerId: "4000000001", naam: "A", kosten90dMicros: 1 }, { clientId: "gads-4000000002", customerId: "4000000002", naam: "B", kosten90dMicros: 1 }],
     kostenchecks: 2, lijstOperaties: 1, quotaOp: false, nietActief: 1, alKlant: 0, anderBureau: 0, handmatig: 0, overgeslagenDoorGebruiker: 0,
-    nietAutomatisch: 0, overgang: 0, uitgezet: 0, verdwenen: 0, gesloten: 0, hersteld: 0, nietGecontroleerd: 0, verdachtVerdwenen: 0, fouten: 0,
+    nietAutomatisch: 0, uitgezet: 0, verdwenen: 0, gesloten: 0, hersteld: 0, nietGecontroleerd: 0, verdachtVerdwenen: 0, fouten: 0,
     directeSync: ["gads-4000000001", "gads-4000000002"], laterSync: 0, ...extra,
   });
   const blok = (p: Partial<Parameters<typeof AutomatischMeldingen>[0]>) => renderToStaticMarkup(createElement(AutomatischMeldingen, {

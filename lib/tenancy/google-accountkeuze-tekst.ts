@@ -220,7 +220,7 @@ export function directeSyncTekst(n: number, later: number): string {
 
 export interface AutomatischTelling {
   toegevoegd: number; nietActief: number; alKlant: number; anderBureau: number;
-  verdwenen: number; gesloten: number; nietGecontroleerd: number; overgang?: number;
+  verdwenen: number; gesloten: number; nietGecontroleerd: number;
   /** De beperkte modus (zonder migratie 124 of met een leesfout): de nacht gaat dan niet verder. */
   beperkt?: "geen_geheugen" | "database_fout" | null;
 }
@@ -231,7 +231,7 @@ export interface AutomatischTelling {
  */
 export function automatischSamenvatting(t: AutomatischTelling, mccNaam: string | null = null): string {
   const n = t.toegevoegd;
-  if (n === 0 && t.nietActief === 0 && t.alKlant > 0 && t.anderBureau === 0 && t.verdwenen + t.gesloten === 0 && t.nietGecontroleerd === 0 && !t.overgang) {
+  if (n === 0 && t.nietActief === 0 && t.alKlant > 0 && t.anderBureau === 0 && t.verdwenen + t.gesloten === 0 && t.nietGecontroleerd === 0) {
     return `Alle actieve accounts onder ${mccNaam ? `MCC ${mccNaam}` : "je login"} zijn al klant.`;
   }
   let s = `${n} klant${n === 1 ? "" : "en"} automatisch toegevoegd, ${t.nietActief} niet actief (niet toegevoegd)`;
@@ -241,7 +241,6 @@ export function automatischSamenvatting(t: AutomatischTelling, mccNaam: string |
   if (t.nietGecontroleerd > 0) {
     s += `, ${t.nietGecontroleerd} nog niet gecontroleerd ${t.beperkt ? "(pas na de database-aanpassing)" : "(vannacht verder)"}`;
   }
-  if (t.overgang) s += `, ${t.overgang} actie${t.overgang === 1 ? "f" : "ve"} niet automatisch toegevoegd omdat je bureau de accounts al zelf koos (zie "Overgeslagen")`;
   return `${s}.`;
 }
 
@@ -262,7 +261,7 @@ const AANLEIDING_TEKST: Record<Aanleiding, string> = {
  * De samenvatting uit de opgeslagen stand (migratie 124), voor als er geen vers antwoord is: na een herlading
  * of na een nachtrun. Leeg als er nog nooit een run was.
  */
-export function standSamenvatting(stand: (Pick<OntdekStand, "laatsteRunAt" | "aanleiding" | "toegevoegd" | "nietActief" | "alKlant" | "anderBureau" | "verdwenen" | "gesloten" | "nietGecontroleerd" | "overgang" | "fout"> & Partial<Pick<OntdekStand, "laatstePogingAt">>) | null, mccNaam: string | null = null): string {
+export function standSamenvatting(stand: (Pick<OntdekStand, "laatsteRunAt" | "aanleiding" | "toegevoegd" | "nietActief" | "alKlant" | "anderBureau" | "verdwenen" | "gesloten" | "nietGecontroleerd" | "fout"> & Partial<Pick<OntdekStand, "laatstePogingAt">>) | null, mccNaam: string | null = null): string {
   // Een fout hoort bij de laatste poging (die zet geen laatste_run_at); de tellers bij de laatste geslaagde run.
   const tijd = stand?.fout ? stand.laatstePogingAt ?? stand.laatsteRunAt : stand?.laatsteRunAt;
   if (!stand || !tijd) return "";
@@ -310,12 +309,6 @@ export function inStapTwee(a: Pick<AccountRegel, "stand" | "geheugen">): boolean
   return g !== "niet_actief" && g !== "overgeslagen";
 }
 
-/** De accounts voor "Alle actieve toevoegen": overgeslagen in de overgang, met kosten, niet gesloten. */
-export function actieveOvergeslagen<T extends Pick<AccountRegel, "stand" | "geheugen" | "status">>(accounts: readonly T[]): T[] {
-  return accounts.filter((a) => a.stand === "nieuw" && a.geheugen?.stand === "overgeslagen" && a.geheugen.bron === "automatisch"
-    && a.geheugen.reden === "overgang" && (a.geheugen.kosten90dMicros ?? 0) > 0 && !isGeslotenStatus(a.status));
-}
-
 /** Waarom een account niet actief is (de lijst "Niet actief, niet toegevoegd"). */
 export function nietActiefReden(reden: GeheugenReden | null | undefined, googleStatus?: string | null): string {
   switch (reden) {
@@ -323,7 +316,7 @@ export function nietActiefReden(reden: GeheugenReden | null | undefined, googleS
     case "testaccount": return "testaccount";
     case "gesloten": return "gesloten";
     case "status": return googleStatus === "SUSPENDED" ? "opgeschort" : "niet actief bij Google";
-    case "kostenfout": return "kosten konden niet gecontroleerd worden; we proberen het morgen opnieuw";
+    case "kostenfout": return "kosten konden niet gecontroleerd worden; de volgende controle probeert het opnieuw";
     default: return "niet actief";
   }
 }
@@ -331,7 +324,6 @@ export function nietActiefReden(reden: GeheugenReden | null | undefined, googleS
 /** Waarom een account overgeslagen is (de lijst "Overgeslagen"). */
 export function overgeslagenReden(bron: "automatisch" | "gebruiker", reden: GeheugenReden | null | undefined): string {
   if (bron === "gebruiker") return "door jou overgeslagen";
-  if (reden === "overgang") return "actief, maar niet automatisch toegevoegd: je bureau koos de accounts al zelf";
   if (reden === "verwijderd") return "was klant en is verwijderd; niet opnieuw automatisch toegevoegd";
   return "niet automatisch toegevoegd";
 }

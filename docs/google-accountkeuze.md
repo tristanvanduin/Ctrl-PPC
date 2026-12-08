@@ -258,12 +258,22 @@ Per account onder het MCC (zonder MCC: van de login), op id, met de stand tegen 
 | nieuw | toegevoegd, verdwenen, gesloten | elke | de rij is bewust verwijderd (vrijgeven): geheugen overgeslagen, reden verwijderd; niet opnieuw claimen |
 | nieuw | anders | niet ENABLED | niet_actief (status; CANCELED/CLOSED: gesloten) |
 | nieuw | anders | testaccount | niet_actief (testaccount) |
-| nieuw | niet_actief, jonger dan 7 dagen gecontroleerd (kostenfout: 24 uur) | ENABLED | niets |
-| nieuw | overgeslagen in de overgang, nog zonder kostencheck (of de kostencheck faalde, ouder dan 24 uur) | ENABLED, geen test | kostencheck in de overgang: kosten > 0 -> blijft overgeslagen (met datum en kosten); 0 -> niet_actief geen_kosten; andere fout -> blijft overgeslagen met datum en zonder kosten, opnieuw na 24 uur |
-| nieuw | anders | ENABLED, geen test | kostencheck: kosten > 0 in de laatste 90 dagen (tot en met gisteren, UTC) -> toevoegen; 0 -> niet_actief geen_kosten; CUSTOMER_NOT_ENABLED -> niet_actief gesloten (met datum); andere fout -> niet_actief kostenfout (met datum, opnieuw na 24 uur); RESOURCE_EXHAUSTED -> stroomonderbreker, volgende keer |
+| nieuw | niet_actief (niet kostenfout), jonger dan 7 dagen gecontroleerd | ENABLED | niets |
+| nieuw | anders (ook niet_actief kostenfout) | ENABLED, geen test | kostencheck: kosten > 0 in de laatste 90 dagen (tot en met gisteren, UTC) -> toevoegen; 0 -> niet_actief geen_kosten; CUSTOMER_NOT_ENABLED -> niet_actief gesloten (met datum); andere fout -> voor deze run niet gecontroleerd, de volgende run probeert opnieuw (geheugen niet_actief kostenfout met datum, alleen voor de volgorde); RESOURCE_EXHAUSTED -> stroomonderbreker, volgende keer |
 
 De kostenchecks gaan op volgorde: nooit gecontroleerd eerst, dan de oudste controle, dan id. Zo houdt een vaste
-groep accounts die steeds faalt de rest niet buiten de grens van 150.
+groep accounts die steeds faalt de rest niet buiten de grens van 150: na een mislukte check staat zo'n account
+achteraan, maar de volgende run probeert hem wel weer.
+
+**Bestaande bureaus.** Er is geen overgang (besluit eigenaar 8 december 2026: "Dit moet automatisch gaan").
+Een bureau dat al vóór deze bouw zelf klanten koos, houdt die klanten; de eerste run na migratie 124 en elke run
+daarna voegen de actieve accounts met kosten toe die nog geen klant zijn, net als bij een nieuw bureau. Alleen
+wat een mens oversloeg of uitzette (bron `gebruiker`) blijft eruit, en een account bij een ander bureau wordt
+nooit geclaimd. Voor Tristan Performance betekent dat: de actieve accounts onder het MCC die vandaag geen klant
+zijn, worden bij de eerste run na migratie 124 klant. Wie dat vooraf wil zien: de droge run
+(`/api/cron/google-ontdekking?agency_id=<id>&dry_run=true`, lokaal, kost Google-operaties, schrijft niets).
+(Na drie reviews is de eerdere overgangsregel weggehaald: elke ronde vond een nieuw gat, zoals een geheugenrij
+vóór de eerste run, een mislukte eerste run of een half weggeschreven geheugen.)
 
 Toevoegen gaat alleen via `voegGoogleKlantToe` (één insert, `sops_enabled: false`, 23505 opnieuw gelezen). Vlak
 vóór het toevoegen leest de run het geheugen van die accounts opnieuw: klikte iemand intussen "Niet automatisch
@@ -279,33 +289,6 @@ staat, wordt `verdwenen` (zonder MCC: een gesloten account dat Google als CUSTOM
 blijft hangen. Een rij in `accounts` wordt nooit verwijderd of gewijzigd. Gemarkeerd (uitgezet, verdwenen,
 gesloten) betekent: blijft in de zijbalk, maar `synckandidaten({ alleenActief: true })` laat hem weg uit de
 nachtsync, de datastandbanner en Code Rood. De knop "Nu synchroniseren" werkt wel.
-
-### De overgang (afwijking van de specificatie, na de review)
-
-Een bureau met eigen Google-klanten koos vóór deze bouw zelf welke accounts klant werden; wat het toen niet koos,
-is nergens onthouden (overslaan schreef niets). Zonder regel zou de eerste run na migratie 124 al die accounts
-alsnog toevoegen (Tristan Performance: 29 klanten, MCC gezet).
-
-**Wanneer.** Alleen bij de EERSTE run van zo'n bureau: geheugen leeg, nog nooit een GESLAAGDE run
-(`laatste_run_at` leeg; die zet alleen een run die de lijst las en het geheugen wegschreef, een mislukte poging zet
-alleen `laatste_poging_at`, na de derde review) en minstens één eigen Google-klant van vóór deze bouw (`accounts.created_at` vóór
-`AUTOMATISCH_SINDS`, 8 december 2026 19:27 UTC). Een eerste run die mislukt (Google-lijst) of het geheugen niet
-kon wegschrijven, beëindigt de overgang dus NIET; een nieuw bureau valt er ook dan niet onder (zijn klanten zijn
-van na deze bouw). En niet voor een bureau dat pas na deze bouw klanten kreeg (ook niet uit de beperkte
-modus vóór migratie 124). Kan de stand niet gelezen worden bij een leeg geheugen met eigen klanten, dan voegt de
-run niets toe (niet uit te maken of het de overgang is).
-
-**Wat.** De kandidaten krijgen wel de kostencheck. Met kosten: `overgeslagen` (bron automatisch, reden
-`overgang`, met de kosten), in Instellingen onder "Overgeslagen" met "Toch toevoegen" per account en "Alle actieve
-toevoegen" (alleen de overgang met kosten, niet wat een mens oversloeg, niet gesloten; met een bevestiging).
-Zonder kosten: gewoon `niet_actief` (geen_kosten), zodat zo'n account vanzelf klant wordt zodra het uitgaven
-heeft. Wat de grens of de tijd niet haalde, blijft `overgeslagen` zonder kostencheck en wordt de volgende run
-gecontroleerd (met kosten blijft het dan overgeslagen). Nieuwe accounts daarna gaan gewoon automatisch. De tekst
-zegt "niet automatisch toegevoegd omdat je bureau de accounts al zelf koos", niet dat de gebruiker ze afwees.
-
-**Besluit eigenaar nodig** (open vraag A2), met de consequentie erbij: voor Tristan Performance worden de actieve
-accounts onder het MCC die vandaag geen klant zijn, NIET automatisch klant; dat is één klik ("Alle actieve
-toevoegen"). Alternatief: de overgang weglaten, dan voegt de eerste run na migratie 124 elk actief account toe.
 
 ### De beperkte modus (zonder migratie 124)
 
@@ -349,11 +332,13 @@ aangenomen PMax-campagnes: `OPERATIES_PER_SYNC` 284, `OPERATIES_PER_NACHTSYNC` 8
 - De rem: een run (koppelen, MCC gewijzigd, Opnieuw zoeken) hoogstens eens per 10 minuten per bureau, voor elke
   aanleiding. De aanleiding komt uit de body; alleen wat de server zelf kan bewijzen gaat erlangs: `koppelen` als
   de koppeling vers is (`connected_at` of `last_refreshed_at` binnen 10 minuten) en er sinds die koppeling nog geen
-  run was, `mcc_gewijzigd` als het MCC verschilt van dat van de laatste run (`laatste_run_mcc`). Zonder migratie
-  124 fail closed (zie de beperkte modus). Na de derde review telt elke POGING (`laatste_poging_at`,
-  `laatste_poging_mcc`), niet alleen een geslaagde run: de poging wordt vastgelegd vóór er iets naar Google gaat,
-  dus ook een uitkomst die niets wegschrijft (MCC kiezen, geen accountlijst) en een tweede klik tegelijk vallen
-  onder de rem.
+  run was, `mcc_gewijzigd` als de MCC-keuze verschilt van die van de laatste poging: het MCC
+  (`laatste_poging_mcc`) of de bron van de keuze (`laatste_poging_mcc_bron`). Zo gaat bewust "geen MCC" (PUT
+  `/mcc` met null, bron gebruiker) erlangs na een poging zonder MCC die op "MCC kiezen" bleef staan; hetzelfde
+  MCC nog eens opslaan niet. Zonder migratie 124 fail closed (zie de beperkte modus). Na de derde review telt
+  elke POGING (`laatste_poging_at`), niet alleen een geslaagde run: de poging wordt vastgelegd vóór er iets naar
+  Google gaat, dus ook een uitkomst die niets wegschrijft (MCC kiezen, geen accountlijst) en een tweede klik
+  tegelijk vallen onder de rem.
 
 ### Open vragen voor de eigenaar (met de standaard die nu geldt)
 
@@ -368,18 +353,14 @@ aangenomen PMax-campagnes: `OPERATIES_PER_SYNC` 284, `OPERATIES_PER_NACHTSYNC` 8
   tweede bureau dat dezelfde klant echt beheert, krijgt daarna `ander_bureau` en kan alleen via de
   platformbeheerder (SQL) verder. Het antwoord van de ontdekking telt `anderBureau`; een signaal in het beheer
   bij `anderBureau` > 0 is nog niet gebouwd (voorstel, zodat een verkeerde claim opvalt).
-- **A2. De overgang** (hierboven): bestaande handmatige selecties blijven staan; de actieve accounts die er niet
-  bij zitten staan onder "Overgeslagen" met "Alle actieve toevoegen" (één klik), de inactieve gaan later vanzelf
-  mee. Consequentie voor Tristan Performance: wat vandaag geen klant is, wordt niet vanzelf klant zolang niemand
-  op die knop drukt. Alternatief: droge run (`/api/cron/google-ontdekking?agency_id=<id>&dry_run=true`, lokaal,
-  kost Google-operaties) en dan met akkoord alles toevoegen, of de overgang weglaten.
+- **A2. De overgang**: besloten (8 december 2026), er is er geen. Zie "Bestaande bureaus" hierboven.
 - **A3. Demobureaus** (slug `demo` of `demo-...`, zoals het bureau met slug `demo-portfolio` dat live een actieve
   koppeling zonder MCC heeft): daar gebeurt niets automatisch, na koppelen niet en 's nachts niet.
 - **A4. De rol `it`** (open vraag 4 hierboven) mag ook nu klanten laten toevoegen, uitzetten en aanzetten.
-- **A5. Een account dat steeds faalt bij de kostencheck** (opgelost na de tweede review): het krijgt
-  `niet_actief` reden `kostenfout` en komt pas na 24 uur terug, achter de accounts die nog nooit gecontroleerd
-  zijn. Een klant die al eens geprobeerd is maar nooit slaagde, telt niet meer als eerste sync. Na de derde review
-  ook in de overgang: daar blijft hij `overgeslagen` (reden `overgang`) met een datum en zonder kosten.
+- **A5. Een account dat steeds faalt bij de kostencheck**: voor die run "niet gecontroleerd", de volgende run
+  probeert opnieuw; de datum (`niet_actief` reden `kostenfout`) zet hem alleen achter de accounts die nog nooit of
+  langer geleden gecontroleerd zijn. Een klant die al eens geprobeerd is maar nooit slaagde, telt niet meer als
+  eerste sync in de nacht.
 - **A6. De quota.** De meting is met nep-data; een echt account met veel PMax-campagnes kost meer. De rekensom
   laat met Explorer-toegang ruimte voor ongeveer 14 tot 29 bestaande klanten. Daarboven is Basic-toegang nodig.
   Na de eerste nacht het verbruik in de Cloud Console naast 2.880 leggen. De lijsten van de NACHT staan sinds de
@@ -394,12 +375,12 @@ aangenomen PMax-campagnes: `OPERATIES_PER_SYNC` 284, `OPERATIES_PER_NACHTSYNC` 8
 1. Migratie 124 draaien (met akkoord), dan lezen: beide tabellen, RLS aan, geen rechten voor authenticated;
    `scripts/gates.sh database` (rls-aan) groen.
 2. Een echte OAuth-ronde (Tristan Performance: `behouden`): POST automatisch na de redirect, de samenvatting
-   klopt met Google; eerst de droge run hierboven om te zien wat er gemarkeerd en overgeslagen zou worden.
+   klopt met Google; eerst de droge run hierboven om te zien wat er toegevoegd, gemarkeerd en overgeslagen zou
+   worden.
 3. De GAQL live: `customer_client` zonder WHERE onder een MCC met sub-MCC's, en `metrics.cost_micros FROM
    customer` met `segments.date BETWEEN` onder het MCC en rechtstreeks.
 4. Hiërarchie live: een sub-MCC onder een hoofd-MCC (`hoogste`), twee losse (`meeste_klanten`).
 5. De directe sync in de browser ("i van n"), elke `POST /api/sync` binnen 120 s.
 6. De cron in de Vercel-logs om 04:40, daarna de nachtsync met de uitgestelde eerste syncs.
-7. 390 px op `/settings` met de lijsten "Niet actief", "Overgeslagen" (met "Alle actieve toevoegen") en
-   "Gemarkeerd"; `check-kaartoverloop.mjs` en de lint-ratel. Stap 2 (de handmatige keuze) toont geen accounts die
+7. 390 px op `/settings` met de lijsten "Niet actief", "Overgeslagen" en "Gemarkeerd"; `check-kaartoverloop.mjs` en de lint-ratel. Stap 2 (de handmatige keuze) toont geen accounts die
    al in "Niet actief" of "Overgeslagen" staan; het MCC staat alleen in het blok Automatisch.
