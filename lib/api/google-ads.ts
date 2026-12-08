@@ -2729,13 +2729,23 @@ export interface RegionPerformanceResult {
 /** Batchgrootte voor de tweede query. GAQL-IN-lijsten worden onhandelbaar lang bij honderden ids. */
 const GEO_LABEL_BATCH = 200;
 
+/**
+ * Staatnamen die een run al heeft opgezocht (resource_name -> label). Geef dezelfde Map mee aan de
+ * maand- en alle dagaanroepen van één run: dan zoekt geo_target_constant alleen namen op die nog niet
+ * bekend zijn. Zonder werd per maandstuk van de dagsync opnieuw dezelfde set staten opgezocht, één
+ * operatie extra per stuk; in de regio-inhaalslag na 8 december 2026 (37 maanden per klant) verdubbelde
+ * dat de kosten (zie de kop van lib/sync/quotum.ts). De namen van geo-doelen zijn vaste constanten.
+ */
+export type StaatLabelCache = Map<string, GeoDoelLabel>;
+
 export function getRegionPerformanceByMonth(
   credentials: GoogleAdsCredentials,
   customerId: string,
   startDate: string,
-  endDate: string
+  endDate: string,
+  cache?: StaatLabelCache,
 ): Promise<RegionPerformanceResult> {
-  return regionPerformance(credentials, customerId, startDate, endDate, "month");
+  return regionPerformance(credentials, customerId, startDate, endDate, "month", cache);
 }
 
 /** Staten per dag (ads_region_daily, migratie 111). In de ruwe rijen draagt `month` dan de dag. */
@@ -2743,9 +2753,10 @@ export function getRegionPerformanceByDay(
   credentials: GoogleAdsCredentials,
   customerId: string,
   startDate: string,
-  endDate: string
+  endDate: string,
+  cache?: StaatLabelCache,
 ): Promise<RegionPerformanceResult> {
-  return regionPerformance(credentials, customerId, startDate, endDate, "date");
+  return regionPerformance(credentials, customerId, startDate, endDate, "date", cache);
 }
 
 async function regionPerformance(
@@ -2754,6 +2765,7 @@ async function regionPerformance(
   startDate: string,
   endDate: string,
   segment: "month" | "date",
+  cache?: StaatLabelCache,
 ): Promise<RegionPerformanceResult> {
   try {
     // campaign.status en geographic_view.location_type staan in de SELECT omdat ze in de WHERE staan.
@@ -2761,14 +2773,24 @@ async function regionPerformance(
     // weigerde Google deze query zonder: "queryError.EXPECTED_REFERENCED_FIELD_IN_SELECT_CLAUSE: The
     // following field must be present in SELECT clause: 'campaign.status'" (v23 QueryError:
     // "Fields used in WHERE or ORDER BY clauses are missing from the SELECT clause",
-    // developers.google.com/google-ads/api/reference/rpc/v23/QueryErrorEnum.QueryError). De v23-
-    // veldreferentie van geographic_view noemt die eis NIET; de bron is Googles eigen antwoord. De
-    // geo-query hierboven op dezelfde view (zelfde WHERE) slaagde wel: die heeft campaign.status en
-    // geographic_view.location_type allebei al in de SELECT. location_type staat hier daarom ook
-    // in de SELECT, zoals in die geslaagde query: de melding noemde alleen het eerste ontbrekende veld,
-    // en de WHERE zet hem op één waarde, dus hij splitst geen rijen. Andere queries in dit bestand die
-    // op campaign.status filteren zonder hem te selecteren (zo'n veertig) slaagden in dezelfde runs;
-    // de eis is dus niet algemeen en die blijven zoals ze zijn.
+    // developers.google.com/google-ads/api/reference/rpc/v23/QueryErrorEnum.QueryError).
+    //
+    // WAAROM HIER EN NIET BIJ DE ANDERE QUERIES. In de v23-veldreferentie van geographic_view
+    // (developers.google.com/google-ads/api/fields/v23/geographic_view) is `customer` de enige
+    // "attributed resource"; `campaign` staat daar alleen als SEGMENTING resource. Een veld van een
+    // segmenterende resource in de WHERE moet ook in de SELECT staan; bij de zo'n veertig andere queries
+    // in dit bestand die op campaign.status filteren zonder hem te selecteren (FROM campaign, ad_group,
+    // keyword_view, ad_group_audience_view, group_placement_view) is campaign een attributed resource of
+    // de resource zelf, en die slaagden in dezelfde runs. Dezelfde vorm (campaign als segmenterende
+    // resource, campaign.status alleen in de WHERE) staat verder alleen bij shopping_performance_view
+    // (getProductGroupPerformance en getProductPerformanceByMonth). De laatste (ads_product_performance_monthly)
+    // slaagde live 35/35 met 194 rijen; die blijven dus zoals ze zijn. Gaat Google de regel daar ook
+    // toepassen, dan zijn dat de queries om na te kijken.
+    //
+    // De geo-query hierboven op dezelfde view (zelfde WHERE) slaagde wel: die heeft campaign.status en
+    // geographic_view.location_type allebei al in de SELECT. location_type staat hier daarom ook in de
+    // SELECT, zoals in die geslaagde query: de melding noemde alleen het eerste ontbrekende veld. Geen
+    // van beide splitst rijen: campaign.id staat al in de SELECT, en de WHERE zet location_type op één waarde.
     const rows = await queryGoogleAds(credentials, customerId, `
       SELECT
         campaign.id,
@@ -2811,7 +2833,15 @@ async function regionPerformance(
     // foutkern (lib/api/google-ads-fout.ts) liet dat zien.
     let labels: Map<string, GeoDoelLabel>;
     try {
-      labels = await resolveGeoTargets(credentials, customerId, [...new Set(ruw.map((r) => r.geoTargetState).filter(Boolean))]);
+      const namen = [...new Set(ruw.map((r) => r.geoTargetState).filter(Boolean))];
+      // Alleen wat deze run nog niet opzocht (StaatLabelCache); zonder cache alles, zoals voorheen.
+      const onbekend = cache ? namen.filter((n) => !cache.has(n)) : namen;
+      const nieuw = onbekend.length > 0 ? await resolveGeoTargets(credentials, customerId, onbekend) : new Map<string, GeoDoelLabel>();
+      if (cache) for (const [k, v] of nieuw) cache.set(k, v);
+      labels = new Map(namen.flatMap((n): [string, GeoDoelLabel][] => {
+        const l = nieuw.get(n) ?? cache?.get(n);
+        return l ? [[n, l]] : [];
+      }));
     } catch (e) {
       throw new Error(`staatnamen (FROM geo_target_constant): ${e instanceof Error ? e.message : String(e)}`);
     }

@@ -36,3 +36,14 @@ export function syncKnopUitkomst(httpOk: boolean, body: unknown): SyncKnopUitkom
   const quotum = tekst(b.quotumMelding);
   return { soort: failed > 0 || b.status === "partial" ? "deels" : "gelukt", tekst: quotum ? `${regel}. ${quotum}` : regel };
 }
+
+/**
+ * Moet een reeks handmatige syncs ("Nu synchroniseren (alle n)") na dit antwoord stoppen? Ja bij een 429
+ * (failed op het dagquotum), en ook bij een partial die het quotum halverwege raakte (200 met een
+ * `quotumMelding`): de volgende klant zou de 429 krijgen en nog een failed-run schrijven (review 8 december 2026).
+ */
+export function quotumStoptReeks(httpStatus: number, body: unknown): boolean {
+  if (httpStatus === 429) return true;
+  const b = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
+  return typeof b.quotumMelding === "string" && b.quotumMelding.trim() !== "";
+}

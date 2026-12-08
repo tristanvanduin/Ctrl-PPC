@@ -6,7 +6,7 @@
 
 import {
   accountDagRijen, campagneDagRijen, checkoutDagRijen, DAG_SLEUTELS, DAG_TABELLEN, googleDagVenster, leesGoogleDagStand,
-  landDagRijen, regioDagRijen, selectieSleutel, syncGoogleDagen, GOOGLE_NALOOP_DAGEN,
+  landDagRijen, regioDagRijen, selectieSleutel, syncGoogleDagen, GOOGLE_NALOOP_DAGEN, GOOGLE_DAG_MAX_STUKKEN,
   type DagTabel, type DagVenster, type TabelStand,
 } from "./google-dagen";
 import { upsertBatch } from "./orchestrator";
@@ -177,6 +177,21 @@ async function lusProef() {
   const land = mis.find((u) => u.name === "ads_country_daily")!;
   check("een mislukt stuk boekt de tabel als mislukt", !land.success && !!land.error?.includes("getStoring"));
   check("en de stand blijft voor dat stuk staan", f.stand.get("ads_country_daily")?.tot === "2023-11-30" && f.stand.get("ads_account_daily")?.tot !== "2023-11-30", JSON.stringify([...f.stand]));
+
+  // Het stukkenplafond (8 december 2026): de regio heeft geen stand en de andere tabellen wel. Zonder
+  // plafond haalt de regio 37 maandstukken tot het budget op is, elke nacht, tegen het projectquotum.
+  const r = wereld();
+  const gevuld = new Map<DagTabel, TabelStand>(DAG_TABELLEN.filter((t) => t !== "ads_region_daily").map((t) => [t, { vanaf: "2023-11-01", tot: "2026-11-11", selectie: "" }]));
+  const ruim = 600_000;
+  const plaf = await syncGoogleDagen(r.io, new Map(gevuld), "2026-11-12", "", ruim, GOOGLE_DAG_MAX_STUKKEN);
+  const regio = r.gevraagd.filter((g) => g.tabel === "ads_region_daily");
+  check("GOOGLE_DAG_MAX_STUKKEN: alleen de regio, zes stukken", GOOGLE_DAG_MAX_STUKKEN.ads_region_daily === 6 && Object.keys(GOOGLE_DAG_MAX_STUKKEN).join() === "ads_region_daily");
+  check("regio-inhaalslag: hoogstens zes maandstukken per run, de oudste eerst", regio.length === 6 && regio[0].stuk.since === "2023-11-01" && regio[5].stuk.until === "2024-04-30", JSON.stringify(regio.map((g) => g.stuk.since)));
+  check("regio-inhaalslag: onaf (geen fout), de stand tot het laatste stuk", plaf.find((u) => u.name === "ads_region_daily")?.onaf === true && plaf.find((u) => u.name === "ads_region_daily")?.success === true && r.stand.get("ads_region_daily")?.tot === "2024-04-30");
+  check("de andere tabellen draaien hun naloop gewoon", plaf.filter((u) => u.name !== "ads_region_daily").every((u) => u.success && !u.onaf) && r.gevraagd.some((g) => g.tabel === "ads_account_daily"));
+  const zonder = wereld();
+  await syncGoogleDagen(zonder.io, new Map(gevuld), "2026-11-12", "", ruim);
+  check("(zelftest) zonder plafond haalt de regio alle 37 maanden", zonder.gevraagd.filter((g) => g.tabel === "ads_region_daily").length === 37, String(zonder.gevraagd.filter((g) => g.tabel === "ads_region_daily").length));
 }
 
 function checkoutProef() {

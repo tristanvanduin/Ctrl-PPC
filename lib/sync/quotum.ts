@@ -38,6 +38,24 @@
 //     eerste-sync-stroom start na een quotumfout geen volgende klant (lib/sync/eerste-sync.ts).
 //   - Een 429 is GEEN toegangsfout (lib/sync/toegangsfout.ts): de bureaukoppeling blijft staan.
 //
+// DE QUOTUMDAG (quotumDagStart). Het dagplafond van de eerste en handmatige syncs (lib/sync/eerste-sync.ts)
+// telt vanaf de laatste reset (middernacht Pacific, 07:00 of 08:00 UTC), niet vanaf 00:00 UTC. Telde hij
+// per UTC-dag, dan mochten er binnen EEN quotumdag twee keer zoveel draaien: tot 24:00 UTC en daarna
+// opnieuw tussen 00:00 en de reset. Precies in dat deel van de quotumdag raakte het quotum op 8 december op.
+//
+// DE EERSTE NACHTEN NA 8 DECEMBER 2026 (verwachte kosten, zodat een quotum-op dan geen verrassing is).
+//   - De regio per dag (ads_region_daily) faalde tot nu toe na één verzoek per run; in google_dag_stand
+//     stond er voor geen enkele klant een stand (alleen SELECT, 8 december 2026). Nu de query slaagt, haalt
+//     elke klant hem in vanaf GOOGLE_DAG_EERSTE_RUN_MAANDEN (37) maanden terug. Daarom: hoogstens
+//     GOOGLE_DAG_MAX_STUKKEN maandstukken per tabel per run (lib/sync/google-dagen.ts, alleen voor
+//     ads_region_daily), en de staatnamen (geo_target_constant) worden per run één keer opgezocht en
+//     onthouden (lib/api/google-ads.ts, regionPerformance). Per klant per nacht dus ~6 regioverzoeken plus
+//     een paar naamopzoekingen in plaats van twee verzoeken per maandstuk tot het tijdbudget op is: ~200
+//     tot 250 operaties per nacht over 29 klanten, ongeveer zes nachten lang, BOVENOP de gewone sync en de
+//     nog lopende inhaalslag van de andere dagtabellen (die stonden op 8 december tot 2025-11-30).
+//   - De PMax-zoekcategorieën: 1 + 2N verzoeken per account met N actieve PMax-campagnen
+//     (getPmaxSearchCategoriesByMonth); op 8 december 14 campagnes bij 9 klanten, ~57 per nacht.
+//
 // NIET het dagquotum van het project, en dus geen reden om de nacht te stoppen (die klant faalt of is
 // partial zoals bij elke andere fout):
 //   - quotaError.RESOURCE_TEMPORARILY_EXHAUSTED en EXCESSIVE_SHORT_TERM_QUERY_RESOURCE_CONSUMPTION: "Too
@@ -52,6 +70,7 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { logger } from "@/lib/logger";
+import { TOEGANG_VERLOPEN } from "./toegangsfout";
 
 /** Het schema van /api/sync/cron in vercel.json: 08:15 UTC, na de reset van het dagquotum (zie de kop). */
 export const NACHTSYNC_SCHEMA = "15 8 * * *";
@@ -62,6 +81,33 @@ export const QUOTUM_OP = "quotum_op";
 
 /** Wat de mens leest als de melding geen wachttijd noemt. Middernacht Pacific = 09:00 in Nederland. */
 export const QUOTUM_WEER_VANAF = "~09:00 Nederlandse tijd";
+
+/** De tijdzone waarin Google het dagquotum reset (Retry-After van 8 december: middernacht Pacific). */
+export const QUOTUM_TIJDZONE = "America/Los_Angeles";
+
+/** Het verschil tussen de lokale tijd in `tz` en UTC op `ms`, in milliseconden. */
+function tzVerschilMs(ms: number, tz: string): number {
+  const delen = new Intl.DateTimeFormat("en-US", {
+    timeZone: tz, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit",
+  }).formatToParts(new Date(ms));
+  const deel = (t: string) => Number(delen.find((d) => d.type === t)?.value ?? 0);
+  const alsUtc = Date.UTC(deel("year"), deel("month") - 1, deel("day"), deel("hour"), deel("minute"), deel("second"));
+  return alsUtc - Math.floor(ms / 1000) * 1000;
+}
+
+/**
+ * Het begin van de huidige quotumdag van Google (zie de kop): middernacht Pacific vóór `nuMs`, als
+ * UTC-milliseconden. 08:00 UTC in de winter, 07:00 UTC in de zomer. Het dagplafond van de eerste en
+ * handmatige syncs telt vanaf hier (lib/sync/eerste-sync.ts).
+ */
+export function quotumDagStart(nuMs: number): number {
+  const verschil = tzVerschilMs(nuMs, QUOTUM_TIJDZONE);
+  const lokaal = new Date(nuMs + verschil);
+  const middernacht = Date.UTC(lokaal.getUTCFullYear(), lokaal.getUTCMonth(), lokaal.getUTCDate());
+  // Op een dag met een zomertijdwissel (om 02:00 lokaal) is het verschil om middernacht anders dan nu.
+  const opMiddernacht = tzVerschilMs(middernacht - verschil, QUOTUM_TIJDZONE);
+  return middernacht - opMiddernacht;
+}
 
 /** "HH:MM" in Amsterdam, voor de tekst aan de mens. */
 function amsterdamsUur(ms: number): string {
@@ -120,22 +166,46 @@ export function cronQuotumZin(uitgesteld: number, q: Dagquotum, nuMs: number = D
   return `${basis}, Google vraagt ${q.retrySeconden} s (tot ca. ${tot} UTC)`;
 }
 
+/** Een statusrij met deze last_sync_status overschrijft het quotum niet: die zegt al wat de mens moet doen
+ *  (opnieuw koppelen, of koppelen). Zo'n klant kost bovendien geen quotum: zonder bruikbare credentials
+ *  gaat er geen verzoek naar Google. NIET_GEKOPPELD (lib/sync/cron-koppeling.ts) staat hier als tekst,
+ *  om geen kringimport te maken. */
+export const QUOTUM_LAAT_STAAN: readonly string[] = [TOEGANG_VERLOPEN, "niet_gekoppeld"];
+
 /**
  * De statusrij van de klanten die de cron door het quotum niet meer startte: QUOTUM_OP en "stale",
  * zodat niets ze als vers leest (lib/sync/badge-toestand.ts, lib/sync/freshness.ts). last_sync_at en
  * last_successful_sync_at blijven staan: er heeft geen run gedraaid (zoals noteerNietGekoppeld).
+ *
+ * Een rij die op toegang_verlopen of niet_gekoppeld staat (QUOTUM_LAAT_STAAN), blijft staan: anders zei
+ * de badge van een klant met een kapotte koppeling "sync uitgesteld" in plaats van "koppel opnieuw"
+ * (review 8 december 2026). Eerst lezen, dan schrijven; is de stand niet te lezen, dan schrijft hij niets
+ * (liever een oude rij dan een kapotte koppeling verbergen) en zegt hij dat.
  */
 export async function noteerQuotumUitgesteld(
   supabase: SupabaseClient,
   clientIds: readonly string[],
-): Promise<{ ok: boolean; fout: string | null }> {
-  if (clientIds.length === 0) return { ok: true, fout: null };
+): Promise<{ ok: boolean; fout: string | null; geschreven: number }> {
+  const ids = [...new Set(clientIds)];
+  if (ids.length === 0) return { ok: true, fout: null, geschreven: 0 };
+  const lees = await supabase.from("client_sync_status").select("client_id, last_sync_status").in("client_id", ids);
+  if (lees.error || !Array.isArray(lees.data)) {
+    const fout = lees.error?.message ?? "geen rijen terug";
+    logger.error(`[sync-quotum] client_sync_status niet te lezen; '${QUOTUM_OP}' niet geschreven (${ids.length} klanten): ${fout}`);
+    return { ok: false, fout, geschreven: 0 };
+  }
+  const laatStaan = new Set(
+    (lees.data as { client_id?: unknown; last_sync_status?: unknown }[])
+      .filter((r) => QUOTUM_LAAT_STAAN.includes(String(r.last_sync_status ?? "")))
+      .map((r) => String(r.client_id ?? "")),
+  );
   const nu = new Date().toISOString();
-  const rijen = [...new Set(clientIds)].map((client_id) => ({ client_id, last_sync_status: QUOTUM_OP, freshness_status: "stale", updated_at: nu }));
+  const rijen = ids.filter((id) => !laatStaan.has(id)).map((client_id) => ({ client_id, last_sync_status: QUOTUM_OP, freshness_status: "stale", updated_at: nu }));
+  if (rijen.length === 0) return { ok: true, fout: null, geschreven: 0 };
   const res = await supabase.from("client_sync_status").upsert(rijen, { onConflict: "client_id" });
   if (res.error) {
     logger.error(`[sync-quotum] client_sync_status '${QUOTUM_OP}' niet geschreven (${rijen.length} klanten): ${res.error.message}`);
-    return { ok: false, fout: res.error.message };
+    return { ok: false, fout: res.error.message, geschreven: 0 };
   }
-  return { ok: true, fout: null };
+  return { ok: true, fout: null, geschreven: rijen.length };
 }

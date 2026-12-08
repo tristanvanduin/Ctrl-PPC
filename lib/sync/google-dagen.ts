@@ -54,6 +54,16 @@ type Rij = Record<string, unknown>;
 /** Zo ver haalt de eerste run terug. Google bewaart prestatiecijfers langer; dit begrenst alleen
  *  de eerste run. Wat ouder is, staat al per maand in ads_*_monthly. */
 export const GOOGLE_DAG_EERSTE_RUN_MAANDEN = 37;
+/**
+ * Hoogstens zoveel maandstukken per tabel per run, naast het tijdbudget. Alleen voor ads_region_daily:
+ * die query faalde tot 8 december 2026 (campaign.status ontbrak in de SELECT) en heeft voor geen enkele
+ * klant een stand, dus haalt elke klant hem vanaf 37 maanden terug in. Zonder grens deed elke klant dat
+ * tot zijn tijdbudget op was, elke nacht, tegen het quotum van het hele project (2.880 operaties per dag,
+ * zie de kop van lib/sync/quotum.ts). Zes stukken: ongeveer zes nachten inhalen, daarna gewoon de naloop
+ * (twee stukken). Wat over de grens valt, is "onaf" zoals bij het tijdbudget: de volgende run gaat verder.
+ */
+export const GOOGLE_DAG_MAX_STUKKEN: Readonly<Partial<Record<DagTabel, number>>> = { ads_region_daily: 6 };
+
 /** Het naloopvenster voor late conversies, in dagen, t/m de einddatum. */
 export const GOOGLE_NALOOP_DAGEN = 30;
 
@@ -256,8 +266,10 @@ export interface DagTabelUitkomst {
  */
 export async function syncGoogleDagen(
   io: DagSyncIO, standen: Map<DagTabel, TabelStand>, endDate: string, selectie: string, budgetMs: number,
+  maxStukken: Readonly<Partial<Record<DagTabel, number>>> = {},
 ): Promise<DagTabelUitkomst[]> {
   const start = io.nuMs();
+  const gehaald = new Map<DagTabel, number>();
   const vensters = new Map(DAG_TABELLEN.map((t) => [t, googleDagVenster(standen.get(t) ?? null, endDate, t, selectie)]));
   const uit = new Map<DagTabel, DagTabelUitkomst>(DAG_TABELLEN.map((t) => [t, { name: t, rows: 0, success: true, gevuldTot: null, onaf: false }]));
   const vroegste = [...vensters.values()].map((v) => v.since).sort()[0];
@@ -268,6 +280,10 @@ export async function syncGoogleDagen(
       const stuk = { since: maand.since < v.since ? v.since : maand.since, until: maand.until };
       if (stuk.since > stuk.until) continue;
       if (io.nuMs() - start > budgetMs) { u.onaf = true; continue; }
+      // Het stukkenplafond (GOOGLE_DAG_MAX_STUKKEN): net als het budget, de volgende run gaat verder.
+      const max = maxStukken[tabel];
+      if (max !== undefined && (gehaald.get(tabel) ?? 0) >= max) { u.onaf = true; continue; }
+      gehaald.set(tabel, (gehaald.get(tabel) ?? 0) + 1);
       const { rijen, fout } = await io.haal(tabel, stuk);
       if (fout) { u.success = false; u.error = `ophalen mislukt: ${fout}`; continue; }
       try {

@@ -55,6 +55,7 @@ import {
   getPmaxPlacementViewByMonth,
   getPmaxSearchCategoriesByMonth,
   type GoogleAdsCredentials,
+  type StaatLabelCache,
 } from "../api/google-ads";
 import { addYears } from "../analysis/helpers";
 import { rsaAssetToDbRow, adMetaToDbRow, displayImageAssetToDbRow, eenRijPerAd } from "../api/google-ads-rsa-transform";
@@ -77,7 +78,7 @@ import { maandagVanWeek } from "../api/google-weekvensters";
 import { buildRegionRows, overslaanSamenvatting } from "@/lib/geo/region-rows";
 import {
   accountDagRijen, campagneDagRijen, DAG_SLEUTELS, landDagRijen, leesGoogleDagStand, regioDagRijen,
-  checkoutDagRijen, selectieSleutel, syncGoogleDagen, type DagTabel, type DagVenster,
+  checkoutDagRijen, selectieSleutel, syncGoogleDagen, GOOGLE_DAG_MAX_STUKKEN, type DagTabel, type DagVenster,
 } from "./google-dagen";
 
 // ── Types ──────────────────────────────────────────────────────────────────
@@ -265,7 +266,11 @@ export async function replaceBatch(
 }
 
 /**
- * Vervangt van één klant alleen de MAANDEN die in `rows` staan; oudere maanden blijven staan.
+ * Vervangt van één klant alleen de MAANDEN die in `rows` staan; oudere maanden blijven staan. Met
+ * `campagneKolom` ook alleen de campagnes die in `rows` staan: de PMax-query haalt alleen ENABLED
+ * campagnes op, en zonder die grens wiste elke nacht de rijen van een in deze of vorige maand gepauzeerde
+ * campagne voor die twee maanden, terwijl die campagne in die maand wel verkeer had (review 8 december
+ * 2026). Grens: een actieve campagne die nu voor beide maanden niets teruggeeft, houdt zijn oude rijen.
  *
  * Voor ads_pmax_search_categories (8 december 2026): die haalt sindsdien alleen de laatste volle en de
  * lopende maand op (het quotum, zie getPmaxSearchCategoriesByMonth). replaceBatch zou dan elke nacht
@@ -280,13 +285,16 @@ export async function vervangMaanden(
   rows: Record<string, unknown>[],
   clientId: string,
   maandKolom = "month",
+  campagneKolom: string | null = null,
 ): Promise<number> {
   if (rows.length === 0) {
     logger.warn(`[sync] ${table}: geen rijen ontvangen, bestaande data blijft staan`);
     return 0;
   }
   const maanden = [...new Set(rows.map((r) => String(r[maandKolom] ?? "")).filter(Boolean))];
-  const { error: wisFout } = await supabase.from(table).delete().eq("client_id", clientId).in(maandKolom, maanden);
+  let wis = supabase.from(table).delete().eq("client_id", clientId).in(maandKolom, maanden);
+  if (campagneKolom) wis = wis.in(campagneKolom, [...new Set(rows.map((r) => String(r[campagneKolom] ?? "")).filter(Boolean))]);
+  const { error: wisFout } = await wis;
   if (wisFout) throw new Error(`${table}: oude maanden niet te vervangen — ${wisFout.message}`);
   const CHUNK = 500;
   let written = 0;
@@ -497,6 +505,9 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
   let deviceRaw: Awaited<ReturnType<typeof getDevicePerformanceByMonth>> = [];
   let geoRaw: Awaited<ReturnType<typeof getGeoPerformanceByMonth>> = [];
   let regioRaw: Awaited<ReturnType<typeof getRegionPerformanceByMonth>> = { rows: [], labels: new Map() };
+  // De staatnamen één keer per run opzoeken: de maandvraag en elk maandstuk van de dagsync delen ze
+  // (StaatLabelCache in lib/api/google-ads.ts; de quotumkosten staan in de kop van lib/sync/quotum.ts).
+  const staatLabels: StaatLabelCache = new Map();
   let networkRaw: Awaited<ReturnType<typeof getNetworkPerformanceByMonth>> = [];
   let creativeRaw: Awaited<ReturnType<typeof getCreativePerformanceByMonth>> = [];
   let assetRaw: Awaited<ReturnType<typeof getAssetGroupPerformanceByMonth>> = [];
@@ -550,7 +561,7 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
       getProductPerformanceByMonth(credentials, customerId, startDate, endDate),
       getDevicePerformanceByMonth(credentials, customerId, startDate, endDate),
       getGeoPerformanceByMonth(credentials, customerId, startDate, endDate),
-      getRegionPerformanceByMonth(credentials, customerId, startDate, endDate),
+      getRegionPerformanceByMonth(credentials, customerId, startDate, endDate, staatLabels),
       getNetworkPerformanceByMonth(credentials, customerId, startDate, endDate),
       getCreativePerformanceByMonth(credentials, customerId, startDate, endDate),
       getAssetGroupPerformanceByMonth(credentials, customerId, startDate, endDate),
@@ -843,10 +854,11 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
     syncDataset("ads_video_placements", () => replaceBatch(supabase, "ads_video_placements",
       [...videoPlacementsRaw, ...pmaxPlacementViewRaw].map((p) => ({ client_id: clientId, month: startDate, campaign_id: p.campaignId, campaign_name: p.campaignName, placement: p.placement, display_name: p.displayName, placement_type: p.placementType, target_url: p.targetUrl, impressions: p.impressions, clicks: p.clicks, cost: p.cost, conversions: p.conversions, conversions_value: p.conversionsValue, video_views: p.videoViews, metrics_complete: p.metricsComplete, source: p.source, synced_at: now })),
       clientId)),
-    // Alleen de opgehaalde maanden (laatste volle + lopende, zie getPmaxSearchCategoriesByMonth).
+    // Alleen de opgehaalde maanden (laatste volle + lopende, zie getPmaxSearchCategoriesByMonth), en
+    // daarin alleen de opgehaalde campagnes (gepauzeerde campagnes houden hun rijen).
     syncDataset("ads_pmax_search_categories", () => vervangMaanden(supabase, "ads_pmax_search_categories",
       pmaxSearchCatsRaw.map((sc) => ({ client_id: clientId, month: sc.date, campaign_id: sc.campaignId, campaign_name: sc.campaignName, category_label: sc.categoryLabel, impressions: sc.impressions, clicks: sc.clicks, cost: sc.cost, conversions: sc.conversions, conversions_value: sc.conversionsValue, synced_at: now })),
-      clientId)),
+      clientId, "month", "campaign_id")),
   ]);
 
   // ── Country aggregation tables ──
@@ -1129,7 +1141,7 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
         if (landen.zonderLand > 0) logger.info(`[sync] ads_country_daily ${stuk.since}: ${landen.zonderLand} rijen zonder herkende landcode overgeslagen`);
         return landen.rijen;
       }
-      const ruw = await getRegionPerformanceByDay(credentials, customerId, stuk.since, stuk.until);
+      const ruw = await getRegionPerformanceByDay(credentials, customerId, stuk.since, stuk.until, staatLabels);
       const regio = buildRegionRows(ruw.rows, ruw.labels);
       const uitleg = overslaanSamenvatting(regio);
       if (uitleg) logger.info(`[sync] ads_region_daily ${stuk.since}: overgeslagen: ${uitleg}`);
@@ -1158,7 +1170,7 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
         if (error) throw new Error(`google_dag_stand: ${error.message}`);
       },
       nuMs: () => Date.now(),
-    }, dagStand.stand, endDate, selectieSleutel(convActionIds), GOOGLE_DAG_BUDGET_MS);
+    }, dagStand.stand, endDate, selectieSleutel(convActionIds), GOOGLE_DAG_BUDGET_MS, GOOGLE_DAG_MAX_STUKKEN);
     for (const u of uitkomsten) {
       if (u.onaf) logger.info(`[sync] ${u.name} voor ${clientId} gevuld tot ${u.gevuldTot ?? "(nog niets)"}; de volgende run gaat verder`);
       datasetResults.push({ name: u.name, rows: u.rows, success: u.success, error: u.error });

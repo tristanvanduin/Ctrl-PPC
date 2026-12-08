@@ -2282,7 +2282,7 @@ betalen") — nu bevestigd als een generiek beleid, niet een uitzondering per ro
 pas in `vercel.json` te staan op het moment dat automatisch draaien bewust gewenst is. Tot die tijd
 staat er in de kop van de routefile zelf waarom hij bewust buiten `vercel.json` is gehouden.
 Uitgevoerd voor `evaluate-hypotheses/route.ts` en `evaluate-code-rood/route.ts`; `vercel.json` bevat
-nu alleen `/api/sync/cron` (05:00 dagelijks). Nieuwe crons volgen dezelfde regel: eerst bouwen en
+nu alleen `/api/sync/cron` (destijds 05:00 dagelijks; sinds 8 december 2026 08:15 UTC, na de quotumreset van Google, zie `lib/sync/quotum.ts`). Nieuwe crons volgen dezelfde regel: eerst bouwen en
 handmatig testen, pas registreren als automatisch draaien expliciet is afgesproken.
 
 ### 16.2 Koerscorrectie: niet wachten op een echte klant om analysediepte te bouwen
@@ -7927,7 +7927,7 @@ geldt de dekkingsgate. Zonder die vlag -- dus vanuit de UI-knop -- draait de ana
 routes aangepast (weekly, biweekly, monthly, monthly-decision).
 
 Terzijde, ter geruststelling: er draait sowieso geen SOP-cron. `vercel.json` bevat alleen
-`/api/sync/cron` (dagelijkse datasync om 05:00); `/api/cron/trigger-sops` bestaat als endpoint maar
+`/api/sync/cron` (dagelijkse datasync, destijds om 05:00; sinds 8 december 2026 om 08:15 UTC); `/api/cron/trigger-sops` bestaat als endpoint maar
 heeft geen schema.
 
 **Openstaand, bewust niet zelf beslist.** De eigenaar meldde ook dat Meta bij Prognose "de

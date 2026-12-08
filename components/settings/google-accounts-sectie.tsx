@@ -15,7 +15,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, CheckCircle2, Loader2, RefreshCw, RotateCw, Search, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Uitleg } from "@/components/ui/uitleg";
-import { syncKnopUitkomst, type SyncKnopUitkomst } from "@/lib/sync/sync-knop";
+import { syncKnopUitkomst, quotumStoptReeks, type SyncKnopUitkomst } from "@/lib/sync/sync-knop";
 import { vergeetBronnen } from "@/lib/data-access/bron-cache";
 import { laadKlanten } from "@/lib/clients";
 import { eersteSyncTekst, leesEersteSync, type EersteSyncAntwoord } from "@/lib/sync/eerste-sync-tekst";
@@ -269,8 +269,10 @@ export function GoogleAccountsSectie({ openMccKeuze }: { openMccKeuze: boolean }
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ client_id: clientId }),
       });
-      quotumOp = res.status === 429;
-      uitkomst = syncKnopUitkomst(res.ok, await leesJson(res));
+      const body = await leesJson(res);
+      // Ook een partial die het quotum halverwege raakte (200 met quotumMelding) stopt de reeks.
+      quotumOp = quotumStoptReeks(res.status, body);
+      uitkomst = syncKnopUitkomst(res.ok, body);
     } catch (e) {
       uitkomst = { soort: "mislukt", tekst: e instanceof Error ? e.message : "Sync mislukt" };
     }

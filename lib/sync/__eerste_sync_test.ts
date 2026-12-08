@@ -15,6 +15,7 @@ import {
   DAGPLAFOND_BRONNEN, LOPEND_BINNEN_MS,
   type EersteSyncDeps,
 } from "./eerste-sync";
+import { quotumDagStart, QUOTUM_OP } from "./quotum";
 import { eersteSyncTekst, leesEersteSync } from "./eerste-sync-tekst";
 import { MAX_EEN_NACHT, MAX_SYNC_ALLE, syncBelofte } from "../tenancy/google-accountkeuze-tekst";
 import type { SyncResult } from "./orchestrator";
@@ -42,7 +43,7 @@ function resultaat(clientId: string, status: SyncResult["status"] = "success"): 
 }
 
 /** Nep-afhankelijkheden: een klok, een telling van gelijktijdige syncs, wat er gesynct is. */
-function nepDeps(opties: { klanten?: Record<string, Klant | null>; toegangOk?: boolean; duurMs?: number; gooitBij?: string; quotumBij?: string } = {}) {
+function nepDeps(opties: { klanten?: Record<string, Klant | null>; toegangOk?: boolean; duurMs?: number; gooitBij?: string; gooitMet?: string; quotumBij?: string } = {}) {
   let klok = NU;
   let actief = 0;
   let maxActief = 0;
@@ -61,7 +62,7 @@ function nepDeps(opties: { klanten?: Record<string, Klant | null>; toegangOk?: b
       await new Promise((r) => setTimeout(r, 5));
       klok += opties.duurMs ?? 1000;
       actief--;
-      if (opties.gooitBij === o.clientId) throw new Error("kapot");
+      if (opties.gooitBij === o.clientId) throw new Error(opties.gooitMet ?? "kapot");
       if (opties.quotumBij === o.clientId) {
         // Zoals de orchestrator na een 429 op het dagquotum (8 december 2026): failed, met quotum.
         return { ...resultaat(o.clientId, "failed"), datasetsSucceeded: 0, datasetsFailed: 1, totalRowsWritten: 0, quotum: { retrySeconden: 37583 },
@@ -276,6 +277,42 @@ async function main() {
     check("quotum: geen volgende sync gestart (alleen de twee die al liepen)", n.gesynct.length === 2 && !n.gesynct.some((g) => g.clientId === "gads-3"), JSON.stringify(n.gesynct));
     check("quotum: de niet gestarte gaat naar de nacht met de quotumreden", q3?.status === "nacht" && /dagquotum/.test(String(q3?.reden)), JSON.stringify(q3));
     check("quotum: zijn reservering is vrijgegeven (geen failed-run)", !eersteSyncRijen(sb).some((x) => x.client_id === "gads-3"));
+    const s3 = (sb.tables.client_sync_status ?? []).find((x) => x.client_id === "gads-3");
+    check("quotum: de doorgeschoven klant krijgt de statusrij QUOTUM_OP (de badge zegt 'uitgesteld')", s3?.last_sync_status === QUOTUM_OP && s3?.freshness_status === "stale", JSON.stringify(s3));
+  }
+  {
+    // Een sync die WERPT met de quotumfout: ook dan geen volgende (zoals de cron, dagquotumOp in het catch-pad).
+    const sb = new FakeSupabase();
+    const n = nepDeps({ gooitBij: "gads-1", gooitMet: "Google Ads API error (429): RESOURCE_EXHAUSTED quotaError.RESOURCE_EXHAUSTED: Too many requests. Retry in 37583 seconds." });
+    const r = await reserveer(sb as never, [{ clientId: "gads-1", customerId: "1" }, { clientId: "gads-2", customerId: "2" }, { clientId: "gads-3", customerId: "3" }], NU);
+    const u = await draaiEersteSync(sb as never, { agencyId: A, credentials: {} as never, reserveringen: r.toegelaten, startMs: NU, maxDurationMs: MAX_MS }, n.deps);
+    check("quotum via een throw: geen volgende sync, de rest naar de nacht met de quotumreden",
+      !n.gesynct.some((g) => g.clientId === "gads-3") && /dagquotum/.test(String(u.find((x) => x.clientId === "gads-1")?.reden)) && u.find((x) => x.clientId === "gads-3")?.status === "nacht", JSON.stringify(u));
+  }
+
+  console.log("het dagplafond telt per quotumdag (vanaf de reset, middernacht Pacific), niet per UTC-dag");
+  {
+    check("quotumDagStart: 19:00 UTC in december -> 08:00 UTC dezelfde dag", new Date(quotumDagStart(Date.parse("2026-12-08T19:00:00Z"))).toISOString() === "2026-12-08T08:00:00.000Z");
+    check("quotumDagStart: 01:00 UTC -> 08:00 UTC de dag ervoor", new Date(quotumDagStart(Date.parse("2026-12-09T01:00:00Z"))).toISOString() === "2026-12-08T08:00:00.000Z");
+    check("quotumDagStart: 07:59 UTC -> nog de vorige quotumdag", new Date(quotumDagStart(Date.parse("2026-12-09T07:59:00Z"))).toISOString() === "2026-12-08T08:00:00.000Z");
+    check("quotumDagStart: 08:00 UTC -> een nieuwe quotumdag", new Date(quotumDagStart(Date.parse("2026-12-09T08:00:00Z"))).toISOString() === "2026-12-09T08:00:00.000Z");
+    check("quotumDagStart: in de zomer 07:00 UTC", new Date(quotumDagStart(Date.parse("2026-07-01T12:00:00Z"))).toISOString() === "2026-07-01T07:00:00.000Z");
+    check("quotumDagStart: op de dag van de zomertijdwissel (8 maart 2026) middernacht PST = 08:00 UTC", new Date(quotumDagStart(Date.parse("2026-03-08T20:00:00Z"))).toISOString() === "2026-03-08T08:00:00.000Z");
+
+    // Zes syncs gisteravond (na de reset) en het is nu 01:00 UTC: dezelfde quotumdag, dus vol. Per UTC-dag
+    // was dit een nieuwe dag geweest met zes nieuwe plaatsen (zo raakte het quotum op 8 december op).
+    const NACHT = Date.parse("2026-12-09T01:00:00Z");
+    const sb = new FakeSupabase();
+    sb.seed("sync_runs", Array.from({ length: EERSTE_SYNC_PER_DAG }, (_, i) => ({ client_id: `avond-${i}`, triggered_by: i % 2 ? "api" : EERSTE_SYNC_BRON, status: "success", started_at: `2026-12-08T2${i % 4}:00:00Z` })));
+    const r = await reserveer(sb as never, [{ clientId: "gads-1", customerId: "1" }], NACHT);
+    check("01:00 UTC na zes syncs gisteravond: dagplafond, geen plaats", r.toegelaten.length === 0 && r.reden === "dagplafond", JSON.stringify(r));
+
+    // Zes syncs vóór de reset (07:00 tot 07:59 UTC) en het is nu 08:30 UTC: een nieuwe quotumdag.
+    const OCHTEND = Date.parse("2026-12-09T08:30:00Z");
+    const sb2 = new FakeSupabase();
+    sb2.seed("sync_runs", Array.from({ length: EERSTE_SYNC_PER_DAG }, (_, i) => ({ client_id: `vroeg-${i}`, triggered_by: EERSTE_SYNC_BRON, status: "success", started_at: `2026-12-09T07:${String(i * 9).padStart(2, "0")}:00Z` })));
+    const r2 = await reserveer(sb2 as never, [{ clientId: "gads-1", customerId: "1" }], OCHTEND);
+    check("08:30 UTC na zes syncs vóór de reset: een nieuwe quotumdag, weer plaats", r2.toegelaten.length === 1, JSON.stringify(r2));
   }
 
   console.log("syncClient werkt de gereserveerde rij bij (geen tweede rij)");

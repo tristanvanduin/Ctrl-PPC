@@ -121,9 +121,9 @@ Migratie 064 verwerpt bewust een toestemming die meelift op een ander veld, omda
 Met die voorbehouden kost een maandstand ~1/7 van het volle ritme. Dat is het belangrijkste stuurmiddel.
 
 ### Analysecapaciteit: een instelling, geen plafond
-- **28 analyses per week is de voorgestelde cronconfiguratie.** Vier invocaties per nacht (05:20-08:20 UTC), elk `limit` 1 (`app/api/cron/trigger-sops/route.ts:76-78`, `:98-101`; AGENTS.md "De cron aanzetten"). Die cron staat nog **niet** aan (besluit eigenaar).
+- **28 analyses per week is de voorgestelde cronconfiguratie.** Vier invocaties per nacht (05:20-08:20 UTC; sinds 8 december 2026 voorgesteld als `45 8-11 * * *`, na de dagsync van 08:15 UTC), elk `limit` 1 (`app/api/cron/trigger-sops/route.ts:76-78`, `:98-101`; AGENTS.md "De cron aanzetten"). Die cron staat nog **niet** aan (besluit eigenaar).
 - **De knop is bekend:** "verbreed het venster ... in plaats van `limit` te verhogen" (`route.ts:119-122`).
-  - Met `20 5-10 * * *` zijn het 6 per nacht, dus 42 per week.
+  - Met `20 5-10 * * *` zijn het 6 per nacht, dus 42 per week (momentopname; met het nieuwe voorstel `45 8-13 * * *`).
   - Elk extra uur geeft er 7 per week bij. Per invocatie past meestal maar één analyse: maxDuration 800 s, en een analyse krijgt tot 600 s (`:85-87`).
 - **De echte grens is niet gemeten.** Dat gaat om de Vercel-concurrency, het OpenRouter-tegoed en de vraag of invocaties overdag de gebruikers raken. Een bovengrens van 24 invocaties per dag, dus ~168 per week, is theorie (**aanname**, niet getoetst).
 - Wat de rekenvoorbeelden vragen:

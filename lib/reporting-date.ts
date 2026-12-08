@@ -18,7 +18,9 @@
 //    levert zijn datums in de tijdzone van het account. De serverprocessen draaien in UTC, en
 //    dat is precies het probleem: om 00:30 Amsterdamse tijd op 1 augustus zegt UTC nog 31 juli,
 //    waardoor monthsAgo(0) op 2026-07-01 uitkomt in plaats van 2026-08-01 — een hele MAAND
-//    ernaast, elke nacht tussen middernacht en 02:00. Precies het venster van de syncs.
+//    ernaast, elke nacht tussen middernacht en 02:00. Tot 8 december 2026 viel de dagsync daar vlak
+//    na (05:00 UTC); sindsdien draait hij om 08:15 UTC (na de quotumreset van Google, lib/sync/quotum.ts),
+//    maar handmatige syncs en analyses kunnen nog steeds in dat venster vallen.
 //
 // DE DAGBRON VAN DE TERUGTEST
 //

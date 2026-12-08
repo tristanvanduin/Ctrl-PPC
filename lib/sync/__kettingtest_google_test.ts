@@ -533,11 +533,13 @@ async function main() {
     check("G-e1 nep: de oude regioquery krijgt de live fout, leesbaar", antwoord.status === 400 && foutKern(melding).includes("queryError.EXPECTED_REFERENCED_FIELD_IN_SELECT_CLAUSE: The following field must be present in SELECT clause: 'campaign.status'") && foutKern(melding).includes("[veld: query]") && !foutKern(melding).includes("|| ruw:"), foutKern(melding));
   }
   const regioQueries: string[] = [];
+  let staatVragen = 0;
+  let dagRegioVragen = 0;
   await scenario("G-e1 maand en dag", [
     tokenGoed,
     regioRegel("regio per maand", /segments\.month/, (q) => { regioQueries.push(q); return staatRij({ month: "2026-11-01" }); }),
-    regioRegel("regio per dag", /segments\.date,/, (q) => { regioQueries.push(q); return staatRij({ date: "2026-11-30" }); }),
-    staatNamen,
+    regioRegel("regio per dag", /segments\.date,/, (q) => { regioQueries.push(q); dagRegioVragen++; return staatRij({ date: "2026-11-30" }); }),
+    stroom("staatnamen (geteld)", (q) => /FROM geo_target_constant/.test(q), () => { staatVragen++; return staatNamen.antwoord as NepAntwoord; }),
     stroom("accountmaanden", isAccountMaanden, tweeMaanden),
     standaardLeeg,
   ], async () => {
@@ -551,6 +553,10 @@ async function main() {
     check("G-e1: ads_region_daily geslaagd", dag?.success === true, JSON.stringify(dag));
     const rij = (sb.tables.ads_region_monthly ?? []).find((x) => x.client_id === "k1");
     check("G-e1: de staatnaam opgelost (California)", JSON.stringify(rij ?? {}).includes("California"), JSON.stringify(rij));
+    // Het quotum (kop van lib/sync/quotum.ts): de regio-inhaalslag zonder stand haalt hoogstens zes
+    // maandstukken per run, en de staatnamen worden per run één keer opgezocht, niet per stuk.
+    check("G-e1: de regio per dag haalt hoogstens zes maandstukken in (GOOGLE_DAG_MAX_STUKKEN)", dagRegioVragen >= 1 && dagRegioVragen <= 6, String(dagRegioVragen));
+    check("G-e1: de staatnamen één keer opgezocht voor maand en alle dagstukken samen", staatVragen === 1, String(staatVragen));
   });
 
   // ── G-e4: PMax-zoekcategorieën zonder segments.date in de SELECT ─────────────
@@ -581,6 +587,8 @@ async function main() {
     sb.seed("ads_pmax_search_categories", [
       { client_id: "k1", month: "2026-06-01", campaign_id: "901", campaign_name: "PMax Shop", category_label: "kassen", impressions: 7 },
       { client_id: "k1", month: "2026-11-01", campaign_id: "901", campaign_name: "PMax Shop", category_label: "oud", impressions: 1 },
+      // Een PMax-campagne die deze maand gepauzeerd is: de query haalt alleen ENABLED op, dus zijn rijen blijven.
+      { client_id: "k1", month: "2026-11-01", campaign_id: "902", campaign_name: "PMax Gepauzeerd", category_label: "tuin", impressions: 12 },
     ]);
     const r = await draai(sb, "k1", "111", "rt-g-e4");
     const cat = ds(r, "ads_pmax_search_categories");
@@ -591,6 +599,7 @@ async function main() {
     const nov = rijen.find((x) => x.month === "2026-11-01" && x.category_label === "kassen");
     check("G-e4: per maand een rij per categorie, met de cijfers van dat venster en zonder kosten", nov?.impressions === 300 && nov?.cost === null && rijen.some((x) => x.month === "2026-12-01" && x.category_label === "kassen" && x.impressions === 40), JSON.stringify(rijen));
     check("G-e4: de oudere maand blijft staan, de opgehaalde maand is vervangen", rijen.some((x) => x.month === "2026-06-01") && !rijen.some((x) => x.category_label === "oud"), JSON.stringify(rijen));
+    check("G-e4: een gepauzeerde campagne (niet opgehaald) houdt zijn rijen in de opgehaalde maand", rijen.some((x) => x.campaign_id === "902" && x.month === "2026-11-01" && x.impressions === 12), JSON.stringify(rijen));
   });
   check("G-e4: pmaxCategorieMaanden: laatste volle + lopende, begrensd door het venster",
     JSON.stringify(pmaxCategorieMaanden("2025-10-01", "2026-12-06")) === JSON.stringify([{ maand: "2026-11-01", van: "2026-11-01", tot: "2026-11-30" }, { maand: "2026-12-01", van: "2026-12-01", tot: "2026-12-06" }])

@@ -17,7 +17,7 @@ import {
 import { toegangsfout } from "./toegangsfout";
 import { badgeToestand, herrekendeFreshness } from "./badge-toestand";
 import { checkDataFreshness } from "./freshness";
-import { syncAntwoordStatus, syncKnopUitkomst } from "./sync-knop";
+import { syncAntwoordStatus, syncKnopUitkomst, quotumStoptReeks } from "./sync-knop";
 import { googleAdsHttpFout, foutKern } from "../api/google-ads-fout";
 import { DAGSYNC_UTC } from "../tenancy/google-accountkeuze-tekst";
 
@@ -207,6 +207,30 @@ async function main() {
     check("de knop toont de quotumzin", k.soort === "mislukt" && k.tekst.includes("Probeer het na ca. 09:00"), JSON.stringify(k));
     const d = syncKnopUitkomst(true, { status: "partial", datasetsSucceeded: 10, datasetsFailed: 3, totalRowsWritten: 5, quotumMelding: "Het dagquotum ... Probeer het na ca. 09:00 Nederlandse tijd opnieuw." });
     check("partial op het quotum: amber, met de quotumzin erachter", d.soort === "deels" && d.tekst.includes("10 datasets") && d.tekst.includes("Probeer het na"), JSON.stringify(d));
+    check("de reeks stopt op een 429 en op een partial met quotumMelding, niet op een gewone partial of fout",
+      quotumStoptReeks(429, {}) && quotumStoptReeks(200, { status: "partial", quotumMelding: "Het dagquotum ..." })
+      && !quotumStoptReeks(200, { status: "partial", quotumMelding: null }) && !quotumStoptReeks(502, { error: "x" }) && !quotumStoptReeks(200, null));
+  }
+
+  // ── 5b. Een uitgestelde klant met een kapotte koppeling blijft 'opnieuw koppelen' ───────
+  console.log("statusrij: toegang_verlopen en niet_gekoppeld blijven staan");
+  {
+    const sb = new FakeSupabase({ upsertOpSleutel: true });
+    sb.seed("client_sync_status", [
+      { client_id: "kapot", last_sync_status: "toegang_verlopen", freshness_status: "toegang_verlopen" },
+      { client_id: "los", last_sync_status: "niet_gekoppeld", freshness_status: "niet_gekoppeld" },
+      { client_id: "gewoon", last_sync_status: "success", freshness_status: "fresh" },
+    ]);
+    const spoor = await noteerQuotumUitgesteld(sb as never, ["kapot", "los", "gewoon", "nieuw"]);
+    const st = (id: string) => (sb.tables.client_sync_status ?? []).find((r) => r.client_id === id) ?? {};
+    check("toegang_verlopen blijft staan (de badge zegt 'koppel opnieuw', niet 'uitgesteld')", st("kapot").last_sync_status === "toegang_verlopen" && st("kapot").freshness_status === "toegang_verlopen", JSON.stringify(st("kapot")));
+    check("niet_gekoppeld blijft staan", st("los").last_sync_status === "niet_gekoppeld", JSON.stringify(st("los")));
+    check("een gewone rij en een klant zonder rij krijgen QUOTUM_OP/stale", st("gewoon").last_sync_status === QUOTUM_OP && st("gewoon").freshness_status === "stale" && st("nieuw").last_sync_status === QUOTUM_OP, JSON.stringify([st("gewoon"), st("nieuw")]));
+    check("twee geschreven", spoor.ok && spoor.geschreven === 2, JSON.stringify(spoor));
+    const kapotLezen = new FakeSupabase();
+    kapotLezen.faalOp("client_sync_status", "leesfout");
+    const k = await noteerQuotumUitgesteld(kapotLezen as never, ["a"]);
+    check("niet te lezen: niets geschreven, wel gezegd", !k.ok && k.geschreven === 0 && (kapotLezen.tables.client_sync_status ?? []).length === 0, JSON.stringify(k));
   }
 
   // ── 6. De bedrading ──────────────────────────────────────────────────────────
@@ -219,7 +243,7 @@ async function main() {
     const route = bron("app/api/sync/route.ts");
     check("knop-route: de quotumzin in plaats van de ruwe fout", /quotumMelding\(result\.quotum\)/.test(route) && /status: quotum \? 429 : 500/.test(route));
     const ui = bron("components/settings/google-accounts-sectie.tsx");
-    check("de reeks handmatige syncs stopt op een 429", /if \(await synchroniseer\(lijst\[i\]\.clientId\)\) break;/.test(ui) && /quotumOp = res\.status === 429/.test(ui));
+    check("de reeks handmatige syncs stopt op een 429 en op een partial met quotum", /if \(await synchroniseer\(lijst\[i\]\.clientId\)\) break;/.test(ui) && /quotumOp = quotumStoptReeks\(res\.status, body\)/.test(ui));
     const orch = bron("lib/sync/orchestrator.ts");
     check("orchestrator: QUOTUM_OP alleen bij failed, partial blijft partial", /status === "failed" && quotum \? QUOTUM_OP : status/.test(orch));
   }

@@ -23,9 +23,9 @@ export function leesEersteSync(v: unknown): EersteSyncAntwoord {
 /** Waarom er klanten naar de nacht gaan, in gewone taal. */
 const REDEN_TEKST: Record<NachtReden, string> = {
   per_keer: "er starten er hoogstens drie per keer",
-  dagplafond: "Google staat per dag maar een beperkt aantal opvragingen toe en het deel voor overdag is vandaag op (ook handmatige synchronisaties tellen mee)",
+  dagplafond: "Google staat per dag maar een beperkt aantal opvragingen toe en het deel voor eerste en handmatige synchronisaties is op tot de dagelijkse reset rond 09:00 Nederlandse tijd (ook handmatige synchronisaties tellen mee)",
   actief: "er lopen al andere eerste synchronisaties",
-  koppeling: "de Google-koppeling van je bureau werkt nu niet; koppel opnieuw, anders lukt ook de nachtelijke synchronisatie niet",
+  koppeling: "de Google-koppeling van je bureau werkt nu niet; koppel opnieuw, anders lukt ook de dagelijkse synchronisatie niet",
   planning: "de achtergrondsynchronisatie kon nu niet worden ingepland",
 };
 

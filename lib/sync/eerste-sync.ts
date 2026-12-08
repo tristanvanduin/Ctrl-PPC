@@ -30,9 +30,15 @@
 //     eerste sync van een leeg account kost 219 verzoeken (gemeten: syncClient tegen de nep-API van de
 //     kettingtest, 13 maanden plus het dagpad vanaf nul), plus één per actieve PMax-campagne. Een
 //     handmatige sync (POST /api/sync, triggered_by 'api') haalt OOK 13 maanden op en kost dus hetzelfde.
-//     Daarom telt het dagplafond (EERSTE_SYNC_PER_DAG per UTC-dag, platformbreed) BEIDE: de automatische
-//     eerste syncs en de handmatige syncs van die dag. Zo blijft de rest over voor de nachtsync. De
-//     nachtsync zelf telt niet mee: dat is juist wat beschermd wordt.
+//     Daarom telt het dagplafond (EERSTE_SYNC_PER_DAG per QUOTUMDAG, platformbreed) BEIDE: de automatische
+//     eerste syncs en de handmatige syncs. De quotumdag begint bij de reset van Google (middernacht
+//     Pacific, 08:00 UTC in de winter; quotumDagStart in lib/sync/quotum.ts), niet om 00:00 UTC. Sinds 8
+//     december 2026 is de dagsync (08:15 UTC) het EERSTE grote verbruik van een quotumdag; overdag krijgt
+//     wat hij laat liggen. Het plafond houdt dat overdag-deel begrensd over de HELE quotumdag. Telde het
+//     per UTC-dag, dan mochten er binnen één quotumdag twee keer zes draaien (tot 24:00 UTC en nog eens
+//     tussen 00:00 en 08:00 UTC): ruim 2.600 van de 2.880 operaties bovenop de dagsync, en zo raakte het
+//     quotum op 8 december om 21:33 UTC op. Is het venster toch glijdend (zoals de documentatie zegt), dan
+//     houdt hetzelfde plafond ruimte over voor de volgende dagsync. De dagsync zelf telt niet mee.
 //   - GELIJKTIJDIG. Platformbreed hoogstens EERSTE_SYNC_ACTIEF eerste syncs tegelijk (geteld op de
 //     running-rijen van het afgelopen kwartier), per aanvraag EERSTE_SYNC_GELIJKTIJDIG tegelijk.
 //   - TIJD. Een sync mag tot 120 s duren (de handmatige route). Een nieuwe start alleen zolang er nog
@@ -60,11 +66,11 @@ import { verwerkGoogleToegang } from "./toegangsfout";
 import { googleToegangVoorBureau } from "@/lib/tenancy/credentials";
 import { klantVanId } from "@/lib/tenancy/klanten";
 import { logger } from "@/lib/logger";
-import { quotumMelding, type Dagquotum } from "./quotum";
+import { quotumMelding, quotumDagStart, dagquotumOp, noteerQuotumUitgesteld, type Dagquotum } from "./quotum";
 
 /** Hoogstens zoveel eerste syncs per aanvraag (3 x ~220 operaties). */
 export const EERSTE_SYNC_PER_KEER = 3;
-/** Hoogstens zoveel syncs overdag per UTC-dag, platformbreed: eerste syncs plus handmatige (~1.300 van de 2.880 operaties). */
+/** Hoogstens zoveel syncs overdag per quotumdag (vanaf de reset, quotumDagStart), platformbreed: eerste syncs plus handmatige (~1.300 van de 2.880 operaties). */
 export const EERSTE_SYNC_PER_DAG = 6;
 /** Hoogstens zoveel eerste syncs tegelijk, platformbreed (over aanvragen heen). */
 export const EERSTE_SYNC_ACTIEF = 3;
@@ -188,7 +194,8 @@ export async function reserveer(
   const runVan = new Map(data.map((r) => [String((r as { client_id?: unknown }).client_id), String((r as { id?: unknown }).id)]));
   const mijn: Reservering[] = klanten.map((k) => ({ ...k, runId: runVan.get(k.clientId) ?? "" }));
 
-  const dag = `${startedAt.slice(0, 10)}T00:00:00Z`;
+  // Vanaf de laatste reset van het Google-quotum, niet vanaf 00:00 UTC (zie de kop).
+  const dag = new Date(quotumDagStart(nuMs)).toISOString();
   const [dagTelling, actiefTelling] = await Promise.all([
     db.from("sync_runs").select("id", { count: "exact", head: true })
       .in("triggered_by", [...DAGPLAFOND_BRONNEN]).gte("started_at", dag),
@@ -240,13 +247,22 @@ export async function draaiEersteSync(
       const reden = uit.quotum ? quotumMelding(uit.quotum) : uit.errorSummary ?? undefined;
       return { clientId: r.clientId, status: uit.status === "running" ? "failed" : uit.status, reden };
     } catch (e) {
-      return { clientId: r.clientId, status: "failed", reden: e instanceof Error ? e.message : String(e) };
+      const melding = e instanceof Error ? e.message : String(e);
+      // Ook een sync die werpt kan het quotum zijn (zoals syncEenKlant in de cron): dan geen volgende.
+      const q = dagquotumOp(melding);
+      if (q && quotum === null) quotum = q;
+      return { clientId: r.clientId, status: "failed", reden: q ? quotumMelding(q) : melding };
     }
   });
   await geefVrij(db, pool.doorgeschoven.map((r) => r.runId));
   const q: Dagquotum | null = quotum;
   const restReden = q ? quotumMelding(q) : "tijd van de aanvraag op";
-  if (q && pool.doorgeschoven.length > 0) logger.warn(`[eerste-sync] bureau ${inp.agencyId}: dagquotum op, ${pool.doorgeschoven.length} eerste sync(s) naar de nacht`);
+  if (q && pool.doorgeschoven.length > 0) {
+    logger.warn(`[eerste-sync] bureau ${inp.agencyId}: dagquotum op, ${pool.doorgeschoven.length} eerste sync(s) naar de nacht`);
+    // Dezelfde statusrij als in de cron: de badge zegt dan "sync uitgesteld" in plaats van niets, terwijl
+    // het scherm al "loopt nu op de achtergrond" zei.
+    await noteerQuotumUitgesteld(db, pool.doorgeschoven.map((r) => r.clientId));
+  }
   return [...pool.uitkomsten, ...pool.doorgeschoven.map((r) => ({ clientId: r.clientId, status: "nacht" as const, reden: restReden }))];
 }
 
@@ -307,6 +323,10 @@ export async function planEersteSync(
       try {
         const uitkomsten = await draaiEersteSync(db, { agencyId: inp.agencyId, credentials: toegang.credentials, reserveringen: taak, startMs: inp.startMs, maxDurationMs: inp.maxDurationMs }, deps);
         logger.info(`[eerste-sync] bureau ${inp.agencyId}: ${uitkomsten.map((u) => `${u.clientId}=${u.status}`).join(", ")}`);
+        // De reden van elke uitkomst die niet slaagde (quotum op, tijd op, de fout): anders verdween hij.
+        for (const u of uitkomsten) {
+          if (u.status !== "success" && u.reden) logger.warn(`[eerste-sync] ${u.clientId} ${u.status}: ${u.reden.slice(0, 500)}`);
+        }
       } catch (e) {
         logger.error(`[eerste-sync] bureau ${inp.agencyId} mislukt: ${e instanceof Error ? e.message : String(e)}`);
       }
