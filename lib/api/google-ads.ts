@@ -88,9 +88,9 @@ export function isVideoCampaignType(type: string | null | undefined): boolean {
 /** De video-velden die beide campagne-queries delen. */
 const VIDEO_METRIC_FIELDS = `
       metrics.average_cpm,
-      metrics.video_views,
-      metrics.average_cpv,
-      metrics.video_view_rate,
+      metrics.video_trueview_views,
+      metrics.trueview_average_cpv,
+      metrics.video_trueview_view_rate,
       metrics.video_quartile_p25_rate,
       metrics.video_quartile_p50_rate,
       metrics.video_quartile_p75_rate,
@@ -113,9 +113,11 @@ function readVideoMetrics(m: Record<string, number>) {
   const pct = (v: number | undefined) => (v ? v / 100 : 0);
   return {
     avgCpm: (m.averageCpm || m.average_cpm || 0) / 1_000_000,
-    videoViews: m.videoViews || m.video_views || 0,
-    avgCpv: (m.averageCpv || m.average_cpv || 0) / 1_000_000,
-    videoViewRate: pct(m.videoViewRate || m.video_view_rate),
+    // Sinds API v22 heten ze video_trueview_views, trueview_average_cpv en video_trueview_view_rate;
+    // de oude namen geeft v23 een UNRECOGNIZED_FIELD (8 december 2026, eerste echte sync).
+    videoViews: m.videoTrueviewViews || m.video_trueview_views || 0,
+    avgCpv: (m.trueviewAverageCpv || m.trueview_average_cpv || 0) / 1_000_000,
+    videoViewRate: pct(m.videoTrueviewViewRate || m.video_trueview_view_rate),
     videoQuartileP25: pct(m.videoQuartileP25Rate || m.video_quartile_p25_rate),
     videoQuartileP50: pct(m.videoQuartileP50Rate || m.video_quartile_p50_rate),
     videoQuartileP75: pct(m.videoQuartileP75Rate || m.video_quartile_p75_rate),
@@ -3508,7 +3510,7 @@ export async function getVideoPlacementsByMonth(
         metrics.cost_micros,
         metrics.conversions,
         metrics.conversions_value,
-        metrics.video_views
+        metrics.video_trueview_views
       FROM detail_placement_view
       WHERE segments.date BETWEEN '${startDate}' AND '${endDate}'
         AND campaign.advertising_channel_type IN ('VIDEO', 'DEMAND_GEN', 'DISCOVERY')
@@ -3533,7 +3535,7 @@ export async function getVideoPlacementsByMonth(
         cost: (m.costMicros || m.cost_micros || 0) / 1_000_000,
         conversions: m.conversions || 0,
         conversionsValue: m.conversionsValue || m.conversions_value || 0,
-        videoViews: m.videoViews || m.video_views || 0,
+        videoViews: m.videoTrueviewViews || m.video_trueview_views || 0,
         metricsComplete: true,
         source: "video" as const,
       };
