@@ -466,7 +466,9 @@ console.log("[7] de editor-staat");
   check("de validator laat elk concept door", reeks.every((s) => valideerKanaalIndeling("meta", { blokken: s.blokken }).ok));
 
   const editor = bron("components/dashboard/kanaal-indeling-editor.tsx");
-  check("editor: een dialoog met een eigen kop", /role="dialog"/.test(editor) && /aria-modal="true"/.test(editor) && /aria-labelledby="kanaal-indeling-editor-kop"/.test(editor) && /id="kanaal-indeling-editor-kop"/.test(editor));
+  // Sinds het herontwerp (7-8 december 2026) tekent PaneelKop (aanpas-paneel.tsx) de kop, met de id die de editor meegeeft.
+  check("editor: een dialoog met een eigen kop", /role="dialog"/.test(editor) && /aria-modal="true"/.test(editor) && /aria-labelledby="kanaal-indeling-editor-kop"/.test(editor)
+    && /<PaneelKop kopId="kanaal-indeling-editor-kop"/.test(editor) && /<h2 id=\{kopId\}/.test(bron("components/dashboard/aanpas-paneel.tsx")));
   check("editor: de focus bij openen in het paneel, bij sluiten terug", /sluitKnop\.current\?\.focus\(\);/.test(editor) && /if \(vorige\?\.isConnected\) vorige\.focus\(\);/.test(editor));
   check("editor: Escape vanaf overal", /document\.addEventListener\("keydown", opToets\);/.test(editor) && /document\.removeEventListener\("keydown", opToets\);/.test(editor));
   check("editor: Tab blijft in het paneel", /e\.key !== "Tab"/.test(editor) && /laatste\.focus\(\)/.test(editor) && /eerste\.focus\(\)/.test(editor));
@@ -475,7 +477,10 @@ console.log("[7] de editor-staat");
   check("editor: het merkteken van de scripts, en geen sjabloon of metric", /data-kanaal-indeling-editor/.test(editor) && !/SJABLOON_IDS/.test(editor) && !/<select/.test(editor));
   check("editor: dezelfde validator als de route", /valideerKanaalIndeling\(kanaal, \{ blokken: concept\.blokken \}\)/.test(editor));
   check("editor: de bureaustandaard alleen met het recht, en niet op een telefoon", /\{rechten\.bureau && \(\s*<fieldset className="hidden space-y-1 sm:block">/.test(editor));
-  check("editor: een blok zonder data staat er met de reden", /leeg && <span>nu leeg: \{def\.voorwaarde\}<\/span>/.test(editor));
+  // Sinds het herontwerp: een grijs label "nu leeg" in de rij, de voorwaarde in de i van de rij.
+  check("editor: een blok zonder data staat er met de reden",
+    /const leeg = !def\.heeftData\(context\);/.test(editor) && /\{leeg && <span[^>]*>nu leeg<\/span>\}/.test(editor)
+    && /if \(leeg\) uitleg\.push\(`Nu leeg: \$\{def\.voorwaarde\}\./.test(editor));
 }
 
 // ── [10] de kanaaltaal en client-dashboard (bron) ───────────────────────────────────────────────
@@ -505,7 +510,12 @@ console.log("[10] client-dashboard en de kanaaltaal");
   check("?editor=open opent de kanaal-editor alleen als de pagina op een kanaal uitkomt (niet later bij een klik), en dan niet ook de Overzicht-editor",
     /if \(kanaalEditorWacht && kanalen !== null\) \{\s*setKanaalEditorWacht\(false\);\s*if \(kanaalEditorSleutel !== null\) \{ setKanaalEditorOpen\(true\); setEditorOpen\(false\); \}\s*\}/.test(dash)
     && /const \[kanaalEditorOpen, setKanaalEditorOpen\] = useState\(false\);/.test(dash));
-  check("de kanaalbalk naast de aanpasbalk, in beide weergaven", (dash.match(/\{activeTab === "dashboard" && kanaalAanpasbalk\}/g) ?? []).length === 2);
+  // Sinds het herontwerp (7-8 december 2026) geen balk meer: de regel "Weergave: ..." staat in de tabrij van
+  // beide weergaven (nieuw: naast de tabnavigatie; vertrouwd: rechts in ChannelTabs), voor Overzicht en kanaal.
+  check("de weergaveregel in de tabrij, in beide weergaven, en geen balk meer",
+    /\{weergaveRegel \? \(\s*<div className="flex min-w-0 items-center gap-3">\s*<div className="min-w-0 max-w-full overflow-x-auto">\{tabnav\}<\/div>\s*\{weergaveRegel\}/.test(dash)
+    && /<ChannelTabs [^>]*rechts=\{weergaveRegel\} \/>/.test(dash)
+    && !/kanaalAanpasbalk|aanpasbalk|IndelingBalk/.test(dash));
   check("de band en de bovenkant houden de kanaaltaal zoals nu", /taal=\{indeling\.taal\}/.test(dash));
 }
 

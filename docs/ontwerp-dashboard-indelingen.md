@@ -61,6 +61,9 @@ Alleen gelezen: niets gewijzigd, niets gebouwd en geen model aangeroepen.
 - De voorstelbalk staat er alleen zolang de klant nog geen gekozen sjabloon heeft.
 - Het label "Indeling: …" staat er altijd.
 - Wie niet mag wijzigen, ziet de knop Aanpassen niet.
+- **Herzien 7-8 december 2026 (besluit eigenaar):** de regel "Indeling: … [⚙ Aanpassen]" is vervangen door
+  één knop "Pagina aanpassen" rechtsboven in de paginakop naast Sparren, de tekst "Weergave: <naam>" in de
+  tabrij en een link "Mist er iets? Voeg een blok toe" onderaan. Zie `docs/editor-pagina-aanpassen.md`.
 
 **(b) Editor (desktop)**
 
@@ -88,6 +91,11 @@ Een paneel rechts. Links blijft het dashboard staan als live voorbeeld met echte
 - In de galerij staan alleen blokken die bij deze klant iets kunnen tonen.
 - Een sjabloonchip aanklikken en dan Opslaan is twee klikken.
 - 🔒 betekent dat het blok niet uit de standaard verwijderd kan worden. De reden staat er in gewone taal bij.
+- **Herzien 7-8 december 2026 (besluit eigenaar):** het paneel heet "Pagina aanpassen" en heeft drie stappen
+  (1 Kies een sjabloon, 2 Blokken op deze pagina, 3 Blok toevoegen), de geschiedenis ingeklapt eronder, en een
+  vaste voet met "Opslaan voor: Deze klant / Alle klanten van het bureau", "Terug naar standaard", Annuleren en
+  Opslaan. Het oog heet "Klant ziet dit", L/M heten "Volle/Halve breedte", verplaatsen en verwijderen staan
+  achter ⋯. Zie `docs/editor-pagina-aanpassen.md`.
 
 **(c) Sjabloonkeuze en bulklijst (desktop, vanaf `md`)**
 ```

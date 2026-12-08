@@ -5,35 +5,47 @@
 // Een eigen component en geen variant van indeling-editor.tsx: een kanaal kent geen sjabloon en geen
 // metric, en de bron van de Overzicht-editor ligt vast in zijn tests. Wat gelijk is, is bewust gelijk:
 // een paneel rechts met het tabblad links als live voorbeeld (onConcept), blokken aan en uit, de galerij,
-// de volgorde (slepen, en de knoppen omhoog en omlaag voor de telefoon en het toetsenbord), per blok
-// "niet voor klant", en voor een beheerder van het bureau de bureaustandaard voor dit kanaal met eerst
-// een proefrun. Opslaan gaat door dezelfde validator als de route (lib/indeling/kanaal-indeling.ts).
+// de volgorde (slepen, Omhoog en Omlaag in het ⋯-menu, en een omhoog-knop op de telefoon), per blok
+// "Klant ziet dit" (voorKlant), en voor een beheerder van het bureau de bureaustandaard voor dit kanaal
+// met eerst een proefrun. Opslaan gaat door dezelfde validator als de route (lib/indeling/kanaal-indeling.ts).
+//
+// DE OPBOUW (besluit eigenaar 7-8 december 2026, dezelfde als op het Overzicht, zie de kop van
+// indeling-editor.tsx en docs/editor-pagina-aanpassen.md): de knop "Pagina aanpassen" in de paginakop
+// opent hem, de link "Mist er iets? Voeg een blok toe" opent hem bij "Blok toevoegen". Zonder sjabloon:
+// 1 Blokken op deze pagina (met de vaste kop "Altijd bovenaan"), 2 Blok toevoegen, en de vaste voet.
+// Alleen plek, opbouw, woorden en opmaak: de handlers zijn die van vóór het herontwerp
+// (lib/indeling/__pagina_aanpassen_test.ts hasht ze).
 //
 // Een dialoog, ook voor het toetsenbord: bij openen staat de focus in het paneel, Tab blijft erin,
-// Escape sluit vanaf overal, en bij sluiten gaat de focus terug naar de knop die hem opende.
+// Escape sluit vanaf overal (behalve in het ⋯-menu en bij een open i-bubbel), en bij sluiten gaat de
+// focus terug naar de knop die hem opende.
 //
 // Zonder migratie 122 kan er nog niets opgeslagen worden; de route zegt dat met een 409, en die zin
-// staat dan hier.
+// staat dan in de voet.
 
 import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
-import { ArrowDown, ArrowUp, Eye, EyeOff, GripVertical, Lock, X } from "lucide-react";
+import { ArrowUp, GripVertical, Lock } from "lucide-react";
 import { KANAAL_NAAM, type Kanaal } from "@/lib/kanalen/beschikbaar";
-import type { Weergave } from "@/lib/indeling/catalogus";
-import { MAX_BLOKKEN, kanaalDefinitie, type KanaalBlokContext } from "@/lib/indeling/kanaal-catalogus";
+import { MAAT_TEKST, type Weergave } from "@/lib/indeling/catalogus";
+import { MAX_BLOKKEN, kanaalDefinitie, type KanaalBlokContext, type KanaalBlokId } from "@/lib/indeling/kanaal-catalogus";
 import { valideerKanaalIndeling, voorKlantVanKanaal, type KanaalBlokInstelling, type KanaalIndelingBron } from "@/lib/indeling/kanaal-indeling";
 import {
   beginKanaalConcept, haalWegKanaal, isVastKanaal, kanaalGalerij, kanaalOpslagActie, verplaatsKanaal, voegToeKanaal, zetVoorKlantKanaal,
   zichtbaarVoorKlantKanaal, type KanaalConcept,
 } from "@/lib/indeling/kanaal-editor-staat";
+import { blokMenuActies, buurIndex } from "@/lib/indeling/editor-staat";
 import { kanaalProefrunZin, type Proefrun } from "@/lib/indeling/bureaustandaard";
 import type { IndelingRechten } from "@/lib/indeling/antwoord";
-
-const MAAT_LABEL = { S: "smal", M: "half", L: "breed" } as const;
+import { TOEVOEG_KOP_ID, type PaneelStap } from "@/lib/indeling/pagina-aanpassen";
+import {
+  ANNULEER_KLASSE, BlokMenu, DoelKeuze, Groepkop, KlantZietSchakelaar, PaneelKop, PaneelUitleg, PRIMAIR_KLASSE, Stap, TERUG_KLASSE, ToevoegRij,
+  VoetKnoppen, escapeVoorIetsAnders, zichtbaarFocusbaar,
+} from "./aanpas-paneel";
 
 /** Wat er in het paneel met Tab bereikbaar is, voor de focusval. */
 const FOCUSBAAR = 'button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
-export function KanaalIndelingEditor({ clientId, klantNaam, kanaal, weergave, begin, bron, context, rechten, bureaustandaardStaat, onConcept, onSluit, slaOp, volg, onBureauOpgeslagen }: {
+export function KanaalIndelingEditor({ clientId, klantNaam, kanaal, weergave, begin, bron, context, rechten, bureaustandaardStaat, onConcept, onSluit, slaOp, volg, onBureauOpgeslagen, beginStap = "sjabloon" }: {
   clientId: string;
   klantNaam: string;
   kanaal: Kanaal;
@@ -53,6 +65,8 @@ export function KanaalIndelingEditor({ clientId, klantNaam, kanaal, weergave, be
   /** Geen kanaalkeuze meer: volg wat erboven geldt ("Terug naar standaard"). */
   volg: () => Promise<string | null>;
   onBureauOpgeslagen: () => void;
+  /** Waar het paneel opent: bovenaan (de knop) of bij "Blok toevoegen" (de link onderaan de pagina). */
+  beginStap?: PaneelStap;
 }) {
   const volgt = bron === "bureau" || bron === "product";
   const [concept, setConcept] = useState<KanaalConcept>(() => beginKanaalConcept(kanaal, begin, weergave, volgt));
@@ -73,21 +87,35 @@ export function KanaalIndelingEditor({ clientId, klantNaam, kanaal, weergave, be
   };
   const sluit = () => { onConcept(null); onSluit(); };
 
-  // De focus: bij openen in het paneel, bij sluiten terug naar waar hij vandaan kwam. Alleen DOM.
+  // De focus: bij openen in het paneel (of bij "Blok toevoegen"), bij sluiten terug naar waar hij
+  // vandaan kwam. Alleen DOM.
   const paneel = useRef<HTMLElement>(null);
   const sluitKnop = useRef<HTMLButtonElement>(null);
+  const toevoegKop = useRef<HTMLHeadingElement>(null);
+  const beginStapRef = useRef(beginStap);
   const sluitRef = useRef(sluit);
   useEffect(() => { sluitRef.current = sluit; });
   useEffect(() => {
     const vorige = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    sluitKnop.current?.focus();
-    const opToets = (e: globalThis.KeyboardEvent) => { if (e.key === "Escape") sluitRef.current(); };
+    if (beginStapRef.current === "toevoegen" && toevoegKop.current) {
+      toevoegKop.current.scrollIntoView({ block: "start" });
+      toevoegKop.current.focus();
+    } else {
+      sluitKnop.current?.focus();
+    }
+    const opToets = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (escapeVoorIetsAnders(e.target, paneel.current)) return;
+      sluitRef.current();
+    };
     document.addEventListener("keydown", opToets);
     return () => {
       document.removeEventListener("keydown", opToets);
       if (vorige?.isConnected) vorige.focus();
     };
   }, []);
+  // Het open ⋯-menu (hooguit één tegelijk).
+  const [menu, setMenu] = useState<KanaalBlokId | null>(null);
   const validatie = valideerKanaalIndeling(kanaal, { blokken: concept.blokken });
   const inGalerij = kanaalGalerij(concept, context);
   const vol = concept.blokken.length >= MAX_BLOKKEN;
@@ -161,15 +189,17 @@ export function KanaalIndelingEditor({ clientId, klantNaam, kanaal, weergave, be
     if (sleept !== null) wijzig(verplaatsKanaal(concept, sleept, i));
     setSleept(null);
   };
-  // De focusval: Tab en Shift+Tab lopen rond binnen het paneel.
+  // De focusval: Tab en Shift+Tab lopen rond binnen het paneel, over wat zichtbaar is.
   const toets = (e: KeyboardEvent) => {
     if (e.key !== "Tab" || !paneel.current) return;
-    const focusbaar = [...paneel.current.querySelectorAll<HTMLElement>(FOCUSBAAR)];
+    const focusbaar = zichtbaarFocusbaar(paneel.current, FOCUSBAAR);
     if (focusbaar.length === 0) return;
     const eerste = focusbaar[0], laatste = focusbaar[focusbaar.length - 1];
     if (e.shiftKey && document.activeElement === eerste) { e.preventDefault(); laatste.focus(); }
     else if (!e.shiftKey && document.activeElement === laatste) { e.preventDefault(); eerste.focus(); }
   };
+  // Alle blokken van een kanaal zijn verplaatsbaar: één groep.
+  const groep = concept.blokken.map((_, i) => i);
 
   return (
     <aside
@@ -182,124 +212,124 @@ export function KanaalIndelingEditor({ clientId, klantNaam, kanaal, weergave, be
       onKeyDown={toets}
       className="fixed inset-y-0 right-0 z-50 flex w-full flex-col border-l border-border bg-card shadow-xl sm:w-[440px]"
     >
-      <div className="flex items-center gap-2 border-b border-border px-4 py-3">
-        <h2 id="kanaal-indeling-editor-kop" className="min-w-0 grow truncate text-title font-semibold text-brand-gray">Aanpassen · {klantNaam} · {naamKanaal}</h2>
-        <button ref={sluitKnop} type="button" onClick={sluit} aria-label="Sluiten" className="rounded p-1 text-muted-foreground hover:text-brand-gray">
-          <X className="h-4 w-4" aria-hidden />
-        </button>
-      </div>
+      <PaneelKop kopId="kanaal-indeling-editor-kop" onder={`${naamKanaal} van ${klantNaam}`} sluitRef={sluitKnop} onSluit={sluit} />
 
-      <div className="min-h-0 grow space-y-4 overflow-y-auto px-4 py-3">
+      <div className="min-h-0 grow space-y-6 overflow-y-auto px-4 py-4">
         <p className="text-micro text-muted-foreground">
           {concept.volgt
             ? `Volgt de ${bron === "bureau" ? "bureaustandaard" : "standaard"} van dit kanaaltabblad. Pas iets aan om een eigen indeling te maken.`
-            : `Eigen indeling voor ${naamKanaal}. De kop met de kerncijfers en de kanaaltaal blijven zoals ze zijn.`}
+            : `Eigen indeling voor ${naamKanaal}.`}
         </p>
 
-        <section aria-label="Blokken">
-          <p className="mb-1.5 text-micro font-semibold uppercase tracking-wide text-muted-foreground">
-            Blokken · {concept.blokken.length} van max. {MAX_BLOKKEN} · {zichtbaarVoorKlantKanaal(concept)} voor de klant
-          </p>
-          <ol className="space-y-1.5">
-            {concept.blokken.map((b, i) => {
-              const def = kanaalDefinitie(kanaal, b.id);
-              const vast = isVastKanaal(kanaal, b.id);
-              const voorKlant = voorKlantVanKanaal(kanaal, b);
-              const leeg = !def.heeftData(context);
-              return (
-                <li key={b.id} data-editor-blok={b.id} draggable onDragStart={sleepStart(i)} onDragOver={sleepOver} onDrop={laatVallen(i)}
-                  onDragEnd={() => setSleept(null)}
-                  className={`rounded-lg border border-border px-2 py-1.5 ${sleept === i ? "opacity-50" : ""}`}>
-                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                    <GripVertical className="hidden h-4 w-4 shrink-0 cursor-grab text-muted-foreground sm:block" aria-hidden />
-                    <label className="flex min-w-0 grow basis-40 items-center gap-1.5 text-meta text-brand-gray">
-                      <input type="checkbox" checked disabled={vast} onChange={() => wijzig(haalWegKanaal(concept, b.id))}
-                        aria-label={vast ? `${def.naam} kan niet uit de standaard` : `${def.naam} uitzetten`} />
-                      <span className="truncate font-medium">{def.naam}</span>
-                      <span className="shrink-0 text-micro text-muted-foreground">{MAAT_LABEL[def.maat]}</span>
-                      {/* Het slotje alleen als het blok hier ook echt vast zit (isVastKanaal): een blok dat
-                          merktekens draagt maar niet in de standaard staat (vandaag elk kanaalblok), kan
-                          gewoon weg, en een slotje naast een vinkje dat werkt sprak zichzelf tegen. */}
-                      {vast && (
-                        <span title="Draagt de merktekens van de cijfercontrole" className="shrink-0 text-muted-foreground">
-                          <Lock className="h-3.5 w-3.5" aria-label="vergrendeld" />
-                        </span>
-                      )}
-                    </label>
-                    <div className="ml-auto flex items-center gap-1">
-                      <button type="button" aria-label={`${def.naam} omhoog`} disabled={i === 0} onClick={() => wijzig(verplaatsKanaal(concept, i, i - 1))}
-                        className="rounded p-1 text-muted-foreground hover:text-brand-gray disabled:opacity-30">
-                        <ArrowUp className="h-3.5 w-3.5" aria-hidden />
-                      </button>
-                      <button type="button" aria-label={`${def.naam} omlaag`} disabled={i === concept.blokken.length - 1} onClick={() => wijzig(verplaatsKanaal(concept, i, i + 1))}
-                        className="rounded p-1 text-muted-foreground hover:text-brand-gray disabled:opacity-30">
-                        <ArrowDown className="h-3.5 w-3.5" aria-hidden />
-                      </button>
-                      <button type="button" aria-pressed={!voorKlant} disabled={vast}
-                        aria-label={voorKlant ? `${def.naam}: verbergen voor de klant` : `${def.naam}: tonen aan de klant`}
-                        title={voorKlant ? "Zichtbaar voor de klant" : "Niet voor klant"}
-                        onClick={() => wijzig(zetVoorKlantKanaal(concept, b.id, !voorKlant))}
-                        className={`rounded p-1 disabled:opacity-30 ${voorKlant ? "text-muted-foreground hover:text-brand-gray" : "text-amber-700"}`}>
-                        {voorKlant ? <Eye className="h-3.5 w-3.5" aria-hidden /> : <EyeOff className="h-3.5 w-3.5" aria-hidden />}
-                      </button>
-                    </div>
-                  </div>
-                  {(!voorKlant || leeg) && (
-                    <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 pl-6 text-micro text-muted-foreground">
-                      {!voorKlant && <span className="text-amber-700">niet voor klant</span>}
-                      {/* Een blok zonder iets te tonen (de beursweken zonder beurs) staat er wel, en komt
-                          terug zodra het er is; het tabblad laat het nu weg. */}
-                      {leeg && <span>nu leeg: {def.voorwaarde}</span>}
-                    </div>
-                  )}
-                </li>
-              );
-            })}
-          </ol>
-        </section>
-
-        {inGalerij.length > 0 && (
-          <section aria-label="Galerij">
-            <p className="mb-1.5 text-micro font-semibold uppercase tracking-wide text-muted-foreground">Erbij uit de galerij</p>
-            <div className="flex flex-wrap gap-1.5">
-              {inGalerij.map((id) => {
-                const def = kanaalDefinitie(kanaal, id);
+        <Stap kopId="stap-blokken" titel="1 · Blokken op deze pagina"
+          rechts={<span data-teller className="text-micro font-medium text-muted-foreground">{concept.blokken.length} van {MAX_BLOKKEN} blokken</span>}
+          uitleg={{
+            label: "Uitleg bij de blokken",
+            tekst: `De klant ziet ${zichtbaarVoorKlantKanaal(concept)} van deze ${concept.blokken.length} blokken. Staat "Klant ziet dit" uit, dan ziet de meekijker van de klant het blok niet; jij en je collega's wel. Ze staan in de volgorde van het scherm.`,
+          }}>
+          <div className="space-y-1.5">
+            <Groepkop titel="Altijd bovenaan" />
+            <div className="flex items-center gap-1.5 rounded-[10px] border border-dashed border-border px-2.5 py-2 text-[14px] text-brand-gray">
+              <span className="min-w-0 truncate">De kop met de kerncijfers</span>
+              <PaneelUitleg label="Uitleg bij de kop met de kerncijfers">Staat altijd bovenaan op dit tabblad en blijft zoals hij is, ook de woorden (leads of conversies).</PaneelUitleg>
+            </div>
+          </div>
+          <div className="space-y-1.5">
+            <Groepkop titel="Op de pagina" />
+            {concept.blokken.length === 0 && <p className="text-micro text-muted-foreground">Er staan nog geen blokken op deze pagina. Voeg er hieronder een toe.</p>}
+            <ol className="space-y-1.5">
+              {concept.blokken.map((b, i) => {
+                const def = kanaalDefinitie(kanaal, b.id);
+                const vast = isVastKanaal(kanaal, b.id);
+                const voorKlant = voorKlantVanKanaal(kanaal, b);
+                const leeg = !def.heeftData(context);
+                const acties = blokMenuActies({ kop: false, vast, positie: i, aantal: groep.length });
+                const omhoog = buurIndex(groep, i, -1);
+                const omlaag = buurIndex(groep, i, 1);
+                const uitleg: string[] = [];
+                if (vast) uitleg.push("Vergrendeld: de cijfercontrole leest de cijfers in dit blok. Daarom kan het in deze indeling niet weg en niet verborgen worden voor de klant.");
+                // Een blok zonder iets te tonen (de beursweken zonder beurs) staat er wel, en komt terug
+                // zodra het er is; het tabblad laat het nu weg.
+                if (leeg) uitleg.push(`Nu leeg: ${def.voorwaarde}. Het blok blijft in de lijst en verschijnt zodra er iets te tonen is.`);
                 return (
-                  <button key={id} type="button" disabled={vol} onClick={() => wijzig(voegToeKanaal(concept, id))}
-                    className="rounded-lg border border-dashed border-border px-2 py-1 text-meta text-brand-gray hover:border-brand-blue disabled:opacity-40">
-                    + {def.naam}{def.nietVoorKlant ? " (niet voor klant)" : ""}
-                  </button>
+                  <li key={b.id} data-editor-blok={b.id} draggable onDragStart={sleepStart(i)} onDragOver={sleepOver} onDrop={laatVallen(i)}
+                    onDragEnd={() => setSleept(null)}
+                    className={`rounded-[10px] border border-border bg-card px-2.5 py-1.5 ${sleept === i ? "opacity-50" : ""}`}>
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <GripVertical className="hidden h-4 w-4 shrink-0 cursor-grab text-muted-foreground sm:block" aria-hidden />
+                      <div className="min-w-0 grow">
+                        <div className="flex min-w-0 items-center gap-1.5">
+                          <span className="truncate text-[14px] font-semibold text-brand-gray">{def.naam}</span>
+                          {/* Het slotje alleen als het blok hier ook echt vast zit (isVastKanaal): een blok dat
+                              merktekens draagt maar niet in de standaard staat (vandaag elk kanaalblok), kan
+                              gewoon weg, en een slotje naast een blok dat weg kan sprak zichzelf tegen. */}
+                          {vast && <Lock className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-label="vergrendeld" />}
+                          {uitleg.length > 0 && (
+                            <PaneelUitleg label={`Uitleg bij ${def.naam}`}>
+                              {uitleg.map((z, n) => <span key={n} className="block">{z}</span>)}
+                            </PaneelUitleg>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-micro text-muted-foreground">
+                          <span>{MAAT_TEKST[def.maat]}</span>
+                          {leeg && <span className="rounded bg-gray-100 px-1.5 py-px text-micro text-muted-foreground">nu leeg</span>}
+                          <span className="ml-auto">
+                            <KlantZietSchakelaar naam={def.naam} aan={voorKlant} disabled={vast} blokId={b.id}
+                              onWissel={() => wijzig(zetVoorKlantKanaal(concept, b.id, !voorKlant))} />
+                          </span>
+                        </div>
+                      </div>
+                      <button type="button" aria-label={`${def.naam} omhoog`} disabled={omhoog === null}
+                        onClick={() => { if (omhoog !== null) wijzig(verplaatsKanaal(concept, i, omhoog)); }}
+                        className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-border text-muted-foreground disabled:opacity-30 sm:hidden">
+                        <ArrowUp className="h-4 w-4" aria-hidden />
+                      </button>
+                      <BlokMenu naam={def.naam} blokId={b.id} open={menu === b.id} onOpen={() => setMenu(b.id)} onSluit={() => setMenu(null)}
+                        acties={acties} verplaatsbaar
+                        onOmhoog={() => { if (omhoog !== null) wijzig(verplaatsKanaal(concept, i, omhoog)); }}
+                        onOmlaag={() => { if (omlaag !== null) wijzig(verplaatsKanaal(concept, i, omlaag)); }}
+                        onVerwijder={() => wijzig(haalWegKanaal(concept, b.id))} />
+                    </div>
+                  </li>
                 );
               })}
-            </div>
-            {vol && <p className="mt-1 text-micro text-muted-foreground">Het maximum van {MAX_BLOKKEN} blokken is bereikt.</p>}
-          </section>
-        )}
+            </ol>
+          </div>
+        </Stap>
 
+        <Stap kopId={TOEVOEG_KOP_ID} titel="2 · Blok toevoegen" kopRef={toevoegKop}>
+          {vol && <p className="text-micro text-muted-foreground">Het maximum van {MAX_BLOKKEN} blokken is bereikt. Haal eerst een blok weg.</p>}
+          {inGalerij.length > 0 ? (
+            <ul className="space-y-1.5">
+              {inGalerij.map((id) => {
+                const def = kanaalDefinitie(kanaal, id);
+                return <ToevoegRij key={id} id={id} naam={def.naam} omschrijving={def.omschrijving} nietVoorKlant={def.nietVoorKlant} vol={vol}
+                  onVoegToe={() => wijzig(voegToeKanaal(concept, id))} />;
+              })}
+            </ul>
+          ) : <p className="text-micro text-muted-foreground">Alle blokken die bij deze klant iets kunnen tonen, staan er al op.</p>}
+        </Stap>
+      </div>
+
+      {/* De vaste voet: altijd in beeld, ook op een telefoon. */}
+      <div data-paneel-voet className="shrink-0 space-y-2.5 border-t border-border bg-gray-50/60 px-4 py-3">
         {rechten.bureau && (
           <fieldset className="hidden space-y-1 sm:block">
-            <legend className="mb-1 text-micro font-semibold uppercase tracking-wide text-muted-foreground">Opslaan</legend>
-            <label className="flex items-center gap-1.5 text-meta text-brand-gray">
-              <input type="radio" name="kanaal-indeling-doel" checked={doel === "klant"} onChange={() => { setDoel("klant"); setProef(null); }} />
-              Alleen voor {klantNaam}
-            </label>
-            <label className="flex items-center gap-1.5 text-meta text-brand-gray">
-              <input type="radio" name="kanaal-indeling-doel" checked={doel === "bureau"} onChange={() => { setDoel("bureau"); setProef(null); }} />
-              Als bureaustandaard voor {naamKanaal}
-            </label>
+            <legend className="sr-only">Opslaan voor</legend>
+            <DoelKeuze name="kanaal-indeling-doel" doel={doel} onKies={(d) => { setDoel(d); setProef(null); }}
+              uitleg={`Alle klanten van het bureau: dit wordt de bureaustandaard voor ${naamKanaal}. Klanten zonder eigen indeling voor ${naamKanaal} volgen hem; klanten met een eigen indeling houden die, tenzij je 'Ook toepassen op klanten met een eigen indeling' aanzet. Eerst zie je in een proefrun wat er verandert.`} />
             {doel === "bureau" && (
-              <div className="space-y-1.5 pl-5">
+              <div className="space-y-1.5 pt-1">
                 <label className="flex items-center gap-1.5 text-meta text-brand-gray">
                   <input type="checkbox" checked={ookEigen} onChange={(e) => { setOokEigen(e.target.checked); setProef(null); }} />
                   Ook toepassen op klanten met een eigen indeling voor {naamKanaal}
                 </label>
                 {bureaustandaardStaat && (
-                  <button type="button" data-bureau-naar-standaard disabled={bezig} onClick={bureauNaarStandaard}
-                    className="rounded-lg border border-border px-2 py-1 text-meta font-medium text-brand-gray disabled:opacity-40">
+                  <button type="button" data-bureau-naar-standaard disabled={bezig} onClick={bureauNaarStandaard} className={TERUG_KLASSE}>
                     Bureau terug naar de standaard voor {naamKanaal}
                   </button>
                 )}
-                {proef && <p data-bureau-proefrun className="rounded-lg border border-border bg-gray-50/70 px-2 py-1.5 text-meta text-brand-gray">Proefrun, nog niets opgeslagen: {kanaalProefrunZin(proef, ookEigen, naamKanaal)}</p>}
+                {proef && <p data-bureau-proefrun className="rounded-lg border border-border bg-card px-2 py-1.5 text-meta text-brand-gray">Proefrun, nog niets opgeslagen: {kanaalProefrunZin(proef, ookEigen, naamKanaal)}</p>}
               </div>
             )}
           </fieldset>
@@ -307,27 +337,20 @@ export function KanaalIndelingEditor({ clientId, klantNaam, kanaal, weergave, be
 
         {fout && <p role="alert" className="text-meta text-red-600">{fout}</p>}
         {!fout && !validatie.ok && <p className="text-meta text-amber-700">{validatie.fout}</p>}
-      </div>
 
-      <div className="flex flex-wrap items-center gap-2 border-t border-border px-4 py-3">
-        <button type="button" disabled={bezig} onClick={terugNaarStandaard}
-          className="rounded-lg border border-border px-3 py-1.5 text-meta font-medium text-brand-gray disabled:opacity-40">
-          Terug naar standaard
-        </button>
-        <div className="ml-auto flex items-center gap-2">
-          <button type="button" onClick={sluit} className="rounded-lg px-3 py-1.5 text-meta font-medium text-brand-gray">Annuleren</button>
-          {doel === "bureau" && rechten.bureau ? (
-            <button type="button" disabled={bezig || !validatie.ok} onClick={() => bureau(!proef)}
-              className="rounded-lg bg-brand-blue-ink px-3 py-1.5 text-meta font-medium text-white disabled:opacity-40">
+        <VoetKnoppen
+          terug={<button type="button" disabled={bezig} onClick={terugNaarStandaard} className={TERUG_KLASSE}>Terug naar standaard</button>}
+          annuleren={<button type="button" onClick={sluit} className={ANNULEER_KLASSE}>Annuleren</button>}
+          primair={doel === "bureau" && rechten.bureau ? (
+            <button type="button" disabled={bezig || !validatie.ok} onClick={() => bureau(!proef)} className={PRIMAIR_KLASSE}>
               {bezig ? "Bezig…" : proef ? "Bevestigen" : "Proefrun"}
             </button>
           ) : (
-            <button type="button" disabled={bezig || !validatie.ok} onClick={opslaan}
-              className="rounded-lg bg-brand-blue-ink px-3 py-1.5 text-meta font-medium text-white disabled:opacity-40">
+            <button type="button" disabled={bezig || !validatie.ok} onClick={opslaan} className={PRIMAIR_KLASSE}>
               {bezig ? "Opslaan…" : "Opslaan"}
             </button>
           )}
-        </div>
+        />
       </div>
     </aside>
   );

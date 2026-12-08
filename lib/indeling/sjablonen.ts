@@ -59,6 +59,21 @@ export const SJABLOON_BLOKKEN: Readonly<Record<Exclude<SjabloonId, "standaard">,
   management: ["kerncijfers", "doel", "maandtrend", "verdeling", "jaarprognose"],
 };
 
+/**
+ * Eén zin per sjabloon voor het aanpaspaneel (stap 1 "Kies een sjabloon"). Alleen wat het sjabloon
+ * echt doet: de blokken hierboven, en de kanaaltaal alleen waar kiesKanaaltaal hem aan het sjabloon
+ * koppelt (Leadgen B2B spreekt van leads, maar alleen bij een klant zonder omzet). Niet de teksten van
+ * de schets: "per vestiging of regio" en "LinkedIn prominent" bestaan in de blokken niet.
+ */
+export const SJABLOON_UITLEG: Readonly<Record<SjabloonId, string>> = {
+  standaard: "Het volledige Overzicht zoals het altijd stond, met gezondheid, pacing, prognose en kanaaltotalen.",
+  ecommerce: "Verloop, doel en jaarprognose voorop, met de campagnes en de pacing van de maand.",
+  leadgen_b2b: "Doel, pacing, campagnes en waar budget weglekt; zonder omzet leads en CPL in de kerncijfers.",
+  lokaal: "Kort en praktisch: verloop, pacing van de maand, campagnes en de open acties.",
+  beurs: "Op weg naar de beurs: pacing, prestaties per week richting de beurs, markten en campagnes.",
+  management: "Kort en zonder tabellen: doel, verloop, verdeling over kanalen en jaarprognose.",
+};
+
 export function sjabloonBlokken(sjabloon: SjabloonId, weergave: Weergave): readonly BlokId[] {
   return sjabloon === "standaard" ? STANDAARD_PER_WEERGAVE[weergave] : SJABLOON_BLOKKEN[sjabloon];
 }

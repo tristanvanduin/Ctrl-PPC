@@ -272,7 +272,7 @@ async function main(): Promise<void> {
     check("het dashboard geeft hem als beginwaarde aan de hook", /beginwaarde: indelingVanServer,/.test(dash));
     check("de hook begint met de beginwaarde en vraagt pas na een opslag opnieuw",
       /beginwaarde \? \{ clientId, versie: 0, \.\.\.gelezenUit\(true, beginwaarde\) \}/.test(hook) && /if \(alGelezen\) return;/.test(hook));
-    check("de knop Aanpassen alleen met rechten.eigen, en de editor alleen dan",
+    check("de knop Pagina aanpassen alleen met rechten.eigen, en de editor alleen dan",
       /const magAanpassen = indeling\.rechten\.eigen && !kijker;/.test(dash) && /editorOpen && magAanpassen && activeTab === "dashboard" && channel === "blended"/.test(dash));
     check("een viewer krijgt ook in de browser niets verborgens (de productstandaard en ?indeling=)", /return kijker \? voorKijker\(gekozen\) : gekozen;/.test(dash));
   }
@@ -404,7 +404,9 @@ async function main(): Promise<void> {
   console.log("[13] de editor met het toetsenbord, en het concept bij een wissel van tabblad of kanaal");
   {
     const editor = bron("components/dashboard/indeling-editor.tsx");
-    check("een dialoog met een kop", /role="dialog"/.test(editor) && /aria-modal="true"/.test(editor) && /aria-labelledby="indeling-editor-kop"/.test(editor) && /id="indeling-editor-kop"/.test(editor));
+    // Sinds het herontwerp (7-8 december 2026) tekent PaneelKop (aanpas-paneel.tsx) de kop, met de id die de editor meegeeft.
+    check("een dialoog met een kop", /role="dialog"/.test(editor) && /aria-modal="true"/.test(editor) && /aria-labelledby="indeling-editor-kop"/.test(editor)
+      && /<PaneelKop kopId="indeling-editor-kop"/.test(editor) && /<h2 id=\{kopId\}/.test(bron("components/dashboard/aanpas-paneel.tsx")));
     check("de focus gaat bij openen naar het paneel en bij sluiten terug", /sluitKnop\.current\?\.focus\(\);/.test(editor) && /if \(vorige\?\.isConnected\) vorige\.focus\(\);/.test(editor));
     check("Escape vanaf overal (op document), en weer los bij sluiten",
       /document\.addEventListener\("keydown", opToets\);/.test(editor) && /document\.removeEventListener\("keydown", opToets\);/.test(editor));

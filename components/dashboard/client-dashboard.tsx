@@ -75,12 +75,13 @@ import { PeriodSummary } from "./period-summary";
 import { SjabloonVoorstelbalk } from "./sjabloon-voorstelbalk";
 import { kijkerVoorPagina, useIndeling } from "@/lib/indeling/use-indeling";
 import { INDELING_PARAM, indelingUitUrl } from "@/lib/indeling/indeling-url";
-import { PRODUCTSTANDAARD, blokkenVanIndeling, instellingenVanIndeling, isStandaardOpmaak, kiesIndeling, type DashboardIndeling } from "@/lib/indeling/sjablonen";
+import { blokkenVanIndeling, instellingenVanIndeling, isStandaardOpmaak, kiesIndeling, type DashboardIndeling } from "@/lib/indeling/sjablonen";
 import { metricsAlsTekst, rasterBlokken } from "@/lib/indeling/catalogus";
 import { kijkerBlokIds, voorKijker } from "@/lib/indeling/kijker";
 import type { IndelingAntwoord } from "@/lib/indeling/antwoord";
 import { EDITOR_PARAM, editorUitUrl } from "@/lib/indeling/indeling-url";
-import { IndelingBalk } from "./indeling-balk";
+import { PaginaAanpassenKnop, VoegBlokToeLink, WeergaveRegel, toonToevoegStap } from "./pagina-aanpassen";
+import { paginaAanpassenDoel, weergaveTekstKanaal, weergaveTekstOverzicht, type PaneelStap } from "@/lib/indeling/pagina-aanpassen";
 import { IndelingEditor } from "./indeling-editor";
 import { KanaalIndelingEditor } from "./kanaal-indeling-editor";
 import { KANAAL_TABS, type KanaalBlokContext } from "@/lib/indeling/kanaal-catalogus";
@@ -169,13 +170,27 @@ const CHANNELS: { id: Channel; label: string; icon: React.ReactNode }[] = [
  * een leeg scherm leidden en "Alle kanalen" hetzelfde toonde als het enige kanaal. Bij één kanaal
  * verdwijnt de balk daarom helemaal -- een kiezer met één knop is geen keuze.
  */
-function ChannelTabs({ channel, onChange, beschikbaar, ladenMetBalk = false }: {
+function ChannelTabs({ channel, onChange, beschikbaar, ladenMetBalk = false, rechts = null }: {
   channel: Channel;
   onChange: (c: Channel) => void;
   beschikbaar: readonly Kanaal[];
   /** De kanalen zijn nog onbekend en deze klant had de vorige keer een kanaalbalk. */
   ladenMetBalk?: boolean;
+  /**
+   * Rechts op dezelfde rij (de regel "Weergave: ...", alleen voor wie mag aanpassen). Zonder: precies
+   * de balk van altijd, en bij een klant met één kanaal niets. Met: tabs en regel op één rij zonder wrap,
+   * zodat de regel de band niet omlaag duwt waar er al tabs staan.
+   */
+  rechts?: React.ReactNode;
 }) {
+  if (rechts) {
+    return (
+      <div className="flex min-w-0 items-center gap-3">
+        <div className="min-w-0"><ChannelTabs channel={channel} onChange={onChange} beschikbaar={beschikbaar} ladenMetBalk={ladenMetBalk} /></div>
+        {rechts}
+      </div>
+    );
+  }
   const toegestaan = zichtbareTabs(beschikbaar);
   if (toegestaan.length === 0) {
     // Zolang de kanalen onbekend zijn: de hoogte van de balk reserveren als deze klant er de
@@ -574,13 +589,12 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
   // Een tekst en geen lijst: CrossChannelView staat in memo.
   const rasterTekst = standaardOpmaak ? null : rasterBlokken(indelingBlokken, indelingWeergave).join(",");
   const metricsTekst = standaardOpmaak ? null : metricsAlsTekst(instellingenVanIndeling(dashboardIndeling, indelingWeergave));
-  // De knop Aanpassen: Growth+ en settings:write (de server zegt het in rechten.eigen), hier alleen op
-  // "Alle kanalen" (een kanaaltabblad heeft zijn eigen balk, kanaalAanpasbalk). Zonder die rechten: niets, ook
-  // geen uitgegrijsde knop; dat eigen indelingen bij Growth horen, staat in het beheer.
+  // De knop "Pagina aanpassen" in de paginakop (besluit eigenaar 7-8 december 2026; was de balk
+  // "Indeling: ... [Aanpassen]" onder de kerncijfers): Growth+ en settings:write (de server zegt het in
+  // rechten.eigen). Op "Alle kanalen" opent hij de Overzicht-editor, op een kanaaltabblad die van het
+  // kanaal (magAanpassenKanaal, hieronder). Zonder die rechten: niets, ook geen uitgegrijsde knop; dat
+  // eigen indelingen bij Growth horen, staat in het beheer.
   const magAanpassen = indeling.rechten.eigen && !kijker;
-  const aanpasbalk = channel === "blended" && magAanpassen && (
-    <IndelingBalk indeling={concept ?? getoond.indeling} bron={concept ? "concept" : getoond.bron} open={editorOpen} onOpen={() => setEditorOpen(true)} />
-  );
   const kopMetGrafiek = standaardOpmaak || channel !== "blended" || indelingBlokken.includes("maandtrend");
   // Op een kanaal staan het logboek en Wat nu er los van de indeling. Een viewer krijgt ze daar alleen
   // als zijn GELDENDE indeling ze toont (zonder ?indeling=, net als de route): de route
@@ -678,10 +692,27 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
   // overschreef Opslaan een keuze die niet te zien was.
   const magAanpassenKanaal = indeling.rechten.eigen && !kijker && indeling.kanalenGelezen;
   const kanaalOmschrijving = (k: Kanaal) => (kanaalTekst[k] === null ? "standaard" : "eigen indeling");
-  const kanaalAanpasbalk = channel !== "blended" && magAanpassenKanaal && (
-    <IndelingBalk kanaal={channel} omschrijving={kanaalOmschrijving(channel)} indeling={PRODUCTSTANDAARD}
-      bron={kanaalEditorOpen && kanaalConcept ? "concept" : kiesKanaalIndeling({ url: kanaalIndelingUitUrl(channel, kanaalParam, indelingParam), keuze: indeling.kanaalKeuze[channel], bureau: indeling.kanaalBureau[channel] }).bron}
-      open={kanaalEditorOpen} onOpen={() => setKanaalEditorOpen(true)} />
+  // Wat de knop "Pagina aanpassen" opent (null: geen knop, geen weergaveregel, geen link, geen hint;
+  // lib/indeling/pagina-aanpassen.ts), en waar het paneel opent: bovenaan (de knop) of bij "Blok
+  // toevoegen" (de link onderaan het Overzicht). Staat het paneel al open, dan zet de link die stap in
+  // beeld (toonToevoegStap); anders doet de editor dat bij openen (beginStap).
+  const [paneelStap, setPaneelStap] = useState<PaneelStap>("sjabloon");
+  const aanpasDoel = paginaAanpassenDoel({ activeTab, channel, magAanpassen, magAanpassenKanaal });
+  const openPaneel = (stap: PaneelStap) => {
+    setPaneelStap(stap);
+    if (aanpasDoel === "overzicht") setEditorOpen(true);
+    else if (aanpasDoel === "kanaal") setKanaalEditorOpen(true);
+    if (stap === "toevoegen") toonToevoegStap();
+  };
+  // "Weergave: <naam>" rechts in de tabrij, alleen voor wie mag aanpassen.
+  const weergaveRegel = aanpasDoel === "overzicht"
+    ? <WeergaveRegel {...weergaveTekstOverzicht(concept ?? getoond.indeling, concept ? "concept" : getoond.bron)} />
+    : aanpasDoel === "kanaal" && channel !== "blended"
+      ? <WeergaveRegel kanaal={channel} {...weergaveTekstKanaal(kanaalOmschrijving(channel), kanaalEditorOpen && kanaalConcept ? "concept" : kiesKanaalIndeling({ url: kanaalIndelingUitUrl(channel, kanaalParam, indelingParam), keuze: indeling.kanaalKeuze[channel], bureau: indeling.kanaalBureau[channel] }).bron)} />
+      : null;
+  // De knop zelf: via een portal in de bovenbalk, naast Sparren; zonder bovenbalk op deze plek in de kopregel.
+  const aanpasKnop = aanpasDoel !== null && (
+    <PaginaAanpassenKnop doel={aanpasDoel} open={aanpasDoel === "overzicht" ? editorOpen : kanaalEditorOpen} onOpen={() => openPaneel("sjabloon")} />
   );
   // De events van de klant als kiesbare periodes, alleen voor de kiezer van de nieuwe weergave.
   const eventPeriodes = useEventPeriodes(client.id, nieuweWeergave, activeTab);
@@ -1002,11 +1033,19 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
                 vanaf een tablet staat alles op één regel, met de schakelaar rechts. */}
             <div className="order-2 sm:order-3">{schakelaar}</div>
             <div className="order-3 flex flex-wrap items-center justify-end gap-2 max-sm:w-full sm:order-2">{periodeKiezer}</div>
+            {aanpasKnop}
           </div>
           {geenDataMelding}
           {/* Een schuifbaar vak: de tabbalk mag breder zijn dan een telefoon zonder dat de pagina
               zelf opzij schuift. */}
-          <div className="max-w-full overflow-x-auto">{tabnav}</div>
+          {/* Met de regel "Weergave: ..." erbij op dezelfde rij (geen wrap): hij duwt niets omlaag. Zonder
+              regel precies de rij van altijd. */}
+          {weergaveRegel ? (
+            <div className="flex min-w-0 items-center gap-3">
+              <div className="min-w-0 max-w-full overflow-x-auto">{tabnav}</div>
+              {weergaveRegel}
+            </div>
+          ) : <div className="max-w-full overflow-x-auto">{tabnav}</div>}
           {codeRood}
           {activeTab === "dashboard" && !clientData.error && (
             <OverzichtBovenkant
@@ -1028,8 +1067,6 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
             />
           )}
           {activeTab === "dashboard" && voorstelbalk}
-          {activeTab === "dashboard" && aanpasbalk}
-          {activeTab === "dashboard" && kanaalAanpasbalk}
           {/* Dezelfde regel als in de vertrouwde weergave: de tegels lezen het account, niet de beurs. */}
           {!clientData.error && <GeenBeursfilter geo={geoClone} tekst={beursmelding?.tekst ?? null} />}
           {bronrij}
@@ -1046,6 +1083,7 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
       <div className="flex flex-wrap items-center justify-end gap-2 -mt-3">
         {periodeKiezer}
         {schakelaar}
+        {aanpasKnop}
       </div>
       {bronrij}
       {geenDataMelding}
@@ -1063,7 +1101,7 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
       {codeRood}
       {activeTab === "dashboard" && !clientData.error && (
         <div className="space-y-6">
-          <ChannelTabs channel={channel} onChange={setChannel} beschikbaar={kanalen ?? []} ladenMetBalk={kanalen === null && hadKanaalbalk} />
+          <ChannelTabs channel={channel} onChange={setChannel} beschikbaar={kanalen ?? []} ladenMetBalk={kanalen === null && hadKanaalbalk} rechts={weergaveRegel} />
           {/* blok-oud:kerncijfers (de kop van de standaardopmaak, lib/indeling/sjablonen.ts) */}
           <PeriodSummary data={bandKlaar ? periodSummary.data : null} bronnen={periodSummary.bronnen} laden={!bandKlaar} taal={indeling.taal}
             zolangLaden={bandZaad && <BandUitZaad zaad={bandZaad} taal={indeling.taal} />} />
@@ -1073,8 +1111,6 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
         </div>
       )}
       {activeTab === "dashboard" && voorstelbalk}
-      {activeTab === "dashboard" && aanpasbalk}
-      {activeTab === "dashboard" && kanaalAanpasbalk}
 
         </>
       )}
@@ -1165,6 +1201,8 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
               {nieuweWeergave && (standaardOpmaak || kanaalOnder !== "blended") && kijkerZiet("watnu") && (
                 <OverzichtWatNu clientId={client.id} channel={channel} onBeoordeel={naarBeoordelen} herlees={blendedStand.perKanaalTab} />
               )}
+              {/* Onderaan het Overzicht (Alle kanalen en elk kanaal): het paneel bij "Blok toevoegen". */}
+              {aanpasDoel !== null && <VoegBlokToeLink onOpen={() => openPaneel("toevoegen")} />}
             </div>
             </SectieKopBijeen.Provider>
           )}
@@ -1393,6 +1431,7 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
           slaOp={indeling.slaOp}
           volg={indeling.volg}
           onBureauOpgeslagen={indeling.herlees}
+          beginStap={paneelStap}
         />
       )}
       {/* De editor van een kanaaltabblad (fase 7): alleen op het Overzicht met een kanaal gekozen, en
@@ -1414,6 +1453,7 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
           slaOp={(blokken) => indeling.slaKanaalOp(channel, blokken)}
           volg={() => indeling.volgKanaal(channel)}
           onBureauOpgeslagen={indeling.herlees}
+          beginStap={paneelStap}
         />
       )}
     </div>

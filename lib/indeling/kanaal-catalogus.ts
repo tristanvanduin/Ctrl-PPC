@@ -72,6 +72,8 @@ export interface KanaalBlokContext {
 export interface KanaalBlokDefinitie {
   id: KanaalBlokId;
   naam: string;
+  /** Wat het blok laat zien, in één zin: de editor toont hem bij "Blok toevoegen". */
+  omschrijving: string;
   /** De bestaande onderdelen die het blok tekent (JSX-tags, of `{kop}`/`{verdeling}` voor wat de view als
    *  waarde doorgeeft). De test eist dat het stuk bron na het merkteken van dit blok er een van bevat. */
   componenten: readonly string[];
@@ -102,88 +104,88 @@ type Basis = Omit<KanaalBlokDefinitie, "id" | "componenten" | "bestanden"> & {
 
 const KANAAL_ONDERDELEN: Record<KanaalBlokId, Basis> = {
   geo: {
-    naam: "Markten en landen", maat: "L", vergrendeld: false, merkteken: [], nietVoorKlant: false, vastVenster: null,
+    naam: "Markten en landen", omschrijving: "Resultaten per land op een wereldkaart, met een ranglijst.", maat: "L", vergrendeld: false, merkteken: [], nietVoorKlant: false, vastVenster: null,
     voorwaarde: "altijd (de kaart zegt zelf als er geen landcijfers zijn)", heeftData: altijd,
     op: ["google", "meta", "linkedin"],
     google: { componenten: ["GeoMapCard", "GeoRanglijstCard"], bestanden: ["geo-map-card.tsx", "geo-ranglijst-card.tsx", "geo-channel-matrix.tsx"] },
     kanaal: { componenten: ["GeoMapCard", "GeoRanglijstCard"], bestanden: ["geo-map-card.tsx", "geo-ranglijst-card.tsx"] },
   },
   gezondheid: {
-    naam: "Gezondheid", maat: "M", vergrendeld: false, merkteken: [], nietVoorKlant: false, vastVenster: null,
+    naam: "Gezondheid", omschrijving: "De gezondheidsscore van dit kanaal, met de onderbouwing.", maat: "M", vergrendeld: false, merkteken: [], nietVoorKlant: false, vastVenster: null,
     voorwaarde: "altijd", heeftData: altijd, op: ["google", "meta", "linkedin", "microsoft"],
     google: { componenten: ["HealthBadge"], bestanden: ["health-badge.tsx"] },
     kanaal: { componenten: ["ChannelHealthBadge"], bestanden: ["channel-health-badge.tsx", "health-badge.tsx"] },
   },
   pacing: {
-    naam: "Pacing", maat: "M", vergrendeld: false, merkteken: [], nietVoorKlant: false, vastVenster: "lopende_maand",
+    naam: "Pacing", omschrijving: "Of de lopende maand op schema ligt voor het budget.", maat: "M", vergrendeld: false, merkteken: [], nietVoorKlant: false, vastVenster: "lopende_maand",
     voorwaarde: "altijd", heeftData: altijd, op: ["google", "meta", "linkedin", "microsoft"],
     google: { componenten: ["PacingMonitor"], bestanden: ["pacing-monitor.tsx"] },
     kanaal: { componenten: ["ChannelPacing"], bestanden: ["channel-pacing.tsx"] },
   },
   maandprestaties: {
-    naam: "Maandprestaties", maat: "L", vergrendeld: false, merkteken: [], nietVoorKlant: false, vastVenster: null,
+    naam: "Maandprestaties", omschrijving: "De prestaties per maand in een tabel (bij een beurs ook per week).", maat: "L", vergrendeld: false, merkteken: [], nietVoorKlant: false, vastVenster: null,
     voorwaarde: "altijd", heeftData: altijd, op: ["google", "meta", "linkedin", "microsoft"],
     // Google: de maand- of beursweergave met de keuzeknop (de beursweken van Google zitten hierin).
     google: { componenten: ["FairWeeksOverview", "MonthlyOverview"], bestanden: ["fair-weeks-overview.tsx", "monthly-overview.tsx"] },
     kanaal: { componenten: ["ChannelPerformance"], bestanden: ["channel-performance.tsx"] },
   },
   beursweken: {
-    naam: "Prestaties richting de beurs", maat: "L", vergrendeld: false, merkteken: [], nietVoorKlant: false, vastVenster: null,
+    naam: "Prestaties richting de beurs", omschrijving: "Prestaties per week richting de beurs.", maat: "L", vergrendeld: false, merkteken: [], nietVoorKlant: false, vastVenster: null,
     voorwaarde: "een beurseditie", heeftData: (c) => c.beurs, op: ["meta", "linkedin", "microsoft"],
     kanaal: { componenten: ["ChannelFairWeeks"], bestanden: ["channel-fair-weeks.tsx", "fair-weeks-overview.tsx"] },
   },
   jaaroverzicht: {
-    naam: "Jaaroverzicht", maat: "L", vergrendeld: false, merkteken: [], nietVoorKlant: false, vastVenster: "dit_jaar",
+    naam: "Jaaroverzicht", omschrijving: "Dit jaar naast het doel en de prognose.", maat: "L", vergrendeld: false, merkteken: [], nietVoorKlant: false, vastVenster: "dit_jaar",
     voorwaarde: "altijd", heeftData: altijd, op: ["google", "meta", "linkedin", "microsoft"],
     google: { componenten: ["MetricCards", "PerformanceChart", "PacingJaaroverzichtGoogle"], bestanden: ["metric-cards.tsx", "performance-chart.tsx", "pacing-jaaroverzicht.tsx"] },
     kanaal: { componenten: ["ChannelForecastOverview", "PacingJaaroverzichtKanaal"], bestanden: ["channel-forecast-overview.tsx", "pacing-jaaroverzicht.tsx"] },
   },
   verdeling: {
-    naam: "Verdeling", maat: "M", vergrendeld: false, merkteken: [], nietVoorKlant: false, vastVenster: null,
+    naam: "Verdeling", omschrijving: "Hoe de kosten verdeeld zijn, in ringen.", maat: "M", vergrendeld: false, merkteken: [], nietVoorKlant: false, vastVenster: null,
     voorwaarde: "altijd (de ringen tekenen niets zonder uitsplitsing)", heeftData: altijd, op: ["google", "meta", "linkedin"],
     google: { componenten: ["CampaignTypeSplit"], bestanden: ["campaign-type-split.tsx"] },
     // Meta heeft twee ringen naast elkaar (levering en doelgroep): de volle breedte.
     kanaal: { componenten: ["BreakdownDonuts", "{verdeling}"], bestanden: ["breakdown-donuts.tsx"], maat: { meta: "L" } },
   },
   verloop: {
-    naam: "Verloop per maand", maat: "L", vergrendeld: false, merkteken: [], nietVoorKlant: false, vastVenster: null,
+    naam: "Verloop per maand", omschrijving: "Het verloop per maand als grafiek.", maat: "L", vergrendeld: false, merkteken: [], nietVoorKlant: false, vastVenster: null,
     voorwaarde: "altijd", heeftData: altijd, op: ["google", "meta", "linkedin", "microsoft"],
     google: { componenten: ["MonthlyTrendLine", "MonthlyTrendBars"], bestanden: ["monthly-trend-line.tsx", "monthly-trend-bars.tsx"] },
     kanaal: { componenten: ["ChannelMonthlyChart"], bestanden: ["channel-monthly-chart.tsx"] },
   },
   video: {
-    naam: "Waar het budget landt", maat: "L", vergrendeld: false, merkteken: [], nietVoorKlant: false, vastVenster: null,
+    naam: "Waar het budget landt", omschrijving: "Waar het budget landt: video en plaatsingen.", maat: "L", vergrendeld: false, merkteken: [], nietVoorKlant: false, vastVenster: null,
     voorwaarde: "altijd (zonder videocampagnes tekent het niets)", heeftData: altijd, op: ["google", "meta", "linkedin"],
     google: { componenten: ["VideoPerformance", "VideoPlacements"], bestanden: ["video-performance.tsx", "video-placements.tsx"] },
     kanaal: { componenten: ["ChannelVideoPerformance"], bestanden: ["channel-video-performance.tsx"] },
   },
   over: {
-    naam: "Over dit tabblad", maat: "L", vergrendeld: false, merkteken: [], nietVoorKlant: false, vastVenster: null,
+    naam: "Over dit tabblad", omschrijving: "Wat dit kanaal levert en de status van de koppeling.", maat: "L", vergrendeld: false, merkteken: [], nietVoorKlant: false, vastVenster: null,
     voorwaarde: "geen beurs gekozen (in de beursmodus staat de kopkaart bovenaan)", heeftData: (c) => !c.geoClone,
     op: ["google", "meta", "linkedin", "microsoft"],
     google: { componenten: ["{kop}"], bestanden: ["channel-view-header.tsx"] },
     kanaal: { componenten: ["{kop}"], bestanden: ["channel-view-header.tsx"] },
   },
   campagnes: {
-    naam: "Campagnes (wat er draait)", maat: "L", vergrendeld: true,
+    naam: "Campagnes (wat er draait)", omschrijving: "De campagnes van dit kanaal met kosten en conversies.", maat: "L", vergrendeld: true,
     merkteken: ["campagnes-totaal-kosten", "campagnes-totaal-conversies"], nietVoorKlant: false, vastVenster: null,
     voorwaarde: "altijd", heeftData: altijd, op: ["google", "meta", "linkedin", "microsoft"],
     google: { componenten: ["CampaignTable"], bestanden: ["campaign-table.tsx"] },
     kanaal: { componenten: ["ChannelCampaignTable"], bestanden: ["channel-campaign-table.tsx"] },
   },
   creatives: {
-    naam: "Beste advertenties", maat: "L", vergrendeld: false, merkteken: [], nietVoorKlant: false, vastVenster: "laatste_180_dagen",
+    naam: "Beste advertenties", omschrijving: "De best presterende advertenties van de laatste 180 dagen.", maat: "L", vergrendeld: false, merkteken: [], nietVoorKlant: false, vastVenster: "laatste_180_dagen",
     voorwaarde: "altijd", heeftData: altijd, op: ["google", "meta", "linkedin"],
     google: { componenten: ["CreativePerformance", "CreativeDeepDive"], bestanden: ["creative-performance.tsx", "creative-deep-dive.tsx"] },
     kanaal: { componenten: ["CreativePerformance", "CreativeDeepDive"], bestanden: ["creative-performance.tsx", "creative-deep-dive.tsx"] },
   },
   weglekken: {
-    naam: "Waar het weglekt", maat: "L", vergrendeld: false, merkteken: [], nietVoorKlant: true, vastVenster: "laatste_28_dagen",
+    naam: "Waar het weglekt", omschrijving: "Waar budget weglekt zonder resultaat (laatste 28 dagen).", maat: "L", vergrendeld: false, merkteken: [], nietVoorKlant: true, vastVenster: "laatste_28_dagen",
     voorwaarde: "altijd", heeftData: altijd, op: ["meta", "linkedin", "microsoft"],
     kanaal: { componenten: ["ChannelBleedersTable"], bestanden: ["channel-bleeders-table.tsx"] },
   },
   zoektermen: {
-    naam: "Zoektermen (waar het weglekt)", maat: "L", vergrendeld: false, merkteken: [], nietVoorKlant: true, vastVenster: "laatste_30_dagen",
+    naam: "Zoektermen (waar het weglekt)", omschrijving: "Zoektermen die geld kosten zonder resultaat (laatste 30 dagen).", maat: "L", vergrendeld: false, merkteken: [], nietVoorKlant: true, vastVenster: "laatste_30_dagen",
     voorwaarde: "altijd", heeftData: altijd, op: ["google"],
     google: { componenten: ["SearchTermsTable"], bestanden: ["search-terms-table.tsx"] },
   },
@@ -196,7 +198,7 @@ function definitieVoor(k: Kanaal, id: KanaalBlokId): KanaalBlokDefinitie | null 
   if (!deel) return null;
   const maat = k === "google" ? (b.google?.maat ?? b.maat) : (b.kanaal?.maat?.[k] ?? b.maat);
   return {
-    id, naam: b.naam, componenten: deel.componenten, bestanden: deel.bestanden, maat, vergrendeld: b.vergrendeld,
+    id, naam: b.naam, omschrijving: b.omschrijving, componenten: deel.componenten, bestanden: deel.bestanden, maat, vergrendeld: b.vergrendeld,
     merkteken: b.merkteken, nietVoorKlant: b.nietVoorKlant, vastVenster: b.vastVenster, voorwaarde: b.voorwaarde, heeftData: b.heeftData,
   };
 }

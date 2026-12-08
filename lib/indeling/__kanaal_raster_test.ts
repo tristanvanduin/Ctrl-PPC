@@ -21,7 +21,10 @@ import { MetaView } from "../../components/dashboard/meta-view";
 import { LinkedInView } from "../../components/dashboard/linkedin-view";
 import { MicrosoftView } from "../../components/dashboard/microsoft-view";
 import { IndelingRaster, KanaalIndelingRaster, RasterCellen } from "../../components/dashboard/indeling-raster";
-import { IndelingBalk } from "../../components/dashboard/indeling-balk";
+import { WeergaveRegel } from "../../components/dashboard/pagina-aanpassen";
+import { weergaveTekstKanaal, weergaveTekstOverzicht } from "./pagina-aanpassen";
+import { blokMenuActies } from "./editor-staat";
+import { isVastKanaal } from "./kanaal-editor-staat";
 import { KanaalIndelingEditor } from "../../components/dashboard/kanaal-indeling-editor";
 import type { BlokContext } from "./catalogus";
 
@@ -188,13 +191,14 @@ console.log("R4 RasterCellen, IndelingRaster en KanaalIndelingRaster");
   check("KanaalIndelingRaster: data-kanaal en de hele indeling in data-indeling", /data-indeling="weglekken,beursweken,geo,pacing,video" data-kanaal="meta"/.test(k));
   check("KanaalIndelingRaster: de maat uit de kanaalcatalogus", /class="min-w-0 lg:col-span-4" data-blok="weglekken"/.test(k) && /class="min-w-0 lg:col-span-2" data-blok="pacing"/.test(k));
   check("KanaalIndelingRaster: leeg is niets", renderToStaticMarkup(h(KanaalIndelingRaster, { kanaal: "google", ids: [], context: { beurs: false, geoClone: false }, teken: {} })) === "");
-  // De balk: zonder de nieuwe props precies wat hij was; met kanaal en omschrijving de kanaalregel.
-  const VOOR_BALK = '<div data-indeling-balk="true" class="flex flex-wrap items-center gap-x-3 gap-y-1 text-meta text-muted-foreground"><p class="min-w-0 grow">Indeling: <span class="font-medium text-brand-gray">Standaard</span> (standaard)</p>';
-  const balk = renderToStaticMarkup(h(IndelingBalk, { indeling: { sjabloon: "standaard", blokken: null }, bron: "product", open: false, onOpen: () => {} }));
-  check("IndelingBalk zonder kanaal: de HTML van vóór fase 7", balk.startsWith(VOOR_BALK), balk.slice(0, 300));
-  const kanaalBalk = renderToStaticMarkup(h(IndelingBalk, { indeling: { sjabloon: "standaard", blokken: null }, bron: "keuze", open: false, onOpen: () => {}, kanaal: "meta", omschrijving: "eigen indeling" }));
-  check("IndelingBalk op een kanaal: 'Indeling Meta: eigen indeling (eigen keuze)' en data-kanaal",
-    /data-kanaal="meta"/.test(kanaalBalk) && /Indeling Meta: <span[^>]*>eigen indeling<\/span> \(eigen keuze\)/.test(kanaalBalk), kanaalBalk.slice(0, 300));
+  // De regel "Weergave: ..." (sinds het herontwerp van 7-8 december 2026 in plaats van de balk
+  // "Indeling: ... [Aanpassen]"): dezelfde vraag, de regel noemt wat er staat en op een kanaal het kanaal.
+  const regel = renderToStaticMarkup(h(WeergaveRegel, weergaveTekstOverzicht({ sjabloon: "standaard", blokken: null }, "product")));
+  check("WeergaveRegel zonder kanaal: 'Weergave: Standaard', zonder herkomst bij de productstandaard",
+    /data-indeling-weergave/.test(regel) && /Weergave: <strong[^>]*>Standaard<\/strong><\/p>$/.test(regel) && !/data-kanaal/.test(regel) && !/·/.test(regel), regel);
+  const kanaalRegel = renderToStaticMarkup(h(WeergaveRegel, { kanaal: "meta", ...weergaveTekstKanaal("eigen indeling", "keuze") }));
+  check("WeergaveRegel op een kanaal: 'Weergave: Eigen indeling' en data-kanaal",
+    /data-kanaal="meta"/.test(kanaalRegel) && /Weergave: <strong[^>]*>Eigen indeling<\/strong>/.test(kanaalRegel), kanaalRegel);
 }
 
 // ── R5: de merktekens van de campagnetabel in het raster ────────────────────────────────────────
@@ -229,11 +233,15 @@ console.log("R6 de kanaal-editor: geen slotje naast een vinkje dat werkt");
   }));
   const li = html.match(/<li[^>]*data-editor-blok="campagnes"[\s\S]*?<\/li>/)?.[0] ?? "";
   check("campagnes (merktekens, niet in de standaard): geen slotje", li.length > 0 && !/aria-label="vergrendeld"/.test(li), li.slice(0, 400));
-  const vinkje = li.match(/<input type="checkbox"[^>]*>/)?.[0] ?? "";
-  check("campagnes: het vinkje werkt (niet disabled)", /uitzetten"/.test(vinkje) && !/disabled/.test(vinkje), vinkje);
+  // Weghalen zit sinds het herontwerp in het ⋯-menu (Verwijderen): de rij heeft het menu, Verwijderen mag
+  // (niet vast), en de schakelaar "Klant ziet dit" is niet uitgeschakeld. Dezelfde eis als het oude vinkje.
+  const schakelaar = li.match(/<button[^>]*data-klant-ziet="campagnes"[^>]*>/)?.[0] ?? "";
+  check("campagnes: weghalen kan (het menu, en Verwijderen mag)", /data-blok-menu="campagnes"/.test(li)
+    && blokMenuActies({ kop: false, vast: isVastKanaal("google", "campagnes"), positie: 0, aantal: 3 }).verwijderen, li.slice(0, 400));
+  check("campagnes: de schakelaar werkt (niet disabled)", schakelaar.length > 0 && !/ disabled=""/.test(schakelaar), schakelaar);
   check("nergens een slotje: VERGRENDELD_IN_KANAALSTANDAARD is leeg", !/aria-label="vergrendeld"/.test(html));
   const editor = bron("components/dashboard/kanaal-indeling-editor.tsx");
-  check("het slotje hangt aan isVastKanaal, niet aan def.vergrendeld", /\{vast && \(\s*<span title="Draagt de merktekens/.test(editor) && !/\{def\.vergrendeld && /.test(editor));
+  check("het slotje hangt aan isVastKanaal, niet aan def.vergrendeld", /\{vast && <Lock [^>]*aria-label="vergrendeld"/.test(editor) && !/\{def\.vergrendeld && /.test(editor));
   check("de knop 'bureau terug naar de standaard': alleen met een bureaustandaard, POST doel bureau en volgen",
     /\{bureaustandaardStaat && \(\s*<button type="button" data-bureau-naar-standaard/.test(editor)
     && /body: JSON\.stringify\(\{ clientId, kanaal, doel: "bureau", volgen: true \}\)/.test(editor));

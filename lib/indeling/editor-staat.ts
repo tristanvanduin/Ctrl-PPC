@@ -2,7 +2,7 @@
 // in de galerij, wat er weg mag en wat er opgeslagen wordt. De component (components/dashboard/
 // indeling-editor.tsx) tekent alleen; zo zijn de regels te toetsen zonder iets te mounten.
 
-import { BLOK_CATALOGUS, BLOK_IDS, GEDEELDE_REEKS, MAX_BLOKKEN, OMZET_METRICS, blokkenMetData, kiesbareMetrics, type BlokContext, type BlokId, type BlokMetric, type Weergave } from "./catalogus";
+import { BLOK_CATALOGUS, BLOK_IDS, GEDEELDE_REEKS, MAX_BLOKKEN, OMZET_METRICS, blokkenMetData, kiesbareMetrics, type AlleenKopBlokId, type BlokContext, type BlokId, type BlokMetric, type Weergave } from "./catalogus";
 import { instellingenVanIndeling, sjabloonBlokken, voorKlantVan, type BlokInstelling, type DashboardIndeling } from "./sjablonen";
 import { VERGRENDELD_IN_STANDAARD, valideerIndeling } from "./valideer";
 import { SJABLOON_LABEL, isSjabloonId, type SjabloonId } from "@/lib/benchmark/sjabloon-voorstel";
@@ -148,6 +148,52 @@ export function zichtbaarVoorKlant(c: Concept): number {
 
 export function naamVan(id: BlokId): string {
   return BLOK_CATALOGUS[id].naam;
+}
+
+// ── De groepen en het ⋯-menu van het paneel (besluit eigenaar 7-8 december 2026) ─────────────────
+//
+// "Altijd bovenaan" zijn de blokken die in GEEN weergave in het raster staan (AlleenKopBlokId:
+// kerncijfers en kanaalkaarten): hun plek in de lijst verandert niets op het scherm, in het rapport
+// of in de PDF (metKopVooraan), dus verplaatsen staat er daar niet. "Verloop per maand" hoort er NIET
+// bij, ook al staat hij in de nieuwe weergave in de kop: in de vertrouwde weergave en in de PDF bepaalt
+// zijn plek in de lijst waar hij staat, en de lijst is één lijst voor beide weergaven.
+
+const ALTIJD_BOVENAAN: readonly BlokId[] = ["kerncijfers", "kanaalkaarten"] satisfies readonly AlleenKopBlokId[];
+
+export function isAltijdBovenaan(id: BlokId): boolean {
+  return ALTIJD_BOVENAAN.includes(id);
+}
+
+/** De indexen in c.blokken per groep, in de volgorde van het concept. */
+export interface BlokGroepen { kop: number[]; pagina: number[] }
+
+export function blokGroepen(c: Concept): BlokGroepen {
+  const kop: number[] = [], pagina: number[] = [];
+  c.blokken.forEach((b, i) => (isAltijdBovenaan(b.id) ? kop : pagina).push(i));
+  return { kop, pagina };
+}
+
+/**
+ * De volle index van de buur in dezelfde groep (omhoog -1, omlaag +1), of null aan de rand. Met
+ * verplaats(c, iVol, buur) schuift het blok voorbij de blokken van de andere groep die ertussen staan;
+ * hun onderlinge volgorde blijft.
+ */
+export function buurIndex(groep: readonly number[], iVol: number, richting: -1 | 1): number | null {
+  const p = groep.indexOf(iVol);
+  if (p < 0) return null;
+  const q = p + richting;
+  return q >= 0 && q < groep.length ? groep[q] : null;
+}
+
+/** Wat het ⋯-menu van een rij kan. Omhoog en omlaag staan er in de groep "Op de pagina" altijd (uitgeschakeld aan de rand). */
+export interface MenuActies { omhoog: boolean; omlaag: boolean; verwijderen: boolean }
+
+export function blokMenuActies(p: { kop: boolean; vast: boolean; positie: number; aantal: number }): MenuActies {
+  return {
+    omhoog: !p.kop && p.positie > 0,
+    omlaag: !p.kop && p.positie < p.aantal - 1,
+    verwijderen: !p.vast,
+  };
 }
 
 // ── De herstelknop (lib/indeling/versies.ts) ────────────────────────────────

@@ -51,6 +51,9 @@ export function isBlokId(v: unknown): v is BlokId {
 /** S = 1 van de 4 kolommen, M = 2, L = 4 (ontwerp sectie 5). Onder lg is alles één kolom. */
 export type Maat = "S" | "M" | "L";
 
+/** De maat in woorden voor de editor (was "breed/half/smal"; besluit eigenaar 7-8 december 2026). */
+export const MAAT_TEKST: Readonly<Record<Maat, string>> = { L: "Volle breedte", M: "Halve breedte", S: "Kwart breedte" };
+
 export type Weergave = "oud" | "nieuw";
 
 /** Waar het blok in een weergave staat. Zie de kop. */
@@ -81,6 +84,8 @@ export interface BlokContext {
 export interface BlokDefinitie {
   id: BlokId;
   naam: string;
+  /** Wat het blok laat zien, in één zin: de editor toont hem bij "Blok toevoegen". */
+  omschrijving: string;
   /** Het bestaande onderdeel dat het blok tekent: voor wie de catalogus leest, niet voor de code. */
   component: string;
   maat: Maat;
@@ -109,31 +114,31 @@ const RASTER: Record<Weergave, Plek> = { oud: "raster", nieuw: "raster" };
 
 const BLOKKEN: readonly BlokDefinitie[] = [
   {
-    id: "kerncijfers", naam: "Kerncijfers", component: "PeriodSummary / DagKerncijfers", maat: "L", kanalen: "alle",
+    id: "kerncijfers", naam: "Kerncijfers", omschrijving: "De grote getallen van de gekozen periode, zoals conversies, kosten en CPA.", component: "PeriodSummary / DagKerncijfers", maat: "L", kanalen: "alle",
     metrics: ["conversies", "cpa", "kosten", "omzet", "roas", "klikken", "ctr"], vastVenster: null, merkteken: [],
     vergrendeld: false, nietVoorKlant: false, toontKerncijfer: true, plek: { oud: "kop", nieuw: "kop" },
     voorwaarde: "minstens één kanaal met data", heeftData: (c) => c.kanalen.length > 0,
   },
   {
     // De kaarten zijn in de nieuwe weergave ook de kanaalkeuze; ze staan daar dus altijd.
-    id: "kanaalkaarten", naam: "Kanaalkaarten", component: "Kanaalkaarten", maat: "L", kanalen: "alle",
+    id: "kanaalkaarten", naam: "Kanaalkaarten", omschrijving: "Per kanaal een kaart met zijn aandeel in kosten en conversies en zijn gezondheid.", component: "Kanaalkaarten", maat: "L", kanalen: "alle",
     metrics: [], vastVenster: null, merkteken: [], vergrendeld: false, nietVoorKlant: false, toontKerncijfer: true,
     plek: { oud: "kop", nieuw: "kop" }, voorwaarde: "minstens één kanaal met data", heeftData: (c) => c.kanalen.length > 0,
   },
   {
-    id: "maandtrend", naam: "Verloop per maand", component: "OverzichtHoofdgrafiek (nieuw) / GroupedMonthlyBars (vertrouwd)",
+    id: "maandtrend", naam: "Verloop per maand", omschrijving: "Het verloop per maand over de gekozen periode, per kanaal.", component: "OverzichtHoofdgrafiek (nieuw) / GroupedMonthlyBars (vertrouwd)",
     maat: "L", kanalen: "alle", metrics: ["conversies", "kosten", "cpa", "omzet", "roas"], vastVenster: null, merkteken: [],
     vergrendeld: false, nietVoorKlant: false, toontKerncijfer: false, plek: { oud: "raster", nieuw: "kop" },
     voorwaarde: "maandrijen per kanaal", heeftData: (c) => c.maandRijen,
   },
   {
-    id: "kanaaltotalen", naam: "Kanaaltotalen", component: "CrossChannelView (tabelMetVoorbehoud)", maat: "L", kanalen: "alle",
+    id: "kanaaltotalen", naam: "Kanaaltotalen", omschrijving: "Een tabel met kosten en conversies per kanaal en het totaal.", component: "CrossChannelView (tabelMetVoorbehoud)", maat: "L", kanalen: "alle",
     metrics: [], vastVenster: null, merkteken: ["kanaaltotaal-kosten", "kanaaltotaal-conversies"], vergrendeld: true,
     nietVoorKlant: false, toontKerncijfer: false, plek: RASTER,
     voorwaarde: "minstens twee kanalen", heeftData: meerKanalen,
   },
   {
-    id: "verdeling", naam: "Verdeling over kanalen", component: "CampaignTypeSplit (kanaal)", maat: "M", kanalen: "alle",
+    id: "verdeling", naam: "Verdeling over kanalen", omschrijving: "Hoe kosten en conversies over de kanalen verdeeld zijn.", component: "CampaignTypeSplit (kanaal)", maat: "M", kanalen: "alle",
     metrics: ["kosten", "conversies"], vastVenster: null, merkteken: [], vergrendeld: false, nietVoorKlant: false,
     toontKerncijfer: false, plek: RASTER,
     voorwaarde: "minstens twee kanalen met maandrijen", heeftData: (c) => meerKanalen(c) && c.maandRijen,
@@ -143,66 +148,66 @@ const BLOKKEN: readonly BlokDefinitie[] = [
     // die twee. Hier staat het doel in de jaarkaarten zonder merkteken: een derde plek met hetzelfde
     // merkteken zou de telling "precies één jaardoel" op de Prognose niet raken, maar wel de vraag
     // oproepen welke van de drie de controle leest.
-    id: "doel", naam: "Doel en voortgang", component: "MetricCardsView", maat: "M", kanalen: "alle",
+    id: "doel", naam: "Doel en voortgang", omschrijving: "Het jaardoel per KPI naast de prognose voor dit jaar.", component: "MetricCardsView", maat: "M", kanalen: "alle",
     metrics: ["conversies", "omzet", "kosten", "roas"], vastVenster: "dit_jaar", merkteken: [], vergrendeld: true,
     nietVoorKlant: false, toontKerncijfer: true, plek: RASTER,
     voorwaarde: "een ingevoerd jaardoel", heeftData: (c) => c.jaarData && c.doelIngevoerd,
   },
   {
-    id: "pacing", naam: "Pacing", component: "BlendedPacing", maat: "M", kanalen: "alle", metrics: ["kosten", "conversies"],
+    id: "pacing", naam: "Pacing", omschrijving: "Of de lopende maand op schema ligt voor budget en conversies.", component: "BlendedPacing", maat: "M", kanalen: "alle", metrics: ["kosten", "conversies"],
     vastVenster: "lopende_maand", merkteken: [], vergrendeld: false, nietVoorKlant: false, toontKerncijfer: true, plek: RASTER,
     voorwaarde: "maandrijen per kanaal", heeftData: (c) => c.maandRijen,
   },
   {
-    id: "jaarprognose", naam: "Jaarprognose", component: "PerformanceChartView (vertrouwd) / PacingJaaroverzicht (nieuw, standaard)",
+    id: "jaarprognose", naam: "Jaarprognose", omschrijving: "Waar het jaar op uitkomt, als grafiek van dit jaar.", component: "PerformanceChartView (vertrouwd) / PacingJaaroverzicht (nieuw, standaard)",
     maat: "L", kanalen: "alle", metrics: ["conversies", "kosten", "omzet"], vastVenster: "dit_jaar", merkteken: [],
     vergrendeld: false, nietVoorKlant: false, toontKerncijfer: false, plek: RASTER,
     voorwaarde: "de jaarhistorie over de kanalen", heeftData: (c) => c.jaarData,
   },
   {
     // Merktekens alleen in de nieuwe weergave, waar de tabellen de periode volgen (campaigns-per-channel.tsx).
-    id: "campagnes", naam: "Campagnes", component: "CampaignsPerChannel", maat: "L", kanalen: "alle", metrics: [],
+    id: "campagnes", naam: "Campagnes", omschrijving: "De campagnes per kanaal met hun kosten en conversies.", component: "CampaignsPerChannel", maat: "L", kanalen: "alle", metrics: [],
     vastVenster: null, merkteken: ["campagnes-totaal-kosten", "campagnes-totaal-conversies"], vergrendeld: true,
     nietVoorKlant: false, toontKerncijfer: false, plek: RASTER,
     voorwaarde: "minstens één kanaal met data", heeftData: (c) => c.kanalen.length > 0,
   },
   {
     // De markten lezen nog een bron zonder Microsoft (MICROSOFT_UITLEG in cross-channel-view.tsx).
-    id: "geo", naam: "Markten en landen", component: "GeoMapCard", maat: "L", kanalen: ["google", "meta", "linkedin"],
+    id: "geo", naam: "Markten en landen", omschrijving: "Resultaten per land op een wereldkaart, met een ranglijst.", component: "GeoMapCard", maat: "L", kanalen: ["google", "meta", "linkedin"],
     metrics: ["kosten", "conversies", "cpa"], vastVenster: null, merkteken: [], vergrendeld: false, nietVoorKlant: false,
     toontKerncijfer: false, plek: RASTER,
     voorwaarde: "Google, Meta of LinkedIn gekoppeld", heeftData: heeftEenVan(["google", "meta", "linkedin"]),
   },
   {
-    id: "beursweken", naam: "Beursweken", component: "FairWeeksView", maat: "L", kanalen: "alle", metrics: [],
+    id: "beursweken", naam: "Beursweken", omschrijving: "Prestaties per week richting de eerstvolgende beurs.", component: "FairWeeksView", maat: "L", kanalen: "alle", metrics: [],
     vastVenster: null, merkteken: [], vergrendeld: false, nietVoorKlant: false, toontKerncijfer: false, plek: RASTER,
     voorwaarde: "een aankomende beurseditie", heeftData: (c) => c.aankomendeBeurs && c.jaarData,
   },
   {
-    id: "creatives", naam: "Beste advertenties", component: "CreativePerformance (per kanaal)", maat: "L",
+    id: "creatives", naam: "Beste advertenties", omschrijving: "De best presterende advertenties per kanaal.", component: "CreativePerformance (per kanaal)", maat: "L",
     kanalen: ["google", "meta", "linkedin"], metrics: ["ctr", "conversies", "cpa"], vastVenster: null, merkteken: [],
     vergrendeld: false, nietVoorKlant: false, toontKerncijfer: false, plek: RASTER,
     voorwaarde: "Google, Meta of LinkedIn gekoppeld", heeftData: heeftEenVan(["google", "meta", "linkedin"]),
   },
   {
     // Google heeft hier (nog) geen blok: zijn verspilling staat in de zoektermen op het kanaaltabblad.
-    id: "weglekken", naam: "Waar het weglekt", component: "ChannelBleedersTable (per kanaal)", maat: "M",
+    id: "weglekken", naam: "Waar het weglekt", omschrijving: "Waar budget weglekt zonder resultaat, per kanaal.", component: "ChannelBleedersTable (per kanaal)", maat: "M",
     kanalen: ["meta", "linkedin", "microsoft"], metrics: [], vastVenster: null, merkteken: [], vergrendeld: false,
     nietVoorKlant: true, toontKerncijfer: false, plek: RASTER,
     voorwaarde: "Meta, LinkedIn of Microsoft gekoppeld", heeftData: heeftEenVan(["meta", "linkedin", "microsoft"]),
   },
   {
-    id: "gezondheid", naam: "Gezondheid", component: "KanaalHealthRanking", maat: "M", kanalen: "alle", metrics: [],
+    id: "gezondheid", naam: "Gezondheid", omschrijving: "Per kanaal een gezondheidsscore, met de onderbouwing achter een klik.", component: "KanaalHealthRanking", maat: "M", kanalen: "alle", metrics: [],
     vastVenster: null, merkteken: [], vergrendeld: false, nietVoorKlant: true, toontKerncijfer: false, plek: RASTER,
     voorwaarde: "minstens één kanaal met data", heeftData: (c) => c.kanalen.length > 0,
   },
   {
-    id: "watnu", naam: "Wat nu", component: "OverzichtWatNu", maat: "M", kanalen: "alle", metrics: [], vastVenster: null,
+    id: "watnu", naam: "Wat nu", omschrijving: "De open voorstellen en to-do's voor deze klant.", component: "OverzichtWatNu", maat: "M", kanalen: "alle", metrics: [], vastVenster: null,
     merkteken: [], vergrendeld: false, nietVoorKlant: true, toontKerncijfer: false, plek: RASTER,
     voorwaarde: "altijd", heeftData: () => true,
   },
   {
-    id: "logboek", naam: "Logboek", component: "OverzichtLogboek", maat: "M", kanalen: "alle", metrics: [], vastVenster: null,
+    id: "logboek", naam: "Logboek", omschrijving: "Wat er bij deze klant gebeurde: syncs, analyses, voorstellen en notities.", component: "OverzichtLogboek", maat: "M", kanalen: "alle", metrics: [], vastVenster: null,
     merkteken: [], vergrendeld: false, nietVoorKlant: true, toontKerncijfer: false, plek: RASTER,
     voorwaarde: "minstens één kanaal met data", heeftData: (c) => c.kanalen.length > 0,
   },

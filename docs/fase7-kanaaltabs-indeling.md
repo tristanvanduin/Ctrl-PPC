@@ -102,7 +102,8 @@ bronnen en de tabellen staan vast op Campagnes (inventaris in de kop van `lib/in
    en de ringen).
 3. Pixelgelijkheid: per kanaal en weergave een screenshot vóór (0003d73) en na, met
    `?kanaal=<k>&weergave=<w>&kanaalindeling=standaard`. De enige toegestane afwijking is de kanaalbalk
-   ("Indeling Google: standaard [Aanpassen]") voor wie mag aanpassen: op de demo (Growth, controle uit)
+   ("Indeling Google: standaard [Aanpassen]"; sinds 7-8 december 2026 de knop "Pagina aanpassen" in de
+   paginakop en "Weergave: Standaard" in de tabrij, docs/editor-pagina-aanpassen.md) voor wie mag aanpassen: op de demo (Growth, controle uit)
    staat hij er, bij elke klant met Growth+ ook, op elk kanaaltabblad. Dat is een besluit voor de eigenaar.
 4. De editor op Google en Meta: blok uit, slepen, oogje, galerij; Opslaan zonder migratie 122 geeft de
    409-zin; Terug naar standaard zonder keuze sluit zonder fout.
