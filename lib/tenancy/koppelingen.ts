@@ -184,6 +184,34 @@ export async function bewaarKoppeling(
 }
 
 /**
+ * Zet alleen external_id (het MCC bij Google) op een BESTAANDE koppelingsrij. Raakt token, scopes,
+ * status en verbinder niet: daarom niet via bewaarKoppeling, die alle kolommen schrijft (scopes [],
+ * status actief, connected_by null) en zo een ingetrokken rij weer actief zou maken. Nul rijen
+ * bijgewerkt is een fout ("geen koppelingsrij"): een MCC zonder koppeling heeft geen betekenis.
+ * Gooit nooit. Aanroepers: lib/tenancy/google-accountkeuze.ts (na de OAuth-callback en de
+ * MCC-keuze in Instellingen).
+ */
+export async function zetKoppelingExternId(
+  supabase: SupabaseClient,
+  agencyId: string,
+  provider: Provider,
+  externalId: string | null
+): Promise<{ ok: boolean; fout?: string }> {
+  try {
+    const { data, error } = await supabase
+      .from("agency_connections")
+      .update({ external_id: externalId, updated_at: new Date().toISOString() })
+      .eq("agency_id", agencyId).eq("provider", provider)
+      .select("agency_id");
+    if (error) return { ok: false, fout: error.message };
+    if (!Array.isArray(data) || data.length === 0) return { ok: false, fout: "geen koppelingsrij" };
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, fout: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+/**
  * Het refresh token uit de kluis. Null als er geen koppeling of geen geheim is.
  *
  * Aparte functie, en met opzet niet als veld op Koppeling: een geheim dat meelift in een object

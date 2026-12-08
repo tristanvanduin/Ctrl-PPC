@@ -376,6 +376,127 @@ export async function listAccessibleCustomers(
   return customers;
 }
 
+// ── De MCC- en accountkeuze van een bureau (lib/tenancy/google-accountkeuze.ts) ─────────────────
+//
+// Twee lijsten naast listAccessibleCustomers, die ongewijzigd blijft (hij voedt de knop "Verbinding
+// testen" op het platformtoken). Het verschil: deze twee geven de manager-vlag, de status en het
+// testaccount-kenmerk mee, en filteren NIET op status: een gesloten account heeft nog historie.
+
+export type GoogleKlantStatus = "ENABLED" | "SUSPENDED" | "CANCELED" | "CLOSED" | "UNKNOWN";
+
+export interface GoogleKlantKeuze {
+  /** 10 cijfers, zonder streepjes. */
+  customerId: string;
+  /** descriptive_name, anders het id. */
+  naam: string;
+  valuta: string | null;
+  tijdzone: string | null;
+  status: GoogleKlantStatus;
+  isManager: boolean;
+  isTestaccount: boolean;
+}
+
+const BEKENDE_STATUS: readonly GoogleKlantStatus[] = ["ENABLED", "SUSPENDED", "CANCELED", "CLOSED"];
+
+function keuzeUitRij(r: Record<string, unknown> | undefined, terugvalId: string): GoogleKlantKeuze | null {
+  if (!r) return null;
+  const tekst = (...v: unknown[]): string | null => {
+    for (const x of v) if (typeof x === "string" && x.trim()) return x.trim();
+    return null;
+  };
+  const id = String(r.id ?? terugvalId).replace(/\D/g, "");
+  if (!id) return null;
+  const status = tekst(r.status);
+  const waar = (...v: unknown[]) => v.some((x) => x === true || x === "true");
+  return {
+    customerId: id,
+    naam: tekst(r.descriptiveName, r.descriptive_name) ?? id,
+    valuta: tekst(r.currencyCode, r.currency_code),
+    tijdzone: tekst(r.timeZone, r.time_zone),
+    status: status && (BEKENDE_STATUS as readonly string[]).includes(status) ? (status as GoogleKlantStatus) : "UNKNOWN",
+    isManager: waar(r.manager),
+    isTestaccount: waar(r.testAccount, r.test_account),
+  };
+}
+
+/**
+ * De klanten waar deze Google-login RECHTSTREEKS toegang toe heeft, met de manager-vlag. Altijd
+ * ZONDER login-customer-id: ook als de credentials een MCC dragen, want de vraag is juist welke
+ * MCC's er zijn. Hoogstens `max` (100) klanten worden bekeken, `parallel` (5) tegelijk; wat erbuiten
+ * valt, staat in `afgekapt`. Een klant waarvan de query faalt (bijvoorbeeld een gesloten account)
+ * telt in `overgeslagen`. Faalt de lijst zelf, dan gooit hij.
+ */
+export async function toegankelijkeKlanten(
+  credentials: GoogleAdsCredentials,
+  opties: { max?: number; parallel?: number } = {}
+): Promise<{ klanten: GoogleKlantKeuze[]; afgekapt: boolean; overgeslagen: number }> {
+  const max = opties.max ?? 100;
+  const parallel = Math.max(1, opties.parallel ?? 5);
+  const cred: GoogleAdsCredentials = { ...credentials, managerCustomerId: undefined };
+
+  const accessToken = await getAccessToken(cred);
+  const lijst = await fetch(`${BASE_URL}/customers:listAccessibleCustomers`, {
+    headers: { "Authorization": `Bearer ${accessToken}`, ...developerTokenHeader(cred) },
+  });
+  if (!lijst.ok) {
+    throw new Error(`Google Ads API error (${lijst.status}): ${await lijst.text()}`);
+  }
+  const data = (await lijst.json()) as { resourceNames?: unknown[] };
+  const ids = [...new Set((data.resourceNames ?? []).map((n) => String(n).replace(/\D/g, "")).filter(Boolean))];
+  const afgekapt = ids.length > max;
+  const teBekijken = ids.slice(0, max);
+
+  const uitkomst: (GoogleKlantKeuze | null)[] = new Array(teBekijken.length).fill(null);
+  let overgeslagen = 0;
+  let volgende = 0;
+  async function werker(): Promise<void> {
+    while (volgende < teBekijken.length) {
+      const i = volgende++;
+      const id = teBekijken[i];
+      try {
+        const rijen = await queryGoogleAds(cred, id, `
+          SELECT customer.id, customer.descriptive_name, customer.currency_code, customer.time_zone,
+                 customer.manager, customer.status, customer.test_account
+          FROM customer
+          LIMIT 1
+        `);
+        const keuze = keuzeUitRij(rijen[0]?.customer as Record<string, unknown> | undefined, id);
+        if (keuze) uitkomst[i] = keuze;
+        else overgeslagen++;
+      } catch {
+        overgeslagen++;
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(parallel, teBekijken.length) }, () => werker()));
+  return { klanten: uitkomst.filter((k): k is GoogleKlantKeuze => k !== null), afgekapt, overgeslagen };
+}
+
+/**
+ * De advertentieaccounts (manager = false) onder een MCC, alle niveaus en ALLE statussen, met dat
+ * MCC als login-customer-id. Ontdubbeld op customerId (een account onder twee sub-MCC's komt twee
+ * keer terug). Gooit bij een fout van Google.
+ */
+export async function accountsOnderManager(
+  credentials: GoogleAdsCredentials,
+  managerId: string
+): Promise<GoogleKlantKeuze[]> {
+  const mcc = managerId.replace(/\D/g, "");
+  const rijen = await queryGoogleAds({ ...credentials, managerCustomerId: mcc }, mcc, `
+    SELECT customer_client.id, customer_client.descriptive_name, customer_client.currency_code,
+           customer_client.time_zone, customer_client.status, customer_client.manager,
+           customer_client.test_account
+    FROM customer_client
+    WHERE customer_client.manager = false
+  `);
+  const gezien = new Map<string, GoogleKlantKeuze>();
+  for (const rij of rijen) {
+    const keuze = keuzeUitRij((rij.customerClient ?? rij.customer_client) as Record<string, unknown> | undefined, "");
+    if (keuze && !keuze.isManager && !gezien.has(keuze.customerId)) gezien.set(keuze.customerId, keuze);
+  }
+  return [...gezien.values()];
+}
+
 /**
  * Fetch account-level metrics by month for a date range.
  * If conversionActionIds is provided, only count those specific conversion actions.

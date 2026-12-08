@@ -41,7 +41,7 @@ houdt de routes, de generieke schrijfroute en elke nieuwe schrijver daaraan.
 | `agencies.whitelabel_actief` | Whitelabel Portal (betaalde module): logo-upload, bureaukleuren | `POST /api/admin/whitelabel` (beheerscherm) | alleen platform (`vereisPlatform`) |
 | `client_settings.full_branding_enabled` | Het hele dashboard in de kleuren van één klant: whitelabel per klant | `POST /api/admin/full-branding` (klantpagina, groep "merk", knop alleen zichtbaar voor het platform) | alleen platform (`vereisPlatform`, sinds 7 december 2026; daarvoor elke bureau-admin voor zijn eigen klanten) |
 | `agencies.licentie` | De tier, en alles wat daarop leunt | geen route; SQL of seed met de service-rol | alleen platform |
-| `accounts.sops_enabled` | Automatische analyses (AI-kosten); het account telt mee in de prijs | `POST /api/tenancy/sop-dekking` | **aanzetten** alleen platform; **uitzetten** het eigen bureau (de dekkingsbanner) |
+| `accounts.sops_enabled` | Automatische analyses (AI-kosten); het account telt mee in de prijs | `POST /api/tenancy/sop-dekking` | **aanzetten** alleen platform; **uitzetten** het eigen bureau (de dekkingsbanner). Een nieuwe klant uit de Google-accountkeuze (`lib/tenancy/google-accountkeuze.ts`) krijgt altijd `false` |
 | `credit_ledger` (hele tabel) | Creditsaldo, Second Opinion-trial | toekennen: de trigger `toeken_second_opinion_trial` bij een licentiewijziging; afschrijven: `recordCredit` in `lib/analysis/credit-costs.ts` (server) | alleen de service-rol |
 | `agencies.llm_maandbudget_eur` | Het AI-kostenbudget per bureau (signaal in het beheer) | geen route; SQL | alleen platform |
 
@@ -127,6 +127,9 @@ niet, die toetst de write-policy.
 2. **De standaardwaarde van `accounts.sops_enabled` is `true`** (migratie 072). Een nieuw account staat dus
    meteen aan en telt mee in de prijs. Accounts maakt vandaag alleen het platform aan (SQL, seeds; er is geen
    insert op `accounts` in de app), dus het is geen bureaupad, maar de standaard zegt "aan" zonder besluit.
+   Uitzondering sinds 8 december 2026: een nieuwe klant uit de Google-accountkeuze
+   (`lib/tenancy/google-accountkeuze.ts`, een bureau-admin of it) krijgt altijd `sops_enabled: false`, met de
+   letterlijke waarde in de insert (bewaakt door T2h in `lib/auth/__betaalschakelaars_test.ts`).
 3. **Second Opinion na de proefperiode**: een kolom of route om de module aan te zetten, of blijft het een insert
    in `credit_ledger`.
 4. **Migratie 120 draaien.**

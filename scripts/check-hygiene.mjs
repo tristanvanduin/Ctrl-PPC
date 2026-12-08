@@ -72,6 +72,7 @@ const GEDEELD = {
   // De OAuth-koppeling en het geheim erachter. Eén deur naar de vault.
   leesKoppeling: "lib/tenancy/koppelingen.ts",
   bewaarKoppeling: "lib/tenancy/koppelingen.ts",
+  zetKoppelingExternId: "lib/tenancy/koppelingen.ts",
   leesRefreshToken: "lib/tenancy/koppelingen.ts",
   beoordeelVerval: "lib/tenancy/koppelingen.ts",
   // De keuzelijst stond hardgecodeerd in de JSX van client-settings.tsx. De aggregatie kan dan
