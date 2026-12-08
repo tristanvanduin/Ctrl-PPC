@@ -199,7 +199,8 @@ export function isPublicPath(pathname: string): boolean {
   if (pathname === "/demo" || pathname === "/api/public/demo-request") return true;
   // Privacy en voorwaarden: Google's controleur (OAuth-inlogscherm, Branding) en elke bezoeker
   // hebben geen sessie. Ook als de pagina nog een 404 is (plaatshouders), nooit naar /login.
-  if (pathname === "/privacy" || pathname === "/privacybeleid" || pathname === "/voorwaarden") return true;
+  // /privacy/en is de Engelse versie (exact pad: /privacy/en/x en /privacy/enx blijven dicht).
+  if (pathname === "/privacy" || pathname === "/privacy/en" || pathname === "/privacybeleid" || pathname === "/voorwaarden") return true;
   // De regex hierboven kent .txt (robots) maar niet .xml: /sitemap.xml ging in productie naar
   // /login. Exact pad; de extensieregex bewust NIET verruimd.
   if (pathname === "/sitemap.xml") return true;

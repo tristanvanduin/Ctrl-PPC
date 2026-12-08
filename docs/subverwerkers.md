@@ -7,16 +7,18 @@ ook echt niet bepaald: vul het in uit de dashboards en contracten, niet uit dit 
 
 Bij elke wijziging aan de modelroutering (`lib/analysis/llm-router.ts`), de hosting of de
 database hoort dit bestand opnieuw tegen de code gelegd te worden. De publieksversie staat in
-`docs/juridisch/privacy-statement.md` (sectie 5) en heeft dezelfde open punten.
+`docs/juridisch/privacy-statement.md` en `privacy-statement.en.md` (paragraaf 6, NL en EN); de open punten staan in
+`OPEN_VRAGEN` (`lib/juridisch/documenten.ts`) en `docs/juridische-paginas.md`.
 
 ## Overzicht
 
 | Subverwerker | Wat ze verwerken | Waar | Bron in de repo |
 |---|---|---|---|
 | Supabase | Database (accounts, bureaus, klanten, campagnedata, gegenereerde analyses, chatgesprekken, kostenregistratie van modelaanroepen), authenticatie (e-mailadressen, wachtwoord-hashes, sessies), opslag van OAuth-tokens van de advertentieplatforms in de Vault | EU, AWS eu-west-1 (Ierland), vastgesteld op het serveradres op 8 december 2026. Bron blijft het Supabase-dashboard (Project Settings, General). Staat ook als `SUPABASE_REGIO` in `lib/juridisch/bedrijfsgegevens.ts` (sectie 5 van het privacystatement op /privacy). | `.env.example`, `lib/supabase-admin.ts`, `lib/tenancy/koppelingen.ts` |
-| Vercel | Hosting van de webapplicatie, uitvoeren van de API-routes (alle analyses en modelaanroepen lopen door Vercel-functies), de geplande dagsync (`vercel.json`), applicatielogs (waaronder foutmeldingen van modelaanroepen) | **Niet uit de repo te bepalen.** `vercel.json` zet geen `regions` en geen route zet `preferredRegion`; de functieregio staat dan in het Vercel-projectinstellingen (Functions, Region). | `vercel.json` |
+| Vercel | Hosting van de webapplicatie, uitvoeren van de API-routes (alle analyses en modelaanroepen lopen door Vercel-functies), de geplande dagsync (`vercel.json`), applicatielogs (waaronder foutmeldingen van modelaanroepen) | Functies in Dublin (dub1), ingesteld in het Vercel-dashboard sinds 8 december 2026 (eigenaar); niet in `vercel.json` (geen `regions`, geen `preferredRegion`). Het edge-netwerk levert wereldwijd uit. Staat als `PRIVACY.vercelRegio` in `lib/juridisch/bedrijfsgegevens.ts`. | `vercel.json` |
 | OpenRouter | Routeert elke modelaanroep naar een aanbieder. Krijgt de volledige prompt (systeemprompt + gebruikersbericht) en het antwoord | Niet uit de repo te bepalen; zie het contract en de privacyverklaring van OpenRouter | `lib/analysis/openrouter-client.ts` (de enige plek die OpenRouter aanroept) |
 | Modelaanbieders achter OpenRouter | Genereren de analysetekst. Krijgen dezelfde prompt en geven het antwoord | Per aanbieder, zie de tabel hieronder | `lib/analysis/llm-router.ts` |
+| GitHub | Maakt en bewaart de nachtelijke back-ups (pg_dump van de database, versleuteld als Actions-artifact, 35 dagen) en draait de maandelijkse herstelproef. De dump en het ontsleutelen gebeuren op runners van GitHub; de private sleutel staat als repo-secret `GPG_PRIVATE_KEY`. De gegevens zijn dus tijdens het maken en de herstelproef voor GitHub verwerkbaar, niet alleen versleuteld opgeslagen | VS | `.github/workflows/backup.yml`, `scripts/backup/` |
 | TypeSafe (beslismodel, alleen achter een instelling) | Een getypt oordeel per zoekterm, over een concepttekst, of (indelingvoorstel, `INDELING_AI=aan`, alleen demo-klanten) een sjabloonkeuze; krijgt de zoekterm met cijfers en de context van de adverteerder, of bij het indelingvoorstel een profiel van categorieën en ja/nee-signalen zonder cijfers en zonder namen | Waarschijnlijk VS (TypeSafe AI, Inc.); niet in de EU-regio van OpenRouter; verwerkingslocatie niet gedocumenteerd | `lib/analysis/model-registratie.ts` (`BESLIS_REGISTRATIE`), `lib/analysis/openrouter-client.ts` (`callBeslissing`), `lib/indeling/ai-voorstel.ts` |
 
 Wat er in een prompt staat: campagne-, advertentiegroep-, zoekterm- en productnamen met hun
@@ -116,7 +118,8 @@ Wat er bekend is, en wat niet:
   dat de aanroep buiten de EU verwerkt wordt.
 - **Wat het niet teruggeeft.** Geen tekst: alleen een gekozen label met kansen en een zekerheid.
 - Pas na de proefbank en een besluit van de eigenaar mag een van de instellingen aan; dan hoort
-  TypeSafe als subverwerker in de verwerkersovereenkomst.
+  TypeSafe als subverwerker in de verwerkersovereenkomst. Een van de instellingen aanzetten vraagt eerst
+  een update van paragraaf 6 van /privacy en /privacy/en; TypeSafe staat daar nu niet in.
 
 ### Wat er met de routering gebeurt
 
@@ -143,7 +146,8 @@ Wat er bekend is, en wat niet:
 
 ## Open punten voor de eigenaar en de jurist
 
-1. Supabase-regio en Vercel-functieregio aflezen in de dashboards en hier invullen.
+1. ~~Supabase-regio en Vercel-functieregio aflezen in de dashboards en hier invullen.~~ Gedaan op 8 december
+   2026: Supabase EU (eu-west-1, Ierland), Vercel-functies Dublin (dub1).
 2. Kiezen: strikte ZDR (`LLM_DATABELEID=strikt` plus "ZDR only" in de OpenRouter-privacyinstellingen;
    de registratie heeft daarvoor al modellen met een endpoint zonder Safety Retention), of Safety
    Retention toestaan (de huidige standaard) en dat zo in de verwerkersovereenkomst zetten.

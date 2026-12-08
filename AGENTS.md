@@ -240,19 +240,21 @@ detector.
 
 ## Privacy en voorwaarden op de site
 
-`/privacy` (de URL voor Google Auth Platform, **Branding**, "Privacy policy link": `https://ctrlppc.com/privacy`;
-`/privacybeleid` stuurt door) en `/voorwaarden` renderen `docs/juridisch/*.md`. De tekst wijzigen gebeurt in die
-`.md`, nooit in de code; daarna `lib/juridisch/__juridisch_test.ts` draaien (faalt als een sleutel niet meer
-voorkomt of er een nieuwe plaatshouder bij kwam). De gegevens (handelsnaam, KvK, adres, e-mail, datum,
-Vercel-regio, termijnen) staan alleen in `lib/juridisch/bedrijfsgegevens.ts`. Een pagina met een overgebleven
-plaatshouder (`[`, `]`, `{`, `}`, `(…)`, PLACEHOLDER/TODO/XXX) is een 404 en staat niet in footer en sitemap;
-de voorwaarden ook zolang de privacy dat is. Na deze bouw zijn beide dus een 404: dat is de begintoestand.
-Stand en ontbrekende velden: `tsx --tsconfig ./tsconfig.json scripts/juridisch-status.ts` (noemt ook de open
-vragen over verouderde passages; eerst die, dan `openPuntenBevestigd: true`). Let op: zolang "te bevestigen" in
-sectie 5 van het privacystatement staat, blijft /privacy een 404, ook met alle gegevens ingevuld (`blokkeert` in
-`OPEN_VRAGEN`, strenger dan de bouwspec). Of dat zo blijft, is een open besluit van de eigenaar
-(`docs/juridische-paginas.md`, "Open besluit"). Wie invult, controleert de pagina
-op 390 px en met de toegangscontrole aan zonder sessie (geen 307). Uitleg: `docs/juridische-paginas.md`.
+`/privacy` (Nederlands, gaat voor) en `/privacy/en` (Engels) renderen `docs/juridisch/privacy-statement.md` en
+`privacy-statement.en.md`; ze gaan samen live of geen van beide (ze linken naar elkaar). Footer: "Privacy" naar
+`/privacy/en`, "Privacy (NL)" naar `/privacy`; de Branding-URL in Google Auth Platform moet exact een van beide
+zijn. `/privacybeleid` stuurt door. `/voorwaarden` blijft dicht tot er een onderneming met KvK en btw is (de
+afzender is nu een natuurlijk persoon). De gegevens staan alleen in `lib/juridisch/bedrijfsgegevens.ts`.
+
+Tekst wijzigen: in BEIDE `.md`'s, daarna `lib/juridisch/__juridisch_test.ts`. Die faalt op een plaatshouder, op
+zichtbaar onaf ("te bevestigen", "TBD", ...), op een ontbrekende of gewijzigde Limited Use-zin (letterlijk, met
+link), op ongelijke opbouw NL/EN, en op een bewering die de code niet meer waarmaakt (groep G: cookies,
+browseropslag, trackers, bronnen, Google Ads-resources, alleen lezen, AI-privacybeleid, zoektermretentie,
+ontkoppelen, back-ups, toegang van platformbeheerders). Nieuwe cookie, `setItem`, tracker, AI-aanbieder, databron,
+zoektermtabel of GAQL-resource: eerst paragraaf 2.3, 4, 6, 7 of 10 in beide talen, dan de lijst in de test.
+Stand en open vragen: `tsx --tsconfig ./tsconfig.json scripts/juridisch-status.ts`. Open punt: versie 1.0 is niet
+door een jurist gecontroleerd; verder God Mode en de accountlijst-route tegenover Limited Use, vóór het indienen
+(`docs/juridische-paginas.md`).
 
 ## De error-grenzen
 

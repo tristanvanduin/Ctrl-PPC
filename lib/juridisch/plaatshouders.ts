@@ -5,8 +5,8 @@
 // een gemiste plaatshouder staat live bij Google): na het weghalen van markdownlinks ([tekst](url))
 // is elke overgebleven "[" of "]" een vondst, net als "{", "}", "(…)", "(...)" en de woorden
 // PLACEHOLDER, TODO, XXX, BEVESTIGEN en AANVULLEN in hoofdletters. Kleine letters tellen bij die
-// woorden niet: "te bevestigen" is in sectie 5 van het privacystatement gewone (wel open) tekst; die
-// houdt publicatie tegen via OPEN_VRAGEN (blokkeert) in documenten.ts, niet via deze definitie.
+// woorden niet. Tekst die zichtbaar onaf is zonder plaatshouder te zijn ("te bevestigen", "TBD") houdt
+// het privacybeleid tegen via ONAF_PATRONEN in documenten.ts, niet via deze definitie.
 //
 // Gezocht wordt in wat de lezer ZIET, niet in de letterlijke bron: een HTML-tekenverwijzing ("&lsqb;",
 // "&#91;", "&#x5B;") wordt bij het renderen een blokhaak. Daarom worden tekenverwijzingen vóór het
@@ -14,9 +14,10 @@
 // renderer geen link maar letterlijke tekst). Een benoemde verwijzing die hier niet bekend is, telt
 // zelf als vondst: wat hij rendert is niet na te gaan, dus fail closed.
 //
-// Invullen verandert NIETS aan de tekst behalve de plaatshouders (en, alleen met een expliciete ja van
-// de eigenaar, de slotnotitie). Waarden met markdown- of HTML-tekens worden geweigerd: een "|" breekt
-// de tabel van sectie 5, een "[" zou een nieuwe plaatshouder of link maken, een "# " aan het begin van
+// Invullen verandert NIETS aan de tekst behalve de plaatshouders (en, bij de voorwaarden, alleen met een
+// expliciete ja van de eigenaar, de slotnotitie). Het privacybeleid heeft twee talen (Taal): dezelfde
+// sleutels, met per taal de datum, de afzender en de KvK-vermelding in die taal. Waarden met markdown-
+// of HTML-tekens worden geweigerd: een "|" breekt de tabel van paragraaf 6, een "[" zou een nieuwe plaatshouder of link maken, een "# " aan het begin van
 // een regel van het contactblok maakt er een kop van. Een geweigerde waarde laat de plaatshouder
 // staan, dus de pagina blijft een 404.
 // =====================================================================
@@ -35,32 +36,24 @@ export interface Invulling {
 
 // ── De sleutels, letterlijk uit docs/juridisch/*.md ─────────────────────────
 
-export const SLOT_PRIVACY =
-  "[PLACEHOLDER — nog te bevestigen voor gebruik: hostingregio's van Supabase/Vercel en of doorgifte buiten de EER daadwerkelijk plaatsvindt; per daadwerkelijk actieve AI-modelprovider de contractuele trainingsuitsluiting; het daadwerkelijke cookiegebruik op de website. De overige technische beweringen in dit document (rolscheiding, geheimenkluis, zoektermretentie, audittrail) zijn geverifieerd tegen de actuele codebase en database op 20 augustus 2026 — bij een volgende materiële architectuurwijziging moet dit statement opnieuw tegen de code worden gelegd, niet stilzwijgend als nog kloppend worden aangenomen.]";
 export const SLOT_VOORWAARDEN =
   "[PLACEHOLDER — te vervangen/controleren voor gebruik: handelsnaam/KvK-nummer/BTW-nummer/vestigingsadres, betalingstermijn, opzegtermijn, aansprakelijkheidscap-periode (aantal maanden) en eventueel absoluut maximumbedrag, bevoegde rechtbank. Zie begeleidende toelichting.]";
 
-export const SUPABASE_TOKEN =
-  "[REGIO BEVESTIGEN — EU-regio indien geconfigureerd; zo niet: doorgifte buiten de EER op basis van Standard Contractual Clauses]";
-export const VERCEL_TOKEN = "[REGIO/SCC'S BEVESTIGEN]";
-export const COOKIE_TOKEN = "[functionele/analytische/marketing — AANVULLEN NAAR WERKELIJK GEBRUIK]";
 export const TERMIJN_30 = "[TERMIJN, bijv. 30]";
 export const AANTAL_TOKEN = "[AANTAL] (…)";
 
+export type Taal = "nl" | "en";
+
+/** Dezelfde set in de Nederlandse en de Engelse bron (docs/juridisch/privacy-statement(.en).md). */
 export const PRIVACY_SLEUTELS = [
   "[VERSIENUMMER]",
   "[DATUM]",
-  "[HANDELSNAAM/EENMANSZAAK]",
-  "[VESTIGINGSPLAATS]",
-  "[KVK-NUMMER]",
-  "[E-MAILADRES PRIVACY/CONTACT]",
-  SUPABASE_TOKEN,
-  VERCEL_TOKEN,
-  "[E-MAILADRES]",
-  COOKIE_TOKEN,
-  "[COOKIEBANNER/INSTELLINGEN]",
+  "[AFZENDER]",
   "[VESTIGINGSADRES]",
-  SLOT_PRIVACY,
+  "[KVK-VERMELDING]",
+  "[E-MAILADRES]",
+  "[SUPABASE-REGIO]",
+  "[VERCEL-REGIO]",
 ] as const;
 
 export const VOORWAARDEN_SLEUTELS = [
@@ -86,6 +79,11 @@ export const INTERNE_LINKS: Record<string, string> = { "./privacy-statement.md":
 // ── Vinden ─────────────────────────────────────────────────────────────────
 
 const MARKDOWNLINK = /\[([^\]\n]*)\]\(([^)\s]*)\)/g;
+
+/** De tekst zonder linkopmaak: "[tekst](url)" wordt "tekst". */
+export function linksAlsTekst(md: string): string {
+  return md.replace(MARKDOWNLINK, "$1");
+}
 const WOORDEN = /\b(PLACEHOLDER|TODO|XXX|BEVESTIGEN|AANVULLEN)\b/g;
 
 /** Benoemde verwijzingen die we decoderen; elke andere benoemde verwijzing is zelf een vondst. */
@@ -183,19 +181,28 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i;
 const VERSIE = /^\d+(\.\d+)*$/;
 const WOORD = /^[a-zà-ÿ]+$/i;
 
-/** "2026-12-08" -> "8 december 2026"; alles wat geen geldige ISO-datum is -> null. */
-export function formatJuridischeDatum(iso: string): string | null {
+/** "2026-12-08" -> "8 december 2026" (en: "8 December 2026"); alles wat geen geldige ISO-datum is -> null. */
+export function formatJuridischeDatum(iso: string, taal: Taal = "nl"): string | null {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return null;
   const d = new Date(`${iso}T00:00:00Z`);
   if (Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== iso) return null;
-  return new Intl.DateTimeFormat("nl-NL", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }).format(d);
+  return new Intl.DateTimeFormat(taal === "en" ? "en-GB" : "nl-NL", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }).format(d);
 }
 
-/** "X" + rechtsvorm: "X (eenmanszaak)", "X B.V.", "X V.O.F."; null als een van beide leeg is. */
-export function naamMetRechtsvorm(b: Bedrijfsgegevens): string | null {
+/**
+ * "X" + rechtsvorm: "X, een initiatief van P" (en: "X, an initiative of P"), "X (eenmanszaak)" (en:
+ * "X (sole proprietorship)"), "X B.V.", "X V.O.F."; null als naam, rechtsvorm of (bij een natuurlijk
+ * persoon) de persoon leeg is.
+ */
+export function naamMetRechtsvorm(b: Bedrijfsgegevens, taal: Taal = "nl"): string | null {
   const naam = b.handelsnaam.trim();
   if (naam === "" || b.rechtsvorm === "") return null;
-  if (b.rechtsvorm === "eenmanszaak") return `${naam} (eenmanszaak)`;
+  if (b.rechtsvorm === "natuurlijk persoon") {
+    const persoon = b.natuurlijkPersoon.trim();
+    if (persoon === "") return null;
+    return taal === "en" ? `${naam}, an initiative of ${persoon}` : `${naam}, een initiatief van ${persoon}`;
+  }
+  if (b.rechtsvorm === "eenmanszaak") return taal === "en" ? `${naam} (sole proprietorship)` : `${naam} (eenmanszaak)`;
   if (naam.endsWith(` ${b.rechtsvorm}`)) return naam;
   return `${naam} ${b.rechtsvorm}`;
 }
@@ -225,11 +232,44 @@ function dagenveld(n: number | null): Waarde {
   if (n === null) return LEEG;
   return Number.isInteger(n) && n >= 1 && n <= 365 ? { ok: String(n) } : { fout: "geen geheel aantal dagen tussen 1 en 365" };
 }
-function naamveld(b: Bedrijfsgegevens): Waarde {
+const ONVEILIG = "bevat een opmaakteken, een regeleinde of een opvulwoord";
+
+function naamveld(b: Bedrijfsgegevens, taal: Taal = "nl"): Waarde {
   if (b.handelsnaam.trim() === "" || b.rechtsvorm === "") return LEEG;
-  if (!veiligeWaarde(b.handelsnaam)) return { fout: "bevat een opmaakteken, een regeleinde of een opvulwoord" };
-  const n = naamMetRechtsvorm(b);
+  if (!veiligeWaarde(b.handelsnaam)) return { fout: ONVEILIG };
+  const n = naamMetRechtsvorm(b, taal);
   return n ? { ok: n } : LEEG;
+}
+
+/** [AFZENDER]: de naam met rechtsvorm, met het veld dat publicatie tegenhoudt als het niet lukt. */
+function afzenderveld(b: Bedrijfsgegevens, taal: Taal): { veld: string; waarde: Waarde } {
+  const veld = "bedrijf.handelsnaam/rechtsvorm";
+  if (b.handelsnaam.trim() !== "" && b.rechtsvorm === "natuurlijk persoon") {
+    if (!veiligeWaarde(b.handelsnaam)) return { veld, waarde: { fout: ONVEILIG } };
+    if (b.natuurlijkPersoon.trim() === "") return { veld: "bedrijf.natuurlijkPersoon", waarde: LEEG };
+    if (!veiligeWaarde(b.natuurlijkPersoon)) return { veld: "bedrijf.natuurlijkPersoon", waarde: { fout: ONVEILIG } };
+  }
+  return { veld, waarde: naamveld(b, taal) };
+}
+
+/**
+ * [KVK-VERMELDING]: direct achter het adres geplakt, dus leeg of beginnend met een komma. Een natuurlijk
+ * persoon zonder onderneming heeft geen KvK-nummer: dan leeg, en een ingevuld nummer is ongeldig.
+ */
+function kvkVermelding(b: Bedrijfsgegevens, taal: Taal): { veld: string; waarde: Waarde } {
+  if (b.rechtsvorm === "") return { veld: "bedrijf.handelsnaam/rechtsvorm", waarde: LEEG };
+  const nummer = b.kvkNummer.trim();
+  if (b.rechtsvorm === "natuurlijk persoon") {
+    return nummer === ""
+      ? { veld: "bedrijf.kvkNummer", waarde: { ok: "" } }
+      : { veld: "bedrijf.kvkNummer", waarde: { fout: "een natuurlijk persoon zonder onderneming heeft geen KvK-nummer; kies eenmanszaak of maak kvkNummer leeg" } };
+  }
+  const w = patroonveld(b.kvkNummer, KVK, "KvK-nummer (8 cijfers)");
+  if (!("ok" in w)) return { veld: "bedrijf.kvkNummer", waarde: w };
+  return {
+    veld: "bedrijf.kvkNummer",
+    waarde: { ok: taal === "en" ? `, Dutch Chamber of Commerce (KvK) number ${w.ok}` : `, KvK-nummer ${w.ok}` },
+  };
 }
 
 interface Vervanging { token: string; veld: string; waarde: Waarde }
@@ -279,31 +319,37 @@ export function verwijderSlotnotitie(md: string, token: string): string {
   return na === "" ? `${voor}\n` : `${voor}\n\n${na}\n`;
 }
 
-export function vulPrivacyIn(md: string, b: Bedrijfsgegevens, p: PrivacyGegevens, supabaseRegio: string): Invulling {
+/**
+ * Vult het privacybeleid in, in de taal van de bron. Volgorde: VERSIENUMMER, DATUM, AFZENDER,
+ * VESTIGINGSADRES, KVK-VERMELDING, E-MAILADRES, SUPABASE-REGIO, VERCEL-REGIO. Geen slotstap.
+ * supabaseRegio: SUPABASE_REGIO of SUPABASE_REGIO_EN (een feit, geen eigenaarsveld).
+ */
+export function vulPrivacyIn(md: string, b: Bedrijfsgegevens, p: PrivacyGegevens, supabaseRegio: string, taal: Taal = "nl"): Invulling {
   const inv = new Invuller(md);
-  const email = patroonveld(b.contactEmail, EMAIL, "e-mailadres");
+  const datum = ((): Waarde => {
+    if (p.datum.trim() === "") return LEEG;
+    const d = formatJuridischeDatum(p.datum.trim(), taal);
+    return d ? { ok: d } : { fout: "geen geldige datum (JJJJ-MM-DD)" };
+  })();
+  const afzender = afzenderveld(b, taal);
+  const kvk = kvkVermelding(b, taal);
   const vervangingen: Vervanging[] = [
     { token: "[VERSIENUMMER]", veld: "privacy.versie", waarde: patroonveld(p.versie, VERSIE, "versienummer") },
-    { token: "[DATUM]", veld: "privacy.datum", waarde: datumveld(p.datum) },
-    { token: "[HANDELSNAAM/EENMANSZAAK]", veld: "bedrijf.handelsnaam/rechtsvorm", waarde: naamveld(b) },
-    { token: "[VESTIGINGSPLAATS]", veld: "bedrijf.vestigingsplaats", waarde: tekstveld(b.vestigingsplaats) },
-    { token: "[KVK-NUMMER]", veld: "bedrijf.kvkNummer", waarde: patroonveld(b.kvkNummer, KVK, "KvK-nummer (8 cijfers)") },
-    { token: "[E-MAILADRES PRIVACY/CONTACT]", veld: "bedrijf.contactEmail", waarde: email },
-    { token: "[E-MAILADRES]", veld: "bedrijf.contactEmail", waarde: email },
+    { token: "[DATUM]", veld: "privacy.datum", waarde: datum },
+    { token: "[AFZENDER]", ...afzender },
     { token: "[VESTIGINGSADRES]", veld: "bedrijf.vestigingsadres", waarde: tekstveld(b.vestigingsadres) },
-    { token: SUPABASE_TOKEN, veld: "SUPABASE_REGIO", waarde: tekstveld(supabaseRegio) },
-    { token: VERCEL_TOKEN, veld: "privacy.vercelRegio", waarde: tekstveld(p.vercelRegio) },
-    { token: COOKIE_TOKEN, veld: "privacy.cookiesoorten", waarde: tekstveld(p.cookiesoorten) },
-    { token: "[COOKIEBANNER/INSTELLINGEN]", veld: "privacy.cookieIntrekken", waarde: tekstveld(p.cookieIntrekken) },
+    { token: "[KVK-VERMELDING]", ...kvk },
+    { token: "[E-MAILADRES]", veld: "bedrijf.contactEmail", waarde: patroonveld(b.contactEmail, EMAIL, "e-mailadres") },
+    { token: "[SUPABASE-REGIO]", veld: "SUPABASE_REGIO", waarde: tekstveld(supabaseRegio) },
+    { token: "[VERCEL-REGIO]", veld: "privacy.vercelRegio", waarde: tekstveld(p.vercelRegio) },
   ];
-  // Hetzelfde veld voor twee tokens (contactEmail) telt één keer als ongeldig.
+  // Hetzelfde veld voor twee tokens (rechtsvorm leeg: AFZENDER en KVK-VERMELDING) telt één keer.
   const gemeld = new Set<string>();
   for (const v of vervangingen) {
     if (gemeld.has(v.veld) && !("ok" in v.waarde)) continue;
     gemeld.add(v.veld);
     inv.vervang(v);
   }
-  inv.slot(p.openPuntenBevestigd, "privacy.openPuntenBevestigd", SLOT_PRIVACY);
   return inv.klaar();
 }
 

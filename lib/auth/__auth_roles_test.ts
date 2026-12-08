@@ -188,6 +188,12 @@ assert(
     !isPublicPath("/voorwaarden-oud") && !isPublicPath("/x.xml"),
   "alleen de exacte paden: geen subpad, geen API-pad, geen andere .xml",
 );
+// De Engelse versie van het privacybeleid (8 december 2026): exact pad, de rest van /privacy/ blijft dicht.
+assert(isPublicPath("/privacy/en"), "/privacy/en is publiek");
+assert(
+  !isPublicPath("/privacy/en/x") && !isPublicPath("/privacy/enx") && !isPublicPath("/privacy/x") && !isPublicPath("/privacy/nl"),
+  "alleen /privacy/en exact: geen dieper subpad, geen langere naam",
+);
 assert(!isPublicPath("/vandaag") && !isPublicPath("/dashboard"), "de ingelogde app is niet publiek");
 assert(!isPublicPath("/api/analysis/monthly"), "API-routes zijn niet publiek");
 assert(!isPublicPath("/api/public/god-mode"), "alleen platform-pulse is publiek, niet elk /api/public-pad per ongeluk");

@@ -163,6 +163,10 @@ function schermen() {
     ["god-view upsell", `${BASIS}/god-view`, [], false],
     ["portfolio", `${BASIS}/portfolio?demo=1`, [], true],
     ["klanten", `${BASIS}/clients?demo=1`, [], false],
+    // Het privacybeleid (NL en EN): publiek, geen kerncijfer; toetst 404/500, consolefouten en
+    // zijwaartse scroll op 390 px (de tabellen scrollen in hun eigen kader), en de taal van het artikel.
+    ["privacy", `${BASIS}/privacy`, [], false, "article[lang=nl]"],
+    ["privacy en", `${BASIS}/privacy/en`, [], false, "article[lang=en]"],
   ];
   // De tabbladen, met de sectieknop en dan de subknop, zoals check-kaartoverloop ze ook opent.
   // Een kerncijfer hoort op de tabbladen die cijfers tonen; Bevindingen, Sprint, Bestanden en de

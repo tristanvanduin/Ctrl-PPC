@@ -1,8 +1,10 @@
-# Privacy Statement Ctrl PPC
+# Privacybeleid Ctrl PPC
 
-**Versie [VERSIENUMMER] — laatst gewijzigd op [DATUM]**
+**Versie [VERSIENUMMER], laatst gewijzigd op [DATUM]**
 
-Dit Privacy Statement legt uit hoe [HANDELSNAAM/EENMANSZAAK], gevestigd te [VESTIGINGSPLAATS], KvK-nummer [KVK-NUMMER] (hierna: **"Ctrl PPC"**, "wij"), omgaat met persoonsgegevens in het kader van het platform Ctrl PPC. Vragen over dit statement of over de verwerking van uw gegevens kunt u richten aan [E-MAILADRES PRIVACY/CONTACT].
+*English version: [Privacy Policy in English](/privacy/en)*
+
+Dit privacybeleid legt uit hoe [AFZENDER] ([VESTIGINGSADRES][KVK-VERMELDING]; hierna: **"Ctrl PPC"**, "wij") omgaat met persoonsgegevens en met gegevens uit gekoppelde advertentie- en analyseplatforms, in het kader van het platform Ctrl PPC (het "Platform") en de website ctrlppc.com. Vragen over dit beleid of over de verwerking van uw gegevens kunt u richten aan [E-MAILADRES].
 
 ---
 
@@ -10,10 +12,10 @@ Dit Privacy Statement legt uit hoe [HANDELSNAAM/EENMANSZAAK], gevestigd te [VEST
 
 Ctrl PPC is een B2B-platform dat wordt gebruikt door marketingbureaus en adverteerders ("Opdrachtgevers") om advertentiedata te analyseren. Voor de AVG is het onderscheid tussen onze twee rollen essentieel:
 
-* **Als verwerker.** Voor de advertentie- en campagnedata die via Google Ads, Meta en LinkedIn wordt opgehaald en geanalyseerd ten behoeve van Opdrachtgever, handelen wij als **verwerker**. Opdrachtgever (of diens eigen klant) is en blijft **verwerkingsverantwoordelijke** voor deze data. De afspraken hierover zijn vastgelegd in een verwerkersovereenkomst tussen Ctrl PPC en Opdrachtgever, die onlosmakelijk onderdeel uitmaakt van de dienstverleningsovereenkomst.
+* **Als verwerker.** Voor de advertentie- en campagnedata die via Google Ads, Microsoft Advertising, Meta en LinkedIn (en, als Opdrachtgever die koppelt, Google Analytics 4 en Google Search Console) wordt opgehaald en geanalyseerd ten behoeve van Opdrachtgever, handelen wij als **verwerker**. Opdrachtgever (of diens eigen klant) is en blijft **verwerkingsverantwoordelijke** voor deze data. De afspraken hierover worden vastgelegd in een verwerkersovereenkomst tussen Ctrl PPC en Opdrachtgever.
 * **Als verwerkingsverantwoordelijke.** Voor de gegevens die wij verzamelen over Opdrachtgever zelf en diens gebruikers (accountgegevens, facturatiegegevens, gebruik van het Platform) en over bezoekers van onze website, zijn wij zelf **verwerkingsverantwoordelijke**.
 
-Dit statement beschrijft beide rollen. Waar relevant, is aangegeven in welke hoedanigheid wij optreden.
+Dit beleid beschrijft beide rollen. Waar relevant, is aangegeven in welke hoedanigheid wij optreden.
 
 ## 2. Welke gegevens verwerken wij, en op welke grondslag
 
@@ -21,95 +23,145 @@ Dit statement beschrijft beide rollen. Waar relevant, is aangegeven in welke hoe
 
 | Gegevens | Doel | Grondslag |
 |---|---|---|
-| Naam, e-mailadres, rol/functie van gebruikers binnen het account | Aanmaken en beheren van accounts, authenticatie, toegangscontrole per bureau/klant | Uitvoering van de overeenkomst (art. 6 lid 1 sub b AVG) |
+| Naam, e-mailadres, rol van gebruikers binnen het account | Aanmaken en beheren van accounts, inloggen, toegangscontrole per bureau en klant | Uitvoering van de overeenkomst (art. 6 lid 1 sub b AVG) |
 | Inlog- en sessiegegevens | Beveiliging, voorkomen van misbruik, foutopsporing | Gerechtvaardigd belang (art. 6 lid 1 sub f AVG): een werkend en veilig platform |
-| Bedrijfsgegevens (bedrijfsnaam, adres, KvK, BTW-nummer) | Facturatie en fiscale/administratieve verplichtingen | Uitvoering van de overeenkomst en wettelijke verplichting (art. 6 lid 1 sub b en c AVG) |
+| Wat gebruikers zelf in het Platform invoeren: vragen in de chat, notities, taken en geüploade bestanden | Leveren van de functies waarvoor zij zijn ingevoerd | Uitvoering van de overeenkomst (art. 6 lid 1 sub b AVG) |
+| Bedrijfsgegevens van Opdrachtgever (bedrijfsnaam, adres, KvK- en btw-nummer) | Facturatie en fiscale en administratieve verplichtingen | Uitvoering van de overeenkomst en wettelijke verplichting (art. 6 lid 1 sub b en c AVG) |
 
 ### 2.2 Gegevens verwerkt namens Opdrachtgever (wij: verwerker)
 
-Via de door Opdrachtgever gekoppelde advertentieaccounts halen wij, met de door Opdrachtgever verstrekte API-autorisatie, campagne- en accountdata op bij **Google Ads, Meta (Facebook/Instagram) Ads en LinkedIn Ads**. Dit betreft in de kern **geaggregeerde, campagnegerichte prestatiedata**: vertoningen, klikken, kosten, conversies, doelgroep­segmenten (bijvoorbeeld op functieniveau of senioriteit, zoals aangeleverd door het advertentieplatform zelf, altijd op segment- en nooit op individueel niveau) en vergelijkbare statistieken.
+Via de advertentie- en analyseaccounts die Opdrachtgever koppelt, halen wij met de autorisatie van Opdrachtgever campagne- en accountdata op bij **Google Ads, Microsoft Advertising, Meta (Facebook/Instagram) Ads en LinkedIn Ads**, en, als Opdrachtgever die koppelt, bij **Google Analytics 4** en **Google Search Console**. Waar Ctrl PPC dat heeft ingericht, lezen wij met een eigen koppeling van Ctrl PPC (niet via de koppeling van het bureau) ook productgegevens uit **Google Merchant Center**. Dit betreft in de kern **geaggregeerde, campagnegerichte prestatiedata**: vertoningen, klikken, kosten, conversies, conversiewaarde, doelgroepsegmenten (altijd op segment- en nooit op individueel niveau, zoals het advertentieplatform ze aanlevert) en vergelijkbare statistieken, met de namen en instellingen van campagnes, advertentiegroepen, zoekwoorden en advertenties.
 
-* Deze data betreft in de regel **geen tot individuele consumenten herleidbare persoonsgegevens**: advertentieplatformen leveren doorgaans geaggregeerde cijfers op campagne-, advertentiegroep- of doelgroepsegmentniveau, niet op het niveau van een geïdentificeerd of identificeerbaar natuurlijk persoon. Dit geldt ook voor leadformulier-data van LinkedIn: wij lezen uitsluitend het aantal openingen en inzendingen per formulier, geen namen of contactgegevens van individuele leads.
-* Voor zover in specifieke gevallen toch persoonsgegevens onderdeel zijn van deze dataset (bijvoorbeeld een contactpersoon vermeld in klantnotities die Opdrachtgever zelf invoert), verwerken wij deze **uitsluitend in opdracht van en volgens instructies van Opdrachtgever**, als verwerker. De grondslag voor deze verwerking berust bij Opdrachtgever als verwerkingsverantwoordelijke.
-* Wij gebruiken deze data uitsluitend om de Dienst aan Opdrachtgever te leveren, en niet voor eigen doeleinden, behoudens geaggregeerde en/of geanonimiseerde statistiek zoals toegelicht in paragraaf 2.4.
-* De autorisatie (koppeling) die Opdrachtgever aan ons verleent, wordt niet als leesbare tekst opgeslagen: het toegangstoken zelf staat in een aparte, versleutelde kluis (zie paragraaf 7), niet in dezelfde tabel als de campagnedata.
+* Deze data betreft in de regel **geen tot individuele consumenten herleidbare persoonsgegevens**. Twee uitzonderingen noemen wij uitdrukkelijk. **Zoektermen** zijn de woorden die mensen in een zoekmachine intypten; daarin kan in uitzonderlijke gevallen een naam of ander persoonsgegeven staan. De **wijzigingsgeschiedenis** van een Google Ads-account bevat het e-mailadres van de gebruiker die een wijziging deed. Van LinkedIn-leadformulieren lezen wij uitsluitend het aantal openingen en inzendingen per formulier, geen namen of contactgegevens van leads.
+* Voor zover persoonsgegevens onderdeel zijn van deze dataset, verwerken wij die **uitsluitend in opdracht van en volgens instructies van Opdrachtgever**, als verwerker. De grondslag voor deze verwerking berust bij Opdrachtgever als verwerkingsverantwoordelijke.
+* Wij gebruiken deze data uitsluitend om de Dienst aan Opdrachtgever te leveren, en niet voor eigen doeleinden, behoudens geaggregeerde statistiek zoals toegelicht in paragraaf 2.4.
+* Wij lezen alleen. Ctrl PPC wijzigt, maakt of verwijdert niets in een gekoppeld advertentieaccount; aanbevelingen voert Opdrachtgever zelf uit.
+* De autorisatie (koppeling) die Opdrachtgever verleent, wordt niet als leesbare tekst opgeslagen: het toegangstoken staat in een aparte, versleutelde kluis (zie paragraaf 8), niet in dezelfde tabel als de campagnedata.
 
 ### 2.3 Gebruik van AI-modellen bij analyse en advisering
 
-Het Platform gebruikt taalmodellen om op basis van de in 2.2 genoemde geaggregeerde prestatiedata analyses, samenvattingen, hypotheses en aanbevelingen te genereren. Deze modellen worden ontsloten via **OpenRouter**, dat als routeringslaag fungeert naar onderliggende modelaanbieders (afhankelijk van de taak, onder meer aanbieders van Claude-, Gemini- en Grok-achtige modellen).
+Het Platform gebruikt taalmodellen om op basis van de in 2.2 genoemde data analyses, samenvattingen, hypotheses en aanbevelingen te schrijven en om vragen in de chat te beantwoorden. Deze modellen worden ontsloten via **OpenRouter**, een routeringsdienst die elke aanroep doorstuurt naar een modelaanbieder (zie paragraaf 6).
 
-* Aan deze modellen wordt de geaggregeerde campagnedata, en géén los daarvan bewaarde consumentidentiteit, ter beschikking gesteld ten behoeve van het genereren van de analyse.
-* Voor zover een AI-modelprovider daarbij optreedt als (sub)verwerker in de zin van de AVG, is dit opgenomen in ons subverwerkersoverzicht (paragraaf 5). Wij streven ernaar uitsluitend providers in te schakelen die contractueel toezeggen klantdata niet te gebruiken voor het trainen van hun modellen; dit wordt per daadwerkelijk actieve provider bevestigd en is op verzoek in te zien, in plaats van hier als vaststaand gegeven te worden gepresenteerd.
-* Door AI gegenereerde output is per definitie een geautomatiseerd gegenereerd advies. Er wordt geen besluit met rechtsgevolg of vergelijkbaar wezenlijk gevolg voor een natuurlijk persoon (in de zin van art. 22 AVG) op louter geautomatiseerde wijze genomen: de output betreft campagne-/marketingadvies aan een onderneming (Opdrachtgever), niet een geautomatiseerd besluit over een individuele betrokkene.
+* Wat een model krijgt: de cijfers, namen en instellingen van campagnes, advertentiegroepen, zoekwoorden, zoektermen en producten, de wijzigingsgeschiedenis van het account, de doelen van de klant, de naam van de klant, de vragen en eerdere berichten in de chat en, bij de analyse van Meta-advertenties, een afbeelding van de advertentie. E-mailadressen en geheimen (zoals sleutels) worden vóór verzending automatisch uit de tekst gehaald; andere inhoud wordt niet gemaskeerd.
+* Bij elke aanroep leggen wij aan OpenRouter op dat alleen aanbieders worden gebruikt die gegevens niet verzamelen of gebruiken voor training en die invoer en uitvoer na verwerking niet routinematig bewaren (zero data retention). Een aanbieder kan invoer en uitvoer wel tijdelijk bewaren voor misbruikbewaking; niet om te trainen.
+* Ctrl PPC traint zelf geen AI-modellen met de gegevens van Opdrachtgever.
+* Door AI gegenereerde output is een geautomatiseerd gegenereerd advies. Er wordt geen besluit met rechtsgevolg of vergelijkbaar wezenlijk gevolg voor een natuurlijk persoon (in de zin van art. 22 AVG) op louter geautomatiseerde wijze genomen: de output betreft campagne- en marketingadvies aan een onderneming (Opdrachtgever), niet een besluit over een individuele betrokkene.
 
-### 2.4 Product- en dienstverbetering
+### 2.4 Productverbetering en geaggregeerde statistiek
 
-Wij kunnen geaggregeerde en waar mogelijk geanonimiseerde gebruiksstatistieken (bijvoorbeeld: welke onderdelen van het Platform worden gebruikt, foutmeldingen, prestatiemetingen van het Platform zelf) gebruiken om de Dienst te verbeteren, op grond van ons gerechtvaardigd belang (art. 6 lid 1 sub f AVG) bij een goed functionerend product. Dit betreft geen analyse van de inhoud van klantcampagnes voor doeleinden buiten de dienstverlening aan de betreffende Opdrachtgever.
+Wij kunnen geaggregeerde en waar mogelijk geanonimiseerde gebruiksstatistieken (bijvoorbeeld: welke onderdelen van het Platform worden gebruikt, foutmeldingen, kosten en duur van analyses) gebruiken om de Dienst te verbeteren, op grond van ons gerechtvaardigd belang (art. 6 lid 1 sub f AVG) bij een goed functionerend product.
+
+Daarnaast gebruiken wij prestatiecijfers van alle gekoppelde accounts samen voor **benchmarks** die wij in het Platform aan bureaus tonen, en voor **platformbrede totalen** op onze website. Een benchmark tonen wij alleen als de groep groot genoeg is (een minimumaantal accounts van een minimumaantal verschillende bureaus), zodat geen bureau, klant of account herleidbaar is. De totalen op de website zijn alleen sommen en aantallen (zoals het totale advertentiebudget en het aantal actieve klanten), zonder naam of id van een bureau, klant of account. Dit betreft geen analyse van de inhoud van klantcampagnes voor doeleinden buiten de dienstverlening.
 
 ### 2.5 Websitebezoekers
 
-Voor de publieke website (bijvoorbeeld de pagina's over prijzen, blog en contact) verwerken wij beperkte technische en analytische gegevens (zoals IP-adres, browsertype en bezochte pagina's), voor zover van toepassing via cookies zoals toegelicht in paragraaf 9. Grondslag: toestemming (voor niet-noodzakelijke cookies) respectievelijk gerechtvaardigd belang (voor strikt noodzakelijke, functionele cookies).
+Op de publieke website (bijvoorbeeld de pagina's over prijzen, de blog en dit privacybeleid) gebruiken wij geen analytische of marketingcookies en geen trackingscripts van derden. Onze hostingdienst verwerkt bij elk bezoek technische gegevens (zoals IP-adres, browsertype en de opgevraagde pagina) om de pagina uit te leveren en misbruik te voorkomen; grondslag: gerechtvaardigd belang (art. 6 lid 1 sub f AVG). Vraagt u via het demoformulier een demo aan, dan bewaren wij uw naam, e-mailadres en, als u die invult, uw bedrijf en bericht, om uw aanvraag op te volgen; grondslag: gerechtvaardigd belang, op uw eigen verzoek.
 
 ## 3. Herkomst van de gegevens
 
-* Accountgegevens: rechtstreeks verstrekt door Opdrachtgever bij aanmelding en gebruik van het Platform.
-* Campagne- en prestatiedata: opgehaald bij Google Ads, Meta en LinkedIn, op basis van de autorisatie (OAuth-koppeling) die Opdrachtgever aan Ctrl PPC verleent.
+* Accountgegevens: rechtstreeks verstrekt door Opdrachtgever en diens gebruikers bij aanmelding en gebruik van het Platform.
+* Campagne- en prestatiedata: opgehaald bij Google Ads, Microsoft Advertising, Meta en LinkedIn (en, als gekoppeld, Google Analytics 4 en Google Search Console), op basis van de autorisatie die Opdrachtgever aan Ctrl PPC verleent; productgegevens uit Google Merchant Center via een koppeling van Ctrl PPC zelf.
 * Facturatiegegevens: rechtstreeks verstrekt door Opdrachtgever.
+* Demo-aanvragen: door uzelf ingevuld op de website.
 
-## 4. Geen verkoop van gegevens
+## 4. Gegevens uit Google-API's (Google user data)
 
-Wij verkopen persoonsgegevens niet aan derden en gebruiken de via het Platform verwerkte campagnedata niet voor advertentiedoeleinden van onszelf of van andere klanten.
+Deze paragraaf geldt voor alle gegevens die Ctrl PPC via Google-API's ontvangt nadat een gebruiker daarvoor in het toestemmingsscherm van Google toestemming gaf. Hij gaat voor op wat elders in dit beleid algemener staat.
 
-## 5. Subverwerkers en doorgifte buiten de EER
+**Limited Use.** Ctrl PPC's use and transfer of information received from Google APIs to any other app will adhere to the [Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy), including the Limited Use requirements. In het Nederlands: ons gebruik van gegevens uit Google-API's, en de doorgifte daarvan aan een andere app, volgt de Google API Services User Data Policy, inclusief de eisen voor beperkt gebruik (Limited Use).
 
-Voor de uitvoering van de Dienst maken wij gebruik van de volgende categorieën subverwerkers:
+**Welke toegang wij vragen.** Een gebruiker van het bureau met het recht om koppelingen te beheren (de rollen Admin en IT) koppelt Google Ads op de pagina Instellingen in het Platform ("Verbinden met Google Ads"). Wij vragen daarbij de Google Ads-scope "adwords"; de Google Ads API kent geen smallere of alleen-lezen-scope. Google Analytics 4 en Google Search Console koppelt een bureau desgewenst apart, met een alleen-lezen-scope. Google Merchant Center valt niet onder deze koppeling (paragraaf 2.2).
 
-| Subverwerker (categorie) | Functie | Locatie / doorgiftemechanisme |
+**Welke gegevens wij lezen.** Ctrl PPC leest uitsluitend. Uit Google Ads lezen wij:
+
+* de lijst van Google Ads-accounts waartoe het gekoppelde Google-account toegang heeft, met account-id, accountnaam, valuta en tijdzone;
+* prestatierapporten (vertoningen, klikken, kosten, conversies, conversiewaarde, vertoningsaandeel) per account, campagne, advertentiegroep, zoekwoord, advertentie, assetgroep, product, land en regio, en doelgroepsegment;
+* de namen, status, budgetten en biedstrategieën van campagnes, de teksten en eindadressen van advertenties, zoekwoorden en uitsluitingen (ook gedeelde uitsluitingslijsten), en conversieacties;
+* assets (afbeeldingen, video's en teksten, met hun adressen) met hun prestaties, en de plaatsingen: de websites, apps en video's waar advertenties werden getoond;
+* zoektermen met hun prestaties, en de zoektermcategorieën van Performance Max;
+* bij elke synchronisatie de wijzigingen in het account van de laatste 14 dagen (wijzigingsgeschiedenis), inclusief het e-mailadres van de gebruiker die een wijziging deed.
+
+Uit Google Analytics 4 en Google Search Console lezen wij, als die gekoppeld zijn, geaggregeerde rapporten over bezoeken, conversies en zoekprestaties van de website van de klant, waaronder de zoekopdrachten en pagina's uit Search Console.
+
+**Waarvoor.** Uitsluitend om de functies van het Platform voor het bureau dat koppelde te leveren en te verbeteren: de dagelijkse synchronisatie naar de dashboards van zijn klanten (zoals Overzicht, Campagnes en Prognose), het portfolio-overzicht, rapporten en de geschreven analyses en aanbevelingen die het bureau start. Ctrl PPC schrijft nooit iets naar Google Ads: er worden geen campagnes, budgetten of biedingen gewijzigd. Wij gebruiken Google-gebruikersgegevens niet voor advertenties, verkopen ze niet en geven ze niet door aan databrokers of informatiehandelaren.
+
+**Met wie wij ze delen.** In het Platform zijn de gegevens bestemd voor de gebruikers van het bureau dat koppelde en de klantgebruikers die dat bureau uitnodigt; de platformbeheerders van Ctrl PPC hebben er voor beheer en ondersteuning ook toegang toe (zie "Wie ze inziet"). Daarnaast verwerken uitsluitend de dienstverleners uit paragraaf 6 ze in onze opdracht, onder hun verwerkersvoorwaarden, voor zover dat nodig is voor deze functies: hosting, database en back-ups, en de AI-verwerking die de analyses schrijft op basis van campagnedata. In geaggregeerde vorm tellen de cijfers mee in benchmarks, alleen voor groepen die groot genoeg zijn, en in de platformbrede totalen op onze website, alleen als sommen en aantallen zonder naam of id (paragraaf 2.4). Verder delen wij ze alleen als de wet ons daartoe verplicht, of als onderdeel van een fusie of overname, met voorafgaande toestemming van de gebruiker.
+
+**Geen modeltraining.** Ctrl PPC gebruikt Google-gebruikersgegevens niet om AI- of machine-learningmodellen te ontwikkelen, te verbeteren of te trainen, en stuurt ze alleen naar modelaanbieders die ze niet voor training gebruiken (paragraaf 2.3).
+
+**Wie ze inziet.** Medewerkers van Ctrl PPC lezen Google-gebruikersgegevens alleen met uitdrukkelijke toestemming van de gebruiker (bijvoorbeeld bij een supportvraag), als dat nodig is voor de beveiliging (zoals het onderzoeken van een fout of misbruik), om aan de wet te voldoen, of in geaggregeerde en geanonimiseerde vorm voor de interne bedrijfsvoering. Technisch hebben de platformbeheerders van Ctrl PPC toegang tot de gegevens van alle bureaus, waaronder een intern overzicht van alle klanten met hun naam, kosten en resultaten.
+
+**Opslag en beveiliging.** De database staat in de EU (Ierland). De nachtelijke back-ups worden op servers van GitHub in de Verenigde Staten gemaakt en daar versleuteld maximaal 35 dagen bewaard (paragraaf 6). Om het Platform sneller te laden, bewaart uw browser een kopie van onder meer de lijst met advertentieaccounts (paragraaf 10). Het vernieuwingstoken van de koppeling staat versleuteld in een aparte kluis en wordt alleen aan de serverkant gebruikt, voor het bureau dat koppelde.
+
+**Bewaartermijn.** De zoektermrapporten uit de synchronisatie brengen wij automatisch terug tot de laatste twee maanden met data (paragraaf 7). De overige gegevens uit Google, waaronder zoektermen die in een analyse of voorstel staan, bewaren wij zolang de overeenkomst met het bureau loopt, zodat historische vergelijkingen mogelijk blijven, tenzij het bureau eerder om verwijdering vraagt. Het token bewaren wij tot het bureau ontkoppelt.
+
+**Ontkoppelen en intrekken.** Een gebruiker van het bureau met het recht om koppelingen te beheren kan de koppeling op elk moment verbreken op de pagina Instellingen, met de knop "Ontkoppelen". Het opgeslagen token wordt dan direct uit onze kluis verwijderd, zodat wij via die toestemming niets meer kunnen ophalen. U kunt de toegang van Ctrl PPC daarnaast altijd zelf intrekken in uw Google-account, via [myaccount.google.com/permissions](https://myaccount.google.com/permissions); doe dat als u zeker wilt zijn dat de toestemming ook bij Google is ingetrokken. Trekt u de toegang alleen bij Google in, dan werkt het token niet meer; wij verwijderen het als het bureau ontkoppelt of op verzoek. Heeft een adverteerder in Google Ads zelf toegang verleend aan het manageraccount van Ctrl PPC, dan staat die toegang los van de koppeling in Instellingen: die beheert u in Google Ads, en ontkoppelen in Ctrl PPC beëindigt hem niet. Gegevens die al zijn gesynchroniseerd, blijven na het ontkoppelen bewaard tot het bureau om verwijdering vraagt of de overeenkomst eindigt.
+
+**Verwijderen.** Wilt u dat wij gesynchroniseerde Google-gegevens verwijderen, mail dan naar [E-MAILADRES] met de betreffende accounts. Wij verwijderen ze binnen één maand, met uitzondering van de adviesgeschiedenis (paragraaf 7), die wij bij het einde van de overeenkomst verwijderen. Kopieën in onze versleutelde back-ups verdwijnen daarna automatisch, uiterlijk 35 dagen later.
+
+## 5. Geen verkoop van gegevens
+
+Wij verkopen persoonsgegevens en gegevens uit gekoppelde platforms niet aan derden en gebruiken de via het Platform verwerkte campagnedata niet voor advertentiedoeleinden van onszelf of van andere klanten.
+
+## 6. Dienstverleners (subverwerkers) en doorgifte buiten de EER
+
+Voor de uitvoering van de Dienst maken wij gebruik van de volgende dienstverleners:
+
+| Dienstverlener | Functie | Locatie |
 |---|---|---|
-| Database-, authenticatie- en opslaginfrastructuur (Supabase) | Opslag van accountgegevens, campagnedata, gegenereerde analyses en bestanden; beheer van inloggegevens; versleutelde opslag van API-toegangstokens | [REGIO BEVESTIGEN — EU-regio indien geconfigureerd; zo niet: doorgifte buiten de EER op basis van Standard Contractual Clauses] |
-| Hostingplatform webapplicatie (Vercel) | Hosten en uitleveren van het Platform, uitvoeren van de dagelijkse synchronisatie | [REGIO/SCC'S BEVESTIGEN] |
-| AI-modelrouteringsdienst (OpenRouter) | Routeert analysetaken naar het voor die taak geschikte model | Verwerking (mogelijk) buiten de EER; doorgifte op basis van Standard Contractual Clauses c.q. een passend beschermingsniveau, te bevestigen |
-| Onderliggende modelaanbieders, geraadpleegd via OpenRouter (o.a. Anthropic-, Google- en xAI-modellen, afhankelijk van de aard van de analysetaak) | Genereren van analysetekst, samenvattingen en gestructureerde bevindingen op basis van geaggregeerde campagnedata | Verwerking (mogelijk) buiten de EER, per aanbieder te bevestigen |
-| Google Ads, Meta Ads, LinkedIn Ads | Bron van de campagne- en advertentieprestatiedata die Opdrachtgever laat koppelen | Treden hier niet op als onze subverwerker, maar als platform waarop Opdrachtgever (of diens klant) zelf verwerkingsverantwoordelijke is; wij lezen deze data uit met de door Opdrachtgever verleende autorisatie. Voor Google Ads geldt dat de leestoegang loopt via één technische koppeling op accountniveau van Ctrl PPC (een "manageraccount"), niet via een los token per Opdrachtgever |
+| Supabase (Supabase Inc.) | Database, authenticatie en bestandsopslag; versleutelde opslag van koppeltokens | [SUPABASE-REGIO] |
+| Vercel (Vercel Inc.) | Hosten en uitleveren van website en Platform; uitvoeren van de serverfuncties, waaronder de dagelijkse synchronisatie en de analyses | Serverfuncties: [VERCEL-REGIO]. Het wereldwijde netwerk van Vercel levert pagina's uit vanaf een locatie dicht bij de bezoeker en verwerkt daarbij technische verzoekgegevens, ook buiten de EER |
+| OpenRouter (OpenRouter Inc.) | Routeert elke AI-aanroep naar een modelaanbieder die aan onze instellingen uit paragraaf 2.3 voldoet | Buiten de EER, onder meer de Verenigde Staten |
+| Modelaanbieders, via OpenRouter: Google Cloud (Vertex AI), Amazon Web Services (Bedrock) en aanbieders van open modellen met een endpoint zonder gegevensopslag | Schrijven analysetekst, samenvattingen en gestructureerde bevindingen op basis van de invoer uit paragraaf 2.3 | Per aanroep gekozen door OpenRouter; verwerking kan buiten de EER plaatsvinden, onder meer in de Verenigde Staten |
+| GitHub (GitHub Inc.) | Maakt en bewaart de nachtelijke back-ups van de database: versleuteld opgeslagen, maximaal 35 dagen. Tijdens het maken en tijdens de maandelijkse herstelproef worden de gegevens op servers van GitHub verwerkt | Verenigde Staten |
 
-Met alle subverwerkers die persoonsgegevens buiten de Europese Economische Ruimte verwerken, zijn passende waarborgen overeengekomen (zoals de Standard Contractual Clauses van de Europese Commissie). Een actueel, volledig overzicht van subverwerkers, inclusief de op dat moment daadwerkelijk actieve modelaanbieders, is op verzoek beschikbaar via [E-MAILADRES].
+Welke modelaanbieder een analyse uitvoerde, leggen wij per aanroep vast; op verzoek laten wij dat zien. Voor doorgifte naar landen buiten de Europese Economische Ruimte steunen wij op de waarborgen in de verwerkersvoorwaarden van deze partijen: de standaardcontractbepalingen van de Europese Commissie en, waar een partij daaronder is gecertificeerd, het EU-VS Data Privacy Framework.
 
-## 6. Bewaartermijnen
+Google Ads, Google Analytics, Google Search Console, Google Merchant Center, Microsoft Advertising, Meta en LinkedIn zijn als bron van de data geen subverwerker van ons: het zijn de platforms waarop Opdrachtgever (of diens klant) zelf verwerkingsverantwoordelijke is, en wij lezen daar met de autorisatie die Opdrachtgever verleent. Een actueel overzicht van onze dienstverleners is op verzoek beschikbaar via [E-MAILADRES].
 
-Wij bewaren persoonsgegevens niet langer dan noodzakelijk voor de doeleinden waarvoor zij zijn verzameld. Hieronder staat zowel wat automatisch is ingeregeld als wat op dit moment nog op aanvraag verloopt — wij beloven hier niet meer dan wat het Platform daadwerkelijk doet.
+## 7. Bewaartermijnen
 
-* **Zoektermdata (Google Ads)**: enige categorie met een **automatische, doorlopende bewaartermijn**: maximaal twee maanden, gerekend vanaf de meest recente maand waarvan Opdrachtgever data heeft (niet vanaf een vaste kalenderdatum, zodat een tijdelijk stilstaande koppeling niet leidt tot het verlies van de enige nog beschikbare data). Oudere zoektermregels worden automatisch verwijderd bij elke nieuwe synchronisatie.
-* **Overige campagne- en accountdata, gegenereerde analyses en rapportages**: bewaard gedurende de looptijd van de overeenkomst met Opdrachtgever, zodat historische trends en jaar-op-jaar-vergelijkingen beschikbaar blijven. Voor deze categorieën bestaat vandaag **geen geautomatiseerde verwijdering na afloop van de overeenkomst**; verwijdering vindt plaats op verzoek van Opdrachtgever, en in elk geval bij formele beëindiging van de overeenkomst binnen een door Partijen af te spreken termijn.
-* **Wijzigingsgeschiedenis van hypotheses en trackrecord-events**: bewust **niet** onderworpen aan verwijdering of wijziging zolang de overeenkomst loopt — dit is een append-only geschiedenis die de betrouwbaarheid van eerdere adviezen aantoonbaar maakt, technisch afgedwongen zodat ook per ongeluk overschrijven niet mogelijk is. Bevat geen persoonsgegevens van individuen; is gekoppeld aan klant-/campagneniveau.
+Wij bewaren persoonsgegevens niet langer dan noodzakelijk voor de doeleinden waarvoor zij zijn verzameld. Hieronder staat zowel wat automatisch is ingeregeld als wat op aanvraag verloopt; wij beloven hier niet meer dan wat het Platform daadwerkelijk doet.
+
+* **Zoektermrapporten (Google Ads)**: een **automatische, doorlopende bewaartermijn**. De tabellen met losse zoektermen uit de synchronisatie worden bij elke synchronisatie teruggebracht tot de laatste twee maanden waarvan Opdrachtgever data heeft, gerekend vanaf de meest recente maand met data (niet vanaf een vaste kalenderdatum, zodat een tijdelijk stilstaande koppeling niet leidt tot het verlies van de enige nog beschikbare data). Komt er geen synchronisatie meer, bijvoorbeeld na ontkoppelen, dan blijven die laatste twee maanden staan tot verwijdering op verzoek of het einde van de overeenkomst. Zoektermen op andere plekken (zoektermanalyses, voorstellen en geschreven analyses waarin ze genoemd worden, de zoektermcategorieën van Performance Max, de zoektermen van Microsoft Advertising en de zoekopdrachten uit Google Search Console) vallen onder de volgende regel.
+* **Overige campagne- en accountdata van de gekoppelde platforms, waaronder de wijzigingsgeschiedenis van Google Ads, en gegenereerde analyses en rapportages**: bewaard gedurende de looptijd van de overeenkomst met Opdrachtgever, zodat historische trends en jaar-op-jaarvergelijkingen beschikbaar blijven. Voor deze categorieën is er vandaag **geen geautomatiseerde verwijdering**, ook niet na ontkoppelen; verwijdering vindt plaats op verzoek van Opdrachtgever, binnen één maand, en in elk geval bij beëindiging van de overeenkomst binnen een met Opdrachtgever overeengekomen termijn.
+* **Gebruikersaccounts, chatgesprekken, notities, taken en geüploade bestanden**: bewaard zolang het account en de overeenkomst lopen; verwijderd op verzoek, binnen één maand, en in elk geval bij beëindiging van de overeenkomst binnen een met Opdrachtgever overeengekomen termijn.
+* **Inlog-, sessie- en applicatielogs**: bewaard bij onze hosting- en databasedienstverleners (paragraaf 6), volgens de bewaartermijn die die dienstverleners hanteren.
+* **Koppeltokens**: bewaard tot Opdrachtgever ontkoppelt; dan direct verwijderd.
+* **Adviesgeschiedenis (wijzigingsgeschiedenis van hypotheses en trackrecord-events)**: bewust **niet** onderworpen aan verwijdering of wijziging zolang de overeenkomst loopt. Dit is een geschiedenis waaraan alleen kan worden toegevoegd, technisch afgedwongen, zodat de betrouwbaarheid van eerdere adviezen aantoonbaar blijft. Hij bevat cijfers en toelichtingen op klant- en campagneniveau; een toelichting kan zoektermen of campagnenamen bevatten. Bij het einde van de overeenkomst verwijderen wij hem.
 * **Facturatie- en administratieve gegevens**: bewaard gedurende de wettelijke fiscale bewaartermijn van zeven jaar (artikel 52 Algemene wet inzake rijksbelastingen).
-* **Gebruiksstatistieken van AI-modelaanroepen** (welk model, aantal tokens, kosten): bewaard voor kostenanalyse en verbetering van de Dienst. Bevat geen prompttekst of gegenereerde inhoud, uitsluitend telmetingen.
-* **Gegevens van proef-/demo-accounts**: uitsluitend fictieve, niet tot bestaande personen herleidbare gegevens; geen bewaartermijn van persoonsgegevens van toepassing.
+* **Gebruiksstatistieken van AI-modelaanroepen** (welk model en welke aanbieder, aantal tokens, kosten, duur): bewaard voor kostenanalyse en verbetering van de Dienst. Bevat geen prompttekst of gegenereerde inhoud, uitsluitend telmetingen.
+* **Demo-aanvragen via de website**: bewaard zolang nodig om de aanvraag op te volgen; er is geen automatische verwijdering, op verzoek verwijderen wij ze binnen één maand.
+* **Back-ups**: elke nacht een versleutelde back-up van de database, die automatisch na 35 dagen verdwijnt. Wat uit de database is verwijderd, staat dus uiterlijk 35 dagen later ook niet meer in een back-up.
+* **Gegevens van proef- en demo-accounts**: uitsluitend fictieve, niet tot bestaande personen herleidbare gegevens.
 
-Na het verstrijken van de toepasselijke bewaartermijn, of na een geldig verwijderingsverzoek, worden de gegevens verwijderd of onomkeerbaar geanonimiseerd. Wij werken toe naar bredere automatisering van bewaartermijnen voor de categorieën waar dat vandaag nog niet is ingeregeld.
+Na het verstrijken van de toepasselijke bewaartermijn, of na een geldig verwijderingsverzoek, worden de gegevens verwijderd of onomkeerbaar geanonimiseerd.
 
-## 7. Beveiliging
+## 8. Beveiliging
 
-Wij nemen passende technische en organisatorische maatregelen om persoonsgegevens te beschermen tegen verlies of onrechtmatige verwerking. Hieronder staat concreet wat daadwerkelijk is ingericht, per beveiligingsdomein — en, waar van toepassing, wat nog in ontwikkeling is. Wij kiezen ervoor hier specifiek en verifieerbaar te zijn in plaats van algemene geruststellingen te geven.
+Wij nemen passende technische en organisatorische maatregelen om persoonsgegevens te beschermen tegen verlies of onrechtmatige verwerking. Hieronder staat concreet wat daadwerkelijk is ingericht, en wat nog geen formeel proces is.
 
-**Toegangsbeheer.** Toegang tot klantdata is op databaseniveau afgeschermd per bureau/organisatie (row-level security): een gebruiker kan uitsluitend rijen opvragen die aan zijn eigen organisatie zijn gekoppeld, afgedwongen door de database zelf en niet alleen door de applicatielaag. Dit is functioneel getest met twee afzonderlijke, daadwerkelijk ingelogde gebruikers van verschillende organisaties. Toegang binnen een organisatie is bovendien rolgebonden (beheerder, specialist, viewer, met elk een eigen rechtenset).
+**Toegangsbeheer.** Toegang tot klantdata is op databaseniveau afgeschermd per bureau (row-level security): een gebruiker kan uitsluitend rijen opvragen die aan zijn eigen organisatie zijn gekoppeld, afgedwongen door de database zelf en niet alleen door de applicatie. Dit wordt getoetst met twee afzonderlijke, echt ingelogde gebruikers van verschillende organisaties. De uitzondering zijn de platformbeheerders van Ctrl PPC, die voor beheer en ondersteuning toegang hebben tot alle bureaus (paragraaf 4). Toegang binnen een organisatie is bovendien rolgebonden (onder meer admin, marketeer, IT en meekijker, elk met een eigen rechtenset).
 
-**Verplichte authenticatie.** Het Platform wordt uitgebreid met verplichte sessie-authenticatie voor elke pagina en API-aanroep die klantdata ontsluit; deze functionaliteit is gebouwd en getest en wordt gefaseerd geactiveerd.
+**Verplichte authenticatie.** Elke pagina en elke API-aanroep van het Platform die klantdata ontsluit, vereist een ingelogde sessie. Deze controle staat altijd aan; alleen de publieke websitepagina's zijn zonder inloggen bereikbaar.
 
-**Geheimenbeheer.** Toegangstokens naar gekoppelde advertentieplatformen worden niet als leesbare tekst in de reguliere database opgeslagen. Zij staan in een aparte, versleutelde kluis, benaderbaar via een streng afgebakende technische functie die uitsluitend het opslaan en ophalen van één specifiek geheim toestaat — niet het doorzoeken van de kluis als geheel.
+**Geheimenbeheer.** Toegangstokens naar gekoppelde platforms worden niet als leesbare tekst in de reguliere database opgeslagen. Zij staan in een aparte, versleutelde kluis, benaderbaar via een streng afgebakende functie die uitsluitend het opslaan, ophalen en wissen van één specifiek geheim toestaat, niet het doorzoeken van de kluis als geheel.
 
 **Versleuteling in transit.** Al het dataverkeer tussen het Platform, de database en de gekoppelde diensten loopt via versleutelde verbindingen (TLS).
 
 **Onveranderlijke audittrail.** Voor de geschiedenis van hypotheses en aanbevelingen wordt op databaseniveau afgedwongen dat eenmaal vastgelegde events nooit gewijzigd of verwijderd kunnen worden, ook niet per ongeluk door de applicatie zelf.
 
+**Back-ups.** Elke nacht een versleutelde back-up van de database; elke maand een automatische herstelproef die controleert dat de back-up compleet terug te zetten is.
+
 **Wat op dit moment (nog) geen formeel, gedocumenteerd proces is:**
 
 * een vastgelegd incidentresponsplan met vaste meldingstermijnen bij een eventueel datalek;
 * een periodieke, gedocumenteerde risicoanalyse van de architectuur;
-* een formele, herhaalde beoordeling van subverwerkers op hun beveiligingsniveau (vandaag: vertrouwen op de eigen certificeringen en voorwaarden van de ingeschakelde partijen, niet op een eigen audit).
+* een formele, herhaalde beoordeling van dienstverleners op hun beveiligingsniveau (vandaag: vertrouwen op de eigen certificeringen en voorwaarden van de ingeschakelde partijen, niet op een eigen audit).
 
 Wij vermelden dit bewust in plaats van het weg te laten: onze technische maatregelen zijn concreet en verifieerbaar, maar vormen nog geen gecertificeerd managementsysteem. Opdrachtgevers voor wie dat een vereiste is, kunnen hierover contact opnemen via [E-MAILADRES].
 
-## 8. Uw rechten
+## 9. Uw rechten
 
 Voor zover Ctrl PPC ten aanzien van uw gegevens optreedt als verwerkingsverantwoordelijke (zie paragraaf 1), heeft u op grond van de AVG de volgende rechten:
 
@@ -127,23 +179,26 @@ Bent u gebruiker van het Platform via een Opdrachtgever (bijvoorbeeld als medewe
 
 Bent u van mening dat wij niet op de juiste wijze met uw persoonsgegevens omgaan? Dan heeft u het recht een klacht in te dienen bij de Autoriteit Persoonsgegevens (autoriteitpersoonsgegevens.nl).
 
-## 9. Cookies
+## 10. Cookies en lokale opslag
 
-Onze website maakt gebruik van [functionele/analytische/marketing — AANVULLEN NAAR WERKELIJK GEBRUIK] cookies. Strikt noodzakelijke cookies (bijvoorbeeld voor het functioneren van de inlogsessie) worden geplaatst op grond van ons gerechtvaardigd belang; overige cookies worden alleen geplaatst na uw toestemming, die u te allen tijde kunt intrekken via [COOKIEBANNER/INSTELLINGEN].
+De publieke website plaatst geen cookies, behalve de inlogsessie wanneer u via de inlogpagina inlogt, en laadt geen analytische of marketingscripts van derden. Lettertypen worden vanaf ons eigen domein geladen.
 
-## 10. Wijzigingen in dit Privacy Statement
+Het Platform gebruikt na het inloggen alleen functionele cookies, die nodig zijn voor wat u zelf doet:
 
-Wij kunnen dit Privacy Statement van tijd tot tijd aanpassen, bijvoorbeeld naar aanleiding van wijzigingen in de Dienst, in de ingeschakelde subverwerkers, of in de toepasselijke regelgeving. De actuele versie is steeds via het Platform en de website raadpleegbaar. Bij wezenlijke wijzigingen stellen wij Opdrachtgever daarvan Schriftelijk op de hoogte.
+* de inlogsessie, zolang u ingelogd bent;
+* een beveiligingscookie tijdens het koppelen van een advertentieplatform, die na tien minuten verloopt;
+* voorkeuren die u zelf kiest in het Platform (zoals de weergave, de gekozen periode en het tonen van de kanaalbalk), die een jaar worden bewaard.
 
-## 11. Contact
+Daarnaast bewaart het Platform in de lokale opslag van uw browser uw voorkeuren (zoals het thema en welke klanten u ziet) en, om sneller te laden, een kopie van onder meer de lijst met advertentieaccounts, de klantinstellingen (zoals doelen en de gekozen conversies) en welke taken u heeft afgevinkt. Omdat het uitsluitend functionele cookies en functionele opslag zijn, vragen wij daarvoor geen toestemming. U kunt cookies en lokale opslag altijd verwijderen via de instellingen van uw browser; voor de inlogsessie betekent dat dat u opnieuw moet inloggen.
 
-Voor vragen over dit Privacy Statement of de verwerking van uw persoonsgegevens:
+## 11. Wijzigingen in dit privacybeleid
 
-**[HANDELSNAAM/EENMANSZAAK]**
-[VESTIGINGSADRES]
+Wij kunnen dit privacybeleid van tijd tot tijd aanpassen, bijvoorbeeld naar aanleiding van wijzigingen in de Dienst, in de ingeschakelde dienstverleners, of in de toepasselijke regelgeving. De actuele versie staat steeds op ctrlppc.com/privacy, met een Engelse vertaling op ctrlppc.com/privacy/en, en is gelinkt onderaan elke pagina van de website, ook op de inlogpagina van het Platform. Bij verschil tussen beide versies gaat deze Nederlandse versie voor. Bij wezenlijke wijzigingen stellen wij Opdrachtgever daarvan schriftelijk, ook per e-mail, op de hoogte.
+
+## 12. Contact
+
+Voor vragen over dit privacybeleid of de verwerking van uw persoonsgegevens:
+
+**[AFZENDER]**
+[VESTIGINGSADRES][KVK-VERMELDING]
 [E-MAILADRES]
-KvK-nummer: [KVK-NUMMER]
-
----
-
-*[PLACEHOLDER — nog te bevestigen voor gebruik: hostingregio's van Supabase/Vercel en of doorgifte buiten de EER daadwerkelijk plaatsvindt; per daadwerkelijk actieve AI-modelprovider de contractuele trainingsuitsluiting; het daadwerkelijke cookiegebruik op de website. De overige technische beweringen in dit document (rolscheiding, geheimenkluis, zoektermretentie, audittrail) zijn geverifieerd tegen de actuele codebase en database op 20 augustus 2026 — bij een volgende materiële architectuurwijziging moet dit statement opnieuw tegen de code worden gelegd, niet stilzwijgend als nog kloppend worden aangenomen.]*
