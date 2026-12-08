@@ -42,6 +42,15 @@ function check(label: string, cond: boolean, detail = ""): void {
 // ── Een kleine DOM die zijn boom bijhoudt, zodat de getoonde tekst te lezen is ─────────────────
 // Elke klasse die ooit "opbouw" bevatte, wordt onthouden: de opbouw is een CSS-klasse.
 let opbouwGezien = false;
+// loadClientSettings (lib/client-settings.ts) vraagt client_settings alleen op als er een
+// browser-Supabase is (NEXT_PUBLIC_SUPABASE_URL/_ANON_KEY, gelezen bij het laden van lib/supabase.ts).
+// Zonder die variabelen (CI) geeft hij meteen de standaard terug: dan wordt de band meteen klaar en
+// faalde geval 3 ("de band was niet klaar") alleen in CI, op 8 december 2026. Vast gezet, niet ??=,
+// zodat de test overal hetzelfde draait; het netwerk is hieronder nep. Zoals in
+// lib/api/__blended_client_data_hook_test.ts. Moet vóór het laden van de hook (dynamische import in main).
+process.env.NEXT_PUBLIC_SUPABASE_URL = "http://localhost:54321";
+process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = "test-anon-key";
+
 const noteerKlasse = (v: string) => { if (/(^|\s)opbouw(\s|$)/.test(v)) opbouwGezien = true; };
 type Stijl = Record<string, unknown>;
 class N {
