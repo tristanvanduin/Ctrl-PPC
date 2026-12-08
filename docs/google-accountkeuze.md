@@ -17,7 +17,7 @@ in het kort, met waar en waarom de bouw ervan afwijkt, en de open vragen.
 |---|---|---|
 | (a) na koppelen | `app/api/oauth/[provider]/callback/route.ts` -> `bepaalMccNaKoppelen` | Leest het vorige MCC vóór `bewaarKoppeling` en geeft het mee (zodat een herkoppeling het niet stil wist). Daarna, alleen voor `google_ads`, de rechtstreeks toegankelijke klanten met het NIEUWE bureautoken; het besluit (`besluitMcc`) gaat als vaste waarde in `google_mcc=` in de redirect. |
 | (b) kiezen | `components/settings/google-accounts-sectie.tsx`, routes `/api/connections/google-ads/mcc` (GET, PUT) en `/api/connections/google-ads/accounts` (GET, POST) | Stap 1 het MCC (of geen MCC: een los account), stap 2 per account toevoegen als nieuwe klant, koppelen aan een bestaande rij `gads-<id>` zonder account, of overslaan. |
-| (c) synchroniseren | `planEersteSync` (`lib/sync/eerste-sync.ts`) in de POST van `/api/connections/google-ads/accounts`; bestaande `POST /api/sync` per klant; de nachtcron | Sinds 8 december 2026 krijgt een nieuwe klant (`toegevoegd`, `gekoppeld`) vanzelf een eerste sync. Vóór het antwoord: koppeling, bureau en lopende sync gecontroleerd en de plaats vastgelegd (eerst een sync_runs-rij, dan tellen); in `after()` de syncs zelf. Hoogstens 3 per aanvraag, 3 tegelijk platformbreed (2 per aanvraag), 6 per UTC-dag platformbreed samen met de handmatige syncs (quota: een sync van 13 maanden kost ~220 Google-operaties, Explorer 2.880 per dag), binnen de maxDuration van de route (300 s). Het antwoord noemt alleen wat echt loopt; de rest loopt mee in de nacht (stalest-first, nooit gesynct vooraan), met de reden. "Nu synchroniseren" per klant blijft (409 zolang er voor de klant al een sync loopt); "alle" alleen voor klanten die de server niet zelf inplande. |
+| (c) synchroniseren | `planEersteSync` (`lib/sync/eerste-sync.ts`) in de POST van `/api/connections/google-ads/accounts` en in de automatische stap (`automatischNaKoppelen`, POST `/api/connections/google-ads/automatisch`); bestaande `POST /api/sync` per klant; de nachtcron | Sinds 8 december 2026 krijgt een nieuwe klant (`toegevoegd`, `gekoppeld`) vanzelf een eerste sync. Vóór het antwoord: koppeling, bureau en lopende sync gecontroleerd en de plaats vastgelegd (eerst een sync_runs-rij, dan tellen); in `after()` de syncs zelf. Hoogstens 3 per aanvraag, 3 tegelijk platformbreed (2 per aanvraag), 6 per UTC-dag platformbreed samen met de handmatige syncs (quota: een sync van 13 maanden kost ~220 Google-operaties, Explorer 2.880 per dag), binnen de maxDuration van de route (300 s). Het antwoord noemt alleen wat echt loopt; de rest loopt mee in de nacht (stalest-first, nooit gesynct vooraan), met de reden. "Nu synchroniseren" per klant blijft (409 zolang er voor de klant al een sync loopt); "alle" alleen voor klanten die de server niet zelf inplande. |
 
 Nieuwe exports: `toegankelijkeKlanten` en `accountsOnderManager` in `lib/api/google-ads.ts`
 (`listAccessibleCustomers` blijft ongewijzigd), `zetKoppelingExternId` in `lib/tenancy/koppelingen.ts`
@@ -210,7 +210,7 @@ migratie 124 (NIET GEDRAAID). Tests: `lib/tenancy/__google_automatisch_test.ts`.
 OAuth-callback (ongewijzigd)        Instellingen (direct erna)                        Nacht
   bewaarKoppeling                     POST /api/connections/google-ads/automatisch      04:40 UTC /api/cron/google-ontdekking
   bepaalMccNaKoppelen (8 s)  ──▶      MCC nog leeg? opnieuw beslissen; ontdekking;      per bureau met actieve koppeling:
-  redirect google_mcc=<uitkomst>      directe sync (MAX_DIRECTE_SYNC, na elkaar)         ontdekking (aanleiding nacht)
+  redirect google_mcc=<uitkomst>      eerste sync: planEersteSync, in after()            ontdekking (aanleiding nacht)
                                                                                        05:00 UTC /api/sync/cron
 ```
 
@@ -310,25 +310,33 @@ Gemeten met de nep-API van de kettingtest (T-AQ1): een eerste sync (13 maanden, 
 verzoeken plus 1 per actieve PMax-campagne; een gewone nachtsync 44 plus 1 per PMax-campagne. Met marge en 20
 aangenomen PMax-campagnes: `OPERATIES_PER_SYNC` 284, `OPERATIES_PER_NACHTSYNC` 80. Daaruit:
 
-- `MAX_DIRECTE_SYNC` = 2 (20% van de dag): direct na het toevoegen synchroniseert de browser de twee duurste, na
-  elkaar; de rest gaat met de nacht mee, en de tekst zegt hoeveel nachten.
+- **De eerste sync overdag: één mechanisme.** Na automatisch toevoegen gaat de server via dezelfde
+  `planEersteSync` als na handmatig toevoegen (`lib/sync/eerste-sync.ts`, sinds de merge van 8 december 2026; de
+  eerdere reeks in de browser, hoogstens 2 na elkaar, is weg). `automatischNaKoppelen` geeft de toegevoegde
+  klanten, de duurste eerst (`eersteSyncVolgorde`); planEersteSync start er per aanvraag hoogstens 3, platformbreed
+  3 tegelijk en `OVERDAG_SYNCS_PER_DAG` = 6 per UTC-dag samen met de handmatige syncs, in `after()` van de route
+  (maxDuration 300 s; de ontdekking krijgt de eerste 100 s). Wat niet past, gaat met de reden naar de nacht; het
+  blok Automatisch zegt het met `eersteSyncTekst`. 's Nachts en bij een droge run plant de ontdekking geen eerste
+  sync: de nachtsync van 05:00 neemt ze mee.
 - `MAX_EERSTE_SYNCS_PER_NACHT` = 3 (30%): de nachtsync neemt platformbreed hoogstens drie NOOIT GEPROBEERDE
   klanten mee (`begrensEersteSyncs`, geen `last_successful_sync_at` en geen `last_sync_at`); de rest staat de
   volgende nacht weer vooraan. Een klant die al eens geprobeerd is maar nooit slaagde (of alleen deels: partial
   zet `last_successful_sync_at` niet) telt niet mee, anders namen dezelfde falende klanten elke nacht alle drie
   de plaatsen in en kwam een nieuwe klant nooit aan de beurt.
-- **Gedragswijziging van het handmatige scherm.** `syncBelofte` en "Nu synchroniseren (alle n)" volgen deze
-  grenzen: de knop voor alle nieuwe klanten staat er tot 2 (was 10), en vanaf 4 klanten belooft de tekst niet
-  meer "vannacht" maar "de komende nachten" (was 20). Bewust: anders belooft het scherm wat de quota niet
-  toelaat. Boven het maximum zegt de tekst "alle na elkaar kan tot 2" (de reeks loopt na elkaar).
+- **Gedragswijziging van het handmatige scherm.** `syncBelofte` en "Nu synchroniseren (alle n)" (alleen nog voor
+  klanten die de server niet zelf inplande) volgen deze grenzen: de knop voor alle nieuwe klanten staat er tot
+  `OVERDAG_SYNCS_PER_DAG` = 6 (was 10), en vanaf 4 klanten belooft de tekst niet meer "vannacht" maar "de
+  komende nachten" (was 20; ook in `eersteSyncTekst`). Bewust: anders belooft het scherm wat de quota niet
+  toelaat. Boven het maximum zegt de tekst "alle na elkaar kan tot 6" (de reeks loopt na elkaar).
 - `MAX_KOSTENCHECKS_PER_NACHT` = 150 (platformbreed), 150 per run per bureau; een RESOURCE_EXHAUSTED stopt de
   kostenchecks meteen.
 - `MAX_ONTDEK_OPERATIES_PER_NACHT` = 300: alle Google-operaties van de nachtelijke ontdekking samen, de lijsten
   (met MCC 1 per bureau, zonder MCC 1 plus 1 per bekeken account, tot `LIJST_MAX_OPERATIES` = 101) plus de
   kostenchecks. Een bureau start alleen als zijn duurste lijst nog past; de rest is "doorgeschoven".
-- `BESTAANDE_KLANTEN_BINNEN_QUOTA` = 14 (was 16 toen de lijsten niet meetelden): wat er dan overblijft voor de
-  gewone nachtsync van bestaande klanten, conservatief gerekend. Tristan Performance heeft er al 29 (bij 44
-  operaties zonder PMax past dat net). Zie open vraag A6.
+- `BESTAANDE_KLANTEN_BINNEN_QUOTA` = 0 (was 14 met de browserreeks van 2 per koppeling): wat er na 6 syncs
+  overdag, 3 eerste syncs per nacht en de ontdekking overblijft voor de gewone nachtsync van bestaande klanten,
+  conservatief gerekend (284 per eerste sync, 80 per nachtsync). Met de gemeten aantallen zonder PMax (219 en 44)
+  is het ongeveer 13. Tristan Performance heeft er al 29. **Besluit nodig**, zie open vraag A6.
 - De rem: een run (koppelen, MCC gewijzigd, Opnieuw zoeken) hoogstens eens per 10 minuten per bureau, voor elke
   aanleiding. De aanleiding komt uit de body; alleen wat de server zelf kan bewijzen gaat erlangs: `koppelen` als
   de koppeling vers is (`connected_at` of `last_refreshed_at` binnen 10 minuten) en er sinds die koppeling nog geen
@@ -361,14 +369,16 @@ aangenomen PMax-campagnes: `OPERATIES_PER_SYNC` 284, `OPERATIES_PER_NACHTSYNC` 8
   probeert opnieuw; de datum (`niet_actief` reden `kostenfout`) zet hem alleen achter de accounts die nog nooit of
   langer geleden gecontroleerd zijn. Een klant die al eens geprobeerd is maar nooit slaagde, telt niet meer als
   eerste sync in de nacht.
-- **A6. De quota.** De meting is met nep-data; een echt account met veel PMax-campagnes kost meer. De rekensom
-  laat met Explorer-toegang ruimte voor ongeveer 14 tot 29 bestaande klanten. Daarboven is Basic-toegang nodig.
-  Na de eerste nacht het verbruik in de Cloud Console naast 2.880 leggen. De lijsten van de NACHT staan sinds de
-  tweede review in de rekensom (`MAX_ONTDEK_OPERATIES_PER_NACHT`). NIET in de rekensom: (a) de directe sync is
-  per koppeling begrensd, niet per dag: twee bureaus die op één dag koppelen, gebruiken samen 2 x 2 x 284 = 1.136
-  operaties in plaats van 568; (b) overdag per run tot 2 x 101 lijstoperaties (zonder MCC vraagt het MCC-besluit
-  de lijst nog eens), 20 hiërarchievragen en 150 kostenchecks, door de rem hoogstens eens per 10 minuten per
-  bureau; (c) GET mcc en GET accounts zonder MCC: tot 101 per keer (open vraag 7 hierboven).
+- **A6. De quota.** De meting is met nep-data; een echt account met veel PMax-campagnes kost meer. Sinds de
+  merge met de eerste sync van main (dagplafond 6 syncs overdag, per UTC-dag, platformbreed) staat het overdag
+  per dag in de rekensom, niet meer per koppeling. Conservatief gerekend blijft er dan op Explorer-toegang GEEN
+  ruimte over voor de gewone nachtsync van bestaande klanten (`BESTAANDE_KLANTEN_BINNEN_QUOTA` = 0); met de
+  gemeten aantallen zonder PMax ongeveer 13, en Tristan Performance heeft er al 29. Richtingen: Basic-toegang,
+  het dagplafond overdag verlagen (`OVERDAG_SYNCS_PER_DAG`), of minder eerste syncs per nacht
+  (`EERSTE_SYNC_NACHT_AANDEEL`). Na de eerste nacht het verbruik in de Cloud Console naast 2.880 leggen. NIET in
+  de rekensom: (b) overdag per run tot 2 x 101 lijstoperaties (zonder MCC vraagt het MCC-besluit de lijst nog
+  eens), 20 hiërarchievragen en 150 kostenchecks, door de rem hoogstens eens per 10 minuten per bureau; (c) GET
+  mcc en GET accounts zonder MCC: tot 101 per keer (open vraag 7 hierboven).
 
 ### Alleen met server, browser of database te bewijzen
 
@@ -380,7 +390,9 @@ aangenomen PMax-campagnes: `OPERATIES_PER_SYNC` 284, `OPERATIES_PER_NACHTSYNC` 8
 3. De GAQL live: `customer_client` zonder WHERE onder een MCC met sub-MCC's, en `metrics.cost_micros FROM
    customer` met `segments.date BETWEEN` onder het MCC en rechtstreeks.
 4. Hiërarchie live: een sub-MCC onder een hoofd-MCC (`hoogste`), twee losse (`meeste_klanten`).
-5. De directe sync in de browser ("i van n"), elke `POST /api/sync` binnen 120 s.
+5. De eerste sync na automatisch toevoegen: in de Vercel-logs `[eerste-sync] bureau ...` na de POST automatisch,
+   en `sync_runs` met `triggered_by = 'eerste_sync'` voor hoogstens 3 klanten (de duurste), binnen de 300 s van
+   de route.
 6. De cron in de Vercel-logs om 04:40, daarna de nachtsync met de uitgestelde eerste syncs.
 7. 390 px op `/settings` met de lijsten "Niet actief", "Overgeslagen" en "Gemarkeerd"; `check-kaartoverloop.mjs` en de lint-ratel. Stap 2 (de handmatige keuze) toont geen accounts die
    al in "Niet actief" of "Overgeslagen" staan; het MCC staat alleen in het blok Automatisch.

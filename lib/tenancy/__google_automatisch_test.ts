@@ -37,12 +37,12 @@ import {
 } from "./google-accountkeuze";
 import {
   automatischNaKoppelen, beoordeelVoorAutomatisch, kostenVenster, leesAanleiding, ontdekAlleBureaus, ontdekGoogleAccounts,
-  planDirecteSync, keuzeBron, MAX_KOSTENCHECKS, type OntdekDeps, type OntdekUitkomst,
+  eersteSyncVolgorde, keuzeBron, MAX_KOSTENCHECKS, type OntdekDeps, type OntdekUitkomst,
 } from "./google-automatisch";
 import {
-  automatischFoutTekst, automatischSamenvatting, directeSyncTekst, mccBanner, mccKeuzeOpenNaKoppelen, mccKeuzeTekst,
-  moetAutomatischNaKoppelen, BESTAANDE_KLANTEN_BINNEN_QUOTA, DIRECTE_SYNC_AANDEEL, EERSTE_SYNC_NACHT_AANDEEL, GOOGLE_DAGQUOTA,
-  MAX_DIRECTE_SYNC, MAX_EERSTE_SYNCS_PER_NACHT, MAX_KOSTENCHECKS_PER_NACHT, OPERATIES_EERSTE_SYNC_GEMETEN,
+  automatischFoutTekst, automatischSamenvatting, mccBanner, mccKeuzeOpenNaKoppelen, mccKeuzeTekst,
+  moetAutomatischNaKoppelen, BESTAANDE_KLANTEN_BINNEN_QUOTA, EERSTE_SYNC_NACHT_AANDEEL, GOOGLE_DAGQUOTA,
+  MAX_SYNC_ALLE, OVERDAG_SYNCS_PER_DAG, MAX_EERSTE_SYNCS_PER_NACHT, MAX_KOSTENCHECKS_PER_NACHT, OPERATIES_EERSTE_SYNC_GEMETEN,
   LIJST_MAX_OPERATIES, MAX_ONTDEK_OPERATIES_PER_NACHT, inStapTwee, mccRegelTekst, overgeslagenReden, standSamenvatting, syncBelofte,
   OPERATIES_NACHTSYNC_GEMETEN, OPERATIES_PER_NACHTSYNC, OPERATIES_PER_PMAX_CAMPAGNE, OPERATIES_PER_SYNC,
 } from "./google-accountkeuze-tekst";
@@ -50,6 +50,7 @@ import { synckandidaten } from "./klanten";
 import { MCC_UITKOMSTEN } from "./google-accountkeuze";
 import { nepDb, type Rij } from "./__nep_db_google";
 import { zetMccKeuze } from "./google-geheugen";
+import { EERSTE_SYNC_MARGE_MS, EERSTE_SYNC_PER_DAG, EERSTE_SYNC_PER_KEER, type EersteSyncPlan } from "../sync/eerste-sync";
 
 const { check, uitslag } = maakCheck();
 const wortel = join(import.meta.dirname, "..", "..");
@@ -828,7 +829,7 @@ async function main(): Promise<void> {
     const bron = lees("components/settings/google-accounts-sectie.tsx");
     check("T-B15b stap 1 toont het MCC niet nog eens", !bron.includes("MCC:</span>") && bron.includes("mccRegelTekst("));
   }
-  check("T-B17 syncBelofte boven het maximum zegt 'na elkaar', niet 'tegelijk'", !syncBelofte(MAX_DIRECTE_SYNC + 3).includes("tegelijk") && syncBelofte(MAX_DIRECTE_SYNC + 3).includes("na elkaar"));
+  check("T-B17 syncBelofte boven het maximum zegt 'na elkaar', niet 'tegelijk'", !syncBelofte(MAX_SYNC_ALLE + 3).includes("tegelijk") && syncBelofte(MAX_SYNC_ALLE + 3).includes("na elkaar"));
 
   // ── Derde review (één blok per bevinding) ─────────────────────────────────
   console.log("\nT-C derde review");
@@ -961,35 +962,69 @@ async function main(): Promise<void> {
     check("T-AQ1 gewone nachtsync past in OPERATIES_NACHTSYNC_GEMETEN", nacht0 <= OPERATIES_NACHTSYNC_GEMETEN, `${nacht0}`);
     check("T-AQ1 de constanten liggen boven de meting (marge)", OPERATIES_PER_SYNC > eerste0 && OPERATIES_PER_NACHTSYNC > nacht0);
   }
-  check("T-AQ2 MAX_DIRECTE_SYNC tussen 1 en 5 en binnen zijn deel van de quota",
-    MAX_DIRECTE_SYNC >= 1 && MAX_DIRECTE_SYNC <= 5 && MAX_DIRECTE_SYNC * OPERATIES_PER_SYNC <= GOOGLE_DAGQUOTA * DIRECTE_SYNC_AANDEEL, String(MAX_DIRECTE_SYNC));
+  // De eerste sync: één mechanisme, planEersteSync (lib/sync/eerste-sync.ts), ook na het automatisch toevoegen.
+  check("T-AQ2 het dagplafond van de eerste sync is de waarde uit de quotasom (één bron)", EERSTE_SYNC_PER_DAG === OVERDAG_SYNCS_PER_DAG && MAX_SYNC_ALLE === OVERDAG_SYNCS_PER_DAG);
   {
     const twaalf = Array.from({ length: 12 }, (_, i) => ({ clientId: `gads-${7000000000 + i}`, customerId: String(7000000000 + i), naam: `K${i}`, kosten90dMicros: i * 1000 }));
-    const p = planDirecteSync(twaalf);
-    const duurste = [...twaalf].sort((x, y) => y.kosten90dMicros - x.kosten90dMicros).slice(0, MAX_DIRECTE_SYNC).map((x) => x.clientId);
-    check("T-AQ3 de duurste MAX_DIRECTE_SYNC eerst, op kosten aflopend; de rest later", JSON.stringify(p.directeSync) === JSON.stringify(duurste) && p.laterSync === 12 - MAX_DIRECTE_SYNC, JSON.stringify(p));
-    const leeg = planDirecteSync([]);
-    check("T-AQ4 leeg -> [] en 0", leeg.directeSync.length === 0 && leeg.laterSync === 0);
+    const v = eersteSyncVolgorde(twaalf);
+    const duurste = [...twaalf].sort((x, y) => y.kosten90dMicros - x.kosten90dMicros).map((x) => x.clientId);
+    check("T-AQ3 de volgorde voor planEersteSync: op kosten aflopend, alles als toegevoegd",
+      JSON.stringify(v.map((x) => x.clientId)) === JSON.stringify(duurste) && v.every((x) => x.uitkomst === "toegevoegd"), JSON.stringify(v.slice(0, 3)));
+    check("T-AQ4 leeg -> []", eersteSyncVolgorde([]).length === 0);
   }
   {
-    const x = ok(await nacht(nepDb(bureauMet([f])), deps({ onder: [K(a), K(b), K(c), K(f)] })));
-    check("T-AQ5 's nachts geen directe sync (de nachtsync neemt ze mee)", !!x && x.toegevoegd.length === 3 && x.directeSync.length === 0 && x.laterSync === 0, JSON.stringify(x));
+    let gepland = 0;
+    const x = ok(await nacht(nepDb(bureauMet([f])), deps({ onder: [K(a), K(b), K(c), K(f)], extra: { planEersteSync: async () => { gepland++; return { nu: [], nacht: [], redenen: [] }; } } })));
+    check("T-AQ5 's nachts geen eerste sync (de nachtsync van 05:00 neemt ze mee)",
+      !!x && x.toegevoegd.length === 3 && x.eersteSync.nu.length === 0 && x.eersteSync.nacht.length === 0 && gepland === 0, JSON.stringify(x));
   }
   {
-    const n = MAX_EERSTE_SYNCS_PER_NACHT;
-    check("T-AQ6 directeSyncTekst", directeSyncTekst(3, 0).includes("loopt nu") && directeSyncTekst(2, n).includes(`de andere ${n} vannacht`)
-      && directeSyncTekst(2, 40).includes("de komende nachten") && !directeSyncTekst(2, 40).includes("vannacht") && directeSyncTekst(0, 0) === "",
-      [directeSyncTekst(3, 0), directeSyncTekst(2, n), directeSyncTekst(2, 40)].join(" | "));
+    // Na koppelen (of Opnieuw zoeken): de toegevoegde klanten gaan naar planEersteSync, de duurste eerst, met het
+    // kader van de route; het plan staat in het antwoord.
+    const kosten: Record<string, number> = { [a]: 1_000_000, [b]: 9_000_000, [c]: 5_000_000 };
+    const gezien: { resultaten: string[]; startMs: number; maxDurationMs: number; agencyId: string }[] = [];
+    const naAfloop = () => {};
+    let naAfloopDoorgegeven = false;
+    const plan: EersteSyncPlan = { nu: [`gads-${b}`, `gads-${c}`], nacht: [`gads-${a}`], redenen: ["dagplafond"] };
+    const db = nepDb({ stand: [], koppelingen: [koppeling(A, { external_id: MCC, last_refreshed_at: new Date(NU.getTime() - 60_000).toISOString() })] });
+    const u = await automatischNaKoppelen(db as never, A, "koppelen", "u1", {
+      nu: NU, eersteSync: { startMs: 1000, maxDurationMs: 300_000, naAfloop },
+      deps: deps({ onder: [K(a), K(b), K(c)], kosten: async (_c, id) => kosten[id], extra: {
+        planEersteSync: async (_db, inp, na) => {
+          gezien.push({ resultaten: inp.resultaten.map((r) => r.clientId ?? ""), startMs: inp.startMs, maxDurationMs: inp.maxDurationMs, agencyId: inp.agencyId });
+          naAfloopDoorgegeven = na === naAfloop;
+          return plan;
+        },
+      } }),
+    });
+    check("T-AQ6 na koppelen: planEersteSync met de toegevoegde klanten op kosten aflopend, het kader van de route, en het plan in het antwoord",
+      u.ok && gezien.length === 1 && gezien[0].resultaten.join() === [b, c, a].map((id) => `gads-${id}`).join() && gezien[0].startMs === 1000
+        && gezien[0].maxDurationMs === 300_000 && gezien[0].agencyId === A && naAfloopDoorgegeven && JSON.stringify(u.eersteSync) === JSON.stringify(plan),
+      JSON.stringify([gezien, u.ok ? u.eersteSync : u]));
+    const db2 = nepDb({ stand: [], koppelingen: [koppeling(A, { external_id: MCC, last_refreshed_at: new Date(NU.getTime() - 60_000).toISOString() })] });
+    const u2 = await automatischNaKoppelen(db2 as never, A, "koppelen", "u1", {
+      nu: NU, eersteSync: { startMs: 1000, maxDurationMs: 300_000, naAfloop },
+      deps: deps({ onder: [K(a)], extra: { planEersteSync: async () => { throw new Error("kapot"); } } }),
+    });
+    check("T-AQ6b een fout in de planning maakt de toevoeging niet ongedaan: alles naar de nacht (planning)",
+      u2.ok && u2.toegevoegd.length === 1 && u2.eersteSync.nu.length === 0 && u2.eersteSync.nacht.join() === `gads-${a}` && u2.eersteSync.redenen.join() === "planning", JSON.stringify(u2));
   }
   {
-    const bron = lees("components/settings/google-accounts-sectie.tsx");
-    const reeks = bron.slice(bron.indexOf("async function directeSync("), bron.indexOf("async function voerAutomatischUit("));
-    check("T-AQ7 de directe reeks: for-lus met await synchroniseer, MAX_DIRECTE_SYNC, geen Promise.all",
-      /for \(let i = 0; i < lijst\.length; i\+\+\)/.test(reeks) && /await synchroniseer\(lijst\[i\]\)/.test(reeks) && reeks.includes("MAX_DIRECTE_SYNC") && !bron.includes("Promise.all"), reeks.slice(0, 200));
+    const route = zonderCommentaar(lees("app/api/connections/google-ads/automatisch/route.ts"));
+    const max = Number(/export const maxDuration\s*=\s*(\d+)/.exec(route)?.[1] ?? "0");
+    const sectie = lees("components/settings/google-accounts-sectie.tsx");
+    check("T-AQ7 één eerste sync: de route geeft after en zijn maxDuration door (ruimte voor een sync na de marge), de browser start geen reeks",
+      /import \{ after \} from "next\/server"/.test(route) && /eersteSync:\s*\{\s*startMs: start, maxDurationMs: maxDuration \* 1000, naAfloop: after\s*\}/.test(route)
+        && max * 1000 - EERSTE_SYNC_MARGE_MS - 100_000 >= 0 && max <= 600 && !/directeSync|MAX_DIRECTE_SYNC|reeksKlaar/.test(sectie)
+        && !/MAX_DIRECTE_SYNC|planDirecteSync/.test(zonderCommentaar(lees("lib/tenancy/google-automatisch.ts"))) && EERSTE_SYNC_PER_KEER >= 1,
+      String(max));
   }
-  check("T-AQ8 de rekensom past: directe + eerste syncs per nacht + ontdekking (lijsten en kostenchecks) + bestaande klanten <= 2.880",
-    BESTAANDE_KLANTEN_BINNEN_QUOTA >= 1 && EERSTE_SYNC_NACHT_AANDEEL + DIRECTE_SYNC_AANDEEL < 1 && MAX_ONTDEK_OPERATIES_PER_NACHT >= MAX_KOSTENCHECKS_PER_NACHT + LIJST_MAX_OPERATIES
-      && MAX_DIRECTE_SYNC * OPERATIES_PER_SYNC + MAX_EERSTE_SYNCS_PER_NACHT * OPERATIES_PER_SYNC + MAX_ONTDEK_OPERATIES_PER_NACHT + BESTAANDE_KLANTEN_BINNEN_QUOTA * OPERATIES_PER_NACHTSYNC <= GOOGLE_DAGQUOTA,
+  // De quotasom met het dagplafond van overdag. Met de conservatieve schatting blijft er voor bestaande klanten
+  // niets over (open vraag A6, besluit eigenaar); deze check toetst de som, niet dat er ruimte is.
+  check("T-AQ8 de rekensom: syncs overdag (dagplafond) + eerste syncs per nacht + ontdekking + bestaande klanten <= 2.880, en de rest klopt",
+    BESTAANDE_KLANTEN_BINNEN_QUOTA >= 0 && EERSTE_SYNC_NACHT_AANDEEL < 1 && MAX_ONTDEK_OPERATIES_PER_NACHT >= MAX_KOSTENCHECKS_PER_NACHT + LIJST_MAX_OPERATIES
+      && OVERDAG_SYNCS_PER_DAG * OPERATIES_PER_SYNC + MAX_EERSTE_SYNCS_PER_NACHT * OPERATIES_PER_SYNC + MAX_ONTDEK_OPERATIES_PER_NACHT + BESTAANDE_KLANTEN_BINNEN_QUOTA * OPERATIES_PER_NACHTSYNC <= GOOGLE_DAGQUOTA
+      && OVERDAG_SYNCS_PER_DAG * OPERATIES_PER_SYNC + MAX_EERSTE_SYNCS_PER_NACHT * OPERATIES_PER_SYNC + MAX_ONTDEK_OPERATIES_PER_NACHT + (BESTAANDE_KLANTEN_BINNEN_QUOTA + 1) * OPERATIES_PER_NACHTSYNC > GOOGLE_DAGQUOTA,
     `bestaand ${BESTAANDE_KLANTEN_BINNEN_QUOTA}`);
   {
     const laatste = new Map<string, string | null>([["k1", "2026-12-01"], ["n1", null], ["n2", null], ["k2", "2026-12-02"], ["n3", null]]);

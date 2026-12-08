@@ -6,8 +6,9 @@
 // start de eerste sync dus vanzelf, zonder dat de aanvraag van de gebruiker op de sync wacht.
 //
 // HOE. `planEersteSync` is de ENIGE ingang: de route die accounts vastlegt roept hem aan met de
-// uitkomsten van verwerkAccountKeuzes en `after` uit next/server. Een andere plek die accounts toevoegt
-// (de automatische MCC-keuze die parallel gebouwd wordt) roept dezelfde functie aan.
+// uitkomsten van verwerkAccountKeuzes en `after` uit next/server, en de automatische stap
+// (automatischNaKoppelen in lib/tenancy/google-automatisch.ts, POST /api/connections/google-ads/automatisch)
+// met de toegevoegde klanten, de duurste eerst. Er is geen tweede mechanisme (de browser start niets).
 //
 // Hij beslist IN de aanvraag, vóór het antwoord, wat er echt start (review 8 december 2026: eerst gaf hij
 // een plan terug en controleerde pas in after(); bij een bereikt dagplafond of een kapotte koppeling zei
@@ -54,11 +55,15 @@ import { verwerkGoogleToegang } from "./toegangsfout";
 import { googleToegangVoorBureau } from "@/lib/tenancy/credentials";
 import { klantVanId } from "@/lib/tenancy/klanten";
 import { logger } from "@/lib/logger";
+import { OVERDAG_SYNCS_PER_DAG } from "@/lib/tenancy/google-accountkeuze-tekst";
 
 /** Hoogstens zoveel eerste syncs per aanvraag (3 x ~220 operaties). */
 export const EERSTE_SYNC_PER_KEER = 3;
-/** Hoogstens zoveel syncs overdag per UTC-dag, platformbreed: eerste syncs plus handmatige (~1.300 van de 2.880 operaties). */
-export const EERSTE_SYNC_PER_DAG = 6;
+/**
+ * Hoogstens zoveel syncs overdag per UTC-dag, platformbreed: eerste syncs plus handmatige (~1.300 van de 2.880
+ * operaties). De waarde staat in google-accountkeuze-tekst.ts (OVERDAG_SYNCS_PER_DAG), waar de quotasom hem leest.
+ */
+export const EERSTE_SYNC_PER_DAG = OVERDAG_SYNCS_PER_DAG;
 /** Hoogstens zoveel eerste syncs tegelijk, platformbreed (over aanvragen heen). */
 export const EERSTE_SYNC_ACTIEF = 3;
 /** Zoveel tegelijk binnen één aanvraag. */

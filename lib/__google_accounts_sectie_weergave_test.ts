@@ -101,10 +101,10 @@ console.log("\nhet blok Automatisch (tweede review)");
     toegevoegd: [{ clientId: "gads-4000000001", customerId: "4000000001", naam: "A", kosten90dMicros: 1 }, { clientId: "gads-4000000002", customerId: "4000000002", naam: "B", kosten90dMicros: 1 }],
     kostenchecks: 2, lijstOperaties: 1, quotaOp: false, nietActief: 1, alKlant: 0, anderBureau: 0, handmatig: 0, overgeslagenDoorGebruiker: 0,
     nietAutomatisch: 0, uitgezet: 0, verdwenen: 0, gesloten: 0, hersteld: 0, nietGecontroleerd: 0, verdachtVerdwenen: 0, fouten: 0,
-    directeSync: ["gads-4000000001", "gads-4000000002"], laterSync: 0, ...extra,
+    eersteSync: { nu: ["gads-4000000001", "gads-4000000002"], nacht: [], redenen: [] }, ...extra,
   });
   const blok = (p: Partial<Parameters<typeof AutomatischMeldingen>[0]>) => renderToStaticMarkup(createElement(AutomatischMeldingen, {
-    antwoord: null, melding: null, stand: null, geheugen: true, mccNaam: "Hoofd (111-111-1111)", bezig: false, reeks: null, reeksKlaar: null, ...p,
+    antwoord: null, melding: null, stand: null, geheugen: true, mccNaam: "Hoofd (111-111-1111)", bezig: false, ...p,
   }));
   const herladen = blok({ stand });
   check("B9: na een herlading (geen vers antwoord) staat de samenvatting uit de stand er, met datum",
@@ -112,13 +112,17 @@ console.log("\nhet blok Automatisch (tweede review)");
   check("B9: zonder stand en zonder antwoord geen samenvatting", !blok({}).includes("data-automatisch-samenvatting"));
   const verdacht = blok({ stand: { ...stand, verdachtVerdwenen: 4 } });
   check("B3: de massarem uit de stand staat in Instellingen", verdacht.includes("data-verdacht-verdwenen") && verdacht.includes("4 van je klanten staan niet in de lijst"), verdacht);
-  const klaar = blok({ antwoord: antwoord(), reeksKlaar: { n: 2, mislukt: 1 } });
-  check("B12: na de reeks 'klaar', niet meer 'loopt nu'", klaar.includes("Eerste synchronisatie klaar voor 2 klanten (1 mislukt") && !klaar.includes("loopt nu"), klaar);
-  const loopt = blok({ antwoord: antwoord(), reeks: { i: 1, n: 2 } });
-  check("B12: tijdens de reeks 'loopt nu ... 1 van 2'", loopt.includes("loopt nu") && loopt.includes("1 van 2."), loopt);
+  // De eerste sync plant de server (planEersteSync); het blok zegt alleen wat er loopt en wat naar de nacht gaat.
+  const loopt = blok({ antwoord: antwoord() });
+  check("B12: de eerste sync loopt op de achtergrond (eersteSyncTekst), zonder reeks in de browser",
+    loopt.includes("data-eerste-sync") && loopt.includes("De eerste synchronisatie loopt nu op de achtergrond voor 2 klanten") && !loopt.includes("van 2."), loopt);
+  const nacht = blok({ antwoord: antwoord({ eersteSync: { nu: ["gads-4000000001"], nacht: ["gads-4000000002"], redenen: ["dagplafond"] } }) });
+  check("B12: wat naar de nacht gaat, met de reden", nacht.includes("1 andere klant volgt in de nachtelijke synchronisatie") && nacht.includes("handmatige synchronisaties tellen mee"), nacht);
+  const oud = blok({ antwoord: { ...antwoord(), eersteSync: undefined as never } });
+  check("B12: een oudere server zonder eersteSync: geen melding, geen fout", !oud.includes("data-eerste-sync") && oud.includes("data-automatisch-samenvatting"), oud);
   const teVroeg = blok({ antwoord: antwoord(), melding: { reden: "te_vroeg" } });
   check("B13: te_vroeg laat de vorige samenvatting staan, met de melding erbij",
-    teVroeg.includes("2 klanten automatisch toegevoegd") && teVroeg.includes("Er is net al gezocht") && teVroeg.includes("data-directe-sync"), teVroeg);
+    teVroeg.includes("2 klanten automatisch toegevoegd") && teVroeg.includes("Er is net al gezocht") && teVroeg.includes("data-eerste-sync"), teVroeg);
   const beperktMet = blok({ antwoord: antwoord({ beperkt: "geen_geheugen" }) });
   check("B14: beperkt met toevoegingen spreekt de samenvatting niet tegen", !beperktMet.includes("Nieuwe accounts komen er pas bij") && beperktMet.includes("Onthouden en &#x27;s nachts bijhouden"), beperktMet);
   const dbFout = blok({ antwoord: antwoord({ beperkt: "database_fout", toegevoegd: [] }) });

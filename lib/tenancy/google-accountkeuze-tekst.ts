@@ -87,12 +87,14 @@ const metMarge = (n: number) => Math.ceil(Math.ceil(n / 10) * 10 * 1.2);
 export const OPERATIES_PER_SYNC = metMarge(OPERATIES_EERSTE_SYNC_GEMETEN) + OPERATIES_PER_PMAX_CAMPAGNE * AANGENOMEN_PMAX_CAMPAGNES;
 /** Een gewone nachtsync van een bestaande klant, conservatief. */
 export const OPERATIES_PER_NACHTSYNC = metMarge(OPERATIES_NACHTSYNC_GEMETEN) + OPERATIES_PER_PMAX_CAMPAGNE * AANGENOMEN_PMAX_CAMPAGNES;
-/** Het deel van de dagquota voor de directe eerste sync na koppelen (in de browser, na elkaar). */
-export const DIRECTE_SYNC_AANDEEL = 0.2;
+/**
+ * Hoogstens zoveel syncs overdag per UTC-dag, platformbreed: de eerste syncs op de achtergrond (na handmatig én
+ * automatisch toevoegen) plus de handmatige syncs (POST /api/sync). Het dagplafond van lib/sync/eerste-sync.ts
+ * (EERSTE_SYNC_PER_DAG) IS deze waarde; hij staat hier zodat de quotasom hieronder en de pagina hem kunnen lezen.
+ */
+export const OVERDAG_SYNCS_PER_DAG = 6;
 /** Het deel van de dagquota voor eerste syncs in de nachtsync (platformbreed, lib/sync/cron-planning.ts). */
 export const EERSTE_SYNC_NACHT_AANDEEL = 0.3;
-/** Hoogstens zoveel accounts synchroniseren direct na het automatisch toevoegen; de rest gaat met de nacht mee. */
-export const MAX_DIRECTE_SYNC = Math.max(1, Math.min(5, Math.floor((GOOGLE_DAGQUOTA * DIRECTE_SYNC_AANDEEL) / OPERATIES_PER_SYNC)));
 /** Hoogstens zoveel nooit gesynchroniseerde klanten per nacht, platformbreed (app/api/sync/cron). */
 export const MAX_EERSTE_SYNCS_PER_NACHT = Math.max(1, Math.floor((GOOGLE_DAGQUOTA * EERSTE_SYNC_NACHT_AANDEEL) / OPERATIES_PER_SYNC));
 /** Hoogstens zoveel kostenchecks per nacht, platformbreed (app/api/cron/google-ontdekking); één per account. */
@@ -105,19 +107,26 @@ export const LIJST_MAX_OPERATIES = 101;
  */
 export const MAX_ONTDEK_OPERATIES_PER_NACHT = 300;
 /**
- * Wat er na de directe sync, de eerste syncs van de nacht en de ontdekking (lijsten plus kostenchecks) over is,
- * gedeeld door een gewone nachtsync: zoveel bestaande Google-klanten passen er platformbreed in de
- * Explorer-quota. Daarboven is Basic-toegang nodig (docs/google-accountkeuze.md, open vraag A6). NIET in deze
- * som: de directe sync is per koppeling begrensd, niet per dag (twee bureaus die op één dag koppelen, gebruiken
- * samen twee keer MAX_DIRECTE_SYNC), en de lijsten, kostenchecks en hiërarchievragen overdag (per run hoogstens
- * LIJST_MAX_OPERATIES x 2 + MAX_KOSTENCHECKS + 20, door de knoprem hoogstens eens per 10 minuten per bureau).
+ * Wat er na de syncs overdag (het dagplafond), de eerste syncs van de nacht en de ontdekking (lijsten plus
+ * kostenchecks) over is, gedeeld door een gewone nachtsync: zoveel bestaande Google-klanten passen er
+ * platformbreed in de Explorer-quota. Met de conservatieve schatting (OPERATIES_PER_SYNC, 20 PMax-campagnes
+ * aangenomen) is dat 0: het dagplafond van 6 (lib/sync/eerste-sync.ts) en 3 eerste syncs per nacht nemen samen
+ * al bijna de hele dag. Met de gemeten aantallen zonder PMax (219 en 44) blijft er ruimte voor ongeveer 13. Dat
+ * is een besluit voor de eigenaar (docs/google-accountkeuze.md, open vraag A6): Basic-toegang, of minder eerste
+ * syncs per dag of per nacht. NIET in deze som: de lijsten, kostenchecks en hiërarchievragen overdag (per run
+ * hoogstens LIJST_MAX_OPERATIES x 2 + MAX_KOSTENCHECKS + 20, door de knoprem hoogstens eens per 10 minuten per
+ * bureau).
  */
-export const BESTAANDE_KLANTEN_BINNEN_QUOTA = Math.floor(
-  (GOOGLE_DAGQUOTA - MAX_DIRECTE_SYNC * OPERATIES_PER_SYNC - MAX_EERSTE_SYNCS_PER_NACHT * OPERATIES_PER_SYNC - MAX_ONTDEK_OPERATIES_PER_NACHT) / OPERATIES_PER_NACHTSYNC,
-);
+export const BESTAANDE_KLANTEN_BINNEN_QUOTA = Math.max(0, Math.floor(
+  (GOOGLE_DAGQUOTA - OVERDAG_SYNCS_PER_DAG * OPERATIES_PER_SYNC - MAX_EERSTE_SYNCS_PER_NACHT * OPERATIES_PER_SYNC - MAX_ONTDEK_OPERATIES_PER_NACHT) / OPERATIES_PER_NACHTSYNC,
+));
 
-/** Tot hoeveel klanten "Nu synchroniseren (alle n)" aangeboden wordt: na elkaar, tot 120 s per stuk, binnen de quota. */
-export const MAX_SYNC_ALLE = MAX_DIRECTE_SYNC;
+/**
+ * Tot hoeveel klanten "Nu synchroniseren (alle n)" aangeboden wordt (alleen voor klanten die de server niet zelf
+ * inplande): na elkaar, tot 120 s per stuk. Handmatige syncs tellen mee in hetzelfde dagplafond; een reeks van
+ * meer dan dat plafond zou de quota van de nacht opmaken.
+ */
+export const MAX_SYNC_ALLE = OVERDAG_SYNCS_PER_DAG;
 /** Boven dit aantal belooft de tekst niet "vannacht": de nachtsync neemt hoogstens zoveel eerste syncs mee. */
 export const MAX_EEN_NACHT = MAX_EERSTE_SYNCS_PER_NACHT;
 
@@ -207,23 +216,6 @@ export function mccKeuzeTekst(bron: "automatisch" | "gebruiker" | null | undefin
   }
 }
 
-/** De wachttijd voor wat niet direct synchroniseert. */
-function nachtenTekst(later: number): string {
-  if (later <= MAX_EERSTE_SYNCS_PER_NACHT) return "vannacht (05:00 UTC)";
-  const nachten = Math.ceil(later / MAX_EERSTE_SYNCS_PER_NACHT);
-  return `de komende nachten (vanaf 05:00 UTC, ${MAX_EERSTE_SYNCS_PER_NACHT} per nacht, ongeveer ${nachten} nachten)`;
-}
-
-/** De regel over de eerste synchronisatie na het automatisch toevoegen. `n` loopt nu, `later` gaat met de nacht mee. */
-export function directeSyncTekst(n: number, later: number): string {
-  if (n <= 0 && later <= 0) return "";
-  const klanten = (k: number) => `${k} klant${k === 1 ? "" : "en"}`;
-  if (n <= 0) return `De eerste synchronisatie van ${klanten(later)} gaat ${nachtenTekst(later)}. Google staat per dag maar een beperkt aantal opvragingen toe; daarom niet alles tegelijk.`;
-  if (later <= 0) return `De eerste synchronisatie van ${klanten(n)} loopt nu, na elkaar. Laat deze pagina open; sluit je hem, dan gaat de rest vannacht (05:00 UTC) mee.`;
-  return `De eerste synchronisatie loopt nu voor ${klanten(n)}, na elkaar; de andere ${later} ${nachtenTekst(later)}. `
-    + "Google staat per dag maar een beperkt aantal opvragingen toe; daarom niet alles tegelijk.";
-}
-
 export interface AutomatischTelling {
   toegevoegd: number; nietActief: number; alKlant: number; anderBureau: number;
   verdwenen: number; gesloten: number; nietGecontroleerd: number;
@@ -287,15 +279,6 @@ export function beperktTekst(beperkt: "geen_geheugen" | "database_fout", toegevo
     return "Onthouden en 's nachts bijhouden kan pas na een aanpassing van de database; tot dan zoeken we niet zelf naar nieuwe accounts en kun je ze hieronder toevoegen.";
   }
   return automatischFoutTekst("geen_geheugen").tekst;
-}
-
-/** Na de directe reeks: wat er gebeurd is, en wat nog met de nacht meegaat. */
-export function directeSyncKlaarTekst(n: number, mislukt: number, later: number): string {
-  if (n <= 0) return "";
-  const klanten = `${n} klant${n === 1 ? "" : "en"}`;
-  const fout = mislukt > 0 ? ` (${mislukt} mislukt; die proberen we vannacht opnieuw)` : "";
-  const rest = later > 0 ? ` De andere ${later} gaan ${nachtenTekst(later)}.` : "";
-  return `Eerste synchronisatie klaar voor ${klanten}${fout}.${rest}`;
 }
 
 /**

@@ -12,7 +12,12 @@
 //     bepaalMccNaKoppelen        ──▶      POST /api/connections/google-ads/automatisch    GET /api/cron/google-ontdekking
 //     (8 s, verwerpt nooit)               automatischNaKoppelen: MCC nog leeg? opnieuw    ontdekAlleBureaus: per bureau
 //                                         beslissen, dan ontdekGoogleAccounts, dan de     ontdekGoogleAccounts (aanleiding
-//                                         directe sync (MAX_DIRECTE_SYNC, na elkaar)      nacht); 05:00 de nachtsync
+//                                         eerste sync via planEersteSync (lib/sync/       nacht); 05:00 de nachtsync
+//                                         eerste-sync.ts, in after() van de route)
+//
+// DE EERSTE SYNC. Er is er één: planEersteSync van lib/sync/eerste-sync.ts (dezelfde als na handmatig toevoegen,
+// met zijn plafonds: per aanvraag, tegelijk en per UTC-dag, gereserveerd in sync_runs). automatischNaKoppelen
+// geeft hem de toegevoegde klanten, de duurste eerst; wat er niet in past, neemt de nachtsync mee.
 //
 // DE CALLBACK BLIJFT ONGEWIJZIGD. De automatische stap is een APARTE aanvraag na de redirect: een fout hier
 // raakt de koppeling per constructie niet (geen markeerKoppelingFout, geen gedeelde catch, geen schrijfactie
@@ -65,7 +70,8 @@ import {
   isBeschermd, laatsteVan, leesGeheugen, leesLaatsteRuns, leesOntdekStand, schrijfGeheugen, zetOntdekPoging, zetOntdekStand, UIT_DE_SYNC,
   type Aanleiding, type GeheugenBron, type GeheugenLezing, type GeheugenReden, type GeheugenRij, type GeheugenStand, type MccReden, type OntdekStand,
 } from "./google-geheugen";
-import { LIJST_MAX_OPERATIES, MAX_DIRECTE_SYNC, MAX_KOSTENCHECKS_PER_NACHT, MAX_ONTDEK_OPERATIES_PER_NACHT } from "./google-accountkeuze-tekst";
+import { LIJST_MAX_OPERATIES, MAX_KOSTENCHECKS_PER_NACHT, MAX_ONTDEK_OPERATIES_PER_NACHT } from "./google-accountkeuze-tekst";
+import { planEersteSync, type EersteSyncDeps, type EersteSyncPlan } from "@/lib/sync/eerste-sync";
 
 export type { Aanleiding } from "./google-geheugen";
 
@@ -216,12 +222,18 @@ export function teMarkerenVerdwenen(
 
 export interface ToegevoegdAccount { clientId: string; customerId: string; naam: string; kosten90dMicros: number }
 
-/** De directe sync: de duurste eerst (die staan het eerst in beeld), hoogstens MAX_DIRECTE_SYNC; de rest vannacht. */
-export function planDirecteSync(toegevoegd: readonly ToegevoegdAccount[]): { directeSync: string[]; laterSync: number } {
-  const gesorteerd = [...toegevoegd].sort((a, b) =>
-    b.kosten90dMicros - a.kosten90dMicros || a.naam.localeCompare(b.naam, "nl") || a.clientId.localeCompare(b.clientId));
-  return { directeSync: gesorteerd.slice(0, MAX_DIRECTE_SYNC).map((a) => a.clientId), laterSync: Math.max(0, gesorteerd.length - MAX_DIRECTE_SYNC) };
+/**
+ * De volgorde voor de eerste sync: de duurste eerst (die staan het eerst in beeld), dan naam, dan id. Puur.
+ * planEersteSync neemt er per aanvraag de eerste EERSTE_SYNC_PER_KEER van; de rest gaat naar de nacht.
+ */
+export function eersteSyncVolgorde(toegevoegd: readonly ToegevoegdAccount[]): { uitkomst: "toegevoegd"; clientId: string }[] {
+  return [...toegevoegd]
+    .sort((a, b) => b.kosten90dMicros - a.kosten90dMicros || a.naam.localeCompare(b.naam, "nl") || a.clientId.localeCompare(b.clientId))
+    .map((a) => ({ uitkomst: "toegevoegd" as const, clientId: a.clientId }));
 }
+
+/** Geen eerste sync (de nacht, een droge run, of niets toegevoegd). */
+const GEEN_EERSTE_SYNC: EersteSyncPlan = { nu: [], nacht: [], redenen: [] };
 
 // ── De ontdekking ───────────────────────────────────────────────────────────
 
@@ -246,6 +258,19 @@ export interface OntdekDeps extends GoogleLijstDeps {
   koppelMoment?: (db: SupabaseClient, agencyId: string) => Promise<string | null>;
   /** De rem per serverproces zonder migratie 124 (agencyId -> epoch-ms van de laatste run); standaard gedeeld. */
   recenteRuns?: Map<string, number>;
+  /** Standaard planEersteSync (lib/sync/eerste-sync.ts), met deze deps. */
+  planEersteSync?: typeof planEersteSync;
+  eersteSyncDeps?: EersteSyncDeps;
+}
+
+/**
+ * Waar de eerste sync van de toegevoegde klanten in loopt: de start van de aanvraag, de maxDuration van de route
+ * en `naAfloop` (in een route `after` uit next/server). Zonder dit geen eerste sync (de nachtsync neemt ze mee).
+ */
+export interface EersteSyncKader {
+  startMs: number;
+  maxDurationMs: number;
+  naAfloop: (taak: () => Promise<void>) => void;
 }
 
 export interface OntdekSamenvatting extends Teller {
@@ -263,8 +288,12 @@ export interface OntdekSamenvatting extends Teller {
   lijstOperaties: number;
   /** Google gaf RESOURCE_EXHAUSTED: de kostenchecks zijn gestopt. */
   quotaOp: boolean;
-  directeSync: string[];
-  laterSync: number;
+  /**
+   * De eerste sync van de toegevoegde klanten (planEersteSync): wat nu op de achtergrond loopt en wat naar de
+   * nacht gaat, met de reden. Alleen na koppelen, Opnieuw zoeken of een MCC-wissel; 's nachts en droog leeg (de
+   * nachtsync van 05:00 neemt ze mee).
+   */
+  eersteSync: EersteSyncPlan;
 }
 
 export type OntdekFoutReden = "demo_bureau" | "mcc_kiezen" | "google_fout" | "database_fout" | "geen_geheugen" | "te_vroeg" | "koppeling";
@@ -525,12 +554,11 @@ async function ontdekIntern(db: SupabaseClient, agencyId: string, opties: Ontdek
   }
 
   const mccKeuze = stand && mccBron ? { bron: mccBron, reden: stand.mccReden } : null;
-  const plan = nacht ? { directeSync: [], laterSync: 0 } : planDirecteSync(toegevoegd);
   return {
     ok: true, droog,
     modus: lijst.modus, mcc: cred.mcc, mccKeuze, andereTopMccs: mccKeuze ? stand?.andereTopMccs ?? 0 : 0,
     geheugen: geheugen.ok, beperkt, toegevoegd, kostenchecks, lijstOperaties: lijst.operaties, quotaOp, ...teller,
-    directeSync: droog ? [] : plan.directeSync, laterSync: droog ? 0 : plan.laterSync,
+    eersteSync: GEEN_EERSTE_SYNC,
   };
 }
 
@@ -578,8 +606,9 @@ async function leesBureauSlug(db: SupabaseClient, agencyId: string): Promise<str
 
 /**
  * De stappen van POST automatisch: demo-bureau weigeren, de credentials, de knoprem, zo nodig het MCC
- * (opnieuw) bepalen, de ontdekking en het plan voor de directe sync. VERWERPT NOOIT. `deadlineMs` is één
- * deadline vanaf de start van de aanvraag (de route geeft 100 s binnen maxDuration 120).
+ * (opnieuw) bepalen, de ontdekking, en de eerste sync van wat er is toegevoegd (planEersteSync, de duurste
+ * eerst, in `eersteSync.naAfloop`). VERWERPT NOOIT. `deadlineMs` is de deadline van de ontdekking vanaf de start
+ * van de aanvraag (de route geeft 100 s); de eerste syncs lopen daarna binnen de maxDuration van de route.
  *
  * DE REM (quota: elke run kost lijstoperaties en tot MAX_KOSTENCHECKS kostenchecks, platformbreed 2.880 per
  * dag). De aanleiding komt uit de body en is dus niet te vertrouwen; de rem geldt voor ELKE aanleiding, behalve
@@ -596,7 +625,7 @@ export async function automatischNaKoppelen(
   agencyId: string,
   aanleiding: Exclude<Aanleiding, "nacht">,
   gebruikerId: string | null,
-  opties: { deps?: OntdekDeps; nu?: Date; deadlineMs?: number } = {},
+  opties: { deps?: OntdekDeps; nu?: Date; deadlineMs?: number; eersteSync?: EersteSyncKader } = {},
 ): Promise<OntdekUitkomst> {
   const deps = opties.deps ?? {};
   const nu = opties.nu ?? new Date();
@@ -665,7 +694,19 @@ export async function automatischNaKoppelen(
       if (u === "onbekend") return { ok: false, reden: "google_fout", error: "Google gaf nu geen accountlijst" };
       // automatisch: het MCC staat (ontdek leest de credentials opnieuw); geen: verder zonder MCC.
     }
-    return await ontdekGoogleAccounts(db, agencyId, { aanleiding, gebruikerId, nu, deadlineMs: deadline, deps });
+    const u = await ontdekGoogleAccounts(db, agencyId, { aanleiding, gebruikerId, nu, deadlineMs: deadline, deps });
+    if (!u.ok || u.droog || u.toegevoegd.length === 0 || !opties.eersteSync) return u;
+    // De eerste sync: dezelfde ingang als na handmatig toevoegen. Werpt niet; voor de zekerheid toch gevangen,
+    // want een fout hier mag de toevoegingen niet als mislukt melden.
+    const k = opties.eersteSync;
+    try {
+      const plan = await (deps.planEersteSync ?? planEersteSync)(
+        db, { agencyId, resultaten: eersteSyncVolgorde(u.toegevoegd), startMs: k.startMs, maxDurationMs: k.maxDurationMs }, k.naAfloop, deps.eersteSyncDeps,
+      );
+      return { ...u, eersteSync: plan };
+    } catch {
+      return { ...u, eersteSync: { nu: [], nacht: u.toegevoegd.map((t) => t.clientId), redenen: ["planning"] } };
+    }
   } catch {
     return { ok: false, reden: "database_fout" };
   }

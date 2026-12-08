@@ -1,20 +1,24 @@
 // De automatische stap na het koppelen van Google Ads (besluit eigenaar 8 december 2026): het MCC kiezen als
-// dat nog niet kon, de actieve accounts als klant van HET EIGEN bureau toevoegen, en zeggen welke accounts de
-// eerste synchronisatie nu krijgen. Alle regels staan in lib/tenancy/google-automatisch.ts; deze route doet
+// dat nog niet kon, de actieve accounts als klant van HET EIGEN bureau toevoegen, en hun eerste synchronisatie
+// inplannen met planEersteSync (lib/sync/eerste-sync.ts, dezelfde als na handmatig toevoegen): de syncs zelf lopen
+// in after(), na het antwoord, binnen de maxDuration van deze route. Alle regels staan in lib/tenancy/google-automatisch.ts; deze route doet
 // alleen HTTP. Het bureau komt uit de sessie (toegangGoogleAccountkeuze), nooit uit het verzoek; de body kent
 // alleen `aanleiding` uit een vaste set. Geen antwoord bevat een token of een ruwe Google-fout.
 //
 // Een fout van Google is een 200 met ok: false (de UI toont het als uitkomst, "vannacht opnieuw"), geen 502:
 // de koppeling zelf werkt. Deze route schrijft nooit naar agency_connections behalve via bepaalMccNaKoppelen
 // (het MCC, alleen als het nog leeg was), dus een fout hier maakt de koppeling niet kapot.
+import { after } from "next/server";
 import { getAuthUser } from "@/lib/auth/server";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { toegangGoogleAccountkeuze } from "@/lib/tenancy/google-accountkeuze";
 import { automatischNaKoppelen, leesAanleiding, leesAutomatischOverzicht } from "@/lib/tenancy/google-automatisch";
 
 export const dynamic = "force-dynamic";
-// Eén deadline van 100 s vanaf de start (zie POST); de rest is marge tot het einde van de functie.
-export const maxDuration = 120;
+// De ontdekking krijgt 100 s vanaf de start (zie POST). Daarna, in after(), de eerste syncs van de nieuwe klanten
+// (tot 120 s per stuk, twee tegelijk): een nieuwe start alleen zolang er EERSTE_SYNC_MARGE_MS (130 s) over is tot
+// deze maxDuration. 300 s, zoals de accounts-route: dan kan er tot 170 s na de start nog een sync beginnen.
+export const maxDuration = 300;
 
 const DEADLINE_MS = 100_000;
 
@@ -40,7 +44,10 @@ export async function POST(request: Request) {
   } catch {
     invoer = null; // geen body: handmatig
   }
-  const uit = await automatischNaKoppelen(db, toegang.agencyId, leesAanleiding(invoer), user?.id ?? null, { deadlineMs: start + DEADLINE_MS });
+  const uit = await automatischNaKoppelen(db, toegang.agencyId, leesAanleiding(invoer), user?.id ?? null, {
+    deadlineMs: start + DEADLINE_MS,
+    eersteSync: { startMs: start, maxDurationMs: maxDuration * 1000, naAfloop: after },
+  });
   if (!uit.ok && uit.reden === "koppeling") {
     return Response.json({ ok: false, reden: uit.reden, error: uit.error ?? null }, { status: uit.status ?? 409 });
   }

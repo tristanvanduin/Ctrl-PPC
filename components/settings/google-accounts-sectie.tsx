@@ -2,12 +2,15 @@
 
 // Google Ads-accounts: het MCC van de bureaukoppeling en welke accounts klanten van het bureau zijn. Sinds
 // 8 december 2026 gaat dat automatisch (besluit eigenaar): na het koppelen roept dit scherm zelf
-// POST /api/connections/google-ads/automatisch aan (lib/tenancy/google-automatisch.ts), toont het resultaat
-// in gewone taal, en start de eerste synchronisatie voor hoogstens MAX_DIRECTE_SYNC klanten, na elkaar (de
-// rest vannacht: de Google-quota). Handmatig blijft alles mogelijk: MCC wijzigen, toch toevoegen, niet
-// automatisch toevoegen, uitzetten en weer aanzetten. De regels staan in lib/tenancy/google-accountkeuze.ts
-// en google-automatisch.ts; dit is alleen het scherm. Een eerste synchronisatie gaat via de bestaande
-// POST /api/sync per klant, na elkaar (elke sync tot 120 s).
+// POST /api/connections/google-ads/automatisch aan (lib/tenancy/google-automatisch.ts) en toont het resultaat
+// in gewone taal. Handmatig blijft alles mogelijk: MCC wijzigen, toch toevoegen, niet automatisch toevoegen,
+// uitzetten en weer aanzetten. De regels staan in lib/tenancy/google-accountkeuze.ts en google-automatisch.ts;
+// dit is alleen het scherm.
+//
+// De eerste synchronisatie van een nieuwe klant start de SERVER, op één plek (planEersteSync in
+// lib/sync/eerste-sync.ts), na automatisch en na handmatig toevoegen; dit scherm toont alleen wat er loopt en
+// wat naar de nacht gaat (eersteSyncTekst). Alleen voor klanten die de server niet inplande, staat er nog een
+// knop "Nu synchroniseren" (POST /api/sync per klant, na elkaar).
 //
 // Opmaak voor 390 px: kaartjes in plaats van een tabel, alles flex-wrap/min-w-0/truncate, knoppen
 // w-full sm:w-auto, geen vaste breedtes. Een volle-breedte sectie onder het raster, niet in de
@@ -27,10 +30,10 @@ import type { AccountRegel, KeuzeResultaat, MccReden } from "@/lib/tenancy/googl
 import type { AutomatischOverzicht, OntdekSamenvatting } from "@/lib/tenancy/google-automatisch";
 import type { OntdekStand } from "@/lib/tenancy/google-geheugen";
 import {
-  automatischFoutTekst, automatischSamenvatting, beperktTekst, directeSyncKlaarTekst, directeSyncTekst,
+  automatischFoutTekst, automatischSamenvatting, beperktTekst,
   gemarkeerdReden, googleIdMetStreepjes, googleStatusLabel, inStapTwee, isGeslotenStatus, legeAccountsTekst, mccKeuzeTekst,
   mccRegelTekst, nietActiefReden, opslaanSamenvatting, overgeslagenReden, pastBijZoek, standSamenvatting, zoekveldNodig,
-  MAX_DIRECTE_SYNC, MAX_SYNC_ALLE, syncBelofte,
+  MAX_SYNC_ALLE, syncBelofte,
 } from "@/lib/tenancy/google-accountkeuze-tekst";
 
 interface MccData {
@@ -117,8 +120,6 @@ export function GoogleAccountsSectie({ openMccKeuze, automatischNaKoppelen = fal
   // run die niets deed (te_vroeg, mcc_kiezen, ...): zo wist "Opnieuw zoeken" binnen de rem de vorige uitkomst niet.
   const [automatisch, setAutomatisch] = useState<AutomatischOk | null>(null);
   const [automatischMelding, setAutomatischMelding] = useState<{ reden: string; error?: string | null } | null>(null);
-  // Na de directe reeks: hoeveel er liepen en hoeveel mislukten (de regel zegt dan niet meer "loopt nu").
-  const [reeksKlaar, setReeksKlaar] = useState<{ n: number; mislukt: number } | null>(null);
   const [automatischBezig, setAutomatischBezig] = useState(false);
   const [automatischFout, setAutomatischFout] = useState<string | null>(null);
   const [overzicht, setOverzicht] = useState<AutomatischOverzicht | null>(null);
@@ -342,23 +343,6 @@ export function GoogleAccountsSectie({ openMccKeuze, automatischNaKoppelen = fal
   const eersteSyncMelding = eersteSyncTekst(eersteSync.nu.length, eersteSync.nacht.length, eersteSync.redenen);
 
   // ── Automatisch ──────────────────────────────────────────────────────────
-  // De eerste synchronisatie van wat automatisch is toegevoegd: hoogstens MAX_DIRECTE_SYNC (Google-quota), na
-  // elkaar, nooit parallel. Verlaat de gebruiker de pagina, dan stopt de reeks: de rest gaat met de nacht mee.
-  async function directeSync(ids: readonly string[]) {
-    const lijst = ids.slice(0, MAX_DIRECTE_SYNC);
-    setReeksKlaar(null);
-    let mislukt = 0;
-    for (let i = 0; i < lijst.length; i++) {
-      if (!aanwezig.current) return;
-      setReeks({ i: i + 1, n: lijst.length });
-      const u = await synchroniseer(lijst[i]);
-      if (u.soort === "mislukt") mislukt++;
-    }
-    if (!aanwezig.current) return;
-    setReeks(null);
-    setReeksKlaar({ n: lijst.length, mislukt });
-  }
-
   async function voerAutomatischUit(aanleiding: "koppelen" | "mcc_gewijzigd" | "handmatig") {
     setAutomatischBezig(true);
     setAutomatischFout(null);
@@ -380,15 +364,15 @@ export function GoogleAccountsSectie({ openMccKeuze, automatischNaKoppelen = fal
     setAutomatischBezig(false);
     if (!antwoord) return;
     // Een geslaagde run vervangt de vorige uitkomst; een run die niets deed (te_vroeg, ...) is alleen een melding.
-    if (antwoord.ok) { setAutomatisch(antwoord); setAutomatischMelding(null); setReeksKlaar(null); }
+    if (antwoord.ok) { setAutomatisch(antwoord); setAutomatischMelding(null); }
     else setAutomatischMelding({ reden: antwoord.reden, error: antwoord.error ?? null });
     // De navigatie leest accounts: na een geforceerde herlading staan de nieuwe klanten in de zijbalk.
     if (antwoord.ok && antwoord.toegevoegd.length > 0) void laadKlanten({ forceer: true });
     // Een MCC staat (eventueel net automatisch gekozen): de keuzelijst dicht. Moet er gekozen worden: open.
     if (antwoord.ok && antwoord.mcc) setKeuzeOpen(false);
     if (!antwoord.ok && antwoord.reden === "mcc_kiezen") setKeuzeOpen(true);
+    // De eerste sync van de toegevoegde klanten plande de server al (planEersteSync); AutomatischMeldingen zegt wat.
     await laad();
-    if (antwoord.ok && antwoord.directeSync.length > 0) await directeSync(antwoord.directeSync);
   }
 
   // Na de callback (google_mcc automatisch/behouden/geen/onbekend) één keer per paginalading, na de eerste lading.
@@ -412,7 +396,17 @@ export function GoogleAccountsSectie({ openMccKeuze, automatischNaKoppelen = fal
       if (!res.ok) throw new Error(foutTekst(res, data));
       const r = ((data.resultaten as KeuzeResultaat[]) ?? [])[0];
       if (r) setResultaten((oud) => ({ ...oud, [customerId]: r }));
-      if (r?.uitkomst === "toegevoegd") void laadKlanten({ forceer: true });
+      if (r?.uitkomst === "toegevoegd") {
+        void laadKlanten({ forceer: true });
+        // "Toch toevoegen": de server plande de eerste sync (planEersteSync); stap 3 zegt wat er loopt.
+        const es = leesEersteSync(data.eersteSync);
+        if (r.clientId) setNieuweKlanten((oud) => [...oud.filter((k) => k.clientId !== r.clientId), { clientId: r.clientId!, naam: r.naam ?? r.clientId! }]);
+        if (es.nu.length > 0 || es.nacht.length > 0) {
+          setEersteSync((oud) => ({
+            nu: [...new Set([...oud.nu, ...es.nu])], nacht: [...new Set([...oud.nacht, ...es.nacht])], redenen: [...new Set([...oud.redenen, ...es.redenen])],
+          }));
+        }
+      }
     } catch (e) {
       setResultaten((oud) => ({ ...oud, [customerId]: { customerId, uitkomst: "fout", melding: e instanceof Error ? e.message : "Opslaan mislukt" } }));
     } finally {
@@ -480,7 +474,7 @@ export function GoogleAccountsSectie({ openMccKeuze, automatischNaKoppelen = fal
           )}
           <AutomatischMeldingen
             antwoord={automatisch} melding={automatischMelding} stand={overzicht?.stand ?? null} geheugen={overzicht ? overzicht.geheugen : null}
-            mccNaam={mccData.mcc ? mccNaam(mccData.mcc) : null} bezig={automatischBezig} reeks={reeks} reeksKlaar={reeksKlaar}
+            mccNaam={mccData.mcc ? mccNaam(mccData.mcc) : null} bezig={automatischBezig}
           />
           {automatischFout && <p className="text-xs text-red-700">{automatischFout}</p>}
 
@@ -696,7 +690,7 @@ function AutomatischLijst({ titel, open, children }: { titel: string; open: bool
  * (lib/__google_accounts_sectie_weergave_test.ts). Zonder vers antwoord komt de samenvatting uit de opgeslagen
  * stand (na een herlading, of na een nachtrun).
  */
-export function AutomatischMeldingen({ antwoord, melding, stand, geheugen, mccNaam, bezig, reeks, reeksKlaar }: {
+export function AutomatischMeldingen({ antwoord, melding, stand, geheugen, mccNaam, bezig }: {
   antwoord: AutomatischOk | null;
   melding: { reden: string; error?: string | null } | null;
   stand: OntdekStand | null;
@@ -704,8 +698,6 @@ export function AutomatischMeldingen({ antwoord, melding, stand, geheugen, mccNa
   geheugen: boolean | null;
   mccNaam: string | null;
   bezig: boolean;
-  reeks: { i: number; n: number } | null;
-  reeksKlaar: { n: number; mislukt: number } | null;
 }) {
   const samenvatting = antwoord
     ? automatischSamenvatting({ ...antwoord, toegevoegd: antwoord.toegevoegd.length }, mccNaam)
@@ -713,6 +705,9 @@ export function AutomatischMeldingen({ antwoord, melding, stand, geheugen, mccNa
   const verdacht = antwoord ? antwoord.verdachtVerdwenen : stand?.verdachtVerdwenen ?? 0;
   // geen_geheugen staat al hieronder als geheugen false is: niet twee keer.
   const fout = melding && !(melding.reden === "geen_geheugen" && geheugen === false) ? automatischFoutTekst(melding.reden, melding.error) : null;
+  // De eerste sync die de server voor de toegevoegde klanten plande (planEersteSync); een oudere server zonder veld: niets.
+  const es = antwoord ? leesEersteSync((antwoord as { eersteSync?: unknown }).eersteSync) : null;
+  const eersteSync = es ? eersteSyncTekst(es.nu.length, es.nacht.length, es.redenen) : null;
   return (
     <>
       {bezig && <p className="text-xs text-muted-foreground">Bezig met zoeken naar actieve accounts…</p>}
@@ -727,13 +722,7 @@ export function AutomatischMeldingen({ antwoord, melding, stand, geheugen, mccNa
         </p>
       )}
       {antwoord?.beperkt && <p className="text-xs text-amber-700" data-beperkt>{beperktTekst(antwoord.beperkt, antwoord.toegevoegd.length)}</p>}
-      {antwoord && antwoord.directeSync.length + antwoord.laterSync > 0 && (
-        <p className="text-xs text-brand-blue-ink" data-directe-sync>
-          {reeksKlaar
-            ? directeSyncKlaarTekst(reeksKlaar.n, reeksKlaar.mislukt, antwoord.laterSync)
-            : `${directeSyncTekst(antwoord.directeSync.length, antwoord.laterSync)}${reeks ? ` ${reeks.i} van ${reeks.n}.` : ""}`}
-        </p>
-      )}
+      {eersteSync && <p className="text-xs text-brand-blue-ink" data-eerste-sync>{eersteSync}</p>}
       {fout && <p className={`text-xs ${fout.let_op ? "text-amber-700" : "text-muted-foreground"}`} data-automatisch-melding>{fout.tekst}</p>}
       {geheugen === false && !antwoord?.beperkt && (
         <p className="text-xs text-amber-700">{automatischFoutTekst("geen_geheugen").tekst}</p>
