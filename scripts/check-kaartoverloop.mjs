@@ -31,7 +31,7 @@
 // betekenisloos en faalt dit script alsnog.
 
 import { chromium } from "playwright-core";
-import { INDELING_PROEFPAGINAS, EDITOR_PROEFPAGINA } from "./indeling-proefpaginas.mjs";
+import { INDELING_PROEFPAGINAS, EDITOR_PROEFPAGINA, KANAAL_PROEFPAGINAS, KANAAL_EDITOR_PROEFPAGINA } from "./indeling-proefpaginas.mjs";
 
 const BASIS = process.env.BASIS_URL ?? "http://localhost:3190";
 const KLANT = process.env.DEMO_CLIENT ?? "demo-greentech";
@@ -118,10 +118,12 @@ const KLANT_URL = `${BASIS}/client/${KLANT}?demo=1`;
 const SCHERMEN = [
   ["klanten", `${BASIS}/clients?demo=1`, []],
   ["overzicht", KLANT_URL, []],
-  ["google", KLANT_URL, [/^Google Ads$/]],
-  ["meta", KLANT_URL, [/^Meta$/]],
-  ["linkedin", KLANT_URL, [/^LinkedIn$/]],
-  ["microsoft", KLANT_URL, [/^Microsoft$/]],
+  // De kanaaltabbladen op de standaard vastgezet (fase 7): ?kanaalindeling=standaard geldt voor het
+  // kanaal dat na de klik getoond wordt, ook als er op de demo een eigen kanaalindeling staat.
+  ["google", `${KLANT_URL}&kanaalindeling=standaard`, [/^Google Ads$/]],
+  ["meta", `${KLANT_URL}&kanaalindeling=standaard`, [/^Meta$/]],
+  ["linkedin", `${KLANT_URL}&kanaalindeling=standaard`, [/^LinkedIn$/]],
+  ["microsoft", `${KLANT_URL}&kanaalindeling=standaard`, [/^Microsoft$/]],
   ["campagnes", KLANT_URL, [/^Campagnes$/]],
   ["prognose", KLANT_URL, [/^Prognose$/]],
   ["analyse", KLANT_URL, [/Analyse & advies/]],
@@ -141,6 +143,13 @@ const SCHERMEN = [
   // is dit scherm niet getoetst, en dat telt als bevinding.
   ...["oud", "nieuw"].map((weergave) =>
     [`overzicht ${weergave} ${EDITOR_PROEFPAGINA[0]}`, `${KLANT_URL}&weergave=${weergave}&${EDITOR_PROEFPAGINA[1]}`, [], EDITOR_PROEFPAGINA[2]]),
+  // De kanaaltabbladen per eigen indeling (fase 7), in beide weergaven: het raster op 1600 px. Let op
+  // de pacing (h-full in een halve cel) en de ringen.
+  ...["oud", "nieuw"].flatMap((weergave) => KANAAL_PROEFPAGINAS.map(([kanaal, naam, waarde]) =>
+    [`kanaal ${kanaal} ${weergave} indeling ${naam}`, `${KLANT_URL}&weergave=${weergave}&kanaal=${kanaal}&kanaalindeling=${encodeURIComponent(waarde)}`, []])),
+  // De kanaal-editor open, in beide weergaven.
+  ...["oud", "nieuw"].flatMap((weergave) => ["google", "meta", "linkedin", "microsoft"].map((kanaal) =>
+    [`kanaal ${kanaal} ${weergave} ${KANAAL_EDITOR_PROEFPAGINA[0]}`, `${KLANT_URL}&weergave=${weergave}&kanaal=${kanaal}&${KANAAL_EDITOR_PROEFPAGINA[1]}`, [], KANAAL_EDITOR_PROEFPAGINA[2]])),
 ];
 
 async function ga(p, url, klikken) {

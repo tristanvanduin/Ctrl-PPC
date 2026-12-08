@@ -33,16 +33,32 @@
 //
 // Ook het klantrapport leest hier (lib/client-reports/rapport-indeling.ts, leesIndelingBronnen):
 // dezelfde bronnen, zonder sessie.
+//
+// ── DE KANAALTABBLADEN (fase 7) ─────────────────────────────────────────────
+//
+//   kanalen                  de indelingen van de kanaaltabbladen (leesKanaalIndelingen), alleen met
+//                            `metKanalen` (de GET-route en de pagina; het klantrapport niet). Voor een
+//                            viewer al gefilterd (kanaalVoorKijker). Een leesfout maakt het antwoord
+//                            niet stuk: dan `kanalen: null`, en het Overzicht merkt er niets van.
+// De kanaallezing loopt GELIJK OP met die van het Overzicht, niet erna, en op de pagina met een eigen
+// race tegen dezelfde LEES_MS: een trage kanaalquery laat alleen `kanalen` weg (de browser vraagt het
+// antwoord dan zelf), nooit de indeling van het Overzicht (die verspringt anders van Standaard naar de
+// eigen indeling).
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { can, canAccessClient } from "@/lib/auth/roles";
 import { magBureau } from "@/lib/auth/bureaugrens";
 import type { AuthUser } from "@/lib/auth/server";
 import { magEigenIndeling } from "@/lib/chat/toegang";
-import { bureausVanKlanten, kiesBureau, leesBureaustandaarden, leesKeuzes, type OpgeslagenKeuze } from "./keuze-opslag";
+import type { Kanaal } from "@/lib/kanalen/beschikbaar";
+import {
+  bureausVanKlanten, kiesBureau, leesBureaustandaarden, leesKanaalBureaustandaarden, leesKanaalKeuzes, leesKeuzes, type OpgeslagenKeuze,
+} from "./keuze-opslag";
 import { kiesIndeling } from "./sjablonen";
 import { voorKijker, voorKijkerOfNiets } from "./kijker";
-import { GEEN_RECHTEN, type IndelingAntwoord, type IndelingRechten } from "./antwoord";
+import { KANAAL_TABS } from "./kanaal-catalogus";
+import { kiesKanaalIndeling, voorKijkerKanaal, type KanaalBlokInstelling } from "./kanaal-indeling";
+import { GEEN_RECHTEN, type IndelingAntwoord, type IndelingRechten, type KanaalIndelingenAntwoord } from "./antwoord";
 import { leesIndelingAi, magIndelingAiVoorKlant } from "./ai-vlag";
 
 export { GEEN_RECHTEN, type IndelingAntwoord, type IndelingRechten };
@@ -118,16 +134,61 @@ export async function leesIndelingBronnen(
   return { bronnen: { keuze, bureaustandaard, bureau, licentie, licentieGelezen: !!lic && !lic.error }, fout: null, onvolledig };
 }
 
+/**
+ * De indelingen van de kanaaltabbladen van één klant (fase 7): zijn keuzes en de bureaustandaard per
+ * kanaal van zijn bureau. null bij een leesfout (gooit nooit). Zonder migratie 122 staan er geen
+ * kanaalrijen: dan lege objecten.
+ */
+export async function leesKanaalIndelingen(db: SupabaseClient, clientId: string): Promise<KanaalIndelingenAntwoord | null> {
+  try {
+    const b = await bureausVanKlanten(db, [clientId]);
+    if (b.error) return null;
+    const bureau = kiesBureau(b.bureaus.get(clientId));
+    const [keuzes, standaarden] = await Promise.all([
+      leesKanaalKeuzes(db, [clientId], b.bureaus),
+      bureau ? leesKanaalBureaustandaarden(db, [bureau]) : Promise.resolve({ standaarden: new Map(), error: null }),
+    ]);
+    if (keuzes.error || standaarden.error) return null;
+    const uit: KanaalIndelingenAntwoord = { keuze: {}, bureaustandaard: {} };
+    const eigen = keuzes.keuzes.get(clientId) ?? {};
+    const vanBureau = (bureau ? standaarden.standaarden.get(bureau) : undefined) ?? {};
+    for (const k of KANAAL_TABS) {
+      if (eigen[k]) uit.keuze[k] = eigen[k]!.blokken;
+      if (vanBureau[k]) uit.bureaustandaard[k] = (vanBureau[k] as { blokken: KanaalBlokInstelling[] }).blokken;
+    }
+    return uit;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Wat een viewer van de kanaalindelingen krijgt: per kanaal de GELDENDE lijst (klant, anders bureau)
+ * zonder de blokken "niet voor klant", als keuze (mag leeg zijn); geen bureaustandaard. Een kanaal zonder
+ * keuze en zonder bureaustandaard heeft geen sleutel: de productstandaard, die niets verborgens bevat.
+ */
+export function kanaalVoorKijker(a: KanaalIndelingenAntwoord): KanaalIndelingenAntwoord {
+  const keuze: Partial<Record<Kanaal, KanaalBlokInstelling[]>> = {};
+  for (const k of KANAAL_TABS) {
+    const geldt = kiesKanaalIndeling({ url: null, keuze: a.keuze[k], bureau: a.bureaustandaard[k] }).blokken;
+    const zichtbaar = voorKijkerKanaal(k, geldt);
+    if (zichtbaar !== null) keuze[k] = zichtbaar;
+  }
+  return { keuze, bureaustandaard: {} };
+}
+
 /** Het antwoord voor één klant. De toegang tot de klant is vooraf getoetst door de aanroeper. */
 export async function bouwIndelingAntwoord(
   db: SupabaseClient,
   clientId: string,
   g: IndelingGebruikerServer,
   afgedwongen: boolean,
-  /** env alleen voor de test; standaard process.env. */
-  opties: { env?: Record<string, string | undefined> } = {},
+  /** metKanalen: ook de kanaalindelingen (fase 7). env alleen voor de test; standaard process.env. */
+  opties: { metKanalen?: boolean; env?: Record<string, string | undefined> } = {},
 ): Promise<{ antwoord: IndelingAntwoord | null; fout: string | null }> {
   const kijker = isKijker(g, afgedwongen);
+  // Gelijk op met de bronnen van het Overzicht, niet erna (zie de kop).
+  const kanaalBelofte = opties.metKanalen ? leesKanaalIndelingen(db, clientId) : null;
   const { bronnen, fout } = await leesIndelingBronnen(db, clientId);
   if (!bronnen) return { antwoord: null, fout };
   const { keuze, bureaustandaard, bureau, licentie } = bronnen;
@@ -136,7 +197,12 @@ export async function bouwIndelingAntwoord(
     ? { ...rechten, ai: true as const }
     : rechten;
   const zichtbaar = kijker ? filterVoorKijker(keuze, bureaustandaard) : { keuze, bureaustandaard };
-  return { antwoord: { ...zichtbaar, kijker, rechten: metAi, opslag: true }, fout: null };
+  const antwoord: IndelingAntwoord = { ...zichtbaar, kijker, rechten: metAi, opslag: true };
+  if (kanaalBelofte) {
+    const kanalen = await kanaalBelofte;
+    antwoord.kanalen = kanalen && kijker ? kanaalVoorKijker(kanalen) : kanalen;
+  }
+  return { antwoord, fout: null };
 }
 
 /**
@@ -160,8 +226,13 @@ export async function leesIndelingVoorPagina(clientId: string, deps: {
   afgedwongen?: boolean;
   database?: SupabaseClient | null;
   wachtMs?: number;
+  /** De kanaallezing (fase 7); alleen de test vervangt hem (een trage query). */
+  kanalen?: (db: SupabaseClient, clientId: string) => Promise<KanaalIndelingenAntwoord | null>;
 } = {}): Promise<PaginaIndeling> {
   let kijker: boolean | null = null;
+  // De kanaalindelingen (fase 7) lopen gelijk op met het Overzicht, met hun eigen race: te laat of
+  // kapot laat alleen `kanalen` weg (dan vraagt de browser het antwoord zelf), nooit het hele antwoord.
+  let kanaalWerk: Promise<KanaalIndelingenAntwoord | null | "niet"> = Promise.resolve("niet");
   const werk = (async (): Promise<IndelingAntwoord | null> => {
     const afgedwongen = deps.afgedwongen ?? (await import("@/lib/auth/afdwingen")).authAfgedwongen();
     const g = afgedwongen ? await (deps.gebruiker ?? (async () => (await import("@/lib/auth/server")).getAuthUser()))() : null;
@@ -170,14 +241,20 @@ export async function leesIndelingVoorPagina(clientId: string, deps: {
     if (afgedwongen && !(g && can(g.role, "client:read") && canAccessClient(g.scope, clientId))) return null;
     const db = deps.database !== undefined ? deps.database : (await import("@/lib/supabase-admin")).getSupabaseAdmin();
     if (!db) return { keuze: null, bureaustandaard: null, kijker: isKijker(g, afgedwongen), rechten: GEEN_RECHTEN, opslag: false };
+    const alsKijker = isKijker(g, afgedwongen);
+    kanaalWerk = (deps.kanalen ?? leesKanaalIndelingen)(db, clientId).then((k) => (k && alsKijker ? kanaalVoorKijker(k) : k)).catch(() => null);
     const { antwoord } = await bouwIndelingAntwoord(db, clientId, g, afgedwongen);
     return antwoord;
   })().catch(() => null);
   let klok: ReturnType<typeof setTimeout> | undefined;
-  const teLaat = new Promise<null>((los) => { klok = setTimeout(() => los(null), deps.wachtMs ?? LEES_MS); });
+  const teLaat = new Promise<"te laat">((los) => { klok = setTimeout(() => los("te laat"), deps.wachtMs ?? LEES_MS); });
   try {
-    const antwoord = await Promise.race([werk, teLaat]);
-    return { antwoord, kijker };
+    const uitkomst = await Promise.race([werk, teLaat]);
+    if (uitkomst === "te laat" || uitkomst === null) return { antwoord: null, kijker };
+    // Het Overzicht is binnen; de kanalen krijgen de rest van dezelfde grens.
+    const kanalen = await Promise.race([kanaalWerk, teLaat]);
+    if (kanalen === "niet" || kanalen === "te laat") return { antwoord: uitkomst, kijker };
+    return { antwoord: { ...uitkomst, kanalen }, kijker };
   } finally {
     clearTimeout(klok);
   }

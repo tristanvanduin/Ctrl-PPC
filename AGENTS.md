@@ -186,7 +186,7 @@ het platform, zonder te strippen. `lib/auth/__betaalschakelaars_test.ts` houdt d
 schrijver in app/, lib/ of components/ die niet in de lijst staat, ook met een payload via een tussenvariabele
 (T2g: elke directe schrijfactie op agencies, accounts, client_settings en credit_ledger staat in een vaste lijst).
 Nieuwe schakelaar: eerst in de lijst.
-Uitleg, wie platformbeheerder is, de open vragen en de databasekant (migratie 120, NIET GEDRAAID):
+Uitleg, wie platformbeheerder is, de open vragen en de databasekant (migratie 120, GEDRAAID op 7 december 2026):
 `docs/platformbeheer.md`.
 
 ## De browser-rookproef
@@ -217,6 +217,11 @@ ALLEEN="nieuw kanaal" node scripts/rookproef.mjs   # alleen pagina's waarvan de 
 De zelftest serveert een reeks bewust kapotte pagina's via `page.route` op een nep-adres en eist dat
 elk om de juiste reden wordt afgekeurd, en dat een gezonde pagina wordt goedgekeurd. Faalt de
 zelftest, dan faalt het script.
+
+De kanaaltabbladen opent hij op `&kanaalindeling=standaard` (dashboard-indelingen fase 7: een eigen
+kanaalindeling op de demo verandert die pagina's dan niet), en daarnaast per kanaal de proefindelingen
+uit `KANAAL_PROEFPAGINAS` (`?kanaalindeling=blokken:...`) en de kanaal-editor (`&kanaal=<k>&editor=open`).
+`?indeling=standaard` zet ook elk kanaaltabblad op de standaard.
 
 Welke pagina's een kerncijfer moeten tonen staat in `schermen()` in het script. Die lijst is gemaakt
 uit de code en nog niet tegen een draaiende server gelegd; de eerste echte run kan dus een pagina

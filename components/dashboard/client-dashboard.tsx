@@ -73,15 +73,20 @@ import { PeriodSelector, PeriodeSnelkoppelingen } from "./period-selector";
 import { PeriodeKiezer } from "./periode-kiezer";
 import { PeriodSummary } from "./period-summary";
 import { SjabloonVoorstelbalk } from "./sjabloon-voorstelbalk";
-import { useIndeling } from "@/lib/indeling/use-indeling";
+import { kijkerVoorPagina, useIndeling } from "@/lib/indeling/use-indeling";
 import { INDELING_PARAM, indelingUitUrl } from "@/lib/indeling/indeling-url";
-import { blokkenVanIndeling, instellingenVanIndeling, isStandaardOpmaak, kiesIndeling, type DashboardIndeling } from "@/lib/indeling/sjablonen";
+import { PRODUCTSTANDAARD, blokkenVanIndeling, instellingenVanIndeling, isStandaardOpmaak, kiesIndeling, type DashboardIndeling } from "@/lib/indeling/sjablonen";
 import { metricsAlsTekst, rasterBlokken } from "@/lib/indeling/catalogus";
 import { kijkerBlokIds, voorKijker } from "@/lib/indeling/kijker";
 import type { IndelingAntwoord } from "@/lib/indeling/antwoord";
 import { EDITOR_PARAM, editorUitUrl } from "@/lib/indeling/indeling-url";
 import { IndelingBalk } from "./indeling-balk";
 import { IndelingEditor } from "./indeling-editor";
+import { KanaalIndelingEditor } from "./kanaal-indeling-editor";
+import { KANAAL_TABS, type KanaalBlokContext } from "@/lib/indeling/kanaal-catalogus";
+import {
+  KANAAL_INDELING_PARAM, kanaalIndelingUitUrl, kanaalLijstVoorPagina, kanaalRasterTekst, kiesKanaalIndeling, voorKijkerKanaal, type KanaalBlokInstelling,
+} from "@/lib/indeling/kanaal-indeling";
 import { useAccess } from "@/lib/auth/use-access";
 import { GeenBeursfilter } from "./geen-beursfilter";
 import { overzichtBeursmelding } from "@/lib/overzicht/beursfilter";
@@ -521,8 +526,9 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
   // ── De indeling van het Overzicht (dashboard-indelingen fase 3) ─────────────────────────────────
   // ?indeling= gaat voor (de poorten openen zo een vaste indeling, lib/indeling/indeling-url.ts), dan
   // de keuze van de klant, dan de bureaustandaard, dan Standaard; NIET het voorstel (kiesIndeling).
-  // Alleen "Alle kanalen" is in te delen: de kanaaltabbladen blijven vast (ontwerp sectie 5), en een
-  // klant met één kanaal heeft geen "Alle kanalen" en ziet dus altijd zijn kanaaltabblad. Met
+  // Dit is de indeling van "Alle kanalen". Een kanaaltabblad heeft sinds fase 7 een EIGEN indeling
+  // (hieronder, kanaalTekst; lib/indeling/kanaal-indeling.ts), en een klant met één kanaal heeft geen
+  // "Alle kanalen" en ziet dus altijd zijn kanaaltabblad. Met
   // Standaard tekent alles precies wat het tekende (isStandaardOpmaak); anders krijgt de bovenkant te
   // horen of de grafiek en het logboek erin staan, en CrossChannelView welke rasterblokken.
   const indelingParam = searchParams.get(INDELING_PARAM);
@@ -544,12 +550,12 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
   }
   // "Niet voor klant": de server liet die blokken voor een viewer al weg (lib/indeling/kijker.ts).
   // Hier nog eens, voor wat de server niet uitlevert: de productstandaard en ?indeling=. Zolang de rol
-  // nergens bekend is (geen antwoord, geen rol van de server, /api/me nog onderweg), valt dit DICHT:
-  // anders zag een viewer bij een trage database eerst het logboek en Wat nu, die daarna verdwenen.
-  // Dat raakt alleen een eerste bezoek waar zelfs de sessielezing de grens niet haalde; bij een
-  // navigatie binnen de app is de rol er al (useAccess deelt één antwoord).
-  const kijkerOnbekend = !indeling.kijkerBekend && toegang.loading;
-  const kijker = indeling.kijker || toegang.role === "viewer" || kijkerOnbekend;
+  // nergens bekend is (geen leesbaar antwoord, geen rol van de server, /api/me onderweg of zonder rol),
+  // valt dit DICHT (kijkerVoorPagina): anders zag een viewer bij een trage database eerst het logboek
+  // en Wat nu, die daarna verdwenen, en bij een mislukte lezing de productstandaard met de blokken die
+  // het bureau voor de klant verborg. Een mislukte nieuwe lezing maakt een bekende rol niet onbekend
+  // (voegLezingSamen in de hook).
+  const kijker = kijkerVoorPagina(indeling, toegang);
   const geldendeIndeling = useMemo(
     () => kiesIndeling({ url: null, keuze: indeling.klantIndeling, bureau: indeling.bureauIndeling }),
     [indeling.klantIndeling, indeling.bureauIndeling],
@@ -568,8 +574,8 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
   // Een tekst en geen lijst: CrossChannelView staat in memo.
   const rasterTekst = standaardOpmaak ? null : rasterBlokken(indelingBlokken, indelingWeergave).join(",");
   const metricsTekst = standaardOpmaak ? null : metricsAlsTekst(instellingenVanIndeling(dashboardIndeling, indelingWeergave));
-  // De knop Aanpassen: Growth+ en settings:write (de server zegt het in rechten.eigen), en alleen op
-  // "Alle kanalen" (de kanaaltabbladen zijn vast, ontwerp sectie 5). Zonder die rechten: niets, ook
+  // De knop Aanpassen: Growth+ en settings:write (de server zegt het in rechten.eigen), hier alleen op
+  // "Alle kanalen" (een kanaaltabblad heeft zijn eigen balk, kanaalAanpasbalk). Zonder die rechten: niets, ook
   // geen uitgegrijsde knop; dat eigen indelingen bij Growth horen, staat in het beheer.
   const magAanpassen = indeling.rechten.eigen && !kijker;
   const aanpasbalk = channel === "blended" && magAanpassen && (
@@ -618,6 +624,65 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
   // Met de gekozen beurs: zonder geo stond in de hero de naam van de gekozen beurs naast de
   // aftelling van welke ingestelde beurs toevallig de eerstvolgende was.
   const upcomingEdition = useUpcomingEdition(client.id, geoClone);
+
+  // ── De indeling van de kanaaltabbladen (dashboard-indelingen fase 7) ─────────────────────────────
+  // Per kanaal dezelfde keten als het Overzicht, zonder sjabloon: ?kanaalindeling= (alleen voor het
+  // getoonde kanaal), dan ?indeling=standaard, dan de keuze van de klant voor dat kanaal, dan de
+  // bureaustandaard, dan de productstandaard (null: de JSX van vandaag). Een tekst per kanaal en geen
+  // lijst: de tabbladen staan in memo. Een lijst die (na de blokken zonder data) gelijk is aan de
+  // standaard, tekent de standaardopmaak (kanaalRasterTekst). "Niet voor klant": de server liet het al
+  // weg voor een viewer; hier nog eens, voor ?kanaalindeling= en een rol die nog niet bekend is.
+  const kanaalParam = searchParams.get(KANAAL_INDELING_PARAM);
+  const kanaalGeldend = useMemo(() => Object.fromEntries(KANAAL_TABS.map((k) => [k,
+    kiesKanaalIndeling({ url: null, keuze: indeling.kanaalKeuze[k], bureau: indeling.kanaalBureau[k] })])) as Record<Kanaal, ReturnType<typeof kiesKanaalIndeling>>,
+  [indeling.kanaalKeuze, indeling.kanaalBureau]);
+  // De kanaal-editor. Hij hoort bij het tabblad waarop hij openging: een wissel van kanaal of tabblad
+  // sluit hem en gooit het concept weg (zoals de Overzicht-editor bij een wissel weg van Alle kanalen).
+  // ?editor=open opent hem alleen als de pagina OP een kanaal uitkomt zodra de kanalen bekend zijn (een
+  // klant met één kanaal, of ?kanaal=); komt hij uit op Alle kanalen, dan is het de Overzicht-editor, en
+  // gaat de kanaal-editor bij een latere klik op een kanaal niet ongevraagd open.
+  const [kanaalEditorOpen, setKanaalEditorOpen] = useState(false);
+  const [kanaalEditorWacht, setKanaalEditorWacht] = useState(() => editorUitUrl(searchParams.get(EDITOR_PARAM)));
+  const [kanaalConcept, setKanaalConcept] = useState<KanaalBlokInstelling[] | null>(null);
+  const kanaalEditorSleutel = activeTab === "dashboard" && channel !== "blended" ? channel : null;
+  const [kanaalEditorVoor, setKanaalEditorVoor] = useState(kanaalEditorSleutel);
+  if (kanaalEditorSleutel !== kanaalEditorVoor) {
+    setKanaalEditorVoor(kanaalEditorSleutel);
+    setKanaalEditorOpen(false);
+    setKanaalConcept(null);
+  }
+  // Komt de pagina op een kanaal uit, dan was ?editor=open voor de kanaal-editor, en niet ook voor de
+  // Overzicht-editor: die bleef anders op open staan en ging bij een latere klik op Alle kanalen
+  // ongevraagd open (ook nadat de kanaal-editor gesloten was).
+  if (kanaalEditorWacht && kanalen !== null) {
+    setKanaalEditorWacht(false);
+    if (kanaalEditorSleutel !== null) { setKanaalEditorOpen(true); setEditorOpen(false); }
+  }
+  const kanaalContext: KanaalBlokContext = { beurs: !!upcomingEdition, geoClone: !!geoClone };
+  const kanaalBeurs = kanaalContext.beurs;
+  const kanaalGeoClone = kanaalContext.geoClone;
+  const kanalenGelezen = indeling.kanalenGelezen;
+  const kanaalTekst = useMemo(() => {
+    const ctx: KanaalBlokContext = { beurs: kanaalBeurs, geoClone: kanaalGeoClone };
+    return Object.fromEntries(KANAAL_TABS.map((k) => {
+      // Een viewer: dicht zolang de kanaalrijen niet gelezen zijn, en de adresbalk mag de geldende
+      // lijst alleen inperken (kanaalLijstVoorPagina, kop daarvan).
+      const lijst = kanaalEditorOpen && kanaalEditorVoor === k && kanaalConcept
+        ? (kijker ? voorKijkerKanaal(k, kanaalConcept) : kanaalConcept)
+        : kanaalLijstVoorPagina(k, { url: kanaalIndelingUitUrl(k, k === channel ? kanaalParam : null, indelingParam), keuze: indeling.kanaalKeuze[k], bureau: indeling.kanaalBureau[k], kijker, gelezen: kanalenGelezen });
+      return [k, kanaalRasterTekst(k, lijst, indelingWeergave, ctx)];
+    })) as Record<Kanaal, string | null>;
+  }, [kanaalEditorOpen, kanaalEditorVoor, kanaalConcept, channel, kanaalParam, indelingParam, indeling.kanaalKeuze, indeling.kanaalBureau, kijker, kanalenGelezen, indelingWeergave, kanaalBeurs, kanaalGeoClone]);
+  // Aanpassen op een kanaaltabblad: dezelfde rechten als op het Overzicht (Growth+ en settings:write),
+  // en alleen als de kanaalrijen gelezen zijn: niet te lezen is niet niets gekozen, en anders
+  // overschreef Opslaan een keuze die niet te zien was.
+  const magAanpassenKanaal = indeling.rechten.eigen && !kijker && indeling.kanalenGelezen;
+  const kanaalOmschrijving = (k: Kanaal) => (kanaalTekst[k] === null ? "standaard" : "eigen indeling");
+  const kanaalAanpasbalk = channel !== "blended" && magAanpassenKanaal && (
+    <IndelingBalk kanaal={channel} omschrijving={kanaalOmschrijving(channel)} indeling={PRODUCTSTANDAARD}
+      bron={kanaalEditorOpen && kanaalConcept ? "concept" : kiesKanaalIndeling({ url: kanaalIndelingUitUrl(channel, kanaalParam, indelingParam), keuze: indeling.kanaalKeuze[channel], bureau: indeling.kanaalBureau[channel] }).bron}
+      open={kanaalEditorOpen} onOpen={() => setKanaalEditorOpen(true)} />
+  );
   // De events van de klant als kiesbare periodes, alleen voor de kiezer van de nieuwe weergave.
   const eventPeriodes = useEventPeriodes(client.id, nieuweWeergave, activeTab);
   const [tijdas, setTijdas] = useState<"beurs" | "maand">("beurs");
@@ -964,6 +1029,7 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
           )}
           {activeTab === "dashboard" && voorstelbalk}
           {activeTab === "dashboard" && aanpasbalk}
+          {activeTab === "dashboard" && kanaalAanpasbalk}
           {/* Dezelfde regel als in de vertrouwde weergave: de tegels lezen het account, niet de beurs. */}
           {!clientData.error && <GeenBeursfilter geo={geoClone} tekst={beursmelding?.tekst ?? null} />}
           {bronrij}
@@ -1008,6 +1074,7 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
       )}
       {activeTab === "dashboard" && voorstelbalk}
       {activeTab === "dashboard" && aanpasbalk}
+      {activeTab === "dashboard" && kanaalAanpasbalk}
 
         </>
       )}
@@ -1049,11 +1116,23 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
               data-tabblad-kanaal={kanaalOnder}
             >
               {/* De kanaaltabs en de KPI-band staan hierboven, buiten de datapoort. */}
+              {/* Een viewer bij wie de kanaalindeling ook na de nieuwe poging niet te lezen was: het raster
+                  blijft dicht (kanaalLijstVoorPagina), maar niet stil. */}
+              {kanaalOnder !== "blended" && kijker && indeling.kanalenMislukt && (
+                <div role="status" data-kanaal-indeling-melding
+                  className="flex flex-wrap items-center gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+                  <span className="min-w-0 flex-1">De indeling van dit tabblad is nu niet te laden.</span>
+                  <button type="button" onClick={indeling.herlees}
+                    className="rounded-md bg-amber-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-amber-700">
+                    Opnieuw proberen
+                  </button>
+                </div>
+              )}
               {/* Op kanaalOnder en niet op channel: het tabblad volgt de klik een render later
                   (zie useDeferredValue hierboven). De tabbladen staan in memo. */}
-              {kanaalOnder === "meta" && <MetaView clientId={client.id} geoClone={geoClone} edition={upcomingEdition} meerdereKanalen={(kanalen?.length ?? 0) > 1} nieuw={nieuweWeergave} />}
-              {kanaalOnder === "linkedin" && <LinkedInView clientId={client.id} geoClone={geoClone} edition={upcomingEdition} meerdereKanalen={(kanalen?.length ?? 0) > 1} nieuw={nieuweWeergave} />}
-              {kanaalOnder === "microsoft" && <MicrosoftView clientId={client.id} geoClone={geoClone} edition={upcomingEdition} meerdereKanalen={(kanalen?.length ?? 0) > 1} nieuw={nieuweWeergave} />}
+              {kanaalOnder === "meta" && <MetaView clientId={client.id} geoClone={geoClone} edition={upcomingEdition} meerdereKanalen={(kanalen?.length ?? 0) > 1} nieuw={nieuweWeergave} indeling={kanaalTekst.meta} />}
+              {kanaalOnder === "linkedin" && <LinkedInView clientId={client.id} geoClone={geoClone} edition={upcomingEdition} meerdereKanalen={(kanalen?.length ?? 0) > 1} nieuw={nieuweWeergave} indeling={kanaalTekst.linkedin} />}
+              {kanaalOnder === "microsoft" && <MicrosoftView clientId={client.id} geoClone={geoClone} edition={upcomingEdition} meerdereKanalen={(kanalen?.length ?? 0) > 1} nieuw={nieuweWeergave} indeling={kanaalTekst.microsoft} />}
               {kanaalOnder === "blended" && <CrossChannelView clientId={client.id} kanalen={kanalen ?? GEEN_KANALEN} edition={upcomingEdition} nieuw={nieuweWeergave} googleData={nieuweWeergave ? clientData.data : null}
                 blokken={rasterTekst} metrics={metricsTekst} geoClone={geoClone} onBeoordeel={naarBeoordelen} onKies={setChannel} />}
               {kanaalOnder === "google" && (
@@ -1068,6 +1147,7 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
                   tijdas={tijdas}
                   onTijdasChange={setTijdas}
                   nieuw={nieuweWeergave}
+                  indeling={kanaalTekst.google}
                 />
               )}
               {/* Het einde van de trechter in de nieuwe weergave: de open voorstellen en to-do's, met
@@ -1312,6 +1392,27 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
           onSluit={() => setEditorOpen(false)}
           slaOp={indeling.slaOp}
           volg={indeling.volg}
+          onBureauOpgeslagen={indeling.herlees}
+        />
+      )}
+      {/* De editor van een kanaaltabblad (fase 7): alleen op het Overzicht met een kanaal gekozen, en
+          alleen voor wie mag aanpassen. key per kanaal: een ander kanaal begint een nieuw concept. */}
+      {kanaalEditorOpen && magAanpassenKanaal && activeTab === "dashboard" && channel !== "blended" && (
+        <KanaalIndelingEditor
+          key={channel}
+          clientId={client.id}
+          klantNaam="deze klant"
+          kanaal={channel}
+          weergave={indelingWeergave}
+          begin={kanaalGeldend[channel].blokken}
+          bron={kanaalGeldend[channel].bron}
+          context={kanaalContext}
+          rechten={indeling.rechten}
+          bureaustandaardStaat={indeling.kanaalBureau[channel] !== undefined}
+          onConcept={setKanaalConcept}
+          onSluit={() => setKanaalEditorOpen(false)}
+          slaOp={(blokken) => indeling.slaKanaalOp(channel, blokken)}
+          volg={() => indeling.volgKanaal(channel)}
           onBureauOpgeslagen={indeling.herlees}
         />
       )}

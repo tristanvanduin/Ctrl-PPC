@@ -6,6 +6,7 @@ import { authAfgedwongen } from "@/lib/auth/afdwingen";
 import { eigenBureaus } from "@/lib/auth/bureaugrens";
 import { magBureauIndelen, weigeringVoorBureaustandaard } from "@/lib/indeling/rechten";
 import { klantenUitAccounts, laadVoorstelRijen } from "@/lib/indeling/voorstel-bronnen";
+import { klantenVanBureau } from "@/lib/indeling/bureau-klanten";
 import { telPerSjabloon } from "@/lib/benchmark/sjabloon-voorstel";
 import { today } from "@/lib/reporting-date";
 import { magEigenIndeling, GEEN_EIGEN_INDELING_TEKST } from "@/lib/chat/toegang";
@@ -79,17 +80,6 @@ export async function GET(request: NextRequest) {
   } catch (e) {
     return Response.json({ error: (e as Error).message }, { status: 500 });
   }
-}
-
-/** De klanten waarvan de keuze onder dit bureau staat (kiesBureau), binnen de scope van de gebruiker. */
-async function klantenVanBureau(db: NonNullable<ReturnType<typeof getSupabaseAdmin>>, agencyId: string, scope: Parameters<typeof canAccessClient>[0] | null): Promise<{ ids: string[]; error: string | null }> {
-  const { data, error } = await db.from("accounts").select("client_id, name, agency_id, is_primary").eq("agency_id", agencyId);
-  if (error) return { ids: [], error: error.message };
-  const alle = klantenUitAccounts((data ?? []) as Array<{ client_id: unknown; name: unknown; agency_id: unknown; is_primary: unknown }>).map((k) => k.clientId);
-  // Een klant met accounts in twee bureaus hoort bij het bureau waaronder zijn keuze staat.
-  const b = await bureausVanKlanten(db, alle);
-  if (b.error) return { ids: [], error: b.error };
-  return { ids: alle.filter((id) => kiesBureau(b.bureaus.get(id)) === agencyId && (scope === null || canAccessClient(scope, id))), error: null };
 }
 
 export async function POST(request: Request) {

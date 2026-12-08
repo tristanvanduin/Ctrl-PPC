@@ -13,11 +13,17 @@
 // een ander sjabloon); hun eerdere versie blijft bewaard (alleen toevoegen).
 
 import type { SjabloonId } from "@/lib/benchmark/sjabloon-voorstel";
-import type { OpgeslagenKeuze } from "./keuze-opslag";
 
 export type Groep = "volgen" | "eigenSjabloon" | "eigenBlokken";
 
-export function groepVan(keuze: Pick<OpgeslagenKeuze, "sjabloon" | "blokken"> | undefined, standaard: SjabloonId): Groep {
+/**
+ * Wat de telling van een keuze nodig heeft. Structureel en niet OpgeslagenKeuze: de kanaaltabbladen
+ * (fase 7) tellen hun keuzes met dezelfde regel, als { sjabloon: "standaard", blokken } (een kanaal kent
+ * geen sjabloon; een kanaalkeuze heeft altijd blokken en is dus altijd eigenBlokken).
+ */
+export interface TelbareKeuze { sjabloon: string; blokken: readonly unknown[] | null }
+
+export function groepVan(keuze: TelbareKeuze | undefined, standaard: SjabloonId): Groep {
   if (!keuze) return "volgen";
   if (keuze.blokken && keuze.blokken.length > 0) return "eigenBlokken";
   return keuze.sjabloon === standaard ? "volgen" : "eigenSjabloon";
@@ -34,7 +40,7 @@ export interface Proefrun {
 
 export function telProefrun(
   klanten: readonly string[],
-  keuzes: ReadonlyMap<string, Pick<OpgeslagenKeuze, "sjabloon" | "blokken">>,
+  keuzes: ReadonlyMap<string, TelbareKeuze>,
   standaard: SjabloonId,
   ookEigen: boolean,
 ): Proefrun {
@@ -58,4 +64,19 @@ export function proefrunZin(p: Proefrun, ookEigen: boolean): string {
   return ookEigen
     ? `${basis}, en ${n(eigen, "klant", "klanten")} met een eigen indeling (${welke}) ${eigen === 1 ? "gaat" : "gaan"} hem ook volgen.`
     : `${basis}; ${n(eigen, "klant", "klanten")} met een eigen indeling (${welke}) ${eigen === 1 ? "behoudt die" : "behouden die"}.`;
+}
+
+/**
+ * De zin van de proefrun voor de bureaustandaard van een kanaaltabblad (fase 7). Zonder "ander sjabloon"
+ * (een kanaal kent er geen), en eerlijk over wie hij raakt: de telling gaat over alle klanten van het
+ * bureau, en de standaard geldt alleen op het tabblad van wie dat kanaal heeft.
+ */
+export function kanaalProefrunZin(p: Proefrun, ookEigen: boolean, kanaalNaam: string): string {
+  const eigen = p.eigenSjabloon + p.eigenBlokken;
+  const n = (x: number, enk: string, mv: string) => `${x} ${x === 1 ? enk : mv}`;
+  const basis = `${n(p.totaal, "klant", "klanten")} van dit bureau (de standaard geldt op het tabblad ${kanaalNaam} van wie dat kanaal heeft): ${n(p.volgen, "volgt", "volgen")} de bureaustandaard`;
+  if (eigen === 0) return `${basis}.`;
+  return ookEigen
+    ? `${basis}, en ${n(eigen, "klant", "klanten")} met een eigen indeling voor ${kanaalNaam} ${eigen === 1 ? "gaat" : "gaan"} hem ook volgen.`
+    : `${basis}; ${n(eigen, "klant", "klanten")} met een eigen indeling voor ${kanaalNaam} ${eigen === 1 ? "behoudt die" : "behouden die"}.`;
 }

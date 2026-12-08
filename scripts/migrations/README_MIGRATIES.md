@@ -95,6 +95,12 @@ registreert elke toegepaste migratie met checksum in schema_migrations.
   de service-rol; RLS aan zonder policy. Zonder deze migratie geeft POST /api/indeling/voorstel een 503
   en roept hij geen model aan (fail closed); INDELING_AI staat standaard uit. Draaien pas met akkoord
   van de eigenaar. Terugweg in de kop van het bestand (alleen tellers).
+- 122 dashboard_indelingen_kanaaltabs: NIET GEDRAAID (klaargezet 7 december 2026, dashboard-indelingen
+  fase 7). Verruimt alleen de check op `tab` naar 'overzicht', 'google', 'meta', 'linkedin',
+  'microsoft', zodat een eigen indeling per kanaaltabblad in dezelfde tabel kan. RLS, grants en
+  indexen ongewijzigd. Zonder 122 werkt de app zoals nu: elk kanaaltabblad toont zijn standaard, en
+  opslaan op een kanaal geeft een 409 met de reden (app/api/indeling/kanaal). Draaien pas met akkoord
+  van de eigenaar; terugdraaien staat in de kop.
 
 ## De volgorde bij de O1-deploy
 

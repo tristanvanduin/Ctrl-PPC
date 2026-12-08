@@ -8,6 +8,7 @@
 import { SlidersHorizontal } from "lucide-react";
 import { SJABLOON_LABEL } from "@/lib/benchmark/sjabloon-voorstel";
 import type { DashboardIndeling, IndelingBron } from "@/lib/indeling/sjablonen";
+import { KANAAL_NAAM, type Kanaal } from "@/lib/kanalen/beschikbaar";
 
 const BRON_LABEL: Record<IndelingBron | "concept", string> = {
   url: "via de adresbalk",
@@ -17,17 +18,22 @@ const BRON_LABEL: Record<IndelingBron | "concept", string> = {
   concept: "voorbeeld, nog niet opgeslagen",
 };
 
-export function IndelingBalk({ indeling, bron, open, onOpen }: {
+export function IndelingBalk({ indeling, bron, open, onOpen, omschrijving, kanaal }: {
   indeling: DashboardIndeling;
   bron: IndelingBron | "concept";
   open: boolean;
   onOpen: () => void;
+  /** Op een kanaaltabblad (fase 7): wat er staat ("eigen indeling", "standaard"), in plaats van het sjabloon. */
+  omschrijving?: string;
+  /** Op een kanaaltabblad: het kanaal (data-kanaal), en de regel noemt het. */
+  kanaal?: Kanaal;
 }) {
   const eigen = indeling.blokken !== null ? "eigen indeling op basis van " : "";
   return (
-    <div data-indeling-balk className="flex flex-wrap items-center gap-x-3 gap-y-1 text-meta text-muted-foreground">
+    <div data-indeling-balk data-kanaal={kanaal} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-meta text-muted-foreground">
       <p className="min-w-0 grow">
-        Indeling: <span className="font-medium text-brand-gray">{eigen}{SJABLOON_LABEL[indeling.sjabloon]}</span> ({BRON_LABEL[bron]})
+        {kanaal ? `Indeling ${KANAAL_NAAM[kanaal]}: ` : "Indeling: "}
+        <span className="font-medium text-brand-gray">{omschrijving ?? <>{eigen}{SJABLOON_LABEL[indeling.sjabloon]}</>}</span> ({BRON_LABEL[bron]})
       </p>
       <button type="button" onClick={onOpen} aria-expanded={open}
         className="flex items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 py-1 font-medium text-brand-gray hover:border-brand-blue">

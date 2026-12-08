@@ -29,3 +29,23 @@ export const INDELING_PROEFPAGINAS = [
 // pagina zonder paneel zou anders "OK" geven over een editor die niet getoetst is.
 /** [naam, extra zoekparameters, selector die er moet staan] */
 export const EDITOR_PROEFPAGINA = ["editor open", "editor=open", "[data-indeling-editor]"];
+
+// De KANAALTABBLADEN (fase 7), via ?kanaalindeling= (lib/indeling/kanaal-indeling.ts, alleen voor het
+// getoonde kanaal). Per kanaal samen elk blok uit zijn catalogus (lib/indeling/kanaal-catalogus.ts),
+// en geen enkele gelijk aan de standaard: anders tekende de pagina de standaardopmaak en was het raster
+// niet getoetst. lib/indeling/__indeling_poorten_test.ts legt dit naast de catalogus. Een kerncijfer
+// staat er altijd: de KPI-band hoort bij de kop, niet bij de indeling.
+/** [kanaal, naam, waarde van ?kanaalindeling=] */
+export const KANAAL_PROEFPAGINAS = [
+  ["google", "alle blokken", "blokken:geo,gezondheid,pacing,maandprestaties,jaaroverzicht,verdeling,verloop,video,over,campagnes,creatives,zoektermen"],
+  ["meta", "blokken A", "blokken:geo,gezondheid,pacing,beursweken,jaaroverzicht,verdeling,verloop,maandprestaties,video,over,campagnes,creatives"],
+  ["meta", "blokken B", "blokken:weglekken,gezondheid"],
+  ["linkedin", "blokken A", "blokken:geo,gezondheid,pacing,beursweken,jaaroverzicht,verdeling,verloop,maandprestaties,video,over,campagnes,creatives"],
+  ["linkedin", "blokken B", "blokken:weglekken,gezondheid"],
+  ["microsoft", "alle blokken", "blokken:gezondheid,pacing,beursweken,jaaroverzicht,verloop,maandprestaties,over,campagnes,weglekken"],
+];
+
+// De editor van een kanaaltabblad open: ?editor=open met een kanaal gekozen. Zelfde eis als hierboven:
+// het paneel moet er echt staan.
+/** [naam, extra zoekparameters (zonder het kanaal), selector die er moet staan] */
+export const KANAAL_EDITOR_PROEFPAGINA = ["kanaal editor open", "editor=open", "[data-kanaal-indeling-editor]"];

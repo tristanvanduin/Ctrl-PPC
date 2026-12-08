@@ -186,6 +186,15 @@ const ZONDER: Record<string, string> = {
   OverzichtWatNu: "open voorstellen en to-do's: de stand van nu, geen cijfers over een venster",
   // Besluit eigenaar (7 december 2026): informatieteksten achter een i.
   Uitleg: "een i-knop naast een kop of label; uitleg over het blok, geen cijfers over een venster",
+  // Dashboard-indelingen fase 7: het raster van een eigen kanaalindeling. Elk blok erin staat in
+  // kanaal-raster.tsx (hieronder als eigen weergave), met zijn venster in de kop van zijn Sectie.
+  GoogleRaster: "het raster van een eigen kanaalindeling; elk blok staat in kanaal-raster.tsx",
+  KanaalRaster: "het raster van een eigen kanaalindeling; elk blok staat in kanaal-raster.tsx",
+  KanaalIndelingRaster: "het raster zelf; elk blok erin staat hier apart",
+  CampaignTable: "de campagnetabel draagt zijn venster zelf (Vensterlabel in campaign-table.tsx, de periodetabel), of krijgt het van de Sectie in de vertrouwde weergave",
+  ChannelCampaignTable: "de campagnetabel draagt zijn venster zelf (Vensterlabel in channel-campaign-table.tsx, de periodetabel), of krijgt het van de Sectie in de vertrouwde weergave",
+  SearchTermsTable: "onder de kop 'Waar het weglekt' met het label laatste 30 dagen",
+  CreativeDeepDive: "onder de kop 'De advertenties zelf' met het label laatste 180 dagen",
 };
 const ICOON = /^(Calendar|CalendarClock|Target|Globe|LayoutGrid|TrendingUp|Sparkles|AlertTriangle|Users|Gauge|SearchIcon|Search|Megaphone|Briefcase|PieChart|Info|Layers|Loader2)$/;
 
@@ -205,6 +214,8 @@ const WEERGAVEN: [string, string][] = [
   ["microsoft-view.tsx", "MicrosoftView"], ["cross-channel-view.tsx", "CrossChannelView"],
   // De kanaaltabbladen in de nieuwe weergave (fase 5): dezelfde eis, elk blok een benoemd venster.
   ["kanaal-overzicht-nieuw.tsx", "KanaalOverzichtNieuw"],
+  // Het raster van een eigen kanaalindeling (dashboard-indelingen fase 7): dezelfde eis per blok.
+  ["kanaal-raster.tsx", "GoogleRaster"], ["kanaal-raster.tsx", "KanaalRaster"],
 ];
 {
   for (const [bestand, naam] of WEERGAVEN) {
