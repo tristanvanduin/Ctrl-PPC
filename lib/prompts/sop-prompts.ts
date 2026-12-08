@@ -1403,7 +1403,7 @@ export function buildMonthlyStepPrompt(
   clientMemorySection?: string,
   signalsSection?: string,
   // normBron: één per run (bepaalNormBron in de route), voor elke stap dezelfde. sectorTabel: de
-  // tabel van de verrijking (formatSectorBenchmarkTabel). De maandroute zet die alleen in de invoer
+  // normtabel (formatSectorBenchmarkTabel met alleenNorm: CTR, conversieratio, CPC). De maandroute zet de volledige tabel alleen in de invoer
   // van stap 1; hier staat hij in elke stap, zodat stap 2 t/m 13 (match type, zoekwoord, creative,
   // device) dezelfde ene norm zien in plaats van geen. Per run gelijk, dus de cache-prefix binnen
   // de run blijft gelijk.
@@ -2279,7 +2279,7 @@ Elke bevinding:
   "benchmark_type": null|"monthly_target"|"pace_target"|"annual_goal"|"sector_benchmark"|"account_average"|"campaign_average"|"previous_month"|"previous_year"
 }
 
-benchmark_type "sector_benchmark" alleen bij een vergelijking met de sectorbenchmark. Een vergelijking met een "algemene vuistregel" is nooit "sector_benchmark".
+benchmark_type "sector_benchmark" alleen bij een vergelijking met de sectorbenchmark. Een vergelijking met een "algemene vuistregel" of met een richtwaarde van Meta, LinkedIn of Microsoft is nooit "sector_benchmark": die kanalen hebben geen sectorbenchmark.
 
 ## Evidence level regels (weekly):
 - "deterministic": exact berekend verschil uit weekdata (bijv. spend steeg 35% WoW)
@@ -2403,7 +2403,7 @@ Elke bevinding:
   "benchmark_type": null|"monthly_target"|"pace_target"|"annual_goal"|"sector_benchmark"|"account_average"|"campaign_average"|"previous_month"|"previous_year"
 }
 
-benchmark_type "sector_benchmark" alleen bij een vergelijking met de sectorbenchmark. Een vergelijking met een "algemene vuistregel" is nooit "sector_benchmark".
+benchmark_type "sector_benchmark" alleen bij een vergelijking met de sectorbenchmark. Een vergelijking met een "algemene vuistregel" of met een richtwaarde van Meta, LinkedIn of Microsoft is nooit "sector_benchmark": die kanalen hebben geen sectorbenchmark.
 
 ## Evidence level regels (biweekly):
 - "deterministic": exact berekend uit de data (bijv. campagne X daalde 25% MoM)

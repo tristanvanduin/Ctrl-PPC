@@ -63,6 +63,8 @@ const SECTOR = [
   ["roas", "2.0", "3.68", "6.0", "9.0"],
 ].map(([metric, low, median, high, top10]) => ({ sector: "ecommerce_mid_ticket", metric, low, median, high, top10, account_type: "ecommerce_roas" }));
 const TABEL = formatSectorBenchmarkTabel("ecommerce_mid_ticket", SECTOR as never, "ecommerce_roas");
+// Wat de maandroute in de system prompt zet: alleen CTR, conversieratio en CPC.
+const NORM_TABEL = formatSectorBenchmarkTabel("ecommerce_mid_ticket", SECTOR as never, "ecommerce_roas", { alleenNorm: true });
 
 type Vorm = "lang" | "kort";
 type Prompt = { naam: string; vorm: Vorm; p: string };
@@ -113,12 +115,34 @@ for (const at of AT) {
   }
 }
 
-console.log("T3b. Maand, sector met tabel: de tabel in elke stap, nog steeds geen bereik");
+console.log("T3a. De normtabel: alleen CTR, conversieratio en CPC");
+{
+  // In de system prompt van elke maandstap. CPA en ROAS hebben daar het doel van de klant als norm;
+  // een sectorrij ernaast (ROAS mediaan 3.68x, "ruim beter" vanaf 6x) gaf weer twee normen.
+  for (const r of ["| CTR Search", "| CTR Shopping", "| Conversieratio |", "| Gem. CPC Search", "| Gem. CPC Shopping"]) {
+    check(`T3a normtabel bevat "${r}"`, NORM_TABEL.split("\n").some((l) => l.startsWith(r)), NORM_TABEL);
+  }
+  check("T3a normtabel: vijf rijen", NORM_TABEL.split("\n").filter((l) => /^\| (CTR|Conversieratio|Gem\. CPC)/.test(l)).length === 5, NORM_TABEL);
+  check("T3a normtabel zonder ROAS", !/\| ROAS \|/.test(NORM_TABEL), NORM_TABEL);
+  check("T3a normtabel zonder CPA", !NORM_TABEL.includes("CPA (lager is beter)"), NORM_TABEL);
+  check("T3a normtabel zonder margezin", !NORM_TABEL.includes("beoordeel ROAS"), NORM_TABEL);
+  check("T3a normtabel noemt CPA niet in de leeswijzer", !/CPA/.test(NORM_TABEL), NORM_TABEL);
+  check("T3a normtabel dezelfde kop", NORM_TABEL.trim().startsWith("## Sectorale benchmarks:"), NORM_TABEL);
+  // De volledige tabel (invoer van stap 1, weekly, biweekly) is ongewijzigd.
+  check("T3a volledige tabel houdt ROAS, CPA en margezin", /\| ROAS \|/.test(TABEL) && TABEL.includes("CPA (lager is beter)") && TABEL.includes("beoordeel ROAS"), TABEL);
+  check("T3a volledige tabel: leeswijzer ongewijzigd", TABEL.includes("(bij CPA en CPC is lager beter)"));
+  // Een sector met alleen CPA/ROAS-rijen geeft een lege normtabel: dan alleen de norm-alinea.
+  const alleenRoas = formatSectorBenchmarkTabel("ecommerce_mid_ticket", SECTOR.filter((r) => r.metric === "roas" || r.metric === "cpa") as never, "ecommerce_roas", { alleenNorm: true });
+  check("T3a alleen CPA/ROAS -> lege normtabel", alleenRoas === "", alleenRoas);
+}
+
+console.log("T3b. Maand, sector met normtabel: de normtabel in elke stap, nog steeds geen bereik, geen CPA/ROAS-norm");
 for (const at of AT) {
   for (const rec of [undefined, GOOGLE_RECORD, GOOGLE_KOPIE]) {
-    const p = buildMonthlyStepPrompt(D, at, "## Stap 8\nB.", "vorige", rec, undefined, undefined, { normBron: "sector", sectorTabel: TABEL });
+    const p = buildMonthlyStepPrompt(D, at, "## Stap 8\nB.", "vorige", rec, undefined, undefined, { normBron: "sector", sectorTabel: NORM_TABEL });
     const t = `${at} ${rec ? (rec === GOOGLE_RECORD ? "record" : "kopie") : "zonder kanaal"}`;
-    check(`T3b ${t}: tabel staat erin`, TABEL.trim().length > 0 && p.includes(TABEL.trim()));
+    check(`T3b ${t}: tabel staat erin`, NORM_TABEL.trim().length > 0 && p.includes(NORM_TABEL.trim()));
+    check(`T3b ${t}: geen ROAS- of CPA-sectorrij, geen margezin`, !/\| ROAS \|/.test(p) && !p.includes("CPA (lager is beter)") && !p.includes("beoordeel ROAS in context van de marge"));
     check(`T3b ${t}: tabel direct onder de norm-alinea`, p.indexOf(SECTOR_NORM_KOP) < p.indexOf("## Sectorale benchmarks:") && p.indexOf("## Sectorale benchmarks:") < p.indexOf("## Stap 8"));
     check(`T3b ${t}: geen bereik`, !/Gezonde (CTR|Conv|CPC)/.test(p) && !/(Shopping|Search) (CTR|Conv\. Rate):/.test(p));
     // De tabel hoort bij de sector; bij de vuistregel wordt hij genegeerd (er is dan geen tabel).
@@ -187,6 +211,9 @@ console.log("T6. Meta, LinkedIn, Microsoft: byte-gelijk, normBron genegeerd");
         check(`T6 ${t} ${naam}: eigen richtwaarden`, ps[0].includes(record[at]));
         check(`T6 ${t} ${naam}: geen normkop, geen vuistregelkop, geen Gezonde CTR`,
           !ps[0].includes(SECTOR_NORM_KOP) && !ps[0].includes(VUISTREGEL_KOP) && !ps[0].includes("Gezonde CTR"));
+        // Ook voor alle drie de opties gelijk mag er geen normblok of sectortabel in: die horen alleen bij Google.
+        check(`T6 ${t} ${naam}: geen "algemene vuistregel", geen "Sectorale benchmarks"`,
+          !/algemene vuistregel/i.test(ps[0]) && !ps[0].includes("Sectorale benchmarks"));
       }
     }
   }
@@ -226,7 +253,13 @@ console.log("T9b. De extractie van weekly en biweekly: een vuistregel is nooit s
 {
   // De stapprompts van weekly en biweekly zijn vrije tekst; benchmark_type zet de extractie daarna.
   for (const [naam, s] of [["WEEKLY_FINDINGS_SYSTEM", WEEKLY_FINDINGS_SYSTEM], ["BIWEEKLY_FINDINGS_SYSTEM", BIWEEKLY_FINDINGS_SYSTEM]] as const) {
-    check(`T9b ${naam}`, s.includes(`Een vergelijking met een "algemene vuistregel" is nooit "sector_benchmark".`));
+    check(`T9b ${naam}`, s.includes(`Een vergelijking met een "algemene vuistregel" of met een richtwaarde van Meta, LinkedIn of Microsoft is nooit "sector_benchmark"`));
+  }
+  // De blokken van Meta, LinkedIn en Microsoft noemen zichzelf "richtwaarden" en vallen dus niet onder
+  // "algemene vuistregel"; de extractieregel moet ze daarom apart noemen. Breekt deze toets omdat een
+  // record anders heet, pas dan de extractiezin mee aan.
+  for (const [k, record] of [["meta", META_BENCHMARKS], ["linkedin", LINKEDIN_BENCHMARKS], ["microsoft", MICROSOFT_BENCHMARKS]] as const) {
+    for (const at of AT) check(`T9b ${k} ${at}: record heet richtwaarden`, /richtwaarde/i.test(record[at]), record[at]);
   }
 }
 
@@ -259,15 +292,17 @@ console.log("T10. Elke Google-aanroep in de routes geeft normBron door");
 
   const bwGoogle = [1, 2, 3, 4].flatMap((n) => aanroepen(bw, `buildBiWeeklyStep${n}Prompt`)).filter((a) => !ANDER_KANAAL.test(a));
   check("T10 biweekly: 4 Google-aanroepen", bwGoogle.length === 4, String(bwGoogle.length));
-  for (const a of bwGoogle) check(`T10 biweekly: ${a.slice(0, 40)} met normBron`, /normBron/.test(a), a);
+  // Strikt, zoals weekly: de berekende variabele zelf, niet een vaste waarde of undefined.
+  for (const a of bwGoogle) check(`T10 biweekly: ${a.slice(0, 40)} met { normBron }`, /\{ (stap4ZonderData, )?normBron \}/.test(a), a);
 
   const post = maand.indexOf("export async function POST(");
   const voor = aanroepen(maand.slice(0, post), "buildMonthlyStepPrompt");
   const na = aanroepen(maand.slice(post), "buildMonthlyStepPrompt");
   check("T10 maand: 6 aanroepen in POST", na.length === 6, String(na.length));
   // Dezelfde ene variabele en dezelfde tabel in elke stap: één norm per run, en één cache-prefix.
-  for (const a of na) check(`T10 maand: ${a.slice(0, 60).replace(/\s+/g, " ")} met { normBron, sectorTabel: enrichment.sectorBenchmarks }`,
-    a.includes("{ normBron, sectorTabel: enrichment.sectorBenchmarks }"), a);
+  for (const a of na) check(`T10 maand: ${a.slice(0, 60).replace(/\s+/g, " ")} met { normBron, sectorTabel: normTabel }`,
+    a.includes("{ normBron, sectorTabel: normTabel }"), a);
+  check("T10 maand: één declaratie van normTabel in POST", (maand.slice(post).match(/const normTabel\b/g) ?? []).length === 1);
   check("T10 maand: de niet-Google-aanroepen (vóór POST) zonder normBron", voor.length === 3 && voor.every((a) => !a.includes("normBron")), String(voor.length));
   const declaraties = maand.slice(post).match(/const normBron\b/g) ?? [];
   check("T10 maand: één declaratie van normBron in POST", declaraties.length === 1, String(declaraties.length));
@@ -281,10 +316,15 @@ console.log("T11. De normbron komt uit de sectorbenchmark van dezelfde invoer");
   const week = readFileSync("app/api/analysis/weekly/route.ts", "utf8");
   const bw = readFileSync("app/api/analysis/biweekly/route.ts", "utf8");
   const maand = readFileSync("app/api/analysis/monthly/route.ts", "utf8");
-  check("T11 weekly", week.includes("bepaalNormBron({ sectorTabel: enrichment.sectorBenchmarks })"));
-  check("T11 biweekly normBron", bw.includes("bepaalNormBron({ sectorTabel: enrichment.sectorBenchmarks, sectorLabels: aantalSectorlabels })"));
+  // De hele toewijzing tot en met de puntkomma: de uitkomst van bepaalNormBron IS de normBron die
+  // de aanroepen krijgen (T10), zonder bewerking erachter.
+  check("T11 weekly", week.includes("const normBron = bepaalNormBron({ sectorTabel: enrichment.sectorBenchmarks });"));
+  check("T11 biweekly normBron", bw.includes("const normBron = bepaalNormBron({ sectorTabel: enrichment.sectorBenchmarks, sectorLabels: aantalSectorlabels });"));
   check("T11 biweekly labels uit het feitenblok", bw.includes("aantalSectorlabels } = await bouwBiweeklyVergelijking({"));
-  check("T11 maand", maand.includes("bepaalNormBron({ sectorTabel: enrichment.sectorBenchmarks, sectorLabels: comparisonFacts?.benchmarkLabels.length ?? 0 })"));
+  check("T11 maand", maand.includes("const normBron = bepaalNormBron({ sectorTabel: enrichment.sectorBenchmarks, sectorLabels: comparisonFacts?.benchmarkLabels.length ?? 0 });"));
+  // De normtabel van de maand: dezelfde sector en rijen als de labels, alleen de normrijen.
+  check("T11 maand normTabel", maand.includes("const normTabel = benchmarkSector ? formatSectorBenchmarkTabel(benchmarkSector, benchmarkRows, accountType, { alleenNorm: true }) : \"\";"));
+  check("T11 maand sector en rijen uit één lezing", maand.includes("const { sector: benchmarkSector, rijen: benchmarkRows } = await haalSectorBenchmarkRijen(supabase, accountType, clientId);"));
 }
 
 console.log(`\n${passed} geslaagd, ${failed} gefaald`);

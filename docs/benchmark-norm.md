@@ -46,7 +46,7 @@ feitenblok minstens één sectorlabel heeft; anders `"vuistregel"`.
 | Google, sector zonder rijen of onbekende sector | vuistregel | idem |
 | Aanroep zonder `normBron` (tests, legacy `buildMonthlyPrompt`) | vuistregel | idem |
 | Meta, LinkedIn, Microsoft | n.v.t. | byte-gelijk aan vóór de wijziging; `normBron` en `sectorTabel` worden genegeerd |
-| Maand, stappen 2-13 en herstelrondes | dezelfde als stap 1 | de sectortabel staat in de system prompt van ELKE stap (zie onder) |
+| Maand, stappen 2-13 en herstelrondes | dezelfde als stap 1 | de normtabel (alleen CTR, conversieratio, CPC) staat in de system prompt van ELKE stap (zie onder) |
 
 ## Waar het in de routes zit
 
@@ -56,25 +56,40 @@ feitenblok minstens één sectorlabel heeft; anders `"vuistregel"`.
   `bouwBiweeklyVergelijking`, doorgegeven aan stap 1-4. Tabel en labels staan in `sharedContext`.
 - Maand Google (`app/api/analysis/monthly/route.ts`, `POST`): tabel plus
   `comparisonFacts?.benchmarkLabels.length`, één `const normBron` vóór de eerste stap, doorgegeven
-  aan alle zes de aanroepen van `buildMonthlyStepPrompt`, samen met `sectorTabel`.
+  aan alle zes de aanroepen van `buildMonthlyStepPrompt`, samen met `sectorTabel: normTabel`
+  (`formatSectorBenchmarkTabel(..., { alleenNorm: true })` op dezelfde sector en rijen als de labels).
 
-### Maand: de tabel in elke stap
+### Maand: de normtabel in elke stap
 
-De sectortabel en de labels staan in de user message van stap 1 alleen. Zonder meer hadden stap 2 tot
-en met 13 in de sectorvariant geen norm meer voor CTR, CPC of conversieratio, terwijl juist die stappen
-ze per match type, zoekwoord, creative en device beoordelen; vroeger stond daar de vuistregel. Daarom
-zet `buildMonthlyStepPrompt` in de sectorvariant de tabel zelf onder de norm-alinea, in elke stap. Per
-run gelijk, dus de cache-prefix binnen een run verandert niet. In stap 1 staat de tabel daardoor twee
-keer (system prompt en invoer, ~20 regels); de labels blijven alleen in stap 1, en de alinea zegt dat
-labels, waar ze staan, voorgaan op een eigen lezing van de tabel.
+De volledige sectortabel en de labels staan in de user message van stap 1 alleen. Zonder meer hadden
+stap 2 tot en met 13 in de sectorvariant geen norm meer voor CTR, CPC of conversieratio, terwijl juist
+die stappen ze per match type, zoekwoord, creative en device beoordelen; vroeger stond daar de
+vuistregel. Daarom zet `buildMonthlyStepPrompt` in de sectorvariant een normtabel onder de
+norm-alinea, in elke stap. Per run gelijk, dus de cache-prefix binnen een run verandert niet.
+
+Die normtabel heeft ALLEEN de rijen voor CTR, conversieratio en CPC (`NORM_METRIEKEN` in
+`lib/analysis/expert-layers.ts`), zonder de rijen voor CPA en ROAS en zonder de margezin. Een eerdere
+versie zette de volledige tabel in elke stap; dan stond in stap 2 tot 13, die vroeger alleen het doel
+van de klant als norm voor CPA en ROAS hadden, ook "ROAS | ≤ 2x | 3.68x | ≥ 6x", en kon een campagne
+met ROAS 4x bij een doel van 5x "beter dan sector" heten. Dat waren weer twee normen, nu voor andere
+KPI's. De normtabel is ook korter dan de volledige (twee rijen en de margezin minder), wat in ~13 stappen
+per run plus herstelrondes meetelt; `schatSopRunKosten` rekent de tabel niet apart mee.
+In stap 1 staan de CTR-, conversieratio- en CPC-rijen daardoor twee keer (system prompt en invoer);
+de labels blijven alleen in stap 1, en de alinea zegt dat labels, waar ze staan, voorgaan op een eigen
+lezing van de tabel. De rijen voor CPA en ROAS uit de sector staan, net als vóór deze wijziging,
+alleen in de invoer van stap 1.
 
 ### Weekly en biweekly: de extractie
 
 De stapprompts van weekly en biweekly zijn vrije tekst; `benchmark_type` zet de extractie daarna
 (`WEEKLY_FINDINGS_SYSTEM`, `BIWEEKLY_FINDINGS_SYSTEM`). Die krijgen het normblok niet, dus staat daar
-één vaste regel bij: een vergelijking met een "algemene vuistregel" is nooit `sector_benchmark`. Geldt
-voor alle kanalen (de enige wijziging die ook Meta, LinkedIn en Microsoft raakt, en alleen in de
-extractie).
+één vaste regel bij: een vergelijking met een "algemene vuistregel" of met een richtwaarde van Meta,
+LinkedIn of Microsoft is nooit `sector_benchmark`. De richtwaarden van die kanalen heten in hun prompt
+"richtwaarden" en vielen dus niet onder "algemene vuistregel"; zonder die toevoeging kon "CTR 0,9% onder
+de richtwaarde van 1%" nog steeds `sector_benchmark` krijgen. Geldt voor alle kanalen: de enige
+wijziging die ook Meta, LinkedIn en Microsoft raakt, en alleen in de extractie (hun stapprompts zijn
+byte-gelijk). T9b eist dat de drie records "richtwaarde" blijven heten; hernoemt iemand ze (beslissing
+6), dan moet deze zin mee.
 
 ## Wat er zonder vervanger wegvalt (live stand 8 december 2026)
 
@@ -102,7 +117,7 @@ niet terug als vuistregel naast de sector.
    één prompt zetten en botsen met "Staat een KPI onder Niet beoordeeld, noem dan geen
    sectorvergelijking".
 2. **Sector = tabel OF labels.** Beide zijn de sectorbenchmark in de invoer.
-3. **Maand: één beslissing voor de hele run**, met de tabel in elke stap. Dat houdt ook de cache-prefix
+3. **Maand: één beslissing voor de hele run**, met de normtabel (CTR, conversieratio, CPC) in elke stap. Dat houdt ook de cache-prefix
    tussen stappen gelijk; de toets eist één declaratie en dezelfde argumenten in alle zes de aanroepen.
 4. **Alleen de CTR-, conversieratio- en CPC-bereiken verdwijnen**; drempels en werkregels blijven.
 5. **Standaard is "vuistregel"** voor elke aanroep zonder `normBron`, en dan met label. Dat een
