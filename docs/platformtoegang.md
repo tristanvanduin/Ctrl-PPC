@@ -57,7 +57,9 @@ omgeving), in `productDeel()` (`lib/tenancy/credentials.ts`) en in `productCompl
 `GOOGLE_ADS_DEVELOPER_TOKEN` stuurt `lib/api/google-ads.ts` geen `developer-token`-header mee
 (`developerTokenHeader`), ook geen lege; staat hij wel in de omgeving, dan gaat hij nog mee en negeert
 Google hem. Instellingen toont hem als "Optioneel, door Google uitgefaseerd", en de vlag `configured` van
-`/api/connections` telt hem niet meer mee. `lib/analysis/helpers.ts` had een eigen kopie van de
+`/api/connections` is `credentialsUitOmgeving() !== null`, dus dezelfde regel als de sync (id of secret van
+alleen witruimte telt als leeg). Dat de twee lijsten van `productDeel()` en `productCompleet` gelijk blijven,
+toetst `lib/sync/__cron_koppeling_test.ts` (K-pariteit) over een reeks omgevingen. `lib/analysis/helpers.ts` had een eigen kopie van de
 omgevingscredentials die de token eiste; die gebruikt nu `credentialsUitOmgeving()`.
 Toetsen: `lib/api/__google_ads_developer_token_test.ts`, `lib/tenancy/__credentials_test.ts`,
 `lib/sync/__cron_koppeling_test.ts`, `lib/api/__overview_conversieselectie_test.ts`, kettingtest G-dt.

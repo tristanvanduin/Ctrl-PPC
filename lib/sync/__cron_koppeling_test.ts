@@ -11,6 +11,7 @@ import { checkDataFreshness } from "./freshness";
 import { FakeSupabase } from "../decision/__fake_supabase";
 import { badgeToestand, herrekendeFreshness } from "./badge-toestand";
 import { syncStatusVoorReden } from "./toegangsfout";
+import { credentialsUitOmgeving } from "../tenancy/credentials";
 
 let passed = 0, failed = 0;
 function check(label: string, cond: boolean, detail = ""): void {
@@ -69,6 +70,36 @@ async function main() {
     /niet samen te stellen/.test(k2) && !/opnieuw koppelen/.test(k2), k2);
   const k3 = redenZonderCredentials(actief, "A", "google", { GOOGLE_ADS_CLIENT_ID: "id", GOOGLE_ADS_CLIENT_SECRET: "   " });
   check("K3: secret van alleen witruimte is niet compleet", /niet samen te stellen/.test(k3), k3);
+  // K-pariteit (review ronde 2): productDeel() en productCompleet houden elk hun eigen lijst (B4: geen
+  // runtime-import van credentials.ts hier). Over een reeks omgevingen moeten ze hetzelfde zeggen:
+  // credentialsUitOmgeving() (productDeel plus een refresh token) niet null <=> de reden zegt
+  // 'kluis geeft geen bruikbaar token' (productCompleet). Een derde sleutel aan één kant faalt hier.
+  const GOOGLE_SLEUTELS = ["GOOGLE_ADS_DEVELOPER_TOKEN", "GOOGLE_ADS_CLIENT_ID", "GOOGLE_ADS_CLIENT_SECRET", "GOOGLE_ADS_REFRESH_TOKEN", "GOOGLE_ADS_MANAGER_CUSTOMER_ID"];
+  const bewaardeEnv = Object.fromEntries(GOOGLE_SLEUTELS.map((k) => [k, process.env[k]]));
+  const zetEnv = (e: Record<string, string | undefined>) => {
+    for (const k of GOOGLE_SLEUTELS) { if (e[k] === undefined) delete process.env[k]; else process.env[k] = e[k]; }
+  };
+  const omgevingen: Array<Record<string, string | undefined>> = [
+    { GOOGLE_ADS_CLIENT_ID: "id", GOOGLE_ADS_CLIENT_SECRET: "geheim" },
+    { GOOGLE_ADS_DEVELOPER_TOKEN: "dev", GOOGLE_ADS_CLIENT_ID: "id", GOOGLE_ADS_CLIENT_SECRET: "geheim" },
+    { GOOGLE_ADS_DEVELOPER_TOKEN: "  ", GOOGLE_ADS_CLIENT_ID: "id", GOOGLE_ADS_CLIENT_SECRET: "geheim" },
+    { GOOGLE_ADS_DEVELOPER_TOKEN: "dev", GOOGLE_ADS_CLIENT_ID: "id" },
+    { GOOGLE_ADS_DEVELOPER_TOKEN: "dev", GOOGLE_ADS_CLIENT_SECRET: "geheim" },
+    { GOOGLE_ADS_CLIENT_ID: "   ", GOOGLE_ADS_CLIENT_SECRET: "geheim" },
+    { GOOGLE_ADS_CLIENT_ID: "id", GOOGLE_ADS_CLIENT_SECRET: "\t" },
+    { GOOGLE_ADS_CLIENT_ID: "", GOOGLE_ADS_CLIENT_SECRET: "" },
+    { GOOGLE_ADS_DEVELOPER_TOKEN: "dev" },
+    {},
+  ];
+  const afwijkend: string[] = [];
+  for (const e of omgevingen) {
+    zetEnv({ ...e, GOOGLE_ADS_REFRESH_TOKEN: "platform-rt" });
+    const deel = credentialsUitOmgeving() !== null;
+    const compleet = /kluis geeft geen bruikbaar token/.test(redenZonderCredentials(actief, "A", "google", { ...e }));
+    if (deel !== compleet) afwijkend.push(`${JSON.stringify(e)}: productDeel ${deel}, productCompleet ${compleet}`);
+  }
+  zetEnv(bewaardeEnv);
+  check("K-pariteit: productDeel() en productCompleet zeggen over elke omgeving hetzelfde", afwijkend.length === 0, afwijkend.join("; "));
   // Bevinding review ronde 1 (klein): bij een leesfout is niemand overgeslagen, dus ook een account
   // zonder koppeling komt in deze tak; dan mag de reden niet beweren dat er een koppeling is.
   const redenBlind = redenZonderCredentials(null, "B", "google");

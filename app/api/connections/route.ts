@@ -11,18 +11,17 @@ import { getAuthUser } from "@/lib/auth/server";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { leesBureauToken, leesKoppelingen, PROVIDERS, type Koppeling, type Provider } from "@/lib/tenancy/koppelingen";
 import { kanaalGeheimBruikbaar } from "@/lib/tenancy/kanaal-credentials";
+import { credentialsUitOmgeving } from "@/lib/tenancy/credentials";
 
 /** De kanalen waarvan het geheim een JSON-payload kan zijn (kanaal-credentials.ts). */
 const KANAAL_GEHEIM: ReadonlySet<Provider> = new Set<Provider>(["meta", "linkedin", "microsoft_ads"]);
 
 export async function GET() {
   const googleAds = {
-    // De developer token telt niet mee: door Google uitgefaseerd (docs/platformtoegang.md).
-    configured: !!(
-      process.env.GOOGLE_ADS_CLIENT_ID &&
-      process.env.GOOGLE_ADS_CLIENT_SECRET &&
-      process.env.GOOGLE_ADS_REFRESH_TOKEN
-    ),
+    // Dezelfde regel als de credentials-laag, zodat "geconfigureerd" hier en "Not configured" bij
+    // het testen niet uit elkaar lopen (id of secret van alleen witruimte telt als leeg). De
+    // developer token telt niet mee: door Google uitgefaseerd (docs/platformtoegang.md).
+    configured: credentialsUitOmgeving() !== null,
     hasManagerId: !!process.env.GOOGLE_ADS_MANAGER_CUSTOMER_ID,
   };
 

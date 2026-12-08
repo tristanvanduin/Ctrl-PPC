@@ -32,6 +32,7 @@ import { badgeToestand, herrekendeFreshness, type BadgeBasis } from "./badge-toe
 import { verwerkGoogleToegang, syncStatusVoorReden } from "./toegangsfout";
 import { leesKoppelingStanden, redenZonderCredentials } from "./cron-koppeling";
 import { credentialsVoorBureau } from "../tenancy/credentials";
+import type { GoogleAdsCredentials } from "../api/google-ads";
 
 const { check, uitslag } = maakCheck();
 const NU = "2026-12-07";
@@ -86,11 +87,12 @@ function nieuweSb(opties: { dagpad?: boolean } = {}): FakeSupabase {
   return sb;
 }
 
-async function draai(sb: FakeSupabase, clientId: string, customerId: string, refreshToken: string, opties: { zonderDevToken?: boolean } = {}): Promise<SyncResult> {
+async function draai(sb: FakeSupabase, clientId: string, customerId: string, refreshToken: string, opties: { credentials?: GoogleAdsCredentials } = {}): Promise<SyncResult> {
   return syncClient({
     supabase: sb as never,
-    // De developer token is optioneel (door Google uitgefaseerd, docs/platformtoegang.md); alleen G-dt laat hem weg.
-    credentials: { clientId: "gcid", clientSecret: "gsec", refreshToken, ...(opties.zonderDevToken ? {} : { developerToken: "dev" }) },
+    // De developer token is optioneel (door Google uitgefaseerd, docs/platformtoegang.md). G-dt geeft
+    // de credentials zelf mee, zoals de credentials-laag ze uit een omgeving zonder token samenstelt.
+    credentials: opties.credentials ?? { clientId: "gcid", clientSecret: "gsec", refreshToken, developerToken: "dev" },
     clientId, customerId, syncType: "manual", startDate: "2025-10-01", endDate: "2026-12-06",
   });
 }
@@ -273,7 +275,16 @@ async function main() {
   await scenario("G-dt", [tokenGoed, stroom("111 accountmaanden", (q, v) => vanKlant(v, "111") && isAccountMaanden(q), tweeMaanden), standaardLeeg], async () => {
     const sb = nieuweSb();
     zaai(sb, "k1");
-    const r = await draai(sb, "k1", "111", "rt-g-dt", { zonderDevToken: true });
+    // De hele keten (review ronde 2): omgeving zonder GOOGLE_ADS_DEVELOPER_TOKEN -> credentialsVoorBureau
+    // (productDeel) -> syncClient -> verzoeken. Geen bureau: dan komen ze uit de omgeving.
+    delete process.env.GOOGLE_ADS_DEVELOPER_TOKEN;
+    process.env.GOOGLE_ADS_CLIENT_ID = "gcid"; process.env.GOOGLE_ADS_CLIENT_SECRET = "gsec"; process.env.GOOGLE_ADS_REFRESH_TOKEN = "rt-g-dt";
+    const bc = await credentialsVoorBureau(sb as never, null);
+    wisKanaalEnv();
+    check("G-dt: credentials uit een omgeving zonder developer token, zonder de sleutel developerToken",
+      bc !== null && bc.bron === "omgeving" && !("developerToken" in bc.credentials), JSON.stringify(bc?.credentials ?? null));
+    if (!bc) return;
+    const r = await draai(sb, "k1", "111", "rt-g-dt", { credentials: bc.credentials });
     check("G-dt: sync zonder developer token slaagt", r.status === "success", `${r.status} ${r.errorSummary}`);
     const g = nep.verzoeken.filter((v) => v.url.includes("googleads.googleapis.com"));
     check("G-dt: geen developer-token-header, wel verzoeken", g.length > 0 && g.every((v) => !("developer-token" in v.headers)), JSON.stringify(g.map((v) => v.headers["developer-token"])));

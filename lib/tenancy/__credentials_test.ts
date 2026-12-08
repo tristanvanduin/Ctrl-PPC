@@ -8,6 +8,7 @@ import { credentialsVoorBureau, credentialsUitOmgeving } from "./credentials";
 import { FakeSupabase } from "../decision/__fake_supabase";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { zonderCommentaar } from "../data-access/upsert-sleutels";
 
 let passed = 0;
 let failed = 0;
@@ -182,16 +183,38 @@ async function main() {
     (await credentialsVoorBureau(nepDb(GEKOPPELD) as never, BUREAU_A)) === null);
   zetOmgeving(OMGEVING);
 
-  // Broncheck: twee paden die de omgeving zelf lazen en de token eisten, zonder eigen gedragstest.
-  // helpers.ts (live-conversieacties in fetchClientContext) had een kopie van de omgevingscredentials;
-  // de vlag `configured` van /api/connections telde de token mee.
+  // helpers.ts (live-conversieacties in fetchClientContext) had een eigen kopie van de
+  // omgevingscredentials die de token eiste. Broncheck ZONDER commentaar: een opmerking die de naam
+  // noemt, laat hem niet vals falen (review ronde 2).
   console.log("\nGeen eigen omgevingslezing meer die de developer token eist");
   const wortel = join(import.meta.dirname, "..", "..");
-  const helpers = readFileSync(join(wortel, "lib/analysis/helpers.ts"), "utf8");
+  const helpers = zonderCommentaar(readFileSync(join(wortel, "lib/analysis/helpers.ts"), "utf8"));
   check("helpers.ts leest GOOGLE_ADS_DEVELOPER_TOKEN niet zelf", !helpers.includes("GOOGLE_ADS_DEVELOPER_TOKEN"));
   check("helpers.ts gebruikt credentialsUitOmgeving", /credentialsUitOmgeving\(\)/.test(helpers));
-  const connections = readFileSync(join(wortel, "app/api/connections/route.ts"), "utf8");
-  check("/api/connections: configured telt de developer token niet mee", !connections.includes("GOOGLE_ADS_DEVELOPER_TOKEN"));
+
+  // /api/connections: GEDRAG, niet de brontekst (review ronde 2). Zonder Supabase-configuratie geeft
+  // getAuthUser null, dus GET draait hier zonder verzoekcontext en leest alleen de omgeving.
+  console.log("\n/api/connections: configured volgt de credentials-laag");
+  const { GET } = await import("../../app/api/connections/route");
+  const supabaseWeg = { NEXT_PUBLIC_SUPABASE_URL: undefined, NEXT_PUBLIC_SUPABASE_ANON_KEY: undefined };
+  const bewaard = Object.fromEntries(Object.keys(supabaseWeg).map((k) => [k, process.env[k]]));
+  zetOmgeving(supabaseWeg);
+  const configured = async () => ((await (await GET()).json()) as { googleAds: { configured: boolean } }).googleAds.configured;
+  zetOmgeving({ ...OMGEVING, GOOGLE_ADS_DEVELOPER_TOKEN: undefined });
+  check("CR1: zonder developer token: configured", (await configured()) === true);
+  zetOmgeving(OMGEVING);
+  check("CR2: met developer token: configured", (await configured()) === true);
+  zetOmgeving({ GOOGLE_ADS_CLIENT_ID: "   " });
+  check("CR3: client id van alleen witruimte: niet configured (zoals credentialsUitOmgeving)",
+    (await configured()) === false && credentialsUitOmgeving() === null);
+  zetOmgeving(OMGEVING);
+  zetOmgeving({ GOOGLE_ADS_CLIENT_SECRET: "  " });
+  check("CR4: secret van alleen witruimte: niet configured", (await configured()) === false);
+  zetOmgeving(OMGEVING);
+  zetOmgeving({ GOOGLE_ADS_REFRESH_TOKEN: undefined });
+  check("CR5: zonder refresh token: niet configured", (await configured()) === false);
+  zetOmgeving(OMGEVING);
+  zetOmgeving(bewaard);
 
   console.log("\nZonder bureau");
   const geen = await credentialsVoorBureau(nepDb(GEKOPPELD) as never, null);
