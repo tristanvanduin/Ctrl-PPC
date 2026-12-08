@@ -28,7 +28,7 @@ import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { ALL_CLIENTS, canAccessClient, isRole, normalizeRole, ROLES, scopeFor } from "@/lib/auth/roles";
 import {
   alleAuthGebruikers, bureausZonderAndereAdmin, doelBinnenEigenBureaus, gebruikerInEigenBureau,
-  leesDoelgebruiker, magBureau, toegevoegdeKlanten, zichtbaarInLijst,
+  leesDoelgebruiker, magBureau, toegevoegdeKlanten, uitnodigingZonderBureau, zichtbaarInLijst,
 } from "@/lib/auth/bureaugrens";
 
 type Admin = NonNullable<ReturnType<typeof getSupabaseAdmin>>;
@@ -252,6 +252,11 @@ export async function POST(request: Request) {
     // Zonder eigen bureau zou de nieuwe gebruiker nergens bij horen, en alleen het platform kan
     // hem dan nog beheren. Dat is geen uitnodiging die een bureau-admin hoort te kunnen doen.
     return weiger();
+  }
+  if (uitnodigingZonderBureau(auth, agencyId)) {
+    // Alleen nog bereikbaar voor een platformbeheerder zonder eigen bureau (de regel hierboven weigert
+    // ieder ander al). Zonder bureau ziet de nieuwe gebruiker geen enkele klant in zijn lijst.
+    return Response.json({ error: "Kies een bureau: zonder bureau ziet de nieuwe gebruiker geen enkele klant" }, { status: 400 });
   }
 
   // Bestaat het adres al, dan toetsen we VOOR de uitnodiging: anders gaat de mail al de deur uit

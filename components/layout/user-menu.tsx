@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { UserCircle2, Settings, LogOut } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { useAccess, vergeetToegang } from "@/lib/auth/use-access";
+import { vergeetKlanten } from "@/lib/clients";
 
 // Fase 5, Task 2: het gebruikersmenu in de bovenbalk. Het e-mailadres komt uit useAccess, het
 // ene gedeelde /api/me-antwoord van de zijbalk en het logo -- een eigen fetch hier was het derde
@@ -29,6 +30,9 @@ export function UserMenu() {
     if (supabase) await supabase.auth.signOut();
     // Het bewaarde /api/me-antwoord hoort bij de sessie die zojuist eindigde.
     vergeetToegang();
+    // De klantenlijst ook: anders ziet de volgende gebruiker in dit tabblad kort die van de vorige,
+    // en een verzoek dat nog onderweg was, landt daarna nergens meer (lib/clients.ts).
+    vergeetKlanten();
     setOpen(false);
     router.push("/login");
   }

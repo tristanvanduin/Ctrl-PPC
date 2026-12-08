@@ -121,9 +121,10 @@ export const WRITABLE_TABLES: Record<string, TableWritePolicy> = {
   //
   // alleenPlatform: de tabel is gedeeld over ALLE bureaus. Met alleen settings:write kon de admin
   // of marketeer van bureau A de klantenlijst van iedereen overschrijven (review van migratie 115,
-  // punten A2/A4). Een bureaugebruiker die de zichtbaarheid wijzigt, houdt die nu alleen in zijn
-  // eigen browser (localStorage); de schrijfactie naar de gedeelde rij krijgt een 403, die
-  // lib/visible-clients.ts en lib/clients.ts al negeren.
+  // punten A2/A4). Sinds de klantenlijst per bureau (8 december 2026) toont Instellingen de
+  // zichtbaarheidsselectie alleen nog aan het platform, en een bureaugebruiker ziet al zijn klanten
+  // (GET /api/klanten geeft hem geen selectie). Krijgt setVisibleClientIds toch een 403, dan herlaadt
+  // hij de lijst en meldt hij de fout (lib/visible-clients.ts); de klantenlijst schrijft hier niet meer.
   app_settings: {
     capability: "settings:write",
     clientColumn: null,

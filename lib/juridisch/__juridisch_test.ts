@@ -945,11 +945,14 @@ async function main(): Promise<void> {
     const browserClient = alle.filter((f) => code(f).includes("createBrowserClient"));
     check("G1d: de Supabase-browserclient (sessiecookie) alleen in lib/supabase.ts", JSON.stringify(browserClient) === JSON.stringify(["lib/supabase.ts"]), JSON.stringify(browserClient));
     const opslag = alle.filter((f) => /(localStorage|sessionStorage)\.setItem\(/.test(code(f)));
+    // lib/clients.ts en lib/visible-clients.ts zetten sinds de klantenlijst per bureau (8 december 2026) niets
+    // meer in de browser (alleen het opruimen van de oude kopie). Paragraaf 10 noemt de lijst met
+    // advertentieaccounts nog: dat is ruimer dan de code, niet smaller; aanscherpen kan in beide talen tegelijk.
     const OPSLAG = [
       "components/dashboard/client-dashboard.tsx", "components/dashboard/periode-kiezer.tsx", "components/insights/tasks-block.tsx",
       "components/layout/sidebar.tsx", "components/ui/disclosure.tsx", "components/ui/thema-schakelaar.tsx", "lib/beweging.ts",
-      "lib/client-settings.ts", "lib/clients.ts", "lib/demo/demo-mode.ts", "lib/migrate-to-supabase.ts",
-      "lib/overzicht/use-vorig-bezoek.ts", "lib/period/period-context.tsx", "lib/use-weergave.ts", "lib/visible-clients.ts",
+      "lib/client-settings.ts", "lib/demo/demo-mode.ts", "lib/migrate-to-supabase.ts",
+      "lib/overzicht/use-vorig-bezoek.ts", "lib/period/period-context.tsx", "lib/use-weergave.ts",
     ];
     check("G1d: browseropslag (setItem) alleen in de bekende bestanden; paragraaf 10 noemt voorkeuren en de kopie van accountlijst, klantinstellingen en taken",
       JSON.stringify(opslag) === JSON.stringify(OPSLAG), `${JSON.stringify(opslag.filter((f) => !OPSLAG.includes(f)))} nieuw, ${JSON.stringify(OPSLAG.filter((f) => !opslag.includes(f)))} weg: eerst paragraaf 10 bijwerken`);
@@ -1387,6 +1390,12 @@ async function main(): Promise<void> {
         `${JSON.stringify(ongenoemd)}: nieuwe schrijver; eerst de open vraag (en zo nodig paragraaf 4) bijwerken`);
       check("G13: de lezer van de rij is nog lib/clients.ts (de vraag noemt loadApiClients)",
         !apiClientsBestanden.includes("lib/clients.ts") || (apiClientsVraag?.vraag ?? "").includes("loadApiClients"));
+    } else if (/- 123 app_settings_niet_voor_de_browser: NIET GEDRAAID/.test(lees("scripts/migrations/README_MIGRATIES.md"))) {
+      // De app leest de rij niet meer (klantenlijst per bureau, 8 december 2026), maar zolang migratie 123 niet
+      // gedraaid is, leest elke ingelogde gebruiker hem buiten de app om (RLS van 115). Dan blijft "bestemd voor".
+      check("G13: de app leest api_clients niet meer, maar migratie 123 is niet gedraaid: 'bestemd voor' blijft, met een open vraag die 123 noemt en het indienen tegenhoudt",
+        PRIVACY_MD.includes("bestemd voor de gebruikers van het bureau dat koppelde") && PRIVACY_EN_MD.includes("intended for the users of the agency that connected") &&
+        apiClientsVraag?.houdtTegen === "indienen" && (apiClientsVraag?.vraag ?? "").includes("migratie 123"));
     } else {
       check("G13: niets leest of schrijft app_settings.api_clients meer: de open vraag erover is weg",
         !geldendeOpenVragen(echteLezer).some((v) => v.vraag.includes("app_settings.api_clients") && v.vraag.includes("bestemd voor")),

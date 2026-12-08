@@ -9,10 +9,10 @@
 // data". Alles loopt via /api/kanaal-koppeling (lezen, accountlijst, koppelen, ontkoppelen) en
 // /api/sync/<kanaal> (backfill starten).
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useMemo } from "react";
 import { CheckCircle2, XCircle, AlertTriangle, Info, Loader2, RefreshCw, Link2, Unlink, DownloadCloud } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { getAllClients, type Client } from "@/lib/clients";
+import { useKlanten } from "@/lib/clients";
 import { vergeetBronnen } from "@/lib/data-access/bron-cache";
 import { Uitleg } from "@/components/ui/uitleg";
 
@@ -54,8 +54,13 @@ function datumKort(iso: string | null): string {
 }
 
 export function KanaalKoppelingenSectie() {
-  const [clients] = useState<Client[]>(() => getAllClients().filter((c) => c.source !== "demo"));
-  const [clientId, setClientId] = useState<string>(() => clients[0]?.id ?? "");
+  // De klanten van het eigen bureau uit GET /api/klanten (lib/clients.ts), zonder demo's. De gekozen
+  // klant wordt AFGELEID: staat de keuze (nog) niet in de lijst, dan de eerste. Geen setState in een
+  // effect, en een klant die net is toegevoegd staat er na de herlading vanzelf in.
+  const { stand: klantenStand, klanten: alleKlanten } = useKlanten();
+  const clients = useMemo(() => alleKlanten.filter((c) => c.source !== "demo"), [alleKlanten]);
+  const [gekozen, setClientId] = useState<string>("");
+  const clientId = clients.some((c) => c.id === gekozen) ? gekozen : clients[0]?.id ?? "";
   const [overzicht, setOverzicht] = useState<Overzicht | null>(null);
   const [laden, setLaden] = useState(false);
   const [fout, setFout] = useState<string | null>(null);
@@ -98,7 +103,12 @@ export function KanaalKoppelingenSectie() {
         </Button>
       </div>
 
-      {clients.length === 0 ? (
+      {klantenStand.status === "fout" && (
+        <p className="text-xs text-red-600 mt-3">Klantenlijst niet geladen ({klantenStand.fout}).</p>
+      )}
+      {clients.length === 0 && klantenStand.status === "laden" ? (
+        <p className="text-sm text-muted-foreground mt-3">Laden...</p>
+      ) : clients.length === 0 ? (
         <p className="text-sm text-muted-foreground mt-3">
           Geen echte klanten bekend. Koppel eerst Google Ads (of voeg klanten toe); de demo-klant draait op demodata en heeft geen kanaalkoppeling nodig.
         </p>

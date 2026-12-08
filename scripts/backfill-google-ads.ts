@@ -7,11 +7,19 @@
  *   2. Ensure .env.local has all Google Ads + Supabase credentials
  *
  * Usage:
- *   npx tsx scripts/backfill-google-ads.ts
+ *   npx tsx scripts/backfill-google-ads.ts --bureau=<agency_id>
  *
  * Optional flags:
  *   --dry-run       Log what would happen without writing to Supabase
  *   --client=<id>   Only backfill a single client (by client id)
+ *
+ * Verplicht:
+ *   --bureau=<agency_id>  Het bureau waarvan de klanten worden opgehaald. De credentials komen uit
+ *                         de omgeving (het MCC van het platform); een ander bureau heeft zijn eigen
+ *                         koppeling, en zijn accounts met deze credentials opvragen is precies het
+ *                         lek uit de kop van lib/tenancy/klanten.ts (probleem 1). Daarom geen
+ *                         standaard "alle bureaus" meer. (Tot 8 december 2026 las dit script
+ *                         app_settings.api_clients, en dat bevatte alleen accounts onder dat MCC.)
  */
 
 import * as fs from "fs";
@@ -41,6 +49,7 @@ import {
 import { getDateRange13Months } from "../lib/sync/orchestrator";
 import { schrijftabel } from "../lib/data-access/feitentabellen";
 import { credentialsUitOmgeving } from "../lib/tenancy/credentials";
+import { synckandidaten } from "../lib/tenancy/klanten";
 
 // ── Load .env.local ─────────────────────────────────────────────────────────
 
@@ -78,6 +87,7 @@ interface Client {
 const args = process.argv.slice(2);
 const DRY_RUN = args.includes("--dry-run");
 const SINGLE_CLIENT = args.find((a) => a.startsWith("--client="))?.split("=")[1];
+const BUREAU = args.find((a) => a.startsWith("--bureau="))?.split("=")[1]?.trim() || null;
 
 
 function getSupabase(): SupabaseClient {
@@ -705,25 +715,21 @@ async function main(): Promise<void> {
   }
   const supabase = getSupabase();
 
-  // 1. Load clients from Supabase app_settings
-  console.log("Clients ophalen uit Supabase...");
-  const { data: settingsRow, error } = await supabase
-    .from("app_settings")
-    .select("value")
-    .eq("key", "api_clients")
-    .maybeSingle();
-
-  if (error || !settingsRow?.value) {
-    console.error("❌ Kan clients niet ophalen uit app_settings:", error?.message ?? "geen data");
+  // 1. De klanten van ÉÉN bureau uit accounts (lib/tenancy/klanten.ts), niet meer uit het blob.
+  if (!BUREAU) {
+    console.error("❌ --bureau=<agency_id> ontbreekt. De credentials uit .env.local horen bij één bureau; geef dat bureau op.");
     process.exit(1);
   }
-
-  let clients: Client[] = settingsRow.value as Client[];
-
-  // Filter: alleen google-ads clients met een customer ID
-  clients = clients.filter(
-    (c) => c.source === "google-ads" && c.googleAdsCustomerId
-  );
+  console.log(`Klanten van bureau ${BUREAU} ophalen uit accounts...`);
+  const kandidaten = await synckandidaten(supabase, { bron: "google-ads", agencyId: BUREAU });
+  let clients: Client[] = kandidaten.map((k) => ({
+    id: k.clientId, name: k.naam, googleAdsCustomerId: k.externId ?? undefined, source: "google-ads" as const,
+  }));
+  if (clients.length === 0) {
+    // synckandidaten geeft bij een leesfout ook [] terug: zeg dus allebei, niet "er is niets".
+    console.error(`❌ Geen Google Ads-klanten in accounts voor bureau ${BUREAU}, of de lezing van accounts faalde.`);
+    process.exit(1);
+  }
 
   if (SINGLE_CLIENT) {
     clients = clients.filter((c) => c.id === SINGLE_CLIENT);

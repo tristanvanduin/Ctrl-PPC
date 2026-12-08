@@ -3,7 +3,7 @@
 import { useSearchParams, useRouter } from "next/navigation";
 import { Radar, Search } from "lucide-react";
 import { useState } from "react";
-import { getVisibleClients } from "@/lib/visible-clients";
+import { useKlanten } from "@/lib/clients";
 import { DecisionTerminal } from "./decision-terminal";
 
 // Losse, geisoleerde route (app/decision-terminal/page.tsx): geen client-id in het pad zoals
@@ -13,7 +13,8 @@ import { DecisionTerminal } from "./decision-terminal";
 function ClientKiezer() {
   const [query, setQuery] = useState("");
   const router = useRouter();
-  const clients = getVisibleClients().filter((c) => c.name.toLowerCase().includes(query.toLowerCase()));
+  const { zichtbaar } = useKlanten();
+  const clients = zichtbaar.filter((c) => c.name.toLowerCase().includes(query.toLowerCase()));
 
   return (
     <div className="terminal mx-auto max-w-lg space-y-4 py-16">

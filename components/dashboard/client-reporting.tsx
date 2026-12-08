@@ -9,7 +9,7 @@ import {
 import {
   BarChart, Bar, LineChart, Line, ResponsiveContainer,
 } from "recharts";
-import { getAllClients } from "@/lib/clients";
+import { useKlanten } from "@/lib/clients";
 import { useGenerationProgress } from "@/lib/use-generation-progress";
 import { GenerationProgressCard } from "@/components/ui/generation-progress-card";
 import { Raster, AsX, AsY, Tip, BALK_RADIUS } from "./chart-chrome";
@@ -101,7 +101,8 @@ function MiniChart({ data, type, label, color = "#E87722", height = 180 }: { dat
 // ── Component ──────────────────────────────────────────────────────────────
 
 export function ClientReporting({ clientId }: { clientId: string }) {
-  const clientName = getAllClients().find((c) => c.id === clientId)?.name ?? clientId;
+  const { klanten } = useKlanten();
+  const clientName = klanten.find((c) => c.id === clientId)?.name ?? clientId;
   // Een rapport genereren is een betaalde modelaanroep, net als een SOP-run: dezelfde regel
   // (lib/sop-start.ts). Op 13 november schreef één verkenningsklik op "Nieuw rapport" een concept
   // en 12.439 tokens weg.

@@ -355,6 +355,9 @@ export const TIJDREGELS: Record<string, Tijdregel> = {
   sop_client_config: { soort: "configuratie", uitleg: "huidige stand" },
   accounts: { soort: "configuratie", uitleg: "huidige stand" },
   agencies: { soort: "configuratie", uitleg: "huidige stand" },
+  // lib/tenancy/klanten.ts (klantenlijst per bureau) leest visible_client_ids: de zichtbaarheid in de
+  // navigatie, geen klantdata en geen cijfers.
+  app_settings: { soort: "configuratie", uitleg: "huidige stand" },
   geo_clone_settings: { soort: "configuratie", uitleg: "huidige stand" },
   benchmark_sectors: { soort: "configuratie", uitleg: "huidige stand" },
   platform_beheerders: { soort: "configuratie", uitleg: "huidige stand" },

@@ -11,7 +11,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { ALL_CLIENTS, ROLES, ROL_LABEL, scopeFor, type Role } from "@/lib/auth/roles";
 import { useAccess } from "@/lib/auth/use-access";
 import { beoordeel, zwaarste, type Licht } from "@/lib/adoptie/stoplicht";
-import { getAllClients, type Client } from "@/lib/clients";
+import { useKlanten } from "@/lib/clients";
+import { beursOpties } from "@/lib/auth/beurs-opties";
 import { Tabel, Kop, KolomKop, Body, Rij, NaamCel, Cel } from "@/components/dashboard/data-table";
 import { SegmentatieBulk } from "@/components/dashboard/segmentatie-bulk";
 import { IndelingenBulk } from "@/components/dashboard/indelingen-bulk";
@@ -549,7 +550,10 @@ function WhitelabelSectie() {
 export default function AdminPage() {
   const access = useAccess();
   const [users, setUsers] = useState<AdminUser[]>([]);
-  const [beurzen, setBeurzen] = useState<Client[]>([]);
+  // De klanten uit GET /api/klanten (lib/clients.ts): bij een bureau-admin alleen die van zijn eigen
+  // bureau, bij het platform alle. Tot 8 december 2026 kwam hier de gedeelde platformlijst, ook voor
+  // de admin van een ander bureau.
+  const { klanten: beurzen } = useKlanten();
   const [agencies, setAgencies] = useState<Agency[]>([]);
   const [laden, setLaden] = useState(true);
   const [melding, setMelding] = useState<string | null>(null);
@@ -593,7 +597,6 @@ export default function AdminPage() {
 
   useEffect(() => {
     void laad();
-    setBeurzen(getAllClients());
     fetch("/api/admin/agencies")
       .then((res) => (res.ok ? res.json() : null))
       .then((data: { agencies?: Agency[] } | null) => setAgencies(data?.agencies ?? []))
@@ -606,15 +609,16 @@ export default function AdminPage() {
     if (access.agencyId && !inviteAgencyId) setInviteAgencyId(access.agencyId);
   }, [access.agencyId, inviteAgencyId]);
 
-  // Beurzen die aan iemand zijn toegewezen maar niet (meer) in de lijst staan, blijven
-  // zichtbaar. Anders verdwijnt een toewijzing stilletjes uit beeld terwijl hij nog geldt.
-  const beursOpties = useMemo(() => {
-    const bekend = new Map(beurzen.map((c) => [c.id, c.name]));
-    for (const user of users) {
-      for (const id of user.clients) if (!bekend.has(id)) bekend.set(id, `${id} (onbekend)`);
-    }
-    return [...bekend.entries()].map(([id, name]) => ({ id, name }));
-  }, [beurzen, users]);
+  // De keuzes per bureau (lib/auth/beurs-opties.ts): null = alle, [] (gebruiker zonder bureau) = geen
+  // keuzes, alleen de bestaande toewijzingen.
+  const beursOptiesVoor = useCallback(
+    (bureaus: readonly string[] | null, toewijzingen: readonly string[]) => beursOpties(beurzen, bureaus, toewijzingen),
+    [beurzen],
+  );
+  const uitnodigOpties = useMemo(
+    () => beursOptiesVoor(inviteAgencyId ? [inviteAgencyId] : null, users.flatMap((u) => u.clients)),
+    [beursOptiesVoor, inviteAgencyId, users],
+  );
 
   const inviteDektAlles = dektAlleBeurzen(inviteRole);
 
@@ -782,7 +786,7 @@ export default function AdminPage() {
             )}
           </p>
           <div className="flex flex-wrap gap-2">
-            {beursOpties.map((beurs) => (
+            {uitnodigOpties.map((beurs) => (
               <label
                 key={beurs.id}
                 className={`flex items-center gap-2 rounded-md border px-3 py-1.5 text-body ${
@@ -800,7 +804,7 @@ export default function AdminPage() {
                 {beurs.name}
               </label>
             ))}
-            {beursOpties.length === 0 && (
+            {uitnodigOpties.length === 0 && (
               <p className="text-body text-muted-foreground">Nog geen beurzen bekend.</p>
             )}
           </div>
@@ -885,7 +889,7 @@ export default function AdminPage() {
                       )
                     ) : (
                       <div className="flex flex-wrap gap-1.5">
-                        {beursOpties.map((beurs) => {
+                        {beursOptiesVoor(user.agencyIds, user.clients).map((beurs) => {
                           const aan = user.clients.includes(beurs.id);
                           return (
                             <button
@@ -905,7 +909,11 @@ export default function AdminPage() {
                             </button>
                           );
                         })}
-                        {user.clients.length === 0 && (
+                        {user.agencyIds.length === 0 ? (
+                          <span className="text-meta text-amber-700">
+                            koppel eerst een bureau — zonder bureau ziet hij geen klant
+                          </span>
+                        ) : user.clients.length === 0 && (
                           <span className="text-meta text-amber-700">
                             geen beurs toegewezen — ziet niets
                           </span>

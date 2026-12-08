@@ -72,6 +72,9 @@ const RIJEN: Rij[] = [
   // "Verbinding testen": de accountlijst van de Google Ads-koppeling van het EIGEN bureau
   // (blokkade 1, 8 december 2026). Tot dan zonder enig slot, met het token van het platform.
   { pad: "/api/google-ads?action=customers", methode: "GET", mw: "client:read", route: "connection:manage", bestand: "app/api/google-ads/route.ts" },
+  // De klantenlijst van de navigatie (lib/tenancy/klanten.ts, klantenlijstVoor). Elke rol leest; WAT
+  // hij ziet bepaalt de sessie (bureau en scope), niet de route.
+  { pad: "/api/klanten", methode: "GET", mw: "client:read", route: "client:read", bestand: "app/api/klanten/route.ts" },
 ];
 
 const padZonderQuery = (p: string) => p.split("?")[0];
@@ -123,7 +126,9 @@ async function main() {
   };
   const DATA = [/\.from\(/, /syncClient\(/, /draai(Meta|Linkedin|Microsoft)Sync\(/, /klantVanId\(/, /credentialsVoorBureau\(/, /kanaalAccounts\(/, /koppelKanaal\(/, /ontkoppelKanaal\(/, /leesKanaalKoppelingen\(/, /verbreekKoppeling|ontkoppel\(/, /exchange\w*AuthCode\(/, /syncMerchantProductSnapshots\(/,
     // De Google-toegang van een bureau of klant (8 december 2026): ook een lezing, dus ná het slot.
-    /googleToegangVoor(Bureau|Klant)\(/, /credentialsVoorKlant\(/, /accountlijstVoorGebruiker\(/, /ontkoppelEnTrekIn\(/, /leesBureauPerKlant\(/];
+    /googleToegangVoor(Bureau|Klant)\(/, /credentialsVoorKlant\(/, /accountlijstVoorGebruiker\(/, /ontkoppelEnTrekIn\(/, /leesBureauPerKlant\(/,
+    // De klantenlijst van de navigatie (klantenlijst per bureau, 8 december 2026).
+    /klantenlijstVoor\(/, /getSupabaseAdmin\(/];
   // Het slot alleen AANROEPEN is niet genoeg: de weigering moet ook terugkomen. Een handler met
   // `await vereisKlantToegangUitBody(...)` zonder `if (toegang) return toegang` liet anders iedereen
   // door en bleef hier groen (review kettingtest). Twee vormen: het resultaat in een const met
@@ -182,6 +187,19 @@ async function main() {
   ] as const) {
     check(`N-statisch-zelftest: een slot ${naam} wordt afgekeurd`, kapot !== syncPost && !weigertMetReturn(kapot, slotSync(kapot)));
   }
+  // Zelftest /api/klanten: een slot NA de lezing van de klantenlijst wordt afgekeurd. Zonder
+  // klantenlijstVoor en getSupabaseAdmin in DATA stond eersteData daar op Infinity en slaagde dit altijd.
+  const klantenGet = handlerVan(bron("app/api/klanten/route.ts"), "GET") ?? "";
+  const klantenKapot = klantenGet
+    .replace('  const user = await requireCapability("client:read");\n  if (user instanceof Response) return user;\n', "")
+    .replace("  const uit = await klantenlijstVoor(db, user);", '  const uit = await klantenlijstVoor(db, user);\n  const user = await requireCapability("client:read");\n  if (user instanceof Response) return user;');
+  const slotNaData = (h: string) => {
+    const slot = h.search(SLOT["client:read"]("GET"));
+    const data = Math.min(...DATA.map((p) => { const i = h.search(p); return i < 0 ? Infinity : i; }));
+    return slot >= 0 && slot < data;
+  };
+  check("N-statisch-zelftest: /api/klanten met het slot vóór de data wordt goedgekeurd", slotNaData(klantenGet));
+  check("N-statisch-zelftest: /api/klanten met het slot ná klantenlijstVoor wordt afgekeurd", klantenKapot !== klantenGet && !slotNaData(klantenKapot));
   const startGet = handlerVan(bron("app/api/oauth/[provider]/start/route.ts"), "GET") ?? "";
   const startKapot = startGet.replace(/return settingsErrorRedirect\(origin, `\$\{provider\}_niet_geautoriseerd`\);/, "settingsErrorRedirect(origin, `${provider}_niet_geautoriseerd`);");
   check("N-statisch-zelftest: een blok-tak zonder return (oauth/start) wordt afgekeurd", startKapot !== startGet && !weigertMetReturn(startKapot, startKapot.search(SLOT["connection:manage"]("GET"))));
@@ -295,6 +313,7 @@ async function main() {
   await status("POST /api/oauth/google_ads/disconnect", (await import("../../app/api/oauth/[provider]/disconnect/route")).POST(new NextRequest("http://x/api/oauth/google_ads/disconnect", { method: "POST" }), ctx));
   await status("GET /api/admin/users", (await import("../../app/api/admin/users/route")).GET());
   await status("GET /api/google-ads?action=customers", (await import("../../app/api/google-ads/route")).GET(new NextRequest("http://x/api/google-ads?action=customers")));
+  await status("GET /api/klanten", (await import("../../app/api/klanten/route")).GET());
   await status("PATCH /api/agency/branding", (await import("../../app/api/agency/branding/route")).PATCH(post("/api/agency/branding", { agencyId: "bureau-a", brandGuide: {} }, "PATCH")));
   const start = await (await import("../../app/api/oauth/[provider]/start/route")).GET(new NextRequest("http://x/api/oauth/google_ads/start"), ctx);
   check("N-route oauth/start zonder sessie: redirect met oauth_error=google_ads_niet_geautoriseerd", start.status >= 300 && start.status < 400 && String(start.headers.get("location")).includes("oauth_error=google_ads_niet_geautoriseerd"), `${start.status} ${start.headers.get("location")}`);

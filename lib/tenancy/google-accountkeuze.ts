@@ -90,13 +90,14 @@ import { zetKoppelingExternId } from "./koppelingen";
 // manager. Een vorig MCC dat de nieuwe login niet (rechtstreeks) ziet, blijft staan
 // ("vorige_onbereikbaar"); het scherm zegt het en laat kiezen. Zie besluitMcc.
 //
-// ── WAT HIER BEWUST NIET GEBEURT ────────────────────────────────────────────
+// ── DE NAVIGATIE ────────────────────────────────────────────────────────────
 //
-// De zijbalk, de klantenkiezer, de pagina Klanten en KanaalKoppelingenSectie lezen hun klantenlijst
-// nog uit app_settings.api_clients (lib/clients.ts, getAllClients), niet uit `accounts`; zie de kop van
-// lib/tenancy/klanten.ts. Dat spoor hoort in één keer om, met de schermen erbij. Deze bouw schrijft dus
-// NIET naar dat platformbrede blob (het kent geen bureau, en er schrijven lekt klanten naar andere
-// bureaus); een toegevoegde klant is bereikbaar via de link in de sectie, en de UI zegt dat.
+// Sinds 8 december 2026 leest de navigatie (zijbalk, klantkiezers, Klanten, Portfolio, Vandaag,
+// KanaalKoppelingenSectie) `accounts` via GET /api/klanten (lib/tenancy/klanten.ts, klantenlijstVoor),
+// per bureau. Een toegevoegde klant staat na opslaan dus meteen in de zijbalk van zijn bureau (de
+// sectie herlaadt de lijst geforceerd), en ook bij de platformbeheerder: een account dat na de laatste
+// opslag van diens zichtbaarheidsselectie is aangemaakt, telt als zichtbaar. Dit bestand schrijft nog
+// steeds NIET naar app_settings.api_clients: dat blob wordt in de app niet meer gelezen.
 
 export type MccUitkomst = "onbekend" | "behouden" | "automatisch" | "geen" | "kiezen" | "vorige_onbereikbaar" | "meer_bureaus";
 

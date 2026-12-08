@@ -12,21 +12,21 @@
 // Het is de ontbrekende SCHAKEL: de klanten die de zijbalk al kent, als klikbare kaarten. Zonder
 // dit is een klantdashboard alleen bereikbaar door de URL in te typen.
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import Link from "next/link";
 import { ArrowRight, Search } from "lucide-react";
-import { getVisibleClients, loadVisibleClientIds } from "@/lib/visible-clients";
-import { loadApiClients } from "@/lib/clients";
+import { useKlanten } from "@/lib/clients";
+import { useAccess } from "@/lib/auth/use-access";
 import { Uitleg } from "@/components/ui/uitleg";
 
-interface Rij {
-  id: string;
-  name: string;
-  source: string;
-}
-
 export default function ClientsPage() {
-  const [klanten, setKlanten] = useState<Rij[] | null>(null);
+  // De lijst komt uit GET /api/klanten (lib/clients.ts): de klanten van het eigen bureau, uit
+  // `accounts`. Tijdens het laden skeletten (null), behalve als er al iets te tonen is (een eerdere
+  // lading). De demoklant komt er in demo-modus pas bij na de lading, als vaststaat dat er geen sessie
+  // is (lib/clients.ts, DE DEMOKLANT). Tot de mount is de lijst leeg, zoals op de server.
+  const { stand, zichtbaar, herlaad } = useKlanten();
+  const access = useAccess();
+  const klanten = stand.status === "laden" && zichtbaar.length === 0 ? null : zichtbaar;
   // Puur cliëntzijdig filter op de al-geladen lijst -- geen nieuwe databron, dus geen risico op
   // een tweede, afwijkende telling naast wat de zijbalk al toont.
   const [zoekterm, setZoekterm] = useState("");
@@ -36,26 +36,6 @@ export default function ClientsPage() {
     if (!q) return klanten;
     return klanten.filter((c) => c.name.toLowerCase().includes(q));
   }, [klanten, zoekterm]);
-
-  useEffect(() => {
-    let afgebroken = false;
-
-    // EERST tonen wat lokaal al bekend is, en pas daarna bijwerken.
-    //
-    // De eerste versie wachtte op Promise.allSettled van de twee Supabase-loads. Gemeten op
-    // localhost zonder bereikbare backend: die settelden niet binnen zeven seconden, en de pagina
-    // bleef op zijn skeletten staan. allSettled beschermt tegen een FOUT, niet tegen wachten.
-    //
-    // getVisibleClients() leest uit de lokale registratie plus localStorage en heeft die calls
-    // helemaal niet nodig -- in demo-modus zit de demoklant er al in. De netwerkkant is een
-    // aanvulling (gedeelde zichtbaarheid tussen collega's), geen voorwaarde.
-    setKlanten(getVisibleClients() as Rij[]);
-
-    Promise.allSettled([loadApiClients(), loadVisibleClientIds()]).then(() => {
-      if (!afgebroken) setKlanten(getVisibleClients() as Rij[]);
-    });
-    return () => { afgebroken = true; };
-  }, []);
 
   return (
     <div className="space-y-6">
@@ -90,6 +70,15 @@ export default function ClientsPage() {
         )}
       </div>
 
+      {stand.status === "fout" && (
+        <div className="rounded-xl border border-border bg-card p-4 shadow-sm">
+          <p className="text-body text-brand-gray">De klantenlijst kon niet worden geladen ({stand.fout}).</p>
+          <button type="button" onClick={() => { void herlaad(); }} className="mt-2 text-meta font-medium text-brand-blue-ink underline">
+            Opnieuw
+          </button>
+        </div>
+      )}
+
       {klanten === null ? (
         // Skeletten en geen spinner: de vorm van wat er komt, zodat het scherm niet verspringt.
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -98,13 +87,28 @@ export default function ClientsPage() {
           ))}
         </div>
       ) : klanten.length === 0 ? (
-        <div className="rounded-xl border border-border bg-card p-6 shadow-sm">
-          <p className="text-body text-brand-gray">Er zijn nog geen klantaccounts gekoppeld.</p>
-          <p className="text-meta text-muted-foreground mt-1">
-            Koppel een account via Instellingen, of open de demo met{" "}
-            <code className="rounded bg-muted px-1 py-0.5">?demo=1</code> in de URL.
-          </p>
-        </div>
+        stand.status === "fout" ? null : stand.zonderBureau ? (
+          // Lid van geen bureau: de lijst is leeg, ook als hem klanten zijn toegewezen (de regel van
+          // klantenlijstVoor). "Aan geen klant gekoppeld" zou dan niet kloppen.
+          <div className="rounded-xl border border-border bg-card p-6 shadow-sm" data-zonder-bureau>
+            <p className="text-body text-brand-gray">Je account hangt nog aan geen bureau.</p>
+            <p className="text-meta text-muted-foreground mt-1">Vraag de beheerder om je aan een bureau te koppelen; daarna staan je klanten hier.</p>
+          </div>
+        ) : access.unrestricted || access.can("connection:manage") ? (
+          <div className="rounded-xl border border-border bg-card p-6 shadow-sm">
+            <p className="text-body text-brand-gray">Er zijn nog geen klantaccounts gekoppeld.</p>
+            <p className="text-meta text-muted-foreground mt-1">
+              Koppel een account via Instellingen, of open de demo met{" "}
+              <code className="rounded bg-muted px-1 py-0.5">?demo=1</code> in de URL.
+            </p>
+          </div>
+        ) : (
+          // Een meekijker kan in Instellingen niets koppelen; een verwijzing daarheen helpt hem niet.
+          <div className="rounded-xl border border-border bg-card p-6 shadow-sm">
+            <p className="text-body text-brand-gray">Je bent nog aan geen klant gekoppeld.</p>
+            <p className="text-meta text-muted-foreground mt-1">Vraag een beheerder van je bureau om je toegang te geven.</p>
+          </div>
+        )
       ) : gefilterd && gefilterd.length === 0 ? (
         <p className="text-body text-muted-foreground">Geen klant gevonden voor &quot;{zoekterm}&quot;.</p>
       ) : (
@@ -124,9 +128,11 @@ export default function ClientsPage() {
                 <span className="block truncate text-body font-medium text-brand-gray">{c.name}</span>
                 {/* "demodata" staat er expliciet bij. Een demoklant die eruitziet als een echte is
                     precies het soort verwarring dat je in een demonstratie niet wilt. */}
-                {c.source === "demo" && (
+                {c.source === "demo" ? (
                   <span className="block text-micro text-muted-foreground">demodata</span>
-                )}
+                ) : c.status === "zonder_account" ? (
+                  <span className="block text-micro text-muted-foreground">geen account gekoppeld</span>
+                ) : null}
               </span>
               <ArrowRight className="h-4 w-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
             </Link>
