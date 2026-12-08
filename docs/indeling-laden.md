@@ -78,6 +78,10 @@ na de grens van 2000 ms voor de viewer op het scherm, en na twee mislukte lezing
 - zijn de pogingen op: `KIJKER_DICHT` (alleen kerncijfers, het minimum van `voorKijker`) met een melding
   "De indeling van dit overzicht is nu niet te laden" en "Opnieuw proberen" (`data-overzicht-indeling-melding`),
   zoals het kanaaltabblad (`kanalenMislukt`);
+- na "Opnieuw proberen": de melding blijft staan tot het Overzicht-deel gelezen is, zonder laadvlak
+  ertussen (`overzichtMisluktUit`: een nieuwe lezing, versie >= 1, blijft mislukt zolang het deel niet
+  gelezen is; de teller van die lezing staat na de eerste mislukte poging weer op 1, en daarvoor gaf dat
+  melding, laadvlak, melding);
 - met `?indeling=` of een concept: ongewijzigd (de adresbalk door `voorKijker`).
 
 Een niet-viewer krijgt na de grens de standaard, zoals hierboven.
@@ -91,7 +95,7 @@ Een niet-viewer krijgt na de grens de standaard, zoals hierboven.
 | Navigatie zonder beginwaarde | laadvlak | als hierboven |
 | Niet-viewer met `?kanaalindeling=...` of `?indeling=standaard` | de lijst uit de adresbalk | ongewijzigd |
 | Viewer, of rol nog onbekend (`kijkerVoorPagina` true), met een adresbalkparameter | laadvlak (de adresbalk mag bij hem alleen inperken wat gelezen is) | ongewijzigd na lezen |
-| Viewer, na "Opnieuw proberen" | de melding blijft, geen laadvlak | ongewijzigd |
+| Viewer, na "Opnieuw proberen" | de melding blijft, geen laadvlak | ongewijzigd tot de kanaalrijen gelezen zijn (`kanalenMisluktUit` met de versie; daarvoor verdween de melding tot ook de tweede poging mislukte) |
 | Wacht voorbij zonder kanaalrijen | niet-viewer de standaard, viewer een leeg raster (`leeg`) | de melding pas als ook de tweede poging mislukt |
 
 Tijdens het laadvlak op een kanaaltabblad blijven het logboek en Wat nu voor niet-viewers onder het

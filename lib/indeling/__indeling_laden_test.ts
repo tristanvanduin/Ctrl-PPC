@@ -86,7 +86,7 @@ async function main() {
   const { createRoot } = await import("react-dom/client");
   const {
     indelingLaadStaat, wachtOpOverzicht, wachtOpKanaal, indelingStandUit, useIndeling, kijkerVoorPagina,
-    overzichtVoorPagina, KIJKER_DICHT, INDELING_WACHT_MS, KANAAL_LEESPOGINGEN,
+    overzichtVoorPagina, KIJKER_DICHT, INDELING_WACHT_MS, KANAAL_LEESPOGINGEN, overzichtMisluktUit, kanalenMisluktUit,
   } = await import("./use-indeling");
   const { voorKijker } = await import("./kijker");
   const { kiesIndeling, isStandaardOpmaak, blokkenVanIndeling } = await import("./sjablonen");
@@ -123,6 +123,14 @@ async function main() {
       ["12 Overzicht onleesbaar op versie 1: geen laadvlak", indelingLaadStaat(st(1, false, true, 1, "onleesbaar"), false), false, false],
     ];
     for (const [label, uit, o, k] of rijen) check(label, is(uit, o, k), JSON.stringify(uit));
+    // Mislukt (de melding van een viewer): een nieuwe lezing na "Opnieuw proberen" (versie >= 1) houdt
+    // hem tot het deel gelezen is, ook als de teller van die lezing weer op 1 staat (spec §9).
+    check("13 Overzicht: eerste laad, eerste poging mislukt, tweede loopt: nog niet mislukt", !overzichtMisluktUit(st(0, false, true, 1, "onleesbaar")));
+    check("14 Overzicht: eerste laad, pogingen op: mislukt", overzichtMisluktUit(st(0, false, true, KANAAL_LEESPOGINGEN, "onleesbaar")));
+    check("15 Overzicht: versie 1, eerste poging van de nieuwe lezing mislukt: BLIJFT mislukt", overzichtMisluktUit(st(1, false, true, 1, "onleesbaar")));
+    check("16 Overzicht: versie 1, gelezen: niet mislukt", !overzichtMisluktUit(st(1, false, true, 1)));
+    check("17 kanalen: versie 1, eerste poging van de nieuwe lezing mislukt: BLIJFT mislukt", kanalenMisluktUit(st(1, false, true, 1)));
+    check("18 kanalen: eerste laad, eerste poging mislukt: nog niet mislukt", !kanalenMisluktUit(st(0, false, true, 1)));
     check("INDELING_WACHT_MS is 2000", INDELING_WACHT_MS === 2000, String(INDELING_WACHT_MS));
   }
 
@@ -226,7 +234,7 @@ async function main() {
   console.log("[5] het verloop in de tijd (react-dom/client, nep-fetch)");
   {
     const maakRoot = () => createRoot(doc.createElement() as unknown as Element);
-    interface Frame { t: number; klant: string; stand: IndelingStand | "dicht"; kijkerStand: IndelingStand | "dicht"; kanalen: boolean }
+    interface Frame { t: number; klant: string; stand: IndelingStand | "dicht"; kijkerStand: IndelingStand | "dicht"; kanalen: boolean; kanaalMelding: boolean }
     type Hook = ReturnType<typeof useIndeling>;
     function proef(klant: string) {
       const frames: Frame[] = [];
@@ -235,7 +243,7 @@ async function main() {
       // Elke render meldt zich via een prop (geen toewijzing of klok in de render zelf: lint-ratel).
       const meld = (klantId: string, i: Hook) => {
         laatste = i;
-        frames.push({ t: Date.now() - begin, klant: klantId, stand: standVan(i, null), kijkerStand: standVan(i, null, true), kanalen: i.kanalenLaden });
+        frames.push({ t: Date.now() - begin, klant: klantId, stand: standVan(i, null), kijkerStand: standVan(i, null, true), kanalen: i.kanalenLaden, kanaalMelding: i.kanalenMislukt });
       };
       function Proef(p: { clientId: string; meld: typeof meld }) {
         const i = useIndeling({ clientId: p.clientId, google: leeg, blended: leeg, perKanaal: null, beginwaarde: null });
@@ -298,6 +306,26 @@ async function main() {
     check("d. reeks: laadt, standaard; en niet pas na de grens", d.reeks().join(">") === "laadt>standaard" && (dStandaard?.t ?? 9999) < INDELING_WACHT_MS, `${d.reeks().join(">")} @${dStandaard?.t}`);
     check("d. een viewer: laadt, dan dicht (melding), nooit de productstandaard", d.reeks("t-d", 0, true).join(">") === "laadt>dicht", d.reeks("t-d", 0, true).join(">"));
     check("d. de hook zegt mislukt", d.hook()?.overzichtMislukt === true && d.hook()?.overzichtGelezen === false);
+    check("d. ook de kanalen mislukt (de melding op het kanaaltabblad)", d.hook()?.kanalenMislukt === true);
+    // d2. De viewer klikt "Opnieuw proberen" (herlees, versie 1) en beide pogingen mislukken weer. De
+    // melding blijft staan, zonder laadvlak ertussen (spec §9). Vóór de reparatie: dicht>laadt>dicht,
+    // en op het kanaaltabblad verdween de melding tot de tweede poging.
+    rij.set("t-d", [fout(100), fout(300)]);
+    const dKlik = d.frames.length;
+    d.hook()?.herlees();
+    check("d2. opnieuw: beide pogingen gevraagd", await tot(() => (gevraagd.get("t-d") ?? 0) >= 4) && (await rust(400), true), String(gevraagd.get("t-d")));
+    check("d2. viewer na Opnieuw proberen (fout, fout): de melding blijft, geen laadvlak",
+      d.reeks("t-d", dKlik, true).join(">") === "dicht", d.reeks("t-d", dKlik, true).join(">"));
+    check("d2. kanaaltabblad: de melding blijft in elk frame", d.frames.slice(dKlik).every((f) => f.kanaalMelding),
+      d.frames.slice(dKlik).map((f) => String(f.kanaalMelding)).join(">"));
+    // d3. Nog eens, nu slaagt de tweede poging: van de melding meteen naar de indeling.
+    rij.set("t-d", [fout(100), okEigen(300)]);
+    const dKlik2 = d.frames.length;
+    d.hook()?.herlees();
+    check("d3. opnieuw met fout en ok: de indeling komt", await tot(() => d.reeks("t-d", dKlik2, true).at(-1) === "indeling"), d.reeks("t-d", dKlik2, true).join(">"));
+    check("d3. viewer: dicht, indeling, geen laadvlak ertussen", d.reeks("t-d", dKlik2, true).join(">") === "dicht>indeling", d.reeks("t-d", dKlik2, true).join(">"));
+    const meldingD3 = d.frames.slice(dKlik2).map((f) => f.kanaalMelding).filter((m, n, a) => n === 0 || a[n - 1] !== m);
+    check("d3. kanaaltabblad: melding tot de kanalen gelezen zijn, dan weg", meldingD3.join(">") === "true>false" && d.hook()?.kanalenGelezen === true, meldingD3.join(">"));
     d.root.unmount();
 
     // b. De grens: antwoord na 2600 ms. Laadvlak, na ~2000 ms de standaard, daarna omspringen.

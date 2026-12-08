@@ -78,7 +78,8 @@ export interface Indeling {
   kanaalBureau: Partial<Record<Kanaal, KanaalBlokInstelling[]>>;
   kanalenGelezen: boolean;
   /**
-   * De kanaalrijen bleven na de nieuwe poging onleesbaar (kanalenMislukt). Het kanaaltabblad van een
+   * De kanaalrijen bleven na de nieuwe poging onleesbaar, ook terwijl een lezing na "Opnieuw proberen"
+   * loopt (kanalenMisluktUit). Het kanaaltabblad van een
    * viewer toont dan een melding met "Opnieuw proberen" (herlees), geen stil leeg raster.
    */
   kanalenMislukt: boolean;
@@ -97,7 +98,8 @@ export interface Indeling {
   /** Het Overzicht-deel (keuze en indeling van de klant) van deze klant is gelezen. */
   overzichtGelezen: boolean;
   /**
-   * Het Overzicht-deel bleef ook na de nieuwe poging onleesbaar (de pogingen zijn op). Los van de wacht:
+   * Het Overzicht-deel bleef ook na de nieuwe poging onleesbaar (de pogingen zijn op), of een lezing na
+   * "Opnieuw proberen" loopt nog en heeft het niet gelezen (overzichtMisluktUit). Los van de wacht:
    * een viewer krijgt dan op Alle kanalen een melding met "Opnieuw proberen" en niet de productstandaard
    * (overzichtVoorPagina).
    */
@@ -217,9 +219,14 @@ export function kanalenKlaar(s: KanaalLeesStaat | null): boolean {
   return !!s && s.kanalenGevraagd && (s.kanalenGelezen || s.kanaalPogingen >= KANAAL_LEESPOGINGEN);
 }
 
-/** Zuiver, voor de test: gevraagd, niet gelezen, en de nieuwe poging is ook al mislukt. Laden is iets anders. */
-export function kanalenMisluktUit(s: KanaalLeesStaat | null): boolean {
-  return !!s && s.kanalenGevraagd && !s.kanalenGelezen && s.kanaalPogingen >= KANAAL_LEESPOGINGEN;
+/**
+ * Zuiver, voor de test: gevraagd, niet gelezen, en de nieuwe poging is ook al mislukt. Laden is iets anders.
+ * Met `versie` >= 1 (een nieuwe lezing na "Opnieuw proberen") blijft het mislukt tot de kanaalrijen
+ * gelezen zijn: na de eerste mislukte poging van die lezing staat de teller weer op 1, en zonder deze
+ * regel verdween de melding dan tot ook de tweede poging mislukte (melding, leeg raster, melding).
+ */
+export function kanalenMisluktUit(s: (KanaalLeesStaat & { versie?: number }) | null): boolean {
+  return !!s && s.kanalenGevraagd && !s.kanalenGelezen && (s.kanaalPogingen >= KANAAL_LEESPOGINGEN || (s.versie ?? 0) > 0);
 }
 
 /**
@@ -327,6 +334,20 @@ export function gelezenUit(ok: boolean, body: unknown): Gelezen {
 
 /** Of het Overzicht-deel (de keuze en de indelingen) van een lezing te lezen was. */
 const overzichtGelezen = (g: Pick<Gelezen, "keuze" | "klant">): boolean => g.keuze !== undefined && g.klant !== undefined;
+
+/**
+ * Zuiver, voor de test: het Overzicht-deel van deze klant is niet gelezen en de pogingen zijn op
+ * (kanalenKlaar: de hook vraagt de route niet meer). Met `versie` >= 1 (een nieuwe lezing na "Opnieuw
+ * proberen") blijft het mislukt tot het deel gelezen is, ook terwijl de pogingen van die lezing lopen.
+ * Zonder die regel stond de teller na de eerste mislukte poging weer op 1, was het even niet mislukt,
+ * en zag een viewer op Alle kanalen de melding, dan een laadvlak, dan weer de melding (spec §9; het
+ * kanaaltabblad doet hetzelfde in kanalenMisluktUit).
+ */
+export function overzichtMisluktUit(
+  s: (Pick<Gelezen, "keuze" | "klant"> & KanaalLeesStaat & { versie: number }) | null,
+): boolean {
+  return !!s && !overzichtGelezen(s) && (kanalenKlaar(s) || s.versie > 0);
+}
 
 /**
  * Een nieuwe lezing (een nieuwe poging, of opnieuw na een opslag) samenvoegen met de stand die er al
@@ -579,6 +600,6 @@ export function useIndeling(p: {
     kanaalKeuze, kanaalBureau, kanalenGelezen, kanalenMislukt, slaKanaalOp, volgKanaal,
     overzichtLaadt: laadStaat.overzicht, kanalenLaden: laadStaat.kanalen,
     overzichtGelezen: !!bijKlant && overzichtGelezen(bijKlant),
-    overzichtMislukt: !!bijKlant && !overzichtGelezen(bijKlant) && kanalenKlaar(bijKlant),
+    overzichtMislukt: overzichtMisluktUit(bijKlant),
   };
 }
