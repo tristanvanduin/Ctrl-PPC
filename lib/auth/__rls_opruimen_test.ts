@@ -17,7 +17,7 @@
 // proefgebruiker weg zijn, ook die waarvan het script het id nooit kreeg.
 
 import { readFileSync, writeFileSync, mkdtempSync, rmSync } from "node:fs";
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -111,19 +111,20 @@ async function draaiMetNep(): Promise<{ code: number | null; gebeurtenissen: Arr
     writeFileSync(nep, NEP);
     writeFileSync(log, "");
     const env: NodeJS.ProcessEnv = {
+      NODE_ENV: "test",
       PATH: process.env.PATH, HOME: process.env.HOME, NEP_LOG: log, NODE_NO_WARNINGS: "1",
       NEXT_PUBLIC_SUPABASE_URL: "https://nep.supabase.co", NEXT_PUBLIC_SUPABASE_ANON_KEY: "nep-anon",
       SUPABASE_SERVICE_ROLE_KEY: "nep-svc", SUPABASE_ACCESS_TOKEN: "nep-token",
     };
     // cwd is de lege map: geen .env.local met echte sleutels.
-    const kind = spawn(process.execPath, ["--import", nep, resolve("scripts/check-rls-scheiding.mjs")], { cwd: map, env, stdio: "ignore" });
+    const kind: ChildProcess = spawn(process.execPath, ["--import", nep, resolve("scripts/check-rls-scheiding.mjs")], { cwd: map, env, stdio: "ignore" });
     const lees = () => readFileSync(log, "utf8").split("\n").filter(Boolean).map((r) => JSON.parse(r));
     const tot = Date.now() + 20_000;
     while (!lees().some((g) => g.soort === "hangt") && Date.now() < tot && kind.exitCode === null) await new Promise((r) => setTimeout(r, 50));
     kind.kill("SIGTERM");
     const code = await new Promise<number | null>((r) => {
       const t = setTimeout(() => { kind.kill("SIGKILL"); r(null); }, 30_000);
-      kind.on("exit", (c) => { clearTimeout(t); r(c); });
+      kind.on("exit", (c: number | null) => { clearTimeout(t); r(c); });
     });
     return { code, gebeurtenissen: lees() };
   } finally {
