@@ -104,7 +104,7 @@ function useGoogleHealth(clientId: string, googleData: ClientHistoricalData | nu
   return { health, laadt: aan && (!googleData || !klaar) };
 }
 
-function OverzichtBovenkantRuw({ clientId, channel, kanalen, onKies, onNaarInstellingen, googleData, googleStaat, route, band, bandKlaar, demo, reserveerKaarten = false, bandZaad = null, taal = "omzet", metGrafiek = true }: {
+function OverzichtBovenkantRuw({ clientId, channel, kanalen, onKies, onNaarInstellingen, googleData, googleStaat, route, band, bandKlaar, demo, reserveerKaarten = false, bandZaad = null, taal = "omzet", metGrafiek = true, grafiekWacht = false }: {
   clientId: string;
   /** Wat er getoond wordt: een kanaal, of "blended" voor alle kanalen. */
   channel: Kanaalkeuze;
@@ -146,6 +146,13 @@ function OverzichtBovenkantRuw({ clientId, channel, kanalen, onKies, onNaarInste
    * weergave staat het in de kop). Weglaten is aan: de standaard. Zonder grafiek staat de rij er niet.
    */
   metGrafiek?: boolean;
+  /**
+   * De indeling van de klant laadt nog (taak 6, overzichtLaadt in lib/indeling/use-indeling.ts): het
+   * laadvlak van de grafiek op zijn hoogte, niet de grafiek. Of hij er straks staat, hangt van de
+   * indeling af (het beurssjabloon heeft hem niet); zo staat er nooit eerst een grafiek die daarna
+   * verdwijnt.
+   */
+  grafiekWacht?: boolean;
 }) {
   const periode = usePeriod();
   const lijst = useMemo(() => ALLE_KANALEN.filter((k) => (kanalen ?? []).includes(k)), [kanalen]);
@@ -422,7 +429,9 @@ function OverzichtBovenkantRuw({ clientId, channel, kanalen, onKies, onNaarInste
       {metGrafiek && (
       <div className={`min-w-0 ${speel ? "opbouw" : ""}`} style={stap(voor + 1)} onAnimationEnd={opEinde}>
         {/* blok-nieuw:maandtrend */}
-        {vakkenPad ? (
+        {grafiekWacht ? (
+          <OverzichtHoofdgrafiek maanden={null} kanalen={grafiekKanalen} gekozen={gekozen} laden />
+        ) : vakkenPad ? (
           <OverzichtHoofdgrafiek maanden={dagVakken?.vakken ?? null} kanalen={grafiekKanalen} gekozen={gekozen} laden={grafiekLaadt}
             korrel={dagVakken?.korrel} totalen={dagVakken?.totalen} vergelijking={dagVakken?.vergelijking} venster={dagVakken?.venster} />
         ) : (

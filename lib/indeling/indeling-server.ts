@@ -14,6 +14,8 @@
 // ALLEEN bij het documentverzoek (isDocumentVerzoek, net als het zaad). Een navigatie binnen de app
 // rendert de pagina ook (elke beursklik zet ?geo=), maar daar gooit de hook een nieuwe beginwaarde
 // weg (useState leest hem één keer), dus het wachten kocht niets en vertraagde elke klik.
+// Zonder beginwaarde tekent het dashboard tot de eigen lezing een laadvlak, niet de standaard (taak 6,
+// use-indeling.ts; docs/indeling-laden.md).
 //
 // De ROL apart van de indeling: of de vrager een viewer is, is bekend zodra de sessie gelezen is, ook
 // als de queries daarna de grens niet halen. Zo hoeft de browser bij een trage database niet te raden
