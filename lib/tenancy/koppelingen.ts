@@ -94,14 +94,29 @@ export async function leesKoppeling(
   agencyId: string,
   provider: Provider
 ): Promise<Koppeling | null> {
+  return (await leesKoppelingMetFout(supabase, agencyId, provider)).koppeling;
+}
+
+/**
+ * Hetzelfde, maar met het verschil tussen "geen rij" en "niet leesbaar" (een error of een
+ * uitzondering van de database): `fout` is dan gezet en `koppeling` null. leesKoppeling gooit dat
+ * verschil weg; wie fail closed moet beslissen (googleToegangVoorBureau, ontkoppelEnTrekIn), leest
+ * deze. De fouttekst is die van de database, nooit een geheim (de kolommen bevatten er geen).
+ */
+export async function leesKoppelingMetFout(
+  supabase: SupabaseClient,
+  agencyId: string,
+  provider: Provider
+): Promise<{ koppeling: Koppeling | null; fout: string | null }> {
   try {
     const { data, error } = await supabase
       .from("agency_connections").select(KOLOMMEN)
       .eq("agency_id", agencyId).eq("provider", provider).maybeSingle();
-    if (error || !data) return null;
-    return naarKoppeling(data as Rij);
-  } catch {
-    return null;
+    if (error) return { koppeling: null, fout: (error as { message?: string }).message ?? "leesfout" };
+    if (!data) return { koppeling: null, fout: null };
+    return { koppeling: naarKoppeling(data as Rij), fout: null };
+  } catch (e) {
+    return { koppeling: null, fout: e instanceof Error ? e.message : String(e) };
   }
 }
 
@@ -195,15 +210,24 @@ export async function leesRefreshToken(
   agencyId: string,
   provider: Provider
 ): Promise<string | null> {
+  return (await leesRefreshTokenMetFout(supabase, agencyId, provider)).geheim;
+}
+
+/** Hetzelfde, met het verschil tussen "leeg" en "kluis niet leesbaar" (rpc-error of uitzondering). */
+async function leesRefreshTokenMetFout(
+  supabase: SupabaseClient,
+  agencyId: string,
+  provider: Provider
+): Promise<{ geheim: string | null; fout: string | null }> {
   try {
     const { data, error } = await supabase.rpc("lees_oauth_geheim", {
       p_naam: geheimNaam(agencyId, provider),
     });
-    if (error) return null;
+    if (error) return { geheim: null, fout: (error as { message?: string }).message ?? "kluis niet leesbaar" };
     const waarde = (data as string | null) ?? null;
-    return waarde && waarde.trim() ? waarde : null;
-  } catch {
-    return null;
+    return { geheim: waarde && waarde.trim() ? waarde : null, fout: null };
+  } catch (e) {
+    return { geheim: null, fout: e instanceof Error ? e.message : String(e) };
   }
 }
 
@@ -303,23 +327,40 @@ export async function trekKoppelingIn(
 //
 // Google trekt bij een revoke de hele toestemming van dat Google-account voor deze OAuth-client in.
 // Google Ads, GA4 en Search Console delen die client (oauth-providers.ts). Heeft dit bureau nog een
-// andere Google-koppeling die niet is ingetrokken, dan zou de revoke die waarschijnlijk ook breken
-// (de volgende lezing geeft invalid_grant, de koppeling gaat op 'verlopen'). Daarom dan GEEN revoke
-// ("overgeslagen") en een waarschuwing: lokaal is het token weg, de toestemming bij Google blijft tot
-// de laatste Google-koppeling van het bureau ontkoppeld wordt of iemand hem zelf intrekt. Over
-// bureaus heen is dat niet te zien (een Google-account zonder naam in de rij): koppelen twee bureaus
-// met hetzelfde Google-account, dan maakt ontkoppelen bij het ene het token van het andere ongeldig.
-// Geen datalek; dat bureau ziet "opnieuw koppelen". Vastgelegd in docs/google-verificatie-aanvraag.md.
+// andere Google-koppeling waarvan het token nog kan werken ('actief' of 'fout'), dan zou de revoke
+// die waarschijnlijk ook breken (de volgende lezing geeft invalid_grant). Daarom dan GEEN revoke
+// ("overgeslagen") en een waarschuwing. Een andere koppeling op 'verlopen' telt NIET mee: dat is een
+// bewezen dood token (invalid_grant, markeerKoppelingVerlopen), daar valt niets meer te breken, en
+// anders hield een dode GA4-rij de revoke van Google Ads voor altijd tegen. 'ingetrokken' telt ook
+// niet mee. Is zo'n andere rij NIET LEESBAAR, dan ook "overgeslagen" (fail closed): liever een token
+// dat bij Google blijft staan (met de waarschuwing) dan een stil gebroken GA4/SC-koppeling.
+//
+// Na "overgeslagen" blijft de toestemming bij Google staan tot iemand hem bij
+// myaccount.google.com/permissions intrekt. Alleen als alle Google-koppelingen van het bureau
+// hetzelfde Google-account gebruiken, trekt het laatste ontkoppelen hem alsnog in; koppelde het
+// bureau Ads en GA4/SC met verschillende Google-accounts, dan revoket het laatste ontkoppelen alleen
+// de toestemming van dat ene account. Welk Google-account achter een rij zit, legt Ctrl PPC niet vast
+// (de koppeling vraagt geen openid/e-mail-scope), dus dat is hier niet te zien.
+//
+// Over bureaus heen is het evenmin te zien: koppelen twee bureaus met hetzelfde Google-account, dan
+// maakt ontkoppelen bij het ene het token van het andere ongeldig. Geen datalek; dat bureau ziet
+// "opnieuw koppelen". Bekende beperking, vastgelegd in docs/google-verificatie-aanvraag.md.
+//
+// Geen token en toch geen "geen_token": staat er een token_ref op de rij, of was de rij of de kluis
+// niet leesbaar, en komt er geen geheim uit de kluis, dan weten we niet of er bij Google nog een
+// token leeft. Dat is revoke "mislukt" (reden: token niet leesbaar uit de kluis), zodat de route de
+// waarschuwing met de link naar myaccount geeft. "geen_token" is alleen voor een rij zonder token_ref
+// (of zonder rij) met een leesbare, lege kluis.
 
 export const GOOGLE_PROVIDERS: ReadonlySet<Provider> = new Set<Provider>(["google_ads", "google_analytics", "search_console"]);
 
 export type RevokeStand =
   | RevokeUitkomst["soort"]
-  /** Google-provider zonder geheim in de kluis: niets om in te trekken. */
+  /** Google-provider zonder token_ref en met een leesbare, lege kluis: niets om in te trekken. */
   | "geen_token"
   /** Geen Google-provider. */
   | "niet_van_toepassing"
-  /** Een andere Google-koppeling van dit bureau leeft nog; zie de kop hierboven. */
+  /** Een andere Google-koppeling van dit bureau leeft nog of is niet leesbaar; zie de kop hierboven. */
   | "overgeslagen"
   /** Lokaal intrekken mislukte vóór het kluiswissen: bewust geen revoke. */
   | "niet_geprobeerd";
@@ -333,7 +374,12 @@ export interface OntkoppelUitkomst {
   revokeFout?: string;
   /** Bij revoke "overgeslagen": de Google-koppelingen die nog leven. */
   andereGoogleKoppelingen?: Provider[];
+  /** Bij revoke "overgeslagen": de Google-koppelingen die niet te lezen waren (fail closed). */
+  onleesbareGoogleKoppelingen?: Provider[];
 }
+
+/** De statussen waarin het token van een andere Google-koppeling nog kan werken; zie de kop. */
+const GOOGLE_TOKEN_KAN_LEVEN: ReadonlySet<KoppelingStatus> = new Set<KoppelingStatus>(["actief", "fout"]);
 
 export async function ontkoppelEnTrekIn(
   supabase: SupabaseClient,
@@ -342,13 +388,24 @@ export async function ontkoppelEnTrekIn(
   opties: { trekIn?: (token: string) => Promise<RevokeUitkomst> } = {}
 ): Promise<OntkoppelUitkomst> {
   const google = GOOGLE_PROVIDERS.has(provider);
-  const token = google ? await leesRefreshToken(supabase, agencyId, provider) : null;
+  let token: string | null = null;
+  let onleesbaar: string | null = null;
   const andere: Provider[] = [];
-  if (google && token) {
-    for (const p of GOOGLE_PROVIDERS) {
-      if (p === provider) continue;
-      const k = await leesKoppeling(supabase, agencyId, p);
-      if (k && k.status !== "ingetrokken") andere.push(p);
+  const andereOnleesbaar: Provider[] = [];
+  if (google) {
+    const eigen = await leesKoppelingMetFout(supabase, agencyId, provider);
+    const kluis = await leesRefreshTokenMetFout(supabase, agencyId, provider);
+    token = kluis.geheim;
+    if (!token && (kluis.fout || eigen.fout || eigen.koppeling?.heeftToken)) {
+      onleesbaar = "het token was niet leesbaar uit de kluis";
+    }
+    if (token) {
+      for (const p of GOOGLE_PROVIDERS) {
+        if (p === provider) continue;
+        const k = await leesKoppelingMetFout(supabase, agencyId, p);
+        if (k.fout) andereOnleesbaar.push(p);
+        else if (k.koppeling && GOOGLE_TOKEN_KAN_LEVEN.has(k.koppeling.status)) andere.push(p);
+      }
     }
   }
 
@@ -356,8 +413,15 @@ export async function ontkoppelEnTrekIn(
   const fout = lokaal.ok ? undefined : (lokaal.fout ?? "Ontkoppelen mislukt");
   if (!lokaal.ok && !lokaal.kluisGewist) return { ok: false, fout, revoke: "niet_geprobeerd" };
   if (!google) return { ok: lokaal.ok, fout, revoke: "niet_van_toepassing" };
+  if (onleesbaar) return { ok: lokaal.ok, fout, revoke: "mislukt", revokeFout: onleesbaar };
   if (!token) return { ok: lokaal.ok, fout, revoke: "geen_token" };
-  if (andere.length > 0) return { ok: lokaal.ok, fout, revoke: "overgeslagen", andereGoogleKoppelingen: andere };
+  if (andere.length > 0 || andereOnleesbaar.length > 0) {
+    return {
+      ok: lokaal.ok, fout, revoke: "overgeslagen",
+      andereGoogleKoppelingen: andere,
+      ...(andereOnleesbaar.length > 0 ? { onleesbareGoogleKoppelingen: andereOnleesbaar } : {}),
+    };
+  }
 
   let uit: RevokeUitkomst;
   try {

@@ -50,11 +50,13 @@ type AccountRij = { id: string; client_id: string; name: string; source: string;
  * Een database met nul of meer gekoppelde bureaus, met routing PER TABEL: agency_connections en
  * accounts. `accounts: "fout"` laat de accounts-lezing een error geven.
  */
-function nepDb(koppelingen: KoppelRij[], accounts: AccountRij[] | "fout" = []) {
+function nepDb(koppelingen: KoppelRij[] | "fout", accounts: AccountRij[] | "fout" = []) {
+  const koppelFout = koppelingen === "fout";
+  if (koppelingen === "fout") koppelingen = [];
   return {
     rpc(naam: string, args: Record<string, string>) {
       if (naam === "lees_oauth_geheim") {
-        const k = koppelingen.find((x) => args.p_naam === `oauth_${x.provider}_${x.agency_id}`);
+        const k = (koppelingen as KoppelRij[]).find((x) => args.p_naam === `oauth_${x.provider}_${x.agency_id}`);
         return Promise.resolve({ data: k?.token ?? null, error: null });
       }
       return Promise.resolve({ data: null, error: null });
@@ -68,7 +70,7 @@ function nepDb(koppelingen: KoppelRij[], accounts: AccountRij[] | "fout" = []) {
           return Promise.resolve(fout ? { data: null, error: { message: "leesfout" } } : { data: rijen[0] ?? null, error: null });
         },
       });
-      if (tabel === "agency_connections") return { select: () => bouw(koppelingen as unknown as Record<string, unknown>[], false) };
+      if (tabel === "agency_connections") return { select: () => bouw(koppelingen as unknown as Record<string, unknown>[], koppelFout) };
       if (tabel === "accounts") {
         return { select: () => bouw(accounts === "fout" ? [] : (accounts as unknown as Record<string, unknown>[]), accounts === "fout") };
       }
@@ -281,6 +283,14 @@ async function main() {
   zetOmgeving(OMGEVING);
   await toets("geen bureau", nepDb(GEKOPPELD), null, "geen_bureau", false);
   await toets("geen rij", nepDb(GEKOPPELD), BUREAU_B, "niet_gekoppeld", false);
+  // Review (8 december 2026): een leesfout op agency_connections las als "geen rij" en gaf een bureau
+  // met een werkende koppeling de opdracht om te koppelen. Nu een eigen toestand, nog steeds dicht.
+  const tLees = await toets("agency_connections niet leesbaar", nepDb("fout"), BUREAU_A, "niet_leesbaar", false);
+  check("T-C4 niet_leesbaar: de melding vraagt niet om te koppelen, wel om het opnieuw te proberen",
+    !tLees.ok && !/koppel/i.test(tLees.melding.replace("Google Ads-koppeling", "")) && /opnieuw/i.test(tLees.melding), JSON.stringify(tLees));
+  check("T-C4 niet_leesbaar: credentialsVoorBureau null (fail closed, geen terugval)",
+    (await credentialsVoorBureau(nepDb("fout") as never, BUREAU_A)) === null);
+  check("T-C4 niet_leesbaar: HTTP 503", googleToegangAntwoord(tLees as Extract<GoogleToegang, { ok: false }>).status === 503);
   const tIn = await toets("ingetrokken", nepDb(ingetrokken), BUREAU_A, "ingetrokken", true);
   check("T-C4 ingetrokken: melding zegt 'Koppel opnieuw'", !tIn.ok && tIn.melding.includes("Koppel opnieuw"));
   const tKapot = await toets("verlopen met invalid_grant", nepDb([{ ...GEKOPPELD[0], status: "verlopen", last_error: "invalid_grant" }]), BUREAU_A, "kapot", true);
@@ -331,7 +341,7 @@ async function main() {
   for (const t of zonderOk) {
     const res = googleToegangAntwoord(t);
     const body = (await res.json()) as Record<string, unknown>;
-    const verwacht = t.toestand === "geen_product" ? 500 : 409;
+    const verwacht = t.toestand === "geen_product" ? 500 : t.toestand === "niet_leesbaar" ? 503 : 409;
     check(`T-C7 ${t.toestand}: HTTP ${verwacht}, body met error, connected:false, toestand, opnieuwKoppelen`,
       res.status === verwacht && body.error === t.melding && body.connected === false
       && body.toestand === t.toestand && body.opnieuwKoppelen === t.opnieuwKoppelen, `${res.status} ${JSON.stringify(body)}`);

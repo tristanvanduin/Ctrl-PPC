@@ -30,7 +30,7 @@ function nepFetch(antwoord: (v: Verzoek) => Response | Promise<Response>) {
 interface Rij { [k: string]: unknown }
 
 /** agency_connections plus de kluis, met storingen per stap. */
-function nepDb(opties: { wisFout?: boolean; updateFout?: boolean } = {}) {
+function nepDb(opties: { wisFout?: boolean; updateFout?: boolean; kluisLeesFout?: boolean; selectFout?: Provider } = {}) {
   const tabel: Rij[] = [];
   const kluis = new Map<string, string>();
   return {
@@ -41,7 +41,10 @@ function nepDb(opties: { wisFout?: boolean; updateFout?: boolean } = {}) {
     },
     rij(agencyId: string, provider: Provider) { return tabel.find((r) => r.agency_id === agencyId && r.provider === provider); },
     rpc(naam: string, args: Record<string, string>) {
-      if (naam === "lees_oauth_geheim") return Promise.resolve({ data: kluis.get(args.p_naam) ?? null, error: null });
+      if (naam === "lees_oauth_geheim") {
+        if (opties.kluisLeesFout) return Promise.resolve({ data: null, error: { message: "timeout" } });
+        return Promise.resolve({ data: kluis.get(args.p_naam) ?? null, error: null });
+      }
       if (naam === "wis_oauth_geheim") {
         if (opties.wisFout) return Promise.resolve({ data: null, error: { message: "vault weg" } });
         kluis.delete(args.p_naam);
@@ -53,11 +56,11 @@ function nepDb(opties: { wisFout?: boolean; updateFout?: boolean } = {}) {
       if (t !== "agency_connections" && t !== "meta_app_gebruikers") throw new Error(`onverwachte tabel ${t}`);
       return {
         select() {
-          const bouw = (rijen: Rij[]) => ({
-            eq(k: string, v: unknown) { return bouw(rijen.filter((r) => r[k] === v)); },
-            maybeSingle() { return Promise.resolve({ data: rijen[0] ?? null, error: null }); },
+          const bouw = (rijen: Rij[], fout: boolean) => ({
+            eq(k: string, v: unknown) { return bouw(rijen.filter((r) => r[k] === v), fout || (k === "provider" && v === opties.selectFout)); },
+            maybeSingle() { return Promise.resolve(fout ? { data: null, error: { message: "timeout" } } : { data: rijen[0] ?? null, error: null }); },
           });
-          return bouw([...tabel]);
+          return bouw([...tabel], false);
         },
         update(waarden: Rij) {
           const bouw = (pred: (r: Rij) => boolean) => ({
@@ -203,6 +206,48 @@ async function main() {
   o = await ontkoppelEnTrekIn(db as never, "A", "google_ads", { trekIn: s.trekIn });
   check("een VERLOPEN rij met een geheim wordt ook bij Google ingetrokken", o.ok && s.tokens[0] === "token-oud", JSON.stringify(o));
 
+  // ── Review 8 december 2026: een onleesbare kluis is geen "geen token" ────────
+  // Gaf lees_oauth_geheim een fout (time-out), dan maakte leesRefreshToken daar null van en werd het
+  // "geen_token": lokaal gewist, geen revoke, en de route gaf geen waarschuwing. Het token bleef bij
+  // Google geldig zonder dat het bureau dat hoorde.
+  db = nepDb({ kluisLeesFout: true }); db.zet("A", "google_ads", "actief", "token-1");
+  s = spion();
+  o = await ontkoppelEnTrekIn(db as never, "A", "google_ads", { trekIn: s.trekIn });
+  check("T-V13: kluis niet leesbaar -> revoke mislukt met de reden, geen revoke-aanroep, rij toch ingetrokken",
+    o.ok && o.revoke === "mislukt" && /niet leesbaar uit de kluis/.test(o.revokeFout ?? "") && s.tokens.length === 0
+    && db.rij("A", "google_ads")?.status === "ingetrokken", JSON.stringify(o));
+  // token_ref staat op de rij, maar de kluis is leeg: ook dan weten we niet of het token bij Google leeft.
+  db = nepDb(); db.zet("A", "google_ads", "actief", "token-1"); db.kluis.clear();
+  s = spion();
+  o = await ontkoppelEnTrekIn(db as never, "A", "google_ads", { trekIn: s.trekIn });
+  check("T-V13b: token_ref gezet, kluis leeg -> revoke mislukt (waarschuwing), niet geen_token",
+    o.ok && o.revoke === "mislukt" && s.tokens.length === 0, JSON.stringify(o));
+  // De rij zelf niet leesbaar en de kluis leeg: fail closed, ook "mislukt".
+  db = nepDb({ selectFout: "google_ads" }); db.zet("A", "google_ads", "actief", null);
+  s = spion();
+  o = await ontkoppelEnTrekIn(db as never, "A", "google_ads", { trekIn: s.trekIn });
+  check("T-V13c: eigen rij niet leesbaar en kluis leeg -> revoke mislukt, niet geen_token", o.revoke === "mislukt", JSON.stringify(o));
+
+  // ── Review: een VERLOPEN andere koppeling houdt de revoke niet tegen ──────────
+  db = nepDb(); db.zet("A", "google_ads", "actief", "ads-token"); db.zet("A", "search_console", "verlopen", "sc-dood");
+  s = spion();
+  o = await ontkoppelEnTrekIn(db as never, "A", "google_ads", { trekIn: s.trekIn });
+  check("T-V14: search_console op 'verlopen' (invalid_grant) -> Google Ads wordt WEL ingetrokken",
+    o.ok && o.revoke === "ingetrokken" && s.tokens[0] === "ads-token", JSON.stringify(o));
+  db = nepDb(); db.zet("A", "google_ads", "actief", "ads-token"); db.zet("A", "search_console", "fout", "sc-token");
+  s = spion();
+  o = await ontkoppelEnTrekIn(db as never, "A", "google_ads", { trekIn: s.trekIn });
+  check("T-V14b: search_console op 'fout' (token kan nog werken) -> overgeslagen",
+    o.revoke === "overgeslagen" && s.tokens.length === 0 && (o.andereGoogleKoppelingen ?? []).includes("search_console"), JSON.stringify(o));
+
+  // ── Review: een leesfout op een andere Google-rij is fail closed ─────────────
+  db = nepDb({ selectFout: "google_analytics" }); db.zet("A", "google_ads", "actief", "ads-token"); db.zet("A", "google_analytics", "actief", "ga-token");
+  s = spion();
+  o = await ontkoppelEnTrekIn(db as never, "A", "google_ads", { trekIn: s.trekIn });
+  check("T-V15: GA4-rij niet leesbaar -> overgeslagen (geen revoke), met de onleesbare koppeling erbij, Ads wel lokaal ingetrokken",
+    o.ok && o.revoke === "overgeslagen" && s.tokens.length === 0 && (o.onleesbareGoogleKoppelingen ?? []).includes("google_analytics")
+    && db.rij("A", "google_ads")?.status === "ingetrokken", JSON.stringify(o));
+
   // ── T-V12: de bedrading ────────────────────────────────────────────────────
   console.log("\nDe bedrading (T-V12)");
   const wortel = join(import.meta.dirname, "..", "..");
@@ -210,6 +255,7 @@ async function main() {
   check("T-V12: disconnect roept ontkoppelEnTrekIn( aan", route.includes("ontkoppelEnTrekIn("));
   check("T-V12: disconnect roept trekKoppelingIn( niet meer aan", !route.includes("trekKoppelingIn("));
   check("T-V12: disconnect geeft een waarschuwing mee", route.includes("waarschuwing"));
+  check("T-V15: disconnect noemt de onleesbare Google-koppelingen in de waarschuwing", route.includes("onleesbareGoogleKoppelingen"));
   const kaart = zonderCommentaar(readFileSync(join(wortel, "components/settings/koppeling-kaart.tsx"), "utf8"));
   check("T-V12: de kaart leest data.waarschuwing", kaart.includes("data.waarschuwing"));
   const pagina = zonderCommentaar(readFileSync(join(wortel, "app/(app)/settings/page.tsx"), "utf8"));

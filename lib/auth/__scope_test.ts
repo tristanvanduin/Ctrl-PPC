@@ -121,6 +121,17 @@ async function main(): Promise<void> {
     check("zonder rol geen scope", Array.isArray(r.scope) && r.scope.length === 0);
     check("zonder rol ook geen rol", r.role === null, String(r.role));
   }
+
+  // ── agencyIds[0] ligt vast ────────────────────────────────────────────────
+  // Koppelen, Verbinding testen en ontkoppelen nemen agencyIds[0]. user_agencies komt zonder
+  // volgorde terug; zonder sortering hing [0] af van de volgorde van de database (review, 8 december
+  // 2026). Beide volgordes moeten hetzelfde eerste bureau geven.
+  for (const volgorde of [["bureau-b", "bureau-a"], ["bureau-a", "bureau-b"]]) {
+    const { client } = nepDb({ rol: "admin", bureaus: volgorde });
+    const r = await bepaalScope(client as never, "u");
+    check(`agencyIds gesorteerd, ongeacht de volgorde van user_agencies (${volgorde.join(",")})`,
+      r.agencyIds.join(",") === "bureau-a,bureau-b", JSON.stringify(r.agencyIds));
+  }
 }
 
 main().then(() => {

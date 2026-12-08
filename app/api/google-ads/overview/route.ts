@@ -10,6 +10,7 @@ import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { eis } from "@/lib/analysis/db-veilig";
 import { dashboardConversionActionIds } from "@/lib/analysis/channel-conversion-config";
 import { toegestaneKlanten, klantIdVanGoogleKlant } from "@/lib/auth/klanttoegang";
+import { googleLeesfout } from "@/lib/tenancy/google-leesfout";
 
 /** De laatste dag van een maand, als YYYY-MM-DD. Dag 0 van de volgende maand. */
 function laatsteDag(m: Month): string {
@@ -116,11 +117,13 @@ export async function GET(request: NextRequest) {
   // van de maand de hele maand eraf.
   const results = await Promise.allSettled(
     customerIds.map(async (customerId) => {
+      let gelezenMet: GoogleToegang | null = null;
       try {
         const toegang = await toegangVoor(customerId);
         if (!toegang.ok) {
           return { customerId, error: toegang.melding, toestand: toegang.toestand, opnieuwKoppelen: toegang.opnieuwKoppelen };
         }
+        gelezenMet = toegang;
         const credentials = toegang.credentials;
         const convActionIds = selectie.get(customerId);
         const [monthlyRaw, historieRaw] = await Promise.all([
@@ -174,6 +177,9 @@ export async function GET(request: NextRequest) {
           monthlyConversions: monthly.map((m) => m.conversions),
         };
       } catch (err) {
+        // Een dood bureautoken (invalid_grant): de koppeling op 'verlopen' en de vaste melding.
+        const kapot = await googleLeesfout(sb, gelezenMet, err);
+        if (kapot) return { customerId, error: kapot.body.error, toestand: kapot.body.toestand, opnieuwKoppelen: true };
         return { customerId, error: err instanceof Error ? err.message : "Failed" };
       }
     })

@@ -30,13 +30,26 @@ accountkeuze, `external_id`, `accounts` schrijven) valt buiten deze bouw. Geen m
 - **"Verbinding testen" slaat niets meer op** (`saveApiClients` is weg uit `testGoogle`). Met het
   bureautoken zette dat de accountlijst van een bureau in de gedeelde rij `app_settings.api_clients`,
   die elke ingelogde gebruiker leest (migratie 115).
-- **Revoke overgeslagen als het bureau nog een andere Google-koppeling heeft** die niet is ingetrokken.
-  Google trekt per Google-account de hele toestemming voor de client in, en Google Ads, GA4 en Search
-  Console delen die client: ontkoppelen van GA4 brak anders stil de Google Ads-koppeling (invalid_grant,
-  'verlopen'). Dan lokaal ingetrokken, `revoke: "overgeslagen"`, en een waarschuwing. Over bureaus heen
-  is dit niet te zien (geen Google-accountnaam in de rij): twee bureaus met hetzelfde Google-account,
-  dan maakt ontkoppelen bij het ene het token van het andere ongeldig. Geen datalek; dat bureau ziet
-  "opnieuw koppelen".
+- **Revoke overgeslagen als het bureau nog een andere Google-koppeling heeft** waarvan het token kan
+  werken ('actief' of 'fout'), of die niet te lezen is (fail closed, `onleesbareGoogleKoppelingen`).
+  'verlopen' telt niet mee (bewezen dood token; anders hield een dode GA4-rij de revoke van Ads voor
+  altijd tegen). Google trekt per Google-account de hele toestemming voor de client in, en Google Ads,
+  GA4 en Search Console delen die client: ontkoppelen van GA4 brak anders stil de Google Ads-koppeling
+  (invalid_grant, 'verlopen'). Dan lokaal ingetrokken, `revoke: "overgeslagen"`, en een waarschuwing.
+  Over bureaus heen is dit niet te zien (geen Google-accountnaam in de rij): twee bureaus met hetzelfde
+  Google-account, dan maakt ontkoppelen bij het ene het token van het andere ongeldig. Geen datalek; dat
+  bureau ziet "opnieuw koppelen". Bewust niet opgelost: het Google-account vastleggen vraagt een extra
+  scope (openid/e-mail) en dus een andere toestemming dan in de verificatie.
+- **Token niet leesbaar uit de kluis is geen "geen_token".** Staat er een token_ref, of faalt de lezing
+  van de rij of de kluis, en komt er geen geheim, dan `revoke: "mislukt"` met de reden "het token was
+  niet leesbaar uit de kluis", en de route geeft de waarschuwing met myaccount. Alleen een rij zonder
+  token_ref met een leesbare, lege kluis is `geen_token`.
+- **Een dood token in een leesroute** (client-data, `/api/google-ads`, overview, Verbinding testen):
+  `googleLeesfout` (`lib/tenancy/google-leesfout.ts`) herkent het zoals de sync (`toegangsfout`), zet bij
+  invalid_grant de koppeling op 'verlopen' en geeft de vaste 409 "koppel opnieuw" in plaats van een 500
+  met de ruwe tekst van Google.
+- **Een leesfout op agency_connections** geeft `niet_leesbaar` (503, "probeer het opnieuw"), niet
+  `niet_gekoppeld` ("koppel Google Ads"); nog steeds zonder credentials.
 - **Revoke ook als de kluis gewist is maar de rij-update faalt** (`trekKoppelingIn` geeft `kluisGewist`).
   Alleen als het kluiswissen zelf faalt, geen revoke (de rij is dan nog actief met een werkend token).
 - **De waarschuwing staat in de pagina-state** (`oauthBanner`), niet in de kaart: de GA4/SC-kaart kan na
@@ -58,9 +71,10 @@ accountkeuze, `external_id`, `accounts` schrijven) valt buiten deze bouw. Geen m
 - `fetchClientContext` (weekly, biweekly, monthly, rapporten, code-rood en de andere analyses) doet voor
   een gekoppeld bureau nu een kluislezing en een live `getConversionActions`, en de analyse-invoer krijgt
   de live status erbij. Live gebeurde dat nooit (geen omgevingstoken). Niet per run bewaard.
-- Bureau uit de sessie is `user.agencyIds[0]`; `bepaalScope` leest `user_agencies` zonder volgorde, dus
-  voor een gebruiker met meer bureaus is dat niet per verzoek hetzelfde bureau. Geen lek (altijd een
-  eigen bureau); gold al voor koppelen en ontkoppelen.
+- Bureau uit de sessie is `user.agencyIds[0]`. Sinds 8 december 2026 sorteert `bepaalScope` de bureaus,
+  dus voor een gebruiker met meer bureaus is dat per verzoek hetzelfde (het laagste agency_id), voor
+  koppelen, testen, ontkoppelen en Instellingen. Welk bureau dat is, kiest de gebruiker niet: een
+  bureaukiezer is een aparte bouw.
 
 ## Toetsen
 

@@ -46,14 +46,20 @@ export async function POST(_req: NextRequest, context: { params: Promise<{ provi
   if (result.revoke === "mislukt") {
     return Response.json({
       ok: true, revoke: result.revoke,
-      waarschuwing: `Ontkoppeld: het token is uit Ctrl PPC verwijderd. Google bevestigde het intrekken niet (${result.revokeFout}). Verwijder Ctrl PPC zo nodig zelf bij ${MYACCOUNT}.`,
+      waarschuwing: `Ontkoppeld: het token is uit Ctrl PPC verwijderd. Het intrekken bij Google is niet bevestigd (${result.revokeFout}). Verwijder Ctrl PPC zo nodig zelf bij ${MYACCOUNT}.`,
     });
   }
   if (result.revoke === "overgeslagen") {
-    const namen = (result.andereGoogleKoppelingen ?? []).map((p) => OAUTH_PROVIDERS[p].label).join(" en ");
+    const label = (ps: readonly Provider[] | undefined) => (ps ?? []).map((p) => OAUTH_PROVIDERS[p].label).join(" en ");
+    const namen = label(result.andereGoogleKoppelingen);
+    const onleesbaar = label(result.onleesbareGoogleKoppelingen);
+    const waarom = [
+      namen ? `dit bureau ook ${namen} gekoppeld heeft` : "",
+      onleesbaar ? `de koppeling ${onleesbaar} nu niet te lezen was` : "",
+    ].filter(Boolean).join(", en ");
     return Response.json({
       ok: true, revoke: result.revoke,
-      waarschuwing: `Ontkoppeld: het token is uit Ctrl PPC verwijderd. De toestemming bij Google is niet ingetrokken, omdat dit bureau ook ${namen} gekoppeld heeft: Google trekt per Google-account de hele toestemming in, en dan zou die koppeling ook stoppen. Ontkoppel die eerst, of verwijder Ctrl PPC zelf bij ${MYACCOUNT}.`,
+      waarschuwing: `Ontkoppeld: het token is uit Ctrl PPC verwijderd. De toestemming bij Google is niet ingetrokken, omdat ${waarom}: Google trekt per Google-account de hele toestemming in, en dan zou die koppeling ook stoppen. Ontkoppel die eerst, of verwijder Ctrl PPC zelf bij ${MYACCOUNT}.`,
     });
   }
   return Response.json({ ok: true, revoke: result.revoke });

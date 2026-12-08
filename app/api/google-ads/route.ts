@@ -17,6 +17,7 @@ import {
 } from "@/lib/api/google-ads";
 import { googleToegangAntwoord, googleToegangVoorKlant } from "@/lib/tenancy/credentials";
 import { accountlijstVoorGebruiker } from "@/lib/tenancy/google-accountlijst";
+import { googleLeesfout } from "@/lib/tenancy/google-leesfout";
 import { requireCapability, requireUser, vereisKlantToegangUitBody } from "@/lib/auth/server";
 import { klantIdVanGoogleKlant } from "@/lib/auth/klanttoegang";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
@@ -69,6 +70,9 @@ export async function GET(request: NextRequest) {
         return Response.json({ data: await getConversionActions(credentials, customerId) });
     }
   } catch (error) {
+    // Een dood bureautoken (invalid_grant): de koppeling op 'verlopen' en de vaste 409, niet de ruwe tekst.
+    const kapot = await googleLeesfout(sb, toegang, error);
+    if (kapot) return Response.json(kapot.body, { status: kapot.status });
     const message = error instanceof Error ? error.message : "Unknown error";
     return Response.json({ error: message, connected: false }, { status: 500 });
   }

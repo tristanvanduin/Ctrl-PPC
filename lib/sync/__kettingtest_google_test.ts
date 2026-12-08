@@ -306,8 +306,9 @@ async function main() {
 
   // ── G-ing en G-geen: geen terugval op de omgeving (8 december 2026) ────────
   // Tot 8 december 2026 las een bureau zonder of met een ingetrokken koppeling met het token en de
-  // MCC van het platform. Nu: geen credentials, de nachtsync slaat de accounts over, nul verzoeken
-  // (G-net vangt elk verzoek, want deze scenario's hebben geen enkele regel).
+  // MCC van het platform. Nu: geen credentials, de nachtsync slaat de accounts over, en het cronpad
+  // (splitsing, credentials, syncClient, zoals de cron-route) doet nul verzoeken (G-net vangt elk
+  // verzoek, want deze scenario's hebben geen enkele regel).
   for (const [naam, rijen, toestand] of [
     ["G-ing", [{ agency_id: "bureau-a", provider: "google_ads", external_id: null, token_ref: null, scopes: [], status: "ingetrokken", expires_at: null, connected_at: null, last_refreshed_at: null, last_error: "ingetrokken door het bureau" }], "ingetrokken"],
     ["G-geen", [], "niet_gekoppeld"],
@@ -327,7 +328,16 @@ async function main() {
       const split = splitsOpKoppeling([{ clientId: "k1", agencyId: "bureau-a" }], (k) => k.agencyId, "google", standen, process.env);
       check(`${naam}: de nachtsync slaat k1 over (geen terugval-token voor Google)`,
         split.draaien.length === 0 && split.overgeslagen.get("bureau-a")?.[0]?.clientId === "k1", JSON.stringify({ draaien: split.draaien, over: [...split.overgeslagen.keys()] }));
-      check(`${naam}: nul verzoeken`, nep.verzoeken.length === 0, nep.verzoeken.map((v) => v.url).join(", "));
+      // Het cronpad zoals app/api/sync/cron/route.ts het loopt: wat splitsOpKoppeling laat draaien,
+      // krijgt credentialsVoorBureau, en wat credentials heeft, gaat naar syncClient. Pas zo betekent
+      // "nul verzoeken" iets: liet de splitsing k1 door en gaf de credentials-laag het omgevingstoken
+      // (de oude terugval), dan deed deze lus een tokenwissel met rt-platform (review, 8 december 2026:
+      // zonder deze lus riep het scenario niets aan dat ooit een verzoek doet).
+      for (const k of split.draaien) {
+        const c = await credentialsVoorBureau(sb as never, k.agencyId);
+        if (c) await draai(sb, k.clientId, "111", c.credentials.refreshToken, { credentials: c.credentials });
+      }
+      check(`${naam}: het cronpad doet nul verzoeken (ook geen tokenwissel met rt-platform)`, nep.verzoeken.length === 0, nep.verzoeken.map((v) => v.url).join(", "));
       wisKanaalEnv();
     });
   }

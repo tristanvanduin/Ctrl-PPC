@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { GoogleAdsCredentials } from "@/lib/api/google-ads";
-import { leesBureauToken, leesKoppeling } from "./koppelingen";
+import { leesBureauToken, leesKoppelingMetFout } from "./koppelingen";
 import { klantVanId } from "./klanten";
 
 // ============================================================================
@@ -48,7 +48,7 @@ import { klantVanId } from "./klanten";
 //     platform-MCC laat lezen: het lek waar deze hele verbouwing over gaat.
 //
 // Wat er nu is: `googleToegangVoorBureau`/`googleToegangVoorKlant` met een toestand
-// (geen_product, geen_bureau, niet_gekoppeld, ingetrokken, kapot) en een vaste melding voor de
+// (geen_product, geen_bureau, niet_gekoppeld, niet_leesbaar, ingetrokken, kapot) en een vaste melding voor de
 // route, plus `credentialsVoorBureau`/`credentialsVoorKlant` als dunne laag (null bij elk van
 // die toestanden) voor de cron. `bron` is voor Google dus altijd "bureau"; het type houdt
 // "omgeving" omdat de kanalen (Meta, LinkedIn, Microsoft) hun terugval nog hebben (O8,
@@ -110,7 +110,7 @@ export function googleProductGeconfigureerd(): boolean {
   return productDeel() !== null;
 }
 
-export type GoogleToegangToestand = "geen_product" | "geen_bureau" | "niet_gekoppeld" | "ingetrokken" | "kapot";
+export type GoogleToegangToestand = "geen_product" | "geen_bureau" | "niet_gekoppeld" | "niet_leesbaar" | "ingetrokken" | "kapot";
 
 export type GoogleToegang =
   | { ok: true; credentials: GoogleAdsCredentials; agencyId: string }
@@ -129,6 +129,9 @@ export const GOOGLE_TOEGANG_MELDING: Record<GoogleToegangToestand, string> = {
   geen_product: "Google Ads is op dit platform niet geconfigureerd: de OAuth-client (GOOGLE_ADS_CLIENT_ID en GOOGLE_ADS_CLIENT_SECRET) ontbreekt.",
   geen_bureau: "Deze klant hoort niet bij een bureau, dus er is geen Google Ads-koppeling om mee te lezen.",
   niet_gekoppeld: "Google Ads is voor dit bureau nog niet gekoppeld. Koppel Google Ads via Instellingen.",
+  // Een leesfout op agency_connections (time-out, storing) is iets anders dan "geen rij": dan niet
+  // vragen om te koppelen, want een bureau met een werkende koppeling hoeft niets te doen.
+  niet_leesbaar: "De Google Ads-koppeling van dit bureau kon nu niet gelezen worden. Probeer het over een paar minuten opnieuw.",
   ingetrokken: "De Google Ads-koppeling van dit bureau is ingetrokken. Koppel opnieuw via Instellingen om weer te lezen.",
   // Zonder last_error: deze tekst komt in de body van routes die ook een viewer of klantgebruiker
   // aanroept, en de foutteksten van de bureaukoppeling horen bij Instellingen (connection:manage).
@@ -145,8 +148,9 @@ function geenToegang(toestand: GoogleToegangToestand, agencyId: string | null, r
 
 /**
  * De Google Ads-toegang van één bureau: product-deel uit de omgeving, bureau-deel uit zijn koppeling.
- * GEEN terugval op de omgeving (zie de kop). Volgorde: geen OAuth-client, geen bureau, geen rij (of
- * niet leesbaar), ingetrokken, kapot ('verlopen', 'fout', 'actief' zonder bruikbaar token), bruikbaar.
+ * GEEN terugval op de omgeving (zie de kop). Volgorde: geen OAuth-client, geen bureau, rij niet
+ * leesbaar (niet_leesbaar, 503), geen rij, ingetrokken, kapot ('verlopen', 'fout', 'actief' zonder
+ * bruikbaar token), bruikbaar.
  */
 export async function googleToegangVoorBureau(
   supabase: SupabaseClient,
@@ -156,7 +160,10 @@ export async function googleToegangVoorBureau(
   if (!p) return geenToegang("geen_product", agencyId ?? null);
   if (!agencyId) return geenToegang("geen_bureau", null);
 
-  const koppeling = await leesKoppeling(supabase, agencyId, "google_ads");
+  const { koppeling, fout } = await leesKoppelingMetFout(supabase, agencyId, "google_ads");
+  // Een leesfout is geen "geen rij": fail closed (geen credentials), maar met een eigen toestand,
+  // zodat het bureau niet de opdracht krijgt om te koppelen (review, 8 december 2026).
+  if (fout) return geenToegang("niet_leesbaar", agencyId, `agency_connections niet leesbaar: ${fout.slice(0, 200)}`);
   if (!koppeling) return geenToegang("niet_gekoppeld", agencyId);
   // Vóór leesBureauToken: die geeft voor 'ingetrokken' en voor "geen rij" allebei `geen` (de
   // kanalen vallen dan terug, O8). Voor Google moeten ze uit elkaar: ingetrokken = opnieuw koppelen.
@@ -193,11 +200,21 @@ export async function googleToegangVoorKlant(
   return googleToegangVoorBureau(supabase, agencyId);
 }
 
-/** De routebody bij geen toegang: 500 alleen voor een ontbrekende OAuth-client, anders 409. */
+/**
+ * De HTTP-status bij geen toegang: 500 voor een ontbrekende OAuth-client, 503 voor een koppeling die
+ * niet te lezen was (tijdelijk; opnieuw proberen), anders 409.
+ */
+export function googleToegangStatus(toestand: GoogleToegangToestand): number {
+  if (toestand === "geen_product") return 500;
+  if (toestand === "niet_leesbaar") return 503;
+  return 409;
+}
+
+/** De routebody bij geen toegang, met de status van googleToegangStatus. */
 export function googleToegangAntwoord(t: Extract<GoogleToegang, { ok: false }>): Response {
   return Response.json(
     { error: t.melding, connected: false, toestand: t.toestand, opnieuwKoppelen: t.opnieuwKoppelen },
-    { status: t.toestand === "geen_product" ? 500 : 409 },
+    { status: googleToegangStatus(t.toestand) },
   );
 }
 

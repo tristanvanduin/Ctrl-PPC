@@ -23,7 +23,7 @@ process.env.GOOGLE_ADS_MANAGER_CUSTOMER_ID = "999";
 
 type Rij = { agency_id: string; provider: string; external_id: string | null; token_ref: string | null; status: string; token?: string };
 
-function nepDb(rijen: Rij[]) {
+function nepDb(rijen: Rij[], updates: { status: unknown; agency_id?: unknown; provider?: unknown }[] = []) {
   return {
     rpc(naam: string, args: Record<string, string>) {
       const k = naam === "lees_oauth_geheim" ? rijen.find((x) => args.p_naam === `oauth_${x.provider}_${x.agency_id}`) : undefined;
@@ -35,7 +35,17 @@ function nepDb(rijen: Rij[]) {
         eq(k: string, v: unknown) { return bouw(r.filter((x) => (x as unknown as Record<string, unknown>)[k] === v)); },
         maybeSingle() { return Promise.resolve({ data: r[0] ?? null, error: null }); },
       });
-      return { select: () => bouw(rijen) };
+      return {
+        select: () => bouw(rijen),
+        update: (w: Record<string, unknown>) => {
+          const filters: Record<string, unknown> = {};
+          const ketting = {
+            eq(k: string, v: unknown) { filters[k] = v; return ketting; },
+            then(res: (v: { error: null }) => void) { updates.push({ status: w.status, ...filters }); res({ error: null }); },
+          };
+          return ketting;
+        },
+      };
     },
   };
 }
@@ -102,6 +112,18 @@ async function main() {
   s = spion(true);
   uit = await accountlijstVoorGebruiker({ agencyIds: ["A"] }, { supabase: nepDb([A, B]) as never, lijst: s.lijst });
   check("T-L8: Google weigert -> 502 'Google Ads gaf geen accountlijst:'", uit.status === 502 && String(uit.body.error).startsWith("Google Ads gaf geen accountlijst:"), JSON.stringify(uit));
+
+  // T-L8b (review, 8 december 2026): een token dat Google intussen weigert gaf hier een 502 met de
+  // ruwe tekst, en de kaart bleef op 'actief' tot de nachtsync. Nu de vaste 409 en de rij op 'verlopen'.
+  const updates: { status: unknown; agency_id?: unknown; provider?: unknown }[] = [];
+  uit = await accountlijstVoorGebruiker({ agencyIds: ["A"] }, {
+    supabase: nepDb([A, B], updates) as never,
+    lijst: async () => { throw new Error('Google OAuth2 token refresh failed: {"error":"invalid_grant","error_description":"Token has been expired or revoked."}'); },
+  });
+  check("T-L8b: invalid_grant -> 409 kapot, opnieuwKoppelen, zonder de ruwe tekst",
+    uit.status === 409 && uit.body.toestand === "kapot" && uit.body.opnieuwKoppelen === true && !JSON.stringify(uit.body).includes("invalid_grant"), JSON.stringify(uit));
+  check("T-L8b: de google_ads-koppeling van A (alleen A) op 'verlopen'",
+    updates.length === 1 && updates[0].status === "verlopen" && updates[0].agency_id === "A" && updates[0].provider === "google_ads", JSON.stringify(updates));
 
   // T-L9: de route zelf.
   console.log("\nDe route (T-L9)");

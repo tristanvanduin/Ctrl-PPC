@@ -96,13 +96,22 @@ indienen met een uitleg die niet klopt met wat de reviewer ziet, is de snelste a
    `GOOGLE_ADS_REFRESH_TOKEN` in de omgeving. Ontkoppelen (`ontkoppelEnTrekIn`) wist het token uit de
    kluis en vraagt Google het in te trekken (`oauth2.googleapis.com/revoke`, 5 s time-out). Mislukt de
    revoke, dan is er toch lokaal ontkoppeld en toont Instellingen een waarschuwing met de verwijzing
-   naar myaccount.google.com/permissions. Google trekt bij een revoke de hele toestemming van dat
-   Google-account voor deze OAuth-client in; Google Ads, GA4 en Search Console delen die client. Heeft
-   het bureau nog een andere Google-koppeling die niet is ingetrokken, dan doet Ctrl PPC daarom GEEN
-   revoke (wel lokaal intrekken) en zegt dat. Over bureaus heen is dat niet te zien: koppelen twee
-   bureaus met hetzelfde Google-account, dan maakt ontkoppelen bij het ene het token van het andere
-   ongeldig (geen datalek; dat bureau ziet "opnieuw koppelen"). Gesynchroniseerde data blijft staan
-   tot een verwijderverzoek. Toetsen: `lib/api/__google_revoke_test.ts`, kettingtest G-ing en G-geen.
+   naar myaccount.google.com/permissions. Dat geldt ook als het token niet uit de kluis te lezen was
+   (dan weet Ctrl PPC niet of het bij Google nog leeft). Google trekt bij een revoke de hele
+   toestemming van dat Google-account voor deze OAuth-client in; Google Ads, GA4 en Search Console
+   delen die client. Heeft het bureau nog een andere Google-koppeling waarvan het token kan werken
+   ('actief' of 'fout'), of is zo'n koppeling niet leesbaar, dan doet Ctrl PPC daarom GEEN revoke (wel
+   lokaal intrekken) en zegt dat; een koppeling op 'verlopen' (bewezen dood token) houdt de revoke niet
+   tegen. De toestemming blijft dan bij Google staan tot iemand hem bij myaccount intrekt; alleen als
+   alle Google-koppelingen van het bureau hetzelfde Google-account gebruiken, trekt het laatste
+   ontkoppelen hem in (welk Google-account achter een koppeling zit, legt Ctrl PPC niet vast).
+   **Bekende beperking:** over bureaus heen is het evenmin te zien: koppelen twee bureaus met hetzelfde
+   Google-account, dan maakt ontkoppelen bij het ene het token van het andere ongeldig (geen datalek;
+   dat bureau ziet "opnieuw koppelen"). Een dood token in een leesroute (`invalid_grant`) zet de
+   koppeling meteen op 'verlopen' en geeft de vaste 409 "koppel opnieuw" (`lib/tenancy/google-leesfout.ts`),
+   niet pas na de nachtsync. Gesynchroniseerde data blijft staan tot een verwijderverzoek. Toetsen:
+   `lib/api/__google_revoke_test.ts` (T-V13 tot T-V15), `lib/api/__google_routes_bureau_test.ts` (T-R10),
+   kettingtest G-ing en G-geen (nu met het cronpad: splitsing, credentials, syncClient).
 
    Was: **Na ontkoppelen leest de app door via het platform.** `credentialsVoorBureau`
    (`lib/tenancy/credentials.ts` r.77) valt terug op de omgeving als een bureau geen koppeling heeft

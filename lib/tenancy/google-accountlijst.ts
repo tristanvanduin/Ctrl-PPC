@@ -13,9 +13,12 @@
 //   - zonder bruikbare koppeling (geen rij, ingetrokken, kapot) geen Google-verzoek, maar de
 //     melding uit googleToegangVoorBureau (409, "opnieuw koppelen" waar dat helpt).
 //
-// Bekende beperking (geen lek: het blijft een eigen bureau): bepaalScope (lib/auth/scope.ts) leest
-// user_agencies zonder volgorde, dus bij een gebruiker met meer dan één bureau is [0] niet
-// gegarandeerd hetzelfde bureau per verzoek. Dat gold al voor koppelen en ontkoppelen.
+// Bij een gebruiker met meer dan één bureau is [0] het laagste agency_id: bepaalScope
+// (lib/auth/scope.ts) sorteert sinds 8 december 2026, zodat testen, koppelen en ontkoppelen per
+// verzoek hetzelfde bureau nemen. Kiezen welk bureau kan de gebruiker (nog) niet.
+//
+// Een token dat Google intussen weigert (invalid_grant): googleLeesfout zet de koppeling op 'verlopen'
+// en geeft de vaste 409 "koppel opnieuw", niet een 502 met de ruwe tekst.
 //
 // De lijst wordt NIET opgeslagen: "Verbinding testen" toetst de koppeling. Het oude
 // saveApiClients-pad zette de accounts van een bureau in de gedeelde rij app_settings.api_clients,
@@ -24,7 +27,8 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { listAccessibleCustomers, type GoogleAdsCredentials, type GoogleAdsCustomer } from "@/lib/api/google-ads";
-import { googleToegangVoorBureau } from "./credentials";
+import { googleToegangStatus, googleToegangVoorBureau } from "./credentials";
+import { googleLeesfout } from "./google-leesfout";
 
 export async function accountlijstVoorGebruiker(
   user: { agencyIds: readonly string[] },
@@ -43,7 +47,7 @@ export async function accountlijstVoorGebruiker(
   const t = await googleToegangVoorBureau(deps.supabase, agencyId);
   if (!t.ok) {
     return {
-      status: t.toestand === "geen_product" ? 500 : 409,
+      status: googleToegangStatus(t.toestand),
       body: { error: t.melding, connected: false, toestand: t.toestand, opnieuwKoppelen: t.opnieuwKoppelen },
     };
   }
@@ -53,6 +57,9 @@ export async function accountlijstVoorGebruiker(
     const customers = await (deps.lijst ?? listAccessibleCustomers)(t.credentials);
     return { status: 200, body: { connected: true, customers } };
   } catch (e) {
+    // Een dood bureautoken (invalid_grant): de koppeling op 'verlopen' en de vaste 409 "koppel opnieuw".
+    const kapot = await googleLeesfout(deps.supabase, t, e);
+    if (kapot) return { status: kapot.status, body: kapot.body };
     return { status: 502, body: { error: `Google Ads gaf geen accountlijst: ${e instanceof Error ? e.message : String(e)}`, connected: false } };
   }
 }

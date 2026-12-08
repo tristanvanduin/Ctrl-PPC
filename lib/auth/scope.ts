@@ -62,8 +62,13 @@ export async function bepaalScope(supabase: ScopeClient, userId: string): Promis
 
   const role = normalizeRole((roleRow.data as { role?: unknown } | null)?.role);
   const isPlatform = Boolean(platformRow.data);
+  // Gesorteerd, zodat agencyIds[0] per verzoek hetzelfde bureau is. Koppelen (callback), Verbinding
+  // testen (google-accountlijst.ts), ontkoppelen, Instellingen (/api/connections) en een reeks andere
+  // routes nemen [0]; user_agencies komt zonder volgorde terug, en bij een gebruiker met twee bureaus
+  // toetste Verbinding testen dan de ene keer het ene en de andere keer het andere bureau.
   const bureaus = ((bureauRows.data ?? []) as Array<{ agency_id: unknown }>)
-    .map((r) => String(r.agency_id));
+    .map((r) => String(r.agency_id))
+    .sort();
 
   if (isPlatform) return { role, isPlatform, scope: ALL_CLIENTS, agencyIds: bureaus };
 

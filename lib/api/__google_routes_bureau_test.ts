@@ -47,15 +47,23 @@ function standaardStaat(): NepBureauStaat {
 const googleVerzoeken: { klant: string; auth: string }[] = [];
 const tokenWissels: string[] = [];
 const overig: string[] = [];
+/** PATCH-verzoeken op agency_connections: { url, body }. */
+const koppelingUpdates: { url: string; body: Record<string, unknown> }[] = [];
 
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
   if (url.startsWith("https://oauth2.googleapis.com/token")) {
     const rt = new URLSearchParams(String(init?.body ?? "")).get("refresh_token") ?? "";
     tokenWissels.push(rt);
+    // Een token met "dood" erin is bij Google ingetrokken (bv. via myaccount.google.com).
+    if (rt.includes("dood")) return json({ error: "invalid_grant", error_description: "Token has been expired or revoked." }, 400);
     return json({ access_token: `at-${rt}`, expires_in: 3600 });
   }
   if (url.startsWith("http://sb.invalid")) {
+    if (init?.method === "PATCH" && url.includes("/rest/v1/agency_connections")) {
+      koppelingUpdates.push({ url: decodeURIComponent(url), body: JSON.parse(String(init.body ?? "{}")) as Record<string, unknown> });
+      return json([]);
+    }
     const nep = await nepBureauSupabase(staat, url, init);
     if (nep) return nep;
     overig.push(decodeURIComponent(url));
@@ -76,6 +84,7 @@ function wis(): void {
   googleVerzoeken.length = 0;
   tokenWissels.length = 0;
   overig.length = 0;
+  koppelingUpdates.length = 0;
 }
 
 async function main() {
@@ -208,6 +217,31 @@ async function main() {
     googleVerzoeken.length > 0 && googleVerzoeken.every((v) => v.auth === "Bearer at-rt-B"), JSON.stringify({ status: r.status, auths: [...new Set(googleVerzoeken.map((v) => v.auth))] }));
   check("T-R9: geen zoektermen -> 404 vóór elke modelaanroep", r.status === 404 && !overig.some((u) => u.includes("openrouter")), `${r.status} ${JSON.stringify(overig.filter((u) => !u.startsWith("http://sb.invalid")))}`);
   check("T-R9: nooit het platformtoken", geenPlatform());
+
+  // ── T-R10: een bureautoken dat Google intussen weigert (invalid_grant) ──────────
+  // Review (8 december 2026): de leesroutes gaven dan een 500 met de ruwe tekst "Google OAuth2 token
+  // refresh failed: {"error":"invalid_grant"...}" en lieten de koppeling op 'actief' tot de nachtsync.
+  // Nu: de vaste 409 "koppel opnieuw" en de koppeling van DAT bureau meteen op 'verlopen'.
+  console.log("\nDood bureautoken in de leesroutes (T-R10)");
+  const verlopenVan = (bureau: string) => koppelingUpdates.some((u) => u.body.status === "verlopen" && u.url.includes(`agency_id=eq.${bureau}`) && u.url.includes("provider=eq.google_ads"));
+  type KapotBody = { error?: string; toestand?: string; opnieuwKoppelen?: boolean };
+  staat = standaardStaat(); staat.koppelingen.B = { status: "actief", token: "rt-dood-B1" }; wis();
+  r = await clientData.GET(get("/api/google-ads/client-data?customerId=456"));
+  let kb = await r.json() as KapotBody;
+  check("T-R10 client-data: 409 kapot met opnieuwKoppelen, niet 500", r.status === 409 && kb.toestand === "kapot" && kb.opnieuwKoppelen === true, `${r.status} ${JSON.stringify(kb)}`);
+  check("T-R10 client-data: de body noemt invalid_grant niet (vaste melding)", !JSON.stringify(kb).includes("invalid_grant") && /Koppel opnieuw/.test(kb.error ?? ""), JSON.stringify(kb));
+  check("T-R10 client-data: koppeling van bureau B op 'verlopen', niet die van A", verlopenVan("B") && !verlopenVan("A"), JSON.stringify(koppelingUpdates));
+  staat = standaardStaat(); staat.koppelingen.A = { status: "actief", token: "rt-dood-A2" }; wis();
+  r = await googleAds.GET(get("/api/google-ads?action=campaigns&customerId=123&startDate=2026-01-01&endDate=2026-03-31"));
+  kb = await r.json() as KapotBody;
+  check("T-R10 /api/google-ads: 409 kapot, koppeling van A op 'verlopen'", r.status === 409 && kb.toestand === "kapot" && verlopenVan("A"), `${r.status} ${JSON.stringify(kb)} ${JSON.stringify(koppelingUpdates)}`);
+  staat = standaardStaat(); staat.koppelingen.B = { status: "actief", token: "rt-dood-B3" }; wis();
+  r = await overview.GET(get("/api/google-ads/overview?customerIds=123,456&start=2026-01&end=2026-03"));
+  body = await r.json() as typeof body;
+  const d456 = body.accounts.find((x) => x.customerId === "456");
+  check("T-R10 overview: 456 -> toestand kapot, opnieuwKoppelen, geen ruwe tekst; 123 gaat door",
+    d456?.toestand === "kapot" && d456?.opnieuwKoppelen === true && !String(d456?.error).includes("invalid_grant")
+    && body.accounts.some((x) => x.customerId === "123" && !x.error) && verlopenVan("B"), JSON.stringify(body.accounts));
 
   // ── De bron: waar de toegang gelezen wordt, en met welk clientId ──────────────
   console.log("\nDe bron");
