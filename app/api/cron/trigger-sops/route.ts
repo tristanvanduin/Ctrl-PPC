@@ -96,12 +96,18 @@
 //
 // Nog NIET gepland (besluit eigenaar). Aanzetten is deze regel in "crons" van vercel.json:
 //
-//   { "path": "/api/cron/trigger-sops", "schedule": "20 5-8 * * *" }
+//   { "path": "/api/cron/trigger-sops", "schedule": "45 8-11 * * *" }
 //
-// Dat is 05:20, 06:20, 07:20 en 08:20 UTC (06:20-09:20 in de winter in Nederland): na de dagsync
-// van 05:00 (/api/sync/cron, maxDuration 600, dus om 05:10 klaar), zodat een analyse de cijfers
-// van gisteren ziet; vier invocaties van hooguit 800 s die elkaar niet overlappen. Meer dan een
-// cron per dag kan alleen op Pro.
+// Dat is 08:45, 09:45, 10:45 en 11:45 UTC (09:45-12:45 in de winter in Nederland, een uur later in de
+// zomer): na de dagsync van 08:15 (/api/sync/cron, maxDuration 600, dus om 08:25 klaar), zodat een
+// analyse de cijfers van gisteren ziet; vier invocaties van hooguit 800 s (13 min 20 s) die elkaar niet
+// overlappen. Meer dan een cron per dag kan alleen op Pro.
+//
+// Tot 8 december 2026 stond hier "20 5-8 * * *", na de dagsync van toen (05:00 UTC). Die dagsync is
+// verschoven naar 08:15 UTC, na de reset van het dagquotum van de Google Ads API (~08:00 UTC volgens de
+// Retry-After die Google op 8 december gaf; bronnen in de kop van lib/sync/quotum.ts). Het oude schema
+// zou dus vóór de sync draaien en de cijfers van eergisteren lezen. Haalt een analyse zelf iets live
+// bij Google Ads op, dan telt dat mee in hetzelfde dagquotum; na de sync is er dan minder over.
 //
 // Volume, in de stand van 14 november 2026: 8 klanten hebben sops_enabled, samen 11 kanalen met
 // een eerdere run (demo-greentech 4, de rest 1). Gemiddeld is dat per week 11 weeklies, 5,5
@@ -116,7 +122,7 @@
 //     kalendermaand), met de weeklies en biweeklies ertussendoor. De laatste maandanalyse komt dan
 //     op de 7e tot 9e van de maand, en de maand-PDF van een klant met meer kanalen pas daarna.
 //
-// Wie de maandronde eerder wil: verbreed het venster (bijvoorbeeld "20 5-10 * * *", zes per nacht)
+// Wie de maandronde eerder wil: verbreed het venster (bijvoorbeeld "45 8-13 * * *", zes per dag)
 // in plaats van `limit` te verhogen; het tijdbudget laat een tweede analyse in dezelfde invocatie
 // toch zelden toe. Hetzelfde geldt als er klanten of kanalen bijkomen en due_deferred met
 // uitstelreden "limiet" blijft groeien.

@@ -63,8 +63,15 @@ export function googleStatusLabel(status: string): string {
 
 /** Tot hoeveel klanten "Nu synchroniseren (alle n)" aangeboden wordt: na elkaar, tot 120 s per stuk. */
 export const MAX_SYNC_ALLE = 10;
-/** Boven dit aantal belooft de tekst niet "vannacht": de nachtcron is platformbreed en begrensd. */
+/** Boven dit aantal belooft de tekst niet "de volgende run": de dagsync is platformbreed en begrensd. */
 export const MAX_EEN_NACHT = 20;
+/**
+ * Wanneer de dagelijkse Google-sync draait (/api/sync/cron, "15 8 * * *" in vercel.json; lib/sync/quotum.ts
+ * NACHTSYNC_SCHEMA, een test legt ze naast elkaar). Tot 8 december 2026 was dat 05:00 UTC; nu ná de reset
+ * van het dagquotum van Google (~08:00 UTC), zie de kop van lib/sync/quotum.ts. 09:15 in de Nederlandse
+ * winter, 10:15 in de zomer: geen nacht meer, dus de tekst zegt "dagelijks".
+ */
+export const DAGSYNC_UTC = "08:15 UTC";
 
 /**
  * Wat er na het vastleggen over de eerste synchronisatie gezegd wordt, voor de `n` klanten waarvoor de
@@ -74,8 +81,8 @@ export const MAX_EEN_NACHT = 20;
 export function syncBelofte(n: number, metKnop: boolean = n <= MAX_SYNC_ALLE): string {
   const ww = n === 1 ? "wordt" : "worden";
   const wanneer = n <= MAX_EEN_NACHT
-    ? `${ww} vannacht (05:00 UTC) voor het eerst gesynchroniseerd, met 13 maanden historie`
-    : `${ww} de komende nachten (vanaf 05:00 UTC) voor het eerst gesynchroniseerd, met 13 maanden historie; de nachtelijke synchronisatie heeft een vaste tijd en neemt ze dus niet allemaal in één keer mee`;
+    ? `${ww} bij de volgende dagelijkse synchronisatie (${DAGSYNC_UTC}) voor het eerst gesynchroniseerd, met 13 maanden historie`
+    : `${ww} de komende dagen (vanaf ${DAGSYNC_UTC}) voor het eerst gesynchroniseerd, met 13 maanden historie; de dagelijkse synchronisatie heeft een vaste tijd en neemt ze dus niet allemaal in één keer mee`;
   const nu = metKnop
     ? " Wil je niet wachten, start dan hieronder een synchronisatie."
     : n > MAX_SYNC_ALLE

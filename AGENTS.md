@@ -441,11 +441,12 @@ zonder `dry_run` telt wel als gepland, want die draait het geplande pad. `create
 `crons` van `vercel.json`:
 
 ```
-{ "path": "/api/cron/trigger-sops", "schedule": "20 5-8 * * *" }
+{ "path": "/api/cron/trigger-sops", "schedule": "45 8-11 * * *" }
 ```
 
-Vier invocaties, om 05:20, 06:20, 07:20 en 08:20 UTC: na de dagsync van 05:00 (`/api/sync/cron`, klaar
-om 05:10), elk een analyse (`limit` 1). Twee dingen zijn daarvoor veranderd. De route heeft
+Vier invocaties, om 08:45, 09:45, 10:45 en 11:45 UTC: na de dagsync van 08:15 (`/api/sync/cron`, klaar
+om 08:25), elk een analyse (`limit` 1). Tot 8 december 2026 stond hier `20 5-8`, na de dagsync van toen
+(05:00); die draait nu na de reset van het Google Ads-dagquotum (kop van `lib/sync/quotum.ts`). Twee dingen zijn daarvoor veranderd. De route heeft
 `maxDuration` 800 (het maximum van Vercel Pro met Fluid Compute; het plan staat niet in de repo, maar
 `/api/sync/cron` draait al met 600 en dat deployt niet op Hobby), omdat hij wacht op analyse-routes met
 600. En hij wacht niet meer met `fetch`: undici geeft het na 300 s zonder headers op, wat de

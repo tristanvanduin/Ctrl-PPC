@@ -20,8 +20,11 @@
 //   G-dt  zonder developer token: sync slaagt, geen developer-token-header (op een bureaukoppeling)
 //   G-ing ingetrokken bureaukoppeling met omgevingstoken en MCC: geen credentials, overgeslagen
 //   G-geen geen bureaukoppeling met omgevingstoken: idem (niet_gekoppeld); geen terugval meer
-//   G-e1  eerste echte sync (8 december 2026): 400 INVALID_ARGUMENT met GoogleAdsFailure op de
-//         regio-query: de errorCode, melding en het veldpad staan in dataset_results (maand en dag)
+//   G-e1  eerste echte sync (8 december 2026): de regioquery gaf 400 EXPECTED_REFERENCED_FIELD_IN_SELECT_
+//         CLAUSE ('campaign.status' in de WHERE, niet in de SELECT). De nep geeft precies die fout op die
+//         vorm; de gerepareerde query slaagt (maand en dag), en de fout van de oude vorm is leesbaar
+//   G-e4  PMax-zoekcategorieën: REQUIRES_FILTER_BY_SINGLE_RESOURCE op segments.date in de SELECT; nu per
+//         maand een venster in de WHERE, laatste volle + lopende maand, oudere maanden blijven staan
 //   G-e2  geen 'DISCOVERY' meer in een query (Google weigert die enumwaarde in v23): video-placements slaagt
 //   G-e3  dezelfde ad in twee ad groups: google_ads_ad_meta slaagt met één rij per ad
 //   G-net geen enkel verzoek zonder regel, in geen enkel scenario
@@ -38,7 +41,8 @@ import { badgeToestand, herrekendeFreshness, type BadgeBasis } from "./badge-toe
 import { verwerkGoogleToegang, syncStatusVoorReden } from "./toegangsfout";
 import { leesKoppelingStanden, redenZonderCredentials, splitsOpKoppeling } from "./cron-koppeling";
 import { credentialsVoorBureau, googleToegangVoorBureau } from "../tenancy/credentials";
-import type { GoogleAdsCredentials } from "../api/google-ads";
+import { pmaxCategorieMaanden, type GoogleAdsCredentials } from "../api/google-ads";
+import { googleAdsHttpFout, foutKern } from "../api/google-ads-fout";
 
 const { check, uitslag } = maakCheck();
 const NU = "2026-12-07";
@@ -502,37 +506,98 @@ async function main() {
     json: { error: { code: 400, message: "Request contains an invalid argument.", status: "INVALID_ARGUMENT", details: [{ "@type": FAILURE, errors: [{ errorCode: code, message: melding, location: { fieldPathElements: [{ fieldName: veld }] } }], requestId: "req-1" }] } },
   });
   const isRegio = (q: string) => /FROM geographic_view/.test(q) && /segments\.geo_target_state/.test(q);
-  // LET OP: de foutcodes en meldingen bij de regioquery hieronder zijn VERZONNEN (NEP_...). De echte
-  // oorzaak van de live 400 op ads_region_* is nog ONBEKEND: volgens de v23-referentie is de query
-  // geldig (zie docs/kettingtest.md, open punt O13). Deze test toetst alleen dat
-  // een GoogleAdsFailure leesbaar in de melding en in sync_runs.dataset_results komt.
-  await scenario("G-e1 maand", [tokenGoed, stroom("regio 400", (q) => isRegio(q) && /segments\.month/.test(q), ongeldig({ queryError: "NEP_FOUTCODE_MAAND" }, "NEP: verzonnen melding voor de test, niet de live oorzaak.", "query")), standaardLeeg], async () => {
-    const sb = nieuweSb();
-    zaai(sb, "k1");
-    const r = await draai(sb, "k1", "111", "rt-g-e1");
-    const regio = ds(r, "ads_region_monthly");
-    const fout = String(regio?.error);
-    check("G-e1: regio-dataset failed", regio?.success === false, JSON.stringify(regio));
-    check("G-e1: de errorCode in de opgeslagen melding", fout.includes("queryError.NEP_FOUTCODE_MAAND"), fout);
-    check("G-e1: de melding van Google erbij", fout.includes("NEP: verzonnen melding voor de test"), fout);
-    check("G-e1: het veldpad erbij", fout.includes("[veld: query]"), fout);
-    check("G-e1: zonder de ruwe body", !fout.includes("@type") && !fout.includes("|| ruw:"), fout);
-    const opgeslagen = JSON.stringify(runs(sb, "k1")[0]?.dataset_results ?? []);
-    check("G-e1: zo ook in sync_runs.dataset_results", opgeslagen.includes("queryError.NEP_FOUTCODE_MAAND") && opgeslagen.includes("[veld: query]"), opgeslagen.slice(0, 300));
-    check("G-e1: de rest van de run gaat door (partial)", r.status === "partial", r.status);
+  const selectVan = (q: string) => /SELECT(.*?)FROM/.exec(q)?.[1] ?? "";
+  // Zoals Google op 8 december 2026 (sync_runs, request-id uTM4NaLOxblBt9TkrDuWbQ): de regioquery met
+  // campaign.status in de WHERE maar niet in de SELECT is ongeldig. Letterlijk de live errorCode en melding.
+  const regioRegel = (naam: string, segment: RegExp, rij: (q: string) => Record<string, unknown>): NepRegel => stroom(naam, (q) => isRegio(q) && segment.test(q), (v) => {
+    const q = gaql(v);
+    if (/WHERE.*campaign\.status/.test(q) && !/campaign\.status/.test(selectVan(q))) {
+      return ongeldig({ queryError: "EXPECTED_REFERENCED_FIELD_IN_SELECT_CLAUSE" }, "The following field must be present in SELECT clause: 'campaign.status'.", "query");
+    }
+    return { json: [{ results: [rij(q)] }] };
   });
-  await scenario("G-e1 dag", [
+  const staatRij = (seg: Record<string, string>) => ({
+    campaign: { id: "c1", name: "Zoeken VS", status: "ENABLED" }, geographicView: { locationType: "LOCATION_OF_PRESENCE" },
+    segments: { geoTargetState: "geoTargetConstants/21137", ...seg },
+    metrics: { impressions: "100", clicks: "5", costMicros: "20000000", conversions: 1, conversionsValue: 10 },
+  });
+  const staatNamen = stroom("staatnamen", (q) => /FROM geo_target_constant/.test(q), { json: [{ results: [{ geoTargetConstant: { resourceName: "geoTargetConstants/21137", name: "California", countryCode: "US" } }] }] });
+
+  // De nep zelf: de query van vóór de reparatie (zonder campaign.status in de SELECT) krijgt de live fout,
+  // en die fout staat leesbaar in de melding. Anders bewijst het slagen hieronder niets.
+  {
+    const oud = "SELECT campaign.id, campaign.name, segments.geo_target_state, segments.month, metrics.impressions FROM geographic_view WHERE segments.date BETWEEN '2025-10-01' AND '2026-12-06' AND campaign.status IN ('ENABLED', 'PAUSED') AND geographic_view.location_type = 'LOCATION_OF_PRESENCE' AND metrics.impressions > 0";
+    const regel = regioRegel("regio", /segments\.month/, () => ({}));
+    const antwoord = (typeof regel.antwoord === "function" ? regel.antwoord({ url: STREAM, methode: "POST", body: JSON.stringify({ query: oud }), headers: {} }) : regel.antwoord);
+    const melding = googleAdsHttpFout(antwoord.status ?? 200, JSON.stringify(antwoord.json));
+    check("G-e1 nep: de oude regioquery krijgt de live fout, leesbaar", antwoord.status === 400 && foutKern(melding).includes("queryError.EXPECTED_REFERENCED_FIELD_IN_SELECT_CLAUSE: The following field must be present in SELECT clause: 'campaign.status'") && foutKern(melding).includes("[veld: query]") && !foutKern(melding).includes("|| ruw:"), foutKern(melding));
+  }
+  const regioQueries: string[] = [];
+  await scenario("G-e1 maand en dag", [
     tokenGoed,
-    stroom("regio per dag 400", (q) => isRegio(q) && !/segments\.month/.test(q), ongeldig({ queryError: "NEP_FOUTCODE_DAG" }, "NEP: verzonnen melding voor de test, niet de live oorzaak.", "query")),
+    regioRegel("regio per maand", /segments\.month/, (q) => { regioQueries.push(q); return staatRij({ month: "2026-11-01" }); }),
+    regioRegel("regio per dag", /segments\.date,/, (q) => { regioQueries.push(q); return staatRij({ date: "2026-11-30" }); }),
+    staatNamen,
     stroom("accountmaanden", isAccountMaanden, tweeMaanden),
     standaardLeeg,
   ], async () => {
     const sb = nieuweSb({ dagpad: true });
     zaai(sb, "k1");
-    const r = await draai(sb, "k1", "111", "rt-g-e1d");
+    const r = await draai(sb, "k1", "111", "rt-g-e1");
+    const maand = ds(r, "ads_region_monthly");
     const dag = ds(r, "ads_region_daily");
-    check("G-e1 dag: ads_region_daily failed met de getter EN de kern", dag?.success === false && String(dag?.error).includes("getRegionPerformanceByDay") && String(dag?.error).includes("queryError.NEP_FOUTCODE_DAG"), JSON.stringify(dag));
+    check("G-e1: campaign.status staat in de SELECT van beide regioqueries", regioQueries.length >= 2 && regioQueries.every((q) => /campaign\.status/.test(selectVan(q))), regioQueries.map(selectVan).join(" | "));
+    check("G-e1: ads_region_monthly geslaagd, met de staat", maand?.success === true && (maand?.rows ?? 0) >= 1, JSON.stringify(maand));
+    check("G-e1: ads_region_daily geslaagd", dag?.success === true, JSON.stringify(dag));
+    const rij = (sb.tables.ads_region_monthly ?? []).find((x) => x.client_id === "k1");
+    check("G-e1: de staatnaam opgelost (California)", JSON.stringify(rij ?? {}).includes("California"), JSON.stringify(rij));
   });
+
+  // ── G-e4: PMax-zoekcategorieën zonder segments.date in de SELECT ─────────────
+  // Zoals Google op 8 december 2026: segments.date selecteren mag alleen met een filter op één
+  // campaign_search_term_insight.id. Per maand een venster in de WHERE, zonder datum in de SELECT.
+  const insightQueries: string[] = [];
+  await scenario("G-e4", [
+    tokenGoed,
+    stroom("PMax-campagnes", (q) => /FROM campaign\b/.test(q) && /'PERFORMANCE_MAX'/.test(q) && /SELECT campaign\.id, campaign\.name FROM/.test(q), { json: [{ results: [{ campaign: { id: "901", name: "PMax Shop" } }] }] }),
+    stroom("insights", (q) => /FROM campaign_search_term_insight/.test(q), (v) => {
+      const q = gaql(v);
+      insightQueries.push(q);
+      if (/segments\.date/.test(selectVan(q)) && !/campaign_search_term_insight\.id\s*=/.test(q)) {
+        return ongeldig({ searchTermInsightError: "REQUIRES_FILTER_BY_SINGLE_RESOURCE" }, "\"segments.date\" can only be selected when filtering by a single 'campaign_search_term_insight.id' in WHERE clause.", "query");
+      }
+      if (!/campaign_search_term_insight\.campaign_id = 901/.test(q)) return { status: 400, json: { error: { code: 400, status: "INVALID_ARGUMENT", message: "nep: zonder campagnefilter" } } };
+      const nov = q.includes("'2026-11-01' AND '2026-11-30'");
+      return { json: [{ results: [
+        { campaignSearchTermInsight: { campaignId: "901", categoryLabel: "kassen" }, metrics: { impressions: nov ? "300" : "40", clicks: "6", conversions: 1, conversionsValue: 25 } },
+        { campaignSearchTermInsight: { campaignId: "901", categoryLabel: "" }, metrics: { impressions: "10", clicks: "0", conversions: 0, conversionsValue: 0 } },
+      ] }] };
+    }),
+    standaardLeeg,
+  ], async () => {
+    const sb = nieuweSb();
+    zaai(sb, "k1");
+    // Een oudere maand die er al stond: blijft staan, want alleen de opgehaalde maanden worden vervangen.
+    sb.seed("ads_pmax_search_categories", [
+      { client_id: "k1", month: "2026-06-01", campaign_id: "901", campaign_name: "PMax Shop", category_label: "kassen", impressions: 7 },
+      { client_id: "k1", month: "2026-11-01", campaign_id: "901", campaign_name: "PMax Shop", category_label: "oud", impressions: 1 },
+    ]);
+    const r = await draai(sb, "k1", "111", "rt-g-e4");
+    const cat = ds(r, "ads_pmax_search_categories");
+    check("G-e4: ads_pmax_search_categories geslaagd", cat?.success === true && cat.rows === 4, JSON.stringify(cat));
+    check("G-e4: geen segments.date in de SELECT, wel een maandvenster in de WHERE", insightQueries.length > 0 && insightQueries.every((q) => !/segments\.date/.test(selectVan(q)) && /WHERE segments\.date BETWEEN '\d{4}-\d{2}-\d{2}' AND '\d{4}-\d{2}-\d{2}'/.test(q)), insightQueries.join(" | "));
+    check("G-e4: twee verzoeken per campagne (laatste volle maand + lopende), niet dertien", insightQueries.length === 2 && insightQueries.some((q) => q.includes("'2026-11-01' AND '2026-11-30'")) && insightQueries.some((q) => q.includes("'2026-12-01' AND '2026-12-06'")), insightQueries.join(" | "));
+    const rijen = (sb.tables.ads_pmax_search_categories ?? []).filter((x) => x.client_id === "k1");
+    const nov = rijen.find((x) => x.month === "2026-11-01" && x.category_label === "kassen");
+    check("G-e4: per maand een rij per categorie, met de cijfers van dat venster en zonder kosten", nov?.impressions === 300 && nov?.cost === null && rijen.some((x) => x.month === "2026-12-01" && x.category_label === "kassen" && x.impressions === 40), JSON.stringify(rijen));
+    check("G-e4: de oudere maand blijft staan, de opgehaalde maand is vervangen", rijen.some((x) => x.month === "2026-06-01") && !rijen.some((x) => x.category_label === "oud"), JSON.stringify(rijen));
+  });
+  check("G-e4: pmaxCategorieMaanden: laatste volle + lopende, begrensd door het venster",
+    JSON.stringify(pmaxCategorieMaanden("2025-10-01", "2026-12-06")) === JSON.stringify([{ maand: "2026-11-01", van: "2026-11-01", tot: "2026-11-30" }, { maand: "2026-12-01", van: "2026-12-01", tot: "2026-12-06" }])
+    && JSON.stringify(pmaxCategorieMaanden("2026-11-15", "2026-12-06")[0]) === JSON.stringify({ maand: "2026-11-01", van: "2026-11-15", tot: "2026-11-30" })
+    && JSON.stringify(pmaxCategorieMaanden("2026-01-01", "2026-01-31").map((m) => m.maand)) === JSON.stringify(["2026-01-01"])
+    && pmaxCategorieMaanden("2026-03-01", "2026-03-01").length === 1,
+    JSON.stringify(pmaxCategorieMaanden("2026-01-01", "2026-01-31")));
 
   const isVideoPlacements = (q: string) => /FROM detail_placement_view/.test(q);
   const isAdMeta = (q: string) => /FROM ad_group_ad\b/.test(q) && /ad_group_ad\.ad\.final_urls/.test(q);

@@ -9,6 +9,9 @@
 //   - een mislukte laatste sync bij actuele cijfers: amber "Laatste sync mislukt";
 //   - een onvolledige laatste sync bij actuele cijfers: amber "Cijfers actueel, laatste sync onvolledig".
 // De cijfers zelf zijn dan waar; de kleur zegt dat er iets aan de sync te doen is.
+//   - een sync die door het dagquotum van Google niet (verder) kon (last_sync_status "quotum_op",
+//     lib/sync/quotum.ts): nooit groen, ook niet uit de klok; bij actuele cijfers amber "Sync uitgesteld
+//     (Google-quotum op)". Geen "opnieuw koppelen": aan de koppeling mankeert niets.
 //
 // Regels 1, 2, 4, 5 en 8 hieronder zijn letterlijk de keuze die vóór deze ronde in de component
 // stond; __kettingtest_weergave_test.ts legt elke oude combinatie naast een kopie van die logica.
@@ -44,6 +47,10 @@ export function isGeenGoogleKanaal(datastand: BadgeDatastand | null, kanalen: re
     !!kanalen && kanalen.length > 0 && !kanalen.includes("google");
 }
 
+/** client_sync_status.last_sync_status na het dagquotum (QUOTUM_OP in lib/sync/quotum.ts; hier als
+ *  letterlijke waarde, want dit bestand draait in de browser en quotum.ts niet). */
+const QUOTUM_OP = "quotum_op";
+
 export function badgeToestand(inp: BadgeInvoer): BadgeKeuze {
   const { freshnessStatus, lastSyncStatus, datastand, kanalen } = inp;
   const geenGoogleKanaal = isGeenGoogleKanaal(datastand, kanalen);
@@ -57,6 +64,7 @@ export function badgeToestand(inp: BadgeInvoer): BadgeKeuze {
   if (!datastand) {
     if (freshnessStatus === "fresh" && lastSyncStatus === "failed") return { basis: "stale" };
     if (freshnessStatus === "fresh" && lastSyncStatus === "partial") return { basis: "partial" };
+    if (freshnessStatus === "fresh" && lastSyncStatus === QUOTUM_OP) return { basis: "stale" };
     return { basis: freshnessStatus };
   }
   if (geenGoogleKanaal || (datastand.syncDraait && datastand.toestand !== "actueel")) {
@@ -64,6 +72,7 @@ export function badgeToestand(inp: BadgeInvoer): BadgeKeuze {
   }
   if (datastand.toestand === "actueel" && lastSyncStatus === "failed") return { basis: "stale", label: "Laatste sync mislukt" };
   if (datastand.toestand === "actueel" && lastSyncStatus === "partial") return { basis: "partial", label: "Cijfers actueel, laatste sync onvolledig" };
+  if (datastand.toestand === "actueel" && lastSyncStatus === QUOTUM_OP) return { basis: "stale", label: "Sync uitgesteld (Google-quotum op)" };
   switch (datastand.toestand) {
     case "actueel": return { basis: "fresh", label: "Cijfers actueel" };
     case "achter": return { basis: "stale", label: "Cijfers lopen achter" };
@@ -80,6 +89,9 @@ export function badgeToestand(inp: BadgeInvoer): BadgeKeuze {
  */
 export function herrekendeFreshness(inp: { opgeslagen: BadgeBasis; lastSyncStatus: string | null; urenSindsSync: number }): BadgeBasis {
   if (inp.opgeslagen === "niet_gekoppeld" || inp.opgeslagen === "toegang_verlopen" || inp.lastSyncStatus === "failed") return inp.opgeslagen;
+  // Uitgesteld door het dagquotum: er kwam niets (nieuws) binnen, en last_sync_at kan nog van een
+  // geslaagde run van gisteren zijn. Nooit "fresh" uit de klok.
+  if (inp.lastSyncStatus === QUOTUM_OP) return inp.opgeslagen === "fresh" ? "stale" : inp.opgeslagen;
   // Een onvolledige run maakt hooguit "onvolledig" vers, nooit "fresh": zonder datastand werd dat
   // anders groen "Data actueel" naast een halve sync (review kettingtest, december 2026).
   if (inp.lastSyncStatus === "partial") return inp.urenSindsSync <= 24 ? "partial" : "stale";

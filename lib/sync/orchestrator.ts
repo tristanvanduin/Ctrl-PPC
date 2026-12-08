@@ -72,6 +72,7 @@ import { withFetchFailures, hasFetchFailure, currentFetchFailures } from "../api
 import { foutKern } from "../api/google-ads-fout";
 import { toegangsfout as toegangsfoutVan, eersteToegangsfout, TOEGANG_VERLOPEN, type Toegangsfout } from "./toegangsfout";
 import { leegTerwijlDataBestond } from "./leeg-antwoord";
+import { dagquotumOp, eersteDagquotum, QUOTUM_OP, type Dagquotum } from "./quotum";
 import { maandagVanWeek } from "../api/google-weekvensters";
 import { buildRegionRows, overslaanSamenvatting } from "@/lib/geo/region-rows";
 import {
@@ -109,6 +110,22 @@ export interface SyncResult {
    *  daarop de bureaukoppeling (verwerkGoogleToegang); client_sync_status staat dan op
    *  toegang_verlopen. Null bij elke andere uitkomst. */
   toegangsfout: Toegangsfout | null;
+  /** Raakte deze sync het DAGquotum van het project (lib/sync/quotum.ts)? Dan start de nachtsync geen
+   *  nieuwe klant meer, en zegt de knop "quotum op, probeer het later" in plaats van een kapotte koppeling.
+   *  Ook bij partial gezet; null als er geen dagquotumfout was. */
+  quotum: Dagquotum | null;
+}
+
+/**
+ * De dagquotumfout uit de meldingen van een run, zonder de PMax-zoektermcategorieën: die bron kan een
+ * RESOURCE_EXHAUSTED geven die alleen over het account gaat ("You may get a RESOURCE_EXHAUSTED error if
+ * you use campaign_search_term_insight too often on an account", developers.google.com/google-ads/api/
+ * performance-max/campaign-criterion-reporting). Zonder scope in de melding is dat niet van het quotum
+ * van het project te onderscheiden, en raakt het project echt zijn quotum, dan falen de andere datasets
+ * ook (ze lopen tegelijk of erna).
+ */
+export function quotumVanRun(meldingen: readonly string[]): Dagquotum | null {
+  return eersteDagquotum(meldingen.filter((m) => !m.startsWith("ads_pmax_search_categories:")));
 }
 
 export interface SyncOptions {
@@ -243,6 +260,43 @@ export async function replaceBatch(
   }
   // Hier is al verwijderd, dus een mislukte schrijfactie laat de tabel leeg achter. Dat mag niet
   // als "geslaagd" de logs in: gooien zodat syncDataset het als mislukt registreert.
+  if (fouten.length > 0) throw new Error(`${table}: ${fouten.length} chunk(s) mislukt — ${fouten[0]}`);
+  return written;
+}
+
+/**
+ * Vervangt van één klant alleen de MAANDEN die in `rows` staan; oudere maanden blijven staan.
+ *
+ * Voor ads_pmax_search_categories (8 december 2026): die haalt sindsdien alleen de laatste volle en de
+ * lopende maand op (het quotum, zie getPmaxSearchCategoriesByMonth). replaceBatch zou dan elke nacht
+ * alle oudere maanden wissen, en appendBatch valt live terug op replaceBatch: de unieke sleutel
+ * (client_id, campaign_id, category_label, month) uit scripts/pmax-tables.sql staat niet in de database
+ * (pg_indexes, gelezen 8 december 2026: alleen de pkey en een gewone index). Zoals replaceBatch: niets
+ * binnengekregen is niets aanraken, en een mislukte schrijfactie gooit.
+ */
+export async function vervangMaanden(
+  supabase: SupabaseClient,
+  table: string,
+  rows: Record<string, unknown>[],
+  clientId: string,
+  maandKolom = "month",
+): Promise<number> {
+  if (rows.length === 0) {
+    logger.warn(`[sync] ${table}: geen rijen ontvangen, bestaande data blijft staan`);
+    return 0;
+  }
+  const maanden = [...new Set(rows.map((r) => String(r[maandKolom] ?? "")).filter(Boolean))];
+  const { error: wisFout } = await supabase.from(table).delete().eq("client_id", clientId).in(maandKolom, maanden);
+  if (wisFout) throw new Error(`${table}: oude maanden niet te vervangen — ${wisFout.message}`);
+  const CHUNK = 500;
+  let written = 0;
+  const fouten: string[] = [];
+  for (let i = 0; i < rows.length; i += CHUNK) {
+    const chunk = rows.slice(i, i + CHUNK);
+    const { error } = await supabase.from(table).insert(chunk);
+    if (error) { logger.error(`[sync] ${table} chunk error:`, error.message); fouten.push(error.message); }
+    else written += chunk.length;
+  }
   if (fouten.length > 0) throw new Error(`${table}: ${fouten.length} chunk(s) mislukt — ${fouten[0]}`);
   return written;
 }
@@ -531,9 +585,14 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
     // Nu zegt de statusrij failed, of toegang_verlopen als de toegang weg is; de laatste GESLAAGDE
     // sync blijft staan (niet meegestuurd).
     const toegang = toegangsfoutVan(errMsg);
+    // Het dagquotum is geen toegangsfout en geen kapotte koppeling (lib/sync/quotum.ts): een eigen
+    // status, zodat niemand de koppeling gaat nazoeken. toegangsfout() herkent een 429 niet.
+    const quotum = toegang ? null : dagquotumOp(errMsg);
     // Herkennen op de volle melding, opslaan als kern (zonder de ruwe Google-body erachter).
     const kern = foutKern(errMsg, 1000);
-    const samenvatting = toegang ? `Toegang verlopen of ingetrokken (opnieuw koppelen): ${kern}` : `API fetch failed: ${kern}`;
+    const samenvatting = toegang ? `Toegang verlopen of ingetrokken (opnieuw koppelen): ${kern}`
+      : quotum ? `Dagquotum Google Ads op (geen koppelingsfout; de volgende run na de reset haalt het op): ${kern}`
+      : `API fetch failed: ${kern}`;
     const finishedAt = new Date().toISOString();
     if (runId) {
       await supabase.from("sync_runs").update({
@@ -545,7 +604,7 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
     const { error: statusFout } = await supabase.from("client_sync_status").upsert({
       client_id: clientId,
       last_sync_at: finishedAt,
-      last_sync_status: toegang ? TOEGANG_VERLOPEN : "failed",
+      last_sync_status: toegang ? TOEGANG_VERLOPEN : quotum ? QUOTUM_OP : "failed",
       last_sync_run_id: runId,
       freshness_status: toegang ? TOEGANG_VERLOPEN : "stale",
       updated_at: finishedAt,
@@ -559,6 +618,7 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
       dateRangeStart: startDate, dateRangeEnd: endDate,
       errorSummary: samenvatting,
       toegangsfout: toegang,
+      quotum,
     };
   }
 
@@ -783,7 +843,8 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
     syncDataset("ads_video_placements", () => replaceBatch(supabase, "ads_video_placements",
       [...videoPlacementsRaw, ...pmaxPlacementViewRaw].map((p) => ({ client_id: clientId, month: startDate, campaign_id: p.campaignId, campaign_name: p.campaignName, placement: p.placement, display_name: p.displayName, placement_type: p.placementType, target_url: p.targetUrl, impressions: p.impressions, clicks: p.clicks, cost: p.cost, conversions: p.conversions, conversions_value: p.conversionsValue, video_views: p.videoViews, metrics_complete: p.metricsComplete, source: p.source, synced_at: now })),
       clientId)),
-    syncDataset("ads_pmax_search_categories", () => replaceBatch(supabase, "ads_pmax_search_categories",
+    // Alleen de opgehaalde maanden (laatste volle + lopende, zie getPmaxSearchCategoriesByMonth).
+    syncDataset("ads_pmax_search_categories", () => vervangMaanden(supabase, "ads_pmax_search_categories",
       pmaxSearchCatsRaw.map((sc) => ({ client_id: clientId, month: sc.date, campaign_id: sc.campaignId, campaign_name: sc.campaignName, category_label: sc.categoryLabel, impressions: sc.impressions, clicks: sc.clicks, cost: sc.cost, conversions: sc.conversions, conversions_value: sc.conversionsValue, synced_at: now })),
       clientId)),
   ]);
@@ -1120,6 +1181,9 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
   // Alles mislukt op een toegangsfout (bv. een 401 op elke getter met een catch): dan is het geen
   // gewone mislukking maar "opnieuw koppelen". Alleen bij failed: een partial run had toegang.
   const toegang = status === "failed" ? eersteToegangsfout(errors) : null;
+  // Het dagquotum: bij failed een eigen status (QUOTUM_OP, niet vers en geen koppelingsfout); bij
+  // partial blijft het partial (wat binnenkwam is binnen), maar de aanroeper hoort het wel.
+  const quotum = toegang ? null : quotumVanRun(errors);
 
   // ── Update sync run ──
 
@@ -1142,7 +1206,7 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
   await supabase.from("client_sync_status").upsert({
     client_id: clientId,
     last_sync_at: finishedAt,
-    last_sync_status: toegang ? TOEGANG_VERLOPEN : status,
+    last_sync_status: toegang ? TOEGANG_VERLOPEN : status === "failed" && quotum ? QUOTUM_OP : status,
     last_sync_run_id: runId,
     last_successful_sync_at: status === "success" ? finishedAt : undefined,
     datasets_available: succeeded,
@@ -1181,5 +1245,6 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
     dateRangeEnd: endDate,
     errorSummary: errors.length > 0 ? errors.join("; ") : null,
     toegangsfout: toegang,
+    quotum,
   };
 }

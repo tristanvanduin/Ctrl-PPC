@@ -173,8 +173,8 @@ if (typeof dataTotVanDagbron === "function") {
     dataTotVanDagbron({ laatsteDag: "2026-10-30", laatsteGeslaagdeSync: "2026-11-01T05:10:00Z", syncDraait: true }) === "2026-10-31");
   check("gepauzeerd sinds 15 maart, sync gezond: t/m de dag vóór de sync",
     dataTotVanDagbron({ laatsteDag: "2026-03-15", laatsteGeslaagdeSync: "2026-11-01T05:10:00Z", syncDraait: true }) === "2026-10-31");
-  // De nachtcron draait om 05:00 UTC en haalt dagrijen t/m todayUTC() op (lib/sync/kanaal-runs.ts):
-  // de rij van de syncdag zelf is dan zo'n zes van de 24 uur. Hier stond "de nieuwste rij", en dan
+  // De dagsync draait om 08:15 UTC (tot 8 december 2026 05:00) en haalt dagrijen t/m todayUTC() op
+  // (lib/sync/kanaal-runs.ts): de rij van de syncdag zelf is dan maar een deel van de 24 uur. Hier stond "de nieuwste rij", en dan
   // telde een oktober waarvan de sync op de 31e om 05:00 voor het laatst slaagde als volle maand,
   // met een 31e van zes uur erin en zonder "partieel" in de band; de maandbron gaf voor dezelfde
   // sync september vol en oktober t/m de 30e.

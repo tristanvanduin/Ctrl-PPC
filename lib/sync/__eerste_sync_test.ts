@@ -37,12 +37,12 @@ function klant(clientId: string, agencyId: string | null = A, externId: string |
 function resultaat(clientId: string, status: SyncResult["status"] = "success"): SyncResult {
   return {
     runId: `run-${clientId}`, clientId, status, startedAt: "", finishedAt: "", datasetsAttempted: 1, datasetsSucceeded: 1,
-    datasetsFailed: 0, totalRowsWritten: 1, datasetResults: [], dateRangeStart: "", dateRangeEnd: "", errorSummary: null, toegangsfout: null,
+    datasetsFailed: 0, totalRowsWritten: 1, datasetResults: [], dateRangeStart: "", dateRangeEnd: "", errorSummary: null, toegangsfout: null, quotum: null,
   };
 }
 
 /** Nep-afhankelijkheden: een klok, een telling van gelijktijdige syncs, wat er gesynct is. */
-function nepDeps(opties: { klanten?: Record<string, Klant | null>; toegangOk?: boolean; duurMs?: number; gooitBij?: string } = {}) {
+function nepDeps(opties: { klanten?: Record<string, Klant | null>; toegangOk?: boolean; duurMs?: number; gooitBij?: string; quotumBij?: string } = {}) {
   let klok = NU;
   let actief = 0;
   let maxActief = 0;
@@ -62,6 +62,11 @@ function nepDeps(opties: { klanten?: Record<string, Klant | null>; toegangOk?: b
       klok += opties.duurMs ?? 1000;
       actief--;
       if (opties.gooitBij === o.clientId) throw new Error("kapot");
+      if (opties.quotumBij === o.clientId) {
+        // Zoals de orchestrator na een 429 op het dagquotum (8 december 2026): failed, met quotum.
+        return { ...resultaat(o.clientId, "failed"), datasetsSucceeded: 0, datasetsFailed: 1, totalRowsWritten: 0, quotum: { retrySeconden: 37583 },
+          errorSummary: "API fetch failed: Google Ads API error (429): RESOURCE_EXHAUSTED quotaError.RESOURCE_EXHAUSTED: Too many requests. Retry in 37583 seconds." };
+      }
       return resultaat(o.clientId);
     }) as never,
     verwerkToegang: (async (_db: unknown, inp: { agencyId: string }) => { toegangVerwerkt.push(inp.agencyId); return { gemarkeerd: false }; }) as never,
@@ -256,6 +261,23 @@ async function main() {
     check("een sync die werpt: failed, de andere gaat door", u.find((x) => x.clientId === "gads-1")?.status === "failed" && u.find((x) => x.clientId === "gads-2")?.status === "success", JSON.stringify(u));
   }
 
+  {
+    // Dagquotum op (lib/sync/quotum.ts): na de klant die de 429 kreeg start er geen volgende. Twee tegelijk:
+    // gads-2 liep al naast gads-1 en mag aflopen; gads-3 start niet, geeft zijn plaats vrij en gaat naar de
+    // nacht met de quotumzin, niet als kapotte koppeling.
+    const sb = new FakeSupabase();
+    const n = nepDeps({ quotumBij: "gads-1" });
+    const r = await reserveer(sb as never, [{ clientId: "gads-1", customerId: "1" }, { clientId: "gads-2", customerId: "2" }, { clientId: "gads-3", customerId: "3" }], NU);
+    const u = await draaiEersteSync(sb as never, { agencyId: A, credentials: {} as never, reserveringen: r.toegelaten, startMs: NU, maxDurationMs: MAX_MS }, n.deps);
+    const q1 = u.find((x) => x.clientId === "gads-1");
+    const q3 = u.find((x) => x.clientId === "gads-3");
+    check("quotum: de klant met de 429 is failed, met de quotumzin (probeer na ...), niet 'koppel opnieuw'",
+      q1?.status === "failed" && /dagquotum van de Google Ads API is op/.test(String(q1?.reden)) && /Probeer het na/.test(String(q1?.reden)) && !/koppel/i.test(String(q1?.reden).replace("de koppeling is in orde", "")), JSON.stringify(q1));
+    check("quotum: geen volgende sync gestart (alleen de twee die al liepen)", n.gesynct.length === 2 && !n.gesynct.some((g) => g.clientId === "gads-3"), JSON.stringify(n.gesynct));
+    check("quotum: de niet gestarte gaat naar de nacht met de quotumreden", q3?.status === "nacht" && /dagquotum/.test(String(q3?.reden)), JSON.stringify(q3));
+    check("quotum: zijn reservering is vrijgegeven (geen failed-run)", !eersteSyncRijen(sb).some((x) => x.client_id === "gads-3"));
+  }
+
   console.log("syncClient werkt de gereserveerde rij bij (geen tweede rij)");
   {
     const orch = readFileSync(join(process.cwd(), "lib/sync/orchestrator.ts"), "utf8");
@@ -298,9 +320,9 @@ async function main() {
     check("niets: geen melding", eersteSyncTekst(0, 0) === null);
     check("nu: loopt op de achtergrond", String(eersteSyncTekst(2, 0)).startsWith("De eerste synchronisatie loopt nu op de achtergrond voor 2 klanten"));
     check("enkelvoud", String(eersteSyncTekst(1, 1)).includes("voor 1 klant,") && String(eersteSyncTekst(1, 1)).includes("1 andere klant volgt"));
-    check("nacht noemt 05:00 UTC", String(eersteSyncTekst(1, 4)).includes("4 andere klanten volgen in de nachtelijke synchronisatie (05:00 UTC)"));
+    check("nacht noemt het tijdstip van de dagsync (08:15 UTC, na de quotumreset)", String(eersteSyncTekst(1, 4)).includes("4 andere klanten volgen in de volgende dagelijkse synchronisatie (08:15 UTC)"), String(eersteSyncTekst(1, 4)));
     check("alleen nacht: niet 'andere'", String(eersteSyncTekst(0, 2)).startsWith("De 2 nieuwe klanten volgen"), String(eersteSyncTekst(0, 2)));
-    check("nacht boven MAX_EEN_NACHT: 'de komende nachten', net als syncBelofte", String(eersteSyncTekst(0, MAX_EEN_NACHT + 1)).includes("komende nachten") && !String(eersteSyncTekst(0, MAX_EEN_NACHT)).includes("komende nachten"));
+    check("nacht boven MAX_EEN_NACHT: 'de komende dagen', net als syncBelofte", String(eersteSyncTekst(0, MAX_EEN_NACHT + 1)).includes("komende dagen") && !String(eersteSyncTekst(0, MAX_EEN_NACHT)).includes("komende dagen"));
     check("de reden staat erin", String(eersteSyncTekst(0, 1, ["dagplafond"])).includes("handmatige synchronisaties tellen mee") && String(eersteSyncTekst(0, 1, ["koppeling"])).includes("koppel opnieuw"));
     check("leesEersteSync: een oudere server zonder veld geeft leeg", JSON.stringify(leesEersteSync(undefined)) === JSON.stringify({ nu: [], nacht: [], redenen: [] }));
     check("leesEersteSync: alleen tekst en bekende redenen", JSON.stringify(leesEersteSync({ nu: ["a", 3], nacht: "x", redenen: ["dagplafond", "verzonnen"] })) === JSON.stringify({ nu: ["a"], nacht: [], redenen: ["dagplafond"] }));

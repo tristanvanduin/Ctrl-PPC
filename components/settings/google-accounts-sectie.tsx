@@ -22,7 +22,7 @@ import { eersteSyncTekst, leesEersteSync, type EersteSyncAntwoord } from "@/lib/
 import type { AccountRegel, KeuzeResultaat } from "@/lib/tenancy/google-accountkeuze";
 import {
   googleIdMetStreepjes, googleStatusLabel, isGeslotenStatus, legeAccountsTekst, opslaanSamenvatting, pastBijZoek,
-  zoekveldNodig, MAX_SYNC_ALLE, syncBelofte,
+  zoekveldNodig, MAX_SYNC_ALLE, syncBelofte, DAGSYNC_UTC,
 } from "@/lib/tenancy/google-accountkeuze-tekst";
 
 interface MccData {
@@ -258,21 +258,25 @@ export function GoogleAccountsSectie({ openMccKeuze }: { openMccKeuze: boolean }
   const zelfTeSyncenLijst = nieuweKlanten.filter((k) => !gepland.has(k.clientId));
 
   // ── Stap 3: synchroniseren ───────────────────────────────────────────────
-  async function synchroniseer(clientId: string): Promise<void> {
+  /** Geeft true als het dagquotum van Google op is (429, lib/sync/quotum.ts): dan heeft de rest geen zin. */
+  async function synchroniseer(clientId: string): Promise<boolean> {
     setSyncStand((s) => ({ ...s, [clientId]: { soort: "bezig" } }));
     let uitkomst: SyncKnopUitkomst;
+    let quotumOp = false;
     try {
       const res = await fetch("/api/sync", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ client_id: clientId }),
       });
+      quotumOp = res.status === 429;
       uitkomst = syncKnopUitkomst(res.ok, await leesJson(res));
     } catch (e) {
       uitkomst = { soort: "mislukt", tekst: e instanceof Error ? e.message : "Sync mislukt" };
     }
     if (uitkomst.soort !== "mislukt") vergeetBronnen(`${clientId}|`);
     if (aanwezig.current) setSyncStand((s) => ({ ...s, [clientId]: uitkomst }));
+    return quotumOp;
   }
 
   async function synchroniseerAlle() {
@@ -282,10 +286,11 @@ export function GoogleAccountsSectie({ openMccKeuze }: { openMccKeuze: boolean }
     const lijst = zelfTeSyncenLijst.slice(0, MAX_SYNC_ALLE);
     for (let i = 0; i < lijst.length; i++) {
       // Na elkaar, nooit parallel. Verlaat de gebruiker de pagina, dan stopt de reeks: wat niet liep,
-      // gaat vannacht mee.
+      // gaat mee in de dagelijkse synchronisatie. Is het dagquotum van Google op, dan ook: de volgende
+      // zou dezelfde 429 krijgen.
       if (!aanwezig.current) return;
       setReeks({ i: i + 1, n: lijst.length });
-      await synchroniseer(lijst[i].clientId);
+      if (await synchroniseer(lijst[i].clientId)) break;
     }
     if (aanwezig.current) setReeks(null);
   }
@@ -304,7 +309,7 @@ export function GoogleAccountsSectie({ openMccKeuze }: { openMccKeuze: boolean }
               Kies welke Google Ads-accounts klanten van je bureau worden. Een klant in Ctrl PPC is precies één
               Google Ads-account: het klant-id wordt gads-&lt;klantnummer&gt;. Pas als een account hier als klant
               staat, haalt Ctrl PPC zijn cijfers op: de eerste keer meteen op de achtergrond (een paar accounts per
-              keer, de rest in de nacht), daarna elke nacht (05:00 UTC). Automatische analyses staan
+              keer, de rest bij de dagelijkse synchronisatie), daarna elke dag ({DAGSYNC_UTC}). Automatische analyses staan
               voor een nieuwe klant uit; aanzetten doet het platform, omdat het account dan meetelt in de prijs.
             </Uitleg>
           </h3>

@@ -360,7 +360,7 @@ async function main() {
 
   console.log("De rij van de syncdag is een deel van die dag");
   {
-    // De nachtcron (05:00 UTC) haalt dagrijen t/m vandaag op. Meta slaagde voor het laatst op
+    // De dagsync (hier 05:00 UTC, sinds 8 december 2026 08:15) haalt dagrijen t/m vandaag op. Meta slaagde voor het laatst op
     // 31 oktober; de rij van die dag is zo'n zes uur. De dag van de sync zelf telde hier als
     // gemeten, en dan was oktober "vol" op Alle kanalen, in het Jaaroverzicht en de Pacing.
     const sb = googleTotOktober("syncdag");

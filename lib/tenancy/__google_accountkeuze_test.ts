@@ -779,8 +779,8 @@ async function main(): Promise<void> {
   check("T-X3 vorige_onbereikbaar en kiezen zijn amber, automatisch niet", mccBanner("vorige_onbereikbaar").let_op && mccBanner("kiezen").let_op && !mccBanner("automatisch").let_op);
   check("T-X4 keuze open bij kiezen, onbekend, vorige_onbereikbaar; dicht bij automatisch",
     mccKeuzeOpenNaKoppelen("kiezen") && mccKeuzeOpenNaKoppelen("onbekend") && mccKeuzeOpenNaKoppelen("vorige_onbereikbaar") && !mccKeuzeOpenNaKoppelen("automatisch") && !mccKeuzeOpenNaKoppelen(null));
-  check("T-X5 sync-belofte: 1 klant 'wordt vannacht'", syncBelofte(1).startsWith("Deze klant wordt vannacht"), syncBelofte(1));
-  check("T-X6 sync-belofte: veel klanten 'de komende nachten', geen 'vannacht'", syncBelofte(200).includes("komende nachten") && !syncBelofte(200).includes("vannacht"));
+  check("T-X5 sync-belofte: 1 klant 'bij de volgende dagelijkse synchronisatie (08:15 UTC)'", syncBelofte(1).startsWith("Deze klant wordt bij de volgende dagelijkse synchronisatie (08:15 UTC)"), syncBelofte(1));
+  check("T-X6 sync-belofte: veel klanten 'de komende dagen', geen 'volgende'", syncBelofte(200).includes("komende dagen") && !syncBelofte(200).includes("volgende dagelijkse"));
   check("T-X7 sync-belofte boven de grens van alle-tegelijk noemt de grens", syncBelofte(MAX_SYNC_ALLE + 1).includes(`tot ${MAX_SYNC_ALLE}`));
   check("T-X8 id met streepjes", googleIdMetStreepjes("1234567890") === "123-456-7890" && googleIdMetStreepjes("abc") === "abc");
   check("T-X9 meer_bureaus: amber, vraagt NIET om te kiezen, keuze dicht",

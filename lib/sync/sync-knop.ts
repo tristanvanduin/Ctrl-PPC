@@ -6,9 +6,13 @@
 //   - failed  -> 502 met `error`, de knop rood met de reden;
 //   - partial, of een mislukte dataset -> 200, de knop amber "Deels gesynchroniseerd";
 //   - anders  -> 200, groen zoals voorheen.
+// Het dagquotum van Google (lib/sync/quotum.ts, 8 december 2026) is geen kapotte koppeling en geen
+// storing aan onze kant: failed op het quotum is 429 met "quotum op, probeer het na ~09:00"; een
+// partial op het quotum blijft 200/amber, met die zin achter de telling.
 
-export function syncAntwoordStatus(r: { status: string }): 200 | 502 {
-  return r.status === "failed" ? 502 : 200;
+export function syncAntwoordStatus(r: { status: string; quotum?: unknown }): 200 | 429 | 502 {
+  if (r.status !== "failed") return 200;
+  return r.quotum ? 429 : 502;
 }
 
 export interface SyncKnopUitkomst {
@@ -29,5 +33,6 @@ export function syncKnopUitkomst(httpOk: boolean, body: unknown): SyncKnopUitkom
   const failed = getal(b.datasetsFailed, b.datasets_failed);
   const rows = getal(b.totalRowsWritten, b.total_rows_written);
   const regel = `${succeeded} datasets, ${rows.toLocaleString("nl-NL")} rijen${failed > 0 ? `, ${failed} mislukt` : ""}`;
-  return { soort: failed > 0 || b.status === "partial" ? "deels" : "gelukt", tekst: regel };
+  const quotum = tekst(b.quotumMelding);
+  return { soort: failed > 0 || b.status === "partial" ? "deels" : "gelukt", tekst: quotum ? `${regel}. ${quotum}` : regel };
 }

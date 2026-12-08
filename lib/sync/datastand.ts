@@ -71,7 +71,7 @@ export interface DataStandSamen extends VolleMaand {
     /**
      * Alleen bij een dagkanaal: de nieuwste rij. Niet voor het venster (dat is dataTot), wel voor de
      * zin over een uitgesloten bron (uitgeslotenMetDag). dataTot is de laatste DEFINITIEVE dag: bij
-     * een kanaal dat na zijn sync van 05:00 op dag D stopte (ontkoppeld, of de sync dood) is dat
+     * een kanaal dat na zijn ochtendsync op dag D stopte (ontkoppeld, of de sync dood) is dat
      * D-1, terwijl de rij van D gewoon in de totalen staat en de laatste data is die nog komt.
      */
     laatsteRij?: string | null;
@@ -137,9 +137,10 @@ export function volleMaand(inp: { dataTot: string | null | undefined; nu?: strin
  *   of na 1 augustus gesynct is, ook als client_sync_status dat (nog) niet zegt.
  * Zonder synctijdstip: het eind van de maand, de oude aanname, alleen nog als terugval.
  *
- * Het synctijdstip wordt op zijn UTC-datum gelezen (zoals de rest van dit bestand). De nachtcron
- * draait om 05:00 UTC, dus dat is dezelfde dag als in Amsterdam; een handmatige sync tussen
- * middernacht en 02:00 Amsterdamse tijd komt een dag te vroeg uit, en dat is de veilige kant.
+ * Het synctijdstip wordt op zijn UTC-datum gelezen (zoals de rest van dit bestand). De dagsync
+ * draait om 08:15 UTC (tot 8 december 2026 05:00; lib/sync/quotum.ts), dus dat is dezelfde dag als in
+ * Amsterdam; een handmatige sync tussen middernacht en 02:00 Amsterdamse tijd komt een dag te vroeg
+ * uit, en dat is de veilige kant. Deze regel neemt geen vast tijdstip aan, alleen de datum.
  */
 export function dataTotVanMaandbron(laatsteMaand: string | null | undefined, laatsteSync: string | null | undefined): string | null {
   const m = laatsteMaand ? String(laatsteMaand).slice(0, 7) : null;
@@ -500,8 +501,9 @@ export function dagstandBlokkade(stand: Dagstand): string | null {
  * alleen nog of een bron het gezamenlijke venster mag tegenhouden (remtNietBijAchterstand).
  *
  * Valt de nieuwste rij OP of NA de dag van de laatste geslaagde sync, dan telt die rij zelf niet. De
- * nachtcron draait om 05:00 UTC en haalt de dagrijen t/m todayUTC() op (lib/sync/kanaal-runs.ts), dus
- * de rij van de syncdag is zo'n zes van de 24 uur. Als de nieuwste rij telde, was een oktober waarvan
+ * dagsync draait om 08:15 UTC (tot 8 december 2026 05:00) en haalt de dagrijen t/m todayUTC() op
+ * (lib/sync/kanaal-runs.ts), dus de rij van de syncdag is maar een deel van de 24 uur (toen zes, nu
+ * ruim acht; voor deze regel maakt dat niet uit). Als de nieuwste rij telde, was een oktober waarvan
  * de sync op de 31e voor het laatst slaagde "vol", met een 31e van zes uur erin, en de maandbron zei
  * voor dezelfde sync "t/m de 30e" (dataTotVanMaandbron). Bij een rij NA de sync (een run die de
  * dagrijen schreef en daarna op iets anders faalde, zet last_sync_at niet) is het de dag vóór die

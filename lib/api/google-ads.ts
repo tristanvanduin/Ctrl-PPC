@@ -2756,10 +2756,25 @@ async function regionPerformance(
   segment: "month" | "date",
 ): Promise<RegionPerformanceResult> {
   try {
+    // campaign.status en geographic_view.location_type staan in de SELECT omdat ze in de WHERE staan.
+    // Live (8 december 2026, sync_runs dataset_results, request-id uTM4NaLOxblBt9TkrDuWbQ en andere)
+    // weigerde Google deze query zonder: "queryError.EXPECTED_REFERENCED_FIELD_IN_SELECT_CLAUSE: The
+    // following field must be present in SELECT clause: 'campaign.status'" (v23 QueryError:
+    // "Fields used in WHERE or ORDER BY clauses are missing from the SELECT clause",
+    // developers.google.com/google-ads/api/reference/rpc/v23/QueryErrorEnum.QueryError). De v23-
+    // veldreferentie van geographic_view noemt die eis NIET; de bron is Googles eigen antwoord. De
+    // geo-query hierboven op dezelfde view (zelfde WHERE) slaagde wel: die heeft campaign.status en
+    // geographic_view.location_type allebei al in de SELECT. location_type staat hier daarom ook
+    // in de SELECT, zoals in die geslaagde query: de melding noemde alleen het eerste ontbrekende veld,
+    // en de WHERE zet hem op één waarde, dus hij splitst geen rijen. Andere queries in dit bestand die
+    // op campaign.status filteren zonder hem te selecteren (zo'n veertig) slaagden in dezelfde runs;
+    // de eis is dus niet algemeen en die blijven zoals ze zijn.
     const rows = await queryGoogleAds(credentials, customerId, `
       SELECT
         campaign.id,
         campaign.name,
+        campaign.status,
+        geographic_view.location_type,
         segments.geo_target_state,
         segments.${segment},
         metrics.impressions,
@@ -2791,13 +2806,9 @@ async function regionPerformance(
       };
     });
 
-    // Twee queries, één bron in de foutverzamelaar: zeg in de melding WELKE faalde. Live (8 december
-    // 2026) faalden ads_region_monthly en _daily met HTTP 400 INVALID_ARGUMENT, terwijl de geo-query
-    // op dezelfde view met dezelfde WHERE slaagde. Volgens de v23-referentie is deze query geldig
-    // (segments.geo_target_state mag met geographic_view in FROM, ook naast segments.date/month en
-    // deze metrics: developers.google.com/google-ads/api/fields/v23/segments#segments.geo_target_state),
-    // en de namenquery ook (geo_target_constant.resource_name is filterbaar). De oorzaak staat dus pas
-    // vast als de volgende sync de errorCode en het veldpad laat zien (lib/api/google-ads-fout.ts).
+    // Twee queries, één bron in de foutverzamelaar: zeg in de melding WELKE faalde. De live 400 van 8
+    // december 2026 zat in de eerste (campaign.status ontbrak in de SELECT, zie hierboven); de leesbare
+    // foutkern (lib/api/google-ads-fout.ts) liet dat zien.
     let labels: Map<string, GeoDoelLabel>;
     try {
       labels = await resolveGeoTargets(credentials, customerId, [...new Set(ruw.map((r) => r.geoTargetState).filter(Boolean))]);
@@ -3753,34 +3764,66 @@ export interface PmaxSearchCategoryRow {
   conversionsValue: number;
 }
 
+/**
+ * De maanden die getPmaxSearchCategoriesByMonth opvraagt: de laatste VOLLE maand en de lopende, elk als
+ * datumvenster, begrensd door [startDate, endDate]. "Lopend" is de maand van endDate (de sync vraagt t/m
+ * vandaag). Puur, los getest.
+ */
+export function pmaxCategorieMaanden(startDate: string, endDate: string): { maand: string; van: string; tot: string }[] {
+  const eind = endDate.slice(0, 10);
+  const lopend = `${eind.slice(0, 7)}-01`;
+  const d = new Date(`${lopend}T00:00:00Z`);
+  d.setUTCMonth(d.getUTCMonth() - 1);
+  const vorige = d.toISOString().slice(0, 10);
+  const dagVoorLopend = new Date(Date.parse(`${lopend}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+  const uit: { maand: string; van: string; tot: string }[] = [];
+  for (const [maand, van, tot] of [[vorige, vorige, dagVoorLopend], [lopend, lopend, eind]] as const) {
+    const v = van > startDate ? van : startDate;
+    const t = tot < eind ? tot : eind;
+    if (v <= t) uit.push({ maand, van: v, tot: t });
+  }
+  return uit;
+}
+
 export async function getPmaxSearchCategoriesByMonth(
   credentials: GoogleAdsCredentials,
   customerId: string,
   startDate: string,
   endDate: string
 ): Promise<PmaxSearchCategoryRow[]> {
-  // ── WAAROM DIT PER CAMPAGNE GAAT EN ZONDER KOSTEN ────────────────────────
-  //
-  // De vorige versie deed één query over alle PMax-campagnes tegelijk, met metrics.cost_micros
-  // erbij. Allebei kan niet, en samen zorgden ze ervoor dat deze bron nooit een rij opleverde:
+  // ── WAAROM DIT PER CAMPAGNE EN PER MAAND GAAT, ZONDER KOSTEN EN ZONDER segments.date ──────────
   //
   //   1. campaign_search_term_insight EIST een filter op één campagne. Filteren op
   //      advertising_channel_type geeft REQUIRES_FILTER_BY_SINGLE_RESOURCE. Het filterveld heet
   //      campaign_search_term_insight.campaign_id -- niet campaign.id.
   //   2. cost_micros bestaat niet op deze bron. Impressies, klikken, conversies en
   //      conversiewaarde wel. Eén ongeldig veld maakt de HELE query ongeldig.
+  //   3. GEEN segments.date in de SELECT. Live (8 december 2026) weigerde Google de vorige vorm met
+  //      "searchTermInsightError.REQUIRES_FILTER_BY_SINGLE_RESOURCE: "segments.date" can only be selected
+  //      when filtering by a single 'campaign_search_term_insight.id' in WHERE": per dag selecteren mag
+  //      alleen per CATEGORIE (insight-id), en dat zou per campagne nog een query per categorie kosten.
+  //      segments.month kan niet: de v23-referentie noemt als segmenten van deze bron alleen ad_group,
+  //      asset_group, date, search_subcategory en search_term
+  //      (developers.google.com/google-ads/api/fields/v23/campaign_search_term_insight).
+  //      Wat wel mag: segments.date alleen in de WHERE. Het is een "core date segment", en "These
+  //      segments can be filtered in the WHERE clause without appearing in the SELECT clause"
+  //      (developers.google.com/google-ads/api/docs/reporting/segmentation). Zonder datum in de SELECT
+  //      telt Google het venster op; daarom één query per MAAND, met dat maandvenster in de WHERE.
   //
-  // Dat viel niet op omdat de demo deze tabel zelf vult en een mislukte ophaal netjes wordt
-  // geregistreerd in plaats van te knallen -- en er nooit een echte sync is gedraaid.
+  // QUOTUM. Dit is 1 + (PMax-campagnes x maanden) verzoeken, tegen een dagquotum van 2.880 voor het hele
+  // platform (lib/sync/quotum.ts). Dertien maanden per campagne per nacht kan dat niet dragen; daarom
+  // alleen de laatste VOLLE maand en de lopende (pmaxCategorieMaanden): 1 + 2 x N per sync. Oudere
+  // maanden blijven in de tabel staan (de orchestrator vervangt alleen de opgehaalde maanden); de
+  // historie groeit zo vanzelf, één maand per maand. Google zelf waarschuwt ook: "You may get a
+  // RESOURCE_EXHAUSTED error if you use campaign_search_term_insight too often on an account"
+  // (developers.google.com/google-ads/api/performance-max/campaign-criterion-reporting). Historie van deze
+  // bron begint volgens de referentie pas in maart 2023.
   //
-  // Nagekeken op 2026-08-05 tegen developers.google.com en de meldingen op de adwords-api-groep,
-  // NIET tegen een live account: er zijn geen Google-sleutels. De vorm klopt met de documentatie;
-  // dat is iets anders dan bewezen.
-  //
-  // N+1 CALLS, EN DAT IS HIER DE ENIGE WEG. Eén call om de PMax-campagnes te vinden, daarna één
-  // per campagne. Accounts met tientallen PMax-campagnes betalen dat in quota; het alternatief is
-  // geen data.
+  // De vorm volgt de documentatie; tegen een live account is hij nog niet bewezen (de eerstvolgende sync
+  // zegt het, met de foutkern uit lib/api/google-ads-fout.ts).
   try {
+    const maanden = pmaxCategorieMaanden(startDate, endDate);
+    if (maanden.length === 0) return [];
     const campagnes = await queryGoogleAds(credentials, customerId, `
       SELECT campaign.id, campaign.name
       FROM campaign
@@ -3794,57 +3837,52 @@ export async function getPmaxSearchCategoriesByMonth(
       const id = camp?.id;
       if (!id) continue;
 
-      // segments.month is op campaign_search_term_insight niet selecteerbaar (v23: alleen
-      // ad_group, asset_group, date, search_subcategory en search_term). We halen per dag op en
-      // tellen hieronder zelf op naar de maand (eerste dag van de maand, zoals segments.month gaf).
-      const rows = await queryGoogleAds(credentials, customerId, `
-        SELECT
-          campaign_search_term_insight.campaign_id,
-          campaign_search_term_insight.category_label,
-          segments.date,
-          metrics.impressions,
-          metrics.clicks,
-          metrics.conversions,
-          metrics.conversions_value
-        FROM campaign_search_term_insight
-        WHERE segments.date BETWEEN '${startDate}' AND '${endDate}'
-          AND campaign_search_term_insight.campaign_id = ${id}
-        ORDER BY metrics.impressions DESC
-      `);
+      for (const venster of maanden) {
+        const rows = await queryGoogleAds(credentials, customerId, `
+          SELECT
+            campaign_search_term_insight.campaign_id,
+            campaign_search_term_insight.category_label,
+            metrics.impressions,
+            metrics.clicks,
+            metrics.conversions,
+            metrics.conversions_value
+          FROM campaign_search_term_insight
+          WHERE segments.date BETWEEN '${venster.van}' AND '${venster.tot}'
+            AND campaign_search_term_insight.campaign_id = ${id}
+          ORDER BY metrics.impressions DESC
+        `);
 
-      const perMaand = new Map<string, PmaxSearchCategoryRow>();
-      for (const row of rows) {
-        const insight = (row.campaignSearchTermInsight || row.campaign_search_term_insight) as Record<string, string>;
-        const s = row.segments as Record<string, string>;
-        const m = row.metrics as Record<string, number | string>;
-        const dag = s?.date ?? "";
-        const maand = dag.length >= 7 ? `${dag.slice(0, 7)}-01` : "";
-        const categoryLabel = insight?.categoryLabel || insight?.category_label || "";
-        const sleutel = `${maand}|${categoryLabel}`;
-        let doel = perMaand.get(sleutel);
-        if (!doel) {
-          doel = {
-            date: maand,
-            campaignId: String(id),
-            // De naam komt uit de campagne-query hierboven: op deze bron is campaign.name niet
-            // selecteerbaar, en een lege naam maakt elke groepering in de UI naamloos.
-            campaignName: camp.name || "",
-            categoryLabel,
-            impressions: 0,
-            clicks: 0,
-            cost: null,
-            conversions: 0,
-            conversionsValue: 0,
-          };
-          perMaand.set(sleutel, doel);
+        // Per categorie opgeteld: Google geeft per venster normaal één rij per categorie, maar twee rijen
+        // met hetzelfde label zouden in de tabel (sleutel klant, campagne, label, maand) botsen.
+        const perLabel = new Map<string, PmaxSearchCategoryRow>();
+        for (const row of rows) {
+          const insight = (row.campaignSearchTermInsight || row.campaign_search_term_insight) as Record<string, string>;
+          const m = row.metrics as Record<string, number | string>;
+          const categoryLabel = insight?.categoryLabel || insight?.category_label || "";
+          let doel = perLabel.get(categoryLabel);
+          if (!doel) {
+            doel = {
+              date: venster.maand,
+              campaignId: String(id),
+              // De naam komt uit de campagne-query hierboven: op deze bron is campaign.name niet
+              // selecteerbaar, en een lege naam maakt elke groepering in de UI naamloos.
+              campaignName: camp.name || "",
+              categoryLabel,
+              impressions: 0,
+              clicks: 0,
+              cost: null,
+              conversions: 0,
+              conversionsValue: 0,
+            };
+            perLabel.set(categoryLabel, doel);
+          }
+          doel.impressions += Number(m?.impressions || 0);
+          doel.clicks += Number(m?.clicks || 0);
+          doel.conversions += Number(m?.conversions || 0);
+          doel.conversionsValue += Number(m?.conversionsValue || m?.conversions_value || 0);
         }
-        doel.impressions += Number(m?.impressions || 0);
-        doel.clicks += Number(m?.clicks || 0);
-        doel.conversions += Number(m?.conversions || 0);
-        doel.conversionsValue += Number(m?.conversionsValue || m?.conversions_value || 0);
+        uit.push(...[...perLabel.values()].sort((a, b) => b.impressions - a.impressions));
       }
-      // Volgorde zoals de query (ORDER BY impressies), nu per maand opgeteld.
-      uit.push(...[...perMaand.values()].sort((a, b) => b.impressions - a.impressions));
     }
     return uit;
   } catch (e) { recordFetchFailure("getPmaxSearchCategoriesByMonth", e); return []; }

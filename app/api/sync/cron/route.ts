@@ -13,7 +13,9 @@ import {
   type OvergeslagenBureau,
 } from "@/lib/sync/cron-koppeling";
 import { logger } from "@/lib/logger";
-import { sorteerOpStaleness, verdeelTijdbudget, draaiMetPool, GOOGLE_GELIJKTIJDIG } from "@/lib/sync/cron-planning";
+import { sorteerOpStaleness, verdeelTijdbudget, GOOGLE_GELIJKTIJDIG } from "@/lib/sync/cron-planning";
+import { draaiGoogleRonde, type GoogleKlantUitkomst } from "@/lib/sync/cron-google";
+import { dagquotumOp, cronQuotumZin, noteerQuotumUitgesteld } from "@/lib/sync/quotum";
 import { eis, dataFoutNaarResponse } from "@/lib/analysis/db-veilig";
 
 /**
@@ -36,6 +38,19 @@ import { eis, dataFoutNaarResponse } from "@/lib/analysis/db-veilig";
  * een pollplafond van een minuut). Wordt dat doorschuiven of afbreken structureel, dan is de
  * volgende stap de bestaande queue-mechaniek (zie app/api/cron/process-action-queue) -- niet
  * een langere timeout.
+ *
+ * WANNEER: 08:15 UTC ("15 8 * * *" in vercel.json, NACHTSYNC_SCHEMA in lib/sync/quotum.ts; 09:15 in de
+ * Nederlandse winter, 10:15 in de zomer). Tot 8 december 2026 stond hij op 05:00 UTC. Het quotum van de
+ * Google Ads API hoort bij het Cloud-project (alle bureaus samen; Explorer 2.880 operaties per dag), en
+ * Google gaf op 8 december om 21:33 UTC "Retry in 37583 seconds": tot 08:00 UTC, middernacht Pacific.
+ * Om 05:00 UTC kon het quotum van de vorige dag dus nog op zijn, met drie uur te gaan. De bronnen en de
+ * tegenstrijdigheid met de documentatie (die een glijdend venster van 24 uur noemt) staan in de kop van
+ * lib/sync/quotum.ts.
+ *
+ * QUOTUM OP: na de eerste 429 RESOURCE_EXHAUSTED op het dagquotum start de Google-ronde geen nieuwe
+ * klant meer (lib/sync/cron-google.ts). De rest krijgt geen failed-run, wel een statusrij QUOTUM_OP en
+ * één zin in het antwoord (`quotum`) en in de log. De kanaalrondes (Meta, LinkedIn, Microsoft) hebben
+ * eigen quota en lopen gewoon door.
  */
 
 export const maxDuration = 600;
@@ -165,7 +180,7 @@ export async function GET(request: NextRequest) {
     return belofte;
   }
 
-  type KlantUitkomst = { clientId: string; status: string; rows: number; error?: string };
+  type KlantUitkomst = GoogleKlantUitkomst;
   async function syncEenKlant(client: (typeof clients)[number]): Promise<KlantUitkomst> {
     try {
       const cred = await credsVoor(client.agencyId);
@@ -202,16 +217,23 @@ export async function GET(request: NextRequest) {
         credentials: cred.credentials,
       });
 
-      return { clientId: client.clientId, status: result.status, rows: result.totalRowsWritten };
+      return { clientId: client.clientId, status: result.status, rows: result.totalRowsWritten, quotum: result.quotum, ...(result.quotum ? { error: result.errorSummary?.slice(0, 300) ?? "dagquotum op" } : {}) };
     } catch (err) {
-      return { clientId: client.clientId, status: "failed", rows: 0, error: err instanceof Error ? err.message : "Onbekende fout" };
+      const melding = err instanceof Error ? err.message : "Onbekende fout";
+      return { clientId: client.clientId, status: "failed", rows: 0, error: melding, quotum: dagquotumOp(melding) };
     }
   }
 
   // Drie tegelijk, stalest-first, en geen nieuwe klant meer zodra Googles deel van het budget
-  // op is. Wat overblijft is "doorgeschoven": geen mislukking, morgen vooraan.
-  const google = await draaiMetPool(clients, GOOGLE_GELIJKTIJDIG, () => Date.now() - invocatieStart < budget.googleStopMs, syncEenKlant);
-  for (const uitkomst of google.uitkomsten) {
+  // op is (dan "doorgeschoven": geen mislukking, morgen vooraan) of het dagquotum op is (dan
+  // "uitgesteld": geen sync_run, statusrij QUOTUM_OP, één zin in het antwoord).
+  const google = await draaiGoogleRonde(clients, {
+    gelijktijdig: GOOGLE_GELIJKTIJDIG,
+    binnenBudget: () => Date.now() - invocatieStart < budget.googleStopMs,
+    syncEen: syncEenKlant,
+  });
+  for (const u of google.uitkomsten) {
+    const uitkomst = { clientId: u.clientId, status: u.status, rows: u.rows, ...(u.error ? { error: u.error } : {}) };
     results.push(uitkomst);
     if (uitkomst.status === "success" || uitkomst.status === "partial") succeeded++;
     else failed++;
@@ -219,13 +241,22 @@ export async function GET(request: NextRequest) {
   for (const client of google.doorgeschoven) {
     results.push({ clientId: client.clientId, status: "doorgeschoven", rows: 0, error: "tijdbudget op; volgende nacht als eerste aan de beurt" });
   }
+  let quotumAntwoord: { melding: string; uitgesteld: number; retrySeconden: number | null; statusFout: string | null } | null = null;
+  if (google.quotum) {
+    const melding = cronQuotumZin(google.uitgesteld.length, google.quotum);
+    const spoor = await noteerQuotumUitgesteld(supabase, google.uitgesteld.map((k) => k.clientId));
+    logger.warn(`[sync-cron] ${melding}`);
+    quotumAntwoord = { melding, uitgesteld: google.uitgesteld.length, retrySeconden: google.quotum.retrySeconden, statusFout: spoor.fout };
+  }
   const googleGestart = google.uitkomsten.length;
 
   // Een hele ronde zonder één geslaagde Google-sync is een storing, geen rustige nacht. Alleen
   // over de klanten die echt gestart zijn: een ronde die door het budget niets kon starten is
   // een ander verhaal (en staat als doorgeschoven in het antwoord).
+  // Bij een leeg quotum is het voorbeeld de quotumzin: dan weet wie de melding leest dat het geen storing
+  // van de koppelingen is.
   if (googleGestart > 0 && succeeded === 0) {
-    await meldSyncStilstand(supabase, { totaal: googleGestart, gefaald: failed, voorbeeld: results.find((r) => r.error)?.error ?? null });
+    await meldSyncStilstand(supabase, { totaal: googleGestart, gefaald: failed, voorbeeld: quotumAntwoord?.melding ?? results.find((r) => r.error)?.error ?? null });
   }
 
   // ── DE KANAALRONDES: META, LINKEDIN, MICROSOFT ────────────────────────────
@@ -270,6 +301,10 @@ export async function GET(request: NextRequest) {
     succeeded,
     failed,
     doorgeschoven: google.doorgeschoven.length,
+    // Het dagquotum van de Google Ads API was op: zoveel klanten niet gestart, geen failed-run, statusrij
+    // QUOTUM_OP. Null als het quotum niet op raakte.
+    uitgesteld: google.uitgesteld.length,
+    quotum: quotumAntwoord,
     planning: { volgorde: "stalest-first", gelijktijdig: GOOGLE_GELIJKTIJDIG, googleStopMs: budget.googleStopMs, kanaalStopMs: budget.kanaalStopMs, duurMs: Date.now() - invocatieStart },
     results,
     // Niet gesynct omdat het bureau niet gekoppeld is: geen fout, geen sync_run, één regel per

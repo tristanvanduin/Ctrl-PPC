@@ -11,6 +11,7 @@ import { datastandVoorKlant, type Datastand } from "@/lib/sync/datastand";
 import { verwerkGoogleToegang } from "@/lib/sync/toegangsfout";
 import { syncAntwoordStatus } from "@/lib/sync/sync-knop";
 import { lopendeSync } from "@/lib/sync/eerste-sync";
+import { dagquotumOp, quotumMelding } from "@/lib/sync/quotum";
 
 export const maxDuration = 120; // 2 minutes for full sync
 
@@ -87,13 +88,18 @@ export async function POST(request: NextRequest) {
     await verwerkGoogleToegang(supabase, { toegangsfout: result.toegangsfout, bron: cred.bron, agencyId: klant.agencyId, melding: result.errorSummary ?? "" });
 
     // Een mislukte sync is geen 200 (kettingtest): de knop werd anders groen "Gesynchroniseerd".
-    // De body blijft het SyncResult, met `error` voor de knop.
+    // De body blijft het SyncResult, met `error` voor de knop. Het dagquotum van Google (lib/sync/quotum.ts)
+    // is geen kapotte koppeling: dan 429 en "quotum op, probeer het na ~09:00"; bij partial blijft het 200
+    // met dezelfde zin als `quotumMelding` erbij.
+    const quotumTekst = result.quotum ? quotumMelding(result.quotum) : null;
     return Response.json(
-      result.status === "failed" ? { ...result, error: result.errorSummary ?? "Sync mislukt" } : result,
+      result.status === "failed" ? { ...result, error: quotumTekst ?? result.errorSummary ?? "Sync mislukt" } : { ...result, quotumMelding: quotumTekst },
       { status: syncAntwoordStatus(result) },
     );
   } catch (err) {
-    return Response.json({ error: err instanceof Error ? err.message : "Sync mislukt" }, { status: 500 });
+    const melding = err instanceof Error ? err.message : "Sync mislukt";
+    const quotum = dagquotumOp(melding);
+    return Response.json({ error: quotum ? quotumMelding(quotum) : melding }, { status: quotum ? 429 : 500 });
   }
 }
 

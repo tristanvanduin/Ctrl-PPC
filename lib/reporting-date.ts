@@ -61,8 +61,10 @@ export function zetDagBron(f: (() => string | null) | null): void {
 
 /**
  * Het moment waarop een analyse "nu" draait. Buiten een terugtest `new Date()`. Binnen een terugtest
- * met peildatum P: P om 06:00 UTC (07:00 of 08:00 in Amsterdam, na de dagsync van 05:00). Dan geven
- * `fmt()`, de UTC-datum en de Amsterdamse datum allemaal P, en `getMonth()` de maand van P.
+ * met peildatum P: P om 06:00 UTC (07:00 of 08:00 in Amsterdam). Dan geven `fmt()`, de UTC-datum en
+ * de Amsterdamse datum allemaal P, en `getMonth()` de maand van P. (Dit stond er ook om "na de dagsync
+ * van 05:00"; die draait sinds 8 december 2026 om 08:15 UTC. De terugtest leest de data niet op het
+ * synctijdstip maar op de grenzen van lib/terugtest (P 00:00 Amsterdam), dus het uur blijft 06:00.)
  *
  * Voor de plekken die met een Date rekenen (vensters van 60 dagen, 12 maanden, de lopende maand).
  */

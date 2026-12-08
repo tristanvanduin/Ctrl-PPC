@@ -164,7 +164,7 @@ Daarnaast, niet in de flow maar wel blokkerend: het privacybeleid staat nog niet
 - Google stuurt terug naar `/api/oauth/google_ads/callback`; die controleert de state, bewaart het
   refresh token versleuteld in de kluis (`vault.secrets`) bij het bureau uit de sessie en stuurt naar
   `/settings?oauth_success=google_ads` (groene melding "Google Ads is verbonden.").
-- De dagelijkse sync (`/api/sync/cron`, 05:00 UTC, de enige cron in `vercel.json`) leest per bureau
+- De dagelijkse sync (`/api/sync/cron`, 08:15 UTC sinds 8 december 2026, daarvoor 05:00; de enige cron in `vercel.json`) leest per bureau
   met zijn eigen koppeling (`credentialsVoorBureau`). Geplande analyses staan uit (besluit eigenaar);
   analyses worden door de gebruiker gestart.
 - "Ontkoppelen" doet POST naar `app/api/oauth/[provider]/disconnect/route.ts` (`ontkoppelEnTrekIn`):

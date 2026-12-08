@@ -1,7 +1,7 @@
 // De eerste synchronisatie van een net toegevoegd Google Ads-account, op de achtergrond.
 //
-// WAAROM (8 december 2026). Een account dat een bureau toevoegde, kreeg pas in de nachtsync (05:00 UTC,
-// vercel.json /api/sync/cron) zijn eerste cijfers, of als iemand per klant op "Nu synchroniseren" klikte.
+// WAAROM (8 december 2026). Een account dat een bureau toevoegde, kreeg pas in de nachtsync (toen 05:00 UTC,
+// sinds 8 december 08:15 UTC na de quotumreset; vercel.json /api/sync/cron) zijn eerste cijfers, of als iemand per klant op "Nu synchroniseren" klikte.
 // Besluit eigenaar: "Ik ga niet alles met de hand aanklikken." Zodra een account als klant is vastgelegd,
 // start de eerste sync dus vanzelf, zonder dat de aanvraag van de gebruiker op de sync wacht.
 //
@@ -43,6 +43,12 @@
 // Wie er niet in past, pakt de nachtsync op: die sorteert stalest-first en een nooit gesynchroniseerde
 // klant staat daar vooraan.
 //
+// QUOTUM OP (lib/sync/quotum.ts). Geeft een sync een 429 op het dagquotum van het project, dan start er
+// geen volgende eerste sync meer: de rest geeft zijn plaats vrij en gaat naar de nacht, met als reden
+// "quotum op, probeer het na ~09:00" en niet als kapotte koppeling (een 429 is geen toegangsfout, dus
+// verwerkGoogleToegang raakt de bureaukoppeling niet). De klant die het quotum raakte, staat in
+// client_sync_status op QUOTUM_OP (failed) of partial; de badge zegt dan "sync uitgesteld".
+//
 // Wat NIET kan: na afloop iets aan de gebruiker melden. De uitkomst staat in sync_runs en
 // client_sync_status, zoals bij elke sync; de badge en de klantpagina lezen die.
 
@@ -54,6 +60,7 @@ import { verwerkGoogleToegang } from "./toegangsfout";
 import { googleToegangVoorBureau } from "@/lib/tenancy/credentials";
 import { klantVanId } from "@/lib/tenancy/klanten";
 import { logger } from "@/lib/logger";
+import { quotumMelding, type Dagquotum } from "./quotum";
 
 /** Hoogstens zoveel eerste syncs per aanvraag (3 x ~220 operaties). */
 export const EERSTE_SYNC_PER_KEER = 3;
@@ -220,20 +227,27 @@ export async function draaiEersteSync(
 ): Promise<EersteSyncUitkomst[]> {
   const nu = deps.nu ?? Date.now;
   const stopNa = inp.maxDurationMs - EERSTE_SYNC_MARGE_MS;
-  const pool = await draaiMetPool(inp.reserveringen, EERSTE_SYNC_GELIJKTIJDIG, () => nu() - inp.startMs < stopNa, async (r): Promise<EersteSyncUitkomst> => {
+  // Na een dagquotumfout start er geen volgende (zie de kop): die zou dezelfde 429 krijgen.
+  let quotum: Dagquotum | null = null;
+  const pool = await draaiMetPool(inp.reserveringen, EERSTE_SYNC_GELIJKTIJDIG, () => quotum === null && nu() - inp.startMs < stopNa, async (r): Promise<EersteSyncUitkomst> => {
     try {
       const uit = await (deps.sync ?? syncClient)({
         supabase: db, credentials: inp.credentials, clientId: r.clientId, customerId: r.customerId,
         syncType: "manual", triggeredBy: EERSTE_SYNC_BRON, runId: r.runId,
       });
       await (deps.verwerkToegang ?? verwerkGoogleToegang)(db, { toegangsfout: uit.toegangsfout, bron: "bureau", agencyId: inp.agencyId, melding: uit.errorSummary ?? "" });
-      return { clientId: r.clientId, status: uit.status === "running" ? "failed" : uit.status, reden: uit.errorSummary ?? undefined };
+      if (uit.quotum && quotum === null) quotum = uit.quotum;
+      const reden = uit.quotum ? quotumMelding(uit.quotum) : uit.errorSummary ?? undefined;
+      return { clientId: r.clientId, status: uit.status === "running" ? "failed" : uit.status, reden };
     } catch (e) {
       return { clientId: r.clientId, status: "failed", reden: e instanceof Error ? e.message : String(e) };
     }
   });
   await geefVrij(db, pool.doorgeschoven.map((r) => r.runId));
-  return [...pool.uitkomsten, ...pool.doorgeschoven.map((r) => ({ clientId: r.clientId, status: "nacht" as const, reden: "tijd van de aanvraag op" }))];
+  const q: Dagquotum | null = quotum;
+  const restReden = q ? quotumMelding(q) : "tijd van de aanvraag op";
+  if (q && pool.doorgeschoven.length > 0) logger.warn(`[eerste-sync] bureau ${inp.agencyId}: dagquotum op, ${pool.doorgeschoven.length} eerste sync(s) naar de nacht`);
+  return [...pool.uitkomsten, ...pool.doorgeschoven.map((r) => ({ clientId: r.clientId, status: "nacht" as const, reden: restReden }))];
 }
 
 /**

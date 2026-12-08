@@ -63,6 +63,24 @@ function triggerTekst(trigger: unknown): string {
   return "";
 }
 
+/**
+ * GoogleAdsError.details.quotaErrorDetails (developers.google.com/google-ads/api/reference/rpc/v23/
+ * QuotaErrorDetails: rate_scope, rate_name, retry_delay) als "DEVELOPER Requests per ..., retry 37583s".
+ * lib/sync/quotum.ts leest eruit of het quotum van het hele project op is (DEVELOPER) of alleen dat van
+ * één account (ACCOUNT), en hoe lang Google vraagt te wachten. Leeg zonder quotumdetails.
+ */
+function quotumDetails(details: unknown): string {
+  if (!isObj(details)) return "";
+  const q = details.quotaErrorDetails ?? details.quota_error_details;
+  if (!isObj(q)) return "";
+  const scope = String(q.rateScope ?? q.rate_scope ?? "").trim();
+  const naam = typeof (q.rateName ?? q.rate_name) === "string" ? kort(plat(String(q.rateName ?? q.rate_name)), 80) : "";
+  const retry = q.retryDelay ?? q.retry_delay;
+  // Duration komt in JSON als "37583s"; een enkele client geeft {seconds, nanos}.
+  const retryTekst = typeof retry === "string" ? retry : isObj(retry) && retry.seconds != null ? `${String(retry.seconds)}s` : "";
+  return [scope, naam].filter(Boolean).join(" ") + (retryTekst ? `, retry ${retryTekst}` : "");
+}
+
 /** De GoogleAdsError-regels uit `details`; leeg als er geen GoogleAdsFailure in staat. */
 function foutRegels(details: unknown): { regels: string[]; requestId: string } {
   const regels: string[] = [];
@@ -85,6 +103,8 @@ function foutRegels(details: unknown): { regels: string[]; requestId: string } {
     if (melding) r += `: ${melding}`;
     if (veld) r += ` [veld: ${veld}]`;
     if (waarde) r += ` [waarde: ${kort(waarde, 80)}]`;
+    const quotum = quotumDetails(e.details);
+    if (quotum) r += ` [quotum: ${quotum}]`;
     regels.push(r);
   }
   if (alle.length > MAX_FOUTEN) regels.push(`(+${alle.length - MAX_FOUTEN} meer)`);

@@ -8,6 +8,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { NIET_GEKOPPELD } from "./cron-koppeling";
 import { TOEGANG_VERLOPEN } from "./toegangsfout";
+import { QUOTUM_OP, QUOTUM_WEER_VANAF } from "./quotum";
 
 export type FreshnessStatus = "fresh" | "stale" | "missing" | "partial" | "unknown";
 
@@ -125,6 +126,9 @@ export async function checkDataFreshness(
   const runMelding: { status: FreshnessStatus; message: string } | null =
     syncStatus?.last_sync_status === TOEGANG_VERLOPEN
       ? { status: "stale", message: `Toegang tot Google Ads is verlopen of ingetrokken; de data is van ${sindsTekst}. Koppel Google Ads opnieuw via Instellingen.` }
+      : syncStatus?.last_sync_status === QUOTUM_OP
+        // Het dagquotum van Google (lib/sync/quotum.ts): geen koppelingsfout, wachten op de reset.
+        ? { status: "stale", message: `De sync is uitgesteld: het dagquotum van de Google Ads API was op (voor het hele platform; de koppeling is in orde). De data is van ${sindsTekst}; de volgende sync na ${QUOTUM_WEER_VANAF} haalt hem bij.` }
       : syncStatus?.last_sync_status === "failed"
         ? { status: "stale", message: `De laatste sync (${dagLaatsteRun}) is mislukt; de data is van ${sindsTekst}. Zie de syncstatus voor de reden.` }
         : syncStatus?.last_sync_status === "partial"
