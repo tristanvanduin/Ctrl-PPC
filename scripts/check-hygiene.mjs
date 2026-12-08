@@ -55,10 +55,16 @@ const GEDEELD = {
   metriekLabel: "lib/util/tekst.ts",
   // "Welke klanten zijn er, en van welk bureau" werd op vier plekken beantwoord uit één globaal
   // JSON-blob (app_settings.api_clients) dat geen agency_id kent -- met twee letterlijk
-  // identieke kopieën van getCustomerId erin. Eén huis, en dat huis leest uit accounts.
+  // identieke kopieën van getCustomerId erin. Eén huis, en dat huis leest uit accounts. Sinds de
+  // klantenlijst per bureau (8 december 2026) ook de browserkant: de regel wie welke klant ziet staat
+  // op één plek, en de browser bewaart de lijst in één winkel.
   klantVanId: "lib/tenancy/klanten.ts",
   externAccountId: "lib/tenancy/klanten.ts",
   synckandidaten: "lib/tenancy/klanten.ts",
+  klantenlijstVoor: "lib/tenancy/klanten.ts",
+  magKlantInLijst: "lib/tenancy/klanten.ts",
+  laadKlanten: "lib/clients.ts",
+  useKlanten: "lib/clients.ts",
   // Het bureau bij een klant. Zat als losse opzoeking in de chat-route en moest bij de
   // kostenregistratie opnieuw; een derde kopie zou een derde cache-strategie krijgen.
   bureauVanKlant: "lib/analysis/o2-targets-cost.ts",

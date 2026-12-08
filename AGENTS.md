@@ -199,6 +199,18 @@ Nieuwe schakelaar: eerst in de lijst.
 Uitleg, wie platformbeheerder is, de open vragen en de databasekant (migratie 120, GEDRAAID op 7 december 2026):
 `docs/platformbeheer.md`.
 
+## De klantenlijst: één bron, per bureau
+
+Sinds 8 december 2026 komt elke klantenlijst in de app (zijbalk, klantkiezers, Klanten, Portfolio, Vandaag,
+palet, Decision Terminal, beheer, rapportages) uit `accounts` via `GET /api/klanten` (`klantenlijstVoor` in
+`lib/tenancy/klanten.ts`): platform alles, anders de eigen bureau(s) en daarbinnen de scope (viewer:
+`user_clients`); toets-* nooit, ook niet bij het platform. De browser bewaart hem alleen in het geheugen
+(`lib/clients.ts`, `useKlanten`; uitloggen roept `vergeetKlanten`), nooit in localStorage. Lees of schrijf
+nooit meer `app_settings.api_clients`: `lib/__klantenlijst_een_bron_test.ts` faalt erop (alleen de vier
+demoseeds en -teardowns staan erin, met reden). Een nieuwe klantkiezer gebruikt `useKlanten`, niet een eigen
+query. Migratie 123 (app_settings dicht voor `authenticated`) is NIET GEDRAAID: pas na de deploy, met akkoord.
+Uitleg, afwijkingen en open vragen: `docs/klantenlijst-per-bureau.md`.
+
 ## De browser-rookproef
 
 `scripts/rookproef.mjs` opent op 390 px elke hoofdpagina van de demo-klant: Vandaag, God View (demo en

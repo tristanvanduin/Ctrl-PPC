@@ -1,81 +1,39 @@
 /**
- * Manages which clients are visible in the sidebar.
- * Persisted in Supabase (app_settings table) so all users see the same set.
- * Falls back to localStorage if Supabase is not configured.
+ * Welke klanten in de zijbalk (en op Klanten, Portfolio, Vandaag, palet) staan.
+ *
+ * De selectie (app_settings.visible_client_ids) is een PLATFORMCURATIE: één globale rij die alleen
+ * het platform mag schrijven (write-policy, alleenPlatform). De server geeft hem dus alleen aan het
+ * platform mee (GET /api/klanten, zichtbareIds); een bureaugebruiker krijgt null en ziet al zijn
+ * klanten. Een klant die na de laatste opslag van de selectie is aangemaakt, telt de server als
+ * zichtbaar (lib/tenancy/klanten.ts). Geen localStorage meer: alles komt uit de winkel in
+ * lib/clients.ts.
  */
 
-import { getAllClients } from "./clients";
-import { supabase } from "./supabase";
+import { getAllClients, klantenStand, laadKlanten, zetZichtbareIds, zichtbareIdsUit, type Client } from "./clients";
 import { dbUpsert } from "./data-access/client-write";
 
-const STORAGE_KEY = "rm-dashboard-visible-clients";
-const SUPABASE_KEY = "visible_client_ids";
-
-// In-memory cache
-let cachedVisibleIds: string[] | null = null;
-
 export function getVisibleClientIds(): string[] {
-  const allClients = getAllClients();
-  if (typeof window === "undefined") return allClients.map((c) => c.id);
-
-  // Return cached if available
-  if (cachedVisibleIds) {
-    return cachedVisibleIds.filter((id) => allClients.some((c) => c.id === id));
-  }
-
-  // Try localStorage
-  try {
-    const stored = localStorage.getItem(STORAGE_KEY);
-    if (stored) {
-      const ids: string[] = JSON.parse(stored);
-      cachedVisibleIds = ids;
-      return ids.filter((id) => allClients.some((c) => c.id === id));
-    }
-  } catch { /* ignore */ }
-
-  return allClients.map((c) => c.id);
-}
-
-export async function setVisibleClientIds(ids: string[]): Promise<void> {
-  cachedVisibleIds = ids;
-
-  if (typeof window !== "undefined") {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(ids));
-  }
-
-  // Persist to Supabase
-  if (supabase) {
-    await dbUpsert("app_settings", null, {
-      key: SUPABASE_KEY,
-      value: ids,
-      updated_at: new Date().toISOString(),
-    });
-  }
+  return zichtbareIdsUit(klantenStand(), getAllClients());
 }
 
 /**
- * Load visible client IDs from Supabase into cache.
- * Call on app mount.
+ * Sla de selectie op (alleen het platform; voor anderen geeft de server een 403). Bij een fout
+ * herlaadt de winkel, zodat het scherm de werkelijke stand toont, en gooit hij de fout door.
  */
-export async function loadVisibleClientIds(): Promise<void> {
-  if (!supabase) return;
-
-  const { data } = await supabase
-    .from("app_settings")
-    .select("value")
-    .eq("key", SUPABASE_KEY)
-    .maybeSingle();
-
-  if (data?.value && Array.isArray(data.value)) {
-    cachedVisibleIds = data.value;
-    if (typeof window !== "undefined") {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(data.value));
-    }
+export async function setVisibleClientIds(ids: string[]): Promise<void> {
+  zetZichtbareIds(ids);
+  const { error } = await dbUpsert("app_settings", null, {
+    key: "visible_client_ids",
+    value: ids,
+    updated_at: new Date().toISOString(),
+  });
+  if (error) {
+    await laadKlanten({ forceer: true });
+    throw new Error(error.message);
   }
 }
 
-export function getVisibleClients() {
-  const allClients = getAllClients();
-  const visibleIds = new Set(getVisibleClientIds());
-  return allClients.filter((c) => visibleIds.has(c.id));
+export function getVisibleClients(): Client[] {
+  const ids = new Set(getVisibleClientIds());
+  return getAllClients().filter((c) => ids.has(c.id));
 }

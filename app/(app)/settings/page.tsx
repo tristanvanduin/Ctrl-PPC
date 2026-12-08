@@ -10,8 +10,8 @@ import { KanaalKoppelingenSectie } from "@/components/settings/kanaal-koppelinge
 import { GoogleAccountsSectie } from "@/components/settings/google-accounts-sectie";
 import { leesMccUitkomst, mccBanner, mccKeuzeOpenNaKoppelen } from "@/lib/tenancy/google-accountkeuze-tekst";
 import type { Provider } from "@/lib/tenancy/koppelingen";
-import { getAllClients, saveApiClients, type Client } from "@/lib/clients";
-import { getVisibleClientIds, setVisibleClientIds } from "@/lib/visible-clients";
+import { useKlanten, zichtbareIdsUit } from "@/lib/clients";
+import { setVisibleClientIds } from "@/lib/visible-clients";
 import {
   loadClientGroups, createGroup, renameGroup, deleteGroup,
   addClientToGroup, removeClientFromGroup, setGroupSoort, bevestigGroep, redenTekst,
@@ -54,52 +54,47 @@ function EnvVar({ name }: { name: string }) {
   );
 }
 
+// De selectie "Klanten in sidebar" is een platformcuratie: één globale rij die alleen het platform
+// mag schrijven (write-policy). Voor een bureaugebruiker gaf elke klik een 403; hij ziet al zijn
+// klanten, en de sectie staat er voor hem dus niet (docs/klantenlijst-per-bureau.md).
 function ClientVisibilitySection() {
-  const [allClients, setAllClients] = useState<Client[]>(() => getAllClients());
-  const [visibleIds, setVisible] = useState<string[]>([]);
+  const { stand } = useKlanten();
   const [search, setSearch] = useState("");
+  const [fout, setFout] = useState<string | null>(null);
+  // De serverlijst zonder de demo-toevoeging; de selectie uit dezelfde stand (zetZichtbareIds werkt
+  // hem bij en meldt het, dus geen eigen events of state meer).
+  const allClients = stand.klanten;
+  const visibleIds = zichtbareIdsUit(stand, allClients);
 
-  useEffect(() => {
-    setVisible(getVisibleClientIds());
-    // Re-read when API clients are saved (e.g. after "Verbinding testen")
-    function onClientsChanged() {
-      const updated = getAllClients();
-      setAllClients(updated);
-      setVisible(getVisibleClientIds());
-    }
-    window.addEventListener("clients-changed", onClientsChanged);
-    return () => window.removeEventListener("clients-changed", onClientsChanged);
-  }, []);
+  function bewaar(updated: string[]) {
+    setFout(null);
+    setVisibleClientIds(updated).catch((e: unknown) => {
+      setFout(e instanceof Error ? e.message : "Opslaan mislukt");
+    });
+  }
 
   function toggle(clientId: string) {
-    const updated = visibleIds.includes(clientId)
+    bewaar(visibleIds.includes(clientId)
       ? visibleIds.filter((id) => id !== clientId)
-      : [...visibleIds, clientId];
-    setVisible(updated);
-    setVisibleClientIds(updated);
-    window.dispatchEvent(new Event("visible-clients-changed"));
+      : [...visibleIds, clientId]);
   }
 
   function selectAll() {
     const all = filtered.map((c) => c.id);
-    const updated = [...new Set([...visibleIds, ...all])];
-    setVisible(updated);
-    setVisibleClientIds(updated);
-    window.dispatchEvent(new Event("visible-clients-changed"));
+    bewaar([...new Set([...visibleIds, ...all])]);
   }
 
   function selectNone() {
     const filteredIds = new Set(filtered.map((c) => c.id));
-    const updated = visibleIds.filter((id) => !filteredIds.has(id));
-    setVisible(updated);
-    setVisibleClientIds(updated);
-    window.dispatchEvent(new Event("visible-clients-changed"));
+    bewaar(visibleIds.filter((id) => !filteredIds.has(id)));
   }
 
   const filtered = allClients.filter((c) =>
     c.name.toLowerCase().includes(search.toLowerCase())
   );
   const visibleCount = allClients.filter((c) => visibleIds.includes(c.id)).length;
+
+  if (!stand.isPlatform) return null;
 
   return (
     <div className="bg-card rounded-xl border border-border p-6 shadow-sm">
@@ -113,10 +108,11 @@ function ClientVisibilitySection() {
           </h3>
           <p className="text-xs text-muted-foreground mt-0.5">
             {visibleCount} van {allClients.length} zichtbaar.
-            {allClients.length > 0 && allClients[0].source === "google-ads" && (
-              <span className="text-green-600 font-medium ml-1">· Live vanuit Google Ads</span>
-            )}
           </p>
+          {stand.status === "fout" && (
+            <p className="text-xs text-red-600 mt-0.5">Klantenlijst niet geladen ({stand.fout}).</p>
+          )}
+          {fout && <p className="text-xs text-red-600 mt-0.5">Selectie niet opgeslagen: {fout}</p>}
         </div>
         <div className="flex gap-2">
           <button
@@ -253,7 +249,7 @@ function SoortKeuze({ waarde, onKies, compact = false, voorgesteld = null }: {
 
 function ClientGroupsSection() {
   const [groups, setGroups] = useState<GroupWithMembers[]>([]);
-  const [allClients, setAllClients] = useState<Client[]>([]);
+  const allClients = useKlanten().stand.klanten;
   const [loading, setLoading] = useState(true);
   const [newGroupName, setNewGroupName] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -279,7 +275,6 @@ function ClientGroupsSection() {
   const refresh = useCallback(async () => {
     try {
       setGroups(await loadClientGroups());
-      setAllClients(getAllClients());
       setLaadfout(null);
     } catch (e) {
       setLaadfout(e instanceof Error ? e.message : String(e));
@@ -432,7 +427,7 @@ function ClientGroupsSection() {
         {sectie.groepen.map((group) => {
           const groupClients = group.clientIds
             .map((id) => allClients.find((c) => c.id === id))
-            .filter((c): c is Client => c !== undefined);
+            .filter((c): c is (typeof allClients)[number] => c !== undefined);
 
           return (
             <div key={group.id} className={`rounded-lg border p-4 ${
@@ -700,15 +695,10 @@ export default function SettingsPage() {
       if (data.error) {
         setGoogleResult(`Fout: ${data.error}`);
       } else if (data.customers) {
-        // Save accounts as selectable clients
-        const apiClients: Client[] = data.customers.map((c: { customerId: string; descriptiveName: string }) => ({
-          id: `gads-${c.customerId}`,
-          name: c.descriptiveName || c.customerId,
-          googleAdsCustomerId: c.customerId,
-          source: "google-ads" as const,
-        }));
-        saveApiClients(apiClients);
-        setGoogleResult(`Verbonden! ${data.customers.length} account(s) gevonden en beschikbaar als klanten.`);
+        // Dit is alleen nog een verbindingstest. Tot 8 december 2026 schreef hij de gevonden accounts
+        // als klantenlijst in app_settings.api_clients (een blob zonder bureau); klanten komen nu in
+        // `accounts` via de accountkeuze hieronder (docs/klantenlijst-per-bureau.md).
+        setGoogleResult(`Verbonden! ${data.customers.length} account(s) gevonden onder het MCC uit de omgeving. Klanten van je bureau voeg je toe onder Google Ads-accounts.`);
       }
     } catch (e) {
       setGoogleResult(`Verbinding mislukt: ${e instanceof Error ? e.message : "Onbekende fout"}`);

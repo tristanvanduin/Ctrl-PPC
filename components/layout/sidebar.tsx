@@ -3,9 +3,8 @@
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { Settings, Building2, Search, FileCode2, FolderOpen, FolderClosed, ChevronDown, ChevronRight, MapPin, ListChecks, LayoutGrid , ShieldCheck, X, Crown } from "lucide-react";
-import { useState, useEffect, useCallback, Suspense } from "react";
-import { getVisibleClients, loadVisibleClientIds } from "@/lib/visible-clients";
-import { loadApiClients } from "@/lib/clients";
+import { useState, useEffect, useCallback, useMemo, Suspense } from "react";
+import { useKlanten } from "@/lib/clients";
 import { dbSelect } from "@/lib/data-access/client-read";
 import { useAccess } from "@/lib/auth/use-access";
 import { godViewToegangInBrowser, GOD_VIEW_PAD } from "@/lib/auth/god-view-toegang";
@@ -131,11 +130,15 @@ function SidebarInner() {
   }, [activeClientId]);
   const access = useAccess();
   const [search, setSearch] = useState("");
-  const [visibleClients, setVisibleClients] = useState<VisibleClient[]>([]);
+  // De klantenlijst komt uit GET /api/klanten (lib/clients.ts, useKlanten): uit `accounts`, per
+  // bureau. Tot de mount leeg (geen hydratatieverschil); daarna de winkel.
+  const { stand: klantenStand, zichtbaar, herlaad: herlaadKlanten } = useKlanten();
+  const visibleClients: VisibleClient[] = useMemo(() => zichtbaar.map((c) => ({ id: c.id, name: c.name })), [zichtbaar]);
   // Fase 5: back-up-accounts (accounts.is_primary = false, migratie 066) staan niet standaard
   // uitgeklapt. Default true voor elk bestaand account (zie de migratie), dus deze set is leeg
   // totdat iemand een account expliciet als back-up markeert -- geen zichtbaar verschil vandaag.
-  const [backupClientIds, setBackupClientIds] = useState<Set<string>>(new Set());
+  // is_primary komt mee in het antwoord van /api/klanten: geen tweede query meer.
+  const backupClientIds = useMemo(() => new Set(zichtbaar.filter((c) => c.isPrimary === false).map((c) => c.id)), [zichtbaar]);
   // Los van collapsedGroups (dat is een set van DICHTE groepen, default open): het back-up-
   // mapje is precies andersom -- standaard DICHT, tot iemand hem opent.
   const [backupOpen, setBackupOpen] = useState(false);
@@ -182,33 +185,13 @@ function SidebarInner() {
   }
   const [mounted, setMounted] = useState(false);
 
-  // allSettled en geen all, en dat is het verschil tussen een zijbalk en een lege zijbalk.
-  //
-  // Deze drie laden alle drie uit app_settings in Supabase. Valt er één om -- geen netwerk, geen
-  // sleutels, of een demo op een machine zonder backend -- dan verwerpt Promise.all het geheel en
-  // wordt setVisibleClients NOOIT bereikt. Resultaat: "KLANTEN (0)" terwijl de klanten lokaal
-  // gewoon bekend zijn, inclusief de demoklant die getAllClients() in demo-modus zelf toevoegt.
-  //
-  // Gezien in een doorloop op localhost: de calls naar app_settings gaven ERR_CONNECTION_RESET en
-  // de zijbalk bleef leeg. Er stond geen foutmelding bij; de lijst was er gewoon niet.
-  //
-  // Met allSettled zetten we altijd wat we lokaal weten, en vult wat wél laadt dat aan.
+  // De groepen laden uit app_settings/client_groups; valt dat om (geen netwerk, geen sleutels, een
+  // demo zonder backend), dan blijft de zijbalk gewoon staan zonder mappen. De klantenlijst zelf laadt
+  // useKlanten, los hiervan: een trage of mislukte groepenlading houdt de klanten niet tegen.
+  // Gezien in een doorloop op localhost: calls naar app_settings gaven ERR_CONNECTION_RESET en de
+  // zijbalk bleef leeg zolang hij erop wachtte. Daarom allSettled, en daarom staan de klanten er los van.
   const refreshData = useCallback(async () => {
-    // EERST zetten wat lokaal bekend is. getVisibleClients() leest uit de klantregistratie plus
-    // localStorage en heeft de calls hieronder niet nodig; in demo-modus zit de demoklant er al
-    // in. Wachtte de zijbalk op die calls, dan stond er "KLANTEN (0)" zolang de backend niet
-    // antwoordde -- en op een machine zonder backend dus voorgoed. Gemeten: die calls settelden
-    // niet binnen zeven seconden, dus allSettled alleen was niet genoeg. Dat beschermt tegen een
-    // fout, niet tegen wachten.
-    setVisibleClients(getVisibleClients());
-
-    const [, , groepen] = await Promise.allSettled([
-      loadApiClients(),
-      loadVisibleClientIds(),
-      loadClientGroups(),
-    ]);
-    // En daarna bijwerken met wat de gedeelde instellingen alsnog opleveren.
-    setVisibleClients(getVisibleClients());
+    const [groepen] = await Promise.allSettled([loadClientGroups()]);
     if (groepen.status === "fulfilled") setGroups(groepen.value);
   }, []);
 
@@ -222,40 +205,14 @@ function SidebarInner() {
     init();
     setMounted(true);
 
-    function onStorage() {
-      setVisibleClients(getVisibleClients());
-    }
     function onGroupsChanged() {
       refreshData();
     }
-    window.addEventListener("storage", onStorage);
-    window.addEventListener("visible-clients-changed", onStorage);
-    window.addEventListener("clients-changed", onStorage);
     window.addEventListener("groups-changed", onGroupsChanged);
     return () => {
-      window.removeEventListener("storage", onStorage);
-      window.removeEventListener("visible-clients-changed", onStorage);
-      window.removeEventListener("clients-changed", onStorage);
       window.removeEventListener("groups-changed", onGroupsChanged);
     };
   }, [refreshData]);
-
-  // Fase 5: welke van de zichtbare klanten een back-up-account zijn (accounts.is_primary =
-  // false). Eén lichte query per wijziging van de zichtbare lijst, via de service-role-brug
-  // (lib/data-access/client-read.ts) zoals de rest van het dashboard sinds Fase 3A leest.
-  const zichtbareIds = visibleClients.map((c) => c.id).sort().join(",");
-  useEffect(() => {
-    if (!zichtbareIds) { setBackupClientIds(new Set()); return; }
-    let cancelled = false;
-    dbSelect<{ client_id: string; is_primary: boolean | null }>("accounts", {
-      select: "client_id, is_primary",
-      clientIds: zichtbareIds.split(","),
-    }).then(({ data }) => {
-      if (cancelled) return;
-      setBackupClientIds(new Set(data.filter((r) => r.is_primary === false).map((r) => r.client_id)));
-    }).catch(() => { if (!cancelled) setBackupClientIds(new Set()); });
-    return () => { cancelled = true; };
-  }, [zichtbareIds]);
 
   function toggleGroup(groupId: string) {
     setCollapsedGroups((prev) => {
@@ -488,8 +445,14 @@ function SidebarInner() {
         )}
 
         <p className="text-white/90 text-meta font-semibold uppercase tracking-wider px-3 py-2">
-          Klanten{mounted ? ` (${totalCount})` : ""}
+          Klanten{mounted && klantenStand.status !== "laden" ? ` (${totalCount})` : ""}
         </p>
+        {klantenStand.status === "fout" && (
+          <p className="px-3 pb-2 text-micro text-white/60">
+            Klantenlijst niet geladen.{" "}
+            <button type="button" onClick={() => { void herlaadKlanten(); }} className="underline hover:text-white">Opnieuw</button>
+          </p>
+        )}
 
         {/* Grouped clients */}
         {/* Waarop wordt gegroepeerd. Alleen tonen als er iets te kiezen valt: bij één as is een

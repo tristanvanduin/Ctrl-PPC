@@ -101,6 +101,10 @@ registreert elke toegepaste migratie met checksum in schema_migrations.
   indexen ongewijzigd. Zonder 122 werkt de app zoals nu: elk kanaaltabblad toont zijn standaard, en
   opslaan op een kanaal geeft een 409 met de reden (app/api/indeling/kanaal). Draaien pas met akkoord
   van de eigenaar; terugdraaien staat in de kop.
+- 123 app_settings_niet_voor_de_browser: NIET GEDRAAID (klaargezet 8 december 2026; pas na de deploy van de klantenlijst
+  per bureau, met akkoord eigenaar). Haalt het leesrecht van authenticated op app_settings weg: na die bouw leest
+  geen browsercode de tabel nog (alle lezers service-role, inventaris in de kop). Vóór de deploy draaien maakt
+  de zijbalk van de oude code leeg.
 
 ## De volgorde bij de O1-deploy
 

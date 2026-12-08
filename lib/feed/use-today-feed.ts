@@ -4,7 +4,7 @@ import { useState, useEffect, useCallback, useMemo } from "react";
 import { supabase } from "@/lib/supabase";
 import { dbSelect } from "@/lib/data-access/client-read";
 import { dbUpsert } from "@/lib/data-access/client-write";
-import { getVisibleClients } from "@/lib/visible-clients";
+import { useKlanten } from "@/lib/clients";
 import {
   insightToFeedItem, recommendationToFeedItem, hypothesisToFeedItem, taskToFeedItem, overviewToFeedItems,
   type InsightRow, type RecommendationRow, type HypothesisRow, type TaskRow, type OverviewLike,
@@ -101,7 +101,18 @@ export function useTodayFeed(): TodayFeed {
     setDemoMode(readDemoMode());
   }, []);
 
+  // De klanten uit GET /api/klanten (lib/clients.ts). Het effect hangt aan de SLEUTEL van de lijst
+  // (id en naam, als tekst) en niet aan de stand zelf: een nieuwe stand met dezelfde klanten start
+  // geen nieuwe ronde. `wacht` is alleen buiten demo-modus waar: daar is "nog laden" geen lege
+  // lijst (rawItems blijft null = laden). In demo-modus staat de demoklant er direct en zou wachten
+  // op de lading de feed twee keer laten laden, met een flits van de laadstaat ertussen.
+  const { stand: klantenStand, zichtbaar } = useKlanten();
+  const klantenSleutel = JSON.stringify(zichtbaar.map((c) => [c.id, c.name]));
+  const wacht = !demoMode && klantenStand.status === "laden";
+  const klantenFout = klantenStand.status === "fout" ? klantenStand.fout ?? "onbekende fout" : null;
+
   useEffect(() => {
+    if (wacht) return;
     const sb = supabase;
     let cancelled = false;
     setRawItems(null); setError(null);
@@ -109,7 +120,12 @@ export function useTodayFeed(): TodayFeed {
     // werken (review/presentatie zonder koppelingen). Zonder Supabase én zonder demo valt de feed
     // netjes terug op de "geen live data"-state via hasRealData = false.
 
-    const clients = getVisibleClients();
+    const clients = (JSON.parse(klantenSleutel) as [string, string][]).map(([id, name]) => ({ id, name }));
+    if (!demoMode && klantenFout && clients.length === 0) {
+      setError(`Klantenlijst niet geladen: ${klantenFout}`);
+      setRawItems([]);
+      return () => { cancelled = true; };
+    }
     const nameById = new Map(clients.map((c) => [c.id, c.name]));
     const ids = clients.map((c) => c.id);
     setClientCount(ids.length);
@@ -244,7 +260,7 @@ export function useTodayFeed(): TodayFeed {
 
     load().catch((e) => { if (!cancelled) { setError(String(e)); setRawItems([]); } });
     return () => { cancelled = true; };
-  }, [tick, demoMode]);
+  }, [tick, demoMode, klantenSleutel, wacht, klantenFout]);
 
   const derived = useMemo(() => {
     const all = rawItems ?? [];

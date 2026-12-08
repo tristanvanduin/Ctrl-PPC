@@ -112,8 +112,8 @@ const BESTANDEN: { pad: string; uitleg: string[]; zichtbaar?: string[] }[] = [
   { pad: "components/settings/kanaal-koppelingen-sectie.tsx", uitleg: ["De platformkoppelingen hierboven geven het bureau een token"] },
   // De Google Ads-accountkeuze: de uitleg achter de i, wat de gebruiker moet weten om te kiezen ernaast.
   { pad: "components/settings/google-accounts-sectie.tsx",
-    uitleg: ["Kies welke Google Ads-accounts klanten van je bureau worden.", "De zijbalk en de klantenkiezer lezen hun lijst nog"],
-    zichtbaar: ["Eén klant is één Google Ads-account.", "Nieuwe klanten staan nog niet in de zijbalk en de klantenkiezer"] },
+    uitleg: ["Kies welke Google Ads-accounts klanten van je bureau worden.", "Ze verschijnen bij iedereen van je bureau"],
+    zichtbaar: ["Eén klant is één Google Ads-account.", "Nieuwe klanten staan nu in de zijbalk en onder Klanten."] },
   { pad: "components/dashboard/macrotrends-preview.tsx",
     uitleg: ["Eigen portfolio per bureau"], zichtbaar: ["Getoond: {laatsteMaand}, top 20 op spend."] },
   { pad: "components/dashboard/client-reporting.tsx",

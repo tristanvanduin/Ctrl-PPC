@@ -1,18 +1,59 @@
 /**
- * Client list — combines hardcoded demo clients with API-discovered accounts.
+ * De klantenlijst in de browser: één winkel in het geheugen, gevuld uit GET /api/klanten.
  *
- * API accounts (from Google Ads MCC) are stored in localStorage after
- * being fetched via the settings page. The sidebar and dashboard read
- * from this combined list.
+ * WAT HET IS. De zijbalk, de klantkiezers, Klanten, Portfolio, Vandaag, het palet en de Decision
+ * Terminal lezen hun klanten hier (useKlanten, of getAllClients in een klikhandler). De server bepaalt
+ * wie wat ziet (klantenlijstVoor in lib/tenancy/klanten.ts: uit `accounts`, per bureau, toets-* nooit);
+ * deze module bewaart alleen het antwoord. Tot 8 december 2026 kwam de lijst uit
+ * app_settings.api_clients, een gedeeld blob zonder bureau: een bureau zag zijn eigen nieuwe klanten
+ * niet, en iedereen zag die van het platform. Zie docs/klantenlijst-per-bureau.md.
+ *
+ * WAAROM GEEN localStorage. Opslag in de browser is per BROWSER, niet per gebruiker: na uitloggen en
+ * inloggen als een ander op dezelfde machine stond de lijst van de vorige er tot de lading klaar was.
+ * De oude kopie (rm-dashboard-api-clients) wordt bij de eerste lading opgeruimd. De prijs: bij elke
+ * volledige paginalading even "laden"; de schermen tonen dan geen "0".
+ *
+ * WAAROM ÉÉN VERZOEK PER VIJF MINUTEN. Zes onderdelen op één pagina willen de lijst; ze delen één
+ * lopend verzoek en, na een geslaagde lading, vijf minuten het antwoord (zoals /api/me in
+ * lib/auth/use-access.ts). Drie regels houden dat eerlijk:
+ *   1. Een fout bewaart niets: het tijdstip van de laatste geslaagde lading vervalt, dus de volgende
+ *      aanroep probeert opnieuw. De klanten van een eerdere goede lading blijven wel staan.
+ *   2. `forceer` start ALTIJD een nieuw verzoek, ook als er een loopt (na het toevoegen van een klant
+ *      mag een verzoek van vóór de insert niet worden hergebruikt). Elk verzoek draagt een generatie;
+ *      een antwoord van een oudere generatie wordt weggegooid.
+ *   3. vergeetKlanten (uitloggen) zet de begintoestand terug en verhoogt de generatie: het antwoord van
+ *      een verzoek van de vorige gebruiker landt daarna nergens meer.
+ *
+ * DE DEMOKLANT. In demo-modus (isDemoMode) zet getAllClients demo-greentech vooraan, als hij er nog
+ * niet in staat, maar alleen ZONDER sessie (de rookproef, een presentatie zonder login). Met een sessie
+ * bepaalt de server het: het platform krijgt de demo's uit `accounts`; een bureaugebruiker niet, want
+ * de middleware laat hem /client/demo-greentech toch niet openen (een link die alleen terugstuurt naar
+ * /vandaag is erger dan geen link).
+ *
+ * HYDRATATIE. Op de server is isDemoMode() altijd false en is er geen lading. useKlanten geeft daarom
+ * tot de mount de begintoestand (laden, geen klanten), en pas daarna de echte stand met de demoklant:
+ * anders rendert de browser bij ?demo=1 een andere eerste render dan de server, en dat is een
+ * hydratatiefout (console.error, en de rookproef keurt de pagina af).
+ *
+ * Bewust ZONDER "use client" (zoals lib/data-access/client-read.ts): de module wordt ook in
+ * servercontext geladen; de hook werkt in client components.
  */
+
+import { useEffect, useMemo, useSyncExternalStore } from "react";
+import { isDemoMode } from "./demo/demo-mode";
+import { DEMO_GREENTECH_ID, DEMO_GREENTECH_NAME } from "./demo/greentech-mock";
+import type { KlantStatus } from "./tenancy/klanten";
 
 export interface Client {
   id: string;
   name: string;
   /** Google Ads customer ID (if linked to API) */
   googleAdsCustomerId?: string;
-  /** Whether this is a real API-connected account or demo data */
-  source: "demo" | "google-ads" | "meta-ads";
+  /** accounts.source. "demo" en "google-ads" zijn de waarden waar de UI op beslist. */
+  source: string;
+  agencyId?: string | null;
+  status?: KlantStatus;
+  isPrimary?: boolean;
 }
 
 // Hardcoded demo clients (used when no API is connected)
@@ -33,86 +74,184 @@ export const DEMO_CLIENTS: Client[] = [
   { id: "sabe", name: "Sabe", source: "demo" },
 ];
 
-import { supabase } from "./supabase";
-import { isDemoMode } from "./demo/demo-mode";
-import { DEMO_GREENTECH_ID, DEMO_GREENTECH_NAME } from "./demo/greentech-mock";
-import { dbDelete, dbUpsert } from "./data-access/client-write";
-
-const API_CLIENTS_KEY = "rm-dashboard-api-clients";
-const SUPABASE_CLIENTS_KEY = "api_clients";
-
-/** Save API-discovered accounts to localStorage + Supabase */
-export function saveApiClients(apiClients: Client[]): void {
-  if (typeof window === "undefined") return;
-  localStorage.setItem(API_CLIENTS_KEY, JSON.stringify(apiClients));
-  window.dispatchEvent(new Event("clients-changed"));
-
-  // Persist to Supabase
-  if (supabase) {
-    void dbUpsert("app_settings", null, {
-      key: SUPABASE_CLIENTS_KEY,
-      value: apiClients,
-      updated_at: new Date().toISOString(),
-    });
-  }
+export interface KlantenStand {
+  status: "laden" | "klaar" | "fout";
+  /** De serverlijst, ZONDER de demo-toevoeging. */
+  klanten: Client[];
+  isPlatform: boolean;
+  sessie: boolean;
+  /** Alleen voor het platform een lijst; null = alles zichtbaar. */
+  zichtbareIds: string[] | null;
+  fout: string | null;
 }
 
-/** Get API-discovered accounts from localStorage (sync) */
-export function getApiClients(): Client[] {
-  if (typeof window === "undefined") return [];
-  try {
-    const stored = localStorage.getItem(API_CLIENTS_KEY);
-    if (stored) return JSON.parse(stored);
-  } catch { /* ignore */ }
-  return [];
+const BEGIN: KlantenStand = Object.freeze({
+  status: "laden", klanten: [], isPlatform: false, sessie: false, zichtbareIds: null, fout: null,
+}) as KlantenStand;
+
+/** Vijf minuten, zoals /api/me. */
+export const KLANTEN_TTL = 5 * 60 * 1000;
+/** De oude localStorage-kopie van het platformblob; wordt alleen nog opgeruimd. */
+const OUDE_SLEUTEL = "rm-dashboard-api-clients";
+
+let stand: KlantenStand = BEGIN;
+let generatie = 0;
+let lopend: { generatie: number; verzoek: Promise<KlantenStand> } | null = null;
+let geslaagdOp = 0;
+let opgeruimd = false;
+const luisteraars = new Set<() => void>();
+
+function zet(nieuw: KlantenStand): void {
+  stand = nieuw;
+  for (const l of [...luisteraars]) l();
 }
 
-/** Load API clients from Supabase into localStorage cache */
-export async function loadApiClients(): Promise<void> {
-  if (!supabase) return;
-  const { data } = await supabase
-    .from("app_settings")
-    .select("value")
-    .eq("key", SUPABASE_CLIENTS_KEY)
-    .maybeSingle();
-
-  if (data?.value && Array.isArray(data.value) && data.value.length > 0) {
-    if (typeof window !== "undefined") {
-      localStorage.setItem(API_CLIENTS_KEY, JSON.stringify(data.value));
-      window.dispatchEvent(new Event("clients-changed"));
-    }
-  }
+function meld(naam: "clients-changed" | "visible-clients-changed"): void {
+  if (typeof window === "undefined" || typeof window.dispatchEvent !== "function") return;
+  window.dispatchEvent(new Event(naam));
 }
 
-/** Clear API clients */
-export function clearApiClients(): void {
-  if (typeof window === "undefined") return;
-  localStorage.removeItem(API_CLIENTS_KEY);
-  window.dispatchEvent(new Event("clients-changed"));
+function geldigeKlant(v: unknown): v is Client {
+  if (!v || typeof v !== "object") return false;
+  const k = v as Record<string, unknown>;
+  return typeof k.id === "string" && k.id !== "" && typeof k.name === "string";
+}
 
-  if (supabase) {
-    void dbDelete("app_settings", null, { key: SUPABASE_CLIENTS_KEY });
-  }
+function naarClient(k: Client): Client {
+  const uit: Client = { id: k.id, name: k.name, source: typeof k.source === "string" ? k.source : "onbekend" };
+  if (typeof k.googleAdsCustomerId === "string" && k.googleAdsCustomerId) uit.googleAdsCustomerId = k.googleAdsCustomerId;
+  if (typeof k.agencyId === "string") uit.agencyId = k.agencyId;
+  if (k.status === "demo" || k.status === "gekoppeld" || k.status === "zonder_account") uit.status = k.status;
+  uit.isPrimary = k.isPrimary !== false;
+  return uit;
+}
+
+/** Synchrone momentopname van de winkel. */
+export function klantenStand(): KlantenStand {
+  return stand;
 }
 
 /**
- * Get all available clients.
- * Returns real API-connected accounts. In demo-mode (?demo=1 of NEXT_PUBLIC_DEMO_MODE) wordt
- * de fictieve demo-klant "demo-greentech" toegevoegd zodat de hele app zonder live data te
- * reviewen is; buiten demo-mode verandert er niets.
+ * Haal de lijst (opnieuw) op. Op de server een no-op. Zie de kop voor de drie regels (fout bewaart
+ * niets, forceer start altijd een nieuw verzoek, vergeetKlanten maakt lopende verzoeken ongeldig).
+ */
+export function laadKlanten(opties: { forceer?: boolean } = {}): Promise<KlantenStand> {
+  if (typeof window === "undefined" || typeof fetch !== "function") return Promise.resolve(stand);
+  if (!opgeruimd) {
+    opgeruimd = true;
+    try { window.localStorage?.removeItem(OUDE_SLEUTEL); } catch { /* privémodus */ }
+  }
+  if (!opties.forceer) {
+    if (lopend) return lopend.verzoek;
+    if (geslaagdOp && Date.now() - geslaagdOp < KLANTEN_TTL) return Promise.resolve(stand);
+  }
+  const eigen = ++generatie;
+  const verzoek = (async (): Promise<KlantenStand> => {
+    let nieuw: KlantenStand;
+    try {
+      const res = await fetch("/api/klanten", { cache: "no-store" });
+      const payload = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+      if (res.ok && payload && Array.isArray(payload.klanten)) {
+        nieuw = {
+          status: "klaar",
+          klanten: (payload.klanten as unknown[]).filter(geldigeKlant).map(naarClient),
+          isPlatform: payload.isPlatform === true,
+          sessie: payload.sessie === true,
+          zichtbareIds: Array.isArray(payload.zichtbareIds)
+            ? (payload.zichtbareIds as unknown[]).filter((v): v is string => typeof v === "string")
+            : null,
+          fout: null,
+        };
+      } else {
+        const fout = typeof payload?.error === "string" ? payload.error
+          : res.ok ? "ongeldig antwoord" : `HTTP ${res.status}`;
+        nieuw = { ...stand, status: "fout", fout };
+      }
+    } catch (e) {
+      nieuw = { ...stand, status: "fout", fout: e instanceof Error ? e.message : "netwerkfout" };
+    }
+    // Een antwoord van een oudere generatie (na forceer of vergeetKlanten) telt niet meer.
+    if (eigen !== generatie) return stand;
+    if (nieuw.status === "klaar") geslaagdOp = Date.now();
+    else geslaagdOp = 0;
+    zet(nieuw);
+    meld("clients-changed");
+    return nieuw;
+  })().finally(() => {
+    if (lopend?.generatie === eigen) lopend = null;
+  });
+  lopend = { generatie: eigen, verzoek };
+  return verzoek;
+}
+
+/** Terug naar de begintoestand; lopende verzoeken tellen niet meer. Bij uitloggen, en in tests. */
+export function vergeetKlanten(): void {
+  generatie++;
+  lopend = null;
+  geslaagdOp = 0;
+  zet(BEGIN);
+}
+
+/** Zet de zichtbaarheidsselectie in de winkel (de opslag doet setVisibleClientIds). */
+export function zetZichtbareIds(ids: string[] | null): void {
+  zet({ ...stand, zichtbareIds: ids ? [...ids] : null });
+  meld("visible-clients-changed");
+}
+
+/** Wordt de demoklant client-side toegevoegd? Alleen in demo-modus en zonder sessie (zie de kop). */
+function voegtDemoToe(s: KlantenStand): boolean {
+  return isDemoMode() && !s.sessie && !s.klanten.some((c) => c.id === DEMO_GREENTECH_ID);
+}
+
+const DEMOKLANT: Client = Object.freeze({
+  id: DEMO_GREENTECH_ID, name: DEMO_GREENTECH_NAME, source: "demo", status: "demo", isPrimary: true,
+}) as Client;
+
+function alleKlantenUit(s: KlantenStand): Client[] {
+  return voegtDemoToe(s) ? [DEMOKLANT, ...s.klanten] : s.klanten;
+}
+
+/** De ids die zichtbaar zijn: alles bij geen selectie; anders de selectie, plus de client-side demoklant. */
+export function zichtbareIdsUit(s: KlantenStand, alle: readonly Client[]): string[] {
+  if (s.zichtbareIds === null) return alle.map((c) => c.id);
+  const z = new Set(s.zichtbareIds);
+  const demoErbij = voegtDemoToe(s);
+  return alle.filter((c) => z.has(c.id) || (demoErbij && c.id === DEMO_GREENTECH_ID)).map((c) => c.id);
+}
+
+function zichtbaarUit(s: KlantenStand, alle: readonly Client[]): Client[] {
+  const ids = new Set(zichtbareIdsUit(s, alle));
+  return alle.filter((c) => ids.has(c.id));
+}
+
+/**
+ * Alle klanten die deze gebruiker ziet, in de volgorde van de server, met in demo-modus zonder sessie
+ * demo-greentech vooraan. Voor klikhandlers; een component gebruikt useKlanten.
  */
 export function getAllClients(): Client[] {
-  const api = getApiClients();
-  if (isDemoMode() && !api.some((c) => c.id === DEMO_GREENTECH_ID)) {
-    return [{ id: DEMO_GREENTECH_ID, name: DEMO_GREENTECH_NAME, source: "demo" }, ...api];
-  }
-  return api;
+  return alleKlantenUit(stand);
 }
 
+const abonneer = (l: () => void) => { luisteraars.add(l); return () => { luisteraars.delete(l); }; };
+const geenAbonnement = () => () => {};
+const beginStand = () => BEGIN;
+const welGemount = () => true;
+const nietGemount = () => false;
+
 /**
- * Legacy export — returns empty array server-side, API clients client-side.
- * Components should use getAllClients() for reactivity.
+ * De klantenlijst in een component. Tot de mount de begintoestand (zie HYDRATATIE in de kop), daarna
+ * de winkel. Start bij de eerste mount een lading (gedeeld, zie laadKlanten).
  */
-export const clients: Client[] = typeof window === "undefined"
-  ? []
-  : [];
+export function useKlanten(): { stand: KlantenStand; klanten: Client[]; zichtbaar: Client[]; herlaad: () => Promise<void> } {
+  const huidig = useSyncExternalStore(abonneer, klantenStand, beginStand);
+  const gemount = useSyncExternalStore(geenAbonnement, welGemount, nietGemount);
+  useEffect(() => { void laadKlanten(); }, []);
+  const s = gemount ? huidig : BEGIN;
+  const klanten = useMemo(() => (gemount ? alleKlantenUit(s) : []), [s, gemount]);
+  const zichtbaar = useMemo(() => zichtbaarUit(s, klanten), [s, klanten]);
+  return { stand: s, klanten, zichtbaar, herlaad };
+}
+
+function herlaad(): Promise<void> {
+  return laadKlanten({ forceer: true }).then(() => undefined);
+}

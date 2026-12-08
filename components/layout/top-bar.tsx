@@ -1,9 +1,9 @@
 "use client";
 
 import { usePathname } from "next/navigation";
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useSyncExternalStore } from "react";
 import { Bell, AlertTriangle, Info, X, Search, Menu } from "lucide-react";
-import { getAllClients } from "@/lib/clients";
+import { useKlanten } from "@/lib/clients";
 import { ThemaSchakelaar } from "@/components/ui/thema-schakelaar";
 import { CommandPalette } from "./command-palette";
 import { UserMenu } from "./user-menu";
@@ -17,9 +17,18 @@ interface Notification {
   message: string;
 }
 
+const geenAbonnement = () => () => {};
+
 export function TopBar() {
   const pathname = usePathname();
-  const [mounted, setMounted] = useState(false);
+  // Gemount of niet, zonder setState in een effect: op de server en in de hydratatierender false.
+  const mounted = useSyncExternalStore(geenAbonnement, () => true, () => false);
+  // De klantenlijst uit GET /api/klanten (lib/clients.ts). De meldingen hangen aan de sleutel van de
+  // Google-klanten: zodra de lijst geladen is (of verandert) worden ze opnieuw opgehaald.
+  const { klanten } = useKlanten();
+  const gadsKlanten = klanten.filter((c) => c.id.startsWith("gads-"));
+  // JSON: een klantnaam kan een komma of dubbele punt bevatten.
+  const gadsSleutel = gadsKlanten.length ? JSON.stringify(gadsKlanten.map((c) => [c.id, c.name])) : "";
   const [showNotifications, setShowNotifications] = useState(false);
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -32,13 +41,15 @@ export function TopBar() {
   const nieuweChrome = useNieuweChrome(pathname);
 
   useEffect(() => {
-    setMounted(true);
+    if (!gadsSleutel) return;
+    let afgebroken = false;
+    const clients = (JSON.parse(gadsSleutel) as [string, string][]).map(([id, name]) => ({ id, name }));
 
-    // Fetch notifications from overview data
+    // Fetch notifications from overview data. Let op: /api/google-ads/overview leest met de
+    // credentials uit de omgeving (het MCC van het platform). Een klant die een bureau onder zijn
+    // eigen koppeling toevoegde, geeft daar een fout of niets (docs/klantenlijst-per-bureau.md, open vragen).
     async function loadNotifications() {
       try {
-        const clients = getAllClients().filter((c) => c.id.startsWith("gads-"));
-        if (clients.length === 0) return;
 
         const customerIds = clients.map((c) => c.id.replace("gads-", "")).join(",");
         const res = await fetch(`/api/google-ads/overview?customerIds=${customerIds}`);
@@ -89,12 +100,13 @@ export function TopBar() {
           const order = { critical: 0, warning: 1, info: 2 };
           return order[a.severity] - order[b.severity];
         });
-        setNotifications(notifs);
+        if (!afgebroken) setNotifications(notifs);
       } catch { /* ignore */ }
     }
 
     loadNotifications();
-  }, []);
+    return () => { afgebroken = true; };
+  }, [gadsSleutel]);
 
   // Close panel on outside click
   useEffect(() => {
@@ -115,7 +127,7 @@ export function TopBar() {
     if (pathname === "/settings") return "Instellingen";
     if (!mounted) return "Dashboard";
     const clientId = pathname.replace("/client/", "");
-    const client = getAllClients().find((c) => c.id === clientId);
+    const client = klanten.find((c) => c.id === clientId);
     return client?.name || "Dashboard";
   };
 

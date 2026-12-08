@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { useClientHistoricalData, useForecast } from "@/lib/client-data-provider";
 import { computeForecast, jaarprognoseVerhouding, MONTH_LABELS, ytdGerealiseerd, type ForecastPoint } from "@/lib/forecast";
 import { getClientSettings } from "@/lib/client-settings";
-import { getAllClients } from "@/lib/clients";
+import { useKlanten } from "@/lib/clients";
 import { fixMojibake } from "@/lib/analysis/sanitize";
 import { formatRoas, zonderData } from "@/lib/forecast-format";
 import { BRAND_NAME } from "@/lib/branding/brand";
@@ -50,7 +50,8 @@ export function ReportExport({ clientId }: { clientId: string }) {
   const gedeeld = useForecast();
   const forecast = gedeeld ?? computeForecast(data);
   const settings = getClientSettings(clientId);
-  const clientName = getAllClients().find((c) => c.id === clientId)?.name ?? clientId;
+  const { klanten } = useKlanten();
+  const clientName = klanten.find((c) => c.id === clientId)?.name ?? clientId;
 
   const conv = forecast.conversions.kpi;
   const rev = forecast.revenue.kpi;

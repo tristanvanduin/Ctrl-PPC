@@ -124,7 +124,10 @@ Twee critici toetsten de specificatie. Wat klopte, is verwerkt:
 
 De specificatie verwees naar vier open vragen die er niet in stonden. Per vraag de keuze die deze bouw nu maakt:
 
-1. **Een nieuwe klant staat nog niet in de zijbalk, de klantenkiezer en de pagina Klanten.** Die lezen
+1. **OPGELOST op 8 december 2026** (klantenlijst per bureau, `GET /api/klanten`, `docs/klantenlijst-per-bureau.md`):
+   de navigatie en `KanaalKoppelingenSectie` lezen nu `accounts`, per bureau; een nieuwe klant staat na
+   opslaan in de zijbalk en onder Klanten. De oorspronkelijke tekst, voor de geschiedenis:
+   **Een nieuwe klant staat nog niet in de zijbalk, de klantenkiezer en de pagina Klanten.** Die lezen
    `getAllClients()` = `app_settings.api_clients` (platformbreed, zonder bureau), niet `accounts`. Er is geen
    tabel `clients`: `accounts` is de klantentabel. Deze bouw schrijft NIET naar `api_clients` (dat zou klanten
    naar andere bureaus lekken, en "Verbinding testen" overschrijft dat blob). De sectie zegt het na opslaan en

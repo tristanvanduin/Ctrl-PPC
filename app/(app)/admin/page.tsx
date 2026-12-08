@@ -11,7 +11,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { ALL_CLIENTS, ROLES, ROL_LABEL, scopeFor, type Role } from "@/lib/auth/roles";
 import { useAccess } from "@/lib/auth/use-access";
 import { beoordeel, zwaarste, type Licht } from "@/lib/adoptie/stoplicht";
-import { getAllClients, type Client } from "@/lib/clients";
+import { useKlanten } from "@/lib/clients";
 import { Tabel, Kop, KolomKop, Body, Rij, NaamCel, Cel } from "@/components/dashboard/data-table";
 import { SegmentatieBulk } from "@/components/dashboard/segmentatie-bulk";
 import { IndelingenBulk } from "@/components/dashboard/indelingen-bulk";
@@ -549,7 +549,10 @@ function WhitelabelSectie() {
 export default function AdminPage() {
   const access = useAccess();
   const [users, setUsers] = useState<AdminUser[]>([]);
-  const [beurzen, setBeurzen] = useState<Client[]>([]);
+  // De klanten uit GET /api/klanten (lib/clients.ts): bij een bureau-admin alleen die van zijn eigen
+  // bureau, bij het platform alle. Tot 8 december 2026 kwam hier de gedeelde platformlijst, ook voor
+  // de admin van een ander bureau.
+  const { klanten: beurzen } = useKlanten();
   const [agencies, setAgencies] = useState<Agency[]>([]);
   const [laden, setLaden] = useState(true);
   const [melding, setMelding] = useState<string | null>(null);
@@ -593,7 +596,6 @@ export default function AdminPage() {
 
   useEffect(() => {
     void laad();
-    setBeurzen(getAllClients());
     fetch("/api/admin/agencies")
       .then((res) => (res.ok ? res.json() : null))
       .then((data: { agencies?: Agency[] } | null) => setAgencies(data?.agencies ?? []))
@@ -608,13 +610,23 @@ export default function AdminPage() {
 
   // Beurzen die aan iemand zijn toegewezen maar niet (meer) in de lijst staan, blijven
   // zichtbaar. Anders verdwijnt een toewijzing stilletjes uit beeld terwijl hij nog geldt.
-  const beursOpties = useMemo(() => {
-    const bekend = new Map(beurzen.map((c) => [c.id, c.name]));
-    for (const user of users) {
-      for (const id of user.clients) if (!bekend.has(id)) bekend.set(id, `${id} (onbekend)`);
-    }
+  //
+  // Per bureau: een gebruiker van bureau N krijgt alleen de klanten van bureau N als keuze (de server
+  // weigert een klant van een ander bureau toch). Een klant zonder bureau (de client-side demoklant)
+  // valt bij een filter weg. `bureaus` null of leeg: alle klanten in de lijst.
+  const beursOptiesVoor = useCallback((bureaus: readonly string[] | null, toewijzingen: readonly string[]) => {
+    const filter = bureaus && bureaus.length > 0 ? new Set(bureaus) : null;
+    const bekend = new Map(
+      beurzen.filter((c) => !filter || (c.agencyId != null && filter.has(c.agencyId))).map((c) => [c.id, c.name]),
+    );
+    const naam = new Map(beurzen.map((c) => [c.id, c.name]));
+    for (const id of toewijzingen) if (!bekend.has(id)) bekend.set(id, naam.has(id) ? naam.get(id)! : `${id} (onbekend)`);
     return [...bekend.entries()].map(([id, name]) => ({ id, name }));
-  }, [beurzen, users]);
+  }, [beurzen]);
+  const beursOpties = useMemo(
+    () => beursOptiesVoor(inviteAgencyId ? [inviteAgencyId] : null, users.flatMap((u) => u.clients)),
+    [beursOptiesVoor, inviteAgencyId, users],
+  );
 
   const inviteDektAlles = dektAlleBeurzen(inviteRole);
 
@@ -885,7 +897,7 @@ export default function AdminPage() {
                       )
                     ) : (
                       <div className="flex flex-wrap gap-1.5">
-                        {beursOpties.map((beurs) => {
+                        {beursOptiesVoor(user.agencyIds, user.clients).map((beurs) => {
                           const aan = user.clients.includes(beurs.id);
                           return (
                             <button

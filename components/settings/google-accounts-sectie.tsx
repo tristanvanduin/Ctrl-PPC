@@ -17,6 +17,7 @@ import { Button } from "@/components/ui/button";
 import { Uitleg } from "@/components/ui/uitleg";
 import { syncKnopUitkomst, type SyncKnopUitkomst } from "@/lib/sync/sync-knop";
 import { vergeetBronnen } from "@/lib/data-access/bron-cache";
+import { laadKlanten } from "@/lib/clients";
 import type { AccountRegel, KeuzeResultaat } from "@/lib/tenancy/google-accountkeuze";
 import {
   googleIdMetStreepjes, googleStatusLabel, isGeslotenStatus, legeAccountsTekst, opslaanSamenvatting, pastBijZoek,
@@ -225,7 +226,13 @@ export function GoogleAccountsSectie({ openMccKeuze }: { openMccKeuze: boolean }
     const nieuw = alle
       .filter((r) => (r.uitkomst === "toegevoegd" || r.uitkomst === "gekoppeld") && r.clientId)
       .map((r) => ({ clientId: r.clientId!, naam: r.naam ?? r.clientId! }));
-    if (nieuw.length > 0) setNieuweKlanten((oud) => [...oud.filter((k) => !nieuw.some((x) => x.clientId === k.clientId)), ...nieuw]);
+    if (nieuw.length > 0) {
+      setNieuweKlanten((oud) => [...oud.filter((k) => !nieuw.some((x) => x.clientId === k.clientId)), ...nieuw]);
+      // De navigatie leest `accounts` (GET /api/klanten): na een geforceerde herlading staan de nieuwe
+      // klanten in de zijbalk, de kiezers en onder Klanten. forceer start altijd een nieuw verzoek,
+      // dus een lading van vóór de insert wordt niet hergebruikt (lib/clients.ts).
+      void laadKlanten({ forceer: true });
+    }
     setOpslaanBezig(false);
     // Wat niet verstuurd is, blijft gekozen: de gebruiker hoeft het niet opnieuw aan te vinken.
     await laadAccounts(Object.fromEntries(lijst.slice(verstuurd).map((k) => [k.customerId, k.actie])));
@@ -443,10 +450,10 @@ export function GoogleAccountsSectie({ openMccKeuze }: { openMccKeuze: boolean }
         <div className="mt-4 rounded-lg border border-blue-200 bg-blue-50 p-3 text-xs text-brand-blue-ink space-y-2">
           <p>{syncBelofte(nieuweKlanten.length)}</p>
           <p>
-            Nieuwe klanten staan nog niet in de zijbalk en de klantenkiezer; open ze via de link bij het account.
+            Nieuwe klanten staan nu in de zijbalk en onder Klanten.
             <Uitleg label="Uitleg bij de zijbalk" className="ml-1 align-middle">
-              De zijbalk en de klantenkiezer lezen hun lijst nog uit de oude, platformbrede klantenlijst. Die gaat in één
-              keer om, met alle schermen erbij; tot dan vind je een nieuwe klant via deze sectie (Klant: naam).
+              Ze verschijnen bij iedereen van je bureau die alle klanten ziet. Een meekijker ziet een klant pas als een
+              beheerder hem eraan koppelt.
             </Uitleg>
           </p>
           {nieuweKlanten.length <= MAX_SYNC_ALLE && (

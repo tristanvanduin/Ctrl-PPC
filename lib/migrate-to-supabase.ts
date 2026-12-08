@@ -21,21 +21,9 @@ export async function migrateLocalStorageToSupabase(): Promise<{ migrated: strin
     return { migrated: [], skipped: ["Already migrated"] };
   }
 
-  // 1. Migrate API clients list
-  try {
-    const apiClientsRaw = localStorage.getItem("rm-dashboard-api-clients");
-    if (apiClientsRaw) {
-      const clients = JSON.parse(apiClientsRaw);
-      if (Array.isArray(clients) && clients.length > 0) {
-        await dbUpsert("app_settings", null, {
-          key: "api_clients",
-          value: clients,
-          updated_at: new Date().toISOString(),
-        });
-        migrated.push(`api_clients (${clients.length} klanten)`);
-      }
-    }
-  } catch (e) { skipped.push("api_clients: " + String(e)); }
+  // (Stap "API clients list" is weg sinds 8 december 2026: de klantenlijst komt uit `accounts` via
+  // /api/klanten, en een oude localStorage-kopie mocht het gedeelde blob niet meer overschrijven.
+  // De nummering hieronder is de oorspronkelijke.)
 
   // 2. Migrate visible client IDs
   try {

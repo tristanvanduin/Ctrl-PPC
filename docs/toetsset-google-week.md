@@ -47,7 +47,8 @@ laat aanpassen, kost de klant geld.
 ## Hoe de accounts eruitzien
 
 - Veertien accounts, `toets-01` t/m `toets-14`, onder een eigen bureau **Toetsset** (licentie growth).
-  Ze staan niet in de klantenlijst van echte bureaus (de seed raakt `app_settings.api_clients` niet),
+  Ze staan niet in de klantenlijst van echte bureaus (de klantenlijst laat `toets-*` en source `toets` voor iedereen weg: `magKlantInLijst` in
+  `lib/tenancy/klanten.ts`),
   hebben geen klantnummer (de nachtelijke sync slaat ze over) en `sops_enabled` uit (de cron draait ze nooit).
 - Per campagne **dagdata** over ruim dertien maanden (vanaf de 1e van de maand ruim 430 dagen terug, tot
   en met gisteren). Weken (maandag t/m zondag) en maanden zijn sommen van die dagen, nooit een maand

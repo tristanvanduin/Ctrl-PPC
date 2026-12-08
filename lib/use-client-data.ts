@@ -1,7 +1,6 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { getAllClients, type Client } from "./clients";
 import { type ClientHistoricalData } from "./types";
 import { googleDataUitAntwoord, googleKlantnummer, type GoogleAntwoord } from "./api/adapter";
 import { maakZaadbak, type Zaad } from "./overzicht/zaadbak";

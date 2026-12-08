@@ -13,8 +13,9 @@
 //     de open punten en het geheugen van de vorige meeleest.
 // Het weigert alles wat niet precies toets-NN is, een bureau met die slug maar een andere naam, en een
 // toets-id dat al bij een ander bureau hangt; die controles lopen voordat er iets geschreven wordt.
-// app_settings.api_clients (de klantenlijst in de browser, voor iedereen) raakt het NIET: de
-// toets-accounts horen niet in de lijsten van echte bureaus.
+// De toets-accounts horen niet in de lijsten van echte bureaus: de klantenlijst laat toets-* en source
+// "toets" voor iedereen weg (magKlantInLijst in lib/tenancy/klanten.ts). app_settings.api_clients raakt
+// dit script niet; dat blob wordt in de app ook niet meer gelezen.
 //
 // IDEMPOTENT: per toets-id eerst wissen, dan schrijven, dan de projectie naar fact_core opnieuw
 // opbouwen (eerst de oude weg, zoals de demo-seed: lib/demo/projectie-opruimen.ts).

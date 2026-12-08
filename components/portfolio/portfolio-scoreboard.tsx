@@ -4,8 +4,7 @@ import { AANDACHT_YOY_PCT, PORTFOLIO_BEREIK, STIP_LEGENDA, gezondheidStip, portf
 import { useState, useEffect, useRef } from "react";
 import { Loader2, TrendingUp, TrendingDown, ArrowRight } from "lucide-react";
 import Link from "next/link";
-import { getVisibleClients } from "@/lib/visible-clients";
-import { type Client } from "@/lib/clients";
+import { useKlanten, type Client } from "@/lib/clients";
 import { PeriodProvider, usePeriod, type PeriodState } from "@/lib/period/period-context";
 import { PeriodSelector } from "@/components/dashboard/period-selector";
 import { formatRange, formatMonth, periodeOpEind, resolveComparison, vensterEindMaand } from "@/lib/period/period-range";
@@ -288,10 +287,23 @@ function PortfolioScoreboardBody() {
   // bezoek, en bij een andere periode alleen opnieuw snijden.
   const demoData = useRef<Promise<ClientHistoricalData | null> | null>(null);
 
+  // De klanten uit GET /api/klanten (lib/clients.ts). Het effect hangt aan de SLEUTEL van de lijst
+  // (de inhoud, als tekst) en aan `klaar`, niet aan de stand zelf: een nieuwe stand met dezelfde
+  // klanten start geen nieuwe ronde. Zolang de lijst laadt, haalt het scorebord alleen de demo op
+  // (in demo-modus staat die er direct); zonder demo blijft het op "laden" staan in plaats van een
+  // lege, geladen tabel te tonen. Let op: /api/google-ads/overview leest met de credentials uit de
+  // omgeving (het MCC van het platform). Een klant die een bureau onder zijn eigen koppeling
+  // toevoegde, krijgt daar een foutrij of geen cijfers (docs/klantenlijst-per-bureau.md, open vragen).
+  const { stand: klantenStand, zichtbaar } = useKlanten();
+  const klantenSleutel = JSON.stringify(zichtbaar);
+  const klaar = klantenStand.status !== "laden";
+
   useEffect(() => {
     // Een antwoord dat binnenkomt nadat de periode alweer veranderd is, hoort niet in beeld.
     let actueel = true;
-    const visible = getVisibleClients();
+    const visible = JSON.parse(klantenSleutel) as Client[];
+    const heeftDemo = visible.some((c) => c.id === DEMO_GREENTECH_ID);
+    if (!klaar && !heeftDemo) return;
     setClients(visible);
 
     // De demo-klant via de client-data-route (zie haalDemoData); de rest via de overview.
@@ -306,7 +318,7 @@ function PortfolioScoreboardBody() {
       });
     }
 
-    const gadsClients = visible.filter((c) => c.id.startsWith("gads-"));
+    const gadsClients = klaar ? visible.filter((c) => c.id.startsWith("gads-")) : [];
     let accounts: Promise<AccountOverview[] | null> = Promise.resolve([]);
     if (gadsClients.length > 0) {
       const customerIds = gadsClients.map((c) => c.id.replace("gads-", "")).join(",");
@@ -340,7 +352,7 @@ function PortfolioScoreboardBody() {
       })
       .finally(() => { if (actueel) setLoading(false); });
     return () => { actueel = false; };
-  }, [periode.preset, periode.comparison, periode.range.start, periode.range.end, periode.compareRange?.start, periode.compareRange?.end]);
+  }, [periode.preset, periode.comparison, periode.range.start, periode.range.end, periode.compareRange?.start, periode.compareRange?.end, klantenSleutel, klaar]);
 
   function handleSort(col: typeof sortBy) {
     if (sortBy === col) {

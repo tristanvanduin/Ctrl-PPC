@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Search, ListChecks, LayoutGrid, Settings, Terminal, Building2, Radar, Crown } from "lucide-react";
-import { getVisibleClients } from "@/lib/visible-clients";
+import { useKlanten } from "@/lib/clients";
 import { useAccess } from "@/lib/auth/use-access";
 import { godViewToegangInBrowser, GOD_VIEW_PAD } from "@/lib/auth/god-view-toegang";
 
@@ -63,8 +63,9 @@ export function CommandPalette() {
     }
   }, [open]);
 
+  const { zichtbaar } = useKlanten();
   const items: Item[] = useMemo(() => {
-    const clientItems: Item[] = getVisibleClients().map((c) => ({
+    const clientItems: Item[] = zichtbaar.map((c) => ({
       id: c.id,
       label: c.name,
       sub: "Klant",
@@ -72,7 +73,7 @@ export function CommandPalette() {
       icon: Building2,
     }));
     return [...staticItems(godView), ...clientItems];
-  }, [godView]);
+  }, [godView, zichtbaar]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
