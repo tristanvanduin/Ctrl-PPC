@@ -100,7 +100,11 @@ export const BETAALSCHAKELAARS: readonly Betaalschakelaar[] = [
     soort: "kosten",
     reden: "automatische analyses kosten AI-tegoed en het account telt mee in de prijs; aanzetten alleen het platform, uitzetten het bureau zelf via /api/tenancy/sop-dekking",
     schrijfroutes: [{ bestand: "app/api/tenancy/sop-dekking/route.ts", handlers: ["POST"], toets: "sopsSchakelBesluit" }],
-    serverschrijvers: [],
+    // Geen nieuwe schakelweg: de Google-accountkeuze maakt een klant aan en zet de kolom daarbij altijd
+    // UIT (de standaard van de kolom is aan). Hij staat hier omdat de test elke schrijver op accounts eist.
+    serverschrijvers: [
+      { bestand: "lib/tenancy/google-accountkeuze.ts", reden: "maakt een klant aan vanuit de Google-accountkeuze, altijd met sops_enabled: false (uit); aanzetten blijft alleen het platform" },
+    ],
   },
   {
     id: "credits",

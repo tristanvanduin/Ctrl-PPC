@@ -7,6 +7,8 @@ import { Uitleg } from "@/components/ui/uitleg";
 import { AgencyBrandingSection } from "@/components/dashboard/agency-branding-section";
 import { KoppelingKaart, type KoppelingWeergave } from "@/components/settings/koppeling-kaart";
 import { KanaalKoppelingenSectie } from "@/components/settings/kanaal-koppelingen-sectie";
+import { GoogleAccountsSectie } from "@/components/settings/google-accounts-sectie";
+import { leesMccUitkomst, mccBanner, mccKeuzeOpenNaKoppelen } from "@/lib/tenancy/google-accountkeuze-tekst";
 import type { Provider } from "@/lib/tenancy/koppelingen";
 import { getAllClients, saveApiClients, type Client } from "@/lib/clients";
 import { getVisibleClientIds, setVisibleClientIds } from "@/lib/visible-clients";
@@ -645,7 +647,12 @@ export default function SettingsPage() {
   const [testingMeta, setTestingMeta] = useState(false);
   const [googleResult, setGoogleResult] = useState<string | null>(null);
   const [metaResult, setMetaResult] = useState<string | null>(null);
-  const [oauthBanner, setOauthBanner] = useState<{ soort: "ok" | "fout"; tekst: string } | null>(null);
+  const [oauthBanner, setOauthBanner] = useState<{ soort: "ok" | "let_op" | "fout"; tekst: string; naarGoogleAccounts?: boolean } | null>(null);
+  // Na de Google-callback (google_mcc=kiezen/onbekend/vorige_onbereikbaar) staat de MCC-keuze open.
+  // Gelezen bij de eerste render, vóór het effect hieronder de querystring weghaalt; geen setState in
+  // dat effect erbij. Bij SSR is er geen window: dan dicht (de sectie rendert pas na het laden).
+  const [openMccKeuze] = useState(() =>
+    typeof window !== "undefined" && mccKeuzeOpenNaKoppelen(leesMccUitkomst(new URLSearchParams(window.location.search).get("google_mcc"))));
 
   const refetchStatus = useCallback(() => {
     fetch("/api/connections")
@@ -663,7 +670,12 @@ export default function SettingsPage() {
     const succes = params.get("oauth_success") as Provider | null;
     const foutParam = params.get("oauth_error");
     if (succes && succes in OAUTH_PROVIDER_LABEL) {
-      setOauthBanner({ soort: "ok", tekst: `${OAUTH_PROVIDER_LABEL[succes]} is verbonden.` });
+      // Google Ads: de tekst zegt wat er met het MCC gebeurde (lib/tenancy/google-accountkeuze.ts) en
+      // linkt naar de accountkeuze; op 390 px staat die sectie ver onder de banner.
+      const google = succes === "google_ads" ? mccBanner(leesMccUitkomst(params.get("google_mcc"))) : null;
+      setOauthBanner(google
+        ? { soort: google.let_op ? "let_op" : "ok", tekst: google.tekst, naarGoogleAccounts: true }
+        : { soort: "ok", tekst: `${OAUTH_PROVIDER_LABEL[succes]} is verbonden.` });
     } else if (foutParam) {
       // Niet zomaar op de eerste underscore splitsen: "google_analytics" en "search_console"
       // bevatten er zelf een. Match tegen de langste bekende providernaam die vooraan past.
@@ -674,7 +686,8 @@ export default function SettingsPage() {
       setOauthBanner({ soort: "fout", tekst: `${label}: koppelen is niet gelukt (${foutParam}). Probeer het opnieuw.` });
     }
     if (succes || foutParam) {
-      window.history.replaceState({}, "", window.location.pathname);
+      // De hash blijft staan (#google-accounts).
+      window.history.replaceState({}, "", window.location.pathname + window.location.hash);
     }
   }, [refetchStatus]);
 
@@ -720,6 +733,10 @@ export default function SettingsPage() {
     setTestingMeta(false);
   }
 
+  // Dezelfde regel als isActief in KoppelingKaart: actief, met token, niet kapot.
+  const googleKoppeling = status?.koppelingen.google_ads ?? null;
+  const googleActief = googleKoppeling?.status === "actief" && googleKoppeling.heeftToken && !googleKoppeling.opnieuwKoppelen;
+
   if (loading) {
     return (
       <div className="flex items-center justify-center py-20">
@@ -742,9 +759,14 @@ export default function SettingsPage() {
 
       {oauthBanner && (
         <div className={`px-4 py-3 rounded-lg border text-sm ${
-          oauthBanner.soort === "ok" ? "bg-green-50 border-green-200 text-green-800" : "bg-red-50 border-red-200 text-red-800"
+          oauthBanner.soort === "ok" ? "bg-green-50 border-green-200 text-green-800"
+            : oauthBanner.soort === "let_op" ? "bg-amber-50 border-amber-200 text-amber-800"
+            : "bg-red-50 border-red-200 text-red-800"
         }`}>
           {oauthBanner.tekst}
+          {oauthBanner.naarGoogleAccounts && (
+            <a href="#google-accounts" className="mt-1 block font-semibold underline">Naar accounts kiezen</a>
+          )}
         </div>
       )}
 
@@ -783,6 +805,15 @@ export default function SettingsPage() {
                 Verbinding testen
               </Button>
               {googleResult && <p className="text-xs text-green-800 mt-2">{googleResult}</p>}
+              <a href="#google-accounts" className="mt-2 block text-xs font-semibold text-brand-blue-ink underline">MCC en accounts kiezen</a>
+              <p className="mt-1 text-micro text-muted-foreground">
+                Klanten van je bureau kies je onder Google Ads-accounts hieronder.
+                <Uitleg label="Uitleg bij Verbinding testen" className="ml-1 align-middle">
+                  &ldquo;Verbinding testen&rdquo; gebruikt de koppeling van het platform, niet die van je bureau, en
+                  maakt geen klanten van je bureau aan. Welke accounts klanten worden en welk MCC geldt, kies je in de
+                  sectie Google Ads-accounts.
+                </Uitleg>
+              </p>
             </div>
           }
           envFallback={
@@ -914,6 +945,9 @@ export default function SettingsPage() {
           }
         />
       </div>
+
+      {/* ── Google Ads: MCC en accounts van het bureau (lib/tenancy/google-accountkeuze.ts) ── */}
+      {googleActief && <GoogleAccountsSectie openMccKeuze={openMccKeuze} />}
 
       {/* ── Kanaalkoppelingen per klant (Meta / LinkedIn / Microsoft) ─────── */}
       <KanaalKoppelingenSectie />

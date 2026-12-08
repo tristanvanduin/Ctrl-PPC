@@ -43,6 +43,10 @@ indienen met een uitleg die niet klopt met wat de reviewer ziet, is de snelste a
    "Gekoppeld via OAuth" zonder accountregel.
    **Oplossing:** de MCC- en accountkeuze bouwen (externalId zetten, accounts per bureau vastleggen),
    óf in de tekst alleen beloven wat er is. Deel A is hieronder al zonder "kiezen hun MCC" geschreven.
+   **In code gebouwd op 8 december 2026** (branch `wt/google-mcc-keuze`): het MCC na koppelen, de
+   accountkeuze in Instellingen (sectie Google Ads-accounts) en de eerste sync; zie
+   `docs/google-accountkeuze.md`. Live nog niet bewezen met een echt bureau; tot dan blijft dit punt
+   open, en Deel A en de video blijven zoals ze zijn.
 
 3. **Alleen de sync gebruikt het bureautoken.** `/api/sync` en `/api/sync/cron` gebruiken
    `credentialsVoorBureau`; deze routes gebruiken het env-token van het platform:

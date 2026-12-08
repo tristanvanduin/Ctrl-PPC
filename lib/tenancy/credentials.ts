@@ -68,6 +68,15 @@ function productDeel(): { clientId: string; clientSecret: string; developerToken
 }
 
 /**
+ * Of de product-eigen sleutels (OAuth-client id en secret) er zijn. Zonder die geeft
+ * credentialsVoorBureau null, ook voor een bureau met een gezonde koppeling; wie dat verschil aan
+ * een gebruiker moet uitleggen ("opnieuw verbinden" helpt dan niet), vraagt het hier eerst.
+ */
+export function googleProductsleutelsAanwezig(): boolean {
+  return productDeel() !== null;
+}
+
+/**
  * De credentials zoals ze vandaag zijn: alles uit de omgeving.
  *
  * Blijft bestaan voor paden zonder bureau-context (het backfill-script, een handmatige aanroep)

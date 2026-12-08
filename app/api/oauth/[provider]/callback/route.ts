@@ -14,7 +14,8 @@ import { getAuthUser } from "@/lib/auth/server";
 import { can } from "@/lib/auth/roles";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { OAUTH_PROVIDERS } from "@/lib/tenancy/oauth-providers";
-import { bewaarKoppeling, markeerKoppelingFout, type Provider } from "@/lib/tenancy/koppelingen";
+import { bewaarKoppeling, leesKoppeling, markeerKoppelingFout, type Provider } from "@/lib/tenancy/koppelingen";
+import { bepaalMccNaKoppelen, type MccUitkomst } from "@/lib/tenancy/google-accountkeuze";
 import { exchangeAuthCode } from "@/lib/api/google-oauth";
 import { exchangeMetaAuthCode } from "@/lib/api/meta-oauth";
 import { bewaarMetaKoppeling } from "@/lib/meta/gegevensverwijdering";
@@ -142,6 +143,12 @@ export async function GET(req: NextRequest, context: { params: Promise<{ provide
       return res;
     }
 
+    // Google Ads: het MCC dat er al stond, gaat mee in bewaarKoppeling. Die schrijft external_id altijd
+    // (`?? null`), dus zonder dit wiste elke herkoppeling het MCC stil; zelfde werkwijze als
+    // lib/tenancy/kanaal-credentials.ts. Andere providers: ongewijzigd, geen externalId.
+    const vorigeMcc = provider === "google_ads"
+      ? (await leesKoppeling(supabase, agencyId, "google_ads"))?.externalId ?? null
+      : null;
     const opgeslagen = await bewaarKoppeling(supabase, {
       agencyId,
       provider,
@@ -149,9 +156,29 @@ export async function GET(req: NextRequest, context: { params: Promise<{ provide
       scopes,
       expiresAt,
       connectedBy: user.id,
+      ...(provider === "google_ads" ? { externalId: vorigeMcc } : {}),
     });
     if (!opgeslagen.ok) {
       const res = settingsRedirect(origin, `oauth_error=${provider}_opslaan_mislukt`);
+      res.cookies.delete(`oauth_state_${provider}`);
+      return res;
+    }
+
+    if (provider === "google_ads") {
+      // Het MCC na koppelen (lib/tenancy/google-accountkeuze.ts). Een fout hier is NOOIT een mislukte
+      // koppeling: het token staat al in de kluis. bepaalMccNaKoppelen verwerpt zelf niet, en deze
+      // eigen try/catch houdt het ook dan buiten de catch hieronder (die zet de rij op 'fout').
+      // Met meer dan één bureau slaat hij over: de keuze hoort bij één bureau, zie toegangGoogleAccountkeuze.
+      // Dan een eigen uitkomst: de sectie geeft die gebruiker een 409, dus de banner vraagt niet om te kiezen.
+      let mcc: MccUitkomst = user.agencyIds.length === 1 ? "onbekend" : "meer_bureaus";
+      if (user.agencyIds.length === 1) {
+        try {
+          mcc = await bepaalMccNaKoppelen(supabase, agencyId, vorigeMcc);
+        } catch {
+          mcc = "onbekend";
+        }
+      }
+      const res = settingsRedirect(origin, `oauth_success=${provider}&google_mcc=${mcc}`);
       res.cookies.delete(`oauth_state_${provider}`);
       return res;
     }

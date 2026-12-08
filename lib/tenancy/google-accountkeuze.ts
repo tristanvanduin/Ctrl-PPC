@@ -1,0 +1,661 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+import type { AuthUser } from "@/lib/auth/server";
+import { can, canAccessClient, type ClientScope } from "@/lib/auth/roles";
+import { klantIdVanGoogleKlant } from "@/lib/auth/klanttoegang";
+import {
+  accountsOnderManager, isGeslotenFout, klantGegevens, toegankelijkeKlanten,
+  type GoogleAdsCredentials, type GoogleKlantKeuze,
+} from "@/lib/api/google-ads";
+import { isGeslotenStatus } from "./google-accountkeuze-tekst";
+import { credentialsVoorBureau, googleProductsleutelsAanwezig } from "./credentials";
+import { leesKoppeling, zetKoppelingExternId } from "./koppelingen";
+
+// ============================================================================
+// GOOGLE ADS: HET MCC EN DE ACCOUNTS VAN EEN BUREAU KIEZEN (blokkade 2 van de verificatie)
+// ============================================================================
+//
+// docs/google-verificatie-aanvraag.md, "Status: nog niet indienen", punt 2: na een OAuth-koppeling
+// stond het MCC nergens (externalId leeg, alleen scripts/koppel-byo.ts zette het), er was geen scherm
+// om MCC en accounts te kiezen, en geen route in de app schreef naar `accounts`. De sync leest juist
+// die tabel (lib/tenancy/klanten.ts, synckandidaten). Een echt bureau kon na koppelen dus niets
+// synchroniseren. Deze module is de keten:
+//
+//   (a) na koppelen (app/api/oauth/[provider]/callback): bepaalMccNaKoppelen kijkt met het NIEUWE
+//       bureautoken welke managers (MCC's) de login rechtstreeks ziet en zet het MCC als dat zonder
+//       twijfel kan; anders kiest de gebruiker in Instellingen (wijzigMcc). Geen MCC (een los
+//       account) is ook een keuze: external_id null.
+//   (b) Instellingen, sectie "Google Ads-accounts" (components/settings/google-accounts-sectie.tsx):
+//       leesAccountsVoorKeuze toont de accounts onder het MCC (customer_client, geen managers), en
+//       verwerkAccountKeuzes legt ze vast in `accounts` voor HET EIGEN bureau: als nieuwe klant, of
+//       aan de bestaande rij gads-<id> zonder account. Routes: /api/connections/google-ads/mcc en
+//       /api/connections/google-ads/accounts.
+//   (c) daarna synchroniseert de nachtcron ze vanzelf (synckandidaten: source google-ads met
+//       external_id); "Nu synchroniseren" gebruikt de bestaande POST /api/sync per klant.
+//
+// ── DE REGELS DIE HIER VASTLIGGEN ───────────────────────────────────────────
+//
+// Toegang (toegangGoogleAccountkeuze): recht connection:manage (admin en it); viewer, beurs_manager,
+// brand_strateeg en performance_marketeer niet. Het bureau is user.agencyIds[0] uit de sessie, nooit
+// uit het verzoek. Een gebruiker met MEER dan één bureau krijgt 409: bepaalScope leest user_agencies
+// zonder volgorde, dus "het eerste" bureau kan per verzoek een ander zijn, en hier volgen blijvende
+// inserts uit. (Live op 8 december 2026: geen enkele gebruiker in meer dan één bureau.)
+//
+// Credentials (bureauGoogleCredentials): alleen die van de BUREAUKOPPELING. Een terugval op de omgeving
+// (het platformtoken) telt als "geen bureaukoppeling": een bureaulijst ophalen met het token van het
+// platform zou de accounts van het platform-MCC aan dit bureau tonen.
+//
+// Eén klant is één Google Ads-account. `accounts.client_id` is uniek (accounts_client_id_key), en een
+// Google-klant heet altijd gads-<klantnummer> (klantIdVanGoogleKlant; de topbalk, het scorebord, de
+// feed en googleKlantnummer leiden klantnummer en klant-id uit elkaar af). De browser stuurt bij
+// "koppelen aan bestaande klant" dus GEEN klant-id: het doel is altijd gads-<id>, en dat kan alleen
+// een eigen rij zonder account zijn. In de praktijk bestaat die rij vandaag niet (alle 70 live rijen
+// hebben een external_id, een nieuw bureau heeft er geen): de keuze is er voor de vorm en voor een
+// rij die het platform zo aanmaakt, en verschijnt vandaag nooit.
+//
+// Twee bureaus, één account: een account dat bij een ANDER bureau staat (client_id gads-<id> of
+// external_id <id>), wordt geweigerd ("ander_bureau"), niet verplaatst, en de melding noemt dat bureau
+// niet. Botsen twee bureaus tegelijk op de unieke sleutel (23505), dan leest de server de rij opnieuw.
+// Wie het eerst komt, legt het account vast; vrijgeven is een platformhandeling (SQL door de
+// platformbeheerder: de rij van het verkeerde bureau verwijderen, met zijn klantdata; er is geen knop).
+// Geaccepteerd risico: ook een login met alleen leestoegang tot een account kan het vastleggen. De UI
+// vraagt daarom een bevestiging met het aantal vóór "Alle nieuwe accounts toevoegen". Open vraag voor
+// de eigenaar (docs/google-accountkeuze.md, open vraag 5): een vrijgeefroute alleen voor de
+// platformbeheerder, of eerst de toegang van de login tot het account controleren.
+//
+// Een gesloten account (CANCELED, CLOSED) staat wel in de lijst, maar wordt nooit toegevoegd of
+// gekoppeld ("gesloten"): Google geeft op elke query CUSTOMER_NOT_ENABLED, de klant zou elke nacht
+// falen en het account bleef voorgoed vastgelegd. SUSPENDED kan wel: lezen werkt daar.
+//
+// De server vertrouwt alleen zijn eigen VERSE lijst: een klantnummer uit de browser dat niet onder het
+// huidige MCC (of de login) staat, wordt geweigerd ("niet_onder_mcc"). Zonder MCC telt de VOLLEDIGE
+// lijst van listAccessibleCustomers (alleIds), niet alleen de eerste 100 die bekeken zijn: Google
+// garandeert geen volgorde, dus een account uit de lijst van het scherm kan bij het opslaan buiten de
+// 100 vallen; dat id wordt dan gericht opgevraagd (klantGegevens). Hetzelfde geldt voor een MCC
+// buiten de eerste 100 (wijzigMcc; het scherm laat het id dan intypen).
+//
+// Licentie: er bestaat geen maximum aantal accounts (lib/marketing/tiers.ts: "geen cap op accounts";
+// de SOP-dekking is een dekking voor automatische analyses, geen cap). Wel krijgt elke nieuwe rij
+// sops_enabled false: de kolom staat standaard aan, en "aanzetten alleen het platform" (besluit 7
+// december 2026) zou anders via een insert omzeild worden. Daarom staat dit bestand als serverschrijver
+// van de schakelaar sops in lib/auth/betaalschakelaars.ts: de test eist elke schrijver op `accounts`;
+// het gedrag van de schakelaar verandert niet (dit bestand schrijft hem alleen uit).
+//
+// ── HET MCC NA KOPPELEN: NOOIT EEN VORIG MCC WISSEN ──────────────────────────
+//
+// credentialsVoorBureau gebruikt external_id als login-customer-id voor ALLE Google-syncs van het
+// bureau. Een automatische wijziging na koppelen raakt dus elke bestaande klant, en de handmatige weg
+// (wijzigMcc) eist voor precies dat geval een bevestiging (nietBereikbaar). Daarom schrijft de callback
+// ALLEEN in het ene geval zonder twijfel: er stond geen MCC, het bureau heeft nog geen eigen
+// Google-klanten, de lijst is volledig (niet afgekapt, niets overgeslagen) en er is precies één
+// manager. Een vorig MCC dat de nieuwe login niet (rechtstreeks) ziet, blijft staan
+// ("vorige_onbereikbaar"); het scherm zegt het en laat kiezen. Zie besluitMcc.
+//
+// ── WAT HIER BEWUST NIET GEBEURT ────────────────────────────────────────────
+//
+// De zijbalk, de klantenkiezer, de pagina Klanten en KanaalKoppelingenSectie lezen hun klantenlijst
+// nog uit app_settings.api_clients (lib/clients.ts, getAllClients), niet uit `accounts`; zie de kop van
+// lib/tenancy/klanten.ts. Dat spoor hoort in één keer om, met de schermen erbij. Deze bouw schrijft dus
+// NIET naar dat platformbrede blob (het kent geen bureau, en er schrijven lekt klanten naar andere
+// bureaus); een toegevoegde klant is bereikbaar via de link in de sectie, en de UI zegt dat.
+
+export type MccUitkomst = "onbekend" | "behouden" | "automatisch" | "geen" | "kiezen" | "vorige_onbereikbaar" | "meer_bureaus";
+
+/** De waarden die de callback in `google_mcc=` zet. Vast, zodat er nooit een id of fout in de URL komt. */
+export const MCC_UITKOMSTEN: readonly MccUitkomst[] = ["onbekend", "behouden", "automatisch", "geen", "kiezen", "vorige_onbereikbaar", "meer_bureaus"];
+
+export const GOOGLE_ID = /^\d{10}$/;
+
+/** "123-456-7890" -> "1234567890", of null als het geen 10 cijfers zijn. */
+export function normaliseerGoogleId(v: unknown): string | null {
+  if (typeof v !== "string" && typeof v !== "number") return null;
+  const kaal = String(v).trim().replace(/-/g, "");
+  return GOOGLE_ID.test(kaal) ? kaal : null;
+}
+
+/**
+ * Het MCC-besluit na koppelen. Puur. `managers` = de rechtstreeks toegankelijke klanten met
+ * customer.manager = true. `heeftKlanten` = het bureau heeft al eigen Google-klanten met een
+ * external_id. `onvolledig` = de lijst is afgekapt of er is een klant overgeslagen (een GESLOTEN klant
+ * telt niet: CUSTOMER_NOT_ENABLED is zeker geen bruikbaar MCC; zie toegankelijkeKlanten).
+ *
+ *   vorige staat in managers                          -> behouden, niets schrijven
+ *   vorige gezet, niet in managers, lijst onvolledig  -> onbekend, niets schrijven (hij kan erbuiten vallen)
+ *   vorige gezet, niet in managers                    -> vorige_onbereikbaar, niets schrijven (nooit wissen)
+ *   geen vorige, lijst onvolledig                     -> kiezen, niets schrijven
+ *   geen vorige, 0 managers                           -> geen, niets schrijven (null is al null)
+ *   geen vorige, 1 manager, nog geen eigen klanten    -> automatisch, external_id = die manager
+ *   geen vorige, anders                               -> kiezen, niets schrijven
+ */
+export function besluitMcc(
+  vorige: string | null,
+  managers: readonly string[],
+  opties: { heeftKlanten?: boolean; onvolledig?: boolean } = {},
+): { uitkomst: MccUitkomst; schrijf: { externalId: string } | null } {
+  const { heeftKlanten = false, onvolledig = false } = opties;
+  if (vorige) {
+    if (managers.includes(vorige)) return { uitkomst: "behouden", schrijf: null };
+    return { uitkomst: onvolledig ? "onbekend" : "vorige_onbereikbaar", schrijf: null };
+  }
+  if (onvolledig) return { uitkomst: "kiezen", schrijf: null };
+  if (managers.length === 0) return { uitkomst: "geen", schrijf: null };
+  if (managers.length === 1 && !heeftKlanten) return { uitkomst: "automatisch", schrijf: { externalId: managers[0] } };
+  return { uitkomst: "kiezen", schrijf: null };
+}
+
+// ── Toegang ──────────────────────────────────────────────────────────────────
+
+export type ToegangUitkomst =
+  | { ok: true; agencyId: string; scope: ClientScope }
+  | { ok: false; status: 400 | 401 | 403 | 409; error: string };
+
+export function toegangGoogleAccountkeuze(user: AuthUser | null): ToegangUitkomst {
+  if (!user) return { ok: false, status: 401, error: "Niet ingelogd" };
+  if (!can(user.role, "connection:manage")) {
+    return { ok: false, status: 403, error: "Je hebt geen recht om koppelingen te beheren." };
+  }
+  if (user.agencyIds.length === 0) return { ok: false, status: 400, error: "Geen bureau aan deze gebruiker gekoppeld" };
+  if (user.agencyIds.length > 1) {
+    return {
+      ok: false, status: 409,
+      error: "Je account hoort bij meer dan één bureau. Accounts kiezen kan alleen met een account van één bureau; neem contact op met support.",
+    };
+  }
+  return { ok: true, agencyId: user.agencyIds[0], scope: user.scope };
+}
+
+// ── Credentials van de bureaukoppeling ───────────────────────────────────────
+
+export type BureauCredUitkomst =
+  | { ok: true; credentials: GoogleAdsCredentials; mcc: string | null }
+  | { ok: false; status: 409 | 503; reden: "geen_bureaukoppeling" | "koppeling_kapot" | "geen_productsleutels"; error: string };
+
+export async function bureauGoogleCredentials(db: SupabaseClient, agencyId: string): Promise<BureauCredUitkomst> {
+  // Eerst de productsleutels: zonder die geeft credentialsVoorBureau ook null, en dan zou de melding
+  // "opnieuw verbinden" zeggen terwijl dat niets oplost.
+  if (!googleProductsleutelsAanwezig()) {
+    return { ok: false, status: 503, reden: "geen_productsleutels", error: "De Google-productsleutels ontbreken op de server. Neem contact op met support." };
+  }
+  const cred = await credentialsVoorBureau(db, agencyId);
+  if (cred && cred.bron === "bureau") {
+    const mcc = normaliseerGoogleId(cred.credentials.managerCustomerId ?? "");
+    return { ok: true, credentials: cred.credentials, mcc };
+  }
+  const koppeling = await leesKoppeling(db, agencyId, "google_ads");
+  if (koppeling && koppeling.status !== "ingetrokken") {
+    return { ok: false, status: 409, reden: "koppeling_kapot", error: "De Google Ads-koppeling van het bureau moet opnieuw verbonden worden." };
+  }
+  // Geen rij, een ingetrokken rij, of een terugval op de omgeving: NOOIT het platformtoken gebruiken.
+  return { ok: false, status: 409, reden: "geen_bureaukoppeling", error: "Verbind Google Ads eerst met het eigen bureauaccount (knop hierboven)." };
+}
+
+// ── Veilige foutmelding ─────────────────────────────────────────────────────
+
+/**
+ * Een Google-fout zonder de ruwe tekst (die kan tokens, e-mailadressen of klantnamen bevatten). Alleen
+ * een witte lijst: de HTTP-code, de status in hoofdletters en de errorCode-waarden in hoofdletters.
+ * Vorm: "Google Ads-fout 403 PERMISSION_DENIED USER_PERMISSION_DENIED". Hoogstens 200 tekens.
+ */
+export function veiligeGoogleFout(e: unknown): string {
+  if (!(e instanceof Error)) return "Google Ads-fout (onbekend)";
+  const m = e.message;
+  const delen: string[] = [];
+  const voeg = (s: string | undefined) => { if (s && !delen.includes(s)) delen.push(s); };
+  if (/token refresh failed/i.test(m)) {
+    voeg("token vernieuwen mislukt");
+    if (/invalid_grant/.test(m)) voeg("invalid_grant");
+  }
+  voeg(m.match(/\((\d{3})\)/)?.[1]);
+  const stroom = m.match(/\(stream (\d{1,3})\)/)?.[1];
+  if (stroom) voeg(`stream ${stroom}`);
+  for (const x of m.matchAll(/"status"\s*:\s*"([A-Z][A-Z_]{2,60})"/g)) voeg(x[1]);
+  const naStroom = m.match(/\(stream \d{1,3}\):\s*([A-Z][A-Z_]{2,60})\b/)?.[1];
+  voeg(naStroom);
+  for (const x of m.matchAll(/"errorCode"\s*:\s*\{\s*"\w{1,60}"\s*:\s*"([A-Z][A-Z_]{2,60})"/g)) voeg(x[1]);
+  if (delen.length === 0) return "Google Ads-fout (onbekend)";
+  return `Google Ads-fout ${delen.join(" ")}`.slice(0, 200);
+}
+
+// ── Lezen ───────────────────────────────────────────────────────────────────
+
+export interface GoogleLijstDeps {
+  /** Standaard bureauGoogleCredentials. */
+  credentials?: (db: SupabaseClient, agencyId: string) => Promise<BureauCredUitkomst>;
+  /**
+   * Standaard toegankelijkeKlanten. `alleIds` (de volledige lijst), `onbekeken` (de ids na de eerste
+   * 100) en `gesloten` mogen ontbreken.
+   */
+  lijst?: (credentials: GoogleAdsCredentials) => Promise<{
+    klanten: GoogleKlantKeuze[]; afgekapt: boolean; overgeslagen: number; gesloten?: number; alleIds?: string[]; onbekeken?: string[];
+  }>;
+  /** Standaard klantGegevens: één rechtstreeks toegankelijke klant, voor een id buiten de eerste 100. */
+  enkele?: (credentials: GoogleAdsCredentials, customerId: string) => Promise<GoogleKlantKeuze | null>;
+  /** Standaard accountsOnderManager. */
+  onderManager?: (credentials: GoogleAdsCredentials, managerId: string) => Promise<GoogleKlantKeuze[]>;
+}
+
+interface AccountRij { client_id: string; name: string | null; agency_id: string | null; external_id: string | null }
+
+/** Eén leesactie per blok van 100: alle rijen met client_id gads-<id> of external_id <id>. Gooit bij een fout. */
+async function rijenVoorIds(db: SupabaseClient, ids: readonly string[]): Promise<AccountRij[]> {
+  const uit: AccountRij[] = [];
+  for (let i = 0; i < ids.length; i += 100) {
+    // De ids zijn al op 10 cijfers getoetst (normaliseerGoogleId): veilig in een PostgREST-filter.
+    const blok = ids.slice(i, i + 100).filter((id) => GOOGLE_ID.test(id));
+    if (blok.length === 0) continue;
+    const { data, error } = await db.from("accounts")
+      .select("client_id, name, agency_id, external_id")
+      .or(`client_id.in.(${blok.map((id) => klantIdVanGoogleKlant(id)).join(",")}),external_id.in.(${blok.join(",")})`);
+    if (error) throw new Error("accounts lezen mislukt");
+    uit.push(...((data ?? []) as AccountRij[]));
+  }
+  return uit;
+}
+
+/** De eigen Google-klanten van het bureau met een external_id. Gooit bij een fout. */
+async function eigenGoogleKlanten(db: SupabaseClient, agencyId: string): Promise<{ clientId: string; naam: string; externId: string }[]> {
+  const { data, error } = await db.from("accounts")
+    .select("client_id, name, external_id")
+    .eq("agency_id", agencyId).eq("source", "google-ads").not("external_id", "is", null);
+  if (error) throw new Error("accounts lezen mislukt");
+  return ((data ?? []) as AccountRij[])
+    .filter((r) => (r.external_id ?? "").trim() !== "")
+    .map((r) => ({ clientId: r.client_id, naam: r.name ?? r.client_id, externId: String(r.external_id).replace(/\D/g, "") }));
+}
+
+const leeg = (v: string | null | undefined) => (v ?? "").trim() === "";
+
+export type AccountStand = "nieuw" | "klant_zonder_account" | "gekoppeld" | "conflict" | "ander_bureau";
+export interface AccountRegel extends GoogleKlantKeuze {
+  stand: AccountStand;
+  /** Alleen voor een rij van het EIGEN bureau; nooit iets van een ander bureau. */
+  klant: { clientId: string; naam: string } | null;
+}
+
+/**
+ * De stand van één account tegen de bestaande rijen. `conflict`: een eigen rij gads-<id> die al een
+ * ANDER account draagt (tegen de invariant in; alleen met de hand te herstellen).
+ */
+function standVan(id: string, rijen: readonly AccountRij[], agencyId: string): { stand: AccountStand; klant: AccountRegel["klant"] } {
+  const clientId = klantIdVanGoogleKlant(id);
+  const raak = rijen.filter((r) => r.client_id === clientId || String(r.external_id ?? "").replace(/\D/g, "") === id);
+  if (raak.some((r) => r.agency_id !== agencyId)) return { stand: "ander_bureau", klant: null };
+  const metAccount = raak.find((r) => String(r.external_id ?? "").replace(/\D/g, "") === id);
+  if (metAccount) return { stand: "gekoppeld", klant: { clientId: metAccount.client_id, naam: metAccount.name ?? metAccount.client_id } };
+  const opId = raak.find((r) => r.client_id === clientId);
+  if (opId && leeg(opId.external_id)) return { stand: "klant_zonder_account", klant: { clientId: opId.client_id, naam: opId.name ?? opId.client_id } };
+  if (opId) return { stand: "conflict", klant: { clientId: opId.client_id, naam: opId.name ?? opId.client_id } };
+  return { stand: "nieuw", klant: null };
+}
+
+const STAND_VOLGORDE: Record<AccountStand, number> = { nieuw: 0, klant_zonder_account: 1, gekoppeld: 2, conflict: 3, ander_bureau: 4 };
+
+export type AccountsLezing =
+  | { ok: true; mcc: string | null; accounts: AccountRegel[]; afgekapt: boolean; overgeslagen: number; gesloten: number }
+  | { ok: false; status: 409 | 500 | 502 | 503; error: string; reden?: string };
+
+type AccountsLezingIntern =
+  | (Extract<AccountsLezing, { ok: true }> & { credentials: GoogleAdsCredentials; buitenIds: ReadonlySet<string> })
+  | Extract<AccountsLezing, { ok: false }>;
+
+/** Ids uit de volledige lijst zonder bekeken uitkomst (buiten de eerste 100, of gesloten/overgeslagen). */
+function nietBekeken(alleIds: readonly string[] | undefined, bekeken: readonly GoogleKlantKeuze[]): Set<string> {
+  const gezien = new Set(bekeken.map((k) => k.customerId));
+  return new Set((alleIds ?? []).filter((id) => GOOGLE_ID.test(id) && !gezien.has(id)));
+}
+
+/**
+ * De accounts om uit te kiezen: met MCC de customer_client-rijen eronder (manager = false, alle
+ * niveaus en statussen), zonder MCC de rechtstreeks toegankelijke niet-managers. Met per account zijn
+ * stand tegen `accounts`. Een fout van Google is een 502 met een veilige melding.
+ */
+export async function leesAccountsVoorKeuze(db: SupabaseClient, agencyId: string, deps: GoogleLijstDeps = {}): Promise<AccountsLezing> {
+  const uit = await leesAccountsIntern(db, agencyId, deps);
+  if (!uit.ok) return uit;
+  // Nooit de credentials of de ruwe id-lijst naar buiten.
+  const { mcc, accounts, afgekapt, overgeslagen, gesloten } = uit;
+  return { ok: true, mcc, accounts, afgekapt, overgeslagen, gesloten };
+}
+
+async function leesAccountsIntern(db: SupabaseClient, agencyId: string, deps: GoogleLijstDeps): Promise<AccountsLezingIntern> {
+  const cred = await (deps.credentials ?? bureauGoogleCredentials)(db, agencyId);
+  if (!cred.ok) return { ok: false, status: cred.status, error: cred.error, reden: cred.reden };
+
+  let lijst: GoogleKlantKeuze[];
+  let afgekapt = false;
+  let overgeslagen = 0;
+  let gesloten = 0;
+  let buitenIds = new Set<string>();
+  try {
+    if (cred.mcc) {
+      lijst = await (deps.onderManager ?? accountsOnderManager)(cred.credentials, cred.mcc);
+    } else {
+      const t = await (deps.lijst ?? toegankelijkeKlanten)(cred.credentials);
+      lijst = t.klanten;
+      afgekapt = t.afgekapt;
+      overgeslagen = t.overgeslagen;
+      gesloten = t.gesloten ?? 0;
+      buitenIds = nietBekeken(t.alleIds, t.klanten);
+    }
+  } catch (e) {
+    return { ok: false, status: 502, error: `Google Ads gaf geen accountlijst: ${veiligeGoogleFout(e)}. Probeer het later opnieuw.` };
+  }
+  lijst = lijst.filter((k) => !k.isManager && GOOGLE_ID.test(k.customerId));
+
+  let rijen: AccountRij[];
+  try {
+    rijen = await rijenVoorIds(db, lijst.map((k) => k.customerId));
+  } catch {
+    return { ok: false, status: 500, error: "De klanten van het bureau konden niet gelezen worden." };
+  }
+
+  const accounts: AccountRegel[] = lijst.map((k) => ({ ...k, ...standVan(k.customerId, rijen, agencyId) }));
+  accounts.sort((a, b) =>
+    STAND_VOLGORDE[a.stand] - STAND_VOLGORDE[b.stand]
+    || Number(b.status === "ENABLED") - Number(a.status === "ENABLED")
+    || a.naam.localeCompare(b.naam, "nl"));
+  return { ok: true, mcc: cred.mcc, accounts, afgekapt, overgeslagen, gesloten, credentials: cred.credentials, buitenIds };
+}
+
+export type MccLezing =
+  | {
+      ok: true;
+      mcc: string | null;
+      /** Staat het gezette MCC in de lijst van rechtstreeks toegankelijke managers? Null zonder MCC. */
+      mccInLijst: boolean | null;
+      managers: { customerId: string; naam: string }[];
+      aantalRechtstreeks: number;
+      afgekapt: boolean;
+      overgeslagen: number;
+      gesloten: number;
+    }
+  | { ok: false; status: 409 | 502 | 503; error: string; reden?: string };
+
+/** Het huidige MCC en de managers waaruit te kiezen is. */
+export async function leesMccKeuze(db: SupabaseClient, agencyId: string, deps: GoogleLijstDeps = {}): Promise<MccLezing> {
+  const cred = await (deps.credentials ?? bureauGoogleCredentials)(db, agencyId);
+  if (!cred.ok) return { ok: false, status: cred.status, error: cred.error, reden: cred.reden };
+  try {
+    const t = await (deps.lijst ?? toegankelijkeKlanten)(cred.credentials);
+    const managers = t.klanten.filter((k) => k.isManager).map((k) => ({ customerId: k.customerId, naam: k.naam }));
+    // Een MCC buiten de eerste 100 staat wel in de lijst van Google, alleen niet bekeken: dat is geen
+    // "staat niet in de lijst". Alleen ECHT buiten de 100 (`onbekeken`), niet nietBekeken: daar zitten
+    // ook de gesloten en overgeslagen ids binnen de 100 in, en een gesloten MCC is wel degelijk weg
+    // (anders verdwijnt de waarschuwing en geeft de accountlijst een 502 "probeer later opnieuw").
+    const buiten = new Set((t.onbekeken ?? []).filter((id) => GOOGLE_ID.test(id)));
+    return {
+      ok: true,
+      mcc: cred.mcc,
+      mccInLijst: cred.mcc ? managers.some((m) => m.customerId === cred.mcc) || buiten.has(cred.mcc) : null,
+      managers,
+      aantalRechtstreeks: t.klanten.length,
+      afgekapt: t.afgekapt,
+      overgeslagen: t.overgeslagen,
+      gesloten: t.gesloten ?? 0,
+    };
+  } catch (e) {
+    return { ok: false, status: 502, error: `Google Ads gaf geen accountlijst: ${veiligeGoogleFout(e)}. Probeer het later opnieuw.` };
+  }
+}
+
+// ── Na koppelen ─────────────────────────────────────────────────────────────
+
+export interface NaKoppelenDeps extends GoogleLijstDeps {
+  /** Tijdsbudget in ms; standaard 8000. Daarna "onbekend", en er START geen schrijfactie meer. */
+  budgetMs?: number;
+  /** Standaard zetKoppelingExternId. */
+  zet?: typeof zetKoppelingExternId;
+}
+
+/**
+ * Het MCC na een geslaagde OAuth-koppeling. VERWERPT NOOIT: elke fout (Google, database, kluis) wordt
+ * "onbekend", want een fout hier is nooit een mislukte koppeling (het token staat al in de kluis) en de
+ * callback zou hem anders als koppelfout op de rij zetten (markeerKoppelingFout: status 'fout', en de
+ * nachtsync stopt). Na het budget START er geen schrijfactie meer, ook niet als de lijst later alsnog
+ * binnenkomt. Een schrijfactie die vóór het budget begon, kan erna nog afronden: dan is de uitkomst
+ * "onbekend" terwijl het MCC wel staat. Daarom zegt de banner bij "onbekend" "kijk na", niet "kies", en
+ * leest de sectie de echte stand opnieuw (GET mcc).
+ */
+export async function bepaalMccNaKoppelen(
+  db: SupabaseClient,
+  agencyId: string,
+  vorige: string | null,
+  deps: NaKoppelenDeps = {},
+): Promise<MccUitkomst> {
+  let verlopen = false;
+  let wekker: ReturnType<typeof setTimeout> | undefined;
+  const werk = (async (): Promise<MccUitkomst> => {
+    const cred = await (deps.credentials ?? bureauGoogleCredentials)(db, agencyId);
+    if (!cred.ok) return "onbekend";
+    const t = await (deps.lijst ?? toegankelijkeKlanten)(cred.credentials);
+    const managers = t.klanten.filter((k) => k.isManager).map((k) => k.customerId);
+    // Alleen nodig voor het ene geval waarin er geschreven kan worden. Een leesfout gooit, en dat is
+    // "onbekend": bij twijfel niets schrijven.
+    const heeftKlanten = !vorige && managers.length === 1 && !t.afgekapt && t.overgeslagen === 0
+      ? (await eigenGoogleKlanten(db, agencyId)).length > 0
+      : false;
+    const besluit = besluitMcc(vorige ? (normaliseerGoogleId(vorige) ?? vorige) : null, managers, {
+      // Een gesloten klant (t.gesloten) maakt de lijst niet onvolledig: zie besluitMcc.
+      heeftKlanten, onvolledig: t.afgekapt || t.overgeslagen > 0,
+    });
+    if (!besluit.schrijf) return besluit.uitkomst;
+    if (verlopen) return "onbekend";
+    const res = await (deps.zet ?? zetKoppelingExternId)(db, agencyId, "google_ads", besluit.schrijf.externalId);
+    return res.ok ? besluit.uitkomst : "onbekend";
+  })().catch((): MccUitkomst => "onbekend");
+  const budget = new Promise<MccUitkomst>((klaar) => {
+    wekker = setTimeout(() => { verlopen = true; klaar("onbekend"); }, deps.budgetMs ?? 8000);
+  });
+  try {
+    return await Promise.race([werk, budget]);
+  } catch {
+    return "onbekend";
+  } finally {
+    if (wekker) clearTimeout(wekker);
+  }
+}
+
+// ── MCC wijzigen (Instellingen) ─────────────────────────────────────────────
+
+export type MccWijziging =
+  | { ok: true; mcc: string | null }
+  | { ok: false; status: 400 | 409 | 500 | 502 | 503; error: string; reden?: string; nietBereikbaar?: { clientId: string; naam: string }[] };
+
+/**
+ * Zet het MCC (of null: geen MCC). `mcc` moet null zijn of een manager uit de VERSE lijst. Klanten
+ * van dit bureau die onder de nieuwe keuze niet meer bereikbaar zijn, geven een 409 met
+ * `nietBereikbaar`, tenzij `bevestig`.
+ */
+export async function wijzigMcc(
+  db: SupabaseClient,
+  agencyId: string,
+  mcc: string | null,
+  bevestig: boolean,
+  deps: GoogleLijstDeps & { zet?: typeof zetKoppelingExternId } = {},
+): Promise<MccWijziging> {
+  const cred = await (deps.credentials ?? bureauGoogleCredentials)(db, agencyId);
+  if (!cred.ok) return { ok: false, status: cred.status, error: cred.error, reden: cred.reden };
+
+  let bereikbaar: Set<string>;
+  try {
+    const t = await (deps.lijst ?? toegankelijkeKlanten)(cred.credentials);
+    const managers = t.klanten.filter((k) => k.isManager).map((k) => k.customerId);
+    const buiten = nietBekeken(t.alleIds, t.klanten);
+    if (mcc !== null && !managers.includes(mcc)) {
+      // Buiten de eerste 100 (Google garandeert geen volgorde): gericht opvragen en eisen dat het een
+      // manager is. Wat niet in de volledige lijst staat, of geen manager is, blijft geweigerd.
+      const enkel = buiten.has(mcc) ? await (deps.enkele ?? klantGegevens)(cred.credentials, mcc) : null;
+      if (!enkel?.isManager) {
+        return { ok: false, status: 400, error: "Dit MCC staat niet in de lijst die Google voor deze login teruggeeft, of het is geen MCC." };
+      }
+    }
+    const onder = mcc
+      ? await (deps.onderManager ?? accountsOnderManager)(cred.credentials, mcc)
+      : t.klanten.filter((k) => !k.isManager);
+    bereikbaar = new Set(onder.map((k) => k.customerId));
+    // Zonder MCC: wat buiten de eerste 100 valt, is ook rechtstreeks bereikbaar.
+    if (mcc === null) for (const id of buiten) bereikbaar.add(id);
+  } catch (e) {
+    return { ok: false, status: 502, error: `Google Ads gaf geen accountlijst: ${veiligeGoogleFout(e)}. Probeer het later opnieuw.` };
+  }
+
+  let eigen: { clientId: string; naam: string; externId: string }[];
+  try {
+    eigen = await eigenGoogleKlanten(db, agencyId);
+  } catch {
+    return { ok: false, status: 500, error: "De klanten van het bureau konden niet gelezen worden." };
+  }
+  const nietBereikbaar = eigen.filter((k) => !bereikbaar.has(k.externId)).map((k) => ({ clientId: k.clientId, naam: k.naam }));
+  if (nietBereikbaar.length > 0 && !bevestig) {
+    return {
+      ok: false, status: 409, nietBereikbaar,
+      error: "Deze klanten vallen niet onder de nieuwe keuze; de synchronisatie van deze klanten gaat dan elke nacht mis.",
+    };
+  }
+  const res = await (deps.zet ?? zetKoppelingExternId)(db, agencyId, "google_ads", mcc);
+  if (!res.ok) return { ok: false, status: 500, error: "Het MCC kon niet opgeslagen worden." };
+  return { ok: true, mcc };
+}
+
+// ── Keuzes vastleggen ───────────────────────────────────────────────────────
+
+export type KeuzeActie = "nieuw" | "bestaand" | "overslaan";
+export interface AccountKeuze { customerId: string; actie: KeuzeActie }
+
+export const MAX_KEUZES = 200;
+const ACTIES: readonly KeuzeActie[] = ["nieuw", "bestaand", "overslaan"];
+
+/**
+ * De body van de POST: `{ keuzes: [{ customerId, actie }] }`, 1 tot 200 keuzes, elk id 10 cijfers (met
+ * of zonder streepjes), actie uit de vaste set, geen id twee keer. Andere velden (een agency_id, een
+ * clientId) worden NIET overgenomen: het bureau komt uit de sessie, het klant-id uit het klantnummer.
+ */
+export function valideerKeuzes(body: unknown): { ok: true; keuzes: AccountKeuze[] } | { ok: false; error: string } {
+  const lijst = (body && typeof body === "object" ? (body as { keuzes?: unknown }).keuzes : undefined);
+  if (!Array.isArray(lijst) || lijst.length === 0) return { ok: false, error: "Geen keuzes meegestuurd" };
+  if (lijst.length > MAX_KEUZES) return { ok: false, error: `Hoogstens ${MAX_KEUZES} keuzes per keer` };
+  const keuzes: AccountKeuze[] = [];
+  const gezien = new Set<string>();
+  for (const k of lijst) {
+    const ruw = (k && typeof k === "object" ? k : {}) as { customerId?: unknown; actie?: unknown };
+    const id = normaliseerGoogleId(ruw.customerId);
+    if (!id) return { ok: false, error: "Een klantnummer is geen 10 cijfers" };
+    if (typeof ruw.actie !== "string" || !(ACTIES as readonly string[]).includes(ruw.actie)) {
+      return { ok: false, error: "Onbekende actie" };
+    }
+    if (gezien.has(id)) return { ok: false, error: "Een klantnummer staat er twee keer in" };
+    gezien.add(id);
+    keuzes.push({ customerId: id, actie: ruw.actie as KeuzeActie });
+  }
+  return { ok: true, keuzes };
+}
+
+export type KeuzeUitkomst = "toegevoegd" | "gekoppeld" | "al_gekoppeld" | "overgeslagen"
+  | "ander_bureau" | "niet_onder_mcc" | "klant_bezet" | "gesloten" | "fout";
+
+export interface KeuzeResultaat { customerId: string; uitkomst: KeuzeUitkomst; clientId?: string; naam?: string; melding?: string }
+
+export type KeuzeVerwerking =
+  | { ok: true; resultaten: KeuzeResultaat[] }
+  | { ok: false; status: 409 | 500 | 502 | 503; error: string; reden?: string };
+
+/** De naam van een nieuwe klant: de Google-naam, getrimd, hoogstens 200 tekens, anders het klant-id. */
+function klantnaam(naam: string, clientId: string): string {
+  const n = naam.trim().slice(0, 200);
+  return n || clientId;
+}
+
+/**
+ * Legt de keuzes vast in `accounts`, alleen voor ctx.agencyId. Per keuze een uitkomst; een fout bij de
+ * ene stopt de andere niet. Zie de kop van dit bestand voor de regels.
+ */
+export async function verwerkAccountKeuzes(
+  db: SupabaseClient,
+  ctx: { agencyId: string; scope: ClientScope },
+  keuzes: readonly AccountKeuze[],
+  deps: GoogleLijstDeps = {},
+): Promise<KeuzeVerwerking> {
+  const lezing = await leesAccountsIntern(db, ctx.agencyId, deps);
+  if (!lezing.ok) return { ok: false, status: lezing.status, error: lezing.error, reden: lezing.reden };
+  const perId = new Map(lezing.accounts.map((a) => [a.customerId, a]));
+  // Zonder MCC: ids uit de volledige lijst die deze keer niet bij de eerste 100 zaten.
+  const buiten = lezing.buitenIds;
+
+  const resultaten: KeuzeResultaat[] = [];
+  for (const keuze of keuzes) {
+    const { customerId } = keuze;
+    if (keuze.actie === "overslaan") { resultaten.push({ customerId, uitkomst: "overgeslagen" }); continue; }
+    let account = perId.get(customerId);
+    if (!account && buiten.has(customerId)) {
+      try {
+        const k = await (deps.enkele ?? klantGegevens)(lezing.credentials, customerId);
+        if (k && !k.isManager && k.customerId === customerId) {
+          account = { ...k, ...standVan(customerId, await rijenVoorIds(db, [customerId]), ctx.agencyId) };
+        }
+      } catch (e) {
+        resultaten.push(isGeslotenFout(e) ? { customerId, uitkomst: "gesloten" } : { customerId, uitkomst: "fout", melding: "Google gaf dit account niet" });
+        continue;
+      }
+    }
+    if (!account) { resultaten.push({ customerId, uitkomst: "niet_onder_mcc" }); continue; }
+    const clientId = klantIdVanGoogleKlant(customerId);
+
+    if (account.stand === "ander_bureau") { resultaten.push({ customerId, uitkomst: "ander_bureau" }); continue; }
+    if (account.stand === "gekoppeld") {
+      resultaten.push({ customerId, uitkomst: "al_gekoppeld", clientId: account.klant?.clientId, naam: account.klant?.naam });
+      continue;
+    }
+    if (account.stand === "conflict") { resultaten.push({ customerId, uitkomst: "klant_bezet" }); continue; }
+    // Gesloten: niet toevoegen en niet koppelen (zie de kop). Na de standen, zodat een al gekoppeld
+    // gesloten account gewoon "al_gekoppeld" blijft.
+    if (isGeslotenStatus(account.status)) { resultaten.push({ customerId, uitkomst: "gesloten" }); continue; }
+
+    // Een eigen rij gads-<id> zonder account: "nieuw" wordt dan "bestaand", want een tweede rij kan niet.
+    const actie: KeuzeActie = account.stand === "klant_zonder_account" ? "bestaand" : keuze.actie;
+
+    if (actie === "bestaand") {
+      if (account.stand !== "klant_zonder_account" || !canAccessClient(ctx.scope, clientId)) {
+        resultaten.push({ customerId, uitkomst: "klant_bezet" });
+        continue;
+      }
+      try {
+        const { data, error } = await db.from("accounts")
+          .update({ external_id: customerId, source: "google-ads" })
+          .eq("agency_id", ctx.agencyId).eq("client_id", clientId)
+          .or("external_id.is.null,external_id.eq.")
+          .select("client_id");
+        if (error) { resultaten.push({ customerId, uitkomst: "fout", melding: "Opslaan mislukt" }); continue; }
+        if (!Array.isArray(data) || data.length === 0) { resultaten.push({ customerId, uitkomst: "klant_bezet" }); continue; }
+        resultaten.push({ customerId, uitkomst: "gekoppeld", clientId, naam: account.klant?.naam });
+      } catch {
+        resultaten.push({ customerId, uitkomst: "fout", melding: "Opslaan mislukt" });
+      }
+      continue;
+    }
+
+    // actie === "nieuw", stand === "nieuw"
+    const naam = klantnaam(account.naam, clientId);
+    try {
+      const { error } = await db.from("accounts").insert({
+        agency_id: ctx.agencyId, client_id: clientId, name: naam,
+        source: "google-ads", external_id: customerId, sops_enabled: false,
+      });
+      if (!error) { resultaten.push({ customerId, uitkomst: "toegevoegd", clientId, naam }); continue; }
+      if ((error as { code?: string }).code === "23505") {
+        // Twee bureaus (of twee tabbladen) tegelijk: opnieuw lezen en eerlijk zeggen wie hem heeft.
+        const opnieuw = standVan(customerId, await rijenVoorIds(db, [customerId]), ctx.agencyId);
+        if (opnieuw.stand === "gekoppeld") {
+          resultaten.push({ customerId, uitkomst: "al_gekoppeld", clientId: opnieuw.klant?.clientId, naam: opnieuw.klant?.naam });
+        } else if (opnieuw.stand === "ander_bureau") {
+          resultaten.push({ customerId, uitkomst: "ander_bureau" });
+        } else {
+          resultaten.push({ customerId, uitkomst: "klant_bezet" });
+        }
+        continue;
+      }
+      resultaten.push({ customerId, uitkomst: "fout", melding: "Opslaan mislukt" });
+    } catch {
+      resultaten.push({ customerId, uitkomst: "fout", melding: "Opslaan mislukt" });
+    }
+  }
+  return { ok: true, resultaten };
+}

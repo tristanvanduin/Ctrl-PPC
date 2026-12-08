@@ -218,6 +218,7 @@ const SCHRIJVERS_SCHAKELTABELLEN: Record<string, Record<string, string>> = {
   },
   accounts: {
     "app/api/tenancy/sop-dekking/route.ts": "de schrijfroute van sops_enabled; sopsSchakelBesluit vóór de update (T2c)",
+    "lib/tenancy/google-accountkeuze.ts": "nieuwe klant of externe id vanuit de Google-accountkeuze, alleen het eigen bureau; sops_enabled altijd false",
   },
   client_settings: {
     "app/api/admin/full-branding/route.ts": "de schrijfroute van full_branding_enabled; vereisPlatform eerst (T2a)",
@@ -275,6 +276,16 @@ function schrijftSchakeltabel(bron: string): Set<string> {
       }
     }
   }
+}
+
+// T2h De Google-accountkeuze maakt klanten aan, maar zet automatische analyses nooit aan: precies één
+// vermelding van de kolom in de bron (zonder commentaar), en dat is de letterlijke false in de insert.
+{
+  const bron = zonderCommentaar(lees("lib/tenancy/google-accountkeuze.ts"));
+  const treffers = [...bron.matchAll(/sops_enabled/g)];
+  check("T2h google-accountkeuze noemt sops_enabled precies één keer", treffers.length === 1, String(treffers.length));
+  check("T2h en dat is sops_enabled: false", /\bsops_enabled\s*:\s*false\b/.test(bron));
+  check("T2h nooit met true of een variabele", !/sops_enabled\s*:(?!\s*false\b)/.test(bron));
 }
 
 // T2e Een schakelaartabel staat alleen in WRITABLE_TABLES als al zijn schakelaarkolommen verboden zijn.
