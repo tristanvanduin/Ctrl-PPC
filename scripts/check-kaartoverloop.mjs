@@ -176,7 +176,12 @@ async function main() {
   const gewijzigd = await p.evaluate(() => {
     const kop = [...document.querySelectorAll("h2")].find((h) =>
       /Voortgang trajectdoelen/i.test(h.textContent || ""));
-    const raster = kop?.parentElement?.querySelector("div.grid");
+    // Omhoog lopen tot het blok dat het raster als kind heeft: sinds de i-ronde (8 december 2026) staat
+    // de kop in een eigen kopregel en is kop.parentElement niet meer het blok met het raster. Een vaste
+    // ouder-sprong brak dan de zelftest ("kon de kaarten niet vinden") zonder dat er iets mis was.
+    let blok = kop?.parentElement ?? null;
+    while (blok && !blok.querySelector(":scope > div.grid")) blok = blok.parentElement;
+    const raster = blok?.querySelector(":scope > div.grid");
     let n = 0;
     for (const kaart of raster?.children ?? []) {
       const wrapper = kaart.firstElementChild;

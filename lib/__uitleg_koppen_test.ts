@@ -11,7 +11,7 @@
 
 import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
-import { createElement } from "react";
+import { createElement, type ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Sectie, Deelkop } from "../components/ui/sectie";
 import { CollapsiblePanel } from "../components/ui/disclosure";
@@ -39,10 +39,10 @@ function knopInKnop(html: string): boolean {
 
 console.log("Sectie");
 {
-  const html = renderToStaticMarkup(createElement(Sectie, { titel: "Gezondheid", uitleg: UITLEG, children: "x" }));
+  const html = renderToStaticMarkup(createElement(Sectie, { titel: "Gezondheid", uitleg: UITLEG } as ComponentProps<typeof Sectie>, "x"));
   check("de i staat in de h2, direct na de titel", /<h2[^>]*>Gezondheid<button[^>]*aria-label="Uitleg bij Gezondheid"/.test(html), html);
   check("de uitlegtekst staat niet zichtbaar in de kop", !html.includes(UITLEG), html);
-  const kaal = renderToStaticMarkup(createElement(Sectie, { titel: "Gezondheid", bijschrift: "Kort label", children: "x" }));
+  const kaal = renderToStaticMarkup(createElement(Sectie, { titel: "Gezondheid", bijschrift: "Kort label" } as ComponentProps<typeof Sectie>, "x"));
   check("zonder uitleg: geen knop, het bijschrift blijft", !kaal.includes("<button") && kaal.includes("Kort label"), kaal);
 }
 
@@ -62,9 +62,9 @@ for (const compact of [false, true]) {
   const naam = compact ? "compact" : "gewoon";
   const props = {
     id: "proef", title: "Maandprestaties", subtitle: "28 dagen", uitleg: UITLEG as string | undefined,
-    meta: createElement("span", { "data-venster": "vast" }, "laatste 28 dagen"), children: "inhoud", compact,
+    meta: createElement("span", { "data-venster": "vast" }, "laatste 28 dagen"), compact,
   };
-  const html = renderToStaticMarkup(createElement(CollapsiblePanel, props));
+  const html = renderToStaticMarkup(createElement(CollapsiblePanel, props as ComponentProps<typeof CollapsiblePanel>, "inhoud"));
   check(`${naam}: de i staat direct na de titel`, /<h3[^>]*>Maandprestaties<\/h3><button[^>]*aria-label="Uitleg bij Maandprestaties"/.test(html), html);
   check(`${naam}: geen knop in een knop`, !knopInKnop(html), html);
   check(`${naam}: de open/dicht-knop heeft de titel als naam en houdt aria-expanded`,
@@ -78,7 +78,7 @@ for (const compact of [false, true]) {
     !!metaSpan && /(^|\s)relative(\s|$)/.test(metaSpan[1]) && /(^|\s)z-10(\s|$)/.test(metaSpan[1]), html);
   check(`${naam}: het vensterlabel staat in die wrapper`, !!metaSpan && metaSpan[2].includes('data-venster="vast"'), html);
   check(`${naam}: de pijl staat niet in die wrapper (de pijl blijft de knop klappen)`, !!metaSpan && !metaSpan[2].includes("<svg"), html);
-  const kaal = renderToStaticMarkup(createElement(CollapsiblePanel, { ...props, uitleg: undefined }));
+  const kaal = renderToStaticMarkup(createElement(CollapsiblePanel, { ...props, uitleg: undefined } as ComponentProps<typeof CollapsiblePanel>, "inhoud"));
   check(`${naam}: zonder uitleg ligt er niets boven een laag (er is er geen)`, !kaal.includes("z-10"), kaal);
   check(`${naam}: zonder uitleg is de kop zelf de knop, met titel en ondertitel erin`,
     /^<div[^>]*><button type="button" aria-expanded="true" aria-controls="paneel-proef" class=/.test(kaal)
@@ -100,13 +100,13 @@ for (const pad of ["components/ui/sectie.tsx", "components/ui/disclosure.tsx"]) 
 console.log("De i: een popover, geen tooltip");
 {
 
-  const html = renderToStaticMarkup(createElement(Uitleg, { label: "Uitleg bij Proef", children: UITLEG }));
+  const html = renderToStaticMarkup(createElement(Uitleg, { label: "Uitleg bij Proef" } as ComponentProps<typeof Uitleg>, UITLEG));
   check("Uitleg: een knop met aria-label", /^<button type="button"[^>]*aria-label="Uitleg bij Proef"/.test(html), html);
   // aria-expanded en aria-haspopup zet base-ui pas na het laden in de browser (de controle daar eist
   // ze); op de server is de klik-trigger te herkennen aan zijn merkteken.
   check("Uitleg: een klik-trigger (tik en klik wisselen open/dicht)", /data-base-ui-click-trigger=""/.test(html), html);
   check("Uitleg: dicht staat de tekst niet in de opmaak", !html.includes(UITLEG), html);
-  const kop = renderToStaticMarkup(createElement(UitlegKop, { uitleg: UITLEG, children: "Kolom" }));
+  const kop = renderToStaticMarkup(createElement(UitlegKop, { uitleg: UITLEG } as ComponentProps<typeof UitlegKop>, "Kolom"));
   check("UitlegKop: dezelfde knop, met de kop als tekst", /^<button type="button"[^>]*data-base-ui-click-trigger=""[^>]*>Kolom<\/button>$/.test(kop), kop);
 
   const bron = lees("components/ui/uitleg.tsx");
