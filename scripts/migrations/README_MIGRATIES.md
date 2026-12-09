@@ -105,6 +105,10 @@ registreert elke toegepaste migratie met checksum in schema_migrations.
   per bureau, met akkoord eigenaar). Haalt het leesrecht van authenticated op app_settings weg: na die bouw leest
   geen browsercode de tabel nog (alle lezers service-role, inventaris in de kop). Vóór de deploy draaien maakt
   de zijbalk van de oude code leeg.
+- 128 second_opinion_context: NIET GEDRAAID (klaargezet 8 december 2026, kwaliteitsronde Second Opinion). Voegt
+  de nullable kolom `context` (jsonb) toe aan second_opinion_runs: venster, bronstatus en volledigheid van een run.
+  Zonder 128 slaat de route de run op zonder context (tweede update), en mist alleen een later opnieuw gemaakte
+  PDF de vensterregel. Draaien pas met akkoord van de eigenaar; terugdraaien staat in de kop.
 
 ## De volgorde bij de O1-deploy
 

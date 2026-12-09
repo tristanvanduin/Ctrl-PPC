@@ -75,6 +75,9 @@ export function auditFindingsToHypotheses(
   for (const f of findings) {
     const effectiveScore = f.overrideScore ?? f.score;
     if (effectiveScore !== "Onvoldoende") continue;
+    // Een punt dat op een mislukte of niet opgehaalde bron rust, is geen bevinding (bronnen.ts).
+    // Alleen een mens die het punt zelf heeft beoordeeld (override), maakt er alsnog een van.
+    if (f.bronFout && !f.isOverridden) continue;
 
     const rationale = (f.overrideComments ?? f.comments ?? "").trim();
     const impact = impactToScore(f.impact);
@@ -289,8 +292,15 @@ export async function saveProposalsReplacingPending(
 export async function saveAuditFindingsAsHypotheses(
   supabase: SupabaseClient,
   findings: AuditRowResult[],
-  opts: { clientId: string; analysisId: string }
+  opts: { clientId: string; analysisId: string; onvolledig?: boolean }
 ): Promise<number> {
+  // Een onvolledige run (een kernbron mislukte, AuditRunContext.onvolledig) raakt de wachtrij niet:
+  // niet aanvullen en ook niet de voorstellen van een eerdere, volledige run wegvegen. Op 8 december
+  // 2026 zette een run met een 429 zeven voorstellen klaar, waarvan minstens vier op die fout rustten.
+  if (opts.onvolledig) {
+    logger.info(`[second_opinion] Onvolledige run voor ${opts.clientId}: geen voorstellen geschreven, de wachtrij blijft zoals hij was.`);
+    return 0;
+  }
   const rows = auditFindingsToHypotheses(findings, opts);
   return saveProposalsReplacingPending(supabase, opts.clientId, "second_opinion", rows);
 }

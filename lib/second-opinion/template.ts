@@ -4,7 +4,7 @@
  * Derived from the Second Opinion Template spreadsheet.
  * Two modes:
  *   - "quick" = shortlist (10 Low Hanging Fruit items)
- *   - "full"  = longlist  (all 45 items across 9 categories)
+ *   - "full"  = longlist  (all items across 9 categories, incl. de meetcontrole #50)
  */
 
 // ── Types ──────────────────────────────────────────────────────────────────
@@ -105,23 +105,31 @@ export const AUDIT_TEMPLATE: TemplateRow[] = [
   { id: 42, section: "Settings", controlPoint: "Zijn er plaatsingen / contentvormen uitgesloten? (irrelevante / gevoelige)", impact: "Midden", complexity: "Simpel", isShortlist: true, supportStatus: "partial", dataSources: ["ads_campaign_metadata"] },
   { id: 43, section: "Settings", controlPoint: "Is de Locatie targeting logisch en correct ingesteld?", impact: "Hoog", complexity: "Simpel", isShortlist: true, supportStatus: "supported", dataSources: ["getCampaignLocationTargets"] },
   { id: 44, section: "Settings", controlPoint: "Zijn alle belangrijke accounts gekoppeld (GA4, GMC, My Business, etc.)?", impact: "Hoog", complexity: "Simpel", isShortlist: false, supportStatus: "partial", dataSources: ["ads_campaign_metadata"] },
-  { id: 45, section: "Settings", controlPoint: "Worden gebruikersgegevens verzameld conform AVG/GDPR richtlijnen?", impact: "Hoog", complexity: "Complex", isShortlist: false, supportStatus: "unsupported", dataSources: [] },
+  // Handmatig, maar alleen waar de AVG geldt: een account dat buiten de EER adverteert krijgt "Niet
+  // van toepassing" (evaluator.ts, toepasbaarheid). Meubelvoorbeeld.com (alleen VS) kreeg deze vraag wel.
+  { id: 45, section: "Settings", controlPoint: "Worden gebruikersgegevens verzameld conform AVG/GDPR richtlijnen?", impact: "Hoog", complexity: "Complex", isShortlist: false, supportStatus: "unsupported", dataSources: ["ads_geo_performance_monthly"] },
 
   // ── PMAX Intelligence (4 new items) ──
   { id: 46, section: "PMAX", controlPoint: "Is de netwerkverdeling binnen PMAX gezond? (Search vs Display vs Video)", impact: "Hoog", complexity: "Midden", isShortlist: false, supportStatus: "supported", dataSources: ["ads_pmax_network_breakdown"] },
   { id: 47, section: "PMAX", controlPoint: "Zijn er asset groups die budget absorberen zonder conversies?", impact: "Hoog", complexity: "Midden", isShortlist: false, supportStatus: "supported", dataSources: ["ads_asset_group_performance_monthly"] },
   { id: 48, section: "PMAX", controlPoint: "Is de asset-kwaliteit voldoende? (performance labels, type-dekking)", impact: "Hoog", complexity: "Midden", isShortlist: false, supportStatus: "supported", dataSources: ["ads_pmax_asset_performance"] },
   { id: 49, section: "PMAX", controlPoint: "Zijn er plaatsingen met hoge kosten en lage opbrengst? (placement waste)", impact: "Midden", complexity: "Simpel", isShortlist: false, supportStatus: "supported", dataSources: ["ads_pmax_placements"] },
+
+  // ── Meetcontrole (8 december 2026) ──
+  // De audit op Meubelvoorbeeld.com miste een ROAS van 0,83 over 12 maanden, een waarde per conversie
+  // die per maand van 8 naar 1.256 sprong en een verdubbelde CPA. Dit punt begrenst het eindoordeel
+  // (types.ts, computeExecutiveSummary); de rekenregels staan in meetcontrole.ts.
+  { id: 50, section: "Tracking", controlPoint: "Is de meting betrouwbaar en verdient het account zijn kosten terug? (waarde per conversie, ROAS, CPA-trend over 12 maanden)", impact: "Hoog", complexity: "Midden", isShortlist: true, supportStatus: "supported", dataSources: ["ads_account_monthly"] },
 ];
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 
-/** Get the shortlist (10 Low Hanging Fruit items) */
+/** Get the shortlist (Low Hanging Fruit items plus de meetcontrole) */
 export function getShortlistTemplate(): TemplateRow[] {
   return AUDIT_TEMPLATE.filter((r) => r.isShortlist);
 }
 
-/** Get the full longlist (all 45 items) */
+/** Get the full longlist (all items) */
 export function getLonglistTemplate(): TemplateRow[] {
   return AUDIT_TEMPLATE;
 }

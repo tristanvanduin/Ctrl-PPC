@@ -8,6 +8,8 @@
 // (€3238 waste)". De jury: "Het € is hard gecodeerd in evaluator.ts:561, 566, 604-607, 912-913,
 // 950-951, 962", en "Een Amerikaanse prospect ziet € in elk bedrag". Hier draait de echte audit op
 // dezelfde soort data: een USD-klant krijgt nergens een €, en de demo (EUR) precies wat hij had.
+// Na de merge met het auditspoor schrijven #17 en #18 andere zinnen ("kosten" in plaats van
+// "spend", "zonder geregistreerde conversie" in plaats van "waste"), maar via dezelfde bedrag(ctx, v).
 
 import { FakeSupabase } from "../decision/__fake_supabase";
 import { runSecondOpinionAudit } from "./evaluator";
@@ -32,9 +34,12 @@ function zaai(sb: FakeSupabase, clientId: string, valuta: string | undefined) {
     { client_id: clientId, campaign_id: "1", campaign_name: "Remarketing #2", campaign_type: "DEMAND_GEN", bidding_strategy: "MAXIMIZE_CONVERSIONS", bidding_strategy_target: 0, budget_amount: 50, serving_status: "SERVING" },
     { client_id: clientId, campaign_id: "2", campaign_name: "Performance Max - Bravo Shops (01/2026)", campaign_type: "PERFORMANCE_MAX", bidding_strategy: "MAXIMIZE_CONVERSION_VALUE", bidding_strategy_target: 0, budget_amount: 40, serving_status: "SERVING" },
     { client_id: clientId, campaign_id: "3", campaign_name: "Shopping | Alfa - USA", campaign_type: "SHOPPING", bidding_strategy: "TARGET_SPEND", bidding_strategy_target: 0, budget_amount: 100, serving_status: "SERVING" },
+    // Sinds het auditspoor (claude/kwaliteit-audit) kijken #17 en #18 alleen naar Search-campagnes.
+    { client_id: clientId, campaign_id: "4", campaign_name: "Alfa TOF", campaign_type: "SEARCH", bidding_strategy: "MAXIMIZE_CONVERSIONS", bidding_strategy_target: 0, budget_amount: 120, serving_status: "SERVING" },
+    { client_id: clientId, campaign_id: "5", campaign_name: "Delta TOF", campaign_type: "SEARCH", bidding_strategy: "MAXIMIZE_CONVERSIONS", bidding_strategy_target: 0, budget_amount: 60, serving_status: "SERVING" },
   ]);
   sb.seed("ads_network_performance_monthly", [
-    { client_id: clientId, month: MAAND, network_type: "CONTENT", campaign_name: "Remarketing #2", impressions: 40000, clicks: 300, cost: 169.2, conversions: 0 },
+    { client_id: clientId, month: MAAND, network_type: "CONTENT", campaign_name: "Alfa TOF", impressions: 40000, clicks: 300, cost: 169.2, conversions: 0 },
   ]);
   sb.seed("ads_search_terms_monthly", [
     { client_id: clientId, month: MAAND, search_term: "alfa leather sectional", campaign_name: "Alfa TOF", clicks: 120, cost: 3238, conversions: 0, conversions_value: 0, ctr: 0.05, conversion_rate: 0 },
@@ -62,20 +67,20 @@ async function main() {
   const usd = await audit("gads-9990001234", "USD");
   const metBedrag = usd.filter((r) => /US\$\d/.test(r.tekst));
   check("geen enkel controlepunt met een €", usd.every((r) => !r.tekst.includes("€")), usd.filter((r) => r.tekst.includes("€")).map((r) => `#${r.id}: ${r.tekst}`).join(" | "));
-  check("#17 Display netwerk in dollars", usd.some((r) => r.id === 17 && r.tekst.includes("Display netwerk: US$169 spend")), usd.find((r) => r.id === 17)?.tekst ?? "");
-  check("#18 de zoektermtotalen in dollars", usd.some((r) => r.id === 18 && r.tekst.includes("US$3751 totale spend") && r.tekst.includes("US$3238")), usd.find((r) => r.id === 18)?.tekst ?? "");
+  check("#17 Display netwerk in dollars", usd.some((r) => r.id === 17 && r.tekst.includes("Display netwerk: US$169 kosten")), usd.find((r) => r.id === 17)?.tekst ?? "");
+  check("#18 de zoektermtotalen in dollars", usd.some((r) => r.id === 18 && r.tekst.includes("US$3751 kosten") && r.tekst.includes("US$3238")), usd.find((r) => r.id === 18)?.tekst ?? "");
   check("en de PMax- en productbedragen ook (minstens vier controlepunten met US$)", metBedrag.length >= 4, metBedrag.map((r) => r.id).join(","));
   check("geen enkele Google-aanroep", fetches === 0, String(fetches));
 
   console.log("2. Valuta onbekend (migratie 126 nog niet gedraaid): geen teken, geen geraden EUR");
   const onbekend = await audit("gads-9990001234", undefined);
   check("geen € en geen $", onbekend.every((r) => !/[€$]/.test(r.tekst)), onbekend.filter((r) => /[€$]/.test(r.tekst)).map((r) => `#${r.id}: ${r.tekst}`).join(" | "));
-  check("het getal staat er wel", onbekend.some((r) => r.id === 17 && r.tekst.includes("Display netwerk: 169 spend")), onbekend.find((r) => r.id === 17)?.tekst ?? "");
+  check("het getal staat er wel", onbekend.some((r) => r.id === 17 && r.tekst.includes("Display netwerk: 169 kosten")), onbekend.find((r) => r.id === 17)?.tekst ?? "");
 
   console.log("3. De demo (EUR door constructie): zoals de audit altijd schreef");
   const demo = await audit("demo-greentech", undefined);
-  check("#17 met het euroteken, zonder spatie, zoals voorheen", demo.some((r) => r.id === 17 && r.tekst.includes("Display netwerk: €169 spend")), demo.find((r) => r.id === 17)?.tekst ?? "");
-  check("#18 zoals voorheen", demo.some((r) => r.id === 18 && r.tekst.includes("(€3751 totale spend)") && r.tekst.includes("(€3238 waste)")), demo.find((r) => r.id === 18)?.tekst ?? "");
+  check("#17 met het euroteken, zonder spatie, zoals voorheen", demo.some((r) => r.id === 17 && r.tekst.includes("Display netwerk: €169 kosten")), demo.find((r) => r.id === 17)?.tekst ?? "");
+  check("#18 zoals voorheen", demo.some((r) => r.id === 18 && r.tekst.includes("€3751 kosten") && r.tekst.includes("(€3238;")), demo.find((r) => r.id === 18)?.tekst ?? "");
   check("dezelfde tekst als het USD-account met € in plaats van US$",
     JSON.stringify(demo.map((r) => r.tekst)) === JSON.stringify(usd.map((r) => r.tekst.replace(/US\$/g, "€"))));
 

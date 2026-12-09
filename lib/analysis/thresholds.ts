@@ -27,3 +27,12 @@ export const SEARCH_WASTE_PCT_MEDIOCRE = 10; // waste boven dit percentage is Vo
 export const SEARCH_ZERO_CONV_POOR = 50; // meer dan dit aantal nul-conversie-termen is Onvoldoende
 export const SEARCH_ZERO_CONV_MEDIOCRE = 20; // meer dan dit aantal nul-conversie-termen is Voldoende
 export const PMAX_PLACEMENT_MIN_COST = 20; // minimale spend (EUR) om een PMAX-plaatsing als waste te tellen
+
+// Second Opinion #18/#30 (8 december 2026): een zoekterm zonder geregistreerde conversie telt pas
+// als uitsluitingskandidaat boven een minimum aan klikken EN kosten. Het kostenminimum schaalt mee
+// met de CPA van het campagnetype: bij een CPA rond 350 is een term van 20 zonder conversie geen
+// signaal maar ruis. Op Meubelvoorbeeld.com telde de oude regel elke term met kosten > 0, over
+// acht dagen, en kwam op "95% waste".
+export const NUL_CONV_MIN_KLIKKEN = 10;
+export const NUL_CONV_MIN_KOSTEN = 20; // in de valuta van het account
+export const NUL_CONV_CPA_DEEL = 0.5; // en minstens dit deel van de CPA van het campagnetype
