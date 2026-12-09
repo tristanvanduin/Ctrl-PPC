@@ -71,6 +71,16 @@ const RUN_ZINNEN = [
 const gevonden = vindOnterechteBreuktaal(RUN_ZINNEN, a);
 check("drie onterechte breukzinnen gevonden", gevonden.length === 3, JSON.stringify(gevonden));
 check("de neutrale zin niet", !gevonden.some((z) => z.startsWith("Desktop")));
+// Stap 13 en stap 9 van dezelfde run: zonder 'acute' of 'breuk', en eerst niet herkend.
+check("'de ROAS-crash in de VS' (stap 13) wordt herkend", vindOnterechteBreuktaal("Het account verbrandt budget op drie plekken, en de ROAS-crash in de VS kan deels een tracking-artefact zijn.", a).length === 1);
+check("'een ROAS-implosie van 3,11x naar 0,13x' (stap 9) wordt herkend", vindOnterechteBreuktaal("Dit resulteert in een ROAS-implosie van 3,11x naar 0,13x.", a).length === 1);
+check("'rendementsbreuk' (stap 9) wordt herkend", vindOnterechteBreuktaal("De VS laat een dramatische rendementsbreuk zien.", a).length === 1);
+// Een ontkenning is geen claim: de code schreef zelf 'Secundair en geen acuut probleem' en de
+// keuring blokkeerde daarop de hele (betaalde) run.
+check("een ontkenning telt niet: 'geen acuut probleem'", vindOnterechteBreuktaal("Secundair en geen acuut probleem, maar een gemiste kans.", a).length === 0);
+check("een ontkenning telt niet: 'dit is geen acute breuk' en 'niet acuut'", vindOnterechteBreuktaal("Dit is geen acute breuk. De val is niet acuut.", a).length === 0);
+check("maar een bevestiging na een ontkenning elders wel", vindOnterechteBreuktaal("Geen seizoenseffect, maar een acute breuk.", a).length === 1 && vindOnterechteBreuktaal("Geen seizoen, maar acute breuk.", a).length === 1);
+check("'acuut' midden in een ander woord niet ('vacuüm' e.d.)", vindOnterechteBreuktaal("Een breukvlak in de structuur.", a).length === 0 && vindOnterechteBreuktaal("De crashtest.", a).length === 0);
 
 console.log("\nBuiten de spreiding mag het wel");
 const metEchteBreuk = analyseerMaandreeks(ACCOUNT.map((r) => r.month === "2026-11-01" ? { ...r, conversions_value: 0.5 } : r), "2026-11");

@@ -14,12 +14,13 @@
 --   (lib/format/bedrag.ts).
 --
 -- Zonder deze migratie valt de code netjes terug: lezen gebruikt select("*") en vindt dan geen
--- valuta (onbekend: bedragen zonder valutateken, nooit een geraden "EUR"); de sync meldt een keer in
--- de log dat de kolom ontbreekt en loopt door. Demo- en toetsklanten zijn EUR door constructie (de
+-- valuta en houdt het gedrag van vóór deze migratie (euro, VALUTA_TERUGVAL); de sync meldt een keer
+-- in de log dat de kolom ontbreekt en loopt door. Demo- en toetsklanten zijn EUR door constructie (de
 -- seeds schrijven euro's), ook zonder kolom.
 --
 -- Na het draaien: de eerstvolgende sync vult de kolom voor elke Google-klant. Tot dan staat er bij
--- bestaande klanten null, en dus geen valutateken.
+-- bestaande klanten null, en rekent de app zoals vroeger in euro. Een dollaraccount wordt dus pas
+-- dollars na deze migratie plus een sync.
 --
 -- Additief en idempotent: een nullable kolom en een check op de vorm. Geen bestaande rij, index of
 -- policy verandert. Terugdraaien: alter table public.accounts drop column if exists currency;
@@ -39,4 +40,4 @@ begin
 end $$;
 
 comment on column public.accounts.currency is
-  'ISO 4217-valuta van het advertentieaccount (Google: customer.currency_code, gezet door de sync). NULL = onbekend: dan schrijft de app bedragen zonder valutateken, nooit een geraden EUR.';
+  'ISO 4217-valuta van het advertentieaccount (Google: customer.currency_code, gezet door de sync). NULL = onbekend: dan houdt de app het gedrag van vóór deze kolom (euro).';

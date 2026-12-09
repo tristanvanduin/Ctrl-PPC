@@ -44,8 +44,72 @@ export const MEETOBJECT = "Conversiemeting (primaire conversieacties en hun waar
 
 function eersteZin(tekst: string): string {
   const zin = tekst.split(/(?<=[.!?])\s+(?=[A-Z])/)[0] ?? tekst;
-  // "...; dit is containment" is een etiket van het model, geen deel van de handeling.
-  return zin.replace(/;\s*dit is (?:containment|recovery|validation|controlled scale|een hypothese)[^.;]*$/i, "").replace(/[.;\s]+$/, "").trim();
+  // "...; dit is containment." is een etiket van het model, geen deel van de handeling. Eerst de
+  // afsluitende punt weg, anders bleef het etiket staan (de regel eist dat er geen punt meer volgt).
+  return zin.replace(/[.;\s]+$/, "")
+    .replace(/;\s*dit is (?:containment|recovery|validation|controlled scale|een hypothese)[^.;]*$/i, "")
+    .replace(/[.;\s]+$/, "").trim();
+}
+
+// ── Segmentacties: apparaat en uurschema ────────────────────────────────────
+
+const BOD = /\b(?:bod|bied\w*|bid\w*|biedaanpassing)/i;
+const APPARAAT: Array<[RegExp, string]> = [[/\b(?:mobiel\w*|mobile)\b/i, "MOBILE"], [/\bdesktop\b/i, "DESKTOP"], [/\btablet\w*\b/i, "TABLET"]];
+const DAG: Array<[RegExp, string]> = [
+  [/\bmaandag/i, "MONDAY"], [/\bdinsdag/i, "TUESDAY"], [/\bwoensdag/i, "WEDNESDAY"], [/\bdonderdag/i, "THURSDAY"],
+  [/\bvrijdag/i, "FRIDAY"], [/\bzaterdag/i, "SATURDAY"], [/\bzondag/i, "SUNDAY"],
+];
+const DAGDEEL: Array<[RegExp, string]> = [[/nacht/i, "nacht"], [/ochtend/i, "ochtend"], [/middag/i, "middag"], [/avond/i, "avond"]];
+const SCHEMA = /\b(?:(?:maandag|dinsdag|woensdag|donderdag|vrijdag|zaterdag|zondag)\w*|\w*(?:avond|ochtend|middag|nacht)\w*|dagdeel\w*|uren|uurschema|advertentieschema|ad schedule)\b|\b\d{1,2}[:.]00\b/i;
+
+export interface SegmentAdvies {
+  /** Apparaten met genoeg conversies over het venster (apparatenMetAdvies). */
+  apparaten: ReadonlySet<string>;
+  /** Blokken "SUNDAY|middag 12-18" met genoeg conversies (schemaBlokkenMetAdvies). */
+  schemaBlokken: ReadonlySet<string>;
+}
+
+/**
+ * Of een bod-per-apparaat- of uuractie door de drempel komt. De maandrun van 8 december zette
+ * "mobiele biedaanpassing -50%" (op één maand lead-CPA) en "zondag +20%, avonden -40%" (op een paar
+ * orders) als eindaanbeveling, zonder dat de segmentdrempel ernaar keek. Null: geen segmentactie.
+ */
+export function segmentactieToegestaan(handeling: string, advies: SegmentAdvies): boolean | null {
+  const apparaten = APPARAAT.filter(([re]) => re.test(handeling)).map(([, a]) => a);
+  if (apparaten.length > 0 && BOD.test(handeling)) return apparaten.every((a) => advies.apparaten.has(a));
+  if (!SCHEMA.test(handeling)) return null;
+  const blokken = [...advies.schemaBlokken];
+  const dagen = DAG.filter(([re]) => re.test(handeling)).map(([, d]) => d);
+  const delen = DAGDEEL.filter(([re]) => re.test(handeling)).map(([, d]) => d);
+  const past = (blok: string, dag?: string, deel?: string) =>
+    (!dag || blok.startsWith(`${dag}|`)) && (!deel || blok.split("|")[1].startsWith(deel));
+  if (dagen.length > 0) return dagen.every((d) => (delen.length > 0 ? delen.some((deel) => blokken.some((b) => past(b, d, deel))) : blokken.some((b) => past(b, d))));
+  if (delen.length > 0) return delen.every((deel) => blokken.some((b) => past(b, undefined, deel)));
+  return blokken.length > 0;
+}
+
+// ── Bedragen in het doel ────────────────────────────────────────────────────
+
+const BEDRAG = /[€$£]|\bUS\$|\b(?:EUR|USD|GBP)\b|\b\d{1,3}(?:[.,]\d{3})+(?:[.,]\d+)?\b|\b\d+,\d{2}\b/;
+const nl2 = (v: number): string => new Intl.NumberFormat("nl-NL", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(v);
+
+/**
+ * Het doel van een aanbeveling. Een bedrag uit verwachte_impact van het model gaat niet ongetoetst
+ * mee: bij "Pauzeer Remarketing #2" stond "Bespaart circa €608 per maand plus €599,56 aan
+ * audience-spend", terwijl die doelgroep binnen dezelfde campagne zit (samen ongeveer 608, niet
+ * 1.208). Bij een pauzeeractie komt de besparing uit de maandtabel (de kosten van het object in de
+ * focusmaand); in alle andere gevallen gaat het bedrag eruit.
+ */
+function doelVoor(handeling: string, object: string, impact: string, metriek: string, kosten: ReadonlyMap<string, number> | undefined, focusMaand: string | undefined): string {
+  const generiek = `Beter resultaat op ${object}, gemeten via ${metriek}.`;
+  const pauze = /\bpauzeer\b/i.test(handeling);
+  const k = kosten?.get(object);
+  if (pauze && k != null && k > 0) {
+    return `Bespaart de kosten van ${object}: €${nl2(k)}${focusMaand ? ` in ${focusMaand}` : " in de focusmaand"} (berekend uit de maandtabel), tenzij een andere campagne dat verkeer overneemt.`;
+  }
+  const t = impact?.trim();
+  if (!t) return generiek;
+  return BEDRAG.test(t) ? generiek : t;
 }
 
 function normaal(tekst: string): string {
@@ -126,6 +190,11 @@ export interface StapAanbevelingOpties {
   /** Bekende campagnenamen, om het object uit de actietekst te lezen als het veld leeg is. */
   campagnes?: readonly string[];
   maxAanbevelingen?: number;
+  /** Apparaten en uurblokken met genoeg data; zonder dit veld geen segmentcontrole. */
+  segmentAdvies?: SegmentAdvies;
+  /** De kosten per campagne in de focusmaand (ads_campaign_monthly), voor de besparing van een pauze. */
+  kostenFocusmaand?: ReadonlyMap<string, number>;
+  focusMaand?: string;
 }
 
 export interface StapAanbeveling extends FinalSopRecommendation {
@@ -177,6 +246,7 @@ export function aanbevelingenUitStapacties(stappen: readonly ParsedStepOutput[],
     if (uit.length >= max) break;
     const handeling = eersteZin(b.actie);
     if (!handeling || SYNC_ACTIE.test(handeling)) continue;
+    if (opties.segmentAdvies && segmentactieToegestaan(handeling, opties.segmentAdvies) === false) continue;
     const sleutel = normaal(handeling).slice(0, 60);
     if (gezien.has(sleutel)) continue;
     // De meetcontrole staat er al bovenaan; een tweede validatie van de meting is dubbel.
@@ -193,7 +263,7 @@ export function aanbevelingenUitStapacties(stappen: readonly ParsedStepOutput[],
       route,
       handeling,
       object,
-      doel: b.verwachte_impact?.trim() || `Beter resultaat op ${object}, gemeten via ${metriek}.`,
+      doel: doelVoor(handeling, object, b.verwachte_impact, metriek, opties.kostenFocusmaand, opties.focusMaand),
       meet_via: metriek,
       voorwaarde: opRoas
         ? "Pas na de controle van de conversiemeting (aanbeveling 1): deze actie stuurt op rendement."

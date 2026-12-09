@@ -21,7 +21,14 @@ check("de YoY-sectie komt uit de maandtabellen (formatMaandreeksSectie)", /accou
 check("de marktshiftdetector krijgt de Search-impressies jaar op jaar", /yoyImpressionsDeltaFraction: zoekImpressiesYoyFractie\(typeYoy\)/.test(src));
 check("de synthese (stap 13) krijgt de reeks ook", /\$\{accountYoySection\.trim\(\)\}\s*\n\s*\nStatussen van de stappen/.test(src));
 
+check("stap 9 krijgt de maandreeks per campagnetype, niet alleen de land-YoY", /\$\{geoSection\}\$\{accountYoySection\}`\);/.test(src));
+check("de land-YoY is gelabeld: niet voor de impressies van het account", /Land YoY Vergelijking \(uit de landentabel, niet elk campagnetype telt mee\)/.test(src));
+check("de keuring krijgt de Search-impressies jaar op jaar (K12)", /zoekImpressiesYoy: zoekImpressiesYoyFractie\(typeYoy\)/.test(src));
+
 console.log("\nPeriodes en segmenten");
+check("zoektermen per maand gepagineerd (laadZoektermenMaanden), niet de onbegrensde query", /const termsRes = await laadZoektermenMaanden\(supabase, clientId/.test(src) && !/from\("ads_search_terms_monthly"\)/.test(src));
+check("de MoM-claims worden nagerekend op de maandtabel", /momPerCampagne: momPerCampagne\(campaignData/.test(src));
+check("apparaat- en uuracties alleen boven de segmentdrempel", /segmentAdvies: \{\s*apparaten: apparatenMetAdvies\(deviceData/.test(src) && /kostenFocusmaand: kostenPerCampagneInMaand\(campaignData/.test(src));
 check("verspillende zoektermen alleen uit de focusmaand", /ads_search_terms_wasteful"\)\.select\("\*"\)\.eq\("client_id", clientId\)\.gte\("week_start"/.test(src));
 check("en per term opgeteld", /verspillendeTermenInFocusmaand\(searchRes\.data/.test(src));
 check("de rangorde komt uit de maandtabel", /rangordeRegel\(zonderConversies\)/.test(src));
@@ -44,7 +51,7 @@ check("en de stapvalidatie keurt hem goed", validatie.valid, validatie.errors.jo
 console.log("\nAanbevelingen, keuring en telling");
 check("de eindaanbevelingen komen uit de stapacties", /stapacties: \{\s*stappenZonderData: steps\.filter\(\(step\) => step\.model === "runtime-fallback"\)/.test(src));
 check("de eindtekst wordt gekeurd en de uitkomst gaat naar de poort (AC-21)", /const rapportFouten = keurMaandrapport\(structured\.deliverable_markdown/.test(src) && /rapportFouten,\s*\n\s*narrativeSteps: googleNarrativeSteps/.test(src));
-check("de samenvatting staat bovenaan", /\[googleDekking, samenvatting, structured\.deliverable_markdown\]/.test(src));
+check("de samenvatting staat bovenaan, tussen de berekend-merktekens", /\[berekendBovenaan\(\[googleDekking, samenvatting\]\), structured\.deliverable_markdown\]/.test(src));
 check("7A en 7B tellen niet dubbel", !/\[\.\.\.steps, \.\.\.machineSteps\]\.reduce/.test(src) && (src.match(/runTotalen\(steps, machineSteps\)/g) ?? []).length >= 3);
 
 console.log(`\n${passed} geslaagd, ${failed} gefaald`);

@@ -56,13 +56,16 @@ async function sync(sb: FakeSupabase, clientId: string) {
 }
 
 async function main() {
-  const { leesKlantValuta, bewaarKlantValuta, valutaDoorConstructie } = await import("../tenancy/klant-valuta");
+  const { leesKlantValuta, leesBekendeKlantValuta, bewaarKlantValuta, valutaDoorConstructie } = await import("../tenancy/klant-valuta");
 
   console.log("1. De maandvraag vraagt customer.currency_code mee (geen extra Google-aanroep)");
   {
     const sb = new FakeSupabase();
     sb.seed("accounts", [{ client_id: "gads-9990001234", name: "Meubelvoorbeeld.com", source: "google-ads", external_id: "9990001234", agency_id: null }]);
-    check("voor de sync: valuta onbekend, NIET geraden als EUR", (await leesKlantValuta(sb as never, "gads-9990001234")) === null);
+    check("voor de sync: valuta onbekend (leesBekendeKlantValuta null)", (await leesBekendeKlantValuta(sb as never, "gads-9990001234")) === null);
+    // Onbekend is het gedrag van vóór migratie 126: euro, gelijk aan main. Met null verloren alle
+    // bestaande klanten hun tekens, benchmarks en de bedragcontrole van de cijferpoort.
+    check("en voor weergave de terugval EUR, gelijk aan main", (await leesKlantValuta(sb as never, "gads-9990001234")) === "EUR");
     vragen.length = 0;
     const res = await sync(sb, "gads-9990001234");
     const maandVragen = vragen.filter((q) => /FROM customer\b/.test(q) && /segments\.month/.test(q) && !/segments\.device/.test(q));
@@ -95,7 +98,7 @@ async function main() {
     await sync(sb, "gads-9990001234");
     const rij = (sb.tables.accounts ?? [])[0];
     check("geen currency-veld geschreven", !("currency" in (rij ?? {})), JSON.stringify(rij));
-    check("leesKlantValuta blijft null", (await leesKlantValuta(sb as never, "gads-9990001234")) === null);
+    check("de valuta blijft onbekend", (await leesBekendeKlantValuta(sb as never, "gads-9990001234")) === null);
     googleValuta = "USD";
   }
 
@@ -117,7 +120,7 @@ async function main() {
   check("een echte klant niet", valutaDoorConstructie("gads-9990001234") === null);
   check("demo zonder accounts-rij: EUR", (await leesKlantValuta(new FakeSupabase() as never, "demo-greentech")) === "EUR");
 
-  console.log("6. Zonder migratie 126: bewaren faalt netjes, lezen blijft onbekend");
+  console.log("6. Zonder migratie 126: bewaren faalt netjes, lezen valt terug op het oude gedrag");
   {
     // Een database waar accounts.currency niet bestaat: PostgREST geeft PGRST204 op de update, en
     // select("*") geeft de rijen zonder de kolom.
@@ -132,9 +135,10 @@ async function main() {
     try { ok = await bewaarKlantValuta(zonderKolom as never, "gads-9990001234", "USD"); } catch { gooide = true; }
     check("bewaren gooit niet (de sync loopt door)", !gooide);
     check("bewaren meldt niet-gelukt", ok === false);
-    check("lezen: onbekend, geen EUR", (await leesKlantValuta(zonderKolom as never, "gads-9990001234")) === null);
+    check("lezen: onbekend", (await leesBekendeKlantValuta(zonderKolom as never, "gads-9990001234")) === null);
+    check("en voor weergave EUR, zoals op main (geen regressie voor de 29 euroklanten)", (await leesKlantValuta(zonderKolom as never, "gads-9990001234")) === "EUR");
     const kapot = { from: () => { throw new Error("geen database"); } };
-    check("een database die gooit: de constructie", (await leesKlantValuta(kapot as never, "demo-greentech")) === "EUR" && (await leesKlantValuta(kapot as never, "gads-1")) === null);
+    check("een database die gooit: de constructie", (await leesBekendeKlantValuta(kapot as never, "demo-greentech")) === "EUR" && (await leesBekendeKlantValuta(kapot as never, "gads-1")) === null);
   }
 
   console.log(`\n${passed} geslaagd, ${failed} gefaald`);

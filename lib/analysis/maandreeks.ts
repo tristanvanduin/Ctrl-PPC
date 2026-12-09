@@ -167,16 +167,27 @@ export function breuktaalToegestaan(analyse: MaandreeksAnalyse | null | undefine
   return oordelen.some((o) => o === true);
 }
 
-const BREUKTAAL = /\b(acu(?:ut|te)|breuk(?:lijn(?:en)?|en)?|ingestort|instortte|implodeerde|kelderde)\b/i;
+// "crash" en "implosie" stonden in dezelfde run ("de ROAS-crash in de VS", "een acute ROAS-implosie")
+// en kwamen eerst door de keuring. Samenstellingen ("ROAS-crash", "rendementsbreuk") tellen mee.
+const BREUKTAAL = /(?<![a-z\u00C0-\u024F])(?:acu(?:ut|te)|breuk(?:lijn(?:en)?|en)?|ingestort|instortte|instorting|ineenstorting|ingezakt|implo(?:deerde|sie)|kelderde|crash(?:te)?)\b|(?:rendements|meet|trend|data|tracking|conversie|waarde)breuk(?:en)?\b/gi;
+// Een ontkenning kort ervoor ("geen acute breuk", "niet acuut", "zonder breuklijn") is geen claim.
+const ONTKENNING = /\b(?:geen|niet|zonder|nooit)\b(?:\s+[^\s,;:]+)?\s*$/i;
+
+function claimtBreuk(zin: string): boolean {
+  for (const m of zin.matchAll(BREUKTAAL)) {
+    if (!ONTKENNING.test(zin.slice(0, m.index ?? 0))) return true;
+  }
+  return false;
+}
 
 /**
  * Zinnen die een breuk of acute val claimen terwijl de focusmaand binnen de spreiding van de
- * twaalf maanden ervoor valt. Leeg als breuktaal hier wel mag.
+ * twaalf maanden ervoor valt. Leeg als breuktaal hier wel mag. Een ontkende breuk telt niet.
  */
 export function vindOnterechteBreuktaal(tekst: string, analyse: MaandreeksAnalyse | null | undefined): string[] {
   if (breuktaalToegestaan(analyse)) return [];
   const zinnen = tekst.split(/(?<=[.!?])\s+|\n+/).map((z) => z.trim()).filter(Boolean);
-  return zinnen.filter((z) => BREUKTAAL.test(z));
+  return zinnen.filter((z) => claimtBreuk(z));
 }
 
 // ── Per campagnetype ────────────────────────────────────────────────────────
@@ -298,6 +309,6 @@ export function formatMaandreeksSectie(analyse: MaandreeksAnalyse, types: readon
   regels.push("");
   regels.push(breuktaalToegestaan(analyse)
     ? "Regel: minstens één reeksmetriek valt buiten de spreiding; benoem welke, met de spreiding erbij."
-    : "Regel: geen van deze reeksmetrieken valt buiten de spreiding van de twaalf maanden ervoor. Gebruik dus NIET de woorden 'acuut', 'breuk' of 'breuklijn' en spreek niet van instorten; beschrijf de maand als onderdeel van een grillige reeks en noem de spreiding.");
+    : "Regel: geen van deze reeksmetrieken valt buiten de spreiding van de twaalf maanden ervoor. Gebruik dus NIET de woorden 'acuut', 'breuk' of 'breuklijn' en spreek niet van instorten, een crash of een implosie; beschrijf de maand als onderdeel van een grillige reeks en noem de spreiding.");
   return regels.join("\n");
 }

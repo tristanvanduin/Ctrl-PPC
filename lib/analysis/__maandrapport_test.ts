@@ -8,11 +8,12 @@
 // van dezelfde run; daarop draait de nieuwe opbouw, en die moet de sjabloonfouten niet meer maken.
 
 import { readFileSync } from "node:fs";
-import { keurMaandrapport, nabewerkMaandrapport, bouwSamenvatting, targetWordtVerwachting, runTotalen, MAX_SAMENVATTING_REGELS, type KeuringContext } from "./maandrapport";
-import { analyseerMaandreeks } from "./maandreeks";
+import { keurMaandrapport, heeftStatusUitleg, vindKrimpendeMarkt, berekendBovenaan, nabewerkMaandrapport, bouwSamenvatting, targetWordtVerwachting, runTotalen, MAX_SAMENVATTING_REGELS, type KeuringContext } from "./maandrapport";
+import { analyseerMaandreeks, vindOnterechteBreuktaal, campagnetypeYoy } from "./maandreeks";
+import { zonderBerekendeSecties } from "../eval/demo-scenarios";
 import { validateMonthlyAcceptance, buildMonthlyQualityGate, dekkingsRegel } from "./monthly-acceptance";
-import { buildStructuredMonthlyOutput, buildCoverageMarkdown, buildAppendixMarkdown, type ParsedStepOutput } from "./monthly-structured";
-import { aanbevelingenUitStapacties, top3UitVerhaal, MEETOBJECT } from "./maand-aanbevelingen";
+import { buildStructuredMonthlyOutput, buildCoverageMarkdown, buildAppendixMarkdown, nietProbleemRegel, type ParsedStepOutput } from "./monthly-structured";
+import { aanbevelingenUitStapacties, top3UitVerhaal, segmentactieToegestaan, MEETOBJECT } from "./maand-aanbevelingen";
 import { canonicalizeFindings, clusterFindings } from "./canonicalize";
 import { enforceSopCoverage } from "./coverage-enforcer";
 import { stap6ZonderData, ontbrekendeDimensies } from "./maand-dekking";
@@ -59,6 +60,15 @@ check("K9 'acute breuklijn' binnen de spreiding", heeft("K9"));
 check("K10 'In week 2026-11-16 is een breuklijn' zonder weekdata", heeft("K10"));
 check("K11 geen samenvatting bovenaan", heeft("K11"));
 
+console.log("\nK12: 'krimpende zoekmarkt' terwijl Search groeide");
+// Search ging jaar op jaar van 15.932 naar 26.890 vertoningen (+68,8%); de run schreef "in een
+// krimpende zoekmarkt (-61,2% YoY impressies)" en stap 9 "krimpt de Amerikaanse markt structureel".
+const k12 = keurMaandrapport(RUN_MD, { ...CONTEXT, zoekImpressiesYoy: 0.688 });
+check("de run wordt afgekeurd op K12", k12.some((f) => f.startsWith("K12")), k12.join("\n"));
+check("de zin van stap 9 wordt herkend", vindKrimpendeMarkt("In YoY-perspectief krimpt de Amerikaanse markt structureel qua volume.").length === 1);
+check("een ontkenning niet", vindKrimpendeMarkt("De daling komt niet uit een krimpende zoekmarkt maar uit Display.").length === 0);
+check("als Search ook daalde, mag het wel", !keurMaandrapport(RUN_MD, { ...CONTEXT, zoekImpressiesYoy: -0.2 }).some((f) => f.startsWith("K12")));
+
 console.log("\nEn de poort blokkeert erop");
 const acceptatie = validateMonthlyAcceptance({
   narrativeSteps: [], recommendations: [], tasks: [], coverage: [], findings: [], checkpointsRun: 3, stepCount: 0, expectedStepNumbers: [],
@@ -85,6 +95,28 @@ const aanbevelingen = aanbevelingenUitStapacties(STAPPEN, { stappenZonderData: [
 check("eerst meting: de eerste aanbeveling is de meetcontrole op een concreet object", aanbevelingen[0]?.route === "validation" && aanbevelingen[0].object === MEETOBJECT);
 check("de mobiel-actie van stap 13 staat erin, op Alfa TOF", aanbevelingen.some((a) => /mobiele biedaanpassing op -50%/.test(a.handeling) && /Alfa Editions \[TOF/.test(a.object)));
 check("Remarketing #2 pauzeren staat erin", aanbevelingen.some((a) => /Pauzeer campagne Remarketing #2/.test(a.handeling) && a.object === "Remarketing #2"));
+// Het doel van die aanbeveling nam de verwachte impact van het model over: "Bespaart circa €608 per
+// maand plus €599,56 aan audience-spend". De doelgroep zit binnen dezelfde campagne: samen ongeveer
+// 608, niet 1.208. Met de maandtabel wordt de besparing berekend; zonder gaat het bedrag eruit.
+const remarketingZonder = aanbevelingen.find((a) => a.object === "Remarketing #2");
+check("zonder maandtabel: geen bedragen van het model in het doel", remarketingZonder != null && !/599,56|1\.208|608/.test(remarketingZonder.doel), remarketingZonder?.doel);
+const metKosten = aanbevelingenUitStapacties(STAPPEN, { stappenZonderData: [6], campagnes: CAMPAGNES, kostenFocusmaand: new Map([["Remarketing #2", 608.37]]), focusMaand: "2026-11" });
+const remarketing = metKosten.find((a) => a.object === "Remarketing #2");
+check("met maandtabel: de besparing is de kosten van de campagne in november (608,37)", remarketing != null && /€608,37 in 2026-11/.test(remarketing.doel), remarketing?.doel);
+check("en noemt de audience-spend (599,56) of een opgeteld totaal niet", remarketing != null && !/599,56|1\.20\d/.test(remarketing.doel));
+// Het etiket van het model ("; dit is containment") lekte in de handeling voor de klant.
+check("geen etiket 'dit is containment' in een handeling", aanbevelingen.every((a) => !/dit is containment/i.test(a.handeling)), aanbevelingen.map((a) => a.handeling).join(" | "));
+
+console.log("\nApparaat- en uuracties alleen boven de segmentdrempel");
+const zonderMobiel = aanbevelingenUitStapacties(STAPPEN, { stappenZonderData: [6], campagnes: CAMPAGNES, segmentAdvies: { apparaten: new Set(["DESKTOP"]), schemaBlokken: new Set() } });
+check("mobiel onder de drempel: de mobiel-biedactie valt weg", !zonderMobiel.some((a) => /mobiele biedaanpassing/.test(a.handeling)), zonderMobiel.map((a) => a.handeling).join(" | "));
+check("de andere acties blijven", zonderMobiel.some((a) => /Pauzeer campagne Remarketing #2/.test(a.handeling)));
+const metMobiel = aanbevelingenUitStapacties(STAPPEN, { stappenZonderData: [6], campagnes: CAMPAGNES, segmentAdvies: { apparaten: new Set(["MOBILE", "DESKTOP"]), schemaBlokken: new Set() } });
+check("mobiel boven de drempel: de actie blijft", metMobiel.some((a) => /mobiele biedaanpassing/.test(a.handeling)));
+check("'zondag +20%' zonder blok met genoeg data: niet toegestaan", segmentactieToegestaan("Verhoog het bod op zondag 12:00-16:00 met 20%", { apparaten: new Set(), schemaBlokken: new Set(["TUESDAY|avond 18-24"]) }) === false);
+check("'zondag +20%' met zondagmiddag boven de drempel: toegestaan", segmentactieToegestaan("Verhoog het bod op zondagmiddag met 20%", { apparaten: new Set(), schemaBlokken: new Set(["SUNDAY|middag 12-18"]) }) === true);
+check("'beperk de avonden' zonder avondblok: niet toegestaan", segmentactieToegestaan("Beperk de avonduren dinsdag en zaterdag 19:00-22:00 met -40%", { apparaten: new Set(), schemaBlokken: new Set(["SUNDAY|middag 12-18"]) }) === false);
+check("een gewone actie is geen segmentactie", segmentactieToegestaan("Pauzeer campagne Remarketing #2", { apparaten: new Set(), schemaBlokken: new Set() }) === null);
 check("de budgetverschuiving naar Delta USA staat erin", aanbevelingen.some((a) => /Verplaats 20% van het budget/.test(a.handeling)));
 check("wat op rendement stuurt, wacht op de meetcontrole", aanbevelingen.filter((a) => /Verplaats|biedaanpassing/.test(a.handeling)).every((a) => /Pas na de controle van de conversiemeting/.test(a.voorwaarde)));
 check("geen enkel object 'Account'", aanbevelingen.every((a) => !/^account(:\s*account)?$/i.test(a.object)));
@@ -123,12 +155,63 @@ for (const code of ["K1", "K2", "K3", "K5", "K6", "K7", "K8", "K10", "K11"]) {
   check(`${code} komt in de nieuwe opbouw niet meer voor`, !nieuweFouten.some((f) => f.startsWith(code)), nieuweFouten.filter((f) => f.startsWith(code)).join("\n"));
 }
 check("geen 'Merchant Center koppeling' meer bij Shopping-spend", !/Merchant Center koppeling/.test(nieuw));
-// K4 (statussen) en K9 (breuktaal) zitten in de modeltekst van deze run zelf: de nieuwe promptsectie
-// moet ze voorkomen, en tot die tijd houdt de poort ze tegen. Dat is hier bedoeld.
+// K9 (breuktaal) zit in de modeltekst van deze run zelf ('acute breuklijn' in stap 1): die blijft
+// de poort tegenhouden. Wat de code zelf schrijft, mag dat nooit doen.
 check("K9 blijft staan op de modeltekst van deze run ('acute breuklijn' in stap 1)", nieuweFouten.some((f) => f.startsWith("K9")));
-check("K4 blijft staan op de statussen van deze run", nieuweFouten.some((f) => f.startsWith("K4")));
+
+console.log("\nK4: tegenstrijdige statussen, met en zonder uitleg");
+// Zonder uitleg (de run van 8 december): stap 1 OP SCHEMA, stap 13 KRITIEK, geen zin die zegt waarom.
+check("zonder uitleg: K4", nieuweFouten.some((f) => f.startsWith("K4")));
+// Met de uitleg die de prompt van stap 13 vraagt: stap 1 meet volume tegen de verwachting (80,59
+// tegen 62), stap 13 het rendement. Eerst keurde K4 dit altijd af en strandde de run op AC-21.
+const uitleg = "Stap 1 staat OP SCHEMA op volume tegen de verwachting (80,59 tegen 62); het account is KRITIEK op rendement (ROAS 0,13).";
+const stappenMetUitleg = stappen.map((s) => s.stepNumber === 13 ? { ...s, narrative: `${uitleg}\n\n${s.narrative}`, step_conclusion: `${uitleg} ${s.step_conclusion ?? ""}` } : s);
+const metUitleg = buildStructuredMonthlyOutput({
+  parsedSteps: stappenMetUitleg, findings: canoniek.findings, clusters,
+  coverage: enforceSopCoverage(clusters, beschikbaar).coverage, conclusionText: stappenMetUitleg[stappenMetUitleg.length - 1].narrative,
+  stapacties: { stappenZonderData: [6], campagnes: CAMPAGNES }, weekdataPerEntiteit: false,
+});
+check("de uitleg van stap 13 staat in de eindtekst", metUitleg.deliverable_markdown.includes(uitleg));
+const k4MetUitleg = keurMaandrapport(nabewerkMaandrapport(`${dekking}\n\n${samenvatting}\n\n${metUitleg.deliverable_markdown}`, { targetsIngesteld: false, weekdataPerEntiteit: false }), CONTEXT);
+check("met uitleg: geen K4", !k4MetUitleg.some((f) => f.startsWith("K4")), k4MetUitleg.filter((f) => f.startsWith("K4")).join("\n"));
+check("een kale opsomming is geen uitleg", !heeftStatusUitleg("Statussen: stap 1 OP SCHEMA, stap 13 KRITIEK."));
+
+console.log("\nK9 gaat niet af op tekst die de code zelf schrijft");
+// De code schreef 'Secundair en geen acuut probleem' (nietProbleemRegel) en 'dan een geïsoleerde
+// crash' (een rationale). Binnen de spreiding, het normale geval, zou K9 daarop een volledig betaalde
+// run blokkeren. Elke tekst in monthly-structured.ts moet dus door de breuktaalregel kunnen.
+check("nietProbleemRegel (hoge ernst, actie nodig) gaat niet af op K9",
+  vindOnterechteBreuktaal(nietProbleemRegel({ action_required: true, dominant_severity: "high", display_label: "Branded", evidence_summary: "x" }, () => "Budget Lost IS +22%."), MAANDREEKS).length === 0);
+const bron = readFileSync(new URL("./monthly-structured.ts", import.meta.url).pathname, "utf8");
+const codezinnen = bron.split("\n").filter((r) => !r.trim().startsWith("//") && !r.trim().startsWith("*"))
+  .flatMap((r) => [...r.matchAll(/`([^`]{12,})`|"([^"]{12,})"/g)].map((m) => (m[1] ?? m[2]).replace(/\$\{[^}]*\}/g, "X")));
+const breukInCode = codezinnen.filter((z) => vindOnterechteBreuktaal(z, MAANDREEKS).length > 0);
+check("geen breuktaal in de vaste teksten van monthly-structured.ts", breukInCode.length === 0, breukInCode.join(" | "));
+
+console.log("\nDe samenvatting: ook het type met de grootste daling in conversies");
+// November tegen november per type (ads_campaign_monthly): Display verdween (1,31 mln vertoningen,
+// 6,8 conversies), Shopping ging van 88,4 naar 15,9 conversies, Search groeide. Alleen op impressies
+// wees de samenvatting DISPLAY aan; de jury noemt Shopping als de echte oorzaak.
+const TYPES = campagnetypeYoy([
+  { month: "2025-11-01", campaign_type: "DISPLAY", impressions: 1310000, conversions: 6.8 },
+  { month: "2025-11-01", campaign_type: "SHOPPING", impressions: 1290000, conversions: 88.4 },
+  { month: "2026-11-01", campaign_type: "SHOPPING", impressions: 446000, conversions: 15.9 },
+  { month: "2025-11-01", campaign_type: "SEARCH", impressions: 15932, conversions: 40 },
+  { month: "2026-11-01", campaign_type: "SEARCH", impressions: 26890, conversions: 52 },
+] as never, "2026-11");
+const metTypes = bouwSamenvatting({ maandreeks: MAANDREEKS, types: TYPES, aanbevelingen: [], stappenZonderData: [] });
+check("de samenvatting noemt DISPLAY voor impressies en SHOPPING voor conversies (88,4 naar 15,9)", /impressies zit in DISPLAY/.test(metTypes) && /in conversies in SHOPPING \(88,4 naar 15,9\)/.test(metTypes), metTypes);
+
+console.log("\nDe berekende bovenkant telt niet mee in de evaluatieset");
+const bovenaan = berekendBovenaan([dekking, samenvatting]);
+const metMerk = `${bovenaan}\n\n## Primary thread\n\nModeltekst.`;
+check("scoorTegenScenarios knipt de samenvatting en de dekkingsregel weg", !zonderBerekendeSecties(metMerk).includes("Samenvatting") && !zonderBerekendeSecties(metMerk).includes("ROAS valt") && zonderBerekendeSecties(metMerk).includes("Modeltekst."));
+check("K11 ziet de samenvatting dan nog als eerste kop, en telt de merktekens niet als regel", !keurMaandrapport(metMerk, { stappenZonderData: [], eisSamenvatting: true }).some((f) => f.startsWith("K11")), keurMaandrapport(metMerk, { stappenZonderData: [], eisSamenvatting: true }).join("\n"));
 
 console.log("\nNabewerking");
+check("een biedtarget blijft staan: 'CPA-target van 120', 'tROAS-target'", targetWordtVerwachting("Zet de CPA-target van 120 en de tROAS-target op 4") === "Zet de CPA-target van 120 en de tROAS-target op 4");
+check("'verlaag het target naar 120' blijft staan (geen 'het verwachting')", targetWordtVerwachting("Verlaag het target naar 120.") === "Verlaag het target naar 120.");
+check("maar 'vs target 62' nog wel", targetWordtVerwachting("conversies 80,59 vs target 62") === "conversies 80,59 vs verwachting 62");
 check("'80.59 vs target 62' wordt 'verwachting'", targetWordtVerwachting("80.59 vs target 62") === "80.59 vs verwachting 62");
 check("'maandtarget' wordt 'maandverwachting'", targetWordtVerwachting("verschil met maandtarget conversies") === "verschil met maandverwachting conversies");
 check("een biedstrategie (Target CPA, TARGET_SPEND) blijft staan", targetWordtVerwachting("bidding=TARGET_SPEND, Target CPA 120") === "bidding=TARGET_SPEND, Target CPA 120");

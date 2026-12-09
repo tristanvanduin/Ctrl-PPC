@@ -584,10 +584,13 @@ export function buildAllRows(): Record<string, Row[]> {
   }
   tables["ads_campaign_impression_share"] = isRows;
 
-  // Verspillende zoektermen (recent).
+  // Verspillende zoektermen: de stand van de laatste volle maand, op de 1e, zoals de sync hem schrijft
+  // (getWastefulSearchTermsByMonth). Met "vandaag min 7" viel de stand na de 7e van de maand in de
+  // lopende maand, buiten de maand die de maandanalyse leest, en zei stap 7 "geen wasteful search
+  // terms". De weekly neemt de nieuwste stand, welke datum die ook heeft.
   const wasteTerms = ["greenhouse jobs", "tuinbouw vacature", "greentech festival tickets", "gratis kas bouwen", "hydroponics diy home"];
   tables["ads_search_terms_wasteful"] = wasteTerms.map((term, i) => ({
-    client_id: DEMO_CLIENT, week_start: addDays(TODAY, -7), search_term: term, campaign_name: "GRT | Search | NL",
+    client_id: DEMO_CLIENT, week_start: monthsBack(1), search_term: term, campaign_name: "GRT | Search | NL",
     ad_group_name: "GRT Generiek", impressions: 400 + i * 90, clicks: 30 + i * 6, cost: r2(60 + i * 25), match_type: "BROAD",
   }));
 

@@ -75,6 +75,7 @@ import { leesTekstLijst } from "./rsa";
 import { opsomming } from "../util/tekst";
 import { metValutateken } from "@/lib/format/bedrag";
 import { leesKlantValuta } from "@/lib/tenancy/klant-valuta";
+import { alleRijen } from "@/lib/analysis/db-veilig";
 
 /**
  * Een bedrag in de valuta van het account, afgerond op hele eenheden: "US$1041", met EUR "€1041"
@@ -106,6 +107,12 @@ interface AccountContext {
   /** client_settings.conversion_lag_days, standaard 3. */
   vertragingDagen: number;
   campaignMonthly: Array<{ campaign_name: string; campaign_type: string | null; cost: number; conversions: number; conversions_value: number }>;
+  /**
+   * PMax-maandrijen met kosten over de twaalf maanden tot en met het venster (#27). Apart van
+   * campaignMonthly, dat alleen de venstermaand heeft: een PMax die in januari en februari draaide,
+   * was daar nooit te zien.
+   */
+  pmaxHistorie?: Array<{ campaign_name: string; month: string; cost: number; conversions_value: number }>;
   geo: Array<{ country_code: string | null; cost: number }>;
   /** Tellingen uit ads_negative_keywords; null als die niet gelezen konden worden. */
   uitsluitingen: Uitsluitingen | null;
@@ -456,6 +463,13 @@ async function laadUitsluitingen(
   };
 }
 
+/** "2026-11-01" min 11 maanden: "2025-12-01". */
+function maandenTerug(maand: string, n: number): string {
+  const [j, m] = maand.slice(0, 7).split("-").map(Number);
+  const d = new Date(Date.UTC(j, m - 1 - n, 1));
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-01`;
+}
+
 async function loadFromSupabase(
   supabase: SupabaseClient,
   basis: ContextBasis,
@@ -470,7 +484,7 @@ async function loadFromSupabase(
     campaignsRes, keywordsRes, isRes, networkRes,
     creativesRes, productsRes, assetGroupsRes, searchTermsRes,
     pmaxNetworkRes, pmaxAssetsRes, pmaxPlacementsRes,
-    campaignMonthlyRes, geoRes,
+    campaignMonthlyRes, geoRes, pmaxHistorieRes,
   ] = await Promise.all([
     supabase.from("ads_campaign_metadata").select("*").eq("client_id", clientId),
     supabase.from("ads_keyword_performance_monthly").select("keyword_text, match_type, campaign_name, ad_group_name, impressions, clicks, cost, conversions, quality_score").eq("client_id", clientId).eq("month", maand).order("cost", { ascending: false }).limit(1000),
@@ -479,13 +493,17 @@ async function loadFromSupabase(
     supabase.from("ads_creative_performance").select("campaign_name, ad_group_name, ad_type, headlines, descriptions, impressions").eq("client_id", clientId).eq("month", maand).order("impressions", { ascending: false }).limit(500),
     supabase.from("ads_product_performance_monthly").select("campaign_name, campaign_type, product_title, cost, conversions, roas").eq("client_id", clientId).eq("month", maand).order("cost", { ascending: false }).limit(500),
     supabase.from("ads_asset_group_performance_monthly").select("campaign_name, asset_group_name, impressions, cost, conversions").eq("client_id", clientId).eq("month", maand),
-    supabase.from("ads_search_terms_monthly").select("search_term, campaign_name, clicks, cost, conversions, conversions_value, ctr, conversion_rate").eq("client_id", clientId).eq("month", maand).order("cost", { ascending: false }).limit(5000),
+    // Gepagineerd: .limit(5000) gaf er hooguit 1.000 (PostgREST), bij 1.139 rijen in november, en
+    // dan telden typeKosten en "N term(en) onder de drempel" stil te laag.
+    alleRijen<Record<string, unknown>>((van, tot) => supabase.from("ads_search_terms_monthly").select("search_term, campaign_name, clicks, cost, conversions, conversions_value, ctr, conversion_rate").eq("client_id", clientId).eq("month", maand).order("id").range(van, tot), "ads_search_terms_monthly", { max: 20_000 })
+      .then((r) => ({ data: r.rijen, error: null, afgekapt: r.afgekapt }), (e: unknown) => ({ data: null, error: { message: e instanceof Error ? e.message : String(e) }, afgekapt: false })),
     // PMAX intelligence
     supabase.from("ads_pmax_network_breakdown").select("asset_group_name, network_type, cost, conversions, conversions_value").eq("client_id", clientId).order("cost", { ascending: false }),
     supabase.from("ads_pmax_asset_performance").select("asset_group_name, asset_id, asset_type, performance_label, month").eq("client_id", clientId),
     supabase.from("ads_pmax_placements").select("placement, cost, conversions").eq("client_id", clientId).order("cost", { ascending: false }).limit(500),
     supabase.from("ads_campaign_monthly").select("campaign_name, campaign_type, cost, conversions, conversions_value").eq("client_id", clientId).eq("month", maand),
     supabase.from("ads_geo_performance_monthly").select("country_code, cost").eq("client_id", clientId).eq("month", maand),
+    supabase.from("ads_campaign_monthly").select("campaign_name, month, cost, conversions_value").eq("client_id", clientId).eq("campaign_type", "PERFORMANCE_MAX").gte("month", maandenTerug(maand, 11)).lte("month", maand).order("month").limit(1000),
   ]);
   zetStatus(bronnen, "campagnes", campaignsRes);
   zetStatus(bronnen, "zoekwoorden", keywordsRes);
@@ -495,6 +513,7 @@ async function loadFromSupabase(
   zetStatus(bronnen, "producten", productsRes);
   zetStatus(bronnen, "assetgroepen", assetGroupsRes);
   zetStatus(bronnen, "zoektermen", searchTermsRes);
+  if (searchTermsRes.afgekapt) bronnen.zoektermen = { sleutel: "zoektermen", status: "geladen", detail: "afgekapt op 20.000 rijen: de totalen zijn een ondergrens" };
   zetStatus(bronnen, "pmaxNetwerk", pmaxNetworkRes);
   zetStatus(bronnen, "pmaxAssets", pmaxAssetsRes);
   zetStatus(bronnen, "pmaxPlaatsingen", pmaxPlacementsRes);
@@ -534,6 +553,7 @@ async function loadFromSupabase(
     searchTerms: (searchTermsRes.data ?? []) as AccountContext["searchTerms"],
     campaignMonthly: (campaignMonthlyRes.data ?? []) as AccountContext["campaignMonthly"],
     geo: (geoRes.data ?? []) as AccountContext["geo"],
+    pmaxHistorie: (pmaxHistorieRes.data ?? []) as NonNullable<AccountContext["pmaxHistorie"]>,
     uitsluitingen,
     locationTargets: locRes.map((lt) => ({ campaign_name: lt.campaignName, location_name: lt.locationName })),
     pmaxNetworkBreakdown: (pmaxNetworkRes.data ?? []) as AccountContext["pmaxNetworkBreakdown"],
@@ -821,7 +841,19 @@ function pmaxVoorwaarden(ctx: AccountContext, shopping: AccountContext["campaign
   const namen = new Set(shopping.map((c) => c.campaign_name));
   const shopMaand = ctx.campaignMonthly.filter((r) => namen.has(r.campaign_name) || r.campaign_type === "SHOPPING");
   const conv = shopMaand.reduce((s, r) => s + (Number(r.conversions) || 0), 0);
-  const oudePmax = ctx.campaignMonthly.filter((r) => r.campaign_type === "PERFORMANCE_MAX" && (Number(r.cost) || 0) > 0);
+  // De historie over twaalf maanden, per campagne opgeteld (Performance Max in januari en februari:
+  // 450 + 591 = 1.041 kosten voor 150 waarde). Zonder die rijen (oude context) de venstermaand.
+  const perPmax = new Map<string, { cost: number; conversions_value: number; maanden: string[] }>();
+  const pmaxRijen = ctx.pmaxHistorie ?? ctx.campaignMonthly.filter((r) => r.campaign_type === "PERFORMANCE_MAX").map((r) => ({ ...r, month: ctx.venster.maand ?? "" }));
+  for (const r of pmaxRijen) {
+    if (!((Number(r.cost) || 0) > 0)) continue;
+    const t = perPmax.get(r.campaign_name) ?? { cost: 0, conversions_value: 0, maanden: [] };
+    t.cost += Number(r.cost) || 0;
+    t.conversions_value += Number(r.conversions_value) || 0;
+    t.maanden.push(String(r.month).slice(0, 7));
+    perPmax.set(r.campaign_name, t);
+  }
+  const oudePmax = [...perPmax.entries()].map(([campaign_name, t]) => ({ campaign_name, ...t }));
   const meet = meetcontroleVan(ctx);
   const stand: string[] = [
     `conversievolume: ${eenDecimaal(conv)} Shopping-conversies in ${ctx.venster.kort} (de leerfase vraagt er rond ${PMAX_LEARNING_CONVERSIONS})`,
@@ -831,7 +863,7 @@ function pmaxVoorwaarden(ctx: AccountContext, shopping: AccountContext["campaign
   ];
   if (meet.score === "Onvoldoende") stand.unshift("meting: de meetcontrole (#50) faalt; met een onbetrouwbare waarde stuurt PMax op de verkeerde conversies");
   const historie = oudePmax.length > 0
-    ? ` In ${ctx.venster.kort} had een PMax-campagne die niet meer in de instellingen staat nog kosten: ${oudePmax.map((r) => `${r.campaign_name} (${bedrag(ctx, Number(r.cost) || 0)} kosten, ${bedrag(ctx, Number(r.conversions_value) || 0)} waarde)`).join(", ")}.`
+    ? ` Eerdere PMax in de twaalf maanden tot en met ${ctx.venster.kort}, niet meer in de instellingen: ${oudePmax.map((r) => `${r.campaign_name} (${[...new Set(r.maanden)].sort().join(", ")}: ${bedrag(ctx, r.cost)} kosten, ${bedrag(ctx, r.conversions_value)} waarde)`).join(", ")}.`
     : "";
   return {
     score: "Voldoende",

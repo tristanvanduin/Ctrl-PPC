@@ -25,8 +25,10 @@
 //
 // Geen valutateken: de opmaak van bedragen is van het valutaspoor.
 
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { safeDiv } from "@/lib/util/math";
 import { toPromptTable } from "@/lib/analysis/prompt-table";
+import { alleRijen } from "@/lib/analysis/db-veilig";
 
 /** Onder dit aantal conversies in een segment geen uur- of apparaatadvies, maar "te weinig data". */
 export const MIN_CONVERSIES_PER_SEGMENT = 30;
@@ -47,6 +49,35 @@ function inMaand(datum: unknown, focusMaand: string): boolean {
 }
 
 // ── Zoektermen ──────────────────────────────────────────────────────────────
+
+/**
+ * De zoektermen per maand (ads_search_terms_monthly), gepagineerd en met een vaste volgorde.
+ * Zonder paginering kapt PostgREST af op 1.000 rijen: de maandrun had voor november 1.139 rijen, en
+ * de 139 die wegvielen waren willekeurig (geen order). Viel daar een rij van de duurste term tussen,
+ * dan klopte "rang 1" weer niet. `afgekapt` is true boven het plafond; de route meldt dat.
+ */
+export async function laadZoektermenMaanden(
+  supabase: SupabaseClient,
+  clientId: string,
+  vanDatum: string,
+  totDatum: string,
+  max = 20_000
+): Promise<{ data: Record<string, unknown>[]; afgekapt: boolean }> {
+  const { rijen, afgekapt } = await alleRijen<Record<string, unknown>>(
+    (van, tot) => supabase
+      .from("ads_search_terms_monthly")
+      .select("month, search_term, campaign_name, ad_group_name, impressions, match_type, cost, clicks, conversions")
+      .eq("client_id", clientId)
+      .gte("month", vanDatum)
+      .lte("month", totDatum)
+      .order("month")
+      .order("id")
+      .range(van, tot),
+    "ads_search_terms_monthly",
+    { max }
+  );
+  return { data: rijen, afgekapt };
+}
 
 export interface ZoektermRij {
   rang: number;
@@ -249,12 +280,22 @@ export function schemaSamenvatting(rijen: readonly Record<string, unknown>[], mi
   return { periodes, blokken: lijst };
 }
 
+/** De blokken ("SUNDAY|middag 12-18") waarop een uur- of dagdeeladvies mag. */
+export function schemaBlokkenMetAdvies(samenvatting: SchemaSamenvatting): Set<string> {
+  return new Set(samenvatting.blokken.filter((b) => b.genoegData).map((b) => `${b.dag}|${b.dagdeel}`));
+}
+
 /** De stap-12-sectie: echte periode, blokken, en wat er wel en niet als advies mag. */
-export function formatSchemaSectie(samenvatting: SchemaSamenvatting, minConversies = MIN_CONVERSIES_PER_SEGMENT): string {
+export function formatSchemaSectie(samenvatting: SchemaSamenvatting, minConversies = MIN_CONVERSIES_PER_SEGMENT, focusMaand?: string): string {
   if (samenvatting.blokken.length === 0) return "\n\nGeen schedule data beschikbaar.";
   const periode = samenvatting.periodes.length === 1
     ? `één periode: ${samenvatting.periodes[0]} (geen uitsplitsing per maand; noem dit NIET "de laatste 2 maanden" of "de afgelopen 4 maanden")`
     : `${samenvatting.periodes.length} periodes: ${samenvatting.periodes.join(", ")}`;
+  // De sync haalt het schema op tot gisteren: zonder deze regel leest de periode als de analysemaand.
+  const laatsteEinde = samenvatting.periodes.map((p) => p.slice(-10)).sort().at(-1) ?? "";
+  const naFocus = focusMaand && laatsteEinde.slice(0, 7) > focusMaand
+    ? `Let op: deze periode loopt door tot ${laatsteEinde}, dus voorbij ${focusMaand} en met de lopende maand erin; het is geen cijfer van ${focusMaand}. `
+    : "";
   const tabel = samenvatting.blokken.map((b) => ({
     dag: b.dag,
     dagdeel: b.dagdeel,
@@ -276,6 +317,7 @@ export function formatSchemaSectie(samenvatting: SchemaSamenvatting, minConversi
     "```",
     toPromptTable(tabel),
     "```",
+    `${naFocus}Conversies zijn hier alle conversieacties samen, ook leads met een vaste waarde: uit deze tabel is niet te zien hoeveel orders erachter zitten. Zeg dat bij elk uur- of dagdeeladvies.`,
     `Regels: advies per dag of dagdeel alleen voor blokken met minstens ${minConversies} conversies ("advies_toegestaan": ja); bij de andere schrijf je "te weinig data". Kies geen losse uren binnen een blok. Rangorde op ROAS van de blokken met genoeg data (berekend): ${rang.slice(0, 5).map((b, i) => `${i + 1}. ${b.dag} ${b.dagdeel} ${nl(b.roas, 2)}`).join("; ") || "geen"}.`,
     geconcentreerd.length > 0
       ? `Let op: in ${geconcentreerd.map((b) => `${b.dag} ${b.dagdeel}`).join(", ")} zit minstens de helft van de waarde in één uur. Dat zijn waarschijnlijk enkele orders; stuur daar niet op ROAS.`
@@ -284,6 +326,18 @@ export function formatSchemaSectie(samenvatting: SchemaSamenvatting, minConversi
 }
 
 // ── Apparaten ───────────────────────────────────────────────────────────────
+
+/** De apparaten (MOBILE, DESKTOP, TABLET) met genoeg conversies over het venster voor een biedadvies. */
+export function apparatenMetAdvies(rijen: readonly Record<string, unknown>[], focusMaand: string, minConversies = MIN_CONVERSIES_PER_SEGMENT): Set<string> {
+  const conversies = new Map<string, number>();
+  for (const r of rijen) {
+    if (r.level != null && s(r.level).toLowerCase() !== "account") continue;
+    const apparaat = s(r.device).toUpperCase();
+    if (!apparaat || s(r.month).slice(0, 7) > focusMaand) continue;
+    conversies.set(apparaat, (conversies.get(apparaat) ?? 0) + n(r.conversions));
+  }
+  return new Set([...conversies.entries()].filter(([, c]) => c >= minConversies).map(([a]) => a));
+}
 
 /** Per apparaat de conversies over het venster en in de focusmaand, met de advies-drempel. */
 export function apparaatDrempelSectie(rijen: readonly Record<string, unknown>[], focusMaand: string, minConversies = MIN_CONVERSIES_PER_SEGMENT): string {

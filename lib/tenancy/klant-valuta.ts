@@ -4,10 +4,16 @@
 // maandvraag die de sync toch al doet (getAccountMetricsByMonth, FROM customer). Geen extra
 // Google-aanroep. Bewaard in accounts.currency (migratie 126).
 //
-// Zonder migratie 126 (de kolom bestaat nog niet) valt alles netjes terug:
-// - lezen gebruikt select("*"), dus er is geen fout op een ontbrekende kolom; hij is er gewoon niet,
-//   en de valuta is onbekend (null): bedragen zonder valutateken, nooit een geraden "EUR";
+// Zonder migratie 126 (de kolom bestaat nog niet) of zolang de sync hem niet vulde, valt alles
+// terug op het gedrag van vóór de valuta: euro. Dat is een bewuste keuze, geen gok die we verbergen.
+// De eerste versie maakte de valuta dan onbekend (null), en daarmee verloren ALLE bestaande klanten
+// (29 Nederlandse euro-accounts, en voorgoed elke klant met alleen Meta, LinkedIn of Microsoft) hun
+// €-tekens, hun CPA/CPC-sectorbenchmarks in weekly, biweekly en monthly, en de bedragcontrole van
+// de cijferpoort (die leest een bedrag alleen met een teken). Alleen een BEKENDE andere valuta wordt
+// nu omgezet; een dollaraccount wordt pas dollars na migratie 126 en een sync.
+// - lezen gebruikt select("*"), dus er is geen fout op een ontbrekende kolom; hij is er gewoon niet;
 // - bewaren meldt het een keer in de log en laat de sync doorlopen.
+// Wie wil weten of de valuta echt bekend is (en niet de terugval), leest leesBekendeKlantValuta.
 //
 // Demo- en toetsklanten zijn door onze eigen seeds in euro gemaakt (scripts/demo/, scripts/toets/):
 // die zijn EUR door constructie, ook zonder kolom. Dat is geen gok: de seed schrijft euro's.
@@ -22,11 +28,23 @@ export function valutaDoorConstructie(clientId: string): string | null {
   return null;
 }
 
+/** De valuta zolang die van een klant niet bekend is: het gedrag van vóór migratie 126. */
+export const VALUTA_TERUGVAL = "EUR";
+
+/**
+ * De valuta waarin bedragen voor deze klant worden getoond: de bekende valuta, anders de terugval
+ * (EUR, zoals voor migratie 126). Nooit null, zodat een klant zonder bekende valuta precies het oude
+ * gedrag houdt (tekens, benchmarks, cijferpoort).
+ */
+export async function leesKlantValuta(db: SupabaseClient, clientId: string): Promise<string> {
+  return (await leesBekendeKlantValuta(db, clientId)) ?? VALUTA_TERUGVAL;
+}
+
 /**
  * De valuta van één klant, of null als die onbekend is. De Google-rij gaat voor (daar komt de
  * valuta vandaan); daarna een andere rij met een valuta; daarna de constructie (demo, toets).
  */
-export async function leesKlantValuta(db: SupabaseClient, clientId: string): Promise<string | null> {
+export async function leesBekendeKlantValuta(db: SupabaseClient, clientId: string): Promise<string | null> {
   try {
     // select("*") met opzet: zonder migratie 126 is er geen kolom currency, en een select op een
     // ontbrekende kolom geeft een fout. Zo komt hij er gewoon niet in voor.

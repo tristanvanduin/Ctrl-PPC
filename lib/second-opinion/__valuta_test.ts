@@ -72,10 +72,12 @@ async function main() {
   check("en de PMax- en productbedragen ook (minstens vier controlepunten met US$)", metBedrag.length >= 4, metBedrag.map((r) => r.id).join(","));
   check("geen enkele Google-aanroep", fetches === 0, String(fetches));
 
-  console.log("2. Valuta onbekend (migratie 126 nog niet gedraaid): geen teken, geen geraden EUR");
+  console.log("2. Valuta onbekend (migratie 126 nog niet gedraaid): het gedrag van main, in euro");
+  // De eerste versie liet dan elk teken weg, ook voor de 29 Nederlandse euroklanten. Onbekend is nu
+  // de terugval (VALUTA_TERUGVAL, EUR): gelijk aan main tot de sync de valuta heeft gezet.
   const onbekend = await audit("gads-9990001234", undefined);
-  check("geen € en geen $", onbekend.every((r) => !/[€$]/.test(r.tekst)), onbekend.filter((r) => /[€$]/.test(r.tekst)).map((r) => `#${r.id}: ${r.tekst}`).join(" | "));
-  check("het getal staat er wel", onbekend.some((r) => r.id === 17 && r.tekst.includes("Display netwerk: 169 kosten")), onbekend.find((r) => r.id === 17)?.tekst ?? "");
+  check("geen $", onbekend.every((r) => !/\$/.test(r.tekst)), onbekend.filter((r) => /\$/.test(r.tekst)).map((r) => `#${r.id}: ${r.tekst}`).join(" | "));
+  check("#17 in euro, zoals op main", onbekend.some((r) => r.id === 17 && r.tekst.includes("Display netwerk: €169 kosten")), onbekend.find((r) => r.id === 17)?.tekst ?? "");
 
   console.log("3. De demo (EUR door constructie): zoals de audit altijd schreef");
   const demo = await audit("demo-greentech", undefined);

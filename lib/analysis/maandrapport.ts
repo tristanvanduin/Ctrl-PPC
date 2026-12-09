@@ -21,6 +21,7 @@
 //  K9  "acute breuklijn" terwijl de maand binnen de spreiding van twaalf maanden valt.
 //  K10 "In week 2026-11-16 is een breuklijn te identificeren" zonder weekdata per campagne.
 //  K11 Geen samenvatting van hooguit tien regels bovenaan.
+//  K12 "krimpende zoekmarkt" terwijl de Search-impressies jaar op jaar stegen (+69%).
 //
 // De nabewerking repareert wat de code zelf kan repareren (target -> verwachting zonder ingestelde
 // doelen, weekclaims zonder weekdata); de keuring blokkeert wat dan nog overblijft.
@@ -32,8 +33,22 @@ import type { MaandreeksAnalyse, TypeYoy } from "@/lib/analysis/maandreeks";
 import { vindOnterechteBreuktaal } from "@/lib/analysis/maandreeks";
 import { bevatWeekclaim, zonderWeekclaim } from "@/lib/analysis/maand-segmenten";
 import { metValutateken, normaliseerValuta } from "@/lib/format/bedrag";
+import { corrigeerMomClaims, type CampagneMom } from "@/lib/analysis/maand-logtoets";
 
 export const SAMENVATTING_KOP = "## Samenvatting";
+/**
+ * De merktekens om wat de code bovenaan zet (dekkingsregel en samenvatting): scoorTegenScenarios knipt
+ * ze weg (zonderBerekendeSecties), zodat de evaluatieset alleen modeltekst scoort. Zonder merktekens
+ * telde "ROAS valt BUITEN de spreiding" en de herhaling van de acties als modeltekst.
+ */
+export const BEREKEND_BOVENAAN_BEGIN = "<!-- berekend:samenvatting -->";
+export const BEREKEND_BOVENAAN_EINDE = "<!-- /berekend:samenvatting -->";
+
+/** Dekkingsregel en samenvatting tussen de merktekens; leeg blijft leeg. */
+export function berekendBovenaan(delen: ReadonlyArray<string | null | undefined>): string {
+  const tekst = delen.filter(Boolean).join("\n\n");
+  return tekst ? `${BEREKEND_BOVENAAN_BEGIN}\n${tekst}\n${BEREKEND_BOVENAAN_EINDE}` : "";
+}
 export const MAX_SAMENVATTING_REGELS = 10;
 
 const nl = (v: number | null | undefined, dec = 0): string =>
@@ -67,8 +82,16 @@ export function bouwSamenvatting(invoer: SamenvattingInvoer): string {
     }
     if (a.yoy && a.vorigJaar) {
       const grootsteDaler = [...(invoer.types ?? [])].sort((x, y) => x.impressiesVerschil - y.impressiesVerschil)[0];
-      const typeDeel = grootsteDaler && grootsteDaler.impressiesVerschil < 0 ? `; de grootste daling in impressies zit in ${grootsteDaler.type}` : "";
-      regels.push(`- Tegen ${a.vorigJaar.maand}: conversies ${metTeken(a.yoy.conversies)}, kosten ${metTeken(a.yoy.kosten)}, impressies ${metTeken(a.yoy.impressies)}${typeDeel}.`.replace(/\.\.$/, "."));
+      // Impressies alleen wijzen het verkeerde type aan: Display verloor 1,31 mln vertoningen bij 6,8
+      // conversies, Shopping ging van 88,4 naar 15,9 conversies. Beide staan er nu.
+      const convVerschil = (t: TypeYoy) => (t.nu?.conversies ?? 0) - (t.vorigJaar?.conversies ?? 0);
+      const grootsteConvDaler = [...(invoer.types ?? [])].sort((x, y) => convVerschil(x) - convVerschil(y))[0];
+      const typeDeel = [
+        grootsteDaler && grootsteDaler.impressiesVerschil < 0 ? `de grootste daling in impressies zit in ${grootsteDaler.type}` : "",
+        grootsteConvDaler && convVerschil(grootsteConvDaler) < 0 ? `in conversies in ${grootsteConvDaler.type} (${nl(grootsteConvDaler.vorigJaar?.conversies ?? 0, 1)} naar ${nl(grootsteConvDaler.nu?.conversies ?? 0, 1)})` : "",
+      ].filter(Boolean).join(", ");
+      const typeZin = typeDeel ? `; ${typeDeel}` : "";
+      regels.push(`- Tegen ${a.vorigJaar.maand}: conversies ${metTeken(a.yoy.conversies)}, kosten ${metTeken(a.yoy.kosten)}, impressies ${metTeken(a.yoy.impressies)}${typeZin}.`.replace(/\.\.$/, "."));
     }
   }
   if (invoer.stappenZonderData.length > 0) {
@@ -85,8 +108,10 @@ export function bouwSamenvatting(invoer: SamenvattingInvoer): string {
 
 // ── Nabewerking ─────────────────────────────────────────────────────────────
 
-// "target" als woord, niet in "targeting", "TARGET_SPEND" of een biedstrategie ("Target CPA").
-const TARGET = /\b(maand)?(T|t)arget(s)?\b(?!\s*(?:cpa|roas|impression|spend|_))/gi;
+// "target" als woord, niet in "targeting", "TARGET_SPEND" of een biedstrategie ("Target CPA"). Ook
+// niet als biedtarget: "CPA-target van 120", "tROAS-target", "biedtarget" en "verlaag het target naar
+// 120" zijn een bod, geen verwachting (de opgeslagen taken zeggen daar ook "target").
+const TARGET = /(?<!(?:cpa|roas|tcpa|troas|bied|bod)[-\s]?)(?<!(?:verlaag|verhoog|zet|wijzig|pas)\s+(?:het\s+|de\s+)?)\b(maand)?(T|t)arget(s)?\b(?!\s*(?:cpa|roas|impression|spend|_))/gi;
 
 /** "target" wordt "verwachting" als er geen doelen zijn ingesteld; de getallen komen dan uit de prognose. */
 export function targetWordtVerwachting(tekst: string): string {
@@ -97,12 +122,19 @@ export function targetWordtVerwachting(tekst: string): string {
 export interface NabewerkingOpties {
   targetsIngesteld: boolean;
   weekdataPerEntiteit: boolean;
+  /**
+   * De maandtotalen per campagne (momPerCampagne). Met deze kaart wordt elke "KPI X% stijgt/daalt
+   * ten opzichte van voorgaande maand" nagerekend en waar nodig vervangen door het berekende getal.
+   */
+  momPerCampagne?: ReadonlyMap<string, CampagneMom>;
 }
 
 export function nabewerkMaandrapport(markdown: string, opties: NabewerkingOpties): string {
   let uit = markdown;
   if (!opties.targetsIngesteld) uit = targetWordtVerwachting(uit);
   if (!opties.weekdataPerEntiteit) uit = uit.split("\n").map((r) => (bevatWeekclaim(r) ? zonderWeekclaim(r) : r)).join("\n");
+  const mom = opties.momPerCampagne;
+  if (mom && mom.size > 0) uit = uit.split("\n").map((r) => corrigeerMomClaims(r, mom)).join("\n");
   return uit;
 }
 
@@ -115,6 +147,8 @@ export interface KeuringContext {
   weekdataPerEntiteit?: boolean;
   targetsIngesteld?: boolean;
   eisSamenvatting?: boolean;
+  /** Search-impressies jaar op jaar als fractie (zoekImpressiesYoyFractie); > 0 = Search groeide. */
+  zoekImpressiesYoy?: number | null;
 }
 
 function secties(markdown: string): Array<{ kop: string; regels: string[] }> {
@@ -130,6 +164,35 @@ function secties(markdown: string): Array<{ kop: string; regels: string[] }> {
 const normaal = (t: string): string => t.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim();
 
 const ACTIEREGEL = /^(?:Handeling:|-\s*Route summary:|-\s*Task summary:|-\s*Validation or exploitation step:|Alternative route:\s*[a-z ]+:)\s*(.+)$/i;
+
+/**
+ * Een zin die beide statussen noemt ("Stap 1 staat OP SCHEMA op volume tegen de verwachting; het
+ * account is KRITIEK op rendement"): dat is de uitleg die de prompt van stap 13 vraagt als de
+ * statussen verschillen. Een opsomming van statussen ("stap 1 OP SCHEMA, stap 13 KRITIEK") is geen
+ * uitleg: er moet een woord bij staan dat zegt waaróp elk oordeel slaat.
+ */
+export function heeftStatusUitleg(markdown: string): boolean {
+  const zinnen = markdown.split(/(?<=[.!?])\s+|\n+/);
+  return zinnen.some((z) =>
+    /\bop schema\b/i.test(z) && /\bkritiek\b/i.test(z) &&
+    /\b(?:volume|verwachting|prognose|rendement|roas|cpa|conversiewaarde|omdat|want|terwijl)\b/i.test(z));
+}
+
+const KRIMPENDE_MARKT = /\bkrimpende\s+(?:\w+\s+)?(?:zoek)?markt\b|\b(?:zoek)?markt\s+(?:\w+\s+){0,2}krimpt\b|\bkrimpt\s+(?:de\s+)?(?:\w+\s+){0,2}(?:zoek)?markt\b/i;
+
+/**
+ * Zinnen die de daling aan een krimpende (zoek)markt toeschrijven. Stap 9 en de synthese van de
+ * maandrun schreven "krimpende zoekmarkt (-61,2% YoY impressies)" en "de Amerikaanse markt krimpt
+ * structureel", terwijl Search jaar op jaar van 15.932 naar 26.890 vertoningen ging (+69%): de
+ * daling kwam uit Display en Shopping. Een ontkenning ("geen krimpende markt") telt niet.
+ */
+export function vindKrimpendeMarkt(tekst: string): string[] {
+  return tekst.split(/(?<=[.!?])\s+|\n+/).map((z) => z.trim()).filter((z) => {
+    const m = z.match(KRIMPENDE_MARKT);
+    if (!m) return false;
+    return !/\b(?:geen|niet|zonder)\b(?:\s+[^\s,;:]+){0,2}\s*$/i.test(z.slice(0, m.index ?? 0));
+  });
+}
 
 export function keurMaandrapport(markdown: string, ctx: KeuringContext): string[] {
   const fouten: string[] = [];
@@ -166,12 +229,13 @@ export function keurMaandrapport(markdown: string, ctx: KeuringContext): string[
     fouten.push(`K3 herhaling: ${herhaald.length} handeling(en) staan in meer dan twee secties, bv. "${herhaald[0][0].slice(0, 60)}" in ${herhaald[0][1].size} secties.`);
   }
 
-  // K4
+  // K4: alleen zonder uitleg. De prompt van stap 13 staat een verschil toe als het gezegd wordt
+  // waarom (stap 1 meet volume tegen de verwachting, stap 13 het rendement); de poort volgt die regel.
   const statussen = ctx.stapStatussen ?? [];
   const opSchema = statussen.filter((s) => s.status === "OP SCHEMA").map((s) => s.stap);
   const kritiek = statussen.filter((s) => s.status === "KRITIEK").map((s) => s.stap);
   const kernstappen = [1, 13];
-  if (opSchema.some((s) => kernstappen.includes(s)) && kritiek.some((s) => kernstappen.includes(s))) {
+  if (opSchema.some((s) => kernstappen.includes(s)) && kritiek.some((s) => kernstappen.includes(s)) && !heeftStatusUitleg(markdown)) {
     fouten.push(`K4 tegenstrijdige statussen: stap ${opSchema.filter((s) => kernstappen.includes(s)).join(", ")} OP SCHEMA naast stap ${kritiek.filter((s) => kernstappen.includes(s)).join(", ")} KRITIEK.`);
   }
 
@@ -208,11 +272,17 @@ export function keurMaandrapport(markdown: string, ctx: KeuringContext): string[
     if (week.length > 0) fouten.push(`K10 weekclaim zonder weekdata (${week.length} regel(s)), bv. "${week[0].trim().slice(0, 90)}".`);
   }
 
+  // K12
+  if (ctx.zoekImpressiesYoy != null && ctx.zoekImpressiesYoy > 0) {
+    const krimp = vindKrimpendeMarkt(markdown);
+    if (krimp.length > 0) fouten.push(`K12 'krimpende markt' terwijl de Search-impressies jaar op jaar stegen (+${Math.round(ctx.zoekImpressiesYoy * 1000) / 10}%), bv. "${krimp[0].slice(0, 90)}".`);
+  }
+
   // K11
   if (ctx.eisSamenvatting) {
     const s = delen.find((d) => `## ${d.kop}` === SAMENVATTING_KOP);
     const eersteKop = delen.find((d) => d.kop !== "(begin)");
-    const aantal = s ? s.regels.filter((r) => r.trim() !== "").length : 0;
+    const aantal = s ? s.regels.filter((r) => r.trim() !== "" && !r.trim().startsWith("<!--")).length : 0;
     if (!s || eersteKop?.kop !== s.kop) fouten.push("K11 geen samenvatting bovenaan.");
     else if (aantal > MAX_SAMENVATTING_REGELS) fouten.push(`K11 samenvatting te lang: ${aantal} regels (hooguit ${MAX_SAMENVATTING_REGELS}).`);
   }

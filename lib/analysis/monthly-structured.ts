@@ -32,7 +32,7 @@ import { opsomming } from "@/lib/util/tekst";
 import { gateUngroundedNumbers, gegrondeLijst, type GegrondeLijst } from "@/lib/analysis/weekly-number-gate";
 import { isBedragKolom, leesCijfers, PERCENTAGE_METRIEK } from "@/lib/analysis/brondata-toets";
 import { zonderWeekclaim } from "@/lib/analysis/maand-segmenten";
-import { aanbevelingenUitStapacties, type StapAanbeveling } from "@/lib/analysis/maand-aanbevelingen";
+import { aanbevelingenUitStapacties, type StapAanbeveling, type StapAanbevelingOpties } from "@/lib/analysis/maand-aanbevelingen";
 
 export type ActionPhase = "immediate" | "short_term" | "medium_term";
 
@@ -993,7 +993,7 @@ function nietProbleemRegel(
   impactTekst: () => string
 ): string {
   return cluster.action_required && (cluster.dominant_severity === "critical" || cluster.dominant_severity === "high")
-    ? `${impactTekst()} Secundair en geen acuut probleem, maar een gemiste kans die volgende maand aandacht verdient, geen non-issue.`
+    ? `${impactTekst()} Secundair en niet het eerste werk, maar een gemiste kans die volgende maand aandacht verdient, geen non-issue.`
     : `${cluster.display_label}: ${cluster.evidence_summary}`;
 }
 
@@ -1199,7 +1199,7 @@ function recommendationText(cluster: IssueCluster, readiness: ActionReadiness): 
         expectedResult: "Schonere allocatie per SKU of assetgroep en minder schijnbare collapses",
         measurementMetric: "ROAS per kanaal, Conversiewaarde, SKU-overlap",
         timeframe: "2-4 weken",
-        rationale: `${cluster.evidence_summary}. Dit lijkt eerder een verschuiving of overlapvraagstuk dan een geïsoleerde crash.`,
+        rationale: `${cluster.evidence_summary}. Dit lijkt eerder een verschuiving of overlapvraagstuk dan een geïsoleerde val.`,
       };
     case "geo_allocation":
       return {
@@ -5161,7 +5161,7 @@ export function buildStructuredMonthlyOutput(opts: {
    * operationele laag verwijst naar aanbeveling- en taaknummers in plaats van te herhalen.
    * Afwezig: de oude opbouw, byte voor byte.
    */
-  stapacties?: { stappenZonderData: number[]; campagnes: string[] };
+  stapacties?: Pick<StapAanbevelingOpties, "segmentAdvies" | "kostenFocusmaand" | "focusMaand"> & { stappenZonderData: number[]; campagnes: string[] };
   /** false: geen weekdata per entiteit, dus het weekdeel van de SOP-logregels gaat eruit. */
   weekdataPerEntiteit?: boolean;
 }): MonthlyStructuredOutput {
@@ -5200,7 +5200,7 @@ export function buildStructuredMonthlyOutput(opts: {
   const safeNotProblem = executiveSafeNotProblem(displayFindings, threads);
   const consistencyCounts = computeStructuredConsistencyCounts(displayFindings, spreadResolvedRecommendations, resolvedTasks);
   const stapAanbevelingen = opts.stapacties
-    ? aanbevelingenUitStapacties(parsedSteps, { stappenZonderData: opts.stapacties.stappenZonderData, campagnes: opts.stapacties.campagnes, maxAanbevelingen: MAX_FINAL_RECOMMENDATIONS })
+    ? aanbevelingenUitStapacties(parsedSteps, { ...opts.stapacties, maxAanbevelingen: MAX_FINAL_RECOMMENDATIONS })
     : undefined;
   const finalSop = buildFinalSopSynthesis({
     threads,

@@ -133,6 +133,20 @@ async function main() {
     const demo = await haalSectorBenchmarkRijen(sb as never, "ecommerce_roas", "demo-greentech");
     check("USD-klant: de CPA- en CPC-rijen komen niet uit de lezing", usd.rijen.length === 4 && !usd.rijen.some((r) => r.metric === "cpa"), usd.rijen.map((r) => r.metric).join(","));
     check("demo (EUR door constructie): alle rijen, zoals altijd", demo.rijen.length === SECTOR.length);
+    // Een echte euroklant zonder migratie 126 (geen kolom currency, of nog niet door de sync gevuld):
+    // gelijk aan main. De eerste versie maakte hem onbekend en haalde dan de CPA/CPC-benchmarks weg
+    // in weekly, biweekly, monthly en de Google-vergelijking, voor alle 29 euro-accounts.
+    const nlKlant = new FakeSupabase();
+    nlKlant.seed("client_settings", [{ client_id: "gads-1234567890", sector: "ecommerce_mid_ticket", aov_segment: null }]);
+    nlKlant.seed("benchmark_sectors", SECTOR);
+    nlKlant.seed("accounts", [{ client_id: "gads-1234567890", source: "google-ads", external_id: "1234567890" }]);
+    const nlRijen = await haalSectorBenchmarkRijen(nlKlant as never, "ecommerce_roas", "gads-1234567890");
+    check("euroklant zonder valutakolom: alle rijen, gelijk aan main", nlRijen.rijen.length === SECTOR.length, nlRijen.rijen.map((r) => r.metric).join(","));
+    const metaKlant = new FakeSupabase();
+    metaKlant.seed("client_settings", [{ client_id: "meta-55", sector: "ecommerce_mid_ticket", aov_segment: null }]);
+    metaKlant.seed("benchmark_sectors", SECTOR);
+    metaKlant.seed("accounts", [{ client_id: "meta-55", source: "meta", external_id: "55" }]);
+    check("klant met alleen Meta (de sync schrijft nooit een valuta): ook gelijk aan main", (await haalSectorBenchmarkRijen(metaKlant as never, "ecommerce_roas", "meta-55")).rijen.length === SECTOR.length);
 
     const tabelUsd = formatSectorBenchmarkTabel(usd.sector!, usd.rijen, "ecommerce_roas");
     const tabelDemo = formatSectorBenchmarkTabel(demo.sector!, demo.rijen, "ecommerce_roas");

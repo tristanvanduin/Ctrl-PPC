@@ -120,6 +120,14 @@ async function main() {
     verschillen([{ date: "d", leads: 1 }], [{ date: "d", leads: null }], ["leads"]).length === 1
     && verschillen([{ date: "d", leads: null }], [{ date: "d", leads: null }], ["leads"]).length === 0);
 
+  // De verspillende zoektermen staan in de laatste volle maand: de maandanalyse leest alleen de stand
+  // binnen de analysemaand (route.ts), en "vandaag min 7" viel na de 7e in de lopende maand.
+  // Met de vaste klok hierboven (14 november) is oktober de laatste volle maand; de oude seed zette
+  // de stand op 7 november, in de lopende maand.
+  const vorigeMaand = "2026-10";
+  const waste = t["ads_search_terms_wasteful"] ?? [];
+  check("verspillende zoektermen in de laatste volle maand", waste.length > 0 && waste.every((r) => String(r.week_start).slice(0, 7) === vorigeMaand), waste.map((r) => r.week_start).join(","));
+
   console.log(`\n${passed} geslaagd, ${failed} gefaald`);
   if (failed > 0) process.exit(1);
 }

@@ -118,9 +118,10 @@ import { toPromptTable } from "@/lib/analysis/prompt-table";
 // Maandkwaliteit (maandrun Meubelvoorbeeld.com, 8 december 2026): reeks en jaar op jaar uit de
 // maandtabellen, voorberekende segmenten en rangordes, aanbevelingen uit de stapacties, keuring.
 import { analyseerMaandreeks, campagnetypeYoy, formatMaandreeksSectie, zoekImpressiesYoyFractie, type MaandbronRij } from "@/lib/analysis/maandreeks";
-import { verspillendeTermenInFocusmaand, termenZonderConversies, rangordeRegel, zoektermTabel, zoekwoordenGeaggregeerd, zoekwoordTabel, matchtypeVergelijking, schemaSamenvatting, formatSchemaSectie, apparaatDrempelSectie, GEEN_WEEKDATA_INSTRUCTIE } from "@/lib/analysis/maand-segmenten";
+import { verspillendeTermenInFocusmaand, termenZonderConversies, rangordeRegel, zoektermTabel, zoekwoordenGeaggregeerd, zoekwoordTabel, matchtypeVergelijking, schemaSamenvatting, formatSchemaSectie, apparaatDrempelSectie, apparatenMetAdvies, schemaBlokkenMetAdvies, laadZoektermenMaanden, GEEN_WEEKDATA_INSTRUCTIE } from "@/lib/analysis/maand-segmenten";
 import { stap6ZonderData, shoppingKostenInMaand, ontbrekendeDimensies, productOphalenMislukt, type Stap6Invoer } from "@/lib/analysis/maand-dekking";
-import { bouwSamenvatting, nabewerkMaandrapport, keurMaandrapport, runTotalen } from "@/lib/analysis/maandrapport";
+import { bouwSamenvatting, berekendBovenaan, nabewerkMaandrapport, keurMaandrapport, runTotalen } from "@/lib/analysis/maandrapport";
+import { momPerCampagne, kostenPerCampagneInMaand } from "@/lib/analysis/maand-logtoets";
 import { alleRijen } from "@/lib/analysis/db-veilig";
 import { callLogMark, logCacheSummary } from "@/lib/analysis/openrouter-client";
 import { googleToegangVoorKlant } from "@/lib/tenancy/credentials";
@@ -2127,7 +2128,10 @@ export async function POST(request: NextRequest) {
       supabase.from("ads_network_performance_monthly").select("*").eq("client_id", clientId).gte("month", monthsAgo(3)).lte("month", periodEnd).order("cost", { ascending: false }).limit(100),
       // Alle uurcellen, niet de 200 duurste: van zondag 12-16 vielen er anders uren weg (maandrun 8 december).
       alleRijen<Record<string, unknown>>((van, tot) => supabase.from("ads_ad_schedule_performance").select("*").eq("client_id", clientId).order("day_of_week").order("hour_of_day").order("campaign_id").order("id").range(van, tot), "ads_ad_schedule_performance", { max: 10_000 })
-        .then((r) => ({ data: r.rijen }), (e: unknown) => { logger.warn("[monthly] uurschema niet geladen", e); return { data: [] as Record<string, unknown>[] }; }),
+        .then((r) => {
+          if (r.afgekapt) logger.warn("[monthly] uurschema afgekapt op 10.000 rijen; dag- en uurverdeling onvolledig", { clientId });
+          return { data: r.rijen };
+        }, (e: unknown) => { logger.warn("[monthly] uurschema niet geladen", e); return { data: [] as Record<string, unknown>[] }; }),
       supabase.from("ads_product_performance_monthly").select("*").eq("client_id", clientId).gte("month", monthsAgo(3)).lte("month", periodEnd).order("cost", { ascending: false }).limit(200),
       supabase.from("ads_keyword_performance_monthly").select("*").eq("client_id", clientId).gte("month", monthsAgo(3)).lte("month", periodEnd).order("cost", { ascending: false }).limit(300),
       supabase.from("google_ads_product_performance").select("*").eq("client_id", clientId).gte("date", monthsAgo(3)).lte("date", periodEnd).order("cost", { ascending: false }).limit(300),
@@ -2172,12 +2176,10 @@ export async function POST(request: NextRequest) {
     // De zoektermvolumes: de DERDE onafhankelijke bron voor de marktshift-bevestiging.
     // ads_search_terms_monthly wordt wel gesynct maar werd door deze route niet geladen
     // (searchRes haalt de wasteful-tabel op, een andere bron met een ander doel).
-    const termsRes = await supabase
-      .from("ads_search_terms_monthly")
-      .select("month, search_term, impressions, match_type, cost, clicks, conversions")
-      .eq("client_id", clientId)
-      .gte("month", `${prevMonth}-01`)
-      .lte("month", periodEnd);
+    // Gepagineerd: PostgREST geeft er anders hooguit 1.000 (maandrun 8 december: 1.139 rijen).
+    const termsRes = await laadZoektermenMaanden(supabase, clientId, `${prevMonth}-01`, periodEnd)
+      .catch((e: unknown) => { logger.warn("[monthly] zoektermen per maand niet geladen", e); return { data: [] as Record<string, unknown>[], afgekapt: false }; });
+    if (termsRes.afgekapt) logger.warn("[monthly] ads_search_terms_monthly afgekapt op het plafond; rangorde en volumes zijn onvolledig", { clientId });
     const volumeFor = (m: string): number | null => {
       const rows = (termsRes.data ?? []).filter((r) => String(r.month ?? "").slice(0, 7) === m);
       return rows.length > 0 ? rows.reduce((acc, r) => acc + Number(r.impressions ?? 0), 0) : null;
@@ -3445,8 +3447,11 @@ ${toPromptTable(creativeData)}
     // segment ROAS/CPA/CVR/spend-share, alleen significante uitschieters). Harde skip alleen als
     // BEIDE bronnen leeg zijn; is er van één van de twee wel data, dan draait de stap door met
     // wat er is (zelfde "geen harde skip bij gedeeltelijke data"-patroon als stap 1 en 7).
+    // De landentabel telt niet elk campagnetype mee (in de maandrun van 8 december ontbraken de
+    // Display-impressies van november 2025: -61,2% hier, -80,7% in de maandreeks). Stap 9 schreef
+    // daarop "de Amerikaanse markt krimpt structureel", terwijl Search jaar op jaar +69% deed.
     const countryYoySectionEarly = countryYoyData.length > 0
-      ? `\n\n## Land YoY Vergelijking\n\`\`\`\n${toPromptTable(countryYoyData)}\n\`\`\``
+      ? `\n\n## Land YoY Vergelijking (uit de landentabel, niet elk campagnetype telt mee)\nGebruik deze tabel niet voor de jaar-op-jaarbeweging van de impressies van het account of de markt: daarvoor geldt de maandreeks per campagnetype hieronder.\n\`\`\`\n${toPromptTable(countryYoyData)}\n\`\`\``
       : "";
     if (audienceData.length === 0 && countryData.length === 0) {
       await pushNoDataFallbackStep(buildStepNoDataFallback({
@@ -3482,7 +3487,7 @@ ${GEEN_WEEKDATA_INSTRUCTIE}
 
 ${audienceSection}
 
-${geoSection}`);
+${geoSection}${accountYoySection}`);
     }
 
     if (deviceData.length === 0) {
@@ -3528,7 +3533,7 @@ ${apparaatDrempelSectie(deviceData as Record<string, unknown>[], analysisMonth)}
     // Per dag en dagdeel over ALLE uurcellen, met de echte periode in de kop en een minimum aantal
     // conversies per blok. De maandrun noemde één periode van veertien maanden "de laatste 2
     // maanden" en adviseerde "zondag +20%" op twee uurcellen.
-    const scheduleSection = formatSchemaSectie(schemaSamenvatting(scheduleData as Record<string, unknown>[]));
+    const scheduleSection = formatSchemaSectie(schemaSamenvatting(scheduleData as Record<string, unknown>[]), undefined, analysisMonth);
     const checkoutSection = checkoutData.length > 0
       ? `\n\n## Checkout Funnel (laatste 3 maanden)\n\`\`\`\n${toPromptTable(checkoutData)}\n\`\`\``
       : "\n\nGeen checkout funnel data beschikbaar.";
@@ -3566,7 +3571,7 @@ ${toPromptTable(checkpointOutputs)}
 
 ${accountYoySection.trim()}
 
-Statussen van de stappen: ${parsedSteps.map((step) => `stap ${step.stepNumber} ${step.status}`).join(", ")}. Zet geen accountstatus naast een tegengestelde status van stap 1 zonder te zeggen waarom ze verschillen.
+Statussen van de stappen: ${parsedSteps.map((step) => `stap ${step.stepNumber} ${step.status}`).join(", ")}. Zet geen accountstatus naast een tegengestelde status van stap 1 zonder te zeggen waarom ze verschillen; verschillen ze, schrijf dan één zin die beide statussen noemt en zegt waarop elk slaat (bijvoorbeeld: \"Stap 1 staat OP SCHEMA op volume tegen de verwachting; het account is KRITIEK op rendement.\").
 
 ## Stapconclusies
 ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? `\n\n${crossChannelGoogleText}` : ""}${godViewGoogleText ? `\n\n${godViewGoogleText}` : ""}${geoCloneGoogleText ? `\n\n${geoCloneGoogleText}` : ""}`, editieFeitenText)}`,
@@ -3626,6 +3631,14 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
       stapacties: {
         stappenZonderData: steps.filter((step) => step.model === "runtime-fallback").map((step) => step.stepNumber),
         campagnes: allCampaignNames,
+        // Apparaat- en uuracties alleen waar de segmentdrempel het toestaat; de besparing van een
+        // pauze uit de maandtabel, niet uit de verwachte impact van het model.
+        segmentAdvies: {
+          apparaten: apparatenMetAdvies(deviceData as Record<string, unknown>[], analysisMonth),
+          schemaBlokken: schemaBlokkenMetAdvies(schemaSamenvatting(scheduleData as Record<string, unknown>[])),
+        },
+        kostenFocusmaand: kostenPerCampagneInMaand(campaignData as Record<string, unknown>[], analysisMonth),
+        focusMaand: analysisMonth,
       },
       // Er zijn geen campagnecijfers per week; alleen het account heeft weekrijen.
       weekdataPerEntiteit: false,
@@ -3651,9 +3664,10 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
     const legeStappen = googleNarrativeSteps.filter((step) => step.model === "runtime-fallback").map((step) => ({ nummer: step.stepNumber, naam: step.stepName }));
     const targetsIngesteld = Object.keys(configuredTargets).length > 0 || Boolean(clientCtx.goalsConfig);
     const samenvatting = bouwSamenvatting({ maandreeks, types: typeYoy, aanbevelingen: structured.final_sop.recommendations, stappenZonderData: legeStappen, valuta });
-    const nabewerking = { targetsIngesteld, weekdataPerEntiteit: false };
+    // De MoM-claims in de logregels worden nagerekend op ads_campaign_monthly (label en richting).
+    const nabewerking = { targetsIngesteld, weekdataPerEntiteit: false, momPerCampagne: momPerCampagne(campaignData as Record<string, unknown>[], analysisMonth) };
     structured.deliverable_markdown = nabewerkMaandrapport(
-      [googleDekking, samenvatting, structured.deliverable_markdown].filter(Boolean).join("\n\n"),
+      [berekendBovenaan([googleDekking, samenvatting]), structured.deliverable_markdown].filter(Boolean).join("\n\n"),
       nabewerking
     );
     // Dezelfde nabewerking op de delen die de PDF los leest.
@@ -3668,6 +3682,7 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
       weekdataPerEntiteit: false,
       targetsIngesteld,
       eisSamenvatting: true,
+      zoekImpressiesYoy: zoekImpressiesYoyFractie(typeYoy),
     });
     const acceptanceReport = validateMonthlyAcceptance({
       stepCount: adapter.stepCount,

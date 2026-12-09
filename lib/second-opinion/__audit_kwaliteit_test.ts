@@ -126,6 +126,11 @@ function zaai(sb: FakeSupabase, o: ZaaiOpties = {}) {
   sb.seed("ads_campaign_monthly", [
     { client_id: KLANT, month: "2026-11-01", campaign_name: SHOP_ALFA, campaign_type: "SHOPPING", cost: 3024, conversions: 2.6, conversions_value: 900 },
     { client_id: KLANT, month: "2026-11-01", campaign_name: "Shopping | Bravo | Feb 2020", campaign_type: "SHOPPING", cost: 1560, conversions: 0, conversions_value: 0 },
+    // Een eerdere PMax met alleen kosten in januari en februari: 450 + 591 = 1.041 voor 150 waarde.
+    { client_id: KLANT, month: "2026-01-01", campaign_name: "Performance Max - Bravo Shops", campaign_type: "PERFORMANCE_MAX", cost: 450, conversions: 0.5, conversions_value: 100 },
+    { client_id: KLANT, month: "2026-02-01", campaign_name: "Performance Max - Bravo Shops", campaign_type: "PERFORMANCE_MAX", cost: 591, conversions: 0.2, conversions_value: 50 },
+    // Buiten de twaalf maanden: telt niet.
+    { client_id: KLANT, month: "2025-06-01", campaign_name: "Performance Max - Oud", campaign_type: "PERFORMANCE_MAX", cost: 9999, conversions: 0, conversions_value: 0 },
   ]);
   sb.seed("ads_geo_performance_monthly", [{ client_id: KLANT, month: "2026-11-01", country_code: land, cost: 28758 }]);
   sb.seed("ads_campaign_impression_share", [{ client_id: KLANT, month: "2026-11-01", campaign_name: ALFA_TOF, search_budget_lost_is: 0.31, search_rank_lost_is: 0.2, daily_budget: 250 }]);
@@ -272,7 +277,31 @@ async function main() {
   console.log("9. DSA en PMax: geen advies zonder voorwaarden");
   check("#15 raadt geen nieuwe DSA aan en noemt AI Max", !rij(15).comments.includes("Overweeg DSA") && rij(15).comments.includes("AI Max") && rij(15).score !== "Onvoldoende", rij(15).comments);
   check("#27 zegt niet kaal 'Overweeg PMax als aanvulling'", !rij(27).comments.includes("Overweeg PMax als aanvulling"), rij(27).comments);
+  // De historieregel stond in de code, maar zocht in de rijen van alleen de venstermaand: de PMax van
+  // januari en februari kwam er nooit in.
+  check("#27 noemt de eerdere PMax uit januari en februari, met 1.041 kosten en 150 waarde",
+    rij(27).comments.includes("Performance Max - Bravo Shops") && rij(27).comments.includes("2026-01, 2026-02") && /1\.?041 kosten/.test(rij(27).comments) && /150/.test(rij(27).comments), rij(27).comments);
+  check("#27 telt een PMax van buiten de twaalf maanden niet", !rij(27).comments.includes("Performance Max - Oud"), rij(27).comments);
   check("#27 noemt conversievolume, feed, budget en kannibalisatie", ["conversievolume", "feed", "budget", "kannibalisatie"].every((w) => rij(27).comments.includes(w)), rij(27).comments);
+
+  console.log("9b. Zoektermen boven 1.000 rijen: alles telt mee");
+  // PostgREST geeft hooguit 1.000 rijen per aanvraag; de query vroeg .limit(5000) en kreeg er bij
+  // 1.139 rijen in november dus 1.000, zonder het te zeggen. Hier een nep die net zo afkapt.
+  {
+    const sbVeel = new FakeSupabase();
+    zaai(sbVeel);
+    sbVeel.seed("ads_search_terms_monthly", Array.from({ length: 1200 }, (_, i) => ({ id: 10_000 + i, client_id: KLANT, month: "2026-11-01", search_term: `staart ${i}`, campaign_name: ALFA_TOF, clicks: 1, cost: 2, conversions: 0, conversions_value: 0 })));
+    const origFrom = sbVeel.from.bind(sbVeel);
+    (sbVeel as unknown as { from: (t: string) => unknown }).from = (t: string) => {
+      const b = origFrom(t) as unknown as { then: (ok: (u: { data: unknown[] | null; error: unknown }) => unknown, nee?: (e: unknown) => unknown) => unknown };
+      const echt = b.then.bind(b);
+      b.then = (ok, nee) => echt((u) => ok({ ...u, data: Array.isArray(u.data) ? u.data.slice(0, 1000) : u.data }), nee);
+      return b;
+    };
+    const veel = await runSecondOpinionAudit(sbVeel as never, KLANT, "full", undefined, { vandaag: VANDAAG, koppeling: null });
+    const r18veel = veel.rows.find((r) => r.templateId === 18)!;
+    check("#18 telt alle 1.200 staarttermen onder de drempel, niet een afgekapte 1.000", /\b12\d\d term\(en\) onder de drempel/.test(r18veel.comments), r18veel.comments);
+  }
 
   console.log("10. AVG alleen waar hij geldt");
   check("#45 voor een account in de VS: n.v.t.", rij(45).score === "Niet van toepassing" && rij(45).comments.includes("US"), rij(45).comments);

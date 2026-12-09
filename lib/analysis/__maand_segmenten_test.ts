@@ -13,6 +13,7 @@ import {
   zoekwoordenGeaggregeerd, zoekwoordTabel, matchtypeVergelijking,
   schemaSamenvatting, formatSchemaSectie, apparaatDrempelSectie,
   zonderWeekclaim, bevatWeekclaim, MAX_RIJEN_STAP7,
+  schemaBlokkenMetAdvies, apparatenMetAdvies, laadZoektermenMaanden,
 } from "./maand-segmenten";
 
 let passed = 0, failed = 0;
@@ -107,9 +108,67 @@ console.log("\nGeen weekclaim zonder weekdata");
 const runRegel = "CP - Alfa Editions [TOF Exact Match] Top Locations 2025 presteert ondergemiddeld afgelopen maand, waarbij CPA 86.0% stijgt ten opzichte van voorgaande maand en Omzet 94.4% daalt ten opzichte van voorgaande maand - In week 2026-11-16 is een breuklijn te identificeren, sinds dit moment presteert de campagne 31.4% minder op CPA en 94.4% minder op Omzet dan het accountgemiddelde";
 check("de run-regel bevat een weekclaim", bevatWeekclaim(runRegel));
 const schoon = zonderWeekclaim(runRegel);
-check("zonder weekdeel blijft de maandvergelijking staan", !bevatWeekclaim(schoon) && schoon.endsWith("daalt ten opzichte van voorgaande maand"), schoon);
+// Alleen het weekdeel gaat eruit; of de maandvergelijking zelf klopt (hier niet: de CPA daalde
+// -31,4%), toetst corrigeerMomClaims in __maand_logtoets_test.ts.
+check("zonder weekdeel blijft de maandvergelijking staan", !bevatWeekclaim(schoon) && schoon.endsWith("ten opzichte van voorgaande maand") && !/In week/.test(schoon), schoon);
 check("'sinds week 44' wordt geen weekclaim meer", !bevatWeekclaim(zonderWeekclaim("All visitors (AdWords) presteert ondergemiddeld - sinds week 44 is er een neerwaartse trend zichtbaar")));
 check("'week 1 de mobile-bodcorrectie' (actieplan) is geen weekclaim", !bevatWeekclaim("Actieplan: week 1 de mobile-bodcorrectie en het pauzeren van remarketing."));
 
-console.log(`\n${passed} geslaagd, ${failed} gefaald`);
-if (failed > 0) process.exit(1);
+console.log("\nHet uurschema: de periode loopt door na de focusmaand, en conversies zijn ook leads");
+const metFocus = formatSchemaSectie(schema, undefined, "2026-11");
+check("de sectie zegt dat de periode voorbij november loopt, met de lopende maand", /loopt door tot 2026-12-08, dus voorbij 2026-11/.test(metFocus), metFocus);
+check("en dat conversies ook leads met een vaste waarde zijn", /ook leads met een vaste waarde/.test(metFocus));
+check("de blokken met advies: zondagmiddag wel, dinsdagavond niet", schemaBlokkenMetAdvies(schema).has("SUNDAY|middag 12-18") && !schemaBlokkenMetAdvies(schema).has("TUESDAY|avond 18-24"));
+const apparatenOk = apparatenMetAdvies([
+  { level: "account", device: "MOBILE", month: "2026-11-01", conversions: 40.9 }, { level: "account", device: "TABLET", month: "2026-11-01", conversions: 2.7 },
+  { level: "campaign", device: "TABLET", month: "2026-11-01", conversions: 99 },
+], "2026-11");
+check("apparaten met advies: mobiel wel, tablet niet (campagnerijen tellen niet)", apparatenOk.has("MOBILE") && !apparatenOk.has("TABLET"));
+
+console.log("\nZoektermen per maand: gepagineerd, ook boven 1.000 rijen");
+// Een nep-Supabase die, net als PostgREST, nooit meer dan 1.000 rijen per aanvraag geeft en zonder
+// order een willekeurige volgorde teruggeeft. November had 1.139 rijen; de duurste term zit achteraan.
+function nepPostgrest(rijen: Record<string, unknown>[]) {
+  return {
+    from() {
+      let filters: Array<(r: Record<string, unknown>) => boolean> = [];
+      let orders: string[] = [];
+      let van = 0, tot = Infinity;
+      const b = {
+        select() { return b; },
+        eq(k: string, v: unknown) { filters.push((r) => r[k] === v); return b; },
+        gte(k: string, v: string) { filters.push((r) => String(r[k]) >= v); return b; },
+        lte(k: string, v: string) { filters.push((r) => String(r[k]) <= v); return b; },
+        order(k: string) { orders.push(k); return b; },
+        range(a: number, z: number) { van = a; tot = z; return b; },
+        then(ok: (u: { data: Record<string, unknown>[]; error: null }) => unknown) {
+          let uit = rijen.filter((r) => filters.every((f) => f(r)));
+          uit = orders.length > 0 ? [...uit].sort((x, y) => orders.map((k) => String(x[k]).localeCompare(String(y[k]), undefined, { numeric: true })).find((c) => c !== 0) ?? 0) : [...uit].reverse();
+          const blok = uit.slice(van, Math.min(tot + 1, van + 1000));
+          filters = []; orders = []; van = 0; tot = Infinity;
+          return Promise.resolve(ok({ data: blok, error: null }));
+        },
+      };
+      return b;
+    },
+  };
+}
+const NOVEMBER = [
+  ...Array.from({ length: 1137 }, (_, i) => ({ id: i + 1, client_id: "k", month: "2026-11-01", search_term: `staart ${i}`, cost: 1, clicks: 1, conversions: 0, impressions: 1 })),
+  { id: 2000, client_id: "k", month: "2026-11-01", search_term: "bravo furniture", cost: 500, clicks: 300, conversions: 0, impressions: 900 },
+  { id: 2001, client_id: "k", month: "2026-11-01", search_term: "bravo furniture", cost: 339.75, clicks: 200, conversions: 0, impressions: 600 },
+];
+(async () => {
+  const geladen = await laadZoektermenMaanden(nepPostgrest(NOVEMBER) as never, "k", "2026-10-01", "2026-11-30");
+  check("alle 1.139 rijen geladen, niet 1.000", geladen.data.length === 1139 && geladen.afgekapt === false, String(geladen.data.length));
+  const top = termenZonderConversies(geladen.data, "2026-11")[0];
+  check("'bravo furniture' (839,75 over twee rijen) is rang 1", top?.search_term === "bravo furniture" && top.cost === 839.75, JSON.stringify(top));
+  // Zonder paginering (zoals de oude query) valt de staart weg en daarmee hier de duurste term.
+  const oud = await (nepPostgrest(NOVEMBER) as unknown as { from(): { select(): { eq(k: string, v: string): PromiseLike<{ data: Record<string, unknown>[] }> } } }).from().select().eq("client_id", "k");
+  check("ter vergelijking: de oude query zonder paginering krijgt er 1.000", oud.data.length === 1000);
+  const plafond = await laadZoektermenMaanden(nepPostgrest(NOVEMBER) as never, "k", "2026-10-01", "2026-11-30", 1000);
+  check("boven het plafond: afgekapt gemeld", plafond.afgekapt === true);
+
+  console.log(`\n${passed} geslaagd, ${failed} gefaald`);
+  if (failed > 0) process.exit(1);
+})().catch((e) => { console.error(e); process.exit(1); });
