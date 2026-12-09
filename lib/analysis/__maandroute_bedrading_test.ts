@@ -19,9 +19,9 @@ const src = readFileSync(new URL("../../app/api/analysis/monthly/route.ts", impo
 console.log("Jaar op jaar en de marktshift");
 check("de YoY-sectie komt uit de maandtabellen (formatMaandreeksSectie)", /accountYoySection = maandreeks\.reeks\.length > 0\s*\?\s*`\\n\\n\$\{formatMaandreeksSectie\(maandreeks, typeYoy\)\}`/.test(src));
 check("de marktshiftdetector krijgt de Search-impressies jaar op jaar", /yoyImpressionsDeltaFraction: zoekImpressiesYoyFractie\(typeYoy\)/.test(src));
-check("de synthese (stap 13) krijgt de reeks ook", /\$\{accountYoySection\.trim\(\)\}\s*\n\s*\nStatussen van de stappen/.test(src));
+check("de synthese (stap 13) krijgt de reeks ook", /\$\{accountYoySection\.trim\(\)\}\s*\n\$\{stapactieBlok[^\n]*\$\{strategieTabel\}\s*\n\s*\nStatussen van de stappen/.test(src));
 
-check("stap 9 krijgt de maandreeks per campagnetype, niet alleen de land-YoY", /\$\{geoSection\}\$\{accountYoySection\}`\);/.test(src));
+check("stap 9 krijgt de maandreeks per campagnetype, niet alleen de land-YoY", /\$\{geoSection\}\$\{accountYoySection\}\$\{strategieTabel\}`\);/.test(src));
 check("de land-YoY is gelabeld: niet voor de impressies van het account", /Land YoY Vergelijking \(uit de landentabel, niet elk campagnetype telt mee\)/.test(src));
 check("de keuring krijgt de Search-impressies jaar op jaar (K12)", /zoekImpressiesYoy: zoekImpressiesYoyFractie\(typeYoy\)/.test(src));
 

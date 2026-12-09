@@ -1288,12 +1288,15 @@ async function main(): Promise<void> {
     ];
     check("G12: de GAQL-resources zijn de bekende lijst", JSON.stringify(resources) === JSON.stringify(BEKEND),
       `${JSON.stringify(resources.filter((r) => !BEKEND.includes(r)))} nieuw: eerst paragraaf 4 in beide talen, dan BEKEND`);
+    const wijzigingenDagen = Number(ga.match(/WIJZIGINGEN_VENSTER_DAGEN = (\d+)/)?.[1] ?? NaN);
+    check("G12: het venster van de wijzigingsgeschiedenis staat in de code", Number.isFinite(wijzigingenDagen));
     const woorden: [string, string, string][] = [
       ["placement-views", "plaatsingen", "placements"],
       ["assets", "assets (afbeeldingen, video's en teksten", "assets (images, videos and texts"],
       ["campaign_shared_set", "gedeelde uitsluitingslijsten", "shared exclusion lists"],
       ["campaign_search_term_insight", "zoektermcategorieën van Performance Max", "search term categories of Performance Max"],
-      ["change_event", "laatste 14 dagen", "last 14 days"],
+      // Het venster komt uit de code (WIJZIGINGEN_VENSTER_DAGEN): een ander venster zonder andere tekst faalt.
+      ["change_event", `laatste ${wijzigingenDagen} dagen`, `last ${wijzigingenDagen} days`],
       ["conversion_action", "conversieacties", "conversion actions"],
     ];
     // Ook de segmenten (per apparaat, netwerk, tijdstip, conversieactie) en de instellingen die de second-opinion leest.

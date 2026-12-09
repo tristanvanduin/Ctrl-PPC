@@ -22,7 +22,7 @@ import {
   getCampaignImpressionShareByMonth,
   getAdGroupPerformanceByMonth,
   getWastefulSearchTermsByMonth,
-  getChangeHistory,
+  getChangeHistoryVoorSync,
   getCampaignMetadata,
   getKeywordPerformanceByMonth,
   getSearchTermsByMonth,
@@ -75,6 +75,8 @@ import { toegangsfout as toegangsfoutVan, eersteToegangsfout, TOEGANG_VERLOPEN, 
 import { leegTerwijlDataBestond } from "./leeg-antwoord";
 import { dagquotumOp, eersteDagquotum, QUOTUM_OP, type Dagquotum } from "./quotum";
 import { maandagVanWeek } from "../api/google-weekvensters";
+import { zoektermenBovenCampagne, beschrijfZoektermOverschrijding } from "./invarianten";
+import { budgetVoorMaand } from "./budget-stand";
 import { buildRegionRows, overslaanSamenvatting } from "@/lib/geo/region-rows";
 import { bewaarKlantValuta, valutaUitGoogleRijen } from "@/lib/tenancy/klant-valuta";
 import {
@@ -92,6 +94,14 @@ export interface DatasetResult {
   rows: number;
   success: boolean;
   error?: string;
+  /**
+   * De bron gaf niet alles (de wijzigingsgeschiedenis op het plafond van 10.000 rijen per pagina).
+   * Staat in sync_runs.dataset_results; de maandanalyse leest hem (lib/analysis/wijzigingen.ts) en
+   * zegt dan nooit "geen wijzigingen".
+   */
+  afgekapt?: boolean;
+  /** Een invariant die niet klopt maar de dataset niet ongeldig maakt (lib/sync/invarianten.ts). */
+  waarschuwingen?: string[];
 }
 
 export interface SyncResult {
@@ -197,6 +207,15 @@ export function somOpSleutel(rows: Record<string, unknown>[], keyColumns: string
     for (const k of somKolommen) er[k] = Math.round((Number(er[k] ?? 0) + Number(row[k] ?? 0)) * 100) / 100;
   }
   return Array.from(per.values());
+}
+
+/**
+ * De verspillende zoektermen per (client, maand, term), opgeteld over campagnes en
+ * advertentiegroepen; campagne en advertentiegroep van de duurste rij. Zie lib/sync/budget-stand.ts.
+ */
+export function wastefulPerTerm(rijen: Record<string, unknown>[]): Record<string, unknown>[] {
+  const opKosten = [...rijen].sort((a, b) => Number(b.cost ?? 0) - Number(a.cost ?? 0));
+  return somOpSleutel(opKosten, ["client_id", "week_start", "search_term"], ["impressions", "clicks", "cost"]);
 }
 
 export async function upsertBatch(
@@ -395,7 +414,7 @@ const FETCH_SOURCE_BY_DATASET: Record<string, string[]> = {
   ads_campaign_impression_share: ["getCampaignImpressionShareByMonth"],
   ads_adgroup_monthly: ["getAdGroupPerformanceByMonth"],
   ads_search_terms_wasteful: ["getWastefulSearchTermsByMonth"],
-  ads_change_history: ["getChangeHistory"],
+  ads_change_history: ["getChangeHistoryVoorSync"],
   ads_campaign_metadata: ["getCampaignMetadata"],
   ads_keyword_performance_monthly: ["getKeywordPerformanceByMonth"],
   ads_search_terms_monthly: ["getSearchTermsByMonth"],
@@ -498,7 +517,7 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
   let isRaw: Awaited<ReturnType<typeof getCampaignImpressionShareByMonth>> = [];
   let agRaw: Awaited<ReturnType<typeof getAdGroupPerformanceByMonth>> = [];
   let stRaw: Awaited<ReturnType<typeof getWastefulSearchTermsByMonth>> = [];
-  let chRaw: Awaited<ReturnType<typeof getChangeHistory>> = [];
+  let chRaw: Awaited<ReturnType<typeof getChangeHistoryVoorSync>> = { events: [], afgekapt: false, paginas: 0 };
   let metaRaw: Awaited<ReturnType<typeof getCampaignMetadata>> = [];
   let kwRaw: Awaited<ReturnType<typeof getKeywordPerformanceByMonth>> = [];
   let stFullRaw: Awaited<ReturnType<typeof getSearchTermsByMonth>> = [];
@@ -555,7 +574,7 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
       getCampaignImpressionShareByMonth(credentials, customerId, startDate, endDate),
       getAdGroupPerformanceByMonth(credentials, customerId, startDate, endDate),
       getWastefulSearchTermsByMonth(credentials, customerId, startDate, endDate),
-      getChangeHistory(credentials, customerId),
+      getChangeHistoryVoorSync(credentials, customerId),
       getCampaignMetadata(credentials, customerId),
       getKeywordPerformanceByMonth(credentials, customerId, startDate, endDate),
       getSearchTermsByMonth(credentials, customerId, startDate, endDate),
@@ -709,16 +728,21 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
       campaignsRaw.map((c) => ({ client_id: clientId, campaign_id: c.campaignId, campaign_name: c.campaignName, campaign_status: c.campaignStatus, campaign_type: c.campaignType, month: c.date, impressions: c.impressions, clicks: c.clicks, cost: c.cost, conversions: c.conversions, conversions_value: c.conversionsValue, ctr: c.ctr, avg_cpc: c.avgCpc, cost_per_conversion: c.costPerConversion, conversion_rate: c.conversionRate, roas: roas(c.conversionsValue, c.cost), avg_cpm: c.avgCpm, video_views: c.videoViews, avg_cpv: c.avgCpv, video_view_rate: c.videoViewRate, video_quartile_p25: c.videoQuartileP25, video_quartile_p50: c.videoQuartileP50, video_quartile_p75: c.videoQuartileP75, video_quartile_p100: c.videoQuartileP100 })),
       "client_id,campaign_id,month")),
     syncDataset("ads_campaign_impression_share", () => upsertBatch(supabase, "ads_campaign_impression_share",
-      isRaw.map((is) => ({ client_id: clientId, campaign_id: is.campaignId, campaign_name: is.campaignName, campaign_type: is.campaignType, month: is.date, impressions: is.impressions, clicks: is.clicks, cost: is.cost, conversions: is.conversions, search_impression_share: is.searchImpressionShare, search_budget_lost_is: is.searchBudgetLostIS, search_rank_lost_is: is.searchRankLostIS, daily_budget: is.dailyBudget, budget_utilization: is.budgetUtilization })),
+      // Budget en benutting alleen voor de lopende maand: Google geeft het budget van NU, en de
+      // maandrun van 8 december rekende daarmee "380% benutting" voor november (lib/sync/budget-stand.ts).
+      isRaw.map((is) => ({ client_id: clientId, campaign_id: is.campaignId, campaign_name: is.campaignName, campaign_type: is.campaignType, month: is.date, impressions: is.impressions, clicks: is.clicks, cost: is.cost, conversions: is.conversions, search_impression_share: is.searchImpressionShare, search_budget_lost_is: is.searchBudgetLostIS, search_rank_lost_is: is.searchRankLostIS, ...budgetVoorMaand(is.date, endDate, is.cost, is.dailyBudget) })),
       "client_id,campaign_id,month")),
     syncDataset("ads_adgroup_monthly", () => upsertBatch(supabase, "ads_adgroup_monthly",
       agRaw.map((ag) => ({ client_id: clientId, campaign_name: ag.campaignName, ad_group_id: ag.adGroupId, ad_group_name: ag.adGroupName, month: ag.date, impressions: ag.impressions, clicks: ag.clicks, cost: ag.cost, conversions: ag.conversions, conversions_value: ag.conversionsValue, cpa: ag.cpa, roas: ag.roas })),
       "client_id,ad_group_id,month")),
     syncDataset("ads_search_terms_wasteful", () => appendBatch(supabase, "ads_search_terms_wasteful",
-      dedup(stRaw.map((st) => ({ client_id: clientId, week_start: st.date, search_term: st.searchTerm, campaign_name: st.campaignName, ad_group_name: st.adGroupName, impressions: st.impressions, clicks: st.clicks, cost: st.cost, term_status: st.status })), ["client_id", "week_start", "search_term"]),
+      // Optellen per term, niet de laatste rij houden: de bron is gesorteerd op kosten, dus dedup()
+      // hield de GOEDKOOPSTE rij ('bravo furniture' 9,40 in plaats van 830,35). De namen komen van de
+      // duurste rij (somOpSleutel houdt de eerste). Regressie: lib/sync/__google_sync_regels_test.ts.
+      wastefulPerTerm(stRaw.map((st) => ({ client_id: clientId, week_start: st.date, search_term: st.searchTerm, campaign_name: st.campaignName, ad_group_name: st.adGroupName, impressions: st.impressions, clicks: st.clicks, cost: st.cost, term_status: st.status }))),
       "client_id,week_start,search_term", clientId)),
     syncDataset("ads_change_history", () => appendBatch(supabase, "ads_change_history",
-      chRaw.map((ch) => ({ client_id: clientId, change_datetime: ch.changeDateTime, resource_type: ch.resourceType, change_resource_name: ch.changeResourceName, campaign_name: ch.campaignName, change_type: ch.changeType, old_value: ch.oldValue, new_value: ch.newValue, user_email: ch.userEmail })),
+      chRaw.events.map((ch) => ({ client_id: clientId, change_datetime: ch.changeDateTime, resource_type: ch.resourceType, change_resource_name: ch.changeResourceName, campaign_name: ch.campaignName, change_type: ch.changeType, old_value: ch.oldValue, new_value: ch.newValue, user_email: ch.userEmail })),
       "client_id,change_datetime,change_resource_name,change_type", clientId)),
     syncDataset("ads_campaign_metadata", () => upsertBatch(supabase, "ads_campaign_metadata",
       metaRaw.map((cm) => ({ client_id: clientId, campaign_id: cm.campaignId, campaign_name: cm.campaignName, campaign_type: cm.campaignType, bidding_strategy: cm.biddingStrategy, bidding_strategy_target: cm.biddingStrategyTarget, budget_amount: cm.budgetAmount, budget_type: cm.budgetType, serving_status: cm.servingStatus, updated_at: new Date().toISOString() })),
@@ -845,6 +869,26 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
       })), ["client_id", "date", "campaign_id", "device"]),
       "client_id,date,campaign_id,device")),
   ]);
+
+  // Wat de schrijfstap zelf niet ziet: een afgekapte wijzigingsgeschiedenis, en zoektermrijen die
+  // groter zijn dan hun campagne (maandrun 8 december: 'alfa' 131.104 vertoningen in een campagne
+  // met 4.845). Beide gaan als vlag mee in sync_runs.dataset_results; de maandanalyse leest ze ook
+  // zelf na op de rijen die hij laadt (lib/sync/invarianten.ts, lib/analysis/wijzigingen.ts).
+  const chResultaat = datasetResults.find((d) => d.name === "ads_change_history");
+  // Altijd zetten (ook false): een run zonder het veld is van vóór deze regel, en daar weet de lezer
+  // niet of de 200 rijen van toen alles waren.
+  if (chResultaat?.success) chResultaat.afgekapt = chRaw.afgekapt;
+  const termResultaat = datasetResults.find((d) => d.name === "ads_search_terms_monthly");
+  if (termResultaat?.success) {
+    const boven = zoektermenBovenCampagne(
+      aggregateSearchTermsByMonth(stFullRaw).map((st) => ({ campaign_id: st.campaignId, month: st.date, impressions: st.impressions, clicks: st.clicks, cost: st.cost })),
+      campaignsRaw.map((c) => ({ campaign_id: c.campaignId, month: c.date, impressions: c.impressions, clicks: c.clicks, cost: c.cost })),
+    );
+    if (boven.length > 0) {
+      termResultaat.waarschuwingen = boven.slice(0, 10).map(beschrijfZoektermOverschrijding);
+      logger.warn(`[sync] ads_search_terms_monthly: ${boven.length} campagnemaand(en) met zoektermen boven de campagne`, { clientId });
+    }
+  }
 
   // PMAX Intelligence tables
   await Promise.all([

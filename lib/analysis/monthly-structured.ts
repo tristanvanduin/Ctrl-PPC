@@ -32,7 +32,8 @@ import { opsomming } from "@/lib/util/tekst";
 import { gateUngroundedNumbers, gegrondeLijst, type GegrondeLijst } from "@/lib/analysis/weekly-number-gate";
 import { isBedragKolom, leesCijfers, PERCENTAGE_METRIEK } from "@/lib/analysis/brondata-toets";
 import { zonderWeekclaim } from "@/lib/analysis/maand-segmenten";
-import { aanbevelingenUitStapacties, type StapAanbeveling, type StapAanbevelingOpties } from "@/lib/analysis/maand-aanbevelingen";
+import { aanbevelingenMetLot, type StapAanbeveling, type StapAanbevelingOpties } from "@/lib/analysis/maand-aanbevelingen";
+import { lotRegelsPerStap, type ActieLot } from "@/lib/analysis/stapacties";
 
 export type ActionPhase = "immediate" | "short_term" | "medium_term";
 
@@ -5161,7 +5162,7 @@ export function buildStructuredMonthlyOutput(opts: {
    * operationele laag verwijst naar aanbeveling- en taaknummers in plaats van te herhalen.
    * Afwezig: de oude opbouw, byte voor byte.
    */
-  stapacties?: Pick<StapAanbevelingOpties, "segmentAdvies" | "kostenFocusmaand" | "focusMaand"> & { stappenZonderData: number[]; campagnes: string[] };
+  stapacties?: Pick<StapAanbevelingOpties, "segmentAdvies" | "kostenFocusmaand" | "focusMaand" | "stapactieLijst" | "keurActie"> & { stappenZonderData: number[]; campagnes: string[] };
   /** false: geen weekdata per entiteit, dus het weekdeel van de SOP-logregels gaat eruit. */
   weekdataPerEntiteit?: boolean;
 }): MonthlyStructuredOutput {
@@ -5199,9 +5200,10 @@ export function buildStructuredMonthlyOutput(opts: {
   const resolvedTasks = buildTasksFromRecommendations(spreadResolvedRecommendations);
   const safeNotProblem = executiveSafeNotProblem(displayFindings, threads);
   const consistencyCounts = computeStructuredConsistencyCounts(displayFindings, spreadResolvedRecommendations, resolvedTasks);
-  const stapAanbevelingen = opts.stapacties
-    ? aanbevelingenUitStapacties(parsedSteps, { ...opts.stapacties, maxAanbevelingen: MAX_FINAL_RECOMMENDATIONS })
+  const metLot = opts.stapacties
+    ? aanbevelingenMetLot(parsedSteps, { ...opts.stapacties, maxAanbevelingen: MAX_FINAL_RECOMMENDATIONS })
     : undefined;
+  const stapAanbevelingen = metLot?.aanbevelingen;
   const finalSop = buildFinalSopSynthesis({
     threads,
     clusters,
@@ -5223,7 +5225,8 @@ export function buildStructuredMonthlyOutput(opts: {
   }
   const success = buildSuccessScenario(threads, spreadResolvedRecommendations);
   const coverageMarkdown = buildCoverageMarkdown(coverage, displaySidecars);
-  const appendixMarkdown = buildAppendixMarkdown(displaySidecars, { weekdataPerEntiteit: opts.weekdataPerEntiteit });
+  // Met de stapacties: elke actie met zijn lot in de bijlage (gekozen, niet gekozen, geweigerd met reden).
+  const appendixMarkdown = buildAppendixMarkdown(displaySidecars, { weekdataPerEntiteit: opts.weekdataPerEntiteit, actieLoten: metLot?.loten });
   const operatingDetail = buildOperatingDetailLayer({
     finalSop,
     threads,
@@ -5339,8 +5342,9 @@ export function buildCoverageMarkdown(coverage: SopCoverage[], parsedSteps: Pars
   return lines.join("\n");
 }
 
-export function buildAppendixMarkdown(parsedSteps: ParsedStepOutput[], opties: { weekdataPerEntiteit?: boolean } = {}): string {
+export function buildAppendixMarkdown(parsedSteps: ParsedStepOutput[], opties: { weekdataPerEntiteit?: boolean; actieLoten?: readonly ActieLot[] } = {}): string {
   const lines: string[] = [];
+  const lotPerStap = opties.actieLoten ? lotRegelsPerStap(opties.actieLoten) : null;
   // Zonder weekdata per campagne of doelgroep haalt de code het weekdeel uit het SOP-sjabloon
   // weg ("In week 2026-11-16 is een breuklijn te identificeren" had in de maandrun geen bron).
   const zonderWeek = opties.weekdataPerEntiteit === false ? zonderWeekclaim : (t: string) => t;
@@ -5377,6 +5381,13 @@ export function buildAppendixMarkdown(parsedSteps: ParsedStepOutput[], opties: {
 
     if (step.step_conclusion) {
       lines.push(`Conclusie: ${safePresentationText(zonderWeek(step.step_conclusion))}`);
+    }
+    // Alle acties van de stap met hun lot: de eindlaag kiest er hooguit vier, de rest staat hier.
+    const lotRegels = lotPerStap?.get(step.stepNumber) ?? [];
+    if (lotRegels.length > 0) {
+      lines.push("");
+      lines.push("Acties van deze stap:");
+      for (const regel of lotRegels) lines.push(safePresentationText(zonderWeek(regel)));
     }
     lines.push("");
   }

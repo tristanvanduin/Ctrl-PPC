@@ -13,146 +13,136 @@ import {
 // is de UNIE van de drie oude formats -- de validator-skeleton (LOG_FORMAT_SKELETONS[1] in
 // step-validator.ts) checkt op al deze zinsdelen, dus ze moeten alle drie ergens in de
 // gecombineerde output voorkomen, niet slechts één per niveau.
-export const SOP_LOG_FORMATS: Record<number, string> = {
-  1: `## VERPLICHT Log-format (format is vast, waarden zijn DYNAMISCH uit echte data)
+// A5 (foutenlijst maandrun 8 december, GO5): de formats eisten zinsdelen die de data niet heeft.
+// "In week [x] is een breuklijn te identificeren" (er is geen weekdata per campagne), "sinds tijdframe
+// [14/30/60/90] dagen" (de advertentietabel is per maand), "in de Trend Charts" (bestaan niet),
+// "de 'last 14 days' funnel", "over de laatste 2 maanden ... op basis van de afgelopen 4 maanden" (het
+// uurschema is één periode), "te verklaren door [seasonality/...]" (een oorzaak zonder bron). De
+// validator beloonde het invullen (AC-08), dus het model vulde ze met verzonnen weken, vensters,
+// richtingen en oorzaken. Nu: elk tijdsdeel is een maand uit de meegegeven tabel, een oorzaak komt
+// uit de data of heet "oorzaak onbekend", en wat geen bron heeft, valt weg. Het vaste kader staat in
+// LOGFORMAT_KADER; de skeletons in lib/analysis/step-validator.ts volgen deze tekst, en een tijdsclaim
+// zonder bron is daar een eigen waarschuwing (GOOGLE_TIJDSCLAIMS_ZONDER_BRON).
+const LOGFORMAT_KADER = `## Log-format (vaste opbouw; elk getal en elke periode komt uit de meegegeven data)
 
-Gebruik dit format voor je bevindingen. Vervang alle tekst tussen [ ] door echte waarden.
-De percentages en getallen hieronder zijn VOORBEELDEN van de structuur, NIET de echte waarden.
-Vul ALTIJD de echte waarden uit de data in.
+Vervang de tekst tussen [ ] door echte waarden uit de data. Een deel tussen { } is OPTIONEEL: schrijf het alleen als de meegegeven data precies dat bevat, en laat het anders helemaal weg. Vul nooit een periode, week, venster, richting of oorzaak in die niet in de data staat.
+- Perioden zijn maanden uit de meegegeven tabellen. Er is geen weekdata per campagne, advertentiegroep of doelgroep: noem geen week en geen "breuklijn" in een week.
+- Een oorzaak noem je alleen met een bron in de data (een wijziging uit de wijzigingsgeschiedenis, een getal uit een tabel). Zonder bron: "oorzaak onbekend", of een vraag om te controleren.
+- Een richting (stijgt, daalt, trend) alleen als beide maanden in de tabel staan.`;
+
+export const SOP_LOG_FORMATS: Record<number, string> = {
+  1: `${LOGFORMAT_KADER}
 
 FORMAT Account-niveau:
-"Het verschil van [werkelijk %] met [naam doelstelling] is te verklaren door [KPI A], [KPI B], [KPI C] - [KPI A] [stijgt/daalt] Maand op Maand met [werkelijk %] - dit ligt in lijn met de ontwikkeling van de afgelopen [aantal] maanden, waarin [KPI A] gemiddeld met [werkelijk %] [steeg/daalde] Maand op Maand - [KPI A] toont de afgelopen 2 maanden een [opwaartse/neerwaartse] trend van [startwaarde] naar [eindwaarde]."
+"Het verschil van [werkelijk %] met [naam doelstelling of verwachting] gaat samen met [KPI A], [KPI B], [KPI C] - [KPI A] [stijgt/daalt] Maand op Maand met [werkelijk %] {- over de maandreeks in de data lag de maand-op-maandverandering van [KPI A] gemiddeld op [werkelijk %]} {- [KPI A] ging van [waarde maand 1] in [maand 1] naar [waarde maand 2] in [maand 2]}."
 
 FORMAT Campagne-niveau (Werkwijze A — verklaring):
-"[Campagne X] & [Campagne Y] dragen sterk bij aan de [opwaartse/neerwaartse] trend van [KPI A] - [Campagne X] kent [KPI A] welke [werkelijk %] [hoger/lager] is dan het account gemiddelde en [steeg/daalde] met [werkelijk %] laatste maand ten opzichte van de maand daarvoor - Over de afgelopen 3 maanden vertoont [KPI A] een [opwaartse/neerwaartse] trend binnen [Campagne X] van [startwaarde] naar [eindwaarde] - [Er is geen terugkerende Trend geïdentificeerd / Er is een terugkerend patroon: ...]."
+"[Campagne X] & [Campagne Y] dragen sterk bij aan de [opwaartse/neerwaartse] beweging van [KPI A] - [Campagne X] kent [KPI A] welke [werkelijk %] [hoger/lager] is dan het account gemiddelde en [steeg/daalde] met [werkelijk %] laatste maand ten opzichte van de maand daarvoor {- over [maand 1] t/m [maand 3] ging [KPI A] binnen [Campagne X] van [startwaarde] naar [eindwaarde]}."
 
 FORMAT Campagne-niveau (Werkwijze B — evaluatie):
-"[Campagne X] presteert [bovengemiddeld/ondergemiddeld] afgelopen maand, waarbij [KPI A] [werkelijk %] [stijgt/daalt] ten opzichte van voorgaande maand en [KPI B] [werkelijk %] [stijgt/daalt] ten opzichte van voorgaande maand - In week [weeknummer of datum] is een breuklijn te identificeren, sinds dit moment presteert de campagne [werkelijk %] [meer/minder] op [KPI A] en [werkelijk %] [meer/minder] op [KPI B] dan het accountgemiddelde"
+"[Campagne X] presteert [bovengemiddeld/ondergemiddeld] afgelopen maand, waarbij [KPI A] [werkelijk %] [stijgt/daalt] ten opzichte van voorgaande maand en [KPI B] [werkelijk %] [stijgt/daalt] ten opzichte van voorgaande maand {- mogelijke oorzaak: [wijziging met datum uit de wijzigingsgeschiedenis]}"
 
-FORMAT Ad group-niveau (zelfde structuur als campagne-niveau, nu één laag dieper, alleen voor ad groups binnen de campagnes die Werkwijze B als over-/underperformer aanwijst):
-"[Ad Group X] presteert [bovengemiddeld/ondergemiddeld] afgelopen maand, waarbij [KPI A] [werkelijk %] [stijgt/daalt] ten opzichte van voorgaande maand en [KPI B] [werkelijk %] [stijgt/daalt] ten opzichte van voorgaande maand - In week [weeknummer of datum] is een breuklijn te identificeren, sinds dit moment presteert de ad group [werkelijk %] [meer/minder] op [KPI A] en [werkelijk %] [meer/minder] op [KPI B] dan het campagnegemiddelde"
+FORMAT Ad group-niveau (zelfde structuur, alleen voor ad groups binnen de campagnes die Werkwijze B als over-/underperformer aanwijst):
+"[Ad Group X] presteert [bovengemiddeld/ondergemiddeld] afgelopen maand, waarbij [KPI A] [werkelijk %] [stijgt/daalt] ten opzichte van voorgaande maand en [KPI B] [werkelijk %] [stijgt/daalt] ten opzichte van voorgaande maand, tegen het campagnegemiddelde van [waarde]"
 
 Herhaal deze formats voor elke relevante bevinding, per niveau.`,
-  2: `## VERPLICHT Log-format (format is vast, waarden zijn DYNAMISCH uit echte data)
-
-Vervang alle tekst tussen [ ] door echte waarden uit de analyse.
+  2: `${LOGFORMAT_KADER}
 
 FORMAT Werkwijze A (verklaring account performance):
-"[Campagne X] & [Campagne Y] dragen sterk bij aan de [opwaartse/neerwaartse] trend van [KPI A] - [Campagne X] kent [KPI A] welke [werkelijk %] [hoger/lager] is dan het account gemiddelde en [steeg/daalde] met [werkelijk %] laatste maand ten opzichte van de maand daarvoor - Over de afgelopen 3 maanden vertoont [KPI A] een [opwaartse/neerwaartse] trend binnen [Campagne X] van [startwaarde] naar [eindwaarde] - [Er is geen terugkerende Trend geïdentificeerd / Er is een terugkerend patroon: ...]."
+"[Campagne X] & [Campagne Y] dragen sterk bij aan de [opwaartse/neerwaartse] beweging van [KPI A] - [Campagne X] kent [KPI A] welke [werkelijk %] [hoger/lager] is dan het account gemiddelde en [steeg/daalde] met [werkelijk %] laatste maand ten opzichte van de maand daarvoor {- over [maand 1] t/m [maand 3] ging [KPI A] binnen [Campagne X] van [startwaarde] naar [eindwaarde]}."
 
 FORMAT Werkwijze B (campagne evaluatie):
-"[Campagne X] presteert [bovengemiddeld/ondergemiddeld] afgelopen maand, waarbij [KPI A] [werkelijk %] [stijgt/daalt] ten opzichte van voorgaande maand en [KPI B] [werkelijk %] [stijgt/daalt] ten opzichte van voorgaande maand - In week [weeknummer of datum] is een breuklijn te identificeren, sinds dit moment presteert de campagne [werkelijk %] [meer/minder] op [KPI A] en [werkelijk %] [meer/minder] op [KPI B] dan het accountgemiddelde"
+"[Campagne X] presteert [bovengemiddeld/ondergemiddeld] afgelopen maand, waarbij [KPI A] [werkelijk %] [stijgt/daalt] ten opzichte van voorgaande maand en [KPI B] [werkelijk %] [stijgt/daalt] ten opzichte van voorgaande maand {- mogelijke oorzaak: [wijziging met datum uit de wijzigingsgeschiedenis]}"
 
 Voer BEIDE werkwijzen uit. Gebruik het juiste format per werkwijze.`,
-  3: `## VERPLICHT Log-format (format is vast, waarden zijn DYNAMISCH uit echte data)
-
-Vervang alle tekst tussen [ ] door echte waarden uit de analyse.
+  3: `${LOGFORMAT_KADER}
 
 FORMAT Werkwijze A (verklaring campagne performance):
-"[Ad Group X] & [Ad Group Y] dragen sterk bij aan de [opwaartse/neerwaartse] trend van [KPI A] - [Ad Group X] kent [KPI A] welke [werkelijk %] [hoger/lager] is dan het campagne gemiddelde en [steeg/daalde] met [werkelijk %] laatste maand ten opzichte van de maand daarvoor - Over de afgelopen 3 maanden vertoont [KPI A] een [opwaartse/neerwaartse] trend binnen [Ad Group X] van [startwaarde] naar [eindwaarde] - [Er is geen terugkerende Trend geïdentificeerd / Er is een terugkerend patroon: ...]."
+"[Ad Group X] & [Ad Group Y] dragen sterk bij aan de [opwaartse/neerwaartse] beweging van [KPI A] - [Ad Group X] kent [KPI A] welke [werkelijk %] [hoger/lager] is dan het campagne gemiddelde en [steeg/daalde] met [werkelijk %] laatste maand ten opzichte van de maand daarvoor."
 
 FORMAT Werkwijze B (ad group evaluatie):
-"[Ad Group X] presteert [bovengemiddeld/ondergemiddeld] afgelopen maand, waarbij [KPI A] [werkelijk %] [stijgt/daalt] ten opzichte van voorgaande maand en [KPI B] [werkelijk %] [stijgt/daalt] ten opzichte van voorgaande maand - In week [weeknummer of datum] is een breuklijn te identificeren, sinds dit moment presteert de ad group [werkelijk %] [meer/minder] op [KPI A] en [werkelijk %] [meer/minder] op [KPI B] dan het campagne gemiddelde"
+"[Ad Group X] presteert [bovengemiddeld/ondergemiddeld] afgelopen maand, waarbij [KPI A] [werkelijk %] [stijgt/daalt] ten opzichte van voorgaande maand en [KPI B] [werkelijk %] [stijgt/daalt] ten opzichte van voorgaande maand"
 
 Voer BEIDE werkwijzen uit.`,
-  4: `## VERPLICHT Log-format (format is vast, waarden zijn DYNAMISCH uit echte data)
-
-Vervang alle tekst tussen [ ] door echte waarden.
+  4: `${LOGFORMAT_KADER}
 
 FORMAT:
-"In [campagne / ad group naam] is sinds [maand/datum] een [dalende/stijgende] [KPI A] zichtbaar - sinds de week van [datum] is de [KPI A] [stabiel in een range tussen X en Y / verder gedaald naar X]"`,
-  5: `## VERPLICHT Log-format (format is vast, waarden zijn DYNAMISCH uit echte data)
-
-Vervang alle tekst tussen [ ] door echte waarden.
+"In [campagne / ad group naam] is [KPI A] van [maand 1] tot [maand 2] [gestegen/gedaald/gelijk gebleven] van [waarde] naar [waarde]"`,
+  5: `${LOGFORMAT_KADER}
 
 FORMAT Match Type analyse:
 "[Match Type A] heeft afgelopen maand een [werkelijk %] [hogere/lagere] CTR, bij [werkelijk %] vertoningen [meer/minder], met [werkelijk %] klikken [meer/minder] dan [Match Type B] - de CPC is [werkelijk %] [hoger/lager] [en genereert X conversies / maar genereert geen conversies] afgelopen maand."
 
-FORMAT Keyword bucket:
-"[Keyword A] was voorgaande maand [en de maand daarvoor] geïdentificeerd als '[bucket naam]' - in de Trend Charts is te zien dat de vertoningen sinds [datum] [scherp toeneemt/afneemt] met een [dalende/stijgende] CTR; in dezelfde periode neemt het aantal klikken [gestaag toe/af], waarbij het aantal conversies [achterblijft/meegroeit]"`,
-  6: `## VERPLICHT Log-format (format is vast, waarden zijn DYNAMISCH uit echte data)
-
-Vervang alle tekst tussen [ ] door echte waarden.
+FORMAT Keyword:
+"[Keyword A] had in [maand] [aantal] vertoningen, [aantal] klikken en [aantal] conversies {- in [vorige maand] waren dat [aantal] vertoningen en [aantal] klikken} {- eerder aangemerkt als '[bucket]' (alleen als het geheugenblok dat zegt)}"`,
+  6: `${LOGFORMAT_KADER}
 
 FORMAT Custom Label / Categorie:
-"[Custom Label X / Category X] presteert [bovengemiddeld/ondergemiddeld] afgelopen maand, waarbij [KPI A] [werkelijk %] [hoger/lager] is dan het account gemiddelde - In week [weeknummer] is een breuklijn te identificeren, sinds dit moment presteert [label/categorie] [werkelijk %] [meer/minder] op [KPI A] en [werkelijk %] [meer/minder] op [KPI B] dan het campagne gemiddelde"
+"[Custom Label X / Category X] presteert [bovengemiddeld/ondergemiddeld] afgelopen maand, waarbij [KPI A] [werkelijk %] [hoger/lager] is dan het account gemiddelde en [KPI B] [werkelijk %] [hoger/lager] dan het campagnegemiddelde"
 
 FORMAT SKU-niveau:
 "[X]% van de Ad Spend gaat naar 'under-index' items, terwijl [Y]% van de omzet uit 'over-index' komt - [SKU A], [SKU B], [SKU C] presteren ondermaats in [Campagne X]; deze sku's kennen een Ad Spend van €[bedrag] met een ROAS van [waarde]"
 
-Als Merchant Center data ontbreekt: schrijf EXACT "Werkwijze A (Custom Labels/Categories): data niet beschikbaar door ontbrekende Merchant Center koppeling." en ga door.`,
+Als productdata ontbreekt: schrijf EXACT "Werkwijze A (Custom Labels/Categories): productdata niet beschikbaar." en ga door.`,
   // F4 fase3: stap 7 (Demand & Search Intelligence) bundelt oud 4 (Auction) + 5 (Keyword) +
   // 7 (Search Term) -- log-format is de unie van de drie oude formats.
-  7: `## VERPLICHT Log-format (format is vast, waarden zijn DYNAMISCH uit echte data)
+  7: `${LOGFORMAT_KADER}
 
-Vervang alle tekst tussen [ ] door echte waarden.
-
-FORMAT Auction Insights:
-"In [campagne / ad group naam] is sinds [maand/datum] een [dalende/stijgende] [KPI A] zichtbaar - sinds de week van [datum] is de [KPI A] [stabiel in een range tussen X en Y / verder gedaald naar X]"
+FORMAT Auction Insights / vertoningsaandeel:
+"In [campagne / ad group naam] is [KPI A] van [maand 1] tot [maand 2] [gestegen/gedaald/gelijk gebleven] van [waarde] naar [waarde]"
 
 FORMAT Match Type (keyword en/of search term):
 "[Match Type A] heeft afgelopen maand een [werkelijk %] [hogere/lagere] CTR, bij [werkelijk %] vertoningen [meer/minder], met [werkelijk %] klikken [meer/minder] dan [Match Type B] - de CPC is [werkelijk %] [hoger/lager] [en genereert X conversies / maar genereert geen conversies]"
 
-FORMAT Keyword bucket:
-"[Keyword A] was voorgaande maand [en de maand daarvoor] geïdentificeerd als '[bucket naam]' - in de Trend Charts is te zien dat de vertoningen sinds [datum] [scherp toeneemt/afneemt] met een [dalende/stijgende] CTR; in dezelfde periode neemt het aantal klikken [gestaag toe/af], waarbij het aantal conversies [achterblijft/meegroeit]"
+FORMAT Keyword:
+"[Keyword A] had in [maand] [aantal] vertoningen, [aantal] klikken en [aantal] conversies {- in [vorige maand] waren dat [aantal] vertoningen en [aantal] klikken}"
 
-FORMAT Search Term bucket:
-"[Search Term A] was voorgaande maand [en de maand daarvoor] geïdentificeerd als '[bucket]' - binnen [Campagne X] spendeerde deze zoekterm €[bedrag] bij [aantal] klikken en genereerde daarbij [aantal] conversies"`,
-  8: `## VERPLICHT Log-format (format is vast, waarden zijn DYNAMISCH uit echte data)
+FORMAT Search Term:
+"[Search Term A] spendeerde deze zoekterm in [maand] binnen [Campagne X] €[bedrag] bij [aantal] klikken en genereerde daarbij [aantal] conversies {- eerder aangemerkt als '[bucket]' (alleen als het geheugenblok dat zegt)}"`,
+  8: `${LOGFORMAT_KADER}
 
-Vervang alle tekst tussen [ ] door echte waarden.
+FORMAT Asset / Ad Copy:
+"[Asset of advertentie X] presteert in [maand] [bovengemiddeld/ondergemiddeld/gemiddeld] op [KPI A] ([waarde] tegen [gemiddelde van het type]) {- in [vorige maand] was dat [waarde]} - mogelijke verklaring: [alleen met een bron in de data, anders 'oorzaak onbekend']"
 
-FORMAT Asset:
-"[Asset X] presteert sinds tijdframe [14/30/60/90] dagen [bovengemiddeld/ondergemiddeld/gemiddeld] - op tijdframe [volgende] presteerde deze [gemiddeld/anders], terwijl op tijdframe [volgende] deze [bovengemiddeld/ondergemiddeld] presteerde - kijkende naar de asset is dit te verklaren door [seasonality / creatieve moeheid / marktverandering / ...]"
-
-FORMAT Ad Copy:
-Zelfde structuur als Asset maar dan voor headlines/descriptions.
-
-Analyseer per asset TYPE en vergelijk over ALLE beschikbare tijdframes.`,
+Analyseer per asset TYPE en vergelijk de maanden die in de tabel staan; er zijn geen vensters van 14, 30, 60 of 90 dagen.`,
   // F4 fase4: stap 9 bundelt oud 9 (audience) + 11 (geo) -- log-format is de unie.
-  9: `## VERPLICHT Log-format (format is vast, waarden zijn DYNAMISCH uit echte data)
-
-Vervang alle tekst tussen [ ] door echte waarden.
+  9: `${LOGFORMAT_KADER}
 
 FORMAT Audience:
-"[Audience segment X] presteert [bovengemiddeld/ondergemiddeld] afgelopen maand, waarbij [KPI A] en [KPI B] [werkelijk %] [hoger/lager] liggen dan het gemiddelde - sinds week [weeknummer] is er een [neerwaartse/opwaartse] trend zichtbaar waarbij [KPI A] van [startwaarde] naar [eindwaarde] [daalt/stijgt] en [KPI B] van [startwaarde] naar [eindwaarde] [daalt/stijgt]"
+"[Audience segment X] presteert [bovengemiddeld/ondergemiddeld] afgelopen maand, waarbij [KPI A] en [KPI B] [werkelijk %] [hoger/lager] liggen dan het gemiddelde {- in [vorige maand] was [KPI A] [waarde]} - de doelgroeptabel dekt [X]% van de kosten van [campagne] in [maand]"
 
 Herhaal voor elk audience type. Als geen data beschikbaar: schrijf alleen "Audience data niet beschikbaar." en de standaard actie.
 
 FORMAT Geografisch:
-"Binnen [Campagne X] presteert [Geografisch gebied Y] [bovengemiddeld/ondergemiddeld] afgelopen maand - dit blijkt uit [KPI A] ([werkelijk %] [bovengemiddeld/ondergemiddeld]), [KPI B] ([werkelijk %] [bovengemiddeld/ondergemiddeld]) en [KPI C] ([werkelijk %] [bovengemiddeld/ondergemiddeld]) - deze [bovengemiddelde/ondergemiddelde] performance is waarneembaar sinds [datum] en [stijgt/daalt] sindsdien van [startwaarde] naar [eindwaarde]."`,
-  10: `## VERPLICHT Log-format (format is vast, waarden zijn DYNAMISCH uit echte data)
+"Binnen [Campagne X] presteert [Geografisch gebied Y] [bovengemiddeld/ondergemiddeld] afgelopen maand - dit blijkt uit [KPI A] ([werkelijk %] [bovengemiddeld/ondergemiddeld]), [KPI B] ([werkelijk %] [bovengemiddeld/ondergemiddeld]) en [KPI C] ([werkelijk %] [bovengemiddeld/ondergemiddeld]) {- in [vorige maand] was [KPI A] [waarde]}."
 
-Vervang alle tekst tussen [ ] door echte waarden.
+Is er maar één land, dan is er geen geografische vergelijking: schrijf "Eén land in de data; geen geografische vergelijking." en ga door.`,
+  10: `${LOGFORMAT_KADER}
 
 FORMAT Device:
-"[Device A] presteerde afgelopen maand [bovengemiddeld/ondergemiddeld], dit blijkt uit [KPI A] die [werkelijk %] [hoger/lager] dan gemiddeld ligt en [KPI B] die [werkelijk %] [hoger/lager] dan gemiddeld ligt - ook op engagement presteert [Device A] [bovengemiddeld/ondergemiddeld], [Engagement KPI] ligt [werkelijk %] [hoger/lager] dan het gemiddelde afgelopen maand"
+"[Device A] presteerde afgelopen maand [bovengemiddeld/ondergemiddeld], dit blijkt uit [KPI A] die [werkelijk %] [hoger/lager] dan gemiddeld ligt en [KPI B] die [werkelijk %] [hoger/lager] dan gemiddeld ligt {- in [vorige maand] lag [KPI A] [werkelijk %] [hoger/lager]}"
 
-FORMAT Engagement trend:
-"De [bounce rate / engagement rate] neemt afgelopen maand [toe/af] naar [waarde] - deze significante [stijging/daling], van [startwaarde] naar [eindwaarde], is zichtbaar vanaf [datum]"
+FORMAT Engagement (alleen met engagementdata):
+"De [bounce rate / engagement rate] was in [maand] [waarde], tegen [waarde] in [vorige maand]"
 
 Als engagement KPI's ontbreken: schrijf EXACT "Engagement KPI data niet beschikbaar." en ga door.`,
-  11: `## VERPLICHT Log-format (format is vast, waarden zijn DYNAMISCH uit echte data)
-
-Vervang alle tekst tussen [ ] door echte waarden.
+  11: `${LOGFORMAT_KADER}
 
 FORMAT:
-"Binnen [Campagne X] presteert [Geografisch gebied Y] [bovengemiddeld/ondergemiddeld] afgelopen maand - dit blijkt uit [KPI A] ([werkelijk %] [bovengemiddeld/ondergemiddeld]), [KPI B] ([werkelijk %] [bovengemiddeld/ondergemiddeld]) en [KPI C] ([werkelijk %] [bovengemiddeld/ondergemiddeld]) - deze [bovengemiddelde/ondergemiddelde] performance is waarneembaar sinds [datum] en [stijgt/daalt] sindsdien van [startwaarde] naar [eindwaarde]."`,
-  12: `## VERPLICHT Log-format (format is vast, waarden zijn DYNAMISCH uit echte data)
-
-Vervang alle tekst tussen [ ] door echte waarden.
+"Binnen [Campagne X] presteert [Geografisch gebied Y] [bovengemiddeld/ondergemiddeld] afgelopen maand - dit blijkt uit [KPI A] ([werkelijk %] [bovengemiddeld/ondergemiddeld]), [KPI B] ([werkelijk %] [bovengemiddeld/ondergemiddeld]) en [KPI C] ([werkelijk %] [bovengemiddeld/ondergemiddeld]) {- in [vorige maand] was [KPI A] [waarde]}."`,
+  12: `${LOGFORMAT_KADER}
 
 FORMAT Checkout:
-"De drop-off van [checkout fase X] naar [checkout fase Y] is [werkelijk %] - deze [verhoogde/verlaagde] drop-off is zichtbaar op de 'this month' en 'last 14 days' funnels"
+"De drop-off van [checkout fase X] naar [checkout fase Y] is [werkelijk %] in [maand] {- tegen [werkelijk %] in [vorige maand]}"
 Als checkout data ontbreekt: schrijf EXACT "Checkout funnel data niet beschikbaar." en ga door.
 
 FORMAT Schedule:
-"[Weekdag X] presteert [bovengemiddeld/ondergemiddeld] over de laatste 2 maanden op [KPI A] ([werkelijk %] [hoger/lager] dan gemiddeld) en [KPI B] ([werkelijk %] [hoger/lager] dan gemiddeld) - op basis van de afgelopen 4 maanden [blijft deze observatie in stand / is dit een recent patroon]"
+"[Weekdag of dagdeel X] presteert [bovengemiddeld/ondergemiddeld] over de periode van de schematabel ([begindatum] t/m [einddatum]) op [KPI A] ([werkelijk %] [hoger/lager] dan gemiddeld) en [KPI B] ([werkelijk %] [hoger/lager] dan gemiddeld), op [aantal] conversies"
 
 FORMAT Network:
-"[Netwerk X] presteerde afgelopen maand [bovengemiddeld/ondergemiddeld] op [KPI A] ([werkelijk %] [hoger/lager] dan gemiddeld) en [KPI B] ([werkelijk %] [hoger/lager] dan gemiddeld) - op basis van de afgelopen 2 maanden [blijft deze observatie in stand / is dit een recent patroon]"
+"[Netwerk X] presteerde afgelopen maand [bovengemiddeld/ondergemiddeld] op [KPI A] ([werkelijk %] [hoger/lager] dan gemiddeld) en [KPI B] ([werkelijk %] [hoger/lager] dan gemiddeld) {- in [vorige maand] was dat [werkelijk %]}"
 
-Voer ALLE drie werkwijzen uit.`,
+Voer de werkwijzen uit waarvoor data is.`,
   13: `Stap 13 heeft geen specifiek logformat; het is een synthese-stap. Gebruik de bevindingen in hun oorspronkelijke logformats.`,
 };
 
@@ -609,10 +599,10 @@ Je mag GEEN nieuwe aanbevelingen formuleren.
 Je PROMOVEERT de beste acties uit de 13 stappen naar aanbevelingen.
 
 Werkwijze:
-1. Verzamel alle "actions" uit de 13 step outputs
-2. Rangschik op verwachte_impact (hoogste eerst)
-3. Neem de top 3 als aanbevelingen, LETTERLIJK overgenomen uit de stap-actie
-4. Voeg alleen de ICE-score en termijn toe
+1. De acties van de stappen staan in het bericht onder "Alle stapacties (kies hieruit, met id)", elk met een id (A<stap>.<n>)
+2. Rangschik op verwachte_impact (hoogste eerst); een actie die de actiepoort zou weigeren (zie "Biedstrategie per actieve campagne") kies je niet
+3. Zet de top 3 in het veld "actions" (hier hooguit 3), elk beginnend met het id: "[A10.1] ...". De code neemt de tekst, de campagne en de bronstap van die stapactie letterlijk over; een actie zonder geldig id wordt geen aanbeveling
+4. Voeg alleen de ICE-score en termijn toe (in het verhaal)
 5. Als een probleemcluster duidelijke underperformance toont, promoot waar mogelijk zowel:
    - een containment-route
    - een recovery-route

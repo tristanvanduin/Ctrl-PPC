@@ -1,0 +1,139 @@
+// De actiepoort per biedstrategie en de strategietabel (A3 van de foutenlijst, GO2).
+// Draaien: tsx --tsconfig ./tsconfig.json lib/analysis/__actiepoort_test.ts
+//
+// Op de acties van de eerste echte maandanalyse (november 2026, run van 8 december), geanonimiseerd
+// zoals in __fixtures__/maandrun-2026-11-gads-9990001234-stappen.json. De strategieën zijn die van het
+// account: Alfa TOF handmatige CPC met 82,5% verlies door budget, Bravo BOF Doel-CPA (doel 0 in de
+// sync), Delta TOF en Remarketing #2 Max. conversies, Shopping Alfa Max. klikken. Geen enkele
+// campagne heeft een doel-ROAS.
+
+import { readFileSync } from "node:fs";
+import { campagneStrategieen, biedstrategieTabel, keurActie, aanpassingssoorten, strategiesoort, gewijzigdNaPeriode, type ActiepoortContext } from "./actiepoort";
+import { aanbevelingenMetLot } from "./maand-aanbevelingen";
+import type { ParsedStepOutput } from "./monthly-structured";
+
+let passed = 0, failed = 0;
+function check(label: string, cond: boolean, detail = ""): void {
+  if (cond) { passed += 1; console.log(`  PASS  ${label}`); } else { failed += 1; console.error(`  FAIL  ${label}  ${detail}`); }
+}
+
+const ALFA = "CP - Alfa Editions [TOF Exact Match] Top Locations 2025";
+const BRAVO = "CP - Bravo USA [BOF] High Conv.";
+const DELTA = "CP - Delta USA [TOF Exact Match] 2025";
+const DELTA_BOF = "CP - Delta [BOF Exact Match] Style Names 2025";
+const SHOP = "Shopping | Alfa - USA | Oct 2021";
+const REM = "Remarketing #2";
+
+const META = [
+  { campaign_name: ALFA, campaign_type: "SEARCH", bidding_strategy: "MANUAL_CPC", bidding_strategy_target: 0, budget_amount: 65, serving_status: "SERVING" },
+  { campaign_name: BRAVO, campaign_type: "SEARCH", bidding_strategy: "TARGET_CPA", bidding_strategy_target: 0, budget_amount: 100, serving_status: "SERVING" },
+  { campaign_name: DELTA, campaign_type: "SEARCH", bidding_strategy: "MAXIMIZE_CONVERSIONS", bidding_strategy_target: 0, budget_amount: 85, serving_status: "SERVING" },
+  { campaign_name: DELTA_BOF, campaign_type: "SEARCH", bidding_strategy: "MAXIMIZE_CONVERSIONS", bidding_strategy_target: 0, budget_amount: 33, serving_status: "SERVING" },
+  { campaign_name: SHOP, campaign_type: "SHOPPING", bidding_strategy: "TARGET_SPEND", bidding_strategy_target: 0, budget_amount: 233, serving_status: "SERVING" },
+  { campaign_name: REM, campaign_type: "DEMAND_GEN", bidding_strategy: "MAXIMIZE_CONVERSIONS", bidding_strategy_target: 0, budget_amount: 20, serving_status: "SERVING" },
+  { campaign_name: "Oud experiment", campaign_type: "SEARCH", bidding_strategy: "MAXIMIZE_CONVERSIONS", bidding_strategy_target: 0, budget_amount: 20, serving_status: "ENDED" },
+];
+const IS = [
+  { campaign_name: ALFA, month: "2026-11-01", search_budget_lost_is: 0.8251059625864432 },
+  { campaign_name: DELTA, month: "2026-11-01", search_budget_lost_is: 0.708 },
+  { campaign_name: BRAVO, month: "2026-11-01", search_budget_lost_is: 0.05 },
+  { campaign_name: ALFA, month: "2026-10-01", search_budget_lost_is: 0.87 },
+];
+const strategieen = campagneStrategieen(META, IS, "2026-11");
+const ctx: ActiepoortContext = { campagnes: strategieen };
+
+console.log("\n1. Strategieën en de tabel voor stap 9, 10, 12 en 13");
+{
+  check("handmatige CPC herkend", strategiesoort("MANUAL_CPC") === "handmatig" && strategiesoort("TARGET_SPEND") === "max_klikken");
+  check("budgetverlies van de focusmaand, niet van oktober", strategieen.find((c) => c.naam === ALFA)?.budgetverlies === 0.8251059625864432);
+  check("doel 0 is onbekend, niet 0", strategieen.find((c) => c.naam === BRAVO)?.doel === null);
+  const tabel = biedstrategieTabel(strategieen, "2026-11", "USD");
+  check("alleen actieve campagnen", !/Oud experiment/.test(tabel));
+  check("Bravo BOF: Doel-CPA met doel onbekend en apparaat als doelaanpassing", new RegExp(`\\| ${BRAVO.replace(/[.[\]]/g, "\\$&")} \\| SEARCH \\| Doel-CPA \\| onbekend \\|`).test(tabel) && /apparaat \(als aanpassing van het doel\)/.test(tabel), tabel);
+  check("Delta TOF: Max. conversies, alleen -100%", tabel.split("\n").some((r) => r.includes(DELTA) && /Max\. conversies/.test(r) && /alleen -100%/.test(r)));
+  check("budget heet 'vandaag' en verlies staat bij de focusmaand", /Dagbudget \(vandaag\)/.test(tabel) && /Verlies door budget \(2026-11\)/.test(tabel) && tabel.split("\n").some((r) => r.includes(ALFA) && /82,5%/.test(r)));
+  check("bedragen in de valuta van het account", /US\$65\/dag/.test(tabel), tabel.split("\n").find((r) => r.includes(ALFA)));
+  check("de regel over besparing bij een budgetgrens", /herverdeling binnen hetzelfde budget/.test(tabel));
+  check("zonder actieve campagnes geen tabel", biedstrategieTabel([], "2026-11") === "");
+}
+
+console.log("\n2. De acties uit de run tegen de poort");
+{
+  // Stap 9: "Verlaag tROAS/biedingen en budget ... naar Delta" in een account zonder doel-ROAS.
+  const troas = keurActie({ handeling: `Verlaag tROAS/biedingen en budget van laag-renderende US campagnes en heralloceer budget naar ${DELTA}.`, campagne: DELTA }, ctx);
+  check("stap 9: 'verlaag tROAS' op Max. conversies valt weg", troas.uitkomst === "weg" && troas.regel === "doel_bestaat_niet", JSON.stringify(troas));
+  const troasAccount = keurActie({ handeling: "Verlaag de tROAS op het account met 10%", campagne: null }, ctx);
+  check("een doel-ROAS zonder campagne in een account zonder doel-ROAS valt weg", troasAccount.uitkomst === "weg");
+
+  // Stap 13: "mobiel -50% bij Alfa TOF en -30% bij de overige Search-campagnes".
+  const s13 = keurActie({ handeling: `Zet de mobiele biedaanpassing op -50% bij ${ALFA} en op -30% bij de overige Search-campagnes; dit is containment`, campagne: ALFA, impact: "Mobile spend-aandeel van 65,5% naar onder 50%" }, ctx);
+  check("stap 13: mag op Alfa (handmatige CPC), met een voorwaarde", s13.uitkomst === "voorwaarde", JSON.stringify(s13));
+  check("de voorwaarde noemt de campagnes op Max. conversies waar -30% niets doet", s13.voorwaarde?.includes(DELTA) === true && s13.voorwaarde?.includes(DELTA_BOF) === true && !s13.voorwaarde?.includes(BRAVO), s13.voorwaarde);
+
+  // Stap 10: "-35% mobiel op Alfa TOF", "directe reductie van minimaal 1.800 mobiele spend".
+  const s10 = keurActie({ handeling: `Stel een negatieve device bid adjustment van -35% in voor Mobile op campagne '${ALFA}'.`, campagne: ALFA, impact: "Directe reductie van minimaal €1.800 inefficiënte mobile spend" }, ctx);
+  check("stap 10: geen besparing in een campagne die op budget begrensd is", s10.uitkomst === "voorwaarde" && /Herverdeling binnen hetzelfde budget/.test(s10.doel ?? "") && /82,5%/.test(s10.doel ?? ""), JSON.stringify(s10));
+
+  // Stap 10: Bravo BOF op Doel-CPA: apparaat werkt als aanpassing van het doel (verworpen #28).
+  const bravo = keurActie({ handeling: `Verlaag mobile bodaanpassing met -25% op '${BRAVO}' en verhoog desktop bodaanpassing met +15%.`, campagne: BRAVO }, ctx);
+  check("Doel-CPA + apparaat: toegestaan als aanpassing van het doel", bravo.uitkomst === "voorwaarde" && /aanpassing van het doel per apparaat/.test(bravo.voorwaarde ?? ""), JSON.stringify(bravo));
+
+  const delta = keurActie({ handeling: `Zet een mobiele bodaanpassing van -20% op ${DELTA}`, campagne: DELTA }, ctx);
+  check("Max. conversies + apparaat -20%: weg", delta.uitkomst === "weg" && delta.regel === "bodaanpassing_smart_bidding", JSON.stringify(delta));
+  check("Max. conversies + apparaat -100%: door", keurActie({ handeling: `Zet tablet op -100% bij ${DELTA}`, campagne: DELTA }, ctx).uitkomst === "door");
+  check("Doel-CPA + locatiebod +20%: weg", keurActie({ handeling: `Verhoog het bod voor de locatie New York met +20% op ${BRAVO}`, campagne: BRAVO }, ctx).uitkomst === "weg");
+  check("Doel-CPA + uurbod -30%: weg", keurActie({ handeling: `Verlaag het bod op zondagavond met -30% op ${BRAVO}`, campagne: BRAVO }, ctx).uitkomst === "weg");
+  check("Max. conversies + doelgroepbod: weg", keurActie({ handeling: `Verhoog de doelgroepbieding voor All visitors met +30% op ${REM}`, campagne: REM }, ctx).uitkomst === "weg");
+  check("CPC-bod op slim bieden: weg", keurActie({ handeling: `Verhoog het max. CPC-bod van de exacte zoekwoorden op ${DELTA}`, campagne: DELTA }, ctx).regel === "cpc_bod_op_slim_bieden");
+
+  // Stap 12: uuraanpassingen op Shopping met Max. klikken: die past Google toe.
+  const shop = keurActie({ handeling: `Stel een negatieve bodaanpassing in van -40% voor weekdagen tussen 21:00 en 23:00 uur op ${SHOP}`, campagne: SHOP }, ctx);
+  check("Max. klikken + uurbod: door (de poort kijkt naar de strategie, de segmentdrempel naar het volume)", shop.uitkomst === "door", JSON.stringify(shop));
+  check("pauzeren is geen bodaanpassing", keurActie({ handeling: `Pauzeer campagne '${REM}'`, campagne: REM }, ctx).uitkomst === "door");
+  check("een doel-CPA op een campagne met Doel-CPA mag", keurActie({ handeling: `Verlaag de doel-CPA van ${BRAVO} met 10%`, campagne: BRAVO }, ctx).uitkomst === "door");
+  check("een doel-CPA op Max. conversies: alleen als hij is ingesteld", keurActie({ handeling: `Stel een doel-CPA in op ${DELTA}`, campagne: DELTA }, ctx).uitkomst === "voorwaarde");
+  check("soorten: apparaat + schema", JSON.stringify(aanpassingssoorten("mobiel -20% en zondag +10%")) === JSON.stringify(["apparaat", "schema"]));
+}
+
+console.log("\n2b. Al gewijzigd na de analysemaand: evalueer eerst (GO1, bevinding #20)");
+{
+  // Op 1 december ging het budget van Alfa TOF van 425 naar 65; de analyse van november adviseerde
+  // daarna budget- en biedwijzigingen op diezelfde campagne alsof er niets gebeurd was.
+  const kaart = gewijzigdNaPeriode([
+    { change_datetime: "2026-12-01T07:42:52Z", campaign_name: ALFA },
+    { change_datetime: "2026-11-20T10:00:00Z", campaign_name: BRAVO },
+    { change_datetime: "2026-12-03T10:00:00Z", campaign_name: ALFA },
+  ], "2026-11-30");
+  check("alleen wijzigingen na de analysemaand, laatste datum", kaart.get(ALFA.toLowerCase()) === "2026-12-03" && !kaart.has(BRAVO.toLowerCase()));
+  const uit = keurActie({ handeling: `Verhoog het dagbudget van ${ALFA} met 20%`, campagne: ALFA }, { ...ctx, gewijzigdNaPeriode: kaart });
+  check("een actie op een campagne die na de maand al gewijzigd is: evalueer eerst", uit.uitkomst === "voorwaarde" && uit.regel === "evalueer_niet_opnieuw_adviseren" && /op 2026-12-03 al gewijzigd/.test(uit.voorwaarde ?? ""), JSON.stringify(uit));
+  check("zonder wijziging erna: door", keurActie({ handeling: `Verhoog het dagbudget van ${ALFA} met 20%`, campagne: ALFA }, ctx).uitkomst === "door");
+}
+
+console.log("\n3. In de eindlaag: de run van 8 december met de poort");
+{
+  const stappen = JSON.parse(readFileSync(new URL("./__fixtures__/maandrun-2026-11-gads-9990001234-stappen.json", import.meta.url).pathname, "utf8")) as ParsedStepOutput[];
+  const opties = { stappenZonderData: [6], campagnes: META.map((m) => m.campaign_name), maxAanbevelingen: 4 };
+  const zonder = aanbevelingenMetLot(stappen, opties);
+  const met = aanbevelingenMetLot(stappen, { ...opties, keurActie: (a) => keurActie(a, ctx) });
+  check("(zonder poort komt de actie van stap 13 erdoor zonder voorwaarde)", zonder.aanbevelingen.some((a) => /mobiele biedaanpassing op -50%/.test(a.handeling) && !/Max\. conversies/.test(a.voorwaarde)));
+  const mobiel = met.aanbevelingen.find((a) => /mobiele biedaanpassing op -50%/.test(a.handeling));
+  check("met poort: de mobiele actie draagt de voorwaarde over de campagnes op Max. conversies", !!mobiel && mobiel.voorwaarde.includes(DELTA), mobiel?.voorwaarde);
+  check("geen enkele aanbeveling noemt een doel-ROAS", !met.aanbevelingen.some((a) => /troas|doel-roas/i.test(a.handeling)));
+  const troasLot = met.loten.find((l) => /tROAS/.test(l.actie));
+  check("de tROAS-actie staat met reden in de loten", !!troasLot && /geweigerd door de actiepoort \(doel_bestaat_niet\)/.test(troasLot.lot), JSON.stringify(troasLot));
+  check("elke actie van een stap met data heeft een lot", stappen.filter((s) => s.stepNumber !== 6 && s.stepNumber !== 13).every((s) => s.actions.every((_, i) => met.loten.some((l) => l.id === `A${s.stepNumber}.${i + 1}`))));
+  check("de besparing van stap 10 komt niet als geldbedrag terug", !met.aanbevelingen.some((a) => /1\.800/.test(a.doel)));
+}
+
+console.log("\n4. Bedrading in de maandroute");
+{
+  const route = readFileSync(new URL("../../app/api/analysis/monthly/route.ts", import.meta.url).pathname, "utf8");
+  check("stap 9, 10 en 12 krijgen de strategietabel", /\$\{geoSection\}\$\{accountYoySection\}\$\{strategieTabel\}`/.test(route) && /apparaatDrempelSectie\([^\n]*\)\}\$\{strategieTabel\}`/.test(route) && /buildStep12AvailabilityInstruction\([^\n]*\)\}\$\{strategieTabel\}`/.test(route));
+  check("stap 13 krijgt de strategietabel", /\$\{stapactieBlok[^\n]*\$\{strategieTabel\}/.test(route));
+  check("de eindlaag krijgt de actiepoort, met de wijzigingen na de analysemaand", /keurActie: \(actie\) => keurActie\(actie, \{ campagnes: strategieen, gewijzigdNaPeriode: campagnesGewijzigdNa \}\)/.test(route));
+  check("de metadata van stap 1 noemt het budget 'vandaag' en een doel van 0 'onbekend'", /stand van vandaag, niet van de analysemaand/.test(route) && /bidding_strategy_target\) > 0 \? cm\.bidding_strategy_target : "onbekend"/.test(route));
+}
+
+console.log(`\n${passed} geslaagd, ${failed} gefaald`);
+if (failed > 0) process.exit(1);

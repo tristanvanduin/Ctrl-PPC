@@ -1,4 +1,5 @@
 import type { StepResult } from "@/lib/analysis/helpers";
+import { TIJDSCLAIM_WAARSCHUWING } from "@/lib/analysis/step-validator";
 import type { ThreadRecommendation, ThreadTask, FinalSopRecommendation, FinalSopTask, FinalSopQaSelfCheck } from "@/lib/analysis/monthly-structured";
 import { hasDoubleConditional, normalizeText } from "@/lib/analysis/monthly-structured";
 import type { SopCoverage } from "@/lib/analysis/canonicalize";
@@ -217,14 +218,18 @@ export function validateMonthlyAcceptance(opts: {
       : `${doubleConditionalCount} beslisregel(s) met een dubbele conditie.`,
   });
 
+  // AC-18 telde tot 9 december het aandeel stappen dat het logformat volgde, en de formats eisten weken,
+  // vensters en oorzaken die er niet waren: "100% conform" was dan 100% ingevuld zonder bron. Nu telt
+  // AC-18 de stappen ZONDER tijdsclaim zonder bron (step-validator.ts, GOOGLE_TIJDSCLAIMS_ZONDER_BRON).
+  // Rapporterend: de eindlaag haalt de weekclaims weg en K10 keurt wat overblijft.
   const officialValidations = stepValidations.filter((validation) => validation.stepNumber >= 1 && validation.stepNumber <= 13);
-  const stepsWithoutAC08 = officialValidations.filter((validation) => !validation.warnings.some((warning) => warning.startsWith("AC-08"))).length;
-  const ac08Pct = officialValidations.length > 0 ? Math.round((stepsWithoutAC08 / officialValidations.length) * 100) : 100;
+  const stappenZonderTijdsclaim = officialValidations.filter((validation) => !validation.warnings.some((warning) => warning.startsWith(TIJDSCLAIM_WAARSCHUWING))).length;
+  const tijdsclaimPct = officialValidations.length > 0 ? Math.round((stappenZonderTijdsclaim / officialValidations.length) * 100) : 100;
   criteria.push({
     id: "AC-18",
-    label: "Aandeel stappen dat het SOP-logformat volgt (rapporterend)",
+    label: "Aandeel stappen zonder tijdsclaim zonder bron (rapporterend)",
     passed: true,
-    detail: `${ac08Pct}% van de stappen zonder AC-08-logformat-waarschuwing (${stepsWithoutAC08}/${officialValidations.length}).`,
+    detail: `${tijdsclaimPct}% van de stappen zonder week, venster of trend die niet in de data staat (${stappenZonderTijdsclaim}/${officialValidations.length}).`,
   });
 
   // De eindlaag toetste zijn eigen getallen al, maar zette een vondst alleen als rode vlag in de

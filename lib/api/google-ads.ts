@@ -2051,8 +2051,8 @@ export interface ChangeEvent {
 }
 
 /**
- * Fetch recent change history for the account.
- * Returns the most significant changes in the last 14 days.
+ * Fetch recent change history for the account (het dashboard: de laatste 14 dagen, 200 rijen).
+ * De sync gebruikt getChangeHistoryVoorSync: 30 dagen, doorgebladerd, met de status "afgekapt".
  */
 export async function getChangeHistory(
   credentials: GoogleAdsCredentials,
@@ -2061,7 +2061,23 @@ export async function getChangeHistory(
   try {
     const rows = await queryGoogleAds(credentials, customerId, `
       SELECT
-        change_event.change_date_time,
+        ${CHANGE_EVENT_VELDEN}
+      FROM change_event
+      WHERE change_event.change_date_time DURING LAST_14_DAYS
+        AND change_event.change_resource_type IN (${CHANGE_EVENT_SOORTEN})
+      ORDER BY change_event.change_date_time DESC
+      LIMIT 200
+    `);
+    return rows.map(changeEventUitRij);
+  } catch (e) {
+    // Wijzigingsgeschiedenis is niet voor elk account beschikbaar. Dat is een geldige uitkomst,
+    // maar een quota-fout ziet er precies hetzelfde uit — dus noteren we hem hoe dan ook.
+    recordFetchFailure("getChangeHistory", e);
+    return [];
+  }
+}
+
+const CHANGE_EVENT_VELDEN = `change_event.change_date_time,
         change_event.change_resource_type,
         change_event.change_resource_name,
         change_event.changed_fields,
@@ -2069,10 +2085,9 @@ export async function getChangeHistory(
         change_event.new_resource,
         change_event.resource_change_operation,
         change_event.user_email,
-        campaign.name
-      FROM change_event
-      WHERE change_event.change_date_time DURING LAST_14_DAYS
-        AND change_event.change_resource_type IN (
+        campaign.name`;
+
+const CHANGE_EVENT_SOORTEN = `
           'CAMPAIGN',
           'AD_GROUP',
           'AD_GROUP_AD',
@@ -2083,31 +2098,109 @@ export async function getChangeHistory(
           'ASSET_SET',
           'CAMPAIGN_ASSET',
           'AD_GROUP_ASSET'
-        )
-      ORDER BY change_event.change_date_time DESC
-      LIMIT 200
-    `);
+        `;
 
-    return rows.map((row) => {
-      const ce = (row.changeEvent || row.change_event) as Record<string, string>;
-      const c = row.campaign as Record<string, string>;
+function changeEventUitRij(row: Record<string, unknown>): ChangeEvent {
+  const ce = (row.changeEvent || row.change_event) as Record<string, string>;
+  const c = row.campaign as Record<string, string>;
+  return {
+    changeDateTime: ce.changeDateTime || ce.change_date_time || "",
+    resourceType: ce.changeResourceType || ce.change_resource_type || "",
+    changeResourceName: ce.changeResourceName || ce.change_resource_name || "",
+    campaignName: c?.name || "",
+    changeType: ce.resourceChangeOperation || ce.resource_change_operation || "",
+    oldValue: JSON.stringify(ce.oldResource || ce.old_resource || ""),
+    newValue: JSON.stringify(ce.newResource || ce.new_resource || ""),
+    userEmail: ce.userEmail || ce.user_email || "",
+  };
+}
 
-      return {
-        changeDateTime: ce.changeDateTime || ce.change_date_time || "",
-        resourceType: ce.changeResourceType || ce.change_resource_type || "",
-        changeResourceName: ce.changeResourceName || ce.change_resource_name || "",
-        campaignName: c?.name || "",
-        changeType: ce.resourceChangeOperation || ce.resource_change_operation || "",
-        oldValue: JSON.stringify(ce.oldResource || ce.old_resource || ""),
-        newValue: JSON.stringify(ce.newResource || ce.new_resource || ""),
-        userEmail: ce.userEmail || ce.user_email || "",
-      };
+// ── Wijzigingsgeschiedenis voor de sync ─────────────────────────────────────
+//
+// De maandrun van 8 december kreeg de geschiedenis van LAST_14_DAYS met LIMIT 200: alle 200 rijen
+// waren van 1 december (de herstructurering), november was leeg en december stond er als "recent".
+// change_event mag hooguit 30 dagen terug ("The date range must be within the past 30 days") en
+// hooguit 10.000 rijen per vraag ("at most 10,000 rows";
+// https://developers.google.com/google-ads/api/docs/change-event). Daarom: 30 kalenderdagen tot en
+// met vandaag, 10.000 rijen per pagina, en doorbladeren op de tijd van de oudste rij zolang een
+// pagina vol is. Stopt dat op het plafond, of komt een volle pagina niet verder (alle rijen op
+// hetzelfde moment), dan is de geschiedenis "afgekapt": de analyse mag dan nooit "geen
+// wijzigingen" zeggen. De sync voegt toe (appendBatch), dus wat ouder is dan 30 dagen blijft staan.
+//
+// Het venster staat in de privacytekst (paragraaf 4, beide talen); lib/juridisch/__juridisch_test.ts
+// legt die tekst tegen deze constante.
+export const WIJZIGINGEN_VENSTER_DAGEN = 30;
+export const WIJZIGINGEN_PER_PAGINA = 10_000;
+export const WIJZIGINGEN_MAX_PAGINAS = 5;
+
+export interface WijzigingenOphaal {
+  events: ChangeEvent[];
+  /** true: niet alles binnen (plafond of geen voortgang); "geen wijzigingen" is dan nooit waar. */
+  afgekapt: boolean;
+  paginas: number;
+}
+
+const wijzigingSleutel = (e: ChangeEvent): string => `${e.changeDateTime}|${e.changeResourceName}|${e.changeType}`;
+
+/**
+ * Bladert door de wijzigingen. `haalPagina(tot)` geeft de rijen van het venster, nieuwste eerst,
+ * met `tot` als bovengrens (inclusief) vanaf de tweede pagina. Puur op die functie getest
+ * (lib/api/__wijzigingen_test.ts): de echte aanroep zit in getChangeHistoryVoorSync.
+ */
+export async function bladerWijzigingen(
+  haalPagina: (tot: string | null) => Promise<ChangeEvent[]>,
+  opties: { perPagina?: number; maxPaginas?: number } = {}
+): Promise<WijzigingenOphaal> {
+  const perPagina = opties.perPagina ?? WIJZIGINGEN_PER_PAGINA;
+  const maxPaginas = opties.maxPaginas ?? WIJZIGINGEN_MAX_PAGINAS;
+  const gezien = new Map<string, ChangeEvent>();
+  let tot: string | null = null;
+  let paginas = 0;
+  while (paginas < maxPaginas) {
+    const pagina = await haalPagina(tot);
+    paginas++;
+    const voor = gezien.size;
+    for (const e of pagina) gezien.set(wijzigingSleutel(e), e);
+    if (pagina.length < perPagina) return { events: [...gezien.values()], afgekapt: false, paginas };
+    const oudste = pagina.map((e) => e.changeDateTime).filter(Boolean).sort()[0] ?? null;
+    // Geen voortgang: de volle pagina bracht niets nieuws, of de oudste tijd is dezelfde grens.
+    if (!oudste || gezien.size === voor || oudste === tot) return { events: [...gezien.values()], afgekapt: true, paginas };
+    tot = oudste;
+  }
+  return { events: [...gezien.values()], afgekapt: true, paginas };
+}
+
+function isoDatum(d: Date): string {
+  return d.toISOString().slice(0, 10);
+}
+
+/** De wijzigingen van de laatste 30 kalenderdagen (tot en met vandaag), doorgebladerd. */
+export async function getChangeHistoryVoorSync(
+  credentials: GoogleAdsCredentials,
+  customerId: string,
+  nu: Date = new Date()
+): Promise<WijzigingenOphaal> {
+  const van = new Date(nu.getTime() - (WIJZIGINGEN_VENSTER_DAGEN - 1) * 86_400_000);
+  const venster = `change_event.change_date_time >= '${isoDatum(van)}' AND change_event.change_date_time <= '${isoDatum(nu)} 23:59:59'`;
+  try {
+    return await bladerWijzigingen(async (tot) => {
+      const rows = await queryGoogleAds(credentials, customerId, `
+        SELECT
+          ${CHANGE_EVENT_VELDEN}
+        FROM change_event
+        WHERE ${venster}${tot ? `
+          AND change_event.change_date_time <= '${tot}'` : ""}
+          AND change_event.change_resource_type IN (${CHANGE_EVENT_SOORTEN})
+        ORDER BY change_event.change_date_time DESC
+        LIMIT ${WIJZIGINGEN_PER_PAGINA}
+      `);
+      return rows.map(changeEventUitRij);
     });
   } catch (e) {
-    // Wijzigingsgeschiedenis is niet voor elk account beschikbaar. Dat is een geldige uitkomst,
-    // maar een quota-fout ziet er precies hetzelfde uit — dus noteren we hem hoe dan ook.
-    recordFetchFailure("getChangeHistory", e);
-    return [];
+    // Zelfde doctrine als getChangeHistory: noteren, zodat de dataset als mislukt telt en niet als
+    // "geslaagd met nul rijen" (lib/sync/orchestrator.ts, FETCH_SOURCE_BY_DATASET).
+    recordFetchFailure("getChangeHistoryVoorSync", e);
+    return { events: [], afgekapt: true, paginas: 0 };
   }
 }
 

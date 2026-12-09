@@ -26,6 +26,8 @@
 // object en zijn metriek noemt, zodat geen twee beslisregels gelijk zijn.
 
 import type { FinalSopRecommendation, FinalSopRoute, ParsedStepOutput } from "@/lib/analysis/monthly-structured";
+import type { PoortUitkomst } from "@/lib/analysis/actiepoort";
+import { idVooraan, noemtId, stapactieId, type ActieLot, type StapactieMetId } from "@/lib/analysis/stapacties";
 
 export interface StapActieBron {
   stap: number;
@@ -195,6 +197,13 @@ export interface StapAanbevelingOpties {
   /** De kosten per campagne in de focusmaand (ads_campaign_monthly), voor de besparing van een pauze. */
   kostenFocusmaand?: ReadonlyMap<string, number>;
   focusMaand?: string;
+  /**
+   * De genummerde stapacties die stap 13 kreeg (lib/analysis/stapacties.ts). Met deze lijst geldt het
+   * id-protocol: een gekozen id neemt de stapactie letterlijk over, een onbekend id wordt geweigerd.
+   */
+  stapactieLijst?: readonly StapactieMetId[];
+  /** De actiepoort per biedstrategie (lib/analysis/actiepoort.ts). */
+  keurActie?: (actie: { handeling: string; campagne: string | null; impact: string }) => PoortUitkomst;
 }
 
 export interface StapAanbeveling extends FinalSopRecommendation {
@@ -202,27 +211,72 @@ export interface StapAanbeveling extends FinalSopRecommendation {
   bronstap: number;
 }
 
+interface Bron extends StapActieBron {
+  /** A<stap>.<n> of S13.<n>; leeg bij een top-3-regel uit het verhaal. */
+  id: string;
+}
+
 /**
  * De eindaanbevelingen uit de stapacties. Leeg als er geen enkele concrete stapactie is; de
  * aanroeper valt dan terug op de oude opbouw.
  */
 export function aanbevelingenUitStapacties(stappen: readonly ParsedStepOutput[], opties: StapAanbevelingOpties): StapAanbeveling[] {
+  return aanbevelingenMetLot(stappen, opties).aanbevelingen;
+}
+
+/**
+ * Zelfde als aanbevelingenUitStapacties, plus het lot van elke actie (gekozen, niet gekozen,
+ * geweigerd met reden) voor het overzicht in de bijlage: de eindlaag gooit niets stil weg.
+ */
+export function aanbevelingenMetLot(stappen: readonly ParsedStepOutput[], opties: StapAanbevelingOpties): { aanbevelingen: StapAanbeveling[]; loten: ActieLot[] } {
   const max = opties.maxAanbevelingen ?? 4;
   const zonderData = new Set(opties.stappenZonderData);
   const campagnes = opties.campagnes ?? [];
   const stap13 = stappen.find((s) => s.stepNumber === 13);
+  const lijst = opties.stapactieLijst;
+  const perId = new Map((lijst ?? []).map((a) => [a.id, a] as const));
+  const loten: ActieLot[] = [];
+  const lot = (id: string, stap: number, actie: string, campagne: string | null, tekst: string) => {
+    const bestaand = loten.find((l) => l.id === id);
+    if (bestaand) bestaand.lot = tekst;
+    else loten.push({ id, stap, actie: eersteZin(actie) || actie, campagne, lot: tekst });
+  };
 
-  const bronnen: StapActieBron[] = [];
+  const bronnen: Bron[] = [];
   if (stap13 && !zonderData.has(13)) {
-    for (const a of stap13.actions) bronnen.push({ stap: 13, actie: a.actie, campagne: a.campagne, verwachte_impact: a.verwachte_impact });
-    for (const t of top3UitVerhaal(stap13.narrative)) {
-      const al = bronnen.some((b) => normaal(eersteZin(b.actie)).slice(0, 40) === normaal(eersteZin(t)).slice(0, 40));
-      if (!al) bronnen.push({ stap: 13, actie: t, campagne: campagneUitTekst(t, campagnes), verwachte_impact: "" });
+    // Het id-protocol geldt als stap 13 de lijst kreeg en er ook gebruik van maakte.
+    const protocol = !!lijst && stap13.actions.some((a) => noemtId(a.actie));
+    stap13.actions.forEach((a, i) => {
+      const eigenId = `S13.${i + 1}`;
+      if (!protocol) {
+        bronnen.push({ id: eigenId, stap: 13, actie: a.actie, campagne: a.campagne, verwachte_impact: a.verwachte_impact });
+        return;
+      }
+      const id = idVooraan(a.actie);
+      const gekozen = id ? perId.get(id) : undefined;
+      if (gekozen) {
+        lot(eigenId, 13, a.actie, a.campagne, `kiest ${gekozen.id}`);
+        if (!bronnen.some((b) => b.id === gekozen.id)) bronnen.push({ id: gekozen.id, stap: gekozen.stap, actie: gekozen.actie, campagne: gekozen.campagne, verwachte_impact: gekozen.verwachte_impact });
+      } else if (id) {
+        lot(eigenId, 13, a.actie, a.campagne, `geweigerd: ${id} staat niet in de lijst van stapacties`);
+      } else {
+        lot(eigenId, 13, a.actie, a.campagne, "geen aanbeveling: zonder id (de synthese kiest uit de stapacties, hij schrijft ze niet opnieuw)");
+      }
+    });
+    if (!protocol) {
+      for (const t of top3UitVerhaal(stap13.narrative)) {
+        const al = bronnen.some((b) => normaal(eersteZin(b.actie)).slice(0, 40) === normaal(eersteZin(t)).slice(0, 40));
+        if (!al) bronnen.push({ id: "", stap: 13, actie: t, campagne: campagneUitTekst(t, campagnes), verwachte_impact: "" });
+      }
     }
   }
   for (const s of [...stappen].filter((x) => x.stepNumber !== 13).sort((a, b) => a.stepNumber - b.stepNumber)) {
     if (zonderData.has(s.stepNumber)) continue;
-    for (const a of s.actions) bronnen.push({ stap: s.stepNumber, actie: a.actie, campagne: a.campagne, verwachte_impact: a.verwachte_impact });
+    s.actions.forEach((a, i) => {
+      const id = stapactieId(s.stepNumber, i);
+      if (bronnen.some((b) => b.id === id)) return;
+      bronnen.push({ id, stap: s.stepNumber, actie: a.actie, campagne: a.campagne, verwachte_impact: a.verwachte_impact });
+    });
   }
 
   const meetEerst = meetprobleemVermoed(stappen);
@@ -243,36 +297,45 @@ export function aanbevelingenUitStapacties(stappen: readonly ParsedStepOutput[],
 
   const gezien = new Set<string>();
   for (const b of bronnen) {
-    if (uit.length >= max) break;
     const handeling = eersteZin(b.actie);
-    if (!handeling || SYNC_ACTIE.test(handeling)) continue;
-    if (opties.segmentAdvies && segmentactieToegestaan(handeling, opties.segmentAdvies) === false) continue;
+    const noteer = (tekst: string) => { if (b.id) lot(b.id, b.stap, b.actie, b.campagne, tekst); };
+    if (!handeling) { noteer("geen handeling"); continue; }
+    if (SYNC_ACTIE.test(handeling)) { noteer("geen advies: een datagat van ons (rapportage of sync)"); continue; }
+    if (opties.segmentAdvies && segmentactieToegestaan(handeling, opties.segmentAdvies) === false) {
+      noteer("geweigerd: het segment haalt de drempel voor een apparaat- of uuradvies niet");
+      continue;
+    }
     const sleutel = normaal(handeling).slice(0, 60);
-    if (gezien.has(sleutel)) continue;
+    if (gezien.has(sleutel)) { noteer("dubbel: dezelfde handeling staat er al"); continue; }
     // De meetcontrole staat er al bovenaan; een tweede validatie van de meting is dubbel.
-    if (meetEerst && routeVoor(handeling) === "validation" && MEETPROBLEEM.test(handeling)) continue;
+    if (meetEerst && routeVoor(handeling) === "validation" && MEETPROBLEEM.test(handeling)) { noteer("opgenomen in de meetcontrole (aanbeveling 1)"); continue; }
     const object = (b.campagne && !GENERIEK_OBJECT.test(b.campagne.trim()) ? b.campagne.trim() : null)
       ?? campagneUitTekst(handeling, campagnes);
-    if (!object) continue;
+    if (!object) { noteer("geen aanbeveling: geen concreet object (campagne)"); continue; }
+    const poort = opties.keurActie?.({ handeling: b.actie, campagne: object, impact: b.verwachte_impact });
+    if (poort?.uitkomst === "weg") { noteer(`geweigerd door de actiepoort (${poort.regel}): ${poort.reden}`); continue; }
+    if (uit.length >= max) { noteer(`niet gekozen: de eindlaag houdt hooguit ${max} aanbevelingen`); continue; }
     gezien.add(sleutel);
     const route = routeVoor(handeling);
     const metriek = metriekVoor(handeling, b.verwachte_impact);
     const opRoas = meetEerst && (STUURT_OP_ROAS.test(handeling) || /roas|omzet|waarde/i.test(metriek));
+    const basisVoorwaarde = opRoas
+      ? "Pas na de controle van de conversiemeting (aanbeveling 1): deze actie stuurt op rendement."
+      : `Wijzig niets anders aan ${object} in dezelfde twee weken, zodat het effect te meten is.`;
     uit.push({
       bronstap: b.stap,
       route,
       handeling,
       object,
-      doel: doelVoor(handeling, object, b.verwachte_impact, metriek, opties.kostenFocusmaand, opties.focusMaand),
+      doel: poort?.doel ?? doelVoor(handeling, object, b.verwachte_impact, metriek, opties.kostenFocusmaand, opties.focusMaand),
       meet_via: metriek,
-      voorwaarde: opRoas
-        ? "Pas na de controle van de conversiemeting (aanbeveling 1): deze actie stuurt op rendement."
-        : `Wijzig niets anders aan ${object} in dezelfde twee weken, zodat het effect te meten is.`,
+      voorwaarde: poort?.voorwaarde ? `${basisVoorwaarde} ${poort.voorwaarde}` : basisVoorwaarde,
       beslisregel: beslisregelVoor(route, object, metriek),
       risico: risicoVoor(route),
     });
+    noteer(`aanbeveling ${uit.length}${poort?.uitkomst === "voorwaarde" ? ` (met voorwaarde: ${poort.voorwaarde ?? "herverdeling binnen hetzelfde budget"})` : ""}`);
   }
-  return uit;
+  return { aanbevelingen: uit, loten };
 }
 
 /** De bronstappen van een set aanbevelingen, zonder stappen zonder data. */

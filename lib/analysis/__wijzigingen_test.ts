@@ -1,0 +1,120 @@
+// De wijzigingsgeschiedenis in de maandanalyse (A2 van de foutenlijst, GO1).
+// Draaien: tsx --tsconfig ./tsconfig.json lib/analysis/__wijzigingen_test.ts
+//
+// De maandrun van 8 december (november 2026) kreeg "Recente wijzigingen (laatste 60 dagen)" vanaf de
+// dag van de run: november was leeg, de herstructurering van 1 december (200 rijen op één dag,
+// nieuwe campagnes, een budget van 425 naar 65) stond er als "recent", en de analyse adviseerde wat
+// de klant net zelf had gedaan. Nep-data die dat patroon naspeelt; namen geanonimiseerd.
+
+import { readFileSync } from "node:fs";
+import { splitsWijzigingen, wijzigingenSectie, afgekaptUitRuns, type WijzigingRij } from "./wijzigingen";
+import { bladerWijzigingen, type ChangeEvent } from "../api/google-ads";
+
+let passed = 0, failed = 0;
+function check(label: string, cond: boolean, detail = ""): void {
+  if (cond) { passed += 1; console.log(`  PASS  ${label}`); } else { failed += 1; console.error(`  FAIL  ${label}  ${detail}`); }
+}
+
+// 200 rijen op 1 december (de herstructurering), geen enkele in november.
+const herstructurering: WijzigingRij[] = Array.from({ length: 200 }, (_, i) => ({
+  change_datetime: `2026-12-01T07:${String(42 + Math.floor(i / 60)).padStart(2, "0")}:${String(i % 60).padStart(2, "0")}+00:00`,
+  change_type: i === 0 ? "UPDATE" : "CREATE",
+  resource_type: i === 0 ? "CAMPAIGN_BUDGET" : i < 120 ? "AD_GROUP_CRITERION" : "AD_GROUP_AD",
+  campaign_name: i === 0 ? "Alfa TOF" : i < 100 ? "Alfa Sofa Dec 2026" : "Alfa Sectional Dec 2026",
+  old_value: i === 0 ? '{"amountMicros":"425000000"}' : '""',
+  new_value: i === 0 ? '{"amountMicros":"65000000"}' : '""',
+}));
+
+console.log("\n1. Splitsen op de analysemaand");
+{
+  const { inMaand, naMaand } = splitsWijzigingen([...herstructurering, { change_datetime: "2026-10-15T10:00:00Z", change_type: "UPDATE", resource_type: "CAMPAIGN", campaign_name: "Oud" }], "2026-11-30");
+  check("november: geen rijen", inMaand.length === 0);
+  check("december: alle 200 rijen staan NA de analysemaand", naMaand.length === 200);
+  check("oktober (vóór de analysemaand) valt weg", ![...inMaand, ...naMaand].some((r) => r.campaign_name === "Oud"));
+}
+
+console.log("\n2. De sectie voor de prompt: twee gelabelde blokken, geen 'recent'");
+{
+  const tekst = wijzigingenSectie({ rijen: herstructurering, periodEnd: "2026-11-30", afgekapt: null, oudsteBekend: "2026-12-01T07:42:00Z" });
+  check("blok 'in de analysemaand (2026-11)'", /### Wijzigingen in de analysemaand \(2026-11\)/.test(tekst));
+  check("november heet onbekend, niet 'geen wijzigingen' (de geschiedenis dekt november niet)", /Onbekend: de bewaarde geschiedenis dekt 2026-11 niet/.test(tekst) && !/Geen wijzigingen gevonden/.test(tekst));
+  check("blok 'NA de analysemaand (al uitgevoerd)'", /### Wijzigingen NA de analysemaand \(al uitgevoerd, 2026-12-01 t\/m 2026-12-01\)/.test(tekst));
+  check("opdracht: niet opnieuw adviseren, evalueren", /Adviseer ze niet opnieuw/.test(tekst) && /evalueer het effect/.test(tekst));
+  check("de stand van vandaag is niet die van de analysemaand", /NIET de stand van de analysemaand/.test(tekst));
+  check("de budgetwijziging staat er letterlijk", /Alfa TOF, van \{"amountMicros":"425000000"\} naar \{"amountMicros":"65000000"\}/.test(tekst));
+  check("de rest geteld per dag, campagne en soort (geen 200 regels)", /- en 175 meer, geteld:/.test(tekst) && /\dx 2026-12-01: AD_GROUP_CRITERION CREATE op Alfa Sofa Dec 2026/.test(tekst) && tekst.split("\n").length < 60, String(tekst.split("\n").length));
+  check("geen 'recent'", !/\brecent/i.test(tekst));
+  check("geen e-mailadres in de prompt", !/@/.test(tekst));
+}
+
+console.log("\n3. De status van de bron");
+{
+  const afgekapt = wijzigingenSectie({ rijen: herstructurering, periodEnd: "2026-11-30", afgekapt: true });
+  check("afgekapt: 'zeg nooit geen wijzigingen'", /AFGEKAPT/.test(afgekapt) && /Zeg nooit dat er geen wijzigingen waren/.test(afgekapt));
+  const leegAfgekapt = wijzigingenSectie({ rijen: [], periodEnd: "2026-11-30", afgekapt: true });
+  check("ook zonder rijen een sectie als de bron afgekapt was", /AFGEKAPT/.test(leegAfgekapt));
+  check("zonder rijen en niet afgekapt: geen sectie", wijzigingenSectie({ rijen: [], periodEnd: "2026-11-30", afgekapt: false }) === "");
+  const volledig = wijzigingenSectie({
+    rijen: [{ change_datetime: "2026-11-12T09:00:00Z", change_type: "UPDATE", resource_type: "CAMPAIGN", campaign_name: "Bravo BOF", old_value: "a", new_value: "b" }],
+    periodEnd: "2026-11-30", afgekapt: false, oudsteBekend: "2026-10-01T00:00:00Z",
+  });
+  check("een wijziging in de maand staat in het eerste blok", /### Wijzigingen in de analysemaand \(2026-11\)\n- 2026-11-12: UPDATE \(CAMPAIGN\) op Bravo BOF/.test(volledig), volledig);
+  check("zonder wijzigingen erna: geen tweede blok", !/NA de analysemaand/.test(volledig));
+
+  check("afgekapt uit de nieuwste run met de dataset", afgekaptUitRuns([
+    { dataset_results: [{ name: "ads_account_monthly", success: true }] },
+    { dataset_results: [{ name: "ads_change_history", success: true, afgekapt: true }] },
+    { dataset_results: [{ name: "ads_change_history", success: true, afgekapt: false }] },
+  ]) === true);
+  check("een mislukte ophaal telt niet; de run ervoor beslist", afgekaptUitRuns([
+    { dataset_results: [{ name: "ads_change_history", success: false }] },
+    { dataset_results: [{ name: "ads_change_history", success: true, afgekapt: false }] },
+  ]) === false);
+  check("een run van vóór de vlag (200 rijen, geen veld): onbekend", afgekaptUitRuns([{ dataset_results: [{ name: "ads_change_history", success: true, rows: 200 }] }]) === null);
+  check("geen run: onbekend", afgekaptUitRuns([]) === null);
+}
+
+async function bladeren(): Promise<void> {
+console.log("\n4. Doorbladeren in de sync (bladerWijzigingen)");
+{
+  const ev = (t: string, n: string): ChangeEvent => ({ changeDateTime: t, resourceType: "AD_GROUP_AD", changeResourceName: n, campaignName: "X", changeType: "CREATE", oldValue: '""', newValue: '""', userEmail: "" });
+  // Drie pagina's van 3 (per pagina 3), de grens-rij komt op de volgende pagina terug.
+  const alle = [
+    ev("2026-12-08 10:00:00", "a"), ev("2026-12-07 10:00:00", "b"), ev("2026-12-06 10:00:00", "c"),
+    ev("2026-12-05 10:00:00", "d"), ev("2026-12-04 10:00:00", "e"), ev("2026-12-03 10:00:00", "f"),
+    ev("2026-12-02 10:00:00", "g"),
+  ];
+  const grenzen: Array<string | null> = [];
+  const pagina = async (tot: string | null) => { grenzen.push(tot); return alle.filter((e) => tot == null || e.changeDateTime <= tot).slice(0, 3); };
+  const r = await bladerWijzigingen(pagina, { perPagina: 3, maxPaginas: 10 });
+  check("alle 7 wijzigingen, zonder dubbele", r.events.length === 7, String(r.events.length));
+  check("niet afgekapt", r.afgekapt === false);
+  check("de tweede pagina begint bij de oudste van de eerste", grenzen[1] === "2026-12-06 10:00:00");
+
+  const plafond = await bladerWijzigingen(pagina, { perPagina: 3, maxPaginas: 2 });
+  check("op het plafond: afgekapt", plafond.afgekapt === true && plafond.paginas === 2);
+
+  // Een volle pagina met allemaal hetzelfde moment: geen voortgang, dus afgekapt, en geen eindeloze lus.
+  const zelfde = Array.from({ length: 5 }, (_, i) => ev("2026-12-01 07:42:52", `r${i}`));
+  const vast = await bladerWijzigingen(async () => zelfde.slice(0, 3), { perPagina: 3, maxPaginas: 10 });
+  check("geen voortgang: afgekapt en gestopt", vast.afgekapt === true && vast.paginas <= 3, `${vast.paginas}`);
+  check("minder dan een volle pagina: compleet in één keer", (await bladerWijzigingen(async () => alle.slice(0, 2), { perPagina: 3 })).afgekapt === false);
+}
+
+}
+
+async function hoofd(): Promise<void> {
+await bladeren();
+console.log("\n5. Bedrading");
+{
+  const el = readFileSync(new URL("./expert-layers.ts", import.meta.url).pathname, "utf8");
+  check("de maandvariant gebruikt de nieuwe sectie", /if \(periodEnd\) return wijzigingenVoorMaand\(/.test(el) && /wijzigingenSectie\(\{/.test(el));
+  const en = readFileSync(new URL("./enrichment.ts", import.meta.url).pathname, "utf8");
+  check("de verrijking geeft de analysemaand mee bij de maandanalyse", /fetchEnhancedChangeHistory\(supabase, clientId, 60, sopType === "monthly" \? analysisDate : undefined\)/.test(en));
+}
+
+console.log(`\n${passed} geslaagd, ${failed} gefaald`);
+if (failed > 0) process.exit(1);
+}
+
+void hoofd();

@@ -397,7 +397,7 @@ function maandPoging(output: string, p: VastgelegdeAanroep, c: Extract<Controle,
     c.beschikbaarheid ?? undefined,
     c.canoniek ? new Map(c.canoniek) : undefined,
     c.liveTermen ?? undefined,
-    adapter ? { purityRules: adapter.purityRules, logFormatSkeletons: adapter.logFormatSkeletons } : undefined
+    adapter ? { purityRules: adapter.purityRules, logFormatSkeletons: adapter.logFormatSkeletons, tijdsclaimsZonderBron: adapter.tijdsclaimsZonderBron } : undefined
   );
   return { step, parsed, validation };
 }

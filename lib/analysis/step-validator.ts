@@ -184,25 +184,60 @@ function isLowerBetterMetric(metric: string): boolean {
 // F3 4c: vaste SOP-logformat-frasen per stap, letterlijk overgenomen uit SOP_LOG_FORMATS in
 // lib/prompts/monthly-v2.ts (niet verzonnen). Een log_entry die het format volgt matcht minstens
 // een van deze frasen. Stap 13 heeft geen format (synthese) en staat hier bewust niet in.
+//
+// A5 (9 december 2026): de frasen die een week, een venster, een "trend chart" of een oorzaak
+// afdwongen ("breuklijn te identificeren", "sinds de week van", "presteert sinds tijdframe",
+// "kijkende naar de asset is dit te verklaren door", "over de laatste 2 maanden", "waarneembaar
+// sinds") tellen niet meer als conform: die vulde het model zonder bron in, en AC-08 beloonde dat
+// (100% conform in de maandrun van 8 december). Wat nu conform is, is de maandvergelijking; een
+// tijdsclaim zonder bron is een eigen waarschuwing (GOOGLE_TIJDSCLAIMS_ZONDER_BRON hieronder).
 export const LOG_FORMAT_SKELETONS: Record<number, RegExp[]> = {
-  // F4 fase2: stap 1 bundelt oud 1+2+3 -- de skeleton is de unie van de drie oude skeletons,
-  // want de gecombineerde output moet zinsdelen van alle drie niveaus bevatten.
-  1: [/is te verklaren door/i, /maand op maand/i, /dragen sterk bij aan/i, /breuklijn te identificeren/i, /presteert (boven|onder)gemiddeld/i],
-  2: [/dragen sterk bij aan/i, /breuklijn te identificeren/i, /presteert (boven|onder)gemiddeld/i],
-  3: [/dragen sterk bij aan/i, /breuklijn te identificeren/i, /presteert (boven|onder)gemiddeld/i],
-  4: [/sinds de week van/i, /is sinds .{0,40}zichtbaar/i],
-  5: [/geïdentificeerd als/i, /trend charts/i, /vertoningen/i],
-  6: [/breuklijn te identificeren/i, /under-index/i, /over-index/i],
-  // F4 fase3: stap 7 bundelt oud 4+5+7 -- unie van de drie oude skeletons ("geïdentificeerd
-  // als" komt in zowel 5 als 7 voor en telt maar één keer mee).
-  7: [/sinds de week van/i, /is sinds .{0,40}zichtbaar/i, /geïdentificeerd als/i, /trend charts/i, /vertoningen/i, /spendeerde deze zoekterm/i],
-  8: [/presteert sinds tijdframe/i, /kijkende naar de asset/i],
+  // F4 fase2: stap 1 bundelt oud 1+2+3 -- de skeleton is de unie van de drie oude skeletons.
+  1: [/gaat samen met/i, /maand op maand/i, /dragen sterk bij aan/i, /presteert (boven|onder)gemiddeld/i],
+  2: [/dragen sterk bij aan/i, /presteert (boven|onder)gemiddeld/i],
+  3: [/dragen sterk bij aan/i, /presteert (boven|onder)gemiddeld/i],
+  4: [/\bvan \S+(?: \d{4})? tot \S+(?: \d{4})? (?:gestegen|gedaald|gelijk gebleven)/i, /(?:gestegen|gedaald) van .{1,30} naar/i],
+  5: [/match ?type/i, /vertoningen/i],
+  6: [/under-index/i, /over-index/i, /presteert (boven|onder)gemiddeld/i],
+  // F4 fase3: stap 7 bundelt oud 4+5+7 -- unie van de drie oude skeletons.
+  7: [/(?:gestegen|gedaald) van .{1,30} naar/i, /gelijk gebleven/i, /match ?type/i, /vertoningen/i, /spendeerde deze zoekterm/i],
+  8: [/presteert in \S+(?: \d{4})? (?:boven|onder)?gemiddeld/i, /oorzaak onbekend|mogelijke verklaring/i],
   // F4 fase4: stap 9 bundelt oud 9 (audience) + 11 (geo) -- skeleton is de unie.
-  9: [/presteert (boven|onder)gemiddeld/i, /trend zichtbaar/i, /(boven|onder)gemiddeld afgelopen maand/i, /waarneembaar sinds/i],
+  9: [/presteert (boven|onder)gemiddeld/i, /(boven|onder)gemiddeld afgelopen maand/i, /doelgroeptabel dekt/i],
   10: [/presteerde afgelopen maand (boven|onder)gemiddeld/i, /bounce rate/i, /engagement rate/i],
-  11: [/(boven|onder)gemiddeld afgelopen maand/i, /waarneembaar sinds/i],
-  12: [/drop-off/i, /over de laatste 2 maanden/i, /blijft deze observatie in stand/i],
+  11: [/(boven|onder)gemiddeld afgelopen maand/i],
+  12: [/drop-off/i, /presteert (boven|onder)gemiddeld over de periode/i, /presteerde afgelopen maand (boven|onder)gemiddeld/i],
 };
+
+/**
+ * Tijdsclaims waarvoor de Google-maandanalyse geen bron heeft: er is geen week- of dagreeks per
+ * campagne, advertentiegroep of doelgroep, de advertentietabel is per maand (geen vensters van
+ * 14/30/60/90 dagen), er zijn geen "Trend Charts" en geen "last 14 days"-funnel. Elk van deze
+ * zinsdelen stond in de maandrun van 8 december, ingevuld zonder bron. Een logregel of verhaal met
+ * zo'n zinsdeel krijgt de waarschuwing "Tijdsclaim zonder bron" (geen zware: geen extra
+ * herstelronde, dus geen extra kosten; AC-18 telt hem en de eindlaag haalt de weekclaim weg).
+ */
+export const GOOGLE_TIJDSCLAIMS_ZONDER_BRON: readonly RegExp[] = [
+  /\b(?:in|sinds) (?:de )?week(?: van)? (?:\d{4}-\d{2}-\d{2}|\d{1,2})\b/i,
+  /\bbreuklijn te identificeren\b/i,
+  /\b(?:sinds |op )?tijdframe (?:van )?\d+ dagen\b|\bop tijdframe\b/i,
+  /\btrend ?charts?\b/i,
+  /'?last 14 days'?|'this month'/i,
+];
+
+export const TIJDSCLAIM_WAARSCHUWING = "Tijdsclaim zonder bron";
+
+/** De tijdsclaims zonder bron in een stap (logregels, verhaal, conclusie), hooguit drie voorbeelden. */
+export function tijdsclaimsZonderBron(output: Pick<StepOutput, "narrative" | "log_entries" | "step_conclusion">, patronen: readonly RegExp[] = GOOGLE_TIJDSCLAIMS_ZONDER_BRON): string[] {
+  const teksten = [...(output.log_entries ?? []), output.narrative ?? "", output.step_conclusion ?? ""];
+  const uit: string[] = [];
+  for (const tekst of teksten) {
+    for (const zin of tekst.split(/(?<=[.!?])\s+|\n+/)) {
+      if (patronen.some((p) => p.test(zin)) && uit.length < 3) uit.push(zin.trim().slice(0, 120));
+    }
+  }
+  return uit;
+}
 
 // G4 4a: formuleringen waarmee het model een term als niet-bestaand of toekomstig wegzet. Als de
 // twijfel-zin een product-versie-term bevat die WEL in de live data voorkomt, is het waarschijnlijk
@@ -225,6 +260,8 @@ export function validateStepOutput(
     liveTerms?: string[];
     purityRules?: Partial<Record<number, StepPurityRule>>;
     logFormatSkeletons?: Record<number, RegExp[]>;
+    /** Tijdsclaims zonder bron voor dit kanaal; zonder override (en zonder eigen skeletons) die van Google. */
+    tijdsclaimsZonderBron?: readonly RegExp[];
   }
 ): StepValidationResult {
   const warnings: string[] = [];
@@ -425,6 +462,13 @@ export function validateStepOutput(
         );
       }
     }
+  }
+
+  // A5: een week, venster, "trend chart" of funnelvenster zonder bron (alleen rapporterend).
+  const tijdsclaimPatronen = options?.tijdsclaimsZonderBron ?? (options?.logFormatSkeletons ? [] : GOOGLE_TIJDSCLAIMS_ZONDER_BRON);
+  if (tijdsclaimPatronen.length > 0) {
+    const claims = tijdsclaimsZonderBron(output, tijdsclaimPatronen);
+    if (claims.length > 0) warnings.push(`${TIJDSCLAIM_WAARSCHUWING}: ${claims.length} zin(nen) noemen een week, venster of trend die niet in de data staan, bv. "${claims[0]}"`);
   }
 
   // G4 4a: wereldkennis-gronding. Een twijfel-zin die een product-versie-term noemt die in de live

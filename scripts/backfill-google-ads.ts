@@ -46,7 +46,8 @@ import {
   getAdSchedulePerformance,
   type GoogleAdsCredentials,
 } from "../lib/api/google-ads";
-import { getDateRange13Months } from "../lib/sync/orchestrator";
+import { getDateRange13Months, wastefulPerTerm } from "../lib/sync/orchestrator";
+import { budgetVoorMaand } from "../lib/sync/budget-stand";
 import { schrijftabel } from "../lib/data-access/feitentabellen";
 import { credentialsUitOmgeving } from "../lib/tenancy/credentials";
 import { synckandidaten } from "../lib/tenancy/klanten";
@@ -352,8 +353,8 @@ async function backfillClient(
     search_impression_share: is.searchImpressionShare,
     search_budget_lost_is: is.searchBudgetLostIS,
     search_rank_lost_is: is.searchRankLostIS,
-    daily_budget: is.dailyBudget,
-    budget_utilization: is.budgetUtilization,
+    // Alleen de lopende maand: Google geeft het budget van NU (lib/sync/budget-stand.ts).
+    ...budgetVoorMaand(is.date, endDate, is.cost, is.dailyBudget),
   }));
 
   // 5. ads_adgroup_monthly (per maand)
@@ -619,7 +620,7 @@ async function backfillClient(
     upsertBatch(supabase, schrijftabel("ads_campaign_monthly"), campaignRows, "client_id,campaign_id,month"),
     upsertBatch(supabase, "ads_campaign_impression_share", isRows, "client_id,campaign_id,month"),
     upsertBatch(supabase, "ads_adgroup_monthly", agRows, "client_id,ad_group_id,month"),
-    replaceBatch(supabase, "ads_search_terms_wasteful", dedup(stRows, ["client_id", "week_start", "search_term"]), clientId),
+    replaceBatch(supabase, "ads_search_terms_wasteful", wastefulPerTerm(stRows), clientId),
     replaceBatch(supabase, "ads_change_history", chRows, clientId),
     upsertBatch(supabase, "ads_campaign_metadata", metaRows, "client_id,campaign_id"),
     // Dimensional tables (deduped)

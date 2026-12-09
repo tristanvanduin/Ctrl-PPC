@@ -59,7 +59,13 @@ assert(pacing.verdict === "pacing_probleem", "budget-verlies bij 70 procent benu
 assert(pacing.detail.includes("verhogen lost dit niet op"), "de detail voorkomt een onterecht verhoog-advies");
 assert(classifyBudgetLost(0.2, 0.95).verdict === "echt_budget_tekort", "budget-verlies tegen het plafond is een echt tekort");
 assert(classifyBudgetLost(0.03, 0.5).verdict === "geen_budget_verlies", "verwaarloosbaar verlies: geen oordeel");
-assert(classifyBudgetLost(0.2, null).verdict === "echt_budget_tekort", "zonder benuttingsdata telt materieel verlies als tekort (conservatief)");
+// Zonder benutting geen oordeel (9 december 2026, GO1 van de foutenlijst van de maandrun): de sync
+// kent alleen het budget van NU, dus een afgesloten maand heeft geen benutting. Dit stond op "echt
+// tekort (conservatief)", en daarmee werd een campagne waarvan het budget op 1 december van 425 naar
+// 65 ging in november "echt budgettekort" genoemd.
+assert(classifyBudgetLost(0.2, null).verdict === "benutting_onbekend", "zonder benuttingsdata: benutting onbekend, geen oordeel over tekort of pacing");
+assert(!/tekort|pacing/i.test(classifyBudgetLost(0.2, null).detail.replace(/zeg niet of het budget echt de rem is of een pacingprobleem/, "")), "de detail trekt geen conclusie");
+assert(classifyBudgetLost(0.2, Number.NaN).verdict === "benutting_onbekend", "NaN telt als onbekend");
 
 console.log(`\n=== Results: ${passed} passed, ${failed} failed ===\n`);
 if (failed > 0) process.exit(1);

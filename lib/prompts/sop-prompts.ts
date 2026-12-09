@@ -537,7 +537,10 @@ Bij PMAX campagnes analyseer je als een specialist:
 
 ## Kritieke instructie: gebruik de change history
 Als er change history data beschikbaar is, koppel breuklijnen dan ALTIJD aan specifieke
-wijzigingen. Niet "breuklijn in maart" maar "breuklijn op [datum] direct na [wijziging X]".`;
+wijzigingen. Niet "breuklijn in maart" maar "breuklijn op [datum] direct na [wijziging X]".
+Alleen een wijziging van vóór of in de analysemaand kan de maand verklaren; een wijziging NA de
+analysemaand is al uitgevoerd: evalueer die, adviseer hem niet opnieuw. Zonder wijziging met datum
+noem je geen breuklijn en geen oorzaak ("oorzaak onbekend").`;
 
 const MONTHLY_OUTPUT_DISCIPLINE = `
 ## VERBODEN in het narrative
@@ -946,9 +949,9 @@ export const MONTHLY_STEP1_INSTRUCTION = `## Stap 1: Account Performance
 2. Toets aan doelstellingen: geef procentueel verschil per doelstelling + status.
 3. Redeneer van resultaat terug naar oorzaak in deze vaste volgorde:
    Conversie waarde → Conversies → Conversieratio → Klikken → CPC & Cost → Impressies → CTR
-4. Bekijk trendlijn van geïdentificeerde KPI's over laatste 2 maanden via weekdata.
-5. Vergelijk trend met de 13 maanden geschiedenis. Is dit seizoenspatroon of structureel?
-6. Koppel aan change history: zijn er wijzigingen die de trend verklaren?
+4. Bekijk de maandreeks van de geïdentificeerde KPI's (een weekreeks alleen als die in de data staat; per campagne is er geen weekdata).
+5. Vergelijk de maand met de 13 maanden geschiedenis. Is dit seizoenspatroon of structureel?
+6. Koppel aan change history: zijn er wijzigingen in de analysemaand die de beweging verklaren? Wijzigingen NA de analysemaand verklaren de maand niet.
 7. Gebruik de sectorale benchmarks bij de KPI's waarvoor er een label is (zie "Sectorale benchmark status").
 
 ### Benchmark interpretatie
@@ -1004,9 +1007,11 @@ Gebruik de campaign metadata (type, bidding strategy, budget, status) bij het di
   Is het budget verlaagd → directe oorzaak van volumeverlies.
 - Search campagne met stijgende CPC? Check bidding_strategy: MAXIMIZE_CONVERSIONS heeft geen CPC-cap,
   TARGET_CPA stuurt op een specifiek target.
-- Formuleer de oorzaakdiagnose altijd als:
-  "De breuklijn in [campagne] op [datum] is waarschijnlijk veroorzaakt door [oorzaak op basis van
-  metadata/change history], wat resulteert in [effect]."
+- Formuleer een oorzaakdiagnose alleen met een bron (een wijziging met datum uit de change history,
+  of een instelling die in de analysemaand gold), als:
+  "De verandering in [campagne] in [maand] hangt mogelijk samen met [wijziging met datum], wat
+  resulteert in [effect]." Zonder bron: "oorzaak onbekend". Een datum of week die niet in de data
+  staat, noem je niet.
 
 ### YoY per campagne
 Gebruik de YoY data per campagne om te beoordelen of underperformance structureel of seizoensgebonden is:
@@ -1049,8 +1054,9 @@ Onderscheid:
 - Reden aanwezig → bewuste strategische keuze
 - Geen reden, significante impact → markeer als ONVERKLAARD
 
-Formuleer: 'De breuklijn in [campagne] op [datum] is [waarschijnlijk/zeker] veroorzaakt door
-[oorzaak], met als gevolg [effect]. [Indien bewuste keuze]: Het verwachte effect [is/is niet] opgetreden.'`;
+Formuleer, alleen met een wijziging met datum uit de change history: 'De verandering in [campagne] in
+[maand] hangt [waarschijnlijk/mogelijk] samen met [wijziging], met als gevolg [effect]. [Indien bewuste
+keuze]: Het verwachte effect [is/is niet] opgetreden.' Zonder wijziging met datum: 'oorzaak onbekend'.`;
 
 export const MONTHLY_STEP3_INSTRUCTION = `## Stap 3: Ad Group Performance
 

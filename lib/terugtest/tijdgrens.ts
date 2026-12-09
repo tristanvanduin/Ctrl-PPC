@@ -300,6 +300,9 @@ export const TIJDREGELS: Record<string, Tijdregel> = {
   ads_ad_schedule_performance: { soort: "periode", kolom: "period_end", uitleg: "period_end <= P-1" },
   // Moment
   ads_change_history: { soort: "moment", kolom: "change_datetime", uitleg: "change_datetime < P 00:00" },
+  // De maandanalyse leest hier of de laatste ophaal van de wijzigingsgeschiedenis afgekapt was
+  // (lib/analysis/wijzigingen.ts): de laatste run vóór P.
+  sync_runs: { soort: "moment", kolom: "started_at", uitleg: "started_at < P 00:00 (de laatste sync vóór de peildatum)" },
   sop_client_context: { soort: "moment", kolom: "created_at", uitleg: "created_at < P 00:00" },
   client_reports: {
     soort: "moment", kolom: "created_at", uitleg: "created_at < P 00:00; status draft als bijgewerkt na P",

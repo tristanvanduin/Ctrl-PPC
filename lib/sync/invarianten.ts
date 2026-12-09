@@ -168,3 +168,76 @@ export function microsoftIngestChecks(vanaf: string, maandVanaf: string): Ingest
     },
   ];
 }
+
+// ── Google: zoektermen tegenover hun campagne ───────────────────────────────
+//
+// De maandrun van 8 december las 'alfa' met 131.104 vertoningen en 4.334 klikken in een campagne
+// die die maand 4.845 vertoningen en 1.532 klikken had (ads_campaign_monthly). De som van de termen
+// van een campagne kan niet boven de campagne uitkomen; gebeurt dat toch, dan meet de termtabel iets
+// anders (een ander netwerk, een dubbele segmentatie) en voedt hij geen detector en geen rangorde.
+// Klikken en kosten tellen; vertoningen ook, met dezelfde marge.
+
+export interface TermCampagneRij {
+  campaign_id: string | null | undefined;
+  month: string | null | undefined;
+  impressions?: number | null;
+  clicks?: number | null;
+  cost?: number | null;
+}
+
+export interface ZoektermOverschrijding {
+  campaign_id: string;
+  month: string;
+  metriek: "impressions" | "clicks" | "cost";
+  termen: number;
+  campagne: number;
+}
+
+/** Marge voor afronding en late correcties van Google: 2% en minstens 1 eenheid. */
+const TERM_MARGE = 0.02;
+
+/**
+ * De campagnemaanden waarin de som van de zoektermen boven de campagne uitkomt. Een campagnemaand
+ * zonder campagnerij telt niet (geen anker, geen oordeel).
+ */
+export function zoektermenBovenCampagne(termen: readonly TermCampagneRij[], campagnes: readonly TermCampagneRij[]): ZoektermOverschrijding[] {
+  const sleutel = (r: TermCampagneRij) => `${String(r.campaign_id ?? "")}|${String(r.month ?? "").slice(0, 7)}`;
+  const som = (rijen: readonly TermCampagneRij[]) => {
+    const per = new Map<string, { impressions: number; clicks: number; cost: number }>();
+    for (const r of rijen) {
+      if (!r.campaign_id || !r.month) continue;
+      const k = sleutel(r);
+      const t = per.get(k) ?? { impressions: 0, clicks: 0, cost: 0 };
+      t.impressions += Number(r.impressions ?? 0);
+      t.clicks += Number(r.clicks ?? 0);
+      t.cost += Number(r.cost ?? 0);
+      per.set(k, t);
+    }
+    return per;
+  };
+  const perTerm = som(termen);
+  const perCampagne = som(campagnes);
+  const uit: ZoektermOverschrijding[] = [];
+  for (const [k, t] of perTerm) {
+    const c = perCampagne.get(k);
+    if (!c) continue;
+    const [campaign_id, month] = k.split("|");
+    for (const metriek of ["clicks", "cost", "impressions"] as const) {
+      const grens = c[metriek] * (1 + TERM_MARGE) + 1;
+      if (t[metriek] > grens) {
+        uit.push({ campaign_id, month, metriek, termen: Math.round(t[metriek] * 100) / 100, campagne: Math.round(c[metriek] * 100) / 100 });
+        break;
+      }
+    }
+  }
+  return uit.sort((a, b) => (a.month === b.month ? a.campaign_id.localeCompare(b.campaign_id) : a.month.localeCompare(b.month)));
+}
+
+export function beschrijfZoektermOverschrijding(o: ZoektermOverschrijding): string {
+  return `ads_search_terms_monthly: campagne ${o.campaign_id} in ${o.month}: ${o.metriek} van de termen ${o.termen} boven de campagne ${o.campagne}`;
+}
+
+/** De campagnes (per maand) waarvan de termrijen niet te vertrouwen zijn, als set "id|YYYY-MM". */
+export function onbetrouwbareTermCampagnes(overschrijdingen: readonly ZoektermOverschrijding[]): Set<string> {
+  return new Set(overschrijdingen.map((o) => `${o.campaign_id}|${o.month}`));
+}

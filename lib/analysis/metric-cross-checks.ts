@@ -156,7 +156,7 @@ export function classifyCpcPressure(input: { cpc: number; prevCpc: number; impre
 
 // ── Check 4: budget-lost-consistentie (budget_lost_is maal budget_utilization) ──
 
-export type BudgetLostVerdict = "echt_budget_tekort" | "pacing_probleem" | "geen_budget_verlies";
+export type BudgetLostVerdict = "echt_budget_tekort" | "pacing_probleem" | "geen_budget_verlies" | "benutting_onbekend";
 
 export interface BudgetLostDiagnosis {
   verdict: BudgetLostVerdict;
@@ -168,9 +168,17 @@ export interface BudgetLostDiagnosis {
 // Verlies door budget terwijl de benutting onder het plafond ligt is geen budget-tekort maar
 // een pacing- of instellingsprobleem; een verhoog-advies zou daar onterecht zijn. Verfijnt
 // hefboom 2 met dezelfde HIGH_UTILIZATION-drempel.
+//
+// Zonder benutting (null) is er geen oordeel: Google geeft het budget van NU, dus een afgesloten
+// maand heeft geen benutting (lib/sync/budget-stand.ts). Tot 9 december viel null door naar "echt
+// budgettekort"; de maandrun van 8 december las daarbij de benutting van november met het budget van
+// december (380%) en noemde een campagne "pacing" of "echt tekort" op een getal dat niet bestond.
 export function classifyBudgetLost(budgetLostIs: number, budgetUtilization: number | null): BudgetLostDiagnosis {
   if (budgetLostIs <= NEGLIGIBLE_LOST_IS) {
     return { verdict: "geen_budget_verlies", budgetLostIs, budgetUtilization, detail: "geen materieel verlies door budget" };
+  }
+  if (budgetUtilization == null || !Number.isFinite(budgetUtilization)) {
+    return { verdict: "benutting_onbekend", budgetLostIs, budgetUtilization: null, detail: "verlies door budget, maar de benutting in deze maand is onbekend (het budget van toen is niet bewaard): zeg niet of het budget echt de rem is of een pacingprobleem" };
   }
   if (budgetUtilization != null && budgetUtilization < HIGH_UTILIZATION) {
     return { verdict: "pacing_probleem", budgetLostIs, budgetUtilization, detail: `verlies door budget terwijl de benutting op ${Math.round(budgetUtilization * 100)} procent ligt: het budget raakt niet op, dus dit is een pacing- of instellingsprobleem; verhogen lost dit niet op` };

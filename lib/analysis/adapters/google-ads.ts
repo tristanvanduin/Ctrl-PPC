@@ -5,7 +5,7 @@
 import { registerAdapter, type ChannelAdapter } from "@/lib/analysis/channel-adapter";
 import { MONTHLY_V2_STEP_INSTRUCTIONS, SOP_LOG_FORMATS, STEP_PURITY_CONTRACTS } from "@/lib/prompts/monthly-v2";
 import { MONTHLY_BENCHMARKS, GOOGLE_ISSUE_CLUSTER_TEXT, GOOGLE_ENTITY_TYPE_TEXT } from "@/lib/prompts/sop-prompts";
-import { LOG_FORMAT_SKELETONS, STEP_PURITY_RULES } from "@/lib/analysis/step-validator";
+import { LOG_FORMAT_SKELETONS, STEP_PURITY_RULES, GOOGLE_TIJDSCLAIMS_ZONDER_BRON } from "@/lib/analysis/step-validator";
 import { ENTITY_ALIASES, METRIC_ALIASES } from "@/lib/analysis/canonicalize";
 
 export const googleAdsAdapter: ChannelAdapter = {
@@ -26,6 +26,7 @@ export const googleAdsAdapter: ChannelAdapter = {
   logFormats: SOP_LOG_FORMATS,
   purityContracts: STEP_PURITY_CONTRACTS,
   logFormatSkeletons: LOG_FORMAT_SKELETONS,
+  tijdsclaimsZonderBron: GOOGLE_TIJDSCLAIMS_ZONDER_BRON,
   purityRules: STEP_PURITY_RULES,
   metricAliases: METRIC_ALIASES,
   entityAliases: ENTITY_ALIASES,

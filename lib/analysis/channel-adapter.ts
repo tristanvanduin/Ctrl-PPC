@@ -44,6 +44,8 @@ export interface ChannelAdapter {
   purityContracts: Record<number, string>;
   // Validator-input: log-format-skeletons (regex per stap) en de purity-regels per stap.
   logFormatSkeletons: Record<number, RegExp[]>;
+  /** Tijdsclaims waarvoor dit kanaal geen bron heeft (step-validator.ts, A5); leeg of weg: geen controle. */
+  tijdsclaimsZonderBron?: readonly RegExp[];
   purityRules: Partial<Record<number, StepPurityRule>>;
   // Canonicalisatie-aliases voor metrieken en entiteiten.
   metricAliases: ReadonlyArray<readonly [RegExp, string]>;

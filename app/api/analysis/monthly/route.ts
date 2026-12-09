@@ -110,6 +110,11 @@ import { ruimVastgelopenRunsOp } from "@/lib/scheduler/vastgelopen-runs";
 import { buildGeheugenMetTaken } from "@/lib/analysis/geheugen-grounding";
 import { buildGoogleSignalsSection, type CampaignIsRow, type CampaignMonthlyRow, type KeywordMonthlyRow, type ChangeHistoryRow, type ScheduleRow, type NetworkMonthlyRow, type DeviceMonthlyRow, type SearchTermMonthlyLite, type NegativeKeywordRow } from "@/lib/analysis/signal-section";
 import { today, analyseNu } from "@/lib/reporting-date";
+import { zonderHistorischBudget } from "@/lib/sync/budget-stand";
+import { campagneStrategieen, biedstrategieTabel, keurActie, gewijzigdNaPeriode } from "@/lib/analysis/actiepoort";
+import { nummerStapacties, nummerBevindingen, stapactieLijstVoorSynthese } from "@/lib/analysis/stapacties";
+import { doelgroepDekking, doelgroepDekkingSectie, doelgroepRijenMetNaam } from "@/lib/analysis/doelgroep-dekking";
+import { zoektermenBovenCampagne, onbetrouwbareTermCampagnes, type TermCampagneRij } from "@/lib/sync/invarianten";
 import { actieveTerugtest } from "@/lib/terugtest/actief";
 import { leesPeildatum, leesMaxEuro, terugtestWeigering } from "@/lib/terugtest/peildatum";
 import { vereisTerugtestToegang } from "@/lib/terugtest/toegang";
@@ -690,7 +695,7 @@ export function parseStructuredStepOutput(
   stepAvailability?: StepDataAvailability | null,
   canonicalMap?: CanonicalMetricMap,
   liveTerms?: string[],
-  channelValidation?: { purityRules?: Partial<Record<number, StepPurityRule>>; logFormatSkeletons?: Record<number, RegExp[]> }
+  channelValidation?: { purityRules?: Partial<Record<number, StepPurityRule>>; logFormatSkeletons?: Record<number, RegExp[]>; tijdsclaimsZonderBron?: readonly RegExp[] }
 ): { parsed: ParsedStepOutput; validation: StepValidationResult } {
   const salvaged = salvageStructuredStepOutput(step.output, step.stepNumber);
   if (!salvaged.output) {
@@ -739,7 +744,7 @@ export function parseStructuredStepOutput(
       step_conclusion: reconciledStep.step_conclusion,
       evidence_basis: reconciledStep.evidence_basis,
     };
-    const scopedValidation = validateStepOutput(step.stepNumber, validationPayload, priorStepConclusion, { availability: stepAvailability, liveTerms, purityRules: channelValidation?.purityRules, logFormatSkeletons: channelValidation?.logFormatSkeletons });
+    const scopedValidation = validateStepOutput(step.stepNumber, validationPayload, priorStepConclusion, { availability: stepAvailability, liveTerms, purityRules: channelValidation?.purityRules, logFormatSkeletons: channelValidation?.logFormatSkeletons, tijdsclaimsZonderBron: channelValidation?.tijdsclaimsZonderBron });
     const claimWarnings = canonicalMap
       ? validateFindingClaims(step.stepNumber, reconciledStep.findings, canonicalMap).map((issue) => issue.message)
       : [];
@@ -1291,7 +1296,7 @@ async function runMetaMonthlyAnalysis(
       undefined,
       canonicalMetricMap,
       undefined,
-      { purityRules: adapter.purityRules, logFormatSkeletons: adapter.logFormatSkeletons }
+      { purityRules: adapter.purityRules, logFormatSkeletons: adapter.logFormatSkeletons, tijdsclaimsZonderBron: adapter.tijdsclaimsZonderBron }
     );
     // F5 fase1.2: zelfde repair-retry als Google en LinkedIn.
     if (shouldRepairStep(validation, metaRepairCount > 5)) {
@@ -1300,7 +1305,7 @@ async function runMetaMonthlyAnalysis(
       const repairedStep = await runStep({ ...shared, evalKind: "repair", stepNumber, stepName, jsonMode: true, systemPrompt, userMessage: repairMessage });
       const repairedParse = parseStructuredStepOutput(
         repairedStep, priorStepConclusion, undefined, canonicalMetricMap, undefined,
-        { purityRules: adapter.purityRules, logFormatSkeletons: adapter.logFormatSkeletons }
+        { purityRules: adapter.purityRules, logFormatSkeletons: adapter.logFormatSkeletons, tijdsclaimsZonderBron: adapter.tijdsclaimsZonderBron }
       );
       const best = pickBetterStepAttempt(
         { step, parsed, validation },
@@ -1569,7 +1574,7 @@ async function runLinkedinMonthlyAnalysis(
       undefined,
       canonicalMetricMap,
       undefined,
-      { purityRules: adapter.purityRules, logFormatSkeletons: adapter.logFormatSkeletons }
+      { purityRules: adapter.purityRules, logFormatSkeletons: adapter.logFormatSkeletons, tijdsclaimsZonderBron: adapter.tijdsclaimsZonderBron }
     );
     // F5 fase1.2: het validatieresultaat werd hier eerder berekend en meteen weggegooid -- geen
     // repair-poging bij een slechte stap, in tegenstelling tot Google's pad. Zelfde repair-retry
@@ -1580,7 +1585,7 @@ async function runLinkedinMonthlyAnalysis(
       const repairedStep = await runStep({ ...shared, evalKind: "repair", stepNumber, stepName, jsonMode: true, systemPrompt, userMessage: repairMessage });
       const repairedParse = parseStructuredStepOutput(
         repairedStep, priorStepConclusion, undefined, canonicalMetricMap, undefined,
-        { purityRules: adapter.purityRules, logFormatSkeletons: adapter.logFormatSkeletons }
+        { purityRules: adapter.purityRules, logFormatSkeletons: adapter.logFormatSkeletons, tijdsclaimsZonderBron: adapter.tijdsclaimsZonderBron }
       );
       const best = pickBetterStepAttempt(
         { step, parsed, validation },
@@ -1843,7 +1848,7 @@ async function runMicrosoftMonthlyAnalysis(
       undefined,
       canonicalMetricMap,
       undefined,
-      { purityRules: adapter.purityRules, logFormatSkeletons: adapter.logFormatSkeletons }
+      { purityRules: adapter.purityRules, logFormatSkeletons: adapter.logFormatSkeletons, tijdsclaimsZonderBron: adapter.tijdsclaimsZonderBron }
     );
     if (shouldRepairStep(validation, microsoftRepairCount > 5)) {
       microsoftRepairCount++;
@@ -1851,7 +1856,7 @@ async function runMicrosoftMonthlyAnalysis(
       const repairedStep = await runStep({ ...shared, evalKind: "repair", stepNumber, stepName, jsonMode: true, systemPrompt, userMessage: repairMessage });
       const repairedParse = parseStructuredStepOutput(
         repairedStep, priorStepConclusion, undefined, canonicalMetricMap, undefined,
-        { purityRules: adapter.purityRules, logFormatSkeletons: adapter.logFormatSkeletons }
+        { purityRules: adapter.purityRules, logFormatSkeletons: adapter.logFormatSkeletons, tijdsclaimsZonderBron: adapter.tijdsclaimsZonderBron }
       );
       const best = pickBetterStepAttempt(
         { step, parsed, validation },
@@ -2180,8 +2185,17 @@ export async function POST(request: NextRequest) {
     const termsRes = await laadZoektermenMaanden(supabase, clientId, `${prevMonth}-01`, periodEnd)
       .catch((e: unknown) => { logger.warn("[monthly] zoektermen per maand niet geladen", e); return { data: [] as Record<string, unknown>[], afgekapt: false }; });
     if (termsRes.afgekapt) logger.warn("[monthly] ads_search_terms_monthly afgekapt op het plafond; rangorde en volumes zijn onvolledig", { clientId });
+    // Zoektermrijen die groter zijn dan hun campagne meten iets anders (maandrun 8 december: een term
+    // met 131.104 vertoningen in een campagne met 4.845). Die campagnemaanden voeden geen detector.
+    const termOverschrijdingen = zoektermenBovenCampagne(
+      (termsRes.data ?? []) as unknown as TermCampagneRij[],
+      (campaignRes.data ?? []) as unknown as TermCampagneRij[],
+    );
+    const onbetrouwbareTermen = onbetrouwbareTermCampagnes(termOverschrijdingen);
+    if (termOverschrijdingen.length > 0) logger.warn("[monthly] zoektermen boven hun campagne; die campagnemaanden tellen niet mee", { clientId, aantal: termOverschrijdingen.length });
+    const termRijen = (termsRes.data ?? []).filter((r) => !onbetrouwbareTermen.has(`${String(r.campaign_id ?? "")}|${String(r.month ?? "").slice(0, 7)}`));
     const volumeFor = (m: string): number | null => {
-      const rows = (termsRes.data ?? []).filter((r) => String(r.month ?? "").slice(0, 7) === m);
+      const rows = termRijen.filter((r) => String(r.month ?? "").slice(0, 7) === m);
       return rows.length > 0 ? rows.reduce((acc, r) => acc + Number(r.impressions ?? 0), 0) : null;
     };
 
@@ -2194,6 +2208,9 @@ export async function POST(request: NextRequest) {
       .gte("month", `${prevMonth}-01`)
       .lte("month", periodEnd);
 
+    // Budget en benutting van afgesloten maanden zijn onbekend: de sync schreef tot 9 december het
+    // budget van de dag van de sync over alle maanden heen (lib/sync/budget-stand.ts).
+    const isRijen = zonderHistorischBudget((isRes.data ?? []) as Record<string, unknown>[], analyseNu().toISOString().slice(0, 10));
     const yoyRowForMonth = (accountYoyRes.data ?? []).find((r) => String(r.month ?? "").slice(0, 7) === analysisMonth) as { impressions_yoy_pct?: number | null } | undefined;
     // De reeks en jaar op jaar uit de maandtabellen; ads_*_yoy wordt door geen sync gevuld.
     const maandreeks = analyseerMaandreeks((accountRes.data ?? []) as MaandbronRij[], analysisMonth);
@@ -2201,7 +2218,7 @@ export async function POST(request: NextRequest) {
     const signalsSection = buildGoogleSignalsSection({
       periodMonth: analysisMonth,
       prevMonth,
-      campaignIs: (isRes.data ?? []) as unknown as CampaignIsRow[],
+      campaignIs: isRijen as unknown as CampaignIsRow[],
       campaignMonthly: (campaignRes.data ?? []) as unknown as CampaignMonthlyRow[],
       keywords: (keywordRes.data ?? []) as unknown as KeywordMonthlyRow[],
       schedule: (scheduleRes.data ?? []) as unknown as ScheduleRow[],
@@ -2217,7 +2234,7 @@ export async function POST(request: NextRequest) {
       yoyImpressionsDeltaFraction: zoekImpressiesYoyFractie(typeYoy) ?? (yoyRowForMonth?.impressions_yoy_pct != null ? Number(yoyRowForMonth.impressions_yoy_pct) / 100 : null),
       searchTermsVolume: volumeFor(analysisMonth),
       prevSearchTermsVolume: volumeFor(prevMonth),
-      searchTerms: (termsRes.data ?? []) as unknown as SearchTermMonthlyLite[],
+      searchTerms: termRijen as unknown as SearchTermMonthlyLite[],
       // De PMax-zoekcategorieën voor de kannibalisatie-check. Zelfde venster als de zoektermen.
       pmaxCategoryLabels: (pmaxCatsRes.data ?? [])
         .map((r) => String((r as { category_label?: string }).category_label ?? "").trim())
@@ -2306,7 +2323,7 @@ export async function POST(request: NextRequest) {
       periodEnd
     );
     const adgroupData = adgroupRes.data ?? [];
-    const isData = isRes.data ?? [];
+    const isData = isRijen;
     const verspildeTermen = verspillendeTermenInFocusmaand(searchRes.data ?? [], analysisMonth);
     const searchData = verspildeTermen as unknown as Record<string, unknown>[];
     const accountYoyData = accountYoyRes.data ?? [];
@@ -2392,12 +2409,28 @@ Verwacht deze maand: ${targetResult.monthlyExpected[lastCompleteMonth - 1]?.conv
       return status !== "ELIGIBLE" && status !== "SERVING" && status !== "ENABLED";
     });
 
+    // Budget en strategie zijn de stand van VANDAAG (Google bewaart geen budget per maand); een doel
+    // van 0 is "onbekend" (de sync schrijft 0 als het doel niet in het veld van de strategie staat).
     const campaignMetaText = campaignMetaData.length > 0
-      ? "\n\n## Campaign Metadata\n" + campaignMetaData.map((cm: Record<string, unknown>) =>
-          `- ${cm.campaign_name}: type=${cm.campaign_type}, bidding=${cm.bidding_strategy}, target=${cm.bidding_strategy_target}, budget=${metValutateken(String(cm.budget_amount), valuta)}/dag, status=${cm.serving_status}`
+      ? "\n\n## Campaign Metadata (stand van vandaag, niet van de analysemaand)\n" + campaignMetaData.map((cm: Record<string, unknown>) =>
+          `- ${cm.campaign_name}: type=${cm.campaign_type}, bidding=${cm.bidding_strategy}, target=${Number(cm.bidding_strategy_target) > 0 ? cm.bidding_strategy_target : "onbekend"}, budget vandaag=${metValutateken(String(cm.budget_amount), valuta)}/dag, status=${cm.serving_status}`
         ).join("\n")
         + (pausedCampaigns.length > 0 ? `\n\nBELANGRIJK: ${pausedCampaigns.length} campagne(s) zijn GEPAUZEERD of VERWIJDERD: ${pausedCampaigns.map((c: Record<string, unknown>) => c.campaign_name).join(", ")}. Doe GEEN aanbevelingen voor gepauzeerde/verwijderde campagnes. Vermeld ze alleen als historische context.` : "")
       : "";
+
+    // De biedstrategie per actieve campagne voor de stappen die bied- en budgetadvies geven (9, 10, 12,
+    // 13), en de actiepoort op hun acties (lib/analysis/actiepoort.ts). ~1k tokens per stap.
+    const strategieen = campagneStrategieen(campaignMetaData as Record<string, unknown>[], isData as Record<string, unknown>[], analysisMonth);
+    // Campagnes die na de analysemaand al gewijzigd zijn: een actie daarop wordt "evalueer eerst".
+    const wijzigingenNaRes = await supabase
+      .from("ads_change_history")
+      .select("change_datetime, campaign_name")
+      .eq("client_id", clientId)
+      .gt("change_datetime", `${periodEnd}T23:59:59`)
+      .order("change_datetime", { ascending: false })
+      .limit(5000);
+    const campagnesGewijzigdNa = gewijzigdNaPeriode((wijzigingenNaRes.data ?? []) as Record<string, unknown>[], periodEnd);
+    const strategieTabel = biedstrategieTabel(strategieen, analysisMonth, valuta);
 
     const shared = { supabase, apiKey, clientId, sopType: "monthly", periodStart, periodEnd, runKey: jobId, channel: "google_ads", evalCapture, niveau: "midden" as const, valuta, jsonSchema: { name: "monthly_step_output", schema: buildStepOutputJsonSchema(googleAdsAdapter.issueClusters, googleAdsAdapter.entityTypes) } };
     const steps: StepResult[] = [];
@@ -2778,7 +2811,7 @@ ${runningContext}`,
         }),
       });
       const priorStepConclusion = conclusions.at(-1);
-      let { parsed, validation } = parseStructuredStepOutput(step, priorStepConclusion, stepAvailabilityByStep.get(stepNumber), canonicalMetricMap, liveTermSet, { purityRules: adapter.purityRules, logFormatSkeletons: adapter.logFormatSkeletons });
+      let { parsed, validation } = parseStructuredStepOutput(step, priorStepConclusion, stepAvailabilityByStep.get(stepNumber), canonicalMetricMap, liveTermSet, { purityRules: adapter.purityRules, logFormatSkeletons: adapter.logFormatSkeletons, tijdsclaimsZonderBron: adapter.tijdsclaimsZonderBron });
       const step12Repair = shouldRepairStep12Runtime(step, validation);
       const genericRepair = shouldRepairStep(validation, repairCount > 5);
       if (step12Repair || genericRepair) {
@@ -2808,7 +2841,7 @@ ${runningContext}`,
           ),
           userMessage: repairMessage,
         });
-        const repairedParse = parseStructuredStepOutput(repairedStep, priorStepConclusion, stepAvailabilityByStep.get(stepNumber), canonicalMetricMap, liveTermSet, { purityRules: adapter.purityRules, logFormatSkeletons: adapter.logFormatSkeletons });
+        const repairedParse = parseStructuredStepOutput(repairedStep, priorStepConclusion, stepAvailabilityByStep.get(stepNumber), canonicalMetricMap, liveTermSet, { purityRules: adapter.purityRules, logFormatSkeletons: adapter.logFormatSkeletons, tijdsclaimsZonderBron: adapter.tijdsclaimsZonderBron });
         const best = pickBetterStepAttempt(
           { step, parsed, validation },
           { step: repairedStep, parsed: repairedParse.parsed, validation: repairedParse.validation }
@@ -3464,13 +3497,25 @@ ${toPromptTable(creativeData)}
         stepConclusion: "Doelgroep- en geo-analyse niet uitvoerbaar door ontbrekende data.",
       }));
     } else {
+      // De doelgroeptabel dekt maar een deel van een campagne; zonder de dekking ernaast werd
+      // "zonder een enkele conversie" geschreven op een maand waarin de campagne er 1,93 had
+      // (lib/analysis/doelgroep-dekking.ts).
+      const doelgroepMaanden = [0, 1, 2].map((n) => {
+        const d = new Date(Date.UTC(Number(analysisMonth.slice(0, 4)), Number(analysisMonth.slice(5, 7)) - 1 - n, 1));
+        return d.toISOString().slice(0, 7);
+      });
+      const doelgroepDekkingTekst = doelgroepDekkingSectie(
+        doelgroepDekking(audienceData as Record<string, unknown>[], campaignData as Record<string, unknown>[]),
+        campaignData as Record<string, unknown>[],
+        doelgroepMaanden,
+      );
       const audienceSection = audienceData.length > 0
         ? `## NIVEAU 1 DATA — Audience
 
 ## Audience Performance (laatste 3 maanden)
 \`\`\`
-${toPromptTable(audienceData)}
-\`\`\``
+${toPromptTable(doelgroepRijenMetNaam(audienceData as Record<string, unknown>[]))}
+\`\`\`${doelgroepDekkingTekst}`
         : `## NIVEAU 1 DATA — Audience\n\nAudience data niet beschikbaar. Schrijf EXACT "Niveau 1 (Audience): data niet beschikbaar." en ga door naar Niveau 2.`;
       const geoSection = countryData.length > 0
         ? `## NIVEAU 2 DATA — Geografisch
@@ -3487,7 +3532,7 @@ ${GEEN_WEEKDATA_INSTRUCTIE}
 
 ${audienceSection}
 
-${geoSection}${accountYoySection}`);
+${geoSection}${accountYoySection}${strategieTabel}`);
     }
 
     if (deviceData.length === 0) {
@@ -3507,7 +3552,7 @@ ${geoSection}${accountYoySection}`);
 \`\`\`
 ${toPromptTable(deviceData, { compact: true })}
 \`\`\`
-${apparaatDrempelSectie(deviceData as Record<string, unknown>[], analysisMonth)}`);
+${apparaatDrempelSectie(deviceData as Record<string, unknown>[], analysisMonth)}${strategieTabel}`);
     }
 
     // Live gevonden (19 aug 2026): checkout/schedule/network data ontbrak voor alle geteste demo-
@@ -3539,7 +3584,7 @@ ${apparaatDrempelSectie(deviceData as Record<string, unknown>[], analysisMonth)}
       : "\n\nGeen checkout funnel data beschikbaar.";
     await runNarrativeStep(12, "Checkout, Schedule & Network Performance", `Analyseer checkout funnel, schedule en network performance voor client "${clientId}".${checkoutSection}${scheduleSection}${networkSection}
 
-${buildStep12AvailabilityInstruction(stepAvailabilityByStep.get(12))}`);
+${buildStep12AvailabilityInstruction(stepAvailabilityByStep.get(12))}${strategieTabel}`);
     }
     await runCheckpoint("Checkpoint C", [8, 9, 10, 12]);
 
@@ -3548,6 +3593,11 @@ ${buildStep12AvailabilityInstruction(stepAvailabilityByStep.get(12))}`);
       phaseKey: "finalize_conclusion",
       message: "Synthese en sprintplanning bouwen...",
     });
+    // Stap 13 krijgt alle stapacties met een id en kiest daaruit; de code neemt de gekozen tekst
+    // letterlijk over (lib/analysis/stapacties.ts, maand-aanbevelingen.ts).
+    const stappenZonderDataVoorSynthese = steps.filter((step) => step.model === "runtime-fallback").map((step) => step.stepNumber);
+    const stapactieLijst = nummerStapacties(parsedSteps, stappenZonderDataVoorSynthese);
+    const stapactieBlok = stapactieLijstVoorSynthese(stapactieLijst, nummerBevindingen(parsedSteps, stappenZonderDataVoorSynthese));
     const conclusion = await runStep({
       ...shared,
       // De synthese over alle stapconclusies: meerstaps redeneren, de acties waarop het bureau
@@ -3570,6 +3620,7 @@ ${toPromptTable(checkpointOutputs)}
 \`\`\`
 
 ${accountYoySection.trim()}
+${stapactieBlok ? `\n${stapactieBlok}\n` : ""}${strategieTabel}
 
 Statussen van de stappen: ${parsedSteps.map((step) => `stap ${step.stepNumber} ${step.status}`).join(", ")}. Zet geen accountstatus naast een tegengestelde status van stap 1 zonder te zeggen waarom ze verschillen; verschillen ze, schrijf dan één zin die beide statussen noemt en zegt waarop elk slaat (bijvoorbeeld: \"Stap 1 staat OP SCHEMA op volume tegen de verwachting; het account is KRITIEK op rendement.\").
 
@@ -3639,6 +3690,8 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
         },
         kostenFocusmaand: kostenPerCampagneInMaand(campaignData as Record<string, unknown>[], analysisMonth),
         focusMaand: analysisMonth,
+        stapactieLijst,
+        keurActie: (actie) => keurActie(actie, { campagnes: strategieen, gewijzigdNaPeriode: campagnesGewijzigdNa }),
       },
       // Er zijn geen campagnecijfers per week; alleen het account heeft weekrijen.
       weekdataPerEntiteit: false,

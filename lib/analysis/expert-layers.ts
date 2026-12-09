@@ -3,6 +3,7 @@
  * Each layer fetches/computes enrichment data and formats it for AI consumption.
  */
 
+import { wijzigingenSectie, leesWijzigingenAfgekapt, type WijzigingRij } from "@/lib/analysis/wijzigingen";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { AccountType } from "../prompts/sop-prompts";
 import { addDays, today, analyseNu } from "./helpers";
@@ -580,8 +581,11 @@ export async function fetchSectorBenchmarks(
 export async function fetchEnhancedChangeHistory(
   supabase: SupabaseClient,
   clientId: string,
-  daysBack: number = 60
+  daysBack: number = 60,
+  /** De maandanalyse: splits op de analysemaand en "na de analysemaand" (lib/analysis/wijzigingen.ts). */
+  periodEnd?: string
 ): Promise<string> {
+  if (periodEnd) return wijzigingenVoorMaand(supabase, clientId, periodEnd);
   const since = analyseNu();
   since.setDate(since.getDate() - daysBack);
 
@@ -625,6 +629,37 @@ export async function fetchEnhancedChangeHistory(
   return `\n\n## Recente wijzigingen in dit account (laatste ${daysBack} dagen)\n${lines.join("\n")}`;
 }
 
+
+/**
+ * De maandvariant: alle bewaarde wijzigingen vanaf de eerste dag van de analysemaand tot de dag van
+ * de run, gesplitst in "in de analysemaand" en "na de analysemaand (al uitgevoerd)", met de status
+ * van de bron. Zie lib/analysis/wijzigingen.ts voor het waarom.
+ */
+async function wijzigingenVoorMaand(supabase: SupabaseClient, clientId: string, periodEnd: string): Promise<string> {
+  const [{ data }, { data: oudste }, afgekapt] = await Promise.all([
+    supabase
+      .from("ads_change_history")
+      .select("change_datetime, change_type, campaign_name, old_value, new_value, resource_type")
+      .eq("client_id", clientId)
+      .gte("change_datetime", `${periodEnd.slice(0, 7)}-01`)
+      .lte("change_datetime", `${analyseNu().toISOString().slice(0, 10)}T23:59:59`)
+      .order("change_datetime", { ascending: false })
+      .limit(2000),
+    supabase
+      .from("ads_change_history")
+      .select("change_datetime")
+      .eq("client_id", clientId)
+      .order("change_datetime", { ascending: true })
+      .limit(1),
+    leesWijzigingenAfgekapt(supabase, clientId),
+  ]);
+  return wijzigingenSectie({
+    rijen: (data ?? []) as WijzigingRij[],
+    periodEnd,
+    afgekapt,
+    oudsteBekend: ((oudste ?? [])[0] as { change_datetime?: string } | undefined)?.change_datetime ?? null,
+  });
+}
 
 // ── LAAG 7: Geografische context ───────────────────────────────────────────
 

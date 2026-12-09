@@ -221,7 +221,8 @@ export async function buildEnrichmentContext(opts: EnrichmentOpts): Promise<Enri
 
   if (geldt("changeHistory") && matrix.changeHistory) {
     tasks.push(
-      fetchEnhancedChangeHistory(supabase, clientId)
+      // De maandanalyse splitst op de analysemaand (in de maand tegenover al uitgevoerd erna).
+      fetchEnhancedChangeHistory(supabase, clientId, 60, sopType === "monthly" ? analysisDate : undefined)
         .then((v) => { result.changeHistory = v; })
         .catch((e) => { logger.error("[enrichment] changeHistory failed:", e); result.failedLayers.push("changeHistory"); })
     );

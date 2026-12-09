@@ -72,15 +72,18 @@ console.log("\n4. AC-17: enkelvoudige beslisregel passeert");
   check("AC-17 slaagt bij enkelvoudige beslisregel", find(report, "AC-17")?.passed === true);
 }
 
-console.log("\n5. AC-18: rapporteert het percentage en blokkeert niet");
+console.log("\n5. AC-18: rapporteert het aandeel stappen zonder tijdsclaim zonder bron en blokkeert niet");
 {
+  // Sinds 9 december (A5) telt AC-18 niet meer de logformat-conformiteit: de formats eisten weken en
+  // vensters die er niet waren, en "100% conform" betekende dan 100% ingevuld zonder bron.
   const stepValidations: StepValidationResult[] = [
-    { stepNumber: 1, valid: true, warnings: ["AC-08: log_entries volgen het SOP-logformat onvoldoende (1/4 conform)"], errors: [] },
-    { stepNumber: 2, valid: true, warnings: [], errors: [] },
+    { stepNumber: 1, valid: true, warnings: ["Tijdsclaim zonder bron: 1 zin(nen) noemen een week, venster of trend die niet in de data staan"], errors: [] },
+    { stepNumber: 2, valid: true, warnings: ["AC-08: log_entries volgen het SOP-logformat onvoldoende (1/4 conform)"], errors: [] },
   ];
   const report = validateMonthlyAcceptance(baseOpts({ recommendations: [rec("x", "enkel zolang het goed gaat")], tasks: [] }, stepValidations));
   check("AC-18 is altijd passed (rapporterend)", find(report, "AC-18")?.passed === true);
-  check("AC-18 detail noemt 50%", /50%/.test(find(report, "AC-18")?.detail || ""), find(report, "AC-18")?.detail);
+  check("AC-18 detail noemt 50% (de AC-08-stap telt niet als fout)", /50%/.test(find(report, "AC-18")?.detail || ""), find(report, "AC-18")?.detail);
+  check("AC-18 telt tijdsclaims, niet de logformat-conformiteit", /week, venster of trend/.test(find(report, "AC-18")?.detail || ""), find(report, "AC-18")?.detail);
   console.log("     " + find(report, "AC-18")?.detail);
 }
 
