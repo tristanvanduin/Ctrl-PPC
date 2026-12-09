@@ -6,6 +6,7 @@
 // feitenblad en de cijferpoort; geen test zelf.
 
 import type { FeitenInvoer } from "./feitenblad";
+import type { DiagnoseContext } from "./diagnose";
 
 export const ALFA = "Campagne Alfa [TOF]";
 export const BETA = "Campagne Beta [BOF]";
@@ -85,3 +86,63 @@ export function lfInvoer(over: Partial<FeitenInvoer> = {}): FeitenInvoer {
     ...over,
   };
 }
+
+// ── De vorm voor de diagnoselaag (blok B2) ──────────────────────────────────
+
+export const CATCH = "Shopping Catch Theta";
+export const DISPLAY = "Display Epsilon";
+export const c = (naam: string, type: string, month: string, cost: number, conversions: number, conversions_value: number, clicks: number, impressions: number): R =>
+  ({ month: `${month}-01`, campaign_name: naam, campaign_type: type, cost, conversions, conversions_value, clicks, impressions });
+
+/** De vorm van de run: L + S + G, meting rood, schommeling, mix in Shopping, aanbodkrimp, catch doet niet mee. */
+export function lfDiagnoseInvoer(over: Partial<FeitenInvoer> = {}): FeitenInvoer {
+  const basis = lfInvoer();
+  const campagnes = (basis.campagnes as R[]).map((r) =>
+    // De catch-campagne geeft centen uit; Overig levert die af, zodat campagnes en account blijven kloppen (R14).
+    r.campaign_name === "Campagne Overig" && String(r.month).startsWith("2026-11") ? { ...r, cost: 15149.12 - 0.46, impressions: 345474 - 3 } : r);
+  campagnes.push(
+    c(CATCH, "SHOPPING", "2026-11", 0.46, 0, 0, 0, 3),
+    // November 2025 per type (de som is het account van november 2025): Shopping 88,4 conversies, Display 6,84, Search 52,94.
+    c("Campagne Overig", "SEARCH", "2025-11", 15627, 52.94, 3000, 4110, 15932),
+    c(DISPLAY, "DISPLAY", "2025-11", 910, 6.84, 200, 5739, 1310000),
+    c(GAMMA, "SHOPPING", "2025-11", 11343.07, 88.4, 5790.97, 21537, 1290469),
+  );
+  const is = (naam: string, month: string, impressions: number, s: number, b: number, rank: number): R =>
+    ({ campaign_name: naam, month: `${month}-01`, impressions, search_impression_share: s, search_budget_lost_is: b, search_rank_lost_is: rank });
+  return {
+    ...basis,
+    campagnes,
+    impressieAandeel: [
+      ...(basis.impressieAandeel as R[]),
+      // Shopping: de geschikte vertoningen (vertoningen / IS) krompen 71% terwijl de IS steeg naar 92% (#36, #74).
+      is(GAMMA, "2026-08", 700000, 0.55, 0, 0.45),
+      is(GAMMA, "2026-09", 661988, 0.539, 0, 0.46),
+      is(GAMMA, "2026-10", 394898, 0.64, 0, 0.36),
+      is(GAMMA, "2026-11", 324456, 0.922, 0, 0.078),
+      // De catch-campagne: IS op de vloer (0,0999 is "< 10%"), 90% verloren op rang.
+      is(CATCH, "2026-11", 3, 0.0999, 0, 0.9001),
+    ],
+    zoekwoorden: [
+      // Leads van 20 of 0 in Search, en een paar orders van meer dan 1.000 per conversie (A-03, #35).
+      { month: "2026-11-01", match_type: "EXACT", keyword_text: "alfa chairs", cost: 3000, conversions: 30, conversions_value: 600, clicks: 900, impressions: 9000 },
+      { month: "2026-10-01", match_type: "EXACT", keyword_text: "alfa sofa", cost: 2000, conversions: 20, conversions_value: 0, clicks: 600, impressions: 6000 },
+      { month: "2026-11-01", match_type: "PHRASE", keyword_text: "beta sectional", cost: 2500, conversions: 2, conversions_value: 3600, clicks: 500, impressions: 5000 },
+      { month: "2026-09-01", match_type: "PHRASE", keyword_text: "beta recliner", cost: 1500, conversions: 1, conversions_value: 1350, clicks: 300, impressions: 3000 },
+    ],
+    ...over,
+  };
+}
+
+export const diagnoseContext = (over: Partial<DiagnoseContext> = {}): DiagnoseContext => ({
+  accounttypeIngesteld: false,
+  doelenIngesteld: false,
+  conversieactiesBekend: false,
+  // De herstructurering van 1 december: een budget van 425 naar 65, en een instelling van een campagne.
+  wijzigingen: [
+    { change_datetime: "2026-12-01T07:50:00", resource_type: "CAMPAIGN_BUDGET", change_type: "UPDATE", campaign_name: ALFA, old_value: "425", new_value: "65", user_email: "x@bureau" },
+    { change_datetime: "2026-12-01T07:42:00", resource_type: "CAMPAIGN_CRITERION", change_type: "CREATE", campaign_name: ALFA, old_value: "", new_value: "", user_email: "x@bureau" },
+    { change_datetime: "2026-12-01T07:45:00", resource_type: "CAMPAIGN", change_type: "UPDATE", campaign_name: BETA, old_value: "", new_value: "", user_email: "x@bureau" },
+  ],
+  vandaag: "2026-12-09",
+  ...over,
+});

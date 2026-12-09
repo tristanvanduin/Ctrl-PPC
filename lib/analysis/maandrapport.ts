@@ -144,6 +144,8 @@ export interface KeuringContext {
   stappenZonderData: ReadonlyArray<{ nummer: number; naam: string }>;
   stapStatussen?: ReadonlyArray<{ stap: number; status: string }>;
   maandreeks?: MaandreeksAnalyse | null;
+  /** De breukdetector van de diagnoselaag bevestigt een breuk (K9 houdt dan niets tegen). */
+  breukBevestigd?: boolean;
   weekdataPerEntiteit?: boolean;
   targetsIngesteld?: boolean;
   eisSamenvatting?: boolean;
@@ -263,7 +265,8 @@ export function keurMaandrapport(markdown: string, ctx: KeuringContext): string[
   }
 
   // K9
-  const breuk = vindOnterechteBreuktaal(markdown, ctx.maandreeks ?? null);
+  // Bevestigt de breukdetector (lib/analysis/maand-v3/diagnose.ts, A-02) een breuk, dan mag het woord.
+  const breuk = ctx.breukBevestigd === true ? [] : vindOnterechteBreuktaal(markdown, ctx.maandreeks ?? null);
   if (breuk.length > 0) fouten.push(`K9 breuktaal binnen de spreiding (${breuk.length} zin(nen)), bv. "${breuk[0].slice(0, 90)}".`);
 
   // K10

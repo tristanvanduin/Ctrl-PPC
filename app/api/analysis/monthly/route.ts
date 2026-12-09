@@ -21,8 +21,14 @@ import {
   MONTHLY_STEP7_CLASSIFICATION_INSTRUCTION,
   buildMonthlyCheckpointPrompt,
   feitenbladSectie,
+  diagnoseSectie,
+  verliestabelSectie,
+  onbekendDoelenBlok,
 } from "@/lib/prompts/monthly-v2";
 import { bouwFeitenblad } from "@/lib/analysis/maand-v3/feitenblad";
+import { accounttypeUitDiagnose, bewijsIds, breukBevestigd, diagnoseRegels, koppelDiagnoses, stelDiagnoses, verliestabelRegels } from "@/lib/analysis/maand-v3/diagnose";
+import { onbesprokenVerliesposten, pasDiagnosepoortToe, type DiagnosePoortRapport } from "@/lib/analysis/maand-v3/diagnosepoort";
+import { kiesActies, renderKlantFormat, STAPPEN_KOP } from "@/lib/analysis/maand-v3/format";
 import { feitregelsVoorStap, vulVerwijzingenInUitvoer } from "@/lib/analysis/maand-v3/feit-render";
 import { beoordeelKern, cijferpoortSamenvatting, pasCijferpoortToe, stapAlsUitvoer, type StapPoortRapport } from "@/lib/analysis/maand-v3/cijferpoort";
 import { notify } from "@/lib/notifications";
@@ -94,6 +100,9 @@ import {
 import {
   assessSearchTermAgainstProductContext,
   buildProductContext,
+  productContextOmvang,
+  PRODUCTCONTEXT_MIN_FRASEN,
+  tekstLijst,
   type ProductTermAssessment,
   summarizeProductContext,
 } from "@/lib/analysis/product-context";
@@ -2158,7 +2167,9 @@ export async function POST(request: NextRequest) {
       computeAnalysisTargets(supabase, clientId),
     ]);
 
-    const { accountType } = clientCtx;
+    // Niets ingesteld (clientCtx.bron "geen"): het accounttype wordt hieronder, na de diagnoses, een
+    // AANNAME uit de data met de vraag om bevestiging (GO7), niet stil "E-commerce (ROAS)".
+    let { accountType } = clientCtx;
     let goalsSection = clientCtx.goalsSection;
     // E1-wiring: het geheugenblok eenmalig ophalen voor de lus (niet per step). Zie
     // buildGeheugenMetTaken voor wat erin zit en waarom het één argument is; dat stond hier
@@ -2185,7 +2196,8 @@ export async function POST(request: NextRequest) {
 
     const changeHistoryRes = await supabase
       .from("ads_change_history")
-      .select("resource_type, campaign_name")
+      // De details ook: de wijzigingsdetector (diagnose.ts, A-08) maakt er W-feiten van.
+      .select("change_datetime, resource_type, campaign_name, change_type, old_value, new_value, user_email")
       .eq("client_id", clientId)
       .gte("change_datetime", `${analysisMonth}-01`)
       .lte("change_datetime", `${periodEnd}T23:59:59`);
@@ -2500,20 +2512,65 @@ Verwacht deze maand: ${targetResult.monthlyExpected[lastCompleteMonth - 1]?.conv
       await markProgressFailed(supabase, { jobId, errorMessage: reden });
       return Response.json({ error: reden, inconsistenties: feitenblad.inconsistenties }, { status: 409 });
     }
+    // De diagnoselaag (blok B2, lib/analysis/maand-v3/diagnose.ts): detectoren in code stellen
+    // kandidaat-diagnoses met bewijs op het blad; het model kiest en onderbouwt, de diagnosepoort houdt
+    // breuk- en markttaal tegen die geen detector bevestigt. Geen modelaanroep.
+    const doelenIngesteld = (configuredTargets.cpa ?? 0) > 0 || (configuredTargets.roas ?? 0) > 0
+      || Number((clientCtx.goalsConfig as { cpaTarget?: unknown } | undefined)?.cpaTarget ?? 0) > 0
+      || Number((clientCtx.goalsConfig as { roasTarget?: unknown } | undefined)?.roasTarget ?? 0) > 0;
+    const diagnoseUitslag = stelDiagnoses(feitenblad, {
+      accounttypeIngesteld: clientCtx.bron !== "geen",
+      doelenIngesteld,
+      conversieactiesBekend: clientCtx.bron === "client_settings",
+      wijzigingen: changeHistoryRes.error && wijzigingenNaRes.error ? null : [
+        ...((changeHistoryRes.data ?? []) as Record<string, unknown>[]),
+        ...((wijzigingenNaRes.data ?? []) as Record<string, unknown>[]),
+      ],
+      vandaag: analyseNu().toISOString().slice(0, 10),
+    });
+    koppelDiagnoses(feitenblad, diagnoseUitslag);
+    const diagnoses = diagnoseUitslag.diagnoses;
+    // GO7: niets ingesteld, dan een aanname uit de data met de vraag om bevestiging, en geen doel.
+    if (clientCtx.bron === "geen") {
+      const aanname = accounttypeUitDiagnose(diagnoseUitslag.accounttype);
+      if (aanname) accountType = aanname;
+      const at = diagnoses.find((d) => d.detector === "accounttype" && d.regel === "A-03" && d.uitkomst !== "niet_beoordeeld");
+      const meting = diagnoses.find((d) => d.detector === "meting");
+      const blok = onbekendDoelenBlok({ accounttypeLabel: at?.label ?? null, accounttypeId: at?.id ?? null, metingId: meting?.id ?? null });
+      // Wel doelen in client_targets (maar geen klantinstellingen): alleen het accounttype en het meetprofiel als aanname.
+      goalsSection = doelenIngesteld
+        ? goalsSection.replace(/^Accounttype: .*$/m, blok.split("\n").filter((r) => /^(?:Accounttype|Meetprofiel):/.test(r)).join("\n"))
+        : blok;
+    }
+    // Welke stappen de diagnoses en de verliestabel krijgen; hun bewijs gaat altijd mee in het blad (R9).
+    const DIAGNOSE_STAPPEN = new Set([1, 7, 9, 13]);
+    const VERLIES_STAPPEN = new Set([1, 13]);
+    const diagnoseBewijs = bewijsIds(diagnoses);
+    const verliesRegels = verliestabelRegels(feitenblad);
     const feitenbladVoorStap = (stap: number): string => {
-      const sectie = feitenbladSectie(feitregelsVoorStap(feitenblad, stap));
-      return sectie ? `\n\n${sectie}` : "";
+      const verplicht = DIAGNOSE_STAPPEN.has(stap) ? diagnoseBewijs : [];
+      const sectie = feitenbladSectie(feitregelsVoorStap(feitenblad, stap, verplicht));
+      const diag = DIAGNOSE_STAPPEN.has(stap) ? diagnoseSectie(diagnoseRegels(diagnoses)) : "";
+      const verlies = VERLIES_STAPPEN.has(stap) ? verliestabelSectie(verliesRegels) : "";
+      return [sectie, diag, verlies].filter(Boolean).map((d) => `\n\n${d}`).join("");
     };
     // Verwijzingen invullen VOOR het parsen: elke controle daarna ziet het getal met zijn label.
     const metFeiten = <T extends { output: string }>(stap: T): T => ({ ...stap, output: vulVerwijzingenInUitvoer(stap.output, feitenblad) });
     const cijferpoortRapporten: StapPoortRapport[] = [];
+    const diagnosepoortRapporten: DiagnosePoortRapport[] = [];
     const doorCijferpoort = (parsed: ParsedStepOutput): ParsedStepOutput => {
       const uit = pasCijferpoortToe(parsed, feitenblad);
       cijferpoortRapporten.push(uit.rapport);
       if (uit.rapport.weg > 0 || uit.rapport.hersteld > 0) {
         logger.warn(`[monthly] cijferpoort stap ${parsed.stepNumber}: ${uit.rapport.hersteld} hersteld, ${uit.rapport.weg} weggelaten`, { regels: uit.rapport.fouten.map((f) => f.regel) });
       }
-      return uit.stap;
+      // Daarna de diagnosepoort: breuk- en markttaal zonder detector die het bevestigt, en leerfaseclaims.
+      const diag = pasDiagnosepoortToe(uit.stap, diagnoses);
+      if (diag.rapport.weg.length > 0) {
+        diagnosepoortRapporten.push(diag.rapport);
+        logger.warn(`[monthly] diagnosepoort stap ${parsed.stepNumber}: ${diag.rapport.weg.length} zin(nen) weggelaten`, { regels: diag.rapport.weg.map((w) => w.regel) });
+      }
+      return diag.stap;
     };
 
     const shared = { supabase, apiKey, clientId, sopType: "monthly", periodStart, periodEnd, runKey: jobId, channel: "google_ads", evalCapture, niveau: "midden" as const, valuta, jsonSchema: { name: "monthly_step_output", schema: buildStepOutputJsonSchema(googleAdsAdapter.issueClusters, googleAdsAdapter.entityTypes) } };
@@ -2809,11 +2866,19 @@ ${runningContext}`,
         customAttributes: Object.values(product.custom_attributes_jsonb ?? {}).filter((value): value is string => typeof value === "string"),
         link: product.link,
       })),
+      // De koppen staan als jsonb-STRING in de tabel: tekstLijst parset ze (#60; de spreiding gaf losse tekens).
       adCopyPhrases: creativeData.flatMap((row: Record<string, unknown>) => [
-        ...((row.headlines as string[] | null) ?? []),
-        ...((row.descriptions as string[] | null) ?? []),
-        ...((row.final_urls as string[] | null) ?? []),
+        ...tekstLijst(row.headlines),
+        ...tekstLijst(row.descriptions),
+        ...tekstLijst(row.final_urls),
       ]),
+      // De zoekwoorden en de namen van campagnes en advertentiegroepen: de woordenschat van wat het
+      // account verkoopt. Zonder dit was de context leeg en heetten de buckets toch "bindend" (#60).
+      keywords: [...new Set([
+        ...keywordData.map((row: Record<string, unknown>) => String(row.keyword_text || "")),
+        ...campaignData.map((row: Record<string, unknown>) => String(row.campaign_name || "")),
+        ...(adgroupData as Record<string, unknown>[]).map((row) => String(row.ad_group_name || "")),
+      ].filter(Boolean))],
       strategicContextText: `${goalsSection}\n${enrichment.strategicContext}`,
       targetedCountries: Array.from(new Set(countryData.map((row: Record<string, unknown>) => String(row.country_code || "")).filter(Boolean))),
     });
@@ -2858,7 +2923,10 @@ ${runningContext}`,
             "## Merchant snapshot status",
             merchantSync.message,
             "",
-            "## Bindende product-truth buckets voor zoektermen",
+            productContextOmvang(monthlyProductContext) >= PRODUCTCONTEXT_MIN_FRASEN
+              ? "## Bindende product-truth buckets voor zoektermen"
+              // Een woordenlijst die te klein is, maakt niets bindend (#60): indicatief, en "review first" is dan onbeoordeeld.
+              : `## Product-truth buckets voor zoektermen (INDICATIEF, niet bindend: de woordenlijst van het account is te klein, ${productContextOmvang(monthlyProductContext)} frasen; REVIEW_FIRST betekent hier onbeoordeeld)`,
             ...protectedTerms.slice(0, 10).map(({ term, campaign, adGroup, assessment }) => `- PROTECTED | ${term} | ${campaign} | ${adGroup} | evidence=${assessment.matchedContext.join("; ") || "context"}`),
             ...reviewTerms.slice(0, 10).map(({ term, campaign, adGroup, assessment }) => `- REVIEW_FIRST | ${term} | ${campaign} | ${adGroup} | evidence=${assessment.matchedContext.join("; ") || "context"}`),
             ...safeTerms.slice(0, 10).map(({ term, campaign, adGroup, assessment }) => `- SAFE_TO_EXCLUDE | ${term} | ${campaign} | ${adGroup} | reason=${assessment.reasoningLabel}`),
@@ -3812,12 +3880,21 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
     // daarna de nabewerking (geen "target" zonder ingestelde doelen, geen weekclaim zonder weekdata)
     // en de keuring van de tekst zoals de lezer hem krijgt (AC-21).
     const legeStappen = googleNarrativeSteps.filter((step) => step.model === "runtime-fallback").map((step) => ({ nummer: step.stepNumber, naam: step.stepName }));
-    const targetsIngesteld = Object.keys(configuredTargets).length > 0 || Boolean(clientCtx.goalsConfig);
-    const samenvatting = bouwSamenvatting({ maandreeks, types: typeYoy, aanbevelingen: structured.final_sop.recommendations, stappenZonderData: legeStappen, valuta });
+    // Een doel is een CPA- of ROAS-doel van de klant; goalsConfig bestaat ook zonder instellingen (dan
+    // allemaal 0) en telde zo altijd als "ingesteld" (GO7).
+    const targetsIngesteld = doelenIngesteld || Object.keys(configuredTargets).length > 0;
+    // Het vaste format bovenaan (blok B2, lib/analysis/maand-v3/format.ts): samenvatting van hooguit
+    // tien regels uit code, 3 tot 5 acties met campagne, ingreep, waarom, effect, risico en wanneer,
+    // de vragen, wat we niet zagen en de diagnoses; de stappen als bijlage eronder.
+    const cijferregels = bouwSamenvatting({ maandreeks, types: typeYoy, aanbevelingen: [], stappenZonderData: legeStappen, valuta })
+      .split("\n").filter((r) => r.startsWith("- "));
+    const onbesproken = onbesprokenVerliesposten(diagnoses, parsedSteps);
+    const actieKeuze = kiesActies({ aanbevelingen: structured.final_sop.recommendations, diagnoses, onbesprokenVerliesposten: onbesproken });
+    const samenvatting = renderKlantFormat({ cijferregels, diagnoses, acties: actieKeuze, onbesprokenVerliesposten: onbesproken, blad: feitenblad });
     // De MoM-claims in de logregels worden nagerekend op ads_campaign_monthly (label en richting).
     const nabewerking = { targetsIngesteld, weekdataPerEntiteit: false, momPerCampagne: momPerCampagne(campaignData as Record<string, unknown>[], analysisMonth) };
     structured.deliverable_markdown = nabewerkMaandrapport(
-      [berekendBovenaan([googleDekking, samenvatting]), structured.deliverable_markdown].filter(Boolean).join("\n\n"),
+      [berekendBovenaan([googleDekking, samenvatting]), STAPPEN_KOP, structured.deliverable_markdown].filter(Boolean).join("\n\n"),
       nabewerking
     );
     // Dezelfde nabewerking op de delen die de PDF los leest.
@@ -3834,6 +3911,8 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
         stappenZonderData: legeStappen,
         stapStatussen: parsedSteps.map((step) => ({ stap: step.stepNumber, status: step.status })),
         maandreeks,
+        // Breuktaal mag als de breukdetector (diagnose.ts, A-02) hem bevestigt.
+        breukBevestigd: breukBevestigd(diagnoses),
         weekdataPerEntiteit: false,
         targetsIngesteld,
         eisSamenvatting: true,
@@ -3882,6 +3961,10 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
       analysis_date: analysisDate,
       // Per stap wat de cijferpoort herstelde en weggooide, met de regel-ids (blok B1).
       cijferpoort: cijferpoortSamenvatting(cijferpoortRapporten, kernOordeel),
+      // De diagnoses (blok B2) met hun bewijs, wat de diagnosepoort weghaalde, en de keuze van de acties.
+      diagnoses: diagnoses.map((d) => ({ id: d.id, regel: d.regel, detector: d.detector, uitkomst: d.uitkomst, label: d.label, bewijs: d.bewijs, campagnes: d.campagnes ?? [], aanname: d.aanname ?? null })),
+      diagnosepoort: diagnosepoortRapporten.map((r) => ({ stap: r.stap, weg: r.weg.slice(0, 12).map((w) => ({ regel: w.regel, zin: w.zin.slice(0, 240) })) })),
+      acties: { gekozen: actieKeuze.rijen.map((r) => ({ campagne: r.campagne, bron: r.bron })), lot: actieKeuze.lot, onbesprokenVerliesposten: onbesproken },
       passed: qualityGate.passed,
       state: qualityGate.state,
       invalid_steps: qualityGate.invalid_steps,

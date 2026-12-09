@@ -1,0 +1,177 @@
+// Test: de diagnoselaag van de maandanalyse (lib/analysis/maand-v3/diagnose.ts, diagnose-feiten.ts).
+// Draaien: tsx --tsconfig ./tsconfig.json lib/analysis/maand-v3/__diagnose_test.ts
+//
+// Nep-data in de vorm van de run van 8 december (__lf_vorm.ts, aangevuld met november 2025 per
+// campagnetype, het vertoningsaandeel van de Shopping-campagne, catch-campagnes, zoekwoordwaarden en
+// de wijzigingen van 1 december). Per detector: de vorm van die run met de uitkomst die de foutenlijst
+// vraagt, een tegenvoorbeeld met een nette meting, en een geval met een ontbrekende bron. Zonder de
+// diagnoselaag bestaat geen van deze uitkomsten: de run las een schommeling als "acute breuk", de
+// Shopping-daling als "krimpende markt", leads van 20 naast orders als "e-commerce", en zag de twee
+// grootste verliesposten niet (GO5, GO6, GO7, #40).
+
+import { bouwFeitenblad } from "./feitenblad";
+import {
+  accounttypeUitDiagnose, bestaatOpBlad, bewijsIds, blackFriday, breukBevestigd, diagnoseRegels, koppelDiagnoses, marktBevestigd, stelDiagnoses,
+  verliestabelRegels, wijzigingsfeiten,
+} from "./diagnose";
+import { feitenVoorStap, MAX_FEITREGELS_PER_STAP, vulVerwijzingenIn } from "./feit-render";
+import { ALFA, BETA, CATCH, GAMMA, c, diagnoseContext as ctx, lfDiagnoseInvoer, lfInvoer } from "./__lf_vorm";
+
+let passed = 0, failed = 0;
+function check(naam: string, ok: boolean, detail = ""): void {
+  if (ok) passed += 1;
+  else { failed += 1; console.error(`  FAIL  ${naam}  ${detail}`); }
+}
+
+type R = Record<string, unknown>;
+
+const blad = bouwFeitenblad(lfDiagnoseInvoer());
+check("het blad van de LF-vorm is consistent (R14)", blad.inconsistenties.length === 0, blad.inconsistenties.join("; "));
+const uitslag = stelDiagnoses(blad, ctx());
+koppelDiagnoses(blad, uitslag);
+const D = uitslag.diagnoses;
+const van = (detector: string, regel?: string) => D.filter((d) => d.detector === detector && (regel === undefined || d.regel === regel));
+
+// ── Accounttype (A-03, GO7) ──────────────────────────────────────────────────
+
+const at = van("accounttype", "A-03")[0];
+check("accounttype: leads en orders door elkaar, Shopping, gemengd (L + S + G)", !!uitslag.accounttype?.leads && !!uitslag.accounttype?.orders && !!uitslag.accounttype?.shopping && !!uitslag.accounttype?.gemengd, JSON.stringify(uitslag.accounttype));
+check("accounttype: het label zegt het", /leads en orders door elkaar/.test(at.label) && /Shopping/.test(at.label) && /gemengd/.test(at.label), at.label);
+check("accounttype niet ingesteld: een AANNAME met de vraag om bevestiging (GO7), niet stil", !!at.aanname && /niet ingesteld/i.test(at.aanname) && /Klopt dat\?/.test(at.aanname));
+check("accounttype ingesteld: geen aanname", !stelDiagnoses(bouwFeitenblad(lfDiagnoseInvoer()), ctx({ accounttypeIngesteld: true })).diagnoses.find((d) => d.regel === "A-03")?.aanname);
+check("voor de prompt: hybride, nooit stil e-commerce (ROAS)", accounttypeUitDiagnose(uitslag.accounttype) === "hybrid");
+check("leads: kosten per lead verplicht, geen opschalen op de leadkolom", at.gevolgen.verplicht.includes("zeg_kosten_per_lead") && at.gevolgen.verboden.includes("geen_opschalen_op_leadkolom"));
+check("gemengd: geen account-CPA als kostprijs (G-01)", at.gevolgen.verboden.includes("geen_account_cpa_als_kostprijs"));
+// Tegenvoorbeeld: alleen orders, alleen Search.
+const ecom = bouwFeitenblad({ ...lfDiagnoseInvoer(), zoekwoorden: [
+  { month: "2026-11-01", match_type: "EXACT", keyword_text: "x", cost: 1000, conversions: 10, conversions_value: 9000, clicks: 100, impressions: 1000 },
+  { month: "2026-10-01", match_type: "EXACT", keyword_text: "y", cost: 1000, conversions: 12, conversions_value: 10000, clicks: 100, impressions: 1000 },
+] });
+const ecomUit = stelDiagnoses(ecom, ctx());
+check("tegenvoorbeeld: alleen orders is geen leadaccount", ecomUit.accounttype?.leads === false);
+// Zonder waardekolom: niets zeggen over leads, wel de vraag.
+const zonderWaarde = stelDiagnoses(bouwFeitenblad({ ...lfDiagnoseInvoer(), zoekwoorden: lfInvoer().zoekwoorden }), ctx()).diagnoses.find((d) => d.regel === "A-03")!;
+check("zonder waarde per zoekwoordrij: geen leadoordeel, wel de vraag wat er in Conversies zit", !/leads/.test(zonderWaarde.label) && zonderWaarde.gevolgen.vragen.some((q) => /kolom Conversies/.test(q)));
+
+// ── Meting (A-01) ────────────────────────────────────────────────────────────
+
+const meting = van("meting")[0];
+check("meting rood: de waarde per conversie liep van ~8,5 tot ~1.255,9 (148x)", meting.uitkomst === "rood", meting.uitkomst);
+check("meting rood: geen ROAS-advies, eerste bevinding is de meting", meting.gevolgen.verboden.includes("geen_roas_advies") && meting.gevolgen.verplicht.includes("eerste_bevinding_is_meting"));
+check("meting rood: kandidaat meetaudit met prioriteit 1, op de meting (niet 'Account')", meting.gevolgen.kandidaatActies[0]?.prioriteit === 1 && /Conversiemeting/.test(meting.gevolgen.kandidaatActies[0]?.object ?? ""));
+check("meting rood in de piek: de wijziging na de piek (A-06: leerfase buiten de piek)", /na de piek/.test(meting.gevolgen.kandidaatActies[0]?.wanneer ?? ""), meting.gevolgen.kandidaatActies[0]?.wanneer);
+check("conversieacties onbekend: de vraag welke primair staan", meting.gevolgen.vragen.some((q) => /primair/.test(q)));
+// Tegenvoorbeeld: stabiele waarde per conversie, alleen orders.
+const stabielAccount = (lfInvoer().account as R[]).map((r) => ({ ...r, conversions_value: Number(r.conversions) * 120 }));
+const stabiel = bouwFeitenblad({ ...lfInvoer(), account: stabielAccount, campagnes: (lfInvoer().campagnes as R[]).map((r) => ({ ...r, conversions_value: Number(r.conversions) * 120 })) });
+const stabielUit = stelDiagnoses(stabiel, ctx());
+check("tegenvoorbeeld: stabiele waarde per conversie geeft meting groen", stabielUit.diagnoses.find((d) => d.detector === "meting")?.uitkomst === "groen");
+// Te weinig historie: niet beoordeeld, met reden.
+const kort = bouwFeitenblad({ ...lfInvoer(), account: (lfInvoer().account as R[]).slice(-3) });
+const kortUit = stelDiagnoses(kort, ctx());
+const kortMeting = kortUit.diagnoses.find((d) => d.detector === "meting")!;
+check("drie maanden historie: meting niet beoordeeld, met reden", kortMeting.uitkomst === "niet_beoordeeld" && !!kortMeting.redenNietBeoordeeld);
+check("drie maanden historie: breuk niet beoordeeld", kortUit.diagnoses.find((d) => d.detector === "breuk")?.uitkomst === "niet_beoordeeld");
+
+// ── Breuk of schommeling (A-02, #1, #2) ──────────────────────────────────────
+
+const breuk = van("breuk")[0];
+check("november binnen de spreiding: schommeling, geen breuk", breuk.uitkomst === "groen" && /schommeling/.test(breuk.label), `${breuk.uitkomst} ${breuk.label}`);
+check("schommeling: het woord breuk is verboden", breuk.gevolgen.verboden.includes("geen_woord_breuk") && !breukBevestigd(D));
+const sprong = van("breuk").find((d) => /niveausprong/.test(d.label));
+check("niveausprong in de waarde per conversie vanaf juli 2026, als vraag", !!sprong && /juli 2026/.test(sprong.label) && sprong.gevolgen.vragen.length === 1, sprong?.label);
+// Een echte breuk: de focusmaand de laagste van twaalf, en tegen vorig jaar ver eronder.
+const breukAccount = (lfInvoer().account as R[]).map((r) => (String(r.month).startsWith("2026-11") ? { ...r, conversions: 20, conversions_value: 1000 } : r));
+const breukBlad = bouwFeitenblad({ ...lfInvoer(), account: breukAccount, campagnes: (lfInvoer().campagnes as R[]).filter((r) => !String(r.month).startsWith("2026-11")).concat([{ month: "2026-11-01", campaign_name: "Campagne Overig", campaign_type: "SEARCH", cost: 28758.10, conversions: 20, conversions_value: 1000, clicks: 9915, impressions: 506094 }]) });
+check("blad van de breuk consistent", breukBlad.inconsistenties.length === 0, breukBlad.inconsistenties.join("; "));
+const breukUit = stelDiagnoses(breukBlad, ctx());
+check("laagste maand van twaalf en -86% jaar op jaar: breuk bevestigd", breukBevestigd(breukUit.diagnoses), breukUit.diagnoses.filter((d) => d.detector === "breuk").map((d) => d.label).join(" | "));
+
+// ── Seizoen (A-11, #38) ──────────────────────────────────────────────────────
+
+check("Black Friday 2026 is 27 november, 2025 is 28 november (uitgelijnd)", blackFriday(2026) === "2026-11-27" && blackFriday(2025) === "2025-11-28", `${blackFriday(2026)} ${blackFriday(2025)}`);
+const seizoen = van("seizoen")[0];
+check("november is de piekmaand: apart noemen, geen strategiewissel", seizoen.uitkomst === "oranje" && seizoen.gevolgen.verplicht.includes("noem_piek_apart") && seizoen.gevolgen.verboden.includes("geen_strategiewissel_in_piek"));
+check("de kalender en 'na de piek' staan als P-feit op het blad", seizoen.bewijs.filter((id) => /^P\d+$/.test(id)).length >= 2 && /Black Friday 2026: vrijdag 27 november 2026/.test(vulVerwijzingenIn(`{${seizoen.bewijs[0]}}`, blad).tekst));
+const juni = stelDiagnoses(bouwFeitenblad({ ...lfInvoer(), focusMaand: "2026-06", account: (lfInvoer().account as R[]).filter((r) => String(r.month) <= "2026-06-01"), campagnes: [] }), ctx());
+check("tegenvoorbeeld: juni is geen piek", juni.diagnoses.find((d) => d.detector === "seizoen")?.uitkomst === "groen");
+
+// ── Mix per campagnetype (G-02, #0, #83) ─────────────────────────────────────
+
+const mix = van("mix")[0];
+check("de conversiedaling jaar op jaar zit in Shopping, niet breed", mix.uitkomst === "oranje" && /SHOPPING/.test(mix.label), mix.label);
+check("dus geen 'markt' zonder ontleding", mix.gevolgen.verboden.includes("geen_markt_zonder_typeontleding") && !marktBevestigd(D));
+const shopAandeel = blad.feiten.find((f) => f.niveau === "campagnetype" && f.naam === "SHOPPING" && f.metriek === "conversies" && f.relatie === "aandeel" && /jaar op jaar/.test(f.basis ?? ""));
+check("Shopping draagt meer dan de hele daling (~128%), Search ging de andere kant op", !!shopAandeel && Math.abs(shopAandeel.waarde - 127.8) < 0.5, String(shopAandeel?.waarde));
+check("het aandeel staat ingevuld met zijn eigen omschrijving", /van de verandering van het account jaar op jaar/.test(vulVerwijzingenIn(`{${shopAandeel?.id}}`, blad).tekst));
+// Tegenvoorbeeld: alle types dalen naar rato.
+const breed = lfDiagnoseInvoer();
+const breedBlad = bouwFeitenblad({ ...breed, campagnes: (breed.campagnes as R[]).filter((r) => !String(r.month).startsWith("2025-11")).concat([
+  // Elk type draagt de helft van de daling van 67,59 conversies.
+  c("Campagne Overig", "SEARCH", "2025-11", 15627, 112.385, 6000, 4110, 15932),
+  c(GAMMA, "SHOPPING", "2025-11", 12253.07, 35.795, 2990.97, 27276, 2600469),
+]) });
+check("tegenvoorbeeld: een daling over beide types is breed", stelDiagnoses(breedBlad, ctx()).diagnoses.find((d) => d.detector === "mix")?.uitkomst === "groen");
+
+// ── Aanbod (S-02, #36, #74) ──────────────────────────────────────────────────
+
+const aanbod = van("aanbod")[0];
+check("Shopping: geschikte vertoningen -71% terwijl de IS steeg en het budget niet remde", !!aanbod && aanbod.uitkomst === "rood" && aanbod.campagnes?.[0] === GAMMA, aanbod?.label);
+const daling = blad.feiten.find((f) => f.naam === GAMMA && /mediaan van de drie maanden/.test(f.basis ?? ""));
+check("de daling staat op het blad (~-71%)", !!daling && Math.abs(daling.waarde + 71.3) < 1, String(daling?.waarde));
+check("kandidaat: opzet nalopen, niet 'de feed is kapot'", /opzet nalopen/.test(aanbod?.gevolgen.kandidaatActies[0]?.ingreep ?? "") && !/kapot/.test(aanbod?.gevolgen.kandidaatActies[0]?.ingreep ?? ""));
+
+// ── Budget (A-13, A-14) ──────────────────────────────────────────────────────
+
+const budget = van("budget");
+const geenKans = budget.find((d) => /geen kans/.test(d.label));
+check("Beta verliest 82,5% op budget, maar de meting is rood: geen kans om op te schalen", !!geenKans && geenKans.campagnes?.includes(BETA) === true && /meting is rood/.test(geenKans.toelichting), geenKans?.toelichting);
+check("geen budget x CPA-rekensom en geen opschalen op de leadkolom", !!geenKans?.gevolgen.verboden.includes("geen_budget_x_cpa_rekensom") && !!geenKans?.gevolgen.verboden.includes("geen_opschalen_op_leadkolom"));
+const nietMee = budget.find((d) => d.regel === "A-14");
+check("de catch-campagne staat aan maar doet niet mee (rang, niet budget)", !!nietMee && nietMee.campagnes?.includes(CATCH) === true);
+check("zonder vertoningsaandeel: budget niet beoordeeld", stelDiagnoses(bouwFeitenblad({ ...lfInvoer(), impressieAandeel: [] }), ctx()).diagnoses.find((d) => d.detector === "budget")?.uitkomst === "niet_beoordeeld");
+
+// ── Wijzigingen (A-08, #20, #37) ─────────────────────────────────────────────
+
+const wijz = van("wijzigingen")[0];
+check("de herstructurering van 1 december: evalueren, niet opnieuw adviseren", wijz.uitkomst === "oranje" && wijz.gevolgen.verboden.includes("evalueer_niet_opnieuw_adviseren"));
+check("budget 425 naar 65 is een W-feit (meer dan 20%), een nieuw criterium niet", (blad.wijzigingen ?? []).some((w) => /budget verlaagd/.test(w.tekst) && w.campagne === ALFA) && (blad.wijzigingen ?? []).length === 2 && !(blad.wijzigingen ?? []).some((w) => /zoekwoorden of targeting/.test(w.tekst)), (blad.wijzigingen ?? []).map((w) => w.tekst).join(" | "));
+check("evaluatie: verkeer vanaf 15 december, conversies vanaf 14 januari 2027", /15 december 2026/.test(wijz.gevolgen.kandidaatActies[0]?.wanneer ?? "") && /14 januari 2027/.test(wijz.gevolgen.kandidaatActies[0]?.wanneer ?? ""), wijz.gevolgen.kandidaatActies[0]?.wanneer);
+check("Auto-Apply wordt herkend", /Auto-Apply/.test(wijzigingsfeiten([{ change_datetime: "2026-12-07T10:00:00", resource_type: "CAMPAIGN_CRITERION", change_type: "REMOVE", campaign_name: "X", user_email: "Recommendations Auto-Apply" }])[0]?.tekst ?? ""));
+const geenGeschiedenis = stelDiagnoses(bouwFeitenblad(lfInvoer()), ctx({ wijzigingen: null })).diagnoses.find((d) => d.detector === "wijzigingen")!;
+check("geschiedenis niet geladen: niet beoordeeld, geen 'er veranderde niets'", geenGeschiedenis.uitkomst === "niet_beoordeeld" && /geen conclusie/.test(geenGeschiedenis.redenNietBeoordeeld ?? ""));
+
+// ── Verliesposten (#40) ──────────────────────────────────────────────────────
+
+const verlies = van("verlies");
+check("de twee grootste verliesposten zijn er, de duurste eerst: Alfa en de Shopping-campagne", verlies.length === 2 && verlies[0].campagnes?.[0] === ALFA && verlies[1].campagnes?.[0] === GAMMA, verlies.map((d) => d.campagnes?.[0]).join(", "));
+check("verliespost: bespreken verplicht, met een kandidaat-actie op de campagne", verlies.every((d) => d.gevolgen.verplicht.includes("verliespost_bespreken") && d.gevolgen.kandidaatActies[0]?.object === d.campagnes?.[0]));
+const tabel = verliestabelRegels(blad);
+check("de verliestabel: meerkosten, de grootste eerst, met ids", tabel.length >= 2 && tabel[0].includes(ALFA) && /meerkosten \{C\d+\}/.test(tabel[0]), tabel[0]);
+check("Beta (CPA ver onder het account) is geen verliespost", !verlies.some((d) => d.campagnes?.includes(BETA)));
+
+// ── Doelen (A-16, GO7) ───────────────────────────────────────────────────────
+
+const doel = D.find((d) => d.regel === "A-16");
+check("geen doel ingesteld: niet beoordeeld met aanname en vraag, geen 'op schema'", !!doel && doel.uitkomst === "niet_beoordeeld" && !!doel.aanname && doel.gevolgen.vragen.length > 0);
+check("met een doel: geen A-16", !stelDiagnoses(bouwFeitenblad(lfDiagnoseInvoer()), ctx({ doelenIngesteld: true })).diagnoses.some((d) => d.regel === "A-16"));
+
+// ── Bewijs (ontwerp 3.6, review R9) ──────────────────────────────────────────
+
+check("elke diagnose met een oordeel heeft bewijs", D.filter((d) => d.uitkomst !== "niet_beoordeeld").every((d) => d.bewijs.length > 0 || d.detector === "wijzigingen"), D.filter((d) => d.uitkomst !== "niet_beoordeeld" && d.bewijs.length === 0).map((d) => d.id).join(","));
+check("elk bewijs-id bestaat op het blad", bewijsIds(D).every((id) => bestaatOpBlad(blad, id)), bewijsIds(D).filter((id) => !bestaatOpBlad(blad, id)).join(","));
+check("ids D1.. in volgorde, uniek", D.every((d, i) => d.id === `D${i + 1}`));
+check("elke verwijzing in een toelichting is invulbaar", D.every((d) => vulVerwijzingenIn(d.toelichting, blad).onbekend.length === 0), D.map((d) => vulVerwijzingenIn(d.toelichting, blad).onbekend.join(",")).filter(Boolean).join(" | "));
+check("{D2} wordt het label, zonder getallen", /^\(diagnose: waardemeting onbruikbaar/.test(vulVerwijzingenIn("{D2}", blad).tekst) && !/\d/.test(vulVerwijzingenIn("{D2}", blad).tekst));
+const verplicht = bewijsIds(D).filter((id) => blad.perId.has(id));
+const sel = feitenVoorStap(blad, 13, verplicht).feiten.map((f) => f.id);
+check("R9: het bewijs gaat altijd mee in de selectie van de stap", verplicht.every((id) => sel.includes(id)) && sel.length <= MAX_FEITREGELS_PER_STAP, verplicht.filter((id) => !sel.includes(id)).join(","));
+const regels = diagnoseRegels(D);
+check("de promptregels noemen id, regel, oordeel en bewijs", regels.length === D.length && regels.every((r, i) => r.startsWith(`{D${i + 1}} [`)) && regels.some((r) => /AANNAME/.test(r)));
+// Achteraan genummerd: een diagnosebron die bijkomt of wegvalt, verschuift de ids van het register niet.
+const diagIds = blad.feiten.filter((f) => /verandering van het account|meerkosten|geschikte vertoningen|zoekwoordrijen|meest voorkomende/.test(f.basis ?? ""));
+const nr = (id: string) => Number(id.replace(/^[A-Z]+/, ""));
+check("de feiten van de diagnoselaag krijgen per voorvoegsel de hoogste nummers", diagIds.length > 0 && diagIds.every((d) => blad.feiten.filter((f) => !diagIds.includes(f) && f.id.replace(/\d+$/, "") === d.id.replace(/\d+$/, "")).every((f) => nr(f.id) < nr(d.id))));
+
+console.log(`\n${passed} geslaagd, ${failed} gefaald`);
+if (failed > 0) process.exit(1);

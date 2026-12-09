@@ -1,0 +1,97 @@
+// Test: de diagnosepoort van de maandanalyse (lib/analysis/maand-v3/diagnosepoort.ts).
+// Draaien: tsx --tsconfig ./tsconfig.json lib/analysis/maand-v3/__diagnosepoort_test.ts
+//
+// De zinnen zijn die van de run van 8 december (foutenlijst #0, #1, #2, #83; review R6), met de
+// klantnamen vervangen; de data is nep in dezelfde vorm (__lf_vorm.ts). Zonder de poort staan deze
+// zinnen ongewijzigd in het rapport: "acuut" bij een maand op plaats 5 van 12, "krimpende zoekmarkt"
+// bij een daling die in Shopping zit. Met een detector die de breuk bevestigt, blijven ze staan.
+
+import { bouwFeitenblad } from "./feitenblad";
+import { koppelDiagnoses, stelDiagnoses } from "./diagnose";
+import { filterTekst, onbesprokenVerliesposten, pasDiagnosepoortToe, poortOordeel, toetsZin, type DiagnosePoortRapport } from "./diagnosepoort";
+import type { ParsedStepOutput } from "@/lib/analysis/monthly-structured";
+import { keurMaandrapport } from "@/lib/analysis/maandrapport";
+import { analyseerMaandreeks, type MaandbronRij } from "@/lib/analysis/maandreeks";
+import { ALFA, BETA, GAMMA, diagnoseContext, lfDiagnoseInvoer, lfInvoer } from "./__lf_vorm";
+
+let passed = 0, failed = 0;
+function check(naam: string, ok: boolean, detail = ""): void {
+  if (ok) passed += 1;
+  else { failed += 1; console.error(`  FAIL  ${naam}  ${detail}`); }
+}
+
+const blad = bouwFeitenblad(lfDiagnoseInvoer());
+const uitslag = stelDiagnoses(blad, diagnoseContext());
+koppelDiagnoses(blad, uitslag);
+const oordeel = poortOordeel(uitslag.diagnoses);
+check("LF: geen breuk bevestigd, geen markt", !oordeel.breukToegestaan && !oordeel.marktToegestaan);
+
+// De zinnen van 8 december.
+const ACUUT = "Daarmee is het account acuut verlieslatend.";
+const MARKT9 = "Structurele stijging in klikprijzen in een krimpende zoekmarkt jaagt de mediakosten op.";
+const MARKT13 = "Het is een krimpende markt waar positie wordt gekocht.";
+const INSTORTING = "De ROAS is ingestort in november.";
+const LEERFASE = "De budgetverlaging zette de campagne terug in de leerfase.";
+const LEERDUUR = "De leerfase duurt 2 tot 4 weken.";
+check("'acuut verlieslatend' zonder breukdetector: weg", toetsZin(ACUUT, oordeel) === "breuk_zonder_detector");
+check("'ingestort' zonder breukdetector: weg", toetsZin(INSTORTING, oordeel) === "breuk_zonder_detector");
+check("'krimpende zoekmarkt' terwijl Shopping de daling draagt: weg", toetsZin(MARKT9, oordeel) === "markt_zonder_typeontleding");
+check("'krimpende markt waar positie wordt gekocht': weg", toetsZin(MARKT13, oordeel) === "markt_zonder_typeontleding");
+check("'terug in de leerfase' door een budgetwijziging: weg (A-09)", toetsZin(LEERFASE, oordeel) === "leerfase_claim");
+check("'de leerfase duurt 2 tot 4 weken': weg (A-09)", toetsZin(LEERDUUR, oordeel) === "leerfase_claim");
+// Wat blijft staan.
+check("een ontkende breuk blijft: 'geen acute breuk'", toetsZin("Er is geen acute breuk: november valt binnen de spreiding.", oordeel) === null);
+check("een ontkende markt blijft: 'niet de markt'", toetsZin("Het is niet een krimpende markt, maar een daling in Shopping.", oordeel) === null);
+check("een gewone zin blijft", toetsZin(`De daling zit in ${GAMMA}.`, oordeel) === null);
+
+// Met een bevestigde breuk en een brede daling blijven breuk- en markttaal staan.
+const breedBevestigd = { breukToegestaan: true, marktToegestaan: true };
+check("met bevestigde breuk blijft 'acuut'", toetsZin(ACUUT, breedBevestigd) === null);
+check("met brede daling blijft 'krimpende markt'", toetsZin(MARKT13, breedBevestigd) === null);
+check("leerfaseclaims blijven altijd weg", toetsZin(LEERFASE, breedBevestigd) === "leerfase_claim");
+
+// Per zin: de rest van de tekst blijft.
+const weg: DiagnosePoortRapport["weg"] = [];
+const tekst = filterTekst(`De kosten bleven gelijk. ${ACUUT} De conversies daalden in Shopping.`, oordeel, weg);
+check("alleen de foute zin valt weg", tekst === "De kosten bleven gelijk. De conversies daalden in Shopping." && weg.length === 1, tekst);
+
+// Op een stap: verslag, conclusie, logregels, oorzaak en actie.
+const stap: ParsedStepOutput = {
+  stepNumber: 9, stepName: "Geo", status: "KRITIEK",
+  narrative: `${MARKT9} De Search-klikken stegen.`,
+  log_entries: [ACUUT, "Geen opmerkingen."],
+  findings: [{ step: 9, issue_cluster: "budget_pacing", entity_type: "campaign", entity_name: ALFA, metric: "cpc", current_value: null, previous_value: null, change_pct: null, severity: "medium", insight_type: "risk", is_seasonal: false, is_structural: true, cause: MARKT13, action_required: true } as unknown as ParsedStepOutput["findings"][number]],
+  actions: [{ actie: "Verlaag het bod, want de markt kromp.", campagne: ALFA, deadline: "deze_maand", verwachte_impact: "Lagere CPC." }],
+  step_conclusion: `${INSTORTING} Eerst de meting.`,
+};
+const uit = pasDiagnosepoortToe(stap, uitslag.diagnoses);
+check("verslag: de marktzin weg, de rest staat", uit.stap.narrative === "De Search-klikken stegen.", uit.stap.narrative);
+check("logregel met 'acuut' weg, de andere blijft", uit.stap.log_entries.length === 1 && uit.stap.log_entries[0] === "Geen opmerkingen.");
+check("oorzaak van de bevinding weg (null)", uit.stap.findings[0].cause === null);
+check("een actie die alleen een marktclaim is, valt weg", uit.stap.actions.length === 0);
+check("conclusie: 'ingestort' weg, 'Eerst de meting.' blijft", uit.stap.step_conclusion === "Eerst de meting.", uit.stap.step_conclusion);
+check("het rapport noemt elke weggevallen zin met zijn regel", uit.rapport.weg.length === 5 && uit.rapport.weg.every((w) => w.zin.length > 0), String(uit.rapport.weg.length));
+
+// Een echte breuk (de focusmaand de laagste van twaalf en ver onder vorig jaar): de zin blijft.
+const breukAccount = (lfInvoer().account as Record<string, unknown>[]).map((r) => (String(r.month).startsWith("2026-11") ? { ...r, conversions: 20, conversions_value: 1000 } : r));
+const breukBlad = bouwFeitenblad({ ...lfInvoer(), account: breukAccount, campagnes: [] });
+const breukUit = stelDiagnoses(breukBlad, diagnoseContext());
+check("bevestigde breuk: 'acuut' blijft staan", pasDiagnosepoortToe({ ...stap, narrative: ACUUT, log_entries: [], findings: [], actions: [], step_conclusion: "" }, breukUit.diagnoses).stap.narrative === ACUUT);
+
+// K9 volgt de detector: binnen de spreiding houdt hij breuktaal tegen, met een bevestigde breuk niet.
+const reeks = analyseerMaandreeks(lfInvoer().account as unknown as MaandbronRij[], "2026-11");
+const k9 = (bevestigd?: boolean) => keurMaandrapport(`## Analyse\n\n${ACUUT}`, { stappenZonderData: [], maandreeks: reeks, breukBevestigd: bevestigd }).filter((f) => f.startsWith("K9"));
+check("K9 zonder detector: breuktaal binnen de spreiding is een rapportfout", k9().length === 1);
+check("K9 met een bevestigde breuk: geen rapportfout", k9(true).length === 0);
+
+// #40: de verliesposten die geen stap noemt.
+const stappen: ParsedStepOutput[] = [
+  { ...stap, narrative: `Remarketing en ${BETA} vragen aandacht.`, log_entries: [], findings: [], actions: [], step_conclusion: "" },
+];
+const onbesproken = onbesprokenVerliesposten(uitslag.diagnoses, stappen);
+check("#40: Alfa en de Shopping-campagne staan in geen stap", onbesproken.length === 2 && onbesproken.includes(ALFA) && onbesproken.includes(GAMMA), onbesproken.join(", "));
+const besproken = onbesprokenVerliesposten(uitslag.diagnoses, [{ ...stappen[0], actions: [{ actie: "Ontleed de CPA.", campagne: ALFA, deadline: "deze_maand", verwachte_impact: "" }] }]);
+check("een verliespost met een actie is besproken", besproken.length === 1 && besproken[0] === GAMMA, besproken.join(", "));
+
+console.log(`\n${passed} geslaagd, ${failed} gefaald`);
+if (failed > 0) process.exit(1);

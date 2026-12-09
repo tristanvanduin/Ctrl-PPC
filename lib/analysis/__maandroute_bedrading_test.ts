@@ -51,7 +51,7 @@ check("en de stapvalidatie keurt hem goed", validatie.valid, validatie.errors.jo
 console.log("\nAanbevelingen, keuring en telling");
 check("de eindaanbevelingen komen uit de stapacties", /stapacties: \{\s*stappenZonderData: steps\.filter\(\(step\) => step\.model === "runtime-fallback"\)/.test(src));
 check("de eindtekst wordt gekeurd en de uitkomst gaat naar de poort (AC-21)", /const rapportFouten = \[[\s\S]{0,200}\.\.\.keurMaandrapport\(structured\.deliverable_markdown/.test(src) && /rapportFouten,\s*\n\s*narrativeSteps: googleNarrativeSteps/.test(src));
-check("de samenvatting staat bovenaan, tussen de berekend-merktekens", /\[berekendBovenaan\(\[googleDekking, samenvatting\]\), structured\.deliverable_markdown\]/.test(src));
+check("de samenvatting staat bovenaan, tussen de berekend-merktekens, de stappen als bijlage", /\[berekendBovenaan\(\[googleDekking, samenvatting\]\), STAPPEN_KOP, structured\.deliverable_markdown\]/.test(src));
 check("7A en 7B tellen niet dubbel", !/\[\.\.\.steps, \.\.\.machineSteps\]\.reduce/.test(src) && (src.match(/runTotalen\(steps, machineSteps\)/g) ?? []).length >= 3);
 
 console.log("\nFeitenblad en cijferpoort (blok B1)");
@@ -77,6 +77,20 @@ const invariantPos = src.search(/if \(feitenblad\.inconsistenties\.length > 0\) 
 check("een inconsistent blad (R14) stopt de run vóór de eerste modelaanroep", invariantPos > 0 && invariantPos < src.indexOf("metFeiten(await runStep({") && /markProgressFailed\(supabase, \{ jobId, errorMessage: reden \}\);\s*return Response\.json\(\{ error: reden, inconsistenties/.test(src));
 check("een lege stapconclusie gaat niet als lege regel naar de synthese", /if \(parsed\.step_conclusion\) conclusions\.push\(parsed\.step_conclusion\);\s*\n\s*\n\s*\/\/ W1\.3/.test(src) && /if \(mergedParsed\.step_conclusion\) conclusions\.push/.test(src));
 check("melding aan de platformbeheerder bij een weggevallen kern", /if \(!kernOordeel\.teRedden && !peildatum\) \{\s*await notify\(supabase, \{\s*type: "analysis_blocked"/.test(src));
+
+console.log("\nDiagnoselaag en format (blok B2)");
+check("de diagnoses worden na het blad gesteld en gekoppeld", /const diagnoseUitslag = stelDiagnoses\(feitenblad, \{/.test(src) && /koppelDiagnoses\(feitenblad, diagnoseUitslag\);/.test(src)
+  && src.indexOf("stelDiagnoses(feitenblad") > src.indexOf("if (feitenblad.inconsistenties.length > 0)") && src.indexOf("stelDiagnoses(feitenblad") < src.indexOf("metFeiten(await runStep({"));
+check("de wijzigingsdetector krijgt de details uit ads_change_history", /\.select\("change_datetime, resource_type, campaign_name, change_type, old_value, new_value, user_email"\)/.test(src));
+check("stap 1, 7, 9 en 13 krijgen de diagnoses, met hun bewijs in het blad (R9)", /const DIAGNOSE_STAPPEN = new Set\(\[1, 7, 9, 13\]\);/.test(src) && /feitregelsVoorStap\(feitenblad, stap, verplicht\)/.test(src) && /diagnoseSectie\(diagnoseRegels\(diagnoses\)\)/.test(src));
+check("stap 1 en 13 krijgen de verliestabel (#40)", /const VERLIES_STAPPEN = new Set\(\[1, 13\]\);/.test(src) && /verliestabelSectie\(verliesRegels\)/.test(src));
+check("de diagnosepoort draait na de cijferpoort op elke modelstap", /const diag = pasDiagnosepoortToe\(uit\.stap, diagnoses\);/.test(src) && /return diag\.stap;/.test(src));
+check("GO7: zonder instellingen een aanname uit de data, niet stil E-commerce (ROAS)", /if \(clientCtx\.bron === "geen"\) \{/.test(src) && /accountType = aanname/.test(src) && /onbekendDoelenBlok\(/.test(src));
+check("GO7: goalsConfig telt niet als ingesteld doel", /const targetsIngesteld = doelenIngesteld \|\| Object\.keys\(configuredTargets\)\.length > 0;/.test(src) && !/Boolean\(clientCtx\.goalsConfig\)/.test(src));
+check("het format bovenaan: acties uit de stapacties plus kandidaten, de verliesposten erbij", /kiesActies\(\{ aanbevelingen: structured\.final_sop\.recommendations, diagnoses, onbesprokenVerliesposten: onbesproken \}\)/.test(src) && /renderKlantFormat\(\{/.test(src));
+check("K9 volgt de breukdetector", /breukBevestigd: breukBevestigd\(diagnoses\),/.test(src));
+check("#60: de productcontext krijgt zoekwoorden en namen, de koppen geparst", /keywords: \[\.\.\.new Set\(\[\s*\.\.\.keywordData\.map/.test(src) && /\.\.\.tekstLijst\(row\.headlines\)/.test(src) && !/row\.headlines as string\[\]/.test(src));
+check("#60: 'bindend' alleen met een woordenlijst die groot genoeg is", /productContextOmvang\(monthlyProductContext\) >= PRODUCTCONTEXT_MIN_FRASEN\s*\? "## Bindende product-truth buckets voor zoektermen"/.test(src));
 
 console.log(`\n${passed} geslaagd, ${failed} gefaald`);
 if (failed > 0) process.exit(1);

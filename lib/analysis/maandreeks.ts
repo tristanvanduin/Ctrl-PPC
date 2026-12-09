@@ -173,7 +173,8 @@ const BREUKTAAL = /(?<![a-z\u00C0-\u024F])(?:acu(?:ut|te)|breuk(?:lijn(?:en)?|en
 // Een ontkenning kort ervoor ("geen acute breuk", "niet acuut", "zonder breuklijn") is geen claim.
 const ONTKENNING = /\b(?:geen|niet|zonder|nooit)\b(?:\s+[^\s,;:]+)?\s*$/i;
 
-function claimtBreuk(zin: string): boolean {
+/** Claimt de zin een breuk of acute val (niet ontkend)? Ook de diagnosepoort (maand-v3) gebruikt dit. */
+export function claimtBreuk(zin: string): boolean {
   for (const m of zin.matchAll(BREUKTAAL)) {
     if (!ONTKENNING.test(zin.slice(0, m.index ?? 0))) return true;
   }

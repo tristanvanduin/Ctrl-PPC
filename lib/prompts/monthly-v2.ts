@@ -805,3 +805,43 @@ export function feitenbladSectie(regels: readonly string[]): string {
   if (regels.length === 0) return "";
   return `${FEITENBLAD_INSTRUCTIE}\n\n${regels.join("\n")}`;
 }
+
+// ── Diagnoses en verliestabel (blok B2) ─────────────────────────────────────
+
+export const DIAGNOSE_INSTRUCTIE = `## Diagnoses uit de data (kandidaten; kies en onderbouw)
+De code heeft de data getoetst aan vaste vakregels (accounttype, meting, breuk of schommeling, seizoen, mix per campagnetype, aanbod, budget, eigen wijzigingen, verliesposten). Elke diagnose heeft een id ({D2}), een oordeel en bewijs als feit-ids.
+1. Kies welke diagnoses deze maand verklaren en onderbouw ze met hun bewijs-ids. Verwerp je er een, zeg dan waarom. Verzin geen diagnose die hier niet staat; een vermoeden zonder bewijs is een vraag, geen bevinding.
+2. "Acuut", "breuk", "breuklijn", "ingestort" of "crash" alleen als de breukdiagnose rood is. Anders verwijdert de code de zin.
+3. "De markt" (krimpende markt, minder vraag) alleen als de mixdiagnose zegt dat de verandering breed is. Zit hij in één campagnetype, noem dan dat type.
+4. Een regel bij "verboden" of "verplicht" geldt voor je hele stap. Een AANNAME is niet bevestigd: noem haar als aanname, met de vraag erbij.
+5. "Niet beoordeeld" betekent: de data ontbreekt. Schrijf dan niet dat er niets aan de hand is.`;
+
+/** Het blok met de kandidaat-diagnoses voor het bericht van een stap; leeg zonder diagnoses. */
+export function diagnoseSectie(regels: readonly string[]): string {
+  if (regels.length === 0) return "";
+  return `${DIAGNOSE_INSTRUCTIE}\n\n${regels.join("\n")}`;
+}
+
+export const VERLIESTABEL_INSTRUCTIE = `## Verliestabel (door code berekend, de grootste meerkosten eerst)
+Meerkosten = kosten min conversies maal de account-CPA. Elke campagne met minstens 10% van de kosten en een veel hogere kosten per conversie dan het account (diagnose "verliespost") krijgt een bevinding, of een zin waarom hij zo hoort te zijn. Bij leads en orders door elkaar: zeg welke soort conversies hij levert voor je hem duur noemt.`;
+
+/** De verliestabel voor stap 1 en 13 (foutenlijst #40); leeg zonder regels. */
+export function verliestabelSectie(regels: readonly string[]): string {
+  if (regels.length === 0) return "";
+  return `${VERLIESTABEL_INSTRUCTIE}\n\n${regels.join("\n")}`;
+}
+
+/**
+ * Het blok Doelstellingen als er niets is ingesteld (foutenlijst GO7, #35, #54): het accounttype is
+ * een aanname uit de data met de vraag om bevestiging, er is geen doel en dus geen "op schema", en het
+ * meetprofiel is onbekend. Nooit stil "E-commerce (ROAS-gestuurd)".
+ */
+export function onbekendDoelenBlok(opts: { accounttypeLabel: string | null; accounttypeId: string | null; metingId: string | null }): string {
+  const type = opts.accounttypeLabel
+    ? `Accounttype: NIET INGESTELD. Aanname uit de data: ${opts.accounttypeLabel}${opts.accounttypeId ? ` ({${opts.accounttypeId}})` : ""}. Noem het als aanname en vraag de klant om bevestiging.`
+    : "Accounttype: NIET INGESTELD en niet uit de data te bepalen. Noem het onbekend en vraag het de klant.";
+  return `## Doelstellingen
+${type}
+Doelen: GEEN INGESTELD (onbekend). Geen "op schema" en geen "target": een getal uit de prognose is een verwachting. Beoordeel rendement tegen de eigen twaalf maanden en vraag naar het doel en de marge.
+Meetprofiel: de conversieacties zijn niet ingesteld (onbekend welke primair tellen en met welke waarde)${opts.metingId ? `; wat de data over de meting zegt, staat in {${opts.metingId}}` : ""}. Vul niet zelf in wat er in de kolom Conversies zit.`;
+}

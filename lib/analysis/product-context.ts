@@ -220,6 +220,35 @@ function entityIdsFromMatches(
   return Array.from(ids);
 }
 
+/**
+ * Een tekstveld uit de database als lijst: een array, een jsonb-STRING met een array ("[\"Kop 1\"]",
+ * zo staan de koppen in ads_creative_performance), of een losse tekst. Foutenlijst #60: de route
+ * spreidde zo'n string als array, wat losse tekens gaf; tokenize gooide die weg en de woordenlijst
+ * bleef leeg.
+ */
+export function tekstLijst(v: unknown): string[] {
+  if (v === null || v === undefined) return [];
+  if (Array.isArray(v)) return v.flatMap((x) => tekstLijst(x));
+  if (typeof v === "object") return Object.values(v as Record<string, unknown>).flatMap((x) => tekstLijst(x));
+  const t = String(v).trim();
+  if (!t) return [];
+  if ((t.startsWith("[") && t.endsWith("]")) || (t.startsWith("\"") && t.endsWith("\""))) {
+    try { return tekstLijst(JSON.parse(t)); } catch { /* geen JSON: de tekst zelf */ }
+  }
+  return [t];
+}
+
+/** Onder dit aantal frasen is de woordenlijst te klein om een zoekterm "bindend" in te delen (#60). */
+export const PRODUCTCONTEXT_MIN_FRASEN = 15;
+
+/** Hoeveel frasen uit catalogus, producttypes, zoekwoorden en advertenties de context heeft. */
+export function productContextOmvang(context: ProductContext): number {
+  // Alleen frasen van minstens drie tekens: losse letters (de oude spreiding van een jsonb-string)
+  // zijn geen woordenschat.
+  const tel = (set: Set<string>) => [...set].filter((f) => f.replace(/\s+/g, "").length >= 3).length;
+  return tel(context.catalogPhrases) + tel(context.productTypePhrases) + tel(context.keywordPhrases) + tel(context.sitePhrases);
+}
+
 export function buildProductContext(source: ProductContextSource): ProductContext {
   const catalogPhrases = new Set<string>();
   const catalogTokens = new Set<string>();

@@ -49,6 +49,12 @@ export interface ClientContext {
   accountType: AccountType;
   /** W1.1: het ruwe goals-config-object, zodat de route de goalsSection kan herbouwen met een plausibiliteits-flag. */
   goalsConfig?: Record<string, unknown>;
+  /**
+   * Waar het accounttype vandaan komt. "geen": niets ingesteld, en het accounttype is de standaard
+   * van determineAccountType. De Google-maandroute vervangt die dan door een AANNAME uit de data, met
+   * de vraag om bevestiging (foutenlijst GO7, #35: stil "E-commerce (ROAS)" bij leads en orders).
+   */
+  bron?: "client_settings" | "sop_client_config" | "geen";
 }
 
 // Het customer-id kwam uit het globale app_settings-blob; nu uit accounts, waar ook het bureau
@@ -123,6 +129,7 @@ export async function fetchClientContext(
       goalsSection: buildGoalsSection({ ...config, accountType }),
       accountType,
       goalsConfig: { ...config, accountType },
+      bron: "client_settings",
     };
   }
 
@@ -150,6 +157,7 @@ export async function fetchClientContext(
       goalsSection: buildGoalsSection({ ...config, accountType }),
       accountType,
       goalsConfig: { ...config, accountType },
+      bron: "sop_client_config",
     };
   }
 
@@ -170,6 +178,7 @@ export async function fetchClientContext(
     goalsSection: buildGoalsSection({ ...config, accountType }),
     accountType,
     goalsConfig: { ...config, accountType },
+    bron: "geen",
   };
 }
 

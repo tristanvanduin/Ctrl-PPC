@@ -21,6 +21,7 @@ import {
   BASIS_AG_3M, BASIS_AG_TREND, BASIS_BIEDSTRATEGIE, BASIS_DOEL, BASIS_HOOGSTE, BASIS_LAAGSTE, BASIS_MEDIAAN, BASIS_REEKS_HOOGSTE, BASIS_REEKS_LAAGSTE, BASIS_REEKS_MEDIAAN,
   METRIEK_LABEL, maandTekst, type BladFeit, type FeitenBlad, type Ranglijst,
 } from "./feitenblad";
+import { DIAGNOSE_BASES } from "./diagnose-feiten";
 
 const NL = (decimalen: number) => new Intl.NumberFormat("nl-NL", { minimumFractionDigits: decimalen, maximumFractionDigits: decimalen });
 
@@ -75,6 +76,11 @@ function basisTekst(f: BladFeit): string {
 
 /** Het label van de vergelijking, uit de relatie van het feit; nooit uit het model. */
 export function vergelijkingLabel(f: BladFeit, focus: string): string {
+  // Een feit van de diagnoselaag draagt zijn eigen omschrijving (diagnose-feiten.ts).
+  if (f.basis && DIAGNOSE_BASES.has(f.basis)) {
+    const periode = f.periode === focus ? "" : `, ${periodeLabel(f.periode, focus)}`;
+    return `(${f.basis}${periode})`;
+  }
   switch (f.relatie) {
     case "mom": return "maand op maand";
     case "yoy": return "jaar op jaar";
@@ -156,6 +162,11 @@ export function vulVerwijzingenIn(tekst: string, blad: FeitenBlad, opties: { jso
     if (lijst) return veilig(`de ranglijst ${lijst.titel} (${maandTekst(lijst.periode)})`);
     const bron = blad.bronnen.find((b) => b.id === id);
     if (bron) return veilig(bron.status === "afgekapt" ? `(${bron.bron} is niet volledig geladen)` : "(de brondata is niet consistent)");
+    // Een diagnose (blok B2) wordt zijn label; een wijziging zijn omschrijving. Beide zonder getallen.
+    const diagnose = blad.diagnoses?.find((d) => d.id === id);
+    if (diagnose) return veilig(`(diagnose: ${diagnose.label})`);
+    const wijziging = blad.wijzigingen?.find((w) => w.id === id);
+    if (wijziging) return veilig(wijziging.tekst);
     const f = blad.perId.get(id);
     if (!f) { onbekend.push(id); return heel; }
     const ingevuld = renderFeit(f, blad, vorm === "waarde" ? "waarde" : "vol");
@@ -197,7 +208,7 @@ export const MAX_CAMPAGNES_IN_BLAD = 12;
 
 const KERN_METRIEKEN: Metriek[] = ["kosten", "conversies", "waarde", "cpa", "roas", "aov"];
 
-export function feitenVoorStap(blad: FeitenBlad, stap: number): { feiten: BladFeit[]; lijsten: Ranglijst[] } {
+export function feitenVoorStap(blad: FeitenBlad, stap: number, verplicht: readonly string[] = []): { feiten: BladFeit[]; lijsten: Ranglijst[] } {
   const themas = THEMAS_PER_STAP[stap] ?? ["account"];
   const focus = blad.focusMaand;
   // Per thema een eigen lijst; het maximum wordt daarna eerlijk verdeeld (om en om), zodat het laatste
@@ -271,16 +282,24 @@ export function feitenVoorStap(blad: FeitenBlad, stap: number): { feiten: BladFe
     });
     if (erbij === 0) break;
   }
-  return { feiten: perThema.flatMap((lijst, i) => lijst.slice(0, genomen[i])), lijsten };
+  // Het bewijs van de diagnoses die de stap krijgt, gaat altijd mee, vóór het maximum (review R9):
+  // anders verwijst het model naar een id dat het niet heeft, of weigert de poort een juiste zin.
+  const vast = verplicht.map((id) => blad.perId.get(id)).filter((f): f is BladFeit => !!f);
+  const vastIds = new Set(vast.map((f) => f.id));
+  const rest = perThema.flatMap((lijst, i) => lijst.slice(0, genomen[i])).filter((f) => !vastIds.has(f.id));
+  const vastLijsten = blad.lijsten.filter((l) => verplicht.includes(l.id) && !lijsten.includes(l));
+  return { feiten: [...vast, ...rest.slice(0, Math.max(0, MAX_FEITREGELS_PER_STAP - vast.length))], lijsten: [...lijsten, ...vastLijsten] };
 }
 
 /** De feitregels van een stap, met de periodes en de ranglijsten; leeg als het blad leeg is. */
-export function feitregelsVoorStap(blad: FeitenBlad, stap: number): string[] {
-  const { feiten, lijsten } = feitenVoorStap(blad, stap);
+export function feitregelsVoorStap(blad: FeitenBlad, stap: number, verplicht: readonly string[] = []): string[] {
+  const { feiten, lijsten } = feitenVoorStap(blad, stap, verplicht);
   if (feiten.length === 0) return [];
+  const wijzigingen = (blad.wijzigingen ?? []).filter((w) => verplicht.includes(w.id));
   return [
     ...blad.periodes.map((p) => `{${p.id}} ${p.tekst}`),
     ...blad.bronnen.map((b) => `{${b.id}} ${b.tekst}`),
+    ...wijzigingen.map((w) => `{${w.id}} ${w.tekst}`),
     ...feiten.map((f) => feitRegel(f, blad)),
     ...lijsten.map((l) => ranglijstRegel(l, blad)),
   ];

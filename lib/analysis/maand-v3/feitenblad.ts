@@ -73,6 +73,8 @@ import { median } from "@/lib/util/stats";
 import type { AdGroupSummary } from "@/lib/analysis/aggregate-adgroups";
 import type { CampagneStrategie } from "@/lib/analysis/actiepoort";
 import type { MaandreeksAnalyse, ReeksMetriek } from "@/lib/analysis/maandreeks";
+import { DIAGNOSE_BASES, diagnoseFeitenUit } from "./diagnose-feiten";
+import type { Diagnose, Wijzigingsfeit } from "./diagnose-types";
 
 /** "afgekapt": het feit komt uit een bron die op zijn limiet stopte (ontwerp 2.2). */
 export type FeitStatus = "afgekapt";
@@ -149,6 +151,13 @@ export interface FeitenBlad {
    * getal zonder eigen context ("Dat is -95,7% maand op maand.") alleen door als het zo is ingevuld.
    */
   ingevuld: Map<string, string>;
+  /**
+   * De diagnoses van de detectoren (diagnose.ts, blok B2), gekoppeld na het bouwen van het blad
+   * (koppelDiagnoses). {D3} wordt ingevuld met hun label; hun bewijs-ids staan op het blad.
+   */
+  diagnoses?: Diagnose[];
+  /** Wijzigingen in het account als tekstfeit (W1..), uit ads_change_history. */
+  wijzigingen?: Wijzigingsfeit[];
 }
 
 export interface SpreidingOverzicht {
@@ -534,6 +543,10 @@ export function voorvoegselVan(id: string): string | null {
 
 function vergelijk(a: Feit, b: Feit, focus: string): number {
   const ord = <T,>(lijst: readonly T[], x: T) => { const i = lijst.indexOf(x); return i < 0 ? lijst.length : i; };
+  // De feiten van de diagnoselaag achteraan: zo houden de feiten van het register hun id als er
+  // diagnosebronnen (zoekwoordwaarden, vertoningsaandeel) bijkomen of wegvallen.
+  const diag = (f: Feit) => (f.basis && DIAGNOSE_BASES.has(f.basis) ? 1 : 0);
+  if (diag(a) !== diag(b)) return diag(a) - diag(b);
   // De focusmaand vooraan, daarna nieuw naar oud: de lage nummers zijn de feiten die ertoe doen.
   const periode = a.periode === b.periode ? 0 : a.periode === focus ? -1 : b.periode === focus ? 1 : b.periode.localeCompare(a.periode);
   return ord(NIVEAU_VOLGORDE, a.niveau) - ord(NIVEAU_VOLGORDE, b.niveau)
@@ -610,6 +623,8 @@ export function bouwFeitenblad(invoer: FeitenInvoer): FeitenBlad {
     ...advertentiegroepAggregatieFeiten(invoer.advertentiegroepAggregatie ?? [], focus),
     ...biedstrategieFeiten(invoer.biedstrategieen ?? [], focus),
     ...(invoer.maandreeks ? maandreeksFeiten(invoer.maandreeks, focus) : []),
+    // Het bewijs van de diagnoselaag (blok B2): leads en orders, mix per type, geschikte vertoningen, meerkosten.
+    ...diagnoseFeitenUit({ focusMaand: focus, zoekwoorden: invoer.zoekwoorden, impressieAandeel: invoer.impressieAandeel, rijen }),
   ];
   const register = bouwFeitenregister({
     focusMaand: focus,
