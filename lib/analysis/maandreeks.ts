@@ -170,15 +170,44 @@ export function breuktaalToegestaan(analyse: MaandreeksAnalyse | null | undefine
 // "crash" en "implosie" stonden in dezelfde run ("de ROAS-crash in de VS", "een acute ROAS-implosie")
 // en kwamen eerst door de keuring. Samenstellingen ("ROAS-crash", "rendementsbreuk") tellen mee.
 const BREUKTAAL = /(?<![a-z\u00C0-\u024F])(?:acu(?:ut|te)|breuk(?:lijn(?:en)?|en)?|ingestort|instortte|instorting|ineenstorting|ingezakt|implo(?:deerde|sie)|kelderde|crash(?:te)?)\b|(?:rendements|meet|trend|data|tracking|conversie|waarde)breuk(?:en)?\b/gi;
-// Een ontkenning kort ervoor ("geen acute breuk", "niet acuut", "zonder breuklijn") is geen claim.
-const ONTKENNING = /\b(?:geen|niet|zonder|nooit)\b(?:\s+[^\s,;:]+)?\s*$/i;
+/**
+ * De woorden die BREUKTAAL vangt, voor de instructie aan het model (DIAGNOSE_INSTRUCTIE in
+ * lib/prompts/monthly-v2.ts noemt ze letterlijk; __diagnosepoort_test.ts legt beide naast elkaar).
+ * Het model moet weten welke woorden de code weghaalt: "meetbreuk" en "ingezakt" verdwenen eerst
+ * stil, terwijl de instructie alleen "acuut", "breuk", "breuklijn", "ingestort" en "crash" noemde.
+ */
+export const BREUKWOORDEN = [
+  "acuut", "acute", "breuk", "breuken", "breuklijn", "ingestort", "instortte", "instorting", "ineenstorting",
+  "ingezakt", "implodeerde", "implosie", "kelderde", "crash", "crashte",
+  "rendementsbreuk", "meetbreuk", "trendbreuk", "databreuk", "trackingbreuk", "conversiebreuk", "waardebreuk",
+] as const;
+
+/** De samenstellingen die over de METING gaan: met een rode meting mogen die, als vraag of vermoeden. */
+export const MEETBREUK = /^(?:meet|tracking|conversie|waarde|data)breuk(?:en)?$/i;
+
+// Een ontkenning kort ervoor is geen claim: "geen acute breuk", "niet acuut", "zonder breuklijn",
+// "niet van een trackingbreuk", "geen echte breuk", "geen sprake van een breuk". Eén regel voor de
+// breuktaal en de markttaal (diagnosepoort.ts): eerst stond hier één woord ertussen en daar twee,
+// en "Er is geen sprake van een breuk" werd als breukclaim weggehaald (review B2).
+const ONTKENNING = /(?:\b(?:geen|niet|zonder|nooit)\b(?:\s+[^\s,;:.!?]+){0,2}|\bgeen\s+sprake\s+van(?:\s+[^\s,;:.!?]+){0,2})\s*$/i;
+
+/** Gaat er een ontkenning direct aan deze plek vooraf (de tekst ervoor)? */
+export function isOntkend(ervoor: string): boolean {
+  return ONTKENNING.test(ervoor);
+}
+
+/** De breukwoorden die de zin claimt (niet ontkend), zoals ze in de zin staan. */
+export function breukClaims(zin: string): string[] {
+  const uit: string[] = [];
+  for (const m of zin.matchAll(BREUKTAAL)) {
+    if (!isOntkend(zin.slice(0, m.index ?? 0))) uit.push(m[0]);
+  }
+  return uit;
+}
 
 /** Claimt de zin een breuk of acute val (niet ontkend)? Ook de diagnosepoort (maand-v3) gebruikt dit. */
 export function claimtBreuk(zin: string): boolean {
-  for (const m of zin.matchAll(BREUKTAAL)) {
-    if (!ONTKENNING.test(zin.slice(0, m.index ?? 0))) return true;
-  }
-  return false;
+  return breukClaims(zin).length > 0;
 }
 
 /**

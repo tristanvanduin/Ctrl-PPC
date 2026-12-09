@@ -23,10 +23,11 @@ import {
   feitenbladSectie,
   diagnoseSectie,
   verliestabelSectie,
+  doelenMetAanname,
   onbekendDoelenBlok,
 } from "@/lib/prompts/monthly-v2";
 import { bouwFeitenblad } from "@/lib/analysis/maand-v3/feitenblad";
-import { accounttypeUitDiagnose, bewijsIds, breukBevestigd, diagnoseRegels, koppelDiagnoses, stelDiagnoses, verliestabelRegels } from "@/lib/analysis/maand-v3/diagnose";
+import { accounttypeUitDiagnose, bewijsIds, breukBevestigd, diagnoseRegels, koppelDiagnoses, sectorbenchmarkToegestaan, stelDiagnoses, verliestabelRegels } from "@/lib/analysis/maand-v3/diagnose";
 import { onbesprokenVerliesposten, pasDiagnosepoortToe, type DiagnosePoortRapport } from "@/lib/analysis/maand-v3/diagnosepoort";
 import { kiesActies, renderKlantFormat, STAPPEN_KOP } from "@/lib/analysis/maand-v3/format";
 import { feitregelsVoorStap, vulVerwijzingenInUitvoer } from "@/lib/analysis/maand-v3/feit-render";
@@ -2387,22 +2388,6 @@ export async function POST(request: NextRequest) {
         credentials: await merchantCredentialsVanBureau(supabase, clientId),
       });
 
-    // Phase 2: Build enrichment context via enrichment matrix (parallel)
-    await updateProgressPhase(supabase, {
-      jobId,
-      phaseKey: "enrich_context",
-      message: "Strategische context, benchmarks en enrichment laden...",
-    });
-    const enrichment = await buildEnrichmentContext({
-      supabase,
-      clientId,
-      accountType,
-      sopType: "monthly",
-      analysisDate: periodEnd,
-      campaignData,
-      campaignMetaData,
-    });
-
     // W1.1c: het contextblok voor de al hierboven opgehaalde ingestelde targets (client_targets).
     const configuredBlock = buildConfiguredTargetsBlock(
       configuredTargets,
@@ -2451,13 +2436,33 @@ Verwacht deze maand: ${targetResult.monthlyExpected[lastCompleteMonth - 1]?.conv
     // blijft de lezing ruim onder het plafond van PostgREST.
     const wijzigingenNaRes = await supabase
       .from("ads_change_history")
-      .select("change_datetime, campaign_name, resource_type, change_type, old_value, new_value")
+      .select("change_datetime, campaign_name, resource_type, change_type, old_value, new_value, user_email")
       .eq("client_id", clientId)
       .in("resource_type", [...W_FEIT_RESOURCES])
       .gt("change_datetime", `${periodEnd}T23:59:59`)
       .order("change_datetime", { ascending: false })
       .limit(1000);
     const campagnesGewijzigdNa = gewijzigdNaPeriode((wijzigingenNaRes.data ?? []) as Record<string, unknown>[], periodEnd);
+    // A-07: automatisch toegepaste aanbevelingen na de focusmaand, voor ELK resource_type (zoekwoorden of
+    // uitsluitingen verwijderd staan op CAMPAIGN_CRITERION of AD_GROUP_CRITERION). Alleen voor de
+    // wijzigingsdetector, niet voor "evalueer eerst" hierboven. Juist die zijn de recente (review B2).
+    const autoApplyNaRes = await supabase
+      .from("ads_change_history")
+      .select("change_datetime, campaign_name, resource_type, change_type, old_value, new_value, user_email")
+      .eq("client_id", clientId)
+      .ilike("user_email", "%auto-apply%")
+      .gt("change_datetime", `${periodEnd}T23:59:59`)
+      .order("change_datetime", { ascending: false })
+      .limit(200);
+    // R19/A-08: campagnes met kosten in de lopende maand (na de focusmaand). Een campagne die daar voor
+    // het eerst kosten maakt, is nieuw; het feitenblad kent die maand niet.
+    const lopendeMaandRes = await supabase
+      .from("ads_campaign_monthly")
+      .select("campaign_name, cost")
+      .eq("client_id", clientId)
+      .gt("month", periodEnd)
+      .gt("cost", 0)
+      .limit(1000);
     const strategieTabel = biedstrategieTabel(strategieen, analysisMonth, valuta);
 
     // Het feitenblad (blok B1, lib/analysis/maand-v3/): elk getal dat de analyse mag noemen, door code
@@ -2518,30 +2523,65 @@ Verwacht deze maand: ${targetResult.monthlyExpected[lastCompleteMonth - 1]?.conv
     const doelenIngesteld = (configuredTargets.cpa ?? 0) > 0 || (configuredTargets.roas ?? 0) > 0
       || Number((clientCtx.goalsConfig as { cpaTarget?: unknown } | undefined)?.cpaTarget ?? 0) > 0
       || Number((clientCtx.goalsConfig as { roasTarget?: unknown } | undefined)?.roasTarget ?? 0) > 0;
+    // Ingesteld is ingesteld: een CPA- of ROAS-doel of een primaire actie, niet "er is een rij in
+    // client_settings" (determineAccountType valt anders stil terug op ecommerce_roas). Conversieacties
+    // zijn bekend als ze er staan, niet omdat de rij bestaat (review B2, GO7).
+    const accounttypeIngesteld = clientCtx.accounttypeIngesteld ?? clientCtx.bron !== "geen";
+    const conversieactiesBekend = (clientCtx.conversieacties ?? 0) > 0;
+    // Voor de accountstatus telt ook een conversie- of omzetdoel: dan is conversionsTarget een doel, geen prognose.
+    const goalsConfig = (clientCtx.goalsConfig ?? {}) as Record<string, unknown>;
+    const doelIngesteldVoorStatus = doelenIngesteld
+      || ["conversionsAbsolute", "conversionsGrowthPct", "revenueAbsolute", "revenueGrowthPct"].some((k) => Number(goalsConfig[k] ?? 0) > 0);
     const diagnoseUitslag = stelDiagnoses(feitenblad, {
-      accounttypeIngesteld: clientCtx.bron !== "geen",
+      accounttypeIngesteld,
       doelenIngesteld,
-      conversieactiesBekend: clientCtx.bron === "client_settings",
+      conversieactiesBekend,
       wijzigingen: changeHistoryRes.error && wijzigingenNaRes.error ? null : [
         ...((changeHistoryRes.data ?? []) as Record<string, unknown>[]),
         ...((wijzigingenNaRes.data ?? []) as Record<string, unknown>[]),
+        // Een Auto-Apply-rij op een W-feit-resource staat ook hierboven; wijzigingsfeiten groepeert op datum, campagne en soort.
+        ...((autoApplyNaRes.error ? [] : autoApplyNaRes.data ?? []) as Record<string, unknown>[]).filter((r) => !W_FEIT_RESOURCES.includes(String(r.resource_type ?? "") as never)),
       ],
       vandaag: analyseNu().toISOString().slice(0, 10),
+      campagnesNaFocus: lopendeMaandRes.error ? null : ((lopendeMaandRes.data ?? []) as Record<string, unknown>[]).map((r) => String(r.campaign_name ?? "")),
     });
     koppelDiagnoses(feitenblad, diagnoseUitslag);
     const diagnoses = diagnoseUitslag.diagnoses;
-    // GO7: niets ingesteld, dan een aanname uit de data met de vraag om bevestiging, en geen doel.
-    if (clientCtx.bron === "geen") {
+    // GO7: het accounttype niet ingesteld, dan een aanname uit de data met de vraag om bevestiging; niets
+    // ingesteld en geen doel, dan ook "geen doel".
+    if (!accounttypeIngesteld) {
       const aanname = accounttypeUitDiagnose(diagnoseUitslag.accounttype);
       if (aanname) accountType = aanname;
       const at = diagnoses.find((d) => d.detector === "accounttype" && d.regel === "A-03" && d.uitkomst !== "niet_beoordeeld");
       const meting = diagnoses.find((d) => d.detector === "meting");
       const blok = onbekendDoelenBlok({ accounttypeLabel: at?.label ?? null, accounttypeId: at?.id ?? null, metingId: meting?.id ?? null });
-      // Wel doelen in client_targets (maar geen klantinstellingen): alleen het accounttype en het meetprofiel als aanname.
-      goalsSection = doelenIngesteld
-        ? goalsSection.replace(/^Accounttype: .*$/m, blok.split("\n").filter((r) => /^(?:Accounttype|Meetprofiel):/.test(r)).join("\n"))
-        : blok;
+      goalsSection = doelenMetAanname(goalsSection, blok, { heleBlok: clientCtx.bron === "geen" && !doelenIngesteld, meetprofielOnbekend: !conversieactiesBekend });
     }
+    // Phase 2: Build enrichment context via enrichment matrix (parallel). NA de diagnoses: de verrijking
+    // (sectortabel, comparison facts) draait op het accounttype van de AANNAME hierboven, zodat de hele
+    // run één accounttype gebruikt. Eerder draaide hij ervoor op de standaard ecommerce_roas: stap 1
+    // kreeg stil de sector ecommerce_mid_ticket, stap 13 "hybrid" (review B2, #24).
+    await updateProgressPhase(supabase, {
+      jobId,
+      phaseKey: "enrich_context",
+      message: "Strategische context, benchmarks en enrichment laden...",
+    });
+    const enrichment = await buildEnrichmentContext({
+      supabase,
+      clientId,
+      accountType,
+      sopType: "monthly",
+      analysisDate: periodEnd,
+      campaignData,
+      campaignMetaData,
+    });
+    // Geen sector ingesteld en een rode meting: geen sectorbenchmark (ontwerp 3.2, geen_sectorbenchmark).
+    // De sector werd dan afgeleid uit een accounttype dat zelf een aanname is, en de norm vergeleek een
+    // conversiekolom die leads en orders mengt met een sectortabel.
+    const sectorKeuze = await haalSectorBenchmarkRijen(supabase, accountType, clientId);
+    const sectorBenchmarkMag = sectorbenchmarkToegestaan({ sectorIngesteld: sectorKeuze.ingesteld, diagnoses });
+    if (!sectorBenchmarkMag) enrichment.sectorBenchmarks = "";
+
     // Welke stappen de diagnoses en de verliestabel krijgen; hun bewijs gaat altijd mee in het blad (R9).
     const DIAGNOSE_STAPPEN = new Set([1, 7, 9, 13]);
     const VERLIES_STAPPEN = new Set([1, 13]);
@@ -2708,7 +2748,7 @@ ${runningContext}`,
     const roasTarget = configuredTargets.roas ?? 0;
     const cpaTarget = configuredTargets.cpa ?? 0;
     // Dezelfde sector en rijen als de benchmarktabel van de verrijking, die in dezelfde prompt staat.
-    const { sector: benchmarkSector, rijen: benchmarkRows } = await haalSectorBenchmarkRijen(supabase, accountType, clientId);
+    const { sector: benchmarkSector, rijen: benchmarkRows } = sectorBenchmarkMag ? sectorKeuze : { sector: null, rijen: [] };
     // De rijen van de analysemaand en de elf maanden ervoor, niet het hele venster van dertien:
     // computeComparisonFacts zoekt de maand op maandnummer en vond dan dezelfde maand van vorig
     // jaar. Zo kreeg de prompt van 6 december "conversies: 99" en spend 11100 (november 2025)
@@ -2799,6 +2839,10 @@ ${runningContext}`,
       goalsSection,
       accountType,
       targetResult,
+      // GO7: zonder doel "GEEN DOEL" in de bindende feiten, niet "OP SCHEMA" tegen de prognose; en
+      // dezelfde keuze over de sectorbenchmark als de rest van de run.
+      doelIngesteld: doelIngesteldVoorStatus,
+      zonderSectorbenchmark: !sectorBenchmarkMag,
     };
     if (!preparedContext) {
       const built = await buildPreparedContextRow(supabase, clientId, preparedInputs);
@@ -2872,13 +2916,14 @@ ${runningContext}`,
         ...tekstLijst(row.descriptions),
         ...tekstLijst(row.final_urls),
       ]),
-      // De zoekwoorden en de namen van campagnes en advertentiegroepen: de woordenschat van wat het
-      // account verkoopt. Zonder dit was de context leeg en heetten de buckets toch "bindend" (#60).
-      keywords: [...new Set([
-        ...keywordData.map((row: Record<string, unknown>) => String(row.keyword_text || "")),
-        ...campaignData.map((row: Record<string, unknown>) => String(row.campaign_name || "")),
-        ...(adgroupData as Record<string, unknown>[]).map((row) => String(row.ad_group_name || "")),
-      ].filter(Boolean))],
+      // De zoekwoorden: de woordenschat van wat het account verkoopt. Zonder dit was de context leeg en
+      // heetten de buckets toch "bindend" (#60). NIET de namen van campagnes en advertentiegroepen: die
+      // zijn routing (assessSearchTermAgainstProductContext leest de eigen campagne en groep van de term),
+      // geen woordenschat. "Shopping | Merk - USA | Oct 2021" maakte "shopping", "usa" en "oct" tot
+      // product-truth, en drie namen haalden de grens voor "bindend" (review B2).
+      keywords: [...new Set(keywordData.map((row: Record<string, unknown>) => String(row.keyword_text || "")).filter(Boolean))],
+      // "Niet verkocht" (SAFE_TO_EXCLUDE) pas vanaf dezelfde grens als "bindend" hieronder.
+      minFrasenVoorUitsluiten: PRODUCTCONTEXT_MIN_FRASEN,
       strategicContextText: `${goalsSection}\n${enrichment.strategicContext}`,
       targetedCountries: Array.from(new Set(countryData.map((row: Record<string, unknown>) => String(row.country_code || "")).filter(Boolean))),
     });

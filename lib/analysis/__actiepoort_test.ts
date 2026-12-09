@@ -152,7 +152,7 @@ console.log("\n2b. Al gewijzigd na de analysemaand: evalueer eerst, alleen bij e
   check("een campagne met alleen een nieuwe uitsluiting erna: geen 'evalueer eerst'", keurActie({ handeling: `Verhoog het dagbudget van ${DELTA} met 20%`, campagne: DELTA }, { ...ctx, gewijzigdNaPeriode: kaart }).uitkomst === "door");
   check("zonder wijziging erna: door", keurActie({ handeling: `Verhoog het dagbudget van ${ALFA} met 20%`, campagne: ALFA }, ctx).uitkomst === "door");
   const route = readFileSync(new URL("../../app/api/analysis/monthly/route.ts", import.meta.url).pathname, "utf8");
-  check("de route leest soort en waarden van de wijzigingen, op de W-feit-resources", /select\("change_datetime, campaign_name, resource_type, change_type, old_value, new_value"\)\s*\.eq\("client_id", clientId\)\s*\.in\("resource_type", \[\.\.\.W_FEIT_RESOURCES\]\)/.test(route));
+  check("de route leest soort en waarden van de wijzigingen, op de W-feit-resources", /select\("change_datetime, campaign_name, resource_type, change_type, old_value, new_value, user_email"\)\s*\.eq\("client_id", clientId\)\s*\.in\("resource_type", \[\.\.\.W_FEIT_RESOURCES\]\)/.test(route));
 }
 
 console.log("\n3. In de eindlaag: de run van 8 december met de poort");

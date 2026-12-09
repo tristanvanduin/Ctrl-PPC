@@ -51,6 +51,13 @@ export interface ProductContextSource {
   adCopyPhrases?: string[];
   strategicContextText?: string;
   targetedCountries?: string[];
+  /**
+   * Vanaf hoeveel HELE frasen (productContextOmvang) de context een zoekterm "niet verkocht" mag noemen
+   * (SAFE_TO_EXCLUDE). Weggelaten: elke niet-lege context, zoals voorheen (de zoektermroute). De
+   * maandroute geeft PRODUCTCONTEXT_MIN_FRASEN: daar heet de indeling "bindend" vanaf dezelfde grens, en
+   * een context die alleen uit namen bestond, maakte termen anders SAFE_TO_EXCLUDE (review B2, #60).
+   */
+  minFrasenVoorUitsluiten?: number;
 }
 
 export interface ProductContext {
@@ -75,6 +82,10 @@ export interface ProductContext {
   entityIdsByToken: Map<string, Set<string>>;
   entityIdsByCompact: Map<string, Set<string>>;
   targetedCountries: string[];
+  /** De hele frasen (genormaliseerd) uit catalogus, producttypes, merken, zoekwoorden en advertenties: de omvang. */
+  volleFrasen: Set<string>;
+  /** Zie ProductContextSource.minFrasenVoorUitsluiten; null is geen grens. */
+  minFrasenVoorUitsluiten: number | null;
 }
 
 export interface ProductTermAssessment {
@@ -241,12 +252,15 @@ export function tekstLijst(v: unknown): string[] {
 /** Onder dit aantal frasen is de woordenlijst te klein om een zoekterm "bindend" in te delen (#60). */
 export const PRODUCTCONTEXT_MIN_FRASEN = 15;
 
-/** Hoeveel frasen uit catalogus, producttypes, zoekwoorden en advertenties de context heeft. */
+/**
+ * Hoeveel HELE frasen uit catalogus, producttypes, merken, zoekwoorden en advertenties de context heeft.
+ * Niet de bigrammen en trigrammen die addPhraseVocabulary erbij maakt: één campagnenaam als "Shopping |
+ * Merk - USA | Oct 2021" telde zo al als vier of vijf frasen, en drie namen haalden de grens (review B2).
+ */
 export function productContextOmvang(context: ProductContext): number {
   // Alleen frasen van minstens drie tekens: losse letters (de oude spreiding van een jsonb-string)
   // zijn geen woordenschat.
-  const tel = (set: Set<string>) => [...set].filter((f) => f.replace(/\s+/g, "").length >= 3).length;
-  return tel(context.catalogPhrases) + tel(context.productTypePhrases) + tel(context.keywordPhrases) + tel(context.sitePhrases);
+  return [...context.volleFrasen].filter((f) => f.replace(/\s+/g, "").length >= 3).length;
 }
 
 export function buildProductContext(source: ProductContextSource): ProductContext {
@@ -270,6 +284,10 @@ export function buildProductContext(source: ProductContextSource): ProductContex
   const entityIdsByPhrase = new Map<string, Set<string>>();
   const entityIdsByToken = new Map<string, Set<string>>();
   const entityIdsByCompact = new Map<string, Set<string>>();
+  const volleFrasen = new Set<string>();
+  const heel = (raw: string | null | undefined) => { const n = normalizeText(raw ?? ""); if (n) volleFrasen.add(n); };
+  for (const raw of [...(source.productTitles ?? []), ...(source.productTypes ?? []), ...(source.productBrands ?? []), ...(source.keywords ?? []), ...(source.adCopyPhrases ?? [])]) heel(raw);
+  for (const product of source.merchantProducts ?? []) { heel(product.title); heel(product.brand); heel(product.productType); }
 
   for (const title of source.productTitles ?? []) {
     addPhraseVocabulary(catalogPhrases, catalogTokens, catalogCompacts, title);
@@ -318,6 +336,8 @@ export function buildProductContext(source: ProductContextSource): ProductContex
     entityIdsByToken,
     entityIdsByCompact,
     targetedCountries: source.targetedCountries ?? [],
+    volleFrasen,
+    minFrasenVoorUitsluiten: source.minFrasenVoorUitsluiten ?? null,
   };
 }
 
@@ -399,11 +419,13 @@ export function assessSearchTermAgainstProductContext(
   const supportedByCatalogEvidence = hardCatalogEvidenceScore >= 4 || matchedCatalogEntityIds.length > 0;
   const mixedProductEvidence = !supportedByCatalogEvidence && softEvidenceScore >= 3;
   const contextRich =
-    context.catalogPhrases.size > 0 ||
+    (context.catalogPhrases.size > 0 ||
     context.productTypePhrases.size > 0 ||
     context.customLabelPhrases.size > 0 ||
     context.sitePhrases.size > 0 ||
-    context.keywordPhrases.size > 0;
+    context.keywordPhrases.size > 0)
+    // Met een grens (de maandroute): pas "niet verkocht" als de woordenlijst groot genoeg is om bindend te zijn.
+    && (context.minFrasenVoorUitsluiten === null || productContextOmvang(context) >= context.minFrasenVoorUitsluiten);
 
   const soldByClient: boolean | "unknown" =
     supportedByCatalogEvidence

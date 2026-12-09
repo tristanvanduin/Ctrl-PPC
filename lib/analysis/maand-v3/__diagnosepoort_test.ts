@@ -11,7 +11,8 @@ import { koppelDiagnoses, stelDiagnoses } from "./diagnose";
 import { filterTekst, onbesprokenVerliesposten, pasDiagnosepoortToe, poortOordeel, toetsZin, type DiagnosePoortRapport } from "./diagnosepoort";
 import type { ParsedStepOutput } from "@/lib/analysis/monthly-structured";
 import { keurMaandrapport } from "@/lib/analysis/maandrapport";
-import { analyseerMaandreeks, type MaandbronRij } from "@/lib/analysis/maandreeks";
+import { analyseerMaandreeks, BREUKWOORDEN, claimtBreuk, type MaandbronRij } from "@/lib/analysis/maandreeks";
+import { DIAGNOSE_INSTRUCTIE } from "@/lib/prompts/monthly-v2";
 import { ALFA, BETA, GAMMA, diagnoseContext, lfDiagnoseInvoer, lfInvoer } from "./__lf_vorm";
 
 let passed = 0, failed = 0;
@@ -43,6 +44,33 @@ check("'de leerfase duurt 2 tot 4 weken': weg (A-09)", toetsZin(LEERDUUR, oordee
 check("een ontkende breuk blijft: 'geen acute breuk'", toetsZin("Er is geen acute breuk: november valt binnen de spreiding.", oordeel) === null);
 check("een ontkende markt blijft: 'niet de markt'", toetsZin("Het is niet een krimpende markt, maar een daling in Shopping.", oordeel) === null);
 check("een gewone zin blijft", toetsZin(`De daling zit in ${GAMMA}.`, oordeel) === null);
+
+// Review B2: wat een ANDERE detector draagt, blijft staan. Op de LF-vorm is de aanboddiagnose (S-02)
+// rood voor de Shopping-campagne en de meting (A-01) rood. Eerst haalde de poort deze twee zinnen weg,
+// terwijl #36/#74 juist "de instorting van het Shopping-aanbod" vragen en de meetbevinding verplicht is.
+check("LF: de aanboddiagnose is rood voor Gamma, de meting is rood", (oordeel.aanbodCampagnes ?? []).includes(GAMMA) && oordeel.metingRood === true);
+const AANBODZIN = `Het aanbod van ${GAMMA} is ingestort terwijl het vertoningsaandeel steeg.`;
+const MEETZIN = "De waarde per conversie wijst op een mogelijke meetbreuk; we vragen welke acties primair staan.";
+check("een instorting van het aanbod van een campagne met rode S-02 blijft", toetsZin(AANBODZIN, oordeel) === null);
+check("'de instorting van het Shopping-aanbod' blijft (S-02 rood)", toetsZin("De instorting van het Shopping-aanbod verklaart de daling.", oordeel) === null);
+check("een meetbreuk als vermoeden blijft bij een rode meting", toetsZin(MEETZIN, oordeel) === null);
+check("een meetbreuk als vraag blijft bij een rode meting", toetsZin("Is er in juli een trackingbreuk geweest?", oordeel) === null);
+check("een meetbreuk als VASTSTELLING valt weg, ook bij een rode meting", toetsZin("In november was er een meetbreuk.", oordeel) === "breuk_zonder_detector");
+check("'ingestort' over het ACCOUNT blijft weg, ook met S-02 rood", toetsZin(INSTORTING, oordeel) === "breuk_zonder_detector");
+check("'ingestort' over een campagne zonder rode aanboddiagnose valt weg", toetsZin(`De ROAS van ${ALFA} is ingestort.`, oordeel) === "breuk_zonder_detector");
+const zonderDetectoren = { breukToegestaan: false, marktToegestaan: false };
+check("zonder rode meting en aanbod vallen dezelfde zinnen weg", toetsZin(AANBODZIN, zonderDetectoren) === "breuk_zonder_detector" && toetsZin(MEETZIN, zonderDetectoren) === "breuk_zonder_detector");
+// Ontkenningen: één regel voor breuk en markt (review B2: "geen sprake van een breuk" werd weggehaald).
+for (const zin of [
+  "Er is geen sprake van een breuk: november valt binnen de spreiding.",
+  "Het is niet van een trackingbreuk maar van een gewone schommeling.",
+  "Dit is geen echte breuk.",
+  "Er is geen sprake van een krimpende markt.",
+]) check(`ontkend, blijft: "${zin}"`, toetsZin(zin, zonderDetectoren) === null);
+check("claimtBreuk ziet een ontkende breuk niet als claim (ook K9)", !claimtBreuk("Er is geen sprake van een breuk.") && claimtBreuk("Er is sprake van een breuk."));
+// De instructie noemt exact de woorden die de code weghaalt.
+check("elk woord uit BREUKWOORDEN staat in DIAGNOSE_INSTRUCTIE", BREUKWOORDEN.every((w) => new RegExp(`(?:^|[\\s,(])${w}(?:[\\s,.)]|$)`).test(DIAGNOSE_INSTRUCTIE)), BREUKWOORDEN.filter((w) => !DIAGNOSE_INSTRUCTIE.includes(w)).join(","));
+check("elk woord uit BREUKWOORDEN is voor de code een breukclaim", BREUKWOORDEN.every((w) => claimtBreuk(`Dat is ${w}.`)), BREUKWOORDEN.filter((w) => !claimtBreuk(`Dat is ${w}.`)).join(","));
 
 // Met een bevestigde breuk en een brede daling blijven breuk- en markttaal staan.
 const breedBevestigd = { breukToegestaan: true, marktToegestaan: true };

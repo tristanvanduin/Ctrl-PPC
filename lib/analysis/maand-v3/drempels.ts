@@ -41,6 +41,8 @@ export const DREMPELS = {
   // G-02 mix per campagnetype (praktijk; foutenlijst #0, #83).
   /** Eén type draagt de verandering als het minstens dit deel ervan verklaart. */
   mixEenTypeMinAandeel: 60,
+  /** Een type dat de andere kant op ging, noemt de toelichting pas vanaf dit deel van de verandering. */
+  mixTegenbewegingMinAandeel: 20,
 
   // S-02 aanbod (praktijk; foutenlijst #36, #74).
   /** Alleen met een vertoningsaandeel boven 10% (0,0999 is Google's "< 10%", V-05). */

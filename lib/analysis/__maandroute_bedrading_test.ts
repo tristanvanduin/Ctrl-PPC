@@ -85,11 +85,27 @@ check("de wijzigingsdetector krijgt de details uit ads_change_history", /\.selec
 check("stap 1, 7, 9 en 13 krijgen de diagnoses, met hun bewijs in het blad (R9)", /const DIAGNOSE_STAPPEN = new Set\(\[1, 7, 9, 13\]\);/.test(src) && /feitregelsVoorStap\(feitenblad, stap, verplicht\)/.test(src) && /diagnoseSectie\(diagnoseRegels\(diagnoses\)\)/.test(src));
 check("stap 1 en 13 krijgen de verliestabel (#40)", /const VERLIES_STAPPEN = new Set\(\[1, 13\]\);/.test(src) && /verliestabelSectie\(verliesRegels\)/.test(src));
 check("de diagnosepoort draait na de cijferpoort op elke modelstap", /const diag = pasDiagnosepoortToe\(uit\.stap, diagnoses\);/.test(src) && /return diag\.stap;/.test(src));
-check("GO7: zonder instellingen een aanname uit de data, niet stil E-commerce (ROAS)", /if \(clientCtx\.bron === "geen"\) \{/.test(src) && /accountType = aanname/.test(src) && /onbekendDoelenBlok\(/.test(src));
+check("GO7: zonder ingesteld accounttype een aanname uit de data, niet stil E-commerce (ROAS)", /if \(!accounttypeIngesteld\) \{/.test(src) && /accountType = aanname/.test(src) && /onbekendDoelenBlok\(/.test(src));
+// Review B2: ingesteld is een doel of een primaire actie, niet "er is een rij"; conversieacties bekend als ze er staan.
+check("GO7: accounttypeIngesteld uit de instellingen, niet uit bron !== 'geen'", /const accounttypeIngesteld = clientCtx\.accounttypeIngesteld \?\?/.test(src) && /accounttypeIngesteld,\n\s+doelenIngesteld,\n\s+conversieactiesBekend,/.test(src) && /const conversieactiesBekend = \(clientCtx\.conversieacties \?\? 0\) > 0;/.test(src));
+// Review B2: één accounttype per run. De verrijking (sectortabel, stap 1) draait NA de aanname, de
+// sectorbenchmark valt weg bij een rode meting zonder ingestelde sector, en de bindende feiten krijgen
+// "GEEN DOEL" zonder doel.
+const aannameAt = src.indexOf("accountType = aanname");
+const verrijkingAt = src.indexOf("const enrichment = await buildEnrichmentContext({", src.indexOf("const diagnoseUitslag = stelDiagnoses("));
+check("één accounttype per run: buildEnrichmentContext na de aanname", aannameAt > 0 && verrijkingAt > aannameAt && (src.match(/const enrichment = await buildEnrichmentContext\(\{\n\s+supabase,\n\s+clientId,\n\s+accountType,\n\s+sopType: "monthly",\n\s+analysisDate: periodEnd,\n\s+campaignData,/g) ?? []).length === 1, `${aannameAt} ${verrijkingAt}`);
+check("geen sectorbenchmark bij een rode meting zonder ingestelde sector", /const sectorBenchmarkMag = sectorbenchmarkToegestaan\(\{ sectorIngesteld: sectorKeuze\.ingesteld, diagnoses \}\);/.test(src) && /if \(!sectorBenchmarkMag\) enrichment\.sectorBenchmarks = "";/.test(src) && /zonderSectorbenchmark: !sectorBenchmarkMag,/.test(src));
+check("de bindende feiten weten of er een doel is (GEEN DOEL, niet OP SCHEMA tegen de prognose)", /doelIngesteld: doelIngesteldVoorStatus,/.test(src));
+// Review B2 (A-07): de Auto-Apply-rijen na de focusmaand komen mee, voor elk resource_type.
+check("A-07: wijzigingen na de periode met user_email, en Auto-Apply voor elk resource_type", /select\("change_datetime, campaign_name, resource_type, change_type, old_value, new_value, user_email"\)\s*\.eq\("client_id", clientId\)\s*\.in\("resource_type", \[\.\.\.W_FEIT_RESOURCES\]\)/.test(src) && /\.ilike\("user_email", "%auto-apply%"\)/.test(src));
 check("GO7: goalsConfig telt niet als ingesteld doel", /const targetsIngesteld = doelenIngesteld \|\| Object\.keys\(configuredTargets\)\.length > 0;/.test(src) && !/Boolean\(clientCtx\.goalsConfig\)/.test(src));
 check("het format bovenaan: acties uit de stapacties plus kandidaten, de verliesposten erbij", /kiesActies\(\{ aanbevelingen: structured\.final_sop\.recommendations, diagnoses, onbesprokenVerliesposten: onbesproken \}\)/.test(src) && /renderKlantFormat\(\{/.test(src));
 check("K9 volgt de breukdetector", /breukBevestigd: breukBevestigd\(diagnoses\),/.test(src));
-check("#60: de productcontext krijgt zoekwoorden en namen, de koppen geparst", /keywords: \[\.\.\.new Set\(\[\s*\.\.\.keywordData\.map/.test(src) && /\.\.\.tekstLijst\(row\.headlines\)/.test(src) && !/row\.headlines as string\[\]/.test(src));
+check("#60: de productcontext krijgt de zoekwoorden, de koppen geparst", /keywords: \[\.\.\.new Set\(keywordData\.map/.test(src) && /\.\.\.tekstLijst\(row\.headlines\)/.test(src) && !/row\.headlines as string\[\]/.test(src));
+// Review B2: namen zijn routing, geen woordenschat; en SAFE_TO_EXCLUDE pas vanaf de grens van "bindend".
+const productBron = src.slice(src.indexOf("keywords: [...new Set("), src.indexOf("strategicContextText:", src.indexOf("keywords: [...new Set(")));
+check("#60: geen campagne- of groepsnamen in de woordenschat", productBron.length > 0 && !/campaign_name|ad_group_name/.test(productBron), productBron.slice(0, 200));
+check("#60: 'niet verkocht' pas vanaf de grens van 'bindend'", /minFrasenVoorUitsluiten: PRODUCTCONTEXT_MIN_FRASEN/.test(src));
 check("#60: 'bindend' alleen met een woordenlijst die groot genoeg is", /productContextOmvang\(monthlyProductContext\) >= PRODUCTCONTEXT_MIN_FRASEN\s*\? "## Bindende product-truth buckets voor zoektermen"/.test(src));
 
 console.log(`\n${passed} geslaagd, ${failed} gefaald`);

@@ -8,7 +8,9 @@
 
 import { bouwFeitenblad } from "./feitenblad";
 import { koppelDiagnoses, stelDiagnoses } from "./diagnose";
-import { ACTIES_KOP, DIAGNOSES_KOP, kiesActies, MAX_ACTIES, MIN_ACTIES, renderKlantFormat, STAPPEN_KOP, VRAGEN_KOP } from "./format";
+import {
+  ACTIES_KOP, bronstatusRegel, cijferregelsVoorMeting, DIAGNOSES_KOP, kiesActies, MAX_ACTIES, MIN_ACTIES, NIET_DOEN_KOP, renderKlantFormat, STAPPEN_KOP, VRAGEN_KOP, WIE_MET_KLANT,
+} from "./format";
 import { berekendBovenaan, keurMaandrapport, MAX_SAMENVATTING_REGELS, SAMENVATTING_KOP } from "@/lib/analysis/maandrapport";
 import type { FinalSopRecommendation } from "@/lib/analysis/monthly-structured";
 import { ALFA, BETA, GAMMA, diagnoseContext, lfDiagnoseInvoer } from "./__lf_vorm";
@@ -68,6 +70,37 @@ check("de vragen aan de klant (welke acties primair, het doel)", md.includes(VRA
 check("de diagnoses als bijlage, met id en regel", md.includes(DIAGNOSES_KOP) && /\| D1 \| A-03 \|/.test(md));
 check("geen verwijzing blijft open staan ({A12} is ingevuld)", !/\{[A-Z]{1,3}\d+\}/.test(md), (md.match(/\{[A-Z]{1,3}\d+\}/g) ?? []).slice(0, 3).join(","));
 check("geen valutateken buiten de valuta van het account", !/€/.test(md));
+
+// Review B2: bij een rode meting opent de samenvatting niet met ROAS (A-01: "geen ROAS als nieuws bij rood").
+check("rode meting: geen ROAS-cijfer of ROAS-spreiding in de samenvatting", !/ROAS\s+[-\d]|ROAS valt/.test(samenvatting), samenvatting);
+check("rode meting: de maandcijfers blijven, zonder het ROAS-deel", /kosten 28\.758, 80,6 conversies, conversiewaarde 3\.861\./.test(samenvatting), samenvatting);
+const groen = D.map((d) => (d.detector === "meting" ? { ...d, uitkomst: "groen" as const } : d));
+const mdGroen = renderKlantFormat({ cijferregels, diagnoses: groen, acties: keuze, onbesprokenVerliesposten: onbesproken, blad });
+check("tegenvoorbeeld: met een groene meting staat ROAS er wel", /ROAS 0,13/.test(mdGroen.slice(0, mdGroen.indexOf(ACTIES_KOP))));
+check("cijferregelsVoorMeting: 'ROAS n.v.t.' gaat er ook uit", cijferregelsVoorMeting(["- x: kosten 1, ROAS n.v.t."], true)[0] === "- x: kosten 1.");
+// Ontwerp 5.1/5.2 en jury 4.10: wie, wat we bewust niet doen, en de bronstatus.
+check("de actietabel heeft een kolom Wie", md.includes("| Wanneer | Wie |") && r.every((x) => x.wie.trim().length > 0));
+check("de meting doet het bureau met de klant", r[0]?.wie === WIE_MET_KLANT, r[0]?.wie);
+check("'Wat we nu bewust niet doen' uit de verboden: geen waardebieden, geen opschalen op de leadkolom", md.includes(NIET_DOEN_KOP) && /waardebieden/.test(md.slice(md.indexOf(NIET_DOEN_KOP))) && /Niet opschalen/.test(md.slice(md.indexOf(NIET_DOEN_KOP))));
+check("de bronstatus staat onder wat we niet konden zien", /Bronnen: alle tabellen van het feitenblad volledig geladen\./.test(md));
+check("een afgekapte bron staat in de bronstatus", /niet volledig geladen: ads_x/.test(bronstatusRegel({ ...blad, bronnen: [{ id: "B1", bron: "ads_x", niveau: "zoekterm", status: "afgekapt", tekst: "" }] } as typeof blad)));
+
+// Review B2: de verboden van de diagnoses gelden ook voor de stapacties (niet alleen waardebieden).
+const verboden = kiesActies({
+  aanbevelingen: [
+    rec(BETA, "Verhoog het dagbudget van Beta met 20%"),
+    rec("Campagne Delta [BOF Exact]", "Stuur op ROAS en verhoog de ROAS van Delta"),
+    rec("Remarketing #2", "Pauzeer Remarketing #2"),
+  ],
+  diagnoses: D,
+});
+check("budget verhogen op een campagne zonder kans (A-13): weg, met de regel", !verboden.rijen.some((x) => x.campagne === BETA) && verboden.lot.some((l) => /Beta/.test(l) && /A-13/.test(l)), verboden.lot.join(" | "));
+check("sturen op ROAS bij een rode meting: weg", !verboden.rijen.some((x) => /ROAS/.test(x.ingreep)) && verboden.lot.some((l) => /geen_roas_advies/.test(l)));
+const remarketing = verboden.rijen.find((x) => x.campagne === "Remarketing #2");
+check("waarom zonder diagnose: de herkomst, niet de beslisregel", !!remarketing && !/^Als /.test(remarketing.waarom) && /stap 13/.test(remarketing.waarom), remarketing?.waarom);
+// Tegenvoorbeeld: zonder leads en met een kans mag opschalen.
+const zonderVerbod = kiesActies({ aanbevelingen: [rec("Campagne X", "Verhoog het dagbudget van Campagne X")], diagnoses: [] });
+check("tegenvoorbeeld: zonder verboden blijft budget verhogen staan", zonderVerbod.rijen.some((x) => x.campagne === "Campagne X"));
 
 // De keuring van het rapport zoals de route het samenstelt: samenvatting eerst, binnen tien regels.
 const rapport = [berekendBovenaan(["Dekking: 13 van 13 stappen met data.", md]), STAPPEN_KOP, "## Recommendations\n\nHandeling: iets"].join("\n\n");

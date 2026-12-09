@@ -72,6 +72,10 @@ export interface MonthlyPreparedInputs {
   goalsSection: string;
   accountType: Awaited<ReturnType<typeof fetchClientContext>>["accountType"];
   targetResult: Awaited<ReturnType<typeof computeAnalysisTargets>> | null;
+  /** Een CPA- of ROAS-doel van de klant ingesteld? false: accountstatus "GEEN DOEL" (GO7). Weggelaten: oud gedrag. */
+  doelIngesteld?: boolean;
+  /** Geen sectorbenchmark (rode meting zonder ingestelde sector, sectorbenchmarkToegestaan). */
+  zonderSectorbenchmark?: boolean;
 }
 
 type CampaignKpiRow = {
@@ -369,7 +373,7 @@ export async function buildPreparedContextRow(
   const previousAccount = previousAccountRow ?? {};
   const targetMonth = inputs.targetResult?.monthlyExpected?.[inputs.lastCompleteMonth - 1];
   // Dezelfde sector en rijen als de benchmarktabel van de verrijking (expert-layers.ts).
-  const { rijen: benchmarks } = await haalSectorBenchmarkRijen(supabase, inputs.accountType, clientId);
+  const benchmarks = inputs.zonderSectorbenchmark ? [] : (await haalSectorBenchmarkRijen(supabase, inputs.accountType, clientId)).rijen;
   const { data: clientSettingsData } = await supabase
     .from("client_settings")
     .select("kpi_targets")
@@ -407,6 +411,7 @@ export async function buildPreparedContextRow(
       roasTarget: Number((comparisonFacts.targetComparisons.find((item) => item.metric === "ROAS")?.benchmark) || 0),
       cpaTarget: Number((comparisonFacts.targetComparisons.find((item) => item.metric === "CPA")?.benchmark) || 0),
       conversionsTarget: Number(targetMonth?.conversions || 0),
+      ...(inputs.doelIngesteld === undefined ? {} : { doelIngesteld: inputs.doelIngesteld }),
     },
     resultMetric,
   });

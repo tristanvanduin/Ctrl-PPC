@@ -444,7 +444,7 @@ export async function haalSectorBenchmarkRijen(
   supabase: SupabaseClient,
   accountType: AccountType | string,
   clientId?: string
-): Promise<{ sector: string | null; rijen: SectorBenchmarkRow[] }> {
+): Promise<{ sector: string | null; rijen: SectorBenchmarkRow[]; ingesteld: boolean }> {
   let sectorFromDb: string | null = null;
   let aovSegmentFromDb: string | null = null;
   if (clientId) {
@@ -459,7 +459,10 @@ export async function haalSectorBenchmarkRijen(
     }
   }
   const sector = resolveSector(sectorFromDb, aovSegmentFromDb, accountType);
-  if (!sector) return { sector: null, rijen: [] };
+  // Ingesteld: de sector staat in client_settings; anders is hij afgeleid uit het accounttype (de
+  // maandroute laat hem dan weg bij een rode meting, sectorbenchmarkToegestaan in maand-v3/diagnose.ts).
+  const ingesteld = !!sectorFromDb;
+  if (!sector) return { sector: null, rijen: [], ingesteld };
   const { data } = await supabase
     .from("benchmark_sectors")
     .select("metric, low, median, high, top10, account_type")
@@ -470,8 +473,8 @@ export async function haalSectorBenchmarkRijen(
   // meubelorders van 1.350 tot 10.000 dollar (8 december 2026). Die rijen gaan eruit, dus ook uit
   // de tabel en de labels die op deze rijen draaien; het valutablok van de stap zegt waarom
   // (valutaInstructie). De verhoudingen (CTR, conversieratio, ROAS) blijven.
-  if (!clientId) return { sector, rijen };
-  return { sector, rijen: zonderEuroBedragen(rijen, await leesKlantValuta(supabase, clientId)) };
+  if (!clientId) return { sector, rijen, ingesteld };
+  return { sector, rijen: zonderEuroBedragen(rijen, await leesKlantValuta(supabase, clientId)), ingesteld };
 }
 
 /** De metrieken van benchmark_sectors die een bedrag in euro zijn. */

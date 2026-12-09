@@ -55,6 +55,19 @@ export interface ClientContext {
    * de vraag om bevestiging (foutenlijst GO7, #35: stil "E-commerce (ROAS)" bij leads en orders).
    */
   bron?: "client_settings" | "sop_client_config" | "geen";
+  /**
+   * Komt het accounttype echt uit instellingen (een CPA- of ROAS-doel, of een primaire actie)? Een rij
+   * in client_settings zonder doelen en zonder primaire actie gaf via determineAccountType stil
+   * "E-commerce (ROAS)", en telde toch als ingesteld (review B2, GO7). Zie accounttypeUitInstellingen.
+   */
+  accounttypeIngesteld?: boolean;
+  /** Hoeveel conversieacties er in client_settings staan; 0 is onbekend (geen meetprofiel). */
+  conversieacties?: number;
+}
+
+/** Bepalen de instellingen het accounttype, of is determineAccountType dan alleen de standaard? */
+export function accounttypeUitInstellingen(config: { cpaTarget?: number; roasTarget?: number; primaryConversionAction?: string }): boolean {
+  return (Number(config.cpaTarget) || 0) > 0 || (Number(config.roasTarget) || 0) > 0 || !!config.primaryConversionAction?.trim();
 }
 
 // Het customer-id kwam uit het globale app_settings-blob; nu uit accounts, waar ook het bureau
@@ -130,6 +143,8 @@ export async function fetchClientContext(
       accountType,
       goalsConfig: { ...config, accountType },
       bron: "client_settings",
+      accounttypeIngesteld: accounttypeUitInstellingen(config),
+      conversieacties: storedActions.length,
     };
   }
 
@@ -158,6 +173,8 @@ export async function fetchClientContext(
       accountType,
       goalsConfig: { ...config, accountType },
       bron: "sop_client_config",
+      accounttypeIngesteld: accounttypeUitInstellingen(config),
+      conversieacties: 0,
     };
   }
 
@@ -179,6 +196,8 @@ export async function fetchClientContext(
     accountType,
     goalsConfig: { ...config, accountType },
     bron: "geen",
+    accounttypeIngesteld: false,
+    conversieacties: 0,
   };
 }
 

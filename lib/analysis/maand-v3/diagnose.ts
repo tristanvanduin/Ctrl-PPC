@@ -55,6 +55,12 @@ export interface DiagnoseContext {
   wijzigingen: readonly Rij[] | null;
   /** Vandaag (YYYY-MM-DD), voor de evaluatiedatum van een wijziging. */
   vandaag: string;
+  /**
+   * Campagnes met kosten NA de focusmaand (de lopende maand, ads_campaign_monthly). Een campagne die daar
+   * voor het eerst kosten maakt, is nieuw, ook als het blad haar niet kent (A-08, review R19). Weggelaten
+   * of null: niet geladen.
+   */
+  campagnesNaFocus?: readonly string[] | null;
 }
 
 export interface DiagnoseUitslag {
@@ -152,7 +158,8 @@ export function diagnoseAccounttype(blad: FeitenBlad, ctx: Pick<DiagnoseContext,
   ].filter(Boolean).join("; ");
   const gevolgen = leeg();
   if (gemengd) gevolgen.verboden.push("geen_account_cpa_als_kostprijs");
-  if (leads) { gevolgen.verplicht.push("zeg_kosten_per_lead"); gevolgen.verboden.push("geen_opschalen_op_leadkolom"); }
+  // L-01 en ontwerp 3.2: bij leads geen ROAS als rendement zolang de verkopen niet terugkomen.
+  if (leads) { gevolgen.verplicht.push("zeg_kosten_per_lead"); gevolgen.verboden.push("geen_opschalen_op_leadkolom", "geen_roas_als_rendement"); }
   if (leads) gevolgen.vragen.push("Welke conversieacties tellen als lead en welke als verkoop, en welke waarde geeft u een lead?");
   if (!lead && !order) gevolgen.vragen.push("Wat telt er in de kolom Conversies: leads, orders of allebei? (de waarde per zoekwoordrij is niet geladen)");
   const aanname = ctx.accounttypeIngesteld ? undefined
@@ -201,34 +208,46 @@ const laatsteDag = (maand: string) => {
   return new Date(Date.UTC(j, m, 0)).toISOString().slice(0, 10);
 };
 
-export function diagnoseSeizoen(blad: FeitenBlad, nieuwePeriode: (tekst: string) => string): { concept: Concept; naPiek: string | null } {
+/**
+ * A-11. De retailkalender (Black Friday, Cyber Monday, de feestdagen) telt pas als PIEK voor dit account
+ * als het een retailaccount is (Shopping, Performance Max of orders volgens A-03) of als de eigen reeks
+ * de focusmaand in de top van de twaalf zet. Anders staat alleen het kalenderfeit erbij, groen, zonder
+ * gevolgen: eerst kreeg elk account in november en december "piekmaand" met noem_piek_apart en "na de
+ * piek" op elke actie, ook een B2B-leadaccount zonder eigen novemberpiek (review B2).
+ */
+export function diagnoseSeizoen(blad: FeitenBlad, nieuwePeriode: (tekst: string) => string, type: AccounttypeUitslag | null = null): { concept: Concept; naPiek: string | null } {
   const focus = blad.focusMaand;
   const jaar = Number(focus.slice(0, 4));
   const maand = Number(focus.slice(5));
   const bf = blackFriday(maand === 1 ? jaar - 1 : jaar);
   const bfVorig = blackFriday((maand === 1 ? jaar - 1 : jaar) - 1);
   const kalenderId = nieuwePeriode(`Black Friday ${bf.slice(0, 4)}: vrijdag ${datumTekst(bf)} (vorig jaar: vrijdag ${datumTekst(bfVorig)}); Cyber Monday drie dagen later`);
-  const piek = maand === 11 || maand === 12;
-  const naPiekDatum = piek ? plusDagen(laatsteDag(focus), DREMPELS.naPiekDagen) : null;
-  const naPiekId = naPiekDatum ? nieuwePeriode(`na de piek: vanaf ${datumTekst(naPiekDatum)}`) : null;
   const kosten = blad.spreiding.find((s) => s.metriek === "kosten");
   const conversies = blad.spreiding.find((s) => s.metriek === "conversies");
   const eigenPiek = [kosten, conversies].some((s) => s && s.plaats >= s.van - 1);
-  const label = maand === 11 ? "piekmaand: Black Friday en Cyber Monday vallen in de focusmaand"
-    : maand === 12 ? "piekmaand: december met de dagen na Cyber Monday en de feestdagen"
-      : maand === 1 ? "na de piek: januari, de uitverkoop na de feestdagen"
+  const retail = !!type && (type.shopping || type.pmax || type.orders);
+  const kalenderPiek = maand === 11 || maand === 12;
+  // De piek geldt voor DIT account: retail, of de eigen reeks zegt het. Januari (na de piek) alleen bij retail.
+  const piek = kalenderPiek && (retail || eigenPiek);
+  const naDePiek = maand === 1 && retail;
+  const naPiekDatum = piek ? plusDagen(laatsteDag(focus), DREMPELS.naPiekDagen) : null;
+  const naPiekId = naPiekDatum ? nieuwePeriode(`na de piek: vanaf ${datumTekst(naPiekDatum)}`) : null;
+  const label = piek
+    ? (maand === 11 ? "piekmaand: Black Friday en Cyber Monday vallen in de focusmaand" : "piekmaand: december met de dagen na Cyber Monday en de feestdagen")
+    : naDePiek ? "na de piek: januari, de uitverkoop na de feestdagen"
+      : kalenderPiek ? `de retailkalender (Black Friday, feestdagen) valt in de focusmaand, maar dit account toont geen eigen piek${type ? " en is geen retailaccount" : " (accounttype onbekend)"}`
         : "geen piek in de retailkalender";
   const gevolgen = leeg();
-  if (piek || maand === 1) {
+  if (piek || naDePiek) {
     gevolgen.verplicht.push("noem_piek_apart");
     gevolgen.verboden.push("geen_strategiewissel_in_piek");
   }
   const bewijs = [kalenderId, ...(naPiekId ? [naPiekId] : []), ...(kosten ? [kosten.plaatsId] : []), ...(conversies ? [conversies.plaatsId] : [])];
-  const toelichting = `${v(kalenderId)}.${kosten ? ` Plaats van de kosten in de twaalf maanden: ${v(kosten.plaatsId)}.` : ""}${eigenPiek ? " Ook in de eigen reeks is het een van de drukste maanden." : ""}${naPiekId ? ` Bijsturen op deze maand pas ${v(naPiekId)}.` : ""}`;
+  const toelichting = `${v(kalenderId)}.${kosten ? ` Plaats van de kosten in de twaalf maanden: ${v(kosten.plaatsId)}.` : ""}${conversies && kalenderPiek && !piek ? ` Plaats van de conversies: ${v(conversies.plaatsId)}.` : ""}${eigenPiek ? " Ook in de eigen reeks is het een van de drukste maanden." : ""}${naPiekId ? ` Bijsturen op deze maand pas ${v(naPiekId)}.` : ""}`;
   return {
     concept: {
-      regel: "A-11", detector: "seizoen", uitkomst: piek || maand === 1 ? "oranje" : "groen", label, toelichting, bewijs,
-      zekerheid: eigenPiek ? "hoog" : "middel", gevolgen,
+      regel: "A-11", detector: "seizoen", uitkomst: piek || naDePiek ? "oranje" : "groen", label, toelichting, bewijs,
+      zekerheid: eigenPiek || retail ? "hoog" : "middel", gevolgen,
     },
     naPiek: naPiekDatum ? datumTekst(naPiekDatum) : null,
   };
@@ -236,7 +255,12 @@ export function diagnoseSeizoen(blad: FeitenBlad, nieuwePeriode: (tekst: string)
 
 // ── Meting (A-01, A-03) ─────────────────────────────────────────────────────
 
-export function diagnoseMeting(blad: FeitenBlad, type: AccounttypeUitslag | null, ctx: Pick<DiagnoseContext, "conversieactiesBekend">, wanneer: string): Concept {
+/**
+ * A-01: rood als de waarde per conversie te veel spreidt, OF als A-03 leads vindt (een vaste of lage
+ * waarde per lead is geen omzet: een puur leadaccount met 20 per lead gaf eerst "stabiel genoeg om op
+ * te sturen" en geen verbod op ROAS-advies, review B2), OF als A-02 een breuk bevestigt.
+ */
+export function diagnoseMeting(blad: FeitenBlad, type: AccounttypeUitslag | null, ctx: Pick<DiagnoseContext, "conversieactiesBekend">, wanneer: string, breukRood = false): Concept {
   const sp = blad.spreiding.find((s) => s.metriek === "aov");
   const vraagActies = "Welke conversieacties staan op primair, met welke waarde (vast of dynamisch), en worden verkopen uit de showroom of het CRM teruggezet naar Google?";
   if (!sp) {
@@ -255,7 +279,8 @@ export function diagnoseMeting(blad: FeitenBlad, type: AccounttypeUitslag | null
     return p.waarde < med.waarde * DREMPELS.metingMinDeelMediaan && c !== undefined && convMed !== null && convMed > 0 && Math.abs(c - convMed) / convMed <= DREMPELS.metingConversiesBand;
   });
   const leadsEnOrders = !!type?.leads && !!type?.orders;
-  const rood = verhouding > DREMPELS.metingMaxVerhouding || diepeMaanden.length > 0 || leadsEnOrders;
+  const leads = !!type?.leads;
+  const rood = verhouding > DREMPELS.metingMaxVerhouding || diepeMaanden.length > 0 || leads || breukRood;
   const bewijs = [laag.id, hoog.id, med.id, sp.plaatsId, ...diepeMaanden.slice(0, 3).map((p) => p.id)];
   const gevolgen = leeg();
   if (!ctx.conversieactiesBekend) gevolgen.vragen.push(vraagActies);
@@ -278,11 +303,15 @@ export function diagnoseMeting(blad: FeitenBlad, type: AccounttypeUitslag | null
     wanneer,
     prioriteit: 1,
     bewijs,
+    // Welke acties primair tellen en of verkopen terugkomen, weet alleen de klant.
+    wie: "Bureau, met de klant",
   });
   const redenen = [
     verhouding > DREMPELS.metingMaxVerhouding ? `de hoogste waarde per conversie (${v(hoog.id)}) is meer dan drie keer de laagste (${v(laag.id)})` : "",
     diepeMaanden.length > 0 ? `in ${diepeMaanden.map((p) => maandTekst(p.maand)).slice(0, 3).join(", ")} viel de waarde per conversie ver onder de mediaan (${v(med.id)}) bij een normaal aantal conversies` : "",
-    leadsEnOrders ? "leads en orders staan door elkaar in de kolom Conversies" : "",
+    leadsEnOrders ? "leads en orders staan door elkaar in de kolom Conversies"
+      : leads ? "de kolom Conversies telt leads met een vaste of lage waarde: de conversiewaarde is geen omzet" : "",
+    breukRood ? "de breukdiagnose bevestigt een breuk in de focusmaand" : "",
   ].filter(Boolean);
   return {
     regel: "A-01", detector: "meting", uitkomst: "rood", label: "waardemeting onbruikbaar om op te sturen",
@@ -368,8 +397,12 @@ export function diagnoseMix(blad: FeitenBlad): Concept {
     if (!acc || aandelen.length === 0) continue;
     const gesorteerd = [...aandelen].sort((a, b) => b.waarde - a.waarde);
     const drager = gesorteerd[0];
-    const tegen = aandelen.filter((f) => f.waarde < 0);
-    const eenType = drager.waarde >= DREMPELS.mixEenTypeMinAandeel || tegen.length > 0;
+    // Een tegenbeweging telt pas in de toelichting als ze zelf van betekenis is; "één type" hangt alleen
+    // aan de drager. Eerst was elke tegenbeweging genoeg: Search -50%, Shopping -52% en Display +2% van
+    // de daling heette "zit vooral in Shopping, niet breed", en de poort haalde een terechte
+    // marktverklaring weg (review B2).
+    const tegen = aandelen.filter((f) => f.waarde <= -DREMPELS.mixTegenbewegingMinAandeel);
+    const eenType = drager.waarde >= DREMPELS.mixEenTypeMinAandeel;
     const richting = acc.waarde < 0 ? "daling" : "stijging";
     // De CPC van het account tegen die van de types: een sprong die in geen type zit, is mix.
     const cpcAcc = accountFeit(blad, "cpc", relatie);
@@ -577,33 +610,36 @@ export function wijzigingsfeiten(rijen: readonly Rij[]): Wijzigingsfeit[] {
     }));
 }
 
-export function diagnoseWijzigingen(blad: FeitenBlad, rijen: readonly Rij[] | null, wijzigingen: readonly Wijzigingsfeit[], vandaag: string, nieuwePeriode: (tekst: string) => string): Concept {
+export function diagnoseWijzigingen(blad: FeitenBlad, rijen: readonly Rij[] | null, wijzigingen: readonly Wijzigingsfeit[], vandaag: string, nieuwePeriode: (tekst: string) => string, campagnesNaFocus: readonly string[] | null = null): Concept {
+  const kostenVoor = (naam: string, totEnMet: string) => blad.feiten.some((f) => f.niveau === "campagne" && f.naam === naam && f.metriek === "kosten" && f.relatie === "waarde" && !f.basis && isMaand(f.periode) && f.periode <= totEnMet && f.waarde > 0);
   // Nieuwe campagnes: de eerste maand met kosten is de focusmaand.
-  const nieuw = campagnesInFocus(blad).filter((naam) =>
-    !blad.feiten.some((f) => f.niveau === "campagne" && f.naam === naam && f.metriek === "kosten" && f.relatie === "waarde" && !f.basis && isMaand(f.periode) && f.periode < blad.focusMaand && f.waarde > 0));
+  const nieuw = campagnesInFocus(blad).filter((naam) => !kostenVoor(naam, maandPlus(blad.focusMaand, -1)));
   const nieuwIds = nieuw.map((naam) => feit(blad, { niveau: "campagne", naam, metriek: "kosten", relatie: "waarde" })?.id).filter((x): x is string => !!x);
-  if ((rijen === null || rijen.length === 0) && nieuw.length === 0) {
+  // R19/A-08: nieuw in de lopende maand (eerste kosten na de focusmaand). Het blad kent die maand niet;
+  // zonder dit zag je een campagne die in december startte alleen als "campagne-instelling gewijzigd".
+  const nieuwNa = [...new Set((campagnesNaFocus ?? []).map((n) => n.trim()).filter(Boolean))].filter((naam) => !kostenVoor(naam, blad.focusMaand));
+  if ((rijen === null || rijen.length === 0) && nieuw.length === 0 && nieuwNa.length === 0) {
     return nietBeoordeeld("wijzigingen", "A-08", "eigen wijzigingen niet te beoordelen",
       "De wijzigingsgeschiedenis is leeg of niet geladen (Google bewaart hooguit 30 dagen, en niet elke wijziging staat erin): geen conclusie dat er niets veranderde.");
   }
-  if (wijzigingen.length === 0 && nieuw.length === 0) {
+  if (wijzigingen.length === 0 && nieuw.length === 0 && nieuwNa.length === 0) {
     return {
       regel: "A-08", detector: "wijzigingen", uitkomst: "groen", label: "geen grote eigen wijzigingen in de geladen geschiedenis",
       toelichting: "Niet elke wijziging staat in de geschiedenis van Google; dit is geen bewijs dat er niets veranderde.", bewijs: [], zekerheid: "laag",
       gevolgen: { ...leeg(), verboden: ["geen_leerfase_claims"] },
     };
   }
-  const laatste = wijzigingen.map((w) => w.datum).sort().at(-1) ?? `${blad.focusMaand}-01`;
+  const laatste = wijzigingen.map((w) => w.datum).sort().at(-1) ?? (nieuwNa.length > 0 ? `${maandPlus(blad.focusMaand, 1)}-01` : `${blad.focusMaand}-01`);
   const verkeer = plusDagen(laatste, DREMPELS.evaluatieVerkeerDagen);
   const conversies = plusDagen(laatste, DREMPELS.evaluatieConversiesDagen);
   const pVerkeer = nieuwePeriode(`evaluatie van de laatste wijziging: verkeer vanaf ${datumTekst(verkeer)}, conversies vanaf ${datumTekst(conversies)}`);
-  const campagnes = [...new Set([...wijzigingen.map((w) => w.campagne).filter((c): c is string => !!c), ...nieuw])];
+  const campagnes = [...new Set([...wijzigingen.map((w) => w.campagne).filter((c): c is string => !!c), ...nieuw, ...nieuwNa])];
   const nogTeVroeg = vandaag < conversies;
   const auto = wijzigingen.some((w) => /Auto-Apply/.test(w.tekst));
   return {
     regel: "A-08", detector: "wijzigingen", uitkomst: "oranje",
     label: "recente eigen wijzigingen: evalueren, niet opnieuw adviseren",
-    toelichting: `${wijzigingen.slice(0, 6).map((w) => v(w.id)).join("; ")}.${nieuw.length > 0 ? ` Nieuw met kosten in ${maandTekst(blad.focusMaand)}: ${nieuw.slice(0, 4).map((n) => `"${n}"`).join(", ")}.` : ""} ${v(pVerkeer)}.`.trim(),
+    toelichting: `${wijzigingen.slice(0, 6).map((w) => v(w.id)).join("; ")}.${nieuw.length > 0 ? ` Nieuw met kosten in ${maandTekst(blad.focusMaand)}: ${nieuw.slice(0, 4).map((n) => `"${n}"`).join(", ")}.` : ""}${nieuwNa.length > 0 ? ` Nieuw met kosten na ${maandTekst(blad.focusMaand)} (de lopende maand): ${nieuwNa.slice(0, 4).map((n) => `"${n}"`).join(", ")}.` : ""} ${v(pVerkeer)}.`.trim(),
     bewijs: [...wijzigingen.slice(0, 6).map((w) => w.id), ...nieuwIds, pVerkeer], zekerheid: "middel", campagnes,
     gevolgen: {
       verboden: ["evalueer_niet_opnieuw_adviseren", "geen_leerfase_claims"],
@@ -710,20 +746,22 @@ export function stelDiagnoses(blad: FeitenBlad, ctx: DiagnoseContext): DiagnoseU
   };
   const wijzigingen = ctx.wijzigingen ? wijzigingsfeiten(ctx.wijzigingen) : [];
   const at = diagnoseAccounttype(blad, ctx);
-  const seizoen = diagnoseSeizoen(blad, nieuwePeriode);
+  const seizoen = diagnoseSeizoen(blad, nieuwePeriode, at.type);
   const wanneer = seizoen.naPiek ? `na de piek, vanaf ${seizoen.naPiek}` : "deze maand";
-  const meting = diagnoseMeting(blad, at.type, ctx, seizoen.naPiek ? `nalopen nu; de primaire acties wijzigen ${wanneer}` : "deze maand");
+  const breuk = diagnoseBreuk(blad);
+  const meting = diagnoseMeting(blad, at.type, ctx, seizoen.naPiek ? `nalopen nu; de primaire acties wijzigen ${wanneer}` : "deze maand",
+    breuk.some((d) => d.uitkomst === "rood"));
   const metingRood = meting.uitkomst === "rood";
   const leads = !!at.type?.leads;
   const concepten: Concept[] = [
     at.concept,
     meting,
-    ...diagnoseBreuk(blad),
+    ...breuk,
     seizoen.concept,
     diagnoseMix(blad),
     ...diagnoseAanbod(blad, seizoen.naPiek ? `nalopen nu, ingrijpen ${wanneer}` : "deze maand"),
     ...diagnoseBudget(blad, metingRood, leads, wanneer),
-    diagnoseWijzigingen(blad, ctx.wijzigingen, wijzigingen, ctx.vandaag, nieuwePeriode),
+    diagnoseWijzigingen(blad, ctx.wijzigingen, wijzigingen, ctx.vandaag, nieuwePeriode, ctx.campagnesNaFocus ?? null),
     ...diagnoseVerlies(blad, metingRood, leads, "deze maand"),
   ];
   // GO7: geen doel is geen "op schema".
@@ -768,6 +806,17 @@ export function marktBevestigd(diagnoses: readonly Diagnose[] | undefined): bool
   const lijst = diagnoses ?? [];
   if (lijst.some((d) => d.gevolgen.verboden.includes("geen_markt_zonder_typeontleding"))) return false;
   return lijst.some((d) => d.detector === "mix" && d.uitkomst === "groen");
+}
+
+/**
+ * Mag de sectorbenchmark mee (ontwerp 3.2: geen_sectorbenchmark)? Niet als de sector NIET is ingesteld
+ * en de meting rood is: dan is de sector afgeleid uit een accounttype dat zelf een aanname is, en de
+ * conversiekolom (leads en orders door elkaar) is niet te vergelijken met een sectortabel. Review B2:
+ * stap 1 kreeg stil "ecommerce_mid_ticket", stap 13 "hybrid", in dezelfde run.
+ */
+export function sectorbenchmarkToegestaan(opts: { sectorIngesteld: boolean; diagnoses: readonly Diagnose[] | undefined }): boolean {
+  if (opts.sectorIngesteld) return true;
+  return !(opts.diagnoses ?? []).some((d) => d.detector === "meting" && d.uitkomst === "rood");
 }
 
 export const UITKOMST_LABEL: Record<DiagnoseUitkomst, string> = { groen: "groen", oranje: "oranje", rood: "rood", niet_beoordeeld: "niet beoordeeld" };

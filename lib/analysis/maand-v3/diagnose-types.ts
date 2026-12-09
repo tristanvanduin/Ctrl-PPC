@@ -21,6 +21,7 @@ export type PoortRegelId =
   | "geen_woord_breuk"                  // A-02: "acuut", "breuk", "ingestort" zonder bevestigde breuk
   | "geen_markt_zonder_typeontleding"   // A-02/G-02: "de markt kromp" terwijl één type de daling draagt
   | "geen_roas_advies"                  // A-01: waardemeting rood
+  | "geen_roas_als_rendement"           // L-01, ontwerp 3.2: leads, ROAS is geen rendement
   | "geen_waardebieden_advies"          // A-01/A-06
   | "eerste_bevinding_is_meting"        // A-01
   | "zeg_kosten_per_lead"               // L-01
@@ -47,6 +48,8 @@ export interface KandidaatActie {
   /** 1 = eerst (meting), 2 = wat kosten maakt zonder te werken, 3 = de rest (ontwerp sectie 8). */
   prioriteit: 1 | 2 | 3;
   bewijs: string[];
+  /** Wie het doet; leeg is het bureau. */
+  wie?: string;
 }
 
 export interface Diagnose {

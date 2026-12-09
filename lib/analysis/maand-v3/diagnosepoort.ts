@@ -2,9 +2,13 @@
 // door. De cijferpoort (cijferpoort.ts) toetst getallen; deze poort toetst de beweringen ZONDER getal
 // die de run van 8 december droegen (review R6):
 //
-//   breuk_zonder_detector       "acuut", "breuk(lijn)", "ingestort", "crash" terwijl de breukdetector
-//                               (diagnose.ts, A-02) geen breuk bevestigt. 8 december: "is het account
-//                               acuut verlieslatend" bij een novembermaand op plaats 5 van 12 (#1, #2).
+//   breuk_zonder_detector       "acuut", "breuk(lijn)", "ingestort", "crash" (alle BREUKWOORDEN) terwijl
+//                               de breukdetector (diagnose.ts, A-02) geen breuk bevestigt. 8 december:
+//                               "is het account acuut verlieslatend" bij een novembermaand op plaats 5
+//                               van 12 (#1, #2). Twee uitzonderingen, elk met een detector die het draagt
+//                               (review B2): een zin over het AANBOD of over een campagne van een rode
+//                               aanboddiagnose (S-02, "de instorting van het Shopping-aanbod", #36, #74),
+//                               en een meetbreuk als vraag of vermoeden bij een rode meting (A-01).
 //   markt_zonder_typeontleding  "krimpende (zoek)markt", "de markt kromp" terwijl de mixdetector (G-02)
 //                               de verandering bij één campagnetype legt, of de aanboddetector (S-02)
 //                               een krimp in Shopping ziet die IS en budget niet verklaren (#0, #83).
@@ -19,7 +23,7 @@
 //
 // Zuiver en zonder IO. Getest in lib/analysis/maand-v3/__diagnosepoort_test.ts.
 
-import { claimtBreuk } from "@/lib/analysis/maandreeks";
+import { breukClaims, isOntkend, MEETBREUK } from "@/lib/analysis/maandreeks";
 import type { ParsedStepOutput } from "@/lib/analysis/monthly-structured";
 import { splitsZinnen } from "./cijferpoort";
 import { breukBevestigd, marktBevestigd } from "./diagnose";
@@ -34,26 +38,51 @@ export interface DiagnosePoortRapport {
 
 const MARKT = /(?:krimpende|dalende|slinkende|teruglopende)\s+(?:zoek)?markt|(?:zoek)?markt\s+(?:kromp|krimpt|daalde|daalt|zakte|loopt\s+terug)|markt(?:krimp|daling)|minder\s+(?:zoek)?vraag\s+in\s+de\s+markt|shrinking\s+market|market\s+(?:shrank|declined)/i;
 const LEERFASE = /terug\s+in\s+(?:de\s+)?leer(?:fase|status)|leer(?:fase|status)\s+(?:duurt|van)\s+(?:\d+|twee|drie|vier)\s+(?:tot|à|-)\s+(?:\d+|drie|vier|zes)\s+weken|(?:start|startte|triggert|triggerde)\s+(?:\w+\s+){0,3}(?:de\s+)?leer(?:fase|status)\s+(?:door|na)\s+(?:de\s+|een\s+)?budget/i;
-// Een ontkenning kort ervoor: "geen krimpende markt", "niet de markt", "zonder breuk".
-const ONTKEND = /\b(?:geen|niet|zonder|nooit)\b(?:\s+[^\s,;:]+){0,2}\s*$/i;
-
+// Een ontkenning kort ervoor ("geen krimpende markt", "niet de markt", "geen sprake van een breuk"):
+// dezelfde regel als voor de breuktaal (isOntkend in maandreeks.ts).
 function claimt(re: RegExp, zin: string): boolean {
   const m = re.exec(zin);
-  return !!m && !ONTKEND.test(zin.slice(0, m.index));
+  return !!m && !isOntkend(zin.slice(0, m.index));
 }
+
+// Een vraag of vermoeden, geen vaststelling: "wijst op een mogelijke meetbreuk", "is er een trackingbreuk?".
+const VERMOEDEN = /\?|\b(?:mogelijk(?:e|erwijs)?|vermoed\w*|wijst\s+op|wijzen\s+op|lijkt|lijken|kan\s+(?:\w+\s+){0,2}wijzen|waarschijnlijk|vragen|vraag|controleren|nagaan|nalopen|na\s+te\s+lopen|onderzoeken)\b/i;
+// Een zin over het aanbod zelf (de geschikte vertoningen), niet over het account.
+const AANBOD = /\baanbod\b|geschikte\s+vertoningen|veilingen\s+waarvoor/i;
 
 export interface PoortOordeel {
   breukToegestaan: boolean;
   marktToegestaan: boolean;
+  /** De meting is rood (A-01): een meetbreuk mag dan als vraag of vermoeden. */
+  metingRood?: boolean;
+  /** De campagnes van een rode aanboddiagnose (S-02): een instorting van hun aanbod mag genoemd. */
+  aanbodCampagnes?: readonly string[];
 }
 
 export function poortOordeel(diagnoses: readonly Diagnose[] | undefined): PoortOordeel {
-  return { breukToegestaan: breukBevestigd(diagnoses), marktToegestaan: marktBevestigd(diagnoses) };
+  const lijst = diagnoses ?? [];
+  return {
+    breukToegestaan: breukBevestigd(lijst),
+    marktToegestaan: marktBevestigd(lijst),
+    metingRood: lijst.some((d) => d.detector === "meting" && d.uitkomst === "rood"),
+    aanbodCampagnes: lijst.filter((d) => d.detector === "aanbod" && d.uitkomst === "rood").flatMap((d) => d.campagnes ?? []),
+  };
+}
+
+/** Draagt een detector dit breukwoord in deze zin, ook zonder bevestigde accountbreuk? */
+function breukwoordGedragen(woord: string, zin: string, oordeel: PoortOordeel): boolean {
+  if (oordeel.metingRood && MEETBREUK.test(woord) && VERMOEDEN.test(zin)) return true;
+  const aanbod = oordeel.aanbodCampagnes ?? [];
+  if (aanbod.length > 0 && !MEETBREUK.test(woord)) {
+    const laag = zin.toLowerCase();
+    if (AANBOD.test(zin) || aanbod.some((c) => laag.includes(c.toLowerCase()))) return true;
+  }
+  return false;
 }
 
 /** Welke regel een zin breekt, of null. */
 export function toetsZin(zin: string, oordeel: PoortOordeel): DiagnosePoortRegel | null {
-  if (!oordeel.breukToegestaan && claimtBreuk(zin)) return "breuk_zonder_detector";
+  if (!oordeel.breukToegestaan && breukClaims(zin).some((w) => !breukwoordGedragen(w, zin, oordeel))) return "breuk_zonder_detector";
   if (!oordeel.marktToegestaan && claimt(MARKT, zin)) return "markt_zonder_typeontleding";
   if (claimt(LEERFASE, zin)) return "leerfase_claim";
   return null;

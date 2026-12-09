@@ -41,6 +41,21 @@ console.log("accountstatus:");
   assert(leegAccount.dekking.opmerkingen.some((o) => o.includes("Geen accountrij")), "lege accountrij wordt benoemd");
 }
 
+console.log("geen doel ingesteld (GO7, #54; review B2):");
+{
+  // Niets ingesteld (bron "geen"): conversionsTarget is de prognose van de forecast, geen doel. Eerst
+  // stond dan "Account status: OP SCHEMA" in de bindende feiten, naast "Geen 'op schema'" in het doelenblok.
+  const geenDoel = computeDecisionRules(base({ currentAccount: { conversions: 101, cost: 5000, conversions_value: 4000 }, targets: { conversionsTarget: 90, doelIngesteld: false } }));
+  assert(geenDoel.accountStatus === "GEEN DOEL", "zonder doel: GEEN DOEL, niet OP SCHEMA tegen de prognose", geenDoel.accountStatus);
+  assert(!/Account status: OP SCHEMA/.test(geenDoel.bindingFacts) && /Account status: GEEN DOEL/.test(geenDoel.bindingFacts), "de bindende feiten zeggen GEEN DOEL", geenDoel.bindingFacts.split("\n").find((r) => r.startsWith("Account status")) ?? "");
+  assert(geenDoel.dekking.opmerkingen.some((o) => /prognose is een verwachting/.test(o)), "de dekking zegt waarom");
+  // Een ingesteld doel blijft getoetst; zonder de vlag het oude gedrag.
+  const metDoel = computeDecisionRules(base({ currentAccount: { conversions: 101, cost: 5000, conversions_value: 20000 }, targets: { conversionsTarget: 90, roasTarget: 3, doelIngesteld: true } }));
+  assert(metDoel.accountStatus === "OP SCHEMA", "met een ROAS-doel dat gehaald wordt: OP SCHEMA", metDoel.accountStatus);
+  const oud = computeDecisionRules(base({ currentAccount: { conversions: 101 }, targets: { conversionsTarget: 90 } }));
+  assert(oud.accountStatus === "OP SCHEMA", "zonder doelIngesteld: ongewijzigd");
+}
+
 console.log("volumedrempel:");
 {
   const klein = computeDecisionRules(base({

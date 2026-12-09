@@ -811,7 +811,7 @@ export function feitenbladSectie(regels: readonly string[]): string {
 export const DIAGNOSE_INSTRUCTIE = `## Diagnoses uit de data (kandidaten; kies en onderbouw)
 De code heeft de data getoetst aan vaste vakregels (accounttype, meting, breuk of schommeling, seizoen, mix per campagnetype, aanbod, budget, eigen wijzigingen, verliesposten). Elke diagnose heeft een id ({D2}), een oordeel en bewijs als feit-ids.
 1. Kies welke diagnoses deze maand verklaren en onderbouw ze met hun bewijs-ids. Verwerp je er een, zeg dan waarom. Verzin geen diagnose die hier niet staat; een vermoeden zonder bewijs is een vraag, geen bevinding.
-2. "Acuut", "breuk", "breuklijn", "ingestort" of "crash" alleen als de breukdiagnose rood is. Anders verwijdert de code de zin.
+2. Deze woorden (ook in een samenstelling zoals "ROAS-crash") alleen als de breukdiagnose rood is: acuut, acute, breuk, breuken, breuklijn, ingestort, instortte, instorting, ineenstorting, ingezakt, implodeerde, implosie, kelderde, crash, crashte, rendementsbreuk, meetbreuk, trendbreuk, databreuk, trackingbreuk, conversiebreuk, waardebreuk. Anders verwijdert de code de zin. Twee uitzonderingen: over het aanbod van een campagne met een rode aanboddiagnose (noem de campagne of "het aanbod"), en "meetbreuk", "trackingbreuk", "conversiebreuk", "waardebreuk" of "databreuk" bij een rode meting, maar alleen als vraag of vermoeden ("mogelijk", "wijst op", een vraag). Een ontkenning ("geen sprake van een breuk") mag altijd.
 3. "De markt" (krimpende markt, minder vraag) alleen als de mixdiagnose zegt dat de verandering breed is. Zit hij in één campagnetype, noem dan dat type.
 4. Een regel bij "verboden" of "verplicht" geldt voor je hele stap. Een AANNAME is niet bevestigd: noem haar als aanname, met de vraag erbij.
 5. "Niet beoordeeld" betekent: de data ontbreekt. Schrijf dan niet dat er niets aan de hand is.`;
@@ -836,6 +836,20 @@ export function verliestabelSectie(regels: readonly string[]): string {
  * een aanname uit de data met de vraag om bevestiging, er is geen doel en dus geen "op schema", en het
  * meetprofiel is onbekend. Nooit stil "E-commerce (ROAS-gestuurd)".
  */
+/**
+ * Het doelenblok met het accounttype als AANNAME (GO7). Niets ingesteld en geen doel: het hele blok van
+ * onbekendDoelenBlok. Anders (wel een rij in client_settings of doelen in client_targets, maar het
+ * accounttype niet echt ingesteld): alleen de regel Accounttype vervangen, en de regel Meetprofiel erbij
+ * als de conversieacties onbekend zijn. De rest van de ingestelde doelen blijft staan.
+ */
+export function doelenMetAanname(goalsSection: string, blok: string, opts: { heleBlok: boolean; meetprofielOnbekend: boolean }): string {
+  if (opts.heleBlok) return blok;
+  const regels = blok.split("\n").filter((r) => /^Accounttype:/.test(r) || (opts.meetprofielOnbekend && /^Meetprofiel:/.test(r)));
+  return /^Accounttype: .*$/m.test(goalsSection)
+    ? goalsSection.replace(/^Accounttype: .*$/m, regels.join("\n"))
+    : `${goalsSection}\n${regels.join("\n")}`;
+}
+
 export function onbekendDoelenBlok(opts: { accounttypeLabel: string | null; accounttypeId: string | null; metingId: string | null }): string {
   const type = opts.accounttypeLabel
     ? `Accounttype: NIET INGESTELD. Aanname uit de data: ${opts.accounttypeLabel}${opts.accounttypeId ? ` ({${opts.accounttypeId}})` : ""}. Noem het als aanname en vraag de klant om bevestiging.`

@@ -324,7 +324,11 @@ console.log("T11. De normbron komt uit de sectorbenchmark van dezelfde invoer");
   check("T11 maand", maand.includes("const normBron = bepaalNormBron({ sectorTabel: enrichment.sectorBenchmarks, sectorLabels: comparisonFacts?.benchmarkLabels.length ?? 0 });"));
   // De normtabel van de maand: dezelfde sector en rijen als de labels, alleen de normrijen.
   check("T11 maand normTabel", maand.includes("const normTabel = benchmarkSector ? formatSectorBenchmarkTabel(benchmarkSector, benchmarkRows, accountType, { alleenNorm: true }) : \"\";"));
-  check("T11 maand sector en rijen uit één lezing", maand.includes("const { sector: benchmarkSector, rijen: benchmarkRows } = await haalSectorBenchmarkRijen(supabase, accountType, clientId);"));
+  // Eén lezing (sectorKeuze), na de aanname van het accounttype; bij een rode meting zonder ingestelde
+  // sector geen sector en geen rijen (review B2, sectorbenchmarkToegestaan).
+  check("T11 maand sector en rijen uit één lezing", maand.includes("const sectorKeuze = await haalSectorBenchmarkRijen(supabase, accountType, clientId);")
+    && maand.includes("const { sector: benchmarkSector, rijen: benchmarkRows } = sectorBenchmarkMag ? sectorKeuze : { sector: null, rijen: [] };")
+    && (maand.match(/haalSectorBenchmarkRijen\(/g) ?? []).length === 1);
 }
 
 console.log(`\n${passed} geslaagd, ${failed} gefaald`);

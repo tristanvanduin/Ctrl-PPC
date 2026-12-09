@@ -77,7 +77,8 @@ export interface DecisionRulesDekking {
 }
 
 export interface DecisionRulesOutput {
-  accountStatus: "OP SCHEMA" | "NIET OP SCHEMA" | "KRITIEK";
+  /** "GEEN DOEL": geen CPA- of ROAS-doel van de klant ingesteld; een prognose is geen doel (GO7, #54). */
+  accountStatus: "OP SCHEMA" | "NIET OP SCHEMA" | "KRITIEK" | "GEEN DOEL";
   campaignDecisions: CampaignDecision[];
   geoDecisions: GeoDecision[];
   deviceDecisions: DeviceDecision[];
@@ -89,6 +90,12 @@ export interface DecisionRulesTargets {
   roasTarget?: number;
   cpaTarget?: number;
   conversionsTarget?: number;
+  /**
+   * Heeft de klant een doel ingesteld (CPA of ROAS, in client_targets, client_settings of
+   * sop_client_config)? false: geen oordeel "op schema" tegen de prognose (conversionsTarget is dan de
+   * verwachting van de forecast, geen doel), maar "GEEN DOEL". Weggelaten: het oude gedrag.
+   */
+  doelIngesteld?: boolean;
 }
 
 export interface DecisionRuleCampaignRow {
@@ -263,6 +270,13 @@ function computeAccountStatus(opts: {
   const roasPass = roasToetsbaar && (roas as number) >= roasTarget * 0.95;
   const cpaPass = cpaToetsbaar && (cpa as number) <= cpaTarget * 1.05;
   const geenToetsbareTarget = !roasToetsbaar && !cpaToetsbaar;
+  // GO7 (#54): zonder ingesteld doel is een prognose de enige maat, en die is een verwachting. Eerst
+  // stond dan "Account status: OP SCHEMA" onder "BINDENDE ACTIERICHTINGEN ... NIET wijzigen", in
+  // dezelfde prompt als "Geen 'op schema'" uit het doelenblok.
+  if (opts.targets.doelIngesteld === false && geenToetsbareTarget) {
+    opmerkingen.push("Geen doel ingesteld: de prognose is een verwachting, geen doel; geen oordeel 'op schema'");
+    return { status: "GEEN DOEL", opmerkingen };
+  }
 
   if (conversionPass && (roasPass || cpaPass || geenToetsbareTarget)) return { status: "OP SCHEMA", opmerkingen };
   if (conversionWarn) return { status: "NIET OP SCHEMA", opmerkingen };
@@ -556,7 +570,9 @@ function renderBindingFacts(output: DecisionRulesOutput, geoOpmerking: string | 
   const lines: string[] = [];
   lines.push("## BINDENDE ACTIERICHTINGEN (door data bepaald, NIET wijzigen)");
   lines.push("");
-  lines.push(`Account status: ${output.accountStatus}`);
+  lines.push(output.accountStatus === "GEEN DOEL"
+    ? "Account status: GEEN DOEL (er is geen CPA- of ROAS-doel ingesteld; schrijf geen \"op schema\" of \"niet op schema\" voor het account)"
+    : `Account status: ${output.accountStatus}`);
   lines.push("");
   lines.push("### Campagne-richtingen");
   const onderDrempel = new Set(dekking.campagnesOnderDrempel);
