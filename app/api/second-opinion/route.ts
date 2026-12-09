@@ -179,7 +179,7 @@ export async function POST(request: NextRequest) {
       file_id: fileId,
       error: result.error,
     };
-    // Venster, bronnen en volledigheid in de kolom `context` (migratie 128, NIET GEDRAAID). Zonder
+    // Venster, bronnen en volledigheid in de kolom `context` (migratie 128, GEDRAAID op 9 december 2026). Zonder
     // die kolom faalt deze update; dan dezelfde update zonder context, zodat de run gewoon opslaat.
     const metContext = await supabase.from("second_opinion_runs").update({ ...uitkomst, context: result.context ?? null }).eq("id", runId);
     if (metContext.error) {

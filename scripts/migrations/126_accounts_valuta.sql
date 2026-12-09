@@ -1,6 +1,6 @@
 -- 126: de valuta per klant (accounts.currency)
 --
--- STATUS: NIET GEDRAAID. Pas draaien met akkoord van de eigenaar.
+-- STATUS: GEDRAAID op 9 december 2026, met akkoord van de eigenaar.
 --
 -- Aanleiding (8 december 2026, eerste maandanalyse en Second Opinion op een echt account):
 -- Meubelvoorbeeld.com (gads-9990001234) rekent in USD, maar elk bedrag in de analyse, de audit en

@@ -8,7 +8,8 @@
 "external_id",
 "created_at",
 "is_primary",
-"sops_enabled"
+"sops_enabled",
+"currency"
 ],
 "ads_account_daily": [
 "client_id",
@@ -2494,7 +2495,8 @@
 "section_summaries",
 "pdf_storage_path",
 "file_id",
-"error"
+"error",
+"context"
 ],
 "sop_analysis_output": [
 "id",

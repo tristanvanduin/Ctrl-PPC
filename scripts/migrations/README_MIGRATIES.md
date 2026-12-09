@@ -111,12 +111,12 @@ registreert elke toegepaste migratie met checksum in schema_migrations.
   draait de code in de beperkte modus (niets onthouden, 's nachts niets toevoegen of markeren, de sync zoals nu); zie
   docs/google-accountkeuze.md. Na het draaien voegt de eerste run ook bij een bureau met bestaande Google-klanten de
   actieve accounts toe die nog geen klant zijn (geen overgang, besluit eigenaar 8 december 2026; kop van het bestand).
-- 126 accounts_valuta: NIET GEDRAAID (klaargezet 8 december 2026, kwaliteitsronde valuta). Voegt de nullable kolom
+- 126 accounts_valuta: GEDRAAID op 9 december 2026 (klaargezet 8 december 2026, kwaliteitsronde valuta). Voegt de nullable kolom
   `currency` (ISO-code van drie hoofdletters) toe aan accounts; de sync vult hem uit customer.currency_code. Zonder
   126 (of zolang de sync de kolom niet vulde) valt elke klant terug op het gedrag van vóór de valuta: euro, gelijk aan
   main (leesKlantValuta, VALUTA_TERUGVAL). Een dollaraccount staat dus pas in dollars na 126 plus een sync. Demo en
   toetsset blijven EUR. Draaien pas met akkoord van de eigenaar; daarna een sync.
-- 128 second_opinion_context: NIET GEDRAAID (klaargezet 8 december 2026, kwaliteitsronde Second Opinion). Voegt
+- 128 second_opinion_context: GEDRAAID op 9 december 2026 (klaargezet 8 december 2026, kwaliteitsronde Second Opinion). Voegt
   de nullable kolom `context` (jsonb) toe aan second_opinion_runs: venster, bronstatus en volledigheid van een run.
   Zonder 128 slaat de route de run op zonder context (tweede update), en mist alleen een later opnieuw gemaakte
   PDF de vensterregel. Draaien pas met akkoord van de eigenaar; terugdraaien staat in de kop.

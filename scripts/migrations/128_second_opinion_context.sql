@@ -1,6 +1,6 @@
 -- 128: second_opinion_runs.context: venster, bronstatus en volledigheid van een Second Opinion-run
 --
--- STATUS: NIET GEDRAAID (klaargezet 8 december 2026). Draaien pas met akkoord van de eigenaar.
+-- STATUS: GEDRAAID op 9 december 2026 (klaargezet 8 december 2026), met akkoord van de eigenaar.
 --
 -- Aanleiding: de audit van 8 december 2026 op Meubelvoorbeeld.com (gads-9990001234) ging over acht
 -- dagen van de lopende maand zonder dat te zeggen, en een 429 van de Google Ads API werd "Geen
