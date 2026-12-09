@@ -219,6 +219,7 @@ const SCHRIJVERS_SCHAKELTABELLEN: Record<string, Record<string, string>> = {
   accounts: {
     "app/api/tenancy/sop-dekking/route.ts": "de schrijfroute van sops_enabled; sopsSchakelBesluit vóór de update (T2c)",
     "lib/tenancy/google-accountkeuze.ts": "nieuwe klant of externe id vanuit de Google-accountkeuze, alleen het eigen bureau; sops_enabled altijd false",
+    "lib/tenancy/klant-valuta.ts": "bewaarKlantValuta: alleen de kolom currency (ISO-code uit customer.currency_code), vaste sleutel, vanuit de sync; geen schakelaar",
   },
   client_settings: {
     "app/api/admin/full-branding/route.ts": "de schrijfroute van full_branding_enabled; vereisPlatform eerst (T2a)",

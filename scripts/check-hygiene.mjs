@@ -32,6 +32,12 @@ const GEDEELD = {
   // kaartenrij bovenaan stond "ROAS 1.56" naast "€ 91.890", waar diezelfde punt het andere
   // betekende. Eén huis, zodat de volgende plek hem niet opnieuw verzint.
   formatRoas: "lib/forecast-format.ts",
+  // Bedragen in de valuta van de klant (8 december 2026): het euroteken stond hard op tientallen
+  // plekken, en een Amerikaans account kreeg zo € bij elk bedrag in de analyse, de audit en de PDF.
+  // Eén huis voor de opmaak en voor het omzetten van een euroteken, zodat de volgende plek niet
+  // opnieuw "EUR" aanneemt.
+  formatBedrag: "lib/format/bedrag.ts",
+  zetBedragtekensOm: "lib/format/bedrag.ts",
   // Er stonden twee sparklines, en ze verschilden op het enige punt dat telt: de basislijn. De ene
   // schaalde vanaf nul, de andere vanaf het laagste punt — dezelfde reeks is in de eerste een
   // rechte streep en in de tweede een steile klim. Nu één component waarin de aanroeper de

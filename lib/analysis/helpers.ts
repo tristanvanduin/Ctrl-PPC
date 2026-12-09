@@ -18,6 +18,7 @@ import { stapKeten, type StapInstelling } from "./model-registratie";
 import { legAanroepVast, lopendeVastlegging, type Controle } from "@/lib/eval/vastlegging";
 import { daysAgo, today } from "../reporting-date";
 import { externAccountId } from "@/lib/tenancy/klanten";
+import { zetBedragtekensOm, zetPromptInValuta } from "@/lib/format/bedrag";
 
 const SOP_OUTPUT_CONFLICT_COLUMNS = "client_id,sop_type,analysis_date,section";
 
@@ -335,8 +336,19 @@ export async function runStep(opts: {
    * standaard uit). Kiest geen model; zonder override of met de schakelaar uit verandert er niets.
    */
   stapInstelling?: StapInstelling;
+  /**
+   * De valuta van het account (lib/tenancy/klant-valuta.ts). Weggelaten of "EUR": alles byte-gelijk
+   * aan vroeger. Anders (ook null = onbekend) gaan de instructies en de invoer door
+   * zetPromptInValuta (eurodrempels eruit, valutablok erbij, € naar het eigen teken) en de uitvoer
+   * door zetBedragtekensOm, VOOR hij wordt opgeslagen: een maandanalyse van een dollaraccount
+   * schreef "€1.573" (8 december 2026).
+   */
+  valuta?: string | null;
 }): Promise<StepResult> {
-  const { supabase, apiKey, clientId, sopType, systemPrompt, userMessage, periodStart, periodEnd, stepNumber, stepName, jsonMode, jsonSchema } = opts;
+  const { supabase, apiKey, clientId, sopType, periodStart, periodEnd, stepNumber, stepName, jsonMode, jsonSchema } = opts;
+  const inValuta = opts.valuta === undefined ? opts : zetPromptInValuta(opts, opts.valuta);
+  const { systemPrompt, userMessage } = inValuta;
+  const naarValuta = (tekst: string) => (opts.valuta === undefined ? tekst : zetBedragtekensOm(tekst, opts.valuta));
   const analysisDate = today();
 
   // Vastleggen voor de proefbank: de VOLLEDIGE aanroep (ook schema, maxTokens, niveau en de
@@ -393,7 +405,7 @@ export async function runStep(opts: {
     period_start: periodStart,
     period_end: periodEnd,
     section: stepName,
-    output: response.output,
+    output: naarValuta(response.output),
     model_used: response.model,
     tokens_used: response.tokensUsed,
     step_number: stepNumber,
@@ -404,7 +416,7 @@ export async function runStep(opts: {
   return {
     stepNumber,
     stepName,
-    output: response.output,
+    output: naarValuta(response.output),
     model: response.model,
     tokensUsed: response.tokensUsed,
     saved: !error,

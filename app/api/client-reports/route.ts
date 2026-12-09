@@ -1,6 +1,8 @@
 import { NextRequest } from "next/server";
 import { getSupabase, getOpenRouterKey, fetchClientContext } from "@/lib/analysis/helpers";
 import { callNiveau } from "@/lib/analysis/llm-router";
+import { metValutateken, zetBedragtekensOmDiep } from "@/lib/format/bedrag";
+import { leesKlantValuta } from "@/lib/tenancy/klant-valuta";
 import { recordUsage, usageUitRespons } from "@/lib/analysis/o2-targets-cost";
 import { sectieTekst, type OntbrekendeTekst } from "@/lib/client-reports/sectie-tekst";
 import { sanitizeAllStrings } from "@/lib/analysis/sanitize";
@@ -92,6 +94,8 @@ interface ReportData {
   channelSections?: ChannelSection[];
   /** Secties waarvoor het model geen tekst leverde, met de reden. Zie lib/client-reports/sectie-tekst.ts. */
   ontbrekendeTekst?: OntbrekendeTekst[];
+  /** De valuta van de klant; de PDF leest hem (pdfPropsUitRapport). null = onbekend. */
+  valuta: string | null;
 }
 
 // ── Helpers ────────────────────────────────────────────────────────────────
@@ -246,6 +250,9 @@ export async function POST(request: NextRequest) {
     const lastMonthYear = Number(rapportMaand.slice(0, 4));
     const reportMonthLabel = MONTH_NAMES_FULL[lastMonth - 1];
     const reportMonthShort = MONTH_NAMES_SHORT[lastMonth - 1];
+    // De valuta van de klant (lib/tenancy/klant-valuta.ts): in de opsommingen voor het model, in het
+    // opgeslagen rapport en dus in de PDF. EUR: zoals altijd. Onbekend: geen valutateken.
+    const valuta = await leesKlantValuta(supabase, clientId);
 
     // Previous month (for MoM)
     const prevMonth = lastMonth === 1 ? 12 : lastMonth - 1;
@@ -427,7 +434,7 @@ export async function POST(request: NextRequest) {
 
     // Format bullets for LLM
     const fmt = (v: number, f: string) => {
-      if (f === "currency") return `€${new Intl.NumberFormat("nl-NL", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(v)}`;
+      if (f === "currency") return metValutateken(new Intl.NumberFormat("nl-NL", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(v), valuta);
       if (f === "percent") return `${v.toFixed(2)}%`;
       if (f === "decimal") return v.toFixed(2);
       return new Intl.NumberFormat("nl-NL").format(Math.round(v));
@@ -1041,7 +1048,8 @@ Retourneer ALLEEN valid JSON:
 
     // ── Build final report structure ─────────────────────────────
 
-    const reportData: ReportData = {
+    const reportData: ReportData = zetBedragtekensOmDiep<ReportData>({
+      valuta,
       title: `Maandrapportage ${reportMonthLabel} ${lastMonthYear} — ${clientName}`,
       reportMonth: reportMonthLabel,
       reportYear: lastMonthYear,
@@ -1054,7 +1062,7 @@ Retourneer ALLEEN valid JSON:
       countrySections: countrySections && countrySections.length > 0 ? countrySections : undefined,
       channelSections: channelSections && channelSections.length > 0 ? channelSections : undefined,
       ontbrekendeTekst: ontbrekendeTekst.length > 0 ? ontbrekendeTekst : undefined,
-    };
+    }, valuta);
 
     // ── Save to Supabase ─────────────────────────────────────────
 

@@ -106,11 +106,16 @@ import { magEigenIndeling } from "@/lib/chat/toegang";
 import { ALLE_KANALEN, type Kanaal } from "@/lib/kanalen/beschikbaar";
 import { formatCurrency, formatNumber, formatPercent } from "@/lib/forecast-format";
 import { safeDiv } from "@/lib/util/math";
+import { normaliseerValuta } from "@/lib/format/bedrag";
 
 // ── Typen van het rapport (verhuisd uit pdf-renderer.ts, ongewijzigd van vorm) ──
 
 export interface MP { month: string; value: number }
-export interface KpiCard { label: string; current: number; previous: number; changePct: number; yoyChangePct: number | null; format: "number" | "currency" | "percent" | "decimal" }
+export interface KpiCard {
+  label: string; current: number; previous: number; changePct: number; yoyChangePct: number | null; format: "number" | "currency" | "percent" | "decimal";
+  /** De valuta van een bedrag (format "currency"); zet de renderer uit ReportPdfProps.valuta. */
+  valuta?: string | null;
+}
 export interface MetricSection { id: string; label: string; heading: string; body: string; bullets: string[]; chartData: MP[]; chartData2?: MP[]; chartLabel: string; chartLabel2?: string; chartType: "bar" | "line"; chartType2?: "bar" | "line" }
 export interface CountrySection {
   countryCode: string;
@@ -141,6 +146,12 @@ export interface ReportPdfProps {
   zonderStandaardOmslagfoto?: boolean;
   /** Fase 6: welke takken in welke taal. Ontbreekt het, dan STANDAARD_OPBOUW (het rapport van altijd). */
   opbouw?: RapportOpbouw;
+  /**
+   * De valuta van de klant (lib/tenancy/klant-valuta.ts). Weggelaten: euro, zoals elk rapport tot
+   * 8 december 2026 gemaakt is (ook de opgeslagen rapporten zonder dit veld). null: onbekend, dan
+   * bedragen zonder valutateken. Elke andere: dat teken, ook in de tekst van het model.
+   */
+  valuta?: string | null;
 }
 
 /** Wat de opbouw van het rapport leest: alleen de secties, geen tekst van de omslag. */
@@ -536,5 +547,8 @@ export function pdfPropsUitRapport(p: {
     clientLogoUrl: p.clientLogoUrl,
     opbouw: p.opbouw,
     ...(p.bureauLogoUrl ? { zonderStandaardOmslagfoto: true } : {}),
+    // Alleen als het rapport een valuta draagt (gemaakt na 8 december 2026); een ouder rapport is in
+    // euro gemaakt en blijft gelijk aan de golden. null (onbekend) gaat mee: dan geen valutateken.
+    ...("valuta" in rd ? { valuta: normaliseerValuta(rd.valuta) } : {}),
   };
 }

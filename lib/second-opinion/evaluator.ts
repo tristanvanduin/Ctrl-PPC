@@ -56,11 +56,27 @@ import { today } from "../reporting-date";
 import { analyseerAssetdekking, TYPES } from "../pmax/assetdekking";
 import { externAccountId } from "@/lib/tenancy/klanten";
 import { credentialsVoorKlant } from "@/lib/tenancy/credentials";
+import { metValutateken } from "@/lib/format/bedrag";
+import { leesKlantValuta } from "@/lib/tenancy/klant-valuta";
+
+/**
+ * Een bedrag in de valuta van het account, afgerond op hele eenheden: "US$1041", met EUR "€1041"
+ * (byte-gelijk aan hoe de audit het altijd schreef) en onbekend "1041".
+ */
+function bedrag(ctx: Pick<AccountContext, "valuta">, waarde: number): string {
+  return metValutateken(Math.round(waarde), ctx.valuta ?? null);
+}
 
 // ── Account data context (loaded once per audit) ───────────────────────────
 
 interface AccountContext {
   clientId: string;
+  /**
+   * De valuta van het account (lib/tenancy/klant-valuta.ts), gezet in runSecondOpinionAudit. Hier
+   * stond overal een hard euroteken; een Amerikaanse prospect zag € in elk bedrag (8 december 2026).
+   * Onbekend of niet gezet: bedragen zonder valutateken.
+   */
+  valuta?: string | null;
   dataSource: "supabase" | "live_api" | "mixed";
   conversionActions: Array<{ id: string; name: string; category: string; includedInDashboard: boolean }>;
   kpiTargets: Record<string, unknown> | null;
@@ -558,12 +574,12 @@ const evaluators: Record<number, Evaluator> = {
     if (searchPartners.length > 0) {
       const spCost = searchPartners.reduce((s, n) => s + n.cost, 0);
       const spConv = searchPartners.reduce((s, n) => s + n.conversions, 0);
-      parts.push(`Zoekpartners: €${Math.round(spCost)} spend, ${Math.round(spConv)} conversies`);
+      parts.push(`Zoekpartners: ${bedrag(ctx, spCost)} spend, ${Math.round(spConv)} conversies`);
     }
     if (display.length > 0) {
       const dCost = display.reduce((s, n) => s + n.cost, 0);
       const dConv = display.reduce((s, n) => s + n.conversions, 0);
-      parts.push(`Display netwerk: €${Math.round(dCost)} spend, ${Math.round(dConv)} conversies`);
+      parts.push(`Display netwerk: ${bedrag(ctx, dCost)} spend, ${Math.round(dConv)} conversies`);
     }
     if (parts.length === 0) return { score: "Goed", comments: "Geen zoekpartners of display netwerken actief.", confidence: "high" };
     return { score: "Voldoende", comments: parts.join(". ") + ". Controleer of prestaties de kosten rechtvaardigen.", confidence: "medium" };
@@ -601,10 +617,10 @@ const evaluators: Record<number, Evaluator> = {
 
     // Build detailed comment
     const parts: string[] = [];
-    parts.push(`${totalTerms} zoektermen geanalyseerd (€${Math.round(totalCost)} totale spend).`);
-    if (zeroConv.length > 0) parts.push(`${zeroConv.length} termen zonder conversies (€${Math.round(zeroConvCost)} waste).`);
-    if (highCpa.length > 0) parts.push(`${highCpa.length} termen met CPA >${HIGH_CPA_MULTIPLE}x gemiddelde (€${Math.round(highCpaCost)} inefficient).`);
-    if (zeroValue.length > 0) parts.push(`${zeroValue.length} termen met conversies maar €0 omzet.`);
+    parts.push(`${totalTerms} zoektermen geanalyseerd (${bedrag(ctx, totalCost)} totale spend).`);
+    if (zeroConv.length > 0) parts.push(`${zeroConv.length} termen zonder conversies (${bedrag(ctx, zeroConvCost)} waste).`);
+    if (highCpa.length > 0) parts.push(`${highCpa.length} termen met CPA >${HIGH_CPA_MULTIPLE}x gemiddelde (${bedrag(ctx, highCpaCost)} inefficient).`);
+    if (zeroValue.length > 0) parts.push(`${zeroValue.length} termen met conversies maar ${bedrag(ctx, 0)} omzet.`);
     if (allWasteful > 0) parts.push(`Totaal: ${wastePercent}% van de spend is waste of inefficient.`);
     const comments = parts.join(" ");
 
@@ -909,8 +925,8 @@ const evaluators: Record<number, Evaluator> = {
     const zeroConv = ctx.assetGroups.filter((ag) => ag.conversions === 0 && ag.cost > 10);
     const wasteCost = zeroConv.reduce((s, ag) => s + ag.cost, 0);
     if (zeroConv.length === 0) return { score: "Goed", comments: `Alle ${ctx.assetGroups.length} asset groups leveren conversies.`, confidence: "high" };
-    if (zeroConv.length > 2 || wasteCost > 100) return { score: "Onvoldoende", comments: `${zeroConv.length} asset group(s) zonder conversies (€${Math.round(wasteCost)} waste): ${zeroConv.map((a) => a.asset_group_name).slice(0, 3).join(", ")}.`, confidence: "high" };
-    return { score: "Voldoende", comments: `${zeroConv.length} asset group(s) met spend maar 0 conversies. Kleine waste (€${Math.round(wasteCost)}).`, confidence: "medium" };
+    if (zeroConv.length > 2 || wasteCost > 100) return { score: "Onvoldoende", comments: `${zeroConv.length} asset group(s) zonder conversies (${bedrag(ctx, wasteCost)} waste): ${zeroConv.map((a) => a.asset_group_name).slice(0, 3).join(", ")}.`, confidence: "high" };
+    return { score: "Voldoende", comments: `${zeroConv.length} asset group(s) met spend maar 0 conversies. Kleine waste (${bedrag(ctx, wasteCost)}).`, confidence: "medium" };
   },
 
   // #48: Asset kwaliteit?
@@ -947,8 +963,8 @@ const evaluators: Record<number, Evaluator> = {
     const waste = ctx.pmaxPlacements.filter((p) => p.cost > PMAX_PLACEMENT_MIN_COST && p.conversions === 0);
     const wasteCost = waste.reduce((s, p) => s + p.cost, 0);
     if (waste.length === 0) return { score: "Goed", comments: `${ctx.pmaxPlacements.length} plaatsingen geanalyseerd, geen significant waste gevonden.`, confidence: "high" };
-    if (wasteCost > 100) return { score: "Onvoldoende", comments: `€${Math.round(wasteCost)} verspild op ${waste.length} plaatsing(en) zonder conversies. Top: ${waste.slice(0, 3).map((p) => p.placement).join(", ")}.`, confidence: "high" };
-    return { score: "Voldoende", comments: `${waste.length} plaatsing(en) met spend maar 0 conversies (€${Math.round(wasteCost)}). Beperkte waste.`, confidence: "medium" };
+    if (wasteCost > 100) return { score: "Onvoldoende", comments: `${bedrag(ctx, wasteCost)} verspild op ${waste.length} plaatsing(en) zonder conversies. Top: ${waste.slice(0, 3).map((p) => p.placement).join(", ")}.`, confidence: "high" };
+    return { score: "Voldoende", comments: `${waste.length} plaatsing(en) met spend maar 0 conversies (${bedrag(ctx, wasteCost)}). Beperkte waste.`, confidence: "medium" };
   },
 };
 
@@ -959,7 +975,7 @@ function evaluateProductPerformance(ctx: AccountContext): { score: AuditScore; c
   const concentration = totalCost > 0 ? Math.round((top10Cost / totalCost) * 100) : 0;
   const zeroConv = ctx.products.filter((p) => p.conversions === 0 && p.cost > 0);
   const wasteCost = zeroConv.reduce((s, p) => s + p.cost, 0);
-  const comments = `${ctx.products.length} producten. Top 10 = ${concentration}% van spend. ${zeroConv.length} producten met spend maar 0 conversies (€${Math.round(wasteCost)}).`;
+  const comments = `${ctx.products.length} producten. Top 10 = ${concentration}% van spend. ${zeroConv.length} producten met spend maar 0 conversies (${bedrag(ctx, wasteCost)}).`;
   if (concentration > 80 && zeroConv.length > 10) return { score: "Onvoldoende", comments, confidence: "high" };
   if (zeroConv.length > 5) return { score: "Voldoende", comments, confidence: "medium" };
   return { score: "Goed", comments, confidence: "medium" };
@@ -1027,7 +1043,7 @@ export async function runSecondOpinionAudit(
 ): Promise<Omit<SecondOpinionRun, "id" | "createdAt" | "pdfStoragePath" | "fileId">> {
   const template = getTemplateForMode(mode);
   await onPhase?.("fetch_account_context", "Auditcontext, benchmarks en accountdata ophalen...");
-  const ctx = await loadAccountContext(supabase, clientId);
+  const ctx: AccountContext = { ...(await loadAccountContext(supabase, clientId)), valuta: await leesKlantValuta(supabase, clientId) };
 
   await onPhase?.("evaluate_checks", `Auditchecks uitvoeren (${template.length} controlepunten)...`);
   const rows: AuditRowResult[] = template.map((row) => evaluateRow(row, ctx));

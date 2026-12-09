@@ -76,6 +76,8 @@ import { kanaalMaandDataOntbreekt } from "@/lib/analysis/kanaal-datapoort";
 import { canonicalizeFindings, clusterFindings, type CoverageDimension, type NormalizedFinding, type IssueCluster } from "@/lib/analysis/canonicalize";
 import { enforceSopCoverage, deriveDimensionAvailabilityFromClusters } from "@/lib/analysis/coverage-enforcer";
 import { buildStructuredMonthlyOutput, type ParsedStepOutput } from "@/lib/analysis/monthly-structured";
+import { metValutateken, zetBedragtekensOmDiep } from "@/lib/format/bedrag";
+import { leesKlantValuta } from "@/lib/tenancy/klant-valuta";
 import {
   accountRijenVoorVergelijking,
   buildPreparedContextRow,
@@ -2348,10 +2350,14 @@ export async function POST(request: NextRequest) {
     const configuredTargetsText = configuredBlock ? `\n\n${configuredBlock.text}` : "";
     if (configuredBlock?.anyImplausible) goalsTargetsImplausible = true;
 
+    // De valuta van het account (lib/tenancy/klant-valuta.ts): bedragen in de prompt, in de stappen
+    // (runStep via shared) en in het rapport. EUR: alles zoals het was. Onbekend: geen teken.
+    const valuta = await leesKlantValuta(supabase, clientId);
+
     // Format monthly targets from forecast engine
     const targetText = targetResult
       ? `\n\n## Maandtargets (berekend door forecast engine, zelfde als dashboard)
-${targetResult.monthlyExpected.map((t) => `- Maand ${t.month}: verwacht ${t.conversions} conversies, €${t.revenue} omzet, €${t.adSpend} spend`).join("\n")}
+${targetResult.monthlyExpected.map((t) => `- Maand ${t.month}: verwacht ${t.conversions} conversies, ${metValutateken(t.revenue, valuta)} omzet, ${metValutateken(t.adSpend, valuta)} spend`).join("\n")}
 Analyse maand: ${lastCompleteMonth} (${["Jan","Feb","Mrt","Apr","Mei","Jun","Jul","Aug","Sep","Okt","Nov","Dec"][lastCompleteMonth - 1]} ${analysisYear})
 Verwacht deze maand: ${targetResult.monthlyExpected[lastCompleteMonth - 1]?.conversions ?? "?"} conversies` + configuredTargetsText
       : configuredTargetsText;
@@ -2368,12 +2374,12 @@ Verwacht deze maand: ${targetResult.monthlyExpected[lastCompleteMonth - 1]?.conv
 
     const campaignMetaText = campaignMetaData.length > 0
       ? "\n\n## Campaign Metadata\n" + campaignMetaData.map((cm: Record<string, unknown>) =>
-          `- ${cm.campaign_name}: type=${cm.campaign_type}, bidding=${cm.bidding_strategy}, target=${cm.bidding_strategy_target}, budget=€${cm.budget_amount}/dag, status=${cm.serving_status}`
+          `- ${cm.campaign_name}: type=${cm.campaign_type}, bidding=${cm.bidding_strategy}, target=${cm.bidding_strategy_target}, budget=${metValutateken(String(cm.budget_amount), valuta)}/dag, status=${cm.serving_status}`
         ).join("\n")
         + (pausedCampaigns.length > 0 ? `\n\nBELANGRIJK: ${pausedCampaigns.length} campagne(s) zijn GEPAUZEERD of VERWIJDERD: ${pausedCampaigns.map((c: Record<string, unknown>) => c.campaign_name).join(", ")}. Doe GEEN aanbevelingen voor gepauzeerde/verwijderde campagnes. Vermeld ze alleen als historische context.` : "")
       : "";
 
-    const shared = { supabase, apiKey, clientId, sopType: "monthly", periodStart, periodEnd, runKey: jobId, channel: "google_ads", evalCapture, niveau: "midden" as const, jsonSchema: { name: "monthly_step_output", schema: buildStepOutputJsonSchema(googleAdsAdapter.issueClusters, googleAdsAdapter.entityTypes) } };
+    const shared = { supabase, apiKey, clientId, sopType: "monthly", periodStart, periodEnd, runKey: jobId, channel: "google_ads", evalCapture, niveau: "midden" as const, valuta, jsonSchema: { name: "monthly_step_output", schema: buildStepOutputJsonSchema(googleAdsAdapter.issueClusters, googleAdsAdapter.entityTypes) } };
     const steps: StepResult[] = [];
     const machineSteps: StepResult[] = [];
     const parsedSteps: ParsedStepOutput[] = [];
@@ -2947,7 +2953,7 @@ ${runningContext}`,
       const actionSummary = [
         "## Deel B dataset-samenvatting",
         `- Actiegerichte termen geselecteerd: ${actionRows.length}`,
-        `- Hoogste cost in set: €${actionRows[0]?.cost?.toFixed(2) ?? "0.00"}`,
+        `- Hoogste cost in set: ${metValutateken(actionRows[0]?.cost?.toFixed(2) ?? "0.00", valuta)}`,
         `- Focus: uitsluitingen, modifier-acties, routing en LP/feed checks`,
       ].join("\n");
       const priorStepConclusion = conclusions.at(-1);
@@ -3606,6 +3612,10 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
       acceptance: acceptanceReport,
     });
 
+    // De code schrijft hier en daar zelf nog een euroteken (monthly-structured.ts); in een ander
+    // account wordt dat het eigen teken, overal in de uitvoer (rapport, bevindingen, taken).
+    Object.assign(structured, zetBedragtekensOmDiep({ ...structured }, valuta));
+    curatedFindings.splice(0, curatedFindings.length, ...zetBedragtekensOmDiep(curatedFindings, valuta));
     const fullOutput = sanitizeOutput(structured.deliverable_markdown);
 
     await updateProgressPhase(supabase, {

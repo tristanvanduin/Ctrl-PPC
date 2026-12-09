@@ -7,6 +7,7 @@
 // hier samen — één definitie per metriek.
 
 import type { BudgetRecommendation, ForecastMetric } from "./forecast";
+import { formatBedrag } from "./format/bedrag";
 
 export const METRIC_LABELS: Record<ForecastMetric, string> = {
   conversions: "Conversies",
@@ -19,13 +20,13 @@ export function formatNumber(v: number): string {
   return new Intl.NumberFormat("nl-NL").format(Math.round(v));
 }
 
+/**
+ * Een bedrag in euro zonder decimalen, zoals de dashboards het altijd toonden. Eén argument met
+ * opzet: dit gaat als callback de grafieken in (`format={formatCurrency}`), en een tweede argument
+ * zou daar de index worden. Een bedrag in de valuta van de klant: formatBedrag (lib/format/bedrag.ts).
+ */
 export function formatCurrency(v: number): string {
-  return new Intl.NumberFormat("nl-NL", {
-    style: "currency",
-    currency: "EUR",
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 0,
-  }).format(v);
+  return formatBedrag(v, "EUR");
 }
 
 /**

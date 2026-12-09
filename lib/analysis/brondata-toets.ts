@@ -42,6 +42,8 @@
 // tegen geconstrueerde brondata, en de detectiekracht op een weekly van realistische omvang) en
 // lib/analysis/__cijferpoort_nl_test.ts (het lezen van nl-NL-getallen en de bedragpatronen).
 
+import { BEDRAGTEKEN_BRON, BEDRAGWOORD_NA_BRON } from "@/lib/format/bedrag";
+
 export type CijferSoort = "bedrag" | "percentage" | "aantal";
 
 export interface GelezenGetal {
@@ -140,15 +142,16 @@ const TELWOORDEN = "klikken|kliks|clicks|conversies|conversions|impressies|impre
 const METRIEK_BEDRAG = "CPA|CPC|CPM|CPL";
 const METRIEK_AANTAL = "ROAS";
 const METRIEK_PROCENT = "CTR|CVR";
-const NA_METRIEK = String.raw`[^\d€%\n.;]{0,14}?(?<![\d.,\-])(${NUM})(?![\d.,]*\s?(?:%|€|euro))`;
+const NA_METRIEK = String.raw`[^\d€$£%\n.;]{0,14}?(?<![\d.,\-])(${NUM})(?![\d.,]*\s?(?:%|${BEDRAGWOORD_NA_BRON}))`;
 
 interface Patroon { soort: CijferSoort; re: RegExp; getal: number; mult?: number }
 
 // Volgorde telt: een bedrag gaat voor, zodat "CPA € 39,29" niet ook als metriekwaarde telt.
 const PATRONEN: Patroon[] = [
-  { soort: "bedrag", re: new RegExp(String.raw`(?:€|\bEUR\b)\s?([-−]?(?:${NUM_SP}))(?:,[-–])?${MULT}`, "gi"), getal: 1, mult: 2 },
+  // Elk valutateken, niet alleen €: een dollaraccount schrijft "US$ 1.573" (lib/format/bedrag.ts).
+  { soort: "bedrag", re: new RegExp(String.raw`${BEDRAGTEKEN_BRON}\s?([-−]?(?:${NUM_SP}))(?:,[-–])?${MULT}`, "gi"), getal: 1, mult: 2 },
   // "1650 euro", "2.400,- euro", "2.400,-": de ,- is in een Nederlandse tekst altijd geld.
-  { soort: "bedrag", re: new RegExp(String.raw`(?<![\d.,])([-−]?(?:${NUM_SP}))${MULT}\s?(?:,[-–]\s?)?(?:euro\b|EUR\b|€)`, "gi"), getal: 1, mult: 2 },
+  { soort: "bedrag", re: new RegExp(String.raw`(?<![\d.,])([-−]?(?:${NUM_SP}))${MULT}\s?(?:,[-–]\s?)?${BEDRAGWOORD_NA_BRON}`, "gi"), getal: 1, mult: 2 },
   { soort: "bedrag", re: new RegExp(String.raw`(?<![\d.,])([-−]?(?:${NUM_SP})),[-–](?![\d])`, "gi"), getal: 1 },
   { soort: "percentage", re: new RegExp(String.raw`(?<![\d.,])([-+−]?(?:${NUM}))\s?(?:%|procent\b|procentpunt\b)`, "gi"), getal: 1 },
   { soort: "aantal", re: new RegExp(String.raw`(?<![\d.,\-])(${NUM})${MULT}\s+(?:${TELWOORDEN})\b`, "gi"), getal: 1, mult: 2 },
@@ -160,7 +163,7 @@ const PATRONEN: Patroon[] = [
 // Het andere eind van een bereik: "€ 1.650 tot 2.400", "€ 1.650-2.400" en "10 tot 15%". Zonder
 // deze stap werd alleen het getal met het teken getoetst, en kon het andere alles zijn.
 const BEREIK = String.raw`\s?(?:-|–|—|tot(?: en met)?|t\/m|à)\s?`;
-const BEREIK_NA = new RegExp(String.raw`^${BEREIK}(?:€\s?)?(${NUM_SP})(?:,[-–])?${MULT}`, "i");
+const BEREIK_NA = new RegExp(String.raw`^${BEREIK}(?:${BEDRAGTEKEN_BRON}\s?)?(${NUM_SP})(?:,[-–])?${MULT}`, "i");
 const BEREIK_VOOR = new RegExp(String.raw`(?<![\d.,])(${NUM})${BEREIK}$`, "i");
 
 interface RuwCijfer { soort: CijferSoort; getal: GelezenGetal; tekst: string; start: number; eind: number }
@@ -260,7 +263,7 @@ const ID_KOLOM = /(^id$|_id$|^id_|_ids$|uuid|resource_name)/i;
 
 // Een regel door code geschreven tekst die over geld gaat: de getallen erin tellen ook als
 // bedrag ("CPA-doel: 45" zonder euroteken in de doelensectie).
-const GELDREGEL = /(€|\beuro\b|\bEUR\b|\bcpa\b|\bcpc\b|\bcpm\b|\bcpl\b|kosten|budget|omzet|spend|\bcost|waarde|\bbod\b|\bbid\b|uitgave)/i;
+const GELDREGEL = /(€|\$|£|\beuro\b|\bEUR\b|\bUSD\b|\bGBP\b|\bcpa\b|\bcpc\b|\bcpm\b|\bcpl\b|kosten|budget|omzet|spend|\bcost|waarde|\bbod\b|\bbid\b|uitgave)/i;
 
 interface Verzameling { aantallen: number[]; bedragen: number[]; procenten: number[] }
 
