@@ -3292,6 +3292,7 @@ ${adgroupSection}`);
         shoppingKosten: shopping.shopping,
         totaleKosten: shopping.totaal,
         ophalenMislukt: productOphalenMislukt(enrichment.dimensionProfile?.dimensions),
+        valuta,
       });
       const productFallbackOutput = JSON.stringify({
         narrative: productFallback.narrative,
@@ -3649,7 +3650,7 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
     // en de keuring van de tekst zoals de lezer hem krijgt (AC-21).
     const legeStappen = googleNarrativeSteps.filter((step) => step.model === "runtime-fallback").map((step) => ({ nummer: step.stepNumber, naam: step.stepName }));
     const targetsIngesteld = Object.keys(configuredTargets).length > 0 || Boolean(clientCtx.goalsConfig);
-    const samenvatting = bouwSamenvatting({ maandreeks, types: typeYoy, aanbevelingen: structured.final_sop.recommendations, stappenZonderData: legeStappen });
+    const samenvatting = bouwSamenvatting({ maandreeks, types: typeYoy, aanbevelingen: structured.final_sop.recommendations, stappenZonderData: legeStappen, valuta });
     const nabewerking = { targetsIngesteld, weekdataPerEntiteit: false };
     structured.deliverable_markdown = nabewerkMaandrapport(
       [googleDekking, samenvatting, structured.deliverable_markdown].filter(Boolean).join("\n\n"),

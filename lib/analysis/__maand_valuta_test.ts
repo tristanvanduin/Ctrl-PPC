@@ -11,7 +11,9 @@
 //      voor een euroklant (de demo) dezelfde aanroep, byte voor byte;
 //   2. de sectorbenchmarks in euro (CPA, CPC) vallen weg voor een ander of onbekend account, en
 //      blijven voor de demo;
-//   3. de maandroute geeft de valuta door en zet geen vast euroteken meer in zijn eigen invoer.
+//   3. de maandroute geeft de valuta door en zet geen vast euroteken meer in zijn eigen invoer;
+//   4. wat het maandspoor (claude/kwaliteit-maand) zelf aan bedragen schrijft, de samenvatting
+//      bovenaan en de tekst van stap 6 zonder productdata, staat in de valuta van het account.
 
 import { readFileSync } from "node:fs";
 import { FakeSupabase } from "../decision/__fake_supabase";
@@ -22,6 +24,9 @@ import { buildMonthlyStepPrompt } from "../prompts/sop-prompts";
 import { MONTHLY_V2_STEP_INSTRUCTIONS } from "../prompts/monthly-v2";
 import { zetPromptInValuta } from "../format/bedrag";
 import { leesCijfers } from "./brondata-toets";
+import { analyseerMaandreeks } from "./maandreeks";
+import { bouwSamenvatting } from "./maandrapport";
+import { stap6ZonderData } from "./maand-dekking";
 
 let passed = 0, failed = 0;
 const check = (name: string, cond: boolean, detail = "") => {
@@ -170,6 +175,35 @@ async function main() {
     check("het rapport en de bevindingen gaan door zetBedragtekensOmDiep voor ze worden opgeslagen",
       route.indexOf("zetBedragtekensOmDiep({ ...structured }, valuta)") > 0
       && route.indexOf("zetBedragtekensOmDiep({ ...structured }, valuta)") < route.indexOf("const fullOutput = sanitizeOutput(structured.deliverable_markdown);"));
+  }
+
+  console.log("5. De samenvatting en stap 6 van het maandspoor: bedragen in de valuta van het account");
+  {
+    // ads_account_monthly van Meubelvoorbeeld.com, oktober en november 2026; de Shopping-spend van
+    // november (4.782 van 28.758, 16,6%) uit de run van 8 december.
+    const reeks = analyseerMaandreeks([
+      { month: "2026-10-01", cost: 28217.45, conversions: 69.82, conversions_value: 87691.6 },
+      { month: "2026-11-01", cost: 28758.1, conversions: 80.59, conversions_value: 3860.86 },
+    ], "2026-11");
+    const samenvatting = (valuta: string | null) => bouwSamenvatting({ maandreeks: reeks, aanbevelingen: [], stappenZonderData: [], valuta });
+    const usd = samenvatting("USD");
+    check("samenvatting USD: kosten en waarde in dollars", usd.includes("kosten US$28.758") && usd.includes("conversiewaarde US$3.861"), usd);
+    check("samenvatting USD: geen €", !usd.includes("€"), usd);
+    const eur = samenvatting("EUR");
+    check("samenvatting EUR: met het euroteken", eur.includes("kosten €28.758"), eur);
+    const onbekend = samenvatting(null);
+    check("samenvatting onbekend: geen teken, wel de zin over de valuta van het account",
+      !/[€$]/.test(onbekend) && onbekend.includes("kosten 28.758") && onbekend.includes("(bedragen in de valuta van het account)"), onbekend);
+
+    const stap6 = (valuta: string | null) => stap6ZonderData({ shoppingKosten: 4781.8, totaleKosten: 28758.1, valuta });
+    const s6 = stap6("USD");
+    check("stap 6 USD: de Shopping-spend in dollars", s6.narrative.includes("met US$4.782 spend (16,6%") && s6.log_entries[0].includes("(US$4.782)"), s6.narrative);
+    check("stap 6 onbekend: zonder teken", stap6(null).narrative.includes("met 4.782 spend") && !/[€$]/.test(JSON.stringify(stap6(null))));
+
+    const route = readFileSync("app/api/analysis/monthly/route.ts", "utf8");
+    check("de route geeft de valuta aan de samenvatting", /bouwSamenvatting\(\{[^\n]*\bvaluta\b[^\n]*\}\)/.test(route));
+    const fallback = route.slice(route.indexOf("const productFallback = buildStep6NoDataFallback({"));
+    check("de route geeft de valuta aan stap 6 zonder productdata", /^[^]*?\bvaluta,\s*\}\);/.test(fallback.slice(0, 400)), fallback.slice(0, 400));
   }
 
   console.log(`\n${passed} geslaagd, ${failed} gefaald`);

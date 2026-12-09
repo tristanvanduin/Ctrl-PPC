@@ -11,6 +11,7 @@
 // (ophalen mislukt met een 400) of de checkout-funnel.
 
 import { safeDiv } from "@/lib/util/math";
+import { metValutateken } from "@/lib/format/bedrag";
 
 const nl = (v: number, dec = 0): string =>
   new Intl.NumberFormat("nl-NL", { minimumFractionDigits: dec, maximumFractionDigits: dec }).format(v);
@@ -21,6 +22,8 @@ export interface Stap6Invoer {
   totaleKosten: number;
   /** De productsync meldde een ophaalfout (ads_dimension_availability.notes). */
   ophalenMislukt?: boolean;
+  /** De valuta van het account (leesKlantValuta); onbekend of niet meegegeven: zonder teken. */
+  valuta?: string | null;
 }
 
 export interface Stap6Tekst {
@@ -41,11 +44,12 @@ export function stap6ZonderData(invoer: Stap6Invoer): Stap6Tekst {
   const aandeel = safeDiv(invoer.shoppingKosten, invoer.totaleKosten);
   if (invoer.shoppingKosten > 0 && aandeel != null) {
     const pct = nl(aandeel * 100, 1);
+    const kosten = metValutateken(nl(invoer.shoppingKosten), invoer.valuta);
     const reden = invoer.ophalenMislukt ? "het ophalen van de productdata mislukte in onze sync" : "onze sync leverde geen productrijen";
     return {
-      narrative: `Shopping- en PMax-campagnes draaiden deze maand met ${nl(invoer.shoppingKosten)} spend (${pct}% van het totaal), maar ${reden}. Dat ${pct}% van de spend is daarom niet op productniveau bekeken. Dit is een datagat aan onze kant, geen fout in het account.`,
+      narrative: `Shopping- en PMax-campagnes draaiden deze maand met ${kosten} spend (${pct}% van het totaal), maar ${reden}. Dat ${pct}% van de spend is daarom niet op productniveau bekeken. Dit is een datagat aan onze kant, geen fout in het account.`,
       log_entries: [
-        `Productniveau niet bekeken: ${pct}% van de spend (${nl(invoer.shoppingKosten)}) zit in Shopping/PMax, en ${reden}.`,
+        `Productniveau niet bekeken: ${pct}% van de spend (${kosten}) zit in Shopping/PMax, en ${reden}.`,
       ],
       actie: "Loop de productsync na (shopping_performance_view) en draai stap 6 opnieuw zodra er productrijen zijn",
       campagne: "Productsync",

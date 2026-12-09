@@ -25,11 +25,13 @@
 // De nabewerking repareert wat de code zelf kan repareren (target -> verwachting zonder ingestelde
 // doelen, weekclaims zonder weekdata); de keuring blokkeert wat dan nog overblijft.
 //
-// Geen valutateken: de opmaak van bedragen is van het valutaspoor.
+// Bedragen in de valuta van het account via metValutateken (lib/format/bedrag.ts): "US$28.758" bij
+// Meubelvoorbeeld.com, "€28.758" bij een euroklant, en zonder teken als de valuta onbekend is.
 
 import type { MaandreeksAnalyse, TypeYoy } from "@/lib/analysis/maandreeks";
 import { vindOnterechteBreuktaal } from "@/lib/analysis/maandreeks";
 import { bevatWeekclaim, zonderWeekclaim } from "@/lib/analysis/maand-segmenten";
+import { metValutateken, normaliseerValuta } from "@/lib/format/bedrag";
 
 export const SAMENVATTING_KOP = "## Samenvatting";
 export const MAX_SAMENVATTING_REGELS = 10;
@@ -43,6 +45,11 @@ export interface SamenvattingInvoer {
   types?: readonly TypeYoy[];
   aanbevelingen: ReadonlyArray<{ handeling: string; object: string }>;
   stappenZonderData: ReadonlyArray<{ nummer: number; naam: string }>;
+  /**
+   * De valuta van het account (leesKlantValuta). Onbekend of niet meegegeven: bedragen zonder teken,
+   * met de zin dat ze in de valuta van het account staan. Nooit een geraden euroteken.
+   */
+  valuta?: string | null;
 }
 
 /** Hooguit tien regels, alleen uit berekende cijfers en de eindaanbevelingen. */
@@ -50,7 +57,10 @@ export function bouwSamenvatting(invoer: SamenvattingInvoer): string {
   const regels: string[] = [];
   const a = invoer.maandreeks;
   if (a?.focus) {
-    regels.push(`- ${a.focusMaand}: kosten ${nl(a.focus.kosten)}, ${nl(a.focus.conversies, 1)} conversies, conversiewaarde ${nl(a.focus.waarde)}, ROAS ${nl(a.focus.roas, 2)} (bedragen in de valuta van het account).`);
+    const valuta = normaliseerValuta(invoer.valuta);
+    const geld = (v: number | null | undefined) => (v == null ? "n.v.t." : metValutateken(nl(v), valuta));
+    const valutaZin = valuta ? "" : " (bedragen in de valuta van het account)";
+    regels.push(`- ${a.focusMaand}: kosten ${geld(a.focus.kosten)}, ${nl(a.focus.conversies, 1)} conversies, conversiewaarde ${geld(a.focus.waarde)}, ROAS ${nl(a.focus.roas, 2)}${valutaZin}.`);
     const s = a.spreiding.roas;
     if (s) {
       regels.push(`- ROAS ${a.buiten.roas ? "valt BUITEN" : "valt binnen"} de spreiding van de ${s.maanden} maanden ervoor (${nl(s.laagste, 2)} tot ${nl(s.hoogste, 2)}, mediaan ${nl(s.mediaan, 2)}).`);
