@@ -139,7 +139,7 @@ registreert elke toegepaste migratie met checksum in schema_migrations.
   Zonder 129 leest de maandanalyse een lege lijst (logregel) en werkt hij zoals vóór de klantfeiten. Privacy: 2.1, 2.3 en 7
   in beide talen. Volgorde met de deploy: geen (zonder code blijft de tabel ongelezen). Na het draaien: schemafoto verversen
   en klantfeiten uit KLAARGEZET in scripts/check-datagrond.mjs halen.
-- 133 uitsluitingen_inventaris: NIET GEDRAAID (klaargezet 9 december 2026, blok C4 van de maandanalyse). Eén leesfunctie
+- 133 uitsluitingen_inventaris: GEDRAAID op 9 december 2026 (klaargezet 9 december 2026, blok C4 van de maandanalyse). Eén leesfunctie
   (alleen service_role) die de uitsluitingen van de actieve campagnes telt: per niveau en matchtype, uniek, lijsten, dubbel
   met een lijst en conflicten met eigen zoekwoorden (na te kijken). Zonder 133 telt de maandroute alleen per niveau en
   matchtype, en zijn de rest onbekend. Volgorde met de deploy: geen. Draaien pas met akkoord van de eigenaar.

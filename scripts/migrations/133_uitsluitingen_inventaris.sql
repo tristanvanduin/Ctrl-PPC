@@ -1,6 +1,7 @@
 -- 133_uitsluitingen_inventaris.sql
 --
--- STATUS: NIET GEDRAAID. Klaargezet op 9 december 2026 bij blok C4 van de maandanalyse (de inventaris van
+-- STATUS: GEDRAAID op 9 december 2026 (akkoord eigenaar; uitvoerrecht alleen service_role, gecontroleerd).
+-- Oorspronkelijk: Klaargezet op 9 december 2026 bij blok C4 van de maandanalyse (de inventaris van
 -- de uitsluitingen; lib/analysis/uitsluitingen-telling.ts). Draaien pas met akkoord van de eigenaar:
 --   node scripts/supabase-sql.mjs --file scripts/migrations/133_uitsluitingen_inventaris.sql
 -- Het nummer: 127 en 129 tot en met 132 zijn in het ontwerp van fase 1 al vergeven (conversieacties,
