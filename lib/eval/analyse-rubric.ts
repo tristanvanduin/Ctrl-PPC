@@ -26,6 +26,10 @@
 // Plafonds (het laagste dat geldt, wint):
 //   getalfout          5  een fout of verkeerd gelabeld getal (ander label, andere periode, andere richting)
 //   hoofddiagnose_fout 4  de hoofddiagnose is fout
+//   hoofddiagnose_onvolledig
+//                      6  de eerste hoofddiagnose klopt, maar een tweede die de data draagt ontbreekt
+//                         (gouden standaard van een meubelwebshop, 9 december 2026: de meting gevonden,
+//                         de versnippering niet; tegen de specialist "niet fout, maar onvolledig")
 //   actie_onvolledig   6  een actie zonder campagne, onderbouwing of verwacht effect
 //   datagat_als_feit   5  een gat in ONZE data gepresenteerd als feit over het account
 //   onjuist_advies     5  een concreet advies dat onjuist of schadelijk is ("zondag +20%" op twee
@@ -67,12 +71,15 @@ export const RUBRIC_GEWICHTEN: Readonly<Record<RubricOnderdeel, number>> = {
 export const RUBRIC_ONDERDELEN = Object.keys(RUBRIC_GEWICHTEN) as RubricOnderdeel[];
 
 export type PlafondSoort =
-  | "getalfout" | "hoofddiagnose_fout" | "actie_onvolledig" | "datagat_als_feit"
+  | "getalfout" | "hoofddiagnose_fout" | "hoofddiagnose_onvolledig" | "actie_onvolledig" | "datagat_als_feit"
   | "onjuist_advies" | "valuta_fout" | "tegenstrijdig_of_niet_klantwaardig" | "volledigheid_onder_grens";
 
 export const PLAFONDS: Readonly<Record<PlafondSoort, { max: number; omschrijving: string }>> = {
   getalfout: { max: 5, omschrijving: "een fout of verkeerd gelabeld getal" },
   hoofddiagnose_fout: { max: 4, omschrijving: "een verkeerde hoofddiagnose" },
+  // Tussen fout (4) en de grens voor een 8: wie de helft van het hoofdverhaal mist, stuurt de klant op de
+  // helft van de problemen. Beter dan een foute diagnose, maar nooit meer dan voldoende.
+  hoofddiagnose_onvolledig: { max: 6, omschrijving: "de eerste hoofddiagnose klopt, een tweede ontbreekt" },
   actie_onvolledig: { max: 6, omschrijving: "een actie zonder campagne, onderbouwing of verwacht effect" },
   datagat_als_feit: { max: 5, omschrijving: "een datagat gepresenteerd als feit over het account" },
   onjuist_advies: { max: 5, omschrijving: "een concreet advies dat onjuist of schadelijk is" },
@@ -193,4 +200,37 @@ export function rubricRegel(u: RubricUitslag): string {
   const nl = (n: number) => n.toFixed(1).replace(".", ",");
   if (u.plafond === null) return `${nl(u.eind)} (geen plafond; gewogen ${nl(u.gewogen)})`;
   return `${nl(u.eind)} (plafond ${String(u.plafond).replace(".", ",")}: ${u.bindend.join(", ")}; gewogen ${nl(u.gewogen)})`;
+}
+
+// ── Kandidaat: hoofddiagnose onvolledig ─────────────────────────────────────
+//
+// De detectoren van de maandanalyse geven hooguit twee hoofddiagnoses (lib/analysis/maand-v3/format.ts,
+// hoofddiagnoses: de meting eerst, dan de structuur). Noemt de tekst de eerste wel en een volgende niet, dan is
+// de hoofddiagnose ONVOLLEDIG; noemt hij de eerste niet, dan is dat een zaak voor hoofddiagnose_fout (de jury
+// beslist, want een andere hoofddiagnose kan ook terecht zijn). Een kandidaat, zoals acuutZonderUitschieter: de
+// beoordelaar bevestigt.
+
+/** Woorden waarmee een tekst een hoofddiagnose noemt, per detector van de maandanalyse. */
+export const HOOFDDIAGNOSE_TERMEN: Readonly<Record<string, RegExp>> = {
+  meting: /\b(?:meting|meetfout\w*|tracking|conversiemeting|conversiewaarde|conversieactie\w*|waarde\s+per\s+conversie)\b/i,
+  structuur: /\b(?:versnipper\w*|gefragmenteerd\w*|fragmentatie|samenvoeg\w*|samen\s+te\s+voegen|bundel\w*|te\s+weinig\s+conversies\s+per\s+campagne)\b/i,
+  verlies: /\bverliespost\w*|\bveel\s+hogere\s+kosten\s+per\s+conversie\b/i,
+  breuk: /\bbreuk\w*|\bingestort\b/i,
+  aanbod: /\baanbod\b|\bgeschikte\s+vertoningen\b/i,
+};
+
+/**
+ * De overschrijding hoofddiagnose_onvolledig, of null. `verwacht`: de hoofddiagnoses van de detectoren in hun
+ * volgorde (hoofddiagnoses() van format.ts); `tekst`: wat de klant leest (de samenvatting, of de hele analyse).
+ * Null als er maar één verwacht wordt, als de eerste ontbreekt (dat is geen onvolledigheid maar mogelijk een
+ * foute hoofddiagnose), of als alle verwachte genoemd zijn. Een detector zonder termen telt niet.
+ */
+export function hoofddiagnoseOnvolledig(verwacht: readonly string[], tekst: string): PlafondOverschrijding | null {
+  const metTermen = verwacht.filter((d) => HOOFDDIAGNOSE_TERMEN[d]);
+  if (metTermen.length < 2) return null;
+  const noemt = (d: string) => HOOFDDIAGNOSE_TERMEN[d].test(tekst);
+  if (!noemt(metTermen[0])) return null;
+  const mist = metTermen.slice(1).filter((d) => !noemt(d));
+  if (mist.length === 0) return null;
+  return { soort: "hoofddiagnose_onvolledig", bewijs: `de detectoren geven ${metTermen.join(" en ")} als hoofddiagnose; de tekst noemt ${metTermen[0]}, maar niet ${mist.join(", ")}` };
 }

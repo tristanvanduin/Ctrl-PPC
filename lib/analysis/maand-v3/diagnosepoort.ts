@@ -26,6 +26,13 @@
 //   kannibalisatiebedrag        C13 (B-05: "Niet: kannibalisatie kost X"): een bedrag of percentage aan
 //                               kannibalisatie tussen campagnes, als de overlapdetector draaide. Overlap is
 //                               een observatie met een vraag; wat het kost, laat de data niet zien.
+//   feedconclusie_zonder_productdata
+//                               C5 (S-01, T06): "herstel de Merchant Center-koppeling", "de koppeling
+//                               ontbreekt", "er is geen feed" terwijl het productniveau niet is opgehaald
+//                               (verbod geen_feedconclusie_zonder_productdata). Het gat zat in onze sync;
+//                               8 december werd het de klant aangerekend. Als vraag of vermoeden blijft hij.
+//   handmatig_verouderd         C6b (A-06, T04): "handmatige CPC is verouderd" als het account te weinig
+//                               conversies per campagne heeft voor slim bieden (verbod geen_handmatig_verouderd).
 //
 // Drie regels HERSTELLEN in plaats van weg te halen (de zin blijft, met een aanpassing):
 //   woordkeus                   C12 (F9): "ombouw", "herbouw" of "herstructurering" over eigen wijzigingen
@@ -60,7 +67,8 @@ import { METRIEK_LABEL, type BladFeit, type FeitenBlad } from "./feitenblad";
 import { BASIS_ORDERWAARDE, BASIS_ORDERWAARDE_ONDERGRENS } from "./diagnose-feiten";
 import type { Metriek } from "@/lib/eval/cijfercontrole";
 
-export type DiagnosePoortRegel = "breuk_zonder_detector" | "markt_zonder_typeontleding" | "leerfase_claim" | "showroom_zonder_feit" | "bijzaak_als_hoofddiagnose" | "kannibalisatiebedrag";
+export type DiagnosePoortRegel = "breuk_zonder_detector" | "markt_zonder_typeontleding" | "leerfase_claim" | "showroom_zonder_feit" | "bijzaak_als_hoofddiagnose" | "kannibalisatiebedrag"
+  | "feedconclusie_zonder_productdata" | "handmatig_verouderd";
 export type DiagnoseHerstelRegel = "woordkeus" | "lens_breder_dan_maand" | "cpa_naast_orderwaarde";
 
 export interface DiagnosePoortRapport {
@@ -207,6 +215,10 @@ export interface PoortOordeel {
   orderwaarde?: boolean;
   /** A-03: de kolom Conversies telt ook leads (verplicht zeg_kosten_per_lead). */
   leadsInKolom?: boolean;
+  /** C5: het productniveau is niet opgehaald (verbod geen_feedconclusie_zonder_productdata). */
+  feedconclusieVerboden?: boolean;
+  /** C6b: te weinig conversiedata voor slim bieden (verbod geen_handmatig_verouderd). */
+  handmatigVerouderdVerboden?: boolean;
 }
 
 export function poortOordeel(diagnoses: readonly Diagnose[] | undefined): PoortOordeel {
@@ -221,7 +233,27 @@ export function poortOordeel(diagnoses: readonly Diagnose[] | undefined): PoortO
     kannibalisatieVerboden: lijst.some((d) => d.gevolgen.verboden.includes("geen_kannibalisatiebedrag")),
     orderwaarde: lijst.some((d) => d.gevolgen.verplicht.includes("cpa_naast_orderwaarde") && d.uitkomst !== "niet_beoordeeld"),
     leadsInKolom: lijst.some((d) => d.detector === "accounttype" && d.gevolgen.verplicht.includes("zeg_kosten_per_lead")),
+    feedconclusieVerboden: lijst.some((d) => d.gevolgen.verboden.includes("geen_feedconclusie_zonder_productdata")),
+    handmatigVerouderdVerboden: lijst.some((d) => d.gevolgen.verboden.includes("geen_handmatig_verouderd")),
   };
+}
+
+// C5 (S-01, T06): een conclusie over de feed of de Merchant Center-koppeling, zonder productdata.
+const FEEDCONCLUSIE = /\b(?:herstel\w*|repareer\w*|repareren|koppel\w*|fix\w*)\s+(?:\w+\s+){0,2}merchant[\s-]*center\w*|\bmerchant[\s-]*center[\s-]*(?:koppeling|link|verbinding)\w*\s+(?:\w+\s+){0,3}(?:ontbreekt|ontbrak|herstellen|kapot|verbroken|werkt\s+niet|is\s+weg)|\bontbrekende\s+(?:\w+\s+){0,2}merchant[\s-]*center\w*|\bgeen\s+(?:werkende\s+)?(?:product)?feed\b|\b(?:product)?feed\s+(?:ontbreekt|ontbrak|is\s+(?:leeg|kapot|weg))|\bmissing\s+(?:merchant\s+center|product\s+feed)/i;
+
+/** Een conclusie over de feed of de koppeling (C5)? Een vraag of vermoeden telt niet. */
+export function feedconclusie(zin: string): boolean {
+  return FEEDCONCLUSIE.test(zin) && !VERMOEDEN.test(zin);
+}
+
+// C6b (A-06, T04): handmatig bieden als verouderd wegzetten.
+const HANDMATIG_VEROUDERD = /\bhandmatige?\s+(?:CPC|biedstrategie|bieding|bieden)\s+(?:\w+\s+){0,3}(?:verouderd|achterhaald|ouderwets|niet\s+meer\s+van\s+deze\s+tijd|niet\s+meer\s+(?:nodig|gangbaar))|\b(?:verouderde|achterhaalde|ouderwetse)\s+(?:\w+\s+){0,2}handmatige?\s+(?:CPC|biedstrategie|bieding|bieden)|\bmanual\s+CPC\s+is\s+(?:outdated|obsolete)/i;
+
+/** Zet deze zin handmatig bieden weg als verouderd (C6b)? Niet ontkend. */
+export function handmatigVerouderd(zin: string): boolean {
+  const m = HANDMATIG_VEROUDERD.exec(zin);
+  // "is niet verouderd" ontkent; "niet meer van deze tijd" bevestigt juist.
+  return !!m && !/\b(?:niet|nooit)\b(?!\s+meer)|\bgeen\b/i.test(m[0]) && !isOntkend(zin.slice(0, m.index));
 }
 
 // C13 (B-05): "kannibalisatie kost X". Een bedrag, percentage of verlies bij kannibalisatie, niet ontkend.
@@ -280,6 +312,8 @@ export function toetsZin(zin: string, oordeel: PoortOordeel): DiagnosePoortRegel
   if (oordeel.showroomVerboden && claimt(SHOWROOM, zin) && !VERMOEDEN.test(zin) && !VOORWAARDELIJK.test(zin)) return "showroom_zonder_feit";
   if (bijzaakAlsHoofd(zin)) return "bijzaak_als_hoofddiagnose";
   if (oordeel.kannibalisatieVerboden && kannibalisatieBedrag(zin)) return "kannibalisatiebedrag";
+  if (oordeel.feedconclusieVerboden && feedconclusie(zin)) return "feedconclusie_zonder_productdata";
+  if (oordeel.handmatigVerouderdVerboden && handmatigVerouderd(zin)) return "handmatig_verouderd";
   return null;
 }
 

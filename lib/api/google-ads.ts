@@ -166,6 +166,24 @@ export interface GoogleAdsConversionAction {
   status: "ENABLED" | "REMOVED" | "HIDDEN";
   type: string;
   primaryForGoal: boolean;
+  // Blok C6/D1 (gouden standaard, migratie 127): de instellingen die de meetdiagnose leest. Optioneel, zodat
+  // de oude lezers (Second Opinion, helpers, /api/google-ads) en hun nep-antwoorden ongewijzigd werken.
+  // Velden nagekeken tegen developers.google.com/google-ads/api/fields/v23/conversion_action (9 december 2026):
+  // allemaal selecteerbaar; de API kent GEEN veld voor de trackingstatus uit de interface ("verkeerd
+  // ingesteld"): `status` gaat alleen over het bijtellen (ENABLED, REMOVED, HIDDEN).
+  /** WEBSITE, GOOGLE_HOSTED, APP, CALL_FROM_ADS, STORE, YOUTUBE_HOSTED: waar de conversie vandaan komt. */
+  origin?: string;
+  /** ONE_PER_CLICK of MANY_PER_CLICK. */
+  countingType?: string;
+  /** "Whether this conversion action should be included in the "conversions" metric." */
+  includeInConversionsMetric?: boolean;
+  defaultValue?: number | null;
+  /** True: altijd de standaardwaarde (vast), ook als de tag een waarde meestuurt. */
+  alwaysUseDefaultValue?: boolean;
+  attributionModel?: string | null;
+  clickThroughLookbackWindowDays?: number | null;
+  /** De GA4-gebeurtenis bij een GA4-import (google_analytics_4_settings.event_name). */
+  ga4EventName?: string | null;
 }
 
 // ── API Constants ────────────────────────────────────────────────────────────
@@ -1191,23 +1209,120 @@ export async function getConversionActions(
       conversion_action.category,
       conversion_action.status,
       conversion_action.type,
-      conversion_action.primary_for_goal
+      conversion_action.primary_for_goal,
+      conversion_action.origin,
+      conversion_action.counting_type,
+      conversion_action.include_in_conversions_metric,
+      conversion_action.value_settings.default_value,
+      conversion_action.value_settings.always_use_default_value,
+      conversion_action.attribution_model_settings.attribution_model,
+      conversion_action.click_through_lookback_window_days,
+      conversion_action.google_analytics_4_settings.event_name
     FROM conversion_action
     ORDER BY conversion_action.name
   `);
 
-  return rows.map((row) => {
-    const ca = row.conversionAction || row.conversion_action;
-    const a = ca as Record<string, string>;
-    return {
-      id: a.id,
-      name: a.name,
-      category: a.category,
-      status: a.status as "ENABLED" | "REMOVED" | "HIDDEN",
-      type: a.type,
-      primaryForGoal: String(a.primaryForGoal ?? a.primary_for_goal).toLowerCase() === "true",
+  return rows.map((row) => conversieactieUitRij(row));
+}
+
+const waar = (v: unknown): boolean => String(v).toLowerCase() === "true";
+const getalOfNull = (v: unknown): number | null => (v === null || v === undefined || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
+
+/** Eén rij van FROM conversion_action (REST: camelCase; int64 als tekst) naar GoogleAdsConversionAction. */
+export function conversieactieUitRij(row: Record<string, unknown>): GoogleAdsConversionAction {
+  const a = (row.conversionAction || row.conversion_action || {}) as Record<string, unknown>;
+  const waarde = (a.valueSettings || a.value_settings || {}) as Record<string, unknown>;
+  const attributie = (a.attributionModelSettings || a.attribution_model_settings || {}) as Record<string, unknown>;
+  const ga4 = (a.googleAnalytics4Settings || a.google_analytics_4_settings || {}) as Record<string, unknown>;
+  const tekst = (v: unknown): string | null => (v === null || v === undefined || v === "" ? null : String(v));
+  return {
+    id: String(a.id ?? ""),
+    name: String(a.name ?? ""),
+    category: String(a.category ?? ""),
+    status: String(a.status ?? "") as "ENABLED" | "REMOVED" | "HIDDEN",
+    type: String(a.type ?? ""),
+    primaryForGoal: waar(a.primaryForGoal ?? a.primary_for_goal),
+    origin: tekst(a.origin) ?? undefined,
+    countingType: tekst(a.countingType ?? a.counting_type) ?? undefined,
+    includeInConversionsMetric: waar(a.includeInConversionsMetric ?? a.include_in_conversions_metric),
+    defaultValue: getalOfNull(waarde.defaultValue ?? waarde.default_value),
+    alwaysUseDefaultValue: waar(waarde.alwaysUseDefaultValue ?? waarde.always_use_default_value),
+    attributionModel: tekst(attributie.attributionModel ?? attributie.attribution_model),
+    clickThroughLookbackWindowDays: getalOfNull(a.clickThroughLookbackWindowDays ?? a.click_through_lookback_window_days),
+    ga4EventName: tekst(ga4.eventName ?? ga4.event_name),
+  };
+}
+
+export interface ConversieactieMaandRij {
+  /** "2026-11-01" (segments.month). */
+  maand: string;
+  campaignId: string;
+  campaignName: string;
+  /** Het id uit de resourcenaam customers/{klant}/conversionActions/{id}. */
+  conversieactieId: string;
+  conversieactieNaam: string;
+  conversies: number;
+  waarde: number;
+  alleConversies: number;
+  alleWaarde: number;
+}
+
+/** "customers/123/conversionActions/456" wordt "456"; iets anders blijft zoals het is. */
+export function conversieactieIdUitResource(resource: string): string {
+  const m = /conversionActions\/(\d+)\s*$/.exec(resource);
+  return m ? m[1] : resource;
+}
+
+/**
+ * De conversies per conversieactie per campagne per maand (blok C6/D1, migratie 127). Met
+ * segments.conversion_action zijn alleen de conversiemetrieken te selecteren (geen kosten of klikken;
+ * developers.google.com/google-ads/api/fields/v23/segments, "Selectable with", gelezen 9 december 2026):
+ * conversions en conversions_value tellen alleen de acties die in de kolom Conversies meetellen, all_* alle.
+ * Een rij zonder enige conversie valt weg. Gooit bij een fout: de sync (lib/sync/conversieacties.ts) vangt
+ * hem en meldt de dataset als mislukt. Eén operatie per aanroep.
+ */
+export async function getConversieactiesPerMaand(
+  credentials: GoogleAdsCredentials,
+  customerId: string,
+  startDate: string,
+  endDate: string,
+): Promise<ConversieactieMaandRij[]> {
+  const rows = await queryGoogleAds(credentials, customerId, `
+    SELECT
+      campaign.id,
+      campaign.name,
+      segments.conversion_action,
+      segments.conversion_action_name,
+      segments.month,
+      metrics.conversions,
+      metrics.conversions_value,
+      metrics.all_conversions,
+      metrics.all_conversions_value
+    FROM campaign
+    WHERE segments.date BETWEEN '${startDate}' AND '${endDate}'
+  `);
+  const uit: ConversieactieMaandRij[] = [];
+  for (const row of rows) {
+    const c = (row.campaign || {}) as Record<string, unknown>;
+    const s = (row.segments || {}) as Record<string, unknown>;
+    const m = (row.metrics || {}) as Record<string, unknown>;
+    const getal = (v: unknown) => getalOfNull(v) ?? 0;
+    const r: ConversieactieMaandRij = {
+      maand: String(s.month ?? ""),
+      campaignId: String(c.id ?? ""),
+      campaignName: String(c.name ?? ""),
+      conversieactieId: conversieactieIdUitResource(String(s.conversionAction ?? s.conversion_action ?? "")),
+      conversieactieNaam: String(s.conversionActionName ?? s.conversion_action_name ?? ""),
+      conversies: getal(m.conversions),
+      waarde: getal(m.conversionsValue ?? m.conversions_value),
+      alleConversies: getal(m.allConversions ?? m.all_conversions),
+      alleWaarde: getal(m.allConversionsValue ?? m.all_conversions_value),
     };
-  });
+    if (!r.maand || !r.conversieactieId) continue;
+    if (r.conversies === 0 && r.waarde === 0 && r.alleConversies === 0 && r.alleWaarde === 0) continue;
+    uit.push(r);
+  }
+  return uit;
 }
 
 // ── Account Structure Intelligence ──────────────────────────────────────
@@ -1771,9 +1886,11 @@ export async function getProductGroupPerformance(
 
   // 1. Shopping campaigns — query shopping_performance_view (product-level)
   try {
+    // campaign.status in de SELECT: campaign is hier een segmenterende resource (zie getProductPerformanceByMonth).
     const shoppingRows = await queryGoogleAds(credentials, customerId, `
       SELECT
         campaign.name,
+        campaign.status,
         segments.product_title,
         segments.product_item_id,
         metrics.impressions,
@@ -2409,11 +2526,32 @@ export async function getProductPerformanceByMonth(
   const results: ProductPerformanceMonthlyRow[] = [];
 
   // Shopping campaigns
+  //
+  // DE PRODUCTSYNC GAF 0 RIJEN (toets van 9 december 2026, alleen SELECT): in ads_product_performance_monthly
+  // en google_ads_product_performance stond bij geen enkel account één Shopping-rij, terwijl elf accounts
+  // Shopping-kosten hadden (één met zes campagnes en 4.782 in november). Elke run boekte de dataset als
+  // "geslaagd, 0 rijen", ook na het eind van de lege catch hieronder (8 december): de vraag kwam dus LEEG
+  // terug, zonder fout. Wat we zeker weten en hier repareren:
+  //   1. Onze kant las een leeg antwoord als een leeg account. Nu toetst de sync het tegen de
+  //      Shopping-kosten van dezelfde run (lib/sync/product-dekking.ts): leeg terwijl Shopping kostte is
+  //      "ophalen mislukt", met een peilvraag zonder onze filters erbij (peilShoppingView), zodat de
+  //      volgende run zegt OF de view zelf leeg is of onze vraag hem leeg maakt.
+  //   2. campaign.status stond alleen in de WHERE. In de v23-veldreferentie van shopping_performance_view is
+  //      `customer` de enige attributed resource; `campaign` en `ad_group` zijn SEGMENTING resources
+  //      (developers.google.com/google-ads/api/fields/v23/shopping_performance_view, gelezen 9 december
+  //      2026). Bij geographic_view, met dezelfde vorm, weigerde Google dat op 8 december met
+  //      EXPECTED_REFERENCED_FIELD_IN_SELECT_CLAUSE (zie regionPerformance hieronder). Hier kwam geen fout,
+  //      maar ook geen rij; campaign.status staat nu in de SELECT, zoals in de regioquery die daarna slaagde.
+  // Wat NIET vaststaat zonder een live aanroep (die deze bouw niet doet): of punt 2 de lege uitkomst
+  // verklaart. De peilvraag beslist dat bij de eerstvolgende sync.
+  // ad_group staat in de SELECT: als segmenterende resource laat hij Performance Max (geen advertentiegroepen)
+  // weg; PMax komt hieronder uit asset_group_product_group_view, dus geen dubbeltelling.
   try {
     const rows = await queryGoogleAds(credentials, customerId, `
       SELECT
         campaign.id,
         campaign.name,
+        campaign.status,
         ad_group.id,
         ad_group.name,
         segments.product_title,
@@ -2522,6 +2660,35 @@ export async function getProductPerformanceByMonth(
   } catch (e) { recordFetchFailure("getProductPerformanceByMonth", e); }
 
   return results;
+}
+
+/**
+ * De peilvraag van de productsync (lib/sync/product-dekking.ts): één verzoek, alleen als de productvraag
+ * LEEG terugkwam terwijl de Shopping-campagnes van dezelfde run kosten hadden. Zonder onze filters (geen
+ * campaign.status, geen kosten > 0), zonder productsegmenten en zonder advertentiegroep, LIMIT 1. Geeft hij
+ * een rij, dan maakt onze vraag de view leeg; geeft hij er geen, dan is de view zelf leeg voor dit account
+ * (aan de kant van Google of van de Merchant Center-koppeling). Gooit nooit: de uitkomst gaat in de melding.
+ * Kost één operatie per Shopping-account per run, en alleen zolang de productvraag leeg blijft.
+ */
+export async function peilShoppingView(
+  credentials: GoogleAdsCredentials,
+  customerId: string,
+  startDate: string,
+  endDate: string,
+): Promise<{ rijen: number } | { fout: string }> {
+  try {
+    const rows = await queryGoogleAds(credentials, customerId, `
+      SELECT
+        campaign.id,
+        metrics.impressions
+      FROM shopping_performance_view
+      WHERE segments.date BETWEEN '${startDate}' AND '${endDate}'
+      LIMIT 1
+    `);
+    return { rijen: rows.length };
+  } catch (e) {
+    return { fout: e instanceof Error ? e.message : String(e) };
+  }
 }
 
 export interface CheckoutFunnelRow {
@@ -2967,8 +3134,9 @@ async function regionPerformance(
     // de resource zelf, en die slaagden in dezelfde runs. Dezelfde vorm (campaign als segmenterende
     // resource, campaign.status alleen in de WHERE) staat verder alleen bij shopping_performance_view
     // (getProductGroupPerformance en getProductPerformanceByMonth). De laatste (ads_product_performance_monthly)
-    // slaagde live 35/35 met 194 rijen; die blijven dus zoals ze zijn. Gaat Google de regel daar ook
-    // toepassen, dan zijn dat de queries om na te kijken.
+    // "slaagde" live 35/35 met 194 rijen, maar dat waren allemaal PMax-rijen uit de assetgroepen: de Shopping-vraag
+    // gaf bij elk account 0 rijen (toets van 9 december 2026). Sindsdien staat campaign.status daar ook in de
+    // SELECT, en meldt de sync een leeg antwoord naast Shopping-kosten als mislukt (lib/sync/product-dekking.ts).
     //
     // De geo-query hierboven op dezelfde view (zelfde WHERE) slaagde wel: die heeft campaign.status en
     // geographic_view.location_type allebei al in de SELECT. location_type staat hier daarom ook in de

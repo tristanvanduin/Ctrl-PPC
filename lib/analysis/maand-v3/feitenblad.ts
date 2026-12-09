@@ -235,6 +235,10 @@ export interface FeitenInvoer {
    * C4). Null of weggelaten: niet geteld, en de inventaris is onbekend.
    */
   uitsluitingen?: UitsluitingenInventaris | null;
+  /** ads_conversion_action_monthly (blok C6, migratie 127): het aandeel per conversieactie. Weggelaten: niet gesynct. */
+  conversieactieMaanden?: readonly Rij[];
+  /** google_ads_product_performance (blok C5): de custom labels van de Shopping-producten. */
+  productLabels?: readonly Rij[];
 }
 
 const n = (v: unknown): number => {
@@ -543,8 +547,9 @@ const rond = (w: number) => (Math.round(w * 100) / 100).toLocaleString("nl-NL");
 const VOORVOEGSEL: Record<Niveau, string> = {
   account: "A", campagnetype: "T", campagne: "C", advertentiegroep: "AG", zoekterm: "Z", zoekwoordtype: "K",
   advertentie: "AD", apparaat: "S", netwerk: "N", doelgroep: "DG", land: "LD", regio: "RG", dag: "DAG", product: "PR",
+  conversieactie: "CA",
 };
-const NIVEAU_VOLGORDE: Niveau[] = ["account", "campagnetype", "campagne", "advertentiegroep", "zoekwoordtype", "zoekterm", "advertentie", "product", "apparaat", "netwerk", "doelgroep", "land", "regio", "dag"];
+const NIVEAU_VOLGORDE: Niveau[] = ["account", "campagnetype", "campagne", "advertentiegroep", "zoekwoordtype", "zoekterm", "advertentie", "product", "apparaat", "netwerk", "doelgroep", "land", "regio", "dag", "conversieactie"];
 const METRIEK_VOLGORDE: Metriek[] = ["kosten", "conversies", "waarde", "klikken", "vertoningen", "cpa", "roas", "aov", "cvr", "ctr", "cpc", "cpm", "is", "is_budget", "is_rang", "benutting", "budget", "telling"];
 const RELATIE_VOLGORDE: Relatie[] = ["waarde", "mom", "yoy", "vs_gemiddelde", "aandeel", "verschil", "doel"];
 
@@ -640,6 +645,7 @@ export function bouwFeitenblad(invoer: FeitenInvoer): FeitenBlad {
     ...diagnoseFeitenUit({
       focusMaand: focus, zoekwoorden: invoer.zoekwoorden, impressieAandeel: invoer.impressieAandeel, rijen,
       doelgroepen: invoer.doelgroepen, zoektermen: invoer.zoektermen, uitsluitingen: invoer.uitsluitingen,
+      conversieactieMaanden: invoer.conversieactieMaanden, productLabels: invoer.productLabels,
     }),
   ];
   const register = bouwFeitenregister({

@@ -130,6 +130,8 @@ const MAG_LEEG = new Map([
     "stap 12 heeft een eigen beschikbaarheidsinstructie (buildStep12AvailabilityInstruction) die leegte expliciet meldt"],
   ["ads_negative_keywords",
     "leeg betekent hier iets echts: een account zonder uitsluitingslijsten. Geen verzonnen rijen om een lijst te vullen"],
+  ["ads_dimension_availability",
+    "de sync vult hem met de meldingen per dimensie; leeg in de demo betekent 'geen mislukte productsync gemeld', en S-01 (blok C5) leest dan alleen de productrijen"],
   ["ads_search_terms_monthly",
     "volumeFor() geeft null bij nul rijen -- de route noemt dat zelf de conservatieve regel: bron-onbekend, niet 'geen volume'"],
 ]);

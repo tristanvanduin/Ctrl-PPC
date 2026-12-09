@@ -7,7 +7,7 @@
 // het model zelf deed: dat is precies waar de plafonds voor zijn.
 
 import {
-  beoordeelAnalyse, PLAFONDS, RUBRIC_GEWICHTEN, RUBRIC_ONDERDELEN, rubricRegel, SENIOR_CHECKLIST, VOLLEDIGHEID_MIN_VOOR_8, volledigheidsCijfer,
+  beoordeelAnalyse, hoofddiagnoseOnvolledig, PLAFONDS, RUBRIC_GEWICHTEN, RUBRIC_ONDERDELEN, rubricRegel, SENIOR_CHECKLIST, VOLLEDIGHEID_MIN_VOOR_8, volledigheidsCijfer,
   type ChecklistDekking, type ChecklistId, type RubricBeoordeling,
 } from "./analyse-rubric";
 
@@ -142,6 +142,20 @@ const zonderDiagnose = beoordeelAnalyse({ onderdelen: alles(9), overschrijdingen
 check("run 8 dec zonder de diagnosefout: 5", zonderDiagnose.eind === 5);
 
 check("rubricRegel noemt plafond en gewogen", /^4,0 \(plafond 4: hoofddiagnose_fout; gewogen \d,\d\)$/.test(rubricRegel(r8Zelf)), rubricRegel(r8Zelf));
+
+// ── Hoofddiagnose onvolledig (blok C17, gouden standaard van een meubelwebshop) ─────
+// De maandanalyse van 8 december vond de meting als hoofdprobleem, net als de specialist, maar niet zijn tweede
+// (versnippering): tegen de specialist "niet fout, maar onvolledig". Tot nu toe kende de rubric alleen fout.
+check("hoofddiagnose onvolledig: hooguit 6, tussen fout en de grens voor een 8",
+  PLAFONDS.hoofddiagnose_onvolledig.max === 6 && een("hoofddiagnose_onvolledig").eind === 6 && PLAFONDS.hoofddiagnose_fout.max < PLAFONDS.hoofddiagnose_onvolledig.max);
+const r8Tekst = "AOV kelderde met 96,2% bij stabiele conversies, wat wijst op een tracking- of conversiewaarde-meetfout. Beperk schaal tot ROAS betrouwbaar is.";
+const kandidaat = hoofddiagnoseOnvolledig(["meting", "structuur"], r8Tekst);
+check("kandidaat: meting genoemd, versnippering niet: onvolledig, met bewijs", kandidaat?.soort === "hoofddiagnose_onvolledig" && /niet structuur/.test(kandidaat.bewijs), JSON.stringify(kandidaat));
+check("kandidaat tegenvoorbeeld: beide genoemd", hoofddiagnoseOnvolledig(["meting", "structuur"], `${r8Tekst} Daarnaast is het account versnipperd: te weinig conversies per campagne.`) === null);
+check("kandidaat tegenvoorbeeld: één verwachte hoofddiagnose", hoofddiagnoseOnvolledig(["meting"], "Over de structuur niets.") === null);
+check("kandidaat tegenvoorbeeld: de eerste ontbreekt (dat is fout, geen onvolledig)", hoofddiagnoseOnvolledig(["meting", "structuur"], "Het account is versnipperd.") === null);
+const metOnvolledig = beoordeelAnalyse({ onderdelen: alles(9), overschrijdingen: [kandidaat!] });
+check("een verder goede analyse met een onvolledige hoofddiagnose: 6", metOnvolledig.eind === 6 && metOnvolledig.bindend.join() === "hoofddiagnose_onvolledig", rubricRegel(metOnvolledig));
 
 console.log(`analyse-rubric: ${passed} geslaagd, ${failed} gefaald`);
 if (failed > 0) process.exit(1);

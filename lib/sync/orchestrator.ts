@@ -54,6 +54,9 @@ import {
   getVideoPlacementsByMonth,
   getPmaxPlacementViewByMonth,
   getPmaxSearchCategoriesByMonth,
+  peilShoppingView,
+  getConversionActions,
+  getConversieactiesPerMaand,
   type GoogleAdsCredentials,
   type StaatLabelCache,
 } from "../api/google-ads";
@@ -73,6 +76,8 @@ import { withFetchFailures, hasFetchFailure, currentFetchFailures } from "../api
 import { foutKern } from "../api/google-ads-fout";
 import { toegangsfout as toegangsfoutVan, eersteToegangsfout, TOEGANG_VERLOPEN, type Toegangsfout } from "./toegangsfout";
 import { leegTerwijlDataBestond } from "./leeg-antwoord";
+import { productLeegMelding, shoppingZonderProductrijen } from "./product-dekking";
+import { leesConversieStand, syncConversieacties } from "./conversieacties";
 import { dagquotumOp, eersteDagquotum, QUOTUM_OP, type Dagquotum } from "./quotum";
 import { maandagVanWeek } from "../api/google-weekvensters";
 import { zoektermenBovenCampagne, beschrijfZoektermOverschrijding } from "./invarianten";
@@ -672,6 +677,19 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
   const accountValuta = valutaUitGoogleRijen(monthlyRaw);
   if (accountValuta) await bewaarKlantValuta(supabase, clientId, accountValuta);
 
+  // Een leeg productantwoord terwijl Shopping in hetzelfde venster kostte (lib/sync/product-dekking.ts): de
+  // twee productdatasets zijn dan MISLUKT, niet geslaagd met 0 rijen. Wat wel kwam (PMax uit de
+  // assetgroepen) wordt geschreven; de melding gaat er na het schrijven overheen. Eén peilvraag erbij, alleen
+  // in dit geval, zodat de melding zegt of de view zelf leeg is of onze vraag hem leeg maakt.
+  const naSchrijvenFout: Record<string, string> = {};
+  const productLeeg = hasFetchFailure("getProductPerformanceByMonth") ? null : shoppingZonderProductrijen(prodRaw, campaignsRaw);
+  if (productLeeg) {
+    const melding = productLeegMelding(productLeeg, await peilShoppingView(credentials, customerId, startDate, endDate));
+    naSchrijvenFout.ads_product_performance_monthly = melding;
+    naSchrijvenFout.google_ads_product_performance = melding;
+    logger.warn(`[sync] productdata van ${clientId}: ${melding}`);
+  }
+
   const merchantSync = await syncMerchantProductSnapshots({
     supabase,
     clientId,
@@ -706,7 +724,9 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
     }
     try {
       const rows = await fn();
-      const result = { name, rows, success: true };
+      // Geschreven wat er kwam, maar onvolledig (product-dekking.ts): mislukt, met de reden.
+      const na = naSchrijvenFout[name];
+      const result = na ? { name, rows, success: false, error: na } : { name, rows, success: true };
       datasetResults.push(result);
       return result;
     } catch (err) {
@@ -1131,6 +1151,23 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
       eenRijPerAd(adMetaRaw).map((r) => adMetaToDbRow(r, clientId)),
       "client_id,ad_id")),
   ]);
+
+  // ── Conversieacties (migratie 127, lib/sync/conversieacties.ts) ──
+  //
+  // Na de rest: twee operaties per account, alleen als de tabellen er zijn. Zonder 127 geen Google-vraag en
+  // geen mislukte dataset (de beperkte modus van 124), alleen een logregel.
+  const conversie = await syncConversieacties({
+    clientId, startDate, endDate, nu: now,
+    leesStand: () => leesConversieStand(supabase, clientId),
+    google: {
+      acties: () => getConversionActions(credentials, customerId),
+      maanden: (vanaf, tot) => getConversieactiesPerMaand(credentials, customerId, vanaf, tot),
+    },
+    schrijfActies: (rijen) => upsertBatch(supabase, "ads_conversion_actions", rijen, "client_id,conversion_action_id"),
+    schrijfMaanden: (rijen) => upsertBatch(supabase, "ads_conversion_action_monthly", rijen, "client_id,month,campaign_id,conversion_action_id"),
+  });
+  if ("overgeslagen" in conversie) logger.info(`[sync] conversieacties van ${clientId} overgeslagen: ${conversie.overgeslagen}`);
+  else datasetResults.push(...conversie.resultaten);
 
   // ── Update dimension availability ──
 

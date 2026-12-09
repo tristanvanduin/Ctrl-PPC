@@ -55,6 +55,10 @@ export const BASIS_UITSL_UNIEK_LIJST = "unieke uitsluitingen in de gedeelde lijs
 export const BASIS_UITSL_LIJSTEN = "gedeelde uitsluitingslijsten aan de actieve campagnes";
 export const BASIS_UITSL_DUBBEL = "losse uitsluitingen die ook in een lijst aan dezelfde campagne staan";
 export const BASIS_UITSL_CONFLICT = "uitsluitingen met de tekst van een eigen zoekwoord in dezelfde campagne (na te kijken)";
+// Blok C-c (C6: conversieacties, migratie 127; C5: custom labels).
+export const BASIS_CA_CONVERSIES = "van de conversies in de kolom Conversies, uit deze conversieactie";
+export const BASIS_CA_WAARDE = "van de conversiewaarde, uit deze conversieactie";
+export const BASIS_LABEL_DEKKING = "van de kosten van de Shopping-producten, op producten met een custom label";
 
 /** Alle bases van dit bestand: feit-render schrijft ze als label, feitenblad nummert ze achteraan. */
 export const DIAGNOSE_BASES: ReadonlySet<string> = new Set([
@@ -63,6 +67,7 @@ export const DIAGNOSE_BASES: ReadonlySet<string> = new Set([
   BASIS_STRUCTUUR, BASIS_DOELGROEP_AANDEEL, BASIS_OVERLAP, BASIS_OVERLAP_TERMEN, BASIS_ORDERWAARDE, BASIS_ORDERWAARDE_ONDERGRENS, BASIS_CPA_ORDERWAARDE,
   BASIS_UITSL_LOS, ...UITSLUITING_MATCHTYPES.map(basisUitslLosMatch), BASIS_UITSL_LOS_AANDEEL, BASIS_UITSL_KOPPELINGEN, BASIS_UITSL_UNIEK_LOS,
   BASIS_UITSL_UNIEK_LIJST, BASIS_UITSL_LIJSTEN, BASIS_UITSL_DUBBEL, BASIS_UITSL_CONFLICT,
+  BASIS_CA_CONVERSIES, BASIS_CA_WAARDE, BASIS_LABEL_DEKKING,
 ]);
 
 type Rij = Record<string, unknown>;
@@ -84,6 +89,10 @@ export interface DiagnoseFeitInvoer {
   zoektermen?: readonly Rij[];
   /** De telling van de uitsluitingen in de actieve campagnes (C4); null of weggelaten: niet geteld. */
   uitsluitingen?: UitsluitingenInventaris | null;
+  /** ads_conversion_action_monthly (C6, migratie 127); weggelaten of leeg: geen feiten per actie. */
+  conversieactieMaanden?: readonly Rij[];
+  /** google_ads_product_performance (C5): de custom labels per product; weggelaten of leeg: geen labelfeit. */
+  productLabels?: readonly Rij[];
 }
 
 // ── A-03: leads en orders in de zoekwoordrijen ─────────────────────────────
@@ -380,6 +389,66 @@ function uitsluitingFeiten(inv: UitsluitingenInventaris | null | undefined, focu
   return uit;
 }
 
+// ── C6: de conversieacties (migratie 127) ───────────────────────────────────
+
+/**
+ * Hoogstens zoveel acties per periode als feit: de grootste op conversies (en op waarde). Een account met
+ * dertig acties (elke formulierstap apart) vult het blad anders met acties zonder gewicht; de specialist
+ * noemde er drie.
+ */
+export const MAX_CONVERSIEACTIE_FEITEN = 6;
+
+/**
+ * Per conversieactie het aandeel in de conversies en in de conversiewaarde van de kolom Conversies
+ * (metrics.conversions en conversions_value per segments.conversion_action: alleen de acties die meetellen),
+ * in de focusmaand en over de twaalf maanden t/m de focusmaand. "Bijna alles kwam uit de telefoonverkopen" (de
+ * specialist) en "uit welke actie kwam de waarde van juli tot oktober" worden zo een feit met een id.
+ */
+function conversieactieAandelen(rijen: readonly Rij[], focus: string): Feit[] {
+  const uit: Feit[] = [];
+  const venster = `${maandPlus(focus, -11)}..${focus}`;
+  for (const periode of [focus, venster]) {
+    const [van, tot] = periode.includes("..") ? periode.split("..") : [periode, periode];
+    const per = new Map<string, { c: number; w: number }>();
+    for (const r of rijen) {
+      const m = maandVan(r.month);
+      const naam = s(r.conversion_action_name);
+      if (!naam || m < van || m > tot) continue;
+      const t = per.get(naam) ?? { c: 0, w: 0 };
+      t.c += n(r.conversions); t.w += n(r.conversions_value);
+      per.set(naam, t);
+    }
+    const totC = [...per.values()].reduce((a, t) => a + t.c, 0);
+    const totW = [...per.values()].reduce((a, t) => a + t.w, 0);
+    const basis = { niveau: "conversieactie" as const, periode, soort: "percentage" as const, relatie: "aandeel" as const };
+    const top = (k: "c" | "w") => [...per.entries()].filter(([, t]) => t[k] > 0).sort((a, b) => b[1][k] - a[1][k] || a[0].localeCompare(b[0])).slice(0, MAX_CONVERSIEACTIE_FEITEN);
+    if (totC > 0) for (const [naam, t] of top("c")) uit.push({ ...basis, naam, metriek: "conversies", waarde: (t.c / totC) * 100, basis: BASIS_CA_CONVERSIES });
+    if (totW > 0) for (const [naam, t] of top("w")) uit.push({ ...basis, naam, metriek: "waarde", waarde: (t.w / totW) * 100, basis: BASIS_CA_WAARDE });
+  }
+  return uit;
+}
+
+// ── C5: de custom labels in de productdata ──────────────────────────────────
+
+/**
+ * Het deel van de kosten van de Shopping-producten (de laatste drie maanden t/m de focusmaand) op producten
+ * met minstens één custom label (custom_label_0..4). Alleen rijen van Shopping-campagnes: de
+ * Performance Max-rijen in die tabel zijn assetgroepen, geen producten, en hebben nooit een label.
+ */
+function labelDekking(rijen: readonly Rij[], focus: string, shopping: ReadonlySet<string>): Feit[] {
+  const van = maandPlus(focus, -2);
+  let totaal = 0, metLabel = 0;
+  for (const r of rijen) {
+    const m = maandVan(r.date ?? r.month);
+    if (m < van || m > focus || !shopping.has(s(r.campaign_name))) continue;
+    const k = n(r.cost);
+    totaal += k;
+    if ([0, 1, 2, 3, 4].some((i) => s(r[`custom_label_${i}`]) !== "")) metLabel += k;
+  }
+  const aandeel = pct(metLabel, totaal);
+  return aandeel === null ? [] : [{ niveau: "account", naam: "account", periode: `${van}..${focus}`, soort: "percentage", metriek: "kosten", relatie: "aandeel", waarde: aandeel, basis: BASIS_LABEL_DEKKING }];
+}
+
 /** De afgeleide feiten van de diagnoselaag; een bron die ontbreekt, geeft geen feiten. */
 export function diagnoseFeitenUit(invoer: DiagnoseFeitInvoer): Feit[] {
   const campagnesVanType = (re: RegExp) => new Set(invoer.rijen.filter((r) => r.niveau === "campagne" && re.test(r.type ?? "")).map((r) => r.naam));
@@ -394,5 +463,8 @@ export function diagnoseFeitenUit(invoer: DiagnoseFeitInvoer): Feit[] {
     ...overlapFeiten(invoer.zoektermen ?? [], invoer.focusMaand, campagnesVanType(/^SEARCH$/)),
     ...orderwaardeFeiten(invoer.zoekwoorden ?? [], invoer.rijen, invoer.focusMaand),
     ...uitsluitingFeiten(invoer.uitsluitingen, invoer.focusMaand),
+    // Blok C-c.
+    ...conversieactieAandelen(invoer.conversieactieMaanden ?? [], invoer.focusMaand),
+    ...labelDekking(invoer.productLabels ?? [], invoer.focusMaand, campagnesVanType(/^SHOPPING$/)),
   ];
 }

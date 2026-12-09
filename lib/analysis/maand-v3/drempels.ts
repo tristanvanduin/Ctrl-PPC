@@ -170,4 +170,24 @@ export const DREMPELS = {
   // jaar. Drie maanden is de kortste som op het blad (2 en 3 maanden en de hele reeks); twee maanden
   // is nog maand op maand met één maand erbij.
   lensMinMaanden: 3,
+
+  // C6b te weinig conversiedata voor slim bieden (gouden standaard P3; antwoord van de specialist van
+  // 9 december, BINDEND: "voor slim bieden heb je eigenlijk minimaal 30 conversies per campagne per maand
+  // nodig; heeft een groot deel van de campagnes sinds juli samen minder dan 30, dan zit je daar ver onder").
+  // Expertregel A-06 noemt dezelfde orde (Google 6268637 noemt 15 voor Doel-CPA als ondergrens; de
+  // specialist legt de lat op 30, en die volgen we). Het geldt ook bij handmatige CPC: juist daar is de
+  // vraag of de overstap haalbaar is.
+  /** De lat voor slim bieden: gemiddeld zoveel conversies per campagne per maand over het structuurvenster. */
+  slimBiedenMinConversiesPerMaand: 30,
+  /**
+   * Een "groot deel" (%) van de campagnes met kosten onder die lat: dan heeft het account te weinig data voor
+   * slim bieden (oranje). Praktijk: de helft; de specialist noemt geen getal ("een groot deel").
+   */
+  slimBiedenGrootDeelCampagnes: 50,
+
+  // C5 feed (gouden standaard R14, K1, K3: "praktisch geen custom labels"; bucketing als kans). Praktijk:
+  // onder de helft van de productkosten op producten met een custom label is de feed niet op prestatie of
+  // marge ingedeeld, en is bucketing een kans. Daarboven zijn de labels er; welke indeling ze maken, blijft
+  // een vraag (wij zien de waarden, niet hun betekenis).
+  customLabelsMinDekking: 50,
 } as const;

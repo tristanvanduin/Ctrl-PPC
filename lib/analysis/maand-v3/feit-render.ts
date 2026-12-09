@@ -50,7 +50,7 @@ export function schrijfGetal(f: Pick<BladFeit, "soort" | "metriek" | "relatie" |
 const NIVEAU_LABEL: Record<Niveau, string> = {
   account: "account", campagnetype: "campagnetype", campagne: "campagne", advertentiegroep: "advertentiegroep", zoekterm: "zoekterm",
   zoekwoordtype: "matchtype", advertentie: "advertentie", apparaat: "apparaat", netwerk: "netwerk", doelgroep: "doelgroep", land: "land",
-  regio: "regio", dag: "dag", product: "product",
+  regio: "regio", dag: "dag", product: "product", conversieactie: "conversieactie",
 };
 
 export function periodeLabel(periode: string, focus: string): string {

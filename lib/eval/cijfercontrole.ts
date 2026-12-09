@@ -90,7 +90,9 @@ export type Niveau =
   | "account" | "campagne" | "campagnetype" | "advertentiegroep" | "zoekterm" | "zoekwoordtype"
   | "advertentie" | "apparaat" | "netwerk" | "doelgroep" | "land" | "regio" | "dag"
   // Producten uit ads_product_performance_monthly (stap 6 van de maandanalyse, het feitenblad).
-  | "product";
+  | "product"
+  // Conversieacties uit ads_conversion_action_monthly (blok C6 van de maandanalyse, migratie 127).
+  | "conversieactie";
 
 export interface Feit {
   soort: GetalSoort;

@@ -17,7 +17,9 @@ import type { ActieLaag } from "./actielagen";
  * nooit hoofddiagnose) en "orderwaarde" (C7, de CPA naast de geschatte orderwaarde).
  */
 export type DetectorNaam = "accounttype" | "meting" | "breuk" | "seizoen" | "mix" | "aanbod" | "budget" | "wijzigingen" | "verlies" | "structuur" | "pmax"
-  | "overlap" | "remarketing" | "uitsluitingen" | "orderwaarde";
+  | "overlap" | "remarketing" | "uitsluitingen" | "orderwaarde"
+  // Blok C-c (detectoren-blok-c-data.ts): S-01 productdata en de feed (C5), te weinig data voor slim bieden (C6b).
+  | "productdata" | "bieden";
 
 export type DiagnoseUitkomst = "groen" | "oranje" | "rood" | "niet_beoordeeld";
 
@@ -53,7 +55,10 @@ export type PoortRegelId =
   // Blok C-b (detectoren op data die er al is):
   | "geen_kannibalisatiebedrag"         // C13/B-05: overlap is een observatie met een vraag, geen "kannibalisatie kost X"
   | "cpa_naast_orderwaarde"             // C7/R7: een CPA-oordeel noemt de orderwaarde, en alleen per order
-  | "remarketing_niet_alleen_afbouwen"; // C3/R13: pauzeren of afschalen is nooit de enige remarketingactie
+  | "remarketing_niet_alleen_afbouwen" // C3/R13: pauzeren of afschalen is nooit de enige remarketingactie
+  // Blok C-c:
+  | "geen_feedconclusie_zonder_productdata" // C5/S-01: geen "herstel de Merchant Center-koppeling" of "geen feed" zonder productrijen
+  | "geen_handmatig_verouderd";         // C6b/A-06: "handmatige CPC is verouderd" is geen oordeel bij te weinig conversies
 
 /**
  * Een actie die de code voorstelt; het model en het format kiezen eruit (ontwerp sectie 8). De laag

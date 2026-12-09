@@ -316,7 +316,8 @@ Gemeten met de nep-API van de kettingtest (T-AQ1): een eerste sync (13 maanden, 
 verzoeken plus 2 per actieve PMax-campagne; een gewone nachtsync 44 plus 2 per PMax-campagne. Sinds de
 quotumreparatie van main (9 december 2026) meet de eerste sync 188 (begrensde regio-inhaalslag; 219 blijft de
 bovengrens) en kost een PMax-campagne twee verzoeken in plaats van één (de zoekcategorieën, 1 + 2N per account).
-Met marge en 20 aangenomen PMax-campagnes: `OPERATIES_PER_SYNC` 304, `OPERATIES_PER_NACHTSYNC` 100 (waren 284 en
+Met migratie 127 (de conversieacties, blok C6 van de maandanalyse) komen er per sync twee verzoeken bij: de
+nachtsync meet dan 46; met de afronding blijft `OPERATIES_PER_NACHTSYNC` gelijk. Met marge en 20 aangenomen PMax-campagnes: `OPERATIES_PER_SYNC` 304, `OPERATIES_PER_NACHTSYNC` 100 (waren 284 en
 80). Daaruit:
 
 - **De eerste sync overdag: één mechanisme.** Na automatisch toevoegen gaat de server via dezelfde

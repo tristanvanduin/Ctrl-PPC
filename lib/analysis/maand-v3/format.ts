@@ -342,7 +342,7 @@ export function actiesUitgewerkt(rijen: readonly Actierij[], vragen: readonly st
  * budget, wijzigingen, de orderwaarde naast de CPA (C7), de opbouw van remarketing (C3), naam tegen
  * inhoud (C13), wat ontbreekt (PMax) en als laatste de uitsluitingen (C4: opruimwerk, een bijzaak).
  */
-const VOLGORDE: Diagnose["detector"][] = ["meting", "structuur", "verlies", "mix", "breuk", "aanbod", "seizoen", "budget", "wijzigingen", "orderwaarde", "remarketing", "overlap", "pmax", "uitsluitingen"];
+const VOLGORDE: Diagnose["detector"][] = ["meting", "structuur", "bieden", "verlies", "mix", "breuk", "aanbod", "seizoen", "budget", "wijzigingen", "orderwaarde", "productdata", "remarketing", "overlap", "pmax", "uitsluitingen"];
 
 /**
  * C14: welke detectoren een hoofddiagnose mogen geven, in volgorde (de meting eerst, dan de
@@ -423,6 +423,8 @@ const NIET_DOEN: Partial<Record<PoortRegelId, string>> = {
   geen_producten_verwijderen: "Producten zonder verkoop niet verwijderen of uitsluiten: pauzeren, of in een eigen groep (bucket) met een laag bod.",
   // C13 (B-05): overlap is een observatie met een vraag.
   geen_kannibalisatiebedrag: "Geen bedrag aan \"kannibalisatie\" tussen campagnes hangen: dezelfde zoekterm in twee campagnes is een observatie met een vraag, geen verlies dat de data laat zien (B-05).",
+  // C6b (A-06; de specialist, P3): te weinig conversies per campagne voor slim bieden.
+  geen_handmatig_verouderd: "Handmatige CPC niet afdoen als verouderd en niet nu overstappen op slim bieden: met minder dan dertig conversies per campagne per maand heeft het algoritme te weinig data (A-06).",
 };
 
 /**
@@ -531,7 +533,8 @@ export function renderKlantFormat(invoer: KlantFormatInvoer): string {
     actieTabel(invoer.acties.rijen),
     nietDoen.length > 0 ? [NIET_DOEN_KOP, "", ...nietDoen].join("\n") : "",
     vragen.length > 0 ? [VRAGEN_KOP, "", ...vragen.map((q, i) => `${i + 1}. ${q}`)].join("\n") : "",
-    [NIET_GEZIEN_KOP, "", bronstatusRegel(invoer.blad), ...nietGezien.map((d) => `- ${d.label.charAt(0).toUpperCase()}${d.label.slice(1)}: ${d.redenNietBeoordeeld}`)].join("\n"),
+    // De reden kan een verwijzing dragen (S-01: het aandeel van Shopping, {T3}): ingevuld, zoals in de bijlage.
+    [NIET_GEZIEN_KOP, "", bronstatusRegel(invoer.blad), ...nietGezien.map((d) => `- ${d.label.charAt(0).toUpperCase()}${d.label.slice(1)}: ${tekst(d.redenNietBeoordeeld ?? "")}`)].join("\n"),
     actiesUitgewerkt(invoer.acties.rijen, vragen),
     bijlage.join("\n"),
   ].filter(Boolean).join("\n\n");

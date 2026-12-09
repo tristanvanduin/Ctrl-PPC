@@ -275,6 +275,8 @@ export const TIJDREGELS: Record<string, Tijdregel> = {
     nodig: ["synced_at"], terugrol: nullVanaf("synced_at", ["quality_score"], "Zoekwoorden"),
   },
   ads_pmax_search_categories: MAAND(),
+  // Blok C6 (migratie 127): de conversies per conversieactie per maand.
+  ads_conversion_action_monthly: MAAND(),
   ads_account_yoy: MAAND(),
   ads_campaign_yoy: MAAND(),
   ads_country_yoy: MAAND(),
@@ -342,6 +344,9 @@ export const TIJDREGELS: Record<string, Tijdregel> = {
     nodig: ["campaign_id", "campaign_name", "updated_at"], verwijdertRijen: true,
   },
   ads_negative_keywords: { soort: "momentopname", kolom: "synced_at", uitleg: "synced_at < P 00:00 (stand van na P valt weg)" },
+  // Blok C6 (migratie 127): een actie die de sync pas na P zag, bestond voor de analyse van P niet. De
+  // instellingen (primair, waarde) zijn de stand van het syncmoment: Google bewaart geen geschiedenis.
+  ads_conversion_actions: { soort: "moment", kolom: "first_seen_at", uitleg: "first_seen_at < P 00:00; de instellingen zijn de stand van het syncmoment" },
   client_sync_status: { soort: "momentopname", kolom: "updated_at", uitleg: "updated_at < P 00:00 (stand van na P valt weg)" },
   ads_dimension_availability: {
     soort: "afgeleid", uitleg: "ingekort tot de laatste volle maand vóór P (row_count evenredig benaderd)",

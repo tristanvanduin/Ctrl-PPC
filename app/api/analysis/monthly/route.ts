@@ -143,7 +143,8 @@ import { stap6ZonderData, shoppingKostenInMaand, ontbrekendeDimensies, productOp
 import { bouwSamenvatting, berekendBovenaan, nabewerkMaandrapport, keurMaandrapport, runTotalen } from "@/lib/analysis/maandrapport";
 import { momPerCampagne, kostenPerCampagneInMaand } from "@/lib/analysis/maand-logtoets";
 import { alleRijen } from "@/lib/analysis/db-veilig";
-import { afkappingBijLimiet, laadAdvertentiegroepenMaanden, laadZoekwoordenMaanden } from "@/lib/analysis/maand-v3/bronnen-laden";
+import { afkappingBijLimiet, laadAdvertentiegroepenMaanden, laadConversieacties, laadZoekwoordenMaanden, productdataStand } from "@/lib/analysis/maand-v3/bronnen-laden";
+import { conversieactiesUitRijen } from "@/lib/analysis/maand-v3/detectoren-blok-c-data";
 import type { Afkapping } from "@/lib/analysis/maand-v3/feitenblad";
 import type { Niveau as FeitNiveau } from "@/lib/eval/cijfercontrole";
 import { callLogMark, logCacheSummary } from "@/lib/analysis/openrouter-client";
@@ -2476,6 +2477,13 @@ Verwacht deze maand: ${targetResult.monthlyExpected[lastCompleteMonth - 1]?.conv
     if (uitsluitingenRes.fout && !uitsluitingenRes.inventaris) logger.warn("[monthly] uitsluitingen niet geteld; de inventaris is onbekend", { clientId, fout: uitsluitingenRes.fout });
     if (uitsluitingenRes.functieFout) logger.warn("[monthly] functie uitsluitingen_inventaris faalde; terug naar de tellingen", { clientId, fout: uitsluitingenRes.functieFout });
 
+    // Blok C-c: de conversieacties uit de sync (C6, migratie 127; zonder 127 null en vraagt de analyse ernaar),
+    // en de stand van de productdata voor S-01 (C5): Shopping-productrijen en of de sync "ophalen mislukt" meldde.
+    const conversieRes = await laadConversieacties(supabase, clientId, monthsAgo(13), periodEnd);
+    if (conversieRes.fout) logger.warn("[monthly] conversieacties niet geladen; de analyse kent ze niet", { clientId, fout: conversieRes.fout });
+    const productDimensiesRes = await supabase.from("ads_dimension_availability").select("*").eq("client_id", clientId).in("dimension", ["product", "product_performance"]);
+    const productStand = productdataStand(productData as Record<string, unknown>[], (productDimensiesRes.data ?? []) as Record<string, unknown>[]);
+
     // Het feitenblad (blok B1, lib/analysis/maand-v3/): elk getal dat de analyse mag noemen, door code
     // uitgerekend uit dezelfde rijen die de stappen krijgen, met een id. De stappen krijgen hun deel in
     // het bericht ({C18} in plaats van een getypt getal); de cijferpoort toetst daarna elk getal zin
@@ -2517,6 +2525,9 @@ Verwacht deze maand: ${targetResult.monthlyExpected[lastCompleteMonth - 1]?.conv
       biedstrategieen: strategieen,
       maandreeks,
       uitsluitingen: uitsluitingenRes.inventaris,
+      // C6: het aandeel per conversieactie; C5: de custom labels (de duurste 300 productrijen, zoals stap 6 ze krijgt).
+      conversieactieMaanden: conversieRes.maanden ?? undefined,
+      productLabels: enrichedProductData as Record<string, unknown>[],
     });
     // Invarianten (review R14): klopt het blad niet met zichzelf, dan geen enkele modelaanroep. Een
     // afgekapte campagnetabel of een rekenfout ging anders als "0 foute getallen" door elke poort.
@@ -2558,6 +2569,9 @@ Verwacht deze maand: ${targetResult.monthlyExpected[lastCompleteMonth - 1]?.conv
       campagnesNaFocus: lopendeMaandRes.error ? null : ((lopendeMaandRes.data ?? []) as Record<string, unknown>[]).map((r) => String(r.campaign_name ?? "")),
       // C1: bundels zijn campagnes met hetzelfde type en dezelfde biedstrategie.
       strategieen: campaignMetaData.length > 0 ? strategieen : null,
+      // C6a: de acties bij naam (null zonder migratie 127); C5: S-01 met de stand van de productdata.
+      conversieacties: conversieRes.acties ? conversieactiesUitRijen(conversieRes.acties) : null,
+      productdata: productDimensiesRes.error ? null : productStand,
     });
     koppelDiagnoses(feitenblad, diagnoseUitslag);
     const diagnoses = diagnoseUitslag.diagnoses;
@@ -3601,7 +3615,9 @@ ${merchantSync.message}
 \`\`\`
 ${toPromptTable(enrichedProductData)}
 \`\`\``
-        : `Analyseer de product performance voor client "${clientId}" op basis van ruwe productdata. Merchant Center verrijking ontbreekt, dus benoem EXPLICIET dat Werkwijze A (Custom Labels/Categories) data niet beschikbaar is door ontbrekende Merchant Center koppeling, maar voer Werkwijze B (SKU-niveau) wel uit op de beschikbare productdata.
+        // C5 (S-01): de custom labels ontbreken in ONZE data (de productsync of de verrijking), niet in het
+        // account. "Door ontbrekende Merchant Center koppeling" was een premisse die de data niet draagt (T06).
+        : `Analyseer de product performance voor client "${clientId}" op basis van ruwe productdata. De verrijking met custom labels en categorieën ontbreekt in onze data, dus benoem EXPLICIET dat Werkwijze A (Custom Labels/Categories) niet beoordeeld is omdat onze sync die gegevens niet heeft (geen conclusie over de feed of de Merchant Center-koppeling van de klant; vraag ernaar), en voer Werkwijze B (SKU-niveau) wel uit op de beschikbare productdata.
 
 ## Merchant snapshot status
 ${merchantSync.message}

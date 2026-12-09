@@ -55,6 +55,12 @@
 //     nog lopende inhaalslag van de andere dagtabellen (die stonden op 8 december tot 2025-11-30).
 //   - De PMax-zoekcategorieën: 1 + 2N verzoeken per account met N actieve PMax-campagnen
 //     (getPmaxSearchCategoriesByMonth); op 8 december 14 campagnes bij 9 klanten, ~57 per nacht.
+//   - De conversieacties (blok C6, migratie 127, lib/sync/conversieacties.ts): twee verzoeken per account per
+//     sync (de lijst en de maandreeks), alleen als migratie 127 gedraaid is: bij 29 accounts ~58 per nacht. De
+//     maandreeks vraagt alleen de nieuwe maanden; dat verkleint het antwoord, niet het aantal verzoeken.
+//   - De peilvraag van de productsync (blok C-c, lib/sync/product-dekking.ts): één verzoek per account, alleen
+//     als de productvraag leeg terugkwam terwijl Shopping in hetzelfde venster kostte. Op 9 december gold dat
+//     voor elf accounts (~11 per nacht), tot de oorzaak gevonden is.
 //
 // NIET het dagquotum van het project, en dus geen reden om de nacht te stoppen (die klant faalt of is
 // partial zoals bij elke andere fout):

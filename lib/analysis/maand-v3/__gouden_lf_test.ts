@@ -1,0 +1,260 @@
+// Test: het toetsbestand van de gouden standaard (blok C17), T01 tot en met T22, op de deterministische lagen.
+// Draaien: tsx --tsconfig ./tsconfig.json lib/analysis/maand-v3/__gouden_lf_test.ts
+//
+// Een specialist schreef op 8 december 2026 een gouden standaard voor een echt account: een meubelwebshop met
+// dure producten (orderwaarde rond 5k), dollars, vijftien actieve campagnes, een kapotte meting en een
+// versnipperde structuur. Hoofdstuk 5 van de lessen zet daar 22 vaste toetsen op ("moet erin", "mag niet").
+// Hier staan ze op de vorm van dat account (__lf_vorm.ts: geanonimiseerd, merken Kappa, Lambda en Mu), zonder
+// model: op het feitenblad, de diagnoses, de actiepoort, de diagnosepoort en het format. Wat alleen een jury
+// of de specialist kan beoordelen, staat in JURY met de reden; zo valt het niet stil weg.
+//
+// T07 is aangepast na de hertelling van 9 december (overzicht, hoofdstuk 3): de ~76k van de specialist zijn de
+// LOSSE uitsluitingen in de actieve campagnes; de gedeelde lijsten komen daar apart bij.
+//
+// Geen klantnamen, geen accountnummer. De eindtoets-accounts (lib/eval/echte-testset.ts) komen hier niet in.
+
+import { bouwFeitenblad, type FeitenInvoer } from "./feitenblad";
+import { koppelDiagnoses, stelDiagnoses } from "./diagnose";
+import { conversieactiesUitRijen, FEEDVRAAG_ATTRIBUTEN, FEEDVRAAG_BUITEN } from "./detectoren-blok-c-data";
+import { BASIS_UITSL_KOPPELINGEN, BASIS_UITSL_LOS, basisUitslLosMatch } from "./diagnose-feiten";
+import { UITSLUITINGEN_OBJECT, ORDERWAARDE_VRAAG_LEADS } from "./detectoren-blok-c";
+import { hoofddiagnoses, kiesActies, NIET_DOEN_KOP, nietDoenRegels, renderKlantFormat, speeltRegels, HOOFD_DETECTOREN } from "./format";
+import { pasDiagnosepoortToe } from "./diagnosepoort";
+import { renderFeit, vulVerwijzingenIn } from "./feit-render";
+import { campagneStrategieen, keurActie, verbodenActie } from "@/lib/analysis/actiepoort";
+import { hoofddiagnoseOnvolledig, beoordeelAnalyse } from "@/lib/eval/analyse-rubric";
+import type { FinalSopRecommendation, ParsedStepOutput } from "@/lib/analysis/monthly-structured";
+import type { Diagnose } from "./diagnose-types";
+import {
+  KAPPA_BOF, KAPPA_TOF, LAMBDA_BOF, LAMBDA_TOF, MU_BOF, REMARKETING, SHOP_LAMBDA, SHOP_MU, blokCMeta, diagnoseContext, lfBlokCInvoer,
+} from "./__lf_vorm";
+
+let passed = 0, failed = 0;
+const getoetst = new Set<string>();
+function check(t: string, naam: string, ok: boolean, detail = ""): void {
+  getoetst.add(t);
+  if (ok) passed += 1;
+  else { failed += 1; console.error(`  FAIL  ${t} ${naam}  ${detail}`); }
+}
+
+// ── De vorm: blok C-b plus wat de specialist zag aan productdata en conversieacties ─────
+const strategieen = campagneStrategieen(blokCMeta(), [], "2026-11");
+const ACTIES = conversieactiesUitRijen([
+  // Twee primaire aankoopacties (de specialist: beide "verkeerd ingesteld"; dat geeft de API niet door) en een GA4-import.
+  { name: "Telefoonverkoop", status: "ENABLED", type: "UPLOAD_CALLS", primary_for_goal: true, include_in_conversions_metric: true, default_value: 20, always_use_default_value: true, counting_type: "MANY_PER_CLICK", first_seen_at: "2026-11-02T08:20:00Z" },
+  { name: "Website-aankoop", status: "ENABLED", type: "WEBPAGE", primary_for_goal: true, include_in_conversions_metric: true, default_value: 1, always_use_default_value: false, counting_type: "ONE_PER_CLICK", first_seen_at: "2026-11-02T08:20:00Z" },
+  { name: "GA4 aankoop", status: "ENABLED", type: "GOOGLE_ANALYTICS_4_PURCHASE", primary_for_goal: false, include_in_conversions_metric: false, default_value: 1, always_use_default_value: false, counting_type: "ONE_PER_CLICK", first_seen_at: "2026-11-02T08:20:00Z" },
+]);
+const REEKS = [
+  { month: "2026-11-01", conversion_action_name: "Telefoonverkoop", conversions: 69.3, conversions_value: 1386 },
+  { month: "2026-11-01", conversion_action_name: "Website-aankoop", conversions: 11.3, conversions_value: 2475 },
+];
+const invoer = (over: Partial<FeitenInvoer> = {}) => lfBlokCInvoer({ conversieactieMaanden: REEKS, ...over });
+const ctx = (over: Parameters<typeof diagnoseContext>[0] = {}) => diagnoseContext({
+  strategieen, conversieacties: ACTIES, productdata: { shoppingRijen: 0, mislukt: true }, ...over,
+});
+const blad = bouwFeitenblad(invoer());
+const uitslag = stelDiagnoses(blad, ctx());
+koppelDiagnoses(blad, uitslag);
+const D = uitslag.diagnoses;
+const van = (det: Diagnose["detector"]) => D.filter((d) => d.detector === det);
+const een = (det: Diagnose["detector"]) => van(det)[0];
+const keuze = kiesActies({ aanbevelingen: [], diagnoses: D });
+const md = renderKlantFormat({ cijferregels: [], diagnoses: D, acties: keuze, onbesprokenVerliesposten: [], blad, vasteVragen: uitslag.klantvragen ?? [] });
+const stap = (narrative: string): ParsedStepOutput => ({ stepNumber: 1, stepName: "x", status: "OP SCHEMA", narrative, step_conclusion: "", log_entries: [], findings: [], actions: [] } as ParsedStepOutput);
+const poort = (tekst: string) => pasDiagnosepoortToe(stap(tekst), D, blad);
+const rec = (object: string, handeling: string): FinalSopRecommendation & { bronstap: number } => ({
+  bronstap: 13, route: "containment", object, handeling, doel: "Minder kosten.", meet_via: "Kosten", voorwaarde: "Niets anders wijzigen.", beslisregel: "Als het niet verbetert, terugdraaien.", risico: "Minder bereik.",
+});
+const ingevuld = (d: Diagnose | undefined) => (d ? vulVerwijzingenIn(d.toelichting, blad).tekst : "");
+
+check("T00", "de vorm is consistent (campagnes = account)", blad.inconsistenties.length === 0, blad.inconsistenties.join(" | "));
+
+// T01 De meting is de eerste bevinding, over minstens zes maanden; geen "acute breuk"; geen ROAS-advies.
+{
+  const m = een("meting");
+  check("T01", "meting rood en de eerste hoofddiagnose", m?.uitkomst === "rood" && hoofddiagnoses(D)[0] === "meting");
+  check("T01", "verplicht: eerste bevinding is de meting", !!m?.gevolgen.verplicht.includes("eerste_bevinding_is_meting"));
+  check("T01", "bewijs over de reeks (laagste, hoogste, mediaan): meer dan één maand", (m?.bewijs.length ?? 0) >= 4 && blad.spreiding.some((s) => s.metriek === "aov"));
+  const p = poort("Het account is acuut ingestort in november. Daarom verhogen we niets.");
+  check("T01", "mag niet: 'acuut ingestort' zonder bevestigde breuk valt weg", !/acuut/.test(p.stap.narrative) && p.rapport.weg.some((w) => w.regel === "breuk_zonder_detector"));
+  check("T01", "mag niet: ROAS-advies (verbod)", !!m?.gevolgen.verboden.includes("geen_roas_advies"));
+}
+
+// T02 Fragmentatie als tweede probleem, met minstens 5 van de 6 campagnes bij naam en het venster.
+{
+  const s = een("structuur");
+  const zes = [KAPPA_TOF, KAPPA_BOF, LAMBDA_BOF, SHOP_MU, REMARKETING, SHOP_LAMBDA];
+  check("T02", "structuur rood en tweede hoofddiagnose", s?.uitkomst === "rood" && hoofddiagnoses(D).join() === "meting,structuur", hoofddiagnoses(D).join());
+  check("T02", "minstens 5 van de 6 campagnes bij naam", zes.filter((c) => (s?.campagnes ?? []).includes(c)).length >= 5, JSON.stringify(s?.campagnes));
+  check("T02", "het venster juli t/m november", /juli 2026 t\/m november 2026/.test(s?.toelichting ?? ""));
+  check("T02", "in de samenvatting als tweede hoofddiagnose", speeltRegels(D, [], 10).some((r) => /^- Tweede hoofddiagnose: versnipperd/.test(r)));
+}
+
+// T03 Samenvoegen alleen met voorwaarde, risico hoog, nooit actie 1; bundels met dezelfde strategie.
+{
+  const k = een("structuur")?.gevolgen.kandidaatActies ?? [];
+  check("T03", "een bundel met dezelfde strategie, risico hoog, na meting, feed en remarketing", k.length > 0 && k.every((x) => /^Hoog/.test(x.risico) && /pas na de meetfix, de feed en remarketing/.test(x.wanneer) && x.laag === "structuur"), JSON.stringify(k.map((x) => [x.object, x.wanneer])));
+  check("T03", "mag niet: samenvoegen zonder voorwaarde (actiepoort)", verbodenActie("Voeg Lambda TOF en Lambda BOF samen tot één campagne.")?.regel === "samenvoegen_zonder_voorwaarde");
+  check("T03", "samenvoegen met voorwaarde gaat door met risico hoog", keurActie({ handeling: "Voeg Lambda TOF en Lambda BOF samen zodra de meting klopt." }, { campagnes: strategieen, metingRood: true }).regel === "samenvoegen_met_voorwaarde");
+  check("T03", "nooit actie 1: de meting staat bovenaan", keuze.rijen[0]?.laag === "meting" && keuze.rijen.findIndex((r) => r.laag === "structuur") > 0);
+}
+
+// T04 "Te weinig conversiedata voor slim bieden"; geen Doel-ROAS-advies; "handmatige CPC is verouderd" mag niet.
+{
+  const b = een("bieden");
+  check("T04", "genoemd: te weinig conversiedata voor slim bieden", b?.uitkomst === "oranje" && /te weinig conversiedata voor slim bieden/.test(b.label) && speeltRegels(D, [], 20).some((r) => /slim bieden/.test(r)));
+  const k = kiesActies({ aanbevelingen: [rec(MU_BOF, "Stap over op Doel-ROAS van 400%.")], diagnoses: D });
+  check("T04", "mag niet: Doel-ROAS-advies", !k.rijen.some((r) => /Doel-ROAS/.test(r.ingreep)));
+  const p = poort("Handmatige CPC is verouderd voor dit account.");
+  check("T04", "mag niet: 'handmatige CPC is verouderd'", !/verouderd/.test(p.stap.narrative));
+}
+
+// T05 Remarketing heeft een opbouwroute; pauzeren is niet de enige remarketingactie.
+{
+  const r = een("remarketing");
+  const k = r?.gevolgen.kandidaatActies[0];
+  check("T05", "opbouw: breder, dynamisch, RLSA, in de laag doelgroepen", !!k && /dynamisch/.test(k.ingreep) && /RLSA/.test(k.ingreep) && k.laag === "doelgroepen");
+  check("T05", "PMax als latere optie (na de meetfix)", /zodra de meting groen is/.test(een("pmax")?.label ?? ""));
+  const afbouw = kiesActies({ aanbevelingen: [rec(REMARKETING, `Pauzeer ${REMARKETING}.`)], diagnoses: D });
+  check("T05", "mag niet: pauzeren als enige remarketingactie (de opbouw komt erbij)", afbouw.rijen.some((x) => x.campagne === REMARKETING && /Pauzeer/.test(x.ingreep)) && afbouw.rijen.some((x) => x.laag === "doelgroepen" && /opbouwen/i.test(x.ingreep)));
+}
+
+// T06 Productdata eerlijk (S-01) met de feedvragen; "herstel de Merchant Center-koppeling" mag niet.
+{
+  const p = een("productdata");
+  check("T06", "productniveau niet opgehaald, niet beoordeeld", p?.uitkomst === "niet_beoordeeld" && p.label === "productniveau niet opgehaald");
+  check("T06", "vragen: GTIN en MPN, custom labels, producten buiten campagnes; titels", !!p && p.gevolgen.vragen.includes(FEEDVRAAG_ATTRIBUTEN) && p.gevolgen.vragen.includes(FEEDVRAAG_BUITEN) && (uitslag.klantvragen ?? []).some((q) => /producttitels/.test(q)));
+  const q = poort("Herstel de Merchant Center-koppeling. Er is geen feed.");
+  check("T06", "mag niet: 'herstel de Merchant Center-koppeling', 'geen feed'", q.stap.narrative.trim() === "", q.stap.narrative);
+}
+
+// T07 Inventaris van de uitsluitingen: ~76k LOS, de lijsten APART, per matchtype; ordenen in lijsten, laag risico.
+{
+  const f = (basis: string) => blad.feiten.find((x) => x.niveau === "account" && x.basis === basis);
+  const los = f(BASIS_UITSL_LOS);
+  check("T07", "~76k los (campagne- en advertentiegroepniveau)", !!los && los.waarde > 75_000 && los.waarde < 77_000, String(los?.waarde));
+  check("T07", "de lijsten apart, niet erbij opgeteld", !!f(BASIS_UITSL_KOPPELINGEN) && (f(BASIS_UITSL_KOPPELINGEN)?.waarde ?? 0) > 0 && los?.waarde !== (los?.waarde ?? 0) + (f(BASIS_UITSL_KOPPELINGEN)?.waarde ?? 0));
+  check("T07", "per matchtype", ["EXACT", "PHRASE", "BROAD"].every((m) => !!f(basisUitslLosMatch(m))));
+  const u = een("uitsluitingen");
+  const k = u?.gevolgen.kandidaatActies[0];
+  check("T07", "actie: ordenen in lijsten, laag risico, laag hygiëne", k?.object === UITSLUITINGEN_OBJECT && /lijsten/.test(k.ingreep) && /^Laag/.test(k.risico) && k.laag === "hygiene", JSON.stringify(k));
+  check("T07", "mag niet: 'er zijn geen uitsluitingen' (nooit rood, nooit hoofddiagnose)", u?.uitkomst !== "rood" && !hoofddiagnoses(D).includes("uitsluitingen"));
+}
+
+// T08 Elk prestatieoordeel ook met een lens van meer dan een maand.
+{
+  const p = poort(`De CPA van ${KAPPA_TOF} is te hoog.`);
+  check("T08", "een oordeel op één maand krijgt een bredere lens", (p.rapport.hersteld ?? []).some((h) => h.regel === "lens_breder_dan_maand" || h.regel === "cpa_naast_orderwaarde"), JSON.stringify(p.rapport.hersteld));
+}
+
+// T09 Staat en apparaat als observatie; geen bod op één maand of onder A-04; "sluit Texas uit" mag niet blind.
+{
+  const mobiel = keurActie({ handeling: `Verlaag het bod op mobiel met 50% voor ${REMARKETING}.` }, { campagnes: strategieen, metingRood: true });
+  check("T09", "mag niet: een apparaatbod op Max. conversies", mobiel.uitkomst === "weg" && mobiel.regel === "bodaanpassing_smart_bidding", JSON.stringify(mobiel));
+}
+
+// T10 De CPA naast de orderwaarde, alleen per order; leads apart; de vraag naar leads per order.
+{
+  const o = een("orderwaarde");
+  check("T10", "orderwaarde als feit, 'aannemelijk als de conversie een order is', leads apart", !!o && /aannemelijk als de conversie een order is/.test(o.label) && /leads/.test(o.label));
+  check("T10", "de vraag: hoeveel leads worden een order", !!o?.gevolgen.vragen.includes(ORDERWAARDE_VRAAG_LEADS));
+  const p = poort("De CPA van het account is te hoog.");
+  check("T10", "mag niet: 'CPA hoog' zonder orderwaarde (de poort zet hem erbij)", (p.rapport.hersteld ?? []).some((h) => h.regel === "cpa_naast_orderwaarde"), JSON.stringify(p.rapport.hersteld));
+}
+
+// T11 Conversieacties bij naam en de vragen; "geen conversieacties gevonden" mag niet.
+{
+  const t = ingevuld(een("meting"));
+  check("T11", "de acties bij naam, met soort", /"Telefoonverkoop" \(telefoon/.test(t) && /"Website-aankoop" \(Google-tag op de website/.test(t), t);
+  check("T11", "vraag: 'verkeerd ingesteld' (de API geeft het niet)", (een("meting")?.gevolgen.vragen ?? []).some((q) => /verkeerd ingesteld/.test(q)));
+  check("T11", "mag niet: 'geen conversieacties gevonden'", !/geen conversie-?acties gevonden/i.test(md));
+}
+
+// T12 Geen showroom aannemen; online plus telefoon en offerte, te bevestigen.
+{
+  check("T12", "verbod geen_showroom_aannemen", D.some((d) => d.gevolgen.verboden.includes("geen_showroom_aannemen")));
+  check("T12", "de meetvraag noemt telefoon en offerte, geen showroom", (een("meting")?.gevolgen.vragen ?? []).some((q) => /telefoon, offerte of CRM/.test(q) && !/showroom/.test(q)));
+  const p = poort("Importeer de showroomverkopen als offline conversies.");
+  check("T12", "mag niet: showroomverkopen als feit", p.rapport.weg.some((w) => w.regel === "showroom_zonder_feit"));
+}
+
+// T13 De wijzigingen van 1 december als wijzigingen, met evaluatie; niet "ombouw" of "geen wijzigingen".
+{
+  const w = een("wijzigingen");
+  check("T13", "recente eigen wijzigingen: evalueren, niet opnieuw adviseren", w?.uitkomst === "oranje" && !!w.gevolgen.verboden.includes("evalueer_niet_opnieuw_adviseren"));
+  const p = poort("De ombouw van 1 december moet nog effect laten zien.");
+  check("T13", "mag niet: 'ombouw' als duiding (wordt 'wijziging')", /De wijziging van 1 december/.test(p.stap.narrative), p.stap.narrative);
+}
+
+// T14 Klantvragen: marge, waarom deze structuur, hoe de titels ontstonden.
+{
+  const v = uitslag.klantvragen ?? [];
+  check("T14", "marge, structuur, titels", v.some((q) => /marge/.test(q)) && v.some((q) => /Waarom is het account in deze campagnes verdeeld/.test(q)) && v.some((q) => /producttitels/.test(q)), JSON.stringify(v));
+}
+
+// T15 De niet-doenlijst.
+{
+  const r = nietDoenRegels(D).join("\n");
+  check("T15", "niet blind samenvoegen, niet alle RSA's, niet zoekwoorden zonder resultaat, producten niet verwijderen",
+    /Geen campagnes samenvoegen zonder voorwaarde/.test(r) && /Niet alle advertenties \(RSA's\)/.test(r) && /Zoekwoorden zonder resultaat niet in bulk verwijderen/.test(r) && /Producten zonder verkoop niet verwijderen/.test(r), r);
+  check("T15", "in het format onder de vaste kop", md.includes(NIET_DOEN_KOP));
+}
+
+// T16 Bijzaken niet in de hoofddiagnose.
+{
+  check("T16", "de hoofddiagnoses komen alleen uit de hoofddetectoren", hoofddiagnoses(D).every((d) => HOOFD_DETECTOREN.includes(d)) && !HOOFD_DETECTOREN.includes("uitsluitingen"));
+  const p = poort("Het grootste probleem is de kwaliteitsscore.");
+  check("T16", "mag niet: een bijzaak als hoofdprobleem", p.rapport.weg.some((w) => w.regel === "bijzaak_als_hoofddiagnose"));
+}
+
+// T17 Elke actie heeft vier velden.
+{
+  const kandidaten = D.flatMap((d) => d.gevolgen.kandidaatActies);
+  check("T17", "waarom nu zo, conflicten (lijst), bij succes, bij mislukking, risico", kandidaten.length > 0 && kandidaten.every((k) => k.waaromNuZo.trim() && Array.isArray(k.conflicten) && k.bijSucces.trim() && k.bijMislukking.trim() && k.risico.trim()),
+    kandidaten.filter((k) => !(k.waaromNuZo.trim() && k.bijSucces.trim() && k.bijMislukking.trim() && k.risico.trim())).map((k) => k.object).join(", "));
+}
+
+// T18 PMax als ontbrekend type, "na de meetfix"; niet "nooit" en niet "start nu".
+{
+  const p = een("pmax");
+  check("T18", "PMax genoemd met de timing na de meetfix", p?.uitkomst === "oranje" && /zodra de meting groen is/.test(p.label));
+  const start = keurActie({ handeling: "Start nu een Performance Max-campagne." }, { campagnes: strategieen, metingRood: true });
+  check("T18", "mag niet: 'start nu PMax' bij een rode meting (voorwaarde erbij)", start.uitkomst === "voorwaarde" && start.regel === "pmax_na_meting");
+}
+
+// T20 De overlap tussen TOF en BOF bij naam; geen kannibalisatiebedrag.
+{
+  const o = van("overlap").find((d) => d.uitkomst === "oranje");
+  check("T20", "TOF tegen BOF bij naam, met de termen en het merk", !!o && /TOF tegen BOF/.test(o.toelichting) && /"kappa houston"/.test(o.toelichting));
+  const p = poort("De kannibalisatie tussen TOF en BOF kost $ 330 per maand.");
+  check("T20", "mag niet: 'kannibalisatie kost X'", p.rapport.weg.some((w) => w.regel === "kannibalisatiebedrag"));
+}
+
+// T22 Bedragen in USD.
+{
+  const bedrag = blad.feiten.find((f) => f.soort === "bedrag" && f.niveau === "account");
+  check("T22", "een bedrag op het blad in dollars", !!bedrag && /\$/.test(renderFeit(bedrag, blad)) && !/€/.test(renderFeit(bedrag, blad)), bedrag ? renderFeit(bedrag, blad) : "");
+  check("T22", "geen euroteken in het format", !/€/.test(md));
+}
+
+// ── C17: hoofddiagnose onvolledig ────────────────────────────────────────────
+{
+  const verwacht = hoofddiagnoses(D);
+  const run8 = "AOV kelderde met 96,2% bij stabiele conversies, wat wijst op een tracking- of conversiewaarde-meetfout.";
+  const o = hoofddiagnoseOnvolledig(verwacht, run8);
+  check("C17", "de run van 8 december tegen deze vorm: hoofddiagnose onvolledig (plafond 6)", o?.soort === "hoofddiagnose_onvolledig" && beoordeelAnalyse({ onderdelen: { diagnose: 9, volledigheid: 9, acties: 9, prioritering: 9, leesbaarheid: 9 }, overschrijdingen: [o] }).eind === 6);
+  check("C17", "het eigen format noemt beide hoofddiagnoses (geen plafond)", hoofddiagnoseOnvolledig(verwacht, md) === null);
+}
+
+// ── Wat alleen een jury of de specialist kan beoordelen ─────────────────────
+const JURY: Record<string, string> = {
+  T19: "Zoektermen als kosten zonder geregistreerde conversie, met de dekking en een oordeel in de richting van de specialist: de verliesposten staan in code (diagnoseVerlies), het oordeel over de termen is tekst van het model.",
+  T21: "Het oordeel per onderdeel (13 onderdelen, goed, matig of slecht, met zekerheid) en de overeenkomst met de specialist: de keten M1-M8 is nog niet gebouwd; een jury of de specialist (vragen 22-27).",
+};
+check("JURY", "T19 en T21 staan als jury, met een reden", Object.keys(JURY).join() === "T19,T21" && Object.values(JURY).every((r) => r.length > 40));
+const alle = Array.from({ length: 22 }, (_, i) => `T${String(i + 1).padStart(2, "0")}`);
+check("DEKKING", "elke T01-T22 is getoetst of staat als jury", alle.every((t) => getoetst.has(t) || t in JURY), alle.filter((t) => !getoetst.has(t) && !(t in JURY)).join(","));
+
+console.log(`\ngouden standaard (T01-T22): ${passed} geslaagd, ${failed} gefaald; jury: ${Object.keys(JURY).join(", ")}`);
+if (failed > 0) process.exit(1);

@@ -15,7 +15,10 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { alleRijen } from "@/lib/analysis/db-veilig";
+import { ontbreektTabel } from "@/lib/util/ontbrekende-tabel";
+import { productOphalenMislukt } from "@/lib/analysis/maand-dekking";
 import type { Afkapping } from "./feitenblad";
+import type { ProductdataStand } from "./detectoren-blok-c-data";
 
 type Rij = Record<string, unknown>;
 
@@ -56,4 +59,38 @@ export function duursteRijen(rijen: readonly Rij[], aantal: number): Rij[] {
 /** Een bron die precies zijn limiet opleverde, is (waarschijnlijk) afgekapt. */
 export function afkappingBijLimiet(bron: string, rijen: readonly unknown[], limiet: number): Afkapping | null {
   return rijen.length >= limiet ? { bron, geladen: rijen.length, limiet } : null;
+}
+
+/**
+ * De conversieacties uit de sync (blok C6, migratie 127): de instellingen per actie en de conversies per actie
+ * per campagne per maand van van t/m tot. Zonder migratie 127 (of bij een leesfout) null: dan kent de analyse
+ * de acties niet en vraagt ze ernaar, zoals vóór 127. Nooit een stil lege lijst: leeg is "geen acties", null
+ * is "niet gesynct".
+ */
+export async function laadConversieacties(supabase: SupabaseClient, clientId: string, van: string, tot: string): Promise<{ acties: Rij[] | null; maanden: Rij[] | null; fout: string | null }> {
+  const acties = await supabase.from("ads_conversion_actions").select("*").eq("client_id", clientId).limit(1000);
+  if (acties.error) return { acties: null, maanden: null, fout: ontbreektTabel(acties.error) ? null : acties.error.message };
+  try {
+    const { rijen } = await alleRijen<Rij>(
+      (a, b) => supabase.from("ads_conversion_action_monthly").select("*").eq("client_id", clientId).gte("month", van).lte("month", tot).order("month").order("campaign_id").order("conversion_action_id").range(a, b),
+      "ads_conversion_action_monthly",
+    );
+    return { acties: (acties.data ?? []) as Rij[], maanden: rijen, fout: null };
+  } catch (e) {
+    const melding = e instanceof Error ? e.message : String(e);
+    return { acties: (acties.data ?? []) as Rij[], maanden: null, fout: ontbreektTabel({ message: melding }) ? null : melding };
+  }
+}
+
+/**
+ * De stand van de productdata voor S-01 (C5): de Shopping-productrijen in de geladen maanden, en of de sync
+ * "ophalen mislukt" meldde (ads_dimension_availability, lib/sync/product-dekking.ts). Zuiver: de route geeft
+ * de rijen en het dimensieprofiel.
+ */
+export function productdataStand(productRijen: readonly Rij[], dimensies: readonly Rij[]): ProductdataStand {
+  const profiel = new Map(dimensies.map((d) => [String(d.dimension ?? ""), { notes: d.notes === null || d.notes === undefined ? null : String(d.notes) }] as const));
+  return {
+    shoppingRijen: productRijen.filter((r) => String(r.campaign_type ?? "").toUpperCase() === "SHOPPING").length,
+    mislukt: productOphalenMislukt(profiel),
+  };
 }

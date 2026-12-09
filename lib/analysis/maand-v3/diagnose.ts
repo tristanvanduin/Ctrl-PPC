@@ -53,6 +53,7 @@ import type { Diagnose, DiagnoseUitkomst, KandidaatActie, Wijzigingsfeit } from 
 import { renderFeit } from "./feit-render";
 import type { CampagneStrategie } from "@/lib/analysis/actiepoort";
 import { diagnoseNaamTegenInhoud, diagnoseOrderwaarde, diagnoseOverlap, diagnoseRemarketing, diagnoseStructuur, diagnoseUitsluitingen } from "./detectoren-blok-c";
+import { conversieactieDeel, diagnoseProductdata, diagnoseSlimBieden, vraagVerkeerdIngesteld, type Conversieactie, type ProductdataStand } from "./detectoren-blok-c-data";
 
 type Rij = Record<string, unknown>;
 type Concept = Omit<Diagnose, "id">;
@@ -100,6 +101,13 @@ export interface DiagnoseContext {
    * en dezelfde strategie. Weggelaten of null: niet geladen, dan geen bundels.
    */
   strategieen?: readonly CampagneStrategie[] | null;
+  /**
+   * De conversieacties uit de sync (ads_conversion_actions, migratie 127; conversieactiesUitRijen). De
+   * meetdiagnose noemt ze bij naam (C6a). Weggelaten of null: niet gesynct, dan vraagt de analyse ernaar.
+   */
+  conversieacties?: readonly Conversieactie[] | null;
+  /** De stand van de productdata voor S-01 (C5). Weggelaten of null: niet meegegeven, geen productdiagnose. */
+  productdata?: ProductdataStand | null;
 }
 
 export interface DiagnoseUitslag {
@@ -307,14 +315,23 @@ export function diagnoseSeizoen(blad: FeitenBlad, nieuwePeriode: (tekst: string)
  * waarde per lead is geen omzet: een puur leadaccount met 20 per lead gaf eerst "stabiel genoeg om op
  * te sturen" en geen verbod op ROAS-advies, review B2), OF als A-02 een breuk bevestigt.
  */
-export function diagnoseMeting(blad: FeitenBlad, type: AccounttypeUitslag | null, ctx: Pick<DiagnoseContext, "conversieactiesBekend" | "bedrijf">, wanneer: string, breukRood = false): Concept {
+export function diagnoseMeting(blad: FeitenBlad, type: AccounttypeUitslag | null, ctx: Pick<DiagnoseContext, "conversieactiesBekend" | "bedrijf" | "conversieacties">, wanneer: string, breukRood = false): Concept {
   const sp = blad.spreiding.find((s) => s.metriek === "aov");
   // C12: geen showroom aannemen. De verkoopkanalen buiten de website noemen wat de data laat zien
   // (telefoon, offerte, CRM); een showroom alleen als de klant hem bevestigde.
   const buitenWebsite = ctx.bedrijf?.showroom === true ? "telefoon, offerte, showroom of CRM" : "telefoon, offerte of CRM";
-  const vraagActies = `Welke conversieacties staan op primair, met welke waarde (vast of dynamisch), en komen verkopen die buiten de website worden afgerond (${buitenWebsite}) terug in Google?`;
+  // C6a (migratie 127): de acties bij naam als de sync ze heeft. Dan vraagt de analyse niet meer WELKE
+  // acties primair staan, maar wat de API niet geeft: of een actie op "verkeerd ingesteld" staat (de
+  // specialist zag die melding bij beide primaire aankoopacties; antwoord van 9 december, punt 1).
+  const acties = conversieactieDeel(blad, ctx.conversieacties);
+  const bekend = ctx.conversieactiesBekend || !!acties;
+  const vraagActies = acties
+    ? vraagVerkeerdIngesteld(acties.primair, buitenWebsite)
+    : `Welke conversieacties staan op primair, met welke waarde (vast of dynamisch), en komen verkopen die buiten de website worden afgerond (${buitenWebsite}) terug in Google?`;
+  const actieZin = acties ? ` ${acties.tekst}` : "";
   if (!sp) {
-    return { ...nietBeoordeeld("meting", "A-01", "waardemeting niet te beoordelen", "Minder dan zes maanden met conversies en conversiewaarde."), gevolgen: { ...leeg(), vragen: [vraagActies] } };
+    const nb = nietBeoordeeld("meting", "A-01", "waardemeting niet te beoordelen", "Minder dan zes maanden met conversies en conversiewaarde.");
+    return { ...nb, toelichting: `${nb.toelichting}${actieZin}`, bewijs: acties?.bewijs ?? [], gevolgen: { ...leeg(), vragen: [vraagActies] } };
   }
   const laag = blad.perId.get(sp.laagsteId)!;
   const hoog = blad.perId.get(sp.hoogsteId)!;
@@ -331,32 +348,36 @@ export function diagnoseMeting(blad: FeitenBlad, type: AccounttypeUitslag | null
   const leadsEnOrders = !!type?.leads && !!type?.orders;
   const leads = !!type?.leads;
   const rood = verhouding > DREMPELS.metingMaxVerhouding || diepeMaanden.length > 0 || leads || breukRood;
-  const bewijs = [laag.id, hoog.id, med.id, sp.plaatsId, ...diepeMaanden.slice(0, 3).map((p) => p.id)];
+  const bewijs = [laag.id, hoog.id, med.id, sp.plaatsId, ...diepeMaanden.slice(0, 3).map((p) => p.id), ...(acties?.bewijs ?? [])];
   const gevolgen = leeg();
-  if (!ctx.conversieactiesBekend) gevolgen.vragen.push(vraagActies);
+  // Zonder bekende acties altijd de vraag; met acties uit de sync ook (de trackingstatus geeft de API niet).
+  if (!ctx.conversieactiesBekend || acties) gevolgen.vragen.push(vraagActies);
   if (!rood) {
     return {
       regel: "A-01", detector: "meting", uitkomst: "groen", label: "waardemeting stabiel genoeg om op te sturen",
-      toelichting: `De waarde per conversie bleef over twaalf maanden tussen ${v(laag.id)} en ${v(hoog.id)} (mediaan ${v(med.id)}).`,
-      bewijs, zekerheid: ctx.conversieactiesBekend ? "hoog" : "middel", gevolgen,
+      toelichting: `De waarde per conversie bleef over twaalf maanden tussen ${v(laag.id)} en ${v(hoog.id)} (mediaan ${v(med.id)}).${actieZin}`,
+      bewijs, zekerheid: bekend ? "hoog" : "middel", gevolgen,
     };
   }
   gevolgen.verboden.push("geen_roas_advies", "geen_waardebieden_advies");
   // C10 (R2, B-06, A-01): niet samenvoegen en niet bezuinigen op een lage ROAS zolang de meting rood is.
   gevolgen.verboden.push("geen_samenvoegen_zonder_voorwaarde", "geen_budget_weg_op_lage_roas");
   gevolgen.verplicht.push("eerste_bevinding_is_meting");
-  if (ctx.conversieactiesBekend) gevolgen.vragen.push(vraagActies);
+  if (ctx.conversieactiesBekend && !acties) gevolgen.vragen.push(vraagActies);
+  const namen = acties && acties.primair.length > 0 ? ` (${opsomming(acties.primair.slice(0, 4).map((n) => `"${n}"`))})` : "";
   gevolgen.kandidaatActies.push({
     object: "Conversiemeting (account)",
-    ingreep: `Primaire conversieacties nalopen: leads en verkopen scheiden, een leadwaarde die niet 0 is, en verkopen buiten de website (${buitenWebsite}) terugzetten als die er zijn`,
+    ingreep: `Primaire conversieacties${namen} nalopen: leads en verkopen scheiden, een leadwaarde die niet 0 is, en verkopen buiten de website (${buitenWebsite}) terugzetten als die er zijn`,
     waarom: "De waarde per conversie is niet stabiel genoeg om op ROAS te sturen",
     verwachtEffect: "ROAS en conversiewaarde worden bruikbaar als stuurmaat; geen bedrag te noemen",
     risico: "Een wijziging van de primaire acties start de leerfase van slim bieden: buiten de piek doen",
     wanneer,
     laag: "meting",
-    waaromNuZo: ctx.conversieactiesBekend
-      ? "De conversieacties staan in de instellingen, maar waarom de waarde per conversie zo schommelt, is niet uit de data te halen: een vraag aan de klant"
-      : "Onbekend: welke conversieacties primair tellen en hoe ze binnenkomen (tag of GA4-import) weet alleen de klant; zie de vragen",
+    waaromNuZo: acties
+      ? `Uit de sync: ${acties.primair.length > 0 ? `primair tellen ${opsomming(acties.primair.slice(0, 4).map((n) => `"${n}"`))}` : "geen actieve primaire actie"}${acties.zonderWaarde.length > 0 ? `, waarvan zonder waarde ${opsomming(acties.zonderWaarde.map((n) => `"${n}"`))}` : ""}. Of een actie op "verkeerd ingesteld" staat, geeft de API niet: een vraag aan de klant`
+      : ctx.conversieactiesBekend
+        ? "De conversieacties staan in de instellingen, maar waarom de waarde per conversie zo schommelt, is niet uit de data te halen: een vraag aan de klant"
+        : "Onbekend: welke conversieacties primair tellen en hoe ze binnenkomen (tag of GA4-import) weet alleen de klant; zie de vragen",
     conflicten: ["Na deze wijziging telt de kolom Conversies iets anders: lees het effect van andere acties niet over die overgang heen"],
     bijSucces: "Een kolom Conversies die verkopen met hun echte waarde telt: ROAS, de kosten per verkoop en slim bieden worden bruikbaar",
     bijMislukking: "De vorige primaire acties terugzetten; de analyse blijft dan niet op ROAS sturen, de schade is de leerfase",
@@ -373,7 +394,7 @@ export function diagnoseMeting(blad: FeitenBlad, type: AccounttypeUitslag | null
   ].filter(Boolean);
   return {
     regel: "A-01", detector: "meting", uitkomst: "rood", label: "waardemeting onbruikbaar om op te sturen",
-    toelichting: `${redenen.join("; ")}. Plaats van de focusmaand: ${v(sp.plaatsId)}.`.replace(/^./, (c) => c.toUpperCase()),
+    toelichting: `${redenen.join("; ")}. Plaats van de focusmaand: ${v(sp.plaatsId)}.${actieZin}`.replace(/^./, (c) => c.toUpperCase()),
     bewijs, zekerheid: "hoog", gevolgen,
   };
 }
@@ -934,6 +955,8 @@ export function stelDiagnoses(blad: FeitenBlad, ctx: DiagnoseContext): DiagnoseU
   const remarketing = diagnoseRemarketing(blad, { strategieen: ctx.strategieen, metingRood, wanneer });
   const orderwaarde = diagnoseOrderwaarde(blad, at.type);
   const naam = diagnoseNaamTegenInhoud(blad);
+  // Blok C-c (detectoren-blok-c-data.ts), ook achteraan: S-01 productdata en de feed, slim bieden.
+  const productdata = diagnoseProductdata(blad, at.type, ctx.productdata, { metingRood, wanneer });
   const concepten: Concept[] = [
     at.concept,
     meting,
@@ -951,6 +974,8 @@ export function stelDiagnoses(blad: FeitenBlad, ctx: DiagnoseContext): DiagnoseU
     diagnoseUitsluitingen(blad, { wanneer }),
     ...(orderwaarde ? [orderwaarde] : []),
     ...(naam ? [naam] : []),
+    ...(productdata ? [productdata] : []),
+    diagnoseSlimBieden(blad, { strategieen: ctx.strategieen }),
   ];
   // GO7: geen doel is geen "op schema".
   if (!ctx.doelenIngesteld) {

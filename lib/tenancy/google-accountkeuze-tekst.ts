@@ -74,7 +74,12 @@ export function googleStatusLabel(status: string): string {
 //   eerste sync (13 maanden, dagpad aan):            219 + 2 per actieve PMax-campagne
 //   gewone nachtsync (dagpad tot gisteren bijgewerkt):  44 + 2 per actieve PMax-campagne
 // Sinds de quotumreparatie van main (9 december 2026) meet de eerste sync 188 (de regio-inhaalslag is begrensd,
-// lib/sync/google-dagen.ts); 219 blijft de bovengrens. Per PMax-campagne kost het nu twee verzoeken
+// lib/sync/google-dagen.ts); 219 blijft de bovengrens. Blok C6 (9 december 2026, migratie 127): de conversieacties
+// kosten twee verzoeken per sync (de lijst en de maandreeks, lib/sync/conversieacties.ts), alleen als de tabellen er
+// zijn; de nep-database van T-AQ1 heeft ze, dus de meting rekent ze mee: nachtsync 44 werd 46. De marge hieronder
+// (afronden op een tiental plus 20%) blijft daarmee 60, de quotasom verandert niet. De peilvraag van de productsync
+// (lib/sync/product-dekking.ts) komt er alleen bij een leeg productantwoord naast Shopping-kosten bij: hooguit één
+// per Shopping-account per run, niet in deze meting. Per PMax-campagne kost het nu twee verzoeken
 // (getPmaxSearchCategoriesByMonth: 1 + 2N per account, kop van lib/sync/quotum.ts).
 // Naar boven afgerond op een tiental, plus 20%, plus een aangenomen 20 PMax-campagnes. Een echt account met
 // meer PMax-campagnes kost meer; dat staat als open vraag in de docs (live meten in de Cloud Console).
@@ -82,7 +87,7 @@ export function googleStatusLabel(status: string): string {
 export const GOOGLE_DAGQUOTA = 2880;
 /** T-AQ1 eist dat de meting hier niet boven komt. */
 export const OPERATIES_EERSTE_SYNC_GEMETEN = 219;
-export const OPERATIES_NACHTSYNC_GEMETEN = 44;
+export const OPERATIES_NACHTSYNC_GEMETEN = 46;
 export const OPERATIES_PER_PMAX_CAMPAGNE = 2;
 export const AANGENOMEN_PMAX_CAMPAGNES = 20;
 const metMarge = (n: number) => Math.ceil(Math.ceil(n / 10) * 10 * 1.2);

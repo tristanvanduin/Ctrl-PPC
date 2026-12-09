@@ -61,6 +61,14 @@ const KLAARGEZET = {
     migratie: "scripts/migrations/112_meta_app_gebruikers.sql",
     reden: "Zonder tabel bewaart de Meta-callback de koppeling met een waarschuwing en antwoordt de verwijderroute 503; getest in lib/meta/__gegevensverwijdering_test.ts.",
   },
+  ads_conversion_actions: {
+    migratie: "scripts/migrations/127_google_conversieacties.sql",
+    reden: "Zonder tabel vraagt de sync Google niets voor de conversieacties (lib/sync/conversieacties.ts, beperkte modus) en kent de maandanalyse de acties niet; getest in lib/sync/__conversieacties_sync_test.ts.",
+  },
+  ads_conversion_action_monthly: {
+    migratie: "scripts/migrations/127_google_conversieacties.sql",
+    reden: "Zonder tabel leest de sync de stand als 'ontbreekt' en slaat hij de conversieacties over; de maandroute leest dan geen acties per maand. Getest in lib/sync/__conversieacties_sync_test.ts.",
+  },
   meta_verwijderbevestigingen: {
     migratie: "scripts/migrations/112_meta_app_gebruikers.sql",
     reden: "Zonder tabel geeft de verwijderroute geen bevestigingscode (503) en de statuspagina geen 'afgerond'; getest in lib/meta/__gegevensverwijdering_test.ts.",
