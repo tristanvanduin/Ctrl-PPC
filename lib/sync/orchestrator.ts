@@ -858,8 +858,11 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
       pmaxPlacementsRaw.map((p) => ({ client_id: clientId, month: startDate, campaign_id: p.campaignId, campaign_name: p.campaignName, placement: p.placement, placement_type: p.placementType, impressions: p.impressions, clicks: p.clicks, cost: p.cost, conversions: p.conversions, conversions_value: p.conversionsValue, synced_at: now })),
       clientId)),
     // YouTube-placements: waar de videoadvertenties landden. Voedt de uitsluitingsvoorstellen.
+    // Dezelfde placement kan in een maand meerdere rijen geven (live 9 december 2026: "duplicate key ...
+    // ads_video_placements_client_id_campaign_id_placement_month_key"). Per sleutel optellen.
     syncDataset("ads_video_placements", () => replaceBatch(supabase, "ads_video_placements",
-      [...videoPlacementsRaw, ...pmaxPlacementViewRaw].map((p) => ({ client_id: clientId, month: startDate, campaign_id: p.campaignId, campaign_name: p.campaignName, placement: p.placement, display_name: p.displayName, placement_type: p.placementType, target_url: p.targetUrl, impressions: p.impressions, clicks: p.clicks, cost: p.cost, conversions: p.conversions, conversions_value: p.conversionsValue, video_views: p.videoViews, metrics_complete: p.metricsComplete, source: p.source, synced_at: now })),
+      somOpSleutel([...videoPlacementsRaw, ...pmaxPlacementViewRaw].map((p) => ({ client_id: clientId, month: startDate, campaign_id: p.campaignId, campaign_name: p.campaignName, placement: p.placement, display_name: p.displayName, placement_type: p.placementType, target_url: p.targetUrl, impressions: p.impressions, clicks: p.clicks, cost: p.cost, conversions: p.conversions, conversions_value: p.conversionsValue, video_views: p.videoViews, metrics_complete: p.metricsComplete, source: p.source, synced_at: now })),
+        ["client_id", "campaign_id", "placement", "month"], ["impressions", "clicks", "cost", "conversions", "conversions_value", "video_views"]),
       clientId)),
     // Alleen de opgehaalde maanden (laatste volle + lopende, zie getPmaxSearchCategoriesByMonth), en
     // daarin alleen de opgehaalde campagnes (gepauzeerde campagnes houden hun rijen).

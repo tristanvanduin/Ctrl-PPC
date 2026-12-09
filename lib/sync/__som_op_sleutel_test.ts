@@ -1,6 +1,7 @@
 // somOpSleutel en dedup houden een upsert vrij van dubbele sleutels (live 8 december 2026:
 // google_ads_rsa_assets en google_ads_image_assets weigerden een blok op een dubbele sleutel).
 // Draaien: tsx --tsconfig ./tsconfig.json lib/sync/__som_op_sleutel_test.ts
+import { readFileSync } from "node:fs";
 import { somOpSleutel, dedup } from "./orchestrator";
 
 let passed = 0, failed = 0;
@@ -24,6 +25,14 @@ check("geen dubbele sleutel", new Set(sleutels).size === sleutels.length);
 
 const img = dedup([{ client_id: "c", ad_id: "1", asset_id: "x" }, { client_id: "c", ad_id: "1", asset_id: "x" }], ["client_id", "ad_id", "asset_id"]);
 check("afbeeldingen: één rij per sleutel", img.length === 1);
+
+const vid = somOpSleutel([
+  { client_id: "c", campaign_id: "1", placement: "yt/x", month: "2026-12-01", impressions: 10, video_views: 3, cost: 1 },
+  { client_id: "c", campaign_id: "1", placement: "yt/x", month: "2026-12-01", impressions: 5, video_views: 2, cost: 0.5 },
+], ["client_id", "campaign_id", "placement", "month"], ["impressions", "clicks", "cost", "conversions", "conversions_value", "video_views"]);
+check("videoplaatsingen: dubbele sleutel samengevoegd", vid.length === 1 && vid[0].impressions === 15 && vid[0].video_views === 5);
+const bron = readFileSync("lib/sync/orchestrator.ts", "utf8");
+check("orchestrator voegt videoplaatsingen samen op de unieke sleutel", /somOpSleutel\(\[\.\.\.videoPlacementsRaw, \.\.\.pmaxPlacementViewRaw\]/.test(bron));
 
 console.log(`${passed} geslaagd, ${failed} gefaald`);
 if (failed) process.exit(1);
