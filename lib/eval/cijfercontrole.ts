@@ -572,6 +572,10 @@ const ALIASSEN: Array<[RegExp, string]> = [
   [/\bdesktop\b/i, "DESKTOP"],
   [/\btablet\w*/i, "TABLET"],
   [/\bcontent\b|\bdisplay\b/i, "CONTENT"],
+  // Het zoeknetwerk en de zoekpartners: zonder alias las de cijferpoort van de maandanalyse "Het
+  // Search-netwerk kostte ..." als een getal zonder entiteit (en dus als een accountgetal).
+  [/\bsearch[- ]?netwerk\w*|\bzoeknetwerk\w*|\bsearch network\b/i, "SEARCH"],
+  [/\bzoekpartner\w*|\bsearch partners?\b/i, "SEARCH_PARTNERS"],
   [/\bUS\b|\bVS\b|Verenigde Staten/, "US"],
   [/\bzondag/i, "SUNDAY"], [/\bmaandag/i, "MONDAY"], [/\bdinsdag/i, "TUESDAY"], [/\bwoensdag/i, "WEDNESDAY"],
   [/\bdonderdag/i, "THURSDAY"], [/\bvrijdag/i, "FRIDAY"], [/\bzaterdag/i, "SATURDAY"],
@@ -868,6 +872,15 @@ function toets1(g: AnalyseGetal, register: Feitenregister): GetoetstGetal {
   const andereMetriek = specifiek && benoemd && !!g.metrieken && s.entiteit && !s.metriek && s.relatie && s.periode;
   if (kern || andereEntiteit || andereMetriek) return { getal: g, oordeel: "verkeerd_gelabeld", zwak: false, feit: f, afwijking, kern };
   return { getal: g, oordeel: "niet_herleidbaar", zwak: false, feit: f, afwijking, kern: false };
+}
+
+/**
+ * Eén getal opnieuw toetsen, tegen een (deel)register. Voor de cijferpoort van de maandanalyse, die
+ * een getal zonder genoemde entiteit alleen tegen de accountfeiten wil leggen; de uitslag van
+ * controleerCijfers (de jury) verandert er niet door.
+ */
+export function toetsGetal(g: AnalyseGetal, register: Feitenregister): GetoetstGetal {
+  return toets1(g, register);
 }
 
 export interface CijfercontroleUitslag {

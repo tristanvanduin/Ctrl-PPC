@@ -68,6 +68,14 @@ check("de cijferpoort op elke modelstap: de gewone stappen, de samengevoegde 7 e
 check("de synthese gaat getoetst de eindlaag in (conclusionText)", /conclusionText: parsedConclusion\.narrative/.test(src));
 check("de kern: niet te redden gaat als rapportfout naar AC-21 (niet leveren)", /const kernOordeel = beoordeelKern\(/.test(src) && /kernOordeel\.teRedden \? \[\] : \[`Cijferpoort: de kern is niet te redden/.test(src));
 check("het poortrapport staat in de kwaliteitspoort", /cijferpoort: cijferpoortSamenvatting\(cijferpoortRapporten, kernOordeel\)/.test(src));
+// Review B1 (GO4 #21, #59, #86): het blad rekent niet met een deel van de rijen.
+check("zoekwoorden volledig geladen (laadZoekwoordenMaanden), niet de 300 duurste", /laadZoekwoordenMaanden\(supabase, clientId, monthsAgo\(3\), periodEnd\)/.test(src) && !/ads_keyword_performance_monthly"\)[^\n]*\.limit\(300\)/.test(src));
+check("advertentiegroepen gepagineerd (laadAdvertentiegroepenMaanden)", /laadAdvertentiegroepenMaanden\(supabase, clientId, periodStart, periodEnd\)/.test(src) && !/from\("ads_adgroup_monthly"\)/.test(src));
+check("bronnen op hun limiet gaan als afgekapt naar het blad", /zetAfgekapt\("advertentie", afkappingBijLimiet\("ads_creative_performance", creativeData, 100\)\)/.test(src) && /zetAfgekapt\("doelgroep"/.test(src) && /if \(termsRes\.afgekapt\) zetAfgekapt\("zoekterm"/.test(src) && /afgekapt,\s*\n/.test(src));
+check("de tabellen van de route staan op het blad (aggregate-adgroups, biedstrategie, maandreeks)", /advertentiegroepAggregatie: aggregateAdGroups\(adgroupData as never\[\], \[\]\)\.ad_group_details,\s*biedstrategieen: strategieen,\s*maandreeks,/.test(src));
+const invariantPos = src.search(/if \(feitenblad\.inconsistenties\.length > 0\) \{/);
+check("een inconsistent blad (R14) stopt de run vóór de eerste modelaanroep", invariantPos > 0 && invariantPos < src.indexOf("metFeiten(await runStep({") && /markProgressFailed\(supabase, \{ jobId, errorMessage: reden \}\);\s*return Response\.json\(\{ error: reden, inconsistenties/.test(src));
+check("een lege stapconclusie gaat niet als lege regel naar de synthese", /if \(parsed\.step_conclusion\) conclusions\.push\(parsed\.step_conclusion\);\s*\n\s*\n\s*\/\/ W1\.3/.test(src) && /if \(mergedParsed\.step_conclusion\) conclusions\.push/.test(src));
 check("melding aan de platformbeheerder bij een weggevallen kern", /if \(!kernOordeel\.teRedden && !peildatum\) \{\s*await notify\(supabase, \{\s*type: "analysis_blocked"/.test(src));
 
 console.log(`\n${passed} geslaagd, ${failed} gefaald`);

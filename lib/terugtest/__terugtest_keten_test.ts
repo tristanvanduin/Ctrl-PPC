@@ -200,12 +200,9 @@ const nepBevinding = (i: number) => ({
   current_value: 25, previous_value: 25, change_pct: 0, severity: "medium", insight_type: "performance",
   is_seasonal: false, is_structural: false, cause: "budget", action_required: true, evidence_level: "deterministic", confidence: "medium",
 });
-// Zonder getallen in de tekst: de cijferpoort van de maandanalyse (lib/analysis/maand-v3/cijferpoort.ts)
-// weigert elk getal dat niet op het feitenblad van deze nepdata staat, en dan valt de synthese weg en
-// wordt er (terecht) niet geleverd. Deze test gaat over de tijdgrens en het opslagpad, niet over getallen.
 const NEP_STAP = JSON.stringify({
-  narrative: "Merk Search draait op een stabiele CPA, gelijk aan de maand ervoor; Shopping Algemeen houdt zijn ROAS vast.",
-  log_entries: ["Merk Search: CPA gelijk aan vorige maand."],
+  narrative: "Merk Search draait op een CPA van 25 euro, gelijk aan de maand ervoor (0%); Shopping Algemeen houdt een ROAS van 4x vast.",
+  log_entries: ["Merk Search: CPA 25, gelijk aan vorige maand."],
   top_3_findings: [0, 1, 2].map(nepBevinding),
   status: "OP SCHEMA",
   actions: [],
@@ -300,6 +297,11 @@ function toetsTerugtest(cadans: "weekly" | "biweekly" | "monthly", r: Awaited<Re
   check(`${cadans} (f): het bestand staat er, met peildatum, cadans, grenzen en de opgevangen analyse`,
     !!inhoud && inhoud.peildatum === P && inhoud.cadans === cadans && !!inhoud.grenzen && opgevangen.some((o) => o.tabel === "sop_analysis_output" && (o.actie === "insert" || o.actie === "upsert")),
     `${bestand ?? "geen bestand"} ${JSON.stringify(opgevangen.map((o) => o.tabel)).slice(0, 200)}`);
+  if (cadans === "monthly") {
+    // Juiste getallen komen heelhuids door de cijferpoort en in de opslag (review B1).
+    const opgeslagen = JSON.stringify(opgevangen);
+    check("monthly: een zin met juiste getallen passeert de cijferpoort heelhuids", opgeslagen.includes("Shopping Algemeen houdt een ROAS van 4x vast"), (/.{0,60}Shopping Algemeen.{0,80}/.exec(opgeslagen) ?? ["(niet gevonden)"])[0]);
+  }
   check(`${cadans} (f): het antwoord noemt het bestand`, typeof data.bestand === "string" && String(data.bestand).startsWith(MAP));
   check(`${cadans} (g): niets geweigerd`, Array.isArray(data.geweigerd) && (data.geweigerd as unknown[]).length === 0, JSON.stringify(data.geweigerd));
   check(`${cadans}: geen generation_jobs in de database`, !nep.verzoeken.some((v) => v.tabel.startsWith("generation_job")));

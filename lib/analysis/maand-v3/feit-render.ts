@@ -17,7 +17,10 @@
 
 import { formatBedrag } from "@/lib/format/bedrag";
 import { maandPlus, type GetalSoort, type Metriek, type Niveau } from "@/lib/eval/cijfercontrole";
-import { BASIS_DOEL, BASIS_HOOGSTE, BASIS_LAAGSTE, BASIS_MEDIAAN, maandTekst, type BladFeit, type FeitenBlad, type Ranglijst } from "./feitenblad";
+import {
+  BASIS_AG_3M, BASIS_AG_TREND, BASIS_BIEDSTRATEGIE, BASIS_DOEL, BASIS_HOOGSTE, BASIS_LAAGSTE, BASIS_MEDIAAN, BASIS_REEKS_HOOGSTE, BASIS_REEKS_LAAGSTE, BASIS_REEKS_MEDIAAN,
+  METRIEK_LABEL, maandTekst, type BladFeit, type FeitenBlad, type Ranglijst,
+} from "./feitenblad";
 
 const NL = (decimalen: number) => new Intl.NumberFormat("nl-NL", { minimumFractionDigits: decimalen, maximumFractionDigits: decimalen });
 
@@ -42,13 +45,6 @@ export function schrijfGetal(f: Pick<BladFeit, "soort" | "metriek" | "relatie" |
   const tekst = NL(d).format(Math.abs(f.waarde));
   return `${f.waarde < 0 ? "-" : ""}${tekst}${f.metriek === "roas" ? "x" : ""}`;
 }
-
-const METRIEK_LABEL: Record<Metriek, string> = {
-  kosten: "kosten", conversies: "conversies", waarde: "conversiewaarde", klikken: "klikken", vertoningen: "vertoningen",
-  cpa: "CPA", cpc: "CPC", cpm: "CPM", ctr: "CTR", cvr: "conversieratio (conversies/klikken)", roas: "ROAS",
-  aov: "waarde per conversie", is: "vertoningsaandeel (IS)", is_budget: "IS verloren door budget", is_rang: "IS verloren door rang",
-  benutting: "budgetbenutting", budget: "dagbudget",
-};
 
 const NIVEAU_LABEL: Record<Niveau, string> = {
   account: "account", campagnetype: "campagnetype", campagne: "campagne", advertentiegroep: "advertentiegroep", zoekterm: "zoekterm",
@@ -84,7 +80,7 @@ export function vergelijkingLabel(f: BladFeit, focus: string): string {
     case "yoy": return "jaar op jaar";
     // "tegen", niet "t.o.v.": cijfercontrole knipt zijn venster bij ". " en zag dan het label niet.
     case "vs_gemiddelde": return `tegen ${basisTekst(f)}`;
-    case "verschil": return `tegenover ${f.basis ?? "het andere segment"}`;
+    case "verschil": return f.basis === BASIS_AG_TREND ? "tegen de 3 maanden ervoor" : `tegenover ${f.basis ?? "het andere segment"}`;
     case "aandeel":
       if (f.metriek === "kosten") return `van de kosten van ${f.basis === "account" ? "het account" : f.basis ?? "het totaal"}`;
       return `aandeel van ${f.basis === "account" ? "het account" : f.basis ?? "het totaal"}`;
@@ -94,6 +90,11 @@ export function vergelijkingLabel(f: BladFeit, focus: string): string {
       if (f.basis === BASIS_HOOGSTE) return "(hoogste maand van de 12)";
       if (f.basis === BASIS_MEDIAAN) return "(mediaan van 12 maanden)";
       if (f.basis === BASIS_DOEL) return "(ingesteld doel)";
+      if (f.basis === BASIS_BIEDSTRATEGIE) return f.metriek === "budget" ? "(dagbudget van vandaag)" : "(doel van de biedstrategie, vandaag)";
+      if (f.basis === BASIS_AG_3M) return "(gemiddeld per maand over 3 maanden)";
+      if (f.basis === BASIS_REEKS_LAAGSTE) return "(laagste van de 12 maanden ervoor)";
+      if (f.basis === BASIS_REEKS_HOOGSTE) return "(hoogste van de 12 maanden ervoor)";
+      if (f.basis === BASIS_REEKS_MEDIAAN) return "(mediaan van de 12 maanden ervoor)";
       if (f.periode === focus) return "";
       // Een som tot en met de focusmaand: "over 3 maanden"; de cijferpoort leest dat als dat venster.
       const bereik = /^(\d{4}-\d{2})\.\.(\d{4}-\d{2})$/.exec(f.periode);
@@ -112,26 +113,31 @@ export function renderFeit(f: BladFeit, blad: Pick<FeitenBlad, "valuta" | "focus
 }
 
 /** De regel voor de prompt: id, wat, van wie, wanneer, waartegen, en het getal. */
-export function feitRegel(f: BladFeit, blad: Pick<FeitenBlad, "valuta" | "focusMaand">): string {
+export function feitRegel(f: BladFeit, blad: Pick<FeitenBlad, "valuta" | "focusMaand"> & Partial<Pick<FeitenBlad, "spreiding" | "afgekapt">>): string {
   const wie = f.niveau === "account" ? "account" : `${NIVEAU_LABEL[f.niveau]} "${f.naam}"${f.campagne ? ` (in "${f.campagne}")` : ""}`;
   const wanneer = periodeLabel(f.periode, blad.focusMaand);
   const vergelijking = f.relatie === "waarde" ? (f.basis && f.basis !== "som van 12 maanden" ? ` ${vergelijkingLabel(f, blad.focusMaand)}` : "")
     : f.relatie === "mom" ? ` t.o.v. ${maandTekst(maandPlus(f.periode, -1))} (maand op maand)`
       : f.relatie === "yoy" ? ` t.o.v. ${maandTekst(maandPlus(f.periode, -12))} (jaar op jaar)`
         : ` ${vergelijkingLabel(f, blad.focusMaand)}`;
-  return `{${f.id}} ${METRIEK_LABEL[f.metriek]} · ${wie} · ${wanneer}${vergelijking}: ${schrijfGetal(f, blad.valuta)}`;
+  // De maand van de laagste en de hoogste waarde staat alleen in de prompt, niet in de ingevulde tekst:
+  // daar zou de poort "december 2025" lezen als de periode van een getal over twaalf maanden.
+  const sp = blad.spreiding?.find((x) => x.laagsteId === f.id || x.hoogsteId === f.id);
+  const maand = sp ? ` (in ${maandTekst(sp.laagsteId === f.id ? sp.laagsteMaand : sp.hoogsteMaand)}; plaats van ${maandTekst(blad.focusMaand)}: {${sp.plaatsId}})` : "";
+  const afgekapt = f.status === "afgekapt" ? ` [afgekapt: ${blad.afgekapt?.[f.niveau]?.bron ?? "bron"} niet volledig geladen]` : "";
+  return `{${f.id}} ${METRIEK_LABEL[f.metriek]} · ${wie} · ${wanneer}${vergelijking}: ${schrijfGetal(f, blad.valuta)}${maand}${afgekapt}`;
 }
 
 export function ranglijstRegel(l: Ranglijst, blad: Pick<FeitenBlad, "valuta" | "focusMaand">, max = 10): string {
   const soort: GetalSoort = l.metriek === "roas" ? "ratio" : l.metriek === "conversies" ? "aantal" : "bedrag";
-  const leden = l.leden.slice(0, max).map((lid, i) => `${i + 1}. "${lid.naam}" ${schrijfGetal({ soort, metriek: l.metriek, relatie: "waarde", waarde: lid.waarde }, blad.valuta)}`);
+  const leden = l.leden.slice(0, max).map((lid, i) => `${i + 1}. "${lid.naam}"${lid.campagne ? ` (in "${lid.campagne}")` : ""} ${schrijfGetal({ soort, metriek: l.metriek, relatie: "waarde", waarde: lid.waarde }, blad.valuta)}`);
   return `{${l.id}} ${l.titel}, ${maandTekst(l.periode)} (${l.leden.length} in totaal): ${leden.join("; ")}`;
 }
 
 // ── Verwijzingen invullen ───────────────────────────────────────────────────
 
-/** {A12}, {C7:waarde}, {P1}, {L3}. */
-export const VERWIJZING = /\{([A-Z]{1,3}\d+)(?::(waarde|kort))?\}/g;
+/** {A12}, {C7:waarde}, {P1}, {L3}, {B1}. */
+export const VERWIJZING = /\{([A-Z]{1,3}\d+)(?::(waarde))?\}/g;
 
 export interface IngevuldeTekst {
   tekst: string;
@@ -148,9 +154,14 @@ export function vulVerwijzingenIn(tekst: string, blad: FeitenBlad, opties: { jso
     if (periode) return veilig(periode.tekst);
     const lijst = blad.lijsten.find((l) => l.id === id);
     if (lijst) return veilig(`de ranglijst ${lijst.titel} (${maandTekst(lijst.periode)})`);
+    const bron = blad.bronnen.find((b) => b.id === id);
+    if (bron) return veilig(bron.status === "afgekapt" ? `(${bron.bron} is niet volledig geladen)` : "(de brondata is niet consistent)");
     const f = blad.perId.get(id);
     if (!f) { onbekend.push(id); return heel; }
-    return veilig(renderFeit(f, blad, vorm === "waarde" ? "waarde" : "vol"));
+    const ingevuld = renderFeit(f, blad, vorm === "waarde" ? "waarde" : "vol");
+    // Onthouden wat de code schreef: de poort laat een getal zonder eigen context alleen zo door.
+    blad.ingevuld.set(ingevuld, f.id);
+    return veilig(ingevuld);
   });
   return { tekst: uit, onbekend };
 }
@@ -269,6 +280,7 @@ export function feitregelsVoorStap(blad: FeitenBlad, stap: number): string[] {
   if (feiten.length === 0) return [];
   return [
     ...blad.periodes.map((p) => `{${p.id}} ${p.tekst}`),
+    ...blad.bronnen.map((b) => `{${b.id}} ${b.tekst}`),
     ...feiten.map((f) => feitRegel(f, blad)),
     ...lijsten.map((l) => ranglijstRegel(l, blad)),
   ];

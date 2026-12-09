@@ -37,12 +37,31 @@
 // ook als de rijen anders binnenkomen. Periodes zijn P1 (focusmaand), P2 (vorige maand), P3 (dezelfde
 // maand vorig jaar) en P4 (twaalf maanden), ranglijsten L1..Ln.
 //
-// ── WAT HET NIET IS ─────────────────────────────────────────────────────────
+// ── AFGEKAPT EN INCONSISTENT (review B1, R14) ──────────────────────────────
 //
-// Geen controle van de brondata zelf (review R14): een rekenfout in een sync-tabel gaat door. En de
-// tabellen die de route met een limiet laadt (zoekwoorden 300 rijen, advertenties 100, doelgroepen
-// 100) geven hier ook maar dat deel; de matchtypevergelijking is dan die van de geladen zoekwoorden,
-// dezelfde die het model ziet (lib/analysis/maand-segmenten.ts).
+// Een feit uit een deel van de rijen is geen feit. In de run van 8 december laadde de route de 300
+// duurste zoekwoordrijen van 3.421: EXACT stond daardoor op 9.526,61 kosten in november, werkelijk
+// 12.904,71 (GO4 #21, #59, #86). Een blad dat dat getal een id geeft, dwingt via de cijferpoort de
+// foute som af. Daarom:
+//   - de route laadt zoekwoorden en advertentiegroepen volledig (gepagineerd, bronnen-laden.ts);
+//   - een bron die toch op zijn limiet stopt (advertenties, doelgroepen, netwerken, producten,
+//     zoektermen, uurschema), meldt dat in `afgekapt`. Elk feit van dat niveau krijgt dan status
+//     "afgekapt", er komt geen ranglijst van, en een B-feit zegt het in de prompt. De cijferpoort
+//     herstelt niet naar en weigert niet op zo'n feit: wat waar is, weet de code dan niet.
+//   - invarianten (R14): per maand is de som van de campagnes het account, en de som van de types
+//     plus de campagnes zonder type ook. Een schending staat in `inconsistenties` (en als B-feit) en
+//     laat de route stoppen vóór de eerste modelaanroep: een rekenfout of een afgekapte campagnetabel
+//     ging anders als "0 foute getallen" door elke poort.
+// Wat dit NIET dekt: een fout in de sync-tabel die op alle niveaus gelijk doorwerkt (de invariant
+// vergelijkt tabellen met elkaar, niet met Google).
+//
+// ── GETALLEN UIT DE TABELLEN VAN DE ROUTE ───────────────────────────────────
+//
+// Wat de route zelf uitrekent en in een stapprompt zet, staat ook op het blad (opgeslagen feiten),
+// anders gooit de poort een juist, door code berekend getal weg (#30 is verworpen: 429,4% en 8,2%
+// komen exact uit lib/analysis/aggregate-adgroups.ts): de advertentiegroepen over 3 maanden
+// (gemiddelden, trend, afstand tot het campagnegemiddelde), de doelen en dagbudgetten uit de
+// biedstrategietabel, en de spreiding van de maandreeks (de twaalf maanden VÓÓR de focusmaand).
 //
 // Zuiver en zonder IO. Getest in lib/analysis/maand-v3/__feitenblad_test.ts.
 
@@ -51,14 +70,39 @@ import {
   type Feit, type Feitenregister, type ImpressieAandeelRij, type Metriek, type Niveau, type Relatie, type SegmentRij, type Totalen,
 } from "@/lib/eval/cijfercontrole";
 import { median } from "@/lib/util/stats";
+import type { AdGroupSummary } from "@/lib/analysis/aggregate-adgroups";
+import type { CampagneStrategie } from "@/lib/analysis/actiepoort";
+import type { MaandreeksAnalyse, ReeksMetriek } from "@/lib/analysis/maandreeks";
+
+/** "afgekapt": het feit komt uit een bron die op zijn limiet stopte (ontwerp 2.2). */
+export type FeitStatus = "afgekapt";
 
 export interface BladFeit extends Feit {
   id: string;
+  status?: FeitStatus;
+}
+
+/** Een B-feit: de stand van een bron (afgekapt) of een geschonden invariant (inconsistent). */
+export interface Bronfeit {
+  id: string;
+  bron: string;
+  niveau: Niveau | null;
+  status: "afgekapt" | "inconsistent";
+  tekst: string;
+}
+
+/** Een bron die op zijn limiet stopte: zoveel rijen geladen, de limiet (null: onbekend). */
+export interface Afkapping {
+  bron: string;
+  geladen: number;
+  limiet: number | null;
 }
 
 export interface RanglijstLid {
   naam: string;
   waarde: number;
+  /** Bij advertentiegroepen: de campagne (twee groepen met dezelfde naam zijn twee leden). */
+  campagne?: string;
 }
 
 export interface Ranglijst {
@@ -94,6 +138,17 @@ export interface FeitenBlad {
   periodes: Periodefeit[];
   /** De spreidingsfeiten (laagste, mediaan, hoogste, afstand tot de mediaan) met de plaats van de focusmaand. */
   spreiding: SpreidingOverzicht[];
+  /** B-feiten: afgekapte bronnen en geschonden invarianten. */
+  bronnen: Bronfeit[];
+  /** Geschonden invarianten (R14); niet leeg = de route stopt vóór de eerste modelaanroep. */
+  inconsistenties: string[];
+  /** Per niveau de afkapping van zijn bron, als die er was. */
+  afgekapt: Partial<Record<Niveau, Afkapping>>;
+  /**
+   * Wat de code bij het invullen van een verwijzing schreef (tekst -> id). De cijferpoort laat een
+   * getal zonder eigen context ("Dat is -95,7% maand op maand.") alleen door als het zo is ingevuld.
+   */
+  ingevuld: Map<string, string>;
 }
 
 export interface SpreidingOverzicht {
@@ -105,7 +160,20 @@ export interface SpreidingOverzicht {
   /** 1 = de laagste maand van de twaalf. */
   plaats: number;
   van: number;
+  /** De maanden met de laagste en de hoogste waarde ("2025-12"). */
+  laagsteMaand: string;
+  hoogsteMaand: string;
+  /** Het P-token met de plaats en die maanden ({P5}): leesbaar voor het model en de poort. */
+  plaatsId: string;
 }
+
+/** Hoe een metriek in de prompt en in de ingevulde tekst heet. */
+export const METRIEK_LABEL: Record<Metriek, string> = {
+  kosten: "kosten", conversies: "conversies", waarde: "conversiewaarde", klikken: "klikken", vertoningen: "vertoningen",
+  cpa: "CPA", cpc: "CPC", cpm: "CPM", ctr: "CTR", cvr: "conversieratio (conversies/klikken)", roas: "ROAS",
+  aov: "waarde per conversie", is: "vertoningsaandeel (IS)", is_budget: "IS verloren door budget", is_rang: "IS verloren door rang",
+  benutting: "budgetbenutting", budget: "dagbudget",
+};
 
 type Rij = Record<string, unknown>;
 
@@ -138,6 +206,14 @@ export interface FeitenInvoer {
   verspildeTermen?: readonly Rij[];
   /** Ingestelde doelen (client_targets, resolveTargets): metriek -> doelwaarde. Alleen cpa en roas tellen. */
   doelen?: Readonly<Record<string, number>>;
+  /** Bronnen die op hun limiet stopten, per niveau (zie de kop). */
+  afgekapt?: Partial<Record<Niveau, Afkapping>>;
+  /** De advertentiegroepen zoals aggregate-adgroups.ts ze in de prompt van stap 1 zet. */
+  advertentiegroepAggregatie?: readonly AdGroupSummary[];
+  /** De biedstrategietabel (lib/analysis/actiepoort.ts): doel en dagbudget van vandaag. */
+  biedstrategieen?: readonly CampagneStrategie[];
+  /** De maandreeks (lib/analysis/maandreeks.ts): de spreiding over de twaalf maanden VÓÓR de focusmaand. */
+  maandreeks?: Pick<MaandreeksAnalyse, "spreiding"> | null;
 }
 
 const n = (v: unknown): number => {
@@ -228,7 +304,7 @@ const SPREIDING_METRIEKEN: Metriek[] = ["kosten", "conversies", "waarde", "cpa",
 /** Onder dit aantal maanden in het venster is er geen spreiding (zelfde grens als lib/analysis/maandreeks.ts). */
 export const MIN_MAANDEN_SPREIDING = 6;
 
-interface Extra { feiten: Feit[]; spreiding: Array<Omit<SpreidingOverzicht, "laagsteId" | "mediaanId" | "hoogsteId" | "afstandId"> & { sleutels: [string, string, string, string | null] }> }
+interface Extra { feiten: Feit[]; spreiding: Array<Omit<SpreidingOverzicht, "laagsteId" | "mediaanId" | "hoogsteId" | "afstandId" | "plaatsId"> & { sleutels: [string, string, string, string | null] }> }
 
 function accountPerMaand(rijen: readonly SegmentRij[]): Map<string, Totalen> {
   const per = new Map<string, Totalen>();
@@ -302,7 +378,7 @@ function extraAccountFeiten(rijen: readonly SegmentRij[], focus: string, doelen:
       const afstand = relatief(focusPunt.w, med);
       const fa: Feit | null = afstand === null ? null : { soort: "percentage", metriek, relatie: "vs_gemiddelde", periode: focus, niveau: "account", naam: "account", waarde: afstand, basis: BASIS_MEDIAAN };
       feiten.push(fl, fm, fh, ...(fa ? [fa] : []));
-      spreiding.push({ metriek, plaats, van: punten.length, sleutels: [feitSleutel(fl), feitSleutel(fm), feitSleutel(fh), fa ? feitSleutel(fa) : null] });
+      spreiding.push({ metriek, plaats, van: punten.length, laagsteMaand: laag.m, hoogsteMaand: hoog.m, sleutels: [feitSleutel(fl), feitSleutel(fm), feitSleutel(fh), fa ? feitSleutel(fa) : null] });
     }
   }
   return { feiten, spreiding };
@@ -321,6 +397,125 @@ function verspildeTermFeiten(rijen: readonly Rij[], focus: string): Feit[] {
   }
   return uit;
 }
+
+export const BASIS_AG_3M = "gemiddelde per maand over 3 maanden (aggregate-adgroups)";
+export const BASIS_AG_TREND = "tegen de 3 maanden ervoor (aggregate-adgroups)";
+export const BASIS_BIEDSTRATEGIE = "biedstrategie (stand van vandaag)";
+export const BASIS_REEKS_LAAGSTE = "laagste van de 12 maanden ervoor";
+export const BASIS_REEKS_HOOGSTE = "hoogste van de 12 maanden ervoor";
+export const BASIS_REEKS_MEDIAAN = "mediaan van de 12 maanden ervoor";
+
+/**
+ * De advertentiegroepen zoals aggregate-adgroups.ts ze in de prompt van stap 1 zet: gemiddeld per
+ * maand over de laatste 3 maanden en de 3 ervoor, de trend daartussen en de afstand tot het
+ * campagnegemiddelde. Zelfde getallen, zelfde afronding (de tabel zet ze zo in de prompt).
+ */
+function advertentiegroepAggregatieFeiten(details: readonly AdGroupSummary[], focus: string): Feit[] {
+  const laatste = `${maandPlus(focus, -2)}..${focus}`;
+  const ervoor = `${maandPlus(focus, -5)}..${maandPlus(focus, -3)}`;
+  const uit: Feit[] = [];
+  for (const d of details) {
+    const basis = { niveau: "advertentiegroep" as const, naam: d.ad_group_name, campagne: d.campaign_name || undefined };
+    const voeg = (metriek: Metriek, soort: Feit["soort"], relatie: Relatie, periode: string, w: number | null, b: string) => {
+      if (w !== null && Number.isFinite(w)) uit.push({ ...basis, soort, metriek, relatie, periode, waarde: w, basis: b });
+    };
+    voeg("conversies", "aantal", "waarde", laatste, d.avg_conversions_last_3m, BASIS_AG_3M);
+    voeg("conversies", "aantal", "waarde", ervoor, d.avg_conversions_prev_3m, BASIS_AG_3M);
+    voeg("cpa", "bedrag", "waarde", laatste, d.avg_cpa_last_3m, BASIS_AG_3M);
+    voeg("cpa", "bedrag", "waarde", ervoor, d.avg_cpa_prev_3m, BASIS_AG_3M);
+    voeg("roas", "ratio", "waarde", laatste, d.avg_roas_last_3m, BASIS_AG_3M);
+    voeg("roas", "ratio", "waarde", ervoor, d.avg_roas_prev_3m, BASIS_AG_3M);
+    voeg("kosten", "bedrag", "waarde", laatste, d.avg_cost_last_3m, BASIS_AG_3M);
+    voeg("conversies", "percentage", "verschil", laatste, d.conversions_trend_pct, BASIS_AG_TREND);
+    voeg("cpa", "percentage", "verschil", laatste, d.cpa_trend_pct, BASIS_AG_TREND);
+    voeg("roas", "percentage", "verschil", laatste, d.roas_trend_pct, BASIS_AG_TREND);
+    const campagneBasis = `campagne ${d.campaign_name}`;
+    voeg("conversies", "percentage", "vs_gemiddelde", laatste, d.vs_campaign_avg_conversions_pct, campagneBasis);
+    voeg("roas", "percentage", "vs_gemiddelde", laatste, d.vs_campaign_avg_roas_pct, campagneBasis);
+    voeg("cpa", "percentage", "vs_gemiddelde", laatste, d.vs_campaign_avg_cpa_pct, campagneBasis);
+  }
+  return uit;
+}
+
+/** Doel en dagbudget per actieve campagne uit de biedstrategietabel (de stand van vandaag). */
+function biedstrategieFeiten(campagnes: readonly CampagneStrategie[], focus: string): Feit[] {
+  const uit: Feit[] = [];
+  for (const c of campagnes) {
+    if (!c.actief || !c.naam) continue;
+    const basis = { niveau: "campagne" as const, naam: c.naam, relatie: "waarde" as const, periode: focus, basis: BASIS_BIEDSTRATEGIE };
+    if (c.doel !== null && Number.isFinite(c.doel) && c.doel > 0) {
+      const roas = c.strategie === "doel_roas" || c.strategie === "max_conversiewaarde";
+      uit.push({ ...basis, soort: roas ? "ratio" : "bedrag", metriek: roas ? "roas" : "cpa", waarde: c.doel });
+    }
+    if (c.dagbudget !== null && Number.isFinite(c.dagbudget) && c.dagbudget > 0) uit.push({ ...basis, soort: "bedrag", metriek: "budget", waarde: c.dagbudget });
+  }
+  return uit;
+}
+
+const REEKS_METRIEK: Record<ReeksMetriek, [Metriek, Feit["soort"]]> = { waarde: ["waarde", "bedrag"], waardePerConversie: ["aov", "bedrag"], roas: ["roas", "ratio"] };
+
+/** De spreiding van de maandreeks: over de maanden VÓÓR de focusmaand (een ander venster dan P4). */
+function maandreeksFeiten(reeks: Pick<MaandreeksAnalyse, "spreiding">, focus: string): Feit[] {
+  const uit: Feit[] = [];
+  for (const [m, s] of Object.entries(reeks.spreiding) as Array<[ReeksMetriek, MaandreeksAnalyse["spreiding"][ReeksMetriek]]>) {
+    if (!s) continue;
+    const [metriek, soort] = REEKS_METRIEK[m];
+    const periode = `${maandPlus(focus, -s.maanden)}..${maandPlus(focus, -1)}`;
+    const basis = { niveau: "account" as const, naam: "account", metriek, soort, relatie: "waarde" as const, periode };
+    uit.push({ ...basis, waarde: s.laagste, basis: BASIS_REEKS_LAAGSTE }, { ...basis, waarde: s.mediaan, basis: BASIS_REEKS_MEDIAAN }, { ...basis, waarde: s.hoogste, basis: BASIS_REEKS_HOOGSTE });
+  }
+  return uit;
+}
+
+// ── Invarianten (review R14) ────────────────────────────────────────────────
+
+const INVARIANT_METRIEKEN: Metriek[] = ["kosten", "conversies", "waarde", "klikken", "vertoningen"];
+
+/**
+ * Per maand: de som van de campagnes is het account, en de som van de campagnetypes plus de campagnes
+ * zonder type ook. Getoetst op de FEITEN van het register (niet op de rijen): zo vangt hij ook een
+ * filter, venster of dubbeltelling in de code van het blad, en een campagnetabel die op het plafond
+ * van PostgREST stopte.
+ */
+export function controleerInvarianten(feiten: readonly Feit[], rijen: readonly SegmentRij[], focus: string): string[] {
+  const kaal = (f: Feit) => f.relatie === "waarde" && !f.basis && !f.campagne && isMaand(f.periode) && f.periode <= focus && INVARIANT_METRIEKEN.includes(f.metriek);
+  const som = (filter: (f: Feit) => boolean) => {
+    const per = new Map<string, number>();
+    for (const f of feiten) if (filter(f)) per.set(`${f.periode}|${f.metriek}`, (per.get(`${f.periode}|${f.metriek}`) ?? 0) + f.waarde);
+    return per;
+  };
+  const account = som((f) => f.niveau === "account" && kaal(f));
+  const campagnes = som((f) => f.niveau === "campagne" && kaal(f));
+  const types = som((f) => f.niveau === "campagnetype" && kaal(f));
+  // Campagnes zonder type staan bij geen enkel type: die tellen bij de types op.
+  for (const r of rijen) {
+    if (r.niveau !== "campagne" || r.type || !isMaand(r.periode) || r.periode > focus) continue;
+    for (const m of INVARIANT_METRIEKEN) {
+      const k = `${r.periode}|${m}`;
+      types.set(k, (types.get(k) ?? 0) + (r as unknown as Record<string, number>)[m]);
+    }
+  }
+  const uit: string[] = [];
+  // Een maand zonder één campagnerij telt alleen mee als het de focusmaand of de maand ervoor is:
+  // daar gaat de analyse over, en een campagnetabel die op het plafond stopte (oplopend op maand
+  // gelezen) mist juist de laatste maanden. Oudere maanden zonder campagnes zijn een kortere historie.
+  const maandenMetCampagnes = new Set([...campagnes.keys()].map((k) => k.split("|")[0]));
+  const telt = (k: string) => { const p = k.split("|")[0]; return maandenMetCampagnes.has(p) || p === focus || p === maandPlus(focus, -1); };
+  const vergelijk = (links: Map<string, number>, rechts: Map<string, number>, wat: string, tegen: string) => {
+    for (const k of new Set([...links.keys(), ...rechts.keys()].filter(telt))) {
+      const l = links.get(k) ?? 0;
+      const r = rechts.get(k) ?? 0;
+      if (Math.abs(l - r) <= 0.01 + Math.abs(r) * 1e-6) continue;
+      const [periode, metriek] = k.split("|");
+      uit.push(`${maandTekst(periode)}: ${metriek} van ${wat} ${rond(l)} tegen ${tegen} ${rond(r)}`);
+    }
+  };
+  vergelijk(campagnes, account, "de campagnes", "het account");
+  vergelijk(types, campagnes, "de campagnetypes (met de campagnes zonder type)", "de campagnes");
+  return uit;
+}
+
+const rond = (w: number) => (Math.round(w * 100) / 100).toLocaleString("nl-NL");
 
 // ── Ids ─────────────────────────────────────────────────────────────────────
 
@@ -364,26 +559,32 @@ const LIJSTEN: Array<{ niveau: Niveau; metriek: Metriek; zonderConversies?: bool
   { niveau: "advertentiegroep", metriek: "kosten", titel: "advertentiegroepen op kosten" },
 ];
 
-function bouwLijsten(rijen: readonly SegmentRij[], focus: string): Ranglijst[] {
+function bouwLijsten(rijen: readonly SegmentRij[], focus: string, afgekapt: Partial<Record<Niveau, Afkapping>>): Ranglijst[] {
   const uit: Ranglijst[] = [];
   for (const def of LIJSTEN) {
-    // Per naam opgeteld over campagnes (een zoekterm in drie campagnes is één term).
-    const per = new Map<string, Totalen>();
+    // Uit een deel van de rijen is "de hoogste" niet te zeggen (GO4).
+    if (afgekapt[def.niveau]) continue;
+    // Een zoekterm in drie campagnes is één term: per naam opgeteld. Een advertentiegroep hoort bij
+    // zijn campagne: twee groepen met dezelfde naam in twee campagnes zijn twee groepen.
+    const perCampagne = def.niveau === "advertentiegroep";
+    const per = new Map<string, { naam: string; campagne?: string; t: Totalen }>();
     for (const r of rijen) {
       if (r.niveau !== def.niveau || r.periode !== focus) continue;
-      const t = per.get(r.naam) ?? { kosten: 0, conversies: 0, waarde: 0, klikken: 0, vertoningen: 0 };
+      const sleutel = perCampagne ? `${r.campagne ?? ""}\u0001${r.naam}` : r.naam;
+      const e = per.get(sleutel) ?? { naam: r.naam, ...(perCampagne && r.campagne ? { campagne: r.campagne } : {}), t: { kosten: 0, conversies: 0, waarde: 0, klikken: 0, vertoningen: 0 } };
+      const t = e.t;
       t.kosten += r.kosten; t.conversies += r.conversies; t.waarde += r.waarde; t.klikken += r.klikken; t.vertoningen += r.vertoningen;
-      per.set(r.naam, t);
+      per.set(sleutel, e);
     }
     const leden: RanglijstLid[] = [];
-    for (const [naam, t] of per) {
+    for (const { naam, campagne, t } of per.values()) {
       if (def.zonderConversies && t.conversies > 0) continue;
       const w = metriekenVanTotalen(t).find(([m]) => m === def.metriek)?.[2] ?? null;
       if (w === null || (def.metriek === "kosten" && w <= 0)) continue;
-      leden.push({ naam, waarde: w });
+      leden.push({ naam, waarde: w, ...(campagne ? { campagne } : {}) });
     }
     if (leden.length < 2) continue;
-    leden.sort((a, b) => b.waarde - a.waarde || a.naam.localeCompare(b.naam));
+    leden.sort((a, b) => b.waarde - a.waarde || a.naam.localeCompare(b.naam) || (a.campagne ?? "").localeCompare(b.campagne ?? ""));
     uit.push({ id: `L${uit.length + 1}`, titel: def.titel, niveau: def.niveau, metriek: def.metriek, periode: focus, zonderConversies: !!def.zonderConversies, leden });
   }
   return uit;
@@ -403,12 +604,22 @@ export function bouwFeitenblad(invoer: FeitenInvoer): FeitenBlad {
   const focus = invoer.focusMaand;
   const rijen = segmentRijenUit(invoer);
   const extra = extraAccountFeiten(rijen, focus, invoer.doelen);
+  const opgeslagen = [
+    ...extra.feiten,
+    ...verspildeTermFeiten(invoer.verspildeTermen ?? [], focus),
+    ...advertentiegroepAggregatieFeiten(invoer.advertentiegroepAggregatie ?? [], focus),
+    ...biedstrategieFeiten(invoer.biedstrategieen ?? [], focus),
+    ...(invoer.maandreeks ? maandreeksFeiten(invoer.maandreeks, focus) : []),
+  ];
   const register = bouwFeitenregister({
     focusMaand: focus,
     rijen,
     impressieAandeel: impressieAandeelUit(invoer.impressieAandeel ?? []),
-    opgeslagen: [...extra.feiten, ...verspildeTermFeiten(invoer.verspildeTermen ?? [], focus)],
+    opgeslagen,
   });
+  // Een venster dat alleen in een opgeslagen feit voorkomt (de 3 maanden vóór de laatste 3, de 12
+  // maanden vóór de focusmaand), is ook een periode waarover een getal mag gaan.
+  for (const f of opgeslagen) if (!isMaand(f.periode)) register.vrijePeriodes.add(f.periode);
   // Een bron zonder conversiewaarde geeft geen waardefeiten (anders was "ROAS 0" per zoekterm een feit).
   const zonderWaarde = (f: Feit) => ZONDER_WAARDE.has(f.niveau) && (f.metriek === "waarde" || f.metriek === "roas" || f.metriek === "aov");
   if (register.feiten.some(zonderWaarde)) {
@@ -436,16 +647,43 @@ export function bouwFeitenblad(invoer: FeitenInvoer): FeitenBlad {
     if (!perSleutel.has(feitSleutel(f))) perSleutel.set(feitSleutel(f), bf);
   }
 
-  const spreiding: SpreidingOverzicht[] = [];
-  for (const sp of extra.spreiding) {
-    const [l, m, h, a] = sp.sleutels.map((k) => (k ? perSleutel.get(k)?.id ?? null : null));
-    if (!l || !m || !h) continue;
-    spreiding.push({ metriek: sp.metriek, plaats: sp.plaats, van: sp.van, laagsteId: l, mediaanId: m, hoogsteId: h, afstandId: a });
-  }
+  const afgekapt = invoer.afgekapt ?? {};
+  for (const f of feiten) if (afgekapt[f.niveau]) f.status = "afgekapt";
 
   const vorige = maandPlus(focus, -1);
   const jaar = maandPlus(focus, -12);
   const venster12 = `${maandPlus(focus, -11)}..${focus}`;
+  const periodes: Periodefeit[] = [
+    { id: "P1", tekst: maandTekst(focus) },
+    { id: "P2", tekst: maandTekst(vorige) },
+    { id: "P3", tekst: maandTekst(jaar) },
+    { id: "P4", tekst: `de twaalf maanden ${maandTekst(maandPlus(focus, -11))} t/m ${maandTekst(focus)}` },
+  ];
+
+  // De plaats van de focusmaand in de spreiding, met de maanden van de laagste en de hoogste waarde,
+  // als P-token: het argument tegen "acute breuk" (november op plaats 5 van 12) is zo te noemen.
+  const spreiding: SpreidingOverzicht[] = [];
+  for (const sp of extra.spreiding) {
+    const [l, m, h, a] = sp.sleutels.map((k) => (k ? perSleutel.get(k)?.id ?? null : null));
+    if (!l || !m || !h) continue;
+    const plaatsId = `P${periodes.length + 1}`;
+    periodes.push({
+      id: plaatsId,
+      tekst: `plaats ${sp.plaats} van ${sp.van} (1 = de laagste) voor de ${METRIEK_LABEL[sp.metriek]} in ${maandTekst(focus)}; de laagste maand was ${maandTekst(sp.laagsteMaand)}, de hoogste ${maandTekst(sp.hoogsteMaand)}`,
+    });
+    spreiding.push({ metriek: sp.metriek, plaats: sp.plaats, van: sp.van, laagsteId: l, mediaanId: m, hoogsteId: h, afstandId: a, laagsteMaand: sp.laagsteMaand, hoogsteMaand: sp.hoogsteMaand, plaatsId });
+  }
+
+  const inconsistenties = controleerInvarianten(register.feiten, rijen, focus);
+  const bronnen: Bronfeit[] = [];
+  for (const [niveau, k] of Object.entries(afgekapt) as Array<[Niveau, Afkapping]>) {
+    bronnen.push({
+      id: `B${bronnen.length + 1}`, bron: k.bron, niveau, status: "afgekapt",
+      tekst: `${k.bron}: afgekapt, ${k.geladen} rijen geladen${k.limiet !== null ? ` (limiet ${k.limiet})` : ""}. De getallen per ${niveau} zijn onvolledig; tel ze niet op en noem geen hoogste of laagste.`,
+    });
+  }
+  for (const i of inconsistenties) bronnen.push({ id: `B${bronnen.length + 1}`, bron: "invariant", niveau: null, status: "inconsistent", tekst: `inconsistent: ${i}` });
+
   return {
     focusMaand: focus,
     vorigeMaand: vorige,
@@ -455,14 +693,13 @@ export function bouwFeitenblad(invoer: FeitenInvoer): FeitenBlad {
     feiten,
     perId,
     register,
-    lijsten: bouwLijsten(rijen, focus),
-    periodes: [
-      { id: "P1", tekst: maandTekst(focus) },
-      { id: "P2", tekst: maandTekst(vorige) },
-      { id: "P3", tekst: maandTekst(jaar) },
-      { id: "P4", tekst: `de twaalf maanden ${maandTekst(maandPlus(focus, -11))} t/m ${maandTekst(focus)}` },
-    ],
+    lijsten: bouwLijsten(rijen, focus, afgekapt),
+    periodes,
     spreiding,
+    bronnen,
+    inconsistenties,
+    afgekapt,
+    ingevuld: new Map(),
   };
 }
 

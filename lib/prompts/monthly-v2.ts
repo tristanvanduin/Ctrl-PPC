@@ -793,11 +793,12 @@ Retourneer ALLEEN strict JSON met:
 export const FEITENBLAD_INSTRUCTIE = `## Feitenblad (bindend voor elk getal)
 De code heeft de getallen van deze klant en maand uitgerekend; elk feit heeft een id tussen accolades.
 1. Noem een getal via zijn id: schrijf {C18} en de code zet er het getal met valuta, notatie en het juiste label voor in de plaats (bijvoorbeeld "-31,4% maand op maand"). {C18:waarde} geeft alleen het getal, zonder label. {P1} is de focusmaand.
-2. Reken niets zelf uit: geen sommen, verschillen, gemiddelden of percentages. Staat een getal niet op het blad en niet letterlijk in de tabellen hieronder, schrijf de bewering dan zonder getal.
-3. Het label hoort bij het feit: een verandering maand op maand is geen afstand tot het gemiddelde en geen verandering jaar op jaar. Een getal uit een tabel schrijf je letterlijk over, met het label dat bij die tabel hoort.
+2. Reken niets zelf uit: geen sommen, verschillen, gemiddelden of percentages. Staat een getal niet op het blad, schrijf de bewering dan zonder getal. De code kent ook de getallen uit de tabellen Ad Group Details (gemiddeld per maand over 3 maanden, trend, afstand tot het campagnegemiddelde), Biedstrategie (doel en dagbudget van vandaag) en Maandreeks (de spreiding over de 12 maanden ervoor); die mag je letterlijk overnemen. Andere tabelgetallen niet.
+3. Het label hoort bij het feit: een verandering maand op maand is geen afstand tot het gemiddelde en geen verandering jaar op jaar. Een getal uit een van die tabellen schrijf je letterlijk over, met het label dat bij die tabel hoort. Een afstand tot het gemiddelde is geen stijging of daling: schrijf "hoger dan" of "lager dan", niet "steeg" of "daalde".
+Een feit met [afgekapt] komt uit een bron die niet volledig geladen is: tel het niet op en noem geen hoogste of laagste. Noem geen valutateken zelf; de code zet het bij de ingevulde bedragen.
 4. "Hoogste", "grootste", "duurste" of "meeste" alleen over nummer 1 van een ranglijst ({L..}).
 5. Schrijf de richting die bij het teken hoort: bij een negatief feit "daalt", nooit "stijgt".
-Een zin met een getal dat niet op het blad of in de tabellen staat, met een verkeerd label of een verkeerde richting, wordt door de code hersteld of weggelaten.`;
+Een zin met een getal dat niet op het blad staat, met een verkeerd label, een verkeerde richting of een verkeerd valutateken, wordt door de code hersteld of weggelaten. Een getal zonder genoemde campagne, groep of segment leest de code als een getal van het account.`;
 
 /** Het blok voor het bericht van een stap; leeg zonder feitregels (dan blijft het bericht zoals het was). */
 export function feitenbladSectie(regels: readonly string[]): string {

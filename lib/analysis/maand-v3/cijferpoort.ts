@@ -13,6 +13,24 @@
 //                         niveau: "IS verder gedaald naar 14,98%" terwijl hij van 10,95% STEEG.
 //   onbekende_verwijzing  {X99}: een id dat niet op het blad staat.
 //   rangorde_onjuist      "de duurste zoekterm zonder conversies is X" terwijl X op plaats 6 staat.
+//   valutateken           een ander valutateken dan dat van het account ("€28.758,10" of "28.758,10
+//                         euro" op een USD-account), of een teken bij een onbekende valuta. Hersteld
+//                         met het teken van lib/format/bedrag.ts (jury d, ontwerp 6.1).
+//
+// ── HOE STRENG (review B1) ──────────────────────────────────────────────────
+//
+//   - Een getal bij een genoemde entiteit dat bij een ANDERE entiteit hoort ("De CPA van Beta was
+//     356,84": dat is de account-CPA) is een label_mismatch, ook zonder kerntreffer.
+//   - Een richting in de tijd ("steeg", "daalde") bij een afstand tot het gemiddelde, een verschil
+//     tussen segmenten of een afstand tot het doel is een label_mismatch, ook als het labelwoord
+//     ontbreekt: "De CPA van Alfa steeg 86,0%" (86,0% is de afstand tot het accountgemiddelde).
+//   - Een getal zonder genoemde entiteit mag alleen een accountfeit zijn ("De kosten stegen X% maand
+//     op maand" gaat over het account, niet over een van de honderden campagnes en groepen), en een
+//     getal zonder entiteit en zonder metriek ("Dat is een stijging van 34,5%") gaat alleen door als
+//     de code het zelf heeft ingevuld (een verwijzing). Op het blad van 8 december ging anders 72%
+//     van de willekeurige percentages door.
+//   - Een feit uit een afgekapte bron (feitenblad.ts) wordt niet hersteld en niet geweigerd: wat
+//     waar is, weet de code dan niet.
 //
 // ── WAT ER DAN GEBEURT (besluit eigenaar) ───────────────────────────────────
 //
@@ -34,19 +52,28 @@
 //   - Een getal zonder valutateken, procentteken, metriekwoord of telwoord ("28.758,10" kaal): dat
 //     leest cijfercontrole niet. Het blad schrijft bedragen met het teken van de valuta.
 //   - Het label raadt hij uit de woorden rond het getal (cijfercontrole.ts, "Wat deze controle niet
-//     kan"); een getal zonder metriek en zonder entiteit telt als gevonden zodra de waarde op het
-//     blad staat.
+//     kan"); een regel die een entiteit noemt, laat elk getal op die regel bij die entiteit toe.
 //
 // Zuiver en zonder IO. Getest in lib/analysis/maand-v3/__cijferpoort_test.ts met de fouten van de
 // run van 8 december (nep-data die het patroon naspeelt).
 
-import { controleerCijfers, entiteitenOpRegel, type GetoetstGetal, type Metriek, type Niveau, type Relatie } from "@/lib/eval/cijfercontrole";
+import {
+  controleerCijfers, entiteitenOpRegel, toetsGetal,
+  type Feit, type Feitenregister, type GetalSoort, type GetoetstGetal, type Metriek, type Niveau, type Relatie,
+} from "@/lib/eval/cijfercontrole";
+import { leesGetal } from "@/lib/analysis/brondata-toets";
 import type { ParsedStepOutput } from "@/lib/analysis/monthly-structured";
 import type { Finding } from "@/lib/schema/analysis-schema";
+import { BEDRAGTEKEN_BRON, BEDRAGWOORD_NA_BRON, formatBedrag, normaliseerValuta, valutaTeken } from "@/lib/format/bedrag";
 import { plaatsIn, zoekFeiten, type BladFeit, type FeitenBlad } from "./feitenblad";
-import { VERWIJZING } from "./feit-render";
 
-export type PoortRegel = "getal_buiten_blad" | "label_mismatch" | "richting_mismatch" | "onbekende_verwijzing" | "rangorde_onjuist";
+/**
+ * Een verwijzing die na het invullen nog in de tekst staat: een onbekend id ({A99999}) of een vorm
+ * die de code niet kent ({A12:kort}). Breder dan VERWIJZING van feit-render.ts, juist om die te vangen.
+ */
+const RESTVERWIJZING = /\{([A-Z]{1,3}\d+)(?::[A-Za-z]+)?\}/g;
+
+export type PoortRegel = "getal_buiten_blad" | "label_mismatch" | "richting_mismatch" | "onbekende_verwijzing" | "rangorde_onjuist" | "valutateken";
 
 export interface PoortFout {
   regel: PoortRegel;
@@ -286,8 +313,8 @@ function feitVoorLabel(t: GetoetstGetal, blad: FeitenBlad): BladFeit | null {
   const niveau: Niveau | undefined = naam === "account" ? "account" : blad.register.entiteiten.get(naam);
   if (!niveau) return null;
   const kandidaten = zoekFeiten(blad, { niveau, naam, metriek, relatie, periode, campagne: niveau === "account" ? undefined : null, basis })
-    // Een spreidings- of doelfeit is geen "waarde in de maand".
-    .filter((f) => relatie !== "waarde" || !f.basis);
+    // Een spreidings- of doelfeit is geen "waarde in de maand"; een afgekapt feit is geen herstel.
+    .filter((f) => (relatie !== "waarde" || !f.basis) && f.status !== "afgekapt");
   return kandidaten.length === 1 ? kandidaten[0] : null;
 }
 
@@ -316,7 +343,7 @@ interface Vervanging { start: number; eind: number; door: string }
 export const MAX_HERSTEL_AFWIJKING = 0.1;
 
 /** Het herstel van één getal in een zin (posities in de zin) met het feit dat erin komt, of null. */
-function herstelGetal(t: GetoetstGetal, zin: string, blad: FeitenBlad): { vervangingen: Vervanging[]; feitId: string } | null {
+function herstelGetal(t: GetoetstGetal, zin: string, blad: FeitenBlad, andereEntiteit = false): { vervangingen: Vervanging[]; feitId: string } | null {
   const g = t.getal;
   // Alleen de richting fout: het richtingswoord omdraaien (of het teken), het getal laten staan.
   if (t.oordeel === "verkeerd_gelabeld" && t.afwijking?.length === 1 && t.afwijking[0] === "richting" && t.feit) {
@@ -332,7 +359,9 @@ function herstelGetal(t: GetoetstGetal, zin: string, blad: FeitenBlad): { vervan
   if (!f) return null;
   // Een kerntreffer (zelfde entiteit en metriek, ander label) mag ver af liggen: de waarde bestond, het
   // label niet. Anders alleen een slip. Zonder genoemde entiteit altijd alleen een slip.
-  const kern = t.oordeel === "verkeerd_gelabeld" && t.kern === true && g.entiteiten.length > 0;
+  // Een getal van een andere entiteit bij een genoemde entiteit: dezelfde metriek bestond, alleen bij
+  // de verkeerde; dat mag net zo ver af liggen als een kerntreffer.
+  const kern = t.oordeel === "verkeerd_gelabeld" && (t.kern === true || andereEntiteit) && g.entiteiten.length > 0;
   const afwijking = Math.abs(Math.abs(g.waarde) - Math.abs(f.waarde)) / Math.max(Math.abs(f.waarde), 1e-9);
   if (!kern && afwijking > MAX_HERSTEL_AFWIJKING) return null;
   const nieuw = vervangGetal(g.tekst, g.stap, f);
@@ -345,23 +374,158 @@ function herstelGetal(t: GetoetstGetal, zin: string, blad: FeitenBlad): { vervan
   return { vervangingen: uit, feitId: f.id };
 }
 
+// ── Strenger dan cijfercontrole (review B1) ─────────────────────────────────
+
+// Een richting IN DE TIJD. "Hoger", "meer" en "boven" horen ook bij een afstand tot het gemiddelde
+// ("86% hoger dan gemiddeld"); "steeg" en "daalde" niet.
+const TIJDRICHTING = /\b(?:stijgt|steeg|stegen|gestegen|stijging|daalt|daalde|daalden|gedaald|daling|toename|afname|toegenomen|afgenomen|groeide|gegroeid|kromp|gekrompen|opgelopen|teruggelopen|increase[ds]?|decrease[ds]?|rose|fell)\b/i;
+const GEEN_TIJD: ReadonlySet<Relatie> = new Set<Relatie>(["vs_gemiddelde", "verschil", "doel"]);
+
+function tijdrichtingBij(zin: string, start: number, eind: number): boolean {
+  const w = richtingswoordBij(zin, start, eind);
+  return !!w && TIJDRICHTING.test(w.woord);
+}
+
+const accountRegisters = new WeakMap<FeitenBlad, Feitenregister>();
+
+/** Het register met alleen de accountfeiten: waartegen een getal zonder genoemde entiteit telt. */
+function accountRegister(blad: FeitenBlad): Feitenregister {
+  const bestaand = accountRegisters.get(blad);
+  if (bestaand) return bestaand;
+  const r = blad.register;
+  const index = {} as Feitenregister["index"];
+  for (const soort of Object.keys(r.index) as GetalSoort[]) {
+    const feiten = r.index[soort].feiten.filter((f) => f.niveau === "account");
+    index[soort] = { abs: Float64Array.from(feiten.map((f) => Math.abs(f.waarde))), feiten };
+  }
+  const uit: Feitenregister = { ...r, feiten: r.feiten.filter((f) => f.niveau === "account"), index };
+  accountRegisters.set(blad, uit);
+  return uit;
+}
+
+/** Staat het getal in een stuk tekst dat de code zelf heeft ingevuld (een verwijzing)? */
+function isIngevuld(zin: string, start: number, eind: number, blad: FeitenBlad): boolean {
+  for (const tekst of blad.ingevuld.keys()) {
+    let i = zin.indexOf(tekst);
+    while (i >= 0) {
+      if (i <= start && i + tekst.length >= eind) return true;
+      i = zin.indexOf(tekst, i + 1);
+    }
+  }
+  return false;
+}
+
+const isAfgekapt = (f: Feit | undefined): boolean => (f as BladFeit | undefined)?.status === "afgekapt";
+
+/** Gaat het getal over een entiteit (of een feit) uit een bron die op zijn limiet stopte? */
+function afgekaptBetrokken(t: GetoetstGetal, blad: FeitenBlad): boolean {
+  if (Object.keys(blad.afgekapt).length === 0) return false;
+  if ((t.oordeel === "gevonden" || t.kern) && isAfgekapt(t.feit)) return true;
+  return t.getal.entiteiten.some((e) => {
+    const niveau = blad.register.entiteiten.get(e);
+    return !!niveau && !!blad.afgekapt[niveau];
+  });
+}
+
+// ── Valuta ──────────────────────────────────────────────────────────────────
+
+const VALUTA_VOOR = new RegExp(`(${BEDRAGTEKEN_BRON})(\\s?)(?=[-+−]?\\d)`, "g");
+const VALUTA_NA = new RegExp(`(\\d[\\d.,]*\\d|\\d)(\\s?)(${BEDRAGWOORD_NA_BRON})`, "gi");
+
+/** Welke valuta een teken of woord noemt; "$" is dubbelzinnig (dollar van welk land). */
+function valutaVanTeken(teken: string): string | "$" | null {
+  const t = teken.trim();
+  if (t === "€" || /^euro$/i.test(t)) return "EUR";
+  if (/^dollars?$/i.test(t)) return "$";
+  if (t === "$") return "$";
+  if (t === "£") return "GBP";
+  if (t === "¥") return "JPY";
+  const voorvoegsel: Record<string, string> = { US$: "USD", CA$: "CAD", C$: "CAD", AU$: "AUD", A$: "AUD", NZ$: "NZD", HK$: "HKD", SG$: "SGD" };
+  if (voorvoegsel[t]) return voorvoegsel[t];
+  return normaliseerValuta(t);
+}
+
+function tekenKlopt(teken: string, valuta: string | null): boolean {
+  const v = valutaVanTeken(teken);
+  if (!valuta) return false;
+  if (v === "$") return valutaTeken(valuta).includes("$");
+  return v === valuta;
+}
+
+/** Een verkeerd valutateken in een zin, met het herstel (posities in de zin). */
+function valutaFouten(zin: string, valuta: string | null): Array<{ fout: PoortFout; vervanging: Vervanging }> {
+  const uit: Array<{ fout: PoortFout; vervanging: Vervanging }> = [];
+  const juist = valutaTeken(valuta);
+  for (const m of zin.matchAll(VALUTA_VOOR)) {
+    if (tekenKlopt(m[1], valuta)) continue;
+    const start = m.index ?? 0;
+    uit.push({
+      fout: { regel: "valutateken", getal: m[0].trim(), uitleg: valuta ? `"${m[1]}" op een account in ${valuta}` : `"${m[1]}" terwijl de valuta van het account onbekend is` },
+      vervanging: { start, eind: start + m[0].length, door: juist ? `${juist}${m[2] || " "}` : "" },
+    });
+  }
+  for (const m of zin.matchAll(VALUTA_NA)) {
+    if (tekenKlopt(m[3], valuta)) continue;
+    const start = m.index ?? 0;
+    const g = leesGetal(m[1]);
+    if (!g) continue;
+    const decimalen = g.stap < 1 ? Math.min(2, Math.round(-Math.log10(g.stap))) : 0;
+    uit.push({
+      fout: { regel: "valutateken", getal: m[0].trim(), uitleg: valuta ? `"${m[3]}" op een account in ${valuta}` : `"${m[3]}" terwijl de valuta van het account onbekend is` },
+      vervanging: { start, eind: start + m[0].length, door: formatBedrag(g.waarde, valuta, { decimalen }) },
+    });
+  }
+  return uit;
+}
+
+/** Het valutaherstel binnen een stuk tekst (de vervanging van een getal neemt zijn teken mee). */
+function herstelValutaIn(tekst: string, valuta: string | null): string {
+  const fouten = valutaFouten(tekst, valuta);
+  if (fouten.length === 0) return tekst;
+  return pasToe(tekst, fouten.map((f) => f.vervanging)) ?? tekst;
+}
+
 // ── Eén tekst ───────────────────────────────────────────────────────────────
 
 interface ZinToets { fouten: PoortFout[]; herstel: Vervanging[] | null; feiten: Set<string> }
 
-function toetsZinnen(tekst: string, blad: FeitenBlad): Array<{ start: number; eind: number; toets: ZinToets }> {
+/** Waar een tekst over gaat als hij dat zelf niet zegt: de entiteit van een bevinding of een actie. */
+export interface TekstContext {
+  /** Entiteitnamen zoals het register ze kent ("account" voor het account). */
+  entiteiten?: readonly string[];
+}
+
+function toetsZinnen(tekst: string, blad: FeitenBlad, context: TekstContext = {}): Array<{ start: number; eind: number; toets: ZinToets }> {
   const zinnen = splitsZinnen(tekst);
   const uitslag = controleerCijfers(tekst, blad.register);
+  // De oorzaak van een bevinding noemt zijn entiteit vaak niet ("Campagne converteert efficiënt (CPA
+  // 95,77)"): die staat in entity_name. Zo'n getal telt dan bij die entiteit, niet bij het account.
+  const extra = (context.entiteiten ?? []).filter((e) => e === "account" || blad.register.entiteiten.has(e));
+  if (extra.length > 0) {
+    uitslag.getallen = uitslag.getallen.map((t) => (t.getal.entiteiten.length > 0 ? t : toetsGetal({ ...t.getal, entiteiten: [...extra] }, blad.register)));
+  }
   const perZin = zinnen.map(([start, eind]) => ({ start, eind, toets: { fouten: [] as PoortFout[], herstel: [] as Vervanging[] | null, feiten: new Set<string>() } as ZinToets }));
   const zinVan = (pos: number) => perZin.find((z) => pos >= z.start && pos < z.eind) ?? null;
 
-  for (const t of uitslag.getallen) {
+  for (const t0 of uitslag.getallen) {
+    let t = t0;
     const z = zinVan(t.getal.start);
     if (!z) continue;
     const zin = tekst.slice(z.start, z.eind);
-    const lokaal = { ...t, getal: { ...t.getal, start: t.getal.start - z.start, eind: t.getal.eind - z.start } };
+    let lokaal = { ...t, getal: { ...t.getal, start: t.getal.start - z.start, eind: t.getal.eind - z.start } };
     if (DREMPEL_VOOR.test(zin.slice(Math.max(0, lokaal.getal.start - 25), lokaal.getal.start))) continue;
     if (INGREEP_VOOR.test(zin.slice(Math.max(0, lokaal.getal.start - 90), lokaal.getal.start))) continue;
+    // Een afgekapte bron: niet herstellen en niet weigeren (de code weet niet wat waar is).
+    if (afgekaptBetrokken(t, blad)) continue;
+    const ingevuld = isIngevuld(zin, lokaal.getal.start, lokaal.getal.eind, blad);
+    // Zonder genoemde entiteit telt alleen een accountfeit; zonder entiteit en zonder metriek alleen
+    // wat de code zelf invulde. Anders is "Dat is een stijging van X%" bij bijna elke X wel ergens raak.
+    if (t.oordeel !== "niet_herleidbaar" && !ingevuld && t.getal.entiteiten.length === 0 && (t.zwak || t.feit?.niveau !== "account")) {
+      const opAccount = toetsGetal(t.getal, accountRegister(blad));
+      // Zwak (geen metriek): ook een accountfeit is dan toeval, tenzij de code het invulde.
+      t = opAccount.oordeel === "niet_herleidbaar" || opAccount.zwak ? { ...opAccount, oordeel: "niet_herleidbaar", zwak: false, kern: false } : opAccount;
+      lokaal = { ...t, getal: lokaal.getal };
+    }
     if (t.oordeel === "gevonden") {
       // Een getal met teken en een richtingswoord dat het tegenspreekt: "steeg -31,4%" (een ingevulde
       // verwijzing met het verkeerde werkwoord). cijfercontrole leest dan alleen het teken.
@@ -399,10 +563,22 @@ function toetsZinnen(tekst: string, blad: FeitenBlad): Array<{ start: number; ei
     // "verlies van 70,8% IS"), geen bewijs; de waarde staat op het blad.
     if (t.oordeel === "verkeerd_gelabeld") {
       const af = t.afwijking ?? [];
-      if (!t.kern) continue;
+      // Geen kerntreffer: een andere entiteit of metriek met dezelfde waarde. Bij een andere metriek is
+      // dat het raden van cijfercontrole ("verlies van 70,8% IS"), maar een getal bij een GENOEMDE
+      // entiteit dat van een andere entiteit is, is een fout: "De CPA van Beta was 356,84" (de
+      // account-CPA). Herstel naar het feit van de genoemde entiteit.
+      // Alleen als het feit zelf NIET genoemd is: noemt de regel de entiteit wel maar een andere
+      // campagne ("All visitors" met het woord "Remarketing", ook een campagnenaam), dan is dat
+      // het raden van de context, geen ander getal.
+      const andereEntiteit = af.length === 1 && af[0] === "entiteit" && !!t.getal.metrieken && !!t.feit
+        && t.getal.entiteiten.some((e) => e !== "account") && !t.getal.entiteiten.includes(t.feit.niveau === "account" ? "account" : t.feit.naam);
+      if (!t.kern && !andereEntiteit) continue;
       if (af.includes("relatie") && !af.includes("richting")) {
         const r = expliciteRelatie(zin, lokaal.getal.start, lokaal.getal.eind);
-        if (r === null || pastBijRelatie(t, r, blad)) { if (!af.includes("periode")) continue; }
+        // Zonder labelwoord: een richting in de tijd bij een afstand tot het gemiddelde, een verschil
+        // of een doel is wel een fout ("De CPA van Alfa steeg 86,0%": dat is de afstand tot het account).
+        const tijdBijAfstand = r === null && !!t.feit && GEEN_TIJD.has(t.feit.relatie) && tijdrichtingBij(zin, lokaal.getal.start, lokaal.getal.eind);
+        if (!tijdBijAfstand && (r === null || pastBijRelatie(t, r, blad))) { if (!af.includes("periode")) continue; }
       }
       // Een andere maand zonder dat de tekst een maand noemt: een getal uit de reeks ("van 87.691 naar").
       if (af.length === 1 && af[0] === "periode" && !t.getal.periodes) continue;
@@ -416,7 +592,7 @@ function toetsZinnen(tekst: string, blad: FeitenBlad): Array<{ start: number; ei
       feitId: fid,
       uitleg: regel === "getal_buiten_blad" ? "staat niet op het feitenblad" : `wijkt af in: ${(t.afwijking ?? []).join(", ")}`,
     });
-    const h = z.toets.herstel ? herstelGetal(lokaal, zin, blad) : null;
+    const h = z.toets.herstel ? herstelGetal(lokaal, zin, blad, !t.kern && t.oordeel === "verkeerd_gelabeld") : null;
     // Twee getallen in één zin die naar hetzelfde feit hersteld zouden worden ("CPA 95,77 tegenover
     // het accountgemiddelde van 361,82"): dan weet de code niet welk getal wat was.
     if (h && z.toets.feiten.has(h.feitId)) z.toets.herstel = null;
@@ -426,7 +602,15 @@ function toetsZinnen(tekst: string, blad: FeitenBlad): Array<{ start: number; ei
 
   for (const z of perZin) {
     const zin = tekst.slice(z.start, z.eind);
-    for (const m of zin.matchAll(VERWIJZING)) {
+    // Het valutateken: een eigen vervanging, of binnen de vervanging van het getal waar het bij staat.
+    for (const v of valutaFouten(zin, blad.valuta)) {
+      z.toets.fouten.push(v.fout);
+      if (!z.toets.herstel) continue;
+      const getal = z.toets.herstel.find((h) => h.start < v.vervanging.eind && h.eind > v.vervanging.start);
+      if (getal) getal.door = herstelValutaIn(getal.door, blad.valuta);
+      else z.toets.herstel.push(v.vervanging);
+    }
+    for (const m of zin.matchAll(RESTVERWIJZING)) {
       z.toets.fouten.push({ regel: "onbekende_verwijzing", getal: m[0], uitleg: `{${m[1]}} staat niet op het feitenblad` });
       z.toets.herstel = null;
     }
@@ -460,9 +644,9 @@ function voegSamen(tekst: string, zinnen: Array<{ start: number; eind: number; d
 }
 
 /** Toetst een tekst zin voor zin; herstelt wat kan en laat weg wat niet kan. */
-export function toetsTekst(tekst: string, blad: FeitenBlad): TekstUitslag {
+export function toetsTekst(tekst: string, blad: FeitenBlad, context: TekstContext = {}): TekstUitslag {
   if (!tekst || !tekst.trim()) return { tekst: tekst ?? "", zinnen: [] };
-  const eerste = toetsZinnen(tekst, blad);
+  const eerste = toetsZinnen(tekst, blad, context);
   if (eerste.every((z) => z.toets.fouten.length === 0)) {
     return { tekst, zinnen: eerste.map((z) => ({ zin: tekst.slice(z.start, z.eind), uitkomst: "goed", fouten: [] })) };
   }
@@ -477,7 +661,7 @@ export function toetsTekst(tekst: string, blad: FeitenBlad): TekstUitslag {
   // faalt, valt weg; een herstel krijgt geen tweede herstel.
   const behouden = kandidaat.filter((z) => z.door !== null);
   const herstelTekst = voegSamen(tekst, kandidaat);
-  const tweede = toetsZinnen(herstelTekst, blad);
+  const tweede = toetsZinnen(herstelTekst, blad, context);
   const zelfdeIndeling = tweede.length === behouden.length;
   const zinnen: ZinUitslag[] = [];
   let j = 0;
@@ -547,11 +731,32 @@ export interface BevindingHerstel {
   wijzigingen: string[];
 }
 
+/** De ene vergelijking die een tekst noemt ("jaar op jaar"), of null bij geen of meer dan één. */
+function genoemdeRelatie(tekst: string): Relatie | null {
+  const gevonden = new Set<Relatie>();
+  for (const [re, r] of EXPLICIETE_RELATIE) {
+    re.lastIndex = 0;
+    if (re.test(tekst)) gevonden.add(r);
+    re.lastIndex = 0;
+  }
+  return gevonden.size === 1 ? [...gevonden][0] : null;
+}
+
+/** De decimalen van een getal zoals het in de JSON stond (-58 heeft er 0, -95.82 twee). */
+function decimalenVan(w: number): number {
+  const t = String(w);
+  const i = t.indexOf(".");
+  return i < 0 || /e/i.test(t) ? 0 : t.length - i - 1;
+}
+
 /**
  * De getallen van een bevinding (current_value, previous_value, change_pct) tegen het blad. De
- * verandering rekent de code (#29: dezelfde ROAS-daling stond er als -95,7, -95,82 en -95,8). Een
- * change_pct die bij geen enkele vergelijking van die entiteit en metriek hoort, wordt de maand op
- * maand van het blad (met de vorige waarde erbij), of leeg als het blad die niet heeft.
+ * verandering rekent de code (#29: dezelfde ROAS-daling stond er als -95,7, -95,82 en -95,8).
+ * Een change_pct die niet precies bij een vergelijking van die entiteit en metriek hoort, wordt het
+ * feit dat er het dichtst bij ligt: binnen de afronding van het geschreven getal (-58 is jaar op
+ * jaar -58,4, niet maand op maand -95,7), of anders een slip van hooguit MAX_HERSTEL_AFWIJKING. Noemt
+ * de oorzaak of de metriek een vergelijking ("jaar op jaar"), dan alleen een feit met die relatie.
+ * Past er niets, dan blijven change_pct en previous_value leeg: nooit stil een ander label.
  * Een entiteit of metriek die het blad niet kent, blijft ongemoeid: dan valt er niets te toetsen.
  */
 export function toetsBevindingGetallen(bevinding: Finding, blad: FeitenBlad): BevindingHerstel {
@@ -581,18 +786,27 @@ export function toetsBevindingGetallen(bevinding: Finding, blad: FeitenBlad): Be
   }
   if (typeof uit.change_pct === "number") {
     const cp = uit.change_pct;
+    // Noemt de oorzaak of de metriek de vergelijking, dan telt alleen die.
+    const genoemd = genoemdeRelatie(`${bevinding.metric ?? ""} ${typeof bevinding.cause === "string" ? bevinding.cause : ""}`);
     const vergelijkingen = blad.feiten.filter((f) => f.niveau === ent.niveau && f.naam.toLowerCase() === ent.naam.toLowerCase()
-      && (ent.niveau === "account" || !f.campagne) && f.metriek === metriek && f.periode === focus && VERANDERING.has(f.relatie));
+      && (ent.niveau === "account" || !f.campagne) && f.metriek === metriek && f.periode === focus && VERANDERING.has(f.relatie)
+      && f.status !== "afgekapt" && (genoemd === null || f.relatie === genoemd));
     if (!vergelijkingen.some((f) => gelijk(cp, f.waarde, 0.051))) {
-      const mom = vergelijkingen.find((f) => f.relatie === "mom");
-      const vorig = zoekFeiten(blad, { ...ent, metriek, relatie: "waarde", periode: blad.vorigeMaand, campagne }).filter((f) => !f.basis)[0];
-      if (mom) {
+      const marge = 0.5 * 10 ** -decimalenVan(cp) + 1e-9;
+      const afstand = (f: BladFeit) => Math.abs(cp - f.waarde);
+      const beste = [...vergelijkingen].sort((a, b) => afstand(a) - afstand(b))[0];
+      const past = beste && (afstand(beste) <= marge || afstand(beste) / Math.max(Math.abs(beste.waarde), 1e-9) <= MAX_HERSTEL_AFWIJKING);
+      if (past) {
+        const basisMaand = beste.relatie === "mom" ? blad.vorigeMaand : beste.relatie === "yoy" ? blad.jaarEerder : null;
+        const vorig = basisMaand ? zoekFeiten(blad, { ...ent, metriek, relatie: "waarde", periode: basisMaand, campagne }).filter((f) => !f.basis)[0] : undefined;
         const s = typeof bevinding.current_value === "number" ? schaal(bevinding.current_value) : 1;
-        wijzigingen.push(`change_pct ${cp} -> ${Math.round(mom.waarde * 10) / 10} ({${mom.id}}, maand op maand)`);
-        uit.change_pct = Math.round(mom.waarde * 10) / 10;
-        uit.previous_value = vorig ? Math.round(vorig.waarde * s * 1e4) / 1e4 : null;
+        const label = beste.relatie === "mom" ? "maand op maand" : beste.relatie === "yoy" ? "jaar op jaar" : beste.relatie;
+        wijzigingen.push(`change_pct ${cp} -> ${Math.round(beste.waarde * 10) / 10} ({${beste.id}}, ${label})`);
+        uit.change_pct = Math.round(beste.waarde * 10) / 10;
+        // Alleen bij een verandering in de tijd is er een vorige waarde; bij een afstand blijft hij staan.
+        if (basisMaand) uit.previous_value = vorig ? Math.round(vorig.waarde * s * 1e4) / 1e4 : null;
       } else {
-        wijzigingen.push(`change_pct ${cp} -> leeg (geen vergelijking op het blad)`);
+        wijzigingen.push(`change_pct ${cp} -> leeg (geen vergelijking op het blad die erbij past)`);
         uit.change_pct = null;
         uit.previous_value = null;
       }
@@ -604,7 +818,6 @@ export function toetsBevindingGetallen(bevinding: Finding, blad: FeitenBlad): Be
 // ── Een hele stap ───────────────────────────────────────────────────────────
 
 export const EFFECT_ONBEKEND = "Effect niet te kwantificeren uit de data.";
-export const CONCLUSIE_ZONDER_GETALLEN = "Geen conclusie met getallen die de cijferpoort haalden; zie de bevindingen.";
 
 export interface VeldTelling { zinnen: number; hersteld: number; weg: number }
 
@@ -629,14 +842,23 @@ function telling(u: TekstUitslag): VeldTelling {
 /** De cijferpoort op een geparste stap: alle tekstvelden zin voor zin, en de getallen van de bevindingen. */
 export function pasCijferpoortToe(stap: ParsedStepOutput, blad: FeitenBlad): { stap: ParsedStepOutput; rapport: StapPoortRapport } {
   const uitslagen: TekstUitslag[] = [];
-  const toets = (t: string) => { const u = toetsTekst(t, blad); uitslagen.push(u); return u; };
+  const toets = (t: string, context: TekstContext = {}) => { const u = toetsTekst(t, blad, context); uitslagen.push(u); return u; };
+  const entiteitVanBevinding = (f: Finding): TekstContext => {
+    const e = entiteitVan(f, blad);
+    return e ? { entiteiten: [e.naam] } : {};
+  };
+  const entiteitVanActie = (campagne: unknown): TekstContext => {
+    const naam = typeof campagne === "string" ? campagne.trim() : "";
+    const bekend = naam ? [...blad.register.entiteiten.keys()].find((k) => k.toLowerCase() === naam.toLowerCase()) : undefined;
+    return bekend ? { entiteiten: [bekend] } : {};
+  };
 
   const verslag = toets(stap.narrative ?? "");
   const conclusie = toets(stap.step_conclusion ?? "");
   const log_entries = (stap.log_entries ?? []).map((l) => toets(l).tekst).filter((l) => l.trim().length > 0);
   const bevindingRegels: string[] = [];
   const bevinding = (f: Finding): Finding => {
-    const cause = typeof f.cause === "string" && f.cause.trim() ? toets(f.cause).tekst : f.cause;
+    const cause = typeof f.cause === "string" && f.cause.trim() ? toets(f.cause, entiteitVanBevinding(f)).tekst : f.cause;
     const h = toetsBevindingGetallen({ ...f, cause: cause && cause.trim() ? cause : null }, blad);
     for (const w of h.wijzigingen) bevindingRegels.push(`${f.entity_name} / ${f.metric}: ${w}`);
     return h.bevinding;
@@ -644,9 +866,10 @@ export function pasCijferpoortToe(stap: ParsedStepOutput, blad: FeitenBlad): { s
   const findings = (stap.findings ?? []).map(bevinding);
   const displayFindings = stap.displayFindings?.map(bevinding);
   const actions = (stap.actions ?? []).flatMap((a) => {
-    const actie = toets(a.actie).tekst;
+    const context = entiteitVanActie((a as { campagne?: unknown }).campagne);
+    const actie = toets(a.actie, context).tekst;
     if (!actie.trim()) return [];
-    const impact = toets(a.verwachte_impact ?? "").tekst;
+    const impact = toets(a.verwachte_impact ?? "", context).tekst;
     return [{ ...a, actie, verwachte_impact: impact.trim() ? impact : EFFECT_ONBEKEND }];
   });
 
@@ -656,7 +879,9 @@ export function pasCijferpoortToe(stap: ParsedStepOutput, blad: FeitenBlad): { s
     stap: {
       ...stap,
       narrative: verslag.tekst,
-      step_conclusion: conclusie.tekst.trim() ? conclusie.tekst : CONCLUSIE_ZONDER_GETALLEN,
+      // Leeg als alles wegviel: de weergave valt terug op het verslag. Poorttaal ("de cijferpoort ...")
+      // hoort in quality_gate_monthly_v2, niet in het rapport en niet in de context van de volgende stap.
+      step_conclusion: conclusie.tekst.trim() ? conclusie.tekst : "",
       log_entries,
       findings,
       ...(displayFindings ? { displayFindings } : {}),
@@ -693,6 +918,8 @@ export function stapAlsUitvoer(stap: ParsedStepOutput): string {
 
 /** Valt meer dan dit deel van de zinnen van de synthese weg, dan is de kern niet te redden. */
 export const KERN_MAX_AANDEEL_WEG = 0.5;
+/** Minder geldige acties dan dit (na de poort) is een kernfout (ontwerp 6.2). */
+export const KERN_MIN_ACTIES = 3;
 
 export interface KernOordeel {
   teRedden: boolean;
@@ -701,8 +928,10 @@ export interface KernOordeel {
 
 /**
  * Is er na de cijferpoort nog iets om te leveren? De kern is de synthese (stap 13: verslag en
- * conclusie) en de acties waaruit de eindaanbevelingen komen. Weg is: de helft of meer van het
- * verslag van de synthese, de hele conclusie van de synthese, of elke actie van elke stap.
+ * conclusie) en de acties waaruit de eindaanbevelingen komen. Weg is: meer dan de helft van het
+ * verslag van de synthese, de hele conclusie van de synthese, of minder dan KERN_MIN_ACTIES geldige
+ * acties over (ontwerp 6.2). Gaf het model er zelf minder, dan is de ondergrens wat het gaf: dan
+ * mag de poort er geen meer weghalen.
  */
 export function beoordeelKern(opts: { synthese: StapPoortRapport | null; stappen: readonly StapPoortRapport[] }): KernOordeel {
   const redenen: string[] = [];
@@ -715,7 +944,10 @@ export function beoordeelKern(opts: { synthese: StapPoortRapport | null; stappen
   }
   const voor = opts.stappen.reduce((a, r) => a + r.acties.voor, 0);
   const na = opts.stappen.reduce((a, r) => a + r.acties.na, 0);
-  if (voor > 0 && na === 0) redenen.push(`acties: alle ${voor} acties weggelaten`);
+  const ondergrens = Math.min(KERN_MIN_ACTIES, voor);
+  if (voor > 0 && na < ondergrens) {
+    redenen.push(na === 0 ? `acties: alle ${voor} acties weggelaten` : `acties: ${na} van de ${voor} acties over, minder dan ${ondergrens}`);
+  }
   return { teRedden: redenen.length === 0, redenen };
 }
 

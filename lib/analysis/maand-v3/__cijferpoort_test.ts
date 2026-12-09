@@ -6,11 +6,12 @@
 // juiste regel, herstelt hij wat te herstellen is (en alleen dat), en laat hij goede zinnen staan.
 // Zonder de poort komen al deze zinnen ongewijzigd in het rapport; elke check hieronder faalt dan.
 
-import { bouwFeitenblad, zoekFeiten } from "./feitenblad";
+import { bouwFeitenblad, zoekFeiten, type FeitenInvoer } from "./feitenblad";
 import { vulVerwijzingenIn } from "./feit-render";
+import { controleerCijfers } from "@/lib/eval/cijfercontrole";
 import {
   beoordeelKern, cijferpoortSamenvatting, pasCijferpoortToe, splitsZinnen, stapAlsUitvoer, toetsBevindingGetallen, toetsTekst,
-  CONCLUSIE_ZONDER_GETALLEN, EFFECT_ONBEKEND, type PoortRegel,
+  EFFECT_ONBEKEND, KERN_MIN_ACTIES, type PoortRegel,
 } from "./cijferpoort";
 import type { ParsedStepOutput } from "@/lib/analysis/monthly-structured";
 import type { Finding } from "@/lib/schema/analysis-schema";
@@ -192,7 +193,8 @@ check("stap: oorzaak van een bevinding zin voor zin", hs(s1.stap.findings[0].cau
 check("stap: de getallen van de bevinding hersteld", s1.stap.findings[0].change_pct === -95.7);
 check("stap: een verwachte impact zonder bron wordt 'niet te kwantificeren'", s1.stap.actions[0]?.verwachte_impact === EFFECT_ONBEKEND, s1.stap.actions[0]?.verwachte_impact);
 check("stap: een actie waarvan de tekst wegvalt, valt weg", s1.stap.actions.length === 1, JSON.stringify(s1.stap.actions.map((a) => a.actie)));
-check("stap: een conclusie zonder overgebleven zin krijgt de vaste tekst", s1.stap.step_conclusion === CONCLUSIE_ZONDER_GETALLEN);
+// Review B1: geen poorttaal in het klantrapport; de weergave valt terug op het verslag.
+check("stap: een conclusie zonder overgebleven zin is leeg (geen poorttaal in het rapport)", s1.stap.step_conclusion === "", s1.stap.step_conclusion);
 check("rapport: tellingen", s1.rapport.weg >= 4 && s1.rapport.acties.voor === 2 && s1.rapport.acties.na === 1, JSON.stringify({ weg: s1.rapport.weg, acties: s1.rapport.acties }));
 check("rapport: elke fout met regel-id en zin", s1.rapport.fouten.every((f) => !!f.regel && !!f.zin));
 check("de stap terug als JSON in de vorm van de route", JSON.parse(stapAlsUitvoer(s1.stap)).top_3_findings.length === 1);
@@ -207,11 +209,146 @@ const synthese = pasCijferpoortToe(stap({
 const kernUit = beoordeelKern({ synthese: synthese.rapport, stappen: [s1.rapport, synthese.rapport] });
 check("kern: meer dan de helft van de synthese weg -> niet te redden", !kernUit.teRedden && kernUit.redenen.some((r) => /synthese/.test(r)), JSON.stringify(kernUit));
 const goedeSynthese = pasCijferpoortToe(stap({ stepNumber: 13, narrative: "Het account kostte in november US$ 28.758,10.", step_conclusion: "De ROAS van het account daalde -95,7% maand op maand." }), blad);
-check("kern: een gave synthese met acties is te redden", beoordeelKern({ synthese: goedeSynthese.rapport, stappen: [s1.rapport] }).teRedden);
+const drieActies = pasCijferpoortToe(stap({ actions: [
+  { actie: `Controleer de feed van ${GAMMA}`, campagne: GAMMA, deadline: "deze_week", verwachte_impact: "x" },
+  { actie: `Bekijk de zoektermen van ${ALFA}`, campagne: ALFA, deadline: "deze_week", verwachte_impact: "x" },
+  { actie: `Evalueer de biedstrategie van ${BETA}`, campagne: BETA, deadline: "deze_week", verwachte_impact: "x" },
+] }), blad);
+check("kern: een gave synthese met drie acties is te redden", beoordeelKern({ synthese: goedeSynthese.rapport, stappen: [drieActies.rapport] }).teRedden);
+// Ontwerp 6.2: minder dan drie geldige acties is een kernfout, ook als er nog een paar over zijn.
+const negentien = { ...drieActies.rapport, acties: { voor: 20, na: 2 } };
+check(`kern: 2 van de 20 acties over (< ${KERN_MIN_ACTIES}) -> niet te redden`, !beoordeelKern({ synthese: goedeSynthese.rapport, stappen: [negentien] }).teRedden);
+check("kern: gaf het model er zelf maar 2 en blijven ze, dan te redden", beoordeelKern({ synthese: goedeSynthese.rapport, stappen: [{ ...drieActies.rapport, acties: { voor: 2, na: 2 } }] }).teRedden);
 const geenActies = pasCijferpoortToe(stap({ actions: [{ actie: `Verlaag de kosten van ${DELTA} (US$ 27,48)`, campagne: DELTA, deadline: "direct", verwachte_impact: "x" }] }), blad);
 check("kern: alle acties weg -> niet te redden", !beoordeelKern({ synthese: goedeSynthese.rapport, stappen: [geenActies.rapport] }).teRedden);
 const samenvatting = cijferpoortSamenvatting([s1.rapport, synthese.rapport], kernUit);
 check("samenvatting voor de kwaliteitspoort", (samenvatting.kern as { teRedden: boolean }).teRedden === false && Array.isArray(samenvatting.stappen));
+
+// ── Review B1: een getal van een andere entiteit, en een richting bij een afstand ──
+
+// (a) 356,84 is de account-CPA; Beta zit op 95,77. cijfercontrole zegt "verkeerd gelabeld, geen kern".
+const beta = toets(`De CPA van ${BETA} was US$ 356,84.`);
+check("een getal van een andere entiteit: label_mismatch", heeftRegel(beta.regels, "label_mismatch"), `${beta.uitkomst} ${beta.regels}`);
+check("hersteld naar het feit van de genoemde entiteit", beta.uitkomst === "hersteld" && beta.tekst.includes("95,77"), beta.tekst);
+// (b) Fout #26 zonder de woorden "t.o.v. voorgaande maand": 86,0% is de afstand tot het account.
+const steeg = toets(`De CPA van ${ALFA} steeg 86,0%.`);
+check("'steeg' bij een afstand tot het gemiddelde, zonder labelwoord: niet goed", steeg.uitkomst !== "goed" && heeftRegel(steeg.regels, "label_mismatch"), `${steeg.uitkomst} ${steeg.regels}`);
+// Maar "hoger dan" bij een afstand is goed, en "steeg" bij de maandverandering ook.
+check("'hoger' bij de afstand blijft goed", toets(`${ALFA} heeft een CPA die 86,0% hoger ligt dan het accountgemiddelde.`).uitkomst === "goed");
+check("'daalde' bij de maandverandering blijft goed", toets(`De CPA van ${ALFA} daalde 31,4%.`).uitkomst === "goed");
+
+// ── Review B1: zwakke treffers ───────────────────────────────────────────────
+
+// Een groter blad, zoals het echte (65.310 feiten): 150 advertentiegroepen in de vijf campagnes.
+let zaad = 11;
+const toeval = () => { zaad = (zaad * 1103515245 + 12345) % 2147483648; return zaad / 2147483648; };
+const groepen: Array<Record<string, unknown>> = [];
+for (let i = 0; i < 150; i++) {
+  for (const maand of ["2026-10-01", "2026-11-01"]) {
+    groepen.push({ month: maand, campaign_name: [ALFA, BETA, GAMMA, DELTA][i % 4], ad_group_name: `Groep ${i}`, cost: 20 + toeval() * 500, conversions: Math.round(toeval() * 8), conversions_value: toeval() * 900, clicks: 10 + Math.round(toeval() * 200), impressions: 300 + Math.round(toeval() * 5000) });
+  }
+}
+const groot = bouwFeitenblad(lfInvoer({ advertentiegroepen: groepen }));
+const proef = (maak: (x: string) => string) => {
+  let goed = 0, raw = 0;
+  for (let i = 0; i < 400; i++) {
+    const x = (1 + toeval() * 90).toFixed(1).replace(".", ",");
+    const zin = maak(x);
+    if (toetsTekst(zin, groot).zinnen[0]?.uitkomst === "goed") goed += 1;
+    if (controleerCijfers(zin, groot.register).getallen.some((g) => g.oordeel === "gevonden")) raw += 1;
+  }
+  return { goed, raw };
+};
+const stijging = proef((x) => `Dat is een stijging van ${x}%.`);
+check("de proef heeft tanden: cijfercontrole alleen vindt veel willekeurige percentages", stijging.raw > 40, String(stijging.raw));
+check("'Dat is een stijging van X%': hooguit 5% van 400 willekeurige X gaat door", stijging.goed <= 20, `${stijging.goed} van 400 (cijfercontrole alleen: ${stijging.raw})`);
+const kostenMom = proef((x) => `De kosten stegen ${x}% maand op maand.`);
+check("'De kosten stegen X% maand op maand' (het account): hooguit 5% gaat door", kostenMom.goed <= 20, `${kostenMom.goed} van 400 (cijfercontrole alleen: ${kostenMom.raw})`);
+// Het juiste accountgetal, of een getal dat de code zelf invulde, gaat wel door.
+const accKostenMom = zoekFeiten(groot, { niveau: "account", naam: "account", metriek: "kosten", relatie: "mom", periode: "2026-11" })[0];
+const accTekst = `De kosten stegen ${Math.abs(accKostenMom.waarde).toFixed(1).replace(".", ",")}% maand op maand.`;
+check("het juiste accountgetal zonder entiteit gaat door", toetsTekst(accTekst, groot).zinnen[0]?.uitkomst === "goed", accTekst);
+const vers = bouwFeitenblad(lfInvoer());
+const roasMomVers = zoekFeiten(vers, { niveau: "account", naam: "account", metriek: "roas", relatie: "mom", periode: "2026-11" })[0];
+check("zonder metriek en entiteit, zelf getypt: niet goed", toetsTekst("Dat is -95,7% maand op maand.", vers).zinnen[0]?.uitkomst !== "goed");
+const ingevuldeZin = vulVerwijzingenIn(`Dat is {${roasMomVers.id}}.`, vers).tekst;
+check("dezelfde zin met een ingevulde verwijzing: goed", toetsTekst(ingevuldeZin, vers).zinnen[0]?.uitkomst === "goed", ingevuldeZin);
+
+// Zonder entiteit in de tekst, maar met de entiteit van de bevinding of de campagne van de actie: dan
+// telt het getal bij die entiteit (op 8 december: "Campagne converteert zeer efficiënt (CPA 95,77)").
+const metContext = pasCijferpoortToe(stap({
+  findings: [bevinding({ entity_type: "campaign", entity_name: BETA, metric: "CPA", current_value: 95.77, previous_value: null, change_pct: null, cause: "Campagne converteert zeer efficiënt (CPA US$ 95,77)." })],
+  actions: [{ actie: "Verhoog het budget van deze campagne", campagne: BETA, deadline: "deze_week", verwachte_impact: "Meer conversies bij een CPA rond US$ 95,77." }],
+}), vers);
+check("de oorzaak van een bevinding telt bij de entiteit van de bevinding", (metContext.stap.findings[0].cause ?? "").includes("95,77"), String(metContext.stap.findings[0].cause));
+check("de verwachte impact van een actie telt bij de campagne van de actie", metContext.stap.actions[0]?.verwachte_impact.includes("95,77") ?? false, metContext.stap.actions[0]?.verwachte_impact);
+check("(zonder die context zou het getal als accountgetal wegvallen)", toetsTekst("Campagne converteert zeer efficiënt (CPA US$ 95,77).", vers).zinnen[0]?.uitkomst === "weg");
+// Het zoeknetwerk heet in tekst "Search-netwerk": zonder alias was het een getal zonder entiteit.
+const netwerkBlad = bouwFeitenblad(lfInvoer({ netwerken: [{ month: "2026-11-01", network_type: "SEARCH", campaign_name: ALFA, cost: 28149.73, conversions: 79, conversions_value: 3800, clicks: 9000, impressions: 400000 }] }));
+check("'Het Search-netwerk kostte ...' telt bij het netwerk SEARCH", toetsTekst("Het Search-netwerk kostte in november US$ 28.149,73.", netwerkBlad).zinnen[0]?.uitkomst === "goed");
+
+// ── Review B1: een afgekapte bron ────────────────────────────────────────────
+
+// De route zag 300 van de zoekwoordrijen: EXACT november 9.526,61 op het blad, werkelijk 12.904,71.
+const afgekaptInvoer: FeitenInvoer = lfInvoer({
+  zoekwoorden: [
+    { month: "2026-11-01", match_type: "EXACT", keyword_text: "alfa", impressions: 10000, clicks: 2000, cost: 9526.61, conversions: 25 },
+    { month: "2026-11-01", match_type: "PHRASE", keyword_text: "gamma", impressions: 9407, clicks: 1656, cost: 6701.85, conversions: 20.85 },
+  ],
+  afgekapt: { zoekwoordtype: { bron: "ads_keyword_performance_monthly", geladen: 300, limiet: 300 } },
+});
+const afBlad = bouwFeitenblad(afgekaptInvoer);
+const juist = toetsTekst("EXACT had in november US$ 12.904,71 kosten.", afBlad).zinnen[0];
+check("afgekapt: het juiste getal wordt niet weggegooid", juist?.uitkomst === "goed", `${juist?.uitkomst} ${juist?.fouten.map((f) => f.regel)}`);
+const deel = toetsTekst("EXACT had in november US$ 12.000,00 kosten.", afBlad).zinnen[0];
+check("afgekapt: en niet 'hersteld' naar de som over een deel van de rijen", deel?.uitkomst !== "hersteld" && !(deel?.nieuw ?? "").includes("9.526"), `${deel?.uitkomst} ${deel?.nieuw}`);
+
+// ── Review B1: getallen uit de tabellen van de route ─────────────────────────
+
+// #30 is verworpen: 429,4% komt exact uit aggregate-adgroups.ts. De poort mag het dan niet weggooien.
+const agDetail = {
+  ad_group_name: "Groep Zeta", campaign_name: ALFA, months_with_data: 6, active_last_3m: true,
+  avg_conversions_last_3m: 5.3, avg_conversions_prev_3m: 4.1, conversions_trend_pct: 29.3,
+  avg_cpa_last_3m: 41.2, avg_cpa_prev_3m: 45, cpa_trend_pct: -8.4, avg_roas_last_3m: 2.1, avg_roas_prev_3m: 1.9, roas_trend_pct: 10.5,
+  avg_cost_last_3m: 218.4, vs_campaign_avg_conversions_pct: 429.4, vs_campaign_avg_roas_pct: 8.2, vs_campaign_avg_cpa_pct: -12.5,
+  has_breakpoint: false, breakpoint_month: null, performance_label: "overperformer" as const,
+};
+const agZin = `Groep Zeta in ${ALFA} haalt 429,4% meer conversies dan het campagnegemiddelde.`;
+const zonderTabel = toetsTekst(agZin, bouwFeitenblad(lfInvoer({ advertentiegroepen: [{ month: "2026-11-01", campaign_name: ALFA, ad_group_name: "Groep Zeta", cost: 200, conversions: 5, conversions_value: 300, clicks: 50, impressions: 900 }] }))).zinnen[0];
+check("(zonder de tabel op het blad viel het getal uit aggregate-adgroups weg)", zonderTabel?.uitkomst !== "goed", zonderTabel?.uitkomst);
+const metTabel = bouwFeitenblad(lfInvoer({
+  advertentiegroepen: [{ month: "2026-11-01", campaign_name: ALFA, ad_group_name: "Groep Zeta", cost: 200, conversions: 5, conversions_value: 300, clicks: 50, impressions: 900 }],
+  advertentiegroepAggregatie: [agDetail],
+}));
+check("een getal uit aggregate-adgroups, letterlijk overgenomen, blijft goed", toetsTekst(agZin, metTabel).zinnen[0]?.uitkomst === "goed", JSON.stringify(toetsTekst(agZin, metTabel).zinnen[0]?.fouten));
+check("ook de gemiddelde CPA over 3 maanden", toetsTekst(`Groep Zeta in ${ALFA} had een gemiddelde CPA van US$ 41,20 over de laatste 3 maanden.`, metTabel).zinnen[0]?.uitkomst === "goed");
+
+// ── Review B1: valuta ────────────────────────────────────────────────────────
+
+const euro = toets("Het account kostte in november €28.758,10.");
+check("'€' op een USD-account: valutateken", heeftRegel(euro.regels, "valutateken"), euro.regels.join(","));
+check("hersteld naar het teken van het account", euro.uitkomst === "hersteld" && euro.tekst.includes("US$") && !euro.tekst.includes("€"), euro.tekst);
+const euroWoord = toets("Het account kostte in november 28.758,10 euro.");
+check("'28.758,10 euro' op een USD-account: hersteld", euroWoord.uitkomst === "hersteld" && /US\$ 28\.758,10/.test(euroWoord.tekst) && !/euro/.test(euroWoord.tekst), euroWoord.tekst);
+const onbekend2 = bouwFeitenblad(lfInvoer({ valuta: null }));
+const zonderValuta = toetsTekst("Het account kostte in november €28.758,10.", onbekend2).zinnen[0];
+check("een teken bij een onbekende valuta: weg met het teken, het getal blijft", zonderValuta?.uitkomst === "hersteld" && !/[€$]/.test(zonderValuta.nieuw ?? "") && (zonderValuta.nieuw ?? "").includes("28.758,10"), `${zonderValuta?.uitkomst} ${zonderValuta?.nieuw}`);
+
+// ── Review B1: change_pct van een bevinding ──────────────────────────────────
+
+// Een op hele procenten afgeronde YoY (-58, het blad: -58,4) werd de MoM (-95,7).
+const yoyBev = toetsBevindingGetallen(bevinding({ change_pct: -58, previous_value: 0.32, cause: "De ROAS daalde jaar op jaar." }), blad);
+check("bevinding: -58 met 'jaar op jaar' wordt -58,4 (YoY), niet -95,7 (MoM)", yoyBev.bevinding.change_pct === -58.4, `${yoyBev.bevinding.change_pct} ${yoyBev.wijzigingen}`);
+check("met de waarde van november 2025 als vorige waarde", Math.abs((yoyBev.bevinding.previous_value ?? 0) - 0.3225) < 0.0005, String(yoyBev.bevinding.previous_value));
+const yoyKaal = toetsBevindingGetallen(bevinding({ change_pct: -58, cause: null }), blad);
+check("bevinding: -58 zonder label kiest het dichtstbijzijnde feit binnen de afronding (YoY)", yoyKaal.bevinding.change_pct === -58.4, String(yoyKaal.bevinding.change_pct));
+const rollend = toetsBevindingGetallen(bevinding({ change_pct: -30, previous_value: 0.2, cause: null }), blad);
+check("bevinding: een venster dat niet op het blad staat wordt leeg, niet stil een MoM", rollend.bevinding.change_pct === null && rollend.bevinding.previous_value === null, `${rollend.bevinding.change_pct} ${rollend.wijzigingen}`);
+
+// ── Review B1: {X:kort} bestaat niet ─────────────────────────────────────────
+
+const kort = toetsTekst(vulVerwijzingenIn(`De ROAS van het account daalde {${roasMomVers.id}:kort}.`, vers).tekst, vers);
+check("{X:kort} wordt niet ingevuld en de poort weigert de zin (onbekende_verwijzing)", kort.zinnen[0]?.uitkomst === "weg" && kort.zinnen[0].fouten.some((f) => f.regel === "onbekende_verwijzing"), JSON.stringify(kort.zinnen[0]));
 
 console.log(`cijferpoort: ${passed} geslaagd, ${failed} gefaald`);
 if (failed > 0) process.exit(1);

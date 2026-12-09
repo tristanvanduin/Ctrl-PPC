@@ -4619,7 +4619,7 @@ function buildOperatingDetailLayer(opts: {
       .filter((step) => !leeg.has(step.stepNumber))
       .filter((step) => step.status !== "OP SCHEMA" || /beperkt bewijs|onvoldoende bewijs|parse/i.test(step.step_conclusion))
       .slice(0, 3)
-      .map((step) => safePresentationText(`Stap ${step.stepNumber} (${step.stepName}) vraagt extra validatie: ${step.step_conclusion}`)),
+      .map((step) => safePresentationText(`Stap ${step.stepNumber} (${step.stepName}) vraagt extra validatie${step.step_conclusion ? `: ${step.step_conclusion}` : "."}`)),
   ]);
 
   const layer: OperatingDetailLayer = {

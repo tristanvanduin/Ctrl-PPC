@@ -6,7 +6,8 @@
 // conversieratio, de spreiding over twaalf maanden, de rangorde, en bedragen in de valuta van het account.
 
 import { bouwFeitenblad, plaatsIn, zoekFeiten, type BladFeit, type FeitenBlad } from "./feitenblad";
-import { feitregelsVoorStap, renderFeit, vulVerwijzingenIn, vulVerwijzingenInUitvoer, MAX_FEITREGELS_PER_STAP } from "./feit-render";
+import { feitRegel, feitregelsVoorStap, ranglijstRegel, renderFeit, vulVerwijzingenIn, vulVerwijzingenInUitvoer, MAX_FEITREGELS_PER_STAP } from "./feit-render";
+import { toetsTekst } from "./cijferpoort";
 import { feitenbladSectie, FEITENBLAD_INSTRUCTIE } from "@/lib/prompts/monthly-v2";
 import { ALFA, BETA, lfInvoer } from "./__lf_vorm";
 
@@ -82,6 +83,17 @@ if (sp) {
   check("afstand tot de mediaan als eigen feit, met dat label", r(afstand, blad) === "-54,4% tegen de mediaan van 12 maanden", r(afstand, blad));
   check("en het venster zonder maandnamen (de poort leest het als 12 maanden)", r(blad.perId.get(sp.laagsteId)!, blad) === "US$ 8,50 (laagste maand van de 12)", r(blad.perId.get(sp.laagsteId)!, blad));
 }
+// Review B1: de plaats en de maanden van de laagste en de hoogste komen bij het model (via een P-token).
+if (sp) {
+  const plaats = blad.periodes.find((p) => p.id === sp.plaatsId);
+  check("de plaats van de focusmaand als P-token, met de maanden van de laagste en de hoogste", !!plaats
+    && plaats.tekst.includes("plaats 3 van 12") && plaats.tekst.includes("december 2025") && plaats.tekst.includes("oktober 2026"), plaats?.tekst);
+  check("en het P-token staat in de prompt van stap 1", feitregelsVoorStap(blad, 1).some((x) => x.startsWith(`{${sp.plaatsId}} plaats 3 van 12`)));
+  const regel = feitRegel(blad.perId.get(sp.laagsteId)!, blad).replace(/\u00a0/g, " ");
+  check("de promptregel van de laagste noemt de maand en het P-token", regel.includes("(in december 2025; plaats van november 2026: {" + sp.plaatsId + "})"), regel);
+  const ingevuld = vulVerwijzingenIn(`De waarde per conversie van het account stond op {${sp.plaatsId}}.`, blad).tekst;
+  check("ingevuld gaat het P-token door de poort", toetsTekst(ingevuld, blad).zinnen[0]?.uitkomst === "goed", ingevuld);
+}
 const som12 = zoekFeiten(blad, { ...acc, periode: "2025-12..2026-11", metriek: "kosten", relatie: "waarde", basis: "som van 12 maanden" });
 check("som over precies twaalf maanden", som12.length === 1 && Math.abs(som12[0].waarde - 319975.55) < 0.01, String(som12[0]?.waarde));
 
@@ -94,6 +106,54 @@ check("een term met conversies staat niet in die lijst", !!zonder && plaatsIn(zo
 const opKosten = blad.lijsten.find((l) => l.niveau === "campagne" && l.metriek === "kosten");
 check("campagnes op kosten: Overig, Alfa, Gamma", opKosten?.leden.slice(0, 3).map((l) => l.naam).join("|") === `Campagne Overig|${ALFA}|Shopping Gamma`, opKosten?.leden.map((l) => l.naam).join("|"));
 check("zoektermen hebben geen conversiewaarde in de bron: geen ROAS-feit per term", !blad.feiten.some((f) => f.niveau === "zoekterm" && (f.metriek === "roas" || f.metriek === "waarde")));
+
+// Review B1: een advertentiegroep hoort bij zijn campagne; twee groepen met dezelfde naam zijn twee leden.
+const metGroepen = bouwFeitenblad(lfInvoer({ advertentiegroepen: [
+  { month: "2026-11-01", campaign_name: ALFA, ad_group_name: "Banken", cost: 400, conversions: 1, conversions_value: 10, clicks: 10, impressions: 100 },
+  { month: "2026-11-01", campaign_name: BETA, ad_group_name: "Banken", cost: 300, conversions: 1, conversions_value: 10, clicks: 10, impressions: 100 },
+  { month: "2026-11-01", campaign_name: BETA, ad_group_name: "Stoelen", cost: 500, conversions: 1, conversions_value: 10, clicks: 10, impressions: 100 },
+] }));
+const agLijst = metGroepen.lijsten.find((l) => l.niveau === "advertentiegroep");
+check("advertentiegroepen op kosten per (campagne, naam): Stoelen 500 vóór Banken 400 en Banken 300", agLijst?.leden.map((l) => `${l.naam}@${l.campagne}:${l.waarde}`).join("|") === `Stoelen@${BETA}:500|Banken@${ALFA}:400|Banken@${BETA}:300`, agLijst?.leden.map((l) => `${l.naam}@${l.campagne}:${l.waarde}`).join("|"));
+check("en de promptregel noemt de campagne", !!agLijst && ranglijstRegel(agLijst, metGroepen).includes(`"Banken" (in "${ALFA}")`));
+
+// ── Invarianten (review R14) ─────────────────────────────────────────────────
+
+check("de nep-data is consistent: geen inconsistenties", blad.inconsistenties.length === 0, blad.inconsistenties.join("; "));
+// Een campagnerij die ontbreekt (een campagnetabel die op het plafond stopte): de som klopt niet meer.
+const zonderGamma = lfInvoer();
+const kapot = bouwFeitenblad({ ...zonderGamma, campagnes: zonderGamma.campagnes.filter((c) => !(c.campaign_name === "Shopping Gamma" && String(c.month).startsWith("2026-11"))) });
+check("een ontbrekende campagnerij laat de invariant afgaan", kapot.inconsistenties.some((i) => /november 2026: kosten van de campagnes/.test(i)), kapot.inconsistenties.join("; "));
+check("als B-feit met status inconsistent, en in de prompt", kapot.bronnen.some((b) => b.status === "inconsistent") && feitregelsVoorStap(kapot, 1).some((x) => /^\{B\d+\} inconsistent: /.test(x)));
+// Een campagne zonder type is geen schending (die telt bij de types op), een dubbeltelling wel.
+const zonderType = lfInvoer();
+const zt = bouwFeitenblad({ ...zonderType, campagnes: zonderType.campagnes.map((c) => (c.campaign_name === "Campagne Overig" ? { ...c, campaign_type: null } : c)) });
+check("een campagne zonder type: geen schending", zt.inconsistenties.length === 0, zt.inconsistenties.join("; "));
+const dubbel = bouwFeitenblad({ ...zonderType, campagnes: [...zonderType.campagnes, zonderType.campagnes[0]] });
+check("een dubbel geladen campagnerij: schending", dubbel.inconsistenties.length > 0);
+
+// ── Afgekapte bronnen (review B1, GO4 #21, #59, #86) ─────────────────────────
+
+const afgekapt = bouwFeitenblad(lfInvoer({ afgekapt: { zoekterm: { bron: "ads_search_terms_monthly", geladen: 20000, limiet: 20000 } } }));
+check("elk feit van een afgekapt niveau heeft status afgekapt", afgekapt.feiten.filter((f) => f.niveau === "zoekterm").every((f) => f.status === "afgekapt")
+  && afgekapt.feiten.some((f) => f.niveau === "zoekterm") && !afgekapt.feiten.some((f) => f.niveau !== "zoekterm" && f.status === "afgekapt"));
+check("geen ranglijst over een afgekapt niveau (geen 'hoogste' uit een deel)", !afgekapt.lijsten.some((l) => l.niveau === "zoekterm"));
+check("een B-feit in de prompt", feitregelsVoorStap(afgekapt, 7).some((x) => /^\{B1\} ads_search_terms_monthly: afgekapt, 20000 rijen geladen/.test(x)), feitregelsVoorStap(afgekapt, 7).filter((x) => x.startsWith("{B")).join(" | "));
+const zt7 = afgekapt.feiten.find((f) => f.niveau === "zoekterm" && f.metriek === "kosten" && f.relatie === "waarde")!;
+check("de promptregel zegt [afgekapt]", feitRegel(zt7, afgekapt).includes("[afgekapt: ads_search_terms_monthly niet volledig geladen]"), feitRegel(zt7, afgekapt));
+
+// ── Getallen uit de tabellen van de route (review B1) ────────────────────────
+
+const metReeks = bouwFeitenblad(lfInvoer({
+  maandreeks: { spreiding: { waarde: { laagste: 1020, mediaan: 11000, hoogste: 87691.6, maanden: 12 }, waardePerConversie: null, roas: null } },
+  biedstrategieen: [{ naam: ALFA, type: "SEARCH", strategie: "doel_cpa", strategieRuw: "TARGET_CPA", doel: 120, dagbudget: 250, status: "ENABLED", actief: true, budgetverlies: null }],
+}));
+const reeksLaag = metReeks.feiten.find((f) => f.basis === "laagste van de 12 maanden ervoor" && f.metriek === "waarde");
+check("de spreiding van de maandreeks (12 maanden VÓÓR de focusmaand) staat op het blad", !!reeksLaag && reeksLaag.periode === "2025-11..2026-10" && reeksLaag.waarde === 1020, `${reeksLaag?.periode} ${reeksLaag?.waarde}`);
+check("met dat venster als toegestane periode", metReeks.register.vrijePeriodes.has("2025-11..2026-10"));
+check("het doel en het dagbudget uit de biedstrategietabel", metReeks.feiten.some((f) => f.niveau === "campagne" && f.naam === ALFA && f.metriek === "cpa" && f.waarde === 120)
+  && metReeks.feiten.some((f) => f.naam === ALFA && f.metriek === "budget" && f.waarde === 250));
+check("de doel-CPA van de biedstrategie gaat door de poort", toetsTekst(`${ALFA} heeft een doel-CPA van US$ 120,00.`, metReeks).zinnen[0]?.uitkomst === "goed");
 
 // ── Vertoningsaandeel en matchtypes ──────────────────────────────────────────
 
@@ -127,7 +187,7 @@ check("ingevuld in ruwe JSON blijft geldige JSON", (() => { try { JSON.parse(jso
 const stap1 = feitregelsVoorStap(blad, 1);
 check("stap 1 krijgt de periodes, het account, de types en de campagnes", stap1[0] === "{P1} november 2026" && stap1.some((r) => r.includes(`campagne "${ALFA}"`)) && stap1.some((r) => r.includes("campagnetype \"SEARCH\"")));
 check("de regel noemt de vergelijking voluit", stap1.some((r) => r.startsWith(`{${cpaAlfa.id}} CPA · campagne "${ALFA}" · november 2026 t.o.v. oktober 2026 (maand op maand): -31,4%`)), stap1.find((r) => r.startsWith(`{${cpaAlfa.id}}`)));
-check("hooguit het maximum aan feitregels", stap1.length <= MAX_FEITREGELS_PER_STAP + 10, String(stap1.length));
+check("hooguit het maximum aan feitregels", stap1.length <= MAX_FEITREGELS_PER_STAP + blad.periodes.length + blad.bronnen.length + blad.lijsten.length, String(stap1.length));
 const stap7 = feitregelsVoorStap(blad, 7);
 check("stap 7 krijgt de matchtypes en de zoektermlijst", stap7.some((r) => r.includes('matchtype "EXACT"')) && stap7.some((r) => r.includes("zoektermen zonder conversies")));
 check("stap 10 krijgt de apparaten", feitregelsVoorStap(blad, 10).some((r) => r.includes('apparaat "MOBILE"')));

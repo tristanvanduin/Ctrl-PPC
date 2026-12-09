@@ -133,6 +133,9 @@ import { stap6ZonderData, shoppingKostenInMaand, ontbrekendeDimensies, productOp
 import { bouwSamenvatting, berekendBovenaan, nabewerkMaandrapport, keurMaandrapport, runTotalen } from "@/lib/analysis/maandrapport";
 import { momPerCampagne, kostenPerCampagneInMaand } from "@/lib/analysis/maand-logtoets";
 import { alleRijen } from "@/lib/analysis/db-veilig";
+import { afkappingBijLimiet, laadAdvertentiegroepenMaanden, laadZoekwoordenMaanden } from "@/lib/analysis/maand-v3/bronnen-laden";
+import type { Afkapping } from "@/lib/analysis/maand-v3/feitenblad";
+import type { Niveau as FeitNiveau } from "@/lib/eval/cijfercontrole";
 import { callLogMark, logCacheSummary } from "@/lib/analysis/openrouter-client";
 import { googleToegangVoorKlant } from "@/lib/tenancy/credentials";
 import { triggerCrossChannelSynthesisIfReady } from "@/lib/analysis/auto-cross-channel-trigger";
@@ -2119,7 +2122,9 @@ export async function POST(request: NextRequest) {
       usePreparedSummary
         ? Promise.resolve({ data: [] as Record<string, unknown>[] })
         : supabase.from("ads_campaign_monthly").select("*").eq("client_id", clientId).gte("month", periodStart).lte("month", periodEnd).order("month"),
-      supabase.from("ads_adgroup_monthly").select("*").eq("client_id", clientId).gte("month", periodStart).lte("month", periodEnd).order("month"),
+      // Gepagineerd: bij 1.084 rijen stopte PostgREST op 1.000 en kwam van november maar 75 van de 159
+      // groepen binnen (review B1, GO4). Het feitenblad rekent met deze rijen.
+      laadAdvertentiegroepenMaanden(supabase, clientId, periodStart, periodEnd),
       supabase.from("ads_campaign_impression_share").select("*").eq("client_id", clientId).gte("month", monthsAgo(6)).lte("month", periodEnd).order("month"),
       // Alleen de focusmaand: zonder dit filter kwamen er rijen uit de lopende maand mee (maandrun 8 december).
       supabase.from("ads_search_terms_wasteful").select("*").eq("client_id", clientId).gte("week_start", `${periodEnd.slice(0, 7)}-01`).lte("week_start", periodEnd).order("cost", { ascending: false }).limit(500),
@@ -2144,7 +2149,9 @@ export async function POST(request: NextRequest) {
           return { data: r.rijen };
         }, (e: unknown) => { logger.warn("[monthly] uurschema niet geladen", e); return { data: [] as Record<string, unknown>[] }; }),
       supabase.from("ads_product_performance_monthly").select("*").eq("client_id", clientId).gte("month", monthsAgo(3)).lte("month", periodEnd).order("cost", { ascending: false }).limit(200),
-      supabase.from("ads_keyword_performance_monthly").select("*").eq("client_id", clientId).gte("month", monthsAgo(3)).lte("month", periodEnd).order("cost", { ascending: false }).limit(300),
+      // Alle rijen, niet de 300 duurste: de matchtypevergelijking en het feitenblad tellen op over alle
+      // zoekwoorden (8 december: EXACT november 9.526,61 uit 300 rijen, werkelijk 12.904,71; GO4 #21).
+      laadZoekwoordenMaanden(supabase, clientId, monthsAgo(3), periodEnd),
       supabase.from("google_ads_product_performance").select("*").eq("client_id", clientId).gte("date", monthsAgo(3)).lte("date", periodEnd).order("cost", { ascending: false }).limit(300),
       supabase.from("google_ads_checkout_funnel").select("*").eq("client_id", clientId).gte("date", monthsAgo(3)).lte("date", periodEnd).order("date"),
       fetchClientContext(supabase, clientId),
@@ -2445,6 +2452,16 @@ Verwacht deze maand: ${targetResult.monthlyExpected[lastCompleteMonth - 1]?.conv
     // uitgerekend uit dezelfde rijen die de stappen krijgen, met een id. De stappen krijgen hun deel in
     // het bericht ({C18} in plaats van een getypt getal); de cijferpoort toetst daarna elk getal zin
     // voor zin op waarde, label en richting, herstelt wat kan en laat weg wat niet kan.
+    // Welke bronnen op hun limiet stopten: hun feiten krijgen status "afgekapt" (feitenblad.ts).
+    const afgekapt: Partial<Record<FeitNiveau, Afkapping>> = {};
+    const zetAfgekapt = (niveau: FeitNiveau, a: Afkapping | null) => { if (a) afgekapt[niveau] = a; };
+    zetAfgekapt("advertentie", afkappingBijLimiet("ads_creative_performance", creativeData, 100));
+    zetAfgekapt("doelgroep", afkappingBijLimiet("ads_audience_performance_monthly", audienceData, 100));
+    zetAfgekapt("netwerk", afkappingBijLimiet("ads_network_performance_monthly", networkData, 100));
+    zetAfgekapt("product", afkappingBijLimiet("ads_product_performance_monthly", productData, 200));
+    if (termsRes.afgekapt) zetAfgekapt("zoekterm", { bron: "ads_search_terms_monthly", geladen: (termsRes.data ?? []).length, limiet: null });
+    if (adgroupRes.afgekapt) zetAfgekapt("advertentiegroep", { bron: "ads_adgroup_monthly", geladen: adgroupData.length, limiet: null });
+    if (keywordRes.afgekapt) zetAfgekapt("zoekwoordtype", { bron: "ads_keyword_performance_monthly", geladen: keywordData.length, limiet: null });
     const feitenblad = bouwFeitenblad({
       focusMaand: analysisMonth,
       valuta,
@@ -2465,7 +2482,24 @@ Verwacht deze maand: ${targetResult.monthlyExpected[lastCompleteMonth - 1]?.conv
       impressieAandeel: isData as Record<string, unknown>[],
       producten: productData as Record<string, unknown>[],
       doelen: configuredTargets,
+      afgekapt,
+      // Wat de route zelf uitrekent en in een stapprompt zet, staat ook op het blad: anders weigert de
+      // poort een juist getal uit die tabellen (#30 verworpen: 429,4% kwam uit aggregate-adgroups).
+      advertentiegroepAggregatie: aggregateAdGroups(adgroupData as never[], []).ad_group_details,
+      biedstrategieen: strategieen,
+      maandreeks,
     });
+    // Invarianten (review R14): klopt het blad niet met zichzelf, dan geen enkele modelaanroep. Een
+    // afgekapte campagnetabel of een rekenfout ging anders als "0 foute getallen" door elke poort.
+    if (feitenblad.inconsistenties.length > 0) {
+      const reden = `Feitenblad inconsistent: ${feitenblad.inconsistenties.slice(0, 5).join("; ")}`;
+      logger.error(`[monthly] ${reden}`, { clientId, aantal: feitenblad.inconsistenties.length });
+      if (!peildatum) {
+        await notify(supabase, { type: "analysis_blocked", clientId, channel: "google_ads", kernfeit: `Maandanalyse ${analysisMonth} niet gestart: ${reden}` });
+      }
+      await markProgressFailed(supabase, { jobId, errorMessage: reden });
+      return Response.json({ error: reden, inconsistenties: feitenblad.inconsistenties }, { status: 409 });
+    }
     const feitenbladVoorStap = (stap: number): string => {
       const sectie = feitenbladSectie(feitregelsVoorStap(feitenblad, stap));
       return sectie ? `\n\n${sectie}` : "";
@@ -2916,7 +2950,7 @@ ${runningContext}`,
       if (!validation.valid || validation.warnings.length > 0) {
         logger.warn(`[monthly] Step ${stepNumber} validation`, validation);
       }
-      conclusions.push(parsed.step_conclusion);
+      if (parsed.step_conclusion) conclusions.push(parsed.step_conclusion);
 
       // W1.3 (pump, extractie stap 1): persisteer ELKE reguliere stap direct, de basis
       // van hervatbaarheid. De stappen 6, 7 en 9 hebben verderop hun eigen expliciete
@@ -3288,7 +3322,7 @@ ${runningContext}`,
       if (!mergedValidation.valid || mergedValidation.warnings.length > 0) {
         logger.warn("[monthly] Step 7 validation", mergedValidation);
       }
-      conclusions.push(mergedParsed.step_conclusion);
+      if (mergedParsed.step_conclusion) conclusions.push(mergedParsed.step_conclusion);
       return mergedStep;
     };
 
