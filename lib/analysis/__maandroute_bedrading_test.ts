@@ -1,0 +1,51 @@
+// De Google-maandroute gebruikt de reparaties van de maandrun van 8 december ook echt.
+// Draaien: tsx --tsconfig ./tsconfig.json lib/analysis/__maandroute_bedrading_test.ts
+//
+// De losse functies hebben hun eigen tests (__maandreeks, __maand_segmenten, __maandrapport). Deze
+// test legt vast dat de route ze aanroept: een functie die klopt maar nergens wordt gebruikt,
+// repareert niets. Hij leest de bron, zoals __fetch_failures_test dat voor google-ads.ts doet.
+
+import { readFileSync } from "node:fs";
+import { buildStep6NoDataFallback } from "@/app/api/analysis/monthly/route";
+import { validateStepOutput } from "./step-validator";
+
+let passed = 0, failed = 0;
+function check(naam: string, ok: boolean, detail = "") {
+  if (ok) { passed++; console.log("  PASS  " + naam); } else { failed++; console.log("  FAIL  " + naam + "  " + detail); }
+}
+
+const src = readFileSync(new URL("../../app/api/analysis/monthly/route.ts", import.meta.url).pathname, "utf8");
+
+console.log("Jaar op jaar en de marktshift");
+check("de YoY-sectie komt uit de maandtabellen (formatMaandreeksSectie)", /accountYoySection = maandreeks\.reeks\.length > 0\s*\?\s*`\\n\\n\$\{formatMaandreeksSectie\(maandreeks, typeYoy\)\}`/.test(src));
+check("de marktshiftdetector krijgt de Search-impressies jaar op jaar", /yoyImpressionsDeltaFraction: zoekImpressiesYoyFractie\(typeYoy\)/.test(src));
+check("de synthese (stap 13) krijgt de reeks ook", /\$\{accountYoySection\.trim\(\)\}\s*\n\s*\nStatussen van de stappen/.test(src));
+
+console.log("\nPeriodes en segmenten");
+check("verspillende zoektermen alleen uit de focusmaand", /ads_search_terms_wasteful"\)\.select\("\*"\)\.eq\("client_id", clientId\)\.gte\("week_start"/.test(src));
+check("en per term opgeteld", /verspillendeTermenInFocusmaand\(searchRes\.data/.test(src));
+check("de rangorde komt uit de maandtabel", /rangordeRegel\(zonderConversies\)/.test(src));
+check("geen 'top 30' boven 500 ruwe rijen meer", !/toPromptTable\(searchData\)/.test(src) && !/toPromptTable\(keywordData\)/.test(src));
+check("het uurschema: alle rijen en per dag en dagdeel", /alleRijen<Record<string, unknown>>\(\(van, tot\) => supabase\.from\("ads_ad_schedule_performance"\)/.test(src) && /formatSchemaSectie\(schemaSamenvatting\(scheduleData/.test(src));
+check("apparaten met de drempel", /apparaatDrempelSectie\(deviceData/.test(src));
+check("geen weekclaim zonder weekdata", (src.match(/\$\{GEEN_WEEKDATA_INSTRUCTIE\}/g) ?? []).length >= 3 && /weekdataPerEntiteit: false/.test(src));
+
+console.log("\nDatagaten");
+check("stap 6 krijgt de Shopping-spend", /buildStep6NoDataFallback\(\{\s*shoppingKosten: shopping\.shopping/.test(src));
+check("de dekkingsregel krijgt de ontbrekende dimensies", /dekkingsRegel\(googleNarrativeSteps, ontbrekendeDimensies\(/.test(src));
+const metShopping = buildStep6NoDataFallback({ shoppingKosten: 4781.80, totaleKosten: 28758.10 });
+check("stap 6 met Shopping-spend: geen 'Merchant Center koppeling', wel het aandeel", !/Merchant Center/.test(JSON.stringify(metShopping)) && /16,6%/.test(metShopping.narrative), metShopping.narrative);
+const validatie = validateStepOutput(6, {
+  narrative: metShopping.narrative, log_entries: metShopping.log_entries, top_3_findings: metShopping.findings,
+  status: metShopping.status, actions: metShopping.actions, step_conclusion: metShopping.step_conclusion,
+}, "", { availability: { step: 6, dimensions: [{ name: "Product data", available: false, rowCount: 0 }], promptNote: "Let op: Product data niet beschikbaar." } });
+check("en de stapvalidatie keurt hem goed", validatie.valid, validatie.errors.join("; "));
+
+console.log("\nAanbevelingen, keuring en telling");
+check("de eindaanbevelingen komen uit de stapacties", /stapacties: \{\s*stappenZonderData: steps\.filter\(\(step\) => step\.model === "runtime-fallback"\)/.test(src));
+check("de eindtekst wordt gekeurd en de uitkomst gaat naar de poort (AC-21)", /const rapportFouten = keurMaandrapport\(structured\.deliverable_markdown/.test(src) && /rapportFouten,\s*\n\s*narrativeSteps: googleNarrativeSteps/.test(src));
+check("de samenvatting staat bovenaan", /\[googleDekking, samenvatting, structured\.deliverable_markdown\]/.test(src));
+check("7A en 7B tellen niet dubbel", !/\[\.\.\.steps, \.\.\.machineSteps\]\.reduce/.test(src) && (src.match(/runTotalen\(steps, machineSteps\)/g) ?? []).length >= 3);
+
+console.log(`\n${passed} geslaagd, ${failed} gefaald`);
+if (failed > 0) process.exit(1);

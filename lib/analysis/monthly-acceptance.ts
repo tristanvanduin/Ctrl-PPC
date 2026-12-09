@@ -30,11 +30,25 @@ export function stappenZonderData(narrativeSteps: StepResult[]): StepResult[] {
  * elk 5 van 12 stappen zonder data, en de eindtekst noemde een hoofdoorzaak met een why-score van
  * 9,2 zonder te zeggen dat bijna de helft van de dimensies niet bekeken was.
  */
-export function dekkingsRegel(narrativeSteps: StepResult[]): string | null {
+export function dekkingsRegel(
+  narrativeSteps: StepResult[],
+  /**
+   * Dimensies zonder eigen stap die toch ontbreken (dimensieprofiel, maand-dekking.ts). In de
+   * maandrun van 8 december faalde het ophalen van de regio's met een 400, terwijl de dekking
+   * "geography: gedekt" zei. Afwezig of leeg: de regel van voorheen, byte voor byte.
+   */
+  ontbrekend: ReadonlyArray<{ naam: string; reden: string }> = []
+): string | null {
   const leeg = stappenZonderData(narrativeSteps);
-  if (leeg.length === 0) return null;
+  if (leeg.length === 0 && ontbrekend.length === 0) return null;
   const metData = narrativeSteps.length - leeg.length;
-  return `> **Dekking:** gebaseerd op ${metData} van de ${narrativeSteps.length} stappen met data. Niet bekeken, want geen data: ${leeg.map((s) => s.stepName).join(", ")}. Een oorzaak in die dimensies is met deze analyse niet uitgesloten.`;
+  const extra = ontbrekend.length > 0
+    ? ` Ook niet bekeken: ${ontbrekend.map((d) => `${d.naam} (${d.reden})`).join(", ")}.`
+    : "";
+  if (leeg.length === 0) {
+    return `> **Dekking:** alle ${narrativeSteps.length} stappen hadden data.${extra} Een oorzaak in die dimensies is met deze analyse niet uitgesloten.`;
+  }
+  return `> **Dekking:** gebaseerd op ${metData} van de ${narrativeSteps.length} stappen met data. Niet bekeken, want geen data: ${leeg.map((s) => s.stepName).join(", ")}.${extra} Een oorzaak in die dimensies is met deze analyse niet uitgesloten.`;
 }
 
 export function validateMonthlyAcceptance(opts: {
@@ -66,6 +80,13 @@ export function validateMonthlyAcceptance(opts: {
    * ontbrekende dekking is precies wat de poort moet tegenhouden.
    */
   deliverableMarkdown?: string;
+  /**
+   * De keuring van de eindtekst (keurMaandrapport in maandrapport.ts). Afwezig: geen AC-21, zoals
+   * voorheen. Leeg: AC-21 slaagt. De maandrun van 8 december (Meubelvoorbeeld.com) kwam hier met
+   * "Account: Account" als enig object, de zelfscore "Red flags: Geen" en stap 6 (zonder data) als
+   * bron onder elke aanbeveling gewoon doorheen.
+   */
+  rapportFouten?: string[];
 }): AcceptanceReport {
   const { narrativeSteps, recommendations, tasks, coverage, findings, checkpointsRun, stepValidations = [], finalSop, stepCount = 13, expectedStepNumbers, expectedCheckpointCount = 3, deliverableMarkdown } = opts;
   const criteria: AcceptanceCriterionResult[] = [];
@@ -224,6 +245,17 @@ export function validateMonthlyAcceptance(opts: {
         : hersteld.length > 0
           ? `${hersteld.length} passage(s) met een niet-herleidbaar getal uit de finale laag gehaald: ${hersteld.slice(0, 3).join(" | ")}`
           : "Elk getal in de finale laag is herleidbaar.",
+    });
+  }
+
+  if (opts.rapportFouten) {
+    criteria.push({
+      id: "AC-21",
+      label: "Eindtekst zonder sjabloon, herhaling, zelfscore of onterechte claims",
+      passed: opts.rapportFouten.length === 0,
+      detail: opts.rapportFouten.length === 0
+        ? "De eindtekst doorstaat de keuring."
+        : opts.rapportFouten.slice(0, 6).join(" | "),
     });
   }
 

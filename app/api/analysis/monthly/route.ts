@@ -115,6 +115,13 @@ import { leesPeildatum, leesMaxEuro, terugtestWeigering } from "@/lib/terugtest/
 import { vereisTerugtestToegang } from "@/lib/terugtest/toegang";
 import { draaiTerugtest } from "@/lib/terugtest/run";
 import { toPromptTable } from "@/lib/analysis/prompt-table";
+// Maandkwaliteit (maandrun Meubelvoorbeeld.com, 8 december 2026): reeks en jaar op jaar uit de
+// maandtabellen, voorberekende segmenten en rangordes, aanbevelingen uit de stapacties, keuring.
+import { analyseerMaandreeks, campagnetypeYoy, formatMaandreeksSectie, zoekImpressiesYoyFractie, type MaandbronRij } from "@/lib/analysis/maandreeks";
+import { verspillendeTermenInFocusmaand, termenZonderConversies, rangordeRegel, zoektermTabel, zoekwoordenGeaggregeerd, zoekwoordTabel, matchtypeVergelijking, schemaSamenvatting, formatSchemaSectie, apparaatDrempelSectie, GEEN_WEEKDATA_INSTRUCTIE } from "@/lib/analysis/maand-segmenten";
+import { stap6ZonderData, shoppingKostenInMaand, ontbrekendeDimensies, productOphalenMislukt, type Stap6Invoer } from "@/lib/analysis/maand-dekking";
+import { bouwSamenvatting, nabewerkMaandrapport, keurMaandrapport, runTotalen } from "@/lib/analysis/maandrapport";
+import { alleRijen } from "@/lib/analysis/db-veilig";
 import { callLogMark, logCacheSummary } from "@/lib/analysis/openrouter-client";
 import { googleToegangVoorKlant } from "@/lib/tenancy/credentials";
 import { triggerCrossChannelSynthesisIfReady } from "@/lib/analysis/auto-cross-channel-trigger";
@@ -283,24 +290,26 @@ export function buildStepNoDataFallback(input: {
   };
 }
 
-export function buildStep6NoDataFallback(): ParsedStepOutput {
+// Stap 6 zonder productdata. De tekst stond hier vast ("data niet beschikbaar door ontbrekende
+// Merchant Center koppeling", "Herstel Merchant Center koppeling") en werd in de maandrun van
+// 8 december de klant aangerekend, terwijl er zes Shopping-campagnes draaiden met 16,6% van de spend
+// en onze productsync de fout had. Nu uit de Shopping-spend: zie stap6ZonderData.
+export function buildStep6NoDataFallback(invoer: Stap6Invoer = { shoppingKosten: 0, totaleKosten: 0 }): ParsedStepOutput {
+  const tekst = stap6ZonderData(invoer);
   return {
     stepNumber: 6,
     stepName: "Product Performance",
-    narrative: "Werkwijze A (Custom Labels/Categories): data niet beschikbaar door ontbrekende Merchant Center koppeling. Werkwijze B (SKU-niveau): productdata niet beschikbaar, dus productanalyse is nu niet uitvoerbaar.",
-    log_entries: [
-      "Werkwijze A (Custom Labels/Categories): data niet beschikbaar door ontbrekende Merchant Center koppeling.",
-      "Werkwijze B (SKU-niveau): productdata niet beschikbaar.",
-    ],
+    narrative: tekst.narrative,
+    log_entries: tekst.log_entries,
     findings: [],
     status: "NIET OP SCHEMA",
     actions: [{
-      actie: "Herstel Merchant Center koppeling of productfeed-verrijking voordat productsturing live gaat",
-      campagne: "Merchant Center / Productfeed",
+      actie: tekst.actie,
+      campagne: tekst.campagne,
       deadline: "deze_week",
-      verwachte_impact: "Maakt productanalyse en SKU-sturing in de volgende cyclus weer mogelijk.",
+      verwachte_impact: tekst.verwachte_impact,
     }],
-    step_conclusion: "Productanalyse niet uitvoerbaar door ontbrekende product- en Merchant Center data.",
+    step_conclusion: tekst.conclusie,
   };
 }
 
@@ -2100,7 +2109,8 @@ export async function POST(request: NextRequest) {
         : supabase.from("ads_campaign_monthly").select("*").eq("client_id", clientId).gte("month", periodStart).lte("month", periodEnd).order("month"),
       supabase.from("ads_adgroup_monthly").select("*").eq("client_id", clientId).gte("month", periodStart).lte("month", periodEnd).order("month"),
       supabase.from("ads_campaign_impression_share").select("*").eq("client_id", clientId).gte("month", monthsAgo(6)).lte("month", periodEnd).order("month"),
-      supabase.from("ads_search_terms_wasteful").select("*").eq("client_id", clientId).order("cost", { ascending: false }).limit(500),
+      // Alleen de focusmaand: zonder dit filter kwamen er rijen uit de lopende maand mee (maandrun 8 december).
+      supabase.from("ads_search_terms_wasteful").select("*").eq("client_id", clientId).gte("week_start", `${periodEnd.slice(0, 7)}-01`).lte("week_start", periodEnd).order("cost", { ascending: false }).limit(500),
       usePreparedSummary
         ? Promise.resolve({ data: [] as Record<string, unknown>[] })
         : supabase.from("ads_account_yoy").select("*").eq("client_id", clientId).lte("month", periodEnd).order("month"),
@@ -2115,7 +2125,9 @@ export async function POST(request: NextRequest) {
       supabase.from("ads_country_monthly").select("*").eq("client_id", clientId).gte("month", monthsAgo(6)).lte("month", periodEnd).order("month"),
       supabase.from("ads_country_yoy").select("*").eq("client_id", clientId).lte("month", periodEnd),
       supabase.from("ads_network_performance_monthly").select("*").eq("client_id", clientId).gte("month", monthsAgo(3)).lte("month", periodEnd).order("cost", { ascending: false }).limit(100),
-      supabase.from("ads_ad_schedule_performance").select("*").eq("client_id", clientId).order("cost", { ascending: false }).limit(200),
+      // Alle uurcellen, niet de 200 duurste: van zondag 12-16 vielen er anders uren weg (maandrun 8 december).
+      alleRijen<Record<string, unknown>>((van, tot) => supabase.from("ads_ad_schedule_performance").select("*").eq("client_id", clientId).order("day_of_week").order("hour_of_day").order("campaign_id").order("id").range(van, tot), "ads_ad_schedule_performance", { max: 10_000 })
+        .then((r) => ({ data: r.rijen }), (e: unknown) => { logger.warn("[monthly] uurschema niet geladen", e); return { data: [] as Record<string, unknown>[] }; }),
       supabase.from("ads_product_performance_monthly").select("*").eq("client_id", clientId).gte("month", monthsAgo(3)).lte("month", periodEnd).order("cost", { ascending: false }).limit(200),
       supabase.from("ads_keyword_performance_monthly").select("*").eq("client_id", clientId).gte("month", monthsAgo(3)).lte("month", periodEnd).order("cost", { ascending: false }).limit(300),
       supabase.from("google_ads_product_performance").select("*").eq("client_id", clientId).gte("date", monthsAgo(3)).lte("date", periodEnd).order("cost", { ascending: false }).limit(300),
@@ -2181,6 +2193,9 @@ export async function POST(request: NextRequest) {
       .lte("month", periodEnd);
 
     const yoyRowForMonth = (accountYoyRes.data ?? []).find((r) => String(r.month ?? "").slice(0, 7) === analysisMonth) as { impressions_yoy_pct?: number | null } | undefined;
+    // De reeks en jaar op jaar uit de maandtabellen; ads_*_yoy wordt door geen sync gevuld.
+    const maandreeks = analyseerMaandreeks((accountRes.data ?? []) as MaandbronRij[], analysisMonth);
+    const typeYoy = campagnetypeYoy((campaignRes.data ?? []) as MaandbronRij[], analysisMonth, (campaignMetaRes.data ?? []) as MaandbronRij[]);
     const signalsSection = buildGoogleSignalsSection({
       periodMonth: analysisMonth,
       prevMonth,
@@ -2195,7 +2210,9 @@ export async function POST(request: NextRequest) {
         .map((m) => String((m as { campaign_name?: string }).campaign_name ?? ""))
         .filter((n) => n.length > 0),
       // De sync schrijft *_yoy_pct als PROCENT; de detector verwacht een relatieve fractie.
-      yoyImpressionsDeltaFraction: yoyRowForMonth?.impressions_yoy_pct != null ? Number(yoyRowForMonth.impressions_yoy_pct) / 100 : null,
+      // De detector rekent op search-campagnes: dus de Search-impressies jaar op jaar, niet het
+      // accounttotaal met Display en Shopping (dat gaf "krimpende zoekmarkt" bij Search +69%).
+      yoyImpressionsDeltaFraction: zoekImpressiesYoyFractie(typeYoy) ?? (yoyRowForMonth?.impressions_yoy_pct != null ? Number(yoyRowForMonth.impressions_yoy_pct) / 100 : null),
       searchTermsVolume: volumeFor(analysisMonth),
       prevSearchTermsVolume: volumeFor(prevMonth),
       searchTerms: (termsRes.data ?? []) as unknown as SearchTermMonthlyLite[],
@@ -2288,7 +2305,8 @@ export async function POST(request: NextRequest) {
     );
     const adgroupData = adgroupRes.data ?? [];
     const isData = isRes.data ?? [];
-    const searchData = searchRes.data ?? [];
+    const verspildeTermen = verspillendeTermenInFocusmaand(searchRes.data ?? [], analysisMonth);
+    const searchData = verspildeTermen as unknown as Record<string, unknown>[];
     const accountYoyData = accountYoyRes.data ?? [];
     const campaignYoyData = campaignYoyRes.data ?? [];
     const campaignMetaData = campaignMetaRes.data ?? [];
@@ -2499,9 +2517,13 @@ ${runningContext}`,
       logger.error(`[monthly] Checkpoint parse failed for ${name}:`, parsed.error);
     }
 
-    const accountYoySection = accountYoyData.length > 0
-      ? `\n\n## Account YoY Vergelijking (% verschil t.o.v. dezelfde maand vorig jaar)\n\`\`\`\n${toPromptTable(accountYoyData)}\n\`\`\``
-      : "\n\n## Account YoY Vergelijking\nGeen YoY data beschikbaar (minder dan 12 maanden historie).";
+    // Uit ads_account_monthly en ads_campaign_monthly, niet uit de lege ads_account_yoy: die gaf
+    // "Geen YoY data beschikbaar" bij dertien maanden historie (maandrun 8 december).
+    const accountYoySection = maandreeks.reeks.length > 0
+      ? `\n\n${formatMaandreeksSectie(maandreeks, typeYoy)}`
+      : accountYoyData.length > 0
+        ? `\n\n## Account YoY Vergelijking (% verschil t.o.v. dezelfde maand vorig jaar)\n\`\`\`\n${toPromptTable(accountYoyData)}\n\`\`\``
+        : "\n\n## Account YoY Vergelijking\nGeen YoY data beschikbaar (minder dan 12 maanden historie).";
     const dimAvailText = enrichment.dimensionAvailability ? `\n\n${enrichment.dimensionAvailability}` : "";
     // Zelfde resolved client_targets-waarden als goalsSection en het configured-targets-blok
     // hierboven -- geen aparte kpi_targets-lezing meer voor dit derde gebruik van hetzelfde getal.
@@ -3251,7 +3273,9 @@ ${preparedContext?.binding_facts_text || ""}
 
 ${preparedContext?.kpi_chain_text || ""}
 
-Gebruik de voorberekende keten en bindende actierichtingen als basis. Reken de account-keten niet opnieuw uit.${accountYoySection}${sectorTabelMetLabelverwijzing(enrichment.sectorBenchmarks, comparisonFactsText)}${enrichment.leadingIndicators}${enrichment.changeHistory}${enrichment.geoContext}
+Gebruik de voorberekende keten en bindende actierichtingen als basis. Reken de account-keten niet opnieuw uit.${accountYoySection}
+
+${GEEN_WEEKDATA_INSTRUCTIE}${sectorTabelMetLabelverwijzing(enrichment.sectorBenchmarks, comparisonFactsText)}${enrichment.leadingIndicators}${enrichment.changeHistory}${enrichment.geoContext}
 
 ## NIVEAU 2 DATA — Campagnes
 
@@ -3263,7 +3287,12 @@ ${adgroupSection}`);
 
     const hasProductDataForStep6 = (stepAvailabilityByStep.get(6)?.dimensions ?? []).some((dimension) => dimension.available);
     if (!hasProductDataForStep6) {
-      const productFallback = buildStep6NoDataFallback();
+      const shopping = shoppingKostenInMaand(campaignData as Record<string, unknown>[], analysisMonth);
+      const productFallback = buildStep6NoDataFallback({
+        shoppingKosten: shopping.shopping,
+        totaleKosten: shopping.totaal,
+        ophalenMislukt: productOphalenMislukt(enrichment.dimensionProfile?.dimensions),
+      });
       const productFallbackOutput = JSON.stringify({
         narrative: productFallback.narrative,
         log_entries: productFallback.log_entries,
@@ -3348,27 +3377,41 @@ ${preparedContext?.campaign_table_text || ""}
 
 ## Campaign Impression Share (laatste 6 maanden)
 \`\`\`
-${toPromptTable(isData)}
+${toPromptTable(isData, { compact: true })}
 \`\`\`${enrichment.changeHistory}`
         : `## NIVEAU A1 DATA — Auction & Impression Share\n\nGeen impression share data beschikbaar. Volg de instructie voor het ontbrekende Niveau A1 hierboven.`;
+      // Per zoekwoord samengevat (focusmaand met de maand ervoor ernaast), duurste 30, zonder id's
+      // en tijdstempels; de matchtype-vergelijking voorberekend. Voorheen 300 ruwe rijen met select
+      // *, twee keer (7A en 7B): samen met de zoektermen ruim 160.000 prompttokens per keer.
+      const zoekwoorden = zoekwoordenGeaggregeerd(keywordData as Record<string, unknown>[], analysisMonth, prevMonth);
       const keywordSection = keywordData.length > 0
         ? `## NIVEAU A2 DATA — Keyword Performance
 
-## Keyword Performance (laatste 3 maanden)
+## Keyword Performance (${analysisMonth}, met ${prevMonth} ernaast; per zoekwoord opgeteld, duurste eerst)
 \`\`\`
-${toPromptTable(keywordData)}
-\`\`\``
+${zoekwoordTabel(zoekwoorden)}
+\`\`\`
+
+${matchtypeVergelijking(zoekwoorden)}`
         : `## NIVEAU A2 DATA — Keyword Performance\n\nGeen keyword performance data beschikbaar. Volg de instructie voor het ontbrekende Niveau A2 hierboven.`;
+      // De rangorde komt uit ads_search_terms_monthly (per term opgeteld over de focusmaand), zodat
+      // "de hoogste" klopt; in de maandrun stond 'alfa leather sectional' als hoogste op plaats 6.
+      const zonderConversies = termenZonderConversies((termsRes.data ?? []) as Record<string, unknown>[], analysisMonth);
       const searchTermSection = searchData.length > 0
         ? `## NIVEAU A3 DATA — Search Terms
 
-## Wasteful Search Terms (top 30 op cost, 0 conversies)
+## Zoektermen zonder conversies in ${analysisMonth} (berekend uit de maandtabel, per term opgeteld)
+${rangordeRegel(zonderConversies)}
+
+## Wasteful Search Terms in ${analysisMonth} (top ${Math.min(30, searchData.length)} op kosten, 0 conversies)
 \`\`\`
-${toPromptTable(searchData)}
+${zoektermTabel(verspildeTermen)}
 \`\`\``
         : `## NIVEAU A3 DATA — Search Terms\n\nEr zijn geen wasteful search terms gevonden. Noteer dit als potentieel positief signaal, maar benoem ook dat de afwezigheid van wasteful termen geen bewijs is dat routing goed staat.`;
 
       await runSplitSearchTermStep(`Analyseer de vraag- en zoektermdiagnose (auction insights, keyword performance en search terms) voor client "${clientId}".
+
+${GEEN_WEEKDATA_INSTRUCTIE}
 
 ${auctionSection}
 
@@ -3434,6 +3477,8 @@ ${toPromptTable(countryData)}
 
       await runNarrativeStep(9, "Doelgroep- & Geosegmenten", `Analyseer de doelgroep- en geografische segmenten (audience en land/regio) voor client "${clientId}".
 
+${GEEN_WEEKDATA_INSTRUCTIE}
+
 ${audienceSection}
 
 ${geoSection}`);
@@ -3454,8 +3499,9 @@ ${geoSection}`);
 
 ## Device Performance (laatste 3 maanden)
 \`\`\`
-${toPromptTable(deviceData)}
-\`\`\``);
+${toPromptTable(deviceData, { compact: true })}
+\`\`\`
+${apparaatDrempelSectie(deviceData as Record<string, unknown>[], analysisMonth)}`);
     }
 
     // Live gevonden (19 aug 2026): checkout/schedule/network data ontbrak voor alle geteste demo-
@@ -3476,11 +3522,12 @@ ${toPromptTable(deviceData)}
       }));
     } else {
     const networkSection = networkData.length > 0
-      ? `\n\n## Network Performance (laatste 3 maanden)\n\`\`\`\n${toPromptTable(networkData)}\n\`\`\``
+      ? `\n\n## Network Performance (laatste 3 maanden)\n\`\`\`\n${toPromptTable(networkData, { compact: true })}\n\`\`\``
       : "\n\nGeen network data beschikbaar.";
-    const scheduleSection = scheduleData.length > 0
-      ? `\n\n## Ad Schedule Performance (dag/uur verdeling)\n\`\`\`\n${toPromptTable(scheduleData)}\n\`\`\``
-      : "\n\nGeen schedule data beschikbaar.";
+    // Per dag en dagdeel over ALLE uurcellen, met de echte periode in de kop en een minimum aantal
+    // conversies per blok. De maandrun noemde één periode van veertien maanden "de laatste 2
+    // maanden" en adviseerde "zondag +20%" op twee uurcellen.
+    const scheduleSection = formatSchemaSectie(schemaSamenvatting(scheduleData as Record<string, unknown>[]));
     const checkoutSection = checkoutData.length > 0
       ? `\n\n## Checkout Funnel (laatste 3 maanden)\n\`\`\`\n${toPromptTable(checkoutData)}\n\`\`\``
       : "\n\nGeen checkout funnel data beschikbaar.";
@@ -3515,6 +3562,10 @@ ${buildStep12AvailabilityInstruction(stepAvailabilityByStep.get(12))}`);
 \`\`\`
 ${toPromptTable(checkpointOutputs)}
 \`\`\`
+
+${accountYoySection.trim()}
+
+Statussen van de stappen: ${parsedSteps.map((step) => `stap ${step.stepNumber} ${step.status}`).join(", ")}. Zet geen accountstatus naast een tegengestelde status van stap 1 zonder te zeggen waarom ze verschillen.
 
 ## Stapconclusies
 ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? `\n\n${crossChannelGoogleText}` : ""}${godViewGoogleText ? `\n\n${godViewGoogleText}` : ""}${geoCloneGoogleText ? `\n\n${geoCloneGoogleText}` : ""}`, editieFeitenText)}`,
@@ -3570,6 +3621,13 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
       coverage: enforcedCoverage.coverage,
       conclusionText: parsedConclusion.narrative,
       editieFeitenMarkdown: editieFeitenRapport,
+      // Aanbevelingen uit de stapacties; stappen zonder data zijn nooit een bron.
+      stapacties: {
+        stappenZonderData: steps.filter((step) => step.model === "runtime-fallback").map((step) => step.stepNumber),
+        campagnes: allCampaignNames,
+      },
+      // Er zijn geen campagnecijfers per week; alleen het account heeft weekrijen.
+      weekdataPerEntiteit: false,
     });
     const officialStepValidations = stepValidations.filter((validation) => validation.stepNumber >= 1 && validation.stepNumber <= 13);
     const googleNarrativeSteps = parsedSteps.map((step) => ({
@@ -3584,13 +3642,38 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
     }));
     // Stappen zonder data staan bovenaan de uitvoer, met naam (AC-19 eist het): op 19 augustus
     // noemden drie runs met elk 5 van 12 lege stappen een hoofdoorzaak zonder dat te zeggen.
-    const googleDekking = dekkingsRegel(googleNarrativeSteps);
-    if (googleDekking) structured.deliverable_markdown = `${googleDekking}\n\n${structured.deliverable_markdown}`;
+    const heeftPmax = campaignMetaData.some((m: Record<string, unknown>) => String(m.campaign_type ?? "").toUpperCase().includes("PERFORMANCE_MAX"));
+    const googleDekking = dekkingsRegel(googleNarrativeSteps, ontbrekendeDimensies(enrichment.dimensionProfile?.dimensions, { heeftPmax }));
+    // Bovenaan een samenvatting van hooguit tien regels uit berekende cijfers en de eindaanbevelingen,
+    // daarna de nabewerking (geen "target" zonder ingestelde doelen, geen weekclaim zonder weekdata)
+    // en de keuring van de tekst zoals de lezer hem krijgt (AC-21).
+    const legeStappen = googleNarrativeSteps.filter((step) => step.model === "runtime-fallback").map((step) => ({ nummer: step.stepNumber, naam: step.stepName }));
+    const targetsIngesteld = Object.keys(configuredTargets).length > 0 || Boolean(clientCtx.goalsConfig);
+    const samenvatting = bouwSamenvatting({ maandreeks, types: typeYoy, aanbevelingen: structured.final_sop.recommendations, stappenZonderData: legeStappen });
+    const nabewerking = { targetsIngesteld, weekdataPerEntiteit: false };
+    structured.deliverable_markdown = nabewerkMaandrapport(
+      [googleDekking, samenvatting, structured.deliverable_markdown].filter(Boolean).join("\n\n"),
+      nabewerking
+    );
+    // Dezelfde nabewerking op de delen die de PDF los leest.
+    structured.final_sop.markdown = nabewerkMaandrapport(structured.final_sop.markdown, nabewerking);
+    structured.executive_markdown = structured.final_sop.markdown;
+    structured.operating_detail.markdown = nabewerkMaandrapport(structured.operating_detail.markdown, nabewerking);
+    structured.appendix_markdown = nabewerkMaandrapport(structured.appendix_markdown, nabewerking);
+    const rapportFouten = keurMaandrapport(structured.deliverable_markdown, {
+      stappenZonderData: legeStappen,
+      stapStatussen: parsedSteps.map((step) => ({ stap: step.stepNumber, status: step.status })),
+      maandreeks,
+      weekdataPerEntiteit: false,
+      targetsIngesteld,
+      eisSamenvatting: true,
+    });
     const acceptanceReport = validateMonthlyAcceptance({
       stepCount: adapter.stepCount,
       expectedStepNumbers: adapter.expectedStepNumbers,
       expectedCheckpointCount: adapter.expectedCheckpointCount,
       deliverableMarkdown: structured.deliverable_markdown,
+      rapportFouten,
       narrativeSteps: googleNarrativeSteps,
       recommendations: structured.recommendations,
       tasks: structured.tasks,
@@ -3689,8 +3772,8 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
         analysisDate,
         period: { start: periodStart, end: periodEnd },
         model: steps[0].model,
-        totalTokens: [...steps, ...machineSteps].reduce((sum, step) => sum + step.tokensUsed, 0),
-        totalLatencyMs: [...steps, ...machineSteps].reduce((sum, step) => sum + step.latencyMs, 0),
+        totalTokens: runTotalen(steps, machineSteps).tokens,
+        totalLatencyMs: runTotalen(steps, machineSteps).latencyMs,
         qualityGate,
         steps: steps.map((step) => ({
           step: step.stepNumber,
@@ -3734,7 +3817,7 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
         section: "full",
         output: fullOutput,
         model_used: steps[0].model,
-        tokens_used: [...steps, ...machineSteps].reduce((sum, step) => sum + step.tokensUsed, 0),
+        tokens_used: runTotalen(steps, machineSteps).tokens,
         step_number: 0,
         step_name: "full",
       },
@@ -3910,8 +3993,7 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
       return recordGateObservations(supabase, gateInput);
     });
 
-    const totalTokens = [...steps, ...machineSteps].reduce((sum, step) => sum + step.tokensUsed, 0);
-    const totalLatency = [...steps, ...machineSteps].reduce((sum, step) => sum + step.latencyMs, 0);
+    const { tokens: totalTokens, latencyMs: totalLatency } = runTotalen(steps, machineSteps);
 
     await markProgressCompleted(supabase, {
       jobId,

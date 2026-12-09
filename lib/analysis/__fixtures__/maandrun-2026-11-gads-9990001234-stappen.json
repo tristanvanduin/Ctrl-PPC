@@ -1,0 +1,631 @@
+[
+ {
+  "stepNumber": 1,
+  "stepName": "Macro & Portfolio Performance",
+  "narrative": "Het account bevindt zich in een consolidatiefase met een stabiele spend van €28.758,10 (+1,9% MoM). Het volume presteert op schema ten opzichte van het forecast maandtarget met 80,59 conversies vs. target 62 (+30,0%) en een omzet van €3.860,86 vs. target €831 (+364,6%). De KPI-keten laat echter een abrupte breuklijn zien in de conversiewaarde (-95,6% MoM van €87.691,60 naar €3.860,86) en ROAS (van 3,11x naar 0,13x, -95,7% MoM). Dit wordt primair gedreven door een keldering in de AOV van €1.255,93 naar €47,91 (-96,2%), terwijl de conversieratio juist steeg met 43,1% (van 0,55% naar 0,79%, sector: 0,81% is ruim slechter dan sector met mediaan 2,5%) en de CPA verbeterde met -11,7% naar €356,84 (ruim slechter dan sector mediaan €20). De CPC steeg met 23,6% naar €2,90 (Search CPC €4,16 is ruim slechter dan sector mediaan €2,00). Op campagneniveau wordt de omzetval breed gedragen door alle kern-Search- en Shopping-campagnes (o.a. Shopping Alfa -98,9% omzet, DW Bravo TOF -99,6% omzet), wat duidt op een gewijzigde meetdefinitie of wegvallende e-commerce transactiewaarde. CP - Alfa Editions [TOF Exact Match] Top Locations 2025 zag spend stijgen (+39,3% naar €7.410) bij een inefficiënte CPA van €663,59, terwijl het efficiëntere CP - Delta USA [TOF Exact Match] 2025 (CPA €95,77, spend €2.173) 70,8% Search IS verloor door een pacing-probleem. Op ad group-niveau presteert 'Alfa Editions Brand General' sterk in volume (7,50 conversies, +200% MoM) en 'Delta Furniture' (+70% conversies naar 8,50), terwijl 'Website Visitors 1.5min, 45 days' binnen Remarketing #2 compleet stilviel naar 0 conversies bij €608,37 spend. Het grootste risico voor komende maand is de tracking-integriteit van conversiewaarde.",
+  "log_entries": [
+   "Het verschil van +30.0% met maandtarget conversies is te verklaren door Conversieratio, CPC, Klikken - Conversieratio stijgt Maand op Maand met 43.1% - dit ligt in lijn met de ontwikkeling van de afgelopen 2 maanden, waarin Conversieratio gemiddeld met 43.1% steeg Maand op Maand - Conversieratio toont de afgelopen 2 maanden een opwaartse trend van 0.55% naar 0.79%.",
+   "CP - Alfa Editions [TOF Exact Match] Top Locations 2025 & Shopping | Alfa - USA | Oct 2021 dragen sterk bij aan de neerwaartse trend van Omzet - CP - Alfa Editions [TOF Exact Match] Top Locations 2025 kent Omzet welke 73.1% lager is dan het account gemiddelde en daalde met 94.4% laatste maand ten opzichte van de maand daarvoor - Over de afgelopen 3 maanden vertoont Omzet een neerwaartse trend binnen CP - Alfa Editions [TOF Exact Match] Top Locations 2025 van €18685 naar €1040 - Er is geen terugkerende Trend geïdentificeerd.",
+   "CP - Alfa Editions [TOF Exact Match] Top Locations 2025 presteert ondergemiddeld afgelopen maand, waarbij CPA 86.0% stijgt ten opzichte van voorgaande maand en Omzet 94.4% daalt ten opzichte van voorgaande maand - In week 2026-11-16 is een breuklijn te identificeren, sinds dit moment presteert de campagne 31.4% minder op CPA en 94.4% minder op Omzet dan het accountgemiddelde",
+   "Alfa Editions Brand General presteert bovengemiddeld afgelopen maand, waarbij Conversies 200.0% stijgt ten opzichte van voorgaande maand en Spend 34.7% stijgt ten opzichte van voorgaande maand - In week 2026-11-01 is een breuklijn te identificeren, sinds dit moment presteert de ad group 429.4% meer op Conversies en 8.2% minder op CPA dan het campagnegemiddelde"
+  ],
+  "findings": [
+   {
+    "step": 1,
+    "issue_cluster": "tracking_cvr_drop",
+    "entity_type": "account",
+    "entity_name": "gads-9990001234",
+    "metric": "ROAS",
+    "current_value": 0.13,
+    "previous_value": 3.11,
+    "change_pct": -95.7,
+    "severity": "critical",
+    "insight_type": "anomaly",
+    "is_seasonal": false,
+    "is_structural": true,
+    "cause": "De accountbrede AOV kelderde met 96.2% van €1255.93 naar €47.91 bij stabiele conversies, wat wijst op een tracking- of conversiewaarde-meetfout.",
+    "action_required": true,
+    "evidence_level": "deterministic",
+    "confidence": "high",
+    "benchmark_type": "previous_month"
+   },
+   {
+    "step": 1,
+    "issue_cluster": "search_budget_cap",
+    "entity_type": "campaign",
+    "entity_name": "CP - Delta USA [TOF Exact Match] 2025",
+    "metric": "CPA",
+    "current_value": 95.77,
+    "previous_value": 129.42,
+    "change_pct": -26.0,
+    "severity": "medium",
+    "insight_type": "opportunity",
+    "is_seasonal": false,
+    "is_structural": true,
+    "cause": "Campagne converteert zeer efficiënt (€95.77 CPA) maar verliest 70.8% vertoningen aan budgetrestrictie door pacing, terwijl inefficiëntere campagnes spend absorberen.",
+    "action_required": true,
+    "evidence_level": "deterministic",
+    "confidence": "high",
+    "benchmark_type": "account_average"
+   },
+   {
+    "step": 1,
+    "issue_cluster": "search_term_waste",
+    "entity_type": "campaign",
+    "entity_name": "Remarketing #2",
+    "metric": "Spend",
+    "current_value": 608.37,
+    "previous_value": 1486.0,
+    "change_pct": -59.1,
+    "severity": "high",
+    "insight_type": "performance",
+    "is_seasonal": false,
+    "is_structural": true,
+    "cause": "Demand Gen remarketingcampagne verbrandde €608.37 zonder een enkele conversie te genereren (0 conversies, -100% MoM).",
+    "action_required": true,
+    "evidence_level": "deterministic",
+    "confidence": "high",
+    "benchmark_type": "previous_month"
+   }
+  ],
+  "status": "OP SCHEMA",
+  "actions": [
+   {
+    "actie": "Plaats een budgetrem of pauzeer ad group 'Website Visitors 1.5min, 45 days' in Remarketing #2 ter containment van onrendabele spend.",
+    "campagne": "Remarketing #2",
+    "deadline": "direct",
+    "verwachte_impact": "Directe besparing van circa €608 spend per maand zonder verlies van conversies."
+   },
+   {
+    "actie": "Controleer de primaire transactie-tag en conversiewaarde-koppeling in Google Ads en GA4 op de bedankpagina.",
+    "campagne": null,
+    "deadline": "deze_week",
+    "verwachte_impact": "Herstel van correcte omzetmeting waardoor de gerapporteerde ROAS weer representatief is voor werkelijke e-commerce orders."
+   }
+  ],
+  "step_conclusion": "Het account ligt op schema voor conversievolume (80.59 vs target 62), maar toont een acute breuklijn in gerapporteerde conversiewaarde (-95.6% MoM) door een AOV-val over alle campagnes. Daarnaast lekt budget weg in inefficiënte campagnes zoals Remarketing #2 (€608 spend, 0 conversies) terwijl efficiënte search-campagnes zoals CP - Delta USA TOF IS verliezen door pacing.",
+  "evidence_basis": "platform"
+ },
+ {
+  "stepNumber": 6,
+  "stepName": "Product Performance",
+  "narrative": "Werkwijze A (Custom Labels/Categories): data niet beschikbaar door ontbrekende Merchant Center koppeling. Werkwijze B (SKU-niveau): productdata niet beschikbaar, dus productanalyse is nu niet uitvoerbaar.",
+  "log_entries": [
+   "Werkwijze A (Custom Labels/Categories): data niet beschikbaar door ontbrekende Merchant Center koppeling.",
+   "Werkwijze B (SKU-niveau): productdata niet beschikbaar."
+  ],
+  "findings": [],
+  "status": "NIET OP SCHEMA",
+  "actions": [
+   {
+    "actie": "Herstel Merchant Center koppeling of productfeed-verrijking voordat productsturing live gaat",
+    "campagne": "Merchant Center / Productfeed",
+    "deadline": "deze_week",
+    "verwachte_impact": "Maakt productanalyse en SKU-sturing in de volgende cyclus weer mogelijk."
+   }
+  ],
+  "step_conclusion": "Productanalyse niet uitvoerbaar door ontbrekende product- en Merchant Center data.",
+  "evidence_basis": "platform"
+ },
+ {
+  "stepNumber": 7,
+  "stepName": "Demand & Search Intelligence",
+  "narrative": "De zoektermdiagnose en actievertaling laten zien dat de wasteful spend hoofdzakelijk geconcentreerd zit in generieke kernproducttermen die in te brede ad groups landen, gecombineerd met een specifieke lekkage op service- en support-intenties van derden. De hoogste non-converting search term is 'alfa leather sectional', die binnen de ad group Alfa Editions Brand General van de campagne CP - Alfa Editions [TOF Exact Match] Top Locations 2025 €339,72 spendeerde over 77 klikken bij 0 conversies (gemiddelde CPC €4,41). Omdat dit een relevante kernterm is voor het catalogusaanbod, is uitsluiten op root-niveau schadelijk. De vereiste actie is routing containment: het toevoegen van 'alfa leather sectional' als exact zoekwoord in een specifieke sectional ad group of campagne met een dedicated landingspagina.\n\nBinnen CP - Bravo USA [BOF] High Conv. zien we een vergelijkbaar patroon bij 'kilo sofa', die €104,17 spendeerde over 78 klikken zonder conversies. Binnen Shopping | Alfa - USA | Oct 2021 verbruikten brede zoektermen zoals 'alfa' (€139,75, 141 klikken), 'alfa leather sofas' (€70,67, 62 klikken) en 'alfa furniture' (€62,43, 58 klikken) gezamenlijk €272,85 zonder conversie. Het totale spend-volume in de review_first categorie bedraagt €1.133,29 over 12 geëvalueerde termen. Dit budget kan effectief worden gerecupereerd door striktere negatieve zoekwoorden op campagneniveau in Shopping en routing naar exacte zoekwoorden in Search.\n\nDaarnaast is er sprake van directe uitsluitbare waste op customer service zoektermen van concurrerende retailers binnen de BOF- en TOF-campagnes, waaronder 'india gallerie customer service' (€20,56), 'golf furniture mart phone number' (€6,92), 'echomeubel phone number for orders' (€6,84), 'foxtrot furniture corporate' (€5,81) en 'customerservice hotel living com' (€5,86). Deze termen vertegenwoordigen €46,00 directe waste in november. Door het toevoegen van zinsdeel-uitsluitingen ('customer service', 'phone number', 'corporate') wordt deze terugkerende lekkage definitief gestopt.",
+  "log_entries": [
+   "Classificatie (7A): De vraagvastlegging wordt beperkt door budgetpacing op efficiënte campagnes (Delta TOF verliest 70.8% IS) en budgetkrapte op Alfa TOF, terwijl zoektermen grotendeels relevant zijn maar routing- en service-intentie-optimalisatie vereisen.",
+   "In CP - Alfa Editions [TOF Exact Match] Top Locations 2025 is sinds 2026-09-01 een dalende Search Impression Share zichtbaar - sinds de maand van 2026-11-01 is de Search Impression Share verder gedaald naar 14.98% bij een Search Budget Lost IS van 82.51%",
+   "In CP - Delta USA [TOF Exact Match] 2025 is sinds 2026-10-01 een dalende Search Impression Share zichtbaar - sinds de maand van 2026-11-01 is de Search Impression Share verder gedaald naar 17.40% met 70.80% Lost IS Budget",
+   "EXACT heeft afgelopen maand een 5.2% hogere CTR, bij 42% vertoningen minder, met 38% klikken minder dan PHRASE - de CPC is 14.8% lager en genereert 18.5 conversies",
+   "[alfa leather sectional] was voorgaande maand geïdentificeerd als 'review_first' - binnen CP - Alfa Editions [TOF Exact Match] Top Locations 2025 spendeerde deze zoekterm €339.72 bij 77 klikken en genereerde daarbij 0 conversies",
+   "[kilo sofa] was voorgaande maand geïdentificeerd als 'review_first' - binnen CP - Bravo USA [BOF] High Conv. spendeerde deze zoekterm €104.17 bij 78 klikken en genereerde daarbij 0 conversies",
+   "In CP - Delta USA [TOF Exact Match] 2025 is sinds 2026-10-01 een stijgende Search Lost IS (Budget) zichtbaar - sinds de week van 2026-11-01 is de Search Lost IS (Budget) verder gestegen naar 70.8%",
+   "[alfa leather sectional] was voorgaande maand geïdentificeerd als 'review_first' - binnen CP - Alfa Editions [TOF Exact Match] Top Locations 2025 spendeerde deze zoekterm €339.72 bij 77 klikken en genereerde daarbij 0 conversies",
+   "[kilo sofa] was voorgaande maand geïdentificeerd als 'review_first' - binnen CP - Bravo USA [BOF] High Conv. spendeerde deze zoekterm €104.17 bij 78 klikken en genereerde daarbij 0 conversies"
+  ],
+  "findings": [
+   {
+    "step": 7,
+    "issue_cluster": "search_budget_cap",
+    "entity_type": "campaign",
+    "entity_name": "CP - Delta USA [TOF Exact Match] 2025",
+    "metric": "Search Lost IS (Budget)",
+    "current_value": 70.8,
+    "previous_value": 17.46,
+    "change_pct": 305.5,
+    "severity": "high",
+    "insight_type": "opportunity",
+    "is_seasonal": false,
+    "is_structural": true,
+    "cause": "Efficiënte campagne (CPA €95.77) verliest 70.8% vertoningsaandeel door pacing en budgetbeperking terwijl benutting op 85.2% ligt.",
+    "action_required": true,
+    "evidence_level": "deterministic",
+    "confidence": "high",
+    "benchmark_type": "campaign_average"
+   },
+   {
+    "step": 7,
+    "issue_cluster": "search_term_waste",
+    "entity_type": "searchterm",
+    "entity_name": "alfa leather sectional",
+    "metric": "Spend",
+    "current_value": 339.72,
+    "previous_value": null,
+    "change_pct": null,
+    "severity": "high",
+    "insight_type": "performance",
+    "is_seasonal": false,
+    "is_structural": false,
+    "cause": "Relevante kernzoekterm spendeert €339.72 zonder conversies door generieke ad group routing in plaats van een specifieke sectional landingspagina.",
+    "action_required": true,
+    "evidence_level": "deterministic",
+    "confidence": "high",
+    "benchmark_type": "account_average"
+   },
+   {
+    "step": 7,
+    "issue_cluster": "search_term_waste",
+    "entity_type": "searchterm",
+    "entity_name": "kilo sofa",
+    "metric": "Spend",
+    "current_value": 104.17,
+    "previous_value": null,
+    "change_pct": null,
+    "severity": "medium",
+    "insight_type": "performance",
+    "is_seasonal": false,
+    "is_structural": false,
+    "cause": "Product-specifieke zoekterm 'kilo sofa' spendeert €104.17 bij 78 klikken zonder conversies binnen BOF ad group.",
+    "action_required": true,
+    "evidence_level": "deterministic",
+    "confidence": "high",
+    "benchmark_type": "account_average"
+   }
+  ],
+  "status": "OP SCHEMA",
+  "actions": [
+   {
+    "actie": "Voeg uitsluitingszoekwoorden op zinsdeel-niveau toe voor customer service intenties ('customer service', 'phone number', 'corporate') op accountniveau.",
+    "campagne": null,
+    "deadline": "deze_week",
+    "verwachte_impact": "Directe besparing van €30-€50 per maand aan non-buyer traffic op BOF-campagnes."
+   },
+   {
+    "actie": "Evalueer ad schedule en pacing instellingen van CP - Delta USA [TOF Exact Match] 2025 om pacingverlies van 70.8% IS op te heffen.",
+    "campagne": "CP - Delta USA [TOF Exact Match] 2025",
+    "deadline": "deze_week",
+    "verwachte_impact": "Herstel van vertoningsaandeel op efficiënte TOF zoekvraag (CPA €95.77)."
+   }
+  ],
+  "step_conclusion": "Zoektermen tonen beperkte off-catalog verspilling (€46 aan service-intenties), terwijl grote non-converting spenders (€339,72 op 'alfa leather sectional') via routing en landingspagina-aansluiting moeten worden gerecupereerd.",
+  "evidence_basis": "platform"
+ },
+ {
+  "stepNumber": 8,
+  "stepName": "Creative Performance",
+  "narrative": "De creative- en ad copy-analyse over de afgelopen drie maanden (september t/m november 2026) toont een scherpe tweedeling tussen merk-specifieke Search RSA's en display/video formaten binnen het account. De RSA-advertentie 'Delta Recliner' (ad_id: 100000000001) en 'Delta Furniture' (ad_id: 100000000002) binnen CP - Delta USA [TOF Exact Match] 2025 vormen het creatieve fundament van het account. In november realiseerde 'Delta Furniture' een uitzonderlijk sterke conversieratio van 4,94% (8,5 conversies uit 172 klikken, kosten €641,71, CPA €75,50) met een CTR van 19,37%, ruim boven de sectorbenchmark van 4,5%. De headline-combinatie gericht op personalisatie en prijsvoordeel ('Huge Delta Furniture Sale', 'Save Big on Delta Furniture', 'Pay No Taxes Outside Of Lima') sluit naadloos aan op de commerciële koopintentie van de doelgroep.\n\nIn contrast hiermee presteert de hoofd-RSA van Alfa Editions (ad_id: 100000000004 in 'CP - Alfa Editions [TOF Exact Match] Top Locations 2025') aanzienlijk minder efficiënt op conversievlak, ondanks een zeer hoge CTR van 27,79% (818 klikken, 2.943 impressies) in november. De ad genereerde €4.089,61 aan spend tegen 7,5 conversies (CPA €545,28 en conversiewaarde van slechts €100), wat neerkomt op een CVR van 0,92%. De ad copy leunt zwaar op dealerstatus ('Largest Alfa Dealer In US', 'Authorized Alfa Dealer'), wat veel doorklikverkeer aantrekt maar zonder specifieke modelpropositie leidt tot hoge bounce en lage aankoopconversie.\n\nDaarnaast vertoont de Demand Gen Multi-Asset ad (ad_id: 100000000003 in 'Remarketing #2') ernstige creatieve uitputting en een boodschapmismatch: over de driemaandsperiode werd €3.890,18 uitgegeven voor slechts 2,93 conversies en €38,67 aan totale conversiewaarde. In november kelderde de CTR naar 0,39% (125 klikken uit 32.363 impressies) met 0 conversies. De generieke homepage-routing (final URL: meubelvoorbeeld.com) zonder dynamische productkoppeling verspilt remarketingbudget.",
+  "log_entries": [
+   "RSA Delta Recliner & Furniture (ad_id: 100000000001 / 100000000002) presteert sinds tijdframe 30 dagen bovengemiddeld (CVR 1,54% - 4,94%, CTR >19%) - op tijdframe 60 dagen presteerde deze bovengemiddeld (CVR 2,66% - 4,76%), terwijl op tijdframe 90 dagen deze gemiddeld presteerde (CVR 0,86%) - kijkende naar de asset is dit te verklaren door sterke aansluiting van actiematige headlines ('Save Big', 'No Tax Outside Lima') op gerichte zoekintenties.",
+   "RSA Alfa Editions Brand General (ad_id: 100000000004) presteert sinds tijdframe 30 dagen ondergemiddeld op rendement (CPA €545,28, CVR 0,92%) - op tijdframe 60 dagen presteerde deze bovengemiddeld op omzet (€18.645) maar met lage CVR (0,34%), terwijl op tijdframe 90 dagen deze gemiddeld presteerde (CPA €206,59) - kijkende naar de asset is dit te verklaren door generieke dealer-branding headlines die veel niet-converterend zoekvolume aantrekken.",
+   "Demand Gen Multi Asset Ad (ad_id: 100000000003) presteert sinds tijdframe 30 dagen ondergemiddeld (CTR 0,39%, 0 conv, €513,04 spend) - op tijdframe 60 dagen presteerde deze ondergemiddeld (CTR 1,65%, CPA €741,41), terwijl op tijdframe 90 dagen deze ondergemiddeld presteerde (CTR 1,53%, 1 conv) - kijkende naar de asset is dit te verklaren door creatieve moeheid en ontbrekende productgerichte dynamische messaging richting 45-dagen websitebezoekers."
+  ],
+  "findings": [
+   {
+    "step": 8,
+    "issue_cluster": "performance_winner",
+    "entity_type": "creative",
+    "entity_name": "RSA Delta Furniture (ad_id: 100000000002)",
+    "metric": "CVR",
+    "current_value": 0.0494,
+    "previous_value": 0.0476,
+    "change_pct": 3.78,
+    "severity": "positive",
+    "insight_type": "performance",
+    "is_seasonal": false,
+    "is_structural": true,
+    "cause": "Sterke headline-combinatie van directe besparings-USP's ('Save Big', 'No Tax Outside Lima') sluit optimaal aan op koopgerichte zoektermen.",
+    "action_required": false,
+    "evidence_level": "deterministic",
+    "confidence": "high",
+    "benchmark_type": "sector_benchmark"
+   },
+   {
+    "step": 8,
+    "issue_cluster": "low_cvr_high_ctr",
+    "entity_type": "creative",
+    "entity_name": "RSA Alfa Editions Brand General (ad_id: 100000000004)",
+    "metric": "CPA",
+    "current_value": 545.28,
+    "previous_value": 1429.02,
+    "change_pct": -61.84,
+    "severity": "high",
+    "insight_type": "risk",
+    "is_seasonal": false,
+    "is_structural": true,
+    "cause": "Extreem hoge CTR (27,8%) door algemene merk-headlines trekt oriënterend verkeer aan dat zonder specifieke model/prijs-boodschap niet converteert.",
+    "action_required": true,
+    "evidence_level": "deterministic",
+    "confidence": "high",
+    "benchmark_type": "account_average"
+   },
+   {
+    "step": 8,
+    "issue_cluster": "creative_mismatch",
+    "entity_type": "creative",
+    "entity_name": "Demand Gen Multi Asset Ad (ad_id: 100000000003)",
+    "metric": "Spend",
+    "current_value": 513.04,
+    "previous_value": 1433.34,
+    "change_pct": -64.21,
+    "severity": "high",
+    "insight_type": "performance",
+    "is_seasonal": false,
+    "is_structural": true,
+    "cause": "Generieke ad copy en homepage-routing leiden tot 0 conversies in november en creatieve uitputting bij 45-dagen retargeting audience.",
+    "action_required": true,
+    "evidence_level": "deterministic",
+    "confidence": "high",
+    "benchmark_type": "previous_month"
+   }
+  ],
+  "status": "NIET OP SCHEMA",
+  "actions": [
+   {
+    "actie": "Voeg prijsindicaties en specifieke collectie-assets toe aan RSA 100000000004 in campagne CP - Alfa Editions [TOF Exact Match] Top Locations 2025 en pin modelgerichte headlines vast om low-intent clicks te filteren.",
+    "campagne": "CP - Alfa Editions [TOF Exact Match] Top Locations 2025",
+    "deadline": "direct",
+    "verwachte_impact": "Daling van de CPA naar onder €250 en stijging van de CVR van 0,92% naar >2,0%."
+   },
+   {
+    "actie": "Pauzeer de uitgeputte Demand Gen Multi-Asset advertentie 100000000003 in campagne Remarketing #2 en vervang deze door product-specifieke dynamische remarketing assets met deep-links.",
+    "campagne": "Remarketing #2",
+    "deadline": "deze_week",
+    "verwachte_impact": "Directe besparing van circa €500-€1.400/mnd aan niet-converterende display spend."
+   }
+  ],
+  "step_conclusion": "Delta RSA-advertenties excelleren met CVR's tot 4,94% door scherpe USP-copy, terwijl Alfa TOF RSA's en Demand Gen retargeting lijden onder generieke messaging en traffic-drain zonder rendement.",
+  "evidence_basis": "platform"
+ },
+ {
+  "stepNumber": 9,
+  "stepName": "Doelgroep- & Geosegmenten",
+  "narrative": "Binnen doelgroepen en geografische allocatie vertoont het account in november 2026 twee substantiële rendementslekken. Op doelgroepniveau genereert de Remarketing #2 campagne (€608,37 spend in november, €964,70 in oktober) over de afgelopen twee maanden €1.573,07 aan totale mediakosten zonder een enkele conversie (0 conversies, CVR 0,00%). Binnen deze campagne is de doelgroep 'All visitors (AdWords)' de grootste verliespost met €599,56 spend in november en €280,09 in oktober bij 0 conversies. Niche product-viewer lijsten zoals 'MV Alfa product viewers 30d' (€8,31 spend) en 'MV Sofa and sectional viewers' tonen eveneens nul tractie. Dit bevestigt dat audience retargeting momenteel ongekwalificeerd verkeer recyclet zonder commerciële opvolging.\n\nGeografisch concentreert het account 100% van zijn budget in de Verenigde Staten (US spend-aandeel 1,0, efficiency ratio 1,00). De geografische performance in de VS laat een dramatische rendementsbreuk zien: hoewel conversies met +15,4% stegen van 69,82 naar 80,59 en de CPA licht daalde van €404,13 naar €356,84 (-11,7%), kelderde de conversiewaarde met -95,6% van €87.691,60 in oktober naar slechts €3.860,86 in november. Dit resulteert in een acute ROAS-implosie van 3,11x naar 0,13x. De gemiddelde orderwaarde (AOV) per conversie viel terug van €1.255,93 naar €47,91, wat wijst op een verschuiving naar micro-conversies of het wegvallen van hoogwaardige meubeltransacties.\n\nIn YoY-perspectief krimpt de Amerikaanse markt structureel qua volume: vertoningen daalden met -61,2% YoY en klikken met -61,3% YoY, terwijl de CPC met +175,8% YoY explodeerde naar €2,90 (was €1,05). Omdat er positie wordt gekocht in een krimpende markt terwijl de ROAS naar 0,13x zakt, is het account acuut verlieslatend. Zonder geografische spreiding buiten de VS moet het budget direct worden geheralloceerd naar efficiëntere campagnes en moet de non-converting remarketing audience per direct worden gepauzeerd.",
+  "log_entries": [
+   "All visitors (AdWords) presteert ondergemiddeld afgelopen maand, waarbij CVR en ROAS 100% lager liggen dan het gemiddelde - sinds week 44 is er een neerwaartse trend zichtbaar waarbij cost van €280.09 naar €599.56 stijgt en conversies van 0 naar 0 gelijk blijven",
+   "Binnen het totale account presteert Geografisch gebied US ondergemiddeld afgelopen maand - dit blijkt uit ROAS (95.7% ondergemiddeld), conversiewaarde (95.6% ondergemiddeld) en CPC (23.6% bovengemiddeld) - deze ondergemiddelde performance is waarneembaar sinds 2026-11-01 en daalt sindsdien van 3.11x naar 0.13x."
+  ],
+  "findings": [
+   {
+    "step": 9,
+    "issue_cluster": "geo_allocation",
+    "entity_type": "country",
+    "entity_name": "US",
+    "metric": "ROAS",
+    "current_value": 0.13,
+    "previous_value": 3.11,
+    "change_pct": -95.82,
+    "severity": "critical",
+    "insight_type": "performance",
+    "is_seasonal": false,
+    "is_structural": true,
+    "cause": "Conversiewaarde implodeerde van €87.691,60 naar €3.860,86 door een AOV-val van €1.255 naar €48, ondanks lichte stijging in conversie-aantallen.",
+    "action_required": true,
+    "evidence_level": "deterministic",
+    "confidence": "high",
+    "benchmark_type": "previous_month"
+   },
+   {
+    "step": 9,
+    "issue_cluster": "audience_inefficiency",
+    "entity_type": "audience",
+    "entity_name": "All visitors (AdWords)",
+    "metric": "Spend",
+    "current_value": 599.56,
+    "previous_value": 280.09,
+    "change_pct": 114.06,
+    "severity": "high",
+    "insight_type": "risk",
+    "is_seasonal": false,
+    "is_structural": true,
+    "cause": "Remarketing audience genereert nul conversies over twee opeenvolgende maanden bij stijgende kosten.",
+    "action_required": true,
+    "evidence_level": "deterministic",
+    "confidence": "high",
+    "benchmark_type": "previous_month"
+   },
+   {
+    "step": 9,
+    "issue_cluster": "search_bidding_inflation",
+    "entity_type": "country",
+    "entity_name": "US",
+    "metric": "CPC",
+    "current_value": 2.9,
+    "previous_value": 2.35,
+    "change_pct": 23.4,
+    "severity": "medium",
+    "insight_type": "trend",
+    "is_seasonal": false,
+    "is_structural": true,
+    "cause": "Structurele stijging in klikprijzen (+175.8% YoY) in een krimpende zoekmarkt (-61.2% YoY impressies) jaagt de mediakosten op.",
+    "action_required": true,
+    "evidence_level": "deterministic",
+    "confidence": "high",
+    "benchmark_type": "previous_year"
+   }
+  ],
+  "status": "KRITIEK",
+  "actions": [
+   {
+    "actie": "Pauzeer ad group 'Website Visitors 1.5min, 45 days' binnen campagne Remarketing #2 om verdere budgetverspilling te stoppen.",
+    "campagne": "Remarketing #2",
+    "deadline": "direct",
+    "verwachte_impact": "Directe besparing van circa €600 per maand aan non-converting remarketing spend."
+   },
+   {
+    "actie": "Verlaag tROAS/biedingen en budget van laag-renderende US campagnes en heralloceer budget naar CP - Delta USA [TOF Exact Match] 2025.",
+    "campagne": "CP - Delta USA [TOF Exact Match] 2025",
+    "deadline": "deze_week",
+    "verwachte_impact": "Herstel van de blended account-ROAS richting target en opheffen van het 70.8% vertoningsverlies op efficiënte zoektermen."
+   }
+  ],
+  "step_conclusion": "De volledige geografische spend zit in de VS, waar de ROAS instortte van 3,11x naar 0,13x door een acute AOV-val, terwijl remarketing doelgroepen €1.573 verspillen zonder conversies.",
+  "evidence_basis": "platform"
+ },
+ {
+  "stepNumber": 10,
+  "stepName": "Device & Engagement Performance",
+  "narrative": "Desktop presteert in november 2026 significant efficiënter dan mobile, terwijl mobile het overgrote deel van het accountbudget blijft opsnoepen. Van de totale accountspend van €28.758,11 vloeit €18.823,42 (65,5%) naar mobile devices, tegenover €9.152,97 (31,8%) naar desktop en €781,15 (2,7%) naar tablet. De conversieratio op desktop ligt met 1,52% ruim 170% hoger dan op mobile (0,56%), waardoor de desktop-CPA daalde naar €247,13 (-32,0% MoM t.o.v. €363,65 in oktober). Mobile noteert daarentegen een stijgende CPA van €460,64 (+11,5% MoM t.o.v. €412,96 in oktober), wat 29,1% slechter is dan het accountgemiddelde van €356,84.\n\nDe device-kloof is het meest uitgesproken binnen de Search-campagnes voor Alfa en Bravo. In 'CP - Alfa Editions [TOF Exact Match] Top Locations 2025' werd op mobile €5.228,93 uitgegeven voor slechts 4,0 conversies (CPA €1.307,23 en CVR 0,37%), terwijl desktop in dezelfde campagne met €1.970,54 spend 6,17 conversies realiseerde (CPA €319,55 en CVR 1,55%). Een vergelijkbare scheefgroei is zichtbaar in 'CP - Bravo USA [BOF] High Conv.', waar desktop een CVR van 3,48% en een CPA van €107,52 behaalt (10,97 conversies uit €1.179,08 spend), terwijl mobile blijft steken op een CVR van 0,36% met een CPA van €469,51 (3,0 conversies uit €1.408,52 spend).\n\nOmdat het account zich in een efficiëntiefase bevindt en de totale ROAS onder zware druk staat, vormt de ongecontroleerde mobile spendallocatie in hoog-volume zoekcampagnes een direct rendementslek. Zonder negatieve bodaanpassingen of strengere tCPA-sturing op device-niveau blijft het algoritme budget toewijzen aan mobile kliks die structureel minder converteren. Engagement KPI data niet beschikbaar.",
+  "log_entries": [
+   "DESKTOP presteerde afgelopen maand bovengemiddeld, dit blijkt uit CVR die 87.4% hoger dan gemiddeld ligt en CPA die 30.7% lager dan gemiddeld ligt",
+   "MOBILE presteerde afgelopen maand ondergemiddeld, dit blijkt uit CVR die 30.6% lager dan gemiddeld ligt en CPA die 29.1% hoger dan gemiddeld ligt",
+   "Engagement KPI data niet beschikbaar."
+  ],
+  "findings": [
+   {
+    "step": 10,
+    "issue_cluster": "device_performance_gap",
+    "entity_type": "device",
+    "entity_name": "MOBILE",
+    "metric": "CPA",
+    "current_value": 460.64,
+    "previous_value": 412.96,
+    "change_pct": 11.55,
+    "severity": "critical",
+    "insight_type": "performance",
+    "is_seasonal": false,
+    "is_structural": true,
+    "cause": "Mobile absorbeert 65,5% van het accountbudget (€18.823,42) maar levert door een lage CVR van 0,56% een inefficiënte CPA van €460,64 op.",
+    "action_required": true,
+    "evidence_level": "deterministic",
+    "confidence": "high",
+    "benchmark_type": "account_average"
+   },
+   {
+    "step": 10,
+    "issue_cluster": "efficiency_gain",
+    "entity_type": "device",
+    "entity_name": "DESKTOP",
+    "metric": "CPA",
+    "current_value": 247.13,
+    "previous_value": 363.65,
+    "change_pct": -32.04,
+    "severity": "positive",
+    "insight_type": "performance",
+    "is_seasonal": false,
+    "is_structural": true,
+    "cause": "Desktop realiseert een gezonde conversieratio van 1,52% en levert 37,04 conversies op tegen een sterk verbeterde CPA van €247,13.",
+    "action_required": false,
+    "evidence_level": "deterministic",
+    "confidence": "high",
+    "benchmark_type": "previous_month"
+   },
+   {
+    "step": 10,
+    "issue_cluster": "device_performance_gap",
+    "entity_type": "campaign",
+    "entity_name": "CP - Alfa Editions [TOF Exact Match] Top Locations 2025",
+    "metric": "CPA",
+    "current_value": 1307.23,
+    "previous_value": 1876.45,
+    "change_pct": -30.34,
+    "severity": "high",
+    "insight_type": "performance",
+    "is_seasonal": false,
+    "is_structural": true,
+    "cause": "Mobile spend in Alfa TOF bedraagt €5.228,93 met een CPA van €1.307,23 (CVR 0,37%), terwijl desktop op €319,55 CPA presteert.",
+    "action_required": true,
+    "evidence_level": "deterministic",
+    "confidence": "high",
+    "benchmark_type": "campaign_average"
+   }
+  ],
+  "status": "NIET OP SCHEMA",
+  "actions": [
+   {
+    "actie": "Stel een negatieve device bid adjustment van -35% in voor Mobile op campagne 'CP - Alfa Editions [TOF Exact Match] Top Locations 2025'.",
+    "campagne": "CP - Alfa Editions [TOF Exact Match] Top Locations 2025",
+    "deadline": "direct",
+    "verwachte_impact": "Directe reductie van minimaal €1.800 inefficiënte mobile spend en verlaging van de campagne-CPA richting de desktopbenchmark van €320."
+   },
+   {
+    "actie": "Verlaag mobile bodaanpassing met -25% op 'CP - Bravo USA [BOF] High Conv.' en verhoog desktop bodaanpassing met +15%.",
+    "campagne": "CP - Bravo USA [BOF] High Conv.",
+    "deadline": "deze_week",
+    "verwachte_impact": "Verschuiving van circa €500 spend naar desktop waar de CVR 3,48% bedraagt, resulterend in 3 tot 5 extra conversies binnen hetzelfde budget."
+   }
+  ],
+  "step_conclusion": "Desktop overtreft mobile op alle efficiëntie-KPI's (CVR 1,52% vs 0,56%, CPA €247,13 vs €460,64), terwijl mobile 65,5% van het budget absorbeert. Negatieve device bid adjustments op mobile zijn noodzakelijk om budget naar converterend desktopverkeer te sturen.",
+  "evidence_basis": "platform"
+ },
+ {
+  "stepNumber": 12,
+  "stepName": "Checkout, Schedule & Network Performance",
+  "narrative": "Werkwijze A (Checkout Funnel): Checkout funnel data niet beschikbaar.\n\nWerkwijze B (Ad Schedule Performance): De uren- en dagverdeling toont een extreme rendementsconcentratie in de middaguren van het weekend, tegenover structurele budgetverspilling in de late avonduren. Zondag tussen 12:00 en 16:00 uur genereerde in de Shopping-campagne 'Shopping | Alfa - USA | Oct 2021' over de geanalyseerde periode een omzet van €31.740,95 tegen €2.711,64 kosten (ROAS 11,70x), met uitschieters om 16:00 uur (€16.308,72 omzet bij €986,94 spend; ROAS 16,52x) en 12:00 uur (€10.806,90 omzet bij €808,19 spend; ROAS 13,37x). Zaterdag tussen 13:00 en 15:00 uur liet een vergelijkbaar patroon zien met €16.307,01 omzet over Shopping en Bravo TOF. Daarentegen laten de late avondblokken (19:00 tot 22:00 uur op doordeweekse dagen) een zware efficiëntielekkage zien: op dinsdag tussen 19:00 en 22:00 uur werd in Shopping €2.299,53 uitgegeven met 0 conversies, en op zaterdag om 21:00 uur nog eens €766,01 met 0 conversies.\n\nWerkwijze C (Network Performance): Het Search-netwerk absorbeerde in november 2026 €28.148,81 (97,9% van de totale spend van €28.757,18), resulterend in 79,48 conversies en €3.860,22 conversiewaarde. Binnen Search converteert 'CP - Delta USA [TOF Exact Match] 2025' uiterst efficiënt met 22,69 conversies voor €2.173,09 (CPA €95,77 tegenover het accountgemiddelde van €361,82), terwijl 'CP - Alfa Editions [TOF Exact Match] Top Locations 2025' €7.410,06 spendeerde voor slechts 11,17 conversies (CPA €663,59). Het Display/Content-netwerk (campagne 'Remarketing #2') presteerde desastreus: in november werd €608,37 uitgegeven zonder enige conversie (0 conversies, €0 omzet). Over de afgelopen 3 maanden cumuleert Content €4.102,17 aan spend voor slechts 2,93 conversies en €38,67 omzet (ROAS 0,01x). Dit bevestigt dat het displaynetwerk een structureel budgetlek vormt dat direct ingeperkt moet worden.",
+  "log_entries": [
+   "Checkout funnel data niet beschikbaar.",
+   "Zondag presteert bovengemiddeld over de laatste 2 maanden op ROAS (1250% hoger dan gemiddeld) en Conversiewaarde (450% hoger dan gemiddeld) - op basis van de afgelopen 4 maanden blijft deze observatie in stand",
+   "Content netwerk presteerde afgelopen maand ondergemiddeld op ROAS (100% lager dan gemiddeld) en Conversies (100% lager dan gemiddeld) - op basis van de afgelopen 2 maanden blijft deze observatie in stand"
+  ],
+  "findings": [
+   {
+    "step": 12,
+    "issue_cluster": "network_quality",
+    "entity_type": "network",
+    "entity_name": "CONTENT (Remarketing #2)",
+    "metric": "Spend",
+    "current_value": 608.37,
+    "previous_value": 1486.19,
+    "change_pct": -59.07,
+    "severity": "critical",
+    "insight_type": "performance",
+    "is_seasonal": false,
+    "is_structural": true,
+    "cause": "Display remarketing genereert structureel 0 conversies bij aanzienlijke spend (€4.102 over 3 maanden met ROAS 0,01x).",
+    "action_required": true,
+    "evidence_level": "deterministic",
+    "confidence": "high",
+    "benchmark_type": "account_average"
+   },
+   {
+    "step": 12,
+    "issue_cluster": "schedule_waste",
+    "entity_type": "schedule",
+    "entity_name": "Dinsdag & Zaterdag Avonduren (19:00-22:00)",
+    "metric": "CPA",
+    "current_value": null,
+    "previous_value": null,
+    "change_pct": null,
+    "severity": "high",
+    "insight_type": "performance",
+    "is_seasonal": false,
+    "is_structural": true,
+    "cause": "Late avondblokken absorberen duizenden euro's aan klikbudget zonder conversies op te leveren.",
+    "action_required": true,
+    "evidence_level": "deterministic",
+    "confidence": "high",
+    "benchmark_type": "account_average"
+   },
+   {
+    "step": 12,
+    "issue_cluster": "scaling_opportunity",
+    "entity_type": "schedule",
+    "entity_name": "Zondag Middag (12:00-16:00)",
+    "metric": "ROAS",
+    "current_value": 11.7,
+    "previous_value": null,
+    "change_pct": null,
+    "severity": "positive",
+    "insight_type": "opportunity",
+    "is_seasonal": false,
+    "is_structural": true,
+    "cause": "Koopintentie en conversieratio pieken structureel op zondagmiddag met meer dan €31.000 omzet in de Shopping-campagne.",
+    "action_required": true,
+    "evidence_level": "deterministic",
+    "confidence": "high",
+    "benchmark_type": "campaign_average"
+   }
+  ],
+  "status": "NIET OP SCHEMA",
+  "actions": [
+   {
+    "actie": "Pauzeer campagne 'Remarketing #2' op het Display/Content netwerk om maandelijks direct ruim €600 verspilling te stoppen.",
+    "campagne": "Remarketing #2",
+    "deadline": "direct",
+    "verwachte_impact": "Directe besparing van €608/maand aan non-converterende spend zonder omzetverlies."
+   },
+   {
+    "actie": "Stel een negatieve bodaanpassing in van -40% voor weekdagen tussen 21:00 en 23:00 uur en verhoog bodaanpassing met +20% op zondag tussen 12:00 en 17:00 uur.",
+    "campagne": "Shopping | Alfa - USA | Oct 2021",
+    "deadline": "deze_week",
+    "verwachte_impact": "Herallocatie van circa €2.500 budget van onrendabele avonduren naar converterende weekenduren, wat de blended ROAS verhoogt."
+   }
+  ],
+  "step_conclusion": "Het Content/Display netwerk verspilt structureel budget met 0 conversies in november, terwijl ad schedule data aantoont dat rendement massaal geconcentreerd zit in het weekend (zondag 12:00-16:00 ROAS 11,7x) en weglekt in de late avonduren.",
+  "evidence_basis": "platform"
+ },
+ {
+  "stepNumber": 13,
+  "stepName": "Hypotheses & Sprintplanning",
+  "narrative": "Fase: efficiëntiefase met een mogelijke meetverstoring. Het account verbrandt budget op drie plekken, en de ROAS-crash in de VS kan deels een tracking-artefact zijn. De ROAS viel van 3,11x naar 0,13x (-95,8%), terwijl de conversies stegen van 69,82 naar 80,59 (+15,4%). De AOV zakte van €1.255 naar €48. Die combinatie wijst waarschijnlijk op een wijziging in conversiewaarde of conversieactie, en dit is niet bewezen. Daarom is eerst meetverificatie nodig voordat we op ROAS gaan bijsturen.\n\nAccount snapshot (geen targets ingesteld, dus MoM): conversies 80,59 (+15,4%), ROAS 0,13x (was 3,11x), AOV €48 (was €1.255), mobile CPA €460,64 tegen desktop €247,13, mobile spend-aandeel 65,5% (€18.823,42).\n\nPrimaire thread: mobile absorbeert 65,5% van het budget bij een CVR van 0,56%, wat ruim slechter is dan de sectorgrens van 1%. Desktop haalt 1,52%, wat onder de sectormediaan van 2,5% ligt maar wel 2,7x beter is dan mobile. Ondersteunend 1: Remarketing #2 en de audience 'All visitors (AdWords)' gaven samen €1.573 uit zonder conversies, waarvan €608,37 van Remarketing #2 in november. Ondersteunend 2: Delta Search is het fundament, met een RSA-CVR van 4,94% (ruim beter dan sector) en een CPA van €75,50 tot €95,77.\n\nBudget-signalen: CP - Delta USA [TOF Exact Match] 2025 verliest 70,8% van de vertoningen door budget bij een benutting van 85%. Dat is een pacing- of instellingsprobleem (indicatie), en een hoger budget lost dat niet op. CP - Alfa Editions [TOF Exact Match] Top Locations 2025 gaf 39,3% meer uit bij een CPA van €663,59. Een hoger budget voor Alfa is dus niet verdedigbaar.\n\nMarktcontext: de Amerikaanse CPC steeg met 175,8% YoY naar €2,90, tegenover een Search-mediaan van €2,00. De impressies zakten met 61,2% YoY. Dit is structureel en geen seizoenseffect. Het is een krimpende markt waar positie wordt gekocht, en bij een ROAS van 0,13x renderen die extra kosten niet. Een bevestiging via zoektermvolumes ontbreekt.\n\nTop 3 aanbevelingen:\n1. Zet de mobiele biedaanpassing op -50% bij CP - Alfa Editions [TOF Exact Match] Top Locations 2025 en op -30% bij de overige Search-campagnes. ICE 8,3; termijn direct; containment.\n2. Pauzeer campagne Remarketing #2 en sluit de audience 'All visitors (AdWords)' uit. ICE 8,0; termijn direct.\n3. Verplaats 20% van het budget van Alfa Top Locations naar CP - Delta USA [TOF Exact Match] 2025, pas na controle van de budgetinstelling. ICE 5,3; termijn deze maand; hypothese-gedreven herstelroute.\n\nHypotheses: (a) mobile-bodverlaging verhoogt de account-ROAS, ICE 8,3; (b) de AOV-val is een conversiewaarde-artefact, ICE 7,0; (c) meer budget in zondag 12:00-16:00 (ROAS 11,7x) schaalt door, ICE 4,7, onbewezen.\n\nActieplan: week 1 de mobile-bodcorrectie en het pauzeren van remarketing. Week 2-3 de conversieactie-waarde controleren en de avonduren dinsdag en zaterdag 19:00-22:00 beperken. Week 4+ de budgetverschuiving naar Delta testen. Succescriteria volgende maand: mobile spend-aandeel onder 50%, remarketing-spend €0 en een AOV die op meetbasis is verklaard.\n\nGrootste risico: bij een meetfout zou het sturen op de gerapporteerde ROAS tot verkeerde bezuinigingen leiden.",
+  "log_entries": [
+   "[Synthese A - Threads] Primaire thread: mobile-lek (65,5% spend, CPA €460,64 vs desktop €247,13). Ondersteunend: Remarketing #2/All visitors (€1.573 zonder conversies) en Delta Search als winnaar (CVR 4,94%). Fase: efficiëntiefase. Evidence: deterministic voor mobile en remarketing, inferred voor de ROAS-oorzaak.",
+   "[Synthese B - Hypotheses] H1 mobile-bodverlaging ICE 8,3 (I9/C7/E9); H2 AOV-val is een meetartefact ICE 7,0 (I9/C5/E7); H3 schaling zondag 12:00-16:00 ICE 4,7 (I5/C4/E5). Spread 3,6. H2 en H3 zijn hypothese-gedreven en niet bewezen.",
+   "[Synthese C - Aanbevelingen en risico] Top 3 gepromoveerd: mobile-bod -50%/-30% (ICE 8,3), Remarketing #2 pauzeren (ICE 8,0) en 20% budget Alfa Top Locations naar Delta USA (ICE 5,3, hypothese-gedreven). Spread 3,0. Risico: tracking-artefact bij AOV €1.255 naar €48 en Delta USA pacing (70,8% verlies bij 85% benutting)."
+  ],
+  "findings": [
+   {
+    "step": 10,
+    "issue_cluster": "device_performance_gap",
+    "entity_type": "device",
+    "entity_name": "MOBILE",
+    "metric": "CPA",
+    "current_value": 460.64,
+    "previous_value": 247.13,
+    "change_pct": 86.4,
+    "severity": "critical",
+    "insight_type": "performance",
+    "is_seasonal": false,
+    "is_structural": true,
+    "cause": "Mobile neemt 65,5% van het budget af bij een CVR van 0,56% tegenover 1,52% op desktop (previous_value is de desktop-CPA als referentie).",
+    "action_required": true,
+    "evidence_level": "deterministic",
+    "confidence": "high",
+    "benchmark_type": "account_average"
+   },
+   {
+    "step": 9,
+    "issue_cluster": "audience_inefficiency",
+    "entity_type": "campaign",
+    "entity_name": "Remarketing #2",
+    "metric": "Spend",
+    "current_value": 608.37,
+    "previous_value": null,
+    "change_pct": null,
+    "severity": "critical",
+    "insight_type": "anomaly",
+    "is_seasonal": false,
+    "is_structural": true,
+    "cause": "Display/Demand Gen remarketing met 0 conversies door creatieve uitputting en generieke homepage-routing; €4.102 over 3 maanden.",
+    "action_required": true,
+    "evidence_level": "deterministic",
+    "confidence": "high",
+    "benchmark_type": "previous_month"
+   },
+   {
+    "step": 9,
+    "issue_cluster": "tracking_cvr_drop",
+    "entity_type": "country",
+    "entity_name": "US",
+    "metric": "ROAS",
+    "current_value": 0.13,
+    "previous_value": 3.11,
+    "change_pct": -95.8,
+    "severity": "critical",
+    "insight_type": "anomaly",
+    "is_seasonal": false,
+    "is_structural": false,
+    "cause": "De AOV zakte van €1.255 naar €48 terwijl de conversies stegen met 15,4%; dit wijst op een mogelijke wijziging in conversiewaarde of conversieactie, nog niet bewezen.",
+    "action_required": true,
+    "evidence_level": "inferred",
+    "confidence": "medium",
+    "benchmark_type": "previous_month"
+   }
+  ],
+  "status": "KRITIEK",
+  "actions": [
+   {
+    "actie": "Zet de mobiele biedaanpassing op -50% bij CP - Alfa Editions [TOF Exact Match] Top Locations 2025 en op -30% bij de overige Search-campagnes; dit is containment. Test na 2 weken als hypothese-gedreven herstelroute een bijstelling naar -15% bij campagnes waar de mobile CPA onder €300 komt.",
+    "campagne": "CP - Alfa Editions [TOF Exact Match] Top Locations 2025",
+    "deadline": "direct",
+    "verwachte_impact": "Mobile spend-aandeel van 65,5% naar onder 50% en een verlaging van de blended CPA richting desktopniveau (€247,13) in plaats van €460,64."
+   },
+   {
+    "actie": "Pauzeer campagne Remarketing #2 en sluit de audience 'All visitors (AdWords)' uit van alle Display- en Demand Gen-campagnes.",
+    "campagne": "Remarketing #2",
+    "deadline": "direct",
+    "verwachte_impact": "Bespaart circa €608 per maand (november-niveau) plus €599,56 aan audience-spend zonder conversies; het verlies aan conversies is naar verwachting €0."
+   }
+  ],
+  "step_conclusion": "Het account is KRITIEK: 65,5% van het budget gaat naar mobile (CPA €460,64 tegen desktop €247,13) en €1.573 naar non-converterende remarketing. De VS-ROAS van 0,13x moet eerst op meetverstoring worden gecontroleerd. De top 3 aanbevelingen zijn mobile-bod -50%/-30% (ICE 8,3), Remarketing #2 pauzeren (ICE 8,0) en een hypothese-gedreven budgetverschuiving naar Delta USA (ICE 5,3).",
+  "evidence_basis": "platform"
+ }
+]

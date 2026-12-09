@@ -2313,7 +2313,12 @@ export async function getProductPerformanceByMonth(
         conversionsValue: m.conversionsValue || m.conversions_value || 0,
       });
     }
-  } catch { /* no Shopping data */ }
+  } catch (e) {
+    // Hier stond een lege catch met alleen een commentaar: in de maandrun van 8 december leverde deze query 0
+    // rijen terwijl zes Shopping-campagnes 16,6% van de spend draaiden, en de analyse zei toen
+    // "Herstel Merchant Center koppeling". Een mislukte query is een datagat van ons, geen leeg account.
+    recordFetchFailure("getProductPerformanceByMonth", e);
+  }
 
   // PMax asset group product groups
   try {
@@ -2355,7 +2360,7 @@ export async function getProductPerformanceByMonth(
         conversionsValue: m.conversionsValue || m.conversions_value || 0,
       });
     }
-  } catch { /* no PMax data */ }
+  } catch (e) { recordFetchFailure("getProductPerformanceByMonth", e); }
 
   return results;
 }
