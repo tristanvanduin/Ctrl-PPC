@@ -39,6 +39,7 @@ import { buildScorecard, estimateEvalCost } from "@/lib/eval/scorecard";
 import { DEFAULT_REQUIRED_SECTIONS } from "@/lib/eval/output-checks";
 import { scoorTegenScenarios, kanalenVanSopType, cadansVanSopType } from "@/lib/eval/demo-scenarios";
 import { isToetsKlantId } from "@/lib/demo/projectie-opruimen";
+import { isEindtoetsKlantId } from "@/lib/eval/echte-testset";
 
 // Bewust GEEN maxDuration-export: de monthly route heeft die ook niet, en een replay van
 // een volledige stappenreeks moet dezelfde platform-limieten volgen als de run zelf.
@@ -79,6 +80,9 @@ export async function POST(request: NextRequest) {
   // dit houdt een set die er toch zou staan buiten de replay. Zie lib/eval/toetsset-google-week-data.ts.
   if (isToetsKlantId(fixtureSet.split(":")[0])) {
     return Response.json({ error: `"${fixtureSet}" hoort bij de toetsset; die wordt niet afgespeeld (hij dient nooit om prompts af te stemmen).` }, { status: 400 });
+  }
+  if (isEindtoetsKlantId(fixtureSet.split(":")[0])) {
+    return Response.json({ error: `"${fixtureSet}" hoort bij de eindtoets van de echte testset; die wordt niet afgespeeld (hij dient nooit om prompts af te stemmen).` }, { status: 400 });
   }
   // De configuratie waarin de kandidaat gescoord wordt. Een fout hier is een fout in het verzoek.
   let proef: ProefKeuze;
