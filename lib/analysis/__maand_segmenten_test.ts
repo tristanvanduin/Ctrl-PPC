@@ -13,8 +13,10 @@ import {
   zoekwoordenGeaggregeerd, zoekwoordTabel, matchtypeVergelijking,
   schemaSamenvatting, formatSchemaSectie, apparaatDrempelSectie,
   zonderWeekclaim, bevatWeekclaim, MAX_RIJEN_STAP7,
-  schemaBlokkenMetAdvies, apparatenMetAdvies, laadZoektermenMaanden,
+  schemaBlokkenMetAdvies, apparatenMetAdvies, laadZoektermenMaanden, ZOEKTERMEN_MAAND_KOLOMMEN, campagnesPerTerm,
 } from "./maand-segmenten";
+import { readFileSync } from "node:fs";
+import { zonderTermenBovenCampagne } from "../sync/invarianten";
 
 let passed = 0, failed = 0;
 function check(naam: string, ok: boolean, detail = "") {
@@ -134,8 +136,10 @@ function nepPostgrest(rijen: Record<string, unknown>[]) {
       let filters: Array<(r: Record<string, unknown>) => boolean> = [];
       let orders: string[] = [];
       let van = 0, tot = Infinity;
+      let kolommen: string[] | null = null;
       const b = {
-        select() { return b; },
+        // Zoals PostgREST: alleen de gevraagde kolommen komen terug.
+        select(k?: string) { kolommen = k && k !== "*" ? k.split(",").map((x) => x.trim()) : null; return b; },
         eq(k: string, v: unknown) { filters.push((r) => r[k] === v); return b; },
         gte(k: string, v: string) { filters.push((r) => String(r[k]) >= v); return b; },
         lte(k: string, v: string) { filters.push((r) => String(r[k]) <= v); return b; },
@@ -144,8 +148,9 @@ function nepPostgrest(rijen: Record<string, unknown>[]) {
         then(ok: (u: { data: Record<string, unknown>[]; error: null }) => unknown) {
           let uit = rijen.filter((r) => filters.every((f) => f(r)));
           uit = orders.length > 0 ? [...uit].sort((x, y) => orders.map((k) => String(x[k]).localeCompare(String(y[k]), undefined, { numeric: true })).find((c) => c !== 0) ?? 0) : [...uit].reverse();
-          const blok = uit.slice(van, Math.min(tot + 1, van + 1000));
-          filters = []; orders = []; van = 0; tot = Infinity;
+          const k = kolommen;
+          const blok = uit.slice(van, Math.min(tot + 1, van + 1000)).map((r) => (k ? Object.fromEntries(k.filter((x) => x in r).map((x) => [x, r[x]])) : r));
+          filters = []; orders = []; van = 0; tot = Infinity; kolommen = null;
           return Promise.resolve(ok({ data: blok, error: null }));
         },
       };
@@ -168,6 +173,44 @@ const NOVEMBER = [
   check("ter vergelijking: de oude query zonder paginering krijgt er 1.000", oud.data.length === 1000);
   const plafond = await laadZoektermenMaanden(nepPostgrest(NOVEMBER) as never, "k", "2026-10-01", "2026-11-30", 1000);
   check("boven het plafond: afgekapt gemeld", plafond.afgekapt === true);
+
+  // Review fase A: ads_search_terms_wasteful telt 'bravo furniture' op over twee campagnes (830,35 en
+  // 9,40) en zet de duurste campagne erbij. Stap 7 las 839,75 als bedrag van die ene campagne.
+  const wasteful = [{ week_start: "2026-11-01", search_term: "bravo furniture", campaign_name: "Bravo TOF", ad_group_name: "g", match_type: "BROAD", impressions: 900, clicks: 310, cost: 839.75, conversions: 0 }];
+  const maand = [
+    { month: "2026-11-01", campaign_id: "1", campaign_name: "Bravo TOF", search_term: "bravo furniture", cost: 830.35, conversions: 0 },
+    { month: "2026-11-01", campaign_id: "2", campaign_name: "Bravo BOF", search_term: "bravo furniture", cost: 9.40, conversions: 0 },
+    { month: "2026-10-01", campaign_id: "3", campaign_name: "Oud", search_term: "bravo furniture", cost: 5, conversions: 0 },
+  ];
+  const opgeteld = verspillendeTermenInFocusmaand(wasteful, "2026-11", campagnesPerTerm(maand, "2026-11"));
+  check("het aantal campagnes per term uit de maandtabel (2, niet 3: oktober telt niet)", opgeteld[0]?.campagnes === 2);
+  check("de prompttabel zegt dat het bedrag over 2 campagnes is opgeteld", /Bravo TOF \(bedrag opgeteld over 2 campagnes\)/.test(zoektermTabel(opgeteld)), zoektermTabel(opgeteld));
+  check("de veldnaam campaign_name blijft de naam (de zoekterm-toets leest dezelfde rijen)", opgeteld[0]?.campaign_name === "Bravo TOF");
+  check("de route geeft de telling mee", /verspillendeTermenInFocusmaand\(searchRes\.data \?\? \[\], analysisMonth, campagnesPerTerm\(termRijen, analysisMonth\)\)/.test(readFileSync(new URL("../../app/api/analysis/monthly/route.ts", import.meta.url).pathname, "utf8")));
+
+  // A6 (#76): de invariant "zoektermen niet groter dan hun campagne" in de echte keten van de route:
+  // laadZoektermenMaanden (met zijn select) -> zonderTermenBovenCampagne. In de maandrun had campagne
+  // 'Alfa TOF' in november aan termen 133.506 vertoningen en 5.431 klikken, tegen 4.845 en 1.532 voor
+  // de campagne. Zonder campaign_id in de select liet de filter alles staan.
+  const TERMEN_A6 = [
+    { id: 1, client_id: "k", month: "2026-11-01", campaign_id: "100000000011", campaign_name: "Alfa TOF", ad_group_name: "g", search_term: "alfa", match_type: "BROAD", impressions: 131104, clicks: 4334, cost: 369.71, conversions: 0 },
+    { id: 2, client_id: "k", month: "2026-11-01", campaign_id: "100000000011", campaign_name: "Alfa TOF", ad_group_name: "g", search_term: "alfa sofa", match_type: "EXACT", impressions: 2402, clicks: 1097, cost: 5100, conversions: 3 },
+    { id: 3, client_id: "k", month: "2026-11-01", campaign_id: "333", campaign_name: "Bravo BOF", ad_group_name: "g", search_term: "bravo", match_type: "EXACT", impressions: 500, clicks: 50, cost: 100, conversions: 1 },
+  ];
+  const CAMPAGNES_A6 = [
+    { campaign_id: "100000000011", campaign_name: "Alfa TOF", month: "2026-11-01", impressions: 4845, clicks: 1532, cost: 7410.06 },
+    { campaign_id: "333", campaign_name: "Bravo BOF", month: "2026-11-01", impressions: 600, clicks: 51, cost: 101 },
+  ];
+  const ketting = await laadZoektermenMaanden(nepPostgrest(TERMEN_A6) as never, "k", "2026-10-01", "2026-11-30");
+  check("de select levert campaign_id (de sleutel van de invariant)", ketting.data.every((r) => r.campaign_id != null) && ZOEKTERMEN_MAAND_KOLOMMEN.includes("campaign_id"), JSON.stringify(ketting.data[0]));
+  const gefilterd = zonderTermenBovenCampagne(ketting.data, CAMPAGNES_A6);
+  check("de termen van de campagne die boven haar campagne uitkomen, vallen eruit", !gefilterd.rijen.some((r) => r.campaign_name === "Alfa TOF") && gefilterd.overschrijdingen.length === 1, JSON.stringify(gefilterd.rijen));
+  check("een campagne binnen de marge blijft staan", gefilterd.rijen.some((r) => r.search_term === "bravo"));
+  // Een rij zonder campaign_id (oudere select, andere bron): terugval op een eenduidige campagnenaam.
+  const zonderId = zonderTermenBovenCampagne(TERMEN_A6.map(({ campaign_id: _c, ...r }) => r), CAMPAGNES_A6);
+  check("zonder campaign_id: terugval op de campagnenaam", !zonderId.rijen.some((r) => r.campaign_name === "Alfa TOF") && zonderId.rijen.length === 1);
+  const dubbeleNaam = zonderTermenBovenCampagne(TERMEN_A6.map(({ campaign_id: _c, ...r }) => r), [...CAMPAGNES_A6, { ...CAMPAGNES_A6[0], campaign_id: "999" }]);
+  check("een naam met twee campagne-ids: geen oordeel, de rijen blijven", dubbeleNaam.rijen.length === 3);
 
   console.log(`\n${passed} geslaagd, ${failed} gefaald`);
   if (failed > 0) process.exit(1);

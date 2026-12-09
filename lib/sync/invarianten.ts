@@ -237,6 +237,44 @@ export function beschrijfZoektermOverschrijding(o: ZoektermOverschrijding): stri
   return `ads_search_terms_monthly: campagne ${o.campaign_id} in ${o.month}: ${o.metriek} van de termen ${o.termen} boven de campagne ${o.campagne}`;
 }
 
+/**
+ * De zoektermrijen zonder de campagnemaanden waarin de termen samen boven hun campagne uitkomen, met
+ * die overschrijdingen erbij. Wat de maandroute gebruikt.
+ *
+ * Een termrij zonder campaign_id (een oudere select, een andere bron) krijgt het id van de campagne
+ * met dezelfde naam, als die naam precies één campagne-id heeft. Zonder id en zonder eenduidige naam
+ * geen oordeel: de rij blijft staan. Zo liet de maandroute van fase A alles staan, omdat zijn select
+ * geen campaign_id had en de invariant elke rij zonder id overslaat.
+ */
+export function zonderTermenBovenCampagne<T extends Record<string, unknown>>(
+  termen: readonly T[],
+  campagnes: readonly Record<string, unknown>[],
+): { rijen: T[]; overschrijdingen: ZoektermOverschrijding[] } {
+  const idsPerNaam = new Map<string, Set<string>>();
+  for (const c of campagnes) {
+    const naam = String(c.campaign_name ?? "").trim().toLowerCase();
+    const id = String(c.campaign_id ?? "").trim();
+    if (!naam || !id) continue;
+    const ids = idsPerNaam.get(naam) ?? new Set<string>();
+    ids.add(id);
+    idsPerNaam.set(naam, ids);
+  }
+  const idVan = (r: Record<string, unknown>): string | null => {
+    const eigen = String(r.campaign_id ?? "").trim();
+    if (eigen) return eigen;
+    const ids = idsPerNaam.get(String(r.campaign_name ?? "").trim().toLowerCase());
+    return ids && ids.size === 1 ? [...ids][0] : null;
+  };
+  const metId = termen.map((r) => ({ rij: r, id: idVan(r) }));
+  const overschrijdingen = zoektermenBovenCampagne(
+    metId.map(({ rij, id }) => ({ campaign_id: id, month: rij.month as string | null | undefined, impressions: rij.impressions as number | null, clicks: rij.clicks as number | null, cost: rij.cost as number | null })),
+    campagnes as unknown as TermCampagneRij[],
+  );
+  const weg = onbetrouwbareTermCampagnes(overschrijdingen);
+  const rijen = metId.filter(({ rij, id }) => !(id && weg.has(`${id}|${String(rij.month ?? "").slice(0, 7)}`))).map(({ rij }) => rij);
+  return { rijen, overschrijdingen };
+}
+
 /** De campagnes (per maand) waarvan de termrijen niet te vertrouwen zijn, als set "id|YYYY-MM". */
 export function onbetrouwbareTermCampagnes(overschrijdingen: readonly ZoektermOverschrijding[]): Set<string> {
   return new Set(overschrijdingen.map((o) => `${o.campaign_id}|${o.month}`));

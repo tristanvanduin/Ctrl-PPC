@@ -91,23 +91,68 @@ console.log("\n2. De acties uit de run tegen de poort");
   check("Max. klikken + uurbod: door (de poort kijkt naar de strategie, de segmentdrempel naar het volume)", shop.uitkomst === "door", JSON.stringify(shop));
   check("pauzeren is geen bodaanpassing", keurActie({ handeling: `Pauzeer campagne '${REM}'`, campagne: REM }, ctx).uitkomst === "door");
   check("een doel-CPA op een campagne met Doel-CPA mag", keurActie({ handeling: `Verlaag de doel-CPA van ${BRAVO} met 10%`, campagne: BRAVO }, ctx).uitkomst === "door");
-  check("een doel-CPA op Max. conversies: alleen als hij is ingesteld", keurActie({ handeling: `Stel een doel-CPA in op ${DELTA}`, campagne: DELTA }, ctx).uitkomst === "voorwaarde");
+  // Een doel INSTELLEN op Max. conversies is een strategiewissel, geen wijziging van een bestaand doel:
+  // de voorwaarde "Alleen als ... een doel-CPA heeft ingesteld" was daar onzin.
+  const instellen = keurActie({ handeling: `Stel een doel-CPA van $250 in op ${DELTA}`, campagne: DELTA }, ctx);
+  check("een doel-CPA instellen op Max. conversies: mag, met de leerperiode als voorwaarde", instellen.uitkomst === "voorwaarde" && instellen.regel === "strategiewissel_leerperiode" && !/Alleen als/.test(instellen.voorwaarde ?? ""), JSON.stringify(instellen));
+  check("een bestaand doel-CPA wijzigen op Max. conversies: alleen als hij is ingesteld", /Alleen als .* een doel-CPA heeft ingesteld/.test(keurActie({ handeling: `Verlaag de doel-CPA van ${DELTA} met 10%`, campagne: DELTA }, ctx).voorwaarde ?? ""));
   check("soorten: apparaat + schema", JSON.stringify(aanpassingssoorten("mobiel -20% en zondag +10%")) === JSON.stringify(["apparaat", "schema"]));
 }
 
-console.log("\n2b. Al gewijzigd na de analysemaand: evalueer eerst (GO1, bevinding #20)");
+console.log("\n2a. Budgetacties zijn geen bodaanpassing (review fase A)");
+{
+  // Delta TOF (Max. conversies) verloor 70,8% van de vertoningen door budget: een budgetverhoging is daar
+  // de logische actie. De poort van fase A gooide die weg als "locatieaanpassing" ('staat'), "schema"
+  // ('s avonds) of "apparaat" (desktop en mobiel in de context).
+  const zinnen = [
+    `Verhoog het dagbudget van ${DELTA} met +20%, nu de campagne op budget begrensd staat`,
+    `Verhoog het dagbudget van ${DELTA} met +30% zodat de campagne ook 's avonds blijft vertonen`,
+    `Verhoog het dagbudget van ${DELTA} met +20%; de campagne verliest vertoningen op desktop en mobiel`,
+  ];
+  for (const zin of zinnen) {
+    const u = keurActie({ handeling: zin, campagne: DELTA }, ctx);
+    check(`budgetactie door: "${zin.slice(zin.indexOf("met"), zin.indexOf("met") + 45)}..."`, u.uitkomst === "door" && aanpassingssoorten(zin).length === 0, JSON.stringify(u));
+  }
+  check("'geoptimaliseerde' is geen locatie", aanpassingssoorten("Verlaag het bod -20% op de geoptimaliseerde zoekwoorden").every((x) => x !== "locatie"));
+  check("een bodaanpassing met budget in de zin blijft een bodaanpassing", aanpassingssoorten("Verlaag de mobiele bodaanpassing met -30%, het budget blijft gelijk").includes("apparaat"));
+  check("een geografische bodaanpassing wordt herkend", aanpassingssoorten("Verhoog het bod op geografische regio Texas met +15%").includes("locatie"));
+}
+
+console.log("\n2c. Overschakelen naar een doelstrategie is geen 'doel bestaat niet' (review fase A, #39/#91)");
+{
+  const shopRoas = keurActie({ handeling: `Schakel ${SHOP} over van Max. klikken naar Max. conversiewaarde met een doel-ROAS van 300%`, campagne: SHOP }, ctx);
+  check("Max. klikken -> doel-ROAS: door, met leerperiode", shopRoas.uitkomst === "voorwaarde" && shopRoas.regel === "strategiewissel_leerperiode", JSON.stringify(shopRoas));
+  const alfaCpa = keurActie({ handeling: `Zet ${ALFA} van handmatige CPC over naar Doel-CPA`, campagne: ALFA }, ctx);
+  check("handmatige CPC -> Doel-CPA: door, met leerperiode", alfaCpa.uitkomst === "voorwaarde" && /leerperiode/.test(alfaCpa.voorwaarde ?? ""), JSON.stringify(alfaCpa));
+  check("een niet-bestaand doel WIJZIGEN blijft weg", keurActie({ handeling: `Verlaag de doel-ROAS van ${SHOP} naar 250%`, campagne: SHOP }, ctx).uitkomst === "weg");
+}
+{
+}
+
+console.log("\n2b. Al gewijzigd na de analysemaand: evalueer eerst, alleen bij een W-feit (GO1, bevinding #20)");
 {
   // Op 1 december ging het budget van Alfa TOF van 425 naar 65; de analyse van november adviseerde
   // daarna budget- en biedwijzigingen op diezelfde campagne alsof er niets gebeurd was.
   const kaart = gewijzigdNaPeriode([
-    { change_datetime: "2026-12-01T07:42:52Z", campaign_name: ALFA },
-    { change_datetime: "2026-11-20T10:00:00Z", campaign_name: BRAVO },
-    { change_datetime: "2026-12-03T10:00:00Z", campaign_name: ALFA },
+    { change_datetime: "2026-12-01T07:42:52Z", campaign_name: ALFA, resource_type: "CAMPAIGN_BUDGET", change_type: "UPDATE", old_value: '{"campaignBudget":{"amountMicros":"425000000"}}', new_value: '{"campaignBudget":{"amountMicros":"65000000"}}' },
+    { change_datetime: "2026-11-20T10:00:00Z", campaign_name: BRAVO, resource_type: "CAMPAIGN", change_type: "UPDATE", old_value: '{"campaign":{"status":"PAUSED"}}', new_value: '{"campaign":{"status":"ENABLED"}}' },
+    { change_datetime: "2026-12-03T10:00:00Z", campaign_name: ALFA, resource_type: "AD_GROUP", change_type: "CREATE", old_value: "", new_value: "" },
+    // Alleen een nieuwe uitsluiting en een advertentie: geen W-feit.
+    { change_datetime: "2026-12-04T10:00:00Z", campaign_name: DELTA, resource_type: "CAMPAIGN_CRITERION", change_type: "CREATE", old_value: "", new_value: "" },
+    { change_datetime: "2026-12-04T10:00:00Z", campaign_name: DELTA, resource_type: "AD_GROUP_AD", change_type: "CREATE", old_value: "", new_value: "" },
+    // Budget +10%: onder de 20%, geen W-feit.
+    { change_datetime: "2026-12-05T10:00:00Z", campaign_name: SHOP, resource_type: "CAMPAIGN_BUDGET", change_type: "UPDATE", old_value: '{"campaignBudget":{"amountMicros":"30000000"}}', new_value: '{"campaignBudget":{"amountMicros":"33000000"}}' },
   ], "2026-11-30");
-  check("alleen wijzigingen na de analysemaand, laatste datum", kaart.get(ALFA.toLowerCase()) === "2026-12-03" && !kaart.has(BRAVO.toLowerCase()));
+  check("alleen wijzigingen na de analysemaand, laatste datum", kaart.get(ALFA.toLowerCase())?.datum === "2026-12-03" && !kaart.has(BRAVO.toLowerCase()));
+  check("de soorten in gewone taal", JSON.stringify(kaart.get(ALFA.toLowerCase())?.soorten) === JSON.stringify(["budget van 425 naar 65", "nieuwe advertentiegroep"]), JSON.stringify(kaart.get(ALFA.toLowerCase())));
+  check("een campagne met alleen een nieuwe uitsluiting of advertentie: geen W-feit", !kaart.has(DELTA.toLowerCase()));
+  check("een budgetwijziging van 10%: geen W-feit", !kaart.has(SHOP.toLowerCase()));
   const uit = keurActie({ handeling: `Verhoog het dagbudget van ${ALFA} met 20%`, campagne: ALFA }, { ...ctx, gewijzigdNaPeriode: kaart });
-  check("een actie op een campagne die na de maand al gewijzigd is: evalueer eerst", uit.uitkomst === "voorwaarde" && uit.regel === "evalueer_niet_opnieuw_adviseren" && /op 2026-12-03 al gewijzigd/.test(uit.voorwaarde ?? ""), JSON.stringify(uit));
+  check("een actie op een campagne met een W-feit erna: evalueer eerst, met de soort", uit.uitkomst === "voorwaarde" && uit.regel === "evalueer_niet_opnieuw_adviseren" && /al gewijzigd \(budget van 425 naar 65, nieuwe advertentiegroep; laatst op 2026-12-03\)/.test(uit.voorwaarde ?? ""), JSON.stringify(uit));
+  check("een campagne met alleen een nieuwe uitsluiting erna: geen 'evalueer eerst'", keurActie({ handeling: `Verhoog het dagbudget van ${DELTA} met 20%`, campagne: DELTA }, { ...ctx, gewijzigdNaPeriode: kaart }).uitkomst === "door");
   check("zonder wijziging erna: door", keurActie({ handeling: `Verhoog het dagbudget van ${ALFA} met 20%`, campagne: ALFA }, ctx).uitkomst === "door");
+  const route = readFileSync(new URL("../../app/api/analysis/monthly/route.ts", import.meta.url).pathname, "utf8");
+  check("de route leest soort en waarden van de wijzigingen, op de W-feit-resources", /select\("change_datetime, campaign_name, resource_type, change_type, old_value, new_value"\)\s*\.eq\("client_id", clientId\)\s*\.in\("resource_type", \[\.\.\.W_FEIT_RESOURCES\]\)/.test(route));
 }
 
 console.log("\n3. In de eindlaag: de run van 8 december met de poort");
@@ -130,6 +175,8 @@ console.log("\n4. Bedrading in de maandroute");
 {
   const route = readFileSync(new URL("../../app/api/analysis/monthly/route.ts", import.meta.url).pathname, "utf8");
   check("stap 9, 10 en 12 krijgen de strategietabel", /\$\{geoSection\}\$\{accountYoySection\}\$\{strategieTabel\}`/.test(route) && /apparaatDrempelSectie\([^\n]*\)\}\$\{strategieTabel\}`/.test(route) && /buildStep12AvailabilityInstruction\([^\n]*\)\}\$\{strategieTabel\}`/.test(route));
+  // Stap 7 gaf in de run budget- en pacingadvies ("Evalueer ad schedule en pacing", #5, #17, #52).
+  check("stap 7B (de acties van stap 7) krijgt de strategietabel", /## Search Term actie-set\n\$\{actionTermsTabel\}\$\{strategieTabel\}/.test(route));
   check("stap 13 krijgt de strategietabel", /\$\{stapactieBlok[^\n]*\$\{strategieTabel\}/.test(route));
   check("de eindlaag krijgt de actiepoort, met de wijzigingen na de analysemaand", /keurActie: \(actie\) => keurActie\(actie, \{ campagnes: strategieen, gewijzigdNaPeriode: campagnesGewijzigdNa \}\)/.test(route));
   check("de metadata van stap 1 noemt het budget 'vandaag' en een doel van 0 'onbekend'", /stand van vandaag, niet van de analysemaand/.test(route) && /bidding_strategy_target\) > 0 \? cm\.bidding_strategy_target : "onbekend"/.test(route));

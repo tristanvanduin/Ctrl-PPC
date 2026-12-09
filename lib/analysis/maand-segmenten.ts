@@ -56,6 +56,14 @@ function inMaand(datum: unknown, focusMaand: string): boolean {
  * de 139 die wegvielen waren willekeurig (geen order). Viel daar een rij van de duurste term tussen,
  * dan klopte "rang 1" weer niet. `afgekapt` is true boven het plafond; de route meldt dat.
  */
+/**
+ * De kolommen van laadZoektermenMaanden. campaign_id hoort erbij: de invariant "zoektermen niet
+ * groter dan hun campagne" (lib/sync/invarianten.ts) sleutelt erop, en zonder dat veld liet de
+ * maandroute de termen van een campagne met 133.506 termvertoningen tegen 4.845 campagnevertoningen
+ * gewoon door.
+ */
+export const ZOEKTERMEN_MAAND_KOLOMMEN = "month, campaign_id, search_term, campaign_name, ad_group_name, impressions, match_type, cost, clicks, conversions";
+
 export async function laadZoektermenMaanden(
   supabase: SupabaseClient,
   clientId: string,
@@ -66,7 +74,7 @@ export async function laadZoektermenMaanden(
   const { rijen, afgekapt } = await alleRijen<Record<string, unknown>>(
     (van, tot) => supabase
       .from("ads_search_terms_monthly")
-      .select("month, search_term, campaign_name, ad_group_name, impressions, match_type, cost, clicks, conversions")
+      .select(ZOEKTERMEN_MAAND_KOLOMMEN)
       .eq("client_id", clientId)
       .gte("month", vanDatum)
       .lte("month", totDatum)
@@ -89,6 +97,28 @@ export interface ZoektermRij {
   clicks: number;
   cost: number;
   conversions: number;
+  /** In hoeveel campagnes de term in de focusmaand zonder conversies liep (uit de maandtabel); afwezig = onbekend. */
+  campagnes?: number;
+}
+
+/**
+ * Per zoekterm (klein) het aantal campagnes waarin hij in de focusmaand kosten had zonder conversies,
+ * uit ads_search_terms_monthly. ads_search_terms_wasteful telt een term op over campagnes heen en
+ * zet de naam van de duurste rij erbij (wastefulPerTerm in de sync): 'bravo furniture' stond er met
+ * 839,75 bij de ene campagne, terwijl daarvan 9,40 in een andere zat.
+ */
+export function campagnesPerTerm(maandRijen: readonly Record<string, unknown>[], focusMaand: string): Map<string, number> {
+  const per = new Map<string, Set<string>>();
+  for (const r of maandRijen) {
+    if (!inMaand(r.month, focusMaand) || n(r.conversions) > 0 || n(r.cost) <= 0) continue;
+    const term = s(r.search_term).toLowerCase().trim();
+    const campagne = s(r.campaign_id) || s(r.campaign_name);
+    if (!term || !campagne) continue;
+    const set = per.get(term) ?? new Set<string>();
+    set.add(campagne);
+    per.set(term, set);
+  }
+  return new Map([...per].map(([t, set]) => [t, set.size]));
 }
 
 /**
@@ -96,7 +126,7 @@ export interface ZoektermRij {
  * advertentiegroep opgeteld, duurste eerst. De veldnamen blijven die van de tabel: de
  * zoekterm-toets van de route leest dezelfde rijen.
  */
-export function verspillendeTermenInFocusmaand(rijen: readonly Record<string, unknown>[], focusMaand: string): ZoektermRij[] {
+export function verspillendeTermenInFocusmaand(rijen: readonly Record<string, unknown>[], focusMaand: string, perTerm?: ReadonlyMap<string, number>): ZoektermRij[] {
   const perSleutel = new Map<string, ZoektermRij>();
   for (const rij of rijen) {
     if (!inMaand(rij.week_start ?? rij.month, focusMaand)) continue;
@@ -111,7 +141,12 @@ export function verspillendeTermenInFocusmaand(rijen: readonly Record<string, un
     t.conversions += n(rij.conversions);
     perSleutel.set(sleutel, t);
   }
-  return rangschik([...perSleutel.values()]);
+  const uit = rangschik([...perSleutel.values()]);
+  if (!perTerm) return uit;
+  return uit.map((r) => {
+    const aantal = perTerm.get(r.search_term.toLowerCase().trim());
+    return aantal != null ? { ...r, campagnes: aantal } : r;
+  });
 }
 
 function rangschik(rijen: ZoektermRij[]): ZoektermRij[] {
@@ -152,7 +187,9 @@ export function rangordeRegel(rijen: readonly ZoektermRij[], aantal = 10): strin
 const ZOEKTERM_KOLOMMEN = ["rang", "search_term", "campaign_name", "ad_group_name", "match_type", "impressions", "clicks", "cost"] as const;
 
 export function zoektermTabel(rijen: readonly ZoektermRij[]): string {
-  const vast = rijen.map((r) => Object.fromEntries(ZOEKTERM_KOLOMMEN.map((k) => [k, r[k]])));
+  // Een term die over meer campagnes is opgeteld, staat niet als bedrag van één campagne in de prompt.
+  const vast = rijen.map((r) => Object.fromEntries(ZOEKTERM_KOLOMMEN.map((k) => [k,
+    k === "campaign_name" && (r.campagnes ?? 1) > 1 ? `${r.campaign_name} (bedrag opgeteld over ${r.campagnes} campagnes)` : r[k]])));
   return toPromptTable(vast, { maxRijen: MAX_RIJEN_STAP7, compact: true });
 }
 

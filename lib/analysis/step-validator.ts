@@ -191,6 +191,9 @@ function isLowerBetterMetric(metric: string): boolean {
 // sinds") tellen niet meer als conform: die vulde het model zonder bron in, en AC-08 beloonde dat
 // (100% conform in de maandrun van 8 december). Wat nu conform is, is de maandvergelijking; een
 // tijdsclaim zonder bron is een eigen waarschuwing (GOOGLE_TIJDSCLAIMS_ZONDER_BRON hieronder).
+/** De uitwegen die de logformats voorschrijven als de data er niet is (zie LOGFORMAT_KADER in monthly-v2.ts). */
+export const LOGFORMAT_UITWEG = /^e[eé]n land in de data|geen geografische vergelijking|^oorzaak onbekend|\bniet beschikbaar\b|^te weinig data\b/i;
+
 export const LOG_FORMAT_SKELETONS: Record<number, RegExp[]> = {
   // F4 fase2: stap 1 bundelt oud 1+2+3 -- de skeleton is de unie van de drie oude skeletons.
   1: [/gaat samen met/i, /maand op maand/i, /dragen sterk bij aan/i, /presteert (boven|onder)gemiddeld/i],
@@ -447,12 +450,16 @@ export function validateStepOutput(
   // skeleton-frase) EN bevat een concreet getal. Werkwijze-kopjes en data-niet-beschikbaar tellen niet mee.
   const skeletons = logFormatSkeletons[stepNumber];
   if (skeletons && skeletons.length > 0 && output.log_entries.length > 0) {
+    const conforms = (entry: string) => skeletons.some((skeleton) => skeleton.test(entry)) && /\d/.test(entry);
+    // De eerlijke uitwegen die de formats zelf voorschrijven ("Eén land in de data; geen geografische
+    // vergelijking.", "Oorzaak onbekend: ...", "... niet beschikbaar") tellen niet als afwijking: anders
+    // duwde AC-08 het model naar de skeletfrase, ook bij één land (#58).
     const relevantEntries = output.log_entries.filter((entry) => {
       const trimmed = entry.trim();
-      return !/^werkwijze/i.test(trimmed) && !/data niet beschikbaar/i.test(trimmed);
+      if (/^werkwijze/i.test(trimmed) || /data niet beschikbaar/i.test(trimmed)) return false;
+      return conforms(trimmed) || !LOGFORMAT_UITWEG.test(trimmed);
     });
     if (relevantEntries.length > 0) {
-      const conforms = (entry: string) => skeletons.some((skeleton) => skeleton.test(entry)) && /\d/.test(entry);
       const conformingCount = relevantEntries.filter(conforms).length;
       if (conformingCount / relevantEntries.length < 0.6) {
         const firstDeviating = relevantEntries.find((entry) => !conforms(entry));

@@ -22,6 +22,7 @@
 //    "geen wijzigingen".
 
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { alleRijen } from "@/lib/analysis/db-veilig";
 
 export interface WijzigingRij {
   change_datetime: string;
@@ -88,9 +89,53 @@ function blok(rijen: readonly WijzigingRij[], max: number): string[] {
   return [...los, `- en ${rijen.length - max} meer, geteld:`, ...[...rest.entries()].map(([k, n]) => `  - ${n}x ${k}`)];
 }
 
+/** Plafond per blok bij het lezen (in de analysemaand en erna, elk apart). */
+export const WIJZIGINGEN_LEES_MAX = 5_000;
+
+/**
+ * De wijzigingen van de analysemaand en die erna, in TWEE lezingen, elk doorgebladerd.
+ *
+ * Tot de review van fase A was dit één query, nieuwste eerst, met limit 2000 (en PostgREST geeft er
+ * hooguit 1.000). Had de periode na de maand meer rijen (een herstructurering of een bulk aan
+ * uitsluitingen: 369 CREATE-criteria op twee dagen bij de klant van de maandrun), dan viel de hele
+ * analysemaand weg, en schreef de sectie "Geen wijzigingen gevonden in deze maand".
+ */
+export async function laadWijzigingenVoorMaand(
+  supabase: SupabaseClient,
+  clientId: string,
+  periodEnd: string,
+  vandaag: string,
+  max = WIJZIGINGEN_LEES_MAX
+): Promise<{ inMaand: WijzigingRij[]; naMaand: WijzigingRij[]; inMaandAfgekapt: boolean; naMaandAfgekapt: boolean }> {
+  const lees = (van: string, tot: string, naam: string) => alleRijen<WijzigingRij>(
+    (a, z) => supabase
+      .from("ads_change_history")
+      .select("change_datetime, change_type, campaign_name, old_value, new_value, resource_type")
+      .eq("client_id", clientId)
+      .gte("change_datetime", van)
+      .lte("change_datetime", tot)
+      .order("change_datetime", { ascending: false })
+      .order("id", { ascending: false })
+      .range(a, z),
+    naam,
+    { max }
+  );
+  const eind = periodEnd.slice(0, 10);
+  const dagNa = new Date(Date.parse(`${eind}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+  const [binnen, erna] = await Promise.all([
+    lees(maandBegin(periodEnd), `${eind}T23:59:59.999`, "ads_change_history (analysemaand)"),
+    dagNa <= vandaag ? lees(dagNa, `${vandaag}T23:59:59.999`, "ads_change_history (na de analysemaand)") : Promise.resolve({ rijen: [] as WijzigingRij[], afgekapt: false }),
+  ]);
+  return { inMaand: binnen.rijen, naMaand: erna.rijen, inMaandAfgekapt: binnen.afgekapt, naMaandAfgekapt: erna.afgekapt };
+}
+
 export interface WijzigingenSectieInvoer {
   rijen: readonly WijzigingRij[];
   periodEnd: string;
+  /** De lezing van de analysemaand raakte het plafond: de telling is onvolledig. */
+  inMaandLezingAfgekapt?: boolean;
+  /** De lezing na de analysemaand raakte het plafond. */
+  naMaandLezingAfgekapt?: boolean;
   /** true: de laatste ophaal was afgekapt; null: onbekend (geen syncrun met deze dataset gevonden). */
   afgekapt: boolean | null;
   /** De vroegste wijziging die er staat (alle rijen van de klant), voor de dekking van de bron. */
@@ -116,14 +161,16 @@ export function wijzigingenSectie(invoer: WijzigingenSectieInvoer): string {
   lines.push(`Bron: per synchronisatie de wijzigingen van de laatste 30 dagen, aangevuld met wat eerdere synchronisaties bewaarden${invoer.oudsteBekend ? ` (vroegste bewaarde wijziging: ${invoer.oudsteBekend.slice(0, 10)})` : ""}. ${bron}`);
 
   lines.push("", `### Wijzigingen in de analysemaand (${maand})`);
+  if (invoer.inMaandLezingAfgekapt) lines.push(`- Meer dan ${inMaand.length} wijzigingen; hieronder een deel. Trek geen conclusie uit wat ontbreekt.`);
   if (inMaand.length > 0) lines.push(...blok(inMaand, max));
-  else lines.push(dektMaand && invoer.afgekapt === false
+  else lines.push(dektMaand && invoer.afgekapt === false && !invoer.inMaandLezingAfgekapt
     ? "- Geen wijzigingen gevonden in deze maand."
     : `- Onbekend: de bewaarde geschiedenis dekt ${maand} niet (helemaal). Trek geen conclusie uit het ontbreken van wijzigingen.`);
 
   if (naMaand.length > 0) {
     lines.push("", `### Wijzigingen NA de analysemaand (al uitgevoerd, ${naMaand[naMaand.length - 1].change_datetime.slice(0, 10)} t/m ${naMaand[0].change_datetime.slice(0, 10)})`);
     lines.push("Deze wijzigingen zijn al gedaan. Adviseer ze niet opnieuw: een actie op een campagne of instelling die hier staat, wordt \"evalueer het effect van de wijziging van [datum]\". De instellingen van vandaag (budget, biedstrategie, status) zijn daardoor NIET de stand van de analysemaand; lees ze niet als de stand van toen.");
+    if (invoer.naMaandLezingAfgekapt) lines.push(`- Meer dan ${naMaand.length} wijzigingen; hieronder de nieuwste.`);
     lines.push(...blok(naMaand, max));
   }
   return lines.join("\n");

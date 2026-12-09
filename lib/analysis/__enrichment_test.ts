@@ -30,7 +30,7 @@ const kapotteDb = {
 /** Een database die werkt maar niets teruggeeft. */
 function legeDb(): SupabaseClient {
   const b: Record<string, unknown> = {};
-  for (const m of ["select", "eq", "neq", "gte", "lte", "lt", "gt", "in", "order", "limit", "not", "or", "is"]) {
+  for (const m of ["select", "eq", "neq", "gte", "lte", "lt", "gt", "in", "order", "limit", "range", "not", "or", "is"]) {
     b[m] = () => b;
   }
   b.maybeSingle = () => Promise.resolve({ data: null, error: null });

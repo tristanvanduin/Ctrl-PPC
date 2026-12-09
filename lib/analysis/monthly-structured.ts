@@ -33,7 +33,7 @@ import { gateUngroundedNumbers, gegrondeLijst, type GegrondeLijst } from "@/lib/
 import { isBedragKolom, leesCijfers, PERCENTAGE_METRIEK } from "@/lib/analysis/brondata-toets";
 import { zonderWeekclaim } from "@/lib/analysis/maand-segmenten";
 import { aanbevelingenMetLot, type StapAanbeveling, type StapAanbevelingOpties } from "@/lib/analysis/maand-aanbevelingen";
-import { lotRegelsPerStap, type ActieLot } from "@/lib/analysis/stapacties";
+import { lotRegelsPerStap, idVooraan, noemtId, zonderIdVooraan, type ActieLot } from "@/lib/analysis/stapacties";
 
 export type ActionPhase = "immediate" | "short_term" | "medium_term";
 
@@ -188,6 +188,11 @@ export interface MonthlyStructuredOutput {
   appendix_markdown: string;
   /** De berekende beurssectie (formatEditieFeitenRapport); alleen gezet als er een is. */
   editie_feiten_markdown?: string;
+  /**
+   * Het lot van elke stapactie in de eindlaag, met id, regel en reden (intern; de bijlage toont het in
+   * klanttaal zonder ids). Alleen gezet met de stapacties.
+   */
+  actie_loten?: ActieLot[];
 }
 
 export type FinalSopRoute = "validation" | "containment" | "recovery" | "controlled scale";
@@ -5146,6 +5151,43 @@ function applyContradictionPenaltiesToRecommendations(
   });
 }
 
+/**
+ * De stappen voor de oude opbouw (structured.recommendations en .tasks, in de app sop_recommendations
+ * en sop_tasks) met dezelfde regels als de eindlaag: een actie die de actiepoort weigert, staat ook
+ * daar niet; stappen zonder data leveren niets; en stap 13 telt met het id-protocol alleen de
+ * stapacties die hij koos, met hun eigen tekst en zonder het id ("[A10.1] ..."), zodat dezelfde
+ * actie er niet twee keer in staat (een keer met en een keer zonder voorvoegsel).
+ */
+export function stappenVoorOudeOpbouw(
+  parsedSteps: readonly ParsedStepOutput[],
+  opties: Pick<StapAanbevelingOpties, "stapactieLijst" | "keurActie"> & { stappenZonderData: readonly number[] }
+): ParsedStepOutput[] {
+  const zonderData = new Set(opties.stappenZonderData);
+  const perId = new Map((opties.stapactieLijst ?? []).map((a) => [a.id, a] as const));
+  const stap13 = parsedSteps.find((st) => st.stepNumber === 13);
+  const protocol = perId.size > 0 && !!stap13 && stap13.actions.some((a) => noemtId(a.actie));
+  const gekozenTeksten = new Set<string>();
+  const door = (a: ParsedStepOutput["actions"][number]): boolean =>
+    opties.keurActie?.({ handeling: a.actie, campagne: a.campagne, impact: a.verwachte_impact })?.uitkomst !== "weg";
+  const stappen = parsedSteps.filter((st) => !zonderData.has(st.stepNumber)).map((st) => {
+    if (st.stepNumber !== 13) return st;
+    const acties = protocol
+      ? st.actions.flatMap((a) => {
+          const id = idVooraan(a.actie);
+          const gekozen = id ? perId.get(id) : undefined;
+          if (!gekozen) return [];
+          gekozenTeksten.add(gekozen.actie);
+          return [{ ...a, actie: gekozen.actie, campagne: gekozen.campagne ?? a.campagne, verwachte_impact: gekozen.verwachte_impact || a.verwachte_impact }];
+        })
+      : st.actions.map((a) => ({ ...a, actie: zonderIdVooraan(a.actie) }));
+    return { ...st, actions: acties };
+  });
+  return stappen.map((st) => ({
+    ...st,
+    actions: st.actions.filter((a) => door(a) && !(st.stepNumber !== 13 && gekozenTeksten.has(a.actie))),
+  }));
+}
+
 export function buildStructuredMonthlyOutput(opts: {
   parsedSteps: ParsedStepOutput[];
   findings: NormalizedFinding[];
@@ -5178,7 +5220,10 @@ export function buildStructuredMonthlyOutput(opts: {
   const canonicalMetricSnapshot = buildCanonicalMetricSnapshot(findings);
   const { threads } = createThreads(clusters);
 
-  const promotedRecommendations = buildRecommendationsFromStepActions(parsedSteps, clusters);
+  const promotedRecommendations = buildRecommendationsFromStepActions(
+    opts.stapacties ? stappenVoorOudeOpbouw(parsedSteps, opts.stapacties) : parsedSteps,
+    clusters
+  );
   const recommendations: ThreadRecommendation[] = [];
 
   if (promotedRecommendations.length > 0) {
@@ -5270,6 +5315,7 @@ export function buildStructuredMonthlyOutput(opts: {
     appendix_markdown: appendixMarkdown,
     // Alleen met inhoud: een leeg veld zou de opgeslagen JSON van elke klant zonder beurs veranderen.
     ...(editieFeitenMarkdown ? { editie_feiten_markdown: editieFeitenMarkdown } : {}),
+    ...(metLot ? { actie_loten: metLot.loten } : {}),
   };
   const consistencyErrors = validateStructuredOutputConsistency(output);
   if (consistencyErrors.length > 0) {

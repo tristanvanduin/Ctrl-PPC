@@ -2145,7 +2145,7 @@ const wijzigingSleutel = (e: ChangeEvent): string => `${e.changeDateTime}|${e.ch
 /**
  * Bladert door de wijzigingen. `haalPagina(tot)` geeft de rijen van het venster, nieuwste eerst,
  * met `tot` als bovengrens (inclusief) vanaf de tweede pagina. Puur op die functie getest
- * (lib/api/__wijzigingen_test.ts): de echte aanroep zit in getChangeHistoryVoorSync.
+ * (lib/analysis/__wijzigingen_test.ts): de echte aanroep zit in getChangeHistoryVoorSync.
  */
 export async function bladerWijzigingen(
   haalPagina: (tot: string | null) => Promise<ChangeEvent[]>,

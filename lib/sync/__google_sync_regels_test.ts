@@ -24,6 +24,15 @@ const bron = (pad: string) => readFileSync(new URL(`../../${pad}`, import.meta.u
 
 console.log("\nA2. Budget en benutting alleen voor de lopende maand");
 {
+  // Review fase A: ook in de lopende maand rekent de sync met het budget van vandaag. Halverwege de
+  // maand van 425 naar 65: kosten van 15 dagen op 425 tegen 65 per dag gaf weer een onmogelijke benutting.
+  const halverwege = budgetVoorMaand("2026-12-01", "2026-12-15", 15 * 425, 65);
+  check("benutting boven 1,5 in de lopende maand: onbekend (niet 6,5)", halverwege.budget_utilization === null && halverwege.daily_budget === 65, JSON.stringify(halverwege));
+  check("een gewone benutting blijft staan", budgetVoorMaand("2026-12-01", "2026-12-15", 15 * 60, 65).budget_utilization !== null);
+  const gelezen = zonderHistorischBudget([{ month: "2026-12-01", daily_budget: 65, budget_utilization: 6.54 }], "2026-12-15");
+  check("de lezer maakt een opgeslagen onmogelijke benutting van de lopende maand ook leeg", gelezen[0].budget_utilization === null && gelezen[0].daily_budget === 65);
+}
+{
   // De run van 8 december schreef voor november: dagbudget 65 (dat van december), benutting 3,80.
   const nov = budgetVoorMaand("2026-11-01", "2026-12-08", 7410.06, 65);
   check("afgesloten maand: dagbudget onbekend", nov.daily_budget === null);
@@ -104,8 +113,17 @@ console.log("\nA6. Invariant: zoektermen niet groter dan hun campagne");
   check("de set voor de filter", onbetrouwbareTermCampagnes(boven).has("100000000011|2026-11"));
   check("de melding noemt campagne en maand", /100000000011 in 2026-11/.test(beschrijfZoektermOverschrijding(boven[0])));
   const route = bron("app/api/analysis/monthly/route.ts");
-  check("de maandroute haalt die campagnemaanden uit de detectoren", /zoektermenBovenCampagne\(/.test(route) && /searchTerms: termRijen/.test(route) && /const rows = termRijen\.filter/.test(route));
+  check("de maandroute haalt die campagnemaanden uit de detectoren", /const \{ rijen: termRijen, overschrijdingen: termOverschrijdingen \} = zonderTermenBovenCampagne\(\s*termsRes\.data/.test(route) && /searchTerms: termRijen/.test(route) && /const rows = termRijen\.filter/.test(route));
   check("de sync zet een waarschuwing op de dataset", /termResultaat\.waarschuwingen = /.test(bron("lib/sync/orchestrator.ts")));
+}
+
+console.log("\nA2. De backfill vervangt de opgebouwde wijzigingsgeschiedenis niet");
+{
+  // Review fase A: scripts/backfill-google-ads.ts haalde nog 14 dagen met 200 rijen en VERVING
+  // ads_change_history; na een backfill was de geschiedenis van 30 dagen en meer weg.
+  const bf = bron("scripts/backfill-google-ads.ts");
+  check("de backfill haalt de wijzigingen zoals de sync", /getChangeHistoryVoorSync\(credentials, customerId\)/.test(bf) && !/\bgetChangeHistory\(/.test(bf));
+  check("de backfill vult aan (appendBatch), vervangt niet", /appendBatch\(supabase, "ads_change_history", chRows, "client_id,change_datetime,change_resource_name,change_type", clientId\)/.test(bf) && !/replaceBatch\(supabase, "ads_change_history"/.test(bf));
 }
 
 console.log(`\n${passed} geslaagd, ${failed} gefaald`);

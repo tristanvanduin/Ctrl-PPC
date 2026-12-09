@@ -42,6 +42,9 @@ const MEETPROBLEEM = /\b(?:tracking|meetfout|meetverstoring|meetverificatie|conv
 // Voorvoegsels: "biedaanpassing", "budgetverschuiving" en "opschalen" moeten ook tellen.
 const STUURT_OP_ROAS = /\b(?:roas|omzet|conversiewaarde|budget|bod\b|bied|tcpa|troas|schaal|opschal|verhoog|verplaats|verlaag)/i;
 
+// Dezelfde vorm als hasPlaceholderTask in monthly-structured.ts (de taak erft de handeling).
+const EVALUATIE_ZONDER_HANDELING = /^(?:evalueer|monitor|bekijk)\b|^controleer\s+(?:resultaten|performance|uitkomst)\b/i;
+
 export const MEETOBJECT = "Conversiemeting (primaire conversieacties en hun waarde)";
 
 function eersteZin(tekst: string): string {
@@ -243,9 +246,10 @@ export function aanbevelingenMetLot(stappen: readonly ParsedStepOutput[], opties
   };
 
   const bronnen: Bron[] = [];
+  // Het id-protocol geldt als stap 13 de lijst kreeg en er ook gebruik van maakte.
+  const protocol = !!lijst && !!stap13 && !zonderData.has(13) && stap13.actions.some((a) => noemtId(a.actie));
+  const gekozenDoorSynthese = new Set<string>();
   if (stap13 && !zonderData.has(13)) {
-    // Het id-protocol geldt als stap 13 de lijst kreeg en er ook gebruik van maakte.
-    const protocol = !!lijst && stap13.actions.some((a) => noemtId(a.actie));
     stap13.actions.forEach((a, i) => {
       const eigenId = `S13.${i + 1}`;
       if (!protocol) {
@@ -256,6 +260,7 @@ export function aanbevelingenMetLot(stappen: readonly ParsedStepOutput[], opties
       const gekozen = id ? perId.get(id) : undefined;
       if (gekozen) {
         lot(eigenId, 13, a.actie, a.campagne, `kiest ${gekozen.id}`);
+        gekozenDoorSynthese.add(gekozen.id);
         if (!bronnen.some((b) => b.id === gekozen.id)) bronnen.push({ id: gekozen.id, stap: gekozen.stap, actie: gekozen.actie, campagne: gekozen.campagne, verwachte_impact: gekozen.verwachte_impact });
       } else if (id) {
         lot(eigenId, 13, a.actie, a.campagne, `geweigerd: ${id} staat niet in de lijst van stapacties`);
@@ -301,6 +306,11 @@ export function aanbevelingenMetLot(stappen: readonly ParsedStepOutput[], opties
     const noteer = (tekst: string) => { if (b.id) lot(b.id, b.stap, b.actie, b.campagne, tekst); };
     if (!handeling) { noteer("geen handeling"); continue; }
     if (SYNC_ACTIE.test(handeling)) { noteer("geen advies: een datagat van ons (rapportage of sync)"); continue; }
+    // "Evalueer ad schedule en pacing ..." (A7.2 van de maandrun) is geen handeling. Werd zo'n actie een
+    // aanbeveling, dan begon haar taak met "Evalueer" en gooide de kwaliteitspoort van de eindlaag
+    // (hasPlaceholderTask in monthly-structured.ts) de hele run om: dat gebeurde zodra de poort een
+    // actie ervoor weigerde en de evaluatie doorschoof.
+    if (EVALUATIE_ZONDER_HANDELING.test(handeling)) { noteer("geen aanbeveling: een evaluatie zonder handeling"); continue; }
     if (opties.segmentAdvies && segmentactieToegestaan(handeling, opties.segmentAdvies) === false) {
       noteer("geweigerd: het segment haalt de drempel voor een apparaat- of uuradvies niet");
       continue;
@@ -333,7 +343,10 @@ export function aanbevelingenMetLot(stappen: readonly ParsedStepOutput[], opties
       beslisregel: beslisregelVoor(route, object, metriek),
       risico: risicoVoor(route),
     });
-    noteer(`aanbeveling ${uit.length}${poort?.uitkomst === "voorwaarde" ? ` (met voorwaarde: ${poort.voorwaarde ?? "herverdeling binnen hetzelfde budget"})` : ""}`);
+    // Met het id-protocol koos stap 13; een stapactie die hij niet koos en die de eindlaag toch opneemt
+    // (om aan het minimum te komen), staat daarom als aangevuld in het overzicht.
+    const aangevuld = protocol && b.id !== "" && !gekozenDoorSynthese.has(b.id) ? " (aangevuld, niet gekozen door de synthese)" : "";
+    noteer(`aanbeveling ${uit.length}${aangevuld}${poort?.uitkomst === "voorwaarde" ? ` (met voorwaarde: ${poort.voorwaarde ?? "herverdeling binnen hetzelfde budget"})` : ""}`);
   }
   return { aanbevelingen: uit, loten };
 }

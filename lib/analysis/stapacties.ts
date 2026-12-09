@@ -21,6 +21,7 @@
 //    of geweigerd met de reden (segmentdrempel, actiepoort, dubbel, geen object). Niets verdwijnt.
 
 import type { ParsedStepOutput } from "@/lib/analysis/monthly-structured";
+import type { PoortUitkomst } from "@/lib/analysis/actiepoort";
 
 export interface StapactieMetId {
   id: string;
@@ -73,13 +74,24 @@ export function nummerBevindingen(stappen: readonly ParsedStepOutput[], stappenZ
 }
 
 /** Het blok voor het bericht van stap 13. Leeg als er geen enkele stapactie is. */
-export function stapactieLijstVoorSynthese(acties: readonly StapactieMetId[], bevindingen: readonly BevindingMetId[]): string {
+export function stapactieLijstVoorSynthese(
+  acties: readonly StapactieMetId[],
+  bevindingen: readonly BevindingMetId[],
+  /** De actiepoort: een actie die hij weigert, staat erbij als niet kiesbaar, met de reden. */
+  keur?: (actie: { handeling: string; campagne: string | null; impact: string }) => PoortUitkomst
+): string {
   if (acties.length === 0) return "";
-  const regels = acties.map((a) => `- [${a.id}] stap ${a.stap}${a.campagne ? `, campagne ${a.campagne}` : ""}: ${a.actie}`);
+  const regels = acties.map((a) => {
+    const oordeel = keur?.({ handeling: a.actie, campagne: a.campagne, impact: a.verwachte_impact });
+    const noot = oordeel?.uitkomst === "weg"
+      ? ` (NIET KIESBAAR: ${oordeel.reden ?? "past niet bij de biedstrategie"})`
+      : oordeel?.uitkomst === "voorwaarde" && oordeel.voorwaarde ? ` (alleen met voorwaarde: ${oordeel.voorwaarde})` : "";
+    return `- [${a.id}] stap ${a.stap}${a.campagne ? `, campagne ${a.campagne}` : ""}: ${a.actie}${noot}`;
+  });
   const bev = bevindingen.map((b) => `- [${b.id}] stap ${b.stap}: ${b.tekst}`);
   return [
     "## Alle stapacties (kies hieruit, met id)",
-    "Kies de acties voor de sprint uit deze lijst. Zet bij elke gekozen actie het id als eerste tekst van het veld \"actie\", bijvoorbeeld \"[A10.1] ...\". De code neemt de tekst, de campagne en de bronstap van die stapactie letterlijk over; wat je na het id schrijft, telt niet als nieuwe handeling. Een id dat niet in deze lijst staat, wordt geweigerd, en een actie zonder id wordt geen aanbeveling. Je mag de volgorde bepalen en je keuze in het verhaal motiveren.",
+    "Kies de acties voor de sprint uit deze lijst. Een actie met NIET KIESBAAR weigert de code (de biedstrategie van de campagne past hem niet toe); kies die niet. Zet bij elke gekozen actie het id als eerste tekst van het veld \"actie\", bijvoorbeeld \"[A10.1] ...\". De code neemt de tekst, de campagne en de bronstap van die stapactie letterlijk over; wat je na het id schrijft, telt niet als nieuwe handeling. Een id dat niet in deze lijst staat, wordt geweigerd, en een actie zonder id wordt geen aanbeveling. Je mag de volgorde bepalen en je keuze in het verhaal motiveren.",
     "",
     ...regels,
     ...(bev.length > 0 ? ["", "## Bevindingen per stap (context, met id)", ...bev] : []),
@@ -90,6 +102,11 @@ export function stapactieLijstVoorSynthese(acties: readonly StapactieMetId[], be
 export function idVooraan(actie: string): string | null {
   const m = actie.match(ID_VOORAAN);
   return m ? m[1].toUpperCase() : null;
+}
+
+/** De actie zonder het id vooraan ("[A10.1] Verlaag ..." -> "Verlaag ..."). */
+export function zonderIdVooraan(actie: string): string {
+  return actie.replace(ID_VOORAAN, "").trim();
 }
 
 /** Of de tekst ergens een id in de vorm A<stap>.<n> noemt (ook als het niet vooraan staat). */
@@ -106,12 +123,40 @@ export interface ActieLot {
   lot: string;
 }
 
-/** Het overzicht als losse regels per stap, voor de bijlage (buildAppendixMarkdown). */
+/**
+ * Het lot in klanttaal, voor de bijlage van het rapport. Het lot zelf (met regel-id, "actiepoort",
+ * "eindlaag", "S13.1 kiest A10.1") is de werking van de pijplijn; die blijft in actie_loten van de
+ * gestructureerde uitvoer, niet in het rapport voor de klant.
+ */
+export function klantLot(lot: string): string {
+  const aanbeveling = lot.match(/^aanbeveling (\d+)(.*)$/);
+  if (aanbeveling) {
+    const extra = [/met voorwaarde/.test(aanbeveling[2]) ? "met een voorwaarde" : "", /aangevuld/.test(aanbeveling[2]) ? "aangevuld" : ""].filter(Boolean);
+    return `aanbeveling ${aanbeveling[1]}${extra.length > 0 ? ` (${extra.join(", ")})` : ""}`;
+  }
+  const poort = lot.match(/^geweigerd door de actiepoort \([^)]*\):\s*(.*)$/);
+  if (poort) return `niet opgenomen: niet uitvoerbaar met de huidige biedstrategie${poort[1] ? ` (${poort[1].replace(/[.\s]+$/, "")})` : ""}`;
+  if (/^opgenomen in de meetcontrole/.test(lot)) return "opgenomen in de controle van de conversiemeting (aanbeveling 1)";
+  if (/^niet gekozen/.test(lot)) return "niet opgenomen: valt buiten de prioriteiten van deze maand";
+  if (/drempel voor een apparaat- of uuradvies/.test(lot)) return "niet opgenomen: te weinig data in dit segment voor een apparaat- of uuradvies";
+  if (/^dubbel/.test(lot)) return "niet opgenomen: staat al in een andere aanbeveling";
+  if (/geen concreet object/.test(lot)) return "niet opgenomen: noemt geen concrete campagne";
+  if (/datagat/.test(lot)) return "niet opgenomen: een punt voor de dataverwerking, geen advies";
+  if (/evaluatie zonder handeling/.test(lot)) return "niet opgenomen: een evaluatie, geen handeling";
+  return "niet opgenomen";
+}
+
+/**
+ * Het overzicht als losse regels per stap, voor de bijlage (buildAppendixMarkdown), in klanttaal en
+ * zonder ids. De loten van stap 13 (welke stapactie hij koos) zijn de werking van de pijplijn en
+ * staan er niet in; wat hij koos, staat bij de stapactie zelf als aanbeveling.
+ */
 export function lotRegelsPerStap(loten: readonly ActieLot[]): Map<number, string[]> {
   const uit = new Map<number, string[]>();
   for (const l of loten) {
+    if (l.stap === 13) continue;
     const regels = uit.get(l.stap) ?? [];
-    regels.push(`- [${l.id}] ${l.actie}${l.campagne ? ` (${l.campagne})` : ""}: ${l.lot}`);
+    regels.push(`- ${l.actie}${l.campagne ? ` (${l.campagne})` : ""}: ${klantLot(l.lot)}`);
     uit.set(l.stap, regels);
   }
   return uit;

@@ -32,7 +32,7 @@ import {
   getCampaignImpressionShareByMonth,
   getAdGroupPerformanceByMonth,
   getWastefulSearchTermsByMonth,
-  getChangeHistory,
+  getChangeHistoryVoorSync,
   getCampaignMetadata,
   getKeywordPerformanceByMonth,
   getSearchTermsByMonth,
@@ -46,7 +46,7 @@ import {
   getAdSchedulePerformance,
   type GoogleAdsCredentials,
 } from "../lib/api/google-ads";
-import { getDateRange13Months, wastefulPerTerm } from "../lib/sync/orchestrator";
+import { getDateRange13Months, wastefulPerTerm, appendBatch } from "../lib/sync/orchestrator";
 import { budgetVoorMaand } from "../lib/sync/budget-stand";
 import { schrijftabel } from "../lib/data-access/feitentabellen";
 import { credentialsUitOmgeving } from "../lib/tenancy/credentials";
@@ -260,7 +260,9 @@ async function backfillClient(
     getCampaignImpressionShareByMonth(credentials, customerId, startDate, endDate),
     getAdGroupPerformanceByMonth(credentials, customerId, startDate, endDate),
     getWastefulSearchTermsByMonth(credentials, customerId, startDate, endDate),
-    getChangeHistory(credentials, customerId),
+    // Hetzelfde venster en doorbladeren als de sync (30 dagen, tot 10.000 per pagina), niet de oude
+    // ophaal van 14 dagen met 200 rijen.
+    getChangeHistoryVoorSync(credentials, customerId).then((r) => r.events),
     getCampaignMetadata(credentials, customerId),
     // Dimensional queries (all gracefully return [] on error)
     getKeywordPerformanceByMonth(credentials, customerId, startDate, endDate),
@@ -621,7 +623,8 @@ async function backfillClient(
     upsertBatch(supabase, "ads_campaign_impression_share", isRows, "client_id,campaign_id,month"),
     upsertBatch(supabase, "ads_adgroup_monthly", agRows, "client_id,ad_group_id,month"),
     replaceBatch(supabase, "ads_search_terms_wasteful", wastefulPerTerm(stRows), clientId),
-    replaceBatch(supabase, "ads_change_history", chRows, clientId),
+    // Aanvullen, niet vervangen: de opgebouwde geschiedenis van eerdere syncs blijft staan.
+    appendBatch(supabase, "ads_change_history", chRows, "client_id,change_datetime,change_resource_name,change_type", clientId),
     upsertBatch(supabase, "ads_campaign_metadata", metaRows, "client_id,campaign_id"),
     // Dimensional tables (deduped)
     upsertBatch(supabase, "ads_keyword_performance_monthly", kwRowsDeduped, "client_id,keyword_id,month"),

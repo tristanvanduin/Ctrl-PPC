@@ -3,7 +3,7 @@
  * Each layer fetches/computes enrichment data and formats it for AI consumption.
  */
 
-import { wijzigingenSectie, leesWijzigingenAfgekapt, type WijzigingRij } from "@/lib/analysis/wijzigingen";
+import { wijzigingenSectie, leesWijzigingenAfgekapt, laadWijzigingenVoorMaand } from "@/lib/analysis/wijzigingen";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { AccountType } from "../prompts/sop-prompts";
 import { addDays, today, analyseNu } from "./helpers";
@@ -636,27 +636,26 @@ export async function fetchEnhancedChangeHistory(
  * van de bron. Zie lib/analysis/wijzigingen.ts voor het waarom.
  */
 async function wijzigingenVoorMaand(supabase: SupabaseClient, clientId: string, periodEnd: string): Promise<string> {
-  const [{ data }, { data: oudste }, afgekapt] = await Promise.all([
-    supabase
-      .from("ads_change_history")
-      .select("change_datetime, change_type, campaign_name, old_value, new_value, resource_type")
-      .eq("client_id", clientId)
-      .gte("change_datetime", `${periodEnd.slice(0, 7)}-01`)
-      .lte("change_datetime", `${analyseNu().toISOString().slice(0, 10)}T23:59:59`)
-      .order("change_datetime", { ascending: false })
-      .limit(2000),
-    supabase
+  const [gelezen, { data: oudste }, afgekapt] = await Promise.all([
+    // Twee lezingen (de analysemaand en erna), elk doorgebladerd: een volle periode erna duwde de
+    // analysemaand anders uit één lezing met een plafond.
+    laadWijzigingenVoorMaand(supabase, clientId, periodEnd, analyseNu().toISOString().slice(0, 10)),
+    // In een async-functie: een fout bij het opbouwen van de query wordt een afwijzing die Promise.all
+    // afhandelt, geen synchrone throw terwijl de lezing hierboven al loopt (die werd dan onbehandeld).
+    (async () => supabase
       .from("ads_change_history")
       .select("change_datetime")
       .eq("client_id", clientId)
       .order("change_datetime", { ascending: true })
-      .limit(1),
+      .limit(1))(),
     leesWijzigingenAfgekapt(supabase, clientId),
   ]);
   return wijzigingenSectie({
-    rijen: (data ?? []) as WijzigingRij[],
+    rijen: [...gelezen.inMaand, ...gelezen.naMaand],
     periodEnd,
     afgekapt,
+    inMaandLezingAfgekapt: gelezen.inMaandAfgekapt,
+    naMaandLezingAfgekapt: gelezen.naMaandAfgekapt,
     oudsteBekend: ((oudste ?? [])[0] as { change_datetime?: string } | undefined)?.change_datetime ?? null,
   });
 }

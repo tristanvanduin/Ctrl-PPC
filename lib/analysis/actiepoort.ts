@@ -162,14 +162,22 @@ export function biedstrategieTabel(campagnes: readonly CampagneStrategie[], focu
 
 // ── Herkenning in de actietekst ─────────────────────────────────────────────
 
-const BOD = /\b(?:bod\w*|bied\w*|bid\w*|aanpassing\w*|adjust\w*)\b|[-+]\s?\d+\s?%/i;
+// Een bodaanpassing herkennen: een bod-woord, of een aanpassing/percentage in een actie die niet over
+// budget gaat. "Verhoog het dagbudget met +20%, nu de campagne op budget begrensd staat" is geen
+// bodaanpassing; zo weigerde de poort van fase A juist de budgetverhoging voor een campagne met 70,8%
+// verlies door budget, met de reden "locatieaanpassing" ('staat') of "schema" ('s avonds).
+const BOD_WOORD = /\b(?:bod|boden|bodaanpassing\w*|biedaanpassing\w*|bieding\w*|bid|bids|bid adjust\w*|adjust\w*)\b|\b(?:uur|dag|apparaat|device|locatie|regio|doelgroep|zoekwoord|cpc|mobiel\w*|desktop|tablet)-?(?:bod|bodaanpassing|biedaanpassing|bieding)\w*\b/i;
+const AANPASSING = /\b\w*aanpassing\w*\b|[-+]\s?\d+\s?%/i;
+const BUDGET = /\b\w*budget\w*\b/i;
 const APPARAAT = /\b(?:mobiel\w*|mobile|desktop|tablet\w*|apparaat\w*|device\w*)\b/i;
 const SCHEMA = /\b(?:(?:maandag|dinsdag|woensdag|donderdag|vrijdag|zaterdag|zondag|weekdag|weekend)\w*|\w*(?:avond|ochtend|middag|nacht)\w*|dagdeel\w*|uren|uurschema|advertentieschema|ad schedule)\b|\b\d{1,2}[:.]00\b/i;
-const LOCATIE = /\b(?:locatie\w*|regio\w*|staat|staten|stad|steden|postcode\w*|geo\w*)\b/i;
+const LOCATIE = /\b(?:locatie\w*|regio\w*|staten|stad|steden|postcode\w*|geo(?:grafisch\w*|targeting)?)\b/i;
 const DOELGROEP = /\b(?:doelgroep\w*|audience\w*|remarketinglijst\w*|klantenlijst\w*)\b/i;
 const MIN_HONDERD = /-\s?100\s?%|\buitsluit\w*|\bsluit\b[^.]*\buit\b|\bexclu\w*/i;
 const DOEL_ROAS = /\b(?:t-?roas|doel-?roas|target[- ]roas|roas-?doel)\b/i;
 const DOEL_CPA = /\b(?:t-?cpa|doel-?cpa|target[- ]cpa|cpa-?doel)\b/i;
+// Een doel instellen of naar een doelstrategie overschakelen (geen wijziging van een bestaand doel).
+const DOEL_INSTELLEN = /\b(?:schakel\w*|overschakel\w*|omschakel\w*|stap\w* over|switch\w*|migreer\w*|instell\w*)\b|\bover\s+(?:naar|op)\b|\bstel\b[^.;]*\bin\b|\bzet\b[^.;]*\bom\b|\b(?:van|naar)\s+(?:een\s+)?(?:doel-?(?:cpa|roas)|t-?(?:cpa|roas)|target[- ](?:cpa|roas))\b/i;
 const CPC_BOD = /\b(?:max(?:imale|imum)?\.?\s*cpc|cpc-?bod\w*|zoekwoordbod\w*|handmatig\w* bod\w*|bod per zoekwoord)\b/i;
 const VERLAGING = /\b(?:verlaag\w*|verminder\w*|negatie\w*|omlaag)\b|-\s?\d+\s?%/i;
 const BESPARING = /\bbespa\w*|\breductie\b|\bminder (?:spend|kosten|uitgaven)\b/i;
@@ -177,7 +185,8 @@ const OVERIGE = /\b(?:overige|alle|andere)\s+(?:search-?\s*)?campagnes\b/i;
 
 /** De soorten bodaanpassing in een actie (leeg: geen bodaanpassing). */
 export function aanpassingssoorten(tekst: string): Aanpassingssoort[] {
-  if (!BOD.test(tekst)) return [];
+  const isBod = BOD_WOORD.test(tekst) || (AANPASSING.test(tekst) && !BUDGET.test(tekst));
+  if (!isBod) return [];
   const uit: Aanpassingssoort[] = [];
   if (APPARAAT.test(tekst)) uit.push("apparaat");
   if (SCHEMA.test(tekst)) uit.push("schema");
@@ -197,25 +206,83 @@ export interface PoortUitkomst {
   doel?: string;
 }
 
+/** Een wijziging na de analysemaand die een actie op dezelfde campagne raakt (W-feit). */
+export interface WijzigingNa {
+  /** De laatste dag met zo'n wijziging (YYYY-MM-DD). */
+  datum: string;
+  /** De soorten, in gewone taal ("budget van 425 naar 65", "nieuwe advertentiegroep"). */
+  soorten: string[];
+}
+
 export interface ActiepoortContext {
   campagnes: readonly CampagneStrategie[];
   /**
-   * Campagnes die NA de analysemaand al gewijzigd zijn (naam in kleine letters -> laatste datum),
-   * uit ads_change_history. Een actie op zo'n campagne wordt "evalueer eerst": de maandrun van
-   * 8 december adviseerde wat de klant op 1 december zelf al had gedaan.
+   * Campagnes die NA de analysemaand al ingrijpend gewijzigd zijn (naam in kleine letters), uit
+   * ads_change_history. Een actie op zo'n campagne wordt "evalueer eerst": de maandrun van 8 december
+   * adviseerde wat de klant op 1 december zelf al had gedaan.
    */
-  gewijzigdNaPeriode?: ReadonlyMap<string, string>;
+  gewijzigdNaPeriode?: ReadonlyMap<string, WijzigingNa>;
 }
 
-/** De campagnes met een wijziging na de analysemaand, als kaart naam (klein) -> laatste datum. */
-export function gewijzigdNaPeriode(rijen: readonly Record<string, unknown>[], periodEnd: string): Map<string, string> {
+/** De resourcetypes die een W-feit kunnen zijn; de route filtert de query hierop. */
+export const W_FEIT_RESOURCES = ["CAMPAIGN", "CAMPAIGN_BUDGET", "AD_GROUP"] as const;
+
+const micros = (v: unknown): number | null => {
+  const m = String(v ?? "").match(/"amountMicros"\s*:\s*"?(\d+)/);
+  return m ? Number(m[1]) / 1_000_000 : null;
+};
+
+/**
+ * Of een rij uit ads_change_history een W-feit is (ontwerp fase 1, diagnoseWijzigingen): een nieuwe
+ * campagne, advertentiegroep of budget, een budgetwijziging van meer dan 20%, of een campagnewijziging
+ * van status, biedstrategie, doel of budgetkoppeling. Geeft de soort in gewone taal, of null.
+ *
+ * Een nieuwe uitsluiting, een zoekwoord of een advertentie is GEEN W-feit: in een beheerd account
+ * heeft vrijwel elke campagne binnen 30 dagen wel zo'n wijziging (de klant van de maandrun: 197
+ * AD_GROUP_CRITERION en 172 CAMPAIGN_CRITERION CREATE), en dan kreeg elke aanbeveling "evalueer eerst".
+ */
+export function wFeitSoort(r: Record<string, unknown>): string | null {
+  const resource = String(r.resource_type ?? "").toUpperCase();
+  const soort = String(r.change_type ?? "").toUpperCase();
+  const oud = String(r.old_value ?? "");
+  const nieuw = String(r.new_value ?? "");
+  if (soort === "CREATE") {
+    if (resource === "CAMPAIGN") return "nieuwe campagne";
+    if (resource === "AD_GROUP") return "nieuwe advertentiegroep";
+    if (resource === "CAMPAIGN_BUDGET") return "nieuw budget";
+    return null;
+  }
+  if (resource === "CAMPAIGN_BUDGET" && soort === "UPDATE") {
+    const van = micros(oud), naar = micros(nieuw);
+    if (van == null || naar == null) return "budgetwijziging";
+    if (van > 0 && Math.abs(naar - van) / van <= 0.2) return null;
+    return `budget van ${van} naar ${naar}`;
+  }
+  if (resource === "CAMPAIGN" && (soort === "UPDATE" || soort === "REMOVE")) {
+    const beide = `${oud} ${nieuw}`;
+    if (soort === "REMOVE") return "campagne verwijderd";
+    if (/"status"/.test(beide)) return "statuswijziging";
+    if (/bidding|target(?:Cpa|Roas|Spend|ImpressionShare)|maximize|manualCpc/i.test(beide)) return "biedstrategie of doel";
+    if (/campaignBudget/.test(beide)) return "ander budget gekoppeld";
+    return null;
+  }
+  return null;
+}
+
+/** De campagnes met een W-feit na de analysemaand, als kaart naam (klein) -> laatste datum en soorten. */
+export function gewijzigdNaPeriode(rijen: readonly Record<string, unknown>[], periodEnd: string): Map<string, WijzigingNa> {
   const eind = periodEnd.slice(0, 10);
-  const uit = new Map<string, string>();
+  const uit = new Map<string, WijzigingNa>();
   for (const r of rijen) {
     const dag = String(r.change_datetime ?? "").slice(0, 10);
     const naam = String(r.campaign_name ?? "").trim().toLowerCase();
     if (!naam || !dag || dag <= eind) continue;
-    if (!uit.has(naam) || dag > (uit.get(naam) ?? "")) uit.set(naam, dag);
+    const soort = wFeitSoort(r);
+    if (!soort) continue;
+    const bestaand = uit.get(naam) ?? { datum: dag, soorten: [] };
+    if (dag > bestaand.datum) bestaand.datum = dag;
+    if (!bestaand.soorten.includes(soort)) bestaand.soorten.push(soort);
+    uit.set(naam, bestaand);
   }
   return uit;
 }
@@ -242,20 +309,28 @@ export function keurActie(actie: { handeling: string; campagne?: string | null; 
   const actief = ctx.campagnes.filter((x) => x.actief);
   const voorwaarden: string[] = [];
 
-  // 1. Een doel dat de campagne (of het account) niet heeft.
-  if (DOEL_ROAS.test(tekst)) {
-    const kan = (x: CampagneStrategie) => x.strategie === "doel_roas" || x.strategie === "max_conversiewaarde";
-    if (c ? !kan(c) : actief.length > 0 && !actief.some(kan)) {
-      return { uitkomst: "weg", regel: "doel_bestaat_niet", reden: c ? `${c.naam} biedt op ${STRATEGIE_NL[c.strategie]} en heeft geen doel-ROAS.` : "Geen enkele actieve campagne heeft een doel-ROAS." };
+  // 1. Een doel dat de campagne (of het account) niet heeft. "Wijzig het doel" (verhoog of verlaag de
+  //    doel-CPA/ROAS) kan alleen waar het doel bestaat; "stel een doel in" of "schakel over naar
+  //    Doel-..." is een strategiewissel en mag altijd (de foutenlijst mist die juist: #39, #91).
+  const wissel = DOEL_INSTELLEN.test(tekst);
+  let strategiewissel = false;
+  for (const [patroon, eigen, optioneel, label] of [
+    [DOEL_ROAS, "doel_roas", "max_conversiewaarde", "doel-ROAS"],
+    [DOEL_CPA, "doel_cpa", "max_conversies", "doel-CPA"],
+  ] as const) {
+    if (!patroon.test(tekst)) continue;
+    const kan = (x: CampagneStrategie) => x.strategie === eigen || x.strategie === optioneel;
+    if (wissel && !(c && c.strategie === eigen)) {
+      strategiewissel = true;
+      continue;
     }
-    if (c?.strategie === "max_conversiewaarde") voorwaarden.push(`Alleen als ${c.naam} een doel-ROAS heeft ingesteld (Max. conversiewaarde; het doel staat niet in de data).`);
+    if (c ? !kan(c) : actief.length > 0 && !actief.some(kan)) {
+      return { uitkomst: "weg", regel: "doel_bestaat_niet", reden: c ? `${c.naam} biedt op ${STRATEGIE_NL[c.strategie]} en heeft geen ${label}.` : `Geen enkele actieve campagne heeft een ${label}.` };
+    }
+    if (c?.strategie === optioneel) voorwaarden.push(`Alleen als ${c.naam} een ${label} heeft ingesteld (${STRATEGIE_NL[optioneel]}; het doel staat niet in de data).`);
   }
-  if (DOEL_CPA.test(tekst)) {
-    const kan = (x: CampagneStrategie) => x.strategie === "doel_cpa" || x.strategie === "max_conversies";
-    if (c ? !kan(c) : actief.length > 0 && !actief.some(kan)) {
-      return { uitkomst: "weg", regel: "doel_bestaat_niet", reden: c ? `${c.naam} biedt op ${STRATEGIE_NL[c.strategie]} en heeft geen doel-CPA.` : "Geen enkele actieve campagne heeft een doel-CPA." };
-    }
-    if (c?.strategie === "max_conversies") voorwaarden.push(`Alleen als ${c.naam} een doel-CPA heeft ingesteld (Max. conversies; het doel staat niet in de data).`);
+  if (strategiewissel) {
+    voorwaarden.push(`Een nieuwe biedstrategie of een nieuw doel${c ? ` op ${c.naam}` : ""} begint met een leerperiode: beoordeel het effect niet in de eerste weken en wijzig in die tijd niets anders aan de campagne.`);
   }
 
   // 2. Een CPC-bod bij slim bieden: de strategie bepaalt het bod per veiling.
@@ -300,11 +375,11 @@ export function keurActie(actie: { handeling: string; campagne?: string | null; 
   // 5. Al gewijzigd na de analysemaand: eerst het effect daarvan evalueren, niet opnieuw adviseren.
   const gewijzigd = c ? ctx.gewijzigdNaPeriode?.get(c.naam.toLowerCase()) : undefined;
   if (c && gewijzigd) {
-    voorwaarden.unshift(`${c.naam} is op ${gewijzigd} al gewijzigd, na de analysemaand: evalueer eerst het effect van die wijziging en voer deze actie alleen uit als die wijziging het niet oplost.`);
+    voorwaarden.unshift(`${c.naam} is na de analysemaand al gewijzigd (${gewijzigd.soorten.slice(0, 3).join(", ")}; laatst op ${gewijzigd.datum}): evalueer eerst het effect van die wijziging en voer deze actie alleen uit als die wijziging het niet oplost.`);
   }
 
   if (voorwaarden.length > 0 || doel) {
-    return { uitkomst: "voorwaarde", regel: doel ? "besparing_bij_budgetgrens" : gewijzigd ? "evalueer_niet_opnieuw_adviseren" : "strategie_voorwaarde", voorwaarde: voorwaarden.join(" ") || undefined, doel };
+    return { uitkomst: "voorwaarde", regel: doel ? "besparing_bij_budgetgrens" : gewijzigd ? "evalueer_niet_opnieuw_adviseren" : strategiewissel ? "strategiewissel_leerperiode" : "strategie_voorwaarde", voorwaarde: voorwaarden.join(" ") || undefined, doel };
   }
   return { uitkomst: "door" };
 }

@@ -1,7 +1,9 @@
 // Verificatie van F3 4c (logformat-skeleton-checks / AC-08) met de ECHTE validateStepOutput en de
 // ECHTE LOG_FORMAT_SKELETONS uit step-validator.ts. Draaien: npx tsx lib/analysis/__ac08_test.ts
 
+import { readFileSync } from "node:fs";
 import { validateStepOutput, LOG_FORMAT_SKELETONS, TIJDSCLAIM_WAARSCHUWING, tijdsclaimsZonderBron } from "./step-validator";
+import { shouldRepairStep, countHeavyWarnings } from "../../app/api/analysis/monthly/route";
 import { SOP_LOG_FORMATS } from "../prompts/monthly-v2";
 import type { StepOutput, Finding } from "../schema/analysis-schema";
 
@@ -125,6 +127,27 @@ console.log("\n7. A5: de logformats van Google eisen geen week, venster, trend c
     }
     void t;
   }
+}
+
+console.log("\n8. De voorgeschreven uitwegen tellen niet als afwijking, en AC-08 is geen zware waarschuwing (#50, #58)");
+{
+  // Review fase A: stap 9 met een conforme doelgroepregel en de twee uitwegen die het format zelf
+  // voorschrijft gaf "AC-08 (1/3 conform)"; met "Verwacht 3 findings" erbij volgde een betaalde
+  // herstelronde die naar de skeletfrase duwde, ook bij één land.
+  const stap9 = [
+    "All visitors presteert ondergemiddeld afgelopen maand, waarbij CPA en ROAS 18% hoger en 22% lager liggen dan het gemiddelde - de doelgroeptabel dekt 64% van de kosten van Alfa TOF in 2026-11",
+    "Eén land in de data; geen geografische vergelijking.",
+    "Oorzaak onbekend: de CPA van Bravo BOF steeg van 300 naar 356; geen wijziging in de geschiedenis.",
+  ];
+  const v = validateStepOutput(9, makeStep(stap9));
+  check("stap 9 met de uitwegen: geen AC-08", !hasAC08(v.warnings), v.warnings.filter((w) => w.startsWith("AC-08")).join(" | "));
+  const vrij = validateStepOutput(9, makeStep([stap9[0], free, free]));
+  check("(vrije tekst zonder uitweg blijft AC-08)", hasAC08(vrij.warnings));
+  const route = readFileSync(new URL("../../app/api/analysis/monthly/route.ts", import.meta.url).pathname, "utf8");
+  const zwaar = route.slice(route.indexOf("const HEAVY_WARNING_MATCHERS"), route.indexOf("export function countHeavyWarnings"));
+  check("AC-08 staat niet bij de zware waarschuwingen", zwaar.length > 0 && !/^\s*"AC-08",/m.test(zwaar));
+  const metVerwacht = { stepNumber: 9, valid: true, errors: [], warnings: ["AC-08: log_entries volgen het SOP-logformat onvoldoende (1/3 conform)", "Verwacht 3 findings, kreeg 1"] };
+  check("AC-08 plus 'Verwacht 3 findings' geeft geen herstelronde", countHeavyWarnings(metVerwacht as never) === 1 && !shouldRepairStep(metVerwacht as never, false));
 }
 
 console.log("\nRESULTAAT: " + passed + " geslaagd, " + failed + " gefaald\n");

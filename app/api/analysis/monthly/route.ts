@@ -111,10 +111,10 @@ import { buildGeheugenMetTaken } from "@/lib/analysis/geheugen-grounding";
 import { buildGoogleSignalsSection, type CampaignIsRow, type CampaignMonthlyRow, type KeywordMonthlyRow, type ChangeHistoryRow, type ScheduleRow, type NetworkMonthlyRow, type DeviceMonthlyRow, type SearchTermMonthlyLite, type NegativeKeywordRow } from "@/lib/analysis/signal-section";
 import { today, analyseNu } from "@/lib/reporting-date";
 import { zonderHistorischBudget } from "@/lib/sync/budget-stand";
-import { campagneStrategieen, biedstrategieTabel, keurActie, gewijzigdNaPeriode } from "@/lib/analysis/actiepoort";
+import { campagneStrategieen, biedstrategieTabel, keurActie, gewijzigdNaPeriode, W_FEIT_RESOURCES } from "@/lib/analysis/actiepoort";
 import { nummerStapacties, nummerBevindingen, stapactieLijstVoorSynthese } from "@/lib/analysis/stapacties";
 import { doelgroepDekking, doelgroepDekkingSectie, doelgroepRijenMetNaam } from "@/lib/analysis/doelgroep-dekking";
-import { zoektermenBovenCampagne, onbetrouwbareTermCampagnes, type TermCampagneRij } from "@/lib/sync/invarianten";
+import { zonderTermenBovenCampagne } from "@/lib/sync/invarianten";
 import { actieveTerugtest } from "@/lib/terugtest/actief";
 import { leesPeildatum, leesMaxEuro, terugtestWeigering } from "@/lib/terugtest/peildatum";
 import { vereisTerugtestToegang } from "@/lib/terugtest/toegang";
@@ -123,7 +123,7 @@ import { toPromptTable } from "@/lib/analysis/prompt-table";
 // Maandkwaliteit (maandrun Meubelvoorbeeld.com, 8 december 2026): reeks en jaar op jaar uit de
 // maandtabellen, voorberekende segmenten en rangordes, aanbevelingen uit de stapacties, keuring.
 import { analyseerMaandreeks, campagnetypeYoy, formatMaandreeksSectie, zoekImpressiesYoyFractie, type MaandbronRij } from "@/lib/analysis/maandreeks";
-import { verspillendeTermenInFocusmaand, termenZonderConversies, rangordeRegel, zoektermTabel, zoekwoordenGeaggregeerd, zoekwoordTabel, matchtypeVergelijking, schemaSamenvatting, formatSchemaSectie, apparaatDrempelSectie, apparatenMetAdvies, schemaBlokkenMetAdvies, laadZoektermenMaanden, GEEN_WEEKDATA_INSTRUCTIE } from "@/lib/analysis/maand-segmenten";
+import { verspillendeTermenInFocusmaand, campagnesPerTerm, termenZonderConversies, rangordeRegel, zoektermTabel, zoekwoordenGeaggregeerd, zoekwoordTabel, matchtypeVergelijking, schemaSamenvatting, formatSchemaSectie, apparaatDrempelSectie, apparatenMetAdvies, schemaBlokkenMetAdvies, laadZoektermenMaanden, GEEN_WEEKDATA_INSTRUCTIE } from "@/lib/analysis/maand-segmenten";
 import { stap6ZonderData, shoppingKostenInMaand, ontbrekendeDimensies, productOphalenMislukt, type Stap6Invoer } from "@/lib/analysis/maand-dekking";
 import { bouwSamenvatting, berekendBovenaan, nabewerkMaandrapport, keurMaandrapport, runTotalen } from "@/lib/analysis/maandrapport";
 import { momPerCampagne, kostenPerCampagneInMaand } from "@/lib/analysis/maand-logtoets";
@@ -442,7 +442,8 @@ const HEAVY_WARNING_MATCHERS = [
   "Wiskundige inconsistentie",
   "Verwacht 3 findings",
   "Narratief bevat geen concrete cijfers",
-  "AC-08",
+  // AC-08 (logformat) is sinds de review van fase A geen zware waarschuwing meer (#50): samen met
+  // "Verwacht 3 findings" gaf hij een betaalde herstelronde die naar de skeletfrase duwde.
   "Claim-consistentie",
   "Wereldkennis",
   // Gevonden op twee onafhankelijke live Meta/LinkedIn-runs (19 augustus 2026): "gedegradeerd of
@@ -2187,13 +2188,11 @@ export async function POST(request: NextRequest) {
     if (termsRes.afgekapt) logger.warn("[monthly] ads_search_terms_monthly afgekapt op het plafond; rangorde en volumes zijn onvolledig", { clientId });
     // Zoektermrijen die groter zijn dan hun campagne meten iets anders (maandrun 8 december: een term
     // met 131.104 vertoningen in een campagne met 4.845). Die campagnemaanden voeden geen detector.
-    const termOverschrijdingen = zoektermenBovenCampagne(
-      (termsRes.data ?? []) as unknown as TermCampagneRij[],
-      (campaignRes.data ?? []) as unknown as TermCampagneRij[],
+    const { rijen: termRijen, overschrijdingen: termOverschrijdingen } = zonderTermenBovenCampagne(
+      termsRes.data ?? [],
+      (campaignRes.data ?? []) as Record<string, unknown>[],
     );
-    const onbetrouwbareTermen = onbetrouwbareTermCampagnes(termOverschrijdingen);
     if (termOverschrijdingen.length > 0) logger.warn("[monthly] zoektermen boven hun campagne; die campagnemaanden tellen niet mee", { clientId, aantal: termOverschrijdingen.length });
-    const termRijen = (termsRes.data ?? []).filter((r) => !onbetrouwbareTermen.has(`${String(r.campaign_id ?? "")}|${String(r.month ?? "").slice(0, 7)}`));
     const volumeFor = (m: string): number | null => {
       const rows = termRijen.filter((r) => String(r.month ?? "").slice(0, 7) === m);
       return rows.length > 0 ? rows.reduce((acc, r) => acc + Number(r.impressions ?? 0), 0) : null;
@@ -2324,7 +2323,8 @@ export async function POST(request: NextRequest) {
     );
     const adgroupData = adgroupRes.data ?? [];
     const isData = isRijen;
-    const verspildeTermen = verspillendeTermenInFocusmaand(searchRes.data ?? [], analysisMonth);
+    // Met het aantal campagnes per term uit de maandtabel: de wasteful-tabel telt een term op over campagnes.
+    const verspildeTermen = verspillendeTermenInFocusmaand(searchRes.data ?? [], analysisMonth, campagnesPerTerm(termRijen, analysisMonth));
     const searchData = verspildeTermen as unknown as Record<string, unknown>[];
     const accountYoyData = accountYoyRes.data ?? [];
     const campaignYoyData = campaignYoyRes.data ?? [];
@@ -2418,17 +2418,21 @@ Verwacht deze maand: ${targetResult.monthlyExpected[lastCompleteMonth - 1]?.conv
         + (pausedCampaigns.length > 0 ? `\n\nBELANGRIJK: ${pausedCampaigns.length} campagne(s) zijn GEPAUZEERD of VERWIJDERD: ${pausedCampaigns.map((c: Record<string, unknown>) => c.campaign_name).join(", ")}. Doe GEEN aanbevelingen voor gepauzeerde/verwijderde campagnes. Vermeld ze alleen als historische context.` : "")
       : "";
 
-    // De biedstrategie per actieve campagne voor de stappen die bied- en budgetadvies geven (9, 10, 12,
-    // 13), en de actiepoort op hun acties (lib/analysis/actiepoort.ts). ~1k tokens per stap.
+    // De biedstrategie per actieve campagne voor de stappen die bied- en budgetadvies geven (7B, 9, 10,
+    // 12, 13), en de actiepoort op hun acties (lib/analysis/actiepoort.ts). ~1k tokens per stap.
     const strategieen = campagneStrategieen(campaignMetaData as Record<string, unknown>[], isData as Record<string, unknown>[], analysisMonth);
     // Campagnes die na de analysemaand al gewijzigd zijn: een actie daarop wordt "evalueer eerst".
+    // Alleen de resources die een W-feit kunnen zijn (nieuwe campagne/groep/budget, budget > 20%,
+    // status, strategie of doel): een nieuwe uitsluiting is geen reden voor "evalueer eerst", en zo
+    // blijft de lezing ruim onder het plafond van PostgREST.
     const wijzigingenNaRes = await supabase
       .from("ads_change_history")
-      .select("change_datetime, campaign_name")
+      .select("change_datetime, campaign_name, resource_type, change_type, old_value, new_value")
       .eq("client_id", clientId)
+      .in("resource_type", [...W_FEIT_RESOURCES])
       .gt("change_datetime", `${periodEnd}T23:59:59`)
       .order("change_datetime", { ascending: false })
-      .limit(5000);
+      .limit(1000);
     const campagnesGewijzigdNa = gewijzigdNaPeriode((wijzigingenNaRes.data ?? []) as Record<string, unknown>[], periodEnd);
     const strategieTabel = biedstrategieTabel(strategieen, analysisMonth, valuta);
 
@@ -3102,7 +3106,7 @@ ${toPromptTable({
 \`\`\`
 
 ## Search Term actie-set
-${actionTermsTabel}
+${actionTermsTabel}${strategieTabel}
 
 ## Data beschikbaarheid voor deze stap
 ${stepAvailabilityByStep.get(7)?.promptNote || "Geen extra data-opmerking."}
@@ -3597,7 +3601,8 @@ ${buildStep12AvailabilityInstruction(stepAvailabilityByStep.get(12))}${strategie
     // letterlijk over (lib/analysis/stapacties.ts, maand-aanbevelingen.ts).
     const stappenZonderDataVoorSynthese = steps.filter((step) => step.model === "runtime-fallback").map((step) => step.stepNumber);
     const stapactieLijst = nummerStapacties(parsedSteps, stappenZonderDataVoorSynthese);
-    const stapactieBlok = stapactieLijstVoorSynthese(stapactieLijst, nummerBevindingen(parsedSteps, stappenZonderDataVoorSynthese));
+    // Met het oordeel van de actiepoort per actie: stap 13 hoeft niet zelf af te leiden wat de code weigert.
+    const stapactieBlok = stapactieLijstVoorSynthese(stapactieLijst, nummerBevindingen(parsedSteps, stappenZonderDataVoorSynthese), (actie) => keurActie(actie, { campagnes: strategieen, gewijzigdNaPeriode: campagnesGewijzigdNa }));
     const conclusion = await runStep({
       ...shared,
       // De synthese over alle stapconclusies: meerstaps redeneren, de acties waarop het bureau
