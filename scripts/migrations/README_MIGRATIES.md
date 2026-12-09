@@ -129,6 +129,14 @@ registreert elke toegepaste migratie met checksum in schema_migrations.
   de nullable kolom `context` (jsonb) toe aan second_opinion_runs: venster, bronstatus en volledigheid van een run.
   Zonder 128 slaat de route de run op zonder context (tweede update), en mist alleen een later opnieuw gemaakte
   PDF de vensterregel. Draaien pas met akkoord van de eigenaar; terugdraaien staat in de kop.
+- 129 klantfeiten: NIET GEDRAAID (klaargezet 9 december 2026, blok C-d van de maandanalyse; bouwen akkoord, draaien pas na
+  review met een apart akkoord van de eigenaar, overzicht gouden standaard hoofdstuk 8b). Eén tabel klantfeiten: per klant
+  feiten die niet in de data staan (verkoopkanaal, status van conversieacties, meetinstelling, marge, doel, verboden en
+  uitgestelde acties, opmerking), met bron, zekerheid en geldigheid; een nieuwe waarde sluit de oude af (geldig_tot). RLS:
+  lezen volgens de klantgrens (app_zichtbare_klanten), schrijven alleen de service-role (scripts/klantfeiten/zet-feiten.ts).
+  Zonder 129 leest de maandanalyse een lege lijst (logregel) en werkt hij zoals vóór de klantfeiten. Privacy: 2.1, 2.3 en 7
+  in beide talen. Volgorde met de deploy: geen (zonder code blijft de tabel ongelezen). Na het draaien: schemafoto verversen
+  en klantfeiten uit KLAARGEZET in scripts/check-datagrond.mjs halen.
 - 133 uitsluitingen_inventaris: NIET GEDRAAID (klaargezet 9 december 2026, blok C4 van de maandanalyse). Eén leesfunctie
   (alleen service_role) die de uitsluitingen van de actieve campagnes telt: per niveau en matchtype, uniek, lijsten, dubbel
   met een lijst en conflicten met eigen zoekwoorden (na te kijken). Zonder 133 telt de maandroute alleen per niveau en

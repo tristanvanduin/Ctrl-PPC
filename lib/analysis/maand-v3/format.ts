@@ -44,7 +44,7 @@
 
 import { MAX_SAMENVATTING_REGELS } from "@/lib/analysis/maandrapport";
 import { MEETOBJECT } from "@/lib/analysis/maand-aanbevelingen";
-import { verbodenActie } from "@/lib/analysis/actiepoort";
+import { afspraakVoor, verbodenActie, zodraAfspraak } from "@/lib/analysis/actiepoort";
 import type { FinalSopRecommendation } from "@/lib/analysis/monthly-structured";
 import { vulVerwijzingenIn } from "./feit-render";
 import type { FeitenBlad } from "./feitenblad";
@@ -180,6 +180,9 @@ export function kiesActies(opts: {
   const geweigerd: GeweigerdeActie[] = [];
   const metingRood = opts.diagnoses.some((d) => d.detector === "meting" && d.uitkomst === "rood");
   const verboden = new Set(opts.diagnoses.flatMap((d) => d.gevolgen.verboden));
+  // Klantfeiten: de afspraken met de klant (diagnose "afspraken"). Een verboden ingreep gaat weg, een uitgestelde
+  // komt alleen met "zodra ..." in de tabel.
+  const afspraken = opts.diagnoses.flatMap((d) => d.afspraken ?? []);
   // A-13: campagnes met budgetverlies maar zonder kans om op te schalen (de diagnose "geen kans").
   const geenKans = opts.diagnoses.filter((d) => d.detector === "budget" && d.regel === "A-13" && d.uitkomst === "groen").flatMap((d) => d.campagnes ?? []);
   const geenRoas = metingRood || verboden.has("geen_roas_advies") || verboden.has("geen_roas_als_rendement");
@@ -187,7 +190,7 @@ export function kiesActies(opts: {
   for (const a of opts.aanbevelingen) {
     const weg = (reden: string) => lot.push(`"${kort(a.handeling, 80)}" (${a.object}): weg, ${reden}`);
     // C10: een verboden actie, ook als ze niet door de actiepoort van de stapacties ging (oude opbouw).
-    const verbod = verbodenActie(a.handeling, { metingRood });
+    const verbod = verbodenActie(a.handeling, { metingRood, afspraken, object: a.object });
     if (verbod) { weg(`verboden actie (${verbod.regel})`); geweigerd.push({ actie: a.handeling, object: a.object, regel: verbod.regel, reden: verbod.reden }); continue; }
     if (geenRoas && WAARDEBIEDEN.test(a.handeling)) { weg(metingRood ? "waardebieden terwijl de meting rood is (A-01)" : "waardebieden terwijl ROAS hier geen rendement is (L-01)"); continue; }
     // Het verbod zelf, niet alleen via de rode meting: een diagnose die het zet, wordt ook gehoord als de
@@ -221,7 +224,7 @@ export function kiesActies(opts: {
       waarom: d ? d.label : a.bronstap ? `Advies uit stap ${a.bronstap}; de onderbouwing staat in die stap (bijlage)` : "Advies uit de stappen; de onderbouwing staat in de bijlage",
       verwachtEffect: a.doel,
       risico: a.risico,
-      wanneer: k?.wanneer ?? eersteZin(a.voorwaarde),
+      wanneer: ((u) => (u?.uitkomst === "zodra" ? zodraAfspraak(u.afspraak) : k?.wanneer ?? eersteZin(a.voorwaarde)))(afspraakVoor(a.handeling, a.object, afspraken)),
       wie: a.object === MEETOBJECT || /conversiemeting/i.test(a.object) ? WIE_MET_KLANT : WIE_BUREAU,
       bron: a.bronstap ? `stap ${a.bronstap}${d ? `, ${d.id}` : ""}` : d ? d.id : "stapacties",
     });
@@ -438,6 +441,8 @@ const NIET_DOEN: Partial<Record<PoortRegelId, string>> = {
   // Twee regels, elk met een eigen reden die geen meting noemt: dit geldt ook bij een groene meting (review C-c, punt 2).
   geen_slim_bieden_zonder_volume: "Niet nu overstappen op slim bieden (Max. conversies, Doel-CPA, Doel-ROAS, maximale conversiewaarde): met minder dan dertig conversies per campagne per maand heeft het algoritme te weinig data (A-06).",
   geen_handmatig_verouderd: "Handmatige CPC niet afdoen als verouderd: met zo weinig conversies per campagne is handmatig bieden verdedigbaar (A-06, L-03).",
+  // C7 (8b): de band is afgeleid uit de gemiddelde productprijs en een marge, geen doel; binnen de band is "te hoog" niet waar.
+  geen_cpa_te_hoog_binnen_band: "De kosten per order niet \"te hoog\" noemen: ze liggen binnen de CPA-bandbreedte die uit de gemiddelde productprijs en de marge volgt (afgeleid, geen doel).",
 };
 
 /**
@@ -453,7 +458,12 @@ export function nietDoenRegels(diagnoses: readonly Diagnose[], geweigerd: readon
     gezien.add(sleutel);
     return true;
   });
+  // De afspraken met de klant (klantfeiten) staan er bij naam: wat verboden is, en wat pas "zodra" mag.
+  const afspraken = diagnoses.flatMap((d) => d.afspraken ?? []).map((a) => a.soort === "verboden"
+    ? `- Afspraak met de klant: "${a.campagne}" niet ${a.ingrepen.join(" of ")}${a.voorwaarde ? ` tot ${a.voorwaarde}` : ""}.`
+    : `- Afspraak met de klant: ${a.onderwerp ?? a.campagne} ${a.ingrepen.join(" of ")} pas zodra ${a.voorwaarde}, niet nu.`);
   return [
+    ...afspraken,
     ...(Object.keys(NIET_DOEN) as PoortRegelId[]).filter((r) => verboden.has(r)).map((r) => `- ${NIET_DOEN[r]}`),
     ...acties.slice(0, 5).map((g) => `- Voorgesteld, maar niet gedaan: "${kort(g.actie, 120)}"${g.object ? ` (${g.object})` : ""}. ${g.reden}`),
   ];

@@ -87,6 +87,12 @@ check("stap 1 en 13 krijgen de verliestabel (#40)", /const VERLIES_STAPPEN = new
 check("de diagnosepoort draait na de cijferpoort op elke modelstap, met het blad (C8: de bredere lens)", /const diag = pasDiagnosepoortToe\(uit\.stap, diagnoses, feitenblad\);/.test(src) && /return diag\.stap;/.test(src));
 // Blok C: de actiepoort kent de meting (C10), en het format krijgt de vaste vragen en de verboden acties (C9, C10).
 check("C10: de actiepoort krijgt overal de rode meting", (src.match(/keurActie\([^)]*metingRood: metingRoodVoorPoort \}\)/g) ?? []).length === 3 && !/keurActie\(actie, \{ campagnes: strategieen, gewijzigdNaPeriode: campagnesGewijzigdNa \}\)/.test(src));
+// Blok C-d: de klantfeiten (migratie 129) gaan op het blad en hun afspraken in elke aanroep van de actiepoort.
+check("C-d: de klantfeiten worden geladen en gaan op het feitenblad", /const klantfeitenRes = await leesKlantfeiten\(supabase, clientId, analyseNu\(\)/.test(src) && /klantfeiten: klantfeitenRes\.feiten,/.test(src)
+  && src.indexOf("leesKlantfeiten(supabase") < src.indexOf("const feitenblad = bouwFeitenblad("));
+check("C-d: de actiepoort krijgt overal de afspraken met de klant", (src.match(/keurActie\([^)]*afspraken: afsprakenVoorPoort, metingRood: metingRoodVoorPoort \}\)/g) ?? []).length === 3
+  && /const afsprakenVoorPoort = diagnoses\.flatMap\(\(d\) => d\.afspraken \?\? \[\]\);/.test(src));
+check("C-d: een doel van de klant in de klantfeiten telt als ingesteld doel", /\|\| klantfeitenRes\.feiten\.some\(\(f\) => f\.waarde\.soort === "doel"\)/.test(src));
 check("C9/C10: het format krijgt de vaste vragen en de geweigerde verboden acties", /vasteVragen: diagnoseUitslag\.klantvragen \?\? \[\], geweigerdeActies \}\)/.test(src) && /VERBODEN_ACTIEREGELS\.has\(p\.regel\)/.test(src));
 check("GO7: zonder ingesteld accounttype een aanname uit de data, niet stil E-commerce (ROAS)", /if \(!accounttypeIngesteld\) \{/.test(src) && /accountType = aanname/.test(src) && /onbekendDoelenBlok\(/.test(src));
 // Review B2: ingesteld is een doel of een primaire actie, niet "er is een rij"; conversieacties bekend als ze er staan.

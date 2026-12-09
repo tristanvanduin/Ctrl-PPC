@@ -66,11 +66,12 @@ export function afkappingBijLimiet(bron: string, rijen: readonly unknown[], limi
  * (C5): niet de 300 duurste die stap 6 krijgt. Bij een webshop met duizenden producten ging het aandeel met een
  * custom label anders over die 300, terwijl de basis "de Shopping-producten" beloofde en de grens van de helft
  * (bucketing ja of nee) erop besliste (review C-c, punt 6). Stopt hij op `max`, dan zegt `afgekapt` dat, en
- * krijgt het feit een basis die "de geladen rijen" noemt.
+ * krijgt het feit een basis die "de geladen rijen" noemt. Ook het product-id en de prijs (mc_price): de gemiddelde
+ * productprijs van C7 (8b, diagnose-feiten.ts) rekent over dezelfde rijen.
  */
 export async function laadProductLabels(supabase: SupabaseClient, clientId: string, van: string, tot: string, max = MAX_RIJEN_MAANDBRON * 2): Promise<{ data: Rij[]; afgekapt: boolean }> {
   const { rijen, afgekapt } = await alleRijen<Rij>(
-    (a, b) => supabase.from("google_ads_product_performance").select("id,date,campaign_name,cost,custom_label_0,custom_label_1,custom_label_2,custom_label_3,custom_label_4").eq("client_id", clientId).gte("date", van).lte("date", tot).order("date").order("id").range(a, b),
+    (a, b) => supabase.from("google_ads_product_performance").select("id,date,campaign_name,cost,product_item_id,mc_price,custom_label_0,custom_label_1,custom_label_2,custom_label_3,custom_label_4").eq("client_id", clientId).gte("date", van).lte("date", tot).order("date").order("id").range(a, b),
     "google_ads_product_performance",
     { max },
   );

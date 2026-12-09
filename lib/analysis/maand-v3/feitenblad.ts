@@ -76,6 +76,7 @@ import type { MaandreeksAnalyse, ReeksMetriek } from "@/lib/analysis/maandreeks"
 import type { UitsluitingenInventaris } from "@/lib/analysis/uitsluitingen-telling";
 import { DIAGNOSE_BASES, diagnoseFeitenUit } from "./diagnose-feiten";
 import type { Diagnose, Wijzigingsfeit } from "./diagnose-types";
+import { klantfeitTekst, sorteerKlantfeiten, type Klantfeit, type KlantfeitMetId } from "@/lib/memory/klantfeiten";
 
 /** "afgekapt": het feit komt uit een bron die op zijn limiet stopte (ontwerp 2.2). */
 export type FeitStatus = "afgekapt";
@@ -165,6 +166,12 @@ export interface FeitenBlad {
   diagnoses?: Diagnose[];
   /** Wijzigingen in het account als tekstfeit (W1..), uit ads_change_history. */
   wijzigingen?: Wijzigingsfeit[];
+  /**
+   * De klantfeiten (niveau klantfeit, KF1..; lib/memory/klantfeiten.ts, migratie 129): wat de specialist, de klant
+   * of de intake over het bedrijf vastlegde. Een tekstfeit zonder getal; {KF2} wordt ingevuld met `tekst`. Leeg:
+   * geen klantfeiten (of geen tabel).
+   */
+  klantfeiten: Array<KlantfeitMetId & { tekst: string }>;
 }
 
 export interface SpreidingOverzicht {
@@ -241,6 +248,11 @@ export interface FeitenInvoer {
   productLabels?: readonly Rij[];
   /** laadProductLabels stopte op zijn plafond: het labelfeit gaat over de geladen rijen (BASIS_LABEL_DEKKING_AFGEKAPT). */
   productLabelsAfgekapt?: boolean;
+  /**
+   * De geldige klantfeiten (leesKlantfeiten, lib/memory/klantfeiten.ts). Ze komen als KF1.. op het blad; een marge
+   * gaat in de CPA-band, een doel van de klant telt als ingesteld doel als client_targets er geen heeft.
+   */
+  klantfeiten?: readonly Klantfeit[];
 }
 
 const n = (v: unknown): number => {
@@ -635,7 +647,13 @@ export function maandTekst(maand: string): string {
 export function bouwFeitenblad(invoer: FeitenInvoer): FeitenBlad {
   const focus = invoer.focusMaand;
   const rijen = segmentRijenUit(invoer);
-  const extra = extraAccountFeiten(rijen, focus, invoer.doelen);
+  // De klantfeiten (KF1..) in vaste volgorde. Een doel van de klant telt als doel als client_targets er voor die
+  // metriek geen heeft (een ingesteld doel gaat voor); een marge gaat in de CPA-band (diagnose-feiten.ts).
+  const klantfeiten = sorteerKlantfeiten(invoer.klantfeiten ?? []).map((f, i) => ({ ...f, bladId: `KF${i + 1}`, tekst: klantfeitTekst(f) }));
+  const doelen: Record<string, number> = { ...(invoer.doelen ?? {}) };
+  for (const f of klantfeiten) if (f.waarde.soort === "doel" && !((doelen[f.waarde.metriek] ?? 0) > 0)) doelen[f.waarde.metriek] = f.waarde.waarde;
+  const marge = klantfeiten.find((f) => f.waarde.soort === "marge")?.waarde;
+  const extra = extraAccountFeiten(rijen, focus, doelen);
   const opgeslagen = [
     ...extra.feiten,
     ...verspildeTermFeiten(invoer.verspildeTermen ?? [], focus),
@@ -648,6 +666,7 @@ export function bouwFeitenblad(invoer: FeitenInvoer): FeitenBlad {
       focusMaand: focus, zoekwoorden: invoer.zoekwoorden, impressieAandeel: invoer.impressieAandeel, rijen,
       doelgroepen: invoer.doelgroepen, zoektermen: invoer.zoektermen, uitsluitingen: invoer.uitsluitingen,
       conversieactieMaanden: invoer.conversieactieMaanden, productLabels: invoer.productLabels, productLabelsAfgekapt: invoer.productLabelsAfgekapt,
+      margeKlant: marge?.soort === "marge" ? marge.fractie : null,
     }),
   ];
   const register = bouwFeitenregister({
@@ -739,6 +758,7 @@ export function bouwFeitenblad(invoer: FeitenInvoer): FeitenBlad {
     inconsistenties,
     afgekapt,
     ingevuld: new Map(),
+    klantfeiten,
     campagneTypes: new Map(rijen.filter((r) => r.niveau === "campagne" && r.type).map((r) => [r.naam, r.type as string] as const)),
   };
 }

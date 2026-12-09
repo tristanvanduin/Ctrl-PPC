@@ -258,3 +258,16 @@ export function lfBlokCInvoer(over: Partial<FeitenInvoer> = {}, opts: { conversi
     ...over,
   };
 }
+
+/**
+ * Productrijen met een prijs (google_ads_product_performance, zoals laadProductLabels ze laadt) voor de AOV van C7
+ * (8b: de gemiddelde productprijs). Eén rij per product in november, met kosten, in de Shopping-campagne van Kappa.
+ * De vorm zelf heeft geen productrijen: bij het account van de gouden standaard kwam de productsync leeg terug.
+ */
+export const lfProductPrijzen = (prijzen: readonly number[], opts: { maand?: string; kosten?: number; campagne?: string } = {}): R[] =>
+  prijzen.map((mc_price, i) => ({
+    date: `${opts.maand ?? "2026-11"}-15`, campaign_name: opts.campagne ?? SHOP_KAPPA, product_item_id: `sofa-${i + 1}`, mc_price, cost: opts.kosten ?? 40,
+  }));
+
+/** De prijzen van de vorm: gemiddeld 5.000 (de specialist: "AOV 5k+"). */
+export const LF_PRIJZEN = [4800, 5200, 5000, 6000, 4000, 5000];

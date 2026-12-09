@@ -63,6 +63,10 @@
 //     kostte (dezelfde statusfilter als de productvraag). Op 9 december gold dat voor acht accounts (~8 per
 //     nacht), tot de oorzaak gevonden is; de tien met alleen kosten van gepauzeerde of verwijderde
 //     Shopping-campagnes vragen niets (review C-c, punt 1).
+//   - De productprijzen (blok C-d, C7, lib/sync/productprijzen.ts): één verzoek (shopping_product) per account per
+//     sync, alleen als de productvraag rijen gaf waarvan er een zonder Merchant-prijs is. Op 9 december had geen
+//     account productrijen (0 per nacht); zodra de productsync rijen geeft hoogstens één per account met een
+//     actieve Shopping-campagne (~8 per nacht).
 //
 // NIET het dagquotum van het project, en dus geen reden om de nacht te stoppen (die klant faalt of is
 // partial zoals bij elke andere fout):

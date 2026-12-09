@@ -9,17 +9,20 @@
 // waarden, en gevolgen (verboden, verplichtingen, vragen, kandidaat-acties).
 
 import type { ActieLaag } from "./actielagen";
+import type { Afspraak } from "@/lib/memory/klantfeiten";
 
 /** De detectoren; elk heeft een regel uit voorwerk/expertregels.md. */
 /**
  * Blok C-b (detectoren-blok-c.ts): "structuur" (C1, versnippering over een lang venster), "overlap"
  * (C13, naam tegen inhoud), "remarketing" (C3, opbouw), "uitsluitingen" (C4, inventaris; een bijzaak,
- * nooit hoofddiagnose) en "orderwaarde" (C7, de CPA naast de geschatte orderwaarde).
+ * nooit hoofddiagnose) en "orderwaarde" (C7, de CPA naast de gemiddelde productprijs en de afgeleide band).
  */
 export type DetectorNaam = "accounttype" | "meting" | "breuk" | "seizoen" | "mix" | "aanbod" | "budget" | "wijzigingen" | "verlies" | "structuur" | "pmax"
   | "overlap" | "remarketing" | "uitsluitingen" | "orderwaarde"
   // Blok C-c (detectoren-blok-c-data.ts): S-01 productdata en de feed (C5), te weinig data voor slim bieden (C6b).
-  | "productdata" | "bieden";
+  | "productdata" | "bieden"
+  // Blok C-d: de afspraken met de klant uit de klantfeiten (migratie 129, lib/memory/klantfeiten.ts).
+  | "afspraken";
 
 export type DiagnoseUitkomst = "groen" | "oranje" | "rood" | "niet_beoordeeld";
 
@@ -59,7 +62,10 @@ export type PoortRegelId =
   // Blok C-c:
   | "geen_feedconclusie_zonder_productdata" // C5/S-01: geen "herstel de Merchant Center-koppeling" of "geen feed" zonder productrijen
   | "geen_handmatig_verouderd"          // C6b/A-06: "handmatige CPC is verouderd" is geen oordeel bij te weinig conversies
-  | "geen_slim_bieden_zonder_volume";   // C6b/A-06: geen overstap naar slim bieden (Max. conversies, Doel-CPA/ROAS) onder de lat
+  | "geen_slim_bieden_zonder_volume"    // C6b/A-06: geen overstap naar slim bieden (Max. conversies, Doel-CPA/ROAS) onder de lat
+  // Blok C-d:
+  | "geen_cpa_te_hoog_binnen_band"      // C7/8b: een CPA binnen (of onder) de afgeleide CPA-bandbreedte is nooit "te hoog"
+  | "afspraak_klant";                   // klantfeiten: een verboden actie niet voorstellen, een uitgestelde alleen met "zodra"
 
 /**
  * Een actie die de code voorstelt; het model en het format kiezen eruit (ontwerp sectie 8). De laag
@@ -114,6 +120,8 @@ export interface Diagnose {
   aanname?: string;
   /** Campagnes waar de diagnose over gaat (budget, aanbod, wijzigingen, verlies). */
   campagnes?: string[];
+  /** De afspraken met de klant (detector "afspraken"): de actiepoort en het format houden zich eraan. */
+  afspraken?: Afspraak[];
   gevolgen: {
     verboden: PoortRegelId[];
     verplicht: PoortRegelId[];

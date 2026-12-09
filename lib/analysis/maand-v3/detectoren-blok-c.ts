@@ -9,10 +9,12 @@
 // termen kregen, en las de CPA zonder de orderwaarde ("een CPA van 300 is acceptabel bij 5k"). Vijf
 // detectoren, elk met zijn regel uit de lessen (R-nummers) en de expertregels:
 //
-//   structuur      C1, R3, B-06  campagnes met minder dan dertig conversies over vijf volle maanden (niet
-//                                per maand: die grens vlagde bij de specialist elke campagne), en de
-//                                bundels met hetzelfde type en dezelfde strategie. Samenvoegen heeft risico
-//                                hoog en komt pas na de meting, de feed en de doelgroepen (R1, R2).
+//   structuur      C1, R3, B-06  MEERDERE campagnes onder de lat van slim bieden (dertig conversies per
+//                                campagne per maand, over vijf volle maanden; antwoord van de specialist en
+//                                8b), en de bundels met hetzelfde type en dezelfde strategie en minstens twee
+//                                campagnes onder de lat. Eén campagne onder de lat is geen versnippering.
+//                                Samenvoegen heeft risico hoog en komt pas na de meting, de feed en de
+//                                doelgroepen (R1, R2).
 //   overlap        C13, R18,     zoektermen in meer dan één Search-campagne, en de naam als claim: TOF en
 //                  B-05          BOF die dezelfde termen krijgen. Een observatie met een vraag; routeren
 //                                pas boven vijftien procent van de zoektermkosten; nooit een bedrag aan
@@ -23,8 +25,9 @@
 //   uitsluitingen  C4, R15, B-05 de inventaris: los tegenover lijsten, per matchtype, dubbel met een lijst
 //                                en conflicten met eigen zoekwoorden als "na te kijken". Ordenen in lijsten
 //                                is opruimwerk met laag risico: een bijzaak, nooit hoofddiagnose (R20).
-//   orderwaarde    C7, R7, R8    de geschatte orderwaarde uit de orderrijen en de CPA ertegen; een oordeel
-//                                alleen per order (A-03), nooit een doel (A-16).
+//   orderwaarde    C7, R7, R8    de gemiddelde productprijs (8b: AOV is de waarde per product, niet omzet per
+//                                conversie) en de afgeleide CPA-bandbreedte met een benoemde marge; een oordeel
+//                                alleen per order (A-03), nooit een doel (A-16), een doel van de klant gaat voor.
 //
 // Wat niet gesynct wordt, is ONBEKEND, niet goed en niet fout (GO7, V-01): de feedkoppeling van een
 // remarketingcampagne, de match rate, RLSA op Search, uniek en conflicten zonder migratie 133.
@@ -37,13 +40,14 @@ import { themaWoorden } from "@/lib/second-opinion/zoektermen";
 import { opsomming } from "@/lib/util/tekst";
 import { maandPlus } from "@/lib/eval/cijfercontrole";
 import {
-  BASIS_CPA_ORDERWAARDE, BASIS_DOELGROEP_AANDEEL, BASIS_ORDERWAARDE, BASIS_ORDERWAARDE_ONDERGRENS, BASIS_OVERLAP, BASIS_OVERLAP_TERMEN, BASIS_STRUCTUUR,
+  BASIS_AOV_OMZET, BASIS_AOV_PRODUCTEN, BASIS_AOV_PRODUCTPRIJS, BASIS_CPA_BAND_BOVEN, BASIS_CPA_BAND_ONDER, BASIS_DOELGROEP_AANDEEL, BASIS_MARGE_AANNAME,
+  BASIS_MARGE_KLANT, BASIS_OVERLAP, BASIS_OVERLAP_TERMEN, BASIS_STRUCTUUR,
   BASIS_UITSL_CONFLICT, BASIS_UITSL_DUBBEL, BASIS_UITSL_KOPPELINGEN, BASIS_UITSL_LIJSTEN, BASIS_UITSL_LOS, BASIS_UITSL_LOS_AANDEEL,
   BASIS_UITSL_UNIEK_LIJST, basisUitslLosMatch, structuurVenster,
 } from "./diagnose-feiten";
 import type { Diagnose, KandidaatActie } from "./diagnose-types";
 import { DREMPELS } from "./drempels";
-import { maandTekst, type BladFeit, type FeitenBlad } from "./feitenblad";
+import { BASIS_DOEL, maandTekst, type BladFeit, type FeitenBlad } from "./feitenblad";
 
 type Concept = Omit<Diagnose, "id">;
 
@@ -80,80 +84,119 @@ export interface StructuurOpties {
   piek: boolean;
 }
 
-interface StructuurLid { naam: string; conv: BladFeit; aandeel: BladFeit | null; type: string; strategie: Strategiesoort }
+/** Een campagne in het structuurvenster: conversies over het venster en gemiddeld per maand met kosten. */
+export interface VensterCampagne {
+  naam: string;
+  /** Het feit met de conversies over het venster (BASIS_STRUCTUUR). */
+  conv: BladFeit;
+  /** Gemiddeld per maand MET KOSTEN in het venster: een campagne die in augustus begon, telt over vier maanden. */
+  perMaand: number;
+  /** Het deel (%) van de kosten van het account over het venster. */
+  aandeelVenster: number;
+  /** Het kostenaandeel in de focusmaand (feit), als het op het blad staat. */
+  aandeel: BladFeit | null;
+  type: string;
+  strategie: Strategiesoort;
+}
 
 /**
- * C1 (R3, B-06 aangepast). Een campagne met minder dan DREMPELS.structuurMinConversies conversies over
- * het venster van DREMPELS.structuurVensterMaanden volle maanden heeft te weinig data. Ze telt mee als ze
- * het grootste deel van het venster draaide (DREMPELS.structuurMinMaandenMetKosten maanden met kosten, en
- * kosten in de focusmaand; diagnose-feiten.ts) en minstens DREMPELS.structuurMinAandeelKosten van de
- * kosten van het account OVER HET VENSTER droeg: een teruggeschroefde campagne telt dan nog mee, een
- * catch-campagne van centen nooit.
- *
- * Een BUNDEL (review C-b, punt 3) bestaat uit campagnes met te weinig data met hetzelfde type en dezelfde
- * biedstrategie, plus hooguit één PARTNER met genoeg data van hetzelfde merk of thema (de woorden van de
- * naam, themaWoorden). Bij Search en Demand Gen telt alleen een gedeeld merk- of themawoord: een sterke
- * campagne van een ander merk gaat er nooit in (C-b zette "Mu TOF", de sterkste Search-campagne, bij de
- * campagnes van een ander merk). Bij Shopping is de productfeed het thema: de specialist bundelde Shopping
- * van twee merken op dezelfde strategie (T03). Bundels met slim bieden gaan vóór handmatige: bij handmatige
- * CPC levert bundelen alleen overzicht op, en "onder één portfoliostrategie" bestaat daar niet. Performance
- * Max telt niet mee (geen portfoliostrategie, B-06). Handmatige CPC wel (de specialist nam ze mee).
- *
- * Rood als er een bundel is en de campagnes met te weinig data samen minstens
- * DREMPELS.structuurRoodMinAandeelKosten van de kosten van de FOCUSMAAND dragen (een teruggeschroefde
- * campagne weegt dan weinig): dan is het de tweede hoofddiagnose naast een rode meting (C14). Anders oranje
- * (wel campagnes met te weinig data) of groen.
+ * De campagnes van het structuurvenster met hun conversies per maand: gedeeld door C1 (structuur) en C6b
+ * (slim bieden), zodat beide dezelfde campagnes tegen dezelfde lat leggen (8b: versnippering en "te weinig
+ * data voor slim bieden" komen uit dezelfde dertig per campagne per maand). Alleen campagnes met minstens
+ * DREMPELS.structuurMinAandeelKosten van de kosten over het venster: een catch-campagne van centen telt niet.
  */
-export function diagnoseStructuur(blad: FeitenBlad, opts: StructuurOpties): Concept {
+export function vensterCampagnes(blad: FeitenBlad, strategieen: readonly CampagneStrategie[] | null | undefined): { periode: string; venster: string; leden: VensterCampagne[] } {
   const periode = structuurVenster(blad.focusMaand);
   const [van] = periode.split("..");
   const venster = `${maandTekst(van)} t/m ${maandTekst(blad.focusMaand)}`;
   const conv = blad.feiten.filter((f) => f.basis === BASIS_STRUCTUUR && f.niveau === "campagne" && f.periode === periode);
-  if (conv.length === 0) {
+  const kostenPerMaand = (niveau: "account" | "campagne", naam: string) => blad.feiten
+    .filter((f) => f.niveau === niveau && f.naam === naam && f.metriek === "kosten" && f.relatie === "waarde" && !f.basis && !f.campagne && /^\d{4}-\d{2}$/.test(f.periode) && f.periode >= van && f.periode <= blad.focusMaand);
+  const accountKosten = kostenPerMaand("account", "account").reduce((x, f) => x + f.waarde, 0);
+  const strategie = new Map((strategieen ?? []).map((x) => [x.naam, x.strategie] as const));
+  const leden = conv.map((f): VensterCampagne => {
+    const maanden = kostenPerMaand("campagne", f.naam);
+    const kosten = maanden.reduce((x, m) => x + m.waarde, 0);
+    const metKosten = Math.max(1, maanden.filter((m) => m.waarde > 0).length);
+    return {
+      naam: f.naam, conv: f, perMaand: f.waarde / metKosten, aandeelVenster: accountKosten > 0 ? (kosten / accountKosten) * 100 : 0,
+      aandeel: kostenAandeel(blad, f.naam), type: typeVan(blad, strategieen, f.naam), strategie: strategie.get(f.naam) ?? "onbekend",
+    };
+  }).filter((l) => l.aandeelVenster >= DREMPELS.structuurMinAandeelKosten);
+  return { periode, venster, leden };
+}
+
+/** Onder de lat voor slim bieden: minder dan DREMPELS.slimBiedenMinConversiesPerMaand conversies per maand. */
+export const onderDeLat = (l: Pick<VensterCampagne, "perMaand">): boolean => l.perMaand < DREMPELS.slimBiedenMinConversiesPerMaand;
+/** Ver onder de lat: minder dan DREMPELS.structuurMinConversies over het hele venster (een markering). */
+export const verOnderDeLat = (l: Pick<VensterCampagne, "conv">): boolean => l.conv.waarde < DREMPELS.structuurMinConversies;
+
+/**
+ * C1 (R3, B-06; antwoord van de specialist van 9 december, punt 2, en aanvulling 8b, bindend). De lat is die
+ * van slim bieden: DREMPELS.slimBiedenMinConversiesPerMaand conversies per campagne per maand, gemiddeld over
+ * de maanden met kosten in het venster van DREMPELS.structuurVensterMaanden volle maanden (vensterCampagnes;
+ * dezelfde campagnes en dezelfde lat als C6b). Versnippering is alleen een diagnose als MEERDERE campagnes
+ * (DREMPELS.structuurMinCampagnesOnder) onder die lat zitten: met één is er niets te bundelen, dan is het een
+ * vraag over slim bieden en volume (C6b), en geen "samenvoegen". Ver onder de lat (minder dan
+ * DREMPELS.structuurMinConversies over het hele venster) staat vooraan, als markering.
+ *
+ * Een BUNDEL (review C-b, punt 3) bestaat uit minstens DREMPELS.structuurMinCampagnesOnder campagnes onder de
+ * lat met hetzelfde type en dezelfde biedstrategie, plus hooguit één PARTNER boven de lat van hetzelfde merk of
+ * thema (de woorden van de naam, themaWoorden). Eén zwakke campagne met een sterke is geen bundel (8b: "ook
+ * geen samenvoegen-actie bij één campagne van dat type"). Bij Search en Demand Gen telt alleen een gedeeld
+ * merk- of themawoord; bij Shopping is de productfeed het thema (de specialist bundelde Shopping van twee
+ * merken, T03). Bundels met slim bieden gaan vóór handmatige: bij handmatige CPC levert bundelen alleen
+ * overzicht op, en "onder één portfoliostrategie" bestaat daar niet. Performance Max telt niet mee (geen
+ * portfoliostrategie, B-06). Handmatige CPC wel (de specialist nam ze mee).
+ *
+ * Rood als minstens DREMPELS.slimBiedenGrootDeelCampagnes van de campagnes onder de lat zit, er een bundel is,
+ * en de campagnes onder de lat samen minstens DREMPELS.structuurRoodMinAandeelKosten van de kosten van de
+ * FOCUSMAAND dragen: dan is het de tweede hoofddiagnose naast een rode meting (C14). Oranje bij meerdere
+ * campagnes onder de lat zonder dat; groen bij hooguit één.
+ */
+export function diagnoseStructuur(blad: FeitenBlad, opts: StructuurOpties): Concept {
+  const { venster, leden: alle } = vensterCampagnes(blad, opts.strategieen);
+  if (!blad.feiten.some((f) => f.basis === BASIS_STRUCTUUR && f.niveau === "campagne")) {
     return nietBeoordeeld("structuur", "B-06", "versnippering niet te beoordelen",
       "Geen vijf volle maanden campagnecijfers, of geen campagne die het hele venster draaide: te weinig data per campagne is dan niet te tellen.");
   }
-  const strategie = new Map((opts.strategieen ?? []).map((s) => [s.naam, s.strategie] as const));
-  // Het deel van de kosten over het hele venster, niet alleen de focusmaand: een campagne die in november
-  // was teruggeschroefd (het account van de gouden standaard: Shopping van ~1.300 naar ~200 per maand)
-  // telde over het venster wel mee; een catch-campagne van een paar cent nooit.
-  const kostenVenster = (niveau: "account" | "campagne", naam: string) => blad.feiten
-    .filter((f) => f.niveau === niveau && f.naam === naam && f.metriek === "kosten" && f.relatie === "waarde" && !f.basis && !f.campagne && /^\d{4}-\d{2}$/.test(f.periode) && f.periode >= van && f.periode <= blad.focusMaand)
-    .reduce((a, f) => a + f.waarde, 0);
-  const accountKosten = kostenVenster("account", "account");
-  const leden: StructuurLid[] = conv
-    .map((f) => ({ naam: f.naam, conv: f, aandeel: kostenAandeel(blad, f.naam), type: typeVan(blad, opts.strategieen, f.naam), strategie: strategie.get(f.naam) ?? "onbekend" }))
-    .filter((l) => accountKosten > 0 && (kostenVenster("campagne", l.naam) / accountKosten) * 100 >= DREMPELS.structuurMinAandeelKosten && l.type !== "PERFORMANCE_MAX");
-  const weinig = leden.filter((l) => l.conv.waarde < DREMPELS.structuurMinConversies).sort((a, b) => (b.aandeel?.waarde ?? 0) - (a.aandeel?.waarde ?? 0));
-  if (weinig.length === 0) {
+  const leden = alle.filter((l) => l.type !== "PERFORMANCE_MAX");
+  const perMaandFeit = (l: VensterCampagne) => `${v(l.conv)} over ${venster}`;
+  const onder = leden.filter(onderDeLat)
+    .sort((a, b) => Number(verOnderDeLat(b)) - Number(verOnderDeLat(a)) || (b.aandeel?.waarde ?? 0) - (a.aandeel?.waarde ?? 0));
+  if (onder.length < DREMPELS.structuurMinCampagnesOnder) {
+    // 8b: één campagne onder de lat is geen versnippering. Wel kritisch op slim bieden (C6b, detector bieden).
     return {
-      regel: "B-06", detector: "structuur", uitkomst: "groen", label: "geen versnippering: elke campagne met kosten had genoeg conversies over vijf maanden",
-      toelichting: `Over ${venster}; de minste: ${[...leden].sort((a, b) => a.conv.waarde - b.conv.waarde).slice(0, 3).map((l) => `${q(l.naam)} ${v(l.conv)}`).join(", ")}.`,
+      regel: "B-06", detector: "structuur", uitkomst: "groen",
+      label: onder.length === 0 ? "geen versnippering: elke campagne met kosten haalde dertig conversies per maand" : "geen versnippering: maar één campagne onder dertig conversies per maand, niets te bundelen",
+      toelichting: onder.length === 0
+        ? `Over ${venster}; de minste: ${[...leden].sort((a, b) => a.perMaand - b.perMaand).slice(0, 3).map((l) => `${q(l.naam)} ${v(l.conv)}`).join(", ")}.`
+        : `Alleen ${q(onder[0].naam)} zit onder dertig conversies per maand (${perMaandFeit(onder[0])}). Met één campagne is er niets te bundelen; of slim bieden met dit volume haalbaar is, staat bij de biedendiagnose.`,
       bewijs: ids(...leden.map((l) => l.conv)).slice(0, 6), zekerheid: "middel", gevolgen: geenGevolgen(),
     };
   }
-  // Bundels: per type en strategie de campagnes met te weinig data, gegroepeerd op een gedeeld merk- of
-  // themawoord (Shopping: de feed is het thema), plus hooguit één partner met genoeg data van dat thema.
-  const groepen = new Map<string, StructuurLid[]>();
+  // Bundels: per type en strategie de campagnes onder de lat, gegroepeerd op een gedeeld merk- of themawoord
+  // (Shopping: de feed is het thema). Een bundel heeft minstens twee campagnes onder de lat (8b); een partner
+  // boven de lat met hetzelfde thema mag erbij.
+  const groepen = new Map<string, VensterCampagne[]>();
   for (const l of leden) {
     if (!l.type || l.strategie === "onbekend" || l.strategie === "overig") continue;
     const k = `${l.type}|${l.strategie}`;
     groepen.set(k, [...(groepen.get(k) ?? []), l]);
   }
-  const isWeinig = (l: StructuurLid) => l.conv.waarde < DREMPELS.structuurMinConversies;
   const themaIsType = (type: string) => THEMA_IS_TYPE.has(type);
   const gedeeld = (a: string, b: string) => [...themaWoorden(a)].filter((w) => themaWoorden(b).has(w)).length;
-  const bundels: StructuurLid[][] = [];
+  const bundels: VensterCampagne[][] = [];
   for (const g of groepen.values()) {
-    const zwak = g.filter(isWeinig);
-    const sterk = g.filter((l) => !isWeinig(l));
-    // Clusters van zwakke campagnes die een woord delen (bij Shopping: allemaal samen).
-    const clusters: StructuurLid[][] = [];
+    const zwak = g.filter(onderDeLat);
+    const sterk = g.filter((l) => !onderDeLat(l));
+    const clusters: VensterCampagne[][] = [];
     for (const l of zwak) {
       const bij = themaIsType(l.type) ? clusters[0] : clusters.find((c) => c.some((x) => gedeeld(x.naam, l.naam) > 0));
       if (bij) bij.push(l); else clusters.push([l]);
     }
     for (const c of clusters) {
+      if (c.length < DREMPELS.structuurMinCampagnesOnder) continue;
       // De partner: het meeste gedeelde woorden, dan de kleinste (een samenvoeging stoort hem het minst).
       const partner = sterk
         .map((l) => ({ l, w: themaIsType(l.type) ? 1 : Math.max(...c.map((x) => gedeeld(x.naam, l.naam))) }))
@@ -161,35 +204,38 @@ export function diagnoseStructuur(blad: FeitenBlad, opts: StructuurOpties): Conc
         .sort((x, y) => y.w - x.w || x.l.conv.waarde - y.l.conv.waarde)[0]?.l;
       const bundel = [...c].sort((a, b) => (b.aandeel?.waarde ?? 0) - (a.aandeel?.waarde ?? 0));
       if (partner) bundel.push(partner);
-      if (bundel.length >= 2) bundels.push(bundel);
+      bundels.push(bundel);
     }
   }
-  const aandeelZwak = (g: StructuurLid[]) => g.filter(isWeinig).reduce((s, l) => s + (l.aandeel?.waarde ?? 0), 0);
+  const aandeelZwak = (g: VensterCampagne[]) => g.filter(onderDeLat).reduce((x, l) => x + (l.aandeel?.waarde ?? 0), 0);
   bundels.sort((a, b) => Number(a[0].strategie === "handmatig") - Number(b[0].strategie === "handmatig") || aandeelZwak(b) - aandeelZwak(a));
   const inBundel = new Set(bundels.flat().map((l) => l.naam));
-  const zonderPartner = weinig.filter((l) => !inBundel.has(l.naam));
-  const aandeelWeinig = weinig.reduce((s, l) => s + (l.aandeel?.waarde ?? 0), 0);
-  const rood = bundels.length > 0 && aandeelWeinig >= DREMPELS.structuurRoodMinAandeelKosten;
+  const zonderPartner = onder.filter((l) => !inBundel.has(l.naam));
+  const aandeelOnder = onder.reduce((x, l) => x + (l.aandeel?.waarde ?? 0), 0);
+  const grootDeel = (onder.length / leden.length) * 100 >= DREMPELS.slimBiedenGrootDeelCampagnes;
+  const rood = bundels.length > 0 && grootDeel && aandeelOnder >= DREMPELS.structuurRoodMinAandeelKosten;
   const handmatig = bundels.some((g) => g[0].strategie === "handmatig");
-  const bundelTekst = (g: StructuurLid[]) => `${opsomming(g.map((l) => q(l.naam)))} (${TYPE_NAAM[g[0].type] ?? g[0].type}, ${STRATEGIE_NAAM[g[0].strategie] ?? g[0].strategie})`;
+  const ver = onder.filter(verOnderDeLat);
+  const bundelTekst = (g: VensterCampagne[]) => `${opsomming(g.map((l) => q(l.naam)))} (${TYPE_NAAM[g[0].type] ?? g[0].type}, ${STRATEGIE_NAAM[g[0].strategie] ?? g[0].strategie})`;
   const toelichting = [
-    `Minder dan dertig conversies over ${venster}: ${weinig.map((l) => `${q(l.naam)} ${v(l.conv)}${l.aandeel ? ` (${v(l.aandeel)})` : ""}`).join(", ")}`,
+    `Onder dertig conversies per campagne per maand (de lat voor slim bieden), conversies over ${venster}: ${onder.map((l) => `${q(l.naam)} ${v(l.conv)}${l.aandeel ? ` (${v(l.aandeel)})` : ""}`).join(", ")}`,
+    ver.length > 0 ? `ver onder de lat (minder dan dertig over het hele venster): ${ver.map((l) => q(l.naam)).join(", ")}` : "",
     bundels.length > 0 ? `bundelkandidaten met hetzelfde type, dezelfde biedstrategie en hetzelfde merk of thema: ${bundels.map(bundelTekst).join("; ")}` : "",
-    zonderPartner.length > 0 ? `zonder bundelpartner met hetzelfde type, dezelfde strategie en hetzelfde merk of thema: ${zonderPartner.map((l) => q(l.naam)).join(", ")}` : "",
+    zonderPartner.length > 0 ? `zonder tweede campagne onder de lat met hetzelfde type, dezelfde strategie en hetzelfde merk of thema (niets te bundelen): ${zonderPartner.map((l) => q(l.naam)).join(", ")}` : "",
     opts.strategieen ? "" : "de biedstrategieën zijn niet geladen: bundels zijn niet te bepalen",
     handmatig ? "bij handmatige CPC is de winst van bundelen overzicht en data per zoekwoord, niet het algoritme" : "",
   ].filter(Boolean).join("; ");
   const label = rood
-    ? "versnipperd: te weinig conversies per campagne over vijf maanden, met campagnes die samen kunnen (zelfde type en strategie)"
-    : bundels.length > 0 ? "enkele campagnes met te weinig conversies over vijf maanden; bundelen kan, maar het is geen hoofdzaak"
-      : "campagnes met te weinig conversies over vijf maanden, zonder bundelpartner met dezelfde strategie";
+    ? "versnipperd: het grootste deel van de campagnes haalt geen dertig conversies per maand, met campagnes die samen kunnen (zelfde type en strategie)"
+    : bundels.length > 0 ? "meerdere campagnes onder dertig conversies per maand; bundelen kan, maar het is geen hoofdzaak"
+      : "meerdere campagnes onder dertig conversies per maand, zonder bundel met hetzelfde type en dezelfde strategie";
   const wanneer = opts.metingRood ? "pas na de meetfix, de feed en remarketing; niet in een piek"
     : opts.piek ? "pas na de piek, en na de feed en remarketing" : "pas na de evaluatie van de andere acties; niet in een piek";
   const kandidaatActies = bundels.slice(0, 2).map((g): KandidaatActie => ({
     object: g.map((l) => l.naam).join(" + "),
     // Bij handmatige CPC bestaat "onder één portfoliostrategie" niet: dan alleen samenvoegen.
     ingreep: `Pas na de meting, de feed en de doelgroepen: ${opsomming(g.map((l) => q(l.naam)))} ${g[0].strategie === "handmatig" ? "samenvoegen (zelfde type, handmatige CPC)" : "samenvoegen of onder één portfoliostrategie brengen (zelfde type en biedstrategie)"}, als de splitsing geen zakelijke reden heeft`,
-    waarom: "Te weinig conversies per campagne over vijf maanden: samen is er meer data om op te sturen",
+    waarom: "Meerdere campagnes van hetzelfde type en dezelfde strategie halen elk geen dertig conversies per maand: samen is er meer data om op te sturen",
     verwachtEffect: "Meer conversies per campagne om op te sturen en minder versnipperd budget; geen bedrag te noemen",
     risico: "Hoog: een samenvoeging zet de historie en de leerfase op nul en is lastig terug te draaien; nooit vóór de meetfix, nooit in een piek",
     wanneer,
@@ -206,7 +252,7 @@ export function diagnoseStructuur(blad: FeitenBlad, opts: StructuurOpties): Conc
   }));
   return {
     regel: "B-06", detector: "structuur", uitkomst: rood ? "rood" : "oranje", label, toelichting: `${toelichting}.`,
-    bewijs: ids(...weinig.flatMap((l) => [l.conv, l.aandeel])), zekerheid: opts.strategieen ? "hoog" : "middel", campagnes: weinig.map((l) => l.naam),
+    bewijs: ids(...onder.flatMap((l) => [l.conv, l.aandeel])), zekerheid: opts.strategieen ? "hoog" : "middel", campagnes: onder.map((l) => l.naam),
     gevolgen: { ...geenGevolgen(), verboden: ["geen_samenvoegen_zonder_voorwaarde"], kandidaatActies },
   };
 }
@@ -435,8 +481,8 @@ export function diagnoseRemarketing(blad: FeitenBlad, opts: { strategieen: reado
     return { campagne: c, breed, zonderBereik };
   });
   const smal = perCampagne.filter((p) => p.breed.length > 0 || p.zonderBereik.length > 0);
-  // Een ondergrens boven de grens is ook duur.
-  const orderwaarde = accountFeit(blad, BASIS_ORDERWAARDE) ?? accountFeit(blad, BASIS_ORDERWAARDE_ONDERGRENS);
+  // De gemiddelde productprijs (8b), of de omzet per conversie alleen bij een groene meting.
+  const orderwaarde = bruikbareAov(blad, opts.metingRood);
   const duur = !!orderwaarde && orderwaarde.waarde >= DREMPELS.remarketingDureOrderwaarde;
   const searchZonderDoelgroep = [...(blad.campagneTypes ?? new Map<string, string>()).entries()].some(([naam, type]) => type.toUpperCase() === "SEARCH"
     && !blad.feiten.some((f) => f.niveau === "doelgroep" && f.campagne === naam));
@@ -481,7 +527,7 @@ export function diagnoseRemarketing(blad: FeitenBlad, opts: { strategieen: reado
   };
   return {
     regel: "R13", detector: "remarketing", uitkomst: "oranje", label,
-    toelichting: `${toelichting}.${duur ? ` Geschatte orderwaarde ${v(orderwaarde)}: dure producten koop je niet na één klik.` : ""} ${nietTeZien}`,
+    toelichting: `${toelichting}.${duur ? ` Gemiddelde orderwaarde ${v(orderwaarde)}: dure producten koop je niet na één klik.` : ""} ${nietTeZien}`,
     bewijs, zekerheid: duur ? "hoog" : "middel", campagnes: smal.map((p) => p.campagne),
     gevolgen: { ...geenGevolgen(), verplicht: ["remarketing_niet_alleen_afbouwen"], vragen, kandidaatActies: [kandidaat] },
   };
@@ -556,41 +602,90 @@ export function diagnoseUitsluitingen(blad: FeitenBlad, opts: { wanneer: string 
   };
 }
 
-// ── C7: orderwaarde en de CPA ertegen ────────────────────────────────────────
+// ── C7: de gemiddelde productprijs (AOV) en de afgeleide CPA-bandbreedte ──
 
 export const ORDERWAARDE_VRAAG_LEADS = "Hoeveel leads (telefoontjes, offertes, formulieren) worden gemiddeld één order?";
 
+/** De AOV die de diagnose mag gebruiken: de productprijs, of de omzet per conversie alleen bij een groene meting (8b). */
+export function bruikbareAov(blad: FeitenBlad, metingRood: boolean): BladFeit | null {
+  return accountFeit(blad, BASIS_AOV_PRODUCTPRIJS) ?? (metingRood ? null : accountFeit(blad, BASIS_AOV_OMZET));
+}
+
+export interface OrderwaardeOpties {
+  type: { leads: boolean; orders: boolean; shopping: boolean } | null;
+  metingRood: boolean;
+}
+
 /**
- * C7 (R7, R8). De geschatte orderwaarde (de mediaan van de orderrijen) en de kosten per conversie als deel
- * daarvan. Een oordeel ("aannemelijk") alleen als de kolom Conversies orders telt; telt hij ook leads
- * (A-03), dan de vaste zin "aannemelijk als de conversie een order is" en de vraag naar leads per order.
- * Nooit "te hoog" zonder de marge, en nooit een doel (A-16). Null als het account geen orders kent.
+ * C7 (R7, R8; aanvulling 8b van de specialist, bindend). De gemiddelde productprijs (AOV, diagnose-feiten.ts) en de
+ * afgeleide CPA-bandbreedte erop (AOV maal de marge, met de marge uit de klantfeiten of de aanname
+ * DREMPELS.margeAanname), naast de kosten per conversie:
+ *   - zonder productprijzen alleen de terugval (omzet per conversie), en die alleen bij een GROENE meting; zegt dat;
+ *   - een doel van de klant gaat altijd voor: dan geen oordeel op de band. Het staat als BASIS_DOEL-feit op het
+ *     blad, uit client_targets of (als die er geen heeft) uit de klantfeiten (feitenblad.ts);
+ *   - telt de kolom ook leads (A-03), dan geen oordeel per order en de vraag naar leads per order;
+ *   - een CPA binnen of onder de band is nooit "te hoog" (verbod geen_cpa_te_hoog_binnen_band, de diagnosepoort);
+ *   - boven de band: oranje, "of dat rendeert hangt af van de werkelijke marge", nooit "te hoog" als feit.
+ * De band is afgeleid, nooit een doel van de klant (A-16). Null als het account geen orders en geen producten kent.
  */
-export function diagnoseOrderwaarde(blad: FeitenBlad, type: { leads: boolean; orders: boolean; shopping: boolean } | null): Concept | null {
-  const ondergrens = !accountFeit(blad, BASIS_ORDERWAARDE) && !!accountFeit(blad, BASIS_ORDERWAARDE_ONDERGRENS);
-  const aov = accountFeit(blad, BASIS_ORDERWAARDE) ?? accountFeit(blad, BASIS_ORDERWAARDE_ONDERGRENS);
+export function diagnoseOrderwaarde(blad: FeitenBlad, opts: OrderwaardeOpties): Concept | null {
+  const { type } = opts;
+  const product = accountFeit(blad, BASIS_AOV_PRODUCTPRIJS);
+  const omzet = accountFeit(blad, BASIS_AOV_OMZET);
+  const aov = bruikbareAov(blad, opts.metingRood);
   if (!aov) {
-    return type?.orders || type?.shopping
-      ? nietBeoordeeld("orderwaarde", "R7", "orderwaarde niet te schatten", "Te weinig zoekwoordrijen met een orderwaarde; de vraag naar de orderwaarde en de marge staat bij de vragen.")
-      : null;
+    if (!(type?.orders || type?.shopping || product || omzet)) return null;
+    return nietBeoordeeld("orderwaarde", "R7", "gemiddelde orderwaarde niet te bepalen",
+      omzet && opts.metingRood
+        ? "Geen productprijzen op het blad, en de omzet per conversie is bij een rode meting geen orderwaarde (8b): de CPA-bandbreedte is niet af te leiden. De vraag naar de orderwaarde en de marge staat bij de vragen."
+        : "Geen productprijzen en geen omzet per conversie: de CPA-bandbreedte is niet af te leiden. De vraag naar de orderwaarde en de marge staat bij de vragen.");
   }
-  // Bij een ondergrens (leads in de kolom) staat er geen CPA-als-deel op het blad: de kosten per conversie
-  // zijn dan per lead, en een deel van een ondergrens is geen oordeel.
-  const deel = accountFeit(blad, BASIS_CPA_ORDERWAARDE);
+  const producten = accountFeit(blad, BASIS_AOV_PRODUCTEN);
+  const margeKlant = accountFeit(blad, BASIS_MARGE_KLANT);
+  const marge = margeKlant ?? accountFeit(blad, BASIS_MARGE_AANNAME);
+  const onder = accountFeit(blad, BASIS_CPA_BAND_ONDER);
+  const boven = accountFeit(blad, BASIS_CPA_BAND_BOVEN);
   const cpaVan = (periode: string) => blad.feiten.find((f) => f.niveau === "account" && f.metriek === "cpa" && f.relatie === "waarde" && f.periode === periode && (!f.basis || f.basis === "som van 12 maanden")) ?? null;
   const twaalf = `${maandPlus(blad.focusMaand, -11)}..${blad.focusMaand}`;
-  const cpa = deel ? cpaVan(deel.periode) : cpaVan(twaalf) ?? cpaVan(blad.focusMaand);
-  const leads = !!type?.leads || ondergrens;
-  const aannemelijk = !!deel && deel.waarde <= DREMPELS.cpaAannemelijkMaxAandeelOrderwaarde;
-  const label = leads
-    ? "kosten per conversie naast de geschatte orderwaarde: aannemelijk als de conversie een order is, maar de kolom Conversies telt ook leads"
-    : aannemelijk ? "kosten per order aannemelijk naast de geschatte orderwaarde (zonder marge geen oordeel 'te hoog')"
-      : deel ? "kosten per order een groot deel van de geschatte orderwaarde: of dat rendeert, hangt af van de marge"
-        : "geschatte orderwaarde bekend, de kosten per conversie niet te berekenen";
-  const toelichting = `Geschatte orderwaarde ${v(aov)}${ondergrens ? " (een ondergrens: rijen met leads drukken de schatting)" : ""}${cpa ? `; kosten per conversie ${v(cpa)}` : ""}${deel ? ` (${v(deel)})` : ""}.${leads ? " De kolom Conversies telt ook leads (A-03): per order liggen de kosten hoger, per lead lager. Eerst de leads per order; dan pas een oordeel." : " Zonder de marge is \"te hoog\" niet te zeggen; dit is geen doel."}`;
+  const cpa = cpaVan(twaalf) ?? cpaVan(blad.focusMaand);
+  const doel = blad.feiten.find((f) => f.niveau === "account" && f.basis === BASIS_DOEL && f.relatie === "waarde" && (f.metriek === "cpa" || f.metriek === "roas")) ?? null;
+  const leads = !!type?.leads;
+  const binnen = !!cpa && !!boven && cpa.waarde <= boven.waarde;
+  const bron = aov === product
+    ? `Gemiddelde productprijs ${v(aov)}${producten ? ` (${v(producten)})` : ""}`
+    : `Geen productprijzen: als terugval de omzet per conversie ${v(aov)}, alleen bruikbaar omdat de meting groen is`;
+  const band = onder && boven ? `afgeleide CPA-bandbreedte ${v(onder)} tot ${v(boven)}, met ${margeKlant ? "de marge van de klant" : "een aangenomen marge"} ${v(marge)}: afgeleid, geen doel van de klant` : "";
+  const heeftDoel = !!doel;
+  const doelTekst = doel ? `het doel van de klant ${v(doel)}` : "";
+  let uitkomst: Concept["uitkomst"];
+  let label: string;
+  let oordeel: string;
+  if (heeftDoel) {
+    uitkomst = "groen";
+    label = "gemiddelde productprijs en afgeleide CPA-bandbreedte bekend; het doel van de klant gaat voor";
+    oordeel = `Het oordeel volgt ${doelTekst}; de band staat er alleen ter vergelijking.`;
+  } else if (leads) {
+    uitkomst = "oranje";
+    label = "kosten per conversie naast de gemiddelde productprijs: aannemelijk als de conversie een order is, maar de kolom Conversies telt ook leads";
+    oordeel = "De kolom Conversies telt ook leads (A-03): per order liggen de kosten hoger, per lead lager. Eerst de leads per order; dan pas een oordeel tegen de band.";
+  } else if (!cpa || !boven) {
+    uitkomst = "groen";
+    label = "gemiddelde productprijs bekend, de kosten per conversie niet te berekenen";
+    oordeel = "Zonder kosten per conversie geen oordeel tegen de band.";
+  } else if (binnen) {
+    uitkomst = "groen";
+    label = "kosten per order binnen de afgeleide CPA-bandbreedte: niet te hoog";
+    oordeel = "Binnen of onder de afgeleide band is de CPA nooit \"te hoog\"; de band is geen doel.";
+  } else {
+    uitkomst = "oranje";
+    label = "kosten per order boven de afgeleide CPA-bandbreedte: of dat rendeert, hangt af van de werkelijke marge en herhaalaankopen";
+    oordeel = `Boven de band is er bij ${margeKlant ? "de opgegeven" : "de aangenomen"} marge geen winst op de eerste order; dat is een vraag over de marge, geen vaststaand "te hoog".`;
+  }
+  const toelichting = `${bron}${band ? `; ${band}` : ""}${cpa ? `; kosten per conversie ${v(cpa)}` : ""}. ${oordeel}`;
+  const verboden: Concept["gevolgen"]["verboden"] = !heeftDoel && !leads && binnen ? ["geen_cpa_te_hoog_binnen_band"] : [];
   return {
-    regel: "R7", detector: "orderwaarde", uitkomst: leads || !aannemelijk ? "oranje" : "groen", label, toelichting,
-    bewijs: ids(aov, cpa, deel), zekerheid: leads ? "laag" : "middel",
-    gevolgen: { ...geenGevolgen(), verplicht: ["cpa_naast_orderwaarde"], vragen: leads ? [ORDERWAARDE_VRAAG_LEADS] : [] },
+    regel: "R7", detector: "orderwaarde", uitkomst, label, toelichting,
+    bewijs: ids(aov, producten, marge, onder, boven, cpa, doel), zekerheid: leads ? "laag" : aov === product && margeKlant ? "hoog" : "middel",
+    gevolgen: { ...geenGevolgen(), verboden, verplicht: ["cpa_naast_orderwaarde"], vragen: leads && !heeftDoel ? [ORDERWAARDE_VRAAG_LEADS] : [] },
   };
 }

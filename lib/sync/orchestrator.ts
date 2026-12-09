@@ -27,6 +27,7 @@ import {
   getKeywordPerformanceByMonth,
   getSearchTermsByMonth,
   getProductPerformanceByMonth,
+  getShoppingProductPrijzen,
   getDevicePerformanceByMonth,
   getGeoPerformanceByMonth,
   getRegionPerformanceByMonth,
@@ -68,6 +69,7 @@ import { rsaAssetToDbRow, adMetaToDbRow, displayImageAssetToDbRow, eenRijPerAd }
 import { aggregateSearchTermsByMonth } from "../api/google-ads-search-term-aggregate";
 import { negativesToDbRows } from "../api/google-ads-negatives-transform";
 import { syncMerchantProductSnapshots } from "../api/merchant-products";
+import { moetPrijzenVragen, prijzenPerProduct } from "./productprijzen";
 import { logger } from "@/lib/logger";
 import { dashboardConversionActionIds } from "@/lib/analysis/channel-conversion-config";
 import { schrijftabel } from "@/lib/data-access/feitentabellen";
@@ -698,6 +700,18 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
   const merchantByOfferId = new Map(
     merchantSync.products.map((product) => [normalizeOfferId(product.offer_id), product] as const)
   );
+  // De productprijs uit Google Ads (shopping_product, v23) waar Merchant Center er geen geeft: voor de gemiddelde
+  // productprijs van de maandanalyse (C7, 8b). Eén operatie, alleen als er productrijen zonder Merchant-prijs zijn
+  // (quotum en waarom: lib/sync/productprijzen.ts). Een fout laat de sync niet falen: dan blijven de prijzen leeg.
+  const merchantMetPrijs = new Set(merchantSync.products.filter((m) => !!(m.source_payload_jsonb?.price || m.source_payload_jsonb?.salePrice)).map((m) => normalizeOfferId(m.offer_id)));
+  let prijsPerProduct = new Map<string, number>();
+  if (moetPrijzenVragen(prodRaw.map((p) => p.productId), merchantMetPrijs)) {
+    try {
+      prijsPerProduct = prijzenPerProduct(await getShoppingProductPrijzen(credentials, customerId), accountValuta);
+    } catch (e) {
+      logger.warn(`[sync] productprijzen (shopping_product) van ${clientId} niet opgehaald; mc_price blijft leeg: ${foutKern(e instanceof Error ? e.message : String(e), 300)}`);
+    }
+  }
 
   // ── Transform + write ──
 
@@ -861,7 +875,7 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
           custom_label_3: p.customLabel3 || merchant?.custom_label_3 || null,
           custom_label_4: p.customLabel4 || merchant?.custom_label_4 || null,
           mc_availability: merchant?.availability || null,
-          mc_price: readPrice(pricePayload),
+          mc_price: readPrice(pricePayload) ?? prijsPerProduct.get(normalizeOfferId(p.productId)) ?? null,
           mc_sale_price: readPrice(salePricePayload),
           mc_condition: typeof merchant?.source_payload_jsonb?.condition === "string" ? merchant.source_payload_jsonb.condition as string : null,
           impressions: p.impressions,

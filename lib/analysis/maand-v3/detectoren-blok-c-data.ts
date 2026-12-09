@@ -25,7 +25,8 @@
 
 import type { CampagneStrategie, Strategiesoort } from "@/lib/analysis/actiepoort";
 import { opsomming } from "@/lib/util/tekst";
-import { BASIS_CA_CONVERSIES, BASIS_CA_WAARDE, BASIS_LABEL_DEKKING, BASIS_LABEL_DEKKING_AFGEKAPT, BASIS_STRUCTUUR, structuurVenster } from "./diagnose-feiten";
+import { BASIS_CA_CONVERSIES, BASIS_CA_WAARDE, BASIS_LABEL_DEKKING, BASIS_LABEL_DEKKING_AFGEKAPT, BASIS_STRUCTUUR } from "./diagnose-feiten";
+import { onderDeLat, vensterCampagnes } from "./detectoren-blok-c";
 import type { Diagnose, KandidaatActie } from "./diagnose-types";
 import { DREMPELS } from "./drempels";
 import { maandTekst, type BladFeit, type FeitenBlad } from "./feitenblad";
@@ -180,9 +181,17 @@ function actieTekst(a: Conversieactie): string {
  * punt 1), en hoe de aankopen binnenkomen (GA4-import of een Google-tag) en of Enhanced Conversions aanstaan
  * evenmin (R11, C6a; de specialist: "waarom GA4 als standaard in plaats van GTM", en EC lijkt niet aan te staan).
  */
-export function vraagVerkeerdIngesteld(primair: readonly string[], buitenWebsite: string): string {
+export function vraagVerkeerdIngesteld(primair: readonly string[], buitenWebsite: string | null, bekend: { status?: boolean; ingang?: boolean; enhanced?: boolean } = {}): string {
   const namen = primair.length > 0 ? ` (${opsomming(primair.slice(0, 4).map(q))})` : "";
-  return `Staat een van de primaire conversieacties${namen} in Google Ads op "verkeerd ingesteld" of met een andere melding? Die status geeft de API niet door. Komen de aankopen binnen via een GA4-import of via een Google-tag (bijvoorbeeld met Google Tag Manager), en staan Enhanced Conversions aan? En komen verkopen die buiten de website worden afgerond (${buitenWebsite}) terug in Google?`;
+  // Wat een klantfeit al beantwoordt (lib/memory/klantfeiten.ts), wordt niet meer gevraagd: de status, hoe de
+  // aankopen binnenkomen, Enhanced Conversions, en verkopen buiten de website bij "alleen online" (null).
+  const ingang = bekend.ingang ? "" : "Komen de aankopen binnen via een GA4-import of via een Google-tag (bijvoorbeeld met Google Tag Manager)";
+  const ec = bekend.enhanced ? "" : "staan Enhanced Conversions aan";
+  return [
+    bekend.status ? "" : `Staat een van de primaire conversieacties${namen} in Google Ads op "verkeerd ingesteld" of met een andere melding? Die status geeft de API niet door.`,
+    ingang && ec ? `${ingang}, en ${ec}?` : ingang ? `${ingang}?` : ec ? `${ec.charAt(0).toUpperCase()}${ec.slice(1)}?` : "",
+    buitenWebsite ? `${bekend.status && !ingang && !ec ? "Komen" : "En komen"} verkopen die buiten de website worden afgerond (${buitenWebsite}) terug in Google?` : "",
+  ].filter(Boolean).join(" ");
 }
 
 /** R11/C6a: een GA4-import en een Google-tag tellen allebei primair mee. */
@@ -392,30 +401,16 @@ const HANDMATIG: ReadonlySet<Strategiesoort> = new Set<Strategiesoort>(["handmat
  * CPC is verouderd" is geen oordeel (verbod). Een overstap naar slim bieden is verboden, ook bij een groene meting
  * (geen_slim_bieden_zonder_volume, afgedwongen in kiesActies). Shopping op Max. klikken staat erbij als risico (L-03).
  */
-export function diagnoseSlimBieden(blad: FeitenBlad, opts: { strategieen: readonly CampagneStrategie[] | null | undefined }): Concept {
-  const periode = structuurVenster(blad.focusMaand);
-  const [van] = periode.split("..");
-  const venster = `${maandTekst(van)} t/m ${maandTekst(blad.focusMaand)}`;
-  const conv = blad.feiten.filter((f) => f.basis === BASIS_STRUCTUUR && f.niveau === "campagne" && f.periode === periode);
-  if (conv.length === 0) {
+export function diagnoseSlimBieden(blad: FeitenBlad, opts: { strategieen: readonly CampagneStrategie[] | null | undefined; bundels?: boolean }): Concept {
+  if (!blad.feiten.some((f) => f.basis === BASIS_STRUCTUUR && f.niveau === "campagne")) {
     return {
       regel: "A-06", detector: "bieden", uitkomst: "niet_beoordeeld", label: "conversiedata voor slim bieden niet te beoordelen",
       toelichting: "Geen vijf volle maanden campagnecijfers.", bewijs: [], zekerheid: "laag",
       redenNietBeoordeeld: "Geen vijf volle maanden campagnecijfers: het aantal conversies per campagne per maand is niet te tellen.", gevolgen: geenGevolgen(),
     };
   }
-  const kostenPerMaand = (niveau: "account" | "campagne", naam: string) => blad.feiten
-    .filter((f) => f.niveau === niveau && f.naam === naam && f.metriek === "kosten" && f.relatie === "waarde" && !f.basis && !f.campagne && /^\d{4}-\d{2}$/.test(f.periode) && f.periode >= van && f.periode <= blad.focusMaand);
-  const accountKosten = kostenPerMaand("account", "account").reduce((a, f) => a + f.waarde, 0);
-  const strategie = new Map((opts.strategieen ?? []).map((s) => [s.naam, s.strategie] as const));
-  const leden = conv
-    .map((f) => {
-      const maanden = kostenPerMaand("campagne", f.naam);
-      const kosten = maanden.reduce((a, m) => a + m.waarde, 0);
-      const metKosten = Math.max(1, maanden.filter((m) => m.waarde > 0).length);
-      return { naam: f.naam, conv: f, perMaand: f.waarde / metKosten, aandeel: accountKosten > 0 ? (kosten / accountKosten) * 100 : 0, strategie: strategie.get(f.naam) ?? "onbekend" as Strategiesoort };
-    })
-    .filter((l) => l.aandeel >= DREMPELS.structuurMinAandeelKosten);
+  // Dezelfde campagnes en dezelfde lat als de structuurdiagnose (vensterCampagnes, onderDeLat; 8b).
+  const { venster, leden } = vensterCampagnes(blad, opts.strategieen);
   if (leden.length === 0) {
     return {
       regel: "A-06", detector: "bieden", uitkomst: "niet_beoordeeld", label: "conversiedata voor slim bieden niet te beoordelen",
@@ -423,15 +418,17 @@ export function diagnoseSlimBieden(blad: FeitenBlad, opts: { strategieen: readon
       redenNietBeoordeeld: "Geen campagne met een noemenswaardig deel van de kosten over het venster.", gevolgen: geenGevolgen(),
     };
   }
-  const onder = leden.filter((l) => l.perMaand < DREMPELS.slimBiedenMinConversiesPerMaand).sort((a, b) => a.perMaand - b.perMaand);
+  const onder = leden.filter(onderDeLat).sort((a, b) => a.perMaand - b.perMaand);
   const aandeelOnder = (onder.length / leden.length) * 100;
   const groot = onder.length > 0 && aandeelOnder >= DREMPELS.slimBiedenGrootDeelCampagnes;
   const slim = onder.filter((l) => SLIM.has(l.strategie));
   const handmatig = onder.filter((l) => HANDMATIG.has(l.strategie));
   const lijst = (xs: typeof onder) => xs.slice(0, 8).map((l) => `${q(l.naam)} ${v(l.conv)}`).join(", ");
   // Aanvulling 8b van de specialist (bindend): bundelen is alleen een route als er MEERDERE campagnes onder
-  // de lat zitten. Met één is er niets om te bundelen; dan alleen de vraag of slim bieden haalbaar is (volume).
-  const bundelen = onder.length >= 2;
+  // de lat zitten, en dan alleen als de structuurdiagnose er een bundel van maakt (zelfde type en strategie):
+  // anders noemde deze tekst "bundelen" terwijl C1 geen bundel had. Met één is er niets om te bundelen; dan
+  // alleen de vraag of slim bieden met dit volume haalbaar is.
+  const bundelen = onder.length >= DREMPELS.structuurMinCampagnesOnder && (opts.bundels ?? true);
   // L-03 (de specialist: "Max. klikken is niet altijd de way to go"): Shopping op Max. klikken stuurt op
   // klikken, niet op conversies. Een risico om te benoemen, geen fout; ook als de campagne genoeg conversies haalt.
   const shopping = new Set((opts.strategieen ?? []).filter((c) => c.type.toUpperCase() === "SHOPPING").map((c) => c.naam));
@@ -439,7 +436,8 @@ export function diagnoseSlimBieden(blad: FeitenBlad, opts: { strategieen: readon
   const toelichting = [
     onder.length > 0 ? `Onder de dertig conversies per campagne per maand (conversies over ${venster}): ${lijst(onder)}` : `Elke campagne met kosten haalde over ${venster} gemiddeld dertig conversies per maand of meer`,
     slim.length > 0 ? `op slim bieden zonder genoeg data: ${slim.slice(0, 6).map((l) => q(l.naam)).join(", ")}` : "",
-    handmatig.length > 0 ? `op handmatige CPC of Max. klikken: ${handmatig.slice(0, 6).map((l) => q(l.naam)).join(", ")}; de overstap naar slim bieden is daar pas haalbaar met meer conversies per campagne${bundelen ? " (bundelen, B-06)" : ": met één campagne onder de lat is er niets te bundelen, de vraag is of het volume groeit"}` : "",
+    handmatig.length > 0 ? `op handmatige CPC of Max. klikken: ${handmatig.slice(0, 6).map((l) => q(l.naam)).join(", ")}; de overstap naar slim bieden is daar pas haalbaar met meer conversies per campagne${bundelen ? " (bundelen, B-06)" : onder.length < DREMPELS.structuurMinCampagnesOnder ? ": met één campagne onder de lat is er niets te bundelen, de vraag is of het volume groeit" : ": geen bundel met hetzelfde type en dezelfde strategie, de vraag is of het volume per campagne groeit"}` : "",
+    slim.length > 0 && onder.length < DREMPELS.structuurMinCampagnesOnder ? `met één campagne onder de lat is er niets te bundelen: of slim bieden met dit volume haalbaar is (een ruimer doel, of terug naar handmatig tot het volume er is), is een vraag, geen versnippering` : "",
     shoppingKlikken.length > 0 ? `Shopping op Max. klikken (${shoppingKlikken.slice(0, 6).map((l) => q(l.naam)).join(", ")}): die strategie stuurt op klikken, niet op conversies; een risico, geen fout (L-03)` : "",
     opts.strategieen ? "" : "de biedstrategieën zijn niet geladen",
   ].filter(Boolean).join("; ");

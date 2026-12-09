@@ -85,19 +85,25 @@ export const DREMPELS = {
   // versnippering is de vraag bij zoveel campagnes terecht.
   structuurvraagMinCampagnes: 8,
 
-  // C1 structuur (B-06 aangepast; gouden standaard R3, v13: "minder dan 30 conversies sinds 1 juli").
-  // Versnippering meet je over een LANG venster. B-06 rekende met "< 30 conversies per maand", en bij het
-  // account van de gouden standaard haalde geen enkele campagne dat (de hoogste ~23 per maand): de
-  // maandgrens vlagde elke campagne en onderscheidde dus niets. Dertig over vijf volle maanden (ruim zes
-  // per maand) wees precies de zes campagnes aan die de specialist noemde. Een maandgrens hoort bij slim
-  // bieden (Google 6268637: 15 conversies voor Doel-CPA), niet bij versnippering.
-  // OPEN VRAAG aan de specialist (overzicht hoofdstuk 7, vraag 5): zijn "< 30 sinds 1 juli" als vaste
-  // regel, en tellen handmatige CPC-campagnes mee? Verdedigbare standaard: ja, met de kanttekening dat de
-  // winst bij handmatig bieden overzicht is, niet het algoritme (B-06 sloot handmatig uit; hij niet).
-  /** Minder dan zoveel conversies over het venster: te weinig data per campagne. */
+  // C1 structuur (B-06; gouden standaard R3; antwoord van de specialist van 9 december, punt 2, en de
+  // aanvulling 8b, BINDEND). De grond is slim bieden: daarvoor heb je per campagne minimaal dertig conversies
+  // PER MAAND nodig (DREMPELS.slimBiedenMinConversiesPerMaand, dezelfde lat als C6b). Versnippering is het
+  // signaal dat MEERDERE campagnes over een periode van meerdere maanden onder die lat zitten; bij één campagne
+  // onder de lat is er niets te bundelen, en is het een vraag over slim bieden en volume (C6b), geen
+  // structuurdiagnose. Het geldt ook bij handmatige CPC (juist daar: is de overstap haalbaar?).
+  // C-b rekende met "minder dan dertig over vijf maanden" (zijn "< 30 sinds 1 juli"); de specialist noemde dat
+  // op 9 december "geen vaste regel". Die grens blijft alleen als markering "ver onder de lat": zo staan de zes
+  // campagnes die hij noemde vooraan, zonder dat ze de diagnose dragen.
+  /** "Ver onder de lat": minder dan zoveel conversies over het HELE venster (ruim zes per maand). Alleen een markering. */
   structuurMinConversies: 30,
-  /** Het venster in volle maanden t/m de focusmaand (1 juli t/m 30 november bij de specialist). */
+  /** Het venster in volle maanden t/m de focusmaand (1 juli t/m 30 november bij de specialist): "meerdere maanden". */
   structuurVensterMaanden: 5,
+  /**
+   * Aanvulling 8b: versnippering en bundelen pas vanaf zoveel campagnes onder de lat. Met één campagne is er
+   * niets te bundelen ("gefragmenteerd" is dan geen diagnose), en een bundel moet uit minstens zoveel campagnes
+   * onder de lat bestaan: geen "samenvoegen" van één zwakke campagne met een sterke.
+   */
+  structuurMinCampagnesOnder: 2,
   /**
    * Een campagne telt pas mee als ze in minstens zoveel maanden van het venster kosten had (en in de
    * focusmaand): het grootste deel van het venster gedraaid. Niet "kosten in de eerste maand": de
@@ -112,9 +118,10 @@ export const DREMPELS = {
    */
   structuurMinAandeelKosten: 1,
   /**
-   * Rood (een tweede hoofddiagnose, C14) pas als de campagnes met te weinig data samen minstens dit deel
-   * (%) van de kosten van de focusmaand dragen én er een bundel is: één kleine campagne met weinig data
-   * is een bijzaak, de helft van het budget op versnipperde campagnes is het probleem van de specialist.
+   * Rood (een tweede hoofddiagnose, C14) pas als een groot deel van de campagnes onder de lat zit
+   * (DREMPELS.slimBiedenGrootDeelCampagnes), er een bundel is én de campagnes onder de lat samen minstens dit
+   * deel (%) van de kosten van de focusmaand dragen: twee kleine campagnes met weinig data zijn een bijzaak,
+   * de helft van het budget op versnipperde campagnes is het probleem van de specialist.
    */
   structuurRoodMinAandeelKosten: 25,
 
@@ -124,7 +131,7 @@ export const DREMPELS = {
   /** Een lijst met productkijkers of winkelwagens onder dit deel (%) van de doelgroepkosten heeft geen bereik. */
   remarketingProductlijstMaxAandeel: 5,
   /**
-   * Vanaf deze geschatte orderwaarde (C7, valuta van het account) zijn het dure producten: "koop je niet
+   * Vanaf deze gemiddelde productprijs (C7, valuta van het account) zijn het dure producten: "koop je niet
    * na één klik" (de specialist, K2), dus remarketing weegt zwaarder. Praktijk; de specialist noemt geen
    * grens (zijn account zat rond 5k). Alleen de toelichting en de zekerheid hangen eraan, niet de uitkomst.
    */
@@ -156,15 +163,33 @@ export const DREMPELS = {
    */
   naamRemarketingMinAandeelAnders: 50,
 
-  // C7 orderwaarde (gouden standaard R7, R8, v2: "een CPA van 300 is acceptabel bij een AOV van 5k").
-  /** Minstens zoveel orderrijen (waarde per conversie boven orderMinWaardePerConversie) voor een schatting. */
-  orderwaardeMinRijen: 5,
+  // C7 orderwaarde en de CPA-bandbreedte (gouden standaard R7, R8, v2: "een CPA van 300 is acceptabel bij een AOV
+  // van 5k"; aanvulling 8b van de specialist, BINDEND: AOV is de gemiddelde waarde per PRODUCT, de gemiddelde
+  // productprijs, niet omzet gedeeld door conversies; Ctrl PPC zoekt die zelf en koppelt er een logische CPA aan).
   /**
-   * Kosten per order tot dit deel (%) van de orderwaarde zijn aannemelijk: bij een brutomarge van 30 tot
-   * 50% blijft er dan winst over (de specialist: 300 bij 5k, 6%). Praktijk; zonder de marge van de klant
-   * blijft het "aannemelijk", nooit "goed" of "te hoog", en nooit een doel (A-16).
+   * Minstens zoveel producten met een prijs (en kosten in aovVensterMaanden t/m de focusmaand) voor een
+   * gemiddelde productprijs. Praktijk: onder de vijf zegt een gemiddelde meer over die paar producten dan over
+   * het assortiment.
    */
-  cpaAannemelijkMaxAandeelOrderwaarde: 20,
+  aovMinProducten: 5,
+  /**
+   * Het venster (volle maanden t/m de focusmaand) voor "producten met kosten": drie maanden, het venster dat de
+   * route voor de productrijen laadt (laadProductLabels, monthsAgo(3)). Een product dat een kwartaal niets kostte,
+   * hoort niet bij het assortiment dat nu adverteert.
+   */
+  aovVensterMaanden: 3,
+  /**
+   * De aangenomen brutomarge (fractie) als de klant er geen opgaf. Praktijk: retail en webshops met dure
+   * producten zitten meestal tussen dertig en vijftig procent; de onderkant houdt de band krap, zodat "binnen de
+   * band" niet te ruim uitvalt. Een marge in de klantfeiten (bron klant, specialist of intake) gaat altijd voor.
+   */
+  margeAanname: 0.3,
+  /**
+   * De ondergrens van de afgeleide CPA-band als deel van de bovengrens. De bovengrens is de marge op één order
+   * (break-even op de eerste aankoop); de ondergrens houdt de helft van die marge als winst over. Praktijk; de
+   * band is een redelijkheidstoets, nooit een doel (A-16), en een doel van de klant gaat voor.
+   */
+  cpaBandOnderDeel: 0.5,
 
   // C8 (R6, V-04): een lens breder dan een maand is een som over minstens zoveel maanden, of jaar op
   // jaar. Drie maanden is de kortste som op het blad (2 en 3 maanden en de hele reeks); twee maanden

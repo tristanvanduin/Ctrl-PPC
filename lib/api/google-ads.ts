@@ -9,6 +9,7 @@ import { logger } from "@/lib/logger";
 import type { RuweRegioRij, GeoDoelLabel } from "@/lib/geo/region-rows";
 import { exchangeRefreshToken } from "./google-oauth";
 import { normaliseerValuta } from "@/lib/format/bedrag";
+import { prijsUitRij, type ShoppingProductPrijs } from "@/lib/sync/productprijzen";
 /**
  * Google Ads API client
  *
@@ -2691,6 +2692,26 @@ export async function peilShoppingView(
   } catch (e) {
     return { fout: e instanceof Error ? e.message : String(e) };
   }
+}
+
+/**
+ * De productprijzen uit Google Ads (shopping_product, v23): per product het item-id, price_micros en de valuta. Account
+ * scope (zonder campagnefilter): alle producten uit de gekoppelde Merchant Center-accounts, één operatie
+ * (searchStream). Voor de gemiddelde productprijs van de maandanalyse (C7, 8b); quotum en waarom in
+ * lib/sync/productprijzen.ts.
+ */
+export async function getShoppingProductPrijzen(
+  credentials: GoogleAdsCredentials,
+  customerId: string,
+): Promise<ShoppingProductPrijs[]> {
+  const rows = await queryGoogleAds(credentials, customerId, `
+    SELECT
+      shopping_product.item_id,
+      shopping_product.price_micros,
+      shopping_product.currency_code
+    FROM shopping_product
+  `);
+  return rows.map(prijsUitRij).filter((p): p is ShoppingProductPrijs => p !== null);
 }
 
 export interface CheckoutFunnelRow {

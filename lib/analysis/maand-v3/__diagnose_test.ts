@@ -9,6 +9,7 @@
 // Shopping-daling als "krimpende markt", leads van 20 naast orders als "e-commerce", en zag de twee
 // grootste verliesposten niet (GO5, GO6, GO7, #40).
 
+import { DIAGNOSE_BASES } from "./diagnose-feiten";
 import { bouwFeitenblad } from "./feitenblad";
 import {
   accounttypeUitDiagnose, bestaatOpBlad, bewijsIds, blackFriday, breukBevestigd, diagnoseRegels, koppelDiagnoses, marktBevestigd, stelDiagnoses,
@@ -66,6 +67,11 @@ const stabielAccount: R[] = (lfInvoer().account as R[]).map((r) => ({ ...r, conv
 const stabiel = bouwFeitenblad({ ...lfInvoer(), account: stabielAccount, campagnes: (lfInvoer().campagnes as R[]).map((r) => ({ ...r, conversions_value: Number(r.conversions) * 120 })) });
 const stabielUit = stelDiagnoses(stabiel, ctx());
 check("tegenvoorbeeld: stabiele waarde per conversie geeft meting groen", stabielUit.diagnoses.find((d) => d.detector === "meting")?.uitkomst === "groen");
+// Klantfeiten (migratie 129): een primaire actie op "verkeerd ingesteld" (de specialist zag het; de API geeft het niet)
+// maakt een stabiel ogende meting rood, met de bevestigde oorzaak. Zonder dat feit was hij hierboven groen.
+const verkeerdFeit = { id: "v", clientId: "x", sleutel: "Telefoonverkoop", waarde: { soort: "conversieactie_status" as const, actie: "Telefoonverkoop", status: "verkeerd_ingesteld" as const, primair: true }, bron: "specialist" as const, zekerheid: "hoog" as const, geldigVanaf: "2026-12-01", geldigTot: null, toelichting: null };
+const stabielVerkeerd = stelDiagnoses(bouwFeitenblad({ ...lfInvoer(), account: stabielAccount, campagnes: (lfInvoer().campagnes as R[]).map((r) => ({ ...r, conversions_value: Number(r.conversions) * 120 })), klantfeiten: [verkeerdFeit] }), ctx()).diagnoses.find((d) => d.detector === "meting");
+check("klantfeit 'verkeerd ingesteld': een stabiele waarde per conversie is toch rood, met de oorzaak", stabielVerkeerd?.uitkomst === "rood" && /oorzaak bevestigd/.test(stabielVerkeerd.label) && stabielVerkeerd.bewijs.includes("KF1"), `${stabielVerkeerd?.uitkomst} ${stabielVerkeerd?.label}`);
 // Te weinig historie: niet beoordeeld, met reden.
 const kort = bouwFeitenblad({ ...lfInvoer(), account: (lfInvoer().account as R[]).slice(-3) });
 const kortUit = stelDiagnoses(kort, ctx());
@@ -242,7 +248,9 @@ check("R9: het bewijs gaat altijd mee in de selectie van de stap", verplicht.eve
 const regels = diagnoseRegels(D);
 check("de promptregels noemen id, regel, oordeel en bewijs", regels.length === D.length && regels.every((r, i) => r.startsWith(`{D${i + 1}} [`)) && regels.some((r) => /AANNAME/.test(r)));
 // Achteraan genummerd: een diagnosebron die bijkomt of wegvalt, verschuift de ids van het register niet.
-const diagIds = blad.feiten.filter((f) => /verandering van het account|meerkosten|geschikte vertoningen|zoekwoordrijen|meest voorkomende/.test(f.basis ?? ""));
+// Alle feiten van de diagnoselaag (DIAGNOSE_BASES), niet een lijst woorden: een nieuwe diagnosebron (de AOV en de
+// CPA-band van C7, 8b) telde anders als gewoon feit en leek dan vóór de diagnosefeiten te moeten staan.
+const diagIds = blad.feiten.filter((f) => !!f.basis && DIAGNOSE_BASES.has(f.basis));
 const nr = (id: string) => Number(id.replace(/^[A-Z]+/, ""));
 check("de feiten van de diagnoselaag krijgen per voorvoegsel de hoogste nummers", diagIds.length > 0 && diagIds.every((d) => blad.feiten.filter((f) => !diagIds.includes(f) && f.id.replace(/\d+$/, "") === d.id.replace(/\d+$/, "")).every((f) => nr(f.id) < nr(d.id))));
 

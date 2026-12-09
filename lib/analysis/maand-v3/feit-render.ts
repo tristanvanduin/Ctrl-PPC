@@ -167,6 +167,9 @@ export function vulVerwijzingenIn(tekst: string, blad: FeitenBlad, opties: { jso
     if (diagnose) return veilig(`(diagnose: ${diagnose.label})`);
     const wijziging = blad.wijzigingen?.find((w) => w.id === id);
     if (wijziging) return veilig(wijziging.tekst);
+    // Een klantfeit (KF1..) wordt zijn zin, zonder getallen (lib/memory/klantfeiten.ts, klantfeitTekst).
+    const klantfeit = blad.klantfeiten?.find((k) => k.bladId === id);
+    if (klantfeit) return veilig(`(klantfeit: ${klantfeit.tekst})`);
     const f = blad.perId.get(id);
     if (!f) { onbekend.push(id); return heel; }
     const ingevuld = renderFeit(f, blad, vorm === "waarde" ? "waarde" : "vol");
@@ -229,7 +232,9 @@ export function feitenVoorStap(blad: FeitenBlad, stap: number, verplicht: readon
     perThema.push(gekozen);
     if (thema === "account") {
       const a = vanNiveau("account");
-      voeg(a.filter((f) => f.periode === focus && f.relatie === "waarde" && [...KERN_METRIEKEN, "klikken", "vertoningen", "cvr", "cpc"].includes(f.metriek)));
+      // Zonder de feiten van de diagnoselaag (de afgeleide CPA-band, de marge): die gaan alleen mee als bewijs van
+      // een diagnose die ze gebruikt; een band uit de terugval mag bij een rode meting niet als kerncijfer in de prompt.
+      voeg(a.filter((f) => f.periode === focus && f.relatie === "waarde" && !(f.basis && DIAGNOSE_BASES.has(f.basis)) && [...KERN_METRIEKEN, "klikken", "vertoningen", "cvr", "cpc"].includes(f.metriek)));
       voeg(a.filter((f) => f.periode === focus && (f.relatie === "mom" || f.relatie === "yoy") && [...KERN_METRIEKEN, "klikken", "cvr", "cpc"].includes(f.metriek)));
       // De spreiding en de som over twaalf maanden.
       const ids = new Set(blad.spreiding.flatMap((sp) => [sp.laagsteId, sp.mediaanId, sp.hoogsteId, sp.afstandId].filter((x): x is string => !!x)));
@@ -300,6 +305,8 @@ export function feitregelsVoorStap(blad: FeitenBlad, stap: number, verplicht: re
     ...blad.periodes.map((p) => `{${p.id}} ${p.tekst}`),
     ...blad.bronnen.map((b) => `{${b.id}} ${b.tekst}`),
     ...wijzigingen.map((w) => `{${w.id}} ${w.tekst}`),
+    // De klantfeiten gaan altijd mee: het zijn er weinig, en een afspraak die een stap niet kent, wordt geschonden.
+    ...(blad.klantfeiten ?? []).map((k) => `{${k.bladId}} klantfeit: ${k.tekst}`),
     ...feiten.map((f) => feitRegel(f, blad)),
     ...lijsten.map((l) => ranglijstRegel(l, blad)),
   ];

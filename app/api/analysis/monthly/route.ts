@@ -144,6 +144,7 @@ import { bouwSamenvatting, berekendBovenaan, nabewerkMaandrapport, keurMaandrapp
 import { momPerCampagne, kostenPerCampagneInMaand } from "@/lib/analysis/maand-logtoets";
 import { alleRijen } from "@/lib/analysis/db-veilig";
 import { afkappingBijLimiet, laadAdvertentiegroepenMaanden, laadConversieacties, laadProductLabels, laadZoekwoordenMaanden, productdataStand } from "@/lib/analysis/maand-v3/bronnen-laden";
+import { leesKlantfeiten } from "@/lib/memory/klantfeiten";
 import { conversieactiesUitRijen } from "@/lib/analysis/maand-v3/detectoren-blok-c-data";
 import type { Afkapping } from "@/lib/analysis/maand-v3/feitenblad";
 import type { Niveau as FeitNiveau } from "@/lib/eval/cijfercontrole";
@@ -2491,6 +2492,9 @@ Verwacht deze maand: ${targetResult.monthlyExpected[lastCompleteMonth - 1]?.conv
       return null;
     });
     if (labelRes?.afgekapt) logger.warn("[monthly] productlabels afgekapt; het labelfeit gaat over de geladen rijen", { clientId, geladen: labelRes.data.length });
+    // Klantfeiten (migratie 129, lib/memory/klantfeiten.ts): wat de specialist, de klant of de intake vastlegde. Zonder
+    // tabel een lege lijst en een logregel; geldig op vandaag (in een terugtest de peildatum).
+    const klantfeitenRes = await leesKlantfeiten(supabase, clientId, analyseNu().toISOString().slice(0, 10));
     const productDimensiesRes = await supabase.from("ads_dimension_availability").select("*").eq("client_id", clientId).in("dimension", ["product", "product_performance"]);
     const productStand = productdataStand(productData as Record<string, unknown>[], (productDimensiesRes.data ?? []) as Record<string, unknown>[]);
 
@@ -2540,6 +2544,8 @@ Verwacht deze maand: ${targetResult.monthlyExpected[lastCompleteMonth - 1]?.conv
       conversieactieMaanden: conversieRes.maanden ?? undefined,
       productLabels: labelRes?.data,
       productLabelsAfgekapt: labelRes?.afgekapt,
+      // Klantfeiten: KF1.. op het blad; een marge gaat in de CPA-band, een doel van de klant telt als doel.
+      klantfeiten: klantfeitenRes.feiten,
     });
     // Invarianten (review R14): klopt het blad niet met zichzelf, dan geen enkele modelaanroep. Een
     // afgekapte campagnetabel of een rekenfout ging anders als "0 foute getallen" door elke poort.
@@ -2556,6 +2562,7 @@ Verwacht deze maand: ${targetResult.monthlyExpected[lastCompleteMonth - 1]?.conv
     // kandidaat-diagnoses met bewijs op het blad; het model kiest en onderbouwt, de diagnosepoort houdt
     // breuk- en markttaal tegen die geen detector bevestigt. Geen modelaanroep.
     const doelenIngesteld = (configuredTargets.cpa ?? 0) > 0 || (configuredTargets.roas ?? 0) > 0
+      || klantfeitenRes.feiten.some((f) => f.waarde.soort === "doel")
       || Number((clientCtx.goalsConfig as { cpaTarget?: unknown } | undefined)?.cpaTarget ?? 0) > 0
       || Number((clientCtx.goalsConfig as { roasTarget?: unknown } | undefined)?.roasTarget ?? 0) > 0;
     // Ingesteld is ingesteld: een CPA- of ROAS-doel of een primaire actie, niet "er is een rij in
@@ -2589,6 +2596,8 @@ Verwacht deze maand: ${targetResult.monthlyExpected[lastCompleteMonth - 1]?.conv
     const diagnoses = diagnoseUitslag.diagnoses;
     // Blok C10: bij een rode meting weigert de actiepoort budget weghalen op een lage ROAS.
     const metingRoodVoorPoort = diagnoses.some((d) => d.detector === "meting" && d.uitkomst === "rood");
+    // Klantfeiten: de afspraken met de klant (verboden en uitgestelde ingrepen) gelden ook in de actiepoort.
+    const afsprakenVoorPoort = diagnoses.flatMap((d) => d.afspraken ?? []);
     // GO7: het accounttype niet ingesteld, dan een aanname uit de data met de vraag om bevestiging; niets
     // ingesteld en geen doel, dan ook "geen doel".
     if (!accounttypeIngesteld) {
@@ -3851,7 +3860,7 @@ ${buildStep12AvailabilityInstruction(stepAvailabilityByStep.get(12))}${strategie
     const stappenZonderDataVoorSynthese = steps.filter((step) => step.model === "runtime-fallback").map((step) => step.stepNumber);
     const stapactieLijst = nummerStapacties(parsedSteps, stappenZonderDataVoorSynthese);
     // Met het oordeel van de actiepoort per actie: stap 13 hoeft niet zelf af te leiden wat de code weigert.
-    const stapactieBlok = stapactieLijstVoorSynthese(stapactieLijst, nummerBevindingen(parsedSteps, stappenZonderDataVoorSynthese), (actie) => keurActie(actie, { campagnes: strategieen, gewijzigdNaPeriode: campagnesGewijzigdNa, metingRood: metingRoodVoorPoort }));
+    const stapactieBlok = stapactieLijstVoorSynthese(stapactieLijst, nummerBevindingen(parsedSteps, stappenZonderDataVoorSynthese), (actie) => keurActie(actie, { campagnes: strategieen, gewijzigdNaPeriode: campagnesGewijzigdNa, afspraken: afsprakenVoorPoort, metingRood: metingRoodVoorPoort }));
     const conclusion = metFeiten(await runStep({
       ...shared,
       // De synthese over alle stapconclusies: meerstaps redeneren, de acties waarop het bureau
@@ -3948,7 +3957,7 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
         kostenFocusmaand: kostenPerCampagneInMaand(campaignData as Record<string, unknown>[], analysisMonth),
         focusMaand: analysisMonth,
         stapactieLijst,
-        keurActie: (actie) => keurActie(actie, { campagnes: strategieen, gewijzigdNaPeriode: campagnesGewijzigdNa, metingRood: metingRoodVoorPoort }),
+        keurActie: (actie) => keurActie(actie, { campagnes: strategieen, gewijzigdNaPeriode: campagnesGewijzigdNa, afspraken: afsprakenVoorPoort, metingRood: metingRoodVoorPoort }),
       },
       // Er zijn geen campagnecijfers per week; alleen het account heeft weekrijen.
       weekdataPerEntiteit: false,
@@ -3985,7 +3994,7 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
     // Blok C10: de stapacties die de actiepoort als verboden actie weigerde, staan onder "Wat we nu
     // bewust niet doen" met de reden; blok C9: de vaste vragen die het blad niet beantwoordt.
     const geweigerdeActies = stapactieLijst.flatMap((a) => {
-      const p = keurActie({ handeling: a.actie, campagne: a.campagne, impact: a.verwachte_impact }, { campagnes: strategieen, gewijzigdNaPeriode: campagnesGewijzigdNa, metingRood: metingRoodVoorPoort });
+      const p = keurActie({ handeling: a.actie, campagne: a.campagne, impact: a.verwachte_impact }, { campagnes: strategieen, gewijzigdNaPeriode: campagnesGewijzigdNa, afspraken: afsprakenVoorPoort, metingRood: metingRoodVoorPoort });
       return p.uitkomst === "weg" && p.regel && VERBODEN_ACTIEREGELS.has(p.regel) ? [{ actie: a.actie, object: a.campagne, regel: p.regel, reden: p.reden ?? "" }] : [];
     });
     const samenvatting = renderKlantFormat({ cijferregels, diagnoses, acties: actieKeuze, onbesprokenVerliesposten: onbesproken, blad: feitenblad, vasteVragen: diagnoseUitslag.klantvragen ?? [], geweigerdeActies });

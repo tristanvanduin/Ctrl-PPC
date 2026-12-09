@@ -1285,6 +1285,8 @@ async function main(): Promise<void> {
       "campaign_search_term_insight", "campaign_shared_set", "change_event", "conversion_action", "customer", "customer_client",
       "detail_placement_view", "geo_target_constant", "geographic_view", "group_placement_view", "keyword_view",
       "performance_max_placement_view", "search_term_view", "shared_criterion", "shopping_performance_view",
+      // Blok C-d (C7, 8b): de productprijs voor de gemiddelde productprijs (lib/sync/productprijzen.ts).
+      "shopping_product",
     ];
     check("G12: de GAQL-resources zijn de bekende lijst", JSON.stringify(resources) === JSON.stringify(BEKEND),
       `${JSON.stringify(resources.filter((r) => !BEKEND.includes(r)))} nieuw: eerst paragraaf 4 in beide talen, dan BEKEND`);
@@ -1298,6 +1300,7 @@ async function main(): Promise<void> {
       // Het venster komt uit de code (WIJZIGINGEN_VENSTER_DAGEN): een ander venster zonder andere tekst faalt.
       ["change_event", `laatste ${wijzigingenDagen} dagen`, `last ${wijzigingenDagen} days`],
       ["conversion_action", "conversieacties", "conversion actions"],
+      ["shopping_product", "het product-id en de prijs", "the product ID and the price"],
     ];
     // Ook de segmenten (per apparaat, netwerk, tijdstip, conversieactie) en de instellingen die de second-opinion leest.
     const segmenten = [...new Set([...ga.matchAll(/\bsegments\.([a-z_]+)/g)].map((m) => m[1]))].sort();
@@ -1418,6 +1421,17 @@ async function main(): Promise<void> {
     }
     check("G13: de tekst noemt die rollen bij het koppelen",
       sectie(PRIVACY_MD, "4.").includes("(de rollen Admin en IT)") && sectie(PRIVACY_EN_MD, "4.").includes("(the Admin and IT roles)"));
+  });
+
+  await deel("G12b: klantfeiten (migratie 129)", () => {
+    // Wat het bureau over een klant vastlegt (lib/memory/klantfeiten.ts) is door gebruikers ingevoerde informatie die
+    // ook naar het model gaat (op het feitenblad, in elke stap): dus in 2.1, 2.3 en 7 van beide teksten.
+    if (!existsSync(join(ROOT, "lib/memory/klantfeiten.ts"))) return;
+    check("G12b: de maandanalyse zet de klantfeiten in de prompt", code("lib/analysis/maand-v3/feit-render.ts").includes("klantfeit: ${k.tekst}"));
+    for (const [taal, md] of NL_EN) {
+      const woord = taal === "nl" ? "klantfeiten" : "client facts";
+      check(`G12b ${taal}: 2.1, 2.3 en 7 noemen de klantfeiten`, sectie(md, "2.").includes(woord) && md.slice(md.indexOf("### 2.3"), md.indexOf("### 2.4")).includes(woord) && sectie(md, "7.").includes(woord));
+    }
   });
 
   await deel("G14: adviesgeschiedenis en opslag", () => {

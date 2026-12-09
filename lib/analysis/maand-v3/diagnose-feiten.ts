@@ -37,14 +37,18 @@ export const BASIS_STRUCTUUR = "conversies over het structuurvenster (de laatste
 export const BASIS_DOELGROEP_AANDEEL = "van de doelgroepkosten van de campagne";
 export const BASIS_OVERLAP = "van de zoektermkosten in Search, op termen die in meer dan één Search-campagne staan";
 export const BASIS_OVERLAP_TERMEN = "zoektermen in meer dan één Search-campagne";
-export const BASIS_ORDERWAARDE = "geschatte orderwaarde: de mediaan van de waarde per conversie in de orderrijen";
 /**
- * Dezelfde mediaan, maar als ONDERGRENS: het account telt ook leads in de kolom Conversies, en een
- * zoekwoordrij met één order en een paar leads deelt de orderwaarde door alle conversies van die rij. Op
- * de echte data van de gouden standaard gaf dat ~2.170 waar de specialist 5k+ zag (review C-b, punt 6).
+ * C7 herzien (aanvulling 8b van de specialist, bindend): de AOV is de gemiddelde PRODUCTPRIJS, niet omzet per
+ * conversie. Uit de productprijzen van de producten met kosten (google_ads_product_performance.mc_price).
  */
-export const BASIS_ORDERWAARDE_ONDERGRENS = "geschatte orderwaarde, ondergrens: rijen met leads drukken de schatting";
-export const BASIS_CPA_ORDERWAARDE = "kosten per conversie als deel van de geschatte orderwaarde";
+export const BASIS_AOV_PRODUCTPRIJS = "gemiddelde productprijs: het gemiddelde van de prijzen van de producten met kosten";
+export const BASIS_AOV_PRODUCTEN = "producten met kosten en een prijs";
+/** Zonder productprijzen: omzet per conversie over de twaalf maanden. Alleen bruikbaar bij een GROENE meting. */
+export const BASIS_AOV_OMZET = "omzet per conversie over de geladen maanden: terugval zonder productprijzen, alleen bruikbaar bij een groene meting";
+export const BASIS_MARGE_AANNAME = "aangenomen brutomarge (geen opgave van de klant)";
+export const BASIS_MARGE_KLANT = "brutomarge volgens de klantfeiten";
+export const BASIS_CPA_BAND_ONDER = "afgeleide CPA-bandbreedte, ondergrens: een deel van de marge op de gemiddelde orderwaarde (afgeleid, geen doel van de klant)";
+export const BASIS_CPA_BAND_BOVEN = "afgeleide CPA-bandbreedte, bovengrens: de marge op de gemiddelde orderwaarde (afgeleid, geen doel van de klant)";
 export const BASIS_UITSL_LOS = "losse uitsluitingen (campagne en advertentiegroep) in de actieve campagnes, stand van de laatste sync";
 /** Per matchtype een eigen basis: de feiten staan op accountniveau en verschillen alleen daarin. */
 export const basisUitslLosMatch = (matchtype: string): string => `losse uitsluitingen in de actieve campagnes, matchtype ${matchtype.toLowerCase()}`;
@@ -70,7 +74,8 @@ export const BASIS_LABEL_DEKKING_AFGEKAPT = "van de kosten van de geladen Shoppi
 export const DIAGNOSE_BASES: ReadonlySet<string> = new Set([
   BASIS_LEADRIJEN, BASIS_ORDERRIJEN, BASIS_VASTE_WAARDE, BASIS_VASTE_WAARDE_AANDEEL, BASIS_MIX_YOY, BASIS_MIX_MOM,
   BASIS_GESCHIKT, BASIS_GESCHIKT_VERSCHIL, BASIS_MEERKOSTEN,
-  BASIS_STRUCTUUR, BASIS_DOELGROEP_AANDEEL, BASIS_OVERLAP, BASIS_OVERLAP_TERMEN, BASIS_ORDERWAARDE, BASIS_ORDERWAARDE_ONDERGRENS, BASIS_CPA_ORDERWAARDE,
+  BASIS_STRUCTUUR, BASIS_DOELGROEP_AANDEEL, BASIS_OVERLAP, BASIS_OVERLAP_TERMEN,
+  BASIS_AOV_PRODUCTPRIJS, BASIS_AOV_PRODUCTEN, BASIS_AOV_OMZET, BASIS_MARGE_AANNAME, BASIS_MARGE_KLANT, BASIS_CPA_BAND_ONDER, BASIS_CPA_BAND_BOVEN,
   BASIS_UITSL_LOS, ...UITSLUITING_MATCHTYPES.map(basisUitslLosMatch), BASIS_UITSL_LOS_AANDEEL, BASIS_UITSL_KOPPELINGEN, BASIS_UITSL_UNIEK_LOS,
   BASIS_UITSL_UNIEK_LIJST, BASIS_UITSL_LIJSTEN, BASIS_UITSL_DUBBEL, BASIS_UITSL_CONFLICT,
   BASIS_CA_CONVERSIES, BASIS_CA_WAARDE, BASIS_LABEL_DEKKING, BASIS_LABEL_DEKKING_AFGEKAPT,
@@ -101,6 +106,11 @@ export interface DiagnoseFeitInvoer {
   productLabels?: readonly Rij[];
   /** De productrijen stopten op het plafond van de lader: het labelfeit gaat dan over de geladen rijen. */
   productLabelsAfgekapt?: boolean;
+  /**
+   * De brutomarge (fractie) uit de klantfeiten (lib/memory/klantfeiten.ts); weggelaten of null: niet opgegeven,
+   * dan de aanname DREMPELS.margeAanname.
+   */
+  margeKlant?: number | null;
 }
 
 // ── A-03: leads en orders in de zoekwoordrijen ─────────────────────────────
@@ -329,49 +339,62 @@ function overlapFeiten(rijen: readonly Rij[], focus: string, search: ReadonlySet
   ];
 }
 
-// ── C7: geschatte orderwaarde en de CPA ertegen ─────────────────────────────
+// ── C7: de gemiddelde productprijs (AOV) en de afgeleide CPA-bandbreedte ──
 
 /**
- * De mediaan van de waarde per conversie in de orderrijen (zoekwoordrijen met meer dan
- * orderMinWaardePerConversie per conversie) over de geladen maanden t/m de focusmaand (hooguit twaalf),
- * met minstens orderwaardeMinRijen rijen. Geschat, niet gemeten: de rij kan meer dan één order bevatten.
+ * C7 herzien (aanvulling 8b van de specialist, bindend). De AOV is de gemiddelde waarde per PRODUCT: het gemiddelde
+ * van de prijzen (mc_price) van de producten met kosten in de drie maanden t/m de focusmaand (Shopping en Performance
+ * Max: elke productrij), per product de laatste prijs, met minstens DREMPELS.aovMinProducten producten. Geen gewogen
+ * omzet per conversie: die volgt de meting, en bij de gouden standaard (leads van 20 naast orders van 5k) zei hij
+ * niets over de producten. De prijs komt uit Merchant Center als dat gekoppeld is, anders uit shopping_product van
+ * Google Ads (lib/sync/productprijzen.ts).
  *
- * Twee grenzen (review C-b, punt 6):
- *   - Alleen als de orderrijen minstens orderMinAandeelWaarde van de waarde dragen. Anders zijn het
- *     uitschieters in een winkel met een lage orderwaarde, en maakten vijf rijen boven de 500 de CPA vals
- *     "aannemelijk".
- *   - Telt het account ook leads (minstens leadMinAandeelConversies van de conversies in leadrijen, A-03),
- *     dan is de mediaan een ONDERGRENS (een rij met een order en leads deelt de order door alle conversies)
- *     en komt er geen CPA-als-deel-feit: de kosten per conversie zijn dan per lead, niet per order.
- * De CPA ertegen is die van de twaalf maanden als die er alle twaalf zijn (dezelfde som als het blad),
- * anders die van de focusmaand.
+ * Zonder productprijzen een TERUGVAL: omzet per conversie over de geladen maanden (hooguit twaalf), onder een eigen
+ * basis die zegt dat hij alleen bij een groene meting telt; de orderwaardediagnose gebruikt hem alleen dan.
+ *
+ * Op de AOV de afgeleide CPA-bandbreedte: bovengrens AOV maal de marge (break-even op de eerste order),
+ * ondergrens die maal DREMPELS.cpaBandOnderDeel. De marge is die uit de klantfeiten, anders DREMPELS.margeAanname;
+ * beide staan als feit op het blad, met een basis die zegt welke. Afgeleid, nooit een doel van de klant (A-16).
  */
-function orderwaardeFeiten(zoekwoorden: readonly Rij[], rijen: readonly SegmentRij[], focus: string): Feit[] {
-  const ondergrens = maandPlus(focus, -11);
-  const geladen = zoekwoorden.filter((r) => { const m = maandVan(r.month); return /^\d{4}-\d{2}$/.test(m) && m >= ondergrens && m <= focus && n(r.conversions) > 0 && opt(r.conversions_value) !== null; });
-  const perConv = (r: Rij) => n(r.conversions_value) / n(r.conversions);
-  const orderRijen = geladen.filter((r) => perConv(r) > DREMPELS.orderMinWaardePerConversie);
-  if (orderRijen.length < DREMPELS.orderwaardeMinRijen) return [];
-  const totaalWaarde = geladen.reduce((a, r) => a + n(r.conversions_value), 0);
-  const orderWaarde = orderRijen.reduce((a, r) => a + n(r.conversions_value), 0);
-  if ((pct(orderWaarde, totaalWaarde) ?? 0) < DREMPELS.orderMinAandeelWaarde) return [];
-  const totaalConv = geladen.reduce((a, r) => a + n(r.conversions), 0);
-  const leadConv = geladen.filter((r) => perConv(r) <= DREMPELS.leadMaxWaardePerConversie).reduce((a, r) => a + n(r.conversions), 0);
-  const metLeads = (pct(leadConv, totaalConv) ?? 0) >= DREMPELS.leadMinAandeelConversies;
-  const aov = median(orderRijen.map(perConv));
-  if (aov === null || !(aov > 0)) return [];
-  const van = geladen.map((r) => maandVan(r.month)).sort()[0] ?? focus;
-  const periode = van === focus ? focus : `${van}..${focus}`;
-  const uit: Feit[] = [{ niveau: "account", naam: "account", periode, soort: "bedrag", metriek: "aov", relatie: "waarde", waarde: aov, basis: metLeads ? BASIS_ORDERWAARDE_ONDERGRENS : BASIS_ORDERWAARDE }];
-  if (metLeads) return uit;
-  const account = rijen.filter((r) => r.niveau === "account" && r.periode >= ondergrens && r.periode <= focus);
-  const twaalf = new Set(account.map((r) => r.periode)).size === 12;
-  const deel = twaalf ? account : account.filter((r) => r.periode === focus);
-  const kosten = deel.reduce((a, r) => a + r.kosten, 0);
-  const conversies = deel.reduce((a, r) => a + r.conversies, 0);
-  if (kosten > 0 && conversies > 0) {
-    uit.push({ niveau: "account", naam: "account", periode: twaalf ? `${ondergrens}..${focus}` : focus, soort: "percentage", metriek: "cpa", relatie: "aandeel", waarde: (kosten / conversies / aov) * 100, basis: BASIS_CPA_ORDERWAARDE });
+function aovFeiten(invoer: Pick<DiagnoseFeitInvoer, "productLabels" | "margeKlant" | "focusMaand">, rijen: readonly SegmentRij[]): Feit[] {
+  const focus = invoer.focusMaand;
+  const van3 = maandPlus(focus, -(DREMPELS.aovVensterMaanden - 1));
+  const prijs = new Map<string, { datum: string; prijs: number }>();
+  for (const r of invoer.productLabels ?? []) {
+    const datum = s(r.date ?? r.month);
+    const m = datum.slice(0, 7);
+    const id = s(r.product_item_id);
+    const p = opt(r.mc_price);
+    if (!id || p === null || !(p > 0) || m < van3 || m > focus || !(n(r.cost) > 0)) continue;
+    const nu = prijs.get(id);
+    if (!nu || datum > nu.datum) prijs.set(id, { datum, prijs: p });
   }
+  const uit: Feit[] = [];
+  const basis = { niveau: "account" as const, naam: "account" };
+  let aov: number | null = null;
+  if (prijs.size >= DREMPELS.aovMinProducten) {
+    aov = [...prijs.values()].reduce((x, p) => x + p.prijs, 0) / prijs.size;
+    const periode = `${van3}..${focus}`;
+    uit.push({ ...basis, periode, soort: "bedrag", metriek: "aov", relatie: "waarde", waarde: aov, basis: BASIS_AOV_PRODUCTPRIJS });
+    uit.push({ ...basis, periode, soort: "aantal", metriek: "telling", relatie: "waarde", waarde: prijs.size, basis: BASIS_AOV_PRODUCTEN });
+  } else {
+    const ondergrens = maandPlus(focus, -11);
+    const account = rijen.filter((r) => r.niveau === "account" && /^\d{4}-\d{2}$/.test(r.periode) && r.periode >= ondergrens && r.periode <= focus);
+    const waarde = account.reduce((x, r) => x + r.waarde, 0);
+    const conversies = account.reduce((x, r) => x + r.conversies, 0);
+    if (waarde > 0 && conversies > 0) {
+      aov = waarde / conversies;
+      const eerste = account.map((r) => r.periode).sort()[0];
+      uit.push({ ...basis, periode: eerste === focus ? focus : `${eerste}..${focus}`, soort: "bedrag", metriek: "aov", relatie: "waarde", waarde: aov, basis: BASIS_AOV_OMZET });
+    }
+  }
+  if (aov === null || !(aov > 0)) return uit;
+  const opgegeven = typeof invoer.margeKlant === "number" && invoer.margeKlant > 0 && invoer.margeKlant < 1;
+  const marge = opgegeven ? invoer.margeKlant as number : DREMPELS.margeAanname;
+  uit.push({ ...basis, periode: focus, soort: "percentage", metriek: "telling", relatie: "waarde", waarde: marge * 100, basis: opgegeven ? BASIS_MARGE_KLANT : BASIS_MARGE_AANNAME });
+  const boven = aov * marge;
+  uit.push({ ...basis, periode: focus, soort: "bedrag", metriek: "cpa", relatie: "waarde", waarde: boven * DREMPELS.cpaBandOnderDeel, basis: BASIS_CPA_BAND_ONDER });
+  uit.push({ ...basis, periode: focus, soort: "bedrag", metriek: "cpa", relatie: "waarde", waarde: boven, basis: BASIS_CPA_BAND_BOVEN });
   return uit;
 }
 
@@ -474,7 +497,7 @@ export function diagnoseFeitenUit(invoer: DiagnoseFeitInvoer): Feit[] {
     ...structuurFeiten(invoer.rijen, invoer.focusMaand),
     ...doelgroepAandelen(invoer.doelgroepen ?? [], invoer.focusMaand),
     ...overlapFeiten(invoer.zoektermen ?? [], invoer.focusMaand, campagnesVanType(/^SEARCH$/)),
-    ...orderwaardeFeiten(invoer.zoekwoorden ?? [], invoer.rijen, invoer.focusMaand),
+    ...aovFeiten(invoer, invoer.rijen),
     ...uitsluitingFeiten(invoer.uitsluitingen, invoer.focusMaand),
     // Blok C-c.
     ...conversieactieAandelen(invoer.conversieactieMaanden ?? [], invoer.focusMaand),

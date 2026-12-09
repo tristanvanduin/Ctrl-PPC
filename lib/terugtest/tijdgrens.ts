@@ -347,6 +347,9 @@ export const TIJDREGELS: Record<string, Tijdregel> = {
   // Blok C6 (migratie 127): een actie die de sync pas na P zag, bestond voor de analyse van P niet. De
   // instellingen (primair, waarde) zijn de stand van het syncmoment: Google bewaart geen geschiedenis.
   ads_conversion_actions: { soort: "moment", kolom: "first_seen_at", uitleg: "first_seen_at < P 00:00; de instellingen zijn de stand van het syncmoment" },
+  // Blok C-d (migratie 129): een klantfeit dat het bureau pas na P vastlegde, kende de analyse van P niet. Of het OP P
+  // gold (geldig_vanaf, geldig_tot), toetst de leeslaag zelf met de peildatum (lib/memory/klantfeiten.ts, geldtOp).
+  klantfeiten: { soort: "moment", kolom: "aangemaakt", uitleg: "aangemaakt < P 00:00; geldig op P (geldig_vanaf, geldig_tot) toetst de leeslaag" },
   client_sync_status: { soort: "momentopname", kolom: "updated_at", uitleg: "updated_at < P 00:00 (stand van na P valt weg)" },
   ads_dimension_availability: {
     soort: "afgeleid", uitleg: "ingekort tot de laatste volle maand vóór P (row_count evenredig benaderd)",

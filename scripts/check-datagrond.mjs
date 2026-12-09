@@ -69,6 +69,10 @@ const KLAARGEZET = {
     migratie: "scripts/migrations/127_google_conversieacties.sql",
     reden: "Zonder tabel leest de sync de stand als 'ontbreekt' en slaat hij de conversieacties over; de maandroute leest dan geen acties per maand. Getest in lib/sync/__conversieacties_sync_test.ts.",
   },
+  klantfeiten: {
+    migratie: "scripts/migrations/129_klantfeiten.sql",
+    reden: "Zonder tabel geeft leesKlantfeiten een lege lijst met een logregel en werkt de maandanalyse zoals vóór de klantfeiten; zet-feiten.ts schrijft niets. Getest in lib/memory/__klantfeiten_test.ts.",
+  },
   meta_verwijderbevestigingen: {
     migratie: "scripts/migrations/112_meta_app_gebruikers.sql",
     reden: "Zonder tabel geeft de verwijderroute geen bevestigingscode (503) en de statuspagina geen 'afgerond'; getest in lib/meta/__gegevensverwijdering_test.ts.",

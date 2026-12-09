@@ -47,6 +47,7 @@
 
 import { metValutateken } from "@/lib/format/bedrag";
 import { isOntkend } from "@/lib/analysis/maandreeks";
+import type { Afspraak, AfspraakIngreep } from "@/lib/memory/klantfeiten";
 
 export type Strategiesoort =
   | "handmatig" | "max_klikken" | "max_conversies" | "max_conversiewaarde"
@@ -238,6 +239,11 @@ export interface WijzigingNa {
 
 export interface ActiepoortContext {
   campagnes: readonly CampagneStrategie[];
+  /**
+   * Afspraken met de klant uit de klantfeiten (lib/memory/klantfeiten.ts): een verboden ingreep op een campagne gaat
+   * weg (afspraak_klant), een uitgestelde komt alleen terug met "zodra ...". Weggelaten: geen afspraken.
+   */
+  afspraken?: readonly Afspraak[];
   /** De meting is rood (diagnose A-01): een lage ROAS is geen grond om budget weg te halen (C10). */
   metingRood?: boolean;
   /**
@@ -313,8 +319,10 @@ export function gewijzigdNaPeriode(rijen: readonly Record<string, unknown>[], pe
 
 // ── Verboden acties (C10) ───────────────────────────────────────────────────
 
-export type VerbodenActieRegel = "rsa_bulk_herschrijven" | "verwijderen_zonder_resultaat" | "producten_verwijderen" | "samenvoegen_zonder_voorwaarde" | "budget_weg_op_lage_roas";
-export const VERBODEN_ACTIEREGELS: ReadonlySet<string> = new Set<VerbodenActieRegel>(["rsa_bulk_herschrijven", "verwijderen_zonder_resultaat", "producten_verwijderen", "samenvoegen_zonder_voorwaarde", "budget_weg_op_lage_roas"]);
+export type VerbodenActieRegel = "rsa_bulk_herschrijven" | "verwijderen_zonder_resultaat" | "producten_verwijderen" | "samenvoegen_zonder_voorwaarde" | "budget_weg_op_lage_roas"
+  // Klantfeiten (migratie 129, lib/memory/klantfeiten.ts): een afspraak met de klant verbiedt deze ingreep op deze campagne.
+  | "afspraak_klant";
+export const VERBODEN_ACTIEREGELS: ReadonlySet<string> = new Set<VerbodenActieRegel>(["rsa_bulk_herschrijven", "verwijderen_zonder_resultaat", "producten_verwijderen", "samenvoegen_zonder_voorwaarde", "budget_weg_op_lage_roas", "afspraak_klant"]);
 
 // Herschrijven: de werkwoorden die op tekst slaan. "Vervang" en "vernieuw" alleen met een tekstobject
 // (koppen, beschrijvingen, advertentieteksten, RSA's): "vervang in alle advertenties de oude prijs" is
@@ -410,12 +418,63 @@ function verwijdert(deel: string, ook?: RegExp): boolean {
   return false;
 }
 
+// ── Afspraken met de klant (klantfeiten, migratie 129) ─────────────────────
+
+// Per ingreep de werkwoorden die hem in een handeling herkennen. Bevestigd en per zinsnede (bevestigdeMatch):
+// "Remarketing Nu niet pauzeren" of "laat Remarketing Nu staan" breekt de afspraak niet.
+const AFSPRAAK_INGREEP: Record<AfspraakIngreep, RegExp> = {
+  pauzeren: /\bpauzeer\w*|\bpauzeren\b|\bop\s+pauze\b|\bzet\s+(?:\w+\s+){0,5}uit\b|\buit\s*(?:te\s+)?zetten\b|\bstop\w*\b|\bpause\b/i,
+  afschalen: /\bafschal\w*|\bschaal\s+(?:\w+\s+){0,4}af\b|\bverlaag\w*\s+(?:\w+\s+){0,5}(?:budget|dagbudget|bod|biedingen|bestedingen)\b|\b(?:dag)?budget\s+(?:\w+\s+){0,4}(?:verlagen|verlaagd|omlaag|halveren|terugbrengen)\b|\bminder\s+budget\b|\bterugschroe\w*|\bschroef\s+(?:\w+\s+){0,4}terug\b|\bbeperk\w*|\bscale\s+down\b/i,
+  verwijderen: VERWIJDER,
+  samenvoegen: SAMENVOEGEN,
+  starten: START,
+  opschalen: /\bopschal\w*|\bschaal\s+(?:\w+\s+){0,4}op\b|\bverhoog\w*\s+(?:\w+\s+){0,5}(?:dag)?budget\b|\bmeer\s+budget\b|\bscale\s+up\b/i,
+  wijzigen: /\bwijzig\w*|\baanpass\w*|\bpas\s+(?:\w+\s+){0,5}aan\b/i,
+};
+const ZODRA = /\bzodra\b/i;
+const INGREEP_NL: Record<AfspraakIngreep, string> = { pauzeren: "pauzeren", afschalen: "afschalen", verwijderen: "verwijderen", samenvoegen: "samenvoegen", starten: "starten", opschalen: "opschalen", wijzigen: "wijzigen" };
+
+/** Gaat deze tekst (of het object) over het onderwerp van de afspraak: de campagne bij naam, of het onderwerp (PMax). */
+function raaktAfspraak(a: Afspraak, tekst: string, object: string | null | undefined): boolean {
+  const t = `${object ?? ""} ${tekst}`.toLowerCase();
+  // De campagne bij naam, als geheel: "Remarketing Nu #2" raakt "Remarketing Nu #20" en "Remarketing Nu" niet.
+  if (a.campagne) return new RegExp(`(?<![\\p{L}\\p{N}])${a.campagne.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "u").test(t);
+  const onderwerp = (a.onderwerp ?? "").toLowerCase();
+  if (!onderwerp) return false;
+  return t.includes(onderwerp) || (PMAX.test(onderwerp) && PMAX.test(t));
+}
+
+/**
+ * Breekt deze handeling een afspraak met de klant? "weg" bij een verboden ingreep op de campagne van de afspraak
+ * (pauzeren of afschalen van een remarketingcampagne die moet blijven staan), "zodra" bij een uitgestelde ingreep
+ * die niet met "zodra ..." komt (Performance Max pas na de meetfix). Null: geen afspraak geraakt.
+ */
+export function afspraakVoor(tekst: string, object: string | null | undefined, afspraken: readonly Afspraak[] | null | undefined): { afspraak: Afspraak; uitkomst: "weg" | "zodra"; reden: string } | null {
+  for (const a of afspraken ?? []) {
+    if (!raaktAfspraak(a, tekst, object)) continue;
+    const ingreep = a.ingrepen.find((i) => zinsnedes(tekst).some((d) => bevestigdeMatch(AFSPRAAK_INGREEP[i], d) >= 0));
+    if (!ingreep) continue;
+    if (a.soort === "verboden") {
+      return { afspraak: a, uitkomst: "weg", reden: `Afspraak met de klant (klantfeit): "${a.campagne}" niet ${INGREEP_NL[ingreep]}${a.voorwaarde ? ` tot ${a.voorwaarde}` : ""}.` };
+    }
+    if (ZODRA.test(tekst)) continue;
+    return { afspraak: a, uitkomst: "zodra", reden: `Afspraak met de klant (klantfeit): ${a.onderwerp ?? a.campagne} ${INGREEP_NL[ingreep]} pas zodra ${a.voorwaarde}.` };
+  }
+  return null;
+}
+
+/** De "wanneer" van een uitgestelde ingreep: alleen zodra de voorwaarde van de afspraak vervuld is. */
+export const zodraAfspraak = (a: Afspraak): string => `zodra ${a.voorwaarde} (afspraak met de klant), niet eerder`;
+
 /**
  * Is deze actie een verboden actie (C10)? Geeft de regel en de reden, of null. Gedeeld door keurActie
  * en het format (dat ook de aanbevelingen van de oude opbouw zonder actiepoort ziet).
  */
-export function verbodenActie(tekst: string, ctx: { metingRood?: boolean } = {}): { regel: VerbodenActieRegel; reden: string } | null {
+export function verbodenActie(tekst: string, ctx: { metingRood?: boolean; afspraken?: readonly Afspraak[]; object?: string | null } = {}): { regel: VerbodenActieRegel; reden: string } | null {
   const delen = zinsnedes(tekst);
+  // Een afspraak met de klant gaat voor alles: die ingreep op die campagne is uitgesloten (klantfeiten).
+  const afspraak = afspraakVoor(tekst, ctx.object, ctx.afspraken);
+  if (afspraak?.uitkomst === "weg") return { regel: "afspraak_klant", reden: afspraak.reden };
   const herschrijft = (d: string) => bevestigdeMatch(HERSCHRIJF, d) >= 0 || (bevestigdeMatch(VERVANG, d) >= 0 && TEKSTOBJECT.test(d));
   if (delen.some((d) => herschrijft(d) && RSA_BULK.test(d)) || (NIEUWE_RSA.test(tekst) && RSA_BULK.test(tekst) && OUDE_WEG.test(tekst))) {
     return { regel: "rsa_bulk_herschrijven", reden: "Alle advertenties tegelijk herschrijven maakt het effect onmeetbaar en gooit de leerdata van de goede weg: per advertentiegroep, de zwakste eerst." };
@@ -455,11 +514,14 @@ function vindCampagne(naam: string | null | undefined, tekst: string, campagnes:
 export function keurActie(actie: { handeling: string; campagne?: string | null; impact?: string | null }, ctx: ActiepoortContext): PoortUitkomst {
   const tekst = actie.handeling;
   // 0. Verboden acties (C10): weg, met de reden; het format zet ze onder "Wat we nu bewust niet doen".
-  const verboden = verbodenActie(tekst, ctx);
+  const verboden = verbodenActie(tekst, { ...ctx, object: actie.campagne });
   if (verboden) return { uitkomst: "weg", regel: verboden.regel, reden: verboden.reden };
   const c = vindCampagne(actie.campagne, tekst, ctx.campagnes);
   const actief = ctx.campagnes.filter((x) => x.actief);
   const voorwaarden: string[] = [];
+  // Een uitgestelde ingreep (afspraak met de klant) alleen met "zodra": de voorwaarde van de afspraak komt erbij.
+  const uitgesteld = afspraakVoor(tekst, actie.campagne, ctx.afspraken);
+  if (uitgesteld?.uitkomst === "zodra") voorwaarden.push(`Pas ${zodraAfspraak(uitgesteld.afspraak)}: ${uitgesteld.reden}`);
   // Samenvoegen met een voorwaarde gaat door, met het risico erbij (R2).
   const samenvoegen = samenvoegActie(tekst) !== null;
   if (samenvoegen) voorwaarden.push("Samenvoegen heeft risico hoog: pas na de meting, de feed en de doelgroepen, niet in een piek, en met de vraag waarom de splitsing er is.");

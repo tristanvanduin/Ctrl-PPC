@@ -16,17 +16,18 @@
 import { bouwFeitenblad, type FeitenInvoer } from "./feitenblad";
 import { koppelDiagnoses, stelDiagnoses } from "./diagnose";
 import { conversieactiesUitRijen, FEEDVRAAG_ATTRIBUTEN, FEEDVRAAG_BUITEN } from "./detectoren-blok-c-data";
-import { BASIS_UITSL_KOPPELINGEN, BASIS_UITSL_LOS, basisUitslLosMatch } from "./diagnose-feiten";
+import { BASIS_AOV_PRODUCTPRIJS, BASIS_UITSL_KOPPELINGEN, BASIS_UITSL_LOS, basisUitslLosMatch } from "./diagnose-feiten";
 import { UITSLUITINGEN_OBJECT, ORDERWAARDE_VRAAG_LEADS } from "./detectoren-blok-c";
 import { hoofddiagnoses, kiesActies, NIET_DOEN_KOP, nietDoenRegels, renderKlantFormat, speeltRegels, HOOFD_DETECTOREN } from "./format";
 import { pasDiagnosepoortToe } from "./diagnosepoort";
-import { renderFeit, vulVerwijzingenIn } from "./feit-render";
+import { feitregelsVoorStap, renderFeit, vulVerwijzingenIn } from "./feit-render";
+import type { Klantfeit } from "@/lib/memory/klantfeiten";
 import { campagneStrategieen, keurActie, verbodenActie } from "@/lib/analysis/actiepoort";
 import { hoofddiagnoseOnvolledig, beoordeelAnalyse } from "@/lib/eval/analyse-rubric";
 import type { FinalSopRecommendation, ParsedStepOutput } from "@/lib/analysis/monthly-structured";
 import type { Diagnose } from "./diagnose-types";
 import {
-  KAPPA_BOF, KAPPA_TOF, LAMBDA_BOF, LAMBDA_TOF, MU_BOF, REMARKETING, SHOP_LAMBDA, SHOP_MU, blokCMeta, diagnoseContext, lfBlokCInvoer,
+  KAPPA_BOF, KAPPA_TOF, LAMBDA_BOF, LAMBDA_TOF, LF_PRIJZEN, MU_BOF, REMARKETING, SHOP_LAMBDA, SHOP_MU, blokCMeta, diagnoseContext, lfBlokCInvoer, lfProductPrijzen,
 } from "./__lf_vorm";
 
 let passed = 0, failed = 0;
@@ -178,13 +179,21 @@ check("T00", "de vorm is consistent (campagnes = account)", blad.inconsistenties
   check("T09", "mag niet: een apparaatbod op Max. conversies", mobiel.uitkomst === "weg" && mobiel.regel === "bodaanpassing_smart_bidding", JSON.stringify(mobiel));
 }
 
-// T10 De CPA naast de orderwaarde, alleen per order; leads apart; de vraag naar leads per order.
+// T10 De CPA naast de orderwaarde, alleen per order; leads apart; de vraag naar leads per order. Herzien na 8b: de AOV is
+// de gemiddelde PRODUCTPRIJS. De vorm heeft (zoals het echte account op 9 december) geen productrijen en een rode meting:
+// dan geen AOV en geen band, en de vraag naar orderwaarde en marge blijft. Met productprijzen wel.
 {
   const o = een("orderwaarde");
-  check("T10", "orderwaarde als feit, 'aannemelijk als de conversie een order is', leads apart", !!o && /aannemelijk als de conversie een order is/.test(o.label) && /leads/.test(o.label));
-  check("T10", "de vraag: hoeveel leads worden een order", !!o?.gevolgen.vragen.includes(ORDERWAARDE_VRAAG_LEADS));
-  const p = poort("De CPA van het account is te hoog.");
-  check("T10", "mag niet: 'CPA hoog' zonder orderwaarde (de poort zet hem erbij)", (p.rapport.hersteld ?? []).some((h) => h.regel === "cpa_naast_orderwaarde"), JSON.stringify(p.rapport.hersteld));
+  check("T10", "zonder productprijzen en met een rode meting: niet beoordeeld, geen omzet per conversie als AOV", o?.uitkomst === "niet_beoordeeld" && /rode meting geen orderwaarde/.test(o.redenNietBeoordeeld ?? ""), o?.redenNietBeoordeeld);
+  check("T10", "de vraag naar orderwaarde en marge blijft", (uitslag.klantvragen ?? []).some((q) => /gemiddelde orderwaarde/.test(q) && /marge/.test(q)));
+  const pBlad = bouwFeitenblad(invoer({ productLabels: lfProductPrijzen(LF_PRIJZEN) }));
+  const pU = stelDiagnoses(pBlad, ctx());
+  koppelDiagnoses(pBlad, pU);
+  const p = pU.diagnoses.find((d) => d.detector === "orderwaarde");
+  check("T10", "met productprijzen: AOV als feit, 'aannemelijk als de conversie een order is', leads apart", !!p && /aannemelijk als de conversie een order is/.test(p.label) && /leads/.test(p.label) && p.bewijs.some((id) => pBlad.perId.get(id)?.basis === BASIS_AOV_PRODUCTPRIJS));
+  check("T10", "de vraag: hoeveel leads worden een order", !!p?.gevolgen.vragen.includes(ORDERWAARDE_VRAAG_LEADS));
+  const z = pasDiagnosepoortToe(stap("De CPA van het account is te hoog."), pU.diagnoses, pBlad);
+  check("T10", "mag niet: 'CPA hoog' zonder orderwaarde (de poort zet de productprijs en de band erbij)", (z.rapport.hersteld ?? []).some((h) => h.regel === "cpa_naast_orderwaarde") && /gemiddelde productprijs/.test(z.stap.narrative) && /afgeleid, geen doel/.test(z.stap.narrative), z.stap.narrative);
 }
 
 // T11 Conversieacties bij naam en de vragen; "geen conversieacties gevonden" mag niet.
@@ -264,6 +273,93 @@ check("T00", "de vorm is consistent (campagnes = account)", blad.inconsistenties
   const bedrag = blad.feiten.find((f) => f.soort === "bedrag" && f.niveau === "account");
   check("T22", "een bedrag op het blad in dollars", !!bedrag && /\$/.test(renderFeit(bedrag, blad)) && !/€/.test(renderFeit(bedrag, blad)), bedrag ? renderFeit(bedrag, blad) : "");
   check("T22", "geen euroteken in het format", !/€/.test(md));
+}
+
+// ── 8b (bindend): fragmentatie alleen bij MEERDERE campagnes onder de dertig per maand ──────────────
+{
+  const s8 = een("structuur");
+  const b8 = een("bieden");
+  const onderDeLat = new Set(s8?.campagnes ?? []);
+  check("8b", "de vorm: meerdere campagnes onder de lat, versnipperd (rood)", s8?.uitkomst === "rood" && onderDeLat.size >= 2, JSON.stringify(s8?.campagnes));
+  check("8b", "elke bundel (samenvoegactie) heeft minstens twee campagnes onder de lat",
+    (s8?.gevolgen.kandidaatActies ?? []).every((k) => k.object.split(" + ").filter((n) => onderDeLat.has(n)).length >= 2), JSON.stringify(s8?.gevolgen.kandidaatActies.map((k) => k.object)));
+  check("8b", "structuur en bieden leggen dezelfde campagnes tegen dezelfde lat", JSON.stringify([...onderDeLat].sort()) === JSON.stringify([...(b8?.campagnes ?? [])].sort()));
+  check("8b", "met een bundel noemt de biedendiagnose het bundelen", /bundelen, B-06/.test(b8?.toelichting ?? ""), b8?.toelichting);
+  // Eén campagne onder de lat, naast sterke van hetzelfde merk en dezelfde strategie: geen versnippering, geen
+  // samenvoegen, wel kritisch op slim bieden.
+  const een8 = lfBlokCInvoer({ conversieactieMaanden: REEKS, uitsluitingen: null }, { campagnes: [
+    { naam: KAPPA_TOF, type: "SEARCH", strategie: "MANUAL_CPC", conv5: 200, kosten: 7410 },
+    { naam: KAPPA_BOF, type: "SEARCH", strategie: "MANUAL_CPC", conv5: 20, kosten: 5407 },
+    { naam: LAMBDA_TOF, type: "SEARCH", strategie: "MANUAL_CPC", conv5: 300, kosten: 4741 },
+  ] });
+  const eb = bouwFeitenblad(een8);
+  const eu = stelDiagnoses(eb, ctx());
+  koppelDiagnoses(eb, eu);
+  const es = eu.diagnoses.find((d) => d.detector === "structuur");
+  const ebd = eu.diagnoses.find((d) => d.detector === "bieden");
+  const ek = kiesActies({ aanbevelingen: [rec(KAPPA_BOF, `Voeg ${KAPPA_BOF} en ${KAPPA_TOF} samen zodra de meting klopt.`)], diagnoses: eu.diagnoses });
+  const emd = renderKlantFormat({ cijferregels: [], diagnoses: eu.diagnoses, acties: ek, onbesprokenVerliesposten: [], blad: eb, vasteVragen: eu.klantvragen ?? [] });
+  check("8b", "één campagne onder de lat: geen versnippering (groen) en geen samenvoegkandidaat", es?.uitkomst === "groen" && /niets te bundelen/.test(es.label) && es.gevolgen.kandidaatActies.length === 0, `${es?.uitkomst} ${es?.label}`);
+  check("8b", "één campagne onder de lat: geen 'versnipperd' als hoofddiagnose in het format", !hoofddiagnoses(eu.diagnoses).includes("structuur") && !/Tweede hoofddiagnose: versnipperd/.test(emd));
+  check("8b", "één campagne onder de lat: de biedendiagnose blijft kritisch (is het volume er voor slim bieden?), zonder 'bundelen'",
+    JSON.stringify(ebd?.campagnes) === JSON.stringify([KAPPA_BOF]) && /niets te bundelen, de vraag is of het volume groeit/.test(ebd?.toelichting ?? "") && !/bundelen, B-06/.test(ebd?.toelichting ?? ""), `${ebd?.label} | ${ebd?.toelichting}`);
+  // Eén campagne in het hele account, onder de lat: geen versnippering, en de biedendiagnose oranje op die ene.
+  const alleen = bouwFeitenblad(lfBlokCInvoer({ conversieactieMaanden: REEKS, uitsluitingen: null }, { campagnes: [{ naam: KAPPA_BOF, type: "SEARCH", strategie: "MAXIMIZE_CONVERSIONS", conv5: 20, kosten: 5407 }] }));
+  const au = stelDiagnoses(alleen, ctx({ strategieen: campagneStrategieen([{ campaign_name: KAPPA_BOF, campaign_type: "SEARCH", bidding_strategy: "MAXIMIZE_CONVERSIONS", bidding_strategy_target: 0, budget_amount: 100, serving_status: "SERVING" }], [], "2026-11") }));
+  const as = au.diagnoses.find((d) => d.detector === "structuur");
+  const ab = au.diagnoses.find((d) => d.detector === "bieden");
+  check("8b", "één campagne in het account: geen versnippering, wel 'is slim bieden met dit volume haalbaar' (oranje)",
+    as?.uitkomst === "groen" && as.gevolgen.kandidaatActies.length === 0 && ab?.uitkomst === "oranje" && /de enige campagne/.test(ab.label) && /of slim bieden met dit volume haalbaar is/.test(ab.toelichting), `${as?.uitkomst} | ${ab?.label} | ${ab?.toelichting}`);
+  check("8b", "één campagne onder de lat: de structuurvraag gaat niet over versnippering", !(eu.klantvragen ?? []).some((q) => /Waarom is het account in deze campagnes verdeeld/.test(q)), JSON.stringify(eu.klantvragen));
+}
+
+// ── Klantfeiten (migratie 129): de feiten van hoofdstuk 8 van de specialist, geanonimiseerd ─────────────
+{
+  const kfeit = (sleutel: string, waarde: Klantfeit["waarde"]): Klantfeit => ({ id: sleutel, clientId: "lf", sleutel, waarde, bron: "specialist", zekerheid: "hoog", geldigVanaf: "2026-12-09", geldigTot: null, toelichting: null });
+  const KF: Klantfeit[] = [
+    kfeit("kanalen", { soort: "verkoopkanaal", kanalen: ["online"], volledig: true }),
+    kfeit("Telefoonverkoop", { soort: "conversieactie_status", actie: "Telefoonverkoop", status: "verkeerd_ingesteld", primair: true }),
+    kfeit("Website-aankoop", { soort: "conversieactie_status", actie: "Website-aankoop", status: "verkeerd_ingesteld", primair: true }),
+    kfeit("GA4 aankoop", { soort: "conversieactie_status", actie: "GA4 aankoop", status: null, primair: true }),
+    kfeit("enhanced_conversions", { soort: "meetinstelling", instelling: "enhanced_conversions", aan: false }),
+    kfeit("pmax", { soort: "uitgestelde_actie", onderwerp: "Performance Max", ingreep: "starten", voorwaarde: "de meetfix klaar is", campagne: null }),
+    kfeit(REMARKETING, { soort: "verboden_actie", campagne: REMARKETING, ingrepen: ["pauzeren", "afschalen"], tot: "de nieuwe remarketingopzet staat" }),
+  ];
+  const kb = bouwFeitenblad(invoer({ klantfeiten: KF }));
+  const ku = stelDiagnoses(kb, ctx());
+  koppelDiagnoses(kb, ku);
+  const KD = ku.diagnoses;
+  const kk = kiesActies({ aanbevelingen: [rec(REMARKETING, `Pauzeer ${REMARKETING}.`), rec(REMARKETING, `Verlaag het dagbudget van ${REMARKETING} met 50%.`), rec("Performance Max", "Start een Performance Max-campagne naast Shopping.")], diagnoses: KD });
+  const kmd = renderKlantFormat({ cijferregels: [], diagnoses: KD, acties: kk, onbesprokenVerliesposten: [], blad: kb, vasteVragen: ku.klantvragen ?? [] });
+  const afspraken = KD.flatMap((d) => d.afspraken ?? []);
+  check("KF", "de klantfeiten staan op het blad als KF1..KF7, en gaan mee in de prompt van elke stap", kb.klantfeiten.map((k) => k.bladId).join() === "KF1,KF2,KF3,KF4,KF5,KF6,KF7" && feitregelsVoorStap(kb, 1).filter((r) => /^\{KF\d\} klantfeit: /.test(r)).length === 7);
+  // De remarketing-pauzeeractie (en het afschalen) geweigerd: in de actiepoort en in het format.
+  check("KF", "de actiepoort weigert pauzeren van de remarketingcampagne (afspraak)", keurActie({ handeling: `Pauzeer ${REMARKETING}.`, campagne: REMARKETING }, { campagnes: strategieen, metingRood: true, afspraken }).regel === "afspraak_klant");
+  check("KF", "de actiepoort weigert afschalen ervan", keurActie({ handeling: `Verlaag het dagbudget van ${REMARKETING} met 50%.`, campagne: REMARKETING }, { campagnes: strategieen, metingRood: true, afspraken }).regel === "afspraak_klant");
+  check("KF", "het format: pauzeren en afschalen niet in de tabel, wel onder 'niet doen' met de afspraak",
+    !kk.rijen.some((r) => r.campagne === REMARKETING && /Pauzeer|Verlaag/.test(r.ingreep)) && kk.geweigerd.filter((g) => g.regel === "afspraak_klant").length === 2 && /Afspraak met de klant: "Remarketing Nu" niet pauzeren of afschalen/.test(kmd), kk.rijen.map((r) => r.ingreep).join(" | "));
+  check("KF", "remarketing UITBOUWEN blijft mogen", keurActie({ handeling: `Bouw de remarketing van ${REMARKETING} op met lijsten van productkijkers.`, campagne: REMARKETING }, { campagnes: strategieen, metingRood: true, afspraken }).uitkomst !== "weg");
+  // PMax alleen als "zodra".
+  const pm = KD.find((d) => d.detector === "pmax");
+  check("KF", "PMax alleen als 'zodra' (afspraak), in de diagnose en de kandidaat", /pas zodra de meetfix klaar is \(afspraak met de klant\)/.test(pm?.label ?? "") && (pm?.gevolgen.kandidaatActies ?? []).every((k) => /^zodra de meetfix klaar is/.test(k.wanneer)), `${pm?.label} | ${pm?.gevolgen.kandidaatActies.map((k) => k.wanneer).join()}`);
+  const pmRij = kk.rijen.find((r) => /Performance Max/.test(r.ingreep));
+  check("KF", "een PMax-actie van het model komt alleen met 'zodra' in de tabel", !pmRij || /zodra de meetfix klaar is/.test(pmRij.wanneer), pmRij?.wanneer);
+  const pmPoort = keurActie({ handeling: "Start nu een Performance Max-campagne." }, { campagnes: strategieen, metingRood: false, afspraken });
+  check("KF", "de actiepoort: 'start PMax' krijgt de voorwaarde 'zodra' van de afspraak, ook bij een groene meting", pmPoort.uitkomst === "voorwaarde" && /zodra de meetfix klaar is/.test(pmPoort.voorwaarde ?? ""), JSON.stringify(pmPoort));
+  // Geen showroomvraag: de klant verkoopt alleen online.
+  const kv = [...(ku.klantvragen ?? []), ...KD.flatMap((d) => d.gevolgen.vragen)];
+  check("KF", "geen showroomvraag en geen vraag naar de verkoopkanalen", !kv.some((q) => /showroom|Via welke kanalen verkoopt u/i.test(q)) && !/showroom/i.test(kmd.slice(kmd.indexOf("## Vragen"))), JSON.stringify(kv));
+  check("KF", "geen vraag naar verkopen buiten de website (alleen online)", !kv.some((q) => /buiten de website/.test(q)));
+  // De meting rood met de bevestigde oorzaak; de vraag of een actie op "verkeerd ingesteld" staat, vervalt.
+  const km = KD.find((d) => d.detector === "meting");
+  const kmTekst = km ? vulVerwijzingenIn(km.toelichting, kb).tekst : "";
+  check("KF", "de meting rood met de oorzaak 'verkeerd ingesteld', bevestigd, met de klantfeiten als bewijs",
+    km?.uitkomst === "rood" && /oorzaak bevestigd/.test(km.label) && /^Bevestigd: "Telefoonverkoop" en "Website-aankoop" staan in Google Ads op "verkeerd ingesteld"/.test(kmTekst) && ["KF2", "KF3"].every((id) => km.bewijs.includes(id)), kmTekst);
+  check("KF", "de vraag 'staat een actie op verkeerd ingesteld' wordt niet meer gesteld, en ook niet naar GA4 of Enhanced Conversions", !kv.some((q) => /verkeerd ingesteld/.test(q) || /Enhanced Conversions/.test(q) || /GA4-import of via een Google-tag/.test(q)), JSON.stringify(kv));
+  check("KF", "de meetactie herstelt de acties op 'verkeerd ingesteld'", (km?.gevolgen.kandidaatActies[0]?.ingreep ?? "").startsWith('De conversieacties op "verkeerd ingesteld" herstellen ("Telefoonverkoop" en "Website-aankoop")'), km?.gevolgen.kandidaatActies[0]?.ingreep);
+  check("KF", "elke verwijzing in het format is ingevuld, ook de klantfeiten", !/\{KF\d+\}/.test(kmd) && /klantfeit: /.test(kmd));
+  // Zonder klantfeiten blijft alles zoals het was (de vragen staan er weer).
+  check("KF", "tegenvoorbeeld: zonder klantfeiten de vragen naar kanalen en 'verkeerd ingesteld' wel", (uitslag.klantvragen ?? []).some((q) => /Via welke kanalen/.test(q)) && (een("meting")?.gevolgen.vragen ?? []).some((q) => /verkeerd ingesteld/.test(q)) && !kb.klantfeiten.some((k) => k.bladId === "KF8"));
 }
 
 // ── C17: hoofddiagnose onvolledig ────────────────────────────────────────────

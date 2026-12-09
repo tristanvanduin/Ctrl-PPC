@@ -33,6 +33,9 @@
 //                               8 december werd het de klant aangerekend. Als vraag of vermoeden blijft hij.
 //   handmatig_verouderd         C6b (A-06, T04): "handmatige CPC is verouderd" als het account te weinig
 //                               conversies per campagne heeft voor slim bieden (verbod geen_handmatig_verouderd).
+//   cpa_te_hoog_binnen_band     C7 (aanvulling 8b): "de CPA is te hoog" terwijl de kosten per order binnen of onder
+//                               de afgeleide CPA-bandbreedte liggen (verbod geen_cpa_te_hoog_binnen_band). De band
+//                               is geen doel, maar binnen de band is "te hoog" nooit waar. Een vraag blijft staan.
 //
 // Drie regels HERSTELLEN in plaats van weg te halen (de zin blijft, met een aanpassing):
 //   woordkeus                   C12 (F9): "ombouw", "herbouw" of "herstructurering" over eigen wijzigingen
@@ -43,10 +46,10 @@
 //                               ("op 1 maand kan het vertekenen"). De code zet de som over de langste
 //                               periode van het blad erachter (of jaar op jaar), en anders de kanttekening
 //                               dat het oordeel op één maand rust. Maand op maand mag blijven staan.
-//   cpa_naast_orderwaarde       C7 (R7, v2: "een CPA van 300 is acceptabel bij een AOV van 5k"): een oordeel
+//   cpa_naast_orderwaarde       C7 (R7, v2: "een CPA van 300 is acceptabel bij een AOV van 5k"; 8b): een oordeel
 //                               "te hoog", "te duur" over de CPA zonder de orderwaarde erbij, als de
-//                               orderwaardedetector een schatting heeft. De code zet de geschatte
-//                               orderwaarde erachter, en bij leads in de kolom dat het per order te lezen is.
+//                               orderwaardedetector een AOV heeft. De code zet de gemiddelde productprijs en de
+//                               afgeleide band erachter, en bij leads in de kolom dat het per order te lezen is.
 //
 // Per ZIN, zoals de cijferpoort: de zin valt weg, de rest blijft. Een ontkende claim ("geen acute
 // breuk", "niet de markt") telt niet. Geen modelaanroep.
@@ -64,11 +67,11 @@ import type { Diagnose } from "./diagnose-types";
 import { DREMPELS } from "./drempels";
 import { periodeLabel, renderFeit } from "./feit-render";
 import { METRIEK_LABEL, type BladFeit, type FeitenBlad } from "./feitenblad";
-import { BASIS_ORDERWAARDE, BASIS_ORDERWAARDE_ONDERGRENS } from "./diagnose-feiten";
+import { BASIS_AOV_OMZET, BASIS_AOV_PRODUCTPRIJS, BASIS_CPA_BAND_BOVEN, BASIS_CPA_BAND_ONDER, BASIS_MARGE_KLANT } from "./diagnose-feiten";
 import type { Metriek } from "@/lib/eval/cijfercontrole";
 
 export type DiagnosePoortRegel = "breuk_zonder_detector" | "markt_zonder_typeontleding" | "leerfase_claim" | "showroom_zonder_feit" | "bijzaak_als_hoofddiagnose" | "kannibalisatiebedrag"
-  | "feedconclusie_zonder_productdata" | "handmatig_verouderd";
+  | "feedconclusie_zonder_productdata" | "handmatig_verouderd" | "cpa_te_hoog_binnen_band";
 export type DiagnoseHerstelRegel = "woordkeus" | "lens_breder_dan_maand" | "cpa_naast_orderwaarde";
 
 export interface DiagnosePoortRapport {
@@ -219,6 +222,10 @@ export interface PoortOordeel {
   feedconclusieVerboden?: boolean;
   /** C6b: te weinig conversiedata voor slim bieden (verbod geen_handmatig_verouderd). */
   handmatigVerouderdVerboden?: boolean;
+  /** C7/8b: de kosten per order liggen binnen de afgeleide band (verbod geen_cpa_te_hoog_binnen_band). */
+  cpaBinnenBand?: boolean;
+  /** C7/8b: een doel van de klant gaat voor de afgeleide band (de orderwaardediagnose zegt het). */
+  klantdoelGaatVoor?: boolean;
 }
 
 export function poortOordeel(diagnoses: readonly Diagnose[] | undefined): PoortOordeel {
@@ -235,6 +242,8 @@ export function poortOordeel(diagnoses: readonly Diagnose[] | undefined): PoortO
     leadsInKolom: lijst.some((d) => d.detector === "accounttype" && d.gevolgen.verplicht.includes("zeg_kosten_per_lead")),
     feedconclusieVerboden: lijst.some((d) => d.gevolgen.verboden.includes("geen_feedconclusie_zonder_productdata")),
     handmatigVerouderdVerboden: lijst.some((d) => d.gevolgen.verboden.includes("geen_handmatig_verouderd")),
+    cpaBinnenBand: lijst.some((d) => d.gevolgen.verboden.includes("geen_cpa_te_hoog_binnen_band")),
+    klantdoelGaatVoor: lijst.some((d) => d.detector === "orderwaarde" && /doel van de klant gaat voor/.test(d.label)),
   };
 }
 
@@ -280,17 +289,33 @@ export function cpaOordeelZonderOrderwaarde(zin: string): boolean {
   return !!m && !isOntkend(zin.slice(0, m.index), { zonder: false }) && !/\b(?:niet|geen|nooit)\b/i.test(m[0]);
 }
 
-/** De kanttekening met de geschatte orderwaarde van het blad (C7). */
+// C7 (8b): "te hoog" of "te duur" over de CPA. Een vraag of een ontkenning telt niet.
+const CPA_TE_HOOG = /\bte\s+(?:hoog|hoge|duur|dure)\b|\b(?:veel\s+)?te\s+veel\b|\bonacceptabel\w*|\bbuitensporig\w*|\bonhoudbaar\b|\bniet\s+rendabel\b|\bonrendabel\w*/i;
+
+/** Noemt deze zin de CPA "te hoog" (C7, 8b)? Per zinsnede met de CPA erin; niet als vraag, niet ontkend. */
+export function cpaTeHoog(zin: string): boolean {
+  if (/\?/.test(zin)) return false;
+  return zin.split(ZINSNEDE).some((deel) => {
+    if (!CPA_WOORD.test(deel)) return false;
+    const m = CPA_TE_HOOG.exec(deel);
+    return !!m && !isOntkend(deel.slice(0, m.index), { zonder: false });
+  });
+}
+
+/** De kanttekening met de gemiddelde productprijs en de afgeleide band van het blad (C7, 8b). */
 export function orderwaardeAanvulling(blad: FeitenBlad | undefined, oordeel: PoortOordeel): string {
   const vind = (basis: string) => blad?.feiten.find((f) => f.niveau === "account" && f.basis === basis) ?? null;
-  const aov = vind(BASIS_ORDERWAARDE);
-  // Een ondergrens (leads in de kolom drukken de schatting) heet ook zo in de tekst (review C-b, punt 6).
-  const ondergrens = aov ? null : vind(BASIS_ORDERWAARDE_ONDERGRENS);
-  if (ondergrens && blad) return `(Lees dit naast de geschatte orderwaarde van minstens ${renderFeit(ondergrens, blad, "waarde")}, en alleen per order: de kolom Conversies telt ook leads, en die drukken de schatting.)`;
+  const aov = vind(BASIS_AOV_PRODUCTPRIJS) ?? (oordeel.metingRood ? null : vind(BASIS_AOV_OMZET));
   if (!aov || !blad) return ORDERWAARDE_KANTTEKENING_ZONDER_FEIT;
-  return oordeel.leadsInKolom
-    ? `(Lees dit naast de geschatte orderwaarde van ${renderFeit(aov, blad, "waarde")}, en alleen per order: de kolom Conversies telt ook leads.)`
-    : `(Lees dit naast de geschatte orderwaarde van ${renderFeit(aov, blad, "waarde")}: zonder de marge is "te hoog" niet te zeggen.)`;
+  const onder = vind(BASIS_CPA_BAND_ONDER);
+  const boven = vind(BASIS_CPA_BAND_BOVEN);
+  const wat = aov.basis === BASIS_AOV_PRODUCTPRIJS ? "de gemiddelde productprijs" : "de omzet per conversie (terugval zonder productprijzen)";
+  const band = onder && boven
+    ? ` en de afgeleide CPA-bandbreedte van ${renderFeit(onder, blad, "waarde")} tot ${renderFeit(boven, blad, "waarde")} (${vind(BASIS_MARGE_KLANT) ? "met de marge van de klant" : "met een aangenomen marge"}; afgeleid, geen doel)`
+    : "";
+  const lees = `Lees dit naast ${wat} van ${renderFeit(aov, blad, "waarde")}${band}`;
+  if (oordeel.klantdoelGaatVoor) return `(${lees}; het doel van de klant gaat voor.)`;
+  return oordeel.leadsInKolom ? `(${lees}, en alleen per order: de kolom Conversies telt ook leads.)` : `(${lees}.)`;
 }
 
 /** Draagt een detector dit breukwoord in deze zin, ook zonder bevestigde accountbreuk? */
@@ -314,6 +339,7 @@ export function toetsZin(zin: string, oordeel: PoortOordeel): DiagnosePoortRegel
   if (oordeel.kannibalisatieVerboden && kannibalisatieBedrag(zin)) return "kannibalisatiebedrag";
   if (oordeel.feedconclusieVerboden && feedconclusie(zin)) return "feedconclusie_zonder_productdata";
   if (oordeel.handmatigVerouderdVerboden && handmatigVerouderd(zin)) return "handmatig_verouderd";
+  if (oordeel.cpaBinnenBand && cpaTeHoog(zin)) return "cpa_te_hoog_binnen_band";
   return null;
 }
 
