@@ -190,10 +190,17 @@ export const MEETBREUK = /^(?:meet|tracking|conversie|waarde|data)breuk(?:en)?$/
 // breuktaal en de markttaal (diagnosepoort.ts): eerst stond hier één woord ertussen en daar twee,
 // en "Er is geen sprake van een breuk" werd als breukclaim weggehaald (review B2).
 const ONTKENNING = /(?:\b(?:geen|niet|zonder|nooit)\b(?:\s+[^\s,;:.!?]+){0,2}|\bgeen\s+sprake\s+van(?:\s+[^\s,;:.!?]+){0,2})\s*$/i;
+// Zonder "zonder": in een handeling is "zonder conversies" het object, geen ontkenning. "Zoekwoorden
+// zonder conversies verwijderen" is een verwijderactie, "Alfa zonder conversies is verlieslatend" een
+// oordeel (blok C10 en C8, review C-a).
+const ONTKENNING_STRIKT = /(?:\b(?:geen|niet|nooit)\b(?:\s+[^\s,;:.!?]+){0,2}|\bgeen\s+sprake\s+van(?:\s+[^\s,;:.!?]+){0,2})\s*$/i;
 
-/** Gaat er een ontkenning direct aan deze plek vooraf (de tekst ervoor)? */
-export function isOntkend(ervoor: string): boolean {
-  return ONTKENNING.test(ervoor);
+/**
+ * Gaat er een ontkenning direct aan deze plek vooraf (de tekst ervoor)? Met `zonder: false` telt
+ * "zonder" niet als ontkenning (handelingen en oordelen, waar "zonder X" een eigenschap is).
+ */
+export function isOntkend(ervoor: string, opties: { zonder?: boolean } = {}): boolean {
+  return (opties.zonder === false ? ONTKENNING_STRIKT : ONTKENNING).test(ervoor);
 }
 
 /** De breukwoorden die de zin claimt (niet ontkend), zoals ze in de zin staan. */

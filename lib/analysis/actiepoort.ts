@@ -29,18 +29,24 @@
 // specialist nooit doet, ook niet "om op te ruimen":
 //   rsa_bulk_herschrijven          alle RSA's of advertentieteksten tegelijk herschrijven (één
 //                                  advertentie of één groep mag: dan is het effect te meten);
-//   verwijderen_zonder_resultaat   zoekwoorden zonder resultaat verwijderen in plaats van pauzeren;
-//   producten_verwijderen          producten zonder verkoop verwijderen of uitsluiten, in plaats van
-//                                  pauzeren of in een eigen groep (bucket) zetten;
+//   verwijderen_zonder_resultaat   zoekwoorden zonder resultaat IN BULK verwijderen (de klasse, "alle",
+//                                  een aantal) in plaats van pauzeren; één zoekwoord bij naam mag;
+//   producten_verwijderen          producten zonder verkoop in bulk verwijderen of uitsluiten, in plaats
+//                                  van pauzeren of in een eigen groep (bucket) zetten;
 //   samenvoegen_zonder_voorwaarde  campagnes samenvoegen zonder een voorwaarde ("na de meting", "zodra",
-//                                  "pas als"); met een voorwaarde gaat het door, met risico hoog;
+//                                  "pas als", "na de piek"); met een voorwaarde gaat het door, met risico
+//                                  hoog; een onderzoek ("onderzoek of ... samengevoegd kunnen worden") ook;
 //   budget_weg_op_lage_roas        budget weghalen, verlagen of pauzeren op een lage ROAS terwijl de
 //                                  meting rood is (A-01): die ROAS is dan geen bewijs. De maandrun van
 //                                  8 december schoof budget weg van "laag-renderende" campagnes.
+// De regels toetsen per zinsnede en slaan een ontkenning ("niet uitsluiten", "voeg niet samen") en het
+// afgewezen alternatief ("pauzeer ... in plaats van ze te verwijderen") over: de aanbevolen vervanging
+// mag zelf nooit geweigerd worden (review C-a).
 // En PMax starten bij een rode meting krijgt de voorwaarde "zodra de meting groen is" (C15, P-01): niet
 // weg, want de specialist ziet het als kans, maar ook niet "nu".
 
 import { metValutateken } from "@/lib/format/bedrag";
+import { isOntkend } from "@/lib/analysis/maandreeks";
 
 export type Strategiesoort =
   | "handmatig" | "max_klikken" | "max_conversies" | "max_conversiewaarde"
@@ -310,43 +316,121 @@ export function gewijzigdNaPeriode(rijen: readonly Record<string, unknown>[], pe
 export type VerbodenActieRegel = "rsa_bulk_herschrijven" | "verwijderen_zonder_resultaat" | "producten_verwijderen" | "samenvoegen_zonder_voorwaarde" | "budget_weg_op_lage_roas";
 export const VERBODEN_ACTIEREGELS: ReadonlySet<string> = new Set<VerbodenActieRegel>(["rsa_bulk_herschrijven", "verwijderen_zonder_resultaat", "producten_verwijderen", "samenvoegen_zonder_voorwaarde", "budget_weg_op_lage_roas"]);
 
-const HERSCHRIJF = /\b(?:herschrijf\w*|herschreven|vervang\w*|vernieuw\w*|rewrite\w*)\b|\bschrijf\s+(?:\w+\s+){0,4}opnieuw\b|\bopnieuw\s+(?:te\s+)?schrijven\b/i;
-// "alle RSA's", "elke advertentie", "de advertenties in bulk": het meervoud of de bulk hoort bij de
-// advertenties zelf. "Herschrijf alle koppen van de merk-RSA" is één advertentie en gaat door.
+// Herschrijven: de werkwoorden die op tekst slaan. "Vervang" en "vernieuw" alleen met een tekstobject
+// (koppen, beschrijvingen, advertentieteksten, RSA's): "vervang in alle advertenties de oude prijs" is
+// een correctie, geen herschrijving (review C-a, punt 3).
+const HERSCHRIJF = /\b(?:herschrijf\w*|herschreven|rewrite\w*)\b|\bschrijf\s+(?:\w+\s+){0,4}opnieuw\b|\bopnieuw\s+(?:te\s+)?schrijven\b/i;
+const VERVANG = /\b(?:vervang\w*|vernieuw\w*)\b/i;
+const TEKSTOBJECT = /\b(?:advertentie)?teksten?\b|\bkop(?:pen|teksten?)\b|\bbeschrijving\w*|\bheadlines?\b|\bdescriptions?\b|\bRSA'?s?\b|\bresponsive\s+search\s+ads?\b|\bad\s*copy\b/i;
+// Nieuwe RSA's die de oude vervangen ("maak nieuwe RSA's en pauzeer de oude"): in feite alles herschrijven.
+const NIEUWE_RSA = /\b(?:maak|schrijf|zet)\s+(?:\w+\s+){0,2}nieuwe\s+(?:RSA'?s?|advertenties|responsive\s+search\s+ads?)\b/i;
+const OUDE_WEG = /\b(?:pauzeer\w*|verwijder\w*|vervang\w*|zet\s+(?:\w+\s+){0,2}uit)\s+(?:\w+\s+){0,2}(?:oude|bestaande|huidige)\b|\b(?:oude|bestaande|huidige)\s+(?:\w+\s+){0,2}(?:pauzeren|verwijderen|uitzetten)\b/i;
+// "alle RSA's", "elke advertentie", "de advertenties in bulk", "voor alle advertentiegroepen": het meervoud
+// of de bulk hoort bij de advertenties zelf. "Herschrijf alle koppen van de merk-RSA" is één advertentie
+// en gaat door.
 const RSA_BULK = /\b(?:alle|elke|iedere?|al\s+de)\s+(?:\w+\s+){0,2}(?:RSA'?s?|responsive\s+search\s+ads?|advertentie\w*|zoekadvertentie\w*)\b|\b(?:RSA'?s?|advertentie\w*)\s+(?:\w+\s+){0,3}(?:in\s+bulk|massaal|allemaal|account-?breed)\b|\b(?:RSA'?s?|advertentie\w*)\b[^.;]*\bin\s+bulk\b|\bin\s+bulk\b[^.;]*\b(?:RSA'?s?|advertentie\w*)\b/i;
 const VERWIJDER = /\b(?:verwijder\w*|delete\w*|schrap\w*|remove\w*|weghal\w*|wis)\b|\bhaal\s+(?:\w+\s+){0,5}weg\b|\bweg\s+te\s+halen\b/i;
 const PRODUCT_UIT = /\buitsluit\w*|\bsluit\b[^.;]*\buit\b|\bexclu\w*/i;
-const ZOEKWOORD = /\bzoekwoord\w*|\bkeywords?\b/i;
-const PRODUCT = /\bproduct\w*|\bartikel\w*|\bSKU'?s?\b/i;
-const ZONDER_RESULTAAT = /\bzonder\s+(?:\w+\s+){0,2}(?:resultaat|resultaten|conversies?|verkopen|verkoop|omzet|sales|klikken|vertoningen)\b|\bniet[- ]?converterend\w*|\bnon[- ]?convert\w*|\b0\s+(?:conversies|verkopen)\b|\bzombie\w*|\bnooit\s+verkocht\b/i;
-const SAMENVOEGEN = /\bsamenvoeg\w*|\bsamen\s+te\s+voegen\b|\bvoeg\w*\s+(?:\w+\s+){0,6}samen\b|\bconsolid\w*|\bbundel\w*|\bmerge\w*/i;
-const MET_VOORWAARDE = /\b(?:zodra|nadat|mits|op\s+voorwaarde)\b|\bpas\s+(?:als|na|wanneer|nadat)\b|\bna\s+(?:de\s+|het\s+)?(?:meting|meetfix|meetaudit|actie\s*\d|feed|doelgroepen|remarketing|evaluatie|herstel)\b|\bals\s+(?:de\s+)?(?:meting|feed)\s+(?:klopt|groen|in\s+orde|hersteld)/i;
-// Alleen een oordeel op de ROAS zelf. "Onrendabele spend" bij een campagne zonder conversies is geen
-// ROAS-oordeel (er is geen waarde om te wegen), en valt hier dus niet onder.
-const LAGE_ROAS = /\b(?:lage|lagere|laagste|slechte|zwakke|tegenvallende)\s+(?:\w+\s+)?ROAS\b|\bROAS\s+(?:onder|beneden|lager\s+dan)\b|\blaag[- ]?renderend\w*|\bslecht[- ]?renderend\w*|\b(?:laag|laagste|weinig)\s+rendement\b|\blow[- ]roas\b/i;
+const PAUZEER = /\bpauzeer\w*|\bpauzeren\b|\bop\s+pauze\b/i;
+// Het meervoud is de klasse ("zoekwoorden zonder conversies", "producten zonder verkoop"): dat is het
+// verwijderen in bulk dat de specialist verbiedt (R5: "alle zoekwoorden", "alle producten met 0 sales").
+// Eén zoekwoord of één product bij naam gaat door (review C-a, punt 1).
+const ZOEKWOORDEN = /\bzoekwoorden\b|\bkeywords\b|\b(?:alle|elke?|iedere?)\s+(?:\w+\s+){0,2}(?:zoekwoord|keyword)\w*|\b\d+\s+(?:\w+\s+)?(?:zoekwoord|keyword)\w*/i;
+const PRODUCTEN = /\bproducten\b|\bartikelen\b|\bSKU'?s\b|\b(?:alle|elke?|iedere?)\s+(?:\w+\s+){0,2}(?:product|artikel|SKU)\w*|\b\d+\s+(?:\w+\s+)?(?:product|artikel|SKU)\w*/i;
+// Zonder RESULTAAT. "Zonder vertoningen" valt er niet onder: zo'n zoekwoord heeft geen historie die
+// verloren gaat (review C-a, punt 1).
+const ZONDER_RESULTAAT = /\bzonder\s+(?:\w+\s+){0,2}(?:resultaat|resultaten|conversies?|verkopen|verkoop|omzet|sales|klikken)\b|\bniet[- ]?converterend\w*|\bnon[- ]?convert\w*|\b0\s+(?:conversies|verkopen|sales)\b|\bzombie\w*|\bnooit\s+verkocht\b/i;
+export const SAMENVOEGEN = /\bsamenvoeg\w*|\bsamengevoegd\b|\bsamen\s+te\s+voegen\b|\bvoeg\w*\s+(?:\w+\s+){0,6}samen\b|\bcombineer\w*|\bcombineren\b|\bgecombineerd\b|\bonder\s*(?:te\s+)?breng\w*\s+(?:\w+\s+){0,2}in\s+één\b|\bbreng\w*\s+(?:\w+\s+){0,6}onder\s+in\s+één\b|\bconsolid\w*|\bbundel\w*|\bmerge\w*/i;
+// Een onderzoek naar samenvoegen ("onderzoek of Alfa en Beta samengevoegd kunnen worden") voegt niets
+// samen: geen verbod, wel de voorwaarde en het risico.
+const ONDERZOEK_OF = /\b(?:onderzoek|bekijk|beoordeel|toets|ga\s+na|kijk|check|controleer|evalueer)\w*\b[^.;]*\bof\b/i;
+const MAAND = "(?:januari|februari|maart|april|mei|juni|juli|augustus|september|oktober|november|december)";
+export const MET_VOORWAARDE = new RegExp(String.raw`\b(?:zodra|nadat|mits|voordat|op\s+voorwaarde)\b|\bpas\s+(?:als|na|wanneer|nadat)\b|\bna\s+(?:de\s+|het\s+|een\s+)?(?:meting|meetfix|meetaudit|actie\s*\d|feed|doelgroepen|remarketing|evaluatie|herstel|piek|feestdagen|kerst|black\s+friday|leerfase|test)\b|\bna\s+(?:begin\s+|eind\s+|half\s+)?${MAAND}\b|\bals\s+(?:de\s+)?(?:meting|feed)\s+(?:klopt|groen|in\s+orde|hersteld)`, "i");
+// Een oordeel op de ROAS of het rendement. "Onrendabele spend" bij een campagne zonder conversies is
+// geen ROAS-oordeel (er is geen waarde om te wegen): ZONDER_CONVERSIES haalt dat eruit.
+const LAGE_ROAS = /\b(?:lage|lagere|laagste|slechte|zwakke|tegenvallende)\s+(?:\w+\s+)?ROAS\b|\bROAS\s+(?:\w+\s+){0,2}(?:onder|beneden|lager\s+dan|<)|\bROAS\s+(?:van\s+)?0[,.]\d+|\blaag[- ]?renderend\w*|\bslecht[- ]?renderend\w*|\b(?:laag|laagste|weinig)\s+rendement\b|\blow[- ]roas\b/i;
+const VERLIESLATEND = /\bverlie[sz]latend\w*|\bverliesgevend\w*|\bonrendabel\w*/i;
+const ZONDER_CONVERSIES = /\bzonder\s+(?:\w+\s+)?conversies?\b|\b(?:0|geen)\s+conversies?\b/i;
 const BUDGET_WEG = /\b(?:verlaag\w*|verminder\w*|schrap\w*|weghal\w*|verschuif\w*|verschuiven|herverdeel\w*|herverdelen|heralloc\w*|pauzeer\w*|pauzeren|stop\w*|beperk\w*|afschal\w*|bezuinig\w*|reduceer\w*)\b|\bhaal\s+(?:\w+\s+){0,5}weg\b|\bschaal\s+(?:\w+\s+){0,2}af\b|\bweg\s+(?:bij|van)\b/i;
 const PMAX = /\b(?:performance\s+max|pmax)\b/i;
 const START = /\b(?:start\w*|lanceer\w*|opzet\w*|introducee?r\w*|activeer\w*|begin\w*|test\w*|toevoeg\w*)\b|\bzet\s+(?:\w+\s+){0,5}op\b|\bop\s+te\s+zetten\b|\bvoeg\s+(?:\w+\s+){0,4}toe\b/i;
+
+// ── Zinsnedes en ontkenning (review C-a, punt 1) ───────────────────────────
+//
+// De regels toetsen per ZINSNEDE: het werkwoord en zijn object moeten bij elkaar horen. "Verwijder dubbele
+// zoekwoorden en pauzeer zoekwoorden zonder conversies" is twee handelingen, en geen van beide verwijdert
+// zoekwoorden zonder resultaat. Een nieuwe zinsnede begint bij ; . ! ? en bij een komma, "en", "of",
+// "maar" of "daarna" vóór een gebiedend werkwoord ("Voeg Alfa en Beta samen" blijft één zinsnede).
+const GEBIEDEND = String.raw`(?:pauzeer|verwijder|voeg|zet|sluit|verlaag|verhoog|herschrijf|vervang|start|maak|controleer|evalueer|haal|verschuif|combineer|bundel|stop|houd|laat|test|breid|beperk|schrap|wis|loop|bekijk|onderzoek|kijk|plaats|breng|verplaats|splits|verbeter|verbreed|vernieuw|wacht|schrijf|leg|richt|gebruik|meet)`;
+const ZINSNEDE_GRENS = new RegExp(String.raw`[;!?]|\.\s+|,\s*(?=(?:(?:en|of|maar|daarna|dan)\s+)?${GEBIEDEND}\b)|\s(?:en|of|maar|daarna)\s+(?=${GEBIEDEND}\b)`, "i");
+// "in plaats van X": X is het afgewezen alternatief, niet de handeling.
+const IN_PLAATS_VAN = /\b(?:in\s+plaats\s+van|i\.p\.v\.?)\s.*$/i;
+
+/** De zinsnedes van een handeling, zonder het afgewezen alternatief na "in plaats van". */
+export function zinsnedes(tekst: string): string[] {
+  return tekst.split(ZINSNEDE_GRENS).map((d) => d.replace(IN_PLAATS_VAN, "").trim()).filter((d) => d.length > 0);
+}
+
+/**
+ * De eerste plek waar `re` in `deel` voorkomt zonder ontkenning ("niet uitsluiten", "voeg Alfa en Beta
+ * niet samen", "geen budget weghalen"), of -1. "Zonder" telt hier niet als ontkenning: "zonder
+ * conversies" is het object.
+ */
+export function bevestigdeMatch(re: RegExp, deel: string): number {
+  const g = new RegExp(re.source, re.flags.includes("g") ? re.flags : `${re.flags}g`);
+  for (const m of deel.matchAll(g)) {
+    const i = m.index ?? 0;
+    if (isOntkend(deel.slice(0, i), { zonder: false }) || /\b(?:niet|nooit|geen)\b/i.test(m[0])) continue;
+    return i;
+  }
+  return -1;
+}
+
+/**
+ * Voegt deze handeling campagnes samen? "actie" (een samenvoeging), "onderzoek" (eerst nagaan of het
+ * kan), of null (geen samenvoeging, of ontkend).
+ */
+export function samenvoegActie(tekst: string): "actie" | "onderzoek" | null {
+  let onderzoek = false;
+  for (const deel of zinsnedes(tekst)) {
+    const i = bevestigdeMatch(SAMENVOEGEN, deel);
+    if (i < 0) continue;
+    if (ONDERZOEK_OF.test(deel.slice(0, i))) { onderzoek = true; continue; }
+    return "actie";
+  }
+  return onderzoek ? "onderzoek" : null;
+}
+
+/** Verwijdert of sluit deze zinsnede iets uit (bevestigd, en niet na een "pauzeer" ervoor)? */
+function verwijdert(deel: string, ook?: RegExp): boolean {
+  for (const re of ook ? [VERWIJDER, ook] : [VERWIJDER]) {
+    const i = bevestigdeMatch(re, deel);
+    if (i >= 0 && !PAUZEER.test(deel.slice(0, i))) return true;
+  }
+  return false;
+}
 
 /**
  * Is deze actie een verboden actie (C10)? Geeft de regel en de reden, of null. Gedeeld door keurActie
  * en het format (dat ook de aanbevelingen van de oude opbouw zonder actiepoort ziet).
  */
 export function verbodenActie(tekst: string, ctx: { metingRood?: boolean } = {}): { regel: VerbodenActieRegel; reden: string } | null {
-  if (HERSCHRIJF.test(tekst) && RSA_BULK.test(tekst)) {
+  const delen = zinsnedes(tekst);
+  const herschrijft = (d: string) => bevestigdeMatch(HERSCHRIJF, d) >= 0 || (bevestigdeMatch(VERVANG, d) >= 0 && TEKSTOBJECT.test(d));
+  if (delen.some((d) => herschrijft(d) && RSA_BULK.test(d)) || (NIEUWE_RSA.test(tekst) && RSA_BULK.test(tekst) && OUDE_WEG.test(tekst))) {
     return { regel: "rsa_bulk_herschrijven", reden: "Alle advertenties tegelijk herschrijven maakt het effect onmeetbaar en gooit de leerdata van de goede weg: per advertentiegroep, de zwakste eerst." };
   }
-  const zonder = ZONDER_RESULTAAT.test(tekst);
-  if (zonder && PRODUCT.test(tekst) && (VERWIJDER.test(tekst) || PRODUCT_UIT.test(tekst))) {
-    return { regel: "producten_verwijderen", reden: "Producten zonder verkoop niet verwijderen of uitsluiten: pauzeren, of in een eigen groep (bucket) met een laag bod, zodat ze terug kunnen als ze gaan lopen." };
+  if (delen.some((d) => ZONDER_RESULTAAT.test(d) && PRODUCTEN.test(d) && verwijdert(d, PRODUCT_UIT))) {
+    return { regel: "producten_verwijderen", reden: "Producten zonder verkoop niet in bulk verwijderen of uitsluiten: pauzeren, of in een eigen groep (bucket) met een laag bod, zodat ze terug kunnen als ze gaan lopen." };
   }
-  if (zonder && ZOEKWOORD.test(tekst) && VERWIJDER.test(tekst)) {
-    return { regel: "verwijderen_zonder_resultaat", reden: "Zoekwoorden zonder resultaat pauzeren in plaats van verwijderen: dan blijft hun historie en kunnen ze terug (A-10)." };
+  if (delen.some((d) => ZONDER_RESULTAAT.test(d) && ZOEKWOORDEN.test(d) && verwijdert(d))) {
+    return { regel: "verwijderen_zonder_resultaat", reden: "Zoekwoorden zonder resultaat niet in bulk verwijderen maar pauzeren: dan blijft hun historie en kunnen ze terug (A-10)." };
   }
-  if (SAMENVOEGEN.test(tekst) && !MET_VOORWAARDE.test(tekst)) {
+  if (samenvoegActie(tekst) === "actie" && !MET_VOORWAARDE.test(tekst)) {
     return { regel: "samenvoegen_zonder_voorwaarde", reden: "Samenvoegen alleen met een voorwaarde: pas na de meting, de feed en de doelgroepen, niet in een piek, met risico hoog (R2, B-06)." };
   }
-  if (ctx.metingRood && LAGE_ROAS.test(tekst) && BUDGET_WEG.test(tekst)) {
+  const opRendement = LAGE_ROAS.test(tekst) || (VERLIESLATEND.test(tekst) && !ZONDER_CONVERSIES.test(tekst));
+  if (ctx.metingRood && opRendement && bevestigdeMatch(BUDGET_WEG, tekst) >= 0) {
     return { regel: "budget_weg_op_lage_roas", reden: "De meting is rood (A-01): een lage ROAS is hier geen bewijs dat een campagne slecht werkt. Eerst de meting, dan pas budget verschuiven op rendement." };
   }
   return null;
@@ -377,7 +461,8 @@ export function keurActie(actie: { handeling: string; campagne?: string | null; 
   const actief = ctx.campagnes.filter((x) => x.actief);
   const voorwaarden: string[] = [];
   // Samenvoegen met een voorwaarde gaat door, met het risico erbij (R2).
-  if (SAMENVOEGEN.test(tekst)) voorwaarden.push("Samenvoegen heeft risico hoog: pas na de meting, de feed en de doelgroepen, niet in een piek, en met de vraag waarom de splitsing er is.");
+  const samenvoegen = samenvoegActie(tekst) !== null;
+  if (samenvoegen) voorwaarden.push("Samenvoegen heeft risico hoog: pas na de meting, de feed en de doelgroepen, niet in een piek, en met de vraag waarom de splitsing er is.");
   // PMax starten bij een rode meting: als aanvulling zodra de meting groen is (C15, P-01).
   if (ctx.metingRood && PMAX.test(tekst) && START.test(tekst) && !MET_VOORWAARDE.test(tekst)) {
     voorwaarden.push("Performance Max pas als aanvulling zodra de meting groen is (P-01): hij optimaliseert op de kolom Conversies.");
@@ -454,7 +539,7 @@ export function keurActie(actie: { handeling: string; campagne?: string | null; 
 
   if (voorwaarden.length > 0 || doel) {
     const regel = doel ? "besparing_bij_budgetgrens" : gewijzigd ? "evalueer_niet_opnieuw_adviseren" : strategiewissel ? "strategiewissel_leerperiode"
-      : SAMENVOEGEN.test(tekst) ? "samenvoegen_met_voorwaarde" : ctx.metingRood && PMAX.test(tekst) && START.test(tekst) && !MET_VOORWAARDE.test(tekst) ? "pmax_na_meting" : "strategie_voorwaarde";
+      : samenvoegen ? "samenvoegen_met_voorwaarde" : ctx.metingRood && PMAX.test(tekst) && START.test(tekst) && !MET_VOORWAARDE.test(tekst) ? "pmax_na_meting" : "strategie_voorwaarde";
     return { uitkomst: "voorwaarde", regel, voorwaarde: voorwaarden.join(" ") || undefined, doel };
   }
   return { uitkomst: "door" };

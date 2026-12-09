@@ -7,7 +7,7 @@
 // lijst handelingen, en geen verliespost, geen meting en geen vraag.
 
 import { bouwFeitenblad } from "./feitenblad";
-import { koppelDiagnoses, stelDiagnoses } from "./diagnose";
+import { DOELVRAAG, koppelDiagnoses, stelDiagnoses } from "./diagnose";
 import {
   ACTIES_KOP, bronstatusRegel, cijferregelsVoorMeting, DIAGNOSES_KOP, kiesActies, MAX_ACTIES, MIN_ACTIES, NIET_DOEN_KOP, renderKlantFormat, STAPPEN_KOP, VRAGEN_KOP, WIE_MET_KLANT,
 } from "./format";
@@ -67,7 +67,8 @@ check("samenvatting: de verliesposten, en welke geen stap bespreekt", /verliespo
 check("samenvatting: de meting rood (hoofddiagnose) en de mix in Shopping, uit code", /- Hoofddiagnose: waardemeting onbruikbaar/.test(samenvatting) && /SHOPPING/.test(samenvatting), samenvatting);
 check("samenvatting: het accounttype als aanname met vraag (GO7)", /Aanname: Het accounttype is niet ingesteld/.test(samenvatting));
 check("de actietabel met de vaste kolommen, met de laag (C2)", md.includes("| # | Laag | Campagne | Ingreep | Waarom | Verwacht effect | Risico | Wanneer | Wie |"));
-check("de vragen aan de klant (welke acties primair, het doel)", md.includes(VRAGEN_KOP) && /primair/.test(md) && /doel/.test(md.slice(md.indexOf(VRAGEN_KOP))));
+// Review C-a, punt 9: /doel/ alleen ving ook "doelgroepen"; eis de doelvraag zelf.
+check("de vragen aan de klant (welke acties primair, het doel)", md.includes(VRAGEN_KOP) && /primair/.test(md) && md.slice(md.indexOf(VRAGEN_KOP)).includes(DOELVRAAG));
 check("de diagnoses als bijlage, met id en regel", md.includes(DIAGNOSES_KOP) && /\| D1 \| A-03 \|/.test(md));
 check("geen verwijzing blijft open staan ({A12} is ingevuld)", !/\{[A-Z]{1,3}\d+\}/.test(md), (md.match(/\{[A-Z]{1,3}\d+\}/g) ?? []).slice(0, 3).join(","));
 check("geen valutateken buiten de valuta van het account", !/€/.test(md));

@@ -78,7 +78,10 @@ const AANBOD = /\baanbod\b|geschikte\s+vertoningen|veilingen\s+waarvoor/i;
 
 // C12: een showroom of fysieke winkel als feit. Als vraag, vermoeden of voorwaarde mag het.
 const SHOWROOM = /\bshowroom\w*|\bfysieke\s+winkel\w*|\bwinkelbezoek\w*|\bwinkel(?:verkopen|verkoop)\b|\bstore\s+visits?\b|\bin\s+de\s+winkel\b|\bbezoek\s+aan\s+de\s+winkel\b/i;
-const VOORWAARDELIJK = /\b(?:als|indien|eventuele?|zo\s+ja|voor\s+zover|of\s+er)\b/i;
+// "Als" is alleen een voorwaarde aan het begin van een zinsnede ("Als er een showroom is, ...") of met een
+// onderwerp erachter ("als er", "als u", "als de klant"); anders is het een vergelijking of een rol: "als
+// offline conversies", "net als bij andere meubelzaken" (review C-a, punt 2).
+const VOORWAARDELIJK = /(?:^|[,;:(]\s*|\b(?:en|of|maar|dan)\s+)(?:als|indien)\b|\b(?:als|indien)\s+(?:er|u|jullie|je|ze|zij|de\s+klant|het\s+bedrijf|uw|de\s+showroom|die\s+er)\b|\bindien\b|\b(?:eventuele?|zo\s+ja|voor\s+zover|of\s+er)\b/i;
 
 // C14: een bijzaak als hoofdprobleem, in dezelfde zinsnede.
 const HOOFD = /\bhoofd(?:probleem|problemen|oorzaak|diagnose|punt|zaak)\b|\bgrootste\s+(?:probleem|knelpunt|oorzaak|lek)\b|\bbelangrijkste\s+(?:probleem|knelpunt|oorzaak|bevinding|verbeterpunt)\b|\bkern(?:probleem|\s+van\s+het\s+probleem)\b|\bprimaire\s+oorzaak\b|\bmain\s+(?:issue|problem)\b/i;
@@ -111,7 +114,7 @@ export function herstelWoordkeus(zin: string): string | null {
 }
 
 // C8: een prestatieoordeel, de metriek erbij, en een lens breder dan een maand.
-const OORDEEL = /\bte\s+(?:hoog|laag|duur|weinig)\b|\b(?:slechte?|slechter|slechtst|zwakke?|zwakker|matige?|ondermaatse?|teleurstellende?)\b|\bpresteer\w*\s+(?:\w+\s+)?(?:goed|slecht|zwak|beter|slechter|onder|boven)\w*|\bpresteert\s+(?:\w+\s+)?(?:goed|slecht|zwak|beter|slechter)\w*|\bonderpresteer\w*|\bunderperform\w*|\boutperform\w*|\b(?:is|zijn|was|waren|blijft|blijven|bleef|draait|draaien|draaide)\s+(?:\w+\s+){0,3}(?:on)?(?:rendabel|winstgevend|verlie[sz]latend|verliesgevend)\b|\binefficiënt\w*|\b(?:veel\s+)?(?:duurder|goedkoper)\s+dan\b|\b(?:duurste|slechtste|zwakste|beste)\s+(?:campagne|presteerder|kanaal|type)\w*/i;
+const OORDEEL = /\bte\s+(?:hoog|hoge|laag|lage|duur|dure|weinig)\b|\b(?:slechte?|slechter|slechtst|zwakke?|zwakker|matige?|ondermaatse?|teleurstellende?)\b|\bpresteer\w*\s+(?:\w+\s+)?(?:goed|slecht|zwak|beter|slechter|onder|boven)\w*|\bpresteert\s+(?:\w+\s+)?(?:goed|slecht|zwak|beter|slechter)\w*|\bonderpresteer\w*|\bunderperform\w*|\boutperform\w*|\b(?:is|zijn|was|waren|blijft|blijven|bleef|draait|draaien|draaide)\s+(?:\w+\s+){0,3}(?:on)?(?:rendabel|winstgevend|verlie[sz]latend|verliesgevend)\b|\binefficiënt\w*|\b(?:veel\s+)?(?:duurder|goedkoper)\s+dan\b|\b(?:duurste|slechtste|zwakste|beste)\s+(?:campagne|presteerder|kanaal|type)\w*/i;
 const LENS_METRIEK: Array<[RegExp, Metriek]> = [
   [/\bCPA\b|\bCPL\b|\bkosten\s+per\s+(?:conversie|lead|order|verkoop|aankoop)\b/i, "cpa"],
   [/\bROAS\b|\brendement\b|\brendabel\w*|\bwinstgevend\w*|\bverlie[sz]latend\w*|\bverliesgevend\w*/i, "roas"],
@@ -123,10 +126,19 @@ export const LENS_KANTTEKENING = "(Dit oordeel rust op één maand; over een lan
 // Bij een rode meting is ook een ROAS over twaalf maanden geen bewijs (A-01): geen getal erbij, wel de reden.
 // Open vraag aan de specialist (overzicht hoofdstuk 7, vraag 2): ROAS over een lange periode als richting?
 export const LENS_KANTTEKENING_METING = "(Dit oordeel rust op één maand, en de waardemeting is nu niet betrouwbaar: ook over een langere periode is de ROAS hier geen bewijs.)";
+// Bij leads (verbod geen_roas_als_rendement, L-01) is de ROAS ook over twaalf maanden geen rendement.
+export const LENS_KANTTEKENING_LEADS = "(Dit oordeel rust op één maand, en de kolom Conversies telt hier leads: ook over een langere periode is de ROAS geen rendement.)";
 
-/** Welke metriek een prestatieoordeel zonder bredere lens beoordeelt, of null (geen oordeel, of de lens staat er al). */
+/**
+ * Welke metriek een prestatieoordeel zonder bredere lens beoordeelt, of null (geen oordeel, ontkend, of
+ * de lens staat er al). Een tabelregel of kop (begint met | of #) krijgt niets: een aanvulling achter
+ * de laatste | breekt de tabel (review C-a, punt 4).
+ */
 export function oordeelZonderLens(zin: string): Metriek | null {
-  if (/\?/.test(zin) || !OORDEEL.test(zin) || LENS.test(zin)) return null;
+  if (/^\s*[|#]/.test(zin) || /\?/.test(zin) || LENS.test(zin)) return null;
+  const m = OORDEEL.exec(zin);
+  // "Alfa is niet verlieslatend": geen oordeel. "Zonder" telt niet ("de campagne zonder conversies is te duur").
+  if (!m || isOntkend(zin.slice(0, m.index), { zonder: false }) || /\b(?:niet|geen|nooit)\b/i.test(m[0])) return null;
   return LENS_METRIEK.find(([re]) => re.test(zin))?.[1] ?? null;
 }
 
@@ -141,18 +153,33 @@ export function lensVoor(blad: FeitenBlad, metriek: Metriek, naam: string): stri
   const sommen = blad.feiten.filter((f) => f.niveau === niveau && f.naam === naam && f.metriek === metriek && f.relatie === "waarde" && f.status !== "afgekapt"
     && (!f.basis || f.basis === "som van 12 maanden") && f.periode.endsWith(`..${focus}`) && maanden(f.periode) >= DREMPELS.lensMinMaanden)
     .sort((a, b) => Number(maanden(b.periode) === 12) - Number(maanden(a.periode) === 12) || maanden(b.periode) - maanden(a.periode));
-  if (sommen[0]) return `Over ${periodeLabel(sommen[0].periode, focus)}: ${METRIEK_LABEL[metriek]} ${renderFeit(sommen[0], blad, "waarde")}.`;
+  // De entiteit staat erbij: een accountcijfer achter een zin over een campagne leest anders als het
+  // cijfer van die campagne (review C-a, punt 4).
+  const wie = niveau === "account" ? "account" : naam;
+  if (sommen[0]) return `Over ${periodeLabel(sommen[0].periode, focus)}, ${wie}: ${METRIEK_LABEL[metriek]} ${renderFeit(sommen[0], blad, "waarde")}.`;
   const yoy = blad.feiten.find((f) => f.niveau === niveau && f.naam === naam && f.metriek === metriek && f.relatie === "yoy" && f.periode === focus && f.status !== "afgekapt");
-  return yoy ? `Jaar op jaar: ${METRIEK_LABEL[metriek]} ${renderFeit(yoy, blad, "waarde")}.` : null;
+  return yoy ? `Jaar op jaar, ${wie}: ${METRIEK_LABEL[metriek]} ${renderFeit(yoy, blad, "waarde")}.` : null;
 }
 
-/** De campagne die een zin noemt (de langste naam die erin staat), anders de entiteit van de bevinding, anders het account. */
-function entiteitVan(zin: string, blad: FeitenBlad, entiteit?: string | null): string {
+// Woorden uit campagnenamen die niets over één campagne zeggen.
+const GEEN_NAAMWOORD = new Set(["campagne", "campaign", "search", "shopping", "display", "video", "performance", "max", "pmax", "remarketing", "brand", "merk", "generiek", "generic", "catch", "nieuw", "test", "standard"]);
+const NOEMT_CAMPAGNE = /\bcampagnes?\b|\bcampaigns?\b/i;
+
+/**
+ * Over wie gaat dit oordeel? De campagne die de zin noemt (de langste naam die erin staat), anders de
+ * entiteit van de bevinding; "account" alleen als de zin geen campagne noemt. Null als de zin een
+ * campagne noemt die niet op het blad te vinden is (het model schrijft "Alfa", het blad heeft
+ * "Campagne Alfa [TOF]"): dan geen accountcijfer erachter, maar de kanttekening (review C-a, punt 4).
+ */
+export function entiteitVan(zin: string, blad: FeitenBlad, entiteit?: string | null): string | null {
   const laag = zin.toLowerCase();
   const namen = [...new Set(blad.feiten.filter((f) => f.niveau === "campagne").map((f) => f.naam))];
   const genoemd = namen.filter((n) => n.length >= 4 && laag.includes(n.toLowerCase())).sort((a, b) => b.length - a.length)[0];
   if (genoemd) return genoemd;
-  return entiteit && namen.includes(entiteit) ? entiteit : "account";
+  if (entiteit && namen.includes(entiteit)) return entiteit;
+  const woorden = new Set(laag.split(/[^\p{L}\p{N}]+/u));
+  const deelnaam = namen.some((n) => n.toLowerCase().split(/[^\p{L}\p{N}]+/u).some((w) => w.length >= 4 && !GEEN_NAAMWOORD.has(w) && woorden.has(w)));
+  return deelnaam || NOEMT_CAMPAGNE.test(zin) ? null : "account";
 }
 
 export interface PoortOordeel {
@@ -164,6 +191,8 @@ export interface PoortOordeel {
   metingRood?: boolean;
   /** De campagnes van een rode aanboddiagnose (S-02): een instorting van hun aanbod mag genoemd. */
   aanbodCampagnes?: readonly string[];
+  /** L-01: de ROAS is geen rendement (verbod geen_roas_als_rendement): geen ROAS-getal als lens. */
+  roasGeenRendement?: boolean;
 }
 
 export function poortOordeel(diagnoses: readonly Diagnose[] | undefined): PoortOordeel {
@@ -174,6 +203,7 @@ export function poortOordeel(diagnoses: readonly Diagnose[] | undefined): PoortO
     metingRood: lijst.some((d) => d.detector === "meting" && d.uitkomst === "rood"),
     aanbodCampagnes: lijst.filter((d) => d.detector === "aanbod" && d.uitkomst === "rood").flatMap((d) => d.campagnes ?? []),
     showroomVerboden: lijst.some((d) => d.gevolgen.verboden.includes("geen_showroom_aannemen")),
+    roasGeenRendement: lijst.some((d) => d.gevolgen.verboden.includes("geen_roas_als_rendement")),
   };
 }
 
@@ -207,9 +237,20 @@ export interface HerstelOpties {
   entiteit?: string | null;
 }
 
+/** C8: de aanvulling voor een oordeel zonder lens (het getal over een langere periode, of een kanttekening). */
+export function lensAanvulling(zin: string, metriek: Metriek, oordeel: PoortOordeel, blad?: FeitenBlad, entiteit?: string | null): string {
+  if (metriek === "roas" && oordeel.metingRood) return LENS_KANTTEKENING_METING;
+  if (metriek === "roas" && oordeel.roasGeenRendement) return LENS_KANTTEKENING_LEADS;
+  const wie = blad ? entiteitVan(zin, blad, entiteit) : null;
+  return (blad && wie ? lensVoor(blad, metriek, wie) : null) ?? LENS_KANTTEKENING;
+}
+
 /** Een tekst zonder de zinnen die een regel breken, met de herstellingen van C8 en C12. */
 export function filterTekst(tekst: string, oordeel: PoortOordeel, weg: DiagnosePoortRapport["weg"], opties: HerstelOpties = {}): string {
   if (!tekst) return tekst;
+  // Per tekst één aanvulling van dezelfde soort: een alinea met vier oordelen over het account krijgt de
+  // twaalf maanden één keer, niet vier keer (review C-a, punt 4).
+  const aangevuld = new Set<string>();
   let uit = "";
   let vorige = 0;
   for (const [a, b] of splitsZinnen(tekst)) {
@@ -229,11 +270,12 @@ export function filterTekst(tekst: string, oordeel: PoortOordeel, weg: DiagnoseP
     }
     const metriek = opties.lens ? oordeelZonderLens(nieuw) : null;
     if (metriek) {
-      const roasBijRodeMeting = metriek === "roas" && !!oordeel.metingRood;
-      const aanvulling = roasBijRodeMeting ? LENS_KANTTEKENING_METING
-        : (opties.blad ? lensVoor(opties.blad, metriek, entiteitVan(nieuw, opties.blad, opties.entiteit)) : null) ?? LENS_KANTTEKENING;
-      opties.hersteld?.push({ regel: "lens_breder_dan_maand", zin, naar: `${nieuw} ${aanvulling}` });
-      nieuw = `${nieuw} ${aanvulling}`;
+      const aanvulling = lensAanvulling(nieuw, metriek, oordeel, opties.blad, opties.entiteit);
+      if (!aangevuld.has(aanvulling)) {
+        aangevuld.add(aanvulling);
+        opties.hersteld?.push({ regel: "lens_breder_dan_maand", zin, naar: `${nieuw} ${aanvulling}` });
+        nieuw = `${nieuw} ${aanvulling}`;
+      }
     }
     if (nieuw !== zin) {
       uit += tekst.slice(vorige, a) + nieuw;

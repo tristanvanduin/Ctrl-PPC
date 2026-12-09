@@ -10,8 +10,9 @@
 // budgetverschuiving kon boven de meetfix staan.
 //
 // Daarom krijgt elke actie een laag. Vier lagen vormen de KETEN (meting, feed, doelgroepen,
-// structuur): een actie uit een latere laag komt nooit boven een open actie uit een eerdere laag, en
-// krijgt "na actie N" als voorwaarde. Drie lagen staan ERNAAST (hygiëne, bijsturing, evaluatie): ze
+// structuur): een actie uit een latere laag komt nooit boven een open actie uit een eerdere laag. Alleen
+// de structuur krijgt "na actie N" als voorwaarde: de specialist zet feed en remarketing op "snel" en de
+// structuur op "pas na de rest" (v15). Drie lagen staan ERNAAST (hygiëne, bijsturing, evaluatie): ze
 // wachten niet op de keten en houden de keten niet op, maar komen in de tabel na de meting en de
 // doelgroepen en vóór de structuur ("structuur pas na de rest").
 //
@@ -24,6 +25,7 @@
 
 import { MEETOBJECT } from "@/lib/analysis/maand-aanbevelingen";
 import { opsomming } from "@/lib/util/tekst";
+import { samenvoegActie } from "@/lib/analysis/actiepoort";
 
 export type ActieLaag = "meting" | "feed" | "doelgroepen" | "structuur" | "hygiene" | "bijsturing" | "evaluatie";
 
@@ -50,25 +52,50 @@ export const inKeten = (laag: ActieLaag): boolean => KETEN.includes(laag);
 // is daar het middel, niet het onderwerp).
 const METING = /\bconversie-?(?:acties?|meting|tracking|tag|waarde|doel(?:en)?)\b|\btracking\b|\btag(?:ging|s)?\b|\bGTM\b|tag ?manager|\bGA4\b|enhanced conversions|verbeterde conversies|offline (?:conversie|import)\w*|\bmeet(?:fix|audit|probleem|instelling\w*)\b|\bmeting\b/i;
 const DOELGROEPEN = /\bremarketing\w*|\bretarget\w*|\bdoelgroep\w*|\bRLSA\b|\baudience\w*|\bklantenlijst\w*|\bperformance max\b|\bPMax\b|\bdemand gen\b/i;
-const FEED = /\bfeed\w*|\bmerchant\b|\bproduct(?:data|titel\w*|groep\w*|status|type\w*)\b|\btitels?\b|\bGTIN\b|\bMPN\b|custom label\w*|aangepaste label\w*|\bbucket\w*|\blabeli[sz]er\b/i;
-const STRUCTUUR = /\bsamenvoeg\w*|\bsamen\s+te\s+voegen\b|\bvoeg\w*\s+(?:\w+\s+){0,4}samen\b|\bbundel\w*|\bconsolid\w*|\bsplits\w*|\bherstructur\w*|\bcampagnestructuur\b|\bnieuwe campagne\b|\bportfolio\w*|\bmerge\b/i;
+// "Titels" alleen bij producten of de feed: "herschrijf de titels van de RSA's" is advertentietekst
+// (review C-a, punt 6).
+const FEED = /\bfeed\w*|\bmerchant\b|\bproduct(?:data|titel\w*|groep\w*|status|type\w*)\b|\bGTIN\b|\bMPN\b|custom label\w*|aangepaste label\w*|\bbucket\w*|\blabeli[sz]er\b/i;
+const TITELS_VAN_PRODUCTEN = /\btitels?\b[^.;]*\b(?:product\w*|feed|shopping|artikel\w*)\b|\b(?:product\w*|feed|shopping|artikel\w*)\b[^.;]*\btitels?\b/i;
+const STRUCTUUR_OVERIG = /\bsplits\w*|\bherstructur\w*|\bcampagnestructuur\b|\bnieuwe campagne\b|\bportfolio\w*/i;
 const EVALUATIE = /\bevalu\w*/i;
 const BIJSTURING = /\b\w*budget\w*|\bbid\w*|\bbod\b|\bboden\b|\bbied\w*|\bbod(?:aanpassing|verlaging|verhoging)\w*|\bt-?cpa\b|\bt-?roas\b|\bdoel-?(?:cpa|roas)\b|\bcpc\b|\bmobiel\w*|\bdesktop\b|\bapparaat\w*|\b(?:advertentie)?schema\b|\bschaal\b|\bopschal\w*|\bafschal\w*/i;
+// Het werkwoord dat een campagne aan of uit zet of afschaalt: dat is bijsturing, ook als de campagne
+// "Remarketing #2" heet (T05: pauzeren is geen remarketingopbouw). Met producten als object is het feed
+// (0-verkoop naar een eigen bucket, C5), met zoekwoorden of zoektermen hygiëne.
+const AAN_UIT = /^(?:pauzeer\w*|stop\w*|onderbreek\w*|beëindig\w*|zet\s+(?:\w+\s+){0,4}(?:uit|stil|op\s+pauze)\b|schakel\s+(?:\w+\s+){0,4}uit\b|schaal\s+(?:\w+\s+){0,4}af\b)/i;
+const PRODUCTOBJECT = /\bproduct\w*|\bartikel\w*|\bSKU'?s?\b/i;
+const ZOEKOBJECT = /\bzoekwoord\w*|\bzoekterm\w*|\bkeywords?\b|\bsearch terms?\b/i;
 
-// Een voorwaarde achteraan ("zodra de meting klopt", "pas na de feed") zegt wanneer, niet wat: die telt
-// niet mee voor de laag. "Voeg Alfa en Beta samen zodra de meting klopt" is structuur.
-const VOORWAARDE_ACHTERAAN = /\b(?:zodra|nadat|mits|pas\s+(?:als|na|wanneer|nadat)|op\s+voorwaarde)\b.*$|\bna\s+(?:de\s+|het\s+)?(?:meting|meetfix|meetaudit|feed|actie\s*\d)\b.*$/i;
+// Een voorwaarde zegt wanneer, niet wat: die telt niet mee voor de laag. Achteraan ("zodra de meting
+// klopt", "pas na de feed", "tot de tracking hersteld is"), vooraan ("Zodra de meting klopt: voeg Alfa
+// en Beta samen") en een kanttekening ("; let op de meting"). Alleen de eerste zinsnede telt: de rest is
+// toelichting (review C-a, punt 6).
+const VOORWAARDE_VOORAAN = /^\s*(?:zodra|nadat|mits|wanneer|als|pas\s+(?:als|na|wanneer|nadat)|na|op\s+voorwaarde)\b[^:,]*[:,]\s*/i;
+const VOORWAARDE_ACHTERAAN = /\b(?:zodra|nadat|mits|pas\s+(?:als|na|wanneer|nadat)|op\s+voorwaarde)\b.*$|\bna\s+(?:de\s+|het\s+)?(?:meting|meetfix|meetaudit|feed|actie\s*\d)\b.*$|\btot\s+(?:de\s+|het\s+)?(?:meting|meetfix|tracking|conversiemeting|feed)\b.*$|,?\s*\blet\s+op\b.*$/i;
+const EERSTE_ZINSNEDE = /[;]|\.\s+|\s+[-–]\s+/;
 
-/** De laag van een handeling uit de stappen; wat nergens onder valt, is hygiëne. */
+/** De handeling zonder voorwaarde en zonder toelichting: wat er gebeurt. */
+export function kernVanHandeling(tekst: string): string {
+  const zonderVooraan = tekst.replace(VOORWAARDE_VOORAAN, "");
+  return (zonderVooraan.split(EERSTE_ZINSNEDE)[0] ?? zonderVooraan).replace(VOORWAARDE_ACHTERAAN, "").trim();
+}
+
+/**
+ * De laag van een handeling uit de stappen; wat nergens onder valt, is hygiëne. Het object (de
+ * campagne) telt alleen als de handeling zelf niets plaatst.
+ */
 export function laagVoorHandeling(tekst: string, object = ""): ActieLaag {
   if (object === MEETOBJECT || /conversiemeting/i.test(object)) return "meting";
-  const handeling = tekst.replace(VOORWAARDE_ACHTERAAN, "");
+  const handeling = kernVanHandeling(tekst);
   if (METING.test(handeling)) return "meting";
-  if (DOELGROEPEN.test(handeling) || DOELGROEPEN.test(object)) return "doelgroepen";
-  if (FEED.test(handeling)) return "feed";
-  if (STRUCTUUR.test(handeling)) return "structuur";
+  if (samenvoegActie(handeling)) return "structuur";
+  if (AAN_UIT.test(handeling)) return PRODUCTOBJECT.test(handeling) ? "feed" : ZOEKOBJECT.test(handeling) ? "hygiene" : "bijsturing";
+  if (DOELGROEPEN.test(handeling)) return "doelgroepen";
+  if (FEED.test(handeling) || TITELS_VAN_PRODUCTEN.test(handeling)) return "feed";
+  if (STRUCTUUR_OVERIG.test(handeling)) return "structuur";
   if (EVALUATIE.test(handeling)) return "evaluatie";
   if (BIJSTURING.test(handeling)) return "bijsturing";
+  if (DOELGROEPEN.test(object)) return "doelgroepen";
   return "hygiene";
 }
 
@@ -82,12 +109,14 @@ export function sorteerOpLaag<T extends { laag: ActieLaag }>(acties: readonly T[
 }
 
 /**
- * De voorwaarde "na actie N" voor een actie uit de keten na een eerdere ketenactie in dezelfde tabel
- * (nummers vanaf 1). Null als er geen eerdere ketenactie is, of de actie zelf ernaast staat.
+ * De voorwaarde "na actie N" voor een STRUCTUURactie na een eerdere ketenactie in dezelfde tabel (nummers
+ * vanaf 1). Null voor elke andere laag: de specialist zet feed en remarketing op "snel" en alleen de
+ * structuur op "pas na de rest" (gouden standaard v15, de actietabel). Voor feed en doelgroepen geldt
+ * alleen de volgorde in de tabel, geen wachttijd (review C-a, punt 7).
  */
 export function naActie<T extends { laag: ActieLaag }>(acties: readonly T[], index: number): string | null {
   const laag = acties[index].laag;
-  if (!inKeten(laag)) return null;
+  if (laag !== "structuur") return null;
   const eerder = acties.map((a, i) => ({ a, i })).filter((x) => x.i < index && inKeten(x.a.laag) && LAAG_RANG[x.a.laag] < LAAG_RANG[laag]);
   if (eerder.length === 0) return null;
   const nummers = eerder.map((x) => x.i + 1);

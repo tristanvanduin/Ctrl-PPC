@@ -22,14 +22,17 @@
 //
 //   C2   de acties staan in lagen (actielagen.ts): meting, feed, doelgroepen, structuur, met hygiëne,
 //        bijsturing en evaluatie ernaast. Een actie uit een latere ketenlaag komt nooit boven een
-//        actie uit een eerdere, en krijgt "na actie N" bij Wanneer.
-//   C9   de vaste vragen aan de klant (marge, orderwaarde, verkoopkanalen, structuur, titels) na de
-//        vragen uit de diagnoses, alleen wat het blad niet weet (diagnose.ts, vasteKlantvragen).
+//        actie uit een eerdere; alleen de structuur krijgt "na actie N" bij Wanneer ("pas na de rest").
+//        Bij het aanvullen gaan de zetten van nu vóór een opbouw met een openstaande voorwaarde.
+//   C9   hooguit zes vragen (kiesVragen): de eerste meetvragen, de doelvraag zolang er geen doel is,
+//        de vaste vragen (marge, orderwaarde, verkoopkanalen, structuur, titels; diagnose.ts,
+//        vasteKlantvragen), dan de rest. Wat niet past, staat in de bijlage.
 //   C10  een verboden actie (lib/analysis/actiepoort.ts, verbodenActie) komt niet in de tabel maar
 //        onder "Wat we nu bewust niet doen", met de reden.
 //   C11  per actie: waarom het nu zo is, conflicten, effect bij succes en bij mislukking, in de
 //        bijlage "de acties uitgewerkt" (niet in de tabel op pagina 1).
-//   C14  hooguit twee hoofddiagnoses in de samenvatting (de meting eerst, dan de structuur); een
+//   C14  hooguit twee hoofddiagnoses in de samenvatting (de meting eerst, dan de structuur; bij een
+//        rode meting alleen de structuur als tweede, NAAST_RODE_METING); een
 //        bijzaak (optimalisatiescore, QS, custom labels, uitsluitingen, ongebruikte producten) heeft
 //        geen detector in HOOFD_DETECTOREN en wordt dus nooit hoofddiagnose.
 //
@@ -42,7 +45,7 @@ import type { FinalSopRecommendation } from "@/lib/analysis/monthly-structured";
 import { vulVerwijzingenIn } from "./feit-render";
 import type { FeitenBlad } from "./feitenblad";
 import type { Diagnose, KandidaatActie, PoortRegelId } from "./diagnose-types";
-import { UITKOMST_LABEL } from "./diagnose";
+import { DOELVRAAG, UITKOMST_LABEL } from "./diagnose";
 import { LAAG_NAAM, LAAG_RANG, laagVoorHandeling, naActie, sorteerOpLaag, type ActieLaag } from "./actielagen";
 
 export const ACTIES_KOP = "## Acties";
@@ -55,9 +58,8 @@ export const MIN_ACTIES = 3;
 export const MAX_ACTIES = 5;
 /** C14: twee hoofddiagnoses mogen ("tracking kapot én grote fragmentatie"), niet meer. */
 export const MAX_HOOFDDIAGNOSES = 2;
-/** Vragen uit de diagnoses (de data), daarna de vaste vragen van C9: samen hooguit acht. */
-export const MAX_DIAGNOSEVRAGEN = 4;
-export const MAX_VASTE_VRAGEN = 4;
+/** Hooguit zes vragen aan de klant (lessen C9, "maximaal 6 vragen"). */
+export const MAX_VRAGEN = 6;
 
 export interface Actierij {
   campagne: string;
@@ -87,21 +89,35 @@ export interface GeweigerdeActie {
   reden: string;
 }
 
-/** C11: waarom het nu zo is, als de stap het niet zegt: per laag de vraag die het beantwoordt. */
-const WAAROM_NU_ONBEKEND: Record<ActieLaag, string> = {
-  meting: "Onbekend: hoe de conversieacties zo zijn ingericht, weet alleen de klant; zie de vragen",
-  feed: "Onbekend: hoe de feed en de titels tot stand kwamen; zie de vragen",
-  doelgroepen: "Onbekend: waarom de doelgroepen zo zijn opgezet; een vraag aan de klant",
-  structuur: "Onbekend: waarom de campagnes zo verdeeld zijn; zie de vragen",
-  hygiene: "Niet uit de data te halen; de onderbouwing staat in de stap (bijlage)",
-  bijsturing: "Niet uit de data te halen; de onderbouwing staat in de stap (bijlage)",
-  evaluatie: "Een eigen wijziging; de reden staat niet in de data",
+/**
+ * C11: waarom het nu zo is, als de stap en de detector het niet zeggen. Dan verwijst de bijlage naar
+ * de vraag aan de klant die het beantwoordt, maar alleen als die vraag er ook staat; anders staat er
+ * eerlijk dat het niet genoemd is (review C-a, punt 10: een vaste zin per laag "zie de vragen" verwees
+ * naar vragen die er niet waren, en vulde het veld voor elke actie van het model).
+ */
+const WAAROM_VRAAG: Partial<Record<ActieLaag, RegExp>> = {
+  meting: /conversieacties/i,
+  feed: /producttitels|productfeed|feed/i,
+  structuur: /verdeeld|splitsing/i,
 };
+export const WAAROM_NIET_GENOEMD = "niet genoemd: de stap geeft geen reden en de data zegt het niet";
+
+/** De tekst voor "waarom het nu zo is": het veld zelf, of een verwijzing naar een gestelde vraag. */
+export function waaromNuTekst(r: Pick<Actierij, "laag" | "waaromNuZo">, vragen: readonly string[]): string {
+  if (r.waaromNuZo.trim()) return r.waaromNuZo;
+  const re = WAAROM_VRAAG[r.laag];
+  const i = re ? vragen.findIndex((q) => re.test(q)) : -1;
+  return i >= 0 ? `onbekend; zie vraag ${i + 1} aan de klant` : WAAROM_NIET_GENOEMD;
+}
 
 export const WIE_BUREAU = "Bureau";
 export const WIE_MET_KLANT = "Bureau, met de klant";
 
 type Aanbeveling = FinalSopRecommendation & { bronstap?: number };
+
+/** Wacht deze kandidaat op een voorwaarde die nu nog niet vervuld is ("zodra de meting groen is")? */
+const OPENSTAANDE_VOORWAARDE = /^\s*(?:zodra|pas\s+(?:als|na|wanneer|nadat)|nadat|als\s+(?:de\s+)?(?:meting|feed))\b/i;
+export const wachtOpVoorwaarde = (k: Pick<KandidaatActie, "wanneer">): boolean => OPENSTAANDE_VOORWAARDE.test(k.wanneer);
 
 const ERNST: Record<Diagnose["uitkomst"], number> = { rood: 0, oranje: 1, groen: 2, niet_beoordeeld: 3 };
 const kort = (t: string, max = 160) => { const z = t.replace(/\s+/g, " ").trim(); return z.length > max ? `${z.slice(0, max - 1).trimEnd()}…` : z; };
@@ -136,7 +152,7 @@ export interface ActieKeuze {
  * De 3 tot 5 acties: eerst de aanbevelingen uit de stapacties (de synthese koos ze), dan de
  * kandidaat-acties van de detectoren, op laag. Een kandidaat uit de laag meting gaat altijd mee als
  * geen aanbeveling haar al dekt; een onbesproken verliespost gaat mee als er ruimte is. Daarna staan
- * ze in de volgorde van de lagen (C2), met "na actie N" bij een latere ketenlaag, en de conflicten
+ * ze in de volgorde van de lagen (C2), met "na actie N" bij de structuur, en de conflicten
  * die de code ziet (C11).
  */
 export function kiesActies(opts: {
@@ -169,13 +185,16 @@ export function kiesActies(opts: {
     // niet plaatst (hygiëne, de rest), krijgt de laag van de kandidaat van de diagnose.
     const eigenLaag = laagVoorHandeling(a.handeling, a.object);
     const laag = eigenLaag === "hygiene" && k ? k.laag : eigenLaag;
+    // C11: de velden van de kandidaat alleen als het dezelfde soort ingreep is (dezelfde laag). "Pauzeer
+    // Alfa" van het model is niet de ontleding van de verliespost Alfa die de detector voorstelde.
+    const zelfde = k && k.laag === laag ? k : undefined;
     rijen.push({
       laag,
-      waaromNuZo: k?.waaromNuZo ?? WAAROM_NU_ONBEKEND[laag],
-      conflicten: [...(k?.conflicten ?? [])],
-      bijSucces: a.doel || k?.bijSucces || "",
+      waaromNuZo: zelfde?.waaromNuZo ?? "",
+      conflicten: [...(zelfde?.conflicten ?? [])],
+      bijSucces: a.doel || zelfde?.bijSucces || "",
       // De beslisregel van de stap is de terugweg ("Als X niet verbetert, dan terugdraaien").
-      bijMislukking: a.beslisregel || k?.bijMislukking || "",
+      bijMislukking: a.beslisregel || zelfde?.bijMislukking || "",
       campagne: a.object,
       ingreep: a.handeling,
       // Zonder diagnose: waar het advies vandaan komt, niet de beslisregel ("Als X niet verbetert ..." is geen reden).
@@ -187,9 +206,11 @@ export function kiesActies(opts: {
       bron: a.bronstap ? `stap ${a.bronstap}${d ? `, ${d.id}` : ""}` : d ? d.id : "stapacties",
     });
   }
+  // Bij het aanvullen gaan de zetten van nu vóór een opbouw met een openstaande voorwaarde ("zodra de
+  // meting groen is"): anders neemt PMax de plek van het ontleden van een verliespost (review C-a, punt 8).
   const kandidaten = opts.diagnoses
     .flatMap((d) => d.gevolgen.kandidaatActies.map((k) => ({ d, k })))
-    .sort((x, y) => LAAG_RANG[x.k.laag] - LAAG_RANG[y.k.laag]);
+    .sort((x, y) => Number(wachtOpVoorwaarde(x.k)) - Number(wachtOpVoorwaarde(y.k)) || LAAG_RANG[x.k.laag] - LAAG_RANG[y.k.laag]);
   const gedekt = (k: KandidaatActie) => rijen.some((r) => gelijk(r.campagne, k.object) || (k.object.startsWith("Conversiemeting") && /conversiemeting/i.test(r.campagne)));
   const naarRij = (d: Diagnose, k: KandidaatActie): Actierij => ({
     campagne: k.object, ingreep: k.ingreep, waarom: d.label, verwachtEffect: k.verwachtEffect, risico: k.risico, wanneer: k.wanneer, wie: k.wie ?? WIE_BUREAU, bron: `diagnose ${d.id}`,
@@ -246,16 +267,16 @@ export function actieTabel(rijen: readonly Actierij[]): string {
 }
 
 /** C11: per actie de vier velden van de specialist, in de bijlage (niet op pagina 1). */
-export function actiesUitgewerkt(rijen: readonly Actierij[]): string {
+export function actiesUitgewerkt(rijen: readonly Actierij[], vragen: readonly string[] = []): string {
   if (rijen.length === 0) return "";
   return [
     UITGEWERKT_KOP, "",
     ...rijen.flatMap((r, i) => [
       `**${i + 1}. ${kort(r.campagne, 120)}**: ${kort(r.ingreep, 260)}`,
       `- Laag: ${LAAG_NAAM[r.laag]}.`,
-      `- Waarom het nu zo is: ${kort(r.waaromNuZo, 260)}.`.replace(/\.\.$/, "."),
+      `- Waarom het nu zo is: ${kort(waaromNuTekst(r, vragen), 260)}.`.replace(/\.\.$/, "."),
       `- Conflicten: ${r.conflicten.length > 0 ? r.conflicten.map((c) => kort(c, 220)).join("; ") : "geen bekend conflict"}.`.replace(/\.\.$/, "."),
-      `- Bij succes: ${kort(r.bijSucces || "niet genoemd", 260)}.`.replace(/\.\.$/, "."),
+      `- Bij succes: ${r.bijSucces && gelijk(r.bijSucces, r.verwachtEffect) ? "het verwachte effect uit de tabel" : kort(r.bijSucces || "niet genoemd", 260)}.`.replace(/\.\.$/, "."),
       `- Bij mislukking: ${kort(r.bijMislukking || "niet genoemd", 260)}.`.replace(/\.\.$/, "."),
       "",
     ]),
@@ -278,9 +299,24 @@ const VOLGORDE: Diagnose["detector"][] = ["meting", "structuur", "verlies", "mix
  */
 export const HOOFD_DETECTOREN: readonly Diagnose["detector"][] = ["meting", "structuur", "verlies", "breuk", "aanbod"];
 
-/** De hoofddiagnoses: de rode detectoren uit HOOFD_DETECTOREN, in die volgorde, hooguit twee. */
+/**
+ * Bij een rode meting is alleen de structuur een tweede hoofddiagnose (lessen C14: "bij meting rood en
+ * structuur rood komen beide"; de specialist, Q12: tracking en fragmentatie). De verliesposten zijn een
+ * oordeel per campagne op de kosten per conversie, en dat is bij een rode meting geen hoofdzaak (T01);
+ * een breuk of het aanbod staan dan in "wat speelt", niet bovenaan (review C-a, punt 5).
+ * Open: de specialist sprak zich niet uit over een ingestort aanbod naast een kapotte meting; dat
+ * staat nu als gewone regel, niet als tweede hoofddiagnose.
+ */
+const NAAST_RODE_METING: readonly Diagnose["detector"][] = ["structuur"];
+
+/**
+ * De hoofddiagnoses: de rode detectoren uit HOOFD_DETECTOREN, in die volgorde, hooguit twee. Bij een
+ * rode meting komt alleen de structuur erbij (NAAST_RODE_METING).
+ */
 export function hoofddiagnoses(diagnoses: readonly Diagnose[]): Diagnose["detector"][] {
-  return HOOFD_DETECTOREN.filter((det) => diagnoses.some((d) => d.detector === det && d.uitkomst === "rood")).slice(0, MAX_HOOFDDIAGNOSES);
+  const rood = (det: Diagnose["detector"]) => diagnoses.some((d) => d.detector === det && d.uitkomst === "rood");
+  const metingRood = rood("meting");
+  return HOOFD_DETECTOREN.filter((det) => rood(det) && (!metingRood || det === "meting" || NAAST_RODE_METING.includes(det))).slice(0, MAX_HOOFDDIAGNOSES);
 }
 
 /** De regels "wat speelt" voor de samenvatting: de hoofddiagnoses eerst, dan wat rood of oranje is, plus de schommeling en de mix. */
@@ -372,6 +408,30 @@ export function cijferregelsVoorMeting(regels: readonly string[], metingRood: bo
   return regels.filter((r) => !ROAS_REGEL.test(r)).map((r) => r.replace(ROAS_DEEL, "")).filter((r) => !/\bROAS\b/i.test(r));
 }
 
+/**
+ * Meetvragen vooraan: hooguit twee. Een derde vraag over dezelfde conversieacties verdringt anders de
+ * "waarom zo"-vragen van C9 (marge, kanalen, titels), en de meetactie (laag meting) loopt de acties toch
+ * na. De rest van de meetvragen komt na de vaste vragen, als er plaats is.
+ */
+export const MAX_MEETVRAGEN_VOORAAN = 2;
+
+/**
+ * De vragen aan de klant, hooguit MAX_VRAGEN, in deze volgorde (review C-a, punt 9):
+ *   1. de eerste meetvragen (meting, breuk, accounttype): zonder antwoord is elk cijfer erna onzeker;
+ *   2. de doelvraag, zolang er geen doel is (DOELVRAAG): die valt dus nooit weg;
+ *   3. de vaste vragen van C9 (marge en orderwaarde, verkoopkanalen, structuur, titels);
+ *   4. de overige meetvragen, dan de vragen uit de andere detectoren.
+ * Wat niet in de zes past (`overloop`), staat in de bijlage: niets verdwijnt stil.
+ */
+export function kiesVragen(diagnoses: readonly Diagnose[], vasteVragen: readonly string[]): { vragen: string[]; overloop: string[] } {
+  const MEET = new Set<Diagnose["detector"]>(["meting", "breuk", "accounttype"]);
+  const uit = (meet: boolean) => diagnoses.filter((d) => MEET.has(d.detector) === meet).flatMap((d) => d.gevolgen.vragen).filter((q) => q !== DOELVRAAG);
+  const meet = [...new Set(uit(true))];
+  const doel = diagnoses.some((d) => d.gevolgen.vragen.includes(DOELVRAAG)) ? [DOELVRAAG] : [];
+  const volgorde = [...new Set([...meet.slice(0, MAX_MEETVRAGEN_VOORAAN), ...doel, ...vasteVragen, ...meet.slice(MAX_MEETVRAGEN_VOORAAN), ...uit(false)])];
+  return { vragen: volgorde.slice(0, MAX_VRAGEN), overloop: volgorde.slice(MAX_VRAGEN) };
+}
+
 export interface KlantFormatInvoer {
   /** De regels met cijfers van bouwSamenvatting (zonder de acties); de kop eraf. */
   cijferregels: readonly string[];
@@ -398,9 +458,7 @@ export function renderKlantFormat(invoer: KlantFormatInvoer): string {
     ...aannames.slice(0, 2),
   ].slice(0, MAX_SAMENVATTING_REGELS + 2);
 
-  // De vragen uit de data eerst, dan de vaste vragen van C9 die daar nog niet tussen staan.
-  const diagnoseVragen = [...new Set(invoer.diagnoses.flatMap((d) => d.gevolgen.vragen))].slice(0, MAX_DIAGNOSEVRAGEN);
-  const vragen = [...diagnoseVragen, ...(invoer.vasteVragen ?? []).filter((q) => !diagnoseVragen.includes(q)).slice(0, MAX_VASTE_VRAGEN)];
+  const { vragen, overloop } = kiesVragen(invoer.diagnoses, invoer.vasteVragen ?? []);
   const nietGezien = invoer.diagnoses.filter((d) => d.uitkomst === "niet_beoordeeld" && d.redenNietBeoordeeld && !d.aanname);
   const tekst = (t: string) => vulVerwijzingenIn(t, invoer.blad).tekst;
   const bijlage = [
@@ -409,6 +467,7 @@ export function renderKlantFormat(invoer: KlantFormatInvoer): string {
     "|---|---|---|---|---|",
     ...invoer.diagnoses.map((d) => `| ${d.id} | ${d.regel} | ${UITKOMST_LABEL[d.uitkomst]} | ${cel(d.label)} | ${tekst(d.uitkomst === "niet_beoordeeld" ? d.redenNietBeoordeeld ?? "" : d.toelichting).replace(/\|/g, "/").replace(/\s+/g, " ").trim()} |`),
     ...(invoer.acties.lot.length > 0 ? ["", "Keuze van de acties:", ...invoer.acties.lot.map((l) => `- ${l}`)] : []),
+    ...(overloop.length > 0 ? ["", `Vragen die niet in de ${MAX_VRAGEN} pasten:`, ...overloop.map((q) => `- ${q}`)] : []),
   ];
   const nietDoen = nietDoenRegels(invoer.diagnoses, [...invoer.acties.geweigerd, ...(invoer.geweigerdeActies ?? [])]);
   return [
@@ -417,7 +476,7 @@ export function renderKlantFormat(invoer: KlantFormatInvoer): string {
     nietDoen.length > 0 ? [NIET_DOEN_KOP, "", ...nietDoen].join("\n") : "",
     vragen.length > 0 ? [VRAGEN_KOP, "", ...vragen.map((q, i) => `${i + 1}. ${q}`)].join("\n") : "",
     [NIET_GEZIEN_KOP, "", bronstatusRegel(invoer.blad), ...nietGezien.map((d) => `- ${d.label.charAt(0).toUpperCase()}${d.label.slice(1)}: ${d.redenNietBeoordeeld}`)].join("\n"),
-    actiesUitgewerkt(invoer.acties.rijen),
+    actiesUitgewerkt(invoer.acties.rijen, vragen),
     bijlage.join("\n"),
   ].filter(Boolean).join("\n\n");
 }

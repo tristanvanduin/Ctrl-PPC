@@ -890,6 +890,9 @@ export function vasteKlantvragen(blad: FeitenBlad, type: AccounttypeUitslag | nu
   return uit;
 }
 
+/** De vraag naar het doel zonder ingesteld doel (GO7, A-16); het format laat hem nooit vallen (C9). */
+export const DOELVRAAG = "Welk doel (kosten per lead of verkoop, of ROAS) hoort bij dit account?";
+
 // ── Alles samen ─────────────────────────────────────────────────────────────
 
 /** De kandidaat-diagnoses voor een run; ids D1.. in de volgorde van de detectoren. */
@@ -935,7 +938,7 @@ export function stelDiagnoses(blad: FeitenBlad, ctx: DiagnoseContext): DiagnoseU
       bewijs: [], zekerheid: "hoog", redenNietBeoordeeld: "Geen doel ingesteld (client_targets, client_settings en sop_client_config leeg).",
       aanname: "Zonder doel beoordelen we het rendement tegen de eigen twaalf maanden, niet tegen een zelfgekozen norm. Welk doel (CPA of ROAS) en welke marge geldt?",
       // De marge vraagt vasteKlantvragen (C9), samen met de orderwaarde.
-      gevolgen: { ...leeg(), vragen: ["Welk doel (kosten per lead of verkoop, of ROAS) hoort bij dit account?"] },
+      gevolgen: { ...leeg(), vragen: [DOELVRAAG] },
     });
   }
   const diagnoses = concepten.map((c, i): Diagnose => ({ id: `D${i + 1}`, ...c }));
