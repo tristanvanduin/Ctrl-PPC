@@ -1181,6 +1181,19 @@
 "event",
 "updated_at"
 ],
+"google_account_keuzes": [
+"agency_id",
+"customer_id",
+"stand",
+"bron",
+"reden",
+"naam",
+"google_status",
+"kosten_90d_micros",
+"kosten_gecontroleerd_at",
+"bijgewerkt_at",
+"bijgewerkt_door"
+],
 "google_ads_ad_meta": [
 "client_id",
 "ad_id",
@@ -1322,6 +1335,39 @@
 "avg_cpm",
 "avg_cpv",
 "video_view_rate"
+],
+"google_ontdekking_stand": [
+"agency_id",
+"mcc",
+"mcc_bron",
+"mcc_reden",
+"andere_top_mccs",
+"laatste_run_at",
+"laatste_run_mcc",
+"laatste_poging_at",
+"laatste_poging_mcc",
+"laatste_poging_mcc_bron",
+"aanleiding",
+"toegevoegd",
+"niet_actief",
+"al_klant",
+"ander_bureau",
+"verdwenen",
+"gesloten",
+"hersteld",
+"niet_gecontroleerd",
+"verdacht_verdwenen",
+"fout",
+"bijgewerkt_at"
+],
+"indeling_ai_voorstellen": [
+"id",
+"agency_id",
+"client_id",
+"aangevraagd_door",
+"dag",
+"run_key",
+"created_at"
 ],
 "klant_bezoeken": [
 "user_id",
