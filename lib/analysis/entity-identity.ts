@@ -193,7 +193,9 @@ export function buildDisplayLabel(identity: {
     case "schedule":
       return `Planning: ${canonical_entity_name}`;
     case "account":
-      return `Account: ${canonical_entity_name}`;
+      // "Account: Account" stond 32 keer in de maandrun van 8 december: het accountniveau heeft
+      // geen naam om achter "Account:" te zetten.
+      return /^account$/i.test(canonical_entity_name) ? "Heel account" : `Account: ${canonical_entity_name}`;
     case "adset":
       return parent_campaign
         ? `Adset: ${canonical_entity_name} (Campagne: ${parent_campaign})`

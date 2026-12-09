@@ -78,6 +78,12 @@ async function main() {
     // Elke recordFetchFailure moet een echte functienaam meekrijgen, geen lege string.
     const leeg = [...src.matchAll(/recordFetchFailure\(\s*""/g)];
     check("altijd met een bronnaam", leeg.length === 0);
+    // De productquery slikte zijn fout in (`catch { /* no Shopping data */ }`). In de maandrun van
+    // 8 december leverde hij 0 rijen bij zes draaiende Shopping-campagnes, en de analyse rekende de
+    // klant een kapotte Merchant Center-koppeling aan.
+    const product = src.slice(src.indexOf("export async function getProductPerformanceByMonth"), src.indexOf("export interface CheckoutFunnelRow"));
+    check("getProductPerformanceByMonth heeft geen stille catch meer", product.length > 0 && !/catch\s*\{\s*\/\*/.test(product), product.match(/catch\s*\{[^}]*\}/g)?.join(" | ") ?? "");
+    check("en noteert beide catches onder zijn eigen naam", (product.match(/recordFetchFailure\("getProductPerformanceByMonth"/g) ?? []).length === 2);
   }
 
   console.log(`\n${passed} geslaagd, ${failed} gefaald`);

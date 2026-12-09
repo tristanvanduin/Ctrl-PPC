@@ -1,0 +1,282 @@
+// De eindaanbevelingen van de maandanalyse uit de echte stapacties.
+//
+// WAAROM
+//
+// In de eerste echte maandanalyse (Meubelvoorbeeld.com, november 2026) waren de aanbevelingen
+// bovenaan een leeg sjabloon op de primaire cluster: "Valideer tracking en conversiemeting voor
+// Account: Account", "Beperk verdere schaal op Account: Account", "Herstel Account: Account pas in
+// een afgebakende test". "Account: Account" stond 32 keer in het document. Taak 2 zei zelfs
+// "Blokkeer vervolgwijzigingen". De top 3 van stap 13 haalde het eindrapport niet: mobiel-bod
+// -50%/-30% bij Alfa TOF, Remarketing #2 pauzeren, 20% budget van Alfa naar Delta USA na
+// controle van de budgetinstelling. En elke aanbeveling noemde stap 6 als bron, die geen data had.
+//
+// WAT HIER GEBEURT
+//
+// 1. Eerst meting, als de run een meetprobleem vermoedt (een tracking-bevinding, of een stap die
+//    zegt dat de waardemeting eerst gecontroleerd moet worden): één validatie-aanbeveling op een
+//    concreet object (de conversiemeting), en elke actie die op ROAS of conversiewaarde stuurt
+//    krijgt die controle als voorwaarde.
+// 2. Daarna de acties van stap 13 (de synthese) in hun volgorde, aangevuld met de genummerde top 3
+//    uit het verhaal van stap 13 als die niet allemaal als actie staan.
+// 3. Daarna de concrete acties van de andere stappen met data. Stappen zonder data (de
+//    terugvalstappen, model "runtime-fallback") leveren niets: hun actie is een datagat van ons,
+//    geen advies aan de klant.
+//
+// Elke aanbeveling draagt zijn eigen object (de campagne uit de actie) en een beslisregel die dat
+// object en zijn metriek noemt, zodat geen twee beslisregels gelijk zijn.
+
+import type { FinalSopRecommendation, FinalSopRoute, ParsedStepOutput } from "@/lib/analysis/monthly-structured";
+
+export interface StapActieBron {
+  stap: number;
+  actie: string;
+  campagne: string | null;
+  verwachte_impact: string;
+}
+
+const GENERIEK_OBJECT = /^(?:account|alle campagnes|account:\s*account|merchant center \/ productfeed|n\.v\.t\.?|-)?$/i;
+const SYNC_ACTIE = /\b(?:rapportage\/sync|controleer [a-z\-, ]*(?:rapportage|sync)|activeer observatie-modus)\b/i;
+const MEETPROBLEEM = /\b(?:tracking|meetfout|meetverstoring|meetverificatie|conversiewaarde|conversieactie|waardemeting|meting)\b/i;
+// Voorvoegsels: "biedaanpassing", "budgetverschuiving" en "opschalen" moeten ook tellen.
+const STUURT_OP_ROAS = /\b(?:roas|omzet|conversiewaarde|budget|bod\b|bied|tcpa|troas|schaal|opschal|verhoog|verplaats|verlaag)/i;
+
+export const MEETOBJECT = "Conversiemeting (primaire conversieacties en hun waarde)";
+
+function eersteZin(tekst: string): string {
+  const zin = tekst.split(/(?<=[.!?])\s+(?=[A-Z])/)[0] ?? tekst;
+  // "...; dit is containment." is een etiket van het model, geen deel van de handeling. Eerst de
+  // afsluitende punt weg, anders bleef het etiket staan (de regel eist dat er geen punt meer volgt).
+  return zin.replace(/[.;\s]+$/, "")
+    .replace(/;\s*dit is (?:containment|recovery|validation|controlled scale|een hypothese)[^.;]*$/i, "")
+    .replace(/[.;\s]+$/, "").trim();
+}
+
+// ── Segmentacties: apparaat en uurschema ────────────────────────────────────
+
+const BOD = /\b(?:bod|bied\w*|bid\w*|biedaanpassing)/i;
+const APPARAAT: Array<[RegExp, string]> = [[/\b(?:mobiel\w*|mobile)\b/i, "MOBILE"], [/\bdesktop\b/i, "DESKTOP"], [/\btablet\w*\b/i, "TABLET"]];
+const DAG: Array<[RegExp, string]> = [
+  [/\bmaandag/i, "MONDAY"], [/\bdinsdag/i, "TUESDAY"], [/\bwoensdag/i, "WEDNESDAY"], [/\bdonderdag/i, "THURSDAY"],
+  [/\bvrijdag/i, "FRIDAY"], [/\bzaterdag/i, "SATURDAY"], [/\bzondag/i, "SUNDAY"],
+];
+const DAGDEEL: Array<[RegExp, string]> = [[/nacht/i, "nacht"], [/ochtend/i, "ochtend"], [/middag/i, "middag"], [/avond/i, "avond"]];
+const SCHEMA = /\b(?:(?:maandag|dinsdag|woensdag|donderdag|vrijdag|zaterdag|zondag)\w*|\w*(?:avond|ochtend|middag|nacht)\w*|dagdeel\w*|uren|uurschema|advertentieschema|ad schedule)\b|\b\d{1,2}[:.]00\b/i;
+
+export interface SegmentAdvies {
+  /** Apparaten met genoeg conversies over het venster (apparatenMetAdvies). */
+  apparaten: ReadonlySet<string>;
+  /** Blokken "SUNDAY|middag 12-18" met genoeg conversies (schemaBlokkenMetAdvies). */
+  schemaBlokken: ReadonlySet<string>;
+}
+
+/**
+ * Of een bod-per-apparaat- of uuractie door de drempel komt. De maandrun van 8 december zette
+ * "mobiele biedaanpassing -50%" (op één maand lead-CPA) en "zondag +20%, avonden -40%" (op een paar
+ * orders) als eindaanbeveling, zonder dat de segmentdrempel ernaar keek. Null: geen segmentactie.
+ */
+export function segmentactieToegestaan(handeling: string, advies: SegmentAdvies): boolean | null {
+  const apparaten = APPARAAT.filter(([re]) => re.test(handeling)).map(([, a]) => a);
+  if (apparaten.length > 0 && BOD.test(handeling)) return apparaten.every((a) => advies.apparaten.has(a));
+  if (!SCHEMA.test(handeling)) return null;
+  const blokken = [...advies.schemaBlokken];
+  const dagen = DAG.filter(([re]) => re.test(handeling)).map(([, d]) => d);
+  const delen = DAGDEEL.filter(([re]) => re.test(handeling)).map(([, d]) => d);
+  const past = (blok: string, dag?: string, deel?: string) =>
+    (!dag || blok.startsWith(`${dag}|`)) && (!deel || blok.split("|")[1].startsWith(deel));
+  if (dagen.length > 0) return dagen.every((d) => (delen.length > 0 ? delen.some((deel) => blokken.some((b) => past(b, d, deel))) : blokken.some((b) => past(b, d))));
+  if (delen.length > 0) return delen.every((deel) => blokken.some((b) => past(b, undefined, deel)));
+  return blokken.length > 0;
+}
+
+// ── Bedragen in het doel ────────────────────────────────────────────────────
+
+const BEDRAG = /[€$£]|\bUS\$|\b(?:EUR|USD|GBP)\b|\b\d{1,3}(?:[.,]\d{3})+(?:[.,]\d+)?\b|\b\d+,\d{2}\b/;
+const nl2 = (v: number): string => new Intl.NumberFormat("nl-NL", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(v);
+
+/**
+ * Het doel van een aanbeveling. Een bedrag uit verwachte_impact van het model gaat niet ongetoetst
+ * mee: bij "Pauzeer Remarketing #2" stond "Bespaart circa €608 per maand plus €599,56 aan
+ * audience-spend", terwijl die doelgroep binnen dezelfde campagne zit (samen ongeveer 608, niet
+ * 1.208). Bij een pauzeeractie komt de besparing uit de maandtabel (de kosten van het object in de
+ * focusmaand); in alle andere gevallen gaat het bedrag eruit.
+ */
+function doelVoor(handeling: string, object: string, impact: string, metriek: string, kosten: ReadonlyMap<string, number> | undefined, focusMaand: string | undefined): string {
+  const generiek = `Beter resultaat op ${object}, gemeten via ${metriek}.`;
+  const pauze = /\bpauzeer\b/i.test(handeling);
+  const k = kosten?.get(object);
+  if (pauze && k != null && k > 0) {
+    return `Bespaart de kosten van ${object}: €${nl2(k)}${focusMaand ? ` in ${focusMaand}` : " in de focusmaand"} (berekend uit de maandtabel), tenzij een andere campagne dat verkeer overneemt.`;
+  }
+  const t = impact?.trim();
+  if (!t) return generiek;
+  return BEDRAG.test(t) ? generiek : t;
+}
+
+function normaal(tekst: string): string {
+  return tekst.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim();
+}
+
+function routeVoor(actie: string): FinalSopRoute {
+  if (/\b(?:valideer|controleer|verifieer|check)\b/i.test(actie)) return "validation";
+  if (/\b(?:pauzeer|verlaag|sluit\b[^.]*\buit|uitsluit|beperk|stop|zet [^.]*op -)/i.test(actie)) return "containment";
+  if (/\b(?:verhoog|verplaats|schaal|vergroot|breid)\b/i.test(actie)) return "controlled scale";
+  return "recovery";
+}
+
+function metriekVoor(actie: string, impact: string): string {
+  const t = `${actie} ${impact}`;
+  if (/\broas\b|omzet|conversiewaarde/i.test(t)) return "ROAS en conversiewaarde";
+  if (/\bcpa\b|kosten per conversie/i.test(t)) return "CPA en conversies";
+  // Niet op "is" los: dat is in het Nederlands een werkwoord ("het verlies aan conversies is ...").
+  if (/vertoningsaandeel|impression share|lost is\b/i.test(t)) return "Search impression share en conversies";
+  if (/\bctr\b/i.test(t)) return "CTR en conversies";
+  if (/spend|kosten|budget|bespaart/i.test(t)) return "Kosten en conversies";
+  return "Conversies en CPA";
+}
+
+/** De genummerde top 3 uit het verhaal van stap 13 ("Top 3 aanbevelingen:\n1. ...\n2. ..."). */
+export function top3UitVerhaal(verhaal: string): string[] {
+  const blok = verhaal.split(/top\s*3[^:\n]*:\s*\n/i)[1];
+  if (!blok) return [];
+  const regels: string[] = [];
+  for (const regel of blok.split("\n")) {
+    const m = regel.match(/^\s*\d[.)]\s+(.+)$/);
+    if (m) regels.push(m[1].trim());
+    else if (regels.length > 0 && regel.trim() === "") break;
+  }
+  return regels.slice(0, 3).map((r) => r.replace(/\s+ICE\s+[\d,.]+.*$/i, "").replace(/[.;\s]+$/, "").trim());
+}
+
+/** Of de run een meetprobleem vermoedt dat eerst gecontroleerd moet worden. */
+export function meetprobleemVermoed(stappen: readonly ParsedStepOutput[]): boolean {
+  const trackingBevinding = stappen.some((s) => s.findings.some((f) => f.issue_cluster === "tracking_cvr_drop"));
+  const stap13 = stappen.find((s) => s.stepNumber === 13);
+  const synthesezegtHet = stap13 ? /eerst (?:meet|de meting|tracking|meetverificatie)|meetverificatie|niet bewezen/i.test(`${stap13.narrative} ${stap13.step_conclusion}`) && MEETPROBLEEM.test(`${stap13.narrative}`) : false;
+  return trackingBevinding || synthesezegtHet;
+}
+
+function campagneUitTekst(actie: string, campagnes: readonly string[]): string | null {
+  const gevonden = campagnes
+    .filter((c) => c.length >= 4 && actie.toLowerCase().includes(c.toLowerCase()))
+    .sort((a, b) => b.length - a.length);
+  return gevonden[0] ?? null;
+}
+
+function beslisregelVoor(route: FinalSopRoute, object: string, metriek: string): string {
+  switch (route) {
+    case "validation":
+      return `Ga pas sturen op ${metriek} als de controle van ${object} rond is; blijkt de meting fout, herstel die eerst en lees de cijfers van deze maand opnieuw.`;
+    case "containment":
+      return `Houd de ingreep op ${object} aan zolang er na twee weken geen terugval is in ${metriek}; draai hem terug als het volume op ${object} wegvalt zonder dat de kosten dalen.`;
+    case "controlled scale":
+      return `Schaal ${object} pas verder op als er na twee weken geen terugval is in ${metriek}; draai de stap terug als de efficiency op ${object} daalt.`;
+    case "recovery":
+      return `Zet de test op ${object} door als er binnen vier weken verbetering is in ${metriek}; stop de test als die verbetering op ${object} uitblijft.`;
+  }
+}
+
+function risicoVoor(route: FinalSopRoute): string {
+  switch (route) {
+    case "validation": return "Zonder deze controle kan elke bijsturing op ROAS de verkeerde campagnes raken.";
+    case "containment": return "Te hard ingrijpen kan ook converterend verkeer afsnijden.";
+    case "controlled scale": return "Opschalen op een onbetrouwbare meting vergroot het verkeerde.";
+    case "recovery": return "Een test kost budget zonder zekerheid dat hij rendeert.";
+  }
+}
+
+export interface StapAanbevelingOpties {
+  /** Stapnummers zonder data (terugvalstappen); hun acties tellen niet. */
+  stappenZonderData: readonly number[];
+  /** Bekende campagnenamen, om het object uit de actietekst te lezen als het veld leeg is. */
+  campagnes?: readonly string[];
+  maxAanbevelingen?: number;
+  /** Apparaten en uurblokken met genoeg data; zonder dit veld geen segmentcontrole. */
+  segmentAdvies?: SegmentAdvies;
+  /** De kosten per campagne in de focusmaand (ads_campaign_monthly), voor de besparing van een pauze. */
+  kostenFocusmaand?: ReadonlyMap<string, number>;
+  focusMaand?: string;
+}
+
+export interface StapAanbeveling extends FinalSopRecommendation {
+  /** De stap waar de actie vandaan komt (0 voor de meetcontrole die de code toevoegt). */
+  bronstap: number;
+}
+
+/**
+ * De eindaanbevelingen uit de stapacties. Leeg als er geen enkele concrete stapactie is; de
+ * aanroeper valt dan terug op de oude opbouw.
+ */
+export function aanbevelingenUitStapacties(stappen: readonly ParsedStepOutput[], opties: StapAanbevelingOpties): StapAanbeveling[] {
+  const max = opties.maxAanbevelingen ?? 4;
+  const zonderData = new Set(opties.stappenZonderData);
+  const campagnes = opties.campagnes ?? [];
+  const stap13 = stappen.find((s) => s.stepNumber === 13);
+
+  const bronnen: StapActieBron[] = [];
+  if (stap13 && !zonderData.has(13)) {
+    for (const a of stap13.actions) bronnen.push({ stap: 13, actie: a.actie, campagne: a.campagne, verwachte_impact: a.verwachte_impact });
+    for (const t of top3UitVerhaal(stap13.narrative)) {
+      const al = bronnen.some((b) => normaal(eersteZin(b.actie)).slice(0, 40) === normaal(eersteZin(t)).slice(0, 40));
+      if (!al) bronnen.push({ stap: 13, actie: t, campagne: campagneUitTekst(t, campagnes), verwachte_impact: "" });
+    }
+  }
+  for (const s of [...stappen].filter((x) => x.stepNumber !== 13).sort((a, b) => a.stepNumber - b.stepNumber)) {
+    if (zonderData.has(s.stepNumber)) continue;
+    for (const a of s.actions) bronnen.push({ stap: s.stepNumber, actie: a.actie, campagne: a.campagne, verwachte_impact: a.verwachte_impact });
+  }
+
+  const meetEerst = meetprobleemVermoed(stappen);
+  const uit: StapAanbeveling[] = [];
+  if (meetEerst) {
+    uit.push({
+      bronstap: stap13 ? 13 : 1,
+      route: "validation",
+      handeling: "Controleer welke conversieacties primair tellen, of hun waarde vast of dynamisch is en wat er in de conversiewaarde veranderde, voordat er op ROAS wordt gestuurd",
+      object: MEETOBJECT,
+      doel: "Een conversiewaarde waarop het bureau kan sturen, zodat bied- en budgetkeuzes niet op meetruis rusten.",
+      meet_via: "Conversies en conversiewaarde per conversieactie",
+      voorwaarde: "Vergelijk de conversieacties in Google Ads met de orders en leads van de klant over dezelfde maand.",
+      beslisregel: beslisregelVoor("validation", "de conversiemeting", "ROAS"),
+      risico: risicoVoor("validation"),
+    });
+  }
+
+  const gezien = new Set<string>();
+  for (const b of bronnen) {
+    if (uit.length >= max) break;
+    const handeling = eersteZin(b.actie);
+    if (!handeling || SYNC_ACTIE.test(handeling)) continue;
+    if (opties.segmentAdvies && segmentactieToegestaan(handeling, opties.segmentAdvies) === false) continue;
+    const sleutel = normaal(handeling).slice(0, 60);
+    if (gezien.has(sleutel)) continue;
+    // De meetcontrole staat er al bovenaan; een tweede validatie van de meting is dubbel.
+    if (meetEerst && routeVoor(handeling) === "validation" && MEETPROBLEEM.test(handeling)) continue;
+    const object = (b.campagne && !GENERIEK_OBJECT.test(b.campagne.trim()) ? b.campagne.trim() : null)
+      ?? campagneUitTekst(handeling, campagnes);
+    if (!object) continue;
+    gezien.add(sleutel);
+    const route = routeVoor(handeling);
+    const metriek = metriekVoor(handeling, b.verwachte_impact);
+    const opRoas = meetEerst && (STUURT_OP_ROAS.test(handeling) || /roas|omzet|waarde/i.test(metriek));
+    uit.push({
+      bronstap: b.stap,
+      route,
+      handeling,
+      object,
+      doel: doelVoor(handeling, object, b.verwachte_impact, metriek, opties.kostenFocusmaand, opties.focusMaand),
+      meet_via: metriek,
+      voorwaarde: opRoas
+        ? "Pas na de controle van de conversiemeting (aanbeveling 1): deze actie stuurt op rendement."
+        : `Wijzig niets anders aan ${object} in dezelfde twee weken, zodat het effect te meten is.`,
+      beslisregel: beslisregelVoor(route, object, metriek),
+      risico: risicoVoor(route),
+    });
+  }
+  return uit;
+}
+
+/** De bronstappen van een set aanbevelingen, zonder stappen zonder data. */
+export function bronstappenVan(aanbevelingen: readonly StapAanbeveling[], stappenZonderData: readonly number[]): number[] {
+  const leeg = new Set(stappenZonderData);
+  return [...new Set(aanbevelingen.map((a) => a.bronstap).filter((s) => s > 0 && !leeg.has(s)))].sort((a, b) => a - b);
+}

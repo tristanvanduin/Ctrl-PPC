@@ -12,6 +12,7 @@
 import React from "react";
 import { Document, Page, Text, View, Image, Font, Svg, Path, Circle as SvgCircle, Line as SvgLine, renderToBuffer } from "@react-pdf/renderer";
 import { formatPercent } from "@/lib/forecast-format";
+import { isEuro, metValutateken, zetBedragtekensOmDiep } from "@/lib/format/bedrag";
 import { STANDAARD_OPBOUW, paginaPlan, rapportInTaal, type KpiCard, type MP, type MetricSection, type PdfPagina, type ReportPdfProps } from "./rapport-opbouw";
 
 Font.registerHyphenationCallback((word: string) => [word]);
@@ -36,8 +37,12 @@ export type { ReportPdfProps } from "./rapport-opbouw";
 
 // ── Helpers ──
 
-function fmt(v: number, f: string): string {
-  if (f === "currency") return `\u20AC${new Intl.NumberFormat("nl-NL", { minimumFractionDigits: 0, maximumFractionDigits: 0 }).format(Math.round(v))}`;
+function fmt(v: number, f: string, valuta?: string | null): string {
+  if (f === "currency") {
+    const getal = new Intl.NumberFormat("nl-NL", { minimumFractionDigits: 0, maximumFractionDigits: 0 }).format(Math.round(v));
+    // Zonder valuta (een rapport van voor 8 december 2026) en in euro: precies zoals het altijd was.
+    return valuta === undefined ? `\u20AC${getal}` : metValutateken(getal, valuta);
+  }
   // De rapportage-PDF gaat naar de klant; daar hoort dezelfde notatie in te staan als op het
   // scherm waar hij vandaan komt.
   if (f === "percent") return formatPercent(v / 100, 1);
@@ -299,8 +304,8 @@ function KpiBlock(kpi: KpiCard) {
       E(Text, { style: { fontSize: 9, color: c.g500 } }, kpi.label),
       E(Text, { style: { fontSize: 12, fontWeight: "bold", color: cc } }, `${kpi.changePct > 0 ? "+" : ""}${kpi.changePct}%`),
     ),
-    E(Text, { style: { fontSize: 36, fontWeight: "bold", color: c.dark, marginBottom: sp.xs } }, fmt(kpi.current, kpi.format)),
-    E(Text, { style: { fontSize: 8, color: c.g400 } }, `(${fmt(kpi.previous, kpi.format)})`),
+    E(Text, { style: { fontSize: 36, fontWeight: "bold", color: c.dark, marginBottom: sp.xs } }, fmt(kpi.current, kpi.format, kpi.valuta)),
+    E(Text, { style: { fontSize: 8, color: c.g400 } }, `(${fmt(kpi.previous, kpi.format, kpi.valuta)})`),
     kpi.yoyChangePct != null ? E(Text, { style: { fontSize: 7, color: c.g400, marginTop: 2 } }, `YoY: ${kpi.yoyChangePct > 0 ? "+" : ""}${kpi.yoyChangePct}%`) : null,
     E(View, { style: { height: 2, backgroundColor: c.g200, marginTop: sp.md } }),
   );
@@ -437,7 +442,19 @@ function tekenPagina(pg: PdfPagina, q: ReportPdfProps) {
 function Doc(p: ReportPdfProps) {
   const opbouw = p.opbouw ?? STANDAARD_OPBOUW;
   const q = rapportInTaal(p, opbouw.taal);
-  return E(Document, {}, ...paginaPlan(q, opbouw).map((pg) => tekenPagina(pg, q)));
+  // Euro of geen valuta opgegeven: het document van altijd. Anders elk bedrag in de valuta van de
+  // klant: de kerncijfers via fmt, en alle tekst (ook die van het model en de verdeling per kanaal,
+  // die formatCurrency in euro schrijft) via zetBedragtekensOm.
+  if (p.valuta === undefined || isEuro(p.valuta)) return E(Document, {}, ...paginaPlan(q, opbouw).map((pg) => tekenPagina(pg, q)));
+  const valuta = p.valuta;
+  const metValuta = (kaarten: KpiCard[]) => kaarten.map((k) => ({ ...k, valuta }));
+  const qv: ReportPdfProps = zetBedragtekensOmDiep({
+    ...q,
+    kpiCards: metValuta(q.kpiCards),
+    channelSections: q.channelSections?.map((cs) => ({ ...cs, kpiCards: metValuta(cs.kpiCards) })),
+    countrySections: q.countrySections?.map((cs) => ({ ...cs, kpiCards: metValuta(cs.kpiCards) })),
+  }, valuta);
+  return E(Document, {}, ...paginaPlan(qv, opbouw).map((pg) => tekenPagina(zetBedragtekensOmDiep(pg, valuta), qv)));
 }
 
 /** De elementboom van het document, zonder te renderen: voor de white-label-test. */

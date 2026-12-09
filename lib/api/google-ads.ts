@@ -8,6 +8,7 @@ import { googleAdsHttpFout, googleAdsStroomFout } from "./google-ads-fout";
 import { logger } from "@/lib/logger";
 import type { RuweRegioRij, GeoDoelLabel } from "@/lib/geo/region-rows";
 import { exchangeRefreshToken } from "./google-oauth";
+import { normaliseerValuta } from "@/lib/format/bedrag";
 /**
  * Google Ads API client
  *
@@ -37,7 +38,8 @@ export interface GoogleAdsCredentials {
 export interface GoogleAdsCustomer {
   customerId: string;
   descriptiveName: string;
-  currencyCode: string;
+  /** ISO-code van het account; null als Google hem niet gaf. Nooit een geraden "EUR". */
+  currencyCode: string | null;
   timeZone: string;
 }
 
@@ -52,6 +54,11 @@ export interface GoogleAdsMetrics {
   avgCpc: number;
   costPerConversion: number;
   conversionRate: number;
+  /**
+   * customer.currency_code, alleen op de accountrijen per maand (getAccountMetricsByMonth): de sync
+   * bewaart hem per klant (lib/tenancy/klant-valuta.ts). Zelfde vraag, geen extra aanroep.
+   */
+  currencyCode?: string | null;
 }
 
 export interface GoogleAdsCampaignMetrics extends GoogleAdsMetrics {
@@ -341,7 +348,7 @@ export async function listAccessibleCustomers(
       return {
         customerId: cc.id,
         descriptiveName: cc.descriptiveName || cc.descriptive_name || cc.id,
-        currencyCode: cc.currencyCode || cc.currency_code || "EUR",
+        currencyCode: normaliseerValuta(cc.currencyCode || cc.currency_code),
         timeZone: cc.timeZone || cc.time_zone || "Europe/Amsterdam",
       };
     });
@@ -386,7 +393,7 @@ export async function listAccessibleCustomers(
         customers.push({
           customerId: customer.id,
           descriptiveName: customer.descriptiveName || customer.descriptive_name || customerId,
-          currencyCode: customer.currencyCode || customer.currency_code || "EUR",
+          currencyCode: normaliseerValuta(customer.currencyCode || customer.currency_code),
           timeZone: customer.timeZone || customer.time_zone || "Europe/Amsterdam",
         });
       }
@@ -609,6 +616,11 @@ export async function kostenLaatsteDagen(
 /** Google weigert omdat de quota op is (RESOURCE_EXHAUSTED, of HTTP 429). Dan stopt de ontdekking. */
 export function isQuotaFout(e: unknown): boolean {
   return e instanceof Error && (/RESOURCE_EXHAUSTED/.test(e.message) || /\(429\)/.test(e.message));
+
+/** customer.currency_code van een rij uit een vraag FROM customer, of null. */
+function valutaVanRij(row: Record<string, unknown>): string | null {
+  const c = row.customer as Record<string, unknown> | undefined;
+  return normaliseerValuta(c?.currencyCode ?? c?.currency_code);
 }
 
 /**
@@ -628,8 +640,11 @@ export async function getAccountMetricsByMonth(
     return getFilteredMetricsByPeriod(credentials, customerId, startDate, endDate, conversionActionIds, "month");
   }
 
+  // customer.currency_code mee in dezelfde vraag: een attribuut van de resource zelf, dus op elke
+  // rij hetzelfde, en geen extra aanroep (zie lib/tenancy/klant-valuta.ts).
   const rows = await queryGoogleAds(credentials, customerId, `
     SELECT
+      customer.currency_code,
       segments.month,
       metrics.impressions,
       metrics.clicks,
@@ -648,6 +663,7 @@ export async function getAccountMetricsByMonth(
     const m = row.metrics as Record<string, number>;
     const s = row.segments as Record<string, string>;
     return {
+      currencyCode: valutaVanRij(row),
       date: s.month,
       impressions: m.impressions || 0,
       clicks: m.clicks || 0,
@@ -684,6 +700,7 @@ async function getFilteredMetricsByPeriod(
   // Get base metrics (impressions, clicks, cost) without conversion segmentation
   const baseRows = await queryGoogleAds(credentials, customerId, `
     SELECT
+      customer.currency_code,
       segments.${segment},
       metrics.impressions,
       metrics.clicks,
@@ -733,6 +750,7 @@ async function getFilteredMetricsByPeriod(
     const clicks = m.clicks || 0;
 
     return {
+      currencyCode: valutaVanRij(row),
       date: month,
       impressions: m.impressions || 0,
       clicks,
@@ -2360,7 +2378,12 @@ export async function getProductPerformanceByMonth(
         conversionsValue: m.conversionsValue || m.conversions_value || 0,
       });
     }
-  } catch { /* no Shopping data */ }
+  } catch (e) {
+    // Hier stond een lege catch met alleen een commentaar: in de maandrun van 8 december leverde deze query 0
+    // rijen terwijl zes Shopping-campagnes 16,6% van de spend draaiden, en de analyse zei toen
+    // "Herstel Merchant Center koppeling". Een mislukte query is een datagat van ons, geen leeg account.
+    recordFetchFailure("getProductPerformanceByMonth", e);
+  }
 
   // PMax asset group product groups
   try {
@@ -2402,7 +2425,7 @@ export async function getProductPerformanceByMonth(
         conversionsValue: m.conversionsValue || m.conversions_value || 0,
       });
     }
-  } catch { /* no PMax data */ }
+  } catch (e) { recordFetchFailure("getProductPerformanceByMonth", e); }
 
   return results;
 }

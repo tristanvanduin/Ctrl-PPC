@@ -273,7 +273,7 @@ export function validateStepOutput(
     }
   }
 
-  const hasNumbers = /\d+[,.]?\d*%|\€\d+|\d+[,.]?\d*x/.test(output.narrative);
+  const hasNumbers = /\d+[,.]?\d*%|[€$£]\s?\d+|\d+[,.]?\d*x/.test(output.narrative);
   if (!hasNumbers) {
     warnings.push("Narratief bevat geen concrete cijfers");
   }

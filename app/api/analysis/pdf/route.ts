@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { isMonthlySopType } from "@/lib/analysis/sop-channel-config";
 import { getSupabase } from "@/lib/analysis/helpers";
 import { renderSopPdf, type SopPdfProps } from "@/lib/analysis/sop-pdf-renderer";
+import { leesKlantValuta } from "@/lib/tenancy/klant-valuta";
 import {
   validateFinalSopSynthesis,
   validateMonthlyDeliverableCompleteness,
@@ -170,6 +171,8 @@ export async function GET(request: NextRequest) {
   try {
     // Build PDF props
     const pdfProps: SopPdfProps = {
+      // De valuta van het account: bedragen in de PDF in die valuta (lib/format/bedrag.ts).
+      valuta: await leesKlantValuta(supabase, clientId),
       clientName,
       clientId,
       sopType: baseType,
