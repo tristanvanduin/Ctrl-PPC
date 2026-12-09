@@ -143,7 +143,7 @@ import { stap6ZonderData, shoppingKostenInMaand, ontbrekendeDimensies, productOp
 import { bouwSamenvatting, berekendBovenaan, nabewerkMaandrapport, keurMaandrapport, runTotalen } from "@/lib/analysis/maandrapport";
 import { momPerCampagne, kostenPerCampagneInMaand } from "@/lib/analysis/maand-logtoets";
 import { alleRijen } from "@/lib/analysis/db-veilig";
-import { afkappingBijLimiet, laadAdvertentiegroepenMaanden, laadConversieacties, laadZoekwoordenMaanden, productdataStand } from "@/lib/analysis/maand-v3/bronnen-laden";
+import { afkappingBijLimiet, laadAdvertentiegroepenMaanden, laadConversieacties, laadProductLabels, laadZoekwoordenMaanden, productdataStand } from "@/lib/analysis/maand-v3/bronnen-laden";
 import { conversieactiesUitRijen } from "@/lib/analysis/maand-v3/detectoren-blok-c-data";
 import type { Afkapping } from "@/lib/analysis/maand-v3/feitenblad";
 import type { Niveau as FeitNiveau } from "@/lib/eval/cijfercontrole";
@@ -2479,8 +2479,18 @@ Verwacht deze maand: ${targetResult.monthlyExpected[lastCompleteMonth - 1]?.conv
 
     // Blok C-c: de conversieacties uit de sync (C6, migratie 127; zonder 127 null en vraagt de analyse ernaar),
     // en de stand van de productdata voor S-01 (C5): Shopping-productrijen en of de sync "ophalen mislukt" meldde.
-    const conversieRes = await laadConversieacties(supabase, clientId, monthsAgo(13), periodEnd);
+    // Tot vandaag, niet tot het eind van de focusmaand: een actie die na de focusmaand verscheen (de "form send"
+    // van de gouden standaard, rond 1 december) en zonder waarde converteert, staat alleen in de lopende maand
+    // (review C-c, punt 5). De aandelen per actie blijven op de focusmaand en de twaalf maanden ervoor
+    // (diagnose-feiten.ts filtert op de maand). In een terugtest is "vandaag" de peildatum (analyseNu).
+    const conversieRes = await laadConversieacties(supabase, clientId, monthsAgo(13), analyseNu().toISOString().slice(0, 10));
     if (conversieRes.fout) logger.warn("[monthly] conversieacties niet geladen; de analyse kent ze niet", { clientId, fout: conversieRes.fout });
+    // C5: de custom labels over alle productrijen. Een leesfout maakt het labelfeit onbekend, geen fout van de run.
+    const labelRes = await laadProductLabels(supabase, clientId, monthsAgo(3), periodEnd).catch((e: unknown) => {
+      logger.warn("[monthly] productlabels niet geladen; geen labelfeit", { clientId, fout: e instanceof Error ? e.message : String(e) });
+      return null;
+    });
+    if (labelRes?.afgekapt) logger.warn("[monthly] productlabels afgekapt; het labelfeit gaat over de geladen rijen", { clientId, geladen: labelRes.data.length });
     const productDimensiesRes = await supabase.from("ads_dimension_availability").select("*").eq("client_id", clientId).in("dimension", ["product", "product_performance"]);
     const productStand = productdataStand(productData as Record<string, unknown>[], (productDimensiesRes.data ?? []) as Record<string, unknown>[]);
 
@@ -2525,9 +2535,11 @@ Verwacht deze maand: ${targetResult.monthlyExpected[lastCompleteMonth - 1]?.conv
       biedstrategieen: strategieen,
       maandreeks,
       uitsluitingen: uitsluitingenRes.inventaris,
-      // C6: het aandeel per conversieactie; C5: de custom labels (de duurste 300 productrijen, zoals stap 6 ze krijgt).
+      // C6: het aandeel per conversieactie; C5: de custom labels over ALLE productrijen (laadProductLabels), niet de
+      // 300 duurste die stap 6 krijgt (review C-c, punt 6).
       conversieactieMaanden: conversieRes.maanden ?? undefined,
-      productLabels: enrichedProductData as Record<string, unknown>[],
+      productLabels: labelRes?.data,
+      productLabelsAfgekapt: labelRes?.afgekapt,
     });
     // Invarianten (review R14): klopt het blad niet met zichzelf, dan geen enkele modelaanroep. Een
     // afgekapte campagnetabel of een rekenfout ging anders als "0 foute getallen" door elke poort.
@@ -2570,7 +2582,7 @@ Verwacht deze maand: ${targetResult.monthlyExpected[lastCompleteMonth - 1]?.conv
       // C1: bundels zijn campagnes met hetzelfde type en dezelfde biedstrategie.
       strategieen: campaignMetaData.length > 0 ? strategieen : null,
       // C6a: de acties bij naam (null zonder migratie 127); C5: S-01 met de stand van de productdata.
-      conversieacties: conversieRes.acties ? conversieactiesUitRijen(conversieRes.acties) : null,
+      conversieacties: conversieRes.acties ? conversieactiesUitRijen(conversieRes.acties, conversieRes.maanden, { focusMaand: analysisMonth }) : null,
       productdata: productDimensiesRes.error ? null : productStand,
     });
     koppelDiagnoses(feitenblad, diagnoseUitslag);

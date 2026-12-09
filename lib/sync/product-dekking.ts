@@ -1,8 +1,11 @@
 // Een leeg productantwoord terwijl Shopping kosten had: "ophalen mislukt", niet "geslaagd, 0 rijen".
 //
 // WAAROM (toets van 9 december 2026, alleen SELECT). In ads_product_performance_monthly en
-// google_ads_product_performance stond bij geen enkel account één Shopping-productrij, terwijl elf accounts
-// Shopping-kosten hadden; één daarvan had zes Shopping-campagnes en 4.782 kosten in november. Elke sync
+// google_ads_product_performance stond bij geen enkel account één Shopping-productrij, terwijl achttien
+// accounts sinds oktober 2025 Shopping-kosten hadden; bij acht daarvan kwamen die (ook) van campagnes die nu
+// ACTIEF zijn, één had zes Shopping-campagnes en 4.782 kosten in november. (Eerst stond hier "elf": een telling
+// zonder de status; bij tien van de achttien komen de kosten alleen van gepauzeerde of verwijderde campagnes,
+// review C-c punt 1.) Elke sync
 // boekte beide datasets als geslaagd met 0 rijen, en de dimensie "product_performance" als "geen data". De
 // maandanalyse van 8 december maakte daar "herstel de Merchant Center-koppeling" van: een datagat van ons,
 // de klant aangerekend. De lege catch was op 8 december al weg (recordFetchFailure in
@@ -11,7 +14,13 @@
 //
 // DE REGEL. Een Shopping-campagne met kosten in het venster heeft productrijen in shopping_performance_view
 // (een klik op een Shopping-advertentie IS een klik op een product). Geeft de productvraag voor zo'n venster
-// geen enkele Shopping-rij, dan is het antwoord niet te vertrouwen: de dataset is mislukt, met de reden en
+// geen enkele Shopping-rij, dan is het antwoord niet te vertrouwen. Alleen campagnes die NU actief zijn
+// (campaign.status ENABLED, zoals in de campagnevraag): de productvraag filtert op campaign.status = 'ENABLED'
+// (de huidige status, niet die van toen), dus een gepauzeerde of verwijderde Shopping-campagne met kosten
+// in het venster hoort daar geen rijen te geven. Zonder dat filter boekte de controle elke run "ophalen
+// mislukt" (met een peilvraag naar Google) bij tien accounts waarvan alleen oude Shopping-campagnes kosten
+// hadden (review C-c, punt 1). Wie de historie van gepauzeerde campagnes wil, haalt het statusfilter uit
+// BEIDE: de productvraag en deze telling. Bij een leeg antwoord is de dataset mislukt: de dataset is mislukt, met de reden en
 // de uitkomst van een peilvraag zonder onze filters (peilShoppingView in lib/api/google-ads.ts). De rijen die
 // wel kwamen (Performance Max uit asset_group_product_group_view) worden gewoon geschreven.
 //
@@ -28,6 +37,9 @@
  */
 export const PRODUCTTOETS_MIN_SHOPPING_KOSTEN = 1;
 
+/** De status waarop de productvraag filtert (getProductPerformanceByMonth); de telling hier volgt hem. */
+export const PRODUCTVRAAG_STATUS = "ENABLED";
+
 export interface ShoppingZonderProducten {
   /** Shopping-campagnes met kosten in het venster. */
   campagnes: number;
@@ -36,12 +48,13 @@ export interface ShoppingZonderProducten {
 }
 
 /**
- * Shopping-kosten in het venster en geen enkele Shopping-productrij: de campagnes en hun kosten. Null als
- * er productrijen zijn, of geen (noemenswaardige) Shopping-kosten.
+ * Shopping-kosten in het venster van campagnes die nu actief zijn, en geen enkele Shopping-productrij: de
+ * campagnes en hun kosten. Null als er productrijen zijn, of geen (noemenswaardige) Shopping-kosten van
+ * actieve campagnes.
  */
 export function shoppingZonderProductrijen(
   productRijen: readonly { campaignType?: string | null }[],
-  campagneRijen: readonly { campaignType?: string | null; campaignName?: string | null; campaignId?: string | null; cost?: number | null }[],
+  campagneRijen: readonly { campaignType?: string | null; campaignName?: string | null; campaignId?: string | null; campaignStatus?: string | null; cost?: number | null }[],
 ): ShoppingZonderProducten | null {
   const isShopping = (t: string | null | undefined) => String(t ?? "").toUpperCase() === "SHOPPING";
   if (productRijen.some((r) => isShopping(r.campaignType))) return null;
@@ -49,7 +62,9 @@ export function shoppingZonderProductrijen(
   let kosten = 0;
   for (const r of campagneRijen) {
     const k = Number(r.cost ?? 0);
-    if (!isShopping(r.campaignType) || !(k > 0)) continue;
+    // Hetzelfde filter als de productvraag (campaign.status = 'ENABLED'): anders keurt een gepauzeerde
+    // campagne met oude kosten een gezonde sync af.
+    if (!isShopping(r.campaignType) || !(k > 0) || String(r.campaignStatus ?? "").toUpperCase() !== PRODUCTVRAAG_STATUS) continue;
     kosten += k;
     campagnes.add(String(r.campaignId || r.campaignName || ""));
   }

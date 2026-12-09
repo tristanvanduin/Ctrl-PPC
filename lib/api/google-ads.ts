@@ -2528,8 +2528,10 @@ export async function getProductPerformanceByMonth(
   // Shopping campaigns
   //
   // DE PRODUCTSYNC GAF 0 RIJEN (toets van 9 december 2026, alleen SELECT): in ads_product_performance_monthly
-  // en google_ads_product_performance stond bij geen enkel account één Shopping-rij, terwijl elf accounts
-  // Shopping-kosten hadden (één met zes campagnes en 4.782 in november). Elke run boekte de dataset als
+  // en google_ads_product_performance stond bij geen enkel account één Shopping-rij, terwijl acht accounts
+  // Shopping-kosten hadden van campagnes die nu actief zijn (één met zes campagnes en 4.782 in november; tien
+  // andere hadden alleen kosten van gepauzeerde of verwijderde Shopping-campagnes, die deze vraag met
+  // campaign.status = 'ENABLED' terecht niet geeft). Elke run boekte de dataset als
   // "geslaagd, 0 rijen", ook na het eind van de lege catch hieronder (8 december): de vraag kwam dus LEEG
   // terug, zonder fout. Wat we zeker weten en hier repareren:
   //   1. Onze kant las een leeg antwoord als een leeg account. Nu toetst de sync het tegen de

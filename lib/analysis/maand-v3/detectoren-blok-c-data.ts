@@ -25,10 +25,11 @@
 
 import type { CampagneStrategie, Strategiesoort } from "@/lib/analysis/actiepoort";
 import { opsomming } from "@/lib/util/tekst";
-import { BASIS_CA_CONVERSIES, BASIS_CA_WAARDE, BASIS_LABEL_DEKKING, BASIS_STRUCTUUR, structuurVenster } from "./diagnose-feiten";
+import { BASIS_CA_CONVERSIES, BASIS_CA_WAARDE, BASIS_LABEL_DEKKING, BASIS_LABEL_DEKKING_AFGEKAPT, BASIS_STRUCTUUR, structuurVenster } from "./diagnose-feiten";
 import type { Diagnose, KandidaatActie } from "./diagnose-types";
 import { DREMPELS } from "./drempels";
 import { maandTekst, type BladFeit, type FeitenBlad } from "./feitenblad";
+import { maandPlus } from "@/lib/eval/cijfercontrole";
 
 type Concept = Omit<Diagnose, "id">;
 type Rij = Record<string, unknown>;
@@ -49,21 +50,42 @@ export interface Conversieactie {
   /** Telt mee in de kolom Conversies (include_in_conversions_metric); null: onbekend. */
   inConversies: boolean | null;
   actief: boolean;
-  /** "vast", "dynamisch" of "geen" (vaste waarde 0); null: onbekend. */
+  /**
+   * "vast", "dynamisch" of "geen"; null: onbekend. Eerst uit de data (ads_conversion_action_monthly: conversies
+   * zonder enige waarde is "geen", wat de instelling ook zegt), en alleen zonder data uit value_settings.
+   */
   waarde: "vast" | "dynamisch" | "geen" | null;
   /** "één per klik" of "elke conversie"; null: onbekend. */
   telling: string | null;
-  /** Na de eerste sync voor het eerst gezien (CONVERSIEACTIE_NIEUW_MARGE_DAGEN). */
+  /** Nieuw: de eerste conversies vallen na het begin van de reeks (of, zonder conversies, na de eerste sync). */
   nieuw: boolean;
+  /** De eerste maand met conversies, als hij daarom nieuw heet ("2026-12"); null anders. */
+  nieuwVanaf: string | null;
 }
 
 /**
- * Een actie heet NIEUW als de sync hem pas zag na de eerste dag waarop hij acties zag, plus deze marge: de
- * eerste sync legt de basis (alle acties van toen staan er dan op dezelfde dag), en een eerste sync kan over
- * twee runs lopen. Zo is "form send verscheen op 1 december" te zien, zonder dat bij de eerste sync elke
- * actie "nieuw" heet. Praktijk.
+ * Een actie zonder conversies in de reeks heet NIEUW als de sync hem pas zag na de eerste dag waarop hij acties
+ * zag, plus deze marge: de eerste sync legt de basis (alle acties van toen staan er dan op dezelfde dag), en een
+ * eerste sync kan over twee runs lopen. Praktijk.
  */
 export const CONVERSIEACTIE_NIEUW_MARGE_DAGEN = 2;
+
+/**
+ * Een actie MET conversies heet nieuw als zijn eerste maand met conversies na het begin van de reeks valt EN
+ * niet langer dan zoveel maanden voor de focusmaand ligt (de lopende maand na de focusmaand telt ook). Zonder
+ * die tweede grens heet een actie die een jaar geleden begon "nieuw"; de specialist bedoelde een actie van
+ * deze weken ("form send", aangemaakt rond 1 december). Uit first_seen_at alleen kon dat niet: migratie 127
+ * draait pas na 1 december, en dan staat zo'n actie al in de eerste sync (review C-c, punt 5). Praktijk.
+ */
+export const CONVERSIEACTIE_NIEUW_RECENT_MAANDEN = 3;
+
+/**
+ * Een vaste waarde per conversie van hoogstens dit bedrag telt als "geen waarde". Google Ads vult bij een actie
+ * zonder waarde mogelijk een standaardwaarde van 1 in; of de API "geen waarde gebruiken" zo doorgeeft, is niet
+ * nagekeken (OPEN VRAAG, review C-c punt 5). Verdedigbare standaard: één eenheid per conversie is in elk
+ * account met een echte orderwaarde geen waarde, en een leadwaarde van 1 is nooit bewust gekozen.
+ */
+export const WAARDE_PLAATSHOUDER_MAX = 1;
 
 /** Het type van Google (conversion_action.type, v23 ConversionActionType) in woorden. */
 export function actieSoort(type: string | null | undefined): string {
@@ -78,28 +100,68 @@ export function actieSoort(type: string | null | undefined): string {
 }
 
 const waar = (x: unknown): boolean | null => (x === null || x === undefined ? null : x === true || String(x).toLowerCase() === "true");
+const getal = (x: unknown): number => { const g = Number(x); return Number.isFinite(g) ? g : 0; };
+const maandVanRij = (x: unknown): string => String(x ?? "").slice(0, 7);
 
-/** Van de rijen van ads_conversion_actions naar Conversieactie; verwijderde acties vallen weg. */
-export function conversieactiesUitRijen(rijen: readonly Rij[]): Conversieactie[] {
+/** Per actie (id, anders naam) de conversies en de waarde over de geladen maanden, en de eerste maand met conversies. */
+function maandenPerActie(maanden: readonly Rij[]): { per: Map<string, { c: number; w: number; eerste: string }>; reeksStart: string | null } {
+  const per = new Map<string, { c: number; w: number; eerste: string }>();
+  let reeksStart: string | null = null;
+  for (const r of maanden) {
+    const m = maandVanRij(r.month);
+    if (!/^\d{4}-\d{2}$/.test(m)) continue;
+    if (reeksStart === null || m < reeksStart) reeksStart = m;
+    // Ook secundaire acties: all_conversions telt alles, conversions alleen wat in de kolom Conversies meetelt.
+    const c = r.all_conversions !== undefined && r.all_conversions !== null ? getal(r.all_conversions) : getal(r.conversions);
+    const w = r.all_conversions_value !== undefined && r.all_conversions_value !== null ? getal(r.all_conversions_value) : getal(r.conversions_value);
+    for (const sleutel of [String(r.conversion_action_id ?? "").trim(), `naam:${String(r.conversion_action_name ?? "").trim()}`]) {
+      if (!sleutel || sleutel === "naam:") continue;
+      const t = per.get(sleutel) ?? { c: 0, w: 0, eerste: "" };
+      t.c += c; t.w += w;
+      if (c > 0 && (t.eerste === "" || m < t.eerste)) t.eerste = m;
+      per.set(sleutel, t);
+    }
+  }
+  return { per, reeksStart };
+}
+
+/**
+ * Van de rijen van ads_conversion_actions naar Conversieactie; verwijderde acties vallen weg. Met de maandreeks
+ * (ads_conversion_action_monthly, ook na de focusmaand) en de focusmaand komen "zonder waarde" en "nieuw" uit de
+ * DATA, en de instellingen alleen als terugval (review C-c, punt 5).
+ */
+export function conversieactiesUitRijen(rijen: readonly Rij[], maanden?: readonly Rij[] | null, opts: { focusMaand?: string } = {}): Conversieactie[] {
   const gezien = rijen.map((r) => Date.parse(String(r.first_seen_at ?? ""))).filter((t) => Number.isFinite(t));
   const basis = gezien.length > 0 ? Math.min(...gezien) : null;
+  const reeks = maanden && maanden.length > 0 ? maandenPerActie(maanden) : null;
+  const recentVanaf = opts.focusMaand ? maandPlus(opts.focusMaand, -(CONVERSIEACTIE_NIEUW_RECENT_MAANDEN - 1)) : null;
   return rijen
     .filter((r) => String(r.status ?? "").toUpperCase() !== "REMOVED" && String(r.name ?? "").trim() !== "")
     .map((r) => {
+      const naam = String(r.name).trim();
       const vast = waar(r.always_use_default_value);
       const standaard = r.default_value === null || r.default_value === undefined || r.default_value === "" ? null : Number(r.default_value);
-      const waarde: Conversieactie["waarde"] = vast === null ? null : vast ? (standaard !== null && standaard > 0 ? "vast" : "geen") : "dynamisch";
+      const uitInstelling: Conversieactie["waarde"] = vast === null ? null : vast ? (standaard !== null && standaard > WAARDE_PLAATSHOUDER_MAX ? "vast" : "geen") : "dynamisch";
+      const data = reeks ? reeks.per.get(String(r.conversion_action_id ?? "").trim()) ?? reeks.per.get(`naam:${naam}`) ?? null : null;
+      // De data gaat voor: conversies en geen enkele waarde is "zonder waarde", ook als de instelling
+      // "dynamisch" zegt (de tag stuurt dan niets mee). Wel waarde en de instelling zegt "geen": dan is de
+      // instelling niet te vertrouwen en zeggen we niets.
+      const zonderWaardeUitData = !!data && data.c > 0 && (data.w <= 0 || data.w <= data.c * WAARDE_PLAATSHOUDER_MAX + 1e-6);
+      const waarde: Conversieactie["waarde"] = zonderWaardeUitData ? "geen" : data && data.c > 0 && data.w > 0 && uitInstelling === "geen" ? null : uitInstelling;
       const telling = String(r.counting_type ?? "").toUpperCase();
-      const eerst = Date.parse(String(r.first_seen_at ?? ""));
+      const eerstGezien = Date.parse(String(r.first_seen_at ?? ""));
+      const nieuwUitData = !!data && data.eerste !== "" && !!reeks?.reeksStart && data.eerste > reeks.reeksStart && (recentVanaf === null || data.eerste >= recentVanaf);
+      const nieuwUitSync = (!data || data.c <= 0) && basis !== null && Number.isFinite(eerstGezien) && eerstGezien > basis + CONVERSIEACTIE_NIEUW_MARGE_DAGEN * 86_400_000;
       return {
-        naam: String(r.name).trim(),
+        naam,
         soort: actieSoort(String(r.type ?? "")),
         primair: waar(r.primary_for_goal) === true,
         inConversies: waar(r.include_in_conversions_metric),
         actief: String(r.status ?? "").toUpperCase() === "ENABLED",
         waarde,
         telling: telling === "ONE_PER_CLICK" ? "één per klik" : telling === "MANY_PER_CLICK" ? "elke conversie" : null,
-        nieuw: basis !== null && Number.isFinite(eerst) && eerst > basis + CONVERSIEACTIE_NIEUW_MARGE_DAGEN * 86_400_000,
+        nieuw: nieuwUitData || nieuwUitSync,
+        nieuwVanaf: nieuwUitData ? data!.eerste : null,
       };
     });
 }
@@ -109,14 +171,73 @@ const WAARDE_TEKST: Record<NonNullable<Conversieactie["waarde"]>, string> = { va
 /** "Telefoonverkoop" (telefoon, vaste waarde, elke conversie), nieuw */
 function actieTekst(a: Conversieactie): string {
   const delen = [a.soort, a.waarde ? WAARDE_TEKST[a.waarde] : "", a.telling ?? ""].filter(Boolean);
-  return `${q(a.naam)} (${delen.join(", ")})${a.nieuw ? ", nieuw sinds de eerste sync" : ""}`;
+  const nieuw = a.nieuwVanaf ? `, nieuw: eerste conversies in ${maandTekst(a.nieuwVanaf)}` : a.nieuw ? ", nieuw sinds de eerste sync" : "";
+  return `${q(a.naam)} (${delen.join(", ")})${nieuw}`;
 }
 
-/** De vaste meetvraag als de acties bekend zijn: de trackingstatus geeft de API niet (antwoord van de specialist, punt 1). */
+/**
+ * De vaste meetvraag als de acties bekend zijn: de trackingstatus geeft de API niet (antwoord van de specialist,
+ * punt 1), en hoe de aankopen binnenkomen (GA4-import of een Google-tag) en of Enhanced Conversions aanstaan
+ * evenmin (R11, C6a; de specialist: "waarom GA4 als standaard in plaats van GTM", en EC lijkt niet aan te staan).
+ */
 export function vraagVerkeerdIngesteld(primair: readonly string[], buitenWebsite: string): string {
   const namen = primair.length > 0 ? ` (${opsomming(primair.slice(0, 4).map(q))})` : "";
-  return `Staat een van de primaire conversieacties${namen} in Google Ads op "verkeerd ingesteld" of met een andere melding? Die status geeft de API niet door. En komen verkopen die buiten de website worden afgerond (${buitenWebsite}) terug in Google?`;
+  return `Staat een van de primaire conversieacties${namen} in Google Ads op "verkeerd ingesteld" of met een andere melding? Die status geeft de API niet door. Komen de aankopen binnen via een GA4-import of via een Google-tag (bijvoorbeeld met Google Tag Manager), en staan Enhanced Conversions aan? En komen verkopen die buiten de website worden afgerond (${buitenWebsite}) terug in Google?`;
 }
+
+/** R11/C6a: een GA4-import en een Google-tag tellen allebei primair mee. */
+export const vraagGa4EnTag = (ga4: readonly string[], tag: readonly string[]): string =>
+  `Zowel een GA4-import (${opsomming(ga4.slice(0, 3).map(q))}) als een Google-tag (${opsomming(tag.slice(0, 3).map(q))}) telt primair mee: meten ze dezelfde aankoop? Dan telt de kolom Conversies hem dubbel. Welke is leidend?`;
+
+/**
+ * De hoofdactie van een maand: de actie met het grootste aandeel, als dat minstens zoveel procent is. Daaronder
+ * is er geen hoofdactie, en een "wissel" tussen twee acties van rond de helft is ruis. Praktijk.
+ */
+export const CONVERSIEACTIE_HOOFD_MIN_AANDEEL = 50;
+
+export interface ActieWissel {
+  metriek: "conversies" | "waarde";
+  /** De maand waarin de nieuwe hoofdactie begint. */
+  maand: string;
+  vorige: string;
+  van: string;
+  naar: string;
+  /** De feiten (de vorige maand, de maand van de wissel), voor het bewijs. */
+  bewijs: [string, string];
+  tekst: string;
+}
+
+/**
+ * Wisselde de hoofdactie (op waarde, of op conversies) tussen twee maanden van de twaalf t/m de focusmaand? Van de
+ * maandfeiten van diagnose-feiten.ts (BASIS_CA_*): "tot en met september kwam de waarde uit A, vanaf oktober uit
+ * B". Dat is dé toets voor "de tracking is kapot" (D1): een reeks die van bron wisselt, meet iets anders.
+ */
+export function hoofdactieWissels(blad: FeitenBlad): ActieWissel[] {
+  const uit: ActieWissel[] = [];
+  for (const [metriek, basis] of [["waarde", BASIS_CA_WAARDE], ["conversies", BASIS_CA_CONVERSIES]] as const) {
+    const perMaand = new Map<string, BladFeit>();
+    for (const f of blad.feiten) {
+      if (f.niveau !== "conversieactie" || f.basis !== basis || !/^\d{4}-\d{2}$/.test(f.periode) || f.periode > blad.focusMaand) continue;
+      const nu = perMaand.get(f.periode);
+      if (!nu || f.waarde > nu.waarde) perMaand.set(f.periode, f);
+    }
+    const reeks = [...perMaand.entries()].filter(([, f]) => f.waarde >= CONVERSIEACTIE_HOOFD_MIN_AANDEEL).sort(([a], [b]) => a.localeCompare(b));
+    for (let i = 1; i < reeks.length; i++) {
+      const [vorige, fv] = reeks[i - 1];
+      const [maand, fn] = reeks[i];
+      if (fv.naam === fn.naam) continue;
+      const wat = metriek === "waarde" ? "de conversiewaarde" : "de conversies";
+      uit.push({
+        metriek, maand, vorige, van: fv.naam, naar: fn.naam, bewijs: [fv.id, fn.id],
+        tekst: `de hoofdbron van ${wat} wisselde in ${maandTekst(maand)}: in ${maandTekst(vorige)} kwam ${v(fv)} uit ${q(fv.naam)}, in ${maandTekst(maand)} ${v(fn)} uit ${q(fn.naam)}`,
+      });
+    }
+  }
+  return uit;
+}
+
+export const vraagWissel = (w: ActieWissel): string =>
+  `Wat veranderde er rond ${maandTekst(w.maand)} aan de conversieacties? De ${w.metriek === "waarde" ? "conversiewaarde" : "conversies"} kwam${w.metriek === "waarde" ? "" : "en"} tot ${maandTekst(w.vorige)} vooral uit ${q(w.van)} en daarna uit ${q(w.naar)}: is er een actie toegevoegd, primair gezet of gestopt met meten?`;
 
 export interface ActieDeel {
   /** Een zin voor de toelichting van de meetdiagnose, met verwijzingen ({CA1}); leeg als er niets te zeggen is. */
@@ -127,37 +248,49 @@ export interface ActieDeel {
   /** Actieve primaire acties zonder waarde: die tellen mee in Conversies en drukken de waarde per conversie. */
   zonderWaarde: string[];
   nieuw: string[];
+  /** De hoofdactie wisselde tussen twee maanden (D1). */
+  wissels: ActieWissel[];
+  /** Vragen die uit de acties volgen (GA4 en tag samen, een wissel); de vaste meetvraag staat er niet in. */
+  vragen: string[];
 }
 
 /**
  * Het deel van de meetdiagnose over de acties: welke primair meetellen (met type, waarde en telling), welke
- * nieuw zijn, welke zonder waarde meetellen, en uit welke actie de conversies en de waarde kwamen (de
- * feiten van diagnose-feiten.ts, BASIS_CA_*). Null als de acties niet gesynct zijn.
+ * nieuw zijn, welke zonder waarde meetellen, uit welke actie de conversies en de waarde kwamen (de feiten van
+ * diagnose-feiten.ts, BASIS_CA_*), of de hoofdactie tussen twee maanden wisselde, en of een GA4-import en een
+ * Google-tag allebei primair meetellen. Null als de acties niet gesynct zijn.
  */
 export function conversieactieDeel(blad: FeitenBlad, acties: readonly Conversieactie[] | null | undefined): ActieDeel | null {
   if (!acties || acties.length === 0) return null;
   const meetellend = acties.filter((a) => a.actief && a.primair && a.inConversies !== false);
   const zonderWaarde = meetellend.filter((a) => a.waarde === "geen").map((a) => a.naam);
   const nieuw = acties.filter((a) => a.actief && a.nieuw).map((a) => a.naam);
+  const ga4 = meetellend.filter((a) => a.soort === "GA4-import").map((a) => a.naam);
+  const tag = meetellend.filter((a) => a.soort === "Google-tag op de website").map((a) => a.naam);
   const feit = (basis: string, periode: string) => blad.feiten.filter((f) => f.niveau === "conversieactie" && f.basis === basis && f.periode === periode).sort((a, b) => b.waarde - a.waarde);
   const twaalf = blad.feiten.find((f) => f.niveau === "conversieactie" && f.basis === BASIS_CA_WAARDE && f.periode.includes(".."))?.periode ?? null;
   const convFocus = feit(BASIS_CA_CONVERSIES, blad.focusMaand)[0] ?? null;
   const waardeFocus = feit(BASIS_CA_WAARDE, blad.focusMaand)[0] ?? null;
   const waardeTwaalf = twaalf ? feit(BASIS_CA_WAARDE, twaalf)[0] ?? null : null;
+  const wissels = hoofdactieWissels(blad).slice(-2);
   const zinnen = [
     meetellend.length > 0 ? `Primair in de kolom Conversies: ${meetellend.slice(0, 5).map(actieTekst).join(", ")}` : "Geen actieve primaire conversieactie die in de kolom Conversies meetelt",
     convFocus ? `in ${maandTekst(blad.focusMaand)} kwam ${v(convFocus)} van de conversies uit ${q(convFocus.naam)}` : "",
     waardeFocus ? `${v(waardeFocus)} van de conversiewaarde uit ${q(waardeFocus.naam)}` : "",
     waardeTwaalf ? `over twaalf maanden ${v(waardeTwaalf)} van de waarde uit ${q(waardeTwaalf.naam)}` : "",
+    ...wissels.map((w) => w.tekst),
     zonderWaarde.length > 0 ? `zonder waarde, maar wel meetellend: ${zonderWaarde.map(q).join(", ")} (drukt de waarde per conversie)` : "",
-    nieuw.length > 0 ? `nieuw sinds de eerste sync: ${nieuw.map(q).join(", ")}` : "",
+    ga4.length > 0 && tag.length > 0 ? `een GA4-import en een Google-tag tellen allebei primair mee: kans dat dezelfde aankoop dubbel telt` : "",
+    nieuw.length > 0 ? `nieuw: ${acties.filter((a) => a.actief && a.nieuw).map((a) => `${q(a.naam)}${a.nieuwVanaf ? ` (eerste conversies in ${maandTekst(a.nieuwVanaf)})` : ""}`).join(", ")}` : "",
   ].filter(Boolean);
   return {
     tekst: `${zinnen.join("; ")}.`,
-    bewijs: ids(convFocus, waardeFocus, waardeTwaalf),
+    bewijs: [...ids(convFocus, waardeFocus, waardeTwaalf), ...wissels.flatMap((w) => w.bewijs)],
     primair: meetellend.map((a) => a.naam),
     zonderWaarde,
     nieuw,
+    wissels,
+    vragen: [...(ga4.length > 0 && tag.length > 0 ? [vraagGa4EnTag(ga4, tag)] : []), ...wissels.slice(-1).map(vraagWissel)],
   };
 }
 
@@ -199,6 +332,15 @@ export function diagnoseProductdata(blad: FeitenBlad, type: { shopping: boolean 
     };
   }
   const vragen = [labels ? FEEDVRAAG_ATTRIBUTEN.replace(" en custom labels (bijvoorbeeld marge, prijsklasse of bestseller)", "") : FEEDVRAAG_ATTRIBUTEN, FEEDVRAAG_BUITEN];
+  // Niet alle productrijen geladen: het aandeel gaat over de duurste rijen en beslist niet over bucketing.
+  const deel = labels ? null : blad.feiten.find((f) => f.niveau === "account" && f.basis === BASIS_LABEL_DEKKING_AFGEKAPT) ?? null;
+  if (deel) {
+    return {
+      regel: "S-01", detector: "productdata", uitkomst: "groen", label: "productniveau opgehaald; custom labels alleen in de geladen productrijen geteld",
+      toelichting: `${v(deel)} van de kosten van de geladen Shopping-productrijen zit op producten met een custom label. Niet alle productrijen kwamen binnen: of de feed op prestatie is ingedeeld, is hiermee niet te zeggen.`,
+      bewijs: ids(deel, shoppingAandeel), zekerheid: "laag", gevolgen: { ...geenGevolgen(), vragen: [FEEDVRAAG_ATTRIBUTEN, FEEDVRAAG_BUITEN] },
+    };
+  }
   if (!labels || labels.waarde >= DREMPELS.customLabelsMinDekking) {
     return {
       regel: "S-01", detector: "productdata", uitkomst: "groen",
@@ -246,7 +388,9 @@ const HANDMATIG: ReadonlySet<Strategiesoort> = new Set<Strategiesoort>(["handmat
  * DREMPELS.slimBiedenMinConversiesPerMaand. Oranje als minstens DREMPELS.slimBiedenGrootDeelCampagnes van
  * die campagnes eronder zit: "te weinig conversiedata voor slim bieden". Performance Max telt mee (die biedt
  * altijd slim). Bij handmatige CPC of Max. klikken: de overstap is pas haalbaar met meer conversies per
- * campagne (bundelen, C1), en "handmatige CPC is verouderd" is geen oordeel (verbod).
+ * campagne (bundelen, C1, alleen als er meerdere campagnes onder de lat zitten: aanvulling 8b), en "handmatige
+ * CPC is verouderd" is geen oordeel (verbod). Een overstap naar slim bieden is verboden, ook bij een groene meting
+ * (geen_slim_bieden_zonder_volume, afgedwongen in kiesActies). Shopping op Max. klikken staat erbij als risico (L-03).
  */
 export function diagnoseSlimBieden(blad: FeitenBlad, opts: { strategieen: readonly CampagneStrategie[] | null | undefined }): Concept {
   const periode = structuurVenster(blad.focusMaand);
@@ -285,10 +429,18 @@ export function diagnoseSlimBieden(blad: FeitenBlad, opts: { strategieen: readon
   const slim = onder.filter((l) => SLIM.has(l.strategie));
   const handmatig = onder.filter((l) => HANDMATIG.has(l.strategie));
   const lijst = (xs: typeof onder) => xs.slice(0, 8).map((l) => `${q(l.naam)} ${v(l.conv)}`).join(", ");
+  // Aanvulling 8b van de specialist (bindend): bundelen is alleen een route als er MEERDERE campagnes onder
+  // de lat zitten. Met één is er niets om te bundelen; dan alleen de vraag of slim bieden haalbaar is (volume).
+  const bundelen = onder.length >= 2;
+  // L-03 (de specialist: "Max. klikken is niet altijd de way to go"): Shopping op Max. klikken stuurt op
+  // klikken, niet op conversies. Een risico om te benoemen, geen fout; ook als de campagne genoeg conversies haalt.
+  const shopping = new Set((opts.strategieen ?? []).filter((c) => c.type.toUpperCase() === "SHOPPING").map((c) => c.naam));
+  const shoppingKlikken = leden.filter((l) => l.strategie === "max_klikken" && shopping.has(l.naam));
   const toelichting = [
     onder.length > 0 ? `Onder de dertig conversies per campagne per maand (conversies over ${venster}): ${lijst(onder)}` : `Elke campagne met kosten haalde over ${venster} gemiddeld dertig conversies per maand of meer`,
     slim.length > 0 ? `op slim bieden zonder genoeg data: ${slim.slice(0, 6).map((l) => q(l.naam)).join(", ")}` : "",
-    handmatig.length > 0 ? `op handmatige CPC of Max. klikken: ${handmatig.slice(0, 6).map((l) => q(l.naam)).join(", ")}; de overstap naar slim bieden is daar pas haalbaar met meer conversies per campagne (bundelen, B-06)` : "",
+    handmatig.length > 0 ? `op handmatige CPC of Max. klikken: ${handmatig.slice(0, 6).map((l) => q(l.naam)).join(", ")}; de overstap naar slim bieden is daar pas haalbaar met meer conversies per campagne${bundelen ? " (bundelen, B-06)" : ": met één campagne onder de lat is er niets te bundelen, de vraag is of het volume groeit"}` : "",
+    shoppingKlikken.length > 0 ? `Shopping op Max. klikken (${shoppingKlikken.slice(0, 6).map((l) => q(l.naam)).join(", ")}): die strategie stuurt op klikken, niet op conversies; een risico, geen fout (L-03)` : "",
     opts.strategieen ? "" : "de biedstrategieën zijn niet geladen",
   ].filter(Boolean).join("; ");
   if (!groot) {
@@ -298,11 +450,16 @@ export function diagnoseSlimBieden(blad: FeitenBlad, opts: { strategieen: readon
       gevolgen: geenGevolgen(),
     };
   }
+  // Het label zegt hoeveel het is, zonder getal (labels gaan door de cijferpoort): één campagne is niet "het
+  // grootste deel", en precies de helft ook niet (review C-c, punt 9).
+  const wie = leden.length === 1 ? "de enige campagne met noemenswaardige kosten haalt geen" : aandeelOnder === 100 ? "geen enkele campagne haalt" : aandeelOnder > 50 ? "het grootste deel van de campagnes haalt geen" : "de helft van de campagnes haalt geen";
   return {
     regel: "A-06", detector: "bieden", uitkomst: "oranje",
-    label: "te weinig conversiedata voor slim bieden: het grootste deel van de campagnes haalt geen dertig conversies per maand",
+    label: `te weinig conversiedata voor slim bieden: ${wie} dertig conversies per maand`,
     toelichting: `${toelichting}.`,
     bewijs: ids(...onder.map((l) => l.conv)).slice(0, 8), zekerheid: opts.strategieen ? "hoog" : "middel", campagnes: onder.map((l) => l.naam),
-    gevolgen: { ...geenGevolgen(), verboden: ["geen_waardebieden_advies", "geen_handmatig_verouderd"] },
+    // Niet geen_waardebieden_advies: dat verbod hoort bij de meting (A-01) en zijn tekst zegt "zolang de meting
+    // niet klopt". Dit verbod geldt ook bij een groene meting, met een eigen reden (review C-c, punt 2).
+    gevolgen: { ...geenGevolgen(), verboden: ["geen_slim_bieden_zonder_volume", "geen_handmatig_verouderd"] },
   };
 }

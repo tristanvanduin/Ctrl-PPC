@@ -331,7 +331,7 @@ export function diagnoseMeting(blad: FeitenBlad, type: AccounttypeUitslag | null
   const actieZin = acties ? ` ${acties.tekst}` : "";
   if (!sp) {
     const nb = nietBeoordeeld("meting", "A-01", "waardemeting niet te beoordelen", "Minder dan zes maanden met conversies en conversiewaarde.");
-    return { ...nb, toelichting: `${nb.toelichting}${actieZin}`, bewijs: acties?.bewijs ?? [], gevolgen: { ...leeg(), vragen: [vraagActies] } };
+    return { ...nb, toelichting: `${nb.toelichting}${actieZin}`, bewijs: acties?.bewijs ?? [], gevolgen: { ...leeg(), vragen: [vraagActies, ...(acties?.vragen ?? [])] } };
   }
   const laag = blad.perId.get(sp.laagsteId)!;
   const hoog = blad.perId.get(sp.hoogsteId)!;
@@ -352,6 +352,8 @@ export function diagnoseMeting(blad: FeitenBlad, type: AccounttypeUitslag | null
   const gevolgen = leeg();
   // Zonder bekende acties altijd de vraag; met acties uit de sync ook (de trackingstatus geeft de API niet).
   if (!ctx.conversieactiesBekend || acties) gevolgen.vragen.push(vraagActies);
+  // D1/C6a: een wissel van de hoofdactie en een GA4-import naast een Google-tag zijn elk een vraag.
+  gevolgen.vragen.push(...(acties?.vragen ?? []));
   if (!rood) {
     return {
       regel: "A-01", detector: "meting", uitkomst: "groen", label: "waardemeting stabiel genoeg om op te sturen",

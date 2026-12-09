@@ -237,8 +237,10 @@ export interface FeitenInvoer {
   uitsluitingen?: UitsluitingenInventaris | null;
   /** ads_conversion_action_monthly (blok C6, migratie 127): het aandeel per conversieactie. Weggelaten: niet gesynct. */
   conversieactieMaanden?: readonly Rij[];
-  /** google_ads_product_performance (blok C5): de custom labels van de Shopping-producten. */
+  /** google_ads_product_performance (blok C5): de custom labels van ALLE Shopping-productrijen (laadProductLabels). */
   productLabels?: readonly Rij[];
+  /** laadProductLabels stopte op zijn plafond: het labelfeit gaat over de geladen rijen (BASIS_LABEL_DEKKING_AFGEKAPT). */
+  productLabelsAfgekapt?: boolean;
 }
 
 const n = (v: unknown): number => {
@@ -645,7 +647,7 @@ export function bouwFeitenblad(invoer: FeitenInvoer): FeitenBlad {
     ...diagnoseFeitenUit({
       focusMaand: focus, zoekwoorden: invoer.zoekwoorden, impressieAandeel: invoer.impressieAandeel, rijen,
       doelgroepen: invoer.doelgroepen, zoektermen: invoer.zoektermen, uitsluitingen: invoer.uitsluitingen,
-      conversieactieMaanden: invoer.conversieactieMaanden, productLabels: invoer.productLabels,
+      conversieactieMaanden: invoer.conversieactieMaanden, productLabels: invoer.productLabels, productLabelsAfgekapt: invoer.productLabelsAfgekapt,
     }),
   ];
   const register = bouwFeitenregister({

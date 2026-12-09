@@ -2,7 +2,7 @@
 // Draaien: tsx --tsconfig ./tsconfig.json lib/sync/__productsync_leeg_test.ts
 //
 // In ads_product_performance_monthly en google_ads_product_performance stond bij geen enkel account een
-// Shopping-productrij, terwijl elf accounts Shopping-kosten hadden. Elke run zei "geslaagd, 0 rijen", en de
+// Shopping-productrij, terwijl acht accounts Shopping-kosten van actieve campagnes hadden. Elke run zei "geslaagd, 0 rijen", en de
 // maandanalyse maakte er "herstel de Merchant Center-koppeling" van. Getoetst:
 //   P1  zuiver: Shopping-kosten en geen Shopping-productrij is een leeg antwoord; productrijen, alleen
 //       centen of geen Shopping is het niet
@@ -11,6 +11,8 @@
 //       productdatasets MISLUKT (niet geslaagd met 0), de dimensie niet beschikbaar met de reden, en vraagt één
 //       peilvraag; de PMax-rijen die wel kwamen, worden geschreven
 //   P4  tegenvoorbeeld: met een Shopping-productrij geslaagd en geen peilvraag
+//   P6  een gepauzeerde of verwijderde Shopping-campagne met kosten en 0 productrijen is GEEN leeg antwoord
+//       (de productvraag filtert op campaign.status = 'ENABLED'): geslaagd, geen peilvraag (review C-c, punt 1)
 //   P5  de productvraag selecteert campaign.status (campaign is in shopping_performance_view een segmenterende
 //       resource, zoals bij geographic_view waar Google het eiste)
 
@@ -25,11 +27,14 @@ const { check, uitslag } = maakCheck();
 
 // ── P1, P2: zuiver ───────────────────────────────────────────────────────────
 
-const shop = (cost: number, campaignId = "s1") => ({ campaignType: "SHOPPING", campaignId, campaignName: `Shopping ${campaignId}`, cost });
+const shop = (cost: number, campaignId = "s1", campaignStatus = "ENABLED") => ({ campaignType: "SHOPPING", campaignId, campaignName: `Shopping ${campaignId}`, campaignStatus, cost });
 check("P1 Shopping met kosten en geen productrij: leeg antwoord", JSON.stringify(shoppingZonderProductrijen([], [shop(4782), shop(300, "s2")])) === JSON.stringify({ campagnes: 2, kosten: 5082 }));
 check("P1 alleen PMax-productrijen tellen niet als Shopping-productrij", shoppingZonderProductrijen([{ campaignType: "PERFORMANCE_MAX" }], [shop(100)]) !== null);
 check("P1 tegenvoorbeeld: een Shopping-productrij", shoppingZonderProductrijen([{ campaignType: "SHOPPING" }], [shop(4782)]) === null);
 check("P1 tegenvoorbeeld: geen Shopping", shoppingZonderProductrijen([], [{ campaignType: "SEARCH", cost: 9000 }]) === null);
+check("P6 tegenvoorbeeld: gepauzeerde Shopping-campagne met kosten", shoppingZonderProductrijen([], [shop(5407, "s1", "PAUSED")]) === null);
+check("P6 tegenvoorbeeld: verwijderde Shopping-campagne met kosten", shoppingZonderProductrijen([], [shop(2125, "s1", "REMOVED")]) === null);
+check("P6 alleen de actieve telt mee", JSON.stringify(shoppingZonderProductrijen([], [shop(5407, "s1", "PAUSED"), shop(300, "s2")])) === JSON.stringify({ campagnes: 1, kosten: 300 }));
 check("P1 tegenvoorbeeld: alleen centen (catch-campagne)", shoppingZonderProductrijen([], [shop(PRODUCTTOETS_MIN_SHOPPING_KOSTEN / 2)]) === null);
 
 const leeg = { campagnes: 6, kosten: 4782 };
@@ -62,11 +67,13 @@ const campagneRij = { campaign: { id: "11", name: "Shopping Kappa", status: "ENA
 const productRij = { campaign: { id: "11", name: "Shopping Kappa" }, adGroup: { id: "21", name: "Alles" }, segments: { month: "2026-11-01", productTitle: "Sofa Kappa", productItemId: "sku-1" }, metrics: { impressions: "500", clicks: "20", costMicros: "1000000000", conversions: 1, conversionsValue: 500 } };
 const pmaxRij = { campaign: { name: "PMax Mu" }, assetGroup: { name: "Stoelen" }, segments: { month: "2026-11-01" }, metrics: { impressions: "300", clicks: "10", costMicros: "200000000", conversions: 1, conversionsValue: 200 } };
 
-function regels(opts: { producten: unknown[]; peil: unknown[] }): NepRegel[] {
+const gepauzeerdeRij = { ...campagneRij, campaign: { ...campagneRij.campaign, status: "PAUSED" } };
+
+function regels(opts: { producten: unknown[]; peil: unknown[]; campagnes?: unknown[] }): NepRegel[] {
   const stroom = (naam: string, past: (q: string) => boolean, json: unknown): NepRegel => ({ naam, past: (v) => isStroom(v) && past(gaql(v)), antwoord: { json } });
   return [
     { naam: "token", past: (v) => v.url === TOKEN, antwoord: { json: { access_token: "at", expires_in: 3600, token_type: "Bearer" } } },
-    stroom("campagnes per maand", isCampagneMaand, [{ results: [campagneRij] }]),
+    stroom("campagnes per maand", isCampagneMaand, [{ results: opts.campagnes ?? [campagneRij] }]),
     stroom("producten", isProductVraag, [{ results: opts.producten }]),
     stroom("peil", isPeil, [{ results: opts.peil }]),
     stroom("pmax-producten", isPmaxProduct, [{ results: [pmaxRij] }]),
@@ -116,6 +123,14 @@ async function main() {
   const goed = b.res.datasetResults.find((d) => d.name === "ads_product_performance_monthly");
   check("P4 met een Shopping-productrij: geslaagd", goed?.success === true && goed.rows === 2, JSON.stringify(goed));
   check("P4 geen peilvraag", nep.verzoeken.filter((v) => isStroom(v) && isPeil(gaql(v))).length === 0);
+
+  // P6: alleen een GEPAUZEERDE Shopping-campagne met kosten en 0 productrijen: geslaagd, geen peilvraag.
+  nep.zet(regels({ producten: [], peil: [{ campaign: { id: "11" }, metrics: { impressions: "1" } }], campagnes: [gepauzeerdeRij] }));
+  const p6 = await draai("rt-product-gepauzeerd");
+  await nep.wachtTotStil();
+  const p6ds = p6.res.datasetResults.find((d) => d.name === "ads_product_performance_monthly");
+  check("P6 gepauzeerde Shopping-campagne: de productdataset is geslaagd", p6ds?.success === true, JSON.stringify(p6ds));
+  check("P6 gepauzeerde Shopping-campagne: geen peilvraag", nep.verzoeken.filter((v) => isStroom(v) && isPeil(gaql(v))).length === 0);
 
   const { passed, failed } = uitslag();
   console.log(`\nproductsync leeg: ${passed} geslaagd, ${failed} gefaald`);

@@ -141,6 +141,13 @@ function diagnoseVoor(object: string, diagnoses: readonly Diagnose[]): Diagnose 
 const WAARDEBIEDEN = /\b(?:t\s?roas|doel-?roas|roas-?doel|target roas|maximali[sz]e conversion value|max\.? conversiewaarde|waardebieden|value-based bidding)\b/i;
 // Sturen op ROAS zonder waardebieden: "stuur op ROAS", "verhoog de ROAS naar".
 const ROAS_STUREN = /\b(?:stuur|sturen|optimali[sz]e(?:er|ren))\s+op\s+(?:de\s+)?roas\b|\b(?:verhoog|verlaag|verbeter)\s+(?:de\s+)?roas\b/i;
+// C6b (A-06; de specialist, P3): een OVERSTAP naar slim bieden (conversies of waarde) terwijl het grootste deel
+// van de campagnes geen dertig conversies per maand haalt. Een strategie noemen is niet genoeg ("verlaag het
+// Doel-CPA van X" stelt een bestaande strategie bij); er hoort een overstapwerkwoord bij.
+const SLIM_STRATEGIE = /\b(?:max(?:\.|imale|imaliseer|imaliseren|imize|imise)?\s+conversie(?:s|waarde)?|maximi[sz]e\s+conversions?(?:\s+value)?|doel-?cpa|doel-?roas|cpa-?doel|roas-?doel|target\s+(?:cpa|roas)|t\s?cpa|t\s?roas|slim(?:me)?\s+bie(?:den|dstrategie)|smart\s+bidding|waardebieden|value-based bidding)\b/i;
+const OVERSTAP = /\b(?:zet\w*|stap\w*\s+(?:\w+\s+){0,3}over|overstap\w*|overschakel\w*|schakel\w*|omschakel\w*|omzet\w*|wissel\w*|migreer\w*|switch\w*|ga\s+(?:over\s+)?naar|probeer\w*|test\w*)\b/i;
+/** Stelt deze handeling een overstap naar slim bieden voor (Max. conversies, Doel-CPA, Doel-ROAS, ...)? */
+export const stapOverOpSlimBieden = (handeling: string): boolean => SLIM_STRATEGIE.test(handeling) && OVERSTAP.test(handeling);
 // Opschalen (A-13): budget omhoog, meer budget, opschalen.
 const OPSCHALEN = /\b(?:verhoog|verhogen|ophogen|verdubbel\w*)\s+(?:\w+\s+){0,3}(?:dag)?budget|\b(?:dag)?budget\s+(?:\w+\s+){0,2}(?:verhogen|verhoogd|ophogen|omhoog|verdubbelen)|\bopschal\w*|\bschaal\s+\w*\s*op\b|\bmeer\s+budget\b|\bincrease\s+(?:the\s+)?budget|\bscale\s+up\b/i;
 
@@ -183,6 +190,10 @@ export function kiesActies(opts: {
     const verbod = verbodenActie(a.handeling, { metingRood });
     if (verbod) { weg(`verboden actie (${verbod.regel})`); geweigerd.push({ actie: a.handeling, object: a.object, regel: verbod.regel, reden: verbod.reden }); continue; }
     if (geenRoas && WAARDEBIEDEN.test(a.handeling)) { weg(metingRood ? "waardebieden terwijl de meting rood is (A-01)" : "waardebieden terwijl ROAS hier geen rendement is (L-01)"); continue; }
+    // Het verbod zelf, niet alleen via de rode meting: een diagnose die het zet, wordt ook gehoord als de
+    // meting groen is (review C-c, punt 2).
+    if (verboden.has("geen_waardebieden_advies") && WAARDEBIEDEN.test(a.handeling)) { weg("waardebieden terwijl een diagnose dat verbiedt (geen_waardebieden_advies)"); continue; }
+    if (verboden.has("geen_slim_bieden_zonder_volume") && stapOverOpSlimBieden(a.handeling)) { weg("overstap naar slim bieden terwijl de campagnes geen dertig conversies per maand halen (A-06: geen_slim_bieden_zonder_volume)"); continue; }
     if (geenRoas && ROAS_STUREN.test(a.handeling)) { weg(metingRood ? "sturen op ROAS terwijl de meting rood is (A-01: geen_roas_advies)" : "sturen op ROAS bij leads (L-01: geen_roas_als_rendement)"); continue; }
     if (OPSCHALEN.test(a.handeling)) {
       if (geenKans.some((c) => gelijk(c, a.object))) { weg("opschalen op een campagne zonder kans om op te schalen (A-13)"); continue; }
@@ -424,7 +435,9 @@ const NIET_DOEN: Partial<Record<PoortRegelId, string>> = {
   // C13 (B-05): overlap is een observatie met een vraag.
   geen_kannibalisatiebedrag: "Geen bedrag aan \"kannibalisatie\" tussen campagnes hangen: dezelfde zoekterm in twee campagnes is een observatie met een vraag, geen verlies dat de data laat zien (B-05).",
   // C6b (A-06; de specialist, P3): te weinig conversies per campagne voor slim bieden.
-  geen_handmatig_verouderd: "Handmatige CPC niet afdoen als verouderd en niet nu overstappen op slim bieden: met minder dan dertig conversies per campagne per maand heeft het algoritme te weinig data (A-06).",
+  // Twee regels, elk met een eigen reden die geen meting noemt: dit geldt ook bij een groene meting (review C-c, punt 2).
+  geen_slim_bieden_zonder_volume: "Niet nu overstappen op slim bieden (Max. conversies, Doel-CPA, Doel-ROAS, maximale conversiewaarde): met minder dan dertig conversies per campagne per maand heeft het algoritme te weinig data (A-06).",
+  geen_handmatig_verouderd: "Handmatige CPC niet afdoen als verouderd: met zo weinig conversies per campagne is handmatig bieden verdedigbaar (A-06, L-03).",
 };
 
 /**

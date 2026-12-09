@@ -58,7 +58,8 @@ export type PoortRegelId =
   | "remarketing_niet_alleen_afbouwen" // C3/R13: pauzeren of afschalen is nooit de enige remarketingactie
   // Blok C-c:
   | "geen_feedconclusie_zonder_productdata" // C5/S-01: geen "herstel de Merchant Center-koppeling" of "geen feed" zonder productrijen
-  | "geen_handmatig_verouderd";         // C6b/A-06: "handmatige CPC is verouderd" is geen oordeel bij te weinig conversies
+  | "geen_handmatig_verouderd"          // C6b/A-06: "handmatige CPC is verouderd" is geen oordeel bij te weinig conversies
+  | "geen_slim_bieden_zonder_volume";   // C6b/A-06: geen overstap naar slim bieden (Max. conversies, Doel-CPA/ROAS) onder de lat
 
 /**
  * Een actie die de code voorstelt; het model en het format kiezen eruit (ontwerp sectie 8). De laag

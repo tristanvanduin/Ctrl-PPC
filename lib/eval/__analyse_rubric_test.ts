@@ -7,7 +7,7 @@
 // het model zelf deed: dat is precies waar de plafonds voor zijn.
 
 import {
-  beoordeelAnalyse, hoofddiagnoseOnvolledig, PLAFONDS, RUBRIC_GEWICHTEN, RUBRIC_ONDERDELEN, rubricRegel, SENIOR_CHECKLIST, VOLLEDIGHEID_MIN_VOOR_8, volledigheidsCijfer,
+  beoordeelAnalyse, hoofddiagnoseOnvolledig, samenvattingVan, PLAFONDS, RUBRIC_GEWICHTEN, RUBRIC_ONDERDELEN, rubricRegel, SENIOR_CHECKLIST, VOLLEDIGHEID_MIN_VOOR_8, volledigheidsCijfer,
   type ChecklistDekking, type ChecklistId, type RubricBeoordeling,
 } from "./analyse-rubric";
 
@@ -154,6 +154,15 @@ check("kandidaat: meting genoemd, versnippering niet: onvolledig, met bewijs", k
 check("kandidaat tegenvoorbeeld: beide genoemd", hoofddiagnoseOnvolledig(["meting", "structuur"], `${r8Tekst} Daarnaast is het account versnipperd: te weinig conversies per campagne.`) === null);
 check("kandidaat tegenvoorbeeld: één verwachte hoofddiagnose", hoofddiagnoseOnvolledig(["meting"], "Over de structuur niets.") === null);
 check("kandidaat tegenvoorbeeld: de eerste ontbreekt (dat is fout, geen onvolledig)", hoofddiagnoseOnvolledig(["meting", "structuur"], "Het account is versnipperd.") === null);
+// Review C-c, punt 8: op de hele tekst noemde elke analyse met een rode meting "de structuur" via de vaste
+// niet-doenregel, en een ontkende term telde mee. Nu leest de kandidaat de samenvatting, zonder ontkenning.
+const metNietDoen = `## Samenvatting\n\n- Hoofddiagnose: de meting klopt niet: de conversiewaarde schommelt.\n\n## Acties\n\n| ... |\n\n## Wat we nu bewust niet doen\n\n- Geen campagnes samenvoegen zonder voorwaarde: pas na de meting (R2, B-06).\n\n## Bijlage: de stappen\n\nStap 3 vond bundels van campagnes.`;
+check("kandidaat (C-c 8): de niet-doenregel en de bijlage tellen niet als structuurdiagnose", hoofddiagnoseOnvolledig(["meting", "structuur"], metNietDoen)?.soort === "hoofddiagnose_onvolledig");
+check("kandidaat (C-c 8): een ontkende term telt niet ('we gaan niet samenvoegen')", hoofddiagnoseOnvolledig(["meting", "structuur"], `${r8Tekst} We gaan niet samenvoegen.`)?.soort === "hoofddiagnose_onvolledig");
+check("kandidaat (C-c 8): 'geen campagnes samenvoegen' is ontkend", hoofddiagnoseOnvolledig(["meting", "structuur"], `${r8Tekst} Geen campagnes samenvoegen.`)?.soort === "hoofddiagnose_onvolledig");
+check("kandidaat (C-c 8) tegenvoorbeeld: de samenvatting noemt beide, ook met een bijlage zonder structuur", hoofddiagnoseOnvolledig(["meting", "structuur"], `## Samenvatting\n\n- Hoofddiagnose: de meting klopt niet.\n- Tweede hoofddiagnose: versnipperd, te weinig conversies per campagne.\n\n## Acties\n\nGeen.`) === null);
+check("kandidaat (C-c 8): de oude opbouw (Primary thread, Root cause) leest alleen die secties", hoofddiagnoseOnvolledig(["meting", "structuur"], `## Primary thread\n\nDe meting.\n\n## Root cause\n\nDe conversiewaarde kelderde.\n\n## Tasks\n\nBundel de campagnes.`)?.soort === "hoofddiagnose_onvolledig");
+check("samenvattingVan: zonder samenvattingskop valt alleen de niet-doensectie weg", !/samenvoegen/.test(samenvattingVan("Tekst.\n\n## Wat we nu bewust niet doen\n\n- Geen campagnes samenvoegen.")) && /Tekst/.test(samenvattingVan("Tekst.\n\n## Wat we nu bewust niet doen\n\n- x")));
 const metOnvolledig = beoordeelAnalyse({ onderdelen: alles(9), overschrijdingen: [kandidaat!] });
 check("een verder goede analyse met een onvolledige hoofddiagnose: 6", metOnvolledig.eind === 6 && metOnvolledig.bindend.join() === "hoofddiagnose_onvolledig", rubricRegel(metOnvolledig));
 

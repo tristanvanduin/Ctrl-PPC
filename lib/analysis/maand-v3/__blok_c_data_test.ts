@@ -19,10 +19,11 @@ import { readFileSync } from "node:fs";
 import { bouwFeitenblad, type FeitenInvoer } from "./feitenblad";
 import { koppelDiagnoses, stelDiagnoses } from "./diagnose";
 import {
-  actieSoort, conversieactiesUitRijen, CONVERSIEACTIE_NIEUW_MARGE_DAGEN, FEEDVRAAG_ATTRIBUTEN, FEEDVRAAG_BUITEN, PRODUCTDATA_OBJECT,
+  actieSoort, conversieactiesUitRijen, CONVERSIEACTIE_HOOFD_MIN_AANDEEL, CONVERSIEACTIE_NIEUW_MARGE_DAGEN, CONVERSIEACTIE_NIEUW_RECENT_MAANDEN, FEEDVRAAG_ATTRIBUTEN, FEEDVRAAG_BUITEN,
+  hoofdactieWissels, PRODUCTDATA_OBJECT, WAARDE_PLAATSHOUDER_MAX,
   type Conversieactie, type ProductdataStand,
 } from "./detectoren-blok-c-data";
-import { BASIS_CA_CONVERSIES, BASIS_CA_WAARDE, BASIS_LABEL_DEKKING } from "./diagnose-feiten";
+import { BASIS_CA_CONVERSIES, BASIS_CA_WAARDE, BASIS_LABEL_DEKKING, BASIS_LABEL_DEKKING_AFGEKAPT } from "./diagnose-feiten";
 import { DREMPELS } from "./drempels";
 import { kiesActies, kiesVragen, NIET_GEZIEN_KOP, nietDoenRegels, renderKlantFormat, speeltRegels } from "./format";
 import { feedconclusie, handmatigVerouderd, pasDiagnosepoortToe } from "./diagnosepoort";
@@ -105,7 +106,9 @@ console.log("C5 productdata (S-01)");
 {
   const route = readFileSync("app/api/analysis/monthly/route.ts", "utf8");
   check("C5 stap 6: geen 'door ontbrekende Merchant Center koppeling' meer in de prompt", !/door ontbrekende Merchant Center koppeling/.test(route));
-  check("C5 de route geeft de productstand en de labels door", /productdata: productDimensiesRes\.error \? null : productStand/.test(route) && /productLabels: enrichedProductData/.test(route));
+  check("C5 de route geeft de productstand en de labels door", /productdata: productDimensiesRes\.error \? null : productStand/.test(route) && /productLabels: labelRes\?\.data/.test(route));
+  // Review C-c, punt 6: de labels over ALLE productrijen (laadProductLabels), niet de 300 duurste van stap 6.
+  check("C5 de labels komen uit laadProductLabels, niet uit de 300 duurste rijen", /laadProductLabels\(supabase, clientId/.test(route) && !/productLabels: enrichedProductData/.test(route) && /productLabelsAfgekapt: labelRes\?\.afgekapt/.test(route));
 }
 
 // ── C6a: de conversieacties bij naam ────────────────────────────────────────
@@ -148,7 +151,7 @@ const ACTIES = [
   const tekst = vulVerwijzingenIn(meting?.toelichting ?? "", blad).tekst;
   check("C6a de meetdiagnose noemt de primaire acties bij naam, met soort en waarde", /"Telefoonverkoop" \(telefoon, vaste waarde, elke conversie\)/.test(tekst) && /"GA4 aankoop" \(GA4-import, dynamische waarde/.test(tekst), tekst);
   check("C6a ... en uit welke actie de conversies en de waarde kwamen", /van de conversies uit "Telefoonverkoop"/.test(tekst) && /van de conversiewaarde uit "GA4 aankoop"/.test(tekst), tekst);
-  check("C6a ... een nieuwe actie zonder waarde die meetelt", /zonder waarde, maar wel meetellend: "Formulier verzonden"/.test(tekst) && /nieuw sinds de eerste sync: "Formulier verzonden"/.test(tekst), tekst);
+  check("C6a ... een nieuwe actie zonder waarde die meetelt", /zonder waarde, maar wel meetellend: "Formulier verzonden"/.test(tekst) && /nieuw: "Formulier verzonden"/.test(tekst), tekst);
   check("C6a de verwijzingen zijn ingevuld en bestaan", !/\{[A-Z]+\d+\}/.test(tekst) && (meting?.bewijs ?? []).every((id) => blad.perId.has(id) || blad.periodes.some((p) => p.id === id)));
   check("C6a de vraag: verkeerd ingesteld (de API geeft het niet), met de namen; niet meer 'welke staan op primair'", !!meting && meting.gevolgen.vragen.some((q) => /verkeerd ingesteld/.test(q) && /"Telefoonverkoop"/.test(q) && /API/.test(q))
     && !meting.gevolgen.vragen.some((q) => /Welke conversieacties staan op primair/.test(q)), JSON.stringify(meting?.gevolgen.vragen));
@@ -168,7 +171,7 @@ console.log("C6b slim bieden");
   check("C6b de vorm: te weinig conversiedata voor slim bieden (oranje)", b?.uitkomst === "oranje" && /te weinig conversiedata voor slim bieden/.test(b.label) && b.regel === "A-06", JSON.stringify(b));
   check("C6b ook de handmatige campagnes, met de overstap als vraag", /op handmatige CPC of Max\. klikken: .*"Search Kappa \[TOF Exact Match\] Top Locations"/.test(b?.toelichting ?? "") && /overstap naar slim bieden is daar pas haalbaar/.test(b?.toelichting ?? ""));
   check("C6b de catch-campagnes van centen tellen niet", !(b?.campagnes ?? []).some((c) => /Catch/.test(c)));
-  check("C6b verboden: waardebieden en 'handmatig is verouderd'", !!b && b.gevolgen.verboden.includes("geen_waardebieden_advies") && b.gevolgen.verboden.includes("geen_handmatig_verouderd"));
+  check("C6b verboden: geen overstap naar slim bieden en 'handmatig is verouderd'; niet het meetverbod op waardebieden", !!b && b.gevolgen.verboden.includes("geen_slim_bieden_zonder_volume") && b.gevolgen.verboden.includes("geen_handmatig_verouderd") && !b.gevolgen.verboden.includes("geen_waardebieden_advies"));
   check("C6b de lat: dertig per campagne per maand, een groot deel is de helft", DREMPELS.slimBiedenMinConversiesPerMaand === 30 && DREMPELS.slimBiedenGrootDeelCampagnes === 50);
   check("C6b format: in wat speelt, direct na de structuur", (() => { const s = speeltRegels(D, [], 20); const i = s.findIndex((r) => /slim bieden/.test(r)); const j = s.findIndex((r) => /versnipperd/i.test(r)); return i > j && j >= 0; })());
   check("C6b niet doen: handmatige CPC niet afdoen als verouderd", nietDoenRegels(D).some((r) => /Handmatige CPC niet afdoen als verouderd/.test(r)));
@@ -180,6 +183,121 @@ console.log("C6b slim bieden");
   const groenBlad = maak(lfBlokCInvoer({}, { conversieFactor: 30 }));
   const blijft = pasDiagnosepoortToe(stap("Handmatige CPC is verouderd."), groenBlad.D, groenBlad.blad);
   check("C6b poort tegenvoorbeeld: zonder het verbod blijft de zin (geen oordeel van de poort)", /verouderd/.test(blijft.stap.narrative));
+}
+
+// ── Review C-c ───────────────────────────────────────────────────────────────
+
+console.log("review C-c: slim bieden bij een groene meting (punt 2)");
+{
+  const { D } = maak();
+  // Een groene meting en geen ROAS-verboden: alleen de biedendiagnose verbiedt nog iets.
+  const groen = D.map((d) => d.detector === "meting"
+    ? { ...d, uitkomst: "groen" as const, gevolgen: { ...d.gevolgen, verboden: [], verplicht: [] } }
+    : { ...d, gevolgen: { ...d.gevolgen, verboden: d.gevolgen.verboden.filter((x) => !["geen_roas_advies", "geen_roas_als_rendement", "geen_waardebieden_advies"].includes(x)) } });
+  const rec = (object: string, handeling: string) => ({ bronstap: 13, route: "containment", object, handeling, doel: "Meer conversies.", meet_via: "Conversies", voorwaarde: "Niets anders wijzigen.", beslisregel: "Als het niet verbetert, terugdraaien.", risico: "Leerfase." });
+  const k = kiesActies({ aanbevelingen: [
+    rec("Search Mu [BOF] High Conv.", "Stap over op Doel-ROAS van 400%."),
+    rec("Search Kappa [TOF Exact Match] Top Locations", "Zet Search Kappa TOF op Max. conversies."),
+    rec("Search Lambda [BOF Exact Match] Style Names", "Schakel over naar maximaliseer conversies met een Doel-CPA."),
+    rec("Search Mu [BOF] High Conv.", "Verlaag het Doel-CPA van Mu BOF naar 250."),
+  ] as never, diagnoses: groen });
+  check("2 groene meting: Doel-ROAS, Max. conversies en Doel-CPA als overstap vallen weg", !k.rijen.some((r) => /Doel-ROAS|Max\. conversies|maximaliseer conversies/.test(r.ingreep)), JSON.stringify(k.rijen.map((r) => r.ingreep)));
+  check("2 ... met de reden van het biedverbod", k.lot.filter((l) => /geen_slim_bieden_zonder_volume/.test(l)).length === 3, k.lot.join(" | "));
+  check("2 tegenvoorbeeld: een bestaand Doel-CPA bijstellen is geen overstap", k.rijen.some((r) => /Verlaag het Doel-CPA/.test(r.ingreep)));
+  const r = nietDoenRegels(groen).join("\n");
+  check("2 niet doen: de eigen biedregel, zonder meting als reden", /Niet nu overstappen op slim bieden \(Max\. conversies, Doel-CPA, Doel-ROAS/.test(r) && !/zolang de meting niet klopt/.test(r), r);
+  const zonder = kiesActies({ aanbevelingen: [rec("Search Mu [BOF] High Conv.", "Zet Mu BOF op Max. conversies.")] as never, diagnoses: groen.filter((d) => d.detector !== "bieden") });
+  check("2 tegenvoorbeeld: zonder biedendiagnose gaat de overstap door", zonder.rijen.some((x) => /Max\. conversies/.test(x.ingreep)));
+}
+
+console.log("review C-c: één campagne, de helft (punt 9)");
+{
+  const een = lfBlokCInvoer({}, { campagnes: BLOK_C_CAMPAGNES.filter((c) => c.naam === SHOP_MU) });
+  const b = maak(een).D.find((d) => d.detector === "bieden");
+  check("9 één campagne onder de lat: oranje, 'de enige campagne', niet 'het grootste deel'", b?.uitkomst === "oranje" && /de enige campagne/.test(b.label) && !/grootste deel/.test(b.label), b?.label);
+  check("9 één campagne: niets om te bundelen (8b), wel de vraag of slim bieden haalbaar is", !/\(bundelen, B-06\)/.test(b?.toelichting ?? "") && /overstap naar slim bieden is daar pas haalbaar/.test(b?.toelichting ?? "") && /niets te bundelen/.test(b?.toelichting ?? ""), b?.toelichting);
+  // Shopping Mu onder de lat, een tweede campagne met veertig per maand erboven.
+  const twee = lfBlokCInvoer({}, { campagnes: BLOK_C_CAMPAGNES.filter((c) => c.naam === SHOP_MU || c.naam === SHOP_KAPPA).map((c) => (c.naam === SHOP_KAPPA ? { ...c, conv5: 200 } : c)) });
+  const h = maak(twee).D.find((d) => d.detector === "bieden");
+  check("9 precies de helft: 'de helft van de campagnes', niet 'het grootste deel'", h?.uitkomst === "oranje" && /de helft van de campagnes/.test(h.label) && !/grootste deel/.test(h.label), h?.label);
+  const b2 = maak().D.find((d) => d.detector === "bieden");
+  check("9 tegenvoorbeeld: meerdere campagnes onder de lat: bundelen blijft een route", /geen enkele campagne haalt dertig conversies per maand/.test(b2?.label ?? "") && /\(bundelen, B-06\)/.test(b2?.toelichting ?? ""), b2?.label);
+}
+
+console.log("review C-c: de wissel van de hoofdactie (punt 3)");
+{
+  const a = conversieactiesUitRijen([actieRij("Telefoonverkoop", { type: "UPLOAD_CALLS", default_value: 20, always_use_default_value: true }), actieRij("Website-aankoop")]);
+  const rij = (m: string, naam: string, conversions: number, conversions_value: number) => ({ month: `${m}-01`, campaign_id: "1", conversion_action_name: naam, conversions, conversions_value });
+  // Juli t/m september komt de waarde uit de website-aankopen, vanaf oktober uit de telefoonverkopen.
+  const wissel = [
+    ...["2026-06", "2026-07", "2026-08", "2026-09"].flatMap((m) => [rij(m, "Website-aankoop", 10, 40000), rij(m, "Telefoonverkoop", 60, 1200)]),
+    ...["2026-10", "2026-11"].flatMap((m) => [rij(m, "Website-aankoop", 1, 500), rij(m, "Telefoonverkoop", 65, 1300)]),
+  ];
+  const { blad, D } = maak(lfBlokCInvoer({ conversieactieMaanden: wissel }), { conversieacties: a });
+  const w = hoofdactieWissels(blad);
+  check("3 een maandfeit per maand: de grootste actie op waarde in juli", blad.feiten.some((f) => f.niveau === "conversieactie" && f.basis === BASIS_CA_WAARDE && f.periode === "2026-07" && f.naam === "Website-aankoop"));
+  check("3 de wissel op waarde in oktober: van website-aankoop naar telefoonverkoop", w.some((x) => x.metriek === "waarde" && x.maand === "2026-10" && x.van === "Website-aankoop" && x.naar === "Telefoonverkoop"), JSON.stringify(w.map((x) => [x.metriek, x.maand, x.van, x.naar])));
+  const meting = D.find((d) => d.detector === "meting");
+  const tekst = vulVerwijzingenIn(meting?.toelichting ?? "", blad).tekst;
+  check("3 de meetdiagnose noemt de wissel, met de feiten als bewijs", /de hoofdbron van de conversiewaarde wisselde in oktober 2026/.test(tekst) && w.filter((x) => x.metriek === "waarde").every((x) => x.bewijs.every((id) => meting!.bewijs.includes(id))), tekst);
+  check("3 ... en vraagt wat er rond oktober veranderde", (meting?.gevolgen.vragen ?? []).some((q) => /Wat veranderde er rond oktober 2026 aan de conversieacties/.test(q)));
+  const stabiel = [...["2026-07", "2026-08", "2026-09", "2026-10", "2026-11"].flatMap((m) => [rij(m, "Website-aankoop", 10, 40000), rij(m, "Telefoonverkoop", 60, 1200)])];
+  check("3 tegenvoorbeeld: dezelfde bron elke maand, geen wissel", hoofdactieWissels(maak(lfBlokCInvoer({ conversieactieMaanden: stabiel }), { conversieacties: a }).blad).filter((x) => x.metriek === "waarde").length === 0);
+  const half = [rij("2026-10", "Website-aankoop", 10, 4500), rij("2026-10", "Telefoonverkoop", 10, 4000), rij("2026-10", "Nieuwsbrief", 10, 1500),
+    rij("2026-11", "Website-aankoop", 10, 4000), rij("2026-11", "Telefoonverkoop", 10, 4500), rij("2026-11", "Nieuwsbrief", 10, 1500)];
+  check("3 tegenvoorbeeld: geen actie met de helft of meer, geen wissel (ruis)", hoofdactieWissels(maak(lfBlokCInvoer({ conversieactieMaanden: half }), { conversieacties: a }).blad).length === 0 && CONVERSIEACTIE_HOOFD_MIN_AANDEEL === 50);
+}
+
+console.log("review C-c: nieuw en zonder waarde uit de data (punt 5)");
+{
+  const rij = (m: string, naam: string, conversions: number, conversions_value: number, extra: Record<string, unknown> = {}) => ({ month: `${m}-01`, campaign_id: "1", conversion_action_id: naam, conversion_action_name: naam, conversions, conversions_value, ...extra });
+  // Alle acties in de eerste sync (dezelfde first_seen_at): migratie 127 draait na 1 december.
+  const rijen = [
+    actieRij("Telefoonverkoop", { type: "UPLOAD_CALLS", default_value: 20, always_use_default_value: true }),
+    // De instelling zegt dynamisch, de tag stuurt niets mee: de data zegt "zonder waarde".
+    actieRij("Formulier verzonden"),
+    actieRij("Oude actie"),
+    // Een vaste standaardwaarde van 1: in de praktijk geen waarde.
+    actieRij("Lead met plaatshouder", { default_value: 1, always_use_default_value: true }),
+  ];
+  const reeks = [
+    ...["2025-11", "2026-06", "2026-11", "2026-12"].map((m) => rij(m, "Telefoonverkoop", 60, 1200)),
+    rij("2026-12", "Formulier verzonden", 4, 0, { all_conversions: 4, all_conversions_value: 0 }),
+    // Begon in maart: na het begin van de reeks, maar niet recent.
+    rij("2026-03", "Oude actie", 3, 300), rij("2026-11", "Oude actie", 3, 300),
+  ];
+  const a = conversieactiesUitRijen(rijen, reeks, { focusMaand: "2026-11" });
+  const vind = (n: string) => a.find((x) => x.naam === n) as Conversieactie;
+  check("5 nieuw uit de data: de eerste conversies in december, ook al stond hij in de eerste sync", vind("Formulier verzonden").nieuw && vind("Formulier verzonden").nieuwVanaf === "2026-12", JSON.stringify(vind("Formulier verzonden")));
+  check("5 zonder waarde uit de data: conversies en geen waarde, ook als de instelling dynamisch zegt", vind("Formulier verzonden").waarde === "geen");
+  check("5 tegenvoorbeeld: een actie vanaf het begin van de reeks is niet nieuw", !vind("Telefoonverkoop").nieuw && vind("Telefoonverkoop").waarde === "vast");
+  check("5 tegenvoorbeeld: een actie die acht maanden geleden begon, is niet nieuw", !vind("Oude actie").nieuw && CONVERSIEACTIE_NIEUW_RECENT_MAANDEN === 3);
+  check("5 een vaste standaardwaarde van 1 is 'zonder waarde' (terugval op de instelling)", vind("Lead met plaatshouder").waarde === "geen" && WAARDE_PLAATSHOUDER_MAX === 1);
+  check("5 tegenvoorbeeld: zonder reeks blijft de instelling (dynamisch, niet nieuw)", conversieactiesUitRijen(rijen).find((x) => x.naam === "Formulier verzonden")?.waarde === "dynamisch" && !conversieactiesUitRijen(rijen).find((x) => x.naam === "Formulier verzonden")?.nieuw);
+  const { blad, D } = maak(lfBlokCInvoer({ conversieactieMaanden: reeks }), { conversieacties: a });
+  const tekst = vulVerwijzingenIn(D.find((d) => d.detector === "meting")?.toelichting ?? "", blad).tekst;
+  check("5 de meetdiagnose: zonder waarde meetellend en nieuw met de maand", /zonder waarde, maar wel meetellend: .*"Formulier verzonden"/.test(tekst) && /"Formulier verzonden" \(eerste conversies in december 2026\)/.test(tekst), tekst);
+  check("5 de maanden na de focusmaand tellen niet mee in de aandelen", !blad.feiten.some((f) => f.niveau === "conversieactie" && f.periode.startsWith("2026-12")));
+}
+
+console.log("review C-c: GA4 en tag, Enhanced Conversions (punt 4)");
+{
+  const a = conversieactiesUitRijen([actieRij("GA4 aankoop", { type: "GOOGLE_ANALYTICS_4_PURCHASE" }), actieRij("Website-aankoop")]);
+  const m = maak(lfBlokCInvoer(), { conversieacties: a }).D.find((d) => d.detector === "meting");
+  check("4 de vaste vraag: GA4-import of tag, en Enhanced Conversions", (m?.gevolgen.vragen ?? []).some((q) => /GA4-import of via een Google-tag/.test(q) && /Enhanced Conversions/.test(q)));
+  check("4 GA4 en een tag allebei primair: de vraag naar dubbeltelling", (m?.gevolgen.vragen ?? []).some((q) => /Zowel een GA4-import \("GA4 aankoop"\) als een Google-tag \("Website-aankoop"\)/.test(q) && /dubbel/.test(q)));
+  const alleenTag = maak(lfBlokCInvoer(), { conversieacties: conversieactiesUitRijen([actieRij("Website-aankoop"), actieRij("GA4 aankoop", { type: "GOOGLE_ANALYTICS_4_PURCHASE", primary_for_goal: false })]) }).D.find((d) => d.detector === "meting");
+  check("4 tegenvoorbeeld: GA4 secundair, geen dubbeltellingsvraag", !(alleenTag?.gevolgen.vragen ?? []).some((q) => /Zowel een GA4-import/.test(q)));
+}
+
+console.log("review C-c: labels als de rijen niet allemaal binnenkwamen (punt 6)");
+{
+  const product = (naam: string, cost: number, label: string | null) => ({ date: "2026-11-01", campaign_name: SHOP_KAPPA, product_item_id: naam, cost, custom_label_0: label });
+  const rijen = [product("a", 900, null), product("b", 100, "x")];
+  const { blad, D } = maak(lfBlokCInvoer({ productLabels: rijen, productLabelsAfgekapt: true }), { productdata: { shoppingRijen: 40, mislukt: false } });
+  check("6 afgekapt: het feit noemt de geladen rijen, niet de Shopping-producten", blad.feiten.some((f) => f.basis === BASIS_LABEL_DEKKING_AFGEKAPT) && !blad.feiten.some((f) => f.basis === BASIS_LABEL_DEKKING));
+  const s01 = D.find((d) => d.detector === "productdata");
+  check("6 afgekapt: geen besluit over bucketing (geen kans), zekerheid laag", s01?.uitkomst === "groen" && s01.gevolgen.kandidaatActies.length === 0 && s01.zekerheid === "laag", JSON.stringify(s01?.label));
 }
 
 console.log(`\n${passed} geslaagd, ${failed} gefaald`);

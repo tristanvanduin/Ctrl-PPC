@@ -59,8 +59,10 @@
 //     sync (de lijst en de maandreeks), alleen als migratie 127 gedraaid is: bij 29 accounts ~58 per nacht. De
 //     maandreeks vraagt alleen de nieuwe maanden; dat verkleint het antwoord, niet het aantal verzoeken.
 //   - De peilvraag van de productsync (blok C-c, lib/sync/product-dekking.ts): één verzoek per account, alleen
-//     als de productvraag leeg terugkwam terwijl Shopping in hetzelfde venster kostte. Op 9 december gold dat
-//     voor elf accounts (~11 per nacht), tot de oorzaak gevonden is.
+//     als de productvraag leeg terugkwam terwijl een Shopping-campagne die NU actief is in hetzelfde venster
+//     kostte (dezelfde statusfilter als de productvraag). Op 9 december gold dat voor acht accounts (~8 per
+//     nacht), tot de oorzaak gevonden is; de tien met alleen kosten van gepauzeerde of verwijderde
+//     Shopping-campagnes vragen niets (review C-c, punt 1).
 //
 // NIET het dagquotum van het project, en dus geen reden om de nacht te stoppen (die klant faalt of is
 // partial zoals bij elke andere fout):

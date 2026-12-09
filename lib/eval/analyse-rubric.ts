@@ -58,6 +58,8 @@
 //
 // Zuiver en zonder IO. Getest in lib/eval/__analyse_rubric_test.ts.
 
+import { isOntkend } from "@/lib/analysis/maandreeks";
+
 export type RubricOnderdeel = "diagnose" | "volledigheid" | "acties" | "prioritering" | "leesbaarheid";
 
 export const RUBRIC_GEWICHTEN: Readonly<Record<RubricOnderdeel, number>> = {
@@ -220,17 +222,51 @@ export const HOOFDDIAGNOSE_TERMEN: Readonly<Record<string, RegExp>> = {
 };
 
 /**
+ * Het deel van een analyse waarop de kandidaat leest: de samenvatting. Een tekst met koppen geeft alleen de
+ * secties onder een samenvattingskop (het eigen format: "Samenvatting"; de opbouw van vóór blok C: "Primary
+ * thread", "Root cause", "Supporting evidence"), plus wat vóór de eerste kop staat. Zonder zo'n kop: de hele
+ * tekst ZONDER "Wat we nu bewust niet doen" (de vaste niet-doenregel "Geen campagnes samenvoegen zonder
+ * voorwaarde" is geen structuurdiagnose; review C-c, punt 8).
+ */
+export const SAMENVATTING_KOP = /^##\s+(?:Samenvatting|Wat er speelt|Primary thread|Root cause|Supporting evidence)\b/i;
+export function samenvattingVan(tekst: string): string {
+  const secties = tekst.split(/^(?=##\s)/m);
+  const kop = secties.filter((d) => SAMENVATTING_KOP.test(d));
+  if (kop.length > 0) return [secties[0].startsWith("##") ? "" : secties[0], ...kop].join("\n");
+  return secties.filter((d) => !/^##\s+Wat we nu bewust niet doen\b/i.test(d)).join("");
+}
+
+/** Noemt de tekst deze detector, met een term die niet ontkend is ("niet samenvoegen", "geen ... samenvoegen")? */
+function noemtHoofddiagnose(detector: string, tekst: string): boolean {
+  const re = HOOFDDIAGNOSE_TERMEN[detector];
+  const g = new RegExp(re.source, re.flags.includes("g") ? re.flags : `${re.flags}g`);
+  for (const m of tekst.matchAll(g)) {
+    // De ontkenning binnen dezelfde zin: alleen de tekst sinds het laatste zinseinde of de laatste regel.
+    const ervoor = tekst.slice(0, m.index ?? 0).split(/[.!?\n]/).pop() ?? "";
+    if (!isOntkend(ervoor)) return true;
+  }
+  return false;
+}
+
+/**
  * De overschrijding hoofddiagnose_onvolledig, of null. `verwacht`: de hoofddiagnoses van de detectoren in hun
- * volgorde (hoofddiagnoses() van format.ts); `tekst`: wat de klant leest (de samenvatting, of de hele analyse).
- * Null als er maar één verwacht wordt, als de eerste ontbreekt (dat is geen onvolledigheid maar mogelijk een
- * foute hoofddiagnose), of als alle verwachte genoemd zijn. Een detector zonder termen telt niet.
+ * volgorde (hoofddiagnoses() van format.ts); `tekst`: de analyse of alleen de samenvatting. Gelezen wordt
+ * alleen de samenvatting (samenvattingVan): op de hele tekst noemt vrijwel elke analyse "conversiewaarde", en
+ * de vaste niet-doenregel noemt "samenvoegen". Een ontkende term telt niet. Null als er maar één verwacht
+ * wordt, als de eerste ontbreekt (dat is geen onvolledigheid maar mogelijk een foute hoofddiagnose), of als
+ * alle verwachte genoemd zijn. Een detector zonder termen telt niet.
+ *
+ * Nagekeken op de opgeslagen tekst van de maandrun van 8 december (de "full"-sectie, alleen gelezen, niet in de
+ * repo): de samenvatting noemt de meting en geen structuurterm, ook niet in de rest van de tekst; de kandidaat
+ * slaat aan, zoals hij hoort.
  */
 export function hoofddiagnoseOnvolledig(verwacht: readonly string[], tekst: string): PlafondOverschrijding | null {
   const metTermen = verwacht.filter((d) => HOOFDDIAGNOSE_TERMEN[d]);
   if (metTermen.length < 2) return null;
-  const noemt = (d: string) => HOOFDDIAGNOSE_TERMEN[d].test(tekst);
+  const samenvatting = samenvattingVan(tekst);
+  const noemt = (d: string) => noemtHoofddiagnose(d, samenvatting);
   if (!noemt(metTermen[0])) return null;
   const mist = metTermen.slice(1).filter((d) => !noemt(d));
   if (mist.length === 0) return null;
-  return { soort: "hoofddiagnose_onvolledig", bewijs: `de detectoren geven ${metTermen.join(" en ")} als hoofddiagnose; de tekst noemt ${metTermen[0]}, maar niet ${mist.join(", ")}` };
+  return { soort: "hoofddiagnose_onvolledig", bewijs: `de detectoren geven ${metTermen.join(" en ")} als hoofddiagnose; de samenvatting noemt ${metTermen[0]}, maar niet ${mist.join(", ")}` };
 }

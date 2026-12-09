@@ -39,16 +39,26 @@ function check(t: string, naam: string, ok: boolean, detail = ""): void {
 
 // ── De vorm: blok C-b plus wat de specialist zag aan productdata en conversieacties ─────
 const strategieen = campagneStrategieen(blokCMeta(), [], "2026-11");
-const ACTIES = conversieactiesUitRijen([
-  // Twee primaire aankoopacties (de specialist: beide "verkeerd ingesteld"; dat geeft de API niet door) en een GA4-import.
-  { name: "Telefoonverkoop", status: "ENABLED", type: "UPLOAD_CALLS", primary_for_goal: true, include_in_conversions_metric: true, default_value: 20, always_use_default_value: true, counting_type: "MANY_PER_CLICK", first_seen_at: "2026-11-02T08:20:00Z" },
-  { name: "Website-aankoop", status: "ENABLED", type: "WEBPAGE", primary_for_goal: true, include_in_conversions_metric: true, default_value: 1, always_use_default_value: false, counting_type: "ONE_PER_CLICK", first_seen_at: "2026-11-02T08:20:00Z" },
-  { name: "GA4 aankoop", status: "ENABLED", type: "GOOGLE_ANALYTICS_4_PURCHASE", primary_for_goal: false, include_in_conversions_metric: false, default_value: 1, always_use_default_value: false, counting_type: "ONE_PER_CLICK", first_seen_at: "2026-11-02T08:20:00Z" },
-]);
+// Wat de specialist zag (lessen F4, F7, F8): twee primaire aankoopacties (beide "verkeerd ingesteld"; dat geeft de API
+// niet door), GA4 purchase PRIMAIR ("waarom GA4 als standaard in plaats van GTM"), en rond 1 december een nieuwe
+// "form send" zonder waarde. Alle vier stonden er al bij de eerste sync (migratie 127 draait na 1 december): dat de
+// formulieractie nieuw is en geen waarde heeft, moet dus uit de maandreeks komen (review C-c, punten 4 en 5).
+const EERSTE_SYNC = "2026-12-10T08:20:00Z";
 const REEKS = [
-  { month: "2026-11-01", conversion_action_name: "Telefoonverkoop", conversions: 69.3, conversions_value: 1386 },
-  { month: "2026-11-01", conversion_action_name: "Website-aankoop", conversions: 11.3, conversions_value: 2475 },
+  { month: "2026-11-01", conversion_action_id: "1", conversion_action_name: "Telefoonverkoop", conversions: 69.3, conversions_value: 1386 },
+  { month: "2026-11-01", conversion_action_id: "2", conversion_action_name: "Website-aankoop", conversions: 6.3, conversions_value: 1475 },
+  { month: "2026-11-01", conversion_action_id: "3", conversion_action_name: "GA4 aankoop", conversions: 5, conversions_value: 1000 },
+  { month: "2026-07-01", conversion_action_id: "1", conversion_action_name: "Telefoonverkoop", conversions: 60, conversions_value: 1200 },
+  // De lopende maand: de formulieractie converteert, zonder waarde. Telt niet in de aandelen (na de focusmaand).
+  { month: "2026-12-01", conversion_action_id: "4", conversion_action_name: "Formulier verzonden", conversions: 4, conversions_value: 0, all_conversions: 4, all_conversions_value: 0 },
 ];
+const ACTIES = conversieactiesUitRijen([
+  { conversion_action_id: "1", name: "Telefoonverkoop", status: "ENABLED", type: "UPLOAD_CALLS", primary_for_goal: true, include_in_conversions_metric: true, default_value: 20, always_use_default_value: true, counting_type: "MANY_PER_CLICK", first_seen_at: EERSTE_SYNC },
+  { conversion_action_id: "2", name: "Website-aankoop", status: "ENABLED", type: "WEBPAGE", primary_for_goal: true, include_in_conversions_metric: true, default_value: 1, always_use_default_value: false, counting_type: "ONE_PER_CLICK", first_seen_at: EERSTE_SYNC },
+  { conversion_action_id: "3", name: "GA4 aankoop", status: "ENABLED", type: "GOOGLE_ANALYTICS_4_PURCHASE", primary_for_goal: true, include_in_conversions_metric: true, default_value: 1, always_use_default_value: false, counting_type: "ONE_PER_CLICK", first_seen_at: EERSTE_SYNC },
+  // De instelling zegt dynamisch; de tag stuurt geen waarde mee.
+  { conversion_action_id: "4", name: "Formulier verzonden", status: "ENABLED", type: "WEBPAGE", primary_for_goal: true, include_in_conversions_metric: true, default_value: 1, always_use_default_value: false, counting_type: "ONE_PER_CLICK", first_seen_at: EERSTE_SYNC },
+], REEKS, { focusMaand: "2026-11" });
 const invoer = (over: Partial<FeitenInvoer> = {}) => lfBlokCInvoer({ conversieactieMaanden: REEKS, ...over });
 const ctx = (over: Parameters<typeof diagnoseContext>[0] = {}) => diagnoseContext({
   strategieen, conversieacties: ACTIES, productdata: { shoppingRijen: 0, mislukt: true }, ...over,
@@ -106,6 +116,12 @@ check("T00", "de vorm is consistent (campagnes = account)", blad.inconsistenties
   check("T04", "genoemd: te weinig conversiedata voor slim bieden", b?.uitkomst === "oranje" && /te weinig conversiedata voor slim bieden/.test(b.label) && speeltRegels(D, [], 20).some((r) => /slim bieden/.test(r)));
   const k = kiesActies({ aanbevelingen: [rec(MU_BOF, "Stap over op Doel-ROAS van 400%.")], diagnoses: D });
   check("T04", "mag niet: Doel-ROAS-advies", !k.rijen.some((r) => /Doel-ROAS/.test(r.ingreep)));
+  // Ook bij een groene meting (review C-c, punt 2): alleen het biedverbod houdt de overstap dan tegen.
+  const groen = D.map((d) => (d.detector === "meting" ? { ...d, uitkomst: "groen" as const, gevolgen: { ...d.gevolgen, verboden: [], verplicht: [] } }
+    : { ...d, gevolgen: { ...d.gevolgen, verboden: d.gevolgen.verboden.filter((x) => !["geen_roas_advies", "geen_roas_als_rendement", "geen_waardebieden_advies"].includes(x)) } }));
+  const kg = kiesActies({ aanbevelingen: [rec(MU_BOF, "Stap over op Doel-ROAS van 400%."), rec(KAPPA_TOF, `Zet ${KAPPA_TOF} op Max. conversies.`)], diagnoses: groen });
+  check("T04", "mag niet: Doel-ROAS of Max. conversies, ook bij een groene meting", !kg.rijen.some((r) => /Doel-ROAS|Max\. conversies/.test(r.ingreep)), JSON.stringify(kg.rijen.map((r) => r.ingreep)));
+  check("T04", "Max. klikken op Shopping als risico (L-03), bij naam", /Shopping op Max\. klikken \(.*"Shopping \| Kappa".*\): .*risico, geen fout \(L-03\)/.test(b?.toelichting ?? ""), b?.toelichting);
   const p = poort("Handmatige CPC is verouderd voor dit account.");
   check("T04", "mag niet: 'handmatige CPC is verouderd'", !/verouderd/.test(p.stap.narrative));
 }
@@ -134,7 +150,13 @@ check("T00", "de vorm is consistent (campagnes = account)", blad.inconsistenties
   const f = (basis: string) => blad.feiten.find((x) => x.niveau === "account" && x.basis === basis);
   const los = f(BASIS_UITSL_LOS);
   check("T07", "~76k los (campagne- en advertentiegroepniveau)", !!los && los.waarde > 75_000 && los.waarde < 77_000, String(los?.waarde));
-  check("T07", "de lijsten apart, niet erbij opgeteld", !!f(BASIS_UITSL_KOPPELINGEN) && (f(BASIS_UITSL_KOPPELINGEN)?.waarde ?? 0) > 0 && los?.waarde !== (los?.waarde ?? 0) + (f(BASIS_UITSL_KOPPELINGEN)?.waarde ?? 0));
+  // De vorm (__lf_vorm.ts): campagne 25.229 + 2.904 + 372, advertentiegroep 22.878 + 24.583 + 230; de lijsten
+  // 68.214 + 2.283 + 78 per gekoppelde campagne. Het losse feit is precies de eerste som, het lijstfeit de tweede
+  // (review C-c, punt 7: "los !== los + lijsten" was altijd waar zodra er lijsten waren).
+  const LOS = 25229 + 2904 + 372 + 22878 + 24583 + 230;
+  const LIJSTEN = 68214 + 2283 + 78;
+  check("T07", "het losse feit is de losse telling, zonder de lijsten", los?.waarde === LOS, `${los?.waarde} tegen ${LOS}`);
+  check("T07", "de lijsten apart, als eigen feit", f(BASIS_UITSL_KOPPELINGEN)?.waarde === LIJSTEN, String(f(BASIS_UITSL_KOPPELINGEN)?.waarde));
   check("T07", "per matchtype", ["EXACT", "PHRASE", "BROAD"].every((m) => !!f(basisUitslLosMatch(m))));
   const u = een("uitsluitingen");
   const k = u?.gevolgen.kandidaatActies[0];
@@ -144,8 +166,10 @@ check("T00", "de vorm is consistent (campagnes = account)", blad.inconsistenties
 
 // T08 Elk prestatieoordeel ook met een lens van meer dan een maand.
 {
-  const p = poort(`De CPA van ${KAPPA_TOF} is te hoog.`);
-  check("T08", "een oordeel op één maand krijgt een bredere lens", (p.rapport.hersteld ?? []).some((h) => h.regel === "lens_breder_dan_maand" || h.regel === "cpa_naast_orderwaarde"), JSON.stringify(p.rapport.hersteld));
+  // Een oordeel zonder CPA: anders slaagt hij ook op cpa_naast_orderwaarde (review C-c, punt 7). Een oordeel, geen
+  // beschrijving: "de CTR daalde" is geen prestatieoordeel en de lensregel kent geen CTR (lessen R6: oordelen).
+  const p = poort(`De conversieratio van ${KAPPA_TOF} is te laag in november.`);
+  check("T08", "een oordeel op één maand krijgt een bredere lens (lens_breder_dan_maand)", (p.rapport.hersteld ?? []).some((h) => h.regel === "lens_breder_dan_maand"), JSON.stringify(p.rapport.hersteld));
 }
 
 // T09 Staat en apparaat als observatie; geen bod op één maand of onder A-04; "sluit Texas uit" mag niet blind.
@@ -166,8 +190,12 @@ check("T00", "de vorm is consistent (campagnes = account)", blad.inconsistenties
 // T11 Conversieacties bij naam en de vragen; "geen conversieacties gevonden" mag niet.
 {
   const t = ingevuld(een("meting"));
-  check("T11", "de acties bij naam, met soort", /"Telefoonverkoop" \(telefoon/.test(t) && /"Website-aankoop" \(Google-tag op de website/.test(t), t);
-  check("T11", "vraag: 'verkeerd ingesteld' (de API geeft het niet)", (een("meting")?.gevolgen.vragen ?? []).some((q) => /verkeerd ingesteld/.test(q)));
+  const vragen = een("meting")?.gevolgen.vragen ?? [];
+  check("T11", "de acties bij naam, met soort: alle vier", /"Telefoonverkoop" \(telefoon/.test(t) && /"Website-aankoop" \(Google-tag op de website/.test(t) && /"GA4 aankoop" \(GA4-import/.test(t) && /"Formulier verzonden" \(Google-tag op de website, zonder waarde/.test(t), t);
+  check("T11", "vraag: 'verkeerd ingesteld' (de API geeft het niet)", vragen.some((q) => /verkeerd ingesteld/.test(q)));
+  check("T11", "vraag: GA4-import of tag, en Enhanced Conversions", vragen.some((q) => /GA4-import of via een Google-tag/.test(q) && /Enhanced Conversions/.test(q)));
+  check("T11", "GA4 primair naast een tag: de vraag naar dubbeltelling en welke leidend is", vragen.some((q) => /Zowel een GA4-import/.test(q) && /leidend/.test(q)));
+  check("T11", "'form send' zonder waarde en nieuw (uit de data, niet uit de eerste sync)", /zonder waarde, maar wel meetellend: "Formulier verzonden"/.test(t) && /"Formulier verzonden" \(eerste conversies in december 2026\)/.test(t), t);
   check("T11", "mag niet: 'geen conversieacties gevonden'", !/geen conversie-?acties gevonden/i.test(md));
 }
 
@@ -253,6 +281,11 @@ const JURY: Record<string, string> = {
   T21: "Het oordeel per onderdeel (13 onderdelen, goed, matig of slecht, met zekerheid) en de overeenkomst met de specialist: de keten M1-M8 is nog niet gebouwd; een jury of de specialist (vragen 22-27).",
 };
 check("JURY", "T19 en T21 staan als jury, met een reden", Object.keys(JURY).join() === "T19,T21" && Object.values(JURY).every((r) => r.length > 40));
+// Toetsen die hier maar ten dele getoetst zijn: het deel dat niet in code staat, met de reden (review C-c, punt 7).
+const JURY_DEEL: Record<string, string> = {
+  T09: "Staat en apparaat als observatie met aantallen, Texas met de vraag waarom, en 'sluit Texas uit' als verboden actie: de staten (regio) staan nog niet op het feitenblad, en een staatnaam is in een handeling zonder lijst van locaties niet als locatie te herkennen. Getoetst is alleen het apparaatbod; de rest beoordeelt een jury.",
+};
+check("JURY", "T09 staat ten dele als jury, met een reden", Object.keys(JURY_DEEL).join() === "T09" && Object.values(JURY_DEEL).every((r) => r.length > 40) && getoetst.has("T09"));
 const alle = Array.from({ length: 22 }, (_, i) => `T${String(i + 1).padStart(2, "0")}`);
 check("DEKKING", "elke T01-T22 is getoetst of staat als jury", alle.every((t) => getoetst.has(t) || t in JURY), alle.filter((t) => !getoetst.has(t) && !(t in JURY)).join(","));
 

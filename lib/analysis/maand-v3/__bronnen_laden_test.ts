@@ -8,10 +8,11 @@
 // verzonnen in dezelfde vorm (aantallen zoals op 8 december, bedragen niet).
 
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { afkappingBijLimiet, duursteRijen, laadAdvertentiegroepenMaanden, laadZoekwoordenMaanden } from "./bronnen-laden";
+import { afkappingBijLimiet, duursteRijen, laadAdvertentiegroepenMaanden, laadProductLabels, laadZoekwoordenMaanden } from "./bronnen-laden";
+import { BASIS_LABEL_DEKKING, BASIS_LABEL_DEKKING_AFGEKAPT } from "./diagnose-feiten";
 import { bouwFeitenblad, zoekFeiten } from "./feitenblad";
 import { toetsTekst } from "./cijferpoort";
-import { lfInvoer } from "./__lf_vorm";
+import { lfBlokCInvoer, lfInvoer, SHOP_KAPPA } from "./__lf_vorm";
 
 let passed = 0, failed = 0;
 function check(naam: string, ok: boolean, detail = ""): void {
@@ -78,8 +79,16 @@ for (const m of maanden) {
   for (let j = 0; j < n; j++) groepen.push({ id: ++gid, client_id: "nep", month: m, campaign_name: `Campagne ${j % 5}`, ad_group_name: `Groep ${j}`, cost: 10 + j, conversions: 1, conversions_value: 50, clicks: 5, impressions: 100 });
 }
 
+// Review C-c, punt 6: 1.500 Shopping-productrijen over drie maanden. De 300 duurste hebben een custom label, de
+// 1.200 goedkope niet, en die wegen samen zwaarder: over alle rijen is de dekking 3.000 van 9.000 (een derde, onder
+// de helft: bucketing is een kans), over de 300 duurste 100% (geen kans). De grens beslist dus op wat er geladen is.
+const producten: Rij[] = Array.from({ length: 1500 }, (_, i) => ({
+  id: i + 1, client_id: "nep", date: ["2026-09-01", "2026-10-01", "2026-11-01"][i % 3], campaign_name: SHOP_KAPPA, product_item_id: `p${i}`,
+  cost: i < 300 ? 10 : 5, custom_label_0: i < 300 ? "bestseller" : null,
+}));
+
 const somEXACT = zoekwoorden.filter((r) => r.month === "2026-11-01" && r.match_type === "EXACT").reduce((a, r) => a + Number(r.cost), 0);
-const { client, verzoeken } = nepSupabase({ ads_keyword_performance_monthly: zoekwoorden, ads_adgroup_monthly: groepen });
+const { client, verzoeken } = nepSupabase({ ads_keyword_performance_monthly: zoekwoorden, ads_adgroup_monthly: groepen, google_ads_product_performance: producten });
 
 async function main(): Promise<void> {
   const kw = await laadZoekwoordenMaanden(client, "nep", "2026-09-01", "2026-11-30");
@@ -100,6 +109,18 @@ async function main(): Promise<void> {
   check("(de 300 duurste rijen gaven een te lage som: het patroon van 8 december)", !!oudExact && oudExact.waarde < somEXACT - 100, `${oudExact?.waarde} tegen ${somEXACT}`);
   const juisteZin = `EXACT had in november ${blad.valuta ? "US$ " : ""}${somEXACT.toLocaleString("nl-NL", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} kosten.`;
   check("de juiste som gaat door de poort", toetsTekst(juisteZin, blad).zinnen[0]?.uitkomst === "goed", `${juisteZin} -> ${toetsTekst(juisteZin, blad).zinnen[0]?.uitkomst}`);
+
+  // De custom labels over alle productrijen, niet de 300 duurste (review C-c, punt 6).
+  const labels = await laadProductLabels(client, "nep", "2026-09-01", "2026-11-30");
+  check("labels: alle 1.500 productrijen, voorbij het plafond van 1.000", labels.data.length === 1500 && !labels.afgekapt, String(labels.data.length));
+  const dekking = (rijen: Rij[], afgekapt = false) => bouwFeitenblad(lfBlokCInvoer({ productLabels: rijen, productLabelsAfgekapt: afgekapt })).feiten.find((f) => f.basis === BASIS_LABEL_DEKKING || f.basis === BASIS_LABEL_DEKKING_AFGEKAPT);
+  const alle = dekking(labels.data);
+  check("labels: het aandeel over alle rijen (een derde), met de basis 'de Shopping-producten'", !!alle && Math.abs(alle.waarde - 100 / 3) < 1e-9 && alle.basis === BASIS_LABEL_DEKKING, JSON.stringify(alle));
+  const oud300 = dekking(duursteRijen(producten, 300));
+  check("(de 300 duurste rijen gaven 100%: het patroon van C-c)", !!oud300 && oud300.waarde === 100);
+  const krapLabels = await laadProductLabels(client, "nep", "2026-09-01", "2026-11-30", 1000);
+  const afgekapt = dekking(krapLabels.data, krapLabels.afgekapt);
+  check("labels: een lader die op zijn plafond stopt, zegt dat, en het feit noemt de geladen rijen", krapLabels.afgekapt && afgekapt?.basis === BASIS_LABEL_DEKKING_AFGEKAPT, JSON.stringify(afgekapt?.basis));
 
   // Een bron die de route met een limiet laadt (advertenties 100, doelgroepen 100): bij precies de
   // limiet is hij afgekapt, eronder niet.

@@ -62,6 +62,22 @@ export function afkappingBijLimiet(bron: string, rijen: readonly unknown[], limi
 }
 
 /**
+ * Alle productrijen van van t/m tot (google_ads_product_performance) met alleen wat het labelfeit nodig heeft
+ * (C5): niet de 300 duurste die stap 6 krijgt. Bij een webshop met duizenden producten ging het aandeel met een
+ * custom label anders over die 300, terwijl de basis "de Shopping-producten" beloofde en de grens van de helft
+ * (bucketing ja of nee) erop besliste (review C-c, punt 6). Stopt hij op `max`, dan zegt `afgekapt` dat, en
+ * krijgt het feit een basis die "de geladen rijen" noemt.
+ */
+export async function laadProductLabels(supabase: SupabaseClient, clientId: string, van: string, tot: string, max = MAX_RIJEN_MAANDBRON * 2): Promise<{ data: Rij[]; afgekapt: boolean }> {
+  const { rijen, afgekapt } = await alleRijen<Rij>(
+    (a, b) => supabase.from("google_ads_product_performance").select("id,date,campaign_name,cost,custom_label_0,custom_label_1,custom_label_2,custom_label_3,custom_label_4").eq("client_id", clientId).gte("date", van).lte("date", tot).order("date").order("id").range(a, b),
+    "google_ads_product_performance",
+    { max },
+  );
+  return { data: rijen, afgekapt };
+}
+
+/**
  * De conversieacties uit de sync (blok C6, migratie 127): de instellingen per actie en de conversies per actie
  * per campagne per maand van van t/m tot. Zonder migratie 127 (of bij een leesfout) null: dan kent de analyse
  * de acties niet en vraagt ze ernaar, zoals vóór 127. Nooit een stil lege lijst: leeg is "geen acties", null
