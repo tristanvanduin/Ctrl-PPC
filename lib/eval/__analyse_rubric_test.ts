@@ -7,7 +7,7 @@
 // het model zelf deed: dat is precies waar de plafonds voor zijn.
 
 import {
-  beoordeelAnalyse, PLAFONDS, RUBRIC_GEWICHTEN, RUBRIC_ONDERDELEN, rubricRegel, SENIOR_CHECKLIST, volledigheidsCijfer,
+  beoordeelAnalyse, PLAFONDS, RUBRIC_GEWICHTEN, RUBRIC_ONDERDELEN, rubricRegel, SENIOR_CHECKLIST, VOLLEDIGHEID_MIN_VOOR_8, volledigheidsCijfer,
   type ChecklistDekking, type ChecklistId, type RubricBeoordeling,
 } from "./analyse-rubric";
 
@@ -29,7 +29,10 @@ check("gewichten tellen op tot 1", Math.abs(som - 1) < 1e-9, String(som));
 check("vijf onderdelen", RUBRIC_ONDERDELEN.length === 5);
 check("plafonds zoals afgesproken",
   PLAFONDS.getalfout.max === 5 && PLAFONDS.hoofddiagnose_fout.max === 4
-  && PLAFONDS.actie_onvolledig.max === 6 && PLAFONDS.datagat_als_feit.max === 5);
+  && PLAFONDS.actie_onvolledig.max === 6 && PLAFONDS.datagat_als_feit.max === 5
+  && PLAFONDS.onjuist_advies.max === 5 && PLAFONDS.valuta_fout.max === 5
+  && PLAFONDS.tegenstrijdig_of_niet_klantwaardig.max === 6 && PLAFONDS.volledigheid_onder_grens.max === 7.5);
+check("elk plafond ligt onder de 8", Object.values(PLAFONDS).every((p) => p.max < 8));
 
 const tien = beoordeelAnalyse({ onderdelen: alles(10), overschrijdingen: [] });
 check("alles 10 zonder plafond is 10", tien.eind === 10 && tien.plafond === null && tien.bindend.length === 0);
@@ -42,6 +45,38 @@ check("getalfout: hooguit 5", een("getalfout").eind === 5);
 check("verkeerde hoofddiagnose: hooguit 4", een("hoofddiagnose_fout").eind === 4);
 check("actie zonder campagne/onderbouwing/effect: hooguit 6", een("actie_onvolledig").eind === 6);
 check("datagat als feit: hooguit 5", een("datagat_als_feit").eind === 5);
+check("onjuist of schadelijk advies: hooguit 5", een("onjuist_advies").eind === 5);
+check("verkeerde valuta: hooguit 5", een("valuta_fout").eind === 5);
+check("tegenstrijdig of niet klantwaardig: hooguit 6", een("tegenstrijdig_of_niet_klantwaardig").eind === 6);
+
+// ── Geen 8 met de fouten die de jury elk op zich genoeg vond om niet te versturen ──
+
+// Nagerekend in de review van fase 0: zonder deze plafonds haalt deze run een 8,1.
+const goedOpPapier = { diagnose: 9, volledigheid: 8, acties: 7, prioritering: 8, leesbaarheid: 8 };
+const zonderFout = beoordeelAnalyse({ onderdelen: goedOpPapier, overschrijdingen: [] });
+check("zonder fouten: 8,1 (de som klopt)", zonderFout.eind === 8.1 && zonderFout.plafond === null, rubricRegel(zonderFout));
+const metFouten = beoordeelAnalyse({ onderdelen: goedOpPapier, overschrijdingen: [
+  { soort: "valuta_fout", bewijs: "'€' overal, het account rekent in USD" },
+  { soort: "onjuist_advies", bewijs: "'zondag +20%' op twee orders in 14 maanden" },
+  { soort: "tegenstrijdig_of_niet_klantwaardig", bewijs: "stap 7 zegt budget naar Search, de top-3 haalt het eraf; 'Valideer tracking' vijf keer" },
+] });
+check("zelfde run zonder diagnosefout, met valuta, schadelijk advies en tegenspraak: onder de 8", metFouten.eind < 8 && metFouten.eind === 5, rubricRegel(metFouten));
+for (const soort of ["valuta_fout", "onjuist_advies", "tegenstrijdig_of_niet_klantwaardig"] as const) {
+  const u = beoordeelAnalyse({ onderdelen: goedOpPapier, overschrijdingen: [{ soort, bewijs: "x" }] });
+  check(`ook ${soort} alleen houdt hem onder de 8`, u.eind < 8, rubricRegel(u));
+}
+
+// ── Geen 8 zonder de checklist van een senior ────────────────────────────────
+
+const smal = beoordeelAnalyse({ onderdelen: { ...alles(9), volledigheid: 4 }, overschrijdingen: [] });
+// 0,3*9 + 0,2*4 + 0,25*9 + 0,15*9 + 0,1*9 = 8,0: zonder de grens een 8 met 60% van de checklist gemist.
+check("volledigheid 4 en de rest 9: gewogen 8,0 maar hooguit 7,5", smal.gewogen === 8 && smal.eind === 7.5
+  && smal.bindend.includes("volledigheid_onder_grens"), rubricRegel(smal));
+check("de grens zit op 7", VOLLEDIGHEID_MIN_VOOR_8 === 7);
+const opGrens = beoordeelAnalyse({ onderdelen: { ...alles(9), volledigheid: 7 }, overschrijdingen: [] });
+check("op de grens geen plafond", opGrens.plafond === null && opGrens.eind >= 8, rubricRegel(opGrens));
+check("het automatische plafond tilt een laag cijfer niet op", beoordeelAnalyse({ onderdelen: alles(3), overschrijdingen: [] }).eind === 3);
+check("rubricRegel met een plafond van 7,5", /plafond 7,5: volledigheid_onder_grens/.test(rubricRegel(smal)), rubricRegel(smal));
 
 const twee = beoordeelAnalyse({ onderdelen: alles(10), overschrijdingen: [
   { soort: "actie_onvolledig", bewijs: "a" }, { soort: "getalfout", bewijs: "b" }, { soort: "datagat_als_feit", bewijs: "c" }, { soort: "getalfout", bewijs: "d" },
@@ -92,6 +127,8 @@ const r8Jury = beoordeelAnalyse({
   overschrijdingen: r8Overschrijdingen,
 });
 check("run 8 dec met de jury: hooguit 4", r8Jury.eind <= 4, rubricRegel(r8Jury));
+// 0,3*2 + 0,2*0,42 + 0,25*3 + 0,15*2 + 0,1*3 = 2,03: een 2,0 (niet 2,4, zoals eerder gemeld).
+check("run 8 dec met de jury: 2,0", r8Jury.eind === 2 && r8Jury.gewogen === 2, rubricRegel(r8Jury));
 check("run 8 dec: de hoofddiagnose zet het plafond", r8Jury.plafond === 4 && r8Jury.bindend.includes("hoofddiagnose_fout"));
 
 // Zo ruim als het model zichzelf beoordeelde (8,7 en 9,2, "Red flags: Geen"): het plafond houdt.

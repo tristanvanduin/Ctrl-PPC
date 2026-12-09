@@ -28,11 +28,29 @@
 //   hoofddiagnose_fout 4  de hoofddiagnose is fout
 //   actie_onvolledig   6  een actie zonder campagne, onderbouwing of verwacht effect
 //   datagat_als_feit   5  een gat in ONZE data gepresenteerd als feit over het account
+//   onjuist_advies     5  een concreet advies dat onjuist of schadelijk is ("zondag +20%" op twee
+//                         orders, opschalen op de CPA van leads met een vaste waarde)
+//   valuta_fout        5  bedragen in een andere valuta dan die van het account, of benchmarks in een
+//                         andere valuta
+//   tegenstrijdig_of_niet_klantwaardig
+//                      6  aanbevelingen die de eigen stappen tegenspreken, of hetzelfde advies vijf
+//                         keer herhaald: zo gaat het niet naar een klant
+//   volledigheid_onder_grens
+//                    7,5  AUTOMATISCH: volledigheid onder VOLLEDIGHEID_MIN_VOOR_8 (7). Zonder dit kon
+//                         een analyse die 60% van de checklist mist met 9 op de rest een 8,0 halen.
+//
+// Waarom de laatste vier. De jury vond elk van die fouten op zich genoeg om de analyse niet te
+// versturen, maar als onderdeel wegen ze bijna niets: valuta is 1 van de 12 checklistpunten, dus
+// ~0,17 van het eindcijfer. Nagerekend zonder deze plafonds: diagnose 9, volledigheid 8, acties 7,
+// prioritering 8, leesbaarheid 8 geeft 8,1, ook met overal het verkeerde valutateken en een
+// schadelijk advies erin.
 //
 // Een plafond geldt alleen met bewijs (een citaat of een verwijzing naar de data): een plafond
-// zonder bewijs is over een maand niet meer van een vergissing te onderscheiden. Een getalfout kan
-// ook uit de cijfercontrole komen (lib/eval/cijfercontrole.ts): "verkeerd gelabeld" daar is een
-// KANDIDAAT, die de beoordelaar bevestigt; de detector raadt labels en kan zich vergissen.
+// zonder bewijs is over een maand niet meer van een vergissing te onderscheiden. Kandidaten komen
+// ook uit de cijfercontrole (lib/eval/cijfercontrole.ts): elk NIET GEVONDEN getal (verkeerd gelabeld
+// of niet herleidbaar) is een kandidaat voor getalfout, en een alarmwoord ("acuut", "breuklijn")
+// terwijl de maand binnen de spreiding van de twaalf maanden ervoor ligt is een kandidaat voor
+// hoofddiagnose_fout (acuutZonderUitschieter). De beoordelaar bevestigt: de detector raadt labels.
 //
 // Zuiver en zonder IO. Getest in lib/eval/__analyse_rubric_test.ts.
 
@@ -48,14 +66,27 @@ export const RUBRIC_GEWICHTEN: Readonly<Record<RubricOnderdeel, number>> = {
 
 export const RUBRIC_ONDERDELEN = Object.keys(RUBRIC_GEWICHTEN) as RubricOnderdeel[];
 
-export type PlafondSoort = "getalfout" | "hoofddiagnose_fout" | "actie_onvolledig" | "datagat_als_feit";
+export type PlafondSoort =
+  | "getalfout" | "hoofddiagnose_fout" | "actie_onvolledig" | "datagat_als_feit"
+  | "onjuist_advies" | "valuta_fout" | "tegenstrijdig_of_niet_klantwaardig" | "volledigheid_onder_grens";
 
 export const PLAFONDS: Readonly<Record<PlafondSoort, { max: number; omschrijving: string }>> = {
   getalfout: { max: 5, omschrijving: "een fout of verkeerd gelabeld getal" },
   hoofddiagnose_fout: { max: 4, omschrijving: "een verkeerde hoofddiagnose" },
   actie_onvolledig: { max: 6, omschrijving: "een actie zonder campagne, onderbouwing of verwacht effect" },
   datagat_als_feit: { max: 5, omschrijving: "een datagat gepresenteerd als feit over het account" },
+  onjuist_advies: { max: 5, omschrijving: "een concreet advies dat onjuist of schadelijk is" },
+  valuta_fout: { max: 5, omschrijving: "bedragen of benchmarks in een andere valuta dan die van het account" },
+  tegenstrijdig_of_niet_klantwaardig: { max: 6, omschrijving: "aanbevelingen die de stappen tegenspreken of herhaald staan" },
+  volledigheid_onder_grens: { max: 7.5, omschrijving: "volledigheid onder de grens voor een 8" },
 };
+
+/**
+ * Onder deze volledigheid is een 8 of hoger niet haalbaar (plafond volledigheid_onder_grens, 7,5).
+ * Een analyse die de helft van wat een senior verwacht overslaat, is geen goede analyse omdat de
+ * andere helft netjes is.
+ */
+export const VOLLEDIGHEID_MIN_VOOR_8 = 7;
 
 /**
  * Wat een senior PPC'er in een maandanalyse van een echt Google Ads-account verwacht. Opgesteld uit
@@ -96,6 +127,10 @@ export function volledigheidsCijfer(dekking: Partial<Record<ChecklistId, Checkli
   return noemer === 0 ? null : (10 * teller) / noemer;
 }
 
+function rond1(n: number): number {
+  return Math.round(n * 10) / 10;
+}
+
 export interface PlafondOverschrijding {
   soort: PlafondSoort;
   /** Citaat of verwijzing naar de data. Verplicht: een plafond zonder bewijs wordt geweigerd. */
@@ -120,9 +155,6 @@ export interface RubricUitslag {
   perSoort: Partial<Record<PlafondSoort, number>>;
 }
 
-function rond1(n: number): number {
-  return Math.round(n * 10) / 10;
-}
 
 /**
  * Het eindcijfer van een analyse. Gooit bij een onderdeel dat ontbreekt of buiten 0-10 valt, en bij
@@ -139,7 +171,12 @@ export function beoordeelAnalyse(b: RubricBeoordeling): RubricUitslag {
     gewogen += c * RUBRIC_GEWICHTEN[o];
   }
   const perSoort: Partial<Record<PlafondSoort, number>> = {};
-  for (const o of b.overschrijdingen) {
+  const overschrijdingen = [...b.overschrijdingen];
+  // Afgeleid uit het onderdeel zelf, dus geen bewijs van buiten nodig: het cijfer is het bewijs.
+  if (b.onderdelen.volledigheid < VOLLEDIGHEID_MIN_VOOR_8 && !overschrijdingen.some((o) => o.soort === "volledigheid_onder_grens")) {
+    overschrijdingen.push({ soort: "volledigheid_onder_grens", bewijs: `volledigheid ${rond1(b.onderdelen.volledigheid)} < ${VOLLEDIGHEID_MIN_VOOR_8}` });
+  }
+  for (const o of overschrijdingen) {
     if (!(o.soort in PLAFONDS)) throw new Error(`analyse-rubric: onbekende plafondsoort ${String(o.soort)}`);
     if (!o.bewijs || !o.bewijs.trim()) throw new Error(`analyse-rubric: plafond ${o.soort} zonder bewijs`);
     perSoort[o.soort] = (perSoort[o.soort] ?? 0) + 1;
@@ -155,5 +192,5 @@ export function beoordeelAnalyse(b: RubricBeoordeling): RubricUitslag {
 export function rubricRegel(u: RubricUitslag): string {
   const nl = (n: number) => n.toFixed(1).replace(".", ",");
   if (u.plafond === null) return `${nl(u.eind)} (geen plafond; gewogen ${nl(u.gewogen)})`;
-  return `${nl(u.eind)} (plafond ${u.plafond}: ${u.bindend.join(", ")}; gewogen ${nl(u.gewogen)})`;
+  return `${nl(u.eind)} (plafond ${String(u.plafond).replace(".", ",")}: ${u.bindend.join(", ")}; gewogen ${nl(u.gewogen)})`;
 }

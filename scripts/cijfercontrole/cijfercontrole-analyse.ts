@@ -4,8 +4,8 @@
 
 import { readFileSync, writeFileSync } from "node:fs";
 import {
-  bouwFeitenregister, controleerCijfers, feitLabel, leesMaandrun, maandPlus,
-  type Feit, type ImpressieAandeelRij, type Metriek, type Niveau, type SegmentRij,
+  acuutZonderUitschieter, bouwFeitenregister, controleerCijfers, feitLabel, leesMaandrun, maandPlus,
+  type CijfercontroleUitslag, type Feit, type ImpressieAandeelRij, type MaandrunDeel, type Metriek, type Niveau, type SegmentRij,
 } from "../../lib/eval/cijfercontrole";
 import { beoordeelAnalyse, PLAFONDS } from "../../lib/eval/analyse-rubric";
 
@@ -22,12 +22,14 @@ if (!bestand) {
   process.exit(2);
 }
 const inhoud = readFileSync(bestand, "utf8");
-let tekst = inhoud;
+// Een monthly.json wordt per deel getoetst: de volledige uitvoer en elke stap apart. Een fout die
+// alleen in een stap staat, valt anders weg (zie leesMaandrun).
+let delen: MaandrunDeel[] = [{ naam: "tekst", tekst: inhoud }];
 let klant = arg("klant");
 let maand = arg("maand");
 if (bestand.endsWith(".json")) {
   const run = leesMaandrun(JSON.parse(inhoud));
-  tekst = run.tekst;
+  delen = run.delen;
   klant ??= run.klant;
   maand ??= run.focusMaand;
 }
@@ -128,59 +130,87 @@ async function laad() {
 async function main(): Promise<void> {
   const data = await laad();
   const register = bouwFeitenregister({ focusMaand: maand!, rijen: data.rijen, impressieAandeel: data.impressieAandeel, opgeslagen: data.opgeslagen });
-  const uitslag = controleerCijfers(tekst, register);
-  const t = uitslag.telling;
+  const uitslagen: Array<{ deel: MaandrunDeel; uitslag: CijfercontroleUitslag }> = delen.map((deel) => ({ deel, uitslag: controleerCijfers(deel.tekst, register) }));
 
-  const regels = tekst.split("\n");
-  const toon = (g: (typeof uitslag.getallen)[number]) => {
+  const toon = (regels: string[], g: CijfercontroleUitslag["getallen"][number]) => {
     const r = regels[g.getal.regel - 1] ?? "";
     const s = Math.max(0, g.getal.kolom - 50);
     const fragment = r.slice(s, s + 130).replace(/\s+/g, " ");
     const label = `metriek ${g.getal.metrieken?.join("/") ?? "?"}, relatie ${g.getal.relaties.join("/")}${g.getal.periodes ? `, periode ${g.getal.periodes.join("/")}` : ""}${g.getal.richting ? `, richting ${g.getal.richting > 0 ? "omhoog" : "omlaag"}` : ""}, entiteit ${g.getal.entiteiten.join(" | ") || "?"}`;
-    return `  r.${g.getal.regel}  "${g.getal.tekst.trim()}"  [${label}]\n      ...${fragment}...` +
-      (g.feit ? `\n      ${g.oordeel === "gevonden" ? "=" : "dichtstbij:"} ${feitLabel(g.feit)}${g.afwijking?.length ? `  (wijkt af: ${g.afwijking.join(", ")})` : ""}` : "");
+    // De dichtstbijzijnde verklaring alleen bij gevonden of een kerntreffer (zelfde entiteit en
+    // metriek): bij ~330.000 feiten is een "verklaring" van een ander soort treffer vaak toeval.
+    const verklaring = g.feit && (g.oordeel === "gevonden" || g.kern)
+      ? `\n      ${g.oordeel === "gevonden" ? "=" : "kerntreffer:"} ${feitLabel(g.feit)}${g.afwijking?.length ? `  (wijkt af: ${g.afwijking.join(", ")})` : ""}`
+      : "";
+    return `  r.${g.getal.regel}  "${g.getal.tekst.trim()}"  [${label}]\n      ...${fragment}...${verklaring}`;
   };
 
   console.log(`Cijfercontrole ${klant}, focusmaand ${maand} (${bestand})`);
   console.log(`Bronrijen: ${Object.entries(data.aantallen).map(([a, b]) => `${a} ${b}`).join(", ")}`);
-  console.log(`Feitenregister: ${register.feiten.length} feiten, ${register.entiteiten.size} herkenbare entiteiten`);
+  console.log(`Feitenregister: ${register.feiten.length} feiten, ${register.entiteiten.size} herkenbare entiteiten; ${register.uitgesloten} feiten weggelaten (klikken en vertoningen per zoekterm: de bron is kapot)`);
   console.log("");
-  console.log(`Getallen in de tekst: ${t.totaal}`);
-  console.log(`  gevonden            ${t.gevonden}  (waarvan ${t.zwak} zwak: zonder metriek en entiteit in de tekst)`);
-  console.log(`  verkeerd gelabeld   ${t.verkeerd_gelabeld}`);
-  console.log(`  niet herleidbaar    ${t.niet_herleidbaar}`);
-  console.log(`Niet getoetst, want een voorgestelde ingreep: ${t.voorstellen}${uitslag.voorstellen.length ? ` (${uitslag.voorstellen.map((v) => `r.${v.regel} "${v.tekst.trim()}"`).join(", ")})` : ""}`);
+  console.log("Per deel (een getal dat in de volledige uitvoer EN in een stap staat, telt in beide):");
+  console.log("  deel                                          getallen  gevonden (zwak)  verkeerd gel.  niet herl.  NIET GEVONDEN  voorstellen");
+  const som = { totaal: 0, gevonden: 0, zwak: 0, verkeerd_gelabeld: 0, niet_herleidbaar: 0, niet_gevonden: 0, voorstellen: 0 };
+  for (const { deel, uitslag } of uitslagen) {
+    const t = uitslag.telling;
+    for (const k of Object.keys(som) as Array<keyof typeof som>) som[k] += t[k];
+    console.log(`  ${deel.naam.slice(0, 45).padEnd(45)} ${String(t.totaal).padStart(9)} ${String(t.gevonden).padStart(9)} (${t.zwak}) ${String(t.verkeerd_gelabeld).padStart(14)} ${String(t.niet_herleidbaar).padStart(11)} ${String(t.niet_gevonden).padStart(14)} ${String(t.voorstellen).padStart(12)}`);
+  }
+  if (uitslagen.length > 1) {
+    console.log(`  ${"samen".padEnd(45)} ${String(som.totaal).padStart(9)} ${String(som.gevonden).padStart(9)} (${som.zwak}) ${String(som.verkeerd_gelabeld).padStart(14)} ${String(som.niet_herleidbaar).padStart(11)} ${String(som.niet_gevonden).padStart(14)} ${String(som.voorstellen).padStart(12)}`);
+  }
   console.log("");
   console.log("Valuta: het teken in de tekst wordt niet getoetst; de valuta van het account staat nog niet in de database.");
-  console.log("");
-  console.log("VERKEERD GELABELD (kandidaten voor het plafond getalfout; de beoordelaar bevestigt):");
-  for (const g of uitslag.getallen.filter((x) => x.oordeel === "verkeerd_gelabeld")) console.log(toon(g));
-  console.log("");
-  console.log("NIET HERLEIDBAAR:");
-  for (const g of uitslag.getallen.filter((x) => x.oordeel === "niet_herleidbaar")) console.log(toon(g));
-  if (heeft("alles")) {
+
+  // "Acuut" terwijl de maand binnen het jaar ligt: kandidaat voor het plafond hoofddiagnose_fout.
+  const acuut = acuutZonderUitschieter(delen.map((d) => d.tekst).join("\n"), data.rijen, maand!);
+  if (acuut) {
     console.log("");
-    console.log("GEVONDEN:");
-    for (const g of uitslag.getallen.filter((x) => x.oordeel === "gevonden")) console.log(toon(g) + (g.zwak ? "  [zwak]" : ""));
+    console.log(`KANDIDAAT hoofddiagnose_fout (plafond ${PLAFONDS.hoofddiagnose_fout.max}): alarmwoorden ${[...new Set(acuut.woorden.map((w) => w.woord.toLowerCase()))].join(", ")} (${acuut.woorden.length} keer), terwijl ${acuut.bewijs}.`);
   }
 
-  if (t.verkeerd_gelabeld > 0) {
+  for (const { deel, uitslag } of uitslagen) {
+    const nietGevonden = uitslag.getallen.filter((x) => x.oordeel !== "gevonden");
+    if (nietGevonden.length === 0 && !heeft("alles")) continue;
+    const regels = deel.tekst.split("\n");
+    console.log("");
+    console.log(`══ ${deel.naam} ══`);
+    console.log("VERKEERD GELABELD:");
+    for (const g of uitslag.getallen.filter((x) => x.oordeel === "verkeerd_gelabeld")) console.log(toon(regels, g));
+    console.log("NIET HERLEIDBAAR:");
+    for (const g of uitslag.getallen.filter((x) => x.oordeel === "niet_herleidbaar")) console.log(toon(regels, g));
+    if (uitslag.voorstellen.length) console.log(`Niet getoetst, want een voorgestelde ingreep: ${uitslag.voorstellen.map((v) => `r.${v.regel} "${v.tekst.trim()}"`).join(", ")}`);
+    if (heeft("alles")) {
+      console.log("GEVONDEN:");
+      for (const g of uitslag.getallen.filter((x) => x.oordeel === "gevonden")) console.log(toon(regels, g) + (g.zwak ? "  [zwak]" : ""));
+    }
+  }
+
+  if (som.niet_gevonden > 0) {
     // Alleen ter illustratie van wat het plafond doet: de onderdelen beoordeelt een mens of de jury.
     const p = PLAFONDS.getalfout;
     const voorbeeld = beoordeelAnalyse({
       onderdelen: { diagnose: 10, volledigheid: 10, acties: 10, prioritering: 10, leesbaarheid: 10 },
-      overschrijdingen: [{ soort: "getalfout", bewijs: `${t.verkeerd_gelabeld} verkeerd gelabelde getallen (cijfercontrole)` }],
+      overschrijdingen: [{ soort: "getalfout", bewijs: `${som.niet_gevonden} niet gevonden getallen (cijfercontrole)` }],
     });
     console.log("");
-    console.log(`Plafond: bevestigt de beoordelaar een van de verkeerd gelabelde getallen, dan is het eindcijfer hooguit ${p.max} (${p.omschrijving}); met alle onderdelen op 10 wordt dat ${voorbeeld.eind}.`);
+    console.log(`Plafond: elk NIET GEVONDEN getal (verkeerd gelabeld of niet herleidbaar) is een kandidaat. Bevestigt de beoordelaar er een, dan is het eindcijfer hooguit ${p.max} (${p.omschrijving}); met alle onderdelen op 10 wordt dat ${voorbeeld.eind}.`);
   }
 
   const jsonUit = arg("json");
   if (jsonUit) {
-    writeFileSync(jsonUit, JSON.stringify({ klant, maand, telling: t, getallen: uitslag.getallen }, null, 2));
+    writeFileSync(jsonUit, JSON.stringify({
+      klant, maand, telling: som, acuut,
+      delen: uitslagen.map(({ deel, uitslag }) => ({
+        naam: deel.naam, telling: uitslag.telling,
+        // Het feit bij een niet gevonden getal alleen als kerntreffer; anders is het vaak toeval.
+        getallen: uitslag.getallen.map((g) => (g.oordeel === "gevonden" || g.kern ? g : { ...g, feit: undefined })),
+      })),
+    }, null, 2));
     console.log(`\nJSON: ${jsonUit}`);
   }
-  process.exit(heeft("streng") && t.verkeerd_gelabeld + t.niet_herleidbaar > 0 ? 1 : 0);
+  process.exit(heeft("streng") && som.niet_gevonden > 0 ? 1 : 0);
 }
 
 main().catch((e: unknown) => {

@@ -37,9 +37,24 @@
 // - Een getal zonder metriek en zonder entiteit in de buurt telt als gevonden zodra de waarde ergens
 //   in het register staat. Die treffers zijn gemarkeerd als `zwak`; een percentage zonder context
 //   is bij tienduizenden feiten bijna altijd wel ergens raak.
+// - Met ~330.000 feiten is een deel van "verkeerd gelabeld" toeval. Proef in de review van fase 0:
+//   alle getallen van de run van 8 december 7% verschoven gaf 17 tot 23 verzonnen getallen die als
+//   verkeerd gelabeld uitkwamen, met een schijnverklaring. "Gevonden" bleef betrouwbaar (1 tot 3 van
+//   156). Daarom is elk NIET GEVONDEN getal (verkeerd gelabeld of niet herleidbaar) een kandidaat voor
+//   het plafond, en geldt de dichtstbijzijnde verklaring alleen bij een kerntreffer (`kern`: zelfde
+//   entiteit en metriek, een onderdeel van het label anders).
+// - Een segment (apparaat, netwerk, doelgroep, dag) telt alleen als het segment in de tekst genoemd
+//   wordt. Zonder die regel was "campagne X had 0 conversies" gevonden via het tablet-segment van X:
+//   een nul bestaat bijna altijd wel in een of ander segment. Een 0 vraagt daarom ook een feit van
+//   precies de genoemde entiteit en periode.
+// - Klikken en vertoningen per zoekterm (en wat daaruit volgt: CTR, CPC, CPM, CVR) staan NIET in het
+//   register: ads_search_terms_monthly is daar kapot (in november 2026 had een campagne 62 miljoen
+//   vertoningen in de zoektermen tegen 85.358 in de campagne zelf). Een getal dat alleen met die
+//   tabel klopt, klopt niet. Terugzetten zodra de sync de regel "een zoekterm heeft niet meer
+//   vertoningen of klikken dan zijn campagne" waarmaakt (ZOEKTERM_ONBETROUWBAAR).
 // - Afgekorte campagnenamen ("Merk TOF" voor de volledige naam) worden niet herkend: dan is de entiteit onbekend.
-// - Rangordes ("de hoogste zoekterm"), richting van een conclusie en het oordeel "acuut" zijn geen
-//   getallen en vallen erbuiten.
+// - Rangordes ("de hoogste zoekterm") en richting van een conclusie zijn geen getallen en vallen
+//   erbuiten. Voor "acuut" is er een aparte, grove controle: acuutZonderUitschieter.
 // - Valuta: het teken in de tekst (€, $) wordt niet getoetst, want de valuta van het account staat
 //   nog niet in de database.
 //
@@ -131,6 +146,8 @@ export interface Feitenregister {
   entiteiten: Map<string, Niveau>;
   /** Periodes van niet-maandelijkse bronnen (het advertentieschema): standaard toegestaan. */
   vrijePeriodes: Set<string>;
+  /** Hoeveel feiten bewust zijn weggelaten omdat de bron onbetrouwbaar is (ZOEKTERM_ONBETROUWBAAR). */
+  uitgesloten: number;
 }
 
 // ── Maanden ──────────────────────────────────────────────────────────────────
@@ -211,11 +228,23 @@ const PAARSGEWIJS = new Set<Niveau>(["apparaat", "zoekwoordtype", "netwerk", "ca
 // Zware niveaus: alleen de waarde, de maandverandering en de afstand tot campagne en account.
 const ZWAAR = new Set<Niveau>(["advertentiegroep", "advertentie", "zoekterm"]);
 
+/**
+ * Metrieken per zoekterm die NIET in het register komen, omdat de bron kapot is: in
+ * ads_search_terms_monthly hebben zoektermen meer vertoningen en klikken dan hun campagne (zie de kop).
+ * Kosten, conversies en waarde per zoekterm kloppen in de steekproef wel en blijven erin.
+ */
+export const ZOEKTERM_ONBETROUWBAAR: ReadonlySet<Metriek> = new Set<Metriek>(["klikken", "vertoningen", "ctr", "cpc", "cpm", "cvr"]);
+
 /** Bouwt het feitenregister: elke waarde die een analyse van deze klant en maand mag citeren. */
 export function bouwFeitenregister(invoer: RegisterInvoer): Feitenregister {
   const focus = invoer.focusMaand;
   const feiten: Feit[] = [];
-  const voeg = (f: Feit) => { if (Number.isFinite(f.waarde)) feiten.push(f); };
+  let uitgesloten = 0;
+  const voeg = (f: Feit) => {
+    if (!Number.isFinite(f.waarde)) return;
+    if (f.niveau === "zoekterm" && ZOEKTERM_ONBETROUWBAAR.has(f.metriek)) { uitgesloten += 1; return; }
+    feiten.push(f);
+  };
 
   // Per campagne ook per type, en per zoekterm ook over campagnes heen.
   const rijen: SegmentRij[] = [...invoer.rijen];
@@ -404,7 +433,7 @@ export function bouwFeitenregister(invoer: RegisterInvoer): Feitenregister {
   const vrijePeriodes = new Set<string>();
   for (const r of rijen) if (!isMaand(r.periode)) vrijePeriodes.add(r.periode);
 
-  return { focusMaand: focus, feiten, index, entiteiten, vrijePeriodes };
+  return { focusMaand: focus, feiten, index, entiteiten, vrijePeriodes, uitgesloten };
 }
 
 // ── Getallen uit de tekst ────────────────────────────────────────────────────
@@ -719,8 +748,13 @@ export interface GetoetstGetal {
   oordeel: Oordeel;
   /** Gevonden zonder metriek en zonder entiteit in de tekst: een treffer op waarde alleen. */
   zwak: boolean;
-  /** Het feit dat het best past (bij gevonden het passende, bij verkeerd gelabeld het dichtstbij). */
+  /**
+   * Het feit dat het best past (bij gevonden het passende, anders het dichtstbij). Bij een getal dat
+   * niet gevonden is, is dat alleen een verklaring als `kern` waar is; anders is het vaak toeval.
+   */
   feit?: Feit;
+  /** Niet gevonden, maar wel bij dezelfde entiteit en metriek met hooguit een ander labelonderdeel. */
+  kern?: boolean;
   /** Bij verkeerd gelabeld: welke onderdelen van het label niet kloppen. */
   afwijking?: Array<"entiteit" | "metriek" | "relatie" | "periode" | "richting">;
 }
@@ -756,25 +790,36 @@ function kandidaten(g: AnalyseGetal, register: Feitenregister): Feit[] {
 function periodeOk(f: Feit, g: AnalyseGetal, register: Feitenregister): boolean {
   if (g.periodes) return g.periodes.includes(f.periode);
   const focus = register.focusMaand;
+  // Een 0 zonder genoemde periode: alleen de focusmaand. Een nul is in een van de maanden ervoor
+  // bijna altijd wel ergens te vinden.
+  if (g.waarde === 0) return f.periode === focus;
   if (isMaand(f.periode)) return f.periode <= focus && f.periode >= maandPlus(focus, -3);
   if (f.periode.endsWith(`..${focus}`)) return true;
   return register.vrijePeriodes.has(f.periode);
 }
 
-function entiteitOk(f: Feit, g: AnalyseGetal): boolean {
-  if (g.entiteiten.length === 0) return true;
+function entiteitOk(f: Feit, g: AnalyseGetal, register: Pick<Feitenregister, "entiteiten">): boolean {
+  const nul = g.waarde === 0;
+  // Geen entiteit in de tekst: alles mag, behalve bij een 0; die moet van het account zelf zijn.
+  if (g.entiteiten.length === 0) return !nul || f.niveau === "account";
   if (f.niveau === "account") return g.entiteiten.includes("account");
-  if (g.entiteiten.includes(f.naam)) return true;
-  // Een segment van een genoemde campagne (apparaat, netwerk, doelgroep, dag binnen die campagne).
-  return !!f.campagne && g.entiteiten.includes(f.campagne)
-    && ["apparaat", "netwerk", "doelgroep", "dag"].includes(f.niveau);
+  // Het feit moet van een genoemde entiteit zijn. Een segment (apparaat, netwerk, doelgroep, dag) van
+  // een genoemde campagne telt NIET als het segment zelf niet genoemd is: "campagne X had 0
+  // conversies" was anders gevonden via het tabletsegment van X.
+  if (!g.entiteiten.includes(f.naam)) return false;
+  if (!f.campagne) return true;
+  // Een onderdeel van een campagne (segment, advertentiegroep, zoekterm): noemt de tekst een
+  // campagne, dan moet het die zijn. Bij een 0 moet de campagne genoemd zijn.
+  const campagnes = g.entiteiten.filter((e) => e !== f.naam && register.entiteiten.get(e) === "campagne");
+  if (campagnes.length > 0) return campagnes.includes(f.campagne);
+  return !nul;
 }
 
 function toets1(g: AnalyseGetal, register: Feitenregister): GetoetstGetal {
   const c = kandidaten(g, register);
   if (c.length === 0) return { getal: g, oordeel: "niet_herleidbaar", zwak: false };
   const beoordeel = (f: Feit) => ({
-    entiteit: entiteitOk(f, g),
+    entiteit: entiteitOk(f, g, register),
     metriek: !g.metrieken || g.metrieken.includes(f.metriek),
     relatie: g.relaties.includes(f.relatie),
     periode: periodeOk(f, g, register),
@@ -804,15 +849,19 @@ function toets1(g: AnalyseGetal, register: Feitenregister): GetoetstGetal {
   // "26%" staat bij tienduizenden feiten altijd wel bij een andere campagne.
   const andereEntiteit = specifiek && benoemd && !!g.metrieken && !s.entiteit && s.metriek && s.relatie && s.periode && s.richting;
   const andereMetriek = specifiek && benoemd && !!g.metrieken && s.entiteit && !s.metriek && s.relatie && s.periode;
-  if (kern || andereEntiteit || andereMetriek) return { getal: g, oordeel: "verkeerd_gelabeld", zwak: false, feit: f, afwijking };
-  return { getal: g, oordeel: "niet_herleidbaar", zwak: false, feit: f, afwijking };
+  if (kern || andereEntiteit || andereMetriek) return { getal: g, oordeel: "verkeerd_gelabeld", zwak: false, feit: f, afwijking, kern };
+  return { getal: g, oordeel: "niet_herleidbaar", zwak: false, feit: f, afwijking, kern: false };
 }
 
 export interface CijfercontroleUitslag {
   getallen: GetoetstGetal[];
   /** Voorgestelde ingrepen: geen bewering over de data, dus niet getoetst. */
   voorstellen: AnalyseGetal[];
-  telling: Record<Oordeel, number> & { zwak: number; totaal: number; voorstellen: number };
+  /**
+   * niet_gevonden = verkeerd_gelabeld + niet_herleidbaar: elk ervan is een kandidaat voor het
+   * plafond getalfout. Het onderscheid tussen de twee zegt weinig (zie de kop).
+   */
+  telling: Record<Oordeel, number> & { zwak: number; totaal: number; voorstellen: number; niet_gevonden: number };
 }
 
 /** Toetst elk getal in een analysetekst tegen het feitenregister. */
@@ -820,11 +869,12 @@ export function controleerCijfers(tekst: string, register: Feitenregister): Cijf
   const alle = haalGetallen(tekst, register);
   const voorstellen = alle.filter((g) => g.voorstel);
   const getallen = alle.filter((g) => !g.voorstel).map((g) => toets1(g, register));
-  const telling = { gevonden: 0, verkeerd_gelabeld: 0, niet_herleidbaar: 0, zwak: 0, totaal: getallen.length, voorstellen: voorstellen.length };
+  const telling = { gevonden: 0, verkeerd_gelabeld: 0, niet_herleidbaar: 0, zwak: 0, totaal: getallen.length, voorstellen: voorstellen.length, niet_gevonden: 0 };
   for (const g of getallen) {
     telling[g.oordeel] += 1;
     if (g.zwak) telling.zwak += 1;
   }
+  telling.niet_gevonden = telling.verkeerd_gelabeld + telling.niet_herleidbaar;
   return { getallen, voorstellen, telling };
 }
 
@@ -841,19 +891,94 @@ export function feitLabel(f: Feit): string {
   return `${f.metriek}${wat[f.relatie]} van ${wie}, ${f.periode}: ${w.toLocaleString("nl-NL")}${f.soort === "percentage" ? "%" : ""}`;
 }
 
+export interface MaandrunDeel {
+  /** "volledige uitvoer" of "stap 7 Demand & Search Intelligence". */
+  naam: string;
+  tekst: string;
+}
+
 /**
- * Leest de analysetekst uit een opgeslagen maandrun (monthly.json): de volledige uitvoer, of de
- * stappen achter elkaar als die ontbreekt. Met de klant en de focusmaand (de maand van period.end).
+ * Leest een opgeslagen maandrun (monthly.json): de volledige uitvoer EN elke stap apart, met de klant
+ * en de focusmaand (de maand van period.end). `delen` is wat getoetst moet worden. De stappen staan
+ * er los in, want ze zijn niet allemaal terug te vinden in de volledige uitvoer: op de run van 8
+ * december gaf de volledige uitvoer 195 getallen en de stappen 402, met fouten die de jury noemt en
+ * die alleen in een stap staan ("target €831 (+364,6%)" in stap 1, "ROAS 11,70x" in stap 12).
+ * `tekst` is alles achter elkaar, voor wie een enkele tekst wil.
  */
-export function leesMaandrun(json: unknown): { tekst: string; klant: string | null; focusMaand: string | null } {
-  const o = (json ?? {}) as { fullOutput?: unknown; steps?: Array<{ output?: unknown }>; clientId?: unknown; period?: { end?: unknown } };
-  const tekst = typeof o.fullOutput === "string" && o.fullOutput.trim()
-    ? o.fullOutput
-    : (o.steps ?? []).map((s) => (typeof s.output === "string" ? s.output : "")).join("\n\n");
+export function leesMaandrun(json: unknown): { tekst: string; delen: MaandrunDeel[]; klant: string | null; focusMaand: string | null } {
+  const o = (json ?? {}) as {
+    fullOutput?: unknown; steps?: Array<{ output?: unknown; step?: unknown; name?: unknown }>; clientId?: unknown; period?: { end?: unknown };
+  };
+  const delen: MaandrunDeel[] = [];
+  if (typeof o.fullOutput === "string" && o.fullOutput.trim()) delen.push({ naam: "volledige uitvoer", tekst: o.fullOutput });
+  (o.steps ?? []).forEach((s, i) => {
+    if (typeof s.output !== "string" || !s.output.trim()) return;
+    const nr = typeof s.step === "number" || typeof s.step === "string" ? String(s.step) : String(i + 1);
+    delen.push({ naam: `stap ${nr}${typeof s.name === "string" && s.name.trim() ? ` ${s.name.trim()}` : ""}`, tekst: s.output });
+  });
   const eind = typeof o.period?.end === "string" ? o.period.end : null;
   return {
-    tekst,
+    tekst: delen.map((d) => d.tekst).join("\n\n"),
+    delen,
     klant: typeof o.clientId === "string" ? o.clientId : null,
     focusMaand: eind && /^\d{4}-\d{2}/.test(eind) ? eind.slice(0, 7) : null,
+  };
+}
+
+// ── "Acuut" zonder uitschieter ───────────────────────────────────────────────
+
+const ALARM_RE = /\bacu+te?\b|breuklijn\w*|trendbreuk\w*|\bbreuk\b|ineenstort\w*|\binstort\w*|implodeer\w*|implosie|collaps\w*/gi;
+
+export interface AcuutKandidaat {
+  /** De alarmwoorden zoals ze in de tekst staan, met regelnummer. */
+  woorden: Array<{ woord: string; regel: number }>;
+  /** Waarom het een kandidaat is: per metriek de focusmaand tegen het bereik van de 12 maanden ervoor. */
+  bewijs: string;
+}
+
+/**
+ * Een kandidaat voor het plafond hoofddiagnose_fout, deterministisch: de tekst gebruikt een
+ * alarmwoord ("acuut", "breuklijn", "instorting") terwijl de focusmaand op ELKE accountmetriek
+ * (kosten, conversies, waarde, CPA, ROAS) binnen het bereik van de twaalf maanden ervoor ligt. Dan is
+ * er niets wat het jaar niet al eerder liet zien. Zo kreeg de run van 8 december zijn "acute
+ * breuklijn" (ROAS 0,13 in november), terwijl de ROAS in die twaalf maanden van 0,03 tot 3,11 liep.
+ *
+ * Grof en bewust aan de voorzichtige kant: een echte breuk op een enkele metriek valt buiten het
+ * bereik en geeft dan GEEN kandidaat. Null zonder alarmwoord, zonder focusmaand of met minder dan
+ * zes eerdere maanden. De beoordelaar bevestigt; de controle leest geen zinsbouw.
+ */
+export function acuutZonderUitschieter(tekst: string, rijen: SegmentRij[], focusMaand: string): AcuutKandidaat | null {
+  const woorden: AcuutKandidaat["woorden"] = [];
+  const regels = tekst.split("\n");
+  regels.forEach((r, i) => { for (const m of r.matchAll(ALARM_RE)) woorden.push({ woord: m[0], regel: i + 1 }); });
+  if (woorden.length === 0) return null;
+  const perMaand = new Map<string, Totalen>();
+  for (const r of rijen) {
+    if (r.niveau !== "account" || !isMaand(r.periode)) continue;
+    const eerder = perMaand.get(r.periode);
+    perMaand.set(r.periode, eerder ? telOp([eerder, r]) : telOp([r]));
+  }
+  const nu = perMaand.get(focusMaand);
+  if (!nu) return null;
+  const eerder: Totalen[] = [];
+  for (let n = 1; n <= 12; n++) { const t = perMaand.get(maandPlus(focusMaand, -n)); if (t) eerder.push(t); }
+  if (eerder.length < 6) return null;
+  const METRIEKEN: Metriek[] = ["kosten", "conversies", "waarde", "cpa", "roas"];
+  const waarde = (t: Totalen, m: Metriek) => metriekenVan(t).find(([x]) => x === m)?.[2] ?? null;
+  const delen: string[] = [];
+  for (const m of METRIEKEN) {
+    const w = waarde(nu, m);
+    const reeks = eerder.map((t) => waarde(t, m)).filter((x): x is number => x !== null);
+    if (w === null || reeks.length === 0) continue;
+    const lo = Math.min(...reeks);
+    const hi = Math.max(...reeks);
+    if (w < lo || w > hi) return null;
+    const f = (x: number) => (Math.round(x * 100) / 100).toLocaleString("nl-NL");
+    delen.push(`${m} ${f(w)} binnen ${f(lo)} tot ${f(hi)}`);
+  }
+  if (delen.length === 0) return null;
+  return {
+    woorden,
+    bewijs: `${focusMaand} ligt op elke accountmetriek binnen het bereik van de ${eerder.length} maanden ervoor (ads_account_monthly): ${delen.join("; ")}`,
   };
 }

@@ -9,6 +9,9 @@
 //   node scripts/cijfercontrole-analyse.mjs --bestand analyse.md --klant gads-123 --maand 2026-11
 //   extra: --alles (ook de gevonden getallen), --json uit.json, --streng (exit 1 bij elk niet-gevonden getal)
 //
+// Een monthly.json wordt per deel getoetst: de volledige uitvoer en elke stap apart, want niet elke
+// stap komt terug in de volledige uitvoer. Een getal dat in beide staat, telt in beide.
+//
 // Draai hem vanuit de map met .env.local (de Supabase-URL), achter de proxy met NODE_USE_ENV_PROXY=1
 // en SUPABASE_ACCESS_TOKEN=proxy-injected, zoals scripts/gates.sh dat zet.
 //

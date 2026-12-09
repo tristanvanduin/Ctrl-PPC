@@ -6,8 +6,8 @@
 // terwijl 86,0% de afstand tot het accountgemiddelde is en de CPA maand op maand 31,4% daalde.
 
 import {
-  bouwFeitenregister, controleerCijfers, haalGetallen, leesMaandrun, maandPlus, feitLabel,
-  type SegmentRij,
+  acuutZonderUitschieter, bouwFeitenregister, controleerCijfers, haalGetallen, leesMaandrun, maandPlus, feitLabel,
+  ZOEKTERM_ONBETROUWBAAR, type SegmentRij,
 } from "./cijfercontrole";
 
 let passed = 0, failed = 0;
@@ -21,6 +21,7 @@ const rij = (niveau: SegmentRij["niveau"], naam: string, periode: string, kosten
 
 const A = "Campagne Alfa [TOF] 2025";
 const B = "Campagne Beta [BOF] 2025";
+const R = "Remarketing #2";
 const rijen: SegmentRij[] = [
   // Account: CPA november 28.758,10 / 80,59 = 356,84; ROAS 3.860,86 / 28.758,10 = 0,134.
   rij("account", "account", "2026-11", 28758.10, 80.59, 3860.86, 9915, 506094,
@@ -36,6 +37,22 @@ const rijen: SegmentRij[] = [
   rij("campagne", B, "2026-10", 2500.00, 20, 400.00, 900, 4800, { type: "SEARCH" }),
   rij("apparaat", "MOBILE", "2026-11", 18823.42, 40.86, 2000, 7245, 413858),
   rij("apparaat", "DESKTOP", "2026-11", 9152.97, 37.04, 1800, 2431, 85730),
+  // Een tablet-segment van Alfa zonder conversies: de nul waarmee "Alfa had 0 conversies" eerder
+  // gevonden werd, terwijl Alfa zelf 11,17 conversies had.
+  rij("apparaat", "TABLET", "2026-11", 120.5, 0, 0, 30, 900, { campagne: A }),
+  // Remarketing #2 (naar jury-fout g): sep t/m nov samen 2,93 conversies, allemaal op het
+  // displaynetwerk; het desktopsegment heeft er 0.
+  rij("campagne", R, "2026-09", 1500, 1, 10, 400, 90000, { type: "DISPLAY" }),
+  rij("campagne", R, "2026-10", 1450, 1.93, 20, 380, 88000, { type: "DISPLAY" }),
+  rij("campagne", R, "2026-11", 1152, 0, 11, 300, 70000, { type: "DISPLAY" }),
+  rij("netwerk", "CONTENT", "2026-09", 1500, 1, 10, 400, 90000, { campagne: R }),
+  rij("netwerk", "CONTENT", "2026-10", 1450, 1.93, 20, 380, 88000, { campagne: R }),
+  rij("netwerk", "CONTENT", "2026-11", 1152, 0, 11, 300, 70000, { campagne: R }),
+  rij("apparaat", "DESKTOP", "2026-09", 600, 0, 0, 150, 30000, { campagne: R }),
+  rij("apparaat", "DESKTOP", "2026-10", 580, 0, 0, 140, 29000, { campagne: R }),
+  rij("apparaat", "DESKTOP", "2026-11", 460, 0, 0, 120, 25000, { campagne: R }),
+  // Zoektermen: kosten kloppen, klikken en vertoningen niet (de tabel is kapot, zie de kop).
+  rij("zoekterm", "leather sofa sale", "2026-11", 812.4, 3, 600, 42641, 62110579, { campagne: B }),
 ];
 const register = bouwFeitenregister({
   focusMaand: "2026-11",
@@ -89,6 +106,7 @@ check("dollarteken telt als bedrag", een(`${A}: CPA $663.59`).oordeel === "gevon
 
 const kern = een(`${A} presteert ondergemiddeld afgelopen maand, waarbij CPA 86,0% stijgt ten opzichte van voorgaande maand`);
 check("KERNGEVAL: 86,0% als maandstijging is verkeerd gelabeld", kern.oordeel === "verkeerd_gelabeld", kern.oordeel);
+check("kerngeval: als kern gemarkeerd (de verklaring geldt)", kern.kern === true);
 check("kerngeval: de relatie wijkt af, het feit is de afstand tot een gemiddelde",
   !!kern.afwijking?.includes("relatie") && kern.feit?.relatie === "vs_gemiddelde", `${kern.afwijking} ${kern.feit && feitLabel(kern.feit)}`);
 const omgekeerd = een(`Sinds dit moment presteert ${A} 31,4% minder op CPA dan het accountgemiddelde.`);
@@ -99,6 +117,7 @@ const periode = een("In oktober kostte het account € 28.758,10.");
 check("verkeerde periode", periode.oordeel === "verkeerd_gelabeld" && !!periode.afwijking?.includes("periode"), `${periode.oordeel} ${periode.afwijking}`);
 const entiteit = een(`${B}: CPA € 663,59.`);
 check("specifiek getal bij een andere campagne", entiteit.oordeel === "verkeerd_gelabeld" && !!entiteit.afwijking?.includes("entiteit"), `${entiteit.oordeel} ${entiteit.afwijking}`);
+check("een andere entiteit is geen kerntreffer (de verklaring kan toeval zijn)", entiteit.kern === false);
 const ondergemiddeld = een("Het account presteert ondergemiddeld op ROAS (95,7% ondergemiddeld).");
 check("maandverandering verkocht als 'ondergemiddeld'", ondergemiddeld.oordeel === "verkeerd_gelabeld" && ondergemiddeld.feit?.relatie === "mom", ondergemiddeld.oordeel);
 const mobielDesktop = een("MOBILE: CPA (+86,4%)");
@@ -111,20 +130,79 @@ check("een kort percentage bij een andere campagne is geen bewijs", een(`${B} he
 check("afstand tot een target: het register kent geen doelen", een("Het verschil van +31,4% met maandtarget conversies").oordeel !== "gevonden");
 check("dubbel geteld bedrag (som die niet bestaat)", een("Remarketing verspilt € 1.573 zonder conversies.").oordeel === "niet_herleidbaar");
 
+// ── Een nul en een segment ───────────────────────────────────────────────────
+
+// Uit de review van fase 0: beide waren GEVONDEN via een segment dat de tekst niet noemt.
+const nulCampagne = een(`${A} had afgelopen maand 0 conversies.`);
+check("'campagne had 0 conversies' is niet gevonden via het tabletsegment", nulCampagne.oordeel !== "gevonden",
+  `${nulCampagne.oordeel} ${nulCampagne.feit && feitLabel(nulCampagne.feit)}`);
+const juryG = toets(`- CONTENT (${R}): Spend (-59.07%) - Display remarketing genereert structureel 0 conversies bij aanzienlijke spend (€4.102 over 3 maanden met ROAS 0,01x).`)
+  .find((x) => x.getal.waarde === 0 && x.getal.soort === "aantal");
+check("jury-fout g: '0 conversies over 3 maanden' bij Remarketing #2 is niet gevonden (het waren er 2,93)",
+  !!juryG && juryG.oordeel !== "gevonden", `${juryG?.oordeel} ${juryG?.feit && feitLabel(juryG.feit)}`);
+check("een nul van een genoemd segment van een genoemde campagne is wel gevonden",
+  een(`${R} op desktop: 0 conversies over 3 maanden.`).oordeel === "gevonden");
+check("een nul zonder enige entiteit telt niet via een segment", een("Er waren 0 conversies in november.").oordeel !== "gevonden");
+check("een segment van een genoemde campagne telt niet als het segment niet genoemd wordt (ook geen nul)",
+  een(`${A} kostte in november € 120,50.`).oordeel !== "gevonden");
+check("een genoemd segment van een genoemde campagne telt wel", een(`${A} op tablet kostte in november € 120,50.`).oordeel === "gevonden");
+
+// ── Zoektermen: klikken en vertoningen staan er niet in ──────────────────────
+
+check("klikken en vertoningen per zoekterm zijn uitgesloten", ZOEKTERM_ONBETROUWBAAR.has("klikken") && ZOEKTERM_ONBETROUWBAAR.has("vertoningen") && register.uitgesloten > 0);
+check("een klikgetal per zoekterm is niet gevonden", een(`De zoekterm "leather sofa sale" kreeg 42.641 klikken.`).oordeel !== "gevonden");
+check("de kosten per zoekterm wel", een(`De zoekterm "leather sofa sale" kostte € 812,40.`).oordeel === "gevonden");
+
 // ── Voorstellen en telling ───────────────────────────────────────────────────
 
 const uit = controleerCijfers(`Verlaag het mobiele bod -50%/-30%. ${A}: CPA € 663,59. ${A} kostte € 4.321,99.`, register);
 check("voorgestelde ingrepen worden niet getoetst", uit.telling.voorstellen === 2 && uit.voorstellen.every((v) => v.voorstel), String(uit.telling.voorstellen));
 check("telling klopt", uit.telling.totaal === 2 && uit.telling.gevonden === 1 && uit.telling.niet_herleidbaar === 1, JSON.stringify(uit.telling));
+check("niet gevonden is verkeerd gelabeld plus niet herleidbaar", uit.telling.niet_gevonden === uit.telling.verkeerd_gelabeld + uit.telling.niet_herleidbaar && uit.telling.niet_gevonden === 1);
 const zwak = controleerCijfers("Er staat 31,4% in de tekst.", register).getallen[0];
 check("een getal zonder metriek en entiteit telt als zwak als hij gevonden wordt", !zwak || zwak.oordeel !== "gevonden" || zwak.zwak);
 
 // ── De maandrun lezen ────────────────────────────────────────────────────────
 
-const run = leesMaandrun({ clientId: "gads-1", period: { start: "2025-11-01", end: "2026-11-30" }, fullOutput: "tekst", steps: [{ output: "stap" }] });
-check("monthly.json: volledige uitvoer, klant en focusmaand", run.tekst === "tekst" && run.klant === "gads-1" && run.focusMaand === "2026-11");
-const zonderVol = leesMaandrun({ steps: [{ output: "een" }, { output: "twee" }] });
-check("zonder fullOutput: de stappen achter elkaar", zonderVol.tekst === "een\n\ntwee" && zonderVol.klant === null && zonderVol.focusMaand === null);
+const run = leesMaandrun({ clientId: "gads-1", period: { start: "2025-11-01", end: "2026-11-30" }, fullOutput: "tekst", steps: [{ step: 1, name: "Macro", output: "stap" }] });
+check("monthly.json: klant en focusmaand", run.klant === "gads-1" && run.focusMaand === "2026-11");
+check("monthly.json: de volledige uitvoer EN elke stap als eigen deel",
+  run.delen.length === 2 && run.delen[0].naam === "volledige uitvoer" && run.delen[1].naam === "stap 1 Macro" && run.delen[1].tekst === "stap",
+  JSON.stringify(run.delen));
+const zonderVol = leesMaandrun({ steps: [{ output: "een" }, { output: "twee" }, { output: "  " }] });
+check("zonder fullOutput: alleen de stappen, lege stap overgeslagen", zonderVol.delen.length === 2 && zonderVol.tekst === "een\n\ntwee" && zonderVol.klant === null && zonderVol.focusMaand === null);
+
+// Een fout die ALLEEN in een stap staat, moet de controle vinden (in de run van 8 december stonden
+// "target €831 (+364,6%)" en "ROAS 11,70x" alleen in de stappen, niet in de volledige uitvoer).
+const metStapfout = leesMaandrun({
+  clientId: "gads-1", period: { end: "2026-11-30" },
+  fullOutput: "Het account kostte in november € 28.758,10.",
+  steps: [
+    { step: 1, name: "Macro", output: "Het account kostte in november € 28.758,10." },
+    { step: 12, name: "Synthese", output: `${A} kostte € 4.321,99.` },
+  ],
+});
+const perDeel = metStapfout.delen.map((d) => ({ naam: d.naam, telling: controleerCijfers(d.tekst, register).telling }));
+check("de fout in stap 12 wordt gevonden", perDeel.find((d) => d.naam === "stap 12 Synthese")?.telling.niet_gevonden === 1, JSON.stringify(perDeel));
+check("en de volledige uitvoer is schoon", perDeel.find((d) => d.naam === "volledige uitvoer")?.telling.niet_gevonden === 0);
+
+// ── Acuut zonder uitschieter ─────────────────────────────────────────────────
+
+// Een account met een grillige ROAS: november (0,13) ligt binnen wat het jaar al liet zien.
+const reeks: SegmentRij[] = [];
+const roas = [0.32, 0.5, 0.03, 1.2, 0.8, 0.4, 2.1, 1.0, 0.6, 1.5, 0.9, 3.11, 0.13];
+roas.forEach((r, i) => {
+  const kosten = 27000 + (i % 3) * 500;
+  reeks.push(rij("account", "account", maandPlus("2025-11", i), kosten, 60 + (i % 4) * 20, r * kosten, 10000, 500000));
+});
+const acuut = acuutZonderUitschieter("## Kern\nAcute breuklijn in gerapporteerde conversiewaarde.", reeks, "2026-11");
+check("'acute breuklijn' terwijl november binnen het jaar ligt: kandidaat", !!acuut && acuut.woorden.length === 2 && /roas 0,13 binnen 0,03 tot 3,11/.test(acuut.bewijs), JSON.stringify(acuut));
+check("zonder alarmwoord geen kandidaat", acuutZonderUitschieter("De ROAS daalde naar 0,13.", reeks, "2026-11") === null);
+const echteBreuk = reeks.map((r) => (r.periode === "2026-11" ? { ...r, kosten: 90000 } : r));
+check("een echte uitschieter (kosten ver boven het jaar) geeft geen kandidaat", acuutZonderUitschieter("Acute breuk.", echteBreuk, "2026-11") === null);
+check("te weinig maanden: geen kandidaat", acuutZonderUitschieter("Acute breuk.", reeks.slice(-4), "2026-11") === null);
+check("'acuut' telt ook, 'acupunctuur' niet", acuutZonderUitschieter("Een acuut probleem.", reeks, "2026-11") !== null
+  && acuutZonderUitschieter("Acupunctuur.", reeks, "2026-11") === null);
 
 console.log(`cijfercontrole: ${passed} geslaagd, ${failed} gefaald`);
 if (failed > 0) process.exit(1);
