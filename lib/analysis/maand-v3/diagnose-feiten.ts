@@ -47,8 +47,15 @@ export const BASIS_AOV_PRODUCTEN = "producten met kosten en een prijs";
 export const BASIS_AOV_OMZET = "omzet per conversie over de geladen maanden: terugval zonder productprijzen, alleen bruikbaar bij een groene meting";
 export const BASIS_MARGE_AANNAME = "aangenomen brutomarge (geen opgave van de klant)";
 export const BASIS_MARGE_KLANT = "brutomarge volgens de klantfeiten";
-export const BASIS_CPA_BAND_ONDER = "afgeleide CPA-bandbreedte, ondergrens: een deel van de marge op de gemiddelde orderwaarde (afgeleid, geen doel van de klant)";
-export const BASIS_CPA_BAND_BOVEN = "afgeleide CPA-bandbreedte, bovengrens: de marge op de gemiddelde orderwaarde (afgeleid, geen doel van de klant)";
+export const BASIS_CPA_BAND_ONDER = "afgeleide CPA-bandbreedte, ondergrens: een vijfde van de marge op de gemiddelde productprijs (afgeleid, geen doel van de klant)";
+export const BASIS_CPA_BAND_BOVEN = "afgeleide CPA-bandbreedte, bovengrens: de helft van de marge op de gemiddelde productprijs, zodat er winst overblijft (afgeleid, geen doel van de klant)";
+/**
+ * De band op de TERUGVAL (omzet per conversie, zonder productprijzen) onder een eigen basis: alleen bruikbaar bij een
+ * groene meting, net als die terugval. Onder dezelfde basis als de band op de productprijs stond hij bij een rode
+ * meting op het blad als bruikbare band (review C-d, punt 15).
+ */
+export const BASIS_CPA_BAND_ONDER_TERUGVAL = "afgeleide CPA-bandbreedte op de omzet per conversie, ondergrens: alleen bruikbaar bij een groene meting (afgeleid, geen doel van de klant)";
+export const BASIS_CPA_BAND_BOVEN_TERUGVAL = "afgeleide CPA-bandbreedte op de omzet per conversie, bovengrens: alleen bruikbaar bij een groene meting (afgeleid, geen doel van de klant)";
 export const BASIS_UITSL_LOS = "losse uitsluitingen (campagne en advertentiegroep) in de actieve campagnes, stand van de laatste sync";
 /** Per matchtype een eigen basis: de feiten staan op accountniveau en verschillen alleen daarin. */
 export const basisUitslLosMatch = (matchtype: string): string => `losse uitsluitingen in de actieve campagnes, matchtype ${matchtype.toLowerCase()}`;
@@ -76,6 +83,7 @@ export const DIAGNOSE_BASES: ReadonlySet<string> = new Set([
   BASIS_GESCHIKT, BASIS_GESCHIKT_VERSCHIL, BASIS_MEERKOSTEN,
   BASIS_STRUCTUUR, BASIS_DOELGROEP_AANDEEL, BASIS_OVERLAP, BASIS_OVERLAP_TERMEN,
   BASIS_AOV_PRODUCTPRIJS, BASIS_AOV_PRODUCTEN, BASIS_AOV_OMZET, BASIS_MARGE_AANNAME, BASIS_MARGE_KLANT, BASIS_CPA_BAND_ONDER, BASIS_CPA_BAND_BOVEN,
+  BASIS_CPA_BAND_ONDER_TERUGVAL, BASIS_CPA_BAND_BOVEN_TERUGVAL,
   BASIS_UITSL_LOS, ...UITSLUITING_MATCHTYPES.map(basisUitslLosMatch), BASIS_UITSL_LOS_AANDEEL, BASIS_UITSL_KOPPELINGEN, BASIS_UITSL_UNIEK_LOS,
   BASIS_UITSL_UNIEK_LIJST, BASIS_UITSL_LIJSTEN, BASIS_UITSL_DUBBEL, BASIS_UITSL_CONFLICT,
   BASIS_CA_CONVERSIES, BASIS_CA_WAARDE, BASIS_LABEL_DEKKING, BASIS_LABEL_DEKKING_AFGEKAPT,
@@ -352,9 +360,10 @@ function overlapFeiten(rijen: readonly Rij[], focus: string, search: ReadonlySet
  * Zonder productprijzen een TERUGVAL: omzet per conversie over de geladen maanden (hooguit twaalf), onder een eigen
  * basis die zegt dat hij alleen bij een groene meting telt; de orderwaardediagnose gebruikt hem alleen dan.
  *
- * Op de AOV de afgeleide CPA-bandbreedte: bovengrens AOV maal de marge (break-even op de eerste order),
- * ondergrens die maal DREMPELS.cpaBandOnderDeel. De marge is die uit de klantfeiten, anders DREMPELS.margeAanname;
- * beide staan als feit op het blad, met een basis die zegt welke. Afgeleid, nooit een doel van de klant (A-16).
+ * Op de AOV de afgeleide CPA-bandbreedte: de marge op één order (AOV maal de marge) maal DREMPELS.cpaBandOnderDeel
+ * tot maal DREMPELS.cpaBandBovenDeel (de bovengrens laat winst over). De marge is die uit de klantfeiten, anders
+ * DREMPELS.margeAanname; beide staan als feit op het blad, met een basis die zegt welke. Op de terugval staat de band
+ * onder eigen bases (BASIS_CPA_BAND_*_TERUGVAL). Afgeleid, nooit een doel van de klant (A-16).
  */
 function aovFeiten(invoer: Pick<DiagnoseFeitInvoer, "productLabels" | "margeKlant" | "focusMaand">, rijen: readonly SegmentRij[]): Feit[] {
   const focus = invoer.focusMaand;
@@ -392,9 +401,10 @@ function aovFeiten(invoer: Pick<DiagnoseFeitInvoer, "productLabels" | "margeKlan
   const opgegeven = typeof invoer.margeKlant === "number" && invoer.margeKlant > 0 && invoer.margeKlant < 1;
   const marge = opgegeven ? invoer.margeKlant as number : DREMPELS.margeAanname;
   uit.push({ ...basis, periode: focus, soort: "percentage", metriek: "telling", relatie: "waarde", waarde: marge * 100, basis: opgegeven ? BASIS_MARGE_KLANT : BASIS_MARGE_AANNAME });
-  const boven = aov * marge;
-  uit.push({ ...basis, periode: focus, soort: "bedrag", metriek: "cpa", relatie: "waarde", waarde: boven * DREMPELS.cpaBandOnderDeel, basis: BASIS_CPA_BAND_ONDER });
-  uit.push({ ...basis, periode: focus, soort: "bedrag", metriek: "cpa", relatie: "waarde", waarde: boven, basis: BASIS_CPA_BAND_BOVEN });
+  const opOrder = aov * marge;
+  const terugval = prijs.size < DREMPELS.aovMinProducten;
+  uit.push({ ...basis, periode: focus, soort: "bedrag", metriek: "cpa", relatie: "waarde", waarde: opOrder * DREMPELS.cpaBandOnderDeel, basis: terugval ? BASIS_CPA_BAND_ONDER_TERUGVAL : BASIS_CPA_BAND_ONDER });
+  uit.push({ ...basis, periode: focus, soort: "bedrag", metriek: "cpa", relatie: "waarde", waarde: opOrder * DREMPELS.cpaBandBovenDeel, basis: terugval ? BASIS_CPA_BAND_BOVEN_TERUGVAL : BASIS_CPA_BAND_BOVEN });
   return uit;
 }
 

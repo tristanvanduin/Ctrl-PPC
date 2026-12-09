@@ -386,6 +386,13 @@ export function diagnoseProductdata(blad: FeitenBlad, type: { shopping: boolean 
 
 // ── C6b: te weinig conversiedata voor slim bieden ───────────────────────────
 
+/** 8b: één campagne op slim bieden onder de lat: is dat met dit volume haalbaar? */
+export const vraagSlimHaalbaar = (naam: string): string =>
+  `${q(naam)} biedt slim maar haalt geen dertig conversies per maand: is het volume er te vergroten, of is een ruimer doel of handmatig bieden tot het volume er is beter?`;
+/** 8b: één campagne op handmatig bieden onder de lat: is de overstap naar slim bieden haalbaar? */
+export const vraagOverstapHaalbaar = (naam: string): string =>
+  `${q(naam)} biedt handmatig en haalt geen dertig conversies per maand: groeit het volume daar, zodat een overstap naar slim bieden later haalbaar is?`;
+
 const SLIM: ReadonlySet<Strategiesoort> = new Set<Strategiesoort>(["max_conversies", "max_conversiewaarde", "doel_cpa", "doel_roas"]);
 const HANDMATIG: ReadonlySet<Strategiesoort> = new Set<Strategiesoort>(["handmatig", "max_klikken"]);
 
@@ -396,7 +403,10 @@ const HANDMATIG: ReadonlySet<Strategiesoort> = new Set<Strategiesoort>(["handmat
  * centen niet meetelt) het gemiddelde per maand MET KOSTEN, tegen de lat van
  * DREMPELS.slimBiedenMinConversiesPerMaand. Oranje als minstens DREMPELS.slimBiedenGrootDeelCampagnes van
  * die campagnes eronder zit: "te weinig conversiedata voor slim bieden". Performance Max telt mee (die biedt
- * altijd slim). Bij handmatige CPC of Max. klikken: de overstap is pas haalbaar met meer conversies per
+ * altijd slim), maar staat apart: "één campagne onder de lat" en bundelen gaan, net als in C1, over de andere.
+ * Zit er maar één (andere) campagne onder de lat, dan oranje als die slim biedt en anders groen, altijd met de vraag
+ * of slim bieden (of de overstap ernaartoe) met dat volume haalbaar is (8b; review C-d, punt 8). Bij handmatige CPC
+ * of Max. klikken: de overstap is pas haalbaar met meer conversies per
  * campagne (bundelen, C1, alleen als er meerdere campagnes onder de lat zitten: aanvulling 8b), en "handmatige
  * CPC is verouderd" is geen oordeel (verbod). Een overstap naar slim bieden is verboden, ook bij een groene meting
  * (geen_slim_bieden_zonder_volume, afgedwongen in kiesActies). Shopping op Max. klikken staat erbij als risico (L-03).
@@ -421,26 +431,49 @@ export function diagnoseSlimBieden(blad: FeitenBlad, opts: { strategieen: readon
   const onder = leden.filter(onderDeLat).sort((a, b) => a.perMaand - b.perMaand);
   const aandeelOnder = (onder.length / leden.length) * 100;
   const groot = onder.length > 0 && aandeelOnder >= DREMPELS.slimBiedenGrootDeelCampagnes;
-  const slim = onder.filter((l) => SLIM.has(l.strategie));
-  const handmatig = onder.filter((l) => HANDMATIG.has(l.strategie));
+  // Performance Max telt mee voor "te weinig data" (hij biedt altijd slim), maar apart: de structuurdiagnose laat
+  // hem buiten (geen portfoliostrategie, B-06), dus "één campagne onder de lat" en "bundelen" gaan over de andere.
+  // Zo noemen structuur en bieden dezelfde campagnes, met PMax er los bij (review C-d, punt 12).
+  const isPmax = (l: { type: string }) => l.type === "PERFORMANCE_MAX";
+  const pmaxOnder = onder.filter(isPmax);
+  const bundelbaar = onder.filter((l) => !isPmax(l));
+  const slim = bundelbaar.filter((l) => SLIM.has(l.strategie));
+  const handmatig = bundelbaar.filter((l) => HANDMATIG.has(l.strategie));
   const lijst = (xs: typeof onder) => xs.slice(0, 8).map((l) => `${q(l.naam)} ${v(l.conv)}`).join(", ");
   // Aanvulling 8b van de specialist (bindend): bundelen is alleen een route als er MEERDERE campagnes onder
   // de lat zitten, en dan alleen als de structuurdiagnose er een bundel van maakt (zelfde type en strategie):
   // anders noemde deze tekst "bundelen" terwijl C1 geen bundel had. Met één is er niets om te bundelen; dan
   // alleen de vraag of slim bieden met dit volume haalbaar is.
-  const bundelen = onder.length >= DREMPELS.structuurMinCampagnesOnder && (opts.bundels ?? true);
+  const een = bundelbaar.length < DREMPELS.structuurMinCampagnesOnder;
+  const bundelen = !een && (opts.bundels ?? true);
   // L-03 (de specialist: "Max. klikken is niet altijd de way to go"): Shopping op Max. klikken stuurt op
   // klikken, niet op conversies. Een risico om te benoemen, geen fout; ook als de campagne genoeg conversies haalt.
   const shopping = new Set((opts.strategieen ?? []).filter((c) => c.type.toUpperCase() === "SHOPPING").map((c) => c.naam));
   const shoppingKlikken = leden.filter((l) => l.strategie === "max_klikken" && shopping.has(l.naam));
   const toelichting = [
-    onder.length > 0 ? `Onder de dertig conversies per campagne per maand (conversies over ${venster}): ${lijst(onder)}` : `Elke campagne met kosten haalde over ${venster} gemiddeld dertig conversies per maand of meer`,
+    bundelbaar.length > 0 ? `Onder de dertig conversies per campagne per maand (conversies over ${venster}): ${lijst(bundelbaar)}` : pmaxOnder.length === 0 ? `Elke campagne met kosten haalde over ${venster} gemiddeld dertig conversies per maand of meer` : "",
+    pmaxOnder.length > 0 ? `Performance Max onder de dertig per maand (biedt altijd slim; hoort niet in een bundel, B-06): ${lijst(pmaxOnder)}` : "",
     slim.length > 0 ? `op slim bieden zonder genoeg data: ${slim.slice(0, 6).map((l) => q(l.naam)).join(", ")}` : "",
-    handmatig.length > 0 ? `op handmatige CPC of Max. klikken: ${handmatig.slice(0, 6).map((l) => q(l.naam)).join(", ")}; de overstap naar slim bieden is daar pas haalbaar met meer conversies per campagne${bundelen ? " (bundelen, B-06)" : onder.length < DREMPELS.structuurMinCampagnesOnder ? ": met één campagne onder de lat is er niets te bundelen, de vraag is of het volume groeit" : ": geen bundel met hetzelfde type en dezelfde strategie, de vraag is of het volume per campagne groeit"}` : "",
-    slim.length > 0 && onder.length < DREMPELS.structuurMinCampagnesOnder ? `met één campagne onder de lat is er niets te bundelen: of slim bieden met dit volume haalbaar is (een ruimer doel, of terug naar handmatig tot het volume er is), is een vraag, geen versnippering` : "",
+    handmatig.length > 0 ? `op handmatige CPC of Max. klikken: ${handmatig.slice(0, 6).map((l) => q(l.naam)).join(", ")}; de overstap naar slim bieden is daar pas haalbaar met meer conversies per campagne${bundelen ? " (bundelen, B-06)" : een ? ": met één campagne onder de lat is er niets te bundelen, de vraag is of het volume groeit" : ": geen bundel met hetzelfde type en dezelfde strategie, de vraag is of het volume per campagne groeit"}` : "",
+    slim.length > 0 && een ? `met één campagne onder de lat is er niets te bundelen: of slim bieden met dit volume haalbaar is (een ruimer doel, of terug naar handmatig tot het volume er is), is een vraag, geen versnippering` : "",
     shoppingKlikken.length > 0 ? `Shopping op Max. klikken (${shoppingKlikken.slice(0, 6).map((l) => q(l.naam)).join(", ")}): die strategie stuurt op klikken, niet op conversies; een risico, geen fout (L-03)` : "",
     opts.strategieen ? "" : "de biedstrategieën zijn niet geladen",
   ].filter(Boolean).join("; ");
+  // Aanvulling 8b: bij één campagne onder de lat geen versnippering, maar WEL kritisch op de biedstrategie en het
+  // volume. Niet alleen in de toelichting van een groene diagnose (review C-d, punt 8): de vraag gaat mee, en op slim
+  // bieden is het oranje op die campagne (het algoritme stuurt daar nu op te weinig data).
+  const enkele = !groot && een && bundelbaar.length === 1 ? bundelbaar[0] : null;
+  if (enkele && (SLIM.has(enkele.strategie) || HANDMATIG.has(enkele.strategie))) {
+    const opSlim = SLIM.has(enkele.strategie);
+    return {
+      regel: "A-06", detector: "bieden", uitkomst: opSlim ? "oranje" : "groen",
+      label: opSlim
+        ? "één campagne op slim bieden haalt geen dertig conversies per maand: is slim bieden met dat volume haalbaar?"
+        : "genoeg conversiedata voor slim bieden in de meeste campagnes; één campagne op handmatig bieden zit eronder",
+      toelichting: `${toelichting}.`, bewijs: ids(...onder.map((l) => l.conv)).slice(0, 8), zekerheid: "middel", campagnes: onder.map((l) => l.naam),
+      gevolgen: { ...geenGevolgen(), vragen: [opSlim ? vraagSlimHaalbaar(enkele.naam) : vraagOverstapHaalbaar(enkele.naam)] },
+    };
+  }
   if (!groot) {
     return {
       regel: "A-06", detector: "bieden", uitkomst: "groen", label: "genoeg conversiedata voor slim bieden in de meeste campagnes",

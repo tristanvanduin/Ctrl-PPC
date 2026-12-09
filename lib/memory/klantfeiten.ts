@@ -44,6 +44,11 @@ import { logger } from "@/lib/logger";
 import { ontbreektTabel } from "@/lib/util/ontbrekende-tabel";
 
 export const KLANTFEITEN_TABEL = "klantfeiten";
+/**
+ * Hoogstens zoveel GELDIGE feiten per klant per lezing. Er is per soort en sleutel één open feit (unieke index), en
+ * de soorten zijn een vaste set: honderden geldige feiten voor één klant is een fout in het invoeren, geen klant.
+ */
+export const KLANTFEITEN_LEESLIMIET = 500;
 
 export const KLANTFEIT_SOORTEN = [
   "verkoopkanaal", "conversieactie_status", "meetinstelling", "marge", "doel", "verboden_actie", "uitgestelde_actie", "opmerking",
@@ -90,6 +95,13 @@ const tekst = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
 const lijst = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 const datum = (v: unknown): string | null => { const t = tekst(v).slice(0, 10); return /^\d{4}-\d{2}-\d{2}$/.test(t) ? t : null; };
 const isIn = <T extends string>(set: readonly T[], v: unknown): v is T => typeof v === "string" && (set as readonly string[]).includes(v);
+/**
+ * Een vrij tekstveld dat op het blad en in elke prompt komt (tot, voorwaarde, onderwerp, opmerking): GEEN cijfers. De
+ * cijferpoort toetst elk getal in de modeltekst tegen het blad, en een getal uit een tekstfeit ("tot 1 maart 2027",
+ * "AOV 5k") zou daar buiten vallen (review C-d, punt 11). Een marge of doel is een eigen soort, met zijn getal als feit.
+ * Namen (de campagne, de conversieactie) zijn uitgezonderd: die staan zo in Google Ads.
+ */
+const zonderCijfers = (veld: string, t: string): string | null => (/\d/.test(t) ? `${veld} zonder cijfers (een getal hoort in een eigen soort, zoals marge of doel)` : null);
 
 /** De waarde van een feit in zijn vaste vorm, of een reden waarom niet. Zuiver. */
 export function waardeUit(soort: KlantfeitSoort, sleutel: string, w: Rij): KlantfeitWaarde | { fout: string } {
@@ -125,17 +137,22 @@ export function waardeUit(soort: KlantfeitSoort, sleutel: string, w: Rij): Klant
       const ingrepen = lijst(w.ingrepen).filter((k): k is AfspraakIngreep => isIn(AFSPRAAK_INGREPEN, k));
       const campagne = tekst(w.campagne) || sleutel;
       if (!campagne || ingrepen.length === 0 || ingrepen.length !== lijst(w.ingrepen).length) return { fout: `campagne en ingrepen uit ${AFSPRAAK_INGREPEN.join(", ")}` };
+      const cijfer = zonderCijfers("tot", tekst(w.tot));
+      if (cijfer) return { fout: cijfer };
       return { soort, campagne, ingrepen, tot: tekst(w.tot) || null };
     }
     case "uitgestelde_actie": {
       const onderwerp = tekst(w.onderwerp) || sleutel;
       const voorwaarde = tekst(w.voorwaarde);
       if (!onderwerp || !voorwaarde || !isIn(AFSPRAAK_INGREPEN, w.ingreep)) return { fout: `onderwerp, ingreep uit ${AFSPRAAK_INGREPEN.join(", ")} en voorwaarde` };
+      const cijfer = zonderCijfers("voorwaarde", voorwaarde) ?? zonderCijfers("onderwerp", tekst(w.onderwerp));
+      if (cijfer) return { fout: cijfer };
       return { soort, onderwerp, ingreep: w.ingreep, voorwaarde, campagne: tekst(w.campagne) || null };
     }
     case "opmerking": {
       const t = tekst(w.tekst);
-      return t ? { soort, tekst: t } : { fout: "tekst is leeg" };
+      if (!t) return { fout: "tekst is leeg" };
+      return zonderCijfers("tekst", t) ? { fout: zonderCijfers("tekst", t) as string } : { soort, tekst: t };
     }
   }
 }
@@ -177,9 +194,13 @@ export interface KlantfeitenLezing {
  * logregel; een leesfout ook (met een waarschuwing). Een ongeldige rij valt weg met een logregel.
  */
 export async function leesKlantfeiten(supabase: SupabaseClient, clientId: string, dag: string): Promise<KlantfeitenLezing> {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dag)) throw new Error(`leesKlantfeiten: dag moet JJJJ-MM-DD zijn, niet "${dag}"`);
+  // Alleen wat op die dag geldt, al in de query: met de hele historie onder één limiet kon een lange reeks afgesloten
+  // feiten de open feiten eruit drukken (review C-d, punt 14). geldtOp hieronder toetst het nog eens.
   const { data, error } = await supabase.from("klantfeiten")
     .select("id,client_id,soort,sleutel,waarde,bron,zekerheid,geldig_vanaf,geldig_tot")
-    .eq("client_id", clientId).lte("geldig_vanaf", dag).order("soort").order("sleutel").limit(500);
+    .eq("client_id", clientId).lte("geldig_vanaf", dag).or(`geldig_tot.is.null,geldig_tot.gt.${dag}`)
+    .order("soort").order("sleutel").limit(KLANTFEITEN_LEESLIMIET);
   if (error) {
     if (ontbreektTabel(error)) {
       logger.info("[klantfeiten] tabel klantfeiten bestaat niet (migratie 129 niet gedraaid): geen klantfeiten", { clientId });
@@ -214,26 +235,40 @@ export interface KlantfeitRij {
 }
 
 export interface KlantfeitenPlan {
-  /** Nieuwe rijen (een nieuw feit, of de nieuwe waarde van een bestaand). */
+  /** Nieuwe rijen: een nieuw feit, de nieuwe waarde van een bestaand, of een correctie op dezelfde dag. */
   toevoegen: KlantfeitRij[];
-  /** Open feiten die een nieuwe waarde krijgen: eerst afsluiten (geldig_tot = vandaag), want er mag er per sleutel één open zijn. */
-  afsluiten: Array<{ id: string; soort: KlantfeitSoort; sleutel: string }>;
+  /**
+   * Open feiten die een nieuwe waarde krijgen: afgesloten op de geldig_vanaf van de nieuwe (`tot`), zodat de twee
+   * elkaar niet overlappen, ook niet in een terugtest (review C-d, punt 9).
+   */
+  afsluiten: Array<{ id: string; soort: KlantfeitSoort; sleutel: string; tot: string }>;
+  /** Een correctie op dezelfde dag als het open feit: dat feit wordt vervangen (geldig_tot > geldig_vanaf kan niet). */
+  vervangen: Array<{ id: string; soort: KlantfeitSoort; sleutel: string }>;
   /** Feiten die al precies zo open staan: niets te doen. */
   ongewijzigd: Array<{ soort: KlantfeitSoort; sleutel: string }>;
+  /** Een nieuw feit dat vóór het open feit begint: dan gebeurt er niets (het script stopt). */
+  fouten: string[];
 }
 
 const vergelijkbaar = (f: Pick<Klantfeit, "waarde" | "bron" | "zekerheid" | "toelichting">) => JSON.stringify([f.waarde, f.bron, f.zekerheid, f.toelichting ?? null]);
 
 /**
- * Wat het script moet doen: nieuwe feiten invoegen, een gewijzigd feit afsluiten en opnieuw invoegen, en een gelijk
- * feit laten staan. Een feit wordt nooit overschreven (de analyse van een eerdere maand las de oude waarde). Zuiver.
+ * Wat het script moet doen: nieuwe feiten invoegen, een gewijzigd feit afsluiten op de dag dat het nieuwe begint en
+ * het nieuwe invoegen, een correctie op dezelfde dag als vervanging, en een gelijk feit laten staan. Een nieuw feit dat
+ * vóór het open feit begint, is een fout. Dezelfde regels als klantfeiten_zet (migratie 129), die het in één
+ * transactie uitvoert; dit plan is wat het script vooraf toont en weigert. Zuiver.
  */
 export function planKlantfeiten(nieuw: ReadonlyArray<{ feit: Klantfeit; rij: KlantfeitRij }>, bestaandOpen: readonly Klantfeit[]): KlantfeitenPlan {
-  const plan: KlantfeitenPlan = { toevoegen: [], afsluiten: [], ongewijzigd: [] };
+  const plan: KlantfeitenPlan = { toevoegen: [], afsluiten: [], vervangen: [], ongewijzigd: [], fouten: [] };
   for (const { feit, rij } of nieuw) {
     const oud = bestaandOpen.find((b) => b.clientId === feit.clientId && b.waarde.soort === feit.waarde.soort && b.sleutel === feit.sleutel && !b.geldigTot);
     if (oud && vergelijkbaar(oud) === vergelijkbaar(feit)) { plan.ongewijzigd.push({ soort: rij.soort, sleutel: rij.sleutel }); continue; }
-    if (oud) plan.afsluiten.push({ id: oud.id, soort: rij.soort, sleutel: rij.sleutel });
+    if (oud && feit.geldigVanaf < oud.geldigVanaf) {
+      plan.fouten.push(`${rij.soort}/${rij.sleutel}: begint op ${feit.geldigVanaf}, vóór het open feit van ${oud.geldigVanaf}`);
+      continue;
+    }
+    if (oud && feit.geldigVanaf === oud.geldigVanaf) plan.vervangen.push({ id: oud.id, soort: rij.soort, sleutel: rij.sleutel });
+    else if (oud) plan.afsluiten.push({ id: oud.id, soort: rij.soort, sleutel: rij.sleutel, tot: feit.geldigVanaf });
     plan.toevoegen.push(rij);
   }
   return plan;
@@ -278,7 +313,9 @@ const of = (xs: readonly string[]) => (xs.length <= 1 ? xs.join("") : `${xs.slic
 
 /**
  * Het feit in één zin, ZONDER getallen (de marge en het doel staan als getal op het blad, met hun eigen id): de
- * cijferpoort toetst elk getal in de tekst, en een getal uit een tekstfeit heeft daar geen plek.
+ * cijferpoort toetst elk getal in de tekst, en een getal uit een tekstfeit heeft daar geen plek. De vrije velden zijn
+ * daarom zonder cijfers (zonderCijfers in waardeUit); alleen de namen van een campagne of conversieactie kunnen een
+ * cijfer hebben, zoals ze in Google Ads staan.
  */
 export function klantfeitTekst(f: Klantfeit): string {
   const w = f.waarde;
@@ -329,7 +366,7 @@ export interface Afspraak {
 /** Wat de diagnoselaag uit de klantfeiten haalt (diagnose.ts). Elk veld weggelaten of leeg is onbekend. */
 export interface KlantfeitenVoorDiagnose {
   verkoopkanalen: { kanalen: Verkoopkanaal[]; volledig: boolean; id: string } | null;
-  /** Conversieacties met de status "verkeerd ingesteld", bij naam, met hun ids. */
+  /** Conversieacties met de status "verkeerd ingesteld" die meetellen (niet primair: false; zekerheid niet laag), bij naam, met hun ids. */
   verkeerdIngesteld: Array<{ actie: string; id: string }>;
   /** Conversieacties die volgens een klantfeit primair tellen. */
   primair: Array<{ actie: string; id: string }>;
@@ -347,7 +384,9 @@ export function klantfeitenVoorDiagnose(feiten: readonly KlantfeitMetId[] | null
   for (const f of feiten ?? []) {
     const w = f.waarde;
     if (w.soort === "verkoopkanaal") uit.verkoopkanalen = { kanalen: [...new Set([...(uit.verkoopkanalen?.kanalen ?? []), ...w.kanalen])], volledig: (uit.verkoopkanalen?.volledig ?? false) || w.volledig, id: uit.verkoopkanalen?.id ?? f.bladId };
-    if (w.soort === "conversieactie_status" && w.status === "verkeerd_ingesteld") uit.verkeerdIngesteld.push({ actie: w.actie, id: f.bladId });
+    // "Verkeerd ingesteld" maakt de meting alleen rood als de actie meetelt (niet primair: false) en het feit zeker
+    // genoeg is (niet laag): een secundaire actie die verkeerd staat, raakt de kolom Conversies niet (review C-d, punt 10).
+    if (w.soort === "conversieactie_status" && w.status === "verkeerd_ingesteld" && w.primair !== false && f.zekerheid !== "laag") uit.verkeerdIngesteld.push({ actie: w.actie, id: f.bladId });
     if (w.soort === "conversieactie_status" && w.primair === true) uit.primair.push({ actie: w.actie, id: f.bladId });
     if (w.soort === "meetinstelling") uit.enhancedConversions = { aan: w.aan, id: f.bladId };
     if (w.soort === "marge") uit.marge = { fractie: w.fractie, id: f.bladId };

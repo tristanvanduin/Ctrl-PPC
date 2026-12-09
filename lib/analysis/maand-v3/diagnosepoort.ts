@@ -67,7 +67,7 @@ import type { Diagnose } from "./diagnose-types";
 import { DREMPELS } from "./drempels";
 import { periodeLabel, renderFeit } from "./feit-render";
 import { METRIEK_LABEL, type BladFeit, type FeitenBlad } from "./feitenblad";
-import { BASIS_AOV_OMZET, BASIS_AOV_PRODUCTPRIJS, BASIS_CPA_BAND_BOVEN, BASIS_CPA_BAND_ONDER, BASIS_MARGE_KLANT } from "./diagnose-feiten";
+import { BASIS_AOV_OMZET, BASIS_AOV_PRODUCTPRIJS, BASIS_CPA_BAND_BOVEN, BASIS_CPA_BAND_BOVEN_TERUGVAL, BASIS_CPA_BAND_ONDER, BASIS_CPA_BAND_ONDER_TERUGVAL, BASIS_MARGE_KLANT } from "./diagnose-feiten";
 import type { Metriek } from "@/lib/eval/cijfercontrole";
 
 export type DiagnosePoortRegel = "breuk_zonder_detector" | "markt_zonder_typeontleding" | "leerfase_claim" | "showroom_zonder_feit" | "bijzaak_als_hoofddiagnose" | "kannibalisatiebedrag"
@@ -191,14 +191,28 @@ const NOEMT_CAMPAGNE = /\bcampagnes?\b|\bcampaigns?\b/i;
  * "Campagne Alfa [TOF]"): dan geen accountcijfer erachter, maar de kanttekening (review C-a, punt 4).
  */
 export function entiteitVan(zin: string, blad: FeitenBlad, entiteit?: string | null): string | null {
-  const laag = zin.toLowerCase();
-  const namen = [...new Set(blad.feiten.filter((f) => f.niveau === "campagne").map((f) => f.naam))];
-  const genoemd = namen.filter((n) => n.length >= 4 && laag.includes(n.toLowerCase())).sort((a, b) => b.length - a.length)[0];
+  const namen = campagneNamen(blad);
+  const genoemd = langsteNaamIn(zin, namen);
   if (genoemd) return genoemd;
   if (entiteit && namen.includes(entiteit)) return entiteit;
-  const woorden = new Set(laag.split(/[^\p{L}\p{N}]+/u));
-  const deelnaam = namen.some((n) => n.toLowerCase().split(/[^\p{L}\p{N}]+/u).some((w) => w.length >= 4 && !GEEN_NAAMWOORD.has(w) && woorden.has(w)));
-  return deelnaam || NOEMT_CAMPAGNE.test(zin) ? null : "account";
+  return noemtCampagne(zin, namen) ? null : "account";
+}
+
+/** De campagnenamen van het blad. */
+export const campagneNamen = (blad: FeitenBlad): string[] => [...new Set(blad.feiten.filter((f) => f.niveau === "campagne").map((f) => f.naam))];
+const langsteNaamIn = (zin: string, namen: readonly string[]): string | undefined => {
+  const laag = zin.toLowerCase();
+  return namen.filter((n) => n.length >= 4 && laag.includes(n.toLowerCase())).sort((a, b) => b.length - a.length)[0];
+};
+
+/**
+ * Noemt deze zin een campagne: een naam van het blad, een woord uit zo'n naam dat er één aanwijst ("Kappa"), of het
+ * woord "campagne"? Dan gaat een oordeel in die zin niet over het account.
+ */
+export function noemtCampagne(zin: string, namen: readonly string[]): boolean {
+  if (langsteNaamIn(zin, namen) || NOEMT_CAMPAGNE.test(zin)) return true;
+  const woorden = new Set(zin.toLowerCase().split(/[^\p{L}\p{N}]+/u));
+  return namen.some((n) => n.toLowerCase().split(/[^\p{L}\p{N}]+/u).some((w) => w.length >= 4 && !GEEN_NAAMWOORD.has(w) && woorden.has(w)));
 }
 
 export interface PoortOordeel {
@@ -208,6 +222,8 @@ export interface PoortOordeel {
   showroomVerboden?: boolean;
   /** De meting is rood (A-01): een meetbreuk mag dan als vraag of vermoeden. */
   metingRood?: boolean;
+  /** De meting is groen: alleen dan telt de omzet per conversie als orderwaarde (terugval zonder productprijzen, 8b). */
+  metingGroen?: boolean;
   /** De campagnes van een rode aanboddiagnose (S-02): een instorting van hun aanbod mag genoemd. */
   aanbodCampagnes?: readonly string[];
   /** L-01: de ROAS is geen rendement (verbod geen_roas_als_rendement): geen ROAS-getal als lens. */
@@ -224,6 +240,11 @@ export interface PoortOordeel {
   handmatigVerouderdVerboden?: boolean;
   /** C7/8b: de kosten per order liggen binnen de afgeleide band (verbod geen_cpa_te_hoog_binnen_band). */
   cpaBinnenBand?: boolean;
+  /**
+   * De campagnenamen van het blad (pasDiagnosepoortToe vult ze): de band geldt voor de CPA van het ACCOUNT, dus een
+   * "te hoog" over een campagne valt niet onder cpa_te_hoog_binnen_band (review C-d, punt 5).
+   */
+  campagneNamen?: readonly string[];
   /** C7/8b: een doel van de klant gaat voor de afgeleide band (de orderwaardediagnose zegt het). */
   klantdoelGaatVoor?: boolean;
 }
@@ -234,6 +255,7 @@ export function poortOordeel(diagnoses: readonly Diagnose[] | undefined): PoortO
     breukToegestaan: breukBevestigd(lijst),
     marktToegestaan: marktBevestigd(lijst),
     metingRood: lijst.some((d) => d.detector === "meting" && d.uitkomst === "rood"),
+    metingGroen: lijst.some((d) => d.detector === "meting" && d.uitkomst === "groen"),
     aanbodCampagnes: lijst.filter((d) => d.detector === "aanbod" && d.uitkomst === "rood").flatMap((d) => d.campagnes ?? []),
     showroomVerboden: lijst.some((d) => d.gevolgen.verboden.includes("geen_showroom_aannemen")),
     roasGeenRendement: lijst.some((d) => d.gevolgen.verboden.includes("geen_roas_als_rendement")),
@@ -289,26 +311,31 @@ export function cpaOordeelZonderOrderwaarde(zin: string): boolean {
   return !!m && !isOntkend(zin.slice(0, m.index), { zonder: false }) && !/\b(?:niet|geen|nooit)\b/i.test(m[0]);
 }
 
-// C7 (8b): "te hoog" of "te duur" over de CPA. Een vraag of een ontkenning telt niet.
-const CPA_TE_HOOG = /\bte\s+(?:hoog|hoge|duur|dure)\b|\b(?:veel\s+)?te\s+veel\b|\bonacceptabel\w*|\bbuitensporig\w*|\bonhoudbaar\b|\bniet\s+rendabel\b|\bonrendabel\w*/i;
+// C7 (8b): het oordeel "te hoog" over de CPA ZELF: "de CPA is (veel) te hoog", "de kosten per conversie liggen te
+// hoog", "een te hoge CPA", "CPA te hoog". Niet "te veel budget" of "te hoge biedingen" in een zin die ook de CPA
+// noemt: dat is een oorzaak, geen oordeel over de CPA (review C-d, punt 5).
+const CPA_NAAM = String.raw`(?:CPA|kosten\s+per\s+(?:conversie|order|verkoop|aankoop))`;
+const CPA_WW = String.raw`(?:is|zijn|ligt|liggen|lag|lagen|zit|zitten|zat|blijft|blijven|bleef|was|waren|lijkt|lijken|wordt|werd)`;
+const TE_HOOG = String.raw`(?:(?:veel|echt|duidelijk|fors|nog\s+steeds|structureel)\s+)?(?:te\s+(?:hoog|duur)|onacceptabel(?:\s+hoog)?|buitensporig(?:\s+hoog)?|onhoudbaar(?:\s+hoog)?|niet\s+rendabel|onrendabel)\b`;
+const CPA_TE_HOOG = new RegExp(String.raw`\b${CPA_NAAM}\b(?:\s+(?!${CPA_WW}\b)\S+){0,6}?\s+${CPA_WW}\s+(?<tussen>(?:\S+\s+){0,3}?)${TE_HOOG}|\bte\s+(?:hoge|dure)\s+${CPA_NAAM}\b|\b(?:onacceptabel|buitensporig)\s+hoge\s+${CPA_NAAM}\b|\b${CPA_NAAM}\s+(?:\S+\s+)?te\s+(?:hoog|duur)\b`, "i");
 
-/** Noemt deze zin de CPA "te hoog" (C7, 8b)? Per zinsnede met de CPA erin; niet als vraag, niet ontkend. */
+/** Noemt deze zin de CPA "te hoog" (C7, 8b)? Het oordeel over de CPA zelf, per zinsnede; niet als vraag, niet ontkend. */
 export function cpaTeHoog(zin: string): boolean {
   if (/\?/.test(zin)) return false;
   return zin.split(ZINSNEDE).some((deel) => {
-    if (!CPA_WOORD.test(deel)) return false;
     const m = CPA_TE_HOOG.exec(deel);
-    return !!m && !isOntkend(deel.slice(0, m.index), { zonder: false });
+    return !!m && !isOntkend(deel.slice(0, m.index), { zonder: false }) && !/\b(?:niet|geen|nooit)\b/i.test(m.groups?.tussen ?? "");
   });
 }
 
 /** De kanttekening met de gemiddelde productprijs en de afgeleide band van het blad (C7, 8b). */
 export function orderwaardeAanvulling(blad: FeitenBlad | undefined, oordeel: PoortOordeel): string {
   const vind = (basis: string) => blad?.feiten.find((f) => f.niveau === "account" && f.basis === basis) ?? null;
-  const aov = vind(BASIS_AOV_PRODUCTPRIJS) ?? (oordeel.metingRood ? null : vind(BASIS_AOV_OMZET));
+  const aov = vind(BASIS_AOV_PRODUCTPRIJS) ?? (oordeel.metingGroen ? vind(BASIS_AOV_OMZET) : null);
   if (!aov || !blad) return ORDERWAARDE_KANTTEKENING_ZONDER_FEIT;
-  const onder = vind(BASIS_CPA_BAND_ONDER);
-  const boven = vind(BASIS_CPA_BAND_BOVEN);
+  const product = aov.basis === BASIS_AOV_PRODUCTPRIJS;
+  const onder = vind(product ? BASIS_CPA_BAND_ONDER : BASIS_CPA_BAND_ONDER_TERUGVAL);
+  const boven = vind(product ? BASIS_CPA_BAND_BOVEN : BASIS_CPA_BAND_BOVEN_TERUGVAL);
   const wat = aov.basis === BASIS_AOV_PRODUCTPRIJS ? "de gemiddelde productprijs" : "de omzet per conversie (terugval zonder productprijzen)";
   const band = onder && boven
     ? ` en de afgeleide CPA-bandbreedte van ${renderFeit(onder, blad, "waarde")} tot ${renderFeit(boven, blad, "waarde")} (${vind(BASIS_MARGE_KLANT) ? "met de marge van de klant" : "met een aangenomen marge"}; afgeleid, geen doel)`
@@ -339,7 +366,7 @@ export function toetsZin(zin: string, oordeel: PoortOordeel): DiagnosePoortRegel
   if (oordeel.kannibalisatieVerboden && kannibalisatieBedrag(zin)) return "kannibalisatiebedrag";
   if (oordeel.feedconclusieVerboden && feedconclusie(zin)) return "feedconclusie_zonder_productdata";
   if (oordeel.handmatigVerouderdVerboden && handmatigVerouderd(zin)) return "handmatig_verouderd";
-  if (oordeel.cpaBinnenBand && cpaTeHoog(zin)) return "cpa_te_hoog_binnen_band";
+  if (oordeel.cpaBinnenBand && cpaTeHoog(zin) && !noemtCampagne(zin, oordeel.campagneNamen ?? [])) return "cpa_te_hoog_binnen_band";
   return null;
 }
 
@@ -417,7 +444,7 @@ export function filterTekst(tekst: string, oordeel: PoortOordeel, weg: DiagnoseP
  * de kanttekening.
  */
 export function pasDiagnosepoortToe(stap: ParsedStepOutput, diagnoses: readonly Diagnose[] | undefined, blad?: FeitenBlad): { stap: ParsedStepOutput; rapport: DiagnosePoortRapport } {
-  const oordeel = poortOordeel(diagnoses);
+  const oordeel: PoortOordeel = { ...poortOordeel(diagnoses), campagneNamen: blad ? campagneNamen(blad) : [] };
   const weg: DiagnosePoortRapport["weg"] = [];
   const hersteld: NonNullable<DiagnosePoortRapport["hersteld"]> = [];
   const f = (t: string) => filterTekst(t, oordeel, weg, { hersteld });

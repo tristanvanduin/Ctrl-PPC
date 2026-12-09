@@ -44,7 +44,7 @@
 
 import { MAX_SAMENVATTING_REGELS } from "@/lib/analysis/maandrapport";
 import { MEETOBJECT } from "@/lib/analysis/maand-aanbevelingen";
-import { afspraakVoor, verbodenActie, zodraAfspraak } from "@/lib/analysis/actiepoort";
+import { uitgesteldeAfspraak, verbodenActie, zodraAfspraak } from "@/lib/analysis/actiepoort";
 import type { FinalSopRecommendation } from "@/lib/analysis/monthly-structured";
 import { vulVerwijzingenIn } from "./feit-render";
 import type { FeitenBlad } from "./feitenblad";
@@ -224,7 +224,8 @@ export function kiesActies(opts: {
       waarom: d ? d.label : a.bronstap ? `Advies uit stap ${a.bronstap}; de onderbouwing staat in die stap (bijlage)` : "Advies uit de stappen; de onderbouwing staat in de bijlage",
       verwachtEffect: a.doel,
       risico: a.risico,
-      wanneer: ((u) => (u?.uitkomst === "zodra" ? zodraAfspraak(u.afspraak) : k?.wanneer ?? eersteZin(a.voorwaarde)))(afspraakVoor(a.handeling, a.object, afspraken)),
+      // Een uitgestelde afspraak bepaalt het "wanneer" altijd, ook als het model een eigen voorwaarde noemde (review C-d, punt 7).
+      wanneer: ((u) => (u ? zodraAfspraak(u) : k?.wanneer ?? eersteZin(a.voorwaarde)))(uitgesteldeAfspraak(a.handeling, a.object, afspraken)),
       wie: a.object === MEETOBJECT || /conversiemeting/i.test(a.object) ? WIE_MET_KLANT : WIE_BUREAU,
       bron: a.bronstap ? `stap ${a.bronstap}${d ? `, ${d.id}` : ""}` : d ? d.id : "stapacties",
     });

@@ -21,8 +21,8 @@
 import { readFileSync } from "node:fs";
 import { bouwFeitenblad, type FeitenInvoer } from "./feitenblad";
 import { koppelDiagnoses, stelDiagnoses } from "./diagnose";
-import { diagnoseNaamTegenInhoud, diagnoseOrderwaarde, diagnoseOverlap, diagnoseRemarketing, diagnoseStructuur, diagnoseUitsluitingen, ORDERWAARDE_VRAAG_LEADS, REMARKETING_VRAAG_FEED, REMARKETING_VRAAG_RLSA, UITSLUITINGEN_OBJECT } from "./detectoren-blok-c";
-import { BASIS_AOV_OMZET, BASIS_AOV_PRODUCTEN, BASIS_AOV_PRODUCTPRIJS, BASIS_CPA_BAND_BOVEN, BASIS_CPA_BAND_ONDER, BASIS_DOELGROEP_AANDEEL, BASIS_MARGE_AANNAME, BASIS_MARGE_KLANT, BASIS_OVERLAP, BASIS_STRUCTUUR, BASIS_UITSL_CONFLICT, BASIS_UITSL_KOPPELINGEN, BASIS_UITSL_LIJSTEN, BASIS_UITSL_LOS, basisUitslLosMatch } from "./diagnose-feiten";
+import { bruikbareAov, diagnoseNaamTegenInhoud, diagnoseOrderwaarde, diagnoseOverlap, diagnoseRemarketing, diagnoseStructuur, diagnoseUitsluitingen, ORDERWAARDE_VRAAG_LEADS, REMARKETING_VRAAG_FEED, REMARKETING_VRAAG_RLSA, UITSLUITINGEN_OBJECT } from "./detectoren-blok-c";
+import { BASIS_AOV_OMZET, BASIS_AOV_PRODUCTEN, BASIS_AOV_PRODUCTPRIJS, BASIS_CPA_BAND_BOVEN, BASIS_CPA_BAND_BOVEN_TERUGVAL, BASIS_CPA_BAND_ONDER, BASIS_CPA_BAND_ONDER_TERUGVAL, BASIS_DOELGROEP_AANDEEL, BASIS_MARGE_AANNAME, BASIS_MARGE_KLANT, BASIS_OVERLAP, BASIS_STRUCTUUR, BASIS_UITSL_CONFLICT, BASIS_UITSL_KOPPELINGEN, BASIS_UITSL_LIJSTEN, BASIS_UITSL_LOS, basisUitslLosMatch } from "./diagnose-feiten";
 import { DREMPELS } from "./drempels";
 import { bouwtOp, hoofddiagnoses, kiesActies, MAX_ACTIES, NIET_DOEN_KOP, renderKlantFormat, speeltRegels } from "./format";
 import { cpaOordeelZonderOrderwaarde, cpaTeHoog, kannibalisatieBedrag, pasDiagnosepoortToe } from "./diagnosepoort";
@@ -84,7 +84,7 @@ check("C1 (T03): bundel Lambda TOF+BOF (Search, Max. conversies) in de toelichti
   /"Search Lambda \[TOF Exact Match\]" en "Search Lambda \[BOF Exact Match\] Style Names" \(Search, Max\. conversies\)/.test(struct!.toelichting), struct!.toelichting);
 check("C1 (T03): bundel Shopping Kappa + Shopping Lambda (Max. klikken)", /"Shopping \| Kappa" en "Shopping \| Lambda" \(Shopping, Max\. klikken\)/.test(struct!.toelichting));
 check("C1: niets te bundelen: Shopping Mu (handmatig, alleen catch ernaast), de remarketing en de Mu-campagnes (elk een eigen strategie)",
-  /zonder tweede campagne onder de lat[^;]*"Shopping \| Mu"[^;]*"Remarketing Nu"[^;]*"Search Mu \[TOF\] Combined"[^;]*"Search Mu \[BOF\] High Conv\."/.test(struct!.toelichting), struct!.toelichting);
+  /zonder tweede campagne onder de lat[^;]*"Shopping \| Mu"[^;]*"Remarketing Nu #2"[^;]*"Search Mu \[TOF\] Combined"[^;]*"Search Mu \[BOF\] High Conv\."/.test(struct!.toelichting), struct!.toelichting);
 check("C1: handmatige CPC telt mee, met de kanttekening (open vraag 5)", struct!.campagnes!.includes(KAPPA_TOF) && /handmatige CPC is de winst van bundelen overzicht/.test(struct!.toelichting));
 const sk = struct!.gevolgen.kandidaatActies;
 check("C1: kandidaat-acties zijn bundels (hooguit twee), laag structuur, risico hoog, met voorwaarde",
@@ -278,7 +278,7 @@ const rk = rm!.gevolgen.kandidaatActies[0];
 check("C3 (T05): een opbouw in de laag doelgroepen: breder, dynamisch, RLSA; na de meetfix",
   rk?.laag === "doelgroepen" && /dynamisch/.test(rk.ingreep) && /RLSA/.test(rk.ingreep) && /^zodra de meting groen is/.test(rk.wanneer), rk?.wanneer);
 check("C3: verplicht dat afbouwen niet de enige remarketingactie is", rm!.gevolgen.verplicht.includes("remarketing_niet_alleen_afbouwen"));
-const metPauze = kiesActies({ aanbevelingen: [rec(REMARKETING, "Pauzeer Remarketing Nu"), rec(KAPPA_TOF, "Verlaag het bod op mobiel met 10%"), rec(MU_TOF, "Herzie de advertentiegroepen")], diagnoses: D });
+const metPauze = kiesActies({ aanbevelingen: [rec(REMARKETING, `Pauzeer ${REMARKETING}`), rec(KAPPA_TOF, "Verlaag het bod op mobiel met 10%"), rec(MU_TOF, "Herzie de advertentiegroepen")], diagnoses: D });
 const pauze = metPauze.rijen.find((r) => /Pauzeer/.test(r.ingreep));
 const opbouw = metPauze.rijen.find((r) => r.laag === "doelgroepen" && r.campagne === REMARKETING);
 check("C3 (T05): 'Pauzeer de remarketing' staat nooit alleen: de opbouw komt erbij", !!pauze && !!opbouw && metPauze.lot.some((l) => /niet de enige remarketingactie/.test(l)), metPauze.rijen.map((r) => `${r.laag}: ${r.ingreep}`).join(" | "));
@@ -286,17 +286,17 @@ check("C3: de opbouw staat vóór de afbouw (doelgroepen vóór bijsturing)", me
 const zonderPauze = kiesActies({ aanbevelingen: [rec(KAPPA_TOF, "Verlaag het bod op mobiel met 10%"), rec(MU_TOF, "Herzie de advertentiegroepen"), rec(LAMBDA_TOF, "Herzie de advertenties")], diagnoses: D });
 // Review C-b, punt 1: het werkwoord achteraan ("Remarketing #2 pauzeren") is ook afbouw, en dekt de opbouw niet af.
 check("C3 (punt 1): een afbouw met het werkwoord achteraan is bijsturing, niet doelgroepen",
-  ["Remarketing #2 pauzeren", "Remarketing Nu afschalen tot de meting klopt", "Budget van Remarketing Nu verlagen", "Remarketing Nu stoppen"].every((t) => laagVoorHandeling(t, REMARKETING) === "bijsturing" && isAfbouw(t)),
-  ["Remarketing #2 pauzeren", "Remarketing Nu afschalen tot de meting klopt", "Budget van Remarketing Nu verlagen"].map((t) => laagVoorHandeling(t, REMARKETING)).join(","));
+  ["Remarketing Nu #2 pauzeren", "Remarketing Nu #2 afschalen tot de meting klopt", "Budget van Remarketing Nu #2 verlagen", "Remarketing Nu #2 stoppen"].every((t) => laagVoorHandeling(t, REMARKETING) === "bijsturing" && isAfbouw(t)),
+  ["Remarketing Nu #2 pauzeren", "Remarketing Nu #2 afschalen tot de meting klopt", "Budget van Remarketing Nu #2 verlagen"].map((t) => laagVoorHandeling(t, REMARKETING)).join(","));
 check("C3 (punt 1) tegenvoorbeeld: een ontkende afbouw is opbouw ('verbreden in plaats van pauzeren')",
   laagVoorHandeling("Remarketing verbreden met productlijsten in plaats van pauzeren", REMARKETING) === "doelgroepen" && bouwtOp("Remarketing verbreden met productlijsten in plaats van pauzeren") && !bouwtOp("Remarketing #2 pauzeren"));
-for (const zin of ["Remarketing Nu pauzeren", "Remarketing Nu afschalen tot de meting klopt", "Budget van Remarketing Nu verlagen"]) {
+for (const zin of ["Remarketing Nu #2 pauzeren", "Remarketing Nu #2 afschalen tot de meting klopt", "Budget van Remarketing Nu #2 verlagen"]) {
   const k = kiesActies({ aanbevelingen: [rec(REMARKETING, zin), rec(KAPPA_TOF, "Verlaag het bod op mobiel met 10%")], diagnoses: D });
   check(`C3 (punt 1, T05): "${zin}" staat nooit alleen: de opbouw komt erbij`,
     k.rijen.some((r) => r.ingreep === zin) && k.rijen.some((r) => r.campagne === REMARKETING && r.laag === "doelgroepen" && /opbouwen/.test(r.ingreep)), k.rijen.map((r) => `${r.laag}: ${r.ingreep}`).join(" | "));
 }
 // Review C-b, punt 5: de verplichte acties (de opbouw van C3, de structuur bij rood) gaan niet verloren aan het maximum.
-const vol = kiesActies({ aanbevelingen: [rec(REMARKETING, "Pauzeer Remarketing Nu"), rec(KAPPA_TOF, "Verlaag het bod op mobiel met 10%"), rec(MU_TOF, "Herzie de advertentiegroepen")], diagnoses: D });
+const vol = kiesActies({ aanbevelingen: [rec(REMARKETING, `Pauzeer ${REMARKETING}`), rec(KAPPA_TOF, "Verlaag het bod op mobiel met 10%"), rec(MU_TOF, "Herzie de advertentiegroepen")], diagnoses: D });
 check("C1/C3 (punt 5): bij vijf acties blijven de meting, de afbouw, de opbouw en de structuur; een rij buiten de keten maakt plaats",
   vol.rijen.length <= MAX_ACTIES && vol.rijen.some((r) => r.laag === "structuur") && vol.rijen.some((r) => r.laag === "meting") && vol.rijen.some((r) => /Pauzeer/.test(r.ingreep))
   && vol.rijen.some((r) => r.laag === "doelgroepen" && r.campagne === REMARKETING) && vol.lot.some((l) => /vervangen door de structuur/.test(l)),
@@ -329,8 +329,8 @@ video.doelgroepen = [
 const videoD = maak(video).D.find((d) => d.detector === "remarketing");
 check("C3 (punt 7): videokijkers zijn geen productkijkers zonder bereik", !!videoD && !/YouTube video viewers/.test(videoD.toelichting) && !/productkijkers zonder bereik/.test(videoD.label), videoD?.toelichting);
 const onbekendeDg = bouwFeitenblad(lfBlokCInvoer({ afgekapt: { doelgroep: { bron: "ads_audience_performance_monthly", geladen: 100, limiet: 100 } } }));
-check("C3: doelgroepen afgekapt: niet beoordeeld", diagnoseRemarketing(onbekendeDg, { strategieen, metingRood: true, wanneer: "x" })?.uitkomst === "niet_beoordeeld");
-check("C3 tegenvoorbeeld: geen remarketingcampagne met doelgroepcijfers: geen diagnose", diagnoseRemarketing(bouwFeitenblad(lfBlokCInvoer({ doelgroepen: [] })), { strategieen, metingRood: true, wanneer: "x" }) === null);
+check("C3: doelgroepen afgekapt: niet beoordeeld", diagnoseRemarketing(onbekendeDg, { strategieen, metingRood: true, metingGroen: false, wanneer: "x" })?.uitkomst === "niet_beoordeeld");
+check("C3 tegenvoorbeeld: geen remarketingcampagne met doelgroepcijfers: geen diagnose", diagnoseRemarketing(bouwFeitenblad(lfBlokCInvoer({ doelgroepen: [] })), { strategieen, metingRood: true, metingGroen: false, wanneer: "x" }) === null);
 
 // ── C4: de inventaris van de uitsluitingen ───────────────────────────────────
 
@@ -446,15 +446,17 @@ const pAov = metPrijzen.blad.feiten.find((f) => f.basis === BASIS_AOV_PRODUCTPRI
 const pAantal = metPrijzen.blad.feiten.find((f) => f.basis === BASIS_AOV_PRODUCTEN);
 check("C7 (8b): AOV = het gemiddelde van de productprijzen (5.000 over zes producten), over drie maanden", pAov?.waarde === 5000 && pAantal?.waarde === 6 && pAov.periode === "2026-09..2026-11", `${pAov?.waarde} ${pAantal?.waarde} ${pAov?.periode}`);
 const band = (b: typeof blad) => [BASIS_CPA_BAND_ONDER, BASIS_CPA_BAND_BOVEN, BASIS_MARGE_AANNAME, BASIS_MARGE_KLANT].map((x) => b.feiten.find((f) => f.basis === x)?.waarde ?? null);
-check("C7 (8b): de band met de aangenomen marge (constante met reden): 750 tot 1.500 bij 30%",
-  JSON.stringify(band(metPrijzen.blad)) === JSON.stringify([750, 1500, 30, null]) && DREMPELS.margeAanname === 0.3 && DREMPELS.cpaBandOnderDeel === 0.5, JSON.stringify(band(metPrijzen.blad)));
+// Review C-d, punt 6: de bovengrens laat winst over (de helft van de marge op één order), de ondergrens ligt op het
+// anker van de specialist (300 bij 5k). Bij 5.000 en 30% marge: 300 tot 750, niet 750 tot 1.500 (break-even).
+check("C7 (8b): de band met de aangenomen marge (constanten met reden): 300 tot 750 bij 30%",
+  JSON.stringify(band(metPrijzen.blad)) === JSON.stringify([300, 750, 30, null]) && DREMPELS.margeAanname === 0.3 && DREMPELS.cpaBandOnderDeel === 0.2 && DREMPELS.cpaBandBovenDeel === 0.5, JSON.stringify(band(metPrijzen.blad)));
 const pOw = metPrijzen.D.find((d) => d.detector === "orderwaarde");
 check("C7 (T10): leads in de kolom: 'aannemelijk als de conversie een order is', oranje, de vraag naar leads per order, geen verbod op de band",
   pOw?.uitkomst === "oranje" && /als de conversie een order is/.test(pOw.label) && pOw.gevolgen.vragen.includes(ORDERWAARDE_VRAAG_LEADS) && pOw.zekerheid === "laag" && !pOw.gevolgen.verboden.includes("geen_cpa_te_hoog_binnen_band"), pOw?.label);
 check("C7: de band heet afgeleid, nooit een doel van de klant", /afgeleid, geen doel van de klant/.test(pOw?.toelichting ?? "") && !/te hoog/.test(pOw!.label), pOw?.toelichting);
 const pZin = pasDiagnosepoortToe(stap("De CPA van het account is te hoog. Dat is maand op maand gestegen."), metPrijzen.D, metPrijzen.blad);
 check("C7 poort: 'de CPA is te hoog' krijgt de productprijs en de band erbij, en 'alleen per order' (leads)",
-  /gemiddelde productprijs van (?:US)?\$\s?5\.000,00 en de afgeleide CPA-bandbreedte van (?:US)?\$\s?750,00 tot (?:US)?\$\s?1\.500,00 \(met een aangenomen marge; afgeleid, geen doel\), en alleen per order/.test(pZin.stap.narrative)
+  /gemiddelde productprijs van (?:US)?\$\s?5\.000,00 en de afgeleide CPA-bandbreedte van (?:US)?\$\s?300,00 tot (?:US)?\$\s?750,00 \(met een aangenomen marge; afgeleid, geen doel\), en alleen per order/.test(pZin.stap.narrative)
   && (pZin.rapport.hersteld ?? []).some((h) => h.regel === "cpa_naast_orderwaarde"), pZin.stap.narrative);
 // Een account met alleen orders: een CPA van 300 bij een gemiddelde productprijs van 5.000 ligt binnen (onder) de band.
 const orders = (cost: number, over: Partial<FeitenInvoer> = {}): FeitenInvoer => ({
@@ -466,27 +468,57 @@ const orders = (cost: number, over: Partial<FeitenInvoer> = {}): FeitenInvoer =>
 });
 const oType = { leads: false, orders: true, shopping: true };
 const oBlad = bouwFeitenblad(orders(3000));
-const oD = diagnoseOrderwaarde(oBlad, { type: oType, metingRood: true });
-check("C7 (8b): een CPA van 300 bij 5.000: binnen de band, groen, nooit 'te hoog' (verbod)", oD?.uitkomst === "groen" && /binnen de afgeleide CPA-bandbreedte/.test(oD.label) && oD.gevolgen.verboden.includes("geen_cpa_te_hoog_binnen_band"), `${oD?.uitkomst} ${oD?.label}`);
+const GROEN = { metingRood: false, metingGroen: true } as const;
+const ROOD = { metingRood: true, metingGroen: false } as const;
+const oD = diagnoseOrderwaarde(oBlad, { type: oType, ...GROEN });
+check("C7 (8b): een CPA van 300 bij 5.000 (het anker van de specialist): binnen de band, niet erboven, groen, nooit 'te hoog' (verbod)", oD?.uitkomst === "groen" && /binnen de afgeleide CPA-bandbreedte/.test(oD.label) && oD.gevolgen.verboden.includes("geen_cpa_te_hoog_binnen_band"), `${oD?.uitkomst} ${oD?.label}`);
+// Review C-d, punt 6: 1.400 bij 5.000 is 28% van de orderwaarde, bijna de hele marge: niet "binnen".
+const break_even = diagnoseOrderwaarde(bouwFeitenblad(orders(14000)), { type: oType, ...GROEN });
+check("C7 (punt 6): een CPA van 1.400 bij 5.000 valt niet binnen de band (oranje, geen verbod)", break_even?.uitkomst === "oranje" && !/binnen/.test(break_even.label) && !break_even.gevolgen.verboden.includes("geen_cpa_te_hoog_binnen_band"), `${break_even?.uitkomst} ${break_even?.label}`);
+const goedkoop = diagnoseOrderwaarde(bouwFeitenblad(orders(2000)), { type: oType, ...GROEN });
+check("C7 (punt 6): een CPA onder de band (200) heeft een eigen label, en het verbod", goedkoop?.uitkomst === "groen" && /onder de afgeleide CPA-bandbreedte/.test(goedkoop.label) && !/binnen de afgeleide/.test(goedkoop.label) && goedkoop.gevolgen.verboden.includes("geen_cpa_te_hoog_binnen_band"), goedkoop?.label);
+// Review C-d, punt 4: bij een rode meting komt de CPA uit de kapotte kolom Conversies: geen oordeel tegen de band.
+const roodBand = diagnoseOrderwaarde(oBlad, { type: oType, ...ROOD });
+check("C7 (punt 4): alleen orders, productprijzen, rode meting: geen oordeel tegen de band, geen verbod, 'de CPA volgt de kapotte meting'",
+  roodBand?.uitkomst === "oranje" && /kapotte meting/.test(roodBand.label) && !/binnen|niet te hoog/.test(roodBand.label) && !roodBand.gevolgen.verboden.includes("geen_cpa_te_hoog_binnen_band") && roodBand.zekerheid === "laag", `${roodBand?.uitkomst} ${roodBand?.label}`);
 const oKoppel = () => { const b = bouwFeitenblad(orders(3000)); const D2 = [{ id: "D1", ...oD! }]; koppelDiagnoses(b, { diagnoses: D2, periodes: [], wijzigingen: [] }); return { b, D2 }; };
 const { b: ob, D2: oDs } = oKoppel();
 const teHoog = pasDiagnosepoortToe(stap("De CPA van het account is te hoog. De kosten stegen."), oDs, ob);
 check("C7 poort (8b): binnen de band valt 'de CPA is te hoog' weg (cpa_te_hoog_binnen_band)", teHoog.rapport.weg.some((w) => w.regel === "cpa_te_hoog_binnen_band") && !/te hoog/.test(teHoog.stap.narrative) && /De kosten stegen/.test(teHoog.stap.narrative), JSON.stringify(teHoog.rapport.weg));
 check("C7 poort (8b) tegenvoorbeeld: een vraag of een ontkenning blijft", !cpaTeHoog("Is de CPA te hoog voor deze marge?") && !cpaTeHoog("De CPA is niet te hoog.") && cpaTeHoog("De kosten per conversie zijn veel te hoog, want de CTR daalde."));
-const duurD = diagnoseOrderwaarde(bouwFeitenblad(orders(20000)), { type: oType, metingRood: true });
-check("C7 tegenvoorbeeld: een CPA van 2.000 boven de band (1.500): oranje, 'hangt af van de werkelijke marge', geen verbod", duurD?.uitkomst === "oranje" && /werkelijke marge/.test(duurD.label) && !duurD.gevolgen.verboden.includes("geen_cpa_te_hoog_binnen_band"), duurD?.label);
-// De marge van de klant gaat voor de aanname: bij 50% is de bovengrens 2.500 en ligt 2.000 erbinnen.
-const margeBlad = bouwFeitenblad(orders(20000, { klantfeiten: [{ id: "m", clientId: "x", sleutel: "bruto", waarde: { soort: "marge", fractie: 0.5 }, bron: "klant", zekerheid: "hoog", geldigVanaf: "2026-01-01", geldigTot: null, toelichting: null }] }));
-const margeD = diagnoseOrderwaarde(margeBlad, { type: oType, metingRood: true });
-check("C7 (8b): een marge in de klantfeiten gaat voor de aanname (band 1.250 tot 2.500, CPA 2.000 binnen)",
-  JSON.stringify(band(margeBlad)) === JSON.stringify([1250, 2500, null, 50]) && margeD?.uitkomst === "groen" && margeD.zekerheid === "hoog", `${JSON.stringify(band(margeBlad))} ${margeD?.uitkomst}`);
+// Review C-d, punt 5: het oordeel moet over de CPA zelf gaan, en over die van het account.
+check("C7 poort (punt 5) tegenvoorbeelden: een oorzaak ('te veel budget', 'te hoge biedingen') is geen oordeel over de CPA",
+  !cpaTeHoog("De CPA stijgt doordat er te veel budget naar brede zoekwoorden gaat") && !cpaTeHoog("De kosten per conversie lopen op door te hoge biedingen")
+  && cpaTeHoog("Een te hoge CPA drukt de marge.") && cpaTeHoog("De CPA van het account ligt duidelijk te hoog."));
+const campagneZinnen = ["De CPA stijgt doordat er te veel budget naar brede zoekwoorden gaat.", "De kosten per conversie lopen op door te hoge biedingen.", "De CPA van Kappa BOF is met 2.400 te hoog."];
+const campagnePoort = pasDiagnosepoortToe(stap(campagneZinnen.join(" ")), oDs, ob);
+check("C7 poort (punt 5): binnen de band blijven die drie zinnen staan (de derde gaat over een campagne, de band over het account)",
+  !campagnePoort.rapport.weg.some((w) => w.regel === "cpa_te_hoog_binnen_band") && campagneZinnen.every((z) => campagnePoort.stap.narrative.includes(z.slice(0, 30))), JSON.stringify(campagnePoort.rapport.weg));
+const duurD = diagnoseOrderwaarde(bouwFeitenblad(orders(20000)), { type: oType, ...GROEN });
+check("C7 tegenvoorbeeld: een CPA van 2.000 boven de band (750): oranje, 'hangt af van de werkelijke marge', geen verbod", duurD?.uitkomst === "oranje" && /werkelijke marge/.test(duurD.label) && !duurD.gevolgen.verboden.includes("geen_cpa_te_hoog_binnen_band"), duurD?.label);
+// De marge van de klant gaat voor de aanname: bij 50% is de band 500 tot 1.250 en ligt 1.000 erbinnen (bij de aanname
+// van 30% lag hij erboven).
+const margeBlad = bouwFeitenblad(orders(10000, { klantfeiten: [{ id: "m", clientId: "x", sleutel: "bruto", waarde: { soort: "marge", fractie: 0.5 }, bron: "klant", zekerheid: "hoog", geldigVanaf: "2026-01-01", geldigTot: null, toelichting: null }] }));
+const margeD = diagnoseOrderwaarde(margeBlad, { type: oType, ...GROEN });
+check("C7 (8b): een marge in de klantfeiten gaat voor de aanname (band 500 tot 1.250, CPA 1.000 binnen)",
+  JSON.stringify(band(margeBlad)) === JSON.stringify([500, 1250, null, 50]) && margeD?.uitkomst === "groen" && margeD.zekerheid === "hoog", `${JSON.stringify(band(margeBlad))} ${margeD?.uitkomst}`);
 // Een doel van de klant gaat altijd voor: geen oordeel op de band, en geen verbod.
-const doelD = diagnoseOrderwaarde(bouwFeitenblad(orders(3000, { doelen: { cpa: 250 } })), { type: oType, metingRood: true });
+const doelD = diagnoseOrderwaarde(bouwFeitenblad(orders(3000, { doelen: { cpa: 250 } })), { type: oType, ...ROOD });
 check("C7 (8b): een CPA-doel van de klant gaat voor de band", doelD?.uitkomst === "groen" && /doel van de klant gaat voor/.test(doelD.label) && doelD.gevolgen.verboden.length === 0, doelD?.label);
 // Zonder productprijzen: de terugval op omzet per conversie, alleen bij een groene meting, en dat staat erbij.
 const zonder = bouwFeitenblad(orders(3000, { productLabels: lfProductPrijzen(LF_PRIJZEN.slice(0, DREMPELS.aovMinProducten - 1)) }));
-const terugGroen = diagnoseOrderwaarde(zonder, { type: oType, metingRood: false });
-const terugRood = diagnoseOrderwaarde(zonder, { type: oType, metingRood: true });
+const terugGroen = diagnoseOrderwaarde(zonder, { type: oType, ...GROEN });
+const terugRood = diagnoseOrderwaarde(zonder, { type: oType, ...ROOD });
+// Review C-d, punt 3: een meting die niet te beoordelen is (minder dan zes maanden), is niet groen: geen terugval.
+const terugOnbekend = diagnoseOrderwaarde(zonder, { type: oType, metingRood: false, metingGroen: false });
+check("C7 (punt 3): meting niet beoordeeld en geen productprijzen: geen AOV uit de omzet per conversie (niet beoordeeld)",
+  terugOnbekend?.uitkomst === "niet_beoordeeld" && bruikbareAov(zonder, false) === null && bruikbareAov(zonder, true)?.basis === BASIS_AOV_OMZET && !/meting groen is/.test(terugOnbekend.toelichting), `${terugOnbekend?.uitkomst} ${terugOnbekend?.toelichting}`);
+// Review C-d, punt 15: de band op de terugval staat onder een eigen basis, niet als de band op de productprijs.
+check("C7 (punt 15): de band op de omzet per conversie onder eigen bases ('alleen bij een groene meting'), nooit als de bruikbare band",
+  !zonder.feiten.some((f) => f.basis === BASIS_CPA_BAND_ONDER || f.basis === BASIS_CPA_BAND_BOVEN)
+  && zonder.feiten.some((f) => f.basis === BASIS_CPA_BAND_ONDER_TERUGVAL) && zonder.feiten.some((f) => f.basis === BASIS_CPA_BAND_BOVEN_TERUGVAL)
+  && !blad.feiten.some((f) => f.basis === BASIS_CPA_BAND_ONDER || f.basis === BASIS_CPA_BAND_BOVEN)
+  && /afgeleide CPA-bandbreedte/.test(terugGroen?.toelichting ?? ""), terugGroen?.toelichting);
 check("C7 (8b): minder dan vijf producten met een prijs: geen productprijs; terugval op omzet per conversie bij een groene meting, met de reden",
   !zonder.feiten.some((f) => f.basis === BASIS_AOV_PRODUCTPRIJS) && zonder.feiten.find((f) => f.basis === BASIS_AOV_OMZET)?.waarde === 5000
   && /Geen productprijzen: als terugval de omzet per conversie/.test(terugGroen?.toelichting ?? "") && /alleen bruikbaar omdat de meting groen is/.test(terugGroen?.toelichting ?? ""), terugGroen?.toelichting);
@@ -494,7 +526,7 @@ check("C7 (8b): dezelfde terugval bij een rode meting: niet beoordeeld", terugRo
 const oudOfGratis = bouwFeitenblad(orders(3000, { productLabels: [...lfProductPrijzen([9000, 9000, 9000], { maand: "2026-07" }), ...lfProductPrijzen([9000, 9000, 9000], { kosten: 0 }), ...lfProductPrijzen(LF_PRIJZEN)] }));
 check("C7 (8b): producten buiten de drie maanden of zonder kosten tellen niet", oudOfGratis.feiten.find((f) => f.basis === BASIS_AOV_PRODUCTPRIJS)?.waarde === 5000);
 check("C7 tegenvoorbeeld: een leadaccount zonder orders en zonder producten: geen diagnose",
-  diagnoseOrderwaarde(bouwFeitenblad({ ...orders(3000), productLabels: [], account: orders(3000).account.map((r) => ({ ...r, conversions_value: 0 })), campagnes: orders(3000).campagnes.map((r) => ({ ...r, conversions_value: 0 })) }), { type: { leads: true, orders: false, shopping: false }, metingRood: true }) === null);
+  diagnoseOrderwaarde(bouwFeitenblad({ ...orders(3000), productLabels: [], account: orders(3000).account.map((r) => ({ ...r, conversions_value: 0 })), campagnes: orders(3000).campagnes.map((r) => ({ ...r, conversions_value: 0 })) }), { type: { leads: true, orders: false, shopping: false }, ...ROOD }) === null);
 const lader = readFileSync("lib/analysis/maand-v3/bronnen-laden.ts", "utf8");
 check("C7 (8b): de route laadt het product-id en de prijs bij de productrijen (laadProductLabels)", /google_ads_product_performance"\)\.select\("[^"]*\bproduct_item_id\b[^"]*\bmc_price\b/.test(lader));
 check("C7 poort tegenvoorbeeld: een oordeel dat de orderwaarde al noemt, blijft", !cpaOordeelZonderOrderwaarde("De CPA van 434 is laag naast een orderwaarde van 5.100."));

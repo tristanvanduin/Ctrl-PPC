@@ -55,7 +55,7 @@ import type { CampagneStrategie } from "@/lib/analysis/actiepoort";
 import { diagnoseNaamTegenInhoud, diagnoseOrderwaarde, diagnoseOverlap, diagnoseRemarketing, diagnoseStructuur, diagnoseUitsluitingen } from "./detectoren-blok-c";
 import { conversieactieDeel, diagnoseProductdata, diagnoseSlimBieden, vraagVerkeerdIngesteld, type Conversieactie, type ProductdataStand } from "./detectoren-blok-c-data";
 import { klantfeitenVoorDiagnose, type Afspraak, type KlantfeitenVoorDiagnose } from "@/lib/memory/klantfeiten";
-import { afspraakVoor, zodraAfspraak } from "@/lib/analysis/actiepoort";
+import { afspraakVoor, uitgesteldeAfspraak, zodraAfspraak } from "@/lib/analysis/actiepoort";
 
 type Rij = Record<string, unknown>;
 type Concept = Omit<Diagnose, "id">;
@@ -327,7 +327,11 @@ export function diagnoseMeting(blad: FeitenBlad, type: AccounttypeUitslag | null
   const buitenWebsite = alleenOnline ? null : ctx.bedrijf?.showroom === true ? "telefoon, offerte, showroom of CRM" : "telefoon, offerte of CRM";
   // Klantfeiten (migratie 129): conversieacties die volgens de specialist of de klant op "verkeerd ingesteld"
   // staan. Dat geeft de API niet door; met het feit is het een BEVESTIGDE oorzaak, geen vraag meer.
-  const verkeerd = kf?.verkeerdIngesteld ?? [];
+  // Kent de sync de acties (migratie 127), dan alleen een actie die er staat en primair meetelt: een actie die niet
+  // meer bestaat of secundair is, maakt de kolom Conversies niet kapot (review C-d, punt 10).
+  const gesynct = ctx.conversieacties && ctx.conversieacties.length > 0 ? ctx.conversieacties : null;
+  const verkeerd = (kf?.verkeerdIngesteld ?? []).filter((x) => !gesynct
+    || gesynct.some((a) => a.naam.trim().toLowerCase() === x.actie.trim().toLowerCase() && a.actief && a.primair && a.inConversies !== false));
   const kfIds = [...new Set([...verkeerd.map((x) => x.id), ...(kf?.primair ?? []).map((x) => x.id), ...(kf?.enhancedConversions ? [kf.enhancedConversions.id] : []), ...(alleenOnline && kf?.verkoopkanalen ? [kf.verkoopkanalen.id] : [])])];
   // C6a (migratie 127): de acties bij naam als de sync ze heeft. Dan vraagt de analyse niet meer WELKE
   // acties primair staan, maar wat de API niet geeft: of een actie op "verkeerd ingesteld" staat (de
@@ -928,10 +932,11 @@ export function diagnosePmax(blad: FeitenBlad, type: AccounttypeUitslag | null, 
  * producttitels tot stand kwamen. De orderwaarde staat op het blad als de waarde per conversie een
  * orderwaarde is: een groene meting zonder leads.
  */
-export function vasteKlantvragen(blad: FeitenBlad, type: AccounttypeUitslag | null, ctx: Pick<DiagnoseContext, "bedrijf">, opts: { metingRood: boolean; structuurDiagnose: boolean }): string[] {
+export function vasteKlantvragen(blad: FeitenBlad, type: AccounttypeUitslag | null, ctx: Pick<DiagnoseContext, "bedrijf">, opts: { metingGroen: boolean; structuurDiagnose: boolean }): string[] {
   const b = ctx.bedrijf ?? {};
   const uit: string[] = [];
-  const orderwaardeOpBlad = !opts.metingRood && !type?.leads && blad.spreiding.some((s) => s.metriek === "aov");
+  // Alleen bij een groene meting is de waarde per conversie een orderwaarde (8b; review C-d, punt 3).
+  const orderwaardeOpBlad = opts.metingGroen && !type?.leads && blad.spreiding.some((s) => s.metriek === "aov");
   const orderwaarde = !!b.orderwaardeBekend || orderwaardeOpBlad;
   if (!b.margeBekend && !orderwaarde) uit.push("Wat is de gemiddelde orderwaarde, en welke brutomarge zit erop? Pas dan zijn de kosten per verkoop te beoordelen.");
   else if (!b.margeBekend) uit.push("Welke brutomarge zit er gemiddeld op een verkoop? Pas dan zijn de kosten per verkoop te beoordelen.");
@@ -971,9 +976,10 @@ export function pasAfsprakenToe(concepten: Concept[], afspraken: readonly Afspra
   for (const c of concepten) {
     c.gevolgen.kandidaatActies = c.gevolgen.kandidaatActies.flatMap((k) => {
       const a = afspraakVoor(k.ingreep, k.object, afspraken);
-      if (!a) return [k];
-      if (a.uitkomst === "weg") return [];
-      return [{ ...k, wanneer: zodraAfspraak(a.afspraak), conflicten: [...k.conflicten, a.reden] }];
+      if (a?.uitkomst === "weg") return [];
+      const u = uitgesteldeAfspraak(k.ingreep, k.object, afspraken);
+      if (!u) return [k];
+      return [{ ...k, wanneer: zodraAfspraak(u), conflicten: a ? [...k.conflicten, a.reden] : k.conflicten }];
     });
     // Een label dat een uitgestelde ingreep als "nu" brengt, krijgt de afspraak erbij (PMax: "zodra de meetfix").
     const a = afspraken.find((x) => x.soort === "uitgesteld" && c.detector === "pmax" && x.onderwerp && /performance\s+max|pmax/i.test(x.onderwerp));
@@ -1014,6 +1020,8 @@ export function stelDiagnoses(blad: FeitenBlad, ctx: DiagnoseContext): DiagnoseU
   const meting = diagnoseMeting(blad, at.type, { ...ctx, klantfeiten: kf }, seizoen.naPiek ? `nalopen nu; de primaire acties wijzigen ${wanneer}` : "deze maand",
     breuk.some((d) => d.uitkomst === "rood"));
   const metingRood = meting.uitkomst === "rood";
+  // Alleen een GROENE meting maakt de omzet per conversie tot orderwaarde (8b); niet_beoordeeld is niet groen.
+  const metingGroen = meting.uitkomst === "groen";
   const leads = !!at.type?.leads;
   const aanbod = diagnoseAanbod(blad, seizoen.naPiek ? `nalopen nu, ingrijpen ${wanneer}` : "deze maand");
   const wijzigingenConcept = diagnoseWijzigingen(blad, ctx.wijzigingen, wijzigingen, ctx.vandaag, nieuwePeriode, ctx.campagnesNaFocus ?? null);
@@ -1024,8 +1032,8 @@ export function stelDiagnoses(blad: FeitenBlad, ctx: DiagnoseContext): DiagnoseU
   // Blok C-b (detectoren-blok-c.ts): achteraan, zodat de ids van de bestaande diagnoses niet verschuiven.
   const piek = seizoen.concept.uitkomst === "oranje";
   const overlap = diagnoseOverlap(blad, { wanneer });
-  const remarketing = diagnoseRemarketing(blad, { strategieen: ctx.strategieen, metingRood, wanneer });
-  const orderwaarde = diagnoseOrderwaarde(blad, { type: at.type, metingRood });
+  const remarketing = diagnoseRemarketing(blad, { strategieen: ctx.strategieen, metingRood, metingGroen, wanneer });
+  const orderwaarde = diagnoseOrderwaarde(blad, { type: at.type, metingRood, metingGroen });
   const naam = diagnoseNaamTegenInhoud(blad);
   // Blok C-c (detectoren-blok-c-data.ts), ook achteraan: S-01 productdata en de feed, slim bieden.
   const productdata = diagnoseProductdata(blad, at.type, ctx.productdata, { metingRood, wanneer });
@@ -1070,7 +1078,7 @@ export function stelDiagnoses(blad: FeitenBlad, ctx: DiagnoseContext): DiagnoseU
     concepten.push(diagnoseAfspraken(kf.afspraken));
   }
   const diagnoses = concepten.map((c, i): Diagnose => ({ id: `D${i + 1}`, ...c }));
-  const klantvragen = vasteKlantvragen(blad, at.type, ctx, { metingRood, structuurDiagnose: diagnoses.some((d) => d.detector === "structuur" && (d.uitkomst === "rood" || d.uitkomst === "oranje")) });
+  const klantvragen = vasteKlantvragen(blad, at.type, ctx, { metingGroen, structuurDiagnose: diagnoses.some((d) => d.detector === "structuur" && (d.uitkomst === "rood" || d.uitkomst === "oranje")) });
   return { diagnoses, periodes, wijzigingen, accounttype: at.type, klantvragen };
 }
 

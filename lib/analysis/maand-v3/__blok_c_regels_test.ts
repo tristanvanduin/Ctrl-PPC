@@ -299,17 +299,17 @@ check("C9: de herkomst van de titels (Shopping draait)", vragen.some((q) => /pro
 check("C9 tegenvoorbeeld: vijf campagnes: geen structuurvraag", !vragen.some((q) => /verdeeld/.test(q)));
 check("C9: de A-16-vraag vraagt geen marge meer (dubbel)", !D.some((d) => d.regel === "A-16" && d.gevolgen.vragen.some((q) => /marge/.test(q))));
 const at: AccounttypeUitslag = { leads: false, orders: true, shopping: false, pmax: false, gemengd: false };
-check("C9: met een structuurdiagnose de vraag waarom deze structuur", vasteKlantvragen(blad, at, {}, { metingRood: true, structuurDiagnose: true }).some((q) => /verdeeld/.test(q)));
-check("C9: groene meting zonder leads: de orderwaarde staat op het blad, alleen de marge", vasteKlantvragen(blad, at, {}, { metingRood: false, structuurDiagnose: false })[0] === "Welke brutomarge zit er gemiddeld op een verkoop? Pas dan zijn de kosten per verkoop te beoordelen.");
-check("C9 tegenvoorbeeld: alles bekend: geen vaste vragen", vasteKlantvragen(blad, { ...at, shopping: true }, { bedrijf: { margeBekend: true, orderwaardeBekend: true, verkoopkanalenBekend: true, structuurToegelicht: true, titelsToegelicht: true } }, { metingRood: true, structuurDiagnose: true }).length === 0);
-check("C9 tegenvoorbeeld: zonder Shopping of PMax geen titelvraag", !vasteKlantvragen(blad, at, {}, { metingRood: true, structuurDiagnose: false }).some((q) => /titels/.test(q)));
+check("C9: met een structuurdiagnose de vraag waarom deze structuur", vasteKlantvragen(blad, at, {}, { metingGroen: false, structuurDiagnose: true }).some((q) => /verdeeld/.test(q)));
+check("C9: groene meting zonder leads: de orderwaarde staat op het blad, alleen de marge", vasteKlantvragen(blad, at, {}, { metingGroen: true, structuurDiagnose: false })[0] === "Welke brutomarge zit er gemiddeld op een verkoop? Pas dan zijn de kosten per verkoop te beoordelen.");
+check("C9 tegenvoorbeeld: alles bekend: geen vaste vragen", vasteKlantvragen(blad, { ...at, shopping: true }, { bedrijf: { margeBekend: true, orderwaardeBekend: true, verkoopkanalenBekend: true, structuurToegelicht: true, titelsToegelicht: true } }, { metingGroen: false, structuurDiagnose: true }).length === 0);
+check("C9 tegenvoorbeeld: zonder Shopping of PMax geen titelvraag", !vasteKlantvragen(blad, at, {}, { metingGroen: false, structuurDiagnose: false }).some((q) => /titels/.test(q)));
 // Acht campagnes met kosten: de structuurvraag zonder structuurdiagnose.
 const acht: FeitenInvoer = {
   focusMaand: "2026-11", valuta: "USD",
   account: [{ month: "2026-11-01", cost: 800, conversions: 16, conversions_value: 1600, clicks: 80, impressions: 800 }],
   campagnes: Array.from({ length: 8 }, (_, i) => ({ month: "2026-11-01", campaign_name: `Campagne ${i + 1}`, campaign_type: "SEARCH", cost: 100, conversions: 2, conversions_value: 200, clicks: 10, impressions: 100 })),
 };
-check("C9: acht campagnes met kosten: de vraag waarom deze structuur", vasteKlantvragen(bouwFeitenblad(acht), at, {}, { metingRood: false, structuurDiagnose: false }).some((q) => /verdeeld/.test(q)));
+check("C9: acht campagnes met kosten: de vraag waarom deze structuur", vasteKlantvragen(bouwFeitenblad(acht), at, {}, { metingGroen: true, structuurDiagnose: false }).some((q) => /verdeeld/.test(q)));
 // Review C-a, punt 9: hooguit zes, de doelvraag altijd zolang er geen doel is, marge en kanalen vóór de rest.
 const lfVragen = kiesVragen(D, vragen);
 check(`C9: hooguit ${MAX_VRAGEN} vragen`, MAX_VRAGEN === 6 && lfVragen.vragen.length <= MAX_VRAGEN, String(lfVragen.vragen.length));

@@ -165,7 +165,8 @@ export const MU_BOF = "Search Mu [BOF] High Conv.";
 export const SHOP_KAPPA = "Shopping | Kappa";
 export const SHOP_LAMBDA = "Shopping | Lambda";
 export const SHOP_MU = "Shopping | Mu";
-export const REMARKETING = "Remarketing Nu";
+// Met "#2" zoals de echte naam: een "#" tussen werkwoord en partikel ontsnapte aan de afspraakpoort (review C-d, punt 2).
+export const REMARKETING = "Remarketing Nu #2";
 export const CATCHES = ["Shopping | Kappa | Catch non-brand", "Shopping | Lambda | Catch non-brand", "Shopping | Mu | Catch non-brand"];
 
 /** Naam, type, biedstrategie, conversies over juli t/m november, kosten per maand (en in november, als die afwijkt). */

@@ -421,46 +421,97 @@ function verwijdert(deel: string, ook?: RegExp): boolean {
 // ── Afspraken met de klant (klantfeiten, migratie 129) ─────────────────────
 
 // Per ingreep de werkwoorden die hem in een handeling herkennen. Bevestigd en per zinsnede (bevestigdeMatch):
-// "Remarketing Nu niet pauzeren" of "laat Remarketing Nu staan" breekt de afspraak niet.
+// "Remarketing Nu niet pauzeren" of "laat Remarketing Nu staan" breekt de afspraak niet. Tussen werkwoord en partikel
+// staat elk woord (\S+), ook "#2" van een campagnenaam: met \w+ ontsnapte "Zet Remarketing Nu #2 uit" (review C-d, punt 2).
+// "Beperk" alleen met budget of bestedingen ("beperk de doelgroep tot ..." schaalt niets af), en "stop" alleen als
+// werkwoord ("stopwoorden" is geen ingreep) (review C-d, punt 13).
 const AFSPRAAK_INGREEP: Record<AfspraakIngreep, RegExp> = {
-  pauzeren: /\bpauzeer\w*|\bpauzeren\b|\bop\s+pauze\b|\bzet\s+(?:\w+\s+){0,5}uit\b|\buit\s*(?:te\s+)?zetten\b|\bstop\w*\b|\bpause\b/i,
-  afschalen: /\bafschal\w*|\bschaal\s+(?:\w+\s+){0,4}af\b|\bverlaag\w*\s+(?:\w+\s+){0,5}(?:budget|dagbudget|bod|biedingen|bestedingen)\b|\b(?:dag)?budget\s+(?:\w+\s+){0,4}(?:verlagen|verlaagd|omlaag|halveren|terugbrengen)\b|\bminder\s+budget\b|\bterugschroe\w*|\bschroef\s+(?:\w+\s+){0,4}terug\b|\bbeperk\w*|\bscale\s+down\b/i,
+  pauzeren: /\bpauzeer\w*|\bpauzeren\b|\bop\s+pauze\b|\bzet\s+(?:\S+\s+){0,5}uit\b|\buit\s*(?:te\s+)?zetten\b|\bstop(?:pen|t|zet\w*)?\b|\bpause\b/i,
+  afschalen: /\bafschal\w*|\bschaal\s+(?:\S+\s+){0,4}af\b|\bverlaag\w*\s+(?:\S+\s+){0,5}(?:budget|dagbudget|bod|biedingen|bestedingen)\b|\b(?:dag)?budget\s+(?:\S+\s+){0,4}(?:verlagen|verlaagd|omlaag|halveren|terugbrengen)\b|\bminder\s+budget\b|\bterugschroe\w*|\bschroef\s+(?:\S+\s+){0,4}terug\b|\bbeperk\w*\s+(?:\S+\s+){0,3}(?:dag)?(?:budget|bestedingen)\b|\b(?:dag)?budget\s+(?:\S+\s+){0,3}beperk\w*|\bscale\s+down\b/i,
   verwijderen: VERWIJDER,
   samenvoegen: SAMENVOEGEN,
   starten: START,
-  opschalen: /\bopschal\w*|\bschaal\s+(?:\w+\s+){0,4}op\b|\bverhoog\w*\s+(?:\w+\s+){0,5}(?:dag)?budget\b|\bmeer\s+budget\b|\bscale\s+up\b/i,
-  wijzigen: /\bwijzig\w*|\baanpass\w*|\bpas\s+(?:\w+\s+){0,5}aan\b/i,
+  opschalen: /\bopschal\w*|\bschaal\s+(?:\S+\s+){0,4}op\b|\bverhoog\w*\s+(?:\S+\s+){0,5}(?:dag)?budget\b|\bmeer\s+budget\b|\bscale\s+up\b/i,
+  wijzigen: /\bwijzig\w*|\baanpass\w*|\bpas\s+(?:\S+\s+){0,5}aan\b/i,
 };
-const ZODRA = /\bzodra\b/i;
+// Budget dat van de campagne WEG gaat (afschalen): "verschuif 30% van het budget van X naar Y", "haal budget weg bij X",
+// "zet het budget van X elders in". De richting telt: "van X naar Y" schaalt X af, "van Y naar X" niet.
+const VERSCHUIF = /\b(?:verschuif\w*|verschuiven|verplaats\w*|herverdeel\w*|herverdelen|heralloc\w*|hevel\w*|haal)\b/i;
+const BUDGETWOORD = /\b(?:dag)?budget\w*|\bbestedingen\b|\bspend\b/i;
+const ELDERS = /\belders\b|\bandere\s+campagnes?\b/i;
 const INGREEP_NL: Record<AfspraakIngreep, string> = { pauzeren: "pauzeren", afschalen: "afschalen", verwijderen: "verwijderen", samenvoegen: "samenvoegen", starten: "starten", opschalen: "opschalen", wijzigen: "wijzigen" };
+const esc = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** De campagnenaam als geheel: "Remarketing Nu #2" raakt "Remarketing Nu #20" en "Remarketing Nu" niet. */
+const naamRe = (naam: string) => new RegExp(`(?<![\\p{L}\\p{N}])${esc(naam.trim())}(?![\\p{L}\\p{N}])`, "iu");
 
-/** Gaat deze tekst (of het object) over het onderwerp van de afspraak: de campagne bij naam, of het onderwerp (PMax). */
-function raaktAfspraak(a: Afspraak, tekst: string, object: string | null | undefined): boolean {
-  const t = `${object ?? ""} ${tekst}`.toLowerCase();
-  // De campagne bij naam, als geheel: "Remarketing Nu #2" raakt "Remarketing Nu #20" en "Remarketing Nu" niet.
-  if (a.campagne) return new RegExp(`(?<![\\p{L}\\p{N}])${a.campagne.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "u").test(t);
+/** Gaat er in deze zinsnede budget weg BIJ deze campagne (zij is de bron, niet het doel)? */
+export function budgetWegBij(deel: string, campagne: string): boolean {
+  if (!BUDGETWOORD.test(deel) || /\b(?:niet|geen|nooit)\b/i.test(deel)) return false;
+  const bron = new RegExp(`\\b(?:van|bij|uit)\\s+(?:(?!(?:naar|op|in|bij)\\b)\\S+\\s+){0,3}?${naamRe(campagne).source}`, "iu");
+  return bron.test(deel) && (VERSCHUIF.test(deel) || ELDERS.test(deel));
+}
+
+/** Noemt deze tekst het onderwerp van de afspraak: de campagne bij naam, of het onderwerp (PMax)? */
+function noemt(a: Afspraak, t: string): boolean {
+  if (a.campagne) return naamRe(a.campagne).test(t);
   const onderwerp = (a.onderwerp ?? "").toLowerCase();
   if (!onderwerp) return false;
-  return t.includes(onderwerp) || (PMAX.test(onderwerp) && PMAX.test(t));
+  return t.toLowerCase().includes(onderwerp) || (PMAX.test(onderwerp) && PMAX.test(t));
+}
+
+/**
+ * De ingreep van de afspraak die deze handeling uitvoert, of null. Het werkwoord en de campagne horen bij ELKAAR: in
+ * dezelfde zinsnede, of de campagne is het object van de actie. "Verlaag het budget van Search Generiek en laat
+ * Remarketing Nu #2 ongemoeid" verlaagt niets aan Remarketing Nu #2 (review C-d, punt 1).
+ */
+function geraakteIngreep(a: Afspraak, tekst: string, object: string | null | undefined): AfspraakIngreep | null {
+  const opObject = !!object && noemt(a, object);
+  for (const deel of zinsnedes(tekst)) {
+    if (!opObject && !noemt(a, deel)) continue;
+    const i = a.ingrepen.find((x) => bevestigdeMatch(AFSPRAAK_INGREEP[x], deel) >= 0 || (x === "afschalen" && !!a.campagne && budgetWegBij(deel, a.campagne)));
+    if (i) return i;
+  }
+  return null;
+}
+
+// Woorden die in elke voorwaarde kunnen staan en dus niets zeggen over WELKE voorwaarde het is.
+const VOORWAARDE_LOS = new Set(["klaar", "staat", "staan", "gereed", "heeft", "hebben", "wordt", "worden", "zijn", "eerst", "nieuwe"]);
+/**
+ * Noemt de handeling de voorwaarde van DEZE afspraak ("zodra de meetfix klaar is", "na de meetfix")? Een andere
+ * voorwaarde ("zodra de feed klaar is") is niet de afspraak (review C-d, punt 7). De kern van de voorwaarde (de
+ * woorden van vier letters of meer zonder de losse) moet erin staan, met een woord van voorwaarde (MET_VOORWAARDE).
+ */
+function voorwaardeGenoemd(a: Afspraak, tekst: string): boolean {
+  if (!a.voorwaarde || !MET_VOORWAARDE.test(tekst)) return false;
+  const t = tekst.toLowerCase();
+  const kern = (a.voorwaarde.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter((w) => w.length >= 4 && !VOORWAARDE_LOS.has(w));
+  return kern.length > 0 ? kern.every((w) => new RegExp(`(?<![\\p{L}\\p{N}])${esc(w)}`, "u").test(t)) : t.includes(a.voorwaarde.toLowerCase());
 }
 
 /**
  * Breekt deze handeling een afspraak met de klant? "weg" bij een verboden ingreep op de campagne van de afspraak
  * (pauzeren of afschalen van een remarketingcampagne die moet blijven staan), "zodra" bij een uitgestelde ingreep
- * die niet met "zodra ..." komt (Performance Max pas na de meetfix). Null: geen afspraak geraakt.
+ * die niet de voorwaarde van de afspraak noemt (Performance Max pas na de meetfix). Null: geen afspraak geraakt.
  */
 export function afspraakVoor(tekst: string, object: string | null | undefined, afspraken: readonly Afspraak[] | null | undefined): { afspraak: Afspraak; uitkomst: "weg" | "zodra"; reden: string } | null {
   for (const a of afspraken ?? []) {
-    if (!raaktAfspraak(a, tekst, object)) continue;
-    const ingreep = a.ingrepen.find((i) => zinsnedes(tekst).some((d) => bevestigdeMatch(AFSPRAAK_INGREEP[i], d) >= 0));
+    const ingreep = geraakteIngreep(a, tekst, object);
     if (!ingreep) continue;
     if (a.soort === "verboden") {
       return { afspraak: a, uitkomst: "weg", reden: `Afspraak met de klant (klantfeit): "${a.campagne}" niet ${INGREEP_NL[ingreep]}${a.voorwaarde ? ` tot ${a.voorwaarde}` : ""}.` };
     }
-    if (ZODRA.test(tekst)) continue;
+    if (voorwaardeGenoemd(a, tekst)) continue;
     return { afspraak: a, uitkomst: "zodra", reden: `Afspraak met de klant (klantfeit): ${a.onderwerp ?? a.campagne} ${INGREEP_NL[ingreep]} pas zodra ${a.voorwaarde}.` };
   }
   return null;
+}
+
+/**
+ * De uitgestelde afspraak die deze handeling uitvoert, ook als ze de voorwaarde al noemt: het "wanneer" in het format
+ * is dan altijd die van de afspraak, nooit een voorwaarde die het model zelf koos (review C-d, punt 7).
+ */
+export function uitgesteldeAfspraak(tekst: string, object: string | null | undefined, afspraken: readonly Afspraak[] | null | undefined): Afspraak | null {
+  return (afspraken ?? []).find((a) => a.soort === "uitgesteld" && geraakteIngreep(a, tekst, object) !== null) ?? null;
 }
 
 /** De "wanneer" van een uitgestelde ingreep: alleen zodra de voorwaarde van de afspraak vervuld is. */

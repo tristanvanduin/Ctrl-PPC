@@ -40,7 +40,7 @@ import { themaWoorden } from "@/lib/second-opinion/zoektermen";
 import { opsomming } from "@/lib/util/tekst";
 import { maandPlus } from "@/lib/eval/cijfercontrole";
 import {
-  BASIS_AOV_OMZET, BASIS_AOV_PRODUCTEN, BASIS_AOV_PRODUCTPRIJS, BASIS_CPA_BAND_BOVEN, BASIS_CPA_BAND_ONDER, BASIS_DOELGROEP_AANDEEL, BASIS_MARGE_AANNAME,
+  BASIS_AOV_OMZET, BASIS_AOV_PRODUCTEN, BASIS_AOV_PRODUCTPRIJS, BASIS_CPA_BAND_BOVEN, BASIS_CPA_BAND_BOVEN_TERUGVAL, BASIS_CPA_BAND_ONDER, BASIS_CPA_BAND_ONDER_TERUGVAL, BASIS_DOELGROEP_AANDEEL, BASIS_MARGE_AANNAME,
   BASIS_MARGE_KLANT, BASIS_OVERLAP, BASIS_OVERLAP_TERMEN, BASIS_STRUCTUUR,
   BASIS_UITSL_CONFLICT, BASIS_UITSL_DUBBEL, BASIS_UITSL_KOPPELINGEN, BASIS_UITSL_LIJSTEN, BASIS_UITSL_LOS, BASIS_UITSL_LOS_AANDEEL,
   BASIS_UITSL_UNIEK_LIJST, basisUitslLosMatch, structuurVenster,
@@ -460,7 +460,7 @@ export const REMARKETING_VRAAG_RLSA = "Staan er remarketinglijsten op de Search-
  * pauzeren is nooit de enige remarketingactie (het format voegt de opbouw dan toe). Null zonder
  * remarketingcampagne met doelgroepcijfers.
  */
-export function diagnoseRemarketing(blad: FeitenBlad, opts: { strategieen: readonly CampagneStrategie[] | null | undefined; metingRood: boolean; wanneer: string }): Concept | null {
+export function diagnoseRemarketing(blad: FeitenBlad, opts: { strategieen: readonly CampagneStrategie[] | null | undefined; metingRood: boolean; metingGroen: boolean; wanneer: string }): Concept | null {
   const focus = blad.focusMaand;
   const isRemarketing = (naam: string) => REMARKETING_NAAM.test(naam) || /^(?:DEMAND_GEN|DISPLAY)$/.test(typeVan(blad, opts.strategieen, naam));
   const aandelen = blad.feiten.filter((f) => f.basis === BASIS_DOELGROEP_AANDEEL && f.niveau === "doelgroep" && f.periode === focus && f.campagne && isRemarketing(f.campagne));
@@ -482,7 +482,7 @@ export function diagnoseRemarketing(blad: FeitenBlad, opts: { strategieen: reado
   });
   const smal = perCampagne.filter((p) => p.breed.length > 0 || p.zonderBereik.length > 0);
   // De gemiddelde productprijs (8b), of de omzet per conversie alleen bij een groene meting.
-  const orderwaarde = bruikbareAov(blad, opts.metingRood);
+  const orderwaarde = bruikbareAov(blad, opts.metingGroen);
   const duur = !!orderwaarde && orderwaarde.waarde >= DREMPELS.remarketingDureOrderwaarde;
   const searchZonderDoelgroep = [...(blad.campagneTypes ?? new Map<string, string>()).entries()].some(([naam, type]) => type.toUpperCase() === "SEARCH"
     && !blad.feiten.some((f) => f.niveau === "doelgroep" && f.campagne === naam));
@@ -606,14 +606,29 @@ export function diagnoseUitsluitingen(blad: FeitenBlad, opts: { wanneer: string 
 
 export const ORDERWAARDE_VRAAG_LEADS = "Hoeveel leads (telefoontjes, offertes, formulieren) worden gemiddeld één order?";
 
-/** De AOV die de diagnose mag gebruiken: de productprijs, of de omzet per conversie alleen bij een groene meting (8b). */
-export function bruikbareAov(blad: FeitenBlad, metingRood: boolean): BladFeit | null {
-  return accountFeit(blad, BASIS_AOV_PRODUCTPRIJS) ?? (metingRood ? null : accountFeit(blad, BASIS_AOV_OMZET));
+/**
+ * De AOV die de diagnose mag gebruiken: de productprijs, of de omzet per conversie alleen bij een GROENE meting (8b).
+ * Niet bij een rode, en ook niet bij een meting die niet te beoordelen is (review C-d, punt 3).
+ */
+export function bruikbareAov(blad: FeitenBlad, metingGroen: boolean): BladFeit | null {
+  return accountFeit(blad, BASIS_AOV_PRODUCTPRIJS) ?? (metingGroen ? accountFeit(blad, BASIS_AOV_OMZET) : null);
+}
+
+/** De band die bij die AOV hoort: op de productprijs, of (de terugval) onder de eigen bases van de terugval. */
+export function bandBij(blad: FeitenBlad, aov: BladFeit | null): { onder: BladFeit | null; boven: BladFeit | null } {
+  if (!aov) return { onder: null, boven: null };
+  const product = aov.basis === BASIS_AOV_PRODUCTPRIJS;
+  return {
+    onder: accountFeit(blad, product ? BASIS_CPA_BAND_ONDER : BASIS_CPA_BAND_ONDER_TERUGVAL),
+    boven: accountFeit(blad, product ? BASIS_CPA_BAND_BOVEN : BASIS_CPA_BAND_BOVEN_TERUGVAL),
+  };
 }
 
 export interface OrderwaardeOpties {
   type: { leads: boolean; orders: boolean; shopping: boolean } | null;
   metingRood: boolean;
+  /** De meting is groen: alleen dan telt de terugval (omzet per conversie) als orderwaarde (8b). */
+  metingGroen: boolean;
 }
 
 /**
@@ -624,7 +639,9 @@ export interface OrderwaardeOpties {
  *   - een doel van de klant gaat altijd voor: dan geen oordeel op de band. Het staat als BASIS_DOEL-feit op het
  *     blad, uit client_targets of (als die er geen heeft) uit de klantfeiten (feitenblad.ts);
  *   - telt de kolom ook leads (A-03), dan geen oordeel per order en de vraag naar leads per order;
+ *   - bij een rode meting geen oordeel tegen de band: de CPA komt uit de kapotte kolom Conversies (oranje, geen verbod);
  *   - een CPA binnen of onder de band is nooit "te hoog" (verbod geen_cpa_te_hoog_binnen_band, de diagnosepoort);
+ *     onder de band heeft een eigen label;
  *   - boven de band: oranje, "of dat rendeert hangt af van de werkelijke marge", nooit "te hoog" als feit.
  * De band is afgeleid, nooit een doel van de klant (A-16). Null als het account geen orders en geen producten kent.
  */
@@ -632,25 +649,27 @@ export function diagnoseOrderwaarde(blad: FeitenBlad, opts: OrderwaardeOpties): 
   const { type } = opts;
   const product = accountFeit(blad, BASIS_AOV_PRODUCTPRIJS);
   const omzet = accountFeit(blad, BASIS_AOV_OMZET);
-  const aov = bruikbareAov(blad, opts.metingRood);
+  const aov = bruikbareAov(blad, opts.metingGroen);
   if (!aov) {
     if (!(type?.orders || type?.shopping || product || omzet)) return null;
     return nietBeoordeeld("orderwaarde", "R7", "gemiddelde orderwaarde niet te bepalen",
-      omzet && opts.metingRood
-        ? "Geen productprijzen op het blad, en de omzet per conversie is bij een rode meting geen orderwaarde (8b): de CPA-bandbreedte is niet af te leiden. De vraag naar de orderwaarde en de marge staat bij de vragen."
+      omzet
+        ? `Geen productprijzen op het blad, en de omzet per conversie is ${opts.metingRood ? "bij een rode meting" : "zonder groene meting"} geen orderwaarde (8b): de CPA-bandbreedte is niet af te leiden. De vraag naar de orderwaarde en de marge staat bij de vragen.`
         : "Geen productprijzen en geen omzet per conversie: de CPA-bandbreedte is niet af te leiden. De vraag naar de orderwaarde en de marge staat bij de vragen.");
   }
   const producten = accountFeit(blad, BASIS_AOV_PRODUCTEN);
   const margeKlant = accountFeit(blad, BASIS_MARGE_KLANT);
   const marge = margeKlant ?? accountFeit(blad, BASIS_MARGE_AANNAME);
-  const onder = accountFeit(blad, BASIS_CPA_BAND_ONDER);
-  const boven = accountFeit(blad, BASIS_CPA_BAND_BOVEN);
+  const { onder, boven } = bandBij(blad, aov);
   const cpaVan = (periode: string) => blad.feiten.find((f) => f.niveau === "account" && f.metriek === "cpa" && f.relatie === "waarde" && f.periode === periode && (!f.basis || f.basis === "som van 12 maanden")) ?? null;
   const twaalf = `${maandPlus(blad.focusMaand, -11)}..${blad.focusMaand}`;
   const cpa = cpaVan(twaalf) ?? cpaVan(blad.focusMaand);
   const doel = blad.feiten.find((f) => f.niveau === "account" && f.basis === BASIS_DOEL && f.relatie === "waarde" && (f.metriek === "cpa" || f.metriek === "roas")) ?? null;
   const leads = !!type?.leads;
-  const binnen = !!cpa && !!boven && cpa.waarde <= boven.waarde;
+  // Bij een rode meting telt de kolom Conversies niet: de CPA daaruit gaat niet tegen de band (review C-d, punt 4).
+  const kapot = opts.metingRood;
+  const binnen = !kapot && !!cpa && !!boven && cpa.waarde <= boven.waarde;
+  const eronder = binnen && !!onder && cpa!.waarde < onder.waarde;
   const bron = aov === product
     ? `Gemiddelde productprijs ${v(aov)}${producten ? ` (${v(producten)})` : ""}`
     : `Geen productprijzen: als terugval de omzet per conversie ${v(aov)}, alleen bruikbaar omdat de meting groen is`;
@@ -668,24 +687,32 @@ export function diagnoseOrderwaarde(blad: FeitenBlad, opts: OrderwaardeOpties): 
     uitkomst = "oranje";
     label = "kosten per conversie naast de gemiddelde productprijs: aannemelijk als de conversie een order is, maar de kolom Conversies telt ook leads";
     oordeel = "De kolom Conversies telt ook leads (A-03): per order liggen de kosten hoger, per lead lager. Eerst de leads per order; dan pas een oordeel tegen de band.";
+  } else if (kapot) {
+    uitkomst = "oranje";
+    label = "gemiddelde productprijs en afgeleide CPA-bandbreedte bekend; de kosten per conversie volgen de kapotte meting: geen oordeel tegen de band";
+    oordeel = "De meting is rood: de kolom Conversies telt niet wat hij moet tellen, dus de CPA daaruit gaat niet tegen de band. Eerst de meting; dan pas een oordeel.";
   } else if (!cpa || !boven) {
     uitkomst = "groen";
     label = "gemiddelde productprijs bekend, de kosten per conversie niet te berekenen";
     oordeel = "Zonder kosten per conversie geen oordeel tegen de band.";
+  } else if (eronder) {
+    uitkomst = "groen";
+    label = "kosten per order onder de afgeleide CPA-bandbreedte: ruim binnen wat de orderwaarde toelaat";
+    oordeel = "Onder de afgeleide band is de CPA nooit \"te hoog\"; de band is geen doel.";
   } else if (binnen) {
     uitkomst = "groen";
     label = "kosten per order binnen de afgeleide CPA-bandbreedte: niet te hoog";
-    oordeel = "Binnen of onder de afgeleide band is de CPA nooit \"te hoog\"; de band is geen doel.";
+    oordeel = "Binnen de afgeleide band is de CPA nooit \"te hoog\"; de band is geen doel.";
   } else {
     uitkomst = "oranje";
     label = "kosten per order boven de afgeleide CPA-bandbreedte: of dat rendeert, hangt af van de werkelijke marge en herhaalaankopen";
-    oordeel = `Boven de band is er bij ${margeKlant ? "de opgegeven" : "de aangenomen"} marge geen winst op de eerste order; dat is een vraag over de marge, geen vaststaand "te hoog".`;
+    oordeel = `Boven de band blijft er bij ${margeKlant ? "de opgegeven" : "de aangenomen"} marge weinig of geen winst op de eerste order over; dat is een vraag over de marge, geen vaststaand "te hoog".`;
   }
-  const toelichting = `${bron}${band ? `; ${band}` : ""}${cpa ? `; kosten per conversie ${v(cpa)}` : ""}. ${oordeel}`;
+  const toelichting = `${bron}${band ? `; ${band}` : ""}${cpa ? `; kosten per conversie ${v(cpa)}${kapot ? " (uit de kolom Conversies, bij een rode meting)" : ""}` : ""}. ${oordeel}`;
   const verboden: Concept["gevolgen"]["verboden"] = !heeftDoel && !leads && binnen ? ["geen_cpa_te_hoog_binnen_band"] : [];
   return {
     regel: "R7", detector: "orderwaarde", uitkomst, label, toelichting,
-    bewijs: ids(aov, producten, marge, onder, boven, cpa, doel), zekerheid: leads ? "laag" : aov === product && margeKlant ? "hoog" : "middel",
+    bewijs: ids(aov, producten, marge, onder, boven, cpa, doel), zekerheid: leads || kapot ? "laag" : aov === product && margeKlant ? "hoog" : "middel",
     gevolgen: { ...geenGevolgen(), verboden, verplicht: ["cpa_naast_orderwaarde"], vragen: leads && !heeftDoel ? [ORDERWAARDE_VRAAG_LEADS] : [] },
   };
 }

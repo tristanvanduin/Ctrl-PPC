@@ -15,7 +15,7 @@
 
 import { bouwFeitenblad, type FeitenInvoer } from "./feitenblad";
 import { koppelDiagnoses, stelDiagnoses } from "./diagnose";
-import { conversieactiesUitRijen, FEEDVRAAG_ATTRIBUTEN, FEEDVRAAG_BUITEN } from "./detectoren-blok-c-data";
+import { conversieactiesUitRijen, FEEDVRAAG_ATTRIBUTEN, FEEDVRAAG_BUITEN, vraagOverstapHaalbaar, vraagSlimHaalbaar } from "./detectoren-blok-c-data";
 import { BASIS_AOV_PRODUCTPRIJS, BASIS_UITSL_KOPPELINGEN, BASIS_UITSL_LOS, basisUitslLosMatch } from "./diagnose-feiten";
 import { UITSLUITINGEN_OBJECT, ORDERWAARDE_VRAAG_LEADS } from "./detectoren-blok-c";
 import { hoofddiagnoses, kiesActies, NIET_DOEN_KOP, nietDoenRegels, renderKlantFormat, speeltRegels, HOOFD_DETECTOREN } from "./format";
@@ -283,15 +283,18 @@ check("T00", "de vorm is consistent (campagnes = account)", blad.inconsistenties
   check("8b", "de vorm: meerdere campagnes onder de lat, versnipperd (rood)", s8?.uitkomst === "rood" && onderDeLat.size >= 2, JSON.stringify(s8?.campagnes));
   check("8b", "elke bundel (samenvoegactie) heeft minstens twee campagnes onder de lat",
     (s8?.gevolgen.kandidaatActies ?? []).every((k) => k.object.split(" + ").filter((n) => onderDeLat.has(n)).length >= 2), JSON.stringify(s8?.gevolgen.kandidaatActies.map((k) => k.object)));
-  check("8b", "structuur en bieden leggen dezelfde campagnes tegen dezelfde lat", JSON.stringify([...onderDeLat].sort()) === JSON.stringify([...(b8?.campagnes ?? [])].sort()));
+  // Performance Max staat in de biedendiagnose apart (hij biedt altijd slim); de structuurdiagnose laat hem buiten (B-06).
+  const geenPmax = (namen: readonly string[]) => namen.filter((n) => strategieen.find((x) => x.naam === n)?.type.toUpperCase() !== "PERFORMANCE_MAX");
+  check("8b", "structuur en bieden leggen dezelfde campagnes tegen dezelfde lat (PMax apart)", JSON.stringify([...onderDeLat].sort()) === JSON.stringify(geenPmax(b8?.campagnes ?? []).sort()));
   check("8b", "met een bundel noemt de biedendiagnose het bundelen", /bundelen, B-06/.test(b8?.toelichting ?? ""), b8?.toelichting);
   // Eén campagne onder de lat, naast sterke van hetzelfde merk en dezelfde strategie: geen versnippering, geen
   // samenvoegen, wel kritisch op slim bieden.
-  const een8 = lfBlokCInvoer({ conversieactieMaanden: REEKS, uitsluitingen: null }, { campagnes: [
+  const een8Campagnes = [
     { naam: KAPPA_TOF, type: "SEARCH", strategie: "MANUAL_CPC", conv5: 200, kosten: 7410 },
     { naam: KAPPA_BOF, type: "SEARCH", strategie: "MANUAL_CPC", conv5: 20, kosten: 5407 },
     { naam: LAMBDA_TOF, type: "SEARCH", strategie: "MANUAL_CPC", conv5: 300, kosten: 4741 },
-  ] });
+  ];
+  const een8 = lfBlokCInvoer({ conversieactieMaanden: REEKS, uitsluitingen: null }, { campagnes: een8Campagnes });
   const eb = bouwFeitenblad(een8);
   const eu = stelDiagnoses(eb, ctx());
   koppelDiagnoses(eb, eu);
@@ -310,6 +313,33 @@ check("T00", "de vorm is consistent (campagnes = account)", blad.inconsistenties
   const ab = au.diagnoses.find((d) => d.detector === "bieden");
   check("8b", "één campagne in het account: geen versnippering, wel 'is slim bieden met dit volume haalbaar' (oranje)",
     as?.uitkomst === "groen" && as.gevolgen.kandidaatActies.length === 0 && ab?.uitkomst === "oranje" && /de enige campagne/.test(ab.label) && /of slim bieden met dit volume haalbaar is/.test(ab.toelichting), `${as?.uitkomst} | ${ab?.label} | ${ab?.toelichting}`);
+  // Review C-d, punt 8: bij één campagne onder de lat is de biedendiagnose kritisch in de UITKOMST of de VRAGEN, niet
+  // alleen in de toelichting van een groene diagnose.
+  check("8b (punt 8)", "één campagne op handmatig bieden onder de lat: de vraag of de overstap haalbaar wordt, staat bij de vragen",
+    (ebd?.gevolgen.vragen ?? []).includes(vraagOverstapHaalbaar(KAPPA_BOF)), JSON.stringify(ebd?.gevolgen.vragen));
+  const strat = (lijst: ReadonlyArray<{ naam: string; type: string; strategie: string }>) => campagneStrategieen(lijst.map((k) => ({ campaign_name: k.naam, campaign_type: k.type, bidding_strategy: k.strategie, bidding_strategy_target: 0, budget_amount: 100, serving_status: "SERVING" })), [], "2026-11");
+  const slimEen = [
+    { naam: KAPPA_TOF, type: "SEARCH", strategie: "MANUAL_CPC", conv5: 200, kosten: 7410 },
+    { naam: KAPPA_BOF, type: "SEARCH", strategie: "MAXIMIZE_CONVERSIONS", conv5: 20, kosten: 5407 },
+    { naam: LAMBDA_TOF, type: "SEARCH", strategie: "MANUAL_CPC", conv5: 300, kosten: 4741 },
+  ];
+  const su = stelDiagnoses(bouwFeitenblad(lfBlokCInvoer({ conversieactieMaanden: REEKS, uitsluitingen: null }, { campagnes: slimEen })), ctx({ strategieen: strat(slimEen) }));
+  const sb = su.diagnoses.find((d) => d.detector === "bieden");
+  check("8b (punt 8)", "één campagne op slim bieden onder de lat, naast sterke: oranje op die campagne, met de vraag of slim bieden haalbaar is",
+    su.diagnoses.find((d) => d.detector === "structuur")?.uitkomst === "groen" && sb?.uitkomst === "oranje" && JSON.stringify(sb.campagnes) === JSON.stringify([KAPPA_BOF]) && sb.gevolgen.vragen.includes(vraagSlimHaalbaar(KAPPA_BOF)),
+    `${sb?.uitkomst} ${sb?.label} ${JSON.stringify(sb?.gevolgen.vragen)}`);
+  // Review C-d, punt 12: één Search-campagne en één PMax onder de lat. Structuur zegt "alleen X"; bieden noemt X en PMax
+  // apart, zonder "bundelen".
+  const PMAX_NAAM = "PMax Alles";
+  const metPmax = [...een8Campagnes, { naam: PMAX_NAAM, type: "PERFORMANCE_MAX", strategie: "MAXIMIZE_CONVERSION_VALUE", conv5: 20, kosten: 3000 }, { naam: MU_BOF, type: "SEARCH", strategie: "MANUAL_CPC", conv5: 250, kosten: 4000 }];
+  const pu = stelDiagnoses(bouwFeitenblad(lfBlokCInvoer({ conversieactieMaanden: REEKS, uitsluitingen: null }, { campagnes: metPmax })), ctx({ strategieen: strat(metPmax) }));
+  const ps = pu.diagnoses.find((d) => d.detector === "structuur");
+  const pb = pu.diagnoses.find((d) => d.detector === "bieden");
+  check("8b (punt 12)", "één Search-campagne en PMax onder de lat: structuur 'alleen X', bieden noemt PMax apart en geen bundelen",
+    ps?.uitkomst === "groen" && new RegExp(`^Alleen "${KAPPA_BOF.replace(/[[\]]/g, "\\$&")}"`).test(ps.toelichting)
+    && /Performance Max onder de dertig per maand \([^)]*\): "PMax Alles"/.test(pb?.toelichting ?? "") && !/^Onder de dertig[^;]*PMax Alles/.test(pb?.toelichting ?? "")
+    && !/bundelen, B-06/.test(pb?.toelichting ?? "") && /met één campagne onder de lat is er niets te bundelen/.test(pb?.toelichting ?? ""),
+    `${ps?.toelichting} | ${pb?.toelichting}`);
   check("8b", "één campagne onder de lat: de structuurvraag gaat niet over versnippering", !(eu.klantvragen ?? []).some((q) => /Waarom is het account in deze campagnes verdeeld/.test(q)), JSON.stringify(eu.klantvragen));
 }
 
@@ -337,13 +367,28 @@ check("T00", "de vorm is consistent (campagnes = account)", blad.inconsistenties
   check("KF", "de actiepoort weigert pauzeren van de remarketingcampagne (afspraak)", keurActie({ handeling: `Pauzeer ${REMARKETING}.`, campagne: REMARKETING }, { campagnes: strategieen, metingRood: true, afspraken }).regel === "afspraak_klant");
   check("KF", "de actiepoort weigert afschalen ervan", keurActie({ handeling: `Verlaag het dagbudget van ${REMARKETING} met 50%.`, campagne: REMARKETING }, { campagnes: strategieen, metingRood: true, afspraken }).regel === "afspraak_klant");
   check("KF", "het format: pauzeren en afschalen niet in de tabel, wel onder 'niet doen' met de afspraak",
-    !kk.rijen.some((r) => r.campagne === REMARKETING && /Pauzeer|Verlaag/.test(r.ingreep)) && kk.geweigerd.filter((g) => g.regel === "afspraak_klant").length === 2 && /Afspraak met de klant: "Remarketing Nu" niet pauzeren of afschalen/.test(kmd), kk.rijen.map((r) => r.ingreep).join(" | "));
+    !kk.rijen.some((r) => r.campagne === REMARKETING && /Pauzeer|Verlaag/.test(r.ingreep)) && kk.geweigerd.filter((g) => g.regel === "afspraak_klant").length === 2 && /Afspraak met de klant: "Remarketing Nu #2" niet pauzeren of afschalen/.test(kmd), kk.rijen.map((r) => r.ingreep).join(" | "));
+  // Review C-d, punten 1, 2 en 13: het werkwoord en de campagne horen bij elkaar, en "#2" ontsnapt niet.
+  const poortKF = (handeling: string, campagne?: string) => keurActie({ handeling, campagne }, { campagnes: strategieen, metingRood: true, afspraken });
+  check("KF (punt 1)", "een actie op een andere campagne die de remarketingcampagne alleen noemt, gaat niet weg",
+    [`Verlaag het budget van ${KAPPA_TOF} en laat ${REMARKETING} ongemoeid`, `Pauzeer ${KAPPA_TOF}; ${REMARKETING} blijft staan`].every((t) => poortKF(t, KAPPA_TOF).regel !== "afspraak_klant"));
+  check("KF (punt 2)", "de naam met '#2' ontsnapt niet: uitzetten, afschalen, budget verschuiven of weghalen",
+    [`Zet ${REMARKETING} uit`, `Schaal ${REMARKETING} af`, `Verschuif 30% van het budget van ${REMARKETING} naar ${KAPPA_TOF}`, `Haal budget weg bij ${REMARKETING}`].every((t) => poortKF(t).regel === "afspraak_klant"));
+  check("KF (punt 2) tegenvoorbeeld", "budget NAAR de remarketingcampagne schaalt haar niet af", poortKF(`Verschuif 30% van het budget van ${KAPPA_TOF} naar ${REMARKETING}`).regel !== "afspraak_klant");
+  check("KF (punt 13)", "'beperk de doelgroep' is geen afschalen; 'beperk het budget' wel",
+    poortKF(`Beperk de doelgroep van ${REMARKETING} tot bezoekers van de laatste dertig dagen`).regel !== "afspraak_klant" && poortKF(`Beperk het dagbudget van ${REMARKETING}`).regel === "afspraak_klant");
   check("KF", "remarketing UITBOUWEN blijft mogen", keurActie({ handeling: `Bouw de remarketing van ${REMARKETING} op met lijsten van productkijkers.`, campagne: REMARKETING }, { campagnes: strategieen, metingRood: true, afspraken }).uitkomst !== "weg");
   // PMax alleen als "zodra".
   const pm = KD.find((d) => d.detector === "pmax");
   check("KF", "PMax alleen als 'zodra' (afspraak), in de diagnose en de kandidaat", /pas zodra de meetfix klaar is \(afspraak met de klant\)/.test(pm?.label ?? "") && (pm?.gevolgen.kandidaatActies ?? []).every((k) => /^zodra de meetfix klaar is/.test(k.wanneer)), `${pm?.label} | ${pm?.gevolgen.kandidaatActies.map((k) => k.wanneer).join()}`);
   const pmRij = kk.rijen.find((r) => /Performance Max/.test(r.ingreep));
   check("KF", "een PMax-actie van het model komt alleen met 'zodra' in de tabel", !pmRij || /zodra de meetfix klaar is/.test(pmRij.wanneer), pmRij?.wanneer);
+  // Review C-d, punt 7: een andere voorwaarde dan die van de afspraak is niet de afspraak; het format zet de "wanneer" van de afspraak.
+  const pmFeed = keurActie({ handeling: "Start Performance Max zodra de feed klaar is." }, { campagnes: strategieen, metingRood: false, afspraken });
+  check("KF (punt 7)", "'start PMax zodra de feed klaar is' krijgt alsnog de voorwaarde van de afspraak", pmFeed.uitkomst === "voorwaarde" && /zodra de meetfix klaar is/.test(pmFeed.voorwaarde ?? ""), JSON.stringify(pmFeed));
+  const kFeed = kiesActies({ aanbevelingen: [{ ...rec("Performance Max", "Start Performance Max zodra de feed klaar is."), voorwaarde: "Zodra de feed klaar is." }], diagnoses: KD });
+  const feedRij = kFeed.rijen.find((r) => /Performance Max/.test(r.ingreep));
+  check("KF (punt 7)", "in het format is het 'wanneer' dat van de afspraak, niet de voorwaarde van het model", !!feedRij && /^zodra de meetfix klaar is/.test(feedRij.wanneer) && !/feed/.test(feedRij.wanneer), feedRij?.wanneer);
   const pmPoort = keurActie({ handeling: "Start nu een Performance Max-campagne." }, { campagnes: strategieen, metingRood: false, afspraken });
   check("KF", "de actiepoort: 'start PMax' krijgt de voorwaarde 'zodra' van de afspraak, ook bij een groene meting", pmPoort.uitkomst === "voorwaarde" && /zodra de meetfix klaar is/.test(pmPoort.voorwaarde ?? ""), JSON.stringify(pmPoort));
   // Geen showroomvraag: de klant verkoopt alleen online.
@@ -358,6 +403,17 @@ check("T00", "de vorm is consistent (campagnes = account)", blad.inconsistenties
   check("KF", "de vraag 'staat een actie op verkeerd ingesteld' wordt niet meer gesteld, en ook niet naar GA4 of Enhanced Conversions", !kv.some((q) => /verkeerd ingesteld/.test(q) || /Enhanced Conversions/.test(q) || /GA4-import of via een Google-tag/.test(q)), JSON.stringify(kv));
   check("KF", "de meetactie herstelt de acties op 'verkeerd ingesteld'", (km?.gevolgen.kandidaatActies[0]?.ingreep ?? "").startsWith('De conversieacties op "verkeerd ingesteld" herstellen ("Telefoonverkoop" en "Website-aankoop")'), km?.gevolgen.kandidaatActies[0]?.ingreep);
   check("KF", "elke verwijzing in het format is ingevuld, ook de klantfeiten", !/\{KF\d+\}/.test(kmd) && /klantfeit: /.test(kmd));
+  // Review C-d, punt 10: "verkeerd ingesteld" maakt de meting alleen rood met een actie die er staat en primair meetelt.
+  const extra = (actie: string, primair: boolean | null, zekerheid: Klantfeit["zekerheid"] = "hoog"): Klantfeit => ({ ...kfeit(actie, { soort: "conversieactie_status", actie, status: "verkeerd_ingesteld", primair }), zekerheid });
+  const metingMet = (feiten: Klantfeit[]) => {
+    const b = bouwFeitenblad(invoer({ klantfeiten: feiten }));
+    const m = stelDiagnoses(b, ctx()).diagnoses.find((d) => d.detector === "meting");
+    return m ? vulVerwijzingenIn(m.toelichting, b).tekst : "";
+  };
+  check("KF (punt 10)", "een actie die niet in de sync staat, een secundaire en een onzekere bevestigen niets",
+    ["Oude belactie", "GA4 aankoop", "Telefoonverkoop"].every((naam) => !new RegExp(`Bevestigd: [^.]*"${naam}"`).test(
+      metingMet([naam === "Oude belactie" ? extra(naam, true) : naam === "GA4 aankoop" ? extra(naam, false) : extra(naam, true, "laag")]))));
+  check("KF (punt 10) tegenvoorbeeld", "een primaire actie uit de sync, zeker: wel bevestigd", /Bevestigd: "Telefoonverkoop"/.test(metingMet([extra("Telefoonverkoop", true)])));
   // Zonder klantfeiten blijft alles zoals het was (de vragen staan er weer).
   check("KF", "tegenvoorbeeld: zonder klantfeiten de vragen naar kanalen en 'verkeerd ingesteld' wel", (uitslag.klantvragen ?? []).some((q) => /Via welke kanalen/.test(q)) && (een("meting")?.gevolgen.vragen ?? []).some((q) => /verkeerd ingesteld/.test(q)) && !kb.klantfeiten.some((k) => k.bladId === "KF8"));
 }

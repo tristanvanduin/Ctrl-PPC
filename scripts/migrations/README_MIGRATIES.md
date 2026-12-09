@@ -132,8 +132,10 @@ registreert elke toegepaste migratie met checksum in schema_migrations.
 - 129 klantfeiten: NIET GEDRAAID (klaargezet 9 december 2026, blok C-d van de maandanalyse; bouwen akkoord, draaien pas na
   review met een apart akkoord van de eigenaar, overzicht gouden standaard hoofdstuk 8b). Eén tabel klantfeiten: per klant
   feiten die niet in de data staan (verkoopkanaal, status van conversieacties, meetinstelling, marge, doel, verboden en
-  uitgestelde acties, opmerking), met bron, zekerheid en geldigheid; een nieuwe waarde sluit de oude af (geldig_tot). RLS:
-  lezen volgens de klantgrens (app_zichtbare_klanten), schrijven alleen de service-role (scripts/klantfeiten/zet-feiten.ts).
+  uitgestelde acties, opmerking), met bron, zekerheid en geldigheid; een nieuwe waarde sluit de oude af (geldig_tot), in
+  één transactie via de functie klantfeiten_zet (alleen service-role). RLS: lezen volgens de klantgrens
+  (app_zichtbare_klanten) en alleen voor wie het hele bureau ziet of het platform: een meekijker (viewer) leest geen marge
+  of opmerking van het bureau. Schrijven alleen de service-role (scripts/klantfeiten/zet-feiten.ts).
   Zonder 129 leest de maandanalyse een lege lijst (logregel) en werkt hij zoals vóór de klantfeiten. Privacy: 2.1, 2.3 en 7
   in beide talen. Volgorde met de deploy: geen (zonder code blijft de tabel ongelezen). Na het draaien: schemafoto verversen
   en klantfeiten uit KLAARGEZET in scripts/check-datagrond.mjs halen.

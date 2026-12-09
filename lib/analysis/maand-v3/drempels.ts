@@ -185,11 +185,19 @@ export const DREMPELS = {
    */
   margeAanname: 0.3,
   /**
-   * De ondergrens van de afgeleide CPA-band als deel van de bovengrens. De bovengrens is de marge op één order
-   * (break-even op de eerste aankoop); de ondergrens houdt de helft van die marge als winst over. Praktijk; de
-   * band is een redelijkheidstoets, nooit een doel (A-16), en een doel van de klant gaat voor.
+   * De bovengrens van de afgeleide CPA-band als deel van de marge op één order. De helft: dan blijft er op de eerste
+   * aankoop nog winst over. De marge zelf (break-even) als bovengrens noemde een CPA zonder winst "niet te hoog"
+   * (review C-d, punt 6: 1.400 bij een AOV van 5k en 30% marge). Praktijk; de band is een redelijkheidstoets, nooit
+   * een doel (A-16), en een doel van de klant gaat voor. OPEN: kort voorleggen aan de specialist.
    */
-  cpaBandOnderDeel: 0.5,
+  cpaBandBovenDeel: 0.5,
+  /**
+   * De ondergrens van de afgeleide CPA-band als deel van de marge op één order. Het anker van de specialist (gouden
+   * standaard v2: "een CPA van 300 is acceptabel bij een AOV van 5k") is 6% van de AOV, en bij de aangenomen marge
+   * van 30% een vijfde van die marge: de ondergrens valt daar precies op, zodat het anker binnen de band ligt en niet
+   * eronder. Daaronder is de CPA ruim binnen wat de orderwaarde toelaat (een eigen label, nooit "te hoog").
+   */
+  cpaBandOnderDeel: 0.2,
 
   // C8 (R6, V-04): een lens breder dan een maand is een som over minstens zoveel maanden, of jaar op
   // jaar. Drie maanden is de kortste som op het blad (2 en 3 maanden en de hele reeks); twee maanden
