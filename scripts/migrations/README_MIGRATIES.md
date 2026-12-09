@@ -116,7 +116,7 @@ registreert elke toegepaste migratie met checksum in schema_migrations.
   126 (of zolang de sync de kolom niet vulde) valt elke klant terug op het gedrag van vóór de valuta: euro, gelijk aan
   main (leesKlantValuta, VALUTA_TERUGVAL). Een dollaraccount staat dus pas in dollars na 126 plus een sync. Demo en
   toetsset blijven EUR. Draaien pas met akkoord van de eigenaar; daarna een sync.
-- 127 google_conversieacties: NIET GEDRAAID (klaargezet 9 december 2026, blok C6/D1 van de maandanalyse; akkoord
+- 127 google_conversieacties: GEDRAAID op 9 december 2026 (klaargezet 9 december 2026, blok C6/D1 van de maandanalyse; akkoord
   eigenaar om te draaien na de review, overzicht gouden standaard hoofdstuk 8). Twee tabellen: ads_conversion_actions
   (per actie de instellingen: type, herkomst, primair, telling, waarde, meetellen in Conversies, status, categorie,
   first_seen_at) en ads_conversion_action_monthly (conversies en waarde per actie per campagne per maand). RLS: lezen
@@ -129,7 +129,7 @@ registreert elke toegepaste migratie met checksum in schema_migrations.
   de nullable kolom `context` (jsonb) toe aan second_opinion_runs: venster, bronstatus en volledigheid van een run.
   Zonder 128 slaat de route de run op zonder context (tweede update), en mist alleen een later opnieuw gemaakte
   PDF de vensterregel. Draaien pas met akkoord van de eigenaar; terugdraaien staat in de kop.
-- 129 klantfeiten: NIET GEDRAAID (klaargezet 9 december 2026, blok C-d van de maandanalyse; bouwen akkoord, draaien pas na
+- 129 klantfeiten: GEDRAAID op 9 december 2026 (klaargezet 9 december 2026, blok C-d van de maandanalyse; bouwen akkoord, draaien pas na
   review met een apart akkoord van de eigenaar, overzicht gouden standaard hoofdstuk 8b). Eén tabel klantfeiten: per klant
   feiten die niet in de data staan (verkoopkanaal, status van conversieacties, meetinstelling, marge, doel, verboden en
   uitgestelde acties, opmerking), met bron, zekerheid en geldigheid; een nieuwe waarde sluit de oude af (geldig_tot), in

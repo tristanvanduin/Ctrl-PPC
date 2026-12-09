@@ -1,4 +1,4 @@
-// Test: de conversieacties in de sync (blok C6/D1, migratie 127, NIET GEDRAAID).
+// Test: de conversieacties in de sync (blok C6/D1, migratie 127, GEDRAAID op 9 december 2026).
 // Draaien: tsx --tsconfig ./tsconfig.json lib/sync/__conversieacties_sync_test.ts
 //
 //   K1  het venster van de maandvraag: de eerste keer het hele syncvenster, daarna alleen de nieuwe maanden
@@ -80,7 +80,7 @@ async function zuiver() {
   const mig = readFileSync("scripts/migrations/127_google_conversieacties.sql", "utf8");
   check("K3 de migratie heeft elke kolom die de sync schrijft", [...Object.keys(rijen[0]), ...Object.keys(dubbel[0])].every((k) => new RegExp(`\\n\\s+${k}\\s`).test(mig)),
     [...Object.keys(rijen[0]), ...Object.keys(dubbel[0])].filter((k) => !new RegExp(`\\n\\s+${k}\\s`).test(mig)).join(","));
-  check("K3 de migratie: NIET GEDRAAID, RLS aan, alleen een leespolicy", /STATUS: NIET GEDRAAID/.test(mig) && /enable row level security/.test(mig) && /for select using \(client_id in \(select app_zichtbare_klanten\(\)\)\)/.test(mig) && !/for (?:insert|update|delete|all)\b/i.test(mig));
+  check("K3 de migratie: GEDRAAID, RLS aan, alleen een leespolicy", /STATUS: GEDRAAID op 9 december 2026/.test(mig) && /enable row level security/.test(mig) && /for select using \(client_id in \(select app_zichtbare_klanten\(\)\)\)/.test(mig) && !/for (?:insert|update|delete|all)\b/i.test(mig));
   check("K3 de unieke sleutels van de migratie zijn die van de upserts", /primary key \(client_id, conversion_action_id\)/.test(mig) && /unique \(client_id, month, campaign_id, conversion_action_id\)/.test(mig));
 
   // K4

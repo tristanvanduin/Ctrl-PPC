@@ -1,6 +1,7 @@
 -- 129_klantfeiten.sql
 --
--- STATUS: NIET GEDRAAID. Klaargezet 9 december 2026 (blok C-d van de maandanalyse, lessen uit de gouden standaard).
+-- STATUS: GEDRAAID op 9 december 2026 (akkoord eigenaar; controlequery: een SELECT-policy, RLS aan, geen
+-- schrijf- of uitvoerrecht voor authenticated). Oorspronkelijk: Klaargezet 9 december 2026 (blok C-d van de maandanalyse, lessen uit de gouden standaard).
 -- Bouwen akkoord (overzicht, hoofdstuk 8b); DRAAIEN pas na review, met een apart akkoord van de eigenaar:
 --   node scripts/supabase-sql.mjs --file scripts/migrations/129_klantfeiten.sql
 -- Daarna: de schemafoto verversen (node scripts/check-datagrond.mjs --vernieuw) en klantfeiten uit KLAARGEZET in

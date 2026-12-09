@@ -1,6 +1,7 @@
 -- 127_google_conversieacties.sql
 --
--- STATUS: NIET GEDRAAID. Klaargezet 9 december 2026 (blok C6/D1 van de maandanalyse, lessen uit de gouden
+-- STATUS: GEDRAAID op 9 december 2026 (akkoord eigenaar; controlequery: een SELECT-policy per tabel, RLS aan).
+-- Oorspronkelijk: Klaargezet 9 december 2026 (blok C6/D1 van de maandanalyse, lessen uit de gouden
 -- standaard). De eigenaar gaf akkoord om te draaien "zodra het bestand klaar en gereviewd is" (overzicht,
 -- hoofdstuk 8, punt 7); dus pas na de review, en na de deploy van de code die erin schrijft:
 --   node scripts/supabase-sql.mjs --file scripts/migrations/127_google_conversieacties.sql

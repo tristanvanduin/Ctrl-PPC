@@ -56,22 +56,11 @@ const SCHEMA = JSON.parse(readFileSync(SNAPSHOT_PAD, "utf8"));
 // meer en hoort hij weg. Een tabel hoort hier ALLEEN als de code getest is zonder de tabel.
 const KLAARGEZET = {
   // meta_period_reach (migratie 110) stond hier tot hij op 13 november 2026 gedraaid werd, de zes
-  // tabellen van migratie 111 (Google per dag) tot 14 november 2026.
+  // tabellen van migratie 111 (Google per dag) tot 14 november 2026, ads_conversion_actions,
+  // ads_conversion_action_monthly (127) en klantfeiten (129) tot 9 december 2026.
   meta_app_gebruikers: {
     migratie: "scripts/migrations/112_meta_app_gebruikers.sql",
     reden: "Zonder tabel bewaart de Meta-callback de koppeling met een waarschuwing en antwoordt de verwijderroute 503; getest in lib/meta/__gegevensverwijdering_test.ts.",
-  },
-  ads_conversion_actions: {
-    migratie: "scripts/migrations/127_google_conversieacties.sql",
-    reden: "Zonder tabel vraagt de sync Google niets voor de conversieacties (lib/sync/conversieacties.ts, beperkte modus) en kent de maandanalyse de acties niet; getest in lib/sync/__conversieacties_sync_test.ts.",
-  },
-  ads_conversion_action_monthly: {
-    migratie: "scripts/migrations/127_google_conversieacties.sql",
-    reden: "Zonder tabel leest de sync de stand als 'ontbreekt' en slaat hij de conversieacties over; de maandroute leest dan geen acties per maand. Getest in lib/sync/__conversieacties_sync_test.ts.",
-  },
-  klantfeiten: {
-    migratie: "scripts/migrations/129_klantfeiten.sql",
-    reden: "Zonder tabel geeft leesKlantfeiten een lege lijst met een logregel en werkt de maandanalyse zoals vóór de klantfeiten; zet-feiten.ts schrijft niets. Getest in lib/memory/__klantfeiten_test.ts.",
   },
   meta_verwijderbevestigingen: {
     migratie: "scripts/migrations/112_meta_app_gebruikers.sql",

@@ -297,6 +297,38 @@
 "user_email",
 "created_at"
 ],
+"ads_conversion_action_monthly": [
+"client_id",
+"month",
+"campaign_id",
+"campaign_name",
+"conversion_action_id",
+"conversion_action_name",
+"conversions",
+"conversions_value",
+"all_conversions",
+"all_conversions_value",
+"synced_at"
+],
+"ads_conversion_actions": [
+"client_id",
+"conversion_action_id",
+"name",
+"status",
+"type",
+"origin",
+"category",
+"primary_for_goal",
+"include_in_conversions_metric",
+"counting_type",
+"default_value",
+"always_use_default_value",
+"attribution_model",
+"click_through_lookback_window_days",
+"ga4_event_name",
+"first_seen_at",
+"synced_at"
+],
 "ads_country_daily": [
 "client_id",
 "date",
@@ -1376,6 +1408,19 @@
 "vorig_bezoek_op",
 "laatst_gezien_op",
 "updated_at"
+],
+"klantfeiten": [
+"id",
+"client_id",
+"soort",
+"sleutel",
+"waarde",
+"bron",
+"zekerheid",
+"geldig_vanaf",
+"geldig_tot",
+"ingevoerd_door",
+"aangemaakt"
 ],
 "linkedin_account_daily": [
 "client_id",
