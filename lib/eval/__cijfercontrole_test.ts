@@ -204,5 +204,18 @@ check("te weinig maanden: geen kandidaat", acuutZonderUitschieter("Acute breuk."
 check("'acuut' telt ook, 'acupunctuur' niet", acuutZonderUitschieter("Een acuut probleem.", reeks, "2026-11") !== null
   && acuutZonderUitschieter("Acupunctuur.", reeks, "2026-11") === null);
 
+// ── Voor het feitenblad van de maandanalyse (blok B1) ───────────────────────
+
+const [metJaar] = haalGetallen("De waarde was in november 2025 € 8.990,97.", register);
+check("een maand met jaartal is die maand, niet de laatste november", metJaar?.periodes?.join() === "2025-11", String(metJaar?.periodes));
+check("zonder jaartal blijft het de laatste maand met die naam", haalGetallen("In november € 28.758,10.", register)[0]?.periodes?.join() === "2026-11");
+check("het jaar-eerder-getal met jaartal is gevonden", een("Het account had in november 2025 € 8.990,97 conversiewaarde.").oordeel === "gevonden");
+const [vs] = haalGetallen("De conversies van het account stegen in de VS met +15,4% maand op maand.", register);
+check("'VS' (Verenigde Staten) is geen 'vs' (verschil)", !!vs && !vs.relaties.includes("verschil") && vs.relaties.includes("mom"), String(vs?.relaties));
+const [vsKlein] = haalGetallen("Mobiel heeft een CPA die 86,4% hoger ligt vs desktop.", register);
+check("'vs' in kleine letters blijft een verschil", !!vsKlein && vsKlein.relaties.includes("verschil"), String(vsKlein?.relaties));
+const [mediaan] = haalGetallen("De ROAS ligt -54,4% tegen de mediaan van 12 maanden.", register);
+check("'mediaan' is een afstand tot een middenwaarde", !!mediaan && mediaan.relaties.includes("vs_gemiddelde"), String(mediaan?.relaties));
+
 console.log(`cijfercontrole: ${passed} geslaagd, ${failed} gefaald`);
 if (failed > 0) process.exit(1);

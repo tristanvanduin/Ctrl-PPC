@@ -1,0 +1,217 @@
+// Test: de cijferpoort van de maandanalyse (lib/analysis/maand-v3/cijferpoort.ts).
+// Draaien: tsx --tsconfig ./tsconfig.json lib/analysis/maand-v3/__cijferpoort_test.ts
+//
+// De zinnen zijn die van de run van 8 december (foutenlijst GO4, GO5, GO10), met de klantnamen
+// vervangen; de data is nep in dezelfde vorm (__lf_vorm.ts). Per zin: weigert de poort hem met de
+// juiste regel, herstelt hij wat te herstellen is (en alleen dat), en laat hij goede zinnen staan.
+// Zonder de poort komen al deze zinnen ongewijzigd in het rapport; elke check hieronder faalt dan.
+
+import { bouwFeitenblad, zoekFeiten } from "./feitenblad";
+import { vulVerwijzingenIn } from "./feit-render";
+import {
+  beoordeelKern, cijferpoortSamenvatting, pasCijferpoortToe, splitsZinnen, stapAlsUitvoer, toetsBevindingGetallen, toetsTekst,
+  CONCLUSIE_ZONDER_GETALLEN, EFFECT_ONBEKEND, type PoortRegel,
+} from "./cijferpoort";
+import type { ParsedStepOutput } from "@/lib/analysis/monthly-structured";
+import type { Finding } from "@/lib/schema/analysis-schema";
+import { ALFA, BETA, DELTA, GAMMA, lfInvoer } from "./__lf_vorm";
+
+let passed = 0, failed = 0;
+function check(naam: string, ok: boolean, detail = ""): void {
+  if (ok) passed += 1;
+  else { failed += 1; console.error(`  FAIL  ${naam}  ${detail}`); }
+}
+
+const blad = bouwFeitenblad(lfInvoer());
+const hs = (t: string) => t.replace(/ /g, " ");
+const toets = (zin: string) => {
+  const u = toetsTekst(zin, blad);
+  return { tekst: hs(u.tekst), uitkomst: u.zinnen[0]?.uitkomst, regels: u.zinnen.flatMap((z) => z.fouten.map((f) => f.regel)), u };
+};
+const heeftRegel = (regels: PoortRegel[], r: PoortRegel) => regels.includes(r);
+
+// ── Zinnen splitsen ──────────────────────────────────────────────────────────
+
+const zinnen = splitsZinnen("De CPA daalde t.o.v. oktober. Dat is 31,4% lager. ROAS 0.13x blijft laag!\n- Mobiel: CPA US$ 460,69. Klaar");
+check("zinnen: afkortingen en decimalen knippen niet", zinnen.length === 5, JSON.stringify(zinnen));
+
+// ── Goede zinnen blijven staan ───────────────────────────────────────────────
+
+for (const zin of [
+  `De CPA van ${ALFA} daalde met 31,4% ten opzichte van vorige maand.`,
+  `${ALFA} heeft een CPA die 86,0% hoger ligt dan het accountgemiddelde.`,
+  "De ROAS van het account daalde -95,7% maand op maand.",
+  "Het account kostte in november US$ 28.758,10.",
+  `In ${BETA} is de Search Impression Share gestegen naar 14,98%.`,
+  "De duurste zoekterm zonder conversies is alpha leather sofa.",
+  "Campagnes met meer dan 20% budgetverlies krijgen eerst een controle.",
+  "Verlaag het bod op mobiel met 30% zodra de meting klopt.",
+  `Verplaats 20% van het budget van ${GAMMA} naar ${BETA}.`,
+  "Stel een bodaanpassing in van -40% voor de avond.",
+]) {
+  const r = toets(zin);
+  check(`goed blijft goed: "${zin.slice(0, 60)}"`, r.uitkomst === "goed" && r.tekst === zin, `${r.uitkomst} ${r.regels.join(",")} -> ${r.tekst}`);
+}
+// De les van de evaluatieset: een juiste stijging mag niet sneuvelen.
+const omhoog = toets("De conversies van het account stegen in november 15,4% maand op maand.");
+check("een correcte stijging gaat door", omhoog.uitkomst === "goed", `${omhoog.uitkomst} ${omhoog.regels}`);
+
+// ── Verkeerd label: herstellen op basis van het blad ─────────────────────────
+
+// Jury e, foutenlijst #26: 86,0% is de afstand tot het accountgemiddelde, de CPA DAALDE 31,4%.
+const kern = toets(`${ALFA} presteert ondergemiddeld afgelopen maand, waarbij CPA 86,0% stijgt ten opzichte van voorgaande maand.`);
+check("86,0% 'stijgt t.o.v. voorgaande maand': label_mismatch", heeftRegel(kern.regels, "label_mismatch"), kern.regels.join(","));
+check("hersteld naar de maandverandering, met de richting erbij", kern.uitkomst === "hersteld" && kern.tekst.includes("CPA 31,4% daalt ten opzichte van voorgaande maand"), kern.tekst);
+
+// #26 andersom: de maandverandering verkocht als afstand tot het accountgemiddelde.
+const andersom = toets(`Sinds dit moment presteert ${ALFA} 31,4% minder op CPA dan het accountgemiddelde.`);
+check("31,4% 'minder dan het accountgemiddelde': label_mismatch", heeftRegel(andersom.regels, "label_mismatch"), andersom.regels.join(","));
+check("hersteld naar +86,0% en 'meer'", andersom.uitkomst === "hersteld" && andersom.tekst.includes("86,0% meer op CPA dan het accountgemiddelde"), andersom.tekst);
+
+// #29: dezelfde ROAS-daling als -95,82% (exact -95,68%).
+const roas = toets("De ROAS van het account daalde -95,82% maand op maand.");
+check("-95,82%: niet op het blad", heeftRegel(roas.regels, "getal_buiten_blad"), roas.regels.join(","));
+check("hersteld naar -95,68% (zelfde schrijfwijze)", roas.uitkomst === "hersteld" && roas.tekst === "De ROAS van het account daalde -95,68% maand op maand.", roas.tekst);
+// #29: de CPC als 23,4% in plaats van 23,6%.
+const cpc = toets("Bij het account steeg de CPC 23,4% maand op maand.");
+check("CPC 23,4% hersteld naar 23,6%", cpc.uitkomst === "hersteld" && cpc.tekst.includes("CPC 23,6%"), `${cpc.uitkomst} ${cpc.tekst}`);
+// #23: de conversieratio van het platform (+43,1%) naast die van het blad (+40,0%).
+const cvr = toets("Het account: Conversieratio stijgt Maand op Maand met 43,1%.");
+check("CVR +43,1% (de tweede definitie) geweigerd en hersteld naar 40,0%", cvr.uitkomst === "hersteld" && cvr.tekst.includes("40,0%"), `${cvr.uitkomst} ${cvr.regels} ${cvr.tekst}`);
+// Een verkeerde periode: het getal van november als oktober.
+const periode = toets("In oktober kostte het account US$ 28.758,10.");
+check("verkeerde periode hersteld naar oktober", periode.uitkomst === "hersteld" && periode.tekst.includes("28.217,45"), `${periode.uitkomst} ${periode.tekst}`);
+
+// ── Verkeerde richting ───────────────────────────────────────────────────────
+
+const richting = toets(`De CPA van ${ALFA} steeg met 31,4% ten opzichte van vorige maand.`);
+check("'steeg' bij een daling: richting_mismatch", heeftRegel(richting.regels, "richting_mismatch"), richting.regels.join(","));
+check("hersteld: 'daalde', getal blijft", richting.uitkomst === "hersteld" && richting.tekst.includes("daalde met 31,4%"), richting.tekst);
+// #14, #22, #78: "verder gedaald naar 14,98%" terwijl de IS van 10,95% naar 14,98% STEEG.
+const is = toets(`In ${BETA} is de Search Impression Share verder gedaald naar 14,98%.`);
+check("IS 'verder gedaald naar' bij een stijging: richting_mismatch", heeftRegel(is.regels, "richting_mismatch"), is.regels.join(","));
+check("hersteld naar 'gestegen naar 14,98%'", is.uitkomst === "hersteld" && is.tekst === `In ${BETA} is de Search Impression Share gestegen naar 14,98%.`, is.tekst);
+
+// ── Niet te herstellen: de zin valt weg ──────────────────────────────────────
+
+// #21, #77: alle vijf de getallen fout, twee richtingen omgekeerd.
+const match = toets("EXACT heeft afgelopen maand een 5,2% hogere CTR, bij 42% vertoningen minder, met 38% klikken minder dan PHRASE.");
+check("matchtypezin: geweigerd en weggelaten", match.uitkomst === "weg" && match.tekst === "", `${match.uitkomst} ${match.tekst}`);
+// #29, #59: "accountgemiddelde van 361,82" naast een tweede getal dat nergens bij hoort.
+const gem = toets("Search heeft een CPA van US$ 95,77 tegenover het accountgemiddelde van US$ 361,82.");
+check("twee getallen naar hetzelfde feit: niet herstellen maar weglaten", gem.uitkomst === "weg", `${gem.uitkomst} ${gem.tekst}`);
+// #33: "27,48 spend" voor een campagne van 1.001,71 (de som van twee zoektermen).
+const spend = toets(`${DELTA} had in november een spend van US$ 27,48.`);
+check("27,48 voor een campagne van 1.001,71: geweigerd", heeftRegel(spend.regels, "getal_buiten_blad"), spend.regels.join(","));
+check("en niet 'hersteld' naar een getal dat iets anders zegt", spend.uitkomst === "weg", `${spend.uitkomst} ${spend.tekst}`);
+// #18: een blok uit een venster van veertien maanden, zonder entiteit op het blad.
+const zondag = toets("Zondag tussen 12:00 en 16:00 uur: US$ 31.740,95 omzet tegen US$ 2.711,64 kosten (ROAS 11,70x).");
+check("uurblok met verzonnen sommen: weg, niet omgezet naar accounttotalen", zondag.uitkomst === "weg" && !zondag.tekst.includes("28.758"), `${zondag.uitkomst} ${zondag.tekst}`);
+// Jury f: "de hoogste" over de term op plaats 6.
+const rang = toets("De duurste zoekterm zonder conversies is zeta leather sectional.");
+check("'duurste' over plaats 6: rangorde_onjuist en weg", heeftRegel(rang.regels, "rangorde_onjuist") && rang.uitkomst === "weg", `${rang.regels} ${rang.uitkomst}`);
+check("de melding noemt de plaats en nummer 1", rang.u.zinnen[0]?.fouten.some((f) => /plaats 6/.test(f.uitleg) && /alpha leather sofa/.test(f.uitleg)) ?? false);
+// Een verwijzing naar een id dat niet bestaat.
+const onbekend = toets("De ROAS van het account was {A99999}.");
+check("onbekende verwijzing: weg", heeftRegel(onbekend.regels, "onbekende_verwijzing") && onbekend.uitkomst === "weg");
+// Mobiel tegen desktop als maandverandering (#62): met een genoemd apparaat en "MoM" is dat een fout label.
+const mobiel = toets("MOBILE: CPA +86,4% MoM.");
+check("mobiel tegen desktop als MoM: geweigerd", mobiel.uitkomst !== "goed", `${mobiel.uitkomst} ${mobiel.regels}`);
+
+// ── Alleen de foute zin valt weg ─────────────────────────────────────────────
+
+const alinea = toetsTekst(`De CPA van ${ALFA} daalde met 31,4% ten opzichte van vorige maand. ${DELTA} had een spend van US$ 27,48. Het account kostte in november US$ 28.758,10.`, blad);
+check("in een alinea valt alleen de foute zin weg", hs(alinea.tekst) === `De CPA van ${ALFA} daalde met 31,4% ten opzichte van vorige maand. Het account kostte in november US$ 28.758,10.`, hs(alinea.tekst));
+const regels = toetsTekst(`- ${DELTA}: spend US$ 27,48.\n- Het account kostte in november US$ 28.758,10.`, blad);
+check("een weggevallen regel neemt zijn regeleinde mee, de rest blijft een eigen regel", hs(regels.tekst) === "- Het account kostte in november US$ 28.758,10.", JSON.stringify(regels.tekst));
+
+// ── Verwijzingen: het model typt geen getal, de code vult in ─────────────────
+
+const cpaMom = zoekFeiten(blad, { niveau: "campagne", naam: ALFA, campagne: null, metriek: "cpa", relatie: "mom", periode: "2026-11" })[0];
+const ingevuld = vulVerwijzingenIn(`De CPA van ${ALFA} daalde {${cpaMom.id}}.`, blad).tekst;
+check("een ingevulde verwijzing gaat door de poort", toetsTekst(ingevuld, blad).zinnen[0]?.uitkomst === "goed", ingevuld);
+// Elke soort feit, ingevuld zoals de code hem invult, gaat door de poort (label en periode leesbaar).
+const f1 = (v: Parameters<typeof zoekFeiten>[1]) => zoekFeiten(blad, v).find((f) => v.basis !== undefined || v.relatie !== "waarde" || !f.basis)!;
+const acc = { niveau: "account" as const, naam: "account", periode: "2026-11" };
+const aovAfstand = blad.perId.get(blad.spreiding.find((x) => x.metriek === "aov")!.afstandId!)!;
+for (const [zin, id] of [
+  [`De CPA van ${ALFA} ligt {ID}.`, f1({ niveau: "campagne", naam: ALFA, campagne: null, metriek: "cpa", relatie: "vs_gemiddelde", periode: "2026-11", basis: "account" }).id],
+  ["De conversiewaarde van het account daalde {ID}.", f1({ ...acc, metriek: "waarde", relatie: "yoy" }).id],
+  ["De waarde per conversie van het account ligt {ID}.", aovAfstand.id],
+  [`${ALFA} nam {ID}.`, f1({ niveau: "campagne", naam: ALFA, campagne: null, metriek: "kosten", relatie: "aandeel", periode: "2026-11", basis: "account" }).id],
+  ["De conversiewaarde van het account was {ID}.", f1({ ...acc, periode: "2025-11", metriek: "waarde", relatie: "waarde" }).id],
+  ["De kosten van het account waren {ID}.", f1({ ...acc, periode: "2025-12..2026-11", metriek: "kosten", relatie: "waarde", basis: "som van 12 maanden" }).id],
+  ["De ROAS van het account daalde {ID}.", f1({ ...acc, metriek: "roas", relatie: "mom" }).id],
+] as Array<[string, string]>) {
+  const tekst = vulVerwijzingenIn(zin.replace("ID", id), blad).tekst;
+  const u = toetsTekst(tekst, blad);
+  check(`ingevulde verwijzing gaat door: "${hs(tekst)}"`, u.zinnen[0]?.uitkomst === "goed", `${u.zinnen[0]?.uitkomst} ${u.zinnen[0]?.fouten.map((f) => `${f.regel} ${f.uitleg}`).join("; ")}`);
+}
+const verkeerdWoord = vulVerwijzingenIn(`De CPA van ${ALFA} steeg {${cpaMom.id}}.`, blad).tekst;
+const vw = toetsTekst(verkeerdWoord, blad);
+check("een verwijzing met het verkeerde werkwoord: niet goed", vw.zinnen[0]?.uitkomst !== "goed", `${vw.zinnen[0]?.uitkomst} ${hs(vw.tekst)}`);
+
+// ── De getallen van een bevinding (#29, #33) ─────────────────────────────────
+
+const bevinding = (over: Partial<Finding>): Finding => ({
+  step: 1, issue_cluster: "efficiency_drop" as Finding["issue_cluster"], entity_type: "account", entity_name: "Account", metric: "ROAS",
+  current_value: 0.13, previous_value: 3.11, change_pct: -95.82, severity: "high", insight_type: "risk", is_seasonal: false, is_structural: false,
+  cause: null, action_required: true, ...over,
+} as Finding);
+const roasBev = toetsBevindingGetallen(bevinding({}), blad);
+check("bevinding: change_pct -95,82 wordt -95,7 (maand op maand, van het blad)", roasBev.bevinding.change_pct === -95.7, String(roasBev.bevinding.change_pct));
+check("en de vorige waarde van het blad", Math.abs((roasBev.bevinding.previous_value ?? 0) - 3.1077) < 0.001, String(roasBev.bevinding.previous_value));
+const spendBev = toetsBevindingGetallen(bevinding({ entity_type: "campaign", entity_name: DELTA, metric: "Spend", current_value: 27.48, previous_value: null, change_pct: null }), blad);
+check("bevinding: spend 27,48 van een campagne van 1.001,71 wordt 1.001,71", spendBev.bevinding.current_value === 1001.71, String(spendBev.bevinding.current_value));
+const mobielBev = toetsBevindingGetallen(bevinding({ entity_type: "device", entity_name: "MOBILE", metric: "CPA", current_value: 460.69, previous_value: 247.11, change_pct: 86.4 }), blad);
+check("bevinding: +86,4% bestaat als verschil met desktop en blijft", mobielBev.bevinding.change_pct === 86.4 && mobielBev.wijzigingen.length === 0, mobielBev.wijzigingen.join("; "));
+const onbekendeBev = toetsBevindingGetallen(bevinding({ entity_type: "campaign", entity_name: "Bestaat Niet", metric: "Spend", current_value: 5 }), blad);
+check("bevinding van een entiteit die het blad niet kent: ongemoeid", onbekendeBev.wijzigingen.length === 0 && onbekendeBev.bevinding.current_value === 5);
+const cvrBev = toetsBevindingGetallen(bevinding({ metric: "conversion_rate", current_value: 0.0079, previous_value: 0.0055, change_pct: 43.1 }), blad);
+check("bevinding: CVR als fractie, +43,1% wordt +40", cvrBev.bevinding.change_pct === 40 && Math.abs((cvrBev.bevinding.current_value ?? 0) - 0.0081) < 0.0001, `${cvrBev.bevinding.change_pct} ${cvrBev.bevinding.current_value} ${cvrBev.wijzigingen}`);
+
+// ── Een hele stap ────────────────────────────────────────────────────────────
+
+const stap = (over: Partial<ParsedStepOutput>): ParsedStepOutput => ({
+  stepNumber: 1, stepName: "Macro & Portfolio Performance", narrative: "", log_entries: [], findings: [], status: "KRITIEK",
+  actions: [], step_conclusion: "", ...over,
+});
+const s1 = pasCijferpoortToe(stap({
+  narrative: `De CPA van ${ALFA} daalde met 31,4% ten opzichte van vorige maand. ${DELTA} had een spend van US$ 27,48.`,
+  log_entries: [`${DELTA}: spend US$ 27,48.`, "Het account kostte in november US$ 28.758,10."],
+  findings: [bevinding({ cause: `${GAMMA} haalde een ROAS van 11,70x. De ROAS van het account daalde -95,7% maand op maand.` })],
+  actions: [
+    { actie: `Controleer de feed van ${GAMMA}`, campagne: GAMMA, deadline: "deze_week", verwachte_impact: "Bespaart US$ 1.208 per maand." },
+    { actie: `Pauzeer ${DELTA}: spend US$ 27,48 zonder resultaat`, campagne: DELTA, deadline: "direct", verwachte_impact: "Minder verlies." },
+  ],
+  step_conclusion: `${DELTA} had een spend van US$ 27,48.`,
+}), blad);
+check("stap: het verslag houdt de goede zin", hs(s1.stap.narrative) === `De CPA van ${ALFA} daalde met 31,4% ten opzichte van vorige maand.`, s1.stap.narrative);
+check("stap: een foute logregel valt weg", s1.stap.log_entries.length === 1, JSON.stringify(s1.stap.log_entries));
+check("stap: oorzaak van een bevinding zin voor zin", hs(s1.stap.findings[0].cause ?? "") === "De ROAS van het account daalde -95,7% maand op maand.", String(s1.stap.findings[0].cause));
+check("stap: de getallen van de bevinding hersteld", s1.stap.findings[0].change_pct === -95.7);
+check("stap: een verwachte impact zonder bron wordt 'niet te kwantificeren'", s1.stap.actions[0]?.verwachte_impact === EFFECT_ONBEKEND, s1.stap.actions[0]?.verwachte_impact);
+check("stap: een actie waarvan de tekst wegvalt, valt weg", s1.stap.actions.length === 1, JSON.stringify(s1.stap.actions.map((a) => a.actie)));
+check("stap: een conclusie zonder overgebleven zin krijgt de vaste tekst", s1.stap.step_conclusion === CONCLUSIE_ZONDER_GETALLEN);
+check("rapport: tellingen", s1.rapport.weg >= 4 && s1.rapport.acties.voor === 2 && s1.rapport.acties.na === 1, JSON.stringify({ weg: s1.rapport.weg, acties: s1.rapport.acties }));
+check("rapport: elke fout met regel-id en zin", s1.rapport.fouten.every((f) => !!f.regel && !!f.zin));
+check("de stap terug als JSON in de vorm van de route", JSON.parse(stapAlsUitvoer(s1.stap)).top_3_findings.length === 1);
+
+// ── De kern ──────────────────────────────────────────────────────────────────
+
+const synthese = pasCijferpoortToe(stap({
+  stepNumber: 13, stepName: "Hypotheses & Sprintplanning",
+  narrative: `Het account kostte in november US$ 28.758,10. ${DELTA} had een spend van US$ 27,48. Zondag tussen 12:00 en 16:00 uur kostte US$ 2.711,64 (ROAS 11,70x).`,
+  step_conclusion: `${DELTA} had een spend van US$ 27,48.`,
+}), blad);
+const kernUit = beoordeelKern({ synthese: synthese.rapport, stappen: [s1.rapport, synthese.rapport] });
+check("kern: meer dan de helft van de synthese weg -> niet te redden", !kernUit.teRedden && kernUit.redenen.some((r) => /synthese/.test(r)), JSON.stringify(kernUit));
+const goedeSynthese = pasCijferpoortToe(stap({ stepNumber: 13, narrative: "Het account kostte in november US$ 28.758,10.", step_conclusion: "De ROAS van het account daalde -95,7% maand op maand." }), blad);
+check("kern: een gave synthese met acties is te redden", beoordeelKern({ synthese: goedeSynthese.rapport, stappen: [s1.rapport] }).teRedden);
+const geenActies = pasCijferpoortToe(stap({ actions: [{ actie: `Verlaag de kosten van ${DELTA} (US$ 27,48)`, campagne: DELTA, deadline: "direct", verwachte_impact: "x" }] }), blad);
+check("kern: alle acties weg -> niet te redden", !beoordeelKern({ synthese: goedeSynthese.rapport, stappen: [geenActies.rapport] }).teRedden);
+const samenvatting = cijferpoortSamenvatting([s1.rapport, synthese.rapport], kernUit);
+check("samenvatting voor de kwaliteitspoort", (samenvatting.kern as { teRedden: boolean }).teRedden === false && Array.isArray(samenvatting.stappen));
+
+console.log(`cijferpoort: ${passed} geslaagd, ${failed} gefaald`);
+if (failed > 0) process.exit(1);

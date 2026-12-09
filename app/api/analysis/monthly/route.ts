@@ -20,7 +20,12 @@ import {
   MONTHLY_STEP7_ACTIONS_INSTRUCTION,
   MONTHLY_STEP7_CLASSIFICATION_INSTRUCTION,
   buildMonthlyCheckpointPrompt,
+  feitenbladSectie,
 } from "@/lib/prompts/monthly-v2";
+import { bouwFeitenblad } from "@/lib/analysis/maand-v3/feitenblad";
+import { feitregelsVoorStap, vulVerwijzingenInUitvoer } from "@/lib/analysis/maand-v3/feit-render";
+import { beoordeelKern, cijferpoortSamenvatting, pasCijferpoortToe, stapAlsUitvoer, type StapPoortRapport } from "@/lib/analysis/maand-v3/cijferpoort";
+import { notify } from "@/lib/notifications";
 import { getAdapter, type ChannelAdapter } from "@/lib/analysis/channel-adapter";
 import { googleAdsAdapter } from "@/lib/analysis/adapters/google-ads";
 import "@/lib/analysis/adapters/meta-ads"; // registreert de Meta-adapter zodat getAdapter("meta_ads") resolvet
@@ -2436,6 +2441,47 @@ Verwacht deze maand: ${targetResult.monthlyExpected[lastCompleteMonth - 1]?.conv
     const campagnesGewijzigdNa = gewijzigdNaPeriode((wijzigingenNaRes.data ?? []) as Record<string, unknown>[], periodEnd);
     const strategieTabel = biedstrategieTabel(strategieen, analysisMonth, valuta);
 
+    // Het feitenblad (blok B1, lib/analysis/maand-v3/): elk getal dat de analyse mag noemen, door code
+    // uitgerekend uit dezelfde rijen die de stappen krijgen, met een id. De stappen krijgen hun deel in
+    // het bericht ({C18} in plaats van een getypt getal); de cijferpoort toetst daarna elk getal zin
+    // voor zin op waarde, label en richting, herstelt wat kan en laat weg wat niet kan.
+    const feitenblad = bouwFeitenblad({
+      focusMaand: analysisMonth,
+      valuta,
+      account: accountData as Record<string, unknown>[],
+      campagnes: campaignData as Record<string, unknown>[],
+      campagneMeta: campaignMetaData as Record<string, unknown>[],
+      advertentiegroepen: adgroupData as Record<string, unknown>[],
+      // Dezelfde maandtabel als de rangorde in de prompt van stap 7 (termenZonderConversies).
+      zoektermen: (termsRes.data ?? []) as Record<string, unknown>[],
+      verspildeTermen: searchData,
+      zoekwoorden: keywordData as Record<string, unknown>[],
+      advertenties: creativeData as Record<string, unknown>[],
+      apparaten: deviceData as Record<string, unknown>[],
+      netwerken: networkData as Record<string, unknown>[],
+      doelgroepen: audienceData as Record<string, unknown>[],
+      landen: countryData as Record<string, unknown>[],
+      schema: scheduleData as Record<string, unknown>[],
+      impressieAandeel: isData as Record<string, unknown>[],
+      producten: productData as Record<string, unknown>[],
+      doelen: configuredTargets,
+    });
+    const feitenbladVoorStap = (stap: number): string => {
+      const sectie = feitenbladSectie(feitregelsVoorStap(feitenblad, stap));
+      return sectie ? `\n\n${sectie}` : "";
+    };
+    // Verwijzingen invullen VOOR het parsen: elke controle daarna ziet het getal met zijn label.
+    const metFeiten = <T extends { output: string }>(stap: T): T => ({ ...stap, output: vulVerwijzingenInUitvoer(stap.output, feitenblad) });
+    const cijferpoortRapporten: StapPoortRapport[] = [];
+    const doorCijferpoort = (parsed: ParsedStepOutput): ParsedStepOutput => {
+      const uit = pasCijferpoortToe(parsed, feitenblad);
+      cijferpoortRapporten.push(uit.rapport);
+      if (uit.rapport.weg > 0 || uit.rapport.hersteld > 0) {
+        logger.warn(`[monthly] cijferpoort stap ${parsed.stepNumber}: ${uit.rapport.hersteld} hersteld, ${uit.rapport.weg} weggelaten`, { regels: uit.rapport.fouten.map((f) => f.regel) });
+      }
+      return uit.stap;
+    };
+
     const shared = { supabase, apiKey, clientId, sopType: "monthly", periodStart, periodEnd, runKey: jobId, channel: "google_ads", evalCapture, niveau: "midden" as const, valuta, jsonSchema: { name: "monthly_step_output", schema: buildStepOutputJsonSchema(googleAdsAdapter.issueClusters, googleAdsAdapter.entityTypes) } };
     const steps: StepResult[] = [];
     const machineSteps: StepResult[] = [];
@@ -2476,6 +2522,7 @@ ${JSON.stringify(clusterSteps.map((step) => ({
 Vorige running context:
 ${runningContext}`,
       });
+      checkpointStep.output = vulVerwijzingenInUitvoer(checkpointStep.output, feitenblad);
       checkpointSteps.push(checkpointStep);
       machineSteps.push(checkpointStep);
 
@@ -2509,6 +2556,7 @@ ${JSON.stringify(clusterSteps.map((step) => ({
 Vorige running context:
 ${runningContext}`,
         });
+        repairStep.output = vulVerwijzingenInUitvoer(repairStep.output, feitenblad);
         checkpointSteps.push(repairStep);
         machineSteps.push(repairStep);
         const reparsed = parseCheckpointOutput(repairStep.output);
@@ -2791,8 +2839,8 @@ ${runningContext}`,
         phaseKey: `run_step_${stepNumber}`,
         message: `Stap ${stepNumber} uitvoeren: ${stepName}...`,
       });
-      const stapBericht = `${message}\n\n## Data beschikbaarheid voor deze stap\n${stepAvailabilityByStep.get(stepNumber)?.promptNote || "Geen extra data-opmerking."}\n\n## Running context uit laatste checkpoint\n${runningContext}`;
-      let step = await runStep({
+      const stapBericht = `${message}${feitenbladVoorStap(stepNumber)}\n\n## Data beschikbaarheid voor deze stap\n${stepAvailabilityByStep.get(stepNumber)?.promptNote || "Geen extra data-opmerking."}\n\n## Running context uit laatste checkpoint\n${runningContext}`;
+      let step = metFeiten(await runStep({
         ...shared,
         stepNumber,
         stepName,
@@ -2813,7 +2861,7 @@ ${runningContext}`,
           vorigeConclusie: conclusions.at(-1), beschikbaarheid: stepAvailabilityByStep.get(stepNumber), canoniek: canonicalMetricMap, liveTermen: liveTermSet,
           herstel: { basis: message, userMessage: stapBericht, context: runningContext, promptNote: stepAvailabilityByStep.get(stepNumber)?.promptNote, stap12: stepNumber === 12 },
         }),
-      });
+      }));
       const priorStepConclusion = conclusions.at(-1);
       let { parsed, validation } = parseStructuredStepOutput(step, priorStepConclusion, stepAvailabilityByStep.get(stepNumber), canonicalMetricMap, liveTermSet, { purityRules: adapter.purityRules, logFormatSkeletons: adapter.logFormatSkeletons, tijdsclaimsZonderBron: adapter.tijdsclaimsZonderBron });
       const step12Repair = shouldRepairStep12Runtime(step, validation);
@@ -2824,10 +2872,11 @@ ${runningContext}`,
           heavyWarnings: countHeavyWarnings(validation),
         });
         repairCount++;
+        // Ook in de herstelronde het feitenblad: anders typt het model daar zijn eigen getallen.
         const repairMessage = step12Repair
-          ? buildStep12RepairUserMessage(message, runningContext, stepAvailabilityByStep.get(stepNumber)?.promptNote)
-          : buildStepRepairUserMessage(message, validation, runningContext, stepAvailabilityByStep.get(stepNumber)?.promptNote);
-        const repairedStep = await runStep({
+          ? buildStep12RepairUserMessage(`${message}${feitenbladVoorStap(stepNumber)}`, runningContext, stepAvailabilityByStep.get(stepNumber)?.promptNote)
+          : buildStepRepairUserMessage(`${message}${feitenbladVoorStap(stepNumber)}`, validation, runningContext, stepAvailabilityByStep.get(stepNumber)?.promptNote);
+        const repairedStep = metFeiten(await runStep({
           ...shared,
           evalKind: "repair",
           stepNumber,
@@ -2844,7 +2893,7 @@ ${runningContext}`,
             { normBron, sectorTabel: normTabel }
           ),
           userMessage: repairMessage,
-        });
+        }));
         const repairedParse = parseStructuredStepOutput(repairedStep, priorStepConclusion, stepAvailabilityByStep.get(stepNumber), canonicalMetricMap, liveTermSet, { purityRules: adapter.purityRules, logFormatSkeletons: adapter.logFormatSkeletons, tijdsclaimsZonderBron: adapter.tijdsclaimsZonderBron });
         const best = pickBetterStepAttempt(
           { step, parsed, validation },
@@ -2855,10 +2904,13 @@ ${runningContext}`,
         validation = best.validation;
         step.retries = (step.retries ?? 0) + 1;
       }
-      steps.push(step);
       if (stepNumber === 7 && step5TruthMap.size > 0) {
         parsed.findings = applyStep5FindingTruth(parsed.findings, step5TruthMap);
       }
+      // De cijferpoort: wat de lezer krijgt en wat de stap opslaat, is de getoetste stap.
+      parsed = doorCijferpoort(parsed);
+      step = { ...step, output: stapAlsUitvoer(parsed) };
+      steps.push(step);
       parsedSteps.push(parsed);
       stepValidations.push(validation);
       if (!validation.valid || validation.warnings.length > 0) {
@@ -3019,7 +3071,7 @@ ${runningContext}`,
       ].join("\n");
       const priorStepConclusion = conclusions.at(-1);
 
-      const step7a = await runStep({
+      const step7a = metFeiten(await runStep({
         ...shared,
         // Geen eigen herstel: de route herstelt 7A en 7B pas samen, na het samenvoegen.
         evalControle: maandstapControle({
@@ -3049,13 +3101,15 @@ Classificeer alleen de belangrijkste zoektermen en hun bewijsniveau. Houd het co
 ## Search Term classificatie-set
 ${classificationTermsTabel}
 
+${feitenbladVoorStap(7)}
+
 ## Data beschikbaarheid voor deze stap
 ${stepAvailabilityByStep.get(7)?.promptNote || "Geen extra data-opmerking."}
 
 ## Running context uit laatste checkpoint
 ${runningContext}`,
         jsonMode: true,
-      });
+      }));
       machineSteps.push(step7a);
       const parsed7aResult = parseStructuredStepOutput(step7a, priorStepConclusion, stepAvailabilityByStep.get(7), canonicalMetricMap, liveTermSet);
       const parsed7a = parsed7aResult.parsed;
@@ -3069,7 +3123,7 @@ ${runningContext}`,
         message: "Stap 7B uitvoeren: Demand & Search Actions & Savings...",
       });
 
-      const step7b = await runStep({
+      const step7b = metFeiten(await runStep({
         ...shared,
         evalControle: maandstapControle({
           parseStap: 72, kanaal: adapter.channel, kanaalregels: false,
@@ -3106,7 +3160,7 @@ ${toPromptTable({
 \`\`\`
 
 ## Search Term actie-set
-${actionTermsTabel}${strategieTabel}
+${actionTermsTabel}${strategieTabel}${feitenbladVoorStap(7)}
 
 ## Data beschikbaarheid voor deze stap
 ${stepAvailabilityByStep.get(7)?.promptNote || "Geen extra data-opmerking."}
@@ -3114,7 +3168,7 @@ ${stepAvailabilityByStep.get(7)?.promptNote || "Geen extra data-opmerking."}
 ## Running context uit laatste checkpoint
 ${runningContext}`,
         jsonMode: true,
-      });
+      }));
       machineSteps.push(step7b);
       const parsed7bResult = parseStructuredStepOutput(step7b, parsed7a.step_conclusion, stepAvailabilityByStep.get(7), canonicalMetricMap, liveTermSet);
       const parsed7b = parsed7bResult.parsed;
@@ -3157,12 +3211,12 @@ ${runningContext}`,
           step_conclusion: mergedParsed.step_conclusion,
         }, null, 2);
         const repairMessage = buildStepRepairUserMessage(
-          `Dit is de samengevoegde output van stap 7 (classificatie + acties), niet een los antwoord op een eigen vraag:\n\`\`\`json\n${mergedForRepair}\n\`\`\``,
+          `Dit is de samengevoegde output van stap 7 (classificatie + acties), niet een los antwoord op een eigen vraag:\n\`\`\`json\n${mergedForRepair}\n\`\`\`${feitenbladVoorStap(7)}`,
           mergedValidation,
           runningContext,
           stepAvailabilityByStep.get(7)?.promptNote
         );
-        const repairedStep = await runStep({
+        const repairedStep = metFeiten(await runStep({
           ...shared,
           evalKind: "repair",
           stepNumber: 7,
@@ -3179,7 +3233,7 @@ ${runningContext}`,
             { normBron, sectorTabel: normTabel }
           ),
           userMessage: repairMessage,
-        });
+        }));
         const repairedResult = parseStructuredStepOutput(repairedStep, priorStepConclusion, stepAvailabilityByStep.get(7), canonicalMetricMap, liveTermSet);
         step7RepairTokens = repairedStep.tokensUsed;
         if (repairedResult.validation.errors.length <= mergedValidation.errors.length) {
@@ -3190,6 +3244,7 @@ ${runningContext}`,
         }
       }
 
+      mergedParsed = doorCijferpoort(mergedParsed);
       const mergedStepOutput = JSON.stringify({
         narrative: mergedParsed.narrative,
         log_entries: mergedParsed.log_entries,
@@ -3603,7 +3658,7 @@ ${buildStep12AvailabilityInstruction(stepAvailabilityByStep.get(12))}${strategie
     const stapactieLijst = nummerStapacties(parsedSteps, stappenZonderDataVoorSynthese);
     // Met het oordeel van de actiepoort per actie: stap 13 hoeft niet zelf af te leiden wat de code weigert.
     const stapactieBlok = stapactieLijstVoorSynthese(stapactieLijst, nummerBevindingen(parsedSteps, stappenZonderDataVoorSynthese), (actie) => keurActie(actie, { campagnes: strategieen, gewijzigdNaPeriode: campagnesGewijzigdNa }));
-    const conclusion = await runStep({
+    const conclusion = metFeiten(await runStep({
       ...shared,
       // De synthese over alle stapconclusies: meerstaps redeneren, de acties waarop het bureau
       // stuurt. Het enige "zwaar" in de maandanalyse; de stappen ervoor draaien op "midden".
@@ -3630,11 +3685,14 @@ ${stapactieBlok ? `\n${stapactieBlok}\n` : ""}${strategieTabel}
 Statussen van de stappen: ${parsedSteps.map((step) => `stap ${step.stepNumber} ${step.status}`).join(", ")}. Zet geen accountstatus naast een tegengestelde status van stap 1 zonder te zeggen waarom ze verschillen; verschillen ze, schrijf dan één zin die beide statussen noemt en zegt waarop elk slaat (bijvoorbeeld: \"Stap 1 staat OP SCHEMA op volume tegen de verwachting; het account is KRITIEK op rendement.\").
 
 ## Stapconclusies
-${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? `\n\n${crossChannelGoogleText}` : ""}${godViewGoogleText ? `\n\n${godViewGoogleText}` : ""}${geoCloneGoogleText ? `\n\n${geoCloneGoogleText}` : ""}`, editieFeitenText)}`,
-    });
-    steps.push(conclusion);
+${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? `\n\n${crossChannelGoogleText}` : ""}${godViewGoogleText ? `\n\n${godViewGoogleText}` : ""}${geoCloneGoogleText ? `\n\n${geoCloneGoogleText}` : ""}`, editieFeitenText)}${feitenbladVoorStap(13)}`,
+    }));
     const conclusionPrior = conclusions.at(-1);
-    const { parsed: parsedConclusion, validation: conclusionValidation } = parseStructuredStepOutput(conclusion, conclusionPrior, stepAvailabilityByStep.get(13), canonicalMetricMap, liveTermSet);
+    const { parsed: conclusieOngetoetst, validation: conclusionValidation } = parseStructuredStepOutput(conclusion, conclusionPrior, stepAvailabilityByStep.get(13), canonicalMetricMap, liveTermSet);
+    // De synthese door dezelfde cijferpoort; zijn rapport bepaalt mee of de kern te redden is.
+    const parsedConclusion = doorCijferpoort(conclusieOngetoetst);
+    const synthesePoort = cijferpoortRapporten.at(-1) ?? null;
+    steps.push({ ...conclusion, output: stapAlsUitvoer(parsedConclusion) });
     parsedSteps.push(parsedConclusion);
     stepValidations.push(conclusionValidation);
     if (!conclusionValidation.valid || conclusionValidation.warnings.length > 0) {
@@ -3733,15 +3791,21 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
     structured.executive_markdown = structured.final_sop.markdown;
     structured.operating_detail.markdown = nabewerkMaandrapport(structured.operating_detail.markdown, nabewerking);
     structured.appendix_markdown = nabewerkMaandrapport(structured.appendix_markdown, nabewerking);
-    const rapportFouten = keurMaandrapport(structured.deliverable_markdown, {
-      stappenZonderData: legeStappen,
-      stapStatussen: parsedSteps.map((step) => ({ stap: step.stepNumber, status: step.status })),
-      maandreeks,
-      weekdataPerEntiteit: false,
-      targetsIngesteld,
-      eisSamenvatting: true,
-      zoekImpressiesYoy: zoekImpressiesYoyFractie(typeYoy),
-    });
+    // Is de kern na de cijferpoort weg (de synthese of alle acties), dan wordt er niet geleverd: AC-21
+    // blokkeert, en de platformbeheerder krijgt een melding (hieronder, bij de blokkade).
+    const kernOordeel = beoordeelKern({ synthese: synthesePoort, stappen: cijferpoortRapporten.filter((r) => r.stap !== 13) });
+    const rapportFouten = [
+      ...(kernOordeel.teRedden ? [] : [`Cijferpoort: de kern is niet te redden (${kernOordeel.redenen.join("; ")})`]),
+      ...keurMaandrapport(structured.deliverable_markdown, {
+        stappenZonderData: legeStappen,
+        stapStatussen: parsedSteps.map((step) => ({ stap: step.stepNumber, status: step.status })),
+        maandreeks,
+        weekdataPerEntiteit: false,
+        targetsIngesteld,
+        eisSamenvatting: true,
+        zoekImpressiesYoy: zoekImpressiesYoyFractie(typeYoy),
+      }),
+    ];
     const acceptanceReport = validateMonthlyAcceptance({
       stepCount: adapter.stepCount,
       expectedStepNumbers: adapter.expectedStepNumbers,
@@ -3782,6 +3846,8 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
     });
     const qualityGatePayload = {
       analysis_date: analysisDate,
+      // Per stap wat de cijferpoort herstelde en weggooide, met de regel-ids (blok B1).
+      cijferpoort: cijferpoortSamenvatting(cijferpoortRapporten, kernOordeel),
       passed: qualityGate.passed,
       state: qualityGate.state,
       invalid_steps: qualityGate.invalid_steps,
@@ -3827,6 +3893,16 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
 
     if (!qualityGate.passed) {
       partialOutputExists = true;
+      // De kern viel weg in de cijferpoort: niets naar de klant, wel een melding aan de
+      // platformbeheerder (het platformkanaal van lib/notifications.ts). Niet in een terugtest.
+      if (!kernOordeel.teRedden && !peildatum) {
+        await notify(supabase, {
+          type: "analysis_blocked",
+          clientId,
+          channel: "google_ads",
+          kernfeit: `Maandanalyse ${analysisMonth} niet geleverd: cijferpoort, ${kernOordeel.redenen.join("; ")}`,
+        });
+      }
       await markProgressFailed(supabase, {
         jobId,
         errorMessage: qualityGate.blocking_reasons.join(" | "),

@@ -50,9 +50,25 @@ check("en de stapvalidatie keurt hem goed", validatie.valid, validatie.errors.jo
 
 console.log("\nAanbevelingen, keuring en telling");
 check("de eindaanbevelingen komen uit de stapacties", /stapacties: \{\s*stappenZonderData: steps\.filter\(\(step\) => step\.model === "runtime-fallback"\)/.test(src));
-check("de eindtekst wordt gekeurd en de uitkomst gaat naar de poort (AC-21)", /const rapportFouten = keurMaandrapport\(structured\.deliverable_markdown/.test(src) && /rapportFouten,\s*\n\s*narrativeSteps: googleNarrativeSteps/.test(src));
+check("de eindtekst wordt gekeurd en de uitkomst gaat naar de poort (AC-21)", /const rapportFouten = \[[\s\S]{0,200}\.\.\.keurMaandrapport\(structured\.deliverable_markdown/.test(src) && /rapportFouten,\s*\n\s*narrativeSteps: googleNarrativeSteps/.test(src));
 check("de samenvatting staat bovenaan, tussen de berekend-merktekens", /\[berekendBovenaan\(\[googleDekking, samenvatting\]\), structured\.deliverable_markdown\]/.test(src));
 check("7A en 7B tellen niet dubbel", !/\[\.\.\.steps, \.\.\.machineSteps\]\.reduce/.test(src) && (src.match(/runTotalen\(steps, machineSteps\)/g) ?? []).length >= 3);
+
+console.log("\nFeitenblad en cijferpoort (blok B1)");
+check("het feitenblad wordt per run gebouwd, met de valuta", /const feitenblad = bouwFeitenblad\(\{\s*focusMaand: analysisMonth,\s*valuta,/.test(src));
+check("de stappen krijgen hun deel van het blad in het bericht", /const stapBericht = `\$\{message\}\$\{feitenbladVoorStap\(stepNumber\)\}/.test(src));
+check("ook de herstelronde krijgt het blad", (src.match(/`\$\{message\}\$\{feitenbladVoorStap\(stepNumber\)\}`/g) ?? []).length === 2);
+check("7A, 7B en stap 13 krijgen het blad", (src.match(/\$\{feitenbladVoorStap\(7\)\}/g) ?? []).length >= 3 && /\$\{feitenbladVoorStap\(13\)\}`,/.test(src));
+check("verwijzingen ingevuld voor het parsen (stap, herstel, 7A, 7B, 7-herstel, 13)", (src.match(/metFeiten\(await runStep\(\{/g) ?? []).length === 6, String((src.match(/metFeiten\(await runStep\(\{/g) ?? []).length));
+check("en in de checkpoints", (src.match(/\.output = vulVerwijzingenInUitvoer\(/g) ?? []).length === 2);
+check("de cijferpoort op elke modelstap: de gewone stappen, de samengevoegde 7 en de synthese",
+  /parsed = doorCijferpoort\(parsed\);\s*step = \{ \.\.\.step, output: stapAlsUitvoer\(parsed\) \};/.test(src)
+  && /mergedParsed = doorCijferpoort\(mergedParsed\);\s*const mergedStepOutput/.test(src)
+  && /const parsedConclusion = doorCijferpoort\(conclusieOngetoetst\);/.test(src));
+check("de synthese gaat getoetst de eindlaag in (conclusionText)", /conclusionText: parsedConclusion\.narrative/.test(src));
+check("de kern: niet te redden gaat als rapportfout naar AC-21 (niet leveren)", /const kernOordeel = beoordeelKern\(/.test(src) && /kernOordeel\.teRedden \? \[\] : \[`Cijferpoort: de kern is niet te redden/.test(src));
+check("het poortrapport staat in de kwaliteitspoort", /cijferpoort: cijferpoortSamenvatting\(cijferpoortRapporten, kernOordeel\)/.test(src));
+check("melding aan de platformbeheerder bij een weggevallen kern", /if \(!kernOordeel\.teRedden && !peildatum\) \{\s*await notify\(supabase, \{\s*type: "analysis_blocked"/.test(src));
 
 console.log(`\n${passed} geslaagd, ${failed} gefaald`);
 if (failed > 0) process.exit(1);

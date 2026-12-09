@@ -378,6 +378,9 @@ export const TIJDREGELS: Record<string, Tijdregel> = {
   merchant_product_snapshots: { soort: "geblokkeerd", reden: "live Merchant-stand, van na de peildatum", uitleg: "geblokkeerd" },
   eval_fixtures: { soort: "geblokkeerd", reden: "een terugtest legt niets vast", uitleg: "geblokkeerd" },
   quality_gate_observations: { soort: "geblokkeerd", reden: "beheerdata, niet voor een terugtest", uitleg: "geblokkeerd" },
+  // De meldingen aan het platform (lib/notifications.ts): de maandroute meldt een weggevallen kern van de
+  // cijferpoort, maar niet in een terugtest (peildatum); komt hij er toch, dan geblokkeerd.
+  alerts_log: { soort: "geblokkeerd", reden: "meldingen aan het platform: een terugtest meldt niets", uitleg: "geblokkeerd" },
   agency_connections: { soort: "geblokkeerd", reden: "koppelingen: geen live aanroepen in een terugtest", uitleg: "geblokkeerd" },
   meta_app_gebruikers: { soort: "geblokkeerd", reden: "alleen Meta", uitleg: "geblokkeerd" },
   // Het geheugen van de automatische Google-ontdekking (migratie 124): beheerdata van vandaag, niet van P. Op het

@@ -84,7 +84,9 @@ export type Relatie = "waarde" | "mom" | "yoy" | "vs_gemiddelde" | "verschil" | 
 
 export type Niveau =
   | "account" | "campagne" | "campagnetype" | "advertentiegroep" | "zoekterm" | "zoekwoordtype"
-  | "advertentie" | "apparaat" | "netwerk" | "doelgroep" | "land" | "regio" | "dag";
+  | "advertentie" | "apparaat" | "netwerk" | "doelgroep" | "land" | "regio" | "dag"
+  // Producten uit ads_product_performance_monthly (stap 6 van de maandanalyse, het feitenblad).
+  | "product";
 
 export interface Feit {
   soort: GetalSoort;
@@ -168,7 +170,7 @@ function isMaand(p: string): boolean {
 
 // ── Het register ─────────────────────────────────────────────────────────────
 
-interface Totalen {
+export interface Totalen {
   kosten: number; conversies: number; waarde: number; klikken: number; vertoningen: number;
   /** De verhoudingen zoals de tabel ze opslaat; alleen bij een enkele rij, niet bij een som. */
   opgeslagen?: Partial<Record<Metriek, number>>;
@@ -209,8 +211,18 @@ function metriekenVan(t: Totalen, variant: Variant = "berekend"): Array<[Metriek
   });
 }
 
+/**
+ * De metrieken van een totaal (kosten, conversies, ..., CPA, ROAS, waarde per conversie), berekend
+ * en met CTR en CVR in procenten. Voor het feitenblad van de maandanalyse
+ * (lib/analysis/maand-v3/feitenblad.ts), zodat een som over twaalf maanden dezelfde definities krijgt
+ * als elk feit in dit register: één conversieratio (conversies/klikken), niet twee.
+ */
+export function metriekenVanTotalen(t: Totalen): Array<[Metriek, GetalSoort, number | null]> {
+  return metriekenVan(t, "berekend");
+}
+
 /** Relatieve verandering in procenten, of null als de basis nul of onbekend is. */
-function relatief(nu: number | null, basis: number | null): number | null {
+export function relatief(nu: number | null, basis: number | null): number | null {
   const q = safeDiv(nu, basis);
   return q === null ? null : (q - 1) * 100;
 }
@@ -226,7 +238,7 @@ function telOp(rijen: Totalen[]): Totalen {
 // percentage wel ergens een verschil.
 const PAARSGEWIJS = new Set<Niveau>(["apparaat", "zoekwoordtype", "netwerk", "campagnetype", "dag"]);
 // Zware niveaus: alleen de waarde, de maandverandering en de afstand tot campagne en account.
-const ZWAAR = new Set<Niveau>(["advertentiegroep", "advertentie", "zoekterm"]);
+const ZWAAR = new Set<Niveau>(["advertentiegroep", "advertentie", "zoekterm", "product"]);
 
 /**
  * Metrieken per zoekterm die NIET in het register komen, omdat de bron kapot is: in
@@ -513,8 +525,11 @@ const RELATIE_PATRONEN: Array<[RegExp, Relatie[]]> = [
   [/\bMoM\b|maand op maand|(?:t\.o\.v\.|ten opzichte van|tov|vs\.?)\s+(?:de\s+)?(?:voorgaande|vorige)\s+maand|maand daarvoor/i, ["mom"]],
   [/\bYoY\b|jaar op jaar|(?:t\.o\.v\.|ten opzichte van|tov|vs\.?)\s+vorig jaar/i, ["yoy"]],
   // Niet "gemiddeld met 43,1% gestegen": dat is een gemiddelde verandering, geen afstand.
-  [/(?:onder|boven)gemiddeld|gemiddelde\b|\bdan (?:het )?gemiddeld/i, ["vs_gemiddelde"]],
-  [/\b(?:dan|vs\.?|versus|tegenover)\s+(?!het\s+(?:\w+\s+)?\w*gemiddeld|gemiddeld|target|doel)/i, ["verschil"]],
+  // "t.o.v. de mediaan van 12 maanden" is ook een afstand tot een middenwaarde (het feitenblad).
+  [/(?:onder|boven)gemiddeld|gemiddelde\b|\bdan (?:het )?gemiddeld|\bmediaan\b/i, ["vs_gemiddelde"]],
+  [/\b(?:dan|versus|tegenover)\s+(?!het\s+(?:\w+\s+)?\w*gemiddeld|gemiddeld|target|doel)/i, ["verschil"]],
+  // "vs" alleen in kleine letters: "VS" is de Verenigde Staten ("in de VS laat ... zien" was een verschil).
+  [/\bvs\.?\s+(?!het\s+(?:\w+\s+)?\w*gemiddeld|gemiddeld|target|doel)/, ["verschil"]],
   [/van het\s+\w*budget|van de (?:spend|kosten|uitgaven)|\baandeel\b|van het account/i, ["aandeel"]],
   [/\w*target\w*|\bdoel\b|doelstelling/i, ["doel"]],
 ];
@@ -531,8 +546,10 @@ function periodesIn(venster: string, focus: string): string[] | null {
   const uit = new Set<string>();
   const laag = venster.toLowerCase();
   MAANDNAMEN.forEach((naam, i) => {
-    if (new RegExp(`\\b(?:${naam}|${MAANDNAMEN_EN[i]})\\b`).test(laag)) {
-      // De laatste maand met die naam op of voor de focusmaand.
+    for (const treffer of laag.matchAll(new RegExp(`\\b(?:${naam}|${MAANDNAMEN_EN[i]})\\b(?:\\s+(\\d{4})\\b)?`, "g"))) {
+      // Met een jaartal erbij ("november 2025") is het die maand; het feitenblad schrijft een maand
+      // buiten de focusmaand zo. Zonder jaartal: de laatste maand met die naam op of voor de focusmaand.
+      if (treffer[1]) { uit.add(`${treffer[1]}-${String(i + 1).padStart(2, "0")}`); continue; }
       let m = focus;
       for (let n = 0; n < 12; n++, m = maandPlus(m, -1)) if (Number(m.slice(5)) === i + 1) break;
       uit.add(m);
