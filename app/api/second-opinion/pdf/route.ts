@@ -68,6 +68,8 @@ export async function GET(request: NextRequest) {
       rows: run.results ?? [],
       summaries: run.section_summaries ?? [],
       generatedAt: run.completed_at || run.created_at,
+      // Na migratie 128; daarvoor bestaat de kolom niet en blijft dit null.
+      context: run.context ?? null,
     });
 
     // Save to Supabase Storage

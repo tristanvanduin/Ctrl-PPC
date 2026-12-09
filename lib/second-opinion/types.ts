@@ -52,6 +52,38 @@ export interface AuditRowResult {
   overrideAt?: string | null;
   /** Whether this row has been manually overridden */
   isOverridden?: boolean;
+
+  /**
+   * Gezet als dit punt rust op een bron die mislukte of niet werd opgehaald (lib/second-opinion/
+   * bronnen.ts). Zo'n punt staat op "Niet beoordeeld" en wordt nooit een voorstel in de wachtrij.
+   */
+  bronFout?: string | null;
+}
+
+// ── Run-context: venster, bronnen, meetcontrole ────────────────────────────
+
+/** Eén bron van de run met zijn status (bronnen.ts). */
+export interface AuditBronStatus {
+  sleutel: string;
+  label: string;
+  status: "geladen" | "leeg" | "mislukt" | "niet_opgehaald";
+  detail?: string;
+  kern: boolean;
+}
+
+/**
+ * Wat bij de hele run hoort en niet bij één punt: over welke periode het gaat, welke bronnen er
+ * waren, of de run volledig is, en de kopregel van de meetcontrole. Komt in het resultaat, in de
+ * PDF en (na migratie 128) in second_opinion_runs.context.
+ */
+export interface AuditRunContext {
+  venster: { soort: string; label: string; kort: string; van: string | null; tot: string | null };
+  bronnen: AuditBronStatus[];
+  /** Een kernbron mislukte: de run is onvolledig en voedt de wachtrij niet. */
+  onvolledig: boolean;
+  onvolledigReden: string | null;
+  /** "Laatste 12 volle maanden (dec 2025 t/m nov 2026): kosten ..., ROAS 0,83×, CPA ... ." */
+  kopregel: string | null;
 }
 
 // ── Section summary ────────────────────────────────────────────────────────
@@ -80,6 +112,7 @@ export interface SecondOpinionRun {
   pdfStoragePath: string | null;
   fileId: string | null;
   error: string | null;
+  context?: AuditRunContext | null;
 }
 
 // ── Score calculation helpers ──────────────────────────────────────────────
@@ -177,6 +210,9 @@ export function calculateEnhancedSummary(section: AuditSection, rows: AuditRowRe
 
 export type Verdict = "Sterk" | "Voldoende" | "Aandacht nodig" | "Kritiek";
 
+/** Het controlepunt van de meetcontrole (template.ts, meetcontrole.ts). */
+export const MEETCONTROLE_ID = 50;
+
 export interface PriorityItem {
   controlPoint: string;
   section: AuditSection;
@@ -234,6 +270,17 @@ export function computeExecutiveSummary(rows: AuditRowResult[]): ExecutiveSummar
   } else {
     verdict = "Voldoende";
     verdictExplanation = `Het account functioneert maar heeft verbeterpotentieel. ${voldoende.length + onvoldoende.length} checks vragen aandacht.`;
+  }
+
+  // De meetcontrole (#50) begrenst het eindoordeel. Een account waarvan de meting niet deugt of dat
+  // over 12 maanden verlies draait, is niet "Sterk" of "Voldoende" omdat de matchtypes kloppen: op
+  // Meubelvoorbeeld.com (ROAS 0,83, waarde per conversie van 8 tot 1.256) zei de audit daar niets over.
+  const meet = finalRows.find((r) => r.templateId === MEETCONTROLE_ID);
+  if (meet && meet.score === "Onvoldoende" && (verdict === "Sterk" || verdict === "Voldoende")) {
+    verdict = "Aandacht nodig";
+    verdictExplanation = `De meetcontrole faalt: ${meet.comments} De overige oordelen rusten op die meting. ${verdictExplanation}`;
+  } else if (meet && meet.score === "Onvoldoende") {
+    verdictExplanation = `De meetcontrole faalt: ${meet.comments} ${verdictExplanation}`;
   }
 
   // Confidence — NvT items don't count against coverage

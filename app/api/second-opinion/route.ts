@@ -102,7 +102,8 @@ export async function POST(request: NextRequest) {
     });
 
     // 2b. Schrijf de Onvoldoende-bevindingen als pending voorstellen naar de goedkeuringswachtrij.
-    await saveAuditFindingsAsHypotheses(supabase, result.rows, { clientId, analysisId: runId });
+    // Een onvolledige run (een kernbron mislukte) laat de wachtrij ongemoeid.
+    await saveAuditFindingsAsHypotheses(supabase, result.rows, { clientId, analysisId: runId, onvolledig: result.context?.onvolledig === true });
 
     // 3. Ensure "Second Opinion" folder exists in client_folders
     const { data: existingFolder } = await supabase
@@ -136,6 +137,7 @@ export async function POST(request: NextRequest) {
         rows: result.rows,
         summaries: result.sectionSummaries,
         generatedAt: result.completedAt ?? new Date().toISOString(),
+        context: result.context ?? null,
       });
 
       await supabase.storage.from("client-files").upload(storagePath, pdfBuffer, {
@@ -168,18 +170,22 @@ export async function POST(request: NextRequest) {
       phaseKey: "save_outputs",
       message: "Second opinion resultaten opslaan...",
     });
-    await supabase
-      .from("second_opinion_runs")
-      .update({
-        status: result.status,
-        completed_at: result.completedAt,
-        results: result.rows,
-        section_summaries: result.sectionSummaries,
-        pdf_storage_path: pdfStoragePath,
-        file_id: fileId,
-        error: result.error,
-      })
-      .eq("id", runId);
+    const uitkomst = {
+      status: result.status,
+      completed_at: result.completedAt,
+      results: result.rows,
+      section_summaries: result.sectionSummaries,
+      pdf_storage_path: pdfStoragePath,
+      file_id: fileId,
+      error: result.error,
+    };
+    // Venster, bronnen en volledigheid in de kolom `context` (migratie 128, NIET GEDRAAID). Zonder
+    // die kolom faalt deze update; dan dezelfde update zonder context, zodat de run gewoon opslaat.
+    const metContext = await supabase.from("second_opinion_runs").update({ ...uitkomst, context: result.context ?? null }).eq("id", runId);
+    if (metContext.error) {
+      if (!/context/i.test(metContext.error.message)) logger.error("[second-opinion] Opslaan met context mislukt:", metContext.error.message);
+      await supabase.from("second_opinion_runs").update(uitkomst).eq("id", runId);
+    }
 
     await markProgressCompleted(supabase, {
       jobId,
@@ -209,6 +215,9 @@ export async function POST(request: NextRequest) {
       unsupported: result.rows.filter((r) => r.supportStatus === "unsupported").length,
       sectionSummaries: result.sectionSummaries,
       pdfSaved: pdfStoragePath !== null,
+      venster: result.context?.venster.label ?? null,
+      onvolledig: result.context?.onvolledig ?? false,
+      onvolledigReden: result.context?.onvolledigReden ?? null,
     });
   } catch (err) {
     await markProgressFailed(supabase, {

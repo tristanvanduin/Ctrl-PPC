@@ -25,6 +25,7 @@ import {
   computeExecutiveSummary,
   isScored,
   type AuditRowResult,
+  type AuditRunContext,
   type SectionSummary,
   type AuditScore,
 } from "./types";
@@ -150,6 +151,33 @@ interface PdfProps {
   rows: AuditRowResult[];
   summaries: SectionSummary[];
   generatedAt: string;
+  /**
+   * Venster, kopregel en volledigheid van de run. Optioneel: runs van voor 8 december 2026 (en van
+   * voor migratie 128) hebben hem niet, en dan rendert de PDF zoals altijd.
+   */
+  context?: AuditRunContext | null;
+}
+
+/**
+ * Het venster, de kopregel van de meetcontrole en, bij een onvolledige run, de waarschuwing. Op
+ * Meubelvoorbeeld.com (8 december 2026) stond nergens over welke periode de audit ging, en las een
+ * mislukte API-aanroep als een feit over het account.
+ */
+function runContextBlok(context: AuditRunContext | null | undefined) {
+  if (!context) return null;
+  const mislukt = context.bronnen.filter((b) => b.status === "mislukt");
+  return React.createElement(View, { style: { marginBottom: 10 } },
+    React.createElement(Text, { style: { fontSize: 8, color: dark } }, `Venster: ${context.venster.label}.`),
+    context.kopregel ? React.createElement(Text, { style: { fontSize: 8, color: dark, marginTop: 2 } }, context.kopregel) : null,
+    context.onvolledig
+      ? React.createElement(View, { style: { marginTop: 6, padding: 8, borderRadius: 4, borderWidth: 1, borderColor: redBorder, backgroundColor: redLight } },
+          React.createElement(Text, { style: { fontSize: 9, fontWeight: "bold", color: red } }, "Onvolledige run"),
+          React.createElement(Text, { style: { fontSize: 7.5, color: dark, marginTop: 2, lineHeight: 1.3 } }, context.onvolledigReden ?? "Een kernbron kon niet worden geladen."),
+        )
+      : mislukt.length > 0
+        ? React.createElement(Text, { style: { fontSize: 7, color: gray, marginTop: 2 } }, `Niet geladen: ${mislukt.map((b) => b.label).join(", ")}. De punten die daarop rusten staan op Niet beoordeeld.`)
+        : null,
+  );
 }
 
 // Load brand logo as base64 data URI (cached at module level)
@@ -161,7 +189,7 @@ try {
   }
 } catch { /* no logo */ }
 
-function SecondOpinionPdf({ clientName, mode, rows, summaries, generatedAt }: PdfProps) {
+function SecondOpinionPdf({ clientName, mode, rows, generatedAt, context }: PdfProps) {
   const dateStr = new Date(generatedAt).toLocaleDateString("nl-NL", { day: "numeric", month: "long", year: "numeric" });
   const modeLabel = mode === "quick" ? "Snelle Audit" : "Volledige Audit";
   const exec = computeExecutiveSummary(rows);
@@ -193,6 +221,7 @@ function SecondOpinionPdf({ clientName, mode, rows, summaries, generatedAt }: Pd
         ),
       ),
       React.createElement(View, { style: s.divider }),
+      runContextBlok(context),
 
       // Verdict card
       React.createElement(View, { style: { ...s.verdictCard, backgroundColor: vc.bg, borderColor: vc.border } },
