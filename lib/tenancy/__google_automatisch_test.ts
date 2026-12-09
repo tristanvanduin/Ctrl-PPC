@@ -1216,12 +1216,12 @@ async function main(): Promise<void> {
   {
     const sql = lees("scripts/migrations/124_google_automatisch_toevoegen.sql");
     const code = sql.split("\n").filter((r) => !r.trim().startsWith("--")).join("\n");
-    check("T-AX9 migratie 124: NIET GEDRAAID, RLS aan op beide, revoke voor public/anon/authenticated, geen policy",
-      sql.includes("STATUS: NIET GEDRAAID")
+    check("T-AX9 migratie 124: GEDRAAID (9 december 2026), RLS aan op beide, revoke voor public/anon/authenticated, geen policy",
+      sql.includes("STATUS: GEDRAAID op 9 december 2026")
         && /alter table google_account_keuzes enable row level security/.test(code) && /alter table google_ontdekking_stand enable row level security/.test(code)
         && /revoke all on table google_account_keuzes from public, anon, authenticated/.test(code) && /revoke all on table google_ontdekking_stand from public, anon, authenticated/.test(code)
         && !/create policy/i.test(code));
-    check("T-AX9b README noemt 124 als NIET GEDRAAID", /- 124 google_automatisch_toevoegen: NIET GEDRAAID/.test(lees("scripts/migrations/README_MIGRATIES.md")));
+    check("T-AX9b README noemt 124 als GEDRAAID", /- 124 google_automatisch_toevoegen: GEDRAAID op 9 december 2026/.test(lees("scripts/migrations/README_MIGRATIES.md")));
   }
 
   await nep.wachtTotStil();

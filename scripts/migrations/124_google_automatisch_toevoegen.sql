@@ -1,6 +1,6 @@
 -- 124_google_automatisch_toevoegen.sql
 --
--- STATUS: NIET GEDRAAID. Klaargezet 8 december 2026 (besluit eigenaar: "Ik vind het vervelend dat ik zelf een
+-- STATUS: GEDRAAID op 9 december 2026 (met akkoord eigenaar). Klaargezet 8 december 2026 (besluit eigenaar: "Ik vind het vervelend dat ik zelf een
 -- MCC moet kiezen en dan alle klanten aan moet zetten. Dit moet automatisch gaan.").
 --
 -- Draaien pas na de deploy van die bouw, met akkoord van de eigenaar:

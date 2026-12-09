@@ -221,7 +221,7 @@ dagen) toe als klant van het eigen bureau: direct na de callback via `POST /api/
 `ONTDEKKING_SCHEMA` in `lib/sync/quotum.ts`). Alles in
 `lib/tenancy/google-automatisch.ts`; de enige insert blijft `voegGoogleKlantToe` (`sops_enabled: false`).
 Gesloten of verdwenen klanten worden gemarkeerd, nooit verwijderd; overgeslagen of uitgezet door een mens blijft
-zo. Het geheugen staat in migratie 124, NIET GEDRAAID: zonder die tabellen draait de code in de beperkte modus
+zo. Het geheugen staat in migratie 124 (GEDRAAID op 9 december 2026); zonder die tabellen draait de code in de beperkte modus
 (na koppelen alleen toevoegen bij een bureau zonder Google-klanten, 's nachts niets). De nachtsync, de datastand en
 Code Rood gebruiken `synckandidaten({ alleenActief: true })` (zonder 124: geen filter), en de nachtsync neemt
 hoogstens `MAX_EERSTE_SYNCS_PER_NACHT` nooit geprobeerde klanten mee (Google-quota). Er is geen overgang voor

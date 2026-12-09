@@ -1,4 +1,4 @@
-// Het geheugen van de automatische Google-ontdekking (migratie 124, NIET GEDRAAID): per bureau en account
+// Het geheugen van de automatische Google-ontdekking (migratie 124, GEDRAAID op 9 december 2026): per bureau en account
 // wat er automatisch of door een mens besloten is, en per bureau de stand van de laatste run. Klein en
 // zonder Google-import, zodat lib/tenancy/klanten.ts (synckandidaten) het filter kan lezen zonder de
 // Google-client mee te slepen. De regels staan in lib/tenancy/google-automatisch.ts.

@@ -202,7 +202,7 @@ Plus de bestaande `lib/auth/__betaalschakelaars_test.ts` (met T2h), `lib/__klant
 Besluit eigenaar: "Ik vind het vervelend dat ik zelf een MCC moet kiezen en dan alle klanten aan moet zetten. Dit
 moet automatisch gaan." Code: `lib/tenancy/google-automatisch.ts` (de ontdekking), `besluitMccAutomatisch` en
 `voegGoogleKlantToe` in `lib/tenancy/google-accountkeuze.ts`, het geheugen in `lib/tenancy/google-geheugen.ts`,
-migratie 124 (NIET GEDRAAID). Tests: `lib/tenancy/__google_automatisch_test.ts`.
+migratie 124 (GEDRAAID op 9 december 2026). Tests: `lib/tenancy/__google_automatisch_test.ts`.
 
 ### De keten
 

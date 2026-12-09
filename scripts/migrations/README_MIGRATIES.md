@@ -105,7 +105,7 @@ registreert elke toegepaste migratie met checksum in schema_migrations.
   per bureau, met akkoord eigenaar). Haalt het leesrecht van authenticated op app_settings weg: na die bouw leest
   geen browsercode de tabel nog (alle lezers service-role, inventaris in de kop). Vóór de deploy draaien maakt
   de zijbalk van de oude code leeg.
-- 124 google_automatisch_toevoegen: NIET GEDRAAID (klaargezet 8 december 2026; pas na de deploy van "Google-accounts
+- 124 google_automatisch_toevoegen: GEDRAAID op 9 december 2026 (klaargezet 8 december 2026; pas na de deploy van "Google-accounts
   automatisch toevoegen", met akkoord eigenaar). Twee tabellen, alleen service_role, RLS aan zonder policy: het geheugen
   per bureau en account (google_account_keuzes) en de stand van de ontdekking (google_ontdekking_stand). Zonder 124
   draait de code in de beperkte modus (niets onthouden, 's nachts niets toevoegen of markeren, de sync zoals nu); zie
