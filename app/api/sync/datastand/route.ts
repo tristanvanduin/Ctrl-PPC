@@ -24,7 +24,7 @@ export async function GET() {
   if (!agencyId && !auth.isPlatform) return Response.json({ samenvatting: samenvatDatastanden([]), klanten: [] });
 
   try {
-    const kandidaten = (await synckandidaten(admin, { bron: "google-ads", agencyId }))
+    const kandidaten = (await synckandidaten(admin, { bron: "google-ads", agencyId, alleenActief: true }))
       .filter((k) => canAccessClient(auth.scope, k.clientId))
       .map((k) => ({ clientId: k.clientId, naam: k.naam }));
     const standen = await datastandVoorBureau(admin, kandidaten);

@@ -6,8 +6,9 @@
 // start de eerste sync dus vanzelf, zonder dat de aanvraag van de gebruiker op de sync wacht.
 //
 // HOE. `planEersteSync` is de ENIGE ingang: de route die accounts vastlegt roept hem aan met de
-// uitkomsten van verwerkAccountKeuzes en `after` uit next/server. Een andere plek die accounts toevoegt
-// (de automatische MCC-keuze die parallel gebouwd wordt) roept dezelfde functie aan.
+// uitkomsten van verwerkAccountKeuzes en `after` uit next/server, en de automatische stap
+// (automatischNaKoppelen in lib/tenancy/google-automatisch.ts, POST /api/connections/google-ads/automatisch)
+// met de toegevoegde klanten, de duurste eerst. Er is geen tweede mechanisme (de browser start niets).
 //
 // Hij beslist IN de aanvraag, vóór het antwoord, wat er echt start (review 8 december 2026: eerst gaf hij
 // een plan terug en controleerde pas in after(); bij een bereikt dagplafond of een kapotte koppeling zei
@@ -28,7 +29,7 @@
 // DE GRENZEN, en waarom:
 //   - QUOTA. Explorer-toegang: 2.880 operaties per dag (één searchStream-verzoek is één operatie). Een
 //     eerste sync van een leeg account kost 219 verzoeken (gemeten: syncClient tegen de nep-API van de
-//     kettingtest, 13 maanden plus het dagpad vanaf nul), plus één per actieve PMax-campagne. Een
+//     kettingtest, 13 maanden plus het dagpad vanaf nul), plus twee per actieve PMax-campagne. Een
 //     handmatige sync (POST /api/sync, triggered_by 'api') haalt OOK 13 maanden op en kost dus hetzelfde.
 //     Daarom telt het dagplafond (EERSTE_SYNC_PER_DAG per QUOTUMDAG, platformbreed) BEIDE: de automatische
 //     eerste syncs en de handmatige syncs. De quotumdag begint bij de reset van Google (middernacht
@@ -67,11 +68,16 @@ import { googleToegangVoorBureau } from "@/lib/tenancy/credentials";
 import { klantVanId } from "@/lib/tenancy/klanten";
 import { logger } from "@/lib/logger";
 import { quotumMelding, quotumDagStart, dagquotumOp, noteerQuotumUitgesteld, type Dagquotum } from "./quotum";
+import { OVERDAG_SYNCS_PER_DAG } from "@/lib/tenancy/google-accountkeuze-tekst";
 
 /** Hoogstens zoveel eerste syncs per aanvraag (3 x ~220 operaties). */
 export const EERSTE_SYNC_PER_KEER = 3;
-/** Hoogstens zoveel syncs overdag per quotumdag (vanaf de reset, quotumDagStart), platformbreed: eerste syncs plus handmatige (~1.300 van de 2.880 operaties). */
-export const EERSTE_SYNC_PER_DAG = 6;
+/**
+ * Hoogstens zoveel syncs overdag per QUOTUMDAG (vanaf de reset, quotumDagStart in lib/sync/quotum.ts), platformbreed:
+ * eerste syncs plus handmatige (~1.300 van de 2.880 operaties). De waarde staat in google-accountkeuze-tekst.ts
+ * (OVERDAG_SYNCS_PER_DAG), waar de quotasom hem leest.
+ */
+export const EERSTE_SYNC_PER_DAG = OVERDAG_SYNCS_PER_DAG;
 /** Hoogstens zoveel eerste syncs tegelijk, platformbreed (over aanvragen heen). */
 export const EERSTE_SYNC_ACTIEF = 3;
 /** Zoveel tegelijk binnen één aanvraag. */

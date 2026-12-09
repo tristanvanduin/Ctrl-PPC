@@ -22,12 +22,13 @@ export async function GET() {
 
   const uit = await leesAccountsVoorKeuze(db, toegang.agencyId);
   if (!uit.ok) return Response.json({ error: uit.error, reden: uit.reden ?? null }, { status: uit.status });
-  return Response.json({ mcc: uit.mcc, accounts: uit.accounts, afgekapt: uit.afgekapt, overgeslagen: uit.overgeslagen, gesloten: uit.gesloten });
+  return Response.json({ mcc: uit.mcc, accounts: uit.accounts, afgekapt: uit.afgekapt, overgeslagen: uit.overgeslagen, gesloten: uit.gesloten, geheugen: uit.geheugen === true });
 }
 
 export async function POST(request: Request) {
   const startMs = Date.now();
-  const toegang = toegangGoogleAccountkeuze(await getAuthUser());
+  const user = await getAuthUser();
+  const toegang = toegangGoogleAccountkeuze(user);
   if (!toegang.ok) return Response.json({ error: toegang.error }, { status: toegang.status });
   const db = getSupabaseAdmin();
   if (!db) return Response.json({ error: "Database niet geconfigureerd" }, { status: 500 });
@@ -41,7 +42,7 @@ export async function POST(request: Request) {
   const keuzes = valideerKeuzes(invoer);
   if (!keuzes.ok) return Response.json({ error: keuzes.error }, { status: 400 });
 
-  const uit = await verwerkAccountKeuzes(db, { agencyId: toegang.agencyId, scope: toegang.scope }, keuzes.keuzes);
+  const uit = await verwerkAccountKeuzes(db, { agencyId: toegang.agencyId, scope: toegang.scope, gebruikerId: user?.id ?? null }, keuzes.keuzes);
   if (!uit.ok) return Response.json({ error: uit.error, reden: uit.reden ?? null }, { status: uit.status });
   // Nieuwe klanten krijgen hun eerste sync vanzelf, op de achtergrond: niemand hoeft per klant te klikken.
   // Hier wordt alleen gecontroleerd en de plaats vastgelegd (een paar korte queries); de syncs zelf lopen

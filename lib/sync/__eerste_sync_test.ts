@@ -355,15 +355,18 @@ async function main() {
   console.log("De tekst op het scherm");
   {
     check("niets: geen melding", eersteSyncTekst(0, 0) === null);
-    check("nu: loopt op de achtergrond", String(eersteSyncTekst(2, 0)).startsWith("De eerste synchronisatie loopt nu op de achtergrond voor 2 klanten"));
+    check("nu: op de achtergrond gestart (verleden tijd: de melding blijft staan, ook als de syncs al klaar zijn)", String(eersteSyncTekst(2, 0)).startsWith("De eerste synchronisatie is op de achtergrond gestart voor 2 klanten") && !String(eersteSyncTekst(2, 0)).includes("loopt nu"));
     check("enkelvoud", String(eersteSyncTekst(1, 1)).includes("voor 1 klant,") && String(eersteSyncTekst(1, 1)).includes("1 andere klant volgt"));
-    check("nacht noemt het tijdstip van de dagsync (08:15 UTC, na de quotumreset)", String(eersteSyncTekst(1, 4)).includes("4 andere klanten volgen in de volgende dagelijkse synchronisatie (08:15 UTC)"), String(eersteSyncTekst(1, 4)));
+    // MAX_EEN_NACHT volgt de grens van de dagsync (MAX_EERSTE_SYNCS_PER_NACHT): tot daar belooft de tekst één dagsync.
+    const n = Math.max(2, MAX_EEN_NACHT);
+    check("nacht noemt het tijdstip van de dagsync (08:15 UTC, na de quotumreset)", String(eersteSyncTekst(1, n)).includes(`${n} andere klanten volgen in de volgende dagelijkse synchronisatie (08:15 UTC)`), String(eersteSyncTekst(1, n)));
     check("alleen nacht: niet 'andere'", String(eersteSyncTekst(0, 2)).startsWith("De 2 nieuwe klanten volgen"), String(eersteSyncTekst(0, 2)));
     check("nacht boven MAX_EEN_NACHT: 'de komende dagen', net als syncBelofte", String(eersteSyncTekst(0, MAX_EEN_NACHT + 1)).includes("komende dagen") && !String(eersteSyncTekst(0, MAX_EEN_NACHT)).includes("komende dagen"));
     check("de reden staat erin", String(eersteSyncTekst(0, 1, ["dagplafond"])).includes("handmatige synchronisaties tellen mee") && String(eersteSyncTekst(0, 1, ["koppeling"])).includes("koppel opnieuw"));
     check("leesEersteSync: een oudere server zonder veld geeft leeg", JSON.stringify(leesEersteSync(undefined)) === JSON.stringify({ nu: [], nacht: [], redenen: [] }));
     check("leesEersteSync: alleen tekst en bekende redenen", JSON.stringify(leesEersteSync({ nu: ["a", 3], nacht: "x", redenen: ["dagplafond", "verzonnen"] })) === JSON.stringify({ nu: ["a"], nacht: [], redenen: ["dagplafond"] }));
-    check("syncBelofte zonder knop verwijst niet naar een knop", !syncBelofte(3, false).includes("hieronder") && syncBelofte(3).includes("hieronder") && syncBelofte(MAX_SYNC_ALLE + 1, false).includes(`tot ${MAX_SYNC_ALLE}`));
+    check("syncBelofte zonder knop verwijst niet naar een knop",
+      !syncBelofte(MAX_SYNC_ALLE, false).includes("hieronder") && syncBelofte(MAX_SYNC_ALLE).includes("hieronder") && syncBelofte(MAX_SYNC_ALLE + 1, false).includes(`tot ${MAX_SYNC_ALLE}`));
   }
 
   console.log("Het scherm (bron)");

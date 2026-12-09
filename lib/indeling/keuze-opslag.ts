@@ -98,12 +98,10 @@ export function keuzeRij(clientId: string, sjabloon: SjabloonId, nu: string): { 
 
 // ── Bestaat de tabel? ───────────────────────────────────────────────────────
 
-/** De fout die PostgREST of Postgres geeft voor een tabel die er niet is. */
-export function ontbreektTabel(fout: { code?: unknown; message?: unknown } | null | undefined): boolean {
-  if (!fout) return false;
-  if (fout.code === "42P01" || fout.code === "PGRST205") return true;
-  return /does not exist|could not find the table/i.test(String(fout.message ?? ""));
-}
+// De fout die PostgREST of Postgres geeft voor een tabel die er niet is: in lib/util/ontbrekende-tabel.ts (één
+// huis, ook voor het Google-geheugen van migratie 124); hier doorgegeven voor de bestaande aanroepers.
+export { ontbreektTabel } from "@/lib/util/ontbrekende-tabel";
+import { ontbreektTabel } from "@/lib/util/ontbrekende-tabel";
 
 // "Gezien" wordt onthouden, "nog niet" na een minuut opnieuw gevraagd, zodat de route na het draaien
 // van 119 vanzelf overgaat zonder herstart. Wordt 119 teruggedraaid (de kop van de migratie zegt hoe),

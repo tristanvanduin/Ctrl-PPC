@@ -34,7 +34,9 @@ export function eersteSyncTekst(nu: number, nacht: number, redenen: readonly Nac
   if (nu <= 0 && nacht <= 0) return null;
   const delen: string[] = [];
   if (nu > 0) {
-    delen.push(`De eerste synchronisatie loopt nu op de achtergrond voor ${nu === 1 ? "1 klant" : `${nu} klanten`}, een paar minuten per klant. Je hoeft niets te doen; de cijfers verschijnen vanzelf.`);
+    // Verleden tijd: de melding blijft de hele paginasessie staan (ook naast een latere melding), en leest de
+    // stand van de syncs niet. "Loopt nu" klopte dan niet meer zodra ze klaar of mislukt waren.
+    delen.push(`De eerste synchronisatie is op de achtergrond gestart voor ${nu === 1 ? "1 klant" : `${nu} klanten`}, een paar minuten per klant. Je hoeft niets te doen; de cijfers verschijnen vanzelf.`);
   }
   if (nacht > 0) {
     const wie = nu > 0

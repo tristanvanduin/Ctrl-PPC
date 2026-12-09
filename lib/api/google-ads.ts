@@ -545,6 +545,72 @@ export async function accountsOnderManager(
   return [...gezien.values()];
 }
 
+// ── Automatisch toevoegen (lib/tenancy/google-automatisch.ts, 8 december 2026) ─────────────────
+//
+// Twee lezers naast de lijsten hierboven, die ongewijzigd blijven. Allebei alleen `customer_client`/
+// `customer` en `segments.date`: geen nieuwe resource of segment (juridisch G12).
+
+/**
+ * Per manager: de submanagers (alle niveaus) en de advertentieaccounts eronder, alle statussen, met dat
+ * MCC als login-customer-id. De manager zelf (id === managerId) valt weg. Voor het MCC-besluit na
+ * koppelen (welke manager is de hoogste, welke heeft de meeste actieve accounts). Gooit bij een fout.
+ */
+export async function hierarchieOnderManager(
+  credentials: GoogleAdsCredentials,
+  managerId: string
+): Promise<{ submanagers: string[]; klanten: GoogleKlantKeuze[] }> {
+  const mcc = managerId.replace(/\D/g, "");
+  const rijen = await queryGoogleAds({ ...credentials, managerCustomerId: mcc }, mcc, `
+    SELECT customer_client.id, customer_client.descriptive_name, customer_client.currency_code,
+           customer_client.time_zone, customer_client.status, customer_client.manager,
+           customer_client.test_account
+    FROM customer_client
+  `);
+  const submanagers = new Set<string>();
+  const klanten = new Map<string, GoogleKlantKeuze>();
+  for (const rij of rijen) {
+    const keuze = keuzeUitRij((rij.customerClient ?? rij.customer_client) as Record<string, unknown> | undefined, "");
+    if (!keuze || keuze.customerId === mcc) continue;
+    if (keuze.isManager) submanagers.add(keuze.customerId);
+    else if (!klanten.has(keuze.customerId)) klanten.set(keuze.customerId, keuze);
+  }
+  return { submanagers: [...submanagers], klanten: [...klanten.values()] };
+}
+
+const DATUM = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * De kosten (micros) van één account over [van, tot], beide YYYY-MM-DD, inclusief. Met
+ * credentials.managerCustomerId als login-customer-id (zonder: rechtstreeks). Weigert een datum die geen
+ * YYYY-MM-DD is VÓÓR enige aanroep (geen vrije tekst in de GAQL). Gooit bij een fout van Google.
+ */
+export async function kostenLaatsteDagen(
+  credentials: GoogleAdsCredentials,
+  customerId: string,
+  venster: { van: string; tot: string }
+): Promise<number> {
+  if (!DATUM.test(venster.van) || !DATUM.test(venster.tot)) throw new Error("kostenLaatsteDagen: ongeldige datum");
+  const id = customerId.replace(/\D/g, "");
+  if (!/^\d{10}$/.test(id)) throw new Error("kostenLaatsteDagen: ongeldig klantnummer");
+  const rijen = await queryGoogleAds(credentials, id, `
+    SELECT metrics.cost_micros
+    FROM customer
+    WHERE segments.date BETWEEN '${venster.van}' AND '${venster.tot}'
+  `);
+  let som = 0;
+  for (const rij of rijen) {
+    const m = (rij.metrics ?? {}) as Record<string, unknown>;
+    const n = Number(m.costMicros ?? m.cost_micros ?? 0);
+    if (Number.isFinite(n) && n > 0) som += n;
+  }
+  return som;
+}
+
+/** Google weigert omdat de quota op is (RESOURCE_EXHAUSTED, of HTTP 429). Dan stopt de ontdekking. */
+export function isQuotaFout(e: unknown): boolean {
+  return e instanceof Error && (/RESOURCE_EXHAUSTED/.test(e.message) || /\(429\)/.test(e.message));
+}
+
 /**
  * Fetch account-level metrics by month for a date range.
  * If conversionActionIds is provided, only count those specific conversion actions.

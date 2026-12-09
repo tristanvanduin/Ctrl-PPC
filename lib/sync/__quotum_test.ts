@@ -237,7 +237,7 @@ async function main() {
   console.log("bedrading");
   {
     const cron = bron("app/api/sync/cron/route.ts");
-    check("cron: de Google-ronde via draaiGoogleRonde, niet meer los via draaiMetPool", /await draaiGoogleRonde\(clients,/.test(cron) && !/draaiMetPool\(clients/.test(cron));
+    check("cron: de Google-ronde via draaiGoogleRonde, niet meer los via draaiMetPool", /await draaiGoogleRonde\(eersteSyncs\.draaien,/.test(cron) && !/draaiMetPool\(/.test(cron));
     check("cron: syncEenKlant geeft het quotum door (ook bij een throw)", /quotum: result\.quotum/.test(cron) && /quotum: dagquotumOp\(melding\)/.test(cron));
     check("cron: statusrij voor de uitgestelde, één logregel, de zin in het antwoord", /noteerQuotumUitgesteld\(supabase, google\.uitgesteld\.map/.test(cron) && /logger\.warn\(`\[sync-cron\] \$\{melding\}`\)/.test(cron) && /quotum: quotumAntwoord/.test(cron));
     const route = bron("app/api/sync/route.ts");

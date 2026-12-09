@@ -22,6 +22,7 @@ export async function GET() {
   return Response.json({
     mcc: uit.mcc, mccInLijst: uit.mccInLijst, managers: uit.managers,
     aantalRechtstreeks: uit.aantalRechtstreeks, afgekapt: uit.afgekapt, overgeslagen: uit.overgeslagen, gesloten: uit.gesloten,
+    keuze: uit.keuze ?? null, andereTopMccs: uit.andereTopMccs ?? 0,
   });
 }
 

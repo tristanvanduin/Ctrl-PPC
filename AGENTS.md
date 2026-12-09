@@ -211,6 +211,26 @@ demoseeds en -teardowns staan erin, met reden). Een nieuwe klantkiezer gebruikt 
 query. Migratie 123 (app_settings dicht voor `authenticated`) is NIET GEDRAAID: pas na de deploy, met akkoord.
 Uitleg, afwijkingen en open vragen: `docs/klantenlijst-per-bureau.md`.
 
+## Google-accounts automatisch
+
+Sinds 8 december 2026 (besluit eigenaar) kiest de app na het koppelen van Google Ads zelf het MCC
+(`besluitMccAutomatisch`: de enige manager, anders de hoogste, anders die met de meeste actieve accounts; nooit
+over een vorig MCC heen) en voegt hij elk actief account (ENABLED, geen manager of test, kosten in de laatste 90
+dagen) toe als klant van het eigen bureau: direct na de callback via `POST /api/connections/google-ads/automatisch`
+(de callback zelf is ongewijzigd) en elke dag om 08:05 UTC via `/api/cron/google-ontdekking` (na de quotumreset, vóór de dagsync van 08:15;
+`ONTDEKKING_SCHEMA` in `lib/sync/quotum.ts`). Alles in
+`lib/tenancy/google-automatisch.ts`; de enige insert blijft `voegGoogleKlantToe` (`sops_enabled: false`).
+Gesloten of verdwenen klanten worden gemarkeerd, nooit verwijderd; overgeslagen of uitgezet door een mens blijft
+zo. Het geheugen staat in migratie 124, NIET GEDRAAID: zonder die tabellen draait de code in de beperkte modus
+(na koppelen alleen toevoegen bij een bureau zonder Google-klanten, 's nachts niets). De nachtsync, de datastand en
+Code Rood gebruiken `synckandidaten({ alleenActief: true })` (zonder 124: geen filter), en de nachtsync neemt
+hoogstens `MAX_EERSTE_SYNCS_PER_NACHT` nooit geprobeerde klanten mee (Google-quota). Er is geen overgang voor
+bureaus van vóór deze bouw (besluit eigenaar 8 december 2026): bestaande klanten blijven, en elke run voegt de
+actieve accounts toe die nog geen klant zijn, behalve wat een mens oversloeg of uitzette. De eerste sync overdag
+heeft één ingang, `planEersteSync` (`lib/sync/eerste-sync.ts`), na handmatig én automatisch toevoegen; de browser
+start geen eigen reeks. Uitleg, beslistabellen en de open vragen (A6: de quota laat conservatief gerekend geen
+ruimte meer voor bestaande klanten op Explorer-toegang): `docs/google-accountkeuze.md`, "Automatisch toevoegen".
+
 ## De browser-rookproef
 
 `scripts/rookproef.mjs` opent op 390 px elke hoofdpagina van de demo-klant: Vandaag, God View (demo en

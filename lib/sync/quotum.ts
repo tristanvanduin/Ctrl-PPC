@@ -75,6 +75,27 @@ import { TOEGANG_VERLOPEN } from "./toegangsfout";
 /** Het schema van /api/sync/cron in vercel.json: 08:15 UTC, na de reset van het dagquotum (zie de kop). */
 export const NACHTSYNC_SCHEMA = "15 8 * * *";
 
+/**
+ * Het schema van /api/cron/google-ontdekking in vercel.json: 08:05 UTC. Waarom precies daar:
+ *   - NA de reset. De ontdekking kost Google-operaties (tot MAX_ONTDEK_OPERATIES_PER_NACHT, 300: de
+ *     accountlijsten plus de kostenchecks, lib/tenancy/google-accountkeuze-tekst.ts). Vóór 08:00 UTC kon het
+ *     quotum van de vorige dag nog op zijn (zie de kop); dan liep de ontdekking op een 429 en voegde ze niets
+ *     toe. 08:00 UTC in de winter, 07:00 UTC in de zomer: 08:05 ligt in beide gevallen erna, met vijf minuten
+ *     marge op de winterreset (die Google op 8 december op de seconde noemde).
+ *   - VÓÓR de dagsync, en ermee klaar. De route heeft maxDuration 300 (geen nieuw bureau na 240 s, elk
+ *     bureau hoogstens 45 s), dus hij is uiterlijk 08:10 UTC klaar, vijf minuten vóór NACHTSYNC_SCHEMA. Zo
+ *     neemt de dagsync de klanten die de ontdekking toevoegde dezelfde ochtend mee (hoogstens
+ *     MAX_EERSTE_SYNCS_PER_NACHT eerste syncs), en lopen ze niet tegelijk met de dagsync op het quotum.
+ *   - BIJ EEN GLIJDEND VENSTER (wat de documentatie zegt) telt elke operatie 24 uur. Dan geeft een vast
+ *     tijdstip elke dag dezelfde ruimte terug: de ~300 operaties van gisteren 08:05-08:10 komen vrij net
+ *     als die van vandaag beginnen, en de dagsync erna krijgt de ruimte van gisteren na de dagsync. Het
+ *     ontdekkingsbudget zit in de quotasom (BESTAANDE_KLANTEN_BINNEN_QUOTA), dus het tijdstip verschuift
+ *     niets aan die som.
+ * Tot 9 december 2026 stond hij (op de branch) op 04:40 UTC, twintig minuten vóór de toenmalige dagsync
+ * van 05:00; dat was vóór de reset.
+ */
+export const ONTDEKKING_SCHEMA = "5 8 * * *";
+
 /** De waarde in client_sync_status.last_sync_status: de sync kon niet (verder) door het dagquotum.
  *  Geen CHECK op die kolom (zie TOEGANG_VERLOPEN in lib/sync/toegangsfout.ts), dus geen migratie. */
 export const QUOTUM_OP = "quotum_op";

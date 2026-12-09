@@ -13,9 +13,10 @@ import {
   type OvergeslagenBureau,
 } from "@/lib/sync/cron-koppeling";
 import { logger } from "@/lib/logger";
-import { sorteerOpStaleness, verdeelTijdbudget, GOOGLE_GELIJKTIJDIG } from "@/lib/sync/cron-planning";
+import { sorteerOpStaleness, verdeelTijdbudget, begrensEersteSyncs, GOOGLE_GELIJKTIJDIG } from "@/lib/sync/cron-planning";
 import { draaiGoogleRonde, type GoogleKlantUitkomst } from "@/lib/sync/cron-google";
 import { dagquotumOp, cronQuotumZin, noteerQuotumUitgesteld } from "@/lib/sync/quotum";
+import { MAX_EERSTE_SYNCS_PER_NACHT } from "@/lib/tenancy/google-accountkeuze-tekst";
 import { eis, dataFoutNaarResponse } from "@/lib/analysis/db-veilig";
 
 /**
@@ -98,19 +99,22 @@ export async function GET(request: NextRequest) {
   // ?agency_id=; zonder dat blijft het gedrag platformbreed, zoals het vandaag is. Zie de kop
   // van lib/tenancy/klanten.ts.
   const agencyFilter = request.nextUrl.searchParams.get("agency_id");
-  const kandidaten = await synckandidaten(supabase, { bron: "google-ads", agencyId: agencyFilter });
+  const kandidaten = await synckandidaten(supabase, { bron: "google-ads", agencyId: agencyFilter, alleenActief: true });
 
   // Stalest-first (zie lib/sync/cron-planning.ts): wie het langst niet gesynct is gaat voor,
   // en wat vannacht buiten het tijdbudget valt staat morgen vooraan. Een onleesbare
   // statustabel is een fout die de hele run stopt -- zonder volgorde zou dezelfde staart elke
   // nacht buiten de boot vallen, en dat is precies wat deze cron niet meer mag.
   const laatsteSync = new Map<string, string | null>();
+  // De laatste POGING (ook mislukt of deels): alleen wie nooit geprobeerd is, telt als eerste sync (begrensEersteSyncs).
+  const laatstePoging = new Map<string, string | null>();
   if (kandidaten.length > 0) {
-    const statusRes = await supabase.from("client_sync_status").select("client_id, last_successful_sync_at")
+    const statusRes = await supabase.from("client_sync_status").select("client_id, last_successful_sync_at, last_sync_at")
       .in("client_id", kandidaten.map((k) => k.clientId)).limit(2000);
     try {
-      for (const r of eis(statusRes, "client_sync_status (cronvolgorde)") as { client_id: unknown; last_successful_sync_at: unknown }[]) {
+      for (const r of eis(statusRes, "client_sync_status (cronvolgorde)") as { client_id: unknown; last_successful_sync_at: unknown; last_sync_at: unknown }[]) {
         laatsteSync.set(String(r.client_id ?? ""), r.last_successful_sync_at ? String(r.last_successful_sync_at) : null);
+        laatstePoging.set(String(r.client_id ?? ""), r.last_sync_at ? String(r.last_sync_at) : null);
       }
     } catch (e) {
       return dataFoutNaarResponse(e) ?? Response.json({ error: e instanceof Error ? e.message : "Onbekende fout" }, { status: 500 });
@@ -227,7 +231,10 @@ export async function GET(request: NextRequest) {
   // Drie tegelijk, stalest-first, en geen nieuwe klant meer zodra Googles deel van het budget
   // op is (dan "doorgeschoven": geen mislukking, morgen vooraan) of het dagquotum op is (dan
   // "uitgesteld": geen sync_run, statusrij QUOTUM_OP, één zin in het antwoord).
-  const google = await draaiGoogleRonde(clients, {
+  // Vooraf: hoogstens MAX_EERSTE_SYNCS_PER_NACHT nooit gesynchroniseerde klanten (Google-quota; zie
+  // begrensEersteSyncs). De rest blijft nooit gesynct, staat morgen weer vooraan en telt als doorgeschoven.
+  const eersteSyncs = begrensEersteSyncs(clients, laatsteSync, MAX_EERSTE_SYNCS_PER_NACHT, laatstePoging);
+  const google = await draaiGoogleRonde(eersteSyncs.draaien, {
     gelijktijdig: GOOGLE_GELIJKTIJDIG,
     binnenBudget: () => Date.now() - invocatieStart < budget.googleStopMs,
     syncEen: syncEenKlant,
@@ -240,6 +247,9 @@ export async function GET(request: NextRequest) {
   }
   for (const client of google.doorgeschoven) {
     results.push({ clientId: client.clientId, status: "doorgeschoven", rows: 0, error: "tijdbudget op; volgende nacht als eerste aan de beurt" });
+  }
+  for (const client of eersteSyncs.uitgesteld) {
+    results.push({ clientId: client.clientId, status: "doorgeschoven", rows: 0, error: "eerste synchronisatie uitgesteld (Google-quota: hoogstens " + MAX_EERSTE_SYNCS_PER_NACHT + " per dagsync)" });
   }
   let quotumAntwoord: { melding: string; uitgesteld: number; retrySeconden: number | null; statusFout: string | null } | null = null;
   if (google.quotum) {
@@ -300,7 +310,8 @@ export async function GET(request: NextRequest) {
     gestart: googleGestart,
     succeeded,
     failed,
-    doorgeschoven: google.doorgeschoven.length,
+    // Doorgeschoven: tijdbudget op, of een eerste sync boven MAX_EERSTE_SYNCS_PER_NACHT.
+    doorgeschoven: google.doorgeschoven.length + eersteSyncs.uitgesteld.length,
     // Het dagquotum van de Google Ads API was op: zoveel klanten niet gestart, geen failed-run, statusrij
     // QUOTUM_OP. Null als het quotum niet op raakte.
     uitgesteld: google.uitgesteld.length,

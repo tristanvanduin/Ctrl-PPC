@@ -1368,8 +1368,8 @@ async function main(): Promise<void> {
     for (const [taal, md] of NL_EN) {
       check(`G13 ${taal}: 'Met wie' zegt dat accountlijst en MCC-keuze alleen met de eigen koppeling en voor connection:manage gaan`,
         alinea(md, taal === "nl" ? "Met wie wij ze delen." : "Who we share it with.").includes(taal === "nl"
-          ? "De accountlijst en de keuze van het MCC haalt het Platform alleen op met de koppeling van het eigen bureau, en alleen voor gebruikers van dat bureau met het recht om koppelingen te beheren."
-          : "The Platform only retrieves the account list and the MCC choice with the agency's own connection, and only for users of that agency with the right to manage connections."));
+          ? "De accountlijst en de keuze van het MCC haalt het Platform alleen op met de koppeling van het eigen bureau: voor gebruikers van dat bureau met het recht om koppelingen te beheren, en elke dag automatisch om nieuwe actieve accounts als klant van dat bureau toe te voegen."
+          : "The Platform only retrieves the account list and the MCC choice with the agency's own connection: for users of that agency with the right to manage connections, and automatically every day to add new active accounts as clients of that agency."));
     }
     // app_settings.api_clients: de gedeelde rij die elke ingelogde gebruiker leest. Zolang de browser hem leest,
     // blijft "bestemd voor" met de open vraag (houdtTegen indienen).

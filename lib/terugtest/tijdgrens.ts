@@ -377,6 +377,11 @@ export const TIJDREGELS: Record<string, Tijdregel> = {
   quality_gate_observations: { soort: "geblokkeerd", reden: "beheerdata, niet voor een terugtest", uitleg: "geblokkeerd" },
   agency_connections: { soort: "geblokkeerd", reden: "koppelingen: geen live aanroepen in een terugtest", uitleg: "geblokkeerd" },
   meta_app_gebruikers: { soort: "geblokkeerd", reden: "alleen Meta", uitleg: "geblokkeerd" },
+  // Het geheugen van de automatische Google-ontdekking (migratie 124): beheerdata van vandaag, niet van P. Op het
+  // analysepad alleen bereikbaar via lib/tenancy/klanten.ts (synckandidaten met alleenActief, dat de analyses niet
+  // gebruiken).
+  google_account_keuzes: { soort: "geblokkeerd", reden: "beheerdata van de automatische ontdekking, stand van vandaag", uitleg: "geblokkeerd" },
+  google_ontdekking_stand: { soort: "geblokkeerd", reden: "beheerdata van de automatische ontdekking, stand van vandaag", uitleg: "geblokkeerd" },
 };
 
 const PREFIX_GEBLOKKEERD = ["meta_", "linkedin_", "microsoft_"];
