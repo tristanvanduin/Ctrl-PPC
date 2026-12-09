@@ -22,7 +22,23 @@
 // Uitkomsten per actie: "door" (niets aan de hand), "voorwaarde" (mag, met een zin erbij die zegt
 // hoe het werkt of wat eerst moet), "weg" (geweigerd, met de regel en de reden). Een geweigerde
 // actie verdwijnt niet: de eindlaag zet hem met de reden in het overzicht van alle stapacties
-// (lib/analysis/stapacties.ts).
+// (lib/analysis/stapacties.ts), en een actie die een VERBODEN ACTIE is, staat met de reden onder "Wat
+// we nu bewust niet doen" (lib/analysis/maand-v3/format.ts).
+//
+// VERBODEN ACTIES (blok C10; gouden standaard v17 en R5, expertregels A-10, B-05, B-06). Wat de
+// specialist nooit doet, ook niet "om op te ruimen":
+//   rsa_bulk_herschrijven          alle RSA's of advertentieteksten tegelijk herschrijven (één
+//                                  advertentie of één groep mag: dan is het effect te meten);
+//   verwijderen_zonder_resultaat   zoekwoorden zonder resultaat verwijderen in plaats van pauzeren;
+//   producten_verwijderen          producten zonder verkoop verwijderen of uitsluiten, in plaats van
+//                                  pauzeren of in een eigen groep (bucket) zetten;
+//   samenvoegen_zonder_voorwaarde  campagnes samenvoegen zonder een voorwaarde ("na de meting", "zodra",
+//                                  "pas als"); met een voorwaarde gaat het door, met risico hoog;
+//   budget_weg_op_lage_roas        budget weghalen, verlagen of pauzeren op een lage ROAS terwijl de
+//                                  meting rood is (A-01): die ROAS is dan geen bewijs. De maandrun van
+//                                  8 december schoof budget weg van "laag-renderende" campagnes.
+// En PMax starten bij een rode meting krijgt de voorwaarde "zodra de meting groen is" (C15, P-01): niet
+// weg, want de specialist ziet het als kans, maar ook niet "nu".
 
 import { metValutateken } from "@/lib/format/bedrag";
 
@@ -216,6 +232,8 @@ export interface WijzigingNa {
 
 export interface ActiepoortContext {
   campagnes: readonly CampagneStrategie[];
+  /** De meting is rood (diagnose A-01): een lage ROAS is geen grond om budget weg te halen (C10). */
+  metingRood?: boolean;
   /**
    * Campagnes die NA de analysemaand al ingrijpend gewijzigd zijn (naam in kleine letters), uit
    * ads_change_history. Een actie op zo'n campagne wordt "evalueer eerst": de maandrun van 8 december
@@ -287,6 +305,53 @@ export function gewijzigdNaPeriode(rijen: readonly Record<string, unknown>[], pe
   return uit;
 }
 
+// ── Verboden acties (C10) ───────────────────────────────────────────────────
+
+export type VerbodenActieRegel = "rsa_bulk_herschrijven" | "verwijderen_zonder_resultaat" | "producten_verwijderen" | "samenvoegen_zonder_voorwaarde" | "budget_weg_op_lage_roas";
+export const VERBODEN_ACTIEREGELS: ReadonlySet<string> = new Set<VerbodenActieRegel>(["rsa_bulk_herschrijven", "verwijderen_zonder_resultaat", "producten_verwijderen", "samenvoegen_zonder_voorwaarde", "budget_weg_op_lage_roas"]);
+
+const HERSCHRIJF = /\b(?:herschrijf\w*|herschreven|vervang\w*|vernieuw\w*|rewrite\w*)\b|\bschrijf\s+(?:\w+\s+){0,4}opnieuw\b|\bopnieuw\s+(?:te\s+)?schrijven\b/i;
+// "alle RSA's", "elke advertentie", "de advertenties in bulk": het meervoud of de bulk hoort bij de
+// advertenties zelf. "Herschrijf alle koppen van de merk-RSA" is één advertentie en gaat door.
+const RSA_BULK = /\b(?:alle|elke|iedere?|al\s+de)\s+(?:\w+\s+){0,2}(?:RSA'?s?|responsive\s+search\s+ads?|advertentie\w*|zoekadvertentie\w*)\b|\b(?:RSA'?s?|advertentie\w*)\s+(?:\w+\s+){0,3}(?:in\s+bulk|massaal|allemaal|account-?breed)\b|\b(?:RSA'?s?|advertentie\w*)\b[^.;]*\bin\s+bulk\b|\bin\s+bulk\b[^.;]*\b(?:RSA'?s?|advertentie\w*)\b/i;
+const VERWIJDER = /\b(?:verwijder\w*|delete\w*|schrap\w*|remove\w*|weghal\w*|wis)\b|\bhaal\s+(?:\w+\s+){0,5}weg\b|\bweg\s+te\s+halen\b/i;
+const PRODUCT_UIT = /\buitsluit\w*|\bsluit\b[^.;]*\buit\b|\bexclu\w*/i;
+const ZOEKWOORD = /\bzoekwoord\w*|\bkeywords?\b/i;
+const PRODUCT = /\bproduct\w*|\bartikel\w*|\bSKU'?s?\b/i;
+const ZONDER_RESULTAAT = /\bzonder\s+(?:\w+\s+){0,2}(?:resultaat|resultaten|conversies?|verkopen|verkoop|omzet|sales|klikken|vertoningen)\b|\bniet[- ]?converterend\w*|\bnon[- ]?convert\w*|\b0\s+(?:conversies|verkopen)\b|\bzombie\w*|\bnooit\s+verkocht\b/i;
+const SAMENVOEGEN = /\bsamenvoeg\w*|\bsamen\s+te\s+voegen\b|\bvoeg\w*\s+(?:\w+\s+){0,6}samen\b|\bconsolid\w*|\bbundel\w*|\bmerge\w*/i;
+const MET_VOORWAARDE = /\b(?:zodra|nadat|mits|op\s+voorwaarde)\b|\bpas\s+(?:als|na|wanneer|nadat)\b|\bna\s+(?:de\s+|het\s+)?(?:meting|meetfix|meetaudit|actie\s*\d|feed|doelgroepen|remarketing|evaluatie|herstel)\b|\bals\s+(?:de\s+)?(?:meting|feed)\s+(?:klopt|groen|in\s+orde|hersteld)/i;
+// Alleen een oordeel op de ROAS zelf. "Onrendabele spend" bij een campagne zonder conversies is geen
+// ROAS-oordeel (er is geen waarde om te wegen), en valt hier dus niet onder.
+const LAGE_ROAS = /\b(?:lage|lagere|laagste|slechte|zwakke|tegenvallende)\s+(?:\w+\s+)?ROAS\b|\bROAS\s+(?:onder|beneden|lager\s+dan)\b|\blaag[- ]?renderend\w*|\bslecht[- ]?renderend\w*|\b(?:laag|laagste|weinig)\s+rendement\b|\blow[- ]roas\b/i;
+const BUDGET_WEG = /\b(?:verlaag\w*|verminder\w*|schrap\w*|weghal\w*|verschuif\w*|verschuiven|herverdeel\w*|herverdelen|heralloc\w*|pauzeer\w*|pauzeren|stop\w*|beperk\w*|afschal\w*|bezuinig\w*|reduceer\w*)\b|\bhaal\s+(?:\w+\s+){0,5}weg\b|\bschaal\s+(?:\w+\s+){0,2}af\b|\bweg\s+(?:bij|van)\b/i;
+const PMAX = /\b(?:performance\s+max|pmax)\b/i;
+const START = /\b(?:start\w*|lanceer\w*|opzet\w*|introducee?r\w*|activeer\w*|begin\w*|test\w*|toevoeg\w*)\b|\bzet\s+(?:\w+\s+){0,5}op\b|\bop\s+te\s+zetten\b|\bvoeg\s+(?:\w+\s+){0,4}toe\b/i;
+
+/**
+ * Is deze actie een verboden actie (C10)? Geeft de regel en de reden, of null. Gedeeld door keurActie
+ * en het format (dat ook de aanbevelingen van de oude opbouw zonder actiepoort ziet).
+ */
+export function verbodenActie(tekst: string, ctx: { metingRood?: boolean } = {}): { regel: VerbodenActieRegel; reden: string } | null {
+  if (HERSCHRIJF.test(tekst) && RSA_BULK.test(tekst)) {
+    return { regel: "rsa_bulk_herschrijven", reden: "Alle advertenties tegelijk herschrijven maakt het effect onmeetbaar en gooit de leerdata van de goede weg: per advertentiegroep, de zwakste eerst." };
+  }
+  const zonder = ZONDER_RESULTAAT.test(tekst);
+  if (zonder && PRODUCT.test(tekst) && (VERWIJDER.test(tekst) || PRODUCT_UIT.test(tekst))) {
+    return { regel: "producten_verwijderen", reden: "Producten zonder verkoop niet verwijderen of uitsluiten: pauzeren, of in een eigen groep (bucket) met een laag bod, zodat ze terug kunnen als ze gaan lopen." };
+  }
+  if (zonder && ZOEKWOORD.test(tekst) && VERWIJDER.test(tekst)) {
+    return { regel: "verwijderen_zonder_resultaat", reden: "Zoekwoorden zonder resultaat pauzeren in plaats van verwijderen: dan blijft hun historie en kunnen ze terug (A-10)." };
+  }
+  if (SAMENVOEGEN.test(tekst) && !MET_VOORWAARDE.test(tekst)) {
+    return { regel: "samenvoegen_zonder_voorwaarde", reden: "Samenvoegen alleen met een voorwaarde: pas na de meting, de feed en de doelgroepen, niet in een piek, met risico hoog (R2, B-06)." };
+  }
+  if (ctx.metingRood && LAGE_ROAS.test(tekst) && BUDGET_WEG.test(tekst)) {
+    return { regel: "budget_weg_op_lage_roas", reden: "De meting is rood (A-01): een lage ROAS is hier geen bewijs dat een campagne slecht werkt. Eerst de meting, dan pas budget verschuiven op rendement." };
+  }
+  return null;
+}
+
 function vindCampagne(naam: string | null | undefined, tekst: string, campagnes: readonly CampagneStrategie[]): CampagneStrategie | null {
   const n = (naam ?? "").trim().toLowerCase();
   if (n) {
@@ -305,9 +370,18 @@ function vindCampagne(naam: string | null | undefined, tekst: string, campagnes:
  */
 export function keurActie(actie: { handeling: string; campagne?: string | null; impact?: string | null }, ctx: ActiepoortContext): PoortUitkomst {
   const tekst = actie.handeling;
+  // 0. Verboden acties (C10): weg, met de reden; het format zet ze onder "Wat we nu bewust niet doen".
+  const verboden = verbodenActie(tekst, ctx);
+  if (verboden) return { uitkomst: "weg", regel: verboden.regel, reden: verboden.reden };
   const c = vindCampagne(actie.campagne, tekst, ctx.campagnes);
   const actief = ctx.campagnes.filter((x) => x.actief);
   const voorwaarden: string[] = [];
+  // Samenvoegen met een voorwaarde gaat door, met het risico erbij (R2).
+  if (SAMENVOEGEN.test(tekst)) voorwaarden.push("Samenvoegen heeft risico hoog: pas na de meting, de feed en de doelgroepen, niet in een piek, en met de vraag waarom de splitsing er is.");
+  // PMax starten bij een rode meting: als aanvulling zodra de meting groen is (C15, P-01).
+  if (ctx.metingRood && PMAX.test(tekst) && START.test(tekst) && !MET_VOORWAARDE.test(tekst)) {
+    voorwaarden.push("Performance Max pas als aanvulling zodra de meting groen is (P-01): hij optimaliseert op de kolom Conversies.");
+  }
 
   // 1. Een doel dat de campagne (of het account) niet heeft. "Wijzig het doel" (verhoog of verlaag de
   //    doel-CPA/ROAS) kan alleen waar het doel bestaat; "stel een doel in" of "schakel over naar
@@ -379,7 +453,9 @@ export function keurActie(actie: { handeling: string; campagne?: string | null; 
   }
 
   if (voorwaarden.length > 0 || doel) {
-    return { uitkomst: "voorwaarde", regel: doel ? "besparing_bij_budgetgrens" : gewijzigd ? "evalueer_niet_opnieuw_adviseren" : strategiewissel ? "strategiewissel_leerperiode" : "strategie_voorwaarde", voorwaarde: voorwaarden.join(" ") || undefined, doel };
+    const regel = doel ? "besparing_bij_budgetgrens" : gewijzigd ? "evalueer_niet_opnieuw_adviseren" : strategiewissel ? "strategiewissel_leerperiode"
+      : SAMENVOEGEN.test(tekst) ? "samenvoegen_met_voorwaarde" : ctx.metingRood && PMAX.test(tekst) && START.test(tekst) && !MET_VOORWAARDE.test(tekst) ? "pmax_na_meting" : "strategie_voorwaarde";
+    return { uitkomst: "voorwaarde", regel, voorwaarde: voorwaarden.join(" ") || undefined, doel };
   }
   return { uitkomst: "door" };
 }

@@ -126,7 +126,7 @@ import { buildGeheugenMetTaken } from "@/lib/analysis/geheugen-grounding";
 import { buildGoogleSignalsSection, type CampaignIsRow, type CampaignMonthlyRow, type KeywordMonthlyRow, type ChangeHistoryRow, type ScheduleRow, type NetworkMonthlyRow, type DeviceMonthlyRow, type SearchTermMonthlyLite, type NegativeKeywordRow } from "@/lib/analysis/signal-section";
 import { today, analyseNu } from "@/lib/reporting-date";
 import { zonderHistorischBudget } from "@/lib/sync/budget-stand";
-import { campagneStrategieen, biedstrategieTabel, keurActie, gewijzigdNaPeriode, W_FEIT_RESOURCES } from "@/lib/analysis/actiepoort";
+import { campagneStrategieen, biedstrategieTabel, keurActie, gewijzigdNaPeriode, VERBODEN_ACTIEREGELS, W_FEIT_RESOURCES } from "@/lib/analysis/actiepoort";
 import { nummerStapacties, nummerBevindingen, stapactieLijstVoorSynthese } from "@/lib/analysis/stapacties";
 import { doelgroepDekking, doelgroepDekkingSectie, doelgroepRijenMetNaam } from "@/lib/analysis/doelgroep-dekking";
 import { zonderTermenBovenCampagne } from "@/lib/sync/invarianten";
@@ -2547,6 +2547,8 @@ Verwacht deze maand: ${targetResult.monthlyExpected[lastCompleteMonth - 1]?.conv
     });
     koppelDiagnoses(feitenblad, diagnoseUitslag);
     const diagnoses = diagnoseUitslag.diagnoses;
+    // Blok C10: bij een rode meting weigert de actiepoort budget weghalen op een lage ROAS.
+    const metingRoodVoorPoort = diagnoses.some((d) => d.detector === "meting" && d.uitkomst === "rood");
     // GO7: het accounttype niet ingesteld, dan een aanname uit de data met de vraag om bevestiging; niets
     // ingesteld en geen doel, dan ook "geen doel".
     if (!accounttypeIngesteld) {
@@ -2604,11 +2606,14 @@ Verwacht deze maand: ${targetResult.monthlyExpected[lastCompleteMonth - 1]?.conv
       if (uit.rapport.weg > 0 || uit.rapport.hersteld > 0) {
         logger.warn(`[monthly] cijferpoort stap ${parsed.stepNumber}: ${uit.rapport.hersteld} hersteld, ${uit.rapport.weg} weggelaten`, { regels: uit.rapport.fouten.map((f) => f.regel) });
       }
-      // Daarna de diagnosepoort: breuk- en markttaal zonder detector die het bevestigt, en leerfaseclaims.
-      const diag = pasDiagnosepoortToe(uit.stap, diagnoses);
-      if (diag.rapport.weg.length > 0) {
+      // Daarna de diagnosepoort: breuk- en markttaal zonder detector die het bevestigt, leerfaseclaims,
+      // een showroom zonder feit en een bijzaak als hoofdprobleem (weg), en "ombouw" en een oordeel op
+      // één maand (hersteld: blok C8, C12, C14).
+      const diag = pasDiagnosepoortToe(uit.stap, diagnoses, feitenblad);
+      const diagHersteld = diag.rapport.hersteld ?? [];
+      if (diag.rapport.weg.length > 0 || diagHersteld.length > 0) {
         diagnosepoortRapporten.push(diag.rapport);
-        logger.warn(`[monthly] diagnosepoort stap ${parsed.stepNumber}: ${diag.rapport.weg.length} zin(nen) weggelaten`, { regels: diag.rapport.weg.map((w) => w.regel) });
+        logger.warn(`[monthly] diagnosepoort stap ${parsed.stepNumber}: ${diag.rapport.weg.length} zin(nen) weggelaten, ${diagHersteld.length} hersteld`, { regels: [...diag.rapport.weg, ...diagHersteld].map((w) => w.regel) });
       }
       return diag.stap;
     };
@@ -3804,7 +3809,7 @@ ${buildStep12AvailabilityInstruction(stepAvailabilityByStep.get(12))}${strategie
     const stappenZonderDataVoorSynthese = steps.filter((step) => step.model === "runtime-fallback").map((step) => step.stepNumber);
     const stapactieLijst = nummerStapacties(parsedSteps, stappenZonderDataVoorSynthese);
     // Met het oordeel van de actiepoort per actie: stap 13 hoeft niet zelf af te leiden wat de code weigert.
-    const stapactieBlok = stapactieLijstVoorSynthese(stapactieLijst, nummerBevindingen(parsedSteps, stappenZonderDataVoorSynthese), (actie) => keurActie(actie, { campagnes: strategieen, gewijzigdNaPeriode: campagnesGewijzigdNa }));
+    const stapactieBlok = stapactieLijstVoorSynthese(stapactieLijst, nummerBevindingen(parsedSteps, stappenZonderDataVoorSynthese), (actie) => keurActie(actie, { campagnes: strategieen, gewijzigdNaPeriode: campagnesGewijzigdNa, metingRood: metingRoodVoorPoort }));
     const conclusion = metFeiten(await runStep({
       ...shared,
       // De synthese over alle stapconclusies: meerstaps redeneren, de acties waarop het bureau
@@ -3901,7 +3906,7 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
         kostenFocusmaand: kostenPerCampagneInMaand(campaignData as Record<string, unknown>[], analysisMonth),
         focusMaand: analysisMonth,
         stapactieLijst,
-        keurActie: (actie) => keurActie(actie, { campagnes: strategieen, gewijzigdNaPeriode: campagnesGewijzigdNa }),
+        keurActie: (actie) => keurActie(actie, { campagnes: strategieen, gewijzigdNaPeriode: campagnesGewijzigdNa, metingRood: metingRoodVoorPoort }),
       },
       // Er zijn geen campagnecijfers per week; alleen het account heeft weekrijen.
       weekdataPerEntiteit: false,
@@ -3935,7 +3940,13 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
       .split("\n").filter((r) => r.startsWith("- "));
     const onbesproken = onbesprokenVerliesposten(diagnoses, parsedSteps);
     const actieKeuze = kiesActies({ aanbevelingen: structured.final_sop.recommendations, diagnoses, onbesprokenVerliesposten: onbesproken });
-    const samenvatting = renderKlantFormat({ cijferregels, diagnoses, acties: actieKeuze, onbesprokenVerliesposten: onbesproken, blad: feitenblad });
+    // Blok C10: de stapacties die de actiepoort als verboden actie weigerde, staan onder "Wat we nu
+    // bewust niet doen" met de reden; blok C9: de vaste vragen die het blad niet beantwoordt.
+    const geweigerdeActies = stapactieLijst.flatMap((a) => {
+      const p = keurActie({ handeling: a.actie, campagne: a.campagne, impact: a.verwachte_impact }, { campagnes: strategieen, gewijzigdNaPeriode: campagnesGewijzigdNa, metingRood: metingRoodVoorPoort });
+      return p.uitkomst === "weg" && p.regel && VERBODEN_ACTIEREGELS.has(p.regel) ? [{ actie: a.actie, object: a.campagne, regel: p.regel, reden: p.reden ?? "" }] : [];
+    });
+    const samenvatting = renderKlantFormat({ cijferregels, diagnoses, acties: actieKeuze, onbesprokenVerliesposten: onbesproken, blad: feitenblad, vasteVragen: diagnoseUitslag.klantvragen ?? [], geweigerdeActies });
     // De MoM-claims in de logregels worden nagerekend op ads_campaign_monthly (label en richting).
     const nabewerking = { targetsIngesteld, weekdataPerEntiteit: false, momPerCampagne: momPerCampagne(campaignData as Record<string, unknown>[], analysisMonth) };
     structured.deliverable_markdown = nabewerkMaandrapport(
@@ -4008,8 +4019,12 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
       cijferpoort: cijferpoortSamenvatting(cijferpoortRapporten, kernOordeel),
       // De diagnoses (blok B2) met hun bewijs, wat de diagnosepoort weghaalde, en de keuze van de acties.
       diagnoses: diagnoses.map((d) => ({ id: d.id, regel: d.regel, detector: d.detector, uitkomst: d.uitkomst, label: d.label, bewijs: d.bewijs, campagnes: d.campagnes ?? [], aanname: d.aanname ?? null })),
-      diagnosepoort: diagnosepoortRapporten.map((r) => ({ stap: r.stap, weg: r.weg.slice(0, 12).map((w) => ({ regel: w.regel, zin: w.zin.slice(0, 240) })) })),
-      acties: { gekozen: actieKeuze.rijen.map((r) => ({ campagne: r.campagne, bron: r.bron })), lot: actieKeuze.lot, onbesprokenVerliesposten: onbesproken },
+      diagnosepoort: diagnosepoortRapporten.map((r) => ({
+        stap: r.stap,
+        weg: r.weg.slice(0, 12).map((w) => ({ regel: w.regel, zin: w.zin.slice(0, 240) })),
+        hersteld: (r.hersteld ?? []).slice(0, 12).map((h) => ({ regel: h.regel, zin: h.zin.slice(0, 240), naar: h.naar.slice(0, 320) })),
+      })),
+      acties: { gekozen: actieKeuze.rijen.map((r) => ({ campagne: r.campagne, bron: r.bron, laag: r.laag })), lot: actieKeuze.lot, geweigerd: actieKeuze.geweigerd.map((g) => ({ regel: g.regel, actie: g.actie.slice(0, 160) })), onbesprokenVerliesposten: onbesproken },
       passed: qualityGate.passed,
       state: qualityGate.state,
       invalid_steps: qualityGate.invalid_steps,

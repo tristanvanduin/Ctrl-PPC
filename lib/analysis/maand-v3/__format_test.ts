@@ -62,10 +62,11 @@ const samenvatting = md.slice(0, md.indexOf(ACTIES_KOP));
 const regels = samenvatting.split("\n").filter((x) => x.trim() && !x.startsWith("#"));
 check("de samenvatting staat eerst", md.startsWith(SAMENVATTING_KOP));
 check(`samenvatting hooguit ${MAX_SAMENVATTING_REGELS} regels`, regels.length <= MAX_SAMENVATTING_REGELS && regels.length >= 4, String(regels.length));
-check("samenvatting: de verliesposten, en welke geen stap bespreekt", /Verliesposten .*Alfa.*geen stap bespreekt .*Alfa/.test(samenvatting), samenvatting);
-check("samenvatting: de meting rood en de mix in Shopping, uit code", /Waardemeting onbruikbaar/.test(samenvatting) && /SHOPPING/.test(samenvatting));
+check("samenvatting: de verliesposten, en welke geen stap bespreekt", /verliesposten .*Alfa.*geen stap bespreekt .*Alfa/i.test(samenvatting), samenvatting);
+// C14: de meting is de hoofddiagnose, de verliesposten de tweede.
+check("samenvatting: de meting rood (hoofddiagnose) en de mix in Shopping, uit code", /- Hoofddiagnose: waardemeting onbruikbaar/.test(samenvatting) && /SHOPPING/.test(samenvatting), samenvatting);
 check("samenvatting: het accounttype als aanname met vraag (GO7)", /Aanname: Het accounttype is niet ingesteld/.test(samenvatting));
-check("de actietabel met de vaste kolommen", md.includes("| # | Campagne | Ingreep | Waarom | Verwacht effect | Risico | Wanneer |"));
+check("de actietabel met de vaste kolommen, met de laag (C2)", md.includes("| # | Laag | Campagne | Ingreep | Waarom | Verwacht effect | Risico | Wanneer | Wie |"));
 check("de vragen aan de klant (welke acties primair, het doel)", md.includes(VRAGEN_KOP) && /primair/.test(md) && /doel/.test(md.slice(md.indexOf(VRAGEN_KOP))));
 check("de diagnoses als bijlage, met id en regel", md.includes(DIAGNOSES_KOP) && /\| D1 \| A-03 \|/.test(md));
 check("geen verwijzing blijft open staan ({A12} is ingevuld)", !/\{[A-Z]{1,3}\d+\}/.test(md), (md.match(/\{[A-Z]{1,3}\d+\}/g) ?? []).slice(0, 3).join(","));

@@ -22,6 +22,14 @@
 //   budget       A-13, A-14  budgetverlies als kans (of niet), en campagnes die aan staan maar niet meedoen
 //   wijzigingen  A-07, A-08  eigen wijzigingen: evalueren, niet opnieuw adviseren
 //   verlies      #40         campagnes met een groot deel van de kosten tegen een veel hogere CPA
+//   pmax         P-01, C15   geen Performance Max in een retailaccount: een aanvulling, met de
+//                            voorwaarden die nog open staan ("zodra de meting groen is"), niet "nu"
+//                            en niet "nooit"
+//
+// Daarnaast (blok C, gouden standaard): elke kandidaat-actie heeft een laag van ingrijpen (C2,
+// actielagen.ts) en de vier velden van C11; vasteKlantvragen geeft de vragen die het blad niet
+// beantwoordt (C9: marge, orderwaarde, verkoopkanalen, structuur, titels); de verboden van C10 en C12
+// staan op de diagnose die ze relevant maakt (Search, Shopping, een rode meting, geen bekende showroom).
 //
 // Een detector leest het BLAD (en voor de wijzigingen de geladen geschiedenis): elk bewijs-id bestaat
 // dus. Een bron die ontbreekt geeft "niet_beoordeeld" met een reden, nooit een stille aanname (GO7).
@@ -33,6 +41,7 @@
 import { maandPlus, type Metriek } from "@/lib/eval/cijfercontrole";
 import type { AccountType } from "@/lib/prompts/sop-prompts";
 import { median } from "@/lib/util/stats";
+import { opsomming } from "@/lib/util/tekst";
 import { BASIS_BIEDSTRATEGIE, maandTekst, MAANDNAMEN, zoekFeiten, type BladFeit, type FeitenBlad, type Periodefeit } from "./feitenblad";
 import {
   BASIS_GESCHIKT_VERSCHIL, BASIS_LEADRIJEN, BASIS_MEERKOSTEN, BASIS_MIX_MOM, BASIS_MIX_YOY, BASIS_ORDERRIJEN, BASIS_VASTE_WAARDE, BASIS_VASTE_WAARDE_AANDEEL,
@@ -43,6 +52,24 @@ import { renderFeit } from "./feit-render";
 
 type Rij = Record<string, unknown>;
 type Concept = Omit<Diagnose, "id">;
+
+/**
+ * Wat de klant over zijn bedrijf heeft bevestigd (C9, C12). Nog niet in de database: het klantgeheugen
+ * (C16, ontwerp 7.4) vult dit later. Tot dan is alles onbekend: het rapport vraagt ernaar en neemt
+ * niets aan (GO7). Weggelaten of undefined is onbekend, nooit "nee".
+ */
+export interface Bedrijfsgegevens {
+  margeBekend?: boolean;
+  orderwaardeBekend?: boolean;
+  /** Online, telefoon, offerte, showroom: de klant heeft gezegd via welke kanalen hij verkoopt. */
+  verkoopkanalenBekend?: boolean;
+  /** true: er is een showroom of winkel (bevestigd); false: bevestigd geen; undefined: onbekend. */
+  showroom?: boolean;
+  /** De klant heeft uitgelegd waarom de campagnes zo verdeeld zijn. */
+  structuurToegelicht?: boolean;
+  /** De klant heeft uitgelegd hoe de producttitels tot stand kwamen. */
+  titelsToegelicht?: boolean;
+}
 
 export interface DiagnoseContext {
   /** Accounttype ingesteld in client_settings of sop_client_config (anders: een aanname, GO7). */
@@ -61,10 +88,14 @@ export interface DiagnoseContext {
    * of null: niet geladen.
    */
   campagnesNaFocus?: readonly string[] | null;
+  /** Bedrijfsgegevens van de klant (C9, C12); weggelaten: alles onbekend. */
+  bedrijf?: Bedrijfsgegevens;
 }
 
 export interface DiagnoseUitslag {
   diagnoses: Diagnose[];
+  /** C9: de vaste vragen aan de klant waarop het blad het antwoord niet heeft. */
+  klantvragen?: string[];
   /** Nieuwe periodefeiten (kalender, evaluatiedata); P-ids na die van het blad. */
   periodes: Periodefeit[];
   wijzigingen: Wijzigingsfeit[];
@@ -122,7 +153,7 @@ function typeAandelen(blad: FeitenBlad): BladFeit[] {
   return blad.feiten.filter((f) => f.niveau === "campagnetype" && f.metriek === "kosten" && f.relatie === "aandeel" && f.basis === "account" && f.periode === blad.focusMaand);
 }
 
-export function diagnoseAccounttype(blad: FeitenBlad, ctx: Pick<DiagnoseContext, "accounttypeIngesteld">): { concept: Concept; type: AccounttypeUitslag | null } {
+export function diagnoseAccounttype(blad: FeitenBlad, ctx: Pick<DiagnoseContext, "accounttypeIngesteld" | "bedrijf">): { concept: Concept; type: AccounttypeUitslag | null } {
   const aandelen = typeAandelen(blad);
   if (aandelen.length === 0) {
     return { concept: nietBeoordeeld("accounttype", "A-03", "accounttype niet te bepalen", "Geen kosten per campagnetype in de focusmaand."), type: null };
@@ -162,6 +193,12 @@ export function diagnoseAccounttype(blad: FeitenBlad, ctx: Pick<DiagnoseContext,
   if (leads) { gevolgen.verplicht.push("zeg_kosten_per_lead"); gevolgen.verboden.push("geen_opschalen_op_leadkolom", "geen_roas_als_rendement"); }
   if (leads) gevolgen.vragen.push("Welke conversieacties tellen als lead en welke als verkoop, en welke waarde geeft u een lead?");
   if (!lead && !order) gevolgen.vragen.push("Wat telt er in de kolom Conversies: leads, orders of allebei? (de waarde per zoekwoordrij is niet geladen)");
+  // C12 (F1): een showroom of winkel alleen als de klant hem bevestigde. De expertregel L-06 nam er een
+  // aan; de specialist zag er geen ("verkoopt volgens mij alleen online").
+  if (ctx.bedrijf?.showroom !== true) gevolgen.verboden.push("geen_showroom_aannemen");
+  // C10 (R5): wat de specialist nooit doet, voor de types waar het kan voorkomen.
+  if (aandeel("SEARCH") > 0) gevolgen.verboden.push("geen_rsa_bulk_herschrijven", "geen_verwijderen_zonder_resultaat");
+  if (shopping || pmax) gevolgen.verboden.push("geen_producten_verwijderen");
   const aanname = ctx.accounttypeIngesteld ? undefined
     : `Het accounttype is niet ingesteld. Aangenomen uit de data: ${label}. Klopt dat? Stel het in bij de klantinstellingen.`;
   return {
@@ -260,9 +297,12 @@ export function diagnoseSeizoen(blad: FeitenBlad, nieuwePeriode: (tekst: string)
  * waarde per lead is geen omzet: een puur leadaccount met 20 per lead gaf eerst "stabiel genoeg om op
  * te sturen" en geen verbod op ROAS-advies, review B2), OF als A-02 een breuk bevestigt.
  */
-export function diagnoseMeting(blad: FeitenBlad, type: AccounttypeUitslag | null, ctx: Pick<DiagnoseContext, "conversieactiesBekend">, wanneer: string, breukRood = false): Concept {
+export function diagnoseMeting(blad: FeitenBlad, type: AccounttypeUitslag | null, ctx: Pick<DiagnoseContext, "conversieactiesBekend" | "bedrijf">, wanneer: string, breukRood = false): Concept {
   const sp = blad.spreiding.find((s) => s.metriek === "aov");
-  const vraagActies = "Welke conversieacties staan op primair, met welke waarde (vast of dynamisch), en worden verkopen uit de showroom of het CRM teruggezet naar Google?";
+  // C12: geen showroom aannemen. De verkoopkanalen buiten de website noemen wat de data laat zien
+  // (telefoon, offerte, CRM); een showroom alleen als de klant hem bevestigde.
+  const buitenWebsite = ctx.bedrijf?.showroom === true ? "telefoon, offerte, showroom of CRM" : "telefoon, offerte of CRM";
+  const vraagActies = `Welke conversieacties staan op primair, met welke waarde (vast of dynamisch), en komen verkopen die buiten de website worden afgerond (${buitenWebsite}) terug in Google?`;
   if (!sp) {
     return { ...nietBeoordeeld("meting", "A-01", "waardemeting niet te beoordelen", "Minder dan zes maanden met conversies en conversiewaarde."), gevolgen: { ...leeg(), vragen: [vraagActies] } };
   }
@@ -292,16 +332,24 @@ export function diagnoseMeting(blad: FeitenBlad, type: AccounttypeUitslag | null
     };
   }
   gevolgen.verboden.push("geen_roas_advies", "geen_waardebieden_advies");
+  // C10 (R2, B-06, A-01): niet samenvoegen en niet bezuinigen op een lage ROAS zolang de meting rood is.
+  gevolgen.verboden.push("geen_samenvoegen_zonder_voorwaarde", "geen_budget_weg_op_lage_roas");
   gevolgen.verplicht.push("eerste_bevinding_is_meting");
   if (ctx.conversieactiesBekend) gevolgen.vragen.push(vraagActies);
   gevolgen.kandidaatActies.push({
     object: "Conversiemeting (account)",
-    ingreep: "Primaire conversieacties nalopen: leads en verkopen scheiden, een leadwaarde die niet 0 is, en verkopen uit showroom of CRM terugzetten",
+    ingreep: `Primaire conversieacties nalopen: leads en verkopen scheiden, een leadwaarde die niet 0 is, en verkopen buiten de website (${buitenWebsite}) terugzetten als die er zijn`,
     waarom: "De waarde per conversie is niet stabiel genoeg om op ROAS te sturen",
     verwachtEffect: "ROAS en conversiewaarde worden bruikbaar als stuurmaat; geen bedrag te noemen",
     risico: "Een wijziging van de primaire acties start de leerfase van slim bieden: buiten de piek doen",
     wanneer,
-    prioriteit: 1,
+    laag: "meting",
+    waaromNuZo: ctx.conversieactiesBekend
+      ? "De conversieacties staan in de instellingen, maar waarom de waarde per conversie zo schommelt, is niet uit de data te halen: een vraag aan de klant"
+      : "Onbekend: welke conversieacties primair tellen en hoe ze binnenkomen (tag of GA4-import) weet alleen de klant; zie de vragen",
+    conflicten: ["Na deze wijziging telt de kolom Conversies iets anders: lees het effect van andere acties niet over die overgang heen"],
+    bijSucces: "Een kolom Conversies die verkopen met hun echte waarde telt: ROAS, de kosten per verkoop en slim bieden worden bruikbaar",
+    bijMislukking: "De vorige primaire acties terugzetten; de analyse blijft dan niet op ROAS sturen, de schade is de leerfase",
     bewijs,
     // Welke acties primair tellen en of verkopen terugkomen, weet alleen de klant.
     wie: "Bureau, met de klant",
@@ -469,7 +517,11 @@ export function diagnoseAanbod(blad: FeitenBlad, wanneer: string): Concept[] {
           verwachtEffect: "Meer veilingen waarvoor de campagne in aanmerking komt; richting omhoog, geen bedrag",
           risico: "Een structuurwijziging midden in de piek verstoort de vergelijking: eerst nalopen, daarna ingrijpen",
           wanneer,
-          prioriteit: 2,
+          laag: "feed",
+          waaromNuZo: "Onbekend: of er nieuwe campagnes, uitsluitingen of feedwijzigingen kwamen; zie de vraag over de Shopping-opzet",
+          conflicten: ["Een catch- of nieuwe campagne ernaast dingt naar hetzelfde verkeer: hun prioriteiten samen nalopen, niet één los wijzigen"],
+          bijSucces: "De campagne komt weer in aanmerking voor de veilingen die ze verloor",
+          bijMislukking: "Nalopen verandert niets aan de opzet; krimpt het aanbod verder, dan de productstatus in Merchant Center",
           bewijs: geraakt.flatMap((x) => x.bewijs),
         })),
       },
@@ -530,7 +582,12 @@ export function diagnoseBudget(blad: FeitenBlad, metingRood: boolean, leads: boo
         kandidaatActies: kans.slice(0, 1).map((k): KandidaatActie => ({
           object: k.naam, ingreep: "Budget in stappen van hooguit 20% verhogen en na elke stap het effect afwachten",
           waarom: "Budgetverlies bij kosten per conversie onder die van het account", verwachtEffect: "Meer conversies, met een lagere marginale opbrengst dan het gemiddelde",
-          risico: "Extra budget levert minder op dan het gemiddelde; de besparing elders is geen gegeven", wanneer, prioriteit: 3, bewijs: k.bewijs,
+          risico: "Extra budget levert minder op dan het gemiddelde; de besparing elders is geen gegeven", wanneer, bewijs: k.bewijs,
+          laag: "bijsturing",
+          waaromNuZo: "Het budget is de grens: de campagne verliest vertoningen op budget terwijl haar kosten per conversie onder die van het account liggen",
+          conflicten: ["Het extra budget komt niet vanzelf van een andere campagne: zeg waar het vandaan komt"],
+          bijSucces: "Meer conversies, tegen een hogere prijs per extra conversie dan het gemiddelde",
+          bijMislukking: "Het budget in dezelfde stap terugzetten; een budgetwijziging start geen leerfase (A-09)",
         })),
       },
     });
@@ -561,7 +618,12 @@ export function diagnoseBudget(blad: FeitenBlad, metingRood: boolean, leads: boo
           waarom: "Staat aan, maar het vertoningsaandeel ligt op de vloer door rang, niet door budget",
           verwachtEffect: "Het verkeer dat de campagne moest overnemen komt weer ergens aan; geen bedrag",
           risico: "Een hoger bod zonder de opzet na te lopen verschuift kosten zonder het verkeer terug te halen",
-          wanneer, prioriteit: 2, bewijs: nietMee.flatMap((k) => k.bewijs),
+          wanneer, bewijs: nietMee.flatMap((k) => k.bewijs),
+          laag: "hygiene",
+          waaromNuZo: "Onbekend: welk verkeer deze campagne moest overnemen; zie de vraag",
+          conflicten: ["Een hoger bod of een andere prioriteit hier haalt verkeer weg bij de campagnes die het nu krijgen"],
+          bijSucces: "Het verkeer dat de campagne moest overnemen, komt aan",
+          bijMislukking: "Bod en prioriteit terug: de campagne doet dan weer niet mee, zonder extra kosten",
         }],
       },
     });
@@ -648,11 +710,17 @@ export function diagnoseWijzigingen(blad: FeitenBlad, rijen: readonly Rij[] | nu
       kandidaatActies: nogTeVroeg && campagnes.length > 0 ? [{
         object: campagnes[0],
         ingreep: `De wijziging van ${datumTekst(laatste)} evalueren voordat er opnieuw iets verandert${campagnes.length > 1 ? ` (ook ${campagnes.slice(1, 3).join(", ")})` : ""}`,
-        waarom: "Een ombouw die nog loopt, beoordeel je niet op zijn eerste dagen",
+        // C12 (F9): "wijziging", geen "ombouw" of "herstructurering": de specialist noemde 1 december "geen grote herbouw".
+        waarom: "Een wijziging die nog loopt, beoordeel je niet op haar eerste dagen",
         verwachtEffect: "Een eerlijk oordeel over de wijziging; geen bedrag",
         risico: "Opnieuw ingrijpen voor de evaluatie maakt het effect van beide wijzigingen onmeetbaar",
         wanneer: `verkeer vanaf ${datumTekst(verkeer)}, conversies vanaf ${datumTekst(conversies)}`,
-        prioriteit: 3, bewijs: [...wijzigingen.slice(0, 3).map((w) => w.id), pVerkeer],
+        bewijs: [...wijzigingen.slice(0, 3).map((w) => w.id), pVerkeer],
+        laag: "evaluatie",
+        waaromNuZo: "Het bureau of de klant wijzigde dit zelf; de reden staat niet in de data",
+        conflicten: ["Elke andere actie op dezelfde campagnes vóór de evaluatiedatum maakt het effect van beide onmeetbaar"],
+        bijSucces: "Een oordeel over de wijziging op genoeg dagen",
+        bijMislukking: "Evalueren kost niets; wat tegenvalt, wordt dan pas een actie",
       }] : [],
     },
   };
@@ -727,11 +795,99 @@ export function diagnoseVerlies(blad: FeitenBlad, metingRood: boolean, leads: bo
           waarom: "Een groot deel van de kosten tegen veel hogere kosten per conversie dan het account",
           verwachtEffect: "Lagere kosten per conversie, of een onderbouwde keuze om de campagne zo te houden",
           risico: leads ? "Bij leads en verkopen door elkaar kan een dure campagne de verkopen leveren: eerst de mix" : "Een campagne die bovenin de trechter werkt, kan elders conversies voeden",
-          wanneer, prioriteit: 2, bewijs,
+          wanneer, bewijs,
+          laag: "hygiene",
+          waaromNuZo: leads
+            ? "Onbekend: of deze campagne leads of verkopen levert; zie de vraag welke acties primair tellen"
+            : "Onbekend uit de data waarom de campagne zo is opgezet; de zoektermen en advertentiegroepen laten zien waar het geld heen gaat",
+          conflicten: metingRood ? ["Bij een rode meting is de CPA van deze campagne onzeker: geen budget weghalen op dit cijfer voordat de meting klopt"] : [],
+          bijSucces: "Lagere kosten per conversie, of een onderbouwde keuze om de campagne zo te houden",
+          bijMislukking: "Ontleden kost geen budget; een uitsluiting of bodverlaging die verkeer kost, gaat in dezelfde stap terug",
         }],
       },
     };
   });
+}
+
+// ── Performance Max als aanvulling (P-01, C15) ──────────────────────────────
+
+export const PMAX_OBJECT = "Performance Max (nieuw, naast Shopping)";
+
+/**
+ * C15 (gouden standaard R13, v16; expertregel P-01). Een retailaccount (Shopping of orders) zonder
+ * Performance Max krijgt PMax als AANVULLING, met de voorwaarden van P-01 die nog open staan. Zo zegt
+ * de analyse niet "nooit" (de specialist ziet het als grote kans) en ook niet "nu" (P-01: niet bij een
+ * rode meting). Geen "het account mist PMax": het ontbreken van een type is geen gebrek (P-01, "Niet").
+ *
+ * De voorwaarden: 1 een betrouwbare waardemeting (A-01 groen, geen leads in de kolom Conversies), 2 genoeg
+ * conversies (DREMPELS.pmaxMinConversies), 3 een feed die werkt (Shopping draait zonder rode
+ * aanboddiagnose; de feed zelf blijft een vraag), 4 rust (geen eigen wijzigingen in de geladen
+ * geschiedenis, niet in de piek). Voorwaarde 5 en 6 (merkverkeer, als experiment) staan in de ingreep.
+ *
+ * Open vraag aan de specialist (overzicht hoofdstuk 7, vraag 3): PMax nu of na de meetfix? De
+ * verdedigbare standaard is P-01: na de meetfix.
+ */
+export function diagnosePmax(blad: FeitenBlad, type: AccounttypeUitslag | null, opts: { metingRood: boolean; aanbodRood: boolean; wijzigingenRecent: boolean; piek: boolean; wanneer: string }): Concept | null {
+  if (!type || type.pmax || !(type.shopping || type.orders)) return null;
+  const conv = accountFeit(blad, "conversies");
+  const shoppingAandeel = typeAandelen(blad).find((f) => f.naam.toUpperCase() === "SHOPPING") ?? null;
+  const open: Array<{ kort: string; lang: string }> = [];
+  if (opts.metingRood || type.leads) open.push({ kort: "de meting groen is", lang: "de waardemeting is niet betrouwbaar (A-01)" });
+  if (!conv || conv.waarde < DREMPELS.pmaxMinConversies) open.push({ kort: "er genoeg conversies zijn", lang: `minder dan ${DREMPELS.pmaxMinConversies} conversies in de focusmaand` });
+  if (!type.shopping || opts.aanbodRood) open.push({ kort: "de feed nagelopen is", lang: type.shopping ? "het Shopping-aanbod kromp (S-02)" : "geen Shopping-campagne om de feed aan te zien" });
+  if (opts.wijzigingenRecent || opts.piek) open.push({ kort: "het account rustig is", lang: opts.piek ? "de focusmaand is een piek" : "er zijn recente eigen wijzigingen" });
+  const wanneer = open.length > 0 ? `zodra ${opsomming(open.map((o) => o.kort))} (P-01)` : opts.wanneer;
+  const kandidaat: KandidaatActie = {
+    object: PMAX_OBJECT,
+    ingreep: "Performance Max als aanvulling naast Shopping opzetten: als experiment met hetzelfde doel, met een plan voor het merkverkeer (P-01, P-03)",
+    waarom: "Er draait geen Performance Max: de feed bereikt alleen Shopping, niet de rest van het netwerk",
+    verwachtEffect: "Extra bereik en conversies naast Shopping; geen bedrag te noemen",
+    risico: "Performance Max neemt verkeer van Shopping en merk-Search over en optimaliseert op de kolom Conversies: met een onbetrouwbare meting op de verkeerde conversies",
+    wanneer,
+    laag: "doelgroepen",
+    bewijs: ids(conv, shoppingAandeel),
+    waaromNuZo: "Onbekend: of Performance Max eerder is geprobeerd of bewust ontbreekt; een vraag aan de klant",
+    conflicten: [
+      "Neemt verkeer over van de Shopping-campagnes: hun cijfers zijn tijdens de test niet los te lezen (P-02)",
+      ...(opts.metingRood ? ["Botst met de meetfix: niet starten voordat de meting groen is"] : []),
+    ],
+    bijSucces: "Meer bereik op dezelfde feed tegen een vergelijkbaar rendement",
+    bijMislukking: "Het experiment stoppen; Shopping krijgt zijn verkeer terug (een gestopte campagne opnieuw starten kost leerdata, A-10)",
+  };
+  return {
+    regel: "P-01", detector: "pmax", uitkomst: "oranje",
+    label: open.length > 0
+      ? `geen Performance Max: een aanvulling naast Shopping zodra ${opsomming(open.map((o) => o.kort))}`
+      : "geen Performance Max: de voorwaarden zijn in orde, als experiment naast Shopping te overwegen",
+    toelichting: `Geen Performance Max met kosten in de focusmaand${shoppingAandeel ? `; Shopping ${v(shoppingAandeel.id)}` : ""}${conv ? `; conversies ${v(conv.id)}` : ""}. ${open.length > 0 ? `Nog open (P-01): ${open.map((o) => o.lang).join("; ")}.` : "De voorwaarden van P-01 zijn in orde."}`,
+    bewijs: ids(conv, shoppingAandeel), zekerheid: "middel",
+    gevolgen: { ...leeg(), kandidaatActies: [kandidaat] },
+  };
+}
+
+// ── Vaste vragen aan de klant (C9) ──────────────────────────────────────────
+
+/**
+ * C9 (gouden standaard R22, v19): de vragen die de specialist altijd stelt, alleen als het blad of de
+ * klant het antwoord niet al heeft. De marge en de orderwaarde (de kosten per verkoop zijn anders niet
+ * te beoordelen, R7), de verkoopkanalen (geen showroom aannemen, C12), waarom deze structuur, en hoe de
+ * producttitels tot stand kwamen. De orderwaarde staat op het blad als de waarde per conversie een
+ * orderwaarde is: een groene meting zonder leads.
+ */
+export function vasteKlantvragen(blad: FeitenBlad, type: AccounttypeUitslag | null, ctx: Pick<DiagnoseContext, "bedrijf">, opts: { metingRood: boolean; structuurDiagnose: boolean }): string[] {
+  const b = ctx.bedrijf ?? {};
+  const uit: string[] = [];
+  const orderwaardeOpBlad = !opts.metingRood && !type?.leads && blad.spreiding.some((s) => s.metriek === "aov");
+  const orderwaarde = !!b.orderwaardeBekend || orderwaardeOpBlad;
+  if (!b.margeBekend && !orderwaarde) uit.push("Wat is de gemiddelde orderwaarde, en welke brutomarge zit erop? Pas dan zijn de kosten per verkoop te beoordelen.");
+  else if (!b.margeBekend) uit.push("Welke brutomarge zit er gemiddeld op een verkoop? Pas dan zijn de kosten per verkoop te beoordelen.");
+  else if (!orderwaarde) uit.push("Wat is de gemiddelde orderwaarde? De waarde per conversie in Google is daar nu geen betrouwbare maat voor.");
+  if (!b.verkoopkanalenBekend) uit.push("Via welke kanalen verkoopt u: alleen online, ook telefonisch of op offerte, of ook in een showroom of winkel?");
+  if (!b.structuurToegelicht && (opts.structuurDiagnose || campagnesInFocus(blad).length >= DREMPELS.structuurvraagMinCampagnes)) {
+    uit.push("Waarom is het account in deze campagnes verdeeld (merk, productlijn, fase in de trechter), en welke splitsing moet blijven?");
+  }
+  if (!b.titelsToegelicht && (type?.shopping || type?.pmax)) uit.push("Hoe zijn de producttitels in de feed tot stand gekomen (van de fabrikant, eigen tekst of een tool), en mogen ze worden aangepast?");
+  return uit;
 }
 
 // ── Alles samen ─────────────────────────────────────────────────────────────
@@ -753,16 +909,23 @@ export function stelDiagnoses(blad: FeitenBlad, ctx: DiagnoseContext): DiagnoseU
     breuk.some((d) => d.uitkomst === "rood"));
   const metingRood = meting.uitkomst === "rood";
   const leads = !!at.type?.leads;
+  const aanbod = diagnoseAanbod(blad, seizoen.naPiek ? `nalopen nu, ingrijpen ${wanneer}` : "deze maand");
+  const wijzigingenConcept = diagnoseWijzigingen(blad, ctx.wijzigingen, wijzigingen, ctx.vandaag, nieuwePeriode, ctx.campagnesNaFocus ?? null);
+  const pmax = diagnosePmax(blad, at.type, {
+    metingRood, aanbodRood: aanbod.some((d) => d.uitkomst === "rood"), wijzigingenRecent: wijzigingenConcept.uitkomst === "oranje",
+    piek: seizoen.concept.uitkomst === "oranje", wanneer: seizoen.naPiek ? wanneer : "na de evaluatie van de andere acties",
+  });
   const concepten: Concept[] = [
     at.concept,
     meting,
     ...breuk,
     seizoen.concept,
     diagnoseMix(blad),
-    ...diagnoseAanbod(blad, seizoen.naPiek ? `nalopen nu, ingrijpen ${wanneer}` : "deze maand"),
+    ...aanbod,
     ...diagnoseBudget(blad, metingRood, leads, wanneer),
-    diagnoseWijzigingen(blad, ctx.wijzigingen, wijzigingen, ctx.vandaag, nieuwePeriode, ctx.campagnesNaFocus ?? null),
+    wijzigingenConcept,
     ...diagnoseVerlies(blad, metingRood, leads, "deze maand"),
+    ...(pmax ? [pmax] : []),
   ];
   // GO7: geen doel is geen "op schema".
   if (!ctx.doelenIngesteld) {
@@ -771,11 +934,13 @@ export function stelDiagnoses(blad: FeitenBlad, ctx: DiagnoseContext): DiagnoseU
       toelichting: "Er is geen CPA- of ROAS-doel van de klant; een prognose is een verwachting, geen doel.",
       bewijs: [], zekerheid: "hoog", redenNietBeoordeeld: "Geen doel ingesteld (client_targets, client_settings en sop_client_config leeg).",
       aanname: "Zonder doel beoordelen we het rendement tegen de eigen twaalf maanden, niet tegen een zelfgekozen norm. Welk doel (CPA of ROAS) en welke marge geldt?",
-      gevolgen: { ...leeg(), vragen: ["Welk doel (kosten per lead of verkoop, of ROAS) hoort bij dit account, en wat is de brutomarge?"] },
+      // De marge vraagt vasteKlantvragen (C9), samen met de orderwaarde.
+      gevolgen: { ...leeg(), vragen: ["Welk doel (kosten per lead of verkoop, of ROAS) hoort bij dit account?"] },
     });
   }
   const diagnoses = concepten.map((c, i): Diagnose => ({ id: `D${i + 1}`, ...c }));
-  return { diagnoses, periodes, wijzigingen, accounttype: at.type };
+  const klantvragen = vasteKlantvragen(blad, at.type, ctx, { metingRood, structuurDiagnose: diagnoses.some((d) => d.detector === "structuur" && (d.uitkomst === "rood" || d.uitkomst === "oranje")) });
+  return { diagnoses, periodes, wijzigingen, accounttype: at.type, klantvragen };
 }
 
 /** Hangt de diagnoses, de nieuwe periodes en de wijzigingen aan het blad: {D3}, {P9} en {W1} worden invulbaar. */

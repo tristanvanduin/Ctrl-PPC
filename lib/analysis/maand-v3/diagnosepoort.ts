@@ -14,6 +14,25 @@
 //                               een krimp in Shopping ziet die IS en budget niet verklaren (#0, #83).
 //   leerfase_claim              "terug in de leerfase", "de leerfase duurt 2 tot 4 weken" (A-09: Google
 //                               zegt "never lasts more than 7 days", en budgetwijzigingen starten hem niet).
+//   showroom_zonder_feit        C12 (gouden standaard F1): een showroom, fysieke winkel of winkelbezoek als
+//                               feit terwijl de klant er geen bevestigde (verbod geen_showroom_aannemen).
+//                               De expertregel L-06 nam bij de klant van de gouden standaard een showroom
+//                               aan; de specialist zag er geen. Als vraag of voorwaarde ("als er een
+//                               showroom is", "verkoopt u ook in een winkel?") blijft de zin staan.
+//   bijzaak_als_hoofddiagnose   C14 (R20): een bijzaak (optimalisatiescore, kwaliteitsscore, custom labels,
+//                               ongebruikte producten, de uitsluitingen) als hoofdprobleem of belangrijkste
+//                               oorzaak. "Hecht ik niet veel waarde aan" (de specialist, v14): ze horen in
+//                               het oordeel per onderdeel, niet bovenaan.
+//
+// Twee regels HERSTELLEN in plaats van weg te halen (de zin blijft, met een aanpassing):
+//   woordkeus                   C12 (F9): "ombouw", "herbouw" of "herstructurering" over eigen wijzigingen
+//                               met een datum of "recent" wordt "wijziging"; de specialist noemde de
+//                               wijzigingen van 1 december "geen grote herbouw".
+//   lens_breder_dan_maand       C8 (R6, V-04): een prestatieoordeel (te duur, slecht, verlieslatend, ...)
+//                               over CPA, ROAS of conversies zonder een periode langer dan een maand
+//                               ("op 1 maand kan het vertekenen"). De code zet de som over de langste
+//                               periode van het blad erachter (of jaar op jaar), en anders de kanttekening
+//                               dat het oordeel op één maand rust. Maand op maand mag blijven staan.
 //
 // Per ZIN, zoals de cijferpoort: de zin valt weg, de rest blijft. Een ontkende claim ("geen acute
 // breuk", "niet de markt") telt niet. Geen modelaanroep.
@@ -28,12 +47,19 @@ import type { ParsedStepOutput } from "@/lib/analysis/monthly-structured";
 import { splitsZinnen } from "./cijferpoort";
 import { breukBevestigd, marktBevestigd } from "./diagnose";
 import type { Diagnose } from "./diagnose-types";
+import { DREMPELS } from "./drempels";
+import { periodeLabel, renderFeit } from "./feit-render";
+import { METRIEK_LABEL, type BladFeit, type FeitenBlad } from "./feitenblad";
+import type { Metriek } from "@/lib/eval/cijfercontrole";
 
-export type DiagnosePoortRegel = "breuk_zonder_detector" | "markt_zonder_typeontleding" | "leerfase_claim";
+export type DiagnosePoortRegel = "breuk_zonder_detector" | "markt_zonder_typeontleding" | "leerfase_claim" | "showroom_zonder_feit" | "bijzaak_als_hoofddiagnose";
+export type DiagnoseHerstelRegel = "woordkeus" | "lens_breder_dan_maand";
 
 export interface DiagnosePoortRapport {
   stap: number;
   weg: Array<{ regel: DiagnosePoortRegel; zin: string }>;
+  /** Zinnen die bleven, met een aanpassing (C8, C12). */
+  hersteld?: Array<{ regel: DiagnoseHerstelRegel; zin: string; naar: string }>;
 }
 
 const MARKT = /(?:krimpende|dalende|slinkende|teruglopende)\s+(?:zoek)?markt|(?:zoek)?markt\s+(?:kromp|krimpt|daalde|daalt|zakte|loopt\s+terug)|markt(?:krimp|daling)|minder\s+(?:zoek)?vraag\s+in\s+de\s+markt|shrinking\s+market|market\s+(?:shrank|declined)/i;
@@ -50,9 +76,90 @@ const VERMOEDEN = /\?|\b(?:mogelijk(?:e|erwijs)?|vermoed\w*|wijst\s+op|wijzen\s+
 // Een zin over het aanbod zelf (de geschikte vertoningen), niet over het account.
 const AANBOD = /\baanbod\b|geschikte\s+vertoningen|veilingen\s+waarvoor/i;
 
+// C12: een showroom of fysieke winkel als feit. Als vraag, vermoeden of voorwaarde mag het.
+const SHOWROOM = /\bshowroom\w*|\bfysieke\s+winkel\w*|\bwinkelbezoek\w*|\bwinkel(?:verkopen|verkoop)\b|\bstore\s+visits?\b|\bin\s+de\s+winkel\b|\bbezoek\s+aan\s+de\s+winkel\b/i;
+const VOORWAARDELIJK = /\b(?:als|indien|eventuele?|zo\s+ja|voor\s+zover|of\s+er)\b/i;
+
+// C14: een bijzaak als hoofdprobleem, in dezelfde zinsnede.
+const HOOFD = /\bhoofd(?:probleem|problemen|oorzaak|diagnose|punt|zaak)\b|\bgrootste\s+(?:probleem|knelpunt|oorzaak|lek)\b|\bbelangrijkste\s+(?:probleem|knelpunt|oorzaak|bevinding|verbeterpunt)\b|\bkern(?:probleem|\s+van\s+het\s+probleem)\b|\bprimaire\s+oorzaak\b|\bmain\s+(?:issue|problem)\b/i;
+const BIJZAAK = /\boptimali[sz]atiescore\b|\boptimi[sz]ation\s+score\b|\bkwaliteitsscore\w*|\bquality\s*score\w*|\bQS\b|\bcustom\s+labels?\b|\baangepaste\s+labels?\b|\buitsluiting(?:en|slijst\w*)\b|\bnegatieve\s+zoekwoorden\b|\bnegative\s+keywords?\b|\bongebruikte\s+producten\b|\bproducten\s+(?:die\s+)?niet\s+in\s+(?:een\s+)?campagne\w*/i;
+const ZINSNEDE = /;|,\s*(?=(?:de|het|een|maar|terwijl|en|ook|daarnaast|wel)\b)|\s(?:maar|terwijl|daarnaast)\s|\sen\s(?=(?:de|het|een)\b)/i;
+
+/** Noemt deze zin een bijzaak als hoofdprobleem (C14)? Per zinsnede, en niet ontkend. */
+export function bijzaakAlsHoofd(zin: string): boolean {
+  return zin.split(ZINSNEDE).some((deel) => {
+    const h = HOOFD.exec(deel);
+    const b = BIJZAAK.exec(deel);
+    return !!h && !!b && !isOntkend(deel.slice(0, h.index)) && !isOntkend(deel.slice(0, b.index));
+  });
+}
+
+// C12 woordkeus: "ombouw" over eigen wijzigingen met een datum of "recent".
+// Alleen zelfstandige naamwoorden: "de campagnes ombouwen naar Performance Max" (een werkwoord) blijft.
+const OMBOUW = /\b(?:ombouw|herbouw|herstructurering(en)?)\b/gi;
+const WIJZIGINGSCONTEXT = /\b\d{1,2}\s+(?:januari|februari|maart|april|mei|juni|juli|augustus|september|oktober|november|december)\b|\b(?:recente?|onlangs|doorgevoerde?|uitgevoerde?|eigen|lopende)\b|\b(?:begin|eind|half)\s+(?:januari|februari|maart|april|mei|juni|juli|augustus|september|oktober|november|december)\b/i;
+
+/** "de ombouw van 1 december" wordt "de wijziging van 1 december"; null als er niets te herstellen is. */
+export function herstelWoordkeus(zin: string): string | null {
+  OMBOUW.lastIndex = 0;
+  if (!WIJZIGINGSCONTEXT.test(zin) || !OMBOUW.test(zin)) return null;
+  OMBOUW.lastIndex = 0;
+  return zin.replace(OMBOUW, (woord, meervoud: string | undefined) => {
+    const nieuw = meervoud ? "wijzigingen" : "wijziging";
+    return woord[0] === woord[0].toUpperCase() ? nieuw[0].toUpperCase() + nieuw.slice(1) : nieuw;
+  });
+}
+
+// C8: een prestatieoordeel, de metriek erbij, en een lens breder dan een maand.
+const OORDEEL = /\bte\s+(?:hoog|laag|duur|weinig)\b|\b(?:slechte?|slechter|slechtst|zwakke?|zwakker|matige?|ondermaatse?|teleurstellende?)\b|\bpresteer\w*\s+(?:\w+\s+)?(?:goed|slecht|zwak|beter|slechter|onder|boven)\w*|\bpresteert\s+(?:\w+\s+)?(?:goed|slecht|zwak|beter|slechter)\w*|\bonderpresteer\w*|\bunderperform\w*|\boutperform\w*|\b(?:is|zijn|was|waren|blijft|blijven|bleef|draait|draaien|draaide)\s+(?:\w+\s+){0,3}(?:on)?(?:rendabel|winstgevend|verlie[sz]latend|verliesgevend)\b|\binefficiënt\w*|\b(?:veel\s+)?(?:duurder|goedkoper)\s+dan\b|\b(?:duurste|slechtste|zwakste|beste)\s+(?:campagne|presteerder|kanaal|type)\w*/i;
+const LENS_METRIEK: Array<[RegExp, Metriek]> = [
+  [/\bCPA\b|\bCPL\b|\bkosten\s+per\s+(?:conversie|lead|order|verkoop|aankoop)\b/i, "cpa"],
+  [/\bROAS\b|\brendement\b|\brendabel\w*|\bwinstgevend\w*|\bverlie[sz]latend\w*|\bverliesgevend\w*/i, "roas"],
+  [/\bconversieratio\b|\bconversiepercentage\b|\bCVR\b/i, "cvr"],
+  [/\bconversies\b/i, "conversies"],
+];
+const LENS = /\b(?:twee|drie|vier|vijf|zes|zeven|acht|negen|tien|elf|twaalf|dertien|veertien|\d{1,2})\s+maanden\b|\bjaar\s+op\s+jaar\b|\bYoY\b|\bvorig\s+jaar\b|\bvorige\s+jaar\b|\b(?:90|180|365)\s+dagen\b|\bhalf\s+jaar\b|\bkwartaal\b|\bsinds\s+(?:januari|februari|maart|april|mei|juni|juli|augustus|september|oktober|november|december|\d)|\bmediaan\b|\bspreiding\b|\bvan\s+de\s+12\b|\bplaats\s+\d+\s+van\s+\d+\b|\blangere?\s+periode\b|\bover\s+(?:het|een)\s+(?:hele\s+)?jaar\b|\bt\/m\b/i;
+export const LENS_KANTTEKENING = "(Dit oordeel rust op één maand; over een langere periode is het niet getoetst.)";
+// Bij een rode meting is ook een ROAS over twaalf maanden geen bewijs (A-01): geen getal erbij, wel de reden.
+// Open vraag aan de specialist (overzicht hoofdstuk 7, vraag 2): ROAS over een lange periode als richting?
+export const LENS_KANTTEKENING_METING = "(Dit oordeel rust op één maand, en de waardemeting is nu niet betrouwbaar: ook over een langere periode is de ROAS hier geen bewijs.)";
+
+/** Welke metriek een prestatieoordeel zonder bredere lens beoordeelt, of null (geen oordeel, of de lens staat er al). */
+export function oordeelZonderLens(zin: string): Metriek | null {
+  if (/\?/.test(zin) || !OORDEEL.test(zin) || LENS.test(zin)) return null;
+  return LENS_METRIEK.find(([re]) => re.test(zin))?.[1] ?? null;
+}
+
+/** De bredere lens voor een oordeel: de som over de langste periode op het blad (12 maanden eerst), anders jaar op jaar. */
+export function lensVoor(blad: FeitenBlad, metriek: Metriek, naam: string): string | null {
+  const niveau: BladFeit["niveau"] = naam === "account" ? "account" : "campagne";
+  const focus = blad.focusMaand;
+  const maanden = (p: string) => {
+    const m = /^(\d{4})-(\d{2})\.\.(\d{4})-(\d{2})$/.exec(p);
+    return m ? (Number(m[3]) - Number(m[1])) * 12 + Number(m[4]) - Number(m[2]) + 1 : 0;
+  };
+  const sommen = blad.feiten.filter((f) => f.niveau === niveau && f.naam === naam && f.metriek === metriek && f.relatie === "waarde" && f.status !== "afgekapt"
+    && (!f.basis || f.basis === "som van 12 maanden") && f.periode.endsWith(`..${focus}`) && maanden(f.periode) >= DREMPELS.lensMinMaanden)
+    .sort((a, b) => Number(maanden(b.periode) === 12) - Number(maanden(a.periode) === 12) || maanden(b.periode) - maanden(a.periode));
+  if (sommen[0]) return `Over ${periodeLabel(sommen[0].periode, focus)}: ${METRIEK_LABEL[metriek]} ${renderFeit(sommen[0], blad, "waarde")}.`;
+  const yoy = blad.feiten.find((f) => f.niveau === niveau && f.naam === naam && f.metriek === metriek && f.relatie === "yoy" && f.periode === focus && f.status !== "afgekapt");
+  return yoy ? `Jaar op jaar: ${METRIEK_LABEL[metriek]} ${renderFeit(yoy, blad, "waarde")}.` : null;
+}
+
+/** De campagne die een zin noemt (de langste naam die erin staat), anders de entiteit van de bevinding, anders het account. */
+function entiteitVan(zin: string, blad: FeitenBlad, entiteit?: string | null): string {
+  const laag = zin.toLowerCase();
+  const namen = [...new Set(blad.feiten.filter((f) => f.niveau === "campagne").map((f) => f.naam))];
+  const genoemd = namen.filter((n) => n.length >= 4 && laag.includes(n.toLowerCase())).sort((a, b) => b.length - a.length)[0];
+  if (genoemd) return genoemd;
+  return entiteit && namen.includes(entiteit) ? entiteit : "account";
+}
+
 export interface PoortOordeel {
   breukToegestaan: boolean;
   marktToegestaan: boolean;
+  /** C12: geen showroom bevestigd (verbod geen_showroom_aannemen op een diagnose). */
+  showroomVerboden?: boolean;
   /** De meting is rood (A-01): een meetbreuk mag dan als vraag of vermoeden. */
   metingRood?: boolean;
   /** De campagnes van een rode aanboddiagnose (S-02): een instorting van hun aanbod mag genoemd. */
@@ -66,6 +173,7 @@ export function poortOordeel(diagnoses: readonly Diagnose[] | undefined): PoortO
     marktToegestaan: marktBevestigd(lijst),
     metingRood: lijst.some((d) => d.detector === "meting" && d.uitkomst === "rood"),
     aanbodCampagnes: lijst.filter((d) => d.detector === "aanbod" && d.uitkomst === "rood").flatMap((d) => d.campagnes ?? []),
+    showroomVerboden: lijst.some((d) => d.gevolgen.verboden.includes("geen_showroom_aannemen")),
   };
 }
 
@@ -85,11 +193,22 @@ export function toetsZin(zin: string, oordeel: PoortOordeel): DiagnosePoortRegel
   if (!oordeel.breukToegestaan && breukClaims(zin).some((w) => !breukwoordGedragen(w, zin, oordeel))) return "breuk_zonder_detector";
   if (!oordeel.marktToegestaan && claimt(MARKT, zin)) return "markt_zonder_typeontleding";
   if (claimt(LEERFASE, zin)) return "leerfase_claim";
+  if (oordeel.showroomVerboden && claimt(SHOWROOM, zin) && !VERMOEDEN.test(zin) && !VOORWAARDELIJK.test(zin)) return "showroom_zonder_feit";
+  if (bijzaakAlsHoofd(zin)) return "bijzaak_als_hoofddiagnose";
   return null;
 }
 
-/** Een tekst zonder de zinnen die een regel breken. */
-export function filterTekst(tekst: string, oordeel: PoortOordeel, weg: DiagnosePoortRapport["weg"]): string {
+export interface HerstelOpties {
+  hersteld?: NonNullable<DiagnosePoortRapport["hersteld"]>;
+  /** C8: prestatieoordelen een bredere lens geven (verslag, conclusie, bevindingen; niet de acties). */
+  lens?: boolean;
+  blad?: FeitenBlad;
+  /** De entiteit van de bevinding, als de zin zelf geen campagne noemt. */
+  entiteit?: string | null;
+}
+
+/** Een tekst zonder de zinnen die een regel breken, met de herstellingen van C8 en C12. */
+export function filterTekst(tekst: string, oordeel: PoortOordeel, weg: DiagnosePoortRapport["weg"], opties: HerstelOpties = {}): string {
   if (!tekst) return tekst;
   let uit = "";
   let vorige = 0;
@@ -100,6 +219,25 @@ export function filterTekst(tekst: string, oordeel: PoortOordeel, weg: DiagnoseP
       weg.push({ regel, zin });
       uit += tekst.slice(vorige, a);
       vorige = b;
+      continue;
+    }
+    let nieuw = zin;
+    const woord = herstelWoordkeus(nieuw);
+    if (woord) {
+      opties.hersteld?.push({ regel: "woordkeus", zin, naar: woord });
+      nieuw = woord;
+    }
+    const metriek = opties.lens ? oordeelZonderLens(nieuw) : null;
+    if (metriek) {
+      const roasBijRodeMeting = metriek === "roas" && !!oordeel.metingRood;
+      const aanvulling = roasBijRodeMeting ? LENS_KANTTEKENING_METING
+        : (opties.blad ? lensVoor(opties.blad, metriek, entiteitVan(nieuw, opties.blad, opties.entiteit)) : null) ?? LENS_KANTTEKENING;
+      opties.hersteld?.push({ regel: "lens_breder_dan_maand", zin, naar: `${nieuw} ${aanvulling}` });
+      nieuw = `${nieuw} ${aanvulling}`;
+    }
+    if (nieuw !== zin) {
+      uit += tekst.slice(vorige, a) + nieuw;
+      vorige = b;
     }
   }
   uit += tekst.slice(vorige);
@@ -107,12 +245,18 @@ export function filterTekst(tekst: string, oordeel: PoortOordeel, weg: DiagnoseP
   return uit.replace(/[ \t]{2,}/g, " ").replace(/\n{3,}/g, "\n\n").trim();
 }
 
-/** De poort op een geparste stap: verslag, conclusie, logregels, oorzaken en acties. */
-export function pasDiagnosepoortToe(stap: ParsedStepOutput, diagnoses: readonly Diagnose[] | undefined): { stap: ParsedStepOutput; rapport: DiagnosePoortRapport } {
+/**
+ * De poort op een geparste stap: verslag, conclusie, logregels, oorzaken en acties. Met het blad krijgt
+ * een prestatieoordeel zonder bredere lens de som over de langste periode erbij (C8); zonder blad alleen
+ * de kanttekening.
+ */
+export function pasDiagnosepoortToe(stap: ParsedStepOutput, diagnoses: readonly Diagnose[] | undefined, blad?: FeitenBlad): { stap: ParsedStepOutput; rapport: DiagnosePoortRapport } {
   const oordeel = poortOordeel(diagnoses);
   const weg: DiagnosePoortRapport["weg"] = [];
-  const f = (t: string) => filterTekst(t, oordeel, weg);
-  const findings = (stap.findings ?? []).map((b) => (typeof b.cause === "string" && b.cause ? { ...b, cause: f(b.cause) || null } : b));
+  const hersteld: NonNullable<DiagnosePoortRapport["hersteld"]> = [];
+  const f = (t: string) => filterTekst(t, oordeel, weg, { hersteld });
+  const metLens = (t: string, entiteit?: string | null) => filterTekst(t, oordeel, weg, { hersteld, lens: true, blad, entiteit });
+  const findings = (stap.findings ?? []).map((b) => (typeof b.cause === "string" && b.cause ? { ...b, cause: metLens(b.cause, b.entity_name) || null } : b));
   const actions = (stap.actions ?? []).flatMap((a) => {
     const actie = f(a.actie);
     return actie ? [{ ...a, actie, verwachte_impact: f(a.verwachte_impact ?? "") }] : [];
@@ -120,14 +264,14 @@ export function pasDiagnosepoortToe(stap: ParsedStepOutput, diagnoses: readonly 
   return {
     stap: {
       ...stap,
-      narrative: f(stap.narrative ?? ""),
-      step_conclusion: f(stap.step_conclusion ?? ""),
+      narrative: metLens(stap.narrative ?? ""),
+      step_conclusion: metLens(stap.step_conclusion ?? ""),
       log_entries: (stap.log_entries ?? []).map(f).filter((l) => l.trim().length > 0),
       findings,
-      ...(stap.displayFindings ? { displayFindings: stap.displayFindings.map((b) => (typeof b.cause === "string" && b.cause ? { ...b, cause: f(b.cause) || null } : b)) } : {}),
+      ...(stap.displayFindings ? { displayFindings: stap.displayFindings.map((b) => (typeof b.cause === "string" && b.cause ? { ...b, cause: metLens(b.cause, b.entity_name) || null } : b)) } : {}),
       actions,
     },
-    rapport: { stap: stap.stepNumber, weg },
+    rapport: { stap: stap.stepNumber, weg, hersteld },
   };
 }
 

@@ -104,7 +104,8 @@ check("het rapport noemt elke weggevallen zin met zijn regel", uit.rapport.weg.l
 const breukAccount = (lfInvoer().account as Record<string, unknown>[]).map((r) => (String(r.month).startsWith("2026-11") ? { ...r, conversions: 20, conversions_value: 1000 } : r));
 const breukBlad = bouwFeitenblad({ ...lfInvoer(), account: breukAccount, campagnes: [] });
 const breukUit = stelDiagnoses(breukBlad, diagnoseContext());
-check("bevestigde breuk: 'acuut' blijft staan", pasDiagnosepoortToe({ ...stap, narrative: ACUUT, log_entries: [], findings: [], actions: [], step_conclusion: "" }, breukUit.diagnoses).stap.narrative === ACUUT);
+// "verlieslatend" is ook een prestatieoordeel: de zin blijft, met een bredere lens erachter (C8).
+check("bevestigde breuk: 'acuut' blijft staan", pasDiagnosepoortToe({ ...stap, narrative: ACUUT, log_entries: [], findings: [], actions: [], step_conclusion: "" }, breukUit.diagnoses).stap.narrative.startsWith(ACUUT));
 
 // K9 volgt de detector: binnen de spreiding houdt hij breuktaal tegen, met een bevestigde breuk niet.
 const reeks = analyseerMaandreeks(lfInvoer().account as unknown as MaandbronRij[], "2026-11");

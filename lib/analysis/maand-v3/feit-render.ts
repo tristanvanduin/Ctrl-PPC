@@ -53,7 +53,7 @@ const NIVEAU_LABEL: Record<Niveau, string> = {
   regio: "regio", dag: "dag", product: "product",
 };
 
-function periodeLabel(periode: string, focus: string): string {
+export function periodeLabel(periode: string, focus: string): string {
   const bereik = /^(\d{4}-\d{2})\.\.(\d{4}-\d{2})$/.exec(periode);
   if (bereik) {
     const maanden = (Number(bereik[2].slice(0, 4)) - Number(bereik[1].slice(0, 4))) * 12 + Number(bereik[2].slice(5)) - Number(bereik[1].slice(5)) + 1;

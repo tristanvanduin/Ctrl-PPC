@@ -73,4 +73,20 @@ export const DREMPELS = {
   verliesMinAandeelKosten: 10,
   verliesCpaFactor: 1.5,
   verliesRoasFactor: 0.5,
+
+  // P-01 voorwaarde 2, PMax als aanvulling (C15). Google noemt PMax niet in 6268637 (15 conversies voor
+  // Doel-CPA); 15 in de laatste afgesloten maand is de praktijkgrens uit de expertregels.
+  pmaxMinConversies: 15,
+  // P-01 voorwaarde 4: "Run your campaigns for at least 6 weeks" (13776350): geen eigen wijzigingen in
+  // de geladen geschiedenis (30 dagen plus de lopende maand) en niet in de piek.
+
+  // C9 "waarom deze structuur" (praktijk, gouden standaard LF: de vraag bij 15 actieve campagnes). Bij
+  // weinig campagnes is de opzet in één oogopslag te lezen. Open: C1 (fragmentatie over vijf maanden)
+  // vervangt deze telling door de structuurdiagnose; tot dan telt het aantal campagnes met kosten.
+  structuurvraagMinCampagnes: 8,
+
+  // C8 (R6, V-04): een lens breder dan een maand is een som over minstens zoveel maanden, of jaar op
+  // jaar. Drie maanden is de kortste som op het blad (2 en 3 maanden en de hele reeks); twee maanden
+  // is nog maand op maand met één maand erbij.
+  lensMinMaanden: 3,
 } as const;

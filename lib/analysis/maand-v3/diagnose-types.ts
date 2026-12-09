@@ -8,8 +8,11 @@
 // Dit is DetectionResult (lib/signals/types.ts) met twee toevoegingen: bewijs-ids in plaats van losse
 // waarden, en gevolgen (verboden, verplichtingen, vragen, kandidaat-acties).
 
+import type { ActieLaag } from "./actielagen";
+
 /** De detectoren; elk heeft een regel uit voorwerk/expertregels.md. */
-export type DetectorNaam = "accounttype" | "meting" | "breuk" | "seizoen" | "mix" | "aanbod" | "budget" | "wijzigingen" | "verlies";
+/** "structuur" (C1, fragmentatie over een lang venster) heeft nog geen detector; het format kent zijn plaats al (C14). */
+export type DetectorNaam = "accounttype" | "meting" | "breuk" | "seizoen" | "mix" | "aanbod" | "budget" | "wijzigingen" | "verlies" | "structuur" | "pmax";
 
 export type DiagnoseUitkomst = "groen" | "oranje" | "rood" | "niet_beoordeeld";
 
@@ -32,9 +35,23 @@ export type PoortRegelId =
   | "geen_leerfase_claims"              // A-09
   | "geen_budget_x_cpa_rekensom"        // A-13
   | "geen_opschalen_op_leadkolom"       // A-13/L-01
-  | "verliespost_bespreken";            // foutenlijst #40
+  | "verliespost_bespreken"             // foutenlijst #40
+  // Blok C (gouden standaard, lessen R5, R6, R20; overzicht hoofdstuk 4):
+  | "geen_showroom_aannemen"            // C12: geen showroom of fysieke winkel zonder feit (F1)
+  | "lens_breder_dan_maand"             // C8/R6: een prestatieoordeel ook over meer dan een maand
+  | "geen_bijzaak_als_hoofddiagnose"    // C14/R20: QS, optimalisatiescore, labels, uitsluitingen
+  | "geen_rsa_bulk_herschrijven"        // C10/R5: niet alle RSA's tegelijk herschrijven
+  | "geen_verwijderen_zonder_resultaat" // C10/R5: zoekwoorden zonder resultaat pauzeren, niet verwijderen
+  | "geen_producten_verwijderen"        // C10/R5: producten zonder verkoop pauzeren of in een eigen bucket
+  | "geen_samenvoegen_zonder_voorwaarde" // C10/R2: samenvoegen alleen met voorwaarde, na meting, feed en doelgroepen
+  | "geen_budget_weg_op_lage_roas";     // C10/A-01: niet bezuinigen op een lage ROAS terwijl de meting rood is
 
-/** Een actie die de code voorstelt; het model en het format kiezen eruit (ontwerp sectie 8). */
+/**
+ * Een actie die de code voorstelt; het model en het format kiezen eruit (ontwerp sectie 8). De laag
+ * (actielagen.ts, C2) bepaalt de volgorde van ingrijpen; de vier velden van C11 (gouden standaard,
+ * R4: "waarom is het zo, welke conflicten, wat levert het op, wat kost het als het mislukt") staan in
+ * de bijlage van het rapport, niet in de tabel op pagina 1.
+ */
 export interface KandidaatActie {
   /** De campagne, of "Conversiemeting (account)" en dergelijke: nooit "Account". */
   object: string;
@@ -45,8 +62,16 @@ export interface KandidaatActie {
   risico: string;
   /** Wanneer: een datum uit een P-feit of een voorwaarde ("na de piek", "na actie 1"). */
   wanneer: string;
-  /** 1 = eerst (meting), 2 = wat kosten maakt zonder te werken, 3 = de rest (ontwerp sectie 8). */
-  prioriteit: 1 | 2 | 3;
+  /** De laag van ingrijpen (C2): meting, feed, doelgroepen, structuur in die volgorde; hygiëne, bijsturing en evaluatie ernaast. */
+  laag: ActieLaag;
+  /** C11: waarom het NU zo is, als feit uit de data of als vraag aan de klant ("onbekend: ..."). */
+  waaromNuZo: string;
+  /** C11: wat ermee botst (een andere actie, een lopende wijziging, de leerfase). Leeg: geen bekend conflict. */
+  conflicten: string[];
+  /** C11: wat het oplevert als het lukt (in woorden, geen bedrag). */
+  bijSucces: string;
+  /** C11: wat het kost als het mislukt, en de weg terug. */
+  bijMislukking: string;
   bewijs: string[];
   /** Wie het doet; leeg is het bureau. */
   wie?: string;

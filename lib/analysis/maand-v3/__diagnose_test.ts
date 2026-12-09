@@ -58,7 +58,7 @@ check("zonder waarde per zoekwoordrij: geen leadoordeel, wel de vraag wat er in 
 const meting = van("meting")[0];
 check("meting rood: de waarde per conversie liep van ~8,5 tot ~1.255,9 (148x)", meting.uitkomst === "rood", meting.uitkomst);
 check("meting rood: geen ROAS-advies, eerste bevinding is de meting", meting.gevolgen.verboden.includes("geen_roas_advies") && meting.gevolgen.verplicht.includes("eerste_bevinding_is_meting"));
-check("meting rood: kandidaat meetaudit met prioriteit 1, op de meting (niet 'Account')", meting.gevolgen.kandidaatActies[0]?.prioriteit === 1 && /Conversiemeting/.test(meting.gevolgen.kandidaatActies[0]?.object ?? ""));
+check("meting rood: kandidaat meetaudit in de laag meting, op de meting (niet 'Account')", meting.gevolgen.kandidaatActies[0]?.laag === "meting" && /Conversiemeting/.test(meting.gevolgen.kandidaatActies[0]?.object ?? ""));
 check("meting rood in de piek: de wijziging na de piek (A-06: leerfase buiten de piek)", /na de piek/.test(meting.gevolgen.kandidaatActies[0]?.wanneer ?? ""), meting.gevolgen.kandidaatActies[0]?.wanneer);
 check("conversieacties onbekend: de vraag welke primair staan", meting.gevolgen.vragen.some((q) => /primair/.test(q)));
 // Tegenvoorbeeld: stabiele waarde per conversie, alleen orders.
