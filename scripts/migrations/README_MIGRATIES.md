@@ -120,6 +120,10 @@ registreert elke toegepaste migratie met checksum in schema_migrations.
   de nullable kolom `context` (jsonb) toe aan second_opinion_runs: venster, bronstatus en volledigheid van een run.
   Zonder 128 slaat de route de run op zonder context (tweede update), en mist alleen een later opnieuw gemaakte
   PDF de vensterregel. Draaien pas met akkoord van de eigenaar; terugdraaien staat in de kop.
+- 133 uitsluitingen_inventaris: NIET GEDRAAID (klaargezet 9 december 2026, blok C4 van de maandanalyse). Eén leesfunctie
+  (alleen service_role) die de uitsluitingen van de actieve campagnes telt: per niveau en matchtype, uniek, lijsten, dubbel
+  met een lijst en conflicten met eigen zoekwoorden (na te kijken). Zonder 133 telt de maandroute alleen per niveau en
+  matchtype, en zijn de rest onbekend. Volgorde met de deploy: geen. Draaien pas met akkoord van de eigenaar.
 
 ## De volgorde bij de O1-deploy
 

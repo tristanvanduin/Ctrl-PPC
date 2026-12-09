@@ -35,6 +35,10 @@
 //        rode meting alleen de structuur als tweede, NAAST_RODE_METING); een
 //        bijzaak (optimalisatiescore, QS, custom labels, uitsluitingen, ongebruikte producten) heeft
 //        geen detector in HOOFD_DETECTOREN en wordt dus nooit hoofddiagnose.
+//   C1   een rode structuurdiagnose (de tweede hoofddiagnose) krijgt haar bundel als actie, in de laag
+//        structuur, met "na actie N" en de voorwaarde uit de detector.
+//   C3   een afbouw van remarketing (pauzeren, afschalen) staat nooit alleen: de opbouw van de detector
+//        komt erbij, en een afbouw op dezelfde campagne telt niet als opbouw.
 //
 // Zuiver en zonder IO. Getest in lib/analysis/maand-v3/__format_test.ts en __blok_c_regels_test.ts.
 
@@ -211,7 +215,10 @@ export function kiesActies(opts: {
   const kandidaten = opts.diagnoses
     .flatMap((d) => d.gevolgen.kandidaatActies.map((k) => ({ d, k })))
     .sort((x, y) => Number(wachtOpVoorwaarde(x.k)) - Number(wachtOpVoorwaarde(y.k)) || LAAG_RANG[x.k.laag] - LAAG_RANG[y.k.laag]);
-  const gedekt = (k: KandidaatActie) => rijen.some((r) => gelijk(r.campagne, k.object) || (k.object.startsWith("Conversiemeting") && /conversiemeting/i.test(r.campagne)));
+  // Een opbouw in de laag doelgroepen (remarketing verbreden, C3) dekt alleen een rij in dezelfde laag:
+  // "Pauzeer Remarketing #2" op dezelfde campagne is afbouw, geen opbouw (T05).
+  const gedekt = (k: KandidaatActie) => rijen.some((r) => (gelijk(r.campagne, k.object) && (k.laag !== "doelgroepen" || r.laag === "doelgroepen"))
+    || (k.object.startsWith("Conversiemeting") && /conversiemeting/i.test(r.campagne)));
   const naarRij = (d: Diagnose, k: KandidaatActie): Actierij => ({
     campagne: k.object, ingreep: k.ingreep, waarom: d.label, verwachtEffect: k.verwachtEffect, risico: k.risico, wanneer: k.wanneer, wie: k.wie ?? WIE_BUREAU, bron: `diagnose ${d.id}`,
     laag: k.laag, waaromNuZo: k.waaromNuZo, conflicten: [...k.conflicten], bijSucces: k.bijSucces, bijMislukking: k.bijMislukking,
@@ -222,15 +229,28 @@ export function kiesActies(opts: {
     rijen.unshift(naarRij(d, k));
     lot.push(`${d.id} "${k.object}": toegevoegd bovenaan (laag meting)`);
   }
-  // Een verliespost die geen stap noemt (#40), daarna aanvullen tot het minimum.
+  // C3 (R13, T05): pauzeren of afschalen is nooit de enige remarketingactie. Staat er een afbouw van een
+  // remarketingcampagne in de tabel, dan komt de opbouw erbij, ook boven het minimum; de laag doelgroepen
+  // staat in de tabel vóór de bijsturing, dus valt bij meer dan vijf eerder een latere laag weg.
+  for (const { d, k } of kandidaten.filter((x) => x.d.detector === "remarketing" && x.k.laag === "doelgroepen")) {
+    if (gedekt(k)) continue;
+    const afbouw = rijen.some((r) => r.laag === "bijsturing" && (gelijk(r.campagne, k.object) || (d.campagnes ?? []).some((c) => gelijk(c, r.campagne)) || /\bremarketing\w*|\bretarget\w*/i.test(`${r.campagne} ${r.ingreep}`)));
+    if (!afbouw) continue;
+    rijen.push(naarRij(d, k));
+    lot.push(`${d.id} "${k.object}": toegevoegd, want afbouwen is niet de enige remarketingactie (C3)`);
+  }
+  // Een verliespost die geen stap noemt (#40), en de bundel van een rode structuurdiagnose (C1: de tweede
+  // hoofddiagnose krijgt zijn actie, in de laag structuur, met "na actie N"); daarna aanvullen tot het minimum.
   const onbesproken = new Set((opts.onbesprokenVerliesposten ?? []).map((n) => n.toLowerCase()));
   for (const { d, k } of kandidaten) {
     if (gedekt(k) || k.laag === "meting") continue;
-    const verplicht = d.detector === "verlies" && onbesproken.has(k.object.toLowerCase());
+    const verliespost = d.detector === "verlies" && onbesproken.has(k.object.toLowerCase());
+    const structuur = d.detector === "structuur" && d.uitkomst === "rood" && k === d.gevolgen.kandidaatActies[0];
+    const verplicht = verliespost || structuur;
     if (!verplicht && rijen.length >= MIN_ACTIES) continue;
     if (rijen.length >= MAX_ACTIES) { lot.push(`${d.id} "${k.object}": niet opgenomen, al ${MAX_ACTIES} acties`); continue; }
     rijen.push(naarRij(d, k));
-    lot.push(`${d.id} "${k.object}": toegevoegd${verplicht ? " (verliespost die geen stap noemt)" : " (aanvulling tot het minimum)"}`);
+    lot.push(`${d.id} "${k.object}": toegevoegd${verliespost ? " (verliespost die geen stap noemt)" : structuur ? " (de structuur is een hoofddiagnose)" : " (aanvulling tot het minimum)"}`);
   }
   // C2: in de volgorde van de lagen; wat na de vijfde valt, is de latere laag.
   const gesorteerd = sorteerOpLaag(rijen);
@@ -286,9 +306,10 @@ export function actiesUitgewerkt(rijen: readonly Actierij[], vragen: readonly st
 /**
  * De volgorde van "wat speelt" (expertregels G-05): eerst de meting, dan de structuur (C14), dan de
  * verliesposten, dan wat de beweging verklaart (mix, breuk of schommeling, aanbod, seizoen), dan
- * budget, wijzigingen en wat ontbreekt (PMax).
+ * budget, wijzigingen, de orderwaarde naast de CPA (C7), de opbouw van remarketing (C3), naam tegen
+ * inhoud (C13), wat ontbreekt (PMax) en als laatste de uitsluitingen (C4: opruimwerk, een bijzaak).
  */
-const VOLGORDE: Diagnose["detector"][] = ["meting", "structuur", "verlies", "mix", "breuk", "aanbod", "seizoen", "budget", "wijzigingen", "pmax"];
+const VOLGORDE: Diagnose["detector"][] = ["meting", "structuur", "verlies", "mix", "breuk", "aanbod", "seizoen", "budget", "wijzigingen", "orderwaarde", "remarketing", "overlap", "pmax", "uitsluitingen"];
 
 /**
  * C14: welke detectoren een hoofddiagnose mogen geven, in volgorde (de meting eerst, dan de
@@ -367,6 +388,8 @@ const NIET_DOEN: Partial<Record<PoortRegelId, string>> = {
   geen_rsa_bulk_herschrijven: "Niet alle advertenties (RSA's) tegelijk herschrijven: per advertentiegroep, de zwakste eerst, zodat het effect te meten is.",
   geen_verwijderen_zonder_resultaat: "Zoekwoorden zonder resultaat niet in bulk verwijderen: pauzeren, dan blijft hun historie en kunnen ze terug (A-10).",
   geen_producten_verwijderen: "Producten zonder verkoop niet verwijderen of uitsluiten: pauzeren, of in een eigen groep (bucket) met een laag bod.",
+  // C13 (B-05): overlap is een observatie met een vraag.
+  geen_kannibalisatiebedrag: "Geen bedrag aan \"kannibalisatie\" tussen campagnes hangen: dezelfde zoekterm in twee campagnes is een observatie met een vraag, geen verlies dat de data laat zien (B-05).",
 };
 
 /**

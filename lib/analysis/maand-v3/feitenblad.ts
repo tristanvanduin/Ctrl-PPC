@@ -73,6 +73,7 @@ import { median } from "@/lib/util/stats";
 import type { AdGroupSummary } from "@/lib/analysis/aggregate-adgroups";
 import type { CampagneStrategie } from "@/lib/analysis/actiepoort";
 import type { MaandreeksAnalyse, ReeksMetriek } from "@/lib/analysis/maandreeks";
+import type { UitsluitingenInventaris } from "@/lib/analysis/uitsluitingen-telling";
 import { DIAGNOSE_BASES, diagnoseFeitenUit } from "./diagnose-feiten";
 import type { Diagnose, Wijzigingsfeit } from "./diagnose-types";
 
@@ -152,6 +153,12 @@ export interface FeitenBlad {
    */
   ingevuld: Map<string, string>;
   /**
+   * Het campagnetype per campagne (SEARCH, SHOPPING, ...) uit de campagnerijen of de metadata, voor de
+   * detectoren van blok C-b (overlap alleen tussen Search-campagnes, bundels alleen binnen één type).
+   * Weggelaten: onbekend.
+   */
+  campagneTypes?: ReadonlyMap<string, string>;
+  /**
    * De diagnoses van de detectoren (diagnose.ts, blok B2), gekoppeld na het bouwen van het blad
    * (koppelDiagnoses). {D3} wordt ingevuld met hun label; hun bewijs-ids staan op het blad.
    */
@@ -181,7 +188,7 @@ export const METRIEK_LABEL: Record<Metriek, string> = {
   kosten: "kosten", conversies: "conversies", waarde: "conversiewaarde", klikken: "klikken", vertoningen: "vertoningen",
   cpa: "CPA", cpc: "CPC", cpm: "CPM", ctr: "CTR", cvr: "conversieratio (conversies/klikken)", roas: "ROAS",
   aov: "waarde per conversie", is: "vertoningsaandeel (IS)", is_budget: "IS verloren door budget", is_rang: "IS verloren door rang",
-  benutting: "budgetbenutting", budget: "dagbudget",
+  benutting: "budgetbenutting", budget: "dagbudget", telling: "aantal",
 };
 
 type Rij = Record<string, unknown>;
@@ -223,6 +230,11 @@ export interface FeitenInvoer {
   biedstrategieen?: readonly CampagneStrategie[];
   /** De maandreeks (lib/analysis/maandreeks.ts): de spreiding over de twaalf maanden VÓÓR de focusmaand. */
   maandreeks?: Pick<MaandreeksAnalyse, "spreiding"> | null;
+  /**
+   * De telling van de uitsluitingen in de actieve campagnes (lib/analysis/uitsluitingen-telling.ts, blok
+   * C4). Null of weggelaten: niet geteld, en de inventaris is onbekend.
+   */
+  uitsluitingen?: UitsluitingenInventaris | null;
 }
 
 const n = (v: unknown): number => {
@@ -533,7 +545,7 @@ const VOORVOEGSEL: Record<Niveau, string> = {
   advertentie: "AD", apparaat: "S", netwerk: "N", doelgroep: "DG", land: "LD", regio: "RG", dag: "DAG", product: "PR",
 };
 const NIVEAU_VOLGORDE: Niveau[] = ["account", "campagnetype", "campagne", "advertentiegroep", "zoekwoordtype", "zoekterm", "advertentie", "product", "apparaat", "netwerk", "doelgroep", "land", "regio", "dag"];
-const METRIEK_VOLGORDE: Metriek[] = ["kosten", "conversies", "waarde", "klikken", "vertoningen", "cpa", "roas", "aov", "cvr", "ctr", "cpc", "cpm", "is", "is_budget", "is_rang", "benutting", "budget"];
+const METRIEK_VOLGORDE: Metriek[] = ["kosten", "conversies", "waarde", "klikken", "vertoningen", "cpa", "roas", "aov", "cvr", "ctr", "cpc", "cpm", "is", "is_budget", "is_rang", "benutting", "budget", "telling"];
 const RELATIE_VOLGORDE: Relatie[] = ["waarde", "mom", "yoy", "vs_gemiddelde", "aandeel", "verschil", "doel"];
 
 /** Het voorvoegsel van een id ("C" voor "C17"); null als het geen feit-id is. */
@@ -623,8 +635,12 @@ export function bouwFeitenblad(invoer: FeitenInvoer): FeitenBlad {
     ...advertentiegroepAggregatieFeiten(invoer.advertentiegroepAggregatie ?? [], focus),
     ...biedstrategieFeiten(invoer.biedstrategieen ?? [], focus),
     ...(invoer.maandreeks ? maandreeksFeiten(invoer.maandreeks, focus) : []),
-    // Het bewijs van de diagnoselaag (blok B2): leads en orders, mix per type, geschikte vertoningen, meerkosten.
-    ...diagnoseFeitenUit({ focusMaand: focus, zoekwoorden: invoer.zoekwoorden, impressieAandeel: invoer.impressieAandeel, rijen }),
+    // Het bewijs van de diagnoselaag (blok B2): leads en orders, mix per type, geschikte vertoningen, meerkosten;
+    // blok C-b: structuurvenster, doelgroepaandelen, overlap, orderwaarde, uitsluitingen.
+    ...diagnoseFeitenUit({
+      focusMaand: focus, zoekwoorden: invoer.zoekwoorden, impressieAandeel: invoer.impressieAandeel, rijen,
+      doelgroepen: invoer.doelgroepen, zoektermen: invoer.zoektermen, uitsluitingen: invoer.uitsluitingen,
+    }),
   ];
   const register = bouwFeitenregister({
     focusMaand: focus,
@@ -715,6 +731,7 @@ export function bouwFeitenblad(invoer: FeitenInvoer): FeitenBlad {
     inconsistenties,
     afgekapt,
     ingevuld: new Map(),
+    campagneTypes: new Map(rijen.filter((r) => r.niveau === "campagne" && r.type).map((r) => [r.naam, r.type as string] as const)),
   };
 }
 

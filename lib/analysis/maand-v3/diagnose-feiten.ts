@@ -20,6 +20,7 @@
 
 import { maandPlus, type Feit, type SegmentRij } from "@/lib/eval/cijfercontrole";
 import { median } from "@/lib/util/stats";
+import { losPerMatch, lijstKoppelingen, UITSLUITING_MATCHTYPES, type UitsluitingenInventaris } from "@/lib/analysis/uitsluitingen-telling";
 import { DREMPELS } from "./drempels";
 
 export const BASIS_LEADRIJEN = "van de conversies, in zoekwoordrijen met een lage of geen waarde per conversie (leads)";
@@ -31,11 +32,31 @@ export const BASIS_MIX_MOM = "van de verandering van het account maand op maand"
 export const BASIS_GESCHIKT = "geschikte vertoningen: vertoningen gedeeld door het vertoningsaandeel";
 export const BASIS_GESCHIKT_VERSCHIL = "geschikte vertoningen tegen de mediaan van de drie maanden ervoor";
 export const BASIS_MEERKOSTEN = "meerkosten: kosten min conversies maal de account-CPA";
+// Blok C-b (detectoren-blok-c.ts):
+export const BASIS_STRUCTUUR = "conversies over het structuurvenster (de laatste vijf volle maanden)";
+export const BASIS_DOELGROEP_AANDEEL = "van de doelgroepkosten van de campagne";
+export const BASIS_OVERLAP = "van de zoektermkosten in Search, op termen die in meer dan één Search-campagne staan";
+export const BASIS_OVERLAP_TERMEN = "zoektermen in meer dan één Search-campagne";
+export const BASIS_ORDERWAARDE = "geschatte orderwaarde: de mediaan van de waarde per conversie in de orderrijen";
+export const BASIS_CPA_ORDERWAARDE = "kosten per conversie als deel van de geschatte orderwaarde";
+export const BASIS_UITSL_LOS = "losse uitsluitingen (campagne en advertentiegroep) in de actieve campagnes, stand van de laatste sync";
+/** Per matchtype een eigen basis: de feiten staan op accountniveau en verschillen alleen daarin. */
+export const basisUitslLosMatch = (matchtype: string): string => `losse uitsluitingen in de actieve campagnes, matchtype ${matchtype.toLowerCase()}`;
+export const BASIS_UITSL_LOS_AANDEEL = "van de uitsluitingen in de actieve campagnes, los (niet in een gedeelde lijst)";
+export const BASIS_UITSL_KOPPELINGEN = "uitsluitingen in gedeelde lijsten, geteld per gekoppelde actieve campagne";
+export const BASIS_UITSL_UNIEK_LOS = "unieke losse uitsluitingen (tekst en matchtype) in de actieve campagnes";
+export const BASIS_UITSL_UNIEK_LIJST = "unieke uitsluitingen in de gedeelde lijsten aan de actieve campagnes";
+export const BASIS_UITSL_LIJSTEN = "gedeelde uitsluitingslijsten aan de actieve campagnes";
+export const BASIS_UITSL_DUBBEL = "losse uitsluitingen die ook in een lijst aan dezelfde campagne staan";
+export const BASIS_UITSL_CONFLICT = "uitsluitingen met de tekst van een eigen zoekwoord in dezelfde campagne (na te kijken)";
 
 /** Alle bases van dit bestand: feit-render schrijft ze als label, feitenblad nummert ze achteraan. */
 export const DIAGNOSE_BASES: ReadonlySet<string> = new Set([
   BASIS_LEADRIJEN, BASIS_ORDERRIJEN, BASIS_VASTE_WAARDE, BASIS_VASTE_WAARDE_AANDEEL, BASIS_MIX_YOY, BASIS_MIX_MOM,
   BASIS_GESCHIKT, BASIS_GESCHIKT_VERSCHIL, BASIS_MEERKOSTEN,
+  BASIS_STRUCTUUR, BASIS_DOELGROEP_AANDEEL, BASIS_OVERLAP, BASIS_OVERLAP_TERMEN, BASIS_ORDERWAARDE, BASIS_CPA_ORDERWAARDE,
+  BASIS_UITSL_LOS, ...UITSLUITING_MATCHTYPES.map(basisUitslLosMatch), BASIS_UITSL_LOS_AANDEEL, BASIS_UITSL_KOPPELINGEN, BASIS_UITSL_UNIEK_LOS,
+  BASIS_UITSL_UNIEK_LIJST, BASIS_UITSL_LIJSTEN, BASIS_UITSL_DUBBEL, BASIS_UITSL_CONFLICT,
 ]);
 
 type Rij = Record<string, unknown>;
@@ -51,6 +72,12 @@ export interface DiagnoseFeitInvoer {
   impressieAandeel?: readonly Rij[];
   /** De segmentrijen van het blad (campagnes met hun type, het account). */
   rijen: readonly SegmentRij[];
+  /** ads_audience_performance_monthly (C3). */
+  doelgroepen?: readonly Rij[];
+  /** ads_search_terms_monthly (C13). */
+  zoektermen?: readonly Rij[];
+  /** De telling van de uitsluitingen in de actieve campagnes (C4); null of weggelaten: niet geteld. */
+  uitsluitingen?: UitsluitingenInventaris | null;
 }
 
 // ── A-03: leads en orders in de zoekwoordrijen ─────────────────────────────
@@ -181,13 +208,168 @@ function meerkosten(rijen: readonly SegmentRij[], focus: string): Feit[] {
   return uit;
 }
 
+// ── C1: conversies per campagne over het structuurvenster ──────────────────
+
+/** Het structuurvenster: de laatste DREMPELS.structuurVensterMaanden volle maanden t/m de focusmaand. */
+export const structuurVenster = (focus: string): string => `${maandPlus(focus, -(DREMPELS.structuurVensterMaanden - 1))}..${focus}`;
+
+/**
+ * Per campagne de conversies over het venster, alleen als het account in elke maand van het venster
+ * cijfers heeft en de campagne er de hele tijd in zat (kosten in de eerste maand en in de focusmaand):
+ * een campagne die pas in oktober begon, heeft geen vijf maanden data, en dat is geen versnippering.
+ */
+function structuurFeiten(rijen: readonly SegmentRij[], focus: string): Feit[] {
+  const van = maandPlus(focus, -(DREMPELS.structuurVensterMaanden - 1));
+  const inVenster = (p: string) => p >= van && p <= focus;
+  const accountMaanden = new Set(rijen.filter((r) => r.niveau === "account" && inVenster(r.periode) && (r.kosten > 0 || r.vertoningen > 0)).map((r) => r.periode));
+  if (accountMaanden.size < DREMPELS.structuurVensterMaanden) return [];
+  const per = new Map<string, { conversies: number; begin: boolean; nu: boolean }>();
+  for (const r of rijen) {
+    if (r.niveau !== "campagne" || !inVenster(r.periode)) continue;
+    const t = per.get(r.naam) ?? { conversies: 0, begin: false, nu: false };
+    t.conversies += r.conversies;
+    if (r.periode === van && r.kosten > 0) t.begin = true;
+    if (r.periode === focus && r.kosten > 0) t.nu = true;
+    per.set(r.naam, t);
+  }
+  const periode = structuurVenster(focus);
+  return [...per.entries()].filter(([, t]) => t.begin && t.nu).map(([naam, t]): Feit => ({
+    niveau: "campagne", naam, periode, soort: "aantal", metriek: "conversies", relatie: "waarde", waarde: t.conversies, basis: BASIS_STRUCTUUR,
+  }));
+}
+
+// ── C3: doelgroepkosten per campagne ────────────────────────────────────────
+
+/**
+ * Per campagne het aandeel van elke doelgroep in de doelgroepkosten van de focusmaand. De noemer telt
+ * ook de rijen zonder doelgroepnaam: wat niet te herleiden is, maakt een brede lijst niet groter (in
+ * oktober stond bij het account van de gouden standaard het grootste deel op een rij zonder naam).
+ */
+function doelgroepAandelen(rijen: readonly Rij[], focus: string): Feit[] {
+  const per = new Map<string, { totaal: number; lijsten: Map<string, number> }>();
+  for (const r of rijen) {
+    const campagne = s(r.campaign_name);
+    if (!campagne || maandVan(r.month) !== focus) continue;
+    const t = per.get(campagne) ?? { totaal: 0, lijsten: new Map() };
+    const kosten = n(r.cost);
+    t.totaal += kosten;
+    const lijst = s(r.audience_name);
+    if (lijst) t.lijsten.set(lijst, (t.lijsten.get(lijst) ?? 0) + kosten);
+    per.set(campagne, t);
+  }
+  const uit: Feit[] = [];
+  for (const [campagne, t] of per) {
+    if (!(t.totaal > 0)) continue;
+    for (const [lijst, kosten] of t.lijsten) {
+      uit.push({ niveau: "doelgroep", naam: lijst, campagne, periode: focus, soort: "percentage", metriek: "kosten", relatie: "aandeel", waarde: (kosten / t.totaal) * 100, basis: BASIS_DOELGROEP_AANDEEL });
+    }
+  }
+  return uit;
+}
+
+// ── C13: zoektermen in meer dan één Search-campagne ─────────────────────────
+
+/** Per zoekterm (kleine letters) de Search-campagnes met kosten op die term in de focusmaand. */
+export function zoektermenPerCampagne(rijen: readonly Rij[], focus: string, search: ReadonlySet<string>): Map<string, Map<string, number>> {
+  const per = new Map<string, Map<string, number>>();
+  for (const r of rijen) {
+    const term = s(r.search_term).toLowerCase();
+    const campagne = s(r.campaign_name);
+    if (!term || !search.has(campagne) || maandVan(r.month) !== focus) continue;
+    const m = per.get(term) ?? new Map<string, number>();
+    m.set(campagne, (m.get(campagne) ?? 0) + n(r.cost));
+    per.set(term, m);
+  }
+  return per;
+}
+
+/** Een term "staat in" een campagne als hij er kosten maakte: een vertoning zonder klik dingt niet naar budget. */
+export const campagnesMetKosten = (m: ReadonlyMap<string, number>): string[] => [...m.entries()].filter(([, k]) => k > 0).map(([c]) => c);
+
+function overlapFeiten(rijen: readonly Rij[], focus: string, search: ReadonlySet<string>): Feit[] {
+  if (search.size < 2) return [];
+  const per = zoektermenPerCampagne(rijen, focus, search);
+  let totaal = 0, overlap = 0, termen = 0;
+  for (const m of per.values()) {
+    const kosten = [...m.values()].reduce((a, b) => a + b, 0);
+    totaal += kosten;
+    if (campagnesMetKosten(m).length >= 2) { overlap += kosten; termen += 1; }
+  }
+  if (!(totaal > 0)) return [];
+  const basis = { niveau: "account" as const, naam: "account", periode: focus, relatie: "waarde" as const };
+  return [
+    { ...basis, soort: "percentage", metriek: "kosten", relatie: "aandeel", waarde: (overlap / totaal) * 100, basis: BASIS_OVERLAP },
+    { ...basis, soort: "aantal", metriek: "telling", waarde: termen, basis: BASIS_OVERLAP_TERMEN },
+  ];
+}
+
+// ── C7: geschatte orderwaarde en de CPA ertegen ─────────────────────────────
+
+/**
+ * De mediaan van de waarde per conversie in de orderrijen (zoekwoordrijen met meer dan
+ * orderMinWaardePerConversie per conversie) over de geladen maanden t/m de focusmaand (hooguit twaalf),
+ * met minstens orderwaardeMinRijen rijen. Geschat, niet gemeten: de rij kan meer dan één order bevatten,
+ * en een lead met een hoge vaste waarde telt mee. De CPA ertegen is die van de twaalf maanden als die er
+ * alle twaalf zijn (dezelfde som als het blad), anders die van de focusmaand.
+ */
+function orderwaardeFeiten(zoekwoorden: readonly Rij[], rijen: readonly SegmentRij[], focus: string): Feit[] {
+  const ondergrens = maandPlus(focus, -11);
+  const geladen = zoekwoorden.filter((r) => { const m = maandVan(r.month); return /^\d{4}-\d{2}$/.test(m) && m >= ondergrens && m <= focus; });
+  const orders = geladen
+    .filter((r) => n(r.conversions) > 0 && opt(r.conversions_value) !== null && n(r.conversions_value) / n(r.conversions) > DREMPELS.orderMinWaardePerConversie)
+    .map((r) => n(r.conversions_value) / n(r.conversions));
+  if (orders.length < DREMPELS.orderwaardeMinRijen) return [];
+  const aov = median(orders);
+  if (aov === null || !(aov > 0)) return [];
+  const van = geladen.map((r) => maandVan(r.month)).sort()[0] ?? focus;
+  const periode = van === focus ? focus : `${van}..${focus}`;
+  const uit: Feit[] = [{ niveau: "account", naam: "account", periode, soort: "bedrag", metriek: "aov", relatie: "waarde", waarde: aov, basis: BASIS_ORDERWAARDE }];
+  const account = rijen.filter((r) => r.niveau === "account" && r.periode >= ondergrens && r.periode <= focus);
+  const twaalf = new Set(account.map((r) => r.periode)).size === 12;
+  const deel = twaalf ? account : account.filter((r) => r.periode === focus);
+  const kosten = deel.reduce((a, r) => a + r.kosten, 0);
+  const conversies = deel.reduce((a, r) => a + r.conversies, 0);
+  if (kosten > 0 && conversies > 0) {
+    uit.push({ niveau: "account", naam: "account", periode: twaalf ? `${ondergrens}..${focus}` : focus, soort: "percentage", metriek: "cpa", relatie: "aandeel", waarde: (kosten / conversies / aov) * 100, basis: BASIS_CPA_ORDERWAARDE });
+  }
+  return uit;
+}
+
+// ── C4: de uitsluitingen ─────────────────────────────────────────────────────
+
+function uitsluitingFeiten(inv: UitsluitingenInventaris | null | undefined, focus: string): Feit[] {
+  if (!inv) return [];
+  const basis = { niveau: "account" as const, naam: "account", periode: focus, relatie: "waarde" as const, soort: "aantal" as const, metriek: "telling" as const };
+  const los = losPerMatch(inv);
+  const koppelingen = lijstKoppelingen(inv);
+  const uit: Feit[] = [
+    { ...basis, waarde: los.totaal, basis: BASIS_UITSL_LOS },
+    ...UITSLUITING_MATCHTYPES.map((m): Feit => ({ ...basis, waarde: los[m], basis: basisUitslLosMatch(m) })),
+    { ...basis, waarde: koppelingen, basis: BASIS_UITSL_KOPPELINGEN },
+  ];
+  const aandeel = pct(los.totaal, los.totaal + koppelingen);
+  if (aandeel !== null) uit.push({ ...basis, soort: "percentage", metriek: "telling", relatie: "aandeel", waarde: aandeel, basis: BASIS_UITSL_LOS_AANDEEL });
+  const optioneel: Array<[number | null, string]> = [
+    [inv.uniekLos, BASIS_UITSL_UNIEK_LOS], [inv.uniekInLijsten, BASIS_UITSL_UNIEK_LIJST], [inv.lijsten, BASIS_UITSL_LIJSTEN],
+    [inv.losOokInLijst, BASIS_UITSL_DUBBEL], [inv.conflictenNaTeKijken, BASIS_UITSL_CONFLICT],
+  ];
+  for (const [w, b] of optioneel) if (w !== null) uit.push({ ...basis, waarde: w, basis: b });
+  return uit;
+}
+
 /** De afgeleide feiten van de diagnoselaag; een bron die ontbreekt, geeft geen feiten. */
 export function diagnoseFeitenUit(invoer: DiagnoseFeitInvoer): Feit[] {
+  const campagnesVanType = (re: RegExp) => new Set(invoer.rijen.filter((r) => r.niveau === "campagne" && re.test(r.type ?? "")).map((r) => r.naam));
   return [
     ...leadsEnOrders(invoer.zoekwoorden ?? [], invoer.focusMaand),
     ...mixFeiten(invoer.rijen, invoer.focusMaand),
-    ...geschikteVertoningen(invoer.impressieAandeel ?? [], invoer.focusMaand,
-      new Set(invoer.rijen.filter((r) => r.niveau === "campagne" && /SHOPPING|PERFORMANCE_MAX/.test(r.type ?? "")).map((r) => r.naam))),
+    ...geschikteVertoningen(invoer.impressieAandeel ?? [], invoer.focusMaand, campagnesVanType(/SHOPPING|PERFORMANCE_MAX/)),
     ...meerkosten(invoer.rijen, invoer.focusMaand),
+    // Blok C-b.
+    ...structuurFeiten(invoer.rijen, invoer.focusMaand),
+    ...doelgroepAandelen(invoer.doelgroepen ?? [], invoer.focusMaand),
+    ...overlapFeiten(invoer.zoektermen ?? [], invoer.focusMaand, campagnesVanType(/^SEARCH$/)),
+    ...orderwaardeFeiten(invoer.zoekwoorden ?? [], invoer.rijen, invoer.focusMaand),
+    ...uitsluitingFeiten(invoer.uitsluitingen, invoer.focusMaand),
   ];
 }

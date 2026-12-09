@@ -25,6 +25,8 @@
 //   pmax         P-01, C15   geen Performance Max in een retailaccount: een aanvulling, met de
 //                            voorwaarden die nog open staan ("zodra de meting groen is"), niet "nu"
 //                            en niet "nooit"
+//   blok C-b (detectoren-blok-c.ts): structuur (C1, B-06 over vijf maanden), overlap (C13, naam tegen
+//   inhoud), remarketing (C3, opbouw), uitsluitingen (C4, inventaris) en orderwaarde (C7, de CPA ertegen)
 //
 // Daarnaast (blok C, gouden standaard): elke kandidaat-actie heeft een laag van ingrijpen (C2,
 // actielagen.ts) en de vier velden van C11; vasteKlantvragen geeft de vragen die het blad niet
@@ -49,6 +51,8 @@ import {
 import { DREMPELS } from "./drempels";
 import type { Diagnose, DiagnoseUitkomst, KandidaatActie, Wijzigingsfeit } from "./diagnose-types";
 import { renderFeit } from "./feit-render";
+import type { CampagneStrategie } from "@/lib/analysis/actiepoort";
+import { diagnoseOrderwaarde, diagnoseOverlap, diagnoseRemarketing, diagnoseStructuur, diagnoseUitsluitingen } from "./detectoren-blok-c";
 
 type Rij = Record<string, unknown>;
 type Concept = Omit<Diagnose, "id">;
@@ -90,6 +94,12 @@ export interface DiagnoseContext {
   campagnesNaFocus?: readonly string[] | null;
   /** Bedrijfsgegevens van de klant (C9, C12); weggelaten: alles onbekend. */
   bedrijf?: Bedrijfsgegevens;
+  /**
+   * De biedstrategie per campagne (lib/analysis/actiepoort.ts, campagneStrategieen uit
+   * ads_campaign_metadata): de bundels van de structuurdiagnose (C1) zijn campagnes met hetzelfde type
+   * en dezelfde strategie. Weggelaten of null: niet geladen, dan geen bundels.
+   */
+  strategieen?: readonly CampagneStrategie[] | null;
 }
 
 export interface DiagnoseUitslag {
@@ -918,6 +928,11 @@ export function stelDiagnoses(blad: FeitenBlad, ctx: DiagnoseContext): DiagnoseU
     metingRood, aanbodRood: aanbod.some((d) => d.uitkomst === "rood"), wijzigingenRecent: wijzigingenConcept.uitkomst === "oranje",
     piek: seizoen.concept.uitkomst === "oranje", wanneer: seizoen.naPiek ? wanneer : "na de evaluatie van de andere acties",
   });
+  // Blok C-b (detectoren-blok-c.ts): achteraan, zodat de ids van de bestaande diagnoses niet verschuiven.
+  const piek = seizoen.concept.uitkomst === "oranje";
+  const overlap = diagnoseOverlap(blad, { wanneer });
+  const remarketing = diagnoseRemarketing(blad, { strategieen: ctx.strategieen, metingRood, wanneer });
+  const orderwaarde = diagnoseOrderwaarde(blad, at.type);
   const concepten: Concept[] = [
     at.concept,
     meting,
@@ -929,6 +944,11 @@ export function stelDiagnoses(blad: FeitenBlad, ctx: DiagnoseContext): DiagnoseU
     wijzigingenConcept,
     ...diagnoseVerlies(blad, metingRood, leads, "deze maand"),
     ...(pmax ? [pmax] : []),
+    diagnoseStructuur(blad, { strategieen: ctx.strategieen, metingRood, piek }),
+    ...(overlap ? [overlap] : []),
+    ...(remarketing ? [remarketing] : []),
+    diagnoseUitsluitingen(blad, { wanneer }),
+    ...(orderwaarde ? [orderwaarde] : []),
   ];
   // GO7: geen doel is geen "op schema".
   if (!ctx.doelenIngesteld) {

@@ -69,7 +69,11 @@ export type GetalSoort = "bedrag" | "percentage" | "aantal" | "ratio";
 export type Metriek =
   | "kosten" | "conversies" | "waarde" | "klikken" | "vertoningen"
   | "cpa" | "cpc" | "cpm" | "ctr" | "cvr" | "roas" | "aov"
-  | "is" | "is_budget" | "is_rang" | "benutting" | "budget";
+  | "is" | "is_budget" | "is_rang" | "benutting" | "budget"
+  // Een telling die geen advertentiemetriek is (uitsluitingen, zoektermen in meer dan één campagne): wat
+  // er geteld wordt, staat in de basis van het feit (maand-v3/diagnose-feiten.ts). Geen woord in de tekst
+  // wijst naar deze metriek; zo'n getal komt alleen door als de code het zelf invulde ({A12}).
+  | "telling";
 
 /**
  * Wat voor getal het is. `waarde`: de metriek zelf. `mom`/`yoy`: relatieve verandering tegen de

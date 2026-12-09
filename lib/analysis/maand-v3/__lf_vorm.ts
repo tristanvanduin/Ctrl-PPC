@@ -146,3 +146,109 @@ export const diagnoseContext = (over: Partial<DiagnoseContext> = {}): DiagnoseCo
   vandaag: "2026-12-09",
   ...over,
 });
+
+// ── De vorm voor blok C-b (structuur, overlap, remarketing, uitsluitingen, orderwaarde) ────────────
+//
+// Zes volle maanden (juni t/m november 2026) per campagne, in de verhoudingen van het account van de
+// gouden standaard, geanonimiseerd: merken Kappa, Lambda en Mu. Conversies over juli t/m november zoals
+// de specialist ze telde (27,2, 20,8, 11,4, 11,2, 9,5 en 8,0 onder de dertig), drie catch-campagnes van
+// een paar cent, een Demand Gen-remarketingcampagne die vrijwel alles op "All visitors" zet, TOF en BOF
+// van hetzelfde merk die dezelfde zoektermen krijgen (rond 6% van de Search-zoektermkosten), leads van
+// 20 naast orders van rond 5k, en de uitsluitingen van de hertelling (~76k los, de lijsten apart).
+
+export const KAPPA_TOF = "Search Kappa [TOF Exact Match] Top Locations";
+export const KAPPA_BOF = "Search Kappa [BOF Style Exact Match] Top Locations";
+export const LAMBDA_TOF = "Search Lambda [TOF Exact Match]";
+export const LAMBDA_BOF = "Search Lambda [BOF Exact Match] Style Names";
+export const MU_TOF = "Search Mu [TOF] Combined";
+export const MU_BOF = "Search Mu [BOF] High Conv.";
+export const SHOP_KAPPA = "Shopping | Kappa";
+export const SHOP_LAMBDA = "Shopping | Lambda";
+export const SHOP_MU = "Shopping | Mu";
+export const REMARKETING = "Remarketing Nu";
+export const CATCHES = ["Shopping | Kappa | Catch non-brand", "Shopping | Lambda | Catch non-brand", "Shopping | Mu | Catch non-brand"];
+
+/** Naam, type, biedstrategie, conversies over juli t/m november, kosten per maand (en in november, als die afwijkt). */
+export const BLOK_C_CAMPAGNES: ReadonlyArray<{ naam: string; type: string; strategie: string; conv5: number; kosten: number; kostenNov?: number }> = [
+  { naam: KAPPA_TOF, type: "SEARCH", strategie: "MANUAL_CPC", conv5: 27.2, kosten: 7410 },
+  { naam: KAPPA_BOF, type: "SEARCH", strategie: "MANUAL_CPC", conv5: 20.8, kosten: 5407 },
+  { naam: LAMBDA_TOF, type: "SEARCH", strategie: "MAXIMIZE_CONVERSIONS", conv5: 46.2, kosten: 2173 },
+  { naam: LAMBDA_BOF, type: "SEARCH", strategie: "MAXIMIZE_CONVERSIONS", conv5: 11.4, kosten: 1002 },
+  { naam: MU_TOF, type: "SEARCH", strategie: "MANUAL_CPC", conv5: 71.9, kosten: 4741 },
+  { naam: MU_BOF, type: "SEARCH", strategie: "TARGET_CPA", conv5: 37.5, kosten: 2636 },
+  { naam: SHOP_KAPPA, type: "SHOPPING", strategie: "TARGET_SPEND", conv5: 86.9, kosten: 3024 },
+  // Teruggeschroefd in november: over het venster telt hij wel (C1 telt het deel van de kosten over vijf maanden).
+  { naam: SHOP_LAMBDA, type: "SHOPPING", strategie: "TARGET_SPEND", conv5: 8.0, kosten: 1300, kostenNov: 197 },
+  { naam: SHOP_MU, type: "SHOPPING", strategie: "MANUAL_CPC", conv5: 11.2, kosten: 1560 },
+  { naam: REMARKETING, type: "DEMAND_GEN", strategie: "MAXIMIZE_CONVERSIONS", conv5: 9.5, kosten: 608 },
+  ...CATCHES.map((naam, i) => ({ naam, type: "SHOPPING", strategie: "MANUAL_CPC", conv5: i === 2 ? 1 : 0, kosten: 0.3 })),
+];
+
+/** De waarde per conversie per maand: grillig (A-01 rood), zoals de reeks van juni tot november. */
+const BLOK_C_AOV: Record<string, number> = { "2026-06": 10, "2026-07": 760, "2026-08": 570, "2026-09": 440, "2026-10": 1250, "2026-11": 50 };
+export const BLOK_C_MAANDEN = Object.keys(BLOK_C_AOV);
+
+/** ads_campaign_metadata van de vorm (alle campagnes actief). */
+export const blokCMeta = (): R[] => BLOK_C_CAMPAGNES.map((c) => ({ campaign_name: c.naam, campaign_type: c.type, bidding_strategy: c.strategie, bidding_strategy_target: 0, budget_amount: 100, serving_status: "SERVING" }));
+
+const rond2 = (x: number) => Math.round(x * 100) / 100;
+
+export function lfBlokCInvoer(over: Partial<FeitenInvoer> = {}, opts: { conversieFactor?: number; campagnes?: typeof BLOK_C_CAMPAGNES } = {}): FeitenInvoer {
+  const factor = opts.conversieFactor ?? 1;
+  const lijst = opts.campagnes ?? BLOK_C_CAMPAGNES;
+  const campagnes: R[] = [];
+  for (const maand of BLOK_C_MAANDEN) {
+    for (const k of lijst) {
+      const conv = rond2((k.conv5 / 5) * factor);
+      const kosten = maand === "2026-11" && k.kostenNov !== undefined ? k.kostenNov : k.kosten;
+      campagnes.push(c(k.naam, k.type, maand, kosten, conv, rond2(conv * BLOK_C_AOV[maand]), Math.round(kosten / 3), Math.round(kosten * 20)));
+    }
+  }
+  // Het account is de som van de campagnes (R14).
+  const account: R[] = BLOK_C_MAANDEN.map((maand) => {
+    const rijen = campagnes.filter((r) => String(r.month).startsWith(maand));
+    const som = (k: string) => rond2(rijen.reduce((a, r) => a + Number(r[k]), 0));
+    return { month: `${maand}-01`, cost: som("cost"), conversions: som("conversions"), conversions_value: som("conversions_value"), clicks: som("clicks"), impressions: som("impressions") };
+  });
+  const term = (search_term: string, campaign_name: string, cost: number, conversions = 0) =>
+    ({ month: "2026-11-01", search_term, campaign_name, cost, conversions, clicks: 5, impressions: 50 });
+  const doelgroep = (audience_name: string, cost: number) =>
+    ({ month: "2026-11-01", campaign_name: REMARKETING, ad_group_name: "Website Visitors", audience_name, cost, conversions: 0, clicks: 10, impressions: 1000 });
+  const kw = (month: string, keyword_text: string, conversions: number, conversions_value: number) =>
+    ({ month: `${month}-01`, match_type: "EXACT", keyword_text, cost: 1000, conversions, conversions_value, clicks: 100, impressions: 1000 });
+  return {
+    focusMaand: "2026-11",
+    valuta: "USD",
+    account,
+    campagnes,
+    zoektermen: [
+      // TOF en BOF van hetzelfde merk krijgen dezelfde termen (naam tegen inhoud, C13).
+      term("kappa houston", KAPPA_TOF, 120), term("kappa houston", KAPPA_BOF, 80),
+      term("kappa sofa", KAPPA_TOF, 60), term("kappa sofa", KAPPA_BOF, 30),
+      term("lambda recliners", LAMBDA_TOF, 25), term("lambda recliners", LAMBDA_BOF, 15),
+      // De rest staat in één campagne.
+      term("sectional couch", KAPPA_TOF, 2600), term("sofa set deal", KAPPA_BOF, 1500),
+      term("power recliner", LAMBDA_TOF, 700), term("recliner chair", MU_TOF, 1200), term("modern sofa", MU_BOF, 900),
+      // Shopping telt niet mee voor de overlap tussen Search-campagnes.
+      term("kappa sofa", SHOP_KAPPA, 300), term("kappa sofa", SHOP_LAMBDA, 40),
+    ],
+    doelgroepen: [
+      doelgroep("All visitors (AdWords)", 600),
+      doelgroep("Kappa product viewers 30d", 8),
+      doelgroep("Sofa and sectional viewers 30d not purchased", 0),
+      doelgroep("Mu product viewers 30d", 0),
+    ],
+    zoekwoorden: [
+      // Leads van 20 en orders van rond 5k (A-03, C7).
+      kw("2026-11", "kappa sofa", 30, 600), kw("2026-10", "kappa chair", 20, 400), kw("2026-09", "lambda chair", 25, 500),
+      kw("2026-11", "kappa sectional", 1, 5200), kw("2026-10", "kappa recliner", 1, 4800), kw("2026-09", "mu sofa", 2, 10000),
+      kw("2026-11", "lambda sectional", 1, 1350), kw("2026-10", "mu sectional", 1, 9300), kw("2026-09", "kappa set", 1, 6100),
+    ],
+    uitsluitingen: {
+      campagnes: BLOK_C_CAMPAGNES.length,
+      rijen: { campaign: { EXACT: 25229, PHRASE: 2904, BROAD: 372 }, ad_group: { EXACT: 22878, PHRASE: 24583, BROAD: 230 }, shared_set: { EXACT: 68214, PHRASE: 2283, BROAD: 78 } },
+      uniekLos: 28164, uniekInLijsten: 30238, lijsten: 16, losOokInLijst: 14545, conflictenNaTeKijken: 8, bron: "functie",
+    },
+    ...over,
+  };
+}

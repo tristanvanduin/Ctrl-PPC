@@ -76,6 +76,7 @@ import { opsomming } from "../util/tekst";
 import { metValutateken } from "@/lib/format/bedrag";
 import { leesKlantValuta } from "@/lib/tenancy/klant-valuta";
 import { alleRijen } from "@/lib/analysis/db-veilig";
+import { telUitsluitingen } from "@/lib/analysis/uitsluitingen-telling";
 
 /**
  * Een bedrag in de valuta van het account, afgerond op hele eenheden: "US$1041", met EUR "€1041"
@@ -434,30 +435,25 @@ type ContextBasis = Pick<AccountContext, "clientId" | "conversionActions" | "kpi
 
 /**
  * Tellingen van ads_negative_keywords: per niveau en per actieve Search- en Shopping-campagne.
- * Tellen, niet lezen: Meubelvoorbeeld.com heeft er 392.396.
+ * Tellen, niet lezen: Meubelvoorbeeld.com heeft er 392.396. De telling zelf is gedeeld met de
+ * maandanalyse (lib/analysis/uitsluitingen-telling.ts, blok C4).
  */
 async function laadUitsluitingen(
   supabase: SupabaseClient,
   clientId: string,
   campagnes: readonly string[],
 ): Promise<{ uitsluitingen: Uitsluitingen | null; fout: string | null }> {
-  const tel = (niveau: string | null, campagne: string | null) => {
-    let q = supabase.from("ads_negative_keywords").select("client_id", { count: "exact", head: true }).eq("client_id", clientId);
-    if (niveau) q = q.eq("level", niveau);
-    if (campagne) q = q.eq("campaign_name", campagne);
-    return q as unknown as Promise<{ count: number | null; error: { message: string } | null }>;
-  };
   const niveaus = ["shared_set", "campaign", "ad_group"];
   const [perNiveauRes, perCampagneRes] = await Promise.all([
-    Promise.all(niveaus.map((n) => tel(n, null))),
-    Promise.all(campagnes.map((c) => tel(null, c))),
+    Promise.all(niveaus.map((niveau) => telUitsluitingen(supabase, clientId, { niveau }))),
+    Promise.all(campagnes.map((campagne) => telUitsluitingen(supabase, clientId, { campagne }))),
   ]);
-  const fout = [...perNiveauRes, ...perCampagneRes].find((r) => r.error)?.error?.message ?? null;
+  const fout = [...perNiveauRes, ...perCampagneRes].find((r) => r.fout !== null)?.fout ?? null;
   if (fout) return { uitsluitingen: null, fout: korteFout(fout) };
   return {
     uitsluitingen: {
-      perNiveau: Object.fromEntries(niveaus.map((n, i) => [n, perNiveauRes[i].count ?? 0])),
-      perCampagne: Object.fromEntries(campagnes.map((c, i) => [c, perCampagneRes[i].count ?? 0])),
+      perNiveau: Object.fromEntries(niveaus.map((n, i) => [n, perNiveauRes[i].aantal ?? 0])),
+      perCampagne: Object.fromEntries(campagnes.map((c, i) => [c, perCampagneRes[i].aantal ?? 0])),
     },
     fout: null,
   };

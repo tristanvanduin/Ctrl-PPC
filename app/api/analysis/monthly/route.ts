@@ -150,6 +150,7 @@ import { callLogMark, logCacheSummary } from "@/lib/analysis/openrouter-client";
 import { googleToegangVoorKlant } from "@/lib/tenancy/credentials";
 import { triggerCrossChannelSynthesisIfReady } from "@/lib/analysis/auto-cross-channel-trigger";
 import { triggerPortfolioSynthesisIfReady } from "@/lib/analysis/auto-portfolio-synthesis-trigger";
+import { laadUitsluitingenInventaris } from "@/lib/analysis/uitsluitingen-telling";
 
 // Zonder dit valt de route terug op Vercel's platformdefault (veel korter dan wat deze route
 // nodig heeft) en breekt Vercel de functie halverwege af met een platte foutpagina in plaats van
@@ -2464,6 +2465,14 @@ Verwacht deze maand: ${targetResult.monthlyExpected[lastCompleteMonth - 1]?.conv
       .gt("cost", 0)
       .limit(1000);
     const strategieTabel = biedstrategieTabel(strategieen, analysisMonth, valuta);
+    // Blok C4: de inventaris van de uitsluitingen in de actieve campagnes, geteld in de database (geen
+    // rijen: het account van de gouden standaard heeft er 392k). Met de functie van migratie 133 ook
+    // uniek, lijsten, dubbel en conflicten; zonder (of in een terugtest: daar gooit elke rpc) alleen de
+    // tellingen per niveau en matchtype. Mislukt het, dan is de inventaris onbekend, geen fout van de run.
+    const uitsluitingenRes = await laadUitsluitingenInventaris(supabase, clientId, strategieen.filter((c) => c.actief).map((c) => c.naam), {
+      functie: !actieveTerugtest(), zoekwoordenVanaf: monthsAgo(3),
+    }).catch((e: unknown) => ({ inventaris: null, fout: e instanceof Error ? e.message : String(e) }));
+    if (uitsluitingenRes.fout && !uitsluitingenRes.inventaris) logger.warn("[monthly] uitsluitingen niet geteld; de inventaris is onbekend", { clientId, fout: uitsluitingenRes.fout });
 
     // Het feitenblad (blok B1, lib/analysis/maand-v3/): elk getal dat de analyse mag noemen, door code
     // uitgerekend uit dezelfde rijen die de stappen krijgen, met een id. De stappen krijgen hun deel in
@@ -2505,6 +2514,7 @@ Verwacht deze maand: ${targetResult.monthlyExpected[lastCompleteMonth - 1]?.conv
       advertentiegroepAggregatie: aggregateAdGroups(adgroupData as never[], []).ad_group_details,
       biedstrategieen: strategieen,
       maandreeks,
+      uitsluitingen: uitsluitingenRes.inventaris,
     });
     // Invarianten (review R14): klopt het blad niet met zichzelf, dan geen enkele modelaanroep. Een
     // afgekapte campagnetabel of een rekenfout ging anders als "0 foute getallen" door elke poort.
@@ -2544,6 +2554,8 @@ Verwacht deze maand: ${targetResult.monthlyExpected[lastCompleteMonth - 1]?.conv
       ],
       vandaag: analyseNu().toISOString().slice(0, 10),
       campagnesNaFocus: lopendeMaandRes.error ? null : ((lopendeMaandRes.data ?? []) as Record<string, unknown>[]).map((r) => String(r.campaign_name ?? "")),
+      // C1: bundels zijn campagnes met hetzelfde type en dezelfde biedstrategie.
+      strategieen: campaignMetaData.length > 0 ? strategieen : null,
     });
     koppelDiagnoses(feitenblad, diagnoseUitslag);
     const diagnoses = diagnoseUitslag.diagnoses;

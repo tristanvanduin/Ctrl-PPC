@@ -23,8 +23,11 @@
 //                               ongebruikte producten, de uitsluitingen) als hoofdprobleem of belangrijkste
 //                               oorzaak. "Hecht ik niet veel waarde aan" (de specialist, v14): ze horen in
 //                               het oordeel per onderdeel, niet bovenaan.
+//   kannibalisatiebedrag        C13 (B-05: "Niet: kannibalisatie kost X"): een bedrag of percentage aan
+//                               kannibalisatie tussen campagnes, als de overlapdetector draaide. Overlap is
+//                               een observatie met een vraag; wat het kost, laat de data niet zien.
 //
-// Twee regels HERSTELLEN in plaats van weg te halen (de zin blijft, met een aanpassing):
+// Drie regels HERSTELLEN in plaats van weg te halen (de zin blijft, met een aanpassing):
 //   woordkeus                   C12 (F9): "ombouw", "herbouw" of "herstructurering" over eigen wijzigingen
 //                               met een datum of "recent" wordt "wijziging"; de specialist noemde de
 //                               wijzigingen van 1 december "geen grote herbouw".
@@ -33,6 +36,10 @@
 //                               ("op 1 maand kan het vertekenen"). De code zet de som over de langste
 //                               periode van het blad erachter (of jaar op jaar), en anders de kanttekening
 //                               dat het oordeel op één maand rust. Maand op maand mag blijven staan.
+//   cpa_naast_orderwaarde       C7 (R7, v2: "een CPA van 300 is acceptabel bij een AOV van 5k"): een oordeel
+//                               "te hoog", "te duur" over de CPA zonder de orderwaarde erbij, als de
+//                               orderwaardedetector een schatting heeft. De code zet de geschatte
+//                               orderwaarde erachter, en bij leads in de kolom dat het per order te lezen is.
 //
 // Per ZIN, zoals de cijferpoort: de zin valt weg, de rest blijft. Een ontkende claim ("geen acute
 // breuk", "niet de markt") telt niet. Geen modelaanroep.
@@ -50,10 +57,11 @@ import type { Diagnose } from "./diagnose-types";
 import { DREMPELS } from "./drempels";
 import { periodeLabel, renderFeit } from "./feit-render";
 import { METRIEK_LABEL, type BladFeit, type FeitenBlad } from "./feitenblad";
+import { BASIS_ORDERWAARDE } from "./diagnose-feiten";
 import type { Metriek } from "@/lib/eval/cijfercontrole";
 
-export type DiagnosePoortRegel = "breuk_zonder_detector" | "markt_zonder_typeontleding" | "leerfase_claim" | "showroom_zonder_feit" | "bijzaak_als_hoofddiagnose";
-export type DiagnoseHerstelRegel = "woordkeus" | "lens_breder_dan_maand";
+export type DiagnosePoortRegel = "breuk_zonder_detector" | "markt_zonder_typeontleding" | "leerfase_claim" | "showroom_zonder_feit" | "bijzaak_als_hoofddiagnose" | "kannibalisatiebedrag";
+export type DiagnoseHerstelRegel = "woordkeus" | "lens_breder_dan_maand" | "cpa_naast_orderwaarde";
 
 export interface DiagnosePoortRapport {
   stap: number;
@@ -193,6 +201,12 @@ export interface PoortOordeel {
   aanbodCampagnes?: readonly string[];
   /** L-01: de ROAS is geen rendement (verbod geen_roas_als_rendement): geen ROAS-getal als lens. */
   roasGeenRendement?: boolean;
+  /** C13: de overlapdetector draaide (verbod geen_kannibalisatiebedrag). */
+  kannibalisatieVerboden?: boolean;
+  /** C7: er is een geschatte orderwaarde (verplicht cpa_naast_orderwaarde). */
+  orderwaarde?: boolean;
+  /** A-03: de kolom Conversies telt ook leads (verplicht zeg_kosten_per_lead). */
+  leadsInKolom?: boolean;
 }
 
 export function poortOordeel(diagnoses: readonly Diagnose[] | undefined): PoortOordeel {
@@ -204,7 +218,43 @@ export function poortOordeel(diagnoses: readonly Diagnose[] | undefined): PoortO
     aanbodCampagnes: lijst.filter((d) => d.detector === "aanbod" && d.uitkomst === "rood").flatMap((d) => d.campagnes ?? []),
     showroomVerboden: lijst.some((d) => d.gevolgen.verboden.includes("geen_showroom_aannemen")),
     roasGeenRendement: lijst.some((d) => d.gevolgen.verboden.includes("geen_roas_als_rendement")),
+    kannibalisatieVerboden: lijst.some((d) => d.gevolgen.verboden.includes("geen_kannibalisatiebedrag")),
+    orderwaarde: lijst.some((d) => d.gevolgen.verplicht.includes("cpa_naast_orderwaarde") && d.uitkomst !== "niet_beoordeeld"),
+    leadsInKolom: lijst.some((d) => d.detector === "accounttype" && d.gevolgen.verplicht.includes("zeg_kosten_per_lead")),
   };
+}
+
+// C13 (B-05): "kannibalisatie kost X". Een bedrag, percentage of verlies bij kannibalisatie, niet ontkend.
+const KANNIBALISATIE = /\bkannibali[sz]\w*|\bcannibali[sz]\w*/i;
+const KOST_OF_BEDRAG = /[€$£]\s?\d|\d[\d.,]*\s?(?:%|(?:euro|dollar|USD|EUR)\b)|\bkost(?:te|en|t)?\b|\bverlies\w*|\bverlor\w*|\bverspil\w*|\blekt?\b/i;
+
+/** Hangt deze zin een bedrag of verlies aan kannibalisatie (C13)? Per zinsnede, en niet ontkend. */
+export function kannibalisatieBedrag(zin: string): boolean {
+  return zin.split(ZINSNEDE).some((deel) => {
+    const k = KANNIBALISATIE.exec(deel);
+    return !!k && !isOntkend(deel.slice(0, k.index)) && KOST_OF_BEDRAG.test(deel) && !VERMOEDEN.test(deel);
+  });
+}
+
+// C7 (R7): een oordeel over de CPA zonder de orderwaarde.
+const CPA_WOORD = /\bCPA\b|\bkosten\s+per\s+(?:conversie|order|verkoop|aankoop)\b/i;
+const MET_ORDERWAARDE = /\borderwaarde\b|\bAOV\b|\bper\s+order\b|\bgemiddelde\s+order\w*/i;
+export const ORDERWAARDE_KANTTEKENING_ZONDER_FEIT = "(Lees dit naast de orderwaarde: zonder orderwaarde en marge is \"te hoog\" niet te zeggen.)";
+
+/** Is dit een oordeel ("te hoog", "te duur", "slecht") over de CPA dat de orderwaarde niet noemt? */
+export function cpaOordeelZonderOrderwaarde(zin: string): boolean {
+  if (/^\s*[|#]/.test(zin) || /\?/.test(zin) || MET_ORDERWAARDE.test(zin) || !CPA_WOORD.test(zin)) return false;
+  const m = OORDEEL.exec(zin);
+  return !!m && !isOntkend(zin.slice(0, m.index), { zonder: false }) && !/\b(?:niet|geen|nooit)\b/i.test(m[0]);
+}
+
+/** De kanttekening met de geschatte orderwaarde van het blad (C7). */
+export function orderwaardeAanvulling(blad: FeitenBlad | undefined, oordeel: PoortOordeel): string {
+  const aov = blad?.feiten.find((f) => f.niveau === "account" && f.basis === BASIS_ORDERWAARDE) ?? null;
+  if (!aov || !blad) return ORDERWAARDE_KANTTEKENING_ZONDER_FEIT;
+  return oordeel.leadsInKolom
+    ? `(Lees dit naast de geschatte orderwaarde van ${renderFeit(aov, blad, "waarde")}, en alleen per order: de kolom Conversies telt ook leads.)`
+    : `(Lees dit naast de geschatte orderwaarde van ${renderFeit(aov, blad, "waarde")}: zonder de marge is "te hoog" niet te zeggen.)`;
 }
 
 /** Draagt een detector dit breukwoord in deze zin, ook zonder bevestigde accountbreuk? */
@@ -225,6 +275,7 @@ export function toetsZin(zin: string, oordeel: PoortOordeel): DiagnosePoortRegel
   if (claimt(LEERFASE, zin)) return "leerfase_claim";
   if (oordeel.showroomVerboden && claimt(SHOWROOM, zin) && !VERMOEDEN.test(zin) && !VOORWAARDELIJK.test(zin)) return "showroom_zonder_feit";
   if (bijzaakAlsHoofd(zin)) return "bijzaak_als_hoofddiagnose";
+  if (oordeel.kannibalisatieVerboden && kannibalisatieBedrag(zin)) return "kannibalisatiebedrag";
   return null;
 }
 
@@ -274,6 +325,15 @@ export function filterTekst(tekst: string, oordeel: PoortOordeel, weg: DiagnoseP
       if (!aangevuld.has(aanvulling)) {
         aangevuld.add(aanvulling);
         opties.hersteld?.push({ regel: "lens_breder_dan_maand", zin, naar: `${nieuw} ${aanvulling}` });
+        nieuw = `${nieuw} ${aanvulling}`;
+      }
+    }
+    // C7: een CPA-oordeel naast de geschatte orderwaarde, als die er is.
+    if (opties.lens && oordeel.orderwaarde && cpaOordeelZonderOrderwaarde(zin)) {
+      const aanvulling = orderwaardeAanvulling(opties.blad, oordeel);
+      if (!aangevuld.has(aanvulling)) {
+        aangevuld.add(aanvulling);
+        opties.hersteld?.push({ regel: "cpa_naast_orderwaarde", zin, naar: `${nieuw} ${aanvulling}` });
         nieuw = `${nieuw} ${aanvulling}`;
       }
     }

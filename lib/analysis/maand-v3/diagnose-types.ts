@@ -11,8 +11,13 @@
 import type { ActieLaag } from "./actielagen";
 
 /** De detectoren; elk heeft een regel uit voorwerk/expertregels.md. */
-/** "structuur" (C1, fragmentatie over een lang venster) heeft nog geen detector; het format kent zijn plaats al (C14). */
-export type DetectorNaam = "accounttype" | "meting" | "breuk" | "seizoen" | "mix" | "aanbod" | "budget" | "wijzigingen" | "verlies" | "structuur" | "pmax";
+/**
+ * Blok C-b (detectoren-blok-c.ts): "structuur" (C1, versnippering over een lang venster), "overlap"
+ * (C13, naam tegen inhoud), "remarketing" (C3, opbouw), "uitsluitingen" (C4, inventaris; een bijzaak,
+ * nooit hoofddiagnose) en "orderwaarde" (C7, de CPA naast de geschatte orderwaarde).
+ */
+export type DetectorNaam = "accounttype" | "meting" | "breuk" | "seizoen" | "mix" | "aanbod" | "budget" | "wijzigingen" | "verlies" | "structuur" | "pmax"
+  | "overlap" | "remarketing" | "uitsluitingen" | "orderwaarde";
 
 export type DiagnoseUitkomst = "groen" | "oranje" | "rood" | "niet_beoordeeld";
 
@@ -44,7 +49,11 @@ export type PoortRegelId =
   | "geen_verwijderen_zonder_resultaat" // C10/R5: zoekwoorden zonder resultaat pauzeren, niet verwijderen
   | "geen_producten_verwijderen"        // C10/R5: producten zonder verkoop pauzeren of in een eigen bucket
   | "geen_samenvoegen_zonder_voorwaarde" // C10/R2: samenvoegen alleen met voorwaarde, na meting, feed en doelgroepen
-  | "geen_budget_weg_op_lage_roas";     // C10/A-01: niet bezuinigen op een lage ROAS terwijl de meting rood is
+  | "geen_budget_weg_op_lage_roas"      // C10/A-01: niet bezuinigen op een lage ROAS terwijl de meting rood is
+  // Blok C-b (detectoren op data die er al is):
+  | "geen_kannibalisatiebedrag"         // C13/B-05: overlap is een observatie met een vraag, geen "kannibalisatie kost X"
+  | "cpa_naast_orderwaarde"             // C7/R7: een CPA-oordeel noemt de orderwaarde, en alleen per order
+  | "remarketing_niet_alleen_afbouwen"; // C3/R13: pauzeren of afschalen is nooit de enige remarketingactie
 
 /**
  * Een actie die de code voorstelt; het model en het format kiezen eruit (ontwerp sectie 8). De laag
