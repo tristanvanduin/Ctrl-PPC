@@ -86,6 +86,7 @@ import type { SopChannel } from "@/lib/analysis/sop-channel-config";
 import { scoorTegenScenarios, kanalenVanSopType, cadansVanSopType, type EvaluatieUitslag } from "./demo-scenarios";
 import { filterFixturesForReplay, runPaarsgewijs, type EvalFixtureRecord, type JudgeCallFn } from "./replay-core";
 import { isToetsKlantId } from "@/lib/demo/projectie-opruimen";
+import { isEindtoetsKlantId } from "@/lib/eval/echte-testset";
 import type { PaarOordeel } from "./judge-contract";
 import { isVolledigVastgelegd, type Controle, type VastgelegdeAanroep } from "./vastlegging";
 
@@ -123,6 +124,11 @@ export function kiesFixtures(rijen: Array<{ fixture_set: string; step: number; p
     // hij er toch is, speelt de proefbank hem niet af. Zie lib/eval/toetsset-google-week-data.ts.
     if (isToetsKlantId(set.split(":")[0]) || rows.some((r) => isToetsKlantId(String((r.payload as { clientId?: unknown } | null)?.clientId ?? "")))) {
       afgewezen.push(`${set}: een account van de toetsset; die dient nooit om prompts of modellen af te stemmen.`);
+      continue;
+    }
+    // Idem voor de eindtoets van de echte testset (lib/eval/echte-testset.ts).
+    if (isEindtoetsKlantId(set.split(":")[0]) || rows.some((r) => isEindtoetsKlantId(String((r.payload as { clientId?: unknown } | null)?.clientId ?? "")))) {
+      afgewezen.push(`${set}: een account van de eindtoets; die dient nooit om prompts of modellen af te stemmen.`);
       continue;
     }
     const { fixtures: speelbaar, duplicateSteps } = filterFixturesForReplay(rows);

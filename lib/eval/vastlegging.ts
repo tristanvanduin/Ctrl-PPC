@@ -38,6 +38,7 @@ import type { Finding } from "@/lib/schema/analysis-schema";
 import type { WeekFeitenSet } from "@/lib/analysis/advies-cijferpoort";
 import { isDemoClientId } from "@/lib/demo/demo-mode";
 import { isDemoKlantId, isToetsKlantId } from "@/lib/demo/projectie-opruimen";
+import { isEindtoetsKlantId } from "@/lib/eval/echte-testset";
 
 export const FIXTURE_VERSIE = 2 as const;
 
@@ -112,9 +113,11 @@ export interface Vastlegging {
  * modellen. De toetsset meet de weekanalyse op cases die daar nooit aan hebben meegewerkt; een
  * vastgelegde toets-run zou dat ongedaan maken (lib/eval/toetsset-google-week-data.ts). Vandaag sluit
  * de "demo-"-eis hem al uit; de expliciete weigering houdt dat zo als die eis ooit verruimd wordt.
+ * Hetzelfde geldt voor de eindtoets van de echte testset (lib/eval/echte-testset.ts): ook als vastleggen
+ * ooit voor echte ontwikkelaccounts opengaat, blijft een eindtoets-account erbuiten.
  */
 export function magVastleggen(clientId: string): boolean {
-  if (isToetsKlantId(clientId)) return false;
+  if (isToetsKlantId(clientId) || isEindtoetsKlantId(clientId)) return false;
   return isDemoClientId(clientId) || isDemoKlantId(clientId);
 }
 
