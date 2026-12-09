@@ -35,8 +35,9 @@
 import type { CampagneStrategie, Strategiesoort } from "@/lib/analysis/actiepoort";
 import { themaWoorden } from "@/lib/second-opinion/zoektermen";
 import { opsomming } from "@/lib/util/tekst";
+import { maandPlus } from "@/lib/eval/cijfercontrole";
 import {
-  BASIS_CPA_ORDERWAARDE, BASIS_DOELGROEP_AANDEEL, BASIS_ORDERWAARDE, BASIS_OVERLAP, BASIS_OVERLAP_TERMEN, BASIS_STRUCTUUR,
+  BASIS_CPA_ORDERWAARDE, BASIS_DOELGROEP_AANDEEL, BASIS_ORDERWAARDE, BASIS_ORDERWAARDE_ONDERGRENS, BASIS_OVERLAP, BASIS_OVERLAP_TERMEN, BASIS_STRUCTUUR,
   BASIS_UITSL_CONFLICT, BASIS_UITSL_DUBBEL, BASIS_UITSL_KOPPELINGEN, BASIS_UITSL_LIJSTEN, BASIS_UITSL_LOS, BASIS_UITSL_LOS_AANDEEL,
   BASIS_UITSL_UNIEK_LIJST, basisUitslLosMatch, structuurVenster,
 } from "./diagnose-feiten";
@@ -69,6 +70,8 @@ const STRATEGIE_NAAM: Partial<Record<Strategiesoort, string>> = {
   handmatig: "handmatige CPC", max_klikken: "Max. klikken", max_conversies: "Max. conversies", max_conversiewaarde: "Max. conversiewaarde",
   doel_cpa: "Doel-CPA", doel_roas: "Doel-ROAS", doel_vertoningsaandeel: "Doel-vertoningsaandeel",
 };
+/** Types zonder zoekwoorden: het thema is de productfeed of de doelgroep, niet de naam (Shopping van twee merken, T03). */
+const THEMA_IS_TYPE: ReadonlySet<string> = new Set(["SHOPPING"]);
 const TYPE_NAAM: Record<string, string> = { SEARCH: "Search", SHOPPING: "Shopping", DEMAND_GEN: "Demand Gen", DISPLAY: "Display", VIDEO: "Video" };
 
 export interface StructuurOpties {
@@ -81,16 +84,25 @@ interface StructuurLid { naam: string; conv: BladFeit; aandeel: BladFeit | null;
 
 /**
  * C1 (R3, B-06 aangepast). Een campagne met minder dan DREMPELS.structuurMinConversies conversies over
- * het venster van DREMPELS.structuurVensterMaanden volle maanden, met minstens
- * DREMPELS.structuurMinAandeelKosten van de kosten in de focusmaand, heeft te weinig data. Een BUNDEL is
- * een groep campagnes met hetzelfde type en dezelfde biedstrategie waarin er minstens één te weinig data
- * heeft: alleen die zijn samen te voegen of onder één portfoliostrategie te brengen. Performance Max telt
- * niet mee (geen portfoliostrategie, B-06). Handmatige CPC wel (de specialist nam ze mee), met de
- * kanttekening dat de winst daar overzicht is, niet het algoritme.
+ * het venster van DREMPELS.structuurVensterMaanden volle maanden heeft te weinig data. Ze telt mee als ze
+ * het grootste deel van het venster draaide (DREMPELS.structuurMinMaandenMetKosten maanden met kosten, en
+ * kosten in de focusmaand; diagnose-feiten.ts) en minstens DREMPELS.structuurMinAandeelKosten van de
+ * kosten van het account OVER HET VENSTER droeg: een teruggeschroefde campagne telt dan nog mee, een
+ * catch-campagne van centen nooit.
+ *
+ * Een BUNDEL (review C-b, punt 3) bestaat uit campagnes met te weinig data met hetzelfde type en dezelfde
+ * biedstrategie, plus hooguit één PARTNER met genoeg data van hetzelfde merk of thema (de woorden van de
+ * naam, themaWoorden). Bij Search en Demand Gen telt alleen een gedeeld merk- of themawoord: een sterke
+ * campagne van een ander merk gaat er nooit in (C-b zette "Mu TOF", de sterkste Search-campagne, bij de
+ * campagnes van een ander merk). Bij Shopping is de productfeed het thema: de specialist bundelde Shopping
+ * van twee merken op dezelfde strategie (T03). Bundels met slim bieden gaan vóór handmatige: bij handmatige
+ * CPC levert bundelen alleen overzicht op, en "onder één portfoliostrategie" bestaat daar niet. Performance
+ * Max telt niet mee (geen portfoliostrategie, B-06). Handmatige CPC wel (de specialist nam ze mee).
  *
  * Rood als er een bundel is en de campagnes met te weinig data samen minstens
- * DREMPELS.structuurRoodMinAandeelKosten van de kosten van de focusmaand dragen: dan is het de tweede
- * hoofddiagnose naast een rode meting (C14). Anders oranje (wel campagnes met te weinig data) of groen.
+ * DREMPELS.structuurRoodMinAandeelKosten van de kosten van de FOCUSMAAND dragen (een teruggeschroefde
+ * campagne weegt dan weinig): dan is het de tweede hoofddiagnose naast een rode meting (C14). Anders oranje
+ * (wel campagnes met te weinig data) of groen.
  */
 export function diagnoseStructuur(blad: FeitenBlad, opts: StructuurOpties): Concept {
   const periode = structuurVenster(blad.focusMaand);
@@ -120,7 +132,8 @@ export function diagnoseStructuur(blad: FeitenBlad, opts: StructuurOpties): Conc
       bewijs: ids(...leden.map((l) => l.conv)).slice(0, 6), zekerheid: "middel", gevolgen: geenGevolgen(),
     };
   }
-  // Bundels: hetzelfde type en dezelfde strategie, met minstens één campagne met te weinig data.
+  // Bundels: per type en strategie de campagnes met te weinig data, gegroepeerd op een gedeeld merk- of
+  // themawoord (Shopping: de feed is het thema), plus hooguit één partner met genoeg data van dat thema.
   const groepen = new Map<string, StructuurLid[]>();
   for (const l of leden) {
     if (!l.type || l.strategie === "onbekend" || l.strategie === "overig") continue;
@@ -128,9 +141,31 @@ export function diagnoseStructuur(blad: FeitenBlad, opts: StructuurOpties): Conc
     groepen.set(k, [...(groepen.get(k) ?? []), l]);
   }
   const isWeinig = (l: StructuurLid) => l.conv.waarde < DREMPELS.structuurMinConversies;
-  const bundels = [...groepen.values()].filter((g) => g.length >= 2 && g.some(isWeinig))
-    .map((g) => [...g].sort((a, b) => Number(isWeinig(b)) - Number(isWeinig(a)) || (b.aandeel?.waarde ?? 0) - (a.aandeel?.waarde ?? 0)))
-    .sort((a, b) => b.filter(isWeinig).reduce((s, l) => s + (l.aandeel?.waarde ?? 0), 0) - a.filter(isWeinig).reduce((s, l) => s + (l.aandeel?.waarde ?? 0), 0));
+  const themaIsType = (type: string) => THEMA_IS_TYPE.has(type);
+  const gedeeld = (a: string, b: string) => [...themaWoorden(a)].filter((w) => themaWoorden(b).has(w)).length;
+  const bundels: StructuurLid[][] = [];
+  for (const g of groepen.values()) {
+    const zwak = g.filter(isWeinig);
+    const sterk = g.filter((l) => !isWeinig(l));
+    // Clusters van zwakke campagnes die een woord delen (bij Shopping: allemaal samen).
+    const clusters: StructuurLid[][] = [];
+    for (const l of zwak) {
+      const bij = themaIsType(l.type) ? clusters[0] : clusters.find((c) => c.some((x) => gedeeld(x.naam, l.naam) > 0));
+      if (bij) bij.push(l); else clusters.push([l]);
+    }
+    for (const c of clusters) {
+      // De partner: het meeste gedeelde woorden, dan de kleinste (een samenvoeging stoort hem het minst).
+      const partner = sterk
+        .map((l) => ({ l, w: themaIsType(l.type) ? 1 : Math.max(...c.map((x) => gedeeld(x.naam, l.naam))) }))
+        .filter((x) => x.w > 0)
+        .sort((x, y) => y.w - x.w || x.l.conv.waarde - y.l.conv.waarde)[0]?.l;
+      const bundel = [...c].sort((a, b) => (b.aandeel?.waarde ?? 0) - (a.aandeel?.waarde ?? 0));
+      if (partner) bundel.push(partner);
+      if (bundel.length >= 2) bundels.push(bundel);
+    }
+  }
+  const aandeelZwak = (g: StructuurLid[]) => g.filter(isWeinig).reduce((s, l) => s + (l.aandeel?.waarde ?? 0), 0);
+  bundels.sort((a, b) => Number(a[0].strategie === "handmatig") - Number(b[0].strategie === "handmatig") || aandeelZwak(b) - aandeelZwak(a));
   const inBundel = new Set(bundels.flat().map((l) => l.naam));
   const zonderPartner = weinig.filter((l) => !inBundel.has(l.naam));
   const aandeelWeinig = weinig.reduce((s, l) => s + (l.aandeel?.waarde ?? 0), 0);
@@ -139,8 +174,8 @@ export function diagnoseStructuur(blad: FeitenBlad, opts: StructuurOpties): Conc
   const bundelTekst = (g: StructuurLid[]) => `${opsomming(g.map((l) => q(l.naam)))} (${TYPE_NAAM[g[0].type] ?? g[0].type}, ${STRATEGIE_NAAM[g[0].strategie] ?? g[0].strategie})`;
   const toelichting = [
     `Minder dan dertig conversies over ${venster}: ${weinig.map((l) => `${q(l.naam)} ${v(l.conv)}${l.aandeel ? ` (${v(l.aandeel)})` : ""}`).join(", ")}`,
-    bundels.length > 0 ? `bundelkandidaten met hetzelfde type en dezelfde biedstrategie: ${bundels.map(bundelTekst).join("; ")}` : "",
-    zonderPartner.length > 0 ? `zonder bundelpartner met hetzelfde type en dezelfde strategie: ${zonderPartner.map((l) => q(l.naam)).join(", ")}` : "",
+    bundels.length > 0 ? `bundelkandidaten met hetzelfde type, dezelfde biedstrategie en hetzelfde merk of thema: ${bundels.map(bundelTekst).join("; ")}` : "",
+    zonderPartner.length > 0 ? `zonder bundelpartner met hetzelfde type, dezelfde strategie en hetzelfde merk of thema: ${zonderPartner.map((l) => q(l.naam)).join(", ")}` : "",
     opts.strategieen ? "" : "de biedstrategieën zijn niet geladen: bundels zijn niet te bepalen",
     handmatig ? "bij handmatige CPC is de winst van bundelen overzicht en data per zoekwoord, niet het algoritme" : "",
   ].filter(Boolean).join("; ");
@@ -152,7 +187,8 @@ export function diagnoseStructuur(blad: FeitenBlad, opts: StructuurOpties): Conc
     : opts.piek ? "pas na de piek, en na de feed en remarketing" : "pas na de evaluatie van de andere acties; niet in een piek";
   const kandidaatActies = bundels.slice(0, 2).map((g): KandidaatActie => ({
     object: g.map((l) => l.naam).join(" + "),
-    ingreep: `Pas na de meting, de feed en de doelgroepen: ${opsomming(g.map((l) => q(l.naam)))} samenvoegen of onder één portfoliostrategie brengen (zelfde type en biedstrategie), als de splitsing geen zakelijke reden heeft`,
+    // Bij handmatige CPC bestaat "onder één portfoliostrategie" niet: dan alleen samenvoegen.
+    ingreep: `Pas na de meting, de feed en de doelgroepen: ${opsomming(g.map((l) => q(l.naam)))} ${g[0].strategie === "handmatig" ? "samenvoegen (zelfde type, handmatige CPC)" : "samenvoegen of onder één portfoliostrategie brengen (zelfde type en biedstrategie)"}, als de splitsing geen zakelijke reden heeft`,
     waarom: "Te weinig conversies per campagne over vijf maanden: samen is er meer data om op te sturen",
     verwachtEffect: "Meer conversies per campagne om op te sturen en minder versnipperd budget; geen bedrag te noemen",
     risico: "Hoog: een samenvoeging zet de historie en de leerfase op nul en is lastig terug te draaien; nooit vóór de meetfix, nooit in een piek",
@@ -226,12 +262,16 @@ export function diagnoseOverlap(blad: FeitenBlad, opts: { wanneer: string }): Co
       }
     }
   }
-  const lijst = [...paren.values()].sort((x, y) => Number(y.funnel) - Number(x.funnel) || y.termen.reduce((s, t) => s + t.kosten, 0) - x.termen.reduce((s, t) => s + t.kosten, 0));
+  const paarKosten = (p: Paar) => p.termen.reduce((s, t) => s + t.kosten, 0);
+  const alleParen = [...paren.values()].sort((x, y) => Number(y.funnel) - Number(x.funnel) || paarKosten(y) - paarKosten(x));
+  // Een paar telt pas met genoeg gedeelde termen en genoeg kosten erop: één term van een paar cent is toeval.
+  const searchKosten = termFeiten.reduce((a, f) => a + (f.waarde > 0 ? f.waarde : 0), 0);
+  const lijst = alleParen.filter((p) => p.termen.length >= DREMPELS.overlapPaarMinTermen && searchKosten > 0 && (paarKosten(p) / searchKosten) * 100 >= DREMPELS.overlapPaarMinAandeel);
   const funnelParen = lijst.filter((p) => p.funnel);
   const routeren = !!aandeel && aandeel.waarde >= DREMPELS.overlapRouterenMinAandeel;
   // Zonder zoektermkosten in Search is er niets om te overlappen.
   if (!aandeel) return null;
-  if (lijst.length === 0) {
+  if (alleParen.length === 0) {
     return {
       regel: "B-05", detector: "overlap", uitkomst: "groen", label: "geen zoektermen met kosten in meer dan één Search-campagne",
       toelichting: `In de focusmaand kwam geen zoekterm met kosten in twee Search-campagnes voor (${v(aandeel)}).`, bewijs: ids(aandeel, aantal), zekerheid: "middel", gevolgen: geenGevolgen(),
@@ -243,11 +283,12 @@ export function diagnoseOverlap(blad: FeitenBlad, opts: { wanneer: string }): Co
     const fa = FUNNEL.exec(p.a)?.[1]?.toUpperCase(), fb = FUNNEL.exec(p.b)?.[1]?.toUpperCase();
     return `${q(p.a)} en ${q(p.b)}${p.funnel ? ` (${fa} tegen ${fb})` : ""}: termen als ${opsomming(voorbeelden)}${merk ? `, telkens met ${p.merk.length === 1 ? "het merk" : "de woorden"} ${opsomming(p.merk.map(q))} uit beide namen` : ""}`;
   };
-  const toon = (funnelParen.length > 0 ? funnelParen : lijst).slice(0, 3);
+  const toon = (funnelParen.length > 0 ? funnelParen : lijst.length > 0 ? lijst : alleParen).slice(0, 3);
   const uitkomst = routeren || funnelParen.length > 0 ? "oranje" : "groen";
   const label = funnelParen.length > 0
     ? `naam tegen inhoud: campagnes met een trechterfase in de naam krijgen dezelfde zoektermen${routeren ? "; de overlap is groot genoeg om te routeren" : ""}`
-    : routeren ? "zoektermen in meer dan één Search-campagne boven de grens: routeren" : "weinig overlap tussen Search-campagnes";
+    : routeren ? "zoektermen in meer dan één Search-campagne boven de grens: routeren"
+      : lijst.length === 0 ? "weinig overlap tussen Search-campagnes: geen paar met meer dan een enkele gedeelde term" : "weinig overlap tussen Search-campagnes";
   const gevolgen = geenGevolgen();
   gevolgen.verboden.push("geen_kannibalisatiebedrag");
   if (funnelParen.length > 0) {
@@ -255,7 +296,7 @@ export function diagnoseOverlap(blad: FeitenBlad, opts: { wanneer: string }): Co
     gevolgen.vragen.push(`Wat is het bedoelde verschil tussen ${q(p.a)} en ${q(p.b)}: andere zoekwoorden, een andere doelgroep of een ander bod? Nu krijgen ze dezelfde zoektermen.`);
   }
   if (routeren) {
-    const p = lijst[0];
+    const p = lijst[0] ?? alleParen[0];
     gevolgen.kandidaatActies.push({
       object: `${p.a} + ${p.b}`,
       ingreep: "Zoektermen routeren: een term die in twee Search-campagnes kosten maakt, met een exacte uitsluiting naar één campagne sturen (exact gaat voor)",
@@ -278,13 +319,88 @@ export function diagnoseOverlap(blad: FeitenBlad, opts: { wanneer: string }): Co
   };
 }
 
+// ── C13: de naam als claim (R18) ────────────────────────────────────────────
+
+const REMARKETING_NAAM = /\bremarketing\w*|\bretarget\w*/i;
+// Een lijst van eigen bezoekers, kijkers, kopers of klanten: daar hoort remarketing het geld aan te geven.
+const REMARKETINGLIJST = /visitors?|bezoekers?|viewers?|bekeken|\bcart\b|winkelwagen|winkelmand|checkout|purchas\w*|kopers?|buyers?|customers?|klanten\w*|abandon\w*|converters?|remarketing|retarget\w*|\busers?\b|gebruikers?|subscribers?|nieuwsbrief|customer match|website|app users?/i;
+// Een naam die hoge conversie belooft.
+const CLAIM_HOGE_CONVERSIE = /\bhigh[\s.-]*conv\w*|\bhoge\s+conversie\w*|\bbest[\s-]*(?:sellers?|performers?)\b|\bbestsellers?\b|\btop[\s-]*performers?\b|\bwinners?\b/i;
+
+/**
+ * C13 (R18): de naam van een campagne is een claim. Twee toetsen naast de overlap van TOF en BOF
+ * (diagnoseOverlap), review C-b punt 8:
+ *   - een remarketingnaam tegen de lijst die het geld krijgt: minstens DREMPELS.naamRemarketingMinAandeelAnders
+ *     van de doelgroepkosten op lijsten die geen bezoekers- of klantenlijst zijn (de specialist: "Audience
+ *     doet wat anders dan de campagne naam zegt"). Rijen zonder lijstnaam tellen niet: wat niet te herleiden
+ *     is, is onbekend, niet "anders".
+ *   - een naam die hoge conversie belooft ("High Conv.") tegen de conversieratio van de focusmaand: lager dan
+ *     het account, dan maakt de naam het niet waar.
+ * "Catch non-brand" toetst A-14 al (staat aan, doet niet mee; diagnoseBudget). Een observatie met een vraag,
+ * geen actie. Null als geen naam iets claimt.
+ */
+export function diagnoseNaamTegenInhoud(blad: FeitenBlad): Concept | null {
+  const focus = blad.focusMaand;
+  const bevindingen: string[] = [];
+  const vragen: string[] = [];
+  const bewijs: string[] = [];
+  const campagnes: string[] = [];
+  const getoetst: string[] = [];
+  // Remarketing in de naam, tegen de lijsten.
+  const aandelen = blad.feiten.filter((f) => f.basis === BASIS_DOELGROEP_AANDEEL && f.niveau === "doelgroep" && f.periode === focus && f.campagne && REMARKETING_NAAM.test(f.campagne));
+  for (const c of [...new Set(aandelen.map((f) => f.campagne as string))]) {
+    if (!getoetst.includes("remarketing")) getoetst.push("remarketing");
+    const anders = aandelen.filter((f) => f.campagne === c && !REMARKETINGLIJST.test(f.naam));
+    const aandeel = anders.reduce((a, f) => a + f.waarde, 0);
+    if (aandeel < DREMPELS.naamRemarketingMinAandeelAnders) continue;
+    const top = [...anders].sort((a, b) => b.waarde - a.waarde).slice(0, 3);
+    bevindingen.push(`${q(c)} heet remarketing, maar het geld gaat vooral naar lijsten die geen bezoekers of klanten zijn: ${top.map((f) => `${q(f.naam)} ${v(f)}`).join(", ")}`);
+    vragen.push(`${q(c)} heet remarketing, maar de meeste kosten gaan naar ${opsomming(top.map((f) => q(f.naam)))}. Is dat de bedoeling (prospectie), of hoort de campagne op eigen bezoekers te draaien?`);
+    bewijs.push(...ids(...top));
+    campagnes.push(c);
+  }
+  // Hoge conversie in de naam, tegen de conversieratio.
+  const cvr = (niveau: "account" | "campagne", naam: string) =>
+    blad.feiten.find((f) => f.niveau === niveau && f.naam === naam && f.metriek === "cvr" && f.relatie === "waarde" && f.periode === focus && !f.basis && !f.campagne) ?? null;
+  const accountCvr = cvr("account", "account");
+  const claimers = [...new Set(blad.feiten.filter((f) => f.niveau === "campagne" && f.periode === focus && CLAIM_HOGE_CONVERSIE.test(f.naam)).map((f) => f.naam))];
+  for (const c of claimers) {
+    const eigen = cvr("campagne", c);
+    if (!eigen || !accountCvr) continue;
+    if (!getoetst.includes("conversie")) getoetst.push("conversie");
+    if (eigen.waarde >= accountCvr.waarde) continue;
+    bevindingen.push(`${q(c)} belooft hoge conversie in de naam, maar de conversieratio ${v(eigen)} ligt onder die van het account ${v(accountCvr)}`);
+    vragen.push(`Waar staat de naam ${q(c)} voor: de zoekwoorden die ooit het best converteerden, of een doel? Nu converteert hij onder het account.`);
+    bewijs.push(...ids(eigen, accountCvr));
+    campagnes.push(c);
+  }
+  if (getoetst.length === 0) return null;
+  if (bevindingen.length === 0) {
+    return {
+      regel: "R18", detector: "overlap", uitkomst: "groen", label: "naam tegen inhoud: de namen die iets beloven, maken het waar",
+      toelichting: `${[
+        getoetst.includes("remarketing") ? "Remarketing in de naam draait vooral op bezoekers- of klantenlijsten" : "",
+        getoetst.includes("conversie") ? "een naam met hoge conversie converteert niet onder het account" : "",
+      ].filter(Boolean).join("; ").replace(/^./, (c) => c.toUpperCase())}.`, bewijs: [], zekerheid: "middel", gevolgen: geenGevolgen(),
+    };
+  }
+  return {
+    regel: "R18", detector: "overlap", uitkomst: "oranje", label: "naam tegen inhoud: een campagnenaam belooft iets wat de cijfers niet laten zien",
+    toelichting: `${bevindingen.join("; ")}. Een observatie met een vraag, geen actie.`,
+    bewijs: [...new Set(bewijs)], zekerheid: "middel", campagnes, gevolgen: { ...geenGevolgen(), vragen },
+  };
+}
+
 // ── C3: remarketing-opbouw ───────────────────────────────────────────────────
 
 // Een brede lijst: alle bezoekers of gebruikers, zonder product of gedrag.
 const BREDE_LIJST = /\b(?:all|alle)\s+(?:website\s+)?(?:visitors|users|bezoekers|gebruikers)\b/i;
-// Een lijst met productkijkers of winkelwagens (de dynamische kant).
-const PRODUCTLIJST = /\bproduct\w*|\bviewers?\b|\bbekeken\b|\bwinkelwagen\w*|\bwinkelmand\w*|\bcart\b|\bcheckout\b/i;
-const REMARKETING_NAAM = /\bremarketing\w*|\bretarget\w*/i;
+// Een lijst met productkijkers of winkelwagens (de dynamische kant). "Viewers" alleen zonder video of kanaal:
+// "YouTube video viewers" zijn geen productkijkers (review C-b, punt 7). Niet alleen met "product" of
+// "categorie" erbij: de categorielijst van de specialist heet "Sofa and sectional viewers 30d".
+const PRODUCTLIJST = /\bproduct\w*|\bcategor\w*|\bviewers?\b|\bbekeken\b|\bwinkelwagen\w*|\bwinkelmand\w*|\bcart\b|\bcheckout\b/i;
+const VIDEOLIJST = /\bvideo\w*|\byoutube\b|\bchannel\b|\bkanaal\w*|\bsubscribers?\b|\babonnees?\b/i;
+const isProductlijst = (naam: string) => PRODUCTLIJST.test(naam) && !VIDEOLIJST.test(naam);
 
 export const REMARKETING_VRAAG_FEED = "Is de productfeed gekoppeld aan de remarketingcampagne (dynamische remarketing), en hoe hoog is de match rate van de product-id's?";
 export const REMARKETING_VRAAG_RLSA = "Staan er remarketinglijsten op de Search-campagnes (RLSA), als observatie of met een bod?";
@@ -310,11 +426,17 @@ export function diagnoseRemarketing(blad: FeitenBlad, opts: { strategieen: reado
   const perCampagne = campagnes.map((c) => {
     const lijst = aandelen.filter((f) => f.campagne === c);
     const breed = lijst.filter((f) => BREDE_LIJST.test(f.naam) && f.waarde >= DREMPELS.remarketingBreedMinAandeel);
-    const zonderBereik = lijst.filter((f) => !BREDE_LIJST.test(f.naam) && PRODUCTLIJST.test(f.naam) && f.waarde < DREMPELS.remarketingProductlijstMaxAandeel);
+    // "Zonder bereik" is een opzet-probleem pas als ALLE productlijsten onder de grens zitten, of naast een
+    // brede lijst die vrijwel alles krijgt. Eén kleine lijst naast lijsten met bereik is een gezonde opzet
+    // (review C-b, punt 7: 40% alle bezoekers, 50% winkelwagen en één lijst op 3% is niet "te smal").
+    const product = lijst.filter((f) => !BREDE_LIJST.test(f.naam) && isProductlijst(f.naam));
+    const klein = product.filter((f) => f.waarde < DREMPELS.remarketingProductlijstMaxAandeel);
+    const zonderBereik = breed.length > 0 || (product.length > 0 && klein.length === product.length) ? klein : [];
     return { campagne: c, breed, zonderBereik };
   });
   const smal = perCampagne.filter((p) => p.breed.length > 0 || p.zonderBereik.length > 0);
-  const orderwaarde = accountFeit(blad, BASIS_ORDERWAARDE);
+  // Een ondergrens boven de grens is ook duur.
+  const orderwaarde = accountFeit(blad, BASIS_ORDERWAARDE) ?? accountFeit(blad, BASIS_ORDERWAARDE_ONDERGRENS);
   const duur = !!orderwaarde && orderwaarde.waarde >= DREMPELS.remarketingDureOrderwaarde;
   const searchZonderDoelgroep = [...(blad.campagneTypes ?? new Map<string, string>()).entries()].some(([naam, type]) => type.toUpperCase() === "SEARCH"
     && !blad.feiten.some((f) => f.niveau === "doelgroep" && f.campagne === naam));
@@ -391,11 +513,12 @@ export function diagnoseUitsluitingen(blad: FeitenBlad, opts: { wanneer: string 
   const conflict = accountFeit(blad, BASIS_UITSL_CONFLICT);
   const MATCH_NAAM = { EXACT: "exact", PHRASE: "phrase", BROAD: "breed" } as const;
   const bewijs = ids(los, ...perMatch.map(([, f]) => f), koppelingen, aandeel, uniekLijst, lijsten, dubbel, conflict);
+  // Nul gevonden is ONBEKEND, niet "er zijn geen" (T07, GO7). ads_negative_keywords wordt bij elke sync
+  // helemaal vervangen: een sync die nooit liep of stil faalde, en elke terugtest (de stand is van vandaag,
+  // de proxy filtert op synced_at vóór de peildatum), telt 0 (review C-b, punt 2).
   if (los.waarde === 0 && (koppelingen?.waarde ?? 0) === 0) {
-    return {
-      regel: "B-05", detector: "uitsluitingen", uitkomst: "groen", label: "geen uitsluitingen in de gesynchroniseerde data van de actieve campagnes",
-      toelichting: `Los ${v(los)}, in lijsten ${v(koppelingen)}. Plaatsingsuitsluitingen en uitsluitingen op accountniveau worden niet gesynct.`, bewijs, zekerheid: "middel", gevolgen: geenGevolgen(),
-    };
+    return nietBeoordeeld("uitsluitingen", "B-05", "uitsluitingen niet te beoordelen: geen gevonden",
+      "Geen uitsluitingen gevonden in de actieve campagnes; of ze er niet zijn of niet gesynct, is onbekend. Plaatsingsuitsluitingen en uitsluitingen op accountniveau worden niet gesynct.");
   }
   const onbekend = !uniekLijst && !lijsten && !dubbel && !conflict;
   const toelichting = [
@@ -403,7 +526,9 @@ export function diagnoseUitsluitingen(blad: FeitenBlad, opts: { wanneer: string 
     aandeel ? `dat is ${v(aandeel)}` : "",
     koppelingen ? `in gedeelde lijsten ${v(koppelingen)}${uniekLijst ? `, ${v(uniekLijst)}` : ""}${lijsten ? ` in ${v(lijsten)}` : ""}` : "",
     dubbel ? `dubbel met een lijst aan dezelfde campagne: ${v(dubbel)}` : "",
-    conflict ? `na te kijken: ${v(conflict)}` : "",
+    // Een ondergrens: de functie telt alleen tegen zoekwoorden met vertoningen, en een zoekwoord dat een
+    // uitsluiting volledig blokkeert, heeft er geen (datagat 5; review C-b, punt 10).
+    conflict ? `na te kijken: ${v(conflict)} (ondergrens: volledig geblokkeerde zoekwoorden hebben geen vertoningen en zijn niet te zien)` : "",
     onbekend ? "uniek, het aantal lijsten, dubbelingen en conflicten met eigen zoekwoorden zijn niet geteld (alleen de tellingen per niveau en matchtype)" : "",
   ].filter(Boolean).join("; ");
   const veel = los.waarde >= DREMPELS.uitsluitingenLosOrdenenMin;
@@ -442,24 +567,27 @@ export const ORDERWAARDE_VRAAG_LEADS = "Hoeveel leads (telefoontjes, offertes, f
  * Nooit "te hoog" zonder de marge, en nooit een doel (A-16). Null als het account geen orders kent.
  */
 export function diagnoseOrderwaarde(blad: FeitenBlad, type: { leads: boolean; orders: boolean; shopping: boolean } | null): Concept | null {
-  const aov = accountFeit(blad, BASIS_ORDERWAARDE);
+  const ondergrens = !accountFeit(blad, BASIS_ORDERWAARDE) && !!accountFeit(blad, BASIS_ORDERWAARDE_ONDERGRENS);
+  const aov = accountFeit(blad, BASIS_ORDERWAARDE) ?? accountFeit(blad, BASIS_ORDERWAARDE_ONDERGRENS);
   if (!aov) {
     return type?.orders || type?.shopping
       ? nietBeoordeeld("orderwaarde", "R7", "orderwaarde niet te schatten", "Te weinig zoekwoordrijen met een orderwaarde; de vraag naar de orderwaarde en de marge staat bij de vragen.")
       : null;
   }
+  // Bij een ondergrens (leads in de kolom) staat er geen CPA-als-deel op het blad: de kosten per conversie
+  // zijn dan per lead, en een deel van een ondergrens is geen oordeel.
   const deel = accountFeit(blad, BASIS_CPA_ORDERWAARDE);
-  const cpa = deel
-    ? blad.feiten.find((f) => f.niveau === "account" && f.metriek === "cpa" && f.relatie === "waarde" && f.periode === deel.periode && (!f.basis || f.basis === "som van 12 maanden")) ?? null
-    : null;
-  const leads = !!type?.leads;
+  const cpaVan = (periode: string) => blad.feiten.find((f) => f.niveau === "account" && f.metriek === "cpa" && f.relatie === "waarde" && f.periode === periode && (!f.basis || f.basis === "som van 12 maanden")) ?? null;
+  const twaalf = `${maandPlus(blad.focusMaand, -11)}..${blad.focusMaand}`;
+  const cpa = deel ? cpaVan(deel.periode) : cpaVan(twaalf) ?? cpaVan(blad.focusMaand);
+  const leads = !!type?.leads || ondergrens;
   const aannemelijk = !!deel && deel.waarde <= DREMPELS.cpaAannemelijkMaxAandeelOrderwaarde;
   const label = leads
     ? "kosten per conversie naast de geschatte orderwaarde: aannemelijk als de conversie een order is, maar de kolom Conversies telt ook leads"
     : aannemelijk ? "kosten per order aannemelijk naast de geschatte orderwaarde (zonder marge geen oordeel 'te hoog')"
       : deel ? "kosten per order een groot deel van de geschatte orderwaarde: of dat rendeert, hangt af van de marge"
         : "geschatte orderwaarde bekend, de kosten per conversie niet te berekenen";
-  const toelichting = `Geschatte orderwaarde ${v(aov)}${cpa ? `; kosten per conversie ${v(cpa)}` : ""}${deel ? ` (${v(deel)})` : ""}.${leads ? " De kolom Conversies telt ook leads (A-03): per order liggen de kosten hoger, per lead lager. Eerst de leads per order; dan pas een oordeel." : " Zonder de marge is \"te hoog\" niet te zeggen; dit is geen doel."}`;
+  const toelichting = `Geschatte orderwaarde ${v(aov)}${ondergrens ? " (een ondergrens: rijen met leads drukken de schatting)" : ""}${cpa ? `; kosten per conversie ${v(cpa)}` : ""}${deel ? ` (${v(deel)})` : ""}.${leads ? " De kolom Conversies telt ook leads (A-03): per order liggen de kosten hoger, per lead lager. Eerst de leads per order; dan pas een oordeel." : " Zonder de marge is \"te hoog\" niet te zeggen; dit is geen doel."}`;
   return {
     regel: "R7", detector: "orderwaarde", uitkomst: leads || !aannemelijk ? "oranje" : "groen", label, toelichting,
     bewijs: ids(aov, cpa, deel), zekerheid: leads ? "laag" : "middel",

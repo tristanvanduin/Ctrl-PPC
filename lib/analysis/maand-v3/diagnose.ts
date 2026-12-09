@@ -52,7 +52,7 @@ import { DREMPELS } from "./drempels";
 import type { Diagnose, DiagnoseUitkomst, KandidaatActie, Wijzigingsfeit } from "./diagnose-types";
 import { renderFeit } from "./feit-render";
 import type { CampagneStrategie } from "@/lib/analysis/actiepoort";
-import { diagnoseOrderwaarde, diagnoseOverlap, diagnoseRemarketing, diagnoseStructuur, diagnoseUitsluitingen } from "./detectoren-blok-c";
+import { diagnoseNaamTegenInhoud, diagnoseOrderwaarde, diagnoseOverlap, diagnoseRemarketing, diagnoseStructuur, diagnoseUitsluitingen } from "./detectoren-blok-c";
 
 type Rij = Record<string, unknown>;
 type Concept = Omit<Diagnose, "id">;
@@ -933,6 +933,7 @@ export function stelDiagnoses(blad: FeitenBlad, ctx: DiagnoseContext): DiagnoseU
   const overlap = diagnoseOverlap(blad, { wanneer });
   const remarketing = diagnoseRemarketing(blad, { strategieen: ctx.strategieen, metingRood, wanneer });
   const orderwaarde = diagnoseOrderwaarde(blad, at.type);
+  const naam = diagnoseNaamTegenInhoud(blad);
   const concepten: Concept[] = [
     at.concept,
     meting,
@@ -949,6 +950,7 @@ export function stelDiagnoses(blad: FeitenBlad, ctx: DiagnoseContext): DiagnoseU
     ...(remarketing ? [remarketing] : []),
     diagnoseUitsluitingen(blad, { wanneer }),
     ...(orderwaarde ? [orderwaarde] : []),
+    ...(naam ? [naam] : []),
   ];
   // GO7: geen doel is geen "op schema".
   if (!ctx.doelenIngesteld) {

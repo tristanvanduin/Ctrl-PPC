@@ -38,6 +38,12 @@ export const BASIS_DOELGROEP_AANDEEL = "van de doelgroepkosten van de campagne";
 export const BASIS_OVERLAP = "van de zoektermkosten in Search, op termen die in meer dan één Search-campagne staan";
 export const BASIS_OVERLAP_TERMEN = "zoektermen in meer dan één Search-campagne";
 export const BASIS_ORDERWAARDE = "geschatte orderwaarde: de mediaan van de waarde per conversie in de orderrijen";
+/**
+ * Dezelfde mediaan, maar als ONDERGRENS: het account telt ook leads in de kolom Conversies, en een
+ * zoekwoordrij met één order en een paar leads deelt de orderwaarde door alle conversies van die rij. Op
+ * de echte data van de gouden standaard gaf dat ~2.170 waar de specialist 5k+ zag (review C-b, punt 6).
+ */
+export const BASIS_ORDERWAARDE_ONDERGRENS = "geschatte orderwaarde, ondergrens: rijen met leads drukken de schatting";
 export const BASIS_CPA_ORDERWAARDE = "kosten per conversie als deel van de geschatte orderwaarde";
 export const BASIS_UITSL_LOS = "losse uitsluitingen (campagne en advertentiegroep) in de actieve campagnes, stand van de laatste sync";
 /** Per matchtype een eigen basis: de feiten staan op accountniveau en verschillen alleen daarin. */
@@ -54,7 +60,7 @@ export const BASIS_UITSL_CONFLICT = "uitsluitingen met de tekst van een eigen zo
 export const DIAGNOSE_BASES: ReadonlySet<string> = new Set([
   BASIS_LEADRIJEN, BASIS_ORDERRIJEN, BASIS_VASTE_WAARDE, BASIS_VASTE_WAARDE_AANDEEL, BASIS_MIX_YOY, BASIS_MIX_MOM,
   BASIS_GESCHIKT, BASIS_GESCHIKT_VERSCHIL, BASIS_MEERKOSTEN,
-  BASIS_STRUCTUUR, BASIS_DOELGROEP_AANDEEL, BASIS_OVERLAP, BASIS_OVERLAP_TERMEN, BASIS_ORDERWAARDE, BASIS_CPA_ORDERWAARDE,
+  BASIS_STRUCTUUR, BASIS_DOELGROEP_AANDEEL, BASIS_OVERLAP, BASIS_OVERLAP_TERMEN, BASIS_ORDERWAARDE, BASIS_ORDERWAARDE_ONDERGRENS, BASIS_CPA_ORDERWAARDE,
   BASIS_UITSL_LOS, ...UITSLUITING_MATCHTYPES.map(basisUitslLosMatch), BASIS_UITSL_LOS_AANDEEL, BASIS_UITSL_KOPPELINGEN, BASIS_UITSL_UNIEK_LOS,
   BASIS_UITSL_UNIEK_LIJST, BASIS_UITSL_LIJSTEN, BASIS_UITSL_DUBBEL, BASIS_UITSL_CONFLICT,
 ]);
@@ -215,25 +221,28 @@ export const structuurVenster = (focus: string): string => `${maandPlus(focus, -
 
 /**
  * Per campagne de conversies over het venster, alleen als het account in elke maand van het venster
- * cijfers heeft en de campagne er de hele tijd in zat (kosten in de eerste maand en in de focusmaand):
- * een campagne die pas in oktober begon, heeft geen vijf maanden data, en dat is geen versnippering.
+ * cijfers heeft en de campagne het grootste deel van het venster draaide: kosten in minstens
+ * DREMPELS.structuurMinMaandenMetKosten maanden van het venster en in de focusmaand. Een campagne die pas
+ * in oktober begon, heeft geen vijf maanden data, en dat is geen versnippering. De eis "kosten in de
+ * eerste maand" (C-b) liet de remarketingcampagne van de specialist vallen: die begon in augustus en
+ * stond wel in zijn zes (review C-b, punt 4).
  */
 function structuurFeiten(rijen: readonly SegmentRij[], focus: string): Feit[] {
   const van = maandPlus(focus, -(DREMPELS.structuurVensterMaanden - 1));
   const inVenster = (p: string) => p >= van && p <= focus;
   const accountMaanden = new Set(rijen.filter((r) => r.niveau === "account" && inVenster(r.periode) && (r.kosten > 0 || r.vertoningen > 0)).map((r) => r.periode));
   if (accountMaanden.size < DREMPELS.structuurVensterMaanden) return [];
-  const per = new Map<string, { conversies: number; begin: boolean; nu: boolean }>();
+  const per = new Map<string, { conversies: number; maanden: Set<string>; nu: boolean }>();
   for (const r of rijen) {
     if (r.niveau !== "campagne" || !inVenster(r.periode)) continue;
-    const t = per.get(r.naam) ?? { conversies: 0, begin: false, nu: false };
+    const t = per.get(r.naam) ?? { conversies: 0, maanden: new Set<string>(), nu: false };
     t.conversies += r.conversies;
-    if (r.periode === van && r.kosten > 0) t.begin = true;
+    if (r.kosten > 0) t.maanden.add(r.periode);
     if (r.periode === focus && r.kosten > 0) t.nu = true;
     per.set(r.naam, t);
   }
   const periode = structuurVenster(focus);
-  return [...per.entries()].filter(([, t]) => t.begin && t.nu).map(([naam, t]): Feit => ({
+  return [...per.entries()].filter(([, t]) => t.maanden.size >= DREMPELS.structuurMinMaandenMetKosten && t.nu).map(([naam, t]): Feit => ({
     niveau: "campagne", naam, periode, soort: "aantal", metriek: "conversies", relatie: "waarde", waarde: t.conversies, basis: BASIS_STRUCTUUR,
   }));
 }
@@ -308,22 +317,36 @@ function overlapFeiten(rijen: readonly Rij[], focus: string, search: ReadonlySet
 /**
  * De mediaan van de waarde per conversie in de orderrijen (zoekwoordrijen met meer dan
  * orderMinWaardePerConversie per conversie) over de geladen maanden t/m de focusmaand (hooguit twaalf),
- * met minstens orderwaardeMinRijen rijen. Geschat, niet gemeten: de rij kan meer dan één order bevatten,
- * en een lead met een hoge vaste waarde telt mee. De CPA ertegen is die van de twaalf maanden als die er
- * alle twaalf zijn (dezelfde som als het blad), anders die van de focusmaand.
+ * met minstens orderwaardeMinRijen rijen. Geschat, niet gemeten: de rij kan meer dan één order bevatten.
+ *
+ * Twee grenzen (review C-b, punt 6):
+ *   - Alleen als de orderrijen minstens orderMinAandeelWaarde van de waarde dragen. Anders zijn het
+ *     uitschieters in een winkel met een lage orderwaarde, en maakten vijf rijen boven de 500 de CPA vals
+ *     "aannemelijk".
+ *   - Telt het account ook leads (minstens leadMinAandeelConversies van de conversies in leadrijen, A-03),
+ *     dan is de mediaan een ONDERGRENS (een rij met een order en leads deelt de order door alle conversies)
+ *     en komt er geen CPA-als-deel-feit: de kosten per conversie zijn dan per lead, niet per order.
+ * De CPA ertegen is die van de twaalf maanden als die er alle twaalf zijn (dezelfde som als het blad),
+ * anders die van de focusmaand.
  */
 function orderwaardeFeiten(zoekwoorden: readonly Rij[], rijen: readonly SegmentRij[], focus: string): Feit[] {
   const ondergrens = maandPlus(focus, -11);
-  const geladen = zoekwoorden.filter((r) => { const m = maandVan(r.month); return /^\d{4}-\d{2}$/.test(m) && m >= ondergrens && m <= focus; });
-  const orders = geladen
-    .filter((r) => n(r.conversions) > 0 && opt(r.conversions_value) !== null && n(r.conversions_value) / n(r.conversions) > DREMPELS.orderMinWaardePerConversie)
-    .map((r) => n(r.conversions_value) / n(r.conversions));
-  if (orders.length < DREMPELS.orderwaardeMinRijen) return [];
-  const aov = median(orders);
+  const geladen = zoekwoorden.filter((r) => { const m = maandVan(r.month); return /^\d{4}-\d{2}$/.test(m) && m >= ondergrens && m <= focus && n(r.conversions) > 0 && opt(r.conversions_value) !== null; });
+  const perConv = (r: Rij) => n(r.conversions_value) / n(r.conversions);
+  const orderRijen = geladen.filter((r) => perConv(r) > DREMPELS.orderMinWaardePerConversie);
+  if (orderRijen.length < DREMPELS.orderwaardeMinRijen) return [];
+  const totaalWaarde = geladen.reduce((a, r) => a + n(r.conversions_value), 0);
+  const orderWaarde = orderRijen.reduce((a, r) => a + n(r.conversions_value), 0);
+  if ((pct(orderWaarde, totaalWaarde) ?? 0) < DREMPELS.orderMinAandeelWaarde) return [];
+  const totaalConv = geladen.reduce((a, r) => a + n(r.conversions), 0);
+  const leadConv = geladen.filter((r) => perConv(r) <= DREMPELS.leadMaxWaardePerConversie).reduce((a, r) => a + n(r.conversions), 0);
+  const metLeads = (pct(leadConv, totaalConv) ?? 0) >= DREMPELS.leadMinAandeelConversies;
+  const aov = median(orderRijen.map(perConv));
   if (aov === null || !(aov > 0)) return [];
   const van = geladen.map((r) => maandVan(r.month)).sort()[0] ?? focus;
   const periode = van === focus ? focus : `${van}..${focus}`;
-  const uit: Feit[] = [{ niveau: "account", naam: "account", periode, soort: "bedrag", metriek: "aov", relatie: "waarde", waarde: aov, basis: BASIS_ORDERWAARDE }];
+  const uit: Feit[] = [{ niveau: "account", naam: "account", periode, soort: "bedrag", metriek: "aov", relatie: "waarde", waarde: aov, basis: metLeads ? BASIS_ORDERWAARDE_ONDERGRENS : BASIS_ORDERWAARDE }];
+  if (metLeads) return uit;
   const account = rijen.filter((r) => r.niveau === "account" && r.periode >= ondergrens && r.periode <= focus);
   const twaalf = new Set(account.map((r) => r.periode)).size === 12;
   const deel = twaalf ? account : account.filter((r) => r.periode === focus);

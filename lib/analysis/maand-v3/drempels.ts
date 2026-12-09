@@ -99,6 +99,13 @@ export const DREMPELS = {
   /** Het venster in volle maanden t/m de focusmaand (1 juli t/m 30 november bij de specialist). */
   structuurVensterMaanden: 5,
   /**
+   * Een campagne telt pas mee als ze in minstens zoveel maanden van het venster kosten had (en in de
+   * focusmaand): het grootste deel van het venster gedraaid. Niet "kosten in de eerste maand": de
+   * remarketingcampagne van de specialist begon in augustus (vier van de vijf maanden) en stond wel in zijn
+   * zes; een campagne die pas in oktober begon (twee maanden), heeft geen vijf maanden data.
+   */
+  structuurMinMaandenMetKosten: 3,
+  /**
    * Een campagne telt pas mee met minstens dit deel (%) van de kosten van het account over het venster
    * (en kosten in de focusmaand). Een catch-campagne van een paar cent versnippert niets (de specialist
    * telde er drie niet mee); zij is een vraag voor A-14 (doet niet mee), niet voor de structuur.
@@ -133,6 +140,21 @@ export const DREMPELS = {
   // Daaronder is het een observatie met een vraag, geen actie; ook dan noemt de code TOF/BOF-namen die
   // dezelfde zoektermen krijgen (de specialist: 17 termen, 5,8%, telkens hetzelfde merk).
   overlapRouterenMinAandeel: 15,
+  /**
+   * Een paar campagnes telt als "dezelfde zoektermen" pas met minstens zoveel gedeelde termen én minstens
+   * overlapPaarMinAandeel (%) van de zoektermkosten in Search op die termen. Eén gedeelde term van een paar
+   * cent is toeval (een zoekterm die via breed of phrase in twee groepen viel), geen naam die niet klopt
+   * (review C-b, punt 8). Praktijk; de specialist zag 17 termen en 5,8%.
+   */
+  overlapPaarMinTermen: 2,
+  overlapPaarMinAandeel: 0.5,
+  /**
+   * C13 naam tegen inhoud (R18): een campagne met "remarketing" of "retargeting" in de naam waarvan minstens
+   * dit deel (%) van de doelgroepkosten op lijsten staat die geen bezoekers- of klantenlijst zijn (in-market,
+   * affiniteit, eigen segmenten): de naam belooft iets anders dan de lijst die het geld krijgt. Praktijk: de
+   * helft, want dan is het geen bijmenging meer maar de hoofdzaak.
+   */
+  naamRemarketingMinAandeelAnders: 50,
 
   // C7 orderwaarde (gouden standaard R7, R8, v2: "een CPA van 300 is acceptabel bij een AOV van 5k").
   /** Minstens zoveel orderrijen (waarde per conversie boven orderMinWaardePerConversie) voor een schatting. */

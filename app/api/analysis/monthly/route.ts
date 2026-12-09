@@ -150,7 +150,7 @@ import { callLogMark, logCacheSummary } from "@/lib/analysis/openrouter-client";
 import { googleToegangVoorKlant } from "@/lib/tenancy/credentials";
 import { triggerCrossChannelSynthesisIfReady } from "@/lib/analysis/auto-cross-channel-trigger";
 import { triggerPortfolioSynthesisIfReady } from "@/lib/analysis/auto-portfolio-synthesis-trigger";
-import { laadUitsluitingenInventaris } from "@/lib/analysis/uitsluitingen-telling";
+import { laadUitsluitingenInventaris, type UitsluitingenInventaris } from "@/lib/analysis/uitsluitingen-telling";
 
 // Zonder dit valt de route terug op Vercel's platformdefault (veel korter dan wat deze route
 // nodig heeft) en breekt Vercel de functie halverwege af met een platte foutpagina in plaats van
@@ -2469,10 +2469,12 @@ Verwacht deze maand: ${targetResult.monthlyExpected[lastCompleteMonth - 1]?.conv
     // rijen: het account van de gouden standaard heeft er 392k). Met de functie van migratie 133 ook
     // uniek, lijsten, dubbel en conflicten; zonder (of in een terugtest: daar gooit elke rpc) alleen de
     // tellingen per niveau en matchtype. Mislukt het, dan is de inventaris onbekend, geen fout van de run.
-    const uitsluitingenRes = await laadUitsluitingenInventaris(supabase, clientId, strategieen.filter((c) => c.actief).map((c) => c.naam), {
-      functie: !actieveTerugtest(), zoekwoordenVanaf: monthsAgo(3),
+    // In een terugtest helemaal niet: de stand is altijd die van vandaag, en de proxy telt er dan 0.
+    const uitsluitingenRes: { inventaris: UitsluitingenInventaris | null; fout: string | null; functieFout?: string | null } = await laadUitsluitingenInventaris(supabase, clientId, strategieen.filter((c) => c.actief).map((c) => c.naam), {
+      functie: true, terugtest: !!actieveTerugtest(), zoekwoordenVanaf: monthsAgo(3),
     }).catch((e: unknown) => ({ inventaris: null, fout: e instanceof Error ? e.message : String(e) }));
     if (uitsluitingenRes.fout && !uitsluitingenRes.inventaris) logger.warn("[monthly] uitsluitingen niet geteld; de inventaris is onbekend", { clientId, fout: uitsluitingenRes.fout });
+    if (uitsluitingenRes.functieFout) logger.warn("[monthly] functie uitsluitingen_inventaris faalde; terug naar de tellingen", { clientId, fout: uitsluitingenRes.functieFout });
 
     // Het feitenblad (blok B1, lib/analysis/maand-v3/): elk getal dat de analyse mag noemen, door code
     // uitgerekend uit dezelfde rijen die de stappen krijgen, met een id. De stappen krijgen hun deel in

@@ -63,6 +63,20 @@ const BIJSTURING = /\b\w*budget\w*|\bbid\w*|\bbod\b|\bboden\b|\bbied\w*|\bbod(?:
 // "Remarketing #2" heet (T05: pauzeren is geen remarketingopbouw). Met producten als object is het feed
 // (0-verkoop naar een eigen bucket, C5), met zoekwoorden of zoektermen hygiëne.
 const AAN_UIT = /^(?:pauzeer\w*|stop\w*|onderbreek\w*|beëindig\w*|zet\s+(?:\w+\s+){0,4}(?:uit|stil|op\s+pauze)\b|schakel\s+(?:\w+\s+){0,4}uit\b|schaal\s+(?:\w+\s+){0,4}af\b)/i;
+// Een afbouw met het werkwoord ACHTERAAN of midden in de zin, zoals Nederlands het vaak zet: "Remarketing #2
+// pauzeren", "Remarketing Nu afschalen tot de meting klopt", "Budget van Remarketing Nu verlagen". AAN_UIT
+// ziet alleen een werkwoord vooraan, en zonder deze regel viel zo'n zin via DOELGROEPEN ("Remarketing") in
+// de laag doelgroepen en dekte hij de opbouw af (review C-b, punt 1). Een ontkende afbouw ("verbreden in
+// plaats van pauzeren", "niet stoppen") telt niet: AFBOUW_ONTKEND haalt die eerst weg.
+const AFBOUW = /\bpauzeer\w*|\bpauzeren\b|\bstop(?:pen|t)?\b|\bafschal\w*|\bafbouw\w*|\buit(?:zetten|schakelen)\b|\bonderbre(?:ken|ek)\b|\bbeëindig\w*|\bbudget\w*\b[^.;]*\b(?:verlag\w*|omlaag|naar\s+(?:€\s*|\$\s*)?0\b)|\bverlaag\w*\b[^.;]*\bbudget\w*/i;
+const AFBOUW_ONTKEND = /\b(?:in\s+plaats\s+van|i\.?p\.?v\.?|niet|zonder|nooit|geen)\s+(?:\w+\s+){0,3}?(?:te\s+)?(?:pauzer\w*|pauzeer\w*|stop\w*|afschal\w*|afbouw\w*|uitzet\w*|uitschakel\w*|verlag\w*|verlaag\w*)/gi;
+
+/** Bouwt deze handeling iets af (pauzeren, stoppen, afschalen, budget omlaag), waar het werkwoord ook staat? */
+export function isAfbouw(handeling: string): boolean {
+  const kern = kernVanHandeling(handeling).replace(AFBOUW_ONTKEND, " ");
+  return AAN_UIT.test(kern) || AFBOUW.test(kern);
+}
+
 const PRODUCTOBJECT = /\bproduct\w*|\bartikel\w*|\bSKU'?s?\b/i;
 const ZOEKOBJECT = /\bzoekwoord\w*|\bzoekterm\w*|\bkeywords?\b|\bsearch terms?\b/i;
 
@@ -89,7 +103,7 @@ export function laagVoorHandeling(tekst: string, object = ""): ActieLaag {
   const handeling = kernVanHandeling(tekst);
   if (METING.test(handeling)) return "meting";
   if (samenvoegActie(handeling)) return "structuur";
-  if (AAN_UIT.test(handeling)) return PRODUCTOBJECT.test(handeling) ? "feed" : ZOEKOBJECT.test(handeling) ? "hygiene" : "bijsturing";
+  if (isAfbouw(handeling)) return PRODUCTOBJECT.test(handeling) ? "feed" : ZOEKOBJECT.test(handeling) ? "hygiene" : "bijsturing";
   if (DOELGROEPEN.test(handeling)) return "doelgroepen";
   if (FEED.test(handeling) || TITELS_VAN_PRODUCTEN.test(handeling)) return "feed";
   if (STRUCTUUR_OVERIG.test(handeling)) return "structuur";

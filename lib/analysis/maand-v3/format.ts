@@ -50,7 +50,7 @@ import { vulVerwijzingenIn } from "./feit-render";
 import type { FeitenBlad } from "./feitenblad";
 import type { Diagnose, KandidaatActie, PoortRegelId } from "./diagnose-types";
 import { DOELVRAAG, UITKOMST_LABEL } from "./diagnose";
-import { LAAG_NAAM, LAAG_RANG, laagVoorHandeling, naActie, sorteerOpLaag, type ActieLaag } from "./actielagen";
+import { inKeten, isAfbouw, LAAG_NAAM, LAAG_RANG, laagVoorHandeling, naActie, sorteerOpLaag, type ActieLaag } from "./actielagen";
 
 export const ACTIES_KOP = "## Acties";
 export const VRAGEN_KOP = "## Vragen aan de klant";
@@ -152,6 +152,11 @@ export interface ActieKeuze {
   geweigerd: GeweigerdeActie[];
 }
 
+// Wat een remarketingactie tot OPBOUW maakt (C3, T05): breder, dynamisch, RLSA, lijsten met productkijkers of
+// winkelwagens. Een afbouw (pauzeren, afschalen, budget omlaag) is het nooit, ook niet met "lijst" erin.
+const OPBOUW = /\bverbre\w*|\bbreder\b|\buitbrei\w*|\bopbouw\w*|\bbouw\w*\s+(?:\w+\s+){0,4}op\b|\bdynamisch\w*|\bRLSA\b|\blijst\w*|\bproductkijker\w*|\bwinkelwagen\w*|\bklantenlijst\w*|\bfeed\w*/i;
+export const bouwtOp = (ingreep: string): boolean => !isAfbouw(ingreep) && OPBOUW.test(ingreep);
+
 /**
  * De 3 tot 5 acties: eerst de aanbevelingen uit de stapacties (de synthese koos ze), dan de
  * kandidaat-acties van de detectoren, op laag. Een kandidaat uit de laag meting gaat altijd mee als
@@ -215,10 +220,27 @@ export function kiesActies(opts: {
   const kandidaten = opts.diagnoses
     .flatMap((d) => d.gevolgen.kandidaatActies.map((k) => ({ d, k })))
     .sort((x, y) => Number(wachtOpVoorwaarde(x.k)) - Number(wachtOpVoorwaarde(y.k)) || LAAG_RANG[x.k.laag] - LAAG_RANG[y.k.laag]);
-  // Een opbouw in de laag doelgroepen (remarketing verbreden, C3) dekt alleen een rij in dezelfde laag:
-  // "Pauzeer Remarketing #2" op dezelfde campagne is afbouw, geen opbouw (T05).
-  const gedekt = (k: KandidaatActie) => rijen.some((r) => (gelijk(r.campagne, k.object) && (k.laag !== "doelgroepen" || r.laag === "doelgroepen"))
+  // Een opbouw in de laag doelgroepen (remarketing verbreden, C3) dekt alleen een rij die zelf opbouwt:
+  // "Remarketing #2 pauzeren" op dezelfde campagne is afbouw, geen opbouw (T05), ook als een zin met het
+  // werkwoord achteraan ooit weer in de laag doelgroepen belandt (review C-b, punt 1).
+  const gedekt = (k: KandidaatActie) => rijen.some((r) => (gelijk(r.campagne, k.object) && (k.laag !== "doelgroepen" || (r.laag === "doelgroepen" && bouwtOp(r.ingreep))))
     || (k.object.startsWith("Conversiemeting") && /conversiemeting/i.test(r.campagne)));
+  // Een verplichte actie (de meting, de opbouw van C3, de bundel van een rode structuur) gaat niet verloren
+  // aan het maximum: bij vijf acties vervangt zij de zwakste rij BUITEN de keten (bijsturing, hygiëne of
+  // evaluatie die niet zelf verplicht is), de laatst toegevoegde eerst. Zonder deze regel viel bij vijf de
+  // structuur na het sorteren weg en bleef "Verlaag het bod op mobiel" staan (review C-b, punt 5).
+  const beschermd = new Set<Actierij>();
+  const maakRuimte = (voor: string): boolean => {
+    if (rijen.length < MAX_ACTIES) return true;
+    for (let i = rijen.length - 1; i >= 0; i--) {
+      const r = rijen[i];
+      if (inKeten(r.laag) || beschermd.has(r)) continue;
+      rijen.splice(i, 1);
+      lot.push(`"${kort(r.ingreep, 80)}" (${r.campagne}): vervangen door ${voor}, al ${MAX_ACTIES} acties (laag ${LAAG_NAAM[r.laag]})`);
+      return true;
+    }
+    return false;
+  };
   const naarRij = (d: Diagnose, k: KandidaatActie): Actierij => ({
     campagne: k.object, ingreep: k.ingreep, waarom: d.label, verwachtEffect: k.verwachtEffect, risico: k.risico, wanneer: k.wanneer, wie: k.wie ?? WIE_BUREAU, bron: `diagnose ${d.id}`,
     laag: k.laag, waaromNuZo: k.waaromNuZo, conflicten: [...k.conflicten], bijSucces: k.bijSucces, bijMislukking: k.bijMislukking,
@@ -226,17 +248,25 @@ export function kiesActies(opts: {
   // De meting eerst, ook als de stappen haar niet als actie gaven (A-01: eerste bevinding is de meting).
   for (const { d, k } of kandidaten.filter((x) => x.k.laag === "meting")) {
     if (gedekt(k)) continue;
-    rijen.unshift(naarRij(d, k));
+    maakRuimte(`de meting (${d.id})`);
+    const rij = naarRij(d, k);
+    beschermd.add(rij);
+    rijen.unshift(rij);
     lot.push(`${d.id} "${k.object}": toegevoegd bovenaan (laag meting)`);
   }
   // C3 (R13, T05): pauzeren of afschalen is nooit de enige remarketingactie. Staat er een afbouw van een
-  // remarketingcampagne in de tabel, dan komt de opbouw erbij, ook boven het minimum; de laag doelgroepen
-  // staat in de tabel vóór de bijsturing, dus valt bij meer dan vijf eerder een latere laag weg.
+  // remarketingcampagne in de tabel, dan komt de opbouw erbij, ook boven het minimum en bij vijf in plaats
+  // van een rij buiten de keten (maakRuimte); de afbouw zelf blijft staan, want juist het paar telt.
   for (const { d, k } of kandidaten.filter((x) => x.d.detector === "remarketing" && x.k.laag === "doelgroepen")) {
     if (gedekt(k)) continue;
-    const afbouw = rijen.some((r) => r.laag === "bijsturing" && (gelijk(r.campagne, k.object) || (d.campagnes ?? []).some((c) => gelijk(c, r.campagne)) || /\bremarketing\w*|\bretarget\w*/i.test(`${r.campagne} ${r.ingreep}`)));
+    const afbouwRijen = rijen.filter((r) => (r.laag === "bijsturing" || isAfbouw(r.ingreep)) && (gelijk(r.campagne, k.object) || (d.campagnes ?? []).some((c) => gelijk(c, r.campagne)) || /\bremarketing\w*|\bretarget\w*/i.test(`${r.campagne} ${r.ingreep}`)));
+    const afbouw = afbouwRijen.length > 0;
+    for (const r of afbouwRijen) beschermd.add(r);
     if (!afbouw) continue;
-    rijen.push(naarRij(d, k));
+    if (!maakRuimte(`de opbouw van remarketing (${d.id})`)) { lot.push(`${d.id} "${k.object}": niet opgenomen, al ${MAX_ACTIES} acties in de keten`); continue; }
+    const rij = naarRij(d, k);
+    beschermd.add(rij);
+    rijen.push(rij);
     lot.push(`${d.id} "${k.object}": toegevoegd, want afbouwen is niet de enige remarketingactie (C3)`);
   }
   // Een verliespost die geen stap noemt (#40), en de bundel van een rode structuurdiagnose (C1: de tweede
@@ -248,8 +278,11 @@ export function kiesActies(opts: {
     const structuur = d.detector === "structuur" && d.uitkomst === "rood" && k === d.gevolgen.kandidaatActies[0];
     const verplicht = verliespost || structuur;
     if (!verplicht && rijen.length >= MIN_ACTIES) continue;
+    if (structuur && !maakRuimte(`de structuur (${d.id})`)) { lot.push(`${d.id} "${k.object}": niet opgenomen, al ${MAX_ACTIES} acties in de keten`); continue; }
     if (rijen.length >= MAX_ACTIES) { lot.push(`${d.id} "${k.object}": niet opgenomen, al ${MAX_ACTIES} acties`); continue; }
-    rijen.push(naarRij(d, k));
+    const rij = naarRij(d, k);
+    if (structuur) beschermd.add(rij);
+    rijen.push(rij);
     lot.push(`${d.id} "${k.object}": toegevoegd${verliespost ? " (verliespost die geen stap noemt)" : structuur ? " (de structuur is een hoofddiagnose)" : " (aanvulling tot het minimum)"}`);
   }
   // C2: in de volgorde van de lagen; wat na de vijfde valt, is de latere laag.

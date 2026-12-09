@@ -57,7 +57,7 @@ import type { Diagnose } from "./diagnose-types";
 import { DREMPELS } from "./drempels";
 import { periodeLabel, renderFeit } from "./feit-render";
 import { METRIEK_LABEL, type BladFeit, type FeitenBlad } from "./feitenblad";
-import { BASIS_ORDERWAARDE } from "./diagnose-feiten";
+import { BASIS_ORDERWAARDE, BASIS_ORDERWAARDE_ONDERGRENS } from "./diagnose-feiten";
 import type { Metriek } from "@/lib/eval/cijfercontrole";
 
 export type DiagnosePoortRegel = "breuk_zonder_detector" | "markt_zonder_typeontleding" | "leerfase_claim" | "showroom_zonder_feit" | "bijzaak_als_hoofddiagnose" | "kannibalisatiebedrag";
@@ -250,7 +250,11 @@ export function cpaOordeelZonderOrderwaarde(zin: string): boolean {
 
 /** De kanttekening met de geschatte orderwaarde van het blad (C7). */
 export function orderwaardeAanvulling(blad: FeitenBlad | undefined, oordeel: PoortOordeel): string {
-  const aov = blad?.feiten.find((f) => f.niveau === "account" && f.basis === BASIS_ORDERWAARDE) ?? null;
+  const vind = (basis: string) => blad?.feiten.find((f) => f.niveau === "account" && f.basis === basis) ?? null;
+  const aov = vind(BASIS_ORDERWAARDE);
+  // Een ondergrens (leads in de kolom drukken de schatting) heet ook zo in de tekst (review C-b, punt 6).
+  const ondergrens = aov ? null : vind(BASIS_ORDERWAARDE_ONDERGRENS);
+  if (ondergrens && blad) return `(Lees dit naast de geschatte orderwaarde van minstens ${renderFeit(ondergrens, blad, "waarde")}, en alleen per order: de kolom Conversies telt ook leads, en die drukken de schatting.)`;
   if (!aov || !blad) return ORDERWAARDE_KANTTEKENING_ZONDER_FEIT;
   return oordeel.leadsInKolom
     ? `(Lees dit naast de geschatte orderwaarde van ${renderFeit(aov, blad, "waarde")}, en alleen per order: de kolom Conversies telt ook leads.)`

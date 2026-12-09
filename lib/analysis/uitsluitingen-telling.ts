@@ -139,6 +139,12 @@ export function inventarisUitFunctie(rijen: readonly FunctieRij[], campagnes: nu
   return inv;
 }
 
+/** "De functie bestaat niet": PostgREST PGRST202 of Postgres 42883 (migratie 133 niet gedraaid). */
+export function functieOntbreekt(error: { code?: string; message?: string } | null | undefined): boolean {
+  if (!error) return false;
+  return error.code === "PGRST202" || error.code === "42883" || /could not find the function|function .* does not exist/i.test(error.message ?? "");
+}
+
 /**
  * De inventaris over de actieve campagnes. Eerst de functie van migratie 133 (als `functie` aan staat),
  * anders, of als die er niet is, de head-counts per niveau en matchtype. Zonder actieve campagnes: null.
@@ -147,17 +153,26 @@ export async function laadUitsluitingenInventaris(
   supabase: SupabaseClient,
   clientId: string,
   campagnes: readonly string[],
-  opts: { functie: boolean; zoekwoordenVanaf: string },
-): Promise<{ inventaris: UitsluitingenInventaris | null; fout: string | null }> {
+  opts: { functie: boolean; zoekwoordenVanaf: string; terugtest?: boolean },
+): Promise<{ inventaris: UitsluitingenInventaris | null; fout: string | null; functieFout?: string | null }> {
+  // In een terugtest is de stand van de uitsluitingen altijd die van vandaag (ads_negative_keywords wordt
+  // bij elke sync helemaal vervangen), en de proxy filtert die op synced_at vóór de peildatum: elke telling
+  // is dan 0. Dus geen inventaris: onbekend, niet "geen uitsluitingen" (review C-b, punt 2).
+  if (opts.terugtest) return { inventaris: null, fout: null, functieFout: null };
   const actief = [...new Set(campagnes.map((c) => c.trim()).filter(Boolean))];
   if (actief.length === 0) return { inventaris: null, fout: "geen actieve campagnes" };
+  // Een fout van de functie valt terug op de tellingen, maar wordt doorgegeven, zodat een kapotte migratie
+  // 133 (timeout, verkeerde vorm) te zien is; alleen "de functie bestaat niet" (133 niet gedraaid) is stil
+  // (review C-b, punt 9).
+  let functieFout: string | null = null;
   if (opts.functie) {
     try {
       const { data, error } = await supabase.rpc("uitsluitingen_inventaris", { p_client_id: clientId, p_campagnes: actief, p_zoekwoorden_vanaf: opts.zoekwoordenVanaf });
       const inv = !error ? inventarisUitFunctie((data ?? []) as FunctieRij[], actief.length) : null;
-      if (inv) return { inventaris: inv, fout: null };
-    } catch {
-      // Geen functie (migratie 133 niet gedraaid) of een terugtest: door naar de tellingen.
+      if (inv) return { inventaris: inv, fout: null, functieFout: null };
+      functieFout = error ? (functieOntbreekt(error) ? null : `uitsluitingen_inventaris: ${error.message ?? String(error)}`) : "uitsluitingen_inventaris: onverwachte vorm van het antwoord";
+    } catch (e) {
+      functieFout = `uitsluitingen_inventaris gooide: ${e instanceof Error ? e.message : String(e)}`;
     }
   }
   const inv: UitsluitingenInventaris = {
@@ -168,9 +183,9 @@ export async function laadUitsluitingenInventaris(
   for (const niveau of UITSLUITING_NIVEAUS) {
     for (const matchType of UITSLUITING_MATCHTYPES) {
       const r = await telUitsluitingen(supabase, clientId, { niveau, matchType, campagnes: actief });
-      if (r.fout !== null || r.aantal === null) return { inventaris: null, fout: r.fout ?? "telling mislukt" };
+      if (r.fout !== null || r.aantal === null) return { inventaris: null, fout: r.fout ?? "telling mislukt", functieFout };
       inv.rijen[niveau][matchType] = r.aantal;
     }
   }
-  return { inventaris: inv, fout: null };
+  return { inventaris: inv, fout: null, functieFout };
 }

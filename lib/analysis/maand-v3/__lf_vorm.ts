@@ -169,7 +169,7 @@ export const REMARKETING = "Remarketing Nu";
 export const CATCHES = ["Shopping | Kappa | Catch non-brand", "Shopping | Lambda | Catch non-brand", "Shopping | Mu | Catch non-brand"];
 
 /** Naam, type, biedstrategie, conversies over juli t/m november, kosten per maand (en in november, als die afwijkt). */
-export const BLOK_C_CAMPAGNES: ReadonlyArray<{ naam: string; type: string; strategie: string; conv5: number; kosten: number; kostenNov?: number }> = [
+export const BLOK_C_CAMPAGNES: ReadonlyArray<{ naam: string; type: string; strategie: string; conv5: number; kosten: number; kostenNov?: number; vanaf?: string }> = [
   { naam: KAPPA_TOF, type: "SEARCH", strategie: "MANUAL_CPC", conv5: 27.2, kosten: 7410 },
   { naam: KAPPA_BOF, type: "SEARCH", strategie: "MANUAL_CPC", conv5: 20.8, kosten: 5407 },
   { naam: LAMBDA_TOF, type: "SEARCH", strategie: "MAXIMIZE_CONVERSIONS", conv5: 46.2, kosten: 2173 },
@@ -180,7 +180,9 @@ export const BLOK_C_CAMPAGNES: ReadonlyArray<{ naam: string; type: string; strat
   // Teruggeschroefd in november: over het venster telt hij wel (C1 telt het deel van de kosten over vijf maanden).
   { naam: SHOP_LAMBDA, type: "SHOPPING", strategie: "TARGET_SPEND", conv5: 8.0, kosten: 1300, kostenNov: 197 },
   { naam: SHOP_MU, type: "SHOPPING", strategie: "MANUAL_CPC", conv5: 11.2, kosten: 1560 },
-  { naam: REMARKETING, type: "DEMAND_GEN", strategie: "MAXIMIZE_CONVERSIONS", conv5: 9.5, kosten: 608 },
+  // Begon in augustus, zoals in het echte account (geen rij voor juni en juli): vier van de vijf maanden in
+  // het venster. Hij hoort bij de zes van de specialist (review C-b, punt 4).
+  { naam: REMARKETING, type: "DEMAND_GEN", strategie: "MAXIMIZE_CONVERSIONS", conv5: 9.5, kosten: 608, vanaf: "2026-08" },
   ...CATCHES.map((naam, i) => ({ naam, type: "SHOPPING", strategie: "MANUAL_CPC", conv5: i === 2 ? 1 : 0, kosten: 0.3 })),
 ];
 
@@ -199,7 +201,10 @@ export function lfBlokCInvoer(over: Partial<FeitenInvoer> = {}, opts: { conversi
   const campagnes: R[] = [];
   for (const maand of BLOK_C_MAANDEN) {
     for (const k of lijst) {
-      const conv = rond2((k.conv5 / 5) * factor);
+      if (k.vanaf && maand < k.vanaf) continue;
+      // conv5 is de som over het venster: verdeeld over de maanden waarin de campagne draaide.
+      const maandenInVenster = BLOK_C_MAANDEN.filter((x) => x >= "2026-07" && (!k.vanaf || x >= k.vanaf)).length;
+      const conv = rond2((k.conv5 / maandenInVenster) * factor);
       const kosten = maand === "2026-11" && k.kostenNov !== undefined ? k.kostenNov : k.kosten;
       campagnes.push(c(k.naam, k.type, maand, kosten, conv, rond2(conv * BLOK_C_AOV[maand]), Math.round(kosten / 3), Math.round(kosten * 20)));
     }
@@ -226,6 +231,7 @@ export function lfBlokCInvoer(over: Partial<FeitenInvoer> = {}, opts: { conversi
       term("kappa houston", KAPPA_TOF, 120), term("kappa houston", KAPPA_BOF, 80),
       term("kappa sofa", KAPPA_TOF, 60), term("kappa sofa", KAPPA_BOF, 30),
       term("lambda recliners", LAMBDA_TOF, 25), term("lambda recliners", LAMBDA_BOF, 15),
+      term("lambda chairs", LAMBDA_TOF, 20), term("lambda chairs", LAMBDA_BOF, 10),
       // De rest staat in één campagne.
       term("sectional couch", KAPPA_TOF, 2600), term("sofa set deal", KAPPA_BOF, 1500),
       term("power recliner", LAMBDA_TOF, 700), term("recliner chair", MU_TOF, 1200), term("modern sofa", MU_BOF, 900),
