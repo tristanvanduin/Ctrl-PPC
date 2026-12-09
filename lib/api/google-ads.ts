@@ -616,6 +616,7 @@ export async function kostenLaatsteDagen(
 /** Google weigert omdat de quota op is (RESOURCE_EXHAUSTED, of HTTP 429). Dan stopt de ontdekking. */
 export function isQuotaFout(e: unknown): boolean {
   return e instanceof Error && (/RESOURCE_EXHAUSTED/.test(e.message) || /\(429\)/.test(e.message));
+}
 
 /** customer.currency_code van een rij uit een vraag FROM customer, of null. */
 function valutaVanRij(row: Record<string, unknown>): string | null {

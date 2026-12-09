@@ -133,8 +133,9 @@ export function getalUitWaarde(waarde: number): GelezenGetal {
 
 // Getal met punt of komma als scheider; met spatie als duizendtal alleen in een bedrag, omdat
 // "week 34 120 klikken" anders als 34.120 gelezen wordt.
-const NUM = String.raw`\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+(?:[.,]\d+)?`;
-const NUM_SP = String.raw`\d{1,3}(?:[   .]\d{3})+(?:,\d+)?|\d+(?:[.,]\d+)?`;
+// Ook Engelse notatie met beide scheiders ("1,234.56", een dollaraccount); leesGetal kiest de decimaal.
+const NUM = String.raw`\d{1,3}(?:,\d{3})+\.\d+|\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+(?:[.,]\d+)?`;
+const NUM_SP = String.raw`\d{1,3}(?:,\d{3})+\.\d+|\d{1,3}(?:[   .]\d{3})+(?:,\d+)?|\d+(?:[.,]\d+)?`;
 const MULT = String.raw`(?:\s?(k|mln|miljoen|mio|duizend)\b)?`;
 const TELWOORDEN = "klikken|kliks|clicks|conversies|conversions|impressies|impressions|vertoningen|leads|sessies|bezoekers|aankopen|transacties|aanvragen|inschrijvingen|registraties";
 // Een metriek gevolgd door een kaal getal: "CPA 45" is een bedrag, "ROAS van 4,8" een aantal,
