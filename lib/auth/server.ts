@@ -15,6 +15,7 @@ import {
 } from "./roles";
 import { bepaalScope } from "./scope";
 import { authAfgedwongen } from "./afdwingen";
+import { aiWeigering } from "@/lib/tenancy/ai-vrijgave";
 
 export interface AuthUser {
   id: string;
@@ -97,6 +98,11 @@ export async function requireCapability(capability: Capability): Promise<AuthUse
   if (!user) return Response.json({ error: "Niet ingelogd" }, { status: 401 });
   if (!can(user.role, capability)) {
     return Response.json({ error: "Onvoldoende rechten" }, { status: 403 });
+  }
+  // AI-analyses zijn dicht voor een zelf aangemeld bureau tot het platform het vrijgeeft (lib/tenancy/ai-vrijgave.ts).
+  if (capability === "analysis:run") {
+    const dicht = await aiWeigering(user);
+    if (dicht) return dicht;
   }
   return user;
 }

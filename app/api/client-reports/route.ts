@@ -23,7 +23,8 @@ import { kanaalMaandenUitDagen, dagbronSelect, blendMonthly } from "@/lib/analys
 import { addDays, today } from "@/lib/reporting-date";
 import { lastCompleteMonth } from "@/lib/period/period-range";
 import { rapportVenster } from "@/lib/client-reports/rapport-venster";
-import { vereisKlantToegangUitBody } from "@/lib/auth/server";
+import { getAuthUser, vereisKlantToegangUitBody } from "@/lib/auth/server";
+import { aiWeigering } from "@/lib/tenancy/ai-vrijgave";
 import { vereisKlantToegangVoorRij } from "@/lib/auth/klanttoegang";
 
 export const maxDuration = 120;
@@ -227,6 +228,12 @@ export async function POST(request: NextRequest) {
   // bureau, met de service-rol erachter.
   const geweigerd = await vereisKlantToegangUitBody(request, "settings:write", clientId);
   if (geweigerd) return geweigerd;
+  // Een rapport schrijft een AI-samenvatting: dicht voor een zelf aangemeld bureau tot het platform het vrijgeeft.
+  const user = await getAuthUser();
+  if (user) {
+    const dicht = await aiWeigering(user);
+    if (dicht) return dicht;
+  }
 
   try {
     await createProgressJob(supabase, {

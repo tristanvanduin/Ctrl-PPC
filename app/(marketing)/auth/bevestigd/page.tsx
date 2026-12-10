@@ -1,6 +1,6 @@
 "use client";
 
-// De landing van de bevestigingsmail na "Account aanmaken" (emailRedirectTo in app/(marketing)/login/page.tsx).
+// De landing van de bevestigingsmail na "Account aanmaken" (emailRedirectTo in app/(marketing)/login/login-formulier.tsx).
 // Publiek pad (isPublicPath dekt /auth/). De browserclient wisselt de code uit de link zelf om voor een sessie
 // (PKCE, detectSessionInUrl van @supabase/ssr); getSession wacht daarop. Dat lukt alleen in de browser waarin
 // het account is aangemaakt. Met sessie: het eigen bureau inrichten (naSessie) en door naar Instellingen bij
@@ -25,7 +25,7 @@ export default function BevestigdPage() {
         setStand({ soort: "inloggen" });
         return;
       }
-      const { naar, melding } = await naSessie("/vandaag");
+      const { naar, melding } = await naSessie("/vandaag", sessie.user.user_metadata?.zelf_aangemeld === true);
       if (weg) return;
       if (melding) setStand({ soort: "fout", melding, naar });
       else window.location.href = naar;

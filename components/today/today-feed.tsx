@@ -12,6 +12,7 @@ import { GodViewTeaser } from "@/components/terminal/god-view-teaser";
 import { WachtendeVoorstellenPerKlant } from "./wachtende-voorstellen";
 import { Uitleg } from "@/components/ui/uitleg";
 import { useKlanten } from "@/lib/clients";
+import { useAccess } from "@/lib/auth/use-access";
 
 // De "Vandaag"-cockpit: cross-client triage. Beantwoordt in één blik — is er iets kapot,
 // welke beslissingen wachten, wat moet vandaag, wat is nieuw, en wie is veilig buiten beeld.
@@ -73,7 +74,20 @@ const BAND_PAGE_SIZE = 15;
  * eerste stap, Google Ads koppelen in Instellingen. Daarna zet de Google-accountkeuze de actieve accounts
  * als klanten klaar (lib/tenancy/google-automatisch.ts).
  */
-function EersteStap({ groet }: { groet: string }) {
+function EersteStap({ groet, magKoppelen }: { groet: string; magKoppelen: boolean }) {
+  // Alleen wie mag koppelen (connection:manage, de admin) krijgt de knop; een meekijker of specialist zonder
+  // toegewezen klanten kan niet koppelen en krijgt de weg naar de beheerder (review 10 december 2026, punt 11).
+  if (!magKoppelen) {
+    return (
+      <div className="space-y-6" data-eerste-stap="geen-klanten">
+        <h1 className="text-page font-bold text-brand-gray">{groet}</h1>
+        <div className="rounded-xl border border-border bg-card shadow-sm p-10 text-center max-w-xl mx-auto">
+          <p className="text-title font-semibold text-brand-gray">Je hebt nog geen klanten.</p>
+          <p className="text-lead text-muted-foreground mt-1.5">Vraag de beheerder van je bureau om je klanten toe te wijzen.</p>
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="space-y-6" data-eerste-stap="google-ads">
       <h1 className="text-page font-bold text-brand-gray">{groet}</h1>
@@ -94,6 +108,7 @@ function EersteStap({ groet }: { groet: string }) {
 export function TodayFeed({ toonGodViewTeaser = false }: { toonGodViewTeaser?: boolean }) {
   const feed = useTodayFeed();
   const { stand: klantenStand, klanten } = useKlanten();
+  const access = useAccess();
   const [owner, setOwner] = useState<OwnerFilter>("team");
   const [channel, setChannel] = useState<ChannelFilter>("all");
   const [expanded, setExpanded] = useState<Record<FeedSeverity, boolean>>({ critical: false, decision: false, watch: false });
@@ -120,13 +135,14 @@ export function TodayFeed({ toonGodViewTeaser = false }: { toonGodViewTeaser?: b
   const greeting = now.getHours() < 12 ? "Goedemorgen" : now.getHours() < 18 ? "Goedemiddag" : "Goedenavond";
   const dateStr = now.toLocaleDateString("nl-NL", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
 
-  if (feed.loading) {
+  const zonderKlanten = !feed.demoMode && klantenStand.status === "klaar" && klantenStand.sessie && !klantenStand.isPlatform && !klantenStand.zonderBureau && klanten.length === 0;
+  if (feed.loading || (zonderKlanten && access.loading)) {
     return <div className="flex items-center justify-center py-20 gap-3"><Loader2 className="w-6 h-6 animate-spin text-brand-blue-ink" /><p className="text-sm text-muted-foreground">Vandaag samenstellen…</p></div>;
   }
 
   // Ingelogd, eigen bureau, nog geen enkele klant: de eerste stap in plaats van een lege cockpit.
-  if (!feed.demoMode && klantenStand.status === "klaar" && klantenStand.sessie && !klantenStand.isPlatform && !klantenStand.zonderBureau && klanten.length === 0) {
-    return <EersteStap groet={greeting} />;
+  if (zonderKlanten) {
+    return <EersteStap groet={greeting} magKoppelen={access.can("connection:manage")} />;
   }
 
   // Geen live data én geen demo-mode: heldere data-unavailable state i.p.v. stilletjes demo tonen.

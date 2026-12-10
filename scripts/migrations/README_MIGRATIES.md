@@ -172,6 +172,12 @@ registreert elke toegepaste migratie met checksum in schema_migrations.
   kolommen meer voor velden zonder lezer (review_status, last_conversion_date, first_page_cpc, effective_cpc_bid,
   size_range_for_search, closing_reason); asset_group_status erbij (een asset in een gepauzeerde assetgroep doet niet mee).
 
+- 138 voorwaarden_aanvaardingen: NIET GEDRAAID (klaargezet 10 december 2026, "Zelf een account aanmaken", review punt 8).
+  Eén tabel, alleen service_role, RLS aan zonder policy: per zelf aangemelde gebruiker de aanvaarde versie van de
+  voorwaarden en het tijdstip van de server. POST /api/aanmelden/bureau schrijft hem vóór het bureau; zonder 138 komt er
+  geen bureau (fail closed). Draaien met akkoord van de eigenaar, vóór "Allow new users to sign up" in Supabase aangaat.
+  (136 en 137 zijn in andere sporen klaargezet.)
+
 ## De volgorde bij de O1-deploy
 
 De autorisatie is pas een grens als alle vier de stappen staan; los van elkaar is elke

@@ -96,6 +96,12 @@ export interface VoorwaardenGegevens {
   aansprakelijkheidMaanden: { woord: string; woordEn: string; getal: number | null };
   /** Verplicht zolang de zin in de voorwaarden staat; zie de kop. Weergave "25.000" (Engels "25,000"). */
   maximumbedragEuro: number | null;
+  /**
+   * [MINIMUMBEDRAG], artikel 13 lid 1: de aansprakelijkheid is beperkt tot het HOOGSTE van wat in de periode is
+   * betaald en dit bedrag, zodat de beperking bij kosteloos gebruik niet op nul uitkomt (een beperking tot nul
+   * houdt bij een mkb-opdrachtgever waarschijnlijk niet stand, en dan geldt er geen grens). Niet hoger dan het maximum.
+   */
+  minimumbedragEuro: number | null;
   /** [ARRONDISSEMENT/VESTIGINGSPLAATS], artikel 16 lid 2: de naam van de rechtbank (het arrondissement), taalneutraal. */
   bevoegdeRechterPlaats: string;
   openPuntenBevestigd: boolean;
@@ -119,27 +125,33 @@ export const BEDRIJF: Bedrijfsgegevens = {
 };
 
 export const PRIVACY: PrivacyGegevens = {
-  versie: "1.1", // 1.1 (10 december 2026): zelf een account aanmaken, paragraaf 2.1
+  versie: "1.1", // 1.1 (10 december 2026): zelf een account aanmaken (paragraaf 2.1) en de verwerkersvoorwaarden (paragraaf 1)
   datum: "2026-12-10",
   vercelRegio: "EU: Dublin (dub1)", // Vercel, Settings, Functions, Region; sinds 8 december 2026 (eigenaar)
 };
 
 // Besluit eigenaar 10 december 2026: publiceren als initiatief van een natuurlijk persoon, zonder KvK en btw.
-// De waarden hieronder zijn een VOORSTEL VAN 10 DECEMBER, DOOR DE EIGENAAR TE BEVESTIGEN: gangbare,
-// voorzichtige waarden, niet door een jurist gecontroleerd (open vraag in lib/juridisch/documenten.ts).
+// De termijnen en bedragen hieronder zijn een VOORSTEL van 10 december 2026: gangbare, voorzichtige waarden,
+// niet door een jurist gecontroleerd (open vraag in lib/juridisch/documenten.ts). De eigenaar heeft ze NOG NIET
+// goedgekeurd ("Zet de terms dan live met wat al wel kan" is geen akkoord op deze bedragen; review 10 december
+// 2026, punt 2). Daarom staat openPuntenBevestigd op false: /voorwaarden en /terms geven een 404, de footer en
+// de sitemap noemen ze niet, en "Account aanmaken" staat uit (er is niets te aanvaarden). Akkoord van de
+// eigenaar op deze tabel = openPuntenBevestigd op true, en deze alinea en de opmerkingen "voorstel" weg.
+// Een gewijzigde waarde na publicatie is een nieuwe versie (VOORWAARDEN.versie en datum omhoog).
 export const VOORWAARDEN: VoorwaardenGegevens = {
   versie: "1.0",
   datum: "2026-12-10",
-  betalingstermijnDagen: 14, // voorstel 10 dec, door de eigenaar te bevestigen
-  tariefAankondigingDagen: 30, // voorstel 10 dec, door de eigenaar te bevestigen (artikel 11 lid 5 en 6)
-  overmachtDagen: 60, // voorstel 10 dec, door de eigenaar te bevestigen
-  wijzigingAankondigingDagen: 30, // voorstel 10 dec, door de eigenaar te bevestigen (artikel 15)
-  opzegtermijn: "één kalendermaand", // voorstel 10 dec, door de eigenaar te bevestigen
+  betalingstermijnDagen: 14, // voorstel 10 dec (artikel 11 lid 3)
+  tariefAankondigingDagen: 30, // voorstel 10 dec (artikel 11 lid 5 en 6)
+  overmachtDagen: 60, // voorstel 10 dec (artikel 14 lid 2)
+  wijzigingAankondigingDagen: 30, // voorstel 10 dec (artikel 15)
+  opzegtermijn: "één kalendermaand", // voorstel 10 dec (artikel 12 lid 2)
   opzegtermijnEn: "one calendar month",
-  aansprakelijkheidMaanden: { woord: "twaalf", woordEn: "twelve", getal: 12 }, // voorstel 10 dec, door de eigenaar te bevestigen
-  maximumbedragEuro: 10000, // voorstel 10 dec, door de eigenaar te bevestigen: absoluut maximum per kalenderjaar
-  // Haarlem valt onder de rechtbank Noord-Holland. Voorstel 10 dec, door de eigenaar te bevestigen.
+  aansprakelijkheidMaanden: { woord: "twaalf", woordEn: "twelve", getal: 12 }, // voorstel 10 dec (artikel 13 lid 1)
+  maximumbedragEuro: 10000, // voorstel 10 dec: absoluut maximum per kalenderjaar (artikel 13 lid 1)
+  minimumbedragEuro: 1000, // voorstel 10 dec: ondergrens van de beperking, ook bij kosteloos gebruik (artikel 13 lid 1)
+  // Haarlem valt onder de rechtbank Noord-Holland (een feit); de keuze voor de rechter van de eigen vestiging is het voorstel.
   bevoegdeRechterPlaats: "Noord-Holland",
-  // Alle plaatshouders hierboven zijn gevuld; de slotnotitie ("PLACEHOLDER — te vervangen") mag dus weg.
-  openPuntenBevestigd: true,
+  // NIET BEVESTIGD: zie de alinea hierboven. Alleen de eigenaar zet dit op true.
+  openPuntenBevestigd: false,
 };

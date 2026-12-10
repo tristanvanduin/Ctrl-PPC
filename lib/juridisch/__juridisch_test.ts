@@ -27,7 +27,7 @@ import { createRequire } from "node:module";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { Bedrijfsgegevens, PrivacyGegevens, VoorwaardenGegevens } from "./bedrijfsgegevens";
-import { SUPABASE_REGIO, SUPABASE_REGIO_EN } from "./bedrijfsgegevens";
+import { SUPABASE_REGIO, SUPABASE_REGIO_EN, VOORWAARDEN } from "./bedrijfsgegevens";
 import {
   AANTAL_TOKEN, PRIVACY_SLEUTELS, SLOT_VOORWAARDEN, TERMIJN_30, VOORWAARDEN_SLEUTELS,
   formatJuridischeDatum, naamMetRechtsvorm, veiligeWaarde, verwijderSlotnotitie, vindInterneMdLinks,
@@ -145,6 +145,7 @@ const VOL_VOORWAARDEN: VoorwaardenGegevens = {
   opzegtermijnEn: "one calendar month",
   aansprakelijkheidMaanden: { woord: "twaalf", woordEn: "twelve", getal: 12 },
   maximumbedragEuro: 25000,
+  minimumbedragEuro: 1000,
   bevoegdeRechterPlaats: "Proefstad",
   openPuntenBevestigd: true,
 };
@@ -494,12 +495,15 @@ async function main(): Promise<void> {
           "[DATUM]": en ? "8 December 2026" : "8 december 2026",
           "[AFZENDER]": naamMetRechtsvorm(VOL_BEDRIJF, taal) ?? "",
           "[VESTIGINGSPLAATS]": VOL_BEDRIJF.vestigingsplaats,
+          "[VESTIGINGSADRES]": VOL_BEDRIJF.vestigingsadres,
+          "[E-MAILADRES]": VOL_BEDRIJF.contactEmail,
           "[KVK-BTW-VERMELDING]": en
             ? ", registered with the Dutch Chamber of Commerce (KvK) under number 12345678, VAT identification number NL123456789B01"
             : ", ingeschreven bij de Kamer van Koophandel onder nummer 12345678, btw-identificatienummer NL123456789B01",
           "[BETALINGSTERMIJN, bijv. 14]": "14",
           "[OPZEGTERMIJN, bijv. één kalendermaand]": en ? "one calendar month" : "één kalendermaand",
           [AANTAL_TOKEN]: en ? "twelve (12)" : "twaalf (12)",
+          "[MINIMUMBEDRAG]": en ? "1,000" : "1.000",
           "[MAXIMUMBEDRAG, optioneel]": en ? "25,000" : "25.000",
           "[TERMIJN, bijv. 60]": "60",
           "[ARRONDISSEMENT/VESTIGINGSPLAATS]": "Proefstad",
@@ -535,14 +539,14 @@ async function main(): Promise<void> {
     check("volledig: beide gepubliceerd", JSON.stringify(juridischePublicatie(VOL)) === JSON.stringify({ privacy: true, voorwaarden: true }));
     const een = leesAlgemeneVoorwaarden({ ...VOL, bedrijf: { ...VOL_BEDRIJF, rechtsvorm: "eenmanszaak" } });
     check("eenmanszaak met KvK en btw: publiceerbaar, met beide in de aanhef", een.publiceerbaar &&
-      een.markdown.includes("Proefbedrijf (eenmanszaak), gevestigd te Proefstad, ingeschreven bij de Kamer van Koophandel onder nummer 12345678, btw-identificatienummer NL123456789B01 (hierna"), String(een.reden));
+      een.markdown.includes("Proefbedrijf (eenmanszaak), gevestigd te Proefstad (adres: Proefstraat 1, 1234 AB Proefstad; e-mail: privacy@proef.test), ingeschreven bij de Kamer van Koophandel onder nummer 12345678, btw-identificatienummer NL123456789B01 (hierna"), String(een.reden));
     // Besluit eigenaar 10 december 2026: de voorwaarden ook als initiatief van een natuurlijk persoon, zonder KvK- of btw-regel.
     for (const taal of ["nl", "en"] as const) {
       const np = leesVVan(taal)({ ...VOL, bedrijf: NP_BEDRIJF });
       check(`natuurlijk persoon ${taal}: voorwaarden publiceerbaar`, np.publiceerbaar, String(np.reden));
       const aanhef = taal === "en"
-        ? "between Proefinitiatief, an initiative of Piet Proef, established in Proefstad (hereinafter"
-        : "tussen Proefinitiatief, een initiatief van Piet Proef, gevestigd te Proefstad (hierna";
+        ? "between Proefinitiatief, an initiative of Piet Proef, established in Proefstad (address: Proefstraat 1, 1234 AB Proefstad; email: privacy@proef.test) (hereinafter"
+        : "tussen Proefinitiatief, een initiatief van Piet Proef, gevestigd te Proefstad (adres: Proefstraat 1, 1234 AB Proefstad; e-mail: privacy@proef.test) (hierna";
       check(`natuurlijk persoon ${taal}: aanhef zonder KvK of btw`, np.markdown.includes(aanhef) && !/Kamer van Koophandel|Chamber of Commerce|btw-identificatie|VAT identification/.test(np.markdown), np.markdown.slice(0, 400));
       for (const [veld, b] of [["bedrijf.kvkNummer", { ...NP_BEDRIJF, kvkNummer: "12345678" }], ["bedrijf.btwNummer", { ...NP_BEDRIJF, btwNummer: "NL123456789B01" }]] as const) {
         const r = leesVVan(taal)({ ...VOL, bedrijf: b });
@@ -790,24 +794,34 @@ async function main(): Promise<void> {
       const r = render(React.createElement(Pagina));
       check(`T39c ${naam}: rendert (geen 404) zonder haken`, "html" in r && !tekst(r.html).includes("[") && !tekst(r.html).includes("]"), "fout" in r ? String(r.fout) : "");
     }
-    // Besluit eigenaar 10 december 2026: de voorwaarden live als initiatief van een natuurlijk persoon.
+    // Besluit eigenaar 10 december 2026: de voorwaarden live als initiatief van een natuurlijk persoon. De waarden
+    // (termijnen, bedragen, rechter) wachten op het akkoord van de eigenaar (review punt 2): tot dan houdt
+    // openPuntenBevestigd ze dicht, en alleen dat. Met het akkoord (de vlag op true) zijn ze publiceerbaar zoals hieronder.
     for (const [taal, v] of [["nl", leesAlgemeneVoorwaarden()], ["en", leesAlgemeneVoorwaardenEn()]] as const) {
-      check(`T39d ${taal}: voorwaarden publiceerbaar met de gegevens van de eigenaar`, v.publiceerbaar, String(v.reden));
+      check(`T39d0 ${taal}: met de repo van vandaag dicht, en alleen door openPuntenBevestigd`,
+        VOORWAARDEN.openPuntenBevestigd || (!v.publiceerbaar && JSON.stringify(v.ontbrekend) === JSON.stringify(["voorwaarden.openPuntenBevestigd"]) && v.ongeldig.length === 0),
+        JSON.stringify([v.reden, v.ontbrekend]));
+    }
+    const metAkkoord = { voorwaarden: { ...VOORWAARDEN, openPuntenBevestigd: true } };
+    for (const [taal, v] of [["nl", leesAlgemeneVoorwaarden(metAkkoord)], ["en", leesAlgemeneVoorwaardenEn(metAkkoord)]] as const) {
+      check(`T39d ${taal}: voorwaarden publiceerbaar met de gegevens van de eigenaar (na akkoord)`, v.publiceerbaar, String(v.reden));
       check(`T39d ${taal}: niets over, ongeldig, ontbrekend of te wijzigen`,
         v.overgebleven.length + v.ongeldig.length + v.ontbrekend.length + v.tekstwijzigingNodig.length === 0,
         JSON.stringify([v.overgebleven, v.ongeldig, v.ontbrekend, v.tekstwijzigingNodig]));
       const t = tekst(html(v.markdown, taal));
       const moet = taal === "en"
-        ? ["between Ctrl PPC, an initiative of Tristan van Duin, established in Haarlem (hereinafter", "10 December 2026", "€ 10,000 per calendar year", "twelve (12) months", "within 14 days", "one calendar month", "district court of Noord-Holland"]
-        : ["tussen Ctrl PPC, een initiatief van Tristan van Duin, gevestigd te Haarlem (hierna", "10 december 2026", "€ 10.000 per kalenderjaar", "twaalf (12) maanden", "binnen 14 dagen", "één kalendermaand", "rechtbank Noord-Holland"];
+        ? ["between Ctrl PPC, an initiative of Tristan van Duin, established in Haarlem (address: Waddenstraat 711, Haarlem; email: info@ctrlppc.com", "10 December 2026", "€ 10,000 per calendar year", "and € 1,000", "twelve (12) months", "within 14 days", "one calendar month", "district court of Noord-Holland", "Annex 1", "Microsoft Advertising, Meta and LinkedIn) and AI Model Providers"]
+        : ["tussen Ctrl PPC, een initiatief van Tristan van Duin, gevestigd te Haarlem (adres: Waddenstraat 711, Haarlem; e-mail: info@ctrlppc.com", "10 december 2026", "€ 10.000 per kalenderjaar", "en € 1.000", "twaalf (12) maanden", "binnen 14 dagen", "één kalendermaand", "rechtbank Noord-Holland", "Bijlage 1", "Microsoft Advertising, Meta en LinkedIn) en AI-modelproviders"];
       for (const m of moet) check(`T39d ${taal}: bevat ${m}`, t.includes(m));
       check(`T39d ${taal}: geen KvK- of btw-regel, geen slotnotitie`, !/Kamer van Koophandel|Chamber of Commerce|btw-identificatie|VAT identification|PLACEHOLDER/.test(v.markdown));
     }
-    check("T39d: juridischePublicatie() = { privacy: true, voorwaarden: true }", JSON.stringify(pub) === JSON.stringify({ privacy: true, voorwaarden: true }), JSON.stringify(pub));
+    check("T39d: juridischePublicatie() volgt de vlag van de eigenaar", JSON.stringify(pub) === JSON.stringify({ privacy: true, voorwaarden: VOORWAARDEN.openPuntenBevestigd }), JSON.stringify(pub));
     const st = statusTekst();
     check("T39e: statusTekst: NL publiceerbaar", st.includes("Privacybeleid NL (/privacy)\n  PUBLICEERBAAR"), st.slice(0, 300));
     check("T39e: statusTekst: EN publiceerbaar", st.includes("Privacy Policy EN (/privacy/en)\n  PUBLICEERBAAR"));
-    check("T39e: statusTekst: voorwaarden publiceerbaar", /\(\/voorwaarden[^\n]*\n {2}PUBLICEERBAAR/.test(st) && /\(\/terms[^\n]*\n {2}PUBLICEERBAAR/.test(st), st);
+    check("T39e: statusTekst: voorwaarden volgen de vlag", VOORWAARDEN.openPuntenBevestigd
+      ? /\(\/voorwaarden[^\n]*\n {2}PUBLICEERBAAR/.test(st) && /\(\/terms[^\n]*\n {2}PUBLICEERBAAR/.test(st)
+      : /\(\/voorwaarden[^\n]*\n {2}NIET PUBLICEERBAAR/.test(st) && /\(\/terms[^\n]*\n {2}NIET PUBLICEERBAAR/.test(st), st);
     check("T39e: het statusscript drukt statusTekst af", code("scripts/juridisch-status.ts").includes("console.log(statusTekst())"));
   });
 
@@ -849,6 +863,15 @@ async function main(): Promise<void> {
     const disallow = regels.flatMap((x) => (Array.isArray(x.disallow) ? x.disallow : x.disallow ? [x.disallow] : []));
     check("T27: allow bevat /privacy, /voorwaarden en /terms", allow.includes("/privacy") && allow.includes("/voorwaarden") && allow.includes("/terms"));
     check("T27c: /terms en /voorwaarden zijn publiek (geen inlogwal)", isPublicPath("/terms") && isPublicPath("/voorwaarden") && !isPublicPath("/terms/x"));
+    // Review 10 december 2026, punt 16: een oud HTML-concept naast de bron sprak de tekst tegen (met plaatshouders en
+    // "Concept"). Alleen de vier .md's zijn de bron; geen juridisch HTML-bestand in docs/juridisch of public/.
+    const inMap = readdirSync(join(process.cwd(), "docs/juridisch")).sort();
+    check("T26d: docs/juridisch heeft alleen de vier .md-bronnen", JSON.stringify(inMap) === JSON.stringify(
+      [PRIVACY_BRON, PRIVACY_EN_BRON, VOORWAARDEN_BRON, VOORWAARDEN_EN_BRON].map((p) => p.slice("docs/juridisch/".length)).sort()), JSON.stringify(inMap));
+    const publiek = (function alle(d: string): string[] {
+      return readdirSync(d).flatMap((n) => { const p = join(d, n); return statSync(p).isDirectory() ? alle(p) : [p]; });
+    })(join(process.cwd(), "public"));
+    check("T26d: geen voorwaarden of privacy als los bestand in public/", !publiek.some((p) => /voorwaarden|terms|privacy/i.test(p)), JSON.stringify(publiek.filter((p) => /voorwaarden|terms|privacy/i.test(p))));
     check("T26c: de EN-bron van de voorwaarden valt onder de glob", VOORWAARDEN_EN_BRON.startsWith("docs/juridisch/") && VOORWAARDEN_EN_BRON.endsWith(".md") && !VOORWAARDEN_EN_BRON.slice("docs/juridisch/".length).includes("/"));
     check("T27: disallow ongewijzigd", JSON.stringify(disallow) === JSON.stringify(["/login", "/auth/", "/vandaag", "/god-view", "/portfolio", "/client/", "/clients", "/settings", "/admin", "/decision-terminal", "/scripts", "/insights", "/api/"]));
     check("T27b: /privacy/en valt onder een allow-prefix en onder geen disallow-prefix",
@@ -882,7 +905,8 @@ async function main(): Promise<void> {
     const enPagina = render(React.createElement(PrivacyEnPage));
     check("T30 en: article lang=en", "html" in enPagina && enPagina.html.startsWith('<article lang="en"'));
     const termsPagina = render(React.createElement(TermsPage));
-    check("T30 terms: article lang=en", "html" in termsPagina && termsPagina.html.startsWith('<article lang="en"'));
+    check("T30 terms: article lang=en (of een 404 zolang de voorwaarden dicht zijn)",
+      leesAlgemeneVoorwaardenEn().publiceerbaar ? "html" in termsPagina && termsPagina.html.startsWith('<article lang="en"') : is404(termsPagina));
     for (const [naam, m] of [["privacy", privacyMetadata], ["privacy en", privacyEnMetadata], ["voorwaarden", voorwaardenMetadata], ["terms", termsMetadata]] as const) {
       const og = m.openGraph as { title?: unknown; description?: unknown; type?: unknown } | undefined;
       check(`T33 ${naam}: openGraph met dezelfde titel en omschrijving, type website`,
@@ -1594,12 +1618,13 @@ async function main(): Promise<void> {
     }
     // Artikel 4 lid 5: bij een zelf aangemaakt account staan de automatische AI-analyses uit. Het bureau begint
     // op licentie basis (geen SOP-dekking) en een klant komt er alleen via de Google-accountkeuze, met sops_enabled false.
-    const aanmelden = code("lib/tenancy/aanmelden.ts");
+    // De enige toegestane vermelding van licentie is de telling van de Foundation-limiet (een lezing).
+    const aanmelden = code("lib/tenancy/aanmelden.ts").split('.eq("licentie", "basis")').join("");
     check("G15b: zelf aanmelden zet geen licentie, sops_enabled of AI-budget",
       !/licentie|sops_enabled|llm_maandbudget_eur|whitelabel_actief/.test(aanmelden) && /insert\(\{ slug: rij\.slug, name: rij\.name \}\)/.test(aanmelden));
     check("G15b: een klant uit de Google-accountkeuze heeft sops_enabled: false", /\bsops_enabled\s*:\s*false\b/.test(code("lib/tenancy/google-accountkeuze.ts")));
     // Artikel 3 lid 2: zelf een account aanmaken en daarbij de voorwaarden aanvaarden.
-    const login = code("app/(marketing)/login/page.tsx");
+    const login = code("app/(marketing)/login/login-formulier.tsx");
     check("G15c: /login heeft Account aanmaken met akkoord op /voorwaarden en de versie in de metadata",
       /auth\.signUp\(/.test(login) && login.includes('href="/voorwaarden"') && login.includes("voorwaarden_versie: VOORWAARDEN.versie") && login.includes("if (!akkoord)"));
     for (const [taal, md] of V_TALEN.map(([t, m]) => [t, m] as const)) {

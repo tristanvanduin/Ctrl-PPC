@@ -12,7 +12,7 @@ This privacy policy explains how [AFZENDER] ([VESTIGINGSADRES][KVK-VERMELDING]; 
 
 Ctrl PPC is a B2B platform used by marketing agencies and advertisers ("Customers") to analyse advertising data. Under the GDPR, the distinction between our two roles is essential:
 
-* **As a processor.** For the advertising and campaign data that is retrieved and analysed on behalf of the Customer through Google Ads, Microsoft Advertising, Meta and LinkedIn (and, if the Customer connects them, Google Analytics 4 and Google Search Console), we act as a **processor**. The Customer (or its own client) is and remains the **controller** of that data. The arrangements are laid down in a data processing agreement between Ctrl PPC and the Customer.
+* **As a processor.** For the advertising and campaign data that is retrieved and analysed on behalf of the Customer through Google Ads, Microsoft Advertising, Meta and LinkedIn (and, if the Customer connects them, Google Analytics 4 and Google Search Console), we act as a **processor**. The Customer (or its own client) is and remains the **controller** of that data. The arrangements are set out in the data processing terms in Annex 1 to our terms and conditions, or in a separate data processing agreement if Ctrl PPC and the Customer conclude one.
 * **As a controller.** For the data we collect about the Customer itself and its users (account data, billing data, use of the Platform) and about visitors to our website, we are the **controller** ourselves.
 
 This policy describes both roles. Where relevant, it states in which capacity we act.

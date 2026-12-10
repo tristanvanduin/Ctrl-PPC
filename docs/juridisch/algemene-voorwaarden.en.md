@@ -4,7 +4,7 @@
 
 *Dutch version: [Algemene Voorwaarden in het Nederlands](/voorwaarden). This is a translation; in the event of any discrepancy, the Dutch version prevails.*
 
-These terms and conditions apply to all agreements between [AFZENDER], established in [VESTIGINGSPLAATS][KVK-BTW-VERMELDING] (hereinafter: **"Ctrl PPC"**), and the client entering into an agreement with Ctrl PPC (hereinafter: **"Customer"**), relating to the use of the Ctrl PPC platform.
+These terms and conditions apply to all agreements between [AFZENDER], established in [VESTIGINGSPLAATS] (address: [VESTIGINGSADRES]; email: [E-MAILADRES])[KVK-BTW-VERMELDING] (hereinafter: **"Ctrl PPC"**), and the client entering into an agreement with Ctrl PPC (hereinafter: **"Customer"**), relating to the use of the Ctrl PPC platform.
 
 ---
 
@@ -62,7 +62,7 @@ In these terms and conditions:
 
 ## Article 7 — Dependence on third parties: Connected Platforms and AI Model Providers
 
-1. The functioning of the Platform depends on the availability, operation and terms of Connected Platforms (including Google Ads, Meta and LinkedIn) and AI Model Providers (including OpenRouter and the model providers behind it). These third parties are not controlled by Ctrl PPC.
+1. The functioning of the Platform depends on the availability, operation and terms of Connected Platforms (including Google Ads, Microsoft Advertising, Meta and LinkedIn) and AI Model Providers (including OpenRouter and the model providers behind it). These third parties are not controlled by Ctrl PPC.
 2. **Ctrl PPC is not liable for loss, outage, delay or inaccurate or incomplete operation of the Service insofar as this results from:**
    * outages, maintenance or downtime at Connected Platforms or AI Model Providers;
    * changes, restrictions, deprecation or discontinuation of APIs, endpoints or features by Connected Platforms or AI Model Providers;
@@ -88,7 +88,7 @@ In these terms and conditions:
 
 ## Article 10 — Processing of personal data
 
-1. Insofar as Ctrl PPC processes personal data on behalf of the Customer in performing the Agreement, it does so as a processor within the meaning of the General Data Protection Regulation (GDPR), in accordance with the [Privacy Policy](./privacy-statement.en.md) and a data processing agreement to be concluded between the Parties.
+1. Insofar as Ctrl PPC processes personal data on behalf of the Customer in performing the Agreement, it does so as a processor within the meaning of the General Data Protection Regulation (GDPR), in accordance with the [Privacy Policy](./privacy-statement.en.md) and the data processing terms in Annex 1, which are accepted together with these terms. If the Parties conclude a separate data processing agreement, that agreement prevails.
 2. Insofar as Ctrl PPC processes personal data about the Customer itself and its users (for example account data and billing data), it does so as an independent controller, as further explained in the Privacy Policy.
 3. The Customer warrants that it is entitled to provide to Ctrl PPC the personal data that it processes (or has processed) through the Platform, and that it has complied with its own GDPR obligations towards the data subjects.
 
@@ -110,7 +110,7 @@ In these terms and conditions:
 
 ## Article 13 — Liability
 
-1. The total liability of Ctrl PPC towards the Customer, on any ground whatsoever (contract, tort or otherwise), is per event (a series of related events counting as one event) **limited to the total amount the Customer paid to Ctrl PPC for the Service during the [AANTAL] (…) months immediately preceding the event giving rise to the liability**, with an absolute maximum of € [MAXIMUMBEDRAG, optioneel] per calendar year.
+1. The total liability of Ctrl PPC towards the Customer, on any ground whatsoever (contract, tort or otherwise), is per event (a series of related events counting as one event) **limited to the higher of: the total amount the Customer paid to Ctrl PPC for the Service during the [AANTAL] (…) months immediately preceding the event giving rise to the liability, and € [MINIMUMBEDRAG]**, with an absolute maximum of € [MAXIMUMBEDRAG, optioneel] per calendar year.
 2. Ctrl PPC is in no event liable for **indirect loss**, including in any event: consequential loss, lost profit, missed savings, lost revenue, reduced goodwill, loss due to business interruption, and loss resulting from inaccurate or incomplete data or output supplied by AI Model Providers or Connected Platforms.
 3. The exclusions and limitations in this article do not apply insofar as the loss results from intent or deliberate recklessness on the part of Ctrl PPC or its management.
 4. Any claim for damages against Ctrl PPC lapses if it has not been brought before a court within twelve (12) months after the Customer became aware, or could reasonably have become aware, of the loss and the possible liability of Ctrl PPC.
@@ -136,6 +136,22 @@ In these terms and conditions:
 1. Ctrl PPC may transfer its rights and obligations under the Agreement to a third party in the context of a transfer of (part of) the activities of Ctrl PPC, including their contribution to a legal entity, without the prior consent of the Customer. Ctrl PPC informs the Customer of this In Writing.
 2. The Customer may not transfer rights or obligations under the Agreement to a third party without the prior written consent of Ctrl PPC.
 3. These terms are also available in Dutch. In the event of any discrepancy between the two versions, the Dutch version prevails.
+
+## Annex 1 — Data processing terms
+
+These data processing terms form part of the Agreement and are accepted together with these terms and conditions. They apply insofar as Ctrl PPC processes personal data on behalf of the Customer in performing the Agreement (Article 10(1)), and give effect to Article 28(3) GDPR. If the Parties conclude a separate data processing agreement, that agreement prevails.
+
+1. **Subject matter, nature and purpose.** Ctrl PPC processes the personal data contained in the data the Customer has retrieved through the Connected Platforms, and in what the Customer and its users enter in the Platform themselves, solely to provide the Service: retrieving, storing, analysing and presenting it, and having analyses prepared by AI Model Providers. This concerns the data and categories of data subjects named in the Privacy Policy, such as search terms typed by visitors, names and email addresses in the change history of advertising accounts, and contact details of the Customer's users. The processing lasts as long as the Agreement, and thereafter until deletion under paragraph 8.
+2. **Instructions.** Ctrl PPC processes the personal data only on documented instructions from the Customer, including with regard to transfers to countries outside the European Economic Area, unless required to do so by law; in that case Ctrl PPC informs the Customer of that requirement beforehand, unless the law prohibits this. The Agreement, these terms and the settings the Customer chooses in the Platform (such as which accounts it connects) constitute those instructions. If, in the opinion of Ctrl PPC, an instruction infringes the GDPR, Ctrl PPC informs the Customer immediately.
+3. **Confidentiality.** Ctrl PPC ensures that everyone under its authority who has access to the personal data is bound by confidentiality.
+4. **Security.** Ctrl PPC takes appropriate technical and organisational measures as referred to in Article 32 GDPR, including encrypted connections, access control per agency and per client, encrypted backups and limiting access to those who need it for the Service. The Privacy Policy describes the measures in more detail.
+5. **Sub-processors.** The Customer gives general authorisation for the engagement of the sub-processors named in the Privacy Policy. Ctrl PPC announces an intended addition or replacement In Writing in advance; the Customer may object within a reasonable period, and terminate the Agreement if the Parties cannot agree. Ctrl PPC imposes on every sub-processor at least the same obligations as these terms, and remains responsible towards the Customer for its compliance.
+6. **Rights of data subjects.** Ctrl PPC assists the Customer, insofar as reasonably possible, in responding to requests from data subjects for access, rectification, erasure, restriction, portability or objection. A request that Ctrl PPC receives directly is forwarded to the Customer without undue delay.
+7. **Assistance and personal data breaches.** Ctrl PPC assists the Customer in complying with the obligations under Articles 32 to 36 GDPR, taking into account the nature of the processing and the information available to Ctrl PPC. Ctrl PPC notifies the Customer of a personal data breach without undue delay after becoming aware of it, with the information the Customer needs to make any notification.
+8. **End of processing.** After the Agreement ends, Ctrl PPC deletes the personal data in accordance with the periods in the Privacy Policy, or, at the Customer's request, first returns it, unless a statutory obligation to retain it applies.
+9. **Information and audits.** Ctrl PPC makes available to the Customer all information necessary to demonstrate compliance with these terms, and allows for audits and inspections by the Customer or an auditor mandated by it, after reasonable notice and at the Customer's expense.
+10. **Transfers.** Personal data is transferred to countries outside the European Economic Area only with appropriate safeguards, as described in the Privacy Policy.
+11. **Liability.** Article 13 applies to liability under these data processing terms.
 
 ---
 

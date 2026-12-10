@@ -72,6 +72,7 @@ import {
 } from "./google-geheugen";
 import { LIJST_MAX_OPERATIES, MAX_KOSTENCHECKS_PER_NACHT, MAX_ONTDEK_OPERATIES_PER_NACHT } from "./google-accountkeuze-tekst";
 import { planEersteSync, type EersteSyncDeps, type EersteSyncPlan } from "@/lib/sync/eerste-sync";
+import { MAX_GOOGLE_KLANTEN_AANMELDBUREAU, isAanmeldBureau } from "./aanmelden";
 
 export type { Aanleiding } from "./google-geheugen";
 
@@ -87,6 +88,11 @@ export const KOPPELING_VERS_MINUTEN = 10;
 const KOSTEN_PARALLEL = 5;
 
 // ── Puur ────────────────────────────────────────────────────────────────────
+
+/** De klantgrens van een bureau voor automatisch toevoegen: alleen een zelf aangemeld bureau heeft er een. */
+export function klantgrensVoor(slug: string | null | undefined): number | undefined {
+  return isAanmeldBureau(slug) ? MAX_GOOGLE_KLANTEN_AANMELDBUREAU : undefined;
+}
 
 /** De demobureaus (slug demo of demo-...): daar gebeurt niets automatisch. */
 export function isDemoBureau(slug: string | null | undefined): boolean {
@@ -120,12 +126,14 @@ export interface Teller {
   nietGecontroleerd: number;
   verdachtVerdwenen: number;
   fouten: number;
+  /** Niet toegevoegd of niet gecontroleerd omdat het bureau aan zijn klantgrens zit (opties.maxKlanten). */
+  bovenKlantgrens: number;
 }
 export type TellerSleutel = keyof Teller;
 
 const nieuweTeller = (): Teller => ({
   nietActief: 0, alKlant: 0, anderBureau: 0, handmatig: 0, overgeslagenDoorGebruiker: 0, nietAutomatisch: 0,
-  uitgezet: 0, verdwenen: 0, gesloten: 0, hersteld: 0, nietGecontroleerd: 0, verdachtVerdwenen: 0, fouten: 0,
+  uitgezet: 0, verdwenen: 0, gesloten: 0, hersteld: 0, nietGecontroleerd: 0, verdachtVerdwenen: 0, fouten: 0, bovenKlantgrens: 0,
 });
 
 export type Beoordeling =
@@ -319,6 +327,12 @@ export interface OntdekOpties {
   maxKostenchecks?: number;
   /** Hoogstens zoveel Google-operaties in totaal, lijst plus kostenchecks (de nacht: wat er van het budget over is). */
   maxOperaties?: number;
+  /**
+   * Hoogstens zoveel Google-klanten in het bureau na deze run (de bestaande meegeteld). Alleen bij een zelf
+   * aangemeld bureau (klantgrensVoor): het Google-quotum is platformbreed (A6), en een vreemd MCC mag het niet
+   * opmaken. Ook de kostenchecks gaan niet verder dan de ruimte. Leeg: geen grens.
+   */
+  maxKlanten?: number;
   deps?: OntdekDeps;
 }
 
@@ -415,6 +429,8 @@ async function ontdekIntern(db: SupabaseClient, agencyId: string, opties: Ontdek
   const schrijf: GeheugenRij[] = [];
   const kandidaten: GoogleKlantKeuze[] = [];
 
+  const ruimte = opties.maxKlanten === undefined ? Infinity : Math.max(0, opties.maxKlanten - eigen.length);
+
   // ── stap C: per account ───────────────────────────────────────────────────
   for (const k of klanten) {
     const st = standVan(k.customerId, rijen, agencyId).stand;
@@ -431,10 +447,15 @@ async function ontdekIntern(db: SupabaseClient, agencyId: string, opties: Ontdek
   // steeds faalt (kostenfout, met een datum) de rest niet buiten de grens.
   const controleVan = (id: string) => perId.get(id)?.kostenGecontroleerdAt ?? "";
   kandidaten.sort((x, y) => controleVan(x.customerId).localeCompare(controleVan(y.customerId)) || x.customerId.localeCompare(y.customerId));
+  if (ruimte === 0 && kandidaten.length > 0) {
+    // Vol: niets controleren of toevoegen (geen Google-operaties).
+    teller.bovenKlantgrens += kandidaten.length;
+    kandidaten.length = 0;
+  }
 
   // ── stap D: de kostencheck ────────────────────────────────────────────────
   const operatiesOver = opties.maxOperaties === undefined ? Infinity : Math.max(0, opties.maxOperaties - lijst.operaties);
-  const max = Math.max(0, Math.min(opties.maxKostenchecks ?? MAX_KOSTENCHECKS, MAX_KOSTENCHECKS, operatiesOver));
+  const max = Math.max(0, Math.min(opties.maxKostenchecks ?? MAX_KOSTENCHECKS, MAX_KOSTENCHECKS, operatiesOver, ruimte));
   const venster = kostenVenster(nu);
   const kosten = deps.kosten ?? kostenLaatsteDagen;
   const credentials = cred.credentials;
@@ -503,6 +524,11 @@ async function ontdekIntern(db: SupabaseClient, agencyId: string, opties: Ontdek
         return false;
       });
     }
+  }
+  if (teVoegen.length > ruimte) {
+    // Boven de klantgrens: de accounts met de meeste kosten eerst; de rest komt (bij ruimte) een volgende keer.
+    teller.bovenKlantgrens += teVoegen.length - ruimte;
+    teVoegen = [...teVoegen].sort((a, b) => b.micros - a.micros || a.k.customerId.localeCompare(b.k.customerId)).slice(0, ruimte);
   }
   for (const { k, micros } of teVoegen) {
     if (droog) {
@@ -703,7 +729,7 @@ export async function automatischNaKoppelen(
       if (u === "onbekend") return { ok: false, reden: "google_fout", error: "Google gaf nu geen accountlijst" };
       // automatisch: het MCC staat (ontdek leest de credentials opnieuw); geen: verder zonder MCC.
     }
-    const u = await ontdekGoogleAccounts(db, agencyId, { aanleiding, gebruikerId, nu, deadlineMs: deadline, deps });
+    const u = await ontdekGoogleAccounts(db, agencyId, { aanleiding, gebruikerId, nu, deadlineMs: deadline, deps, maxKlanten: klantgrensVoor(slug) });
     if (!u.ok || u.droog || u.toegevoegd.length === 0 || !opties.eersteSync) return u;
     // De eerste sync: dezelfde ingang als na handmatig toevoegen. Werpt niet; voor de zekerheid toch gevangen,
     // want een fout hier mag de toevoegingen niet als mislukt melden.
@@ -803,10 +829,13 @@ export async function ontdekAlleBureaus(
 
   // Demobureaus overslaan (slug). Leesfout: dan geen enkel bureau (liever niets dan een demo vullen).
   let overgeslagenDemo = 0;
+  const slugVan = new Map<string, string | null>();
   if (ids.length > 0) {
     const { data: ag, error: agFout } = await db.from("agencies").select("id, slug").in("id", ids);
     if (agFout) return { ok: false, error: "agencies niet leesbaar", droog, bureaus: [], doorgeschoven: [], overgeslagenDemo: 0, kostenchecks: 0 };
-    const demo = new Set(((ag ?? []) as { id: string; slug: string | null }[]).filter((a) => isDemoBureau(a.slug)).map((a) => String(a.id)));
+    const rijenAg = (ag ?? []) as { id: string; slug: string | null }[];
+    const demo = new Set(rijenAg.filter((a) => isDemoBureau(a.slug)).map((a) => String(a.id)));
+    for (const a of rijenAg) slugVan.set(String(a.id), a.slug);
     overgeslagenDemo = ids.filter((id) => demo.has(id)).length;
     ids = ids.filter((id) => !demo.has(id));
   }
@@ -830,6 +859,7 @@ export async function ontdekAlleBureaus(
     try {
       const u = await (deps.ontdek ?? ontdekGoogleAccounts)(db, agencyId, {
         aanleiding: "nacht", droog, nu: opties.nu, budgetMs: NACHT_BUDGET_PER_BUREAU_MS, maxKostenchecks: over, maxOperaties: opsOver, deps: deps.ontdekDeps,
+        maxKlanten: klantgrensVoor(slugVan.get(agencyId) ?? null),
       });
       if (!u.ok) { operaties += u.operaties ?? 0; bureaus.push(leeg(agencyId, false, u.reden)); continue; }
       checks += u.kostenchecks;

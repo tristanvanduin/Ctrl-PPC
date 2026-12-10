@@ -62,11 +62,14 @@ export const VOORWAARDEN_SLEUTELS = [
   "[DATUM]",
   "[AFZENDER]",
   "[VESTIGINGSPLAATS]",
+  "[VESTIGINGSADRES]",
+  "[E-MAILADRES]",
   "[KVK-BTW-VERMELDING]",
   "[BETALINGSTERMIJN, bijv. 14]",
   TERMIJN_30,
   "[OPZEGTERMIJN, bijv. één kalendermaand]",
   AANTAL_TOKEN,
+  "[MINIMUMBEDRAG]",
   "[MAXIMUMBEDRAG, optioneel]",
   "[TERMIJN, bijv. 60]",
   "[ARRONDISSEMENT/VESTIGINGSPLAATS]",
@@ -392,20 +395,31 @@ export function vulVoorwaardenIn(md: string, b: Bedrijfsgegevens, v: Voorwaarden
     if (!Number.isInteger(getal) || getal < 1 || getal > 120) return { fout: "geen geheel aantal maanden tussen 1 en 120" };
     return { ok: `${woord.trim()} (${getal})` };
   })();
-  const bedrag = ((): Waarde => {
-    const n = v.maximumbedragEuro;
+  const euro = (n: number | null): Waarde => {
     if (n === null) return LEEG;
     return Number.isInteger(n) && n > 0 ? { ok: n.toLocaleString(taal === "en" ? "en-GB" : "nl-NL") } : { fout: "geen geheel bedrag groter dan 0" };
+  };
+  const bedrag = euro(v.maximumbedragEuro);
+  // Het minimum mag niet boven het maximum liggen: dan zegt artikel 13 lid 1 zichzelf tegen.
+  const minimum = ((): Waarde => {
+    const w = euro(v.minimumbedragEuro);
+    if ("ok" in w && v.maximumbedragEuro !== null && (v.minimumbedragEuro as number) > v.maximumbedragEuro) {
+      return { fout: "hoger dan het maximumbedrag" };
+    }
+    return w;
   })();
   const vervangingen: Vervanging[] = [
     { token: "[VERSIENUMMER]", veld: "voorwaarden.versie", waarde: patroonveld(v.versie, VERSIE, "versienummer") },
     { token: "[DATUM]", veld: "voorwaarden.datum", waarde: datumveld(v.datum, taal) },
     { token: "[AFZENDER]", ...afzenderveld(b, taal) },
     { token: "[VESTIGINGSPLAATS]", veld: "bedrijf.vestigingsplaats", waarde: tekstveld(b.vestigingsplaats) },
+    { token: "[VESTIGINGSADRES]", veld: "bedrijf.vestigingsadres", waarde: tekstveld(b.vestigingsadres) },
+    { token: "[E-MAILADRES]", veld: "bedrijf.contactEmail", waarde: patroonveld(b.contactEmail, EMAIL, "e-mailadres") },
     { token: "[KVK-BTW-VERMELDING]", ...kvkBtwVermelding(b, taal) },
     { token: "[BETALINGSTERMIJN, bijv. 14]", veld: "voorwaarden.betalingstermijnDagen", waarde: dagenveld(v.betalingstermijnDagen) },
     { token: "[OPZEGTERMIJN, bijv. één kalendermaand]", veld: taal === "en" ? "voorwaarden.opzegtermijnEn" : "voorwaarden.opzegtermijn", waarde: tekstveld(taal === "en" ? v.opzegtermijnEn : v.opzegtermijn) },
     { token: AANTAL_TOKEN, veld: "voorwaarden.aansprakelijkheidMaanden", waarde: maanden },
+    { token: "[MINIMUMBEDRAG]", veld: "voorwaarden.minimumbedragEuro", waarde: minimum },
     { token: "[MAXIMUMBEDRAG, optioneel]", veld: "voorwaarden.maximumbedragEuro", waarde: bedrag },
     { token: "[TERMIJN, bijv. 60]", veld: "voorwaarden.overmachtDagen", waarde: dagenveld(v.overmachtDagen) },
     { token: "[ARRONDISSEMENT/VESTIGINGSPLAATS]", veld: "voorwaarden.bevoegdeRechterPlaats", waarde: tekstveld(v.bevoegdeRechterPlaats) },

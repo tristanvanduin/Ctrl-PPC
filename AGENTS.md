@@ -243,13 +243,45 @@ account aanmaken: bureaunaam, e-mail en wachtwoord (`supabase.auth.signUp`, met 
 `zelf_aangemeld` en de aanvaarde versie van de voorwaarden in `user_metadata`). Na de bevestiging (`/auth/bevestigd`)
 of bij de eerste login richt `POST /api/aanmelden/bureau` een EIGEN bureau in met de gebruiker als admin
 (`richtBureauIn` in `lib/tenancy/aanmelden.ts`), en landt hij op Instellingen bij Google Ads; Vandaag toont een
-bureau zonder klanten die eerste stap. Regels: alleen met een bevestigd adres; de slug komt uit het gebruikers-id,
-nooit uit de naam (een gelijke naam is een nieuw bureau); wie al een rol of bureau heeft krijgt er geen bij; de
-insert op agencies noemt alleen slug en name (licentie `basis`, geen betaalschakelaar); hoogstens
-`MAX_AANMELDINGEN_PER_DAG` per UTC-dag. De route is de enige die de middleware met alleen een sessie doorlaat
-(`SESSIE_ZONDER_ROL_API` in `lib/auth/roles.ts`). In Supabase moet "Allow new users to sign up" aan staan, met
-"Confirm email" aan en `https://www.ctrlppc.com/auth/bevestigd` bij de Redirect URLs. Toets:
-`lib/tenancy/__aanmelden_test.ts`.
+bureau zonder klanten die eerste stap (de knop alleen met `connection:manage`). Regels: alleen met een bevestigd
+adres; alleen als de voorwaarden live staan (anders staat "Account aanmaken" er niet en weigert de server); de
+aanvaarde versie moet `VOORWAARDEN.versie` zijn en wordt server-side vastgelegd in `voorwaarden_aanvaardingen`
+(migratie 138, NIET GEDRAAID: zonder die tabel geen bureau) vóór er een bureau komt; de slug komt uit het
+gebruikers-id, nooit uit de naam; wie al een rol of bureau heeft krijgt er geen bij; de insert op agencies noemt
+alleen slug en name (licentie `basis`); niet boven de Foundation-limiet (`FOUNDATION_CAP` bureaus op basis); hoogstens
+`MAX_AANMELDINGEN_PER_DAG` per UTC-dag, op te heffen of te verlagen met `AANMELDINGEN_PER_DAG` in Vercel (0 = dicht;
+tellen en aanmaken zijn twee stappen, gelijktijdig kan het er één meer worden). Bij een aanmeldbureau staan de
+AI-analyses dicht tot het platform het vrijgeeft (`lib/tenancy/ai-vrijgave.ts`, in `requireCapability` bij
+`analysis:run` en in de rapportroute; vrijgeven = de licentie omzetten), en voegt google-automatisch hoogstens
+`MAX_GOOGLE_KLANTEN_AANMELDBUREAU` klanten toe. De route is de enige die de middleware met alleen een sessie
+doorlaat (`SESSIE_ZONDER_ROL_API`). Toets: `lib/tenancy/__aanmelden_test.ts`, `__ai_vrijgave_test.ts`.
+
+**Harde voorwaarde in Supabase: "Confirm email" AAN.** Staat het uit, dan zet GoTrue `email_confirmed_at` meteen
+en is "bevestigd" geen bevestiging meer; de code kan dat niet zien.
+
+**Een adres dat zich zelf aanmeldt, kan daarna niet door een ander bureau worden uitgenodigd**: het heeft al een
+eigen bureau, en `/api/admin/users` weigert een bestaand account zonder dat bureau ("alleen van het platform").
+Oplossing: het platform nodigt uit (of verplaatst het lidmaatschap).
+
+**Signup in Supabase gaat pas aan na deze stappen, in deze volgorde** (Supabase-signup is een instelling in het
+dashboard, de code kan hem niet tegenhouden; elke aangemelde gebruiker is `authenticated` en leest alles wat een
+policy `to authenticated using (true)` openzet, ook zonder bureau):
+
+0. Migratie 123 draaien (met akkoord, na de deploy van de klantenlijst per bureau) en de rij
+   `app_settings.api_clients` leegmaken: zolang 123 niet gedraaid is, leest elke ingelogde buiten de app om de
+   platformklantenlijst (naam en id van ~70 Google Ads-accounts), `visible_client_ids` en `indeling_keuze:*`.
+   Besluiten over `scripts` (de scriptbibliotheek, leesbaar voor elke ingelogde, migratie 115). Eén keer alle
+   policies `to authenticated using (true)` / `auth.uid() is not null` nalopen (017, 081, 096, 115) en
+   `scripts/gates.sh database` (rls-scheiding, bureaugrens) draaien met een vers aangemelde gebruiker zonder klanten.
+1. Migratie 138 draaien (met akkoord).
+2. Akkoord van de eigenaar op de waarden in de voorwaarden (`openPuntenBevestigd` op true): pas dan staan
+   `/voorwaarden`, `/terms` en "Account aanmaken" er.
+3. `LLM_MAAND_PLAFOND_EUR` zetten in Vercel (het plafond blokkeert anders niets).
+4. In Supabase: "Allow new users to sign up" aan, "Confirm email" aan, en `https://www.ctrlppc.com/auth/bevestigd`
+   bij de Redirect URLs.
+
+Voor de demovideo van de Google-verificatie hoeft signup niet open: het platform nodigt een nieuwe gebruiker uit voor
+een nieuw bureau, en de koppelflow is daarna dezelfde.
 
 ## Google-accounts automatisch
 
@@ -357,11 +389,12 @@ detector.
 `privacy-statement.en.md`; ze gaan samen live of geen van beide (ze linken naar elkaar). Footer: "Privacy" naar
 `/privacy/en`, "Privacy (NL)" naar `/privacy`; de Branding-URL in Google Auth Platform moet exact een van beide
 zijn. `/privacybeleid` stuurt door. `/voorwaarden` (Nederlands, gaat voor) en `/terms` (Engels; de "Terms of service
-link" in Google Auth Platform) staan sinds 10 december 2026 live als initiatief van een natuurlijk persoon, zonder
-KvK- of btw-regel (besluit eigenaar: "Zet de terms dan live met wat al wel kan"); ook die twee gaan samen live of
-geen van beide, en de footer heeft "Terms" en "Voorwaarden (NL)". De ingevulde termijnen en bedragen zijn een
-voorstel dat de eigenaar nog bevestigt; open: de jurist, de verwerkersovereenkomst bij zelf aanmelden, en de KvK
-(dan rechtsvorm, KvK- en btw-nummer invullen, de aanhef volgt). De gegevens staan alleen in
+link" in Google Auth Platform) staan klaar als initiatief van een natuurlijk persoon, zonder KvK- of btw-regel
+(besluit eigenaar: "Zet de terms dan live met wat al wel kan"), met de verwerkersvoorwaarden als bijlage 1; ook die
+twee gaan samen live of geen van beide, en de footer heeft dan "Terms" en "Voorwaarden (NL)". De ingevulde termijnen
+en bedragen zijn een VOORSTEL: tot het akkoord van de eigenaar staat `VOORWAARDEN.openPuntenBevestigd` op false en
+geven beide een 404 (alleen de eigenaar zet hem op true). Open daarna: de jurist en de KvK (dan rechtsvorm, KvK- en
+btw-nummer invullen, de aanhef volgt). De gegevens staan alleen in
 `lib/juridisch/bedrijfsgegevens.ts`.
 
 Tekst wijzigen: in BEIDE `.md`'s (privacy of voorwaarden), daarna `lib/juridisch/__juridisch_test.ts`. Die faalt op een plaatshouder, op

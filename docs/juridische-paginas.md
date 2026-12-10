@@ -12,7 +12,8 @@ publiceerbaar privacybeleid voor de Google-verificatie). Code: `lib/juridisch/` 
 `lib/auth/__auth_roles_test.ts` voor de publieke paden). Stand: `tsx --tsconfig ./tsconfig.json scripts/juridisch-status.ts`.
 
 Stand met de gegevens in de repo: **/privacy en /privacy/en PUBLICEERBAAR, NIET INDIENBAAR BIJ GOOGLE**;
-**/voorwaarden en /terms PUBLICEERBAAR** sinds 10 december 2026 (zie "De voorwaarden live, 10 december 2026").
+**/voorwaarden en /terms NIET PUBLICEERBAAR tot het akkoord van de eigenaar op de waarden** (`openPuntenBevestigd`;
+alles verder staat klaar, zie "De voorwaarden live, 10 december 2026").
 
 Publiceren op de site en indienen bij Google zijn twee stappen. De tekst moet eerlijk zeggen wat de code doet, en
 vandaag doet de code dingen die buiten Limited Use vallen of daar dicht tegenaan liggen (God Mode met
@@ -91,12 +92,20 @@ een rechtsvorm met KvK en btw was; zie hieronder.
 Besluit eigenaar, letterlijk: "Zet de terms dan live met wat al wel kan." Aanleiding: Google Auth Platform heeft
 als "Terms of service link" `https://ctrlppc.com/terms`, en die gaf een 404.
 
+**Wacht op één akkoord** (review 10 december 2026, punt 2): de termijnen en bedragen zijn een voorstel, en "met
+wat al wel kan" is geen akkoord op die bedragen. `openPuntenBevestigd` staat daarom op `false`: `/voorwaarden` en
+`/terms` geven een 404, de footer en de sitemap noemen ze niet, en "Account aanmaken" op `/login` staat uit (er
+is niets te aanvaarden; de server weigert dan ook, `richtBureauIn`). Akkoord = die vlag op `true` in
+`lib/juridisch/bedrijfsgegevens.ts`; de test (T39d) laat zien dat de tekst dan publiceerbaar is.
+
 - **Twee talen**: `/voorwaarden` (`docs/juridisch/algemene-voorwaarden.md`, Nederlands, gaat voor) en `/terms`
   (`docs/juridisch/algemene-voorwaarden.en.md`, Engels). Ze linken naar elkaar en zeggen allebei dat de Nederlandse
   versie voorgaat; dezelfde sleutels, evenveel artikelen en leden (T5b, T38v). Footer: "Terms" naar `/terms` en
   "Voorwaarden (NL)" naar `/voorwaarden`, na de twee privacylinks. Sitemap en robots noemen beide.
-- **Afzender**: de aanhef zoals de privacy: "Ctrl PPC, een initiatief van Tristan van Duin, gevestigd te Haarlem"
-  (`[AFZENDER]`, `[VESTIGINGSPLAATS]`), zonder KvK- of btw-regel. `[KVK-BTW-VERMELDING]` is leeg bij een
+- **Afzender**: de aanhef zoals de privacy: "Ctrl PPC, een initiatief van Tristan van Duin, gevestigd te Haarlem
+  (adres: Waddenstraat 711, Haarlem; e-mail: info@ctrlppc.com)" (`[AFZENDER]`, `[VESTIGINGSPLAATS]`,
+  `[VESTIGINGSADRES]`, `[E-MAILADRES]`; een natuurlijk persoon zonder KvK moet in het contract zelf te vinden zijn),
+  zonder KvK- of btw-regel. `[KVK-BTW-VERMELDING]` is leeg bij een
   natuurlijk persoon (een ingevuld KvK- of btw-nummer is dan ongeldig) en ", ingeschreven bij de Kamer van
   Koophandel onder nummer ..., btw-identificatienummer ..." bij een onderneming. "statutair" is weg.
 - **Tekst tegen de werkelijkheid** (groep G15 in de test): artikel 11 zegt dat het Platform kosteloos is tenzij
@@ -106,16 +115,22 @@ als "Terms of service link" `https://ctrlppc.com/terms`, en die gaf een 404.
   de voorwaarden de overeenkomst sluit (`/login`, Account aanmaken). Verder: Microsoft Advertising bij de
   Gekoppelde Platformen, een overeenkomst voor onbepaalde tijd tenzij anders vermeld, het beëindigen van kosteloos
   gebruik met dezelfde aankondigingstermijn, overdracht bij inbreng in een rechtspersoon, en de taalregel.
-- **De ingevulde waarden** (`VOORWAARDEN` in `lib/juridisch/bedrijfsgegevens.ts`, elk met "voorstel 10 dec, door de
-  eigenaar te bevestigen"): betalingstermijn 14 dagen; aankondiging tariefwijziging 30 dagen; opzegtermijn één
-  kalendermaand; aansprakelijkheid beperkt tot het bedrag van de twaalf (12) maanden ervoor met een absoluut
-  maximum van € 10.000 per kalenderjaar; overmacht 60 dagen; aankondiging gewijzigde voorwaarden 30 dagen;
-  bevoegde rechter: de rechtbank Noord-Holland (het arrondissement van Haarlem). `openPuntenBevestigd: true`: alle
-  plaatshouders zijn gevuld, dus de slotnotitie gaat eraf.
-- **Wat open blijft** (`OPEN_VRAGEN`, houdt publicatie niet tegen): de jurist (beide documenten), de bevestiging
-  van de waarden door de eigenaar, de aansprakelijkheidsbeperking bij kosteloos gebruik (die komt op nul uit), de
-  verwerkersovereenkomst die artikel 10 en het privacybeleid noemen maar die een zelf aangemeld bureau niet
-  sluit, en een inschrijving bij de KvK (dan rechtsvorm, `kvkNummer` en `btwNummer` invullen; de aanhef volgt).
+- **De ingevulde waarden** (`VOORWAARDEN` in `lib/juridisch/bedrijfsgegevens.ts`, VOORSTEL van 10 december 2026,
+  wacht op akkoord): betalingstermijn 14 dagen; aankondiging tariefwijziging en beëindigen kosteloos gebruik 30
+  dagen; opzegtermijn één kalendermaand; aansprakelijkheid beperkt tot het HOOGSTE van wat in de twaalf (12)
+  maanden ervoor is betaald en € 1.000 (`minimumbedragEuro`, zodat de beperking bij kosteloos gebruik niet op nul
+  uitkomt), met een absoluut maximum van € 10.000 per kalenderjaar; overmacht 60 dagen; aankondiging gewijzigde
+  voorwaarden 30 dagen; bevoegde rechter: de rechtbank Noord-Holland (het arrondissement van Haarlem).
+- **Verwerkersvoorwaarden** (bijlage 1 / Annex 1, beide talen): artikel 10 lid 1 verwijst er nu naar in plaats van
+  naar "een tussen Partijen te sluiten verwerkersovereenkomst", ze worden met de voorwaarden aanvaard (het vinkje
+  op `/login` noemt ze), en volgen artikel 28 lid 3 AVG punt voor punt (onderwerp en duur, instructies,
+  geheimhouding, beveiliging, subverwerkers met algemene toestemming en melding vooraf, rechten van betrokkenen,
+  bijstand en datalekken, einde, audits, doorgifte, aansprakelijkheid). Een aparte verwerkersovereenkomst gaat voor.
+  Paragraaf 1 van het privacybeleid zegt hetzelfde (in beide talen; nog versie 1.1, die nergens live stond).
+- **Wat open blijft** (`OPEN_VRAGEN`): het akkoord van de eigenaar op de waarden (houdt publicatie tegen via de
+  vlag), de jurist (beide documenten en bijlage 1, met het minimumbedrag), of eerder uitgenodigde bureaus de
+  verwerkersvoorwaarden alsnog moeten aanvaarden, en een inschrijving bij de KvK (dan rechtsvorm, `kvkNummer` en
+  `btwNummer` invullen; de aanhef volgt).
 
 ## De tekst tegen de code
 
@@ -208,8 +223,8 @@ Een vraag met een tekstfragment geldt zolang de passage in de Nederlandse OF de 
     tot en met 5, 9 en 14 als voorwaarde voor het indienen opnemen.
 12. `vercel.json` zet geen `regions` (Dublin staat alleen in het dashboard); het adres is zonder postcode opgegeven.
 13. Voorwaarden: het maximumbedrag (zoals in de eerste ronde); "statutair gevestigd" is sinds 10 december 2026 weg.
-    Nieuw op 10 december 2026: de jurist en de bevestiging van de waarden, de aansprakelijkheid bij kosteloos
-    gebruik, en de verwerkersovereenkomst bij zelf aanmelden (zie "De voorwaarden live, 10 december 2026").
+    Nieuw op 10 december 2026: het akkoord van de eigenaar op de waarden, de jurist (ook bijlage 1 en het
+    minimumbedrag van artikel 13 lid 1) (zie "De voorwaarden live, 10 december 2026").
 14. **Merchant-snapshots** (HOUDT HET INDIENEN TEGEN tot de telling): "Productgegevens uit Google Merchant Center lezen wij niet" (2.2, 4) klopt alleen zolang
     `merchant_product_snapshots` leeg is: `syncMerchantProductSnapshots` geeft opgeslagen snapshots door, ook zonder
     Merchant-scope (`stale_cache`), aan de nachtsync, de maandanalyse en de zoektermanalyse. Gelezen op 8 december
@@ -352,10 +367,12 @@ niet toegestaan; tsc, hygiene en de tests apart gedraaid).
 ## Alleen met een server, browser of Vercel te bewijzen (niet gedaan)
 
 1. `npx next build` (zonder draaiende server): `/privacy` en `/privacy/en` statisch (○).
-2. `O1_AUTH_ENFORCED=false npx next start -p 3190`: `/privacy`, `/privacy/en`, `/voorwaarden` en `/terms` 200;
-   `/privacybeleid` 308; `/sitemap.xml` met alle vier; footer op `/`, `/pricing`, `/vs` en `/login` met "Privacy",
-   "Privacy (NL)", "Terms" en "Voorwaarden (NL)". Na de deploy: `https://ctrlppc.com/terms` 200 (de link in Google
-   Auth Platform; de doorverwijzing van het kale domein naar www doet Vercel).
+2. `O1_AUTH_ENFORCED=false npx next start -p 3190`, na het akkoord (vlag op true): `/privacy`, `/privacy/en`,
+   `/voorwaarden` en `/terms` 200; `/privacybeleid` 308; `/sitemap.xml` met alle vier; footer op `/`, `/pricing`,
+   `/vs` en `/login` met "Privacy", "Privacy (NL)", "Terms" en "Voorwaarden (NL)"; op `/login` "Account aanmaken".
+   Vóór het akkoord: `/voorwaarden` en `/terms` 404, geen "Terms" in de footer, geen "Account aanmaken".
+   Na de deploy BEIDE adressen controleren: `https://ctrlppc.com/terms` (zonder www, zo staat hij in Google Auth
+   Platform) moet 200 geven of met een 301/308 naar `https://www.ctrlppc.com/terms` doorsturen, en die 200.
 3. Met de toegangscontrole AAN en zonder sessie: `/privacy`, `/privacy/en`, `/sitemap.xml` nooit 307 naar `/login`.
 4. 390 px: `ALLEEN=privacy node scripts/rookproef.mjs` (de rookproef kent beide pagina's nu, met `article[lang=nl|en]`).
 5. In de browser: Limited Use-zin zichtbaar met werkende link; de taalwissellinks werken; `<link rel="alternate" hreflang>`

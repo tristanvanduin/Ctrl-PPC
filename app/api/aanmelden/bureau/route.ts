@@ -7,7 +7,10 @@
 
 import { getSessieGebruiker } from "@/lib/auth/server";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
-import { maakAanmeldDb, richtBureauIn } from "@/lib/tenancy/aanmelden";
+import { leesMaxPerDag, maakAanmeldDb, richtBureauIn } from "@/lib/tenancy/aanmelden";
+import { juridischePublicatie } from "@/lib/juridisch/documenten";
+import { VOORWAARDEN } from "@/lib/juridisch/bedrijfsgegevens";
+import { FOUNDATION_CAP } from "@/lib/marketing/foundation-cap";
 
 export const dynamic = "force-dynamic";
 
@@ -30,6 +33,13 @@ export async function POST() {
       emailBevestigd: Boolean(user.email_confirmed_at),
       zelfAangemeld: meta.zelf_aangemeld === true,
       bureaunaam: meta.bureau_naam,
+      voorwaardenVersie: meta.voorwaarden_versie,
+      aanvaardOp: meta.voorwaarden_aanvaard_op,
+    }, {
+      aanmeldenOpen: juridischePublicatie().voorwaarden,
+      voorwaardenVersie: VOORWAARDEN.versie,
+      maxPerDag: leesMaxPerDag(process.env.AANMELDINGEN_PER_DAG),
+      foundationCap: FOUNDATION_CAP,
     });
     if ("error" in uit) return Response.json({ error: uit.error }, { status: uit.status });
     return Response.json(uit);

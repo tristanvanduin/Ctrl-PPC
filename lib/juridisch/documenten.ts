@@ -267,7 +267,7 @@ export interface OpenVraag {
 export const OPEN_VRAGEN: OpenVraag[] = [
   {
     bron: PRIVACY_BRON,
-    vraag: "Versie 1.1 van het privacybeleid (NL en EN, 10 december 2026; 1.0 van 8 december 2026 met als enige wijziging zelf een account aanmaken in paragraaf 2.1) is niet door een jurist gecontroleerd. Laat beide nakijken, ook of een afzender zonder onderneming (natuurlijk persoon, geen KvK) past bij de facturatie, de fiscale bewaarplicht en de verwerkersovereenkomst die de tekst noemt; komt er een inschrijving, dan rechtsvorm eenmanszaak en een KvK-nummer in lib/juridisch/bedrijfsgegevens.ts. Verhoog bij een tekstwijziging PRIVACY.versie en PRIVACY.datum.",
+    vraag: "Versie 1.1 van het privacybeleid (NL en EN, 10 december 2026; 1.0 van 8 december 2026 met als wijzigingen zelf een account aanmaken in paragraaf 2.1 en de verwerkersvoorwaarden van bijlage 1 bij de voorwaarden in paragraaf 1) is niet door een jurist gecontroleerd. Laat beide nakijken, ook of een afzender zonder onderneming (natuurlijk persoon, geen KvK) past bij de facturatie, de fiscale bewaarplicht en de verwerkersovereenkomst die de tekst noemt; komt er een inschrijving, dan rechtsvorm eenmanszaak en een KvK-nummer in lib/juridisch/bedrijfsgegevens.ts. Verhoog bij een tekstwijziging PRIVACY.versie en PRIVACY.datum.",
   },
   {
     bron: PRIVACY_BRON,
@@ -337,17 +337,17 @@ export const OPEN_VRAGEN: OpenVraag[] = [
   },
   {
     bron: VOORWAARDEN_BRON,
-    vraag: "Versie 1.0 van de voorwaarden (NL op /voorwaarden en EN op /terms, 10 december 2026) staat live als initiatief van een natuurlijk persoon zonder KvK en btw (besluit eigenaar 10 december 2026) en is niet door een jurist gecontroleerd. De ingevulde waarden zijn een voorstel dat de eigenaar nog moet bevestigen (lib/juridisch/bedrijfsgegevens.ts, VOORWAARDEN): betalingstermijn 14 dagen, aankondiging van een tariefwijziging en van het beëindigen van kosteloos gebruik 30 dagen, opzegtermijn één kalendermaand, aansprakelijkheid beperkt tot wat in de twaalf maanden ervoor is betaald met een absoluut maximum van € 10.000 per kalenderjaar, overmacht 60 dagen, aankondiging van gewijzigde voorwaarden 30 dagen, bevoegde rechter: de rechtbank Noord-Holland (Haarlem). Komt er een inschrijving bij de KvK: rechtsvorm, kvkNummer en btwNummer in lib/juridisch/bedrijfsgegevens.ts; de aanhef volgt vanzelf (met \"ingeschreven bij de Kamer van Koophandel\"). Verhoog bij een tekstwijziging VOORWAARDEN.versie en VOORWAARDEN.datum.",
+    vraag: "AKKOORD VAN DE EIGENAAR NODIG VÓÓR PUBLICATIE: de voorwaarden (versie 1.0, NL op /voorwaarden en EN op /terms, 10 december 2026, als initiatief van een natuurlijk persoon zonder KvK en btw) staan dicht tot de eigenaar de ingevulde waarden goedkeurt (lib/juridisch/bedrijfsgegevens.ts, VOORWAARDEN; voorstel van 10 december 2026): betalingstermijn 14 dagen, aankondiging van een tariefwijziging en van het beëindigen van kosteloos gebruik 30 dagen, opzegtermijn één kalendermaand, aansprakelijkheid beperkt tot het hoogste van wat in de twaalf maanden ervoor is betaald en € 1.000, met een absoluut maximum van € 10.000 per kalenderjaar, overmacht 60 dagen, aankondiging van gewijzigde voorwaarden 30 dagen, bevoegde rechter: de rechtbank Noord-Holland (Haarlem), en de verwerkersvoorwaarden van bijlage 1. Akkoord = openPuntenBevestigd op true. Daarna nog: niet door een jurist gecontroleerd. Komt er een inschrijving bij de KvK: rechtsvorm, kvkNummer en btwNummer in lib/juridisch/bedrijfsgegevens.ts; de aanhef volgt vanzelf (met \"ingeschreven bij de Kamer van Koophandel\"). Verhoog bij een tekstwijziging VOORWAARDEN.versie en VOORWAARDEN.datum.",
   },
   {
     bron: VOORWAARDEN_BRON,
     fragment: "heeft betaald voor de Dienst gedurende de",
-    vraag: "Artikel 13 lid 1: de aansprakelijkheid is beperkt tot wat Opdrachtgever in de twaalf maanden ervoor betaalde. Bij kosteloos gebruik (artikel 11 lid 1, en elk zelf aangemaakt account) is dat nul. De jurist beoordeelt of die beperking dan standhoudt, of dat er een vast minimumbedrag hoort te staan.",
+    vraag: "Artikel 13 lid 1: de aansprakelijkheid is beperkt tot het hoogste van wat Opdrachtgever in de twaalf maanden ervoor betaalde en een vast minimumbedrag (voorstel € 1.000), zodat de beperking bij kosteloos gebruik (artikel 11 lid 1, en elk zelf aangemaakt account) niet op nul uitkomt. De jurist beoordeelt of deze beperking tegenover een mkb-opdrachtgever standhoudt (reflexwerking van de grijze lijst), en welk minimum redelijk is.",
   },
   {
     bron: VOORWAARDEN_BRON,
-    fragment: "een tussen Partijen te sluiten verwerkersovereenkomst",
-    vraag: "Artikel 10 lid 1 (en paragraaf 1 van het privacybeleid): de afspraken als verwerker staan in een verwerkersovereenkomst die nog gesloten moet worden. Een bureau dat zichzelf aanmeldt, sluit die vandaag niet, terwijl het na het koppelen van Google Ads wel persoonsgegevens laat verwerken (zoektermen, e-mailadressen in de wijzigingsgeschiedenis). Besluit: een standaard verwerkersovereenkomst opstellen en die bij het aanmaken van een account laten aanvaarden (dan dit artikel en het privacybeleid in beide talen aanpassen), of aanmelden zonder overeenkomst niet toestaan.",
+    fragment: "de verwerkersvoorwaarden in bijlage 1",
+    vraag: "Artikel 10 lid 1 en bijlage 1 (en paragraaf 1 van het privacybeleid): de verwerkersvoorwaarden worden met de voorwaarden aanvaard (het vinkje bij Account aanmaken noemt ze). Ze volgen artikel 28 lid 3 AVG punt voor punt, maar zijn niet door een jurist gecontroleerd. Na te gaan: de lijst van subverwerkers in het privacybeleid (algemene toestemming, lid 5), de belofte om een nieuwe subverwerker vooraf te melden (lid 5: dat moet in de praktijk ook gebeuren), en de audits (lid 9). Een bureau dat vóór de publicatie al werd uitgenodigd, heeft deze voorwaarden niet aanvaard; besluit of die bureaus ze alsnog krijgen.",
   },
 ];
 

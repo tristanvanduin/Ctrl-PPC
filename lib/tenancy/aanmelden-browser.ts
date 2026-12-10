@@ -10,7 +10,11 @@ export const NA_AANMELDEN = "/settings?welkom=1#google-ads";
  * geeft terug waarheen. Een fout bij het inrichten houdt het inloggen niet tegen: de gebruiker landt op
  * `standaard` en de volgende login probeert het opnieuw; de melding komt dan terug als `melding`.
  */
-export async function naSessie(standaard: string): Promise<{ naar: string; melding: string | null }> {
+export async function naSessie(standaard: string, zelfAangemeld: boolean): Promise<{ naar: string; melding: string | null }> {
+  // Alleen een account uit "Account aanmaken" (user_metadata.zelf_aangemeld) kan een bureau nodig hebben; een
+  // uitgenodigde gebruiker gaat meteen door, zonder de route (vijf lezingen met de service-rol) te belasten.
+  // De route beslist zelf ook; dit is alleen het overslaan van een overbodige aanroep.
+  if (!zelfAangemeld) return { naar: standaard, melding: null };
   try {
     const res = await fetch("/api/aanmelden/bureau", { method: "POST", cache: "no-store" });
     const body = (await res.json().catch(() => null)) as { uitkomst?: string; error?: string } | null;

@@ -12,7 +12,7 @@ Dit privacybeleid legt uit hoe [AFZENDER] ([VESTIGINGSADRES][KVK-VERMELDING]; hi
 
 Ctrl PPC is een B2B-platform dat wordt gebruikt door marketingbureaus en adverteerders ("Opdrachtgevers") om advertentiedata te analyseren. Voor de AVG is het onderscheid tussen onze twee rollen essentieel:
 
-* **Als verwerker.** Voor de advertentie- en campagnedata die via Google Ads, Microsoft Advertising, Meta en LinkedIn (en, als Opdrachtgever die koppelt, Google Analytics 4 en Google Search Console) wordt opgehaald en geanalyseerd ten behoeve van Opdrachtgever, handelen wij als **verwerker**. Opdrachtgever (of diens eigen klant) is en blijft **verwerkingsverantwoordelijke** voor deze data. De afspraken hierover worden vastgelegd in een verwerkersovereenkomst tussen Ctrl PPC en Opdrachtgever.
+* **Als verwerker.** Voor de advertentie- en campagnedata die via Google Ads, Microsoft Advertising, Meta en LinkedIn (en, als Opdrachtgever die koppelt, Google Analytics 4 en Google Search Console) wordt opgehaald en geanalyseerd ten behoeve van Opdrachtgever, handelen wij als **verwerker**. Opdrachtgever (of diens eigen klant) is en blijft **verwerkingsverantwoordelijke** voor deze data. De afspraken hierover staan in de verwerkersvoorwaarden in bijlage 1 bij onze algemene voorwaarden, of in een aparte verwerkersovereenkomst als Ctrl PPC en Opdrachtgever die sluiten.
 * **Als verwerkingsverantwoordelijke.** Voor de gegevens die wij verzamelen over Opdrachtgever zelf en diens gebruikers (accountgegevens, facturatiegegevens, gebruik van het Platform) en over bezoekers van onze website, zijn wij zelf **verwerkingsverantwoordelijke**.
 
 Dit beleid beschrijft beide rollen. Waar relevant, is aangegeven in welke hoedanigheid wij optreden.

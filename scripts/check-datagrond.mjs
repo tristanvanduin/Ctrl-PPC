@@ -68,6 +68,10 @@ const KLAARGEZET = {
     migratie: "scripts/migrations/112_meta_app_gebruikers.sql",
     reden: "Zonder tabel geeft de verwijderroute geen bevestigingscode (503) en de statuspagina geen 'afgerond'; getest in lib/meta/__gegevensverwijdering_test.ts.",
   },
+  voorwaarden_aanvaardingen: {
+    migratie: "scripts/migrations/138_voorwaarden_aanvaardingen.sql",
+    reden: "Zonder tabel richt POST /api/aanmelden/bureau geen bureau in (500, fail closed): zelf aanmelden wacht op deze migratie; getest in lib/tenancy/__aanmelden_test.ts.",
+  },
 };
 
 const klaargezet = [];
