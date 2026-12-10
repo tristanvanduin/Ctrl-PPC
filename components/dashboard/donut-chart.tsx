@@ -19,6 +19,13 @@ export interface DonutSlice {
 }
 
 const SIZE = 180;
+/**
+ * De kleine maat: twee ringen naast elkaar in een derde van een laptopscherm (1280 px breed, drie
+ * kaarten op een rij). De vorm wordt in hetzelfde 180-raster getekend en alleen kleiner weergegeven
+ * (viewBox), zodat ring en gat in verhouding blijven; het gat is dan 2*52*128/180 = 74 px, genoeg voor
+ * een bedrag van acht tekens op 14 px.
+ */
+const KLEIN = 128;
 const R_OUTER = 84;
 const R_INNER = 52;
 const CENTER = SIZE / 2;
@@ -64,9 +71,19 @@ export interface DonutChartProps {
    */
   selected?: string | null;
   onSliceClick?: (key: string) => void;
+  /** "klein": 128 px in plaats van 180, voor twee ringen naast elkaar in een smalle kaart. */
+  maat?: "normaal" | "klein";
+  /**
+   * Bij een aangewezen segment staat onder het percentage waar het een aandeel van is ("kosten",
+   * "conversies"). Twee ringen naast elkaar tonen bij hover elk de naam van het segment, en zonder dit
+   * zie je dan niet meer welke ring kosten is en welke conversies.
+   */
+  aandeelWoord?: string;
 }
 
-export function DonutChart({ slices, centerValue, centerLabel, format, ariaLabel, selected, onSliceClick }: DonutChartProps) {
+export function DonutChart({ slices, centerValue, centerLabel, format, ariaLabel, selected, onSliceClick, maat = "normaal", aandeelWoord }: DonutChartProps) {
+  const px = maat === "klein" ? KLEIN : SIZE;
+  const waardeKlas = maat === "klein" ? "text-[0.875rem]" : "text-[1.05rem]";
   const [hover, setHover] = useState<string | null>(null);
 
   const total = useMemo(() => slices.reduce((s, x) => s + Math.max(0, x.value), 0), [slices]);
@@ -91,8 +108,8 @@ export function DonutChart({ slices, centerValue, centerLabel, format, ariaLabel
   if (total <= 0) return null;
 
   return (
-    <div className="relative" style={{ width: SIZE, height: SIZE }}>
-      <svg width={SIZE} height={SIZE} viewBox={`0 0 ${SIZE} ${SIZE}`} role="img" aria-label={ariaLabel}>
+    <div className="relative shrink-0" style={{ width: px, height: px }}>
+      <svg width={px} height={px} viewBox={`0 0 ${SIZE} ${SIZE}`} role="img" aria-label={ariaLabel}>
         {arcs.map((a) => {
           // Hover wint van een klik-selectie: wie met de muis over een ander segment beweegt wil
           // dát segment zien, ook als er elders al een klik-selectie staat.
@@ -126,17 +143,18 @@ export function DonutChart({ slices, centerValue, centerLabel, format, ariaLabel
             if (!a) return null;
             return (
               <>
-                <div className="text-[1.05rem] font-bold text-brand-gray leading-tight">{format(a.value)}</div>
+                <div className={`${waardeKlas} font-bold text-brand-gray leading-tight`}>{format(a.value)}</div>
                 <div className="text-micro font-medium text-muted-foreground leading-tight mt-0.5">{a.label}</div>
                 <div className="text-micro font-medium text-brand-gray leading-tight">
                   {new Intl.NumberFormat("nl-NL", { style: "percent", maximumFractionDigits: 1 }).format(a.share)}
                 </div>
+                {aandeelWoord && <div className="text-micro text-muted-foreground leading-tight">{aandeelWoord}</div>}
               </>
             );
           })()
         ) : (
           <>
-            <div className="text-[1.05rem] font-bold text-brand-gray leading-tight">{centerValue}</div>
+            <div className={`${waardeKlas} font-bold text-brand-gray leading-tight`}>{centerValue}</div>
             <div className="text-micro font-medium text-muted-foreground leading-tight mt-0.5">{centerLabel}</div>
           </>
         )}

@@ -116,9 +116,9 @@ export function GoogleRaster({
         defaultOpen={false}
       >
         <LadeInhoud>
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
             <MonthlyTrendLine clientId={clientId} countryFilter={countryFilter} />
-            <MonthlyTrendBars clientId={clientId} countryFilter={countryFilter} groeit />
+            <MonthlyTrendBars clientId={clientId} countryFilter={countryFilter} />
           </div>
         </LadeInhoud>
       </CollapsiblePanel>
@@ -234,7 +234,10 @@ export function KanaalRaster({ kanaal, clientId, ids, geoClone, edition, kop, wa
     // Meta: twee ringen naast elkaar (levering en doelgroep); LinkedIn: één (alleen doelgroepdata).
     verdeling: () => (kanaal === "meta"
       ? (
-        <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
+        // Rekken (geen `items-start`): de kaart met een signaalregel is ~110 px hoger dan zijn buur, en
+        // ongelijke onderkanten lezen rafelig (check-kaarthoogte.mjs, rafelige rij); de buur zet zijn
+        // tabelknop onderaan (flex-1 in BreakdownDonuts).
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           <BreakdownDonuts clientId={clientId} channel="meta" groep="levering" samenvatten />
           <BreakdownDonuts clientId={clientId} channel="meta" groep="doelgroep" samenvatten />
         </div>

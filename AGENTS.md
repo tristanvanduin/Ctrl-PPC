@@ -104,6 +104,31 @@ de detector hem vindt. Vindt hij hem niet, dan faalt het script — want dan zei
 niets. Dat is geen extraatje: deze codebase heeft eerder een controle gehad die iets anders
 verifieerde dan hij beweerde, en die stond er maanden groen bij.
 
+### De kaarthoogte-meting (ook niet in de poorten)
+
+`scripts/check-kaarthoogte.mjs` meet op 1024x768 (een laptop van 1536 px op 150%), 1280x720, 1366x768,
+1536x864 en 1920x1080 elke kaart op de klantpagina (demo: elk tabblad en kanaal, oud en nieuw; plus
+`gads-0000000000` voor de lege toestanden): zijn hoogte, en de hoogte die hij heeft als niets hem oprekt (elk
+kind van een raster of flex-rij op `align-self: start`, `h-full` op automatisch). Het verschil is loze ruimte.
+Fout: meer dan 120 px loos; hoger dan 85% van het scherm (behalve kaarten waarvan de VOLLEDIGE titel in
+`TOEGESTAAN_HOOG` staat, elk met reden); een rafelige rij (twee kaarten naast elkaar in één rasterrij die meer
+dan 80 px verschillen; een raster dat bewust ongelijk mag zijn, draagt `data-rij-ongelijk="<reden>"`); of een
+grafiekrij (`GRAFIEKRIJEN`) hoger dan 50% van het scherm. Zelfde server als
+hierboven; `ALLEEN="kanaal google"` voor een deel, `--zelftest` voor alleen de zelftest. Draai hem na
+opmaakwerk aan kaarten en rasters, naast de kaartoverloop.
+
+Waarom: op het Overzicht van een klant met alleen Google Ads stond een rij van drie kaarten waarvan de
+ringenkaart (twee ringen van 180 px onder elkaar) zo hoog was als een laptopscherm, en de lijn en de staven
+ernaast rekten met `flex-1` mee: die ene rij vulde het scherm. De eerste reparatie (ringen van 128 px naast
+elkaar, grafieken vast, raster op `items-start`) hielp vanaf 1280 px, maar op 1024 vielen de ringen in een
+derde (237 px) weer onder elkaar: 597 px naast grafieken van 293, en met `items-start` was er geen loze ruimte
+om te meten. Nu: tussen lg en xl twee grafieken naast elkaar en de ringenkaart over de volle breedte eronder;
+vanaf xl drie op een rij die weer rekt, met een kop van twee regels (de keuze zit in de titel) en een
+grafiekvlak dat hoogstens `GRAFIEK_GROEI_MAX` (64 px) meegroeit. Ring en legenda tonen hoogstens zes
+segmenten (de rest als "Overig"). De zelftest zet de oude rij (ringen echt 180 px onder elkaar, geen
+opgelegde hoogte) en de rij van de eerste ronde op 1024 terug en eist dat de meting ze vindt, en legt een
+nep-tabel van 1000 px met en zonder vrijstelling neer.
+
 ## Overgeslagen is niet groen
 
 De vier databasepoorten (rpc-rechten, view-dekking, bureaugrens, rls-scheiding) eindigden zonder

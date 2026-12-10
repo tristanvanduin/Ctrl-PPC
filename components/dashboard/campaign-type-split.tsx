@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { PieChart, X } from "lucide-react";
+import { ChevronDown, PieChart, X } from "lucide-react";
 import { dbSelect } from "@/lib/data-access/client-read";
 import { maakBronCache } from "@/lib/data-access/bron-cache";
 import { CHART_CATEGORICAL } from "@/lib/branding/chart-colors";
@@ -66,6 +66,37 @@ function colorFor(uitsplitsing: Uitsplitsing, sleutel: string, order: string[]):
   const i = order.indexOf(sleutel);
   return CHART_CATEGORICAL[(i < 0 ? 0 : i) % CHART_CATEGORICAL.length];
 }
+
+/**
+ * Hoeveel segmenten ring en legenda hoogstens apart tonen (tweede ronde, 10 december 2026). Bij de
+ * uitsplitsing per campagne kreeg elke campagne een segment en een legendaregel: zes op de demo,
+ * maar een echte klant met 25 campagnes gaf weer een schermhoge kaart. Boven MAX_SEGMENTEN de grootste
+ * MAX_SEGMENTEN - 1 op kosten plus "Overig"; precies MAX_SEGMENTEN blijft zoals het is (een "Overig" van
+ * één segment is een omweg). De tabel in de uitklap blijft volledig.
+ */
+export const MAX_SEGMENTEN = 6;
+export const OVERIG = "__overig__";
+export function topMetOverig<T extends { networkType: string; cost: number; conversions: number }>(
+  slices: readonly T[],
+): { networkType: string; label: string | null; cost: number; conversions: number; overig: boolean; aantal: number }[] {
+  const sorteer = [...slices].sort((a, b) => b.cost - a.cost);
+  const kop = sorteer.length > MAX_SEGMENTEN ? sorteer.slice(0, MAX_SEGMENTEN - 1) : sorteer;
+  const rest = sorteer.length > MAX_SEGMENTEN ? sorteer.slice(MAX_SEGMENTEN - 1) : [];
+  const uit = kop.map((s) => ({ networkType: s.networkType, label: null as string | null, cost: s.cost, conversions: s.conversions, overig: false, aantal: 1 }));
+  if (rest.length > 0) {
+    uit.push({
+      networkType: OVERIG,
+      label: `Overig (${rest.length})`,
+      cost: rest.reduce((t, s) => t + s.cost, 0),
+      conversions: rest.reduce((t, s) => t + s.conversions, 0),
+      overig: true,
+      aantal: rest.length,
+    });
+  }
+  return uit;
+}
+/** Neutraal grijs voor "Overig": geen paletkleur, zodat het niet leest als nog een campagne. */
+const OVERIG_KLEUR = "#94a3b8";
 
 interface CampaignMonthlyRow {
   month: string | null;
@@ -331,7 +362,22 @@ export function CampaignTypeSplit({ clientId, toon = UITSPLITSINGEN.map((u) => u
   const totals = useMemo(() => networkTotals(slices), [slices]);
   const order = useMemo(() => slices.map((s) => s.networkType), [slices]);
 
-  const costSlices: DonutSlice[] = slices.map((s) => ({ key: s.networkType, label: s.label, value: s.cost, color: colorFor(uitsplitsing, s.networkType, order) }));
+  // Ring en legenda: hoogstens MAX_SEGMENTEN regels (de rest als "Overig"); de tabel toont alles.
+  const getoond = topMetOverig(slices).map((t) => {
+    const s = slices.find((x) => x.networkType === t.networkType);
+    return {
+      ...t,
+      label: t.label ?? s?.label ?? t.networkType,
+      kleur: t.overig ? OVERIG_KLEUR : colorFor(uitsplitsing, t.networkType, order),
+      costShare: totals.cost > 0 ? t.cost / totals.cost : 0,
+      conversionShare: totals.conversions > 0 ? t.conversions / totals.conversions : null,
+    };
+  });
+  const costSlices: DonutSlice[] = getoond.map((s) => ({ key: s.networkType, label: s.label, value: s.cost, color: s.kleur }));
+  // De kleur die een rij van de tabel in de ring heeft: grijs als hij onder "Overig" valt.
+  const kleurInRing = (key: string) => getoond.find((g) => g.networkType === key)?.kleur ?? OVERIG_KLEUR;
+  // "Overig" is een optelling, geen segment uit de tabel: niet selecteerbaar.
+  const kiesSegment = (key: string) => { if (key !== OVERIG) toggleSelected(key); };
 
   const leeg = rows !== null && (slices.length === 0 || totals.cost <= 0);
 
@@ -347,11 +393,41 @@ export function CampaignTypeSplit({ clientId, toon = UITSPLITSINGEN.map((u) => u
   // zodra je de periode verzet.
   if (leeg && opStart && uitsplitsing !== "kanaal") return null;
 
+  // DE KOP OP TWEE REGELS (tweede ronde, 10 december 2026): titel met de keuze erin, dan het venster.
+  // Tot dan stonden de keuzeknoppen (Campagnetype, Campagne, Kanaal) op een eigen derde regel, en
+  // in een derde van een laptopscherm was de kop daardoor 36 px hoger dan die van de grafieken ernaast.
+  // De keuze zit nu in de titel ("Spend per campagnetype", met een keuzelijst op het laatste woord):
+  // dezelfde zin, één regel. Bij één keuze is het gewoon de titel.
   const kop = (
     <div className="border-b border-border px-5 py-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <PieChart className="w-4.5 h-4.5 text-brand-blue-ink" />
-        <h3 className="text-title font-semibold text-brand-gray">{actief.titel}</h3>
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <PieChart className="w-4.5 h-4.5 shrink-0 text-brand-blue-ink" />
+        {keuzes.length > 1 ? (
+          // Een gewone keuzelijst, onzichtbaar over de titel gelegd: toetsenbord, schermlezer en
+          // telefoon doen het zelf goed, en de kop leest als tekst ("Spend per campagnetype") en
+          // niet als de opties van de lijst achter elkaar.
+          <div className="relative inline-flex min-w-0 items-center gap-1 rounded-md has-[select:focus-visible]:ring-2 has-[select:focus-visible]:ring-brand-blue/40">
+            <h3 className="min-w-0 truncate text-title font-semibold text-brand-gray">
+              Spend per{" "}
+              <span className="text-brand-blue-ink underline decoration-brand-blue-ink/40 decoration-dotted underline-offset-4">
+                {actief.label.toLowerCase()}
+              </span>
+            </h3>
+            <ChevronDown className="h-4 w-4 shrink-0 text-brand-blue-ink" aria-hidden />
+            <select
+              value={uitsplitsing}
+              onChange={(e) => setUitsplitsing(e.target.value as Uitsplitsing)}
+              aria-label="Uitsplitsing"
+              className="absolute inset-0 h-full w-full cursor-pointer appearance-none opacity-0 dark:[color-scheme:dark]"
+            >
+              {keuzes.map((u) => (
+                <option key={u.key} value={u.key}>{u.titel}</option>
+              ))}
+            </select>
+          </div>
+        ) : (
+          <h3 className="text-title font-semibold text-brand-gray">{actief.titel}</h3>
+        )}
         {/* Het venster, in het gedeelde label. Per kanaal: de gekozen periode. Campagnetype en
             campagne: de maanden die er echt in zitten; "laatste 90 dagen" alleen zolang dat nog
             niet bekend is of er niets is (dan is het de vraag, niet de uitkomst). */}
@@ -359,32 +435,6 @@ export function CampaignTypeSplit({ clientId, toon = UITSPLITSINGEN.map((u) => u
           ? <Vensterlabel soort="periode" />
           : <Vensterlabel soort="vast" venster={maanden ?? "laatste 90 dagen"} />}
       </div>
-      {/* De uitsplitsingskiezer. Radiogroup en geen tabs-rol: er is één paneel eronder dat van
-          inhoud wisselt, niet drie panelen waarvan er één zichtbaar is. Bij één keuze helemaal
-          weg: een radiogroep met één knop die altijd aan staat is geen keuze maar een label. */}
-      {keuzes.length > 1 && (
-      <div className="mt-2 flex flex-wrap gap-1" role="radiogroup" aria-label="Uitsplitsing">
-        {keuzes.map((u) => {
-          const aan = u.key === uitsplitsing;
-          return (
-            <button
-              key={u.key}
-              type="button"
-              role="radio"
-              aria-checked={aan}
-              onClick={() => setUitsplitsing(u.key)}
-              className={`rounded-full px-2.5 py-1 text-meta font-medium transition-colors ${
-                aan
-                  ? "bg-brand-blue/10 text-brand-blue-ink"
-                  : "text-muted-foreground hover:bg-muted/60 hover:text-brand-gray"
-              }`}
-            >
-              {u.label}
-            </button>
-          );
-        })}
-      </div>
-      )}
     </div>
   );
 
@@ -405,63 +455,88 @@ export function CampaignTypeSplit({ clientId, toon = UITSPLITSINGEN.map((u) => u
 
   const ringenEnLegenda = (
         <>
-        {/* justify-start op de donutrij, niet -center: de titel erboven en de tabel eronder lijnen
-            links uit. 22 augustus 2026: de legenda stond ERONDER, wat op een brede kaart rechts van
-            de donuts een groot leeg vlak overliet -- de legenda staat nu DAARNAAST (met het aandeel
-            per type erbij, niet alleen een kleurstip) en vult precies die ruimte; op smal valt hij
-            terug onder de donuts (flex-wrap). */}
-        <div className="flex flex-wrap items-start justify-start gap-8 @2xl:gap-12">
-          <div className="flex flex-wrap items-start gap-4 @2xl:gap-10">
-            <figure className="flex flex-col items-center gap-2">
+        {/* KLEIN EN NAAST ELKAAR (10 december 2026). Tot dan twee ringen van 180 px die in een derde
+            van een laptopscherm onder elkaar vielen, met de legenda eronder: de kaart was zo hoog als
+            het scherm en de grafieken ernaast rekten mee. Nu ringen van 128 px die naast elkaar
+            passen vanaf ~290 px kaartbreedte (op een telefoon dus ook), en een legenda van één
+            regel per type, als lopende tekst die afbreekt waar hij niet meer past (geen afgekapte namen
+            in vaste kolommen). Op een brede kaart (@xl, de kaart zelf is de container)
+            staat de legenda ernaast, zoals sinds 22 augustus 2026: daar is breedte over en hoogte niet.
+            Welke ring wat is, staat in het gat ("totale kosten", "conversies"); wijst de muis een
+            segment aan, dan staat onder het percentage "kosten" of "conversies" (aandeelWoord),
+            zodat je ook dan weet welke ring je leest. Onder de ring alleen voor schermlezers.
+            justify-start: de titel erboven en de tabel eronder lijnen links uit. */}
+        <div className="flex flex-col gap-3 @xl:flex-row @xl:items-center @xl:gap-8">
+          <div className="flex flex-wrap items-start justify-center gap-3 @xl:justify-start @xl:gap-6">
+            <figure className="flex flex-col items-center">
               <DonutChart
+                maat="klein"
                 slices={costSlices}
                 centerValue={eur(totals.cost)}
                 centerLabel="totale kosten"
+                aandeelWoord="kosten"
                 format={eur}
-                ariaLabel={`Kostenverdeling over ${actief.meervoud}: ${slices.map((s) => `${s.label} ${pct(s.costShare)}`).join(", ")}`}
+                ariaLabel={`Kostenverdeling over ${actief.meervoud}: ${getoond.map((s) => `${s.label} ${pct(s.costShare)}`).join(", ")}`}
                 selected={selected}
-                onSliceClick={toggleSelected}
+                onSliceClick={kiesSegment}
               />
-              <figcaption className="text-meta font-medium text-brand-gray">Kosten</figcaption>
+              <figcaption className="sr-only">Kosten</figcaption>
             </figure>
 
             {totals.hasConversions && (
-              <figure className="flex flex-col items-center gap-2">
+              <figure className="flex flex-col items-center">
                 <DonutChart
-                  slices={slices.map((s) => ({ key: s.networkType, label: s.label, value: s.conversions, color: colorFor(uitsplitsing, s.networkType, order) }))}
+                  maat="klein"
+                  slices={getoond.map((s) => ({ key: s.networkType, label: s.label, value: s.conversions, color: s.kleur }))}
                   centerValue={num(totals.conversions, 1)}
                   centerLabel="conversies"
+                  aandeelWoord="conversies"
                   format={(v) => num(v, 1)}
-                  ariaLabel={`Conversieverdeling over ${actief.meervoud}: ${slices.map((s) => `${s.label} ${pct(s.conversionShare)}`).join(", ")}`}
+                  ariaLabel={`Conversieverdeling over ${actief.meervoud}: ${getoond.map((s) => `${s.label} ${pct(s.conversionShare)}`).join(", ")}`}
                   selected={selected}
-                  onSliceClick={toggleSelected}
+                  onSliceClick={kiesSegment}
                 />
-                <figcaption className="text-meta font-medium text-brand-gray">Conversies</figcaption>
+                <figcaption className="sr-only">Conversies</figcaption>
               </figure>
             )}
           </div>
 
           {/* Klikbaar, niet alleen decoratief: zelfde selectie als een ringsegment aanklikken --
               een legendaregel is een groter, makkelijker doelwit dan een dun segment van een
-              type met een klein aandeel. */}
-          <ul className="flex min-w-[10rem] flex-1 flex-col gap-1 pt-1">
-            {slices.map((s) => {
-              const kleur = colorFor(uitsplitsing, s.networkType, order);
+              type met een klein aandeel. Het percentage is het aandeel in de kosten (zo staat het ook
+              in de tooltip). Hoogstens MAX_SEGMENTEN regels; "Overig" is een optelling en dus geen knop. */}
+          <ul className="flex flex-wrap gap-x-2 @xl:min-w-[12rem] @xl:flex-1 @xl:flex-col" aria-label="Aandeel in de kosten">
+            {getoond.map((s) => {
+              const kleur = s.kleur;
               const isSelected = selected === s.networkType;
               const isDimmed = selected != null && !isSelected;
+              const inhoud = (
+                <>
+                  <span className="w-2.5 h-2.5 rounded-sm shrink-0" style={{ background: kleur }} aria-hidden />
+                  <span className="min-w-0 truncate text-brand-gray font-medium">{s.label}</span>
+                  <span className="shrink-0 tabular-nums text-muted-foreground @xl:ml-auto">
+                    {pct(s.costShare)}<span className="sr-only"> van de kosten</span>
+                  </span>
+                </>
+              );
+              const klas = `flex max-w-full min-w-0 items-center gap-1.5 rounded-md px-1.5 py-0.5 text-meta @xl:w-full`;
+              const uitleg = `${s.label}: ${pct(s.costShare)} van de kosten`;
               return (
-                <li key={s.networkType}>
+                <li key={s.networkType} className="min-w-0 max-w-full @xl:w-full">
+                  {s.overig ? (
+                    <span className={`${klas} ${isDimmed ? "opacity-40" : ""}`} title={`${uitleg} (${s.aantal} ${actief.meervoud}, alle in de tabel)`}>{inhoud}</span>
+                  ) : (
                   <button
                     type="button"
                     onClick={() => toggleSelected(s.networkType)}
-                    className={`flex w-full items-center gap-2 rounded-md px-1.5 py-1 text-meta transition-opacity hover:bg-muted/60 ${isDimmed ? "opacity-40" : ""}`}
+                    className={`${klas} transition-opacity hover:bg-muted/60 ${isDimmed ? "opacity-40" : ""}`}
                     style={isSelected ? { boxShadow: `inset 2px 0 0 ${kleur}`, background: "var(--muted, rgba(15,23,42,0.04))" } : undefined}
                     aria-pressed={isSelected}
+                    title={uitleg}
                   >
-                    <span className="w-2.5 h-2.5 rounded-sm shrink-0" style={{ background: kleur }} aria-hidden />
-                    <span className="text-brand-gray font-medium">{s.label}</span>
-                    <span className="ml-auto tabular-nums text-muted-foreground">{pct(s.costShare)}</span>
+                    {inhoud}
                   </button>
+                  )}
                 </li>
               );
             })}
@@ -497,7 +572,9 @@ export function CampaignTypeSplit({ clientId, toon = UITSPLITSINGEN.map((u) => u
   );
 
   return (
-    <div className="bg-card rounded-xl border border-border shadow-sm overflow-hidden" data-samenvatting={samenvatten ? "verdeling" : undefined}>
+    // Een kolom: in een rij die rekt (naast een hogere grafiek) staat de inhoud in het midden en de
+    // tabelknop onderaan, in plaats van lucht onder de knop.
+    <div className="@container flex flex-col bg-card rounded-xl border border-border shadow-sm overflow-hidden" data-samenvatting={samenvatten ? "verdeling" : undefined}>
       {kop}
 
       {samenvatten ? (
@@ -505,7 +582,7 @@ export function CampaignTypeSplit({ clientId, toon = UITSPLITSINGEN.map((u) => u
           {/* Open: de verdeling van de kosten in woorden en getallen, en het voorbehoud. */}
           <div className="px-5 pb-3 pt-3">
             <VerdelingRegel
-              delen={slices.map((s) => ({ sleutel: s.networkType, label: s.label, aandeel: pct(s.costShare), kleur: colorFor(uitsplitsing, s.networkType, order) }))}
+              delen={getoond.map((s) => ({ sleutel: s.networkType, label: s.label, aandeel: pct(s.costShare), kleur: s.kleur }))}
               waarvan="van de kosten"
             />
             {geenConversies}
@@ -513,14 +590,14 @@ export function CampaignTypeSplit({ clientId, toon = UITSPLITSINGEN.map((u) => u
           <Uitklap id={`verdeling-ringen-${toon.join("-")}`}
             label={totals.hasConversions ? `Toon de ringen: kosten en conversies per ${actief.label.toLowerCase()}` : `Toon de ring: kosten per ${actief.label.toLowerCase()}`}
             labelOpen="Verberg de ringen">
-            <div className="px-3 pb-5 pt-2 @2xl:px-5">
+            <div className="px-3 pb-3 pt-2 @xl:px-5">
               {ringenEnLegenda}
               {filterEnVoorbehoud}
             </div>
           </Uitklap>
         </>
       ) : (
-      <div className="px-3 py-5 @2xl:px-5">
+      <div className="flex flex-1 flex-col justify-center px-3 py-3 @xl:px-5">
         {ringenEnLegenda}
         {filterEnVoorbehoud}
         {geenConversies}
@@ -550,7 +627,7 @@ export function CampaignTypeSplit({ clientId, toon = UITSPLITSINGEN.map((u) => u
               <Rij key={s.networkType} className={selected != null && selected !== s.networkType ? "opacity-40" : ""}>
                 <NaamCel>
                   <span className="inline-flex items-center gap-1.5">
-                    <span className="w-2.5 h-2.5 rounded-sm shrink-0" style={{ backgroundColor: colorFor(uitsplitsing, s.networkType, order) }} aria-hidden />
+                    <span className="w-2.5 h-2.5 rounded-sm shrink-0" style={{ backgroundColor: kleurInRing(s.networkType) }} aria-hidden />
                     {s.label}
                   </span>
                 </NaamCel>

@@ -281,9 +281,9 @@ function GoogleViewRuw({
             defaultOpen={false}
           >
             <LadeInhoud>
-              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+              <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
                 <MonthlyTrendLine clientId={clientId} countryFilter={countryFilter} />
-                <MonthlyTrendBars clientId={clientId} countryFilter={countryFilter} groeit />
+                <MonthlyTrendBars clientId={clientId} countryFilter={countryFilter} />
               </div>
             </LadeInhoud>
           </CollapsiblePanel>
@@ -400,7 +400,11 @@ function GoogleViewRuw({
             titel="Jaar, beurs en markten"
             uitleg="Vaste vensters: het kalenderjaar, de beurs en waar het verkeer vandaan komt. Deze blokken volgen de periodekiezer niet; elk zegt in zijn kop welk venster het gebruikt."
           >
-            <div className="grid grid-cols-1 gap-4 min-[1800px]:grid-cols-2 min-[1800px]:items-stretch">
+            {/* `items-start` vanaf 1800 px (10 december 2026): de wereldkaart heeft de landenlijst nu
+                  ERNAAST in plaats van eronder (zoals in de nieuwe weergave) en is daardoor ~420 px hoog
+                  in plaats van ~850. Met stretch werd hij dan als cel opgerekt tot de hoogte van
+                  gezondheid en pacing samen: wit onderin. Elke kolom op zijn eigen hoogte. */}
+            <div className="grid grid-cols-1 gap-4 min-[1800px]:grid-cols-2 min-[1800px]:items-start" data-rij-ongelijk="Health en de wereldkaart met landenlijst: rekken gaf Health ruim 140 px wit">
               <div className="flex flex-col gap-4">
                 {/* kblok-oud:gezondheid */}
                 <HealthBadge clientId={clientId} />
@@ -420,12 +424,8 @@ function GoogleViewRuw({
                 <div className="flex flex-1 flex-col">
                   <GeoMapCard
                     state={geo}
-                    verdieping={
-                      <>
-                        <GeoRanglijstInKaart state={geo} />
-                        {meerdereKanalen ? <GeoChannelMatrix clientId={clientId} /> : null}
-                      </>
-                    }
+                    naast={<GeoRanglijstInKaart state={geo} naast />}
+                    verdieping={meerdereKanalen ? <GeoChannelMatrix clientId={clientId} /> : undefined}
                   />
                 </div>
               </div>
@@ -471,23 +471,29 @@ function GoogleViewRuw({
             <PerformanceChart clientId={clientId} countryFilter={countryFilter} metric={jaaroverzichtMetric} onMetricChange={setJaaroverzichtMetric} />
           </Sectie>
 
-          {/* DRIE GRAFIEKKAARTEN OP EEN RIJ. Alle drie tonen een verdeling of een verloop, en dat
-              is precies waarom ze samen een rij kunnen zijn zonder dat er iets uitgerekt hoeft te
-              worden: een lijn en een staafreeks WORDEN beter van meer hoogte (hun grafiekvlak is
-              `flex-1`), dus als de donut ernaast hoger uitvalt, vullen ze dat met een grotere
-              grafiek in plaats van met wit. Bij een tegelkaart of een tekstblok kan dat niet, en
-              dat is het verschil tussen "opvullen" en "uitrekken". */}
+          {/* DRIE GRAFIEKKAARTEN OP EEN RIJ vanaf xl. Tot 10 december 2026 vulden de lijn en de staven
+              de hoogte van de ringenkaart ernaast op (`flex-1` zonder grens), en die had twee ringen
+              van 180 px onder elkaar: op een laptop van 1280x720 vulde deze ene rij het hele scherm.
+              Nu staan de ringen klein en naast elkaar, is de kop van de ringenkaart even hoog als die
+              van de grafieken, en groeit een grafiekvlak hoogstens GRAFIEK_GROEI_MAX mee: de rij rekt
+              weer (gelijke onderkanten) zonder dat iets schermhoog wordt.
+              Tussen lg en xl (1024 tot 1279 px, een laptop van 1536 px op 150%) was een derde te smal
+              voor twee ringen naast elkaar (237 px): ze vielen weer onder elkaar en de kaart was 597
+              px hoog. Daar staan de grafieken nu met z'n tweeën en de ringenkaart over de volle
+              breedte eronder, met de legenda naast de ringen. De cel is zelf een raster (`grid`), zodat
+              de kaart erin rekt zonder `h-full`. check-kaarthoogte.mjs meet hoogte, loze ruimte en
+              rafelige rijen op vijf laptopmaten. */}
           <Sectie
             icoon={<TrendingUp className="w-4.5 h-4.5 text-brand-blue-ink" />}
             titel={countryFilter ? `Verloop en verdeling — ${countryLabel(countryFilter)}` : "Verloop en verdeling"}
             uitleg="CPA en conversies per maand binnen de gekozen periode, en waar de spend naartoe ging"
           >
-            <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 xl:grid-cols-3">
               {/* kblok-oud:verloop */}
               <MonthlyTrendLine clientId={clientId} countryFilter={countryFilter} />
-              <MonthlyTrendBars clientId={clientId} countryFilter={countryFilter} groeit />
+              <MonthlyTrendBars clientId={clientId} countryFilter={countryFilter} />
               {/* kblok-oud:verdeling */}
-              <CampaignTypeSplit clientId={clientId} />
+              <div className="grid lg:col-span-2 xl:col-span-1"><CampaignTypeSplit clientId={clientId} /></div>
             </div>
           </Sectie>
 
