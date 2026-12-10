@@ -14,7 +14,13 @@
 //   - de foutpagina van Next, of een melding van een van onze error-grenzen (data-foutgrens):
 //     een pagina die netjes "er ging iets mis" zegt, is voor een rookproef nog steeds kapot;
 //   - een pagina zonder een enkel kerncijfer waar er een hoort (een leeg dashboard zonder fout);
-//   - zijwaartse paginascroll op 390 px (de telefoon van de eigenaar).
+//   - zijwaartse paginascroll op 390 px (de telefoon van de eigenaar);
+//   - en, in een tweede ronde, zijwaartse paginascroll op een LAPTOP (1280x720, DESKTOP hieronder):
+//     het klantdashboard van een niet-demo-klant en van de demo, en de hoofdpagina's. Alleen de scroll
+//     en de knoppen; de rest is op 390 px al getoetst. Waarom: tot 10 december 2026 kreeg elke echte
+//     klant een platte tabbalk van elf knoppen (1419 px, zonder afbreken), en op de laptop van de
+//     eigenaar (1280 px CSS-breedte door Windows-schaling) schoof de hele pagina opzij (scrollWidth
+//     1731). Deze proef opende alleen de demo, op 390 px, en zag het dus nooit.
 // Het Overzicht ook per indeling (?indeling=, lib/indeling/indeling-url.ts): elk sjabloon en twee
 // indelingen van twaalf blokken, in beide weergaven (scripts/indeling-proefpaginas.mjs). Of er een
 // kerncijfer hoort, is daar een eigenschap van de indeling. En met de editor van de indeling open
@@ -50,6 +56,14 @@ const CHROOM = process.env.CHROMIUM ?? "/opt/pw-browsers/chromium";
 const WACHT = Number(process.env.WACHT_MS ?? 6000);
 const ALLEEN = process.env.ALLEEN ?? "";
 const BREEDTE = 390;
+/** De laptopronde: 1280x720 is een laptop van 1920x1080 op 150% Windows-schaling. */
+const DESKTOP = { width: 1280, height: 720 };
+/**
+ * Een klant die geen demo is (geen "demo-"-voorvoegsel): lokaal zonder login en zonder Google-OAuth
+ * toont hij een foutmelding in plaats van data, maar de kop, de kiezers en de tabbalk staan er wel, en
+ * daar zat de overloop. Een verzonnen id, geen echte klant.
+ */
+const GEWONE_KLANT = process.env.GEWONE_CLIENT ?? "gads-0000000000";
 
 /**
  * Wat er IN de pagina gemeten wordt. Los van de luisteraars (pageerror, console, antwoorden),
@@ -94,6 +108,7 @@ const MEET = () => {
     nextFout,
     foutgrenzen,
     overloop: Math.max(doc.scrollWidth, document.body?.scrollWidth ?? 0) - doc.clientWidth,
+    breedte: doc.clientWidth,
   };
 };
 
@@ -115,8 +130,14 @@ function luister(p) {
 /** Hoe lang een pagina na de vaste wachttijd nog krijgt om zijn eerste kerncijfer te tonen. */
 const KERNCIJFER_GEDULD_MS = 10000;
 
-async function beoordeel(p, verzamel, { kerncijfer, eist = null }) {
+async function beoordeel(p, verzamel, { kerncijfer, eist = null, alleenOverloop = false }) {
   let m = await p.evaluate(MEET);
+  if (alleenOverloop) {
+    // De laptopronde: alleen de zijwaartse scroll (pageerrors en dergelijke van een klant zonder data
+    // zijn lokaal verwacht, en op 390 px al getoetst voor de demo). De luisteraars wel leegmaken.
+    verzamel();
+    return { fouten: m.overloop > 1 ? [`zijwaartse scroll: ${m.overloop}px breder dan ${m.breedte}px`] : [], meting: m };
+  }
   // Een pagina die zijn cijfers na een eigen verzoek tekent (Portfolio laadt de klantenlijst en
   // daarna de cijfers) kan na de vaste wachttijd nog leeg zijn, vooral vlak na een build. Dan nog
   // tot KERNCIJFER_GEDULD_MS wachten tot er een cijfer staat, voor het oordeel "leeg" valt: een
@@ -129,7 +150,7 @@ async function beoordeel(p, verzamel, { kerncijfer, eist = null }) {
   if (m.nextFout) fouten.push(m.nextFout);
   for (const g of m.foutgrenzen) fouten.push(`error-grens toont een melding (${g})`);
   if (kerncijfer && m.kerncijfers === 0) fouten.push("geen enkel kerncijfer, terwijl hier cijfers horen");
-  if (m.overloop > 1) fouten.push(`zijwaartse scroll: ${m.overloop}px breder dan ${BREEDTE}px`);
+  if (m.overloop > 1) fouten.push(`zijwaartse scroll: ${m.overloop}px breder dan ${m.breedte}px`);
   // Een pagina die er is om één onderdeel te tonen (de editor van de indeling): zonder dat onderdeel
   // is er niets getoetst, en dat hoort geen OK te zijn.
   if (eist && (await p.locator(eist).count()) === 0) fouten.push(`het onderdeel ${eist} ontbreekt: niet getoetst`);
@@ -216,6 +237,29 @@ function schermen() {
   return uit.filter(([naam]) => naam.includes(ALLEEN));
 }
 
+/**
+ * De laptopronde (DESKTOP): alleen zijwaartse scroll en de knoppen. Het klantdashboard van een gewone
+ * klant en van de demo in beide weergaven, met een tabblad met tabellen (Campagnes), en de pagina's
+ * die het breedst uitvallen.
+ */
+function desktopSchermen() {
+  const demo = (weergave) => `${BASIS}/client/${KLANT}?demo=1&weergave=${weergave}&periode=last_3m`;
+  const gewoon = (weergave) => `${BASIS}/client/${GEWONE_KLANT}?weergave=${weergave}&periode=last_3m`;
+  const uit = [];
+  for (const weergave of ["oud", "nieuw"]) {
+    uit.push([`laptop gewone klant ${weergave} overzicht`, gewoon(weergave), []]);
+    uit.push([`laptop gewone klant ${weergave} campagnes`, gewoon(weergave), [/^Prestaties$/, /^Campagnes$/]]);
+    uit.push([`laptop gewone klant ${weergave} planning`, gewoon(weergave), [/Planning & rapportage/]]);
+    uit.push([`laptop demo ${weergave} overzicht`, demo(weergave), []]);
+    uit.push([`laptop demo ${weergave} campagnes`, demo(weergave), [/^Prestaties$/, /^Campagnes$/]]);
+    uit.push([`laptop demo ${weergave} kanaal google`, `${demo(weergave)}&kanaal=google&kanaalindeling=standaard`, []]);
+  }
+  uit.push(["laptop vandaag", `${BASIS}/vandaag?demo=1`, []]);
+  uit.push(["laptop portfolio", `${BASIS}/portfolio?demo=1`, []]);
+  uit.push(["laptop god-view demo", `${BASIS}/god-view?demo=1`, []]);
+  return uit.filter(([naam]) => naam.includes(ALLEEN));
+}
+
 async function ga(p, url, knoppen) {
   const antwoord = await p.goto(url, { waitUntil: "domcontentloaded", timeout: 60000 });
   await p.waitForTimeout(WACHT);
@@ -271,6 +315,26 @@ async function zelftest(browser) {
     console.log(`  ${goed ? "OK  " : "FOUT"}  ${geval.naam.padEnd(20)} ${uitleg}`);
   }
   await ctx.close();
+  // De laptopronde: een balk van 1419 px (de oude tabbalk) op 1280 moet worden afgekeurd, een pagina
+  // die past niet. Op 390 px zou de tweede ook afgekeurd worden; dat hij hier goed is, laat zien dat
+  // de ronde echt op laptopbreedte meet.
+  const ctxL = await browser.newContext({ viewport: DESKTOP });
+  const pL = await ctxL.newPage();
+  const verzamelL = luister(pL);
+  for (const geval of [
+    { naam: "laptop: tabbalk 1419", body: html(`<main><div style="display:flex;width:fit-content;gap:4px"><div style="width:1419px;height:40px"></div></div></main>`), moet: /zijwaartse scroll: 139px breder dan 1280px/ },
+    { naam: "laptop: past", body: html(`<main><div style="width:1200px;height:40px"></div></main>`), moet: null },
+  ]) {
+    await pL.unroute("**/*").catch(() => {});
+    await pL.route(`${NEP}/**`, (route) => route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", body: geval.body }));
+    await pL.goto(`${NEP}/${encodeURIComponent(geval.naam)}`, { waitUntil: "load" });
+    await pL.waitForTimeout(300);
+    const { fouten } = await beoordeel(pL, verzamelL, { kerncijfer: false, alleenOverloop: true });
+    const goed = geval.moet === null ? fouten.length === 0 : fouten.some((f) => geval.moet.test(f));
+    if (!goed) mis += 1;
+    console.log(`  ${goed ? "OK  " : "FOUT"}  ${geval.naam.padEnd(20)} ${goed ? (geval.moet ? `afgekeurd (${fouten[0]})` : "goedgekeurd") : `verkeerd: ${fouten.join("; ") || "niet afgekeurd"}`}`);
+  }
+  await ctxL.close();
   return mis;
 }
 
@@ -307,6 +371,27 @@ async function main() {
       if (fouten.length > 8) console.log(`          en ${fouten.length - 8} meer`);
     }
     await ctx.close();
+
+    const laptop = desktopSchermen();
+    console.log(`\nLaptopronde: ${laptop.length} pagina's op ${DESKTOP.width}x${DESKTOP.height}, alleen zijwaartse scroll en knoppen.\n`);
+    const ctxL = await browser.newContext({ viewport: DESKTOP });
+    const pL = await ctxL.newPage();
+    const verzamelL = luister(pL);
+    for (const [naam, url, knoppen] of laptop) {
+      let fouten;
+      try {
+        verzamelL();
+        const { nietGevonden } = await ga(pL, url, knoppen);
+        fouten = (await beoordeel(pL, verzamelL, { kerncijfer: false, alleenOverloop: true })).fouten;
+        for (const k of nietGevonden) fouten.push(`knop ${k} niet gevonden: dit tabblad is niet getoetst`);
+      } catch (e) {
+        fouten = [`kon de pagina niet openen: ${String(e.message).slice(0, 160)}`];
+      }
+      fout += fouten.length > 0 ? 1 : 0;
+      console.log(`  ${fouten.length === 0 ? "OK  " : "FOUT"}  ${naam}`);
+      for (const f of fouten) console.log(`          ${f}`);
+    }
+    await ctxL.close();
   }
 
   const zelftestMis = await zelftest(browser);

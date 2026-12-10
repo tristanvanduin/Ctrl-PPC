@@ -541,12 +541,12 @@ const CAMPAGNE_TYPES: { id: CampagneType; label: string }[] = [
  *  filteras naast kanaal, geen nieuwe visuele taal ernaast. */
 function CampagneTypeTabs({ type, onChange }: { type: CampagneType; onChange: (t: CampagneType) => void }) {
   return (
-    <div className="flex gap-1 bg-gray-100 rounded-lg p-1 w-fit">
+    <div className="flex max-w-full gap-1 overflow-x-auto bg-gray-100 rounded-lg p-1 w-fit">
       {CAMPAGNE_TYPES.map((t) => (
         <button
           key={t.id}
           onClick={() => onChange(t.id)}
-          className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
+          className={`shrink-0 whitespace-nowrap px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
             type === t.id ? "bg-card text-brand-blue-ink shadow-sm" : "text-muted-foreground hover:text-brand-gray"
           }`}
         >

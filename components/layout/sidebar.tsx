@@ -86,7 +86,7 @@ function TakBlok({ tak, diepte, ingeklapt, wissel, Link }: {
 export function Sidebar() {
   return (
     <Suspense fallback={
-      <aside className="fixed left-0 top-0 bottom-0 w-72 hidden bg-sidebar-panel z-50 lg:flex" />
+      <aside className="fixed left-0 top-0 bottom-0 w-72 lg:max-2xl:w-60 hidden bg-sidebar-panel z-50 lg:flex" />
     }>
       <SidebarInner />
     </Suspense>
@@ -328,7 +328,7 @@ function SidebarInner() {
 
   return (
     <aside
-      className={`fixed left-0 top-0 bottom-0 w-72 bg-sidebar-panel flex-col z-50 lg:flex ${
+      className={`fixed left-0 top-0 bottom-0 w-72 lg:max-2xl:w-60 bg-sidebar-panel flex-col z-50 lg:flex ${
         mobielOpen ? "flex" : "hidden"
       }`}
     >

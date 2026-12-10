@@ -354,7 +354,8 @@ console.log("Kerncijfertegels: dezelfde inhoud als de band, één nadruk, de del
   check("de tegels dragen het vensterlabel van de periode", /data-venster="periode"/.test(tegels));
   check("hooguit één tegel heeft nadruk", (tegels.match(/data-nadruk="true"/g) ?? []).length <= 1);
   check("de band heeft geen pil, de tegels wel", !/rounded-full px-2 py-px font-semibold/.test(band) && /rounded-full px-2 py-px font-semibold/.test(tegels));
-  check("de band zelf is niet veranderd van vorm", /class="rounded-xl border border-border bg-card px-6 py-5 shadow-sm"/.test(band) && /gap-x-8 gap-y-6/.test(band));
+  // Met de compactere rand op laptopbreedte (1024 tot 1536 px, 10 december 2026); daarbuiten dezelfde.
+  check("de band zelf is niet veranderd van vorm", /class="rounded-xl border border-border bg-card px-6 py-5 lg:max-2xl:px-5 lg:max-2xl:py-4 shadow-sm"/.test(band) && /gap-x-8 gap-y-6/.test(band));
 
   // De pil: dezelfde regels als de regel (drempel, oordeel, tekst voor schermlezers), andere verpakking.
   const kern = (delta: Record<string, unknown>, deltaVorm?: "regel" | "pil") => renderToStaticMarkup(createElement(Kerncijfer, { label: "Conversies", waarde: "1.360", delta: delta as never, deltaVorm }));
@@ -443,7 +444,7 @@ console.log("Merkregel: logo-tegel, merkstreep en de aftelling op één regel");
   check("in de beursweek zegt hij Beursweek", tekst(renderToStaticMarkup(createElement(BrandHeaderBar, { compact: true, fallbackName: "GreenTech", edition: editie(VANDAAG) as never }))).includes("Beursweek GreenTech North America 2026"));
   check("in de nasleep geen aftelling", !/weken|Beursweek/.test(tekst(renderToStaticMarkup(createElement(BrandHeaderBar, { compact: true, fallbackName: "GreenTech", edition: editie(addDays(VANDAAG, -14)) as never })))));
   check("de gekozen beurs staat erbij", tekst(renderToStaticMarkup(createElement(BrandHeaderBar, { compact: true, fallbackName: "GreenTech", geoClone: "XYZ" }))).includes("Beurs: XYZ"));
-  check("de hero is niet veranderd", /Alle beurzen en campagnes van dit account/.test(tekst(hero)) && /text-xl font-bold/.test(hero));
+  check("de hero is niet veranderd", /Alle beurzen en campagnes van dit account/.test(tekst(hero)) && /text-xl lg:max-2xl:text-lg font-bold/.test(hero));
 }
 
 // ── 6. De opbouw ───────────────────────────────────────────────────────────────────────────────

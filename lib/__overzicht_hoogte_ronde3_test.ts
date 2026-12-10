@@ -97,8 +97,12 @@ console.log("Schakelaar uit: Kerncijfer, de band en de wereldkaart zoals in de b
     bandCompact: "e610857bf19f9eba79c4fd4b409d845e9d8b52ed399efbfd09929c4ac4b84163",
     geoKaart: "9eb6a89ce8d64c9998fe5318a7645d7a56a249f41aae44028382e78d1e809f96",
   };
+  // Sinds 10 december 2026 dragen het grote kerncijfer en de band een compactere maat op laptopbreedte
+  // (`lg:max-2xl:...`, 1024 tot 1536 px; daarbuiten ongewijzigd). Die klassen gaan er vóór de vingerafdruk
+  // af: de rest blijft byte voor byte de basis, en een andere wijziging valt hier nog steeds op.
+  const zonderLaptop = (html: string) => html.replace(/ lg:max-2xl:[^\s"]+/g, "");
   for (const k of Object.keys(BASIS) as (keyof typeof uit)[]) {
-    check(`${k}: byte voor byte de basis`, vinger(uit[k]) === BASIS[k], `${vinger(uit[k])} (${uit[k].length} tekens)`);
+    check(`${k}: byte voor byte de basis`, vinger(zonderLaptop(uit[k])) === BASIS[k], `${vinger(zonderLaptop(uit[k]))} (${uit[k].length} tekens)`);
   }
   check("de band draagt de uitleg over Meta (anders toetst de vingerafdruk de uitleg niet)", /staat wel in de totalen, maar niet in het percentage/.test(uit.band));
   check("de vertrouwde kaart heeft geen kaartknop en geen projectievak", !/data-geo-kaartknop|geo-kaart-projectie|max-w-\[640px\]/.test(uit.geoKaart));

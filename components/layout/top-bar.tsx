@@ -146,7 +146,7 @@ export function TopBar() {
     // `supports-[backdrop-filter]` houdt de balk dicht op browsers die het niet kunnen; zonder
     // die terugval wordt hij daar half doorzichtig zónder vervaging, en loopt de tekst van de
     // pagina dwars door de titel heen.
-    <header className="h-16 border-b border-border bg-card supports-[backdrop-filter]:bg-[var(--balk-vlak)] supports-[backdrop-filter]:backdrop-blur-md flex items-center justify-between gap-3 px-4 sm:px-6 sticky top-0 z-40">
+    <header className="h-16 lg:max-2xl:h-14 border-b border-border bg-card supports-[backdrop-filter]:bg-[var(--balk-vlak)] supports-[backdrop-filter]:backdrop-blur-md flex items-center justify-between gap-3 px-4 sm:px-6 sticky top-0 z-40">
       <div className="flex min-w-0 flex-1 items-center gap-3">
         {/* Alleen zichtbaar onder `lg`: op een breed scherm staat de zijbalk altijd open en is
             er niets om open te klappen. Zie components/layout/sidebar-mobile-context.tsx. */}
@@ -258,17 +258,21 @@ export function TopBar() {
             zelf al over zijn eigen breedte heen (zie sectie 13.2, docs/MASTERPLAN.md). De datum
             is de minst functionele van de balk (staat nergens anders, maar kost ook niemand een
             handeling als hij er even niet is), dus die gaat als eerste. */}
+        {/* Nooit over twee regels (whitespace-nowrap): op een laptop van 1280 px met Windows-schaling
+            brak "donderdag 10 december 2026" in tweeën en duwde de balk hoger. Tot 1536 px de korte
+            vorm ("do 10 dec 2026"), daarboven de volle. */}
         {!nieuweChrome && (
-        <span data-chrome-oud className="hidden text-sm text-muted-foreground md:inline">
-          {mounted
-            ? new Date().toLocaleDateString("nl-NL", {
-                weekday: "long",
-                year: "numeric",
-                month: "long",
-                day: "numeric",
-              })
-            : ""
-          }
+        <span data-chrome-oud className="hidden shrink-0 whitespace-nowrap text-sm text-muted-foreground md:inline">
+          {mounted ? (
+            <>
+              <span className="2xl:hidden">
+                {new Date().toLocaleDateString("nl-NL", { weekday: "short", year: "numeric", month: "short", day: "numeric" })}
+              </span>
+              <span className="hidden 2xl:inline">
+                {new Date().toLocaleDateString("nl-NL", { weekday: "long", year: "numeric", month: "long", day: "numeric" })}
+              </span>
+            </>
+          ) : ""}
         </span>
         )}
 

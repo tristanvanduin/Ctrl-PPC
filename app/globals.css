@@ -755,13 +755,17 @@
    * volle documenthoogte door elke pagina liep op elk scherm smaller dan 1024px, zonder dat er
    * een zijbalk was om hem te verklaren. Gemeld als "het design is niet responsive" met een
    * screenshot op ~954px breed — geen mobiel formaat, een heel gewoon laptopscherm. */
+  /* De breedte volgt de zijbalk: 15rem (240px) van 1024 tot 1536px, daarboven 18rem (288px), zoals
+   * `w-72 lg:max-2xl:w-60` in sidebar.tsx en `lg:ml-60 2xl:ml-72` in app/(app)/layout.tsx. Bleef dit
+   * op 18rem staan, dan liep er op een laptop een merkstrook van 48px naast de smallere zijbalk. */
   @media (min-width: 1024px) {
     body {
+      --zijbalk-breedte: 15rem;
       background-image: linear-gradient(
         to right,
         var(--brand-primary, #4f46e5) 0,
-        var(--brand-primary, #4f46e5) 18rem,
-        transparent 18rem
+        var(--brand-primary, #4f46e5) var(--zijbalk-breedte),
+        transparent var(--zijbalk-breedte)
       );
       /* `repeat-y` en niet `no-repeat`.
        *
@@ -777,6 +781,9 @@
        * tegelt de groene kolom over de hele breedte. */
       background-repeat: repeat-y;
     }
+  }
+  @media (min-width: 1536px) {
+    body { --zijbalk-breedte: 18rem; }
   }
   html {
     @apply font-sans;

@@ -493,7 +493,7 @@ export function bandInhoud({ data, compact, bronnen, vorm = "band", taal = "omze
   ], taal);
 
   return (
-    <div className="rounded-xl border border-border bg-card px-6 py-5 shadow-sm">
+    <div className="rounded-xl border border-border bg-card px-6 py-5 lg:max-2xl:px-5 lg:max-2xl:py-4 shadow-sm">
       {!compact && (
         <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2">
           <h3 className="flex flex-wrap items-center gap-2 text-sm font-semibold uppercase tracking-wide text-brand-blue-ink">

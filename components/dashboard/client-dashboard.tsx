@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useMemo, useCallback, useLayoutEffect, useDeferredValue } from "react";
 import { useSearchParams } from "next/navigation";
-import { Database, BarChart3, Settings, Target, AlertTriangle, Wifi, FlaskConical, Clock, LayoutGrid, Lightbulb, TrendingUp, FolderOpen, Users, Kanban, ClipboardCheck, FileText, Megaphone, Briefcase, Layers, Crown, Search } from "lucide-react";
+import { Database, BarChart3, Settings, Target, AlertTriangle, Wifi, FlaskConical, Clock, Lightbulb, TrendingUp, Kanban, ClipboardCheck, Megaphone, Briefcase, Layers, Crown, Search } from "lucide-react";
 import { SyncStatusBadge } from "./sync-status-badge";
 import { PaginaLaadvlak } from "@/components/ui/laadvlak";
 import { getClientSettings, zaaiClientSettingsRij, type ClientSettingsRow } from "@/lib/client-settings";
@@ -227,7 +227,7 @@ function ChannelTabs({ channel, onChange, beschikbaar, ladenMetBalk = false, rec
   );
 }
 
-// Nieuwe, gegroepeerde IA — VOORLOOPT als demo, uitsluitend voor de demo-greentech-klant.
+// De gegroepeerde IA, sinds 10 december 2026 voor elke klant (eerder alleen de demo-klanten).
 // De 11 losse tabs worden vier secties met sub-navigatie; de nieuwe termen (Analyseren /
 // Bevindingen / Doelen & voortgang) vervangen de oude labels. De tab-INHOUD verandert niet —
 // alleen de navigatie hergroepeert (activeTab blijft dezelfde id-set).
@@ -247,19 +247,20 @@ const TAB_LABELS: Record<Tab, string> = {
 // eenRegel (de nieuwe weergave): de twee rijen breken niet af maar schuiven opzij binnen hun vak
 // (het klantdashboard zet er een schuifbaar vak omheen). Op een telefoon waren het drie regels
 // knoppen boven het eerste cijfer; zo zijn het er altijd twee.
-function GroupedTabNav({ activeTab, onChange, sopErrorCount, eenRegel = false }: { activeTab: Tab; onChange: (t: Tab) => void; sopErrorCount: number; eenRegel?: boolean }) {
-  const activeSection = CLIENT_SECTIONS.find((s) => s.tabs.includes(activeTab)) ?? CLIENT_SECTIONS[0];
+function GroupedTabNav({ activeTab, onChange, sopErrorCount, eenRegel = false, metGodView = true }: { activeTab: Tab; onChange: (t: Tab) => void; sopErrorCount: number; eenRegel?: boolean; metGodView?: boolean }) {
+  const secties = metGodView ? CLIENT_SECTIONS : CLIENT_SECTIONS.map((s) => ({ ...s, tabs: s.tabs.filter((t) => t !== "godview") }));
+  const activeSection = secties.find((s) => s.tabs.includes(activeTab)) ?? secties[0];
   const regel = eenRegel ? "w-max [&>button]:shrink-0 [&>button]:whitespace-nowrap" : "flex-wrap";
   return (
     <div className="space-y-2">
       {/* Top: de vier secties */}
       <div className={`flex gap-1 bg-gray-100 rounded-lg p-1 ${eenRegel ? regel : "w-fit flex-wrap"}`}>
-        {CLIENT_SECTIONS.map((s) => {
+        {secties.map((s) => {
           const active = s.id === activeSection.id;
           const showBadge = s.tabs.includes("files") && sopErrorCount > 0;
           return (
             <button key={s.id} onClick={() => onChange(s.tabs[0])}
-              className={`flex items-center gap-2 px-4 py-2 rounded-md text-sm font-medium transition-colors ${active ? "bg-card text-brand-blue-ink shadow-sm" : "text-muted-foreground hover:text-brand-gray"}`}>
+              className={`flex items-center gap-2 px-4 py-2 lg:max-2xl:px-3 lg:max-2xl:py-1.5 rounded-md text-sm font-medium transition-colors ${active ? "bg-card text-brand-blue-ink shadow-sm" : "text-muted-foreground hover:text-brand-gray"}`}>
               {s.icon}{s.label}
               {showBadge && <span className="ml-1 px-1.5 py-0.5 text-micro font-bold rounded-full bg-red-500 text-white">{sopErrorCount}</span>}
             </button>
@@ -1016,47 +1017,15 @@ export function ClientDashboard({ client: clientVanPagina, bewaardeWeergave = nu
   );
   const tabnav = (
     <>
-      {/* Tab navigation — de demo-accounts krijgen de nieuwe gegroepeerde IA (voorproefje).
-        Eerst alleen demo-greentech; demo-grt/demo-gra/demo-grn (scripts/demo/seed-geoclone-
-        clients.ts) volgden dezelfde "demo-"-naamconventie maar niet deze check, waardoor ze de
-        oude platte tabbalk lieten zien -- inconsistent binnen dezelfde demo-omgeving. */}
-      {client.id.startsWith("demo-") ? (
-        <GroupedTabNav activeTab={activeTab} onChange={setActiveTab} sopErrorCount={sopErrors.length} eenRegel={nieuweWeergave} />
-      ) : (
-      <div className="flex gap-1 bg-gray-100 rounded-lg p-1 w-fit">
-        {([
-          { id: "dashboard", label: "Overzicht", icon: <BarChart3 className="w-4 h-4" /> },
-          { id: "campaigns", label: "Campagnes", icon: <LayoutGrid className="w-4 h-4" /> },
-          { id: "forecast", label: "Prognose", icon: <TrendingUp className="w-4 h-4" /> },
-          { id: "insights", label: "Analyseren", icon: <Lightbulb className="w-4 h-4" /> },
-          { id: "outcomes", label: "Bevindingen", icon: <Target className="w-4 h-4" /> },
-          { id: "sprint", label: "Sprintplanning", icon: <Kanban className="w-4 h-4" /> },
-          { id: "reporting", label: "Rapportage", icon: <FileText className="w-4 h-4" /> },
-          { id: "dgm", label: "BMS", icon: <Users className="w-4 h-4" /> },
-          { id: "second-opinion", label: "Second Opinion", icon: <ClipboardCheck className="w-4 h-4" /> },
-          { id: "files", label: "Bestanden", icon: <FolderOpen className="w-4 h-4" /> },
-          { id: "settings", label: "Instellingen", icon: <Settings className="w-4 h-4" /> },
-        ] as { id: Tab; label: string; icon: React.ReactNode }[]).map((tab) => (
-          <button
-            key={tab.id}
-            onClick={() => setActiveTab(tab.id)}
-            className={`flex items-center gap-2 px-4 py-2 rounded-md text-sm font-medium transition-colors ${
-              activeTab === tab.id
-                ? "bg-card text-brand-blue-ink shadow-sm"
-                : "text-muted-foreground hover:text-brand-gray"
-            }`}
-          >
-            {tab.icon}
-            {tab.label}
-            {tab.id === "files" && sopErrors.length > 0 && (
-              <span className="ml-1 px-1.5 py-0.5 text-micro font-bold rounded-full bg-red-500 text-white">
-                {sopErrors.length}
-              </span>
-            )}
-          </button>
-        ))}
-      </div>
-      )}
+      {/* Tab navigation: elke klant de gegroepeerde navigatie (vier secties met sub-navigatie).
+        Tot 10 december 2026 kregen alleen de demo-accounts die; de rest had een platte balk van
+        elf knoppen, 1419 px breed zonder afbreken of schuiven. Op een laptop van 1280 px liep die
+        het scherm uit en gaf de hele pagina een horizontale schuifbalk (scrollWidth 1731).
+        Dezelfde elf tabbladen, met de foutteller bij Bestanden; alleen God View (een verwijzing naar
+        de eigen pagina, de demo toont daar het voorbeeld) staat er buiten de demo niet bij, zoals
+        in de platte balk. */}
+      <GroupedTabNav activeTab={activeTab} onChange={setActiveTab} sopErrorCount={sopErrors.length} eenRegel={nieuweWeergave}
+        metGodView={client.id.startsWith("demo-")} />
 
     </>
   );
@@ -1068,7 +1037,7 @@ export function ClientDashboard({ client: clientVanPagina, bewaardeWeergave = nu
     <PeriodProvider scope={`client-${client.id}`} dataStand={dataStand} adres={periodeAdres} beginKeuze={periodeVanServer} bewaarInCookie
       dagModus={nieuweWeergave} events={eventPeriodes}>
     <BrandThemeProvider clientId={client.id} geoClone={geoClone}>
-    <div className="space-y-6">
+    <div className="space-y-6 lg:max-2xl:space-y-4">
       {nieuweWeergave ? (
         // ── De nieuwe weergave (bouwplan fase 3) ──
         // Eén blok met kleine tussenruimtes, zodat het eerste kerncijfer hoog staat: de merkregel met
@@ -1155,7 +1124,7 @@ export function ClientDashboard({ client: clientVanPagina, bewaardeWeergave = nu
           kanalen gaan mee als bronnen, zodat de vergelijking per kanaal paart. */}
       {codeRood}
       {activeTab === "dashboard" && !clientData.error && (
-        <div className="space-y-6">
+        <div className="space-y-6 lg:max-2xl:space-y-4">
           <ChannelTabs channel={channel} onChange={setChannel} beschikbaar={kanalen ?? []} ladenMetBalk={kanalen === null && hadKanaalbalk} rechts={regelPlek === "tabrij" ? weergaveRegel : null} />
           {/* blok-oud:kerncijfers (de kop van de standaardopmaak, lib/indeling/sjablonen.ts) */}
           <PeriodSummary data={bandKlaar ? periodSummary.data : null} bronnen={periodSummary.bronnen} laden={!bandKlaar} taal={indeling.taal}

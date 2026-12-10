@@ -25,6 +25,10 @@ const ubuntu = Ubuntu({
 // tevoorschijn via de hamburger-knop in de TopBar. SidebarMobileProvider is de gedeelde
 // open/dicht-status tussen die knop en het paneel; SidebarBackdrop is het donkere vlak
 // eronder zodra het paneel openstaat.
+//
+// 10 december 2026: van 1024 tot 1536 px is de zijbalk 240 px (`lg:ml-60`, sidebar.tsx `lg:max-2xl:w-60`),
+// daarboven weer 288 px (`2xl:ml-72`). Een laptop met Windows-schaling (1280 px CSS-breedte) hield met
+// 288 px zijbalk 992 px over voor alles. De merkkolom in globals.css (--zijbalk-breedte) volgt mee.
 export default function AppLayout({
   children,
 }: Readonly<{
@@ -41,7 +45,7 @@ export default function AppLayout({
             -- en daarmee header EN main -- breder dan de viewport. Op 390px verklaarde dat 57px
             horizontale overflow die met losse aanpassingen aan TopBar niet wegging: de oorzaak
             zat hier, niet daar. */}
-        <div className="flex min-h-screen min-w-0 flex-1 flex-col lg:ml-72">
+        <div className="flex min-h-screen min-w-0 flex-1 flex-col lg:ml-60 2xl:ml-72">
           <TopBar />
           <SopDekkingBanner />
           <DatastandBanner />
@@ -62,7 +66,7 @@ export default function AppLayout({
               andere optie is oneindig uitrekken, en dat gaf kaarten van 2864px. Er is geen instelling
               die beide uitersten tegelijk goed doet -- 2560px houdt elk realistisch scherm heel en
               accepteert marge bij extreme zoom. */}
-          <main className="mx-auto w-full max-w-[2560px] flex-1 p-6">{children}</main>
+          <main className="mx-auto w-full max-w-[2560px] flex-1 p-6 lg:max-2xl:p-5">{children}</main>
         </div>
       </div>
     </SidebarMobileProvider>

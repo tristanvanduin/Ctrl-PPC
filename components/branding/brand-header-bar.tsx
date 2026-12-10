@@ -134,20 +134,20 @@ export function BrandHeaderBar({
       <div className={`absolute inset-0 ${sluier}`} aria-hidden />
 
       <div
-        className="relative flex flex-wrap items-center gap-4 px-5 py-4"
+        className="relative flex flex-wrap items-center gap-4 px-5 py-4 lg:max-2xl:gap-3 lg:max-2xl:px-4 lg:max-2xl:py-2.5"
         style={{ color: inkt }}
       >
         {theme.logoUrl ? (
           // eslint-disable-next-line @next/next/no-img-element
-          <img src={theme.logoUrl} alt={name} className="h-12 w-12 rounded-lg object-contain bg-white p-1 shadow-sm shrink-0" />
+          <img src={theme.logoUrl} alt={name} className="h-12 w-12 lg:max-2xl:h-10 lg:max-2xl:w-10 rounded-lg object-contain bg-white p-1 shadow-sm shrink-0" />
         ) : (
-          <div className="h-12 w-12 rounded-lg bg-white/95 flex items-center justify-center text-lead font-bold shrink-0" style={{ color: theme.primary }}>
+          <div className="h-12 w-12 lg:max-2xl:h-10 lg:max-2xl:w-10 rounded-lg bg-white/95 flex items-center justify-center text-lead font-bold shrink-0" style={{ color: theme.primary }}>
             {initials(name)}
           </div>
         )}
 
         <div className="min-w-0 grow">
-          <h1 className="text-xl font-bold leading-tight truncate" style={{ fontFamily: "var(--font-heading)" }}>
+          <h1 className="text-xl lg:max-2xl:text-lg font-bold leading-tight truncate" style={{ fontFamily: "var(--font-heading)" }}>
             {name}
           </h1>
           <p className="text-meta opacity-90 truncate">
@@ -160,7 +160,7 @@ export function BrandHeaderBar({
         {/* De aftelling in de hero en niet alleen bij de prestatiekaart: het is de context waarin
             elk getal op deze pagina gelezen moet worden. */}
         {toonAftelling && (
-          <div className={`shrink-0 rounded-lg ${chipVulling} backdrop-blur-sm px-3.5 py-2 flex items-center gap-2.5`}>
+          <div className={`shrink-0 rounded-lg ${chipVulling} backdrop-blur-sm px-3.5 py-2 lg:max-2xl:py-1.5 flex items-center gap-2.5`}>
             <CalendarClock className="w-4.5 h-4.5 opacity-80" />
             {/* In de beursweek "Beursweek" en niet "0 weken tot": in de week waarin de beurs
                 plaatsvindt valt er niets meer af te tellen, en op de dagen na een woensdagbeurs

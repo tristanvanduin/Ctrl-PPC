@@ -172,7 +172,7 @@ export function Kerncijfer({
   // elkaar. Uitlijnen is alleen nodig waar getallen ónder elkaar staan — tabelkolommen en
   // asticks — en daar staat het dus wél.
   const maat = formaat === "groot"
-    ? "text-figure font-semibold leading-none tracking-tight"
+    ? "text-figure lg:max-2xl:text-[1.625rem] font-semibold leading-none tracking-tight"
     : "text-xl font-semibold leading-none tracking-tight";
   const kleur = toon === "waarschuwing" ? "text-red-600" : toon === "goed" ? "text-emerald-600" : "text-brand-gray";
   // Bij een wissel van kanaal of periode telt het cijfer in hooguit 300 ms naar zijn nieuwe waarde,
