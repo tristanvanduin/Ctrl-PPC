@@ -172,7 +172,9 @@ function MetaViewRuw({ clientId, geoClone, edition, meerdereKanalen = true, nieu
           koppelstatus={koppelstatus}
           geo={geo}
           verdeling={
-            <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
+            // Rekken, zoals in kanaal-raster.tsx: de kaart met een signaalregel is ~110 px hoger, en
+            // ongelijke onderkanten lezen rafelig; de buur zet zijn tabelknop onderaan.
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
               <BreakdownDonuts clientId={clientId} channel="meta" groep="levering" samenvatten />
               <BreakdownDonuts clientId={clientId} channel="meta" groep="doelgroep" samenvatten />
             </div>
@@ -234,7 +236,7 @@ function MetaViewRuw({ clientId, geoClone, edition, meerdereKanalen = true, nieu
               ERNAAST in plaats van eronder (zoals in de nieuwe weergave) en is daardoor ~420 px hoog
               in plaats van ~850. Met stretch werd hij dan als cel opgerekt tot de hoogte van
               gezondheid en pacing samen: wit onderin. Elke kolom op zijn eigen hoogte. */}
-        <div className="grid grid-cols-1 gap-4 min-[1800px]:grid-cols-2 min-[1800px]:items-start">
+        <div className="grid grid-cols-1 gap-4 min-[1800px]:grid-cols-2 min-[1800px]:items-start" data-rij-ongelijk="Health en de wereldkaart met landenlijst: rekken gaf Health ruim 140 px wit">
           <div className="flex flex-col gap-4">
             {/* kblok-oud:gezondheid */}
             <ChannelHealthBadge clientId={clientId} channel="meta" />
@@ -301,12 +303,18 @@ function MetaViewRuw({ clientId, geoClone, edition, meerdereKanalen = true, nieu
         titel="Verdeling en verloop"
         uitleg="Waar het budget heen ging en wie we bereikten, en het maandverloop binnen de gekozen periode"
       >
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+        {/* Drie naast elkaar pas vanaf 1800 px (112.5rem: in px sorteerde Tailwind hem vóór xl, en dan won xl) (10 december 2026). Vanaf lg stonden ze al met z'n
+            drieën: op 1024 px elk 237 px breed en 688 px hoog (90% van het scherm), en tot 1536 px
+            liep het strepenraster naast de ring de kaart uit ("Aandeel conversies" erbuiten) en
+            kneep het maandverloop zijn zijpaneel samen. Nu: onder xl onder elkaar over de volle
+            breedte (ring en raster naast elkaar), vanaf xl de twee verdelingen naast elkaar en het
+            maandverloop eronder over de volle breedte. */}
+        <div className="grid grid-cols-1 gap-4 xl:grid-cols-2 min-[112.5rem]:grid-cols-3">
           {/* kblok-oud:verdeling */}
           <BreakdownDonuts clientId={clientId} channel="meta" groep="levering" />
           <BreakdownDonuts clientId={clientId} channel="meta" groep="doelgroep" />
           {/* kblok-oud:verloop */}
-          <ChannelMonthlyChart />
+          <div className="grid xl:col-span-2 min-[112.5rem]:col-span-1"><ChannelMonthlyChart /></div>
         </div>
       </Sectie>
 

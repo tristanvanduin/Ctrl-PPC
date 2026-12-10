@@ -46,6 +46,9 @@ function knoop(nodeType: number) {
     addEventListener: noop, removeEventListener: noop,
     setAttribute: noop, removeAttribute: noop, appendChild: noop, removeChild: noop, insertBefore: noop,
     style: { setProperty: noop } as Record<string, unknown>, ownerDocument: null as unknown, childNodes: [] as unknown[], firstChild: null,
+    // Een <select> (de keuze in de titel van de ringenkaart): React loopt bij elke render zijn
+    // `options` langs om de gekozen waarde te zetten.
+    options: [] as unknown[],
   };
   let tekst = "";
   for (const veld of ["textContent", "nodeValue"]) {

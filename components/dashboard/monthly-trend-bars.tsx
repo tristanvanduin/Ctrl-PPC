@@ -38,6 +38,17 @@ import { MaandMetriekenPopover } from "./maand-metrieken-popover";
 // paneel achter een staaf.
 /** De hoogte van het grafiekvlak van de twee kleine maandgrafieken (staven en de CPA-lijn), samen. */
 export const GRAFIEK_HOOGTE = 210;
+/**
+ * Hoeveel het vlak hoogstens mag meegroeien als de rij hoger is (tweede ronde, 10 december 2026).
+ * Met `items-start` stonden er drie hoogtes naast elkaar (273, 293, 361 op 1366 px): rafelige
+ * onderkanten. Nu rekt de rij weer (stretch) en vangt het vlak het kleine verschil met de
+ * ringenkaart op, maar nooit meer dan dit: een buurman die veel hoger is, maakt de grafiek niet
+ * mee schermhoog (de val van vóór 10 december) maar laat lucht onder de kaart, en die meet
+ * check-kaarthoogte.mjs.
+ */
+export const GRAFIEK_GROEI_MAX = 64;
+/** Het grafiekvlak: vast op GRAFIEK_HOOGTE in een raster op `items-start`, begrensd meegroeiend in een rij die rekt. */
+export const GRAFIEK_VLAK = { flex: "1 1 0%", minHeight: GRAFIEK_HOOGTE, maxHeight: GRAFIEK_HOOGTE + GRAFIEK_GROEI_MAX } as const;
 
 export function MonthlyTrendBars({ clientId, countryFilter }: {
   clientId: string;
@@ -66,19 +77,21 @@ export function MonthlyTrendBars({ clientId, countryFilter }: {
   const { domain, tickCount } = asSchaal(Math.max(...data.map((d) => d.waarde ?? 0), 0));
 
   return (
-    <div className="bg-card rounded-xl border border-border p-4 shadow-sm">
-      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 mb-2">
+    // Kop als kolom (titel, dan venster), zoals in de CPA-lijn: met `flex-wrap` paste het venster
+    // bij de ene kaart naast de titel en bij de andere niet, en stonden de assen 20 px scheef.
+    <div className="flex flex-col bg-card rounded-xl border border-border p-4 shadow-sm">
+      <div className="flex flex-col items-start gap-1 mb-2">
         <h3 className="text-meta font-semibold text-brand-blue-ink uppercase tracking-wide">
           Conversies per maand
         </h3>
         <Vensterlabel soort="periode" />
       </div>
       {data.length === 0 ? (
-        <p className="flex items-center justify-center text-center text-body text-muted-foreground" style={{ height: GRAFIEK_HOOGTE }}>
+        <p className="flex items-center justify-center text-center text-body text-muted-foreground" style={GRAFIEK_VLAK}>
           Geen maand met data in deze periode.
         </p>
       ) : (
-      <div style={{ height: GRAFIEK_HOOGTE }}>
+      <div style={GRAFIEK_VLAK}>
       <ResponsiveContainer width="100%" height="100%">
         <BarChart data={data} margin={{ top: 4, right: 4, left: 4, bottom: 0 }}>
           <Raster />

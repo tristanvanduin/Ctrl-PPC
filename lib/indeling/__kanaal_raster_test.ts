@@ -128,13 +128,26 @@ const sha = (t: string) => createHash("sha256").update(t).digest("hex");
 // maandgrafieken zonder `groeit` in een raster op `items-start`. Alleen hoogte, geen blok erbij of weg
 // (check-kaarthoogte.mjs). De vorige hashes (8d937de): GoogleViewRuw 17bd3b30…, MetaViewRuw 99f71e76…,
 // LinkedInViewRuw df55c528…; de rest is ongewijzigd.
-const BASIS_COMMIT = "8d937de";
+//
+// Herstelronde op dezelfde branch (10 december 2026, na review van a820be9), reden: op Google staat de rij
+// "Verloop en verdeling" tussen lg en xl in twee kolommen met de ringenkaart over de volle breedte
+// (een cel `grid lg:col-span-2 xl:col-span-1` om CampaignTypeSplit) en rekt hij weer; op Meta staat
+// "Verdeling en verloop" onder xl onder elkaar, vanaf xl met twee kolommen en vanaf 1800 px met drie
+// (het maandverloop in een cel `grid xl:col-span-2`), en rekt de verdeling in de nieuwe weergave; op
+// LinkedIn staat "Verdeling en verloop" pas vanaf 1800 px naast elkaar; en de hero vanaf 1800 px draagt
+// `data-rij-ongelijk` (Health naast de wereldkaart mag ongelijk zijn, check-kaarthoogte.mjs). Weer alleen
+// opmaak, geen blok erbij of weg. De hashes van a820be9: GoogleViewRuw ffd0c5cd…, MetaViewRuw 943281b8…,
+// LinkedInViewRuw 557329fd…; de rest ongewijzigd.
+//
+// BASIS_COMMIT noemt de stand waar de hashes bij horen. Komt de wijziging in dezelfde commit als de nieuwe
+// hash, dan heeft die stand nog geen sha: noem dan de vorige commit plus wat erbij kwam, zoals hier.
+const BASIS_COMMIT = "a820be9 plus de herstelronde";
 const BASIS: [string, string, string][] = [
-  ["google-view.tsx", "function GoogleViewRuw(", "ffd0c5cdc2916e7123e81c03c944d34a0f8d0d0051451d2c32b0422d5a94c23f"],
+  ["google-view.tsx", "function GoogleViewRuw(", "96196be524c1090e96debaed68eaaafa470179b8f70e35f6444b98d1f3c27f8a"],
   ["google-view.tsx", "export function GoogleCampagnes(", "63fd2b12e721fb715eba82009ba1ebcea272bf6e99639db6fb2fcb2627db8917"],
-  ["meta-view.tsx", "function MetaViewRuw(", "943281b8782dc3e24f5d1f4055235b1dc4edd2520b014ce70ce15eb0f68da302"],
+  ["meta-view.tsx", "function MetaViewRuw(", "48683409a12a71ae1571cdbc63f9eee017a597989d54c73c160dd74de90c00ad"],
   ["meta-view.tsx", "export function MetaCampagnes(", "d0ce0463c981ba508bd3105c6b229befa467d0b7030840d4153ff51e0b74d1c5"],
-  ["linkedin-view.tsx", "function LinkedInViewRuw(", "557329fd87518a865fa070fb56c2efddeab96d484ed18c26ca3b15c03bf7866c"],
+  ["linkedin-view.tsx", "function LinkedInViewRuw(", "d7af0e4057621bef4d67c832f3480f2acff935085893cec50313b78912486eb2"],
   ["linkedin-view.tsx", "export function LinkedInCampagnes(", "12b49aa5948cc89083bae533df68e40f7ebae465dc253b68b23a7d0936f29eee"],
   ["microsoft-view.tsx", "function MicrosoftViewRuw(", "338a4a35b1cec286cc7b14d577894f291d738566333200f2919436c17b011836"],
   ["microsoft-view.tsx", "export function MicrosoftCampagnes(", "1eeba6a22fbf03eb3767441bd8d36bd1f646255db449c9707ea72b315ae40416"],

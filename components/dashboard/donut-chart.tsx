@@ -73,9 +73,15 @@ export interface DonutChartProps {
   onSliceClick?: (key: string) => void;
   /** "klein": 128 px in plaats van 180, voor twee ringen naast elkaar in een smalle kaart. */
   maat?: "normaal" | "klein";
+  /**
+   * Bij een aangewezen segment staat onder het percentage waar het een aandeel van is ("kosten",
+   * "conversies"). Twee ringen naast elkaar tonen bij hover elk de naam van het segment, en zonder dit
+   * zie je dan niet meer welke ring kosten is en welke conversies.
+   */
+  aandeelWoord?: string;
 }
 
-export function DonutChart({ slices, centerValue, centerLabel, format, ariaLabel, selected, onSliceClick, maat = "normaal" }: DonutChartProps) {
+export function DonutChart({ slices, centerValue, centerLabel, format, ariaLabel, selected, onSliceClick, maat = "normaal", aandeelWoord }: DonutChartProps) {
   const px = maat === "klein" ? KLEIN : SIZE;
   const waardeKlas = maat === "klein" ? "text-[0.875rem]" : "text-[1.05rem]";
   const [hover, setHover] = useState<string | null>(null);
@@ -142,6 +148,7 @@ export function DonutChart({ slices, centerValue, centerLabel, format, ariaLabel
                 <div className="text-micro font-medium text-brand-gray leading-tight">
                   {new Intl.NumberFormat("nl-NL", { style: "percent", maximumFractionDigits: 1 }).format(a.share)}
                 </div>
+                {aandeelWoord && <div className="text-micro text-muted-foreground leading-tight">{aandeelWoord}</div>}
               </>
             );
           })()

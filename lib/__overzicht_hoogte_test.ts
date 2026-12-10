@@ -378,7 +378,7 @@ console.log("Spend per kanaal en Verdeling: de verdeling als regel, de ringen er
   check("de aandelen tellen op tot ongeveer 100", pcts.length === 3 && Math.abs(pcts.reduce((x, y) => x + y, 0) - 100) < 0.5, pcts.join(" + "));
   // Dezelfde aandelen als de legenda van de ring, die in het uitklapdeel staat.
   const deel = uitklap(html, "verdeling-ringen-kanaal");
-  const legenda = [...(deel?.inhoud ?? "").matchAll(/<span class="shrink-0 tabular-nums text-muted-foreground @xl:ml-auto">([^<]+)<\/span>/g)].map((m) => m[1]);
+  const legenda = [...(deel?.inhoud ?? "").matchAll(/<span class="shrink-0 tabular-nums text-muted-foreground @xl:ml-auto">([^<]+)</g)].map((m) => m[1]); // daarna " van de kosten" voor schermlezers
   const inRegel = [...regel.matchAll(/<span class="tabular-nums">([^<]+)<\/span>/g)].map((m) => m[1]);
   check("de regel en de legenda geven dezelfde aandelen", legenda.length === 3 && legenda.join("|") === inRegel.join("|"), `${legenda.join("|")} tegen ${inRegel.join("|")}`);
   check("de ringen staan dicht achter een label dat zegt wat erachter zit, in de pagina",

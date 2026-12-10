@@ -373,7 +373,8 @@ export function BreakdownDonuts({ clientId, channel, groep = "levering", oversla
         );
       }
       return (
-        <div data-samenvatting="verdeling">
+        // flex-1: naast een hogere buur (een kaart met een signaalregel) staat de tabelknop onderaan.
+        <div data-samenvatting="verdeling" className="flex-1">
           <div className="px-5 py-3">
             <VerdelingRegel
               delen={slices.map((s) => ({ sleutel: s.networkType, label: s.label, aandeel: pct(s.costShare), kleur: kleur(s.networkType) }))}

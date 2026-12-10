@@ -12,7 +12,7 @@ import { Vensterlabel } from "@/components/ui/vensterlabel";
 import { useBrandTheme } from "../branding/brand-theme-provider";
 import { CHART_AXIS } from "@/lib/branding/chart-colors";
 import { Tip, AsY, Raster, asSchaalVenster, kortEuro, maandLabel } from "./chart-chrome";
-import { GRAFIEK_HOOGTE } from "./monthly-trend-bars";
+import { GRAFIEK_VLAK } from "./monthly-trend-bars";
 import { MaandMetriekenPopover } from "./maand-metrieken-popover";
 
 // Compacte lijngrafiek voor de linkerkolom van de opener (17.43): "ik mis de lijn diagram nog" --
@@ -65,12 +65,12 @@ export function MonthlyTrendLine({ clientId, countryFilter }: { clientId: string
   const { domain, tickCount, ticks } = asSchaalVenster(Math.min(...waarden), Math.max(...waarden, 0));
 
   return (
-    // Een vaste hoogte (GRAFIEK_HOOGTE, gedeeld met de staven ernaast). Tot 10 december 2026 pakte
-    // de grafiek de resthoogte van zijn rastercel (`flex-1`), en naast de ringenkaart werd de rij
-    // daardoor schermhoog. Meer hoogte maakt een lijn van zes tot twaalf punten niet leesbaarder;
-    // het raster eromheen staat op `items-start`, zodat de kaart ook niet als cel meerekt.
-    <div className="bg-card rounded-xl border border-border p-4 shadow-sm">
-      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 mb-2">
+    // Het vlak van de staven ernaast (GRAFIEK_VLAK): GRAFIEK_HOOGTE, en in een rij die rekt hoogstens
+    // GRAFIEK_GROEI_MAX erbij. Tot 10 december 2026 pakte de grafiek de hele resthoogte van zijn
+    // rastercel (`flex-1` zonder grens), en naast de ringenkaart werd de rij daardoor schermhoog.
+    // De kop is een kolom (titel, dan venster), zoals bij de staven: zo staan beide assen gelijk.
+    <div className="flex flex-col bg-card rounded-xl border border-border p-4 shadow-sm">
+      <div className="flex flex-col items-start gap-1 mb-2">
         <h3 className="text-meta font-semibold text-brand-blue-ink uppercase tracking-wide">
           CPA per maand
         </h3>
@@ -79,11 +79,11 @@ export function MonthlyTrendLine({ clientId, countryFilter }: { clientId: string
       {waarden.length === 0 ? (
         // De periode heeft geen maand met conversies (of geen maand met data): dat zeggen, in
         // plaats van een leeg assenkruis dat leest als "de CPA was nul".
-        <p className="flex items-center justify-center text-center text-body text-muted-foreground" style={{ height: GRAFIEK_HOOGTE }}>
+        <p className="flex items-center justify-center text-center text-body text-muted-foreground" style={GRAFIEK_VLAK}>
           Geen maand met conversies in deze periode, dus geen CPA om te tonen.
         </p>
       ) : (
-      <div style={{ height: GRAFIEK_HOOGTE }}>
+      <div style={GRAFIEK_VLAK}>
         <ResponsiveContainer width="100%" height="100%">
         <LineChart data={data} margin={{ top: 8, right: 8, left: 8, bottom: 0 }}>
           <Raster />

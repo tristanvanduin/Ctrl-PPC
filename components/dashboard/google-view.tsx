@@ -404,7 +404,7 @@ function GoogleViewRuw({
                   ERNAAST in plaats van eronder (zoals in de nieuwe weergave) en is daardoor ~420 px hoog
                   in plaats van ~850. Met stretch werd hij dan als cel opgerekt tot de hoogte van
                   gezondheid en pacing samen: wit onderin. Elke kolom op zijn eigen hoogte. */}
-            <div className="grid grid-cols-1 gap-4 min-[1800px]:grid-cols-2 min-[1800px]:items-start">
+            <div className="grid grid-cols-1 gap-4 min-[1800px]:grid-cols-2 min-[1800px]:items-start" data-rij-ongelijk="Health en de wereldkaart met landenlijst: rekken gaf Health ruim 140 px wit">
               <div className="flex flex-col gap-4">
                 {/* kblok-oud:gezondheid */}
                 <HealthBadge clientId={clientId} />
@@ -471,22 +471,29 @@ function GoogleViewRuw({
             <PerformanceChart clientId={clientId} countryFilter={countryFilter} metric={jaaroverzichtMetric} onMetricChange={setJaaroverzichtMetric} />
           </Sectie>
 
-          {/* DRIE GRAFIEKKAARTEN OP EEN RIJ, elk op zijn eigen hoogte (`items-start`). Tot 10
-              december 2026 vulden de lijn en de staven de hoogte van de ringenkaart ernaast op
-              (`flex-1`), en die had twee ringen van 180 px onder elkaar: op een laptop van 1280x720
-              vulde deze ene rij het hele scherm. Nu staan de ringen klein en naast elkaar en hebben
-              de grafieken een vaste hoogte; check-kaarthoogte.mjs meet dat de rij niet weer meerekt. */}
+          {/* DRIE GRAFIEKKAARTEN OP EEN RIJ vanaf xl. Tot 10 december 2026 vulden de lijn en de staven
+              de hoogte van de ringenkaart ernaast op (`flex-1` zonder grens), en die had twee ringen
+              van 180 px onder elkaar: op een laptop van 1280x720 vulde deze ene rij het hele scherm.
+              Nu staan de ringen klein en naast elkaar, is de kop van de ringenkaart even hoog als die
+              van de grafieken, en groeit een grafiekvlak hoogstens GRAFIEK_GROEI_MAX mee: de rij rekt
+              weer (gelijke onderkanten) zonder dat iets schermhoog wordt.
+              Tussen lg en xl (1024 tot 1279 px, een laptop van 1536 px op 150%) was een derde te smal
+              voor twee ringen naast elkaar (237 px): ze vielen weer onder elkaar en de kaart was 597
+              px hoog. Daar staan de grafieken nu met z'n tweeën en de ringenkaart over de volle
+              breedte eronder, met de legenda naast de ringen. De cel is zelf een raster (`grid`), zodat
+              de kaart erin rekt zonder `h-full`. check-kaarthoogte.mjs meet hoogte, loze ruimte en
+              rafelige rijen op vijf laptopmaten. */}
           <Sectie
             icoon={<TrendingUp className="w-4.5 h-4.5 text-brand-blue-ink" />}
             titel={countryFilter ? `Verloop en verdeling — ${countryLabel(countryFilter)}` : "Verloop en verdeling"}
             uitleg="CPA en conversies per maand binnen de gekozen periode, en waar de spend naartoe ging"
           >
-            <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-3">
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 xl:grid-cols-3">
               {/* kblok-oud:verloop */}
               <MonthlyTrendLine clientId={clientId} countryFilter={countryFilter} />
               <MonthlyTrendBars clientId={clientId} countryFilter={countryFilter} />
               {/* kblok-oud:verdeling */}
-              <CampaignTypeSplit clientId={clientId} />
+              <div className="grid lg:col-span-2 xl:col-span-1"><CampaignTypeSplit clientId={clientId} /></div>
             </div>
           </Sectie>
 

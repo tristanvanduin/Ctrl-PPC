@@ -356,7 +356,10 @@ export function GroupedMonthlyBars({ title, months, series, data, height = 230, 
           plotBreedte() erop (zie hierboven) kan de plot smaller uitvallen dan de rij breed is —
           en dan bleef deze kolom los van de plot staan met de echte lege ruimte ná zich, tegen de
           kaartrand. ml-auto duwt hem altijd naar de rechterrand, ongeacht hoe smal de plot is. */}
-      <div className="hidden shrink-0 flex-col justify-center gap-5 border-l border-border px-6 py-4 ml-auto lg:flex" style={{ width: 230 }}>
+      {/* gap-3 (10 december 2026): met gap-5 bepaalde deze kolom de hoogte van de kaart (380 px, 53% van
+          een scherm van 720 naast de kanaalring); de rij "Verdeling over de kanalen" mag hoogstens de
+          helft zijn (check-kaarthoogte.mjs, GRAFIEKRIJEN). */}
+      <div className="hidden shrink-0 flex-col justify-center gap-3 border-l border-border px-6 py-4 ml-auto lg:flex" style={{ width: 230 }}>
         <p className="text-micro font-semibold uppercase tracking-wider text-muted-foreground">
           Totaal over {data.length} {data.length === 1 ? "maand" : "maanden"}
         </p>

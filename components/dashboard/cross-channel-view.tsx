@@ -621,8 +621,9 @@ function CrossChannelViewRuw({ clientId, kanalen = [], edition, nieuw = false, a
           uitleg="Elk blok zegt in zijn kop welk venster het gebruikt: het kalenderjaar, de gekozen periode of een eigen venster."
         >
           {/* `items-start`: de twee kaarten rekken elkaar niet op. Klapt de onderbouwing van Health
-              open, dan groeit alleen die kaart. */}
-          <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-2">
+              open, dan groeit alleen die kaart. Daarom mag deze rij ongelijk zijn (data-rij-ongelijk,
+              check-kaarthoogte.mjs): rekken gaf de verdeling ernaast meer dan 120 px wit. */}
+          <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-2" data-rij-ongelijk="Health klapt zijn onderbouwing open; rekken gaf de verdeling ernaast meer dan 120 px wit">
             {/* blok-nieuw:gezondheid */}
             <KanaalHealthRanking clientId={clientId} kanalen={kanalen} onderbouwingAchterKlik />
             {/* blok-nieuw:verdeling */}
@@ -771,7 +772,7 @@ function CrossChannelViewRuw({ clientId, kanalen = [], edition, nieuw = false, a
               ERNAAST in plaats van eronder (zoals in de nieuwe weergave) en is daardoor ~420 px hoog
               in plaats van ~850. Met stretch werd hij dan als cel opgerekt tot de hoogte van
               gezondheid en pacing samen: wit onderin. Elke kolom op zijn eigen hoogte. */}
-        <div className="grid grid-cols-1 gap-4 min-[1800px]:grid-cols-2 min-[1800px]:items-start">
+        <div className="grid grid-cols-1 gap-4 min-[1800px]:grid-cols-2 min-[1800px]:items-start" data-rij-ongelijk="Health en de wereldkaart met landenlijst: rekken gaf Health ruim 140 px wit">
           <div className="flex flex-col gap-4">
             {/* blok-oud:gezondheid */}
             <KanaalHealthRanking clientId={clientId} kanalen={kanalen} />
@@ -883,19 +884,24 @@ function CrossChannelViewRuw({ clientId, kanalen = [], edition, nieuw = false, a
               zegt de kaart dat in plaats van te verdwijnen: een blok dat wegvalt als je de periode
               verzet leest als een fout, niet als een antwoord. */}
           {chartMonths.length === 0 ? legePeriode : (
-            <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-3">
+            // Naast elkaar pas vanaf xl: tussen lg en xl was de ringenkaart een derde (237 px), te
+            // smal voor twee ringen naast elkaar, en 493 px hoog naast staven van 380. Daar staat hij
+            // nu over de volle breedte onder de staven, met de legenda ernaast. Vanaf xl rekt de rij;
+            // de ringenkaart zet zijn inhoud dan in het midden (zie CampaignTypeSplit).
+            <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
               {/* blok-oud:maandtrend */}
-              <div className="lg:col-span-2">
+              <div className="grid xl:col-span-2">
                 <GroupedMonthlyBars
                   title="Spend per kanaal per maand"
                   venster={<Vensterlabel soort="periode" />}
+                  height={200}
                   months={chartMonths}
                   series={chartSeries}
                   data={chartData}
                 />
               </div>
               {/* blok-oud:verdeling */}
-              <CampaignTypeSplit clientId={clientId} toon={["kanaal"]} kanaalRijen={rows} />
+              <div className="grid"><CampaignTypeSplit clientId={clientId} toon={["kanaal"]} kanaalRijen={rows} /></div>
             </div>
           )}
         </Sectie>
