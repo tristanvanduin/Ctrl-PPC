@@ -4,7 +4,7 @@
 // Eigenaar, vraag 20 (10 dec 2026), keuze B: terugdraaien pas als de CPA meer dan het toeval steeg; een advertentietest
 // alleen bij minstens 20% verschil in CTR met genoeg vertoningen. Elk geval met een positief en een tegenvoorbeeld.
 
-import { ctrVerschilBuitenToeval, poissonKansHoogstens, verhoudingBuitenToeval } from "./toeval";
+import { bewijsZonderOpbrengst, ctrVerschilBuitenToeval, poissonKansHoogstens, verhoudingBuitenToeval } from "./toeval";
 
 let passed = 0, failed = 0;
 function check(naam: string, ok: boolean, detail = ""): void {
@@ -37,6 +37,17 @@ check("- CTR 5% tegen 3% op 100 vertoningen: nog niet te zeggen", kort.oordeel =
 check("P(X<=1 | 4) = 9,2%", Math.abs(poissonKansHoogstens(1, 4) - 0.0916) < 0.001);
 check("P(X=0 | 4) = 1,8%", Math.abs(poissonKansHoogstens(0, 4) - 0.0183) < 0.001);
 check("P(X<=2 | 8) = 1,4%", Math.abs(poissonKansHoogstens(2, 8) - 0.0138) < 0.001);
+
+// Bewijs voor "kost geld, levert niets op" (eigenaar, vraag 5, B): 3x de referentie-CPA bij nul conversies.
+const drie = bewijsZonderOpbrengst({ kosten: 320, conversies: 0, referentieCpa: 100 });
+check("+ 0 conversies bij 3,2x de referentie-CPA: bewijs", drie.oordeel === "bewijs" && (drie.p ?? 1) < 0.05, JSON.stringify(drie));
+const twee = bewijsZonderOpbrengst({ kosten: 200, conversies: 0, referentieCpa: 100 });
+check("- 0 conversies bij 2x: volgen (kans 13,5%)", twee.oordeel === "volgen" && Math.abs((twee.p ?? 0) - 0.1353) < 0.001, JSON.stringify(twee));
+const vijf = bewijsZonderOpbrengst({ kosten: 500, conversies: 1, referentieCpa: 100 });
+check("+ 1 conversie bij 5x: bewijs (P = 4%)", vijf.oordeel === "bewijs" && Math.abs((vijf.p ?? 0) - 0.0404) < 0.001, JSON.stringify(vijf));
+check("- 1 conversie bij 4x: volgen (P = 9%)", bewijsZonderOpbrengst({ kosten: 400, conversies: 1, referentieCpa: 100 }).oordeel === "volgen");
+check("- 0,6 conversie telt als 0 (naar beneden): bij 3,2x toch bewijs", bewijsZonderOpbrengst({ kosten: 320, conversies: 0.6, referentieCpa: 100 }).oordeel === "bewijs");
+check("- zonder referentie-CPA: geen oordeel, nooit bewijs", bewijsZonderOpbrengst({ kosten: 10000, conversies: 0, referentieCpa: null }).oordeel === "geen_referentie");
 
 console.log(`\n${passed} geslaagd, ${failed} gefaald`);
 if (failed > 0) process.exit(1);

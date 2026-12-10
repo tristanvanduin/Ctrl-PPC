@@ -126,3 +126,31 @@ export function ctrVerschilBuitenToeval(v: { klikA: number; vertA: number; klikB
   if (z <= Z_EENZIJDIG_95) return { verschilPct, winnaar: null, oordeel: "nog_niet_te_zeggen" };
   return { verschilPct, winnaar: a > b ? "A" : "B", oordeel: "buiten_toeval" };
 }
+
+// ── Bewijs voor "kost geld, levert niets op" (beslisbomen, eigenaar vraag 5, 10 dec 2026: keuze B) ──
+//
+// Eén lat overal: als elke euro converteert zoals de referentie (het doel van de klant, anders de gemeten CPA van het
+// account, nooit de afgeleide band), verwacht een post lambda = kosten / referentie-CPA conversies. Bewijs dat hij
+// minder oplevert: de kans op zo weinig of minder conversies bij die verwachting is kleiner dan `maxKans` (5%).
+
+export interface BewijsToets {
+  /** Verwachte conversies bij de referentie-CPA; null zonder referentie. */
+  lambda: number | null;
+  /** P(X <= conversies | lambda); null zonder referentie. */
+  p: number | null;
+  /** "bewijs": meer dan toeval; "volgen": nog binnen toeval; "geen_referentie": geen doel en geen gemeten CPA. */
+  oordeel: "bewijs" | "volgen" | "geen_referentie";
+}
+
+/**
+ * Eigen afleiding: bij 0 conversies is P(X = 0) = e^-lambda < 5% vanaf lambda = 3 (e^-3 = 4,98%), dus vanaf 3x de
+ * referentie-CPA aan kosten: het getal van de eigenaar (vraag 5, B). Bij 1 tot 3 conversies (en daarboven) dezelfde
+ * rekenregel: P(X <= k | lambda) < 5% (bij 1 conversie vanaf ~4,74x, bij 3 vanaf ~7,75x). Gebroken conversies
+ * (datagedreven attributie) worden naar beneden afgerond: wie 0,6 conversie kreeg, kreeg er geen hele.
+ */
+export function bewijsZonderOpbrengst(v: { kosten: number; conversies: number; referentieCpa: number | null }, maxKans = SIGNIFICANTIE): BewijsToets {
+  if (v.referentieCpa === null || !(v.referentieCpa > 0) || !Number.isFinite(v.referentieCpa)) return { lambda: null, p: null, oordeel: "geen_referentie" };
+  const lambda = Math.max(0, v.kosten) / v.referentieCpa;
+  const p = poissonKansHoogstens(Math.max(0, v.conversies), lambda);
+  return { lambda, p, oordeel: p < maxKans ? "bewijs" : "volgen" };
+}

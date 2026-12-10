@@ -93,11 +93,29 @@ console.log("campagne-richting (ROAS-account):");
   assert(nieuw.direction === "investigate", "zonder vorige maand: investigate i.p.v. reduce (groei onbekend)", nieuw.direction);
   assert(nieuw.evidence.includes("onbekend"), "evidence zegt dat spend MoM onbekend is", nieuw.evidence);
 
+  // Beslisbomen, eigenaar vraag 10 (10 dec 2026): opschalen pas vanaf 20% budgetverlies (was: > 10%), met weinig
+  // rangverlies en minstens 10 conversies. 10-20% is alleen een signaal.
   const expand = computeDecisionRules(base({
-    campaignRows: [{ campaign_name: "Winner", roas: 4.0, cost: 100, conversions: 10, conversions_value: 400, search_budget_lost_is: 15 }],
+    campaignRows: [{ campaign_name: "Winner", roas: 4.0, cost: 100, conversions: 10, conversions_value: 400, search_budget_lost_is: 25, search_rank_lost_is: 5 }],
     targets: { roasTarget: 3 },
   })).campaignDecisions[0];
-  assert(expand.direction === "expand", "ROAS ruim boven target + budgetverlies => expand");
+  assert(expand.direction === "expand", "ROAS ruim boven target + 25% budgetverlies => expand");
+  const signaal = computeDecisionRules(base({
+    campaignRows: [{ campaign_name: "Winner", roas: 4.0, cost: 100, conversions: 10, conversions_value: 400, search_budget_lost_is: 12 }],
+    targets: { roasTarget: 3 },
+  })).campaignDecisions[0];
+  assert(signaal.direction !== "expand", "12% budgetverlies is alleen een signaal: geen expand (vraag 10)", signaal.direction);
+  const rang = computeDecisionRules(base({
+    campaignRows: [{ campaign_name: "Winner", roas: 4.0, cost: 100, conversions: 10, conversions_value: 400, search_budget_lost_is: 25, search_rank_lost_is: 30 }],
+    targets: { roasTarget: 3 },
+  })).campaignDecisions[0];
+  assert(rang.direction !== "expand", "30% verlies door rang: extra budget koopt dure veilingen, geen expand (vraag 10)", rang.direction);
+  const alleenNu = computeDecisionRules(base({
+    campaignRows: [{ campaign_name: "Winner", roas: 4.0, cost: 100, conversions: 10, conversions_value: 400, search_budget_lost_is: 25 }],
+    previousCampaignRows: [{ campaign_name: "Winner", cost: 100, search_budget_lost_is: 5 }],
+    targets: { roasTarget: 3 },
+  })).campaignDecisions[0];
+  assert(alleenNu.direction !== "expand", "budgetverlies alleen deze maand (vorige 5%): geen expand (vraag 10)", alleenNu.direction);
 
   // Materiële spend zonder conversies: ROAS/CPA niet meetbaar => investigate, nooit expand/reduce.
   const zonderConversies = computeDecisionRules(base({
@@ -120,10 +138,17 @@ console.log("campagne-richting (CPA-leadgen):");
 
   const expand = computeDecisionRules(base({
     accountType: "leadgen_cpa",
+    campaignRows: [{ campaign_name: "Efficient", cost_per_conversion: 20, cost: 240, conversions: 12, search_budget_lost_is: 20 }],
+    targets: { cpaTarget: 30 },
+  })).campaignDecisions[0];
+  assert(expand.direction === "expand", "CPA onder target + budgetverlies + 12 conversies => expand");
+  // Vraag 10: minstens 10 conversies in de maand (was: geen minimum; bij 5 is de CPA ruwweg +-90% onzeker).
+  const weinig = computeDecisionRules(base({
+    accountType: "leadgen_cpa",
     campaignRows: [{ campaign_name: "Efficient", cost_per_conversion: 20, cost: 100, conversions: 5, search_budget_lost_is: 20 }],
     targets: { cpaTarget: 30 },
   })).campaignDecisions[0];
-  assert(expand.direction === "expand", "CPA onder target + budgetverlies => expand");
+  assert(weinig.direction !== "expand", "5 conversies: geen expand (vraag 10)", weinig.direction);
 
   const monitor = computeDecisionRules(base({
     accountType: "leadgen_cpa",

@@ -86,6 +86,12 @@ export interface CampagneStrategie {
   aanbevolenBudget?: number | null;
   experiment?: boolean;
   shoppingPrioriteit?: number | null;
+  /**
+   * Migratie 135: de gekoppelde productfeed (Merchant Center-id en feedlabel). Beslisbomen vraag 17: Performance Max
+   * samenvoegen alleen bij dezelfde feed. Weggelaten of null: niet gemeten.
+   */
+  shoppingMerchantId?: string | null;
+  shoppingFeedLabel?: string | null;
 }
 
 export function strategiesoort(ruw: string | null | undefined): Strategiesoort {
@@ -210,6 +216,10 @@ export function campagneStrategieen(
         aanbevolenBudget: num(m.budget_recommended),
         experiment: String(m.experiment_type ?? "").toUpperCase() === "EXPERIMENT",
         shoppingPrioriteit: num(m.shopping_priority),
+      } : {}),
+      ...("shopping_merchant_id" in m ? {
+        shoppingMerchantId: m.shopping_merchant_id == null || m.shopping_merchant_id === "" ? null : String(m.shopping_merchant_id),
+        shoppingFeedLabel: m.shopping_feed_label == null || m.shopping_feed_label === "" ? null : String(m.shopping_feed_label),
       } : {}),
     };
   }).filter((c) => c.naam.length > 0);

@@ -206,7 +206,12 @@ check("kandidaat: opzet nalopen, niet 'de feed is kapot'", /opzet nalopen/.test(
 
 const budget = van("budget");
 const geenKans = budget.find((d) => /geen kans/.test(d.label));
-check("Beta verliest 82,5% op budget, maar de meting is rood: geen kans om op te schalen", !!geenKans && geenKans.campagnes?.includes(BETA) === true && /meting is rood/.test(geenKans.toelichting), geenKans?.toelichting);
+// Pakket 2 (vraag 10): de telling is groen (licht T), dus niet meer "de meting is rood"; Beta verliest wel 82,5% op budget,
+// maar alleen oktober en november staan op het blad: geen drie maanden, dus een signaal, geen kans. En er is geen lat (geen
+// doel van de klant): LF telt ook leads, dus de vraag naar een doel per lead (vraag 11: een leadaccount schaalt alleen op
+// met een doel per lead van de klant).
+check("Beta verliest 82,5% op budget, maar zonder drie maanden: een signaal, geen kans om op te schalen", !!geenKans && geenKans.campagnes?.includes(BETA) === true && /signaal, geen kans: geen drie maanden/.test(geenKans.toelichting), geenKans?.toelichting);
+check("zonder lat in een account met leads: de vraag naar een doel per lead (vraag 11)", !!geenKans?.gevolgen.vragen.some((q) => /Welk doel per lead/.test(q)), JSON.stringify(geenKans?.gevolgen.vragen));
 check("geen budget x CPA-rekensom en geen opschalen op de leadkolom", !!geenKans?.gevolgen.verboden.includes("geen_budget_x_cpa_rekensom") && !!geenKans?.gevolgen.verboden.includes("geen_opschalen_op_leadkolom"));
 const nietMee = budget.find((d) => d.regel === "A-14");
 check("de catch-campagne staat aan maar doet niet mee (rang, niet budget)", !!nietMee && nietMee.campagnes?.includes(CATCH) === true);

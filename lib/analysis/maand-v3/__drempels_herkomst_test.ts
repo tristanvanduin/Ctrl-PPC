@@ -22,6 +22,12 @@ const PAKKET1 = ["latDoelOnder", "slimBiedenMinConversiesPerMaand", "accountMaxZ
   "demandGenVensterDagen", "demandGenDagbudgetDoelFactor", "roasRichtingMinMaanden", "meetfixNaastElkaarDagen", "telAlarmMaxDeel", "telAlarmMaxKans", "telAlarmBasisMaanden",
   "telAlarmStabielBand", "waardereeksMinConversies", "onbenutBudgetMaxBenutting", "onbenutBudgetMinDagen", "ctrMinVerschil"] as const;
 for (const naam of PAKKET1) check(`${naam}: heeft een herkomst`, !!HERKOMST[naam]);
+// Pakket 2 (budget en structuur): de drempels die het toevoegt of aanraakt.
+const PAKKET2 = ["bewijsMaxKans", "bewijsNetwerkMinAandeel", "bewijsRemarketingMinMaanden", "budgetverliesKans", "budgetverliesSignaal", "rangverliesMax",
+  "opschaalMinConversies3m", "budgetKansMinConversies", "latBandMarge", "stapWachtDagenVeilig", "stapWachtDagenMin", "budgetWijzigingMin", "verliesCpaFactor"] as const;
+for (const naam of PAKKET2) check(`${naam}: heeft een herkomst (pakket 2)`, !!HERKOMST[naam]);
+// Eigen afleiding van de bewijslat: e^-3 < 5% (3x de referentie-CPA, vraag 5).
+check("bewijslat: e^-3 onder bewijsMaxKans, e^-2,9 niet", Math.exp(-3) < DREMPELS.bewijsMaxKans && Math.exp(-2.9) >= DREMPELS.bewijsMaxKans);
 // Tegenvoorbeeld: "praktijk" is geen herkomst.
 check("- 'praktijk' past niet in de vorm", !VORM.test("praktijk"));
 check("- 'eigen afleiding' zonder rekenregel past niet", !VORM.test("eigen afleiding: kort"));

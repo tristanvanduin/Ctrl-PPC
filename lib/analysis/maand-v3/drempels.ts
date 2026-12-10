@@ -52,7 +52,7 @@ export const DREMPELS = {
   /** ... terwijl het budgetverlies onder dit percentage blijft. */
   aanbodMaxBudgetverlies: 5,
 
-  // A-13 en A-14 budget (praktijk; Google 7103314 voor de lezing van IS).
+  // A-13 en A-14 budget (Google 7103314 voor de lezing van IS). A-13 (opschalen): eigenaar, vraag 10; herkomst in HERKOMST.
   budgetverliesKans: 20,
   budgetKansMinConversies: 10,
   /** A-14: doet niet mee bij IS op de vloer en zoveel rangverlies. */
@@ -273,6 +273,26 @@ export const DREMPELS = {
   onbenutBudgetMinDagen: 14,
   /** Een advertentietest wijst pas een winnaar aan bij minstens zoveel procent verschil in CTR (en buiten toeval). */
   ctrMinVerschil: 20,
+
+  // ── Budget en structuur (beslisbomen pakket 2, 10 december 2026). Herkomst per drempel in HERKOMST hieronder. ──
+  /** Bewijs voor "kost geld, levert niets op": de kans op zo weinig conversies bij de referentie-CPA is kleiner dan dit. */
+  bewijsMaxKans: 0.05,
+  /** Zoekpartners en Display tellen pas als post vanaf zoveel procent van de kosten van hun campagne. */
+  bewijsNetwerkMinAandeel: 5,
+  /** Remarketing afschalen alleen op bewijs over minstens zoveel maanden. */
+  bewijsRemarketingMinMaanden: 2,
+  /** 10 tot 20% verlies door budget is alleen een signaal, geen kans (vanaf budgetverliesKans). */
+  budgetverliesSignaal: 10,
+  /** Opschalen alleen als het verlies door rang onder dit percentage blijft (en kleiner is dan het budgetverlies). */
+  rangverliesMax: 20,
+  /** Opschalen alleen met minstens zoveel conversies over de drie maanden t/m de focusmaand (en budgetKansMinConversies erin). */
+  opschaalMinConversies3m: 30,
+  /** Zonder doel: de lat is de bovenkant van de afgeleide CPA-band min deze marge (fractie). */
+  latBandMarge: 0.2,
+  /** Na een budget- of doelwijziging: de volgende stap veilig na zoveel dagen ... */
+  stapWachtDagenVeilig: 14,
+  /** ... en op zijn vroegst (met risico) na zoveel dagen. */
+  stapWachtDagenMin: 10,
 } as const;
 
 /**
@@ -302,4 +322,17 @@ export const HERKOMST: Partial<Record<keyof typeof DREMPELS, string>> = {
   budgetWijzigingMin: "specialist 8d (hoogstens ~20% per stap) en eigenaar, vraag 12 (10 dec 2026)",
   structuurVensterMaanden: "specialist 8 punt 2 (\"sinds 1 juli\": vijf volle maanden)",
   lensMinMaanden: "eigenaar, vraag 1 (10 dec 2026): ROAS over minstens 3 maanden",
+  // Pakket 2 (budget en structuur).
+  bewijsMaxKans: "eigen afleiding: P(X = 0 | lambda = 3) = e^-3 = 4,98% < 5%, dus bij nul conversies bewijs vanaf 3x de referentie-CPA; het getal van eigenaar, vraag 5 (10 dec 2026), keuze B",
+  bewijsNetwerkMinAandeel: "eigenaar, vraag 5 (10 dec 2026), keuze B: zoekpartners en Display pas vanaf 5% van de campagnekosten",
+  bewijsRemarketingMinMaanden: "eigenaar, vraag 5 (10 dec 2026), keuze B: remarketing afschalen alleen over minstens 2 maanden",
+  budgetverliesKans: "eigenaar, vraag 10 (10 dec 2026): 20% verlies door budget in de focusmaand en gemiddeld over 3 maanden; uitvoering: getallen uit voorstel B, te bevestigen",
+  budgetverliesSignaal: "eigenaar, vraag 10 (10 dec 2026): 10-20% budgetverlies alleen als signaal; uitvoering: getallen uit voorstel B, te bevestigen",
+  rangverliesMax: "eigenaar, vraag 10 (10 dec 2026): verlies door rang onder 20% en kleiner dan het budgetverlies; uitvoering: getallen uit voorstel B, te bevestigen",
+  opschaalMinConversies3m: "eigen afleiding: Poisson-interval van de CPA, ruwweg +-1,96/sqrt(n): +-36% bij 30 conversies (over 3 maanden); uitvoering van eigenaar, vraag 10 (10 dec 2026), voorstel B",
+  budgetKansMinConversies: "eigen afleiding: Poisson-interval van de CPA, ruwweg +-1,96/sqrt(n): +-60% bij 10 conversies (in de focusmaand); uitvoering van eigenaar, vraag 10 (10 dec 2026), voorstel B",
+  latBandMarge: "eigenaar, vraag 11 (10 dec 2026), keuze B: de bovenkant van de CPA-band met 20% marge",
+  stapWachtDagenVeilig: "specialist 8d (\"~1,5-2 weken\" tussen budgetstappen; 2 weken = 14 dagen) en eigenaar, vraag 12 (10 dec 2026)",
+  stapWachtDagenMin: "specialist 8d (\"~1,5 week\", afgerond op 10 hele dagen) en eigenaar, vraag 12 (10 dec 2026)",
+  verliesCpaFactor: "eigen afleiding: een markering (1,5x de CPA van het account); rood pas met bewijs uit bewijsMaxKans (eigenaar, vraag 5 (10 dec 2026))",
 };

@@ -18,6 +18,8 @@
  */
 
 import type { SearchTermVerdict } from "../schema/search-term-schema";
+import { bewijsZonderOpbrengst } from "../signals/toeval";
+import { DREMPELS } from "./maand-v3/drempels";
 
 interface TermWithData extends SearchTermVerdict {
   clicks: number;
@@ -66,7 +68,25 @@ function isBrandCampaign(campaignName: string): boolean {
 
 // ── Core guardrails ────────────────────────────────────────────────────────
 
-export function applySearchTermGuardrails(verdicts: TermWithData[]): TermWithData[] {
+/**
+ * Opties van de vangrails. `referentieCpa`: het doel van de klant, anders de gemeten CPA van het account over het venster,
+ * nooit een afgeleide band (beslisbomen, eigenaar vraag 5 (10 dec 2026), B). Weggelaten of null: geen referentie, en dan
+ * sluit een relevante term zonder conversies nooit op een vast bedrag uit (investigate).
+ */
+export interface GuardrailOpties {
+  referentieCpa?: number | null;
+}
+
+/**
+ * Per definitie buiten het aanbod: het model vond de term irrelevant, of buiten het aanbod (out_of_scope). Eigenaar, vraag 5
+ * (10 dec 2026): zo'n term mag altijd uitgesloten worden, zonder kostendrempel ("relevantie eerst").
+ */
+function buitenAanbod(v: TermWithData): boolean {
+  return v.verdict === "irrelevant" || v.intentType === "out_of_scope";
+}
+
+export function applySearchTermGuardrails(verdicts: TermWithData[], opties: GuardrailOpties = {}): TermWithData[] {
+  const referentie = opties.referentieCpa != null && opties.referentieCpa > 0 ? opties.referentieCpa : null;
   // Phase 1: Per-term guardrails
   for (const v of verdicts) {
     normalizeIntent(v);
@@ -97,13 +117,22 @@ export function applySearchTermGuardrails(verdicts: TermWithData[]): TermWithDat
       v.reason = `Term in branded campagne — altijd behouden.`;
     }
 
-    // ── Rule 3: Low spend → downgrade aggressive actions ──
-    if (v.cost < 5 && v.conversions === 0 && (v.recommendedAction === "negative_exact" || v.recommendedAction === "negative_phrase")) {
-      v.saferAlternativeAction = v.recommendedAction;
-      v.saferAlternativeReason = `Origineel: ${v.recommendedAction}. Te weinig spend (${v.cost.toFixed(2)} euro) voor betrouwbare uitsluiting.`;
-      v.recommendedAction = "monitor";
-      v.confidence = "low";
-      v.commercialityLevel = v.commercialityLevel ?? "low";
+    // ── Rule 3: bewijs vóór kosten (beslisbomen, eigenaar vraag 5 (10 dec 2026), B) ──
+    // Relevantie eerst: een term buiten het aanbod mag altijd uit, zonder drempel. Een andere term zonder conversies
+    // sluit pas uit met BEWIJS: de kans op nul conversies bij de referentie-CPA kleiner dan 5% (vanaf 3x de referentie).
+    // Daaronder "volgen" (monitor); zonder referentie "investigate", nooit op een vast bedrag (was: onder 5 euro monitor).
+    // Een concurrent heeft regel 4 (zelfde bewijslat, plus het risico van een phrase-uitsluiting).
+    if (v.conversions === 0 && isNegative(v) && !buitenAanbod(v) && v.intentType !== "branded_competitor") {
+      const toets = bewijsZonderOpbrengst({ kosten: v.cost, conversies: 0, referentieCpa: referentie }, DREMPELS.bewijsMaxKans);
+      if (toets.oordeel !== "bewijs") {
+        v.saferAlternativeAction = v.recommendedAction;
+        v.saferAlternativeReason = toets.oordeel === "geen_referentie"
+          ? `Origineel: ${v.recommendedAction}. Geen doel en geen gemeten CPA om tegen te toetsen: eerst onderzoeken, niet op een vast bedrag uitsluiten.`
+          : `Origineel: ${v.recommendedAction}. ${v.cost.toFixed(2)} euro zonder conversies is nog geen bewijs (onder 3x de referentie-CPA): volgen.`;
+        v.recommendedAction = toets.oordeel === "geen_referentie" ? "investigate" : "monitor";
+        v.confidence = "low";
+        v.commercialityLevel = v.commercialityLevel ?? "low";
+      }
     }
 
     // ── Rule 4: Competitor terms — never phrase negative, prefer investigate ──
@@ -111,12 +140,13 @@ export function applySearchTermGuardrails(verdicts: TermWithData[]): TermWithDat
       if (v.recommendedAction === "negative_phrase") {
         v.saferAlternativeAction = "negative_phrase";
         v.saferAlternativeReason = "Phrase-uitsluiting op concurrent is te risicovol — kan bredere queries blokkeren.";
-        v.recommendedAction = v.cost > 50 && v.conversions === 0 ? "negative_exact" : "investigate";
+        // Vraag 5 (B): exact uitsluiten alleen met bewijs (was: vanaf 50 euro).
+        v.recommendedAction = v.conversions === 0 && bewijsZonderOpbrengst({ kosten: v.cost, conversies: 0, referentieCpa: referentie }, DREMPELS.bewijsMaxKans).oordeel === "bewijs" ? "negative_exact" : "investigate";
         v.riskFlag = true;
       }
-      if (v.recommendedAction === "negative_exact" && v.cost < 50) {
+      if (v.recommendedAction === "negative_exact" && bewijsZonderOpbrengst({ kosten: v.cost, conversies: v.conversions, referentieCpa: referentie }, DREMPELS.bewijsMaxKans).oordeel !== "bewijs") {
         v.saferAlternativeAction = "negative_exact";
-        v.saferAlternativeReason = `Concurrent met slechts ${v.cost.toFixed(2)} euro spend — investigate is veiliger.`;
+        v.saferAlternativeReason = `Concurrent met ${v.cost.toFixed(2)} euro spend: nog geen bewijs (vraag 5) — investigate is veiliger.`;
         v.recommendedAction = "investigate";
       }
       v.requiresHumanReview = true;

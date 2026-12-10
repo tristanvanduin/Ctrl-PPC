@@ -21,6 +21,7 @@
 // Zuiver en zonder IO. Getest in lib/analysis/maand-v3/__biedlat_test.ts.
 
 import { DREMPELS } from "./drempels";
+import { isOnbenut } from "./budgetlat";
 import type { Biedband, KandidaatActie, MeetLichten } from "./diagnose-types";
 
 export type Band = Biedband["band"];
@@ -206,8 +207,8 @@ export function cpcSignaal(v: { cpcVoor: number | null; cpcNa: number | null; cp
 export function waardebiedenBijKapotteMeting(v: { campagne: string; lichten: MeetLichten; kosten: number | null; dagbudget: number | null; dagen: number; budgetGewijzigd: boolean | null }): { risico: string; vraag: string | null } | null {
   if (v.lichten.waarde === "groen") return null;
   const risico = `"${v.campagne}" biedt op waarde terwijl de waardemeting niet betrouwbaar is: het algoritme stuurt op een waarde die niet klopt; laten staan tot de meetfix`;
-  const benutting = v.kosten !== null && v.dagbudget !== null && v.dagbudget > 0 ? (v.kosten / (v.dagbudget * v.dagen)) * 100 : null;
-  const onbenut = benutting !== null && benutting < DREMPELS.onbenutBudgetMaxBenutting && v.budgetGewijzigd === false && v.dagen >= DREMPELS.onbenutBudgetMinDagen;
+  // Eén definitie van onbenut budget voor vraag 8 en 15 (budgetlat.ts).
+  const onbenut = isOnbenut(v);
   return { risico, vraag: v.lichten.telling === "groen" && onbenut ? `"${v.campagne}" besteedt minder dan de helft van het budget terwijl de telling stabiel is: is overstappen naar Max. conversies (op de telling) tot de meetfix verstandig?` : null };
 }
 

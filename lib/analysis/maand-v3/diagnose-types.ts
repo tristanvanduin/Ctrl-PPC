@@ -24,7 +24,9 @@ export type DetectorNaam = "accounttype" | "meting" | "breuk" | "seizoen" | "mix
   // Blok C-d: de afspraken met de klant uit de klantfeiten (migratie 129, lib/memory/klantfeiten.ts).
   | "afspraken"
   // Pakket 1 van het sync-advies (detectoren-sync-stand.ts): afkeuringen en zichtbaarheid (S-03).
-  | "beleid";
+  | "beleid"
+  // Beslisbomen pakket 2 (detectoren-blok-c.ts): merkverkeer in Performance Max (eigenaar, vraag 16; regel "V16").
+  | "merk";
 
 export type DiagnoseUitkomst = "groen" | "oranje" | "rood" | "niet_beoordeeld";
 

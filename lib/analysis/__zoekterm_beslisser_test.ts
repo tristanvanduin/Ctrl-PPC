@@ -147,7 +147,8 @@ async function main() {
     applySearchTermGuardrails(v);
     check("een term met conversies blijft staan (regel 1)", v[0].recommendedAction === "keep");
     check("een term in de merkcampagne blijft staan (regel 2)", v[1].recommendedAction === "keep");
-    check("weinig spend: geen uitsluiting (regel 3)", v[2].recommendedAction === "monitor");
+    // Beslisbomen, vraag 5 (B): een term buiten het aanbod mag altijd uit, ook bij weinig spend (was: monitor onder 5 euro).
+    check("weinig spend, maar buiten het aanbod: uitsluiten mag (regel 3, vraag 5)", v[2].recommendedAction === "negative_exact", v[2].recommendedAction);
     check("de echte vervuiler blijft een uitsluiting", v[3].recommendedAction === "negative_exact");
   }
 

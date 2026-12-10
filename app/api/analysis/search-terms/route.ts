@@ -468,7 +468,14 @@ ${productList || "Geen productdata beschikbaar"}`;
 
     // Apply deterministic guardrails (corrects unsafe LLM recommendations)
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    applySearchTermGuardrails(allVerdicts as any);
+    // Beslisbomen, eigenaar vraag 5 (10 dec 2026), B: de referentie-CPA voor de bewijslat is het doel van de klant, anders
+    // de gemeten CPA over de geladen zoektermen (kosten / conversies); nooit een afgeleide band. Zonder beide: geen
+    // referentie, en dan sluit een relevante term nooit op een vast bedrag uit.
+    const doelCpa = Number(clientCtx.goalsConfig?.cpaTarget ?? 0);
+    const termKosten = searchTerms.reduce((x, t) => x + (Number(t.cost) || 0), 0);
+    const termConversies = searchTerms.reduce((x, t) => x + (Number(t.conversions) || 0), 0);
+    const referentieCpa = doelCpa > 0 ? doelCpa : termConversies > 0 ? termKosten / termConversies : null;
+    applySearchTermGuardrails(allVerdicts as any, { referentieCpa });
     applyProductContextDecisioning(allVerdicts as any, productContext);
 
     // Compute run coverage

@@ -71,7 +71,9 @@ check("startadvies: handmatige CPC of Max. klikken, laag bijsturing, vier velden
   const b = u.diagnoses.find((d) => d.detector === "bieden");
   check("+ account met 2 volle maanden: startadvies handmatig (B5b)", b?.regel === "B5b" && b.gevolgen.kandidaatActies.some((k) => /handmatige CPC/.test(k.ingreep)), `${b?.regel} ${b?.label}`);
   const k = kiesActies({ aanbevelingen: [{ bronstap: 13, route: "containment", object: "Campagne Alfa [TOF]", handeling: "Zet Campagne Alfa [TOF] op Max. conversies.", doel: "x", meet_via: "x", voorwaarde: "x", beslisregel: "x", risico: "x" } as never], diagnoses: u.diagnoses });
-  check("- 'Zet op Max. conversies' bij een nieuw account onder de dertig: weg", !k.rijen.some((r) => /Max\. conversies/.test(r.ingreep)), k.lot.join(" | "));
+  // Pakket 2: het startadvies zelf noemt "dan pas Max. conversies" en kan als aanvulling in de tabel staan; de toets gaat
+  // over de overstap van het model.
+  check("- 'Zet op Max. conversies' bij een nieuw account onder de dertig: weg", !k.rijen.some((r) => /^Zet .*op Max\. conversies/.test(r.ingreep)) && k.lot.some((l) => /Max\. conversies.*weg|weg, overstap/.test(l)), k.lot.join(" | "));
 }
 check("+ CPC-signaal: CPC hoger en CPA boven het doel", cpcSignaal({ cpcVoor: 1.2, cpcNa: 1.8, cpa: 120, doelCpa: 80 }));
 check("- CPC hoger maar CPA onder het doel: geen signaal", !cpcSignaal({ cpcVoor: 1.2, cpcNa: 1.8, cpa: 60, doelCpa: 80 }));

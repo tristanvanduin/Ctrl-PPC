@@ -37,17 +37,18 @@
 
 import { kleineLijsten } from "./detectoren-sync-stand";
 import type { CampagneStrategie, Strategiesoort } from "@/lib/analysis/actiepoort";
-import { themaWoorden } from "@/lib/second-opinion/zoektermen";
+import { isMerkCampagne, themaWoorden } from "@/lib/second-opinion/zoektermen";
 import { opsomming } from "@/lib/util/tekst";
 import { maandPlus } from "@/lib/eval/cijfercontrole";
 import {
   BASIS_AOV_OMZET, BASIS_AOV_PRODUCTEN, BASIS_AOV_PRODUCTPRIJS, BASIS_CPA_BAND_BOVEN, BASIS_CPA_BAND_BOVEN_TERUGVAL, BASIS_CPA_BAND_ONDER, BASIS_CPA_BAND_ONDER_TERUGVAL, BASIS_DOELGROEP_AANDEEL, BASIS_MARGE_AANNAME,
   BASIS_MARGE_KLANT, BASIS_OVERLAP, BASIS_OVERLAP_TERMEN, BASIS_STRUCTUUR,
   BASIS_UITSL_CONFLICT, BASIS_UITSL_DUBBEL, BASIS_UITSL_KOPPELINGEN, BASIS_UITSL_LIJSTEN, BASIS_UITSL_LOS, BASIS_UITSL_LOS_AANDEEL,
-  BASIS_UITSL_UNIEK_LIJST, basisUitslLosMatch, structuurVenster,
+  BASIS_UITSL_UNIEK_LIJST, BASIS_PMAX_MERK_CONVERSIES, BASIS_PMAX_MERK_KOSTEN, basisUitslLosMatch, structuurVenster,
 } from "./diagnose-feiten";
 import type { Diagnose, KandidaatActie } from "./diagnose-types";
 import { wachtOpMeetfix } from "./actielagen";
+import { verlieslatend } from "./budgetlat";
 import { DREMPELS } from "./drempels";
 import { BASIS_DOEL, maandTekst, type BladFeit, type FeitenBlad } from "./feitenblad";
 
@@ -84,7 +85,24 @@ export interface StructuurOpties {
   strategieen: readonly CampagneStrategie[] | null | undefined;
   metingRood: boolean;
   piek: boolean;
+  /**
+   * Halen alle campagnes hun conversies uit dezelfde acties (biedlat.zelfdeActies)? Performance Max samenvoegen alleen bij
+   * true (eigenaar, vraag 17 (10 dec 2026), C). Weggelaten of null: onbekend, dan geen PMax-bundel.
+   */
+  zelfdeActies?: boolean | null;
 }
+
+/**
+ * Een labelstrategie (eigenaar, vraag 17 (10 dec 2026)): campagnes die op productprestatie gesplitst zijn (hero, sidekick,
+ * villain, zombie) halen bewust niet evenveel conversies; die voegen we niet samen, tenzij blijkt dat de opzet niet werkt
+ * (dan een andere opzet, geen samenvoegen). Herkend op de naam; een klantfeit hiervoor vraagt een migratie.
+ */
+export const LABELSTRATEGIE = /(?<![\p{L}\p{N}])(?:hero|heroes|zombie|zombies|villain|villains|sidekick|sidekicks)(?![\p{L}\p{N}])/iu;
+export const LABELSTRATEGIE_VRAAG = "Een deel van de campagnes volgt een labelstrategie (hero, sidekick, villain, zombie): werkt die opzet? Bij een labelstrategie voegen we niet samen; werkt hij niet, dan een andere opzet.";
+/** Merk of generiek (eigenaar, vraag 16 (10 dec 2026), B: merk nooit samenvoegen met generiek). */
+const rolVan = (naam: string): "merk" | "generiek" => (isMerkCampagne(naam) ? "merk" : "generiek");
+/** De zin van 8c bij elk samenvoegen (eigenaar, vraag 17 (10 dec 2026), C). */
+export const SAMEN_NOG_NIET_HAALBAAR = "ook samen kan slim bieden met een doel nog niet haalbaar zijn (onder vijftien conversies per maand, 8c)";
 
 /** Een campagne in het structuurvenster: conversies over het venster en gemiddeld per maand met kosten. */
 export interface VensterCampagne {
@@ -166,7 +184,19 @@ export function diagnoseStructuur(blad: FeitenBlad, opts: StructuurOpties): Conc
   const perMaandFeit = (l: VensterCampagne) => `${v(l.conv)} over ${venster}`;
   const onder = leden.filter(onderDeLat)
     .sort((a, b) => Number(verOnderDeLat(b)) - Number(verOnderDeLat(a)) || (b.aandeel?.waarde ?? 0) - (a.aandeel?.waarde ?? 0));
-  if (onder.length < DREMPELS.structuurMinCampagnesOnder) {
+  // Eigenaar, vraag 17 (10 dec 2026), C: ook Performance Max samenvoegen, maar alleen bij dezelfde feed (Merchant Center en
+  // feedlabel, migratie 135), hetzelfde doel en dezelfde conversieacties. Zonder bekende feed of acties: geen bundel.
+  const meta = new Map((opts.strategieen ?? []).map((x) => [x.naam, x] as const));
+  const pmaxGroepen = new Map<string, VensterCampagne[]>();
+  for (const l of alle) {
+    if (l.type !== "PERFORMANCE_MAX" || !onderDeLat(l) || opts.zelfdeActies !== true || LABELSTRATEGIE.test(l.naam)) continue;
+    const m = meta.get(l.naam);
+    if (!m?.shoppingMerchantId) continue;
+    const k = `${l.strategie}|${m.shoppingMerchantId}|${m.shoppingFeedLabel ?? ""}|${m.doel ?? "geen"}|${rolVan(l.naam)}`;
+    pmaxGroepen.set(k, [...(pmaxGroepen.get(k) ?? []), l]);
+  }
+  const pmaxBundels = [...pmaxGroepen.values()].filter((g) => g.length >= DREMPELS.structuurMinCampagnesOnder);
+  if (onder.length < DREMPELS.structuurMinCampagnesOnder && pmaxBundels.length === 0) {
     // 8b: één campagne onder de lat is geen versnippering. Wel kritisch op slim bieden (C6b, detector bieden).
     return {
       regel: "B-06", detector: "structuur", uitkomst: "groen",
@@ -181,9 +211,11 @@ export function diagnoseStructuur(blad: FeitenBlad, opts: StructuurOpties): Conc
   // (Shopping: de feed is het thema). Een bundel heeft minstens twee campagnes onder de lat (8b); een partner
   // boven de lat met hetzelfde thema mag erbij.
   const groepen = new Map<string, VensterCampagne[]>();
+  // Vraag 16 (B): merk nooit met generiek: de rol hoort bij de sleutel. Vraag 17: een labelstrategie niet samenvoegen.
+  const labelCampagnes = leden.filter((l) => LABELSTRATEGIE.test(l.naam));
   for (const l of leden) {
-    if (!l.type || l.strategie === "onbekend" || l.strategie === "overig") continue;
-    const k = `${l.type}|${l.strategie}`;
+    if (!l.type || l.strategie === "onbekend" || l.strategie === "overig" || LABELSTRATEGIE.test(l.naam)) continue;
+    const k = `${l.type}|${l.strategie}|${rolVan(l.naam)}`;
     groepen.set(k, [...(groepen.get(k) ?? []), l]);
   }
   const themaIsType = (type: string) => THEMA_IS_TYPE.has(type);
@@ -209,12 +241,13 @@ export function diagnoseStructuur(blad: FeitenBlad, opts: StructuurOpties): Conc
       bundels.push(bundel);
     }
   }
+  bundels.push(...pmaxBundels);
   const aandeelZwak = (g: VensterCampagne[]) => g.filter(onderDeLat).reduce((x, l) => x + (l.aandeel?.waarde ?? 0), 0);
   bundels.sort((a, b) => Number(a[0].strategie === "handmatig") - Number(b[0].strategie === "handmatig") || aandeelZwak(b) - aandeelZwak(a));
   const inBundel = new Set(bundels.flat().map((l) => l.naam));
   const zonderPartner = onder.filter((l) => !inBundel.has(l.naam));
   const aandeelOnder = onder.reduce((x, l) => x + (l.aandeel?.waarde ?? 0), 0);
-  const grootDeel = (onder.length / leden.length) * 100 >= DREMPELS.slimBiedenGrootDeelCampagnes;
+  const grootDeel = leden.length > 0 && (onder.length / leden.length) * 100 >= DREMPELS.slimBiedenGrootDeelCampagnes;
   const rood = bundels.length > 0 && grootDeel && aandeelOnder >= DREMPELS.structuurRoodMinAandeelKosten;
   const handmatig = bundels.some((g) => g[0].strategie === "handmatig");
   const ver = onder.filter(verOnderDeLat);
@@ -226,6 +259,7 @@ export function diagnoseStructuur(blad: FeitenBlad, opts: StructuurOpties): Conc
     zonderPartner.length > 0 ? `zonder tweede campagne onder de lat met hetzelfde type, dezelfde strategie en hetzelfde merk of thema (niets te bundelen): ${zonderPartner.map((l) => q(l.naam)).join(", ")}` : "",
     opts.strategieen ? "" : "de biedstrategieën zijn niet geladen: bundels zijn niet te bepalen",
     handmatig ? "bij handmatige CPC is de winst van bundelen overzicht en data per zoekwoord, niet het algoritme" : "",
+    labelCampagnes.length > 0 ? `labelstrategie (niet samenvoegen, vraag 17): ${labelCampagnes.map((l) => q(l.naam)).join(", ")}${labelCampagnes.some((l) => l.perMaand < DREMPELS.latDoelOnder) ? `; de bakken onder vijftien per maand (${labelCampagnes.filter((l) => l.perMaand < DREMPELS.latDoelOnder).map((l) => q(l.naam)).join(", ")}) krijgen te weinig conversies om iets te doen` : ""}` : "",
   ].filter(Boolean).join("; ");
   const label = rood
     ? "versnipperd: het grootste deel van de campagnes haalt geen dertig conversies per maand, met campagnes die samen kunnen (zelfde type en strategie)"
@@ -236,10 +270,11 @@ export function diagnoseStructuur(blad: FeitenBlad, opts: StructuurOpties): Conc
   const kandidaatActies = bundels.slice(0, 2).map((g): KandidaatActie => ({
     object: g.map((l) => l.naam).join(" + "),
     // Bij handmatige CPC bestaat "onder één portfoliostrategie" niet: dan alleen samenvoegen.
-    ingreep: `Pas na de meting, de feed en de doelgroepen: ${opsomming(g.map((l) => q(l.naam)))} ${g[0].strategie === "handmatig" ? "samenvoegen (zelfde type, handmatige CPC)" : "samenvoegen of onder één portfoliostrategie brengen (zelfde type en biedstrategie)"}, als de splitsing geen zakelijke reden heeft`,
+    ingreep: `Pas na de meting, de feed en de doelgroepen: ${opsomming(g.map((l) => q(l.naam)))} ${g[0].type === "PERFORMANCE_MAX" ? "samenvoegen (zelfde feed, hetzelfde doel en dezelfde conversieacties)" : g[0].strategie === "handmatig" ? "samenvoegen (zelfde type, handmatige CPC)" : "samenvoegen of onder één portfoliostrategie brengen (zelfde type en biedstrategie)"}, als de splitsing geen zakelijke reden heeft${g[0].type === "SHOPPING" ? "; eerst per advertentiegroep nalopen welke productselectie elke campagne target (Shopping kan per advertentiegroep een andere selectie hebben)" : ""}`,
     waarom: "Meerdere campagnes van hetzelfde type en dezelfde strategie halen elk geen dertig conversies per maand: samen is er meer data om op te sturen",
     verwachtEffect: "Meer conversies per campagne om op te sturen en minder versnipperd budget; geen bedrag te noemen",
-    risico: "Hoog: een samenvoeging zet de historie en de leerfase op nul en is lastig terug te draaien; nooit vóór de meetfix, nooit in een piek",
+    // Vraag 17 (C): samenvoegen staat altijd onderaan, risico hoog, met de zin van 8c; samen onder vijftien zegt het erbij.
+    risico: `Hoog: een samenvoeging zet de historie en de leerfase op nul en is lastig terug te draaien; nooit vóór de meetfix, nooit in een piek; ${g.reduce((x, l) => x + l.perMaand, 0) < DREMPELS.latDoelOnder ? "samen nog onder vijftien conversies per maand: ook samen is slim bieden met een doel nog niet haalbaar (8c)" : SAMEN_NOG_NIET_HAALBAAR}`,
     wanneer,
     laag: "structuur",
     waaromNuZo: "Onbekend: waarom het account zo gesplitst is (merk, productlijn, trechterfase); zie de vraag waarom deze structuur",
@@ -254,8 +289,8 @@ export function diagnoseStructuur(blad: FeitenBlad, opts: StructuurOpties): Conc
   }));
   return {
     regel: "B-06", detector: "structuur", uitkomst: rood ? "rood" : "oranje", label, toelichting: `${toelichting}.`,
-    bewijs: ids(...onder.flatMap((l) => [l.conv, l.aandeel])), zekerheid: opts.strategieen ? "hoog" : "middel", campagnes: onder.map((l) => l.naam),
-    gevolgen: { ...geenGevolgen(), verboden: ["geen_samenvoegen_zonder_voorwaarde"], kandidaatActies },
+    bewijs: ids(...[...onder, ...pmaxBundels.flat()].flatMap((l) => [l.conv, l.aandeel])), zekerheid: opts.strategieen ? "hoog" : "middel", campagnes: [...onder, ...pmaxBundels.flat()].map((l) => l.naam),
+    gevolgen: { ...geenGevolgen(), verboden: ["geen_samenvoegen_zonder_voorwaarde"], vragen: labelCampagnes.length > 0 ? [LABELSTRATEGIE_VRAAG] : [], kandidaatActies },
   };
 }
 
@@ -653,6 +688,8 @@ export interface OrderwaardeOpties {
   metingRood: boolean;
   /** De meting is groen: alleen dan telt de terugval (omzet per conversie) als orderwaarde (8b). */
   metingGroen: boolean;
+  /** Licht W groen (vraag 1): alleen dan heet omzet onder de kosten "verlieslatend" (vraag 11). Weggelaten: niet groen. */
+  waardeGroen?: boolean;
 }
 
 /**
@@ -732,11 +769,79 @@ export function diagnoseOrderwaarde(blad: FeitenBlad, opts: OrderwaardeOpties): 
     label = "kosten per order boven de afgeleide CPA-bandbreedte: of dat rendeert, hangt af van de werkelijke marge en herhaalaankopen";
     oordeel = `Boven de band blijft er bij ${margeKlant ? "de opgegeven" : "de aangenomen"} marge weinig of geen winst op de eerste order over; dat is een vraag over de marge, geen vaststaand "te hoog".`;
   }
+  // Eigenaar, vraag 11 (10 dec 2026), B: bij een goede waardemeting en omzet onder de kosten heet het verlieslatend, ook
+  // als de CPA binnen de band valt (verlieslatend in budgetlat.ts: ROAS onder 1 over twaalf maanden).
+  // Over twaalf maanden; zonder twaalf maanden op het blad over de drie t/m de focusmaand (de lens van vraag 1).
+  const roas12 = blad.feiten.find((f) => f.niveau === "account" && f.metriek === "roas" && f.relatie === "waarde" && f.periode === twaalf && f.basis === "som van 12 maanden")
+    ?? blad.feiten.find((f) => f.niveau === "account" && f.metriek === "roas" && f.relatie === "waarde" && !f.basis && f.periode === `${maandPlus(blad.focusMaand, -2)}..${blad.focusMaand}`) ?? null;
+  const verlies = roas12 ? verlieslatend({ kosten: 1, omzet: roas12.waarde, waardeGroen: opts.waardeGroen ?? false }) : null;
+  if (verlies && !leads) {
+    uitkomst = "oranje";
+    label = `verlieslatend: de omzet ligt onder de kosten${binnen ? ", ook al valt de CPA binnen de afgeleide band" : ""}`;
+    oordeel = `${oordeel} De omzet ligt onder de kosten (ROAS ${v(roas12)}): bij elke marge onder 100% is dat verlies (vraag 11).`;
+  }
   const toelichting = `${bron}${band ? `; ${band}` : ""}${cpa ? `; kosten per conversie ${v(cpa)}${kapot ? " (uit de kolom Conversies, bij een rode meting)" : ""}` : ""}. ${oordeel}`;
   const verboden: Concept["gevolgen"]["verboden"] = !heeftDoel && !leads && binnen ? ["geen_cpa_te_hoog_binnen_band"] : [];
   return {
     regel: "R7", detector: "orderwaarde", uitkomst, label, toelichting,
-    bewijs: ids(aov, producten, marge, onder, boven, cpa, doel), zekerheid: leads || kapot ? "laag" : aov === product && margeKlant ? "hoog" : "middel",
+    bewijs: ids(aov, producten, marge, onder, boven, cpa, doel, verlies ? roas12 : null), zekerheid: leads || kapot ? "laag" : aov === product && margeKlant ? "hoog" : "middel",
     gevolgen: { ...geenGevolgen(), verboden, verplicht: ["cpa_naast_orderwaarde"], vragen: leads && !heeftDoel ? [ORDERWAARDE_VRAAG_LEADS] : [] },
+  };
+}
+
+// ── Vraag 16: merkverkeer in Performance Max ────────────────────────────────
+
+export const MERKNAAM_VRAAG = "Wat is de merknaam (en de varianten) van de klant? Dan kan Ctrl PPC het merkverkeer in Performance Max apart laten zien.";
+
+/**
+ * Eigenaar, vraag 16 (10 dec 2026), B, met het advies: Performance Max altijd met en zonder merk rapporteren, en de merknaam
+ * uit PMax halen (hoort er niet in; vertekent het beeld). De merkwoorden komen uit de zoekwoorden van de merkcampagnes
+ * (of opgegeven merktermen); het aandeel van de zoektermkosten en -conversies van PMax op merkwoorden staat als feit.
+ *   - geen Performance Max met kosten in de focusmaand: null;
+ *   - geen merkwoorden: niet beoordeeld, met de vraag naar de merknaam;
+ *   - merkverkeer en een merkcampagne: kandidaat "merknaam uitsluiten in Performance Max met een merklijst" (laag hygiëne,
+ *     een uitsluiting; https://support.google.com/google-ads/answer/14505308). Het raakt de conversiesturing: bij een rode
+ *     meting pas na de meetfix (vraag 6), de lijst kan nu worden voorbereid;
+ *   - merkverkeer zonder merkcampagne: eerst een merkcampagne met de exacte merkwoorden (laag structuur), dan uitsluiten.
+ * Uitvoering (te bevestigen): een gewone actie, geen experiment, en geen ondergrens aan het merkaandeel.
+ */
+export function diagnoseMerkInPmax(blad: FeitenBlad, opts: { strategieen: readonly CampagneStrategie[] | null | undefined; metingRood: boolean; wanneer: string }): Concept | null {
+  const pmax = [...new Set(blad.feiten.filter((f) => f.niveau === "campagne" && f.metriek === "kosten" && f.relatie === "waarde" && !f.basis && f.periode === blad.focusMaand && f.waarde > 0).map((f) => f.naam))]
+    .filter((n) => typeVan(blad, opts.strategieen, n) === "PERFORMANCE_MAX");
+  if (pmax.length === 0) return null;
+  const kosten = accountFeit(blad, BASIS_PMAX_MERK_KOSTEN);
+  const conv = accountFeit(blad, BASIS_PMAX_MERK_CONVERSIES);
+  if (!kosten) {
+    return { ...nietBeoordeeld("merk", "V16", "merkverkeer in Performance Max niet te beoordelen", "Geen merkwoorden (geen merkcampagne met zoekwoorden en geen opgegeven merknaam), of geen zoektermen van Performance Max: het merkverkeer is niet te scheiden."), gevolgen: { ...geenGevolgen(), vragen: [MERKNAAM_VRAAG] } };
+  }
+  const merkcampagne = [...new Set(blad.feiten.filter((f) => f.niveau === "campagne").map((f) => f.naam))].some((n) => isMerkCampagne(n));
+  const toelichting = `Performance Max met en zonder merk: ${v(kosten)} van de zoektermkosten${conv ? ` en ${v(conv)} van de conversies` : ""} op termen met een merkwoord.`;
+  if (!(kosten.waarde > 0)) {
+    return { regel: "V16", detector: "merk", uitkomst: "groen", label: "geen merkverkeer in Performance Max", toelichting, bewijs: ids(kosten, conv), zekerheid: "middel", gevolgen: geenGevolgen() };
+  }
+  const uitsluiten = "Merknaam uitsluiten in Performance Max met een merklijst (merkuitsluitingen)";
+  const ingreep = merkcampagne ? uitsluiten : "Eerst een merkcampagne met de exacte merkwoorden opzetten; daarna de merknaam uitsluiten in Performance Max met een merklijst";
+  const naMeetfix = opts.metingRood ? "na de meetfix; de merklijst nu voorbereiden" : null;
+  const kandidaat: KandidaatActie = {
+    object: pmax[0], ingreep,
+    waarom: "Merkverkeer hoort niet in Performance Max: het vertekent het beeld van wat Performance Max zelf binnenhaalt (vraag 16)",
+    verwachtEffect: "Een eerlijk beeld van Performance Max zonder merk; het merkverkeer via de merkcampagne; geen bedrag",
+    risico: "Middel: Performance Max verliest de goedkope merkconversies en ziet er slechter uit; de merkcampagne moet die opvangen",
+    wanneer: naMeetfix ?? opts.wanneer,
+    laag: merkcampagne ? "hygiene" : "structuur",
+    waaromNuZo: "Onbekend: of het merkverkeer bewust in Performance Max zit; zie de toelichting met en zonder merk",
+    conflicten: [
+      ...(merkcampagne ? [] : ["Zonder merkcampagne valt het merkverkeer weg als het in Performance Max wordt uitgesloten: eerst de merkcampagne"]),
+      ...(opts.metingRood ? ["Raakt de conversiesturing van Performance Max: niet vóór de meetfix"] : []),
+    ],
+    bijSucces: "Performance Max beoordeeld op niet-merkverkeer; het merk via de eigen campagne",
+    bijMislukking: "De merklijst weer loskoppelen; Performance Max krijgt het merkverkeer terug",
+    bewijs: ids(kosten, conv),
+  };
+  return {
+    regel: "V16", detector: "merk", uitkomst: "oranje",
+    label: merkcampagne ? "merkverkeer in Performance Max: de merknaam hoort eruit" : "merkverkeer in Performance Max zonder merkcampagne: eerst een merkcampagne",
+    toelichting, bewijs: ids(kosten, conv), zekerheid: "middel", campagnes: pmax,
+    gevolgen: { ...geenGevolgen(), kandidaatActies: [kandidaat] },
   };
 }
