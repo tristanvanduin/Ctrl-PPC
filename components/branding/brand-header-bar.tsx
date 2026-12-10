@@ -150,11 +150,14 @@ export function BrandHeaderBar({
           <h1 className="text-xl lg:max-2xl:text-lg font-bold leading-tight truncate" style={{ fontFamily: "var(--font-heading)" }}>
             {name}
           </h1>
-          <p className="text-meta opacity-90 truncate">
-            {beursLabel
-              ? <>Beurs: <span className="font-semibold">{beursLabel}</span></>
-              : "Alle beurzen en campagnes van dit account"}
-          </p>
+          {/* Alleen bij een klant met beurzen (de beurs waarin je zit). De vaste ondertitel "Alle
+              beurzen en campagnes van dit account" stond er ook bij klanten zonder beurs, en de
+              meeste klanten hebben er geen (besluit eigenaar 10 december 2026). */}
+          {beursLabel && (
+            <p className="text-meta opacity-90 truncate">
+              Beurs: <span className="font-semibold">{beursLabel}</span>
+            </p>
+          )}
         </div>
 
         {/* De aftelling in de hero en niet alleen bij de prestatiekaart: het is de context waarin

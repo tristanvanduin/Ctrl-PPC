@@ -444,7 +444,7 @@ console.log("Merkregel: logo-tegel, merkstreep en de aftelling op één regel");
   check("in de beursweek zegt hij Beursweek", tekst(renderToStaticMarkup(createElement(BrandHeaderBar, { compact: true, fallbackName: "GreenTech", edition: editie(VANDAAG) as never }))).includes("Beursweek GreenTech North America 2026"));
   check("in de nasleep geen aftelling", !/weken|Beursweek/.test(tekst(renderToStaticMarkup(createElement(BrandHeaderBar, { compact: true, fallbackName: "GreenTech", edition: editie(addDays(VANDAAG, -14)) as never })))));
   check("de gekozen beurs staat erbij", tekst(renderToStaticMarkup(createElement(BrandHeaderBar, { compact: true, fallbackName: "GreenTech", geoClone: "XYZ" }))).includes("Beurs: XYZ"));
-  check("de hero is niet veranderd", /Alle beurzen en campagnes van dit account/.test(tekst(hero)) && /text-xl lg:max-2xl:text-lg font-bold/.test(hero));
+  check("de hero zonder beurs heeft geen ondertitel over beurzen", !/Alle beurzen en campagnes van dit account/.test(tekst(hero)) && /text-xl lg:max-2xl:text-lg font-bold/.test(hero));
 }
 
 // ── 6. De opbouw ───────────────────────────────────────────────────────────────────────────────
