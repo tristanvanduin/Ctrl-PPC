@@ -47,6 +47,7 @@ import {
   BASIS_UITSL_UNIEK_LIJST, basisUitslLosMatch, structuurVenster,
 } from "./diagnose-feiten";
 import type { Diagnose, KandidaatActie } from "./diagnose-types";
+import { wachtOpMeetfix } from "./actielagen";
 import { DREMPELS } from "./drempels";
 import { BASIS_DOEL, maandTekst, type BladFeit, type FeitenBlad } from "./feitenblad";
 
@@ -511,13 +512,20 @@ export function diagnoseRemarketing(blad: FeitenBlad, opts: { strategieen: reado
     smal.some((p) => p.breed.length > 0) ? "vrijwel alles op één brede lijst" : "",
     smal.some((p) => p.zonderBereik.length > 0) ? "lijsten met productkijkers zonder bereik" : "",
   ].filter(Boolean).join(", ")}; opbouwen, niet alleen afbouwen`;
+  // Eigenaar, vraag 6 (10 dec 2026), keuze B: wat niets kost en niet op conversies stuurt, mag NU (lijsten aanmaken,
+  // RLSA-lijsten op observatie, de feed klaarzetten voor dynamisch); extra budget en een uitgebreide of dynamische
+  // campagne wachten bij een rode meting op de meetfix (wachtOpMeetfix), wel voorbereid. Was: één actie "zodra de
+  // meting groen is" voor alles.
+  const uitbreiding = "Remarketing uitbreiden: dynamische advertenties aanzetten met de productfeed en budget erbij voor de nieuwe lijsten";
   const kandidaat: KandidaatActie = {
     object: eerste.campagne,
-    ingreep: "Remarketing opbouwen: lijsten met productkijkers en winkelwagens met bereik naast de brede lijst, dynamisch met de productfeed, en RLSA op de Search-campagnes overwegen",
+    ingreep: opts.metingRood
+      ? "Remarketing opbouwen, nu wat niets kost: lijsten met productkijkers en winkelwagens aanmaken naast de brede lijst, RLSA-lijsten op de Search-campagnes op observatie, en de productfeed klaarzetten voor dynamisch"
+      : "Remarketing opbouwen: lijsten met productkijkers en winkelwagens met bereik naast de brede lijst, dynamisch met de productfeed, en RLSA op de Search-campagnes overwegen",
     waarom: duur ? "Vrijwel alles gaat naar één brede lijst, terwijl dure producten niet na één klik worden gekocht" : "Vrijwel alles gaat naar één brede lijst; bezoekers die een product bekeken, krijgen niets eigens",
     verwachtEffect: "Meer terugkerende bezoekers die kopen, met advertenties van het product dat ze bekeken; geen bedrag te noemen",
     risico: "Een bredere of dynamische opzet optimaliseert op de kolom Conversies: met een onbetrouwbare meting op de verkeerde conversies",
-    wanneer: opts.metingRood ? "zodra de meting groen is; de lijsten zelf kunnen nu al worden opgebouwd" : opts.wanneer,
+    wanneer: opts.metingRood ? "nu (kost niets en stuurt niet op conversies)" : opts.wanneer,
     laag: "doelgroepen",
     waaromNuZo: "Onbekend: of de brede lijst een bewuste keuze is of de productlijsten te klein zijn om te leveren; zie de vraag over de productfeed",
     conflicten: [
@@ -533,7 +541,19 @@ export function diagnoseRemarketing(blad: FeitenBlad, opts: { strategieen: reado
     regel: "R13", detector: "remarketing", uitkomst: "oranje", label,
     toelichting: `${toelichting}.${duur ? ` Gemiddelde orderwaarde ${v(orderwaarde)}: dure producten koop je niet na één klik.` : ""} ${nietTeZien}`,
     bewijs, zekerheid: duur ? "hoog" : "middel", campagnes: smal.map((p) => p.campagne),
-    gevolgen: { ...geenGevolgen(), verplicht: ["remarketing_niet_alleen_afbouwen"], vragen, kandidaatActies: [kandidaat] },
+    gevolgen: {
+      ...geenGevolgen(), verplicht: ["remarketing_niet_alleen_afbouwen"], vragen,
+      kandidaatActies: opts.metingRood ? [
+        { ...kandidaat, risico: "Laag: lijsten en observatie kosten niets en sturen het bieden niet", conflicten: kandidaat.conflicten.filter((c) => !/meetfix/.test(c)) },
+        {
+          ...kandidaat,
+          ingreep: uitbreiding,
+          verwachtEffect: "Advertenties van het bekeken product voor terugkerende bezoekers; geen bedrag te noemen",
+          wanneer: wachtOpMeetfix(uitbreiding, true) ?? "na de meetfix; nu voorbereiden",
+          bijMislukking: "De dynamische advertenties uitzetten en het budget terug; de lijsten blijven staan",
+        },
+      ] : [kandidaat],
+    },
   };
 }
 

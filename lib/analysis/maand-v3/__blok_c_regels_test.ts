@@ -27,7 +27,7 @@ import {
   ACTIES_KOP, DIAGNOSES_KOP, hoofddiagnoses, kiesActies, kiesVragen, MAX_HOOFDDIAGNOSES, MAX_VRAGEN, NIET_DOEN_KOP, renderKlantFormat, speeltRegels, UITGEWERKT_KOP, VRAGEN_KOP, WAAROM_NIET_GENOEMD,
 } from "./format";
 import { DOELVRAAG } from "./diagnose";
-import { KETEN, LAAG_RANG, laagVoorHandeling, naActie, sorteerOpLaag, type ActieLaag } from "./actielagen";
+import { KETEN, kostNietsEnStuurtNiet, LAAG_RANG, laagVoorHandeling, naActie, sorteerOpLaag, wachtOpMeetfix, type ActieLaag } from "./actielagen";
 import type { Diagnose } from "./diagnose-types";
 import { keurActie, verbodenActie } from "@/lib/analysis/actiepoort";
 import type { FinalSopRecommendation, ParsedStepOutput } from "@/lib/analysis/monthly-structured";
@@ -87,6 +87,13 @@ check("C12 poort op de stap: hersteld, met het rapport", woordUit.stap.narrative
 // ── C2: de lagen van ingrijpen ───────────────────────────────────────────────
 
 console.log("C2 lagen");
+// Eigenaar, vraag 6 (10 dec 2026), keuze B: wat mag vóór de meetfix.
+check("vraag 6 +: 'Lijsten met productkijkers aanmaken' bij een rode meting: nu", wachtOpMeetfix("Lijsten met productkijkers aanmaken", true) === null && kostNietsEnStuurtNiet("Lijsten met productkijkers aanmaken"));
+check("vraag 6 +: kopers uitsluiten en doelgroepen op observatie kosten niets", kostNietsEnStuurtNiet("Kopers uitsluiten in de remarketing") && kostNietsEnStuurtNiet("Doelgroepen op observatie zetten in Search"));
+check("vraag 6 -: 'Budget remarketing verhogen' bij een rode meting: na de meetfix", wachtOpMeetfix("Budget remarketing verhogen", true) === "na de meetfix; nu voorbereiden" && !kostNietsEnStuurtNiet("Budget remarketing verhogen"));
+check("vraag 6 -: een nieuwe Performance Max of Shopping-campagne bij een rode meting: na de meetfix", wachtOpMeetfix("Start een Performance Max-campagne", true) !== null && wachtOpMeetfix("Een nieuwe Shopping-campagne opzetten", true) !== null);
+check("vraag 6: bij een groene meting wacht niets op de meetfix", wachtOpMeetfix("Budget remarketing verhogen", false) === null);
+check("vraag 6: een bodaanpassing (geen budget, geen nieuwe campagne) wacht niet", wachtOpMeetfix("Verlaag het bod op mobiel met 10%", true) === null);
 const laagGevallen: Array<[string, ActieLaag]> = [
   ["Controleer welke conversieacties primair tellen", "meting"],
   ["Zet Enhanced Conversions aan via de tag", "meting"],

@@ -50,6 +50,7 @@ import {
 } from "./diagnose-feiten";
 import { DREMPELS } from "./drempels";
 import type { Diagnose, DiagnoseUitkomst, KandidaatActie, Licht, Wijzigingsfeit } from "./diagnose-types";
+import { wachtOpMeetfix } from "./actielagen";
 import { meetaanvullingen, meetfixActies, meetgevolgen, slechtste, stelLichtenSamen, telAlarm, uitkomstUitLichten, waardeLicht } from "./meting-lichten";
 import { renderFeit } from "./feit-render";
 import type { CampagneStrategie } from "@/lib/analysis/actiepoort";
@@ -975,10 +976,14 @@ export function diagnosePmax(blad: FeitenBlad, type: AccounttypeUitslag | null, 
   if (!conv || conv.waarde < DREMPELS.accountMaxZonderDoelMin) open.push({ kort: "er genoeg conversies zijn", lang: `het account haalde minder dan ${DREMPELS.accountMaxZonderDoelMin} conversies in de focusmaand` });
   if (!type.shopping || opts.aanbodRood) open.push({ kort: "de feed nagelopen is", lang: type.shopping ? "het Shopping-aanbod kromp (S-02)" : "geen Shopping-campagne om de feed aan te zien" });
   if (opts.wijzigingenRecent || opts.piek) open.push({ kort: "het account rustig is", lang: opts.piek ? "de focusmaand is een piek" : "er zijn recente eigen wijzigingen" });
-  const wanneer = open.length > 0 ? `zodra ${opsomming(open.map((o) => o.kort))} (P-01)` : opts.wanneer;
+  const ingreep = "Performance Max als aanvulling naast Shopping opzetten: als experiment met hetzelfde doel, met een plan voor het merkverkeer (P-01, P-03)";
+  // Eigenaar, vraag 6 (10 dec 2026), keuze B: een nieuw type wacht op de meetfix, maar voorbereiden (feed, assets,
+  // doelgroepsignalen) kan nu (wachtOpMeetfix).
+  const voorbereiden = wachtOpMeetfix(ingreep, opts.metingRood) ? "; voorbereiden (feed, assets, doelgroepsignalen) kan nu" : "";
+  const wanneer = open.length > 0 ? `zodra ${opsomming(open.map((o) => o.kort))} (P-01)${voorbereiden}` : opts.wanneer;
   const kandidaat: KandidaatActie = {
     object: PMAX_OBJECT,
-    ingreep: "Performance Max als aanvulling naast Shopping opzetten: als experiment met hetzelfde doel, met een plan voor het merkverkeer (P-01, P-03)",
+    ingreep,
     waarom: "Er draait geen Performance Max: de feed bereikt alleen Shopping, niet de rest van het netwerk",
     verwachtEffect: "Extra bereik en conversies naast Shopping; geen bedrag te noemen",
     risico: "Performance Max neemt verkeer van Shopping en merk-Search over en optimaliseert op de kolom Conversies: met een onbetrouwbare meting op de verkeerde conversies",

@@ -137,3 +137,30 @@ export function naActie<T extends { laag: ActieLaag }>(acties: readonly T[], ind
   const lagen = [...new Set(eerder.map((x) => LAAG_NAAM[x.a.laag]))];
   return `na actie ${opsomming(nummers.map(String))} (${lagen.join(", ")})`;
 }
+
+// ── Wat mag vóór de meetfix (eigenaar, vraag 6 (10 dec 2026), keuze B) ─────
+//
+// Nu: wat geen extra budget kost en niet op conversies stuurt (lijsten aanmaken, kopers uitsluiten, doelgroepen op
+// observatie, feed en tag op orde). Na de meetfix, wel voorbereid: extra budget, nieuwe campagnes die op conversies
+// sturen, en nieuwe types (Shopping, Performance Max). Elke detector die "na de meetfix" schrijft, haalt dat hier.
+
+const KOST_NIETS = /\blijst\w*\s+(?:\w+\s+){0,4}(?:aanmaken|aan\s+te\s+maken|opbouwen|klaarzetten|maken)\b|\b(?:aanmaken|maak|bouw)\s+(?:\w+\s+){0,4}lijst\w*|\bkopers?\s+(?:\w+\s+){0,2}uit(?:sluiten|gesloten|sluit)\b|\bsluit\s+(?:\w+\s+){0,3}kopers?\b|\bop\s+observatie\b|\bobservatie\b|\bfeed\s+(?:\w+\s+){0,3}(?:op\s+orde|klaarzetten|aanvullen|nalopen|koppelen)|\btag\s+(?:\w+\s+){0,3}(?:op\s+orde|herstellen|nalopen|controleren)|\bklaarzetten\b|\bvoorbereiden\b/i;
+const EXTRA_BUDGET = /\b(?:meer|extra|hoger)\s+budget\b|\bbudget\w*\s+(?:\w+\s+){0,3}(?:verhogen|verhoogd|omhoog|ophogen|erbij)\b|\b(?:verhoog|verhogen)\s+(?:\w+\s+){0,3}budget\w*|\bopschal\w*/i;
+const NIEUWE_CAMPAGNE = /\bnieuwe?\s+(?:\w+\s+){0,3}campagne\w*|\bcampagne\s+(?:\w+\s+){0,2}(?:opzetten|starten|aanmaken)\b|\b(?:start|starten|opzetten|zet\s+op)\s+(?:\w+\s+){0,3}(?:campagne|performance\s+max|pmax|shopping)\b|\bperformance\s+max\b|\bpmax\b|\bdynamisch\w*\s+(?:\w+\s+){0,3}(?:aanzetten|starten)|\bdemand\s+gen\b/i;
+
+/** Kost deze ingreep niets en stuurt hij niet op conversies (vraag 6: mag vóór de meetfix)? */
+export function kostNietsEnStuurtNiet(ingreep: string): boolean {
+  const kern = kernVanHandeling(ingreep);
+  return KOST_NIETS.test(kern) && !EXTRA_BUDGET.test(kern) && !/\bnieuwe?\s+(?:\w+\s+){0,3}campagne\w*/i.test(kern);
+}
+
+/**
+ * Vraag 6: moet deze ingreep wachten op de meetfix? Alleen als de meting rood is (`metingRood`), en alleen extra budget,
+ * een nieuwe campagne die op conversies stuurt of een nieuw type. Dan: "na de meetfix; nu voorbereiden". Wat niets kost en
+ * niet stuurt, wacht niet (null).
+ */
+export function wachtOpMeetfix(ingreep: string, metingRood: boolean): string | null {
+  if (!metingRood || kostNietsEnStuurtNiet(ingreep)) return null;
+  const kern = kernVanHandeling(ingreep);
+  return EXTRA_BUDGET.test(kern) || NIEUWE_CAMPAGNE.test(kern) ? "na de meetfix; nu voorbereiden" : null;
+}
