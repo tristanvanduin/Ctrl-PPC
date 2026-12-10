@@ -8,7 +8,8 @@ import { vergeetBronnen } from "@/lib/data-access/bron-cache";
 import { geledenLabel } from "@/lib/overzicht/logboek";
 import { useMinuutklok } from "@/lib/overzicht/use-minuutklok";
 import { badgeToestand, herrekendeFreshness, isGeenGoogleKanaal } from "@/lib/sync/badge-toestand";
-import { syncKnopUitkomst } from "@/lib/sync/sync-knop";
+import { syncKnopUitkomst, syncKnopVoorLezer, SYNC_KNOP_RUSTIG_MISLUKT } from "@/lib/sync/sync-knop";
+import { useAccess } from "@/lib/auth/use-access";
 
 // "niet_gekoppeld": de nachtsync slaat dit account over omdat het bureau geen actieve Google
 // Ads-koppeling heeft (lib/sync/cron-koppeling.ts). Letterlijk hier en niet geimporteerd: dat
@@ -115,6 +116,7 @@ export function SyncStatusBadge({ clientId, onSyncComplete, kanalen = null, eerl
     datasetsTotal: null,
   });
   const [syncing, setSyncing] = useState(false);
+  const { isPlatform } = useAccess();
   const [syncResult, setSyncResult] = useState<"success" | "deels" | "error" | null>(null);
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
   // De datastand uit de data zelf (/api/sync GET): tot welke maand er rijen staan en wanneer de
@@ -197,7 +199,8 @@ export function SyncStatusBadge({ clientId, onSyncComplete, kanalen = null, eerl
 
       // Mislukt (502, of een body met status failed) is rood; een onvolledige sync amber, niet
       // groen (lib/sync/sync-knop.ts, kettingtest december 2026).
-      const uitkomst = syncKnopUitkomst(res.ok, data);
+      // Een gebruiker ziet geen ruwe Google-tekst en geen quotumzin; de platformbeheerder één korte regel (review 444566d, punt 5).
+      const uitkomst = syncKnopVoorLezer(syncKnopUitkomst(res.ok, data), isPlatform);
       if (uitkomst.soort === "mislukt") throw new Error(uitkomst.tekst);
 
       setSyncResult(uitkomst.soort === "gelukt" ? "success" : "deels");
@@ -218,7 +221,7 @@ export function SyncStatusBadge({ clientId, onSyncComplete, kanalen = null, eerl
       }, 8000);
     } catch (err) {
       setSyncResult("error");
-      setSyncMessage(err instanceof Error ? err.message : "Sync mislukt");
+      setSyncMessage(isPlatform && err instanceof Error ? err.message : SYNC_KNOP_RUSTIG_MISLUKT);
 
       setTimeout(() => {
         setSyncResult(null);

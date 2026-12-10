@@ -244,6 +244,17 @@ paginaweergaven; de gebruiker zag daarna de ruwe 429.
   Second Opinion) valt onder één dagplafond (`LIVE_PLAFOND_PER_QUOTUMDAG` in `lib/sync/quotum.ts`, teller in
   `alerts_log` via `lib/sync/live-plafond.ts`), nooit in het venster van de nachtsync. Koppelen, MCC kiezen,
   accounts toevoegen en de syncs hebben hun eigen rem.
+- **Het plafond is geen harde grens.** Reserveren gebeurt vooraf met een schatting; de accountlijst zonder MCC
+  reserveert 1 + het aantal accounts dat het geheugen van de ontdekking kent (hoogstens 100) en zet na afloop het
+  echte aantal (1 + de bekeken accounts) in de teller. Heeft een bureau meer accounts dan het geheugen kent, dan kan
+  de som achteraf boven het plafond uitkomen, en bij gelijktijdige bureaus is dat verschil per bureau. Klein naast de
+  2.880, maar wie het plafond verlaagt of de lijst duurder maakt, rekent dit mee. "Eens per dag" (de audit-
+  instellingen) telt NA de eigen reservering: twee gelijktijdige lezingen kunnen elkaar allebei weigeren, nooit
+  allebei lezen. Het venster van de nachtsync hangt aan één vast tijdstip (`NACHTSYNC_SCHEMA`); taak 33 (nachtsync
+  per tijdzone) moet `nachtsyncVenster` en `nietNuWanneer` meenemen.
+- De Second Opinion zet een onderdeel dat vandaag niet live gelezen kon worden op "Niet beoordeeld" met één vaste
+  zin (`INSTELLING_NIET_OPGEHAALD`): geen Google-tekst en geen quotumstatus, ook niet in de audit, de PDF of
+  `second_opinion_runs.context`. De echte reden staat in de log.
 - `lib/google-db/__geen_live_lezing_test.ts` faalt op een live getter uit `lib/api/google-ads.ts` buiten de lijst
   `TOEGESTAAN`. Een nieuwe plek die Google-cijfers toont, leest de database; moet er echt iets live, dan via
   `metLivePlafond` en met een reden in die lijst.
@@ -251,8 +262,15 @@ paginaweergaven; de gebruiker zag daarna de ruwe 429.
   platformbeheerder krijgt een korte technische regel, de rest staat in de log).
 - De historie is wat de database heeft (24 maanden). Tot de historie is ingehaald begint hij voor de meeste klanten in
   oktober 2025: dan is vorig jaar niet compleet en geeft het geschatte jaardoel (regel A) "geen", met de reden.
+  **Deze bouw gaat dus samen met (of na) de historie-inhaal live**, anders ontbreekt tot de eerste nachtsync het
+  jaardoel en het jaar-op-jaar vóór oktober 2025.
+- De eerste maand in de database is de laadgrens (client-data `laadgrens`, en dezelfde regel in
+  `overzichtAccountUitDb`): valt een vergelijkingsperiode (deels) vóór die grens, dan is jaar-op-jaar NIET GEMETEN
+  (null). De paarregel las die maand anders als de start van het account.
+- Elke gepagineerde lezing in `lib/google-db/` heeft een UNIEKE volgorde (met `id`, of de unieke sleutel van de
+  tabel); afgekapt staat in de log.
 - Een gewijzigde conversieselectie (Instellingen) staat pas na de volgende sync in de cijfers: de sync schrijft de
-  tabellen met de selectie.
+  tabellen met de selectie. Het paneel zegt dat na het opslaan in één rustige regel; er wordt geen sync gepland.
 
 ## De browser-rookproef
 

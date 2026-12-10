@@ -82,6 +82,11 @@ export function ClientSettingsPanel({ clientId, clientName, kaarten }: Props) {
   const [settings, setSettings] = useState<ClientSettings | null>(null);
   const [saved, setSaved] = useState(false);
   const [opslaanFout, setOpslaanFout] = useState<string | null>(null);
+  // De conversieselectie: de cijfers komen uit de database die de nachtsync vult, met de selectie van die nacht
+  // (lib/sync/wekelijkse-laag.ts, planMaandvenster: "selectie gewijzigd" haalt het hele venster opnieuw op). Een
+  // gewijzigde selectie is dus pas na de volgende verversing te zien (review 444566d, punt 4); dat zegt het paneel.
+  const [selectieGewijzigd, setSelectieGewijzigd] = useState(false);
+  const [selectieWachtOpVerversing, setSelectieWachtOpVerversing] = useState(false);
   const [convSearch, setConvSearch] = useState("");
   const dataState = useClientDataState();
   // Wat het effect hieronder de laatste keer in de velden zette (stabieleTekst van de instellingen).
@@ -216,6 +221,7 @@ export function ClientSettingsPanel({ clientId, clientName, kaarten }: Props) {
       };
     });
     setSaved(false);
+    setSelectieGewijzigd(true);
   }
 
   function selectAllConversions() {
@@ -227,6 +233,7 @@ export function ClientSettingsPanel({ clientId, clientName, kaarten }: Props) {
       };
     });
     setSaved(false);
+    setSelectieGewijzigd(true);
   }
 
   function selectNoneConversions() {
@@ -238,6 +245,7 @@ export function ClientSettingsPanel({ clientId, clientName, kaarten }: Props) {
       };
     });
     setSaved(false);
+    setSelectieGewijzigd(true);
   }
 
   function selectOnlyConversion(convId: string) {
@@ -252,6 +260,7 @@ export function ClientSettingsPanel({ clientId, clientName, kaarten }: Props) {
       };
     });
     setSaved(false);
+    setSelectieGewijzigd(true);
   }
 
   // ── Save / Reset ──
@@ -334,6 +343,10 @@ export function ClientSettingsPanel({ clientId, clientName, kaarten }: Props) {
     if (error) {
       setOpslaanFout(error);
       return;
+    }
+    if (selectieGewijzigd) {
+      setSelectieWachtOpVerversing(true);
+      setSelectieGewijzigd(false);
     }
     invalidateClientCache(clientId);
     // De blended cache ("Alle kanalen") bewaart de data met de KPI-doelen al samengevoegd; zonder
@@ -467,12 +480,19 @@ export function ClientSettingsPanel({ clientId, clientName, kaarten }: Props) {
             <Uitleg label="Uitleg bij Conversie-acties (Google)">
               Selecteer welke Google Ads-conversie-acties meegenomen worden in het dashboard. Meta en
               LinkedIn hebben hun eigen selectie hieronder — andere platforms, andere conversielijst.
+              Een gewijzigde selectie staat in de cijfers na de volgende verversing, elke ochtend.
             </Uitleg>
           </div>
           <span className="text-xs text-muted-foreground">
             {selectedCount} van {conversionActions.length} geselecteerd
           </span>
         </div>
+
+        {selectieWachtOpVerversing && (
+          <p className="mb-4 text-meta text-muted-foreground" data-selectie-na-verversing>
+            Opgeslagen. De nieuwe selectie staat in de cijfers na de volgende verversing (elke ochtend).
+          </p>
+        )}
 
         {/* Bulk actions + search */}
         <div className="flex items-center gap-3 mb-4">

@@ -384,13 +384,47 @@ export const LIVE_LEZING_EVENT = "google_live_lezing";
 
 export type LiveWeigering = "nachtsync" | "plafond";
 
-/** Het venster waarin de nachtsync voorgaat: [quotumDagStart, vandaag NACHTSYNC_SCHEMA + NACHTSYNC_VOORRANG_MINUTEN). */
+/**
+ * Het venster waarin de nachtsync voorgaat: [quotumDagStart, vandaag NACHTSYNC_SCHEMA + NACHTSYNC_VOORRANG_MINUTEN).
+ *
+ * LET OP (taak 33, nachtsync per bureau-tijdzone met een cron elk uur): dit venster hangt aan ÉÉN vast tijdstip
+ * (NACHTSYNC_SCHEMA, 08:15 UTC). Draait de nachtsync straks per bureau op een ander uur, dan klopt "na 09:30 UTC is
+ * de nachtsync klaar" niet meer: herzie dan dit venster (en de zin van nietNuWanneer) samen met die omschakeling.
+ */
 export function nachtsyncVenster(nuMs: number): { van: number; tot: number } {
   const van = quotumDagStart(nuMs);
   const [minuut, uur] = NACHTSYNC_SCHEMA.split(" ").map(Number);
   const dag = new Date(van);
   const schema = Date.UTC(dag.getUTCFullYear(), dag.getUTCMonth(), dag.getUTCDate(), uur, minuut);
   return { van, tot: schema + NACHTSYNC_VOORRANG_MINUTEN * 60_000 };
+}
+
+/** "HH:MM" in Nederlandse tijd. */
+function nlTijd(ms: number): string {
+  return new Intl.DateTimeFormat("nl-NL", { timeZone: "Europe/Amsterdam", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(ms));
+}
+function nlDatum(ms: number): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Amsterdam", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(ms));
+}
+
+/**
+ * WANNEER een geweigerde live lezing weer kan, als het slot van een zin ("Probeer het ... opnieuw."). Eén bron voor
+ * "Verbinding testen" en de accountlijsten in Instellingen (review 444566d, punt 7: daar stond ~09:30 en ~10:30
+ * naast elkaar). Uit het echte venster, niet uit een vaste tekst: het venster van de nachtsync eindigt om
+ * NACHTSYNC_SCHEMA + NACHTSYNC_VOORRANG_MINUTEN (09:30 UTC, 10:30 in de Nederlandse winter, 11:30 in de zomer).
+ * Noemt geen quotum: wie dit leest hoeft niet te weten waarom, alleen wanneer (besluit eigenaar: geen onrust).
+ *   - nachtsync: na het einde van het venster van vandaag;
+ *   - plafond:   na het einde van het venster van de VOLGENDE quotumdag (het plafond telt per quotumdag);
+ *   - anders (de teller is niet leesbaar): over een paar minuten.
+ */
+export function nietNuWanneer(reden: string, nuMs: number = Date.now()): string {
+  if (reden === "nachtsync") return `na ${nlTijd(nachtsyncVenster(nuMs).tot)} (Nederlandse tijd)`;
+  if (reden === "plafond") {
+    // 30 uur na het begin van deze quotumdag ligt altijd in de volgende (een quotumdag duurt 23 tot 25 uur).
+    const tot = nachtsyncVenster(quotumDagStart(nuMs) + 30 * 3600_000).tot;
+    return `${nlDatum(tot) === nlDatum(nuMs) ? "vandaag" : "morgen"} na ${nlTijd(tot)} (Nederlandse tijd)`;
+  }
+  return "over een paar minuten";
 }
 
 /**

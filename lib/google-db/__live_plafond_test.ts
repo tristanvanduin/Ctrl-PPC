@@ -9,7 +9,9 @@
 
 import { liveLezingToegestaan, nachtsyncVenster, LIVE_PLAFOND_PER_QUOTUMDAG, LIVE_LEZING_EVENT, quotumDagStart } from "@/lib/sync/quotum";
 import { metLivePlafond, operatiesUitSleutel, tellerSleutel } from "@/lib/sync/live-plafond";
-import { leesAuditInstellingen, AUDIT_INSTELLINGEN_OPERATIES } from "./live-uitzondering";
+import { leesAuditInstellingen, AUDIT_INSTELLINGEN_OPERATIES, INSTELLING_NIET_OPGEHAALD } from "./live-uitzondering";
+import { recordFetchFailure } from "@/lib/api/fetch-failures";
+import { lijstDepsOnderPlafond, lijstNietNu, LijstNietNu } from "@/lib/tenancy/google-lijst-plafond";
 import { korteTechnischeRegel, rustigFoutLichaam, RUSTIGE_MELDING } from "./rustige-fout";
 import { conversieactieUitTabel } from "./conversieacties-uit-db";
 import { zoektermenUitDb, tekstLijst, advertentietekstenUitDb, landenMetKostenUitDb } from "./zoektermen-uit-db";
@@ -120,6 +122,28 @@ async function main() {
     const h3 = await metLivePlafond(db as never, { soort: "so", operaties: 5, sleutel: "gads-2", eensPerDag: true, nuMs: MIDDAG }, lees);
     check("eens per dag per klant: de tweede keer niet, een andere klant wel", h1.ok && !h2.ok && h2.reden === "vandaag_al" && h3.ok);
   }
+  {
+    // Review 444566d, punt 8: twee audits tegelijk lazen allebei live (de controle vóór de reservering zag elkaar niet).
+    const db = new NepDb();
+    let gelezen = 0;
+    const lees = async () => { gelezen++; return 1; };
+    const [a, b] = await Promise.all([
+      metLivePlafond(db as never, { soort: "so", operaties: 5, sleutel: "gads-7", eensPerDag: true, nuMs: MIDDAG }, lees),
+      metLivePlafond(db as never, { soort: "so", operaties: 5, sleutel: "gads-7", eensPerDag: true, nuMs: MIDDAG }, lees),
+    ]);
+    check("eens per dag, gelijktijdig: hoogstens één live lezing, en geen weggegooide reservering blijft staan", gelezen <= 1 && db.gebruikt() === gelezen * 5 && (!a.ok || !b.ok), JSON.stringify({ a, b, gelezen, gebruikt: db.gebruikt() }));
+  }
+
+  {
+    // Review 444566d, punt 8: de accountlijst zonder MCC reserveerde 2 en corrigeerde achteraf tot 101.
+    const gevraagd: number[] = [];
+    const weiger = (async (_db: unknown, l: { operaties: number }) => { gevraagd.push(l.operaties); return { ok: false, reden: "plafond" }; }) as never;
+    for (const bekend of [0, 37, 500]) {
+      const p = lijstDepsOnderPlafond({} as never, "B", "instellingen_accounts", weiger, async () => Math.max(1, bekend));
+      const fout = await p.deps.lijst!({} as never).then(() => null, (e: unknown) => e);
+      check(`accountlijst: vooraf 1 + min(100, bekend) gereserveerd (bekend ${bekend})`, gevraagd.at(-1) === 1 + Math.min(100, Math.max(1, bekend)) && fout instanceof LijstNietNu && p.melding() === lijstNietNu("plafond"), `${gevraagd.at(-1)} ${p.melding()}`);
+    }
+  }
 
   console.log("3. Second Opinion: de vier instellingen live of uit de eerdere audit van vandaag");
   {
@@ -139,7 +163,17 @@ async function main() {
     const tweede = await leesAuditInstellingen(db as never, "gads-1", K, { getters, nuMs: MIDDAG + 3600_000 });
     check("tweede audit dezelfde dag: de stand van de eerste, geen Google", tweede.stand !== null && "bron" in tweede && tweede.bron === "eerdere_audit" && live === 4 && tweede.stand.locatie[0]?.locationName === "Netherlands");
     const ochtend = await leesAuditInstellingen(new NepDb() as never, "gads-9", K, { getters, nuMs: OCHTEND });
-    check("tijdens de nachtsync zonder eerdere stand: geen stand, met een rustige reden", ochtend.stand === null && "reden" in ochtend && /synchronisatie gaat voor/.test(ochtend.reden) && live === 4);
+    check("tijdens de nachtsync zonder eerdere stand: geen stand, met de vaste zin (geen sync- of quotumstatus)", ochtend.stand === null && "reden" in ochtend && ochtend.reden === INSTELLING_NIET_OPGEHAALD && live === 4);
+    // Review 444566d, punt 3: een 429 op één onderdeel kwam letterlijk in `fouten`, en zo bij "Niet beoordeeld", in de
+    // audit, de PDF en second_opinion_runs.context.liveInstellingen (naar de browser).
+    const ruw = "Google Ads API error (429): RESOURCE_EXHAUSTED quotaError.RESOURCE_EXHAUSTED: Number of operations for explorer access, retry 61211s";
+    const met429 = await leesAuditInstellingen(new NepDb() as never, "gads-3", K, {
+      getters: { ...getters, getCampaignFrequencyCaps: async () => { recordFetchFailure("getCampaignFrequencyCaps", new Error(ruw)); return []; }, getAdGroupTargetingSettings: async () => { throw new Error(ruw); } },
+      nuMs: MIDDAG,
+    });
+    const tekst = JSON.stringify(met429);
+    check("een 429 op een onderdeel: de vaste zin in de stand, geen ruwe tekst", met429.stand !== null && met429.stand.fouten.frequentie === INSTELLING_NIET_OPGEHAALD && met429.stand.fouten.targeting === INSTELLING_NIET_OPGEHAALD && !/429|RESOURCE_EXHAUSTED|Google Ads API|opvragingen/.test(tekst), tekst);
+    check("de vaste zin noemt geen quotum- of syncstatus", !/opvragingen|quotum|synchronisatie|bereikt/.test(INSTELLING_NIET_OPGEHAALD));
   }
 
   console.log("4. De rustige fout");

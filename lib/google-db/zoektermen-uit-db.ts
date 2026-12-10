@@ -13,6 +13,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { SearchTermWithClicks, AdGroupKeyword, AdGroupAdCopy, CampaignLocationTarget } from "@/lib/api/google-ads";
 import { alleRijen } from "@/lib/analysis/db-veilig";
+import { logger } from "@/lib/logger";
 import { today } from "@/lib/reporting-date";
 import { dertigDagenMaanden } from "./client-data-uit-db";
 
@@ -93,15 +94,21 @@ export async function leesZoektermInvoerUitDb(sb: SupabaseClient, clientId: stri
     alleRijen<DbZoekwoordRij>((van, tot) => sb.from("ads_keyword_inventaris")
       .select("campaign_name, ad_group_name, keyword_text, match_type")
       .eq("client_id", clientId).eq("status", "ENABLED").eq("ad_group_status", "ENABLED").eq("campaign_status", "ENABLED")
-      .order("keyword_id").range(van, tot), "ads_keyword_inventaris", { max: 2000 }),
+      .order("ad_group_id").order("keyword_id").range(van, tot), "ads_keyword_inventaris", { max: 2000 }),
     alleRijen<DbAdvertentieRij>((van, tot) => sb.from("ads_creative_performance")
       .select("ad_id, campaign_name, ad_group_name, month, headlines, descriptions, final_urls")
       .eq("client_id", clientId).eq("ad_type", "RESPONSIVE_SEARCH_AD").gte("month", vanaf)
-      .order("month", { ascending: false }).range(van, tot), "ads_creative_performance", { max: 5000 }),
+      .order("month", { ascending: false }).order("id").range(van, tot), "ads_creative_performance", { max: 5000 }),
     alleRijen<DbGeoRij>((van, tot) => sb.from("ads_geo_performance_monthly")
       .select("campaign_name, country_code, cost")
-      .eq("client_id", clientId).gte("month", vanaf).gt("cost", 0).order("month").range(van, tot), "ads_geo_performance_monthly", { max: 20_000 }),
+      .eq("client_id", clientId).gte("month", vanaf).gt("cost", 0).order("month").order("id").range(van, tot), "ads_geo_performance_monthly", { max: 20_000 }),
   ]);
+  // Elke volgorde is uniek (id, of ad_group_id + keyword_id: de unieke sleutel van ads_keyword_inventaris), anders kan
+  // PostgREST bij gelijke waarden tussen pagina's rijen dubbel geven of overslaan (review 444566d, punt 2). Afgekapt:
+  // in de log, de analyse loopt door op wat er is.
+  for (const [naam, r] of [["ads_search_terms_monthly", termen], ["ads_keyword_inventaris", zoekwoorden], ["ads_creative_performance", advertenties], ["ads_geo_performance_monthly", geo]] as const) {
+    if (r.afgekapt) logger.warn(`[zoektermen-uit-db] ${naam} (${clientId}) afgekapt; de invoer is niet compleet`);
+  }
   return {
     zoektermen: zoektermenUitDb(termen.rijen),
     zoekwoorden: zoekwoordenUitDb(zoekwoorden.rijen),

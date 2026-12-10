@@ -494,12 +494,18 @@ function repairOutliers(records: MonthlyRecord[], metric: CoreMetric): MonthlyRe
  * Detect excessive YoY swings that suggest data issues rather than real growth.
  * If year-over-year total changes by more than MAX_YOY_SWING, dampen the newer year
  * toward the older year's level.
+ *
+ * Niet bij een STUKJE-JAAR (review 444566d, punt 6): met de historie uit de database (24 maanden) is het oudste jaar
+ * vaak één of twee maanden (bv. alleen december 2024). Dat jaar is geen basis voor een sprong: zijn totaal is een
+ * maand, geen jaar, en de "12x groei" naar het volgende jaar is een artefact van het venster. Zo'n jaar heeft in
+ * computeMonthlyExpected ook geen gewicht (minder dan 4 maanden met data); dezelfde grens hier.
  */
-function dampenYoYSwing(
+export function dampenYoYSwing(
   olderYear: MonthlyRecord[],
   newerYear: MonthlyRecord[],
   metric: CoreMetric
 ): MonthlyRecord[] {
+  if (monthsWithData(olderYear, metric) < MIN_MAANDEN_VOOR_GEWICHT) return newerYear;
   const olderTotal = olderYear.reduce((s, r) => s + r[metric], 0);
   const newerTotal = newerYear.reduce((s, r) => s + r[metric], 0);
 
@@ -660,6 +666,9 @@ function laatsteGerealiseerdeMaand(records: readonly (MonthlyRecord | null)[]): 
   return records.reduce<number>((acc, r, i) => (r !== null ? i + 1 : acc), 0);
 }
 
+/** Een historisch jaar met minder maanden met data telt niet: geen gewicht (computeMonthlyExpected), geen demping. */
+const MIN_MAANDEN_VOOR_GEWICHT = 4;
+
 /** Count months with actual data (value > 0) */
 function monthsWithData(records: MonthlyRecord[], metric: CoreMetric): number {
   return records.filter((r) => r[metric] > 0).length;
@@ -703,8 +712,8 @@ function computeMonthlyExpected(
   // Adjust weights based on data completeness per year
   const adjustedWeights = yearWeights.map((baseW, yi) => {
     const nMonths = monthsWithData(relevantYears[yi], metric);
-    // Scale: 12 months = full weight, < 4 months = 0 weight
-    const completeness = Math.max(0, Math.min(1, (nMonths - 3) / 9));
+    // Scale: 12 months = full weight, < 4 months (MIN_MAANDEN_VOOR_GEWICHT) = 0 weight
+    const completeness = Math.max(0, Math.min(1, (nMonths - (MIN_MAANDEN_VOOR_GEWICHT - 1)) / (13 - MIN_MAANDEN_VOOR_GEWICHT)));
     return baseW * completeness;
   });
 

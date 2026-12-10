@@ -10,6 +10,8 @@
 // storing aan onze kant: failed op het quotum is 429 met "quotum op, probeer het na ~09:00"; een
 // partial op het quotum blijft 200/amber, met die zin achter de telling.
 
+import { korteTechnischeRegel } from "@/lib/google-db/rustige-fout";
+
 export function syncAntwoordStatus(r: { status: string; quotum?: unknown }): 200 | 429 | 502 {
   if (r.status !== "failed") return 200;
   return r.quotum ? 429 : 502;
@@ -46,4 +48,20 @@ export function quotumStoptReeks(httpStatus: number, body: unknown): boolean {
   if (httpStatus === 429) return true;
   const b = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
   return typeof b.quotumMelding === "string" && b.quotumMelding.trim() !== "";
+}
+
+/** Wat een gebruiker (geen platformbeheerder) leest als verversen niet lukt: geen Google-tekst, geen quotum. */
+export const SYNC_KNOP_RUSTIG_MISLUKT = "Verversen lukt nu niet. De cijfers blijven staan; probeer het later opnieuw.";
+
+/**
+ * De uitkomst van de knop op het dashboard voor wie hem leest (review 444566d, punt 5). De tekst van de route is
+ * `error`/`errorSummary` van de sync: daar kan een ruwe Google-melding in staan ("Google Ads API error (429):
+ * RESOURCE_EXHAUSTED ..."), en een partial draagt de quotumzin. Besluit eigenaar: een gebruiker ziet geen ruwe
+ * Google-fout en geen sync- of quotumstatus. Alleen de platformbeheerder krijgt de technische regel (één regel, zonder
+ * JSON: korteTechnischeRegel). Taak 32 (de knop alleen voor platformbeheer) maakt dit voor gebruikers overbodig.
+ */
+export function syncKnopVoorLezer(u: SyncKnopUitkomst, isPlatform: boolean): SyncKnopUitkomst {
+  if (isPlatform) return { soort: u.soort, tekst: korteTechnischeRegel(u.tekst) };
+  if (u.soort === "mislukt") return { soort: u.soort, tekst: SYNC_KNOP_RUSTIG_MISLUKT };
+  return { soort: u.soort, tekst: u.soort === "deels" ? "Deels ververst." : "Ververst." };
 }

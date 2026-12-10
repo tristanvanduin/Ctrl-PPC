@@ -30,11 +30,17 @@ import { listAccessibleCustomers, type GoogleAdsCredentials, type GoogleAdsCusto
 import { googleToegangStatus, googleToegangVoorBureau } from "./credentials";
 import { googleLeesfout } from "./google-leesfout";
 import { metLivePlafond } from "@/lib/sync/live-plafond";
+import { nietNuWanneer } from "@/lib/sync/quotum";
 import { rustigFoutLichaam } from "@/lib/google-db/rustige-fout";
 
-/** Wat "Verbinding testen" zegt als de live lezing van vandaag niet mag (het dagplafond, lib/sync/quotum.ts). */
-export const ACCOUNTLIJST_NIET_NU =
-  "De koppeling is in orde. De lijst met accounts wordt nu niet opgehaald (het dagelijkse aantal opvragingen bij Google is bereikt); probeer het na ~09:30 Nederlandse tijd opnieuw.";
+/**
+ * Wat "Verbinding testen" zegt als de live lezing van vandaag niet mag (het dagplafond of het venster van de
+ * nachtsync, lib/sync/quotum.ts). Het tijdstip komt uit het echte venster (nietNuWanneer); hier stond "~09:30"
+ * terwijl het venster om 10:30 Nederlandse tijd sluit (review 444566d, punt 7). Geen quotumstatus.
+ */
+export function accountlijstNietNu(reden: string, nuMs: number = Date.now()): string {
+  return `De koppeling is in orde. De lijst met accounts wordt nu niet opgehaald; probeer het ${nietNuWanneer(reden, nuMs)} opnieuw.`;
+}
 
 export async function accountlijstVoorGebruiker(
   user: { agencyIds: readonly string[]; isPlatform?: boolean },
@@ -75,7 +81,7 @@ export async function accountlijstVoorGebruiker(
     const uit = await plafond(deps.supabase, { soort: "verbinding_testen", operaties: 1, sleutel: agencyId }, lees);
     if (uit.ok) return { status: 200, body: { connected: true, customers: uit.waarde } };
     if (uit.reden === "google") return fout(uit.fout);
-    return { status: 200, body: { connected: true, customers: null, melding: ACCOUNTLIJST_NIET_NU } };
+    return { status: 200, body: { connected: true, customers: null, melding: accountlijstNietNu(uit.reden) } };
   }
   try {
     return { status: 200, body: { connected: true, customers: await lees() } };

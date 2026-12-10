@@ -122,8 +122,8 @@ async function main() {
     check(`overview (${naam}): leest ads_account_monthly`, overig.some((u) => u.includes("/rest/v1/ads_account_monthly")) || staat.vragen.some((u) => u.includes("ads_account_monthly")), JSON.stringify(overig));
     wis();
     r = await clientData.GET(get("/api/google-ads/client-data?customerId=456"));
-    const cd = await r.json() as { geenSyncData?: boolean; error?: string };
-    check(`client-data (${naam}): 200 uit de database (nog niets gesynchroniseerd: geenSyncData)`, r.status === 200 && cd.geenSyncData === true && !cd.error, `${r.status} ${JSON.stringify(cd).slice(0, 200)}`);
+    const cd = await r.json() as { laadgrens?: string | null; error?: string };
+    check(`client-data (${naam}): 200 uit de database (nog niets gesynchroniseerd: laadgrens null)`, r.status === 200 && cd.laadgrens === null && !cd.error, `${r.status} ${JSON.stringify(cd).slice(0, 200)}`);
     check(`client-data (${naam}): nul Google-verzoeken, nul tokenwissels, nooit 'verlopen' gezet`, googleVerzoeken.length === 0 && tokenWissels.length === 0 && koppelingUpdates.length === 0, JSON.stringify({ googleVerzoeken, tokenWissels, koppelingUpdates }));
   }
 

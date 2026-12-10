@@ -8,7 +8,8 @@
 //   - onder het dagplafond van lib/sync/quotum.ts (LIVE_PLAFOND_PER_QUOTUMDAG), nooit in het venster van de nachtsync;
 //   - hooguit één keer per klant per quotumdag (eensPerDag). Een tweede audit dezelfde dag leest de stand van de
 //     eerste uit second_opinion_runs.context.liveInstellingen (de "cache": vastgelegd in de run zelf, geen nieuwe tabel);
-//   - zonder stand: de audit zet die punten op "Niet beoordeeld" met de reden, nooit een ruwe Google-fout.
+//   - zonder stand: de audit zet die punten op "Niet beoordeeld" met één vaste zin (INSTELLING_NIET_OPGEHAALD), nooit
+//     een ruwe Google-fout of een quotumstatus; de reden gaat naar de log.
 // "Verbinding testen" (lib/tenancy/google-accountlijst.ts) gaat langs hetzelfde plafond.
 
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -26,6 +27,7 @@ import {
 import { withFetchFailures, type FetchFailure } from "@/lib/api/fetch-failures";
 import { metLivePlafond } from "@/lib/sync/live-plafond";
 import { quotumDagStart } from "@/lib/sync/quotum";
+import { logger } from "@/lib/logger";
 
 /** Wat één live lezing van de audit-instellingen kost: locatie 2, URL-uitbreiding 1, targeting 1, frequentie 1. */
 export const AUDIT_INSTELLINGEN_OPERATIES = 5;
@@ -36,7 +38,7 @@ export interface AuditLiveInstellingen {
   urlUitbreiding: PMaxUrlExpansionInfo[];
   targeting: AdGroupTargetingInfo[];
   frequentie: FrequencyCapInfo[];
-  /** Per onderdeel de fout van Google (kort), als dat onderdeel faalde. */
+  /** Per onderdeel INSTELLING_NIET_OPGEHAALD als dat onderdeel faalde (de fout van Google staat alleen in de log). */
   fouten: Partial<Record<"locatie" | "urlUitbreiding" | "targeting" | "frequentie", string>>;
 }
 
@@ -49,23 +51,25 @@ export interface AuditInstellingenGetters {
 
 const ECHTE_GETTERS: AuditInstellingenGetters = { getCampaignLocationTargets, getPMaxUrlExpansionSettings, getAdGroupTargetingSettings, getCampaignFrequencyCaps };
 
-/** Waarom er geen stand is, in gewone taal (komt als detail bij de bron en dus bij "Niet beoordeeld"). */
-export function redenZonderStand(reden: string): string {
-  switch (reden) {
-    case "nachtsync": return "vandaag nog niet live opgehaald: de dagelijkse synchronisatie gaat voor (tot ~10:30 Nederlandse tijd)";
-    case "plafond": return "vandaag niet live opgehaald: het dagelijkse aantal opvragingen bij Google is bereikt";
-    case "vandaag_al": return "vandaag al live opgehaald, maar de stand van die run is niet terug te vinden";
-    case "teller": return "niet live opgehaald: de teller van het dagplafond is nu niet leesbaar";
-    default: return "niet live opgehaald";
-  }
-}
+/**
+ * Wat de gebruiker ziet als een instelling vandaag niet live is opgehaald, welke reden het ook is (de nachtsync gaat
+ * voor, het dagplafond, de teller, een fout van Google). Eén vaste zin, geen quotum- of syncstatus en geen ruwe
+ * Google-tekst (besluit eigenaar; review 444566d, punt 3): hij staat bij "Niet beoordeeld", in de audit en in de PDF,
+ * en in second_opinion_runs.context.liveInstellingen. De echte reden gaat naar de serverlog (logger), en een
+ * platformbeheerder ziet hem daar.
+ */
+export const INSTELLING_NIET_OPGEHAALD = "instelling vandaag niet opgehaald";
 
-async function deel<T>(f: () => Promise<T[]>): Promise<{ result: T[]; fout: string | null }> {
+async function deel<T>(naam: string, clientId: string, f: () => Promise<T[]>): Promise<{ result: T[]; fout: string | null }> {
+  const meld = (tekst: string) => {
+    logger.error(`[second-opinion-instellingen] ${naam} (${clientId}): ${tekst}`);
+    return INSTELLING_NIET_OPGEHAALD;
+  };
   try {
     const { result, failures } = await withFetchFailures(f);
-    return { result, fout: failures.length > 0 ? (failures[0] as FetchFailure).message : null };
+    return { result, fout: failures.length > 0 ? meld((failures[0] as FetchFailure).message) : null };
   } catch (e) {
-    return { result: [], fout: e instanceof Error ? e.message : String(e) };
+    return { result: [], fout: meld(e instanceof Error ? e.message : String(e)) };
   }
 }
 
@@ -101,10 +105,10 @@ export async function leesAuditInstellingen(
     { soort: "second_opinion_instellingen", operaties: AUDIT_INSTELLINGEN_OPERATIES, sleutel: clientId, eensPerDag: true, nuMs },
     async () => {
       const [locatie, urlUitbreiding, targeting, frequentie] = await Promise.all([
-        deel(() => g.getCampaignLocationTargets(k.credentials, k.customerId)),
-        deel(() => g.getPMaxUrlExpansionSettings(k.credentials, k.customerId)),
-        deel(() => g.getAdGroupTargetingSettings(k.credentials, k.customerId)),
-        deel(() => g.getCampaignFrequencyCaps(k.credentials, k.customerId)),
+        deel("locatie", clientId, () => g.getCampaignLocationTargets(k.credentials, k.customerId)),
+        deel("urlUitbreiding", clientId, () => g.getPMaxUrlExpansionSettings(k.credentials, k.customerId)),
+        deel("targeting", clientId, () => g.getAdGroupTargetingSettings(k.credentials, k.customerId)),
+        deel("frequentie", clientId, () => g.getCampaignFrequencyCaps(k.credentials, k.customerId)),
       ]);
       const fouten: AuditLiveInstellingen["fouten"] = {};
       if (locatie.fout) fouten.locatie = locatie.fout;
@@ -123,5 +127,7 @@ export async function leesAuditInstellingen(
     const eerder = await eerdereAuditStand(sb, clientId, nuMs);
     if (eerder) return { stand: eerder, bron: "eerdere_audit" };
   }
-  return { stand: null, reden: uit.reden === "google" ? "niet live opgehaald: Google gaf een fout" : redenZonderStand(uit.reden) };
+  // De reden (nachtsync, plafond, teller, google) staat al in de log van metLivePlafond; hier alleen voor de log de klant.
+  logger.warn(`[second-opinion-instellingen] ${clientId}: geen stand (${uit.reden})`);
+  return { stand: null, reden: INSTELLING_NIET_OPGEHAALD };
 }

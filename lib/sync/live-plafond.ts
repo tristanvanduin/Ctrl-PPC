@@ -66,9 +66,16 @@ export async function metLivePlafond<T>(
       await sb.from("alerts_log").delete().eq("id", eigenId);
       throw new Error(rijen.error.message);
     }
-    const anderen = ((rijen.data ?? []) as { id: string; dedupe_key: string }[])
-      .filter((r) => r.id !== eigenId)
-      .reduce((s, r) => s + operatiesUitSleutel(r.dedupe_key), 0);
+    const andereRijen = ((rijen.data ?? []) as { id: string; dedupe_key: string }[]).filter((r) => r.id !== eigenId);
+    // Eens per dag, atomair (review 444566d, punt 8): de eerste controle hierboven spaart alleen een insert. Twee
+    // gelijktijdige lezingen kwamen er allebei langs; nu telt de controle NA de eigen reservering. Staat er een andere
+    // rij van dezelfde soort en sleutel, dan niet. Zo kunnen twee gelijktijdige elkaar allebei weigeren (dicht bij
+    // twijfel, de volgende probeert het weer), nooit allebei lezen.
+    if (l.eensPerDag && andereRijen.some((r) => String(r.dedupe_key).startsWith(prefix))) {
+      await sb.from("alerts_log").delete().eq("id", eigenId);
+      return { ok: false, reden: "vandaag_al" };
+    }
+    const anderen = andereRijen.reduce((s, r) => s + operatiesUitSleutel(r.dedupe_key), 0);
     const oordeel = liveLezingToegestaan(nuMs, anderen, l.operaties);
     if (!oordeel.ok) {
       await sb.from("alerts_log").delete().eq("id", eigenId);

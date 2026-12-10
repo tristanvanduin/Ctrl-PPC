@@ -137,7 +137,6 @@ console.log("1. client-data: database = live op dezelfde maanden");
   const totLive = som([...live.historicalYears.flatMap((j) => j.monthly), ...live.currentYearMonthly]);
   const totDb = som([...db.historicalYears.flatMap((j) => j.monthly), ...db.currentYearMonthly]);
   check("dezelfde totalen over alle maanden", gelijk(totLive, totDb), `${JSON.stringify(totLive)} / ${JSON.stringify(totDb)}`);
-  check("met data: geenSyncData false", db.geenSyncData === false);
   check("de laadgrens is de eerste maand in de database", db.laadgrens === "2024-12", String(db.laadgrens));
   const metGrens = googleDataUitAntwoord("gads-123", db as unknown as Record<string, unknown>);
   check("de band ziet die grens (googleLaadgrens), niet vijf jaar terug", googleLaadgrens(metGrens) === "2024-12", String(googleLaadgrens(metGrens)));
@@ -157,7 +156,7 @@ console.log("2. Tegenvoorbeelden: wat ontbreekt, verschilt echt");
   const db2 = bouwGoogleClientData("123", zonderWeek, VANDAAG);
   check("een ontbrekende week laat de weken van dit jaar verschillen", !gelijk(live.currentYearWeekly, db2.currentYearWeekly));
   const leeg = bouwGoogleClientData("123", dbRijen({ maanden: [], weken: [], campagneMaanden: [], laatsteSync: null }), VANDAAG);
-  check("geen gesynchroniseerde data: lege reeksen en geenSyncData, geen fout", leeg.geenSyncData && leeg.historicalYears.length === 0 && leeg.currentYearMonthly.length === 0 && leeg.campaigns.length === 0);
+  check("geen gesynchroniseerde data: lege reeksen en laadgrens null, geen fout", leeg.laadgrens === null && leeg.historicalYears.length === 0 && leeg.currentYearMonthly.length === 0 && leeg.campaigns.length === 0);
 }
 
 console.log("3. De stand: tot de laatste sync, niet tot gisteren");
@@ -196,6 +195,16 @@ console.log("4. overview: database = live (zelfde periode, zelfde paarregel)");
   // Tegenvoorbeeld: zonder de vergelijkingsmaanden geen percentage (de paarregel), niet "oneindig".
   const zonderVorig = overzichtAccountUitDb("123", dbRijen({}, "2026-01-01").maanden, periode);
   check("zonder vorig jaar: geen jaar-op-jaar", zonderVorig.yoy.convChange === null, JSON.stringify(zonderVorig.yoy));
+  // Tegenvoorbeeld (review 444566d, punt 1): de database begint in 2025-10. De paarregel zag dat als de start van het
+  // account en gaf okt-nov 2026 tegen okt-nov 2025 als jaar-op-jaar over 2026. Nu: niet gemeten.
+  const vanafOktober = overzichtAccountUitDb("123", dbRijen({}, "2025-10-01").maanden, periode);
+  const paarOktNov = jaarOpJaar(googleMaandReeks("google", liveMaanden.filter(binnen("2025-10", "2026-11"))),
+    { start: periode.start, end: periode.end }, { start: periode.cmpStart, end: periode.cmpEnd });
+  check("tegenvoorbeeld: zonder grens gaf de paarregel een getal", paarOktNov.convChange !== null, JSON.stringify(paarOktNov));
+  check("database vanaf 2025-10: jaar-op-jaar over 2026 niet gemeten (null)", vanafOktober.yoy.convChange === null && vanafOktober.yoy.spendChange === null && vanafOktober.yoy.revChange === null, JSON.stringify(vanafOktober.yoy));
+  check("database vanaf 2025-10: de periode zelf ongewijzigd", vanafOktober.ytd.adSpend === db.ytd.adSpend, `${vanafOktober.ytd.adSpend} / ${db.ytd.adSpend}`);
+  const okNov = overzichtAccountUitDb("123", dbRijen({}, "2025-10-01").maanden, { start: "2026-10", end: "2026-11", cmpStart: "2025-10", cmpEnd: "2025-11" });
+  check("database vanaf 2025-10: okt-nov tegen okt-nov wel gemeten", okNov.yoy.convChange !== null, JSON.stringify(okNov.yoy));
 }
 
 console.log("5. De aanvullingen in de vorm van de live route");

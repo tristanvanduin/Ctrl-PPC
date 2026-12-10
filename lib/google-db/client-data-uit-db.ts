@@ -39,7 +39,7 @@
 //     lijst van lege groepen.
 //
 // Een klant zonder gesynchroniseerde data (net gekoppeld, de eerste sync loopt: planEersteSync in
-// lib/sync/eerste-sync.ts) krijgt dezelfde vorm met lege reeksen en `geenSyncData: true`; geen live
+// lib/sync/eerste-sync.ts) krijgt dezelfde vorm met lege reeksen en `laadgrens: null`; geen live
 // terugval die het quotum opmaakt.
 
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -50,6 +50,10 @@ import { schattingUitJaren } from "@/lib/analysis/standaard-jaardoel";
 import { syncbronDataStand, gerealiseerdTotMaand } from "@/lib/api/client-data-stand";
 import { eis, alleRijen } from "@/lib/analysis/db-veilig";
 import { today, addDays } from "@/lib/reporting-date";
+import { logger } from "@/lib/logger";
+
+/** Hoogstens zoveel rijen per tabel per klant (PostgREST geeft er per pagina 1.000). */
+const MAX_RIJEN = 20_000;
 
 // ── De rijen zoals de sync ze schrijft ──────────────────────────────────────
 
@@ -199,8 +203,6 @@ export function bouwGoogleClientData(customerId: string, rijen: GoogleDbRijen, v
     changeHistory: wijzigingenUitDb(rijen.wijzigingen),
     /** De eerste maand in de database: wat ervóór ligt is onbekend, niet leeg (googleLaadgrens). */
     laadgrens: maandMetrics.length > 0 ? maandMetrics[0].date.slice(0, 7) : null,
-    /** Nog niets gesynchroniseerd: de eerste sync loopt of moet nog. De pagina toont dan de lege stand. */
-    geenSyncData: rijen.maanden.length === 0,
   };
 }
 
@@ -398,29 +400,43 @@ async function aanvulling<T>(p: PromiseLike<{ rijen: T[] }>, naam: string, foute
 export async function leesGoogleDbRijen(sb: SupabaseClient, clientId: string, vandaag: string = today()): Promise<{ rijen: GoogleDbRijen; fouten: string[] }> {
   const fouten: string[] = [];
   const dertig = dertigDagenMaanden(vandaag);
-  const alle = <T>(tabel: string, select: string, bouw: (q: unknown) => unknown, volgorde: string) =>
-    alleRijen<T>((van, tot) => (bouw(sb.from(tabel).select(select).eq("client_id", clientId)) as { order: (k: string) => { range: (a: number, b: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }> } }).order(volgorde).range(van, tot), tabel, { max: 20_000 });
+  // Gepagineerd op een UNIEKE volgorde (review 444566d, punt 2): alleen op `month` of `week_start` kan PostgREST bij
+  // gelijke waarden tussen twee pagina's rijen dubbel geven of overslaan. Daarom altijd een tiebreaker (`id`, of bij
+  // ads_campaign_daily, dat geen id heeft, de unieke sleutel date + campaign_id). Afgekapt op `max`: in de log.
+  const alle = async <T>(tabel: string, select: string, bouw: (q: unknown) => unknown, volgorde: readonly string[]) => {
+    type Q = { order: (k: string) => Q; range: (a: number, b: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }> };
+    const uit = await alleRijen<T>((van, tot) => {
+      let q = bouw(sb.from(tabel).select(select).eq("client_id", clientId)) as Q;
+      for (const k of volgorde) q = q.order(k);
+      return q.range(van, tot);
+    }, tabel, { max: MAX_RIJEN });
+    if (uit.afgekapt) {
+      fouten.push(`${tabel}: afgekapt op ${MAX_RIJEN} rijen`);
+      logger.warn(`[google-db] ${tabel} (${clientId}) afgekapt op ${MAX_RIJEN} rijen; de som is niet compleet`);
+    }
+    return uit;
+  };
   const zelf = (q: unknown) => q;
 
   const [maanden, weken, campagneMaanden, sync] = await Promise.all([
-    alle<DbMaandRij>("ads_account_monthly", "month, impressions, clicks, cost, conversions, conversions_value, ctr, avg_cpc, cost_per_conversion, conversion_rate", zelf, "month"),
-    alle<DbWeekRij>("ads_account_weekly", "week_start, impressions, clicks, cost, conversions, conversions_value, ctr, avg_cpc, cost_per_conversion, conversion_rate", zelf, "week_start"),
-    alle<DbCampagneMaandRij>("ads_campaign_monthly", "campaign_id, campaign_name, campaign_status, campaign_type, month, impressions, clicks, cost, conversions, conversions_value, ctr, avg_cpc, cost_per_conversion, conversion_rate", zelf, "month"),
+    alle<DbMaandRij>("ads_account_monthly", "month, impressions, clicks, cost, conversions, conversions_value, ctr, avg_cpc, cost_per_conversion, conversion_rate", zelf, ["month", "id"]),
+    alle<DbWeekRij>("ads_account_weekly", "week_start, impressions, clicks, cost, conversions, conversions_value, ctr, avg_cpc, cost_per_conversion, conversion_rate", zelf, ["week_start", "id"]),
+    alle<DbCampagneMaandRij>("ads_campaign_monthly", "campaign_id, campaign_name, campaign_status, campaign_type, month, impressions, clicks, cost, conversions, conversions_value, ctr, avg_cpc, cost_per_conversion, conversion_rate", zelf, ["month", "id"]),
     sb.from("client_sync_status").select("last_successful_sync_at").eq("client_id", clientId).limit(1),
   ]);
   const syncRows = eis(sync, "client_sync_status") as { last_successful_sync_at?: unknown }[];
 
   const gte = (kolom: string, waarde: string) => (q: unknown) => (q as { gte: (k: string, v: string) => unknown }).gte(kolom, waarde);
   const [vertoningsaandeel, conversieacties, campagneMeta, campagneDagen30, advertentiegroepen, assetgroepen, producten, verspildeTermen, wijzigingen] = await Promise.all([
-    aanvulling(alle<DbVertoningsaandeelRij>("ads_campaign_impression_share", "campaign_id, campaign_name, campaign_type, month, impressions, cost, conversions, search_impression_share, search_budget_lost_is, search_rank_lost_is, daily_budget, budget_utilization", gte("month", `${addDays(vandaag, -92).slice(0, 7)}-01`), "month"), "ads_campaign_impression_share", fouten),
-    aanvulling(alle<DbConversieactieRij>("ads_conversion_actions", "conversion_action_id, name, category, status, type, primary_for_goal", zelf, "conversion_action_id"), "ads_conversion_actions", fouten),
-    aanvulling(alle<DbCampagneMetaRij>("ads_campaign_metadata", "campaign_id, campaign_name, campaign_type, bidding_strategy, serving_status", zelf, "campaign_id"), "ads_campaign_metadata", fouten),
-    aanvulling(alle<DbCampagneDagRij>("ads_campaign_daily", "campaign_id, campaign_name, campaign_type, date, impressions, cost, conversions", gte("date", addDays(vandaag, -30)), "date"), "ads_campaign_daily", fouten),
-    aanvulling(alle<DbAdvertentiegroepRij>("ads_adgroup_monthly", "campaign_name, ad_group_id, ad_group_name, month, impressions, clicks, cost, conversions, conversions_value", gte("month", dertig), "month"), "ads_adgroup_monthly", fouten),
-    aanvulling(alle<DbAssetgroepRij>("ads_asset_group_performance_monthly", "campaign_id, asset_group_id, month, asset_group_status", gte("month", dertig), "month"), "ads_asset_group_performance_monthly", fouten),
-    aanvulling(alle<DbProductRij>("ads_product_performance_monthly", "campaign_name, campaign_type, product_title, product_id, month, impressions, clicks, cost, conversions, conversions_value", gte("month", dertig), "month"), "ads_product_performance_monthly", fouten),
-    aanvulling(alle<DbVerspildeTermRij>("ads_search_terms_wasteful", "search_term, campaign_name, ad_group_name, week_start, impressions, clicks, cost, term_status", gte("week_start", dertig), "week_start"), "ads_search_terms_wasteful", fouten),
-    aanvulling(alle<DbWijzigingRij>("ads_change_history", "change_datetime, resource_type, change_resource_name, campaign_name, change_type, old_value, new_value, user_email, changed_fields, client_type", gte("change_datetime", `${addDays(vandaag, -14)}T00:00:00Z`), "change_datetime"), "ads_change_history", fouten),
+    aanvulling(alle<DbVertoningsaandeelRij>("ads_campaign_impression_share", "campaign_id, campaign_name, campaign_type, month, impressions, cost, conversions, search_impression_share, search_budget_lost_is, search_rank_lost_is, daily_budget, budget_utilization", gte("month", `${addDays(vandaag, -92).slice(0, 7)}-01`), ["month", "id"]), "ads_campaign_impression_share", fouten),
+    aanvulling(alle<DbConversieactieRij>("ads_conversion_actions", "conversion_action_id, name, category, status, type, primary_for_goal", zelf, ["conversion_action_id"]), "ads_conversion_actions", fouten),
+    aanvulling(alle<DbCampagneMetaRij>("ads_campaign_metadata", "campaign_id, campaign_name, campaign_type, bidding_strategy, serving_status", zelf, ["campaign_id", "id"]), "ads_campaign_metadata", fouten),
+    aanvulling(alle<DbCampagneDagRij>("ads_campaign_daily", "campaign_id, campaign_name, campaign_type, date, impressions, cost, conversions", gte("date", addDays(vandaag, -30)), ["date", "campaign_id"]), "ads_campaign_daily", fouten),
+    aanvulling(alle<DbAdvertentiegroepRij>("ads_adgroup_monthly", "campaign_name, ad_group_id, ad_group_name, month, impressions, clicks, cost, conversions, conversions_value", gte("month", dertig), ["month", "id"]), "ads_adgroup_monthly", fouten),
+    aanvulling(alle<DbAssetgroepRij>("ads_asset_group_performance_monthly", "campaign_id, asset_group_id, month, asset_group_status", gte("month", dertig), ["month", "id"]), "ads_asset_group_performance_monthly", fouten),
+    aanvulling(alle<DbProductRij>("ads_product_performance_monthly", "campaign_name, campaign_type, product_title, product_id, month, impressions, clicks, cost, conversions, conversions_value", gte("month", dertig), ["month", "id"]), "ads_product_performance_monthly", fouten),
+    aanvulling(alle<DbVerspildeTermRij>("ads_search_terms_wasteful", "search_term, campaign_name, ad_group_name, week_start, impressions, clicks, cost, term_status", gte("week_start", dertig), ["week_start", "id"]), "ads_search_terms_wasteful", fouten),
+    aanvulling(alle<DbWijzigingRij>("ads_change_history", "change_datetime, resource_type, change_resource_name, campaign_name, change_type, old_value, new_value, user_email, changed_fields, client_type", gte("change_datetime", `${addDays(vandaag, -14)}T00:00:00Z`), ["change_datetime", "id"]), "ads_change_history", fouten),
   ]);
 
   // Zonder ads_campaign_daily (nog niet bij elke klant) de kosten van 30 dagen uit de maandrijen van dezelfde maanden.
