@@ -116,6 +116,11 @@ dan 80 px verschillen; een raster dat bewust ongelijk mag zijn, draagt `data-rij
 grafiekrij (`GRAFIEKRIJEN`) hoger dan 50% van het scherm. Zelfde server als
 hierboven; `ALLEEN="kanaal google"` voor een deel, `--zelftest` voor alleen de zelftest. Draai hem na
 opmaakwerk aan kaarten en rasters, naast de kaartoverloop.
+Elk scherm heeft een eigen tabblad en een eigen limiet (`PAGINA_TIJD_MS`, 90 s), de ronde een totaallimiet
+(`TOTAAL_TIJD_MS`, 90 min): wat niet op tijd klaar is, staat er als "NIET GEMETEN (time-out)" en dan eindigt
+hij op 3, niet op 0. Een volledige ronde duurt lang (vijf viewports maal ~40 schermen van 10-20 s); een
+korte `timeout` eromheen leest als een hang. De zelftest legt ook een pagina neer die vastloopt en eist de
+time-out (een volledige ronde bleef op 10 december eeuwig wachten op een meting).
 
 Waarom: op het Overzicht van een klant met alleen Google Ads stond een rij van drie kaarten waarvan de
 ringenkaart (twee ringen van 180 px onder elkaar) zo hoog was als een laptopscherm, en de lijn en de staven
