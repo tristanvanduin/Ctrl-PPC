@@ -74,9 +74,6 @@ export const DREMPELS = {
   verliesCpaFactor: 1.5,
   verliesRoasFactor: 0.5,
 
-  // P-01 voorwaarde 2, PMax als aanvulling (C15). Google noemt PMax niet in 6268637 (15 conversies voor
-  // Doel-CPA); 15 in de laatste afgesloten maand is de praktijkgrens uit de expertregels.
-  pmaxMinConversies: 15,
   // P-01 voorwaarde 4: "Run your campaigns for at least 6 weeks" (13776350): geen eigen wijzigingen in
   // de geladen geschiedenis (30 dagen plus de lopende maand) en niet in de piek.
 
@@ -207,10 +204,10 @@ export const DREMPELS = {
   // C6b te weinig conversiedata voor slim bieden (gouden standaard P3; antwoord van de specialist van
   // 9 december, BINDEND: "voor slim bieden heb je eigenlijk minimaal 30 conversies per campagne per maand
   // nodig; heeft een groot deel van de campagnes sinds juli samen minder dan 30, dan zit je daar ver onder").
-  // Expertregel A-06 noemt dezelfde orde (Google 6268637 noemt 15 voor Doel-CPA als ondergrens; de
-  // specialist legt de lat op 30, en die volgen we). Het geldt ook bij handmatige CPC: juist daar is de
-  // vraag of de overstap haalbaar is.
-  /** De lat voor slim bieden: gemiddeld zoveel conversies per campagne per maand over het structuurvenster. */
+  // Expertregel A-06 noemt dezelfde orde; de specialist legt de lat op 30 ("veilig", 8c), en die volgen we. Het
+  // geldt ook bij handmatige CPC: juist daar is de vraag of de overstap haalbaar is. (Hier stond eerder 6268637 als
+  // Doel-CPA-pagina; dat is de Doel-ROAS-pagina. Doel-CPA: https://support.google.com/google-ads/answer/6268632.)
+  /** De lat voor slim bieden: gemiddeld zoveel conversies per campagne per maand over het structuurvenster (8c: veilig). */
   slimBiedenMinConversiesPerMaand: 30,
   /**
    * Een "groot deel" (%) van de campagnes met kosten onder die lat: dan heeft het account te weinig data voor
@@ -238,4 +235,71 @@ export const DREMPELS = {
    * dan het standaard conversievenster van Google Ads, 30 dagen).
    */
   conversieactieStilDagen: 30,
+
+  // ── De lat voor bieden (beslisbomen pakket 1, 10 december 2026). Herkomst per drempel in HERKOMST hieronder. ──
+  /** Onder zoveel conversies per campagne per maand is slim bieden MET een doel niet haalbaar; 15 tot 30 is de grijze zone. */
+  latDoelOnder: 15,
+  /** Max. conversies ZONDER doel mag onder de campagnelat als het hele account op dezelfde acties zoveel per maand haalt. */
+  accountMaxZonderDoelMin: 30,
+  /** Een portfolio telt als één lat als de hoogste CPA hooguit zoveel keer de laagste is. */
+  portfolioMaxCpaFactor: 2,
+  /** Google beveelt voor Performance Max een dagbudget van minstens zoveel keer de CPA aan (alleen een aanbeveling). */
+  pmaxDagbudgetMinCpaFactor: 3,
+  /** Google beveelt voor Demand Gen minstens zoveel conversies aan ... */
+  demandGenMinConversies: 50,
+  /** ... in zoveel dagen ... */
+  demandGenVensterDagen: 35,
+  /** ... en een dagbudget van minstens zoveel keer het doel. */
+  demandGenDagbudgetDoelFactor: 10,
+
+  // ── Meting: twee lichten (pakket 1) ──
+  /** Een ROAS mag bij een kapotte waardemeting alleen als richting, over minstens zoveel maanden. */
+  roasRichtingMinMaanden: 3,
+  /** Een nieuwe leidende conversieactie staat eerst zoveel dagen secundair naast de oude, dan pas primair. */
+  meetfixNaastElkaarDagen: 14,
+  /** Telalarm: rood als de conversies van een maand hooguit dit deel van het normale niveau zijn ... */
+  telAlarmMaxDeel: 1 / 3,
+  /** ... en de kans dat het toeval is kleiner dan dit (Poisson, P(X <= gemeten | normaal)). */
+  telAlarmMaxKans: 0.05,
+  /** Het normale niveau: de mediaan van zoveel maanden vóór de getoetste maand. */
+  telAlarmBasisMaanden: 6,
+  /** Kosten en klikken blijven binnen deze afwijking (fractie) van hun mediaan: anders verklaart het verkeer de daling. */
+  telAlarmStabielBand: 0.25,
+  /** De spreiding van de waarde per conversie (licht W) telt alleen maanden met minstens zoveel conversies. */
+  waardereeksMinConversies: 15,
+  /** Onbenut budget: hooguit zoveel procent van het dagbudget besteed ... */
+  onbenutBudgetMaxBenutting: 50,
+  /** ... over minstens zoveel dagen met hetzelfde budget. */
+  onbenutBudgetMinDagen: 14,
+  /** Een advertentietest wijst pas een winnaar aan bij minstens zoveel procent verschil in CTR (en buiten toeval). */
+  ctrMinVerschil: 20,
 } as const;
+
+/**
+ * De herkomst van een drempel, in een van vier vormen (beslisbomen, 10 december 2026): "eigenaar, vraag N (10 dec
+ * 2026)", "specialist 8, 8b, 8c of 8d", een Google-pagina met URL, of "eigen afleiding: <rekenregel>". Pakket 1 vult
+ * hem voor elke drempel die het toevoegt of aanraakt; pakket 3 maakt er een volledige Record van.
+ */
+export const HERKOMST: Partial<Record<keyof typeof DREMPELS, string>> = {
+  latDoelOnder: "specialist 8c (< 15 conversies per campagne per maand: slim bieden met een doel niet haalbaar; 15-30 grijze zone)",
+  slimBiedenMinConversiesPerMaand: "specialist 8c en 8 punt 2 (30 is veilig en de standaardlat)",
+  accountMaxZonderDoelMin: "eigenaar, verduidelijking 3 (10 dec 2026) en vraag 4: hele account, dezelfde acties",
+  portfolioMaxCpaFactor: "eigenaar, vraag 13 (10 dec 2026), keuze C",
+  pmaxDagbudgetMinCpaFactor: "https://support.google.com/google-ads/answer/15865234 (aanbeveling van Google; eigenaar, vraag 19 (10 dec 2026): geen fout, alleen een bijzaak)",
+  demandGenMinConversies: "https://support.google.com/google-ads/answer/16797388 (aanbeveling van Google; eigenaar, vraag 19 (10 dec 2026))",
+  demandGenVensterDagen: "https://support.google.com/google-ads/answer/16797388 (aanbeveling van Google; eigenaar, vraag 19 (10 dec 2026))",
+  demandGenDagbudgetDoelFactor: "https://support.google.com/google-ads/answer/16797388 (aanbeveling van Google; eigenaar, vraag 19 (10 dec 2026))",
+  roasRichtingMinMaanden: "eigenaar, vraag 1 (10 dec 2026): ROAS alleen als richting over minstens 3 maanden",
+  meetfixNaastElkaarDagen: "eigenaar, vraag 7 (10 dec 2026), keuze C: twee weken secundair naast de oude actie",
+  telAlarmMaxDeel: "eigenaar, verduidelijking 9 (10 dec 2026): conversies <= 1/3 van normaal (minstens 67% lager)",
+  telAlarmMaxKans: "eigenaar, verduidelijking 9 (10 dec 2026): Poisson P(X <= gemeten | lambda = normaal) < 0,05",
+  telAlarmBasisMaanden: "eigenaar, verduidelijking 9 (10 dec 2026): normaal = mediaan van de 6 maanden ervoor",
+  telAlarmStabielBand: "eigenaar, verduidelijking 9 (10 dec 2026): kosten en klikken binnen +-25%",
+  waardereeksMinConversies: "eigen afleiding: simulatie vals alarm van de spreidingsregel (beslisboom meting, hoofdstuk 5: 0,2 tot 8,6% bij 15 conversies per maand); uitvoering van eigenaar, vraag 9 (10 dec 2026), te bevestigen",
+  onbenutBudgetMaxBenutting: "eigenaar, vraag 15 (10 dec 2026): onbenut budget is < 50% besteed",
+  onbenutBudgetMinDagen: "eigenaar, vraag 15 (10 dec 2026): over minstens 14 dagen met hetzelfde budget; ook de definitie voor vraag 8",
+  ctrMinVerschil: "eigenaar, vraag 20 (10 dec 2026), keuze B: minstens 20% verschil in CTR",
+  budgetWijzigingMin: "specialist 8d (hoogstens ~20% per stap) en eigenaar, vraag 12 (10 dec 2026)",
+  structuurVensterMaanden: "specialist 8 punt 2 (\"sinds 1 juli\": vijf volle maanden)",
+  lensMinMaanden: "eigenaar, vraag 1 (10 dec 2026): ROAS over minstens 3 maanden",
+};

@@ -910,7 +910,8 @@ export const PMAX_OBJECT = "Performance Max (nieuw, naast Shopping)";
  * rode meting). Geen "het account mist PMax": het ontbreken van een type is geen gebrek (P-01, "Niet").
  *
  * De voorwaarden: 1 een betrouwbare waardemeting (A-01 groen, geen leads in de kolom Conversies), 2 genoeg
- * conversies (DREMPELS.pmaxMinConversies), 3 een feed die werkt (Shopping draait zonder rode
+ * conversies (het hele account minstens DREMPELS.accountMaxZonderDoelMin per maand: eigenaar, vraag 4 en 19 (10 dec 2026);
+ * een nieuwe PMax start zonder doel, en "PMax hoeft geen 50"), 3 een feed die werkt (Shopping draait zonder rode
  * aanboddiagnose; de feed zelf blijft een vraag), 4 rust (geen eigen wijzigingen in de geladen
  * geschiedenis, niet in de piek). Voorwaarde 5 en 6 (merkverkeer, als experiment) staan in de ingreep.
  *
@@ -923,7 +924,7 @@ export function diagnosePmax(blad: FeitenBlad, type: AccounttypeUitslag | null, 
   const shoppingAandeel = typeAandelen(blad).find((f) => f.naam.toUpperCase() === "SHOPPING") ?? null;
   const open: Array<{ kort: string; lang: string }> = [];
   if (opts.metingRood || type.leads) open.push({ kort: "de meting groen is", lang: "de waardemeting is niet betrouwbaar (A-01)" });
-  if (!conv || conv.waarde < DREMPELS.pmaxMinConversies) open.push({ kort: "er genoeg conversies zijn", lang: `minder dan ${DREMPELS.pmaxMinConversies} conversies in de focusmaand` });
+  if (!conv || conv.waarde < DREMPELS.accountMaxZonderDoelMin) open.push({ kort: "er genoeg conversies zijn", lang: `het account haalde minder dan ${DREMPELS.accountMaxZonderDoelMin} conversies in de focusmaand` });
   if (!type.shopping || opts.aanbodRood) open.push({ kort: "de feed nagelopen is", lang: type.shopping ? "het Shopping-aanbod kromp (S-02)" : "geen Shopping-campagne om de feed aan te zien" });
   if (opts.wijzigingenRecent || opts.piek) open.push({ kort: "het account rustig is", lang: opts.piek ? "de focusmaand is een piek" : "er zijn recente eigen wijzigingen" });
   const wanneer = open.length > 0 ? `zodra ${opsomming(open.map((o) => o.kort))} (P-01)` : opts.wanneer;
