@@ -40,6 +40,19 @@
 // Bewust NIET in scripts/gates.sh, om dezelfde reden als check-kaartoverloop: een server en een
 // browser nodig.
 //
+// ── TIME-OUTS (10 december 2026) ────────────────────────────────────────────
+//
+// Een volledige ronde bleef hangen direct na "gewoon oud overzicht" en rondde nooit af. Alle schermen
+// van een viewport gingen door ÉÉN tabblad, en alleen goto en de klikken hadden een eigen limiet: de
+// meting zelf (page.evaluate) heeft er geen. Blijft de pagina hangen (een renderlus, een tabblad dat na
+// veertig navigaties niet meer antwoordt), dan wacht evaluate eeuwig, en de rest van de ronde ook.
+// Nu krijgt elk scherm een eigen tabblad en een eigen limiet (PAGINA_TIJD_MS, standaard 90 s, voor
+// laden, klikken en meten samen). Verloopt die, dan staat er "NIET GEMETEN (time-out ...)", wordt het
+// tabblad weggegooid en gaat de ronde door. Daarnaast een limiet op de hele ronde (TOTAAL_TIJD_MS,
+// standaard 90 min): daarna staat elk resterend scherm op NIET GEMETEN, en hangt zelfs het opruimen,
+// dan stopt een harde wekker het proces. Iets niet gemeten en verder geen fout: exit 3, zoals de
+// cijfercontrole (niet gedraaid is niet groen). Een fout blijft exit 1.
+//
 // ── DE ZELFTEST ─────────────────────────────────────────────────────────────
 //
 // Aan het eind zet het script de oude toestanden ECHT terug in de browser, op het tabblad Google Ads,
@@ -54,6 +67,8 @@
 //   3. Een nep-tabel van 1000 px met een vrijgestelde titel ("Per maand") moet OK zijn; even hoge
 //      kaarten zonder vrijstelling, en met een titel die de vrijstelling alleen BEVAT ("Per maand
 //      extra"), moeten FOUT zijn.
+//   4. Een nep-pagina die na het laden in een eindeloze lus gaat (de hang van 10 december): de meting
+//      moet binnen de limiet stoppen met "time-out", niet blijven wachten.
 //
 // playwright-core wordt met een gewone ESM-import geladen: het script draait dus alleen vanuit de
 // repo (node_modules), en NODE_PATH helpt niet (ESM kijkt daar niet). Net als de andere browserscripts.
@@ -67,6 +82,11 @@ const CHROOM = process.env.CHROMIUM ?? "/opt/pw-browsers/chromium";
 const WACHT = Number(process.env.WACHT_MS ?? 7000);
 const ALLEEN = process.env.ALLEEN ?? "";
 const ZELFTEST_ALLEEN = process.argv.includes("--zelftest");
+/** Per scherm: laden, klikken en meten samen. */
+const PAGINA_TIJD = Number(process.env.PAGINA_TIJD_MS ?? 90_000);
+/** De hele ronde, zelftest inbegrepen. */
+const TOTAAL_TIJD = Number(process.env.TOTAAL_TIJD_MS ?? 90 * 60_000);
+const START = Date.now();
 
 const LOZE_MAX = 120;
 const HOOG_MAX = 0.85;
@@ -245,6 +265,36 @@ async function ga(p, url, klikken) {
   }
 }
 
+/** Een belofte met een limiet: na `ms` wint een Error met `TIME_OUT` als naam. */
+function metLimiet(belofte, ms, wat) {
+  let wekker;
+  const limiet = new Promise((_, nee) => {
+    wekker = setTimeout(() => nee(Object.assign(new Error(`${wat}: time-out na ${Math.round(ms / 1000)} s`), { name: "TIME_OUT" })), ms);
+  });
+  return Promise.race([belofte, limiet]).finally(() => clearTimeout(wekker));
+}
+
+/** Een tabblad dicht, ook als het niet meer antwoordt (dan laten we het gewoon los). */
+async function sluitStil(p) {
+  await metLimiet(p.close({ runBeforeUnload: false }), 5000, "sluiten").catch(() => {});
+}
+
+/**
+ * Eén scherm: een eigen tabblad, laden, klikken en meten binnen `ms`. Geeft { kaarten, rijen } of
+ * { timeout: tekst }. Een andere fout gaat gewoon door (die hoort de ronde te laten falen).
+ */
+async function meetScherm(context, url, klikken, ms = PAGINA_TIJD) {
+  const p = await context.newPage();
+  try {
+    return await metLimiet((async () => { await ga(p, url, klikken); return meet(p); })(), ms, "laden en meten");
+  } catch (e) {
+    if (e?.name === "TIME_OUT") return { timeout: e.message };
+    throw e;
+  } finally {
+    await sluitStil(p);
+  }
+}
+
 /** Het raster van de rij met "CPA per maand" (Google, vertrouwde weergave). */
 const VIND_RIJ = () => {
   const cpa = [...document.querySelectorAll("h3")].find((h) => /^CPA per maand$/i.test((h.textContent || "").trim()));
@@ -374,21 +424,59 @@ async function zelftest(browser) {
     else console.log("  OK    3. nep-tabel \"Per maand\" (1000 px) goedgekeurd; zonder vrijstelling en \"Per maand extra\" afgekeurd.");
   }
 
+  // 4. Een pagina die blijft hangen: de meting moet binnen de limiet stoppen, niet eeuwig wachten.
+  {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+    const NEP = "http://kaarthoogte-nep.test";
+    await ctx.route(`${NEP}/**`, (r) => r.fulfill({
+      contentType: "text/html",
+      body: "<!doctype html><html><body><div class='bg-card rounded-xl border' style='height:200px;width:400px'><h3>Hangt</h3></div>"
+        + "<script>setTimeout(() => { for (;;) {} }, 50)</script></body></html>",
+    }));
+    const t0 = Date.now();
+    const uit = await metLimiet(meetScherm(ctx, `${NEP}/hangt`, [], WACHT + 5000).catch((e) => ({ fout: e.message })), 30_000, "zelftest 4")
+      .catch((e) => ({ fout: e.message }));
+    await metLimiet(ctx.close(), 5000, "sluiten").catch(() => {});
+    const duur = Math.round((Date.now() - t0) / 1000);
+    if (!uit.timeout) fouten.push(`4: een hangende pagina gaf geen time-out (${uit.fout ?? "wel gemeten"})`);
+    else console.log(`  OK    4. hangende pagina: na ${duur} s gestopt met "${uit.timeout}".`);
+  }
+
   for (const f of fouten) console.log(`  FOUT  ${f}`);
   if (fouten.length) console.log("        Dan meet hij iets anders dan hij beweert en is 'OK' hierboven leeg.");
   return fouten.length === 0;
 }
 
 async function main() {
+  // De harde wekker: hangt zelfs het opruimen na de totale limiet, dan stopt het proces toch (exit 3).
+  const nood = setTimeout(() => {
+    console.log(`\n  NIET GEMETEN: de ronde liep langer dan ${Math.round(TOTAAL_TIJD / 60_000)} min plus 2 min opruimtijd en is gestopt.`);
+    process.exit(3);
+  }, TOTAAL_TIJD + 120_000);
+  nood.unref();
   const browser = await chromium.launch({ executablePath: CHROOM });
   let fouten = 0;
+  const nietGemeten = [];
   if (!ZELFTEST_ALLEEN) {
     for (const [w, h] of VIEWPORTS) {
       console.log(`\n${w}x${h}`);
-      const p = await browser.newPage({ viewport: { width: w, height: h } });
+      // Eén context per viewport, een eigen tabblad per scherm (meetScherm): een tabblad dat vastloopt,
+      // neemt de volgende schermen niet mee.
+      const ctx = await browser.newContext({ viewport: { width: w, height: h } });
       for (const [naam, url, klikken] of schermen()) {
-        await ga(p, url, klikken);
-        const { kaarten, rijen } = await meet(p);
+        const over = TOTAAL_TIJD - (Date.now() - START);
+        if (over <= 0) {
+          nietGemeten.push(`${w}x${h} ${naam}`);
+          console.log(`  NIET GEMETEN (totale time-out)  ${naam}`);
+          continue;
+        }
+        const uit = await meetScherm(ctx, url, klikken, Math.min(PAGINA_TIJD, over));
+        if (uit.timeout) {
+          nietGemeten.push(`${w}x${h} ${naam}`);
+          console.log(`  NIET GEMETEN (time-out)  ${naam.padEnd(30)} ${uit.timeout}`);
+          continue;
+        }
+        const { kaarten, rijen } = uit;
         const slecht = oordeel(kaarten, h);
         const slechteRijen = rijOordeel(rijen, h);
         fouten += slecht.length + slechteRijen.length;
@@ -399,17 +487,25 @@ async function main() {
         for (const r of slechteRijen) console.log(`          rij in "${r.sectie}" (${r.titels.join(" | ")}): ${r.reden}`);
         if (process.env.ALLES) for (const k of kaarten) console.log(`          . "${k.titel}" ${k.hoogte}/${k.eigen}px`);
       }
-      await p.close();
+      await metLimiet(ctx.close(), 10_000, "context sluiten").catch(() => {});
     }
   }
-  const zt = await zelftest(browser);
-  await browser.close();
+  // De zelftest heeft dezelfde totale limiet; loopt hij erover, dan is hij niet geslaagd.
+  const zt = await metLimiet(zelftest(browser), Math.max(60_000, TOTAAL_TIJD - (Date.now() - START) + 60_000), "zelftest")
+    .catch((e) => { console.log(`  FOUT  zelftest: ${e.message}`); return false; });
+  await metLimiet(browser.close(), 10_000, "browser sluiten").catch(() => {});
   if (!zt) process.exit(1);
   if (fouten > 0) {
     console.log(`\n  ${fouten} fout(en): meer dan ${LOZE_MAX}px loze ruimte, een kaart boven ${HOOG_MAX * 100}% of een grafiekrij boven ${RIJ_MAX * 100}% van het scherm, of buren die meer dan ${RAFEL_MAX}px verschillen.`);
+    if (nietGemeten.length) console.log(`  Daarnaast ${nietGemeten.length} scherm(en) NIET GEMETEN: ${nietGemeten.join(", ")}.`);
     process.exit(1);
   }
+  if (nietGemeten.length) {
+    console.log(`\n  NIET GEMETEN: ${nietGemeten.length} scherm(en) (${nietGemeten.join(", ")}). De rest zonder fout, maar dit is niet groen.`);
+    process.exit(3);
+  }
   console.log(ZELFTEST_ALLEEN ? "\n  Zelftest geslaagd." : `\n  Geen kaart rekt meer dan ${LOZE_MAX} px mee of vult het scherm, geen rafelige rij, geen grafiekrij boven ${RIJ_MAX * 100}%.`);
+  process.exit(0);
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });

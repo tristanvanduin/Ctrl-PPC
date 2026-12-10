@@ -8,12 +8,14 @@
 
 import { cookies } from "next/headers";
 import { createServerClient } from "@supabase/ssr";
+import type { User } from "@supabase/supabase-js";
 import {
   can, canAccessClient, capabilitiesOf,
   type Capability, type ClientScope, type Role,
 } from "./roles";
 import { bepaalScope } from "./scope";
 import { authAfgedwongen } from "./afdwingen";
+import { aiWeigering } from "@/lib/tenancy/ai-vrijgave";
 
 export interface AuthUser {
   id: string;
@@ -31,6 +33,36 @@ export interface AuthUser {
 // sessie of zonder Supabase-configuratie. Beide reads werken onder RLS via de
 // eigen-rij-policies uit migratie 001 en 032.
 export async function getAuthUser(): Promise<AuthUser | null> {
+  const sessie = await sessieUitCookies();
+  if (!sessie) return null;
+  const { supabase, user } = sessie;
+
+  // De scope is BUREAU-GEBONDEN, en de afleiding staat in lib/auth/scope.ts — één plek, gedeeld
+  // met middleware.ts. Die twee liepen uit elkaar: hier was de bureaugrens wél doorgevoerd en in
+  // de middleware niet, waardoor de poortwachter ruimer stond dan de routes erachter.
+  const { role, scope, agencyIds, isPlatform } = await bepaalScope(supabase as never, user.id);
+
+  return {
+    id: user.id,
+    email: user.email ?? null,
+    role,
+    scope,
+    capabilities: capabilitiesOf(role),
+    agencyIds,
+    isPlatform,
+  };
+}
+
+/**
+ * De ingelogde Supabase-gebruiker zoals Auth hem geeft (met email_confirmed_at en user_metadata), zonder
+ * rol of scope. Voor de ene route die een gebruiker ZONDER rol mag aanroepen: het inrichten van een eigen
+ * bureau na zelf aanmelden (app/api/aanmelden/bureau). Null zonder sessie of configuratie.
+ */
+export async function getSessieGebruiker(): Promise<User | null> {
+  return (await sessieUitCookies())?.user ?? null;
+}
+
+async function sessieUitCookies(): Promise<{ supabase: ReturnType<typeof createServerClient>; user: User } | null> {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
   if (!supabaseUrl || !supabaseAnonKey) return null;
@@ -50,22 +82,7 @@ export async function getAuthUser(): Promise<AuthUser | null> {
   const {
     data: { user },
   } = await supabase.auth.getUser();
-  if (!user) return null;
-
-  // De scope is BUREAU-GEBONDEN, en de afleiding staat in lib/auth/scope.ts — één plek, gedeeld
-  // met middleware.ts. Die twee liepen uit elkaar: hier was de bureaugrens wél doorgevoerd en in
-  // de middleware niet, waardoor de poortwachter ruimer stond dan de routes erachter.
-  const { role, scope, agencyIds, isPlatform } = await bepaalScope(supabase as never, user.id);
-
-  return {
-    id: user.id,
-    email: user.email ?? null,
-    role,
-    scope,
-    capabilities: capabilitiesOf(role),
-    agencyIds,
-    isPlatform,
-  };
+  return user ? { supabase, user } : null;
 }
 
 // Geeft de gebruiker terug, of een 401-Response die de route direct kan returnen.
@@ -81,6 +98,11 @@ export async function requireCapability(capability: Capability): Promise<AuthUse
   if (!user) return Response.json({ error: "Niet ingelogd" }, { status: 401 });
   if (!can(user.role, capability)) {
     return Response.json({ error: "Onvoldoende rechten" }, { status: 403 });
+  }
+  // AI-analyses zijn dicht voor een zelf aangemeld bureau tot het platform het vrijgeeft (lib/tenancy/ai-vrijgave.ts).
+  if (capability === "analysis:run") {
+    const dicht = await aiWeigering(user);
+    if (dicht) return dicht;
   }
   return user;
 }

@@ -175,9 +175,11 @@ export function SyncStatusBadge({ clientId, onSyncComplete, kanalen = null, eerl
     }
   }, [clientId]);
 
+  // Alleen voor een platformbeheerder (besluit eigenaar 10 december 2026, components/dashboard/status-rij.tsx):
+  // ook de lezingen niet, en zonder bevestigde rol niets (lib/sync/sync-recht.ts weigert de knop toch).
   useEffect(() => {
-    loadStatus();
-  }, [loadStatus]);
+    if (isPlatform) loadStatus();
+  }, [loadStatus, isPlatform]);
 
   async function triggerSync() {
     setSyncing(true);
@@ -257,9 +259,10 @@ export function SyncStatusBadge({ clientId, onSyncComplete, kanalen = null, eerl
     ...(keuze.icoonCheck ? { icon: <CheckCircle2 className="w-3.5 h-3.5" /> } : {}),
   };
 
+  if (!isPlatform) return null;
   return (
-    <div className="flex flex-wrap items-center gap-2">
-      <div data-venster="stand" className={`flex items-center gap-1.5 text-xs ${config.color} ${config.bg} border ${config.border} rounded-lg px-3 py-1.5`}>
+    <div data-syncbadge className="flex flex-wrap items-center gap-1.5">
+      <div data-venster="stand" className={`flex items-center gap-1.5 text-micro ${config.color} ${config.bg} border ${config.border} rounded-md px-2 py-0.5`}>
         {config.icon}
         <span className="font-medium">{config.label}</span>
         {status.hoursSinceSync != null && (
@@ -287,7 +290,7 @@ export function SyncStatusBadge({ clientId, onSyncComplete, kanalen = null, eerl
       <button
         onClick={triggerSync}
         disabled={syncing}
-        className={`flex items-center gap-1.5 text-xs rounded-lg px-3 py-1.5 border transition-all ${
+        className={`flex items-center gap-1.5 text-micro rounded-md px-2 py-0.5 border transition-all ${
           syncing
             ? "bg-brand-blue/5 border-brand-blue/20 text-brand-blue-ink cursor-wait"
             : syncResult === "success"

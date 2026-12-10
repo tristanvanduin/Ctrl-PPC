@@ -154,7 +154,8 @@ console.log("De schakelaar in het klantdashboard: uit is de vertrouwde boom, aan
   // (band-uit-zaad.tsx; het gedrag zelf staat in lib/overzicht/__band_uit_zaad_test.ts). De taal
   // (lib/indeling/kanaaltaal.ts) gaat naar beide: anders stond er tijdens het laden "Omzet € 0" en
   // daarna "Leads". Voor een klant met omzet is hij "omzet", en dan is de band wat hij was.
-  check("UIT: de band krijgt geen andere vorm mee", /<PeriodSummary data=\{bandKlaar \? periodSummary\.data : null\} bronnen=\{periodSummary\.bronnen\} laden=\{!bandKlaar\} taal=\{indeling\.taal\}\s+zolangLaden=\{bandZaad && <BandUitZaad zaad=\{bandZaad\} taal=\{indeling\.taal\} \/>\} \/>/.test(oud));
+  // conversielag (10 december 2026): alleen de i met de conversielag naast het periodelabel, geen andere vorm.
+  check("UIT: de band krijgt geen andere vorm mee", /<PeriodSummary data=\{bandKlaar \? periodSummary\.data : null\} bronnen=\{periodSummary\.bronnen\} laden=\{!bandKlaar\} taal=\{indeling\.taal\} conversielag=\{lagDays\}\s+zolangLaden=\{bandZaad && <BandUitZaad zaad=\{bandZaad\} taal=\{indeling\.taal\} \/>\} \/>/.test(oud));
   // Niets verdwijnt: elk onderdeel van de kop staat in beide takken.
   for (const deel of ["{periodeKiezer}", "{schakelaar}", "{bronrij}", "{geenDataMelding}", "{tabnav}", "{codeRood}"]) {
     check(`${deel} staat in beide weergaven`, nieuw.includes(deel) && oud.includes(deel));

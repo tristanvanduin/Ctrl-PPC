@@ -9,6 +9,8 @@ import { CommandPalette } from "./command-palette";
 import { UserMenu } from "./user-menu";
 import { useSidebarMobile } from "./sidebar-mobile-context";
 import { useNieuweChrome } from "@/lib/use-weergave";
+import { useAccess } from "@/lib/auth/use-access";
+import { syncMeldingen, type KlantSyncRegel } from "@/lib/sync/platform-datastand";
 
 interface Notification {
   clientName: string;
@@ -101,6 +103,22 @@ export function TopBar() {
     return () => { afgebroken = true; };
   }, [gadsSleutel]);
 
+  // De syncmeldingen, ALLEEN voor een platformbeheerder (besluit eigenaar 10 december 2026): gebruikers zien
+  // geen syncstatus meer, dus moet de beheerder het in de bel zien als een Google-sync mislukt of onvolledig
+  // is, of een kanaal meer dan 36 uur geen verse data heeft (lib/sync/platform-datastand.ts). Apart van de
+  // prestatiemeldingen hierboven, zodat de twee lezingen elkaar niet overschrijven.
+  const { isPlatform } = useAccess();
+  const [syncNotifications, setSyncNotifications] = useState<Notification[]>([]);
+  useEffect(() => {
+    if (!isPlatform) return;
+    let afgebroken = false;
+    fetch("/api/admin/datastand")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((body) => { if (!afgebroken && body?.regels) setSyncNotifications(syncMeldingen(body.regels as KlantSyncRegel[])); })
+      .catch(() => { /* een leesfout is geen melding; Beheer toont hem */ });
+    return () => { afgebroken = true; };
+  }, [isPlatform]);
+
   // Close panel on outside click
   useEffect(() => {
     function handleClick(e: MouseEvent) {
@@ -124,8 +142,10 @@ export function TopBar() {
     return client?.name || "Dashboard";
   };
 
-  const criticalCount = notifications.filter((n) => n.severity === "critical").length;
-  const totalCount = notifications.length;
+  // Zonder platformrol telt de synclijst niet mee, ook niet als hij nog uit een eerdere sessie in de staat stond.
+  const alleMeldingen = isPlatform ? [...syncNotifications, ...notifications] : notifications;
+  const criticalCount = alleMeldingen.filter((n) => n.severity === "critical").length;
+  const totalCount = alleMeldingen.length;
 
   return (
     // Glas met reden: deze balk staat op `sticky top-0`, dus de hele pagina schuift er letterlijk
@@ -213,13 +233,13 @@ export function TopBar() {
                     <X className="w-4 h-4 text-muted-foreground" />
                   </button>
                 </div>
-                {notifications.length === 0 ? (
+                {alleMeldingen.length === 0 ? (
                   <div className="px-4 py-6 text-center text-sm text-muted-foreground">
                     Geen meldingen — alles ziet er goed uit.
                   </div>
                 ) : (
                   <div className="max-h-80 overflow-y-auto divide-y divide-border">
-                    {notifications.map((n, i) => (
+                    {alleMeldingen.map((n, i) => (
                       <a
                         key={i}
                         href={n.clientId ? `/client/${n.clientId}` : "#"}

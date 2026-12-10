@@ -19,6 +19,8 @@ import { Kerncijfer, type KerncijferDelta } from "@/components/ui/kerncijfer";
 import { somVergelijking, verhoudingVergelijking, type DeelVergelijking } from "@/lib/period/vergelijkbaar-deel";
 import { BandLaadvlak } from "@/components/ui/laadvlak";
 import { Vensterlabel } from "@/components/ui/vensterlabel";
+import { Uitleg } from "@/components/ui/uitleg";
+import { conversielagZin } from "@/lib/sync/conversielag";
 import { nadrukIndex } from "@/lib/overzicht/bovenkant";
 import { Uitklap } from "@/components/ui/disclosure";
 import { tegelsInTaal, type Kanaaltaal } from "@/lib/indeling/kanaaltaal";
@@ -212,6 +214,12 @@ interface Props {
    */
   zolangLaden?: ReactNode;
   /**
+   * De conversielag van de klant in dagen (client_settings.conversion_lag_days). Staat als korte zin in de
+   * uitleg (i) naast het periodelabel, alleen voor wie klikt; de chip boven de tabbladen is weg (besluit
+   * eigenaar 10 december 2026). Weglaten: geen i.
+   */
+  conversielag?: number | null;
+  /**
    * In welke woorden de cijfers staan (lib/indeling/kanaaltaal.ts). Weglaten of "omzet": de vijf
    * cijfers zoals altijd. Een leadklant krijgt Leads, Advertentiekosten en CPL in plaats van een
    * "Omzet € 0" en een ROAS die niets zegt.
@@ -233,13 +241,13 @@ export function alsDelta(v: DeelVergelijking, hogerIsBeter: boolean, opmaak: (v:
   }
 }
 
-export function PeriodSummary({ data, compact, bronnen, laden = false, vorm = "band", zolangLaden, taal = "omzet" }: Props) {
+export function PeriodSummary({ data, compact, bronnen, laden = false, vorm = "band", zolangLaden, taal = "omzet", conversielag = null }: Props) {
   const periode = usePeriod();
   // Zonder data en nog ladend: de ruimte van de band alvast innemen. De band kwam als laatste
   // binnen en duwde dan alles eronder 200 px omlaag; dat was de grootste verspringing op de pagina.
   // Heeft de server de cijfers al gerekend, dan die (zolangLaden), met het laadvlak als terugval.
   if (!data) return laden ? (zolangLaden ?? <BandLaadvlak compact={compact || vorm === "tegels"} />) : null;
-  return bandInhoud({ data, compact, bronnen, vorm, taal }, periode);
+  return bandInhoud({ data, compact, bronnen, vorm, taal, conversielag }, periode);
 }
 
 /**
@@ -248,7 +256,10 @@ export function PeriodSummary({ data, compact, bronnen, laden = false, vorm = "b
  * binnen opDag (lib/reporting-date.ts) met de dag van de server: elke tekst hier die van vandaag
  * afhangt (lastCompleteMonth in dataStandTekst) is dan op server en browser dezelfde.
  */
-export function bandInhoud({ data, compact, bronnen, vorm = "band", taal = "omzet" }: Pick<Props, "compact" | "bronnen" | "vorm" | "taal"> & { data: ClientHistoricalData }, periode: PeriodState): ReactElement {
+export function bandInhoud({ data, compact, bronnen, vorm = "band", taal = "omzet", conversielag = null }: Pick<Props, "compact" | "bronnen" | "vorm" | "taal" | "conversielag"> & { data: ClientHistoricalData }, periode: PeriodState): ReactElement {
+  const lagUitleg = conversielag != null && conversielag > 0
+    ? <Uitleg label="Uitleg bij de kerncijfers" className="align-middle">{conversielagZin(conversielag)}</Uitleg>
+    : null;
   // Met de losse kanalen erbij: een kanaal dat in de vergelijkingsperiode nog niet liep, telt dan
   // niet als groei. De grote getallen blijven de hele periode; alleen de percentages zijn gepaard.
   const { current, deltas, perBron } = comparePeriods(data, periode.range, periode.compareRange, bronnen ?? undefined);
@@ -468,6 +479,7 @@ export function bandInhoud({ data, compact, bronnen, vorm = "band", taal = "omze
             <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-meta text-muted-foreground">
               <span className="font-medium text-brand-gray">{formatRange(periode.range)}</span>
               <Vensterlabel soort="periode" kaal />
+              {lagUitleg}
               {periode.compareRange && <span>vergeleken met {formatRange(periode.compareRange)}</span>}
             </p>
           </div>
@@ -502,6 +514,7 @@ export function bandInhoud({ data, compact, bronnen, vorm = "band", taal = "omze
                 maanden staan er al voluit naast, en hetzelfde woord als in de andere blokken laat
                 zien welke daarvan met deze band meebewegen. */}
             <Vensterlabel soort="periode" kaal />
+            {lagUitleg}
           </h3>
           {periode.compareRange && (
             <p className="text-micro text-muted-foreground">

@@ -474,7 +474,9 @@ console.log("[7] de editor-staat");
   check("editor: Tab blijft in het paneel", /e\.key !== "Tab"/.test(editor) && /laatste\.focus\(\)/.test(editor) && /eerste\.focus\(\)/.test(editor));
   check("editor: een volger die niets veranderde schrijft niets", /if \(kanaalOpslagActie\(concept\)\.soort === "niets"\) \{ sluit\(\); return; \}/.test(editor));
   check("editor: Terug naar standaard volgt", /const melding = await volg\(\);/.test(editor));
-  check("editor: het merkteken van de scripts, en geen sjabloon of metric", /data-kanaal-indeling-editor/.test(editor) && !/SJABLOON_IDS/.test(editor) && !/<select/.test(editor));
+  // Het sjabloon van de KLANT staat sinds 10 december 2026 als stap 1 in de kanaaleditor, via sjabloon-keuze.tsx
+// (lib/indeling/__kanaal_sjabloon_test.ts); een eigen sjabloonlijst of metric heeft de kanaaleditor niet.
+check("editor: het merkteken van de scripts, en geen eigen sjabloonlijst of metric", /data-kanaal-indeling-editor/.test(editor) && !/SJABLOON_IDS/.test(editor) && !/<select/.test(editor));
   check("editor: dezelfde validator als de route", /valideerKanaalIndeling\(kanaal, \{ blokken: concept\.blokken \}\)/.test(editor));
   check("editor: de bureaustandaard alleen met het recht, en niet op een telefoon", /\{rechten\.bureau && \(\s*<fieldset className="hidden space-y-1 sm:block">/.test(editor));
   // Sinds het herontwerp: een grijs label "nu leeg" in de rij, de voorwaarde in de i van de rij.

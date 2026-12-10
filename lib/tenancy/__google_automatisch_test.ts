@@ -49,8 +49,9 @@ import {
 } from "./google-accountkeuze";
 import {
   automatischNaKoppelen, beoordeelVoorAutomatisch, kostenVenster, leesAanleiding, ontdekAlleBureaus, ontdekGoogleAccounts,
-  eersteSyncVolgorde, keuzeBron, teMarkerenVerdwenen, MAX_KOSTENCHECKS, type OntdekDeps, type OntdekUitkomst,
+  eersteSyncVolgorde, keuzeBron, klantgrensVoor, teMarkerenVerdwenen, MAX_KOSTENCHECKS, type OntdekDeps, type OntdekUitkomst,
 } from "./google-automatisch";
+import { MAX_GOOGLE_KLANTEN_AANMELDBUREAU } from "./aanmelden";
 import {
   automatischFoutTekst, automatischSamenvatting, mccBanner, mccKeuzeOpenNaKoppelen, mccKeuzeTekst,
   moetAutomatischNaKoppelen, BESTAANDE_KLANTEN_BINNEN_QUOTA, EERSTE_SYNC_NACHT_AANDEEL, GOOGLE_DAGQUOTA,
@@ -314,6 +315,21 @@ async function main(): Promise<void> {
     const db = nepDb({ keuzes: [gRij(A, f, "toegevoegd")], accounts: [eigen(A, f)] });
     const u = ok(await ontdek(db, A, deps({ onder: [...lijst, K(f)], kosten: async () => { gevraagd++; await new Promise((r) => setTimeout(r, 20)); return 0; } }), { budgetMs: 50 }));
     check("T-AF10 budget 50 ms, 20 ms per check -> stopt; de rest nietGecontroleerd", !!u && gevraagd < 30 && u.nietGecontroleerd === 30 - gevraagd, `${gevraagd} ${u?.nietGecontroleerd}`);
+  }
+
+  {
+    // Klantgrens van een zelf aangemeld bureau (review 10 december 2026, punt 4): het bureau heeft er al 1 (f).
+    const lijst = Array.from({ length: 6 }, (_, i) => K(String(6200000000 + i)));
+    let gevraagd = 0;
+    const db = nepDb({ keuzes: [gRij(A, f, "toegevoegd")], accounts: [eigen(A, f)] });
+    const u = ok(await ontdek(db, A, deps({ onder: [...lijst, K(f)], kosten: async (_c, id) => { gevraagd++; return Number(id.slice(-1)) * 1_000_000 + 1; } }), { maxKlanten: 3 }));
+    check("T-AF11 maxKlanten 3 met 1 eigen: hoogstens 2 kostenchecks en 2 toegevoegd",
+      !!u && gevraagd === 2 && u.toegevoegd.length === 2, `${gevraagd} ${JSON.stringify(u?.toegevoegd)}`);
+    const db2 = nepDb({ keuzes: [gRij(A, f, "toegevoegd")], accounts: [eigen(A, f)] });
+    let gevraagd2 = 0;
+    const v = ok(await ontdek(db2, A, deps({ onder: [...lijst, K(f)], kosten: async () => { gevraagd2++; return 1; } }), { maxKlanten: 1 }));
+    check("T-AF12 vol: geen kostenchecks, niets toegevoegd, bovenKlantgrens telt", !!v && gevraagd2 === 0 && v.toegevoegd.length === 0 && v.bovenKlantgrens === 6, JSON.stringify(v && { b: v.bovenKlantgrens }));
+    check("T-AF13 klantgrensVoor: alleen een aanmeldbureau", klantgrensVoor("aanmelding-u1") === MAX_GOOGLE_KLANTEN_AANMELDBUREAU && klantgrensVoor("tristan") === undefined && klantgrensVoor(null) === undefined);
   }
 
   // ── T-AG de Google-lezers achter de nep-fetch ─────────────────────────────

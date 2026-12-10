@@ -52,7 +52,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createServerClient } from "@supabase/ssr";
 import {
-  isPublicPath, isCronPath, capabilityForApi, can, canAccessClient, clientIdsUitVerzoek,
+  isPublicPath, isCronPath, capabilityForApi, can, canAccessClient, clientIdsUitVerzoek, alleenSessieNodig,
 } from "@/lib/auth/roles";
 import { bepaalScope } from "@/lib/auth/scope";
 import { authAfgedwongen } from "@/lib/auth/afdwingen";
@@ -146,6 +146,10 @@ export async function middleware(request: NextRequest) {
     url.search = "";
     return NextResponse.redirect(url);
   }
+
+  // Een gebruiker die zichzelf net aanmeldde heeft nog geen rol; de route die zijn eigen bureau inricht,
+  // toetst zelf (alleenSessieNodig, één exact pad). De sessie is hierboven al geëist.
+  if (isApi && alleenSessieNodig(pathname)) return response;
 
   if (isApi && !can(role, capabilityForApi(pathname, request.method))) {
     return NextResponse.json({ error: "Onvoldoende rechten" }, { status: 403 });

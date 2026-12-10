@@ -104,7 +104,7 @@ function useGoogleHealth(clientId: string, googleData: ClientHistoricalData | nu
   return { health, laadt: aan && (!googleData || !klaar) };
 }
 
-function OverzichtBovenkantRuw({ clientId, channel, kanalen, onKies, onNaarInstellingen, googleData, googleStaat, route, band, bandKlaar, demo, reserveerKaarten = false, bandZaad = null, taal = "omzet", metGrafiek = true, grafiekWacht = false }: {
+function OverzichtBovenkantRuw({ clientId, channel, kanalen, onKies, onNaarInstellingen, googleData, googleStaat, route, band, bandKlaar, demo, reserveerKaarten = false, bandZaad = null, taal = "omzet", metGrafiek = true, grafiekWacht = false, conversielag = null }: {
   clientId: string;
   /** Wat er getoond wordt: een kanaal, of "blended" voor alle kanalen. */
   channel: Kanaalkeuze;
@@ -153,6 +153,8 @@ function OverzichtBovenkantRuw({ clientId, channel, kanalen, onKies, onNaarInste
    * verdwijnt.
    */
   grafiekWacht?: boolean;
+  /** De conversielag in dagen, voor de uitleg (i) bij de kerncijfers (PeriodSummary). */
+  conversielag?: number | null;
 }) {
   const periode = usePeriod();
   const lijst = useMemo(() => ALLE_KANALEN.filter((k) => (kanalen ?? []).includes(k)), [kanalen]);
@@ -409,7 +411,7 @@ function OverzichtBovenkantRuw({ clientId, channel, kanalen, onKies, onNaarInste
         {dagPad ? (
           <DagKerncijfers cijfers={bandKlaar ? dagTelling.getoond : null} laden={!bandKlaar || dagTelling.laden} taal={taal} />
         ) : (
-          <PeriodSummary data={bandKlaar ? band.data : null} bronnen={band.bronnen} laden={!bandKlaar} vorm="tegels" taal={taal}
+          <PeriodSummary data={bandKlaar ? band.data : null} bronnen={band.bronnen} laden={!bandKlaar} vorm="tegels" taal={taal} conversielag={conversielag}
             zolangLaden={bandZaad && <BandUitZaad zaad={bandZaad} vorm="tegels" taal={taal} />} />
         )}
         {trechterKanaal ? (

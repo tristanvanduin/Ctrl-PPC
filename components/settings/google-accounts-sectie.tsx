@@ -35,6 +35,7 @@ import {
   mccRegelTekst, nietActiefReden, opslaanSamenvatting, overgeslagenReden, pastBijZoek, standSamenvatting, zoekveldNodig,
   MAX_SYNC_ALLE, syncBelofte, DAGSYNC_UTC,
 } from "@/lib/tenancy/google-accountkeuze-tekst";
+import { useAccess } from "@/lib/auth/use-access";
 
 interface MccData {
   mcc: string | null;
@@ -112,6 +113,10 @@ export function GoogleAccountsSectie({ openMccKeuze, automatischNaKoppelen = fal
   // De eerste sync die de server zelf op de achtergrond startte (lib/sync/eerste-sync.ts).
   const [eersteSync, setEersteSync] = useState<EersteSyncAntwoord>({ nu: [], nacht: [], redenen: [] });
 
+  // Handmatig synchroniseren alleen voor een platformbeheerder (besluit eigenaar 10 december 2026; POST /api/sync
+  // weigert de rest, lib/sync/sync-recht.ts). Een gebruiker krijgt de eerste sync van de server (planEersteSync)
+  // of de nachtsync; de knoppen hieronder staan er voor hem niet.
+  const { isPlatform: magSyncen } = useAccess();
   const [syncStand, setSyncStand] = useState<Record<string, SyncStand>>({});
   const [reeks, setReeks] = useState<{ i: number; n: number } | null>(null);
   const aanwezig = useRef(true);
@@ -302,7 +307,7 @@ export function GoogleAccountsSectie({ openMccKeuze, automatischNaKoppelen = fal
 
   // De nieuwe klanten waarvoor de server geen eerste sync plande (niet nu, niet in de nacht).
   const gepland = new Set([...eersteSync.nu, ...eersteSync.nacht]);
-  const zelfTeSyncenLijst = nieuweKlanten.filter((k) => !gepland.has(k.clientId));
+  const zelfTeSyncenLijst = magSyncen ? nieuweKlanten.filter((k) => !gepland.has(k.clientId)) : [];
 
   // ── Stap 3: synchroniseren ───────────────────────────────────────────────
   /** Geeft true als het dagquotum van Google op is (429, lib/sync/quotum.ts): dan heeft de rest geen zin. */
@@ -631,7 +636,7 @@ export function GoogleAccountsSectie({ openMccKeuze, automatischNaKoppelen = fal
                     onKeuze={(k) => setKeuzes((oud) => ({ ...oud, [a.customerId]: k }))}
                     resultaat={resultaten[a.customerId] ?? null}
                     sync={a.klant ? syncStand[a.klant.clientId] ?? null : null}
-                    onSync={() => a.klant && void synchroniseer(a.klant.clientId)}
+                    onSync={magSyncen ? () => a.klant && void synchroniseer(a.klant.clientId) : undefined}
                     syncUit={syncBezig || reeks !== null}
                     onUitzetten={() => void schakel(a.customerId, "uitzetten")}
                     onNietAutomatisch={() => void schakel(a.customerId, "overslaan")}
@@ -765,7 +770,8 @@ export function AccountKaartje({ account: a, keuze, onKeuze, resultaat, sync, on
   onKeuze: (k: Keuze) => void;
   resultaat: KeuzeResultaat | null;
   sync: SyncStand | null;
-  onSync: () => void;
+  /** Zonder: geen knop "Nu synchroniseren" (alleen een platformbeheerder synchroniseert met de hand). */
+  onSync?: () => void;
   syncUit: boolean;
   /** Een eigen klant uitzetten (met bevestiging in de sectie). */
   onUitzetten?: () => void;
@@ -794,10 +800,12 @@ export function AccountKaartje({ account: a, keuze, onKeuze, resultaat, sync, on
             <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
             <span className="min-w-0 break-words">Klant: <Link href={`/client/${encodeURIComponent(a.klant.clientId)}`} className="underline">{a.klant.naam}</Link></span>
           </span>
-          <Button size="sm" variant="outline" onClick={onSync} disabled={syncUit} className="w-full sm:w-auto">
-            {sync?.soort === "bezig" ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RotateCw className="w-3.5 h-3.5" />}
-            Nu synchroniseren
-          </Button>
+          {onSync && (
+            <Button size="sm" variant="outline" onClick={onSync} disabled={syncUit} className="w-full sm:w-auto">
+              {sync?.soort === "bezig" ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RotateCw className="w-3.5 h-3.5" />}
+              Nu synchroniseren
+            </Button>
+          )}
           {sync && sync.soort !== "bezig" && (
             <span className={sync.soort === "gelukt" ? "text-green-700" : sync.soort === "deels" ? "text-amber-700" : "text-red-700"}>
               {sync.soort === "gelukt" ? "Gesynchroniseerd: " : sync.soort === "deels" ? "Deels gesynchroniseerd: " : "Mislukt: "}{sync.tekst}

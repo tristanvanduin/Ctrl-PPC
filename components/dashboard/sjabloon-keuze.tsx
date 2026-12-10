@@ -1,0 +1,49 @@
+"use client";
+
+// Stap 1 "Kies een sjabloon" in de editor van een kanaaltabblad (lib/indeling/kanaal-sjabloon.ts). Dezelfde
+// vorm als stap 1 van de Overzicht-editor (indeling-editor.tsx): vanaf een tablet kaartjes met één zin
+// uitleg, op een telefoon een keuzelijst. Alleen opmaak; wat er gebeurt, beslist de editor (onKies).
+
+import { SJABLOON_IDS, SJABLOON_LABEL, isSjabloonId, type SjabloonId } from "@/lib/benchmark/sjabloon-voorstel";
+import { SJABLOON_UITLEG } from "@/lib/indeling/sjablonen";
+
+export function SjabloonKeuze({ huidig, gekozen, onKies }: {
+  /** Het sjabloon dat nu voor de klant geldt. */
+  huidig: SjabloonId;
+  /** Wat in deze editor gekozen is (nog niet opgeslagen); null = niets gekozen. */
+  gekozen: SjabloonId | null;
+  onKies: (s: SjabloonId) => void;
+}) {
+  const actief = gekozen ?? huidig;
+  return (
+    <>
+      <div className="hidden grid-cols-2 gap-2 sm:grid">
+        {SJABLOON_IDS.map((s) => (
+          <button key={s} type="button" data-sjabloon-kaart={s} aria-pressed={actief === s}
+            onClick={() => onKies(s)}
+            className={`rounded-[10px] px-3 py-2.5 text-left ${actief === s ? "border-2 border-brand-blue bg-brand-blue/10" : "border border-border bg-card hover:border-brand-blue"}`}>
+            <span className="flex items-center gap-1.5">
+              <span className="text-[14px] font-semibold text-brand-gray">{SJABLOON_LABEL[s]}</span>
+              {huidig === s && <span className="rounded-full bg-brand-blue-ink px-1.5 py-px text-micro font-medium text-white">Huidig</span>}
+            </span>
+            <span className="mt-0.5 block text-micro text-muted-foreground">{SJABLOON_UITLEG[s]}</span>
+          </button>
+        ))}
+      </div>
+      <div className="space-y-2 sm:hidden">
+        <label htmlFor="kanaal-sjabloon-keuze" className="block text-meta font-medium text-brand-gray">Sjabloon</label>
+        <select id="kanaal-sjabloon-keuze" data-sjabloon-keuze value={actief}
+          onChange={(e) => { const s = e.target.value; if (isSjabloonId(s)) onKies(s); }}
+          className="min-h-11 w-full rounded-lg border border-border bg-card px-3 text-[15px] text-brand-gray">
+          {SJABLOON_IDS.map((s) => <option key={s} value={s}>{SJABLOON_LABEL[s]}</option>)}
+        </select>
+        <p className="rounded-[10px] bg-brand-blue/10 px-3 py-2 text-micro text-brand-gray">{SJABLOON_UITLEG[actief]}</p>
+      </div>
+      <p data-sjabloon-hele-klant className="text-micro text-muted-foreground">
+        {gekozen !== null && gekozen !== huidig
+          ? `Na opslaan geldt ${SJABLOON_LABEL[gekozen]} voor de hele klant: het Overzicht en de woorden op elk tabblad.`
+          : `Het sjabloon geldt voor de hele klant, niet alleen voor dit tabblad.`}
+      </p>
+    </>
+  );
+}

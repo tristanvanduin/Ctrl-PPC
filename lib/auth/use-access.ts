@@ -21,7 +21,7 @@
 // lib/use-blended-client-data.ts): wie tegelijk mount wacht op het lopende verzoek, wie later
 // mount leest het bewaarde antwoord. Een mislukt antwoord wordt niet bewaard, zodat een
 // volgende mount het opnieuw probeert. Inloggen laadt de pagina volledig opnieuw
-// (app/(marketing)/login/page.tsx zet window.location.href), dus een nieuwe sessie begint altijd
+// (app/(marketing)/login/login-formulier.tsx zet window.location.href), dus een nieuwe sessie begint altijd
 // met een lege module; uitloggen vergeet het antwoord expliciet via vergeetToegang.
 
 import { useEffect, useState } from "react";

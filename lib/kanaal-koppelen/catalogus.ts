@@ -12,7 +12,7 @@
 // docs/kanalen-koppelen.md ("Open").
 //
 // WAT ER GELEZEN WORDT (alleen lezen; privacy: paragraaf 2.2 van docs/juridisch/privacy-statement(.en).md, en
-// CATALOGUS_GELEZEN hieronder, getoetst in lib/juridisch/__juridisch_test.ts G14):
+// CATALOGUS_GELEZEN hieronder, getoetst in lib/juridisch/__juridisch_test.ts G16):
 //   Meta       de advertentieaccounts (/me/adaccounts: id, naam, valuta, tijdzone, status), per account de
 //              eindadressen en de pagina van de advertentiecreaties (/act_x/adcreatives), de naam van die pagina,
 //              en of het account de laatste 30 dagen kosten had (/act_x/insights, alleen het totaal).
@@ -56,7 +56,7 @@ export interface CatalogusRij {
   signalenGelezen: boolean;
 }
 
-/** Wat de catalogus leest, per platform; de privacytekst noemt precies dit (juridisch G14). */
+/** Wat de catalogus leest, per platform; de privacytekst noemt precies dit (juridisch G16). */
 export const CATALOGUS_GELEZEN: Record<Platform, readonly string[]> = {
   meta: ["adaccounts", "adcreatives", "pagina-naam", "insights-30d-kosten"],
   linkedin: ["adAccounts", "creatives"],

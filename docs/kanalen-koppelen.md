@@ -66,7 +66,7 @@ de echte matcher). Elke schrijfactie: 503, zonder platformaanroep. De domeincont
   landingspagina in het antwoord staat), `Account/Query` en `Ads/QueryByAdGroupId` bij Microsoft (paden van de REST-API).
 - **Niet gelezen**: telefoonnummers, pixel- en Insight-tagdomeinen, de LinkedIn-bedrijfspagina (vraagt een andere
   scope), de Microsoft-bedrijfsnaam. De matcher kent de signalen; de catalogus vult ze leeg. Elk nieuw veld eerst in de
-  privacytekst (2.2, beide talen) en in G15 van `lib/juridisch/__juridisch_test.ts`.
+  privacytekst (2.2, beide talen) en in G16 van `lib/juridisch/__juridisch_test.ts`.
 - **Klantkant**: de domeinen komen uit `google_ads_ad_meta` (de nachtsync). Een klant zonder Google-advertenties heeft
   geen domein en krijgt dus hoogstens een voorstel op naam. Tijdzone en telefoon van de klant zijn niet bekend.
 - **Geen volledige Public Suffix List** (`domein.ts`): een suffix die niet in de korte lijst staat, geeft een te kort

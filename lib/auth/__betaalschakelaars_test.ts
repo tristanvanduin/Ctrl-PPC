@@ -215,6 +215,7 @@ const SCHRIJVERS_SCHAKELTABELLEN: Record<string, Record<string, string>> = {
   agencies: {
     "app/api/admin/whitelabel/route.ts": "de schrijfroute van whitelabel_actief; vereisPlatform eerst (T2a)",
     "app/api/agency/branding/route.ts": "schrijft alleen brand_guide (inhoud, geen schakelaar), en alleen voor een bureau waar whitelabel_actief al aan staat",
+    "lib/tenancy/aanmelden.ts": "zelf aanmelden (10 december 2026): maakt een NIEUW bureau met alleen slug en name; licentie, whitelabel en AI-budget krijgen de standaard van de tabel (lib/tenancy/__aanmelden_test.ts G2)",
   },
   accounts: {
     "app/api/tenancy/sop-dekking/route.ts": "de schrijfroute van sops_enabled; sopsSchakelBesluit vóór de update (T2c)",
