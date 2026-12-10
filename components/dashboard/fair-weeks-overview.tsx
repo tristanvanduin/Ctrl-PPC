@@ -487,18 +487,21 @@ export function FairWeeksView({
                 const mInverted = isLowerBetter(m);
                 const mRatio = w.expected > 0 ? mVal / w.expected : 0;
                 const mPositive = mInverted ? mRatio <= 1 : mRatio >= 1;
+                // Per metric: met alleen een conversiedoel (de omzetmeting, regel B) stond hier bij
+                // omzet "verwacht € 0" en een rode 0%.
+                const mVerwacht = wekenPerMetric[m].some((wk) => wk.expected > 0);
                 return (
                   <div key={m} className="flex items-center justify-between border-b border-border pb-2 last:border-0 last:pb-0">
                     <div>
                       <p className="text-body font-semibold text-brand-gray">{METRIC_LABELS[m]}</p>
                       <p className="text-micro text-muted-foreground" title={mGeenData ? undefined : WEEK_SOORT_UITLEG[weekSoort(w, today())]}>
                         {mGeenData ? geenWaardeLabel(w, m) : WEEK_SOORT_LABEL[weekSoort(w, today())]}
-                        {heeftVerwachting && <> · verwacht {mFormat(w.expected)}</>}
+                        {mVerwacht && <> · verwacht {mFormat(w.expected)}</>}
                       </p>
                     </div>
                     <div className="text-right">
                       <p className="text-lead font-bold text-brand-gray">{mGeenData ? "—" : mFormat(mVal)}</p>
-                      {heeftVerwachting && !mGeenData && (
+                      {mVerwacht && !mGeenData && (
                         <p className={`text-micro font-semibold ${mPositive ? "text-green-600" : "text-red-500"}`}>{formatPercent(mRatio, 0)}</p>
                       )}
                     </div>

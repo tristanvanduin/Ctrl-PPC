@@ -10,7 +10,7 @@ import type { ImpressionShareData, AccountStructureData, WastefulSearchTermData,
 import { channelOfSopType, type InsightChannel } from "@/lib/insights/channel-of";
 import { cpaTrendVanForecast } from "@/lib/analysis/trend";
 import { budgetCpaNaam, formatRoas } from "@/lib/forecast-format";
-import { jaardoelTekst } from "@/lib/analysis/standaard-jaardoel";
+import { eersteGeenDoel, geenDoelZin, jaardoelTekst } from "@/lib/analysis/standaard-jaardoel";
 import { Uitleg } from "@/components/ui/uitleg";
 
 type InsightType = "critical" | "warning" | "positive" | "info";
@@ -65,7 +65,7 @@ interface ExtraData {
   changeHistory?: ChangeHistoryData[];
 }
 
-function generateInsights(forecast: ClientForecast, clientId: string, extra: ExtraData): Insight[] {
+export function generateInsights(forecast: ClientForecast, clientId: string, extra: ExtraData): Insight[] {
   const { impressionShare, accountStructure, wastefulSearchTerms, adGroupBleeders, changeHistory } = extra;
   const insights: Insight[] = [];
   const settings = getClientSettings(clientId);
@@ -166,7 +166,17 @@ function generateInsights(forecast: ClientForecast, clientId: string, extra: Ext
     });
   }
 
-  if (offTrack.length === 0 && onTrack.length === 0) {
+  // Zonder één doel (geschatJaardoel mocht niet, of niets ingevoerd) zijn alle afwijkingen 0: dat is
+  // geen "binnen 5% van de doelstellingen", er zijn geen doelstellingen.
+  const geenEnkelDoel = [convKpi, revKpi, roasKpi, cpaKpi].every((k) => !(k.annualTarget > 0));
+  const geenReden = geenEnkelDoel ? eersteGeenDoel(forecast.doelHerkomst) : null;
+  if (geenEnkelDoel) {
+    insights.push({
+      type: "info",
+      level: "Account",
+      text: geenReden ? geenDoelZin(geenReden) : "Geen jaardoel ingesteld: er is geen doelstelling om de prestaties tegen te meten. Voer een doel in bij Instellingen.",
+    });
+  } else if (offTrack.length === 0 && onTrack.length === 0) {
     insights.push({
       type: "info",
       level: "Account",
@@ -294,6 +304,8 @@ function generateInsights(forecast: ClientForecast, clientId: string, extra: Ext
 
   // ── 7. Trend Analysis (uses projectionFactor, not raw monthRatio) ──
 
+  // Het volwassen pad meet tegen de verwachting, en die volgt het conversiedoel: zonder doel geen
+  // oordeel (pf is dan 1). Het opschalende pad meet de efficiency en blijft.
   {
     const pf = convKpi.projectionFactor;
     const dm = forecast.dataMaturity;
@@ -321,6 +333,8 @@ function generateInsights(forecast: ClientForecast, clientId: string, extra: Ext
           text: `Account schaalt op met stabiele efficiency (${Math.round(et * 100)}% van vorige periode). De CPA blijft onder controle. Goed teken voor verdere groei.`,
         });
       }
+    } else if (!(convKpi.annualTarget > 0)) {
+      // Geen conversiedoel: geen verwachting om tegen te meten.
     } else if (pf > 1.05) {
       // Volwassen account: pf is gerealiseerd tegen de VERWACHTING, en die volgt het jaardoel. Hier
       // stond "Opwaartse trend" en "Neerwaartse trend": met een hoog ingevoerd doel las een vlak
@@ -348,7 +362,9 @@ function generateInsights(forecast: ClientForecast, clientId: string, extra: Ext
 
   // ── 8. MoM Performance Breakdown ──
 
-  if (realizedMonths.length >= 2) {
+  // Alleen met een conversiedoel: zonder doel is elke maandratio 1 en stond hier per maand "100% (op
+  // schema)" en "Factor voor prognose: 100.0%", een oordeel tegen een doel dat er niet is.
+  if (realizedMonths.length >= 2 && convKpi.annualTarget > 0) {
     // Feedback: hetzelfde "X nodig???"-punt als pacing-monitor.tsx -- een los ✗-teken rendert
     // onduidelijk (leest als een letter X). Woorden i.p.v. glyph.
     const monthBreakdown = realizedMonths.map((m) => {

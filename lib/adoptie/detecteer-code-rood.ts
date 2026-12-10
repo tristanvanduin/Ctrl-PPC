@@ -2,7 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { computeAnalysisTargets } from "@/lib/analysis/compute-targets";
 import { computeHealthScore } from "@/lib/health-score";
 import { fetchClientContext } from "@/lib/analysis/helpers";
-import type { ForecastResult } from "@/lib/forecast";
+import type { ClientForecast, ForecastResult } from "@/lib/forecast";
 import {
   detecteerNieuweGebruiker, beoordeelAccount, FORECAST_AANHOUDEND_MAANDEN,
   type AccountSignalen,
@@ -41,6 +41,28 @@ import { beoordeelCodeRood, type CodeRoodOordeel } from "./code-rood";
 // risico introduceren dat iemands allereerste, toevallig uitgesloten wijzigingstype de detectie
 // mist. `resourceType`/`changeType` gaan wel gewoon mee als context in de reden van de melding.
 
+/**
+ * Het forecastsignaal: de afwijking van de laatste maanden tegen de verwachting, op omzet voor een
+ * ROAS-account en anders op conversies. Alleen een metric MET jaardoel: zonder doel (geschatJaardoel
+ * mocht niet, of niets ingevoerd) is elke maandratio 1, en dat las als "gemeten, 0% afwijking".
+ * Heeft een ROAS-account alleen geen omzetdoel (regel B: de omzetmeting), dan de conversies; zonder
+ * enig doel: null, niet beoordeeld.
+ */
+export function forecastSignaalVoor(
+  forecast: Pick<ClientForecast, "conversions" | "revenue">,
+  accountType: string | null | undefined,
+): { afwijkingenPct: number[] } | null {
+  const metDoel = (r: ForecastResult) => r.kpi.annualTarget > 0;
+  const voorkeur = accountType === "ecommerce_roas" ? [forecast.revenue, forecast.conversions] : [forecast.conversions];
+  const metric = voorkeur.find(metDoel);
+  if (!metric) return null;
+  const gerealiseerd = metric.points.filter((p) => p.realized !== null);
+  const laatsten = gerealiseerd.slice(-FORECAST_AANHOUDEND_MAANDEN);
+  return laatsten.length >= FORECAST_AANHOUDEND_MAANDEN
+    ? { afwijkingenPct: laatsten.map((p) => Math.round((p.monthRatio - 1) * 100)) }
+    : null;
+}
+
 export async function beoordeelKlant(
   supabase: SupabaseClient,
   clientId: string,
@@ -49,15 +71,7 @@ export async function beoordeelKlant(
   if (!targets) return null;
 
   const context = await fetchClientContext(supabase, clientId);
-  const metric: ForecastResult = context.accountType === "ecommerce_roas"
-    ? targets.forecast.revenue
-    : targets.forecast.conversions;
-
-  const gerealiseerd = metric.points.filter((p) => p.realized !== null);
-  const laatsten = gerealiseerd.slice(-FORECAST_AANHOUDEND_MAANDEN);
-  const forecastSignaal = laatsten.length >= FORECAST_AANHOUDEND_MAANDEN
-    ? { afwijkingenPct: laatsten.map((p) => Math.round((p.monthRatio - 1) * 100)) }
-    : null;
+  const forecastSignaal = forecastSignaalVoor(targets.forecast, context.accountType);
 
   const { data: wijzigingen } = await supabase
     .from("ads_change_history")

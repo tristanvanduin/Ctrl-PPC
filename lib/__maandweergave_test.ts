@@ -190,7 +190,9 @@ console.log("MonthlyTrendBars (bron)");
   const pop = bron("components/dashboard/maand-metrieken-popover.tsx");
   // Het label komt uit geenWaardeLabel: "Geen data", behalve bij kosten zonder conversies (geenNoemer,
   // lib/__geen_noemer_test.ts), die heet "Geen conversies".
-  check("de popover zegt \"Geen data\" en geen ratio", pop.includes("mGeenData ? geenWaardeLabel(p, m)") && /!mGeenData && \(/.test(pop)
+  // Sinds 10 december 2026 ook zonder ratio als de metric geen jaardoel heeft (`&& mMetDoel`, review
+  // jaardoelregels): zonder doel stond hier "verwacht 0 · 100%" in groen.
+  check("de popover zegt \"Geen data\" en geen ratio", pop.includes("mGeenData ? geenWaardeLabel(p, m)") && /!mGeenData && (mMetDoel && )?\(/.test(pop)
     && /zonderData\(p\)/.test(pop) && weergave.geenWaardeLabel({}, "cpa") === "Geen data");
   check("een maand buiten het prognosejaar krijgt geen 'verwacht' en geen ratio",
     /maand\.year === prognoseJaar/.test(pop) && /inPrognoseJaar \? forecast\[m\]\.points\[maand\.month - 1\] : undefined/.test(pop));

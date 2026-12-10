@@ -15,7 +15,7 @@ import {
   eersteMaandMetKosten, geenDoelZin, geschatJaardoel, jaarVolledigGemeten, jaardoelMetSchatting,
   omzetmetingOnbetrouwbaar, OMZET_ROAS_FACTOR_MAX, schattingUitJaren, standaardJaardoel, type Reeksmaand,
 } from "./standaard-jaardoel";
-import { computeForecast } from "../forecast";
+import { actieveMetrics, computeForecast } from "../forecast";
 import { computeHealthScore } from "../health-score";
 import { buildClientDataFromApi, type ApiMonthlyData, type YearDataInput } from "../api/adapter";
 import { budgetStatus } from "../pacing/budget-status";
@@ -160,14 +160,21 @@ console.log("Het scherm van de eigenaar: vorig jaar vol (live), omzetmeting onbe
 console.log("Regel B: de omzetmeting");
 {
   const m = (roas: number[], kosten = 1000) => roas.map((r, i) => ({ maand: `2025-${String(i + 1).padStart(2, "0")}`, adSpend: kosten, conversions: 10, revenue: r * kosten }));
-  check(`factor ${OMZET_ROAS_FACTOR_MAX} precies: nog betrouwbaar`, omzetmetingOnbetrouwbaar(m([1, 2, 10, 5])) === null);
-  check("factor 10,5: onbetrouwbaar", omzetmetingOnbetrouwbaar(m([1, 2, 10.5, 5])) !== null);
-  check("een maand met kosten en 0 omzet: onbetrouwbaar", omzetmetingOnbetrouwbaar(m([2, 2.5, 0, 3])) !== null);
+  // Het oordeel rekent zonder de uiterste maand aan elke kant: de op één na hoogste tegen de op één na
+  // laagste. (Eerst min/max; review 10 december 2026: dan hing het oordeel aan één maand.)
+  check(`factor ${OMZET_ROAS_FACTOR_MAX} precies (zonder uitersten): nog betrouwbaar`, omzetmetingOnbetrouwbaar(m([0.5, 1, 2, 10, 5, 30])) === null);
+  check("factor 10,5 (zonder uitersten): onbetrouwbaar", omzetmetingOnbetrouwbaar(m([0.5, 1, 2, 10.5, 5, 30])) !== null);
+  check("één piekmaand (1,5 tot 12, één maand 22): betrouwbaar; met min/max was het factor 15",
+    omzetmetingOnbetrouwbaar(m([1.47, 1.91, 3.82, 4.27, 4.74, 4.91, 5.1, 5.23, 5.95, 7.09, 8.79, 10.7, 12.14, 22.24])) === null);
+  check("één maand met kosten en 0 omzet: een uitschieter, betrouwbaar", omzetmetingOnbetrouwbaar(m([2, 2.5, 0, 3, 2.2, 2.8])) === null);
+  check("twee maanden met kosten en 0 omzet: onbetrouwbaar", omzetmetingOnbetrouwbaar(m([2, 2.5, 0, 3, 0, 2.8])) !== null);
+  const twee = omzetmetingOnbetrouwbaar(m([2, 2.5, 0, 3, 0, 2.8]));
+  check("de tekst noemt de echte uitersten (0 tot 3)", twee?.laagsteRoas === 0 && twee?.hoogsteRoas === 3, JSON.stringify(twee));
   check("een seizoen met een piek (1,5 tot 6): betrouwbaar", omzetmetingOnbetrouwbaar(m([1.5, 2, 3, 6, 2.5, 2])) === null);
-  check("geen omzet in de hele reeks (leadgen): geen oordeel", omzetmetingOnbetrouwbaar(m([0, 0, 0, 0])) === null);
-  const kleineMaand = [...m([2, 2.2, 2.4, 2.1]), { maand: "2025-05", adSpend: 50, conversions: 1, revenue: 2000 }];
+  check("geen omzet in de hele reeks (leadgen): geen oordeel", omzetmetingOnbetrouwbaar(m([0, 0, 0, 0, 0, 0])) === null);
+  const kleineMaand = [...m([2, 2.2, 2.4, 2.1, 2.3]), { maand: "2025-06", adSpend: 50, conversions: 1, revenue: 2000 }];
   check("een maand met weinig kosten (onder een kwart van de mediaan) telt niet mee", omzetmetingOnbetrouwbaar(kleineMaand) === null);
-  check("onder drie meetellende maanden: geen oordeel", omzetmetingOnbetrouwbaar(m([0.1, 5])) === null);
+  check("onder vijf meetellende maanden: geen oordeel", omzetmetingOnbetrouwbaar(m([0.1, 5, 0, 0])) === null);
   check("de reeks van klant A: onbetrouwbaar", omzetmetingOnbetrouwbaar(reeksA.filter((x) => x.maand <= "2026-11")) !== null);
 }
 
@@ -221,6 +228,94 @@ async function instellingen(): Promise<void> {
   check("Instellingen: 1.000 conversies wint, met herkomst absoluut", f.conversions.kpi.annualTarget === 1000 && samen.doelHerkomst?.conversions.soort === "absoluut", JSON.stringify(samen.doelHerkomst));
   check("Instellingen: het budget uit CPA x doel (€ 300.000) is ingevoerd", f.adSpend.kpi.annualTarget === 300000 && samen.doelHerkomst?.adSpend?.soort === "absoluut", `${f.adSpend.kpi.annualTarget} ${JSON.stringify(samen.doelHerkomst?.adSpend)}`);
   check("Instellingen: een groei van 15% op een onvolledig vorig jaar geeft GEEN omzetdoel", f.revenue.kpi.annualTarget === 0 && samen.doelHerkomst?.revenue.soort === "geen", `${f.revenue.kpi.annualTarget} ${JSON.stringify(samen.doelHerkomst?.revenue)}`);
+
+  // De inzichten (components/insights/insights-block.tsx) leest getClientSettings, dus hier, met de
+  // nagebootste opslag. Een klant zonder opgeslagen doel: alleen de schatting, en die mocht niet.
+  const { generateInsights } = await import("../../components/insights/insights-block");
+  const zonder = generateInsights(computeForecast(routeData(KLANT_A)), "klant-b", {}).map((i) => i.text);
+  check("inzichten: geen 'op schema' en geen 'Factor voor prognose' zonder doel", zonder.every((t) => !/op schema|Factor voor prognose|binnen 5% van de doelstellingen/i.test(t)), zonder.join(" | "));
+  check("inzichten: één zin waarom", zonder.some((t) => t === "Geen jaardoel: vorig jaar is niet volledig gemeten. Voer een doel in bij Instellingen."), zonder.join(" | "));
+  const vol: [string, number, number, number][] = Array.from({ length: 12 }, (_, i) => [`2025-${String(i + 1).padStart(2, "0")}`, 20000, 100, 60000]);
+  const met = generateInsights(computeForecast(routeData([...vol, ...KLANT_A.filter(([m]) => m >= "2026")])), "klant-b", {}).map((i) => i.text);
+  check("inzichten met een doel: de maandratio's blijven", met.some((t) => /Maand-voor-maand performance ratio/.test(t)), met.join(" | "));
+}
+
+// ── Zonder doel op de schermen die eerst "100%, op schema" zeiden (review 10 december 2026) ──────
+// Zonder doel is de verwachting 0 en de ratio 1 (zonderDoelResultaat). Maandprestaties, het maandpaneel,
+// de inzichten, het rapport, Code Rood en de prompts lazen dat als "Verwacht 0, Ratio 100%" in groen.
+console.log("Zonder doel: geen verwachting, ratio of 'op schema' op de schermen");
+const tekstVan = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/&nbsp;| /g, " ").replace(/\s+/g, " ");
+{
+  const React = req("react") as typeof import("react");
+  const { renderToStaticMarkup } = req("react-dom/server") as typeof import("react-dom/server");
+  const data = routeData(KLANT_A);
+  const f = computeForecast(data);
+
+  // Maandprestaties (components/dashboard/monthly-overview.tsx).
+  const { MonthlyOverviewView } = req("../../components/dashboard/monthly-overview") as typeof import("../../components/dashboard/monthly-overview");
+  const mo = renderToStaticMarkup(React.createElement(MonthlyOverviewView, { data, forecast: f, vandaag: "2026-12-10" }));
+  const moT = tekstVan(mo);
+  check("Maandprestaties: geen 'Ratio' en geen '100%'", !/Ratio/.test(moT) && !/100[,.]?\d*\s?%/.test(moT), moT.slice(0, 600));
+  check("Maandprestaties: 'Verwacht —', niet 'Verwacht 0'", /Verwacht —/.test(moT) && !/Verwacht 0/.test(moT), moT.slice(0, 600));
+  check("Maandprestaties: geen groen en geen rood oordeel", !/text-green-600|text-red-500|bg-green-|bg-red-|border-green-|border-red-/.test(mo));
+  check("Maandprestaties: het gerealiseerde staat er (november 81)", /Gerealiseerd 81/.test(moT), moT.slice(0, 400));
+  check("Maandprestaties: één zin waarom", (mo.match(/data-geen-doel/g) ?? []).length === 1 && moT.includes("Geen jaardoel: vorig jaar is niet volledig gemeten. Voer een doel in bij Instellingen."));
+
+  // Met een doel (het volle vorige jaar van de tegenvoorbeelden) blijft de ratio staan.
+  const vol: [string, number, number, number][] = Array.from({ length: 12 }, (_, i) => [`2025-${String(i + 1).padStart(2, "0")}`, 20000, 100, 60000]);
+  const dataVol = routeData([...vol, ...KLANT_A.filter(([m]) => m >= "2026")]);
+  const fVol = computeForecast(dataVol);
+  const moVol = tekstVan(renderToStaticMarkup(React.createElement(MonthlyOverviewView, { data: dataVol, forecast: fVol, vandaag: "2026-12-10" })));
+  check("Maandprestaties met een doel: ratio en verwachting zoals altijd", /Ratio/.test(moVol) && /Verwacht \d/.test(moVol) && !moVol.includes("Geen jaardoel"), moVol.slice(0, 400));
+
+  // Het maandpaneel van de trendgrafieken (components/dashboard/maand-metrieken-popover.tsx).
+  const { MaandMetriekenPopover } = req("../../components/dashboard/maand-metrieken-popover") as typeof import("../../components/dashboard/maand-metrieken-popover");
+  const nov = { key: "2026-11", year: 2026, month: 11, conversions: 81, revenue: 3861, adSpend: 28758, weeks: [] };
+  const pop = renderToStaticMarkup(React.createElement(MaandMetriekenPopover, { maand: nov, forecast: f, prognoseJaar: 2026, onClose: () => {} }));
+  const popT = tekstVan(pop);
+  check("maandpaneel: geen 'verwacht 0' en geen percentage", !/verwacht/.test(popT) && !/\d\s?%/.test(popT) && !/text-green-600|text-red-500/.test(pop), popT);
+  const popVol = tekstVan(renderToStaticMarkup(React.createElement(MaandMetriekenPopover, { maand: nov, forecast: fVol, prognoseJaar: 2026, onClose: () => {} })));
+  check("maandpaneel met een doel: 'verwacht' en het percentage blijven", /verwacht/.test(popVol) && /\d\s?%/.test(popVol), popVol);
+
+  // Rule B alleen: conversies met doel, omzet zonder. Het paneel toont verwacht bij conversies, niet bij omzet.
+  const jansep: [string, number, number, number][] = Array.from({ length: 9 }, (_, i) =>
+    [`2025-${String(i + 1).padStart(2, "0")}`, i < 8 ? 17541 : 231898 - 74031 - 8 * 17541, i < 8 ? 89 : 1245 - 448 - 8 * 89, i < 8 ? 4652 : 62330 - 20459 - 8 * 4652]);
+  const fB = computeForecast(routeData([...jansep, ...KLANT_A]));
+  const popB = tekstVan(renderToStaticMarkup(React.createElement(MaandMetriekenPopover, { maand: nov, forecast: fB, prognoseJaar: 2026, onClose: () => {} })));
+  check("maandpaneel, alleen regel B: conversies met verwachting, omzet en ROAS zonder", /Conversies Gerealiseerd · verwacht/.test(popB) && /Omzet Gerealiseerd · geen doel/.test(popB) && /ROAS Gerealiseerd · geen doel/.test(popB), popB);
+
+  // Welke metrics een kaart krijgen (lib/forecast.ts, actieveMetrics).
+  check("actieveMetrics: met omzet blijven alle vier zichtbaar (meetprobleem, geen keuze)", actieveMetrics(f).join(",") === "conversions,revenue,roas,cpa", actieveMetrics(f).join(","));
+  const lead = computeForecast(routeData(KLANT_A.map(([m, k, c]) => [m, k, c, 0] as [string, number, number, number])));
+  check("actieveMetrics: leadgen zonder omzet krijgt geen lege Omzet- en ROAS-kaart", actieveMetrics(lead).join(",") === "conversions,cpa", actieveMetrics(lead).join(","));
+
+  // Het rapport (components/dashboard/report-export.tsx): de maandregel heeft geen ratio.
+  const { maandRegel } = req("../../components/dashboard/report-export") as typeof import("../../components/dashboard/report-export");
+  check("rapport: maandregel zonder verwachting en ratio", maandRegel(f.conversions.points[10]) === "| Nov | - | 81 | Gerealiseerd | - |", maandRegel(f.conversions.points[10]));
+
+  // Code Rood (lib/adoptie/detecteer-code-rood.ts): zonder doel niet beoordeeld, geen [0, 0].
+  const { forecastSignaalVoor } = req("../adoptie/detecteer-code-rood") as typeof import("../adoptie/detecteer-code-rood");
+  check("Code Rood: zonder enig doel geen forecastsignaal (null, niet 0% afwijking)", forecastSignaalVoor(f, "ecommerce_roas") === null && forecastSignaalVoor(f, "leadgen_cpa") === null);
+  const sigB = forecastSignaalVoor(fB, "ecommerce_roas");
+  check("Code Rood, alleen regel B: een ROAS-account valt terug op de conversies", sigB !== null && sigB.afwijkingenPct.length > 0 && sigB.afwijkingenPct.some((x) => x !== 0), JSON.stringify(sigB));
+  // Een gezonde omzetmeting (ROAS 3 met wat ruis): omzetdoel, en dan rekent Code Rood op omzet zoals altijd.
+  const fOmzet = computeForecast(routeData([...vol, ...KLANT_A.filter(([m]) => m >= "2026").map(([m, k, c], i) => [m, k, c, k * (2.6 + (i % 3) * 0.3)] as [string, number, number, number])]));
+  const sigVol = forecastSignaalVoor(fOmzet, "ecommerce_roas");
+  const opOmzet = fOmzet.revenue.points.filter((p) => p.realized !== null).slice(-2).map((p) => Math.round((p.monthRatio - 1) * 100));
+  check("Code Rood met omzetdoel: op omzet zoals altijd", fOmzet.revenue.kpi.annualTarget > 0 && JSON.stringify(sigVol?.afwijkingenPct) === JSON.stringify(opOmzet), `${fOmzet.revenue.kpi.annualTarget} ${JSON.stringify(sigVol)} ${JSON.stringify(opOmzet)}`);
+
+  // De prompts (lib/analysis/compute-targets.ts, comparison-facts.ts).
+  const ct = req("./compute-targets") as typeof import("./compute-targets");
+  check("maandtargetRegel: geen 'verwacht 0 conversies' naast een omzetdoel", ct.maandtargetRegel({ conversions: 0, revenue: 12000, adSpend: 0 }) === "verwacht €12000 omzet", ct.maandtargetRegel({ conversions: 0, revenue: 12000, adSpend: 0 }));
+  check("maandtargetRegel: helemaal niets is 'geen maandtarget'", ct.maandtargetRegel({ conversions: 0, revenue: 0, adSpend: 0 }) === "geen maandtarget");
+  check("maandtargetRegel met doel: zoals altijd", ct.maandtargetRegel({ conversions: 81, revenue: 12000, adSpend: 20000 }, undefined, { metSpend: true }) === "verwacht 81 conversies, €12000 omzet, €20000 spend");
+  check("Verwacht deze maand: zonder conversiedoel geen '0 conversies'", ct.verwachtDezeMaandRegel({ conversions: 0 }) === "Verwacht deze maand: geen conversiedoel" && ct.verwachtDezeMaandRegel({ conversions: 81 }) === "Verwacht deze maand: 81 conversies");
+  const geenTekst = ct.geenMaandtargetsTekst({ forecast: f } as Parameters<typeof ct.geenMaandtargetsTekst>[0]) ?? "";
+  check("geen maandtargets: 'data vanaf oktober 2025', niet '2025-10'", geenTekst.includes("(data vanaf oktober 2025)") && !geenTekst.includes("2025-10"), geenTekst);
+  check("geen maandtargets: een groeidoel geeft geen 'op schema'", /zeg niet of het account op schema ligt/.test(geenTekst));
+  const { computePacingFacts, formatPacingFacts } = req("./comparison-facts") as typeof import("./comparison-facts");
+  const pacing = formatPacingFacts(computePacingFacts({ mtd: { conversies: 10, conversiewaarde: 177 }, today: "2026-12-09", targets: { conversies: 0, conversiewaarde: 0 } }));
+  check("pacing in de prompt: target 0 is 'geen maandtarget vastgelegd', nooit 'maandtarget 0'", !/maandtarget 0/.test(pacing) && (pacing.match(/geen maandtarget vastgelegd/g) ?? []).length === 2, pacing);
 }
 
 console.log("Regel C: de budgetstatus");

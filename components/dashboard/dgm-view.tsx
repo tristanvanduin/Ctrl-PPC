@@ -1623,20 +1623,21 @@ export function DgmView({ clientId, kanalen = null, geoClone = null }: {
                   <KolomKop getal>Ratio</KolomKop>
                 </Kop>
                 <Body>
+                  {/* Zonder conversiedoel geen verwachting en geen ratio: die zijn dan 0 en 100%. */}
                   {forecast.conversions.points.map((p) => (
                     <Rij key={p.month}>
                       <NaamCel>{p.monthLabel}</NaamCel>
-                      <GetalCel zacht>{num(p.expected)}</GetalCel>
+                      <GetalCel zacht>{forecast.conversions.kpi.annualTarget > 0 ? num(p.expected) : "—"}</GetalCel>
                       <GetalCel>{p.realized !== null ? num(p.realized) : "—"}</GetalCel>
                       <GetalCel zacht>{p.forecast !== null ? num(p.forecast) : "—"}</GetalCel>
                       <GetalCel
                         className={
-                          p.realized === null ? "text-muted-foreground" :
+                          p.realized === null || !(forecast.conversions.kpi.annualTarget > 0) ? "text-muted-foreground" :
                           p.monthRatio >= 1 ? "text-green-600 font-medium" :
                           p.monthRatio >= 0.85 ? "text-amber-600 font-medium" : "text-red-600 font-medium"
                         }
                       >
-                        {p.realized !== null ? formatPercent(p.monthRatio, 0) : "—"}
+                        {p.realized !== null && forecast.conversions.kpi.annualTarget > 0 ? formatPercent(p.monthRatio, 0) : "—"}
                       </GetalCel>
                     </Rij>
                   ))}
@@ -1657,7 +1658,7 @@ export function DgmView({ clientId, kanalen = null, geoClone = null }: {
                   return (
                     <TotaalRij>
                       <TotaalCel>Heel jaar</TotaalCel>
-                      <TotaalCel getal>{num(t.verwacht)}</TotaalCel>
+                      <TotaalCel getal>{t.verwacht > 0 ? num(t.verwacht) : "—"}</TotaalCel>
                       <TotaalCel getal>{num(t.gerealiseerd)}</TotaalCel>
                       <TotaalCel getal>{num(t.prognose)}</TotaalCel>
                       <TotaalCel getal>{t.verwachtTotNu > 0 ? formatPercent(t.gerealiseerd / t.verwachtTotNu, 0) : "—"}</TotaalCel>

@@ -1020,10 +1020,13 @@ export function computePacingFacts(opts: {
   const daysInMonth = daysInMonthOf(opts.today);
   const metrics = Object.entries(opts.mtd).map(([metric, mtd]) => {
     const projected = Math.round((mtd / daysElapsed) * daysInMonth * 100) / 100;
-    const target = opts.targets?.[metric] ?? null;
-    // Geen target of een target van nul: geen percentage. Een deling door nul als "0%" tonen is
+    // Een target van nul (of minder) is GEEN target: zonder jaardoel (geschatJaardoel mocht niet) is de
+    // maandverwachting 0, en dan stond hier "maandtarget 0" in de prompt. Dan "geen maandtarget vastgelegd".
+    const ruw = opts.targets?.[metric];
+    const target = ruw != null && Number.isFinite(ruw) && ruw > 0 ? ruw : null;
+    // Geen target: geen percentage. Een deling door nul als "0%" tonen is
     // precies het soort stil verzonnen getal waar de number-discipline tegen bedoeld is.
-    const deltaPct = target != null && target !== 0
+    const deltaPct = target != null
       ? Math.round(((projected - target) / target) * 1000) / 10
       : null;
     return { metric, mtd: Math.round(mtd * 100) / 100, projected, target, deltaPct };

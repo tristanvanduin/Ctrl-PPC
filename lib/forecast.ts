@@ -216,7 +216,10 @@ export function actieveMetrics(forecast: ClientForecast): readonly ForecastMetri
   };
   // Een metric zonder doel OMDAT de schatting niet mocht (geschatJaardoel) blijft zichtbaar: dat is
   // geen keuze van de klant maar een meetprobleem, en daar hoort de kaart met zijn waarschuwing bij.
-  const actief = ALLE_FORECAST_METRICS.filter((m) => doelen[m] > 0 || geenDoelVoor(forecast, m) !== null);
+  // Maar alleen als er dit jaar iets gemeten is: een leadgen-klant zonder omzet kreeg anders bij een
+  // onvolledig vorig jaar ineens lege Omzet- en ROAS-kaarten, die vóór regel A verborgen waren (doel 0).
+  const gemeten = (m: ForecastMetric) => forecast[m].points.some((p) => (p.realized ?? 0) > 0);
+  const actief = ALLE_FORECAST_METRICS.filter((m) => doelen[m] > 0 || (geenDoelVoor(forecast, m) !== null && gemeten(m)));
   return actief.length > 0 ? actief : ALLE_FORECAST_METRICS;
 }
 

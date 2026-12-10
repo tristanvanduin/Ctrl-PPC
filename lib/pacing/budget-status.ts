@@ -11,11 +11,12 @@
 // - boven 110%: oranje, "Boven budget";
 // - 90% tot 110%: groen, "Op schema" (tenzij de conversies sterk achterlopen: "Inefficiënt");
 // - 70% tot 90%: oranje, "Achterlopend"; daaronder rood, "Sterk achter".
-// 110 en 125 zijn dezelfde grenzen als de budgetfactor van de health score (lib/health-score.ts:
-// 14 punten boven 110%, 8 boven 125%), zodat kaart en score hetzelfde zeggen. Is het budget een
-// schatting (vorig jaar +5%, niets ingevoerd), dan zegt het label dat erbij: "Boven geschat budget".
+// 90, 110 en 125 zijn dezelfde grenzen als de budgetfactor van de health score (lib/health-score.ts:
+// 20 punten van 90% tot 110%, 14 boven 110%, 8 boven 125%; de tekst "Budget loopt op tempo" vanaf
+// BUDGET_OP_SCHEMA), zodat kaart en score hetzelfde zeggen. Is het budget een schatting (vorig jaar
+// +5%, niets ingevoerd), dan zegt het label dat erbij: "Boven geschat budget".
 //
-// Zuiver en zonder React: lib/pacing/__budget_status_test.ts.
+// Zuiver en zonder React; de toets staat in lib/analysis/__geschat_jaardoel_test.ts (regel C).
 
 import type { DoelHerkomst } from "@/lib/types";
 import { GROEI_SPEND } from "@/lib/analysis/standaard-jaardoel";

@@ -4,7 +4,7 @@ import { useState } from "react";
 import { TrendingUp, TrendingDown, CheckCircle2, Clock, ArrowRight } from "lucide-react";
 import { useClientHistoricalData, useForecast } from "@/lib/client-data-provider";
 import { useCountryFilteredData } from "@/lib/use-country-filtered-data";
-import { actieveMetrics, computeForecast, MONTH_LABELS, type ClientForecast, type ForecastMetric, type ForecastPoint } from "@/lib/forecast";
+import { actieveMetrics, computeForecast, geenDoelVoor, MONTH_LABELS, type ClientForecast, type ForecastMetric, type ForecastPoint } from "@/lib/forecast";
 import { METRIC_LABELS, formatDeltaPercent, formatPercent, formatterFor, geenWaardeLabel, isLowerBetter, zonderData } from "@/lib/forecast-format";
 import { daysInMonthOf } from "@/lib/analysis/comparison-facts";
 import { today } from "@/lib/reporting-date";
@@ -13,6 +13,7 @@ import { PeriodPopover } from "@/components/ui/period-popover";
 import { actieveJaardagen } from "./pacing-monitor";
 import { Vensterlabel } from "@/components/ui/vensterlabel";
 import { Uitleg } from "@/components/ui/uitleg";
+import { geenDoelZin } from "@/lib/analysis/standaard-jaardoel";
 
 const ALLE_METRICS: ForecastMetric[] = ["conversions", "revenue", "roas", "cpa"];
 
@@ -27,6 +28,7 @@ function MonthCard({
   partialRealized,
   partialGeschat,
   monthProgressPct,
+  metDoel = true,
 }: {
   pt: ForecastPoint;
   metric: ForecastMetric;
@@ -44,6 +46,12 @@ function MonthCard({
   partialGeschat?: boolean;
   /** For current month: % of month elapsed */
   monthProgressPct?: number;
+  /**
+   * Of de metric een jaardoel heeft. Zonder doel (regel A of B in lib/analysis/standaard-jaardoel.ts,
+   * of niets ingevoerd en geen schatting) is de verwachting 0 en de ratio 1: dat stond hier als
+   * "Verwacht 0, Ratio 100,0%" in groen. Dan: geen verwachting, geen ratio, geen kleur.
+   */
+  metDoel?: boolean;
 }) {
   const geenData = zonderData(pt);
   const value = pt.realized ?? pt.forecast ?? 0;
@@ -54,11 +62,13 @@ function MonthCard({
   const isPositive = pt.geenNoemer ? !inverted : inverted ? diff <= 0 : diff >= 0;
   const isRealized = pt.realized !== null;
   const isCurrent = variant === "current";
+  // Een oordeel (kleur, afwijking, ratio) alleen met een doel; "geen noemer" is een oordeel zonder doel.
+  const oordeel = metDoel || pt.geenNoemer;
 
   const diffColor = isPositive ? "text-green-600" : "text-red-500";
 
   const borderColors = {
-    previous: geenData && !pt.geenNoemer ? "border-border bg-gray-50/50" : isPositive ? "border-green-200 bg-green-50/50" : "border-red-200 bg-red-50/50",
+    previous: (geenData && !pt.geenNoemer) || !oordeel ? "border-border bg-gray-50/50" : isPositive ? "border-green-200 bg-green-50/50" : "border-red-200 bg-red-50/50",
     current: "border-brand-blue/30 bg-brand-blue/5",
     next: "border-border bg-gray-50/50",
   };
@@ -71,10 +81,13 @@ function MonthCard({
 
   // For current month: partial realized pacing
   const hasPartial = isCurrent && partialRealized !== undefined && partialRealized > 0;
-  const partialPacingPct = hasPartial && monthProgressPct && pt.expected > 0
+  const partialPacingPct = hasPartial && monthProgressPct && metDoel && pt.expected > 0
     ? (partialRealized! / (pt.expected * (monthProgressPct / 100))) * 100
     : 0;
   const partialIsOnTrack = partialPacingPct >= 90;
+  // Zonder doel is er geen tempo om tegen te kleuren: de maandvoortgang staat er neutraal.
+  const voortgangKleur = !metDoel ? "text-muted-foreground" : partialIsOnTrack ? "text-green-600" : "text-amber-500";
+  const voortgangBalk = metDoel && !partialIsOnTrack ? "bg-amber-400" : "bg-brand-blue";
 
   return (
     <div className={`rounded-lg border p-4 ${borderColors[variant]}`}>
@@ -87,7 +100,7 @@ function MonthCard({
             <span className="text-micro text-muted-foreground ml-1.5">{label}</span>
           </div>
         </div>
-        {!geenData && (
+        {!geenData && metDoel && (
           <div className="flex items-center gap-1.5">
             {isPositive
               ? <TrendingUp className="w-3.5 h-3.5 text-green-600" />
@@ -127,13 +140,13 @@ function MonthCard({
         {/* Verwacht */}
         <div className="flex justify-between items-baseline">
           <span className="text-meta text-muted-foreground">Verwacht</span>
-          <span className="text-xs text-muted-foreground">{format(pt.expected)}</span>
+          <span className="text-xs text-muted-foreground">{metDoel ? format(pt.expected) : "—"}</span>
         </div>
       </div>
 
       {/* Ratio bar. Niet bij een maand zonder data: de forecast geeft die de projectiefactor als
           ratio, en dat zou als een gemeten prestatie kleuren. */}
-      {!geenData && <div className="mt-3">
+      {!geenData && metDoel && <div className="mt-3">
         <div className="flex justify-between text-micro mb-1">
           <span className="text-muted-foreground">Ratio</span>
           <span className={`font-semibold ${diffColor}`}>
@@ -148,24 +161,26 @@ function MonthCard({
             style={{ width: `${Math.min(ratio * 100, 120)}%` }}
           />
         </div>
-        {/* Current month: mini progress within the month */}
-        {hasPartial && monthProgressPct && (
+      </div>}
+      {/* De maandvoortgang zegt hoe ver de maand is, ook zonder doel. */}
+      {!geenData && hasPartial && !!monthProgressPct && (
+        <div className={metDoel ? "" : "mt-3"}>
           <div className="mt-1.5">
             <div className="flex justify-between text-micro mb-0.5">
               <span className="text-muted-foreground">Maandvoortgang</span>
-              <span className={`font-medium ${partialIsOnTrack ? "text-green-600" : "text-amber-500"}`}>
+              <span className={`font-medium ${voortgangKleur}`}>
                 {Math.round(monthProgressPct)}% van maand
               </span>
             </div>
             <div className="h-1 bg-white/80 rounded-full overflow-hidden">
               <div
-                className={`h-full rounded-full transition-all ${partialIsOnTrack ? "bg-brand-blue" : "bg-amber-400"}`}
+                className={`h-full rounded-full transition-all ${voortgangBalk}`}
                 style={{ width: `${Math.min(monthProgressPct, 100)}%` }}
               />
             </div>
           </div>
-        )}
-      </div>}
+        </div>
+      )}
     </div>
   );
 }
@@ -226,6 +241,10 @@ export function MonthlyOverviewView({ data, forecast, vandaag }: {
 
   const result = forecast[metric];
   const format = formatterFor(metric);
+  // Zonder jaardoel (geschatJaardoel mocht niet, of niets ingevoerd) is er geen verwachting en geen
+  // ratio: dan het gerealiseerde en de prognose, zonder percentage, kleur of oordeel.
+  const metDoel = result.kpi.annualTarget > 0;
+  const geenDoelReden = metDoel ? null : geenDoelVoor(forecast, metric);
 
   // Previous = last realized month, Current = first forecast, Next = second forecast.
   //
@@ -343,10 +362,13 @@ export function MonthlyOverviewView({ data, forecast, vandaag }: {
       {/* 3 main month cards */}
       <div className="px-5 pb-2">
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-          {prevMonth && <MonthCard pt={prevMonth} metric={metric} year={data.currentYear} format={format} variant="previous" label={kaartLabels.previous} inverted={isLowerBetter(metric)} />}
-          {currMonth && <MonthCard pt={currMonth} metric={metric} year={data.currentYear} format={format} variant="current" label={kaartLabels.current} inverted={isLowerBetter(metric)} partialRealized={voortgang ? partialRealized : undefined} partialGeschat={partialGeschat} monthProgressPct={monthProgressPct} />}
-          {nextMonth && <MonthCard pt={nextMonth} metric={metric} year={data.currentYear} format={format} variant="next" label={kaartLabels.next} inverted={isLowerBetter(metric)} />}
+          {prevMonth && <MonthCard pt={prevMonth} metric={metric} year={data.currentYear} format={format} variant="previous" label={kaartLabels.previous} metDoel={metDoel} inverted={isLowerBetter(metric)} />}
+          {currMonth && <MonthCard pt={currMonth} metric={metric} year={data.currentYear} format={format} variant="current" label={kaartLabels.current} metDoel={metDoel} inverted={isLowerBetter(metric)} partialRealized={voortgang ? partialRealized : undefined} partialGeschat={partialGeschat} monthProgressPct={monthProgressPct} />}
+          {nextMonth && <MonthCard pt={nextMonth} metric={metric} year={data.currentYear} format={format} variant="next" label={kaartLabels.next} metDoel={metDoel} inverted={isLowerBetter(metric)} />}
         </div>
+        {geenDoelReden && (
+          <p className="mt-2 text-micro text-muted-foreground" data-geen-doel>{geenDoelZin(geenDoelReden)}</p>
+        )}
       </div>
 
       {/* All 12 months — focus months highlighted */}
@@ -364,6 +386,8 @@ export function MonthlyOverviewView({ data, forecast, vandaag }: {
               const isPositive = pt.geenNoemer ? !inverted : inverted ? ratio <= 1 : ratio >= 1;
               const ratioColor = isPositive ? "text-green-600" : "text-red-500";
               const barColor = isPositive ? "bg-green-400" : "bg-red-400";
+              // Zonder doel: geen balk en geen percentage (de ratio is dan altijd 100%).
+              const toonRatio = !geenData && metDoel;
 
               return (
                 <button
@@ -388,7 +412,7 @@ export function MonthlyOverviewView({ data, forecast, vandaag }: {
                   </p>
                   <div className="mt-1.5 mx-auto w-full max-w-[36px]">
                     <div className="h-1 bg-gray-100 rounded-full overflow-hidden">
-                      {!geenData && (
+                      {toonRatio && (
                         <div
                           className={`h-full rounded-full ${barColor}`}
                           style={{ width: `${Math.min(ratio * 100, 120)}%` }}
@@ -396,9 +420,11 @@ export function MonthlyOverviewView({ data, forecast, vandaag }: {
                       )}
                     </div>
                   </div>
-                  <p className={`text-micro font-bold mt-0.5 ${geenData && !pt.geenNoemer ? "text-muted-foreground" : ratioColor}`}>
-                    {geenData ? geenWaardeLabel(pt, metric).toLowerCase() : formatPercent(ratio, 0)}
-                  </p>
+                  {(geenData || metDoel) && (
+                    <p className={`text-micro font-bold mt-0.5 ${geenData && !pt.geenNoemer ? "text-muted-foreground" : ratioColor}`}>
+                      {geenData ? geenWaardeLabel(pt, metric).toLowerCase() : formatPercent(ratio, 0)}
+                    </p>
+                  )}
                 </button>
               );
             })}
@@ -424,17 +450,19 @@ export function MonthlyOverviewView({ data, forecast, vandaag }: {
                 const mFormat = formatterFor(m);
                 const mInverted = isLowerBetter(m);
                 const mPositive = mInverted ? p.monthRatio <= 1 : p.monthRatio >= 1;
+                // Per metric: zonder doel geen "verwacht" en geen percentage.
+                const mMetDoel = forecast[m].kpi.annualTarget > 0;
                 return (
                   <div key={m} className="flex items-center justify-between border-b border-border pb-2 last:border-0 last:pb-0">
                     <div>
                       <p className="text-body font-semibold text-brand-gray">{METRIC_LABELS[m]}</p>
                       <p className="text-micro text-muted-foreground">
-                        {mGeenData ? geenWaardeLabel(p, m) : p.realized !== null ? "Gerealiseerd" : "Prognose"} · verwacht {mFormat(p.expected)}
+                        {mGeenData ? geenWaardeLabel(p, m) : p.realized !== null ? "Gerealiseerd" : "Prognose"}{mMetDoel ? ` · verwacht ${mFormat(p.expected)}` : " · geen doel"}
                       </p>
                     </div>
                     <div className="text-right">
                       <p className="text-lead font-bold text-brand-gray">{mGeenData ? "—" : mFormat(mVal)}</p>
-                      {!mGeenData && (
+                      {!mGeenData && mMetDoel && (
                         <p className={`text-micro font-semibold ${mPositive ? "text-green-600" : "text-red-500"}`}>
                           {formatPercent(p.monthRatio, 0)}
                         </p>

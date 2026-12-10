@@ -24,7 +24,7 @@ import type { ClientHistoricalData, MonthlyRecord, WeeklyRecord } from "../types
 import { computeForecast, type ClientForecast } from "../forecast";
 import { today } from "../reporting-date";
 import { klantVanId } from "../tenancy/klanten";
-import { geschatJaardoel, jaardoelMetSchatting } from "./standaard-jaardoel";
+import { geschatJaardoel, jaardoelMetSchatting, maandJaarTekst } from "./standaard-jaardoel";
 
 // "microsoft" leest, net als meta/linkedin, uit fact_core. Zolang de bevroren fase-3-projectie
 // daar geen microsoft-rijen zet, komt dit leeg terug en valt de functie netjes op null -- de
@@ -317,19 +317,30 @@ export function geenMaandtargetsTekst(r: AnalyseDoelen | null | undefined): stri
   const omzet = h?.revenue?.soort === "geen" ? h.revenue.reden : null;
   if (!conv || !omzet) return null;
   return `\n\n## Maandtargets\nGeen maandtargets en geen jaardoel: ${conv.soort === "vorig-jaar-onvolledig"
-    ? `vorig jaar is niet volledig gemeten${conv.vanaf ? ` (data vanaf ${conv.vanaf})` : ""}`
-    : "de meting is onvoldoende"}. Beoordeel tegen de vorige maanden, niet tegen een doel, en noem geen doel of percentage van een doel.`;
+    ? `vorig jaar is niet volledig gemeten${conv.vanaf ? ` (data vanaf ${maandJaarTekst(conv.vanaf)})` : ""}`
+    : "de meting is onvoldoende"}. Beoordeel tegen de vorige maanden, niet tegen een doel, en noem geen doel of percentage van een doel. Dit gaat voor op de doelstellingen hierboven: een groeidoelstelling heeft zonder volledig vorig jaar geen basis, dus zeg niet of het account op schema ligt.`;
 }
 
-/** "verwacht 81 conversies, €12.000 omzet": alleen de delen met een doel (omzet zonder betrouwbare meting valt weg). */
+/**
+ * "verwacht 81 conversies, €12.000 omzet": alleen de delen met een doel. Een metric zonder doel
+ * (geschatJaardoel mocht niet, of de omzetmeting) heeft verwachting 0 en valt weg: met alleen een
+ * ingevoerd omzetdoel stond hier "verwacht 0 conversies, €X omzet".
+ */
 export function maandtargetRegel(
   t: { conversions: number; revenue: number; adSpend: number } | undefined,
   bedrag: (v: number) => string = (v) => `€${v}`,
   { metSpend = false }: { metSpend?: boolean } = {},
 ): string {
   if (!t) return "verwacht ? conversies";
-  const delen = [`verwacht ${t.conversions} conversies`];
+  const delen: string[] = [];
+  if (t.conversions > 0) delen.push(`${t.conversions} conversies`);
   if (t.revenue > 0) delen.push(`${bedrag(t.revenue)} omzet`);
   if (metSpend && t.adSpend > 0) delen.push(`${bedrag(t.adSpend)} spend`);
-  return delen.join(", ");
+  return delen.length > 0 ? `verwacht ${delen.join(", ")}` : "geen maandtarget";
+}
+
+/** "Verwacht deze maand: 81 conversies", of zonder conversiedoel dat er geen is (geen "0 conversies"). */
+export function verwachtDezeMaandRegel(t: { conversions: number } | undefined): string {
+  if (!t) return "Verwacht deze maand: ? conversies";
+  return t.conversions > 0 ? `Verwacht deze maand: ${t.conversions} conversies` : "Verwacht deze maand: geen conversiedoel";
 }

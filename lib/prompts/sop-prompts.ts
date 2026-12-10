@@ -208,7 +208,7 @@ export function buildGoalsSection(config: {
     config.conversionsGrowthPct > 0
   ) {
     goals.push(
-      `- Conversie groeidoelstelling: +${config.conversionsGrowthPct}% MoM groei`
+      `- Conversie groeidoelstelling: +${config.conversionsGrowthPct}% t.o.v. vorig jaar (alleen een doel als vorig jaar volledig gemeten is)`
     );
   }
   if (config.revenueMode === "absolute" && config.revenueAbsolute > 0) {
@@ -220,7 +220,7 @@ export function buildGoalsSection(config: {
     config.revenueGrowthPct > 0
   ) {
     goals.push(
-      `- Omzet groeidoelstelling: +${config.revenueGrowthPct}% MoM groei`
+      `- Omzet groeidoelstelling: +${config.revenueGrowthPct}% t.o.v. vorig jaar (alleen een doel als vorig jaar volledig gemeten is)`
     );
   }
   if (config.primaryConversionAction) {

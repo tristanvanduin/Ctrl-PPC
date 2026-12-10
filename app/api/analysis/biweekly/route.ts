@@ -15,7 +15,7 @@ import {
   type StepResult,
 } from "@/lib/analysis/helpers";
 import { buildEnrichmentContext } from "@/lib/analysis/enrichment";
-import { computeAnalysisTargets, geenMaandtargetsTekst, maandtargetRegel } from "@/lib/analysis/compute-targets";
+import { computeAnalysisTargets, geenMaandtargetsTekst, maandtargetRegel, verwachtDezeMaandRegel } from "@/lib/analysis/compute-targets";
 import { computeDataReliability } from "@/lib/analysis/data-reliability";
 import { computeMetaReliability, computeLinkedinReliability, computeMicrosoftReliability } from "@/lib/analysis/channel-reliability";
 import { sanitizeOutput } from "@/lib/analysis/sanitize";
@@ -92,7 +92,7 @@ function monthText(currentMonth: number, targetResult: Awaited<ReturnType<typeof
     ? `\n\n## Maandtargets (berekend door forecast engine)
 ${targetResult.monthlyExpected.map((t) => `- Maand ${t.month}: ${maandtargetRegel(t, undefined, { metSpend: true })}`).join("\n")}
 Huidige maand: ${currentMonth} (${["Jan","Feb","Mrt","Apr","Mei","Jun","Jul","Aug","Sep","Okt","Nov","Dec"][currentMonth - 1]})
-Verwacht deze maand: ${targetResult.monthlyExpected[currentMonth - 1]?.conversions ?? "?"} conversies
+${verwachtDezeMaandRegel(targetResult.monthlyExpected[currentMonth - 1])}
 BELANGRIJK: Gebruik deze maandtargets als benchmark, NIET het jaardoel.`
     : "";
 }

@@ -37,7 +37,7 @@ import type { ImpressionShareData, WastefulSearchTermData, AdGroupBleederData, C
 import { cpaTrendVanForecast, MIN_CONVERSIES_CPA_TREND } from "./analysis/trend";
 import { formatPercent } from "@/lib/forecast-format";
 import { eersteGeenDoel, geenDoelZin, jaardoelTekst, metToelichting, zonderDoel } from "./analysis/standaard-jaardoel";
-import { budgetGeschat, GESCHAT_BUDGET_TOELICHTING } from "./pacing/budget-status";
+import { BUDGET_OP_SCHEMA, budgetGeschat, GESCHAT_BUDGET_TOELICHTING } from "./pacing/budget-status";
 
 export interface HealthScore {
   /** 0–100, geschaald over de factoren die beoordeeld konden worden. */
@@ -336,9 +336,14 @@ export function computeHealthScore(
     }
   }
 
+  // Zonder conversiedoel meet het volwassen pad niets (de verwachting is nul, de factor 1,0): dan niet
+  // beoordeeld. Hier stond 14 van 20 "neutraal", en dat tilde de totaalscore op voor een account
+  // waarvan niemand weet of het op koers ligt (geschatJaardoel: vorig jaar niet volledig gemeten).
+  const trendZonderDoel = opVerwachting && !(conv.annualTarget > 0);
+  const trendTelt = trendBeoordeeld && !trendZonderDoel;
   factors.push({
     name: "Trend",
-    score: trendBeoordeeld ? trendScore : 0,
+    score: trendTelt ? trendScore : 0,
     maxScore: 20,
     // Dezelfde drempels op de score als altijd. Bij een volwassen account zegt de tekst wat er gemeten
     // is: "Neerwaartse trend" stond er ook bij een vlak account onder een hoog doel.
@@ -349,12 +354,12 @@ export function computeHealthScore(
     // factor. "Stabiel" (de oude tekst) is ook niet gemeten: een dalend account zonder doel kreeg het.
     description: !trendBeoordeeld
       ? "Te weinig maanden voor een trend — niet beoordeeld"
-      : opVerwachting && conv.annualTarget <= 0
-        ? "Geen jaardoel, dus geen verwachting om tegen te meten — neutraal"
+      : trendZonderDoel
+        ? "Geen jaardoel, dus geen verwachting om tegen te meten — niet beoordeeld"
       : opVerwachting
         ? `${trendScore >= 16 ? "Boven verwachting" : trendScore >= 10 ? "Op verwachting" : "Onder verwachting"} (de verwachting volgt ${trendDoel.naam})`
         : trendScore >= 16 ? "Opwaartse trend" : trendScore >= 10 ? "Stabiel" : "Neerwaartse trend",
-    assessed: trendBeoordeeld,
+    assessed: trendTelt,
   });
 
   // ── 4. BUDGET UTILIZATION (20pt) ──
@@ -404,7 +409,7 @@ export function computeHealthScore(
           ? `Boven het geschatte budget (${GESCHAT_BUDGET_TOELICHTING}): ${fmt(spend.ytdRealized)} van ${fmt(spend.annualTarget)} besteed`
           : `Jaarbudget is al op: ${fmt(spend.ytdRealized)} van ${fmt(spend.annualTarget)} besteed`)
       : spendRatio > 1.10 ? `Overbesteding: ${Math.round((spendRatio - 1) * 100)}% boven het ${budgetGeschat(forecast.doelHerkomst?.adSpend) ? "geschatte " : ""}budgettempo`
-      : spendRatio > 0.85 ? "Budget loopt op tempo" : `Onderbesteding: ${Math.round(spendRatio * 100)}% van het budgettempo besteed`,
+      : spendRatio >= BUDGET_OP_SCHEMA ? "Budget loopt op tempo" : `Onderbesteding: ${Math.round(spendRatio * 100)}% van het budgettempo besteed`,
     assessed: budgetBeoordeeld,
   });
 

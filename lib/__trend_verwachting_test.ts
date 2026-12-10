@@ -111,8 +111,10 @@ console.log("Geen jaardoel: geen verwachting om tegen te meten");
   // jaardoel)", naast de Doelstelling-factor die op hetzelfde account "Geen jaardoel ingesteld" zei.
   // Elke Meta of LinkedIn die dit jaar begon bij een klant zonder kpi_targets.
   const h = computeHealthScore(forecast(1, 1, "volwassen", { doel: 0 }));
-  check("zonder doel: score 14 (onveranderd)", trend(h).score === 14, String(trend(h).score));
-  check("zonder doel: zegt dat er geen verwachting is", trend(h).description === "Geen jaardoel, dus geen verwachting om tegen te meten — neutraal", trend(h).description);
+  // Was: score 14, "neutraal", beoordeeld. Review van de jaardoelregels (10 december 2026): zonder doel
+  // meet deze factor niets, en 14 van 20 tilde de totaalscore op. Nu niet beoordeeld, zoals Doelstelling.
+  check("zonder doel: niet beoordeeld, score 0", trend(h).assessed === false && trend(h).score === 0, `${trend(h).assessed} ${trend(h).score}`);
+  check("zonder doel: zegt dat er geen verwachting is", trend(h).description === "Geen jaardoel, dus geen verwachting om tegen te meten — niet beoordeeld", trend(h).description);
   check("zonder doel: niet 'de verwachting volgt'", !trend(h).description.includes("verwachting volgt") && trendAnomalieen(h).every((a) => !a.description.includes("verwachting volgt")),
     JSON.stringify([trend(h).description, trendAnomalieen(h)]));
   check("zonder doel: de Doelstelling-factor zegt hetzelfde", h.factors.find((f) => f.name === "Doelstelling")?.description === "Geen jaardoel ingesteld — niet beoordeeld");

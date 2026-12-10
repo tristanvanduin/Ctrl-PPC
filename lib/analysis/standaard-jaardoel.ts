@@ -59,14 +59,27 @@ export function standaardJaardoel(vorigJaar: JaarTotaal | null): ClientAnnualDat
 //    deeljaar is geen doel. (Op "Alle kanalen" telt de som, dus Google over heel vorig jaar draagt die.)
 // B. Omzet en ROAS ook niet als de omzetmeting zelf niet te vertrouwen is: over vorig jaar en de
 //    gerealiseerde maanden van dit jaar, in de maanden met wezenlijke kosten (minstens een kwart van de
-//    mediaan), ligt de hoogste ROAS per maand meer dan een factor OMZET_ROAS_FACTOR_MAX boven de laagste
-//    (een maand met kosten en 0 omzet telt als ROAS 0, dus altijd). Conversie- en CPA-doel blijven.
-//    Waarom 10: op de demo's en de gezonde accounts in de database (13 tot 14 maanden) ligt de spreiding
-//    tussen 1,7 en 6,8, ook met een piekmaand; de reeks hierboven heeft 100 (0,03 tot 3,11). Een factor
-//    tien laat een seizoen met een Black Friday (3 tot 5) ruim door en vangt een meting die per maand
-//    een orde van grootte verspringt. Waarom niet de spreiding uit lib/analysis/maandreeks.ts: die
-//    beoordeelt één focusmaand tegen de twaalf ervoor (voor breuktaal in een analyse), niet of een reeks
-//    als basis voor een jaardoel kan dienen.
+//    mediaan), ligt de ROAS per maand meer dan een factor OMZET_ROAS_FACTOR_MAX uiteen, GEMETEN ZONDER
+//    DE UITERSTE MAAND AAN ELKE KANT: de op één na hoogste tegen de op één na laagste. Twee of meer
+//    maanden met kosten en 0 omzet zijn dus altijd onbetrouwbaar; één zo'n maand is een uitschieter.
+//    Conversie- en CPA-doel blijven.
+//
+//    Waarom zonder de uitersten. Eerst stond hier de hoogste tegen de laagste maand, en dan hangt het
+//    oordeel aan één maand: een gezond account met één piekmaand (oktober 2025, ROAS 22 naast 1,5 tot
+//    12) viel er met factor 15 onder. Gemeten op ads_account_monthly (10 december 2026, alle echte
+//    accounts met omzet, t/m november 2026, geanonimiseerd), op één na hoogste / op één na laagste:
+//      - gezond: 1,9 / 2,1 / 2,3 / 2,5 / 2,6 / 3,2 / 4,1 / 6,4 (dat piekaccount) / 7,5 (vijf maanden);
+//      - kapot: 77 (het account van de aanleiding, 0,03 tot 3,11) en zes accounts met twee tot zes
+//        maanden kosten zonder omzet (oneindig).
+//    Tussen 7,5 en 77 ligt niets; tien laat een seizoen met Black Friday (3 tot 5) ruim door en vangt
+//    een meting die per maand een orde van grootte verspringt. Met de oude maatstaf (hoogste/laagste)
+//    lagen de gezonde accounts op 2,2 tot 33 (twee boven tien), dus de bewering "1,7 tot 6,8" die hier eerst stond, klopte
+//    niet. Onder OMZETTOETS_MIN_MAANDEN meetellende maanden geen oordeel: na het weglaten van de
+//    uitersten moet er een reeks over zijn. (Regel A eist een vol vorig jaar, dus in de praktijk zijn het
+//    er twaalf of meer.)
+//
+//    Waarom niet de spreiding uit lib/analysis/maandreeks.ts: die beoordeelt één focusmaand tegen de
+//    twaalf ervoor (voor breuktaal in een analyse), niet of een reeks als basis voor een jaardoel kan dienen.
 //
 // Een doel uit Instellingen of client_targets wint altijd (jaardoelMetSchatting, mergeKpiTargets): deze
 // regels gaan alleen over de schatting.
@@ -84,7 +97,7 @@ export const OMZET_ROAS_FACTOR_MAX = 10;
 /** Een maand telt in regel B mee vanaf dit aandeel van de mediaan van de maandkosten. */
 export const OMZETTOETS_MIN_KOSTENAANDEEL = 0.25;
 /** Onder dit aantal meetellende maanden geen oordeel over de omzetmeting (en dus geen blokkade). */
-export const OMZETTOETS_MIN_MAANDEN = 3;
+export const OMZETTOETS_MIN_MAANDEN = 5;
 
 /** De eerste maand met kosten > 0, "YYYY-MM"; null zonder enige. */
 export function eersteMaandMetKosten(reeks: readonly Reeksmaand[]): string | null {
@@ -108,8 +121,9 @@ export function jaarVolledigGemeten(reeks: readonly Reeksmaand[], jaar: number):
 }
 
 /**
- * Regel B: de laagste en hoogste ROAS per maand als de omzetmeting te sterk wisselt, anders null
- * (betrouwbaar, of niet te beoordelen: geen omzet, of te weinig maanden).
+ * Regel B: de laagste en hoogste ROAS per maand (de echte uitersten, voor de tekst) als de omzetmeting
+ * te sterk wisselt, anders null (betrouwbaar, of niet te beoordelen: geen omzet, of te weinig maanden).
+ * Het oordeel zelf rekent zonder de uiterste maand aan elke kant (zie regel B hierboven).
  */
 export function omzetmetingOnbetrouwbaar(reeks: readonly Reeksmaand[]): { laagsteRoas: number; hoogsteRoas: number } | null {
   const perMaand = new Map<string, { kosten: number; omzet: number }>();
@@ -125,10 +139,11 @@ export function omzetmetingOnbetrouwbaar(reeks: readonly Reeksmaand[]): { laagst
   const mediaan = median(maanden.map((m) => m.kosten)) ?? 0;
   const tellen = maanden.filter((m) => m.kosten >= mediaan * OMZETTOETS_MIN_KOSTENAANDEEL);
   if (tellen.length < OMZETTOETS_MIN_MAANDEN) return null;
-  const roas = tellen.map((m) => m.omzet / m.kosten);
-  const laagsteRoas = Math.min(...roas);
-  const hoogsteRoas = Math.max(...roas);
-  return laagsteRoas <= 0 || hoogsteRoas / laagsteRoas > OMZET_ROAS_FACTOR_MAX ? { laagsteRoas, hoogsteRoas } : null;
+  const roas = tellen.map((m) => m.omzet / m.kosten).sort((a, b) => a - b);
+  const laag = roas[1];
+  const hoog = roas[roas.length - 2];
+  const onbetrouwbaar = laag <= 0 || hoog / laag > OMZET_ROAS_FACTOR_MAX;
+  return onbetrouwbaar ? { laagsteRoas: roas[0], hoogsteRoas: roas[roas.length - 1] } : null;
 }
 
 /** De schatting per metric: een getal, of null met de reden in `herkomst`. Nooit 0 als "geen". */

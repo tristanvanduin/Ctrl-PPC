@@ -64,17 +64,20 @@ export function MaandMetriekenPopover({ maand, forecast, prognoseJaar, onClose }
           const mVal = p.realized ?? p.forecast ?? 0;
           const mInverted = isLowerBetter(m);
           const mPositive = mInverted ? p.monthRatio <= 1 : p.monthRatio >= 1;
+          // Zonder jaardoel (geschatJaardoel mocht niet, of niets ingevoerd) is de verwachting 0 en de
+          // ratio 1: dat stond hier als "verwacht 0 · 100%" in groen. Dan geen verwachting en geen percentage.
+          const mMetDoel = forecast[m].kpi.annualTarget > 0;
           return (
             <div key={m} className="flex items-center justify-between border-b border-border pb-2 last:border-0 last:pb-0">
               <div>
                 <p className="text-body font-semibold text-brand-gray">{METRIC_LABELS[m]}</p>
                 <p className="text-micro text-muted-foreground">
-                  {mGeenData ? geenWaardeLabel(p, m) : p.realized !== null ? "Gerealiseerd" : "Prognose"} · verwacht {mFormat(p.expected)}
+                  {mGeenData ? geenWaardeLabel(p, m) : p.realized !== null ? "Gerealiseerd" : "Prognose"}{mMetDoel ? ` · verwacht ${mFormat(p.expected)}` : " · geen doel"}
                 </p>
               </div>
               <div className="text-right">
                 <p className="text-lead font-bold text-brand-gray">{mGeenData ? "—" : mFormat(mVal)}</p>
-                {!mGeenData && (
+                {!mGeenData && mMetDoel && (
                   <p className={`text-micro font-semibold ${mPositive ? "text-green-600" : "text-red-500"}`}>
                     {formatPercent(p.monthRatio, 0)}
                   </p>

@@ -121,7 +121,9 @@ export function ReportExport({ clientId }: { clientId: string }) {
     // Performance factor
     lines.push("## Analyse");
     lines.push("");
-    lines.push(`- **Performance factor**: ${(conv.projectionFactor * 100).toFixed(1)}% (gewogen gemiddelde van gerealiseerde maanden)`);
+    // Alleen met een conversiedoel: zonder doel is de factor per constructie 100%, en dat leest als
+    // "precies op doel".
+    if (conv.annualTarget > 0) lines.push(`- **Performance factor**: ${(conv.projectionFactor * 100).toFixed(1)}% (gewogen gemiddelde van gerealiseerde maanden)`);
     lines.push(forecast.adSpend.kpi.annualTarget > 0
       ? `- **Spend YTD**: ${fmt(forecast.adSpend.kpi.ytdRealized)} van ${fmt(forecast.adSpend.kpi.annualTarget)}${budgetGeschat(forecast.doelHerkomst?.adSpend) ? ` (geschat budget, ${GESCHAT_BUDGET_TOELICHTING})` : ""} (${pct(forecast.adSpend.kpi.diffPct)})`
       : `- **Spend YTD**: ${fmt(forecast.adSpend.kpi.ytdRealized)} (geen budgetdoel)`);
