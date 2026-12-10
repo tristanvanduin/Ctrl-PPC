@@ -13,7 +13,7 @@ import { DIAGNOSE_BASES } from "./diagnose-feiten";
 import { bouwFeitenblad } from "./feitenblad";
 import {
   accounttypeUitDiagnose, bestaatOpBlad, bewijsIds, blackFriday, breukBevestigd, diagnoseRegels, koppelDiagnoses, marktBevestigd, stelDiagnoses,
-  verliestabelRegels, wijzigingsfeiten,
+  evaluatieNaWijziging, verliestabelRegels, wijzigingsfeiten,
 } from "./diagnose";
 import { feitenVoorStap, MAX_FEITREGELS_PER_STAP, vulVerwijzingenIn } from "./feit-render";
 import { ALFA, BETA, CATCH, DISPLAY, GAMMA, c, diagnoseContext as ctx, lfDiagnoseInvoer, lfInvoer } from "./__lf_vorm";
@@ -268,6 +268,24 @@ check("de promptregels noemen id, regel, oordeel en bewijs", regels.length === D
 const diagIds = blad.feiten.filter((f) => !!f.basis && DIAGNOSE_BASES.has(f.basis));
 const nr = (id: string) => Number(id.replace(/^[A-Z]+/, ""));
 check("de feiten van de diagnoselaag krijgen per voorvoegsel de hoogste nummers", diagIds.length > 0 && diagIds.every((d) => blad.feiten.filter((f) => !diagIds.includes(f) && f.id.replace(/\d+$/, "") === d.id.replace(/\d+$/, "")).every((f) => nr(f.id) < nr(d.id))));
+
+// ── Vraag 20 (B): na de evaluatie terugdraaien alleen buiten toeval ──
+{
+  const reeks = (naCpaFactor: number) => ["2026-06", "2026-07", "2026-08", "2026-09", "2026-10", "2026-11"].map((m) => {
+    const na = m >= "2026-09";
+    return c(ALFA, "SEARCH", m, 3000, na ? 30 / naCpaFactor : 30, 0, 1000, 10000);
+  });
+  const evalCtx = ctx({ vandaag: "2026-12-09", wijzigingen: [{ change_datetime: "2026-08-15T10:00:00", resource_type: "CAMPAIGN", change_type: "UPDATE", campaign_name: ALFA, old_value: "", new_value: "", user_email: "x@bureau" }] });
+  const met = (factor: number) => {
+    const b = bouwFeitenblad({ ...lfInvoer(), campagnes: reeks(factor) });
+    return { b, d: stelDiagnoses(b, evalCtx).diagnoses.find((d) => d.detector === "wijzigingen")! };
+  };
+  const dubbel = met(2);
+  check("vraag 20 +: CPA na de wijziging x2 (30 tegen 15 per maand): terugdraaien als kandidaat", evaluatieNaWijziging(dubbel.b, ALFA, "2026-08-15").oordeel === "hoger_buiten_toeval" && dubbel.d.gevolgen.kandidaatActies.some((k) => /terugdraaien/.test(k.ingreep) && k.laag === "evaluatie"), JSON.stringify(dubbel.d.gevolgen.kandidaatActies.map((k) => k.ingreep)));
+  const klein = met(1.2);
+  check("vraag 20 -: CPA x1,2: binnen toeval, geen terugdraaien", evaluatieNaWijziging(klein.b, ALFA, "2026-08-15").oordeel === "binnen_toeval" && !klein.d.gevolgen.kandidaatActies.some((k) => /terugdraaien/.test(k.ingreep)) && /binnen toeval/.test(klein.d.toelichting), klein.d.toelichting);
+  check("vraag 20 -: een wijziging in de focusmaand: nog niet te zeggen (geen volle maand erna)", evaluatieNaWijziging(dubbel.b, ALFA, "2026-11-10").oordeel === "nog_niet_te_zeggen");
+}
 
 console.log(`\n${passed} geslaagd, ${failed} gefaald`);
 if (failed > 0) process.exit(1);

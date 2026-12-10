@@ -51,6 +51,7 @@ import {
 import { DREMPELS } from "./drempels";
 import type { Diagnose, DiagnoseUitkomst, KandidaatActie, Licht, Wijzigingsfeit } from "./diagnose-types";
 import { wachtOpMeetfix } from "./actielagen";
+import { verhoudingBuitenToeval, type VerhoudingToets } from "@/lib/signals/toeval";
 import { meetaanvullingen, meetfixActies, meetgevolgen, slechtste, stelLichtenSamen, telAlarm, uitkomstUitLichten, waardeLicht } from "./meting-lichten";
 import { renderFeit } from "./feit-render";
 import type { CampagneStrategie } from "@/lib/analysis/actiepoort";
@@ -816,6 +817,23 @@ export function wijzigingsfeiten(rijen: readonly Rij[]): Wijzigingsfeit[] {
     }));
 }
 
+/**
+ * Eigenaar, vraag 20 (10 dec 2026), keuze B: na de evaluatieperiode een oordeel per gewijzigde campagne. De maand vóór de
+ * maand van de wijziging tegen de volle maanden erna (t/m de focusmaand), met verhoudingBuitenToeval (lib/signals/toeval.ts).
+ * "hoger_buiten_toeval": terugdraaien is een kandidaat; anders "binnen toeval" of "nog niet te zeggen" (geen volle maand
+ * erna op het blad, of geen conversies ervoor). Maand-v3 leest maanden; een evaluatie per dag vraagt de dagtabellen.
+ */
+export function evaluatieNaWijziging(blad: FeitenBlad, campagne: string, datum: string): { oordeel: VerhoudingToets["oordeel"]; factor: number | null } {
+  const maand = datum.slice(0, 7);
+  const som = (metriek: Metriek, maanden: string[]) => blad.feiten.filter((f) => f.niveau === "campagne" && f.naam === campagne && f.metriek === metriek && f.relatie === "waarde" && !f.basis && maanden.includes(f.periode)).reduce((x, f) => x + f.waarde, 0);
+  const voor = [maandPlus(maand, -1)];
+  const na: string[] = [];
+  for (let m = maandPlus(maand, 1); m <= blad.focusMaand; m = maandPlus(m, 1)) na.push(m);
+  if (na.length === 0) return { oordeel: "nog_niet_te_zeggen", factor: null };
+  const t = verhoudingBuitenToeval({ convVoor: som("conversies", voor), kostenVoor: som("kosten", voor), convNa: som("conversies", na), kostenNa: som("kosten", na) });
+  return { oordeel: t.oordeel, factor: t.factor };
+}
+
 export function diagnoseWijzigingen(blad: FeitenBlad, rijen: readonly Rij[] | null, wijzigingen: readonly Wijzigingsfeit[], vandaag: string, nieuwePeriode: (tekst: string) => string, campagnesNaFocus: readonly string[] | null = null): Concept {
   const kostenVoor = (naam: string, totEnMet: string) => blad.feiten.some((f) => f.niveau === "campagne" && f.naam === naam && f.metriek === "kosten" && f.relatie === "waarde" && !f.basis && isMaand(f.periode) && f.periode <= totEnMet && f.waarde > 0);
   // Nieuwe campagnes: de eerste maand met kosten is de focusmaand.
@@ -842,10 +860,17 @@ export function diagnoseWijzigingen(blad: FeitenBlad, rijen: readonly Rij[] | nu
   const campagnes = [...new Set([...wijzigingen.map((w) => w.campagne).filter((c): c is string => !!c), ...nieuw, ...nieuwNa])];
   const nogTeVroeg = vandaag < conversies;
   const auto = wijzigingen.some((w) => /Auto-Apply/.test(w.tekst));
+  // Vraag 20: na de evaluatiedatum een oordeel per gewijzigde campagne; terugdraaien alleen buiten toeval.
+  const geevalueerd = nogTeVroeg ? [] : [...new Map(wijzigingen.filter((w) => w.campagne && vandaag >= plusDagen(w.datum, DREMPELS.evaluatieConversiesDagen))
+    .map((w) => [w.campagne as string, w] as const)).values()].map((w) => ({ w, ...evaluatieNaWijziging(blad, w.campagne as string, w.datum) }));
+  const terugdraaien = geevalueerd.filter((e) => e.oordeel === "hoger_buiten_toeval");
+  const evaluatieZin = geevalueerd.length > 0
+    ? ` Na de evaluatie: ${geevalueerd.slice(0, 4).map((e) => `"${e.w.campagne}" ${e.oordeel === "hoger_buiten_toeval" ? "kosten per conversie meer dan toeval hoger dan vóór de wijziging" : e.oordeel === "binnen_toeval" ? "verschil binnen toeval" : "nog niet te zeggen"}`).join("; ")}.`
+    : "";
   return {
     regel: "A-08", detector: "wijzigingen", uitkomst: "oranje",
     label: "recente eigen wijzigingen: evalueren, niet opnieuw adviseren",
-    toelichting: `${wijzigingen.slice(0, 6).map((w) => v(w.id)).join("; ")}.${nieuw.length > 0 ? ` Nieuw met kosten in ${maandTekst(blad.focusMaand)}: ${nieuw.slice(0, 4).map((n) => `"${n}"`).join(", ")}.` : ""}${nieuwNa.length > 0 ? ` Nieuw met kosten na ${maandTekst(blad.focusMaand)} (de lopende maand): ${nieuwNa.slice(0, 4).map((n) => `"${n}"`).join(", ")}.` : ""} ${v(pVerkeer)}.`.trim(),
+    toelichting: `${wijzigingen.slice(0, 6).map((w) => v(w.id)).join("; ")}.${evaluatieZin}${nieuw.length > 0 ? ` Nieuw met kosten in ${maandTekst(blad.focusMaand)}: ${nieuw.slice(0, 4).map((n) => `"${n}"`).join(", ")}.` : ""}${nieuwNa.length > 0 ? ` Nieuw met kosten na ${maandTekst(blad.focusMaand)} (de lopende maand): ${nieuwNa.slice(0, 4).map((n) => `"${n}"`).join(", ")}.` : ""} ${v(pVerkeer)}.`.trim(),
     bewijs: [...wijzigingen.slice(0, 6).map((w) => w.id), ...nieuwIds, pVerkeer], zekerheid: "middel", campagnes,
     gevolgen: {
       verboden: ["evalueer_niet_opnieuw_adviseren", "geen_leerfase_claims"],
@@ -865,7 +890,20 @@ export function diagnoseWijzigingen(blad: FeitenBlad, rijen: readonly Rij[] | nu
         conflicten: ["Elke andere actie op dezelfde campagnes vóór de evaluatiedatum maakt het effect van beide onmeetbaar"],
         bijSucces: "Een oordeel over de wijziging op genoeg dagen",
         bijMislukking: "Evalueren kost niets; wat tegenvalt, wordt dan pas een actie",
-      }] : [],
+      }] : terugdraaien.slice(0, 1).map((e): KandidaatActie => ({
+        object: e.w.campagne as string,
+        ingreep: `De wijziging van ${datumTekst(e.w.datum)} terugdraaien of bijstellen: de kosten per conversie liggen erna meer dan toeval hoger`,
+        waarom: "Na de evaluatieperiode is het verschil in kosten per conversie groter dan toeval verklaart (vraag 20)",
+        verwachtEffect: "De kosten per conversie van vóór de wijziging terug; geen bedrag",
+        risico: "Middel: terugdraaien is zelf een wijziging en kan een leerfase geven",
+        wanneer: "na de evaluatie, nu",
+        bewijs: [e.w.id, pVerkeer],
+        laag: "evaluatie",
+        waaromNuZo: "De maand vóór de wijziging tegen de volle maanden erna: een verschil buiten toeval",
+        conflicten: ["Niet tegelijk met andere wijzigingen op deze campagne: dan is het effect weer niet te lezen"],
+        bijSucces: "De campagne terug op haar oude niveau",
+        bijMislukking: "De wijziging opnieuw doorvoeren; de schade is een korte leerfase",
+      })),
     },
   };
 }
