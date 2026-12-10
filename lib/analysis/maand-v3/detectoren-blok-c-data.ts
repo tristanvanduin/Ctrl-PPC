@@ -271,6 +271,8 @@ export interface ActieDeel {
   wissels: ActieWissel[];
   /** Vragen die uit de acties volgen (GA4 en tag samen, een wissel); de vaste meetvraag staat er niet in. */
   vragen: string[];
+  /** Een GA4-import en een Google-tag tellen allebei primair mee (eigenaar, vraag 21 (10 dec 2026): meetlicht oranje). */
+  ga4EnTag?: boolean;
 }
 
 /**
@@ -310,6 +312,7 @@ export function conversieactieDeel(blad: FeitenBlad, acties: readonly Conversiea
     nieuw,
     wissels,
     vragen: [...(ga4.length > 0 && tag.length > 0 ? [vraagGa4EnTag(ga4, tag)] : []), ...wissels.slice(-1).map(vraagWissel)],
+    ga4EnTag: ga4.length > 0 && tag.length > 0,
   };
 }
 

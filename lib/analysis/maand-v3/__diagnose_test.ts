@@ -58,15 +58,26 @@ check("zonder waarde per zoekwoordrij: geen leadoordeel, wel de vraag wat er in 
 
 const meting = van("meting")[0];
 check("meting rood: de waarde per conversie liep van ~8,5 tot ~1.255,9 (148x)", meting.uitkomst === "rood", meting.uitkomst);
-check("meting rood: geen ROAS-advies, eerste bevinding is de meting", meting.gevolgen.verboden.includes("geen_roas_advies") && meting.gevolgen.verplicht.includes("eerste_bevinding_is_meting"));
+// Eigenaar, vraag 1 (10 dec 2026): telling en waarde apart. Hier is de WAARDE kapot (leads en orders, spreiding), de
+// telling niet: ROAS alleen als richting over drie maanden (geen_roas_per_maand), geen waardebieden; CPA en aantallen mogen.
+// Was: geen_roas_advies (één licht).
+check("meting rood op de waarde: geen ROAS per maand, geen waardebieden, eerste bevinding is de meting", meting.gevolgen.verboden.includes("geen_roas_per_maand") && meting.gevolgen.verboden.includes("geen_waardebieden_advies") && meting.gevolgen.verplicht.includes("eerste_bevinding_is_meting"));
+check("meting rood op de waarde, telling groen: geen verbod op conversieoordelen (vraag 1)", meting.lichten?.telling === "groen" && meting.lichten?.waarde === "rood" && !meting.gevolgen.verboden.includes("geen_conversieoordeel") && !meting.gevolgen.verboden.includes("geen_roas_advies"), JSON.stringify(meting.lichten));
 check("meting rood: kandidaat meetaudit in de laag meting, op de meting (niet 'Account')", meting.gevolgen.kandidaatActies[0]?.laag === "meting" && /Conversiemeting/.test(meting.gevolgen.kandidaatActies[0]?.object ?? ""));
-check("meting rood in de piek: de wijziging na de piek (A-06: leerfase buiten de piek)", /na de piek/.test(meting.gevolgen.kandidaatActies[0]?.wanneer ?? ""), meting.gevolgen.kandidaatActies[0]?.wanneer);
+// Eigenaar, vraag 7 (10 dec 2026), keuze C: de meetfix in drie stappen. Herstellen en de nieuwe actie als secundair NU;
+// alleen het primair zetten wacht op de piek. Was: de hele meetactie "na de piek".
+check("meetfix in de piek: herstel en secundair nu, primair zetten na de piek (vraag 7)", meting.gevolgen.kandidaatActies.length >= 3 && meting.gevolgen.kandidaatActies[0]?.wanneer === "nu" && meting.gevolgen.kandidaatActies[1]?.wanneer === "nu" && /na de piek/.test(meting.gevolgen.kandidaatActies[2]?.wanneer ?? ""), meting.gevolgen.kandidaatActies.map((k) => k.wanneer).join(" | "));
+check("meetfix: het risico zegt 'kan de leerfase starten', niet 'start' (vraag 7, 8d)", meting.gevolgen.kandidaatActies.every((k) => !/\bstart de leerfase\b/.test(k.risico)) && /kan de leerfase/.test(meting.gevolgen.kandidaatActies[2]?.risico ?? ""));
 check("conversieacties onbekend: de vraag welke primair staan", meting.gevolgen.vragen.some((q) => /primair/.test(q)));
 // Tegenvoorbeeld: stabiele waarde per conversie, alleen orders.
 const stabielAccount: R[] = (lfInvoer().account as R[]).map((r) => ({ ...r, conversions_value: Number(r.conversions) * 120 }));
 const stabiel = bouwFeitenblad({ ...lfInvoer(), account: stabielAccount, campagnes: (lfInvoer().campagnes as R[]).map((r) => ({ ...r, conversions_value: Number(r.conversions) * 120 })) });
 const stabielUit = stelDiagnoses(stabiel, ctx());
-check("tegenvoorbeeld: stabiele waarde per conversie geeft meting groen", stabielUit.diagnoses.find((d) => d.detector === "meting")?.uitkomst === "groen");
+// Eigenaar, vraag 2 (10 dec 2026), keuze C: zonder bekende conversieacties is W hoogstens oranje. Was: groen.
+const stabielMeting = stabielUit.diagnoses.find((d) => d.detector === "meting");
+check("stabiele waarde, acties onbekend: T groen, W oranje, waardebieden weg (vraag 2)", stabielMeting?.uitkomst === "oranje" && stabielMeting.lichten?.telling === "groen" && stabielMeting.lichten?.waarde === "oranje" && stabielMeting.gevolgen.verboden.includes("geen_waardebieden_advies"), JSON.stringify(stabielMeting?.lichten));
+const stabielBekend = stelDiagnoses(stabiel, ctx({ conversieactiesBekend: true })).diagnoses.find((d) => d.detector === "meting");
+check("tegenvoorbeeld: stabiele waarde per conversie en de acties bekend: meting groen (vraag 2)", stabielBekend?.uitkomst === "groen" && stabielBekend.lichten?.waarde === "groen" && stabielBekend.gevolgen.verboden.length === 0);
 // Klantfeiten (migratie 129): een primaire actie op "verkeerd ingesteld" (de specialist zag het; de API geeft het niet)
 // maakt een stabiel ogende meting rood, met de bevestigde oorzaak. Zonder dat feit was hij hierboven groen.
 const verkeerdFeit = { id: "v", clientId: "x", sleutel: "Telefoonverkoop", waarde: { soort: "conversieactie_status" as const, actie: "Telefoonverkoop", status: "verkeerd_ingesteld" as const, primair: true }, bron: "specialist" as const, zekerheid: "hoog" as const, geldigVanaf: "2026-12-01", geldigTot: null, toelichting: null };
@@ -126,15 +137,19 @@ check("leadaccount met eigen novemberpiek: wel piekmaand (oranje)", leadPiek.dia
 // Review B2 (A-01, L-01): een puur leadaccount met een VASTE waarde per lead heeft een stabiele waarde per
 // conversie, maar dat is geen omzet. Eerst: "waardemeting stabiel genoeg om op te sturen", zonder verbod op ROAS.
 const leadMeting = leadUit.diagnoses.find((d) => d.detector === "meting")!;
-check("puur leadaccount met vaste waarde 20: meting rood", leadMeting.uitkomst === "rood", `${leadMeting.uitkomst} ${leadMeting.label}`);
-check("puur leadaccount: geen ROAS-advies en geen waardebieden", leadMeting.gevolgen.verboden.includes("geen_roas_advies") && leadMeting.gevolgen.verboden.includes("geen_waardebieden_advies"));
+// Eigenaar, vraag 1 (10 dec 2026) en de regel "wanneer W telt" (beslisboom meting, hoofdstuk 0): een leadaccount dat op
+// telling biedt, stuurt niet op de waarde. T beslist de uitkomst (groen); W blijft rood, dus ROAS alleen als richting
+// en geen waardebieden. Was: meting rood met geen_roas_advies.
+check("puur leadaccount met vaste waarde 20: T groen, W rood en telt niet mee", leadMeting.lichten?.telling === "groen" && leadMeting.lichten?.waarde === "rood" && leadMeting.lichten?.waardeTelt === false && leadMeting.uitkomst === "groen", `${leadMeting.uitkomst} ${JSON.stringify(leadMeting.lichten)}`);
+check("puur leadaccount: geen ROAS per maand en geen waardebieden", leadMeting.gevolgen.verboden.includes("geen_roas_per_maand") && leadMeting.gevolgen.verboden.includes("geen_waardebieden_advies"));
 check("puur leadaccount: de reden noemt de leads", /leads met een vaste of lage waarde/.test(leadMeting.toelichting), leadMeting.toelichting);
 check("leads: geen ROAS als rendement (L-01, ontwerp 3.2)", leadUit.diagnoses.find((d) => d.regel === "A-03")?.gevolgen.verboden.includes("geen_roas_als_rendement") === true && at.gevolgen.verboden.includes("geen_roas_als_rendement"));
 // Tegenvoorbeeld: alleen orders, stabiele waarde per conversie: groen, en geen ROAS-verbod uit het accounttype.
 const ordersStabiel = stelDiagnoses(bouwFeitenblad({ ...lfInvoer(), account: stabielAccount, campagnes: (lfInvoer().campagnes as R[]).map((r) => ({ ...r, conversions_value: Number(r.conversions) * 120 })), zoekwoorden: [
   { month: "2026-11-01", match_type: "EXACT", keyword_text: "x", cost: 1000, conversions: 10, conversions_value: 9000, clicks: 100, impressions: 1000 },
   { month: "2026-10-01", match_type: "EXACT", keyword_text: "y", cost: 1000, conversions: 12, conversions_value: 10000, clicks: 100, impressions: 1000 },
-] }), ctx());
+// Vraag 2 (10 dec 2026): groen alleen met bekende conversieacties; daarom hier conversieactiesBekend.
+] }), ctx({ conversieactiesBekend: true }));
 check("tegenvoorbeeld: alleen orders met stabiele waarde: meting groen", ordersStabiel.accounttype?.orders === true && ordersStabiel.accounttype?.leads === false && ordersStabiel.diagnoses.find((d) => d.detector === "meting")?.uitkomst === "groen");
 check("tegenvoorbeeld: alleen orders: geen geen_roas_als_rendement", !ordersStabiel.diagnoses.some((d) => d.gevolgen.verboden.includes("geen_roas_als_rendement")));
 // A-01: een bevestigde breuk maakt de meting ook rood.

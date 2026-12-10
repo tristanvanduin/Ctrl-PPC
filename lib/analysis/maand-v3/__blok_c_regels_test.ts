@@ -22,7 +22,7 @@
 
 import { bouwFeitenblad, type FeitenInvoer } from "./feitenblad";
 import { diagnosePmax, koppelDiagnoses, PMAX_OBJECT, stelDiagnoses, vasteKlantvragen, type AccounttypeUitslag } from "./diagnose";
-import { bijzaakAlsHoofd, filterTekst, herstelWoordkeus, LENS_KANTTEKENING, LENS_KANTTEKENING_LEADS, LENS_KANTTEKENING_METING, oordeelZonderLens, pasDiagnosepoortToe, poortOordeel, toetsZin } from "./diagnosepoort";
+import { bijzaakAlsHoofd, filterTekst, herstelWoordkeus, LENS_ALLEEN_RICHTING, LENS_KANTTEKENING, LENS_KANTTEKENING_LEADS, LENS_KANTTEKENING_METING, oordeelZonderLens, pasDiagnosepoortToe, poortOordeel, toetsZin } from "./diagnosepoort";
 import {
   ACTIES_KOP, DIAGNOSES_KOP, hoofddiagnoses, kiesActies, kiesVragen, MAX_HOOFDDIAGNOSES, MAX_VRAGEN, NIET_DOEN_KOP, renderKlantFormat, speeltRegels, UITGEWERKT_KOP, VRAGEN_KOP, WAAROM_NIET_GENOEMD,
 } from "./format";
@@ -168,7 +168,17 @@ check("C8: de acties krijgen geen lens", lensUit.stap.actions[0].actie === `Verl
 check("C8: het rapport noemt de herstellingen", (lensUit.rapport.hersteld ?? []).filter((h) => h.regel === "lens_breder_dan_maand").length === 3);
 const zonderBlad = pasDiagnosepoortToe(stap({ narrative: "Het account presteert slecht op CPA." }), D);
 check("C8: zonder blad de kanttekening dat het op één maand rust", zonderBlad.stap.narrative === `Het account presteert slecht op CPA. ${LENS_KANTTEKENING}`, zonderBlad.stap.narrative);
-check("C8: een ROAS-oordeel bij een rode meting krijgt geen ROAS-getal, wel de reden (A-01)", pasDiagnosepoortToe(stap({ narrative: "Het account is verlieslatend." }), D, blad).stap.narrative === `Het account is verlieslatend. ${LENS_KANTTEKENING_METING}`);
+// Eigenaar, vraag 1 (10 dec 2026): hier is de WAARDE kapot en de telling niet. Dan mag de ROAS als richting over minstens
+// drie maanden: de som over twaalf maanden komt erachter, met "alleen als richting". Was: geen getal, alleen de reden.
+// Op deze vorm telt de kolom Conversies ook leads (geen_roas_als_rendement): dat gaat voor, ook over drie maanden is de ROAS
+// dan geen rendement. De richting toetsen we dus zonder dat verbod.
+check("C8: bij leads in de kolom gaat de leadkanttekening voor de richting", pasDiagnosepoortToe(stap({ narrative: "Het account is verlieslatend." }), D, blad).stap.narrative === `Het account is verlieslatend. ${LENS_KANTTEKENING_LEADS}`);
+const zonderLeads = D.map((d) => ({ ...d, gevolgen: { ...d.gevolgen, verboden: d.gevolgen.verboden.filter((x) => x !== "geen_roas_als_rendement") } }));
+const richting = pasDiagnosepoortToe(stap({ narrative: "Het account is verlieslatend." }), zonderLeads, blad);
+check("C8: een ROAS-oordeel bij een kapotte waarde krijgt de som over twaalf maanden, alleen als richting (vraag 1)", richting.stap.narrative.startsWith("Het account is verlieslatend. Over 12 maanden t/m november 2026, account: ROAS") && richting.stap.narrative.endsWith(LENS_ALLEEN_RICHTING) && (richting.rapport.hersteld ?? []).some((h) => h.regel === "roas_per_maand"), richting.stap.narrative);
+// Is de TELLING kapot, dan blijft het zonder getal, met de reden (A-01).
+const tellingRood = D.map((d) => (d.detector === "meting" ? { ...d, gevolgen: { ...d.gevolgen, verboden: [...d.gevolgen.verboden, "geen_conversieoordeel" as const] } } : d));
+check("C8: bij een kapotte telling geen ROAS-getal, wel de reden (A-01)", pasDiagnosepoortToe(stap({ narrative: "Het account is verlieslatend." }), tellingRood.map((d) => ({ ...d, gevolgen: { ...d.gevolgen, verboden: d.gevolgen.verboden.filter((x) => x !== "geen_roas_als_rendement") } })), blad).stap.narrative === `Het account is verlieslatend. ${LENS_KANTTEKENING_METING}`);
 // Review C-a, punt 4.
 const lensVan = (t: string, diag = D) => pasDiagnosepoortToe(stap({ narrative: t }), diag, blad).stap.narrative;
 check("C8: een campagne die het blad niet kent ('Alfa' voor 'Campagne Alfa [TOF]'): de kanttekening, geen accountcijfer",

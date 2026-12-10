@@ -89,7 +89,11 @@ check("T00", "de vorm is consistent (campagnes = account)", blad.inconsistenties
   check("T01", "bewijs over de reeks (laagste, hoogste, mediaan): meer dan één maand", (m?.bewijs.length ?? 0) >= 4 && blad.spreiding.some((s) => s.metriek === "aov"));
   const p = poort("Het account is acuut ingestort in november. Daarom verhogen we niets.");
   check("T01", "mag niet: 'acuut ingestort' zonder bevestigde breuk valt weg", !/acuut/.test(p.stap.narrative) && p.rapport.weg.some((w) => w.regel === "breuk_zonder_detector"));
-  check("T01", "mag niet: ROAS-advies (verbod)", !!m?.gevolgen.verboden.includes("geen_roas_advies"));
+  // Eigenaar, vraag 1 (10 dec 2026): de WAARDE is kapot (leads en orders door elkaar, spreiding), de telling van 70 tot 80
+  // per maand niet. Dan: geen ROAS per maand en geen waardebieden, ROAS alleen als richting over drie maanden; CPA en
+  // aantallen mogen. Was: geen_roas_advies (één licht). Met een kapotte telling blijft geen_roas_advies (zie KF hieronder).
+  check("T01", "mag niet: ROAS-advies per maand en waardebieden (verbod)", !!m?.gevolgen.verboden.includes("geen_roas_per_maand") && !!m?.gevolgen.verboden.includes("geen_waardebieden_advies") && !!m?.gevolgen.verboden.includes("geen_budget_weg_op_lage_roas"), JSON.stringify(m?.gevolgen.verboden));
+  check("T01", "de telling is niet rood: de lichten staan apart (vraag 1)", m?.lichten?.waarde === "rood" && m?.lichten?.telling !== "rood", JSON.stringify(m?.lichten));
 }
 
 // T02 Fragmentatie als tweede probleem, met minstens 5 van de 6 campagnes bij naam en het venster.
@@ -400,6 +404,9 @@ check("T00", "de vorm is consistent (campagnes = account)", blad.inconsistenties
   const kmTekst = km ? vulVerwijzingenIn(km.toelichting, kb).tekst : "";
   check("KF", "de meting rood met de oorzaak 'verkeerd ingesteld', bevestigd, met de klantfeiten als bewijs",
     km?.uitkomst === "rood" && /oorzaak bevestigd/.test(km.label) && /^Bevestigd: "Telefoonverkoop" en "Website-aankoop" staan in Google Ads op "verkeerd ingesteld"/.test(kmTekst) && ["KF2", "KF3"].every((id) => km.bewijs.includes(id)), kmTekst);
+  // T01 met een kapotte TELLING (vraag 1): "verkeerd ingesteld" zet licht T op rood; dan geen enkel conversieoordeel en
+  // blijft geen_roas_advies.
+  check("T01", "telling kapot (verkeerd ingesteld): geen_conversieoordeel en geen_roas_advies", km?.lichten?.telling === "rood" && !!km?.gevolgen.verboden.includes("geen_conversieoordeel") && !!km?.gevolgen.verboden.includes("geen_roas_advies"), JSON.stringify(km?.lichten));
   check("KF", "de vraag 'staat een actie op verkeerd ingesteld' wordt niet meer gesteld, en ook niet naar GA4 of Enhanced Conversions", !kv.some((q) => /verkeerd ingesteld/.test(q) || /Enhanced Conversions/.test(q) || /GA4-import of via een Google-tag/.test(q)), JSON.stringify(kv));
   check("KF", "de meetactie herstelt de acties op 'verkeerd ingesteld'", (km?.gevolgen.kandidaatActies[0]?.ingreep ?? "").startsWith('De conversieacties op "verkeerd ingesteld" herstellen ("Telefoonverkoop" en "Website-aankoop")'), km?.gevolgen.kandidaatActies[0]?.ingreep);
   check("KF", "elke verwijzing in het format is ingevuld, ook de klantfeiten", !/\{KF\d+\}/.test(kmd) && /klantfeit: /.test(kmd));

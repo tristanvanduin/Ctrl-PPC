@@ -48,7 +48,8 @@ import { uitgesteldeAfspraak, verbodenActie, zodraAfspraak } from "@/lib/analysi
 import type { FinalSopRecommendation } from "@/lib/analysis/monthly-structured";
 import { vulVerwijzingenIn } from "./feit-render";
 import type { FeitenBlad } from "./feitenblad";
-import type { Diagnose, KandidaatActie, PoortRegelId } from "./diagnose-types";
+import type { Diagnose, KandidaatActie, MeetLichten, PoortRegelId } from "./diagnose-types";
+import { meetLichtenUit } from "./meting-lichten";
 import { DOELVRAAG, UITKOMST_LABEL } from "./diagnose";
 import { inKeten, isAfbouw, LAAG_NAAM, LAAG_RANG, laagVoorHandeling, naActie, sorteerOpLaag, type ActieLaag } from "./actielagen";
 
@@ -185,7 +186,7 @@ export function kiesActies(opts: {
   const afspraken = opts.diagnoses.flatMap((d) => d.afspraken ?? []);
   // A-13: campagnes met budgetverlies maar zonder kans om op te schalen (de diagnose "geen kans").
   const geenKans = opts.diagnoses.filter((d) => d.detector === "budget" && d.regel === "A-13" && d.uitkomst === "groen").flatMap((d) => d.campagnes ?? []);
-  const geenRoas = metingRood || verboden.has("geen_roas_advies") || verboden.has("geen_roas_als_rendement");
+  const geenRoas = metingRood || verboden.has("geen_roas_advies") || verboden.has("geen_roas_per_maand") || verboden.has("geen_roas_als_rendement");
   const rijen: Actierij[] = [];
   for (const a of opts.aanbevelingen) {
     const weg = (reden: string) => lot.push(`"${kort(a.handeling, 80)}" (${a.object}): weg, ${reden}`);
@@ -197,7 +198,7 @@ export function kiesActies(opts: {
     // meting groen is (review C-c, punt 2).
     if (verboden.has("geen_waardebieden_advies") && WAARDEBIEDEN.test(a.handeling)) { weg("waardebieden terwijl een diagnose dat verbiedt (geen_waardebieden_advies)"); continue; }
     if (verboden.has("geen_slim_bieden_zonder_volume") && stapOverOpSlimBieden(a.handeling)) { weg("overstap naar slim bieden terwijl de campagnes geen dertig conversies per maand halen (A-06: geen_slim_bieden_zonder_volume)"); continue; }
-    if (geenRoas && ROAS_STUREN.test(a.handeling)) { weg(metingRood ? "sturen op ROAS terwijl de meting rood is (A-01: geen_roas_advies)" : "sturen op ROAS bij leads (L-01: geen_roas_als_rendement)"); continue; }
+    if (geenRoas && ROAS_STUREN.test(a.handeling)) { weg(metingRood ? `sturen op ROAS terwijl de meting rood is (A-01: ${verboden.has("geen_roas_advies") ? "geen_roas_advies" : "geen_roas_per_maand"})` : verboden.has("geen_roas_per_maand") ? "sturen op ROAS terwijl de waardemeting niet betrouwbaar is (A-01: geen_roas_per_maand)" : "sturen op ROAS bij leads (L-01: geen_roas_als_rendement)"); continue; }
     if (OPSCHALEN.test(a.handeling)) {
       if (geenKans.some((c) => gelijk(c, a.object))) { weg("opschalen op een campagne zonder kans om op te schalen (A-13)"); continue; }
       if (verboden.has("geen_opschalen_op_leadkolom")) { weg("opschalen op de kolom Conversies terwijl die leads telt (A-13, L-01: geen_opschalen_op_leadkolom)"); continue; }
@@ -421,7 +422,10 @@ export const NIET_DOEN_KOP = "## Wat we nu bewust niet doen";
 
 /** De verboden die een handeling uitsluiten, in klanttaal; woordregels (breuk, leerfase) staan er niet in. */
 const NIET_DOEN: Partial<Record<PoortRegelId, string>> = {
+  // Eigenaar, vraag 1 (10 dec 2026): de telling kapot is iets anders dan de waarde kapot.
+  geen_conversieoordeel: "Geen oordeel op conversies, kosten per conversie of ROAS: de telling van de conversies is nu niet betrouwbaar; eerst de meetfix (A-01).",
   geen_roas_advies: "Geen ROAS-doel en geen advies op ROAS: de conversiewaarde is nu geen bruikbare stuurmaat (A-01).",
+  geen_roas_per_maand: "De ROAS niet per maand beoordelen: de waardemeting is niet betrouwbaar genoeg; alleen als richting over minstens drie maanden. Kosten per conversie en aantallen mogen wel (A-01).",
   geen_waardebieden_advies: "Niet overstappen op waardebieden (Doel-ROAS, maximale conversiewaarde) zolang de meting niet klopt (A-01, A-06).",
   geen_roas_als_rendement: "ROAS niet als rendement lezen: de kolom Conversies telt leads, geen verkopen (L-01).",
   geen_opschalen_op_leadkolom: "Niet opschalen op het aantal conversies zolang leads en verkopen niet gescheiden zijn (A-13).",
@@ -492,8 +496,11 @@ export function bronstatusRegel(blad: FeitenBlad): string {
 // regel met de maandcijfers alleen het ROAS-deel. 8 december opende de samenvatting met "ROAS 0,13".
 const ROAS_REGEL = /^-\s*ROAS\b/i;
 const ROAS_DEEL = /,\s*ROAS\s+(?:n\.v\.t(?:\.(?=\.))?|[-\d.,]*\d)/gi;
-export function cijferregelsVoorMeting(regels: readonly string[], metingRood: boolean): string[] {
-  if (!metingRood) return [...regels];
+// Eigenaar, vraag 1 (10 dec 2026): bij een kapotte TELLING gaan ook de regels met conversies en kosten per conversie eruit.
+const CONVERSIE_REGEL = /\bconversies\b|\bCPA\b|\bkosten\s+per\s+(?:conversie|lead|order|verkoop)\b|\bconversieratio\b/i;
+export function cijferregelsVoorMeting(regels: readonly string[], metingRood: boolean, lichten?: MeetLichten | null): string[] {
+  if (lichten?.telling === "rood") return regels.filter((r) => !ROAS_REGEL.test(r) && !CONVERSIE_REGEL.test(r)).map((r) => r.replace(ROAS_DEEL, "")).filter((r) => !/\bROAS\b/i.test(r));
+  if (!metingRood && !(lichten && lichten.waarde !== "groen" && lichten.waardeTelt)) return [...regels];
   return regels.filter((r) => !ROAS_REGEL.test(r)).map((r) => r.replace(ROAS_DEEL, "")).filter((r) => !/\bROAS\b/i.test(r));
 }
 
@@ -538,7 +545,7 @@ export interface KlantFormatInvoer {
 export function renderKlantFormat(invoer: KlantFormatInvoer): string {
   const aannames = invoer.diagnoses.filter((d) => d.aanname).map((d) => `- Aanname: ${d.aanname}`);
   const metingRood = invoer.diagnoses.some((d) => d.detector === "meting" && d.uitkomst === "rood");
-  const cijfers = cijferregelsVoorMeting(invoer.cijferregels, metingRood).slice(0, 4);
+  const cijfers = cijferregelsVoorMeting(invoer.cijferregels, metingRood, meetLichtenUit(invoer.diagnoses)).slice(0, 4);
   const ruimte = MAX_SAMENVATTING_REGELS - cijfers.length - Math.min(aannames.length, 2);
   const samenvatting = [
     "## Samenvatting", "",
