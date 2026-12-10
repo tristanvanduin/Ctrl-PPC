@@ -9,7 +9,8 @@ import type { ClientHistoricalData } from "@/lib/types";
 import { editieNaam, fairCountdown, type UpcomingEdition } from "@/lib/fair/fair-weeks";
 import { today } from "@/lib/reporting-date";
 import { berekenLanding, seizoensduiding } from "@/lib/pacing/landing";
-import { jaardoelTekst, metToelichting } from "@/lib/analysis/standaard-jaardoel";
+import { eersteGeenDoel, geenDoelZin, jaardoelTekst, metToelichting } from "@/lib/analysis/standaard-jaardoel";
+import { budgetStatus, KLEUR } from "@/lib/pacing/budget-status";
 import { Vensterlabel } from "@/components/ui/vensterlabel";
 import { RINGCEL, RING_SAMENGEVAT } from "./channel-pacing";
 import { Uitklap } from "@/components/ui/disclosure";
@@ -192,7 +193,6 @@ export function PacingMonitorView({ data, edition, stapelSmal = false, samenvatt
 
   // On pace? Compare realized vs what was EXPECTED for this period (season-aware)
   const convPaceRatio = convExpectedYtd > 0 ? conv.ytdRealized / convExpectedYtd : 1;
-  const spendPaceRatio = spendExpectedYtd > 0 ? spend.ytdRealized / spendExpectedYtd : 1;
 
   // Daily run rate. Het tempo telt vanaf de eerste maand met een rij (actieveJaardagen); de kop en
   // de resterende dagen blijven op het kalenderjaar, want het doel is een jaardoel.
@@ -222,20 +222,28 @@ export function PacingMonitorView({ data, edition, stapelSmal = false, samenvatt
   const conversieDoel = jaardoelTekst(forecast.doelHerkomst?.conversions);
 
   // Status colors & labels
-  // Conversions: straightforward pace check
-  const convColor = convPaceRatio >= 0.9 ? "#22c55e" : convPaceRatio >= 0.7 ? "#f59e0b" : "#ef4444";
-  const convStatus = convPaceRatio >= 0.9 ? "Op schema" : convPaceRatio >= 0.7 ? "Achterlopend" : "Sterk achter";
+  // Conversions: straightforward pace check. Zonder doel (geen ingevoerd en geen schatting, zie
+  // geschatJaardoel) is er geen verwachting: dan geen percentage en geen oordeel, alleen het
+  // gerealiseerde. Hier stond dan "0%" en, omdat ytdExpected 0 de ratio op 1 zette, "Op schema".
+  const convHeeftDoel = conv.annualTarget > 0 && convExpectedYtd > 0;
+  const convColor = !convHeeftDoel ? KLEUR.grijs : convPaceRatio >= 0.9 ? KLEUR.groen : convPaceRatio >= 0.7 ? KLEUR.oranje : KLEUR.rood;
+  const convStatus = !convHeeftDoel ? "Geen jaardoel" : convPaceRatio >= 0.9 ? "Op schema" : convPaceRatio >= 0.7 ? "Achterlopend" : "Sterk achter";
 
-  // Budget: also consider whether spend is translating into results
-  // If spend is "on track" but conversions are far behind, the spend is inefficient
-  const spendIsOnPace = spendPaceRatio >= 0.9;
-  const convIsWayBehind = convPaceRatio < 0.7;
-  const spendColor = spendIsOnPace && convIsWayBehind
-    ? "#f59e0b"  // amber: spending enough but not getting results
-    : spendPaceRatio >= 0.9 ? "#22c55e" : spendPaceRatio >= 0.7 ? "#f59e0b" : "#ef4444";
-  const spendStatus = spendIsOnPace && convIsWayBehind
-    ? "Inefficiënt"
-    : spendPaceRatio >= 0.9 ? "Op schema" : spendPaceRatio >= 0.7 ? "Achterlopend" : "Sterk achter";
+  // Budget: één regel voor alle schermen (lib/pacing/budget-status.ts). Boven het verwachte tempo of
+  // boven het jaarbudget is nooit groen; een geschat budget heet ook zo.
+  const budget = budgetStatus({
+    ytdRealized: spend.ytdRealized,
+    ytdExpected: spendExpectedYtd,
+    annualTarget: spend.annualTarget,
+    gerealiseerdTot: totMaand,
+    herkomst: forecast.doelHerkomst?.adSpend,
+    conversieTempo: convHeeftDoel ? convPaceRatio : null,
+  });
+  const spendHeeftDoel = budget.soort !== "geen-doel";
+  const spendColor = budget.kleur;
+  const spendStatus = budget.label;
+  // De ene zin als er geen jaardoel is (vorig jaar niet volledig gemeten), onder de ringen.
+  const geenDoel = eersteGeenDoel(forecast.doelHerkomst, ["conversions", "adSpend"]);
 
   return (
     // `flex h-full flex-col` + een grid dat `flex-1` is: deze kaart deelt een rasterrij met de
@@ -289,16 +297,16 @@ export function PacingMonitorView({ data, edition, stapelSmal = false, samenvatt
         {/* Conversions pacing */}
         <div className={ringcel}>
           <div className="relative">
-            <PacingRing pct={convPacingPct} color={convColor} size={ringMaat} />
+            <PacingRing pct={convHeeftDoel ? convPacingPct : 0} color={convColor} size={ringMaat} />
             <div className="absolute inset-0 flex items-center justify-center">
               <span className={`${ringCijfer} font-bold leading-none tabular-nums`} style={{ color: convColor }}>
-                {Math.round(convPacingPct)}%
+                {convHeeftDoel ? `${Math.round(convPacingPct)}%` : "—"}
               </span>
             </div>
           </div>
           <div className="min-w-0">
             <p className="text-title font-semibold text-brand-gray">Conversies</p>
-            <p className="text-body text-muted-foreground">{num(conv.ytdRealized)} / {num(conv.annualTarget)}</p>
+            <p className="text-body text-muted-foreground">{convHeeftDoel ? <>{num(conv.ytdRealized)} / {num(conv.annualTarget)}</> : <>{num(conv.ytdRealized)} gerealiseerd</>}</p>
             <p className="text-body font-semibold" style={{ color: convColor }}>{convStatus}</p>
           </div>
         </div>
@@ -306,17 +314,17 @@ export function PacingMonitorView({ data, edition, stapelSmal = false, samenvatt
         {/* Spend pacing */}
         <div className={ringcel}>
           <div className="relative">
-            <PacingRing pct={spendPacingPct} color={spendColor} size={ringMaat} />
+            <PacingRing pct={spendHeeftDoel ? spendPacingPct : 0} color={spendColor} size={ringMaat} />
             <div className="absolute inset-0 flex items-center justify-center">
               <span className={`${ringCijfer} font-bold leading-none tabular-nums`} style={{ color: spendColor }}>
-                {Math.round(spendPacingPct)}%
+                {spendHeeftDoel ? `${Math.round(spendPacingPct)}%` : "—"}
               </span>
             </div>
           </div>
           <div className="min-w-0">
             <p className="text-title font-semibold text-brand-gray">Budget</p>
-            <p className="text-body text-muted-foreground">{fmt(spend.ytdRealized)} / {fmt(spend.annualTarget)}</p>
-            <p className="text-body font-semibold" style={{ color: spendColor }}>{spendStatus}</p>
+            <p className="text-body text-muted-foreground">{spendHeeftDoel ? <>{fmt(spend.ytdRealized)} / {fmt(spend.annualTarget)}{budget.geschat ? " (geschat)" : ""}</> : <>{fmt(spend.ytdRealized)} besteed</>}</p>
+            <p className="text-body font-semibold" style={{ color: spendColor }} data-budgetstatus={budget.soort}>{spendStatus}</p>
           </div>
         </div>
         </>
@@ -418,14 +426,16 @@ export function PacingMonitorView({ data, edition, stapelSmal = false, samenvatt
               {ringen}
               {tempo}
             </div>
+            {geenDoel && <p className="mt-3 text-micro text-muted-foreground" data-geen-jaardoel>{geenDoelZin(geenDoel)}</p>}
           </>
         );
       }
       // Rood (sterk achter) is een afwijking: dan staat het tempo en wat er nodig is open.
-      const rood = convStatus === "Sterk achter" || spendStatus === "Sterk achter";
+      const rood = convStatus === "Sterk achter" || budget.kleur === KLEUR.rood;
       return (
         <>
           <div className="grid grid-cols-2 items-start gap-3">{ringen}</div>
+          {geenDoel && <p className="mt-3 text-micro text-muted-foreground" data-geen-jaardoel>{geenDoelZin(geenDoel)}</p>}
           <div className="-mx-5 -mb-5 mt-4">
             <Uitklap id="pacing-google-tempo" label="Toon tempo per dag en waar het jaar uitkomt" labelOpen="Verberg tempo en eindstand" afwijkend={rood}>
               <div className="px-5 pb-5 pt-3">

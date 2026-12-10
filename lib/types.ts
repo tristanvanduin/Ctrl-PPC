@@ -34,12 +34,31 @@ export interface ClientAnnualData {
 export type DoelHerkomst =
   | { soort: "absoluut" }
   | { soort: "groei"; groeiPct: number }
-  | { soort: "standaard" };
+  | { soort: "standaard" }
+  /**
+   * GEEN doel: niets ingevoerd, en de schatting mag niet (geschatJaardoel in
+   * lib/analysis/standaard-jaardoel.ts). Het getal in targetCurrentYear is dan 0, de afspraak van
+   * computeForecast voor "zonder doel" (geen verwachting, geen ratio, een tempo als prognose); deze
+   * herkomst zegt waarom, zodat een scherm geen 0 als doel toont en geen terugval op de historie neemt.
+   */
+  | { soort: "geen"; reden: GeenDoelReden };
+
+/** Waarom er geen geschat jaardoel is. */
+export type GeenDoelReden =
+  /** Het basisjaar (vorig jaar) heeft niet in alle twaalf maanden kosten. `vanaf`: eerste maand met kosten ("YYYY-MM"), null zonder enige. */
+  | { soort: "vorig-jaar-onvolledig"; jaar: number; vanaf: string | null }
+  /** Alleen omzet (en dus ROAS): de omzet per euro kosten wisselt te sterk om op te bouwen. */
+  | { soort: "omzetmeting"; laagsteRoas: number; hoogsteRoas: number };
 
 /** De herkomst per metric met een eigen doelveld in Instellingen. Spend volgt uit CPA of ROAS. */
 export interface DoelHerkomstPerMetric {
   conversions: DoelHerkomst;
   revenue: DoelHerkomst;
+  /**
+   * Het budget: ingevoerd (afgeleid uit CPA- of ROAS-doel in Instellingen, of client_targets), de
+   * schatting (vorig jaar +5%) of geen. Ontbreekt hij, dan geldt hij als de schatting, zoals voorheen.
+   */
+  adSpend?: DoelHerkomst;
 }
 
 export interface ClientHistoricalData {
@@ -50,9 +69,9 @@ export interface ClientHistoricalData {
    * Waar `targetCurrentYear` vandaan komt (mergeKpiTargets zet hem, en computeAnalysisTargets voor
    * de rapporten en Code Rood). De schermen zeggen daarmee "jaardoel" of "geschat jaardoel"; hier
    * stond alleen het getal, en toen zei elk scherm "geschat ... er is nog geen doel ingevoerd",
-   * ook naast een doel uit Instellingen. Ontbreekt hij (de prognose van de kanaaltabbladen, hun
-   * health-badges en KanaalHealthRanking: buildChannelForecast, die zijn doel uit client_targets
-   * haalt), dan de schatting, zoals voorheen.
+   * ook naast een doel uit Instellingen. Sinds 10 december 2026 zetten ook de bronnen hem (de
+   * routes, buildChannelForecast, computeAnalysisTargets: geschatJaardoel), met "geen" waar de
+   * schatting niet mag. Ontbreekt hij (een oudere route, een fixture), dan de schatting, zoals voorheen.
    */
   doelHerkomst?: DoelHerkomstPerMetric;
   /**

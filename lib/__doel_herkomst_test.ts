@@ -135,8 +135,12 @@ async function main() {
       rapport: tekst(React.createElement(ReportExport, { clientId })),
     };
   };
+  // Over het JAARDOEL. Een budget zonder CPA- of ROAS-doel is wél een schatting (vorig jaar +5%), en dat
+  // hoort de pacing sinds 10 december 2026 te zeggen ("(geschat)", lib/pacing/budget-status.ts); dat
+  // woord over het budget telt hier dus niet mee.
+  const zonderBudget = (t: string) => t.replace(/\(geschat\)|geschatte? (jaar)?budget(tempo)?|geschat budget/gi, "");
   const nergensGeschat = (s: ReturnType<typeof schermen>) =>
-    [s.badge, s.pacing, s.grafiek, s.rapport].every((t) => !/geschat/i.test(t) && !t.includes("nog geen doel ingevoerd"));
+    [s.badge, s.pacing, s.grafiek, s.rapport].map(zonderBudget).every((t) => !/geschat/i.test(t) && !t.includes("nog geen doel ingevoerd"));
 
   await deel("Instellingen: wat is echt opgeslagen?", async () => {
     // Zonder opgeslagen doel geeft getClientSettings de standaard (groei 10). Dat is geen ingevoerd doel.
@@ -217,7 +221,7 @@ async function main() {
     check("pacing", /\d+% van jaardoel \(vorig jaar \+15%\)/.test(s.pacing), rond(s.pacing, "Op dit tempo"));
     check("grafiek", s.grafiek.includes("om het jaardoel te halen (vorig jaar +15%)."), rond(s.grafiek, "Budget aanbeveling"));
     check("rapport", s.rapport.includes("Het jaardoel (vorig jaar +15%) wordt op basis van de huidige trend niet gehaald."), rond(s.rapport, "Budget Aanbeveling", 260));
-    check("nergens 'geschat'", nergensGeschat(s));
+    check("nergens 'geschat'", nergensGeschat(s), [rond(s.badge, "eschat"), rond(s.pacing, "eschat"), rond(s.grafiek, "eschat"), rond(s.rapport, "ESCHAT")].join(" || "));
     const krimp = computeHealthScore(fc.computeForecast(mergeKpiTargets("krimp", route("krimp")))).factors.find((f) => f.name === "Doelstelling")?.description ?? "";
     check("een krimpdoel met zijn teken: 'vorig jaar -10%'", /van jaardoel \(vorig jaar -10%\)$/.test(krimp), krimp);
   });

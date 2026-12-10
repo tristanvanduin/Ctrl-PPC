@@ -129,7 +129,9 @@ async function main() {
     const cpaTegel = naNa(tegel, "CPA Gerealiseerd YTD", 120);
     check("kanaaltegel CPA: 'Jaarprognose —'", /Jaarprognose —/.test(cpaTegel) && !/Jaarprognose € 0/.test(cpaTegel), cpaTegel);
     const tabel = tekst(React.createElement(ForecastTable, { clientId: "t" }));
-    check("Prognose-tabel CPA: het totaal zegt '—', geen '€ 0' en geen '0%'", /Totaal € 0 — — —/.test(tabel) || /Totaal [^ ]+ [^ ]* — — —/.test(tabel), naNa(tabel, "Totaal", 60));
+    // Sinds 10 december 2026 ook in de kolom Verwacht een streep in plaats van "€ 0": zonder CPA-doel is
+    // er geen verwachting (forecast-table.tsx, metDoel).
+    check("Prognose-tabel CPA: het totaal zegt '—', geen '€ 0' en geen '0%'", /Totaal — — — —/.test(tabel) || /Totaal [^ ]+ [^ ]* — — —/.test(tabel), naNa(tabel, "Totaal", 60));
     const rapport = tekst(React.createElement(ReportExport, { clientId: "t" }));
     const cpaRegel = (rapport.match(/\| CPA \|[^\n]*?\|[^|]*\|[^|]*\|[^|]*\|/) ?? [""])[0];
     check("rapport: de CPA-regel zegt '-' voor de jaarprognose en het verschil", /\| CPA \| - \| [^|]+ \| - \| - \|/.test(cpaRegel), cpaRegel);

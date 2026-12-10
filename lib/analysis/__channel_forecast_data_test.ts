@@ -303,11 +303,18 @@ const dagen = (van: string, tot: string, perMaand: (maand: string) => number, sp
   assert(Math.max(...ex) - Math.min(...ex) <= 1, `de juli-verwachting ook (kreeg ${ex.join("/")})`);
 }
 
-// Zonder doel: computeForecast valt terug op het historisch totaal (zelfde gedrag als Google).
+// Zonder ingesteld doel. Hier stond "valt de forecast terug op het historisch totaal, niet op 0": een
+// doel uit alleen augustus 2025. Sinds 10 december 2026 (regel A, geschatJaardoel) is er zonder
+// volledig gemeten vorig jaar GEEN doel: 0 met herkomst "geen" en de eerste maand erbij, terwijl de
+// prognose zelf blijft rekenen. Het tegenvoorbeeld met een vol jaar staat in
+// lib/analysis/__geschat_jaardoel_test.ts.
 const withoutTarget = buildChannelForecast("c1", rows, [], "meta_ads", "2026-08-23");
 assert(withoutTarget !== null, "forecast zonder doelen levert nog steeds data op");
 if (withoutTarget) {
-  assert(withoutTarget.forecast.conversions.kpi.annualTarget > 0, "zonder ingesteld doel valt de forecast terug op het historisch totaal, niet op 0");
+  const h = withoutTarget.forecast.doelHerkomst?.conversions;
+  assert(withoutTarget.forecast.conversions.kpi.annualTarget === 0 && h?.soort === "geen" && h.reden.soort === "vorig-jaar-onvolledig" && h.reden.vanaf === "2025-08",
+    `vorig jaar alleen augustus: geen doel, met de reden (kreeg ${withoutTarget.forecast.conversions.kpi.annualTarget} ${JSON.stringify(h)})`);
+  assert(withoutTarget.forecast.conversions.kpi.adjustedAnnual > 0, "en wel een prognose");
 }
 
 console.log(`\n${passed} geslaagd, ${failed} gefaald`);

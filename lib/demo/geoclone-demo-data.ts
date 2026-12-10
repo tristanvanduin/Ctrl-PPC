@@ -13,6 +13,7 @@
 // een JS-fixture terwijl Meta, LinkedIn, Microsoft en het Jaaroverzicht uit de database lazen, en
 // de KPI-band telde die twee werelden bij elkaar op.
 
+import { schattingUitJaren } from "@/lib/analysis/standaard-jaardoel";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { GEOCLONE_DEMO_IDS } from "./geoclone-clients";
 import { isGreentechDemo, buildGreentechClientData } from "./greentech-mock";
@@ -253,15 +254,9 @@ export async function buildGeocloneClientData(supabase: SupabaseClient, clientId
   const dataStand = maandbronDataStand(laatsteMaand, laatsteSync);
   const realizedThroughMonth = gerealiseerdTotMaand(dataStand, currentYear, currentYearMonthly.map((m) => m.month));
 
-  const lastFullYear = historicalYears[historicalYears.length - 1] ?? null;
-  const prevConv = lastFullYear?.monthly.reduce((s, m) => s + m.conversions, 0) ?? 0;
-  const prevRev = lastFullYear?.monthly.reduce((s, m) => s + m.revenue, 0) ?? 0;
-  const prevSpend = lastFullYear?.monthly.reduce((s, m) => s + m.adSpend, 0) ?? 0;
-  const targetCurrentYear = {
-    conversions: Math.round(prevConv * 1.10),
-    revenue: Math.round(prevRev * 1.10),
-    adSpend: Math.round(prevSpend * 1.05),
-  };
+  // Dezelfde schatting als de live route (lib/analysis/standaard-jaardoel.ts): hier stond een vierde
+  // kopie van "vorig jaar +10%", op het laatste jaar met data, ook een deeljaar.
+  const { targetCurrentYear, doelHerkomst } = schattingUitJaren(historicalYears, currentYear, currentYearMonthly, realizedThroughMonth);
 
   const campaignsCurrentYear = campaigns.filter((c) => yearNum(c.month) === currentYear).map(mapCampaign);
   const campaignsHistorical = campaigns.filter((c) => yearNum(c.month) === currentYear - 1).map(mapCampaign);
@@ -291,6 +286,7 @@ export async function buildGeocloneClientData(supabase: SupabaseClient, clientId
     realizedThroughMonth,
     dataStand,
     targetCurrentYear,
+    doelHerkomst,
     historicalYears,
     currentYearMonthly,
     currentYearWeekly,

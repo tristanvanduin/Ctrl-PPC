@@ -15,7 +15,7 @@ import {
   type StepResult,
 } from "@/lib/analysis/helpers";
 import { buildEnrichmentContext } from "@/lib/analysis/enrichment";
-import { computeAnalysisTargets } from "@/lib/analysis/compute-targets";
+import { computeAnalysisTargets, geenMaandtargetsTekst, maandtargetRegel } from "@/lib/analysis/compute-targets";
 import { computeDataReliability } from "@/lib/analysis/data-reliability";
 import { computeMetaReliability, computeLinkedinReliability, computeMicrosoftReliability } from "@/lib/analysis/channel-reliability";
 import { sanitizeOutput } from "@/lib/analysis/sanitize";
@@ -85,9 +85,12 @@ function extractTopFindings(output: string): string[] {
 }
 
 function monthText(currentMonth: number, targetResult: Awaited<ReturnType<typeof computeAnalysisTargets>>): string {
+  // Zonder doel (vorig jaar niet volledig gemeten): geen lijst met nullen, wel waarom.
+  const geen = geenMaandtargetsTekst(targetResult);
+  if (geen) return geen;
   return targetResult
     ? `\n\n## Maandtargets (berekend door forecast engine)
-${targetResult.monthlyExpected.map((t) => `- Maand ${t.month}: verwacht ${t.conversions} conversies, €${t.revenue} omzet, €${t.adSpend} spend`).join("\n")}
+${targetResult.monthlyExpected.map((t) => `- Maand ${t.month}: ${maandtargetRegel(t, undefined, { metSpend: true })}`).join("\n")}
 Huidige maand: ${currentMonth} (${["Jan","Feb","Mrt","Apr","Mei","Jun","Jul","Aug","Sep","Okt","Nov","Dec"][currentMonth - 1]})
 Verwacht deze maand: ${targetResult.monthlyExpected[currentMonth - 1]?.conversions ?? "?"} conversies
 BELANGRIJK: Gebruik deze maandtargets als benchmark, NIET het jaardoel.`

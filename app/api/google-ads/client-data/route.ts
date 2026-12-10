@@ -27,7 +27,7 @@ import {
 } from "@/lib/api/adapter";
 import { googleToegangAntwoord, googleToegangVoorKlant } from "@/lib/tenancy/credentials";
 import { googleLeesfout } from "@/lib/tenancy/google-leesfout";
-import { standaardJaardoel } from "@/lib/analysis/standaard-jaardoel";
+import { schattingUitJaren } from "@/lib/analysis/standaard-jaardoel";
 import { vereisKlantToegangUitBody } from "@/lib/auth/server";
 import { klantIdVanGoogleKlant } from "@/lib/auth/klanttoegang";
 
@@ -173,16 +173,12 @@ export async function GET(request: NextRequest) {
     const dataStand = liveDataStand();
     const realizedThroughMonth = gerealiseerdTotMaand(dataStand, currentYear, currentYearMonthly.map((m) => m.month));
 
-    // De gedeelde terugval (lib/analysis/standaard-jaardoel.ts) zolang er geen doel is ingevoerd.
-    const lastFullYear = historicalYearsData.length > 0
-      ? historicalYearsData[historicalYearsData.length - 1]
-      : null;
-
-    const targetCurrentYear = standaardJaardoel(lastFullYear === null ? null : {
-      conversions: lastFullYear.monthly.reduce((s, m) => s + m.conversions, 0),
-      revenue: lastFullYear.monthly.reduce((s, m) => s + m.revenue, 0),
-      adSpend: lastFullYear.monthly.reduce((s, m) => s + m.adSpend, 0),
-    });
+    // De gedeelde schatting (lib/analysis/standaard-jaardoel.ts) zolang er geen doel is ingevoerd:
+    // vorig jaar plus groei, alleen als vorig jaar in alle twaalf maanden kosten had (regel A), en
+    // omzet niet als de omzetmeting per maand een orde van grootte verspringt (regel B). Hier stond
+    // "het laatste jaar met data", ook een kwart jaar: een account vanaf oktober kreeg drie maanden x
+    // 1,05 als jaarbudget. Zonder schatting gaat de herkomst "geen" mee, met de reden.
+    const { targetCurrentYear, doelHerkomst } = schattingUitJaren(historicalYearsData, currentYear, currentYearMonthly, realizedThroughMonth);
 
     // Campaign data — includes all statuses (ENABLED, PAUSED, REMOVED)
     // so historical performance of paused/removed campaigns is preserved
@@ -380,6 +376,7 @@ export async function GET(request: NextRequest) {
       realizedThroughMonth,
       dataStand,
       targetCurrentYear,
+      doelHerkomst,
       historicalYears: historicalYearsData,
       currentYearMonthly,
       currentYearWeekly,

@@ -273,8 +273,11 @@ console.log("Pacing samengevat: de ringen open, het tempo erachter, rood open");
 {
   const pm = (d: ClientHistoricalData, samenvatten?: boolean) => renderToStaticMarkup(createElement(PacingMonitorView, { data: d, samenvatten }));
   const voorKnop = (h: string) => tekst(h.slice(0, h.indexOf('aria-controls="uitklap-pacing-google-tempo"')));
-  // Op schema: 2.600 doel, de prognose ligt erboven.
-  const opSchema = pm(data, true);
+  // Op schema: 2.600 doel, de prognose ligt erboven. Met een budget dat op tempo loopt: in `data`
+  // is € 117.000 in augustus al op (€ 153.850 besteed), en sinds 10 december 2026 is dat rood
+  // ("Boven geschat jaarbudget", lib/pacing/budget-status.ts), dus een afwijking die openklapt.
+  const dataOpSchema = maakData({ conversions: 2600, revenue: 282062, adSpend: 230000 });
+  const opSchema = pm(dataOpSchema, true);
   const deel = uitklap(opSchema, "pacing-google-tempo");
   check("op schema: de ringen met hun oordeel en hun percentage staan open", /Op schema/.test(voorKnop(opSchema)) && /\d+%/.test(voorKnop(opSchema)), voorKnop(opSchema).slice(0, 300));
   check("op schema: het tempo staat dicht, met een label dat zegt wat erachter zit", deel !== null && !deel.open && deel.verborgen && /tempo per dag/.test(deel.knop) && /jaar uitkomt/.test(deel.knop), JSON.stringify(deel?.knop));

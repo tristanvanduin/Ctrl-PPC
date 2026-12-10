@@ -33,6 +33,7 @@ import {
   MonthlyRecord,
   WeeklyRecord,
   type DoelHerkomstPerMetric,
+  type GeenDoelReden,
 } from "./types";
 import { median, medianAbsoluteDeviation } from "@/lib/util/stats";
 import { safeDiv } from "@/lib/util/math";
@@ -213,8 +214,26 @@ export function actieveMetrics(forecast: ClientForecast): readonly ForecastMetri
     roas: forecast.roas.kpi.annualTarget,
     cpa: forecast.cpa.kpi.annualTarget,
   };
-  const actief = ALLE_FORECAST_METRICS.filter((m) => doelen[m] > 0);
+  // Een metric zonder doel OMDAT de schatting niet mocht (geschatJaardoel) blijft zichtbaar: dat is
+  // geen keuze van de klant maar een meetprobleem, en daar hoort de kaart met zijn waarschuwing bij.
+  const actief = ALLE_FORECAST_METRICS.filter((m) => doelen[m] > 0 || geenDoelVoor(forecast, m) !== null);
   return actief.length > 0 ? actief : ALLE_FORECAST_METRICS;
+}
+
+/**
+ * Waarom deze metric GEEN doel heeft, als de schatting niet mocht (regels A en B in
+ * lib/analysis/standaard-jaardoel.ts); null als hij een doel heeft of gewoon niets is ingevoerd.
+ * ROAS hangt aan omzet (of budget), CPA aan conversies (of budget): zonder een van beide is er
+ * geen afgeleid doel.
+ */
+export function geenDoelVoor(forecast: Pick<ClientForecast, "doelHerkomst">, metric: ForecastMetric | "adSpend"): GeenDoelReden | null {
+  const h = forecast.doelHerkomst;
+  const reden = (k: "conversions" | "revenue" | "adSpend") => {
+    const x = h?.[k];
+    return x?.soort === "geen" ? x.reden : null;
+  };
+  if (metric === "conversions" || metric === "revenue" || metric === "adSpend") return reden(metric);
+  return metric === "roas" ? reden("revenue") ?? reden("adSpend") : reden("conversions") ?? reden("adSpend");
 }
 
 /**
@@ -1388,6 +1407,38 @@ export function computeBudgetRecommendation(
   };
 }
 
+// ── Zonder doel ──────────────────────────────────────────────────────────
+
+/**
+ * Een kernreeks zonder doel: dezelfde gerealiseerde maanden en dezelfde prognose, maar geen jaardoel,
+ * geen verwachting per maand of week, geen ratio en geen afwijking. Voor een metric waarvan de
+ * schatting niet mocht (herkomst "geen": vorig jaar niet volledig gemeten, of de omzetmeting): de
+ * prognose rekende met het rekendoel (alleen de seizoensvorm telt, de schaal valt weg in de factor),
+ * en elk scherm dat op `annualTarget > 0` toetst, toont dan geen doel en geen oordeel. Een 0 als doel
+ * leest verder nergens als "gehaald": diffPct is 0, de ratio's zijn 1, en de herkomst zegt waarom.
+ */
+export function zonderDoelResultaat(r: ForecastResult): ForecastResult {
+  return {
+    ...r,
+    points: r.points.map((p) => ({ ...p, expected: 0, monthRatio: 1 })),
+    weeklyPoints: r.weeklyPoints.map((w) => ({ ...w, expected: 0 })),
+    kpi: {
+      ...r.kpi,
+      annualTarget: 0,
+      ytdExpected: 0,
+      diffPct: 0,
+      performanceRatio: 1,
+      monthlyRatios: r.kpi.monthlyRatios.map(() => 1),
+      // Beschrijvend: er is geen verwachting om tegen te meten (de Trend-factor en de inzichten lezen hem).
+      projectionFactor: 1,
+    },
+  };
+}
+
+function metDoelVan(r: ForecastResult, geenDoel: boolean): ForecastResult {
+  return geenDoel ? zonderDoelResultaat(r) : r;
+}
+
 // ── Public API ───────────────────────────────────────────────────────────
 
 export function computeForecast(data: ClientHistoricalData): ClientForecast {
@@ -1447,13 +1498,16 @@ export function computeForecast(data: ClientHistoricalData): ClientForecast {
     ? { spendExpected: adSpendResult.points.map((p) => p.expected), maturity }
     : undefined;
 
-  const conversions = forecastCoreMetric(data, "conversions", safeTarget.conversions, spendFactor, efficiencyOverride);
+  // Zonder doel (herkomst "geen", geschatJaardoel): de prognose rekent zoals altijd met het rekendoel,
+  // daarna gaat het doel eruit (zonderDoelResultaat), vóór ROAS, CPA en het budgetadvies ervan afleiden.
+  const geen = (m: CoreMetric) => data.doelHerkomst?.[m]?.soort === "geen";
+  const conversions = metDoelVan(forecastCoreMetric(data, "conversions", safeTarget.conversions, spendFactor, efficiencyOverride), geen("conversions"));
   conversions.metric = "conversions";
 
-  const revenue = forecastCoreMetric(data, "revenue", safeTarget.revenue, spendFactor, efficiencyOverride);
+  const revenue = metDoelVan(forecastCoreMetric(data, "revenue", safeTarget.revenue, spendFactor, efficiencyOverride), geen("revenue"));
   revenue.metric = "revenue";
 
-  const adSpend = adSpendResult;
+  const adSpend = metDoelVan(adSpendResult, geen("adSpend"));
   adSpend.metric = "cpa"; // Will be used for CPA derivation
 
   // Derived metrics
@@ -1466,7 +1520,7 @@ export function computeForecast(data: ClientHistoricalData): ClientForecast {
   return {
     conversions,
     revenue,
-    adSpend: adSpendResult,
+    adSpend,
     roas,
     cpa: cpaResult,
     budgetRecommendation,

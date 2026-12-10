@@ -4,13 +4,25 @@ import { useState } from "react";
 import { FileText, Copy, Check, Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useClientHistoricalData, useForecast } from "@/lib/client-data-provider";
-import { computeForecast, jaarprognoseVerhouding, MONTH_LABELS, ytdGerealiseerd, type ForecastPoint } from "@/lib/forecast";
+import { computeForecast, geenDoelVoor, jaarprognoseVerhouding, MONTH_LABELS, ytdGerealiseerd, type ClientForecast, type ForecastPoint } from "@/lib/forecast";
 import { getClientSettings } from "@/lib/client-settings";
 import { useKlanten } from "@/lib/clients";
 import { fixMojibake } from "@/lib/analysis/sanitize";
 import { formatRoas, zonderData } from "@/lib/forecast-format";
 import { BRAND_NAME } from "@/lib/branding/brand";
-import { jaardoelTekst, nogGeenDoelIngevoerd } from "@/lib/analysis/standaard-jaardoel";
+import { geenDoelZin, jaardoelTekst, nogGeenDoelIngevoerd } from "@/lib/analysis/standaard-jaardoel";
+import { budgetGeschat, GESCHAT_BUDGET_TOELICHTING } from "@/lib/pacing/budget-status";
+import type { GeenDoelReden } from "@/lib/types";
+
+/** De redenen waarom er geen doel is, elk één keer (conversies en budget delen meestal dezelfde). */
+function geenDoelRedenen(forecast: ClientForecast): GeenDoelReden[] {
+  const uit: GeenDoelReden[] = [];
+  for (const m of ["conversions", "revenue", "adSpend"] as const) {
+    const r = geenDoelVoor(forecast, m);
+    if (r && !uit.some((u) => u.soort === r.soort)) uit.push(r);
+  }
+  return uit;
+}
 
 function fmt(v: number): string {
   return new Intl.NumberFormat("nl-NL", {
@@ -38,8 +50,9 @@ export function maandRegel(pt: ForecastPoint): string {
   const geenData = zonderData(pt);
   const value = pt.realized !== null ? num(pt.realized) : pt.forecast !== null ? `*${num(pt.forecast)}*` : "-";
   const label = geenData ? "Geen data" : pt.realized !== null ? "Gerealiseerd" : "Prognose";
-  const ratio = geenData ? "-" : `${(pt.monthRatio * 100).toFixed(0)}%`;
-  return `| ${pt.monthLabel} | ${num(pt.expected)} | ${value} | ${label} | ${ratio} |`;
+  // Zonder verwachting (geen doel) ook geen ratio: monthRatio staat dan op 1, wat als 100% las.
+  const ratio = geenData || !(pt.expected > 0) ? "-" : `${(pt.monthRatio * 100).toFixed(0)}%`;
+  return `| ${pt.monthLabel} | ${pt.expected > 0 ? num(pt.expected) : "-"} | ${value} | ${label} | ${ratio} |`;
 }
 
 export function ReportExport({ clientId }: { clientId: string }) {
@@ -83,12 +96,19 @@ export function ReportExport({ clientId }: { clientId: string }) {
     lines.push("");
     lines.push("| KPI | YTD Gerealiseerd | Jaardoel | Jaarprognose | Verschil |");
     lines.push("|-----|-----------------|----------|-------------|----------|");
-    lines.push(`| Conversies | ${num(conv.ytdRealized)} | ${num(conv.annualTarget)} | ${num(conv.adjustedAnnual)} | ${pct(conv.diffPct)} |`);
-    lines.push(`| Omzet | ${fmt(rev.ytdRealized)} | ${fmt(rev.annualTarget)} | ${fmt(rev.adjustedAnnual)} | ${pct(rev.diffPct)} |`);
+    // Zonder doel (niets ingevoerd en geen schatting, zie geschatJaardoel) een streep in de kolommen
+    // jaardoel en verschil: een "0" of "+0%" leest als een doel dat gehaald is.
+    const doelOf = (doel: number, opmaak: (v: number) => string) => (doel > 0 ? opmaak(doel) : "-");
+    const verschilOf = (doel: number, diff: number) => (doel > 0 ? pct(diff) : "-");
+    lines.push(`| Conversies | ${num(conv.ytdRealized)} | ${doelOf(conv.annualTarget, num)} | ${num(conv.adjustedAnnual)} | ${verschilOf(conv.annualTarget, conv.diffPct)} |`);
+    lines.push(`| Omzet | ${fmt(rev.ytdRealized)} | ${doelOf(rev.annualTarget, fmt)} | ${fmt(rev.adjustedAnnual)} | ${verschilOf(rev.annualTarget, rev.diffPct)} |`);
     // Zonder noemer geen jaarprognose en geen verschil (jaarprognoseVerhouding), zoals de YTD-kolom.
-    lines.push(`| ROAS | ${roasYtd === null ? "-" : formatRoas(roasYtd)} | ${formatRoas(roas.annualTarget)} | ${roasPrognose === null ? "-" : formatRoas(roasPrognose)} | ${roasPrognose === null ? "-" : pct(roas.diffPct)} |`);
-    lines.push(`| CPA | ${cpaYtd === null ? "-" : fmt(cpaYtd)} | ${fmt(cpa.annualTarget)} | ${cpaPrognose === null ? "-" : fmt(cpaPrognose)} | ${cpaPrognose === null ? "-" : pct(cpa.diffPct)} |`);
+    lines.push(`| ROAS | ${roasYtd === null ? "-" : formatRoas(roasYtd)} | ${doelOf(roas.annualTarget, formatRoas)} | ${roasPrognose === null ? "-" : formatRoas(roasPrognose)} | ${roasPrognose === null ? "-" : verschilOf(roas.annualTarget, roas.diffPct)} |`);
+    lines.push(`| CPA | ${cpaYtd === null ? "-" : fmt(cpaYtd)} | ${doelOf(cpa.annualTarget, fmt)} | ${cpaPrognose === null ? "-" : fmt(cpaPrognose)} | ${cpaPrognose === null ? "-" : verschilOf(cpa.annualTarget, cpa.diffPct)} |`);
     lines.push("");
+    // Waarom er geen doel staat, één keer: vorig jaar niet volledig gemeten, of de omzetmeting.
+    for (const reden of geenDoelRedenen(forecast)) lines.push(`_${geenDoelZin(reden)}_`);
+    if (geenDoelRedenen(forecast).length > 0) lines.push("");
 
     // Monthly breakdown
     lines.push("## Maandoverzicht (Conversies)");
@@ -102,7 +122,9 @@ export function ReportExport({ clientId }: { clientId: string }) {
     lines.push("## Analyse");
     lines.push("");
     lines.push(`- **Performance factor**: ${(conv.projectionFactor * 100).toFixed(1)}% (gewogen gemiddelde van gerealiseerde maanden)`);
-    lines.push(`- **Spend YTD**: ${fmt(forecast.adSpend.kpi.ytdRealized)} van ${fmt(forecast.adSpend.kpi.annualTarget)} (${pct(forecast.adSpend.kpi.diffPct)})`);
+    lines.push(forecast.adSpend.kpi.annualTarget > 0
+      ? `- **Spend YTD**: ${fmt(forecast.adSpend.kpi.ytdRealized)} van ${fmt(forecast.adSpend.kpi.annualTarget)}${budgetGeschat(forecast.doelHerkomst?.adSpend) ? ` (geschat budget, ${GESCHAT_BUDGET_TOELICHTING})` : ""} (${pct(forecast.adSpend.kpi.diffPct)})`
+      : `- **Spend YTD**: ${fmt(forecast.adSpend.kpi.ytdRealized)} (geen budgetdoel)`);
     lines.push(cpaYtd === null ? "- **CPA trend**: geen conversies YTD, dus geen CPA" : `- **CPA trend**: ${fmt(cpaYtd)} gemiddeld YTD`);
     lines.push("");
 

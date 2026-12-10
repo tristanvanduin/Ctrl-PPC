@@ -26,7 +26,7 @@ import { buildClientDataFromApi, type ApiMonthlyData, type ApiWeeklyData, type Y
 import { computeForecast, type ClientForecast } from "@/lib/forecast";
 import { kanaalGestopt, stilgelegd } from "@/lib/forecast-som";
 import { resolveTargets, type TargetRow } from "./o2-targets-cost";
-import { jaardoelMetTerugval } from "./standaard-jaardoel";
+import { geschatJaardoel, jaardoelMetSchatting, type Reeksmaand } from "./standaard-jaardoel";
 import { volleMaand, dagkanaalDataTot, type DataStandSamen } from "@/lib/sync/datastand";
 import { startLaatsteLoop } from "@/lib/period/kanaal-maanden";
 import {
@@ -292,20 +292,21 @@ export function buildChannelForecastUitEmmers(
   // nul was elke week "verwacht 0" en elke ratio 0% -- geen verwachting, geen balk, geen kleur.
   // Op Google werkte dezelfde sectie wél, niet omdat dat kanaal anders is maar omdat zijn route
   // de terugval kende en deze niet.
+  //
+  // Sinds 10 december 2026 met de regels van geschatJaardoel: alleen op een volledig gemeten vorig
+  // jaar (een Microsoft die in juli begon kreeg "vorig jaar +10%" op een half jaar), en omzet niet op
+  // een omzetmeting die per maand een orde van grootte verspringt.
   const currentYear = Number(todayIso.slice(0, 4));
-  const vorig = emmers.jaren.find(({ jaar }) => jaar === currentYear - 1);
-  const vorigJaar = vorig
-    ? vorig.monthly.reduce((t, m) => ({ conversions: t.conversions + m.conversions, revenue: t.revenue + m.revenue, adSpend: t.adSpend + m.adSpend }),
-      { conversions: 0, revenue: 0, adSpend: 0 })
-    : null;
-
-  const targetCurrentYear: ClientAnnualData = jaardoelMetTerugval(
+  const reeks: Reeksmaand[] = emmers.jaren.flatMap(({ jaar, monthly }) =>
+    monthly.map((m) => ({ maand: `${jaar}-${String(m.month).padStart(2, "0")}`, conversions: m.conversions, revenue: m.revenue, adSpend: m.adSpend })));
+  const { targetCurrentYear, doelHerkomst } = jaardoelMetSchatting(
     { conversions: targets.conversions, revenue: targets.conversion_value, adSpend: targets.spend },
-    vorigJaar,
+    geschatJaardoel(reeks, currentYear, gerealiseerdTot(emmers.laatsteDag, todayIso, dataTot)),
   );
 
-  const data = buildChannelHistoricalDataUitEmmers(clientId, emmers, targetCurrentYear, todayIso, dataTot);
-  if (!data) return null;
+  const zonder = buildChannelHistoricalDataUitEmmers(clientId, emmers, targetCurrentYear, todayIso, dataTot);
+  if (!zonder) return null;
+  const data: ClientHistoricalData = { ...zonder, doelHerkomst };
   // Dezelfde stopregel als "Alle kanalen" (kanaalGestopt): geen data in de laatste gerealiseerde
   // maand of later, en geen seizoenspauze, dan na het gerealiseerde een prognose van nul. Zonder
   // regel projecteerde een gepauzeerd account met een gezonde sync november en december op zijn

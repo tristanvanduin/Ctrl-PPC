@@ -24,6 +24,7 @@ import type { ClientHistoricalData, MonthlyRecord, WeeklyRecord } from "../types
 import { computeForecast, type ClientForecast } from "../forecast";
 import { today } from "../reporting-date";
 import { klantVanId } from "../tenancy/klanten";
+import { geschatJaardoel, jaardoelMetSchatting } from "./standaard-jaardoel";
 
 // "microsoft" leest, net als meta/linkedin, uit fact_core. Zolang de bevroren fase-3-projectie
 // daar geen microsoft-rijen zet, komt dit leeg terug en valt de functie netjes op null -- de
@@ -264,30 +265,24 @@ export async function computeAnalysisTargets(
     }
   }
 
-  // Compute previous year totals for default target (10% growth)
-  const prevYearRows = byYear.get(currentYear - 1) ?? [];
-  const prevConv = prevYearRows.reduce((s, r) => s + r.conversions, 0);
-  const prevRev = prevYearRows.reduce((s, r) => s + r.conversions_value, 0);
-  const prevSpend = prevYearRows.reduce((s, r) => s + r.cost, 0);
-
-  const targetCurrentYear = {
-    conversions: kpi.conversionsAbsolute || Math.round(prevConv * 1.1),
-    revenue: kpi.revenueAbsolute || Math.round(prevRev * 1.1),
-    adSpend: Math.round(prevSpend * 1.05),
-  };
+  // Het doel: het ingevoerde (alleen vaste doelen, zoals altijd op dit pad), anders de gedeelde
+  // schatting (lib/analysis/standaard-jaardoel.ts) met regels A en B: vorig jaar +10% alleen op een
+  // volledig gemeten vorig jaar, omzet niet op een omzetmeting die per maand een orde van grootte
+  // verspringt. Hier stond een eigen kopie op de rijen van vorig jaar, ook als dat er drie waren.
+  // De herkomst volgt het gebruikte getal, zodat elk label (de kanaalbadges, KanaalHealthRanking,
+  // Code Rood in de cron) zegt wat het is: ingevoerd, geschat of geen.
+  const reeks = (accountRows as AccountRow[]).map((r) => ({
+    maand: r.month.slice(0, 7), conversions: r.conversions, revenue: r.conversions_value, adSpend: r.cost,
+  }));
+  const { targetCurrentYear, doelHerkomst } = jaardoelMetSchatting(
+    { conversions: kpi.conversionsAbsolute, revenue: kpi.revenueAbsolute },
+    geschatJaardoel(reeks, currentYear, lastCompleteYear === currentYear ? lastCompleteMonth : 0),
+  );
 
   const clientData: ClientHistoricalData = {
     clientId,
     targetCurrentYear,
-    // De herkomst volgt precies de `||` hierboven, zodat het label altijd het gebruikte getal
-    // beschrijft. Zonder herkomst zei elke health score op dit pad (de kanaalbadges,
-    // KanaalHealthRanking, Code Rood in de cron) "geschat jaardoel (vorig jaar +10%; er is nog geen
-    // doel ingevoerd)", ook bij de 2.600 uit Instellingen, terwijl de Google-tab op hetzelfde getal
-    // "Jaardoel in gevaar" zei. computeForecast geeft hem door aan de prognose.
-    doelHerkomst: {
-      conversions: kpi.conversionsAbsolute > 0 ? { soort: "absoluut" } : { soort: "standaard" },
-      revenue: kpi.revenueAbsolute > 0 ? { soort: "absoluut" } : { soort: "standaard" },
-    },
+    doelHerkomst,
     historicalYears,
     currentYearData,
     currentYear,
@@ -304,4 +299,37 @@ export async function computeAnalysisTargets(
   }));
 
   return { forecast, lastCompleteMonth, currentYear, monthlyExpected };
+}
+
+type AnalyseDoelen = NonNullable<Awaited<ReturnType<typeof computeAnalysisTargets>>>;
+
+/**
+ * Waarom er GEEN maandtargets zijn, als zin voor de prompt; null als er wel een doel is.
+ *
+ * Zonder doel voor conversies en omzet (vorig jaar niet volledig gemeten, geschatJaardoel) is elke
+ * verwachting nul. De prompts schreven dan "verwacht 0 conversies, €0 omzet" met "gebruik deze
+ * maandtargets als benchmark": een model dat daartegen afzet, vindt overal "+∞%".
+ */
+export function geenMaandtargetsTekst(r: AnalyseDoelen | null | undefined): string | null {
+  if (!r) return null;
+  const h = r.forecast.doelHerkomst;
+  const conv = h?.conversions?.soort === "geen" ? h.conversions.reden : null;
+  const omzet = h?.revenue?.soort === "geen" ? h.revenue.reden : null;
+  if (!conv || !omzet) return null;
+  return `\n\n## Maandtargets\nGeen maandtargets en geen jaardoel: ${conv.soort === "vorig-jaar-onvolledig"
+    ? `vorig jaar is niet volledig gemeten${conv.vanaf ? ` (data vanaf ${conv.vanaf})` : ""}`
+    : "de meting is onvoldoende"}. Beoordeel tegen de vorige maanden, niet tegen een doel, en noem geen doel of percentage van een doel.`;
+}
+
+/** "verwacht 81 conversies, €12.000 omzet": alleen de delen met een doel (omzet zonder betrouwbare meting valt weg). */
+export function maandtargetRegel(
+  t: { conversions: number; revenue: number; adSpend: number } | undefined,
+  bedrag: (v: number) => string = (v) => `€${v}`,
+  { metSpend = false }: { metSpend?: boolean } = {},
+): string {
+  if (!t) return "verwacht ? conversies";
+  const delen = [`verwacht ${t.conversions} conversies`];
+  if (t.revenue > 0) delen.push(`${bedrag(t.revenue)} omzet`);
+  if (metSpend && t.adSpend > 0) delen.push(`${bedrag(t.adSpend)} spend`);
+  return delen.join(", ");
 }

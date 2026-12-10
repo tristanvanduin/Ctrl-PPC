@@ -184,6 +184,10 @@ export function PerformanceChartView({ clientData, forecast, metric: metricProp,
     return null;
   }
 
+  // Zonder doel (niets ingevoerd en geen schatting) is er geen verwachting: die volgt het doel. Dan
+  // geen lijn "Verwacht" op nul en geen legenda ervoor.
+  const metDoel = result.kpi.annualTarget > 0;
+
   // Weekly data
   const weeklyData = result.weeklyPoints.map((wp, i) => {
     const monthIdx = wp.month - 1;
@@ -194,7 +198,7 @@ export function PerformanceChartView({ clientData, forecast, metric: metricProp,
 
     return {
       label: wp.label,
-      verwacht: wp.expected,
+      verwacht: metDoel ? wp.expected : null,
       gerealiseerd: wp.realized,
       prognose: wp.forecast,
       vorigJaar: prevWeekVal,
@@ -204,7 +208,7 @@ export function PerformanceChartView({ clientData, forecast, metric: metricProp,
   // Monthly data
   const monthlyData = result.points.map((pt, i) => ({
     label: pt.monthLabel,
-    verwacht: pt.expected,
+    verwacht: metDoel ? pt.expected : null,
     gerealiseerd: pt.realized,
     prognose: pt.forecast,
     vorigJaar: showYoY ? getPrevYearValue(i) : null,
@@ -218,7 +222,7 @@ export function PerformanceChartView({ clientData, forecast, metric: metricProp,
   const legendaItems: LegendaItem[] = [
     { label: "Gerealiseerd", kleur: theme.primary },
     { label: "Prognose", kleur: theme.primary },
-    { label: "Verwacht", kleur: CHART_AXIS },
+    ...(metDoel ? [{ label: "Verwacht", kleur: CHART_AXIS }] : []),
     ...(showYoY ? [{ label: "Vorig jaar", kleur: CHART_CATEGORICAL[6] }] : []),
   ];
 
@@ -336,6 +340,7 @@ export function PerformanceChartView({ clientData, forecast, metric: metricProp,
           )}
 
           {/* Verwacht = de doel-/referentielijn: neutraal, niet met het merk concurreren. */}
+          {metDoel && (
           <Line
             {...beweging}
             type="monotone"
@@ -348,6 +353,7 @@ export function PerformanceChartView({ clientData, forecast, metric: metricProp,
             opacity={0.7}
             connectNulls
           />
+          )}
           {/* Gerealiseerd + prognose = dezelfde reeks (echt → geprojecteerd): de merkkleur, solide vs streep. */}
           <Line
             {...beweging}

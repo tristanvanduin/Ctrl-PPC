@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { type ClientHistoricalData } from "./types";
+import { type ClientHistoricalData, type DoelHerkomstPerMetric } from "./types";
 import { buildClientDataFromApi, type ApiMonthlyData, type YearDataInput } from "./api/adapter";
 import type { BlendedKanaalReeks, ClientTargetRij } from "./api/blended-historical";
 import type { DataStandSamen } from "./sync/datastand";
@@ -19,6 +19,8 @@ export interface BlendedApiResponse {
   currentYear: number;
   realizedThroughMonth: number;
   targetCurrentYear: { conversions: number; revenue: number; adSpend: number };
+  /** De herkomst van de schatting ("geen" met reden); een ouder antwoord heeft hem niet. */
+  doelHerkomst?: DoelHerkomstPerMetric;
   historicalYears: YearDataInput[];
   currentYearMonthly: ApiMonthlyData[];
   dataStand?: DataStandSamen | null;
@@ -212,7 +214,7 @@ function haal(clientId: string): Promise<Opgehaald> {
     .then(async (apiData: BlendedApiResponse & { error?: string }) => {
       if (apiData.error) throw new Error(apiData.error);
       await instellingen;
-      const built = buildClientDataFromApi(
+      const zonderHerkomst = buildClientDataFromApi(
         clientId,
         apiData.historicalYears,
         apiData.currentYearMonthly,
@@ -221,6 +223,7 @@ function haal(clientId: string): Promise<Opgehaald> {
         apiData.currentYear,
         apiData.realizedThroughMonth,
       );
+      const built = apiData.doelHerkomst ? { ...zonderHerkomst, doelHerkomst: apiData.doelHerkomst } : zonderHerkomst;
       // Alle kanalen samen: het doel uit Instellingen geldt hier altijd (lib/doel/jaardoel.ts).
       const data = mergeKpiTargetsVoorReeks(clientId, built, "blended", null);
       const perKanaal = apiData.perKanaal ?? [];

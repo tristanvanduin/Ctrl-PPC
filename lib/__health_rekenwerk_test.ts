@@ -108,9 +108,20 @@ console.log("\nBudget: overbesteding heeft een richting");
   check("op tempo: 20", factor(budget(50000, 50000), "Budget").score === 20);
   const anderhalf = factor(budget(75000, 50000), "Budget");
   check("150% van het tempo is geen 20 van 20", anderhalf.score < 20 && /Overbesteding/.test(anderhalf.description), `${anderhalf.score} ${anderhalf.description}`);
-  // De demo: € 117.300 van € 117.000 in november, bij 86% verwacht.
-  const op = factor(budget(117300, 100620, 117000), "Budget");
+  // De demo: € 117.300 van € 117.000 in november, bij 86% verwacht. Het budget van de demo komt uit
+  // het CPA-doel in Instellingen (herkomst absoluut): dan "Jaarbudget is al op".
+  const ingevoerd = (ytdRealized: number, ytdExpected: number, annualTarget: number) =>
+    computeHealthScore(forecast({
+      adSpend: { kpi: kpi({ annualTarget, ytdRealized, ytdExpected }), points: [] },
+      doelHerkomst: { conversions: { soort: "absoluut" }, revenue: { soort: "standaard" }, adSpend: { soort: "absoluut" } },
+    }));
+  const op = factor(ingevoerd(117300, 100620, 117000), "Budget");
   check("een jaarbudget dat al op is krijgt hooguit 4", op.score <= 4 && /al op/.test(op.description), `${op.score} ${op.description}`);
+  // Sinds 10 december 2026: een GESCHAT budget (niets ingevoerd, vorig jaar +5%) is geen budget van
+  // iemand. Dezelfde cijfers zeggen dan "boven het geschatte budget", nooit "Jaarbudget is al op".
+  const geschat = factor(budget(117300, 100620, 117000), "Budget");
+  check("een geschat budget dat overschreden is: 'Boven het geschatte budget (vorig jaar +5%)', niet 'al op'",
+    geschat.score <= 4 && /^Boven het geschatte budget \(vorig jaar \+5%\)/.test(geschat.description) && !/al op/.test(geschat.description), `${geschat.score} ${geschat.description}`);
   check("onderbesteding heet zo", /Onderbesteding/.test(factor(budget(30000, 50000), "Budget").description));
 }
 

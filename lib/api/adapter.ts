@@ -431,5 +431,8 @@ export function googleDataUitAntwoord(clientId: string, apiData: GoogleAntwoord)
     // Tot waar de route de data definitief acht. Het venster van de KPI-band eindigt hierop;
     // zonder (een oudere route) volgen de presets de kalender.
     dataStand: (apiData.dataStand as ClientHistoricalData["dataStand"]) ?? null,
+    // De herkomst van de schatting: "geen" (met reden) als vorig jaar niet volledig gemeten is of de
+    // omzetmeting niet deugt (geschatJaardoel). Een ouder antwoord zonder: de schatting, zoals voorheen.
+    ...(apiData.doelHerkomst ? { doelHerkomst: apiData.doelHerkomst as ClientHistoricalData["doelHerkomst"] } : {}),
   };
 }

@@ -5,7 +5,8 @@ import { useClientHistoricalData, useForecast, useJaardoelBereik } from "@/lib/c
 import { oordeelOverTekst } from "@/lib/doel/jaardoel";
 import { Uitleg } from "@/components/ui/uitleg";
 import { useBlendedClientData } from "@/lib/use-blended-client-data";
-import { actieveMetrics, computeForecast, jaarprognoseVerhouding, MONTH_LABELS, type ForecastMetric, type ClientForecast } from "@/lib/forecast";
+import { actieveMetrics, computeForecast, geenDoelVoor, jaarprognoseVerhouding, MONTH_LABELS, type ForecastMetric, type ClientForecast } from "@/lib/forecast";
+import { geenDoelZin } from "@/lib/analysis/standaard-jaardoel";
 import { dbSelectOne } from "@/lib/data-access/client-read";
 import { METRIC_LABELS, formatDeltaPercent, formatPercent, formatterFor, geenWaardeLabel, zonderData } from "@/lib/forecast-format";
 import { Tabel, Kop, KolomKop, Body, Rij, NaamCel, GetalCel, TotaalVoet, VoetRij, TotaalCel } from "./data-table";
@@ -86,6 +87,9 @@ export function ForecastSummaryTiles({ clientId, channel = "google" }: { clientI
   const kpiAdjusted = jaarprognoseVerhouding(forecast, primaryId);
   const totalDiffPct = result.kpi.diffPct;
   const isPositive = isInverted ? totalDiffPct <= 0 : totalDiffPct >= 0;
+  // Zonder doel (geen ingevoerd en geen schatting, zie geschatJaardoel): geen doel en geen verschil.
+  const metDoel = result.kpi.annualTarget > 0;
+  const geenDoel = geenDoelVoor(forecast, primaryId);
 
   return (
     <div className="space-y-4">
@@ -118,11 +122,11 @@ export function ForecastSummaryTiles({ clientId, channel = "google" }: { clientI
               {/* Het doel zelf, dezelfde waarde als diffPct ernaast al tegen afzet. Niet de som van
                   de maandverwachtingen: bij een ratio is dat een getal zonder betekenis, en bij een
                   volume een afrondingsvariant van het doel (2.595 naast een doel van 2.600). */}
-              <span className={`font-semibold ${kpiAdjusted === null ? "text-muted-foreground" : isPositive ? "text-green-600" : "text-red-500"}`}>
+              <span className={`font-semibold ${kpiAdjusted === null || !metDoel ? "text-muted-foreground" : isPositive ? "text-green-600" : "text-red-500"}`}>
                 {/* data-cijfer: de cijfercontrole leest het doel hier af en legt het naast Doelen &
                     voortgang (scripts/check-cijfers-gelijk.mjs); data-kpi zegt van welke KPI, data-reeks
                     over welke kanalen (zonder ingevoerd doel schat elke reeks zijn eigen doel). */}
-                <span data-cijfer="jaardoel" data-kpi={primaryId} data-reeks={channel}>{fmt(result.kpi.annualTarget)}</span> ({kpiAdjusted === null ? "—" : formatDeltaPercent(totalDiffPct, 0)})
+                <span data-cijfer="jaardoel" data-kpi={primaryId} data-reeks={channel}>{metDoel ? fmt(result.kpi.annualTarget) : "—"}</span>{metDoel && <> ({kpiAdjusted === null ? "—" : formatDeltaPercent(totalDiffPct, 0)})</>}
               </span>
             </div>
           </div>
@@ -130,7 +134,7 @@ export function ForecastSummaryTiles({ clientId, channel = "google" }: { clientI
               afgeronde maandverwachtingen (2.595 en 2.601 waar Instellingen 2.600 zegt). En over
               welke kanalen het oordeel gaat (lib/doel/jaardoel.ts): Alle kanalen zei +53% en Google
               -51% tegen hetzelfde getal, zonder dat een van beide zei waarover. */}
-          <p className="mt-2 text-micro text-muted-foreground">{oordeelOverTekst(bereik, channel)}</p>
+          <p className="mt-2 text-micro text-muted-foreground">{geenDoel ? geenDoelZin(geenDoel) : oordeelOverTekst(bereik, channel)}</p>
         </div>
 
         <div className="bg-card rounded-xl border border-border shadow-sm p-4">
@@ -193,6 +197,8 @@ export function ForecastTable({ clientId, channel = "google" }: { clientId: stri
   // Zie hierboven: null voor een verhouding zonder noemer.
   const kpiAdjusted = jaarprognoseVerhouding(forecast, selectedMetric);
   const totalDiffPct = result.kpi.diffPct;
+  // Zonder doel geen verwachting en dus geen ratio: die volgen het doel.
+  const metDoel = kpiTarget > 0;
 
   return (
     <div className="bg-card rounded-xl border border-border shadow-sm overflow-hidden">
@@ -234,14 +240,14 @@ export function ForecastTable({ clientId, channel = "google" }: { clientId: stri
             const isRealized = pt.realized !== null;
             // Zonder realisatie en zonder prognose is de ratio de projectiefactor: niets gemeten.
             // In groen of rood las "— — 130%" als een prestatie, dus hier een streep.
-            const geenData = zonderData(pt);
+            const geenData = zonderData(pt) || !metDoel;
 
             return (
               // Maanden die nog moeten komen krijgen een lichter vlak: dat onderscheid tussen
               // gemeten en geprojecteerd is de belangrijkste informatie in deze tabel.
               <Rij key={pt.month} className={isRealized ? "" : "bg-gray-50/40"}>
                 <NaamCel>{pt.monthLabel}</NaamCel>
-                <GetalCel zacht>{fmt(pt.expected)}</GetalCel>
+                <GetalCel zacht>{metDoel ? fmt(pt.expected) : "—"}</GetalCel>
                 {/* Kosten zonder conversies: geen getal, wel gemeten (geenNoemer), in de kleur van het oordeel. */}
                 <GetalCel className={pt.geenNoemer ? (isInverted ? "font-semibold text-red-500" : "font-semibold text-green-600") : "font-semibold"}>
                   {pt.realized !== null ? fmt(pt.realized) : pt.geenNoemer ? geenWaardeLabel(pt, selectedMetric).toLowerCase() : "—"}
@@ -260,11 +266,11 @@ export function ForecastTable({ clientId, channel = "google" }: { clientId: stri
         <TotaalVoet>
           <VoetRij className="border-t-2 border-border bg-gray-50 font-semibold text-brand-gray">
             <TotaalCel>Totaal</TotaalCel>
-            <TotaalCel getal className="text-muted-foreground">{isRatio ? fmt(kpiTarget) : fmt(totalExpected)}</TotaalCel>
+            <TotaalCel getal className="text-muted-foreground">{!metDoel ? "—" : isRatio ? fmt(kpiTarget) : fmt(totalExpected)}</TotaalCel>
             <TotaalCel getal>{isRatio ? "—" : fmt(totalRealized)}</TotaalCel>
             <TotaalCel getal className="text-brand-blue-ink">{isRatio ? (kpiAdjusted === null ? "—" : fmt(kpiAdjusted)) : fmt(totalForecast)}</TotaalCel>
-            <TotaalCel getal className={kpiAdjusted === null ? "text-muted-foreground" : (isInverted ? totalDiffPct <= 0 : totalDiffPct >= 0) ? "text-green-600" : "text-red-500"}>
-              {kpiAdjusted === null ? "—" : formatDeltaPercent(totalDiffPct, 0)}
+            <TotaalCel getal className={kpiAdjusted === null || !metDoel ? "text-muted-foreground" : (isInverted ? totalDiffPct <= 0 : totalDiffPct >= 0) ? "text-green-600" : "text-red-500"}>
+              {kpiAdjusted === null || !metDoel ? "—" : formatDeltaPercent(totalDiffPct, 0)}
             </TotaalCel>
           </VoetRij>
         </TotaalVoet>

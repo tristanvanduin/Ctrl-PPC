@@ -13,7 +13,7 @@ import {
   type AnalysisResult,
 } from "@/lib/analysis/helpers";
 import { buildEnrichmentContext } from "@/lib/analysis/enrichment";
-import { computeAnalysisTargets } from "@/lib/analysis/compute-targets";
+import { computeAnalysisTargets, geenMaandtargetsTekst, maandtargetRegel } from "@/lib/analysis/compute-targets";
 import { sanitizeOutput } from "@/lib/analysis/sanitize";
 import { computeDataReliability } from "@/lib/analysis/data-reliability";
 import { computeMetaReliability, computeLinkedinReliability, computeMicrosoftReliability } from "@/lib/analysis/channel-reliability";
@@ -222,11 +222,12 @@ async function runGoogleWeeklyAnalysis(supabase: SupabaseClient, apiKey: string,
   // Format monthly targets from forecast engine
   const now = analyseNu();
   const currentMonth = now.getMonth() + 1;
-  const targetText = targetResult
+  // Zonder doel (vorig jaar niet volledig gemeten, geenMaandtargetsTekst): geen "verwacht 0", wel waarom.
+  const targetText = geenMaandtargetsTekst(targetResult) ?? (targetResult
     ? `\n\n## Maandtargets (berekend door forecast engine)
-Huidige maand (${["Jan","Feb","Mrt","Apr","Mei","Jun","Jul","Aug","Sep","Okt","Nov","Dec"][currentMonth - 1]}): verwacht ${targetResult.monthlyExpected[currentMonth - 1]?.conversions ?? "?"} conversies, €${targetResult.monthlyExpected[currentMonth - 1]?.revenue ?? "?"} omzet
+Huidige maand (${["Jan","Feb","Mrt","Apr","Mei","Jun","Jul","Aug","Sep","Okt","Nov","Dec"][currentMonth - 1]}): ${maandtargetRegel(targetResult.monthlyExpected[currentMonth - 1])}
 BELANGRIJK: Gebruik dit maandtarget als benchmark, NIET het jaardoel.`
-    : "";
+    : "");
 
   // Compute data reliability using CORRECT account monthly data
   const { data: lagSettings } = await supabase.from("client_settings").select("conversion_lag_days").eq("client_id", clientId).maybeSingle();
@@ -528,11 +529,12 @@ async function runMetaWeeklyAnalysis(supabase: SupabaseClient, apiKey: string, c
 
   const now = new Date();
   const currentMonth = now.getMonth() + 1;
-  const targetText = targetResult
+  // Zonder doel (vorig jaar niet volledig gemeten, geenMaandtargetsTekst): geen "verwacht 0", wel waarom.
+  const targetText = geenMaandtargetsTekst(targetResult) ?? (targetResult
     ? `\n\n## Maandtargets (berekend door forecast engine)
-Huidige maand (${["Jan","Feb","Mrt","Apr","Mei","Jun","Jul","Aug","Sep","Okt","Nov","Dec"][currentMonth - 1]}): verwacht ${targetResult.monthlyExpected[currentMonth - 1]?.conversions ?? "?"} conversies, €${targetResult.monthlyExpected[currentMonth - 1]?.revenue ?? "?"} omzet
+Huidige maand (${["Jan","Feb","Mrt","Apr","Mei","Jun","Jul","Aug","Sep","Okt","Nov","Dec"][currentMonth - 1]}): ${maandtargetRegel(targetResult.monthlyExpected[currentMonth - 1])}
 BELANGRIJK: Gebruik dit maandtarget als benchmark, NIET het jaardoel.`
-    : "";
+    : "");
 
   // F5 fase1.1: reliability-gating parity met Google -- zelfde functie, genormaliseerd naar
   // Meta's spend/link_clicks-kolomnamen via computeMetaReliability().
@@ -802,11 +804,12 @@ async function runLinkedinWeeklyAnalysis(supabase: SupabaseClient, apiKey: strin
 
   const now = new Date();
   const currentMonth = now.getMonth() + 1;
-  const targetText = targetResult
+  // Zonder doel (vorig jaar niet volledig gemeten, geenMaandtargetsTekst): geen "verwacht 0", wel waarom.
+  const targetText = geenMaandtargetsTekst(targetResult) ?? (targetResult
     ? `\n\n## Maandtargets (berekend door forecast engine)
-Huidige maand (${["Jan","Feb","Mrt","Apr","Mei","Jun","Jul","Aug","Sep","Okt","Nov","Dec"][currentMonth - 1]}): verwacht ${targetResult.monthlyExpected[currentMonth - 1]?.conversions ?? "?"} conversies, €${targetResult.monthlyExpected[currentMonth - 1]?.revenue ?? "?"} omzet
+Huidige maand (${["Jan","Feb","Mrt","Apr","Mei","Jun","Jul","Aug","Sep","Okt","Nov","Dec"][currentMonth - 1]}): ${maandtargetRegel(targetResult.monthlyExpected[currentMonth - 1])}
 BELANGRIJK: Gebruik dit maandtarget als benchmark, NIET het jaardoel.`
-    : "";
+    : "");
 
   // F5 fase1.1: reliability-gating parity met Google -- genormaliseerd naar LinkedIn's
   // spend/leads-kolomnamen via computeLinkedinReliability().
@@ -1079,11 +1082,12 @@ async function runMicrosoftWeeklyAnalysis(supabase: SupabaseClient, apiKey: stri
 
   const now = new Date();
   const currentMonth = now.getMonth() + 1;
-  const targetText = targetResult
+  // Zonder doel (vorig jaar niet volledig gemeten, geenMaandtargetsTekst): geen "verwacht 0", wel waarom.
+  const targetText = geenMaandtargetsTekst(targetResult) ?? (targetResult
     ? `\n\n## Maandtargets (berekend door forecast engine)
-Huidige maand (${["Jan","Feb","Mrt","Apr","Mei","Jun","Jul","Aug","Sep","Okt","Nov","Dec"][currentMonth - 1]}): verwacht ${targetResult.monthlyExpected[currentMonth - 1]?.conversions ?? "?"} conversies, €${targetResult.monthlyExpected[currentMonth - 1]?.revenue ?? "?"} omzet
+Huidige maand (${["Jan","Feb","Mrt","Apr","Mei","Jun","Jul","Aug","Sep","Okt","Nov","Dec"][currentMonth - 1]}): ${maandtargetRegel(targetResult.monthlyExpected[currentMonth - 1])}
 BELANGRIJK: Gebruik dit maandtarget als benchmark, NIET het jaardoel.`
-    : "";
+    : "");
 
   // Zelfde betrouwbaarheidscheck als de andere kanalen, genormaliseerd naar de
   // Microsoft-kolomnamen (clicks/spend/conversions) via computeMicrosoftReliability().

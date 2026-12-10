@@ -36,7 +36,8 @@ import type { ClientForecast } from "./forecast";
 import type { ImpressionShareData, WastefulSearchTermData, AdGroupBleederData, ClientDataState } from "./use-client-data";
 import { cpaTrendVanForecast, MIN_CONVERSIES_CPA_TREND } from "./analysis/trend";
 import { formatPercent } from "@/lib/forecast-format";
-import { jaardoelTekst, metToelichting } from "./analysis/standaard-jaardoel";
+import { eersteGeenDoel, geenDoelZin, jaardoelTekst, metToelichting, zonderDoel } from "./analysis/standaard-jaardoel";
+import { budgetGeschat, GESCHAT_BUDGET_TOELICHTING } from "./pacing/budget-status";
 
 export interface HealthScore {
   /** 0–100, geschaald over de factoren die beoordeeld konden worden. */
@@ -151,6 +152,7 @@ export function computeHealthScore(
   // belofte. Hier stond die schatting ALTIJD, ook naast een ingevoerd doel ("Prognose 48% van het
   // geschatte jaardoel (...; er is nog geen doel ingevoerd)" naast 751 / 2.600 op de demo). De
   // herkomst komt nu met de prognose mee (mergeKpiTargets, ClientForecast.doelHerkomst).
+  const geenJaardoel = heeftDoel ? null : eersteGeenDoel(forecast.doelHerkomst, ["conversions"]);
   const doel = jaardoelTekst(forecast.doelHerkomst?.[doelMetric], { metric: doelMetric });
   const doelLang = jaardoelTekst(forecast.doelHerkomst?.[doelMetric], {
     metric: doelMetric, lidwoord: true, lang: true,
@@ -163,6 +165,8 @@ export function computeHealthScore(
     maxScore: 20,
     description: heeftDoel
       ? `Prognose ${Math.round(targetRatio * 100)}% van ${metToelichting(doel)}`
+      // Geen doel omdat de schatting niet mag (vorig jaar niet volledig gemeten): zeg waarom.
+      : geenJaardoel ? `${geenDoelZin(geenJaardoel)} Niet beoordeeld.`
       : "Geen jaardoel ingesteld — niet beoordeeld",
     assessed: heeftDoel,
   });
@@ -391,10 +395,15 @@ export function computeHealthScore(
     name: "Budget",
     score: budgetBeoordeeld ? budgetScore : 0,
     maxScore: 20,
+    // Een GESCHAT budget (vorig jaar +5%, niets ingevoerd) is geen budget van iemand: dan "boven het
+    // geschatte budget" en nooit "Jaarbudget is al op" (lib/pacing/budget-status.ts).
     description: !budgetBeoordeeld
-      ? "Geen budgetdoel ingesteld — niet beoordeeld"
-      : jaarbudgetOp ? `Jaarbudget is al op: ${fmt(spend.ytdRealized)} van ${fmt(spend.annualTarget)} besteed`
-      : spendRatio > 1.10 ? `Overbesteding: ${Math.round((spendRatio - 1) * 100)}% boven het budgettempo`
+      ? (zonderDoel(forecast.doelHerkomst?.adSpend) ? "Geen budgetdoel: vorig jaar is niet volledig gemeten — niet beoordeeld" : "Geen budgetdoel ingesteld — niet beoordeeld")
+      : jaarbudgetOp
+        ? (budgetGeschat(forecast.doelHerkomst?.adSpend)
+          ? `Boven het geschatte budget (${GESCHAT_BUDGET_TOELICHTING}): ${fmt(spend.ytdRealized)} van ${fmt(spend.annualTarget)} besteed`
+          : `Jaarbudget is al op: ${fmt(spend.ytdRealized)} van ${fmt(spend.annualTarget)} besteed`)
+      : spendRatio > 1.10 ? `Overbesteding: ${Math.round((spendRatio - 1) * 100)}% boven het ${budgetGeschat(forecast.doelHerkomst?.adSpend) ? "geschatte " : ""}budgettempo`
       : spendRatio > 0.85 ? "Budget loopt op tempo" : `Onderbesteding: ${Math.round(spendRatio * 100)}% van het budgettempo besteed`,
     assessed: budgetBeoordeeld,
   });

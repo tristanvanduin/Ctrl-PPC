@@ -62,7 +62,7 @@ import type { LinkedInIcp } from "@/lib/linkedin/icp-fit";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import "@/lib/analysis/adapters/google-ads"; // registreert de Google-adapter in de registry
 import { aggregateAdGroups } from "@/lib/analysis/aggregate-adgroups";
-import { computeAnalysisTargets } from "@/lib/analysis/compute-targets";
+import { computeAnalysisTargets, geenMaandtargetsTekst, maandtargetRegel } from "@/lib/analysis/compute-targets";
 import { buildEnrichmentContext } from "@/lib/analysis/enrichment";
 import {
   extractJson,
@@ -2423,9 +2423,10 @@ export async function POST(request: NextRequest) {
     const valuta = await leesKlantValuta(supabase, clientId);
 
     // Format monthly targets from forecast engine
-    const targetText = targetResult
+    const geenMaandtargets = geenMaandtargetsTekst(targetResult);
+    const targetText = geenMaandtargets ? geenMaandtargets + configuredTargetsText : targetResult
       ? `\n\n## Maandtargets (berekend door forecast engine, zelfde als dashboard)
-${targetResult.monthlyExpected.map((t) => `- Maand ${t.month}: verwacht ${t.conversions} conversies, ${metValutateken(t.revenue, valuta)} omzet, ${metValutateken(t.adSpend, valuta)} spend`).join("\n")}
+${targetResult.monthlyExpected.map((t) => `- Maand ${t.month}: ${maandtargetRegel(t, (v) => metValutateken(v, valuta), { metSpend: true })}`).join("\n")}
 Analyse maand: ${lastCompleteMonth} (${["Jan","Feb","Mrt","Apr","Mei","Jun","Jul","Aug","Sep","Okt","Nov","Dec"][lastCompleteMonth - 1]} ${analysisYear})
 Verwacht deze maand: ${targetResult.monthlyExpected[lastCompleteMonth - 1]?.conversions ?? "?"} conversies` + configuredTargetsText
       : configuredTargetsText;

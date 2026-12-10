@@ -9,7 +9,7 @@ import { PeriodProvider, usePeriod, type PeriodState } from "@/lib/period/period
 import { PeriodSelector } from "@/components/dashboard/period-selector";
 import { formatRange, formatMonth, periodeOpEind, resolveComparison, vensterEindMaand } from "@/lib/period/period-range";
 import { DEMO_GREENTECH_ID } from "@/lib/demo/greentech-mock";
-import { buildClientDataFromApi, type ApiMonthlyData, type ApiWeeklyData, type YearDataInput } from "@/lib/api/adapter";
+import { googleDataUitAntwoord } from "@/lib/api/adapter";
 import type { ClientHistoricalData } from "@/lib/types";
 import { loadClientGroups, type GroupWithMembers } from "@/lib/client-groups";
 import { bouwHierarchie } from "@/lib/groepen/hierarchie";
@@ -36,19 +36,8 @@ async function haalDemoData(): Promise<ClientHistoricalData | null> {
   try {
     const api = await fetch(`/api/google-ads/client-data?customerId=${DEMO_GREENTECH_ID}`).then((r) => r.json());
     if (!api || api.error) return null;
-    // Zoals lib/use-client-data.ts het antwoord omzet, met de datastand erbij.
-    return {
-      ...buildClientDataFromApi(
-        DEMO_GREENTECH_ID,
-        (api.historicalYears as YearDataInput[]) ?? [],
-        (api.currentYearMonthly as ApiMonthlyData[]) ?? [],
-        (api.currentYearWeekly as ApiWeeklyData[]) ?? [],
-        api.targetCurrentYear,
-        api.currentYear,
-        api.realizedThroughMonth,
-      ),
-      dataStand: api.dataStand ?? null,
-    };
+    // Zoals lib/use-client-data.ts het antwoord omzet, met de datastand en de doelherkomst erbij.
+    return googleDataUitAntwoord(DEMO_GREENTECH_ID, api);
   } catch {
     // Geen demo-data is een lege cel, net als een echte klant waarvan de overview faalt.
     return null;

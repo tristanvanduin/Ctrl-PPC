@@ -84,7 +84,12 @@ export function bereikTekst(bereik: JaardoelBereik | null): string {
  * Op een los kanaal van een klant met meer kanalen zegt hij ook dat het doel uit Instellingen hier
  * niet geldt, zodat "jaardoel in gevaar" op de Google-tab niet als oordeel over het account leest.
  */
-export function oordeelOverTekst(bereik: JaardoelBereik | null, reeks: DoelReeks): string {
+export function oordeelOverTekst(
+  bereik: JaardoelBereik | null,
+  reeks: DoelReeks,
+  /** False: dit kanaal heeft ook geen eigen schatting (geschatJaardoel); de zin noemt die dan niet. */
+  { eigenSchatting = true }: { eigenSchatting?: boolean } = {},
+): string {
   if (doelGeldtVoor(bereik, reeks)) {
     return reeks === "blended" || bereik === null || bereik.kanalen.length > 1
       ? `Het jaardoel gaat over ${bereikTekst(bereik)}.`
@@ -94,6 +99,7 @@ export function oordeelOverTekst(bereik: JaardoelBereik | null, reeks: DoelReeks
   // Alleen "uit Instellingen" als daar echt een doel staat. Zonder ingevoerd doel is er ook
   // niets om tegen te oordelen; dan zegt de zin alleen waar een doel voor zou gelden.
   const over = bereikTekst(bereik);
+  if (!eigenSchatting) return `Dit gaat alleen over ${kanaal}. Een jaardoel geldt voor ${over}.`;
   const doelZin = bereik?.doelIngevoerd === true
     ? `Het jaardoel uit Instellingen geldt voor ${over}; ${kanaal} staat hier tegen een eigen schatting (vorig jaar +10%). Het oordeel over het jaardoel staat op Alle kanalen en op Doelen & voortgang.`
     : bereik?.doelIngevoerd === false

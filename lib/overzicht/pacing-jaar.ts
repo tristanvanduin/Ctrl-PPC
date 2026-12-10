@@ -19,7 +19,7 @@
 import { actieveMetrics, jaarKaartCijfers, type ClientForecast, type ForecastMetric } from "@/lib/forecast";
 import { isLowerBetter, METRIC_LABELS } from "@/lib/forecast-format";
 import { safeDiv } from "@/lib/util/math";
-import { jaardoelTekst } from "@/lib/analysis/standaard-jaardoel";
+import { geenDoelHerkomst, geenDoelZin, jaardoelTekst, zonderDoel } from "@/lib/analysis/standaard-jaardoel";
 import { doelGeldtVoor, oordeelOverTekst, type DoelReeks, type JaardoelBereik } from "@/lib/doel/jaardoel";
 
 /** De vergelijking met vorig jaar zoals de pacing hem kent: per kanaal gepaard, of null zonder paar. */
@@ -168,6 +168,8 @@ export function doelHerkomstZin(
   // daar geen herkomst. "Geen jaardoel ingevoerd" las dan als een uitspraak over het account, naast
   // een zin die zei dat het doel in Instellingen stond (oordeelOverTekst zegt hoe het daar zit).
   if (!doelGeldt) {
+    const eigen = forecast.doelHerkomst?.conversions;
+    if (zonderDoel(eigen)) return geenDoelZin(eigen.reden);
     const t = jaardoelTekst(undefined);
     return `De kolom jaardoel toont een eigen schatting voor dit kanaal${t.toelichting ? ` (${t.toelichting})` : ""}.`;
   }
@@ -176,12 +178,20 @@ export function doelHerkomstZin(
   const conv = jaardoelTekst(forecast.doelHerkomst?.conversions);
   const omzet = jaardoelTekst(forecast.doelHerkomst?.revenue, { metric: "revenue" });
   const tussenHaakjes = (t: { toelichting: string | null }) => (t.toelichting ? ` (${t.toelichting})` : "");
-  const los = (naam: string, t: typeof conv) =>
-    t.ingevoerd ? `het ${naam} komt uit Instellingen${tussenHaakjes(t)}` : `het ${naam} is een schatting${tussenHaakjes(t)}`;
+  // "geen" (geschatJaardoel): er is geen doel en dus ook geen schatting in de kolom.
+  const hConv = forecast.doelHerkomst?.conversions;
+  const hOmzet = forecast.doelHerkomst?.revenue;
+  const los = (naam: string, t: typeof conv, h: typeof hConv) =>
+    zonderDoel(h) ? `geen ${naam} (${geenDoelHerkomst(h.reden).replace(/^geen: /, "")})`
+    : t.ingevoerd ? `het ${naam} komt uit Instellingen${tussenHaakjes(t)}` : `het ${naam} is een schatting${tussenHaakjes(t)}`;
   const hoofdletter = (z: string) => z.charAt(0).toUpperCase() + z.slice(1);
   if (metOmzet && metConversies && (conv.ingevoerd !== omzet.ingevoerd || conv.toelichting !== omzet.toelichting)) {
-    return `${hoofdletter(los("conversiedoel", conv))}; ${los("omzetdoel", omzet)}.`;
+    // Beide zonder doel om dezelfde reden: één zin.
+    if (zonderDoel(hConv) && zonderDoel(hOmzet) && hConv.reden.soort === hOmzet.reden.soort) return geenDoelZin(hConv.reden);
+    return `${hoofdletter(los("conversiedoel", conv, hConv))}; ${los("omzetdoel", omzet, hOmzet)}.`;
   }
+  const enigeH = metConversies || !metOmzet ? hConv : hOmzet;
+  if (zonderDoel(enigeH)) return geenDoelZin(enigeH.reden);
   const enige = metConversies || !metOmzet ? conv : omzet;
   return enige.ingevoerd
     ? `Het jaardoel komt uit Instellingen${tussenHaakjes(enige)}.`
@@ -200,5 +210,9 @@ export function doelVoetregel(
   forecast: ClientForecast,
   sleutels: readonly PacingJaarSleutel[],
 ): string {
-  return `${oordeelOverTekst(bereik, reeks)} ${doelHerkomstZin(forecast, sleutels, doelGeldtVoor(bereik, reeks))}`;
+  const geldt = doelGeldtVoor(bereik, reeks);
+  // Zonder eigen schatting (vorig jaar niet volledig gemeten) zegt de eerste zin niet "staat hier
+  // tegen een eigen schatting (vorig jaar +10%)".
+  const eigenSchatting = geldt || !zonderDoel(forecast.doelHerkomst?.conversions);
+  return `${oordeelOverTekst(bereik, reeks, { eigenSchatting })} ${doelHerkomstZin(forecast, sleutels, geldt)}`;
 }

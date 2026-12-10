@@ -6,7 +6,7 @@ import {
   LineChart, Line, XAxis, YAxis, ResponsiveContainer, ReferenceLine,
 } from "recharts";
 import { Target, DollarSign, BarChart3, Wallet } from "lucide-react";
-import { actieveMetrics, nuIndex, ytdGerealiseerd, jaarprognoseVerhouding, type ClientForecast, type ForecastMetric } from "@/lib/forecast";
+import { actieveMetrics, geenDoelVoor, nuIndex, ytdGerealiseerd, jaarprognoseVerhouding, type ClientForecast, type ForecastMetric } from "@/lib/forecast";
 import { formatCurrency, formatDeltaPercent, formatNumber, formatRoas, formatterFor, isLowerBetter, isOptelbaar, METRIC_LABELS } from "@/lib/forecast-format";
 import { useBrandTheme } from "../branding/brand-theme-provider";
 import { CHART_CATEGORICAL, CHART_AXIS } from "@/lib/branding/chart-colors";
@@ -16,6 +16,7 @@ import { useKanaalData } from "./channel-data-provider";
 import { KlikbareKaart } from "@/components/ui/klikbare-kaart";
 import { Laadvlak } from "@/components/ui/laadvlak";
 import { Vensterlabel } from "@/components/ui/vensterlabel";
+import { geenDoelZin } from "@/lib/analysis/standaard-jaardoel";
 
 // Meta/LinkedIn-equivalent van Google's "Jaaroverzicht 2026" (23 augustus 2026). computeForecast()
 // (lib/forecast.ts) is zelf al kanaalneutraal; wat voor deze kanalen anders is, is de databron (de
@@ -27,7 +28,8 @@ import { Vensterlabel } from "@/components/ui/vensterlabel";
 //
 // Geen eigen jaardoel-invoerscherm in deze ronde (net als Google trouwens ook geen apart scherm
 // heeft voor client_targets): zonder ingesteld doel valt de forecast terug op vorig jaar plus
-// groei (jaardoelMetTerugval), dezelfde regel als de Google-route.
+// groei (jaardoelMetSchatting), dezelfde regel als de Google-route: alleen op een volledig gemeten vorig
+// jaar, anders geen doel (geschatJaardoel in lib/analysis/standaard-jaardoel.ts).
 
 function formatYAxis(metric: ForecastMetric) {
   if (metric === "revenue") return (v: number) => new Intl.NumberFormat("nl-NL", { style: "currency", currency: "EUR", notation: "compact", maximumFractionDigits: 0 }).format(v);
@@ -81,14 +83,19 @@ function KpiTegel({ metric, forecast, geselecteerd, onKies }: {
       </div>
       <div className="space-y-2 mb-4">
         <div className="flex justify-between items-center">
-          <span className="text-xs text-muted-foreground">{kpi.annualTarget > 0 ? "Jaardoel" : "Jaardoel (geen ingesteld — historisch totaal)"}</span>
-          <span className="text-xs font-semibold text-brand-gray">{format(kpi.annualTarget)}</span>
+          {/* Zonder doel "—": hier stond "Jaardoel (geen ingesteld — historisch totaal)" met € 0 erachter,
+              terwijl er geen historisch totaal als doel gold (computeForecast rekent dan zonder doel). */}
+          <span className="text-xs text-muted-foreground">Jaardoel</span>
+          <span className="text-xs font-semibold text-brand-gray">{kpi.annualTarget > 0 ? format(kpi.annualTarget) : "—"}</span>
         </div>
         <div className="flex justify-between items-center">
           <span className="text-xs text-muted-foreground">Jaarprognose</span>
           <span className="text-xs font-semibold text-brand-blue-ink">{prognose === null ? "—" : format(prognose)}</span>
         </div>
       </div>
+      {geenDoelVoor(forecast, metric)?.soort === "omzetmeting" && (
+        <p className="text-micro text-amber-700" data-meetwaarschuwing>Omzetmeting onbetrouwbaar: geen doel.</p>
+      )}
       {kpi.annualTarget > 0 && (
         <div>
           <div className="flex justify-between text-micro mb-1.5">
@@ -114,7 +121,9 @@ function ForecastChart({ forecast, metric, onMetricChange }: { forecast: ClientF
   const { theme } = useBrandTheme();
   const beweging = useGrafiekBeweging();
   const result = forecast[metric];
-  const data = result.points.map((pt) => ({ label: pt.monthLabel, verwacht: pt.expected, gerealiseerd: pt.realized, prognose: pt.forecast }));
+  // Zonder doel is er geen verwachting (die volgt het doel): dan geen lijn "Verwacht" op nul.
+  const metDoel = result.kpi.annualTarget > 0;
+  const data = result.points.map((pt) => ({ label: pt.monthLabel, verwacht: metDoel ? pt.expected : null, gerealiseerd: pt.realized, prognose: pt.forecast }));
   const yFormatter = formatYAxis(metric);
   // Uit de conversiereeks (nuIndex): een CPA zonder conversies is null, en dan schoof de lijn terug.
   const lastRealizedIdx = nuIndex(forecast, "maand");
@@ -122,7 +131,7 @@ function ForecastChart({ forecast, metric, onMetricChange }: { forecast: ClientF
   const legendaItems: LegendaItem[] = [
     { label: "Gerealiseerd", kleur: theme.primary },
     { label: "Prognose", kleur: theme.primary },
-    { label: "Verwacht", kleur: CHART_AXIS },
+    ...(metDoel ? [{ label: "Verwacht", kleur: CHART_AXIS }] : []),
   ];
 
   return (
@@ -154,7 +163,7 @@ function ForecastChart({ forecast, metric, onMetricChange }: { forecast: ClientF
           {lastRealizedIdx >= 0 && lastRealizedIdx < data.length - 1 && (
             <ReferenceLine x={data[lastRealizedIdx].label} stroke="#64748b" strokeDasharray="4 4" label={{ value: "Nu", position: "top", fontSize: 10, fill: "#64748b" }} />
           )}
-          <Line {...beweging} type="monotone" dataKey="verwacht" stroke={CHART_AXIS} strokeWidth={1.5} strokeDasharray="5 4" dot={{ r: 3 }} name="Verwacht" opacity={0.7} connectNulls />
+          {metDoel && <Line {...beweging} type="monotone" dataKey="verwacht" stroke={CHART_AXIS} strokeWidth={1.5} strokeDasharray="5 4" dot={{ r: 3 }} name="Verwacht" opacity={0.7} connectNulls />}
           <Line {...beweging} type="monotone" dataKey="gerealiseerd" stroke={theme.primary} strokeWidth={2.5} dot={{ r: 4 }} name="Gerealiseerd" connectNulls />
           <Line {...beweging} type="monotone" dataKey="prognose" stroke={theme.primary} strokeWidth={2} strokeDasharray="6 3" dot={{ r: 3 }} name="Prognose" connectNulls />
         </LineChart>
@@ -187,6 +196,9 @@ export function ChannelForecastOverview() {
           />
         ))}
       </div>
+      {geenDoelVoor(forecast, "conversions")?.soort === "vorig-jaar-onvolledig" && (
+        <p className="text-micro text-muted-foreground" data-geen-jaardoel>{geenDoelZin(geenDoelVoor(forecast, "conversions")!)}</p>
+      )}
       <ForecastChart forecast={forecast} metric={zichtbareMetric} onMetricChange={setMetric} />
     </div>
   );

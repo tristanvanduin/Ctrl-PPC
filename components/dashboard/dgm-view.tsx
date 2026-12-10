@@ -9,7 +9,9 @@ import {
 } from "lucide-react";
 import { useClientHistoricalData, useClientDataState } from "@/lib/client-data-provider";
 import { isTeamOwner, OWNER_TEAM, ownerLabel } from "@/lib/branding/brand";
-import { computeForecast, jaarprognoseVerhouding, ytdGerealiseerd, type ClientForecast, type ForecastKPI } from "@/lib/forecast";
+import { computeForecast, geenDoelVoor, jaarprognoseVerhouding, ytdGerealiseerd, type ClientForecast, type ForecastKPI } from "@/lib/forecast";
+import { geenDoelZin } from "@/lib/analysis/standaard-jaardoel";
+import { budgetGeschat } from "@/lib/pacing/budget-status";
 import { googleHealthScore, type HealthScore, type Anomaly } from "@/lib/health-score";
 import { getClientSettings, kpiDoelenIngevoerd } from "@/lib/client-settings";
 import { dbSelect } from "@/lib/data-access/client-read";
@@ -139,7 +141,9 @@ function dateLabel(): string {
 
 // ─── Business Logic ──────────────────────────────────────────────────
 
-type TrajectStatus = "groen" | "oranje" | "rood";
+// "geen": er is geen jaardoel (niets ingevoerd en geen schatting, zie geschatJaardoel). Dan ook geen
+// oordeel: een diffPct van 0 tegen een doel van 0 las als "Op koers ... Geen directe actie nodig".
+type TrajectStatus = "groen" | "oranje" | "rood" | "geen";
 
 interface TrajectInfo {
   status: TrajectStatus;
@@ -173,6 +177,16 @@ function computeTrajectStatus(
   const anderLabel = mainMetric === "conversions" ? "omzet" : "conversies";
   const hoofdLabel = mainMetric === "conversions" ? "conversies" : "omzet";
   const ANDERE_KPI_STERK_POSITIEF_PCT = 15;
+
+  // Zonder doel voor conversies en omzet: geen oordeel, wel waarom.
+  if (!(conv.annualTarget > 0) && !(rev.annualTarget > 0)) {
+    const reden = geenDoelVoor(forecast, "conversions") ?? geenDoelVoor(forecast, "revenue");
+    return {
+      status: "geen",
+      summary: reden ? geenDoelZin(reden) : "Geen jaardoel ingesteld: er is niets om de prognose tegen te leggen. Voer een doel in bij Instellingen.",
+      confidence: health.total >= 70 ? "Hoog vertrouwen in prognose" : health.total >= 50 ? "Gemiddeld vertrouwen — enkele risicofactoren" : "Laag vertrouwen — meerdere risicofactoren",
+    };
+  }
 
   // Determine status
   let status: TrajectStatus;
@@ -772,6 +786,14 @@ const statusConfig = {
     icon: <AlertCircle className="w-5 h-5 text-red-600" />,
     label: "Actie vereist",
   },
+  geen: {
+    bg: "bg-gray-50",
+    border: "border-border",
+    text: "text-muted-foreground",
+    badge: "bg-gray-100 text-gray-700",
+    icon: <Target className="w-5 h-5 text-muted-foreground" />,
+    label: "Geen jaardoel",
+  },
 };
 
 const impactColors = {
@@ -791,6 +813,7 @@ function KpiCard({
   format,
   lagerIsBeter = false,
   richting,
+  doelNaam = "Doel",
 }: {
   label: string;
   /** Welk doel dit is, in de namen van de Prognose (ForecastMetric, plus adSpend): de cijfercontrole
@@ -819,6 +842,8 @@ function KpiCard({
   lagerIsBeter?: boolean;
   /** Overschrijft lagerIsBeter; "rond" voor budget: zowel eronder als erboven is een afwijking. */
   richting?: DoelRichting;
+  /** Het woord voor het doel; "Geschat" bij een budget dat niemand heeft ingevoerd (vorig jaar +5%). */
+  doelNaam?: string;
 }) {
   const fmtVal = format === "currency" ? fmt : format === "ratio" ? formatRoas : num;
   // Draai het teken om als lager beter is; daarna gelden dezelfde drempels voor alle metrics.
@@ -860,7 +885,7 @@ function KpiCard({
         <div className={`h-full rounded-full ${barColor} transition-all`} style={{ width: `${barPct}%` }} />
       </div>
       <div className="flex items-center justify-between mt-1">
-        <span className="text-micro text-muted-foreground">Doel: <span data-cijfer="jaardoel" data-kpi={kpi} data-reeks={reeks}>{fmtVal(target)}</span></span>
+        <span className="text-micro text-muted-foreground">{doelNaam}: <span data-cijfer="jaardoel" data-kpi={kpi} data-reeks={reeks}>{fmtVal(target)}</span></span>
         <span className={`text-micro font-semibold ${statusColor}`}>
           Prognose: {forecastVal === null ? "—" : `${fmtVal(forecastVal)} (${pct(diffPct)})`}
         </span>
@@ -1156,6 +1181,7 @@ export function DgmView({ clientId, kanalen = null, geoClone = null }: {
               diffPct={spend.diffPct}
               format="currency"
               richting="rond"
+              doelNaam={budgetGeschat(forecast.doelHerkomst?.adSpend) ? "Geschat" : "Doel"}
             />
           )}
           {roas.annualTarget > 0 && settings.kpiTargets.roasTarget > 0 && (() => {
@@ -1175,6 +1201,11 @@ export function DgmView({ clientId, kanalen = null, geoClone = null }: {
             );
           })()}
         </div>
+        {/* Geen enkel doel omdat vorig jaar niet volledig gemeten is (geschatJaardoel): zeg dat, in
+            plaats van een lege rij. */}
+        {!(conv.annualTarget > 0) && !(rev.annualTarget > 0) && geenDoelVoor(forecast, "conversions") && (
+          <p className="text-meta text-muted-foreground" data-geen-jaardoel>{geenDoelZin(geenDoelVoor(forecast, "conversions")!)}</p>
+        )}
       </div>
 
       {/* ─── 3. Wat betekent dit? ─── */}

@@ -1,4 +1,4 @@
-import { type ClientHistoricalData, type DoelHerkomst } from "./types";
+import { type ClientHistoricalData, type DoelHerkomst, type DoelHerkomstPerMetric } from "./types";
 import { getClientSettings, kpiDoelenIngevoerd, type KpiMode } from "./client-settings";
 import { GROEI_CONVERSIES, GROEI_OMZET } from "./analysis/standaard-jaardoel";
 import { doelGeldtVoor, type DoelReeks, type JaardoelBereik } from "./doel/jaardoel";
@@ -29,27 +29,35 @@ export function mergeKpiTargets(clientId: string, data: ClientHistoricalData): C
     return groeiPct > -100 && doel > 0 ? Math.max(1, uit) : uit;
   };
 
+  // Zonder schatting (herkomst "geen": vorig jaar niet volledig gemeten, of de omzetmeting, zie
+  // geschatJaardoel) is er geen vorig jaar om een groei op te leggen: dan geeft een groei geen doel.
+  // Het getal in originalTarget is dan alleen het rekendoel van de prognose, nooit een basis.
+  const geenConv = data.doelHerkomst?.conversions?.soort === "geen";
+  const geenOmzet = data.doelHerkomst?.revenue?.soort === "geen";
   const convTarget = kpi.conversionsMode === "absolute"
     ? kpi.conversionsAbsolute
-    : opGroei(originalTarget.conversions, kpi.conversionsGrowthPct, GROEI_CONVERSIES);
+    : geenConv ? 0 : opGroei(originalTarget.conversions, kpi.conversionsGrowthPct, GROEI_CONVERSIES);
 
   const revTarget = kpi.revenueMode === "absolute"
     ? kpi.revenueAbsolute
-    : opGroei(originalTarget.revenue, kpi.revenueGrowthPct, GROEI_OMZET);
+    : geenOmzet ? 0 : opGroei(originalTarget.revenue, kpi.revenueGrowthPct, GROEI_OMZET);
 
   // Derive spend target from KPI goals instead of using the API default:
   // Option 1: conversions × CPA (if both are set)
   // Option 2: revenue / ROAS (if both are set)
   // Fallback: use the API-derived target
   let spendTarget = originalTarget.adSpend;
+  let spendAfgeleid = false;
 
-  const effectiveConv = convTarget > 0 ? convTarget : originalTarget.conversions;
-  const effectiveRev = revTarget > 0 ? revTarget : originalTarget.revenue;
+  const effectiveConv = convTarget > 0 ? convTarget : geenConv ? 0 : originalTarget.conversions;
+  const effectiveRev = revTarget > 0 ? revTarget : geenOmzet ? 0 : originalTarget.revenue;
 
   if (kpi.cpaTarget > 0 && effectiveConv > 0) {
     spendTarget = Math.round(effectiveConv * kpi.cpaTarget);
+    spendAfgeleid = true;
   } else if (kpi.roasTarget > 0 && effectiveRev > 0) {
     spendTarget = Math.round(effectiveRev / kpi.roasTarget);
+    spendAfgeleid = true;
   }
 
   const hasUserTargets = convTarget > 0 || revTarget > 0;
@@ -59,10 +67,17 @@ export function mergeKpiTargets(clientId: string, data: ClientHistoricalData): C
   // lib/types.ts en jaardoelTekst in lib/analysis/standaard-jaardoel.ts). "Ingevoerd" betekent echt
   // opgeslagen: zonder opgeslagen doel zijn de instellingen DEFAULT_KPI_TARGETS, met een groei van 10
   // die hierboven het standaarddoel oplevert en dus geen doel van iemand is.
+  //
+  // Zonder ingevoerd doel blijft de herkomst van de bron staan: de schatting, of "geen" met de reden
+  // (geschatJaardoel, lib/analysis/standaard-jaardoel.ts). Een groei op "geen" geeft geen doel
+  // (opGroei op 0), dus ook dan blijft "geen" staan.
   const ingevoerd = kpiDoelenIngevoerd(settings);
-  const doelHerkomst = {
-    conversions: herkomstVan(ingevoerd, kpi.conversionsMode, kpi.conversionsGrowthPct, convTarget, originalTarget.conversions),
-    revenue: herkomstVan(ingevoerd, kpi.revenueMode, kpi.revenueGrowthPct, revTarget, originalTarget.revenue),
+  const bron = data.doelHerkomst;
+  const doelHerkomst: DoelHerkomstPerMetric = {
+    conversions: herkomstVan(ingevoerd, kpi.conversionsMode, kpi.conversionsGrowthPct, convTarget, originalTarget.conversions, bron?.conversions),
+    revenue: herkomstVan(ingevoerd, kpi.revenueMode, kpi.revenueGrowthPct, revTarget, originalTarget.revenue, bron?.revenue),
+    // Een budget uit CPA- of ROAS-doel is ingevoerd; anders dat van de bron.
+    ...(spendAfgeleid && ingevoerd ? { adSpend: { soort: "absoluut" as const } } : bron?.adSpend ? { adSpend: bron.adSpend } : {}),
   };
 
   return {
@@ -100,9 +115,10 @@ export function mergeKpiTargetsVoorReeks(
  * telt: een vast doel van 0, of een groei van 0 ("niets ingevoerd", zie opGroei), valt terug op het
  * standaarddoel, en dan is de herkomst ook de standaard.
  */
-function herkomstVan(ingevoerd: boolean, mode: KpiMode, groeiPct: number, doel: number, standaardDoel: number): DoelHerkomst {
-  if (!ingevoerd || !(doel > 0)) return { soort: "standaard" };
+function herkomstVan(ingevoerd: boolean, mode: KpiMode, groeiPct: number, doel: number, standaardDoel: number, bron: DoelHerkomst | undefined): DoelHerkomst {
+  const vanBron: DoelHerkomst = bron?.soort === "geen" ? bron : { soort: "standaard" };
+  if (!ingevoerd || !(doel > 0)) return vanBron;
   if (mode === "absolute") return { soort: "absoluut" };
   // Groei werkt op het standaarddoel; zonder dat (geen vorig jaar) is er geen doel uit de groei.
-  return groeiPct && standaardDoel > 0 ? { soort: "groei", groeiPct } : { soort: "standaard" };
+  return groeiPct && standaardDoel > 0 ? { soort: "groei", groeiPct } : vanBron;
 }

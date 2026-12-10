@@ -31,7 +31,7 @@ import type { BlendedKanaalReeks } from "./api/blended-historical";
 import { standaardJaardoel } from "./analysis/standaard-jaardoel";
 import {
   analyzeDataMaturity, computeBudgetRecommendation, computeForecast, deriveForecast,
-  sanitizeCurrentYear, sanitizeValue, sanitizeYear,
+  sanitizeCurrentYear, sanitizeValue, sanitizeYear, zonderDoelResultaat,
   type ClientForecast, type ForecastMetric, type ForecastPoint, type ForecastResult, type WeeklyPoint,
 } from "./forecast";
 import { bronStart, heeftData } from "./period/apply-period";
@@ -302,10 +302,14 @@ export function somForecast(delen: readonly ClientForecast[], doel: ClientAnnual
     ? (i: number) => overrides[`${samen.currentYear}-${String(i + 1).padStart(2, "0")}`]
     : undefined;
 
-  const conversions = somKern(delen.map((d) => d.conversions), t.conversions, "conversions", rtm, vervang);
-  const revenue = somKern(delen.map((d) => d.revenue), t.revenue, "revenue", rtm);
+  // Zonder doel (herkomst "geen", geschatJaardoel): de optelling zoals altijd, daarna het doel eruit,
+  // zoals computeForecast dat doet.
+  const geen = (m: Kern) => samen.doelHerkomst?.[m]?.soort === "geen";
+  const zonder = (r: ForecastResult, m: Kern) => (geen(m) ? zonderDoelResultaat(r) : r);
+  const conversions = zonder(somKern(delen.map((d) => d.conversions), t.conversions, "conversions", rtm, vervang), "conversions");
+  const revenue = zonder(somKern(delen.map((d) => d.revenue), t.revenue, "revenue", rtm), "revenue");
   // "cpa" zoals in computeForecast: de spend-reeks draagt dat label voor de CPA-afleiding.
-  const adSpend = somKern(delen.map((d) => d.adSpend), t.adSpend, "cpa", rtm);
+  const adSpend = zonder(somKern(delen.map((d) => d.adSpend), t.adSpend, "cpa", rtm), "adSpend");
   const roas = deriveForecast(revenue, adSpend, "roas", true);
   const cpa = deriveForecast(adSpend, conversions, "cpa", true);
 

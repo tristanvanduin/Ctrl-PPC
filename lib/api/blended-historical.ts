@@ -3,9 +3,9 @@ import { klantVanId } from "../tenancy/klanten";
 import { today, addDays } from "../reporting-date";
 import { addMonths } from "../period/period-range";
 import type { ApiMonthlyData, YearDataInput } from "./adapter";
-import type { ClientAnnualData } from "../types";
+import type { ClientAnnualData, DoelHerkomstPerMetric } from "../types";
 import type { Kanaal } from "../kanalen/beschikbaar";
-import { standaardJaardoel } from "@/lib/analysis/standaard-jaardoel";
+import { schattingUitJaren } from "@/lib/analysis/standaard-jaardoel";
 import {
   resolveChannelConversionConfig,
   type ChannelConversionChannel,
@@ -148,6 +148,8 @@ export interface BlendedHistoricalData {
   currentYear: number;
   realizedThroughMonth: number;
   targetCurrentYear: ClientAnnualData;
+  /** Waar het doel vandaan komt: de schatting, of "geen" met de reden (geschatJaardoel). */
+  doelHerkomst?: DoelHerkomstPerMetric;
   historicalYears: YearDataInput[];
   /** Alleen de maanden t/m realizedThroughMonth: een partiële maand telt niet als gerealiseerd. */
   currentYearMonthly: ApiMonthlyData[];
@@ -420,16 +422,18 @@ export async function fetchBlendedHistoricalData(
   // beslissing voor de eigenaar; tot die valt blijft deze staan. De blended prognose hangt er niet
   // van af: die is de som van de prognoses per kanaal (lib/forecast-som.ts), en een doel schaalt
   // alleen de verwachtingslijn.
-  const laatsteJaar = historicalYears.length > 0 ? historicalYears[historicalYears.length - 1] : null;
+  //
+  // Sinds 10 december 2026 met de regels van geschatJaardoel: alleen als de SOM van de kanalen in
+  // elk van de twaalf maanden van vorig jaar kosten had (regel A), en omzet niet bij een omzetmeting
+  // die per maand een orde van grootte verspringt (regel B). Daarvoor nam dit het laatste jaar met
+  // data, ook een deeljaar: een klant vanaf oktober 2025 kreeg drie maanden x 1,05 als jaarbudget.
+  const schatting = schattingUitJaren(historicalYears, currentYear, currentYearMonthly, realizedThroughMonth);
 
   return {
     currentYear,
     realizedThroughMonth,
-    targetCurrentYear: standaardJaardoel(laatsteJaar === null ? null : {
-      conversions: laatsteJaar.monthly.reduce((s, m) => s + m.conversions, 0),
-      revenue: laatsteJaar.monthly.reduce((s, m) => s + m.revenue, 0),
-      adSpend: laatsteJaar.monthly.reduce((s, m) => s + m.adSpend, 0),
-    }),
+    targetCurrentYear: schatting.targetCurrentYear,
+    doelHerkomst: schatting.doelHerkomst,
     historicalYears,
     currentYearMonthly,
     dataStand,
