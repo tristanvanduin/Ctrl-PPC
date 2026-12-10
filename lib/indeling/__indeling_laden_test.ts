@@ -396,7 +396,7 @@ async function main() {
       /const kopMetGrafiek = standaardOpmaak \|\| overzichtWacht \|\|/.test(dash) && /const grafiekWacht = overzichtWacht && channel === "blended";/.test(dash)
       && /grafiekWacht=\{grafiekWacht\}/.test(dash));
     check("B7b de bovenkant tekent dan het laadvlak van de grafiek, niet de grafiek",
-      /grafiekWacht = false \}/.test(kop) && /\{grafiekWacht \? \(\s*<OverzichtHoofdgrafiek maanden=\{null\}[^>]*\bladen \/>\s*\) : vakkenPad \?/.test(kop));
+      /grafiekWacht = false(, conversielag = null)? \}/.test(kop) && /\{grafiekWacht \? \(\s*<OverzichtHoofdgrafiek maanden=\{null\}[^>]*\bladen \/>\s*\) : vakkenPad \?/.test(kop));
     check("B8 de kanaalwacht met de adresbalkregel van kanaalTekst",
       /wachtOpKanaal\(\{ laden: indeling\.kanalenLaden, kijker, metUrl: kanaalIndelingUitUrl\(kanaalOnder, kanaalOnder === channel \? kanaalParam : null, indelingParam\) !== null \}\)/.test(dash)
       && /const tabbladWacht = kanaalOnder === "blended"\s*\?\s*overzichtWacht/.test(dash));

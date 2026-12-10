@@ -201,6 +201,7 @@ const VERPLICHT: Record<string, { hulpje: string; reden: string }> = {
   "app/api/admin/full-branding/route.ts": { hulpje: "vereisPlatform", reden: "full branding is een betaalde schakelaar; alleen het platform (besluit eigenaar 7 december 2026)" },
   "app/api/admin/llm-kosten/route.ts": { hulpje: "vereisPlatform", reden: "kosten van alle bureaus naast elkaar" },
   "app/api/admin/adoptie/route.ts": { hulpje: "vereisPlatform", reden: "activiteit van de gebruikers van alle bureaus" },
+  "app/api/admin/datastand/route.ts": { hulpje: "vereisPlatform", reden: "syncstatus en foutregels van de klanten van alle bureaus (besluit eigenaar 10 december 2026)" },
   "app/api/admin/segmentatie/route.ts": { hulpje: "vereisPlatform", reden: "stuurt de benchmarkpool van het platform" },
   "app/api/admin/benchmarkdekking/route.ts": { hulpje: "vereisPlatform", reden: "telt over alle bureaus heen" },
   "app/api/admin/agencies/route.ts": { hulpje: "eigenBureaus", reden: "de bureaukiezer filtert op de eigen bureaus" },

@@ -654,7 +654,10 @@ async function main() {
     // Een vaste functie (useCallback) en geen inline: de bovenkant staat in memo.
     check("'Beoordeel' opent het tabblad Bevindingen", /<OverzichtLogboek[^>]*onBeoordeel=\{naarBeoordelen\}/.test(dashboard)
       && /const naarBeoordelen = useCallback\(\(\) => setActiveTab\("outcomes"\), \[\]\);/.test(dashboard));
-    check("de datastand in de bronrij alleen in de nieuwe weergave", /\{nieuweWeergave && standTekst && \(/.test(dashboard) && /data-datastand=/.test(dashboard));
+    // Sinds 10 december 2026 staat de bronrij in components/dashboard/status-rij.tsx (alleen voor de platformbeheerder);
+    // het dashboard geeft de datastand alleen in de nieuwe weergave mee.
+    check("de datastand in de bronrij alleen in de nieuwe weergave", /stand=\{nieuweWeergave && standTekst \? standTekst : null\}/.test(dashboard)
+      && /data-datastand=/.test(lees("components/dashboard/status-rij.tsx")));
     check("de eerlijke tijd op de badge alleen in de nieuwe weergave", /eerlijkeTijd=\{nieuweWeergave\}/.test(dashboard));
     const badge = zonderCommentaar(lees("components/dashboard/sync-status-badge.tsx"));
     check("... en zonder die vlag de tekst zoals hij was", /eerlijkeTijd = false/.test(badge) && /\(eerlijkeTijd \? geledenLabel\(status\.lastSyncAt\) : null\) \?\? formatTimeAgo\(status\.hoursSinceSync\)/.test(badge));

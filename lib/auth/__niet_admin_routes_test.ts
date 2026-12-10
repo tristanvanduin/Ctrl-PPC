@@ -117,7 +117,8 @@ async function main() {
   // ── N-statisch: het slot in elke handler, vóór de eerste data-aanroep ───────
   console.log("N-statisch");
   const SLOT: Record<string, (methode: string) => RegExp> = {
-    "sync:run": () => /vereisKlantToegangUitBody\(request, "sync:run"/,
+    // POST /api/sync (Google) sinds 10 december 2026: recht + scope + platformbeheerder (lib/sync/sync-recht.ts).
+    "sync:run": () => /vereisKlantToegangUitBody\(request, "sync:run"|vereisSyncRecht\(request, \(\) => requireClientAccess\("sync:run", clientId\)\)/,
     "connection:manage": () => /vereisKlantToegangUitBody\(request, "connection:manage"|requireCapability\("connection:manage"\)|can\(user\.role, "connection:manage"\)/,
     "user:manage": () => /requireCapability\("user:manage"\)|requireClientAccess\("user:manage"/,
     "client:read": () => /requireCapability\("client:read"\)/,

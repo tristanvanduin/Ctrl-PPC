@@ -18,6 +18,7 @@ import { SegmentatieBulk } from "@/components/dashboard/segmentatie-bulk";
 import { IndelingenBulk } from "@/components/dashboard/indelingen-bulk";
 import { MacroTrendsPreview } from "@/components/dashboard/macrotrends-preview";
 import { Uitleg } from "@/components/ui/uitleg";
+import { DatastandPerKlant } from "@/components/beheer/datastand-per-klant";
 
 interface AdminUser {
   id: string;
@@ -761,6 +762,7 @@ export default function AdminPage() {
           Een bureau-admin kreeg ze anders te zien als vijf 403-meldingen. */}
       {access.isPlatform && (
         <>
+          <DatastandPerKlant />
           <InhaalSectie />
           <AdoptieSectie />
           <AiKostenSectie />

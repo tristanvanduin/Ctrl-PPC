@@ -2,8 +2,8 @@
 
 import { useState, useEffect, useMemo, useCallback, useLayoutEffect, useDeferredValue } from "react";
 import { useSearchParams } from "next/navigation";
-import { Database, BarChart3, Settings, Target, AlertTriangle, Wifi, FlaskConical, Clock, Lightbulb, TrendingUp, Kanban, ClipboardCheck, Megaphone, Briefcase, Layers, Crown, Search } from "lucide-react";
-import { SyncStatusBadge } from "./sync-status-badge";
+import { BarChart3, Settings, Target, Lightbulb, TrendingUp, Kanban, ClipboardCheck, Megaphone, Briefcase, Layers, Crown, Search } from "lucide-react";
+import { StatusRij, statusrijZichtbaar } from "./status-rij";
 import { PaginaLaadvlak } from "@/components/ui/laadvlak";
 import { getClientSettings, zaaiClientSettingsRij, type ClientSettingsRow } from "@/lib/client-settings";
 import { useKlanten } from "@/lib/clients";
@@ -124,7 +124,6 @@ import { GeoCloneScope } from "./geo-clone-scope";
 import { TrackingAlert } from "./tracking-alert";
 import { CodeRoodBanner } from "./code-rood-banner";
 import { ClientNotes } from "./client-notes";
-import { STAND_VAN_NU } from "@/components/ui/vensterlabel";
 import { kanaalbalkCookieRegel, reserveerKaartenrij, type BalkGeheugen } from "@/lib/overzicht/kaartenrij";
 import { SectieKopBijeen } from "@/components/ui/sectie";
 import { ClientReporting } from "./client-reporting";
@@ -896,111 +895,27 @@ export function ClientDashboard({ client: clientVanPagina, bewaardeWeergave = nu
   const schakelaar = (activeTab === "dashboard" || nieuweWeergave) && (
     <WeergaveSchakelaar weergave={weergave} onKies={zetWeergave} compactOpTelefoon={nieuweWeergave} />
   );
-  const bronrij = (
-    <>
-      {/* Data source indicator + sync status.
-
-        Het bijschrift noemt de kanalen die deze klant écht heeft en niet vast "Google Ads". Bij de
-        LinkedIn-only doorloop stond er "Live data uit Google Ads" boven een scherm zonder één
-        Google-rij: grammaticaal in orde, feitelijk onwaar, en door geen test te vangen omdat er
-        niets aan gerekend wordt. Zolang de kanalen nog niet bekend zijn (null) blijft de balk weg
-        in plaats van te gokken; bij nul kanalen staat de amberkleurige melding er al.
-
-        Dit bijschrift hangt aan de kanalen, en de kleur van de datastand in de syncbadge ook: zonder
-        Google-kanaal is "geen Google-data" geen storing. De synchronisatieknop blijft staan, juist
-        ook bij een klant zonder data -- dat is de klant die hem het hardst nodig heeft. */}
-      {/* Zolang de data laadt: dezelfde rij met dezelfde pillen, zonder tekst. De rij verscheen
-          pas na het laden en duwde dan alles eronder omlaag -- op een telefoon 84 px, want het
-          bronbijschrift breekt daar in twee regels. Representatieve teksten, onzichtbaar, zodat de
-          pillen ook al ongeveer de goede breedte hebben en op dezelfde manier omlopen. */}
-      {clientData.source === "api" && clientData.loading && (
-        <div className="flex items-center gap-2 flex-wrap" aria-hidden>
-          <span className="rounded-lg border border-border bg-muted/50 px-3 py-1.5 text-xs text-transparent select-none">Live data uit Google Ads, Meta en LinkedIn</span>
-          <span className="rounded-lg border border-border bg-muted/50 px-3 py-1.5 text-xs text-transparent select-none">Conversielag: 3 dagen</span>
-          {!demoModus && (
-            <span className="rounded-lg border border-border bg-muted/50 px-3 py-1.5 text-xs text-transparent select-none">Cijfers actueel · laatste run 3u geleden</span>
-          )}
-          {nieuweWeergave && (
-            <span className="rounded-lg border border-border bg-muted/50 px-3 py-1.5 text-xs text-transparent select-none">Data t/m 31 dec 2026</span>
-          )}
-        </div>
-      )}
-      {clientData.source === "api" && !clientData.loading && !clientData.error && (
-        <div className="flex items-center gap-2 flex-wrap">
-          {/* "Live" alleen als het live IS. In demo-modus komen deze cijfers uit
-              lib/demo/demo-rows.ts en niet uit een koppeling; er zijn niet eens sleutels. De
-              badge zei toch "Live data uit Google Ads, Meta en LinkedIn" -- in een demonstratie
-              is dat de zin waar je collega je op aanspreekt, en terecht.
-
-              Dezelfde fout als de LinkedIn-doorloop hierboven, één laag dieper: toen was de
-              KANAALNAAM onwaar, nu het woord "live". Zelfde les, dus dezelfde behandeling. */}
-          {kanalenOpsomming(kanalen ?? []) !== null && (
-            demoModus ? (
-              <div {...STAND_VAN_NU} className="flex items-center gap-2 text-xs text-brand-blue-ink bg-brand-blue/10 border border-brand-blue/20 rounded-lg px-3 py-1.5">
-                <FlaskConical className="w-3.5 h-3.5" />
-                Demodata — {kanalenOpsomming(kanalen ?? [])}, geen live koppeling
-              </div>
-            ) : (
-              <div {...STAND_VAN_NU} className="flex items-center gap-2 text-xs text-green-600 bg-green-50 border border-green-200 rounded-lg px-3 py-1.5">
-                <Wifi className="w-3.5 h-3.5" />
-                Live data uit {kanalenOpsomming(kanalen ?? [])}
-              </div>
-            )
-          )}
-          {/* Neutraal en niet amber. De conversielag is een EIGENSCHAP van het account -- hij
-              staat er elke dag, verandert zelden, en er is niets aan te doen. In alarmkleur zegt
-              hij elke sessie opnieuw "let op" over iets waar niet op te letten valt; naast de
-              live-badge is hij precies wat hij is: een stukje context bij de cijfers. */}
-          <div {...STAND_VAN_NU} className="flex items-center gap-1.5 text-xs text-muted-foreground bg-muted/60 border border-border rounded-lg px-3 py-1.5">
-            <Clock className="w-3.5 h-3.5" />
-            Conversielag: {lagDays} {lagDays === 1 ? "dag" : "dagen"}
-          </div>
-          {/* Geen synchronisatieknop in demo-modus.
-              De knop roept een server-route aan, en die gaat langs de mock heen: server-side is er
-              geen demo-client, dus hij praat met de echte Google-API. Zonder sleutels wordt dat een
-              foutmelding, en dit is precies zo'n knop waar iemand tijdens een demonstratie
-              spontaan op drukt.
-              Buiten de demo blijft hij staan, juist ook bij een klant zonder data -- dat is de
-              klant die hem het hardst nodig heeft. */}
-          {/* Na een geslaagde sync de blended route opnieuw, via de ene vergeet-ingang: de band, de
-              kanalenlijst, het Jaaroverzicht, de ranking en de kanaaltabs lezen hem, en gemounte
-              lezers herladen in stilte (de vorige cijfers blijven staan tot de nieuwe binnen zijn).
-              Hier stond een refreshKey die nergens gelezen werd: na een sync ververste niets.
-              Bewust GEEN invalidateClientCache op dit pad. Die zet de Google-data op null en
-              `loading` op true: deze hele rij staat achter `!clientData.loading`, dus de badge
-              unmount met zijn melding ("N datasets, M rijen") voordat iemand hem leest, en alles
-              onder de datapoort mount opnieuw. En er valt daar niets te halen: de Google-route
-              leest live bij Google en haar datastand is "t/m gisteren" (liveDataStand), geen van
-              beide verandert door een sync naar de database. Haar cache verloopt gewoon na vijf
-              minuten. (De demo, die Google wel uit de database leest, heeft deze knop niet.) */}
-          {/* De datastand, in de rij waar de bron staat (nieuwe weergave, fase 4): "live" zegt waar
-              de cijfers vandaan komen, dit zegt tot welke dag ze lopen. Neutraal zolang dat klopt,
-              rood als de data stilstaat. Het woord en een icoon, niet alleen de kleur. */}
-          {nieuweWeergave && standTekst && (
-            <div
-              {...STAND_VAN_NU}
-              data-datastand={standTekst.alarm ? "alarm" : "ok"}
-              className={`flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs ${standTekst.alarm ? "border-red-200 bg-red-50 font-semibold text-red-700" : "border-border bg-muted/60 text-muted-foreground"}`}
-            >
-              {standTekst.alarm ? <AlertTriangle className="h-3.5 w-3.5" aria-hidden /> : <Database className="h-3.5 w-3.5" aria-hidden />}
-              <span>
-                <span className="sr-only">Datastand{channel === "blended" ? " van alle kanalen samen" : ""}: </span>
-                {standTekst.tekst.charAt(0).toUpperCase() + standTekst.tekst.slice(1)}
-              </span>
-            </div>
-          )}
-          {!demoModus && (
-            <SyncStatusBadge
-              clientId={client.id}
-              kanalen={kanalen}
-              onSyncComplete={() => vergeetBlendedClientData(client.id)}
-              eerlijkeTijd={nieuweWeergave}
-            />
-          )}
-        </div>
-      )}
-
-    </>
+  // De statusrij (bron, conversielag, datastand, sync): alleen voor een platformbeheerder, compact
+  // (besluit eigenaar 10 december 2026, components/dashboard/status-rij.tsx). Een gebruiker ziet geen
+  // rij, ook niet bij een mislukte sync; de conversielag staat voor hem in de uitleg bij de kerncijfers.
+  // Na een geslaagde sync de blended route opnieuw, via de ene vergeet-ingang (vergeetBlendedClientData):
+  // gemounte lezers herladen in stilte. Bewust geen invalidateClientCache: die zet de Google-data op
+  // null en `loading` op true, en dan unmount deze rij met zijn melding voordat iemand hem leest.
+  const bronrij = clientData.source === "api" && (
+    <StatusRij
+      zichtbaar={statusrijZichtbaar(toegang)}
+      laden={clientData.loading}
+      fout={!!clientData.error}
+      demo={demoModus}
+      kanalenTekst={kanalenOpsomming(kanalen ?? [])}
+      lagDays={lagDays}
+      stand={nieuweWeergave && standTekst ? standTekst : null}
+      kanaalLabel={channel === "blended" ? " van alle kanalen samen" : ""}
+      clientId={client.id}
+      kanalen={kanalen}
+      onSyncComplete={() => vergeetBlendedClientData(client.id)}
+      eerlijkeTijd={nieuweWeergave}
+    />
   );
   const geenDataMelding = (
     <>
@@ -1089,6 +1004,7 @@ export function ClientDashboard({ client: clientVanPagina, bewaardeWeergave = nu
               reserveerKaarten={reserveerKaartenrij({ kanalenBekend: kanalen !== null, geheugen: balkGeheugen, nieuw: true, meerdereVerwacht: isDemoClientId(client.id) })}
               metGrafiek={kopMetGrafiek}
               grafiekWacht={grafiekWacht}
+              conversielag={lagDays}
             />
           )}
           {activeTab === "dashboard" && voorstelbalk}
@@ -1130,7 +1046,7 @@ export function ClientDashboard({ client: clientVanPagina, bewaardeWeergave = nu
         <div className="space-y-6 lg:max-2xl:space-y-4">
           <ChannelTabs channel={channel} onChange={setChannel} beschikbaar={kanalen ?? []} ladenMetBalk={kanalen === null && hadKanaalbalk} rechts={regelPlek === "tabrij" ? weergaveRegel : null} />
           {/* blok-oud:kerncijfers (de kop van de standaardopmaak, lib/indeling/sjablonen.ts) */}
-          <PeriodSummary data={bandKlaar ? periodSummary.data : null} bronnen={periodSummary.bronnen} laden={!bandKlaar} taal={indeling.taal}
+          <PeriodSummary data={bandKlaar ? periodSummary.data : null} bronnen={periodSummary.bronnen} laden={!bandKlaar} taal={indeling.taal} conversielag={lagDays}
             zolangLaden={bandZaad && <BandUitZaad zaad={bandZaad} taal={indeling.taal} />} />
           {/* De band (en Alle kanalen) leest de accountreeksen, niet de beurs: zeg dat in plaats
               van accountcijfers onder "Beurs: GreenTech Amsterdam" te zetten. */}

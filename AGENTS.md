@@ -256,6 +256,25 @@ heeft één ingang, `planEersteSync` (`lib/sync/eerste-sync.ts`), na handmatig �
 start geen eigen reeks. Uitleg, beslistabellen en de open vragen (A6: de quota laat conservatief gerekend geen
 ruimte meer voor bestaande klanten op Explorer-toegang): `docs/google-accountkeuze.md`, "Automatisch toevoegen".
 
+## Syncen en syncstatus: alleen de platformbeheerder
+
+Besluit eigenaar (10 december 2026): "ik wil niet dat gebruikers zelf kunnen syncen", en de meldingen boven de
+tabbladen ("Live data uit Google Ads", "Conversielag: 3 dagen", "Cijfers actueel, laatste sync onvolledig ... Sync")
+"geven onrust". Dus:
+
+- `POST /api/sync` weigert iedereen behalve een platformbeheerder met 403 (`lib/sync/sync-recht.ts`), altijd, ook
+  lokaal zonder login; het CRON_SECRET blijft een doorgang. De eerste sync na koppelen (`planEersteSync`) en de
+  nachtsync roepen `syncClient` rechtstreeks aan en gaan niet langs de route. De knoppen ("Sync" op de klantpagina,
+  "Nu synchroniseren" in Instellingen, "Alle klanten inhalen" in Beheer) staan alleen bij `isPlatform`.
+- De statusrij (`components/dashboard/status-rij.tsx`) rendert alleen voor een bevestigde platformbeheerder,
+  compact; een gebruiker ziet geen rij, ook niet bij een mislukte sync. De conversielag staat in de uitleg (i) bij de
+  kerncijfers (`conversielagZin`). Lokaal met `O1_AUTH_ENFORCED=false` is `isPlatform` false: de browserpoorten
+  toetsen dus de gebruikersweergave.
+- De platformbeheerder ziet problemen (Google-run mislukt of onvolledig, of >36 uur geen geslaagde sync van Google of
+  een kanaal) in de meldingenbel en in Beheer, "Datastand per klant" (`GET /api/admin/datastand`,
+  `lib/sync/platform-datastand.ts`, uit `client_sync_status`, `sync_runs` en de kanaalkoppelingen; geen nieuwe tabel).
+- Toets: `lib/sync/__sync_alleen_platform_test.ts`.
+
 ## Google-cijfers: uit de database, nooit live bij een paginaweergave
 
 Sinds 10 december 2026 (besluit eigenaar: "Wel even fixen dus dat we niet elke keer live calls doen") leest geen
