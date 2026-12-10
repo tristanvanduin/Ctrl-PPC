@@ -156,7 +156,9 @@ export function TodayFeed({ toonGodViewTeaser = false }: { toonGodViewTeaser?: b
         <span className="ml-auto text-meta font-mono text-muted-foreground bg-card border border-border rounded-full px-3 py-1">Nieuw sinds gisteren · {feed.pulse.newSince}</span>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-[1fr_320px] gap-5 items-start">
+      {/* minmax(0,1fr): met een kale 1fr kreeg de hoofdkolom de breedte van zijn breedste inhoud en
+          duwde de rechterkolom tussen 1024 en ~1160 px over de schermrand. */}
+      <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_320px] gap-5 items-start">
         {/* Feed */}
         <div className="space-y-6">
           {/* Code Rood/Amber: klant-churnrisico, los van de triage-banden hieronder -- zie de

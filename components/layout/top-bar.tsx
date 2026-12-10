@@ -260,9 +260,10 @@ export function TopBar() {
             handeling als hij er even niet is), dus die gaat als eerste. */}
         {/* Nooit over twee regels (whitespace-nowrap): op een laptop van 1280 px met Windows-schaling
             brak "donderdag 10 december 2026" in tweeën en duwde de balk hoger. Tot 1536 px de korte
-            vorm ("do 10 dec 2026"), daarboven de volle. */}
+            vorm ("do 10 dec 2026"), daarboven de volle. Tussen 1024 en 1280 px geen datum: daar staat
+            de zijbalk al open en liep het rechterblok anders tot x=1097 op een scherm van 1024. */}
         {!nieuweChrome && (
-        <span data-chrome-oud className="hidden shrink-0 whitespace-nowrap text-sm text-muted-foreground md:inline">
+        <span data-chrome-oud className="hidden shrink-0 whitespace-nowrap text-sm text-muted-foreground md:inline lg:max-xl:hidden">
           {mounted ? (
             <>
               <span className="2xl:hidden">

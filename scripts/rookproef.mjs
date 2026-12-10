@@ -15,7 +15,7 @@
 //     een pagina die netjes "er ging iets mis" zegt, is voor een rookproef nog steeds kapot;
 //   - een pagina zonder een enkel kerncijfer waar er een hoort (een leeg dashboard zonder fout);
 //   - zijwaartse paginascroll op 390 px (de telefoon van de eigenaar);
-//   - en, in een tweede ronde, zijwaartse paginascroll op een LAPTOP (1280x720, DESKTOP hieronder):
+//   - en, in een tweede ronde, zijwaartse paginascroll op een LAPTOP (1024, 1152 en 1280 px, LAPTOPS hieronder):
 //     het klantdashboard van een niet-demo-klant en van de demo, en de hoofdpagina's. Alleen de scroll
 //     en de knoppen; de rest is op 390 px al getoetst. Waarom: tot 10 december 2026 kreeg elke echte
 //     klant een platte tabbalk van elf knoppen (1419 px, zonder afbreken), en op de laptop van de
@@ -56,8 +56,11 @@ const CHROOM = process.env.CHROMIUM ?? "/opt/pw-browsers/chromium";
 const WACHT = Number(process.env.WACHT_MS ?? 6000);
 const ALLEEN = process.env.ALLEEN ?? "";
 const BREEDTE = 390;
-/** De laptopronde: 1280x720 is een laptop van 1920x1080 op 150% Windows-schaling. */
+/** De laptopronde: 1280x720 is een laptop van 1920x1080 op 150% Windows-schaling. Erbij 1024 (de
+ * ondergrens waarop de zijbalk vast openstaat; daar liep de bovenbalk tot 10 december 2026 73 px over
+ * de rand) en 1152 (Vandaag schoof tot ~1160 px opzij door een rechterkolom naast een kale 1fr). */
 const DESKTOP = { width: 1280, height: 720 };
+const LAPTOPS = [{ width: 1024, height: 768 }, { width: 1152, height: 720 }, DESKTOP];
 /**
  * Een klant die geen demo is (geen "demo-"-voorvoegsel): lokaal zonder login en zonder Google-OAuth
  * toont hij een foutmelding in plaats van data, maar de kop, de kiezers en de tabbalk staan er wel, en
@@ -238,7 +241,7 @@ function schermen() {
 }
 
 /**
- * De laptopronde (DESKTOP): alleen zijwaartse scroll en de knoppen. Het klantdashboard van een gewone
+ * De laptopronde (LAPTOPS): alleen zijwaartse scroll en de knoppen. Het klantdashboard van een gewone
  * klant en van de demo in beide weergaven, met een tabblad met tabellen (Campagnes), en de pagina's
  * die het breedst uitvallen.
  */
@@ -247,10 +250,11 @@ function desktopSchermen() {
   const gewoon = (weergave) => `${BASIS}/client/${GEWONE_KLANT}?weergave=${weergave}&periode=last_3m`;
   const uit = [];
   for (const weergave of ["oud", "nieuw"]) {
-    uit.push([`laptop gewone klant ${weergave} overzicht`, gewoon(weergave), []]);
+    // Elk klantgeval eist een sectieknop: zonder tabbalk (bv. "klant niet gevonden") is de balk niet getoetst.
+    uit.push([`laptop gewone klant ${weergave} overzicht`, gewoon(weergave), [/^Prestaties$/]]);
     uit.push([`laptop gewone klant ${weergave} campagnes`, gewoon(weergave), [/^Prestaties$/, /^Campagnes$/]]);
     uit.push([`laptop gewone klant ${weergave} planning`, gewoon(weergave), [/Planning & rapportage/]]);
-    uit.push([`laptop demo ${weergave} overzicht`, demo(weergave), []]);
+    uit.push([`laptop demo ${weergave} overzicht`, demo(weergave), [/^Prestaties$/]]);
     uit.push([`laptop demo ${weergave} campagnes`, demo(weergave), [/^Prestaties$/, /^Campagnes$/]]);
     uit.push([`laptop demo ${weergave} kanaal google`, `${demo(weergave)}&kanaal=google&kanaalindeling=standaard`, []]);
   }
@@ -373,11 +377,13 @@ async function main() {
     await ctx.close();
 
     const laptop = desktopSchermen();
-    console.log(`\nLaptopronde: ${laptop.length} pagina's op ${DESKTOP.width}x${DESKTOP.height}, alleen zijwaartse scroll en knoppen.\n`);
-    const ctxL = await browser.newContext({ viewport: DESKTOP });
+    for (const venster of LAPTOPS) {
+    console.log(`\nLaptopronde: ${laptop.length} pagina's op ${venster.width}x${venster.height}, alleen zijwaartse scroll en knoppen.\n`);
+    const ctxL = await browser.newContext({ viewport: venster });
     const pL = await ctxL.newPage();
     const verzamelL = luister(pL);
-    for (const [naam, url, knoppen] of laptop) {
+    for (const [kaal, url, knoppen] of laptop) {
+      const naam = `${kaal} ${venster.width}`;
       let fouten;
       try {
         verzamelL();
@@ -392,6 +398,7 @@ async function main() {
       for (const f of fouten) console.log(`          ${f}`);
     }
     await ctxL.close();
+    }
   }
 
   const zelftestMis = await zelftest(browser);

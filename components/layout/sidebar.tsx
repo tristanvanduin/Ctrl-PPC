@@ -299,7 +299,7 @@ function SidebarInner() {
           }`}
         >
           <Building2 className="w-3.5 h-3.5 shrink-0" />
-          <span className="truncate">{client.name}</span>
+          <span className="truncate" title={client.name}>{client.name}</span>
         </Link>
         {/* De beurzen/geo-clones van dit event als sub-projecten (Fase 3). */}
         {showGeoClones && (
@@ -309,6 +309,8 @@ function SidebarInner() {
                 key={v.abbreviation}
                 href={beursAdres(klantPad, searchParams, v.abbreviation)}
                 prefetch={false}
+                // De zijbalk is tussen 1024 en 1536 px 240 breed en kapt lange beursnamen af: de volle naam bij hover.
+                title={`${v.brand} ${v.location}`}
                 className={`flex items-center gap-2 px-2.5 py-1.5 rounded-md text-body transition-colors ${
                   activeGeo === v.abbreviation
                     ? "bg-brand-orange text-white font-medium"

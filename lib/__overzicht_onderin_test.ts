@@ -443,7 +443,7 @@ console.log("De bedrading: de schakelaar bereikt elk tabblad");
   // De bovenbalk en de bureaubanner volgen de schakelaar alleen op een klantpagina.
   const balk = lees("components", "layout", "top-bar.tsx");
   check("de bovenbalk: zonder de knop Zoeken en de datum in de nieuwe weergave, het palet blijft gemount",
-    /\{!nieuweChrome && \(\s*<button[\s\S]{0,700}Zoeken/.test(balk) && /\{!nieuweChrome && \(\s*<span data-chrome-oud className="hidden shrink-0 whitespace-nowrap text-sm text-muted-foreground md:inline">/.test(balk) && /\n\s*<CommandPalette \/>/.test(balk));
+    /\{!nieuweChrome && \(\s*<button[\s\S]{0,700}Zoeken/.test(balk) && /\{!nieuweChrome && \(\s*<span data-chrome-oud className="hidden shrink-0 whitespace-nowrap text-sm text-muted-foreground md:inline lg:max-xl:hidden">/.test(balk) && /\n\s*<CommandPalette \/>/.test(balk));
   check("alleen op een klantpagina: elders blijft de chrome wat hij was",
     chromeIsNieuw({ pad: "/client/demo-greentech", url: "nieuw", bewaard: null }) && !chromeIsNieuw({ pad: "/portfolio", url: "nieuw", bewaard: "nieuw" })
       && !chromeIsNieuw({ pad: "/client/demo-greentech", url: null, bewaard: null }) && !chromeIsNieuw({ pad: null, url: "nieuw", bewaard: null }));

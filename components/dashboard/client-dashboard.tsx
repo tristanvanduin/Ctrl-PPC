@@ -248,6 +248,9 @@ const TAB_LABELS: Record<Tab, string> = {
 // (het klantdashboard zet er een schuifbaar vak omheen). Op een telefoon waren het drie regels
 // knoppen boven het eerste cijfer; zo zijn het er altijd twee.
 function GroupedTabNav({ activeTab, onChange, sopErrorCount, eenRegel = false, metGodView = true }: { activeTab: Tab; onChange: (t: Tab) => void; sopErrorCount: number; eenRegel?: boolean; metGodView?: boolean }) {
+  // Zonder God View valt een activeTab "godview" hieronder terug op de eerste sectie. Dat kan nu niet
+  // gebeuren: activeTab is alleen React-state (geen URL) en "godview" komt alleen uit deze navigatie.
+  // Koppel je activeTab ooit aan de URL, weiger "godview" dan ook daar voor een niet-demo-klant.
   const secties = metGodView ? CLIENT_SECTIONS : CLIENT_SECTIONS.map((s) => ({ ...s, tabs: s.tabs.filter((t) => t !== "godview") }));
   const activeSection = secties.find((s) => s.tabs.includes(activeTab)) ?? secties[0];
   const regel = eenRegel ? "w-max [&>button]:shrink-0 [&>button]:whitespace-nowrap" : "flex-wrap";

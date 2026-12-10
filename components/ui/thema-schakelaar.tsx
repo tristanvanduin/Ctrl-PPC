@@ -84,7 +84,10 @@ export function ThemaSchakelaar({ className = "" }: { className?: string }) {
             }`}
           >
             {o.icoon}
-            <span className="sr-only sm:not-sr-only">{o.label}</span>
+            {/* Tussen 1024 en 1280 px alleen het icoon (de naam staat in title en blijft voor schermlezers):
+                met zijbalk, Pagina aanpassen, Sparren, datum en account liep de bovenbalk op 1024 px
+                73 px over de schermrand. */}
+            <span className="sr-only sm:not-sr-only lg:max-xl:sr-only">{o.label}</span>
           </button>
         );
       })}
