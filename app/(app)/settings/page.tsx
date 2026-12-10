@@ -787,12 +787,15 @@ export default function SettingsPage() {
       )}
 
       {/* Overall status */}
-      {!status?.anyConnected && (
-        <div className="px-4 py-3 bg-blue-50 border border-blue-200 rounded-lg">
-          <p className="text-sm text-brand-blue-ink font-medium mb-1">Dashboard draait op demo data</p>
+      {/* Een nieuw bureau (zelf aangemeld, lib/tenancy/aanmelden.ts) landt hier zonder koppeling. Tot
+          10 december 2026 stond hier "Dashboard draait op demo data, configureer de API keys in .env.local":
+          een tekst voor een ontwikkelaar, niet voor een bureau. */}
+      {status && !status.anyConnected && (
+        <div className="px-4 py-3 bg-blue-50 border border-blue-200 rounded-lg" data-eerste-stap="google-ads">
+          <p className="text-sm text-brand-blue-ink font-medium mb-1">Nog geen koppeling</p>
           <p className="text-xs text-muted-foreground">
-            Configureer de API keys in <code className="font-mono">.env.local</code> om live data te gebruiken.
-            Kopieer <code className="font-mono">.env.example</code> als startpunt.
+            Koppel hieronder Google Ads. Daarna zet het Platform de actieve accounts als klanten van je bureau
+            klaar en haalt het de cijfers op; dat kan even duren.
           </p>
         </div>
       )}
@@ -808,6 +811,8 @@ export default function SettingsPage() {
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* ── Google Ads ──────────────────────────────────────── */}
+        {/* id: het anker van NA_AANMELDEN (lib/tenancy/aanmelden-browser.ts). */}
+        <div id="google-ads" className="scroll-mt-20">
         <KoppelingKaart
           provider="google_ads"
           label="Google Ads"
@@ -852,6 +857,7 @@ export default function SettingsPage() {
             </div>
           }
         />
+        </div>
 
         {/* ── Meta Ads ────────────────────────────────────────── */}
         <KoppelingKaart

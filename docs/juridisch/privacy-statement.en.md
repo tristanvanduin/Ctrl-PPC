@@ -24,6 +24,7 @@ This policy describes both roles. Where relevant, it states in which capacity we
 | Data | Purpose | Legal basis |
 |---|---|---|
 | Name, email address, role of users within the account | Creating and managing accounts, signing in, access control per agency and client | Performance of the contract (Art. 6(1)(b) GDPR) |
+| When creating an account yourself: the name of the agency, and when and which version of the terms and conditions the user accepted | Setting up an own environment for the agency, with the user as administrator; recording that the terms were accepted | Performance of the contract (Art. 6(1)(b) GDPR) |
 | Login and session data | Security, preventing abuse, troubleshooting | Legitimate interest (Art. 6(1)(f) GDPR): a working and secure platform |
 | What users enter in the Platform themselves: chat questions, notes, tasks, uploaded files and what the agency records about a client (client facts: sales channels, margin, goals, the status of conversion actions and agreements about actions) | Providing the features they were entered for | Performance of the contract (Art. 6(1)(b) GDPR) |
 | Company details of the Customer (company name, address, Chamber of Commerce and VAT number) | Billing and tax and administrative obligations | Performance of the contract and legal obligation (Art. 6(1)(b) and (c) GDPR) |

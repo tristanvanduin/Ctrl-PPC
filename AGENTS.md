@@ -236,6 +236,21 @@ demoseeds en -teardowns staan erin, met reden). Een nieuwe klantkiezer gebruikt 
 query. Migratie 123 (app_settings dicht voor `authenticated`) is NIET GEDRAAID: pas na de deploy, met akkoord.
 Uitleg, afwijkingen en open vragen: `docs/klantenlijst-per-bureau.md`.
 
+## Zelf een account aanmaken
+
+Sinds 10 december 2026 (besluit eigenaar: "meteen alleen op uitnodiging weg") kan iemand op `/login` zelf een
+account aanmaken: bureaunaam, e-mail en wachtwoord (`supabase.auth.signUp`, met e-mailbevestiging; de bureaunaam,
+`zelf_aangemeld` en de aanvaarde versie van de voorwaarden in `user_metadata`). Na de bevestiging (`/auth/bevestigd`)
+of bij de eerste login richt `POST /api/aanmelden/bureau` een EIGEN bureau in met de gebruiker als admin
+(`richtBureauIn` in `lib/tenancy/aanmelden.ts`), en landt hij op Instellingen bij Google Ads; Vandaag toont een
+bureau zonder klanten die eerste stap. Regels: alleen met een bevestigd adres; de slug komt uit het gebruikers-id,
+nooit uit de naam (een gelijke naam is een nieuw bureau); wie al een rol of bureau heeft krijgt er geen bij; de
+insert op agencies noemt alleen slug en name (licentie `basis`, geen betaalschakelaar); hoogstens
+`MAX_AANMELDINGEN_PER_DAG` per UTC-dag. De route is de enige die de middleware met alleen een sessie doorlaat
+(`SESSIE_ZONDER_ROL_API` in `lib/auth/roles.ts`). In Supabase moet "Allow new users to sign up" aan staan, met
+"Confirm email" aan en `https://www.ctrlppc.com/auth/bevestigd` bij de Redirect URLs. Toets:
+`lib/tenancy/__aanmelden_test.ts`.
+
 ## Google-accounts automatisch
 
 Sinds 8 december 2026 (besluit eigenaar) kiest de app na het koppelen van Google Ads zelf het MCC

@@ -231,6 +231,19 @@ export function isCronPath(pathname: string): boolean {
     pathname.startsWith("/api/cron/");
 }
 
+/**
+ * API-paden waarvoor een SESSIE genoeg is, zonder rol of recht. Precies één: het inrichten van een eigen
+ * bureau na zelf aanmelden. Een nieuwe gebruiker heeft dan nog geen rol (user_roles) en zou met de
+ * standaardregel (schrijven = settings:write) altijd een 403 krijgen. De route toetst zelf alles: een
+ * bevestigd e-mailadres, geen bestaande rol of bureau, en de daggrens (lib/tenancy/aanmelden.ts).
+ * Exacte paden, geen prefix; een uitbreiding van deze lijst is een bewuste keuze met een eigen toets.
+ */
+export const SESSIE_ZONDER_ROL_API: readonly string[] = ["/api/aanmelden/bureau"];
+
+export function alleenSessieNodig(pathname: string): boolean {
+  return SESSIE_ZONDER_ROL_API.includes(pathname);
+}
+
 // Het benodigde recht per API-verzoek. Volgorde is significant: de eerste match wint, dus
 // de smalle prefixen staan boven de brede.
 const API_RULES: readonly { prefix: string; read?: Capability; write?: Capability }[] = [

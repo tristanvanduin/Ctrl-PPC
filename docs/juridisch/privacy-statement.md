@@ -24,6 +24,7 @@ Dit beleid beschrijft beide rollen. Waar relevant, is aangegeven in welke hoedan
 | Gegevens | Doel | Grondslag |
 |---|---|---|
 | Naam, e-mailadres, rol van gebruikers binnen het account | Aanmaken en beheren van accounts, inloggen, toegangscontrole per bureau en klant | Uitvoering van de overeenkomst (art. 6 lid 1 sub b AVG) |
+| Bij zelf een account aanmaken: de naam van het bureau, en wanneer en welke versie van de algemene voorwaarden de gebruiker aanvaardde | Een eigen omgeving voor het bureau inrichten, met de gebruiker als beheerder; vastleggen dat de voorwaarden zijn aanvaard | Uitvoering van de overeenkomst (art. 6 lid 1 sub b AVG) |
 | Inlog- en sessiegegevens | Beveiliging, voorkomen van misbruik, foutopsporing | Gerechtvaardigd belang (art. 6 lid 1 sub f AVG): een werkend en veilig platform |
 | Wat gebruikers zelf in het Platform invoeren: vragen in de chat, notities, taken, geüploade bestanden en wat het bureau over een klant vastlegt (klantfeiten: verkoopkanalen, marge, doelen, de status van conversieacties en afspraken over acties) | Leveren van de functies waarvoor zij zijn ingevoerd | Uitvoering van de overeenkomst (art. 6 lid 1 sub b AVG) |
 | Bedrijfsgegevens van Opdrachtgever (bedrijfsnaam, adres, KvK- en btw-nummer) | Facturatie en fiscale en administratieve verplichtingen | Uitvoering van de overeenkomst en wettelijke verplichting (art. 6 lid 1 sub b en c AVG) |

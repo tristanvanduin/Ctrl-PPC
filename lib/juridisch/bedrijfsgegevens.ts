@@ -116,8 +116,8 @@ export const BEDRIJF: Bedrijfsgegevens = {
 };
 
 export const PRIVACY: PrivacyGegevens = {
-  versie: "1.0",
-  datum: "2026-12-08",
+  versie: "1.1", // 1.1 (10 december 2026): zelf een account aanmaken, paragraaf 2.1
+  datum: "2026-12-10",
   vercelRegio: "EU: Dublin (dub1)", // Vercel, Settings, Functions, Region; sinds 8 december 2026 (eigenaar)
 };
 
