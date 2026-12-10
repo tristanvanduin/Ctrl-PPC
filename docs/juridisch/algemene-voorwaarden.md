@@ -1,8 +1,10 @@
 # Algemene Voorwaarden Ctrl PPC
 
-**Versie [VERSIENUMMER] — laatst gewijzigd op [DATUM]**
+**Versie [VERSIENUMMER], laatst gewijzigd op [DATUM]**
 
-Deze algemene voorwaarden zijn van toepassing op alle overeenkomsten tussen [HANDELSNAAM/EENMANSZAAK], statutair gevestigd te [VESTIGINGSPLAATS], ingeschreven bij de Kamer van Koophandel onder nummer [KVK-NUMMER], BTW-identificatienummer [BTW-NUMMER] (hierna: **"Ctrl PPC"**), en de opdrachtgever die met Ctrl PPC een overeenkomst aangaat (hierna: **"Opdrachtgever"**), met betrekking tot het gebruik van het platform Ctrl PPC.
+*English version: [Terms and Conditions in English](/terms)*
+
+Deze algemene voorwaarden zijn van toepassing op alle overeenkomsten tussen [AFZENDER], gevestigd te [VESTIGINGSPLAATS][KVK-BTW-VERMELDING] (hierna: **"Ctrl PPC"**), en de opdrachtgever die met Ctrl PPC een overeenkomst aangaat (hierna: **"Opdrachtgever"**), met betrekking tot het gebruik van het platform Ctrl PPC.
 
 ---
 
@@ -12,7 +14,7 @@ In deze algemene voorwaarden wordt verstaan onder:
 
 * **Platform**: de door Ctrl PPC ontwikkelde en beheerde performance-marketing-analyse-engine, inclusief de bijbehorende webapplicatie, API-koppelingen en gegenereerde rapportages, adviezen en hypotheses.
 * **Dienst**: het geheel van diensten dat Ctrl PPC via het Platform aan Opdrachtgever levert, waaronder het ophalen, verwerken, analyseren en presenteren van advertentiedata, en het genereren van AI-ondersteunde inzichten, hypotheses en aanbevelingen.
-* **Gekoppelde Platformen**: externe advertentie- en marketingplatformen waarmee Opdrachtgever het Platform laat koppelen, waaronder in elk geval Google Ads, Meta (Facebook/Instagram) Ads en LinkedIn Ads.
+* **Gekoppelde Platformen**: externe advertentie- en marketingplatformen waarmee Opdrachtgever het Platform laat koppelen, waaronder Google Ads, Microsoft Advertising, Meta (Facebook/Instagram) Ads en LinkedIn Ads.
 * **AI-modelproviders**: externe aanbieders van taalmodellen die door het Platform worden geraadpleegd voor data-synthese, samenvatting en adviesgeneratie, waaronder in elk geval de dienst OpenRouter en de daarachter liggende modelaanbieders.
 * **Overeenkomst**: iedere overeenkomst tussen Ctrl PPC en Opdrachtgever waarop deze algemene voorwaarden van toepassing zijn.
 * **Partijen**: Ctrl PPC en Opdrachtgever gezamenlijk.
@@ -29,7 +31,7 @@ In deze algemene voorwaarden wordt verstaan onder:
 ## Artikel 3 — Totstandkoming van de overeenkomst
 
 1. Alle aanbiedingen en offertes van Ctrl PPC zijn vrijblijvend, tenzij daarin uitdrukkelijk anders is aangegeven.
-2. De Overeenkomst komt tot stand op het moment dat Opdrachtgever een aanbod van Ctrl PPC Schriftelijk aanvaardt, dan wel op het moment dat Ctrl PPC met instemming van Opdrachtgever met de uitvoering van de Dienst begint, bijvoorbeeld door het aanmaken van een account op het Platform.
+2. De Overeenkomst komt tot stand op het moment dat Opdrachtgever een aanbod van Ctrl PPC Schriftelijk aanvaardt, dan wel op het moment dat Ctrl PPC met instemming van Opdrachtgever met de uitvoering van de Dienst begint, bijvoorbeeld doordat Opdrachtgever zelf een account op het Platform aanmaakt en daarbij deze voorwaarden aanvaardt.
 3. Ctrl PPC is gerechtigd om, alvorens de Overeenkomst uit te voeren, zich te vergewissen van de identiteit en kredietwaardigheid van Opdrachtgever.
 
 ## Artikel 4 — De Dienst
@@ -38,6 +40,7 @@ In deze algemene voorwaarden wordt verstaan onder:
 2. De door het Platform gegenereerde output — waaronder analyses, hypotheses, aanbevelingen, prognoses en scores — is **adviserend en ondersteunend van aard**. De output is (mede) gebaseerd op geautomatiseerde verwerking van data via AI-modellen en vormt geen garantie, toezegging of resultaatsverplichting van Ctrl PPC.
 3. Ctrl PPC spant zich in om het Platform met zorg en naar beste kunnen beschikbaar te stellen en te onderhouden, maar verbindt zich niet tot een bepaald percentage beschikbaarheid (uptime), tenzij Partijen dit Schriftelijk anders zijn overeengekomen in een Service Level Agreement.
 4. Ctrl PPC is gerechtigd het Platform, de functionaliteiten en de gehanteerde AI-modellen te wijzigen, uit te breiden of te beperken, mits de kernfunctionaliteit van de Dienst daardoor niet wezenlijk wordt aangetast.
+5. Welke onderdelen van de Dienst voor Opdrachtgever beschikbaar zijn, hangt af van wat Partijen zijn overeengekomen. Bij een account dat Opdrachtgever zelf aanmaakt, staan de automatische AI-analyses uit totdat Ctrl PPC ze in overleg met Opdrachtgever aanzet.
 
 ## Artikel 5 — Verplichtingen van Opdrachtgever
 
@@ -85,24 +88,25 @@ In deze algemene voorwaarden wordt verstaan onder:
 
 ## Artikel 10 — Verwerking van persoonsgegevens
 
-1. Voor zover Ctrl PPC bij de uitvoering van de Overeenkomst persoonsgegevens verwerkt ten behoeve van Opdrachtgever, doet zij dit als verwerker in de zin van de Algemene Verordening Gegevensbescherming (AVG), overeenkomstig het [Privacy Statement](./privacy-statement.md) en een tussen Partijen te sluiten verwerkersovereenkomst.
-2. Voor zover Ctrl PPC persoonsgegevens verwerkt over Opdrachtgever zelf en diens gebruikers (bijvoorbeeld accountgegevens en facturatiegegevens), doet zij dit als zelfstandig verwerkingsverantwoordelijke, zoals nader toegelicht in het Privacy Statement.
+1. Voor zover Ctrl PPC bij de uitvoering van de Overeenkomst persoonsgegevens verwerkt ten behoeve van Opdrachtgever, doet zij dit als verwerker in de zin van de Algemene Verordening Gegevensbescherming (AVG), overeenkomstig het [privacybeleid](./privacy-statement.md) en een tussen Partijen te sluiten verwerkersovereenkomst.
+2. Voor zover Ctrl PPC persoonsgegevens verwerkt over Opdrachtgever zelf en diens gebruikers (bijvoorbeeld accountgegevens en facturatiegegevens), doet zij dit als zelfstandig verwerkingsverantwoordelijke, zoals nader toegelicht in het privacybeleid.
 3. Opdrachtgever staat ervoor in dat hij gerechtigd is de persoonsgegevens die hij via het Platform (doet) verwerken aan Ctrl PPC te verstrekken, en dat hij ten aanzien van betrokkenen aan diens eigen AVG-verplichtingen heeft voldaan.
 
 ## Artikel 11 — Prijzen en betaling
 
-1. Alle prijzen zijn exclusief BTW en andere heffingen van overheidswege, tenzij anders vermeld.
-2. Facturatie vindt plaats overeenkomstig de in het aanbod of de Overeenkomst vermelde termijn, bij gebreke waarvan maandelijks vooraf wordt gefactureerd.
+1. Het gebruik van het Platform is kosteloos, tenzij Partijen Schriftelijk een vergoeding overeenkomen, bijvoorbeeld in een offerte. Het Platform kent geen online betaling.
+2. Voor zover een vergoeding is overeengekomen, zijn alle prijzen exclusief btw en andere heffingen van overheidswege voor zover die verschuldigd zijn, tenzij anders vermeld, en vindt facturatie plaats overeenkomstig de in het aanbod of de Overeenkomst vermelde termijn, bij gebreke waarvan maandelijks vooraf wordt gefactureerd.
 3. Betaling dient te geschieden binnen [BETALINGSTERMIJN, bijv. 14] dagen na factuurdatum, zonder recht op verrekening of opschorting door Opdrachtgever, tenzij dwingend recht anders bepaalt.
 4. Bij niet-tijdige betaling is Opdrachtgever van rechtswege in verzuim en is de wettelijke handelsrente (artikel 6:119a BW) verschuldigd, onverminderd het recht van Ctrl PPC om de toegang tot het Platform op te schorten.
 5. Ctrl PPC is gerechtigd haar tarieven jaarlijks te indexeren, dan wel te wijzigen met inachtneming van een redelijke aankondigingstermijn van ten minste [TERMIJN, bijv. 30] dagen.
+6. Ctrl PPC is gerechtigd kosteloos gebruik te beperken, te beëindigen of afhankelijk te maken van een vergoeding, met inachtneming van dezelfde aankondigingstermijn als bij een wijziging van de tarieven.
 
 ## Artikel 12 — Duur en beëindiging
 
-1. De Overeenkomst wordt aangegaan voor de in het aanbod vermelde duur, en wordt bij gebreke van een uitdrukkelijke opzegging telkens stilzwijgend verlengd met dezelfde periode, tenzij anders overeengekomen.
-2. Elk der Partijen kan de Overeenkomst Schriftelijk opzeggen met inachtneming van een opzegtermijn van [OPZEGTERMIJN, bijv. één kalendermaand] tegen het einde van de dan lopende contractperiode.
+1. De Overeenkomst wordt aangegaan voor onbepaalde tijd, tenzij in het aanbod een vaste duur is vermeld. Een Overeenkomst voor een vaste duur wordt bij gebreke van een uitdrukkelijke opzegging telkens stilzwijgend verlengd met dezelfde periode, tenzij anders overeengekomen.
+2. Elk der Partijen kan de Overeenkomst Schriftelijk opzeggen met inachtneming van een opzegtermijn van [OPZEGTERMIJN, bijv. één kalendermaand]: bij een Overeenkomst voor onbepaalde tijd tegen het einde van een kalendermaand, en bij een vaste duur tegen het einde van de dan lopende contractperiode.
 3. Ctrl PPC is gerechtigd de Overeenkomst met onmiddellijke ingang, zonder ingebrekestelling en zonder tot enige schadevergoeding gehouden te zijn, geheel of gedeeltelijk op te schorten of te ontbinden, indien Opdrachtgever in staat van faillissement wordt verklaard, surseance van betaling aanvraagt, of anderszins de vrije beschikking over zijn vermogen verliest, dan wel indien Opdrachtgever een wezenlijke verplichting uit de Overeenkomst niet nakomt en dit verzuim niet binnen een redelijke termijn na Schriftelijke ingebrekestelling herstelt.
-4. Na beëindiging van de Overeenkomst wordt de toegang tot het Platform beëindigd. Ctrl PPC bewaart de data van Opdrachtgever gedurende de in het Privacy Statement genoemde termijn, waarna deze wordt verwijderd, tenzij een wettelijke bewaarplicht (zoals de fiscale bewaarplicht voor facturatiegegevens) anders vereist.
+4. Na beëindiging van de Overeenkomst wordt de toegang tot het Platform beëindigd. Ctrl PPC bewaart de data van Opdrachtgever gedurende de in het privacybeleid genoemde termijnen, waarna deze wordt verwijderd, tenzij een wettelijke bewaarplicht (zoals de fiscale bewaarplicht voor facturatiegegevens) anders vereist.
 
 ## Artikel 13 — Aansprakelijkheid
 
@@ -125,12 +129,13 @@ In deze algemene voorwaarden wordt verstaan onder:
 ## Artikel 16 — Toepasselijk recht en geschillen
 
 1. Op de Overeenkomst en deze algemene voorwaarden is uitsluitend **Nederlands recht** van toepassing. De toepasselijkheid van het Weens Koopverdrag is uitgesloten.
-2. Geschillen die voortvloeien uit of verband houden met de Overeenkomst worden bij uitsluiting voorgelegd aan de bevoegde rechter te [ARRONDISSEMENT/VESTIGINGSPLAATS], onverminderd het recht van Ctrl PPC om een geschil voor te leggen aan de volgens de wet bevoegde rechter.
+2. Geschillen die voortvloeien uit of verband houden met de Overeenkomst worden bij uitsluiting voorgelegd aan de bevoegde rechter van de rechtbank [ARRONDISSEMENT/VESTIGINGSPLAATS] (het arrondissement van de vestigingsplaats van Ctrl PPC), onverminderd het recht van Ctrl PPC om een geschil voor te leggen aan de volgens de wet bevoegde rechter.
 
 ## Artikel 17 — Slotbepalingen
 
-1. Ctrl PPC is gerechtigd haar rechten en verplichtingen uit de Overeenkomst over te dragen aan een derde in het kader van een overdracht van (een deel van) haar onderneming, zonder voorafgaande toestemming van Opdrachtgever.
+1. Ctrl PPC is gerechtigd haar rechten en verplichtingen uit de Overeenkomst over te dragen aan een derde in het kader van een overdracht van (een deel van) de activiteiten van Ctrl PPC, waaronder de inbreng daarvan in een rechtspersoon, zonder voorafgaande toestemming van Opdrachtgever. Ctrl PPC stelt Opdrachtgever daarvan Schriftelijk op de hoogte.
 2. Opdrachtgever is niet gerechtigd rechten of verplichtingen uit de Overeenkomst zonder voorafgaande Schriftelijke toestemming van Ctrl PPC aan een derde over te dragen.
+3. Deze voorwaarden zijn ook in het Engels beschikbaar. Bij verschil tussen beide versies gaat deze Nederlandse versie voor.
 
 ---
 

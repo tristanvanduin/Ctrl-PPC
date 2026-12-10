@@ -188,6 +188,8 @@ assert(
     !isPublicPath("/voorwaarden-oud") && !isPublicPath("/x.xml"),
   "alleen de exacte paden: geen subpad, geen API-pad, geen andere .xml",
 );
+// De Engelse voorwaarden (10 december 2026): /terms, de "Terms of service link" in Google Auth Platform. Exact pad.
+assert(isPublicPath("/terms") && !isPublicPath("/terms/x") && !isPublicPath("/termsx"), "/terms is publiek, alleen het exacte pad");
 // De Engelse versie van het privacybeleid (8 december 2026): exact pad, de rest van /privacy/ blijft dicht.
 assert(isPublicPath("/privacy/en"), "/privacy/en is publiek");
 assert(

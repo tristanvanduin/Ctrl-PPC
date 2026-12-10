@@ -15,8 +15,8 @@
 // zelf als vondst: wat hij rendert is niet na te gaan, dus fail closed.
 //
 // Invullen verandert NIETS aan de tekst behalve de plaatshouders (en, bij de voorwaarden, alleen met een
-// expliciete ja van de eigenaar, de slotnotitie). Het privacybeleid heeft twee talen (Taal): dezelfde
-// sleutels, met per taal de datum, de afzender en de KvK-vermelding in die taal. Waarden met markdown-
+// expliciete ja van de eigenaar, de slotnotitie). Het privacybeleid en de voorwaarden hebben elk twee talen
+// (Taal): dezelfde sleutels, met per taal de datum, de afzender en de KvK-vermelding in die taal. Waarden met markdown-
 // of HTML-tekens worden geweigerd: een "|" breekt de tabel van paragraaf 6, een "[" zou een nieuwe plaatshouder of link maken, een "# " aan het begin van
 // een regel van het contactblok maakt er een kop van. Een geweigerde waarde laat de plaatshouder
 // staan, dus de pagina blijft een 404.
@@ -56,13 +56,13 @@ export const PRIVACY_SLEUTELS = [
   "[VERCEL-REGIO]",
 ] as const;
 
+/** Dezelfde set in de Nederlandse en de Engelse bron (docs/juridisch/algemene-voorwaarden(.en).md). */
 export const VOORWAARDEN_SLEUTELS = [
   "[VERSIENUMMER]",
   "[DATUM]",
-  "[HANDELSNAAM/EENMANSZAAK]",
+  "[AFZENDER]",
   "[VESTIGINGSPLAATS]",
-  "[KVK-NUMMER]",
-  "[BTW-NUMMER]",
+  "[KVK-BTW-VERMELDING]",
   "[BETALINGSTERMIJN, bijv. 14]",
   TERMIJN_30,
   "[OPZEGTERMIJN, bijv. één kalendermaand]",
@@ -74,7 +74,7 @@ export const VOORWAARDEN_SLEUTELS = [
 ] as const;
 
 /** Relatieve links in de bron die de site kent. Elke andere link naar een .md maakt een document niet publiceerbaar. */
-export const INTERNE_LINKS: Record<string, string> = { "./privacy-statement.md": "/privacy" };
+export const INTERNE_LINKS: Record<string, string> = { "./privacy-statement.md": "/privacy", "./privacy-statement.en.md": "/privacy/en" };
 
 // ── Vinden ─────────────────────────────────────────────────────────────────
 
@@ -223,9 +223,9 @@ function patroonveld(v: string, re: RegExp, wat: string): Waarde {
   if (!veiligeWaarde(v) || !re.test(v.trim())) return { fout: `geen geldig ${wat}` };
   return { ok: v.trim() };
 }
-function datumveld(v: string): Waarde {
+function datumveld(v: string, taal: Taal = "nl"): Waarde {
   if (v.trim() === "") return LEEG;
-  const d = formatJuridischeDatum(v.trim());
+  const d = formatJuridischeDatum(v.trim(), taal);
   return d ? { ok: d } : { fout: "geen geldige datum (JJJJ-MM-DD)" };
 }
 function dagenveld(n: number | null): Waarde {
@@ -269,6 +269,34 @@ function kvkVermelding(b: Bedrijfsgegevens, taal: Taal): { veld: string; waarde:
   return {
     veld: "bedrijf.kvkNummer",
     waarde: { ok: taal === "en" ? `, Dutch Chamber of Commerce (KvK) number ${w.ok}` : `, KvK-nummer ${w.ok}` },
+  };
+}
+
+/**
+ * [KVK-BTW-VERMELDING] in de aanhef van de voorwaarden: direct achter de vestigingsplaats, dus leeg of
+ * beginnend met een komma. Een natuurlijk persoon zonder onderneming heeft geen KvK- en geen btw-nummer: dan
+ * leeg, en een ingevuld nummer is ongeldig (besluit eigenaar 10 december 2026: geen KvK- of btw-regel zolang
+ * die er niet zijn). Een onderneming (eenmanszaak, B.V., V.O.F.) heeft beide nodig.
+ */
+function kvkBtwVermelding(b: Bedrijfsgegevens, taal: Taal): { veld: string; waarde: Waarde } {
+  if (b.rechtsvorm === "") return { veld: "bedrijf.handelsnaam/rechtsvorm", waarde: LEEG };
+  const kvk = b.kvkNummer.trim(), btw = b.btwNummer.trim();
+  if (b.rechtsvorm === "natuurlijk persoon") {
+    if (kvk !== "") return { veld: "bedrijf.kvkNummer", waarde: { fout: "een natuurlijk persoon zonder onderneming heeft geen KvK-nummer; kies een rechtsvorm met inschrijving of maak kvkNummer leeg" } };
+    if (btw !== "") return { veld: "bedrijf.btwNummer", waarde: { fout: "een natuurlijk persoon zonder onderneming heeft hier geen btw-nummer; kies een rechtsvorm met inschrijving of maak btwNummer leeg" } };
+    return { veld: "bedrijf.kvkNummer", waarde: { ok: "" } };
+  }
+  const k = patroonveld(b.kvkNummer, KVK, "KvK-nummer (8 cijfers)");
+  if (!("ok" in k)) return { veld: "bedrijf.kvkNummer", waarde: k };
+  const t = patroonveld(b.btwNummer, BTW, "btw-nummer (NL123456789B01)");
+  if (!("ok" in t)) return { veld: "bedrijf.btwNummer", waarde: t };
+  return {
+    veld: "bedrijf.kvkNummer",
+    waarde: {
+      ok: taal === "en"
+        ? `, registered with the Dutch Chamber of Commerce (KvK) under number ${k.ok}, VAT identification number ${t.ok}`
+        : `, ingeschreven bij de Kamer van Koophandel onder nummer ${k.ok}, btw-identificatienummer ${t.ok}`,
+    },
   };
 }
 
@@ -326,11 +354,7 @@ export function verwijderSlotnotitie(md: string, token: string): string {
  */
 export function vulPrivacyIn(md: string, b: Bedrijfsgegevens, p: PrivacyGegevens, supabaseRegio: string, taal: Taal = "nl"): Invulling {
   const inv = new Invuller(md);
-  const datum = ((): Waarde => {
-    if (p.datum.trim() === "") return LEEG;
-    const d = formatJuridischeDatum(p.datum.trim(), taal);
-    return d ? { ok: d } : { fout: "geen geldige datum (JJJJ-MM-DD)" };
-  })();
+  const datum = datumveld(p.datum, taal);
   const afzender = afzenderveld(b, taal);
   const kvk = kvkVermelding(b, taal);
   const vervangingen: Vervanging[] = [
@@ -353,10 +377,16 @@ export function vulPrivacyIn(md: string, b: Bedrijfsgegevens, p: PrivacyGegevens
   return inv.klaar();
 }
 
-export function vulVoorwaardenIn(md: string, b: Bedrijfsgegevens, v: VoorwaardenGegevens): Invulling {
+/**
+ * Vult de voorwaarden in, in de taal van de bron (de Engelse bron heeft dezelfde sleutels). Per taal: de
+ * datum, de afzender, de KvK/btw-vermelding, de opzegtermijn, het woord bij het aantal maanden en de
+ * schrijfwijze van het bedrag (25.000 tegen 25,000).
+ */
+export function vulVoorwaardenIn(md: string, b: Bedrijfsgegevens, v: VoorwaardenGegevens, taal: Taal = "nl"): Invulling {
   const inv = new Invuller(md);
   const maanden = ((): Waarde => {
-    const { woord, getal } = v.aansprakelijkheidMaanden;
+    const { getal } = v.aansprakelijkheidMaanden;
+    const woord = taal === "en" ? v.aansprakelijkheidMaanden.woordEn : v.aansprakelijkheidMaanden.woord;
     if (woord.trim() === "" || getal === null) return LEEG;
     if (!WOORD.test(woord.trim())) return { fout: "het woord is geen enkel woord in letters" };
     if (!Number.isInteger(getal) || getal < 1 || getal > 120) return { fout: "geen geheel aantal maanden tussen 1 en 120" };
@@ -365,17 +395,16 @@ export function vulVoorwaardenIn(md: string, b: Bedrijfsgegevens, v: Voorwaarden
   const bedrag = ((): Waarde => {
     const n = v.maximumbedragEuro;
     if (n === null) return LEEG;
-    return Number.isInteger(n) && n > 0 ? { ok: n.toLocaleString("nl-NL") } : { fout: "geen geheel bedrag groter dan 0" };
+    return Number.isInteger(n) && n > 0 ? { ok: n.toLocaleString(taal === "en" ? "en-GB" : "nl-NL") } : { fout: "geen geheel bedrag groter dan 0" };
   })();
   const vervangingen: Vervanging[] = [
     { token: "[VERSIENUMMER]", veld: "voorwaarden.versie", waarde: patroonveld(v.versie, VERSIE, "versienummer") },
-    { token: "[DATUM]", veld: "voorwaarden.datum", waarde: datumveld(v.datum) },
-    { token: "[HANDELSNAAM/EENMANSZAAK]", veld: "bedrijf.handelsnaam/rechtsvorm", waarde: naamveld(b) },
+    { token: "[DATUM]", veld: "voorwaarden.datum", waarde: datumveld(v.datum, taal) },
+    { token: "[AFZENDER]", ...afzenderveld(b, taal) },
     { token: "[VESTIGINGSPLAATS]", veld: "bedrijf.vestigingsplaats", waarde: tekstveld(b.vestigingsplaats) },
-    { token: "[KVK-NUMMER]", veld: "bedrijf.kvkNummer", waarde: patroonveld(b.kvkNummer, KVK, "KvK-nummer (8 cijfers)") },
-    { token: "[BTW-NUMMER]", veld: "bedrijf.btwNummer", waarde: patroonveld(b.btwNummer, BTW, "btw-nummer (NL123456789B01)") },
+    { token: "[KVK-BTW-VERMELDING]", ...kvkBtwVermelding(b, taal) },
     { token: "[BETALINGSTERMIJN, bijv. 14]", veld: "voorwaarden.betalingstermijnDagen", waarde: dagenveld(v.betalingstermijnDagen) },
-    { token: "[OPZEGTERMIJN, bijv. één kalendermaand]", veld: "voorwaarden.opzegtermijn", waarde: tekstveld(v.opzegtermijn) },
+    { token: "[OPZEGTERMIJN, bijv. één kalendermaand]", veld: taal === "en" ? "voorwaarden.opzegtermijnEn" : "voorwaarden.opzegtermijn", waarde: tekstveld(taal === "en" ? v.opzegtermijnEn : v.opzegtermijn) },
     { token: AANTAL_TOKEN, veld: "voorwaarden.aansprakelijkheidMaanden", waarde: maanden },
     { token: "[MAXIMUMBEDRAG, optioneel]", veld: "voorwaarden.maximumbedragEuro", waarde: bedrag },
     { token: "[TERMIJN, bijv. 60]", veld: "voorwaarden.overmachtDagen", waarde: dagenveld(v.overmachtDagen) },

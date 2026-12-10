@@ -356,10 +356,15 @@ detector.
 `/privacy` (Nederlands, gaat voor) en `/privacy/en` (Engels) renderen `docs/juridisch/privacy-statement.md` en
 `privacy-statement.en.md`; ze gaan samen live of geen van beide (ze linken naar elkaar). Footer: "Privacy" naar
 `/privacy/en`, "Privacy (NL)" naar `/privacy`; de Branding-URL in Google Auth Platform moet exact een van beide
-zijn. `/privacybeleid` stuurt door. `/voorwaarden` blijft dicht tot er een onderneming met KvK en btw is (de
-afzender is nu een natuurlijk persoon). De gegevens staan alleen in `lib/juridisch/bedrijfsgegevens.ts`.
+zijn. `/privacybeleid` stuurt door. `/voorwaarden` (Nederlands, gaat voor) en `/terms` (Engels; de "Terms of service
+link" in Google Auth Platform) staan sinds 10 december 2026 live als initiatief van een natuurlijk persoon, zonder
+KvK- of btw-regel (besluit eigenaar: "Zet de terms dan live met wat al wel kan"); ook die twee gaan samen live of
+geen van beide, en de footer heeft "Terms" en "Voorwaarden (NL)". De ingevulde termijnen en bedragen zijn een
+voorstel dat de eigenaar nog bevestigt; open: de jurist, de verwerkersovereenkomst bij zelf aanmelden, en de KvK
+(dan rechtsvorm, KvK- en btw-nummer invullen, de aanhef volgt). De gegevens staan alleen in
+`lib/juridisch/bedrijfsgegevens.ts`.
 
-Tekst wijzigen: in BEIDE `.md`'s, daarna `lib/juridisch/__juridisch_test.ts`. Die faalt op een plaatshouder, op
+Tekst wijzigen: in BEIDE `.md`'s (privacy of voorwaarden), daarna `lib/juridisch/__juridisch_test.ts`. Die faalt op een plaatshouder, op
 zichtbaar onaf ("te bevestigen", "TBD", ...), op een ontbrekende of gewijzigde Limited Use-zin (letterlijk, met
 link), op ongelijke opbouw NL/EN, en op een bewering die de code niet meer waarmaakt (groep G: cookies,
 browseropslag, trackers, bronnen, Google Ads-resources, alleen lezen, AI-privacybeleid, zoektermretentie,
