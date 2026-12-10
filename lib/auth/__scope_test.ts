@@ -119,7 +119,9 @@ async function main(): Promise<void> {
     const r = await bepaalScope(client as never, "u");
     check("klantrol krijgt alleen zijn eigen koppelingen",
       Array.isArray(r.scope) && r.scope.join(",") === "klant-3", JSON.stringify(r.scope));
-    check("en niet de rest van het bureau", !gezien.includes("accounts"));
+    // Sinds 10 december 2026 (review uitnodigen) wordt accounts wel gelezen: om de toegewezen klanten tegen het
+    // bureau te leggen, niet om het bureau toe te voegen.
+    check("en niet de rest van het bureau", !r.scope.includes("klant-1") && gezien.includes("accounts"));
   }
 
   // Geen rol is geen toegang, niet stilzwijgend alles.
@@ -185,9 +187,15 @@ async function main(): Promise<void> {
     check("cookie van een vreemd bureau telt niet: terug naar A", r.agencyIds.join() === "A" && r.role === "admin", JSON.stringify(r));
   }
   {
-    // Eén bureau: precies het oude gedrag, ook met een vreemde cookie.
-    const r = await bepaalScope(nepDb({ rol: "viewer", bureaus: ["A"], klanten: ["a-1", "x-1"] }).client as never, "u", "Z");
-    check("één bureau: meekijker houdt zijn toegewezen klanten zoals voorheen", JSON.stringify(r.scope) === JSON.stringify(["a-1", "x-1"]), JSON.stringify(r.scope));
+    // Eén bureau: de toegewezen klanten van DAT bureau, ook met een vreemde cookie. Tegenvoorbeeld (review 10 december
+    // 2026): x-1 hoort niet bij A (een meekijker die van bureau wisselde, of een verhuisde klant) en valt eruit.
+    const r = await bepaalScope(nepDb({ rol: "viewer", bureaus: ["A"], klanten: ["a-1", "x-1"], accountsPerBureau: { A: ["a-1", "a-2"] } }).client as never, "u", "Z");
+    check("één bureau: meekijker houdt alleen zijn toegewezen klanten van dat bureau", JSON.stringify(r.scope) === JSON.stringify(["a-1"]), JSON.stringify(r.scope));
+  }
+  {
+    // Zonder bureau: de toegewezen klanten zoals ze zijn (geen bureau om tegen te leggen).
+    const r = await bepaalScope(nepDb({ rol: "viewer", bureaus: [], klanten: ["a-1"] }).client as never, "u");
+    check("zonder bureau: toegewezen klanten ongewijzigd", JSON.stringify(r.scope) === JSON.stringify(["a-1"]), JSON.stringify(r.scope));
   }
 }
 

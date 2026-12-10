@@ -31,7 +31,7 @@ const LABEL = "mb-1 block text-sm font-medium text-off-white/70";
 const KNOP = "w-full rounded-[6px] px-3 py-2 text-sm font-medium text-midnight-slate disabled:opacity-60";
 
 export function LoginFormulier({ aanmeldenOpen, beginAanmelden = false }: { aanmeldenOpen: boolean; beginAanmelden?: boolean }) {
-  // beginAanmelden: ?aanmelden=1 (de link "Account aanmaken" op /auth/uitnodiging) opent meteen het aanmeldformulier.
+  // beginAanmelden: ?aanmelden=1 (een directe link naar aanmelden) opent meteen het aanmeldformulier.
   const [modus, setModus] = useState<Modus>(beginAanmelden && aanmeldenOpen ? "aanmelden" : "inloggen");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");

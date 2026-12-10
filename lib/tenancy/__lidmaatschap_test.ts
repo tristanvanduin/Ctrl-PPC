@@ -7,13 +7,15 @@ import { join } from "node:path";
 import { AANMELD_SLUG_PREFIX, MAX_AANMELDINGEN_PER_DAG, type AanmeldDb, type AanmeldKader } from "./aanmelden";
 import { beslisAanmelding, type AansluitInvoer } from "./aansluiten";
 import {
-  MAX_UITNODIGINGEN_PER_BUREAU_PER_DAG, MAX_VERZOEKEN_PER_GEBRUIKER_PER_DAG, ROLLEN_VIA_VERZOEK, UITNODIGING_GELDIG_DAGEN,
+  MAX_UITNODIGINGEN_AANMELDBUREAU_PER_DAG, MAX_UITNODIGINGEN_PER_BUREAU_PER_DAG, MAX_VERZOEKEN_PER_GEBRUIKER_PER_DAG, ROLLEN_VIA_VERZOEK, UITNODIGING_GELDIG_DAGEN,
   accepteerUitnodiging, besluitAansluiting, bureauVoorDomein, hashToken, leesToken, maakUitnodiging, openUitnodigingenVoor,
   statusVan, trekUitnodigingIn, vraagAansluitingAan, type Aansluitverzoek, type LidDb, type Uitnodiging, type Via,
 } from "./lidmaatschap";
 import { bureaudomein, bureaunaamUitDomein, isGratisDomein, maildomein } from "./maildomein";
 import { SESSIE_ZONDER_ROL_API, alleenSessieNodig, normalizeRole, type Role } from "../auth/roles";
 import { bepaalScope } from "../auth/scope";
+import { beheerBureaus, bureausZonderAndereAdmin, doelHeelBinnenEigenBureaus, type Beheerder } from "../auth/bureaugrens";
+import { planRolwijziging } from "../auth/rolwijziging";
 
 let passed = 0;
 let failed = 0;
@@ -84,6 +86,8 @@ class Nep implements AanmeldDb, LidDb {
   async uitnodigingenVanBureau(agencyId: string) { return this.uitnodigingen.filter((u) => u.agencyId === agencyId); }
   async uitnodigingenSinds(agencyId: string, iso: string) { return this.uitnodigingen.filter((u) => u.agencyId === agencyId && u.aangemaaktOp >= iso).length; }
   async maakUitnodiging(rij: Omit<Uitnodiging, "id" | "ingetrokkenOp" | "geaccepteerdOp"> & { tokenHash: string }) {
+    // De unieke index bureau_uitnodigingen_een_open.
+    if (this.uitnodigingen.some((u) => u.agencyId === rij.agencyId && u.email === rij.email && !u.ingetrokkenOp && !u.geaccepteerdOp)) return "bestaat" as const;
     const id = this.id();
     this.uitnodigingen.push({ ...rij, id, ingetrokkenOp: null, geaccepteerdOp: null });
     return { id };
@@ -98,6 +102,12 @@ class Nep implements AanmeldDb, LidDb {
     u.geaccepteerdOp = nuIso; u.geaccepteerdDoor = userId;
     return true;
   }
+  async herstelAcceptatie(id: string, userId: string) {
+    const u = this.uitnodigingen.find((x) => x.id === id);
+    if (u && u.geaccepteerdDoor === userId) { u.geaccepteerdOp = null; u.geaccepteerdDoor = undefined; }
+  }
+  async beheertBureau(userId: string, agencyId: string) { return this.platform.has(userId) || this.rolIn(userId, agencyId) === "admin"; }
+  async bureauLicentie(agencyId: string) { const b = this.bureaus.find((x) => x.id === agencyId); return { slug: b?.slug ?? null, licentie: b?.licentie ?? null }; }
   async lidVan(userId: string) { return this.leden.filter((l) => l.user_id === userId).map((l) => l.agency_id); }
   async voegLidToe(rij: { userId: string; agencyId: string; rol: Role; door: string | null; via: Via }) {
     if (!this.leden.some((l) => l.user_id === rij.userId && l.agency_id === rij.agencyId)) {
@@ -270,11 +280,20 @@ async function main(): Promise<void> {
     await maakUitnodiging(db, { agencyId: bureau, email: "nieuw@bureau-een.nl", rol: "performance_marketeer", klanten: [], door: beheerder, bestaandeGebruikerId: null }, NU);
     const nieuw = db.gebruiker("nieuw@bureau-een.nl");
     const uit = await beslisAanmelding(db, db, aanmeld(db, nieuw), KADER, NU);
-    check("E1 aanmelden met een open uitnodiging: gekoppeld aan dat bureau", "uitkomst" in uit && uit.uitkomst === "lid_via_uitnodiging" && db.rolIn(nieuw, bureau) === "performance_marketeer", JSON.stringify(uit));
+    check("E1 aanmelden met een open uitnodiging: naar het acceptatiescherm, NIET stil aangenomen (review)", "uitkomst" in uit && uit.uitkomst === "uitnodiging_open" && (await db.lidVan(nieuw)).length === 0, JSON.stringify(uit));
     check("E2 GEEN eigen bureau", db.eigenBureaus(nieuw).length === 0 && db.bureaus.length === 1);
     check("E3 en geen domeinvraag, al heeft hij hetzelfde domein als de beheerder", "uitkomst" in uit && uit.uitkomst !== "keuze_domein");
     check("E4 geen naamvraag", "uitkomst" in uit && uit.uitkomst !== "naam_nodig");
-    check("E5 de uitnodiging is daarmee gebruikt", db.uitnodigingen[0].geaccepteerdOp !== null);
+    const acc = await accepteerUitnodiging(db, wie(db, nieuw), { id: db.uitnodigingen[0].id }, NU);
+    check("E5 één klik Accepteren: lid met de rol van de uitnodiging, de uitnodiging is gebruikt", ok(acc) && db.rolIn(nieuw, bureau) === "performance_marketeer" && db.uitnodigingen[0].geaccepteerdOp !== null && db.eigenBureaus(nieuw).length === 0);
+    // "Eigen bureau maken" in plaats van de uitnodiging: de naamvraag, geen lidmaatschap.
+    const dbN = new Nep();
+    const bn = bureauMetBeheerder(dbN, "Onbekend Bureau", "baas@onbekend.nl");
+    await maakUitnodiging(dbN, { agencyId: bn.bureau, email: "slachtoffer@eigenzaak.nl", rol: "it", klanten: [], door: bn.beheerder, bestaandeGebruikerId: null }, NU);
+    const sl = dbN.gebruiker("slachtoffer@eigenzaak.nl");
+    const eigenKeuze = await beslisAanmelding(dbN, dbN, aanmeld(dbN, sl, { nieuwBureau: true }), KADER, NU);
+    check("E5b 'eigen bureau maken' bij een open uitnodiging: de naamvraag, geen lid van het uitnodigende bureau",
+      "uitkomst" in eigenKeuze && eigenKeuze.uitkomst === "naam_nodig" && (await dbN.lidVan(sl)).length === 0, JSON.stringify(eigenKeuze));
 
     // Tegenvoorbeeld: een uitnodiging voor een ander adres koppelt niemand.
     const db2 = new Nep();
@@ -436,6 +455,7 @@ async function main(): Promise<void> {
     await maakUitnodiging(db, { agencyId: bureau, email: "klant@zijnzaak.nl", rol: "viewer", klanten: ["gads-7"], door: beheerder, bestaandeGebruikerId: null }, NU);
     const kijker = db.gebruiker("klant@zijnzaak.nl");
     await beslisAanmelding(db, db, aanmeld(db, kijker), KADER, NU);
+    await accepteerUitnodiging(db, wie(db, kijker), { id: db.uitnodigingen[0].id }, NU);
     check("I2 via een uitnodiging wordt iemand wel meekijker, met precies zijn klant", db.rolIn(kijker, bureau) === "viewer" && [...(db.klantenVan.get(kijker) ?? [])].join() === "gads-7");
     const los = db.gebruiker("los@ergens.nl");
     await beslisAanmelding(db, db, aanmeld(db, los, { bureaunaam: "Los", nieuwBureau: true }), KADER, NU);
@@ -460,6 +480,161 @@ async function main(): Promise<void> {
   check("K4 gratis domeinen", ["gmail.com", "hotmail.com", "outlook.com", "live.nl", "icloud.com", "yahoo.com", "yahoo.co.uk", "ziggo.nl", "kpnmail.nl", "gmx.de", "proton.me", "telenet.be"].every(isGratisDomein));
   check("K5 een bedrijfsdomein is geen gratis domein, ook niet met een merknaam erin", !isGratisDomein("bureauxyz.nl") && !isGratisDomein("live-events.nl") && !isGratisDomein("outlookmedia.nl"));
   check("K6 onleesbaar is geen bureaudomein", bureaudomein("geen") === null && bureaudomein("a@") === null && maildomein("@x.nl") === null);
+
+  // ── M. De review van 10 december 2026 ────────────────────────────────────
+  {
+    // M1 intrekken tussen het lezen van de status en het accepteren: intrekken wint, geen lid.
+    class Race extends Nep {
+      async uitnodigingOpHash(hash: string) {
+        const u = await super.uitnodigingOpHash(hash);
+        if (!u) return null;
+        const kopie = { ...u };
+        await this.trekIn(u.id, "beheerder", this.nu); // net na het lezen ingetrokken
+        return kopie;
+      }
+    }
+    const db = new Race();
+    const { bureau, beheerder } = bureauMetBeheerder(db, "Race", "baas@race.nl");
+    const uit = await maakUitnodiging(db, { agencyId: bureau, email: "r@elders.nl", rol: "it", klanten: [], door: beheerder, bestaandeGebruikerId: null }, NU);
+    const r = db.gebruiker("r@elders.nl");
+    const a = await accepteerUitnodiging(db, wie(db, r), { token: "token" in uit ? uit.token : "" }, NU);
+    check("M1 ingetrokken tussen lezen en accepteren: 409 en GEEN lidmaatschap (eerst de markering)", a.status === 409 && (await db.lidVan(r)).length === 0, JSON.stringify(a));
+  }
+  {
+    const db = new Nep();
+    const { bureau, beheerder } = bureauMetBeheerder(db, "Degradatie", "baas@degradatie.nl");
+    const uit = await maakUitnodiging(db, { agencyId: bureau, email: "d@elders.nl", rol: "it", klanten: [], door: beheerder, bestaandeGebruikerId: null }, NU);
+    db.rollen.set(beheerder, "viewer"); // de uitnodiger is intussen geen beheerder meer
+    const d = db.gebruiker("d@elders.nl");
+    const a = await accepteerUitnodiging(db, wie(db, d), { token: "token" in uit ? uit.token : "" }, NU);
+    check("M2 de uitnodiger beheert het bureau niet meer: 409, geen lid, uitnodiging niet verbruikt", a.status === 409 && (await db.lidVan(d)).length === 0 && db.uitnodigingen[0].geaccepteerdOp === null, JSON.stringify(a));
+  }
+  {
+    class Stuk extends Nep { async voegLidToe(): Promise<void> { throw new Error("database weg"); } }
+    const db = new Stuk();
+    const { bureau, beheerder } = bureauMetBeheerder(db, "Stuk", "baas@stuk.nl");
+    const uit = await maakUitnodiging(db, { agencyId: bureau, email: "s@elders.nl", rol: "it", klanten: [], door: beheerder, bestaandeGebruikerId: null }, NU);
+    const st = db.gebruiker("s@elders.nl");
+    let gegooid = false;
+    try { await accepteerUitnodiging(db, wie(db, st), { token: "token" in uit ? uit.token : "" }, NU); } catch { gegooid = true; }
+    check("M3 lidmaatschap mislukt na de markering: de markering gaat terug, de link blijft bruikbaar", gegooid && db.uitnodigingen[0].geaccepteerdOp === null);
+  }
+  {
+    const db = new Nep();
+    const r = await trekUitnodigingIn(db, "geen-uuid", { id: "x", magBureau: () => true }, NU);
+    check("M4 intrekken met een id dat geen uuid is: 404, geen databasefout", r.status === 404);
+  }
+  {
+    class Gelijktijdig extends Nep { async onbeslisteUitnodigingenVoor() { return []; } } // de andere insert was er net na het lezen
+    const db = new Gelijktijdig();
+    const { bureau, beheerder } = bureauMetBeheerder(db, "Tegelijk", "baas@tegelijk.nl");
+    await maakUitnodiging(db, { agencyId: bureau, email: "t@elders.nl", rol: "it", klanten: [], door: beheerder, bestaandeGebruikerId: null }, NU);
+    const tweede = await maakUitnodiging(db, { agencyId: bureau, email: "t@elders.nl", rol: "it", klanten: [], door: beheerder, bestaandeGebruikerId: null }, NU);
+    check("M5 twee gelijktijdige uitnodigingen voor hetzelfde adres: de tweede een 409, geen 500", tweede.status === 409, JSON.stringify(tweede));
+  }
+  {
+    const db = new Nep();
+    const eigen = db.gebruiker("start@nieuwbureau.nl");
+    await beslisAanmelding(db, db, aanmeld(db, eigen, { bureaunaam: "Nieuw Bureau", nieuwBureau: true }), KADER, NU);
+    const bureau = db.eigenBureaus(eigen)[0].id;
+    for (let i = 0; i < MAX_UITNODIGINGEN_AANMELDBUREAU_PER_DAG; i++) {
+      await maakUitnodiging(db, { agencyId: bureau, email: `c${i}@nieuwbureau.nl`, rol: "it", klanten: [], door: eigen, bestaandeGebruikerId: null }, NU);
+    }
+    const teVeel = await maakUitnodiging(db, { agencyId: bureau, email: "nog-een@elders.nl", rol: "it", klanten: [], door: eigen, bestaandeGebruikerId: null }, NU);
+    check("M6 een zelf aangemeld bureau (niet vrijgegeven) nodigt hoogstens 5 per dag uit", MAX_UITNODIGINGEN_AANMELDBUREAU_PER_DAG === 5 && teVeel.status === 429);
+    db.bureaus.find((b) => b.id === bureau)!.licentie = "growth";
+    const vrij = await maakUitnodiging(db, { agencyId: bureau, email: "nog-een@elders.nl", rol: "it", klanten: [], door: eigen, bestaandeGebruikerId: null }, NU);
+    check("M6b na vrijgave (licentie omgezet) de gewone grens", vrij.status === 200);
+  }
+  {
+    const db = new Nep();
+    const { bureau, beheerder } = bureauMetBeheerder(db, "Klantgrens", "baas@klantgrens.nl");
+    db.accounts.push({ client_id: "k-eigen", agency_id: bureau }, { client_id: "k-vreemd", agency_id: "ander" });
+    const a = db.gebruiker("a@klantgrens.nl");
+    await vraagAansluitingAan(db, wie(db, a), NU);
+    const vreemd = await besluitAansluiting(db, { id: beheerder, magBureau: (x) => x === bureau }, { id: db.verzoeken[0].id, besluit: "goedkeuren", rol: "beurs_manager", klanten: ["k-vreemd"] }, NU);
+    check("M7 goedkeuren met alleen klanten van een ander bureau (rol per klant): 400, verzoek blijft open", vreemd.status === 400 && db.verzoeken[0].besluit === null && (await db.lidVan(a)).length === 0);
+    const goed = await besluitAansluiting(db, { id: beheerder, magBureau: (x) => x === bureau }, { id: db.verzoeken[0].id, besluit: "goedkeuren", rol: "beurs_manager", klanten: ["k-eigen", "k-vreemd"] }, NU);
+    check("M7b met een klant van het bureau: lid, alleen die klant", ok(goed) && [...(db.klantenVan.get(a) ?? [])].join() === "k-eigen");
+  }
+  check("M8 meer gratis en instellingsdomeinen", ["posteo.de", "mailbox.org", "duck.com", "btinternet.com", "comcast.net", "seznam.cz", "wp.pl", "ox.ac.uk", "mit.edu", "usp.edu.br", "student.uva.nl"].every(isGratisDomein) && !isGratisDomein("bureauxyz.nl") && !isGratisDomein("academy.nl"));
+
+  // B1: zichzelf in een ander bureau hogere rechten geven.
+  {
+    const A = "bureau-a", B = "bureau-b";
+    const ik: Beheerder = { id: "u", isPlatform: false, agencyIds: [A] }; // A actief
+    const aanval = planRolwijziging(ik, { rol: "admin" }, {
+      doel: { isPlatform: false, agencyIds: [A, B] }, leden: [{ agencyId: A, rol: null }, { agencyId: B, rol: "viewer" }], metRolPerBureau: true, globaleRol: "admin",
+    });
+    check("M9 B1 tegenvoorbeeld: admin in A, meekijker in B, zichzelf admin maken met A actief: 403", aanval.fout?.status === 403, JSON.stringify(aanval));
+    const zonderGlobaal = planRolwijziging(ik, { rol: "it", rolBureau: B }, {
+      doel: { isPlatform: false, agencyIds: [A, B] }, leden: [{ agencyId: A, rol: "admin" }, { agencyId: B, rol: "viewer" }], metRolPerBureau: true, globaleRol: "viewer",
+    });
+    check("M9b B1 ook zonder globale admin: zichzelf in B IT maken: 403", zonderGlobaal.fout?.status === 403);
+    check("M9c doelHeelBinnenEigenBureaus kent geen uitzondering voor jezelf", !doelHeelBinnenEigenBureaus(ik, { isPlatform: false, agencyIds: [A, B] }) && doelHeelBinnenEigenBureaus(ik, { isPlatform: false, agencyIds: [A] }));
+    const eigenRol = planRolwijziging(ik, { rol: "admin", rolBureau: A }, {
+      doel: { isPlatform: false, agencyIds: [A] }, leden: [{ agencyId: A, rol: "admin" }], metRolPerBureau: true, globaleRol: "admin",
+    });
+    check("M9d wie alleen in A zit, mag zijn eigen rol in A gewoon houden", eigenRol.fout === null);
+    const promotie = planRolwijziging(ik, { rol: "admin", rolBureau: A }, {
+      doel: { isPlatform: false, agencyIds: [A] }, leden: [{ agencyId: A, rol: "viewer" }], metRolPerBureau: true, globaleRol: "admin",
+    });
+    check("M9e admin toekennen kijkt naar de rol IN het bureau, niet naar user_roles", promotie.fout?.status === 403);
+  }
+  // B2: een rolwijziging bewaart het lidmaatschap en zijn vastlegging.
+  {
+    const A = "bureau-a", B = "bureau-b";
+    const beheerder: Beheerder = { id: "baas", isPlatform: false, agencyIds: [A] };
+    const plan = planRolwijziging(beheerder, { rol: "it", rolBureau: A }, {
+      doel: { isPlatform: false, agencyIds: [A] }, leden: [{ agencyId: A, rol: "performance_marketeer" }], metRolPerBureau: true, globaleRol: "performance_marketeer",
+    });
+    check("M10 B2 een rolwijziging raakt het lidmaatschap niet (geen verwijderen en opnieuw neerzetten): uitgenodigd_door, via en created_at blijven",
+      plan.fout === null && plan.bureau.soort === "niets" && plan.lidRolIn === A && plan.globaal, JSON.stringify(plan));
+    const platform: Beheerder = { id: "p", isPlatform: true, agencyIds: [A] };
+    const meer = planRolwijziging(platform, { rol: "it", rolBureau: B }, {
+      doel: { isPlatform: false, agencyIds: [A, B] }, leden: [{ agencyId: A, rol: "admin" }, { agencyId: B, rol: "viewer" }], metRolPerBureau: true, globaleRol: "admin",
+    });
+    check("M10b meer bureaus: de rol alleen in het rolbureau, user_roles blijft, niets weg", meer.fout === null && meer.lidRolIn === B && !meer.globaal && meer.bureau.soort === "niets");
+    const kiezer = planRolwijziging(platform, { rol: "viewer", agencyId: "bureau-c" }, {
+      doel: { isPlatform: false, agencyIds: [A, B] }, leden: [{ agencyId: A, rol: null }, { agencyId: B, rol: "viewer" }], metRolPerBureau: true, globaleRol: "viewer",
+    });
+    check("M10c de bureau-kiezer bij meer bureaus voegt toe en haalt niets weg", kiezer.fout === null && kiezer.bureau.soort === "toevoegen");
+    const verplaats = planRolwijziging(platform, { rol: "viewer", agencyId: B }, {
+      doel: { isPlatform: false, agencyIds: [A] }, leden: [{ agencyId: A, rol: null }], metRolPerBureau: true, globaleRol: "viewer",
+    });
+    check("M10d alleen het platform verplaatst iemand met precies één bureau", verplaats.fout === null && verplaats.bureau.soort === "verplaatsen");
+    const zonderRol = planRolwijziging(platform, { rol: "it" }, {
+      doel: { isPlatform: false, agencyIds: [A, B] }, leden: [{ agencyId: "x", rol: null }, { agencyId: "y", rol: null }], metRolPerBureau: true, globaleRol: "viewer",
+    });
+    check("M10e meer bureaus zonder rolbureau en geen gedeeld actief bureau: 400 (niet raden)", zonderRol.fout?.status === 400);
+    check("M11 laatste admin telt de rol per bureau", bureausZonderAndereAdmin("u", [A], [{ user_id: "u", agency_id: A, rol: "admin" }, { user_id: "v", agency_id: A, rol: "viewer" }], new Set(["v"])).join() === A &&
+      bureausZonderAndereAdmin("u", [A], [{ user_id: "u", agency_id: A }, { user_id: "v", agency_id: A, rol: "admin" }], new Set()).length === 0);
+    check("M12 beheerBureaus: alleen de bureaus waar hij beheerder is", beheerBureaus({ id: "u", isPlatform: false, agencyIds: [A], lidmaatschappen: [{ agencyId: A, rol: "admin" }, { agencyId: B, rol: "admin" }, { agencyId: "c", rol: "viewer" }] }).join() === `${A},${B}`);
+  }
+  {
+    const usersRuw = lees("app/api/admin/users/route.ts");
+    const usersCode = zonderCommentaar(usersRuw);
+    const patch = usersCode.slice(usersCode.indexOf("export async function PATCH"), usersCode.indexOf("export async function DELETE"));
+    check("M13 PATCH: planRolwijziging en doelHeelBinnenEigenBureaus, en de rol per bureau alleen in één bureau",
+      patch.includes("planRolwijziging(") && patch.includes("doelHeelBinnenEigenBureaus(") && /update\(\{ rol: role \}\)\.eq\("user_id", userId\)\.eq\("agency_id", plan\.lidRolIn\)/.test(patch) && !patch.includes("gebruikerInEigenBureau("));
+    check("M13b nergens meer alle lidmaatschappen van iemand in één keer weg", !/from\("user_agencies"\)\.delete\(\)\.eq\("user_id", userId\);/.test(usersCode));
+    const get = usersCode.slice(usersCode.indexOf("export async function GET"), usersCode.indexOf("async function replaceClients"));
+    check("M14 GET: klanten en bureaus van een collega alleen binnen de eigen bureaus", /canAccessClient\(auth\.scope, c\)/.test(get) && /magBureau\(auth, a\)/.test(get));
+    const admPagina = zonderCommentaar(lees("app/(app)/admin/page.tsx"));
+    check("M15 Beheer stuurt het bureau alleen vanuit de bureau-kiezer mee", admPagina.includes("{ agencyId: e.target.value }") && (admPagina.match(/\{ rolBureau: user\.rolBureau \}/g) ?? []).length === 2);
+    const migratie = lees("scripts/migrations/139_uitnodigingen_en_aansluiten.sql");
+    check("M16 migratie: domeinvergelijking in de database, alleen voor de service-rol",
+      /create or replace function app_bureaus_op_beheerdersdomein/.test(migratie) && /revoke all on function app_bureaus_op_beheerdersdomein\(text\) from public, anon, authenticated/.test(migratie) && /email_confirmed_at is not null/.test(migratie));
+    check("M17 migratie: user_clients_read alleen klanten van een bureau waar je admin bent", /client_id in \(select a\.client_id from accounts a where a\.agency_id in \(select app_bureaus_beheer\(\)\)\)/.test(migratie));
+    const aans = zonderCommentaar(lees("app/api/aanmelden/aansluiten/route.ts"));
+    check("M18 toegang vragen alleen met een zelf aangemaakt account en de voorwaarden van nu", aans.includes("meta.zelf_aangemeld !== true") && aans.includes("VOORWAARDEN.versie"));
+    const lidCode = zonderCommentaar(lees("lib/tenancy/lidmaatschap.ts"));
+    check("M19 geen lijst van accounts meer voor de domeinvraag", !lidCode.includes("getUserById") && lidCode.includes('rpc("app_bureaus_op_beheerdersdomein"'));
+    const bureauRoute = zonderCommentaar(lees("app/api/aanmelden/bureau/route.ts"));
+    check("M20 'Nee, nieuw bureau' wordt onthouden in app_metadata (niet door de gebruiker te zetten)", bureauRoute.includes("nieuw_bureau_gekozen") && bureauRoute.includes("app_metadata"));
+    const uitPagina = zonderCommentaar(lees("app/(marketing)/auth/uitnodiging/page.tsx"));
+    check("M21 de uitnodigingspagina zonder sessie stuurt niet naar 'Account aanmaken'", !uitPagina.includes("aanmelden=1") && uitPagina.includes("Wachtwoord vergeten"));
+  }
 
   // ── L. De bedrading ───────────────────────────────────────────────────────
   check("L1 de paden zonder rol, exact", JSON.stringify(SESSIE_ZONDER_ROL_API) === JSON.stringify(["/api/aanmelden/bureau", "/api/aanmelden/aansluiten", "/api/uitnodiging", "/api/bureau/actief"]) &&

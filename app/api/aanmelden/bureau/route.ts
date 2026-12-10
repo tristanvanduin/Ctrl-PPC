@@ -2,7 +2,7 @@
 // lib/tenancy/aansluiten.ts (beslisAanmelding): een open uitnodiging aannemen (geen eigen bureau), de vraag
 // "Hoor je bij <bureau>?" bij een bureau op hetzelfde e-maildomein, de vraag "Hoe heet je bureau?", of het eigen
 // bureau inrichten (lib/tenancy/aanmelden.ts, richtBureauIn). Deze route leest alleen de sessie en de body
-// ({ bureaunaam?, nieuwBureau? }) en geeft de uitkomst door. De middleware laat hem door met alleen een sessie
+// ({ bureaunaam?, nieuwBureau? }), onthoudt nieuwBureau in app_metadata, en geeft de uitkomst door. De middleware laat hem door met alleen een sessie
 // (SESSIE_ZONDER_ROL_API in lib/auth/roles.ts): een nieuwe gebruiker heeft nog geen rol.
 //
 // Een database- of configuratiefout gaat niet als ruwe tekst naar de browser: de details staan in de log.
@@ -32,6 +32,15 @@ export async function POST(request: Request) {
 
   const body = (await request.json().catch(() => null)) as { bureaunaam?: unknown; nieuwBureau?: unknown } | null;
   const meta = (user.user_metadata ?? {}) as Record<string, unknown>;
+  const appMeta = (user.app_metadata ?? {}) as Record<string, unknown>;
+  // "Nee, nieuw bureau" of "Eigen bureau maken" ONTHOUDEN (review 10 december 2026): alleen in de body, en wie het
+  // naamscherm verliet, kreeg bij de volgende login de domeinvraag opnieuw. In app_metadata (alleen de service-rol
+  // schrijft daar; de gebruiker zelf kan het niet zetten of wissen). Het slaat alleen vragen over: geen recht.
+  const nieuwBureau = body?.nieuwBureau === true || appMeta.nieuw_bureau_gekozen === true;
+  if (body?.nieuwBureau === true && appMeta.nieuw_bureau_gekozen !== true) {
+    const { error: metaFout } = await admin.auth.admin.updateUserById(user.id, { app_metadata: { ...appMeta, nieuw_bureau_gekozen: true } });
+    if (metaFout) console.error("[aanmelden/bureau] keuze onthouden mislukt", metaFout.message);
+  }
   try {
     const uit = await beslisAanmelding(maakAanmeldDb(admin), maakLidDb(admin), {
       userId: user.id,
@@ -40,7 +49,7 @@ export async function POST(request: Request) {
       zelfAangemeld: meta.zelf_aangemeld === true,
       metaBureaunaam: meta.bureau_naam,
       bureaunaam: body?.bureaunaam,
-      nieuwBureau: body?.nieuwBureau === true,
+      nieuwBureau,
       voorwaardenVersie: meta.voorwaarden_versie,
       aanvaardOp: meta.voorwaarden_aanvaard_op,
     }, {

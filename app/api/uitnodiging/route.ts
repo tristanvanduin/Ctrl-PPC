@@ -28,7 +28,11 @@ export async function GET() {
     const uitnodigingen = await Promise.all(open.map(async (u) => ({
       id: u.id, bureau: (await db.bureauNaam(u.agencyId)) ?? "", rol: ROL_LABEL[u.rol], verlooptOp: u.verlooptOp,
     })));
-    return Response.json({ uitnodigingen });
+    // Een vers, zelf aangemaakt account (nog geen bureau) mag ook kiezen voor een eigen bureau in plaats van de
+    // uitnodiging: hij kent dat bureau misschien niet (review 10 december 2026). Dan stelt /auth/welkom de naamvraag.
+    const meta = (user.user_metadata ?? {}) as Record<string, unknown>;
+    const magEigenBureau = meta.zelf_aangemeld === true && (await db.lidVan(user.id)).length === 0;
+    return Response.json({ uitnodigingen, magEigenBureau });
   } catch (e) {
     console.error("[uitnodiging] lezen mislukt", e instanceof Error ? e.message : e);
     return Response.json({ error: RUSTIGE_FOUT }, { status: 500 });

@@ -16,6 +16,12 @@ export const GRATIS_DOMEINEN: ReadonlySet<string> = new Set([
   "tutanota.com", "tutanota.de", "tuta.io", "zoho.com", "zohomail.com", "fastmail.com", "fastmail.fm", "hey.com",
   "web.de", "t-online.de", "freenet.de", "orange.fr", "free.fr", "laposte.net", "libero.it", "mail.ru",
   "inbox.com", "hushmail.com", "qq.com", "163.com", "naver.com",
+  "posteo.de", "posteo.net", "mailbox.org", "duck.com", "btinternet.com", "comcast.net", "seznam.cz", "wp.pl",
+  "o2.pl", "onet.pl", "interia.pl", "centrum.cz", "virgilio.it", "alice.it", "sfr.fr", "wanadoo.fr", "bluewin.ch",
+  "gmx.at", "a1.net", "verizon.net", "att.net", "sbcglobal.net", "cox.net", "shaw.ca", "rogers.com", "sky.com",
+  "virginmedia.com", "talktalk.net", "bigpond.com", "optusnet.com.au", "tiscali.it", "tiscali.co.uk", "rediffmail.com",
+  "126.com", "sina.com", "daum.net", "hanmail.net", "rambler.ru", "bk.ru", "list.ru", "inbox.ru", "ukr.net",
+  "skiff.com", "startmail.com", "runbox.com", "disroot.org", "riseup.net", "yeah.net",
   // Nederland
   "ziggo.nl", "kpnmail.nl", "kpnplanet.nl", "planet.nl", "home.nl", "hetnet.nl", "casema.nl", "chello.nl",
   "upcmail.nl", "xs4all.nl", "telfort.nl", "tele2.nl", "online.nl", "quicknet.nl", "zeelandnet.nl", "solcon.nl",
@@ -39,12 +45,26 @@ export function maildomein(email: string | null | undefined): string | null {
   return d;
 }
 
+/**
+ * Gedeelde instellingsdomeinen (review 10 december 2026): een universiteit of hogeschool deelt één domein met
+ * duizenden mensen die niets met elkaar te maken hebben. Te herkennen aan het topleveldomein (.edu, .ac.<land>,
+ * .edu.<land>) of een studentensubdomein. Een Nederlandse universiteit (uva.nl, tudelft.nl) valt hier niet onder;
+ * die herkent geen regel, zie de open punten.
+ */
+function isInstellingsdomein(labels: readonly string[]): boolean {
+  const n = labels.length;
+  if (labels[n - 1] === "edu") return true;
+  if (n >= 3 && (labels[n - 2] === "ac" || labels[n - 2] === "edu")) return true;
+  return labels.slice(0, -2).some((l) => l === "student" || l === "students" || l === "stud");
+}
+
 /** Is dit een gratis of publiek maildomein? Een onleesbaar domein telt ook als niet-bureau. */
 export function isGratisDomein(domein: string | null | undefined): boolean {
   if (!domein) return true;
   const d = domein.toLowerCase();
   if (GRATIS_DOMEINEN.has(d)) return true;
   const labels = d.split(".");
+  if (isInstellingsdomein(labels)) return true;
   // hotmail.nl, outlook.co.uk, yahoo.com.au, gmx.net: het merk is het eerste label van het geregistreerde domein.
   return GRATIS_MERKEN.includes(labels[0]) && labels.length <= 3;
 }

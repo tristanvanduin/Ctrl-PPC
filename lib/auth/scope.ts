@@ -70,8 +70,8 @@ export const ACTIEF_BUREAU_COOKIE = "ctrl_bureau";
 /**
  * Leidt rol en klantscope af uit de database, voor één gebruiker.
  *
- * Vier queries naast elkaar; de vijfde (accounts van het actieve bureau) volgt alleen als de rol
- * organisatiebreed is of de gebruiker meer dan één bureau heeft.
+ * Vier queries naast elkaar; de vijfde (accounts van het actieve bureau) volgt voor iedereen met een bureau die
+ * geen platformbeheerder is.
  */
 export async function bepaalScope(supabase: ScopeClient, userId: string, actiefVoorkeur: string | null = null): Promise<ScopeUitkomst> {
   const [roleRow, clientRows, platformRow, bureauRows] = await Promise.all([
@@ -127,9 +127,12 @@ export async function bepaalScope(supabase: ScopeClient, userId: string, actiefV
 
   const toegewezen = ((clientRows.data ?? []) as Array<{ client_id: unknown }>)
     .map((r) => String(r.client_id));
-  if (lidmaatschappen.length <= 1) return { role, isPlatform, scope: toegewezen, agencyIds, lidmaatschappen };
-  // Meer dan één bureau: user_clients geldt per gebruiker, niet per bureau. Alleen de toegewezen klanten van
-  // het actieve bureau tellen, anders neemt een meekijker zijn klanten uit bureau A mee naar bureau B.
+  // Geen bureau: de toegewezen klanten zoals ze zijn (de klantenlijst toont ze niet, zie klantenlijstVoor).
+  if (!actief) return { role, isPlatform, scope: toegewezen, agencyIds, lidmaatschappen };
+  // Met een bureau ALTIJD alleen de toegewezen klanten van het actieve bureau, ook bij één lidmaatschap (review
+  // 10 december 2026). user_clients geldt per gebruiker, niet per bureau, en heeft geen foreign key naar accounts:
+  // een meekijker die van bureau A naar B ging, of een klant die naar een ander bureau verhuisde, hield anders zijn
+  // A-klanten in de scope, en de middleware liet /client/<A-klant> door (alleen de klantenlijst filterde ze weg).
   const accountRows = await supabase.from("accounts").select("client_id").in("agency_id", agencyIds);
   const vanActief = new Set(((accountRows.data ?? []) as Array<{ client_id: unknown }>).map((r) => String(r.client_id)));
   return { role, isPlatform, scope: toegewezen.filter((c) => vanActief.has(c)), agencyIds, lidmaatschappen };

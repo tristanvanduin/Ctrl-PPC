@@ -30,8 +30,16 @@
 --                              lidmaatschap_zichtbaar) is alleen nog waar als de rol in ELK eigen bureau het hele
 --                              bureau ziet. Bij één bureau (op 10 december 2026 iedereen) precies als voorheen;
 --                              bij een gemengd lidmaatschap de strenge kant (die policies geven dan niets).
---      user_roles_read, user_clients_read: de rol en klanten van collega's alleen in een bureau waar je admin bent
---                              (was: admin in user_roles en een gedeeld bureau, wat via een tweede bureau te ruim werd).
+--      user_roles_read:        de rol van collega's alleen in een bureau waar je admin bent (was: admin in user_roles en
+--                              een gedeeld bureau, wat via een tweede bureau te ruim werd). Blijft de rol uit
+--                              user_roles tonen; die kan van een ander bureau komen. Klein, en bekend.
+--      user_clients_read:      de klanten van collega's alleen in een bureau waar je admin bent, EN alleen de klanten
+--                              van zo'n bureau (review 10 december 2026: een collega die ook lid is van bureau B, liet
+--                              anders zijn B-klanten zien aan de beheerder van A).
+-- 5. app_bureaus_op_beheerdersdomein(domein): voor het aansluitverzoek (lib/tenancy/lidmaatschap.ts). De bureaus met een
+--    beheerder (rol admin IN dat bureau, geen platformbeheerder) wiens bevestigde adres precies dat domein heeft. Leest
+--    auth.users in de database, zodat de app geen lijst van accounts hoeft op te halen (review: de eerste versie las
+--    tot 2000 accounts per aanroep en kapte daarboven stil af). Alleen de service-rol mag hem uitvoeren.
 --      lidmaatschap_zichtbaar: de leden van een bureau waar je het hele bureau ziet (was: app_ziet_hele_bureau() en
 --                              een gedeeld bureau).
 --
@@ -41,7 +49,8 @@
 -- user_roles). De naamvraag na het bevestigen werkt ook zonder 139.
 --
 -- Persoonsgegevens: e-mailadres van de uitgenodigde en de aanvrager, wie uitnodigde/besliste, tijdstippen.
--- Privacyverklaring 1.3 (NL en EN, paragraaf 2.1 en 8) noemt ze. Bewaren: een uitnodiging en een verzoek blijven
+-- Privacyverklaring 1.3 (NL en EN) noemt ze: paragraaf 2.1 (uitnodigingen met rol en, bij een rol per klant, de
+-- klanten; aansluitverzoeken; de vergelijking op e-maildomein), 7 (bewaartermijn) en 10 (het gekozen bureau). Bewaren: een uitnodiging en een verzoek blijven
 -- staan als vastlegging van het lidmaatschap (punt 5); on delete cascade met het bureau en (verzoek) de gebruiker.
 --
 -- ── TERUGDRAAIEN ─────────────────────────────────────────────────────────────
@@ -60,6 +69,7 @@
 --   -- app_can_read_client: de versie uit 057 (zelfde opbouw, met app_ziet_hele_bureau()).
 --   -- user_roles_read, user_clients_read: de versie uit 117 (app_role() = 'admin' en een gedeeld bureau).
 --   -- lidmaatschap_zichtbaar: app_is_platform() or user_id = auth.uid() or (app_ziet_hele_bureau() and agency_id in (select app_bureaus())).
+--   drop function if exists app_bureaus_op_beheerdersdomein(text);
 --   drop function if exists app_bureaus_heel();
 --   drop function if exists app_bureaus_beheer();
 --   alter table user_agencies drop column if exists via, drop column if exists uitgenodigd_door, drop column if exists rol;
@@ -73,6 +83,8 @@
 --   select count(*) from pg_policies where tablename in ('bureau_uitnodigingen', 'bureau_aansluitverzoeken');   -- 0
 --   select count(*) from user_agencies where rol is not null;                                                    -- 0 direct na draaien
 --   select app_ziet_hele_bureau();  -- als een ingelogde beheerder met één bureau: true, zoals voorheen
+--   select has_function_privilege('authenticated', 'app_bureaus_op_beheerdersdomein(text)', 'execute');  -- f
+--   select * from app_bureaus_op_beheerdersdomein('gmail.com');  -- als service_role; geen rij verwacht
 --   node scripts/check-rls-aan.mjs; scripts/gates.sh database   (rls-scheiding, bureaugrens)
 
 begin;
@@ -228,11 +240,35 @@ drop policy if exists user_clients_read on user_clients;
 create policy user_clients_read on user_clients for select to authenticated
   using (
     user_id = auth.uid() or app_is_platform()
-    or user_id in (select ua.user_id from user_agencies ua where ua.agency_id in (select app_bureaus_beheer()))
+    or (
+      user_id in (select ua.user_id from user_agencies ua where ua.agency_id in (select app_bureaus_beheer()))
+      and client_id in (select a.client_id from accounts a where a.agency_id in (select app_bureaus_beheer()))
+    )
   );
 
 drop policy if exists lidmaatschap_zichtbaar on user_agencies;
 create policy lidmaatschap_zichtbaar on user_agencies for select
   using (app_is_platform() or user_id = auth.uid() or agency_id in (select app_bureaus_heel()));
+
+-- ── 6. Bureaus op het domein van een beheerder (aansluitverzoek) ─────────────
+
+create or replace function app_bureaus_op_beheerdersdomein(p_domein text)
+returns table (id uuid, name text)
+language sql stable security definer set search_path = public, auth
+as $$
+  select distinct ag.id, ag.name
+  from user_agencies ua
+  join auth.users u on u.id = ua.user_id
+  join agencies ag on ag.id = ua.agency_id
+  left join user_roles ur on ur.user_id = ua.user_id
+  where p_domein is not null and p_domein <> ''
+    and lower(split_part(u.email, '@', 2)) = lower(p_domein)
+    and u.email_confirmed_at is not null
+    and coalesce(ua.rol, ur.role) = 'admin'
+    and not exists (select 1 from platform_beheerders pb where pb.user_id = ua.user_id)
+$$;
+
+revoke all on function app_bureaus_op_beheerdersdomein(text) from public, anon, authenticated;
+grant execute on function app_bureaus_op_beheerdersdomein(text) to service_role;
 
 commit;

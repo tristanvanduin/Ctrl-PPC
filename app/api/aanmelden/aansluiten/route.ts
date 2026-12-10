@@ -10,6 +10,7 @@
 import { getSessieGebruiker } from "@/lib/auth/server";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { maakLidDb, vraagAansluitingAan } from "@/lib/tenancy/lidmaatschap";
+import { VOORWAARDEN } from "@/lib/juridisch/bedrijfsgegevens";
 
 export const dynamic = "force-dynamic";
 
@@ -29,6 +30,13 @@ export async function POST() {
   try {
     const c = await context();
     if (c instanceof Response) return c;
+    // Alleen een account uit "Account aanmaken" met de voorwaarden van nu, zoals de domeinvraag zelf
+    // (beslisAanmelding stelt hem alleen dan). Een account dat via een (ingetrokken) uitnodiging ontstond, heeft
+    // die voorwaarden nooit aangevinkt en kan hier dus niet aankloppen (review 10 december 2026).
+    const meta = (c.user.user_metadata ?? {}) as Record<string, unknown>;
+    if (meta.zelf_aangemeld !== true || meta.voorwaarden_versie !== VOORWAARDEN.versie) {
+      return Response.json({ error: "Toegang vragen kan alleen met een zelf aangemaakt account." }, { status: 403 });
+    }
     // Wie al ergens lid is, hoort hier niet: hij is al binnen, en een uitnodiging is daar de weg.
     if ((await c.db.lidVan(c.user.id)).length > 0) return Response.json({ error: "Je bent al lid van een bureau." }, { status: 409 });
     const uit = await vraagAansluitingAan(c.db, { userId: c.user.id, email: c.user.email ?? null, emailBevestigd: Boolean(c.user.email_confirmed_at) });

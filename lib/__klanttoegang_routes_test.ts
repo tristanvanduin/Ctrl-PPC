@@ -102,6 +102,8 @@ export const UITZONDERINGEN: Record<string, string> = {
   // CRON_SECRET al door, dus de toets kost zo'n route niets.
   "app/api/admin/uitnodigingen/route.ts:DELETE":
     "het id is dat van een uitnodiging, geen klant; trekUitnodigingIn toetst magBureau op het bureau van de uitnodiging (lib/tenancy/lidmaatschap.ts)",
+  "app/api/admin/aansluitverzoeken/route.ts:POST":
+    "het id is dat van een aansluitverzoek, geen klant; de klanten bij goedkeuren houdt besluitAansluiting alleen over als ze bij het bureau van het verzoek horen (klantenVanBureau), en beslissen kan alleen een beheerder van dat bureau (beheerBureaus/magBureau); geen toets op de scope van het actieve bureau, zodat een beheerder van twee bureaus ook het andere kan afhandelen (review 10 december 2026)",
   "app/api/uitnodiging/route.ts:POST":
     "het id is dat van een uitnodiging, geen klant; accepteren eist het bevestigde adres van de sessie gelijk aan dat van de uitnodiging (accepteerUitnodiging)",
 };

@@ -182,7 +182,9 @@ registreert elke toegepaste migratie met checksum in schema_migrations.
 - 139 uitnodigingen_en_aansluiten: NIET GEDRAAID (klaargezet 10 december 2026, besluit eigenaar "Uitnodigen en
   aansluiten"). user_agencies krijgt rol (per bureau; leeg = user_roles), uitgenodigd_door en via; nieuwe tabellen
   bureau_uitnodigingen (token alleen als sha256, 7 dagen, intrekbaar) en bureau_aansluitverzoeken, beide alleen voor
-  de service-rol; de RLS-functies toetsen de rol per lidmaatschap (app_bureaus_heel, app_bureaus_beheer). Zonder 139:
+  de service-rol; de RLS-functies toetsen de rol per lidmaatschap (app_bureaus_heel, app_bureaus_beheer); user_clients_read
+  alleen klanten van een bureau waar je admin bent; app_bureaus_op_beheerdersdomein (alleen service-rol) voor de
+  domeinvraag. Zonder 139:
   uitnodigen zoals vóór 10 december, geen link, geen aansluitverzoek. Terugweg en nakijken in de kop.
 
 ## De volgorde bij de O1-deploy

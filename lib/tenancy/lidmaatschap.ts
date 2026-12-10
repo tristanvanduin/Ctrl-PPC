@@ -26,20 +26,30 @@
 //   - De link bindt aan het uitgenodigde e-mailadres: alleen een sessie met precies dat adres, BEVESTIGD
 //     (email_confirmed_at), kan hem accepteren. Een ander ingelogd adres krijgt een 403, ook met het token.
 //   - Daggrenzen: MAX_UITNODIGINGEN_PER_BUREAU_PER_DAG (de bevestigingsmails van Supabase kosten de
-//     maillimiet van het hele platform) en MAX_VERZOEKEN_PER_GEBRUIKER_PER_DAG.
+//     maillimiet van het hele platform), lager voor een zelf aangemeld bureau dat het platform nog niet vrijgaf
+//     (MAX_UITNODIGINGEN_AANMELDBUREAU_PER_DAG), en MAX_VERZOEKEN_PER_GEBRUIKER_PER_DAG.
+//   - Accepteren: eerst de voorwaardelijke markering, dan het lidmaatschap (intrekken wint), en alleen zolang wie
+//     uitnodigde dat bureau nog beheert.
 // =====================================================================
 
 import { createHash, randomBytes } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { isRole, normalizeRole, scopeFor, ALL_CLIENTS, ROLLEN_VIA_VERZOEK, type Role } from "@/lib/auth/roles";
+import { can, isRole, normalizeRole, scopeFor, ALL_CLIENTS, ROLLEN_VIA_VERZOEK, type Role } from "@/lib/auth/roles";
 import { ontbreektTabel } from "@/lib/util/ontbrekende-tabel";
-import { beginUtcDag } from "./aanmelden";
+import { beginUtcDag, isAanmeldBureau } from "./aanmelden";
 import { bureaudomein, maildomein } from "./maildomein";
 
 /** Zoveel dagen is een uitnodiging geldig. Besluit eigenaar. */
 export const UITNODIGING_GELDIG_DAGEN = 7;
 /** Zoveel uitnodigingen per bureau per UTC-dag. */
 export const MAX_UITNODIGINGEN_PER_BUREAU_PER_DAG = 30;
+/**
+ * Zoveel per UTC-dag voor een zelf aangemeld bureau dat het platform nog niet vrijgaf (slug "aanmelding-<uid>" op
+ * licentie basis, dezelfde regel als de AI-vrijgave). Review 10 december 2026: iedereen kan zelf een bureau starten
+ * en is daar admin; zonder deze rem stuurt zo iemand 30 uitnodigingsmails per dag naar willekeurige adressen, op de
+ * maillimiet van het hele platform. Genoeg om collega's uit te nodigen; vrijgeven = de licentie omzetten.
+ */
+export const MAX_UITNODIGINGEN_AANMELDBUREAU_PER_DAG = 5;
 /** Zoveel aansluitverzoeken per gebruiker per UTC-dag. */
 export const MAX_VERZOEKEN_PER_GEBRUIKER_PER_DAG = 3;
 export { ROLLEN_VIA_VERZOEK };
@@ -80,10 +90,17 @@ export interface LidDb {
   onbeslisteUitnodigingenVoor(email: string): Promise<Uitnodiging[]>;
   uitnodigingenVanBureau(agencyId: string): Promise<Uitnodiging[]>;
   uitnodigingenSinds(agencyId: string, iso: string): Promise<number>;
-  maakUitnodiging(rij: Omit<Uitnodiging, "id" | "ingetrokkenOp" | "geaccepteerdOp"> & { tokenHash: string }): Promise<{ id: string }>;
+  /** "bestaat": een gelijktijdige open uitnodiging voor hetzelfde adres en bureau (unieke index, 23505). */
+  maakUitnodiging(rij: Omit<Uitnodiging, "id" | "ingetrokkenOp" | "geaccepteerdOp"> & { tokenHash: string }): Promise<{ id: string } | "bestaat">;
   trekIn(id: string, door: string, nuIso: string): Promise<void>;
   /** Zet geaccepteerd_op ALLEEN als die nog leeg is en de uitnodiging niet is ingetrokken. True als dat lukte. */
   markeerGeaccepteerd(id: string, userId: string, nuIso: string): Promise<boolean>;
+  /** Draait markeerGeaccepteerd terug (alleen de eigen markering), als het lidmaatschap daarna mislukte. */
+  herstelAcceptatie(id: string, userId: string): Promise<void>;
+  /** Mag deze gebruiker in dit bureau (nog) gebruikers beheren: platformbeheerder, of rol admin IN dat bureau? */
+  beheertBureau(userId: string, agencyId: string): Promise<boolean>;
+  /** Slug en licentie van een bureau, voor de daggrens van een zelf aangemeld bureau. */
+  bureauLicentie(agencyId: string): Promise<{ slug: string | null; licentie: string | null }>;
   lidVan(userId: string): Promise<string[]>;
   voegLidToe(rij: { userId: string; agencyId: string; rol: Role; door: string | null; via: Via }): Promise<void>;
   globaleRol(userId: string): Promise<string | null>;
@@ -148,6 +165,8 @@ export const LID_MELDINGEN = {
   nietBevestigd: "Bevestig eerst je e-mailadres met de link uit de mail.",
   alLid: "Dit adres is al lid van dit bureau.",
   daggrensUitnodigingen: "Vandaag zijn er al veel uitnodigingen vanuit dit bureau verstuurd. Probeer het morgen opnieuw.",
+  alUitgenodigd: "Er wordt al een uitnodiging voor dit adres gemaakt. Ververs de lijst.",
+  uitnodigerWeg: "Wie je uitnodigde, beheert dit bureau niet meer. Vraag het bureau om een nieuwe uitnodiging.",
   daggrensVerzoeken: "Je hebt vandaag al een paar keer toegang gevraagd. Probeer het morgen opnieuw.",
   geenBureau: "Er is geen bureau om bij aan te sluiten.",
   rolVerzoek: "Kies een rol: een aansluitverzoek kan niet als meekijker of admin worden goedgekeurd. Meekijkers en admins nodig je uit.",
@@ -180,7 +199,10 @@ export async function maakUitnodiging(
   if (invoer.bestaandeGebruikerId && (await db.lidVan(invoer.bestaandeGebruikerId)).includes(invoer.agencyId)) {
     return { status: 409, error: LID_MELDINGEN.alLid };
   }
-  if ((await db.uitnodigingenSinds(invoer.agencyId, beginUtcDag(nu))) >= MAX_UITNODIGINGEN_PER_BUREAU_PER_DAG) {
+  const lic = await db.bureauLicentie(invoer.agencyId);
+  const grens = isAanmeldBureau(lic.slug) && (lic.licentie ?? "basis") === "basis"
+    ? MAX_UITNODIGINGEN_AANMELDBUREAU_PER_DAG : MAX_UITNODIGINGEN_PER_BUREAU_PER_DAG;
+  if ((await db.uitnodigingenSinds(invoer.agencyId, beginUtcDag(nu))) >= grens) {
     return { status: 429, error: LID_MELDINGEN.daggrensUitnodigingen };
   }
   const nuIso = nu.toISOString();
@@ -189,11 +211,13 @@ export async function maakUitnodiging(
   }
   const token = nieuwToken();
   const verlooptOp = new Date(nu.getTime() + UITNODIGING_GELDIG_DAGEN * 86_400_000).toISOString();
-  const { id } = await db.maakUitnodiging({
+  const gemaakt = await db.maakUitnodiging({
     agencyId: invoer.agencyId, email, rol, klanten, uitgenodigdDoor: invoer.door,
     aangemaaktOp: nuIso, verlooptOp, tokenHash: hashToken(token),
   });
-  return { status: 200, id, token, verlooptOp };
+  // Twee beheerders die tegelijk hetzelfde adres uitnodigen: de tweede botst op de unieke index. Een 409, geen 500.
+  if (gemaakt === "bestaat") return { status: 409, error: LID_MELDINGEN.alUitgenodigd };
+  return { status: 200, id: gemaakt.id, token, verlooptOp };
 }
 
 /** Wie accepteert: de sessie, nooit iets uit de body. */
@@ -232,11 +256,24 @@ export async function accepteerUitnodiging(
   if (status === "ingetrokken") return { status: 409, error: LID_MELDINGEN.ingetrokken };
   if (status === "verlopen") return { status: 409, error: LID_MELDINGEN.verlopen };
 
-  await sluitAan(db, { userId: wie.userId, agencyId: u.agencyId, rol: u.rol, door: u.uitgenodigdDoor, via: "uitnodiging", klanten: u.klanten });
-  // Na het lidmaatschap, voorwaardelijk: twee gelijktijdige acceptaties geven één markering, en het
-  // lidmaatschap is idempotent. Mislukt de markering (net ingetrokken of door een ander gebruikt), dan is het
-  // lidmaatschap van deze gebruiker er wel: hij had een geldige link voor zijn eigen adres.
-  await db.markeerGeaccepteerd(u.id, wie.userId, nu.toISOString());
+  // Wie uitnodigde, moet dat bureau nog beheren (review 10 december 2026): een uitnodiging van een beheerder die
+  // intussen gedegradeerd of uit het bureau gehaald is, levert geen lid meer op. Zonder uitnodiger (account weg)
+  // ook niet.
+  if (!u.uitgenodigdDoor || !(await db.beheertBureau(u.uitgenodigdDoor, u.agencyId))) {
+    return { status: 409, error: LID_MELDINGEN.uitnodigerWeg };
+  }
+  // EERST de voorwaardelijke markering, dan pas het lidmaatschap (review 10 december 2026): wie intrekt tussen het
+  // lezen van de status hierboven en dit moment, wint. Lukt de markering niet (net ingetrokken of al gebruikt),
+  // dan geen lid. Mislukt daarna het lidmaatschap zelf, dan gaat de markering terug, zodat de link bruikbaar blijft.
+  if (!(await db.markeerGeaccepteerd(u.id, wie.userId, nu.toISOString()))) {
+    return { status: 409, error: LID_MELDINGEN.ongeldig };
+  }
+  try {
+    await sluitAan(db, { userId: wie.userId, agencyId: u.agencyId, rol: u.rol, door: u.uitgenodigdDoor, via: "uitnodiging", klanten: u.klanten });
+  } catch (e) {
+    await db.herstelAcceptatie(u.id, wie.userId).catch(() => undefined);
+    throw e;
+  }
   return { status: 200, agencyId: u.agencyId, bureau: await db.bureauNaam(u.agencyId), rol: u.rol };
 }
 
@@ -267,7 +304,8 @@ export async function openUitnodigingenVoor(db: LidDb, wie: Pick<Accepteerder, "
 export async function trekUitnodigingIn(
   db: LidDb, id: unknown, beheerder: { id: string; magBureau: (agencyId: string) => boolean }, nu: Date = new Date(),
 ): Promise<{ status: 200 } | Fout> {
-  if (typeof id !== "string") return { status: 400, error: LID_MELDINGEN.ongeldig };
+  // Geen uuid: dezelfde 404 als een onbekend id (anders gooit de database een 500).
+  if (typeof id !== "string" || !/^[0-9a-f-]{36}$/i.test(id)) return { status: 404, error: LID_MELDINGEN.ongeldig };
   const u = await db.uitnodigingOpId(id);
   // Een uitnodiging van een ander bureau bestaat voor deze beheerder niet: dezelfde 404.
   if (!u || !beheerder.magBureau(u.agencyId)) return { status: 404, error: LID_MELDINGEN.ongeldig };
@@ -334,7 +372,10 @@ export async function besluitAansluiting(
   if (invoer.besluit !== "goedkeuren") return { status: 400, error: LID_MELDINGEN.verzoekWeg };
   const rol = normalizeRole(invoer.rol);
   if (!rol || !ROLLEN_VIA_VERZOEK.includes(rol)) return { status: 400, error: LID_MELDINGEN.rolVerzoek };
-  const klanten = [...new Set((invoer.klanten ?? []).map((k) => k.trim()).filter(Boolean))];
+  const gevraagd = [...new Set((invoer.klanten ?? []).map((k) => k.trim()).filter(Boolean))];
+  // Alleen klanten van het bureau van het verzoek, en dat vóór het besluit: een rol per klant zonder een enkele klant
+  // van dat bureau zou een lid opleveren dat niets ziet.
+  const klanten = gevraagd.length > 0 ? await db.klantenVanBureau(v.agencyId, gevraagd) : [];
   if (scopeFor(rol, []) !== ALL_CLIENTS && klanten.length === 0) return { status: 400, error: LID_MELDINGEN.klantenNodig };
   // Eerst het besluit (voorwaardelijk), dan het lidmaatschap: twee beheerders die tegelijk klikken, geven één lid.
   if (!(await db.besluitVerzoek(v.id, "goedgekeurd", beheerder.id, rol, nuIso))) return { status: 409, error: LID_MELDINGEN.verzoekWeg };
@@ -419,6 +460,7 @@ export function maakLidDb(admin: SupabaseClient): LidDb {
         agency_id: rij.agencyId, email: rij.email, rol: rij.rol, klanten: rij.klanten, uitgenodigd_door: rij.uitgenodigdDoor,
         aangemaakt_op: rij.aangemaaktOp, verloopt_op: rij.verlooptOp, token_hash: rij.tokenHash,
       }).select("id").single();
+      if (error && (error as { code?: string }).code === "23505") return "bestaat";
       gooi("bureau_uitnodigingen schrijven", error);
       return { id: String((data as { id: unknown }).id) };
     },
@@ -432,6 +474,31 @@ export function maakLidDb(admin: SupabaseClient): LidDb {
         .eq("id", id).is("geaccepteerd_op", null).is("ingetrokken_op", null).select("id");
       gooi("bureau_uitnodigingen accepteren", error);
       return (data ?? []).length === 1;
+    },
+    async herstelAcceptatie(id, userId) {
+      const { error } = await admin.from("bureau_uitnodigingen").update({ geaccepteerd_op: null, geaccepteerd_door: null })
+        .eq("id", id).eq("geaccepteerd_door", userId);
+      gooi("bureau_uitnodigingen herstellen", error);
+    },
+    async beheertBureau(userId, agencyId) {
+      const [platform, lid, rol] = await Promise.all([
+        admin.from("platform_beheerders").select("user_id").eq("user_id", userId).maybeSingle(),
+        admin.from("user_agencies").select("*").eq("user_id", userId).eq("agency_id", agencyId).maybeSingle(),
+        admin.from("user_roles").select("role").eq("user_id", userId).maybeSingle(),
+      ]);
+      gooi("platform_beheerders lezen", platform.error);
+      gooi("user_agencies lezen", lid.error);
+      gooi("user_roles lezen", rol.error);
+      if (platform.data) return true;
+      if (!lid.data) return false;
+      const perBureau = normalizeRole((lid.data as { rol?: unknown }).rol);
+      return can(perBureau ?? normalizeRole((rol.data as { role?: unknown } | null)?.role), "user:manage");
+    },
+    async bureauLicentie(agencyId) {
+      const { data, error } = await admin.from("agencies").select("slug, licentie").eq("id", agencyId).maybeSingle();
+      gooi("agencies lezen", error);
+      const r = (data ?? {}) as { slug?: unknown; licentie?: unknown };
+      return { slug: typeof r.slug === "string" ? r.slug : null, licentie: typeof r.licentie === "string" ? r.licentie : null };
     },
     async lidVan(userId) {
       const { data, error } = await admin.from("user_agencies").select("agency_id").eq("user_id", userId);
@@ -475,36 +542,13 @@ export function maakLidDb(admin: SupabaseClient): LidDb {
       return data ? String((data as { name: unknown }).name) : null;
     },
     async bureausMetBeheerderOpDomein(domein) {
-      // Eerst de beheerders (rol admin per lidmaatschap, anders user_roles), zonder platformbeheerders; daarna
-      // alleen van hen het adres, één voor één. Geen lijst van alle accounts: wie geen beheerder is, wordt
-      // nooit gelezen.
-      const [leden, rollen, platform] = await Promise.all([
-        admin.from("user_agencies").select("*"),
-        admin.from("user_roles").select("user_id, role"),
-        admin.from("platform_beheerders").select("user_id"),
-      ]);
-      gooi("user_agencies lezen", leden.error);
-      gooi("user_roles lezen", rollen.error);
-      gooi("platform_beheerders lezen", platform.error);
-      const platformIds = new Set((platform.data ?? []).map((r) => String((r as { user_id: unknown }).user_id)));
-      const globaal = new Map((rollen.data ?? []).map((r) => [String((r as { user_id: unknown }).user_id), String((r as { role: unknown }).role)]));
-      const beheerdVan = new Map<string, string[]>();
-      for (const r of (leden.data ?? []) as Array<{ user_id: unknown; agency_id: unknown; rol?: unknown }>) {
-        const uid = String(r.user_id);
-        if (platformIds.has(uid)) continue;
-        if ((normalizeRole(r.rol) ?? normalizeRole(globaal.get(uid))) !== "admin") continue;
-        beheerdVan.set(uid, [...(beheerdVan.get(uid) ?? []), String(r.agency_id)]);
-      }
-      const beheerders = [...beheerdVan.keys()].slice(0, 2000);
-      const adressen = await Promise.all(beheerders.map(async (uid) => {
-        const { data, error } = await admin.auth.admin.getUserById(uid);
-        if (error || !data?.user) return null;
-        return data.user.email_confirmed_at && maildomein(data.user.email) === domein ? uid : null;
-      }));
-      const bureauIds = new Set(adressen.flatMap((uid) => (uid ? beheerdVan.get(uid) ?? [] : [])));
-      if (bureauIds.size === 0) return [];
-      const { data, error } = await admin.from("agencies").select("id, name").in("id", [...bureauIds]);
-      gooi("agencies lezen", error);
+      // Eén aanroep naar de database (migratie 139, app_bureaus_op_beheerdersdomein, alleen de service-rol): de
+      // bureaus met een beheerder (rol admin in dat bureau, geen platformbeheerder) wiens BEVESTIGDE adres precies
+      // dit domein heeft. Review 10 december 2026: de eerste versie las alle lidmaatschappen en tot 2000 accounts
+      // één voor één, bij elke aanroep opnieuw, en kapte daarboven stil af (dan kon "precies één bureau" onterecht
+      // waar zijn). Nu rekent de database het uit, zonder grens en zonder één adres naar de app te sturen.
+      const { data, error } = await admin.rpc("app_bureaus_op_beheerdersdomein", { p_domein: domein });
+      gooi("app_bureaus_op_beheerdersdomein", error);
       return ((data ?? []) as Array<{ id: unknown; name: unknown }>).map((b) => ({ id: String(b.id), name: String(b.name) }));
     },
     async openVerzoekVan(userId) {

@@ -8,8 +8,15 @@
 // "voor een ander e-mailadres", ook met het token.
 //
 // Zonder sessie zegt de pagina alleen dat er een uitnodiging is: geen bureau, geen adres (die staan achter de
-// sessie). Inloggen of een account aanmaken met het uitgenodigde adres; na het bevestigen van een nieuw account
-// neemt de server een open uitnodiging vanzelf aan (geen eigen bureau, geen vraag naar een bureaunaam).
+// sessie). Voor een nieuw adres heeft de uitnodiging al een account gemaakt (inviteUserByEmail: uitgenodigd, nog
+// zonder wachtwoord). "Account aanmaken" zou dan vastlopen (een signUp op een bestaand adres stuurt vaak geen mail,
+// maar zegt wel dat er een mail is; review 10 december 2026). Dus: de link uit de uitnodigingsmail gebruiken, of
+// inloggen, of "Wachtwoord vergeten" met het uitgenodigde adres. LIVE-ONGETEST: of de redirect /auth/uitnodiging?t=...
+// door de allowlist van Supabase komt en of de browserclient de sessie uit de uitnodigingslink oppakt (zelfde
+// onzekerheid als /auth/reset).
+//
+// Met sessie: de open uitnodigingen met bureau en rol, elk met Accepteren. Een vers, zelf aangemaakt account
+// (magEigenBureau) kan ook "Eigen bureau maken": de server neemt een open uitnodiging nooit stil aan.
 //
 // Een account dat via de uitnodigingsmail van Supabase ontstond, heeft nog geen wachtwoord: dan staan de
 // wachtwoordvelden erbij, en het wachtwoord wordt vóór het accepteren gezet.
@@ -21,7 +28,7 @@ type Open = { id: string; bureau: string; rol: string; verlooptOp: string };
 type Stand =
   | { soort: "bezig" }
   | { soort: "zonder_sessie" }
-  | { soort: "met_sessie"; email: string; open: Open[]; nieuwAccount: boolean }
+  | { soort: "met_sessie"; email: string; open: Open[]; nieuwAccount: boolean; magEigenBureau: boolean }
   | { soort: "klaar"; bureau: string; rol: string };
 
 const KNOP = "w-full rounded-[6px] px-3 py-2 text-sm font-medium text-midnight-slate disabled:opacity-60";
@@ -51,7 +58,7 @@ export default function UitnodigingPage() {
         return;
       }
       const res = await fetch("/api/uitnodiging", { cache: "no-store" }).catch(() => null);
-      const b = (await res?.json().catch(() => null)) as { uitnodigingen?: Open[] } | null;
+      const b = (await res?.json().catch(() => null)) as { uitnodigingen?: Open[]; magEigenBureau?: boolean } | null;
       if (weg) return;
       const meta = sessie.user.user_metadata ?? {};
       setStand({
@@ -59,6 +66,7 @@ export default function UitnodigingPage() {
         email: sessie.user.email ?? "",
         open: b?.uitnodigingen ?? [],
         nieuwAccount: meta.uitgenodigd === true && meta.wachtwoord_gezet !== true,
+        magEigenBureau: b?.magEigenBureau === true,
       });
     })();
     return () => { weg = true; };
@@ -98,16 +106,14 @@ export default function UitnodigingPage() {
         {stand.soort === "zonder_sessie" && (
           <>
             <h1 className="mb-2 text-lg font-semibold text-off-white">Je bent uitgenodigd</h1>
-            <p className="mb-5 text-sm text-off-white/60">
-              Log in met het e-mailadres waarop je de uitnodiging kreeg. Heb je nog geen account, maak er dan een aan met
-              dat adres; na het bevestigen kom je direct in het bureau dat je uitnodigde.
+            <p className="mb-3 text-sm text-off-white/60">
+              Gebruik de link uit de uitnodigingsmail: daarmee kies je een wachtwoord en accepteer je meteen.
             </p>
-            <div className="space-y-2">
-              <a href={`/login?next=${vervolg}`} className={`${KNOP} block text-center`} style={{ backgroundColor: "#818cf8" }}>Inloggen</a>
-              <a href={`/login?aanmelden=1&next=${vervolg}`} className="block w-full rounded-[6px] border border-off-white/20 px-3 py-2 text-center text-sm font-medium text-off-white hover:border-off-white/40">
-                Account aanmaken
-              </a>
-            </div>
+            <p className="mb-5 text-sm text-off-white/60">
+              Heb je al een account met het adres waarop je de uitnodiging kreeg, log dan in. Werkt de mail niet, kies
+              dan bij inloggen &quot;Wachtwoord vergeten&quot; met dat adres.
+            </p>
+            <a href={`/login?next=${vervolg}`} className={`${KNOP} block text-center`} style={{ backgroundColor: "#818cf8" }}>Inloggen</a>
           </>
         )}
 
@@ -155,7 +161,13 @@ export default function UitnodigingPage() {
                   </li>
                 ))}
               </ul>
-              <a href="/vandaag" className="mt-4 block text-sm text-off-white/60 underline hover:text-off-white">Later</a>
+              {s.magEigenBureau ? (
+                <a href="/auth/welkom?nieuw=1" className="mt-4 block text-sm text-off-white/60 underline hover:text-off-white">
+                  Ik ken dit bureau niet: eigen bureau maken
+                </a>
+              ) : (
+                <a href="/vandaag" className="mt-4 block text-sm text-off-white/60 underline hover:text-off-white">Later</a>
+              )}
             </>
           );
         })()}

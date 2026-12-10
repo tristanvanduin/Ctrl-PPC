@@ -8,7 +8,8 @@
 //   naam_nodig       "Hoe heet je bureau?", voorgevuld uit het e-maildomein (leeg bij een gratis domein), één klik
 //                    Verder; later aan te passen in Instellingen.
 // Komt hij via een uitnodiging of staat er een open, dan stelt de server geen van deze vragen en gaat de browser
-// meteen door. Publiek pad (/auth/); zonder sessie: naar inloggen.
+// door naar /auth/uitnodiging (accepteren met één klik). Kiest hij daar "eigen bureau maken", dan komt hij hier
+// terug met ?nieuw=1. Publiek pad (/auth/); zonder sessie: naar inloggen.
 
 import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
@@ -65,7 +66,9 @@ export default function WelkomPage() {
         setStand({ soort: "inloggen" });
         return;
       }
-      await volg();
+      // ?nieuw=1: van /auth/uitnodiging, "eigen bureau maken" in plaats van de uitnodiging.
+      const nieuw = new URLSearchParams(window.location.search).get("nieuw") === "1";
+      await volg(nieuw ? { nieuwBureau: true } : {});
     })();
     return () => { weg = true; };
   }, []);

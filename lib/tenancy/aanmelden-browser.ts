@@ -21,7 +21,8 @@ export type AanmeldAntwoord = {
 export function bestemmingVoor(body: AanmeldAntwoord | null, standaard: string): string {
   switch (body?.uitkomst) {
     case "aangemaakt": return NA_AANMELDEN;
-    case "lid_via_uitnodiging": return "/vandaag";
+    // Een vers account met een open uitnodiging: het acceptatiescherm (bureau, rol, Accepteren of Eigen bureau maken).
+    case "uitnodiging_open": return standaard.startsWith(UITNODIGINGEN) ? standaard : UITNODIGINGEN;
     case "keuze_domein":
     case "naam_nodig":
     case "wacht_op_bureau": return WELKOM;
@@ -44,7 +45,8 @@ export async function vraagAanmelding(body: { bureaunaam?: string; nieuwBureau?:
 }
 
 /**
- * Na een geslaagde login of bevestiging. Voor ELK account: de route beslist (een uitnodiging aannemen, een vraag
+ * Na een geslaagde login of bevestiging. Voor ELK account (kosten: één aanroep per login, met op de service-rol de
+ * stand, de open uitnodigingen en zo nodig het verzoek; minstens vijf lezingen, alleen bij inloggen, niet per pagina): de route beslist (een uitnodiging aannemen, een vraag
  * stellen, het eigen bureau inrichten, of niets) en zegt of er uitnodigingen openstaan. Een fout houdt het
  * inloggen niet tegen: de gebruiker landt op `standaard` en de volgende login probeert het opnieuw; de melding
  * komt dan terug als `melding`.

@@ -2,8 +2,13 @@
 // Wat er na het bevestigen of inloggen gebeurt met een account zonder bureau. Eén beslissing, server-side, in
 // POST /api/aanmelden/bureau. Besluit eigenaar (10 december 2026), punt 2, 3 en 6:
 //
-//   - Staat er een uitnodiging open voor dit (bevestigde) adres, dan wordt hij aan dat bureau gekoppeld en krijgt
-//     hij GEEN eigen bureau, en ook geen vraag naar een bureaunaam ("lid_via_uitnodiging").
+//   - Staat er een uitnodiging open voor dit (bevestigde) adres, dan stelt de app geen domeinvraag en geen vraag naar
+//     een bureaunaam: hij gaat naar /auth/uitnodiging ("uitnodiging_open"), waar hij met één klik accepteert en lid
+//     wordt, zonder eigen bureau. Review 10 december 2026: niet STIL aannemen. Iedereen kan zelf een bureau starten
+//     en daar elk adres uitnodigen; wie zich later zelf aanmeldt, werd dan zonder enig scherm lid van een onbekend
+//     bureau (en zette daar misschien zijn Google Ads-koppeling neer). Het scherm noemt het bureau en de rol, en
+//     biedt "Eigen bureau maken" (nieuwBureau) voor wie dat bureau niet kent. TER BEVESTIGING VAN DE EIGENAAR: het
+//     besluit zei "wordt aan dat bureau gekoppeld"; dit is die koppeling met één klik ervoor.
 //   - Heeft hij een zakelijk domein en is er precies één bureau met een beheerder op dat domein, dan vraagt de
 //     app "Hoor je bij <bureau>? Vraag toegang aan" of "Nee, nieuw bureau" ("keuze_domein"). Nooit automatisch.
 //     Wacht hij op een besluit, dan "wacht_op_bureau".
@@ -25,7 +30,7 @@ import {
   AANMELD_MELDINGEN, richtBureauIn, valideerBureaunaam,
   type AanmeldDb, type AanmeldInvoer, type AanmeldKader, type AanmeldUitkomst,
 } from "./aanmelden";
-import { accepteerUitnodiging, bureauVoorDomein, openUitnodigingenVoor, type LidDb } from "./lidmaatschap";
+import { bureauVoorDomein, openUitnodigingenVoor, type LidDb } from "./lidmaatschap";
 import { bureaunaamUitDomein } from "./maildomein";
 
 export interface AansluitInvoer extends Omit<AanmeldInvoer, "bureaunaam"> {
@@ -34,13 +39,16 @@ export interface AansluitInvoer extends Omit<AanmeldInvoer, "bureaunaam"> {
   metaBureaunaam: unknown;
   /** De body: de naam uit het scherm "Hoe heet je bureau?", ongecontroleerd. */
   bureaunaam: unknown;
-  /** De body: de gebruiker koos "Nee, nieuw bureau" (of kreeg de domeinvraag niet). */
+  /**
+   * De gebruiker koos "Nee, nieuw bureau" of "Eigen bureau maken": uit de body, of onthouden in app_metadata
+   * (nieuw_bureau_gekozen, gezet door de route), zodat de domeinvraag bij de volgende login niet terugkomt.
+   */
   nieuwBureau: boolean;
 }
 
 export type AansluitUitkomst =
   | AanmeldUitkomst
-  | { status: 200; uitkomst: "lid_via_uitnodiging"; bureaus: string[] }
+  | { status: 200; uitkomst: "uitnodiging_open"; openUitnodigingen: number }
   | { status: 200; uitkomst: "keuze_domein"; bureau: string }
   | { status: 200; uitkomst: "wacht_op_bureau"; bureau: string }
   | { status: 200; uitkomst: "naam_nodig"; voorstel: string }
@@ -63,17 +71,11 @@ export async function beslisAanmelding(
     return uit;
   }
 
-  // Een vers account. Eerst de open uitnodigingen (punt 2): aangenomen, geen eigen bureau, geen vragen.
-  if (metLid) {
+  // Een vers account. Eerst de open uitnodigingen (punt 2): naar het acceptatiescherm, geen eigen bureau, geen vragen.
+  // Behalve als hij daar "Eigen bureau maken" koos (nieuwBureau).
+  if (metLid && !invoer.nieuwBureau) {
     const open = await openUitnodigingenVoor(lid, wie, nu);
-    if (open.length > 0) {
-      const bureaus: string[] = [];
-      for (const u of open) {
-        const r = await accepteerUitnodiging(lid, wie, { id: u.id }, nu);
-        if (r.status === 200) bureaus.push(r.agencyId);
-      }
-      if (bureaus.length > 0) return { status: 200, uitkomst: "lid_via_uitnodiging", bureaus };
-    }
+    if (open.length > 0) return { status: 200, uitkomst: "uitnodiging_open", openUitnodigingen: open.length };
   }
 
   // Zonder uitnodiging alleen voor een account uit "Account aanmaken" (richtBureauIn geeft dan de 403), en

@@ -193,6 +193,7 @@ async function dbGevallen(): Promise<void> {
 const GRENS = [
   "magBureau", "eigenBureaus", "gebruikerInEigenBureau", "doelInEigenBureau", "vereisPlatform",
   "requireClientAccess", "canAccessClient", "doelBinnenEigenBureaus", "zichtbaarInLijst",
+  "doelHeelBinnenEigenBureaus", "planRolwijziging", "beheerBureaus",
 ];
 
 /** Per route het hulpje dat er in ELKE handler moet staan, met de reden. */
@@ -211,7 +212,9 @@ const VERPLICHT: Record<string, { hulpje: string; reden: string }> = {
 const VERPLICHT_PER_HANDLER: Record<string, string[]> = {
   "app/api/admin/users/route.ts:GET": ["zichtbaarInLijst"],
   "app/api/admin/users/route.ts:POST": ["magBureau", "canAccessClient", "gebruikerInEigenBureau", "doelBinnenEigenBureaus", "uitnodigingZonderBureau"],
-  "app/api/admin/users/route.ts:PATCH": ["gebruikerInEigenBureau", "magBureau", "canAccessClient", "toegevoegdeKlanten"],
+  // PATCH: doelHeelBinnenEigenBureaus (zonder de uitzondering voor jezelf, review B1) en planRolwijziging (de rol alleen
+  // in het rolbureau, nooit een lidmaatschap weg; magBureau zit daarin), lib/auth/rolwijziging.ts.
+  "app/api/admin/users/route.ts:PATCH": ["doelHeelBinnenEigenBureaus", "planRolwijziging", "canAccessClient", "toegevoegdeKlanten"],
   "app/api/admin/users/route.ts:DELETE": ["gebruikerInEigenBureau"],
 };
 

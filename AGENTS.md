@@ -310,18 +310,24 @@ rol per bureau; alleen de naamvraag na het bevestigen werkt ook zonder.
   adres elders een account heeft. Een bestaand account met een eigen bureau mag nu ook: het wordt lid van een tweede
   bureau. Admin toekennen blijft alleen het platform (`magAdminToekennen`, ongewijzigd).
 - **Accepteren** (`POST /api/uitnodiging`, token of id): alleen met een sessie waarvan het BEVESTIGDE adres gelijk
-  is aan dat van de uitnodiging; eenmalig (`geaccepteerd_op` voorwaardelijk), niet verlopen, niet ingetrokken.
-  Het lidmaatschap krijgt de rol in `user_agencies.rol`, met `uitgenodigd_door` en `via`; `user_roles` alleen als
+  is aan dat van de uitnodiging; eenmalig (EERST `geaccepteerd_op` voorwaardelijk, dan het lidmaatschap: intrekken
+  wint), niet verlopen, niet ingetrokken, en alleen zolang wie uitnodigde dat bureau nog beheert. Het lidmaatschap krijgt de rol in `user_agencies.rol`, met `uitgenodigd_door` en `via`; `user_roles` alleen als
   die nog leeg is; klanten alleen die nu bij dat bureau horen. Intrekken: `DELETE /api/admin/uitnodigingen`.
-- **Aanmelden met een open uitnodiging**: `beslisAanmelding` neemt bij een vers account (geen rol, geen bureau)
-  elke open uitnodiging voor het bevestigde adres aan; geen eigen bureau, geen vraag. Een bestaand account neemt
-  niets vanzelf aan (hij accepteert zelf); de route telt ze alleen (`openUitnodigingen`).
+- **Aanmelden met een open uitnodiging**: `beslisAanmelding` stuurt een vers account (geen rol, geen bureau) met een
+  open uitnodiging naar `/auth/uitnodiging` (`uitnodiging_open`): bureau en rol, Accepteren met één klik, geen
+  domeinvraag en geen naamvraag. NIET stil aangenomen (review 10 december 2026: iedereen kan zelf een bureau starten
+  en elk adres uitnodigen); een zelf aangemaakt account kan daar ook "eigen bureau maken" kiezen. Ter bevestiging
+  van de eigenaar: het besluit zei "wordt gekoppeld", dit is die koppeling met één klik ervoor. Een bestaand account
+  neemt niets vanzelf aan; de route telt ze (`openUitnodigingen`). "Nee, nieuw bureau" en "eigen bureau maken"
+  onthoudt de route in `app_metadata.nieuw_bureau_gekozen` (de vraag komt niet terug).
 - **Aansluitverzoek op e-maildomein**: bij een zakelijk domein (`lib/tenancy/maildomein.ts`, `GRATIS_DOMEINEN`;
   gratis aanbieders nooit) en precies één bureau met een beheerder (rol admin in dat bureau, bevestigd adres, geen
   platformbeheerder) op EXACT dat domein, vraagt `/auth/welkom` "Hoor je bij <bureau>? Vraag toegang aan" of "Nee,
   nieuw bureau". Het bureau rekent de server uit (`POST /api/aanmelden/aansluiten` leest geen body). De beheerder
   ziet het in de meldingenbel en in Beheer (`/api/admin/aansluitverzoeken`) en keurt goed met een rol uit
-  `ROLLEN_VIA_VERZOEK` (geen meekijker, geen admin) of af. Nooit automatisch; tot goedkeuring geen lidmaatschap. Na
+  `ROLLEN_VIA_VERZOEK` (geen meekijker, geen admin) of af; de bel en Beheer tonen de verzoeken en uitnodigingen
+  van ALLE bureaus waar hij beheerder is (`beheerBureaus`). Toegang vragen kan alleen een zelf aangemaakt account met
+  de voorwaarden van nu. Het domein vergelijkt de database (`app_bureaus_op_beheerdersdomein`, alleen service-rol). Nooit automatisch; tot goedkeuring geen lidmaatschap. Na
   een afwijzing komt dat bureau niet meer als vraag terug.
 - **Meekijkers** (klanten van een bureau) komen alleen via een uitnodiging (`ROLLEN_VIA_VERZOEK` zonder viewer; open
   aanmelden geeft een eigen bureau als admin). `user_clients` blijft de grens binnen het bureau.
@@ -337,7 +343,16 @@ rol per bureau; alleen de naamvraag na het bevestigen werkt ook zonder.
   `klantenlijstVoor` gebruikt, volgt de wissel vanzelf. De wissel staat in het gebruikersmenu, alleen bij meer dan
   één bureau. De database (139) toetst per lidmaatschap: `app_bureaus_heel()`, `app_bureaus_beheer()`; de
   bureau-loze `app_ziet_hele_bureau()` is bij gemengde rollen streng (false).
-- **Grenzen**: `MAX_UITNODIGINGEN_PER_BUREAU_PER_DAG` (30), `MAX_VERZOEKEN_PER_GEBRUIKER_PER_DAG` (3); een token is
+- **Rol wijzigen in Beheer** (`PATCH /api/admin/users`): het doel moet helemaal binnen je eigen bureaus vallen, OOK
+  als je het zelf bent (`doelHeelBinnenEigenBureaus`; review B1: admin in A en lid van B kon zich anders in B admin
+  maken). De rol geldt in één bureau (`rolBureau`, uit GET); `user_roles` alleen bij hoogstens één lidmaatschap. Het
+  scherm stuurt `agencyId` alleen vanuit de bureau-kiezer, en die verwijdert nooit een lidmaatschap van een ander
+  bureau en laat een bestaand lidmaatschap met zijn herkomst staan (B2); alleen het platform verplaatst iemand met
+  precies één bureau. GET geeft van een collega alleen de klanten en bureaus binnen je eigen bureau.
+- **Klantscope**: met een bureau altijd alleen de toegewezen klanten (`user_clients`) van het ACTIEVE bureau, ook bij
+  één lidmaatschap (`bepaalScope`).
+- **Grenzen**: `MAX_UITNODIGINGEN_PER_BUREAU_PER_DAG` (30; een zelf aangemeld bureau dat het platform nog niet
+  vrijgaf: `MAX_UITNODIGINGEN_AANMELDBUREAU_PER_DAG`, 5), `MAX_VERZOEKEN_PER_GEBRUIKER_PER_DAG` (3); een token is
   32 willekeurige bytes (raden is geen aanval, dus geen teller op foute tokens).
 - **Privacy** 1.3 (NL en EN, 2.1, 7, 10) noemt de uitnodigingen, de verzoeken, de domeinvergelijking en de cookie van
   het gekozen bureau.

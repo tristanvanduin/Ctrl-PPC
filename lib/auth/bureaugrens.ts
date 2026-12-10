@@ -36,7 +36,7 @@
 // =====================================================================
 
 import type { SupabaseClient, User } from "@supabase/supabase-js";
-import type { Capability } from "./roles";
+import { can, type Capability, type Role } from "./roles";
 import { requireCapability, type AuthUser } from "./server";
 
 /** Wat de grens van de handelende gebruiker nodig heeft; uit getAuthUser (via bepaalScope). */
@@ -94,6 +94,30 @@ export function doelBinnenEigenBureaus(user: Beheerder, doelId: string, doel: Do
   if (doelId === user.id) return true;
   if (doel.isPlatform) return false;
   return doel.agencyIds.length > 0 && doel.agencyIds.every((a) => user.agencyIds.includes(a));
+}
+
+/**
+ * Als doelBinnenEigenBureaus, maar ZONDER de uitzondering voor jezelf. Voor een rolwijziging (PATCH van
+ * /api/admin/users): wie lid is van meer bureaus, kon zichzelf met zijn eigen bureau actief een andere rol geven
+ * en die rol landde dan ook in zijn andere bureaus (review 10 december 2026, B1: admin in A, meekijker in B, en
+ * zichzelf admin maken in B). Ook voor jezelf geldt dus: elk bureau van het doel moet een eigen bureau zijn.
+ */
+export function doelHeelBinnenEigenBureaus(user: Beheerder, doel: Doelgebruiker): boolean {
+  if (user.isPlatform) return true;
+  if (doel.isPlatform) return false;
+  return doel.agencyIds.length > 0 && doel.agencyIds.every((a) => user.agencyIds.includes(a));
+}
+
+/**
+ * De bureaus waar deze gebruiker gebruikers beheert: zijn lidmaatschappen met een rol die user:manage heeft (rol
+ * IN dat bureau). Voor de meldingenbel en Beheer: een beheerder van twee bureaus ziet de aansluitverzoeken en
+ * uitnodigingen van beide, niet alleen van het actieve (review 10 december 2026). De platformbeheerder: al zijn
+ * bureaus (magBureau is voor hem toch altijd waar).
+ */
+export function beheerBureaus(user: Beheerder & { lidmaatschappen?: ReadonlyArray<{ agencyId: string; rol: Role | null }> }): string[] {
+  if (user.isPlatform) return [...user.agencyIds];
+  const eigen = (user.lidmaatschappen ?? []).filter((l) => can(l.rol, "user:manage")).map((l) => l.agencyId);
+  return [...new Set(eigen)];
 }
 
 /**
@@ -201,10 +225,13 @@ export async function vereisPlatform(capability: Capability = "user:manage"): Pr
 export function bureausZonderAndereAdmin(
   userId: string,
   verloren: readonly string[],
-  leden: ReadonlyArray<{ user_id: unknown; agency_id: unknown }>,
+  leden: ReadonlyArray<{ user_id: unknown; agency_id: unknown; rol?: unknown }>,
   admins: ReadonlySet<string>,
 ): string[] {
+  // Met migratie 139 telt de rol IN dat bureau (user_agencies.rol); leeg = de rol uit user_roles (admins).
+  const isAdminIn = (r: { user_id: unknown; rol?: unknown }) =>
+    typeof r.rol === "string" && r.rol !== "" ? r.rol === "admin" : admins.has(String(r.user_id));
   return verloren.filter((bureau) =>
-    !leden.some((r) => String(r.agency_id) === bureau && String(r.user_id) !== userId && admins.has(String(r.user_id))),
+    !leden.some((r) => String(r.agency_id) === bureau && String(r.user_id) !== userId && isAdminIn(r)),
   );
 }
