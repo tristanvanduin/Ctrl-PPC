@@ -398,6 +398,9 @@ export const TIJDREGELS: Record<string, Tijdregel> = {
   generation_job_events: { soort: "opvang", uitleg: "opgevangen; lezen geeft leeg" },
   // Geblokkeerd
   fact_core: { soort: "geblokkeerd", reden: "het Google-pad leest de views, niet fact_core", uitleg: "geblokkeerd" },
+  // In de keten via lib/auth/server.ts -> lib/tenancy/ai-vrijgave.ts -> lib/tenancy/aanmelden.ts; alleen het zelf
+  // aanmelden schrijft hem, geen analyse leest of schrijft hem.
+  voorwaarden_aanvaardingen: { soort: "geblokkeerd", reden: "alleen zelf aanmelden schrijft hem; geen analyse", uitleg: "geblokkeerd" },
   analysis_prepared_context: { soort: "geblokkeerd", reden: "cache met klantdata van een eerdere run", uitleg: "geblokkeerd" },
   second_opinion_runs: { soort: "geblokkeerd", reden: "de live audit-instellingen van een eerdere audit (lib/google-db/live-uitzondering.ts): een stand van na de peildatum", uitleg: "geblokkeerd" },
   merchant_product_snapshots: { soort: "geblokkeerd", reden: "live Merchant-stand, van na de peildatum", uitleg: "geblokkeerd" },

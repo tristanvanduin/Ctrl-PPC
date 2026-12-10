@@ -59,7 +59,7 @@ const KLAARGEZET = {
   // tabellen van migratie 111 (Google per dag) tot 14 november 2026, ads_conversion_actions,
   // ads_conversion_action_monthly (127) en klantfeiten (129) tot 9 december 2026, en de vijf tabellen van
   // migratie 135 (ads_account_instellingen, ads_keyword_inventaris, ads_user_lists, ads_shopping_products,
-  // ads_pmax_search_terms_monthly) tot 10 december 2026. Migratie 134 (gedraaid 10 december 2026) voegde alleen kolommen toe.
+  // ads_pmax_search_terms_monthly) en voorwaarden_aanvaardingen (138) tot 10 december 2026. Migratie 134 (gedraaid 10 december 2026) voegde alleen kolommen toe.
   meta_app_gebruikers: {
     migratie: "scripts/migrations/112_meta_app_gebruikers.sql",
     reden: "Zonder tabel bewaart de Meta-callback de koppeling met een waarschuwing en antwoordt de verwijderroute 503; getest in lib/meta/__gegevensverwijdering_test.ts.",

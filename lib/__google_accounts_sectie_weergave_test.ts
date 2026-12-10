@@ -100,7 +100,7 @@ console.log("\nhet blok Automatisch (tweede review)");
     ok: true, droog: false, modus: "mcc", mcc: "1111111111", mccKeuze: null, andereTopMccs: 0, geheugen: true, beperkt: null,
     toegevoegd: [{ clientId: "gads-4000000001", customerId: "4000000001", naam: "A", kosten90dMicros: 1 }, { clientId: "gads-4000000002", customerId: "4000000002", naam: "B", kosten90dMicros: 1 }],
     kostenchecks: 2, lijstOperaties: 1, quotaOp: false, nietActief: 1, alKlant: 0, anderBureau: 0, handmatig: 0, overgeslagenDoorGebruiker: 0,
-    nietAutomatisch: 0, uitgezet: 0, verdwenen: 0, gesloten: 0, hersteld: 0, nietGecontroleerd: 0, verdachtVerdwenen: 0, fouten: 0,
+    nietAutomatisch: 0, uitgezet: 0, verdwenen: 0, gesloten: 0, hersteld: 0, nietGecontroleerd: 0, verdachtVerdwenen: 0, fouten: 0, bovenKlantgrens: 0,
     eersteSync: { nu: ["gads-4000000001", "gads-4000000002"], nacht: [], redenen: [] }, ...extra,
   });
   const blok = (p: Partial<Parameters<typeof AutomatischMeldingen>[0]>) => renderToStaticMarkup(createElement(AutomatischMeldingen, {

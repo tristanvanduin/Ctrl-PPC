@@ -238,8 +238,57 @@ palet, Decision Terminal, beheer, rapportages) uit `accounts` via `GET /api/klan
 (`lib/clients.ts`, `useKlanten`; uitloggen roept `vergeetKlanten`), nooit in localStorage. Lees of schrijf
 nooit meer `app_settings.api_clients`: `lib/__klantenlijst_een_bron_test.ts` faalt erop (alleen de vier
 demoseeds en -teardowns staan erin, met reden). Een nieuwe klantkiezer gebruikt `useKlanten`, niet een eigen
-query. Migratie 123 (app_settings dicht voor `authenticated`) is NIET GEDRAAID: pas na de deploy, met akkoord.
+query. Migratie 123 (app_settings dicht voor `authenticated`) is GEDRAAID op 10 december 2026; `api_clients` bevat
+alleen nog de vier demo-klanten en blijft staan (de demoseeds houden hem bij, niets in de app leest hem).
 Uitleg, afwijkingen en open vragen: `docs/klantenlijst-per-bureau.md`.
+
+## Zelf een account aanmaken
+
+Sinds 10 december 2026 (besluit eigenaar: "meteen alleen op uitnodiging weg") kan iemand op `/login` zelf een
+account aanmaken: bureaunaam, e-mail en wachtwoord (`supabase.auth.signUp`, met e-mailbevestiging; de bureaunaam,
+`zelf_aangemeld` en de aanvaarde versie van de voorwaarden in `user_metadata`). Na de bevestiging (`/auth/bevestigd`)
+of bij de eerste login richt `POST /api/aanmelden/bureau` een EIGEN bureau in met de gebruiker als admin
+(`richtBureauIn` in `lib/tenancy/aanmelden.ts`), en landt hij op Instellingen bij Google Ads; Vandaag toont een
+bureau zonder klanten die eerste stap (de knop alleen met `connection:manage`). Regels: alleen met een bevestigd
+adres; alleen als de voorwaarden live staan (anders staat "Account aanmaken" er niet en weigert de server); de
+aanvaarde versie moet `VOORWAARDEN.versie` zijn en wordt server-side vastgelegd in `voorwaarden_aanvaardingen`
+(migratie 138, GEDRAAID op 10 december 2026; zonder die tabel geen bureau) vóór er een bureau komt; de slug komt uit het
+gebruikers-id, nooit uit de naam; wie al een rol of bureau heeft krijgt er geen bij; de insert op agencies noemt
+alleen slug en name (licentie `basis`); niet boven de Foundation-limiet (`FOUNDATION_CAP` bureaus op basis); hoogstens
+`MAX_AANMELDINGEN_PER_DAG` per UTC-dag, op te heffen of te verlagen met `AANMELDINGEN_PER_DAG` in Vercel (0 = dicht;
+tellen en aanmaken zijn twee stappen, gelijktijdig kan het er één meer worden). Bij een aanmeldbureau staan de
+AI-analyses dicht tot het platform het vrijgeeft (`lib/tenancy/ai-vrijgave.ts`, in `requireCapability` bij
+`analysis:run` en in de rapportroute; vrijgeven = de licentie omzetten), en voegt google-automatisch hoogstens
+`MAX_GOOGLE_KLANTEN_AANMELDBUREAU` klanten toe. De route is de enige die de middleware met alleen een sessie
+doorlaat (`SESSIE_ZONDER_ROL_API`). Toets: `lib/tenancy/__aanmelden_test.ts`, `__ai_vrijgave_test.ts`.
+
+**Harde voorwaarde in Supabase: "Confirm email" AAN.** Staat het uit, dan zet GoTrue `email_confirmed_at` meteen
+en is "bevestigd" geen bevestiging meer; de code kan dat niet zien.
+
+**Een adres dat zich zelf aanmeldt, kan daarna niet door een ander bureau worden uitgenodigd**: het heeft al een
+eigen bureau, en `/api/admin/users` weigert een bestaand account zonder dat bureau ("alleen van het platform").
+Oplossing: het platform nodigt uit (of verplaatst het lidmaatschap).
+
+**Stand op 10 december 2026.** In de code staat alles klaar: migratie 123 en 138 zijn GEDRAAID (10 december 2026,
+met akkoord), en de eigenaar keurde de waarden in de voorwaarden goed (`openPuntenBevestigd` op true; niet door
+een jurist gecontroleerd). Met de volgende deploy staan `/voorwaarden`, `/terms` en "Account aanmaken" op `/login`
+live; de server neemt aanmeldingen aan zodra Supabase ze doorlaat.
+
+**Wat de eigenaar nog zet** (Supabase-signup is een instelling in het dashboard, de code kan hem niet tegenhouden;
+elke aangemelde gebruiker is `authenticated` en leest alles wat een policy `to authenticated using (true)`
+openzet, ook zonder bureau):
+
+1. In Vercel: `LLM_MAAND_PLAFOND_EUR` (het plafond blokkeert anders niets).
+2. In Supabase (Authentication): "Allow new users to sign up" aan, "Confirm email" aan, en
+   `https://www.ctrlppc.com/auth/bevestigd` bij de Redirect URLs.
+
+Nog open naast die instellingen (geen voorwaarde in de code): besluiten over `scripts` (de scriptbibliotheek,
+leesbaar voor elke ingelogde, migratie 115); één keer alle policies `to authenticated using (true)` /
+`auth.uid() is not null` nalopen (017, 081, 096, 115) en `scripts/gates.sh database` (rls-scheiding, bureaugrens)
+draaien met een vers aangemelde gebruiker zonder klanten.
+
+Voor de demovideo van de Google-verificatie hoeft signup niet open: het platform nodigt een nieuwe gebruiker uit voor
+een nieuw bureau, en de koppelflow is daarna dezelfde.
 
 ## Google-accounts automatisch
 
@@ -365,18 +414,26 @@ detector.
 `/privacy` (Nederlands, gaat voor) en `/privacy/en` (Engels) renderen `docs/juridisch/privacy-statement.md` en
 `privacy-statement.en.md`; ze gaan samen live of geen van beide (ze linken naar elkaar). Footer: "Privacy" naar
 `/privacy/en`, "Privacy (NL)" naar `/privacy`; de Branding-URL in Google Auth Platform moet exact een van beide
-zijn. `/privacybeleid` stuurt door. `/voorwaarden` blijft dicht tot er een onderneming met KvK en btw is (de
-afzender is nu een natuurlijk persoon). De gegevens staan alleen in `lib/juridisch/bedrijfsgegevens.ts`.
+zijn. `/privacybeleid` stuurt door. `/voorwaarden` (Nederlands, gaat voor) en `/terms` (Engels; de "Terms of service
+link" in Google Auth Platform) staan klaar als initiatief van een natuurlijk persoon, zonder KvK- of btw-regel
+(besluit eigenaar: "Zet de terms dan live met wat al wel kan"), met de verwerkersvoorwaarden als bijlage 1; ook die
+twee gaan samen live of geen van beide, en de footer heeft dan "Terms" en "Voorwaarden (NL)". De ingevulde termijnen
+en bedragen zijn goedgekeurd door de eigenaar op 10 december 2026 (`VOORWAARDEN.openPuntenBevestigd` op true; niet
+door een jurist gecontroleerd): met de volgende deploy staan beide live. Een gewijzigde waarde of tekst is een nieuwe
+versie (`VOORWAARDEN.versie` en `datum`). Open: de jurist en de KvK (dan rechtsvorm, KvK- en btw-nummer invullen, de
+aanhef volgt). De gegevens staan alleen in
+`lib/juridisch/bedrijfsgegevens.ts`.
 
-Tekst wijzigen: in BEIDE `.md`'s, daarna `lib/juridisch/__juridisch_test.ts`. Die faalt op een plaatshouder, op
+Tekst wijzigen: in BEIDE `.md`'s (privacy of voorwaarden), daarna `lib/juridisch/__juridisch_test.ts`. Die faalt op een plaatshouder, op
 zichtbaar onaf ("te bevestigen", "TBD", ...), op een ontbrekende of gewijzigde Limited Use-zin (letterlijk, met
 link), op ongelijke opbouw NL/EN, en op een bewering die de code niet meer waarmaakt (groep G: cookies,
 browseropslag, trackers, bronnen, Google Ads-resources, alleen lezen, AI-privacybeleid, zoektermretentie,
 ontkoppelen, back-ups, toegang van platformbeheerders). Nieuwe cookie, `setItem`, tracker, AI-aanbieder, databron,
 zoektermtabel of GAQL-resource: eerst paragraaf 2.3, 4, 6, 7 of 10 in beide talen, dan de lijst in de test.
-Stand en open vragen: `tsx --tsconfig ./tsconfig.json scripts/juridisch-status.ts`. Open punt: versie 1.0 is niet
-door een jurist gecontroleerd; verder God Mode en de accountlijst-route tegenover Limited Use, vóór het indienen
-(`docs/juridische-paginas.md`).
+Stand en open vragen: `tsx --tsconfig ./tsconfig.json scripts/juridisch-status.ts`. Open punt: privacy 1.2 en
+voorwaarden 1.0 zijn niet door een jurist gecontroleerd; verder, vóór het indienen bij Google, God Mode, het eigen
+Google-token van Ctrl PPC, de homepage-teller en de benchmarks tegenover Limited Use; de actuele lijst geeft het
+statusscript (`docs/juridische-paginas.md`).
 
 ## De error-grenzen
 

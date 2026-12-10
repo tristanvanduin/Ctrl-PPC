@@ -2871,5 +2871,11 @@
 "user_id",
 "role",
 "created_at"
+],
+"voorwaarden_aanvaardingen": [
+"user_id",
+"voorwaarden_versie",
+"aanvaard_op_browser",
+"vastgelegd_op"
 ]
 }

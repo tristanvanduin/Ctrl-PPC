@@ -3,14 +3,16 @@
 // BESTAND DAT DE EIGENAAR INVULT.
 //
 // De tekst zelf staat in docs/juridisch/privacy-statement.md (Nederlands, gaat voor),
-// docs/juridisch/privacy-statement.en.md (Engels) en docs/juridisch/algemene-voorwaarden.md (de enige
-// bronnen; wijzigen gebeurt daar, nooit in de code). Wat daar tussen blokhaken staat, komt uit dit
+// docs/juridisch/privacy-statement.en.md (Engels), docs/juridisch/algemene-voorwaarden.md (Nederlands, gaat
+// voor) en docs/juridisch/algemene-voorwaarden.en.md (Engels) (de enige bronnen; wijzigen gebeurt daar,
+// nooit in de code). Wat daar tussen blokhaken staat, komt uit dit
 // bestand. Uitleg: docs/juridische-paginas.md.
 //
 // HOE HET WERKT
 // - Een leeg of ongeldig veld vervangt zijn plaatshouder niet. Een pagina waarin nog een plaatshouder
 //   staat, is een 404, staat niet in de footer en niet in de sitemap. Er komt dus nooit "[KVK-NUMMER]"
-//   live te staan. /privacy en /privacy/en gaan samen live of geen van beide (ze linken naar elkaar).
+//   live te staan. /privacy en /privacy/en gaan samen live of geen van beide (ze linken naar elkaar), net als
+//   /voorwaarden en /terms.
 // - De stand zien, met per document de velden die publicatie nog tegenhouden:
 //     tsx --tsconfig ./tsconfig.json scripts/juridisch-status.ts
 // - DE VOORWAARDEN WACHTEN OOK OP DE PRIVACY: artikel 10 linkt naar het privacybeleid.
@@ -19,7 +21,7 @@
 //   BEDRIJF: handelsnaam, rechtsvorm, (bij "natuurlijk persoon": natuurlijkPersoon), vestigingsadres,
 //            contactEmail; kvkNummer alleen bij een onderneming (eenmanszaak, B.V., V.O.F.)
 //   PRIVACY: versie, datum, vercelRegio
-// btwNummer en vestigingsplaats zijn alleen voor de voorwaarden. De privacy heeft geen slotnotitie en
+// btwNummer en vestigingsplaats zijn alleen voor de voorwaarden (btwNummer alleen bij een onderneming). De privacy heeft geen slotnotitie en
 // geen cookievelden meer: de cookietekst is vaste tekst die lib/juridisch/__juridisch_test.ts tegen de
 // code legt (groep G).
 //
@@ -27,23 +29,22 @@
 // KvK-inschrijving. Op de pagina: "<handelsnaam>, een initiatief van <natuurlijkPersoon>" (Engels: "an
 // initiative of"). Een KvK-nummer is dan ONGELDIG (wijst op een vergeten rechtsvormwissel). Leeg ("")
 // betekent "niet ingevuld" en houdt publicatie tegen; het betekent nooit "natuurlijk persoon".
-// De algemene voorwaarden vragen een ingeschreven onderneming (KvK en btw): met "natuurlijk persoon"
-// blijft /voorwaarden dicht.
+// De voorwaarden: besluit eigenaar 10 december 2026, "Zet de terms dan live met wat al wel kan": bij een
+// natuurlijk persoon staat er in de aanhef "<handelsnaam>, een initiatief van <natuurlijkPersoon>, gevestigd
+// te <vestigingsplaats>", zonder KvK- of btw-regel; een ingevuld KvK- of btw-nummer is dan ongeldig. Bij een
+// onderneming (eenmanszaak, B.V., V.O.F.) zijn beide verplicht en staan ze in de aanhef.
 //
 // vercelRegio: de tekst voor de tabelcel van Vercel in paragraaf 6, in beide talen dezelfde (houd hem
 // taalneutraal, bv. "EU: Dublin (dub1)"). Staat in Vercel, Settings, Functions, Region; vercel.json zet
 // geen regio.
 //
-// openPuntenBevestigd (voorwaarden): true haalt de slotnotitie van de voorwaarden weg.
+// openPuntenBevestigd (voorwaarden): true haalt de slotnotitie van de voorwaarden weg (in beide talen).
+// opzegtermijnEn en aansprakelijkheidMaanden.woordEn: dezelfde afspraak in de Engelse tekst (/terms).
 //
 // maximumbedragEuro is VERPLICHT zolang de zin "met een absoluut maximum van € [MAXIMUMBEDRAG,
 // optioneel] per kalenderjaar" in de voorwaarden staat. Wil de eigenaar geen maximum, dan haalt de
 // jurist die bijzin in docs/juridisch/algemene-voorwaarden.md weg; dan faalt de test (de sleutel komt
 // niet meer voor) en gaat de sleutel uit VOORWAARDEN_SLEUTELS. De code haalt de zin niet zelf weg.
-//
-// rechtsvorm "eenmanszaak": de voorwaarden zeggen "statutair gevestigd te"; een eenmanszaak heeft geen
-// statutaire zetel. Zolang die woorden in de voorwaarden staan, zijn de voorwaarden met rechtsvorm
-// eenmanszaak niet publiceerbaar (de jurist haalt "statutair" weg).
 //
 // Geen logica en geen imports in dit bestand.
 // =====================================================================
@@ -89,11 +90,19 @@ export interface VoorwaardenGegevens {
   wijzigingAankondigingDagen: number | null;
   /** [OPZEGTERMIJN, bijv. één kalendermaand], artikel 12 lid 2. */
   opzegtermijn: string;
-  /** "[AANTAL] (…)" in artikel 13 lid 1: woord en getal, zoals "twaalf (12)". */
-  aansprakelijkheidMaanden: { woord: string; getal: number | null };
-  /** Verplicht zolang de zin in de voorwaarden staat; zie de kop. Weergave "25.000". */
+  /** Dezelfde opzegtermijn in de Engelse tekst, zoals "one calendar month". */
+  opzegtermijnEn: string;
+  /** "[AANTAL] (…)" in artikel 13 lid 1: woord en getal, zoals "twaalf (12)"; woordEn voor /terms ("twelve"). */
+  aansprakelijkheidMaanden: { woord: string; woordEn: string; getal: number | null };
+  /** Verplicht zolang de zin in de voorwaarden staat; zie de kop. Weergave "25.000" (Engels "25,000"). */
   maximumbedragEuro: number | null;
-  /** [ARRONDISSEMENT/VESTIGINGSPLAATS], artikel 16 lid 2. */
+  /**
+   * [MINIMUMBEDRAG], artikel 13 lid 1: de aansprakelijkheid is beperkt tot het HOOGSTE van wat in de periode is
+   * betaald en dit bedrag, zodat de beperking bij kosteloos gebruik niet op nul uitkomt (een beperking tot nul
+   * houdt bij een mkb-opdrachtgever waarschijnlijk niet stand, en dan geldt er geen grens). Niet hoger dan het maximum.
+   */
+  minimumbedragEuro: number | null;
+  /** [ARRONDISSEMENT/VESTIGINGSPLAATS], artikel 16 lid 2: de naam van de rechtbank (het arrondissement), taalneutraal. */
   bevoegdeRechterPlaats: string;
   openPuntenBevestigd: boolean;
 }
@@ -116,21 +125,27 @@ export const BEDRIJF: Bedrijfsgegevens = {
 };
 
 export const PRIVACY: PrivacyGegevens = {
-  versie: "1.0",
-  datum: "2026-12-08",
+  versie: "1.2", // 1.1 (10 december 2026): zelf een account aanmaken (paragraaf 2.1) en de verwerkersvoorwaarden (paragraaf 1); 1.2 (10 december 2026): "alleen toegankelijk voor" in paragraaf 4 (migratie 123 gedraaid)
+  datum: "2026-12-10",
   vercelRegio: "EU: Dublin (dub1)", // Vercel, Settings, Functions, Region; sinds 8 december 2026 (eigenaar)
 };
 
+// Besluit eigenaar 10 december 2026: publiceren als initiatief van een natuurlijk persoon, zonder KvK en btw.
+// Goedgekeurd door de eigenaar op 10 december 2026; niet door een jurist gecontroleerd.
+// Een gewijzigde waarde na publicatie is een nieuwe versie (VOORWAARDEN.versie en datum omhoog).
 export const VOORWAARDEN: VoorwaardenGegevens = {
   versie: "1.0",
-  datum: "",
-  betalingstermijnDagen: null,
-  tariefAankondigingDagen: null,
-  overmachtDagen: null,
-  wijzigingAankondigingDagen: null,
-  opzegtermijn: "",
-  aansprakelijkheidMaanden: { woord: "", getal: null },
-  maximumbedragEuro: null,
-  bevoegdeRechterPlaats: "",
-  openPuntenBevestigd: false,
+  datum: "2026-12-10",
+  betalingstermijnDagen: 14, // artikel 11 lid 3
+  tariefAankondigingDagen: 30, // artikel 11 lid 5 en 6
+  overmachtDagen: 60, // artikel 14 lid 2
+  wijzigingAankondigingDagen: 30, // artikel 15
+  opzegtermijn: "één kalendermaand", // artikel 12 lid 2
+  opzegtermijnEn: "one calendar month",
+  aansprakelijkheidMaanden: { woord: "twaalf", woordEn: "twelve", getal: 12 }, // artikel 13 lid 1
+  maximumbedragEuro: 10000, // absoluut maximum per kalenderjaar (artikel 13 lid 1)
+  minimumbedragEuro: 1000, // ondergrens van de beperking, ook bij kosteloos gebruik (artikel 13 lid 1)
+  // Haarlem valt onder de rechtbank Noord-Holland (een feit): de rechter van de eigen vestiging.
+  bevoegdeRechterPlaats: "Noord-Holland",
+  openPuntenBevestigd: true,
 };

@@ -1,22 +1,27 @@
-# /privacy, /privacy/en en /voorwaarden op de marketingsite
+# /privacy, /privacy/en, /voorwaarden en /terms op de marketingsite
 
-> **Open punt voor de eigenaar:** het privacybeleid (NL en EN) is versie 1.0, 8 december 2026, en **niet door
-> een jurist gecontroleerd**. Dat staat bewust niet op de pagina. De overige open punten staan hieronder en in
+> **Open punt voor de eigenaar:** het privacybeleid (NL en EN) is versie 1.2, 10 december 2026 (1.0 van 8 december
+> plus zelf een account aanmaken in paragraaf 2.1, de verwerkersvoorwaarden in paragraaf 1, en "alleen toegankelijk
+> voor" in paragraaf 4), en de voorwaarden (NL en EN) versie 1.0, 10 december 2026 (waarden goedgekeurd door de
+> eigenaar op 10 december 2026); geen van beide is **door een jurist gecontroleerd**. Dat staat bewust niet op de pagina. De overige open punten staan hieronder en in
 > `OPEN_VRAGEN` (`lib/juridisch/documenten.ts`); het statusscript noemt ze.
 
 Gebouwd op 8 december 2026 (eerste ronde: de vangrails; tweede ronde, deze tekst: de herschrijving tot een
 publiceerbaar privacybeleid voor de Google-verificatie). Code: `lib/juridisch/` (gegevens, invullen, lezen),
 `components/marketing/juridisch-document.tsx` en `juridische-links.tsx`, `app/(marketing)/privacy/page.tsx`,
-`privacy/en/page.tsx` en `voorwaarden/page.tsx`. Test: `lib/juridisch/__juridisch_test.ts` (plus
+`privacy/en/page.tsx`, `voorwaarden/page.tsx` en `terms/page.tsx`. Test: `lib/juridisch/__juridisch_test.ts` (plus
 `lib/auth/__auth_roles_test.ts` voor de publieke paden). Stand: `tsx --tsconfig ./tsconfig.json scripts/juridisch-status.ts`.
 
-Stand met de gegevens in de repo: **/privacy en /privacy/en PUBLICEERBAAR, NIET INDIENBAAR BIJ GOOGLE**,
-/voorwaarden NIET (geen onderneming, dus geen KvK en btw; zie "Gegevens").
+Stand met de gegevens in de repo: **/privacy en /privacy/en PUBLICEERBAAR, NIET INDIENBAAR BIJ GOOGLE**;
+**/voorwaarden en /terms PUBLICEERBAAR** (de eigenaar keurde de waarden goed op 10 december 2026,
+`openPuntenBevestigd` op true; zie "De voorwaarden live, 10 december 2026"). Met de volgende deploy staan ze live,
+met "Account aanmaken" op `/login`.
 
 Publiceren op de site en indienen bij Google zijn twee stappen. De tekst moet eerlijk zeggen wat de code doet, en
 vandaag doet de code dingen die buiten Limited Use vallen of daar dicht tegenaan liggen (God Mode met
-klantnamen en cijfers, de gedeelde klantenlijst `app_settings.api_clients`, het eigen token van Ctrl PPC in een
-operatorscript, de homepage-teller en benchmarks; de accountlijst-route is sinds de derde ronde dicht). Zolang die
+klantnamen en cijfers, het eigen token van Ctrl PPC in een operatorscript, de homepage-teller en benchmarks; de
+accountlijst-route is sinds de derde ronde dicht, de gedeelde klantenlijst `app_settings.api_clients` sinds migratie
+123 op 10 december 2026). Zolang die
 passages in de tekst staan, zegt `scripts/juridisch-status.ts` "PUBLICEERBAAR, NIET INDIENBAAR BIJ GOOGLE" en noemt
 hij ze onder "HOUDEN HET INDIENEN BIJ GOOGLE TEGEN" (`houdtTegen: "indienen"` in `OPEN_VRAGEN`,
 `indienbaarBijGoogle`). Daarnaast staat er een controle die **vóór de merge** afgevinkt moet zijn: `LLM_BASE_URL`
@@ -58,11 +63,14 @@ Aanbevolen Branding-URL: `https://www.ctrlppc.com/privacy/en` (open vraag hieron
 - **Geen slotnotitie meer bij de privacy**, en geen `openPuntenBevestigd`, `cookiesoorten` of `cookieIntrekken`:
   de hercontrole die de notitie vroeg is deze herschrijving, en de bewaking zit nu in de toetsen van groep G.
   De voorwaarden houden hun slotnotitie en `openPuntenBevestigd`.
-- **Publiceerbaar (voorwaarden)** = zoals voorheen, plus: de privacy is publiceerbaar (artikel 10), niet
-  eenmanszaak met "statutair gevestigd", en niet rechtsvorm "natuurlijk persoon".
+- **Publiceerbaar (voorwaarden)** = per taal: geen plaatshouder, geen ongeldige waarde, geen onbekende .md-link,
+  niet zichtbaar onaf (dezelfde `ONAF_PATRONEN`), en de privacy is publiceerbaar (artikel 10). **NL en EN zijn
+  gekoppeld** (`leesAlgemeneVoorwaarden`, `leesAlgemeneVoorwaardenEn`), zoals bij de privacy. Sinds 10 december
+  2026 niet meer dicht bij rechtsvorm "natuurlijk persoon"; de regel over "statutair gevestigd" is weg (het woord
+  staat niet meer in de tekst).
 - **Niet publiceerbaar** = `notFound()` in `JuridischePagina` (404 met noindex), geen footerlink, niet in de
   sitemap. Elke leesfout telt als niet publiceerbaar, nooit als crash.
-- `isPublicPath` laat `/privacy`, `/privacy/en` (exact), `/privacybeleid`, `/voorwaarden` en `/sitemap.xml` zonder
+- `isPublicPath` laat `/privacy`, `/privacy/en` (exact), `/privacybeleid`, `/voorwaarden`, `/terms` en `/sitemap.xml` zonder
   sessie door. `robots.ts` (prefix `/privacy`) en de tracing-glob (`./docs/juridisch/*.md`) dekken de EN-versie al.
 - De pagina's zijn `force-static`; `<article lang>` volgt de taal, het tabelkader heeft een label in die taal;
   metadata met `alternates.languages` `{ nl: "/privacy", en: "/privacy/en" }` op beide.
@@ -79,8 +87,57 @@ van adres en e-mail): handelsnaam "Ctrl PPC", rechtsvorm **"natuurlijk persoon"*
 Op de pagina: "Ctrl PPC, een initiatief van Tristan van Duin (Waddenstraat 711, Haarlem; hierna ...)". Een
 natuurlijk persoon zonder onderneming heeft geen KvK-nummer: een ingevuld nummer bij die rechtsvorm is
 **ongeldig** (wijst op een vergeten rechtsvormwissel). Een lege rechtsvorm blijft "niet ingevuld" en houdt
-publicatie tegen; hij betekent nooit "natuurlijk persoon". De algemene voorwaarden vragen een ingeschreven
-onderneming: /voorwaarden blijft dicht tot er een rechtsvorm met KvK en btw is.
+publicatie tegen; hij betekent nooit "natuurlijk persoon". Tot 10 december 2026 bleef /voorwaarden dicht tot er
+een rechtsvorm met KvK en btw was; zie hieronder.
+
+## De voorwaarden live, 10 december 2026
+
+Besluit eigenaar, letterlijk: "Zet de terms dan live met wat al wel kan." Aanleiding: Google Auth Platform heeft
+als "Terms of service link" `https://ctrlppc.com/terms`, en die gaf een 404.
+
+**Goedgekeurd door de eigenaar op 10 december 2026** ("waarden zijn goed"; niet door een jurist gecontroleerd).
+`openPuntenBevestigd` staat op `true`: met de volgende deploy geven `/voorwaarden` en `/terms` een 200, noemen de
+footer en de sitemap ze, en staat "Account aanmaken" op `/login` (de server, `richtBureauIn`, neemt dan aan). Tot
+die goedkeuring stond de vlag op `false` (review 10 december 2026, punt 2: "met wat al wel kan" was geen akkoord op
+de bedragen). Migratie 138 (`voorwaarden_aanvaardingen`) is op 10 december 2026 gedraaid.
+
+**Wat de eigenaar nog zet vóór zelf aanmelden echt werkt** (in deze volgorde; de code kan het niet zelf):
+1. Vercel: `LLM_MAAND_PLAFOND_EUR` (zonder blokkeert het maandplafond niets).
+2. Supabase, Authentication: "Allow new users to sign up" aan, "Confirm email" aan (anders is "bevestigd" geen
+   bevestiging), en `https://www.ctrlppc.com/auth/bevestigd` bij de Redirect URLs.
+
+- **Twee talen**: `/voorwaarden` (`docs/juridisch/algemene-voorwaarden.md`, Nederlands, gaat voor) en `/terms`
+  (`docs/juridisch/algemene-voorwaarden.en.md`, Engels). Ze linken naar elkaar en zeggen allebei dat de Nederlandse
+  versie voorgaat; dezelfde sleutels, evenveel artikelen en leden (T5b, T38v). Footer: "Terms" naar `/terms` en
+  "Voorwaarden (NL)" naar `/voorwaarden`, na de twee privacylinks. Sitemap en robots noemen beide.
+- **Afzender**: de aanhef zoals de privacy: "Ctrl PPC, een initiatief van Tristan van Duin, gevestigd te Haarlem
+  (adres: Waddenstraat 711, Haarlem; e-mail: info@ctrlppc.com)" (`[AFZENDER]`, `[VESTIGINGSPLAATS]`,
+  `[VESTIGINGSADRES]`, `[E-MAILADRES]`; een natuurlijk persoon zonder KvK moet in het contract zelf te vinden zijn),
+  zonder KvK- of btw-regel. `[KVK-BTW-VERMELDING]` is leeg bij een
+  natuurlijk persoon (een ingevuld KvK- of btw-nummer is dan ongeldig) en ", ingeschreven bij de Kamer van
+  Koophandel onder nummer ..., btw-identificatienummer ..." bij een onderneming. "statutair" is weg.
+- **Tekst tegen de werkelijkheid** (groep G15 in de test): artikel 11 zegt dat het Platform kosteloos is tenzij
+  een vergoeding Schriftelijk is overeengekomen, en dat er geen online betaling is (geen betaalpakket, geen
+  betaalroute); artikel 4 lid 5 dat de automatische AI-analyses uit staan bij een zelf aangemaakt account
+  (aanmelden zet geen licentie of `sops_enabled`); artikel 3 lid 2 dat een account aanmaken met het aanvaarden van
+  de voorwaarden de overeenkomst sluit (`/login`, Account aanmaken). Verder: Microsoft Advertising bij de
+  Gekoppelde Platformen, een overeenkomst voor onbepaalde tijd tenzij anders vermeld, het beëindigen van kosteloos
+  gebruik met dezelfde aankondigingstermijn, overdracht bij inbreng in een rechtspersoon, en de taalregel.
+- **De ingevulde waarden** (`VOORWAARDEN` in `lib/juridisch/bedrijfsgegevens.ts`, goedgekeurd door de eigenaar op
+  10 december 2026): betalingstermijn 14 dagen; aankondiging tariefwijziging en beëindigen kosteloos gebruik 30
+  dagen; opzegtermijn één kalendermaand; aansprakelijkheid beperkt tot het HOOGSTE van wat in de twaalf (12)
+  maanden ervoor is betaald en € 1.000 (`minimumbedragEuro`, zodat de beperking bij kosteloos gebruik niet op nul
+  uitkomt), met een absoluut maximum van € 10.000 per kalenderjaar; overmacht 60 dagen; aankondiging gewijzigde
+  voorwaarden 30 dagen; bevoegde rechter: de rechtbank Noord-Holland (het arrondissement van Haarlem).
+- **Verwerkersvoorwaarden** (bijlage 1 / Annex 1, beide talen): artikel 10 lid 1 verwijst er nu naar in plaats van
+  naar "een tussen Partijen te sluiten verwerkersovereenkomst", ze worden met de voorwaarden aanvaard (het vinkje
+  op `/login` noemt ze), en volgen artikel 28 lid 3 AVG punt voor punt (onderwerp en duur, instructies,
+  geheimhouding, beveiliging, subverwerkers met algemene toestemming en melding vooraf, rechten van betrokkenen,
+  bijstand en datalekken, einde, audits, doorgifte, aansprakelijkheid). Een aparte verwerkersovereenkomst gaat voor.
+  Paragraaf 1 van het privacybeleid zegt hetzelfde (in beide talen; nog versie 1.1, die nergens live stond).
+- **Wat open blijft** (`OPEN_VRAGEN`): de jurist (beide documenten en bijlage 1, met het minimumbedrag), of eerder uitgenodigde bureaus de
+  verwerkersvoorwaarden alsnog moeten aanvaarden, en een inschrijving bij de KvK (dan rechtsvorm, `kvkNummer` en
+  `btwNummer` invullen; de aanhef volgt).
 
 ## De tekst tegen de code
 
@@ -107,7 +164,7 @@ advertentieplatform toevoegt, laat de test falen en past eerst paragraaf 2.3, 4,
 | Adviesgeschiedenis append-only, verwijdering pas bij einde overeenkomst (4, 7) | migraties 091 en 093 | G14 |
 | Database EU, back-ups bij GitHub in de VS, 35 dagen; GitHub verwerkt de gegevens (sleutel als repo-secret) (4, 6, 7) | `.github/workflows/backup.yml` | G9, G14 |
 | Platformbeheerders zien alle bureaus, ook een intern overzicht met klantnamen (4, 8) | `lib/auth/scope.ts` (ALL_CLIENTS alleen bij `isPlatform`), `app/api/platform/god-mode/route.ts` | G13 |
-| "Bestemd voor" (niet "alleen zichtbaar voor"): `app_settings.api_clients` is door elke ingelogde gebruiker leesbaar; accountlijst en MCC-keuze alleen met de eigen koppeling en `connection:manage` (4) | `lib/clients.ts` (`loadApiClients`), `lib/migrate-to-supabase.ts`, migratie 115; `app/api/google-ads/route.ts`, `google-accountlijst.ts`, `google-accountkeuze.ts` | G13 (zonder voorwaarde: elk bestand met `api_clients` en `app_settings`; elke schrijver staat in de open vraag) |
+| "Alleen toegankelijk voor" (sinds 10 december 2026, versie 1.2; daarvoor "bestemd voor"): niets in de app leest of schrijft `app_settings.api_clients` en `authenticated` leest `app_settings` niet meer (migratie 123, gedraaid 10 december 2026); accountlijst en MCC-keuze alleen met de eigen koppeling en `connection:manage` (4) | `lib/tenancy/klanten.ts`, migratie 123; `app/api/google-ads/route.ts`, `google-accountlijst.ts`, `google-accountkeuze.ts` | G13 (zonder voorwaarde: elk bestand met `api_clients` en `app_settings` zet de tekst terug op "bestemd voor" met open vraag; anders eist G13 123 als GEDRAAID en de sterkere zin) |
 | Website zonder cookies, trackers en iframes; lettertypen zelf gehost (2.5, 10) | geen trackerpakket; niets in `app/(marketing)`, `components/marketing` | G1 |
 | Platform: cookies sessie, OAuth-state (10 min), drie voorkeuren (1 jaar); browseropslag met voorkeuren en een kopie van accountlijst, klantinstellingen, taken (10) | `middleware.ts`, OAuth-start, `lib/use-weergave.ts`, `lib/period/period-context.tsx`, `client-dashboard.tsx`; `setItem` in een vaste lijst van 15 bestanden | G1 |
 | Limited Use-zin letterlijk, met link, in beide talen (4) | `LIMITED_USE_ZIN`, `USER_DATA_POLICY_URL` | T35 |
@@ -121,8 +178,8 @@ aanvaard. Die staan als open vraag hieronder.
 
 ## Open vragen voor de eigenaar
 
-Ook in `OPEN_VRAGEN` (`lib/juridisch/documenten.ts`). Geen ervan houdt publicatie op de site tegen; punten 2, 3,
-4, 5, 9 en 14 houden het **indienen bij Google** tegen en punt 8 de **merge** (het statusscript zet ze apart en hardop).
+Ook in `OPEN_VRAGEN` (`lib/juridisch/documenten.ts`). Geen ervan houdt publicatie op de site tegen; punten 2, 4, 5,
+9 en 14 houden het **indienen bij Google** tegen en punt 8 de **merge** (het statusscript zet ze apart en hardop).
 Een vraag met een tekstfragment geldt zolang de passage in de Nederlandse OF de Engelse tekst staat (`fragmentEn`).
 
 1. **Jurist**: versie 1.0 (NL en EN) is niet door een jurist gecontroleerd. Daarbij: past een afzender zonder
@@ -133,16 +190,10 @@ Een vraag met een tekstfragment geldt zolang de passage in de Nederlandse OF de 
    dus ook Google Ads), niet geanonimiseerd en zonder aanleiding. Dat valt buiten de vier gevallen waarin Limited
    Use lezen door mensen toestaat. Anonimiseren of Google Ads eruit (code); daarna de passage in beide talen
    terugbrengen tot de vier gevallen.
-3. **Gedeelde klantenlijst `app_settings.api_clients`** (HOUDT HET INDIENEN TEGEN): de accountlijst-route is
-   afgeschermd (blokkade 1, opgelost: `connection:manage` en alleen de koppeling van het eigen bureau), maar de rij
-   bevat nog 70 Google Ads-accounts (naam en id) uit het platform-MCC (74 met de demo's, laatst geschreven 19
-   augustus 2026) en elke ingelogde gebruiker van elk bureau leest hem (migratie 115, `loadApiClients`, met een
-   kopie in localStorage). Er schrijft ook nog code naar: de eenmalige migratie die de zijbalk bij elke start
-   aanroept (`lib/migrate-to-supabase.ts`, zolang de vlag `rm-dashboard-supabase-migrated` ontbreekt) en
-   `clearApiClients`; via `/api/data` lukt dat alleen een platformbeheerder. Herstel in deze volgorde: de
-   api_clients-stap uit de migratie halen; `loadApiClients` de lokale kopie laten wissen bij een lege of ontbrekende
-   rij; de navigatie uit `accounts` (open vraag 1 in `docs/google-accountkeuze.md`); pas dan de rij leegmaken.
-   Daarna mag "bestemd voor" sterker.
+3. **Gedeelde klantenlijst `app_settings.api_clients`**: OPGELOST op 10 december 2026 en uit `OPEN_VRAGEN` gehaald.
+   De app leest en schrijft de rij niet meer (klantenlijst per bureau, 8 december 2026), migratie 123 is gedraaid
+   (`authenticated` leest `app_settings` niet meer), en de rij bevat alleen nog de vier demo-klanten, die de
+   demoseeds bijhouden (besluit eigenaar: niet leegmaken). §4 zegt nu "alleen toegankelijk voor" (versie 1.2).
 4. **Eigen token van Ctrl PPC** (HOUDT HET INDIENEN TEGEN): het Platform valt niet terug op een platformtoken (G2),
    maar `credentialsUitOmgeving` leest nog `GOOGLE_ADS_REFRESH_TOKEN` en `GOOGLE_ADS_MANAGER_CUSTOMER_ID`,
    `scripts/backfill-google-ads.ts` leest daarmee met het MCC van het platform Google Ads-data voor de klanten uit
@@ -168,11 +219,14 @@ Een vraag met een tekstfragment geldt zolang de passage in de Nederlandse OF de 
 11. **Google-verificatie**: de Branding-URL moet exact een footerlink zijn (aanbevolen `https://www.ctrlppc.com/privacy/en`);
     de Limited Use-zin op de homepage of in de FAQ is een aparte, nog open stap. De checklist in
     `docs/google-verificatie-aanvraag.md` (r. 216-245 en 334-382) noemt nog `/privacy` als niet-bestaande
-    pagina en zegt (r. 222, toelichting r. 237) dat "only visible to users of that agency" klopt; dat klopt pas als punt 3 dicht is.
+    pagina en zegt (r. 222, toelichting r. 237) dat "only visible to users of that agency" klopt; punt 3 is dicht (de tekst zegt nu "only accessible to"), maar
+    God Mode (punt 2) en de platformbeheerders blijven de uitzondering die §4 noemt.
     Bijwerken: Branding-URL `/privacy/en`; pagina live, publiek, Limited Use-zin en footerlink afvinken; punten 2
     tot en met 5, 9 en 14 als voorwaarde voor het indienen opnemen.
 12. `vercel.json` zet geen `regions` (Dublin staat alleen in het dashboard); het adres is zonder postcode opgegeven.
-13. Voorwaarden: "statutair gevestigd" en het maximumbedrag (zoals in de eerste ronde).
+13. Voorwaarden: het maximumbedrag (zoals in de eerste ronde); "statutair gevestigd" is sinds 10 december 2026 weg.
+    De waarden zijn op 10 december 2026 door de eigenaar goedgekeurd. Open: de jurist (ook bijlage 1 en het
+    minimumbedrag van artikel 13 lid 1) (zie "De voorwaarden live, 10 december 2026").
 14. **Merchant-snapshots** (HOUDT HET INDIENEN TEGEN tot de telling): "Productgegevens uit Google Merchant Center lezen wij niet" (2.2, 4) klopt alleen zolang
     `merchant_product_snapshots` leeg is: `syncMerchantProductSnapshots` geeft opgeslagen snapshots door, ook zonder
     Merchant-scope (`stale_cache`), aan de nachtsync, de maandanalyse en de zoektermanalyse. Gelezen op 8 december
@@ -315,9 +369,12 @@ niet toegestaan; tsc, hygiene en de tests apart gedraaid).
 ## Alleen met een server, browser of Vercel te bewijzen (niet gedaan)
 
 1. `npx next build` (zonder draaiende server): `/privacy` en `/privacy/en` statisch (○).
-2. `O1_AUTH_ENFORCED=false npx next start -p 3190`: `/privacy` en `/privacy/en` 200; `/voorwaarden` 404 met noindex;
-   `/privacybeleid` 308; `/sitemap.xml` met `/privacy` en `/privacy/en`, zonder `/voorwaarden`; footer op `/`,
-   `/pricing`, `/vs` en `/login` met "Privacy" en "Privacy (NL)", zonder "Terms".
+2. `O1_AUTH_ENFORCED=false npx next start -p 3190` (vlag op true sinds 10 december 2026): `/privacy`, `/privacy/en`,
+   `/voorwaarden` en `/terms` 200; `/privacybeleid` 308; `/sitemap.xml` met alle vier; footer op `/`, `/pricing`,
+   `/vs` en `/login` met "Privacy", "Privacy (NL)", "Terms" en "Voorwaarden (NL)"; op `/login` "Account aanmaken".
+   Vóór het akkoord: `/voorwaarden` en `/terms` 404, geen "Terms" in de footer, geen "Account aanmaken".
+   Na de deploy BEIDE adressen controleren: `https://ctrlppc.com/terms` (zonder www, zo staat hij in Google Auth
+   Platform) moet 200 geven of met een 301/308 naar `https://www.ctrlppc.com/terms` doorsturen, en die 200.
 3. Met de toegangscontrole AAN en zonder sessie: `/privacy`, `/privacy/en`, `/sitemap.xml` nooit 307 naar `/login`.
 4. 390 px: `ALLEEN=privacy node scripts/rookproef.mjs` (de rookproef kent beide pagina's nu, met `article[lang=nl|en]`).
 5. In de browser: Limited Use-zin zichtbaar met werkende link; de taalwissellinks werken; `<link rel="alternate" hreflang>`
@@ -333,5 +390,5 @@ niet toegestaan; tsc, hygiene en de tests apart gedraaid).
 9. **Database** (alleen lezen, `scripts/supabase-sql.mjs`): `merchant_product_snapshots` heeft 0 rijen (8 december
    2026: 0). Zijn het er meer, dan klopt "lezen wij niet" niet meer en moeten §2.2 en §4 de opgeslagen gegevens noemen
    (of de rijen gewist worden); bij 0 open vraag 14 weghalen, eerder is het niet indienbaar.
-   `app_settings.api_clients` (8 december 2026: 74, waarvan 70 Google Ads): zodra hij leeg is en de stappen uit open
-   vraag 3 gedaan zijn, mag die vraag weg.
+   `app_settings.api_clients` (8 december 2026: 74, waarvan 70 Google Ads; 10 december 2026: alleen de vier
+   demo-klanten, open vraag 3 is weg).

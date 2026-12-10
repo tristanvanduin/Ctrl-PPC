@@ -200,7 +200,8 @@ export function isPublicPath(pathname: string): boolean {
   // Privacy en voorwaarden: Google's controleur (OAuth-inlogscherm, Branding) en elke bezoeker
   // hebben geen sessie. Ook als de pagina nog een 404 is (plaatshouders), nooit naar /login.
   // /privacy/en is de Engelse versie (exact pad: /privacy/en/x en /privacy/enx blijven dicht).
-  if (pathname === "/privacy" || pathname === "/privacy/en" || pathname === "/privacybeleid" || pathname === "/voorwaarden") return true;
+  // /terms is de Engelse versie van de voorwaarden (de "Terms of service link" in Google Auth Platform).
+  if (pathname === "/privacy" || pathname === "/privacy/en" || pathname === "/privacybeleid" || pathname === "/voorwaarden" || pathname === "/terms") return true;
   // De regex hierboven kent .txt (robots) maar niet .xml: /sitemap.xml ging in productie naar
   // /login. Exact pad; de extensieregex bewust NIET verruimd.
   if (pathname === "/sitemap.xml") return true;
@@ -229,6 +230,19 @@ export function isPublicPath(pathname: string): boolean {
 export function isCronPath(pathname: string): boolean {
   return pathname === "/api/sync/cron" || pathname.startsWith("/api/sync/cron/") ||
     pathname.startsWith("/api/cron/");
+}
+
+/**
+ * API-paden waarvoor een SESSIE genoeg is, zonder rol of recht. Precies één: het inrichten van een eigen
+ * bureau na zelf aanmelden. Een nieuwe gebruiker heeft dan nog geen rol (user_roles) en zou met de
+ * standaardregel (schrijven = settings:write) altijd een 403 krijgen. De route toetst zelf alles: een
+ * bevestigd e-mailadres, geen bestaande rol of bureau, en de daggrens (lib/tenancy/aanmelden.ts).
+ * Exacte paden, geen prefix; een uitbreiding van deze lijst is een bewuste keuze met een eigen toets.
+ */
+export const SESSIE_ZONDER_ROL_API: readonly string[] = ["/api/aanmelden/bureau"];
+
+export function alleenSessieNodig(pathname: string): boolean {
+  return SESSIE_ZONDER_ROL_API.includes(pathname);
 }
 
 // Het benodigde recht per API-verzoek. Volgorde is significant: de eerste match wint, dus

@@ -49,8 +49,9 @@ console.log("de opslag");
 check("één sleutel per klant", keuzeSleutel("gads-1") === `${KEUZE_VOORVOEGSEL}gads-1`);
 const rij = keuzeRij("gads-1", "lokaal", "2026-12-06T10:00:00Z");
 check("een geschreven rij leest terug", keuzeUitWaarde(rij.value)?.sjabloon === "lokaal" && keuzeUitWaarde(rij.value)?.gekozenOp === "2026-12-06T10:00:00Z");
-// app_settings is voor elke ingelogde gebruiker leesbaar, over bureaus heen (migratie 115), tot
-// migratie 123 (klaargezet, NIET GEDRAAID) dat leesrecht weghaalt. Tot dan: geen gebruikers-id erin.
+// app_settings was voor elke ingelogde gebruiker leesbaar, over bureaus heen (migratie 115); migratie 123
+// (GEDRAAID op 10 december 2026) haalde dat leesrecht weg. Toch geen gebruikers-id erin: de keuze hoort bij de
+// klant, niet bij wie hem maakte, en zo hangt de privacy niet aan één migratie.
 check("geen gebruikers-id in de opgeslagen waarde", Object.keys(rij.value).sort().join(",") === "gekozen_op,sjabloon", JSON.stringify(rij.value));
 check("een onbekend sjabloon telt als niets gekozen", keuzeUitWaarde({ sjabloon: "merkbekendheid" }) === null);
 check("rommel ook", keuzeUitWaarde(null) === null && keuzeUitWaarde("lokaal") === null);

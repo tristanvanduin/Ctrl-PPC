@@ -1,6 +1,6 @@
 // =====================================================================
 // De juridische documenten lezen en beslissen of ze publiceerbaar zijn. De ENIGE plek die
-// docs/juridisch/*.md leest (de pagina's /privacy, /privacy/en en /voorwaarden, de footer, de sitemap en
+// docs/juridisch/*.md leest (de pagina's /privacy, /privacy/en, /voorwaarden en /terms, de footer, de sitemap en
 // scripts/juridisch-status.ts vragen het hier). Uitleg, de tabel "bewering -> code" en besluiten:
 // docs/juridische-paginas.md.
 //
@@ -10,8 +10,11 @@
 // Limited Use-zin van Google staat er letterlijk in, met de link naar de User Data Policy op de naam van de
 // policy in die zin. De twee talen linken naar elkaar en zijn daarom gekoppeld: beide publiceerbaar of geen
 // van beide.
-// De voorwaarden daarnaast alleen als het privacybeleid publiceerbaar is (artikel 10 linkt ernaar), en
-// niet bij een natuurlijk persoon (de voorwaarden vragen een ingeschreven onderneming).
+// De voorwaarden (per taal) = de bron is leesbaar, geen plaatshouder, geen ongeldige waarde, geen onbekende
+// .md-link, niet zichtbaar onaf (dezelfde ONAF_PATRONEN), en het privacybeleid is publiceerbaar (artikel 10
+// linkt ernaar). /voorwaarden (Nederlands, gaat voor) en /terms (Engels) linken naar elkaar: beide of geen
+// van beide. Sinds 10 december 2026 (besluit eigenaar, "Zet de terms dan live met wat al wel kan") ook bij
+// een natuurlijk persoon: de aanhef noemt dan geen KvK- of btw-nummer.
 // Niet publiceerbaar = 404 op de pagina, geen footerlink, niet in de sitemap.
 //
 // Geen geheugen: de bron verandert niet binnen een deploy, en zonder memo werkt `next dev` na een
@@ -33,6 +36,7 @@ import {
 export const PRIVACY_BRON = "docs/juridisch/privacy-statement.md";
 export const PRIVACY_EN_BRON = "docs/juridisch/privacy-statement.en.md";
 export const VOORWAARDEN_BRON = "docs/juridisch/algemene-voorwaarden.md";
+export const VOORWAARDEN_EN_BRON = "docs/juridisch/algemene-voorwaarden.en.md";
 
 /** De User Data Policy van Google; de Limited Use-zin moet ernaar linken. */
 export const USER_DATA_POLICY_URL = "https://developers.google.com/terms/api-services-user-data-policy";
@@ -127,13 +131,19 @@ export function staatOpenPuntInEngelseTekst(v: OpenVraag, tekst: string): boolea
   return Boolean(v.fragmentEn) && tekst.includes(v.fragmentEn as string);
 }
 
-/** Wat in de ingevulde privacytekst een tekstwijziging vraagt: zichtbaar onaf, of de Limited Use-zin of zijn link weg. */
-export function privacyTekstwijzigingen(pad: string, tekst: string): string[] {
+/** Zichtbaar onaf (ONAF_PATRONEN) in een ingevulde tekst, als tekstwijzigingen. Privacy en voorwaarden. */
+export function onafTekstwijzigingen(pad: string, tekst: string): string[] {
   const uit: string[] = [];
   for (const re of ONAF_PATRONEN) {
     const m = re.exec(tekst);
     if (m) uit.push(`tekstwijziging nodig in ${pad}: "${m[0].replace(/\s+/g, " ")}" staat in de tekst (zichtbaar onaf)`);
   }
+  return uit;
+}
+
+/** Wat in de ingevulde privacytekst een tekstwijziging vraagt: zichtbaar onaf, of de Limited Use-zin of zijn link weg. */
+export function privacyTekstwijzigingen(pad: string, tekst: string): string[] {
+  const uit = onafTekstwijzigingen(pad, tekst);
   const plat = linksAlsTekst(tekst).replace(/\s+/g, " ");
   if (!plat.includes(LIMITED_USE_ZIN) || !tekst.replace(/\s+/g, " ").includes(LIMITED_USE_ZIN_MET_LINK)) {
     uit.push(`tekstwijziging nodig in ${pad}: de Limited Use-zin van Google ontbreekt letterlijk, of de link naar de User Data Policy staat niet op de naam van de policy in die zin`);
@@ -166,32 +176,41 @@ export function leesPrivacyStatementEn(opties: Opties = {}): JuridischDocument {
   return nl.publiceerbaar ? en : { ...en, publiceerbaar: false, reden: `Nederlandse versie (/privacy) niet publiceerbaar: ${nl.reden}` };
 }
 
-function beoordeelVoorwaarden(opties: Opties, privacyPubliceerbaar: boolean): JuridischDocument {
+function beoordeelVoorwaarden(taal: Taal, opties: Opties, privacyPubliceerbaar: boolean): JuridischDocument {
+  const pad = taal === "en" ? VOORWAARDEN_EN_BRON : VOORWAARDEN_BRON;
   let bron: string;
-  try { bron = (opties.lees ?? standaardLezer)(VOORWAARDEN_BRON); } catch (e) { return onleesbaar(e, "nl"); }
-  const b = opties.bedrijf ?? BEDRIJF;
+  try { bron = (opties.lees ?? standaardLezer)(pad); } catch (e) { return onleesbaar(e, taal); }
   const extra: string[] = [];
-  // Een eenmanszaak heeft geen statutaire zetel; de jurist haalt "statutair" in de bron weg.
-  if (b.rechtsvorm === "eenmanszaak" && bron.includes("statutair gevestigd")) {
-    extra.push("rechtsvorm eenmanszaak met \"statutair gevestigd\" in de bron; een eenmanszaak heeft geen statutaire zetel");
-  }
-  if (b.rechtsvorm === "natuurlijk persoon") {
-    extra.push("rechtsvorm natuurlijk persoon: de algemene voorwaarden vragen een ingeschreven onderneming (KvK-nummer en btw-nummer)");
-  }
   if (!privacyPubliceerbaar) extra.push("privacy statement niet publiceerbaar; artikel 10 linkt ernaar");
-  const inv = vulVoorwaardenIn(bron, b, opties.voorwaarden ?? VOORWAARDEN);
-  return beoordeel(inv, "nl", extra);
+  const inv = vulVoorwaardenIn(bron, opties.bedrijf ?? BEDRIJF, opties.voorwaarden ?? VOORWAARDEN, taal);
+  return beoordeel(inv, taal, extra, onafTekstwijzigingen(pad, inv.tekst));
 }
 
+/** Beide talen van de voorwaarden, gekoppeld: een taal is alleen publiceerbaar als de andere dat ook is. */
+function voorwaardenInTaal(taal: Taal, opties: Opties, privacyPubliceerbaar: boolean): JuridischDocument {
+  const eigen = beoordeelVoorwaarden(taal, opties, privacyPubliceerbaar);
+  if (!eigen.publiceerbaar) return eigen;
+  const ander = beoordeelVoorwaarden(taal === "en" ? "nl" : "en", opties, privacyPubliceerbaar);
+  if (ander.publiceerbaar) return eigen;
+  const wie = taal === "en" ? "Nederlandse versie (/voorwaarden)" : "Engelse versie (/terms)";
+  return { ...eigen, publiceerbaar: false, reden: `${wie} niet publiceerbaar: ${ander.reden}` };
+}
+
+/** /voorwaarden (Nederlands, gaat voor). Alleen samen met /terms, en alleen als het privacybeleid live mag. */
 export function leesAlgemeneVoorwaarden(opties: Opties = {}): JuridischDocument {
-  return beoordeelVoorwaarden(opties, leesPrivacyStatement(opties).publiceerbaar);
+  return voorwaardenInTaal("nl", opties, leesPrivacyStatement(opties).publiceerbaar);
+}
+
+/** /terms (Engelse vertaling). Alleen samen met /voorwaarden. */
+export function leesAlgemeneVoorwaardenEn(opties: Opties = {}): JuridischDocument {
+  return voorwaardenInTaal("en", opties, leesPrivacyStatement(opties).publiceerbaar);
 }
 
 /** Welke juridische pagina's live mogen: footer en sitemap vragen het hier. Gooit nooit. */
 export function juridischePublicatie(opties: Opties = {}): { privacy: boolean; voorwaarden: boolean } {
   try {
     const privacy = leesPrivacyStatement(opties).publiceerbaar;
-    return { privacy, voorwaarden: beoordeelVoorwaarden(opties, privacy).publiceerbaar };
+    return { privacy, voorwaarden: voorwaardenInTaal("nl", opties, privacy).publiceerbaar };
   } catch {
     return { privacy: false, voorwaarden: false };
   }
@@ -204,7 +223,10 @@ export function juridischeSitemapRegels(publicatie: { privacy: boolean; voorwaar
     regels.push({ url: `${basis}/privacy`, changeFrequency: "yearly", priority: 0.3 });
     regels.push({ url: `${basis}/privacy/en`, changeFrequency: "yearly", priority: 0.3 });
   }
-  if (publicatie.voorwaarden) regels.push({ url: `${basis}/voorwaarden`, changeFrequency: "yearly", priority: 0.3 });
+  if (publicatie.voorwaarden) {
+    regels.push({ url: `${basis}/voorwaarden`, changeFrequency: "yearly", priority: 0.3 });
+    regels.push({ url: `${basis}/terms`, changeFrequency: "yearly", priority: 0.3 });
+  }
   return regels;
 }
 
@@ -245,7 +267,7 @@ export interface OpenVraag {
 export const OPEN_VRAGEN: OpenVraag[] = [
   {
     bron: PRIVACY_BRON,
-    vraag: "Versie 1.0 van het privacybeleid (NL en EN, 8 december 2026) is niet door een jurist gecontroleerd. Laat beide nakijken, ook of een afzender zonder onderneming (natuurlijk persoon, geen KvK) past bij de facturatie, de fiscale bewaarplicht en de verwerkersovereenkomst die de tekst noemt; komt er een inschrijving, dan rechtsvorm eenmanszaak en een KvK-nummer in lib/juridisch/bedrijfsgegevens.ts. Verhoog bij een tekstwijziging PRIVACY.versie en PRIVACY.datum.",
+    vraag: "Versie 1.2 van het privacybeleid (NL en EN, 10 december 2026; 1.0 van 8 december 2026 met als wijzigingen zelf een account aanmaken in paragraaf 2.1, de verwerkersvoorwaarden van bijlage 1 bij de voorwaarden in paragraaf 1, en in paragraaf 4 \"alleen toegankelijk voor\" in plaats van \"bestemd voor\") is niet door een jurist gecontroleerd. Laat beide nakijken, ook of een afzender zonder onderneming (natuurlijk persoon, geen KvK) past bij de facturatie, de fiscale bewaarplicht en de verwerkersovereenkomst die de tekst noemt; komt er een inschrijving, dan rechtsvorm eenmanszaak en een KvK-nummer in lib/juridisch/bedrijfsgegevens.ts. Verhoog bij een tekstwijziging PRIVACY.versie en PRIVACY.datum.",
   },
   {
     bron: PRIVACY_BRON,
@@ -254,13 +276,7 @@ export const OPEN_VRAGEN: OpenVraag[] = [
     houdtTegen: "indienen",
     vraag: "Paragraaf 4, Wie ze inziet: de tekst zegt nu wat de code doet: de platformbeheerders hebben technisch toegang tot alle bureaus (lib/auth/scope.ts, ALL_CLIENTS) en zien in God Mode (app/api/platform/god-mode/route.ts) per klant de naam met kosten, conversies, conversiewaarde en ROAS van de vorige maand, over alle kanalen en dus met Google Ads, niet geanonimiseerd en zonder aanleiding. Dat valt buiten de vier gevallen waarin Limited Use lezen door mensen toestaat (toestemming, beveiliging, wet, geaggregeerd en geanonimiseerd). MOET GESLOTEN ZIJN VÓÓR HET INDIENEN BIJ GOOGLE: God Mode anonimiseren of Google Ads eruit halen (code), en daarna deze passage in beide talen terugbrengen tot de vier gevallen. De test (G13) eist dat de tekst het overzicht noemt zolang de route namen en cijfers per klant geeft.",
   },
-  {
-    bron: PRIVACY_BRON,
-    fragment: "bestemd voor de gebruikers van het bureau dat koppelde",
-    fragmentEn: "intended for the users of the agency that connected",
-    houdtTegen: "indienen",
-    vraag: "Paragraaf 4, Met wie wij ze delen: de accountlijst-route is afgeschermd (GET /api/google-ads?action=customers eist connection:manage en leest alleen met de koppeling van het eigen bureau, lib/tenancy/google-accountlijst.ts; G13). Sinds de klantenlijst per bureau (8 december 2026, docs/klantenlijst-per-bureau.md) leest en schrijft de app de gedeelde rij app_settings.api_clients niet meer: de zijbalk en de pagina Klanten lezen uit accounts via GET /api/klanten (lib/tenancy/klanten.ts), en de oude kopie in de browser wordt alleen nog opgeruimd. Wat nog geldt: de rij bestaat nog, met naam en id van 70 Google Ads-accounts uit het platform-MCC (de demoseeds en -teardowns in scripts/demo houden hem met de service-role bij), en zolang migratie 123 (scripts/migrations/123_app_settings_niet_voor_de_browser.sql) niet gedraaid is, kan elke ingelogde gebruiker van elk bureau hem buiten de app om lezen (RLS van migratie 115). Daarom blijft de tekst \"bestemd voor\" en niet \"alleen zichtbaar voor\". Vóór het indienen, in deze volgorde: (1) migratie 123 draaien, na de deploy van de klantenlijst per bureau en met akkoord van de eigenaar; (2) de rij api_clients leegmaken of verwijderen en de demoscripts er niet meer naar laten schrijven. Daarna mag de zin sterker, in beide talen.",
-  },
+
   {
     bron: PRIVACY_BRON,
     fragment: "valt niet terug op een eigen koppeling of token van Ctrl PPC",
@@ -310,13 +326,22 @@ export const OPEN_VRAGEN: OpenVraag[] = [
   },
   {
     bron: VOORWAARDEN_BRON,
-    fragment: "statutair gevestigd",
-    vraag: "Aanhef: \"statutair gevestigd\" past alleen bij een B.V.; bij een eenmanszaak of V.O.F. haalt de jurist \"statutair\" weg (bij eenmanszaak blokkeert de code publicatie).",
+    fragment: "met een absoluut maximum van €",
+    vraag: "Artikel 13 lid 1: het maximumbedrag is verplicht zolang deze bijzin er staat. Geen maximum: de jurist haalt de bijzin weg (zie de kop van lib/juridisch/bedrijfsgegevens.ts).",
   },
   {
     bron: VOORWAARDEN_BRON,
-    fragment: "met een absoluut maximum van €",
-    vraag: "Artikel 13 lid 1: het maximumbedrag is verplicht zolang deze bijzin er staat. Geen maximum: de jurist haalt de bijzin weg (zie de kop van lib/juridisch/bedrijfsgegevens.ts).",
+    vraag: "De voorwaarden (versie 1.0, NL op /voorwaarden en EN op /terms, 10 december 2026, als initiatief van een natuurlijk persoon zonder KvK en btw): de ingevulde waarden (lib/juridisch/bedrijfsgegevens.ts, VOORWAARDEN) zijn goedgekeurd door de eigenaar op 10 december 2026; niet door een jurist gecontroleerd. Komt er een inschrijving bij de KvK: rechtsvorm, kvkNummer en btwNummer in lib/juridisch/bedrijfsgegevens.ts; de aanhef volgt vanzelf (met \"ingeschreven bij de Kamer van Koophandel\"). Verhoog bij een tekstwijziging of een gewijzigde waarde VOORWAARDEN.versie en VOORWAARDEN.datum.",
+  },
+  {
+    bron: VOORWAARDEN_BRON,
+    fragment: "heeft betaald voor de Dienst gedurende de",
+    vraag: "Artikel 13 lid 1: de aansprakelijkheid is beperkt tot het hoogste van wat Opdrachtgever in de twaalf maanden ervoor betaalde en een vast minimumbedrag (€ 1.000, goedgekeurd door de eigenaar op 10 december 2026), zodat de beperking bij kosteloos gebruik (artikel 11 lid 1, en elk zelf aangemaakt account) niet op nul uitkomt. De jurist beoordeelt of deze beperking tegenover een mkb-opdrachtgever standhoudt (reflexwerking van de grijze lijst), en welk minimum redelijk is.",
+  },
+  {
+    bron: VOORWAARDEN_BRON,
+    fragment: "de verwerkersvoorwaarden in bijlage 1",
+    vraag: "Artikel 10 lid 1 en bijlage 1 (en paragraaf 1 van het privacybeleid): de verwerkersvoorwaarden worden met de voorwaarden aanvaard (het vinkje bij Account aanmaken noemt ze). Ze volgen artikel 28 lid 3 AVG punt voor punt, maar zijn niet door een jurist gecontroleerd. Na te gaan: de lijst van subverwerkers in het privacybeleid (algemene toestemming, lid 5), de belofte om een nieuwe subverwerker vooraf te melden (lid 5: dat moet in de praktijk ook gebeuren), en de audits (lid 9). Een bureau dat vóór de publicatie al werd uitgenodigd, heeft deze voorwaarden niet aanvaard; besluit of die bureaus ze alsnog krijgen.",
   },
 ];
 
@@ -390,7 +415,8 @@ export function statusTekst(opties: Opties = {}): string {
   };
   druk("Privacybeleid NL (/privacy)", leesPrivacyStatement(opties), true);
   druk("Privacy Policy EN (/privacy/en)", leesPrivacyStatementEn(opties), true);
-  druk("Algemene Voorwaarden (/voorwaarden, wacht ook op /privacy)", leesAlgemeneVoorwaarden(opties));
+  druk("Algemene Voorwaarden NL (/voorwaarden, wacht ook op /privacy)", leesAlgemeneVoorwaarden(opties));
+  druk("Terms and Conditions EN (/terms, wacht ook op /privacy)", leesAlgemeneVoorwaardenEn(opties));
   if (voorMerge.length > 0) {
     regels.push("", "VÓÓR DE MERGE CONTROLEREN (anders valt de code in productie dicht):");
     for (const v of voorMerge) regels.push(`  - ${v.bron}: ${v.vraag}`);

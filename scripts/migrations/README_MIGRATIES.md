@@ -101,7 +101,8 @@ registreert elke toegepaste migratie met checksum in schema_migrations.
   indexen ongewijzigd. Zonder 122 werkt de app zoals nu: elk kanaaltabblad toont zijn standaard, en
   opslaan op een kanaal geeft een 409 met de reden (app/api/indeling/kanaal). Draaien pas met akkoord
   van de eigenaar; terugdraaien staat in de kop.
-- 123 app_settings_niet_voor_de_browser: NIET GEDRAAID (klaargezet 8 december 2026; pas na de deploy van de klantenlijst
+- 123 app_settings_niet_voor_de_browser: GEDRAAID op 10 december 2026 (akkoord eigenaar; nagekeken: RLS aan, 0 policies,
+  authenticated geen SELECT; api_clients bevat alleen de vier demo-klanten en blijft staan; klaargezet 8 december 2026; pas na de deploy van de klantenlijst
   per bureau, met akkoord eigenaar). Haalt het leesrecht van authenticated op app_settings weg: na die bouw leest
   geen browsercode de tabel nog (alle lezers service-role, inventaris in de kop). Vóór de deploy draaien maakt
   de zijbalk van de oude code leeg.
@@ -171,6 +172,13 @@ registreert elke toegepaste migratie met checksum in schema_migrations.
   scripts/check-datagrond.mjs halen. Draaien pas met akkoord van de eigenaar. Na de review (10 december 2026): geen
   kolommen meer voor velden zonder lezer (review_status, last_conversion_date, first_page_cpc, effective_cpc_bid,
   size_range_for_search, closing_reason); asset_group_status erbij (een asset in een gepauzeerde assetgroep doet niet mee).
+
+- 138 voorwaarden_aanvaardingen: GEDRAAID op 10 december 2026 (akkoord eigenaar; nagekeken: RLS aan, geen rechten voor
+  anon en authenticated; klaargezet 10 december 2026, "Zelf een account aanmaken", review punt 8).
+  Eén tabel, alleen service_role, RLS aan zonder policy: per zelf aangemelde gebruiker de aanvaarde versie van de
+  voorwaarden en het tijdstip van de server. POST /api/aanmelden/bureau schrijft hem vóór het bureau; zonder 138 komt er
+  geen bureau (fail closed). Draaien met akkoord van de eigenaar, vóór "Allow new users to sign up" in Supabase aangaat.
+  (136 en 137 zijn in andere sporen klaargezet.)
 
 ## De volgorde bij de O1-deploy
 

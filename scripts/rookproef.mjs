@@ -191,6 +191,10 @@ function schermen() {
     // zijwaartse scroll op 390 px (de tabellen scrollen in hun eigen kader), en de taal van het artikel.
     ["privacy", `${BASIS}/privacy`, [], false, "article[lang=nl]"],
     ["privacy en", `${BASIS}/privacy/en`, [], false, "article[lang=en]"],
+    // De voorwaarden (NL en EN, live sinds 10 december 2026), en de inlogpagina met de aanmeldweg.
+    ["voorwaarden", `${BASIS}/voorwaarden`, [], false, "article[lang=nl]"],
+    ["terms", `${BASIS}/terms`, [], false, "article[lang=en]"],
+    ["login", `${BASIS}/login`, [], false, "[data-loginmodus]"],
   ];
   // De tabbladen, met de sectieknop en dan de subknop, zoals check-kaartoverloop ze ook opent.
   // Een kerncijfer hoort op de tabbladen die cijfers tonen; Bevindingen, Sprint, Bestanden en de

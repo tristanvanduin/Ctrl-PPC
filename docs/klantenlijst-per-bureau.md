@@ -17,8 +17,9 @@ eerste deel en de code.
   (organisatiebreed = alles van het bureau; beperkte rol of viewer = `user_clients`).
 - **De browser** bewaart de lijst alleen in het geheugen (`lib/clients.ts`, `useKlanten`), niet in
   localStorage; uitloggen vergeet hem (`vergeetKlanten`).
-- **Migratie 123** (`app_settings` niet meer leesbaar voor `authenticated`) is GESCHREVEN, NIET GEDRAAID:
-  pas na de deploy, met akkoord.
+- **Migratie 123** (`app_settings` niet meer leesbaar voor `authenticated`) is GEDRAAID op 10 december 2026
+  (na de deploy, met akkoord eigenaar). `api_clients` bevat alleen nog de vier demo-klanten en blijft staan: de
+  demoseeds houden hem bij, niets in de app leest hem.
 
 Tests: `lib/tenancy/__klantenlijst_test.ts` (de regel, twee bureaus, viewer, toets, fout, zichtbaarheid,
 blokken), `lib/__klantenlijst_winkel_test.ts` (de winkel, generaties, hydratatie),
@@ -166,7 +167,7 @@ stap 3.11 wordt alleen GESCHREVEN, met status NIET GEDRAAID.
    instellingen, rapportage) gaan via `useKlanten`/de winkel; `saveApiClients`, `getApiClients`,
    `clearApiClients`, `loadApiClients`, `loadVisibleClientIds` verdwijnen. "Verbinding testen" schrijft
    het blob niet meer. `app_settings.api_clients` wordt door niets in de app meer gelezen of geschreven.
-5. Migratie 123 (NIET GEDRAAID) haalt het leesrecht van `authenticated` op `app_settings` weg: daarmee is
+5. Migratie 123 (GEDRAAID op 10 december 2026) haalt het leesrecht van `authenticated` op `app_settings` weg: daarmee is
    het lek "elke login leest de platformlijst" ook buiten de app dicht. Draaien pas NA de deploy.
 
 ---

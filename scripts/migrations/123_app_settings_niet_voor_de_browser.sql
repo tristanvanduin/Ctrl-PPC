@@ -1,6 +1,9 @@
 -- 123: app_settings niet meer leesbaar voor de browser (authenticated).
 --
--- STATUS: NIET GEDRAAID. Klaargezet 8 december 2026, bij de klantenlijst per bureau
+-- STATUS: GEDRAAID op 10 december 2026 (met akkoord eigenaar; nagekeken: RLS aan, 0 policies, authenticated
+-- heeft geen SELECT meer; anon heeft nog een tabelgrant maar zonder policy levert dat geen rij). api_clients
+-- bevat alleen nog de vier demo-klanten en blijft staan (besluit eigenaar: de demoseeds houden hem bij, niets
+-- in de app leest hem). Klaargezet 8 december 2026, bij de klantenlijst per bureau
 -- (docs/klantenlijst-per-bureau.md). Draaien pas NA de deploy van die bouw, en met akkoord van de
 -- eigenaar. Vóór de deploy draaien maakt de zijbalk van de OUDE code leeg: die las app_settings.api_clients
 -- en visible_client_ids met de browsersessie (lib/clients.ts loadApiClients, lib/visible-clients.ts
