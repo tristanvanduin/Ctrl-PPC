@@ -120,9 +120,10 @@ console.log("De sync (lib/sync/orchestrator.ts)");
   const orch = readFileSync(join(import.meta.dirname, "..", "sync", "orchestrator.ts"), "utf8");
   // Met convActionIds als vijfde argument: de weekvraag draagt dezelfde conversieselectie als de
   // maandvraag (gedrag: lib/sync/__weeksync_conversieselectie_test.ts).
-  // Sinds de maandlaag (lib/sync/wekelijkse-laag.ts) is het begin van de maandvragen maandStart (kort op een gewone nacht).
-  check("de sync vraagt de weken vanaf maandagVanWeek(maandStart)",
-    /getAccountMetricsByWeek\(credentials,\s*customerId,\s*maandagVanWeek\(maandStart\),\s*endDate,\s*convActionIds\)/.test(orch));
+  // Sinds de maandlaag (lib/sync/wekelijkse-laag.ts) is het begin van de maandvragen maandStart (kort op een gewone nacht);
+  // de weekvraag hoort sinds de historie (planHistorie, 24 maanden) bij de historievragen en vraagt historieVan.
+  check("de sync vraagt de weken vanaf maandagVanWeek(historieVan)",
+    /getAccountMetricsByWeek\(credentials,\s*customerId,\s*maandagVanWeek\(historieVan\),\s*endDate,\s*convActionIds\)/.test(orch));
 }
 
 console.log(`\n${passed} geslaagd, ${failed} gefaald`);

@@ -109,7 +109,7 @@ export const OPERATIES_NACHTSYNC_INCREMENTEEL_GEMETEN = 41;
 export const OPERATIES_PER_PMAX_CAMPAGNE = 2;
 export const AANGENOMEN_PMAX_CAMPAGNES = 20;
 const metMarge = (n: number) => Math.ceil(Math.ceil(n / 10) * 10 * 1.2);
-/** Een EERSTE sync (13 maanden historie), conservatief. */
+/** Een EERSTE sync (13 maanden historie; de maandcijfers per account en campagne 24, zonder extra operaties), conservatief. */
 export const OPERATIES_PER_SYNC = metMarge(OPERATIES_EERSTE_SYNC_GEMETEN) + OPERATIES_PER_PMAX_CAMPAGNE * AANGENOMEN_PMAX_CAMPAGNES;
 /** Een gewone nachtsync van een bestaande klant, conservatief. */
 export const OPERATIES_PER_NACHTSYNC = metMarge(OPERATIES_NACHTSYNC_GEMETEN) + OPERATIES_PER_PMAX_CAMPAGNE * AANGENOMEN_PMAX_CAMPAGNES;
@@ -174,8 +174,8 @@ export const DAGSYNC_UTC = "08:15 UTC";
 export function syncBelofte(n: number, metKnop: boolean = n <= MAX_SYNC_ALLE): string {
   const ww = n === 1 ? "wordt" : "worden";
   const wanneer = n <= MAX_EEN_NACHT
-    ? `${ww} bij de volgende dagelijkse synchronisatie (${DAGSYNC_UTC}) voor het eerst gesynchroniseerd, met 13 maanden historie`
-    : `${ww} de komende dagen (vanaf ${DAGSYNC_UTC}) voor het eerst gesynchroniseerd, met 13 maanden historie; de dagelijkse synchronisatie heeft een vaste tijd en neemt ze dus niet allemaal in één keer mee`;
+    ? `${ww} bij de volgende dagelijkse synchronisatie (${DAGSYNC_UTC}) voor het eerst gesynchroniseerd, met 24 maanden maandcijfers per account en campagne`
+    : `${ww} de komende dagen (vanaf ${DAGSYNC_UTC}) voor het eerst gesynchroniseerd, met 24 maanden maandcijfers per account en campagne; de dagelijkse synchronisatie heeft een vaste tijd en neemt ze dus niet allemaal in één keer mee`;
   const nu = metKnop
     ? " Wil je niet wachten, start dan hieronder een synchronisatie."
     : n > MAX_SYNC_ALLE

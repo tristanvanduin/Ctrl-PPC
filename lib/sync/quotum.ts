@@ -154,6 +154,19 @@
 //       * Zonder migratie 135: 0 van deze verzoeken (de tabellen ontbreken, de sync vraagt niets), en de prijsvraag zoals
 //         hierboven (tot ~25 per nacht).
 //
+//   - DE HISTORIE: 24 maanden maandcijfers per account en campagne (besluit eigenaar 10 december 2026, vraag 14;
+//     lib/sync/wekelijkse-laag.ts, planHistorie). 0 OPERATIES EXTRA, per nacht en eenmalig. De drie vragen die het
+//     betreft (de accountmaanden, de accountweken en de campagnemaanden; met een conversieselectie elk twee) worden ELKE
+//     nacht al gesteld; de historie verandert alleen hun startdatum (24 maanden terug in plaats van 14 op de volle
+//     maandlaag, en eenmalig op een gewone nacht om in te halen). De rekenregel: één Search- of SearchStream-verzoek is
+//     één operatie, ongeacht het datumbereik of het aantal rijen ("irrespective of the number of batches",
+//     developers.google.com/google-ads/api/docs/best-practices/quotas; queryGoogleAds gebruikt searchStream). Dus ook
+//     als alle 26 Google-klanten in dezelfde nacht inhalen: dezelfde ~1.440-1.470 per nacht, geen spreiding nodig, en
+//     MAX_EERSTE_SYNCS_PER_NACHT en de quotasom (BESTAANDE_KLANTEN_BINNEN_QUOTA) blijven gelijk. Wel groter: het antwoord
+//     en het schrijfwerk (live, 10 december 2026, alleen SELECT: hoogstens 180 campagnemaanden per klant, straks ~2x),
+//     en de duur van die ene vraag; de tijdslimiet van de nachtroute is daarvoor ruim. Toets: lib/sync/__historie_test.ts
+//     (H2 telt de verzoeken van een inhaalnacht tegen die van een gewone nacht).
+//
 // NIET het dagquotum van het project, en dus geen reden om de nacht te stoppen (die klant faalt of is
 // partial zoals bij elke andere fout):
 //   - quotaError.RESOURCE_TEMPORARILY_EXHAUSTED en EXCESSIVE_SHORT_TERM_QUERY_RESOURCE_CONSUMPTION: "Too

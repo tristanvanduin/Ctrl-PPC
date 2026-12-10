@@ -62,7 +62,8 @@
 // doelgroeplijsten (user_list) en de productcatalogus (shopping_product): geen soort in change_status, dus alleen
 // wekelijks; de zoekwoordinventaris wel (AD_GROUP_CRITERION).
 //
-// DE MAANDLAAG (planMaandvenster). De 14 maanden prestaties per maand: elke nacht alleen de lopende en de vorige
+// DE MAANDLAAG (planMaandvenster). De 14 maanden prestaties per maand (de maandreeksen per account en campagne en de
+// weekreeks van het account 24 maanden: DE HISTORIE, planHistorie, verderop): elke nacht alleen de lopende en de vorige
 // maand, verlengd met het CONVERSIEVENSTER (conversieVensterDagen: het langste click_through_lookback_window_days van
 // de geselecteerde, anders de primaire acties in ads_conversion_actions, migratie 127; anders 30 dagen; hoogstens 90):
 // een conversie telt bij de maand van de klik en kan tot het eind van het conversievenster binnenkomen. NIET
@@ -212,6 +213,11 @@ export interface LaagInfo {
    * Dan telt de maandlaag als mislukt en vraagt de volgende run het volle venster.
    */
   mislukt?: string[];
+  /**
+   * Alleen de maandlaag: het begin van de laatste GESLAAGDE historievraag (HISTORIE_DATASETS, 24 maanden), ook bij een
+   * run die hem niet vroeg (dan de oude waarde). null: nooit; de volgende run haalt de historie in (planHistorie).
+   */
+  historieVan?: string | null;
 }
 
 export interface EenheidStand {
@@ -219,6 +225,8 @@ export interface EenheidStand {
   /** De laatste poging van deze eenheid mislukte (dan de volgende run opnieuw). */
   laatsteMislukt: boolean;
   selectie?: string | null;
+  /** Alleen de maandlaag: het vroegste begin van een geslaagde historievraag in de gelezen runs (planHistorie). */
+  historieVan?: string | null;
 }
 
 export type LaagStand = Map<string, EenheidStand>;
@@ -247,11 +255,15 @@ export function laagStandUitRuns(runs: ReadonlyArray<{ dataset_results?: unknown
       const bestaand = uit.get(naam);
       // De nieuwste run die de eenheid noemt, bepaalt laatsteMislukt en de selectie (die draagt elke run mee, ook
       // een kort venster: het is de selectie van de laatste volledige ophaal). volledigOp: de nieuwste over alle runs.
+      // De historie: het VROEGSTE begin over de gelezen runs (elke run draagt hem mee, dus de nieuwste volstaat meestal;
+      // een run die hem niet meedroeg, mag hem niet wissen).
+      const historieVan = typeof laag?.historieVan === "string" && /^\d{4}-\d{2}-\d{2}$/.test(laag.historieVan) ? laag.historieVan : null;
       if (!bestaand) {
         const deelMislukt = Array.isArray(laag?.mislukt) && laag.mislukt.length > 0;
-        uit.set(naam, { volledigOp, laatsteMislukt: !succes || deelMislukt, selectie: laag?.selectie ?? null });
-      } else if (volledigOp && (!bestaand.volledigOp || volledigOp > bestaand.volledigOp)) {
-        bestaand.volledigOp = volledigOp;
+        uit.set(naam, { volledigOp, laatsteMislukt: !succes || deelMislukt, selectie: laag?.selectie ?? null, ...(historieVan ? { historieVan } : {}) });
+      } else {
+        if (volledigOp && (!bestaand.volledigOp || volledigOp > bestaand.volledigOp)) bestaand.volledigOp = volledigOp;
+        if (historieVan && (!bestaand.historieVan || historieVan < bestaand.historieVan)) bestaand.historieVan = historieVan;
       }
     }
   }
@@ -498,6 +510,81 @@ export function planMaandvenster(inp: {
   const kandidaat = eersteVanMaand(terug < vorigeMaand ? terug : vorigeMaand);
   const start = kandidaat < inp.volledigStart ? inp.volledigStart : kandidaat;
   return { start, volledig: start === inp.volledigStart, reden: `lopende en vorige maand, conversievenster ${inp.vensterDagen} dagen` };
+}
+
+// ── De historie: 24 maanden maandcijfers per account en campagne ────────────────
+//
+// WAAROM (besluit eigenaar, 10 december 2026, vragenlijst vraag 14). Het geschatte jaardoel (lib/analysis/
+// standaard-jaardoel.ts, regel A) rust op een VOLLEDIG gemeten vorig kalenderjaar. De sync haalde 14 maanden terug
+// (getDateRange13Months), dus voor elke echte klant begon de reeks in oktober 2025 en was er tot januari 2027 geen vol
+// vorig jaar: "Geen jaardoel" op Alle kanalen, in de analyses (compute-targets), in Code Rood en op de kanaaltabbladen.
+// Ook jaar-op-jaar bij een tweejaarlijkse beurs vraagt meer dan 13 maanden. Dus: de maandreeksen per account en per
+// campagne (HISTORIE_DATASETS) gaan 24 volle maanden plus de lopende maand terug; de rest (zoektermen, zoekwoorden,
+// producten, assets, doelgroepen, land, apparaat, uur, de dagtabellen) blijft op het venster van de maandlaag.
+//
+// WELKE EN WAAROM. ads_account_monthly (het jaardoel, de prognose, compute-targets, blended via fact_core),
+// ads_campaign_monthly (jaar-op-jaar per campagne, beurzen) en ads_account_weekly (compute-targets bouwt de weken van
+// de historische jaren uit dezelfde reeks; zonder dezelfde diepte kregen de oude jaren een maand zonder weken). Alle drie
+// worden ge-upsert (geen replaceBatch), dus een korter venster op een gewone nacht wist de oude maanden niet.
+// NIET: ads_campaign_impression_share (lezers kijken hoogstens 13 maanden terug; het budget is alleen voor de lopende
+// maand), ads_conversion_action_monthly (eigen ophaal in lib/sync/conversieacties.ts, uitsplitsing, geen reeks voor
+// een doel), en alles met zoektermen, zoekwoorden, producten, assets, doelgroepen, land/regio, apparaat, netwerk en uur
+// (detail, groot, en geen lezer die verder dan 13 maanden kijkt; "opslag niet opblazen").
+//
+// WANNEER (planHistorie). Op elke nacht met het volle maandvenster (eerste sync, "alles"-sync, weekdag, selectie
+// gewijzigd, verouderd, mislukt) vragen deze drie 24 maanden in plaats van 14: dan blijft ook het oude deel bij een
+// andere conversieselectie kloppen. Op een gewone nacht het korte venster, BEHALVE als de stand (historieVan op de rij
+// van ads_account_monthly) nog geen geslaagde historievraag tot HISTORIE_MAANDEN terug kent: dan vraagt die nacht
+// alleen deze drie het volle 24-maandenvenster (eenmalig inhalen). Pas als alle drie slaagden, wordt historieVan
+// genoteerd (noteerLaag); faalt er een, dan de volgende nacht opnieuw. De stand en niet de oudste maand in de tabel:
+// een account dat korter dan 24 maanden bestaat, zou anders elke nacht opnieuw inhalen.
+//
+// QUOTUM: 0 operaties extra. Een Search- of SearchStream-verzoek is één operatie, ongeacht het datumbereik of het
+// aantal rijen ("irrespective of the number of batches", developers.google.com/google-ads/api/docs/best-practices/
+// quotas). Deze drie vragen worden ELKE nacht al gesteld; het inhalen verandert alleen hun startdatum. Ook eenmalig
+// per klant dus 0 verzoeken extra (met een conversieselectie zijn het er per vraag twee, ook dat ongewijzigd). Wel een
+// groter antwoord: live (10 december 2026, alleen SELECT) hoogstens 180 campagnemaanden per klant, straks ~2x.
+// Kop van lib/sync/quotum.ts.
+
+/** Zoveel VOLLE maanden terug (plus de lopende) vragen de HISTORIE_DATASETS. */
+export const HISTORIE_MAANDEN = 24;
+/** De datasets met de lange reeks. */
+export const HISTORIE_DATASETS: readonly string[] = ["ads_account_monthly", "ads_account_weekly", "ads_campaign_monthly"];
+/** De getters erachter (de toets legt ze naast de aanroepen in de orchestrator). */
+export const HISTORIE_GETTERS: readonly string[] = ["getAccountMetricsByMonth", "getAccountMetricsByWeek", "getCampaignMetricsByMonth"];
+
+/** De 1e van de maand HISTORIE_MAANDEN maanden vóór de maand van `eind` ("YYYY-MM-DD"). Puur. */
+export function historieStart(eind: string): string {
+  return maandTerug(eind, HISTORIE_MAANDEN);
+}
+
+export interface HistorieBesluit {
+  /** Het begin van het venster van de HISTORIE_DATASETS in deze run. */
+  start: string;
+  /** Deze run vraagt de volle historie (start op of vóór historieStart). */
+  historie: boolean;
+  /** Alleen inhalen (een gewone nacht die anders kort was). */
+  inhalen: boolean;
+  reden: string;
+}
+
+/**
+ * Het venster van de HISTORIE_DATASETS (zie de kop hierboven). Volle maandlaag: 24 maanden. Gewone nacht: het korte
+ * venster, tenzij de stand nog geen geslaagde historievraag tot `historieStart(eind)` kent; dan 24 maanden (inhalen).
+ * Puur.
+ */
+export function planHistorie(inp: { maand: MaandBesluit; eind: string; stand: EenheidStand | null }): HistorieBesluit {
+  const doel = historieStart(inp.eind);
+  if (inp.maand.volledig) {
+    const start = inp.maand.start < doel ? inp.maand.start : doel;
+    return { start, historie: true, inhalen: false, reden: `${inp.maand.reden}; ${HISTORIE_MAANDEN} maanden` };
+  }
+  const van = inp.stand?.historieVan ?? null;
+  if (van && van <= doel) return { start: inp.maand.start, historie: false, inhalen: false, reden: `historie compleet sinds ${van}` };
+  return {
+    start: doel, historie: true, inhalen: true,
+    reden: van ? `inhalen: historie vanaf ${van}, doel ${doel}` : `inhalen: nog geen ${HISTORIE_MAANDEN} maanden historie opgehaald`,
+  };
 }
 
 // ── Voor de lezers (datastand, feitenblad) ────────────────────────────────────

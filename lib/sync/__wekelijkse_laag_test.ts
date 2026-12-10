@@ -484,8 +484,9 @@ async function terugval(): Promise<void> {
 {
   // Punt 1: de lijst van maandvragen ligt naast de aanroepen met maandStart in de orchestrator.
   const orch = readFileSync("lib/sync/orchestrator.ts", "utf8");
-  const metMaandStart = [...new Set([...orch.matchAll(/\b(get[A-Za-z]+)\(credentials, customerId, (?:maandStart|maandagVanWeek\(maandStart\))/g)].map((m) => m[1]))].sort();
-  check("W9 MAANDVENSTER_GETTERS is precies de lijst getters die maandStart vragen", JSON.stringify(metMaandStart) === JSON.stringify([...MAANDVENSTER_GETTERS].sort()), `${metMaandStart} / ${MAANDVENSTER_GETTERS}`);
+  // De drie historievragen vragen `historieVan` (het venster van de maandlaag, of 24 maanden; planHistorie).
+  const metMaandStart = [...new Set([...orch.matchAll(/\b(get[A-Za-z]+)\(credentials, customerId, (?:maandStart|historieVan|maandagVanWeek\((?:maandStart|historieVan)\))/g)].map((m) => m[1]))].sort();
+  check("W9 MAANDVENSTER_GETTERS is precies de lijst getters die maandStart of historieVan vragen", JSON.stringify(metMaandStart) === JSON.stringify([...MAANDVENSTER_GETTERS].sort()), `${metMaandStart} / ${MAANDVENSTER_GETTERS}`);
   check("W9 elke maandgetter voedt een dataset", MAANDVENSTER_GETTERS.every((g) => Object.values(FETCH_SOURCE_BY_DATASET).some((b) => b.includes(g))));
   check("W9 de maanddatasets: o.a. zoekwoorden, zoektermen, landen; niet het uurschema of de metadata",
     ["ads_keyword_performance_monthly", "ads_search_terms_monthly", "ads_country_monthly", "ads_account_monthly"].every((d) => MAANDVENSTER_DATASETS.includes(d))

@@ -171,7 +171,8 @@ import { maandagVanWeek } from "../api/google-weekvensters";
 import {
   leesLaagStand, planVooraf, poortVanaf, planNaPoort, planMaandvenster, overslaanTekst, conversieVensterDagen, maandSelectie,
   gebeurtenissenUit, MAANDLAAG, WEKELIJKSE_EENHEID_NAMEN, STANDAARD_CONVERSIEVENSTER_DAGEN,
-  type LaagInfo, type LaagPlan, type WekelijkseEenheid, type PoortUitkomst, type ConversieactieVenster,
+  planHistorie, historieStart, HISTORIE_DATASETS, HISTORIE_MAANDEN,
+  type LaagInfo, type HistorieBesluit, type LaagPlan, type WekelijkseEenheid, type PoortUitkomst, type ConversieactieVenster,
 } from "./wekelijkse-laag";
 import { zoektermenBovenCampagne, beschrijfZoektermOverschrijding } from "./invarianten";
 import { budgetVoorMaand } from "./budget-stand";
@@ -254,7 +255,10 @@ export interface SyncOptions {
   triggeredBy?: string;
   /** Een sync_runs-rij die al vastgelegd is (de reservering van de eerste sync); anders een nieuwe. */
   runId?: string;
-  /** Override date range (default: 13 months). Gegeven: de maandvragen vragen precies dit venster (geen maandlaag). */
+  /**
+   * Override date range (default: 13 months, getDateRange13Months; de maandreeksen per account en campagne 24, planHistorie in
+   * lib/sync/wekelijkse-laag.ts). Gegeven: de maandvragen vragen precies dit venster (geen maandlaag, geen historie).
+   */
   startDate?: string;
   endDate?: string;
   /**
@@ -702,6 +706,7 @@ export function noteerLaag(
   selectie: string,
   nu: string,
   eind: string,
+  historie?: { besluit: HistorieBesluit; doel: string; vorige: string | null },
 ): void {
   for (const e of WEKELIJKSE_EENHEID_NAMEN) {
     const b = plan[e];
@@ -727,8 +732,22 @@ export function noteerLaag(
       selectie: vers ? selectie : maandStand?.selectie ?? null,
       venster: { van: maand.start, tot: eind, volledig: maand.volledig },
       ...(mislukt.length > 0 ? { mislukt } : {}),
+      ...(historie ? { historieVan: historieNa(resultaten, historie) } : {}),
     };
   }
+}
+
+/**
+ * De historie na deze run (lib/sync/wekelijkse-laag.ts, planHistorie): het begin van deze historievraag als hij tot het
+ * doel terugging en ELK van de HISTORIE_DATASETS slaagde; anders de vorige waarde (een mislukte inhaalvraag wordt dus
+ * de volgende nacht opnieuw gevraagd). Puur.
+ */
+export function historieNa(resultaten: readonly DatasetResult[], historie: { besluit: HistorieBesluit; doel: string; vorige: string | null }): string | null {
+  const allesGeslaagd = HISTORIE_DATASETS.every((naam) => resultaten.find((x) => x.name === naam)?.success === true);
+  if (historie.besluit.historie && historie.besluit.start <= historie.doel && allesGeslaagd) {
+    return historie.vorige && historie.vorige < historie.besluit.start ? historie.vorige : historie.besluit.start;
+  }
+  return historie.vorige;
 }
 
 // ── Main orchestrator ──────────────────────────────────────────────────────
@@ -804,6 +823,14 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
     });
   // Het venster van de maandvragen (zie de kop van wekelijkse-laag.ts): kort op een gewone nacht, anders startDate.
   const maandStart = maandPlan.start;
+  // De historie (24 maanden, kop van wekelijkse-laag.ts bij planHistorie): alleen de maandreeksen per account en
+  // campagne en de weekreeks van het account. Op de volle maandlaag altijd, op een gewone nacht alleen om in te halen.
+  // 0 operaties extra: dezelfde drie vragen, een eerder begin.
+  const historiePlan: HistorieBesluit = vasteVenster
+    ? { start: maandStart, historie: false, inhalen: false, reden: "venster opgegeven" }
+    : planHistorie({ maand: maandPlan, eind: endDate, stand: maandStand });
+  const historieVan = historiePlan.start;
+  if (historiePlan.inhalen) logger.info(`[sync] ${clientId}: ${historiePlan.reden} (account- en campagnemaanden en -weken vanaf ${historieVan}, 0 operaties extra)`);
 
   // Create sync run record. Een run die niet geregistreerd kan worden is een mislukte stap:
   // zonder rij in sync_runs is de sync later niet van "nooit gedraaid" te onderscheiden.
@@ -917,14 +944,16 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
     ] = await Promise.all([
       // De maandvragen vragen `maandStart` (de maandlaag); de vragen die een TOTAAL over het venster bewaren
       // (uurschema, PMax-assets en -plaatsingen, videoplaatsingen) houden startDate, anders verandert hun betekenis.
-      getAccountMetricsByMonth(credentials, customerId, maandStart, endDate, convActionIds),
+      // De drie historievragen (HISTORIE_GETTERS) vragen `historieVan`: 24 maanden op de volle maandlaag en bij het
+      // inhalen, anders het korte venster (planHistorie).
+      getAccountMetricsByMonth(credentials, customerId, historieVan, endDate, convActionIds),
       // Vanaf de maandag van de week waarin het venster begint: die week kwam afgekapt terug en
       // overschreef de hele week die een eerdere run had geschreven (zie maandagVanWeek).
       // Met dezelfde conversieselectie als de maandvraag hierboven: zonder die telde
       // ads_account_weekly alle conversieacties terwijl ads_account_monthly uit dezelfde run alleen
       // de aangevinkte telde, en lazen de weekroutes en de forecast meer conversies dan de maand.
-      getAccountMetricsByWeek(credentials, customerId, maandagVanWeek(maandStart), endDate, convActionIds),
-      getCampaignMetricsByMonth(credentials, customerId, maandStart, endDate, convActionIds),
+      getAccountMetricsByWeek(credentials, customerId, maandagVanWeek(historieVan), endDate, convActionIds),
+      getCampaignMetricsByMonth(credentials, customerId, historieVan, endDate, convActionIds),
       getCampaignImpressionShareByMonth(credentials, customerId, maandStart, endDate),
       getAdGroupPerformanceByMonth(credentials, customerId, maandStart, endDate),
       getWastefulSearchTermsByMonth(credentials, customerId, maandStart, endDate),
@@ -1021,7 +1050,7 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
   const voorafFout: Record<string, string> = {};
   if (monthlyRaw.length === 0) {
     const leeg = await leegTerwijlDataBestond(supabase, {
-      tabel: schrijftabel("ads_account_monthly"), clientId, kolom: "month", vanaf: maandStart, tot: endDate, bron: "Google Ads (accountmaanden)",
+      tabel: schrijftabel("ads_account_monthly"), clientId, kolom: "month", vanaf: historieVan, tot: endDate, bron: "Google Ads (accountmaanden)",
       // Geen account-kolom op ads_account_monthly: telt de klant (docs/kettingtest.md, O12).
       account: null,
     });
@@ -1665,7 +1694,7 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
   // Per eenheid: opgehaald en geslaagd = volledig op `now`; overgeslagen of mislukt = de oude datum blijft. Een
   // overgeslagen eenheid krijgt een eigen rij (geslaagd, 0 rijen, `overgeslagen`): de volgende run en de lezers
   // zien dan in de nieuwste run de datum, zonder ver terug te zoeken.
-  noteerLaag(datasetResults, plan, maandPlan, maandStand, selectie, now, endDate);
+  noteerLaag(datasetResults, plan, maandPlan, maandStand, selectie, now, endDate, { besluit: historiePlan, doel: historieStart(endDate), vorige: maandStand?.historieVan ?? null });
 
   // ── Update dimension availability ──
 
@@ -1686,7 +1715,10 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
     // Alleen bij het volle venster: een kort venster ziet niet welke afgesloten maanden er staan, en zou anders
     // "13 maanden vanaf startDate" schrijven terwijl een eerdere ophaal er misschien minder schreef (review stap
     // "Weeklaag", punt 1). De upsert laat weggelaten kolommen staan.
-    ...(maandPlan.volledig ? { earliest_month: startDate, months_available: d.rows > 0 ? 13 : 0 } : {}),
+    // De HISTORIE_DATASETS met een historievraag in deze run: vanaf het begin daarvan, 24 maanden.
+    ...(historiePlan.historie && HISTORIE_DATASETS.includes(d.name)
+      ? { earliest_month: historieVan, months_available: d.rows > 0 ? HISTORIE_MAANDEN : 0 }
+      : maandPlan.volledig ? { earliest_month: startDate, months_available: d.rows > 0 ? 13 : 0 } : {}),
     is_partial: false,
     data_source: d.name === "google_ads_checkout_funnel" ? "calculated" : "google_ads",
     notes: d.error ?? null,
