@@ -70,7 +70,7 @@ check("N2 Ltd en GmbH", naamWoorden("Acme Ltd").join(" ") === "acme" && naamWoor
 check("N3 domein in de naam wordt het label", naamWoorden("acmeshop.nl").join(" ") === "acmeshop");
 check("N4 gelijke sleutel is 1", naamGelijkenis("Acme Shop B.V.", "acme-shop - Ads account") === 1);
 check("N5 aaneengeschreven tegen los is 1", naamGelijkenis("Acme Shop", "acmeshop.nl") === 1);
-check("N6 een woord erbij is sterk (>= 0,8)", naamGelijkenis("Acme Shop", "Acme Shop Outlet") >= 0.8);
+check("N6 een woord erbij is sterk (>= 0,8), maar niet gelijk (1)", naamGelijkenis("Acme Shop", "Acme Shop Outlet") >= 0.8 && naamGelijkenis("Acme Shop", "Acme Shop Outlet") < 1);
 check("N7 een gedeeld woord van twee is half", naamGelijkenis("Acme Fietsen", "Acme Tuin") === 0.5);
 check("N8 geen gedeelde woorden is 0", naamGelijkenis("Bakker", "Backer") === 0);
 check("N9 alleen ruis is geen signaal (0)", naamGelijkenis("Ads account NL", "Acme") === 0);
@@ -86,6 +86,10 @@ check("N17 landen: code in hoofdletters, landnaam in elke vorm", [...naamLanden(
   && [...naamLanden("Acme - Belgie")].join() === "be" && [...naamLanden("acme belgium")].join() === "be");
 check("N18 'de' of 'De' is geen Duitsland, 'EU' en 'Benelux' zijn geen land", naamLanden("Bakkerij De Vries").size === 0 && naamLanden("bakkerij de vries").size === 0
   && naamLanden("Acme EU").size === 0 && naamLanden("Acme Benelux").size === 0);
+// Tweede controle 10 december 2026, punt 6: in een naam helemaal in hoofdletters telt een code alleen als laatste woord.
+check("N18b 'BAKKERIJ DE VRIES' is geen Duitsland; 'ACME NL' en 'ACME NL - ADS ACCOUNT' wel Nederland",
+  naamLanden("BAKKERIJ DE VRIES").size === 0 && [...naamLanden("ACME NL")].join() === "nl" && [...naamLanden("{active} - ACME SHOP B.V. NL - ADS ACCOUNT")].join() === "nl"
+  && [...naamLanden("ACME-BE")].join() === "be" && [...naamLanden("Bakkerij Jansen DE")].join() === "de", [...naamLanden("BAKKERIJ DE VRIES")].join());
 check("N19 land van een domein: landdomein wel, .com en .eu niet", domeinLand("acme.nl") === "nl" && domeinLand("acme.co.uk") === "gb" && domeinLand("acme.com") === null && domeinLand("acme.eu") === null);
 
 // ── Scores ──────────────────────────────────────────────────────────────────
@@ -316,6 +320,59 @@ const leeg = (): Pick<ToewijzingInvoer, "klantBezet" | "accountBezet" | "afgewez
   const uit = toewijzen({ ...leeg(), klanten: [klant("k1", "Jansen Holding", ["fietsplezier.nl"], { merknamen: ["fietsplezier"] })],
     accounts: [acc("act_1", "Account 7", ["fietsplezier.nl"], { merknamen: ["Fietsplezier"] })] });
   check("TV-9 merk tegen de merkzoekwoorden: automatisch", uit.length === 1 && uit[0].besluit === "automatisch", JSON.stringify(uit));
+}
+
+// ── De tegenvoorbeelden van de tweede controle (10 december 2026) ──────────
+// Elk ging AUTOMATISCH via de echte toewijzen (valuta EUR aan beide kanten). Nu: hooguit een voorstel, met de reden.
+{
+  // F3: moederbedrijf via de PAGINA. Het account heeft geen bruikbare naam; de pagina is die van de andere klant.
+  for (const naam of [null, "Ad account 123"]) {
+    const uit = toewijzen({ ...leeg(),
+      klanten: [klant("k1", "Bakkerij Jansen", ["jansen.nl"]), klant("k2", "Bakkerij Jansen Catering", [])],
+      accounts: [acc("act_1", naam, ["jansen.nl"], { merknamen: ["Bakkerij Jansen Catering"] })],
+    });
+    const t = uit.find((x) => x.accountId === "act_1");
+    check(`F3 pagina van een andere klant (naam ${naam}): niet automatisch`, !!t && t.besluit === "voorstel", JSON.stringify(uit));
+    check(`F3 met de redenen: regel 5 op de pagina, geen tweede signaal, merknaam niet gelijk (naam ${naam})`,
+      !!t && t.nietAutomatisch.some((n) => n.includes("andere klant") && n.includes("pagina")) && t.nietAutomatisch.some((n) => n.startsWith("Geen tweede signaal"))
+      && t.nietAutomatisch.some((n) => n.includes("Merknaam (pagina)") && n.includes("catering")), JSON.stringify(t?.nietAutomatisch));
+  }
+}
+{
+  // O1: outlet die geen klant is. Klant Acme Shop (acmeshop.nl), account "Acme Shop Outlet" op hetzelfde domein.
+  const uit = toewijzen({ ...leeg(), klanten: [klant("k1", "Acme Shop", ["acmeshop.nl"])], accounts: [acc("act_1", "Acme Shop Outlet", ["acmeshop.nl"])] });
+  check("O1 outlet (geen klant): voorstel, met de woorden die de klant niet heeft", uit.length === 1 && uit[0].besluit === "voorstel"
+    && uit[0].nietAutomatisch.some((n) => n.includes("woorden die de klant niet heeft (outlet)")) && uit[0].nietAutomatisch.some((n) => n.startsWith("Geen tweede signaal")), JSON.stringify(uit));
+}
+{
+  // F4: HQ-klant, account van een franchisenemer op het gedeelde domein.
+  const uit = toewijzen({ ...leeg(), klanten: [klant("k1", "Snackbar Keten", ["snackketen.nl"])], accounts: [acc("act_1", "Snackbar Keten Zwolle", ["snackketen.nl"], { merknamen: ["Snackbar Keten"] })] });
+  check("F4 franchisenemer-account bij de HQ-klant: voorstel, ook met een pagina die gelijk is aan de klant", uit.length === 1 && uit[0].besluit === "voorstel"
+    && uit[0].nietAutomatisch.some((n) => n.includes("(zwolle)")), JSON.stringify(uit));
+}
+{
+  // F1: franchisenemer-klant, HQ-account. Ook als het merkzoekwoord van de klant de naam van het hoofdkantoor is.
+  for (const merknamen of [[], ["franchise"]]) {
+    const uit = toewijzen({ ...leeg(), klanten: [klant("k1", "Franchise Utrecht", ["franchise.nl"], { merknamen })], accounts: [acc("act_1", "Franchise", ["franchise.nl"], { merknamen: ["Franchise"] })] });
+    check(`F1 HQ-account bij de franchisenemer (merkzoekwoorden ${JSON.stringify(merknamen)}): voorstel`, uit.length === 1 && uit[0].besluit === "voorstel"
+      && uit[0].nietAutomatisch.some((n) => n.includes("mist woorden van de klant (utrecht)")), JSON.stringify(uit));
+  }
+}
+{
+  // Wat WEL automatisch blijft: gelijke naam na de opschoning, of geen naam en een pagina gelijk aan de klant (L1).
+  const a = toewijzen({ ...leeg(), klanten: [klant("k1", "Bakkerij Jansen", ["jansen.nl"])], accounts: [acc("act_1", "{active} - Bakkerij Jansen B.V. - Ads account", ["jansen.nl"])] });
+  const b = toewijzen({ ...leeg(), klanten: [klant("k1", "Bakkerij Jansen", ["jansen.nl"])], accounts: [acc("act_1", null, ["jansen.nl"], { merknamen: ["Bakkerij Jansen"] })] });
+  check("TC-ok gelijke naam of gelijke pagina blijft automatisch", a[0]?.besluit === "automatisch" && b[0]?.besluit === "automatisch", JSON.stringify([a, b]));
+  // Een paginanaam die alleen in een merkzoekwoord PAST ("acme shop openingstijden") weegt mee, maar is geen tweede
+  // signaal en geen afwijking (merkzoekwoorden zijn vaak langer dan het merk).
+  const p = scoorPaar(klant("k1", "Jansen Holding", ["fietsplezier.nl"], { merknamen: ["fietsplezier amsterdam"] }), acc("act_1", null, ["fietsplezier.nl"], { merknamen: ["Fietsplezier"] }));
+  check("TC-merk alleen een deel van een merkzoekwoord: gewicht, geen tweede signaal, geen afwijking", !p.tweedeSignaal && p.naamAfwijking.length === 0 && p.bewijs.some((b) => b.signaal === "merk"), JSON.stringify(p));
+}
+{
+  // C1: accountnaam in hoofdletters. "DE" midden in de naam is geen land; het paar gaat automatisch zonder "Ander land".
+  const uit = toewijzen({ ...leeg(), klanten: [klant("k1", "Bakkerij de Vries", ["devries.nl"])], accounts: [acc("act_1", "BAKKERIJ DE VRIES", ["devries.nl"])] });
+  check("C1 'BAKKERIJ DE VRIES' tegen devries.nl: geen ander land, automatisch", uit.length === 1 && uit[0].besluit === "automatisch"
+    && !uit[0].bewijs.some((b) => b.signaal === "land"), JSON.stringify(uit));
 }
 
 console.log(`\nmatcher: ${passed} geslaagd, ${failed} mislukt`);

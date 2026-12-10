@@ -38,9 +38,9 @@ Soort en rangorde van de signalen: **eigenaar 10 december 2026**. De getallen: *
 | beginwaarde | | -3,0 |
 | domein van de eindadressen gelijk (geregistreerd domein, eTLD+1) | zeer sterk | +4,0 |
 | beide kanten hebben domeinen, geen enkel gedeeld | (afgeleid) | -2,0 |
-| accountnaam, opgeschoond, gelijkenis >= 0,8 | sterk | +2,5 |
+| accountnaam, opgeschoond, gelijkenis >= 0,8 (alleen GELIJK, 1, is een tweede signaal) | sterk | +2,5 |
 | accountnaam, gelijkenis >= 0,5 | (afgeleid) | +1,0 |
-| merknaam (Meta-pagina; LinkedIn/Microsoft nog niet gelezen) tegen de naam of de merkzoekwoorden van de klant | sterk | +2,5 |
+| merknaam (Meta-pagina; LinkedIn/Microsoft nog niet gelezen) tegen de naam of de merkzoekwoorden van de klant (alleen een GELIJKE sleutel is een tweede signaal) | sterk | +2,5 |
 | merknaam tegen het label van een domein van de klant, alleen zonder gedeeld domein; nooit tweede signaal | (afgeleid) | +1,0 |
 | domein van pixel/tag/merchant (nog niet gelezen) | sterk | +2,5 |
 | telefoonnummer (nog niet gelezen) | middel | +1,5 |
@@ -57,11 +57,19 @@ met `KANAAL_AUTOMATISCH=aan`:
 
 1. het domein is exact gelijk, en het is aan BEIDE kanten het **hoofddomein** (minstens de helft van de eindadressen,
    `domeinProfiel`): een partnerdomein waar een klant ook naar linkt, telt niet;
-2. een tweede signaal: naam >= 0,8, of een merknaam van het account die past bij de **naam of de merkzoekwoorden** van
-   de klant (niet bij het domeinlabel: dat is hetzelfde bewijs als het domein);
+2. een tweede signaal dat **precies** klopt: de accountnaam is na de opschoning gelijk aan de klantnaam (zelfde sleutel),
+   of een merknaam van het account is gelijk aan de **naam of een merkzoekwoord** van de klant (niet het domeinlabel:
+   dat is hetzelfde bewijs als het domein). Een naam die er alleen in past, met woorden meer of minder ("Acme Shop
+   Outlet" bij Acme Shop, "Snackbar Keten Zwolle" bij Snackbar Keten, "Franchise" bij Franchise Utrecht), weegt mee in
+   de kans maar houdt automatisch tegen, met de reden "heeft woorden die de klant niet heeft" of "mist woorden van de
+   klant": vaak een andere vestiging, een outlet of het hoofdkantoor op hetzelfde domein (tweede controle). Dat geldt
+   voor de accountnaam en de paginanaam tegen de klantNAAM; tegen de merkzoekwoorden niet (die zijn vaak langer dan het
+   merk, "acme shop openingstijden");
 3. de tweede kandidaat ligt minstens **AUTO_MARGE = 0,25** lager, aan beide kanten;
 4. geen tweede account en geen tweede klant op hetzelfde domein (landen);
-5. geen ANDERE klant van het bureau met een naam die sterk (>= 0,8) op het account lijkt (moederbedrijf en outlet);
+5. geen ANDERE klant van het bureau met een naam (of merkzoekwoord) die sterk (>= 0,8, of in hele woorden) op het
+   account lijkt, op de accountnaam **of een paginanaam** (moederbedrijf en outlet; een account zonder naam met de pagina
+   van een andere klant);
 6. geen ANDER account met een naam die sterk op de klant lijkt (een tweeling zonder gelezen signalen, of van een ander
    land);
 7. geen land-twijfel: noemt het account een land en is het land van de klant niet bekend (naam of landdomein), dan geen
@@ -84,9 +92,25 @@ alle vier gingen onder de vorige regels automatisch:
 | (c) klant Acme (acme.com), account "Acme Belgie" op acme.com | automatisch (0,978) | voorstel (0,978): het account noemt een land, van de klant is het niet bekend |
 | (d) klant Acme NL; "Acme BE" met signalen, "Acme NL" zonder | automatisch naar BE (0,978) | voorstel (0,858): ander land, een ander account lijkt sterk op de klant |
 
+De tweede controle (10 december 2026) vond er nog vijf; ook die staan als eigen geval in de matchertest (F3, O1, F4,
+F1, C1). Alle met valuta EUR aan beide kanten:
+
+| Geval | Vorige uitkomst | Nu |
+|---|---|---|
+| F3 klant Bakkerij Jansen (jansen.nl) en klant Bakkerij Jansen Catering zonder Google; account zonder naam (of "Ad account 123") op jansen.nl, pagina "Bakkerij Jansen Catering" | automatisch naar Bakkerij Jansen (0,984) | voorstel (0,978): geen tweede signaal, de pagina heeft een woord meer (catering), een andere klant lijkt op de pagina |
+| O1 klant Acme Shop (acmeshop.nl); account "Acme Shop Outlet" op acmeshop.nl, de outlet is geen klant | automatisch (0,984) | voorstel (0,978): woorden die de klant niet heeft (outlet) |
+| F4 HQ-klant Snackbar Keten (snackketen.nl); account "Snackbar Keten Zwolle" op het gedeelde domein | automatisch (0,999) | voorstel (0,978): woorden die de klant niet heeft (zwolle) |
+| F1 klant Franchise Utrecht; HQ-account "Franchise" op franchise.nl (ook als "franchise" een merkzoekwoord van de klant is) | automatisch (0,999) | voorstel (0,978): mist woorden van de klant (utrecht) |
+| C1 klant Bakkerij de Vries (devries.nl); account "BAKKERIJ DE VRIES" | voorstel (0,891), "Ander land: DE" | automatisch (0,978): in een naam helemaal in hoofdletters telt een landcode alleen als laatste woord van een deel ("ACME NL", "ACME - NL - ADS") |
+
+Bij F3 gaat het voorstel naar Bakkerij Jansen (de hoogste kans, door het domein), niet naar de cateringklant: de mens
+kiest. Een "exacter merk wint"-regel is bewust niet gebouwd; regel 5 en de afwijkende naam houden het al tegen.
+
 **Signalen per ronde** (`SignaalVoorrang` in `catalogus.ts`): hoogstens 80 accounts per platform krijgen hun signalen.
 Bij "Accounts opnieuw zoeken" slaan we accounts over die al vastliggen (grootboek of koppeltabel) en gaan accounts
-zonder signalen voor, dan die met de oudste (`signalen_at`). De wekelijkse domeincontrole doet het omgekeerd: eerst de
+zonder signalen voor, dan die met de oudste lezing of POGING (`signalen_at`, `signalen_poging_at`). Een account waarvan
+het lezen faalt (geen rechten op de creaties) krijgt de poging vastgelegd (`signalen_mislukt`, de oude signalen blijven)
+en schuift zo achteraan; anders stond het elke ronde vooraan en kwamen de andere nooit aan de beurt (tweede controle). De wekelijkse domeincontrole doet het omgekeerd: eerst de
 gekoppelde accounts (die worden gecontroleerd), oudste eerst.
 
 Toewijzen is gulzig van hoog naar laag met een vaste volgorde: uitlegbaar per vakje. Waar een optimale toewijzing anders
@@ -102,7 +126,9 @@ de echte matcher). Elke schrijfactie: 503, zonder platformaanroep. De domeincont
 
 Met migratie 137 weigert `/api/kanaal-koppeling` (Instellingen van de klant) met 409 een koppeling die in het
 grootboek staat te ontkoppelen of te wijzigen, en een account uit het grootboek bij een andere klant te zetten
-(`oudeWegGeblokkeerd`); dat gaat via het scherm Koppelingen. Een account dat al bij een andere klant hangt (de unieke
+(`oudeWegGeblokkeerd`); dat gaat via het scherm Koppelingen. De melding verwijst naar "een beheerder van het bureau
+(iemand die alle klanten ziet)", niet naar het scherm zelf: dat scherm is alleen voor wie het hele bureau ziet
+(`toegangKoppelscherm`), en wie connection:manage heeft voor een deel van de klanten kan er niet in. Een account dat al bij een andere klant hangt (de unieke
 index, 23505) is een rustige 409 ("Dit account is al aan een andere klant gekoppeld."), geen databasemelding. Een
 koppeling van vóór die blokkade die uit de pas loopt, markeert de matrix (`uitDePas`).
 
@@ -125,7 +151,8 @@ een rij zonder klant zou het account in de unieke index vasthouden. Wie de gesch
   de kant van het account, de LinkedIn-bedrijfspagina (vraagt een andere scope), de Microsoft-bedrijfsnaam. De matcher
   kent de signalen; de catalogus vult ze leeg. Elk nieuw veld eerst in de privacytekst (2.2, beide talen) en in G16.
 - **Klantkant**: de domeinen en het hoofddomein komen uit `google_ads_ad_meta`, de merknamen uit de zoekwoorden van de
-  merkcampagnes (`ads_keyword_inventaris`, `isMerkCampagne`), de valuta uit `accounts`. NIET: de **tijdzone** van de klant
+  merkcampagnes (`ads_keyword_inventaris`, `isMerkCampagne`, zonder campagnes op concurrenten: "Concurrenten",
+  "Competitor", "Conquest"), de valuta uit `accounts`. NIET: de **tijdzone** van de klant
   (de sync bewaart de tijdzone van het Google-account niet; nodig: een kolom in de sync, bijvoorbeeld bij de
   bureau-tijdzone van taak 33) en zijn **telefoonnummer** (geen bron in de database). Tot dan telt tijdzone alleen als
   beide kanten hem hebben, dus nooit. Een klant zonder Google-advertenties heeft geen domein en krijgt hoogstens een
@@ -142,6 +169,13 @@ een rij zonder klant zou het account in de unieke index vasthouden. Wie de gesch
 - **Automatisch na het koppelen van een platform**: de eerste zoekronde start nu met de knop "Accounts opnieuw zoeken"
   (of de wekelijkse ronde); de OAuth-callback van Meta, LinkedIn en Microsoft roept hem (nog) niet aan.
 - **De domeincontrole** kijkt alleen naar koppelingen in het grootboek, niet naar koppelingen van de oude weg.
+- **Vestigingen met een eigen account en een gelijke naam**: een franchisenemer die zijn account "Snackbar Keten" noemt
+  (zonder plaats) op het gedeelde domein, bij een HQ-klant met dezelfde naam, gaat nog wel automatisch als hij het
+  enige account op dat domein is. Zichtbaar wordt dat pas met echte accounts (regel 4 vangt het zodra twee vestigingen
+  op het domein adverteren).
+- **LinkedIn-tokenrefresh**: `ensureFreshToken` en `refreshDueConnections` slaan een uitgezette of ongedaan gemaakte
+  koppeling (status disabled) over en zetten haar nooit terug op active of op expired
+  (`lib/linkedin/__linkedin_auth_uitgezet_test.ts`). De refresh-cron is nog niet aangesloten.
 - **De gewichten** zijn niet geijkt op echte bureaus; na de eerste echte ronde (met automatisch uit) de voorstellen naast
   de bevestigingen leggen (het grootboek heeft kans en bewijs per koppeling), en pas dan `KANAAL_AUTOMATISCH=aan`.
 - **De SQL-proef van 137** (`scripts/proef-137/`) draait de migratie echt tegen een wegwerp-Postgres; hij zit niet in

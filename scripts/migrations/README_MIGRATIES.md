@@ -181,7 +181,8 @@ registreert elke toegepaste migratie met checksum in schema_migrations.
   "alleen het eigen bureau", en twee functies (vastleggen, ongedaan) die grootboek en koppeltabel in een transactie
   schrijven; alleen de service-rol mag ze uitvoeren. RLS: de catalogus leesbaar binnen het eigen bureau voor wie het hele
   bureau ziet (app_ziet_hele_bureau); het grootboek (met de domeincontrole en het bewijs) via de API alleen voor het
-  platform (review 10 december 2026); schrijven alleen de service-rol. Catalogus ook met hoofddomein en signalen_at.
+  platform (review 10 december 2026); schrijven alleen de service-rol. Catalogus ook met hoofddomein, signalen_at en de
+  laatste poging (signalen_poging_at, signalen_mislukt; tweede controle 10 december 2026).
   Klant verwijderd: zijn grootboek gaat mee (on delete cascade, bewust). Zonder 137: scherm met voorbeeld, 503 op elke
   schrijfactie, geen platformaanroep. Privacy: paragraaf 2.2 en 4 in beide talen (G16). Proef tegen een wegwerp-Postgres
   (met zelftest): bash scripts/proef-137/proef.sh, geslaagd op 10 december 2026. Na het draaien: schemafoto

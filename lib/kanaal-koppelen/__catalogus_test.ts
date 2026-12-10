@@ -61,6 +61,8 @@ async function main() {
       check("M6 kosten in 30 dagen: actief", a.actief === true && a.signalenGelezen);
       check("M7 gesloten account: geen signaalaanvragen", !verzoeken.some((v) => v.url.includes("act_1002/")) && !uit.rijen[1].signalenGelezen);
       check("M8 een account dat faalt breekt de rest niet; zijn signalen tellen als niet gelezen", uit.rijen[2].domeinen.length === 0 && !uit.rijen[2].signalenGelezen);
+      check("M8b maar de poging telt (zodat het account achteraan schuift); een gesloten account kreeg geen poging",
+        uit.rijen[2].signalenPoging === true && uit.rijen[0].signalenPoging === true && !uit.rijen[1].signalenPoging);
       check("M9 lijst niet afgekapt", !uit.lijstAfgekapt && !uit.signalenAfgekapt);
     }
     check("M10 het token staat nooit in de URL, wel in de kop", verzoeken.every((v) => !v.url.includes("TOKEN-META"))

@@ -48,11 +48,20 @@ fi
 
 echo "== zelftest: de oude leesregel van het grootboek moet afgekeurd worden"
 OUD="$MAP/137-oud.sql"
-sed 's/  using (app_is_platform());/  using (app_is_platform() or (agency_id in (select app_bureaus()) and client_id in (select app_zichtbare_klanten())));/' "$MIGRATIE" > "$OUD"
+# Verankerd op de policy van het grootboek: alleen de using-regel direct na "create policy kanaal_koppelingen_platform"
+# (tweede controle, punt 8: een kale vervanging raakte elke regel met die tekst, ook van een andere policy).
+REGEL_OUD='  using (app_is_platform() or (agency_id in (select app_bureaus()) and client_id in (select app_zichtbare_klanten())));'
+if [[ "$(grep -c '^create policy kanaal_koppelingen_platform ' "$MIGRATIE")" != "1" ]]; then echo "ZELFTEST ONGELDIG: de policy kanaal_koppelingen_platform staat er niet precies een keer"; exit 1; fi
+awk -v oud="$REGEL_OUD" '
+  /^create policy kanaal_koppelingen_platform / { na = 1; print; next }
+  na == 1 { na = 0; if ($0 == "  using (app_is_platform());") { print oud; vervangen += 1; next } }
+  { print }
+  END { if (vervangen != 1) exit 4 }
+' "$MIGRATIE" > "$OUD" || { echo "ZELFTEST ONGELDIG: de leesregel van het grootboek is niet precies een keer vervangen"; exit 1; }
+if [[ "$(diff "$MIGRATIE" "$OUD" | grep -c '^[<>]')" != "2" ]]; then echo "ZELFTEST ONGELDIG: meer dan die ene regel gewijzigd"; exit 1; fi
 set +e
 UIT2="$(draai zelftest "$OUD")"; CODE=$?
 set -e
-if grep -q "using (app_is_platform());" "$OUD"; then echo "ZELFTEST ONGELDIG: de oude regel is niet ingezet"; exit 1; fi
 if [[ $CODE -ne 0 ]] && echo "$UIT2" | grep -q "EIS MISLUKT: 11 gebruiker van A leest het grootboek niet"; then
   echo "ok  zelftest: de oude leesregel valt op eis 11"
 else

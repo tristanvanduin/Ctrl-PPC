@@ -46,7 +46,7 @@ select pg_temp.eis(kanaal_koppeling_ongedaan((select id from kanaal_koppelingen 
 select pg_temp.eis((select status from meta_connections where client_id='a1') = 'disabled' and (select vorige_stand from kanaal_koppelingen where platform='meta' and stand='ongedaan') = 'gekoppeld', '8 koppeltabel disabled, grootboek onthoudt dat het gekoppeld was');
 select pg_temp.eis(kanaal_koppeling_vastleggen('aaaaaaaa-0000-4000-8000-000000000001','a1','meta','act_1001','handmatig',null,'{}',null) is not null, '8 en opnieuw koppelen kan (door een mens)');
 select pg_temp.faalt($$insert into meta_connections (client_id, ad_account_id, token_ref) values ('a2','act_1001','bureau')$$, '23505', '9 de oude weg: hetzelfde account bij een tweede klant');
-select pg_temp.eis((select count(*) from information_schema.columns where table_name='kanaal_accountcatalogus' and column_name in ('hoofddomein','signalen_at')) = 2, '10 de catalogus heeft hoofddomein en signalen_at');
+select pg_temp.eis((select count(*) from information_schema.columns where table_name='kanaal_accountcatalogus' and column_name in ('hoofddomein','signalen_at','signalen_poging_at','signalen_mislukt')) = 4, '10 de catalogus heeft hoofddomein, signalen_at en de laatste poging (signalen_poging_at, signalen_mislukt)');
 
 -- ── Leesrechten per rol ─────────────────────────────────────────────────────
 update kanaal_koppelingen set controle_at = now(), controle_afwijking = array['ander domein: account x.nl; klant acme.nl'] where stand = 'gekoppeld' and platform = 'meta';

@@ -115,6 +115,9 @@ export async function ensureFreshToken(
     return null;
   }
   const conn = data as ConnectionRow;
+  // Een uitgezette of ongedaan gemaakte koppeling (status disabled, ook via het scherm Koppelingen) blijft uit: geen
+  // token, geen refresh, en vooral geen status terug naar active (tweede controle kanalen koppelen, 10 december 2026).
+  if (conn.status === "disabled") return null;
 
   if (!needsRefresh(conn.token_expires_at, now)) {
     return conn.token_ref ? secrets.load(conn.token_ref) : null;
@@ -148,7 +151,8 @@ export async function ensureFreshToken(
   await supabase
     .from("linkedin_connections")
     .update({ token_expires_at: tokenExpiresAt, refresh_expires_at: refreshExpiresAt, status: "active", last_error: null, updated_at: now.toISOString() })
-    .eq("client_id", clientId);
+    .eq("client_id", clientId)
+    .neq("status", "disabled"); // wie tijdens de refresh uitzette of ongedaan maakte, blijft uit
 
   return refreshed.accessToken;
 }
@@ -158,7 +162,8 @@ async function markExpired(supabase: SupabaseClient, clientId: string, reason: s
   await supabase
     .from("linkedin_connections")
     .update({ status: "expired", last_error: reason, updated_at: new Date().toISOString() })
-    .eq("client_id", clientId);
+    .eq("client_id", clientId)
+    .neq("status", "disabled"); // disabled -> expired zou het account weer bezet maken (unieke index: status niet disabled)
 }
 
 // LIVE-ONGETEST. De dagelijkse cron-check: ververst proactief alle connecties die binnen de
@@ -173,7 +178,7 @@ export async function refreshDueConnections(
   const { data, error } = await supabase
     .from("linkedin_connections")
     .select("client_id, token_expires_at")
-    .neq("status", "expired");
+    .not("status", "in", "(expired,disabled)");
   if (error || !data) {
     log.error("Kon connecties niet laden voor de refresh-cron");
     return {};

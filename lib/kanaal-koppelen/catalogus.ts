@@ -56,6 +56,12 @@ export interface CatalogusRij {
   actief: boolean | null;
   /** Zijn de signalen (domeinen, merknamen, activiteit) in deze ronde gelezen? Zo niet, dan blijven de oude staan. */
   signalenGelezen: boolean;
+  /**
+   * Is er deze ronde een poging gedaan om de signalen te lezen (gelukt of niet)? Een account waarvan het lezen altijd
+   * faalt (geen rechten op de creaties) kreeg anders nooit een tijdstip en stond elke ronde vooraan, en met veel van
+   * zulke accounts kwamen de andere nooit aan de beurt (tweede controle, 10 december 2026, punt 5).
+   */
+  signalenPoging?: boolean;
 }
 
 /** Wat de catalogus leest, per platform; de privacytekst noemt precies dit (juridisch G16). */
@@ -80,7 +86,11 @@ export type Haal = (url: string, init?: RequestInit) => Promise<Response>;
  */
 export interface SignaalVoorrang {
   doel: "matchen" | "controle";
-  /** account-id -> wanneer de signalen het laatst gelezen zijn (ISO), of null/ontbrekend = nooit. */
+  /**
+   * account-id -> wanneer de signalen het laatst gelezen zijn, of het lezen het laatst GEPROBEERD is (ISO; de laatste
+   * van de twee), of null/ontbrekend = nooit. Zo schuift een account waarvan het lezen faalt achteraan, net als een
+   * account dat net gelezen is.
+   */
   signalenAt: ReadonlyMap<string, string | null>;
   /** account-id's die al bij een klant horen. */
   vastliggend: ReadonlySet<string>;
@@ -164,7 +174,8 @@ async function metSignalen(
     if (n >= max || (opties.deadlineMs !== undefined && nu() >= opties.deadlineMs)) { afgekapt = true; break; }
     n += 1;
     // Eén account dat faalt (geen rechten op de creaties) maakt de catalogus niet kapot: dat account heeft dan
-    // geen signalen en is alleen handmatig te kiezen.
+    // geen (nieuwe) signalen en is alleen handmatig te kiezen. De poging telt wel: zie signalenPoging.
+    r.signalenPoging = true;
     try { await vul(r); r.signalenGelezen = true; } catch { /* bewust: de oude signalen blijven staan */ }
   }
   return { metSignalen: n, afgekapt };

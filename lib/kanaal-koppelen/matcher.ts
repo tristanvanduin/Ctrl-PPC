@@ -19,15 +19,20 @@
 // als ALLES klopt:
 //   1. het domein is exact gelijk (geregistreerd domein van de eindadressen), en het is aan BEIDE kanten het
 //      HOOFDDOMEIN (minstens de helft van de eindadressen; een partnerdomein waar een klant ook naar linkt telt niet),
-//   2. en een tweede signaal: de naam (gelijkenis >= NAAM_STERK) of een merknaam van het account (pagina) die past bij
-//      de NAAM of de MERKNAMEN van de klant (merkzoekwoorden); niet tegen het label van het domein, want dat is
-//      hetzelfde bewijs als regel 1 nog een keer,
+//   2. en een tweede signaal dat PRECIES klopt: de accountnaam is na de opschoning gelijk aan de klantnaam (zelfde
+//      sleutel), of een merknaam van het account (pagina) is gelijk aan de NAAM of een MERKNAAM van de klant
+//      (merkzoekwoorden); niet tegen het label van het domein, want dat is hetzelfde bewijs als regel 1 nog een keer.
+//      Een naam die er alleen IN past ("Acme Shop Outlet" bij Acme Shop, "Franchise" bij Franchise Utrecht) weegt wel
+//      mee, maar is geen tweede signaal en houdt automatisch tegen: het is vaak een andere vestiging, een outlet of het
+//      hoofdkantoor op hetzelfde domein (tweede controle 10 december 2026, gevallen O1, F1, F4),
 //   3. en de tweede kandidaat ligt duidelijk lager: AUTO_MARGE in kans, aan BEIDE kanten (de andere accounts van
 //      deze klant, en de andere klanten van dit account),
 //   4. en het gedeelde domein is van niemand anders: twee accounts op hetzelfde domein (landen: Acme NL en Acme BE)
 //      of twee klanten op hetzelfde domein maken het nooit automatisch (eigenaar),
-//   5. en geen andere klant van het bureau heeft een naam die sterk op het account lijkt (moederbedrijf en outlet:
-//      "Acme Outlet" op acme.nl is misschien van de klant Acme Outlet zonder Google-advertenties),
+//   5. en geen andere klant van het bureau heeft een naam die sterk op het account lijkt, op de accountnaam OF op een
+//      merknaam (pagina) van het account (moederbedrijf en outlet: "Acme Outlet" op acme.nl is misschien van de klant
+//      Acme Outlet zonder Google-advertenties; een account zonder naam met de pagina "Bakkerij Jansen Catering" van de
+//      klant met die naam, tweede controle geval F3),
 //   6. en geen ander account heeft een naam die sterk op de klant lijkt (een tweeling waarvan de signalen niet gelezen
 //      zijn, of die van een ander land is: Acme NL zonder signalen naast Acme BE met),
 //   7. en geen land-twijfel: noemen beide namen een land en verschillen die, dan is dat een hard tegen-signaal; noemt
@@ -42,7 +47,7 @@
 // zoekbare lijst.
 
 import { domeinLabel, telefoonSleutel } from "./domein";
-import { domeinLand, merkPast, naamGelijkenis, naamLanden } from "./naam";
+import { domeinLand, merkPast, naamGelijkenis, naamLanden, naamSleutel, naamWoorden } from "./naam";
 
 export type Platform = "meta" | "linkedin" | "microsoft";
 export const PLATFORMS: readonly Platform[] = ["meta", "linkedin", "microsoft"];
@@ -142,8 +147,10 @@ export interface PaarScore {
   domein: string | null;
   /** Het gedeelde domein is aan beide kanten het hoofddomein. */
   hoofddomeinGedeeld: boolean;
-  /** Een tweede sterk signaal naast het domein: naam, of merk tegen naam of merknamen van de klant. */
+  /** Een tweede signaal dat precies klopt: gelijke naamsleutel, of een merknaam gelijk aan de naam of een merknaam van de klant. */
   tweedeSignaal: boolean;
+  /** Namen die op de klantnaam lijken maar woorden meer of minder hebben (outlet, vestiging, hoofdkantoor): niet automatisch. */
+  naamAfwijking: string[];
   /** Andere valuta, tijdzone of land. */
   hardTegen: boolean;
   /** Het account noemt een land, de klant niet (en zijn domein zegt het ook niet): niet automatisch. */
@@ -156,6 +163,18 @@ function sigmoide(x: number): number {
 
 function afgerond(x: number): number {
   return Math.round(x * 1000) / 1000;
+}
+
+/** "heeft woorden die de klant niet heeft (outlet)" of "mist woorden van de klant (utrecht)", voor de reden. */
+function woordverschil(klantNaam: string, naam: string | null): string {
+  const wk = naamWoorden(klantNaam);
+  const wa = naamWoorden(naam);
+  const meer = wa.filter((w) => !wk.includes(w));
+  const minder = wk.filter((w) => !wa.includes(w));
+  const delen: string[] = [];
+  if (meer.length > 0) delen.push(`heeft woorden die de klant niet heeft (${meer.join(", ")})`);
+  if (minder.length > 0) delen.push(`${meer.length > 0 ? "en mist" : "mist"} woorden van de klant (${minder.join(", ")})`);
+  return `${delen.join(" ") || "is niet gelijk aan de klantnaam"}: misschien een andere vestiging, een outlet of het hoofdkantoor.`;
 }
 
 /** De kans en het bewijs voor één paar. */
@@ -176,12 +195,16 @@ export function scoorPaar(klant: KlantSignalen, account: AccountSignalen): PaarS
   const tag = account.tagdomeinen.find((d) => klantDomeinen.has(d) && d !== gedeeld) ?? null;
   if (tag) voeg("tagdomein", GEWICHTEN.tagdomein, `Pixel, tag of merchant op het domein van de klant: ${tag}`);
 
-  // Naam.
+  // Naam. Gelijk (zelfde sleutel) is het tweede signaal; sterk gelijkend telt mee in de kans maar niet als tweede signaal.
   const gelijkenis = naamGelijkenis(klant.naam, account.naam);
-  let naamSterk = false;
-  if (gelijkenis >= NAAM_STERK) {
-    naamSterk = true;
+  const naamExact = gelijkenis === 1;
+  const naamAfwijking: string[] = [];
+  if (naamExact) {
     voeg("naam", GEWICHTEN.naamSterk, `Accountnaam "${account.naam}" past bij "${klant.naam}"`);
+  } else if (gelijkenis >= NAAM_STERK) {
+    const v = woordverschil(klant.naam, account.naam);
+    voeg("naam", GEWICHTEN.naamSterk, `Accountnaam "${account.naam}" lijkt sterk op "${klant.naam}", maar is niet gelijk`);
+    naamAfwijking.push(`Accountnaam "${account.naam}" ${v}`);
   } else if (gelijkenis >= NAAM_MIDDEL) {
     voeg("naam", GEWICHTEN.naamMiddel, `Accountnaam "${account.naam}" lijkt deels op "${klant.naam}"`);
   }
@@ -190,12 +213,19 @@ export function scoorPaar(klant: KlantSignalen, account: AccountSignalen): PaarS
   // Tegen het label van een domein van de klant alleen als er GEEN gedeeld domein is, en zwakker: met een gedeeld domein
   // is het hetzelfde bewijs nog een keer ("Acme" op acme.nl), en het telt nooit als tweede signaal (review: moederbedrijf
   // en partnerdomein werden zo automatisch).
-  let merkSterk = false;
+  // Alleen een GELIJKE merksleutel is een tweede signaal; een merknaam die er alleen in past weegt mee. Een merknaam die
+  // op de klantNAAM lijkt maar niet gelijk is, houdt automatisch tegen (zoals bij de accountnaam); tegen de
+  // merkzoekwoorden niet, want die zijn vaak langer dan het merk ("acme shop openingstijden").
   const klantMerken = [klant.naam, ...klant.merknamen];
-  const merk = account.merknamen.find((m) => klantMerken.some((k) => merkPast(m, k)));
+  const gelijkeSleutel = (a: string, b: string) => { const x = naamSleutel(a); return x !== "" && x === naamSleutel(b); };
+  const merkExact = account.merknamen.find((m) => klantMerken.some((k) => gelijkeSleutel(m, k))) ?? null;
+  const merk = merkExact ?? account.merknamen.find((m) => klantMerken.some((k) => merkPast(m, k))) ?? null;
+  for (const m of account.merknamen) {
+    if (gelijkeSleutel(m, klant.naam)) continue;
+    if (merkPast(m, klant.naam) || naamGelijkenis(klant.naam, m) >= NAAM_STERK) naamAfwijking.push(`Merknaam (pagina) "${m}" ${woordverschil(klant.naam, m)}`);
+  }
   if (merk) {
-    merkSterk = true;
-    voeg("merk", GEWICHTEN.merk, `Merknaam in de advertenties: "${merk}"`);
+    voeg("merk", GEWICHTEN.merk, merkExact ? `Merknaam in de advertenties: "${merk}"` : `Merknaam in de advertenties lijkt op de klant, maar is niet gelijk: "${merk}"`);
   } else if (!gedeeld) {
     const label = account.merknamen.find((m) => klant.domeinen.some((d) => merkPast(m, domeinLabel(d))));
     if (label) voeg("merk", GEWICHTEN.merkDomeinlabel, `Merknaam in de advertenties lijkt op een domein van de klant: "${label}"`);
@@ -245,7 +275,8 @@ export function scoorPaar(klant: KlantSignalen, account: AccountSignalen): PaarS
     bewijs: bewijs.sort((a, b) => Math.abs(b.gewicht) - Math.abs(a.gewicht)),
     domein: gedeeld,
     hoofddomeinGedeeld: !!gedeeld && klant.hoofddomein === gedeeld && account.hoofddomein === gedeeld,
-    tweedeSignaal: naamSterk || merkSterk,
+    tweedeSignaal: naamExact || merkExact !== null,
+    naamAfwijking,
     hardTegen,
     landOnzeker,
   };
@@ -337,13 +368,18 @@ export function toewijzen(invoer: ToewijzingInvoer): Toewijzing[] {
         if ((accountsPerDomein.get(p.domein) ?? 0) > 1) niet.push(`Meer accounts op ${p.domein} (bijvoorbeeld per land).`);
         if ((klantenPerDomein.get(p.domein) ?? 0) > 1) niet.push(`Meer klanten op ${p.domein}.`);
       }
-      if (!p.tweedeSignaal) niet.push("Geen tweede signaal (naam, of merknaam tegen de naam of de merkzoekwoorden van de klant).");
+      if (!p.tweedeSignaal) niet.push("Geen tweede signaal (een accountnaam gelijk aan de klantnaam, of een merknaam gelijk aan de naam of een merkzoekwoord van de klant).");
+      for (const a of p.naamAfwijking) niet.push(a);
       if (p.hardTegen) niet.push("Valuta, tijdzone of land verschilt.");
       if (p.landOnzeker) niet.push(p.landOnzeker);
       const account = accounts.find((a) => a.accountId === p.accountId)!;
       const klant = invoer.klanten.find((k) => k.clientId === p.clientId)!;
-      if (invoer.klanten.some((k) => k.clientId !== p.clientId && naamGelijkenis(k.naam, account.naam) >= NAAM_STERK)) {
-        niet.push("Een andere klant van het bureau heeft een naam die sterk op dit account lijkt.");
+      // Regel 5: op de accountnaam én de merknamen (pagina's) van het account, tegen de naam en de merknamen van elke
+      // andere klant (tweede controle, F3: een account zonder naam met de pagina van een andere klant).
+      const accountNamen = [account.naam, ...account.merknamen].filter((x): x is string => !!x);
+      if (invoer.klanten.some((k) => k.clientId !== p.clientId && accountNamen.some((x) =>
+        naamGelijkenis(k.naam, x) >= NAAM_STERK || [k.naam, ...k.merknamen].some((km) => merkPast(x, km))))) {
+        niet.push("Een andere klant van het bureau heeft een naam die sterk op dit account (naam of pagina) lijkt.");
       }
       if (accounts.some((a) => a.accountId !== p.accountId && naamGelijkenis(klant.naam, a.naam) >= NAAM_STERK)) {
         niet.push("Een ander account heeft een naam die sterk op deze klant lijkt.");

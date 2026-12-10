@@ -203,6 +203,15 @@ async function main() {
       { campaign_name: "Brand", keyword_text: "oud", status: "REMOVED" },
     ]);
     check("KS1 merkzoekwoorden: alleen merkcampagnes, opgeschoond, vaakst eerst, geen lange zinnen of verwijderde", JSON.stringify(mz) === JSON.stringify(["acme shop", "acme"]), JSON.stringify(mz));
+    // Tweede controle, punt 7: een merkcampagne op concurrenten levert geen merknamen van de klant.
+    const conc = merknamenUitZoekwoorden([
+      { campaign_name: "Brand - Concurrenten", keyword_text: "zenith tuin", status: "ENABLED" },
+      { campaign_name: "Competitor brand", keyword_text: "zenith", status: "ENABLED" },
+      { campaign_name: "Brand | Conquesting", keyword_text: "bakkerij jansen", status: "ENABLED" },
+      { campaign_name: "Merk concurrentie", keyword_text: "fietsplezier", status: "ENABLED" },
+      { campaign_name: "Brand", keyword_text: "acme shop", status: "ENABLED" },
+    ]);
+    check("KS1b merkcampagnes op concurrenten tellen niet als merk van de klant", JSON.stringify(conc) === JSON.stringify(["acme shop"]), JSON.stringify(conc));
     const start = basis();
     start.ads_keyword_inventaris = [
       { client_id: "gads-1", campaign_id: "1", ad_group_id: "1", keyword_id: "1", campaign_name: "Brand", keyword_text: "acme shop", status: "ENABLED" },
@@ -234,9 +243,9 @@ async function main() {
   process.env.KANAAL_AUTOMATISCH = "aan";
   {
     const nep = maakNepDb(basis());
-    const rij = (accountId: string, naam: string, domeinen: string[], signalenGelezen = true): CatalogusRij => ({
+    const rij = (accountId: string, naam: string, domeinen: string[], signalenGelezen = true, signalenPoging = signalenGelezen): CatalogusRij => ({
       platform: "linkedin", accountId, naam, valuta: "EUR", tijdzone: null, status: "ACTIVE", customerId: null,
-      domeinen, hoofddomein: domeinen[0] ?? null, merknamen: [], tagdomeinen: [], telefoons: [], actief: null, signalenGelezen,
+      domeinen, hoofddomein: domeinen[0] ?? null, merknamen: [], tagdomeinen: [], telefoons: [], actief: null, signalenGelezen, signalenPoging,
     });
     const haal: HaalCatalogus = async (p) => {
       if (p === "meta") return { ok: false, fout: "Meta API 500" };
@@ -249,6 +258,9 @@ async function main() {
     check("R3 LinkedIn bijgewerkt", uit.perPlatform.linkedin.stand === "bijgewerkt" && uit.perPlatform.linkedin.aantal === 2);
     const zenith = nep.tabellen.kanaal_accountcatalogus.find((c) => c.account_id === "urn:li:sponsoredAccount:502")!;
     check("R4 een account zonder gelezen signalen krijgt geen lege signalen geschreven", !("domeinen" in zenith), JSON.stringify(zenith));
+    check("R4b en zonder poging ook geen poging", !("signalen_poging_at" in zenith), JSON.stringify(zenith));
+    const acme = nep.tabellen.kanaal_accountcatalogus.find((c) => c.account_id === "urn:li:sponsoredAccount:501")!;
+    check("R4c gelezen: signalen_at en poging gelijk, niet mislukt", !!acme.signalen_at && acme.signalen_poging_at === acme.signalen_at && acme.signalen_mislukt === false, JSON.stringify(acme));
     const auto = nep.tabellen.kanaal_koppelingen.filter((r) => r.bron === "automatisch" && r.gemaakt_door === null && r.client_id === "gads-1");
     check("R5 wat zeker is, is automatisch gekoppeld, zonder mens: LinkedIn uit de nieuwe catalogus", uit.automatisch.gekoppeld === 2 && auto.some((r) => r.platform === "linkedin"), JSON.stringify(uit.automatisch));
     check("R6 en Meta (een zeker voorstel uit de oude catalogus); Zenith (alleen domein) niet", auto.some((r) => r.platform === "meta") && !nep.tabellen.kanaal_koppelingen.some((r) => r.client_id === "gads-2"));
@@ -299,6 +311,28 @@ async function main() {
     const dc = readFileSync(join(import.meta.dirname, "domeincontrole.ts"), "utf8");
     check("VR3 en de wekelijkse ronde gebruikt dat doel", /vernieuwCatalogus\([\s\S]{0,120}"controle"\)/.test(dc));
   }
+  {
+    // Tweede controle, punt 5: een account waarvan het lezen faalt, krijgt een poging vastgelegd (oude signalen blijven)
+    // en schuift daarmee achteraan in de volgorde.
+    const start = basis();
+    start.kanaal_accountcatalogus = start.kanaal_accountcatalogus.map((r) => r.account_id === "act_1003"
+      ? { ...r, domeinen: ["oud.nl"], signalen_at: "2026-11-01T00:00:00Z" } : r);
+    const nep = maakNepDb(start);
+    const oud = start.kanaal_accountcatalogus.find((r) => r.account_id === "act_1003")!;
+    const mislukt: CatalogusRij = {
+      platform: "meta", accountId: "act_1003", naam: (oud.naam as string | null) ?? null, valuta: "EUR", tijdzone: null, status: "ACTIVE", customerId: null,
+      domeinen: [], hoofddomein: null, merknamen: [], tagdomeinen: [], telefoons: [], actief: null, signalenGelezen: false, signalenPoging: true,
+    };
+    await vernieuwCatalogus(sb(nep.db), A, async (p) => p === "meta"
+      ? { ok: true, rijen: [mislukt], metSignalen: 1, lijstAfgekapt: true, signalenAfgekapt: false } : { ok: false, fout: "x", overslaan: true });
+    const na = nep.tabellen.kanaal_accountcatalogus.find((r) => r.account_id === "act_1003")!;
+    check("VR4 mislukte poging: vastgelegd met de vlag, de oude signalen blijven", !!na.signalen_poging_at && na.signalen_mislukt === true
+      && JSON.stringify(na.domeinen) === JSON.stringify(["oud.nl"]) && na.signalen_at === "2026-11-01T00:00:00Z", JSON.stringify(na));
+    const gezien: Partial<Record<string, SignaalVoorrang>> = {};
+    await vernieuwCatalogus(sb(nep.db), A, async (p, v) => { gezien[p] = v; return { ok: false, fout: "x", overslaan: true }; });
+    check("VR5 de voorrang telt de laatste poging, niet alleen de laatste geslaagde lezing", gezien.meta?.signalenAt.get("act_1003") === na.signalen_poging_at,
+      JSON.stringify(gezien.meta && [...gezien.meta.signalenAt]));
+  }
 
   // ── Grootboek en oude weg (punt 5) ─────────────────────────────────────────
   {
@@ -307,9 +341,11 @@ async function main() {
       bewijs: { regels: [] }, gemaakt_at: "2026-12-01", gemaakt_door: "user-a", ongedaan_at: null, vorige_stand: null, controle_at: null, controle_afwijking: null }];
     start.meta_connections = [{ client_id: "gads-1", ad_account_id: "act_1001", status: "active" }];
     const nep = maakNepDb(start);
-    check("OW1 de oude weg mag een koppeling uit het grootboek niet ontkoppelen of wijzigen", (await oudeWegGeblokkeerd(sb(nep.db), "gads-1", "meta", null))?.includes("Koppelingen") === true
+    check("OW1 de oude weg mag een koppeling uit het grootboek niet ontkoppelen of wijzigen", (await oudeWegGeblokkeerd(sb(nep.db), "gads-1", "meta", null))?.includes("beheerder van het bureau") === true
+      && !(await oudeWegGeblokkeerd(sb(nep.db), "gads-1", "meta", null))?.includes("Instellingen")
       && (await oudeWegGeblokkeerd(sb(nep.db), "gads-1", "meta", "act_1003")) !== null);
-    check("OW2 en geen account uit het grootboek bij een andere klant zetten", (await oudeWegGeblokkeerd(sb(nep.db), "gads-2", "meta", "act_1001"))?.includes("andere klant") === true);
+    check("OW2 en geen account uit het grootboek bij een andere klant zetten", (await oudeWegGeblokkeerd(sb(nep.db), "gads-2", "meta", "act_1001"))?.includes("andere klant") === true
+      && (await oudeWegGeblokkeerd(sb(nep.db), "gads-2", "meta", "act_1001"))?.includes("beheerder van het bureau") === true);
     check("OW3 een klant en account buiten het grootboek: vrij", (await oudeWegGeblokkeerd(sb(nep.db), "gads-2", "meta", "act_1002")) === null);
     const zonder = maakNepDb(start, { ontbrekend: ["kanaal_koppelingen"] });
     check("OW4 zonder migratie 137: de oude weg werkt zoals vandaag", (await oudeWegGeblokkeerd(sb(zonder.db), "gads-1", "meta", null)) === null);

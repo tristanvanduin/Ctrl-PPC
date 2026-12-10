@@ -134,11 +134,18 @@ export function naamLanden(naam: string | null | undefined): Set<string> {
   const uit = new Set<string>();
   if (typeof naam !== "string") return uit;
   const s = naam.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/\{[^}]*\}/g, " ");
-  for (const ruw of s.split(/[\s\-_|/,;:+&·•–—()[\].]+/)) {
-    if (!ruw) continue;
-    if (LANDCODE[ruw] && ruw === ruw.toUpperCase()) uit.add(LANDCODE[ruw]);
-    const n = LANDNAAM[ruw.toLowerCase()];
-    if (n) uit.add(n);
+  // Een naam helemaal in hoofdletters ("BAKKERIJ DE VRIES") zegt niets met hoofdletters: daar telt een code alleen als
+  // LAATSTE woord van een deel van de naam ("ACME NL", "ACME - NL - ADS"), niet midden in de naam (tweede controle,
+  // punt 6: "DE" in "BAKKERIJ DE VRIES" werd Duitsland).
+  const alleenHoofdletters = /[A-Z]/.test(s) && !/[a-z]/.test(s);
+  for (const deel of s.split(/[\-_|/,;:+&·•–—()[\]]+/)) {
+    const woorden = deel.split(/[\s.]+/).filter(Boolean);
+    woorden.forEach((ruw, i) => {
+      const codeTelt = !alleenHoofdletters || i === woorden.length - 1;
+      if (codeTelt && LANDCODE[ruw] && ruw === ruw.toUpperCase()) uit.add(LANDCODE[ruw]);
+      const n = LANDNAAM[ruw.toLowerCase()];
+      if (n) uit.add(n);
+    });
   }
   return uit;
 }

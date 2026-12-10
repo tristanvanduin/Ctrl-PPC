@@ -366,7 +366,12 @@ export function bouwVoorrang(
     ...grootboek.filter((g) => g.platform === platform && g.stand === "gekoppeld").map((g) => g.accountId),
     ...koppelRijen.filter((r) => r.platform === platform).map((r) => r.accountId),
   ]);
-  return { doel, vastliggend, signalenAt: new Map(catalogus.filter((c) => c.platform === platform).map((c) => [c.accountId, c.signalenAt])) };
+  // De laatste van "gelezen" en "geprobeerd": een account waarvan het lezen faalt, schuift zo ook achteraan (punt 5).
+  const laatste = (c: CatalogusRegel): string | null => {
+    const t = [c.signalenAt, c.signalenPogingAt ?? null].filter((x): x is string => !!x && Number.isFinite(Date.parse(x)));
+    return t.length === 0 ? null : t.reduce((a, b) => (Date.parse(b) > Date.parse(a) ? b : a));
+  };
+  return { doel, vastliggend, signalenAt: new Map(catalogus.filter((c) => c.platform === platform).map((c) => [c.accountId, laatste(c)])) };
 }
 
 /**

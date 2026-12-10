@@ -18,6 +18,10 @@ export interface CatalogusRegel extends CatalogusRij {
   opgehaaldAt: string | null;
   /** Wanneer de signalen van dit account voor het laatst gelezen zijn; null = nooit. */
   signalenAt: string | null;
+  /** Wanneer het lezen van de signalen het laatst geprobeerd is (gelukt of niet); null = nooit. */
+  signalenPogingAt?: string | null;
+  /** De laatste poging mislukte (de signalen zijn dan van een eerdere ronde, of leeg). */
+  signalenMislukt?: boolean;
 }
 
 export type Stand = "gekoppeld" | "afgewezen" | "ongedaan";
@@ -76,7 +80,7 @@ const lijstVan = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x i
 export async function leesCatalogus(db: SupabaseClient, agencyId: string): Promise<CatalogusRegel[]> {
   const { rijen, afgekapt } = await alleRijen<Record<string, unknown>>(
     (van, tot) => db.from("kanaal_accountcatalogus")
-      .select("platform, account_id, naam, valuta, tijdzone, status, customer_id, domeinen, hoofddomein, merknamen, tagdomeinen, telefoons, actief, opgehaald_at, signalen_at")
+      .select("platform, account_id, naam, valuta, tijdzone, status, customer_id, domeinen, hoofddomein, merknamen, tagdomeinen, telefoons, actief, opgehaald_at, signalen_at, signalen_poging_at, signalen_mislukt")
       .eq("agency_id", agencyId).order("platform").order("account_id").range(van, tot),
     "kanaal_accountcatalogus", { max: 5000 });
   if (afgekapt) throw new DataLaagFout("kanaal_accountcatalogus", "meer dan 5000 accounts in de catalogus van een bureau");
@@ -97,6 +101,8 @@ export async function leesCatalogus(db: SupabaseClient, agencyId: string): Promi
     signalenGelezen: true,
     opgehaaldAt: (r.opgehaald_at as string | null) ?? null,
     signalenAt: (r.signalen_at as string | null) ?? null,
+    signalenPogingAt: (r.signalen_poging_at as string | null) ?? null,
+    signalenMislukt: r.signalen_mislukt === true,
   }));
 }
 
@@ -126,9 +132,12 @@ export async function vervangCatalogus(
   const vol = eigen.filter((r) => r.signalenGelezen).map((r) => ({
     ...basis(r), domeinen: kort(r.domeinen), hoofddomein: r.hoofddomein?.slice(0, 200) ?? null, merknamen: kort(r.merknamen),
     tagdomeinen: kort(r.tagdomeinen), telefoons: kort(r.telefoons), actief: r.actief, signalen_at: nu,
+    signalen_poging_at: nu, signalen_mislukt: false,
   }));
-  const kaal = eigen.filter((r) => !r.signalenGelezen).map(basis);
-  for (const groep of [vol, kaal]) {
+  // Geprobeerd maar mislukt: de oude signalen blijven, de poging wordt vastgelegd (zodat het account achteraan schuift).
+  const mislukt = eigen.filter((r) => !r.signalenGelezen && r.signalenPoging).map((r) => ({ ...basis(r), signalen_poging_at: nu, signalen_mislukt: true }));
+  const kaal = eigen.filter((r) => !r.signalenGelezen && !r.signalenPoging).map(basis);
+  for (const groep of [vol, mislukt, kaal]) {
     for (let i = 0; i < groep.length; i += 200) {
       const { error } = await db.from("kanaal_accountcatalogus").upsert(groep.slice(i, i + 200), { onConflict: "agency_id,platform,account_id" });
       if (error) throw new DataLaagFout("kanaal_accountcatalogus (schrijven)", error.message);
@@ -201,14 +210,22 @@ const MAX_MERKZOEKWOORDRIJEN = 20_000;
 const MAX_MERKNAMEN = 20;
 
 /**
+ * Een campagne op de merken van ANDEREN ("Brand - Concurrenten", "Competitor brand", "Conquesting"): die zoekwoorden
+ * zijn niet het merk van de klant (tweede controle, punt 7). Woordbegin, in het Nederlands en Engels. Puur.
+ */
+function isConcurrentCampagne(naam: string): boolean {
+  return /(^|[^a-z0-9])(concurrent|concurrenten|concurrentie|competitor|competitors|competition|conquest|conquesting)([^a-z0-9]|$)/.test(naam.toLowerCase());
+}
+
+/**
  * De merknamen van een klant uit zijn Google-zoekwoorden: de zoekwoorden in merkcampagnes (isMerkCampagne: "Brand",
- * "Merk", niet "Non-brand"), opgeschoond, de meest voorkomende eerst, hoogstens MAX_MERKNAMEN, en alleen zoekwoorden
+ * "Merk", niet "Non-brand", niet een campagne op concurrenten), opgeschoond, de meest voorkomende eerst, hoogstens MAX_MERKNAMEN, en alleen zoekwoorden
  * van hoogstens vier woorden (een lange zin is geen merknaam). Puur.
  */
 export function merknamenUitZoekwoorden(rijen: readonly { campaign_name: string | null; keyword_text: string | null; status?: string | null }[]): string[] {
   const tel = new Map<string, number>();
   for (const r of rijen) {
-    if (!r.campaign_name || !r.keyword_text || r.status === "REMOVED" || !isMerkCampagne(r.campaign_name)) continue;
+    if (!r.campaign_name || !r.keyword_text || r.status === "REMOVED" || !isMerkCampagne(r.campaign_name) || isConcurrentCampagne(r.campaign_name)) continue;
     const tekst = r.keyword_text.replace(/[[\]"+]/g, " ").replace(/\s+/g, " ").trim().toLowerCase();
     const woorden = naamWoorden(tekst);
     if (woorden.length === 0 || woorden.length > 4) continue;
@@ -343,12 +360,14 @@ export async function oudeWegGeblokkeerd(
     throw new DataLaagFout("kanaal_koppelingen (oude weg)", r.error.message);
   }
   if ((r.data ?? []).length > 0) {
-    return "Deze koppeling is gelegd via Instellingen > Koppelingen. Maak hem daar ongedaan of wijzig hem daar, zodat de vastlegging klopt.";
+    // Niet "doe het daar": het scherm Koppelingen is alleen voor wie het hele bureau ziet (toegangKoppelscherm), en wie
+    // hier connection:manage heeft voor een deel van de klanten, kan er niet in (tweede controle, punt 4).
+    return "Deze koppeling is vastgelegd in het overzicht Koppelingen van het bureau. Vraag een beheerder van het bureau (iemand die alle klanten ziet) om hem daar ongedaan te maken of te wijzigen, zodat de vastlegging klopt.";
   }
   if (accountId) {
     const a = await db.from("kanaal_koppelingen").select("client_id").eq("stand", "gekoppeld").eq("platform", platform).eq("account_id", accountId).limit(1);
     if (a.error) throw new DataLaagFout("kanaal_koppelingen (oude weg, account)", a.error.message);
-    if ((a.data ?? []).length > 0) return "Dit account is al aan een andere klant gekoppeld (Instellingen > Koppelingen).";
+    if ((a.data ?? []).length > 0) return "Dit account is al aan een andere klant gekoppeld. Een beheerder van het bureau (iemand die alle klanten ziet) kan dat wijzigen in het overzicht Koppelingen.";
   }
   return null;
 }

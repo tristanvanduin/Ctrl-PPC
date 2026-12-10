@@ -87,6 +87,10 @@ create table if not exists kanaal_accountcatalogus (
   actief        boolean,
   opgehaald_at  timestamptz not null default now(),
   signalen_at   timestamptz,
+  -- De laatste POGING om de signalen te lezen (gelukt of niet), en of die mislukte: een account waarvan het lezen
+  -- altijd faalt, schuift zo achteraan in plaats van elke ronde vooraan te staan (tweede controle, 10 december 2026).
+  signalen_poging_at timestamptz,
+  signalen_mislukt   boolean not null default false,
   primary key (agency_id, platform, account_id),
   constraint kanaal_accountcatalogus_vorm check (
     (platform = 'meta' and account_id ~ '^act_[0-9]{3,}$') or
