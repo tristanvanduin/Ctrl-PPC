@@ -783,10 +783,10 @@ async function main(): Promise<void> {
         JSON.stringify([d.overgebleven, d.ongeldig, d.ontbrekend, d.tekstwijzigingNodig]));
     }
     const nlT = tekst(html(nl.markdown, "nl")), enT = tekst(html(en.markdown, "en"));
-    for (const s of ["Ctrl PPC, een initiatief van Tristan van Duin", "Waddenstraat 711, Haarlem", "info@ctrlppc.com", "EU: Dublin (dub1)", "EU: AWS-regio eu-west-1 (Ierland)", "10 december 2026", "Versie 1.2"]) {
+    for (const s of ["Ctrl PPC, een initiatief van Tristan van Duin", "Waddenstraat 711, Haarlem", "info@ctrlppc.com", "EU: Dublin (dub1)", "EU: AWS-regio eu-west-1 (Ierland)", "10 december 2026", "Versie 1.3"]) {
       check(`T39b nl: bevat ${s}`, nlT.includes(s));
     }
-    for (const s of ["Ctrl PPC, an initiative of Tristan van Duin", "Waddenstraat 711, Haarlem", "info@ctrlppc.com", "EU: Dublin (dub1)", "EU: AWS region eu-west-1 (Ireland)", "10 December 2026", "Version 1.2"]) {
+    for (const s of ["Ctrl PPC, an initiative of Tristan van Duin", "Waddenstraat 711, Haarlem", "info@ctrlppc.com", "EU: Dublin (dub1)", "EU: AWS region eu-west-1 (Ireland)", "10 December 2026", "Version 1.3"]) {
       check(`T39b en: bevat ${s}`, enT.includes(s));
     }
     check("T39b: geen KvK-nummer op de pagina (er is geen)", !nlT.includes("KvK-nummer 1") && !enT.includes("(KvK) number"));
@@ -1084,6 +1084,14 @@ async function main(): Promise<void> {
         check(`G1d ${taal}: de cookies voor de weergave heten niet 'die u zelf kiest'`,
           !/voorkeuren die u zelf kiest|preferences you choose/.test(p10) && p10.includes(taal === "nl" ? "weergave-instellingen die het Platform onthoudt" : "display settings the Platform remembers"), p10.slice(0, 80));
       }
+    }
+    // De cookie van het actieve bureau (lib/tenancy/actief-bureau.ts, 10 december 2026) gaat als Set-Cookie-kop mee.
+    const setCookieKop = alle.filter((f) => /["']Set-Cookie["']/.test(code(f)));
+    check("G1d: een Set-Cookie-kop alleen voor het gekozen bureau (de wissel en het accepteren van een uitnodiging)",
+      JSON.stringify(setCookieKop) === JSON.stringify(["app/api/bureau/actief/route.ts", "app/api/uitnodiging/route.ts"]), `${JSON.stringify(setCookieKop)}: ${NIEUW}`);
+    check("G1e: de cookie van het gekozen bureau bewaart een jaar", /365 \* 24 \* 3600/.test(code("lib/tenancy/actief-bureau.ts")));
+    for (const [taal, md] of NL_EN) {
+      check(`G1d ${taal}: paragraaf 10 noemt het gekozen bureau`, sectie(md, "10.").includes(taal === "nl" ? "het bureau waarin u werkt" : "the agency you work in"));
     }
     check("G1e: de OAuth-state verloopt na tien minuten", code("app/api/oauth/[provider]/start/route.ts").includes("maxAge: 600"));
     for (const f of ["lib/weergave.ts", "lib/period/periode-cookie.ts", "lib/overzicht/kaartenrij.ts"]) {

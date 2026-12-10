@@ -23,6 +23,8 @@ function nepDb(inhoud: {
   bureaus?: string[];
   /** created_at per bureau in user_agencies; ontbreekt hij, dan geen created_at in de rij. */
   bureauSinds?: Record<string, string>;
+  /** user_agencies.rol per bureau (migratie 139); ontbreekt hij, dan geen kolom rol in de rij. */
+  rolPerBureau?: Record<string, string>;
   accountsPerBureau?: Record<string, string[]>;
 }) {
   const gezien: string[] = [];
@@ -31,8 +33,11 @@ function nepDb(inhoud: {
       select: () => {
         const rijen = (): unknown[] => {
           if (tabel === "user_clients") return (inhoud.klanten ?? []).map((c) => ({ client_id: c }));
-          if (tabel === "user_agencies") return (inhoud.bureaus ?? []).map((b) =>
-            (inhoud.bureauSinds?.[b] ? { agency_id: b, created_at: inhoud.bureauSinds[b] } : { agency_id: b }));
+          if (tabel === "user_agencies") return (inhoud.bureaus ?? []).map((b) => ({
+            agency_id: b,
+            ...(inhoud.bureauSinds?.[b] ? { created_at: inhoud.bureauSinds[b] } : {}),
+            ...(inhoud.rolPerBureau?.[b] ? { rol: inhoud.rolPerBureau[b] } : {}),
+          }));
           return [];
         };
         const bouw = (waarden?: string[]) => ({
@@ -132,8 +137,11 @@ async function main(): Promise<void> {
   for (const volgorde of [["bureau-b", "bureau-a"], ["bureau-a", "bureau-b"]]) {
     const { client } = nepDb({ rol: "admin", bureaus: volgorde });
     const r = await bepaalScope(client as never, "u");
-    check(`agencyIds gesorteerd, ongeacht de volgorde van user_agencies (${volgorde.join(",")})`,
-      r.agencyIds.join(",") === "bureau-a,bureau-b", JSON.stringify(r.agencyIds));
+    // Sinds het actieve bureau (10 december 2026) is agencyIds voor wie geen platformbeheerder is alleen het
+    // actieve bureau; de volledige, gesorteerde lijst staat in lidmaatschappen.
+    check(`lidmaatschappen gesorteerd, ongeacht de volgorde van user_agencies (${volgorde.join(",")})`,
+      r.lidmaatschappen.map((l) => l.agencyId).join(",") === "bureau-a,bureau-b", JSON.stringify(r.lidmaatschappen));
+    check(`zonder cookie is het eerste bureau het actieve (${volgorde.join(",")})`, r.agencyIds.join(",") === "bureau-a", JSON.stringify(r.agencyIds));
   }
 
   // ── [0] is het eerst toegevoegde bureau, niet het laagste id ──────────────
@@ -149,7 +157,37 @@ async function main(): Promise<void> {
     });
     const r = await bepaalScope(client as never, "u");
     check(`agencyIds[0] is het eerst toegevoegde bureau (${volgorde.join(",")})`,
-      r.agencyIds.join(",") === "zz-ranking,aa-demo", JSON.stringify(r.agencyIds));
+      r.agencyIds.join(",") === "zz-ranking" && r.lidmaatschappen.map((l) => l.agencyId).join(",") === "zz-ranking,aa-demo", JSON.stringify(r));
+  }
+
+  // ── Het actieve bureau en de rol per lidmaatschap (migratie 139) ──────────
+  // Beheerder van A (rol leeg in user_agencies: de rol uit user_roles), meekijker in B met één klant.
+  const tweeBureaus = {
+    rol: "admin", bureaus: ["A", "B"], klanten: ["b-1", "a-9"],
+    bureauSinds: { A: "2026-01-01T00:00:00Z", B: "2026-12-10T00:00:00Z" },
+    rolPerBureau: { B: "viewer" },
+    accountsPerBureau: { A: ["a-1", "a-2", "a-9"], B: ["b-1", "b-2"] },
+  };
+  {
+    const r = await bepaalScope(nepDb(tweeBureaus).client as never, "u");
+    check("zonder cookie: A, met de rol uit user_roles", r.role === "admin" && r.agencyIds.join() === "A", JSON.stringify(r));
+    check("in A ziet de beheerder alle klanten van A en niets van B", JSON.stringify(r.scope) === JSON.stringify(["a-1", "a-2", "a-9"]), JSON.stringify(r.scope));
+  }
+  {
+    const r = await bepaalScope(nepDb(tweeBureaus).client as never, "u", "B");
+    check("cookie B: de rol IN B (meekijker), niet de beheerdersrol van A", r.role === "viewer", String(r.role));
+    check("cookie B: alleen de toegewezen klant van B, niet die van A", JSON.stringify(r.scope) === JSON.stringify(["b-1"]), JSON.stringify(r.scope));
+    check("cookie B: agencyIds is alleen B", r.agencyIds.join() === "B", JSON.stringify(r.agencyIds));
+  }
+  {
+    // Tegenvoorbeeld: een cookie met een bureau waar hij geen lid van is, opent niets.
+    const r = await bepaalScope(nepDb(tweeBureaus).client as never, "u", "Z");
+    check("cookie van een vreemd bureau telt niet: terug naar A", r.agencyIds.join() === "A" && r.role === "admin", JSON.stringify(r));
+  }
+  {
+    // Eén bureau: precies het oude gedrag, ook met een vreemde cookie.
+    const r = await bepaalScope(nepDb({ rol: "viewer", bureaus: ["A"], klanten: ["a-1", "x-1"] }).client as never, "u", "Z");
+    check("één bureau: meekijker houdt zijn toegewezen klanten zoals voorheen", JSON.stringify(r.scope) === JSON.stringify(["a-1", "x-1"]), JSON.stringify(r.scope));
   }
 }
 

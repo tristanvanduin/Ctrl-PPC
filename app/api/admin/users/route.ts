@@ -30,6 +30,7 @@ import {
   alleAuthGebruikers, bureausZonderAndereAdmin, doelBinnenEigenBureaus, gebruikerInEigenBureau,
   leesDoelgebruiker, magBureau, toegevoegdeKlanten, uitnodigingZonderBureau, zichtbaarInLijst,
 } from "@/lib/auth/bureaugrens";
+import { maakLidDb, maakUitnodiging } from "@/lib/tenancy/lidmaatschap";
 
 type Admin = NonNullable<ReturnType<typeof getSupabaseAdmin>>;
 
@@ -92,7 +93,8 @@ export async function GET() {
   const [{ data: roleRows }, { data: clientRows }, { data: agencyRows }] = await Promise.all([
     admin.from("user_roles").select("user_id, role"),
     admin.from("user_clients").select("user_id, client_id"),
-    admin.from("user_agencies").select("user_id, agency_id"),
+    // "*": met migratie 139 komt de rol per bureau mee (rol), zonder 139 bestaat die kolom niet.
+    admin.from("user_agencies").select("*"),
   ]);
   const roleByUser = new Map((roleRows ?? []).map((row) => [String(row.user_id), String(row.role)]));
   const clientsByUser = new Map<string, string[]>();
@@ -101,9 +103,12 @@ export async function GET() {
     clientsByUser.set(key, [...(clientsByUser.get(key) ?? []), String(row.client_id)]);
   }
   const agenciesByUser = new Map<string, string[]>();
-  for (const row of agencyRows ?? []) {
+  // De rol IN het actieve bureau van de beheerder (migratie 139), als die er is; anders die uit user_roles.
+  const rolInBureau = new Map<string, string>();
+  for (const row of (agencyRows ?? []) as Array<{ user_id: unknown; agency_id: unknown; rol?: unknown }>) {
     const key = String(row.user_id);
     agenciesByUser.set(key, [...(agenciesByUser.get(key) ?? []), String(row.agency_id)]);
+    if (row.rol && String(row.agency_id) === auth.agencyIds[0]) rolInBureau.set(key, String(row.rol));
   }
 
   // Voor wie geen platformbeheerder is: alleen de gebruikers uit zijn eigen bureaus. De lijst van
@@ -114,7 +119,7 @@ export async function GET() {
   const zichtbaar = alle.filter((user) => filter.toon(user.id));
 
   const users = zichtbaar.map((user) => {
-    const role = normalizeRole(roleByUser.get(user.id));
+    const role = normalizeRole(rolInBureau.get(user.id) ?? roleByUser.get(user.id));
     return {
       id: user.id,
       email: user.email ?? null,
@@ -259,6 +264,50 @@ export async function POST(request: Request) {
     return Response.json({ error: "Kies een bureau: zonder bureau ziet de nieuwe gebruiker geen enkele klant" }, { status: 400 });
   }
 
+  // UITNODIGEN MET EEN LINK (migratie 139, besluit eigenaar 10 december 2026). De uitnodiging is een aanbod: er
+  // komt pas een lidmaatschap als de uitgenodigde hem met precies dit (bevestigde) adres accepteert
+  // (lib/tenancy/lidmaatschap.ts). Daarom mag het ook een BESTAAND account zijn, ook een dat al een eigen bureau
+  // heeft: het wordt dan lid van een tweede bureau, met deze rol in dat bureau, en raakt niets van zijn andere
+  // bureaus. De oude weigering ("een bestaand account zonder dat bureau is alleen van het platform") geldt hier
+  // dus niet meer; die hoorde bij het oude pad, dat meteen een rol en bureau zette.
+  //
+  // Het antwoord is voor een nieuw en een bestaand adres hetzelfde (de link, en dat er bij een nieuw adres ook
+  // een mail gaat): de beheerder leert niet of een adres elders een account heeft. De mail voor een nieuw adres
+  // is de uitnodigingsmail van Supabase, met de link als vervolg; een bestaand account krijgt geen mail (Supabase
+  // stuurt die niet voor een bestaand account), maar ziet de uitnodiging bij de volgende login.
+  const lid = maakLidDb(admin);
+  let metLink = false;
+  try {
+    metLink = await lid.beschikbaar();
+  } catch (e) {
+    console.error("[admin/users] uitnodigingen lezen mislukt", e instanceof Error ? e.message : e);
+    return Response.json({ error: "Uitnodigen lukte nu niet." }, { status: 500 });
+  }
+  if (metLink) {
+    const doelBureau = agencyId ?? auth.agencyIds[0];
+    const { users: alle, error: lijstFout } = await alleAuthGebruikers(admin);
+    if (lijstFout) return Response.json({ error: "Uitnodigen lukte nu niet." }, { status: 500 });
+    const bestaand = alle.find((u) => (u.email ?? "").trim().toLowerCase() === email.toLowerCase()) ?? null;
+    try {
+      const uit = await maakUitnodiging(lid, {
+        agencyId: doelBureau, email, rol: role, klanten: clients, door: auth.id, bestaandeGebruikerId: bestaand?.id ?? null,
+      });
+      if ("error" in uit) return Response.json({ error: uit.error }, { status: uit.status });
+      const link = `${new URL(request.url).origin}/auth/uitnodiging?t=${uit.token}`;
+      if (!bestaand) {
+        // De mail van Supabase maakt het account aan (nog zonder wachtwoord en zonder bureau) en stuurt naar de
+        // link; daar kiest hij een wachtwoord en accepteert. Mislukt de mail, dan blijft de link geldig.
+        const { error: mailFout } = await admin.auth.admin.inviteUserByEmail(email, { redirectTo: link, data: { uitgenodigd: true } });
+        if (mailFout) console.error("[admin/users] uitnodigingsmail mislukt", mailFout.message);
+      }
+      return Response.json({ ok: true, link, verlooptOp: uit.verlooptOp });
+    } catch (e) {
+      console.error("[admin/users] uitnodiging maken mislukt", e instanceof Error ? e.message : e);
+      return Response.json({ error: "Uitnodigen lukte nu niet." }, { status: 500 });
+    }
+  }
+
+  // ── Het oude pad, zonder migratie 139 ──
   // Bestaat het adres al, dan toetsen we VOOR de uitnodiging: anders gaat de mail al de deur uit
   // voordat de grens weigert, en of Supabase een bestaand (nog niet bevestigd) account bij een
   // uitnodiging teruggeeft, hangt van GoTrue af. Een bestaand account zonder bureau is van niemand
@@ -338,6 +387,13 @@ export async function PATCH(request: Request) {
 
   const { error } = await admin.from("user_roles").upsert({ user_id: userId, role });
   if (error) return Response.json({ error: error.message }, { status: 500 });
+  // De rol per bureau (migratie 139) volgt mee: anders blijft een lidmaatschap met een eigen rol op de oude rol
+  // staan en verandert er voor de gebruiker niets. Deze gebruiker valt helemaal binnen de bureaus van de beheerder
+  // (gebruikerInEigenBureau hierboven), dus elk lidmaatschap is van hem. Zonder 139 bestaat de kolom niet: geen fout.
+  const { error: lidRolFout } = await admin.from("user_agencies").update({ rol: role }).eq("user_id", userId);
+  if (lidRolFout && lidRolFout.code !== "42703" && lidRolFout.code !== "PGRST204") {
+    return Response.json({ error: lidRolFout.message }, { status: 500 });
+  }
 
   // Het bureau alleen aanraken als het is meegestuurd -- zelfde principe als clients hieronder.
   // De kiezer in het scherm stuurt hem altijd mee (ook ongewijzigd), dus dit raakt in de praktijk

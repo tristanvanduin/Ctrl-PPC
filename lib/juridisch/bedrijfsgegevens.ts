@@ -125,7 +125,7 @@ export const BEDRIJF: Bedrijfsgegevens = {
 };
 
 export const PRIVACY: PrivacyGegevens = {
-  versie: "1.2", // 1.1 (10 december 2026): zelf een account aanmaken (paragraaf 2.1) en de verwerkersvoorwaarden (paragraaf 1); 1.2 (10 december 2026): "alleen toegankelijk voor" in paragraaf 4 (migratie 123 gedraaid)
+  versie: "1.3", // 1.1 (10 december 2026): zelf een account aanmaken (paragraaf 2.1) en de verwerkersvoorwaarden (paragraaf 1); 1.2 (10 december 2026): "alleen toegankelijk voor" in paragraaf 4 (migratie 123 gedraaid); 1.3 (10 december 2026): uitnodigingen en aansluitverzoeken (2.1, 7) en de cookie van het gekozen bureau (10)
   datum: "2026-12-10",
   vercelRegio: "EU: Dublin (dub1)", // Vercel, Settings, Functions, Region; sinds 8 december 2026 (eigenaar)
 };

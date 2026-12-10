@@ -73,7 +73,7 @@ const lijstVan = (klanten: GoogleKlantKeuze[], extra: { afgekapt?: boolean; over
   async () => ({ klanten, afgekapt: extra.afgekapt ?? false, overgeslagen: extra.overgeslagen ?? 0 });
 
 function gebruiker(role: AuthUser["role"], agencyIds: string[], extra: Partial<AuthUser> = {}): AuthUser {
-  return { id: "u1", email: null, role, scope: "all", capabilities: [], agencyIds, isPlatform: false, ...extra };
+  return { id: "u1", email: null, role, scope: "all", capabilities: [], agencyIds, lidmaatschappen: agencyIds.map((agencyId) => ({ agencyId, rol: role })), isPlatform: false, ...extra } as AuthUser;
 }
 
 const X = "1111111111", Y = "2222222222", Z = "3333333333", W = "4444444444", V = "5555555555";

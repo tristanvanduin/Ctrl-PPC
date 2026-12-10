@@ -3,8 +3,8 @@
 // De landing van de bevestigingsmail na "Account aanmaken" (emailRedirectTo in app/(marketing)/login/login-formulier.tsx).
 // Publiek pad (isPublicPath dekt /auth/). De browserclient wisselt de code uit de link zelf om voor een sessie
 // (PKCE, detectSessionInUrl van @supabase/ssr); getSession wacht daarop. Dat lukt alleen in de browser waarin
-// het account is aangemaakt. Met sessie: het eigen bureau inrichten (naSessie) en door naar Instellingen bij
-// Google Ads. Zonder sessie (andere browser, verlopen link): het adres kan wel bevestigd zijn; inloggen doet
+// het account is aangemaakt. Met sessie: de route laten beslissen (naSessie: een open uitnodiging aannemen, de
+// vragen op /auth/welkom, of het eigen bureau inrichten en door naar Instellingen bij Google Ads). Zonder sessie (andere browser, verlopen link): het adres kan wel bevestigd zijn; inloggen doet
 // dan hetzelfde.
 
 import { useEffect, useState } from "react";
@@ -25,7 +25,7 @@ export default function BevestigdPage() {
         setStand({ soort: "inloggen" });
         return;
       }
-      const { naar, melding } = await naSessie("/vandaag", sessie.user.user_metadata?.zelf_aangemeld === true);
+      const { naar, melding } = await naSessie("/vandaag");
       if (weg) return;
       if (melding) setStand({ soort: "fout", melding, naar });
       else window.location.href = naar;
@@ -46,7 +46,7 @@ export default function BevestigdPage() {
           <>
             <h1 className="mb-2 text-lg font-semibold text-off-white">Bijna klaar</h1>
             <p className="mb-4 text-sm text-off-white/60">
-              Is je e-mailadres bevestigd, log dan in met je e-mailadres en wachtwoord. We richten je bureau daarna in.
+              Is je e-mailadres bevestigd, log dan in met je e-mailadres en wachtwoord. We zetten je account daarna klaar.
             </p>
             <a href="/login" className="text-sm font-medium text-off-white underline hover:text-off-white/80">Naar inloggen</a>
           </>

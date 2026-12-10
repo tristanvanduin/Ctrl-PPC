@@ -4,8 +4,9 @@
 // inlog ook een account kan aanmaken als je die nog niet hebt (en meteen alleen op uitnodiging weg)."
 //
 // De stappen:
-//   1. /login, "Account aanmaken": supabase.auth.signUp met e-mail, wachtwoord en in user_metadata de
-//      naam van het bureau, zelf_aangemeld: true en de aanvaarde versie van de voorwaarden. Supabase
+//   1. /login, "Account aanmaken": supabase.auth.signUp met e-mail, wachtwoord en in user_metadata
+//      zelf_aangemeld: true en de aanvaarde versie van de voorwaarden (sinds 10 december 2026 geen bureaunaam
+//      meer: die vraagt /auth/welkom, alleen als het logisch is; lib/tenancy/aansluiten.ts). Supabase
 //      stuurt de bevestigingsmail; zonder bevestiging geen sessie (Confirm email staat aan in Supabase).
 //   2. Na de bevestiging (/auth/bevestigd) of bij de eerste login roept de browser
 //      POST /api/aanmelden/bureau aan. Die route roept richtBureauIn hieronder aan, met de service-rol.
@@ -48,9 +49,11 @@
 // Staat het uit, dan zet GoTrue email_confirmed_at meteen bij de signUp en is "bevestigd" hierboven geen
 // bevestiging meer; de code kan dat verschil niet zien.
 //
-// Een adres dat zich zelf aanmeldt en dat een bestaand bureau later wil uitnodigen, heeft dan al een eigen
-// bureau: /api/admin/users weigert een bestaand account zonder dat bureau ("alleen van het platform").
-// Oplossing: het platform nodigt uit, of verplaatst het lidmaatschap (AGENTS.md, "Zelf een account aanmaken").
+// Wat er vóór richtBureauIn gebeurt (een open uitnodiging aannemen, de vraag "Hoor je bij <bureau>?", de vraag
+// "Hoe heet je bureau?") staat sinds 10 december 2026 in lib/tenancy/aansluiten.ts (beslisAanmelding); de route
+// roept richtBureauIn alleen nog aan als er een eigen bureau moet komen, met de naam uit dat scherm. Een adres met
+// een eigen bureau kan met migratie 139 gewoon door een ander bureau worden uitgenodigd: het wordt lid van een
+// tweede bureau (lib/tenancy/lidmaatschap.ts). Zonder 139 geldt de oude weigering nog (AGENTS.md).
 //
 // Migratie 138 (voorwaarden_aanvaardingen) is nodig: GEDRAAID op 10 december 2026. agencies.slug is uniek
 // (migratie 035), created_at bestaat; user_agencies en user_roles bestaan. De quotumremmen

@@ -179,6 +179,11 @@ registreert elke toegepaste migratie met checksum in schema_migrations.
   voorwaarden en het tijdstip van de server. POST /api/aanmelden/bureau schrijft hem vóór het bureau; zonder 138 komt er
   geen bureau (fail closed). Draaien met akkoord van de eigenaar, vóór "Allow new users to sign up" in Supabase aangaat.
   (136 en 137 zijn in andere sporen klaargezet.)
+- 139 uitnodigingen_en_aansluiten: NIET GEDRAAID (klaargezet 10 december 2026, besluit eigenaar "Uitnodigen en
+  aansluiten"). user_agencies krijgt rol (per bureau; leeg = user_roles), uitgenodigd_door en via; nieuwe tabellen
+  bureau_uitnodigingen (token alleen als sha256, 7 dagen, intrekbaar) en bureau_aansluitverzoeken, beide alleen voor
+  de service-rol; de RLS-functies toetsen de rol per lidmaatschap (app_bureaus_heel, app_bureaus_beheer). Zonder 139:
+  uitnodigen zoals vóór 10 december, geen link, geen aansluitverzoek. Terugweg en nakijken in de kop.
 
 ## De volgorde bij de O1-deploy
 

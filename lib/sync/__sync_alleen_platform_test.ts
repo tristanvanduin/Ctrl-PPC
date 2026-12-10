@@ -151,8 +151,9 @@ async function main() {
     check("P6 de bel: een melding per probleem, niet voor wat goed is", m.length === 2 && !m.some((x) => x.clientName === "Goed"));
     check("P6 ... mislukt rood met de foutregel, te oud amber", m[0].severity === "critical" && m[0].message.includes("503") && m[1].severity === "warning");
     const top = zonderCommentaar(lees("components/layout/top-bar.tsx"));
+    // Sinds de aansluitverzoeken (10 december 2026) staan er drie soorten in de bel; de syncmeldingen alleen voor het platform.
     check("P7 de bel haalt de syncmeldingen alleen voor een platformbeheerder", /if \(!isPlatform\) return;\s*let afgebroken = false;\s*fetch\("\/api\/admin\/datastand"\)/.test(top)
-      && /const alleMeldingen = isPlatform \? \[\.\.\.syncNotifications, \.\.\.notifications\] : notifications;/.test(top));
+      && /const alleMeldingen = \[[^\n]*\.\.\.\(isPlatform \? syncNotifications : \[\]\)[^\n]*\];/.test(top) && (top.match(/\.\.\.(?:\(isPlatform \? )?syncNotifications/g) ?? []).length === 1);
     const route = zonderCommentaar(lees("app/api/admin/datastand/route.ts"));
     check("P8 de route eist een platformbeheerder", /const auth = await vereisPlatform\(\);\s*if \(auth instanceof Response\) return auth;/.test(route));
     const tabel = renderToStaticMarkup(createElement(DatastandTabel, { regels }));

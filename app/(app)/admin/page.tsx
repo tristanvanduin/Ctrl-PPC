@@ -19,6 +19,7 @@ import { IndelingenBulk } from "@/components/dashboard/indelingen-bulk";
 import { MacroTrendsPreview } from "@/components/dashboard/macrotrends-preview";
 import { Uitleg } from "@/components/ui/uitleg";
 import { DatastandPerKlant } from "@/components/beheer/datastand-per-klant";
+import { UitnodigingenSectie } from "@/components/beheer/uitnodigingen-sectie";
 
 interface AdminUser {
   id: string;
@@ -627,6 +628,9 @@ export default function AdminPage() {
   const [inviteClients, setInviteClients] = useState<string[]>([]);
   const [inviteAgencyId, setInviteAgencyId] = useState("");
   const [bezig, setBezig] = useState(false);
+  // De link van de laatste uitnodiging (migratie 139): alleen nu te zien, daarna staat hij gehasht.
+  const [nieuweLink, setNieuweLink] = useState<{ email: string; link: string } | null>(null);
+  const [uitnodigingenVersie, setUitnodigingenVersie] = useState(0);
 
   // Rollen die deze kijker mag toekennen: admin alleen voor een platformbeheerder (zie
   // magAdminToekennen in app/api/admin/users/route.ts -- dit verbergt de optie alleen, de
@@ -699,13 +703,20 @@ export default function AdminPage() {
         email: inviteEmail, role: inviteRole, clients: inviteClients, agencyId: inviteAgencyId,
       }),
     });
-    const data = (await res.json().catch(() => null)) as { error?: string } | null;
+    const data = (await res.json().catch(() => null)) as { error?: string; link?: string } | null;
     setBezig(false);
     if (!res.ok) {
       setMelding(data?.error ?? "Uitnodigen mislukt.");
       return;
     }
-    setMelding(`Uitnodiging verstuurd naar ${inviteEmail}.`);
+    if (data?.link) {
+      // Met migratie 139: een link, en de gebruiker wordt pas lid als hij accepteert.
+      setNieuweLink({ email: inviteEmail, link: data.link });
+      setUitnodigingenVersie((v) => v + 1);
+      setMelding(null);
+    } else {
+      setMelding(`Uitnodiging verstuurd naar ${inviteEmail}.`);
+    }
     setInviteEmail("");
     setInviteClients([]);
     void laad();
@@ -875,6 +886,8 @@ export default function AdminPage() {
           </div>
         </fieldset>
       </form>
+
+      <UitnodigingenSectie nieuweLink={nieuweLink} ververs={uitnodigingenVersie} />
 
       {melding && (
         <p className={`mb-4 rounded-lg border px-3 py-2 text-body ${

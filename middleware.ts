@@ -54,7 +54,7 @@ import { createServerClient } from "@supabase/ssr";
 import {
   isPublicPath, isCronPath, capabilityForApi, can, canAccessClient, clientIdsUitVerzoek, alleenSessieNodig,
 } from "@/lib/auth/roles";
-import { bepaalScope } from "@/lib/auth/scope";
+import { ACTIEF_BUREAU_COOKIE, bepaalScope } from "@/lib/auth/scope";
 import { authAfgedwongen } from "@/lib/auth/afdwingen";
 
 export async function middleware(request: NextRequest) {
@@ -131,7 +131,8 @@ export async function middleware(request: NextRequest) {
   // kopie die scopeFor() rechtstreeks aanriep, en die gaf voor een organisatiebrede rol
   // ALL_CLIENTS terug: élke klant van élk bureau. De bureaugrens uit migratie 057 was daarmee
   // wel in de database en in de routes doorgevoerd, maar niet in de poortwachter ervoor.
-  const { role, scope } = await bepaalScope(supabase as never, user.id);
+  // Met het actieve bureau uit de cookie, zoals lib/auth/server.ts: rol en klanten volgen dat bureau.
+  const { role, scope } = await bepaalScope(supabase as never, user.id, request.cookies.get(ACTIEF_BUREAU_COOKIE)?.value ?? null);
 
   // Elk id dat het verzoek noemt, niet alleen het eerste: een route die clientId leest terwijl
   // hier alleen client_id was getoetst, gaf de gegevens van een klant buiten de scope terug.

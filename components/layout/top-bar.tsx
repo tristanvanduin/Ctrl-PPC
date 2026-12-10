@@ -17,6 +17,8 @@ interface Notification {
   clientId: string;
   severity: "critical" | "warning" | "info";
   message: string;
+  /** Waar de melding heen wijst als het geen klant is (een aansluitverzoek: Beheer). */
+  href?: string;
 }
 
 const geenAbonnement = () => () => {};
@@ -119,6 +121,27 @@ export function TopBar() {
     return () => { afgebroken = true; };
   }, [isPlatform]);
 
+  // Aansluitverzoeken op e-maildomein (besluit eigenaar 10 december 2026): de beheerder van het bureau ziet ze in
+  // de bel en in Beheer. Alleen met user:manage; de route geeft zonder migratie 139 een lege lijst.
+  const { can: magRecht, ingelogd } = useAccess();
+  const magGebruikers = ingelogd && magRecht("user:manage");
+  const [verzoekNotifications, setVerzoekNotifications] = useState<Notification[]>([]);
+  useEffect(() => {
+    if (!magGebruikers) return;
+    let afgebroken = false;
+    fetch("/api/admin/aansluitverzoeken")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((body: { verzoeken?: { email: string }[] } | null) => {
+        if (afgebroken || !body?.verzoeken) return;
+        setVerzoekNotifications(body.verzoeken.map((v) => ({
+          clientName: "Vraagt toegang tot je bureau", clientId: "", severity: "info" as const,
+          message: `${v.email}: toelaten of afwijzen in Beheer`, href: "/admin",
+        })));
+      })
+      .catch(() => { /* geen melding; Beheer toont het */ });
+    return () => { afgebroken = true; };
+  }, [magGebruikers]);
+
   // Close panel on outside click
   useEffect(() => {
     function handleClick(e: MouseEvent) {
@@ -143,7 +166,7 @@ export function TopBar() {
   };
 
   // Zonder platformrol telt de synclijst niet mee, ook niet als hij nog uit een eerdere sessie in de staat stond.
-  const alleMeldingen = isPlatform ? [...syncNotifications, ...notifications] : notifications;
+  const alleMeldingen = [...(magGebruikers ? verzoekNotifications : []), ...(isPlatform ? syncNotifications : []), ...notifications];
   const criticalCount = alleMeldingen.filter((n) => n.severity === "critical").length;
   const totalCount = alleMeldingen.length;
 
@@ -242,7 +265,7 @@ export function TopBar() {
                     {alleMeldingen.map((n, i) => (
                       <a
                         key={i}
-                        href={n.clientId ? `/client/${n.clientId}` : "#"}
+                        href={n.href ?? (n.clientId ? `/client/${n.clientId}` : "#")}
                         className="flex items-start gap-3 px-4 py-3 hover:bg-gray-50 transition-colors"
                         onClick={() => setShowNotifications(false)}
                       >

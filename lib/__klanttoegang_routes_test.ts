@@ -100,6 +100,10 @@ export const UITZONDERINGEN: Record<string, string> = {
   // dat deze test ziet, en hoeven er dus niet in. Een route die alleen intern wordt aangeroepen en
   // wel een body-id leest, kan hier met een reden; maar vereisKlantToegangUitBody laat het
   // CRON_SECRET al door, dus de toets kost zo'n route niets.
+  "app/api/admin/uitnodigingen/route.ts:DELETE":
+    "het id is dat van een uitnodiging, geen klant; trekUitnodigingIn toetst magBureau op het bureau van de uitnodiging (lib/tenancy/lidmaatschap.ts)",
+  "app/api/uitnodiging/route.ts:POST":
+    "het id is dat van een uitnodiging, geen klant; accepteren eist het bevestigde adres van de sessie gelijk aan dat van de uitnodiging (accepteerUitnodiging)",
 };
 
 function walk(dir: string, uit: string[] = []): string[] {

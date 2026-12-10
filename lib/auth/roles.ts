@@ -114,6 +114,14 @@ export const ROLE_CAPABILITIES: Record<Role, readonly Capability[]> = {
   viewer: ["client:read"],
 };
 
+/**
+ * De rollen waarmee een beheerder een aansluitverzoek op e-maildomein kan goedkeuren (lib/tenancy/lidmaatschap.ts).
+ * Niet viewer (besluit eigenaar 10 december 2026: meekijkers, de klanten van een bureau, komen altijd via een
+ * uitnodiging, nooit via open aanmelding) en niet admin (adminrechten toekennen blijft voor het platform, zoals in
+ * /api/admin/users). Hier en niet in lidmaatschap.ts: Beheer (browser) toont dezelfde lijst.
+ */
+export const ROLLEN_VIA_VERZOEK: readonly Role[] = ["performance_marketeer", "beurs_manager", "brand_strateeg", "it"];
+
 export function isRole(value: unknown): value is Role {
   return typeof value === "string" && (ROLES as readonly string[]).includes(value);
 }
@@ -233,13 +241,23 @@ export function isCronPath(pathname: string): boolean {
 }
 
 /**
- * API-paden waarvoor een SESSIE genoeg is, zonder rol of recht. Precies één: het inrichten van een eigen
- * bureau na zelf aanmelden. Een nieuwe gebruiker heeft dan nog geen rol (user_roles) en zou met de
- * standaardregel (schrijven = settings:write) altijd een 403 krijgen. De route toetst zelf alles: een
- * bevestigd e-mailadres, geen bestaande rol of bureau, en de daggrens (lib/tenancy/aanmelden.ts).
- * Exacte paden, geen prefix; een uitbreiding van deze lijst is een bewuste keuze met een eigen toets.
+ * API-paden waarvoor een SESSIE genoeg is, zonder rol of recht. Een nieuwe gebruiker heeft nog geen rol
+ * (user_roles) en zou met de standaardregel (schrijven = settings:write) altijd een 403 krijgen. Elke route
+ * toetst zelf alles, met het bevestigde adres uit de sessie:
+ *   /api/aanmelden/bureau      na het bevestigen: uitnodiging aannemen, domeinvraag, naamvraag of eigen bureau
+ *                              (lib/tenancy/aansluiten.ts, lib/tenancy/aanmelden.ts);
+ *   /api/aanmelden/aansluiten  toegang vragen bij het bureau van het eigen e-maildomein (het bureau rekent de
+ *                              server uit), of dat verzoek intrekken;
+ *   /api/uitnodiging           de eigen open uitnodigingen lezen en er een accepteren (alleen met het
+ *                              uitgenodigde, bevestigde adres; lib/tenancy/lidmaatschap.ts);
+ *   /api/bureau/actief         het actieve bureau kiezen, alleen een eigen bureau (ook een meekijker, die geen
+ *                              settings:write heeft, moet kunnen wisselen).
+ * Exacte paden, geen prefix; een uitbreiding van deze lijst is een bewuste keuze met een eigen toets
+ * (lib/tenancy/__aanmelden_test.ts en __lidmaatschap_test.ts).
  */
-export const SESSIE_ZONDER_ROL_API: readonly string[] = ["/api/aanmelden/bureau"];
+export const SESSIE_ZONDER_ROL_API: readonly string[] = [
+  "/api/aanmelden/bureau", "/api/aanmelden/aansluiten", "/api/uitnodiging", "/api/bureau/actief",
+];
 
 export function alleenSessieNodig(pathname: string): boolean {
   return SESSIE_ZONDER_ROL_API.includes(pathname);

@@ -128,7 +128,7 @@ const ontdek = (db: ReturnType<typeof nepDb>, agencyId: string, d: OntdekDeps, e
 const ok = (u: OntdekUitkomst) => (u.ok ? u : null);
 
 function gebruiker(role: AuthUser["role"], agencyIds: string[]): AuthUser {
-  return { id: "u1", email: null, role, scope: "all", capabilities: [], agencyIds, isPlatform: false };
+  return { id: "u1", email: null, role, scope: "all", capabilities: [], agencyIds, lidmaatschappen: agencyIds.map((agencyId) => ({ agencyId, rol: role })), isPlatform: false };
 }
 
 async function main(): Promise<void> {

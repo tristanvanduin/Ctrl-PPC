@@ -224,7 +224,7 @@ async function main() {
   {
     const bron = (pad: string) => readFileSync(join(__dirname, "..", "..", pad), "utf8");
     const menu = bron("components/layout/user-menu.tsx");
-    check("gebruikersmenu leest e-mail via useAccess", /const \{ email \} = useAccess\(\)/.test(menu));
+    check("gebruikersmenu leest e-mail via useAccess", /const \{ email(?:, [a-zA-Z]+)* \} = useAccess\(\)/.test(menu));
     check("gebruikersmenu heeft geen eigen /api/me-fetch", !/fetch\(\s*["']\/api\/me["']/.test(menu));
     check("gebruikersmenu vergeet het antwoord bij uitloggen", /vergeetToegang\(\)/.test(menu));
     const zijbalk = bron("components/layout/sidebar.tsx");
