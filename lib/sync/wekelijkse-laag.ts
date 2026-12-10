@@ -545,6 +545,23 @@ export function planMaandvenster(inp: {
 // per klant dus 0 verzoeken extra (met een conversieselectie zijn het er per vraag twee, ook dat ongewijzigd). Wel een
 // groter antwoord: live (10 december 2026, alleen SELECT) hoogstens 180 campagnemaanden per klant, straks ~2x.
 // Kop van lib/sync/quotum.ts.
+//
+// AFLEIDINGEN. Wat de orchestrator uit de campagnemaanden AFLEIDT naast een vraag met een korter venster, krijgt dat
+// kortere venster (vanafMaand): de producttoets (maandStart, naast de productvraag) en het uitvouwen van de accountlijst
+// (startDate, 14 maanden, zoals de opgeslagen gepauzeerde campagnes op een korte nacht). De beschikbaarheid
+// (ads_dimension_availability) alleen na een geslaagde historievraag, vanaf de oudste maand die kwam
+// (historieBeschikbaarheid). Review historie, punten 1, 3 en 4; lib/sync/__historie_test.ts H6-H8.
+//
+// CONTROLE NA DE EERSTE NACHT (review historie, punt 6). De eerste nacht na de deploy halen alle Google-klanten
+// tegelijk in, en daarmee verandert de rekenbasis voor allemaal tegelijk. Na de nachtsync (alleen SELECT):
+//   - per klant historieVan op de rij van de maandlaag in sync_runs, en min(month) = historieStart in
+//     ads_account_monthly en ads_campaign_monthly (of later bij een jong account, met earliest_month in
+//     ads_dimension_availability op dezelfde maand);
+//   - 2025 telt nu volledig mee in computeMonthlyExpected (lib/forecast.ts), en isMature kan omslaan
+//     (MATURE_MIN_FULL_YEARS = 1): prognose en seizoensvorm kunnen per klant verschuiven;
+//   - er komen geschatte jaardoelen bij (regel A slaagt nu), dus Code Rood en health kunnen die ochtend een golf nieuwe
+//     "achter op doel"-signalen geven: lees ze als gevolg van de nieuwe basis, niet als een omslag bij de klanten;
+//   - geen productdataset "ophalen mislukt" die er de nacht ervoor niet was.
 
 /** Zoveel VOLLE maanden terug (plus de lopende) vragen de HISTORIE_DATASETS. */
 export const HISTORIE_MAANDEN = 24;
@@ -552,6 +569,31 @@ export const HISTORIE_MAANDEN = 24;
 export const HISTORIE_DATASETS: readonly string[] = ["ads_account_monthly", "ads_account_weekly", "ads_campaign_monthly"];
 /** De getters erachter (de toets legt ze naast de aanroepen in de orchestrator). */
 export const HISTORIE_GETTERS: readonly string[] = ["getAccountMetricsByMonth", "getAccountMetricsByWeek", "getCampaignMetricsByMonth"];
+
+/**
+ * De rijen vanaf de MAAND van `van` (`date` is "YYYY-MM-DD"; op maand, zodat een venster dat midden in een maand
+ * begint die maand meeneemt). Voor alles wat de orchestrator AFLEIDT uit de campagnemaanden: die komen op een
+ * historienacht over 24 maanden, en een afleiding die naast een vraag met een korter venster staat, hoort hetzelfde
+ * venster te zien (review historie, punten 1 en 4: de producttoets en het uitvouwen van de accountlijst). Puur.
+ */
+export function vanafMaand<T extends { date: string }>(rijen: readonly T[], van: string): T[] {
+  const m = van.slice(0, 7);
+  return rijen.filter((r) => String(r.date ?? "").slice(0, 7) >= m);
+}
+
+/**
+ * De beschikbaarheid van een HISTORIE_DATASET na een GESLAAGDE historievraag (ads_dimension_availability): de oudste
+ * maand die echt kwam en het aantal volle maanden vanaf daar tot de maand van `eind` (hoogstens HISTORIE_MAANDEN). Niet
+ * het begin van de vraag: een account dat later begint, kreeg anders "24 maanden vanaf december 2024" (review historie,
+ * punt 3). Zonder rijen alleen 0 maanden; de oudste maand blijft dan staan. Puur.
+ */
+export function historieBeschikbaarheid(datums: readonly string[], eind: string): { earliest_month?: string; months_available: number } {
+  const geldig = datums.map((d) => String(d ?? "").slice(0, 7)).filter((m) => /^\d{4}-\d{2}$/.test(m)).sort();
+  if (geldig.length === 0) return { months_available: 0 };
+  const oudste = geldig[0];
+  const verschil = (Number(eind.slice(0, 4)) - Number(oudste.slice(0, 4))) * 12 + Number(eind.slice(5, 7)) - Number(oudste.slice(5, 7));
+  return { earliest_month: `${oudste}-01`, months_available: Math.max(0, Math.min(HISTORIE_MAANDEN, verschil)) };
+}
 
 /** De 1e van de maand HISTORIE_MAANDEN maanden vóór de maand van `eind` ("YYYY-MM-DD"). Puur. */
 export function historieStart(eind: string): string {

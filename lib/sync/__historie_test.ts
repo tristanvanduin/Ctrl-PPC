@@ -10,6 +10,10 @@
 //   H3  een mislukte inhaalvraag: geen historie genoteerd, de maandlaag niet vers, de volgende nacht opnieuw
 //   H4  een klant met al 24 maanden: geen inhaalvraag
 //   H5  het quotum: 26 klanten die tegelijk inhalen, blijven onder de Explorer-grens (2.880 per dag)
+//   H6  de producttoets kijkt naar het venster van de productvraag: een ENABLED Shopping-campagne met alleen kosten 24
+//       maanden terug geeft op de inhaalnacht en de weekdag geen "ophalen mislukt" (review historie, punt 1)
+//   H7  de accountlijst wordt uitgevouwen over de campagnes van 14 maanden, ook op een 24-maandennacht (punt 4)
+//   H8  de beschikbaarheid: een jong account vanaf zijn eigen begin, een mislukte historievraag laat hem staan (punt 3)
 //
 // Elke regel van H2-H4 faalt met de historie teruggedraaid (de drie getters weer op maandStart): dan vraagt geen
 // enkele vraag historieStart.
@@ -20,6 +24,7 @@ import { readFileSync } from "node:fs";
 import { syncClient, historieNa, type DatasetResult } from "./orchestrator";
 import {
   historieStart, planHistorie, laagStandUitRuns, weekdagVanKlant, dagIndex, MAANDLAAG, HISTORIE_DATASETS, HISTORIE_GETTERS, HISTORIE_MAANDEN,
+  vanafMaand, historieBeschikbaarheid,
   type MaandBesluit,
 } from "./wekelijkse-laag";
 import { maandagVanWeek } from "../api/google-weekvensters";
@@ -66,6 +71,17 @@ const DAG = 86_400_000;
   check("H1 historieNa: een kort venster noteert niets nieuws", historieNa(ok(HISTORIE_DATASETS), { besluit: { start: "2026-11-01", historie: false, inhalen: false, reden: "" }, doel: "2024-12-01", vorige: "2024-12-01" }) === "2024-12-01");
   check("H1 historieNa: het vroegste begin blijft staan", historieNa(ok(HISTORIE_DATASETS), { besluit: { ...besluit, start: "2025-01-01" }, doel: "2025-01-01", vorige: "2024-12-01" }) === "2024-12-01");
 
+  // vanafMaand en historieBeschikbaarheid (review historie, punten 1, 3 en 4).
+  const rijen = [{ date: "2024-12-01" }, { date: "2025-09-01" }, { date: "2025-10-01" }, { date: "2026-11-01" }];
+  check("H1 vanafMaand: op maand, ook als het venster midden in een maand begint",
+    JSON.stringify(vanafMaand(rijen, "2025-10-15").map((x) => x.date)) === JSON.stringify(["2025-10-01", "2026-11-01"]) && vanafMaand(rijen, "2024-12-01").length === 4);
+  check("H1 historieBeschikbaarheid: de oudste maand die kwam, en de volle maanden tot de maand van eind",
+    JSON.stringify(historieBeschikbaarheid(["2024-12-01", "2026-12-01", "2025-06-01"], "2026-12-10")) === JSON.stringify({ earliest_month: "2024-12-01", months_available: 24 }));
+  check("H1 historieBeschikbaarheid: een jong account telt vanaf zijn eigen begin",
+    JSON.stringify(historieBeschikbaarheid(["2026-03-01", "2026-12-01"], "2026-12-10")) === JSON.stringify({ earliest_month: "2026-03-01", months_available: 9 }));
+  check("H1 historieBeschikbaarheid: weken worden maanden, nooit meer dan 24", historieBeschikbaarheid(["2024-11-25"], "2026-12-10").earliest_month === "2024-11-01" && historieBeschikbaarheid(["2024-11-25"], "2026-12-10").months_available === 24);
+  check("H1 historieBeschikbaarheid: zonder rijen alleen 0 maanden (de oudste maand blijft staan)", JSON.stringify(historieBeschikbaarheid([], "2026-12-10")) === JSON.stringify({ months_available: 0 }));
+
   // De drie getters met historieVan in de orchestrator zijn precies HISTORIE_GETTERS, en de lijsten horen bij elkaar.
   const orch = readFileSync("lib/sync/orchestrator.ts", "utf8");
   const metHistorie = [...new Set([...orch.matchAll(/\b(get[A-Za-z]+)\(credentials, customerId, (?:historieVan|maandagVanWeek\(historieVan\))/g)].map((m) => m[1]))].sort();
@@ -99,20 +115,45 @@ function maanden(start: string, eind: string): string[] {
   return uit;
 }
 
-function regels(opties: { campagneFout?: boolean } = {}): NepRegel[] {
+interface NachtOpties {
+  campagneFout?: boolean;
+  volledig?: boolean;
+  /** Twee campagnes met kosten ALLEEN in de oudste maand van een 24-maandenvraag: een ENABLED Shopping en een PAUSED Search. */
+  oud?: boolean;
+  /** Een accountlijst met uitsluitingen (ACCOUNT_LEVEL_NEGATIVE_KEYWORDS), gekoppeld aan het account. */
+  accountlijst?: boolean;
+  /** Een jong account: account- en campagnemaanden pas vanaf deze maand. */
+  vanaf?: string;
+}
+
+function regels(opties: NachtOpties = {}): NepRegel[] {
   const eindVan = (q: string) => /AND '(\d{4}-\d{2}-\d{2})'/.exec(q)?.[1] ?? "";
   const stroom = (naam: string, past: (q: string) => boolean, results: (q: string) => unknown[]): NepRegel =>
     ({ naam, past: (v) => isStroom(v) && past(gaql(v)), antwoord: (v) => ({ json: [{ results: results(gaql(v)) }] }) });
   const metrics = { impressions: "100", clicks: "10", costMicros: "20000000", conversions: 2, conversionsValue: 40 };
+  const vanafJong = (lijst: string[]) => (opties.vanaf ? lijst.filter((m) => m >= opties.vanaf!) : lijst);
+  const oudeCampagnes = (q: string) => opties.oud && lang(q, historieStart(eindVan(q)))
+    ? [
+      { campaign: { id: "2", name: "Oud Shopping", status: "ENABLED", advertisingChannelType: "SHOPPING" }, segments: { month: van(q) }, metrics },
+      { campaign: { id: "3", name: "Oud Search", status: "PAUSED", advertisingChannelType: "SEARCH" }, segments: { month: van(q) }, metrics },
+    ]
+    : [];
   return [
     { naam: "token", past: (v) => v.url === TOKEN, antwoord: { json: { access_token: "at", expires_in: 3600, token_type: "Bearer" } } },
+    ...(opties.accountlijst ? [
+      stroom("accountlijst", (q) => /FROM shared_criterion/.test(q), () => [{ sharedSet: { id: "9", name: "Merk uit", type: "ACCOUNT_LEVEL_NEGATIVE_KEYWORDS" }, sharedCriterion: { keyword: { text: "gratis", matchType: "BROAD" } } }]),
+      stroom("accountlijst-koppeling", (q) => /FROM customer_negative_criterion/.test(q), () => [{ customerNegativeCriterion: { type: "NEGATIVE_KEYWORD_LIST", negativeKeywordList: { sharedSet: "customers/5556667778/sharedSets/9" } } }]),
+    ] : []),
     // De accountmaanden: één rij per maand van het gevraagde venster (een leeg antwoord terwijl er maanden staan,
     // telt als mislukt: lib/sync/leeg-antwoord.ts).
-    stroom("accountmaanden", isAccountMaand, (q) => maanden(van(q), eindVan(q)).map((month) => ({ customer: { currencyCode: "EUR" }, segments: { month }, metrics }))),
+    stroom("accountmaanden", isAccountMaand, (q) => vanafJong(maanden(van(q), eindVan(q))).map((month) => ({ customer: { currencyCode: "EUR" }, segments: { month }, metrics }))),
     stroom("accountweken", isAccountWeek, (q) => [{ segments: { week: maandagVanWeek(van(q)) }, metrics }]),
     opties.campagneFout
       ? { naam: "campagnefout", past: (v) => isStroom(v) && isCampagneMaand(gaql(v)), antwoord: { status: 500, json: { error: { code: 500, status: "INTERNAL", message: "kapot" } } } }
-      : stroom("campagnemaanden", isCampagneMaand, (q) => maanden(van(q), eindVan(q)).map((month) => ({ campaign: { id: "1", name: "Search", status: "ENABLED", advertisingChannelType: "SEARCH" }, segments: { month }, metrics }))),
+      : stroom("campagnemaanden", isCampagneMaand, (q) => [
+        ...vanafJong(maanden(van(q), eindVan(q))).map((month) => ({ campaign: { id: "1", name: "Search", status: "ENABLED", advertisingChannelType: "SEARCH" }, segments: { month }, metrics })),
+        ...oudeCampagnes(q),
+      ]),
     stroom("rest", () => true, () => []),
   ];
 }
@@ -127,12 +168,12 @@ function gewoneNacht(plus: number): Date {
   return new Date(t);
 }
 
-async function nacht(sb: FakeSupabase, nep: ReturnType<typeof installeerNepFetch>, nu: Date, opties: { campagneFout?: boolean; volledig?: boolean } = {}) {
+async function nacht(sb: FakeSupabase, nep: ReturnType<typeof installeerNepFetch>, nu: Date, opties: NachtOpties = {}) {
   await nep.wachtTotStil();
   nep.zet(regels(opties));
   const res = await syncClient({
     supabase: sb as never,
-    credentials: { clientId: "a", clientSecret: "b", refreshToken: `rt-historie-${nu.getTime()}-${opties.campagneFout ? 1 : 0}-${opties.volledig ? 1 : 0}`, developerToken: "d" },
+    credentials: { clientId: "a", clientSecret: "b", refreshToken: `rt-historie-${nu.getTime()}-${JSON.stringify(opties)}`, developerToken: "d" },
     clientId: K, customerId: "5556667778", syncType: "scheduled", nu, ...(opties.volledig ? { volledig: true } : {}),
   });
   await nep.wachtTotStil();
@@ -266,6 +307,73 @@ async function keten(): Promise<void> {
     // De handmatige "alles"-sync (de knop van de platformbeheerder) vraagt de historie ook.
     const n2 = await nacht(sb, nep, gewoneNacht(2), { volledig: true });
     check("H4 handmatig alles: de drie vragen over 24 maanden", n2.vragen.filter((q) => lang(q, historieStart(gewoneNacht(2).toISOString().slice(0, 10)))).filter(isHistorieVraag).length === 3);
+  }
+
+  // ── H6: de producttoets ziet het venster van de productvraag, niet de 24 maanden (review historie, punt 1) ──
+  //   Een ENABLED Shopping-campagne met kosten alleen 24 maanden terug, en geen productrijen: op de inhaalnacht en op
+  //   de weekdag geen "ophalen mislukt" (en geen peilvraag), want de productvraag kijkt niet zo ver terug.
+  {
+    const sb = new FakeSupabase({ upsertOpSleutel: true });
+    sb.faalOp("google_dag_stand", "Could not find the table 'public.google_dag_stand' in the schema cache");
+    await nacht(sb, nep, gewoneNacht(0));
+    zonderHistorie(sb);
+    const d1 = gewoneNacht(1);
+    const n1 = await nacht(sb, nep, d1, { oud: true });
+    const peil = (vragen: string[]) => vragen.filter((q) => /FROM shopping_performance_view/.test(q) && !/segments\.product_item_id/.test(q)).length;
+    check("H6 voorwaarde: de inhaalnacht vroeg 24 maanden en kreeg de oude Shopping-campagne",
+      r(n1.res, MAANDLAAG)?.laag?.historieVan === historieStart(d1.toISOString().slice(0, 10)) && (sb.tables.ads_campaign_monthly_legacy ?? []).some((x) => x.campaign_name === "Oud Shopping"),
+      JSON.stringify(r(n1.res, MAANDLAAG)?.laag));
+    check("H6 inhaalnacht: beide productdatasets geslaagd, geen peilvraag",
+      r(n1.res, "ads_product_performance_monthly")?.success === true && r(n1.res, "google_ads_product_performance")?.success === true && peil(n1.vragen) === 0,
+      JSON.stringify([r(n1.res, "ads_product_performance_monthly"), r(n1.res, "google_ads_product_performance"), peil(n1.vragen)]));
+    let wd = Date.UTC(2026, 11, 14, 8, 20);
+    while (dagIndex(new Date(wd)) !== W) wd += DAG;
+    const n2 = await nacht(sb, nep, new Date(wd), { oud: true });
+    check("H6 weekdag: beide productdatasets geslaagd, geen peilvraag",
+      r(n2.res, MAANDLAAG)?.laag?.venster?.volledig === true && r(n2.res, "ads_product_performance_monthly")?.success === true && r(n2.res, "google_ads_product_performance")?.success === true && peil(n2.vragen) === 0,
+      JSON.stringify([r(n2.res, "ads_product_performance_monthly"), peil(n2.vragen)]));
+  }
+
+  // ── H7: de accountlijst wordt uitgevouwen over de campagnes van 14 maanden, ook op een 24-maandennacht (punt 4) ──
+  {
+    const sb = new FakeSupabase({ upsertOpSleutel: true });
+    sb.faalOp("google_dag_stand", "Could not find the table 'public.google_dag_stand' in the schema cache");
+    const n = await nacht(sb, nep, gewoneNacht(0), { oud: true, accountlijst: true, volledig: true });
+    const namen = [...new Set((sb.tables.ads_negative_keywords ?? []).map((x) => String(x.campaign_name)))].sort();
+    check("H7 voorwaarde: de nacht vroeg 24 maanden en schreef de uitsluitingen", r(n.res, "ads_negative_keywords")?.success === true && namen.length > 0,
+      JSON.stringify([r(n.res, "ads_negative_keywords"), namen]));
+    check("H7 de accountlijst geldt voor de campagne uit het venster, niet voor de gepauzeerde van 24 maanden terug",
+      namen.includes("Search") && !namen.includes("Oud Search") && !namen.includes("Oud Shopping"), namen.join(","));
+  }
+
+  // ── H8: de beschikbaarheid na een historievraag (punt 3) ──
+  //   a. Een jong account: de oudste maand die kwam, niet het begin van de vraag.
+  {
+    const sb = new FakeSupabase({ upsertOpSleutel: true });
+    sb.faalOp("google_dag_stand", "Could not find the table 'public.google_dag_stand' in the schema cache");
+    const d0 = gewoneNacht(0);
+    await nacht(sb, nep, d0, { vanaf: "2026-03-01" });
+    const dim = (naam: string) => (sb.tables.ads_dimension_availability ?? []).find((x) => x.dimension === naam);
+    const verwacht = (Number(d0.toISOString().slice(0, 4)) - 2026) * 12 + Number(d0.toISOString().slice(5, 7)) - 3;
+    check("H8a jong account: vanaf maart 2026, zoveel maanden als er zijn",
+      dim("account")?.earliest_month === "2026-03-01" && dim("account")?.months_available === verwacht && dim("campaign")?.earliest_month === "2026-03-01" && dim("campaign")?.months_available === verwacht,
+      JSON.stringify([dim("account"), dim("campaign"), verwacht]));
+  }
+  //   b. Een historievraag die mislukt, laat de kolommen van de vorige ophaal staan.
+  {
+    const sb = new FakeSupabase({ upsertOpSleutel: true });
+    sb.faalOp("google_dag_stand", "Could not find the table 'public.google_dag_stand' in the schema cache");
+    await nacht(sb, nep, gewoneNacht(0));
+    zonderHistorie(sb);
+    const dim = (naam: string) => (sb.tables.ads_dimension_availability ?? []).find((x) => x.dimension === naam);
+    const voor = { earliest_month: dim("campaign")?.earliest_month, months_available: dim("campaign")?.months_available };
+    sb.faalOp("ads_campaign_monthly_legacy", "schrijven mislukt");
+    const n1 = await nacht(sb, nep, gewoneNacht(1));
+    check("H8b voorwaarde: de campagnemaanden mislukten op de inhaalnacht", r(n1.res, "ads_campaign_monthly")?.success === false);
+    check("H8b de beschikbaarheid van de campagnes blijft die van de vorige ophaal (niet 0 maanden vanaf het begin van de vraag)",
+      typeof voor.earliest_month === "string" && Number(voor.months_available ?? 0) > 0 && dim("campaign")?.earliest_month === voor.earliest_month && dim("campaign")?.months_available === voor.months_available && dim("campaign")?.is_available === false,
+      JSON.stringify([voor, dim("campaign")]));
+    delete sb.fouten.ads_campaign_monthly_legacy;
   }
 
   // ── H5: het quotum als alle 26 Google-klanten tegelijk inhalen ──

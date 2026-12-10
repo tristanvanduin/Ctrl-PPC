@@ -5,7 +5,7 @@ import { addMonths } from "../period/period-range";
 import type { ApiMonthlyData, YearDataInput } from "./adapter";
 import type { ClientAnnualData, DoelHerkomstPerMetric } from "../types";
 import type { Kanaal } from "../kanalen/beschikbaar";
-import { schattingUitJaren } from "@/lib/analysis/standaard-jaardoel";
+import { schattingUitJaren, metKanaalregel } from "@/lib/analysis/standaard-jaardoel";
 import {
   resolveChannelConversionConfig,
   type ChannelConversionChannel,
@@ -415,7 +415,9 @@ export async function fetchBlendedHistoricalData(
   // partiële maand begint), zonder Meta en LinkedIn. Sinds Microsoft uit de dagtabel meetelt, ligt
   // het daardoor zo'n 30% hoger dan het Google-only doel van eerder (omzet € 282.062 -> € 365.334).
   // De regel zelf is niet veranderd; zijn invoer wel. "Het laatst volledige jaar" uit
-  // standaard-jaardoel.ts is het dus per kanaal niet.
+  // standaard-jaardoel.ts is het dus per kanaal niet. (Sinds 10 december 2026 geeft de demo hier geen
+  // geschat doel meer: Microsoft begint midden in 2025, zie metKanaalregel hieronder. Een ingevoerd doel
+  // blijft gewoon staan.)
   //
   // Welke regel er hoort bij een vorig jaar met een andere kanaalmix (alleen kanalen met een vol
   // vorig jaar, elk nieuw kanaal op zijn eigen prognose erbij, of geen standaarddoel) is een open
@@ -427,7 +429,16 @@ export async function fetchBlendedHistoricalData(
   // elk van de twaalf maanden van vorig jaar kosten had (regel A), en omzet niet bij een omzetmeting
   // die per maand een orde van grootte verspringt (regel B). Daarvoor nam dit het laatste jaar met
   // data, ook een deeljaar: een klant vanaf oktober 2025 kreeg drie maanden x 1,05 als jaarbudget.
-  const schatting = schattingUitJaren(historicalYears, currentYear, currentYearMonthly, realizedThroughMonth);
+  //
+  // En per kanaal (metKanaalregel, review historie punt 2): een kanaal waarvan de reeks midden in vorig jaar begint,
+  // maakt vorig jaar onvolledig, ook als de som elke maand kosten had. Anders gaf Google met 24 maanden naast Meta,
+  // LinkedIn of Microsoft met 13 een doel van januari tot oktober alleen Google. Een kanaal dat pas dit jaar begint,
+  // valt erbuiten (de open beslissing hierboven).
+  const schatting = metKanaalregel(
+    schattingUitJaren(historicalYears, currentYear, currentYearMonthly, realizedThroughMonth),
+    perKanaal.map((k) => ({ kanaal: k.kanaal, reeks: k.maanden.map((m) => ({ maand: m.month.slice(0, 7), conversions: m.conversions, revenue: m.revenue, adSpend: m.adSpend })) })),
+    currentYear,
+  );
 
   return {
     currentYear,

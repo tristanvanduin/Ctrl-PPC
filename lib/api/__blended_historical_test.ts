@@ -463,6 +463,40 @@ async function main() {
     check("standlezer faalt -> terugval op de eigen rijen, de stand blijft februari", stand3?.dataTot === "2026-02-28" && uit3?.realizedThroughMonth === 2, JSON.stringify(stand3));
   }
 
+  // ── Ongelijke diepte per kanaal: Google 24 maanden, Meta 13 (review historie, punt 2) ─────────
+  //
+  // Sinds de Google-sync 24 maanden bewaart (lib/sync/wekelijkse-laag.ts, planHistorie) en Meta 13, had de SOM van
+  // de kanalen elke maand van 2025 kosten (regel A geslaagd), terwijl januari tot oktober alleen Google was. Het doel
+  // werd dan "Google alleen plus drie maanden alle kanalen, keer 1,10". Een kanaal dat midden in vorig jaar begint,
+  // maakt vorig jaar onvolledig (metKanaalregel).
+  console.log("Google 24 maanden naast Meta 13: geen geschat jaardoel");
+  {
+    const maak = (metMeta: boolean, metaVan = "2025-11-01"): FakeSupabase => {
+      const sb = new FakeSupabase();
+      sb.seed("accounts", [{ id: "acc-h", client_id: "klant-h", name: "H", source: "google_ads", external_id: "1", agency_id: "a" }]);
+      sb.seed("client_settings", [{ client_id: "klant-h", channel_conversion_config: null }]);
+      const maanden: string[] = [];
+      for (let d = new Date(Date.UTC(2024, 11, 1)); d < new Date(Date.UTC(2026, 11, 1)); d.setUTCMonth(d.getUTCMonth() + 1)) maanden.push(d.toISOString().slice(0, 10));
+      sb.seed("fact_core", maanden.map((m) => ({ account_id: "acc-h", channel: "google", level: "account", grain: "month", period_start: m, impressions: 0, clicks: 0, cost: 1000, conversions: 10, conv_value: 3000 })));
+      sb.seed("ads_account_monthly", maanden.map((m) => ({ client_id: "klant-h", month: m })));
+      sb.seed("client_sync_status", [{ client_id: "klant-h", last_successful_sync_at: "2026-12-10T08:20:00Z" }]);
+      if (metMeta) sb.seed("meta_account_daily", dagen(metaVan, "2026-12-09", (d) => ({ client_id: "klant-h", date: d, entity_id: "m1", impressions: 10, link_clicks: 1, spend: 50, conversions: 1, leads: 0, conversion_value: 100 })));
+      return sb;
+    };
+    const herkomst = (u: Uitkomst) => (u as { doelHerkomst?: Record<string, { soort: string; reden?: { soort: string; kanaal?: string; vanaf?: string | null } }> } | null)?.doelHerkomst;
+    const metMeta = await haal(maak(true), "klant-h", "2026-12-10");
+    const h = herkomst(metMeta);
+    check("Google 24 + Meta vanaf november 2025: geen geschat jaardoel, met Meta als reden",
+      ["conversions", "revenue", "adSpend"].every((k) => h?.[k]?.soort === "geen" && h?.[k]?.reden?.soort === "vorig-jaar-onvolledig" && h?.[k]?.reden?.kanaal === "meta" && h?.[k]?.reden?.vanaf === "2025-11"),
+      JSON.stringify(h));
+    const alleenGoogle = herkomst(await haal(maak(false), "klant-h", "2026-12-10"));
+    check("dezelfde klant zonder Meta: het geschatte jaardoel (Google heeft heel 2025)", alleenGoogle?.conversions?.soort === "standaard" && alleenGoogle?.revenue?.soort === "standaard", JSON.stringify(alleenGoogle));
+    const metaVanJanuari = herkomst(await haal(maak(true, "2025-01-01"), "klant-h", "2026-12-10"));
+    check("Meta vanaf januari 2025: wel een geschat jaardoel (beide kanalen het hele jaar)", metaVanJanuari?.conversions?.soort === "standaard", JSON.stringify(metaVanJanuari));
+    const metaDitJaar = herkomst(await haal(maak(true, "2026-03-01"), "klant-h", "2026-12-10"));
+    check("Meta pas dit jaar: buiten deze regel (de open beslissing over de kanaalmix blijft staan)", metaDitJaar?.conversions?.soort === "standaard", JSON.stringify(metaDitJaar));
+  }
+
   console.log("Geen account of geen data: null");
   {
     const sb = new FakeSupabase();

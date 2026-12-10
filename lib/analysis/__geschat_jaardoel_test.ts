@@ -12,7 +12,7 @@
 
 import { createRequire } from "node:module";
 import {
-  eersteMaandMetKosten, geenDoelZin, geschatJaardoel, jaarVolledigGemeten, jaardoelMetSchatting,
+  eersteMaandMetKosten, geenDoelZin, geschatJaardoel, kanaalBegintInVorigJaar, jaarVolledigGemeten, jaardoelMetSchatting,
   omzetmetingOnbetrouwbaar, OMZET_ROAS_FACTOR_MAX, schattingUitJaren, standaardJaardoel, type Reeksmaand,
 } from "./standaard-jaardoel";
 import { actieveMetrics, computeForecast } from "../forecast";
@@ -334,6 +334,22 @@ console.log("Regel C: de budgetstatus");
   check("50%: sterk achter, rood", b(0.5).soort === "sterk-achter" && b(0.5).kleur === "#ef4444");
   check("op tempo, maar de conversies sterk achter: inefficiënt", b(1.0, { conversieTempo: 0.5 }).soort === "inefficient");
   check("zonder doel: geen oordeel, grijs", b(1.2, { annualTarget: 0 }).soort === "geen-doel" && b(1.2, { herkomst: { soort: "geen", reden: { soort: "vorig-jaar-onvolledig", jaar: 2025, vanaf: "2025-10" } } }).soort === "geen-doel");
+}
+
+// Regel A per kanaal (Alle kanalen; review historie, punt 2): een kanaal dat midden in vorig jaar begint.
+{
+  const reeks = (van: string, tot: string): Reeksmaand[] => {
+    const uit: Reeksmaand[] = [];
+    for (let d = new Date(`${van}-01T00:00:00Z`); d.toISOString().slice(0, 7) <= tot; d.setUTCMonth(d.getUTCMonth() + 1)) uit.push({ maand: d.toISOString().slice(0, 7), conversions: 1, revenue: 1, adSpend: 1 });
+    return uit;
+  };
+  const google = { kanaal: "google" as const, reeks: reeks("2024-12", "2026-11") };
+  check("per kanaal: Google 24 maanden en Meta vanaf november 2025 -> Meta", JSON.stringify(kanaalBegintInVorigJaar([google, { kanaal: "meta", reeks: reeks("2025-11", "2026-11") }], 2026)) === JSON.stringify({ kanaal: "meta", vanaf: "2025-11" }));
+  check("per kanaal: een kanaal vanaf januari van vorig jaar telt gewoon", kanaalBegintInVorigJaar([google, { kanaal: "meta", reeks: reeks("2025-01", "2026-11") }], 2026) === null);
+  check("per kanaal: een kanaal dat pas dit jaar begint, valt erbuiten", kanaalBegintInVorigJaar([google, { kanaal: "linkedin", reeks: reeks("2026-04", "2026-11") }], 2026) === null);
+  check("per kanaal: maanden zonder kosten tellen niet als begin", kanaalBegintInVorigJaar([{ kanaal: "microsoft", reeks: [{ maand: "2025-03", conversions: 0, revenue: 0, adSpend: 0 }, ...reeks("2026-02", "2026-11")] }], 2026) === null);
+  const zin = geenDoelZin({ soort: "vorig-jaar-onvolledig", jaar: 2025, vanaf: "2025-11", kanaal: "meta" });
+  check("per kanaal: de zin noemt het kanaal en de maand", /niet voor elk kanaal volledig gemeten \(Meta vanaf november 2025\)/.test(zin), zin);
 }
 
 instellingen().catch((e) => check("Instellingen: draait", false, String(e))).finally(() => {

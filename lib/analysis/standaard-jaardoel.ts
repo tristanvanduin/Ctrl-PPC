@@ -195,6 +195,51 @@ export function geschatJaardoel(reeks: readonly Reeksmaand[], huidigJaar: number
   };
 }
 
+/** De kanalen van Alle kanalen (lib/api/blended-historical.ts, BlendedKanaalReeks). */
+export type BlendKanaal = "google" | "meta" | "linkedin" | "microsoft";
+
+/**
+ * Regel A PER KANAAL, voor Alle kanalen (review historie, punt 2, 10 december 2026). Regel A telt de kosten van de
+ * kanalen per maand op. Sinds Google 24 maanden terug bewaart (lib/sync/wekelijkse-laag.ts, planHistorie) en Meta,
+ * LinkedIn en Microsoft 13 maanden, was vorig jaar voor een klant met meer kanalen "volledig" op Google alleen: januari
+ * tot oktober Google, daarna alle kanalen, keer 1,10. Dat doel lag te laag en de pacing van dit jaar (alle kanalen)
+ * structureel erboven.
+ *
+ * De regel: een kanaal waarvan de reeks (de eerste maand met kosten) MIDDEN in vorig jaar begint, maakt vorig jaar
+ * onvolledig gemeten, ook als de som elke maand kosten heeft. Of dat kanaal toen echt begon of alleen niet verder terug
+ * is opgehaald, is uit de data niet te zien; beide zijn een ander jaar dan het lopende. Een kanaal dat in januari van
+ * vorig jaar of eerder begint, telt gewoon. Een kanaal dat pas DIT jaar begint, valt hier buiten: dat is de open
+ * beslissing over een andere kanaalmix in de kop van blended-historical.ts, en die blijft staan. Het eerste kanaal (in
+ * de gegeven volgorde) dat zo begint, met zijn eerste maand; null als er geen is. Puur.
+ */
+export function kanaalBegintInVorigJaar(
+  kanalen: readonly { kanaal: BlendKanaal; reeks: readonly Reeksmaand[] }[],
+  huidigJaar: number,
+): { kanaal: BlendKanaal; vanaf: string } | null {
+  const vorig = String(huidigJaar - 1);
+  for (const k of kanalen) {
+    const eerste = eersteMaandMetKosten(k.reeks);
+    if (eerste && eerste.slice(0, 4) === vorig && eerste.slice(5, 7) !== "01") return { kanaal: k.kanaal, vanaf: eerste };
+  }
+  return null;
+}
+
+/**
+ * Een schatting (schattingUitJaren) zonder doel als een kanaal vorig jaar midden in het jaar begint
+ * (kanaalBegintInVorigJaar). Het rekendoel blijft (de prognose rekent ermee en haalt het doel daarna weg, zoals bij
+ * regel A); alleen de herkomst wordt "geen" met het kanaal erbij.
+ */
+export function metKanaalregel(
+  s: { targetCurrentYear: ClientAnnualData; doelHerkomst: Required<DoelHerkomstPerMetric> },
+  kanalen: readonly { kanaal: BlendKanaal; reeks: readonly Reeksmaand[] }[],
+  huidigJaar: number,
+): { targetCurrentYear: ClientAnnualData; doelHerkomst: Required<DoelHerkomstPerMetric> } {
+  const deels = kanaalBegintInVorigJaar(kanalen, huidigJaar);
+  if (!deels) return s;
+  const geen: DoelHerkomst = { soort: "geen", reden: { soort: "vorig-jaar-onvolledig", jaar: huidigJaar - 1, vanaf: deels.vanaf, kanaal: deels.kanaal } };
+  return { targetCurrentYear: s.targetCurrentYear, doelHerkomst: { conversions: geen, revenue: geen, adSpend: geen } };
+}
+
 /**
  * De schatting zoals computeForecast hem leest: het rekendoel als targetCurrentYear, met de herkomst
  * ernaast. Waar die "geen" zegt, rekent de prognose met het getal en haalt computeForecast het doel
@@ -251,6 +296,8 @@ export function geenDoelHerkomst(reden: GeenDoelReden): string {
     : "geen: vorig jaar niet gemeten";
 }
 
+const KANAALNAAM: Record<BlendKanaal, string> = { google: "Google Ads", meta: "Meta", linkedin: "LinkedIn", microsoft: "Microsoft Ads" };
+
 /**
  * De ene zin die een scherm zet waar anders een oordeel tegen het doel stond. Kort, en zonder het
  * getal: er is geen getal.
@@ -258,6 +305,9 @@ export function geenDoelHerkomst(reden: GeenDoelReden): string {
 export function geenDoelZin(reden: GeenDoelReden): string {
   if (reden.soort === "omzetmeting") {
     return "Geen omzetdoel: de omzetmeting wisselt te sterk per maand. Controleer de conversiewaarde.";
+  }
+  if (reden.kanaal) {
+    return `Geen jaardoel: vorig jaar is niet voor elk kanaal volledig gemeten (${KANAALNAAM[reden.kanaal]} vanaf ${reden.vanaf ? maandJaarTekst(reden.vanaf) : "later"}). Voer een doel in bij Instellingen.`;
   }
   return "Geen jaardoel: vorig jaar is niet volledig gemeten. Voer een doel in bij Instellingen.";
 }

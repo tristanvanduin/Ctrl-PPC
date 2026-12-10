@@ -19,6 +19,7 @@ import { saveProposalsReplacingPending, type SprintHypothesisRow } from "@/lib/s
 import { today } from "@/lib/reporting-date";
 import { supabaseForClient } from "@/lib/demo/server-supabase";
 import { vereisKlantToegangUitBody } from "@/lib/auth/server";
+import { alleRijen, DataLaagFout } from "@/lib/analysis/db-veilig";
 
 const SOP_TYPE = "geo_clone";
 const sectionFor = (geoClone: string) => `geo_clone_${geoClone.toLowerCase()}_v1`;
@@ -41,12 +42,21 @@ async function runGeoCloneAnalysis(
   clientId: string,
   geoClone: string,
 ): Promise<{ result: GeoCloneAnalysisResult; rows: CampaignMonthlyRow[]; fairLabel: string } | { error: string; status: number }> {
+  // De campagnemaanden in pagina's (alleRijen): sinds de sync 24 maanden bewaart (lib/sync/wekelijkse-laag.ts,
+  // planHistorie) is deze lezing zonder datumfilter ongeveer twee keer zo groot, en een enkele lezing kapt stil af op
+  // het rijenplafond van PostgREST: dan vielen de NIEUWSTE maanden weg (oplopend gesorteerd). Op maand en campagne-id
+  // gesorteerd, zodat de pagina's elkaar niet overlappen (review historie, punt 5).
+  const campagneMaanden = alleRijen<CampaignMonthlyRow>((van, tot) => supabase
+    .from("ads_campaign_monthly")
+    .select("campaign_name, month, impressions, clicks, cost, conversions, conversions_value")
+    .eq("client_id", clientId)
+    .order("month", { ascending: true })
+    .order("campaign_id", { ascending: true })
+    .range(van, tot), "ads_campaign_monthly (geo-clone)")
+    .then((r) => ({ rijen: r.rijen, afgekapt: r.afgekapt, fout: null as string | null }))
+    .catch((e: unknown) => ({ rijen: [] as CampaignMonthlyRow[], afgekapt: false, fout: e instanceof DataLaagFout ? e.message : String(e) }));
   const [rowsRes, settingsRes, gcRes, metaCampRes, metaDailyRes, liCampRes, liDailyRes] = await Promise.all([
-    supabase
-      .from("ads_campaign_monthly")
-      .select("campaign_name, month, impressions, clicks, cost, conversions, conversions_value")
-      .eq("client_id", clientId)
-      .order("month", { ascending: true }),
+    campagneMaanden,
     supabase.from("client_settings").select("rai_events, kpi_targets, channel_conversion_config").eq("client_id", clientId).maybeSingle(),
     supabase.from("geo_clone_settings").select("goals, event").eq("client_id", clientId).eq("geo_clone", geoClone).maybeSingle(),
     supabase.from("meta_campaigns").select("campaign_id, name").eq("client_id", clientId),
@@ -55,7 +65,9 @@ async function runGeoCloneAnalysis(
     supabase.from("linkedin_campaign_daily").select("entity_urn, date, one_click_leads, external_website_conversions, post_click_conversions").eq("client_id", clientId),
   ]);
 
-  const rows = (rowsRes.data ?? []) as CampaignMonthlyRow[];
+  if (rowsRes.fout) return { error: `Campagne-maanddata niet te lezen: ${rowsRes.fout}`, status: 500 };
+  if (rowsRes.afgekapt) return { error: "Te veel campagne-maandrijen om volledig te lezen; de analyse zou de nieuwste maanden missen", status: 500 };
+  const rows = rowsRes.rijen;
   if (rows.length === 0) return { error: "Geen campagne-maanddata voor deze klant", status: 404 };
 
   const variant = FAIR_GEO_CLONES.find((v) => v.abbreviation === geoClone) ?? null;

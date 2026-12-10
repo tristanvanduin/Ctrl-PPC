@@ -46,7 +46,11 @@ export type DoelHerkomst =
 /** Waarom er geen geschat jaardoel is. */
 export type GeenDoelReden =
   /** Het basisjaar (vorig jaar) heeft niet in alle twaalf maanden kosten. `vanaf`: eerste maand met kosten ("YYYY-MM"), null zonder enige. */
-  | { soort: "vorig-jaar-onvolledig"; jaar: number; vanaf: string | null }
+  | {
+    soort: "vorig-jaar-onvolledig"; jaar: number; vanaf: string | null;
+    /** Alleen op Alle kanalen: het kanaal waarvan de reeks midden in vorig jaar begint (kanaalBegintInVorigJaar). */
+    kanaal?: "google" | "meta" | "linkedin" | "microsoft";
+  }
   /** Alleen omzet (en dus ROAS): de omzet per euro kosten wisselt te sterk om op te bouwen. */
   | { soort: "omzetmeting"; laagsteRoas: number; hoogsteRoas: number };
 

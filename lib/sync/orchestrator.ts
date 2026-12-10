@@ -171,7 +171,7 @@ import { maandagVanWeek } from "../api/google-weekvensters";
 import {
   leesLaagStand, planVooraf, poortVanaf, planNaPoort, planMaandvenster, overslaanTekst, conversieVensterDagen, maandSelectie,
   gebeurtenissenUit, MAANDLAAG, WEKELIJKSE_EENHEID_NAMEN, STANDAARD_CONVERSIEVENSTER_DAGEN,
-  planHistorie, historieStart, HISTORIE_DATASETS, HISTORIE_MAANDEN,
+  planHistorie, historieStart, HISTORIE_DATASETS, vanafMaand, historieBeschikbaarheid,
   type LaagInfo, type HistorieBesluit, type LaagPlan, type WekelijkseEenheid, type PoortUitkomst, type ConversieactieVenster,
 } from "./wekelijkse-laag";
 import { zoektermenBovenCampagne, beschrijfZoektermOverschrijding } from "./invarianten";
@@ -1068,7 +1068,11 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
   // assetgroepen) wordt geschreven; de melding gaat er na het schrijven overheen. Eén peilvraag erbij, alleen
   // in dit geval, zodat de melding zegt of de view zelf leeg is of onze vraag hem leeg maakt.
   const naSchrijvenFout: Record<string, string> = {};
-  const productLeeg = hasFetchFailure("getProductPerformanceByMonth") ? null : shoppingZonderProductrijen(prodRaw, campaignsRaw);
+  // De campagnemaanden in het venster van de productvraag (maandStart). campaignsRaw gaat op een historienacht 24
+  // maanden terug (planHistorie), de productvraag niet: een ENABLED Shopping-campagne met alleen kosten 15 tot 24
+  // maanden terug gaf anders elke historienacht "ophalen mislukt" plus een peilvraag (review historie, punt 1).
+  const campagnesProductvenster = vanafMaand(campaignsRaw, maandStart);
+  const productLeeg = hasFetchFailure("getProductPerformanceByMonth") ? null : shoppingZonderProductrijen(prodRaw, campagnesProductvenster);
   if (productLeeg) {
     const melding = productLeegMelding(productLeeg, await peilShoppingView(credentials, customerId, maandStart, endDate));
     naSchrijvenFout.ads_product_performance_monthly = melding;
@@ -1093,7 +1097,7 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
   const merchantMetPrijs = new Set(merchantSync.products.filter((m) => !!(m.source_payload_jsonb?.price || m.source_payload_jsonb?.salePrice)).map((m) => normalizeOfferId(m.offer_id)));
   let prijsPerProduct = new Map<string, number>();
   const catalogusTabel = p1Tabellen.has(PRODUCTEN_TABEL);
-  const productAccount = heeftProductcampagne([...metaRaw.map((m) => m.campaignType), ...campaignsRaw.filter((c) => c.cost > 0).map((c) => c.campaignType)]);
+  const productAccount = heeftProductcampagne([...metaRaw.map((m) => m.campaignType), ...campagnesProductvenster.filter((c) => c.cost > 0).map((c) => c.campaignType)]);
   const venster = productVenster(endDate);
   let catalogus: { rijen: ProductStand[] | null; fout: string | null; venster: { van: string; tot: string } } | null = null;
   if (catalogusTabel && productAccount && haalt("ads_shopping_products")) {
@@ -1589,12 +1593,16 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
   // gepauzeerde campagnes zonder cijfers in de laatste maanden. NIET uit ads_campaign_metadata: die tabel wordt alleen
   // ge-upsert en nooit opgeschoond, dus daar staan ook verwijderde campagnes (review stap "Weeklaag", punt 5); de
   // actieve komen elke nacht vers uit metaRaw. Zie opgeslagenGepauzeerd.
+  // De campagnemaanden over 14 maanden (startDate), ook op een historienacht (24 maanden, planHistorie): de lijst
+  // geldt voor de campagnes uit het venster, en dat venster hoort niet van het soort nacht af te hangen (review
+  // historie, punt 4). Op een korte nacht vult opgeslagenGepauzeerd uit de tabel aan, ook vanaf startDate.
+  const campagnesAccountlijst = vanafMaand(campaignsRaw, startDate);
   let opgeslagenCampagnes: Array<{ campaignName: string; campaignType: string; campaignStatus: string }> = [];
   if (haalt("ads_negative_keywords") && sharedNegRaw.some((n) => n.accountniveau) && !maandPlan.volledig) {
     const maanden = await supabase.from(schrijftabel("ads_campaign_monthly")).select("campaign_name, campaign_type, campaign_status, month").eq("client_id", clientId).gte("month", startDate).limit(20000);
     if (maanden.error) logger.warn(`[sync] opgeslagen campagnes van ${clientId} voor de accountlijst niet te lezen: ${maanden.error.message}`);
     opgeslagenCampagnes = opgeslagenGepauzeerd((maanden.data ?? []) as Array<Record<string, unknown>>, [
-      ...metaRaw.map((m) => m.campaignName), ...campaignsRaw.map((c) => c.campaignName),
+      ...metaRaw.map((m) => m.campaignName), ...campagnesAccountlijst.map((c) => c.campaignName),
     ]);
   }
 
@@ -1622,7 +1630,7 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
       // uit de campagnecijfers van het venster (een gepauzeerde campagne zonder cijfers in 14 maanden valt erbuiten).
       negativesToDbRows([...adGroupNegRaw, ...campaignNegRaw, ...vouwAccountlijstUit(sharedNegRaw, [
         ...metaRaw.map((m) => ({ campaignName: m.campaignName, campaignType: m.campaignType, campaignStatus: "ENABLED" })),
-        ...campaignsRaw.map((c) => ({ campaignName: c.campaignName, campaignType: c.campaignType, campaignStatus: c.campaignStatus })),
+        ...campagnesAccountlijst.map((c) => ({ campaignName: c.campaignName, campaignType: c.campaignType, campaignStatus: c.campaignStatus })),
         // De maandlaag: bij een kort maandvenster de opgeslagen gepauzeerde campagnes erbij (opgeslagenGepauzeerd).
         ...opgeslagenCampagnes,
       ])], clientId, now) as unknown as Record<string, unknown>[],
@@ -1706,6 +1714,11 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
 
   // Niet voor een overgeslagen dataset (de beschikbaarheid van de vorige ophaal blijft staan), en bij een kort
   // maandvenster niet voor een dataset met 0 rijen: die kan data hebben in de afgesloten maanden die deze run niet vroeg.
+  const historieDatums: Record<string, string[]> = {
+    ads_account_monthly: monthlyRaw.map((m) => m.date),
+    ads_account_weekly: weeklyRaw.map((m) => m.date),
+    ads_campaign_monthly: campaignsRaw.map((c) => c.date),
+  };
   const dimRows = datasetResults.filter((d) => !d.overgeslagen && (maandPlan.volledig || !d.success || d.rows > 0)).map((d) => ({
     client_id: clientId,
     dimension: dimensionNameForDataset(d.name),
@@ -1715,9 +1728,11 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
     // Alleen bij het volle venster: een kort venster ziet niet welke afgesloten maanden er staan, en zou anders
     // "13 maanden vanaf startDate" schrijven terwijl een eerdere ophaal er misschien minder schreef (review stap
     // "Weeklaag", punt 1). De upsert laat weggelaten kolommen staan.
-    // De HISTORIE_DATASETS met een historievraag in deze run: vanaf het begin daarvan, 24 maanden.
+    // De HISTORIE_DATASETS met een historievraag in deze run: alleen als hij SLAAGDE (anders blijven de kolommen van de
+    // vorige ophaal staan, zoals op een korte nacht), vanaf de oudste maand die echt kwam (historieBeschikbaarheid;
+    // review historie, punt 3).
     ...(historiePlan.historie && HISTORIE_DATASETS.includes(d.name)
-      ? { earliest_month: historieVan, months_available: d.rows > 0 ? HISTORIE_MAANDEN : 0 }
+      ? (d.success ? historieBeschikbaarheid(historieDatums[d.name] ?? [], endDate) : {})
       : maandPlan.volledig ? { earliest_month: startDate, months_available: d.rows > 0 ? 13 : 0 } : {}),
     is_partial: false,
     data_source: d.name === "google_ads_checkout_funnel" ? "calculated" : "google_ads",
