@@ -197,7 +197,7 @@ Het Platform gebruikt na het inloggen alleen functionele cookies, die nodig zijn
 * de inlogsessie, zolang u ingelogd bent;
 * een beveiligingscookie tijdens het koppelen van een advertentieplatform, die na tien minuten verloopt;
 * weergave-instellingen die het Platform onthoudt (zoals de weergave, de gekozen periode en of de kanaalbalk getoond wordt), die een jaar worden bewaard;
-* als u lid bent van meer dan één bureau: het bureau waarin u werkt, dat u bovenin kiest (of het bureau dat u net accepteerde), een jaar bewaard.
+* als u lid bent van meer dan één bureau: het bureau waarin u werkt, dat u bovenin kiest, een jaar bewaard.
 
 Daarnaast bewaart het Platform in de lokale opslag van uw browser uw voorkeuren (zoals het thema en welke klanten u ziet) en, om sneller te laden, een kopie van onder meer de lijst met advertentieaccounts, de klantinstellingen (zoals doelen en de gekozen conversies) en welke taken u heeft afgevinkt. Omdat het uitsluitend functionele cookies en functionele opslag zijn, vragen wij daarvoor geen toestemming. U kunt cookies en lokale opslag altijd verwijderen via de instellingen van uw browser; voor de inlogsessie betekent dat dat u opnieuw moet inloggen.
 

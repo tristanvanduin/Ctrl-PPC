@@ -30,6 +30,16 @@
 //     (MAX_UITNODIGINGEN_AANMELDBUREAU_PER_DAG), en MAX_VERZOEKEN_PER_GEBRUIKER_PER_DAG.
 //   - Accepteren: eerst de voorwaardelijke markering, dan het lidmaatschap (intrekken wint), en alleen zolang wie
 //     uitnodigde dat bureau nog beheert.
+//   - Een zelf aangemeld bureau dat het platform nog niet vrijgaf (nietVrijgegeven), kan alleen NIEUWE accounts
+//     binnenhalen (tweede controle, 10 december 2026). Iedereen kan zelf een bureau starten, het "Ctrl PPC
+//     Ondersteuning" noemen en elk bestaand account als IT uitnodigen; dat account kreeg de uitnodiging bij de
+//     volgende login actief voorgelegd, en een Google-koppeling daarna zette zijn accounts in dat bureau. Nu: een
+//     account dat al bestond toen de uitnodiging werd gemaakt (created_at, door Supabase gezet), ziet zo'n
+//     uitnodiging niet en kan hem niet accepteren (403). Bij het uitnodigen zelf verandert niets: het antwoord
+//     blijft voor een nieuw en een bestaand adres gelijk, dus het bureau leert niet welke adressen een account
+//     hebben. Na vrijgave (licentie omgezet) geldt de gewone regel.
+//   - Het acceptatiescherm noemt wie uitnodigde (zijn adres) en waarschuwt; accepteren maakt het nieuwe bureau
+//     NIET het actieve (de route zet geen cookie): wie al ergens werkt, blijft daar tot hij bovenin wisselt.
 // =====================================================================
 
 import { createHash, randomBytes } from "node:crypto";
@@ -50,6 +60,12 @@ export const MAX_UITNODIGINGEN_PER_BUREAU_PER_DAG = 30;
  * maillimiet van het hele platform. Genoeg om collega's uit te nodigen; vrijgeven = de licentie omzetten.
  */
 export const MAX_UITNODIGINGEN_AANMELDBUREAU_PER_DAG = 5;
+/**
+ * Klokmarge bij "bestond het account al toen de uitnodiging werd gemaakt?". De uitnodiging krijgt de tijd van de app,
+ * het account (inviteUserByEmail, direct daarna) die van de database; een klein verschil tussen die klokken mag een
+ * vers uitgenodigd account niet tot bestaand maken.
+ */
+export const ACCOUNT_KLOK_MARGE_MS = 5_000;
 /** Zoveel aansluitverzoeken per gebruiker per UTC-dag. */
 export const MAX_VERZOEKEN_PER_GEBRUIKER_PER_DAG = 3;
 export { ROLLEN_VIA_VERZOEK };
@@ -101,6 +117,8 @@ export interface LidDb {
   beheertBureau(userId: string, agencyId: string): Promise<boolean>;
   /** Slug en licentie van een bureau, voor de daggrens van een zelf aangemeld bureau. */
   bureauLicentie(agencyId: string): Promise<{ slug: string | null; licentie: string | null }>;
+  /** Het e-mailadres van een gebruiker (wie uitnodigde, op het acceptatiescherm), of null. */
+  emailVan(userId: string): Promise<string | null>;
   lidVan(userId: string): Promise<string[]>;
   voegLidToe(rij: { userId: string; agencyId: string; rol: Role; door: string | null; via: Via }): Promise<void>;
   globaleRol(userId: string): Promise<string | null>;
@@ -142,12 +160,33 @@ export function leesToken(v: unknown): string | null {
   return typeof v === "string" && /^[A-Za-z0-9_-]{43}$/.test(v) ? v : null;
 }
 
+/**
+ * De vorm van een adres die bureau_uitnodigingen.email (migratie 139) aanneemt. Hier dezelfde regel, zodat een adres
+ * dat de database zou weigeren (zoals "a@b"@x.nl: een @ in het lokale deel) een 400 geeft en geen 500 (tweede controle).
+ */
+const EMAIL_VORM = /^[^@\s]+@[a-z0-9-]+(\.[a-z0-9-]+)+$/;
+
 /** Een e-mailadres zoals het wordt opgeslagen en vergeleken, of null. */
 export function normaliseerEmail(v: unknown): string | null {
   if (typeof v !== "string") return null;
   const e = v.trim().toLowerCase();
-  if (e.length > 254 || !maildomein(e) || /\s/.test(e)) return null;
+  if (e.length > 254 || !maildomein(e) || !EMAIL_VORM.test(e)) return null;
   return e;
+}
+
+/** Een zelf aangemeld bureau dat het platform nog niet vrijgaf (dezelfde regel als de AI-vrijgave). */
+export function nietVrijgegeven(lic: { slug: string | null; licentie: string | null }): boolean {
+  return isAanmeldBureau(lic.slug) && (lic.licentie ?? "basis") === "basis";
+}
+
+/**
+ * Bestond dit account al toen de uitnodiging werd gemaakt? Onbekend (geen created_at) telt als bestaand: dicht.
+ */
+export function accountBestondAl(accountSinds: string | null | undefined, uitnodigingOp: string): boolean {
+  const a = typeof accountSinds === "string" ? Date.parse(accountSinds) : NaN;
+  const u = Date.parse(uitnodigingOp);
+  if (!Number.isFinite(a) || !Number.isFinite(u)) return true;
+  return a < u - ACCOUNT_KLOK_MARGE_MS;
 }
 
 export function statusVan(u: Pick<Uitnodiging, "verlooptOp" | "ingetrokkenOp" | "geaccepteerdOp">, nu: Date): UitnodigingStatus {
@@ -163,6 +202,7 @@ export const LID_MELDINGEN = {
   gebruikt: "Deze uitnodiging is al gebruikt.",
   anderAdres: "Deze uitnodiging is voor een ander e-mailadres. Log in met het adres waarop je de uitnodiging kreeg.",
   nietBevestigd: "Bevestig eerst je e-mailadres met de link uit de mail.",
+  nietVrijgegeven: "Dit bureau is nog niet door Ctrl PPC vrijgegeven en kan alleen nieuwe accounts uitnodigen. Ken je het bureau, vraag de beheerder dan om contact met ons op te nemen.",
   alLid: "Dit adres is al lid van dit bureau.",
   daggrensUitnodigingen: "Vandaag zijn er al veel uitnodigingen vanuit dit bureau verstuurd. Probeer het morgen opnieuw.",
   alUitgenodigd: "Er wordt al een uitnodiging voor dit adres gemaakt. Ververs de lijst.",
@@ -200,8 +240,7 @@ export async function maakUitnodiging(
     return { status: 409, error: LID_MELDINGEN.alLid };
   }
   const lic = await db.bureauLicentie(invoer.agencyId);
-  const grens = isAanmeldBureau(lic.slug) && (lic.licentie ?? "basis") === "basis"
-    ? MAX_UITNODIGINGEN_AANMELDBUREAU_PER_DAG : MAX_UITNODIGINGEN_PER_BUREAU_PER_DAG;
+  const grens = nietVrijgegeven(lic) ? MAX_UITNODIGINGEN_AANMELDBUREAU_PER_DAG : MAX_UITNODIGINGEN_PER_BUREAU_PER_DAG;
   if ((await db.uitnodigingenSinds(invoer.agencyId, beginUtcDag(nu))) >= grens) {
     return { status: 429, error: LID_MELDINGEN.daggrensUitnodigingen };
   }
@@ -225,6 +264,17 @@ export interface Accepteerder {
   userId: string;
   email: string | null;
   emailBevestigd: boolean;
+  /** created_at van het account (Supabase Auth). Ontbreekt hij, dan telt het account als bestaand. */
+  accountSinds?: string | null;
+}
+
+/**
+ * Mag dit account deze uitnodiging aannemen, los van adres en status? Nee bij een bureau dat het platform nog niet
+ * vrijgaf en een account dat al bestond toen de uitnodiging werd gemaakt (zie de kop).
+ */
+async function vrijgaveBlokkeert(db: LidDb, u: Uitnodiging, accountSinds: string | null | undefined): Promise<boolean> {
+  if (!accountBestondAl(accountSinds, u.aangemaaktOp)) return false;
+  return nietVrijgegeven(await db.bureauLicentie(u.agencyId));
 }
 
 /**
@@ -236,7 +286,7 @@ export async function accepteerUitnodiging(
   wie: Accepteerder,
   sleutel: { token: unknown } | { id: unknown },
   nu: Date = new Date(),
-): Promise<{ status: 200; agencyId: string; bureau: string | null; rol: Role } | Fout> {
+): Promise<{ status: 200; agencyId: string; bureau: string | null; rol: Role; andereBureaus: boolean } | Fout> {
   if (!wie.emailBevestigd) return { status: 403, error: LID_MELDINGEN.nietBevestigd };
   let u: Uitnodiging | null = null;
   if ("token" in sleutel) {
@@ -255,6 +305,7 @@ export async function accepteerUitnodiging(
   if (status === "geaccepteerd") return { status: 409, error: LID_MELDINGEN.gebruikt };
   if (status === "ingetrokken") return { status: 409, error: LID_MELDINGEN.ingetrokken };
   if (status === "verlopen") return { status: 409, error: LID_MELDINGEN.verlopen };
+  if (await vrijgaveBlokkeert(db, u, wie.accountSinds)) return { status: 403, error: LID_MELDINGEN.nietVrijgegeven };
 
   // Wie uitnodigde, moet dat bureau nog beheren (review 10 december 2026): een uitnodiging van een beheerder die
   // intussen gedegradeerd of uit het bureau gehaald is, levert geen lid meer op. Zonder uitnodiger (account weg)
@@ -268,13 +319,14 @@ export async function accepteerUitnodiging(
   if (!(await db.markeerGeaccepteerd(u.id, wie.userId, nu.toISOString()))) {
     return { status: 409, error: LID_MELDINGEN.ongeldig };
   }
+  const eerder = await db.lidVan(wie.userId);
   try {
     await sluitAan(db, { userId: wie.userId, agencyId: u.agencyId, rol: u.rol, door: u.uitgenodigdDoor, via: "uitnodiging", klanten: u.klanten });
   } catch (e) {
     await db.herstelAcceptatie(u.id, wie.userId).catch(() => undefined);
     throw e;
   }
-  return { status: 200, agencyId: u.agencyId, bureau: await db.bureauNaam(u.agencyId), rol: u.rol };
+  return { status: 200, agencyId: u.agencyId, bureau: await db.bureauNaam(u.agencyId), rol: u.rol, andereBureaus: eerder.some((b) => b !== u.agencyId) };
 }
 
 /** Het lidmaatschap zelf: user_agencies met rol en herkomst, klanten van dat bureau, en user_roles als die leeg is. */
@@ -293,11 +345,20 @@ async function sluitAan(
   if ((await db.globaleRol(rij.userId)) === null) await db.zetGlobaleRolAlsLeeg(rij.userId, rij.rol);
 }
 
-/** De open (geldige) uitnodigingen voor een bevestigd adres. Leeg zonder bevestiging. */
-export async function openUitnodigingenVoor(db: LidDb, wie: Pick<Accepteerder, "email" | "emailBevestigd">, nu: Date = new Date()): Promise<Uitnodiging[]> {
+/**
+ * De open (geldige) uitnodigingen voor een bevestigd adres die dit account kan aannemen. Leeg zonder bevestiging.
+ * Zonder de uitnodigingen die vrijgaveBlokkeert: die worden een bestaand account niet voorgelegd.
+ */
+export async function openUitnodigingenVoor(
+  db: LidDb, wie: Pick<Accepteerder, "email" | "emailBevestigd" | "accountSinds">, nu: Date = new Date(),
+): Promise<Uitnodiging[]> {
   const email = normaliseerEmail(wie.email);
   if (!wie.emailBevestigd || !email) return [];
-  return (await db.onbeslisteUitnodigingenVoor(email)).filter((u) => statusVan(u, nu) === "open");
+  const uit: Uitnodiging[] = [];
+  for (const u of await db.onbeslisteUitnodigingenVoor(email)) {
+    if (statusVan(u, nu) === "open" && !(await vrijgaveBlokkeert(db, u, wie.accountSinds))) uit.push(u);
+  }
+  return uit;
 }
 
 /** Intrekken: alleen een uitnodiging van een bureau dat de beheerder mag (de route geeft die lijst mee). */
@@ -499,6 +560,11 @@ export function maakLidDb(admin: SupabaseClient): LidDb {
       gooi("agencies lezen", error);
       const r = (data ?? {}) as { slug?: unknown; licentie?: unknown };
       return { slug: typeof r.slug === "string" ? r.slug : null, licentie: typeof r.licentie === "string" ? r.licentie : null };
+    },
+    async emailVan(userId) {
+      const { data, error } = await admin.auth.admin.getUserById(userId);
+      if (error) return null; // alleen voor het scherm: een onleesbare uitnodiger is "onbekend", geen fout
+      return data.user?.email ?? null;
     },
     async lidVan(userId) {
       const { data, error } = await admin.from("user_agencies").select("agency_id").eq("user_id", userId);

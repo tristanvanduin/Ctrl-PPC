@@ -15,6 +15,11 @@
 //     of het actieve bureau van de beheerder zijn. Admin toekennen: alleen als de rol IN dat bureau al admin is, of
 //     door het platform.
 //   - user_roles alleen bij hoogstens één lidmaatschap (na de wijziging), of zonder migratie 139 (geen rol per bureau).
+//     Eén uitzondering (tweede controle, 10 december 2026): wie in user_roles admin is en na de wijziging in GEEN
+//     bureau meer admin is, krijgt in user_roles de nieuwe rol. Anders bleef app_role() 'admin' (policy 084 leest dan
+//     platform_beheerders, en de platformbrede laatste-admin-telling telde hem mee) voor iemand die nergens admin is.
+//     Dat kan alleen als elk lidmaatschap een eigen rol heeft (een lege rol volgt user_roles en is dan admin), dus
+//     verandert er in geen enkel bureau iets aan zijn rechten.
 //   - De bureau-kiezer (agencyId): al lid -> niets; geen bureau -> lid worden; precies één ander bureau en het platform
 //     -> verplaatsen; anders toevoegen. Nooit een lidmaatschap van een ander bureau weghalen.
 // =====================================================================
@@ -87,7 +92,12 @@ export function planRolwijziging(auth: Beheerder, invoer: RolwijzigingInvoer, st
   }
   const naBureaus = bureau.soort === "verplaatsen" ? [bureau.naar] : bureau.soort === "toevoegen" ? [...huidige, bureau.agencyId] : huidige;
   const koppelAanEigen = !agencyId && huidige.length === 0 && auth.agencyIds.length > 0;
-  const globaal = !stand.metRolPerBureau || naBureaus.length + (koppelAanEigen ? 1 : 0) <= 1;
+  const lidRolIn = stand.metRolPerBureau && rolBureau && naBureaus.includes(rolBureau) ? rolBureau : null;
+  // De rol per bureau na de wijziging (een nieuw lidmaatschap via de kiezer heeft nog geen eigen rol: user_roles).
+  const rolNa = (b: string) => (b === lidRolIn ? invoer.rol : normalizeRole(stand.leden.find((l) => l.agencyId === b)?.rol) ?? stand.globaleRol);
+  const nergensMeerAdmin = stand.metRolPerBureau && stand.globaleRol === "admin" && invoer.rol !== "admin" &&
+    naBureaus.length > 0 && naBureaus.every((b) => rolNa(b) !== "admin");
+  const globaal = !stand.metRolPerBureau || naBureaus.length + (koppelAanEigen ? 1 : 0) <= 1 || nergensMeerAdmin;
 
   const verloren: string[] = [];
   if (rolBureau && huidige.includes(rolBureau) && rolIn(rolBureau) === "admin" && invoer.rol !== "admin") verloren.push(rolBureau);
@@ -98,7 +108,7 @@ export function planRolwijziging(auth: Beheerder, invoer: RolwijzigingInvoer, st
     bureau,
     koppelAanEigen,
     globaal,
-    lidRolIn: stand.metRolPerBureau && rolBureau && naBureaus.includes(rolBureau) ? rolBureau : null,
+    lidRolIn,
     verloren,
     globaalWeg: globaal && stand.globaleRol === "admin" && invoer.rol !== "admin",
   };

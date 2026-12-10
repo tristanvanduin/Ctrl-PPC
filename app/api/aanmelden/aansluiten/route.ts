@@ -11,6 +11,7 @@ import { getSessieGebruiker } from "@/lib/auth/server";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { maakLidDb, vraagAansluitingAan } from "@/lib/tenancy/lidmaatschap";
 import { VOORWAARDEN } from "@/lib/juridisch/bedrijfsgegevens";
+import { isZelfAangemeld } from "@/lib/tenancy/aanmelden";
 
 export const dynamic = "force-dynamic";
 
@@ -31,10 +32,12 @@ export async function POST() {
     const c = await context();
     if (c instanceof Response) return c;
     // Alleen een account uit "Account aanmaken" met de voorwaarden van nu, zoals de domeinvraag zelf
-    // (beslisAanmelding stelt hem alleen dan). Een account dat via een (ingetrokken) uitnodiging ontstond, heeft
-    // die voorwaarden nooit aangevinkt en kan hier dus niet aankloppen (review 10 december 2026).
+    // (beslisAanmelding stelt hem alleen dan). Een account dat via een (ingetrokken) uitnodiging ontstond, kan hier
+    // niet aankloppen (review 10 december 2026). Herkomst via isZelfAangemeld (invited_at van Supabase, niet alleen
+    // user_metadata: die zet de gebruiker zelf; tweede controle). De versie van de voorwaarden is wat hij verklaart.
+    // Dit is geen slot op een lidmaatschap: dat komt alleen na goedkeuring door een beheerder van het bureau.
     const meta = (c.user.user_metadata ?? {}) as Record<string, unknown>;
-    if (meta.zelf_aangemeld !== true || meta.voorwaarden_versie !== VOORWAARDEN.versie) {
+    if (!isZelfAangemeld(c.user) || meta.voorwaarden_versie !== VOORWAARDEN.versie) {
       return Response.json({ error: "Toegang vragen kan alleen met een zelf aangemaakt account." }, { status: 403 });
     }
     // Wie al ergens lid is, hoort hier niet: hij is al binnen, en een uitnodiging is daar de weg.

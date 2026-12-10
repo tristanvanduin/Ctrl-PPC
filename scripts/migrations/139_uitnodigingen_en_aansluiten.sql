@@ -37,7 +37,8 @@
 --                              van zo'n bureau (review 10 december 2026: een collega die ook lid is van bureau B, liet
 --                              anders zijn B-klanten zien aan de beheerder van A).
 -- 5. app_bureaus_op_beheerdersdomein(domein): voor het aansluitverzoek (lib/tenancy/lidmaatschap.ts). De bureaus met een
---    beheerder (rol admin IN dat bureau, geen platformbeheerder) wiens bevestigde adres precies dat domein heeft. Leest
+--    beheerder (rol admin IN dat bureau, geen platformbeheerder, niet gedeactiveerd of verwijderd) wiens bevestigde
+--    adres precies dat domein heeft. Leest
 --    auth.users in de database, zodat de app geen lijst van accounts hoeft op te halen (review: de eerste versie las
 --    tot 2000 accounts per aanroep en kapte daarboven stil af). Alleen de service-rol mag hem uitvoeren.
 --      lidmaatschap_zichtbaar: de leden van een bureau waar je het hele bureau ziet (was: app_ziet_hele_bureau() en
@@ -86,6 +87,8 @@
 --   select has_function_privilege('authenticated', 'app_bureaus_op_beheerdersdomein(text)', 'execute');  -- f
 --   select * from app_bureaus_op_beheerdersdomein('gmail.com');  -- als service_role; geen rij verwacht
 --   node scripts/check-rls-aan.mjs; scripts/gates.sh database   (rls-scheiding, bureaugrens)
+--
+-- Vooraf, zonder de echte database: bash scripts/proef-139/proef.sh (wegwerp-Postgres 16, met zelftest).
 
 begin;
 
@@ -264,6 +267,10 @@ as $$
   where p_domein is not null and p_domein <> ''
     and lower(split_part(u.email, '@', 2)) = lower(p_domein)
     and u.email_confirmed_at is not null
+    -- Een gedeactiveerde (Beheer: een lange ban) of verwijderde beheerder telt niet (tweede controle): anders bleef een
+    -- bureau "Hoor je bij ...?" tonen voor een domein waarvan de enige beheerder weg is.
+    and (u.banned_until is null or u.banned_until <= now())
+    and u.deleted_at is null
     and coalesce(ua.rol, ur.role) = 'admin'
     and not exists (select 1 from platform_beheerders pb where pb.user_id = ua.user_id)
 $$;

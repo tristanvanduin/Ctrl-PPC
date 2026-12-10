@@ -1087,8 +1087,9 @@ async function main(): Promise<void> {
     }
     // De cookie van het actieve bureau (lib/tenancy/actief-bureau.ts, 10 december 2026) gaat als Set-Cookie-kop mee.
     const setCookieKop = alle.filter((f) => /["']Set-Cookie["']/.test(code(f)));
-    check("G1d: een Set-Cookie-kop alleen voor het gekozen bureau (de wissel en het accepteren van een uitnodiging)",
-      JSON.stringify(setCookieKop) === JSON.stringify(["app/api/bureau/actief/route.ts", "app/api/uitnodiging/route.ts"]), `${JSON.stringify(setCookieKop)}: ${NIEUW}`);
+    // Alleen de wissel: accepteren van een uitnodiging zet het actieve bureau niet meer (tweede controle, 10 december 2026).
+    check("G1d: een Set-Cookie-kop alleen voor het gekozen bureau (de wissel bovenin)",
+      JSON.stringify(setCookieKop) === JSON.stringify(["app/api/bureau/actief/route.ts"]), `${JSON.stringify(setCookieKop)}: ${NIEUW}`);
     check("G1e: de cookie van het gekozen bureau bewaart een jaar", /365 \* 24 \* 3600/.test(code("lib/tenancy/actief-bureau.ts")));
     for (const [taal, md] of NL_EN) {
       check(`G1d ${taal}: paragraaf 10 noemt het gekozen bureau`, sectie(md, "10.").includes(taal === "nl" ? "het bureau waarin u werkt" : "the agency you work in"));

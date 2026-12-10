@@ -18,6 +18,6 @@ export async function POST(request: Request) {
     return Response.json({ error: "Onvoldoende rechten" }, { status: 403 });
   }
   const res = Response.json({ ok: true });
-  res.headers.append("Set-Cookie", actiefBureauCookieOpties(agencyId));
+  res.headers.append("Set-Cookie", actiefBureauCookieOpties(agencyId, new URL(request.url).protocol === "https:"));
   return res;
 }

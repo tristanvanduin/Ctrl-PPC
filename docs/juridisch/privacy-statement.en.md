@@ -197,7 +197,7 @@ After signing in, the Platform only uses functional cookies that are needed for 
 * the login session, for as long as you are signed in;
 * a security cookie while connecting an advertising platform, which expires after ten minutes;
 * display settings the Platform remembers (such as the view, the selected period and whether the channel bar is shown), kept for one year;
-* if you are a member of more than one agency: the agency you work in, which you choose at the top (or the agency whose invitation you just accepted), kept for one year.
+* if you are a member of more than one agency: the agency you work in, which you choose at the top, kept for one year.
 
 In addition, the Platform keeps in your browser's local storage your preferences (such as the theme and which clients you see) and, to load faster, a copy of, among other things, the list of advertising accounts, the client settings (such as goals and the selected conversions) and which tasks you have ticked off. Because these are exclusively functional cookies and functional storage, we do not ask for consent. You can always delete cookies and local storage through your browser settings; for the login session this means you will have to sign in again.
 

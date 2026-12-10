@@ -15,8 +15,11 @@
 // door de allowlist van Supabase komt en of de browserclient de sessie uit de uitnodigingslink oppakt (zelfde
 // onzekerheid als /auth/reset).
 //
-// Met sessie: de open uitnodigingen met bureau en rol, elk met Accepteren. Een vers, zelf aangemaakt account
-// (magEigenBureau) kan ook "Eigen bureau maken": de server neemt een open uitnodiging nooit stil aan.
+// Met sessie: de open uitnodigingen met bureau, rol en WIE uitnodigde (zijn adres), en een waarschuwing, elk met
+// Accepteren (tweede controle 10 december 2026: een bureaunaam kiest iedereen zelf, ook "Ctrl PPC Ondersteuning").
+// Bij de link ook die gegevens (de server zegt via metToken welke uitnodiging bij het token hoort; het token gaat
+// in een kop mee, niet in een query). Een vers, zelf aangemaakt account (magEigenBureau) kan ook "Eigen bureau
+// maken": de server neemt een open uitnodiging nooit stil aan. Na accepteren blijft het actieve bureau wat het was.
 //
 // Een account dat via de uitnodigingsmail van Supabase ontstond, heeft nog geen wachtwoord: dan staan de
 // wachtwoordvelden erbij, en het wachtwoord wordt vóór het accepteren gezet.
@@ -24,16 +27,30 @@
 import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
 
-type Open = { id: string; bureau: string; rol: string; verlooptOp: string };
+type Open = { id: string; bureau: string; rol: string; uitgenodigdDoor: string | null; verlooptOp: string };
 type Stand =
   | { soort: "bezig" }
   | { soort: "zonder_sessie" }
-  | { soort: "met_sessie"; email: string; open: Open[]; nieuwAccount: boolean; magEigenBureau: boolean }
-  | { soort: "klaar"; bureau: string; rol: string };
+  | { soort: "met_sessie"; email: string; open: Open[]; metToken: string | null; nieuwAccount: boolean; magEigenBureau: boolean }
+  | { soort: "klaar"; bureau: string; rol: string; andereBureaus: boolean };
 
 const KNOP = "w-full rounded-[6px] px-3 py-2 text-sm font-medium text-midnight-slate disabled:opacity-60";
 const INVOER = "w-full rounded-[6px] border border-off-white/15 bg-midnight-slate px-3 py-2 text-sm text-off-white focus:border-neon-indigo focus:outline-none";
 const DATUM = new Intl.DateTimeFormat("nl-NL", { day: "numeric", month: "long" });
+
+/** Wie uitnodigde, en een waarschuwing: accepteren geeft dat bureau zicht op wat je er koppelt. */
+function Herkomst({ u }: { u: Open }) {
+  return (
+    <>
+      <p className="mb-1 text-xs text-off-white/50">als {u.rol}, geldig tot {DATUM.format(new Date(u.verlooptOp))}</p>
+      <p className="mb-1 text-xs text-off-white/70" data-uitnodiger>Uitgenodigd door {u.uitgenodigdDoor ?? "een onbekend adres"}</p>
+      <p className="mb-2 text-xs text-amber-waste" data-uitnodiging-waarschuwing>
+        Accepteer alleen als je dit bureau en deze persoon kent. Wat je in dit bureau koppelt (zoals Google Ads), zien de
+        beheerders van dit bureau.
+      </p>
+    </>
+  );
+}
 
 function tokenUitUrl(): string | null {
   if (typeof window === "undefined") return null;
@@ -57,20 +74,21 @@ export default function UitnodigingPage() {
         setStand({ soort: "zonder_sessie" });
         return;
       }
-      const res = await fetch("/api/uitnodiging", { cache: "no-store" }).catch(() => null);
-      const b = (await res?.json().catch(() => null)) as { uitnodigingen?: Open[]; magEigenBureau?: boolean } | null;
+      const res = await fetch("/api/uitnodiging", { cache: "no-store", headers: token ? { "x-uitnodiging-token": token } : {} }).catch(() => null);
+      const b = (await res?.json().catch(() => null)) as { uitnodigingen?: Open[]; metToken?: string | null; magEigenBureau?: boolean } | null;
       if (weg) return;
       const meta = sessie.user.user_metadata ?? {};
       setStand({
         soort: "met_sessie",
         email: sessie.user.email ?? "",
         open: b?.uitnodigingen ?? [],
+        metToken: typeof b?.metToken === "string" ? b.metToken : null,
         nieuwAccount: meta.uitgenodigd === true && meta.wachtwoord_gezet !== true,
         magEigenBureau: b?.magEigenBureau === true,
       });
     })();
     return () => { weg = true; };
-  }, []);
+  }, [token]);
 
   async function accepteer(sleutel: { token: string } | { id: string }, nieuwAccount: boolean) {
     setMelding(null);
@@ -90,9 +108,9 @@ export default function UitnodigingPage() {
     const res = await fetch("/api/uitnodiging", {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(sleutel),
     }).catch(() => null);
-    const b = (await res?.json().catch(() => null)) as { bureau?: string; rol?: string; error?: string } | null;
+    const b = (await res?.json().catch(() => null)) as { bureau?: string; rol?: string; andereBureaus?: boolean; error?: string } | null;
     setBezig(false);
-    if (res?.ok) setStand({ soort: "klaar", bureau: b?.bureau ?? "", rol: b?.rol ?? "" });
+    if (res?.ok) setStand({ soort: "klaar", bureau: b?.bureau ?? "", rol: b?.rol ?? "", andereBureaus: b?.andereBureaus === true });
     else setMelding(b?.error ?? "Accepteren lukte nu niet. Probeer het opnieuw.");
   }
 
@@ -126,10 +144,17 @@ export default function UitnodigingPage() {
             </div>
           );
           if (token) {
+            const bij = s.open.find((u) => u.id === s.metToken) ?? null;
             return (
               <>
                 <h1 className="mb-2 text-lg font-semibold text-off-white">Uitnodiging accepteren</h1>
-                <p className="mb-5 text-sm text-off-white/60">Je bent ingelogd als {s.email}. De uitnodiging geldt alleen voor het adres waarop hij is verstuurd.</p>
+                <p className="mb-3 text-sm text-off-white/60">Je bent ingelogd als {s.email}. De uitnodiging geldt alleen voor het adres waarop hij is verstuurd.</p>
+                {bij && (
+                  <div className="mb-4 rounded-[6px] border border-off-white/10 p-3">
+                    <p className="text-sm font-medium text-off-white">{bij.bureau}</p>
+                    <Herkomst u={bij} />
+                  </div>
+                )}
                 {passwordVeld}
                 <button type="button" disabled={bezig} onClick={() => accepteer({ token }, s.nieuwAccount)} className={KNOP} style={{ backgroundColor: "#818cf8" }}>
                   {bezig ? "Bezig..." : "Accepteren"}
@@ -154,7 +179,7 @@ export default function UitnodigingPage() {
                 {s.open.map((u) => (
                   <li key={u.id} className="rounded-[6px] border border-off-white/10 p-3">
                     <p className="text-sm font-medium text-off-white">{u.bureau}</p>
-                    <p className="mb-2 text-xs text-off-white/50">als {u.rol}, geldig tot {DATUM.format(new Date(u.verlooptOp))}</p>
+                    <Herkomst u={u} />
                     <button type="button" disabled={bezig} onClick={() => accepteer({ id: u.id }, s.nieuwAccount)} className={KNOP} style={{ backgroundColor: "#818cf8" }}>
                       Accepteren
                     </button>
@@ -175,7 +200,10 @@ export default function UitnodigingPage() {
         {stand.soort === "klaar" && (
           <>
             <h1 className="mb-2 text-lg font-semibold text-off-white">Welkom bij {stand.bureau}</h1>
-            <p className="mb-4 text-sm text-off-white/60">Je bent lid als {stand.rol}.</p>
+            <p className="mb-4 text-sm text-off-white/60">
+              Je bent lid als {stand.rol}.
+              {stand.andereBureaus && ` Je werkt nog in je huidige bureau; wissel bovenin naar ${stand.bureau} om daar te werken.`}
+            </p>
             <a href="/vandaag" className={`${KNOP} block text-center`} style={{ backgroundColor: "#818cf8" }}>Naar Vandaag</a>
           </>
         )}

@@ -35,6 +35,8 @@ import { bureaunaamUitDomein } from "./maildomein";
 
 export interface AansluitInvoer extends Omit<AanmeldInvoer, "bureaunaam"> {
   email: string | null;
+  /** created_at van het account; voor de uitnodigingen van een bureau dat nog niet is vrijgegeven (lidmaatschap.ts). */
+  accountSinds?: string | null;
   /** user_metadata.bureau_naam (accounts van vóór deze bouw), ongecontroleerd. */
   metaBureaunaam: unknown;
   /** De body: de naam uit het scherm "Hoe heet je bureau?", ongecontroleerd. */
@@ -60,7 +62,7 @@ export async function beslisAanmelding(
   if (!invoer.emailBevestigd) return { status: 403, error: AANMELD_MELDINGEN.nietBevestigd };
   const stand = await db.stand(invoer.userId);
   const metLid = await lid.beschikbaar();
-  const wie = { userId: invoer.userId, email: invoer.email, emailBevestigd: invoer.emailBevestigd };
+  const wie = { userId: invoer.userId, email: invoer.email, emailBevestigd: invoer.emailBevestigd, accountSinds: invoer.accountSinds };
   const naarRicht = (naam: unknown) => richtBureauIn(db, { ...invoer, bureaunaam: naam }, kader, nu);
 
   if (stand.isPlatform || stand.rol !== null || stand.bureaus.length > 0) {

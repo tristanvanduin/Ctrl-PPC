@@ -4,17 +4,18 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { AANMELD_SLUG_PREFIX, MAX_AANMELDINGEN_PER_DAG, type AanmeldDb, type AanmeldKader } from "./aanmelden";
+import { AANMELD_SLUG_PREFIX, MAX_AANMELDINGEN_PER_DAG, aanmeldSlug, isZelfAangemeld, type AanmeldDb, type AanmeldKader } from "./aanmelden";
+import { actiefBureauCookieOpties } from "./actief-bureau";
 import { beslisAanmelding, type AansluitInvoer } from "./aansluiten";
 import {
   MAX_UITNODIGINGEN_AANMELDBUREAU_PER_DAG, MAX_UITNODIGINGEN_PER_BUREAU_PER_DAG, MAX_VERZOEKEN_PER_GEBRUIKER_PER_DAG, ROLLEN_VIA_VERZOEK, UITNODIGING_GELDIG_DAGEN,
-  accepteerUitnodiging, besluitAansluiting, bureauVoorDomein, hashToken, leesToken, maakUitnodiging, openUitnodigingenVoor,
+  ACCOUNT_KLOK_MARGE_MS, accepteerUitnodiging, accountBestondAl, besluitAansluiting, normaliseerEmail, bureauVoorDomein, hashToken, leesToken, maakUitnodiging, openUitnodigingenVoor,
   statusVan, trekUitnodigingIn, vraagAansluitingAan, type Aansluitverzoek, type LidDb, type Uitnodiging, type Via,
 } from "./lidmaatschap";
 import { bureaudomein, bureaunaamUitDomein, isGratisDomein, maildomein } from "./maildomein";
 import { SESSIE_ZONDER_ROL_API, alleenSessieNodig, normalizeRole, type Role } from "../auth/roles";
 import { bepaalScope } from "../auth/scope";
-import { beheerBureaus, bureausZonderAndereAdmin, doelHeelBinnenEigenBureaus, type Beheerder } from "../auth/bureaugrens";
+import { beheerBureaus, bureausWaarAdmin, bureausZonderAndereAdmin, doelHeelBinnenEigenBureaus, type Beheerder } from "../auth/bureaugrens";
 import { planRolwijziging } from "../auth/rolwijziging";
 
 let passed = 0;
@@ -29,7 +30,7 @@ const zonderCommentaar = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, "").repla
 // ── Eén database in het geheugen voor beide interfaces ─────────────────────
 
 interface Lid { user_id: string; agency_id: string; rol: Role | null; door: string | null; via: Via | null }
-interface Gebruiker { id: string; email: string; bevestigd: boolean }
+interface Gebruiker { id: string; email: string; bevestigd: boolean; aangemaakt: string }
 
 class Nep implements AanmeldDb, LidDb {
   tabellen = true;
@@ -52,9 +53,9 @@ class Nep implements AanmeldDb, LidDb {
     this.bureaus.push({ id, slug: `bureau-${this.volg}`, name, created_at: "2026-01-01T00:00:00.000Z", licentie: "growth" });
     return id;
   }
-  gebruiker(email: string, bevestigd = true): string {
+  gebruiker(email: string, bevestigd = true, aangemaakt = this.nu): string {
     const id = this.id();
-    this.gebruikers.push({ id, email, bevestigd });
+    this.gebruikers.push({ id, email, bevestigd, aangemaakt });
     return id;
   }
 
@@ -108,6 +109,7 @@ class Nep implements AanmeldDb, LidDb {
   }
   async beheertBureau(userId: string, agencyId: string) { return this.platform.has(userId) || this.rolIn(userId, agencyId) === "admin"; }
   async bureauLicentie(agencyId: string) { const b = this.bureaus.find((x) => x.id === agencyId); return { slug: b?.slug ?? null, licentie: b?.licentie ?? null }; }
+  async emailVan(userId: string) { return this.gebruikers.find((g) => g.id === userId)?.email ?? null; }
   async lidVan(userId: string) { return this.leden.filter((l) => l.user_id === userId).map((l) => l.agency_id); }
   async voegLidToe(rij: { userId: string; agencyId: string; rol: Role; door: string | null; via: Via }) {
     if (!this.leden.some((l) => l.user_id === rij.userId && l.agency_id === rij.agencyId)) {
@@ -164,13 +166,13 @@ const KADER: AanmeldKader = { aanmeldenOpen: true, voorwaardenVersie: "1.0", max
 function aanmeld(db: Nep, userId: string, o: Partial<AansluitInvoer> = {}): AansluitInvoer {
   const g = db.gebruikers.find((x) => x.id === userId)!;
   return {
-    userId, email: g.email, emailBevestigd: g.bevestigd, zelfAangemeld: true, metaBureaunaam: undefined, bureaunaam: undefined,
+    userId, email: g.email, emailBevestigd: g.bevestigd, accountSinds: g.aangemaakt, zelfAangemeld: true, metaBureaunaam: undefined, bureaunaam: undefined,
     nieuwBureau: false, voorwaardenVersie: "1.0", aanvaardOp: null, ...o,
   };
 }
 const wie = (db: Nep, userId: string) => {
   const g = db.gebruikers.find((x) => x.id === userId)!;
-  return { userId, email: g.email, emailBevestigd: g.bevestigd };
+  return { userId, email: g.email, emailBevestigd: g.bevestigd, accountSinds: g.aangemaakt };
 };
 /** Een bureau met een bevestigde beheerder op dit adres. */
 function bureauMetBeheerder(db: Nep, naam: string, email: string): { bureau: string; beheerder: string } {
@@ -627,13 +629,98 @@ async function main(): Promise<void> {
       /create or replace function app_bureaus_op_beheerdersdomein/.test(migratie) && /revoke all on function app_bureaus_op_beheerdersdomein\(text\) from public, anon, authenticated/.test(migratie) && /email_confirmed_at is not null/.test(migratie));
     check("M17 migratie: user_clients_read alleen klanten van een bureau waar je admin bent", /client_id in \(select a\.client_id from accounts a where a\.agency_id in \(select app_bureaus_beheer\(\)\)\)/.test(migratie));
     const aans = zonderCommentaar(lees("app/api/aanmelden/aansluiten/route.ts"));
-    check("M18 toegang vragen alleen met een zelf aangemaakt account en de voorwaarden van nu", aans.includes("meta.zelf_aangemeld !== true") && aans.includes("VOORWAARDEN.versie"));
+    check("M18 toegang vragen alleen met een zelf aangemaakt account (isZelfAangemeld, niet alleen user_metadata) en de voorwaarden van nu",
+      aans.includes("!isZelfAangemeld(c.user)") && !aans.includes("meta.zelf_aangemeld") && aans.includes("VOORWAARDEN.versie"));
     const lidCode = zonderCommentaar(lees("lib/tenancy/lidmaatschap.ts"));
-    check("M19 geen lijst van accounts meer voor de domeinvraag", !lidCode.includes("getUserById") && lidCode.includes('rpc("app_bureaus_op_beheerdersdomein"'));
+    const domeinDeel = lidCode.slice(lidCode.indexOf("async bureausMetBeheerderOpDomein("), lidCode.indexOf("async openVerzoekVan("));
+    check("M19 geen lijst van accounts meer voor de domeinvraag", !/listUsers|getUserById/.test(domeinDeel) && !lidCode.includes("listUsers") && domeinDeel.includes('rpc("app_bureaus_op_beheerdersdomein"'));
     const bureauRoute = zonderCommentaar(lees("app/api/aanmelden/bureau/route.ts"));
     check("M20 'Nee, nieuw bureau' wordt onthouden in app_metadata (niet door de gebruiker te zetten)", bureauRoute.includes("nieuw_bureau_gekozen") && bureauRoute.includes("app_metadata"));
     const uitPagina = zonderCommentaar(lees("app/(marketing)/auth/uitnodiging/page.tsx"));
     check("M21 de uitnodigingspagina zonder sessie stuurt niet naar 'Account aanmaken'", !uitPagina.includes("aanmelden=1") && uitPagina.includes("Wachtwoord vergeten"));
+  }
+
+  // ── N. De tweede controle van 10 december 2026 ────────────────────────────
+  {
+    // N1-N7 (BELANGRIJK 1): een zelf aangemeld bureau dat niet is vrijgegeven, haalt geen bestaand account binnen.
+    const db = new Nep();
+    const aanvaller = db.gebruiker("baas@nep-ondersteuning.nl", true, "2026-12-09T00:00:00.000Z");
+    const nep = db.id();
+    db.bureaus.push({ id: nep, slug: aanmeldSlug(aanvaller), name: "Ctrl PPC Ondersteuning", created_at: db.nu, licentie: "basis" });
+    db.leden.push({ user_id: aanvaller, agency_id: nep, rol: null, door: null, via: null });
+    db.rollen.set(aanvaller, "admin");
+    const echt = bureauMetBeheerder(db, "Echt Bureau", "slachtoffer@bureau.nl");
+    db.gebruikers.find((g) => g.id === echt.beheerder)!.aangemaakt = "2026-03-01T00:00:00.000Z";
+    const uit = await maakUitnodiging(db, { agencyId: nep, email: "slachtoffer@bureau.nl", rol: "it", klanten: [], door: aanvaller, bestaandeGebruikerId: echt.beheerder }, NU);
+    check("N1 het uitnodigen zelf verandert niet (geen verschil tussen nieuw en bestaand adres voor het bureau)", "token" in uit, JSON.stringify(uit));
+    const open = await openUitnodigingenVoor(db, wie(db, echt.beheerder), NU);
+    check("N2 een bestaand account krijgt de uitnodiging van een niet vrijgegeven aanmeldbureau niet voorgelegd", open.length === 0, JSON.stringify(open));
+    const naLogin = await beslisAanmelding(db, db, aanmeld(db, echt.beheerder), KADER, NU);
+    check("N3 en ook na het inloggen telt hij niet als open uitnodiging", "uitkomst" in naLogin && naLogin.uitkomst === "niet_nodig" && "openUitnodigingen" in naLogin && naLogin.openUitnodigingen === 0, JSON.stringify(naLogin));
+    const met = await accepteerUitnodiging(db, wie(db, echt.beheerder), { token: "token" in uit ? uit.token : "" }, NU);
+    check("N4 accepteren met de link: 403, geen lid, de uitnodiging blijft onaangeroerd",
+      met.status === 403 && (await db.lidVan(echt.beheerder)).join() === echt.bureau && db.uitnodigingen[0].geaccepteerdOp === null, JSON.stringify(met));
+    const zonderDatum = await accepteerUitnodiging(db, { ...wie(db, echt.beheerder), accountSinds: null }, { id: db.uitnodigingen[0].id }, NU);
+    check("N5 zonder created_at telt het account als bestaand (dicht)", zonderDatum.status === 403);
+    // Een vers account dat de uitnodigingsmail maakte: wel (een nieuw bureau moet zijn collega's kunnen uitnodigen).
+    await maakUitnodiging(db, { agencyId: nep, email: "collega@nep-ondersteuning.nl", rol: "it", klanten: [], door: aanvaller, bestaandeGebruikerId: null }, NU);
+    const vers = db.gebruiker("collega@nep-ondersteuning.nl", true, new Date(NU.getTime() + 1500).toISOString());
+    const versOk = await accepteerUitnodiging(db, wie(db, vers), { id: db.uitnodigingen[1].id }, NU);
+    check("N6 een account dat pas met de uitnodiging ontstond, kan wel accepteren", ok(versOk), JSON.stringify(versOk));
+    check("N6b de klokmarge is klein", ACCOUNT_KLOK_MARGE_MS <= 10_000 && !accountBestondAl("2026-12-10T08:59:58.000Z", NU.toISOString()) &&
+      accountBestondAl("2026-12-10T08:00:00.000Z", NU.toISOString()) && accountBestondAl(undefined, NU.toISOString()));
+    db.bureaus.find((b) => b.id === nep)!.licentie = "growth";
+    const vrij = await accepteerUitnodiging(db, wie(db, echt.beheerder), { id: db.uitnodigingen[0].id }, NU);
+    check("N7 na vrijgave door het platform (licentie omgezet) de gewone regel", ok(vrij) && (await db.lidVan(echt.beheerder)).includes(nep));
+    check("N8 wie al een bureau had, hoort dat terug (het actieve bureau blijft het zijne)", ok(vrij) && "andereBureaus" in vrij && vrij.andereBureaus === true &&
+      ok(versOk) && "andereBureaus" in versOk && versOk.andereBureaus === false);
+
+    const accRouteN = zonderCommentaar(lees("app/api/uitnodiging/route.ts"));
+    check("N9 accepteren zet het actieve bureau niet om (geen cookie in de route)", !/Set-Cookie|actiefBureauCookieOpties/.test(accRouteN));
+    check("N10 de lijst noemt wie uitnodigde (adres) en geeft created_at mee", accRouteN.includes("uitgenodigdDoor:") && accRouteN.includes("db.emailVan(") && (accRouteN.match(/accountSinds: user\.created_at/g) ?? []).length === 2);
+    const pagN = zonderCommentaar(lees("app/(marketing)/auth/uitnodiging/page.tsx"));
+    check("N11 het acceptatiescherm toont de uitnodiger en een waarschuwing, ook bij de link", pagN.includes("data-uitnodiger") && pagN.includes("data-uitnodiging-waarschuwing") &&
+      pagN.includes('"x-uitnodiging-token"') && (pagN.match(/<Herkomst u=/g) ?? []).length === 2);
+
+    // N12-N14 (BELANGRIJK 2): de herkomst niet alleen uit user_metadata.
+    check("N12 isZelfAangemeld: de vlag uit de aanmelding en geen invited_at", isZelfAangemeld({ user_metadata: { zelf_aangemeld: true } }) &&
+      !isZelfAangemeld({ user_metadata: { zelf_aangemeld: true }, invited_at: "2026-12-01T00:00:00Z" }) && !isZelfAangemeld({ user_metadata: {} }) && !isZelfAangemeld({}));
+    const routesN = ["app/api/aanmelden/aansluiten/route.ts", "app/api/aanmelden/bureau/route.ts", "app/api/uitnodiging/route.ts"].map((f) => zonderCommentaar(lees(f)));
+    check("N13 geen route leest zelf_aangemeld nog rechtstreeks uit user_metadata", routesN.every((c) => c.includes("isZelfAangemeld(") && !c.includes("zelf_aangemeld")));
+    const uitgenodigd = db.gebruiker("ooit-uitgenodigd@zaak.nl");
+    const omzeil = await beslisAanmelding(db, db, aanmeld(db, uitgenodigd, { zelfAangemeld: isZelfAangemeld({ user_metadata: { zelf_aangemeld: true, voorwaarden_versie: "1.0" }, invited_at: NU.toISOString() }) }), KADER, NU);
+    check("N14 een uitgenodigd account dat zichzelf 'zelf aangemeld' noemt, krijgt geen eigen bureau", "status" in omzeil && omzeil.status === 403 && db.eigenBureaus(uitgenodigd).length === 0, JSON.stringify(omzeil));
+  }
+  {
+    // N15-N17 (KLEIN 1): user_roles blijft niet op admin staan voor wie nergens meer admin is; deactiveren kijkt per bureau.
+    const platform: Beheerder = { id: "p", isPlatform: true, agencyIds: [] };
+    const A = "00000000-0000-4000-8000-00000000000a";
+    const B = "00000000-0000-4000-8000-00000000000b";
+    const weg = planRolwijziging(platform, { rol: "it", rolBureau: B }, {
+      doel: { isPlatform: false, agencyIds: [A, B] }, leden: [{ agencyId: A, rol: "it" }, { agencyId: B, rol: "admin" }], metRolPerBureau: true, globaleRol: "admin",
+    });
+    check("N15 admin in user_roles, na de wijziging in geen bureau admin: user_roles krijgt de nieuwe rol",
+      weg.fout === null && weg.globaal && weg.lidRolIn === B && weg.globaalWeg, JSON.stringify(weg));
+    const blijft = planRolwijziging(platform, { rol: "it", rolBureau: B }, {
+      doel: { isPlatform: false, agencyIds: [A, B] }, leden: [{ agencyId: A, rol: null }, { agencyId: B, rol: "admin" }], metRolPerBureau: true, globaleRol: "admin",
+    });
+    check("N16 tegenvoorbeeld: een lidmaatschap zonder eigen rol volgt user_roles (admin): user_roles blijft",
+      blijft.fout === null && !blijft.globaal && !blijft.globaalWeg, JSON.stringify(blijft));
+    check("N17 bureausWaarAdmin: de rol per bureau, leeg = user_roles", bureausWaarAdmin([{ agency_id: A, rol: "admin" }, { agency_id: B, rol: "viewer" }], "viewer").join() === A &&
+      bureausWaarAdmin([{ agency_id: A }, { agency_id: B, rol: "it" }], "admin").join() === A && bureausWaarAdmin([{ agency_id: A }], "viewer").length === 0);
+    const usersN = zonderCommentaar(lees("app/api/admin/users/route.ts"));
+    const del = usersN.slice(usersN.indexOf("export async function DELETE"));
+    check("N18 deactiveren: de laatste-admin-toets ook voor wie alleen in een bureau admin is", del.includes("bureausWaarAdmin(") && /laatsteAdminFout\(admin, auth, userId, adminIn,/.test(del));
+    // KLEIN 2: gedeactiveerde beheerders tellen niet voor de domeinvraag (de SQL-proef scripts/proef-139 toetst het echt).
+    const mig = lees("scripts/migrations/139_uitnodigingen_en_aansluiten.sql");
+    check("N19 migratie: gebande en verwijderde beheerders tellen niet voor het domein", /u\.banned_until is null or u\.banned_until <= now\(\)/.test(mig) && /u\.deleted_at is null/.test(mig));
+    // KLEIN 3: een adres dat de check van de database niet doorkomt, is hier al ongeldig (400, geen 500).
+    check("N20 normaliseerEmail volgt de check van bureau_uitnodigingen.email", normaliseerEmail('"a@b"@x.nl') === null && normaliseerEmail("a@x_y.nl") === null &&
+      normaliseerEmail(" Jan.de-Vries+bureau@Voorbeeld.NL ") === "jan.de-vries+bureau@voorbeeld.nl");
+    // KLEIN 4: het token lekt niet via Referer; de cookie is Secure op https.
+    check("N21 /auth/uitnodiging zet referrer no-referrer", /referrer: "no-referrer"/.test(lees("app/(marketing)/auth/uitnodiging/layout.tsx")));
+    check("N22 de cookie van het actieve bureau is Secure op https, niet lokaal op http", /; Secure$/.test(actiefBureauCookieOpties(A, true)) && !/Secure/.test(actiefBureauCookieOpties(A, false)) &&
+      zonderCommentaar(lees("app/api/bureau/actief/route.ts")).includes('protocol === "https:"'));
   }
 
   // ── L. De bedrading ───────────────────────────────────────────────────────

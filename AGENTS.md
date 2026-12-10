@@ -312,7 +312,16 @@ rol per bureau; alleen de naamvraag na het bevestigen werkt ook zonder.
 - **Accepteren** (`POST /api/uitnodiging`, token of id): alleen met een sessie waarvan het BEVESTIGDE adres gelijk
   is aan dat van de uitnodiging; eenmalig (EERST `geaccepteerd_op` voorwaardelijk, dan het lidmaatschap: intrekken
   wint), niet verlopen, niet ingetrokken, en alleen zolang wie uitnodigde dat bureau nog beheert. Het lidmaatschap krijgt de rol in `user_agencies.rol`, met `uitgenodigd_door` en `via`; `user_roles` alleen als
-  die nog leeg is; klanten alleen die nu bij dat bureau horen. Intrekken: `DELETE /api/admin/uitnodigingen`.
+  die nog leeg is; klanten alleen die nu bij dat bureau horen. Intrekken: `DELETE /api/admin/uitnodigingen`. Het
+  scherm noemt wie uitnodigde (zijn adres, ook bij de link) met een waarschuwing, en accepteren maakt het bureau NIET
+  het actieve (geen cookie; wie al ergens werkt, wisselt zelf bovenin).
+- **Een bureau dat het platform nog niet vrijgaf** (zelf aangemeld, licentie `basis`, `nietVrijgegeven`) haalt geen
+  BESTAAND account binnen: een account dat al bestond toen de uitnodiging werd gemaakt (`created_at`, met
+  `ACCOUNT_KLOK_MARGE_MS`), krijgt die uitnodiging niet voorgelegd en kan hem niet accepteren (403). Tweede controle
+  10 december 2026: iemand meldt zich aan als "Ctrl PPC Ondersteuning", nodigt een bestaand account als IT uit, en
+  een Google-koppeling daarna zette diens accounts in zijn bureau. Bij het uitnodigen verandert niets (het antwoord
+  blijft voor nieuw en bestaand gelijk); nieuwe collega's (account uit de uitnodigingsmail) kunnen wel. Vrijgeven =
+  de licentie omzetten.
 - **Aanmelden met een open uitnodiging**: `beslisAanmelding` stuurt een vers account (geen rol, geen bureau) met een
   open uitnodiging naar `/auth/uitnodiging` (`uitnodiging_open`): bureau en rol, Accepteren met één klik, geen
   domeinvraag en geen naamvraag. NIET stil aangenomen (review 10 december 2026: iedereen kan zelf een bureau starten
@@ -327,7 +336,9 @@ rol per bureau; alleen de naamvraag na het bevestigen werkt ook zonder.
   ziet het in de meldingenbel en in Beheer (`/api/admin/aansluitverzoeken`) en keurt goed met een rol uit
   `ROLLEN_VIA_VERZOEK` (geen meekijker, geen admin) of af; de bel en Beheer tonen de verzoeken en uitnodigingen
   van ALLE bureaus waar hij beheerder is (`beheerBureaus`). Toegang vragen kan alleen een zelf aangemaakt account met
-  de voorwaarden van nu. Het domein vergelijkt de database (`app_bureaus_op_beheerdersdomein`, alleen service-rol). Nooit automatisch; tot goedkeuring geen lidmaatschap. Na
+  de voorwaarden van nu. "Zelf aangemaakt" is `isZelfAangemeld` (`lib/tenancy/aanmelden.ts`): de vlag in
+  `user_metadata` EN geen `invited_at` (die zet Supabase bij een uitnodiging; `user_metadata` zet de gebruiker zelf).
+  Gedeactiveerde of verwijderde beheerders tellen niet voor het domein. Het domein vergelijkt de database (`app_bureaus_op_beheerdersdomein`, alleen service-rol). Nooit automatisch; tot goedkeuring geen lidmaatschap. Na
   een afwijzing komt dat bureau niet meer als vraag terug.
 - **Meekijkers** (klanten van een bureau) komen alleen via een uitnodiging (`ROLLEN_VIA_VERZOEK` zonder viewer; open
   aanmelden geeft een eigen bureau als admin). `user_clients` blijft de grens binnen het bureau.
@@ -336,7 +347,7 @@ rol per bureau; alleen de naamvraag na het bevestigen werkt ook zonder.
   -> "Bureauxyz"; gratis domein leeg), één klik Verder; te wijzigen in Instellingen (`/api/agency/naam`, alleen
   `user:manage`, alleen de kolom name). Niet bij een uitnodiging, een open uitnodiging of een aansluitverzoek.
 - **Meer bureaus, één actief** (`lib/auth/scope.ts`): rol, klanten en `agencyIds` volgen het ACTIEVE bureau (cookie
-  `ctrl_bureau`, gezet door `POST /api/bureau/actief` en bij het accepteren, bij elk verzoek tegen de eigen
+  `ctrl_bureau`, alleen gezet door `POST /api/bureau/actief` (Secure op https), bij elk verzoek tegen de eigen
   lidmaatschappen gelegd; zonder cookie het eerst gekoppelde). Gekozen boven "over alle eigen bureaus": de rol kan
   per bureau verschillen, en een vereniging gaf een beheerder van A in B (waar hij meekijker is) beheerdersrechten.
   Voor wie geen platformbeheerder is, is `agencyIds` dus precies één bureau; elke lezing die `agencyIds[0]` of
@@ -345,7 +356,9 @@ rol per bureau; alleen de naamvraag na het bevestigen werkt ook zonder.
   bureau-loze `app_ziet_hele_bureau()` is bij gemengde rollen streng (false).
 - **Rol wijzigen in Beheer** (`PATCH /api/admin/users`): het doel moet helemaal binnen je eigen bureaus vallen, OOK
   als je het zelf bent (`doelHeelBinnenEigenBureaus`; review B1: admin in A en lid van B kon zich anders in B admin
-  maken). De rol geldt in één bureau (`rolBureau`, uit GET); `user_roles` alleen bij hoogstens één lidmaatschap. Het
+  maken). De rol geldt in één bureau (`rolBureau`, uit GET); `user_roles` alleen bij hoogstens één lidmaatschap, of
+  als hij daar admin is en na de wijziging in geen bureau meer (dan de nieuwe rol: anders bleef `app_role()` admin).
+  Deactiveren toetst de laatste admin in elk bureau waar hij admin is, ook per lidmaatschap (`bureausWaarAdmin`). Het
   scherm stuurt `agencyId` alleen vanuit de bureau-kiezer, en die verwijdert nooit een lidmaatschap van een ander
   bureau en laat een bestaand lidmaatschap met zijn herkomst staan (B2); alleen het platform verplaatst iemand met
   precies één bureau. GET geeft van een collega alleen de klanten en bureaus binnen je eigen bureau.
@@ -356,6 +369,11 @@ rol per bureau; alleen de naamvraag na het bevestigen werkt ook zonder.
   32 willekeurige bytes (raden is geen aanval, dus geen teller op foute tokens).
 - **Privacy** 1.3 (NL en EN, 2.1, 7, 10) noemt de uitnodigingen, de verzoeken, de domeinvergelijking en de cookie van
   het gekozen bureau.
+
+**De SQL-proef**: `bash scripts/proef-139/proef.sh` (wegwerp-Postgres 16, niet in `scripts/gates.sh`; 0 geslaagd, 1
+gefaald, 3 geen Postgres). 139 twee keer, dezelfde zichtbaarheid vóór en na voor wie één bureau heeft (op het bedoelde
+verschil na), de eisen per lidmaatschap en voor de domeinfunctie, en een zelftest die twee bekende fouten terugzet.
+Draai hem na elke wijziging aan 139 of de RLS-functies.
 
 **Wat de eigenaar zet**: migratie 139 draaien (akkoord); in Supabase `https://www.ctrlppc.com/auth/uitnodiging` bij
 de Redirect URLs (anders landt de uitnodigingsmail op de Site URL en ziet de gebruiker de uitnodiging pas na het

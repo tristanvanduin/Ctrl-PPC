@@ -222,6 +222,17 @@ export async function vereisPlatform(capability: Capability = "user:manage"): Pr
  * @param leden      user_agencies-rijen van (minstens) die bureaus
  * @param admins     de gebruikers met rol admin
  */
+/**
+ * De bureaus waar iemand admin is: de rol per lidmaatschap (user_agencies.rol, migratie 139), leeg = de rol uit
+ * user_roles. Voor de laatste-admin-toets bij deactiveren (tweede controle, 10 december 2026: die keek alleen naar
+ * user_roles en sloeg iemand over die in user_roles meekijker is maar in een bureau admin).
+ */
+export function bureausWaarAdmin(leden: ReadonlyArray<{ agency_id: unknown; rol?: unknown }>, globaleRol: unknown): string[] {
+  return leden
+    .filter((r) => (typeof r.rol === "string" && r.rol !== "" ? r.rol : globaleRol) === "admin")
+    .map((r) => String(r.agency_id));
+}
+
 export function bureausZonderAndereAdmin(
   userId: string,
   verloren: readonly string[],

@@ -9,7 +9,7 @@
 
 import { getSessieGebruiker } from "@/lib/auth/server";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
-import { leesMaxPerDag, maakAanmeldDb } from "@/lib/tenancy/aanmelden";
+import { isZelfAangemeld, leesMaxPerDag, maakAanmeldDb } from "@/lib/tenancy/aanmelden";
 import { beslisAanmelding } from "@/lib/tenancy/aansluiten";
 import { maakLidDb } from "@/lib/tenancy/lidmaatschap";
 import { juridischePublicatie } from "@/lib/juridisch/documenten";
@@ -46,7 +46,8 @@ export async function POST(request: Request) {
       userId: user.id,
       email: user.email ?? null,
       emailBevestigd: Boolean(user.email_confirmed_at),
-      zelfAangemeld: meta.zelf_aangemeld === true,
+      zelfAangemeld: isZelfAangemeld(user),
+      accountSinds: user.created_at ?? null,
       metaBureaunaam: meta.bureau_naam,
       bureaunaam: body?.bureaunaam,
       nieuwBureau,

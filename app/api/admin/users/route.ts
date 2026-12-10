@@ -28,7 +28,7 @@ import { requireCapability, type AuthUser } from "@/lib/auth/server";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { ALL_CLIENTS, canAccessClient, isRole, normalizeRole, ROLES, scopeFor } from "@/lib/auth/roles";
 import {
-  alleAuthGebruikers, bureausZonderAndereAdmin, doelBinnenEigenBureaus, doelHeelBinnenEigenBureaus, gebruikerInEigenBureau,
+  alleAuthGebruikers, bureausWaarAdmin, bureausZonderAndereAdmin, doelBinnenEigenBureaus, doelHeelBinnenEigenBureaus, gebruikerInEigenBureau,
   leesDoelgebruiker, magBureau, toegevoegdeKlanten, uitnodigingZonderBureau, zichtbaarInLijst,
 } from "@/lib/auth/bureaugrens";
 import { maakLidDb, maakUitnodiging } from "@/lib/tenancy/lidmaatschap";
@@ -472,9 +472,14 @@ export async function DELETE(request: Request) {
 
   if (!(await gebruikerInEigenBureau(admin, auth, userId))) return weiger();
 
+  // Admin in user_roles OF in een bureau (user_agencies.rol, migratie 139): ook wie in user_roles iets anders is maar
+  // in een bureau admin, mag dat bureau niet zonder admin achterlaten (tweede controle, 10 december 2026).
   const { data: current } = await admin.from("user_roles").select("role").eq("user_id", userId).maybeSingle();
-  if (current?.role === "admin") {
-    const fout = await laatsteAdminFout(admin, auth, userId, "alle", true, "gedeactiveerd");
+  const { data: lidRijen, error: lidFout } = await admin.from("user_agencies").select("*").eq("user_id", userId);
+  if (lidFout) return Response.json({ error: lidFout.message }, { status: 500 });
+  const adminIn = bureausWaarAdmin((lidRijen ?? []) as Array<{ agency_id: unknown; rol?: unknown }>, current?.role);
+  if (current?.role === "admin" || adminIn.length > 0) {
+    const fout = await laatsteAdminFout(admin, auth, userId, adminIn, current?.role === "admin", "gedeactiveerd");
     if (fout) return Response.json({ error: fout }, { status: 400 });
   }
 
