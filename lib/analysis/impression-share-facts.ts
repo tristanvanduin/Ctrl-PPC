@@ -13,6 +13,7 @@
 // de peilmaand tellen apart (buitenPeilmaand) en de MoM vergelijkt uitsluitend tegen de
 // échte vorige kalendermaand, nooit over een gat heen.
 
+import { DREMPELS } from "./maand-v3/drempels";
 import { monthIndex, monthFromIndex } from "@/lib/period/period-range";
 
 export type LossDriver = "budget" | "rank" | "mixed" | "none";
@@ -47,8 +48,9 @@ export function classifyLossDriver(budgetLost: number, rankLost: number): LossDr
   return "mixed";
 }
 
-// Onder dit aantal conversies in de peilmaand is een CPA te dun om er budget op te verhogen.
-export const MIN_CONVERSIES_BUDGETVERHOGING = 10;
+// Onder dit aantal conversies in de peilmaand is een CPA te dun om er budget op te verhogen: dezelfde lat als de
+// opschaalkans van de maandanalyse (eigenaar, vraag 10; DREMPELS.budgetKansMinConversies, +-60% bij 10 conversies).
+export const MIN_CONVERSIES_BUDGETVERHOGING = DREMPELS.budgetKansMinConversies;
 
 // De actie-kandidaat. No-go uit de spec: geen budgetverhoging voorstellen zonder
 // conversiebewijs, dus een budget-gedreven campagne zonder conversies levert geen

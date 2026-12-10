@@ -52,6 +52,7 @@ import { today } from "../reporting-date";
 // Dezelfde analyse als de assetkaart op het dashboard. Twee schermen die over dezelfde assets
 // gaan en er langs twee rekenwijzen een ander oordeel over geven, is erger dan één streng oordeel.
 import { analyseerAssetdekking, TYPES } from "../pmax/assetdekking";
+import { DREMPELS } from "../analysis/maand-v3/drempels";
 import { externAccountId } from "@/lib/tenancy/klanten";
 import { credentialsVoorKlant } from "@/lib/tenancy/credentials";
 import { withFetchFailures } from "../api/fetch-failures";
@@ -1035,9 +1036,11 @@ const evaluators: Record<number, Evaluator> = {
     // leesTekstLijst: de sync slaat de koppen als JSON-string op; .length telde tekens (rsa.ts).
     const onleesbaar = rsas.filter((r) => leesTekstLijst(r.headlines) === null || leesTekstLijst(r.descriptions) === null);
     if (onleesbaar.length === rsas.length) return { score: "Niet beoordeeld", comments: `${rsas.length} RSA's, maar de koppen en beschrijvingen zijn niet leesbaar opgeslagen.`, confidence: "low" };
-    const incomplete = rsas.filter((r) => (leesTekstLijst(r.headlines)?.length ?? 0) < 10 || (leesTekstLijst(r.descriptions)?.length ?? 0) < 3);
-    if (incomplete.length === 0) return { score: "Goed", comments: `${rsas.length} RSA's, allemaal met 10+ headlines en 3+ descriptions.`, confidence: "high" };
-    return { score: "Voldoende", comments: `${rsas.length} RSA's gevonden, ${incomplete.length} onvolledig (<10 headlines of <3 descriptions).`, confidence: "high" };
+    // Eigenaar, vraag 24 (10 dec 2026): liever 5 koppen dan 15; compleet vanaf DREMPELS.rsaMinKoppen (was 10).
+    const k = DREMPELS.rsaMinKoppen;
+    const incomplete = rsas.filter((r) => (leesTekstLijst(r.headlines)?.length ?? 0) < k || (leesTekstLijst(r.descriptions)?.length ?? 0) < 3);
+    if (incomplete.length === 0) return { score: "Goed", comments: `${rsas.length} RSA's, allemaal met ${k}+ headlines en 3+ descriptions.`, confidence: "high" };
+    return { score: "Voldoende", comments: `${rsas.length} RSA's gevonden, ${incomplete.length} onvolledig (<${k} headlines of <3 descriptions).`, confidence: "high" };
   },
 
   // #21: PMAX campagnedoelen?

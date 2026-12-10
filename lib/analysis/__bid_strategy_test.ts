@@ -69,7 +69,14 @@ assert(classifyBidFit(camp("IETS_ONBEKENDS", 40), cpaGoal) === "unknown", "onbek
 // als insufficient_volume aan; nu bepaalt het venster de schaal expliciet.
 assert(classifyBidFit(camp("TARGET_CPA", 30), cpaGoal, 3) === "insufficient_volume", "30 conversies over 3 maanden is 10/maand: te weinig");
 assert(classifyBidFit(camp("TARGET_CPA", 60), cpaGoal, 3) === "fit", "60 over 3 maanden is 20/maand: genoeg");
-assert(classifyBidFit(camp("MANUAL_CPC", 60), cpaGoal, 3) === "upgrade_to_smart", "handmatig 20/maand over het venster: upgrade");
+// Specialist 8c (beslisbomen pakket 3): 20 per maand is de grijze zone, de overstap pas vanaf 30 (was: upgrade vanaf 15).
+assert(classifyBidFit(camp("MANUAL_CPC", 60), cpaGoal, 3) === "grijze_zone", "handmatig 20/maand over het venster: grijze zone (8c), geen upgrade");
+assert(classifyBidFit(camp("MANUAL_CPC", 90), cpaGoal, 3) === "upgrade_to_smart", "handmatig 30/maand: upgrade (8c: veilig)");
+assert(classifyBidFit(camp("MANUAL_CPC", 14), cpaGoal) === "fit", "handmatig onder 15: blijft fit (8c: met een doel niet haalbaar)");
+// Eigenaar, vraag 4: Max. conversies zonder doel onder de campagnelat mag als het hele account 30 per maand haalt.
+assert(classifyBidFit(camp("MAXIMIZE_CONVERSIONS", 5), cpaGoal, 1, 80) === "grijze_zone", "Max. conversies zonder doel op 5/maand, account 80/maand: grijze zone (vraag 4)");
+assert(classifyBidFit(camp("MAXIMIZE_CONVERSIONS", 5), cpaGoal, 1, 25) === "insufficient_volume", "idem met account 25/maand: onvoldoende volume (vraag 4)");
+assert(classifyBidFit(camp("TARGET_CPA", 5), cpaGoal, 1, 80) === "insufficient_volume", "doel-CPA op 5/maand blijft onvoldoende, ook bij een groot account (8c)");
 
 // ── De targethoogte-check (review_target) ──
 //

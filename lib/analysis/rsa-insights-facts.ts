@@ -8,12 +8,16 @@
 // de QS-componenten-note dat doet. IO-vrij en los getest; de sync-query op
 // ad_group_ad_asset_view is een benoemde sync-taak (migratie 020 draagt de tabellen).
 
+import { DREMPELS } from "@/lib/analysis/maand-v3/drempels";
+
 export const RSA_ATTRIBUTION_NOTE =
   "Asset-metrics tellen dubbel: een RSA toont meerdere headlines en descriptions tegelijk, dus impressies, klikken en conversies per asset zijn GEEN optelbare ad-cijfers. Googles performance_label is de enige bron die assets binnen de advertentie vergelijkt en is daarom leidend; serving-aandeel is context; conversiecijfers per asset zijn indicatief en mogen nooit als hard bewijs worden opgevoerd.";
 
 export const BLEEDER_MIN_IMPRESSIONS = 5000; // onder dit volume geen bleeder-oordeel
 export const PIN_DOMINANCE_SHARE = 0.6; // een gepind asset boven dit serving-aandeel domineert de rotatie
-export const MIN_HEADLINE_VARIANTS = 8; // de RSA-vuistregel voor voldoende rotatie-materiaal
+// Eigenaar, vraag 24 (10 dec 2026): liever 5 koppen dan 15 (sneller impact zien en optimaliseren). Onder die grens is er
+// te weinig om te roteren; daarboven vraagt Ctrl PPC niet om meer (was 8, "de RSA-vuistregel", zonder bron).
+export const MIN_HEADLINE_VARIANTS = DREMPELS.rsaMinKoppen;
 export const TOP_LIST_SIZE = 10;
 
 export interface RsaAssetRow {
@@ -218,7 +222,7 @@ export function analyzeRsaInsights(rows: RsaAssetRow[]): RsaInsightsFacts {
       fieldType: "HEADLINE",
       assetText: null,
       adGroupName: v.adGroupName,
-      detail: `ad ${v.adId} heeft ${v.headlineCount} unieke headlines (richtlijn ${MIN_HEADLINE_VARIANTS} plus); te weinig materiaal om te roteren en te leren`,
+      detail: `ad ${v.adId} heeft ${v.headlineCount} unieke headlines (minimaal ${MIN_HEADLINE_VARIANTS}; meer hoeft niet); te weinig materiaal om te roteren en te leren`,
     });
   }
 

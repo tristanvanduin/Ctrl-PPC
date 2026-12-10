@@ -26,7 +26,9 @@ export type DetectorNaam = "accounttype" | "meting" | "breuk" | "seizoen" | "mix
   // Pakket 1 van het sync-advies (detectoren-sync-stand.ts): afkeuringen en zichtbaarheid (S-03).
   | "beleid"
   // Beslisbomen pakket 2 (detectoren-blok-c.ts): merkverkeer in Performance Max (eigenaar, vraag 16; regel "V16").
-  | "merk";
+  | "merk"
+  // Beslisbomen pakket 3 (detectoren-sync-stand.ts): grenzen van het advies, Video en nieuwe klanten (eigenaar, vraag 25; regel "V25").
+  | "grenzen";
 
 export type DiagnoseUitkomst = "groen" | "oranje" | "rood" | "niet_beoordeeld";
 

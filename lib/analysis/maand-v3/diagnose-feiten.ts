@@ -113,6 +113,12 @@ export const BASIS_PMAX_KANS_TERMEN = "zoektermen van Performance Max met conver
 export const BASIS_PMAX_KANS_CONVERSIES = "conversies van de zoektermen van Performance Max die als zoekwoord in geen actieve campagne staan (drie maanden t/m de focusmaand)";
 export const BASIS_PMAX_MERK_KOSTEN = "van de zoektermkosten van Performance Max in de focusmaand, op termen met een merkwoord";
 export const BASIS_PMAX_MERK_CONVERSIES = "van de zoektermconversies van Performance Max in de focusmaand, op termen met een merkwoord";
+/**
+ * Beslisbomen pakket 3 (eigenaar, vraag 24, 10 dec 2026): de kwaliteitsscore is per zoekwoord, en dat lukt niet met enorme
+ * aantallen: hoogstens DREMPELS.zoekwoordenPerGroepMax actieve zoekwoorden per advertentiegroep (ads_keyword_inventaris).
+ */
+export const BASIS_ZW_GROEPEN_TE_VOL = "actieve advertentiegroepen met meer actieve zoekwoorden dan de grens per advertentiegroep (stand)";
+export const BASIS_ZW_IN_VOLLE_GROEPEN = "actieve zoekwoorden in advertentiegroepen boven de grens per advertentiegroep (stand)";
 
 /** Alle bases van dit bestand: feit-render schrijft ze als label, feitenblad nummert ze achteraan. */
 export const DIAGNOSE_BASES: ReadonlySet<string> = new Set([
@@ -129,6 +135,7 @@ export const DIAGNOSE_BASES: ReadonlySet<string> = new Set([
   BASIS_ZW_ACTIEF, BASIS_ZW_ZELDEN, BASIS_ZW_AFGEKEURD, BASIS_ZW_LAGE_QS, BASIS_LIJST_TE_KLEIN, BASIS_LIJST_TE_KLEIN_GETARGET,
   BASIS_ZW_QS_CTR, BASIS_ZW_QS_ADV, BASIS_ZW_QS_LP, BASIS_PMAX_ZT_KOSTEN, BASIS_PMAX_ZT_OVERLAP,
   BASIS_PMAX_KANS_TERMEN, BASIS_PMAX_KANS_CONVERSIES, BASIS_PMAX_MERK_KOSTEN, BASIS_PMAX_MERK_CONVERSIES,
+  BASIS_ZW_GROEPEN_TE_VOL, BASIS_ZW_IN_VOLLE_GROEPEN,
 ]);
 
 type Rij = Record<string, unknown>;
@@ -674,6 +681,14 @@ function syncStandFeiten(inv: DiagnoseFeitInvoer): Feit[] {
     uit.push({ ...basis, waarde: z.length, basis: BASIS_ZW_ACTIEF });
     uit.push({ ...basis, waarde: tel(z, (r) => groot(r.serving_status) === "RARELY_SERVED"), basis: BASIS_ZW_ZELDEN });
     uit.push({ ...basis, waarde: tel(z, (r) => groot(r.approval_status) === "DISAPPROVED"), basis: BASIS_ZW_AFGEKEURD });
+    // Vraag 24: zoekwoorden per advertentiegroep (alleen met de advertentiegroep-id; zonder id niet gemeten).
+    if (z.some((r) => s(r.ad_group_id) !== "")) {
+      const perGroep = new Map<string, number>();
+      for (const r of z) { const g = s(r.ad_group_id); if (g) perGroep.set(g, (perGroep.get(g) ?? 0) + 1); }
+      const vol = [...perGroep.values()].filter((x) => x > DREMPELS.zoekwoordenPerGroepMax);
+      uit.push({ ...basis, waarde: vol.length, basis: BASIS_ZW_GROEPEN_TE_VOL });
+      uit.push({ ...basis, waarde: vol.reduce((x, y) => x + y, 0), basis: BASIS_ZW_IN_VOLLE_GROEPEN });
+    }
     const laag = z.filter((r) => { const q = opt(r.quality_score); return q !== null && q > 0 && q <= DREMPELS.kwaliteitsscoreLaag; });
     uit.push({ ...basis, waarde: laag.length, basis: BASIS_ZW_LAGE_QS });
     // De onderdelen van de kwaliteitsscore (quality_info.creative_quality_score, post_click_quality_score,

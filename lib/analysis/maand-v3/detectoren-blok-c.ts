@@ -48,7 +48,7 @@ import {
 } from "./diagnose-feiten";
 import type { Diagnose, KandidaatActie } from "./diagnose-types";
 import { wachtOpMeetfix } from "./actielagen";
-import { verlieslatend } from "./budgetlat";
+import { bewijsPost, referentieCpa, verlieslatend } from "./budgetlat";
 import { DREMPELS } from "./drempels";
 import { BASIS_DOEL, maandTekst, type BladFeit, type FeitenBlad } from "./feitenblad";
 
@@ -485,7 +485,104 @@ const PRODUCTLIJST = /\bproduct\w*|\bcategor\w*|\bviewers?\b|\bbekeken\b|\bwinke
 const VIDEOLIJST = /\bvideo\w*|\byoutube\b|\bchannel\b|\bkanaal\w*|\bsubscribers?\b|\babonnees?\b/i;
 const isProductlijst = (naam: string) => PRODUCTLIJST.test(naam) && !VIDEOLIJST.test(naam);
 
-export const REMARKETING_VRAAG_FEED = "Is de productfeed gekoppeld aan de remarketingcampagne (dynamische remarketing), en hoe hoog is de match rate van de product-id's?";
+// Eigenaar, vraag 22 (10 dec 2026): een match rate van minimaal 60% voor goede dynamische remarketing. De match rate wordt
+// niet gesynct: daarom een vraag met de lat erin, geen oordeel.
+export const REMARKETING_VRAAG_FEED = `Is de productfeed gekoppeld aan de remarketingcampagne (dynamische remarketing), en hoe hoog is de match rate van de product-id's? Voor goede dynamische remarketing is minimaal ${DREMPELS.matchRateMin}% nodig.`;
+/** Eigenaar, vraag 22: kopers uitsluiten. Uitsluitingen van doelgroepen worden niet gesynct, dus altijd ook de vraag. */
+export const REMARKETING_VRAAG_KOPERS = "Zijn kopers (de lijst met conversies of klanten) uitgesloten in de remarketingcampagnes?";
+/** Eigenaar, vraag 22: de langste lijst hoort op de aankoopcyclus; die is niet bekend. */
+export const REMARKETING_VRAAG_CYCLUS = "Hoe lang duurt het gemiddeld van het eerste bezoek tot de aankoop (de aankoopcyclus)? Daarop hoort de langste remarketinglijst.";
+export const REMARKETING_LIJSTEN_OBJECT = "Remarketinglijsten (account)";
+
+/**
+ * Eigenaar, vraag 22 (10 dec 2026): lijsten langer dan 30 dagen houden. De open remarketinglijsten die verkeer hadden in
+ * een campagne (getarget, markeerGetargeteLijsten) en een lidmaatschap van hooguit DREMPELS.remarketingStandaardLooptijd
+ * dagen (ads_user_lists.membership_life_span, migratie 135). Null als dat niet gemeten is (geen lijsten, geen looptijd of
+ * geen lijst-id in de doelgroeprijen): dan zegt de code niets. Puur.
+ */
+export function korteLijsten(lijsten: readonly Record<string, unknown>[] | null | undefined): string[] | null {
+  if (!lijsten || lijsten.length === 0 || !lijsten.some((r) => typeof r.getarget === "boolean")) return null;
+  const s = (x: unknown) => String(x ?? "").trim();
+  const open = lijsten.filter((r) => /^(REMARKETING|RULE_BASED|LOGICAL)$/.test(s(r.type).toUpperCase()) && s(r.membership_status).toUpperCase() !== "CLOSED");
+  const metLooptijd = open.filter((r) => typeof r.membership_life_span === "number" && (r.membership_life_span as number) > 0);
+  if (metLooptijd.length === 0) return null;
+  const getarget = metLooptijd.filter((r) => r.getarget === true);
+  // Draait er al een getargete lijst die langer is dan de standaard, dan is de staffel er: niets te doen.
+  if (getarget.some((r) => (r.membership_life_span as number) > DREMPELS.remarketingStandaardLooptijd)) return [];
+  return getarget.filter((r) => (r.membership_life_span as number) <= DREMPELS.remarketingStandaardLooptijd).map((r) => s(r.name)).filter(Boolean);
+}
+
+/** Vraag 22: naast de lijsten van 30 dagen langere lijsten, tot de aankoopcyclus. Kost niets en stuurt niet (2.4): nu. */
+export function langereLijstenActie(namen: readonly string[]): KandidaatActie {
+  return {
+    object: REMARKETING_LIJSTEN_OBJECT,
+    ingreep: `Naast de lijsten van ${DREMPELS.remarketingStandaardLooptijd} dagen langere remarketinglijsten aanmaken, tot de aankoopcyclus (Google Ads staat tot ${DREMPELS.remarketingMaxLooptijd} dagen toe)`,
+    waarom: `De getargete lijsten (${namen.slice(0, 3).map(q).join(", ")}) houden een bezoeker hooguit ${DREMPELS.remarketingStandaardLooptijd} dagen vast; wie later koopt, valt eruit`,
+    verwachtEffect: "Bezoekers blijven bereikbaar tot ze kopen; geen bedrag te noemen",
+    risico: "Laag: een lijst aanmaken kost niets en stuurt het bieden niet",
+    wanneer: "nu (kost niets en stuurt niet op conversies)",
+    laag: "doelgroepen",
+    waaromNuZo: "Onbekend: de aankoopcyclus van de klant; zie de vraag",
+    conflicten: [],
+    bijSucces: "Een staffel van lijsten (30 dagen en langer) waarmee de remarketing ook latere kopers bereikt",
+    bijMislukking: "De langere lijsten blijven ongebruikt staan; geen schade",
+    bewijs: [],
+    wie: "Bureau",
+  };
+}
+
+/** Vraag 22: kopers uitsluiten. Niet gesynct, dus een kandidaat met de vraag of het al zo is. Kost niets: nu. */
+export function kopersUitsluitenActie(campagne: string, bewijs: string[]): KandidaatActie {
+  return {
+    object: campagne,
+    ingreep: "Kopers uitsluiten in de remarketing (de lijst met conversies of klanten als uitsluiting), als dat nog niet zo is",
+    waarom: "Wie net kocht, hoeft dezelfde advertentie niet meer te zien",
+    verwachtEffect: "Minder kosten aan bezoekers die al kochten; geen bedrag te noemen",
+    risico: "Laag: een uitsluiting van een doelgroep stuurt het bieden niet",
+    wanneer: "nu (kost niets en stuurt niet op conversies)",
+    laag: "doelgroepen",
+    waaromNuZo: "Onbekend: uitsluitingen van doelgroepen worden niet gesynct; zie de vraag",
+    conflicten: [],
+    bijSucces: "Remarketing die alleen nog bezoekers bereikt die niet kochten",
+    bijMislukking: "De uitsluiting weghalen; geen schade",
+    bewijs,
+    wie: "Bureau",
+  };
+}
+
+/**
+ * L-07 met de bewijslat (eigenaar, vraag 5, keuze B): remarketing afschalen alleen met bewijs dat het geld kost en niets
+ * oplevert (bewijsPost, soort remarketing: minstens DREMPELS.bewijsRemarketingMinMaanden maanden met kosten), over de
+ * laatste maanden t/m de focusmaand. Een afspraak gaat voor (pasAfsprakenToe haalt de kandidaat dan weg). Null zonder
+ * bewijs: dan volgen, geen kandidaat. Puur.
+ */
+export function remarketingAfschalen(blad: FeitenBlad, campagne: string, opts: { tellingRood: boolean }): KandidaatActie | null {
+  const maanden = Array.from({ length: DREMPELS.bewijsRemarketingMinMaanden }, (_, i) => maandPlus(blad.focusMaand, -i));
+  const rij = (metriek: string, m: string) => blad.feiten.find((f) => f.niveau === "campagne" && f.naam === campagne && f.metriek === metriek && f.relatie === "waarde" && !f.basis && f.periode === m) ?? null;
+  const kosten = maanden.map((m) => rij("kosten", m));
+  const conv = maanden.map((m) => rij("conversies", m));
+  const metKosten = kosten.filter((f) => !!f && f.waarde > 0).length;
+  const ref = referentieCpa(blad);
+  const toets = bewijsPost({
+    soort: "remarketing", kosten: kosten.reduce((x, f) => x + (f?.waarde ?? 0), 0), conversies: conv.reduce((x, f) => x + (f?.waarde ?? 0), 0),
+    referentieCpa: ref?.waarde ?? null, tellingRood: opts.tellingRood, maanden: metKosten,
+  });
+  if (toets.oordeel !== "bewijs") return null;
+  return {
+    object: campagne,
+    ingreep: `Het budget van ${q(campagne)} afschalen`,
+    waarom: `Over ${DREMPELS.bewijsRemarketingMinMaanden} maanden kost de campagne meer dan toeval verklaart tegen de referentie-CPA zonder dat er conversies tegenover staan`,
+    verwachtEffect: "Minder kosten zonder opbrengst; geen bedrag te noemen",
+    risico: "Middel: remarketing levert soms later of via een ander kanaal op; daarom alleen op bewijs over meerdere maanden",
+    wanneer: "deze maand",
+    laag: "bijsturing",
+    waaromNuZo: `Bewijs (vraag 5): de kans op zo weinig conversies bij de referentie-CPA is kleiner dan ${Math.round(DREMPELS.bewijsMaxKans * 100)}%`,
+    conflicten: ["Afschalen staat nooit alleen: de opbouw van de lijsten blijft (C3)"],
+    bijSucces: "Het geld gaat naar waar het wel oplevert",
+    bijMislukking: "Het budget terugzetten",
+    bewijs: ids(...kosten, ...conv, ref?.feit),
+  };
+}
 export const REMARKETING_VRAAG_RLSA = "Staan er remarketinglijsten op de Search-campagnes (RLSA), als observatie of met een bod?";
 
 /**
@@ -497,7 +594,7 @@ export const REMARKETING_VRAAG_RLSA = "Staan er remarketinglijsten op de Search-
  * pauzeren is nooit de enige remarketingactie (het format voegt de opbouw dan toe). Null zonder
  * remarketingcampagne met doelgroepcijfers.
  */
-export function diagnoseRemarketing(blad: FeitenBlad, opts: { strategieen: readonly CampagneStrategie[] | null | undefined; metingRood: boolean; metingGroen: boolean; wanneer: string; lijsten?: readonly Record<string, unknown>[] | null }): Concept | null {
+export function diagnoseRemarketing(blad: FeitenBlad, opts: { strategieen: readonly CampagneStrategie[] | null | undefined; metingRood: boolean; metingGroen: boolean; wanneer: string; lijsten?: readonly Record<string, unknown>[] | null; tellingRood?: boolean }): Concept | null {
   // Pakket 1 (migratie 135, detectoren-sync-stand.ts): de doelgroeplijsten onder de minimale grootte van Google Ads,
   // GEMETEN (ads_user_lists), naast "zonder bereik" uit het kostenaandeel. Null: niet gemeten, de tekst zoals voorheen.
   const klein = kleineLijsten(blad, opts.lijsten);
@@ -527,12 +624,23 @@ export function diagnoseRemarketing(blad: FeitenBlad, opts: { strategieen: reado
   const searchZonderDoelgroep = [...(blad.campagneTypes ?? new Map<string, string>()).entries()].some(([naam, type]) => type.toUpperCase() === "SEARCH"
     && !blad.feiten.some((f) => f.niveau === "doelgroep" && f.campagne === naam));
   const nietTeZien = `Of de campagne dynamisch is (de productfeed gekoppeld) en de match rate van de product-id's staan niet in de data${searchZonderDoelgroep ? "; of er RLSA op de Search-campagnes draait, is niet te zien (geen doelgroepcijfers daar)" : ""}.${klein ? ` ${klein.tekst}` : ""}`;
-  const vragen = [REMARKETING_VRAAG_FEED, ...(searchZonderDoelgroep ? [REMARKETING_VRAAG_RLSA] : [])];
+  // Eigenaar, vraag 22 (10 dec 2026): lijsten langer dan 30 dagen (gemeten looptijd), kopers uitsluiten (vraag, niet
+  // gesynct), match rate >= 60% (in de feedvraag). En L-07 alleen met bewijs over twee maanden (vraag 5).
+  const kort = korteLijsten(opts.lijsten);
+  const langer = kort && kort.length > 0 ? langereLijstenActie(kort) : null;
+  const afschalen = campagnes.map((c) => remarketingAfschalen(blad, c, { tellingRood: !!opts.tellingRood })).filter((k): k is KandidaatActie => !!k);
+  const vragen = [REMARKETING_VRAAG_FEED, ...(searchZonderDoelgroep ? [REMARKETING_VRAAG_RLSA] : []), REMARKETING_VRAAG_KOPERS, ...(langer ? [REMARKETING_VRAAG_CYCLUS] : [])];
+  const extra = (bewijs: string[]): KandidaatActie[] => [
+    ...(langer ? [langer, kopersUitsluitenActie(campagnes[0], bewijs)] : []),
+    ...afschalen,
+  ];
+  const kortTekst = langer ? ` Getargete remarketinglijsten met een looptijd van hooguit ${DREMPELS.remarketingStandaardLooptijd} dagen (gemeten): ${kort!.slice(0, 5).map(q).join(", ")}.` : "";
   if (smal.length === 0) {
     return {
       regel: "R13", detector: "remarketing", uitkomst: "groen", label: "remarketing gebruikt meer dan één lijst met bereik",
-      toelichting: `${campagnes.map(q).join(", ")}: geen brede lijst boven de grens en geen productlijst zonder bereik. ${nietTeZien}`,
-      bewijs: [...ids(...aandelen).slice(0, 6), ...(klein?.bewijs ?? [])], zekerheid: "middel", campagnes, gevolgen: { ...geenGevolgen(), vragen },
+      toelichting: `${campagnes.map(q).join(", ")}: geen brede lijst boven de grens en geen productlijst zonder bereik. ${nietTeZien}${kortTekst}`,
+      bewijs: [...ids(...aandelen).slice(0, 6), ...(klein?.bewijs ?? [])], zekerheid: "middel", campagnes,
+      gevolgen: { ...geenGevolgen(), vragen, kandidaatActies: extra(ids(...aandelen).slice(0, 6)) },
     };
   }
   const eerste = smal[0];
@@ -574,7 +682,7 @@ export function diagnoseRemarketing(blad: FeitenBlad, opts: { strategieen: reado
   };
   return {
     regel: "R13", detector: "remarketing", uitkomst: "oranje", label,
-    toelichting: `${toelichting}.${duur ? ` Gemiddelde orderwaarde ${v(orderwaarde)}: dure producten koop je niet na één klik.` : ""} ${nietTeZien}`,
+    toelichting: `${toelichting}.${duur ? ` Gemiddelde orderwaarde ${v(orderwaarde)}: dure producten koop je niet na één klik.` : ""} ${nietTeZien}${kortTekst}`,
     bewijs, zekerheid: duur ? "hoog" : "middel", campagnes: smal.map((p) => p.campagne),
     gevolgen: {
       ...geenGevolgen(), verplicht: ["remarketing_niet_alleen_afbouwen"], vragen,
@@ -587,7 +695,8 @@ export function diagnoseRemarketing(blad: FeitenBlad, opts: { strategieen: reado
           wanneer: wachtOpMeetfix(uitbreiding, true) ?? "na de meetfix; nu voorbereiden",
           bijMislukking: "De dynamische advertenties uitzetten en het budget terug; de lijsten blijven staan",
         },
-      ] : [kandidaat],
+        ...(langer ? [langer] : []), kopersUitsluitenActie(eerste.campagne, bewijs), ...afschalen,
+      ] : [kandidaat, ...(langer ? [langer] : []), kopersUitsluitenActie(eerste.campagne, bewijs), ...afschalen],
     },
   };
 }

@@ -60,7 +60,7 @@ import type { CampagneStrategie } from "@/lib/analysis/actiepoort";
 import { bandBij, bruikbareAov, diagnoseMerkInPmax, diagnoseNaamTegenInhoud, diagnoseOrderwaarde, diagnoseOverlap, diagnoseRemarketing, diagnoseStructuur, diagnoseUitsluitingen } from "./detectoren-blok-c";
 import { conversieactieDeel, diagnoseProductdata, diagnoseSlimBieden, vraagVerkeerdIngesteld, type Conversieactie, type ProductdataStand } from "./detectoren-blok-c-data";
 import { klantfeitenVoorDiagnose, type Afspraak, type KlantfeitenVoorDiagnose } from "@/lib/memory/klantfeiten";
-import { diagnoseBeleid, meetSignalen, type MeetSignalen } from "./detectoren-sync-stand";
+import { diagnoseBeleid, diagnoseGrenzen, meetSignalen, type MeetSignalen } from "./detectoren-sync-stand";
 import { afspraakVoor, uitgesteldeAfspraak, zodraAfspraak } from "@/lib/analysis/actiepoort";
 
 type Rij = Record<string, unknown>;
@@ -1251,8 +1251,44 @@ export function pasAfsprakenToe(concepten: Concept[], afspraken: readonly Afspra
   }
 }
 
+/** De naam zonder volgnummer aan het eind: "Remarketing #2" en "Remarketing 3" worden "remarketing". */
+const naamZonderNummer = (naam: string): string => naam.trim().toLowerCase().replace(/\s*(?:#|nr\.?|no\.?|v)?\s*\d+\s*$/i, "").trim();
+
+/**
+ * Eigenaar, vraag 23 (10 dec 2026), keuze A: alleen een mens zet een afspraak op afgelopen; Ctrl PPC vraagt erom zodra
+ * er een opvolger is. Een opvolger is een NIEUWE campagne (wijzigingsgeschiedenis of eerste kosten in of na de
+ * focusmaand) met dezelfde naam zonder volgnummer ("Remarketing #2" tegen "Remarketing #3"), en niet de campagne zelf.
+ * Null zonder campagne in de afspraak of zonder opvolger. Puur.
+ */
+export function opvolgerVan(afspraak: Pick<Afspraak, "campagne">, nieuweCampagnes: readonly string[]): string | null {
+  if (!afspraak.campagne) return null;
+  const basis = naamZonderNummer(afspraak.campagne);
+  if (!basis) return null;
+  return nieuweCampagnes.find((n) => n.trim().toLowerCase() !== afspraak.campagne!.trim().toLowerCase() && naamZonderNummer(n) === basis) ?? null;
+}
+
+/** De vraag bij een opvolger (vraag 23): de afspraak blijft gelden tot een mens hem op afgelopen zet. */
+export const afspraakOpvolgerVraag = (campagne: string, opvolger: string): string =>
+  `Is de afspraak over "${campagne}" voorbij nu "${opvolger}" draait? Alleen u of de klant zet een afspraak op afgelopen; tot dan blijft hij gelden.`;
+
+/**
+ * De nieuwe campagnes voor vraag 23: aangemaakt volgens de geladen wijzigingsgeschiedenis, of met de eerste kosten in de
+ * focusmaand, of met kosten na de focusmaand en geen ervoor. Puur.
+ */
+export function nieuweCampagnes(blad: FeitenBlad, wijzigingen: readonly Wijzigingsfeit[], campagnesNaFocus: readonly string[] | null | undefined): string[] {
+  const kostenTot = (naam: string, totEnMet: string) => blad.feiten.some((f) => f.niveau === "campagne" && f.naam === naam && f.metriek === "kosten" && f.relatie === "waarde" && !f.basis && isMaand(f.periode) && f.periode <= totEnMet && f.waarde > 0);
+  const uit = [
+    ...wijzigingen.filter((w) => w.soort === "nieuw: campagne" && w.campagne).map((w) => w.campagne as string),
+    ...campagnesInFocus(blad).filter((n) => !kostenTot(n, maandPlus(blad.focusMaand, -1))),
+    ...(campagnesNaFocus ?? []).map((n) => n.trim()).filter((n) => n && !kostenTot(n, blad.focusMaand)),
+  ];
+  return [...new Set(uit)];
+}
+
 /** De afspraken als diagnose: bewijs de klantfeiten, het verbod afspraak_klant, en de afspraken voor de actiepoort. */
-export function diagnoseAfspraken(afspraken: readonly Afspraak[]): Concept {
+export function diagnoseAfspraken(afspraken: readonly Afspraak[], nieuw: readonly string[] = []): Concept {
+  // Vraag 23 (A): bij een opvolger een vraag; de afspraak zelf blijft (pasAfsprakenToe ongewijzigd).
+  const vragen = afspraken.flatMap((a) => { const o = opvolgerVan(a, nieuw); return o && a.campagne ? [afspraakOpvolgerVraag(a.campagne, o)] : []; });
   return {
     regel: "KF", detector: "afspraken", uitkomst: "groen",
     label: `afspraken met de klant: ${afspraken.length} (verboden of uitgestelde ingrepen)`,
@@ -1260,7 +1296,7 @@ export function diagnoseAfspraken(afspraken: readonly Afspraak[]): Concept {
     bewijs: afspraken.map((a) => a.klantfeitId), zekerheid: "hoog",
     campagnes: [...new Set(afspraken.flatMap((a) => (a.campagne ? [a.campagne] : [])))],
     afspraken: [...afspraken],
-    gevolgen: { ...leeg(), verboden: ["afspraak_klant"] },
+    gevolgen: { ...leeg(), verboden: ["afspraak_klant"], vragen: [...new Set(vragen)] },
   };
 }
 
@@ -1297,7 +1333,7 @@ export function stelDiagnoses(blad: FeitenBlad, ctx: DiagnoseContext): DiagnoseU
   // Blok C-b (detectoren-blok-c.ts): achteraan, zodat de ids van de bestaande diagnoses niet verschuiven.
   const piek = seizoen.concept.uitkomst === "oranje";
   const overlap = diagnoseOverlap(blad, { wanneer });
-  const remarketing = diagnoseRemarketing(blad, { strategieen: ctx.strategieen, metingRood, metingGroen, wanneer, lijsten: ctx.doelgroeplijsten });
+  const remarketing = diagnoseRemarketing(blad, { strategieen: ctx.strategieen, metingRood, metingGroen, wanneer, lijsten: ctx.doelgroeplijsten, tellingRood: meting.lichten?.telling === "rood" });
   const orderwaarde = diagnoseOrderwaarde(blad, { type: at.type, metingRood, metingGroen, waardeGroen: meting.lichten?.waarde === "groen" });
   const naam = diagnoseNaamTegenInhoud(blad);
   // Blok C-c (detectoren-blok-c-data.ts), ook achteraan: S-01 productdata en de feed, slim bieden.
@@ -1352,6 +1388,7 @@ export function stelDiagnoses(blad: FeitenBlad, ctx: DiagnoseContext): DiagnoseU
     // Beslisbomen pakket 2 (vraag 16), achteraan zodat de D-ids niet verschuiven: merkverkeer in Performance Max.
     ...(merkInPmax ? [merkInPmax] : []),
   ];
+
   // GO7: geen doel is geen "op schema".
   if (!ctx.doelenIngesteld) {
     concepten.push({
@@ -1367,8 +1404,12 @@ export function stelDiagnoses(blad: FeitenBlad, ctx: DiagnoseContext): DiagnoseU
   // uitgestelde krijgt "zodra ..." als wanneer. De afspraken zelf als diagnose, achteraan (geen ids die verschuiven).
   if (kf.afspraken.length > 0) {
     pasAfsprakenToe(concepten, kf.afspraken);
-    concepten.push(diagnoseAfspraken(kf.afspraken));
+    concepten.push(diagnoseAfspraken(kf.afspraken, nieuweCampagnes(blad, wijzigingen, ctx.campagnesNaFocus)));
   }
+  // Beslisbomen pakket 3 (vraag 25), helemaal achteraan (geen ids die verschuiven): Video en nieuwe klanten, alleen met
+  // een signaal; null zonder.
+  const grenzen = diagnoseGrenzen(blad, { wanneer });
+  if (grenzen) concepten.push(grenzen);
   const diagnoses = concepten.map((c, i): Diagnose => ({ id: `D${i + 1}`, ...c }));
   const klantvragen = vasteKlantvragen(blad, at.type, ctx, { metingGroen, structuurDiagnose: diagnoses.some((d) => d.detector === "structuur" && (d.uitkomst === "rood" || d.uitkomst === "oranje")) });
   return { diagnoses, periodes, wijzigingen, accounttype: at.type, klantvragen };

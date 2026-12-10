@@ -78,7 +78,7 @@ export interface Conversieactie {
 /**
  * Een actie zonder conversies in de reeks heet NIEUW als de sync hem pas zag na de eerste dag waarop hij acties
  * zag, plus deze marge: de eerste sync legt de basis (alle acties van toen staan er dan op dezelfde dag), en een
- * eerste sync kan over twee runs lopen. Praktijk.
+ * eerste sync kan over twee runs lopen. Herkomst: eigen afleiding: een eerste sync over twee runs, dus twee dagen marge.
  */
 export const CONVERSIEACTIE_NIEUW_MARGE_DAGEN = 2;
 
@@ -87,7 +87,8 @@ export const CONVERSIEACTIE_NIEUW_MARGE_DAGEN = 2;
  * niet langer dan zoveel maanden voor de focusmaand ligt (de lopende maand na de focusmaand telt ook). Zonder
  * die tweede grens heet een actie die een jaar geleden begon "nieuw"; de specialist bedoelde een actie van
  * deze weken ("form send", aangemaakt rond 1 december). Uit first_seen_at alleen kon dat niet: migratie 127
- * draait pas na 1 december, en dan staat zo'n actie al in de eerste sync (review C-c, punt 5). Praktijk.
+ * draait pas na 1 december, en dan staat zo'n actie al in de eerste sync (review C-c, punt 5). Herkomst: eigen afleiding:
+ * hetzelfde venster van drie maanden als de lens breder dan een maand (eigenaar, vraag 1 (10 dec 2026)).
  */
 export const CONVERSIEACTIE_NIEUW_RECENT_MAANDEN = 3;
 
@@ -95,7 +96,8 @@ export const CONVERSIEACTIE_NIEUW_RECENT_MAANDEN = 3;
  * Een vaste waarde per conversie van hoogstens dit bedrag telt als "geen waarde". Google Ads vult bij een actie
  * zonder waarde mogelijk een standaardwaarde van 1 in; of de API "geen waarde gebruiken" zo doorgeeft, is niet
  * nagekeken (OPEN VRAAG, review C-c punt 5). Verdedigbare standaard: één eenheid per conversie is in elk
- * account met een echte orderwaarde geen waarde, en een leadwaarde van 1 is nooit bewust gekozen.
+ * account met een echte orderwaarde geen waarde, en een leadwaarde van 1 is nooit bewust gekozen. Herkomst: eigen
+ * afleiding: 1 is de standaardwaarde die Google Ads invult als er geen waarde is opgegeven.
  */
 export const WAARDE_PLAATSHOUDER_MAX = 1;
 
@@ -212,7 +214,8 @@ export const vraagGa4EnTag = (ga4: readonly string[], tag: readonly string[]): s
 
 /**
  * De hoofdactie van een maand: de actie met het grootste aandeel, als dat minstens zoveel procent is. Daaronder
- * is er geen hoofdactie, en een "wissel" tussen twee acties van rond de helft is ruis. Praktijk.
+ * is er geen hoofdactie, en een "wissel" tussen twee acties van rond de helft is ruis. Herkomst: eigen afleiding: een
+ * meerderheid (meer dan de helft) is de hoofdzaak.
  */
 export const CONVERSIEACTIE_HOOFD_MIN_AANDEEL = 50;
 

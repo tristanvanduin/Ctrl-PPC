@@ -621,7 +621,7 @@ export async function fetchEnhancedChangeHistory(
       expectedImpact = "Direct effect op volume en impressies";
     } else if (type === "CAMPAIGN" && (oldStr.includes("bidding") || newStr.includes("bidding"))) {
       reason = "Biedstrategie wijziging";
-      expectedImpact = "Mogelijke leerfase herstart (2-4 weken)";
+      expectedImpact = "Kan een leerfase geven (specialist 8d; Google noemt geen vaste duur)";
     }
 
     const reasonLine = reason ? `\n  Reden: ${reason}\n  Verwacht effect: ${expectedImpact}` : "\n  Reden: ONBEKEND — overweeg reden te documenteren";

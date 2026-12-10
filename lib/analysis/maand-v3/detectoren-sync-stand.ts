@@ -23,6 +23,7 @@ import {
   BASIS_ADV_AFGEKEURD, BASIS_ADV_BEPERKT, BASIS_ADV_ZWAK, BASIS_ASSET_AFGEKEURD, BASIS_CAT_BEPERKT, BASIS_CAT_LABEL, BASIS_CAT_MET_FOUT,
   BASIS_CAT_NIET_GESCHIKT, BASIS_CAT_PRODUCTEN, BASIS_CAT_ZONDER_VERTONINGEN, BASIS_LIJST_TE_KLEIN, BASIS_ZW_ACTIEF, BASIS_ZW_AFGEKEURD,
   BASIS_ZW_LAGE_QS, BASIS_ZW_ZELDEN, BASIS_LIJST_TE_KLEIN_GETARGET, BASIS_ZW_QS_CTR, BASIS_ZW_QS_ADV, BASIS_ZW_QS_LP, lijstTeKlein,
+  BASIS_ZW_GROEPEN_TE_VOL, BASIS_ZW_IN_VOLLE_GROEPEN,
 } from "./diagnose-feiten";
 import type { Conversieactie } from "./detectoren-blok-c-data";
 import type { Diagnose, KandidaatActie } from "./diagnose-types";
@@ -151,6 +152,66 @@ export const BELEID_OBJECT = "Advertenties en zoekwoorden (beleid)";
  * observatie, nooit als hoofddiagnose (C14, verbod geen_bijzaak_als_hoofddiagnose). Null als geen enkele bron gemeten
  * is (migratie 135 niet gedraaid): dan was er vóór pakket 1 ook geen diagnose.
  */
+export const ZOEKWOORDEN_OBJECT = "Advertentiegroepen met te veel zoekwoorden";
+export const BESTEMMINGSPAGINA_OBJECT = "Bestemmingspagina's (zoekwoorden met een lage kwaliteitsscore)";
+export const BESTEMMINGSPAGINA_VRAAG = "Op welke bestemmingspagina komen de zoekwoorden met een lage kwaliteitsscore uit, en is die op mobiel snel?";
+
+/**
+ * Eigenaar, vraag 24 (10 dec 2026): de kwaliteitsscore is per zoekwoord en dat lukt niet met enorme aantallen: hoogstens
+ * DREMPELS.zoekwoordenPerGroepMax actieve zoekwoorden per advertentiegroep. Een kandidaat in de laag hygiëne (opsplitsen
+ * of opschonen, per groep, nooit in bulk verwijderen); een bijzaak, nooit een hoofddiagnose. Null zonder te volle groep of
+ * zonder meting (geen advertentiegroep-id in de inventaris). Puur.
+ */
+export function teVolleGroepen(blad: FeitenBlad, wanneer: string): { tekst: string; bewijs: string[]; kandidaat: KandidaatActie } | null {
+  const groepen = feitOp(blad, BASIS_ZW_GROEPEN_TE_VOL), zw = feitOp(blad, BASIS_ZW_IN_VOLLE_GROEPEN);
+  if (!groepen || !(groepen.waarde > 0)) return null;
+  const bewijs = ids(groepen, zw);
+  return {
+    tekst: `advertentiegroepen met meer actieve zoekwoorden dan de grens ${v(groepen)}${zw ? `, samen ${v(zw)} zoekwoorden` : ""} (de kwaliteitsscore is per zoekwoord)`,
+    bewijs,
+    kandidaat: {
+      object: ZOEKWOORDEN_OBJECT,
+      ingreep: `De advertentiegroepen met meer dan ${DREMPELS.zoekwoordenPerGroepMax} actieve zoekwoorden opsplitsen of opschonen, per groep (nooit in bulk verwijderen)`,
+      waarom: "De kwaliteitsscore is per zoekwoord: met zoveel zoekwoorden in één groep past de advertentie niet bij elk zoekwoord",
+      verwachtEffect: "Zoekwoorden die beter bij hun advertentie passen; geen bedrag te noemen",
+      risico: "Laag: per groep; een zoekwoord dat verkeer of conversies had, blijft staan",
+      wanneer,
+      laag: "hygiene",
+      waaromNuZo: "Uit de sync: het aantal actieve zoekwoorden per advertentiegroep (stand); welke zoekwoorden weg kunnen, staat niet in de data",
+      conflicten: [],
+      bijSucces: `Advertentiegroepen van hooguit ${DREMPELS.zoekwoordenPerGroepMax} zoekwoorden met een advertentie die bij elk zoekwoord past`,
+      bijMislukking: "De oude groepen terugzetten; geen schade buiten de tijd",
+      bewijs,
+    },
+  };
+}
+
+/**
+ * Eigenaar, vraag 25 (10 dec 2026), A en B: bij zoekwoorden met een lage kwaliteitsscore en een ervaring op de
+ * bestemmingspagina onder het gemiddelde (gemeten, quality_info) een kandidaat "bestemmingspagina nalopen" met vaste tips,
+ * plus de vraag welke pagina. Geen tekst over het aanbod zelf. Bron van de tips:
+ * https://support.google.com/google-ads/answer/14086 (landing page experience). Null zonder dat signaal. Puur.
+ */
+export function bestemmingspaginaActie(blad: FeitenBlad, wanneer: string): KandidaatActie | null {
+  const lp = feitOp(blad, BASIS_ZW_QS_LP);
+  if (!lp || !(lp.waarde > 0)) return null;
+  return {
+    object: BESTEMMINGSPAGINA_OBJECT,
+    ingreep: "De bestemmingspagina van deze zoekwoorden nalopen: snelheid op mobiel, de zoekterm terug in de kop, en één duidelijke actie",
+    waarom: "Google beoordeelt de ervaring op de bestemmingspagina van deze zoekwoorden als onder het gemiddelde",
+    verwachtEffect: "Een hogere kwaliteitsscore en meer bezoekers die iets doen; geen bedrag te noemen",
+    risico: "Laag: een aanpassing aan de pagina; het aanbod zelf beoordeelt Ctrl PPC niet",
+    wanneer,
+    laag: "hygiene",
+    waaromNuZo: "Uit de sync: het onderdeel bestemmingspagina van de kwaliteitsscore (stand); welke pagina het is, staat niet in de data",
+    conflicten: [],
+    bijSucces: "De ervaring op de bestemmingspagina komt op of boven het gemiddelde",
+    bijMislukking: "De pagina terugzetten; geen schade buiten de tijd",
+    bewijs: [lp.id],
+    wie: "Bureau, met de klant (de website)",
+  };
+}
+
 export function diagnoseBeleid(blad: FeitenBlad, opts: { wanneer: string }): Concept | null {
   const f = {
     advAf: feitOp(blad, BASIS_ADV_AFGEKEURD), advBep: feitOp(blad, BASIS_ADV_BEPERKT), advZwak: feitOp(blad, BASIS_ADV_ZWAK),
@@ -158,6 +219,11 @@ export function diagnoseBeleid(blad: FeitenBlad, opts: { wanneer: string }): Con
     zwZelden: feitOp(blad, BASIS_ZW_ZELDEN), zwQs: feitOp(blad, BASIS_ZW_LAGE_QS),
     qsCtr: feitOp(blad, BASIS_ZW_QS_CTR), qsAdv: feitOp(blad, BASIS_ZW_QS_ADV), qsLp: feitOp(blad, BASIS_ZW_QS_LP),
   };
+  // Vraag 24 en 25: te volle advertentiegroepen (oranje bijzaak) en de bestemmingspagina (een kandidaat met tips).
+  const vol = teVolleGroepen(blad, opts.wanneer);
+  const lp = bestemmingspaginaActie(blad, opts.wanneer);
+  const extraActies = [...(vol ? [vol.kandidaat] : []), ...(lp ? [lp] : [])];
+  const extraVragen = lp ? [BESTEMMINGSPAGINA_VRAAG] : [];
   if (!f.advAf && !f.assetAf && !f.zw) return null;
   const pos = (x: BladFeit | null) => !!x && x.waarde > 0;
   const afkeuringen = [
@@ -168,16 +234,18 @@ export function diagnoseBeleid(blad: FeitenBlad, opts: { wanneer: string }): Con
   const bijzaken = [
     pos(f.advBep) ? `advertenties die Google beperkt toont ${v(f.advBep)}` : "",
     pos(f.zwZelden) ? `zoekwoorden die Google zelden toont wegens weinig zoekvolume ${v(f.zwZelden)}${f.zw ? ` van ${v(f.zw)} actieve` : ""}` : "",
-    pos(f.advZwak) ? `advertenties met advertentiesterkte slecht ${v(f.advZwak)}` : "",
+    // Eigenaar, vraag 24: liever vijf koppen dan vijftien, dus "slecht" is dan verwacht: een observatie, geen actie.
+    pos(f.advZwak) ? `advertenties met advertentiesterkte slecht ${v(f.advZwak)} (geen actie: met weinig koppen geeft Google die score vanzelf)` : "",
     pos(f.zwQs) ? `zoekwoorden met een lage kwaliteitsscore ${v(f.zwQs)}${qsOnderdelen(f)} (een bijzaak: eerst meting, feed en structuur)` : "",
+    vol ? vol.tekst : "",
   ].filter(Boolean);
-  const bewijs = ids(f.advAf, f.assetAf, f.zwAf, f.advBep, f.zwZelden, f.zw, f.advZwak, f.zwQs, ...(pos(f.zwQs) ? [f.qsCtr, f.qsAdv, f.qsLp].filter(pos) : []));
+  const bewijs = [...ids(f.advAf, f.assetAf, f.zwAf, f.advBep, f.zwZelden, f.zw, f.advZwak, f.zwQs, ...(pos(f.zwQs) ? [f.qsCtr, f.qsAdv, f.qsLp].filter(pos) : [])), ...(vol?.bewijs ?? [])];
   const gemeten = [f.advAf ? "advertenties" : "", f.assetAf ? "PMax-assets" : "", f.zw ? "zoekwoorden" : ""].filter(Boolean);
   if (afkeuringen.length === 0) {
     return {
-      regel: "S-03", detector: "beleid", uitkomst: "groen", label: "geen afkeuringen in de actieve campagnes",
+      regel: "S-03", detector: "beleid", uitkomst: vol ? "oranje" : "groen", label: vol ? "geen afkeuringen; advertentiegroepen met te veel zoekwoorden (bijzaak)" : "geen afkeuringen in de actieve campagnes",
       toelichting: `Gemeten (stand van de laatste sync): ${opsomming(gemeten)} zonder afkeuring.${bijzaken.length > 0 ? ` Wel: ${bijzaken.join("; ")}.` : ""}`,
-      bewijs, zekerheid: "middel", gevolgen: { ...geenGevolgen(), verboden: ["geen_bijzaak_als_hoofddiagnose"] },
+      bewijs, zekerheid: "middel", gevolgen: { ...geenGevolgen(), verboden: ["geen_bijzaak_als_hoofddiagnose"], vragen: extraVragen, kandidaatActies: extraActies },
     };
   }
   const kandidaat: KandidaatActie = {
@@ -198,7 +266,7 @@ export function diagnoseBeleid(blad: FeitenBlad, opts: { wanneer: string }): Con
     regel: "S-03", detector: "beleid", uitkomst: "oranje", label: "afkeuringen in de actieve campagnes: eerst herstellen",
     toelichting: `Gemeten (stand van de laatste sync): ${afkeuringen.join("; ")}.${bijzaken.length > 0 ? ` Daarnaast: ${bijzaken.join("; ")}.` : ""}`,
     bewijs, zekerheid: "hoog",
-    gevolgen: { ...geenGevolgen(), verboden: ["geen_bijzaak_als_hoofddiagnose"], kandidaatActies: [kandidaat] },
+    gevolgen: { ...geenGevolgen(), verboden: ["geen_bijzaak_als_hoofddiagnose"], vragen: extraVragen, kandidaatActies: [kandidaat, ...extraActies] },
   };
 }
 
@@ -314,4 +382,91 @@ export function campagneStandRegel(cm: Rij): string {
     t(cm.budget_recommended) !== null ? `aanbevolen budget van Google (een aanbeveling, geen doel)=${t(cm.budget_recommended)}/dag` : "",
   ].filter(Boolean);
   return delen.length > 0 ? `, ${delen.join(", ")}` : "";
+}
+
+// ── Grenzen van het advies (eigenaar, vraag 25, A en B) ─────────────────────
+
+export const VIDEO_VRAAG = "Is er videomateriaal, en heeft het account naast verkoop ook een doel voor bekendheid? Dan is Video als campagnetype te overwegen.";
+export const NIEUWE_KLANTEN_OBJECT = "Doel voor nieuwe klanten (klantwerving)";
+
+/**
+ * Eigenaar, vraag 25 (10 dec 2026), A en B: signaleren met cijfers en een vraag (A); daarnaast mag Ctrl PPC Video en een
+ * doel voor nieuwe klanten voorstellen (B), elk alleen met een signaal uit de data of een klantfeit (uitvoering, te
+ * bevestigen). Video: met een videosignaal (videolijsten of een Video-campagne) een vraag; als kandidaat
+ * "te overwegen" alleen bij een bekendheidsdoel van de klant. Nieuwe klanten: een kandidaat alleen als de klant erom
+ * vroeg (klantfeit); de lat op alle aankopen, bij "alleen nieuwe klanten" op de nieuwe klanten zelf
+ * (https://support.google.com/google-ads/answer/12080169). Puur.
+ */
+export function grensAdvies(v: { videoSignaal: boolean; bekendheidsdoel: boolean | null; nieuweKlanten: "alleen_nieuw" | "ook_nieuw" | null; wanneer: string }): { vragen: string[]; kandidaten: KandidaatActie[] } {
+  const vragen: string[] = [];
+  const kandidaten: KandidaatActie[] = [];
+  if (v.videoSignaal && v.bekendheidsdoel === true) {
+    kandidaten.push({
+      object: "Video (campagnetype)",
+      ingreep: "Video als campagnetype te overwegen voor het bekendheidsdoel, met het bestaande videomateriaal",
+      waarom: "De klant heeft een doel voor bekendheid en er is videomateriaal",
+      verwachtEffect: "Meer bereik bij nieuwe mensen; geen bedrag te noemen, want er is geen conversiebasis voor Video in dit account",
+      risico: "Middel: een nieuw type zonder eigen historie; het doel is bereik, niet de kolom Conversies",
+      wanneer: v.wanneer,
+      laag: "doelgroepen",
+      waaromNuZo: "Onbekend: hoeveel budget de klant voor bekendheid wil; zie de vraag",
+      conflicten: [],
+      bijSucces: "Een groter bereik bij de doelgroep, gemeten in vertoningen en weergaven",
+      bijMislukking: "De Video-campagne pauzeren; de schade is het testbudget",
+      bewijs: [],
+      wie: "Bureau, met de klant",
+    });
+  } else if (v.videoSignaal) vragen.push(VIDEO_VRAAG);
+  if (v.nieuweKlanten) {
+    const alleen = v.nieuweKlanten === "alleen_nieuw";
+    kandidaten.push({
+      object: NIEUWE_KLANTEN_OBJECT,
+      ingreep: alleen
+        ? "Het doel voor klantwerving op alleen nieuwe klanten zetten, met de lat (doel-CPA of ROAS) op de nieuwe klanten zelf"
+        : "Het doel voor klantwerving instellen (nieuwe klanten hogere waarde geven), met de lat op alle aankopen",
+      waarom: "De klant wil nadrukkelijk nieuwe klanten (klantfeit)",
+      verwachtEffect: "Meer nieuwe klanten; geen bedrag te noemen",
+      risico: "Middel: het bieden verandert, en zonder een klantenlijst herkent Google bestaande klanten slecht",
+      wanneer: v.wanneer,
+      laag: "bijsturing",
+      waaromNuZo: "Uit de klantfeiten; of er een klantenlijst is, staat niet in de data",
+      conflicten: [],
+      bijSucces: "Een hoger aandeel nieuwe klanten tegen een lat die past",
+      bijMislukking: "Het doel voor klantwerving weer uitzetten",
+      bewijs: [],
+      wie: "Bureau, met de klant",
+    });
+  }
+  return { vragen, kandidaten };
+}
+
+const VIDEO_NAAM = /\bvideo\w*|\byoutube\b/i;
+const BEKENDHEID = /\b(?:naams|merk)?bekendheid\b|\bawareness\b|\bbereik\b/i;
+const ALLEEN_NIEUW = /\balleen\s+(?:nieuwe\s+klanten|klantwerving)\b|\bonly\s+new\s+customers\b/i;
+const NIEUW = /\bnieuwe\s+klanten\b|\bklantwerving\b|\bnew\s+customers?\b/i;
+
+/**
+ * Vraag 25 als diagnose (bijzaak, nooit hoofddiagnose): de signalen uit het blad (doelgroepen met video of YouTube in de
+ * naam, een Video-campagne) en de opmerkingen in de klantfeiten (bekendheid, nieuwe klanten). Null zonder signaal: dan zegt Ctrl PPC
+ * er niets over. Puur.
+ */
+export function diagnoseGrenzen(blad: FeitenBlad, opts: { wanneer: string }): Concept | null {
+  const typen = [...(blad.campagneTypes ?? new Map<string, string>()).values()].map((t) => t.toUpperCase());
+  const videoSignaal = typen.some((t) => t === "VIDEO") || blad.feiten.some((f) => f.niveau === "doelgroep" && VIDEO_NAAM.test(f.naam));
+  const opmerkingen = (blad.klantfeiten ?? []).flatMap((k) => (k.waarde.soort === "opmerking" ? [{ tekst: k.waarde.tekst, id: k.bladId }] : []));
+  const bekend = opmerkingen.filter((o) => BEKENDHEID.test(o.tekst));
+  const nieuw = opmerkingen.filter((o) => NIEUW.test(o.tekst) || ALLEEN_NIEUW.test(o.tekst));
+  const advies = grensAdvies({
+    videoSignaal, bekendheidsdoel: bekend.length > 0 ? true : null,
+    nieuweKlanten: nieuw.some((o) => ALLEEN_NIEUW.test(o.tekst)) ? "alleen_nieuw" : nieuw.length > 0 ? "ook_nieuw" : null, wanneer: opts.wanneer,
+  });
+  if (advies.vragen.length === 0 && advies.kandidaten.length === 0) return null;
+  const bewijs = [...bekend, ...nieuw].map((o) => o.id);
+  return {
+    regel: "V25", detector: "grenzen", uitkomst: advies.kandidaten.length > 0 ? "oranje" : "groen",
+    label: advies.kandidaten.length > 0 ? "buiten de Google Ads-data: een voorstel op verzoek van de klant (bijzaak)" : "buiten de Google Ads-data: een vraag (bijzaak)",
+    toelichting: `${videoSignaal ? "Er zijn videodoelgroepen of een Video-campagne. " : ""}${bewijs.length > 0 ? `Uit de klantfeiten: ${bewijs.map((i) => `{${i}}`).join(" ")}. ` : ""}Hiervoor is er geen conversiebasis in de data: een vraag of een voorstel, geen oordeel.`,
+    bewijs, zekerheid: "laag",
+    gevolgen: { ...geenGevolgen(), verboden: ["geen_bijzaak_als_hoofddiagnose"], vragen: advies.vragen, kandidaatActies: advies.kandidaten.map((k) => ({ ...k, bewijs })) },
+  };
 }

@@ -65,10 +65,14 @@ const campaigns: CampaignBudgetInput[] = [
   { campaignId: "rank_stuck", campaignName: "Rang vast", cost: 200, conversions: 10, budgetLostIs: 0.05, rankLostIs: 0.35 }, // efficient maar rang-beperkt
 ];
 const result = analyzeBudgetAllocation(campaigns, cpaT);
-assert(result.scaleUp.length === 2, "twee scale_up-kandidaten");
+// Eigenaar, vraag 10 (10 dec 2026): groeiruimte pas vanaf 20% budgetverlies (was 10%). "Winnaar klein" met 15% is nu een
+// signaal, geen kandidaat; die staat dus op hold.
+assert(result.scaleUp.length === 1, "één scale_up-kandidaat: 15% budgetverlies is nog geen ruimte (vraag 10)");
+assert(result.campaigns.find((c) => c.campaignId === "win_small")?.action === "hold", "Winnaar klein (15% budgetverlies) blijft hold (vraag 10)");
+assert(budgetActionFor({ campaignId: "W", campaignName: "W", cost: 180, conversions: 10, budgetLostIs: 0.25, rankLostIs: 0.05 }, cpaT).action === "scale_up", "25% budgetverlies en op target: scale_up (vraag 10)");
 assert(result.scaleUp[0].campaignId === "win_big", "de winnaar met de meeste ruimte staat bovenaan voor de volgende euro");
 assert(result.scaleDown.length === 1 && result.scaleDown[0].campaignId === "loser", "de verliezer is de bron om budget uit weg te halen");
-assert(result.summary.scaleUp === 2 && result.summary.scaleDown === 1 && result.summary.hold === 1, "summary verdeelt de acties correct");
+assert(result.summary.scaleUp === 1 && result.summary.scaleDown === 1 && result.summary.hold === 2, "summary verdeelt de acties correct (vraag 10)");
 assert(result.summary.hasTarget === true, "summary ziet dat er een target is");
 
 // Lege invoer degradeert netjes

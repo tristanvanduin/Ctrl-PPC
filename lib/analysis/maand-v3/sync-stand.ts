@@ -52,9 +52,13 @@ const ofFout = <T>(res: { data: T | null; error: { message?: string; code?: stri
  * Een stand ouder dan dit (de nieuwste rij) is niet meer de stand van vandaag: de wekelijkse laag haalt hem elke week,
  * dus twee weken zonder verversing betekent dat de eenheid niet meer gevraagd wordt (geen Shopping of PMax meer, de
  * tabel is weg) of al twee keer faalde. Dan NIET GEMETEN, nooit "de stand van vandaag" (review pakket 1, punt 7).
+ * Herkomst: eigen afleiding: twee keer de wekelijkse ophaal.
  */
 export const STAND_MAX_DAGEN = 14;
-/** Rijen die zoveel ouder zijn dan de nieuwste rij van de klant, zaten niet in de laatste schrijfactie (punt 2). */
+/**
+ * Rijen die zoveel ouder zijn dan de nieuwste rij van de klant, zaten niet in de laatste schrijfactie (punt 2). Herkomst:
+ * eigen afleiding: één sync van een klant duurt minuten, zes uur is ruim daarboven en ruim onder een dag.
+ */
 export const STAND_ZELFDE_RUN_MS = 6 * 3_600_000;
 
 const tijdVan = (r: Rij, kolom: string): number | null => { const t = Date.parse(String(r[kolom] ?? "")); return Number.isFinite(t) ? t : null; };

@@ -1,10 +1,11 @@
-// Alle praktijkdrempels van de diagnoselaag op één plek (ontwerp fase 1, 3.4), elk met zijn regel uit
-// voorwerk/expertregels.md en de herkomst: "praktijk" (vakkennis zonder Google-pagina, eerst hier en
+// Alle drempels van de diagnoselaag op één plek (ontwerp fase 1, 3.4), elk met zijn regel uit
+// voorwerk/expertregels.md; de herkomst per drempel staat in HERKOMST onderaan (beslisbomen, 10 december 2026: eigenaar,
+// specialist, een Google-pagina of eigen afleiding; "praktijk" telt niet meer). Was: "praktijk" (vakkennis, eerst hier en
 // in de tests vastgelegd) of de bron. De toetsset (toets-01..14) wordt NIET gebruikt om deze af te
 // stemmen (AGENTS.md): hij meet achteraf.
 
 export const DREMPELS = {
-  // A-03 leads en orders door elkaar (praktijk).
+  // A-03 leads en orders door elkaar (eigen afleiding, zie HERKOMST).
   /** Een zoekwoordrij met hooguit zoveel waarde per conversie (of 0) telt als lead. */
   leadMaxWaardePerConversie: 40,
   /** Een rij met meer dan zoveel waarde per conversie telt als order. */
@@ -20,7 +21,7 @@ export const DREMPELS = {
   gemengdTypeMinAandeelKosten: 10,
   gemengdMinTypes: 3,
 
-  // A-01 waardemeting (praktijk).
+  // A-01 waardemeting (eigen afleiding, zie HERKOMST).
   /** Rood als de hoogste waarde per conversie meer dan zoveel keer de laagste is. */
   metingMaxVerhouding: 3,
   /** Rood als een maand onder dit deel van de mediaan valt terwijl de conversies normaal zijn. */
@@ -28,7 +29,7 @@ export const DREMPELS = {
   /** "Normaal": de conversies binnen deze afwijking van hun mediaan. */
   metingConversiesBand: 0.4,
 
-  // A-02 breuk of schommeling (praktijk; P10-P90 over twaalf punten sluit alleen de uiterste maand uit, R20).
+  // A-02 breuk of schommeling (eigen afleiding, zie HERKOMST; P10-P90 over twaalf punten sluit alleen de uiterste maand uit, R20).
   /** De verandering tegen vorig jaar die een uitschieter tot breuk maakt (zelfde richting). */
   breukMinJaarAfwijking: 30,
   /** Niveausprong: zoveel maanden op rij boven of onder de mediaan van de maanden ervoor. */
@@ -38,13 +39,13 @@ export const DREMPELS = {
   /** ... tegen de mediaan van zoveel maanden ervoor. */
   niveausprongBasisMaanden: 6,
 
-  // G-02 mix per campagnetype (praktijk; foutenlijst #0, #83).
+  // G-02 mix per campagnetype (eigen afleiding, zie HERKOMST; foutenlijst #0, #83).
   /** Eén type draagt de verandering als het minstens dit deel ervan verklaart. */
   mixEenTypeMinAandeel: 60,
   /** Een type dat de andere kant op ging, noemt de toelichting pas vanaf dit deel van de verandering. */
   mixTegenbewegingMinAandeel: 20,
 
-  // S-02 aanbod (praktijk; foutenlijst #36, #74).
+  // S-02 aanbod (eigen afleiding, zie HERKOMST; foutenlijst #36, #74).
   /** Alleen met een vertoningsaandeel boven 10% (0,0999 is Google's "< 10%", V-05). */
   aanbodMinIs: 10,
   /** Daling van de geschikte vertoningen tegen de mediaan van de drie maanden ervoor. */
@@ -69,7 +70,7 @@ export const DREMPELS = {
   // A-11 seizoen: de focusmaand en de 30 dagen erna gelden als piek (expertregels A-11).
   naPiekDagen: 30,
 
-  // Foutenlijst #40 verliesposten (praktijk; voorstel in de foutenlijst).
+  // Foutenlijst #40 verliesposten (eigen afleiding, zie HERKOMST; voorstel in de foutenlijst).
   verliesMinAandeelKosten: 10,
   verliesCpaFactor: 1.5,
   verliesRoasFactor: 0.5,
@@ -77,7 +78,7 @@ export const DREMPELS = {
   // P-01 voorwaarde 4: "Run your campaigns for at least 6 weeks" (13776350): geen eigen wijzigingen in
   // de geladen geschiedenis (30 dagen plus de lopende maand) en niet in de piek.
 
-  // C9 "waarom deze structuur" (praktijk, gouden standaard LF: de vraag bij 15 actieve campagnes). Bij
+  // C9 "waarom deze structuur" (eigen afleiding, zie HERKOMST; gouden standaard LF: de vraag bij 15 actieve campagnes). Bij
   // weinig campagnes is de opzet in één oogopslag te lezen. Naast de structuurdiagnose (C1): ook zonder
   // versnippering is de vraag bij zoveel campagnes terecht.
   structuurvraagMinCampagnes: 8,
@@ -122,20 +123,20 @@ export const DREMPELS = {
    */
   structuurRoodMinAandeelKosten: 25,
 
-  // C3 remarketing-opbouw (gouden standaard R13, F11: in november 600 van 608 op "All visitors"; praktijk).
+  // C3 remarketing-opbouw (gouden standaard R13, F11: in november 600 van 608 op "All visitors"; eigen afleiding, zie HERKOMST).
   /** Een remarketingcampagne met minstens dit deel (%) van haar doelgroepkosten op één brede lijst is te smal opgezet. */
   remarketingBreedMinAandeel: 90,
   /** Een lijst met productkijkers of winkelwagens onder dit deel (%) van de doelgroepkosten heeft geen bereik. */
   remarketingProductlijstMaxAandeel: 5,
   /**
    * Vanaf deze gemiddelde productprijs (C7, valuta van het account) zijn het dure producten: "koop je niet
-   * na één klik" (de specialist, K2), dus remarketing weegt zwaarder. Praktijk; de specialist noemt geen
+   * na één klik" (de specialist, K2), dus remarketing weegt zwaarder. Eigen afleiding (HERKOMST); de specialist noemt geen
    * grens (zijn account zat rond 5k). Alleen de toelichting en de zekerheid hangen eraan, niet de uitkomst.
    */
   remarketingDureOrderwaarde: 1000,
 
   // C4 uitsluitingen (gouden standaard R15, actie 5; B-05). Veel losse uitsluitingen zijn opruimwerk met
-  // laag risico, nooit een hoofddiagnose (R20). Praktijk: vanaf zoveel losse uitsluitingen (campagne- en
+  // laag risico, nooit een hoofddiagnose (R20). Eigen afleiding: vanaf zoveel losse uitsluitingen (campagne- en
   // advertentiegroepniveau, in de actieve campagnes) is "ordenen in lijsten" een actie; daaronder is het
   // overzicht nog met de hand te houden. De specialist zag er ~76k; deze grens ligt daar ver onder.
   uitsluitingenLosOrdenenMin: 1000,
@@ -148,14 +149,14 @@ export const DREMPELS = {
    * Een paar campagnes telt als "dezelfde zoektermen" pas met minstens zoveel gedeelde termen én minstens
    * overlapPaarMinAandeel (%) van de zoektermkosten in Search op die termen. Eén gedeelde term van een paar
    * cent is toeval (een zoekterm die via breed of phrase in twee groepen viel), geen naam die niet klopt
-   * (review C-b, punt 8). Praktijk; de specialist zag 17 termen en 5,8%.
+   * (review C-b, punt 8). Eigen afleiding (HERKOMST); de specialist zag 17 termen en 5,8%.
    */
   overlapPaarMinTermen: 2,
   overlapPaarMinAandeel: 0.5,
   /**
    * C13 naam tegen inhoud (R18): een campagne met "remarketing" of "retargeting" in de naam waarvan minstens
    * dit deel (%) van de doelgroepkosten op lijsten staat die geen bezoekers- of klantenlijst zijn (in-market,
-   * affiniteit, eigen segmenten): de naam belooft iets anders dan de lijst die het geld krijgt. Praktijk: de
+   * affiniteit, eigen segmenten): de naam belooft iets anders dan de lijst die het geld krijgt. Eigen afleiding: de
    * helft, want dan is het geen bijmenging meer maar de hoofdzaak.
    */
   naamRemarketingMinAandeelAnders: 50,
@@ -165,7 +166,7 @@ export const DREMPELS = {
   // productprijs, niet omzet gedeeld door conversies; Ctrl PPC zoekt die zelf en koppelt er een logische CPA aan).
   /**
    * Minstens zoveel producten met een prijs (en kosten in aovVensterMaanden t/m de focusmaand) voor een
-   * gemiddelde productprijs. Praktijk: onder de vijf zegt een gemiddelde meer over die paar producten dan over
+   * gemiddelde productprijs. Eigen afleiding: onder de vijf zegt een gemiddelde meer over die paar producten dan over
    * het assortiment.
    */
   aovMinProducten: 5,
@@ -176,7 +177,7 @@ export const DREMPELS = {
    */
   aovVensterMaanden: 3,
   /**
-   * De aangenomen brutomarge (fractie) als de klant er geen opgaf. Praktijk: retail en webshops met dure
+   * De aangenomen brutomarge (fractie) als de klant er geen opgaf. Eigen afleiding: retail en webshops met dure
    * producten zitten meestal tussen dertig en vijftig procent; de onderkant houdt de band krap, zodat "binnen de
    * band" niet te ruim uitvalt. Een marge in de klantfeiten (bron klant, specialist of intake) gaat altijd voor.
    */
@@ -184,7 +185,7 @@ export const DREMPELS = {
   /**
    * De bovengrens van de afgeleide CPA-band als deel van de marge op één order. De helft: dan blijft er op de eerste
    * aankoop nog winst over. De marge zelf (break-even) als bovengrens noemde een CPA zonder winst "niet te hoog"
-   * (review C-d, punt 6: 1.400 bij een AOV van 5k en 30% marge). Praktijk; de band is een redelijkheidstoets, nooit
+   * (review C-d, punt 6: 1.400 bij een AOV van 5k en 30% marge). Eigen afleiding (HERKOMST); de band is een redelijkheidstoets, nooit
    * een doel (A-16), en een doel van de klant gaat voor. OPEN: kort voorleggen aan de specialist.
    */
   cpaBandBovenDeel: 0.5,
@@ -211,11 +212,11 @@ export const DREMPELS = {
   slimBiedenMinConversiesPerMaand: 30,
   /**
    * Een "groot deel" (%) van de campagnes met kosten onder die lat: dan heeft het account te weinig data voor
-   * slim bieden (oranje). Praktijk: de helft; de specialist noemt geen getal ("een groot deel").
+   * slim bieden (oranje). Eigen afleiding: de helft; de specialist noemt geen getal ("een groot deel").
    */
   slimBiedenGrootDeelCampagnes: 50,
 
-  // C5 feed (gouden standaard R14, K1, K3: "praktisch geen custom labels"; bucketing als kans). Praktijk:
+  // C5 feed (gouden standaard R14, K1, K3: "praktisch geen custom labels"; bucketing als kans). Eigen afleiding:
   // onder de helft van de productkosten op producten met een custom label is de feed niet op prestatie of
   // marge ingedeeld, en is bucketing een kans. Daarboven zijn de labels er; welke indeling ze maken, blijft
   // een vraag (wij zien de waarden, niet hun betekenis).
@@ -228,10 +229,10 @@ export const DREMPELS = {
    * gebruikers in de laatste 30 dagen voor Display, Search en YouTube; na te kijken bij een wijziging van die regel).
    */
   lijstMinGrootte: 100,
-  /** Een kwaliteitsscore van hoogstens dit is laag (praktijk; C14: een bijzaak, nooit een hoofddiagnose). */
+  /** Een kwaliteitsscore van hoogstens dit is laag (eigen afleiding, zie HERKOMST; C14: een bijzaak, nooit een hoofddiagnose). */
   kwaliteitsscoreLaag: 3,
   /**
-   * Een primaire actie waarvan de tag (of import) langer dan zoveel dagen niets stuurde, is "stil" (praktijk: langer
+   * Een primaire actie waarvan de tag (of import) langer dan zoveel dagen niets stuurde, is "stil" (eigen afleiding: langer
    * dan het standaard conversievenster van Google Ads, 30 dagen).
    */
   conversieactieStilDagen: 30,
@@ -293,14 +294,34 @@ export const DREMPELS = {
   stapWachtDagenVeilig: 14,
   /** ... en op zijn vroegst (met risico) na zoveel dagen. */
   stapWachtDagenMin: 10,
+
+  // ── Doelgroepen, zoekwoorden en advertenties (beslisbomen pakket 3, 10 december 2026). Herkomst in HERKOMST. ──
+  /** Een remarketinglijst met hooguit zoveel dagen lidmaatschap is "kort": de standaard van Google Ads. */
+  remarketingStandaardLooptijd: 30,
+  /** De langste looptijd die Google Ads toestaat voor een remarketinglijst (dagen). */
+  remarketingMaxLooptijd: 540,
+  /** De match rate van de product-id's (feed tegen tag) die goede dynamische remarketing vraagt (%). */
+  matchRateMin: 60,
+  /** Een advertentiegroep met meer actieve zoekwoorden dan dit is te vol: de kwaliteitsscore is per zoekwoord. */
+  zoekwoordenPerGroepMax: 25,
+  /** Een responsieve zoekadvertentie is compleet met minstens zoveel koppen (liever 5 dan 15). */
+  rsaMinKoppen: 5,
 } as const;
 
 /**
- * De herkomst van een drempel, in een van vier vormen (beslisbomen, 10 december 2026): "eigenaar, vraag N (10 dec
- * 2026)", "specialist 8, 8b, 8c of 8d", een Google-pagina met URL, of "eigen afleiding: <rekenregel>". Pakket 1 vult
- * hem voor elke drempel die het toevoegt of aanraakt; pakket 3 maakt er een volledige Record van.
+ * Eigen afleiding uit DREMPELS.bewijsMaxKans (vraag 5): bij nul conversies is er bewijs vanaf kosten van -ln(0,05) = 3,0
+ * keer de referentie-CPA (P(X = 0 | lambda) = e^-lambda). Voor prompteksten, zodat die het getal niet zelf noemen.
  */
-export const HERKOMST: Partial<Record<keyof typeof DREMPELS, string>> = {
+export const BEWIJS_FACTOR_NUL = Math.round(-Math.log(DREMPELS.bewijsMaxKans));
+
+/**
+ * De herkomst van een drempel, in een van vier vormen (beslisbomen, 10 december 2026): "eigenaar, vraag N (10 dec
+ * 2026)", "specialist 8, 8b, 8c of 8d", een Google-pagina met URL, of "eigen afleiding: <rekenregel>". Volledig
+ * (pakket 3): tsc eist een herkomst voor elke drempel, en __drempels_herkomst_test.ts legt elke waarde tegen de vorm.
+ * "praktijk" telt niet. Een drempel zonder rekenregel of bron draagt "eigen afleiding: <de redenering>" en staat in
+ * HERKOMST_ZWAK: die gaan als korte vervolglijst naar de eigenaar.
+ */
+export const HERKOMST: Record<keyof typeof DREMPELS, string> = {
   latDoelOnder: "specialist 8c (< 15 conversies per campagne per maand: slim bieden met een doel niet haalbaar; 15-30 grijze zone)",
   slimBiedenMinConversiesPerMaand: "specialist 8c en 8 punt 2 (30 is veilig en de standaardlat)",
   accountMaxZonderDoelMin: "eigenaar, verduidelijking 3 (10 dec 2026) en vraag 4: hele account, dezelfde acties",
@@ -335,4 +356,75 @@ export const HERKOMST: Partial<Record<keyof typeof DREMPELS, string>> = {
   stapWachtDagenVeilig: "specialist 8d (\"~1,5-2 weken\" tussen budgetstappen; 2 weken = 14 dagen) en eigenaar, vraag 12 (10 dec 2026)",
   stapWachtDagenMin: "specialist 8d (\"~1,5 week\", afgerond op 10 hele dagen) en eigenaar, vraag 12 (10 dec 2026)",
   verliesCpaFactor: "eigen afleiding: een markering (1,5x de CPA van het account); rood pas met bewijs uit bewijsMaxKans (eigenaar, vraag 5 (10 dec 2026))",
+  // Pakket 3: de bestaande drempels (bouwplan hoofdstuk 8) en de nieuwe van doelgroepen, zoekwoorden en advertenties.
+  leadMaxWaardePerConversie: "eigen afleiding: een leadwaarde is een vast, laag bedrag (plaatshouder); 40 ligt ruim onder een orderwaarde in webshops",
+  orderMinWaardePerConversie: "eigen afleiding: boven 500 per conversie is het een orderbedrag, geen plaatshouder voor een lead",
+  leadMinAandeelConversies: "eigen afleiding: leads tellen mee als ze minstens 30% van de conversies dragen (een minderheid die het beeld kantelt)",
+  orderMinAandeelWaarde: "eigen afleiding: orders tellen mee als ze minstens de helft van de waarde dragen (de hoofdzaak)",
+  vasteWaardeMinAandeel: "eigen afleiding: minstens 30% van de conversies op één waarde per conversie wijst op een vaste plaatshouder",
+  gemengdTypeMinAandeelKosten: "eigen afleiding: een campagnetype telt pas mee in de mix vanaf 10% van de kosten (daaronder een bijzaak)",
+  gemengdMinTypes: "eigen afleiding: gemengd bij drie of meer types met elk dat aandeel (twee types is een gewone combinatie Search en Shopping)",
+  metingMaxVerhouding: "eigen afleiding: simulatie vals alarm van de spreidingsregel (beslisboom meting, hoofdstuk 5), samen met waardereeksMinConversies",
+  metingMinDeelMediaan: "eigen afleiding: simulatie vals alarm (beslisboom meting, hoofdstuk 5): een maand onder 25% van de mediaan bij normale conversies",
+  metingConversiesBand: "eigen afleiding: simulatie vals alarm (beslisboom meting, hoofdstuk 5): conversies binnen 40% van hun mediaan gelden als normaal",
+  breukMinJaarAfwijking: "eigen afleiding: een uitschieter is pas een breuk als hij ook tegen vorig jaar 30% afwijkt in dezelfde richting",
+  niveausprongMaanden: "eigen afleiding: R20, drie maanden op rij aan dezelfde kant van de mediaan (bij factor 3 ~1/8 kans op toeval per startmaand)",
+  niveausprongFactor: "eigen afleiding: R20, factor 3 tegen de mediaan; met minder is de kans op toeval per startmaand groter dan ~1/8",
+  niveausprongBasisMaanden: "eigen afleiding: de mediaan van zes maanden ervoor, hetzelfde venster als het telalarm (verduidelijking 9)",
+  mixEenTypeMinAandeel: "eigen afleiding: één type draagt de verandering als het minstens 60% ervan verklaart (een duidelijke meerderheid)",
+  mixTegenbewegingMinAandeel: "eigen afleiding: een tegenbeweging wordt pas genoemd vanaf 20% van de verandering (daaronder ruis in de toelichting)",
+  aanbodMinIs: "https://developers.google.com/google-ads/api/fields (impression share: 0,0999 betekent \"< 10%\"; daaronder is de IS geen meting)",
+  aanbodMinDaling: "eigen afleiding: een daling van 40% van de geschikte vertoningen tegen de mediaan van drie maanden is meer dan seizoensruis",
+  aanbodMaxBudgetverlies: "eigen afleiding: onder 5% budgetverlies verklaart het budget de daling van het aanbod niet",
+  nietMeedoenMinRangverlies: "eigen afleiding: 80% verlies door rang met de IS op de vloer (https://support.google.com/google-ads/answer/7103314) is niet meedoen",
+  nietMeedoenMaxIs: "https://support.google.com/google-ads/answer/7103314 (impression share; onder 10% rapporteert Google \"< 10%\")",
+  nietMeedoenMaxBenutting: "eigen afleiding: kosten onder 5% van budget maal dagen betekent dat de campagne vrijwel niets uitgeeft",
+  evaluatieVerkeerDagen: "https://support.google.com/google-ads/answer/10970825 (twee weken voor het verkeer na een wijziging)",
+  evaluatieConversiesDagen: "eigen afleiding: 14 dagen verkeer plus het standaard conversievenster van 30 dagen (https://support.google.com/google-ads/answer/3123169)",
+  naPiekDagen: "eigen afleiding: het standaard conversievenster van 30 dagen (https://support.google.com/google-ads/answer/3123169) na de piekmaand",
+  verliesMinAandeelKosten: "eigen afleiding: een verliespost telt vanaf 10% van de kosten van het account (daaronder een bijzaak); het bewijs zelf is vraag 5",
+  verliesRoasFactor: "eigen afleiding: een markering (de helft van de ROAS van het account), het spiegelbeeld van verliesCpaFactor; rood pas met bewijs (vraag 5)",
+  structuurvraagMinCampagnes: "eigen afleiding: bij acht of meer actieve campagnes is de opzet niet meer in één oogopslag te lezen (gouden standaard: de vraag bij 15)",
+  structuurMinConversies: "specialist 8 punt 2 (\"< 30 sinds 1 juli\": ver onder de lat over het hele venster; alleen een markering, 8b)",
+  structuurMinCampagnesOnder: "specialist 8b (\"meerdere campagnes\" onder de lat; met één is er niets te bundelen)",
+  structuurMinMaandenMetKosten: "eigen afleiding: het grootste deel van het venster van vijf maanden gedraaid (drie van de vijf)",
+  structuurMinAandeelKosten: "eigen afleiding: onder 1% van de kosten versnippert een campagne niets (de specialist telde zulke catch-campagnes niet mee)",
+  structuurRoodMinAandeelKosten: "eigen afleiding: rood pas als de campagnes onder de lat samen een kwart van de kosten dragen (daaronder een bijzaak)",
+  remarketingBreedMinAandeel: "eigen afleiding: 90% van de doelgroepkosten op één brede lijst is vrijwel alles (gouden standaard: 600 van 608)",
+  remarketingProductlijstMaxAandeel: "eigen afleiding: een productlijst onder 5% van de doelgroepkosten levert geen bereik",
+  remarketingDureOrderwaarde: "eigen afleiding: vanaf een gemiddelde productprijs van 1000 koop je niet na één klik (de specialist noemt geen grens; zijn account zat rond 5k)",
+  uitsluitingenLosOrdenenMin: "eigen afleiding: vanaf 1000 losse uitsluitingen is het overzicht niet meer met de hand te houden (de specialist zag er ~76k)",
+  overlapRouterenMinAandeel: "eigen afleiding: expertregel B-05, routeren pas boven 15% van de zichtbare zoektermkosten in meer dan één campagne",
+  overlapPaarMinTermen: "eigen afleiding: één gedeelde term is toeval (breed of phrase in twee groepen); vanaf twee termen een patroon (review C-b, punt 8)",
+  overlapPaarMinAandeel: "eigen afleiding: een paar telt pas met minstens 0,5% van de zoektermkosten op de gedeelde termen (een paar cent is toeval)",
+  naamRemarketingMinAandeelAnders: "eigen afleiding: de helft van de doelgroepkosten op andere lijsten is geen bijmenging meer maar de hoofdzaak",
+  aovMinProducten: "eigen afleiding: onder vijf producten zegt een gemiddelde meer over die producten dan over het assortiment",
+  aovVensterMaanden: "eigen afleiding: het laadvenster van de productrijen in de route (drie maanden, laadProductLabels)",
+  margeAanname: "specialist 8b (een band met een benoemde margeaanname); de 30% zelf is eigen afleiding: de onderkant van 30-50% in retail houdt de band krap",
+  cpaBandBovenDeel: "specialist 8b (de CPA-band uit de orderwaarde); de helft van de marge is eigen afleiding: dan blijft er op de eerste aankoop winst over",
+  cpaBandOnderDeel: "eigen afleiding: het anker van de specialist (CPA 300 bij een AOV van 5k = 6% van de AOV = een vijfde van 30% marge) valt op de ondergrens",
+  slimBiedenGrootDeelCampagnes: "eigen afleiding: \"een groot deel\" van de campagnes (specialist 8) gelezen als de helft",
+  customLabelsMinDekking: "eigen afleiding: onder de helft van de productkosten met een custom label is de feed niet op prestatie of marge ingedeeld",
+  lijstMinGrootte: "https://support.google.com/google-ads/answer/7558048 (minimaal 100 actieve gebruikers in de laatste 30 dagen)",
+  kwaliteitsscoreLaag: "eigen afleiding: 1 tot 3 is het onderste derde van de schaal van 1 tot 10",
+  conversieactieStilDagen: "https://support.google.com/google-ads/answer/3123169 (het standaard conversievenster van 30 dagen)",
+  remarketingStandaardLooptijd: "https://support.google.com/google-ads/answer/2472738 (standaard 30 dagen lidmaatschap); eigenaar, vraag 22 (10 dec 2026): langer dan 30 dagen houden",
+  remarketingMaxLooptijd: "https://support.google.com/google-ads/answer/2472738 (lidmaatschap tot 540 dagen)",
+  matchRateMin: "eigenaar, vraag 22 (10 dec 2026): match rate minimaal 60% voor goede dynamische retargeting",
+  zoekwoordenPerGroepMax: "eigenaar, vraag 24 (10 dec 2026): hoogstens 25 zoekwoorden per advertentiegroep (de kwaliteitsscore is per zoekwoord)",
+  rsaMinKoppen: "eigenaar, vraag 24 (10 dec 2026): liever 5 koppen dan 15, en één advertentie per advertentiegroep is voldoende",
 };
+
+/**
+ * Drempels die alleen "eigen afleiding" zonder rekenregel of bron dragen (bouwplan, hoofdstuk 8, kolom "zwak"): een korte
+ * vervolglijst voor de eigenaar. De herkomsttest noemt ze in zijn uitvoer.
+ */
+export const HERKOMST_ZWAK: ReadonlySet<keyof typeof DREMPELS> = new Set<keyof typeof DREMPELS>([
+  "leadMaxWaardePerConversie", "orderMinWaardePerConversie", "leadMinAandeelConversies", "orderMinAandeelWaarde", "vasteWaardeMinAandeel",
+  "gemengdTypeMinAandeelKosten", "gemengdMinTypes", "breukMinJaarAfwijking", "mixEenTypeMinAandeel", "mixTegenbewegingMinAandeel",
+  "aanbodMinDaling", "aanbodMaxBudgetverlies", "nietMeedoenMinRangverlies", "nietMeedoenMaxBenutting", "verliesMinAandeelKosten",
+  "structuurvraagMinCampagnes", "structuurMinMaandenMetKosten", "structuurMinAandeelKosten", "structuurRoodMinAandeelKosten",
+  "remarketingBreedMinAandeel", "remarketingProductlijstMaxAandeel", "remarketingDureOrderwaarde", "uitsluitingenLosOrdenenMin",
+  "overlapRouterenMinAandeel", "overlapPaarMinTermen", "overlapPaarMinAandeel", "aovMinProducten", "margeAanname", "cpaBandBovenDeel",
+  "slimBiedenGrootDeelCampagnes", "customLabelsMinDekking", "kwaliteitsscoreLaag",
+]);
