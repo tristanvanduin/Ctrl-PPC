@@ -12,8 +12,11 @@
 //   markt_zonder_typeontleding  "krimpende (zoek)markt", "de markt kromp" terwijl de mixdetector (G-02)
 //                               de verandering bij één campagnetype legt, of de aanboddetector (S-02)
 //                               een krimp in Shopping ziet die IS en budget niet verklaren (#0, #83).
-//   leerfase_claim              "terug in de leerfase", "de leerfase duurt 2 tot 4 weken" (A-09: Google
-//                               zegt "never lasts more than 7 days", en budgetwijzigingen starten hem niet).
+//   leerfase_claim              "de leerfase duurt 2 tot 4 weken" (A-09: de status Learning duurt volgens Google
+//                               "never more than 7 days", https://support.google.com/google-ads/answer/6263057;
+//                               specialist 8d noemt geen duur). Een budgetwijziging KAN wel een leerfase geven
+//                               (specialist 8d): "terug in de leerfase" is daarom geen weg-regel meer maar een
+//                               herstelregel (leerfase_onbevestigd hieronder).
 //   showroom_zonder_feit        C12 (gouden standaard F1): een showroom, fysieke winkel of winkelbezoek als
 //                               feit terwijl de klant er geen bevestigde (verbod geen_showroom_aannemen).
 //                               De expertregel L-06 nam bij de klant van de gouden standaard een showroom
@@ -37,7 +40,10 @@
 //                               de afgeleide CPA-bandbreedte liggen (verbod geen_cpa_te_hoog_binnen_band). De band
 //                               is geen doel, maar binnen de band is "te hoog" nooit waar. Een vraag blijft staan.
 //
-// Drie regels HERSTELLEN in plaats van weg te halen (de zin blijft, met een aanpassing):
+// Vier regels HERSTELLEN in plaats van weg te halen (de zin blijft, met een aanpassing):
+//   leerfase_onbevestigd        specialist 8d: "terug in de leerfase" blijft staan als de biedstatus van die campagne een
+//                               leerfase meet (LEARNING_*, migratie 135); anders wordt het "mogelijk terug in de
+//                               leerfase": een budgetwijziging kan een leerfase geven, maar gemeten is het niet.
 //   woordkeus                   C12 (F9): "ombouw", "herbouw" of "herstructurering" over eigen wijzigingen
 //                               met een datum of "recent" wordt "wijziging"; de specialist noemde de
 //                               wijzigingen van 1 december "geen grote herbouw".
@@ -72,7 +78,7 @@ import type { Metriek } from "@/lib/eval/cijfercontrole";
 
 export type DiagnosePoortRegel = "breuk_zonder_detector" | "markt_zonder_typeontleding" | "leerfase_claim" | "showroom_zonder_feit" | "bijzaak_als_hoofddiagnose" | "kannibalisatiebedrag"
   | "feedconclusie_zonder_productdata" | "handmatig_verouderd" | "cpa_te_hoog_binnen_band";
-export type DiagnoseHerstelRegel = "woordkeus" | "lens_breder_dan_maand" | "cpa_naast_orderwaarde";
+export type DiagnoseHerstelRegel = "woordkeus" | "lens_breder_dan_maand" | "cpa_naast_orderwaarde" | "leerfase_onbevestigd";
 
 export interface DiagnosePoortRapport {
   stap: number;
@@ -82,7 +88,23 @@ export interface DiagnosePoortRapport {
 }
 
 const MARKT = /(?:krimpende|dalende|slinkende|teruglopende)\s+(?:zoek)?markt|(?:zoek)?markt\s+(?:kromp|krimpt|daalde|daalt|zakte|loopt\s+terug)|markt(?:krimp|daling)|minder\s+(?:zoek)?vraag\s+in\s+de\s+markt|shrinking\s+market|market\s+(?:shrank|declined)/i;
-const LEERFASE = /terug\s+in\s+(?:de\s+)?leer(?:fase|status)|leer(?:fase|status)\s+(?:duurt|van)\s+(?:\d+|twee|drie|vier)\s+(?:tot|à|-)\s+(?:\d+|drie|vier|zes)\s+weken|(?:start|startte|triggert|triggerde)\s+(?:\w+\s+){0,3}(?:de\s+)?leer(?:fase|status)\s+(?:door|na)\s+(?:de\s+|een\s+)?budget/i;
+// Alleen de DUUR is een weg-regel (A-09). "Start de leerfase door een budgetwijziging" stond hier ook: specialist 8d zegt
+// dat dat KAN (eigenaar, vraag 12 (10 dec 2026): "met melding dat het een leerfase kan triggeren").
+const LEERFASE = /leer(?:fase|status)\s+(?:duurt|van)\s+(?:\d+|twee|drie|vier)\s+(?:tot|à|-)\s+(?:\d+|drie|vier|zes)\s+weken/i;
+const TERUG_IN_LEERFASE = /\bterug\s+in\s+(?:de\s+)?leer(?:fase|status)\b/i;
+const AL_VOORZICHTIG = /\b(?:mogelijk(?:erwijs)?|kan|kunnen|kon|misschien|waarschijnlijk)\b/i;
+
+/**
+ * Specialist 8d: "terug in de leerfase" als vaststelling. Blijft staan als de zin een campagne noemt waarvan de biedstatus
+ * een leerfase meet; anders "mogelijk terug in de leerfase". Null: niets te herstellen (geen claim, ontkend, al voorzichtig).
+ */
+export function herstelLeerfase(zin: string, leerfaseGemeten: readonly string[] = []): string | null {
+  const m = TERUG_IN_LEERFASE.exec(zin);
+  if (!m || isOntkend(zin.slice(0, m.index)) || AL_VOORZICHTIG.test(zin) || VERMOEDEN.test(zin)) return null;
+  const laag = zin.toLowerCase();
+  if (leerfaseGemeten.some((c) => c.length >= 3 && laag.includes(c.toLowerCase()))) return null;
+  return `${zin.slice(0, m.index)}mogelijk ${zin.slice(m.index)}`;
+}
 // Een ontkenning kort ervoor ("geen krimpende markt", "niet de markt", "geen sprake van een breuk"):
 // dezelfde regel als voor de breuktaal (isOntkend in maandreeks.ts).
 function claimt(re: RegExp, zin: string): boolean {
@@ -247,6 +269,8 @@ export interface PoortOordeel {
   campagneNamen?: readonly string[];
   /** C7/8b: een doel van de klant gaat voor de afgeleide band (de orderwaardediagnose zegt het). */
   klantdoelGaatVoor?: boolean;
+  /** Specialist 8d: campagnes waarvan de biedstatus een leerfase meet (LEARNING_*, migratie 135). */
+  leerfaseGemeten?: readonly string[];
 }
 
 export function poortOordeel(diagnoses: readonly Diagnose[] | undefined): PoortOordeel {
@@ -266,6 +290,7 @@ export function poortOordeel(diagnoses: readonly Diagnose[] | undefined): PoortO
     handmatigVerouderdVerboden: lijst.some((d) => d.gevolgen.verboden.includes("geen_handmatig_verouderd")),
     cpaBinnenBand: lijst.some((d) => d.gevolgen.verboden.includes("geen_cpa_te_hoog_binnen_band")),
     klantdoelGaatVoor: lijst.some((d) => d.detector === "orderwaarde" && /doel van de klant gaat voor/.test(d.label)),
+    leerfaseGemeten: lijst.flatMap((d) => d.leerfaseGemeten ?? []),
   };
 }
 
@@ -409,6 +434,11 @@ export function filterTekst(tekst: string, oordeel: PoortOordeel, weg: DiagnoseP
     if (woord) {
       opties.hersteld?.push({ regel: "woordkeus", zin, naar: woord });
       nieuw = woord;
+    }
+    const leerfase = herstelLeerfase(nieuw, oordeel.leerfaseGemeten);
+    if (leerfase) {
+      opties.hersteld?.push({ regel: "leerfase_onbevestigd", zin, naar: leerfase });
+      nieuw = leerfase;
     }
     const metriek = opties.lens ? oordeelZonderLens(nieuw) : null;
     if (metriek) {

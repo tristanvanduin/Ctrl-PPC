@@ -658,7 +658,9 @@ export function diagnoseBudget(blad: FeitenBlad, metingRood: boolean, leads: boo
           waaromNuZo: "Het budget is de grens: de campagne verliest vertoningen op budget terwijl haar kosten per conversie onder die van het account liggen",
           conflicten: ["Het extra budget komt niet vanzelf van een andere campagne: zeg waar het vandaan komt"],
           bijSucces: "Meer conversies, tegen een hogere prijs per extra conversie dan het gemiddelde",
-          bijMislukking: "Het budget in dezelfde stap terugzetten; een budgetwijziging start geen leerfase (A-09)",
+          // Specialist 8d (9 december 2026, bindend): een budgetwijziging KAN een leerfase geven, ook als Google de status
+          // Learning niet toont. Eerder stond hier "start geen leerfase (A-09)": fout.
+          bijMislukking: "Het budget in dezelfde stap terugzetten; ook een budgetwijziging kan een leerfase geven, en Google toont dan niet altijd de status Learning",
         })),
       },
     });
@@ -1093,7 +1095,11 @@ export function stelDiagnoses(blad: FeitenBlad, ctx: DiagnoseContext): DiagnoseU
     ...(orderwaarde ? [orderwaarde] : []),
     ...(naam ? [naam] : []),
     ...(productdata ? [productdata] : []),
-    diagnoseSlimBieden(blad, { strategieen: ctx.strategieen, bundels: structuur.gevolgen.kandidaatActies.length > 0 }),
+    {
+      ...diagnoseSlimBieden(blad, { strategieen: ctx.strategieen, bundels: structuur.gevolgen.kandidaatActies.length > 0 }),
+      // Specialist 8d: een gemeten leerfase (biedstatus LEARNING_*, migratie 135) laat "terug in de leerfase" staan.
+      leerfaseGemeten: (ctx.strategieen ?? []).filter((c) => /^LEARNING/i.test(String(c.biedSysteemStatus ?? ""))).map((c) => c.naam),
+    },
     // Pakket 1 (detectoren-sync-stand.ts), achteraan: afkeuringen en zichtbaarheid; null zonder gemeten bron.
     ...(beleid ? [beleid] : []),
   ];
