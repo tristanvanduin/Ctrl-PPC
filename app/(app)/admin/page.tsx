@@ -203,6 +203,68 @@ interface Cel {
   deelbaar: boolean;
   reden: string | null;
 }
+/**
+ * "Alle klanten inhalen" (platformbeheerder, besluit eigenaar 10 december 2026). Draait per
+ * Google-klant een gewone sync (POST /api/sync, zonder alles), één voor één. Een gewone sync haalt de
+ * maandhistorie per account en campagne in tot 24 maanden zolang die nog niet binnen is
+ * (lib/sync/wekelijkse-laag.ts, planHistorie): dezelfde verzoeken als een nachtsync, alleen met een
+ * vroegere startdatum, dus hooguit ~41 operaties per klant. Zo hoeft niemand op de nacht te wachten.
+ * Eén tegelijk: de route weigert een tweede sync voor dezelfde klant (409) en zo blijft het quotum voorspelbaar.
+ */
+function InhaalSectie() {
+  const { klanten } = useKlanten();
+  const google = useMemo(() => klanten.filter((k) => k.source === "google-ads"), [klanten]);
+  const [bezig, setBezig] = useState(false);
+  const [uitkomst, setUitkomst] = useState<{ naam: string; ok: boolean; tekst: string }[]>([]);
+
+  async function start() {
+    setBezig(true);
+    setUitkomst([]);
+    for (const k of google) {
+      let ok = false;
+      let tekst = "";
+      try {
+        const res = await fetch("/api/sync", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ client_id: k.id }) });
+        ok = res.ok;
+        if (!ok) {
+          const body = await res.json().catch(() => null);
+          tekst = (body && typeof body.error === "string" ? body.error : `HTTP ${res.status}`);
+        }
+      } catch (e) {
+        tekst = e instanceof Error ? e.message : "onbekende fout";
+      }
+      setUitkomst((u) => [...u, { naam: k.name, ok, tekst }]);
+    }
+    setBezig(false);
+  }
+
+  const mislukt = uitkomst.filter((u) => !u.ok);
+  return (
+    <section className="mb-8 rounded-lg border border-border bg-card p-4">
+      <h2 className="text-lead font-semibold text-brand-gray">Historie inhalen</h2>
+      <p className="mt-1 text-body text-muted-foreground">
+        Haalt voor elke Google Ads-klant de maandcijfers per account en campagne op tot 24 maanden terug, zonder op de nachtsync te wachten. Eén klant tegelijk.
+      </p>
+      <div className="mt-3 flex flex-wrap items-center gap-3">
+        <button type="button" onClick={start} disabled={bezig || google.length === 0}
+          className="rounded-md bg-brand-blue-ink px-3 py-1.5 text-body font-medium text-white disabled:opacity-50">
+          {bezig ? `Bezig: ${uitkomst.length} van ${google.length}` : `Alle klanten inhalen (${google.length})`}
+        </button>
+        {!bezig && uitkomst.length > 0 && (
+          <span className="text-body text-muted-foreground">
+            Klaar: {uitkomst.length - mislukt.length} gelukt{mislukt.length > 0 ? `, ${mislukt.length} mislukt` : ""}.
+          </span>
+        )}
+      </div>
+      {mislukt.length > 0 && (
+        <ul className="mt-2 space-y-0.5 text-meta text-red-700">
+          {mislukt.map((m) => <li key={m.naam}>{m.naam}: {m.tekst}</li>)}
+        </ul>
+      )}
+    </section>
+  );
+}
+
 interface Dekking {
   stand: {
     bureaus: number; bureausMetToestemming: number; accounts: number;
@@ -699,6 +761,7 @@ export default function AdminPage() {
           Een bureau-admin kreeg ze anders te zien als vijf 403-meldingen. */}
       {access.isPlatform && (
         <>
+          <InhaalSectie />
           <AdoptieSectie />
           <AiKostenSectie />
           <WhitelabelSectie />
