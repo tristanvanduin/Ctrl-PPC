@@ -783,10 +783,10 @@ async function main(): Promise<void> {
         JSON.stringify([d.overgebleven, d.ongeldig, d.ontbrekend, d.tekstwijzigingNodig]));
     }
     const nlT = tekst(html(nl.markdown, "nl")), enT = tekst(html(en.markdown, "en"));
-    for (const s of ["Ctrl PPC, een initiatief van Tristan van Duin", "Waddenstraat 711, Haarlem", "info@ctrlppc.com", "EU: Dublin (dub1)", "EU: AWS-regio eu-west-1 (Ierland)", "10 december 2026", "Versie 1.1"]) {
+    for (const s of ["Ctrl PPC, een initiatief van Tristan van Duin", "Waddenstraat 711, Haarlem", "info@ctrlppc.com", "EU: Dublin (dub1)", "EU: AWS-regio eu-west-1 (Ierland)", "10 december 2026", "Versie 1.2"]) {
       check(`T39b nl: bevat ${s}`, nlT.includes(s));
     }
-    for (const s of ["Ctrl PPC, an initiative of Tristan van Duin", "Waddenstraat 711, Haarlem", "info@ctrlppc.com", "EU: Dublin (dub1)", "EU: AWS region eu-west-1 (Ireland)", "10 December 2026", "Version 1.1"]) {
+    for (const s of ["Ctrl PPC, an initiative of Tristan van Duin", "Waddenstraat 711, Haarlem", "info@ctrlppc.com", "EU: Dublin (dub1)", "EU: AWS region eu-west-1 (Ireland)", "10 December 2026", "Version 1.2"]) {
       check(`T39b en: bevat ${s}`, enT.includes(s));
     }
     check("T39b: geen KvK-nummer op de pagina (er is geen)", !nlT.includes("KvK-nummer 1") && !enT.includes("(KvK) number"));
@@ -965,7 +965,8 @@ async function main(): Promise<void> {
     // status dat hardop.
     const godMode = OPEN_VRAGEN.find((v) => v.fragment === "intern overzicht van alle klanten");
     check("R1a: de God Mode-vraag houdt het indienen tegen", godMode?.houdtTegen === "indienen");
-    for (const frag of ["bestemd voor de gebruikers van het bureau dat koppelde", "platformbrede totalen"]) {
+    // "bestemd voor" (app_settings.api_clients) is sinds migratie 123 (gedraaid 10 december 2026) geen open vraag meer; G13.
+    for (const frag of ["platformbrede totalen"]) {
       check(`R1a: "${frag}" houdt het indienen tegen`, OPEN_VRAGEN.find((v) => v.fragment === frag)?.houdtTegen === "indienen");
     }
     const st = statusTekst();
@@ -1565,6 +1566,12 @@ async function main(): Promise<void> {
       check("G13: niets leest of schrijft app_settings.api_clients meer: de open vraag erover is weg",
         !geldendeOpenVragen(echteLezer).some((v) => v.vraag.includes("app_settings.api_clients") && v.vraag.includes("bestemd voor")),
         "leg paragraaf 4 ('Met wie wij ze delen') opnieuw tegen de code; daarna mag de vraag weg en de zin sterker");
+      // De sterkere zin rust op migratie 123 (gedraaid 10 december 2026: authenticated leest app_settings niet meer).
+      // Wie hem in README_MIGRATIES.md terugzet op niet gedraaid, komt in de tak hierboven terecht.
+      check("G13: migratie 123 staat als GEDRAAID in README_MIGRATIES.md",
+        /- 123 app_settings_niet_voor_de_browser: GEDRAAID/.test(lees("scripts/migrations/README_MIGRATIES.md")));
+      check("G13: 'Met wie' zegt 'alleen toegankelijk voor' in beide talen",
+        PRIVACY_MD.includes("alleen toegankelijk voor de gebruikers van het bureau dat koppelde") && PRIVACY_EN_MD.includes("only accessible to the users of the agency that connected"));
     }
     // Aanroepen per bestand tellen, de definitie zelf niet: ook een aanroep binnen lib/clients.ts telt.
     const schrijvers = bronbestanden(["app", "lib", "components"]).filter((f) => {

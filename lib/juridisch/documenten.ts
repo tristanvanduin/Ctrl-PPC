@@ -267,7 +267,7 @@ export interface OpenVraag {
 export const OPEN_VRAGEN: OpenVraag[] = [
   {
     bron: PRIVACY_BRON,
-    vraag: "Versie 1.1 van het privacybeleid (NL en EN, 10 december 2026; 1.0 van 8 december 2026 met als wijzigingen zelf een account aanmaken in paragraaf 2.1 en de verwerkersvoorwaarden van bijlage 1 bij de voorwaarden in paragraaf 1) is niet door een jurist gecontroleerd. Laat beide nakijken, ook of een afzender zonder onderneming (natuurlijk persoon, geen KvK) past bij de facturatie, de fiscale bewaarplicht en de verwerkersovereenkomst die de tekst noemt; komt er een inschrijving, dan rechtsvorm eenmanszaak en een KvK-nummer in lib/juridisch/bedrijfsgegevens.ts. Verhoog bij een tekstwijziging PRIVACY.versie en PRIVACY.datum.",
+    vraag: "Versie 1.2 van het privacybeleid (NL en EN, 10 december 2026; 1.0 van 8 december 2026 met als wijzigingen zelf een account aanmaken in paragraaf 2.1, de verwerkersvoorwaarden van bijlage 1 bij de voorwaarden in paragraaf 1, en in paragraaf 4 \"alleen toegankelijk voor\" in plaats van \"bestemd voor\") is niet door een jurist gecontroleerd. Laat beide nakijken, ook of een afzender zonder onderneming (natuurlijk persoon, geen KvK) past bij de facturatie, de fiscale bewaarplicht en de verwerkersovereenkomst die de tekst noemt; komt er een inschrijving, dan rechtsvorm eenmanszaak en een KvK-nummer in lib/juridisch/bedrijfsgegevens.ts. Verhoog bij een tekstwijziging PRIVACY.versie en PRIVACY.datum.",
   },
   {
     bron: PRIVACY_BRON,
@@ -276,13 +276,7 @@ export const OPEN_VRAGEN: OpenVraag[] = [
     houdtTegen: "indienen",
     vraag: "Paragraaf 4, Wie ze inziet: de tekst zegt nu wat de code doet: de platformbeheerders hebben technisch toegang tot alle bureaus (lib/auth/scope.ts, ALL_CLIENTS) en zien in God Mode (app/api/platform/god-mode/route.ts) per klant de naam met kosten, conversies, conversiewaarde en ROAS van de vorige maand, over alle kanalen en dus met Google Ads, niet geanonimiseerd en zonder aanleiding. Dat valt buiten de vier gevallen waarin Limited Use lezen door mensen toestaat (toestemming, beveiliging, wet, geaggregeerd en geanonimiseerd). MOET GESLOTEN ZIJN VÓÓR HET INDIENEN BIJ GOOGLE: God Mode anonimiseren of Google Ads eruit halen (code), en daarna deze passage in beide talen terugbrengen tot de vier gevallen. De test (G13) eist dat de tekst het overzicht noemt zolang de route namen en cijfers per klant geeft.",
   },
-  {
-    bron: PRIVACY_BRON,
-    fragment: "bestemd voor de gebruikers van het bureau dat koppelde",
-    fragmentEn: "intended for the users of the agency that connected",
-    houdtTegen: "indienen",
-    vraag: "Paragraaf 4, Met wie wij ze delen: de accountlijst-route is afgeschermd (GET /api/google-ads?action=customers eist connection:manage en leest alleen met de koppeling van het eigen bureau, lib/tenancy/google-accountlijst.ts; G13). Sinds de klantenlijst per bureau (8 december 2026, docs/klantenlijst-per-bureau.md) leest en schrijft de app de gedeelde rij app_settings.api_clients niet meer: de zijbalk en de pagina Klanten lezen uit accounts via GET /api/klanten (lib/tenancy/klanten.ts), en de oude kopie in de browser wordt alleen nog opgeruimd. Wat nog geldt: de rij bestaat nog, met naam en id van 70 Google Ads-accounts uit het platform-MCC (de demoseeds en -teardowns in scripts/demo houden hem met de service-role bij), en zolang migratie 123 (scripts/migrations/123_app_settings_niet_voor_de_browser.sql) niet gedraaid is, kan elke ingelogde gebruiker van elk bureau hem buiten de app om lezen (RLS van migratie 115). Daarom blijft de tekst \"bestemd voor\" en niet \"alleen zichtbaar voor\". Vóór het indienen, in deze volgorde: (1) migratie 123 draaien, na de deploy van de klantenlijst per bureau en met akkoord van de eigenaar; (2) de rij api_clients leegmaken of verwijderen en de demoscripts er niet meer naar laten schrijven. Daarna mag de zin sterker, in beide talen.",
-  },
+
   {
     bron: PRIVACY_BRON,
     fragment: "valt niet terug op een eigen koppeling of token van Ctrl PPC",
@@ -337,12 +331,12 @@ export const OPEN_VRAGEN: OpenVraag[] = [
   },
   {
     bron: VOORWAARDEN_BRON,
-    vraag: "AKKOORD VAN DE EIGENAAR NODIG VÓÓR PUBLICATIE: de voorwaarden (versie 1.0, NL op /voorwaarden en EN op /terms, 10 december 2026, als initiatief van een natuurlijk persoon zonder KvK en btw) staan dicht tot de eigenaar de ingevulde waarden goedkeurt (lib/juridisch/bedrijfsgegevens.ts, VOORWAARDEN; voorstel van 10 december 2026): betalingstermijn 14 dagen, aankondiging van een tariefwijziging en van het beëindigen van kosteloos gebruik 30 dagen, opzegtermijn één kalendermaand, aansprakelijkheid beperkt tot het hoogste van wat in de twaalf maanden ervoor is betaald en € 1.000, met een absoluut maximum van € 10.000 per kalenderjaar, overmacht 60 dagen, aankondiging van gewijzigde voorwaarden 30 dagen, bevoegde rechter: de rechtbank Noord-Holland (Haarlem), en de verwerkersvoorwaarden van bijlage 1. Akkoord = openPuntenBevestigd op true. Daarna nog: niet door een jurist gecontroleerd. Komt er een inschrijving bij de KvK: rechtsvorm, kvkNummer en btwNummer in lib/juridisch/bedrijfsgegevens.ts; de aanhef volgt vanzelf (met \"ingeschreven bij de Kamer van Koophandel\"). Verhoog bij een tekstwijziging VOORWAARDEN.versie en VOORWAARDEN.datum.",
+    vraag: "De voorwaarden (versie 1.0, NL op /voorwaarden en EN op /terms, 10 december 2026, als initiatief van een natuurlijk persoon zonder KvK en btw): de ingevulde waarden (lib/juridisch/bedrijfsgegevens.ts, VOORWAARDEN) zijn goedgekeurd door de eigenaar op 10 december 2026; niet door een jurist gecontroleerd. Komt er een inschrijving bij de KvK: rechtsvorm, kvkNummer en btwNummer in lib/juridisch/bedrijfsgegevens.ts; de aanhef volgt vanzelf (met \"ingeschreven bij de Kamer van Koophandel\"). Verhoog bij een tekstwijziging of een gewijzigde waarde VOORWAARDEN.versie en VOORWAARDEN.datum.",
   },
   {
     bron: VOORWAARDEN_BRON,
     fragment: "heeft betaald voor de Dienst gedurende de",
-    vraag: "Artikel 13 lid 1: de aansprakelijkheid is beperkt tot het hoogste van wat Opdrachtgever in de twaalf maanden ervoor betaalde en een vast minimumbedrag (voorstel € 1.000), zodat de beperking bij kosteloos gebruik (artikel 11 lid 1, en elk zelf aangemaakt account) niet op nul uitkomt. De jurist beoordeelt of deze beperking tegenover een mkb-opdrachtgever standhoudt (reflexwerking van de grijze lijst), en welk minimum redelijk is.",
+    vraag: "Artikel 13 lid 1: de aansprakelijkheid is beperkt tot het hoogste van wat Opdrachtgever in de twaalf maanden ervoor betaalde en een vast minimumbedrag (€ 1.000, goedgekeurd door de eigenaar op 10 december 2026), zodat de beperking bij kosteloos gebruik (artikel 11 lid 1, en elk zelf aangemaakt account) niet op nul uitkomt. De jurist beoordeelt of deze beperking tegenover een mkb-opdrachtgever standhoudt (reflexwerking van de grijze lijst), en welk minimum redelijk is.",
   },
   {
     bron: VOORWAARDEN_BRON,

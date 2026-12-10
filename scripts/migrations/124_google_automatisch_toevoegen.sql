@@ -17,8 +17,8 @@
 -- modus): niets onthouden; na koppelen alleen toevoegen bij een bureau zonder enige Google-klant; 's nachts
 -- niets toevoegen en niets markeren; de nachtsync zoals vandaag.
 --
--- Waarom geen app_settings: die tabel is leesbaar voor elke ingelogde gebruiker zolang 123 niet gedraaid is,
--- en dit is per bureau. Waarom geen kolom op accounts: een overgeslagen account heeft geen rij in accounts.
+-- Waarom geen app_settings: die tabel was leesbaar voor elke ingelogde gebruiker tot 123 (gedraaid 10 december
+-- 2026), en dit is per bureau. Waarom geen kolom op accounts: een overgeslagen account heeft geen rij in accounts.
 --
 -- NA HET DRAAIEN: geen overgang (besluit eigenaar 8 december 2026, "Dit moet automatisch gaan"). De bestaande
 -- klanten van een bureau blijven staan; de eerste run (na koppelen, Opnieuw zoeken of 's nachts) voegt ook bij

@@ -125,33 +125,27 @@ export const BEDRIJF: Bedrijfsgegevens = {
 };
 
 export const PRIVACY: PrivacyGegevens = {
-  versie: "1.1", // 1.1 (10 december 2026): zelf een account aanmaken (paragraaf 2.1) en de verwerkersvoorwaarden (paragraaf 1)
+  versie: "1.2", // 1.1 (10 december 2026): zelf een account aanmaken (paragraaf 2.1) en de verwerkersvoorwaarden (paragraaf 1); 1.2 (10 december 2026): "alleen toegankelijk voor" in paragraaf 4 (migratie 123 gedraaid)
   datum: "2026-12-10",
   vercelRegio: "EU: Dublin (dub1)", // Vercel, Settings, Functions, Region; sinds 8 december 2026 (eigenaar)
 };
 
 // Besluit eigenaar 10 december 2026: publiceren als initiatief van een natuurlijk persoon, zonder KvK en btw.
-// De termijnen en bedragen hieronder zijn een VOORSTEL van 10 december 2026: gangbare, voorzichtige waarden,
-// niet door een jurist gecontroleerd (open vraag in lib/juridisch/documenten.ts). De eigenaar heeft ze NOG NIET
-// goedgekeurd ("Zet de terms dan live met wat al wel kan" is geen akkoord op deze bedragen; review 10 december
-// 2026, punt 2). Daarom staat openPuntenBevestigd op false: /voorwaarden en /terms geven een 404, de footer en
-// de sitemap noemen ze niet, en "Account aanmaken" staat uit (er is niets te aanvaarden). Akkoord van de
-// eigenaar op deze tabel = openPuntenBevestigd op true, en deze alinea en de opmerkingen "voorstel" weg.
+// Goedgekeurd door de eigenaar op 10 december 2026; niet door een jurist gecontroleerd.
 // Een gewijzigde waarde na publicatie is een nieuwe versie (VOORWAARDEN.versie en datum omhoog).
 export const VOORWAARDEN: VoorwaardenGegevens = {
   versie: "1.0",
   datum: "2026-12-10",
-  betalingstermijnDagen: 14, // voorstel 10 dec (artikel 11 lid 3)
-  tariefAankondigingDagen: 30, // voorstel 10 dec (artikel 11 lid 5 en 6)
-  overmachtDagen: 60, // voorstel 10 dec (artikel 14 lid 2)
-  wijzigingAankondigingDagen: 30, // voorstel 10 dec (artikel 15)
-  opzegtermijn: "één kalendermaand", // voorstel 10 dec (artikel 12 lid 2)
+  betalingstermijnDagen: 14, // artikel 11 lid 3
+  tariefAankondigingDagen: 30, // artikel 11 lid 5 en 6
+  overmachtDagen: 60, // artikel 14 lid 2
+  wijzigingAankondigingDagen: 30, // artikel 15
+  opzegtermijn: "één kalendermaand", // artikel 12 lid 2
   opzegtermijnEn: "one calendar month",
-  aansprakelijkheidMaanden: { woord: "twaalf", woordEn: "twelve", getal: 12 }, // voorstel 10 dec (artikel 13 lid 1)
-  maximumbedragEuro: 10000, // voorstel 10 dec: absoluut maximum per kalenderjaar (artikel 13 lid 1)
-  minimumbedragEuro: 1000, // voorstel 10 dec: ondergrens van de beperking, ook bij kosteloos gebruik (artikel 13 lid 1)
-  // Haarlem valt onder de rechtbank Noord-Holland (een feit); de keuze voor de rechter van de eigen vestiging is het voorstel.
+  aansprakelijkheidMaanden: { woord: "twaalf", woordEn: "twelve", getal: 12 }, // artikel 13 lid 1
+  maximumbedragEuro: 10000, // absoluut maximum per kalenderjaar (artikel 13 lid 1)
+  minimumbedragEuro: 1000, // ondergrens van de beperking, ook bij kosteloos gebruik (artikel 13 lid 1)
+  // Haarlem valt onder de rechtbank Noord-Holland (een feit): de rechter van de eigen vestiging.
   bevoegdeRechterPlaats: "Noord-Holland",
-  // NIET BEVESTIGD: zie de alinea hierboven. Alleen de eigenaar zet dit op true.
-  openPuntenBevestigd: false,
+  openPuntenBevestigd: true,
 };

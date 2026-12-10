@@ -52,7 +52,7 @@
 // bureau: /api/admin/users weigert een bestaand account zonder dat bureau ("alleen van het platform").
 // Oplossing: het platform nodigt uit, of verplaatst het lidmaatschap (AGENTS.md, "Zelf een account aanmaken").
 //
-// Migratie 138 (voorwaarden_aanvaardingen) is nodig: NIET GEDRAAID bij het klaarzetten. agencies.slug is uniek
+// Migratie 138 (voorwaarden_aanvaardingen) is nodig: GEDRAAID op 10 december 2026. agencies.slug is uniek
 // (migratie 035), created_at bestaat; user_agencies en user_roles bestaan. De quotumremmen
 // (MAX_EERSTE_SYNCS_PER_NACHT, het live-plafond) gelden platformbreed en dus ook voor deze bureaus; daarnaast
 // voegt google-automatisch bij een aanmeldbureau hoogstens MAX_GOOGLE_KLANTEN_AANMELDBUREAU klanten toe, en

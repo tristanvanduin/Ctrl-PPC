@@ -1,6 +1,7 @@
 -- 138: voorwaarden_aanvaardingen: server-side bewijs dat een zelf aangemelde gebruiker de voorwaarden aanvaardde.
 --
--- STATUS: NIET GEDRAAID. Klaargezet 10 december 2026, bij "Zelf een account aanmaken" (review punt 8). Draaien
+-- STATUS: GEDRAAID op 10 december 2026 (met akkoord eigenaar; nagekeken: RLS aan, geen rechten voor anon en
+-- authenticated). Klaargezet 10 december 2026, bij "Zelf een account aanmaken" (review punt 8). Draaien
 -- pas met akkoord van de eigenaar, in de SQL-editor van Supabase (als postgres), en VÓÓR "Allow new users to
 -- sign up" in Supabase aangaat. Idempotent.
 --
