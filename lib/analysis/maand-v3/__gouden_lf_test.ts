@@ -125,7 +125,18 @@ check("T00", "de vorm is consistent (campagnes = account)", blad.inconsistenties
   const groen = D.map((d) => (d.detector === "meting" ? { ...d, uitkomst: "groen" as const, gevolgen: { ...d.gevolgen, verboden: [], verplicht: [] } }
     : { ...d, gevolgen: { ...d.gevolgen, verboden: d.gevolgen.verboden.filter((x) => !["geen_roas_advies", "geen_roas_als_rendement", "geen_waardebieden_advies"].includes(x)) } }));
   const kg = kiesActies({ aanbevelingen: [rec(MU_BOF, "Stap over op Doel-ROAS van 400%."), rec(KAPPA_TOF, `Zet ${KAPPA_TOF} op Max. conversies.`)], diagnoses: groen });
-  check("T04", "mag niet: Doel-ROAS of Max. conversies, ook bij een groene meting", !kg.rijen.some((r) => /Doel-ROAS|Max\. conversies/.test(r.ingreep)), JSON.stringify(kg.rijen.map((r) => r.ingreep)));
+  check("T04", "mag niet: Doel-ROAS, ook bij een groene meting (onder vijftien per maand, 8c)", !kg.rijen.some((r) => /Doel-ROAS/.test(r.ingreep)), JSON.stringify(kg.rijen.map((r) => r.ingreep)));
+  // Eigenaar, vraag 4 en verduidelijking 3 (10 dec 2026): Max. conversies ZONDER doel mag onder de campagnelat als het
+  // HELE account op dezelfde acties dertig per maand haalt. KAPPA_TOF zit op ~5 per maand, het account op 70 tot 80. In de
+  // groene variant (telling groen, alle campagnes uit dezelfde acties) gaat de overstap dus door, met risico. Was: weg.
+  check("T04", "Max. conversies zonder doel bij een groene telling en dezelfde acties: door, met risico (vraag 4)", (() => {
+    const zelfde = groen.map((d) => (d.detector === "meting" ? { ...d, lichten: { telling: "groen" as const, waarde: "groen" as const, waardeTelt: true, actiesBekend: true } } : d.detector === "bieden" ? { ...d, zelfdeActies: true } : d));
+    const kz = kiesActies({ aanbevelingen: [rec(MU_BOF, "Stap over op Doel-ROAS van 400%."), rec(KAPPA_TOF, `Zet ${KAPPA_TOF} op Max. conversies.`)], diagnoses: zelfde });
+    const rij = kz.rijen.find((r) => /Max\. conversies/.test(r.ingreep));
+    return !!rij && /Mogelijk, met risico/.test(rij.risico) && !kz.rijen.some((r) => /Doel-ROAS/.test(r.ingreep));
+  })());
+  check("T04", "- dezelfde overstap zonder bekende acties: weg, met de vraag (vraag 4)", !kg.rijen.some((r) => /Max\. conversies/.test(r.ingreep)) && (kg.vragen ?? []).some((q) => /dezelfde acties/.test(q)), JSON.stringify(kg.vragen));
+  check("T04", "het account haalt dertig per maand; KAPPA_TOF zit onder vijftien (de band)", (b?.accountPerMaand ?? 0) >= 30 && b?.biedbanden?.find((x) => x.campagne === KAPPA_TOF)?.band === "onder", `${b?.accountPerMaand} ${JSON.stringify(b?.biedbanden?.find((x) => x.campagne === KAPPA_TOF))}`);
   check("T04", "Max. klikken op Shopping als risico (L-03), bij naam", /Shopping op Max\. klikken \(.*"Shopping \| Kappa".*\): .*risico, geen fout \(L-03\)/.test(b?.toelichting ?? ""), b?.toelichting);
   const p = poort("Handmatige CPC is verouderd voor dit account.");
   check("T04", "mag niet: 'handmatige CPC is verouderd'", !/verouderd/.test(p.stap.narrative));

@@ -125,6 +125,11 @@ export interface DiagnoseContext {
    * en meten via de eigen server (eigenaar, vraag 21 (10 dec 2026)). Weggelaten of null: niet bekend, geen vraag.
    */
   eerVerkeer?: boolean | null;
+  /**
+   * ads_conversion_action_monthly (migratie 127): conversies per actie per campagne. De biedlat leest eruit of alle
+   * campagnes dezelfde acties gebruiken (eigenaar, vraag 4). Weggelaten of null: niet gesynct, dan onbekend.
+   */
+  conversieactieMaanden?: readonly Rij[] | null;
 }
 
 export interface DiagnoseUitslag {
@@ -1147,7 +1152,14 @@ export function stelDiagnoses(blad: FeitenBlad, ctx: DiagnoseContext): DiagnoseU
     ...(naam ? [naam] : []),
     ...(productdata ? [productdata] : []),
     {
-      ...diagnoseSlimBieden(blad, { strategieen: ctx.strategieen, bundels: structuur.gevolgen.kandidaatActies.length > 0 }),
+      ...diagnoseSlimBieden(blad, {
+        strategieen: ctx.strategieen, bundels: structuur.gevolgen.kandidaatActies.length > 0,
+        // Beslisbomen pakket 1: dezelfde acties (vraag 4), de lichten (vraag 8), de meetfix (vraag 6, 13).
+        conversieactieMaanden: ctx.conversieactieMaanden ?? null,
+        primaireActies: ctx.conversieacties && ctx.conversieacties.length > 0 ? ctx.conversieacties.filter((a) => a.actief && a.primair && a.inConversies !== false).map((a) => a.naam) : null,
+        lichten: meting.lichten, metingRood, wanneer,
+        budgetGewijzigd: ctx.wijzigingen ? new Set(ctx.wijzigingen.filter((r) => String(r.resource_type ?? "").toUpperCase() === "CAMPAIGN_BUDGET" && String(r.change_datetime ?? "").slice(0, 7) >= blad.focusMaand).map((r) => String(r.campaign_name ?? "").trim()).filter(Boolean)) : null,
+      }),
       // Specialist 8d: een gemeten leerfase (biedstatus LEARNING_*, migratie 135) laat "terug in de leerfase" staan.
       leerfaseGemeten: (ctx.strategieen ?? []).filter((c) => /^LEARNING/i.test(String(c.biedSysteemStatus ?? ""))).map((c) => c.naam),
     },

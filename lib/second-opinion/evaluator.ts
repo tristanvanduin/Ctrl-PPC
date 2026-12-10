@@ -15,8 +15,7 @@ import { spendWeightedQualityScore } from "../analysis/metric-cross-checks";
 import {
   IS_LOSS_ALARM_PCT,
   PMAX_PLACEMENT_MIN_COST,
-  PMAX_LEARNING_CONVERSIONS,
-  PMAX_LEARNING_WEEKS,
+  PMAX_EVALUATIE_WEKEN,
 } from "../analysis/thresholds";
 import { getTemplateForMode, type AuditMode, type TemplateRow } from "./template";
 import {
@@ -861,9 +860,10 @@ function pmaxVoorwaarden(ctx: AccountContext, shopping: AccountContext["campaign
   const oudePmax = [...perPmax.entries()].map(([campaign_name, t]) => ({ campaign_name, ...t }));
   const meet = meetcontroleVan(ctx);
   const stand: string[] = [
-    `conversievolume: ${eenDecimaal(conv)} Shopping-conversies in ${ctx.venster.kort} (de leerfase vraagt er rond ${PMAX_LEARNING_CONVERSIONS})`,
+    // Eigenaar, vraag 19 (10 dec 2026): PMax hoeft geen 50 conversies; de lat per campagne staat in maand-v3/drempels.ts.
+    `conversievolume: ${eenDecimaal(conv)} Shopping-conversies in ${ctx.venster.kort}`,
     ctx.products.length > 0 ? `feed: er komen productcijfers binnen (${ctx.products.length} producten)` : "feed: er komen geen productcijfers binnen; eerst de feed en de productsync controleren",
-    `budget: ruimte voor een leerfase van ongeveer ${PMAX_LEARNING_WEEKS} weken naast Shopping`,
+    `budget: ruimte om minstens ${PMAX_EVALUATIE_WEKEN} weken naast Shopping te draaien voordat je haar beoordeelt`,
     "kannibalisatie: PMax gaat bij dezelfde producten voor Standard Shopping; test op een deel van het assortiment en meet de Shopping-omzet mee",
   ];
   if (meet.score === "Onvoldoende") stand.unshift("meting: de meetcontrole (#50) faalt; met een onbetrouwbare waarde stuurt PMax op de verkeerde conversies");

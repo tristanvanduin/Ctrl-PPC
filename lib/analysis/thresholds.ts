@@ -13,9 +13,11 @@
 // alarm bij impression share-verlies door budget boven dit percentage.
 export const IS_LOSS_ALARM_PCT = 20;
 
-// Gedeeld met de maand-benchmark: de PMAX-leerfase.
-export const PMAX_LEARNING_WEEKS = 6;
-export const PMAX_LEARNING_CONVERSIONS = 50;
+// Gedeeld met de maand-benchmark: hoe lang een Performance Max-campagne draait voordat je haar beoordeelt. Google:
+// "Run your campaigns for at least 6 weeks" (https://support.google.com/google-ads/answer/13776350). Eerder stond hier
+// ook "50 conversies" als PMax-leerfase: eigenaar, vraag 19 (10 dec 2026): "PMax hoeft geen 50 conversies; de 50 gaat
+// eruit". De lat voor bieden staat in lib/analysis/maand-v3/drempels.ts (specialist 8c).
+export const PMAX_EVALUATIE_WEKEN = 6;
 
 // Scoringsdrempels van de second-opinion-evaluator (zoekterm-waste en PMAX-plaatsingen).
 // Centraal in plaats van hardgecodeerd in de evaluator, zodat ze vindbaar en stuurbaar zijn.

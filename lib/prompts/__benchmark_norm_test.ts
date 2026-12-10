@@ -179,7 +179,9 @@ for (const at of AT) {
       const blok = vorm === "kort" ? MONTHLY_BENCHMARKS[at] : GOOGLE_BENCHMARK_REGELS[at];
       for (const r of regels(blok)) check(`T5 ${t}: "${r}"`, p.includes(r));
       if (at === "ecommerce_roas") check(`T5 ${t}: IS-alarm`, p.includes(`>${IS_LOSS_ALARM_PCT}%`));
-      if (at !== "leadgen_cpa" && at !== "leadgen_volume") check(`T5 ${t}: PMAX-regel`, /PMAX leerfase/.test(p));
+      // Eigenaar, vraag 19 (10 dec 2026): de PMax-regel noemt alleen nog de evaluatieduur ("beoordeel na ... weken"), geen
+      // "leerfase met 50+ conversies". Was: /PMAX leerfase/.
+      if (at !== "leadgen_cpa" && at !== "leadgen_volume") check(`T5 ${t}: PMAX-regel`, /PMax: beoordeel na/.test(p) && !/50\+\s*conversies/.test(p));
     }
   }
 }

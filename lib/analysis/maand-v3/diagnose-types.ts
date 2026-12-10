@@ -167,6 +167,8 @@ export interface Diagnose {
   accountPerMaand?: number;
   /** Alleen op de diagnose "bieden": alle campagnes halen hun conversies uit dezelfde acties; null: onbekend (vraag 4). */
   zelfdeActies?: boolean | null;
+  /** Alleen op de diagnose "bieden": onder de aanbeveling van Google (PMax, Demand Gen; vraag 19), een bijzaak, nooit een fout. */
+  bijzaken?: string[];
   /** Alleen op de diagnose "bieden": campagnes met een gemeten leerfase (LEARNING_*, migratie 135; specialist 8d). */
   leerfaseGemeten?: string[];
   gevolgen: {

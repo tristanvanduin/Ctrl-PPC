@@ -7,7 +7,7 @@
 // ============================================================
 
 import { WORLD_KNOWLEDGE_GROUNDING } from "./shared-grounding";
-import { IS_LOSS_ALARM_PCT, PMAX_LEARNING_WEEKS, PMAX_LEARNING_CONVERSIONS } from "../analysis/thresholds";
+import { IS_LOSS_ALARM_PCT, PMAX_EVALUATIE_WEKEN } from "../analysis/thresholds";
 import { MIN_CONVERSIES_BUDGETVERHOGING } from "../analysis/impression-share-facts";
 import { WEEKLY_CHANNEL_CONTENT } from "./weekly-channel-content";
 import { BIWEEKLY_CHANNEL_CONTENT } from "./biweekly-channel-content";
@@ -109,7 +109,7 @@ export const GOOGLE_BENCHMARK_REGELS: Record<AccountType, string> = {
   ecommerce_roas: `
 ## Benchmarks (E-commerce ROAS-gestuurd)
 Gebruik deze benchmarks als referentie bij het beoordelen van performance:
-- PMAX leerfase: minimaal ${PMAX_LEARNING_WEEKS} weken, ${PMAX_LEARNING_CONVERSIONS}+ conversies nodig
+- PMax: beoordeel na minimaal ${PMAX_EVALUATIE_WEKEN} weken
 - Impression Share verlies door budget: alarm bij >${IS_LOSS_ALARM_PCT}%
 - MoM fluctuatie normaal: ±15% op conversies, ±20% op cost
 - Breuklijn signaal: >30% MoM daling op conversies of ROAS`,
@@ -118,7 +118,7 @@ Gebruik deze benchmarks als referentie bij het beoordelen van performance:
 ## Benchmarks (E-commerce CPA-gestuurd)
 Gebruik deze benchmarks als referentie bij het beoordelen van performance:
 - CPA schommeling normaal: ±20% MoM
-- PMAX leerfase: minimaal ${PMAX_LEARNING_WEEKS} weken, ${PMAX_LEARNING_CONVERSIONS}+ conversies nodig
+- PMax: beoordeel na minimaal ${PMAX_EVALUATIE_WEKEN} weken
 - MoM fluctuatie normaal: ±15% op conversies
 - Breuklijn signaal: >30% MoM daling op conversies of stijging CPA`,
 
@@ -142,7 +142,7 @@ Gebruik deze benchmarks als referentie bij het beoordelen van performance:
 ## Benchmarks (Hybrid account)
 Gebruik deze benchmarks als referentie bij het beoordelen van performance:
 - Beoordeel Shopping en Search campagnes apart op hun eigen KPI's
-- PMAX leerfase: minimaal ${PMAX_LEARNING_WEEKS} weken, ${PMAX_LEARNING_CONVERSIONS}+ conversies nodig
+- PMax: beoordeel na minimaal ${PMAX_EVALUATIE_WEKEN} weken
 - MoM fluctuatie normaal: ±15% op conversies
 - Breuklijn signaal: >30% MoM daling op de primaire doelstelling`,
 };
@@ -523,7 +523,7 @@ Bij PMAX campagnes analyseer je als een specialist:
   Ontbrekende video-assets = gemiste YouTube inventory.
 - **Cannibalisatie**: PMAX vs Search/Shopping overlap — als PMAX groeit terwijl Search/Shopping daalt, check of dit cannibalisatie is of echte groei.
   Meting: vergelijk TOTAAL account conversies, niet alleen PMAX.
-- **Leerfase**: Na budget/strategie wijziging duurt de leerfase 2-4 weken met 50+ conversies. Niet bijsturen in de leerfase.
+- **Leerfase**: Een budget- of strategiewijziging kan een leerfase geven. Niet bijsturen zolang Google de status Leren toont.
 - **Search themes**: Als PMAX expandeert naar irrelevante zoekcategorieën (>20% search spend zonder conversies) = negatieve zoekwoorden toevoegen.
 - **Placements**: Als >€50 gaat naar placements met 0 conversies = placement exclusion list nodig.
 - **Search category bucketing**: Categoriseer zoekthema's als brand (merknaam), close-brand (merknaam+product), non-brand (generiek), of irrelevant.
@@ -564,13 +564,13 @@ Een hard percentage of eurobedrag mag ALLEEN voorkomen als het herleidbaar is ui
 // (zie bepaalNormBron en buildMonthlyStepPrompt). Zelfde constante als googleAdsAdapter.benchmarks.
 export const MONTHLY_BENCHMARKS: Record<AccountType, string> = {
   ecommerce_roas: `## Benchmarks (E-commerce ROAS-gestuurd)
-- PMAX leerfase: min ${PMAX_LEARNING_WEEKS} weken, ${PMAX_LEARNING_CONVERSIONS}+ conversies nodig
+- PMax: beoordeel na min ${PMAX_EVALUATIE_WEKEN} weken
 - IS verlies door budget: alarm bij >${IS_LOSS_ALARM_PCT}%
 - MoM fluctuatie normaal: ±15% conversies, ±20% cost
 - Breuklijn signaal: >30% MoM daling conversies of ROAS`,
   ecommerce_cpa: `## Benchmarks (E-commerce CPA-gestuurd)
 - CPA schommeling normaal: ±20% MoM
-- PMAX leerfase: min ${PMAX_LEARNING_WEEKS} weken, ${PMAX_LEARNING_CONVERSIONS}+ conversies nodig
+- PMax: beoordeel na min ${PMAX_EVALUATIE_WEKEN} weken
 - Breuklijn signaal: >30% MoM daling conversies of stijging CPA`,
   leadgen_cpa: `## Benchmarks (Lead generatie CPA-gestuurd)
 - CPA schommeling normaal: ±20% MoM
@@ -582,7 +582,7 @@ export const MONTHLY_BENCHMARKS: Record<AccountType, string> = {
 - Breuklijn signaal: >25% MoM daling conversies`,
   hybrid: `## Benchmarks (Hybrid account)
 - Beoordeel Shopping en Search apart op eigen KPI's
-- PMAX leerfase: min ${PMAX_LEARNING_WEEKS} weken, ${PMAX_LEARNING_CONVERSIONS}+ conversies nodig
+- PMax: beoordeel na min ${PMAX_EVALUATIE_WEKEN} weken
 - Breuklijn signaal: >30% MoM daling primaire doelstelling`,
 };
 

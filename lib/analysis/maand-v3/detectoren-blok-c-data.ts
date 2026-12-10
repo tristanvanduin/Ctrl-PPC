@@ -27,9 +27,11 @@
 
 import type { CampagneStrategie, Strategiesoort } from "@/lib/analysis/actiepoort";
 import { opsomming } from "@/lib/util/tekst";
-import { BASIS_CA_CONVERSIES, BASIS_CA_WAARDE, BASIS_LABEL_DEKKING, BASIS_LABEL_DEKKING_AFGEKAPT, BASIS_STRUCTUUR } from "./diagnose-feiten";
+import { BASIS_CA_CONVERSIES, BASIS_CA_WAARDE, BASIS_LABEL_DEKKING, BASIS_LABEL_DEKKING_AFGEKAPT, BASIS_STRUCTUUR, structuurVenster } from "./diagnose-feiten";
+import { actiesPerCampagne, biedband, googleAanbeveling, nieuwAccount, portfolioKandidaten, startadvies, waardebiedenBijKapotteMeting, zelfdeActies } from "./biedlat";
+import { wachtOpMeetfix } from "./actielagen";
 import { onderDeLat, vensterCampagnes } from "./detectoren-blok-c";
-import type { Diagnose, KandidaatActie } from "./diagnose-types";
+import type { Biedband, Diagnose, KandidaatActie, MeetLichten } from "./diagnose-types";
 import { DREMPELS } from "./drempels";
 import { maandTekst, type BladFeit, type FeitenBlad } from "./feitenblad";
 import { maandPlus } from "@/lib/eval/cijfercontrole";
@@ -432,8 +434,61 @@ const HANDMATIG: ReadonlySet<Strategiesoort> = new Set<Strategiesoort>(["handmat
  * CPC is verouderd" is geen oordeel (verbod). Een overstap naar slim bieden is verboden, ook bij een groene meting
  * (geen_slim_bieden_zonder_volume, afgedwongen in kiesActies). Shopping op Max. klikken staat erbij als risico (L-03).
  */
-export function diagnoseSlimBieden(blad: FeitenBlad, opts: { strategieen: readonly CampagneStrategie[] | null | undefined; bundels?: boolean }): Concept {
+export interface SlimBiedenOpties {
+  strategieen: readonly CampagneStrategie[] | null | undefined;
+  bundels?: boolean;
+  /** ads_conversion_action_monthly (per actie per campagne): dezelfde acties (vraag 4) en de acties per campagne (vraag 13). */
+  conversieactieMaanden?: readonly Rij[] | null;
+  /** De primaire acties van het account (namen), uit de sync; null: onbekend. */
+  primaireActies?: readonly string[] | null;
+  /** De meetlichten (meting-lichten.ts): vraag 8 (waardebieden bij een kapotte waarde). */
+  lichten?: MeetLichten;
+  /** Is de meting rood: de portfolio-kandidaat wacht dan op de meetfix (vraag 6). */
+  metingRood?: boolean;
+  /** Campagnes met een budgetwijziging in de geladen geschiedenis vanaf de focusmaand; null: geschiedenis niet geladen. */
+  budgetGewijzigd?: ReadonlySet<string> | null;
+  wanneer?: string;
+}
+
+/** De gemiddelde conversies per maand MET KOSTEN van een niveau over maanden van..tot (blad, zonder basis). */
+function perMaandMetKosten(blad: FeitenBlad, niveau: "account" | "campagne", naam: string, van: string, tot: string): { perMaand: number | null; maanden: number; kosten: number; conv: number } {
+  const reeks = (metriek: "kosten" | "conversies") => blad.feiten.filter((f) => f.niveau === niveau && f.naam === naam && f.metriek === metriek && f.relatie === "waarde" && !f.basis && !f.campagne
+    && /^\d{4}-\d{2}$/.test(f.periode) && f.periode >= van && f.periode <= tot);
+  const kosten = reeks("kosten").filter((f) => f.waarde > 0);
+  const maanden = new Set(kosten.map((f) => f.periode));
+  const conv = reeks("conversies").filter((f) => maanden.has(f.periode)).reduce((x, f) => x + f.waarde, 0);
+  return { perMaand: maanden.size > 0 ? conv / maanden.size : null, maanden: maanden.size, kosten: kosten.reduce((x, f) => x + f.waarde, 0), conv };
+}
+
+const DAGEN = (maand: string) => new Date(Date.UTC(Number(maand.slice(0, 4)), Number(maand.slice(5, 7)), 0)).getUTCDate();
+
+/**
+ * C6b met de lat van specialist 8c en de antwoorden van de eigenaar (10 dec 2026; biedlat.ts). Per campagne van het
+ * structuurvenster de band (onder 15, grijs 15-30, veilig vanaf 30) in `biedbanden`, met het gemiddelde over twaalf
+ * maanden als context (vraag 14); het account per maand (vraag 4) en of alle campagnes dezelfde acties gebruiken
+ * (`zelfdeActies`). Het oordeel per overstap (kiesActies, keurBiedOverstap) leest de band van DIE campagne, niet meer een
+ * verbod voor het hele account. 15-30 heet "mogelijk, met risico", nooit fout. Daarnaast: een nieuw account krijgt het
+ * startadvies (vraag 3), een portfolio-kandidaat (vraag 13), bieden op waarde bij een kapotte waarde een risico en soms
+ * een vraag (vraag 8), en Google's aanbevelingen voor PMax en Demand Gen als bijzaak (vraag 19).
+ */
+export function diagnoseSlimBieden(blad: FeitenBlad, opts: SlimBiedenOpties): Concept {
+  const lichten = opts.lichten ?? { telling: "onbekend", waarde: "onbekend", waardeTelt: true, actiesBekend: false };
+  const [van] = structuurVenster(blad.focusMaand).split("..");
+  const account = perMaandMetKosten(blad, "account", "account", van, blad.focusMaand);
+  const accountMaanden = perMaandMetKosten(blad, "account", "account", "0000-00", blad.focusMaand).maanden;
   if (!blad.feiten.some((f) => f.basis === BASIS_STRUCTUUR && f.niveau === "campagne")) {
+    // Vraag 3 (verduidelijking 3): een nieuw account start met handmatige CPC of Max. klikken.
+    if (nieuwAccount(accountMaanden)) {
+      const perMaand = perMaandMetKosten(blad, "account", "account", "0000-00", blad.focusMaand).perMaand;
+      const convFeit = blad.feiten.find((f) => f.niveau === "account" && f.metriek === "conversies" && f.relatie === "waarde" && !f.basis && f.periode === blad.focusMaand) ?? null;
+      return {
+        regel: "B5b", detector: "bieden", uitkomst: "oranje",
+        label: "nieuw account: starten met handmatige CPC of Max. klikken tot het account dertig conversies per maand haalt",
+        toelichting: `Het account draait nog geen vijf volle maanden${convFeit ? `; conversies in ${maandTekst(blad.focusMaand)} ${v(convFeit)}` : ""}. Max. conversies pas als het hele account dertig per maand haalt op dezelfde acties (eigenaar, vraag 3).`,
+        bewijs: ids(convFeit), zekerheid: "middel", accountPerMaand: perMaand ?? undefined,
+        gevolgen: { ...geenGevolgen(), verboden: ["geen_slim_bieden_zonder_volume", "geen_handmatig_verouderd"], kandidaatActies: [startadvies({ accountPerMaand: perMaand, bewijs: ids(convFeit), wanneer: opts.wanneer ?? "deze maand" })] },
+      };
+    }
     return {
       regel: "A-06", detector: "bieden", uitkomst: "niet_beoordeeld", label: "conversiedata voor slim bieden niet te beoordelen",
       toelichting: "Geen vijf volle maanden campagnecijfers.", bewijs: [], zekerheid: "laag",
@@ -449,6 +504,15 @@ export function diagnoseSlimBieden(blad: FeitenBlad, opts: { strategieen: readon
       redenNietBeoordeeld: "Geen campagne met een noemenswaardig deel van de kosten over het venster.", gevolgen: geenGevolgen(),
     };
   }
+  // De banden (8c) met het gemiddelde over twaalf maanden als context (vraag 14), en de acties per campagne (vraag 4, 13).
+  const acties = actiesPerCampagne(opts.conversieactieMaanden, van, blad.focusMaand);
+  const zelfde = zelfdeActies(opts.conversieactieMaanden, opts.primaireActies ? [...opts.primaireActies] : null, van, blad.focusMaand);
+  const strat = new Map((opts.strategieen ?? []).map((c) => [c.naam, c] as const));
+  const banden: Biedband[] = leden.map((l) => ({
+    campagne: l.naam, type: l.type, strategie: l.strategie, perMaand: l.perMaand,
+    perMaand12: perMaandMetKosten(blad, "campagne", l.naam, maandPlus(blad.focusMaand, -11), blad.focusMaand).perMaand,
+    band: biedband(l.perMaand), acties: acties.get(l.naam) ?? null,
+  }));
   const onder = leden.filter(onderDeLat).sort((a, b) => a.perMaand - b.perMaand);
   const aandeelOnder = (onder.length / leden.length) * 100;
   const groot = onder.length > 0 && aandeelOnder >= DREMPELS.slimBiedenGrootDeelCampagnes;
@@ -460,6 +524,7 @@ export function diagnoseSlimBieden(blad: FeitenBlad, opts: { strategieen: readon
   const bundelbaar = onder.filter((l) => !isPmax(l));
   const slim = bundelbaar.filter((l) => SLIM.has(l.strategie));
   const handmatig = bundelbaar.filter((l) => HANDMATIG.has(l.strategie));
+  const grijs = banden.filter((b) => b.band === "grijs").map((b) => b.campagne);
   const lijst = (xs: typeof onder) => xs.slice(0, 8).map((l) => `${q(l.naam)} ${v(l.conv)}`).join(", ");
   // Aanvulling 8b van de specialist (bindend): bundelen is alleen een route als er MEERDERE campagnes onder
   // de lat zitten, en dan alleen als de structuurdiagnose er een bundel van maakt (zelfde type en strategie):
@@ -471,17 +536,54 @@ export function diagnoseSlimBieden(blad: FeitenBlad, opts: { strategieen: readon
   // klikken, niet op conversies. Een risico om te benoemen, geen fout; ook als de campagne genoeg conversies haalt.
   const shopping = new Set((opts.strategieen ?? []).filter((c) => c.type.toUpperCase() === "SHOPPING").map((c) => c.naam));
   const shoppingKlikken = leden.filter((l) => l.strategie === "max_klikken" && shopping.has(l.naam));
+  // Vraag 19 (B): Google's aanbevelingen voor PMax en Demand Gen, een bijzaak (nooit een fout).
+  const bijzaken = leden.map((l) => {
+    const c = strat.get(l.naam);
+    const kosten = blad.feiten.find((f) => f.niveau === "campagne" && f.naam === l.naam && f.metriek === "kosten" && f.relatie === "waarde" && !f.basis && f.periode === blad.focusMaand)?.waarde ?? null;
+    const conv = blad.feiten.find((f) => f.niveau === "campagne" && f.naam === l.naam && f.metriek === "conversies" && f.relatie === "waarde" && !f.basis && f.periode === blad.focusMaand)?.waarde ?? null;
+    return googleAanbeveling({ campagne: l.naam, type: l.type, dagbudget: c?.dagbudget ?? null, cpa: kosten !== null && conv ? kosten / conv : null, conversiesMaand: conv, dagenInMaand: DAGEN(blad.focusMaand), doel: c?.doel ?? null });
+  }).filter((x): x is string => !!x);
+  // Vraag 8 (A met het signaal uit C): bieden op waarde bij een kapotte waarde: risico, en bij onbenut budget een vraag.
+  const opWaarde = (opts.strategieen ?? []).filter((c) => c.actief && (c.strategie === "doel_roas" || c.strategie === "max_conversiewaarde"));
+  const waardeRisico = opWaarde.map((c) => waardebiedenBijKapotteMeting({
+    campagne: c.naam, lichten, dagbudget: c.dagbudget, dagen: DAGEN(blad.focusMaand),
+    kosten: blad.feiten.find((f) => f.niveau === "campagne" && f.naam === c.naam && f.metriek === "kosten" && f.relatie === "waarde" && !f.basis && f.periode === blad.focusMaand)?.waarde ?? null,
+    budgetGewijzigd: opts.budgetGewijzigd ? opts.budgetGewijzigd.has(c.naam) : null,
+  })).filter((x): x is NonNullable<typeof x> => !!x);
+  // Vraag 4: een campagne die AL op Max. conversies zonder doel staat onder de lat, is geen fout; wel de vraag of het
+  // account het volume haalt (alleen als het account of de acties het niet dragen).
+  const accountDraagt = account.perMaand !== null && account.perMaand >= DREMPELS.accountMaxZonderDoelMin && zelfde === true;
+  const maxZonderDoel = accountDraagt ? [] : banden.filter((b) => b.band !== "veilig" && b.strategie === "max_conversies" && (strat.get(b.campagne)?.doelBron === "geen" || strat.get(b.campagne)?.doel == null));
   const toelichting = [
     bundelbaar.length > 0 ? `Onder de dertig conversies per campagne per maand (conversies over ${venster}): ${lijst(bundelbaar)}` : pmaxOnder.length === 0 ? `Elke campagne met kosten haalde over ${venster} gemiddeld dertig conversies per maand of meer` : "",
     pmaxOnder.length > 0 ? `Performance Max onder de dertig per maand (biedt altijd slim; hoort niet in een bundel, B-06): ${lijst(pmaxOnder)}` : "",
+    // Specialist 8c: de grijze zone is "mogelijk, met risico", nooit fout.
+    grijs.length > 0 ? `in de grijze zone (vijftien tot dertig per maand: slim bieden met een doel mogelijk, met risico; dertig is veilig): ${grijs.slice(0, 6).map(q).join(", ")}` : "",
     slim.length > 0 ? `op slim bieden zonder genoeg data: ${slim.slice(0, 6).map((l) => q(l.naam)).join(", ")}` : "",
     handmatig.length > 0 ? `op handmatige CPC of Max. klikken: ${handmatig.slice(0, 6).map((l) => q(l.naam)).join(", ")}; de overstap naar slim bieden is daar pas haalbaar met meer conversies per campagne${bundelen ? " (bundelen, B-06)" : een ? ": met één campagne onder de lat is er niets te bundelen, de vraag is of het volume groeit" : ": geen bundel met hetzelfde type en dezelfde strategie, de vraag is of het volume per campagne groeit"}` : "",
     slim.length > 0 && een ? `met één campagne onder de lat is er niets te bundelen: of slim bieden met dit volume haalbaar is (een ruimer doel, of terug naar handmatig tot het volume er is), is een vraag, geen versnippering` : "",
     shoppingKlikken.length > 0 ? `Shopping op Max. klikken (${shoppingKlikken.slice(0, 6).map((l) => q(l.naam)).join(", ")}): die strategie stuurt op klikken, niet op conversies; een risico, geen fout (L-03)` : "",
+    // Vraag 4: Max. conversies zonder doel mag onder de lat als het hele account dertig per maand haalt op dezelfde acties.
+    account.perMaand !== null ? `het hele account haalde over ${venster} ${account.perMaand >= DREMPELS.accountMaxZonderDoelMin ? "dertig of meer" : "minder dan dertig"} conversies per maand${zelfde === true ? ", uit dezelfde primaire acties" : zelfde === false ? ", maar niet alle campagnes uit dezelfde acties" : "; of alle campagnes dezelfde acties gebruiken, is niet bekend"}` : "",
+    // Vraag 14: twaalf maanden als context, de band hangt er niet van af.
+    banden.some((b) => b.perMaand12 !== null && Math.abs((b.perMaand12 ?? 0) - b.perMaand) >= 1) ? "over twaalf maanden ligt het gemiddelde per campagne anders dan over het venster; de lat telt het venster" : "",
+    ...waardeRisico.map((w) => w.risico),
+    ...bijzaken,
     // Pakket 1 (migratie 135): wat Google zelf over het slim bieden meldt (leerfase, beperkt), gemeten.
     biedStatusDeel(opts.strategieen).tekst,
     opts.strategieen ? "" : "de biedstrategieën zijn niet geladen",
   ].filter(Boolean).join("; ");
+  const extraVragen = [...waardeRisico.flatMap((w) => (w.vraag ? [w.vraag] : [])), ...maxZonderDoel.slice(0, 1).map((b) => vraagMaxZonderDoel(b.campagne))];
+  const velden = { biedbanden: banden, accountPerMaand: account.perMaand ?? undefined, zelfdeActies: zelfde, ...(bijzaken.length > 0 ? { bijzaken } : {}) };
+  // Vraag 13 (C): een portfolio-kandidaat, eerder dan samenvoegen; bij een rode meting na de meetfix (vraag 6).
+  const cpa = new Map(leden.map((l) => {
+    const r = perMaandMetKosten(blad, "campagne", l.naam, van, blad.focusMaand);
+    return [l.naam, r.conv > 0 ? r.kosten / r.conv : NaN] as const;
+  }).filter(([, c]) => Number.isFinite(c)));
+  const portfolio = portfolioKandidaten(banden, cpa, {
+    wanneer: wachtOpMeetfix("portfolio-biedstrategie", opts.metingRood ?? false) ?? opts.wanneer ?? "deze maand",
+    bewijs: (namen) => ids(...leden.filter((l) => namen.includes(l.naam)).map((l) => l.conv)),
+  });
   // Aanvulling 8b: bij één campagne onder de lat geen versnippering, maar WEL kritisch op de biedstrategie en het
   // volume. Niet alleen in de toelichting van een groene diagnose (review C-d, punt 8): de vraag gaat mee, en op slim
   // bieden is het oranje op die campagne (het algoritme stuurt daar nu op te weinig data).
@@ -493,15 +595,16 @@ export function diagnoseSlimBieden(blad: FeitenBlad, opts: { strategieen: readon
       label: opSlim
         ? "één campagne op slim bieden haalt geen dertig conversies per maand: is slim bieden met dat volume haalbaar?"
         : "genoeg conversiedata voor slim bieden in de meeste campagnes; één campagne op handmatig bieden zit eronder",
-      toelichting: `${toelichting}.`, bewijs: ids(...onder.map((l) => l.conv)).slice(0, 8), zekerheid: "middel", campagnes: onder.map((l) => l.naam),
-      gevolgen: { ...geenGevolgen(), vragen: [opSlim ? vraagSlimHaalbaar(enkele.naam) : vraagOverstapHaalbaar(enkele.naam)] },
+      toelichting: `${toelichting}.`, bewijs: ids(...onder.map((l) => l.conv)).slice(0, 8), zekerheid: "middel", campagnes: onder.map((l) => l.naam), ...velden,
+      gevolgen: { ...geenGevolgen(), vragen: [opSlim ? vraagSlimHaalbaar(enkele.naam) : vraagOverstapHaalbaar(enkele.naam), ...extraVragen], kandidaatActies: portfolio },
     };
   }
   if (!groot) {
     return {
-      regel: "A-06", detector: "bieden", uitkomst: "groen", label: "genoeg conversiedata voor slim bieden in de meeste campagnes",
-      toelichting: `${toelichting}.`, bewijs: ids(...onder.map((l) => l.conv)).slice(0, 8), zekerheid: "middel", campagnes: onder.map((l) => l.naam),
-      gevolgen: geenGevolgen(),
+      regel: "A-06", detector: "bieden", uitkomst: maxZonderDoel.length > 0 || waardeRisico.length > 0 ? "oranje" : "groen",
+      label: maxZonderDoel.length > 0 ? "genoeg conversiedata in de meeste campagnes; een campagne op Max. conversies zonder doel zit onder de lat: is het volume haalbaar?" : "genoeg conversiedata voor slim bieden in de meeste campagnes",
+      toelichting: `${toelichting}.`, bewijs: ids(...onder.map((l) => l.conv)).slice(0, 8), zekerheid: "middel", campagnes: onder.map((l) => l.naam), ...velden,
+      gevolgen: { ...geenGevolgen(), vragen: extraVragen, kandidaatActies: portfolio },
     };
   }
   // Het label zegt hoeveel het is, zonder getal (labels gaan door de cijferpoort): één campagne is niet "het
@@ -509,11 +612,17 @@ export function diagnoseSlimBieden(blad: FeitenBlad, opts: { strategieen: readon
   const wie = leden.length === 1 ? "de enige campagne met noemenswaardige kosten haalt geen" : aandeelOnder === 100 ? "geen enkele campagne haalt" : aandeelOnder > 50 ? "het grootste deel van de campagnes haalt geen" : "de helft van de campagnes haalt geen";
   return {
     regel: "A-06", detector: "bieden", uitkomst: "oranje",
-    label: `te weinig conversiedata voor slim bieden: ${wie} dertig conversies per maand`,
+    label: `te weinig conversiedata voor slim bieden: ${wie} dertig conversies per maand${grijs.length > 0 ? " (een deel in de grijze zone: mogelijk, met risico)" : ""}`,
     toelichting: `${toelichting}.`,
-    bewijs: ids(...onder.map((l) => l.conv)).slice(0, 8), zekerheid: opts.strategieen ? "hoog" : "middel", campagnes: onder.map((l) => l.naam),
+    bewijs: ids(...onder.map((l) => l.conv)).slice(0, 8), zekerheid: opts.strategieen ? "hoog" : "middel", campagnes: onder.map((l) => l.naam), ...velden,
     // Niet geen_waardebieden_advies: dat verbod hoort bij de meting (A-01) en zijn tekst zegt "zolang de meting
-    // niet klopt". Dit verbod geldt ook bij een groene meting, met een eigen reden (review C-c, punt 2).
-    gevolgen: { ...geenGevolgen(), verboden: ["geen_slim_bieden_zonder_volume", "geen_handmatig_verouderd"] },
+    // niet klopt". Dit verbod geldt ook bij een groene meting, met een eigen reden (review C-c, punt 2). Sinds de
+    // beslisbomen (8c, vraag 4) keurt kiesActies de overstap per campagne tegen haar band; dit verbod is de terugval
+    // voor een campagne zonder band.
+    gevolgen: { ...geenGevolgen(), verboden: ["geen_slim_bieden_zonder_volume", "geen_handmatig_verouderd"], vragen: extraVragen, kandidaatActies: portfolio },
   };
 }
+
+/** Vraag 4: een campagne die al op Max. conversies zonder doel staat onder de lat: geen fout, wel de vraag. */
+export const vraagMaxZonderDoel = (naam: string): string =>
+  `${q(naam)} staat op Max. conversies zonder doel en haalt de lat per campagne niet: haalt het hele account dertig conversies per maand op dezelfde acties? Dan kan het zo blijven; anders is handmatige CPC of Max. klikken tot het volume er is het overwegen waard.`;

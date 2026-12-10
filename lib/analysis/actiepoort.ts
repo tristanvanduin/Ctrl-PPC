@@ -464,9 +464,16 @@ export function bevestigdeMatch(re: RegExp, deel: string): number {
  * Voegt deze handeling campagnes samen? "actie" (een samenvoeging), "onderzoek" (eerst nagaan of het
  * kan), of null (geen samenvoeging, of ontkend).
  */
+// Eigenaar, vraag 13 (10 dec 2026): "bundel in een portfolio(-biedstrategie)" of "een gedeelde biedstrategie" voegt geen
+// campagnes samen; de campagnes blijven bestaan. Dat viel eerder onder \bbundel\w* en dus onder het samenvoegverbod.
+const SAMENVOEGEN_ECHT = new RegExp(SAMENVOEGEN.source.replace("|\\bbundel\\w*", ""), "i");
+const PORTFOLIO_BUNDEL = /\bportfolio\w*|\bgedeelde\s+biedstrategie\w*|\bshared\s+(?:bid\s+)?strateg\w*/i;
+
 export function samenvoegActie(tekst: string): "actie" | "onderzoek" | null {
   let onderzoek = false;
   for (const deel of zinsnedes(tekst)) {
+    // Alleen "bundelen" (geen samenvoegen of combineren erbij) in een portfolio telt niet.
+    if (PORTFOLIO_BUNDEL.test(deel) && !SAMENVOEGEN_ECHT.test(deel)) continue;
     const i = bevestigdeMatch(SAMENVOEGEN, deel);
     if (i < 0) continue;
     if (ONDERZOEK_OF.test(deel.slice(0, i))) { onderzoek = true; continue; }
