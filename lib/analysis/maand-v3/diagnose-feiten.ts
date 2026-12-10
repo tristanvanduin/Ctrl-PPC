@@ -77,6 +77,24 @@ export const BASIS_LABEL_DEKKING = "van de kosten van de Shopping-producten, op 
  */
 export const BASIS_LABEL_DEKKING_AFGEKAPT = "van de kosten van de geladen Shopping-productrijen (niet alle producten), op producten met een custom label";
 
+// Pakket 1 van het sync-advies (10 december 2026; lib/sync/pakket1.ts, migratie 135): standen van vandaag, geen
+// maandcijfers. Ze staan onder de focusmaand zoals de uitsluitingen (C4), met "stand" in de basis.
+export const BASIS_CAT_PRODUCTEN = "producten in de catalogus van Google Ads (shopping_product), stand van de laatste wekelijkse ophaal";
+export const BASIS_CAT_NIET_GESCHIKT = "producten in de catalogus die Google niet toont (status niet geschikt), stand";
+export const BASIS_CAT_BEPERKT = "producten in de catalogus die Google beperkt toont, stand";
+export const BASIS_CAT_MET_FOUT = "producten in de catalogus met een fout in de feed (issue met ernst ERROR), stand";
+export const BASIS_CAT_LABEL = "van de producten in de catalogus, met minstens één custom label (stand)";
+export const BASIS_CAT_ZONDER_VERTONINGEN = "producten in de catalogus zonder vertoningen in de dertig dagen tot de ophaal";
+export const BASIS_ADV_AFGEKEURD = "actieve advertenties in actieve campagnes die Google afkeurde (stand)";
+export const BASIS_ADV_BEPERKT = "actieve advertenties in actieve campagnes die Google beperkt toont (stand)";
+export const BASIS_ADV_ZWAK = "actieve advertenties in actieve campagnes met advertentiesterkte slecht (stand)";
+export const BASIS_ASSET_AFGEKEURD = "assets van Performance Max die Google afkeurde (stand)";
+export const BASIS_ZW_ACTIEF = "actieve zoekwoorden in actieve campagnes en advertentiegroepen (stand, ook zonder vertoningen)";
+export const BASIS_ZW_ZELDEN = "actieve zoekwoorden die Google zelden toont wegens weinig zoekvolume (stand)";
+export const BASIS_ZW_AFGEKEURD = "actieve zoekwoorden die Google afkeurde (stand)";
+export const BASIS_ZW_LAGE_QS = "actieve zoekwoorden met een lage kwaliteitsscore (stand)";
+export const BASIS_LIJST_TE_KLEIN = "open remarketinglijsten onder de minimale grootte van Google Ads (stand)";
+
 /** Alle bases van dit bestand: feit-render schrijft ze als label, feitenblad nummert ze achteraan. */
 export const DIAGNOSE_BASES: ReadonlySet<string> = new Set([
   BASIS_LEADRIJEN, BASIS_ORDERRIJEN, BASIS_VASTE_WAARDE, BASIS_VASTE_WAARDE_AANDEEL, BASIS_MIX_YOY, BASIS_MIX_MOM,
@@ -87,6 +105,9 @@ export const DIAGNOSE_BASES: ReadonlySet<string> = new Set([
   BASIS_UITSL_LOS, ...UITSLUITING_MATCHTYPES.map(basisUitslLosMatch), BASIS_UITSL_LOS_AANDEEL, BASIS_UITSL_KOPPELINGEN, BASIS_UITSL_UNIEK_LOS,
   BASIS_UITSL_UNIEK_LIJST, BASIS_UITSL_LIJSTEN, BASIS_UITSL_DUBBEL, BASIS_UITSL_CONFLICT,
   BASIS_CA_CONVERSIES, BASIS_CA_WAARDE, BASIS_LABEL_DEKKING, BASIS_LABEL_DEKKING_AFGEKAPT,
+  BASIS_CAT_PRODUCTEN, BASIS_CAT_NIET_GESCHIKT, BASIS_CAT_BEPERKT, BASIS_CAT_MET_FOUT, BASIS_CAT_LABEL, BASIS_CAT_ZONDER_VERTONINGEN,
+  BASIS_ADV_AFGEKEURD, BASIS_ADV_BEPERKT, BASIS_ADV_ZWAK, BASIS_ASSET_AFGEKEURD,
+  BASIS_ZW_ACTIEF, BASIS_ZW_ZELDEN, BASIS_ZW_AFGEKEURD, BASIS_ZW_LAGE_QS, BASIS_LIJST_TE_KLEIN,
 ]);
 
 type Rij = Record<string, unknown>;
@@ -119,6 +140,17 @@ export interface DiagnoseFeitInvoer {
    * dan de aanname DREMPELS.margeAanname.
    */
   margeKlant?: number | null;
+  /**
+   * Pakket 1 (migratie 135). Elk null of weggelaten: niet gemeten (tabel of kolom ontbreekt), en dan geen feit. Leeg
+   * is gemeten en niets gevonden. `actieveCampagnes`: de namen van de actieve campagnes (biedstrategieen), voor de
+   * advertenties en zoekwoorden; weggelaten: alle.
+   */
+  catalogus?: readonly Rij[] | null;
+  advertentieStatus?: readonly Rij[] | null;
+  pmaxAssetStatus?: readonly Rij[] | null;
+  zoekwoordInventaris?: readonly Rij[] | null;
+  doelgroeplijsten?: readonly Rij[] | null;
+  actieveCampagnes?: ReadonlySet<string> | null;
 }
 
 // ── A-03: leads en orders in de zoekwoordrijen ─────────────────────────────
@@ -495,6 +527,63 @@ function labelDekking(rijen: readonly Rij[], focus: string, shopping: ReadonlySe
   return aandeel === null ? [] : [{ niveau: "account", naam: "account", periode: `${van}..${focus}`, soort: "percentage", metriek: "kosten", relatie: "aandeel", waarde: aandeel, basis: afgekapt ? BASIS_LABEL_DEKKING_AFGEKAPT : BASIS_LABEL_DEKKING }];
 }
 
+// ── Pakket 1: standen uit de sync (migratie 135) ─────────────────────────────
+
+const OPEN_REMARKETING = /^(REMARKETING|RULE_BASED|LOGICAL|EXTERNAL_REMARKETING|CRM_BASED)$/;
+
+/** Een open remarketinglijst onder de minimale grootte (beide groottes bekend en eronder). Puur; ook voor de detector. */
+export function lijstTeKlein(r: Rij): boolean {
+  if (!OPEN_REMARKETING.test(s(r.type).toUpperCase()) || s(r.membership_status).toUpperCase() === "CLOSED") return false;
+  const zoek = opt(r.size_for_search), disp = opt(r.size_for_display);
+  if (zoek === null || disp === null) return false;
+  return zoek < DREMPELS.lijstMinGrootte && disp < DREMPELS.lijstMinGrootte;
+}
+
+function syncStandFeiten(inv: DiagnoseFeitInvoer): Feit[] {
+  const focus = inv.focusMaand;
+  const basis = { niveau: "account" as const, naam: "account", periode: focus, relatie: "waarde" as const, soort: "aantal" as const, metriek: "telling" as const };
+  const uit: Feit[] = [];
+  const actief = (r: Rij) => !inv.actieveCampagnes || inv.actieveCampagnes.has(s(r.campaign_name));
+  const tel = (rijen: readonly Rij[], f: (r: Rij) => boolean) => rijen.filter(f).length;
+  const groot = (v: unknown) => s(v).toUpperCase();
+  if (inv.catalogus && inv.catalogus.length > 0) {
+    const c = inv.catalogus;
+    uit.push({ ...basis, waarde: c.length, basis: BASIS_CAT_PRODUCTEN });
+    uit.push({ ...basis, waarde: tel(c, (r) => groot(r.status) === "NOT_ELIGIBLE"), basis: BASIS_CAT_NIET_GESCHIKT });
+    uit.push({ ...basis, waarde: tel(c, (r) => groot(r.status) === "ELIGIBLE_LIMITED"), basis: BASIS_CAT_BEPERKT });
+    uit.push({ ...basis, waarde: tel(c, (r) => groot(r.issue_severity) === "ERROR"), basis: BASIS_CAT_MET_FOUT });
+    const metLabel = tel(c, (r) => [0, 1, 2, 3, 4].some((i) => s(r[`custom_label_${i}`]) !== ""));
+    uit.push({ ...basis, soort: "percentage", relatie: "aandeel", waarde: (metLabel / c.length) * 100, basis: BASIS_CAT_LABEL });
+    // Alleen als er ook producten MET vertoningen zijn: geeft shopping_product nulrijen niet terug, dan zou "zonder
+    // vertoningen" altijd 0 zijn en iets beweren wat niet gemeten is (getShoppingProducten, LIVE NIET NAGEKEKEN).
+    const met = tel(c, (r) => n(r.impressions) > 0);
+    if (met > 0) uit.push({ ...basis, waarde: c.length - met, basis: BASIS_CAT_ZONDER_VERTONINGEN });
+  }
+  // Advertenties: alleen als de kolommen van 135 er zijn (approval_status gelezen), anders zegt 0 niets.
+  const adv = (inv.advertentieStatus ?? []).filter((r) => "approval_status" in r);
+  if (inv.advertentieStatus && adv.length > 0) {
+    const a = adv.filter((r) => actief(r) && groot(r.status) === "ENABLED");
+    uit.push({ ...basis, waarde: tel(a, (r) => groot(r.approval_status) === "DISAPPROVED"), basis: BASIS_ADV_AFGEKEURD });
+    uit.push({ ...basis, waarde: tel(a, (r) => /^(APPROVED_LIMITED|AREA_OF_INTEREST_ONLY)$/.test(groot(r.approval_status))), basis: BASIS_ADV_BEPERKT });
+    uit.push({ ...basis, waarde: tel(a, (r) => groot(r.ad_strength) === "POOR"), basis: BASIS_ADV_ZWAK });
+  }
+  const assets = (inv.pmaxAssetStatus ?? []).filter((r) => "approval_status" in r);
+  if (inv.pmaxAssetStatus && assets.length > 0) {
+    uit.push({ ...basis, waarde: tel(assets.filter(actief), (r) => groot(r.approval_status) === "DISAPPROVED"), basis: BASIS_ASSET_AFGEKEURD });
+  }
+  if (inv.zoekwoordInventaris && inv.zoekwoordInventaris.length > 0) {
+    const z = inv.zoekwoordInventaris.filter((r) => groot(r.status) === "ENABLED" && groot(r.ad_group_status) === "ENABLED" && groot(r.campaign_status) === "ENABLED" && actief(r));
+    uit.push({ ...basis, waarde: z.length, basis: BASIS_ZW_ACTIEF });
+    uit.push({ ...basis, waarde: tel(z, (r) => groot(r.serving_status) === "RARELY_SERVED"), basis: BASIS_ZW_ZELDEN });
+    uit.push({ ...basis, waarde: tel(z, (r) => groot(r.approval_status) === "DISAPPROVED"), basis: BASIS_ZW_AFGEKEURD });
+    uit.push({ ...basis, waarde: tel(z, (r) => { const q = opt(r.quality_score); return q !== null && q > 0 && q <= DREMPELS.kwaliteitsscoreLaag; }), basis: BASIS_ZW_LAGE_QS });
+  }
+  if (inv.doelgroeplijsten && inv.doelgroeplijsten.length > 0) {
+    uit.push({ ...basis, waarde: tel(inv.doelgroeplijsten, lijstTeKlein), basis: BASIS_LIJST_TE_KLEIN });
+  }
+  return uit;
+}
+
 /** De afgeleide feiten van de diagnoselaag; een bron die ontbreekt, geeft geen feiten. */
 export function diagnoseFeitenUit(invoer: DiagnoseFeitInvoer): Feit[] {
   const campagnesVanType = (re: RegExp) => new Set(invoer.rijen.filter((r) => r.niveau === "campagne" && re.test(r.type ?? "")).map((r) => r.naam));
@@ -512,5 +601,7 @@ export function diagnoseFeitenUit(invoer: DiagnoseFeitInvoer): Feit[] {
     // Blok C-c.
     ...conversieactieAandelen(invoer.conversieactieMaanden ?? [], invoer.focusMaand),
     ...labelDekking(invoer.productLabels ?? [], invoer.focusMaand, campagnesVanType(/^SHOPPING$/), invoer.productLabelsAfgekapt === true),
+    // Pakket 1 (migratie 135).
+    ...syncStandFeiten(invoer),
   ];
 }

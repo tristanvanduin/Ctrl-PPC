@@ -27,8 +27,10 @@ import {
   onbekendDoelenBlok,
 } from "@/lib/prompts/monthly-v2";
 import { bouwFeitenblad } from "@/lib/analysis/maand-v3/feitenblad";
+import { laadSyncStand } from "@/lib/analysis/maand-v3/sync-stand";
+import { campagneStandRegel } from "@/lib/analysis/maand-v3/detectoren-sync-stand";
 import { bronStandenVoorLezer, leesLaagStand } from "@/lib/sync/wekelijkse-laag";
-import { accounttypeUitDiagnose, bewijsIds, breukBevestigd, diagnoseRegels, koppelDiagnoses, sectorbenchmarkToegestaan, stelDiagnoses, verliestabelRegels } from "@/lib/analysis/maand-v3/diagnose";
+import { accounttypeUitDiagnose, bewijsIds, isAutoApply, breukBevestigd, diagnoseRegels, koppelDiagnoses, sectorbenchmarkToegestaan, stelDiagnoses, verliestabelRegels } from "@/lib/analysis/maand-v3/diagnose";
 import { onbesprokenVerliesposten, pasDiagnosepoortToe, type DiagnosePoortRapport } from "@/lib/analysis/maand-v3/diagnosepoort";
 import { kiesActies, renderKlantFormat, STAPPEN_KOP } from "@/lib/analysis/maand-v3/format";
 import { feitregelsVoorStap, vulVerwijzingenInUitvoer } from "@/lib/analysis/maand-v3/feit-render";
@@ -2201,8 +2203,9 @@ export async function POST(request: NextRequest) {
 
     const changeHistoryRes = await supabase
       .from("ads_change_history")
-      // De details ook: de wijzigingsdetector (diagnose.ts, A-08) maakt er W-feiten van.
-      .select("change_datetime, resource_type, campaign_name, change_type, old_value, new_value, user_email")
+      // De details ook: de wijzigingsdetector (diagnose.ts, A-08) maakt er W-feiten van. select("*"): ook client_type
+      // (wie wijzigde, migratie 135; Auto-Apply gemeten in plaats van uit het e-mailadres) zonder de kolom te noemen.
+      .select("*")
       .eq("client_id", clientId)
       .gte("change_datetime", `${analysisMonth}-01`)
       .lte("change_datetime", `${periodEnd}T23:59:59`);
@@ -2226,6 +2229,13 @@ export async function POST(request: NextRequest) {
       const rows = termRijen.filter((r) => String(r.month ?? "").slice(0, 7) === m);
       return rows.length > 0 ? rows.reduce((acc, r) => acc + Number(r.impressions ?? 0), 0) : null;
     };
+
+    // Pakket 1 van het sync-advies (migratie 135, lib/analysis/maand-v3/sync-stand.ts): de catalogus, de status van
+    // advertenties, PMax-assets en zoekwoorden, de doelgroeplijsten, de meetinstellingen en de PMax-zoektermen. Een bron
+    // die niet gemeten is (geen tabel of kolom), is null en geeft geen feit: de detectoren zeggen dan wat ze vóór pakket 1
+    // zeiden. Gooit nooit; een leesfout is een logregel.
+    const syncStand = await laadSyncStand(supabase, clientId, `${prevMonth}-01`, periodEnd);
+    if (syncStand.fouten.length > 0) logger.warn("[monthly] standen van pakket 1 deels niet gelezen; die bronnen zijn niet gemeten", { clientId, fouten: syncStand.fouten });
 
     // Nieuw: de PMax-zoekcategorieën. Faalt deze query, dan blijft de lijst leeg en zegt de
     // kannibalisatie-check dat er iets ontbreekt -- geen reden om de hele analyse te laten vallen.
@@ -2264,9 +2274,12 @@ export async function POST(request: NextRequest) {
       prevSearchTermsVolume: volumeFor(prevMonth),
       searchTerms: termRijen as unknown as SearchTermMonthlyLite[],
       // De PMax-zoekcategorieën voor de kannibalisatie-check. Zelfde venster als de zoektermen.
-      pmaxCategoryLabels: (pmaxCatsRes.data ?? [])
-        .map((r) => String((r as { category_label?: string }).category_label ?? "").trim())
-        .filter((x) => x.length > 0),
+      // Sinds pakket 1 (migratie 135) ook de echte zoektermen van Performance Max (campaign_search_term_view): de overlap
+      // met de Search-termen is dan gemeten op termen, niet alleen op categorieën.
+      pmaxCategoryLabels: [
+        ...(pmaxCatsRes.data ?? []).map((r) => String((r as { category_label?: string }).category_label ?? "").trim()),
+        ...(syncStand.pmaxZoektermen ?? []).map((r) => String(r.search_term ?? "").trim()),
+      ].filter((x) => x.length > 0),
       negatives: (negativesRes.data ?? []) as unknown as NegativeKeywordRow[],
       changeHistory: changeHistoryRows.length > 0 ? changeHistoryRows : null,
       hasPmaxCampaign: (campaignMetaRes.data ?? []).some((m) => String((m as { campaign_type?: string }).campaign_type ?? "").toUpperCase().includes("PERFORMANCE_MAX")),
@@ -2426,7 +2439,7 @@ Verwacht deze maand: ${targetResult.monthlyExpected[lastCompleteMonth - 1]?.conv
     // van 0 is "onbekend" (de sync schrijft 0 als het doel niet in het veld van de strategie staat).
     const campaignMetaText = campaignMetaData.length > 0
       ? "\n\n## Campaign Metadata (stand van vandaag, niet van de analysemaand)\n" + campaignMetaData.map((cm: Record<string, unknown>) =>
-          `- ${cm.campaign_name}: type=${cm.campaign_type}, bidding=${cm.bidding_strategy}, target=${Number(cm.bidding_strategy_target) > 0 ? cm.bidding_strategy_target : (cm as { bidding_target_bron?: string | null }).bidding_target_bron === "geen" ? "geen doel" : "onbekend"}, budget vandaag=${metValutateken(String(cm.budget_amount), valuta)}/dag, status=${cm.serving_status}`
+          `- ${cm.campaign_name}: type=${cm.campaign_type}, bidding=${cm.bidding_strategy}, target=${Number(cm.bidding_strategy_target) > 0 ? cm.bidding_strategy_target : (cm as { bidding_target_bron?: string | null }).bidding_target_bron === "geen" ? "geen doel" : "onbekend"}, budget vandaag=${metValutateken(String(cm.budget_amount), valuta)}/dag, status=${cm.serving_status}${campagneStandRegel(cm)}`
         ).join("\n")
         + (pausedCampaigns.length > 0 ? `\n\nBELANGRIJK: ${pausedCampaigns.length} campagne(s) zijn GEPAUZEERD of VERWIJDERD: ${pausedCampaigns.map((c: Record<string, unknown>) => c.campaign_name).join(", ")}. Doe GEEN aanbevelingen voor gepauzeerde/verwijderde campagnes. Vermeld ze alleen als historische context.` : "")
       : "";
@@ -2450,14 +2463,17 @@ Verwacht deze maand: ${targetResult.monthlyExpected[lastCompleteMonth - 1]?.conv
     // A-07: automatisch toegepaste aanbevelingen na de focusmaand, voor ELK resource_type (zoekwoorden of
     // uitsluitingen verwijderd staan op CAMPAIGN_CRITERION of AD_GROUP_CRITERION). Alleen voor de
     // wijzigingsdetector, niet voor "evalueer eerst" hierboven. Juist die zijn de recente (review B2).
-    const autoApplyNaRes = await supabase
+    // Auto-Apply: op change_event.client_type (migratie 135) of, voor oudere rijen, op het e-mailadres (isAutoApply). De
+    // kolom staat pas na 135 in de database: daarom alle rijen na de focusmaand (select("*")) en het filter in code.
+    const autoApplyNaRes = await alleRijen<Record<string, unknown>>((van, tot) => supabase
       .from("ads_change_history")
-      .select("change_datetime, campaign_name, resource_type, change_type, old_value, new_value, user_email")
+      .select("*")
       .eq("client_id", clientId)
-      .ilike("user_email", "%auto-apply%")
       .gt("change_datetime", `${periodEnd}T23:59:59`)
       .order("change_datetime", { ascending: false })
-      .limit(200);
+      .range(van, tot), "ads_change_history", { max: 10_000 })
+      .then((r) => ({ data: r.rijen.filter(isAutoApply).slice(0, 200), error: null as null | { message: string } }),
+        (e: unknown) => ({ data: [] as Record<string, unknown>[], error: { message: e instanceof Error ? e.message : String(e) } }));
     // R19/A-08: campagnes met kosten in de lopende maand (na de focusmaand). Een campagne die daar voor
     // het eerst kosten maakt, is nieuw; het feitenblad kent die maand niet.
     const lopendeMaandRes = await supabase
@@ -2556,6 +2572,12 @@ Verwacht deze maand: ${targetResult.monthlyExpected[lastCompleteMonth - 1]?.conv
       klantfeiten: klantfeitenRes.feiten,
       // Per wekelijks ververste bron de datum (B-feiten), zodat de analyse nooit stilletjes een oude stand leest.
       bronStanden: bronStandenVoorBlad,
+      // Pakket 1 (migratie 135): standen van de laatste sync; null = niet gemeten, geen feit.
+      catalogus: syncStand.catalogus,
+      advertentieStatus: syncStand.advertentieStatus,
+      pmaxAssetStatus: syncStand.pmaxAssetStatus,
+      zoekwoordInventaris: syncStand.zoekwoordInventaris,
+      doelgroeplijsten: syncStand.doelgroeplijsten,
     });
     // Invarianten (review R14): klopt het blad niet met zichzelf, dan geen enkele modelaanroep. Een
     // afgekapte campagnetabel of een rekenfout ging anders als "0 foute getallen" door elke poort.
@@ -2601,6 +2623,9 @@ Verwacht deze maand: ${targetResult.monthlyExpected[lastCompleteMonth - 1]?.conv
       // C6a: de acties bij naam (null zonder migratie 127); C5: S-01 met de stand van de productdata.
       conversieacties: conversieRes.acties ? conversieactiesUitRijen(conversieRes.acties, conversieRes.maanden, { focusMaand: analysisMonth }) : null,
       productdata: productDimensiesRes.error ? null : productStand,
+      // Pakket 1 (migratie 135): de meetinstellingen (auto-tagging, conversiemeting) en de doelgroeplijsten; null = niet gemeten.
+      accountInstellingen: syncStand.accountInstellingen,
+      doelgroeplijsten: syncStand.doelgroeplijsten,
     });
     koppelDiagnoses(feitenblad, diagnoseUitslag);
     const diagnoses = diagnoseUitslag.diagnoses;

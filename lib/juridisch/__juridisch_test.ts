@@ -1176,9 +1176,14 @@ async function main(): Promise<void> {
 
   await deel("G7: zoektermen en hun bewaartermijn", () => {
     check("G7: de sync roept de opruiming aan", code("lib/sync/orchestrator.ts").includes('rpc("prune_zoekterm_historie"'));
-    const mig = lees("scripts/migrations/077_zoekterm_retentie.sql");
+    // De nieuwste definitie van prune_zoekterm_historie telt: 077, sinds pakket 1 (10 december 2026) 135 met de
+    // zoektermen van Performance Max erbij. Een nieuwere migratie die de functie opnieuw definieert, komt hier vanzelf.
+    const definities = bronbestanden(["scripts/migrations"], /\.sql$/).filter((f) => /create or replace function prune_zoekterm_historie/.test(lees(f))).sort();
+    const mig = lees(definities.at(-1) ?? "scripts/migrations/077_zoekterm_retentie.sql");
     const gesnoeid = [...new Set([...mig.matchAll(/delete from (\w+)/g)].map((m) => m[1]))].sort();
-    check("G7: 077 snoeit precies drie tabellen", JSON.stringify(gesnoeid) === JSON.stringify(["ads_search_terms_monthly", "ads_search_terms_wasteful", "fact_dimension"]), JSON.stringify(gesnoeid));
+    check("G7: de nieuwste snoeifunctie (135) snoeit de drie tabellen van 077 en de PMax-zoektermen",
+      JSON.stringify(gesnoeid) === JSON.stringify(["ads_pmax_search_terms_monthly", "ads_search_terms_monthly", "ads_search_terms_wasteful", "fact_dimension"]) && /135_google_sync_pakket1\.sql$/.test(definities.at(-1) ?? ""),
+      `${definities.at(-1)}: ${JSON.stringify(gesnoeid)}`);
     // Elke tabel met zoektermen staat in 077 of is een uitzondering die paragraaf 7 bij naam noemt.
     const UITZONDERINGEN: Record<string, [string, string]> = {
       search_term_analysis: ["zoektermanalyses", "search term analyses"],
@@ -1284,7 +1289,11 @@ async function main(): Promise<void> {
       "accessible_bidding_strategy",
       "ad_group", "ad_group_ad", "ad_group_ad_asset_view", "ad_group_audience_view", "ad_group_criterion", "asset_group",
       "asset_group_asset", "asset_group_listing_group_filter", "asset_group_product_group_view", "campaign", "campaign_criterion",
-      "campaign_search_term_insight", "campaign_shared_set", "change_event",
+      "campaign_search_term_insight",
+      // Pakket 1 van het sync-advies (10 december 2026, lib/sync/pakket1.ts): de zoektermen van Performance Max met kosten
+      // (paragraaf 4, en gesnoeid zoals de andere zoektermrapporten, paragraaf 7 en G7).
+      "campaign_search_term_view",
+      "campaign_shared_set", "change_event",
       // De wekelijkse laag (10 december 2026, lib/sync/wekelijkse-laag.ts): alleen de soort en het tijdstip van een
       // wijziging (change_status.resource_type, last_change_date_time), geen inhoud en geen gebruiker.
       "change_status",
@@ -1294,8 +1303,10 @@ async function main(): Promise<void> {
       "customer_negative_criterion",
       "detail_placement_view", "geo_target_constant", "geographic_view", "group_placement_view", "keyword_view",
       "performance_max_placement_view", "search_term_view", "shared_criterion", "shopping_performance_view",
-      // Blok C-d (C7, 8b): de productprijs voor de gemiddelde productprijs (lib/sync/productprijzen.ts).
+      // Blok C-d (C7, 8b): de productprijs; sinds pakket 1 de productcatalogus (status, issues, labels, merk; paragraaf 2.2 en 4).
       "shopping_product",
+      // Pakket 1: de doelgroeplijsten (soort, grootte, status; geen leden).
+      "user_list",
     ];
     check("G12: de GAQL-resources zijn de bekende lijst", JSON.stringify(resources) === JSON.stringify(BEKEND),
       `${JSON.stringify(resources.filter((r) => !BEKEND.includes(r)))} nieuw: eerst paragraaf 4 in beide talen, dan BEKEND`);
@@ -1309,7 +1320,18 @@ async function main(): Promise<void> {
       // Het venster komt uit de code (WIJZIGINGEN_VENSTER_DAGEN): een ander venster zonder andere tekst faalt.
       ["change_event", `laatste ${wijzigingenDagen} dagen`, `last ${wijzigingenDagen} days`],
       ["conversion_action", "conversieacties", "conversion actions"],
-      ["shopping_product", "het product-id en de prijs", "the product ID and the price"],
+      // Pakket 1 (10 december 2026): niet meer "alleen het product-id en de prijs", maar de productcatalogus.
+      ["shopping_product", "de productcatalogus", "the product catalogue"],
+      ["shopping_product (geen GTIN of MPN)", "GTIN en MPN lezen wij niet", "We do not read GTIN or MPN"],
+      ["campaign_search_term_view", "de zoektermen van Performance Max met hun prestaties", "the search terms of Performance Max with their performance"],
+      ["user_list", "de doelgroeplijsten (remarketinglijsten)", "the audience lists (remarketing lists)"],
+      ["user_list (geen leden)", "de leden van een lijst en gegevens over personen lezen wij niet", "we do not read the members of a list or data about individuals"],
+      ["segments.search_term_match_source", "via welk mechanisme hij matchte", "through which mechanism it matched"],
+      ["customer.conversion_tracking_setting/auto_tagging_enabled", "de meetinstellingen van het account", "the measurement settings of the account"],
+      ["campaign.bidding_strategy_system_status", "de status van het slim bieden", "the status of smart bidding"],
+      ["campaign_budget.recommended_budget_amount_micros", "het budget dat Google aanbeveelt", "the budget Google recommends"],
+      ["ad_group_ad.policy_summary", "de beoordelingsstatus van Google", "Google's review status"],
+      ["change_event.client_type", "via welk kanaal", "through which channel"],
       ["accessible_bidding_strategy", "ook van gedeelde portfoliostrategieën", "also of shared portfolio strategies"],
       ["customer_negative_criterion", "uitsluitingslijst op accountniveau", "account-level exclusion list"],
       ["change_status", "welke soorten onderdelen van het account", "which kinds of account items"],
@@ -1319,7 +1341,10 @@ async function main(): Promise<void> {
     const segmenten = [...new Set([...ga.matchAll(/\bsegments\.([a-z_]+)/g)].map((m) => m[1]))].sort();
     const SEGMENTEN = [
       "ad_network_type", "conversion_action", "conversion_action_name", "date", "day_of_week", "device", "geo_target_state",
-      "hour", "month", "product_brand", "product_custom_attribute", "product_item_id", "product_title", "product_type_l", "search_term_match_type", "week",
+      "hour", "month", "product_brand", "product_custom_attribute", "product_item_id", "product_title", "product_type_l",
+      // Pakket 1: via welk mechanisme een zoekterm matchte (search_term_view, paragraaf 4).
+      "search_term_match_source",
+      "search_term_match_type", "week",
     ];
     check("G12: de GAQL-segmenten zijn de bekende lijst", JSON.stringify(segmenten) === JSON.stringify(SEGMENTEN),
       `${JSON.stringify(segmenten.filter((r) => !SEGMENTEN.includes(r)))} nieuw: eerst paragraaf 4 in beide talen, dan SEGMENTEN`);

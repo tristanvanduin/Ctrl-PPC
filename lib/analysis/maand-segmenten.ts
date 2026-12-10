@@ -99,6 +99,12 @@ export interface ZoektermRij {
   conversions: number;
   /** In hoeveel campagnes de term in de focusmaand zonder conversies liep (uit de maandtabel); afwezig = onbekend. */
   campagnes?: number;
+  /**
+   * Pakket 1 (migratie 135, search_term_view.status): de term is al uitgesloten (EXCLUDED of ADDED_EXCLUDED) in elke
+   * advertentiegroep waar hij liep. Dan is "sluit hem uit" geen actie meer: het geld is uitgegeven vóór de uitsluiting.
+   * Afwezig: niet gemeten (rij van vóór 135) of niet overal uitgesloten.
+   */
+  al_uitgesloten?: boolean;
 }
 
 /**
@@ -162,10 +168,17 @@ function rangschik(rijen: ZoektermRij[]): ZoektermRij[] {
  */
 export function termenZonderConversies(rijen: readonly Record<string, unknown>[], focusMaand: string): ZoektermRij[] {
   const perTerm = new Map<string, ZoektermRij>();
+  // Per term: alle rijen met een gemeten status uitgesloten? (pakket 1, migratie 135)
+  const status = new Map<string, { gemeten: number; uitgesloten: number; rijen: number }>();
   for (const rij of rijen) {
     if (!inMaand(rij.month, focusMaand)) continue;
     const sleutel = s(rij.search_term).toLowerCase().trim();
     if (!sleutel) continue;
+    const st = status.get(sleutel) ?? { gemeten: 0, uitgesloten: 0, rijen: 0 };
+    st.rijen += 1;
+    const ts = s(rij.term_status).toUpperCase();
+    if (ts) { st.gemeten += 1; if (ts === "EXCLUDED" || ts === "ADDED_EXCLUDED") st.uitgesloten += 1; }
+    status.set(sleutel, st);
     const t = perTerm.get(sleutel) ?? {
       rang: 0, search_term: s(rij.search_term), campaign_name: "", ad_group_name: "", match_type: "", impressions: 0, clicks: 0, cost: 0, conversions: 0,
     };
@@ -175,13 +188,17 @@ export function termenZonderConversies(rijen: readonly Record<string, unknown>[]
     t.conversions += n(rij.conversions);
     perTerm.set(sleutel, t);
   }
-  return rangschik([...perTerm.values()].filter((t) => t.conversions === 0 && t.cost > 0));
+  return rangschik([...perTerm.values()].filter((t) => t.conversions === 0 && t.cost > 0)).map((t) => {
+    const st = status.get(t.search_term.toLowerCase().trim());
+    return st && st.gemeten === st.rijen && st.uitgesloten === st.rijen ? { ...t, al_uitgesloten: true } : t;
+  });
 }
 
 /** De rangorde in woorden, zodat de prompt niet zelf hoeft te sorteren. */
 export function rangordeRegel(rijen: readonly ZoektermRij[], aantal = 10): string {
   if (rijen.length === 0) return "Geen zoektermen zonder conversies in deze maand.";
-  return `Rangorde op kosten (berekend, 1 = hoogste): ${rijen.slice(0, aantal).map((r) => `${r.rang}. '${r.search_term}' ${nl(r.cost, 2)}`).join("; ")}. Noem een term alleen "de hoogste" als hij hier rang 1 heeft.`;
+  const uitgesloten = rijen.slice(0, aantal).some((r) => r.al_uitgesloten);
+  return `Rangorde op kosten (berekend, 1 = hoogste): ${rijen.slice(0, aantal).map((r) => `${r.rang}. '${r.search_term}' ${nl(r.cost, 2)}${r.al_uitgesloten ? " (al uitgesloten)" : ""}`).join("; ")}. Noem een term alleen "de hoogste" als hij hier rang 1 heeft.${uitgesloten ? " Een term met \"(al uitgesloten)\" is in Google Ads al uitgesloten: stel hem niet opnieuw als uitsluiting voor." : ""}`;
 }
 
 const ZOEKTERM_KOLOMMEN = ["rang", "search_term", "campaign_name", "ad_group_name", "match_type", "impressions", "clicks", "cost"] as const;

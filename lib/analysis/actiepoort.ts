@@ -74,6 +74,18 @@ export interface CampagneStrategie {
   actief: boolean;
   /** Vertoningen verloren door budget in de focusmaand (fractie), null = onbekend. */
   budgetverlies: number | null;
+  /**
+   * Pakket 1 (migratie 135; ads_campaign_metadata, stand van vandaag). Weggelaten of null: niet gemeten.
+   * biedSysteemStatus: campaign.bidding_strategy_system_status (LEARNING_*, LIMITED_*, MISCONFIGURED_*, ENABLED, ...).
+   * primaireStatus en -redenen: campaign.primary_status(_reasons). aanbevolenBudget: het budget dat Google aanbeveelt.
+   * experiment: campaign.experiment_type EXPERIMENT (een proefarm). shoppingPrioriteit: 0 laag, 1 midden, 2 hoog.
+   */
+  biedSysteemStatus?: string | null;
+  primaireStatus?: string | null;
+  primaireStatusRedenen?: string[];
+  aanbevolenBudget?: number | null;
+  experiment?: boolean;
+  shoppingPrioriteit?: number | null;
 }
 
 export function strategiesoort(ruw: string | null | undefined): Strategiesoort {
@@ -158,6 +170,15 @@ export function campagneStrategieen(
       status: String(m.serving_status ?? ""),
       actief: ACTIEF.test(String(m.serving_status ?? "")),
       budgetverlies: verlies.get(naam) ?? null,
+      // Pakket 1 (migratie 135): alleen gezet als de kolom er is.
+      ...("bidding_strategy_system_status" in m ? {
+        biedSysteemStatus: m.bidding_strategy_system_status == null || m.bidding_strategy_system_status === "" ? null : String(m.bidding_strategy_system_status),
+        primaireStatus: m.primary_status == null || m.primary_status === "" ? null : String(m.primary_status),
+        primaireStatusRedenen: String(m.primary_status_reasons ?? "").split(",").map((x) => x.trim()).filter(Boolean),
+        aanbevolenBudget: num(m.budget_recommended),
+        experiment: String(m.experiment_type ?? "").toUpperCase() === "EXPERIMENT",
+        shoppingPrioriteit: num(m.shopping_priority),
+      } : {}),
     };
   }).filter((c) => c.naam.length > 0);
 }

@@ -211,7 +211,11 @@ export function terugrolBeschikbaarheid(rijen: Rij[], g: Tijdgrenzen, meld: (t: 
  * vast kenmerk is (id, naam, type) blijft; de instellingen worden null. Een campagne die vóór P geen
  * kosten had, gaat eruit (zie `bekendeCampagnes` in lib/terugtest/client.ts).
  */
-export const METADATA_INSTELLINGEN = ["budget_amount", "budget_type", "bidding_strategy", "bidding_strategy_target", "bidding_target_bron", "bidding_strategy_resource", "serving_status", "updated_at"];
+export const METADATA_INSTELLINGEN = ["budget_amount", "budget_type", "bidding_strategy", "bidding_strategy_target", "bidding_target_bron", "bidding_strategy_resource", "serving_status", "updated_at",
+  // Pakket 1 (migratie 135): ook de stand van het syncmoment.
+  "bidding_strategy_system_status", "primary_status", "primary_status_reasons", "experiment_type", "start_date_time", "end_date_time",
+  "geo_target_positive", "geo_target_negative", "budget_explicitly_shared", "budget_period", "budget_recommended", "shopping_priority",
+  "shopping_merchant_id", "shopping_feed_label"];
 
 export function terugrolMetadata(rijen: Rij[], g: Tijdgrenzen, bekend: Set<string>, meld: (t: string) => void): Rij[] {
   let weg = 0;
@@ -264,7 +268,8 @@ export const TIJDREGELS: Record<string, Tijdregel> = {
     terugrol: altijdNull(["daily_budget", "budget_utilization"], "Impressieaandeel"),
   },
   ads_device_performance_monthly: MAAND(),
-  ads_search_terms_monthly: MAAND(),
+  // term_status (migratie 135) is de stand van het syncmoment (al toegevoegd of uitgesloten): leeg in een terugtest.
+  ads_search_terms_monthly: { ...MAAND(), uitleg: "month < maand van P; term_status leeg", terugrol: altijdNull(["term_status"], "Zoektermen per maand") },
   ads_creative_performance: MAAND(),
   ads_audience_performance_monthly: MAAND(),
   ads_country_monthly: MAAND(),
@@ -288,7 +293,8 @@ export const TIJDREGELS: Record<string, Tijdregel> = {
   },
   ads_pmax_asset_performance: {
     ...MAAND(), uitleg: "month < maand van P; performance_label leeg als gesynct na P",
-    nodig: ["synced_at"], terugrol: nullVanaf("synced_at", ["performance_label"], "PMax-assets"),
+    // primary_status en approval_status (migratie 135): ook de stand van het syncmoment.
+    nodig: ["synced_at"], terugrol: nullVanaf("synced_at", ["performance_label", "primary_status", "approval_status"], "PMax-assets"),
   },
   ads_pmax_network_breakdown: MAAND(),
   ads_pmax_placements: MAAND(),
@@ -351,6 +357,15 @@ export const TIJDREGELS: Record<string, Tijdregel> = {
   // Blok C-d (migratie 129): een klantfeit dat het bureau pas na P vastlegde, kende de analyse van P niet. Of het OP P
   // gold (geldig_vanaf, geldig_tot), toetst de leeslaag zelf met de peildatum (lib/memory/klantfeiten.ts, geldtOp).
   klantfeiten: { soort: "moment", kolom: "aangemaakt", uitleg: "aangemaakt < P 00:00; geldig op P (geldig_vanaf, geldig_tot) toetst de leeslaag" },
+  // Pakket 1 (migratie 135): standen van het syncmoment zonder geschiedenis. Een stand van na P valt weg (dan "niet
+  // gemeten"); de PMax-zoektermen zijn maandcijfers.
+  ads_account_instellingen: { soort: "momentopname", kolom: "opgehaald_op", uitleg: "opgehaald_op < P 00:00 (stand van na P valt weg)" },
+  ads_keyword_inventaris: { soort: "momentopname", kolom: "opgehaald_op", uitleg: "opgehaald_op < P 00:00 (stand van na P valt weg)" },
+  ads_user_lists: { soort: "momentopname", kolom: "opgehaald_op", uitleg: "opgehaald_op < P 00:00 (stand van na P valt weg)" },
+  ads_shopping_products: { soort: "momentopname", kolom: "opgehaald_op", uitleg: "opgehaald_op < P 00:00 (stand van na P valt weg)" },
+  ads_pmax_search_terms_monthly: MAAND(),
+  // De advertenties (google_ads_ad_meta, met de beoordeling van migratie 135): de stand van het syncmoment.
+  google_ads_ad_meta: { soort: "momentopname", kolom: "updated_at", uitleg: "updated_at < P 00:00 (stand van na P valt weg)" },
   client_sync_status: { soort: "momentopname", kolom: "updated_at", uitleg: "updated_at < P 00:00 (stand van na P valt weg)" },
   ads_dimension_availability: {
     soort: "afgeleid", uitleg: "ingekort tot de laatste volle maand vóór P (row_count evenredig benaderd)",

@@ -154,6 +154,21 @@ registreert elke toegepaste migratie met checksum in schema_migrations.
   mislukte datasets, en de QS-analyse en de veilingdetector tellen een QS zonder bron niet als meetpunt. Quotum: de
   kolommen 0; de code eromheen hoogstens ~+55 per nacht (kop van lib/sync/quotum.ts). Volgorde met de deploy: na de code.
   Na het draaien: schemafoto verversen. Draaien pas met akkoord van de eigenaar.
+- 135 google_sync_pakket1: NIET GEDRAAID (klaargezet 10 december 2026, stap 3 van het sync-advies, pakket 1). Kolommen in
+  bestaande tabellen voor velden uit vragen die de sync al stelt (0 operaties): ads_campaign_metadata (biedstatus, primaire
+  status met redenen, experiment, looptijd, locatie-instelling, gedeeld budget, budgetperiode, aanbevolen budget,
+  Shopping-instellingen), ads_conversion_actions (last_request_at, last_conversion_date), ads_change_history (client_type),
+  google_ads_ad_meta (beoordeling, primaire status, advertentiesterkte), ads_pmax_asset_performance (primaire status,
+  beoordeling), ads_audience_performance_monthly (user_list_id) en ads_search_terms_monthly (term_status, match_source).
+  Vijf nieuwe tabellen: ads_account_instellingen (meetinstellingen), ads_keyword_inventaris (alle zoekwoorden, wekelijks),
+  ads_user_lists (doelgroeplijsten, wekelijks), ads_shopping_products (productcatalogus, wekelijks; vervangt de prijsvraag
+  van elke nacht) en ads_pmax_search_terms_monthly (PMax-zoektermen met kosten; prune_zoekterm_historie snoeit hem
+  voortaan ook). RLS: lezen volgens de klantgrens (app_zichtbare_klanten), schrijven alleen de service-role; de kolommen
+  volgen hun tabel. Zonder 135 vraagt de sync Google niets voor de nieuwe tabellen (lib/sync/pakket1.ts, beperkte modus),
+  schrijft hij de oude vorm (lib/sync/kolom-terugval.ts) en leest de maandanalyse "niet gemeten"; geen mislukte datasets.
+  Privacy: paragraaf 2.2, 4 en 7 in beide talen. Quotum: ongeveer gelijk per nacht (kop van lib/sync/quotum.ts). Volgorde
+  met de deploy: na de code. Na het draaien: schemafoto verversen en de vijf tabellen uit KLAARGEZET in
+  scripts/check-datagrond.mjs halen. Draaien pas met akkoord van de eigenaar.
 
 ## De volgorde bij de O1-deploy
 

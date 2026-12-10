@@ -131,6 +131,27 @@
 //         (BESTAANDE_KLANTEN_BINNEN_QUOTA) rekent daarom met de volle nacht; A6 (slechtste dag ~3.650 tegen 2.880) lost
 //         hiermee niet op, het scheelt ~120-155 per dag.
 //
+//   - PAKKET 1 (stap 3 van het sync-advies, 10 december 2026; lib/sync/pakket1.ts, migratie 135 NIET GEDRAAID).
+//     De rekenregel blijft: één Search- of SearchStream-verzoek is één operatie, ongeacht het aantal velden of rijen
+//     ("irrespective of the number of batches", developers.google.com/google-ads/api/docs/best-practices/quotas).
+//       * 0 operaties: de velden erbij in vragen die de sync al stelt (biedstatus, primaire status, aanbevolen budget,
+//         Shopping- en locatie-instellingen in de campagnevraag; de meetinstellingen in de maandvraag FROM customer; het
+//         laatste signaal in de lijst van conversieacties; client_type in change_event; beoordeling en sterkte in de
+//         advertenties en de PMax-assets; de lijst-id in de doelgroepen; status en matchbron in de zoektermen).
+//       * Erbij, elk 1 verzoek: de zoekwoordinventaris (wekelijks, plus na een gemelde wijziging van een zoekwoord,
+//         advertentiegroep of campagne: ~4 + ~1,5-2 = ~6 per nacht), de doelgroeplijsten (wekelijks, ~4), de
+//         productcatalogus (wekelijks, alleen met Shopping of PMax: ~25 / 7 = ~4) en de PMax-zoektermen (elke nacht, één
+//         per account met een actieve PMax-campagne, niet per campagne: ~9). Samen ~+23 per nacht.
+//       * Eraf: de prijsvraag van elke nacht (tot ~25, zie hierboven): de catalogus geeft de prijs, en op de andere
+//         nachten leest de sync de opgeslagen prijzen (een SELECT, geen Google-verzoek).
+//       * Netto ongeveer -2 per nacht: van ~1.450-1.480 (na de wekelijkse laag) naar ~1.450-1.480. Een volle nacht per
+//         account meet 48 (T-AQ1, OPERATIES_NACHTSYNC_GEMETEN: 46 + inventaris + lijsten; het nep-account heeft geen
+//         Shopping of PMax), een gewone nacht blijft 41 (OPERATIES_NACHTSYNC_INCREMENTEEL_GEMETEN), het slechtste geval
+//         per account 49 (+1 catalogus, +1 PMax-zoektermen bij zo'n account: 51); metMarge geeft voor al deze 60. A6
+//         (slechtste dag ~3.650 tegen 2.880) verandert hiermee niet.
+//       * Zonder migratie 135: 0 van deze verzoeken (de tabellen ontbreken, de sync vraagt niets), en de prijsvraag zoals
+//         hierboven (tot ~25 per nacht).
+//
 // NIET het dagquotum van het project, en dus geen reden om de nacht te stoppen (die klant faalt of is
 // partial zoals bij elke andere fout):
 //   - quotaError.RESOURCE_TEMPORARILY_EXHAUSTED en EXCESSIVE_SHORT_TERM_QUERY_RESOURCE_CONSUMPTION: "Too

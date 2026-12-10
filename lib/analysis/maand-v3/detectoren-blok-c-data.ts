@@ -19,7 +19,9 @@
 //                                 telling, nieuw, en het aandeel in de conversies en de waarde. De
 //                                 trackingstatus ("verkeerd ingesteld", de melding die de specialist bij twee
 //                                 primaire aankoopacties zag) geeft de API niet: dat blijft een vaste vraag,
-//                                 nooit een aanname.
+//                                 nooit een aanname. Sinds pakket 1 (migratie 135, detectoren-sync-stand.ts) wel
+//                                 GEMETEN: auto-tagging, de conversiemeting van het account, het laatste signaal
+//                                 per actie en "verkeerd ingesteld" volgens de biedstatus van Google.
 //
 // Zuiver en zonder IO. Getest in lib/analysis/maand-v3/__blok_c_data_test.ts en __gouden_lf_test.ts.
 
@@ -31,6 +33,7 @@ import type { Diagnose, KandidaatActie } from "./diagnose-types";
 import { DREMPELS } from "./drempels";
 import { maandTekst, type BladFeit, type FeitenBlad } from "./feitenblad";
 import { maandPlus } from "@/lib/eval/cijfercontrole";
+import { biedStatusDeel, catalogusActie, catalogusDeel } from "./detectoren-sync-stand";
 
 type Concept = Omit<Diagnose, "id">;
 type Rij = Record<string, unknown>;
@@ -62,6 +65,12 @@ export interface Conversieactie {
   nieuw: boolean;
   /** De eerste maand met conversies, als hij daarom nieuw heet ("2026-12"); null anders. */
   nieuwVanaf: string | null;
+  /**
+   * Pakket 1 (migratie 135): wanneer de tag of import van deze actie voor het laatst iets stuurde
+   * (metrics.conversion_last_received_request_date_time, "YYYY-MM-DD HH:MM:SS", accounttijd). Null of weggelaten: niet
+   * gemeten (geen kolom) of nooit; dat onderscheid maakt de API niet, dus zegt de meetdiagnose er dan niets over.
+   */
+  laatsteVerzoekOp?: string | null;
 }
 
 /**
@@ -163,6 +172,7 @@ export function conversieactiesUitRijen(rijen: readonly Rij[], maanden?: readonl
         telling: telling === "ONE_PER_CLICK" ? "één per klik" : telling === "MANY_PER_CLICK" ? "elke conversie" : null,
         nieuw: nieuwUitData || nieuwUitSync,
         nieuwVanaf: nieuwUitData ? data!.eerste : null,
+        laatsteVerzoekOp: r.last_request_at === null || r.last_request_at === undefined || r.last_request_at === "" ? null : String(r.last_request_at),
       };
     });
 }
@@ -332,30 +342,38 @@ export function diagnoseProductdata(blad: FeitenBlad, type: { shopping: boolean 
   if (!type?.shopping || !stand) return null;
   const shoppingAandeel = blad.feiten.find((f) => f.niveau === "campagnetype" && f.naam.toUpperCase() === "SHOPPING" && f.metriek === "kosten" && f.relatie === "aandeel" && f.basis === "account" && f.periode === blad.focusMaand) ?? null;
   const labels = blad.feiten.find((f) => f.niveau === "account" && f.basis === BASIS_LABEL_DEKKING) ?? null;
+  // Pakket 1 (migratie 135, detectoren-sync-stand.ts): de catalogus uit Google Ads (status, issues, labels) is GEMETEN,
+  // ook als de productprestaties niet binnenkwamen. Null: niet gemeten, de tekst zoals voorheen.
+  const cat = catalogusDeel(blad);
+  const catActie = cat?.problemen ? [catalogusActie(cat, opts.wanneer)] : [];
+  // De vraag naar de custom labels vervalt als de catalogus ze gemeten heeft (GTIN en MPN blijven een vraag).
+  const attribuutVraag = cat?.labels ? FEEDVRAAG_ATTRIBUTEN.replace(" en custom labels (bijvoorbeeld marge, prijsklasse of bestseller)", "") : FEEDVRAAG_ATTRIBUTEN;
   if (stand.shoppingRijen === 0) {
-    const reden = `Shopping draaide${shoppingAandeel ? ` (${v(shoppingAandeel)} van de kosten)` : ""}, maar ${stand.mislukt ? "het ophalen van de productdata mislukte in onze sync" : "onze sync leverde geen productrijen"}. Dit is een datagat aan onze kant, geen fout in het account of de feed: custom labels, producttypes en productprestaties zijn niet bekeken.`;
+    const reden = `Shopping draaide${shoppingAandeel ? ` (${v(shoppingAandeel)} van de kosten)` : ""}, maar ${stand.mislukt ? "het ophalen van de productdata mislukte in onze sync" : "onze sync leverde geen productrijen"}. Dit is een datagat aan onze kant, geen fout in het account of de feed: ${cat ? "de productprestaties zijn niet bekeken." : "custom labels, producttypes en productprestaties zijn niet bekeken."}${cat ? ` ${cat.tekst}` : ""}`;
     return {
       regel: "S-01", detector: "productdata", uitkomst: "niet_beoordeeld", label: "productniveau niet opgehaald",
-      toelichting: reden, bewijs: ids(shoppingAandeel), zekerheid: "hoog", redenNietBeoordeeld: reden,
-      gevolgen: { ...geenGevolgen(), verboden: ["geen_feedconclusie_zonder_productdata"], vragen: [FEEDVRAAG_ATTRIBUTEN, FEEDVRAAG_BUITEN] },
+      toelichting: reden, bewijs: [...ids(shoppingAandeel), ...(cat?.bewijs ?? [])], zekerheid: "hoog", redenNietBeoordeeld: reden,
+      gevolgen: { ...geenGevolgen(), verboden: ["geen_feedconclusie_zonder_productdata"], vragen: [attribuutVraag, FEEDVRAAG_BUITEN], kandidaatActies: catActie },
     };
   }
-  const vragen = [labels ? FEEDVRAAG_ATTRIBUTEN.replace(" en custom labels (bijvoorbeeld marge, prijsklasse of bestseller)", "") : FEEDVRAAG_ATTRIBUTEN, FEEDVRAAG_BUITEN];
+  const vragen = [labels || cat?.labels ? FEEDVRAAG_ATTRIBUTEN.replace(" en custom labels (bijvoorbeeld marge, prijsklasse of bestseller)", "") : FEEDVRAAG_ATTRIBUTEN, FEEDVRAAG_BUITEN];
+  const catZin = cat ? ` ${cat.tekst}` : "";
+  const catBewijs = cat?.bewijs ?? [];
   // Niet alle productrijen geladen: het aandeel gaat over de duurste rijen en beslist niet over bucketing.
   const deel = labels ? null : blad.feiten.find((f) => f.niveau === "account" && f.basis === BASIS_LABEL_DEKKING_AFGEKAPT) ?? null;
   if (deel) {
     return {
       regel: "S-01", detector: "productdata", uitkomst: "groen", label: "productniveau opgehaald; custom labels alleen in de geladen productrijen geteld",
-      toelichting: `${v(deel)} van de kosten van de geladen Shopping-productrijen zit op producten met een custom label. Niet alle productrijen kwamen binnen: of de feed op prestatie is ingedeeld, is hiermee niet te zeggen.`,
-      bewijs: ids(deel, shoppingAandeel), zekerheid: "laag", gevolgen: { ...geenGevolgen(), vragen: [FEEDVRAAG_ATTRIBUTEN, FEEDVRAAG_BUITEN] },
+      toelichting: `${v(deel)} van de kosten van de geladen Shopping-productrijen zit op producten met een custom label. Niet alle productrijen kwamen binnen: of de feed op prestatie is ingedeeld, is hiermee niet te zeggen.${catZin}`,
+      bewijs: [...ids(deel, shoppingAandeel), ...catBewijs], zekerheid: "laag", gevolgen: { ...geenGevolgen(), vragen: [attribuutVraag, FEEDVRAAG_BUITEN], kandidaatActies: catActie },
     };
   }
   if (!labels || labels.waarde >= DREMPELS.customLabelsMinDekking) {
     return {
       regel: "S-01", detector: "productdata", uitkomst: "groen",
       label: labels ? "productniveau opgehaald; custom labels in gebruik" : "productniveau opgehaald; custom labels niet te zien",
-      toelichting: labels ? `${v(labels)} van de kosten van de Shopping-producten zit op producten met een custom label. Welke indeling de labels maken, is een vraag.` : "Er zijn productrijen, maar de custom labels zijn niet geladen.",
-      bewijs: ids(labels, shoppingAandeel), zekerheid: "middel", gevolgen: { ...geenGevolgen(), vragen },
+      toelichting: `${labels ? `${v(labels)} van de kosten van de Shopping-producten zit op producten met een custom label. Welke indeling de labels maken, is een vraag.` : "Er zijn productrijen, maar de custom labels zijn niet geladen."}${catZin}`,
+      bewijs: [...ids(labels, shoppingAandeel), ...catBewijs], zekerheid: "middel", gevolgen: { ...geenGevolgen(), vragen, kandidaatActies: catActie },
     };
   }
   const kandidaat: KandidaatActie = {
@@ -378,9 +396,9 @@ export function diagnoseProductdata(blad: FeitenBlad, type: { shopping: boolean 
   };
   return {
     regel: "S-01", detector: "productdata", uitkomst: "oranje", label: "kans: producten indelen met custom labels (bucketing op prestatie)",
-    toelichting: `Maar ${v(labels)} van de kosten van de Shopping-producten zit op producten met een custom label: de feed is niet op prestatie of marge ingedeeld.`,
-    bewijs: ids(labels, shoppingAandeel), zekerheid: "middel",
-    gevolgen: { ...geenGevolgen(), vragen, kandidaatActies: [kandidaat] },
+    toelichting: `Maar ${v(labels)} van de kosten van de Shopping-producten zit op producten met een custom label: de feed is niet op prestatie of marge ingedeeld.${catZin}`,
+    bewijs: [...ids(labels, shoppingAandeel), ...catBewijs], zekerheid: "middel",
+    gevolgen: { ...geenGevolgen(), vragen, kandidaatActies: [...catActie, kandidaat] },
   };
 }
 
@@ -457,6 +475,8 @@ export function diagnoseSlimBieden(blad: FeitenBlad, opts: { strategieen: readon
     handmatig.length > 0 ? `op handmatige CPC of Max. klikken: ${handmatig.slice(0, 6).map((l) => q(l.naam)).join(", ")}; de overstap naar slim bieden is daar pas haalbaar met meer conversies per campagne${bundelen ? " (bundelen, B-06)" : een ? ": met één campagne onder de lat is er niets te bundelen, de vraag is of het volume groeit" : ": geen bundel met hetzelfde type en dezelfde strategie, de vraag is of het volume per campagne groeit"}` : "",
     slim.length > 0 && een ? `met één campagne onder de lat is er niets te bundelen: of slim bieden met dit volume haalbaar is (een ruimer doel, of terug naar handmatig tot het volume er is), is een vraag, geen versnippering` : "",
     shoppingKlikken.length > 0 ? `Shopping op Max. klikken (${shoppingKlikken.slice(0, 6).map((l) => q(l.naam)).join(", ")}): die strategie stuurt op klikken, niet op conversies; een risico, geen fout (L-03)` : "",
+    // Pakket 1 (migratie 135): wat Google zelf over het slim bieden meldt (leerfase, beperkt), gemeten.
+    biedStatusDeel(opts.strategieen).tekst,
     opts.strategieen ? "" : "de biedstrategieën zijn niet geladen",
   ].filter(Boolean).join("; ");
   // Aanvulling 8b: bij één campagne onder de lat geen versnippering, maar WEL kritisch op de biedstrategie en het

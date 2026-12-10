@@ -55,6 +55,7 @@ import type { CampagneStrategie } from "@/lib/analysis/actiepoort";
 import { diagnoseNaamTegenInhoud, diagnoseOrderwaarde, diagnoseOverlap, diagnoseRemarketing, diagnoseStructuur, diagnoseUitsluitingen } from "./detectoren-blok-c";
 import { conversieactieDeel, diagnoseProductdata, diagnoseSlimBieden, vraagVerkeerdIngesteld, type Conversieactie, type ProductdataStand } from "./detectoren-blok-c-data";
 import { klantfeitenVoorDiagnose, type Afspraak, type KlantfeitenVoorDiagnose } from "@/lib/memory/klantfeiten";
+import { diagnoseBeleid, meetSignalen, type MeetSignalen } from "./detectoren-sync-stand";
 import { afspraakVoor, uitgesteldeAfspraak, zodraAfspraak } from "@/lib/analysis/actiepoort";
 
 type Rij = Record<string, unknown>;
@@ -110,6 +111,13 @@ export interface DiagnoseContext {
   conversieacties?: readonly Conversieactie[] | null;
   /** De stand van de productdata voor S-01 (C5). Weggelaten of null: niet meegegeven, geen productdiagnose. */
   productdata?: ProductdataStand | null;
+  /**
+   * Pakket 1 (migratie 135; lib/analysis/maand-v3/sync-stand.ts). Weggelaten of null: niet gemeten, en dan zeggen de
+   * detectoren wat zij vóór pakket 1 zeiden. accountInstellingen: de rij uit ads_account_instellingen (meetinstellingen).
+   * doelgroeplijsten: ads_user_lists (de namen bij de lijsten onder de minimale grootte; de telling staat op het blad).
+   */
+  accountInstellingen?: Rij | null;
+  doelgroeplijsten?: readonly Rij[] | null;
 }
 
 export interface DiagnoseUitslag {
@@ -317,7 +325,11 @@ export function diagnoseSeizoen(blad: FeitenBlad, nieuwePeriode: (tekst: string)
  * waarde per lead is geen omzet: een puur leadaccount met 20 per lead gaf eerst "stabiel genoeg om op
  * te sturen" en geen verbod op ROAS-advies, review B2), OF als A-02 een breuk bevestigt.
  */
-export function diagnoseMeting(blad: FeitenBlad, type: AccounttypeUitslag | null, ctx: Pick<DiagnoseContext, "conversieactiesBekend" | "bedrijf" | "conversieacties"> & { klantfeiten?: KlantfeitenVoorDiagnose | null }, wanneer: string, breukRood = false): Concept {
+export function diagnoseMeting(blad: FeitenBlad, type: AccounttypeUitslag | null, ctx: Pick<DiagnoseContext, "conversieactiesBekend" | "bedrijf" | "conversieacties"> & { klantfeiten?: KlantfeitenVoorDiagnose | null; signalen?: MeetSignalen | null }, wanneer: string, breukRood = false): Concept {
+  // Pakket 1 (detectoren-sync-stand.ts, meetSignalen): gemeten redenen voor rood (auto-tagging uit, geen conversiemeting,
+  // een stille tag, "verkeerd ingesteld" volgens de biedstatus) en gemeten informatie. Zonder pakket 1: leeg.
+  const sig = ctx.signalen ?? { rood: [], info: [], vragen: [] };
+  const sigZin = sig.info.length > 0 ? ` Gemeten: ${sig.info.join("; ")}.` : "";
   const sp = blad.spreiding.find((s) => s.metriek === "aov");
   const kf = ctx.klantfeiten ?? null;
   // C12: geen showroom aannemen. De verkoopkanalen buiten de website noemen wat de data laat zien
@@ -346,9 +358,9 @@ export function diagnoseMeting(blad: FeitenBlad, type: AccounttypeUitslag | null
     ? `bevestigd: ${opsomming(verkeerd.map((x) => `"${x.actie}"`))} ${verkeerd.length === 1 ? "staat" : "staan"} in Google Ads op "verkeerd ingesteld" (${verkeerd.map((x) => v(x.id)).join(", ")})`
     : "";
   const vragen = (extra: readonly string[] = []) => [vraagActies, ...extra].filter(Boolean);
-  if (!sp && verkeerd.length === 0) {
+  if (!sp && verkeerd.length === 0 && sig.rood.length === 0) {
     const nb = nietBeoordeeld("meting", "A-01", "waardemeting niet te beoordelen", "Minder dan zes maanden met conversies en conversiewaarde.");
-    return { ...nb, toelichting: `${nb.toelichting}${actieZin}`, bewijs: [...(acties?.bewijs ?? []), ...kfIds], gevolgen: { ...leeg(), vragen: vragen(acties?.vragen) } };
+    return { ...nb, toelichting: `${nb.toelichting}${actieZin}${sigZin}`, bewijs: [...(acties?.bewijs ?? []), ...kfIds], gevolgen: { ...leeg(), vragen: vragen([...(acties?.vragen ?? []), ...sig.vragen]) } };
   }
   const laag = sp ? blad.perId.get(sp.laagsteId)! : null;
   const hoog = sp ? blad.perId.get(sp.hoogsteId)! : null;
@@ -364,18 +376,18 @@ export function diagnoseMeting(blad: FeitenBlad, type: AccounttypeUitslag | null
   }) : [];
   const leadsEnOrders = !!type?.leads && !!type?.orders;
   const leads = !!type?.leads;
-  const rood = verhouding > DREMPELS.metingMaxVerhouding || diepeMaanden.length > 0 || leads || breukRood || verkeerd.length > 0;
+  const rood = verhouding > DREMPELS.metingMaxVerhouding || diepeMaanden.length > 0 || leads || breukRood || verkeerd.length > 0 || sig.rood.length > 0;
   const bewijs = [...(sp ? [laag!.id, hoog!.id, med!.id, sp.plaatsId] : []), ...diepeMaanden.slice(0, 3).map((p) => p.id), ...(acties?.bewijs ?? []), ...kfIds];
   const gevolgen = leeg();
   // Zonder bekende acties altijd de vraag; met acties uit de sync ook (de trackingstatus geeft de API niet), tenzij
   // de klantfeiten alles al beantwoorden (dan is de vraag leeg).
   if ((!ctx.conversieactiesBekend || acties) && vraagActies) gevolgen.vragen.push(vraagActies);
   // D1/C6a: een wissel van de hoofdactie en een GA4-import naast een Google-tag zijn elk een vraag.
-  gevolgen.vragen.push(...(acties?.vragen ?? []));
+  gevolgen.vragen.push(...(acties?.vragen ?? []), ...sig.vragen);
   if (!rood && laag && hoog && med) {
     return {
       regel: "A-01", detector: "meting", uitkomst: "groen", label: "waardemeting stabiel genoeg om op te sturen",
-      toelichting: `De waarde per conversie bleef over twaalf maanden tussen ${v(laag.id)} en ${v(hoog.id)} (mediaan ${v(med.id)}).${actieZin}`,
+      toelichting: `De waarde per conversie bleef over twaalf maanden tussen ${v(laag.id)} en ${v(hoog.id)} (mediaan ${v(med.id)}).${actieZin}${sigZin}`,
       bewijs, zekerheid: bekend ? "hoog" : "middel", gevolgen,
     };
   }
@@ -412,6 +424,7 @@ export function diagnoseMeting(blad: FeitenBlad, type: AccounttypeUitslag | null
   });
   const redenen = [
     oorzaak,
+    ...sig.rood,
     hoog && laag && verhouding > DREMPELS.metingMaxVerhouding ? `de hoogste waarde per conversie (${v(hoog.id)}) is meer dan drie keer de laagste (${v(laag.id)})` : "",
     med && diepeMaanden.length > 0 ? `in ${diepeMaanden.map((p) => maandTekst(p.maand)).slice(0, 3).join(", ")} viel de waarde per conversie ver onder de mediaan (${v(med.id)}) bij een normaal aantal conversies` : "",
     leadsEnOrders ? "leads en orders staan door elkaar in de kolom Conversies"
@@ -421,7 +434,7 @@ export function diagnoseMeting(blad: FeitenBlad, type: AccounttypeUitslag | null
   return {
     regel: "A-01", detector: "meting", uitkomst: "rood",
     label: verkeerd.length > 0 ? "waardemeting onbruikbaar om op te sturen: oorzaak bevestigd, conversieacties verkeerd ingesteld" : "waardemeting onbruikbaar om op te sturen",
-    toelichting: `${redenen.join("; ")}.${sp ? ` Plaats van de focusmaand: ${v(sp.plaatsId)}.` : ""}${actieZin}`.replace(/^./, (c) => c.toUpperCase()),
+    toelichting: `${redenen.join("; ")}.${sp ? ` Plaats van de focusmaand: ${v(sp.plaatsId)}.` : ""}${actieZin}${sigZin}`.replace(/^./, (c) => c.toUpperCase()),
     bewijs, zekerheid: "hoog", gevolgen,
   };
 }
@@ -692,6 +705,10 @@ export function diagnoseBudget(blad: FeitenBlad, metingRood: boolean, leads: boo
 // ── Eigen wijzigingen (A-07, A-08) ──────────────────────────────────────────
 
 const AUTO_APPLY = /recommendations auto-apply/i;
+/** change_event.client_type van een automatisch toegepaste aanbeveling (v23 ChangeClientType). */
+const AUTO_APPLY_CLIENT = /^GOOGLE_ADS_RECOMMENDATIONS(?:_SUBSCRIPTION)?$/;
+/** Een wijziging door Auto-Apply: op client_type (migratie 135), anders op het e-mailadres. Puur. */
+export const isAutoApply = (r: Rij): boolean => AUTO_APPLY_CLIENT.test(String(r.client_type ?? "").toUpperCase()) || AUTO_APPLY.test(String(r.user_email ?? ""));
 const RESOURCE_LABEL: Record<string, string> = { CAMPAIGN: "campagne", AD_GROUP: "advertentiegroep", CAMPAIGN_BUDGET: "budget", CAMPAIGN_CRITERION: "targeting", AD_GROUP_CRITERION: "zoekwoorden of targeting", AD_GROUP_AD: "advertentie", AD: "advertentie" };
 const getal = (x: unknown): number | null => {
   const m = /-?\d+(?:\.\d+)?/.exec(String(x ?? ""));
@@ -712,7 +729,9 @@ export function wijzigingsfeiten(rijen: readonly Rij[]): Wijzigingsfeit[] {
       const oud = getal(r.old_value), nieuw = getal(r.new_value);
       soort = oud && nieuw && Math.abs(nieuw - oud) / oud * 100 > DREMPELS.budgetWijzigingMin ? (nieuw > oud ? "budget verhoogd (meer dan 20%)" : "budget verlaagd (meer dan 20%)") : null;
     } else if (resource === "CAMPAIGN" && (type === "UPDATE" || type === "REMOVE")) soort = type === "REMOVE" ? "campagne verwijderd" : "campagne-instelling gewijzigd (status, strategie, doel of targeting)";
-    const auto = AUTO_APPLY.test(String(r.user_email ?? ""));
+    // Auto-Apply: gemeten met change_event.client_type (migratie 135: GOOGLE_ADS_RECOMMENDATIONS of _SUBSCRIPTION); de regex
+    // op het e-mailadres blijft de terugval voor rijen van vóór 135.
+    const auto = isAutoApply(r);
     if (!soort && auto) soort = `automatisch toegepaste aanbeveling (${RESOURCE_LABEL[resource] ?? resource.toLowerCase()})`;
     if (!soort) continue;
     const campagne = String(r.campaign_name ?? "").trim() || null;
@@ -1017,7 +1036,8 @@ export function stelDiagnoses(blad: FeitenBlad, ctx: DiagnoseContext): DiagnoseU
   const seizoen = diagnoseSeizoen(blad, nieuwePeriode, at.type);
   const wanneer = seizoen.naPiek ? `na de piek, vanaf ${seizoen.naPiek}` : "deze maand";
   const breuk = diagnoseBreuk(blad);
-  const meting = diagnoseMeting(blad, at.type, { ...ctx, klantfeiten: kf }, seizoen.naPiek ? `nalopen nu; de primaire acties wijzigen ${wanneer}` : "deze maand",
+  const signalen = meetSignalen({ instellingen: ctx.accountInstellingen, acties: ctx.conversieacties, strategieen: ctx.strategieen, vandaag: ctx.vandaag });
+  const meting = diagnoseMeting(blad, at.type, { ...ctx, klantfeiten: kf, signalen }, seizoen.naPiek ? `nalopen nu; de primaire acties wijzigen ${wanneer}` : "deze maand",
     breuk.some((d) => d.uitkomst === "rood"));
   const metingRood = meting.uitkomst === "rood";
   // Alleen een GROENE meting maakt de omzet per conversie tot orderwaarde (8b); niet_beoordeeld is niet groen.
@@ -1032,7 +1052,7 @@ export function stelDiagnoses(blad: FeitenBlad, ctx: DiagnoseContext): DiagnoseU
   // Blok C-b (detectoren-blok-c.ts): achteraan, zodat de ids van de bestaande diagnoses niet verschuiven.
   const piek = seizoen.concept.uitkomst === "oranje";
   const overlap = diagnoseOverlap(blad, { wanneer });
-  const remarketing = diagnoseRemarketing(blad, { strategieen: ctx.strategieen, metingRood, metingGroen, wanneer });
+  const remarketing = diagnoseRemarketing(blad, { strategieen: ctx.strategieen, metingRood, metingGroen, wanneer, lijsten: ctx.doelgroeplijsten });
   const orderwaarde = diagnoseOrderwaarde(blad, { type: at.type, metingRood, metingGroen });
   const naam = diagnoseNaamTegenInhoud(blad);
   // Blok C-c (detectoren-blok-c-data.ts), ook achteraan: S-01 productdata en de feed, slim bieden.
@@ -1040,6 +1060,7 @@ export function stelDiagnoses(blad: FeitenBlad, ctx: DiagnoseContext): DiagnoseU
   // C1 en C6b leggen dezelfde campagnes tegen dezelfde lat (8b); de biedendiagnose noemt "bundelen" alleen als
   // de structuurdiagnose een bundel heeft.
   const structuur = diagnoseStructuur(blad, { strategieen: ctx.strategieen, metingRood, piek });
+  const beleid = diagnoseBeleid(blad, { wanneer });
   const concepten: Concept[] = [
     at.concept,
     meting,
@@ -1059,6 +1080,8 @@ export function stelDiagnoses(blad: FeitenBlad, ctx: DiagnoseContext): DiagnoseU
     ...(naam ? [naam] : []),
     ...(productdata ? [productdata] : []),
     diagnoseSlimBieden(blad, { strategieen: ctx.strategieen, bundels: structuur.gevolgen.kandidaatActies.length > 0 }),
+    // Pakket 1 (detectoren-sync-stand.ts), achteraan: afkeuringen en zichtbaarheid; null zonder gemeten bron.
+    ...(beleid ? [beleid] : []),
   ];
   // GO7: geen doel is geen "op schema".
   if (!ctx.doelenIngesteld) {

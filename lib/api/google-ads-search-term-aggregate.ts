@@ -25,8 +25,14 @@ function keyOf(row: SearchTermMonthlyRow): string {
   return [row.date, row.campaignId, row.adGroupId, row.searchTerm].join("|||");
 }
 
+// PAKKET 1 (10 december 2026, migratie 135): ook segments.search_term_match_source (via welk mechanisme de term
+// matchte: zoekwoord, AI Max, Performance Max, ...) splitst rijen; die tellen hier dus ook op. De bronnen komen als
+// gesorteerde, komma-gescheiden set in matchSource ("ADVERTISER_PROVIDED_KEYWORD,AI_MAX_KEYWORDLESS"), niet als
+// dominante waarde: welk deel via AI Max liep is een vraag die de set beantwoordt (ja of nee), niet een verdeling.
+// search_term_view.status (ADDED, EXCLUDED, ADDED_EXCLUDED, NONE) is een attribuut van de term in de advertentiegroep
+// en dus op elke deelrij hetzelfde: de eerste blijft.
 export function aggregateSearchTermsByMonth(rows: SearchTermMonthlyRow[]): SearchTermMonthlyRow[] {
-  const grouped = new Map<string, { row: SearchTermMonthlyRow; byMatchType: Map<string, number> }>();
+  const grouped = new Map<string, { row: SearchTermMonthlyRow; byMatchType: Map<string, number>; bronnen: Set<string> }>();
 
   for (const row of rows) {
     const key = keyOf(row);
@@ -35,9 +41,12 @@ export function aggregateSearchTermsByMonth(rows: SearchTermMonthlyRow[]): Searc
       grouped.set(key, {
         row: { ...row },
         byMatchType: new Map(row.matchType ? [[row.matchType, row.impressions]] : []),
+        bronnen: new Set(row.matchSource ? row.matchSource.split(",").filter(Boolean) : []),
       });
       continue;
     }
+    for (const b of (row.matchSource ?? "").split(",").filter(Boolean)) existing.bronnen.add(b);
+    if (!existing.row.termStatus && row.termStatus) existing.row.termStatus = row.termStatus;
     // De metrics tellen op: dat is precies wat er nu verloren gaat.
     existing.row.impressions += row.impressions;
     existing.row.clicks += row.clicks;
@@ -49,10 +58,10 @@ export function aggregateSearchTermsByMonth(rows: SearchTermMonthlyRow[]): Searc
     }
   }
 
-  return [...grouped.values()].map(({ row, byMatchType }) => {
+  return [...grouped.values()].map(({ row, byMatchType, bronnen }) => {
     // Het dominante match-type op impressies. Bij een gelijkstand wint de alfabetisch
     // eerste, zodat dezelfde input altijd dezelfde output geeft.
     const dominant = [...byMatchType.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0];
-    return { ...row, matchType: dominant ? dominant[0] : "" };
+    return { ...row, matchType: dominant ? dominant[0] : "", ...(bronnen.size > 0 ? { matchSource: [...bronnen].sort().join(",") } : {}) };
   });
 }

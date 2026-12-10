@@ -78,8 +78,11 @@ async function zuiver() {
   const dubbel = maandRijen([maandRij(), maandRij({ conversies: 2, waarde: 40, alleConversies: 2, alleWaarde: 40 })], "gads-1", "nu");
   check("K3 dezelfde sleutel twee keer: opgeteld, één rij", dubbel.length === 1 && dubbel[0].conversions === 42 && dubbel[0].conversions_value === 840, JSON.stringify(dubbel));
   const mig = readFileSync("scripts/migrations/127_google_conversieacties.sql", "utf8");
-  check("K3 de migratie heeft elke kolom die de sync schrijft", [...Object.keys(rijen[0]), ...Object.keys(dubbel[0])].every((k) => new RegExp(`\\n\\s+${k}\\s`).test(mig)),
-    [...Object.keys(rijen[0]), ...Object.keys(dubbel[0])].filter((k) => !new RegExp(`\\n\\s+${k}\\s`).test(mig)).join(","));
+  // Pakket 1 (migratie 135): het laatste signaal van een actie (last_request_at, last_conversion_date) als kolommen.
+  const mig135 = readFileSync("scripts/migrations/135_google_sync_pakket1.sql", "utf8");
+  const heeftKolom = (k: string) => new RegExp(`\\n\\s+${k}\\s`).test(mig) || new RegExp(`alter table ads_conversion_actions add column if not exists ${k}\\s`).test(mig135);
+  check("K3 de migratie heeft elke kolom die de sync schrijft", [...Object.keys(rijen[0]), ...Object.keys(dubbel[0])].every(heeftKolom),
+    [...Object.keys(rijen[0]), ...Object.keys(dubbel[0])].filter((k) => !heeftKolom(k)).join(","));
   check("K3 de migratie: GEDRAAID, RLS aan, alleen een leespolicy", /STATUS: GEDRAAID op 9 december 2026/.test(mig) && /enable row level security/.test(mig) && /for select using \(client_id in \(select app_zichtbare_klanten\(\)\)\)/.test(mig) && !/for (?:insert|update|delete|all)\b/i.test(mig));
   check("K3 de unieke sleutels van de migratie zijn die van de upserts", /primary key \(client_id, conversion_action_id\)/.test(mig) && /unique \(client_id, month, campaign_id, conversion_action_id\)/.test(mig));
 

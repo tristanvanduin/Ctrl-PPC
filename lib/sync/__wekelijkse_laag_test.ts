@@ -24,7 +24,7 @@ import { syncClient, appendBatch, opgeslagenGepauzeerd, MAANDVENSTER_GETTERS, MA
 import {
   weekdagVanKlant, dagIndex, planVooraf, poortVanaf, planNaPoort, laagStandUitRuns, planMaandvenster, conversieVensterDagen, maandSelectie,
   bronStanden, bronStandTekst, bronStandenVoorLezer, standRegelVoorBron, gebeurtenissenUit, WEKELIJKS_WIJZIGINGSSOORTEN,
-  WIJZIGINGSSOORTEN_ZONDER_EENHEID, CHANGE_STATUS_SOORTEN_V23, WEKELIJKSE_EENHEID_NAMEN, MAANDLAAG, TIJDZONE_MARGE_UUR,
+  WIJZIGINGSSOORTEN_ZONDER_EENHEID, CHANGE_STATUS_SOORTEN_V23, WEKELIJKSE_EENHEID_NAMEN, MAANDLAAG, TIJDZONE_MARGE_UUR, heeftSignaal,
   type LaagStand, type GebeurtenisUitkomst,
 } from "./wekelijkse-laag";
 import { deelDatasetsIn } from "../../scripts/sync-gezondheid-datasets.mjs";
@@ -70,7 +70,8 @@ const geenGebeurtenis: GebeurtenisUitkomst = { signalen: [], volledigVanaf: -Inf
   check("W2 vorige poging mislukt: opnieuw", planVooraf({ clientId: K, nu, volledig: false, stand: stand(gisteren, true) }).plan.ads_negative_keywords.reden === "mislukt");
   check("W2 zeven dagen oud: verouderd", planVooraf({ clientId: K, nu, volledig: false, stand: stand(new Date(nu.getTime() - 7 * DAG).toISOString()) }).plan.ads_negative_keywords.reden === "verouderd");
   const v = planVooraf({ clientId: K, nu, volledig: false, stand: stand(gisteren) });
-  check("W2 gewone nacht met verse stand: alles met een signaal naar de poort, niets opgehaald", v.teBeslissen.length === WEKELIJKSE_EENHEID_NAMEN.length - 1 && Object.values(v.plan).every((b) => !b.ophalen));
+  // De eenheden zonder change_status-soort (conversieacties, doelgroeplijsten, productcatalogus) gaan niet naar de poort.
+  check("W2 gewone nacht met verse stand: alles met een signaal naar de poort, niets opgehaald", v.teBeslissen.length === WEKELIJKSE_EENHEID_NAMEN.filter(heeftSignaal).length && WEKELIJKSE_EENHEID_NAMEN.filter(heeftSignaal).length === WEKELIJKSE_EENHEID_NAMEN.length - 3 && Object.values(v.plan).every((b) => !b.ophalen));
   // Review punt 14: de conversieacties (geen soorten) gaan niet naar de poort en trekken het vanaf-moment niet terug.
   check("W2 de conversieacties gaan niet naar de poort", !v.teBeslissen.includes("ads_conversion_actions"), JSON.stringify(v.teBeslissen));
   {
@@ -195,7 +196,12 @@ const WEKELIJKS: Record<string, (q: string) => boolean> = {
   afbeeldingen: (q) => /FROM ad_group_ad_asset_view/.test(q) && /MARKETING_IMAGE/.test(q),
   uitsluitingen: (q) => /FROM (ad_group_criterion|campaign_criterion)\b/.test(q) && /negative = TRUE/.test(q) || /FROM (shared_criterion|campaign_shared_set|customer_negative_criterion)\b/.test(q),
   conversielijst: (q) => /FROM conversion_action\b/.test(q),
+  // Pakket 1 (migratie 135; de nep-Supabase kent elke tabel, dus het pad MET de migratie).
+  zoekwoordinventaris: (q) => /FROM ad_group_criterion\b/.test(q) && /ad_group_criterion\.type = 'KEYWORD'/.test(q) && /negative = FALSE/.test(q),
+  doelgroeplijsten: (q) => /FROM user_list\b/.test(q),
 };
+/** Het account in deze toets heeft geen Shopping of PMax met metadata: de productcatalogus wordt niet gevraagd (0 operaties). */
+const GEEN_CATALOGUS = (e: string) => e !== "ads_shopping_products";
 const isPoort = (q: string) => /FROM change_status/.test(q);
 /** De campagne-instellingen: elke nacht (niet in de wekelijkse laag, review punt 3). */
 const isMetadata = (q: string) => /FROM campaign\b/.test(q) && /campaign\.accessible_bidding_strategy/.test(q);
@@ -299,7 +305,7 @@ async function keten(): Promise<void> {
   const volStart = n1.res.dateRangeStart;
   check("W6 nacht 1: de maandvragen over het volle venster", n1.vragen.filter((q) => /FROM keyword_view/.test(q)).every((q) => q.includes(`'${volStart}'`)), volStart);
   check("W6 nacht 1: de stand staat in dataset_results (volledig op het moment van de run)",
-    WEKELIJKSE_EENHEID_NAMEN.every((e) => r(n1.res, e)?.laag?.volledigOp === d1.toISOString()) && r(n1.res, MAANDLAAG)?.laag?.venster?.volledig === true,
+    WEKELIJKSE_EENHEID_NAMEN.filter(GEEN_CATALOGUS).every((e) => r(n1.res, e)?.laag?.volledigOp === d1.toISOString()) && !r(n1.res, "ads_shopping_products") && r(n1.res, MAANDLAAG)?.laag?.venster?.volledig === true,
     JSON.stringify(WEKELIJKSE_EENHEID_NAMEN.map((e) => r(n1.res, e)?.laag)));
   const uitsluitingenNa1 = (sb.tables.ads_negative_keywords ?? []).length;
   sb.seed("ads_pmax_network_breakdown", [oudeMaand]);
@@ -328,7 +334,7 @@ async function keten(): Promise<void> {
   const neg2 = r(n2.res, "ads_negative_keywords");
   check("W6 nacht 2: overgeslagen met de datum van nacht 1, telt als geslaagd", neg2?.success === true && neg2.rows === 0 && /ongewijzigd sinds/.test(neg2.overgeslagen ?? "") && neg2.laag?.volledigOp === d1.toISOString(), JSON.stringify(neg2));
   check("W6 nacht 2: elke wekelijkse eenheid overgeslagen, geen enkele met een verse datum",
-    WEKELIJKSE_EENHEID_NAMEN.every((e) => r(n2.res, e)?.overgeslagen && r(n2.res, e)?.laag?.volledigOp === d1.toISOString()), JSON.stringify(WEKELIJKSE_EENHEID_NAMEN.map((e) => r(n2.res, e))));
+    WEKELIJKSE_EENHEID_NAMEN.filter(GEEN_CATALOGUS).every((e) => r(n2.res, e)?.overgeslagen && r(n2.res, e)?.laag?.volledigOp === d1.toISOString()), JSON.stringify(WEKELIJKSE_EENHEID_NAMEN.map((e) => r(n2.res, e))));
   check("W6 nacht 2: de conversielijst overgeslagen (geen nieuwe actie)", r(n2.res, "ads_conversion_actions")?.overgeslagen !== undefined);
   const kortStart = n2.res.dateRangeStart;
   check("W6 nacht 2: de maandvragen over het korte venster", kortStart > volStart && n2.vragen.filter((q) => /FROM keyword_view/.test(q)).every((q) => q.includes(`'${kortStart}'`)), `${kortStart} / ${volStart}`);
@@ -400,7 +406,7 @@ async function keten(): Promise<void> {
 
   // W8: de lezers.
   const ls = await laagstandVoorKlant(sb as never, K, new Date(wd.getTime() + 3 * DAG));
-  check("W8 datastand: per bron een datum en een zin", ls.fout === null && ls.bronnen.length === WEKELIJKSE_EENHEID_NAMEN.length + 1 && ls.bronnen.every((b) => b.standVan !== null && b.tekst.includes(b.standVan!)), JSON.stringify(ls.bronnen.map((b) => b.tekst)));
+  check("W8 datastand: per bron een datum en een zin", ls.fout === null && ls.bronnen.length === WEKELIJKSE_EENHEID_NAMEN.filter(GEEN_CATALOGUS).length + 1 && ls.bronnen.every((b) => b.standVan !== null && b.tekst.includes(b.standVan!)), JSON.stringify(ls.bronnen.map((b) => b.tekst)));
 }
 
 // ── W7: de terugval van appendBatch bij een kort venster ────────────────────

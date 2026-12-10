@@ -81,7 +81,8 @@ check("melding aan de platformbeheerder bij een weggevallen kern", /if \(!kernOo
 console.log("\nDiagnoselaag en format (blok B2)");
 check("de diagnoses worden na het blad gesteld en gekoppeld", /const diagnoseUitslag = stelDiagnoses\(feitenblad, \{/.test(src) && /koppelDiagnoses\(feitenblad, diagnoseUitslag\);/.test(src)
   && src.indexOf("stelDiagnoses(feitenblad") > src.indexOf("if (feitenblad.inconsistenties.length > 0)") && src.indexOf("stelDiagnoses(feitenblad") < src.indexOf("metFeiten(await runStep({"));
-check("de wijzigingsdetector krijgt de details uit ads_change_history", /\.select\("change_datetime, resource_type, campaign_name, change_type, old_value, new_value, user_email"\)/.test(src));
+// Sinds pakket 1 (migratie 135) select("*"): ook client_type (wie wijzigde), zonder de kolom te noemen (datagrond).
+check("de wijzigingsdetector krijgt de details uit ads_change_history (met client_type)", /\.from\("ads_change_history"\)\s*(?:\/\/[^\n]*\n\s*)*\.select\("\*"\)\s*\.eq\("client_id", clientId\)\s*\.gte\("change_datetime"/.test(src));
 check("stap 1, 7, 9 en 13 krijgen de diagnoses, met hun bewijs in het blad (R9)", /const DIAGNOSE_STAPPEN = new Set\(\[1, 7, 9, 13\]\);/.test(src) && /feitregelsVoorStap\(feitenblad, stap, verplicht\)/.test(src) && /diagnoseSectie\(diagnoseRegels\(diagnoses\)\)/.test(src));
 check("stap 1 en 13 krijgen de verliestabel (#40)", /const VERLIES_STAPPEN = new Set\(\[1, 13\]\);/.test(src) && /verliestabelSectie\(verliesRegels\)/.test(src));
 check("de diagnosepoort draait na de cijferpoort op elke modelstap, met het blad (C8: de bredere lens)", /const diag = pasDiagnosepoortToe\(uit\.stap, diagnoses, feitenblad\);/.test(src) && /return diag\.stap;/.test(src));
@@ -106,7 +107,7 @@ check("één accounttype per run: buildEnrichmentContext na de aanname", aanname
 check("geen sectorbenchmark bij een rode meting zonder ingestelde sector", /const sectorBenchmarkMag = sectorbenchmarkToegestaan\(\{ sectorIngesteld: sectorKeuze\.ingesteld, diagnoses \}\);/.test(src) && /if \(!sectorBenchmarkMag\) enrichment\.sectorBenchmarks = "";/.test(src) && /zonderSectorbenchmark: !sectorBenchmarkMag,/.test(src));
 check("de bindende feiten weten of er een doel is (GEEN DOEL, niet OP SCHEMA tegen de prognose)", /doelIngesteld: doelIngesteldVoorStatus,/.test(src));
 // Review B2 (A-07): de Auto-Apply-rijen na de focusmaand komen mee, voor elk resource_type.
-check("A-07: wijzigingen na de periode met user_email, en Auto-Apply voor elk resource_type", /select\("change_datetime, campaign_name, resource_type, change_type, old_value, new_value, user_email"\)\s*\.eq\("client_id", clientId\)\s*\.in\("resource_type", \[\.\.\.W_FEIT_RESOURCES\]\)/.test(src) && /\.ilike\("user_email", "%auto-apply%"\)/.test(src));
+check("A-07: wijzigingen na de periode met user_email, en Auto-Apply (client_type of e-mailadres) voor elk resource_type", /select\("change_datetime, campaign_name, resource_type, change_type, old_value, new_value, user_email"\)\s*\.eq\("client_id", clientId\)\s*\.in\("resource_type", \[\.\.\.W_FEIT_RESOURCES\]\)/.test(src) && /r\.rijen\.filter\(isAutoApply\)/.test(src));
 check("GO7: goalsConfig telt niet als ingesteld doel", /const targetsIngesteld = doelenIngesteld \|\| Object\.keys\(configuredTargets\)\.length > 0;/.test(src) && !/Boolean\(clientCtx\.goalsConfig\)/.test(src));
 check("het format bovenaan: acties uit de stapacties plus kandidaten, de verliesposten erbij", /kiesActies\(\{ aanbevelingen: structured\.final_sop\.recommendations, diagnoses, onbesprokenVerliesposten: onbesproken \}\)/.test(src) && /renderKlantFormat\(\{/.test(src));
 check("K9 volgt de breukdetector", /breukBevestigd: breukBevestigd\(diagnoses\),/.test(src));

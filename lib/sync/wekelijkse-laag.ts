@@ -56,8 +56,9 @@
 // geen soort in change_status, niet in change_event). Dat staat dus hoogstens tot de volgende weekdag (7 dagen) oud;
 // de inhoud van die lijst wijzigen (SHARED_SET, shared_criterion) dekt change_status wel. De lijst van
 // conversieacties: geen resourcesoort; alleen wekelijks ververst, plus direct als de maandcijfers per actie een
-// actie noemen die we nog niet kennen (lib/sync/conversieacties.ts). Doelgroeplijsten (user_list) haalt de sync nog
-// niet op (pakket 2 van het advies); komen ze erbij, dan horen ze hier, met soort COMBINED_AUDIENCE waar van toepassing.
+// actie noemen die we nog niet kennen (lib/sync/conversieacties.ts). Sinds pakket 1 (10 december 2026) ook de
+// doelgroeplijsten (user_list) en de productcatalogus (shopping_product): geen soort in change_status, dus alleen
+// wekelijks; de zoekwoordinventaris wel (AD_GROUP_CRITERION).
 //
 // DE MAANDLAAG (planMaandvenster). De 14 maanden prestaties per maand: elke nacht alleen de lopende en de vorige
 // maand, verlengd met het CONVERSIEVENSTER (conversieVensterDagen: het langste click_through_lookback_window_days van
@@ -92,7 +93,12 @@ export type WekelijkseEenheid =
   | "ads_negative_keywords"
   | "google_ads_ad_meta"
   | "google_ads_image_assets"
-  | "ads_conversion_actions";
+  | "ads_conversion_actions"
+  // Pakket 1 (stap 3 van het sync-advies, 10 december 2026; lib/sync/pakket1.ts; migratie 135, NIET GEDRAAID): drie
+  // nieuwe standen, elk één verzoek. Zonder migratie 135 haalt de sync ze niet op (0 operaties, beperkte modus).
+  | "ads_keyword_inventaris"
+  | "ads_user_lists"
+  | "ads_shopping_products";
 
 export interface EenheidDefinitie {
   /** Voor het feitenblad en de datastand. */
@@ -116,9 +122,22 @@ export const WEKELIJKSE_EENHEDEN: Record<WekelijkseEenheid, EenheidDefinitie> = 
   google_ads_ad_meta: { label: "advertenties (type, eindadres, status)", soorten: ["CAMPAIGN", "AD_GROUP", "AD_GROUP_AD"], gebeurtenissen: ["AD"], verzoeken: "1" },
   google_ads_image_assets: { label: "afbeeldingsassets", soorten: ["CAMPAIGN", "AD_GROUP", "AD_GROUP_AD", "AD_GROUP_ASSET", "ASSET"], gebeurtenissen: ["AD"], verzoeken: "1" },
   ads_conversion_actions: { label: "instellingen van de conversieacties", soorten: [], gebeurtenissen: [], verzoeken: "1" },
+  // De zoekwoordinventaris: een zoekwoord is een AD_GROUP_CRITERION; status en naam van de groep en de campagne staan
+  // op elke rij. De kwaliteitsscore zelf verandert zonder wijziging (Google herberekent hem): die is dus hoogstens een
+  // week oud, en de maandreeks komt uit metrics.historical_* (elke nacht).
+  ads_keyword_inventaris: { label: "zoekwoordinventaris (status, beoordeling, kwaliteitsscore)", soorten: ["CAMPAIGN", "AD_GROUP", "AD_GROUP_CRITERION"], gebeurtenissen: [], verzoeken: "1" },
+  // Doelgroeplijsten: user_list heeft geen soort in change_status (COMBINED_AUDIENCE is iets anders), en de grootte
+  // verandert vanzelf. Alleen wekelijks.
+  ads_user_lists: { label: "doelgroeplijsten (soort, grootte, lidmaatschap)", soorten: [], gebeurtenissen: [], verzoeken: "1" },
+  // De productcatalogus: komt uit Merchant Center, dus geen soort in change_status. Alleen wekelijks, en alleen voor
+  // een account met Shopping of Performance Max (lib/sync/pakket1.ts, heeftProductcampagne).
+  ads_shopping_products: { label: "productcatalogus (status, issues, labels, prijs)", soorten: [], gebeurtenissen: [], verzoeken: "0 of 1" },
 };
 
 export const WEKELIJKSE_EENHEID_NAMEN = Object.keys(WEKELIJKSE_EENHEDEN) as WekelijkseEenheid[];
+
+/** De eenheden van pakket 1 (migratie 135): alleen opgehaald als hun tabel er is (lib/sync/pakket1.ts). */
+export const PAKKET1_EENHEDEN: readonly WekelijkseEenheid[] = ["ads_keyword_inventaris", "ads_user_lists", "ads_shopping_products"];
 
 /** De soorten van change_status waar een eenheid van afhangt. */
 export const WEKELIJKS_WIJZIGINGSSOORTEN: readonly string[] = [...new Set(WEKELIJKSE_EENHEID_NAMEN.flatMap((e) => WEKELIJKSE_EENHEDEN[e].soorten))].sort();
@@ -490,7 +509,9 @@ export function bronStanden(stand: LaagStand, nu: Date): BronStand[] {
     return { dataset, label, soort, standVan: op ? op.slice(0, 10) : null, dagenOud: uren === null ? null : Math.max(0, Math.floor(uren / 24)) };
   };
   return [
-    ...WEKELIJKSE_EENHEID_NAMEN.map((e) => regel(e, WEKELIJKSE_EENHEDEN[e].label, "wekelijks")),
+    // De eenheden van pakket 1 alleen als ze ooit zijn opgehaald: zonder migratie 135 (of bij een account zonder
+    // productcampagne) bestaan ze niet, en "stand onbekend" zou dan een gat suggereren dat er niet is.
+    ...WEKELIJKSE_EENHEID_NAMEN.filter((e) => !PAKKET1_EENHEDEN.includes(e) || stand.has(e)).map((e) => regel(e, WEKELIJKSE_EENHEDEN[e].label, "wekelijks")),
     regel(MAANDLAAG, "maandcijfers, afgesloten maanden (de lopende en de vorige maand elke nacht)", "maand"),
   ];
 }

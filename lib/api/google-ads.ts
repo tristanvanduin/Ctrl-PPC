@@ -9,7 +9,10 @@ import { logger } from "@/lib/logger";
 import type { RuweRegioRij, GeoDoelLabel } from "@/lib/geo/region-rows";
 import { exchangeRefreshToken } from "./google-oauth";
 import { normaliseerValuta } from "@/lib/format/bedrag";
-import { prijsUitRij, type ShoppingProductPrijs } from "@/lib/sync/productprijzen";
+import {
+  zoekwoordStandUitRij, doelgroeplijstUitRij, productStandUitRij, pmaxZoektermUitRij, eenRijPerProduct,
+  type ZoekwoordStand, type DoelgroeplijstStand, type ProductStand, type PmaxZoektermRij,
+} from "./google-ads-stand";
 /**
  * Google Ads API client
  *
@@ -60,6 +63,76 @@ export interface GoogleAdsMetrics {
    * bewaart hem per klant (lib/tenancy/klant-valuta.ts). Zelfde vraag, geen extra aanroep.
    */
   currencyCode?: string | null;
+  /**
+   * De meetinstellingen van het account (pakket 1, migratie 135), alleen op de accountrijen per maand: attributen van
+   * customer, dus op elke rij hetzelfde, uit dezelfde vraag (0 operaties). Null als de rij ze niet had.
+   */
+  accountInstellingen?: AccountInstellingen | null;
+}
+
+/**
+ * De meetinstellingen van een Google Ads-account (stand van nu, ATTRIBUTE van customer). Nagekeken in
+ * https://developers.google.com/google-ads/api/fields/v23/customer (ook in v26). Bewust NIET
+ * het veld voor enhanced conversions for leads van conversion_tracking_setting: dat verdwijnt in v26 (richtlijnen 2.1).
+ */
+export interface AccountInstellingen {
+  /** customer.auto_tagging_enabled: zonder automatische tagging geen GCLID, en dan geen GA4-import en geen offline import. */
+  autoTagging: boolean | null;
+  /** conversion_tracking_setting.conversion_tracking_status: NOT_CONVERSION_TRACKED, CONVERSION_TRACKING_MANAGED_BY_SELF,
+   *  CONVERSION_TRACKING_MANAGED_BY_THIS_MANAGER, CONVERSION_TRACKING_MANAGED_BY_ANOTHER_MANAGER. */
+  conversieMeting: string | null;
+  /** cross_account_conversion_tracking_id: gezet als een MCC de conversies van dit account meet. */
+  conversieMetingViaMcc: boolean | null;
+  /** accepted_customer_data_terms: de voorwaarden voor klantgegevens (o.a. enhanced conversions) geaccepteerd. */
+  klantgegevensVoorwaarden: boolean | null;
+  /** call_reporting_setting: gespreksrapportage en gespreksconversies aan, en de actie die gesprekken telt. */
+  gespreksrapportage: boolean | null;
+  gespreksconversies: boolean | null;
+  gespreksconversieActie: string | null;
+}
+
+/** De velden van AccountInstellingen in een vraag FROM customer (alleen de maandvraag; 0 operaties). */
+const ACCOUNT_INSTELLING_VELDEN = `customer.auto_tagging_enabled,
+      customer.conversion_tracking_setting.conversion_tracking_status,
+      customer.conversion_tracking_setting.cross_account_conversion_tracking_id,
+      customer.conversion_tracking_setting.accepted_customer_data_terms,
+      customer.call_reporting_setting.call_reporting_enabled,
+      customer.call_reporting_setting.call_conversion_reporting_enabled,
+      customer.call_reporting_setting.call_conversion_action,`;
+
+/** AccountInstellingen uit een rij FROM customer, of null als de rij geen enkel veld ervan had. Puur. */
+export function accountInstellingenUitRij(row: Record<string, unknown>): AccountInstellingen | null {
+  const c = row.customer as Record<string, unknown> | undefined;
+  if (!c) return null;
+  const jaNee = (v: unknown): boolean | null => (v === undefined || v === null || v === "" ? null : String(v).toLowerCase() === "true");
+  const tekst = (v: unknown): string | null => (v === undefined || v === null || v === "" ? null : String(v));
+  const ct = (c.conversionTrackingSetting ?? c.conversion_tracking_setting) as Record<string, unknown> | undefined;
+  const cr = (c.callReportingSetting ?? c.call_reporting_setting) as Record<string, unknown> | undefined;
+  const uit: AccountInstellingen = {
+    autoTagging: jaNee(c.autoTaggingEnabled ?? c.auto_tagging_enabled),
+    conversieMeting: tekst(ct?.conversionTrackingStatus ?? ct?.conversion_tracking_status),
+    conversieMetingViaMcc: ct ? !!tekst(ct.crossAccountConversionTrackingId ?? ct.cross_account_conversion_tracking_id) : null,
+    klantgegevensVoorwaarden: jaNee(ct?.acceptedCustomerDataTerms ?? ct?.accepted_customer_data_terms),
+    gespreksrapportage: jaNee(cr?.callReportingEnabled ?? cr?.call_reporting_enabled),
+    gespreksconversies: jaNee(cr?.callConversionReportingEnabled ?? cr?.call_conversion_reporting_enabled),
+    gespreksconversieActie: tekst(cr?.callConversionAction ?? cr?.call_conversion_action),
+  };
+  // REST laat een false-boolean weg: auto_tagging_enabled ontbreekt dan. Was er wel een ander veld van de instellingen,
+  // dan is ontbrekend dus "uit" (proto3: een standaardwaarde wordt niet geserialiseerd).
+  const gezien = ct !== undefined || cr !== undefined || uit.autoTagging !== null;
+  if (!gezien) return null;
+  return {
+    ...uit,
+    autoTagging: uit.autoTagging ?? false,
+    klantgegevensVoorwaarden: ct ? (uit.klantgegevensVoorwaarden ?? false) : null,
+    gespreksrapportage: cr ? (uit.gespreksrapportage ?? false) : uit.gespreksrapportage,
+    gespreksconversies: cr ? (uit.gespreksconversies ?? false) : uit.gespreksconversies,
+  };
+}
+
+/** De eerste rij met meetinstellingen (ze zijn op elke rij hetzelfde), of null. */
+export function accountInstellingenUitRijen(rijen: readonly GoogleAdsMetrics[]): AccountInstellingen | null {
+  return rijen.find((r) => r.accountInstellingen)?.accountInstellingen ?? null;
 }
 
 export interface GoogleAdsCampaignMetrics extends GoogleAdsMetrics {
@@ -185,6 +258,15 @@ export interface GoogleAdsConversionAction {
   clickThroughLookbackWindowDays?: number | null;
   /** De GA4-gebeurtenis bij een GA4-import (google_analytics_4_settings.event_name). */
   ga4EventName?: string | null;
+  /**
+   * Pakket 1 (migratie 135): het laatste signaal van de actie, metrics zonder segment op conversion_action (0 operaties).
+   * metrics.conversion_last_received_request_date_time: wanneer de tag (of import) voor het laatst iets stuurde;
+   * metrics.conversion_last_conversion_date: de datum van de laatste conversie. Null: nooit, of niet gegeven. De beste
+   * benadering van "geen recente conversies" uit de interface; de status "verkeerd ingesteld" geeft de API niet.
+   * https://developers.google.com/google-ads/api/fields/v23/conversion_action (Metrics, ook in v26).
+   */
+  laatsteVerzoekOp?: string | null;
+  laatsteConversieDatum?: string | null;
 }
 
 // ── API Constants ────────────────────────────────────────────────────────────
@@ -249,6 +331,33 @@ export interface CampaignMetadata {
   budgetAmount: number;
   budgetType: string;
   servingStatus: string;
+  // ── Pakket 1, stap 3 van het sync-advies (10 december 2026): velden in deze vraag die we al stellen, 0 operaties.
+  //    Kolommen: migratie 135 (NIET GEDRAAID; zonder: de oude vorm, lib/sync/kolom-terugval.ts). Nagekeken in
+  //    https://developers.google.com/google-ads/api/fields/v23/campaign en .../v23/campaign_budget (ook in v26). ──
+  /** campaign.bidding_strategy_system_status: leerfase, beperking of verkeerde instelling van slim bieden (bv.
+   *  LEARNING_BUDGET_CHANGE, LIMITED_BY_BUDGET, MISCONFIGURED_CONVERSION_TYPES); null als Google hem niet gaf. */
+  biedSysteemStatus?: string | null;
+  /** campaign.primary_status (ELIGIBLE, LIMITED, NOT_ELIGIBLE, LEARNING, PAUSED, ...) en de redenen erbij. */
+  primaireStatus?: string | null;
+  primaireStatusRedenen?: string[];
+  /** campaign.experiment_type: BASE, EXPERIMENT of null. Een EXPERIMENT-campagne is een proefarm. */
+  experimentType?: string | null;
+  /** campaign.start_date_time / end_date_time ("yyyy-MM-dd HH:mm:ss" in de tijdzone van het account). */
+  startDatumTijd?: string | null;
+  eindDatumTijd?: string | null;
+  /** campaign.geo_target_type_setting: PRESENCE of PRESENCE_OR_INTEREST (positief), PRESENCE (negatief). */
+  geoPositief?: string | null;
+  geoNegatief?: string | null;
+  /** campaign_budget.explicitly_shared en .period (DAILY, CUSTOM_PERIOD). */
+  budgetGedeeld?: boolean | null;
+  budgetPeriode?: string | null;
+  /** campaign_budget.recommended_budget_amount_micros (alleen met has_recommended_budget): het budget dat Google
+   *  aanbeveelt. Een aanbeveling van Google, geen oordeel van ons. Null zonder aanbeveling. */
+  aanbevolenBudget?: number | null;
+  /** campaign.shopping_setting: prioriteit (0 laag, 1 midden, 2 hoog), Merchant Center-id, feedlabel; null buiten Shopping. */
+  shoppingPrioriteit?: number | null;
+  shoppingMerchantId?: string | null;
+  shoppingFeedLabel?: string | null;
 }
 
 const numVeld = (v: unknown): number => {
@@ -302,6 +411,39 @@ export function campagneMetadataUitRij(row: Record<string, unknown>): CampaignMe
     budgetAmount: cb ? numVeld(cb.amountMicros ?? cb.amount_micros) / 1_000_000 : 0,
     budgetType: cb ? String(cb.type || "UNKNOWN") : "UNKNOWN",
     servingStatus: String(c.servingStatus || c.serving_status || "UNKNOWN"),
+    ...campagneStandUitRij(c, cb),
+  };
+}
+
+const tekstOfNull = (v: unknown): string | null => (v === null || v === undefined || v === "" ? null : String(v));
+
+/**
+ * De velden van pakket 1 uit één rij van getCampaignMetadata (REST: camelCase, int64 als tekst). Puur; getest in
+ * lib/sync/__sync_pakket1_test.ts. Een veld dat Google niet gaf blijft null: "niet gegeven" is iets anders dan "nee".
+ */
+export function campagneStandUitRij(c: Record<string, unknown>, cb: Record<string, unknown> | undefined): Partial<CampaignMetadata> {
+  const geo = subVeld(c, "geoTargetTypeSetting", "geo_target_type_setting");
+  const shop = subVeld(c, "shoppingSetting", "shopping_setting");
+  const redenen = c.primaryStatusReasons ?? c.primary_status_reasons;
+  const heeftAanbeveling = String(cb?.hasRecommendedBudget ?? cb?.has_recommended_budget ?? "").toLowerCase() === "true";
+  const aanbevolenMicros = cb?.recommendedBudgetAmountMicros ?? cb?.recommended_budget_amount_micros;
+  const gedeeld = cb?.explicitlyShared ?? cb?.explicitly_shared;
+  const prioriteit = shop?.campaignPriority ?? shop?.campaign_priority;
+  return {
+    biedSysteemStatus: tekstOfNull(c.biddingStrategySystemStatus ?? c.bidding_strategy_system_status),
+    primaireStatus: tekstOfNull(c.primaryStatus ?? c.primary_status),
+    primaireStatusRedenen: Array.isArray(redenen) ? redenen.map(String).filter(Boolean) : [],
+    experimentType: tekstOfNull(c.experimentType ?? c.experiment_type),
+    startDatumTijd: tekstOfNull(c.startDateTime ?? c.start_date_time),
+    eindDatumTijd: tekstOfNull(c.endDateTime ?? c.end_date_time),
+    geoPositief: tekstOfNull(geo?.positiveGeoTargetType ?? geo?.positive_geo_target_type),
+    geoNegatief: tekstOfNull(geo?.negativeGeoTargetType ?? geo?.negative_geo_target_type),
+    budgetGedeeld: gedeeld === undefined || gedeeld === null ? null : String(gedeeld).toLowerCase() === "true",
+    budgetPeriode: tekstOfNull(cb?.period),
+    aanbevolenBudget: heeftAanbeveling && aanbevolenMicros !== undefined && aanbevolenMicros !== null ? numVeld(aanbevolenMicros) / 1_000_000 : null,
+    shoppingPrioriteit: prioriteit === undefined || prioriteit === null || prioriteit === "" ? null : numVeld(prioriteit),
+    shoppingMerchantId: tekstOfNull(shop?.merchantId ?? shop?.merchant_id),
+    shoppingFeedLabel: tekstOfNull(shop?.feedLabel ?? shop?.feed_label),
   };
 }
 
@@ -315,6 +457,14 @@ export function campagneMetadataUitRij(row: Record<string, unknown>): CampaignMe
  * resourcenamen (campaign.bidding_strategy, campaign.accessible_bidding_strategy, ATTRIBUTE van campaign); het
  * doel van een portfolio komt uit getPortfolioBieddoelen, alleen als er een portfoliocampagne is.
  * Velden nagekeken in https://developers.google.com/google-ads/api/fields/v23/campaign (ook in v26).
+ *
+ * PAKKET 1 (stap 3 van het sync-advies, 10 december 2026): biedstatus, primaire status met redenen, experiment,
+ * looptijd, locatie-instelling (aanwezigheid of interesse), Shopping-instellingen en van het budget gedeeld, periode en
+ * het aanbevolen budget. Allemaal ATTRIBUTE van campaign of campaign_budget (een attributed resource die elke
+ * campagne heeft: geen inner join die rijen weglaat), nagekeken in
+ * https://developers.google.com/google-ads/api/fields/v23/campaign en
+ * https://developers.google.com/google-ads/api/fields/v23/campaign_budget (ook in v26). Kosten: 0 operaties (één
+ * verzoek is één operatie, ongeacht het aantal velden of rijen).
  */
 export async function getCampaignMetadata(
   credentials: GoogleAdsCredentials,
@@ -333,8 +483,23 @@ export async function getCampaignMetadata(
       campaign.maximize_conversions.target_cpa_micros,
       campaign.maximize_conversion_value.target_roas,
       campaign.serving_status,
+      campaign.bidding_strategy_system_status,
+      campaign.primary_status,
+      campaign.primary_status_reasons,
+      campaign.experiment_type,
+      campaign.start_date_time,
+      campaign.end_date_time,
+      campaign.geo_target_type_setting.positive_geo_target_type,
+      campaign.geo_target_type_setting.negative_geo_target_type,
+      campaign.shopping_setting.campaign_priority,
+      campaign.shopping_setting.merchant_id,
+      campaign.shopping_setting.feed_label,
       campaign_budget.amount_micros,
-      campaign_budget.type
+      campaign_budget.type,
+      campaign_budget.explicitly_shared,
+      campaign_budget.period,
+      campaign_budget.has_recommended_budget,
+      campaign_budget.recommended_budget_amount_micros
     FROM campaign
     WHERE campaign.status = 'ENABLED'
   `);
@@ -792,9 +957,12 @@ export async function getAccountMetricsByMonth(
 
   // customer.currency_code mee in dezelfde vraag: een attribuut van de resource zelf, dus op elke
   // rij hetzelfde, en geen extra aanroep (zie lib/tenancy/klant-valuta.ts).
+  // Pakket 1 (migratie 135): de meetinstellingen van het account in dezelfde vraag, 0 operaties. Nagekeken in
+  // https://developers.google.com/google-ads/api/fields/v23/customer.
   const rows = await queryGoogleAds(credentials, customerId, `
     SELECT
       customer.currency_code,
+      ${ACCOUNT_INSTELLING_VELDEN}
       segments.month,
       metrics.impressions,
       metrics.clicks,
@@ -814,6 +982,7 @@ export async function getAccountMetricsByMonth(
     const s = row.segments as Record<string, string>;
     return {
       currencyCode: valutaVanRij(row),
+      accountInstellingen: accountInstellingenUitRij(row),
       date: s.month,
       impressions: m.impressions || 0,
       clicks: m.clicks || 0,
@@ -851,6 +1020,7 @@ async function getFilteredMetricsByPeriod(
   const baseRows = await queryGoogleAds(credentials, customerId, `
     SELECT
       customer.currency_code,
+      ${segment === "month" ? ACCOUNT_INSTELLING_VELDEN : ""}
       segments.${segment},
       metrics.impressions,
       metrics.clicks,
@@ -901,6 +1071,7 @@ async function getFilteredMetricsByPeriod(
 
     return {
       currencyCode: valutaVanRij(row),
+      accountInstellingen: segment === "month" ? accountInstellingenUitRij(row) : null,
       date: month,
       impressions: m.impressions || 0,
       clicks,
@@ -1348,7 +1519,9 @@ export async function getConversionActions(
       conversion_action.value_settings.always_use_default_value,
       conversion_action.attribution_model_settings.attribution_model,
       conversion_action.click_through_lookback_window_days,
-      conversion_action.google_analytics_4_settings.event_name
+      conversion_action.google_analytics_4_settings.event_name,
+      metrics.conversion_last_received_request_date_time,
+      metrics.conversion_last_conversion_date
     FROM conversion_action
     ORDER BY conversion_action.name
   `);
@@ -1365,6 +1538,7 @@ export function conversieactieUitRij(row: Record<string, unknown>): GoogleAdsCon
   const waarde = (a.valueSettings || a.value_settings || {}) as Record<string, unknown>;
   const attributie = (a.attributionModelSettings || a.attribution_model_settings || {}) as Record<string, unknown>;
   const ga4 = (a.googleAnalytics4Settings || a.google_analytics_4_settings || {}) as Record<string, unknown>;
+  const m = (row.metrics || {}) as Record<string, unknown>;
   const tekst = (v: unknown): string | null => (v === null || v === undefined || v === "" ? null : String(v));
   return {
     id: String(a.id ?? ""),
@@ -1381,6 +1555,8 @@ export function conversieactieUitRij(row: Record<string, unknown>): GoogleAdsCon
     attributionModel: tekst(attributie.attributionModel ?? attributie.attribution_model),
     clickThroughLookbackWindowDays: getalOfNull(a.clickThroughLookbackWindowDays ?? a.click_through_lookback_window_days),
     ga4EventName: tekst(ga4.eventName ?? ga4.event_name),
+    laatsteVerzoekOp: tekst(m.conversionLastReceivedRequestDateTime ?? m.conversion_last_received_request_date_time),
+    laatsteConversieDatum: tekst(m.conversionLastConversionDate ?? m.conversion_last_conversion_date),
   };
 }
 
@@ -2321,6 +2497,13 @@ export interface ChangeEvent {
    * (migratie 134). https://developers.google.com/google-ads/api/fields/v23/change_event
    */
   changedFields: string | null;
+  /**
+   * Wie de wijziging deed, als soort (change_event.client_type, pakket 1, migratie 135): GOOGLE_ADS_WEB_CLIENT,
+   * GOOGLE_ADS_API, GOOGLE_ADS_SCRIPTS, GOOGLE_ADS_AUTOMATED_RULE, GOOGLE_ADS_RECOMMENDATIONS(_SUBSCRIPTION) (Auto-Apply),
+   * ... Vervangt de regex op het e-mailadres. Let op: Editor-wijzigingen staan niet in change_event (richtlijnen 2.1).
+   * https://developers.google.com/google-ads/api/fields/v23/change_event (ook in v26). Optioneel voor oude nep-rijen.
+   */
+  clientType?: string | null;
 }
 
 /** De paden van een FieldMask zoals REST hem geeft ("a.b,c" of { paths: [...] }), als één tekst; leeg wordt null. */
@@ -2367,6 +2550,7 @@ const CHANGE_EVENT_VELDEN = `change_event.change_date_time,
         change_event.new_resource,
         change_event.resource_change_operation,
         change_event.user_email,
+        change_event.client_type,
         campaign.name`;
 
 // AD sinds 10 december 2026 (review stap "Weeklaag", punt 9): het bewerken van een advertentie (eindadres, tekst,
@@ -2401,6 +2585,7 @@ function changeEventUitRij(row: Record<string, unknown>): ChangeEvent {
     newValue: JSON.stringify(ce.newResource || ce.new_resource || ""),
     userEmail: ce.userEmail || ce.user_email || "",
     changedFields: veldenVanMasker((ce as Record<string, unknown>).changedFields ?? (ce as Record<string, unknown>).changed_fields),
+    clientType: ce.clientType || ce.client_type || null,
   };
 }
 
@@ -2707,6 +2892,14 @@ export interface SearchTermMonthlyRow {
   adGroupName: string;
   searchTerm: string;
   matchType: string;
+  /**
+   * Pakket 1 (migratie 135; 0 operaties, zelfde vraag). search_term_view.status: ADDED (al als zoekwoord), EXCLUDED (al
+   * uitgesloten), ADDED_EXCLUDED, NONE; segments.search_term_match_source: via welk mechanisme de term matchte
+   * (ADVERTISER_PROVIDED_KEYWORD, AI_MAX_KEYWORDLESS, AI_MAX_BROAD_MATCH, DYNAMIC_SEARCH_ADS, PERFORMANCE_MAX, ...).
+   * https://developers.google.com/google-ads/api/fields/v23/search_term_view en .../v23/segments (ook in v26).
+   */
+  termStatus?: string | null;
+  matchSource?: string | null;
   impressions: number;
   clicks: number;
   cost: number;
@@ -2728,7 +2921,9 @@ export async function getSearchTermsByMonth(
         ad_group.id,
         ad_group.name,
         search_term_view.search_term,
+        search_term_view.status,
         segments.search_term_match_type,
+        segments.search_term_match_source,
         segments.month,
         metrics.impressions,
         metrics.clicks,
@@ -2757,6 +2952,8 @@ export async function getSearchTermsByMonth(
         adGroupName: ag.name || "",
         searchTerm: stv.searchTerm || stv.search_term || "",
         matchType: s.searchTermMatchType || s.search_term_match_type || "",
+        termStatus: stv.status || null,
+        matchSource: s.searchTermMatchSource || s.search_term_match_source || null,
         impressions: m.impressions || 0,
         clicks: m.clicks || 0,
         cost: (m.costMicros || m.cost_micros || 0) / 1_000_000,
@@ -3028,24 +3225,145 @@ export async function peilShoppingView(
   }
 }
 
+// ── Pakket 1 (stap 3 van het sync-advies, 10 december 2026): vier vragen erbij ──────────────────────────────────────
+//
+// De rekenregel: één Search- of SearchStream-verzoek is één operatie, ongeacht het aantal velden of rijen
+// (https://developers.google.com/google-ads/api/docs/best-practices/quotas). Elk van deze vragen kost dus één operatie
+// per account per keer dat hij draait; wanneer dat is, staat in de kop van lib/sync/pakket1.ts en lib/sync/quotum.ts.
+// De mappers staan in lib/api/google-ads-stand.ts (puur). Gooien bij een fout: de sync vangt het en meldt de dataset.
+
 /**
- * De productprijzen uit Google Ads (shopping_product, v23): per product het item-id, price_micros en de valuta. Account
- * scope (zonder campagnefilter): alle producten uit de gekoppelde Merchant Center-accounts, één operatie
- * (searchStream). Voor de gemiddelde productprijs van de maandanalyse (C7, 8b); quotum en waarom in
- * lib/sync/productprijzen.ts.
+ * De volledige zoekwoordinventaris (wekelijks): ALLE zoekwoorden, ook zonder vertoningen, ZONDER segment (een
+ * gesegmenteerde vraag laat entiteiten zonder cijfers weg, "even when you select only resource attributes":
+ * https://developers.google.com/google-ads/api/docs/reporting/zero-metrics). quality_info is de stand van vandaag
+ * (ATTRIBUTE); de maandreeks komt uit metrics.historical_* in getKeywordPerformanceByMonth. Velden:
+ * https://developers.google.com/google-ads/api/fields/v23/ad_group_criterion (ook in v26).
  */
-export async function getShoppingProductPrijzen(
-  credentials: GoogleAdsCredentials,
-  customerId: string,
-): Promise<ShoppingProductPrijs[]> {
+export async function getZoekwoordInventaris(credentials: GoogleAdsCredentials, customerId: string): Promise<ZoekwoordStand[]> {
+  const rows = await queryGoogleAds(credentials, customerId, `
+    SELECT
+      campaign.id,
+      campaign.name,
+      campaign.status,
+      ad_group.id,
+      ad_group.name,
+      ad_group.status,
+      ad_group_criterion.criterion_id,
+      ad_group_criterion.keyword.text,
+      ad_group_criterion.keyword.match_type,
+      ad_group_criterion.status,
+      ad_group_criterion.system_serving_status,
+      ad_group_criterion.approval_status,
+      ad_group_criterion.primary_status,
+      ad_group_criterion.primary_status_reasons,
+      ad_group_criterion.quality_info.quality_score,
+      ad_group_criterion.quality_info.creative_quality_score,
+      ad_group_criterion.quality_info.post_click_quality_score,
+      ad_group_criterion.quality_info.search_predicted_ctr,
+      ad_group_criterion.position_estimates.first_page_cpc_micros,
+      ad_group_criterion.effective_cpc_bid_micros
+    FROM ad_group_criterion
+    WHERE ad_group_criterion.type = 'KEYWORD'
+      AND ad_group_criterion.negative = FALSE
+      AND ad_group_criterion.status != 'REMOVED'
+      AND ad_group.status != 'REMOVED'
+      AND campaign.status != 'REMOVED'
+  `);
+  return rows.map(zoekwoordStandUitRij).filter((z): z is ZoekwoordStand => z !== null);
+}
+
+/**
+ * De doelgroeplijsten van het account (wekelijks): soort, grootte voor Search en Display, lidmaatschap, looptijd.
+ * Geen leden en geen gegevens van personen: user_list geeft alleen de lijst. Velden:
+ * https://developers.google.com/google-ads/api/fields/v23/user_list (ook in v26).
+ */
+export async function getDoelgroeplijsten(credentials: GoogleAdsCredentials, customerId: string): Promise<DoelgroeplijstStand[]> {
+  const rows = await queryGoogleAds(credentials, customerId, `
+    SELECT
+      user_list.id,
+      user_list.name,
+      user_list.type,
+      user_list.size_for_search,
+      user_list.size_for_display,
+      user_list.size_range_for_search,
+      user_list.membership_status,
+      user_list.membership_life_span,
+      user_list.eligible_for_search,
+      user_list.eligible_for_display,
+      user_list.closing_reason,
+      user_list.account_user_list_status
+    FROM user_list
+  `);
+  return rows.map(doelgroeplijstUitRij).filter((l): l is DoelgroeplijstStand => l !== null);
+}
+
+/**
+ * De productcatalogus uit Google Ads (wekelijks, alleen voor een account met Shopping of Performance Max; vervangt de
+ * prijsvraag van elke nacht). Account scope (geen filter op campagne): "All products from the linked Google Merchant
+ * Center accounts are returned". Geen datumsegment (UNSUPPORTED_DATE_SEGMENTATION), wel een datum in de WHERE: de
+ * cijfers zijn het totaal over [van, tot], en een filter in de WHERE segmenteert niet, dus producten zonder
+ * vertoningen blijven erin (zero-metrics-pagina). LIVE NIET NAGEKEKEN: of shopping_product die nulrijen werkelijk
+ * teruggeeft; de lezer noemt "zonder vertoningen" daarom alleen als er ook producten MET vertoningen zijn. Velden:
+ * https://developers.google.com/google-ads/api/fields/v23/shopping_product (ook in v26; geen gtin of mpn).
+ */
+export async function getShoppingProducten(credentials: GoogleAdsCredentials, customerId: string, van: string, tot: string): Promise<ProductStand[]> {
   const rows = await queryGoogleAds(credentials, customerId, `
     SELECT
       shopping_product.item_id,
+      shopping_product.title,
+      shopping_product.brand,
       shopping_product.price_micros,
-      shopping_product.currency_code
+      shopping_product.currency_code,
+      shopping_product.status,
+      shopping_product.issues,
+      shopping_product.custom_attribute0,
+      shopping_product.custom_attribute1,
+      shopping_product.custom_attribute2,
+      shopping_product.custom_attribute3,
+      shopping_product.custom_attribute4,
+      shopping_product.product_type_level1,
+      shopping_product.product_type_level2,
+      shopping_product.availability,
+      shopping_product.channel,
+      shopping_product.feed_label,
+      shopping_product.merchant_center_id,
+      metrics.impressions,
+      metrics.clicks,
+      metrics.cost_micros,
+      metrics.conversions,
+      metrics.conversions_value
     FROM shopping_product
+    WHERE segments.date BETWEEN '${van}' AND '${tot}'
   `);
-  return rows.map(prijsUitRij).filter((p): p is ShoppingProductPrijs => p !== null);
+  return eenRijPerProduct(rows.map(productStandUitRij).filter((p): p is ProductStand => p !== null));
+}
+
+/**
+ * De zoektermen van Performance Max MET kosten (elke nacht, alleen bij een actieve PMax-campagne): de
+ * zoektermcategorieën (campaign_search_term_insight) leveren geen kosten. campaign_search_term_view heeft
+ * metrics.cost_micros, conversions en conversions_value, en segments.month; "If keyword-related segments are used,
+ * Performance Max data will be excluded from the results": daarom geen zoekwoordsegment.
+ * https://developers.google.com/google-ads/api/fields/v23/campaign_search_term_view (ook in v26). Alleen het venster
+ * dat we bewaren (de vorige en de lopende maand; snoeiregel van migratie 077, uitgebreid in 135).
+ */
+export async function getPmaxZoektermenByMonth(credentials: GoogleAdsCredentials, customerId: string, van: string, tot: string): Promise<PmaxZoektermRij[]> {
+  const rows = await queryGoogleAds(credentials, customerId, `
+    SELECT
+      campaign.id,
+      campaign.name,
+      campaign_search_term_view.search_term,
+      segments.month,
+      metrics.impressions,
+      metrics.clicks,
+      metrics.cost_micros,
+      metrics.conversions,
+      metrics.conversions_value
+    FROM campaign_search_term_view
+    WHERE segments.date BETWEEN '${van}' AND '${tot}'
+      AND campaign.advertising_channel_type = 'PERFORMANCE_MAX'
+      AND metrics.impressions > 0
+  `);
+  return rows.map(pmaxZoektermUitRij).filter((r): r is PmaxZoektermRij => r !== null);
 }
 
 export interface CheckoutFunnelRow {
@@ -3835,11 +4153,20 @@ export interface AudiencePerformanceRow {
   audienceName: string;
   /** Het type in de woorden van de lezers (lib/audience/audience-split.ts): zie doelgroepType. */
   audienceType: string | null;
+  /** Pakket 1 (migratie 135): het id van de doelgroeplijst (ad_group_criterion.user_list.user_list), alleen bij
+   *  USER_LIST; daarmee legt de remarketingdetector de rij naast de grootte uit ads_user_lists. */
+  userListId?: string | null;
   impressions: number;
   clicks: number;
   cost: number;
   conversions: number;
   conversionsValue: number;
+}
+
+/** "customers/1/userLists/42" wordt "42"; leeg of iets anders: null. */
+export function userListIdUitResource(resource: unknown): string | null {
+  const m = /userLists\/(\d+)\s*$/.exec(String(resource ?? ""));
+  return m ? m[1] : null;
 }
 
 /**
@@ -3886,6 +4213,7 @@ export async function getAudiencePerformanceByMonth(
         ad_group_criterion.criterion_id,
         ad_group_criterion.display_name,
         ad_group_criterion.type,
+        ad_group_criterion.user_list.user_list,
         segments.month,
         metrics.impressions,
         metrics.clicks,
@@ -3915,6 +4243,9 @@ export async function getAudiencePerformanceByMonth(
         audienceId: String(crit.criterionId || crit.criterion_id || ""),
         audienceName: crit.displayName || crit.display_name || "",
         audienceType: doelgroepType(crit.type),
+        // Pakket 1: https://developers.google.com/google-ads/api/fields/v23/ad_group_criterion (user_list.user_list).
+        userListId: userListIdUitResource(((crit as unknown as Record<string, Record<string, unknown> | undefined>).userList ?? (crit as unknown as Record<string, Record<string, unknown> | undefined>).user_list)?.userList
+          ?? ((crit as unknown as Record<string, Record<string, unknown> | undefined>).userList ?? (crit as unknown as Record<string, Record<string, unknown> | undefined>).user_list)?.user_list),
         impressions: m.impressions || 0,
         clicks: m.clicks || 0,
         cost: (m.costMicros || m.cost_micros || 0) / 1_000_000,
@@ -4196,6 +4527,9 @@ export interface PmaxAssetPerformanceRow {
   cost: number;
   conversions: number;
   conversionsValue: number;
+  /** Pakket 1 (migratie 135; 0 operaties): asset_group_asset.primary_status en policy_summary.approval_status. */
+  primaryStatus?: string | null;
+  approvalStatus?: string | null;
 }
 
 export async function getPmaxAssetPerformanceByMonth(
@@ -4221,6 +4555,8 @@ export async function getPmaxAssetPerformanceByMonth(
         asset_group.id,
         asset_group.name,
         asset_group_asset.field_type,
+        asset_group_asset.primary_status,
+        asset_group_asset.policy_summary.approval_status,
         asset.id,
         asset.type,
         asset.text_asset.text,
@@ -4269,6 +4605,10 @@ export async function getPmaxAssetPerformanceByMonth(
         cost: Number(m?.costMicros || m?.cost_micros || 0) / 1_000_000,
         conversions: Number(m?.conversions || 0),
         conversionsValue: Number(m?.conversionsValue || m?.conversions_value || 0),
+        // Pakket 1: afgekeurd of beperkt (https://developers.google.com/google-ads/api/fields/v23/asset_group_asset).
+        primaryStatus: tekstOfNull(aga?.primaryStatus ?? aga?.primary_status),
+        approvalStatus: tekstOfNull(((aga as unknown as Record<string, Record<string, unknown> | undefined>)?.policySummary ?? (aga as unknown as Record<string, Record<string, unknown> | undefined>)?.policy_summary)?.approvalStatus
+          ?? ((aga as unknown as Record<string, Record<string, unknown> | undefined>)?.policySummary ?? (aga as unknown as Record<string, Record<string, unknown> | undefined>)?.policy_summary)?.approval_status),
       };
     });
   } catch (e) { recordFetchFailure("getPmaxAssetPerformanceByMonth", e); return []; }
@@ -4734,7 +5074,10 @@ export async function getRsaAssetMetricsByMonth(
 }
 
 /**
- * Ad-metadata met de final URL (voor de landing-audit): een momentopname, geen tijdreeks.
+ * Ad-metadata met de final URL (voor de landing-audit): een momentopname, geen tijdreeks. Sinds pakket 1 (10 december
+ * 2026, migratie 135) ook de beoordeling (policy_summary), de primaire status met redenen en de advertentiesterkte, in
+ * dezelfde vraag (0 operaties): https://developers.google.com/google-ads/api/fields/v23/ad_group_ad. Wekelijks (de
+ * wekelijkse laag); de beleidsdetector van de maandanalyse leest ze (lib/analysis/maand-v3/detectoren-beleid.ts).
  */
 export async function getAdMeta(credentials: GoogleAdsCredentials, customerId: string): Promise<AdMetaApiResult[]> {
   const rows = await queryGoogleAds(credentials, customerId, `
@@ -4744,7 +5087,12 @@ export async function getAdMeta(credentials: GoogleAdsCredentials, customerId: s
       ad_group_ad.ad.id,
       ad_group_ad.ad.type,
       ad_group_ad.ad.final_urls,
-      ad_group_ad.status
+      ad_group_ad.status,
+      ad_group_ad.policy_summary.approval_status,
+      ad_group_ad.policy_summary.review_status,
+      ad_group_ad.primary_status,
+      ad_group_ad.primary_status_reasons,
+      ad_group_ad.ad_strength
     FROM ad_group_ad
     WHERE ad_group_ad.status != 'REMOVED'
   `);

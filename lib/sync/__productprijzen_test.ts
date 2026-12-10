@@ -32,15 +32,20 @@ check("moetPrijzenVragen: alles al met een Merchant-prijs: nee", !moetPrijzenVra
 // De vraag in de API en de plek in de sync (bronnen lezen: de orchestrator is niet zonder Supabase en Google te draaien).
 const api = readFileSync("lib/api/google-ads.ts", "utf8");
 const sync = readFileSync("lib/sync/orchestrator.ts", "utf8");
-const vraag = /export async function getShoppingProductPrijzen\([\s\S]*?FROM shopping_product\s*`/.exec(api)?.[0] ?? "";
-check("de vraag: item_id, price_micros en currency_code uit shopping_product, zonder datumsegment (v23 weigert dat)",
-  /shopping_product\.item_id/.test(vraag) && /shopping_product\.price_micros/.test(vraag) && /shopping_product\.currency_code/.test(vraag) && !/segments\./.test(vraag), vraag);
+// Sinds pakket 1 (10 december 2026) is de vraag de productcatalogus (getShoppingProducten, lib/sync/pakket1.ts): ook
+// status, issues, labels en merk; de prijs komt eruit met prijzenUitProducten.
+const vraag = /export async function getShoppingProducten\([\s\S]*?FROM shopping_product[\s\S]*?`/.exec(api)?.[0] ?? "";
+check("de vraag: item_id, price_micros en currency_code uit shopping_product, zonder datumSEGMENT (v23 weigert dat; een datum in de WHERE mag)",
+  /shopping_product\.item_id/.test(vraag) && /shopping_product\.price_micros/.test(vraag) && /shopping_product\.currency_code/.test(vraag)
+  && !/SELECT[\s\S]*segments\.[\s\S]*FROM/.test(vraag) && /WHERE segments\.date BETWEEN/.test(vraag), vraag);
 check("de sync vraagt alleen als moetPrijzenVragen het zegt, en een fout laat de sync niet falen",
   /if \(moetPrijzenVragen\(prodRaw\.map\(\(p\) => p\.productId\), merchantMetPrijs\)\) \{\s*try \{/.test(sync) && /productprijzen \(shopping_product\) van \$\{clientId\} niet opgehaald/.test(sync));
 check("mc_price: Merchant gaat voor, dan de prijs uit Google Ads, anders leeg",
   /mc_price: readPrice\(pricePayload\) \?\? prijsPerProduct\.get\(normalizeOfferId\(p\.productId\)\) \?\? null,/.test(sync));
-check("de prijs in de valuta van het account (accountValuta), niet een andere munt", /prijzenPerProduct\(await getShoppingProductPrijzen\(credentials, customerId\), accountValuta\)/.test(sync)
-  && sync.indexOf("const accountValuta = valutaUitGoogleRijen(monthlyRaw)") < sync.indexOf("getShoppingProductPrijzen(credentials"));
+check("de prijs in de valuta van het account (accountValuta), niet een andere munt",
+  /prijzenUitProducten\(catalogus\.rijen, accountValuta\)/.test(sync) && /opgeslagenPrijzen\(supabase, clientId, accountValuta\)/.test(sync)
+  && /prijzenUitProducten\(await getShoppingProducten\(credentials, customerId, venster\.van, venster\.tot\), accountValuta\)/.test(sync)
+  && sync.indexOf("const accountValuta = valutaUitGoogleRijen(monthlyRaw)") < sync.indexOf("getShoppingProducten(credentials"));
 const quotum = readFileSync("lib/sync/quotum.ts", "utf8");
 check("het quotum staat erbij (kop van quotum.ts)", /De productprijzen \(blok C-d, C7, lib\/sync\/productprijzen\.ts\)/.test(quotum));
 

@@ -22,7 +22,9 @@ export type DetectorNaam = "accounttype" | "meting" | "breuk" | "seizoen" | "mix
   // Blok C-c (detectoren-blok-c-data.ts): S-01 productdata en de feed (C5), te weinig data voor slim bieden (C6b).
   | "productdata" | "bieden"
   // Blok C-d: de afspraken met de klant uit de klantfeiten (migratie 129, lib/memory/klantfeiten.ts).
-  | "afspraken";
+  | "afspraken"
+  // Pakket 1 van het sync-advies (detectoren-sync-stand.ts): afkeuringen en zichtbaarheid (S-03).
+  | "beleid";
 
 export type DiagnoseUitkomst = "groen" | "oranje" | "rood" | "niet_beoordeeld";
 

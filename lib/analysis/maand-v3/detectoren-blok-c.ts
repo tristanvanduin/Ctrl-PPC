@@ -35,6 +35,7 @@
 // Zuiver en zonder IO; leest het blad (en de biedstrategieën voor de bundels). Getest in
 // lib/analysis/maand-v3/__blok_c_detectoren_test.ts.
 
+import { kleineLijsten } from "./detectoren-sync-stand";
 import type { CampagneStrategie, Strategiesoort } from "@/lib/analysis/actiepoort";
 import { themaWoorden } from "@/lib/second-opinion/zoektermen";
 import { opsomming } from "@/lib/util/tekst";
@@ -460,7 +461,10 @@ export const REMARKETING_VRAAG_RLSA = "Staan er remarketinglijsten op de Search-
  * pauzeren is nooit de enige remarketingactie (het format voegt de opbouw dan toe). Null zonder
  * remarketingcampagne met doelgroepcijfers.
  */
-export function diagnoseRemarketing(blad: FeitenBlad, opts: { strategieen: readonly CampagneStrategie[] | null | undefined; metingRood: boolean; metingGroen: boolean; wanneer: string }): Concept | null {
+export function diagnoseRemarketing(blad: FeitenBlad, opts: { strategieen: readonly CampagneStrategie[] | null | undefined; metingRood: boolean; metingGroen: boolean; wanneer: string; lijsten?: readonly Record<string, unknown>[] | null }): Concept | null {
+  // Pakket 1 (migratie 135, detectoren-sync-stand.ts): de doelgroeplijsten onder de minimale grootte van Google Ads,
+  // GEMETEN (ads_user_lists), naast "zonder bereik" uit het kostenaandeel. Null: niet gemeten, de tekst zoals voorheen.
+  const klein = kleineLijsten(blad, opts.lijsten);
   const focus = blad.focusMaand;
   const isRemarketing = (naam: string) => REMARKETING_NAAM.test(naam) || /^(?:DEMAND_GEN|DISPLAY)$/.test(typeVan(blad, opts.strategieen, naam));
   const aandelen = blad.feiten.filter((f) => f.basis === BASIS_DOELGROEP_AANDEEL && f.niveau === "doelgroep" && f.periode === focus && f.campagne && isRemarketing(f.campagne));
@@ -486,17 +490,17 @@ export function diagnoseRemarketing(blad: FeitenBlad, opts: { strategieen: reado
   const duur = !!orderwaarde && orderwaarde.waarde >= DREMPELS.remarketingDureOrderwaarde;
   const searchZonderDoelgroep = [...(blad.campagneTypes ?? new Map<string, string>()).entries()].some(([naam, type]) => type.toUpperCase() === "SEARCH"
     && !blad.feiten.some((f) => f.niveau === "doelgroep" && f.campagne === naam));
-  const nietTeZien = `Of de campagne dynamisch is (de productfeed gekoppeld) en de match rate van de product-id's staan niet in de data${searchZonderDoelgroep ? "; of er RLSA op de Search-campagnes draait, is niet te zien (geen doelgroepcijfers daar)" : ""}.`;
+  const nietTeZien = `Of de campagne dynamisch is (de productfeed gekoppeld) en de match rate van de product-id's staan niet in de data${searchZonderDoelgroep ? "; of er RLSA op de Search-campagnes draait, is niet te zien (geen doelgroepcijfers daar)" : ""}.${klein ? ` ${klein.tekst}` : ""}`;
   const vragen = [REMARKETING_VRAAG_FEED, ...(searchZonderDoelgroep ? [REMARKETING_VRAAG_RLSA] : [])];
   if (smal.length === 0) {
     return {
       regel: "R13", detector: "remarketing", uitkomst: "groen", label: "remarketing gebruikt meer dan één lijst met bereik",
       toelichting: `${campagnes.map(q).join(", ")}: geen brede lijst boven de grens en geen productlijst zonder bereik. ${nietTeZien}`,
-      bewijs: ids(...aandelen).slice(0, 6), zekerheid: "middel", campagnes, gevolgen: { ...geenGevolgen(), vragen },
+      bewijs: [...ids(...aandelen).slice(0, 6), ...(klein?.bewijs ?? [])], zekerheid: "middel", campagnes, gevolgen: { ...geenGevolgen(), vragen },
     };
   }
   const eerste = smal[0];
-  const bewijs = ids(...smal.flatMap((p) => [...p.breed, ...p.zonderBereik]), orderwaarde);
+  const bewijs = [...ids(...smal.flatMap((p) => [...p.breed, ...p.zonderBereik]), orderwaarde), ...(klein?.bewijs ?? [])];
   const toelichting = [
     ...smal.map((p) => `${q(p.campagne)}: ${[
       p.breed.length > 0 ? `${p.breed.map((f) => `${q(f.naam)} ${v(f)}`).join(", ")}` : "",

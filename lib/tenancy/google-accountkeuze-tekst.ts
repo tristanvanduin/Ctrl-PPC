@@ -87,15 +87,23 @@ export function googleStatusLabel(status: string): string {
 export const GOOGLE_DAGQUOTA = 2880;
 /** T-AQ1 eist dat de meting hier niet boven komt. */
 export const OPERATIES_EERSTE_SYNC_GEMETEN = 219;
-export const OPERATIES_NACHTSYNC_GEMETEN = 46;
+/**
+ * Een VOLLE nachtsync. 46 tot pakket 1 (10 december 2026, lib/sync/pakket1.ts, migratie 135): de zoekwoordinventaris en
+ * de doelgroeplijsten (elk 1 verzoek, wekelijks) maken een volle nacht 48; de nep-database van T-AQ1 heeft de tabellen.
+ * Niet in deze meting (het nep-account heeft geen Shopping of PMax): de productcatalogus (+1, wekelijks, alleen met
+ * Shopping of PMax; de prijsvraag van elke nacht vervalt ervoor) en de PMax-zoektermen (+1 per account met een actieve
+ * PMax-campagne, niet per campagne). De marge van metMarge (60) en de aangenomen PMax-campagnes vangen die op.
+ */
+export const OPERATIES_NACHTSYNC_GEMETEN = 48;
 /**
  * Een GEWONE nacht met de wekelijkse laag (lib/sync/wekelijkse-laag.ts): niet de weekdag van het account, niets
- * gewijzigd. De zes wekelijkse vragen (advertenties, afbeeldingen, drie uitsluitingenvragen, de lijst van
- * conversieacties) vallen weg, de poort (change_status) komt erbij: 46 - 6 + 1 = 41. De campagne-instellingen blijven
+ * gewijzigd. De acht wekelijkse vragen (advertenties, afbeeldingen, drie uitsluitingenvragen, de lijst van
+ * conversieacties, en sinds pakket 1 de zoekwoordinventaris en de doelgroeplijsten) vallen weg, de poort (change_status)
+ * komt erbij: 48 - 8 + 1 = 41. De campagne-instellingen blijven
  * elke nacht. T-AQ1 meet het. De quotasom hieronder rekent bewust met de VOLLE nacht (OPERATIES_NACHTSYNC_GEMETEN): op
  * de eerste nacht na een wijziging van de conversieselectie, of als change_status faalt, haalt elk account alles op,
- * en dan is het slechtste geval 47 (de poort plus alles; kop van lib/sync/quotum.ts). metMarge geeft voor 41, 46 en
- * 47 allemaal 60 of minder.
+ * en dan is het slechtste geval 49 (de poort plus alles; kop van lib/sync/quotum.ts). metMarge geeft voor 41, 48 en
+ * 49 allemaal 60.
  */
 export const OPERATIES_NACHTSYNC_INCREMENTEEL_GEMETEN = 41;
 export const OPERATIES_PER_PMAX_CAMPAGNE = 2;

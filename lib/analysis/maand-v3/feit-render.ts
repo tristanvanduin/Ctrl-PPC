@@ -18,7 +18,7 @@
 import { formatBedrag } from "@/lib/format/bedrag";
 import { maandPlus, type GetalSoort, type Metriek, type Niveau } from "@/lib/eval/cijfercontrole";
 import {
-  BASIS_AG_3M, BASIS_AG_TREND, BASIS_BIEDSTRATEGIE, BASIS_DOEL, BASIS_HOOGSTE, BASIS_LAAGSTE, BASIS_MEDIAAN, BASIS_REEKS_HOOGSTE, BASIS_REEKS_LAAGSTE, BASIS_REEKS_MEDIAAN,
+  BASIS_AG_3M, BASIS_AG_TREND, BASIS_AANBEVOLEN_BUDGET, BASIS_BIEDSTRATEGIE, BASIS_DOEL, BASIS_HOOGSTE, BASIS_LAAGSTE, BASIS_MEDIAAN, BASIS_REEKS_HOOGSTE, BASIS_REEKS_LAAGSTE, BASIS_REEKS_MEDIAAN,
   METRIEK_LABEL, maandTekst, type BladFeit, type FeitenBlad, type Ranglijst,
 } from "./feitenblad";
 import { DIAGNOSE_BASES } from "./diagnose-feiten";
@@ -97,6 +97,7 @@ export function vergelijkingLabel(f: BladFeit, focus: string): string {
       if (f.basis === BASIS_MEDIAAN) return "(mediaan van 12 maanden)";
       if (f.basis === BASIS_DOEL) return "(ingesteld doel)";
       if (f.basis === BASIS_BIEDSTRATEGIE) return f.metriek === "budget" ? "(dagbudget van vandaag)" : "(doel van de biedstrategie, vandaag)";
+      if (f.basis === BASIS_AANBEVOLEN_BUDGET) return "(aanbevolen dagbudget van Google, een aanbeveling, vandaag)";
       if (f.basis === BASIS_AG_3M) return "(gemiddeld per maand over 3 maanden)";
       if (f.basis === BASIS_REEKS_LAAGSTE) return "(laagste van de 12 maanden ervoor)";
       if (f.basis === BASIS_REEKS_HOOGSTE) return "(hoogste van de 12 maanden ervoor)";

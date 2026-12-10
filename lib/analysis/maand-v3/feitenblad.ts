@@ -255,6 +255,17 @@ export interface FeitenInvoer {
   /** laadProductLabels stopte op zijn plafond: het labelfeit gaat over de geladen rijen (BASIS_LABEL_DEKKING_AFGEKAPT). */
   productLabelsAfgekapt?: boolean;
   /**
+   * Pakket 1 van het sync-advies (migratie 135; lib/analysis/maand-v3/sync-stand.ts laadt ze). Elk null of weggelaten:
+   * niet gemeten (geen feit). De productcatalogus (ads_shopping_products), de status van advertenties (google_ads_ad_meta)
+   * en PMax-assets (ads_pmax_asset_performance), de zoekwoordinventaris (ads_keyword_inventaris) en de doelgroeplijsten
+   * (ads_user_lists).
+   */
+  catalogus?: readonly Rij[] | null;
+  advertentieStatus?: readonly Rij[] | null;
+  pmaxAssetStatus?: readonly Rij[] | null;
+  zoekwoordInventaris?: readonly Rij[] | null;
+  doelgroeplijsten?: readonly Rij[] | null;
+  /**
    * Per bron die niet elke nacht ververst wordt (lib/sync/wekelijkse-laag.ts, bronStanden): wanneer laatst volledig
    * opgehaald. Elk wordt een B-feit met de datum, zodat de analyse nooit stilletjes een oude stand leest. Weggelaten:
    * de route kende de stand niet (dan staat er een B-feit dat de stand onbekend is).
@@ -452,6 +463,8 @@ function verspildeTermFeiten(rijen: readonly Rij[], focus: string): Feit[] {
 export const BASIS_AG_3M = "gemiddelde per maand over 3 maanden (aggregate-adgroups)";
 export const BASIS_AG_TREND = "tegen de 3 maanden ervoor (aggregate-adgroups)";
 export const BASIS_BIEDSTRATEGIE = "biedstrategie (stand van vandaag)";
+/** Pakket 1 (migratie 135): het dagbudget dat Google aanbeveelt (campaign_budget.recommended_budget_amount_micros). */
+export const BASIS_AANBEVOLEN_BUDGET = "aanbevolen dagbudget van Google (een aanbeveling van Google, geen doel; stand van vandaag)";
 export const BASIS_REEKS_LAAGSTE = "laagste van de 12 maanden ervoor";
 export const BASIS_REEKS_HOOGSTE = "hoogste van de 12 maanden ervoor";
 export const BASIS_REEKS_MEDIAAN = "mediaan van de 12 maanden ervoor";
@@ -499,6 +512,8 @@ function biedstrategieFeiten(campagnes: readonly CampagneStrategie[], focus: str
       uit.push({ ...basis, soort: roas ? "ratio" : "bedrag", metriek: roas ? "roas" : "cpa", waarde: c.doel });
     }
     if (c.dagbudget !== null && Number.isFinite(c.dagbudget) && c.dagbudget > 0) uit.push({ ...basis, soort: "bedrag", metriek: "budget", waarde: c.dagbudget });
+    // Pakket 1: het aanbevolen budget van Google, onder een eigen basis (nooit te verwarren met het eigen dagbudget).
+    if (c.aanbevolenBudget != null && Number.isFinite(c.aanbevolenBudget) && c.aanbevolenBudget > 0) uit.push({ ...basis, basis: BASIS_AANBEVOLEN_BUDGET, soort: "bedrag", metriek: "budget", waarde: c.aanbevolenBudget });
   }
   return uit;
 }
@@ -679,6 +694,9 @@ export function bouwFeitenblad(invoer: FeitenInvoer): FeitenBlad {
       doelgroepen: invoer.doelgroepen, zoektermen: invoer.zoektermen, uitsluitingen: invoer.uitsluitingen,
       conversieactieMaanden: invoer.conversieactieMaanden, productLabels: invoer.productLabels, productLabelsAfgekapt: invoer.productLabelsAfgekapt,
       margeKlant: marge?.soort === "marge" ? marge.fractie : null,
+      catalogus: invoer.catalogus, advertentieStatus: invoer.advertentieStatus, pmaxAssetStatus: invoer.pmaxAssetStatus,
+      zoekwoordInventaris: invoer.zoekwoordInventaris, doelgroeplijsten: invoer.doelgroeplijsten,
+      actieveCampagnes: invoer.biedstrategieen && invoer.biedstrategieen.length > 0 ? new Set(invoer.biedstrategieen.filter((c) => c.actief).map((c) => c.naam)) : null,
     }),
   ];
   const register = bouwFeitenregister({

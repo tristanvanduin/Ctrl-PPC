@@ -98,9 +98,16 @@ export function actieRijen(acties: readonly GoogleAdsConversionAction[], clientI
     attribution_model: a.attributionModel ?? null,
     click_through_lookback_window_days: a.clickThroughLookbackWindowDays ?? null,
     ga4_event_name: a.ga4EventName ?? null,
+    // Pakket 1 (migratie 135): het laatste signaal van de tag en de laatste conversie (metrics op conversion_action, 0
+    // operaties). Zonder 135 laat de orchestrator ze weg (ACTIE_KOLOMMEN_135, lib/sync/kolom-terugval.ts).
+    last_request_at: a.laatsteVerzoekOp ?? null,
+    last_conversion_date: a.laatsteConversieDatum ?? null,
     synced_at: nu,
   }));
 }
+
+/** De kolommen van ads_conversion_actions die migratie 135 toevoegt. */
+export const ACTIE_KOLOMMEN_135: readonly string[] = ["last_request_at", "last_conversion_date"];
 
 /** De rijen voor ads_conversion_action_monthly, opgeteld per sleutel (een campagne kan dezelfde actie in één maand niet twee keer hebben, maar een herhaalde rij mag de upsert niet breken). */
 export function maandRijen(rijen: readonly ConversieactieMaandRij[], clientId: string, nu: string): Record<string, unknown>[] {

@@ -29,17 +29,24 @@ export function zonderKolommen(rij: Record<string, unknown>, kolommen: readonly 
   return uit;
 }
 
+type Vorm = (rij: Record<string, unknown>) => Record<string, unknown>;
+
 /**
  * Schrijft `rijen` met `schrijf`; faalt dat op een schemaachterstand (isSchemaAchterstand), dan nog één keer met
  * `oudeVorm` op elke rij. Geeft het aantal geschreven rijen terug; gooit bij elke andere fout.
+ *
+ * Meer migraties achter elkaar (134 en 135, pakket 1 van 10 december 2026): geef dan een LIJST oude vormen, van de
+ * nieuwste naar de oudste (eerst zonder de kolommen van 135, dan ook zonder die van 134). Zo verliest een database die
+ * 134 wel heeft en 135 niet, de velden van 134 niet. Elke vorm krijgt één poging, alleen na een schemaachterstand.
  */
 export async function schrijfMetTerugval(
   tabel: string,
   migratie: string,
   rijen: Record<string, unknown>[],
   schrijf: (rijen: Record<string, unknown>[]) => Promise<number>,
-  oudeVorm: (rij: Record<string, unknown>) => Record<string, unknown>,
+  oudeVorm: Vorm | readonly Vorm[],
 ): Promise<number> {
+  const vormen: readonly Vorm[] = typeof oudeVorm === "function" ? [oudeVorm] : oudeVorm;
   try {
     return await schrijf(rijen);
   } catch (e) {
@@ -48,6 +55,13 @@ export async function schrijfMetTerugval(
       gemeld.add(tabel);
       logger.warn(`[sync] ${tabel}: de kolommen of de CHECK van ${migratie} staan nog niet in de database; geschreven zonder de nieuwe velden.`);
     }
-    return schrijf(rijen.map(oudeVorm));
+    for (let i = 0; i < vormen.length; i++) {
+      try {
+        return await schrijf(rijen.map(vormen[i]));
+      } catch (e2) {
+        if (i === vormen.length - 1 || !isSchemaAchterstand(e2)) throw e2;
+      }
+    }
+    throw e;
   }
 }

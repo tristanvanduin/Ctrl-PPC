@@ -30,7 +30,22 @@ export interface AdMetaApiResult {
   adType: string | null;
   finalUrl: string | null; // de eerste uit final_urls, null bij leeg
   status: string | null;
+  /**
+   * Pakket 1 (migratie 135; 0 operaties, zelfde vraag): de beoordeling en de sterkte. ad_group_ad.policy_summary
+   * .approval_status (APPROVED, APPROVED_LIMITED, AREA_OF_INTEREST_ONLY, DISAPPROVED) en .review_status,
+   * ad_group_ad.primary_status (ELIGIBLE, LIMITED, NOT_ELIGIBLE, PAUSED, PENDING, REMOVED) met de redenen, en
+   * ad_group_ad.ad_strength (EXCELLENT, GOOD, AVERAGE, POOR, PENDING, NO_ADS). Nagekeken in
+   * https://developers.google.com/google-ads/api/fields/v23/ad_group_ad (ook in v26). Optioneel: oude nep-rijen.
+   */
+  approvalStatus?: string | null;
+  reviewStatus?: string | null;
+  primaryStatus?: string | null;
+  primaryStatusReasons?: string[];
+  adStrength?: string | null;
 }
+
+/** De kolommen van google_ads_ad_meta die migratie 135 toevoegt (zonder 135: weggelaten, lib/sync/kolom-terugval.ts). */
+export const AD_META_KOLOMMEN_135: readonly string[] = ["approval_status", "review_status", "primary_status", "primary_status_reasons", "ad_strength"];
 
 type ApiRow = Record<string, unknown>;
 
@@ -130,6 +145,11 @@ export function mapAdMetaApiRow(row: ApiRow): AdMetaApiResult | null {
     adType: asString(ad.type),
     finalUrl,
     status: asString(adGroupAd.status),
+    approvalStatus: asString(field(field(adGroupAd, "policySummary", "policy_summary"), "approvalStatus", "approval_status")),
+    reviewStatus: asString(field(field(adGroupAd, "policySummary", "policy_summary"), "reviewStatus", "review_status")),
+    primaryStatus: asString(field(adGroupAd, "primaryStatus", "primary_status")),
+    primaryStatusReasons: (() => { const r = field(adGroupAd, "primaryStatusReasons", "primary_status_reasons"); return Array.isArray(r) ? r.map(String).filter(Boolean) : []; })(),
+    adStrength: asString(field(adGroupAd, "adStrength", "ad_strength")),
   };
 }
 
@@ -218,6 +238,11 @@ export function adMetaToDbRow(result: AdMetaApiResult, clientId: string): Record
     ad_type: result.adType,
     final_url: result.finalUrl,
     status: result.status,
+    approval_status: result.approvalStatus ?? null,
+    review_status: result.reviewStatus ?? null,
+    primary_status: result.primaryStatus ?? null,
+    primary_status_reasons: result.primaryStatusReasons && result.primaryStatusReasons.length > 0 ? result.primaryStatusReasons.join(",") : null,
+    ad_strength: result.adStrength ?? null,
     updated_at: new Date().toISOString(),
   };
 }

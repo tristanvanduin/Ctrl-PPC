@@ -27,7 +27,7 @@ function antwoord(vraag: string): unknown {
   if (/FROM customer_client/.test(vraag)) {
     return [{ results: [{ customerClient: { id: "9990001234", descriptiveName: "Meubelvoorbeeld.com", timeZone: "America/New_York", ...(klantZonderValuta ? {} : { currencyCode: "USD" }) } }] }];
   }
-  if (!/FROM customer\b/.test(vraag) || !/segments\.month/.test(vraag) || /segments\.device|conversion_action/.test(vraag)) return [];
+  if (!/FROM customer\b/.test(vraag) || !/segments\.month/.test(vraag) || /segments\.device|segments\.conversion_action/.test(vraag)) return [];
   const customer = /customer\.currency_code/.test(vraag) && googleValuta !== undefined ? { customer: { currencyCode: googleValuta } } : {};
   return [{ results: [{
     ...customer,
@@ -85,7 +85,7 @@ async function main() {
     sb.seed("accounts", [{ client_id: "gads-9990001234", name: "Meubelvoorbeeld.com", source: "google-ads", external_id: "9990001234", agency_id: null }]);
     vragen.length = 0;
     await sync(sb, "gads-9990001234");
-    const basis = vragen.filter((q) => /FROM customer\b/.test(q) && /segments\.month/.test(q) && !/conversion_action/.test(q) && !/segments\.device/.test(q));
+    const basis = vragen.filter((q) => /FROM customer\b/.test(q) && /segments\.month/.test(q) && !/segments\.conversion_action/.test(q) && !/segments\.device/.test(q));
     check("de basisvraag (kosten, klikken) vraagt de valuta mee", basis.length === 1 && basis[0].includes("customer.currency_code"), basis.join(" | "));
     check("accounts.currency = USD", (sb.tables.accounts ?? [])[0]?.currency === "USD", JSON.stringify(sb.tables.accounts));
   }

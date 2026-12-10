@@ -102,11 +102,12 @@ export const DYNAMISCHE_PLEKKEN: readonly DynamischePlek[] = [
 
 /**
  * Tabellen waarvan de migratie klaarstaat maar nog niet gedraaid is (besluit eigenaar), en waarvan
- * de code het ontbreken opvangt. Zelfde begrip en zelfde twee tabellen als KLAARGEZET in
+ * de code het ontbreken opvangt. Zelfde begrip als KLAARGEZET in
  * scripts/check-datagrond.mjs. Bestaat de tabel eenmaal, dan geldt de sleutelregel gewoon weer.
  */
 export const KLAARGEZETTE_TABELLEN: Readonly<Record<string, string>> = {
   meta_app_gebruikers: "migratie 112; de Meta-callback vangt een ontbrekende tabel op (lib/meta/gegevensverwijdering.ts)",
+  ads_account_instellingen: "migratie 135 (NIET GEDRAAID); zonder tabel schrijft de sync er niets in (lib/sync/pakket1.ts, bestaandeTabellen)",
   meta_verwijderbevestigingen: "migratie 112; de verwijderroute antwoordt 503 zonder tabel (lib/meta/gegevensverwijdering.ts)",
 };
 

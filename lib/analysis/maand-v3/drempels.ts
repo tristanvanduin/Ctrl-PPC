@@ -223,4 +223,19 @@ export const DREMPELS = {
   // marge ingedeeld, en is bucketing een kans. Daarboven zijn de labels er; welke indeling ze maken, blijft
   // een vraag (wij zien de waarden, niet hun betekenis).
   customLabelsMinDekking: 50,
+
+  // Pakket 1 van het sync-advies (10 december 2026; de standen uit lib/sync/pakket1.ts, migratie 135).
+  /**
+   * Een doelgroeplijst met minder gebruikers dan dit (size_for_search EN size_for_display) levert niet: de minimale
+   * grootte van Google Ads voor een remarketinglijst (Google Ads-help, "About audience segment size": 100 actieve
+   * gebruikers in de laatste 30 dagen voor Display, Search en YouTube; na te kijken bij een wijziging van die regel).
+   */
+  lijstMinGrootte: 100,
+  /** Een kwaliteitsscore van hoogstens dit is laag (praktijk; C14: een bijzaak, nooit een hoofddiagnose). */
+  kwaliteitsscoreLaag: 3,
+  /**
+   * Een primaire actie waarvan de tag (of import) langer dan zoveel dagen niets stuurde, is "stil" (praktijk: langer
+   * dan het standaard conversievenster van Google Ads, 30 dagen).
+   */
+  conversieactieStilDagen: 30,
 } as const;

@@ -57,7 +57,7 @@ function gaql(v: NepVerzoek): string {
 }
 const isStream = (v: NepVerzoek) => v.url.includes(STREAM);
 const vanKlant = (v: NepVerzoek, id: string) => v.url.includes(`/customers/${id}/`);
-const isAccountMaanden = (q: string) => /FROM customer\b/.test(q) && /segments\.month/.test(q) && !/segments\.device/.test(q) && !/conversion_action/.test(q);
+const isAccountMaanden = (q: string) => /FROM customer\b/.test(q) && /segments\.month/.test(q) && !/segments\.device/.test(q) && !/segments\.conversion_action/.test(q);
 const isAccountDagen = (q: string) => /SELECT segments\.date,/.test(q) && /FROM customer\b/.test(q);
 const isZoekwoorden = (q: string) => /FROM keyword_view/.test(q);
 const isApparaatAccount = (q: string) => /segments\.device/.test(q) && /FROM customer\b/.test(q);
