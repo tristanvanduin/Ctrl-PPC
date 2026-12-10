@@ -475,7 +475,7 @@ ${productList || "Geen productdata beschikbaar"}`;
     const termKosten = searchTerms.reduce((x, t) => x + (Number(t.cost) || 0), 0);
     const termConversies = searchTerms.reduce((x, t) => x + (Number(t.conversions) || 0), 0);
     const referentieCpa = doelCpa > 0 ? doelCpa : termConversies > 0 ? termKosten / termConversies : null;
-    applySearchTermGuardrails(allVerdicts as any, { referentieCpa });
+    applySearchTermGuardrails(allVerdicts as unknown as Parameters<typeof applySearchTermGuardrails>[0], { referentieCpa });
     applyProductContextDecisioning(allVerdicts as any, productContext);
 
     // Compute run coverage
