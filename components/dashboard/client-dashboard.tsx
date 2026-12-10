@@ -1425,6 +1425,9 @@ export function ClientDashboard({ client: clientVanPagina, bewaardeWeergave = nu
           volg={() => indeling.volgKanaal(channel)}
           onBureauOpgeslagen={indeling.herlees}
           beginStap={paneelStap}
+          // Stap 1: het sjabloon van de klant, met dezelfde opslag als de editor van het Overzicht (akkoord
+          // eigenaar 10 december 2026). Alleen als hij het Overzicht ook mag aanpassen.
+          sjabloon={magAanpassen ? { huidig: geldendeIndeling.indeling.sjabloon, bureau: indeling.bureauIndeling, slaOp: indeling.slaOp } : undefined}
         />
       )}
     </div>

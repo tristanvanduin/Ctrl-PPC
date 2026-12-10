@@ -11,10 +11,17 @@
 //
 // DE OPBOUW (besluit eigenaar 7-8 december 2026, dezelfde als op het Overzicht, zie de kop van
 // indeling-editor.tsx en docs/editor-pagina-aanpassen.md): de knop "Pagina aanpassen" in de paginakop
-// opent hem, de link "Mist er iets? Voeg een blok toe" opent hem bij "Blok toevoegen". Zonder sjabloon:
-// 1 Blokken op deze pagina (met de vaste kop "Altijd bovenaan"), 2 Blok toevoegen, en de vaste voet.
-// Alleen plek, opbouw, woorden en opmaak: de handlers zijn die van vóór het herontwerp
-// (lib/indeling/__pagina_aanpassen_test.ts hasht ze).
+// opent hem, de link "Mist er iets? Voeg een blok toe" opent hem bij "Blok toevoegen".
+// 1 Kies een sjabloon (sinds 10 december 2026, akkoord eigenaar; alleen met de prop `sjabloon`), 2 Blokken
+// op deze pagina (met de vaste kop "Altijd bovenaan"), 3 Blok toevoegen, en de vaste voet. Zonder de prop
+// de oude nummering (1 Blokken, 2 Blok toevoegen).
+// Het sjabloon is dat van de KLANT, niet van dit tabblad: kiezen op Google geldt voor de hele klant, met
+// dezelfde opslag als de editor van het Overzicht (lib/indeling/kanaal-sjabloon.ts). Bij een klant met één
+// kanaal (geen tabblad Alle kanalen) is deze editor zo de volledige editor. Opslaan schrijft eerst het
+// sjabloon (alleen als er een ander gekozen is), dan de blokken van dit tabblad. Alleen voor "Alleen deze
+// klant": als bureaustandaard staat stap 1 er niet (het sjabloon van het bureau kies je op Alle kanalen).
+// De handlers van vóór het herontwerp zijn ongewijzigd (lib/indeling/__pagina_aanpassen_test.ts hasht ze);
+// het sjabloon zit in een eigen handler ervoor (opslaanMetSjabloon).
 //
 // Een dialoog, ook voor het toetsenbord: bij openen staat de focus in het paneel, Tab blijft erin,
 // Escape sluit vanaf overal (behalve in het ⋯-menu en bij een open i-bubbel), en bij sluiten gaat de
@@ -37,6 +44,10 @@ import { blokMenuActies, buurIndex } from "@/lib/indeling/editor-staat";
 import { kanaalProefrunZin, type Proefrun } from "@/lib/indeling/bureaustandaard";
 import type { IndelingRechten } from "@/lib/indeling/antwoord";
 import { TOEVOEG_KOP_ID, VAST_UITLEG, type PaneelStap } from "@/lib/indeling/pagina-aanpassen";
+import type { SjabloonId } from "@/lib/benchmark/sjabloon-voorstel";
+import type { BlokInstelling, DashboardIndeling } from "@/lib/indeling/sjablonen";
+import { moetSjabloonOpslaan, sjabloonOpslag } from "@/lib/indeling/kanaal-sjabloon";
+import { SjabloonKeuze } from "./sjabloon-keuze";
 import {
   ANNULEER_KLASSE, BlokMenu, DoelKeuze, Groepkop, KlantZietSchakelaar, PaneelKop, PaneelUitleg, PRIMAIR_KLASSE, Stap, TERUG_KLASSE, ToevoegRij,
   VoetKnoppen, escapeVoorIetsAnders, zichtbaarFocusbaar,
@@ -45,7 +56,7 @@ import {
 /** Wat er in het paneel met Tab bereikbaar is, voor de focusval. */
 const FOCUSBAAR = 'button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
-export function KanaalIndelingEditor({ clientId, klantNaam, kanaal, weergave, begin, bron, context, rechten, bureaustandaardStaat, onConcept, onSluit, slaOp, volg, onBureauOpgeslagen, beginStap = "sjabloon" }: {
+export function KanaalIndelingEditor({ clientId, klantNaam, kanaal, weergave, begin, bron, context, rechten, bureaustandaardStaat, onConcept, onSluit, slaOp, volg, onBureauOpgeslagen, beginStap = "sjabloon", sjabloon }: {
   clientId: string;
   klantNaam: string;
   kanaal: Kanaal;
@@ -67,6 +78,16 @@ export function KanaalIndelingEditor({ clientId, klantNaam, kanaal, weergave, be
   onBureauOpgeslagen: () => void;
   /** Waar het paneel opent: bovenaan (de knop) of bij "Blok toevoegen" (de link onderaan de pagina). */
   beginStap?: PaneelStap;
+  /**
+   * Stap 1, het sjabloon van de KLANT (lib/indeling/kanaal-sjabloon.ts): het huidige, de bureaustandaard
+   * van het Overzicht (zoals de Overzicht-editor hem meegeeft) en dezelfde opslag (useIndeling().slaOp).
+   * Weglaten: geen sjabloonstap.
+   */
+  sjabloon?: {
+    huidig: SjabloonId;
+    bureau: DashboardIndeling | null | undefined;
+    slaOp: (sjabloon: SjabloonId, blokken: readonly BlokInstelling[] | null) => Promise<string | null>;
+  };
 }) {
   const volgt = bron === "bureau" || bron === "product";
   const [concept, setConcept] = useState<KanaalConcept>(() => beginKanaalConcept(kanaal, begin, weergave, volgt));
@@ -76,6 +97,8 @@ export function KanaalIndelingEditor({ clientId, klantNaam, kanaal, weergave, be
   const [proef, setProef] = useState<Proefrun | null>(null);
   const [ookEigen, setOokEigen] = useState(false);
   const [sleept, setSleept] = useState<number | null>(null);
+  // Het sjabloon dat in deze editor gekozen is; null = niets gekozen (het huidige blijft).
+  const [gekozenSjabloon, setGekozenSjabloon] = useState<SjabloonId | null>(null);
   const naamKanaal = KANAAL_NAAM[kanaal];
 
   // Elke wijziging gaat meteen als voorbeeld naar het tabblad, en een eerdere proefrun telt niet meer.
@@ -131,6 +154,21 @@ export function KanaalIndelingEditor({ clientId, klantNaam, kanaal, weergave, be
     if (melding) { setFout(melding); return; }
     sluit();
   }
+
+  // Eerst het sjabloon van de klant (alleen als er een ander gekozen is), met dezelfde opslag als de
+  // Overzicht-editor; lukt dat niet, dan niets van dit tabblad. Daarna het gewone opslaan hierboven.
+  const opslaanMetSjabloon = async () => {
+    if (sjabloon && doel === "klant" && moetSjabloonOpslaan(gekozenSjabloon, sjabloon.huidig)) {
+      const v = sjabloonOpslag(gekozenSjabloon, weergave, sjabloon.bureau);
+      if (!v.ok) { setFout(v.fout); return; }
+      setBezig(true);
+      setFout(null);
+      const melding = await sjabloon.slaOp(v.indeling.sjabloon, v.indeling.blokken);
+      setBezig(false);
+      if (melding) { setFout(melding); return; }
+    }
+    await opslaan();
+  };
 
   async function terugNaarStandaard() {
     if (volgt) { sluit(); return; }
@@ -198,6 +236,8 @@ export function KanaalIndelingEditor({ clientId, klantNaam, kanaal, weergave, be
     if (e.shiftKey && document.activeElement === eerste) { e.preventDefault(); laatste.focus(); }
     else if (!e.shiftKey && document.activeElement === laatste) { e.preventDefault(); eerste.focus(); }
   };
+  // Stap 1 alleen met een sjabloon van de klant, en niet als bureaustandaard (zie de kop).
+  const metSjabloon = sjabloon !== undefined && doel === "klant";
   // Alle blokken van een kanaal zijn verplaatsbaar: één groep.
   const groep = concept.blokken.map((_, i) => i);
 
@@ -221,7 +261,15 @@ export function KanaalIndelingEditor({ clientId, klantNaam, kanaal, weergave, be
             : `Eigen indeling voor ${naamKanaal}.`}
         </p>
 
-        <Stap kopId="stap-blokken" titel="1 · Blokken op deze pagina"
+        {metSjabloon && sjabloon && (
+          <Stap kopId="stap-sjabloon" titel="1 · Kies een sjabloon"
+            uitleg={{ label: "Uitleg bij het sjabloon", tekst: "Het sjabloon bepaalt de opbouw van het Overzicht en de woorden in de kerncijfers (omzet, leads of conversies). Het geldt voor de hele klant; de blokken hieronder zijn alleen van dit tabblad." }}>
+            <SjabloonKeuze huidig={sjabloon.huidig} gekozen={gekozenSjabloon}
+              onKies={(s) => { setGekozenSjabloon(s === sjabloon.huidig ? null : s); setFout(null); }} />
+          </Stap>
+        )}
+
+        <Stap kopId="stap-blokken" titel={`${metSjabloon ? 2 : 1} · Blokken op deze pagina`}
           rechts={<span data-teller className="text-micro font-medium text-muted-foreground">{concept.blokken.length} van {MAX_BLOKKEN} blokken</span>}
           uitleg={{
             label: "Uitleg bij de blokken",
@@ -298,7 +346,7 @@ export function KanaalIndelingEditor({ clientId, klantNaam, kanaal, weergave, be
           </div>
         </Stap>
 
-        <Stap kopId={TOEVOEG_KOP_ID} titel="2 · Blok toevoegen" kopRef={toevoegKop}>
+        <Stap kopId={TOEVOEG_KOP_ID} titel={`${metSjabloon ? 3 : 2} · Blok toevoegen`} kopRef={toevoegKop}>
           {vol && <p className="text-micro text-muted-foreground">Het maximum van {MAX_BLOKKEN} blokken is bereikt. Haal eerst een blok weg.</p>}
           {inGalerij.length > 0 ? (
             <ul className="space-y-1.5">
@@ -347,7 +395,7 @@ export function KanaalIndelingEditor({ clientId, klantNaam, kanaal, weergave, be
               {bezig ? "Bezig…" : proef ? "Bevestigen" : "Proefrun"}
             </button>
           ) : (
-            <button type="button" disabled={bezig || !validatie.ok} onClick={opslaan} className={PRIMAIR_KLASSE}>
+            <button type="button" disabled={bezig || !validatie.ok} onClick={opslaanMetSjabloon} className={PRIMAIR_KLASSE}>
               {bezig ? "Opslaan…" : "Opslaan"}
             </button>
           )}

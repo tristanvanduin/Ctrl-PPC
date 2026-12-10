@@ -368,10 +368,12 @@ console.log("[C] het paneel van een kanaaltabblad");
     onConcept: () => {}, onSluit: () => {}, slaOp: leeg, volg: leeg, onBureauOpgeslagen: () => {},
   }));
   const g = k("google", null);
+  // Zonder de prop `sjabloon` (zoals hier) geen sjabloonstap en de oude nummering. Met de prop staat stap 1
+  // "Kies een sjabloon" er wel (akkoord eigenaar 10 december 2026): lib/indeling/__kanaal_sjabloon_test.ts.
   check("T-C1 de stappen zonder sjabloon, de vaste kop, en de kop van het paneel",
     g.includes("1 · Blokken op deze pagina") && g.includes("2 · Blok toevoegen") && g.includes("Altijd bovenaan") && g.includes("De kop met de kerncijfers")
     && g.includes(`${KANAAL_NAAM.google} van Klant`) && !g.includes("Kies een sjabloon"));
-  check("T-C1 de bron: geen sjabloon, geen keuzelijst", !/SJABLOON_IDS/.test(kanaalBron) && !/<select/.test(kanaalBron));
+  check("T-C1 de bron: geen eigen sjabloonlijst of keuzelijst (die staan in sjabloon-keuze.tsx)", !/SJABLOON_IDS/.test(kanaalBron) && !/<select/.test(kanaalBron));
   check("T-C1 de teller", /data-teller="true"[^>]*>9 van 12 blokken</.test(g));
   const meta = k("meta", [{ id: "beursweken" as never }, { id: "pacing" as never }]);
   check("T-C2 een blok zonder data: 'nu leeg' in de rij, de voorwaarde achter de i",
