@@ -179,7 +179,7 @@ console.log("\n4. Bedrading in de maandroute");
   check("stap 7B (de acties van stap 7) krijgt de strategietabel", /## Search Term actie-set\n\$\{actionTermsTabel\}\$\{strategieTabel\}/.test(route));
   check("stap 13 krijgt de strategietabel", /\$\{stapactieBlok[^\n]*\$\{strategieTabel\}/.test(route));
   check("de eindlaag krijgt de actiepoort, met de wijzigingen na de analysemaand en de afspraken met de klant", /keurActie: \(actie\) => keurActie\(actie, \{ campagnes: strategieen, gewijzigdNaPeriode: campagnesGewijzigdNa, afspraken: afsprakenVoorPoort, metingRood: metingRoodVoorPoort \}\)/.test(route));
-  check("de metadata van stap 1 noemt het budget 'vandaag' en een doel van 0 'onbekend'", /stand van vandaag, niet van de analysemaand/.test(route) && /bidding_strategy_target\) > 0 \? cm\.bidding_strategy_target : "onbekend"/.test(route));
+  check("de metadata van stap 1 noemt het budget 'vandaag' en een doel van 0 'onbekend'", /stand van vandaag, niet van de analysemaand/.test(route) && /bidding_strategy_target\) > 0 \? cm\.bidding_strategy_target : [^\n]*"onbekend"/.test(route));
 }
 
 console.log(`\n${passed} geslaagd, ${failed} gefaald`);

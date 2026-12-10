@@ -92,9 +92,11 @@ function leidAf(campaign: CampaignBidInput, maandenInVenster: number): Afgeleid 
   const target = num(campaign.biddingStrategyTarget);
   const strategie = (campaign.biddingStrategy ?? "").trim().toUpperCase();
   let targetRatio: number | null = null;
+  // Maximaliseren met een doel (maximize_conversions.target_cpa_micros, maximize_conversion_value.target_roas)
+  // werkt als tCPA/tROAS; sinds 10 december 2026 leest de sync dat doel (lib/api/google-ads.ts, getCampaignMetadata).
   if (target > 0) {
-    if (strategie === "TARGET_CPA" && cpa !== null) targetRatio = cpa / target;
-    if (strategie === "TARGET_ROAS" && roas !== null) targetRatio = roas / target;
+    if ((strategie === "TARGET_CPA" || strategie === "MAXIMIZE_CONVERSIONS") && cpa !== null) targetRatio = cpa / target;
+    if ((strategie === "TARGET_ROAS" || strategie === "MAXIMIZE_CONVERSION_VALUE") && roas !== null) targetRatio = roas / target;
   }
   return { kind, convPerMaand: conversions / maanden, hasValue: value > 0, cpa, roas, targetRatio };
 }

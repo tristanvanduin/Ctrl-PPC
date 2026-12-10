@@ -63,18 +63,20 @@ export function kanDoelHebben(strategie: string): boolean {
 export type DoelStand = "met_doel" | "zonder_doel" | "onbekend" | "geen_doel_mogelijk";
 
 /**
- * Heeft deze campagne een doel? "onbekend" is hier een echte uitkomst: de sync leest geen
- * portfoliostrategieën en geen doelen bij Maximaliseren (lib/api/google-ads.ts, getCampaignMetadata)
- * en schrijft dan 0. Op Meubelvoorbeeld.com stond bidding_strategy_target op 0 voor alle 23
+ * Heeft deze campagne een doel? "onbekend" is hier een echte uitkomst. Tot 10 december 2026 las de sync
+ * geen portfoliostrategieën en geen doelen bij Maximaliseren (lib/api/google-ads.ts, getCampaignMetadata)
+ * en schreef dan 0. Op Meubelvoorbeeld.com stond bidding_strategy_target op 0 voor alle 23
  * campagnes, ook voor de campagne op TARGET_CPA, en #16 zei "Slechts 0% heeft een doel".
  *
- * Een "zonder_doel" kan deze functie daarom nu niet geven: een 0 bij Maximaliseren is net zo goed
- * "niet gelezen". Pas als de sync die doelen leest (open punt), kan dat onderscheid gemaakt worden.
+ * Sinds migratie 134 zegt bidding_target_bron waar het doel vandaan kwam. Alleen "geen" (gelezen, en er
+ * is geen doel) geeft "zonder_doel"; zonder die kolom (een rij van vóór de reparatie, of migratie 134 niet
+ * gedraaid) blijft een 0 bij Maximaliseren "onbekend", want dan is het net zo goed "niet gelezen".
  */
-export function doelStand(c: { bidding_strategy: string; bidding_strategy_target: number | string | null }): DoelStand {
+export function doelStand(c: { bidding_strategy: string; bidding_strategy_target: number | string | null; bidding_target_bron?: string | null }): DoelStand {
   if (!kanDoelHebben(c.bidding_strategy)) return "geen_doel_mogelijk";
   const doel = Number(c.bidding_strategy_target ?? 0);
   if (Number.isFinite(doel) && doel > 0) return "met_doel";
+  if (c.bidding_target_bron === "geen" && STRATEGIE_MET_OPTIONEEL_DOEL.includes(c.bidding_strategy)) return "zonder_doel";
   // Een tCPA- of tROAS-campagne heeft per definitie een doel; alleen de waarde is onbekend.
   if (STRATEGIE_MET_VERPLICHT_DOEL.includes(c.bidding_strategy)) return "met_doel";
   return "onbekend";

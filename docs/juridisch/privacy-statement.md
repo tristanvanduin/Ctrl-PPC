@@ -78,7 +78,7 @@ Deze paragraaf geldt voor alle gegevens die Ctrl PPC via Google-API's ontvangt n
 * prestatierapporten (vertoningen, klikken, kosten, conversies, conversiewaarde, vertoningsaandeel) per account, campagne, advertentiegroep, zoekwoord, advertentie, assetgroep, product, land en regio, doelgroepsegment, apparaat en netwerk, en per weekdag en uur;
 * conversies per conversieactie, waaronder de stappen van de checkout (toevoegen aan winkelwagen, afrekenen, aankoop);
 * van de producten die Google Ads uit een gekoppeld Merchant Center-account toont, het product-id en de prijs, om de gemiddelde productprijs van een klant te berekenen;
-* de namen, status, budgetten en biedstrategieën van campagnes, hun targeting- en frequentie-instellingen en locatietargets, de teksten en eindadressen van advertenties, zoekwoorden en uitsluitingen (ook gedeelde uitsluitingslijsten), en conversieacties;
+* de namen, status, budgetten en biedstrategieën van campagnes (met hun doel-CPA of doel-ROAS, ook van gedeelde portfoliostrategieën), hun targeting- en frequentie-instellingen en locatietargets, de teksten en eindadressen van advertenties, zoekwoorden en uitsluitingen (ook gedeelde uitsluitingslijsten), en conversieacties;
 * assets (afbeeldingen, video's en teksten, met hun adressen) met hun prestaties, en de plaatsingen: de websites, apps en video's waar advertenties werden getoond;
 * zoektermen met hun prestaties, en de zoektermcategorieën van Performance Max;
 * bij elke synchronisatie de wijzigingen in het account van de laatste 30 dagen (wijzigingsgeschiedenis), inclusief het e-mailadres van de gebruiker die een wijziging deed.

@@ -21,6 +21,11 @@ const AUDIENCE_TYPE_LABEL: Record<string, string> = {
   SIMILAR: "Vergelijkbare doelgroepen",
   DETAILED_DEMOGRAPHIC: "Demografisch",
   LIFE_EVENT: "Levensgebeurtenis",
+  // De typen die de sync sinds 10 december 2026 schrijft uit ad_group_criterion.type (doelgroepType in
+  // lib/api/google-ads.ts): een interesse is affiniteit OF in-market (het criterium zegt niet welke).
+  INTERESSE: "Affiniteit of in-market",
+  GECOMBINEERD: "Gecombineerde doelgroep",
+  DOELGROEP: "Doelgroep (PMax of Demand Gen)",
   UNSPECIFIED: "Onbekend",
   UNKNOWN: "Onbekend",
 };

@@ -98,7 +98,7 @@ console.log("RSA-copy:");
       { kind: "vervang_bleeder", fieldType: "HEADLINE", assetText: "x", adGroupName: "g", detail: "vervang zwakke kop" },
       { kind: "unpin_dominante_pin", fieldType: "HEADLINE", assetText: "y", adGroupName: "g", detail: "laat pin los" },
     ],
-    attributionNote: "indicatief", summary: "samenvatting",
+    attributionNote: "indicatief", labelDekkingPct: 100, labelNote: null, summary: "samenvatting",
   };
   const rows = rsaInsightsToHypotheses(facts, opts);
   assert(rows.length === 1 && rows[0].source === "rsa_insights", "één voorstel, bron rsa_insights");

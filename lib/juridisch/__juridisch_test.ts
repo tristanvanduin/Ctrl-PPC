@@ -1280,6 +1280,8 @@ async function main(): Promise<void> {
     const ga = code("lib/api/google-ads.ts");
     const resources = [...new Set([...ga.matchAll(/\bFROM\s+([a-z_]+)/g)].map((m) => m[1]))].sort();
     const BEKEND = [
+      // Sync-reparatie 10 december 2026: het doel van portfoliostrategieën (getPortfolioBieddoelen, alleen bij een portfolio).
+      "accessible_bidding_strategy",
       "ad_group", "ad_group_ad", "ad_group_ad_asset_view", "ad_group_audience_view", "ad_group_criterion", "asset_group",
       "asset_group_asset", "asset_group_listing_group_filter", "asset_group_product_group_view", "campaign", "campaign_criterion",
       "campaign_search_term_insight", "campaign_shared_set", "change_event", "conversion_action", "customer", "customer_client",
@@ -1301,6 +1303,7 @@ async function main(): Promise<void> {
       ["change_event", `laatste ${wijzigingenDagen} dagen`, `last ${wijzigingenDagen} days`],
       ["conversion_action", "conversieacties", "conversion actions"],
       ["shopping_product", "het product-id en de prijs", "the product ID and the price"],
+      ["accessible_bidding_strategy", "ook van gedeelde portfoliostrategieën", "also of shared portfolio strategies"],
     ];
     // Ook de segmenten (per apparaat, netwerk, tijdstip, conversieactie) en de instellingen die de second-opinion leest.
     const segmenten = [...new Set([...ga.matchAll(/\bsegments\.([a-z_]+)/g)].map((m) => m[1]))].sort();

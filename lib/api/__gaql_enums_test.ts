@@ -65,6 +65,9 @@ const V23_ENUMS: Record<string, readonly string[]> = {
     "TRAVEL", "UNKNOWN", "UNSPECIFIED", "VIDEO",
   ],
   "campaign.status": ["ENABLED", "PAUSED", "REMOVED", "UNKNOWN", "UNSPECIFIED"],
+  // CampaignSharedSetStatus en SharedSetStatus (v23, gelezen 10 december 2026):
+  // developers.google.com/google-ads/api/fields/v23/campaign_shared_set en .../v23/shared_set.
+  "campaign_shared_set.status": ["ENABLED", "REMOVED", "UNKNOWN", "UNSPECIFIED"],
   // Zelfde CriterionType-enum als ad_group_criterion.type.
   "campaign_criterion.type": CRITERION_TYPE,
   "change_event.change_resource_type": [
@@ -74,6 +77,7 @@ const V23_ENUMS: Record<string, readonly string[]> = {
   ],
   "customer_client.status": ["CANCELED", "CLOSED", "ENABLED", "SUSPENDED", "UNKNOWN", "UNSPECIFIED"],
   "geographic_view.location_type": ["AREA_OF_INTEREST", "LOCATION_OF_PRESENCE", "UNKNOWN", "UNSPECIFIED"],
+  "shared_set.status": ["ENABLED", "REMOVED", "UNKNOWN", "UNSPECIFIED"],
   "shared_set.type": [
     "ACCOUNT_LEVEL_NEGATIVE_KEYWORDS", "BRANDS", "NEGATIVE_KEYWORDS", "NEGATIVE_PLACEMENTS", "UNKNOWN", "UNSPECIFIED",
     "VERTICAL_ADS_ITEM_GROUP_RULE_LIST", "WEBPAGES",

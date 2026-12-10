@@ -218,20 +218,103 @@ export function developerTokenHeader(credentials: Pick<GoogleAdsCredentials, "de
 
 // ── Campaign Metadata ───────────────────────────────────────────────────────
 
+/**
+ * Waar het doel van de biedstrategie vandaan komt (ads_campaign_metadata.bidding_target_bron, migratie 134):
+ *   campagne            het doel staat op de campagne zelf (target_cpa, target_roas, of het optionele doel bij
+ *                       Maximaliseren: maximize_conversions.target_cpa_micros, maximize_conversion_value.target_roas)
+ *   portfolio           de campagne hangt aan een portfoliostrategie; het doel komt van die strategie
+ *   portfolio_onbekend  portfolio, maar het doel kon niet gelezen worden (de portfoliovraag faalde of gaf hem niet)
+ *   geen                gelezen, en er is geen doel (Maximaliseren zonder doel, of een strategie zonder doel)
+ */
+export type BiedDoelBron = "campagne" | "portfolio" | "portfolio_onbekend" | "geen";
+
+export interface BiedDoel {
+  /** CPA in de valuta van het account, of ROAS als factor (4 = 400%); null als er geen doel is of het onbekend is. */
+  doel: number | null;
+  soort: "cpa" | "roas" | null;
+  bron: BiedDoelBron;
+}
+
 export interface CampaignMetadata {
   campaignId: string;
   campaignName: string;
   campaignType: string;
   biddingStrategy: string;
-  biddingStrategyTarget: number;
+  /** Zie BiedDoel.doel. Tot 10 december 2026 was dit 0 bij 99% van de campagnen: verkeerd veld (zie getCampaignMetadata). */
+  biddingStrategyTarget: number | null;
+  biedDoelBron: BiedDoelBron;
+  biedDoelSoort: "cpa" | "roas" | null;
+  /** De resource van de portfoliostrategie (campaign.accessible_bidding_strategy), of null zonder portfolio. */
+  portfolioStrategie: string | null;
   budgetAmount: number;
   budgetType: string;
   servingStatus: string;
 }
 
+const numVeld = (v: unknown): number => {
+  const n = typeof v === "string" ? Number(v) : typeof v === "number" ? v : NaN;
+  return Number.isFinite(n) ? n : 0;
+};
+const subVeld = (o: Record<string, unknown> | undefined, camel: string, snake: string): Record<string, unknown> | undefined =>
+  (o?.[camel] ?? o?.[snake]) as Record<string, unknown> | undefined;
+
 /**
- * Fetch campaign metadata: type, bidding strategy, budget, serving status.
+ * Het doel uit de biedvelden van een campagne of een (toegankelijke) portfoliostrategie: dezelfde veldnamen
+ * onder campaign.* en accessible_bidding_strategy.*. Puur, getest in lib/sync/__sync_reparaties_test.ts.
+ *
+ * WAAROM. We lazen alleen campaign.target_cpa en campaign.target_roas. Sinds Google tCPA en tROAS als optioneel
+ * doel onder Maximaliseren heeft gezet, staat het doel daar: maximize_conversions.target_cpa_micros en
+ * maximize_conversion_value.target_roas (v23, Category ATTRIBUTE,
+ * https://developers.google.com/google-ads/api/fields/v23/campaign). Op 9 december 2026 hadden 34 campagnes
+ * Maximaliseren en 0 een doel in ads_campaign_metadata.
+ */
+export function biedDoelUitVelden(type: string, v: Record<string, unknown>): Omit<BiedDoel, "bron"> & { gevonden: boolean } {
+  const t = type.toUpperCase();
+  const cpaMicros = (o: Record<string, unknown> | undefined) => numVeld(o?.targetCpaMicros ?? o?.target_cpa_micros);
+  const roas = (o: Record<string, unknown> | undefined) => numVeld(o?.targetRoas ?? o?.target_roas);
+  let doel = 0;
+  let soort: "cpa" | "roas" | null = null;
+  if (t === "TARGET_CPA") { soort = "cpa"; doel = cpaMicros(subVeld(v, "targetCpa", "target_cpa")) / 1_000_000; }
+  else if (t === "MAXIMIZE_CONVERSIONS") { soort = "cpa"; doel = cpaMicros(subVeld(v, "maximizeConversions", "maximize_conversions")) / 1_000_000; }
+  else if (t === "TARGET_ROAS") { soort = "roas"; doel = roas(subVeld(v, "targetRoas", "target_roas")); }
+  else if (t === "MAXIMIZE_CONVERSION_VALUE") { soort = "roas"; doel = roas(subVeld(v, "maximizeConversionValue", "maximize_conversion_value")); }
+  return doel > 0 ? { doel, soort, gevonden: true } : { doel: null, soort, gevonden: false };
+}
+
+/** Eén rij van de metadatavraag naar CampaignMetadata. Puur. */
+export function campagneMetadataUitRij(row: Record<string, unknown>): CampaignMetadata {
+  const c = row.campaign as Record<string, unknown>;
+  const cb = (row.campaignBudget || row.campaign_budget) as Record<string, unknown> | undefined;
+  const type = String(c.biddingStrategyType || c.bidding_strategy_type || "UNKNOWN");
+  const portfolio = String(c.accessibleBiddingStrategy || c.accessible_bidding_strategy || c.biddingStrategy || c.bidding_strategy || "") || null;
+  const opCampagne = biedDoelUitVelden(type, c);
+  const bron: BiedDoelBron = portfolio ? "portfolio_onbekend" : opCampagne.gevonden ? "campagne" : "geen";
+  return {
+    campaignId: String(c.id ?? ""),
+    campaignName: String(c.name ?? ""),
+    campaignType: String(c.advertisingChannelType || c.advertising_channel_type || "UNKNOWN"),
+    biddingStrategy: type,
+    // Zonder doel 0 (zoals de lezers het altijd lazen: "geen doel"); onbekend (portfolio nog niet gelezen) null.
+    biddingStrategyTarget: portfolio ? null : (opCampagne.doel ?? 0),
+    biedDoelBron: bron,
+    biedDoelSoort: opCampagne.soort,
+    portfolioStrategie: portfolio,
+    budgetAmount: cb ? numVeld(cb.amountMicros ?? cb.amount_micros) / 1_000_000 : 0,
+    budgetType: cb ? String(cb.type || "UNKNOWN") : "UNKNOWN",
+    servingStatus: String(c.servingStatus || c.serving_status || "UNKNOWN"),
+  };
+}
+
+/**
+ * Fetch campaign metadata: type, bidding strategy (met het doel), budget, serving status.
  * Lightweight query — no metrics, no date segmentation.
+ *
+ * GEEN accessible_bidding_strategy.* IN DEZE VRAAG. Velden van een attributed resource werken als een
+ * inner join: een campagne zonder portfolio valt dan uit het antwoord (Google Ads API Forum, "bidding_strategy
+ * data is returned if you have Portfolio strategy associated with the campaign"). Hier staan daarom alleen de
+ * resourcenamen (campaign.bidding_strategy, campaign.accessible_bidding_strategy, ATTRIBUTE van campaign); het
+ * doel van een portfolio komt uit getPortfolioBieddoelen, alleen als er een portfoliocampagne is.
+ * Velden nagekeken in https://developers.google.com/google-ads/api/fields/v23/campaign (ook in v26).
  */
 export async function getCampaignMetadata(
   credentials: GoogleAdsCredentials,
@@ -243,8 +326,12 @@ export async function getCampaignMetadata(
       campaign.name,
       campaign.advertising_channel_type,
       campaign.bidding_strategy_type,
+      campaign.bidding_strategy,
+      campaign.accessible_bidding_strategy,
       campaign.target_roas.target_roas,
       campaign.target_cpa.target_cpa_micros,
+      campaign.maximize_conversions.target_cpa_micros,
+      campaign.maximize_conversion_value.target_roas,
       campaign.serving_status,
       campaign_budget.amount_micros,
       campaign_budget.type
@@ -252,30 +339,53 @@ export async function getCampaignMetadata(
     WHERE campaign.status = 'ENABLED'
   `);
 
-  return rows.map((row) => {
-    const c = row.campaign as Record<string, unknown>;
-    const cb = (row.campaignBudget || row.campaign_budget) as Record<string, unknown> | undefined;
+  return rows.map(campagneMetadataUitRij);
+}
 
-    // Extract bidding target from nested fields
-    const targetRoas = c.targetRoas || c.target_roas;
-    const targetCpa = c.targetCpa || c.target_cpa;
-    let biddingTarget = 0;
-    if (targetRoas && typeof targetRoas === "object") {
-      biddingTarget = ((targetRoas as Record<string, number>).targetRoas || (targetRoas as Record<string, number>).target_roas || 0);
-    } else if (targetCpa && typeof targetCpa === "object") {
-      biddingTarget = ((targetCpa as Record<string, number>).targetCpaMicros || (targetCpa as Record<string, number>).target_cpa_micros || 0) / 1_000_000;
-    }
+/**
+ * De doelen van de portfoliostrategieën die dit account mag zien (ook die van het MCC), per resourcenaam
+ * (customers/{id}/accessibleBiddingStrategies/{id}, zoals campaign.accessible_bidding_strategy hem noemt).
+ * EEN verzoek, alleen als er een campagne met portfolio is (lib/sync/orchestrator.ts): 0 operaties voor een
+ * account zonder portfolio. Velden: https://developers.google.com/google-ads/api/fields/v23/accessible_bidding_strategy
+ * (ook in v26). Niet bidding_strategy: die geeft geen strategieën van het MCC.
+ */
+export async function getPortfolioBieddoelen(
+  credentials: GoogleAdsCredentials,
+  customerId: string,
+): Promise<Map<string, Omit<BiedDoel, "bron">>> {
+  const rows = await queryGoogleAds(credentials, customerId, `
+    SELECT
+      accessible_bidding_strategy.resource_name,
+      accessible_bidding_strategy.type,
+      accessible_bidding_strategy.target_cpa.target_cpa_micros,
+      accessible_bidding_strategy.target_roas.target_roas,
+      accessible_bidding_strategy.maximize_conversions.target_cpa_micros,
+      accessible_bidding_strategy.maximize_conversion_value.target_roas
+    FROM accessible_bidding_strategy
+  `);
+  const uit = new Map<string, Omit<BiedDoel, "bron">>();
+  for (const row of rows) {
+    const s = (row.accessibleBiddingStrategy || row.accessible_bidding_strategy) as Record<string, unknown> | undefined;
+    const naam = String(s?.resourceName ?? s?.resource_name ?? "");
+    if (!s || !naam) continue;
+    const { doel, soort } = biedDoelUitVelden(String(s.type ?? ""), s);
+    uit.set(naam, { doel, soort });
+  }
+  return uit;
+}
 
-    return {
-      campaignId: c.id as string,
-      campaignName: c.name as string,
-      campaignType: (c.advertisingChannelType || c.advertising_channel_type || "UNKNOWN") as string,
-      biddingStrategy: (c.biddingStrategyType || c.bidding_strategy_type || "UNKNOWN") as string,
-      biddingStrategyTarget: biddingTarget,
-      budgetAmount: cb ? ((cb.amountMicros || cb.amount_micros || 0) as number) / 1_000_000 : 0,
-      budgetType: cb ? ((cb.type || "UNKNOWN") as string) : "UNKNOWN",
-      servingStatus: (c.servingStatus || c.serving_status || "UNKNOWN") as string,
-    };
+/**
+ * Legt de portfoliodoelen op de campagnes. Een portfoliocampagne zonder gelezen doel blijft
+ * portfolio_onbekend (doel null); met een strategie zonder doel wordt het "geen" (doel 0). Puur.
+ */
+export function pasPortfolioDoelenToe(meta: readonly CampaignMetadata[], portfolios: ReadonlyMap<string, Omit<BiedDoel, "bron">> | null): CampaignMetadata[] {
+  return meta.map((m) => {
+    if (!m.portfolioStrategie || !portfolios) return m;
+    const p = portfolios.get(m.portfolioStrategie);
+    if (!p) return m;
+    return p.doel != null && p.doel > 0
+      ? { ...m, biddingStrategyTarget: p.doel, biedDoelSoort: p.soort, biedDoelBron: "portfolio" }
+      : { ...m, biddingStrategyTarget: 0, biedDoelSoort: p.soort, biedDoelBron: "geen" };
   });
 }
 
@@ -2031,6 +2141,21 @@ export async function getAdGroupPerformanceByMonth(
 
 export interface CampaignImpressionShareMonthly extends CampaignImpressionShare {
   date: string; // YYYY-MM-DD (first of month)
+  /**
+   * Top- en absolute-top-vertoningsaandeel (0-1), of null als Google het niet geeft (geen Search). Zelfde vraag,
+   * 0 operaties extra; metrics.search_top_impression_share en metrics.search_absolute_top_impression_share zijn
+   * selecteerbaar met campaign (https://developers.google.com/google-ads/api/fields/v23/campaign, ook in v26).
+   * Opgeslagen in ads_campaign_impression_share.search_top_is / search_abs_top_is (migratie 134).
+   */
+  searchTopIS: number | null;
+  searchAbsoluteTopIS: number | null;
+}
+
+/** Een aandeel (0-1) of null: niet 0 maken wat Google niet gaf (zoals parseIS doet voor de oude kolommen). */
+export function aandeelOfNull(v: unknown): number | null {
+  if (v === undefined || v === null || v === "") return null;
+  const n = typeof v === "string" ? parseFloat(v) : Number(v);
+  return Number.isFinite(n) ? n : null;
 }
 
 /**
@@ -2055,7 +2180,9 @@ export async function getCampaignImpressionShareByMonth(
       metrics.conversions,
       metrics.search_impression_share,
       metrics.search_budget_lost_impression_share,
-      metrics.search_rank_lost_impression_share
+      metrics.search_rank_lost_impression_share,
+      metrics.search_top_impression_share,
+      metrics.search_absolute_top_impression_share
     FROM campaign
     WHERE segments.date BETWEEN '${startDate}' AND '${endDate}'
       AND campaign.status = 'ENABLED'
@@ -2095,6 +2222,8 @@ export async function getCampaignImpressionShareByMonth(
       searchImpressionShare: parseIS(m.searchImpressionShare || m.search_impression_share),
       searchBudgetLostIS: parseIS(m.searchBudgetLostImpressionShare || m.search_budget_lost_impression_share),
       searchRankLostIS: parseIS(m.searchRankLostImpressionShare || m.search_rank_lost_impression_share),
+      searchTopIS: aandeelOfNull(m.searchTopImpressionShare ?? m.search_top_impression_share),
+      searchAbsoluteTopIS: aandeelOfNull(m.searchAbsoluteTopImpressionShare ?? m.search_absolute_top_impression_share),
       dailyBudget,
       budgetUtilization,
     };
@@ -2166,6 +2295,21 @@ export interface ChangeEvent {
   oldValue: string;
   newValue: string;
   userEmail: string;
+  /**
+   * Welke velden veranderden (change_event.changed_fields, een FieldMask; in JSON een tekst met de paden,
+   * komma-gescheiden). Stond al in de SELECT maar werd weggegooid: nu in ads_change_history.changed_fields
+   * (migratie 134). https://developers.google.com/google-ads/api/fields/v23/change_event
+   */
+  changedFields: string | null;
+}
+
+/** De paden van een FieldMask zoals REST hem geeft ("a.b,c" of { paths: [...] }), als één tekst; leeg wordt null. */
+export function veldenVanMasker(masker: unknown): string | null {
+  if (masker == null) return null;
+  if (typeof masker === "string") return masker.trim() || null;
+  const paden = (masker as { paths?: unknown }).paths;
+  if (Array.isArray(paden)) return paden.map(String).filter(Boolean).join(",") || null;
+  return null;
 }
 
 /**
@@ -2230,6 +2374,7 @@ function changeEventUitRij(row: Record<string, unknown>): ChangeEvent {
     oldValue: JSON.stringify(ce.oldResource || ce.old_resource || ""),
     newValue: JSON.stringify(ce.newResource || ce.new_resource || ""),
     userEmail: ce.userEmail || ce.user_email || "",
+    changedFields: veldenVanMasker((ce as Record<string, unknown>).changedFields ?? (ce as Record<string, unknown>).changed_fields),
   };
 }
 
@@ -2344,7 +2489,18 @@ export interface KeywordPerformanceRow {
   avgCpc: number;
   conversionRate: number;
   costPerConversion: number;
+  /**
+   * De kwaliteitsscore VAN VANDAAG (de dag van de sync), geen maandwaarde: ad_group_criterion.quality_info.* is
+   * Category ATTRIBUTE, ook naast segments.month (https://developers.google.com/google-ads/api/fields/v23/ad_group_criterion).
+   * Daarom varieerde de QS in ads_keyword_performance_monthly bij geen enkel zoekwoord over de maanden (0 van 1.355,
+   * 9 december 2026) en kon "QS-erosie" nooit afgaan. De stand met datum en de eigen historie: ads_keyword_quality_stand
+   * (migratie 134, lib/sync/kwaliteitsstand.ts).
+   */
   qualityScore: number | null;
+  /** De drie onderdelen (BELOW_AVERAGE, AVERAGE, ABOVE_AVERAGE), ook de stand van vandaag. */
+  creativeQuality: string | null;
+  postClickQuality: string | null;
+  searchPredictedCtr: string | null;
 }
 
 export async function getKeywordPerformanceByMonth(
@@ -2364,6 +2520,9 @@ export async function getKeywordPerformanceByMonth(
         ad_group_criterion.keyword.text,
         ad_group_criterion.keyword.match_type,
         ad_group_criterion.quality_info.quality_score,
+        ad_group_criterion.quality_info.creative_quality_score,
+        ad_group_criterion.quality_info.post_click_quality_score,
+        ad_group_criterion.quality_info.search_predicted_ctr,
         segments.month,
         metrics.impressions,
         metrics.clicks,
@@ -2388,7 +2547,11 @@ export async function getKeywordPerformanceByMonth(
       const ag = (row.adGroup || row.ad_group) as Record<string, string>;
       const crit = (row.adGroupCriterion || row.ad_group_criterion) as Record<string, unknown>;
       const kw = crit.keyword as Record<string, string> | undefined;
-      const qi = (crit.qualityInfo || crit.quality_info) as Record<string, number> | undefined;
+      const qi = (crit.qualityInfo || crit.quality_info) as Record<string, unknown> | undefined;
+      const emmer = (camel: string, snake: string): string | null => {
+        const w = String(qi?.[camel] ?? qi?.[snake] ?? "");
+        return w && w !== "UNSPECIFIED" && w !== "UNKNOWN" ? w : null;
+      };
       const m = row.metrics as Record<string, number>;
       const s = row.segments as Record<string, string>;
       const cost = (m.costMicros || m.cost_micros || 0) / 1_000_000;
@@ -2414,7 +2577,10 @@ export async function getKeywordPerformanceByMonth(
         avgCpc: (m.averageCpc || m.average_cpc || 0) / 1_000_000,
         conversionRate: m.conversionsFromInteractionsRate || m.conversions_from_interactions_rate || 0,
         costPerConversion: (m.costPerConversion || m.cost_per_conversion || 0) / 1_000_000,
-        qualityScore: qi?.qualityScore ?? qi?.quality_score ?? null,
+        qualityScore: (qi?.qualityScore ?? qi?.quality_score ?? null) as number | null,
+        creativeQuality: emmer("creativeQualityScore", "creative_quality_score"),
+        postClickQuality: emmer("postClickQualityScore", "post_click_quality_score"),
+        searchPredictedCtr: emmer("searchPredictedCtr", "search_predicted_ctr"),
       };
     });
   } catch (e) { recordFetchFailure("getKeywordPerformanceByMonth", e); return []; }
@@ -2547,16 +2713,25 @@ export async function getProductPerformanceByMonth(
   //      maar ook geen rij; campaign.status staat nu in de SELECT, zoals in de regioquery die daarna slaagde.
   // Wat NIET vaststaat zonder een live aanroep (die deze bouw niet doet): of punt 2 de lege uitkomst
   // verklaart. De peilvraag beslist dat bij de eerstvolgende sync.
-  // ad_group staat in de SELECT: als segmenterende resource laat hij Performance Max (geen advertentiegroepen)
-  // weg; PMax komt hieronder uit asset_group_product_group_view, dus geen dubbeltelling.
+  //
+  // GEEN ad_group IN DE SELECT (10 december 2026). Als segmenterende resource liet ad_group Performance Max
+  // weg (PMax heeft geen advertentiegroepen), en de PMax-vraag hieronder (asset_group_product_group_view) heeft
+  // GEEN product-id: zijn segmenten zijn alleen netwerk, klik, conversieactie, datum en apparaat
+  // (https://developers.google.com/google-ads/api/fields/v23/asset_group_product_group_view). Daardoor stond bij
+  // alle 187 PMax-productrijen product_id leeg. shopping_performance_view "Provides Shopping campaign and
+  // Performance Max campaign statistics aggregated at several product dimension levels"
+  // (https://developers.google.com/google-ads/api/fields/v23/shopping_performance_view): zonder ad_group geeft
+  // dezelfde vraag Shopping EN PMax per product, met id. campaign.advertising_channel_type zegt welke van de twee
+  // (campaign is hier een segmenterende resource, dus elk campagneveld mag in de SELECT; ook in v26).
+  // Prijs: de advertentiegroep bij Shopping-productrijen (ad_group_id en ad_group_name blijven leeg).
+  // Zelfde aantal verzoeken.
   try {
     const rows = await queryGoogleAds(credentials, customerId, `
       SELECT
         campaign.id,
         campaign.name,
         campaign.status,
-        ad_group.id,
-        ad_group.name,
+        campaign.advertising_channel_type,
         segments.product_title,
         segments.product_item_id,
         segments.product_type_l1,
@@ -2591,7 +2766,8 @@ export async function getProductPerformanceByMonth(
         date: s.month,
         campaignId: c.id || "",
         campaignName: c.name || "",
-        campaignType: "SHOPPING",
+        // PERFORMANCE_MAX of SHOPPING uit de campagne; zonder het veld (een antwoord van vóór deze vraag) Shopping.
+        campaignType: c.advertisingChannelType || c.advertising_channel_type || "SHOPPING",
         adGroupId: ag?.id || "",
         adGroupName: ag?.name || "",
         productTitle: s.productTitle || s.product_title || "(onbekend)",
@@ -2620,12 +2796,24 @@ export async function getProductPerformanceByMonth(
     recordFetchFailure("getProductPerformanceByMonth", e);
   }
 
-  // PMax asset group product groups
+  // PMax per assetgroep, uit de listinggroepen (asset_group_product_group_view). Alleen nog als TERUGVAL: voor een
+  // PMax-campagne en maand waarvoor shopping_performance_view hierboven producten gaf, telt deze vraag niet mee
+  // (anders dubbel). Zelfde verzoek als altijd, met de ids erbij: zonder campaign.id en asset_group.id was de
+  // sleutel in google_ads_product_performance (klant, datum, campagne, adgroep, product) voor elke listinggroep
+  // van een assetgroep dezelfde, en hield dedup() de LAATSTE rij van een op kosten aflopende lijst: de
+  // goedkoopste listinggroep. Nu per assetgroep opgeteld (pmaxAssetgroepRijen), alleen over de bladeren
+  // (UNIT_INCLUDED): een SUBDIVISION is het totaal van zijn kinderen en zou dubbel tellen
+  // (https://developers.google.com/google-ads/api/fields/v23/asset_group_listing_group_filter, type).
+  const assetgroepRijen: Record<string, unknown>[] = [];
   try {
     const rows = await queryGoogleAds(credentials, customerId, `
       SELECT
+        campaign.id,
         campaign.name,
+        asset_group.id,
         asset_group.name,
+        asset_group_listing_group_filter.id,
+        asset_group_listing_group_filter.type,
         segments.month,
         metrics.impressions,
         metrics.clicks,
@@ -2639,30 +2827,47 @@ export async function getProductPerformanceByMonth(
       ORDER BY metrics.cost_micros DESC
     `);
 
-    for (const row of rows) {
-      const c = row.campaign as Record<string, string>;
-      const ag = (row.assetGroup || row.asset_group) as Record<string, string>;
-      const s = row.segments as Record<string, string>;
-      const m = row.metrics as Record<string, number>;
-      results.push({
-        date: s.month,
-        campaignId: c.id || "",
-        campaignName: c.name || "",
-        campaignType: "PERFORMANCE_MAX",
-        adGroupId: ag.id || "",
-        adGroupName: ag.name || "",
-        productTitle: ag.name || "(asset group)",
-        productId: "",
-        impressions: m.impressions || 0,
-        clicks: m.clicks || 0,
-        cost: (m.costMicros || m.cost_micros || 0) / 1_000_000,
-        conversions: m.conversions || 0,
-        conversionsValue: m.conversionsValue || m.conversions_value || 0,
-      });
-    }
+    assetgroepRijen.push(...rows);
   } catch (e) { recordFetchFailure("getProductPerformanceByMonth", e); }
 
-  return results;
+  return [...results, ...pmaxAssetgroepRijen(assetgroepRijen, results)];
+}
+
+/**
+ * De PMax-rijen per assetgroep en maand uit asset_group_product_group_view: opgeteld over de bladeren van de
+ * listinggroepboom (UNIT_INCLUDED; een rij zonder type telt mee), en alleen voor een campagne en maand waarvoor
+ * de productvraag GEEN PMax-producten gaf (anders dubbel). productId leeg: dit is een assetgroep, geen product.
+ * Puur; getest in lib/sync/__sync_reparaties_test.ts.
+ */
+export function pmaxAssetgroepRijen(rows: readonly Record<string, unknown>[], producten: readonly ProductPerformanceMonthlyRow[]): ProductPerformanceMonthlyRow[] {
+  const metProducten = new Set(producten.filter((p) => p.campaignType === "PERFORMANCE_MAX").map((p) => `${p.campaignId}|${p.date}`));
+  const per = new Map<string, ProductPerformanceMonthlyRow>();
+  for (const row of rows) {
+    const c = (row.campaign ?? {}) as Record<string, string>;
+    const ag = (row.assetGroup || row.asset_group || {}) as Record<string, string>;
+    const lg = (row.assetGroupListingGroupFilter || row.asset_group_listing_group_filter || {}) as Record<string, string>;
+    const s = (row.segments ?? {}) as Record<string, string>;
+    const m = (row.metrics ?? {}) as Record<string, number | string>;
+    const type = String(lg.type ?? "");
+    if (type && type !== "UNIT_INCLUDED") continue;
+    if (metProducten.has(`${c.id || ""}|${s.month}`)) continue;
+    const sleutel = `${c.id || c.name || ""}|${ag.id || ag.name || ""}|${s.month}`;
+    let doel = per.get(sleutel);
+    if (!doel) {
+      doel = {
+        date: s.month, campaignId: c.id || "", campaignName: c.name || "", campaignType: "PERFORMANCE_MAX",
+        adGroupId: ag.id || "", adGroupName: ag.name || "", productTitle: ag.name || "(asset group)", productId: "",
+        impressions: 0, clicks: 0, cost: 0, conversions: 0, conversionsValue: 0,
+      };
+      per.set(sleutel, doel);
+    }
+    doel.impressions += Number(m.impressions || 0);
+    doel.clicks += Number(m.clicks || 0);
+    doel.cost += Number(m.costMicros || m.cost_micros || 0) / 1_000_000;
+    doel.conversions += Number(m.conversions || 0);
+    doel.conversionsValue += Number(m.conversionsValue || m.conversions_value || 0);
+  }
+  return [...per.values()].sort((a, b) => b.cost - a.cost);
 }
 
 /**
@@ -3499,11 +3704,41 @@ export interface AudiencePerformanceRow {
   adGroupName: string;
   audienceId: string;
   audienceName: string;
+  /** Het type in de woorden van de lezers (lib/audience/audience-split.ts): zie doelgroepType. */
+  audienceType: string | null;
   impressions: number;
   clicks: number;
   cost: number;
   conversions: number;
   conversionsValue: number;
+}
+
+/**
+ * ad_group_criterion.type (CriterionType, v23) naar de typen die de lezers kennen (audience_type in
+ * ads_audience_performance_monthly; lib/audience/audience-split.ts, lib/display-scorecard.ts). Tot 10 december 2026
+ * schreef de sync audience_type: null, en vielen Display-scorecard en dashboard in één emmer "ONBEKEND".
+ *   USER_LIST                                   REMARKETING (eigen lijsten: bezoekers, klantenlijsten)
+ *   USER_INTEREST                               INTERESSE (affiniteit OF in-market: het criterium zegt niet welke;
+ *                                               dat staat pas in user_interest.taxonomy_type, een andere resource)
+ *   CUSTOM_AUDIENCE, CUSTOM_AFFINITY, CUSTOM_INTENT  CUSTOM
+ *   LIFE_EVENT                                  LIFE_EVENT
+ *   COMBINED_AUDIENCE                           GECOMBINEERD
+ *   AUDIENCE                                    DOELGROEP (de doelgroepen van PMax en Demand Gen)
+ * Een andere waarde blijft zoals Google hem geeft (nooit UNKNOWN maken: dat verbergt een nieuwe enumwaarde);
+ * leeg, UNKNOWN of UNSPECIFIED wordt null. https://developers.google.com/google-ads/api/fields/v23/ad_group_criterion
+ */
+export function doelgroepType(type: unknown): string | null {
+  const t = String(type ?? "").trim().toUpperCase();
+  if (!t || t === "UNKNOWN" || t === "UNSPECIFIED") return null;
+  switch (t) {
+    case "USER_LIST": return "REMARKETING";
+    case "USER_INTEREST": return "INTERESSE";
+    case "CUSTOM_AUDIENCE": case "CUSTOM_AFFINITY": case "CUSTOM_INTENT": return "CUSTOM";
+    case "LIFE_EVENT": return "LIFE_EVENT";
+    case "COMBINED_AUDIENCE": return "GECOMBINEERD";
+    case "AUDIENCE": return "DOELGROEP";
+    default: return t;
+  }
 }
 
 export async function getAudiencePerformanceByMonth(
@@ -3521,6 +3756,7 @@ export async function getAudiencePerformanceByMonth(
         ad_group.name,
         ad_group_criterion.criterion_id,
         ad_group_criterion.display_name,
+        ad_group_criterion.type,
         segments.month,
         metrics.impressions,
         metrics.clicks,
@@ -3549,6 +3785,7 @@ export async function getAudiencePerformanceByMonth(
         adGroupName: ag.name || "",
         audienceId: String(crit.criterionId || crit.criterion_id || ""),
         audienceName: crit.displayName || crit.display_name || "",
+        audienceType: doelgroepType(crit.type),
         impressions: m.impressions || 0,
         clicks: m.clicks || 0,
         cost: (m.costMicros || m.cost_micros || 0) / 1_000_000,
@@ -3813,6 +4050,12 @@ export interface PmaxAssetPerformanceRow {
   assetText: string;
   assetUrl: string;
   performanceLabel: string;
+  /** Opgeteld over het hele syncvenster (date = begin van het venster); zie de vraag. */
+  impressions: number;
+  clicks: number;
+  cost: number;
+  conversions: number;
+  conversionsValue: number;
 }
 
 export async function getPmaxAssetPerformanceByMonth(
@@ -3821,6 +4064,14 @@ export async function getPmaxAssetPerformanceByMonth(
   startDate: string,
   endDate: string
 ): Promise<PmaxAssetPerformanceRow[]> {
+  // CIJFERS PER ASSET (10 december 2026). De vraag selecteerde geen metrics, dus stonden vertoningen, kosten en
+  // conversies in ads_pmax_asset_performance altijd op 0. asset_group_asset staat ze toe (v23: metrics.impressions,
+  // clicks, cost_micros, conversions, conversions_value, met asset_group_asset in FROM;
+  // https://developers.google.com/google-ads/api/fields/v23/asset_group_asset, ook in v26). GEEN segments.month in
+  // de SELECT: met een segment laat Google entiteiten zonder cijfers weg, "even when you select only resource
+  // attributes" (https://developers.google.com/google-ads/api/docs/reporting/zero-metrics), en de assetdekking
+  // (lib/pmax/assetdekking.ts) leest deze tabel als INVENTARIS. De datum alleen in de WHERE segmenteert niet: de
+  // cijfers zijn het totaal over het syncvenster, en assets zonder vertoningen blijven erin. Zelfde verzoek.
   try {
     const rows = await queryGoogleAds(credentials, customerId, `
       SELECT
@@ -3833,10 +4084,16 @@ export async function getPmaxAssetPerformanceByMonth(
         asset.type,
         asset.text_asset.text,
         asset.image_asset.full_size.url,
-        asset.youtube_video_asset.youtube_video_id
+        asset.youtube_video_asset.youtube_video_id,
+        metrics.impressions,
+        metrics.clicks,
+        metrics.cost_micros,
+        metrics.conversions,
+        metrics.conversions_value
       FROM asset_group_asset
       WHERE campaign.advertising_channel_type = 'PERFORMANCE_MAX'
         AND campaign.status = 'ENABLED'
+        AND segments.date BETWEEN '${startDate}' AND '${endDate}'
     `);
 
     return rows.map((row) => {
@@ -3844,6 +4101,7 @@ export async function getPmaxAssetPerformanceByMonth(
       const ag = (row.assetGroup || row.asset_group) as Record<string, string>;
       const aga = (row.assetGroupAsset || row.asset_group_asset) as Record<string, string>;
       const asset = row.asset as Record<string, unknown>;
+      const m = row.metrics as Record<string, number | string> | undefined;
 
       const textAsset = (asset?.textAsset || asset?.text_asset) as Record<string, string> | undefined;
       const imageAsset = (asset?.imageAsset || asset?.image_asset) as Record<string, unknown> | undefined;
@@ -3865,6 +4123,11 @@ export async function getPmaxAssetPerformanceByMonth(
         // Het veld in de query maakte de hele ophaal ongeldig. De kolom blijft, met de waarde
         // die hier altijd al de terugval was.
         performanceLabel: "UNSPECIFIED",
+        impressions: Number(m?.impressions || 0),
+        clicks: Number(m?.clicks || 0),
+        cost: Number(m?.costMicros || m?.cost_micros || 0) / 1_000_000,
+        conversions: Number(m?.conversions || 0),
+        conversionsValue: Number(m?.conversionsValue || m?.conversions_value || 0),
       };
     });
   } catch (e) { recordFetchFailure("getPmaxAssetPerformanceByMonth", e); return []; }
@@ -4398,6 +4661,12 @@ export async function getDisplayImageAssets(
 
 export interface NegativeKeywordRow {
   level: "campaign" | "ad_group" | "shared_set";
+  /**
+   * De lijst op accountniveau (shared_set.type ACCOUNT_LEVEL_NEGATIVE_KEYWORDS): hangt aan geen campagne, geldt
+   * voor het hele account. campaignName is dan leeg; de orchestrator vouwt hem uit over de actieve campagnes
+   * (vouwAccountlijstUit in lib/api/google-ads-negatives-transform.ts).
+   */
+  accountniveau?: boolean;
   campaignName: string;
   adGroupName: string;
   listName: string;
@@ -4472,15 +4741,61 @@ export async function getCampaignNegatives(
 }
 
 /**
- * Negatives uit gedeelde lijsten. Twee queries: welke lijst hangt aan welke campagne, en
- * wat staat er in die lijsten. Het resultaat is per campagne uitgevouwen, want een conflict
- * is altijd per campagne.
+ * Negatives uit gedeelde lijsten. Twee queries: wat staat er in de lijsten, en welke lijst hangt aan welke
+ * campagne. Het resultaat is per campagne uitgevouwen, want een conflict is altijd per campagne.
+ *
+ * REPARATIE 10 december 2026 (0 operaties extra):
+ *   - Alleen ACTIEVE koppelingen en lijsten: campaign_shared_set.status en shared_set.status = 'ENABLED'. Zonder dat
+ *     telde een verwijderde koppeling of een verwijderde lijst mee als uitsluiting (enumwaarden ENABLED, REMOVED;
+ *     https://developers.google.com/google-ads/api/fields/v23/campaign_shared_set en .../v23/shared_set).
+ *   - De lijst op ACCOUNTNIVEAU (shared_set.type ACCOUNT_LEVEL_NEGATIVE_KEYWORDS) viel erbuiten: hij hangt aan geen
+ *     campagne (dus niet in campaign_shared_set) en het filter vroeg alleen NEGATIVE_KEYWORDS. Nu in de inhoudsvraag,
+ *     als accountniveau gemarkeerd.
+ *   - De volgorde is omgedraaid, zodat het aantal verzoeken gelijk blijft: eerst de inhoud (één verzoek; leeg = geen
+ *     lijsten, klaar, zoals vroeger een lege koppelingsvraag), dan de koppelingen, en die alleen als er een
+ *     campagnelijst is. Een account met alleen een accountlijst kost 1 verzoek in plaats van 2.
  */
 export async function getSharedSetNegatives(
   credentials: GoogleAdsCredentials,
   customerId: string
 ): Promise<NegativeKeywordRow[]> {
   try {
+    const criteria = await queryGoogleAds(credentials, customerId, `
+      SELECT
+        shared_set.id,
+        shared_set.name,
+        shared_set.type,
+        shared_criterion.keyword.text,
+        shared_criterion.keyword.match_type
+      FROM shared_criterion
+      WHERE shared_set.type IN ('NEGATIVE_KEYWORDS', 'ACCOUNT_LEVEL_NEGATIVE_KEYWORDS')
+        AND shared_set.status = 'ENABLED'
+    `);
+    if (criteria.length === 0) return [];
+
+    // De lijstinhoud per lijst-id, zodat het uitvouwen per campagne geen n-kwadraat wordt.
+    const bySet = new Map<string, Array<{ text: string; matchType: string }>>();
+    const accountLijsten = new Map<string, string>();
+    for (const row of criteria) {
+      const set = (row.sharedSet || row.shared_set) as Record<string, string>;
+      const crit = (row.sharedCriterion || row.shared_criterion) as Record<string, unknown>;
+      const kw = (crit?.keyword || {}) as Record<string, string>;
+      const id = String(set?.id ?? "");
+      if (!id || !kw.text) continue;
+      if (set?.type === "ACCOUNT_LEVEL_NEGATIVE_KEYWORDS") accountLijsten.set(id, set?.name || "");
+      const list = bySet.get(id) ?? [];
+      list.push({ text: kw.text, matchType: kw.matchType || kw.match_type || "" });
+      bySet.set(id, list);
+    }
+
+    const out: NegativeKeywordRow[] = [];
+    for (const [id, naam] of accountLijsten) {
+      for (const kw of bySet.get(id) ?? []) {
+        out.push({ level: "shared_set", accountniveau: true, campaignName: "", adGroupName: "", listName: naam, keywordText: kw.text, matchType: kw.matchType });
+      }
+    }
+    if (bySet.size === accountLijsten.size) return out;
+
     const links = await queryGoogleAds(credentials, customerId, `
       SELECT
         campaign.name,
@@ -4488,33 +4803,11 @@ export async function getSharedSetNegatives(
         shared_set.name
       FROM campaign_shared_set
       WHERE shared_set.type = 'NEGATIVE_KEYWORDS'
+        AND campaign_shared_set.status = 'ENABLED'
+        AND shared_set.status = 'ENABLED'
         AND campaign.status IN ('ENABLED', 'PAUSED')
     `);
-    if (links.length === 0) return [];
 
-    const criteria = await queryGoogleAds(credentials, customerId, `
-      SELECT
-        shared_set.id,
-        shared_criterion.keyword.text,
-        shared_criterion.keyword.match_type
-      FROM shared_criterion
-      WHERE shared_set.type = 'NEGATIVE_KEYWORDS'
-    `);
-
-    // De lijstinhoud per lijst-id, zodat het uitvouwen per campagne geen n-kwadraat wordt.
-    const bySet = new Map<string, Array<{ text: string; matchType: string }>>();
-    for (const row of criteria) {
-      const set = (row.sharedSet || row.shared_set) as Record<string, string>;
-      const crit = (row.sharedCriterion || row.shared_criterion) as Record<string, unknown>;
-      const kw = (crit?.keyword || {}) as Record<string, string>;
-      const id = String(set?.id ?? "");
-      if (!id || !kw.text) continue;
-      const list = bySet.get(id) ?? [];
-      list.push({ text: kw.text, matchType: kw.matchType || kw.match_type || "" });
-      bySet.set(id, list);
-    }
-
-    const out: NegativeKeywordRow[] = [];
     for (const link of links) {
       const c = link.campaign as Record<string, string>;
       const set = (link.sharedSet || link.shared_set) as Record<string, string>;

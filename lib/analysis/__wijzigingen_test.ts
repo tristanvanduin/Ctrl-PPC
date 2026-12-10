@@ -77,7 +77,7 @@ console.log("\n3. De status van de bron");
 async function bladeren(): Promise<void> {
 console.log("\n4. Doorbladeren in de sync (bladerWijzigingen)");
 {
-  const ev = (t: string, n: string): ChangeEvent => ({ changeDateTime: t, resourceType: "AD_GROUP_AD", changeResourceName: n, campaignName: "X", changeType: "CREATE", oldValue: '""', newValue: '""', userEmail: "" });
+  const ev = (t: string, n: string): ChangeEvent => ({ changeDateTime: t, resourceType: "AD_GROUP_AD", changeResourceName: n, campaignName: "X", changeType: "CREATE", oldValue: '""', newValue: '""', userEmail: "", changedFields: null });
   // Drie pagina's van 3 (per pagina 3), de grens-rij komt op de volgende pagina terug.
   const alle = [
     ev("2026-12-08 10:00:00", "a"), ev("2026-12-07 10:00:00", "b"), ev("2026-12-06 10:00:00", "c"),

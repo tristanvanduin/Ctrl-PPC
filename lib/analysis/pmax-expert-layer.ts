@@ -97,6 +97,25 @@ export function aggregateByEntity(rows: Array<Record<string, unknown>>, keyColum
   return [...byKey.values()].sort((a, b) => b.cost - a.cost || b.impressions - a.impressions);
 }
 
+/**
+ * Eén regel voor een PMax-zoekcategorie in de prompt. Kosten (en dus ROAS) ALLEEN als de rij ze heeft: de bron
+ * (campaign_search_term_insight) levert ze niet, de sync schrijft cost null, en hier stond "€0 spend, ROAS 0x"
+ * voor elke categorie (10 december 2026). Een verzonnen nul leest als "deze categorie kostte niets". Puur; getest in
+ * lib/sync/__sync_reparaties_test.ts.
+ */
+export function pmaxCategorieRegel(cat: Record<string, unknown>): string {
+  const conv = Number(cat.conversions) || 0;
+  const label = String(cat.category_label || "Onbekend");
+  const impr = Number(cat.impressions) || 0;
+  const klikken = Number(cat.clicks) || 0;
+  if (cat.cost == null || cat.cost === "") {
+    return `- "${label}": ${impr} vertoningen, ${klikken} klikken, ${Math.round(conv)} conv (kosten per zoekcategorie levert Google niet)${conv === 0 && impr > 500 ? " ⚠️ GEEN CONVERSIES" : ""}`;
+  }
+  const cost = Number(cat.cost) || 0;
+  const roas = cost > 0 ? ((Number(cat.conversions_value) || 0) / cost).toFixed(2) : "0";
+  return `- "${label}": €${Math.round(cost)} spend, ${Math.round(conv)} conv, ROAS ${roas}x${conv === 0 && cost > 10 ? " ⚠️ GEEN CONVERSIES" : ""}`;
+}
+
 // ── Cannibalisatie: PMax versus Search/Shopping ─────────────────────────────
 //
 // Losgetrokken uit computePmaxInsights (was signaal 7 inline) zodat lib/pmax-scorecard.ts
@@ -237,9 +256,10 @@ export async function computePmaxInsights(
     supabase.from("ads_pmax_placements")
       .select("placement, placement_type, cost, conversions, impressions")
       .eq("client_id", clientId).gte("month", vanaf).order("cost", { ascending: false }).limit(100),
+    // Op vertoningen, niet op kosten: campaign_search_term_insight levert geen kosten (cost is null).
     supabase.from("ads_pmax_search_categories")
-      .select("category_label, cost, conversions, conversions_value, impressions")
-      .eq("client_id", clientId).gte("month", vanaf).order("cost", { ascending: false }).limit(50),
+      .select("category_label, cost, clicks, conversions, conversions_value, impressions")
+      .eq("client_id", clientId).gte("month", vanaf).order("impressions", { ascending: false }).limit(50),
   ]);
 
   const networks = (networkData.data ?? []) as Array<Record<string, unknown>>;
@@ -592,11 +612,7 @@ function buildPmaxPromptContext(
     lines.push("\n### PMAX Search Themes (welke zoekthema's triggeren PMAX?)");
     const topCats = searchCats.slice(0, 10);
     for (const cat of topCats) {
-      const cost = Number(cat.cost) || 0;
-      const conv = Number(cat.conversions) || 0;
-      const label = String(cat.category_label || "Onbekend");
-      const roas = cost > 0 ? ((Number(cat.conversions_value) || 0) / cost).toFixed(2) : "0";
-      lines.push(`- "${label}": €${Math.round(cost)} spend, ${Math.round(conv)} conv, ROAS ${roas}x${conv === 0 && cost > 10 ? " ⚠️ GEEN CONVERSIES" : ""}`);
+      lines.push(pmaxCategorieRegel(cat));
     }
   }
 

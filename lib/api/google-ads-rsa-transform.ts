@@ -13,7 +13,10 @@ export interface RsaAssetApiResult {
   fieldType: "HEADLINE" | "DESCRIPTION";
   assetText: string;
   pinnedField: string | null; // UNSPECIFIED wordt null
-  performanceLabel: "BEST" | "GOOD" | "LOW" | "LEARNING" | "PENDING" | "UNKNOWN";
+  /** Zie rsaLabel: de bekende labels, NOT_APPLICABLE of UNKNOWN. */
+  performanceLabel: RsaLabel;
+  /** Wat Google gaf, ongewijzigd (null als het veld leeg was). */
+  performanceLabelRuw: string | null;
   impressions: number;
   clicks: number;
   conversions: number;
@@ -48,6 +51,31 @@ function asNumber(value: unknown): number {
 
 const KNOWN_LABELS = new Set(["BEST", "GOOD", "LOW", "LEARNING", "PENDING"]);
 
+/** De waarden die google_ads_rsa_assets.performance_label mag hebben (CHECK, met NOT_APPLICABLE sinds migratie 134). */
+export type RsaLabel = "BEST" | "GOOD" | "LOW" | "LEARNING" | "PENDING" | "NOT_APPLICABLE" | "UNKNOWN";
+
+/**
+ * Het prestatielabel van een RSA-asset (ad_group_ad_asset_view.performance_label, AssetPerformanceLabel v23).
+ *
+ * WAAROM (10 december 2026). Van 39.967 rijen in google_ads_rsa_assets stonden er 39.781 op UNKNOWN: de mapper zette
+ * ELKE waarde buiten de vijf bekende op UNKNOWN, ook NOT_APPLICABLE, en wat Google werkelijk gaf was niet meer te zien.
+ * De waarschijnlijke oorzaak staat in de release notes van v23: "The performance label enum is no longer returned for
+ * Search and Display" (https://developers.google.com/google-ads/api/docs/release-notes). Nu:
+ *   - de vijf bekende labels blijven;
+ *   - NOT_APPLICABLE blijft NOT_APPLICABLE (Google geeft voor dit asset geen label), niet UNKNOWN;
+ *   - leeg, UNSPECIFIED, UNKNOWN en een waarde die wij niet kennen worden UNKNOWN in performance_label (de kolom
+ *     heeft een CHECK), en de ruwe waarde gaat ongewijzigd in performance_label_ruw (migratie 134), zodat een nieuwe
+ *     enumwaarde zichtbaar blijft.
+ * De lezers (lib/analysis/rsa-insights-facts.ts) behandelen alles buiten BEST/GOOD/LOW als "overig" en zeggen
+ * erbij hoeveel van de vertoningen een label heeft.
+ */
+export function rsaLabel(ruw: unknown): { label: RsaLabel; ruw: string | null } {
+  const w = typeof ruw === "string" ? ruw.trim().toUpperCase() : "";
+  if (!w) return { label: "UNKNOWN", ruw: null };
+  if (KNOWN_LABELS.has(w) || w === "NOT_APPLICABLE") return { label: w as RsaLabel, ruw: w };
+  return { label: "UNKNOWN", ruw: w };
+}
+
 export function mapRsaAssetApiRow(row: ApiRow): RsaAssetApiResult | null {
   const view = (field(row, "adGroupAdAssetView", "ad_group_ad_asset_view") ?? {}) as ApiRow;
   const asset = (row.asset ?? {}) as ApiRow;
@@ -67,7 +95,6 @@ export function mapRsaAssetApiRow(row: ApiRow): RsaAssetApiResult | null {
   if (!assetText || !adId || !assetId || !month) return null;
 
   const pinnedRaw = asString(field(view, "pinnedField", "pinned_field"));
-  const labelRaw = asString(field(view, "performanceLabel", "performance_label")) ?? "UNKNOWN";
 
   return {
     month,
@@ -78,7 +105,8 @@ export function mapRsaAssetApiRow(row: ApiRow): RsaAssetApiResult | null {
     fieldType: fieldTypeRaw,
     assetText,
     pinnedField: pinnedRaw && pinnedRaw !== "UNSPECIFIED" && pinnedRaw !== "UNKNOWN" ? pinnedRaw : null,
-    performanceLabel: (KNOWN_LABELS.has(labelRaw) ? labelRaw : "UNKNOWN") as RsaAssetApiResult["performanceLabel"],
+    performanceLabel: rsaLabel(field(view, "performanceLabel", "performance_label")).label,
+    performanceLabelRuw: rsaLabel(field(view, "performanceLabel", "performance_label")).ruw,
     impressions: asNumber(metrics.impressions),
     clicks: asNumber(metrics.clicks),
     conversions: asNumber(metrics.conversions),
@@ -152,6 +180,12 @@ export function eenRijPerAd(rijen: readonly AdMetaApiResult[]): AdMetaApiResult[
 
 // ── De database-rijen voor de upserts (migratie 020). ──
 
+/** Een rij van rsaAssetToDbRow zoals de tabel hem vóór migratie 134 aanneemt: zonder de ruwe kolom, NOT_APPLICABLE als UNKNOWN. */
+export function rsaRijZonder134(rij: Record<string, unknown>): Record<string, unknown> {
+  const { performance_label_ruw: _ruw, ...rest } = rij;
+  return rest.performance_label === "NOT_APPLICABLE" ? { ...rest, performance_label: "UNKNOWN" } : rest;
+}
+
 export function rsaAssetToDbRow(result: RsaAssetApiResult, clientId: string): Record<string, unknown> {
   return {
     client_id: clientId,
@@ -164,6 +198,9 @@ export function rsaAssetToDbRow(result: RsaAssetApiResult, clientId: string): Re
     asset_text: result.assetText,
     pinned_field: result.pinnedField,
     performance_label: result.performanceLabel,
+    // Migratie 134; zonder die kolom (of met de oude CHECK zonder NOT_APPLICABLE) schrijft de sync de rijen van
+    // rsaRijZonder134 (lib/sync/orchestrator.ts, schrijfMetTerugval).
+    performance_label_ruw: result.performanceLabelRuw,
     impressions: Math.round(result.impressions),
     clicks: Math.round(result.clicks),
     conversions: Math.round(result.conversions * 100) / 100,

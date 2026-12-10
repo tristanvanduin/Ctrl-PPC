@@ -18,6 +18,7 @@ import { recordUsage, usageUitRespons } from "@/lib/analysis/o2-targets-cost";
 import { saveQualityScoreHypotheses } from "@/lib/analysis/standalone-to-hypotheses";
 import { analyzeQualityScore, type KeywordQsPerformanceRow } from "@/lib/analysis/quality-score-facts";
 import { buildQualityScorePrompt } from "@/lib/prompts/quality-score-prompt";
+import { leesKwaliteitsstanden } from "@/lib/sync/kwaliteitsstand";
 import { today } from "@/lib/reporting-date";
 import { supabaseForClient } from "@/lib/demo/server-supabase";
 import { verbruikCredit, controleerSaldo } from "@/lib/analysis/credit-costs";
@@ -109,7 +110,9 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const facts = analyzeQualityScore(keywordRows);
+  // De eigen QS-standen per maand (migratie 134): de enige bron voor een trend of erosie. Zonder tabel [].
+  const standen = await leesKwaliteitsstanden(supabase, clientId, vensterStart);
+  const facts = analyzeQualityScore(keywordRows, standen);
   const verouderd = facts.analysisMonth != null && `${facts.analysisMonth}-01` < vensterEind;
   const systemPrompt = buildQualityScorePrompt({ facts, verouderd, goalsSection: clientCtx.goalsSection });
 

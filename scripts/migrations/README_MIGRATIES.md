@@ -143,6 +143,16 @@ registreert elke toegepaste migratie met checksum in schema_migrations.
   (alleen service_role) die de uitsluitingen van de actieve campagnes telt: per niveau en matchtype, uniek, lijsten, dubbel
   met een lijst en conflicten met eigen zoekwoorden (na te kijken). Zonder 133 telt de maandroute alleen per niveau en
   matchtype, en zijn de rest onbekend. Volgorde met de deploy: geen. Draaien pas met akkoord van de eigenaar.
+- 134 google_sync_reparaties: NIET GEDRAAID (klaargezet 10 december 2026, pakket 1 van het sync-advies: repareren wat
+  leeg of fout binnenkomt). Kolommen: ads_campaign_metadata.bidding_target_bron en bidding_strategy_resource (waar het
+  doel-CPA/-ROAS vandaan kwam, en de portfoliostrategie), ads_change_history.changed_fields,
+  ads_campaign_impression_share.search_top_is en search_abs_top_is, google_ads_rsa_assets.performance_label_ruw plus
+  NOT_APPLICABLE in de CHECK op performance_label. Eén tabel: ads_keyword_quality_stand (de kwaliteitsscore als stand met
+  datum, per zoekwoord en maand; de eigen historie vanaf de eerste sync na het draaien). RLS van de tabel: lezen volgens de
+  klantgrens, schrijven alleen de service-role. Zonder 134 schrijft de sync de oude vorm (lib/sync/kolom-terugval.ts) en
+  geen kwaliteitsstand (beperkte modus, een logregel); geen mislukte datasets. 0 operaties extra. Volgorde met de deploy:
+  na de code. Na het draaien: schemafoto verversen en ads_keyword_quality_stand uit KLAARGEZET in
+  scripts/check-datagrond.mjs halen. Draaien pas met akkoord van de eigenaar.
 
 ## De volgorde bij de O1-deploy
 

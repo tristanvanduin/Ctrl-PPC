@@ -30,6 +30,24 @@ export interface KeywordQsPerformanceRow {
   quality_score: number | null;
 }
 
+/**
+ * Een gemeten stand van de kwaliteitsscore (ads_keyword_quality_stand, migratie 134; lib/sync/kwaliteitsstand.ts):
+ * per zoekwoord de laatste stand die de sync in die maand zag. Google geeft de QS alleen als stand van vandaag
+ * (ad_group_criterion.quality_info is ATTRIBUTE), dus een maandreeks bestaat alleen uit eigen standen.
+ */
+export interface KeywordQsStand {
+  maand: string; // "YYYY-MM-DD" of "YYYY-MM"
+  peildatum: string;
+  campaign_name: string | null;
+  ad_group_name: string | null;
+  keyword_text: string;
+  quality_score: number | null;
+}
+
+/** Waarom er geen maand-op-maand-vergelijking is: de QS-kolom in de maandrijen is één stand, geen reeks. */
+export const QS_HISTORIE_NOTE =
+  "De kwaliteitsscore is een stand: Google geeft alleen de QS van de dag van de sync, ook in een maandrapport. De QS in de maandrijen is dus overal dezelfde stand en zegt niets over een verloop. Een trend of erosie kan alleen uit de eigen standen per maand (vanaf de eerste sync met migratie 134); zonder twee maanden met een stand is er geen trend en geen erosie-oordeel.";
+
 export interface QsBucketFact {
   bucket: "laag" | "midden" | "gezond";
   range: string;
@@ -78,9 +96,11 @@ export interface QualityScoreFacts {
   buckets: QsBucketFact[];
   campaigns: QsCampaignFact[]; // gesorteerd op spend in de lage bucket
   priorityKeywords: QsPriorityKeyword[]; // hoge kosten maal lage QS
-  trend: QsTrendPoint[];
+  trend: QsTrendPoint[]; // alleen uit eigen standen (KeywordQsStand), nooit uit de maandrijen
   flags: QsFlag[];
   componentNote: string; // de vaste eerlijkheidsbeperking voor de prompt
+  /** QS_HISTORIE_NOTE als er geen twee maanden met een eigen stand zijn; anders null. */
+  historieNote: string | null;
   summary: string;
 }
 
@@ -101,17 +121,38 @@ function bucketOf(qs: number): "laag" | "midden" | "gezond" {
   return "gezond";
 }
 
+const kwSleutel = (r: { campaign_name: string | null; ad_group_name: string | null; keyword_text: string }): string =>
+  `${r.campaign_name ?? ""}|${r.ad_group_name ?? ""}|${r.keyword_text.trim().toLowerCase()}`;
+
 // De volledige G2-voorcompute over de aangeleverde keyword-maandrijen (13 maanden waar
 // beschikbaar). Degradeert eerlijk: zonder QS-data blijft de functie bruikbaar en zeggen de
 // flags en de dekking waarom er weinig te oordelen valt.
-export function analyzeQualityScore(rows: KeywordQsPerformanceRow[]): QualityScoreFacts {
+//
+// DE QS IS EEN STAND (10 december 2026). De quality_score in de maandrijen is de stand van de dag van de sync,
+// in elke maand dezelfde (0 van 1.355 zoekwoorden varieerde). De maand-op-maand delta, de trend en de erosie
+// kwamen uit die rijen en konden dus nooit iets zien. Nu komen ze alleen uit `standen` (de eigen stand per
+// maand); voor de analysemaand gaat de stand van die maand vóór de stand in de rij. Zonder standen: geen trend,
+// geen erosie, en historieNote zegt waarom.
+export function analyzeQualityScore(rows: KeywordQsPerformanceRow[], standen: readonly KeywordQsStand[] = []): QualityScoreFacts {
   const months = [...new Set(rows.map((r) => monthKey(r.month)))].sort();
   const analysisMonth = months.length > 0 ? months[months.length - 1] : null;
-  const previousMonth = months.length > 1 ? months[months.length - 2] : null;
+
+  const standPerMaand = new Map<string, Map<string, number>>();
+  for (const s of standen) {
+    if (s.quality_score == null || !(s.quality_score > 0)) continue;
+    const m = monthKey(s.maand);
+    const per = standPerMaand.get(m) ?? new Map<string, number>();
+    per.set(kwSleutel(s), s.quality_score);
+    standPerMaand.set(m, per);
+  }
+  const standVanAnalysemaand = analysisMonth ? standPerMaand.get(analysisMonth) : undefined;
 
   const rowsOf = (month: string | null) => (month == null ? [] : rows.filter((r) => monthKey(r.month) === month));
-  const currentRows = rowsOf(analysisMonth);
-  const previousRows = rowsOf(previousMonth);
+  // De stand van de analysemaand zelf, als die er is, gaat voor de stand van vandaag in de rij.
+  const currentRows = rowsOf(analysisMonth).map((r) => {
+    const qs = standVanAnalysemaand?.get(kwSleutel(r));
+    return qs != null ? { ...r, quality_score: qs } : r;
+  });
 
   // Dekking: het aandeel van de spend met een gerapporteerde QS.
   const totalSpend = currentRows.reduce((sum, r) => sum + Math.max(r.cost, 0), 0);
@@ -141,11 +182,40 @@ export function analyzeQualityScore(rows: KeywordQsPerformanceRow[]): QualitySco
   });
   const lowBucket = buckets[0];
 
-  // Account-niveau spend-gewogen QS, met de maand-op-maand delta en de erosie-detectie.
+  // Account-niveau spend-gewogen QS.
   const toQsRows = (list: KeywordQsPerformanceRow[]) => list.map((r) => ({ cost: r.cost, quality_score: r.quality_score }));
   const accountSpendWeightedQs = spendWeightedQualityScore(toQsRows(currentRows));
-  const previousMonthQs = spendWeightedQualityScore(toQsRows(previousRows));
-  const deltaMoM = accountSpendWeightedQs != null && previousMonthQs != null ? round1(accountSpendWeightedQs - previousMonthQs) : null;
+
+  // De reeks uit de eigen standen, gewogen met de kosten van de ANALYSEMAAND (vaste gewichten: een verschuiving in
+  // de mix telt dan niet als QS-beweging). De delta vergelijkt de laatste twee standmaanden op de zoekwoorden die
+  // in beide een stand hebben.
+  const gewicht = new Map<string, number>();
+  for (const r of currentRows) gewicht.set(kwSleutel(r), (gewicht.get(kwSleutel(r)) ?? 0) + Math.max(r.cost, 0));
+  const gewogen = (per: ReadonlyMap<string, number>, alleen?: ReadonlySet<string>): { qs: number | null; laagAandeel: number | null } => {
+    let som = 0, kosten = 0, laag = 0;
+    for (const [k, qs] of per) {
+      if (alleen && !alleen.has(k)) continue;
+      const w = gewicht.get(k) ?? 0;
+      if (w <= 0) continue;
+      som += qs * w; kosten += w;
+      if (bucketOf(qs) === "laag") laag += w;
+    }
+    return kosten > 0 ? { qs: round1(som / kosten), laagAandeel: Math.round((laag / kosten) * 1000) / 10 } : { qs: null, laagAandeel: null };
+  };
+  const standMaanden = [...standPerMaand.keys()].filter((m) => analysisMonth == null || m <= analysisMonth).sort();
+  const trend: QsTrendPoint[] = standMaanden
+    .map((month) => { const g = gewogen(standPerMaand.get(month)!); return { month, spendWeightedQs: g.qs, lowSpendSharePct: g.laagAandeel }; })
+    .filter((t) => t.spendWeightedQs != null);
+  let previousMonthQs: number | null = null;
+  let deltaMoM: number | null = null;
+  if (trend.length >= 2) {
+    const nu = standPerMaand.get(trend[trend.length - 1].month)!;
+    const toen = standPerMaand.get(trend[trend.length - 2].month)!;
+    const beide = new Set([...nu.keys()].filter((k) => toen.has(k)));
+    const a = gewogen(nu, beide).qs, b = gewogen(toen, beide).qs;
+    if (a != null && b != null) { previousMonthQs = b; deltaMoM = round1(a - b); }
+  }
+  const historieNote = trend.length >= 2 ? null : QS_HISTORIE_NOTE;
 
   // Per campagne: de spend-gewogen QS en de spend in de lage bucket, gesorteerd op dat laatste.
   const campaignNames = [...new Set(currentRows.map((r) => r.campaign_name))];
@@ -180,26 +250,13 @@ export function analyzeQualityScore(rows: KeywordQsPerformanceRow[]): QualitySco
       converting: r.conversions > 0,
     }));
 
-  // De 13-maands trend waar beschikbaar.
-  const trend: QsTrendPoint[] = months.map((month) => {
-    const ofMonth = rowsOf(month);
-    const covered = ofMonth.filter((r) => r.quality_score != null && r.quality_score > 0);
-    const coveredMonthSpend = covered.reduce((sum, r) => sum + Math.max(r.cost, 0), 0);
-    const lowSpend = covered.filter((r) => bucketOf(r.quality_score as number) === "laag").reduce((sum, r) => sum + Math.max(r.cost, 0), 0);
-    return {
-      month,
-      spendWeightedQs: spendWeightedQualityScore(toQsRows(ofMonth)),
-      lowSpendSharePct: coveredMonthSpend > 0 ? Math.round((lowSpend / coveredMonthSpend) * 1000) / 10 : null,
-    };
-  });
-
   // De flags.
   const flags: QsFlag[] = [];
   if (coveragePct > 0 && lowBucket.sharePct >= LOW_QS_SPEND_ALERT * 100) {
     flags.push({ kind: "dure_lage_qs", detail: `${lowBucket.sharePct} procent van de QS-gedekte spend zit in kernwoorden met QS onder ${QS_LOW}: structureel duur inkopen` });
   }
   if (deltaMoM != null && deltaMoM <= -QS_EROSION_DELTA) {
-    flags.push({ kind: "qs_erosie", detail: `de spend-gewogen QS daalde ${Math.abs(deltaMoM)} punt maand-op-maand (${previousMonthQs} naar ${accountSpendWeightedQs}): de kwaliteit erodeert en dat wordt elke maand duurder` });
+    flags.push({ kind: "qs_erosie", detail: `de spend-gewogen QS daalde ${Math.abs(deltaMoM)} punt tussen de eigen standen van ${trend[trend.length - 2].month} en ${trend[trend.length - 1].month} (${previousMonthQs} naar ${round1(previousMonthQs! + deltaMoM)}, gewogen met de kosten van de analysemaand): de kwaliteit erodeert en dat wordt elke maand duurder` });
   }
   if (coveragePct < MIN_QS_COVERAGE * 100) {
     flags.push({ kind: "lage_dekking", detail: `slechts ${coveragePct} procent van de spend heeft een gerapporteerde QS; elk QS-oordeel is daardoor zwak en de analyse zegt vooral iets over het gedekte deel` });
@@ -224,6 +281,7 @@ export function analyzeQualityScore(rows: KeywordQsPerformanceRow[]): QualitySco
     trend,
     flags,
     componentNote: QS_COMPONENT_NOTE,
+    historieNote,
     summary,
   };
 }

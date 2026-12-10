@@ -51,3 +51,25 @@ export function negativesToDbRows(rows: NegativeKeywordRow[], clientId: string, 
   }
   return [...seen.values()];
 }
+
+/** De campagnetypen waarvoor de uitsluitingslijst op accountniveau geldt (Search, Shopping, Performance Max). */
+export const ACCOUNTLIJST_CAMPAGNETYPEN: readonly string[] = ["SEARCH", "SHOPPING", "PERFORMANCE_MAX"];
+
+/**
+ * Vouwt de lijst op accountniveau (accountniveau: true, zonder campagne) uit over de actieve campagnes waarvoor hij
+ * geldt, als gedeelde lijst (level shared_set, met de lijstnaam). Zo telt de inventaris van de uitsluitingen
+ * (migratie 133, uitsluitingen_inventaris: per campagne) hem mee, net als een lijst die aan elke campagne hangt.
+ * Zonder actieve campagne van een passend type valt hij weg (er is dan geen campagne die hij raakt). Puur.
+ */
+export function vouwAccountlijstUit(
+  rows: readonly NegativeKeywordRow[],
+  campagnes: readonly { campaignName: string; campaignType: string }[],
+): NegativeKeywordRow[] {
+  const doel = campagnes.filter((c) => c.campaignName && ACCOUNTLIJST_CAMPAGNETYPEN.includes(c.campaignType.toUpperCase())).map((c) => c.campaignName);
+  const uit: NegativeKeywordRow[] = [];
+  for (const r of rows) {
+    if (!r.accountniveau) { uit.push(r); continue; }
+    for (const naam of doel) uit.push({ level: "shared_set", campaignName: naam, adGroupName: "", listName: r.listName, keywordText: r.keywordText, matchType: r.matchType });
+  }
+  return uit;
+}

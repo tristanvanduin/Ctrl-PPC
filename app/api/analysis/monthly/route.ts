@@ -2425,7 +2425,7 @@ Verwacht deze maand: ${targetResult.monthlyExpected[lastCompleteMonth - 1]?.conv
     // van 0 is "onbekend" (de sync schrijft 0 als het doel niet in het veld van de strategie staat).
     const campaignMetaText = campaignMetaData.length > 0
       ? "\n\n## Campaign Metadata (stand van vandaag, niet van de analysemaand)\n" + campaignMetaData.map((cm: Record<string, unknown>) =>
-          `- ${cm.campaign_name}: type=${cm.campaign_type}, bidding=${cm.bidding_strategy}, target=${Number(cm.bidding_strategy_target) > 0 ? cm.bidding_strategy_target : "onbekend"}, budget vandaag=${metValutateken(String(cm.budget_amount), valuta)}/dag, status=${cm.serving_status}`
+          `- ${cm.campaign_name}: type=${cm.campaign_type}, bidding=${cm.bidding_strategy}, target=${Number(cm.bidding_strategy_target) > 0 ? cm.bidding_strategy_target : (cm as { bidding_target_bron?: string | null }).bidding_target_bron === "geen" ? "geen doel" : "onbekend"}, budget vandaag=${metValutateken(String(cm.budget_amount), valuta)}/dag, status=${cm.serving_status}`
         ).join("\n")
         + (pausedCampaigns.length > 0 ? `\n\nBELANGRIJK: ${pausedCampaigns.length} campagne(s) zijn GEPAUZEERD of VERWIJDERD: ${pausedCampaigns.map((c: Record<string, unknown>) => c.campaign_name).join(", ")}. Doe GEEN aanbevelingen voor gepauzeerde/verwijderde campagnes. Vermeld ze alleen als historische context.` : "")
       : "";

@@ -211,7 +211,7 @@ export function terugrolBeschikbaarheid(rijen: Rij[], g: Tijdgrenzen, meld: (t: 
  * vast kenmerk is (id, naam, type) blijft; de instellingen worden null. Een campagne die vóór P geen
  * kosten had, gaat eruit (zie `bekendeCampagnes` in lib/terugtest/client.ts).
  */
-export const METADATA_INSTELLINGEN = ["budget_amount", "budget_type", "bidding_strategy", "bidding_strategy_target", "serving_status", "updated_at"];
+export const METADATA_INSTELLINGEN = ["budget_amount", "budget_type", "bidding_strategy", "bidding_strategy_target", "bidding_target_bron", "bidding_strategy_resource", "serving_status", "updated_at"];
 
 export function terugrolMetadata(rijen: Rij[], g: Tijdgrenzen, bekend: Set<string>, meld: (t: string) => void): Rij[] {
   let weg = 0;
@@ -274,6 +274,8 @@ export const TIJDREGELS: Record<string, Tijdregel> = {
     ...MAAND(), uitleg: "month < maand van P; quality_score leeg als gesynct na P",
     nodig: ["synced_at"], terugrol: nullVanaf("synced_at", ["quality_score"], "Zoekwoorden"),
   },
+  // Migratie 134: de kwaliteitsscore als stand per maand (lib/sync/kwaliteitsstand.ts).
+  ads_keyword_quality_stand: MAAND("maand"),
   ads_pmax_search_categories: MAAND(),
   // Blok C6 (migratie 127): de conversies per conversieactie per maand.
   ads_conversion_action_monthly: MAAND(),

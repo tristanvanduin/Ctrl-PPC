@@ -78,7 +78,7 @@ This section applies to all data Ctrl PPC receives through Google APIs after a u
 * performance reports (impressions, clicks, cost, conversions, conversion value, impression share) per account, campaign, ad group, keyword, ad, asset group, product, country and region, audience segment, device and network, and per day of the week and hour;
 * conversions per conversion action, including the checkout steps (add to cart, begin checkout, purchase);
 * of the products that Google Ads shows from a linked Merchant Center account, the product ID and the price, to calculate a client's average product price;
-* the names, status, budgets and bidding strategies of campaigns, their targeting and frequency settings and location targets, the texts and final URLs of ads, keywords and exclusions (including shared exclusion lists), and conversion actions;
+* the names, status, budgets and bidding strategies of campaigns (with their target CPA or target ROAS, also of shared portfolio strategies), their targeting and frequency settings and location targets, the texts and final URLs of ads, keywords and exclusions (including shared exclusion lists), and conversion actions;
 * assets (images, videos and texts, with their URLs) with their performance, and placements: the websites, apps and videos where ads were shown;
 * search terms with their performance, and the search term categories of Performance Max;
 * at every sync, the changes made in the account in the last 30 days (change history), including the email address of the user who made a change.

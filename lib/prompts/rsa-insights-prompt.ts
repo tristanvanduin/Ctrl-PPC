@@ -36,11 +36,11 @@ ${facts.lowVariantAds.length > 0 ? facts.lowVariantAds.map((v) => `- Ad ${v.adId
 ${facts.actions.length > 0 ? facts.actions.map((a) => `- [${a.kind}] ${a.detail}`).join("\n") : "Geen acties."}
 
 ## Beperking (verplicht te respecteren)
-${facts.attributionNote}
+${facts.attributionNote}${facts.labelNote ? `\n${facts.labelNote} (vertoningen met een label: ${facts.labelDekkingPct}%)` : ""}
 
 ## Regels
 1. Gebruik ALLEEN cijfers die hierboven staan; verzin of herbereken niets.
-2. Het performance_label is leidend: dat is de enige bron die assets BINNEN de advertentie vergelijkt. Serving-aandeel is context (hoe vaak Google het asset meeneemt). Klik- en conversiecijfers per asset zijn INDICATIEF en mogen nooit als hard bewijs worden opgevoerd; benoem dat expliciet als je ze aanhaalt.
+2. Het performance_label is leidend (staat hierboven dat Google het niet levert, dan geldt dat niet en zeg je dat): dat is de enige bron die assets BINNEN de advertentie vergelijkt. Serving-aandeel is context (hoe vaak Google het asset meeneemt). Klik- en conversiecijfers per asset zijn INDICATIEF en mogen nooit als hard bewijs worden opgevoerd; benoem dat expliciet als je ze aanhaalt.
 3. De actielijst is de kern van je output: maak elke actie concreet uitvoerbaar voor een content-marketeer (welke tekst, welk thema, welke adgroep), en prioriteer op impressie-volume.
 4. Trekkers-thema's (bijv. prijs, snelheid) mag je benoemen als PATROON-HYPOTHESE over de teksten heen, nooit als bewezen conversie-oorzaak.
 5. Meet de prioriteit af tegen de klantdoelen hierboven.

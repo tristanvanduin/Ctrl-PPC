@@ -125,6 +125,8 @@ interface AccountContext {
     campaign_type: string;
     bidding_strategy: string;
     bidding_strategy_target: number | string | null;
+    /** Waar het doel vandaan kwam (migratie 134; BiedDoelBron in lib/api/google-ads.ts); ontbreekt op oudere rijen. */
+    bidding_target_bron?: string | null;
     budget_amount: number | null;
     serving_status: string;
   }>;
@@ -619,6 +621,7 @@ async function loadFromGoogleAds(
     campaign_type: cm.campaignType,
     bidding_strategy: cm.biddingStrategy,
     bidding_strategy_target: cm.biddingStrategyTarget,
+    bidding_target_bron: cm.biedDoelBron,
     budget_amount: cm.budgetAmount,
     serving_status: cm.servingStatus,
   }));
@@ -774,7 +777,7 @@ function doelenOordeel(ctx: AccountContext, type: string): { score: AuditScore; 
   const beoordeelbaar = met.length + zonder.length;
   const delen = [`${kan.length} actieve ${label}-campagne(s) op een strategie met een mogelijk doel (${telling(kan)}): ${met.length} met doel`];
   if (zonder.length > 0) delen.push(`${zonder.length} zonder`);
-  if (onbekend.length > 0) delen.push(`${onbekend.length} onbekend (Maximaliseren met of zonder doel; de sync leest die doelen en portfoliostrategieën nog niet)`);
+  if (onbekend.length > 0) delen.push(`${onbekend.length} onbekend (doel niet gelezen: een portfoliostrategie waarvan het doel niet opgehaald is, of een rij van vóór migratie 134)`);
   const geenMogelijk = camp.length - kan.length;
   const comments = `${delen.join(", ")}.${geenMogelijk > 0 ? ` ${geenMogelijk} campagne(s) op een strategie zonder doel (${telling(standen.filter((x) => x.stand === "geen_doel_mogelijk"))}) tellen niet mee.` : ""}${nietGeteld}`;
   if (beoordeelbaar === 0 || onbekend.length > beoordeelbaar) return { score: "Niet beoordeeld", comments, confidence: "low" };

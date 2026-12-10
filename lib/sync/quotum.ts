@@ -68,6 +68,20 @@
 //     account productrijen (0 per nacht); zodra de productsync rijen geeft hoogstens één per account met een
 //     actieve Shopping-campagne (~8 per nacht).
 //
+//   - De sync-reparaties van 10 december 2026 (pakket 1, migratie 134; kop van lib/sync/orchestrator.ts): 0 operaties
+//     extra. De rekenregel: één Search- of SearchStream-verzoek is één operatie, ongeacht het aantal velden of rijen
+//     ("irrespective of the number of batches", developers.google.com/google-ads/api/docs/best-practices/quotas).
+//     Velden toevoegen aan een vraag die we al stellen (doel-CPA/-ROAS, QS-onderdelen, ids en listinggroep bij PMax,
+//     metrics op asset_group_asset, ad_group_criterion.type, top-vertoningsaandeel, status van de uitsluitingslijsten)
+//     kost dus niets. Twee uitzonderingen, allebei klein:
+//       * accessible_bidding_strategy (het doel van een portfoliostrategie): 1 verzoek, ALLEEN voor een account met een
+//         actieve campagne op een portfolio. Op 9 december had vermoedelijk één account er een: ~0-1 per nacht.
+//       * de uitsluitingslijsten vragen eerst de inhoud en dan de koppelingen (was andersom): een account zonder lijsten
+//         blijft 1, met campagnelijsten 2, met alleen een accountlijst 1 (was 1, en miste hem); alleen een account met
+//         lijsten die aan geen enkele campagne hangen kost 1 meer (2 in plaats van 1).
+//     Per nacht dus ~1.600 ervoor en ~1.600 erna (+0 à +2); de gemeten nachtsync (OPERATIES_NACHTSYNC_GEMETEN, 46,
+//     zonder portfolio) blijft gelijk.
+//
 // NIET het dagquotum van het project, en dus geen reden om de nacht te stoppen (die klant faalt of is
 // partial zoals bij elke andere fout):
 //   - quotaError.RESOURCE_TEMPORARILY_EXHAUSTED en EXCESSIVE_SHORT_TERM_QUERY_RESOURCE_CONSUMPTION: "Too

@@ -25,7 +25,7 @@ export interface RsaAssetRow {
   field_type: "HEADLINE" | "DESCRIPTION";
   asset_text: string;
   pinned_field: string | null;
-  performance_label: "BEST" | "GOOD" | "LOW" | "LEARNING" | "PENDING" | "UNKNOWN" | null;
+  performance_label: "BEST" | "GOOD" | "LOW" | "LEARNING" | "PENDING" | "NOT_APPLICABLE" | "UNKNOWN" | null;
   impressions: number;
   clicks: number;
   conversions: number;
@@ -62,8 +62,18 @@ export interface RsaInsightsFacts {
   lowVariantAds: Array<{ adId: string; adGroupName: string | null; headlineCount: number }>;
   actions: RsaActionItem[];
   attributionNote: string;
+  /** Aandeel van de vertoningen in de analysemaand met een echt label (BEST, GOOD, LOW, LEARNING, PENDING). */
+  labelDekkingPct: number;
+  /** RSA_LABEL_NOTE als het label (bijna) ontbreekt; anders null. */
+  labelNote: string | null;
   summary: string;
 }
+
+/** Onder dit aandeel van de vertoningen met een label is "het label is leidend" niet meer waar. */
+export const MIN_LABEL_DEKKING = 0.05;
+
+export const RSA_LABEL_NOTE =
+  "Google levert voor (bijna) geen van deze assets een prestatielabel: sinds API v23 komt het label voor Search en Display niet meer mee (NOT_APPLICABLE of leeg). Trekkers en bleeders op label zijn daardoor niet te bepalen; het serving-aandeel is dan de enige vergelijking binnen de advertentie, en die is een benadering, geen oordeel van Google.";
 
 function normalizeText(text: string): string {
   return text.trim().toLowerCase().replace(/\s+/g, " ");
@@ -217,6 +227,13 @@ export function analyzeRsaInsights(rows: RsaAssetRow[]): RsaInsightsFacts {
       ? "Geen RSA-asset-data aangeleverd."
       : `Analysemaand ${analysisMonth}: ${adIds.size} RSA's, ${insights.length} unieke assets. ${trekkers.length} trekkers (BEST of GOOD dominant), ${bleeders.length} bleeders (LOW met volume), ${pinDominance.length} dominante pin(s), ${lowVariantAds.length} ad(s) met te weinig headline-varianten. ${actions.length} acties voor de content-marketeer.`;
 
+  // Hoeveel van de vertoningen een echt label heeft (10 december 2026: 39.781 van 39.967 rijen hadden er geen;
+  // lib/api/google-ads-rsa-transform.ts, rsaLabel).
+  const echt = new Set(["BEST", "GOOD", "LOW", "LEARNING", "PENDING"]);
+  const totaalImpr = current.reduce((s, r) => s + Math.max(r.impressions, 0), 0);
+  const metLabel = current.filter((r) => echt.has(String(r.performance_label ?? ""))).reduce((s, r) => s + Math.max(r.impressions, 0), 0);
+  const labelDekking = totaalImpr > 0 ? metLabel / totaalImpr : 0;
+
   return {
     analysisMonth,
     adCount: adIds.size,
@@ -227,6 +244,8 @@ export function analyzeRsaInsights(rows: RsaAssetRow[]): RsaInsightsFacts {
     lowVariantAds,
     actions,
     attributionNote: RSA_ATTRIBUTION_NOTE,
+    labelDekkingPct: Math.round(labelDekking * 1000) / 10,
+    labelNote: current.length > 0 && labelDekking < MIN_LABEL_DEKKING ? RSA_LABEL_NOTE : null,
     summary,
   };
 }
