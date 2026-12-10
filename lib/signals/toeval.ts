@@ -14,6 +14,8 @@
 // "dure"), is het tekort meer dan toeval. Daarnaast een minimumvolume: onder de tien verwachte
 // conversies per segment is er geen toets die iets zegt.
 
+import { DREMPELS } from "@/lib/analysis/maand-v3/drempels";
+
 /** Onder dit aantal verwachte conversies in een segment is er geen uitspraak mogelijk. */
 export const MIN_VERWACHTE_CONVERSIES = 10;
 /** De kans op een vals alarm over alle getoetste segmenten samen. */
@@ -113,7 +115,7 @@ export interface CtrToets {
  * EN buiten het toeval. Eigen afleiding voor het toeval: de z-toets voor twee proporties met gepoolde p, eenzijdig 95%.
  * Onder het verschil: "onder_drempel"; wel het verschil maar binnen toeval (te weinig vertoningen): "nog niet te zeggen".
  */
-export function ctrVerschilBuitenToeval(v: { klikA: number; vertA: number; klikB: number; vertB: number }, minVerschilPct = 20): CtrToets {
+export function ctrVerschilBuitenToeval(v: { klikA: number; vertA: number; klikB: number; vertB: number }, minVerschilPct: number = DREMPELS.ctrMinVerschil): CtrToets {
   if (!(v.vertA > 0) || !(v.vertB > 0)) return { verschilPct: null, winnaar: null, oordeel: "nog_niet_te_zeggen" };
   const a = v.klikA / v.vertA, b = v.klikB / v.vertB;
   const hoog = Math.max(a, b), laag = Math.min(a, b);
@@ -146,11 +148,14 @@ export interface BewijsToets {
  * Eigen afleiding: bij 0 conversies is P(X = 0) = e^-lambda < 5% vanaf lambda = 3 (e^-3 = 4,98%), dus vanaf 3x de
  * referentie-CPA aan kosten: het getal van de eigenaar (vraag 5, B). Bij 1 tot 3 conversies (en daarboven) dezelfde
  * rekenregel: P(X <= k | lambda) < 5% (bij 1 conversie vanaf ~4,74x, bij 3 vanaf ~7,75x). Gebroken conversies
- * (datagedreven attributie) worden naar beneden afgerond: wie 0,6 conversie kreeg, kreeg er geen hele.
+ * (datagedreven attributie) worden AFGEROND op het dichtstbijzijnde hele getal: 0,9 conversie telt als 1, 11,17 als 11.
+ * Eigen afleiding (review correctheid, punt 10): naar beneden afronden maakte bewijs te makkelijk (0,9 conversie bij 3,2x
+ * was "bewijs"); altijd naar boven schuift elke post tot een hele conversie de gunstige kant op, ook 11,03. Afronden is
+ * zonder voorkeur in beide richtingen en hooguit een halve conversie ernaast.
  */
 export function bewijsZonderOpbrengst(v: { kosten: number; conversies: number; referentieCpa: number | null }, maxKans = SIGNIFICANTIE): BewijsToets {
   if (v.referentieCpa === null || !(v.referentieCpa > 0) || !Number.isFinite(v.referentieCpa)) return { lambda: null, p: null, oordeel: "geen_referentie" };
   const lambda = Math.max(0, v.kosten) / v.referentieCpa;
-  const p = poissonKansHoogstens(Math.max(0, v.conversies), lambda);
+  const p = poissonKansHoogstens(Math.round(Math.max(0, v.conversies)), lambda);
   return { lambda, p, oordeel: p < maxKans ? "bewijs" : "volgen" };
 }

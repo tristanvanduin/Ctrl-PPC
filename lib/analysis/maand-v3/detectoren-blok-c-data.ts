@@ -28,12 +28,12 @@
 import type { CampagneStrategie, Strategiesoort } from "@/lib/analysis/actiepoort";
 import { opsomming } from "@/lib/util/tekst";
 import { BASIS_CA_CONVERSIES, BASIS_CA_WAARDE, BASIS_LABEL_DEKKING, BASIS_LABEL_DEKKING_AFGEKAPT, BASIS_STRUCTUUR, structuurVenster } from "./diagnose-feiten";
-import { actiesPerCampagne, biedband, googleAanbeveling, nieuwAccount, portfolioKandidaten, startadvies, waardebiedenBijKapotteMeting, zelfdeActies } from "./biedlat";
+import { actiesPerCampagne, biedband, cpcPortfolioActie, cpcSignaal, googleAanbeveling, nieuwAccount, portfolioGroepen, portfolioKandidaten, startadvies, waardebiedenBijKapotteMeting, zelfdeActies } from "./biedlat";
 import { wachtOpMeetfix } from "./actielagen";
 import { onderDeLat, vensterCampagnes } from "./detectoren-blok-c";
 import type { Biedband, Diagnose, KandidaatActie, MeetLichten } from "./diagnose-types";
 import { DREMPELS } from "./drempels";
-import { maandTekst, type BladFeit, type FeitenBlad } from "./feitenblad";
+import { BASIS_DOEL, maandTekst, type BladFeit, type FeitenBlad } from "./feitenblad";
 import { maandPlus } from "@/lib/eval/cijfercontrole";
 import { biedStatusDeel, catalogusActie, catalogusDeel } from "./detectoren-sync-stand";
 
@@ -463,6 +463,19 @@ function perMaandMetKosten(blad: FeitenBlad, niveau: "account" | "campagne", naa
   return { perMaand: maanden.size > 0 ? conv / maanden.size : null, maanden: maanden.size, kosten: kosten.reduce((x, f) => x + f.waarde, 0), conv };
 }
 
+/** Kosten, klikken en conversies van een campagne over de maanden van..tot; null als een maand kosten of klikken mist. */
+function somOver(blad: FeitenBlad, naam: string, van: string, tot: string): { kosten: number; klikken: number; conv: number; ids: string[] } | null {
+  const uit = { kosten: 0, klikken: 0, conv: 0, ids: [] as string[] };
+  for (let m = van; m <= tot; m = maandPlus(m, 1)) {
+    const f = (metriek: "kosten" | "klikken" | "conversies") => blad.feiten.find((x) => x.niveau === "campagne" && x.naam === naam && x.metriek === metriek && x.relatie === "waarde" && !x.basis && !x.campagne && x.periode === m) ?? null;
+    const k = f("kosten"), c = f("klikken"), cv = f("conversies");
+    if (!k || !c) return null;
+    uit.kosten += k.waarde; uit.klikken += c.waarde; uit.conv += cv?.waarde ?? 0;
+    uit.ids.push(k.id, c.id);
+  }
+  return uit;
+}
+
 const DAGEN = (maand: string) => new Date(Date.UTC(Number(maand.slice(0, 4)), Number(maand.slice(5, 7)), 0)).getUTCDate();
 
 /**
@@ -484,11 +497,25 @@ export function diagnoseSlimBieden(blad: FeitenBlad, opts: SlimBiedenOpties): Co
     if (nieuwAccount(accountMaanden)) {
       const perMaand = perMaandMetKosten(blad, "account", "account", "0000-00", blad.focusMaand).perMaand;
       const convFeit = blad.feiten.find((f) => f.niveau === "account" && f.metriek === "conversies" && f.relatie === "waarde" && !f.basis && f.periode === blad.focusMaand) ?? null;
+      const zelfdeNieuw = zelfdeActies(opts.conversieactieMaanden, opts.primaireActies ? [...opts.primaireActies] : null, "0000-00", blad.focusMaand);
+      // Verduidelijking 3 (10 dec 2026): naar Max. conversies zodra het HELE account dertig per maand haalt op dezelfde
+      // acties. Haalt het nieuwe account dat al, dan geen startadvies "handmatig tot dertig": de overstap naar Max.
+      // conversies zonder doel keurt kiesActies (keurBiedOverstap: account >= 30, dezelfde acties, T groen). Een doel per
+      // campagne blijft weg tot er vijf maanden zijn (het verbod hieronder; review beslisbomen, punt 3).
+      if (perMaand !== null && perMaand >= DREMPELS.accountMaxZonderDoelMin) {
+        return {
+          regel: "B5b", detector: "bieden", uitkomst: "groen",
+          label: "nieuw account dat al dertig conversies per maand haalt: Max. conversies zonder doel kan, een doel per campagne pas met vijf maanden data",
+          toelichting: `Het account draait nog geen vijf volle maanden${convFeit ? `; conversies in ${maandTekst(blad.focusMaand)} ${v(convFeit)}` : ""}, maar haalt gemiddeld dertig of meer conversies per maand${zelfdeNieuw === true ? " uit dezelfde primaire acties" : zelfdeNieuw === false ? ", niet alle campagnes uit dezelfde acties" : "; of alle campagnes dezelfde acties gebruiken, is niet bekend"} (eigenaar, vraag 3).`,
+          bewijs: ids(convFeit), zekerheid: "middel", accountPerMaand: perMaand, zelfdeActies: zelfdeNieuw,
+          gevolgen: { ...geenGevolgen(), verboden: ["geen_slim_bieden_zonder_volume", "geen_handmatig_verouderd"], vragen: zelfdeNieuw === true ? [] : ["Gebruiken alle campagnes de conversiedoelen van het account (dezelfde acties)? Alleen dan telt de data van het hele account mee voor Max. conversies."] },
+        };
+      }
       return {
         regel: "B5b", detector: "bieden", uitkomst: "oranje",
         label: "nieuw account: starten met handmatige CPC of Max. klikken tot het account dertig conversies per maand haalt",
         toelichting: `Het account draait nog geen vijf volle maanden${convFeit ? `; conversies in ${maandTekst(blad.focusMaand)} ${v(convFeit)}` : ""}. Max. conversies pas als het hele account dertig per maand haalt op dezelfde acties (eigenaar, vraag 3).`,
-        bewijs: ids(convFeit), zekerheid: "middel", accountPerMaand: perMaand ?? undefined,
+        bewijs: ids(convFeit), zekerheid: "middel", accountPerMaand: perMaand ?? undefined, zelfdeActies: zelfdeNieuw,
         gevolgen: { ...geenGevolgen(), verboden: ["geen_slim_bieden_zonder_volume", "geen_handmatig_verouderd"], kandidaatActies: [startadvies({ accountPerMaand: perMaand, bewijs: ids(convFeit), wanneer: opts.wanneer ?? "deze maand" })] },
       };
     }
@@ -576,17 +603,33 @@ export function diagnoseSlimBieden(blad: FeitenBlad, opts: SlimBiedenOpties): Co
     biedStatusDeel(opts.strategieen).tekst,
     opts.strategieen ? "" : "de biedstrategieën zijn niet geladen",
   ].filter(Boolean).join("; ");
-  const extraVragen = [...waardeRisico.flatMap((w) => (w.vraag ? [w.vraag] : [])), ...maxZonderDoel.slice(0, 1).map((b) => vraagMaxZonderDoel(b.campagne))];
-  const velden = { biedbanden: banden, accountPerMaand: account.perMaand ?? undefined, zelfdeActies: zelfde, ...(bijzaken.length > 0 ? { bijzaken } : {}) };
+  // Vraag 3 (verduidelijking 3): drijft Max. conversies de CPC te hard op? CPC over de laatste drie maanden tegen de drie
+  // ervoor (cpcSignaal); met de CPA boven het doel een portfolio met max. CPA en max. CPC, zonder doel een vraag.
+  const klantDoelCpa = blad.feiten.find((f) => f.niveau === "account" && f.basis === BASIS_DOEL && f.metriek === "cpa" && f.relatie === "waarde")?.waarde ?? null;
+  const cpcActies: KandidaatActie[] = [];
+  const cpcVragen: string[] = [];
+  for (const l of leden.filter((x) => x.strategie === "max_conversies")) {
+    const nu = somOver(blad, l.naam, maandPlus(blad.focusMaand, -2), blad.focusMaand);
+    const eerder = somOver(blad, l.naam, maandPlus(blad.focusMaand, -5), maandPlus(blad.focusMaand, -3));
+    if (!nu || !eerder) continue;
+    const c = strat.get(l.naam);
+    const doel = klantDoelCpa ?? (c && c.doelBron !== "geen" && c.doel != null && c.doel > 0 ? c.doel : null);
+    const sig = cpcSignaal({ cpcVoor: eerder.klikken > 0 ? eerder.kosten / eerder.klikken : null, cpcNa: nu.klikken > 0 ? nu.kosten / nu.klikken : null, cpa: nu.conv > 0 ? nu.kosten / nu.conv : null, doelCpa: doel });
+    if (sig === "kandidaat") cpcActies.push(cpcPortfolioActie({ campagne: l.naam, bewijs: [...nu.ids, ...eerder.ids].slice(0, 8), wanneer: wachtOpMeetfix("portfolio-biedstrategie", opts.metingRood ?? false) ?? opts.wanneer ?? "deze maand" }));
+    else if (sig === "vraag") cpcVragen.push(`${q(l.naam)} staat op Max. conversies en de klikprijs steeg over de laatste drie maanden met meer dan een vijfde tegenover de drie ervoor: welk doel per conversie geldt? Ligt de CPA erboven, dan begrenst een portfolio-biedstrategie met max. CPA en max. CPC de klikprijs.`);
+  }
+  const extraVragen = [...waardeRisico.flatMap((w) => (w.vraag ? [w.vraag] : [])), ...maxZonderDoel.slice(0, 1).map((b) => vraagMaxZonderDoel(b.campagne)), ...cpcVragen.slice(0, 2)];
   // Vraag 13 (C): een portfolio-kandidaat, eerder dan samenvoegen; bij een rode meting na de meetfix (vraag 6).
   const cpa = new Map(leden.map((l) => {
     const r = perMaandMetKosten(blad, "campagne", l.naam, van, blad.focusMaand);
     return [l.naam, r.conv > 0 ? r.kosten / r.conv : NaN] as const;
   }).filter(([, c]) => Number.isFinite(c)));
-  const portfolio = portfolioKandidaten(banden, cpa, {
+  const groepen = portfolioGroepen(banden, cpa).map((g) => g.map((b) => b.campagne));
+  const velden = { biedbanden: banden, accountPerMaand: account.perMaand ?? undefined, zelfdeActies: zelfde, portfolioGroepen: groepen, ...(bijzaken.length > 0 ? { bijzaken } : {}) };
+  const portfolio = [...portfolioKandidaten(banden, cpa, {
     wanneer: wachtOpMeetfix("portfolio-biedstrategie", opts.metingRood ?? false) ?? opts.wanneer ?? "deze maand",
     bewijs: (namen) => ids(...leden.filter((l) => namen.includes(l.naam)).map((l) => l.conv)),
-  });
+  }), ...cpcActies.slice(0, 1)];
   // Aanvulling 8b: bij één campagne onder de lat geen versnippering, maar WEL kritisch op de biedstrategie en het
   // volume. Niet alleen in de toelichting van een groene diagnose (review C-d, punt 8): de vraag gaat mee, en op slim
   // bieden is het oranje op die campagne (het algoritme stuurt daar nu op te weinig data).

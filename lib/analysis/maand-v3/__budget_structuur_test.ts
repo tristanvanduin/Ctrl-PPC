@@ -43,7 +43,8 @@ const groot: Camp = { naam: "Search Groot", type: "SEARCH", strategie: "MAXIMIZE
   koppelDiagnoses(b, u);
   const w = u.diagnoses.find((d) => d.detector === "wijzigingen");
   const p = u.periodes.find((x) => /volgende budget- of doelstap/.test(x.tekst));
-  check("+ na de budgetwijziging van 1 december: veilig vanaf 15 december, met risico vanaf 11 december", !!p && /15 december 2026/.test(p.tekst) && /11 december 2026/.test(p.tekst) && !!w?.bewijs.includes(p.id), p?.tekst);
+  // Review beslisbomen, punt 13: 1,5 week = 10,5 dagen, dus vanaf 12 december (dag 11), binnen de richtlijn (geen "risico").
+  check("+ na de budgetwijziging van 1 december: vanaf 12 december binnen de richtlijn, ruim veilig vanaf 15 december, per campagne", !!p && /15 december 2026/.test(p.tekst) && /vanaf 12 december 2026 \(binnen de richtlijn/.test(p.tekst) && /"[^"]+" na de wijziging/.test(p.tekst) && !!w?.bewijs.includes(p.id), p?.tekst);
   const zonder = stelDiagnoses(bouwFeitenblad(lfDiagnoseInvoer()), ctx({ wijzigingen: [] }));
   check("- zonder budget- of doelwijziging: geen P-feit voor de volgende stap", !zonder.periodes.some((x) => /volgende budget- of doelstap/.test(x.tekst)));
 }

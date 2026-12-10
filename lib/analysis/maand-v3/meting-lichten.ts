@@ -48,8 +48,9 @@ export function slechtste(...lichten: Licht[]): Licht {
 export interface MaandTelling {
   maand: string;
   conversies: number;
-  kosten: number;
-  klikken: number;
+  /** Null: niet gemeten (de route leverde geen kosten of klikken voor die maand). */
+  kosten: number | null;
+  klikken: number | null;
 }
 
 export interface TelAlarm {
@@ -64,9 +65,11 @@ export interface TelAlarm {
 /**
  * Eigenaar, verduidelijking 9 (10 dec 2026): is de telling van `maand` weggevallen? Rood als de conversies hooguit een
  * derde van normaal zijn EN de kans dat het toeval is kleiner dan 5% (Poisson, P(X <= gemeten | lambda = normaal)),
- * terwijl kosten en klikken binnen +-25% van hun mediaan blijven. Oranje als alleen het eerste geldt (in de gaten houden,
- * geen alarm). Werkt ook bij 3 tot 5 conversies per maand: bij normaal 4 is alleen 0 rood. Onbekend zonder zes
- * basismaanden of zonder conversies in de basis. Minder verkeer (kosten of klikken buiten de band) is geen telalarm.
+ * terwijl kosten en klikken binnen +-25% van hun mediaan blijven. ORANJE als alleen het eerste geldt (in de gaten houden,
+ * geen alarm): dus ook als de daling binnen toeval valt, als het verkeer zelf veranderde, of als kosten of klikken niet
+ * gemeten zijn (dan is de stabiliteit niet te toetsen; review beslisbomen, punt 1: dat gaf eerder "groen"). Werkt ook
+ * bij 3 tot 5 conversies per maand: bij normaal 4 is alleen 0 rood. Onbekend zonder zes basismaanden of zonder conversies
+ * in de basis. Groen alleen als de conversies boven een derde van normaal liggen.
  */
 export function telAlarm(reeks: readonly MaandTelling[], maand: string): TelAlarm {
   const nu = reeks.find((r) => r.maand === maand);
@@ -74,14 +77,21 @@ export function telAlarm(reeks: readonly MaandTelling[], maand: string): TelAlar
   if (!nu || basis.length < DREMPELS.telAlarmBasisMaanden) return { licht: "onbekend", normaal: null, kans: null, reden: "minder dan zes maanden om het normale niveau te bepalen" };
   const normaal = median(basis.map((r) => r.conversies));
   if (normaal === null || !(normaal > 0)) return { licht: "onbekend", normaal, kans: null, reden: "geen conversies in de maanden ervoor" };
-  const stabiel = (wat: "kosten" | "klikken") => {
-    const m = median(basis.map((r) => r[wat]));
-    return m !== null && m > 0 && Math.abs(nu[wat] - m) / m <= DREMPELS.telAlarmStabielBand;
+  /** true: binnen de band; false: erbuiten; null: niet te toetsen (geen meting, of een mediaan van nul). */
+  const stabiel = (wat: "kosten" | "klikken"): boolean | null => {
+    const nuW = nu[wat];
+    const vals = basis.map((r) => r[wat]);
+    if (nuW === null || vals.some((x) => x === null)) return null;
+    const m = median(vals as number[]);
+    if (m === null || !(m > 0)) return null;
+    return Math.abs(nuW - m) / m <= DREMPELS.telAlarmStabielBand;
   };
   const deel = nu.conversies <= normaal * DREMPELS.telAlarmMaxDeel;
   const kans = poissonKansHoogstens(nu.conversies, normaal);
   if (!deel) return { licht: "groen", normaal, kans, reden: "de conversies liggen boven een derde van het normale niveau" };
-  if (!stabiel("kosten") || !stabiel("klikken")) return { licht: "groen", normaal, kans, reden: "kosten of klikken veranderden ook: het verkeer verklaart de daling, geen telalarm" };
+  const k = stabiel("kosten"), c = stabiel("klikken");
+  if (k === null || c === null) return { licht: "oranje", normaal, kans, reden: "de conversies liggen onder een derde van het normale niveau; of kosten en klikken gelijk bleven, is niet te toetsen (niet gemeten): in de gaten houden" };
+  if (!k || !c) return { licht: "oranje", normaal, kans, reden: "de conversies liggen onder een derde van het normale niveau, maar kosten of klikken veranderden ook: het verkeer kan de daling verklaren; in de gaten houden" };
   if (kans < DREMPELS.telAlarmMaxKans) return { licht: "rood", normaal, kans, reden: "de conversies vielen weg terwijl kosten en klikken gelijk bleven, en toeval verklaart dat niet" };
   return { licht: "oranje", normaal, kans, reden: "de conversies liggen onder een derde van het normale niveau, maar bij dit volume kan het nog toeval zijn: in de gaten houden" };
 }
@@ -102,6 +112,8 @@ export interface WaardeLicht {
   hoog: WaardeMaand | null;
   /** Maanden ver onder de mediaan terwijl het aantal conversies normaal was. */
   diep: WaardeMaand[];
+  /** Maanden met conversies maar een waarde van nul, terwijl andere maanden wel waarde hadden (ook onder de 15). */
+  verdwenen: WaardeMaand[];
   /** Hoeveel maanden meetelden (minstens waardereeksMinConversies conversies). */
   telMaanden: number;
 }
@@ -110,18 +122,28 @@ export interface WaardeLicht {
  * De spreiding van de waarde per conversie over de maanden met minstens DREMPELS.waardereeksMinConversies conversies
  * (uitvoering van vraag 9). Rood als de hoogste meer dan DREMPELS.metingMaxVerhouding keer de laagste is, of als een maand
  * ver onder de mediaan viel bij een normaal aantal conversies. Met minder dan zes meetellende maanden: onbekend, nooit
- * groen en nooit rood.
+ * groen.
+ *
+ * Eigenaar, vraag 9 (10 dec 2026): "NIET alleen maanden >= 15; kleine accounts moeten ook alarm geven als de conversies
+ * praktisch verdwijnen". Voor de telling is dat het telalarm (verduidelijking 9). Voor de waarde geldt hetzelfde idee,
+ * zonder drempel op het volume: een maand MET conversies waarin de waarde helemaal wegviel (nul), terwijl andere maanden
+ * wel waarde hadden, maakt W rood, ook onder de 15 (`verdwenen`). Eigen afleiding: een waarde van nul bij conversies is
+ * geen spreiding maar een meting die wegviel; daar is geen toevalstoets voor nodig. De spreidingsregel zelf (hoogste
+ * gedeeld door laagste) blijft bij maanden van minstens 15: daaronder slaat hij in 39 tot 85% van de gezonde accounts
+ * alarm (vragenlijst, vraag 9). Die lezing ligt bij de eigenaar ter bevestiging.
  */
 export function waardeLicht(reeks: readonly WaardeMaand[]): WaardeLicht {
+  const metConv = reeks.filter((r) => r.conversies > 0);
+  const verdwenen = metConv.filter((r) => r.aov === 0 && metConv.some((x) => x !== r && x.aov > 0));
   const tel = reeks.filter((r) => r.conversies >= DREMPELS.waardereeksMinConversies);
-  if (tel.length < 6) return { licht: "onbekend", laag: null, hoog: null, diep: [], telMaanden: tel.length };
+  if (tel.length < 6) return { licht: verdwenen.length > 0 ? "rood" : "onbekend", laag: null, hoog: null, diep: [], verdwenen, telMaanden: tel.length };
   const laag = tel.reduce((a, b) => (b.aov < a.aov ? b : a));
   const hoog = tel.reduce((a, b) => (b.aov > a.aov ? b : a));
   const med = median(tel.map((r) => r.aov)) ?? 0;
   const convMed = median(tel.map((r) => r.conversies)) ?? 0;
   const diep = tel.filter((r) => r.aov < med * DREMPELS.metingMinDeelMediaan && convMed > 0 && Math.abs(r.conversies - convMed) / convMed <= DREMPELS.metingConversiesBand);
   const verhouding = laag.aov > 0 ? hoog.aov / laag.aov : Infinity;
-  return { licht: verhouding > DREMPELS.metingMaxVerhouding || diep.length > 0 ? "rood" : "groen", laag, hoog, diep, telMaanden: tel.length };
+  return { licht: verhouding > DREMPELS.metingMaxVerhouding || diep.length > 0 || verdwenen.length > 0 ? "rood" : "groen", laag, hoog, diep, verdwenen, telMaanden: tel.length };
 }
 
 // ── Samenstellen ────────────────────────────────────────────────────────────
@@ -243,6 +265,23 @@ export function meetfixActies(basis: KandidaatActie, opts: { naPiek: string | nu
       wanneer: primairWanneer,
     },
   ];
+}
+
+/**
+ * De vragen bij de meetfix (pure regels):
+ *   - Eigenaar, vraag 7 (10 dec 2026), C: "wat kapot is direct (tag, verkeerd ingesteld, uitsluiting van de kapotte
+ *     periode)". De uitsluiting is een vraag, alleen als er slim geboden wordt (`slimBieden`) en de storing afgebakend is
+ *     (`storing`: een bevestigde breuk of een telalarm in de focusmaand). Google: een gegevensuitsluiting laat slim bieden
+ *     de dagen met een meetprobleem negeren (https://support.google.com/google-ads/answer/10370710). Review beslisbomen,
+ *     punt 11.
+ *   - Eigenaar, vraag 1 (10 dec 2026): is de telling kapot, dan echte of verwachte cijfers met de hand, "met de
+ *     kanttekening dat handmatige data nooit 100% is". Een invoer daarvoor bestaat nog niet in Ctrl PPC: de vraag noemt de
+ *     eigen administratie, niet een scherm (review beslisbomen, punt 20).
+ */
+export const UITSLUITING_VRAAG = "De meting was in een afgebakende periode kapot terwijl er slim geboden wordt: is een gegevensuitsluiting voor die dagen ingesteld, zodat het bieden niet leert van de dagen zonder (goede) conversies?";
+export const HANDMATIG_VRAAG = "Tot de meting hersteld is: zijn er echte of verwachte cijfers uit de eigen administratie (orders, leads, omzet) om mee te rekenen? Handmatige cijfers zijn nooit 100% zeker, maar beter dan een kapotte telling.";
+export function meetfixVragen(v: { tellingRood: boolean; storing: boolean; slimBieden: boolean }): string[] {
+  return [...(v.storing && v.slimBieden ? [UITSLUITING_VRAAG] : []), ...(v.tellingRood ? [HANDMATIG_VRAAG] : [])];
 }
 
 /**

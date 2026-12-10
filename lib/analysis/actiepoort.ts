@@ -48,6 +48,7 @@
 import { metValutateken } from "@/lib/format/bedrag";
 import { isOntkend } from "@/lib/analysis/maandreeks";
 import type { Afspraak, AfspraakIngreep } from "@/lib/memory/klantfeiten";
+import { genoemdeCampagnes, LABELSTRATEGIE, LABELSTRATEGIE_VRAAG, mengtMerkEnGeneriek, raaktLabelstrategie } from "@/lib/analysis/maand-v3/rollen";
 
 export type Strategiesoort =
   | "handmatig" | "max_klikken" | "max_conversies" | "max_conversiewaarde"
@@ -397,8 +398,10 @@ export function gewijzigdNaPeriode(rijen: readonly Record<string, unknown>[], pe
 
 export type VerbodenActieRegel = "rsa_bulk_herschrijven" | "verwijderen_zonder_resultaat" | "producten_verwijderen" | "samenvoegen_zonder_voorwaarde" | "budget_weg_op_lage_roas"
   // Klantfeiten (migratie 129, lib/memory/klantfeiten.ts): een afspraak met de klant verbiedt deze ingreep op deze campagne.
-  | "afspraak_klant";
-export const VERBODEN_ACTIEREGELS: ReadonlySet<string> = new Set<VerbodenActieRegel>(["rsa_bulk_herschrijven", "verwijderen_zonder_resultaat", "producten_verwijderen", "samenvoegen_zonder_voorwaarde", "budget_weg_op_lage_roas", "afspraak_klant"]);
+  | "afspraak_klant"
+  // Beslisbomen (eigenaar, vraag 16 en 17, 10 dec 2026): merk met generiek, en de bakken van een labelstrategie.
+  | "merk_met_generiek" | "labelstrategie_samenvoegen";
+export const VERBODEN_ACTIEREGELS: ReadonlySet<string> = new Set<VerbodenActieRegel>(["rsa_bulk_herschrijven", "verwijderen_zonder_resultaat", "producten_verwijderen", "samenvoegen_zonder_voorwaarde", "budget_weg_op_lage_roas", "afspraak_klant", "merk_met_generiek", "labelstrategie_samenvoegen"]);
 
 // Herschrijven: de werkwoorden die op tekst slaan. "Vervang" en "vernieuw" alleen met een tekstobject
 // (koppen, beschrijvingen, advertentieteksten, RSA's): "vervang in alle advertenties de oude prijs" is
@@ -604,7 +607,7 @@ export const zodraAfspraak = (a: Afspraak): string => `zodra ${a.voorwaarde} (af
  * Is deze actie een verboden actie (C10)? Geeft de regel en de reden, of null. Gedeeld door keurActie
  * en het format (dat ook de aanbevelingen van de oude opbouw zonder actiepoort ziet).
  */
-export function verbodenActie(tekst: string, ctx: { metingRood?: boolean; afspraken?: readonly Afspraak[]; object?: string | null } = {}): { regel: VerbodenActieRegel; reden: string } | null {
+export function verbodenActie(tekst: string, ctx: { metingRood?: boolean; afspraken?: readonly Afspraak[]; object?: string | null; lageRoasGeenBewijs?: boolean; campagneNamen?: readonly string[] } = {}): { regel: VerbodenActieRegel; reden: string } | null {
   const delen = zinsnedes(tekst);
   // Een afspraak met de klant gaat voor alles: die ingreep op die campagne is uitgesloten (klantfeiten).
   const afspraak = afspraakVoor(tekst, ctx.object, ctx.afspraken);
@@ -619,12 +622,30 @@ export function verbodenActie(tekst: string, ctx: { metingRood?: boolean; afspra
   if (delen.some((d) => ZONDER_RESULTAAT.test(d) && ZOEKWOORDEN.test(d) && verwijdert(d))) {
     return { regel: "verwijderen_zonder_resultaat", reden: "Zoekwoorden zonder resultaat niet in bulk verwijderen maar pauzeren: dan blijft hun historie en kunnen ze terug (A-10)." };
   }
+  // Eigenaar, vraag 16 (10 dec 2026), B: NOOIT merk en non-brand samenvoegen, ook niet met een voorwaarde. Vraag 17: bij
+  // een labelstrategie niet samenvoegen, tenzij blijkt dat de opzet niet werkt (dan een andere opzet): weg met de vraag.
+  // Ook een portfolio of gedeelde biedstrategie telt hier (één doel middelt twee CPA's). Review beslisbomen, punt 7.
+  if (samenvoegActie(tekst) === "actie" || PORTFOLIO_BUNDEL.test(tekst)) {
+    const genoemd = genoemdeCampagnes(`${tekst} ${ctx.object ?? ""}`, ctx.campagneNamen ?? []);
+    if (genoemd.length >= 2 && mengtMerkEnGeneriek(genoemd)) {
+      return { regel: "merk_met_generiek", reden: `Merk en generiek niet samenvoegen of onder één doel brengen (${genoemd.map((n) => `"${n}"`).join(", ")}): het doel wordt het gemiddelde van twee heel verschillende CPA's en het budget schuift naar de goedkope merkkant (vraag 16).` };
+    }
+    if (genoemd.length >= 2 && raaktLabelstrategie(genoemd)) {
+      return { regel: "labelstrategie_samenvoegen", reden: `Campagnes van een labelstrategie (${genoemd.filter((n) => LABELSTRATEGIE.test(n)).map((n) => `"${n}"`).join(", ")}) halen bewust niet evenveel conversies: niet samenvoegen of onder één doel brengen. ${LABELSTRATEGIE_VRAAG} (vraag 17)` };
+    }
+  }
   if (samenvoegActie(tekst) === "actie" && !MET_VOORWAARDE.test(tekst)) {
     return { regel: "samenvoegen_zonder_voorwaarde", reden: "Samenvoegen alleen met een voorwaarde: pas na de meting, de feed en de doelgroepen, niet in een piek, met risico hoog (R2, B-06)." };
   }
   const opRendement = LAGE_ROAS.test(tekst) || (VERLIESLATEND.test(tekst) && !ZONDER_CONVERSIES.test(tekst));
-  if (ctx.metingRood && opRendement && bevestigdeMatch(BUDGET_WEG, tekst) >= 0) {
-    return { regel: "budget_weg_op_lage_roas", reden: "De meting is rood (A-01): een lage ROAS is hier geen bewijs dat een campagne slecht werkt. Eerst de meting, dan pas budget verschuiven op rendement." };
+  if ((ctx.metingRood || ctx.lageRoasGeenBewijs) && opRendement && bevestigdeMatch(BUDGET_WEG, tekst) >= 0) {
+    return {
+      regel: "budget_weg_op_lage_roas",
+      reden: ctx.metingRood
+        ? "De meting is rood (A-01): een lage ROAS is hier geen bewijs dat een campagne slecht werkt. Eerst de meting, dan pas budget verschuiven op rendement."
+        // Eigenaar, vraag 1 (10 dec 2026): bij een waardemeting die niet groen is (of leads), nooit budget weg op een lage ROAS.
+        : "De waardemeting is niet groen (of de waarde is een leadwaarde): een lage ROAS is hier geen bewijs dat een campagne slecht werkt (vraag 1).",
+    };
   }
   return null;
 }
@@ -648,7 +669,7 @@ function vindCampagne(naam: string | null | undefined, tekst: string, campagnes:
 export function keurActie(actie: { handeling: string; campagne?: string | null; impact?: string | null }, ctx: ActiepoortContext): PoortUitkomst {
   const tekst = actie.handeling;
   // 0. Verboden acties (C10): weg, met de reden; het format zet ze onder "Wat we nu bewust niet doen".
-  const verboden = verbodenActie(tekst, { ...ctx, object: actie.campagne });
+  const verboden = verbodenActie(tekst, { ...ctx, object: actie.campagne, campagneNamen: ctx.campagnes.map((x) => x.naam) });
   if (verboden) return { uitkomst: "weg", regel: verboden.regel, reden: verboden.reden };
   const c = vindCampagne(actie.campagne, tekst, ctx.campagnes);
   const actief = ctx.campagnes.filter((x) => x.actief);

@@ -71,12 +71,14 @@ check("+ ROAS-lat: ROAS boven de lat haalt hem", haaltLat({ soort: "roas", waard
 // ── Vraag 12: de stapgrootte ─────────────────────────────────────────────────
 
 const stappen = budgetstap(100, 150);
-check("+ van 100 naar 150: 120, 144 en dan 150, met 14 dagen ertussen", stappen.stappen.join(",") === "120,144,150" && stappen.wachtDagen === 14 && stappen.minDagen === 10, stappen.stappen.join(","));
+check("+ van 100 naar 150: 120, 144 en dan 150, met 14 dagen ertussen", stappen.stappen.join(",") === "120,144,150" && stappen.wachtDagen === 14 && stappen.minDagen === 11, stappen.stappen.join(","));
 check("+ omlaag ook in stappen van 20%: 100 naar 60 is 80, 64, 60", budgetstap(100, 60).stappen.join(",") === "80,64,60", budgetstap(100, 60).stappen.join(","));
 check("+ één stap van 50% mag, met de leerfasezin", /kan een leerfase geven/.test(stapRisico(100, 150) ?? ""));
 check("- een stap van 20%: geen leerfasezin", stapRisico(100, 120) === null);
 check("- een budgetwijziging 7 dagen geleden: volgende stap nog niet", volgendeStap("2026-12-01", "2026-12-08").stand === "nog_niet");
-check("+ na 10 dagen met risico, na 14 veilig", volgendeStap("2026-12-01", "2026-12-11").stand === "met_risico" && volgendeStap("2026-12-01", "2026-12-15").stand === "veilig" && volgendeStap("2026-12-01", "2026-12-01").veiligVanaf === "2026-12-15");
+// Review beslisbomen, punt 13: 1,5 week = 10,5 dagen, dus 11 (niet 10); en 1,5 tot 2 weken is de richtlijn, geen risico.
+check("- na 10 dagen nog niet (1,5 week is 10,5 dagen)", volgendeStap("2026-12-01", "2026-12-11").stand === "nog_niet");
+check("+ na 11 dagen binnen de richtlijn, na 14 ruim veilig", volgendeStap("2026-12-01", "2026-12-12").stand === "binnen_richtlijn" && volgendeStap("2026-12-01", "2026-12-15").stand === "veilig" && volgendeStap("2026-12-01", "2026-12-01").veiligVanaf === "2026-12-15");
 
 // ── Vraag 15: herverdelen ────────────────────────────────────────────────────
 

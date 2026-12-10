@@ -38,6 +38,7 @@
 import { kleineLijsten } from "./detectoren-sync-stand";
 import type { CampagneStrategie, Strategiesoort } from "@/lib/analysis/actiepoort";
 import { isMerkCampagne, themaWoorden } from "@/lib/second-opinion/zoektermen";
+import { LABELSTRATEGIE, LABELSTRATEGIE_VRAAG, rolVan } from "./rollen";
 import { opsomming } from "@/lib/util/tekst";
 import { maandPlus } from "@/lib/eval/cijfercontrole";
 import {
@@ -92,15 +93,8 @@ export interface StructuurOpties {
   zelfdeActies?: boolean | null;
 }
 
-/**
- * Een labelstrategie (eigenaar, vraag 17 (10 dec 2026)): campagnes die op productprestatie gesplitst zijn (hero, sidekick,
- * villain, zombie) halen bewust niet evenveel conversies; die voegen we niet samen, tenzij blijkt dat de opzet niet werkt
- * (dan een andere opzet, geen samenvoegen). Herkend op de naam; een klantfeit hiervoor vraagt een migratie.
- */
-export const LABELSTRATEGIE = /(?<![\p{L}\p{N}])(?:hero|heroes|zombie|zombies|villain|villains|sidekick|sidekicks)(?![\p{L}\p{N}])/iu;
-export const LABELSTRATEGIE_VRAAG = "Een deel van de campagnes volgt een labelstrategie (hero, sidekick, villain, zombie): werkt die opzet? Bij een labelstrategie voegen we niet samen; werkt hij niet, dan een andere opzet.";
-/** Merk of generiek (eigenaar, vraag 16 (10 dec 2026), B: merk nooit samenvoegen met generiek). */
-const rolVan = (naam: string): "merk" | "generiek" => (isMerkCampagne(naam) ? "merk" : "generiek");
+// Merk of generiek en de labelstrategie staan in rollen.ts (één huis met biedlat.ts en de actiepoort).
+export { LABELSTRATEGIE, LABELSTRATEGIE_VRAAG } from "./rollen";
 /** De zin van 8c bij elk samenvoegen (eigenaar, vraag 17 (10 dec 2026), C). */
 export const SAMEN_NOG_NIET_HAALBAAR = "ook samen kan slim bieden met een doel nog niet haalbaar zijn (onder vijftien conversies per maand, 8c)";
 
@@ -196,15 +190,25 @@ export function diagnoseStructuur(blad: FeitenBlad, opts: StructuurOpties): Conc
     pmaxGroepen.set(k, [...(pmaxGroepen.get(k) ?? []), l]);
   }
   const pmaxBundels = [...pmaxGroepen.values()].filter((g) => g.length >= DREMPELS.structuurMinCampagnesOnder);
+  // Vraag 17 en 19: de labelstrategie over ALLE campagnes, ook Performance Max (hero- en zombie-opzetten zitten vaak juist
+  // in PMax), en vóór de vroege terugkeer hieronder: de vraag en de bakcontrole gelden ook als er niets te bundelen is
+  // (review beslisbomen, punt 8). Een bak onder vijftien per maand krijgt te weinig conversies om iets te doen (vraag 19;
+  // de lat van 8c).
+  const labelCampagnes = alle.filter((l) => LABELSTRATEGIE.test(l.naam));
+  const labelKlein = labelCampagnes.filter((l) => l.perMaand < DREMPELS.latDoelOnder);
+  const labelZin = labelCampagnes.length > 0 ? `labelstrategie (niet samenvoegen, vraag 17): ${labelCampagnes.map((l) => q(l.naam)).join(", ")}${labelKlein.length > 0 ? `; de bakken onder vijftien per maand (${labelKlein.map((l) => `${q(l.naam)} ${v(l.conv)}`).join(", ")}) krijgen te weinig conversies om iets te doen (vraag 19)` : ""}` : "";
+  const labelVragen = labelCampagnes.length > 0 ? [LABELSTRATEGIE_VRAAG] : [];
   if (onder.length < DREMPELS.structuurMinCampagnesOnder && pmaxBundels.length === 0) {
     // 8b: één campagne onder de lat is geen versnippering. Wel kritisch op slim bieden (C6b, detector bieden).
+    const basis = onder.length === 0
+      ? `Over ${venster}; de minste: ${[...leden].sort((a, b) => a.perMaand - b.perMaand).slice(0, 3).map((l) => `${q(l.naam)} ${v(l.conv)}`).join(", ")}.`
+      : `Alleen ${q(onder[0].naam)} zit onder dertig conversies per maand (${perMaandFeit(onder[0])}). Met één campagne is er niets te bundelen; of slim bieden met dit volume haalbaar is, staat bij de biedendiagnose.`;
     return {
-      regel: "B-06", detector: "structuur", uitkomst: "groen",
-      label: onder.length === 0 ? "geen versnippering: elke campagne met kosten haalde dertig conversies per maand" : "geen versnippering: maar één campagne onder dertig conversies per maand, niets te bundelen",
-      toelichting: onder.length === 0
-        ? `Over ${venster}; de minste: ${[...leden].sort((a, b) => a.perMaand - b.perMaand).slice(0, 3).map((l) => `${q(l.naam)} ${v(l.conv)}`).join(", ")}.`
-        : `Alleen ${q(onder[0].naam)} zit onder dertig conversies per maand (${perMaandFeit(onder[0])}). Met één campagne is er niets te bundelen; of slim bieden met dit volume haalbaar is, staat bij de biedendiagnose.`,
-      bewijs: ids(...leden.map((l) => l.conv)).slice(0, 6), zekerheid: "middel", gevolgen: geenGevolgen(),
+      regel: "B-06", detector: "structuur", uitkomst: labelKlein.length > 0 ? "oranje" : "groen",
+      label: labelKlein.length > 0 ? "labelstrategie met bakken die te weinig conversies krijgen om iets te doen"
+        : onder.length === 0 ? "geen versnippering: elke campagne met kosten haalde dertig conversies per maand" : "geen versnippering: maar één campagne onder dertig conversies per maand, niets te bundelen",
+      toelichting: labelZin ? `${basis} ${labelZin.replace(/^./, (c) => c.toUpperCase())}.` : basis,
+      bewijs: [...new Set(ids(...labelKlein.map((l) => l.conv), ...leden.map((l) => l.conv)))].slice(0, 8), zekerheid: "middel", gevolgen: { ...geenGevolgen(), vragen: labelVragen },
     };
   }
   // Bundels: per type en strategie de campagnes onder de lat, gegroepeerd op een gedeeld merk- of themawoord
@@ -212,7 +216,6 @@ export function diagnoseStructuur(blad: FeitenBlad, opts: StructuurOpties): Conc
   // boven de lat met hetzelfde thema mag erbij.
   const groepen = new Map<string, VensterCampagne[]>();
   // Vraag 16 (B): merk nooit met generiek: de rol hoort bij de sleutel. Vraag 17: een labelstrategie niet samenvoegen.
-  const labelCampagnes = leden.filter((l) => LABELSTRATEGIE.test(l.naam));
   for (const l of leden) {
     if (!l.type || l.strategie === "onbekend" || l.strategie === "overig" || LABELSTRATEGIE.test(l.naam)) continue;
     const k = `${l.type}|${l.strategie}|${rolVan(l.naam)}`;
@@ -259,7 +262,7 @@ export function diagnoseStructuur(blad: FeitenBlad, opts: StructuurOpties): Conc
     zonderPartner.length > 0 ? `zonder tweede campagne onder de lat met hetzelfde type, dezelfde strategie en hetzelfde merk of thema (niets te bundelen): ${zonderPartner.map((l) => q(l.naam)).join(", ")}` : "",
     opts.strategieen ? "" : "de biedstrategieën zijn niet geladen: bundels zijn niet te bepalen",
     handmatig ? "bij handmatige CPC is de winst van bundelen overzicht en data per zoekwoord, niet het algoritme" : "",
-    labelCampagnes.length > 0 ? `labelstrategie (niet samenvoegen, vraag 17): ${labelCampagnes.map((l) => q(l.naam)).join(", ")}${labelCampagnes.some((l) => l.perMaand < DREMPELS.latDoelOnder) ? `; de bakken onder vijftien per maand (${labelCampagnes.filter((l) => l.perMaand < DREMPELS.latDoelOnder).map((l) => q(l.naam)).join(", ")}) krijgen te weinig conversies om iets te doen` : ""}` : "",
+    labelZin,
   ].filter(Boolean).join("; ");
   const label = rood
     ? "versnipperd: het grootste deel van de campagnes haalt geen dertig conversies per maand, met campagnes die samen kunnen (zelfde type en strategie)"
@@ -289,8 +292,8 @@ export function diagnoseStructuur(blad: FeitenBlad, opts: StructuurOpties): Conc
   }));
   return {
     regel: "B-06", detector: "structuur", uitkomst: rood ? "rood" : "oranje", label, toelichting: `${toelichting}.`,
-    bewijs: ids(...[...onder, ...pmaxBundels.flat()].flatMap((l) => [l.conv, l.aandeel])), zekerheid: opts.strategieen ? "hoog" : "middel", campagnes: [...onder, ...pmaxBundels.flat()].map((l) => l.naam),
-    gevolgen: { ...geenGevolgen(), verboden: ["geen_samenvoegen_zonder_voorwaarde"], vragen: labelCampagnes.length > 0 ? [LABELSTRATEGIE_VRAAG] : [], kandidaatActies },
+    bewijs: [...new Set(ids(...[...onder, ...pmaxBundels.flat()].flatMap((l) => [l.conv, l.aandeel]), ...labelKlein.map((l) => l.conv)))], zekerheid: opts.strategieen ? "hoog" : "middel", campagnes: [...onder, ...pmaxBundels.flat()].map((l) => l.naam),
+    gevolgen: { ...geenGevolgen(), verboden: ["geen_samenvoegen_zonder_voorwaarde"], vragen: labelVragen, kandidaatActies },
   };
 }
 

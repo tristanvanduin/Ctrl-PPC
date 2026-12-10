@@ -389,53 +389,79 @@ export function campagneStandRegel(cm: Rij): string {
 export const VIDEO_VRAAG = "Is er videomateriaal, en heeft het account naast verkoop ook een doel voor bekendheid? Dan is Video als campagnetype te overwegen.";
 export const NIEUWE_KLANTEN_OBJECT = "Doel voor nieuwe klanten (klantwerving)";
 
+/** Video als campagnetype "te overwegen" (vraag 25, B): de gedeelde velden; ingreep, waarom en bewijs verschillen per signaal. */
+function videoKandidaat(v: { ingreep: string; waarom: string; waaromNuZo: string; wanneer: string; bewijs: string[] }): KandidaatActie {
+  return {
+    object: "Video (campagnetype)",
+    ingreep: v.ingreep,
+    waarom: v.waarom,
+    verwachtEffect: "Meer bereik bij nieuwe mensen; geen bedrag te noemen, want er is geen conversiebasis voor Video in dit account",
+    risico: "Middel: een nieuw type zonder eigen historie; het doel is bereik, niet de kolom Conversies",
+    wanneer: v.wanneer,
+    laag: "doelgroepen",
+    waaromNuZo: v.waaromNuZo,
+    conflicten: [],
+    bijSucces: "Een groter bereik bij de doelgroep, gemeten in vertoningen en weergaven",
+    bijMislukking: "De Video-campagne pauzeren; de schade is het testbudget",
+    bewijs: v.bewijs,
+    wie: "Bureau, met de klant",
+  };
+}
+
 /**
- * Eigenaar, vraag 25 (10 dec 2026), A en B: signaleren met cijfers en een vraag (A); daarnaast mag Ctrl PPC Video en een
- * doel voor nieuwe klanten voorstellen (B), elk alleen met een signaal uit de data of een klantfeit (uitvoering, te
- * bevestigen). Video: met een videosignaal (videolijsten of een Video-campagne) een vraag; als kandidaat
- * "te overwegen" alleen bij een bekendheidsdoel van de klant. Nieuwe klanten: een kandidaat alleen als de klant erom
- * vroeg (klantfeit); de lat op alle aankopen, bij "alleen nieuwe klanten" op de nieuwe klanten zelf
- * (https://support.google.com/google-ads/answer/12080169). Puur.
+ * Eigenaar, vraag 25 (10 dec 2026), A EN B. A: signaleren met cijfers en een vraag. B: Ctrl PPC stelt Video als type en een
+ * doel voor nieuwe klanten ook ZELF voor (review beslisbomen, punt 10: eerder alleen op de voorwaarden van A). Elk alleen
+ * met een signaal uit de data of een klantfeit, als "te overwegen" (uitvoering, te bevestigen):
+ *   Video   - videomateriaal en een bekendheidsdoel: te overwegen met het bestaande materiaal (A);
+ *           - een bekendheidsdoel zonder videomateriaal: te overwegen, eerst materiaal maken (B);
+ *           - Search verzadigd (`searchVerzadigd`: elke Search-campagne met kosten verliest minder dan
+ *             DREMPELS.budgetverliesSignaal op budget en minder dan DREMPELS.rangverliesMax op rang; eigen afleiding: dan
+ *             is er in Search weinig vraag meer te winnen en komt groei uit nieuwe vraag): te overwegen (B);
+ *           - alleen videomateriaal: de vraag (A).
+ *   Nieuwe klanten - op verzoek van de klant (klantfeit, A); of zelf (B) bij een orders-account met een remarketingcampagne
+ *             (`ordersMetRemarketing`: een deel van het budget gaat al naar bekende bezoekers; eigen afleiding), dan "te
+ *             overwegen" met de lat op alle aankopen. Bij "alleen nieuwe klanten" de lat op de nieuwe klanten zelf
+ *             (https://support.google.com/google-ads/answer/12080169).
+ * Een nieuw type wacht bij een rode meting op de meetfix (vraag 6: `wanneerNieuwType`). Puur.
  */
-export function grensAdvies(v: { videoSignaal: boolean; bekendheidsdoel: boolean | null; nieuweKlanten: "alleen_nieuw" | "ook_nieuw" | null; wanneer: string }): { vragen: string[]; kandidaten: KandidaatActie[] } {
+export function grensAdvies(v: {
+  videoSignaal: boolean; bekendheidsdoel: boolean | null; nieuweKlanten: "alleen_nieuw" | "ook_nieuw" | null; wanneer: string;
+  searchVerzadigd?: { bewijs: string[] } | null; ordersMetRemarketing?: boolean; wanneerNieuwType?: string;
+}): { vragen: string[]; kandidaten: KandidaatActie[] } {
   const vragen: string[] = [];
   const kandidaten: KandidaatActie[] = [];
+  const nieuwType = v.wanneerNieuwType ?? v.wanneer;
   if (v.videoSignaal && v.bekendheidsdoel === true) {
-    kandidaten.push({
-      object: "Video (campagnetype)",
-      ingreep: "Video als campagnetype te overwegen voor het bekendheidsdoel, met het bestaande videomateriaal",
-      waarom: "De klant heeft een doel voor bekendheid en er is videomateriaal",
-      verwachtEffect: "Meer bereik bij nieuwe mensen; geen bedrag te noemen, want er is geen conversiebasis voor Video in dit account",
-      risico: "Middel: een nieuw type zonder eigen historie; het doel is bereik, niet de kolom Conversies",
-      wanneer: v.wanneer,
-      laag: "doelgroepen",
-      waaromNuZo: "Onbekend: hoeveel budget de klant voor bekendheid wil; zie de vraag",
-      conflicten: [],
-      bijSucces: "Een groter bereik bij de doelgroep, gemeten in vertoningen en weergaven",
-      bijMislukking: "De Video-campagne pauzeren; de schade is het testbudget",
-      bewijs: [],
-      wie: "Bureau, met de klant",
-    });
+    kandidaten.push(videoKandidaat({ ingreep: "Video als campagnetype te overwegen voor het bekendheidsdoel, met het bestaande videomateriaal", waarom: "De klant heeft een doel voor bekendheid en er is videomateriaal", waaromNuZo: "Onbekend: hoeveel budget de klant voor bekendheid wil; zie de vraag", wanneer: nieuwType, bewijs: [] }));
+  } else if (v.bekendheidsdoel === true) {
+    kandidaten.push(videoKandidaat({ ingreep: "Video als campagnetype te overwegen voor het bekendheidsdoel; eerst videomateriaal maken (er is nog geen)", waarom: "De klant heeft een doel voor bekendheid, en Video is het type voor bereik (vraag 25, B)", waaromNuZo: "Er is geen videomateriaal in het account: dat moet er eerst komen", wanneer: nieuwType, bewijs: [] }));
+    vragen.push("Is er videomateriaal, of kan het gemaakt worden? Zonder materiaal kan Video niet starten.");
+  } else if (v.searchVerzadigd) {
+    kandidaten.push(videoKandidaat({ ingreep: "Video (of Demand Gen) als campagnetype te overwegen om nieuwe vraag te maken: in Search is weinig meer te winnen", waarom: "Elke Search-campagne verliest weinig vertoningen op budget en op rang: de bestaande zoekvraag wordt al grotendeels bediend (vraag 25, B)", waaromNuZo: "Onbekend: of de klant bereik wil en of er videomateriaal is; zie de vraag", wanneer: nieuwType, bewijs: v.searchVerzadigd.bewijs }));
+    vragen.push(VIDEO_VRAAG);
   } else if (v.videoSignaal) vragen.push(VIDEO_VRAAG);
-  if (v.nieuweKlanten) {
-    const alleen = v.nieuweKlanten === "alleen_nieuw";
+  const nieuw = v.nieuweKlanten ?? (v.ordersMetRemarketing ? "ook_nieuw" : null);
+  if (nieuw) {
+    const alleen = nieuw === "alleen_nieuw";
+    const opVerzoek = !!v.nieuweKlanten;
     kandidaten.push({
       object: NIEUWE_KLANTEN_OBJECT,
       ingreep: alleen
         ? "Het doel voor klantwerving op alleen nieuwe klanten zetten, met de lat (doel-CPA of ROAS) op de nieuwe klanten zelf"
-        : "Het doel voor klantwerving instellen (nieuwe klanten hogere waarde geven), met de lat op alle aankopen",
-      waarom: "De klant wil nadrukkelijk nieuwe klanten (klantfeit)",
+        : `${opVerzoek ? "Het doel voor klantwerving instellen" : "Te overwegen: het doel voor klantwerving instellen"} (nieuwe klanten hogere waarde geven), met de lat op alle aankopen`,
+      waarom: opVerzoek ? "De klant wil nadrukkelijk nieuwe klanten (klantfeit)" : "Een orders-account met remarketing: een deel van het budget gaat al naar bekende bezoekers; een doel voor nieuwe klanten houdt de werving apart in het oog (vraag 25, B)",
       verwachtEffect: "Meer nieuwe klanten; geen bedrag te noemen",
       risico: "Middel: het bieden verandert, en zonder een klantenlijst herkent Google bestaande klanten slecht",
       wanneer: v.wanneer,
       laag: "bijsturing",
-      waaromNuZo: "Uit de klantfeiten; of er een klantenlijst is, staat niet in de data",
+      waaromNuZo: opVerzoek ? "Uit de klantfeiten; of er een klantenlijst is, staat niet in de data" : "Uit de data (orders en een remarketingcampagne); of de klant nieuwe klanten zoekt en of er een klantenlijst is, staat er niet in: zie de vraag",
       conflicten: [],
       bijSucces: "Een hoger aandeel nieuwe klanten tegen een lat die past",
       bijMislukking: "Het doel voor klantwerving weer uitzetten",
       bewijs: [],
       wie: "Bureau, met de klant",
     });
+    if (!opVerzoek) vragen.push("Zoekt de klant vooral nieuwe klanten, en is er een klantenlijst (Customer Match) om bestaande klanten te herkennen?");
   }
   return { vragen, kandidaten };
 }
@@ -450,23 +476,31 @@ const NIEUW = /\bnieuwe\s+klanten\b|\bklantwerving\b|\bnew\s+customers?\b/i;
  * naam, een Video-campagne) en de opmerkingen in de klantfeiten (bekendheid, nieuwe klanten). Null zonder signaal: dan zegt Ctrl PPC
  * er niets over. Puur.
  */
-export function diagnoseGrenzen(blad: FeitenBlad, opts: { wanneer: string }): Concept | null {
+export function diagnoseGrenzen(blad: FeitenBlad, opts: { wanneer: string; metingRood?: boolean; orders?: boolean; heeftRemarketing?: boolean }): Concept | null {
   const typen = [...(blad.campagneTypes ?? new Map<string, string>()).values()].map((t) => t.toUpperCase());
   const videoSignaal = typen.some((t) => t === "VIDEO") || blad.feiten.some((f) => f.niveau === "doelgroep" && VIDEO_NAAM.test(f.naam));
   const opmerkingen = (blad.klantfeiten ?? []).flatMap((k) => (k.waarde.soort === "opmerking" ? [{ tekst: k.waarde.tekst, id: k.bladId }] : []));
   const bekend = opmerkingen.filter((o) => BEKENDHEID.test(o.tekst));
   const nieuw = opmerkingen.filter((o) => NIEUW.test(o.tekst) || ALLEEN_NIEUW.test(o.tekst));
+  // Search verzadigd: elke Search-campagne met vertoningsaandeel in de focusmaand verliest weinig op budget en op rang.
+  const search = [...(blad.campagneTypes ?? new Map<string, string>()).entries()].filter(([, t]) => t.toUpperCase() === "SEARCH").map(([n]) => n);
+  const isFeit = (naam: string, metriek: "is_budget" | "is_rang") => blad.feiten.find((f) => f.niveau === "campagne" && f.naam === naam && f.metriek === metriek && f.relatie === "waarde" && !f.basis && f.periode === blad.focusMaand) ?? null;
+  const metIs = search.map((n) => ({ b: isFeit(n, "is_budget"), r: isFeit(n, "is_rang") })).filter((x) => x.b && x.r) as Array<{ b: BladFeit; r: BladFeit }>;
+  const verzadigd = metIs.length > 0 && metIs.length === search.length && metIs.every((x) => x.b.waarde < DREMPELS.budgetverliesSignaal && x.r.waarde < DREMPELS.rangverliesMax);
   const advies = grensAdvies({
     videoSignaal, bekendheidsdoel: bekend.length > 0 ? true : null,
     nieuweKlanten: nieuw.some((o) => ALLEEN_NIEUW.test(o.tekst)) ? "alleen_nieuw" : nieuw.length > 0 ? "ook_nieuw" : null, wanneer: opts.wanneer,
+    searchVerzadigd: verzadigd ? { bewijs: metIs.flatMap((x) => [x.b.id, x.r.id]).slice(0, 8) } : null,
+    ordersMetRemarketing: !!opts.orders && !!opts.heeftRemarketing,
+    wanneerNieuwType: opts.metingRood ? "na de meetfix; nu voorbereiden" : opts.wanneer,
   });
   if (advies.vragen.length === 0 && advies.kandidaten.length === 0) return null;
   const bewijs = [...bekend, ...nieuw].map((o) => o.id);
   return {
     regel: "V25", detector: "grenzen", uitkomst: advies.kandidaten.length > 0 ? "oranje" : "groen",
-    label: advies.kandidaten.length > 0 ? "buiten de Google Ads-data: een voorstel op verzoek van de klant (bijzaak)" : "buiten de Google Ads-data: een vraag (bijzaak)",
-    toelichting: `${videoSignaal ? "Er zijn videodoelgroepen of een Video-campagne. " : ""}${bewijs.length > 0 ? `Uit de klantfeiten: ${bewijs.map((i) => `{${i}}`).join(" ")}. ` : ""}Hiervoor is er geen conversiebasis in de data: een vraag of een voorstel, geen oordeel.`,
-    bewijs, zekerheid: "laag",
-    gevolgen: { ...geenGevolgen(), verboden: ["geen_bijzaak_als_hoofddiagnose"], vragen: advies.vragen, kandidaatActies: advies.kandidaten.map((k) => ({ ...k, bewijs })) },
+    label: advies.kandidaten.length > 0 ? "buiten de Google Ads-data: een voorstel om te overwegen (bijzaak)" : "buiten de Google Ads-data: een vraag (bijzaak)",
+    toelichting: `${videoSignaal ? "Er zijn videodoelgroepen of een Video-campagne. " : ""}${verzadigd ? `Search is verzadigd: elke Search-campagne verliest weinig op budget en op rang (${metIs.slice(0, 3).map((x) => `{${x.b.id}} {${x.r.id}}`).join(", ")}). ` : ""}${opts.orders && opts.heeftRemarketing ? "Een orders-account met een remarketingcampagne. " : ""}${bewijs.length > 0 ? `Uit de klantfeiten: ${bewijs.map((i) => `{${i}}`).join(" ")}. ` : ""}Hiervoor is er geen conversiebasis in de data: een vraag of een voorstel, geen oordeel.`,
+    bewijs: [...new Set([...bewijs, ...(verzadigd ? metIs.flatMap((x) => [x.b.id, x.r.id]).slice(0, 8) : [])])], zekerheid: "laag",
+    gevolgen: { ...geenGevolgen(), verboden: ["geen_bijzaak_als_hoofddiagnose"], vragen: advies.vragen, kandidaatActies: advies.kandidaten.map((k) => ({ ...k, bewijs: [...new Set([...bewijs, ...k.bewijs])] })) },
   };
 }

@@ -109,7 +109,14 @@ const AL_VOORZICHTIG = /\b(?:mogelijk(?:erwijs)?|kan|kunnen|kon|misschien|waarsc
  */
 export function herstelLeerfase(zin: string, leerfaseGemeten: readonly string[] = []): string | null {
   const m = TERUG_IN_LEERFASE.exec(zin);
-  if (!m || isOntkend(zin.slice(0, m.index)) || AL_VOORZICHTIG.test(zin) || VERMOEDEN.test(zin)) return null;
+  // Alleen de woorden VLAK VOOR de claim tellen als voorzichtig ("kan terug in de leerfase", "is mogelijk terug in de
+  // leerfase"); een "kan" verderop ("is terug in de leerfase, wat kan duren") maakt de claim niet voorzichtig (review
+  // correctheid, punt 17). Vóór de claim: in dezelfde zinsnede (tot de laatste komma, puntkomma of dubbele punt).
+  // Hetzelfde voor een vermoeden; een vraagteken maakt de hele zin een vraag.
+  if (!m) return null;
+  const voor = zin.slice(0, m.index);
+  const ervoor = voor.slice(Math.max(voor.lastIndexOf(","), voor.lastIndexOf(";"), voor.lastIndexOf(":")) + 1);
+  if (isOntkend(voor) || AL_VOORZICHTIG.test(ervoor) || VERMOEDEN.test(ervoor) || /\?/.test(zin)) return null;
   const laag = zin.toLowerCase();
   if (leerfaseGemeten.some((c) => c.length >= 3 && laag.includes(c.toLowerCase()))) return null;
   return `${zin.slice(0, m.index)}mogelijk ${zin.slice(m.index)}`;

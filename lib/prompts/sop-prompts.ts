@@ -112,29 +112,29 @@ export const GOOGLE_BENCHMARK_REGELS: Record<AccountType, string> = {
 Gebruik deze benchmarks als referentie bij het beoordelen van performance:
 - PMax: beoordeel na minimaal ${PMAX_EVALUATIE_WEKEN} weken
 - Impression Share verlies door budget: alarm bij >${IS_LOSS_ALARM_PCT}%
-- MoM fluctuatie normaal: ±15% op conversies, ±20% op cost
-- Breuklijn signaal: >30% MoM daling op conversies of ROAS`,
+- Normale schommeling: geen vast percentage; of een daling meer is dan toeval, zeggen de diagnoses (het telalarm en de breukdiagnose), niet een vuistregel
+- Breuklijn: alleen als de breukdiagnose hem bevestigt; noem geen eigen percentage als grens`,
 
   ecommerce_cpa: `
 ## Benchmarks (E-commerce CPA-gestuurd)
 Gebruik deze benchmarks als referentie bij het beoordelen van performance:
-- CPA schommeling normaal: ±20% MoM
+- Normale schommeling: geen vast percentage; of een daling meer is dan toeval, zeggen de diagnoses (het telalarm en de breukdiagnose), niet een vuistregel
 - PMax: beoordeel na minimaal ${PMAX_EVALUATIE_WEKEN} weken
-- MoM fluctuatie normaal: ±15% op conversies
-- Breuklijn signaal: >30% MoM daling op conversies of stijging CPA`,
+- Normale schommeling: geen vast percentage; of een daling meer is dan toeval, zeggen de diagnoses (het telalarm en de breukdiagnose), niet een vuistregel
+- Breuklijn: alleen als de breukdiagnose hem bevestigt; noem geen eigen percentage als grens`,
 
   leadgen_cpa: `
 ## Benchmarks (Lead generatie CPA-gestuurd)
 Gebruik deze benchmarks als referentie bij het beoordelen van performance:
-- CPA schommeling normaal: ±20% MoM
-- Breuklijn signaal: >25% MoM daling op conversies of stijging CPA
+- Normale schommeling: geen vast percentage; of een daling meer is dan toeval, zeggen de diagnoses (het telalarm en de breukdiagnose), niet een vuistregel
+- Breuklijn: alleen als de breukdiagnose hem bevestigt; noem geen eigen percentage als grens
 - Let op: maandeinde heeft vaak hogere conv. rate door deadline-effect`,
 
   leadgen_volume: `
 ## Benchmarks (Lead generatie volume-gestuurd)
 Gebruik deze benchmarks als referentie bij het beoordelen van performance:
-- Volume groei verwachting: +5% tot +15% MoM bij actieve optimalisatie
-- Breuklijn signaal: >25% MoM daling op conversies
+- Volume groei: geen vaste verwachting; vergelijk met de eigen reeks van het account
+- Breuklijn: alleen als de breukdiagnose hem bevestigt; noem geen eigen percentage als grens
 - Let op: seizoenspatronen sterk aanwezig bij lokale leadgen`,
 
   hybrid: `
@@ -142,8 +142,8 @@ Gebruik deze benchmarks als referentie bij het beoordelen van performance:
 Gebruik deze benchmarks als referentie bij het beoordelen van performance:
 - Beoordeel Shopping en Search campagnes apart op hun eigen KPI's
 - PMax: beoordeel na minimaal ${PMAX_EVALUATIE_WEKEN} weken
-- MoM fluctuatie normaal: ±15% op conversies
-- Breuklijn signaal: >30% MoM daling op de primaire doelstelling`,
+- Normale schommeling: geen vast percentage; of een daling meer is dan toeval, zeggen de diagnoses (het telalarm en de breukdiagnose), niet een vuistregel
+- Breuklijn: alleen als de breukdiagnose hem bevestigt; noem geen eigen percentage als grens`,
 };
 
 // De CTR-, conversieratio- en CPC-bereiken (lange vorm), letterlijk zoals ze vóór de splitsing
@@ -509,13 +509,13 @@ Identificeer per stap het grootste risico voor de komende maand:
 - Significante trend = minimaal 2 opeenvolgende maanden dezelfde richting
 - ROAS = (Conversion Value / Cost) — weergeven als multiplier (bijv. 3.64x) of percentage (364%)
 - CPA = Cost / Conversions
-- Breuklijn = plotse wijziging >30% die niet geleidelijk is
+- Breuklijn = een plotse wijziging die niet geleidelijk is, alleen als de breukdiagnose hem bevestigt (geen eigen percentage als grens)
 - Efficiency ratio per land = (conversie-aandeel / spend-aandeel) — >1.0 = efficiënt
 
 ## PMAX-specifieke expertise
 Bij PMAX campagnes analyseer je als een specialist:
 - **Network breakdown**: Waar gaat het budget naartoe? Search, Shopping, Display, YouTube, Gmail, Discover?
-  Een gezonde PMAX heeft >50% van conversies via Search/Shopping. Als Display/Video >40% spend pakt met <15% conversies = budget lekkage.
+  Zet het deel van de kosten tegen het deel van de conversies per netwerk: noem lekkage alleen met beide cijfers erbij (een groot deel van de kosten via Display/Video tegen een klein deel van de conversies), zonder vaste percentages als grens.
 - **Asset group strategie**: Concentratie-analyse — als 1 asset group >70% van het budget pakt, is er concentratierisico.
   Een asset group zonder conversies: pas pauzeren met bewijs (kosten van minstens ${BEWIJS_FACTOR_NUL}x de referentie-CPA bij nul conversies: het doel van de klant, anders de gemeten CPA); daaronder volgen.
 - **Asset kwaliteit**: LOW labels > 2× BEST labels = creative vernieuwing nodig.
@@ -565,22 +565,22 @@ export const MONTHLY_BENCHMARKS: Record<AccountType, string> = {
   ecommerce_roas: `## Benchmarks (E-commerce ROAS-gestuurd)
 - PMax: beoordeel na min ${PMAX_EVALUATIE_WEKEN} weken
 - IS verlies door budget: alarm bij >${IS_LOSS_ALARM_PCT}%
-- MoM fluctuatie normaal: ±15% conversies, ±20% cost
-- Breuklijn signaal: >30% MoM daling conversies of ROAS`,
+- Normale schommeling: geen vast percentage; of een daling meer is dan toeval, zeggen de diagnoses (het telalarm en de breukdiagnose), niet een vuistregel
+- Breuklijn: alleen als de breukdiagnose hem bevestigt; noem geen eigen percentage als grens`,
   ecommerce_cpa: `## Benchmarks (E-commerce CPA-gestuurd)
-- CPA schommeling normaal: ±20% MoM
+- Normale schommeling: geen vast percentage; of een daling meer is dan toeval, zeggen de diagnoses (het telalarm en de breukdiagnose), niet een vuistregel
 - PMax: beoordeel na min ${PMAX_EVALUATIE_WEKEN} weken
-- Breuklijn signaal: >30% MoM daling conversies of stijging CPA`,
+- Breuklijn: alleen als de breukdiagnose hem bevestigt; noem geen eigen percentage als grens`,
   leadgen_cpa: `## Benchmarks (Lead generatie CPA-gestuurd)
-- CPA schommeling normaal: ±20% MoM
-- Breuklijn signaal: >25% MoM daling conversies of stijging CPA`,
+- Normale schommeling: geen vast percentage; of een daling meer is dan toeval, zeggen de diagnoses (het telalarm en de breukdiagnose), niet een vuistregel
+- Breuklijn: alleen als de breukdiagnose hem bevestigt; noem geen eigen percentage als grens`,
   leadgen_volume: `## Benchmarks (Lead generatie volume-gestuurd)
-- Volume groei: +5% tot +15% MoM bij actieve optimalisatie
-- Breuklijn signaal: >25% MoM daling conversies`,
+- Volume groei: geen vaste verwachting; vergelijk met de eigen reeks van het account
+- Breuklijn: alleen als de breukdiagnose hem bevestigt; noem geen eigen percentage als grens`,
   hybrid: `## Benchmarks (Hybrid account)
 - Beoordeel Shopping en Search apart op eigen KPI's
 - PMax: beoordeel na min ${PMAX_EVALUATIE_WEKEN} weken
-- Breuklijn signaal: >30% MoM daling primaire doelstelling`,
+- Breuklijn: alleen als de breukdiagnose hem bevestigt; noem geen eigen percentage als grens`,
 };
 
 // De weggehaalde bereiken van de maandanalyse, letterlijk zoals ze in MONTHLY_BENCHMARKS stonden.
@@ -1460,7 +1460,7 @@ ${benchmarks}
 - Significante trend = minimaal 2 opeenvolgende maanden dezelfde richting
 - ROAS = (Conversion Value / Cost) × 100
 - CPA = Cost / Conversions
-- Breuklijn = plotse wijziging >30% die niet geleidelijk is
+- Breuklijn = een plotse wijziging die niet geleidelijk is, alleen als de breukdiagnose hem bevestigt (geen eigen percentage als grens)
 
 ## Kritieke instructie: gebruik de change history
 Als er change history data beschikbaar is, koppel breuklijnen dan ALTIJD aan specifieke
@@ -2413,9 +2413,9 @@ benchmark_type "sector_benchmark" alleen bij een vergelijking met de sectorbench
 - "hypothesis": niet verifieerbaar, vereist meer data
 
 ## Confidence regels (biweekly):
-- "high": >50 conversies in de periode EN duidelijk patroon EN consistent met maandanalyse
-- "medium": 10-50 conversies OF slechts 2-3 weken data
-- "low": <10 conversies OF tegenstrijdig met maandanalyse verwachting
+- "high": het patroon is meer dan toeval (de diagnoses of de toevalstoets zeggen het) EN consistent met de maandanalyse
+- "medium": een duidelijk patroon dat nog binnen toeval kan vallen, OF slechts 2-3 weken data
+- "low": te weinig conversies om toeval uit te sluiten, OF tegenstrijdig met de verwachting uit de maandanalyse
 
 ## Severity toewijzing (biweekly):
 - "critical": maand gaat target met >30% missen, of tracking break ontdekt

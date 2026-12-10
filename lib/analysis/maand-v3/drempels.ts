@@ -280,6 +280,8 @@ export const DREMPELS = {
   bewijsMaxKans: 0.05,
   /** Zoekpartners en Display tellen pas als post vanaf zoveel procent van de kosten van hun campagne. */
   bewijsNetwerkMinAandeel: 5,
+  /** Een zoekterm MET conversies mag alleen met bewijs worden uitgesloten tot en met zoveel conversies (daarboven: behouden). */
+  bewijsMaxConversiesTerm: 3,
   /** Remarketing afschalen alleen op bewijs over minstens zoveel maanden. */
   bewijsRemarketingMinMaanden: 2,
   /** 10 tot 20% verlies door budget is alleen een signaal, geen kans (vanaf budgetverliesKans). */
@@ -292,8 +294,10 @@ export const DREMPELS = {
   latBandMarge: 0.2,
   /** Na een budget- of doelwijziging: de volgende stap veilig na zoveel dagen ... */
   stapWachtDagenVeilig: 14,
-  /** ... en op zijn vroegst (met risico) na zoveel dagen. */
-  stapWachtDagenMin: 10,
+  /** ... en op zijn vroegst (binnen de richtlijn van 1,5 tot 2 weken) na zoveel dagen. */
+  stapWachtDagenMin: 11,
+  /** Max. conversies drijft de CPC "te hard" op: de CPC over drie maanden ligt minstens zoveel procent boven die van de drie ervoor. */
+  cpcStijgingMin: 20,
 
   // ── Doelgroepen, zoekwoorden en advertenties (beslisbomen pakket 3, 10 december 2026). Herkomst in HERKOMST. ──
   /** Een remarketinglijst met hooguit zoveel dagen lidmaatschap is "kort": de standaard van Google Ads. */
@@ -337,8 +341,8 @@ export const HERKOMST: Record<keyof typeof DREMPELS, string> = {
   telAlarmBasisMaanden: "eigenaar, verduidelijking 9 (10 dec 2026): normaal = mediaan van de 6 maanden ervoor",
   telAlarmStabielBand: "eigenaar, verduidelijking 9 (10 dec 2026): kosten en klikken binnen +-25%",
   waardereeksMinConversies: "eigen afleiding: simulatie vals alarm van de spreidingsregel (beslisboom meting, hoofdstuk 5: 0,2 tot 8,6% bij 15 conversies per maand); uitvoering van eigenaar, vraag 9 (10 dec 2026), te bevestigen",
-  onbenutBudgetMaxBenutting: "eigenaar, vraag 15 (10 dec 2026): onbenut budget is < 50% besteed",
-  onbenutBudgetMinDagen: "eigenaar, vraag 15 (10 dec 2026): over minstens 14 dagen met hetzelfde budget; ook de definitie voor vraag 8",
+  onbenutBudgetMaxBenutting: "eigenaar, vraag 15 (10 dec 2026), zonder letter; uitvoering: < 50% besteed, het getal uit voorstel B/C, te bevestigen",
+  onbenutBudgetMinDagen: "eigenaar, vraag 15 (10 dec 2026), zonder letter; uitvoering: over minstens 14 dagen met hetzelfde budget, het getal uit voorstel B/C, te bevestigen; ook de definitie voor vraag 8 (A met het signaal uit C)",
   ctrMinVerschil: "eigenaar, vraag 20 (10 dec 2026), keuze B: minstens 20% verschil in CTR",
   budgetWijzigingMin: "specialist 8d (hoogstens ~20% per stap) en eigenaar, vraag 12 (10 dec 2026)",
   structuurVensterMaanden: "specialist 8 punt 2 (\"sinds 1 juli\": vijf volle maanden)",
@@ -354,7 +358,9 @@ export const HERKOMST: Record<keyof typeof DREMPELS, string> = {
   budgetKansMinConversies: "eigen afleiding: Poisson-interval van de CPA, ruwweg +-1,96/sqrt(n): +-60% bij 10 conversies (in de focusmaand); uitvoering van eigenaar, vraag 10 (10 dec 2026), voorstel B",
   latBandMarge: "eigenaar, vraag 11 (10 dec 2026), keuze B: de bovenkant van de CPA-band met 20% marge",
   stapWachtDagenVeilig: "specialist 8d (\"~1,5-2 weken\" tussen budgetstappen; 2 weken = 14 dagen) en eigenaar, vraag 12 (10 dec 2026)",
-  stapWachtDagenMin: "specialist 8d (\"~1,5 week\", afgerond op 10 hele dagen) en eigenaar, vraag 12 (10 dec 2026)",
+  stapWachtDagenMin: "specialist 8d en eigenaar, vraag 12 (10 dec 2026): \"max 20% per 1,5-2 weken\"; eigen afleiding: 1,5 week = 10,5 dagen, naar boven afgerond op 11 (hooguit 20% per 1,5 week vraagt minstens 10,5 dagen)",
+  bewijsMaxConversiesTerm: "eigenaar, vraag 5 (10 dec 2026), keuze B: \"dezelfde rekenregel bij 1 tot 3 conversies\"; daarboven blijft een converterende zoekterm behouden (de bestaande regel)",
+  cpcStijgingMin: "eigenaar, verduidelijking 3 (10 dec 2026): \"stijgt de CPC daarna te hard\", zonder getal; eigen afleiding: 20%, dezelfde grens die de eigenaar voor één budgetstap gaf (vraag 12), over drie maanden tegen de drie ervoor; te bevestigen",
   verliesCpaFactor: "eigen afleiding: een markering (1,5x de CPA van het account); rood pas met bewijs uit bewijsMaxKans (eigenaar, vraag 5 (10 dec 2026))",
   // Pakket 3: de bestaande drempels (bouwplan hoofdstuk 8) en de nieuwe van doelgroepen, zoekwoorden en advertenties.
   leadMaxWaardePerConversie: "eigen afleiding: een leadwaarde is een vast, laag bedrag (plaatshouder); 40 ligt ruim onder een orderwaarde in webshops",
@@ -426,5 +432,5 @@ export const HERKOMST_ZWAK: ReadonlySet<keyof typeof DREMPELS> = new Set<keyof t
   "structuurvraagMinCampagnes", "structuurMinMaandenMetKosten", "structuurMinAandeelKosten", "structuurRoodMinAandeelKosten",
   "remarketingBreedMinAandeel", "remarketingProductlijstMaxAandeel", "remarketingDureOrderwaarde", "uitsluitingenLosOrdenenMin",
   "overlapRouterenMinAandeel", "overlapPaarMinTermen", "overlapPaarMinAandeel", "aovMinProducten", "margeAanname", "cpaBandBovenDeel",
-  "slimBiedenGrootDeelCampagnes", "customLabelsMinDekking", "kwaliteitsscoreLaag",
+  "slimBiedenGrootDeelCampagnes", "customLabelsMinDekking", "kwaliteitsscoreLaag", "cpcStijgingMin",
 ]);

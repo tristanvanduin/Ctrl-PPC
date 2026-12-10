@@ -89,11 +89,17 @@ for (const naam of ["Search Brandbeveiliging", "Search Brandstof", "Display Bran
   check(`"${naam}" is geen merkcampagne`, v[0].recommendedAction === "negative_exact",
     `${v[0].recommendedAction} / ${v[0].intentType}`);
 }
+// Review beslisbomen, punt 15 (vraag 5: relevantie eerst): een term BUITEN het aanbod gaat vóór regel 2. In een
+// merkcampagne wordt hij dan "investigate" (een mens kijkt of het toch een merkterm is), niet stil "keep". De herkenning
+// van de merkcampagne toetsen we daarom met een relevante term die het model wil uitsluiten: die blijft staan.
 for (const naam of ["Search Brand NL", "Branded Search", "Search Merk", "Search Merknaam", "brand"]) {
-  const v = [uitsluiten("iets willekeurigs", { campaignName: naam })];
+  const v = [t("iets willekeurigs", { campaignName: naam, recommendedAction: "negative_exact", intentType: "generic_informational" })];
   applySearchTermGuardrails(v);
   check(`"${naam}" is wel een merkcampagne`, v[0].recommendedAction === "keep",
     `${v[0].recommendedAction} / ${v[0].intentType}`);
+  const buiten = [uitsluiten("iets willekeurigs", { campaignName: naam })];
+  applySearchTermGuardrails(buiten);
+  check(`"${naam}": buiten het aanbod in een merkcampagne: investigate met een mens (vraag 5)`, buiten[0].recommendedAction === "investigate" && buiten[0].requiresHumanReview === true, buiten[0].recommendedAction);
 }
 
 // ── De kernbescherming blijft overeind ────────────────────────────────────
@@ -102,7 +108,8 @@ console.log("\nDe kernregels");
 {
   const v = [uitsluiten("greentech tickets", { conversions: 4, conversionsValue: 900, recommendedAction: "negative_phrase" })];
   applySearchTermGuardrails(v);
-  check("een converterende term wordt nooit uitgesloten", v[0].recommendedAction === "keep", acties(v));
+  // Review beslisbomen, punt 15: buiten het aanbod MET conversies is "investigate" (een mens), niet stil "keep".
+  check("een converterende term buiten het aanbod wordt niet uitgesloten: investigate met een mens", v[0].recommendedAction === "investigate" && v[0].requiresHumanReview === true, acties(v));
   check("en telt als hard bewijs", v[0].evidenceLevel === "deterministic", String(v[0].evidenceLevel));
 }
 // Beslisbomen, eigenaar vraag 5 (10 dec 2026), B: relevantie eerst, dan bewijs. Was: onder 5 euro altijd monitor, ook voor

@@ -128,16 +128,25 @@ console.log("V25 grenzen");
   check("- videosignaal zonder bekendheidsdoel: alleen de vraag, geen kandidaat", geenDoel.vragen.includes(VIDEO_VRAAG) && geenDoel.kandidaten.length === 0);
   const doel = grensAdvies({ videoSignaal: true, bekendheidsdoel: true, nieuweKlanten: null, wanneer: "x" });
   check("+ videosignaal en een bekendheidsdoel: Video te overwegen", doel.kandidaten.some((k) => /te overwegen/.test(k.ingreep)) && doel.vragen.length === 0);
-  check("- geen signaal: niets", (() => { const g = grensAdvies({ videoSignaal: false, bekendheidsdoel: true, nieuweKlanten: null, wanneer: "x" }); return g.vragen.length === 0 && g.kandidaten.length === 0; })());
+  // Review beslisbomen, punt 10 (vraag 25 is A EN B): een bekendheidsdoel zonder videomateriaal geeft nu Video "te
+  // overwegen" met de vraag naar materiaal (B); eerst gaf het niets (alleen A).
+  check("+ bekendheidsdoel zonder videomateriaal: Video te overwegen, eerst materiaal (B)", (() => { const g = grensAdvies({ videoSignaal: false, bekendheidsdoel: true, nieuweKlanten: null, wanneer: "x" }); return g.kandidaten.some((k) => /eerst videomateriaal maken/.test(k.ingreep)) && g.vragen.some((q) => /videomateriaal/.test(q)); })());
+  check("- echt geen signaal (geen video, geen doel, Search niet verzadigd, geen orders met remarketing): niets", (() => { const g = grensAdvies({ videoSignaal: false, bekendheidsdoel: null, nieuweKlanten: null, wanneer: "x" }); return g.vragen.length === 0 && g.kandidaten.length === 0; })());
+  check("+ Search verzadigd: Video te overwegen met het bewijs (B)", (() => { const g = grensAdvies({ videoSignaal: false, bekendheidsdoel: null, nieuweKlanten: null, wanneer: "x", searchVerzadigd: { bewijs: ["F1", "F2"] } }); return g.kandidaten.some((k) => /Video/.test(k.object) && k.bewijs.includes("F1")) && g.vragen.includes(VIDEO_VRAAG); })());
+  check("+ orders met remarketing: doel voor nieuwe klanten te overwegen, lat op alle aankopen, met de vraag (B)", (() => { const g = grensAdvies({ videoSignaal: false, bekendheidsdoel: null, nieuweKlanten: null, wanneer: "x", ordersMetRemarketing: true }); return g.kandidaten.some((k) => k.object === NIEUWE_KLANTEN_OBJECT && /Te overwegen/.test(k.ingreep) && /op alle aankopen/.test(k.ingreep)) && g.vragen.some((q) => /klantenlijst/.test(q)); })());
+  check("+ een nieuw type bij een rode meting: na de meetfix (vraag 6)", grensAdvies({ videoSignaal: true, bekendheidsdoel: true, nieuweKlanten: null, wanneer: "x", wanneerNieuwType: "na de meetfix; nu voorbereiden" }).kandidaten[0]?.wanneer === "na de meetfix; nu voorbereiden");
   const alleen = grensAdvies({ videoSignaal: false, bekendheidsdoel: null, nieuweKlanten: "alleen_nieuw", wanneer: "x" }).kandidaten[0];
   const ook = grensAdvies({ videoSignaal: false, bekendheidsdoel: null, nieuweKlanten: "ook_nieuw", wanneer: "x" }).kandidaten[0];
   check("+ alleen nieuwe klanten: de lat op de nieuwe klanten zelf", alleen?.object === NIEUWE_KLANTEN_OBJECT && /op de nieuwe klanten zelf/.test(alleen.ingreep));
   check("+ ook nieuwe klanten: de lat op alle aankopen", /op alle aankopen/.test(ook?.ingreep ?? ""));
-  check("- in het LF-account (geen Video-campagne, geen videolijst, geen klantfeit): geen grensdiagnose", !maak(lfBlokCInvoer()).D.some((d) => d.detector === "grenzen"));
+  // Vraag 25 B: het LF-account is een orders-account met een remarketingcampagne; daar stelt Ctrl PPC nu zelf het doel voor
+  // nieuwe klanten voor (te overwegen, met de vraag). Eerst: geen grensdiagnose.
+  const lfG = maak(lfBlokCInvoer()).D.find((d) => d.detector === "grenzen");
+  check("+ in het LF-account (orders, remarketing): alleen het doel voor nieuwe klanten te overwegen, geen Video", !!lfG && lfG.gevolgen.kandidaatActies.length === 1 && lfG.gevolgen.kandidaatActies[0].object === NIEUWE_KLANTEN_OBJECT && !lfG.gevolgen.vragen.includes(VIDEO_VRAAG), JSON.stringify(lfG?.gevolgen.kandidaatActies.map((k) => k.object)));
   const video = lfBlokCInvoer();
   video.doelgroepen = [{ month: "2026-11-01", campaign_name: REMARKETING, audience_name: "YouTube video viewers 30d", cost: 40, conversions: 0, clicks: 1, impressions: 10 }];
   const g = maak(video).D.find((d) => d.detector === "grenzen");
-  check("+ een videolijst: de grensdiagnose met alleen de vraag, als bijzaak", g?.uitkomst === "groen" && g.gevolgen.vragen.includes(VIDEO_VRAAG) && g.gevolgen.verboden.includes("geen_bijzaak_als_hoofddiagnose"), JSON.stringify(g));
+  check("+ een videolijst: de grensdiagnose met de videovraag, als bijzaak (en het doel voor nieuwe klanten van B)", g?.gevolgen.vragen.includes(VIDEO_VRAAG) === true && g.gevolgen.verboden.includes("geen_bijzaak_als_hoofddiagnose") && !g.gevolgen.kandidaatActies.some((k) => /Video/.test(k.object)), JSON.stringify(g));
 }
 
 console.log(`\n${passed} geslaagd, ${failed} gefaald`);

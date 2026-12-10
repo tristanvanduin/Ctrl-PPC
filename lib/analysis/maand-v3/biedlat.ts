@@ -13,7 +13,8 @@
 //   keurBiedOverstap       de tabel van het bouwplan 2.2: door, door met risico, weg (met een vraag)
 //   zelfdeActies           halen alle campagnes hun conversies uit de primaire acties van het account? (vraag 4)
 //   nieuwAccount, startadvies   vraag 3 met verduidelijking 3: starten met handmatige CPC of Max. klikken
-//   cpcSignaal             vraag 3: Max. conversies drijft de CPC op en de CPA ligt boven het doel: portfolio met max. CPA/CPC
+//   cpcSignaal             vraag 3: Max. conversies drijft de CPC te hard op (DREMPELS.cpcStijgingMin over drie maanden):
+//                          met de CPA boven het doel een portfolio met max. CPA/CPC, zonder doel een vraag
 //   waardebiedenBijKapotteMeting   vraag 8 (A met het signaal uit C)
 //   portfolioKandidaten    vraag 13 (C): de som van een portfolio telt voor de lat; ook een eindoplossing
 //   googleAanbeveling      vraag 19 (B): onder Google's aanbeveling is een bijzaak, nooit een fout; de 50 voor PMax is weg
@@ -22,6 +23,8 @@
 
 import { DREMPELS } from "./drempels";
 import { isOnbenut } from "./budgetlat";
+import { uitkomstUitLichten } from "./meting-lichten";
+import { mengtMerkEnGeneriek, raaktLabelstrategie, rolVan, LABELSTRATEGIE } from "./rollen";
 import type { Biedband, KandidaatActie, MeetLichten } from "./diagnose-types";
 
 export type Band = Biedband["band"];
@@ -76,8 +79,11 @@ export interface OverstapKeuring {
 /**
  * De tabel van het bouwplan (2.2), elk met zijn herkomst:
  *   - T rood: elke overstap weg (beslisboom meting B1-B4: het algoritme leert op een kapotte telling).
- *   - op waarde bij W niet groen: weg (vraag 1 en 2).
- *   - portfolio: door, laag bijsturing (vraag 13).
+ *   - op waarde bij W niet groen: weg (vraag 1 en 2), OOK in een portfolio (review correctheid, punt 3: de portfolio-
+ *     regel stond eerst en liet een portfolio met Doel-ROAS bij een rode waarde door).
+ *   - portfolio: alleen door als de genoemde campagnes samen een portfolio-kandidaat zijn (vraag 13, C: zelfde type en
+ *     acties, CPA binnen factor 2, samen minstens vijftien per maand, geen merk met generiek (vraag 16), geen
+ *     labelstrategie (vraag 17)); anders weg met een vraag. Bij een rode meting: na de meetfix (vraag 6 en 13).
  *   - met een doel: onder weg; grijs door met risico; veilig door (8c).
  *   - Max. conversies zonder doel: veilig door; onder of grijs door met risico als het hele account >= 30 per maand haalt
  *     op dezelfde acties en T groen is (vraag 4, verduidelijking 3); anders weg met een vraag. Een nieuw account valt
@@ -94,11 +100,24 @@ export function keurBiedOverstap(v: {
   zelfdeActies: boolean | null;
   grootDeelOnder?: boolean;
   naPiek?: string | null;
+  /** De campagnes die de handeling noemt (genoemdeCampagnes); voor een portfolio. */
+  genoemd?: readonly string[];
+  /** De portfolio-kandidaten van de biedendiagnose (portfolioGroepen); null of weggelaten: geen. */
+  portfolioGroepen?: readonly (readonly string[])[] | null;
 }): OverstapKeuring {
   const piek = v.naPiek ? { wanneer: `na de piek, vanaf ${v.naPiek} (geen strategiewissel in de piek, A-11)` } : {};
   if (v.lichten.telling === "rood") return { uitkomst: "weg", reden: "de telling van de conversies is niet betrouwbaar: slim bieden leert dan op de verkeerde conversies (meetfix eerst)" };
-  if (isPortfolio(v.handeling)) return { uitkomst: "door", reden: "een portfolio telt de conversies van de campagnes samen (vraag 13)", ...piek };
   if (noemtWaarde(v.handeling) && v.lichten.waarde !== "groen") return { uitkomst: "weg", reden: "bieden op waarde terwijl de waardemeting niet groen is (vraag 1 en 2)" };
+  if (isPortfolio(v.handeling)) {
+    const genoemd = [...new Set(v.genoemd ?? [])];
+    const vraag = "Welke campagnes horen samen in een portfolio? Alleen campagnes van hetzelfde type, met dezelfde conversieacties, een CPA binnen een factor twee en samen minstens vijftien conversies per maand; merk niet met generiek, en geen bakken van een labelstrategie.";
+    if (genoemd.length >= 2 && mengtMerkEnGeneriek(genoemd)) return { uitkomst: "weg", reden: "een portfolio met merk en generiek: één doel middelt twee heel verschillende CPA's (vraag 16)", vraag };
+    if (raaktLabelstrategie(genoemd)) return { uitkomst: "weg", reden: "een portfolio over de bakken van een labelstrategie: die halen bewust niet evenveel conversies (vraag 17)", vraag };
+    const past = genoemd.length >= 2 && (v.portfolioGroepen ?? []).some((g) => genoemd.every((n) => g.includes(n)));
+    if (!past) return { uitkomst: "weg", reden: "een portfolio dat niet voldoet aan vraag 13 (zelfde type en acties, CPA binnen factor twee, samen minstens vijftien per maand), of waarvan niet te zien is welke campagnes het zijn", vraag };
+    const meetfix = uitkomstUitLichten(v.lichten) === "rood" ? { wanneer: "na de meetfix; nu voorbereiden" } : {};
+    return { uitkomst: "door", reden: "een portfolio telt de conversies van de campagnes samen (vraag 13)", ...meetfix, ...piek };
+  }
   if (isMaxZonderDoel(v.handeling)) {
     if (v.band === "veilig") return { uitkomst: "door", reden: "dertig of meer conversies per maand (8c)", ...piek };
     const genoeg = v.accountPerMaand !== null && v.accountPerMaand >= DREMPELS.accountMaxZonderDoelMin;
@@ -186,14 +205,48 @@ export function startadvies(v: { accountPerMaand: number | null; bewijs: string[
 }
 
 /**
- * Vraag 3 (verduidelijking 3): stijgt de CPC sinds een overstap naar Max. conversies harder dan in de drie maanden ervoor,
- * EN ligt de CPA boven het doel van de klant, dan een portfolio-biedstrategie met max. CPA en max. CPC. Bodlimieten
- * bestaan alleen in een portfolio (https://support.google.com/google-ads/answer/6268632). Zonder doel van de klant geen
- * signaal (pakket 2 levert de lat zonder doel).
+ * Vraag 3 (verduidelijking 3): "stijgt de CPC daarna te hard: advies portfolio-biedstrategie met max. CPA en max. CPC".
+ * Een campagne op Max. conversies waarvan de CPC over de laatste drie maanden minstens DREMPELS.cpcStijgingMin procent
+ * hoger ligt dan over de drie maanden ervoor (`cpcVoor`, `cpcNa`). Daarna:
+ *   - ligt de CPA op of onder het doel, dan geen signaal: de duurdere klik wordt terugverdiend (eigen afleiding);
+ *   - ligt de CPA boven het doel: "kandidaat", een portfolio met max. CPA en max. CPC; bodlimieten bestaan alleen in een
+ *     portfolio (https://support.google.com/google-ads/answer/6268632);
+ *   - zonder doel: "vraag" (of de hogere CPC nog loont, is zonder doel niet te zeggen).
+ * Null: niets te melden of niet te meten.
  */
-export function cpcSignaal(v: { cpcVoor: number | null; cpcNa: number | null; cpa: number | null; doelCpa: number | null }): boolean {
-  if (v.cpcVoor === null || v.cpcNa === null || v.cpa === null || v.doelCpa === null || !(v.doelCpa > 0)) return false;
-  return v.cpcNa > v.cpcVoor && v.cpa > v.doelCpa;
+export function cpcSignaal(v: { cpcVoor: number | null; cpcNa: number | null; cpa: number | null; doelCpa: number | null }): "kandidaat" | "vraag" | null {
+  if (v.cpcVoor === null || v.cpcNa === null || !(v.cpcVoor > 0)) return null;
+  // Een kleine marge tegen afrondingsruis: +20% precies telt (1,2 / 1,0 is in drijvende komma net onder de 20).
+  if ((v.cpcNa / v.cpcVoor - 1) * 100 < DREMPELS.cpcStijgingMin - 1e-9) return null;
+  if (v.doelCpa === null || !(v.doelCpa > 0)) return "vraag";
+  if (v.cpa === null) return null;
+  return v.cpa > v.doelCpa ? "kandidaat" : null;
+}
+
+/** De portfolio-kandidaat bij een CPC die te hard stijgt (vraag 3, cpcSignaal "kandidaat"). */
+export function cpcPortfolioActie(v: { campagne: string; bewijs: string[]; wanneer: string }): KandidaatActie {
+  return {
+    object: v.campagne,
+    ingreep: `"${v.campagne}" in een portfolio-biedstrategie zetten (Max. conversies met een doel-CPA als max. CPA) met een max. CPC (bodlimiet), zodat de klikprijs begrensd is terwijl het algoritme blijft sturen`,
+    waarom: "Max. conversies drijft de klikprijs op terwijl de kosten per conversie boven het doel liggen (vraag 3)",
+    verwachtEffect: "Een begrensde klikprijs; mogelijk minder volume, geen bedrag te noemen",
+    risico: "Middel: een nieuwe biedstrategie kan de leerfase starten, en een te lage max. CPC kost volume",
+    wanneer: v.wanneer,
+    laag: "bijsturing",
+    waaromNuZo: "De CPC steeg over drie maanden duidelijk tegenover de drie maanden ervoor, en de kosten per conversie liggen boven het doel",
+    conflicten: ["Niet tegelijk met een budgetstap op dezelfde campagne: dan is niet te lezen wat de klikprijs deed"],
+    bijSucces: "Grip op de klikprijs met het algoritme aan; ook een eindoplossing om te schalen (vraag 13)",
+    bijMislukking: "Terug naar Max. conversies zonder portfolio; de historie van de campagne blijft",
+    bewijs: v.bewijs,
+  };
+}
+
+export { genoemdeCampagnes } from "./rollen";
+
+/** De strengste band van een set (onder gaat voor grijs, grijs voor veilig); null bij een lege set. */
+export function strengsteBand(banden: readonly Band[]): Band | null {
+  if (banden.length === 0) return null;
+  return banden.includes("onder") ? "onder" : banden.includes("grijs") ? "grijs" : "veilig";
 }
 
 // ── Bieden op waarde bij een kapotte meting (vraag 8) ───────────────────────
@@ -220,20 +273,30 @@ export function waardebiedenBijKapotteMeting(v: { campagne: string; lichten: Mee
  * portfolio-biedstrategie met één doel. Laag bijsturing, eerder dan samenvoegen. Een portfolio is ook een eindoplossing
  * (schalen, CPC beheersen): de tekst noemt het nooit een tussenoplossing.
  */
-export function portfolioKandidaten(banden: readonly Biedband[], cpa: ReadonlyMap<string, number>, opts: { wanneer: string; bewijs: (namen: string[]) => string[] }): KandidaatActie[] {
+/**
+ * De groepen die samen een portfolio kunnen zijn (vraag 13, C), elk als lijst van campagnenamen. De sleutel is type,
+ * acties EN rol: merk nooit met generiek (vraag 16, B; review beslisbomen, punt 6). Campagnes van een labelstrategie doen
+ * niet mee (vraag 17).
+ */
+export function portfolioGroepen(banden: readonly Biedband[], cpa: ReadonlyMap<string, number>): Biedband[][] {
   const groepen = new Map<string, Biedband[]>();
   for (const b of banden) {
-    if (b.band === "veilig" || !b.acties || b.acties.length === 0 || !cpa.has(b.campagne) || b.type.toUpperCase() === "PERFORMANCE_MAX") continue;
-    const k = `${b.type}|${b.acties.join(",")}`;
+    if (b.band === "veilig" || !b.acties || b.acties.length === 0 || !cpa.has(b.campagne) || b.type.toUpperCase() === "PERFORMANCE_MAX" || LABELSTRATEGIE.test(b.campagne)) continue;
+    const k = `${b.type}|${b.acties.join(",")}|${rolVan(b.campagne)}`;
     groepen.set(k, [...(groepen.get(k) ?? []), b]);
   }
-  const uit: KandidaatActie[] = [];
-  for (const g of groepen.values()) {
-    if (g.length < 2) continue;
+  return [...groepen.values()].filter((g) => {
+    if (g.length < 2) return false;
     const cpas = g.map((b) => cpa.get(b.campagne)!);
-    if (Math.max(...cpas) > Math.min(...cpas) * DREMPELS.portfolioMaxCpaFactor) continue;
+    if (Math.max(...cpas) > Math.min(...cpas) * DREMPELS.portfolioMaxCpaFactor) return false;
+    return g.reduce((s, b) => s + b.perMaand, 0) >= DREMPELS.latDoelOnder;
+  });
+}
+
+export function portfolioKandidaten(banden: readonly Biedband[], cpa: ReadonlyMap<string, number>, opts: { wanneer: string; bewijs: (namen: string[]) => string[] }): KandidaatActie[] {
+  const uit: KandidaatActie[] = [];
+  for (const g of portfolioGroepen(banden, cpa)) {
     const som = g.reduce((s, b) => s + b.perMaand, 0);
-    if (som < DREMPELS.latDoelOnder) continue;
     const namen = g.map((b) => b.campagne);
     uit.push({
       object: namen[0],
@@ -269,7 +332,7 @@ export function googleAanbeveling(v: { campagne: string; type: string; dagbudget
     return v.dagbudget < v.cpa * DREMPELS.pmaxDagbudgetMinCpaFactor ? `"${v.campagne}": dagbudget onder de aanbeveling van Google (minstens drie keer de CPA); geen fout, wel minder ruimte om te leren` : null;
   }
   if (t === "DEMAND_GEN") {
-    const in35 = v.conversiesMaand !== null ? (v.conversiesMaand * DREMPELS.demandGenVensterDagen) / v.dagenInMaand : null;
+    const in35 = v.conversiesMaand !== null && v.dagenInMaand > 0 ? (v.conversiesMaand * DREMPELS.demandGenVensterDagen) / v.dagenInMaand : null;
     if (in35 !== null && in35 < DREMPELS.demandGenMinConversies) return `"${v.campagne}": nog niet te beoordelen, onder de aanbeveling van Google (vijftig conversies in vijfendertig dagen)`;
     if (v.dagbudget !== null && v.doel !== null && v.doel > 0 && v.dagbudget < v.doel * DREMPELS.demandGenDagbudgetDoelFactor) return `"${v.campagne}": dagbudget onder de aanbeveling van Google (tien keer het doel); geen fout`;
   }

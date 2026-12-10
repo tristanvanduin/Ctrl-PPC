@@ -114,15 +114,17 @@ export interface DecisionRuleCampaignRow {
 
 /**
  * Ruimte om op te schalen (beslisbomen, eigenaar vraag 10 (10 dec 2026)), met de drempels van de maandanalyse
- * (lib/analysis/maand-v3/drempels.ts, één plek): verlies door budget minstens DREMPELS.budgetverliesKans (ook in de vorige
- * maand als die bekend is), verlies door rang onder DREMPELS.rangverliesMax en kleiner dan het budgetverlies (onbekend
- * telt niet als bezwaar), en minstens DREMPELS.budgetKansMinConversies conversies in de maand. Deze module kent alleen de
- * maand en de maand ervoor, niet drie maanden: het gemiddelde over drie maanden (opschaalKans) toetst de maandanalyse.
+ * (lib/analysis/maand-v3/drempels.ts, één plek): verlies door budget minstens DREMPELS.budgetverliesKans in de maand EN
+ * in de vorige maand, verlies door rang onder DREMPELS.rangverliesMax en kleiner dan het budgetverlies, en minstens
+ * DREMPELS.budgetKansMinConversies conversies in de maand. Zo streng als opschaalKans (budgetlat.ts; review beslisbomen,
+ * punt 16): een onbekend rangverlies of een onbekende vorige maand is GEEN ruimte (eerder telde onbekend niet als bezwaar).
+ * Deze module kent alleen de maand en de maand ervoor, niet drie maanden: het gemiddelde over drie maanden toetst de
+ * maandanalyse (opschaalKans).
  */
 export function ruimteOmOpTeSchalen(v: { budgetverlies: number; budgetverliesVorige: number | null; rangverlies: number | null; conversies: number }): boolean {
   if (!(v.budgetverlies >= DREMPELS.budgetverliesKans)) return false;
-  if (v.budgetverliesVorige !== null && v.budgetverliesVorige < DREMPELS.budgetverliesKans) return false;
-  if (v.rangverlies !== null && (v.rangverlies >= DREMPELS.rangverliesMax || v.rangverlies >= v.budgetverlies)) return false;
+  if (v.budgetverliesVorige === null || v.budgetverliesVorige < DREMPELS.budgetverliesKans) return false;
+  if (v.rangverlies === null || v.rangverlies >= DREMPELS.rangverliesMax || v.rangverlies >= v.budgetverlies) return false;
   return v.conversies >= DREMPELS.budgetKansMinConversies;
 }
 
@@ -346,6 +348,10 @@ function evaluateCampaignDirection(opts: {
   const cpa = meetbareCpa(opts.current);
   const lostIsRuw = num(opts.current.search_budget_lost_is);
   const lostIs = lostIsRuw * (lostIsRuw <= 1 ? 100 : 1);
+  // De eenheid (review correctheid, punt 15): ads_campaign_impression_share slaat FRACTIES op (0..1; sync/orchestrator.ts),
+  // en de enige aanroeper (monthly-prepared-context.ts) geeft die ongewijzigd door. Een waarde <= 1 is dus een fractie:
+  // een rangverlies van 0,8% staat als 0,008 in de tabel en wordt 0,8%. Alleen een waarde > 1 is al een procent (een
+  // fractie kan niet boven 1); dat vangt aanroepers en tests die procenten geven. Geen dubbelzinnigheid voor tabeldata.
   const alsProcent = (x: unknown): number | null => { if (x === null || x === undefined || x === "") return null; const n = num(x); return n * (n <= 1 ? 100 : 1); };
   // Vraag 10: opschalen alleen met ruimte (budgetverlies, weinig rangverlies, genoeg conversies) én het doel gehaald.
   const ruimte = ruimteOmOpTeSchalen({

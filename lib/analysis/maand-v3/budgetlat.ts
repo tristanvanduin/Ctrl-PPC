@@ -20,7 +20,8 @@
 //   opschaalKans       vraag 10: doel gehaald EN ruimte (budgetverlies over drie maanden, weinig rangverlies, genoeg data)
 //   budgetstap, stapRisico, volgendeStap   vraag 12 en specialist 8d: hooguit 20% per stap, 1,5 tot 2 weken ertussen;
 //                      meer mag, met de melding dat het een leerfase kan geven
-//   herverdeling       vraag 15 (C, met de aanvulling): waar het geld vandaan komt en wie het eerst krijgt
+//   herverdeling       vraag 15 (zonder letter; het criterium van de eigenaar): waar het geld vandaan komt en wie het
+//                      eerst krijgt: waar budget het meest toevoegt (budgetverlies, conversies, ruimte onder de lat)
 //
 // Zuiver en zonder IO. Getest in lib/analysis/maand-v3/__budgetlat_test.ts.
 
@@ -111,7 +112,12 @@ export function latVoor(v: {
   const pos = (x: number | null): x is number => x !== null && Number.isFinite(x) && x > 0;
   if (v.leads) return pos(v.klantCpa) ? { lat: { soort: "cpa", waarde: v.klantCpa, bron: "klant" } } : { lat: null, vraag: LAT_VRAAG_LEADS };
   if (pos(v.klantCpa)) return { lat: { soort: "cpa", waarde: v.klantCpa, bron: "klant" } };
-  if (pos(v.klantRoas) && v.waardeGroen) return { lat: { soort: "roas", waarde: v.klantRoas, bron: "klant" } };
+  if (pos(v.klantRoas)) {
+    if (v.waardeGroen) return { lat: { soort: "roas", waarde: v.klantRoas, bron: "klant" } };
+    // De klant stuurt op ROAS, maar de waardemeting is niet groen: niet stil terugvallen op het doel in het account of de
+    // band (een andere maat dan die van de klant), maar de vraag (review correctheid, punt 18; vraag 11, B).
+    return { lat: null, vraag: "Het doel van de klant is een ROAS, maar de waardemeting is niet betrouwbaar: welk doel per conversie (kosten per verkoop) geldt tot de meetfix?" };
+  }
   if (pos(v.biedCpa)) return { lat: { soort: "cpa", waarde: v.biedCpa, bron: "account", vraag: "Klopt het doel in de biedstrategie (doel in het account) als doel van de klant?" } };
   if (pos(v.biedRoas) && v.waardeGroen) return { lat: { soort: "roas", waarde: v.biedRoas, bron: "account", vraag: "Klopt het ROAS-doel in de biedstrategie (doel in het account) als doel van de klant?" } };
   if (pos(v.bandBoven)) {
@@ -216,13 +222,30 @@ export function stapRisico(huidig: number, nieuw: number): string | null {
 const plusDagen = (datum: string, n: number) => new Date(Date.parse(`${datum}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
 
 /**
- * Na een budget- of doelwijziging op `datum`: de volgende stap is veilig vanaf datum + DREMPELS.stapWachtDagenVeilig,
- * met risico vanaf datum + DREMPELS.stapWachtDagenMin (specialist 8d; eigenaar, vraag 12).
+ * Na een budget- of doelwijziging op `datum`: de volgende stap mag vanaf datum + DREMPELS.stapWachtDagenMin (1,5 week,
+ * binnen de richtlijn van de eigenaar) en is ruim veilig vanaf datum + DREMPELS.stapWachtDagenVeilig (2 weken). Specialist
+ * 8d; eigenaar, vraag 12: "max 20% per 1,5-2 weken" is een richtlijn, geen risico (review beslisbomen, punt 13).
  */
-export function volgendeStap(datum: string, vandaag: string): { veiligVanaf: string; metRisicoVanaf: string; stand: "nog_niet" | "met_risico" | "veilig" } {
+export function volgendeStap(datum: string, vandaag: string): { veiligVanaf: string; richtlijnVanaf: string; stand: "nog_niet" | "binnen_richtlijn" | "veilig" } {
   const veiligVanaf = plusDagen(datum, DREMPELS.stapWachtDagenVeilig);
-  const metRisicoVanaf = plusDagen(datum, DREMPELS.stapWachtDagenMin);
-  return { veiligVanaf, metRisicoVanaf, stand: vandaag >= veiligVanaf ? "veilig" : vandaag >= metRisicoVanaf ? "met_risico" : "nog_niet" };
+  const richtlijnVanaf = plusDagen(datum, DREMPELS.stapWachtDagenMin);
+  return { veiligVanaf, richtlijnVanaf, stand: vandaag >= veiligVanaf ? "veilig" : vandaag >= richtlijnVanaf ? "binnen_richtlijn" : "nog_niet" };
+}
+
+/**
+ * Het percentage van een budget- of doelstap in een handeling van het model ("verhoog het budget met 50%", "budget van
+ * 100 naar 180"); null als er geen stap in staat. Voor stapRisico op de acties van het model (review beslisbomen, punt 14).
+ */
+export function stapUitTekst(tekst: string): number | null {
+  if (!/(?:budget\w*|\bdoel-?(?:cpa|roas)|\bcpa-?doel|\broas-?doel|\btarget\s+(?:cpa|roas))\b/i.test(tekst)) return null;
+  const pct = /(?:met|by|\+|-)\s*(\d+(?:[.,]\d+)?)\s*%/i.exec(tekst);
+  if (pct) return Number(pct[1].replace(",", "."));
+  const van = /\bvan\s+(?:€\s*)?(\d+(?:[.,]\d+)?)\s+(?:naar|tot)\s+(?:€\s*)?(\d+(?:[.,]\d+)?)/i.exec(tekst);
+  if (van) {
+    const a = Number(van[1].replace(",", ".")), b = Number(van[2].replace(",", "."));
+    return a > 0 ? Math.abs(b - a) / a * 100 : null;
+  }
+  return null;
 }
 
 // ── Herverdelen (vraag 15) ──────────────────────────────────────────────────
@@ -243,6 +266,10 @@ export interface Ontvanger {
   lat: Lat;
   cpa: number | null;
   roas: number | null;
+  /** Verlies door budget in de focusmaand (procent); null onbekend. */
+  budgetverlies?: number | null;
+  /** Conversies per maand (gemiddeld over drie maanden); null onbekend. */
+  conversiesPerMaand?: number | null;
 }
 
 export interface Bron {
@@ -271,10 +298,26 @@ const beschermt = (a: Afspraak, campagne: string) =>
 const ruimte = (o: Ontvanger) => o.lat.soort === "cpa" ? (o.cpa === null ? -Infinity : (o.lat.waarde - o.cpa) / o.lat.waarde) : (o.roas === null ? -Infinity : (o.roas - o.lat.waarde) / o.lat.waarde);
 
 /**
- * Eigenaar, vraag 15 (10 dec 2026), C met de aanvulling. Bronnen: onbenut budget, en campagnes die de lat aantoonbaar
- * missen (bewijs als vraag 5, alleen bij een goede telling: `tellingGroen`). Een afspraak met de klant gaat altijd voor;
- * campagnes zonder bewijs houden hun budget (die komen hier niet binnen). Ontvangers: campagnes met een opschaalkans
- * (opschaalKans), wie het verst onder de lat zit eerst: (lat - CPA) / lat, of (ROAS - lat) / lat.
+ * Wat extra budget toevoegt (eigenaar, vraag 15 (10 dec 2026): "kijk waar budget het meest toevoegt: vertoningsaandeel en
+ * verlies door budget, afgezet tegen conversies en CPA/ROAS"). Uitvoering, eigen afleiding, te bevestigen:
+ *   extra conversies = conversies per maand x budgetverlies / (100 - budgetverlies)
+ * (de vertoningen die door budget wegvallen, tegen dezelfde conversieratio als de vertoningen die er wel zijn), gewogen met
+ * de ruimte onder de lat: x (1 + ruimte). Zonder budgetverlies of conversies: 0 (dan beslist de ruimte, als tweede sleutel).
+ */
+export function toegevoegdeWaarde(o: Ontvanger): number {
+  const bv = o.budgetverlies ?? null, conv = o.conversiesPerMaand ?? null;
+  if (bv === null || conv === null || !(bv > 0) || !(bv < 100) || !(conv > 0)) return 0;
+  const r = ruimte(o);
+  return conv * (bv / (100 - bv)) * (1 + (Number.isFinite(r) ? Math.max(0, r) : 0));
+}
+
+/**
+ * Eigenaar, vraag 15 (10 dec 2026), zonder letter, met zijn criterium. Bronnen (uitvoering: de bronnen van voorstel C,
+ * te bevestigen): onbenut budget, en campagnes die de lat aantoonbaar missen (bewijs als vraag 5, alleen bij een goede
+ * telling: `tellingGroen`). Een afspraak met de klant gaat altijd voor; campagnes zonder bewijs houden hun budget (die
+ * komen hier niet binnen). Ontvangers: campagnes met een opschaalkans (opschaalKans), op volgorde van wat extra budget
+ * toevoegt (toegevoegdeWaarde: budgetverlies en conversies, gewogen met de ruimte onder de lat), bij gelijke stand wie het
+ * verst onder de lat zit. Eerder alleen op de ruimte (voorstel C; review beslisbomen, punt 9).
  *
  * Kunnen de huidige campagnes het niet (geen ontvanger), dan de vier routes van de eigenaar, elk alleen met een signaal:
  * cross-channel (Meta, LinkedIn: altijd als vraag), een ander campagnetype (alleen met zoektermkansen die niet benut
@@ -290,7 +333,7 @@ export function herverdeling(v: {
     if ((v.afspraken ?? []).some((a) => beschermt(a, b.campagne))) { beschermd.push(b.campagne); return false; }
     return true;
   });
-  const naar = [...v.ontvangers].sort((a, b) => ruimte(b) - ruimte(a));
+  const naar = [...v.ontvangers].sort((a, b) => toegevoegdeWaarde(b) - toegevoegdeWaarde(a) || ruimte(b) - ruimte(a));
   const vragen: string[] = [];
   const routes: string[] = [];
   if (naar.length === 0) {

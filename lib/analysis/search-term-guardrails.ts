@@ -91,8 +91,39 @@ export function applySearchTermGuardrails(verdicts: TermWithData[], opties: Guar
   for (const v of verdicts) {
     normalizeIntent(v);
 
-    // ── Rule 1: Converting terms are ALWAYS keep ──
-    if (v.conversions > 0) {
+    // ── Rule 0: buiten het aanbod (eigenaar, vraag 5 (10 dec 2026)): "een term die per definitie niets met product of
+    // advertentie te maken heeft, mag altijd uitgesloten worden", zonder drempel. Gaat vóór regel 1 en 2 (review
+    // beslisbomen, punt 15): die zetten zo'n term eerst stil op "keep". Spreken de data het oordeel tegen (de term
+    // converteerde), of staat hij in een merkcampagne (waar het model een merkterm voor irrelevant kan aanzien), dan
+    // onderzoeken door een mens: niet stil behouden en niet stil uitsluiten.
+    const vrij = buitenAanbod(v) && isNegative(v);
+    if (vrij) {
+      if (v.conversions > 0 || isBrandCampaign(v.campaignName)) {
+        v.saferAlternativeAction = v.recommendedAction;
+        v.saferAlternativeReason = v.conversions > 0
+          ? `Origineel: ${v.recommendedAction}. Buiten het aanbod, maar met ${v.conversions} conversie(s): eerst nagaan wat er geconverteerd is.`
+          : `Origineel: ${v.recommendedAction}. Buiten het aanbod volgens het oordeel, maar in een merkcampagne: eerst nagaan of het geen merkterm is.`;
+        v.recommendedAction = "investigate";
+        v.requiresHumanReview = true;
+      }
+      v.evidenceLevel = "deterministic";
+    }
+
+    // ── Rule 1: Converting terms are keep, behalve met bewijs bij 1 tot 3 conversies ──
+    // Eigenaar, vraag 5 (10 dec 2026), B: dezelfde rekenregel bij 1 tot 3 conversies (DREMPELS.bewijsMaxConversiesTerm).
+    // Een relevante term die het model uitsluit en die met zijn conversies aantoonbaar te weinig oplevert tegen de
+    // referentie-CPA (P < 5%), blijft een exacte uitsluiting, met een mens erbij; anders altijd behouden.
+    if (vrij) {
+      // Regel 0 besliste al; regel 1, 2 en 5 beschermen relevante termen en gelden hier niet.
+    } else if (v.conversions > 0 && v.conversions <= DREMPELS.bewijsMaxConversiesTerm && isNegative(v) && v.intentType !== "branded_own"
+      && bewijsZonderOpbrengst({ kosten: v.cost, conversies: v.conversions, referentieCpa: referentie }, DREMPELS.bewijsMaxKans).oordeel === "bewijs") {
+      v.saferAlternativeAction = v.recommendedAction;
+      v.saferAlternativeReason = `${v.conversions} conversie(s) voor ${v.cost.toFixed(2)} euro: aantoonbaar te weinig tegen de referentie-CPA (vraag 5).`;
+      v.recommendedAction = "negative_exact";
+      v.requiresHumanReview = true;
+      v.confidence = "medium";
+      v.evidenceLevel = "deterministic";
+    } else if (v.conversions > 0) {
       if (v.recommendedAction !== "keep") {
         v.saferAlternativeAction = v.recommendedAction;
         v.saferAlternativeReason = `Origineel aanbevolen: ${v.recommendedAction}. Overschreven omdat term ${v.conversions} conversie(s) heeft.`;
@@ -105,8 +136,8 @@ export function applySearchTermGuardrails(verdicts: TermWithData[], opties: Guar
       v.evidenceLevel = "deterministic";
     }
 
-    // ── Rule 2: Brand campaign terms ──
-    if (isBrandCampaign(v.campaignName) && v.recommendedAction !== "keep") {
+    // ── Rule 2: Brand campaign terms (een uitsluiting met bewijs uit regel 1 blijft staan, met een mens erbij) ──
+    if (!vrij && isBrandCampaign(v.campaignName) && v.recommendedAction !== "keep" && !(v.conversions > 0 && v.recommendedAction === "negative_exact" && v.requiresHumanReview)) {
       v.saferAlternativeAction = v.recommendedAction;
       v.saferAlternativeReason = `Origineel: ${v.recommendedAction}. Overschreven: term zit in branded campagne.`;
       v.recommendedAction = "keep";
@@ -153,7 +184,7 @@ export function applySearchTermGuardrails(verdicts: TermWithData[], opties: Guar
     }
 
     // ── Rule 5: Core commercial terms — protect from reckless exclusion ──
-    if ((v.intentType === "generic_commercial" || v.intentType === "product_specific" || v.intentType === "category_broad") && v.conversions === 0) {
+    if (!vrij && (v.intentType === "generic_commercial" || v.intentType === "product_specific" || v.intentType === "category_broad") && v.conversions === 0) {
       if (v.recommendedAction === "negative_exact" || v.recommendedAction === "negative_phrase") {
         if (v.relevanceScore >= 3) {
           // Relevant commercial term with 0 conversions = probably execution problem, not bad traffic

@@ -46,7 +46,9 @@ check("- 0 conversies bij 2x: volgen (kans 13,5%)", twee.oordeel === "volgen" &&
 const vijf = bewijsZonderOpbrengst({ kosten: 500, conversies: 1, referentieCpa: 100 });
 check("+ 1 conversie bij 5x: bewijs (P = 4%)", vijf.oordeel === "bewijs" && Math.abs((vijf.p ?? 0) - 0.0404) < 0.001, JSON.stringify(vijf));
 check("- 1 conversie bij 4x: volgen (P = 9%)", bewijsZonderOpbrengst({ kosten: 400, conversies: 1, referentieCpa: 100 }).oordeel === "volgen");
-check("- 0,6 conversie telt als 0 (naar beneden): bij 3,2x toch bewijs", bewijsZonderOpbrengst({ kosten: 320, conversies: 0.6, referentieCpa: 100 }).oordeel === "bewijs");
+// Review correctheid, punt 10: naar beneden afronden maakte bewijs te makkelijk; nu afgerond op het dichtstbijzijnde hele getal.
+check("- 0,6 conversie telt als 1 (afgerond): bij 3,2x geen bewijs", bewijsZonderOpbrengst({ kosten: 320, conversies: 0.6, referentieCpa: 100 }).oordeel === "volgen");
+check("+ 0,4 conversie telt als 0: bij 3,2x bewijs", bewijsZonderOpbrengst({ kosten: 320, conversies: 0.4, referentieCpa: 100 }).oordeel === "bewijs");
 check("- zonder referentie-CPA: geen oordeel, nooit bewijs", bewijsZonderOpbrengst({ kosten: 10000, conversies: 0, referentieCpa: null }).oordeel === "geen_referentie");
 
 console.log(`\n${passed} geslaagd, ${failed} gefaald`);

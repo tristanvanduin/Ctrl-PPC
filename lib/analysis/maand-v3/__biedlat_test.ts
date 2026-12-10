@@ -65,19 +65,31 @@ const sa = startadvies({ accountPerMaand: 12, bewijs: [], wanneer: "deze maand" 
 check("startadvies: handmatige CPC of Max. klikken, laag bijsturing, vier velden", /handmatige CPC \(of Max\. klikken\)/.test(sa.ingreep) && sa.laag === "bijsturing" && !!sa.waaromNuZo && !!sa.bijSucces && !!sa.bijMislukking);
 {
   // Een account met twee volle maanden: de biedendiagnose geeft het startadvies, en "Zet op Max. conversies" valt weg.
+  // Review beslisbomen, punt 3: de LF-cijfers halen 70 tot 80 per maand; dat nieuwe account mag naar Max. conversies
+  // (verduidelijking 3). Het startadvies hoort bij een nieuw account ONDER de dertig: de conversies gedeeld door tien.
   const invoer = lfInvoer();
-  const kort = { ...invoer, account: (invoer.account as Record<string, unknown>[]).filter((r) => String(r.month) >= "2026-10"), campagnes: (invoer.campagnes as Record<string, unknown>[]).filter((r) => String(r.month) >= "2026-10") };
+  const klein = (rijen: Record<string, unknown>[]) => rijen.filter((r) => String(r.month) >= "2026-10").map((r) => ({ ...r, conversions: Number(r.conversions ?? 0) / 10 }));
+  const kortGroot = { ...invoer, account: (invoer.account as Record<string, unknown>[]).filter((r) => String(r.month) >= "2026-10"), campagnes: (invoer.campagnes as Record<string, unknown>[]).filter((r) => String(r.month) >= "2026-10") };
+  const groot = stelDiagnoses(bouwFeitenblad(kortGroot), diagnoseContext({ conversieactiesBekend: true })).diagnoses.find((d) => d.detector === "bieden");
+  check("- nieuw account met dertig of meer per maand: geen startadvies 'handmatig tot dertig' (verduidelijking 3)", groot?.regel === "B5b" && !groot.gevolgen.kandidaatActies.some((k) => /handmatige CPC/.test(k.ingreep)) && (groot.accountPerMaand ?? 0) >= 30, `${groot?.label}`);
+  check("+ nieuw account, 45 per maand, dezelfde acties, T groen: Max. conversies door met risico", keurBiedOverstap({ handeling: "Zet Alfa op Max. conversies.", band: null, accountPerMaand: 45, lichten: groen, zelfdeActies: true, grootDeelOnder: true }).uitkomst === "door_met_risico");
+  check("- nieuw account, 45 per maand: Doel-CPA per campagne blijft weg (geen vijf maanden)", keurBiedOverstap({ handeling: "Zet Alfa op Doel-CPA.", band: null, accountPerMaand: 45, lichten: groen, zelfdeActies: true, grootDeelOnder: true }).uitkomst === "weg");
+  const kort = { ...invoer, account: klein(invoer.account as Record<string, unknown>[]), campagnes: klein(invoer.campagnes as Record<string, unknown>[]) };
   const u = stelDiagnoses(bouwFeitenblad(kort), diagnoseContext({ conversieactiesBekend: true }));
   const b = u.diagnoses.find((d) => d.detector === "bieden");
-  check("+ account met 2 volle maanden: startadvies handmatig (B5b)", b?.regel === "B5b" && b.gevolgen.kandidaatActies.some((k) => /handmatige CPC/.test(k.ingreep)), `${b?.regel} ${b?.label}`);
+  check("+ account met 2 volle maanden onder de dertig: startadvies handmatig (B5b)", b?.regel === "B5b" && b.gevolgen.kandidaatActies.some((k) => /handmatige CPC/.test(k.ingreep)), `${b?.regel} ${b?.label}`);
   const k = kiesActies({ aanbevelingen: [{ bronstap: 13, route: "containment", object: "Campagne Alfa [TOF]", handeling: "Zet Campagne Alfa [TOF] op Max. conversies.", doel: "x", meet_via: "x", voorwaarde: "x", beslisregel: "x", risico: "x" } as never], diagnoses: u.diagnoses });
   // Pakket 2: het startadvies zelf noemt "dan pas Max. conversies" en kan als aanvulling in de tabel staan; de toets gaat
   // over de overstap van het model.
   check("- 'Zet op Max. conversies' bij een nieuw account onder de dertig: weg", !k.rijen.some((r) => /^Zet .*op Max\. conversies/.test(r.ingreep)) && k.lot.some((l) => /Max\. conversies.*weg|weg, overstap/.test(l)), k.lot.join(" | "));
 }
-check("+ CPC-signaal: CPC hoger en CPA boven het doel", cpcSignaal({ cpcVoor: 1.2, cpcNa: 1.8, cpa: 120, doelCpa: 80 }));
-check("- CPC hoger maar CPA onder het doel: geen signaal", !cpcSignaal({ cpcVoor: 1.2, cpcNa: 1.8, cpa: 60, doelCpa: 80 }));
-check("- zonder doel van de klant: geen signaal", !cpcSignaal({ cpcVoor: 1.2, cpcNa: 1.8, cpa: 120, doelCpa: null }));
+// Review beslisbomen, punt 4: "te hard" is nu een drempel (DREMPELS.cpcStijgingMin), en zonder doel een vraag in plaats
+// van niets (de oude test "zonder doel: geen signaal" volgde de vorige lezing).
+check("+ CPC-signaal: CPC +50% en CPA boven het doel: kandidaat", cpcSignaal({ cpcVoor: 1.2, cpcNa: 1.8, cpa: 120, doelCpa: 80 }) === "kandidaat");
+check("- CPC hoger maar CPA onder het doel: geen signaal", cpcSignaal({ cpcVoor: 1.2, cpcNa: 1.8, cpa: 60, doelCpa: 80 }) === null);
+check("+ zonder doel: een vraag", cpcSignaal({ cpcVoor: 1.2, cpcNa: 1.8, cpa: 120, doelCpa: null }) === "vraag");
+check("- CPC +10% (onder de drempel): geen signaal, ook boven het doel", cpcSignaal({ cpcVoor: 1.0, cpcNa: 1.1, cpa: 120, doelCpa: 80 }) === null);
+check("+ precies op de drempel (+20%) telt", cpcSignaal({ cpcVoor: 1.0, cpcNa: 1.2, cpa: 120, doelCpa: 80 }) === "kandidaat");
 
 // ── Vraag 8: bieden op waarde bij een kapotte meting ──
 const wb = (kosten: number, gewijzigd: boolean | null, lichten = wRood) => waardebiedenBijKapotteMeting({ campagne: "Beta", lichten, kosten, dagbudget: 100, dagen: 30, budgetGewijzigd: gewijzigd });
@@ -94,9 +106,22 @@ check("+ twee Search-campagnes, 12 en 10 per maand, CPA 80 en 120, zelfde acties
 check("- CPA 50 en 150 (factor 3): geen kandidaat", portfolioKandidaten([band("Alfa", 12), band("Beta", 10)], new Map([["Alfa", 50], ["Beta", 150]]), opts).length === 0);
 check("- Search en Shopping: geen kandidaat", portfolioKandidaten([band("Alfa", 12), band("Beta", 10, "SHOPPING")], new Map([["Alfa", 80], ["Beta", 120]]), opts).length === 0);
 check("- acties onbekend: geen kandidaat (onbekend is geen ja)", portfolioKandidaten([band("Alfa", 12, "SEARCH", null), band("Beta", 10, "SEARCH", null)], new Map([["Alfa", 80], ["Beta", 120]]), opts).length === 0);
+// Review beslisbomen, punt 6 (vraag 16): merk en generiek nooit in één portfolio; vraag 17: geen labelbakken.
+check("- 'Merk Exact' (8, CPA 50) en 'Generiek Banken' (9, CPA 100): geen kandidaat (merk met generiek)", portfolioKandidaten([band("Merk Exact", 8), band("Generiek Banken", 9)], new Map([["Merk Exact", 50], ["Generiek Banken", 100]]), opts).length === 0);
+check("+ twee generieke met dezelfde cijfers: wel een kandidaat", portfolioKandidaten([band("Generiek Kantoor", 8), band("Generiek Banken", 9)], new Map([["Generiek Kantoor", 50], ["Generiek Banken", 100]]), opts).length === 1);
+check("- 'Shopping Hero' en 'Shopping Zombie': geen kandidaat (labelstrategie)", portfolioKandidaten([band("Shopping Hero", 8, "SHOPPING"), band("Shopping Zombie", 9, "SHOPPING")], new Map([["Shopping Hero", 50], ["Shopping Zombie", 80]]), opts).length === 0);
 check("+ 'Zet Alfa en Beta in een portfolio' is bijsturing", laagVoorHandeling("Zet Alfa en Beta in een portfolio-biedstrategie") === "bijsturing" && isPortfolio("Zet Alfa en Beta in een portfolio"));
 check("- 'bundel in een portfolio' is geen samenvoegactie; 'bundel Alfa en Beta in één campagne' wel", samenvoegActie("Bundel Alfa en Beta in een portfolio-biedstrategie") === null && samenvoegActie("Bundel Alfa en Beta in één campagne") === "actie");
-check("een portfolio-overstap gaat door, ook onder de lat (vraag 13)", keur("Zet Alfa en Beta in een portfolio met Doel-CPA", "onder", 20).uitkomst === "door");
+// Review correctheid, punt 3: een portfolio gaat alleen door als de genoemde campagnes samen een portfolio-kandidaat zijn.
+const pf = (handeling: string, genoemd: string[], groepen: string[][] | null, lichten = groen) => keurBiedOverstap({ handeling, band: "onder", accountPerMaand: 20, lichten, zelfdeActies: true, genoemd, portfolioGroepen: groepen });
+check("+ een portfolio-overstap gaat door als het een kandidaat is, ook onder de lat (vraag 13)", pf("Zet Alfa en Beta in een portfolio met Doel-CPA", ["Alfa", "Beta"], [["Alfa", "Beta"]]).uitkomst === "door");
+const pfWeg = pf("Zet Alfa en Gamma in een portfolio met Doel-CPA", ["Alfa", "Gamma"], [["Alfa", "Beta"]]);
+check("- een portfolio dat geen kandidaat is: weg, met de vraag", pfWeg.uitkomst === "weg" && /Welke campagnes horen samen/.test(pfWeg.vraag ?? ""));
+check("- een portfolio zonder groepen (geen biedendiagnose): weg", pf("Zet Alfa en Beta in een portfolio", ["Alfa", "Beta"], null).uitkomst === "weg");
+check("- een portfolio met Doel-ROAS bij W rood: weg (de waardetoets gaat voor)", pf("Zet Alfa en Beta in een portfolio met Doel-ROAS", ["Alfa", "Beta"], [["Alfa", "Beta"]], { ...groen, waarde: "rood" }).uitkomst === "weg");
+check("- een portfolio met merk en generiek: weg (vraag 16)", pf("Zet Merk Exact en Generiek Banken in een portfolio", ["Merk Exact", "Generiek Banken"], [["Merk Exact", "Generiek Banken"]]).uitkomst === "weg");
+check("- een portfolio over hero en zombie: weg (vraag 17)", pf("Zet Shopping Hero en Shopping Zombie in een portfolio", ["Shopping Hero", "Shopping Zombie"], [["Shopping Hero", "Shopping Zombie"]]).uitkomst === "weg");
+check("+ een portfolio bij een rode uitkomst (W rood, T groen): door, na de meetfix", pf("Zet Alfa en Beta in een portfolio met Doel-CPA", ["Alfa", "Beta"], [["Alfa", "Beta"]], { ...groen, waarde: "rood", waardeTelt: true }).wanneer === "na de meetfix; nu voorbereiden");
 
 // ── Vraag 19: Google's aanbevelingen ──
 check("+ PMax-dagbudget 100, CPA 50: onder de aanbeveling van Google, geen fout", /onder de aanbeveling van Google/.test(googleAanbeveling({ campagne: "P", type: "PERFORMANCE_MAX", dagbudget: 100, cpa: 50, conversiesMaand: 40, dagenInMaand: 30, doel: null }) ?? ""));

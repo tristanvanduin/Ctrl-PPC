@@ -23,7 +23,11 @@ const maanden = ["2026-05", "2026-06", "2026-07", "2026-08", "2026-09", "2026-10
 const reeks = (normaal: number, nu: number, kostenNu = 1000, klikkenNu = 500): MaandTelling[] =>
   maanden.map((maand, i) => (i < 6 ? { maand, conversies: normaal, kosten: 1000, klikken: 500 } : { maand, conversies: nu, kosten: kostenNu, klikken: klikkenNu }));
 check("+ normaal 18, nu 4, kosten en klikken gelijk: T rood", telAlarm(reeks(18, 4), "2026-11").licht === "rood");
-check("- normaal 18, nu 4 bij 60% minder klikken: geen alarm (het verkeer verklaart het)", telAlarm(reeks(18, 4, 1000, 200), "2026-11").licht === "groen");
+// Review beslisbomen, punt 1 (verduidelijking 9: "ORANJE als alleen (1) geldt"): eerst gaf dit groen.
+check("- normaal 18, nu 4 bij 60% minder klikken: geen alarm, wel oranje (het verkeer kan het verklaren)", telAlarm(reeks(18, 4, 1000, 200), "2026-11").licht === "oranje");
+check("- normaal 20, nu 0, klikken -30%: oranje, nooit groen (probe van de review)", telAlarm(reeks(20, 0, 1000, 350), "2026-11").licht === "oranje");
+check("- normaal 20, nu 0, klikken niet gemeten: oranje (stabiliteit niet te toetsen), nooit groen", telAlarm(maanden.map((maand, i) => ({ maand, conversies: i < 6 ? 20 : 0, kosten: 1000, klikken: null })), "2026-11").licht === "oranje");
+check("- normaal 20, nu 0, klikken overal 0: oranje (mediaan nul), nooit groen", telAlarm(reeks(20, 0, 1000, 0).map((r) => ({ ...r, klikken: 0 })), "2026-11").licht === "oranje");
 check("- normaal 18, nu 7 (meer dan een derde): geen alarm", telAlarm(reeks(18, 7), "2026-11").licht === "groen");
 // De controlegetallen van de eigenaar.
 check("+ normaal 4, nu 0: rood (P = 1,8%)", telAlarm(reeks(4, 0), "2026-11").licht === "rood");

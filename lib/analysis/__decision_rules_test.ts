@@ -97,9 +97,22 @@ console.log("campagne-richting (ROAS-account):");
   // rangverlies en minstens 10 conversies. 10-20% is alleen een signaal.
   const expand = computeDecisionRules(base({
     campaignRows: [{ campaign_name: "Winner", roas: 4.0, cost: 100, conversions: 10, conversions_value: 400, search_budget_lost_is: 25, search_rank_lost_is: 5 }],
+    // Review beslisbomen, punt 16: opschalen vraagt nu ook de vorige maand (zo streng als opschaalKans).
+    previousCampaignRows: [{ campaign_name: "Winner", cost: 100, search_budget_lost_is: 25 }],
     targets: { roasTarget: 3 },
   })).campaignDecisions[0];
-  assert(expand.direction === "expand", "ROAS ruim boven target + 25% budgetverlies => expand");
+  assert(expand.direction === "expand", "ROAS ruim boven target + 25% budgetverlies (ook vorige maand) => expand");
+  const zonderVorige = computeDecisionRules(base({
+    campaignRows: [{ campaign_name: "Winner", roas: 4.0, cost: 100, conversions: 10, conversions_value: 400, search_budget_lost_is: 25, search_rank_lost_is: 5 }],
+    targets: { roasTarget: 3 },
+  })).campaignDecisions[0];
+  assert(zonderVorige.direction !== "expand", "vorige maand onbekend: geen expand (zo streng als opschaalKans, review punt 16)", zonderVorige.direction);
+  const rangOnbekend = computeDecisionRules(base({
+    campaignRows: [{ campaign_name: "Winner", roas: 4.0, cost: 100, conversions: 10, conversions_value: 400, search_budget_lost_is: 25 }],
+    previousCampaignRows: [{ campaign_name: "Winner", cost: 100, search_budget_lost_is: 25 }],
+    targets: { roasTarget: 3 },
+  })).campaignDecisions[0];
+  assert(rangOnbekend.direction !== "expand", "verlies door rang onbekend: geen expand (review punt 16)", rangOnbekend.direction);
   const signaal = computeDecisionRules(base({
     campaignRows: [{ campaign_name: "Winner", roas: 4.0, cost: 100, conversions: 10, conversions_value: 400, search_budget_lost_is: 12 }],
     targets: { roasTarget: 3 },
@@ -138,10 +151,12 @@ console.log("campagne-richting (CPA-leadgen):");
 
   const expand = computeDecisionRules(base({
     accountType: "leadgen_cpa",
-    campaignRows: [{ campaign_name: "Efficient", cost_per_conversion: 20, cost: 240, conversions: 12, search_budget_lost_is: 20 }],
+    // Review beslisbomen, punt 16: met rangverlies en de vorige maand erbij (onbekend is geen ruimte meer).
+    campaignRows: [{ campaign_name: "Efficient", cost_per_conversion: 20, cost: 240, conversions: 12, search_budget_lost_is: 20, search_rank_lost_is: 5 }],
+    previousCampaignRows: [{ campaign_name: "Efficient", cost: 240, search_budget_lost_is: 20 }],
     targets: { cpaTarget: 30 },
   })).campaignDecisions[0];
-  assert(expand.direction === "expand", "CPA onder target + budgetverlies + 12 conversies => expand");
+  assert(expand.direction === "expand", "CPA onder target + budgetverlies (twee maanden) + 12 conversies => expand");
   // Vraag 10: minstens 10 conversies in de maand (was: geen minimum; bij 5 is de CPA ruwweg +-90% onzeker).
   const weinig = computeDecisionRules(base({
     accountType: "leadgen_cpa",

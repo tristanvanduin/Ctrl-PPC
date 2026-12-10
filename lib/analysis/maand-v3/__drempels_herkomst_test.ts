@@ -58,6 +58,16 @@ check("- de toets vangt een los getal onder een bekende naam", LOSSE_LAT.test("e
 const losseLat = treffers(LOSSE_LAT);
 check("de lat en de budgetdrempels lezen drempels.ts, geen los getal", losseLat.length === 0, losseLat.join(", "));
 check("geen \"vuistregel: 15 per maand\" in de biedprompt (8c)", treffers(/vuistregel: 15 per maand/).length === 0);
+// Review beslisbomen (correctheid 9, antwoorden 21): bronloze grenzen in de maandprompts die tegen de bomen ingaan
+// (telalarm: een derde van normaal en Poisson; breukdiagnose; de toevalstoets voor de zekerheid).
+for (const [naam, re] of [
+  ["\"MoM fluctuatie normaal\" of \"schommeling normaal\" met een percentage", /(?:fluctuatie|schommeling) normaal:\s*±/],
+  ["\"Breuklijn signaal: >..%\"", /Breuklijn signaal:\s*>\s*\d/],
+  ["\"Breuklijn = plotse wijziging >30%\"", /plotse wijziging\s*>\s*\d+%/],
+  ["PMax \">50% van conversies via Search/Shopping\"", />50% van conversies via Search/],
+  ["zekerheid \">50 conversies\" of \"10-50 conversies\"", /"high":\s*>50 conversies|"medium":\s*10-50 conversies/],
+] as const) check(`geen ${naam} in prompts en analyse`, treffers(re).length === 0, treffers(re).join(", "));
+check("- de toets vangt de oude breukregel", /Breuklijn signaal:\s*>\s*\d/.test("- Breuklijn signaal: >30% MoM daling"));
 check("geen IS-doelen zonder bron (>60% branded) in de prompts", treffers(/>60%\s*(?:voor\s+)?branded/).length === 0, treffers(/>60%\s*(?:voor\s+)?branded/).join(", "));
 check("geen \"leerfase herstart\" of \"leerfase opnieuw gestart\" (8d: kan een leerfase geven)", treffers(/leerfase (?:herstart|opnieuw gestart)/).length === 0, treffers(/leerfase (?:herstart|opnieuw gestart)/).join(", "));
 
