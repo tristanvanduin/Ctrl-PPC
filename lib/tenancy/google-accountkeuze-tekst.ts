@@ -64,9 +64,9 @@ export function googleStatusLabel(status: string): string {
 
 // ── De quota van Google (Explorer-toegang) ──────────────────────────────────
 //
-// Google Ads API met Explorer-toegang: 2.880 operaties per dag, per developer token, dus voor het hele
-// platform samen (docs/platformtoegang.md, toegangsniveaus; de eenheid "per developer token" staat in de
-// quotadocumentatie van Google, niet in de repo: live na te kijken in de Cloud Console, docs open vraag A6).
+// Google Ads API met Explorer-toegang: 2.880 operaties per dag, per Google Cloud-project (niet per developer token:
+// "API access levels are now managed per Google Cloud project", developers.google.com/google-ads/api/docs/api-policy/
+// access-levels; zie ook de kop van lib/sync/quotum.ts), dus voor het hele platform samen (docs open vraag A6).
 // Een operatie is één searchStream-verzoek (of één listAccessibleCustomers).
 //
 // Gemeten (lib/tenancy/__google_automatisch_test.ts, T-AQ1: syncClient tegen de nep-API van de kettingtest,
@@ -88,6 +88,15 @@ export const GOOGLE_DAGQUOTA = 2880;
 /** T-AQ1 eist dat de meting hier niet boven komt. */
 export const OPERATIES_EERSTE_SYNC_GEMETEN = 219;
 export const OPERATIES_NACHTSYNC_GEMETEN = 46;
+/**
+ * Een GEWONE nacht met de wekelijkse laag (lib/sync/wekelijkse-laag.ts): niet de weekdag van het account, niets
+ * gewijzigd. De zeven wekelijkse vragen (metadata, advertenties, afbeeldingen, drie uitsluitingenvragen, de lijst van
+ * conversieacties) vallen weg, de poort (change_status) komt erbij: 46 - 7 + 1 = 40. T-AQ1 meet het. De quotasom
+ * hieronder rekent bewust met de VOLLE nacht (OPERATIES_NACHTSYNC_GEMETEN): op de eerste nacht na een wijziging van de
+ * conversieselectie, of als change_status faalt, haalt elk account alles op. Gemiddeld over de week kost een account
+ * ~40 + 7/7 + de nachten met een gemelde wijziging, ~41-42; metMarge geeft voor 42 en 46 allebei 60.
+ */
+export const OPERATIES_NACHTSYNC_INCREMENTEEL_GEMETEN = 40;
 export const OPERATIES_PER_PMAX_CAMPAGNE = 2;
 export const AANGENOMEN_PMAX_CAMPAGNES = 20;
 const metMarge = (n: number) => Math.ceil(Math.ceil(n / 10) * 10 * 1.2);

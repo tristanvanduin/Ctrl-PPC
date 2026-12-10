@@ -7,7 +7,7 @@ import { supabaseForClient } from "@/lib/demo/server-supabase";
 import { klantVanId } from "@/lib/tenancy/klanten";
 import { googleToegangAntwoord, googleToegangVoorBureau } from "@/lib/tenancy/credentials";
 import { checkDataFreshness } from "@/lib/sync/freshness";
-import { datastandVoorKlant, type Datastand } from "@/lib/sync/datastand";
+import { datastandVoorKlant, laagstandVoorKlant, type Datastand } from "@/lib/sync/datastand";
 import { verwerkGoogleToegang } from "@/lib/sync/toegangsfout";
 import { syncAntwoordStatus } from "@/lib/sync/sync-knop";
 import { lopendeSync } from "@/lib/sync/eerste-sync";
@@ -17,7 +17,7 @@ export const maxDuration = 120; // 2 minutes for full sync
 
 /**
  * POST /api/sync — trigger a manual sync for a single client.
- * Body: { client_id: string }
+ * Body: { client_id: string, alles?: boolean } (alles: ook de wekelijkse laag en de afgesloten maanden)
  *
  * GET /api/sync?client_id=xxx — get sync status for a client.
  */
@@ -35,12 +35,16 @@ export async function POST(request: NextRequest) {
   if (!supabase) return Response.json({ error: "Supabase niet geconfigureerd" }, { status: 500 });
 
   let clientId: string;
+  // { alles: true }: ook wat de wekelijkse laag en de maandlaag zouden overslaan (lib/sync/wekelijkse-laag.ts). Zonder:
+  // een gewone sync, die wijzigingen sinds de laatste volledige ophaal via change_status toch meeneemt.
+  let alles = false;
   try {
     const body = await request.json();
     clientId = body.client_id;
+    alles = body.alles === true;
     if (!clientId) throw new Error("missing");
   } catch {
-    return Response.json({ error: "Verwacht: { client_id: string }" }, { status: 400 });
+    return Response.json({ error: "Verwacht: { client_id: string, alles?: boolean }" }, { status: 400 });
   }
 
   // Toegang: het beurs-id zit in de body, dus de middleware kan de scope niet zien; dit is
@@ -82,6 +86,7 @@ export async function POST(request: NextRequest) {
       customerId: klant.externId,
       syncType: "manual",
       triggeredBy: "api",
+      volledig: alles,
     });
 
     // Een bewezen dood bureautoken zet de bureaukoppeling op 'verlopen' (lib/sync/toegangsfout.ts).
@@ -145,6 +150,9 @@ export async function GET(request: NextRequest) {
     datastandFout = e instanceof Error ? e.message : String(e);
   }
 
+  // Per bron van de wekelijkse laag en de maandlaag: wanneer laatst volledig opgehaald (lib/sync/wekelijkse-laag.ts).
+  const laagstand = await laagstandVoorKlant(supabase, clientId);
+
   return Response.json({
     syncStatus: status
       ? { ...status, freshness_status: freshness.freshnessStatus }
@@ -152,5 +160,7 @@ export async function GET(request: NextRequest) {
     recentRuns: runs ?? [],
     datastand,
     datastandFout,
+    bronStanden: laagstand.bronnen,
+    bronStandenFout: laagstand.fout,
   });
 }

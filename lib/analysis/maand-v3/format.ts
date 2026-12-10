@@ -474,10 +474,17 @@ export function nietDoenRegels(diagnoses: readonly Diagnose[], geweigerd: readon
 export function bronstatusRegel(blad: FeitenBlad): string {
   const afgekapt = blad.bronnen.filter((b) => b.status === "afgekapt").map((b) => b.bron);
   const inconsistent = blad.bronnen.filter((b) => b.status === "inconsistent").length;
-  if (afgekapt.length === 0 && inconsistent === 0) return "Bronnen: alle tabellen van het feitenblad volledig geladen.";
+  // De wekelijks ververste bronnen (lib/sync/wekelijkse-laag.ts): de oudste datum, of dat hij onbekend is.
+  const standen = blad.bronnen.filter((b) => b.status === "stand");
+  const datums = standen.map((b) => b.standVan).filter((d): d is string => !!d).sort();
+  const standDeel = standen.length === 0 ? ""
+    : standen.some((b) => !b.standVan) ? "stand van de wekelijks ververste bronnen deels onbekend"
+    : `wekelijks ververste bronnen (instellingen, uitsluitingen, advertenties, conversieacties, afgesloten maanden) met stand van ${datums[0]}${datums[0] !== datums[datums.length - 1] ? ` t/m ${datums[datums.length - 1]}` : ""}`;
+  if (afgekapt.length === 0 && inconsistent === 0) return `Bronnen: alle tabellen van het feitenblad volledig geladen${standDeel ? `; ${standDeel}` : ""}.`;
   return `Bronnen: ${[
     afgekapt.length > 0 ? `niet volledig geladen: ${[...new Set(afgekapt)].join(", ")} (geen totalen of hoogste uit die tabellen)` : "",
     inconsistent > 0 ? `${inconsistent} inconsistentie${inconsistent === 1 ? "" : "s"}` : "",
+    standDeel,
   ].filter(Boolean).join("; ")}.`;
 }
 

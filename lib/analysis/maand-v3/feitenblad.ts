@@ -77,6 +77,7 @@ import type { UitsluitingenInventaris } from "@/lib/analysis/uitsluitingen-telli
 import { DIAGNOSE_BASES, diagnoseFeitenUit } from "./diagnose-feiten";
 import type { Diagnose, Wijzigingsfeit } from "./diagnose-types";
 import { klantfeitTekst, sorteerKlantfeiten, type Klantfeit, type KlantfeitMetId } from "@/lib/memory/klantfeiten";
+import { bronStandTekst, type BronStand } from "@/lib/sync/wekelijkse-laag";
 
 /** "afgekapt": het feit komt uit een bron die op zijn limiet stopte (ontwerp 2.2). */
 export type FeitStatus = "afgekapt";
@@ -86,13 +87,18 @@ export interface BladFeit extends Feit {
   status?: FeitStatus;
 }
 
-/** Een B-feit: de stand van een bron (afgekapt) of een geschonden invariant (inconsistent). */
+/**
+ * Een B-feit: de stand van een bron (afgekapt), een geschonden invariant (inconsistent), of de DATUM van een bron die
+ * niet elke nacht ververst wordt (stand: de wekelijkse laag en de afgesloten maanden, lib/sync/wekelijkse-laag.ts).
+ */
 export interface Bronfeit {
   id: string;
   bron: string;
   niveau: Niveau | null;
-  status: "afgekapt" | "inconsistent";
+  status: "afgekapt" | "inconsistent" | "stand";
   tekst: string;
+  /** Alleen bij status stand: laatst volledig opgehaald ("YYYY-MM-DD"), null: onbekend. */
+  standVan?: string | null;
 }
 
 /** Een bron die op zijn limiet stopte: zoveel rijen geladen, de limiet (null: onbekend). */
@@ -248,6 +254,12 @@ export interface FeitenInvoer {
   productLabels?: readonly Rij[];
   /** laadProductLabels stopte op zijn plafond: het labelfeit gaat over de geladen rijen (BASIS_LABEL_DEKKING_AFGEKAPT). */
   productLabelsAfgekapt?: boolean;
+  /**
+   * Per bron die niet elke nacht ververst wordt (lib/sync/wekelijkse-laag.ts, bronStanden): wanneer laatst volledig
+   * opgehaald. Elk wordt een B-feit met de datum, zodat de analyse nooit stilletjes een oude stand leest. Weggelaten:
+   * de route kende de stand niet (dan staat er een B-feit dat de stand onbekend is).
+   */
+  bronStanden?: readonly BronStand[] | null;
   /**
    * De geldige klantfeiten (leesKlantfeiten, lib/memory/klantfeiten.ts). Ze komen als KF1.. op het blad; een marge
    * gaat in de CPA-band, een doel van de klant telt als ingesteld doel als client_targets er geen heeft.
@@ -741,6 +753,13 @@ export function bouwFeitenblad(invoer: FeitenInvoer): FeitenBlad {
     });
   }
   for (const i of inconsistenties) bronnen.push({ id: `B${bronnen.length + 1}`, bron: "invariant", niveau: null, status: "inconsistent", tekst: `inconsistent: ${i}` });
+  // De datum per bron van de wekelijkse laag en de afgesloten maanden (lib/sync/wekelijkse-laag.ts). null: de route
+  // kon de stand niet lezen; dan één B-feit dat zegt dat de datum onbekend is, nooit stil weglaten.
+  if (invoer.bronStanden === null) {
+    bronnen.push({ id: `B${bronnen.length + 1}`, bron: "wekelijkse laag", niveau: null, status: "stand", standVan: null, tekst: "stand van de wekelijks ververste bronnen (instellingen, uitsluitingen, advertenties, conversieacties) onbekend: noem hun stand niet als die van vandaag" });
+  } else {
+    for (const b of invoer.bronStanden ?? []) bronnen.push({ id: `B${bronnen.length + 1}`, bron: b.dataset, niveau: null, status: "stand", standVan: b.standVan, tekst: bronStandTekst(b) });
+  }
 
   return {
     focusMaand: focus,

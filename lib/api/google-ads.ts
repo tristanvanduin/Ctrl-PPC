@@ -2487,6 +2487,43 @@ export async function getChangeHistoryVoorSync(
   }
 }
 
+// ── Welke soorten onderdelen er veranderden (de poort van de wekelijkse laag) ──────────────
+//
+// change_status: per gewijzigd onderdeel de soort en het tijdstip van de LAATSTE wijziging, 90 dagen terug,
+// ook wijzigingen uit Google Ads Editor en aan gedeelde lijsten (die change_event niet heeft). Velden, enumwaarden
+// en filterbaarheid: https://developers.google.com/google-ads/api/fields/v23/change_status (ongewijzigd in v26:
+// https://developers.google.com/google-ads/api/fields/v26/change_status). Eisen: "The query must filter on a date
+// within the past 90 days" en "must include a LIMIT clause set to at most 10,000 results"
+// (https://developers.google.com/google-ads/api/docs/change-status). Alleen resource_type en het tijdstip, geen
+// inhoud en geen gebruiker. Eén verzoek (één operatie). Een fout gooit: de aanroeper haalt dan alles op
+// (lib/sync/wekelijkse-laag.ts). De IN-lijst staat letterlijk hier (de enumtoets in lib/api/__gaql_enums_test.ts
+// leest hem) en is WEKELIJKS_WIJZIGINGSSOORTEN; die toets legt ze ook naast elkaar.
+export const WIJZIGINGSSTATUS_LIMIET = 10_000;
+
+export async function getGewijzigdeSoorten(
+  credentials: GoogleAdsCredentials,
+  customerId: string,
+  vanaf: string,
+  nu: Date = new Date(),
+): Promise<{ signalen: Array<{ soort: string; op: string }>; afgekapt: boolean }> {
+  const rows = await queryGoogleAds(credentials, customerId, `
+    SELECT
+      change_status.resource_type,
+      change_status.last_change_date_time
+    FROM change_status
+    WHERE change_status.last_change_date_time >= '${vanaf}'
+      AND change_status.last_change_date_time <= '${isoDatum(nu)} 23:59:59'
+      AND change_status.resource_type IN ('AD_GROUP', 'AD_GROUP_AD', 'AD_GROUP_ASSET', 'AD_GROUP_CRITERION', 'ASSET', 'CAMPAIGN', 'CAMPAIGN_BUDGET', 'CAMPAIGN_CRITERION', 'CAMPAIGN_SHARED_SET', 'SHARED_SET')
+    ORDER BY change_status.last_change_date_time DESC
+    LIMIT ${WIJZIGINGSSTATUS_LIMIET}
+  `);
+  const signalen = rows.map((row) => {
+    const cs = (row.changeStatus || row.change_status || {}) as Record<string, unknown>;
+    return { soort: String(cs.resourceType ?? cs.resource_type ?? ""), op: String(cs.lastChangeDateTime ?? cs.last_change_date_time ?? "") };
+  }).filter((s) => s.soort && s.op);
+  return { signalen, afgekapt: rows.length >= WIJZIGINGSSTATUS_LIMIET };
+}
+
 // ── Dimensional query functions (for backfill) ─────────────────────────────
 
 // ── Keyword Performance by Month ──────────────────────────────────────────

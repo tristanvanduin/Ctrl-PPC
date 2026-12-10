@@ -247,6 +247,8 @@ export async function draaiEersteSync(
       const uit = await (deps.sync ?? syncClient)({
         supabase: db, credentials: inp.credentials, clientId: r.clientId, customerId: r.customerId,
         syncType: "manual", triggeredBy: EERSTE_SYNC_BRON, runId: r.runId,
+        // De eerste sync haalt alles op, ook de wekelijkse laag en de afgesloten maanden (lib/sync/wekelijkse-laag.ts).
+        volledig: true,
       });
       await (deps.verwerkToegang ?? verwerkGoogleToegang)(db, { toegangsfout: uit.toegangsfout, bron: "bureau", agencyId: inp.agencyId, melding: uit.errorSummary ?? "" });
       if (uit.quotum && quotum === null) quotum = uit.quotum;

@@ -82,6 +82,7 @@ Deze paragraaf geldt voor alle gegevens die Ctrl PPC via Google-API's ontvangt n
 * assets (afbeeldingen, video's en teksten, met hun adressen) met hun prestaties, en de plaatsingen: de websites, apps en video's waar advertenties werden getoond;
 * zoektermen met hun prestaties, en de zoektermcategorieën van Performance Max;
 * bij elke synchronisatie de wijzigingen in het account van de laatste 30 dagen (wijzigingsgeschiedenis), inclusief het e-mailadres van de gebruiker die een wijziging deed.
+* bij een synchronisatie welke soorten onderdelen van het account (zoals campagnes, budgetten, advertenties, assets en uitsluitingen) sinds de vorige volledige ophaal zijn gewijzigd, met alleen de soort en het tijdstip, zonder inhoud en zonder gebruiker; zo halen wij instellingen die zelden veranderen alleen opnieuw op als ze gewijzigd zijn, en anders één keer per week.
 
 Uit Google Analytics 4 en Google Search Console lezen wij, als die gekoppeld zijn, geaggregeerde rapporten over bezoeken, conversies en zoekprestaties van de website van de klant, waaronder de zoekopdrachten en pagina's uit Search Console.
 

@@ -93,6 +93,31 @@
 //     de marge (60) vangt de drie mogelijke extra verzoeken per account op. Buiten de nacht: de live Second Opinion
 //     vraagt het portfoliodoel nu ook (1 verzoek per audit, alleen bij een portfolio; review pakket 1, punt 8).
 //
+//   - DE WEKELIJKSE LAAG en DE MAANDLAAG (stap 2 van het sync-advies, 10 december 2026; lib/sync/wekelijkse-laag.ts).
+//     De rekenregel blijft: één Search- of SearchStream-verzoek is één operatie, ongeacht het aantal velden of rijen.
+//     Besparen kan dus alleen door minder VERZOEKEN.
+//       * Wekelijks per account, verspreid over de weekdagen (hash van client_id), plus direct na een wijziging die
+//         change_status meldt: campagne-instellingen (1, +1 bij een portfolio), uitsluitingen (3 tot 5), advertenties (1),
+//         afbeeldingsassets (1), de lijst van conversieacties (1, en direct bij een onbekende actie in de maandcijfers).
+//         Elke nacht vóór deze laag: ~7-9 per account. Live (alleen SELECT, 10 december 2026): 23 van de 29 accounts met
+//         gedeelde lijsten, dus metadata 30 + uitsluitingen 110-133 + advertenties 29 + afbeeldingen 29 + conversielijst 29
+//         = ~227-250 per nacht.
+//       * Erna: de volle ophaal op de weekdag (~227-250 / 7 = ~32-36 per nacht), de poort (change_status, 1 verzoek, alleen
+//         op de zes andere nachten: 29 x 6/7 = ~25) en de ophalen na een gemelde wijziging. Die laatste geschat uit
+//         ads_change_history (change_event, 24 november - 8 december, 11 accounts): CAMPAIGN/CAMPAIGN_BUDGET op ~1,1
+//         account-dag per nacht (x 1 verzoek), CAMPAIGN_CRITERION/AD_GROUP_CRITERION op ~1,0 (x ~3,8), AD_GROUP_AD op
+//         ~0,3, ASSET/AD_GROUP_AD/AD_GROUP_ASSET op ~0,7: ~6 per nacht; change_status ziet ook Editor en gedeelde lijsten,
+//         dus x 1,5 = ~9. Een campagnewijziging maakt alle naamdragende eenheden oud; dat zit in de ondergrens niet.
+//         Samen ~60-70 per nacht: een BESPARING VAN ~160-180 OPERATIES PER NACHT (van ~1.600 naar ~1.430).
+//       * Gemeten tegen de nep-API (T-AQ1, lib/tenancy/__google_automatisch_test.ts): een volle nacht 46 (ongewijzigd),
+//         een gewone nacht 40 (OPERATIES_NACHTSYNC_INCREMENTEEL_GEMETEN: 46 - 7 + 1).
+//       * De maandlaag: elke nacht alleen de lopende en de vorige maand (met de conversievertraging), de afgesloten maanden
+//         op de weekdag: 0 operaties besparing (elke maandvraag blijft één verzoek), wel kleinere antwoorden.
+//       * Het slechtste geval verandert niet: de eerste nacht na het uitrollen telt elke run van vóór de laag als volledige
+//         ophaal (geen piek); maar faalt change_status overal, of verandert bij alle klanten de conversieselectie, dan
+//         haalt elk account alles op, zoals vóór deze laag. De quotasom (BESTAANDE_KLANTEN_BINNEN_QUOTA) rekent daarom
+//         met de volle nacht (46); A6 (slechtste dag ~3.650 tegen 2.880) lost hiermee niet op, het scheelt ~170 per dag.
+//
 // NIET het dagquotum van het project, en dus geen reden om de nacht te stoppen (die klant faalt of is
 // partial zoals bij elke andere fout):
 //   - quotaError.RESOURCE_TEMPORARILY_EXHAUSTED en EXCESSIVE_SHORT_TERM_QUERY_RESOURCE_CONSUMPTION: "Too

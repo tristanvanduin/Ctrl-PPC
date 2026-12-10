@@ -14,7 +14,9 @@
 // niets (geen operaties) en meldt hij geen mislukte dataset; alleen een logregel.
 //
 // QUOTUM (lib/sync/quotum.ts; Explorer 2.880 operaties per dag voor alle bureaus samen, open vraag A6):
-// met de tabel twee operaties per account per sync (de lijst en de maandreeks), ook overdag. De maandreeks
+// met de tabel twee operaties per account per sync (de lijst en de maandreeks), ook overdag. Sinds de wekelijkse laag
+// (10 december 2026, lib/sync/wekelijkse-laag.ts) de lijst alleen op de weekdag van het account, bij een eerste of
+// "alles"-sync, of als de maandreeks een actie noemt die nog niet in ads_conversion_actions staat: meestal één. De maandreeks
 // vraagt alleen de nieuwe maanden: vanaf CONVERSIEACTIES_NALOOP_MAANDEN vóór de laatste maand die er al staat
 // (een late conversie telt bij de maand van de klik), de eerste keer het hele venster van de sync. Het
 // aantal operaties hangt daar niet van af, de omvang van het antwoord wel.
@@ -121,7 +123,13 @@ export function maandRijen(rijen: readonly ConversieactieMaandRij[], clientId: s
   return [...per.values()];
 }
 
-export interface ConversieResultaat { name: string; rows: number; success: boolean; error?: string }
+export interface ConversieResultaat {
+  name: string; rows: number; success: boolean; error?: string;
+  /** De wekelijkse laag sloeg de lijst over (lib/sync/wekelijkse-laag.ts): de opgeslagen stand blijft. */
+  overgeslagen?: string;
+  /** Waarom de lijst toch werd opgehaald terwijl de laag hem wilde overslaan. */
+  reden?: string;
+}
 
 export interface ConversieSyncDeps {
   clientId: string;
@@ -137,6 +145,15 @@ export interface ConversieSyncDeps {
   schrijfActies: (rijen: Record<string, unknown>[]) => Promise<number>;
   /** upsertBatch op ads_conversion_action_monthly (client_id,month,campaign_id,conversion_action_id). */
   schrijfMaanden: (rijen: Record<string, unknown>[]) => Promise<number>;
+  /**
+   * De wekelijkse laag (lib/sync/wekelijkse-laag.ts): false = de lijst van acties deze run niet ophalen, BEHALVE als
+   * de maandcijfers een actie noemen die nog niet in ads_conversion_actions staat (bekendeActieIds). Standaard true.
+   */
+  actiesOphalen?: boolean;
+  /** De opgeslagen actie-ids; null bij een leesfout (dan wel ophalen). Alleen nodig met actiesOphalen false. */
+  bekendeActieIds?: () => Promise<Set<string> | null>;
+  /** De tekst in `overgeslagen` als de lijst wordt overgeslagen. */
+  overslaanTekst?: string;
 }
 
 /**
@@ -164,7 +181,29 @@ export async function syncConversieacties(deps: ConversieSyncDeps): Promise<{ ov
       resultaten.push({ name, rows: 0, success: false, error: e instanceof Error ? e.message : String(e) });
     }
   };
-  await stap(CONVERSIEACTIES_TABEL, "getConversionActions", async () => actieRijen(await deps.google.acties(), deps.clientId, deps.nu), deps.schrijfActies);
-  await stap(CONVERSIEACTIES_MAAND_TABEL, "getConversieactiesPerMaand", async () => maandRijen(await deps.google.maanden(venster.vanaf, venster.tot), deps.clientId, deps.nu), deps.schrijfMaanden);
+  const acties = () => stap(CONVERSIEACTIES_TABEL, "getConversionActions", async () => actieRijen(await deps.google.acties(), deps.clientId, deps.nu), deps.schrijfActies);
+  if (deps.actiesOphalen !== false) {
+    await acties();
+    await stap(CONVERSIEACTIES_MAAND_TABEL, "getConversieactiesPerMaand", async () => maandRijen(await deps.google.maanden(venster.vanaf, venster.tot), deps.clientId, deps.nu), deps.schrijfMaanden);
+    return { resultaten, venster };
+  }
+  // De wekelijkse laag: eerst de maandcijfers (die blijven elke nacht), dan de lijst alleen als daar een onbekende
+  // actie in staat. change_status kent geen conversieacties, dit is het enige signaal tussen twee weekdagnachten.
+  let maandIds: string[] = [];
+  await stap(CONVERSIEACTIES_MAAND_TABEL, "getConversieactiesPerMaand", async () => {
+    const rijen = maandRijen(await deps.google.maanden(venster.vanaf, venster.tot), deps.clientId, deps.nu);
+    maandIds = [...new Set(rijen.map((r) => String(r.conversion_action_id ?? "")).filter(Boolean))];
+    return rijen;
+  }, deps.schrijfMaanden);
+  const bekend = deps.bekendeActieIds ? await deps.bekendeActieIds().catch(() => null) : null;
+  const onbekend = bekend ? maandIds.filter((id) => !bekend.has(id)) : null;
+  if (onbekend === null || onbekend.length > 0) {
+    const n = resultaten.length;
+    await acties();
+    const r = resultaten.slice(n).find((x) => x.name === CONVERSIEACTIES_TABEL);
+    if (r) r.reden = onbekend === null ? "opgeslagen acties niet te lezen" : `nieuwe actie in de maandcijfers (${onbekend.slice(0, 3).join(", ")})`;
+  } else {
+    resultaten.push({ name: CONVERSIEACTIES_TABEL, rows: 0, success: true, overgeslagen: deps.overslaanTekst ?? "wekelijkse laag" });
+  }
   return { resultaten, venster };
 }

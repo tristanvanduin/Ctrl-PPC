@@ -1284,7 +1284,11 @@ async function main(): Promise<void> {
       "accessible_bidding_strategy",
       "ad_group", "ad_group_ad", "ad_group_ad_asset_view", "ad_group_audience_view", "ad_group_criterion", "asset_group",
       "asset_group_asset", "asset_group_listing_group_filter", "asset_group_product_group_view", "campaign", "campaign_criterion",
-      "campaign_search_term_insight", "campaign_shared_set", "change_event", "conversion_action", "customer", "customer_client",
+      "campaign_search_term_insight", "campaign_shared_set", "change_event",
+      // De wekelijkse laag (10 december 2026, lib/sync/wekelijkse-laag.ts): alleen de soort en het tijdstip van een
+      // wijziging (change_status.resource_type, last_change_date_time), geen inhoud en geen gebruiker.
+      "change_status",
+      "conversion_action", "customer", "customer_client",
       // Review sync-pakket 1 (10 december 2026): welke uitsluitingslijst op accountniveau geldt (alleen type en
       // negative_keyword_list.shared_set, NOOIT ip_block: uitgesloten IP-adressen zijn vaak die van medewerkers).
       "customer_negative_criterion",
@@ -1308,6 +1312,7 @@ async function main(): Promise<void> {
       ["shopping_product", "het product-id en de prijs", "the product ID and the price"],
       ["accessible_bidding_strategy", "ook van gedeelde portfoliostrategieën", "also of shared portfolio strategies"],
       ["customer_negative_criterion", "uitsluitingslijst op accountniveau", "account-level exclusion list"],
+      ["change_status", "welke soorten onderdelen van het account", "which kinds of account items"],
       ["segments.product_brand", "met titel, merk en producttype", "with title, brand and product type"],
     ];
     // Ook de segmenten (per apparaat, netwerk, tijdstip, conversieactie) en de instellingen die de second-opinion leest.

@@ -161,7 +161,9 @@ export function vulVerwijzingenIn(tekst: string, blad: FeitenBlad, opties: { jso
     const lijst = blad.lijsten.find((l) => l.id === id);
     if (lijst) return veilig(`de ranglijst ${lijst.titel} (${maandTekst(lijst.periode)})`);
     const bron = blad.bronnen.find((b) => b.id === id);
-    if (bron) return veilig(bron.status === "afgekapt" ? `(${bron.bron} is niet volledig geladen)` : "(de brondata is niet consistent)");
+    if (bron) return veilig(bron.status === "afgekapt" ? `(${bron.bron} is niet volledig geladen)`
+      : bron.status === "stand" ? `(${bron.tekst.split(":")[0]}: ${bron.standVan ? `stand van ${bron.standVan}` : "stand onbekend"})`
+      : "(de brondata is niet consistent)");
     // Een diagnose (blok B2) wordt zijn label; een wijziging zijn omschrijving. Beide zonder getallen.
     const diagnose = blad.diagnoses?.find((d) => d.id === id);
     if (diagnose) return veilig(`(diagnose: ${diagnose.label})`);

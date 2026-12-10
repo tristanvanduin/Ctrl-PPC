@@ -37,6 +37,15 @@
  *                            uitgevouwen over ENABLED- en PAUSED-campagnes.
  *   videoplaatsingen         dubbele sleutel: al opgelost op 9 december (somOpSleutel, 3426711).
  *
+ * ── DE WEKELIJKSE LAAG EN DE MAANDLAAG (10 december 2026, stap 2 van het sync-advies; lib/sync/wekelijkse-laag.ts) ──
+ *   campagne-instellingen, uitsluitingen, advertenties (meta), afbeeldingsassets en de lijst van conversieacties: één
+ *   keer per week per account (vaste weekdag uit client_id), plus bij een eerste of "alles"-sync, na 7 dagen, na een
+ *   mislukte poging, en als change_status een wijziging in dat soort onderdeel meldt (1 verzoek, alleen als er iets
+ *   over te slaan is). De maandvragen elke nacht alleen over de lopende en de vorige maand (met de conversievertraging),
+ *   de afgesloten maanden op de weekdag. Tabellen die per klant VERVANGEN werden, vervangen bij een kort venster alleen
+ *   hun maanden (vervangVenster). De stand per dataset staat in sync_runs.dataset_results (`laag`, `overgeslagen`).
+ *   Quotum: kop van lib/sync/quotum.ts. Toets: lib/sync/__wekelijkse_laag_test.ts.
+ *
  * ── DODE KOLOMMEN EN TABELLEN (niet verwijderd; stand 10 december 2026, telling uit een SELECT op echte klanten) ──
  *   ads_account_yoy, ads_campaign_yoy        geen schrijver; de maandanalyse rekent jaar op jaar uit de maandtabellen
  *                                            (lib/analysis/maandreeks.ts). Status: dood, lezers deels nog (demo, terugtest).
@@ -114,6 +123,7 @@ import {
   type KeywordPerformanceRow,
   getPortfolioBieddoelen,
   metPortfolioDoelen,
+  getGewijzigdeSoorten,
   type GoogleAdsCredentials,
   type StaatLabelCache,
 } from "../api/google-ads";
@@ -139,6 +149,10 @@ import { productLeegMelding, shoppingZonderProductrijen } from "./product-dekkin
 import { leesConversieStand, syncConversieacties } from "./conversieacties";
 import { dagquotumOp, eersteDagquotum, QUOTUM_OP, type Dagquotum } from "./quotum";
 import { maandagVanWeek } from "../api/google-weekvensters";
+import {
+  leesLaagStand, planVooraf, poortVanaf, planNaPoort, planMaandvenster, overslaanTekst, conversieLagDagen, maandSelectie,
+  MAANDLAAG, WEKELIJKSE_EENHEID_NAMEN, type LaagInfo, type LaagPlan, type WekelijkseEenheid, type PoortUitkomst,
+} from "./wekelijkse-laag";
 import { zoektermenBovenCampagne, beschrijfZoektermOverschrijding } from "./invarianten";
 import { budgetVoorMaand } from "./budget-stand";
 import { buildRegionRows, overslaanSamenvatting } from "@/lib/geo/region-rows";
@@ -166,6 +180,13 @@ export interface DatasetResult {
   afgekapt?: boolean;
   /** Een invariant die niet klopt maar de dataset niet ongeldig maakt (lib/sync/invarianten.ts). */
   waarschuwingen?: string[];
+  /**
+   * De wekelijkse laag sloeg deze dataset over (lib/sync/wekelijkse-laag.ts): niets opgehaald, niets geschreven, de
+   * opgeslagen stand van `laag.volledigOp` blijft. Telt als geslaagd (de data is er), niet in ads_dimension_availability.
+   */
+  overgeslagen?: string;
+  /** De stand van de wekelijkse laag of de maandlaag (lib/sync/wekelijkse-laag.ts): wanneer laatst volledig opgehaald. */
+  laag?: LaagInfo;
 }
 
 export interface SyncResult {
@@ -213,9 +234,16 @@ export interface SyncOptions {
   triggeredBy?: string;
   /** Een sync_runs-rij die al vastgelegd is (de reservering van de eerste sync); anders een nieuwe. */
   runId?: string;
-  /** Override date range (default: 13 months) */
+  /** Override date range (default: 13 months). Gegeven: de maandvragen vragen precies dit venster (geen maandlaag). */
   startDate?: string;
   endDate?: string;
+  /**
+   * Alles ophalen, ook wat de wekelijkse laag en de maandlaag zouden overslaan (lib/sync/wekelijkse-laag.ts): de eerste
+   * sync (lib/sync/eerste-sync.ts) en een handmatige "alles"-sync (POST /api/sync met { alles: true }).
+   */
+  volledig?: boolean;
+  /** Het moment van de run voor de weekdag en de stand; alleen tests zetten hem. */
+  nu?: Date;
 }
 
 // ── Helpers ────────────────────────────────────────────────────────────────
@@ -225,8 +253,7 @@ function fmt(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
-export function getDateRange13Months(): { startDate: string; endDate: string } {
-  const now = new Date();
+export function getDateRange13Months(now: Date = new Date()): { startDate: string; endDate: string } {
   const endDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
   // Go 14 months back to ensure we have 13 complete months + current partial
   const startMonth = now.getMonth() + 1 - 14; // can be negative
@@ -453,7 +480,13 @@ export async function appendBatch(
   table: string,
   rows: Record<string, unknown>[],
   conflictColumns: string,
-  clientId: string
+  clientId: string,
+  /**
+   * Alleen bij een KORT venster (de maandlaag, lib/sync/wekelijkse-laag.ts): de maandkolom. Valt de schrijfstap dan
+   * terug (geen unieke sleutel), dan worden alleen die maanden vervangen en niet de hele klant: replaceBatch zou
+   * anders elke maand buiten het korte venster wissen.
+   */
+  kortVensterMaandKolom?: string,
 ): Promise<number> {
   if (rows.length === 0) {
     logger.warn(`[sync] ${table}: geen rijen ontvangen, bestaande data blijft staan`);
@@ -472,7 +505,9 @@ export async function appendBatch(
           "Historie ouder dan het syncvenster gaat hierbij verloren; draai " +
           "scripts/pending-migration-history-accumulation.sql om dat te stoppen."
         );
-        return replaceBatch(supabase, table, rows, clientId);
+        return kortVensterMaandKolom
+          ? vervangMaanden(supabase, table, rows, clientId, kortVensterMaandKolom)
+          : replaceBatch(supabase, table, rows, clientId);
       }
       logger.error(`[sync] ${table} chunk error:`, error.message);
       fouten.push(error.message);
@@ -543,6 +578,44 @@ const FETCH_SOURCE_BY_DATASET: Record<string, string[]> = {
  *  wat in dit budget niet past, haalt de volgende run op (lib/sync/google-dagen.ts). */
 const GOOGLE_DAG_BUDGET_MS = 30_000;
 
+/**
+ * Zet de stand van de wekelijkse laag en de maandlaag in de dataset-resultaten (lib/sync/wekelijkse-laag.ts). Een
+ * overgeslagen eenheid zonder eigen rij krijgt er een (geslaagd, 0 rijen, `overgeslagen`). Puur op de lijst; getest
+ * in lib/sync/__wekelijkse_laag_test.ts.
+ */
+export function noteerLaag(
+  resultaten: DatasetResult[],
+  plan: LaagPlan,
+  maand: { start: string; volledig: boolean; reden: string },
+  maandStand: { volledigOp: string | null; selectie?: string | null } | null,
+  selectie: string,
+  nu: string,
+  eind: string,
+): void {
+  for (const e of WEKELIJKSE_EENHEID_NAMEN) {
+    const b = plan[e];
+    let r = resultaten.find((x) => x.name === e);
+    if (!r) {
+      if (b.ophalen) continue; // bv. conversieacties zonder migratie 127: niets gedaan, niets te noteren
+      r = { name: e, rows: 0, success: true, overgeslagen: overslaanTekst(b) };
+      resultaten.push(r);
+    }
+    const vers = !r.overgeslagen && r.success;
+    r.laag = { soort: "wekelijks", volledigOp: vers ? nu : b.vorigeVolledigOp, reden: (r as { reden?: string }).reden ?? b.reden };
+  }
+  const m = resultaten.find((x) => x.name === MAANDLAAG);
+  if (m) {
+    const vers = maand.volledig && m.success;
+    m.laag = {
+      soort: "maand",
+      volledigOp: vers ? nu : maandStand?.volledigOp ?? null,
+      reden: maand.reden,
+      selectie: vers ? selectie : maandStand?.selectie ?? null,
+      venster: { van: maand.start, tot: eind, volledig: maand.volledig },
+    };
+  }
+}
+
 // ── Main orchestrator ──────────────────────────────────────────────────────
 
 /**
@@ -559,12 +632,49 @@ export async function syncClient(opts: SyncOptions): Promise<SyncResult> {
 
 async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
   const { supabase, credentials, clientId, customerId, syncType, triggeredBy } = opts;
+  const vasteVenster = !!(opts.startDate && opts.endDate);
+  const nuDatum = opts.nu ?? new Date();
   const { startDate, endDate } = opts.startDate && opts.endDate
     ? { startDate: opts.startDate, endDate: opts.endDate }
-    : getDateRange13Months();
+    : getDateRange13Months(nuDatum);
 
-  const now = new Date().toISOString();
+  const now = nuDatum.toISOString();
   const datasetResults: DatasetResult[] = [];
+
+  // Get conversion action filter. "*" en niet een kolomlijst: conversion_lag_days (de maandlaag) mag ontbreken
+  // zonder dat de conversieselectie wegvalt.
+  const { data: settingsData } = await supabase
+    .from("client_settings")
+    .select("*")
+    .eq("client_id", clientId)
+    .maybeSingle();
+
+  // Dezelfde lezing van de lijst als de client-data-route: anders kunnen sync en dashboard een
+  // ander filter bouwen uit dezelfde instellingen (een id zonder waarde maakte de query hier leeg).
+  const convActionIds = dashboardConversionActionIds(settingsData?.conversion_actions);
+  // Per positie een actienaam of een lijst (de conversietrechter in de instellingen); de sleutel
+  // `trechter` ernaast is de keuze zelf en leest de sync niet (lib/overzicht/conversiestappen.ts).
+  const checkoutActionMap = (settingsData?.checkout_action_map as CheckoutActieMap | null) ?? undefined;
+
+  // ── De wekelijkse laag en de maandlaag (lib/sync/wekelijkse-laag.ts) ──
+  //
+  // Wat bijna nooit verandert (campagne-instellingen, uitsluitingen, advertenties, afbeeldingsassets, de lijst van
+  // conversieacties) één keer per week per account, op een vaste weekdag, plus direct na een wijziging die
+  // change_status meldt; de afgesloten maanden ook wekelijks, de lopende en vorige maand elke nacht. De stand staat
+  // in sync_runs.dataset_results (geen eigen tabel); een niet te lezen stand betekent: alles ophalen.
+  const laagStand = await leesLaagStand(supabase, clientId);
+  if (laagStand.fout) logger.warn(`[sync] stand van de wekelijkse laag van ${clientId} niet te lezen; alles ophalen: ${laagStand.fout}`);
+  const vooraf = planVooraf({ clientId, nu: nuDatum, volledig: opts.volledig === true, stand: laagStand.stand });
+  const selectie = maandSelectie(selectieSleutel(convActionIds), settingsData?.checkout_action_map ?? null);
+  const maandStand = laagStand.stand.get(MAANDLAAG) ?? null;
+  const maandPlan = vasteVenster
+    ? { start: startDate, volledig: true, reden: "venster opgegeven" }
+    : planMaandvenster({
+      clientId, nu: nuDatum, volledigStart: startDate, eind: endDate, volledig: opts.volledig === true,
+      stand: maandStand, selectie, lagDagen: conversieLagDagen((settingsData as Record<string, unknown> | null)?.conversion_lag_days),
+    });
+  // Het venster van de maandvragen (zie de kop van wekelijkse-laag.ts): kort op een gewone nacht, anders startDate.
+  const maandStart = maandPlan.start;
 
   // Create sync run record. Een run die niet geregistreerd kan worden is een mislukte stap:
   // zonder rij in sync_runs is de sync later niet van "nooit gedraaid" te onderscheiden.
@@ -575,13 +685,16 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
     google_ads_customer_id: customerId,
     sync_type: syncType,
     status: "running",
-    date_range_start: startDate,
+    // Het venster van de maandvragen van DEZE run (kort op een gewone nacht, zie de maandlaag).
+    date_range_start: maandStart,
     date_range_end: endDate,
     triggered_by: triggeredBy ?? "api",
   };
   const { data: runRow, error: runFout } = opts.runId
     ? await supabase.from("sync_runs").update(runVelden).eq("id", opts.runId).select("id").single()
-    : await supabase.from("sync_runs").insert(runVelden).select("id").single();
+    // started_at expliciet bij een nieuwe rij (gelijk aan de default): de stand van de wekelijkse laag leest de runs
+    // op volgorde van started_at (leesLaagStand). Bij een vastgelegde rij blijft zijn eigen started_at staan.
+    : await supabase.from("sync_runs").insert({ ...runVelden, started_at: now }).select("id").single();
   if (runFout) {
     console.error(`[sync] sync_runs-rij aanmaken mislukt voor ${clientId}: ${runFout.message}`);
     datasetResults.push({ name: "sync_runs", rows: 0, success: false, error: `run niet geregistreerd: ${runFout.message}` });
@@ -589,19 +702,28 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
 
   const runId = runRow?.id ?? null;
 
-  // Get conversion action filter
-  const { data: settingsData } = await supabase
-    .from("client_settings")
-    .select("conversion_actions, checkout_action_map")
-    .eq("client_id", clientId)
-    .maybeSingle();
-
-  // Dezelfde lezing van de lijst als de client-data-route: anders kunnen sync en dashboard een
-  // ander filter bouwen uit dezelfde instellingen (een id zonder waarde maakte de query hier leeg).
-  const convActionIds = dashboardConversionActionIds(settingsData?.conversion_actions);
-  // Per positie een actienaam of een lijst (de conversietrechter in de instellingen); de sleutel
-  // `trechter` ernaast is de keuze zelf en leest de sync niet (lib/overzicht/conversiestappen.ts).
-  const checkoutActionMap = (settingsData?.checkout_action_map as CheckoutActieMap | null) ?? undefined;
+  // De poort: één verzoek naar change_status, alleen als er een eenheid over is om over te slaan. Faalt hij, dan
+  // alles ophalen (planNaPoort).
+  let plan: LaagPlan = vooraf.plan;
+  const vanaf = poortVanaf(vooraf.plan, vooraf.teBeslissen, nuDatum);
+  if (vanaf) {
+    let poort: PoortUitkomst | null = null;
+    let poortFout: string | null = null;
+    try {
+      poort = await getGewijzigdeSoorten(credentials, customerId, vanaf, nuDatum);
+    } catch (e) {
+      poortFout = foutKern(e instanceof Error ? e.message : String(e), 300);
+      logger.warn(`[sync] change_status van ${clientId} niet gelezen; de wekelijkse laag haalt alles op: ${poortFout}`);
+    }
+    plan = planNaPoort(vooraf.plan, vooraf.teBeslissen, poort, poortFout);
+  }
+  const haalt = (e: WekelijkseEenheid) => plan[e].ophalen;
+  // Een tabel met maandrijen die tot nu toe per klant VERVANGEN werd: bij een kort venster alleen de maanden van deze
+  // run vervangen, anders wiste elke gewone nacht de afgesloten maanden (replaceBatch wist alles van de klant).
+  const vervangVenster = (tabel: string, rijen: Record<string, unknown>[], maandKolom = "month") =>
+    maandPlan.volledig ? replaceBatch(supabase, tabel, rijen, clientId) : vervangMaanden(supabase, tabel, rijen, clientId, maandKolom);
+  // De maandkolom voor de terugval van appendBatch, alleen bij een kort venster.
+  const kort = (maandKolom = "month") => (maandPlan.volledig ? undefined : maandKolom);
 
   // ── Fetch all data in parallel ──
 
@@ -657,51 +779,54 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
       rsaAssetsRaw, adMetaRaw, imageAssetsRaw,
       adGroupNegRaw, campaignNegRaw, sharedNegRaw,
     ] = await Promise.all([
-      getAccountMetricsByMonth(credentials, customerId, startDate, endDate, convActionIds),
+      // De maandvragen vragen `maandStart` (de maandlaag); de vragen die een TOTAAL over het venster bewaren
+      // (uurschema, PMax-assets en -plaatsingen, videoplaatsingen) houden startDate, anders verandert hun betekenis.
+      getAccountMetricsByMonth(credentials, customerId, maandStart, endDate, convActionIds),
       // Vanaf de maandag van de week waarin het venster begint: die week kwam afgekapt terug en
       // overschreef de hele week die een eerdere run had geschreven (zie maandagVanWeek).
       // Met dezelfde conversieselectie als de maandvraag hierboven: zonder die telde
       // ads_account_weekly alle conversieacties terwijl ads_account_monthly uit dezelfde run alleen
       // de aangevinkte telde, en lazen de weekroutes en de forecast meer conversies dan de maand.
-      getAccountMetricsByWeek(credentials, customerId, maandagVanWeek(startDate), endDate, convActionIds),
-      getCampaignMetricsByMonth(credentials, customerId, startDate, endDate, convActionIds),
-      getCampaignImpressionShareByMonth(credentials, customerId, startDate, endDate),
-      getAdGroupPerformanceByMonth(credentials, customerId, startDate, endDate),
-      getWastefulSearchTermsByMonth(credentials, customerId, startDate, endDate),
+      getAccountMetricsByWeek(credentials, customerId, maandagVanWeek(maandStart), endDate, convActionIds),
+      getCampaignMetricsByMonth(credentials, customerId, maandStart, endDate, convActionIds),
+      getCampaignImpressionShareByMonth(credentials, customerId, maandStart, endDate),
+      getAdGroupPerformanceByMonth(credentials, customerId, maandStart, endDate),
+      getWastefulSearchTermsByMonth(credentials, customerId, maandStart, endDate),
       getChangeHistoryVoorSync(credentials, customerId),
-      getCampaignMetadata(credentials, customerId),
-      getKeywordPerformanceByMonth(credentials, customerId, startDate, endDate),
-      getSearchTermsByMonth(credentials, customerId, startDate, endDate),
-      getProductPerformanceByMonth(credentials, customerId, startDate, endDate),
-      getDevicePerformanceByMonth(credentials, customerId, startDate, endDate),
-      getGeoPerformanceByMonth(credentials, customerId, startDate, endDate),
-      getRegionPerformanceByMonth(credentials, customerId, startDate, endDate, staatLabels),
-      getNetworkPerformanceByMonth(credentials, customerId, startDate, endDate),
-      getCreativePerformanceByMonth(credentials, customerId, startDate, endDate),
-      getAssetGroupPerformanceByMonth(credentials, customerId, startDate, endDate),
-      getAudiencePerformanceByMonth(credentials, customerId, startDate, endDate),
+      haalt("ads_campaign_metadata") ? getCampaignMetadata(credentials, customerId) : Promise.resolve([]),
+      getKeywordPerformanceByMonth(credentials, customerId, maandStart, endDate),
+      getSearchTermsByMonth(credentials, customerId, maandStart, endDate),
+      getProductPerformanceByMonth(credentials, customerId, maandStart, endDate),
+      getDevicePerformanceByMonth(credentials, customerId, maandStart, endDate),
+      getGeoPerformanceByMonth(credentials, customerId, maandStart, endDate),
+      getRegionPerformanceByMonth(credentials, customerId, maandStart, endDate, staatLabels),
+      getNetworkPerformanceByMonth(credentials, customerId, maandStart, endDate),
+      getCreativePerformanceByMonth(credentials, customerId, maandStart, endDate),
+      getAssetGroupPerformanceByMonth(credentials, customerId, maandStart, endDate),
+      getAudiencePerformanceByMonth(credentials, customerId, maandStart, endDate),
       getAdSchedulePerformance(credentials, customerId, startDate, endDate),
-      getCheckoutFunnelByMonth(credentials, customerId, startDate, endDate, checkoutActionMap),
+      getCheckoutFunnelByMonth(credentials, customerId, maandStart, endDate, checkoutActionMap),
       // PMAX intelligence
       getPmaxAssetPerformanceByMonth(credentials, customerId, startDate, endDate),
-      getPmaxNetworkBreakdownByMonth(credentials, customerId, startDate, endDate),
+      getPmaxNetworkBreakdownByMonth(credentials, customerId, maandStart, endDate),
       getPmaxPlacementsByMonth(credentials, customerId, startDate, endDate),
       getPmaxSearchCategoriesByMonth(credentials, customerId, startDate, endDate),
       // YouTube-placements (video/Demand Gen) — de basis voor uitsluitingsvoorstellen.
       getVideoPlacementsByMonth(credentials, customerId, startDate, endDate),
       getPmaxPlacementViewByMonth(credentials, customerId, startDate, endDate),
       // RSA-assets plus ad-meta (migratie 020, het RSA/W1-duo)
-      getRsaAssetMetricsByMonth(credentials, customerId, startDate, endDate),
-      getAdMeta(credentials, customerId),
+      getRsaAssetMetricsByMonth(credentials, customerId, maandStart, endDate),
+      haalt("google_ads_ad_meta") ? getAdMeta(credentials, customerId) : Promise.resolve([]),
       // Display-afbeeldingen (migratie 102) -- eigen try/catch in getDisplayImageAssets zelf,
       // dus een verkeerd GAQL-veld breekt hoogstens deze ene dataset.
-      getDisplayImageAssets(credentials, customerId),
+      haalt("google_ads_image_assets") ? getDisplayImageAssets(credentials, customerId) : Promise.resolve([]),
       // Negatives (migratie 022, categorie G). Drie niveaus, want een checker die er een
       // mist geeft valse geruststelling. Elke fetch heeft zijn eigen catch die [] geeft,
       // dus een veld dat niet bestaat maakt hooguit deze dataset leeg.
-      getAdGroupNegatives(credentials, customerId),
-      getCampaignNegatives(credentials, customerId),
-      getSharedSetNegatives(credentials, customerId),
+      // De wekelijkse laag: alle drie of geen (één tabel, één keer vervangen).
+      haalt("ads_negative_keywords") ? getAdGroupNegatives(credentials, customerId) : Promise.resolve([]),
+      haalt("ads_negative_keywords") ? getCampaignNegatives(credentials, customerId) : Promise.resolve([]),
+      haalt("ads_negative_keywords") ? getSharedSetNegatives(credentials, customerId) : Promise.resolve([]),
     ]);
   } catch (err) {
     const errMsg = err instanceof Error ? err.message : String(err);
@@ -759,7 +884,7 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
   const voorafFout: Record<string, string> = {};
   if (monthlyRaw.length === 0) {
     const leeg = await leegTerwijlDataBestond(supabase, {
-      tabel: schrijftabel("ads_account_monthly"), clientId, kolom: "month", vanaf: startDate, tot: endDate, bron: "Google Ads (accountmaanden)",
+      tabel: schrijftabel("ads_account_monthly"), clientId, kolom: "month", vanaf: maandStart, tot: endDate, bron: "Google Ads (accountmaanden)",
       // Geen account-kolom op ads_account_monthly: telt de klant (docs/kettingtest.md, O12).
       account: null,
     });
@@ -779,7 +904,7 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
   const naSchrijvenFout: Record<string, string> = {};
   const productLeeg = hasFetchFailure("getProductPerformanceByMonth") ? null : shoppingZonderProductrijen(prodRaw, campaignsRaw);
   if (productLeeg) {
-    const melding = productLeegMelding(productLeeg, await peilShoppingView(credentials, customerId, startDate, endDate));
+    const melding = productLeegMelding(productLeeg, await peilShoppingView(credentials, customerId, maandStart, endDate));
     naSchrijvenFout.ads_product_performance_monthly = melding;
     naSchrijvenFout.google_ads_product_performance = melding;
     logger.warn(`[sync] productdata van ${clientId}: ${melding}`);
@@ -869,7 +994,7 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
       // hield de GOEDKOOPSTE rij ('bravo furniture' 9,40 in plaats van 830,35). De namen komen van de
       // duurste rij (somOpSleutel houdt de eerste). Regressie: lib/sync/__google_sync_regels_test.ts.
       wastefulPerTerm(stRaw.map((st) => ({ client_id: clientId, week_start: st.date, search_term: st.searchTerm, campaign_name: st.campaignName, ad_group_name: st.adGroupName, impressions: st.impressions, clicks: st.clicks, cost: st.cost, term_status: st.status }))),
-      "client_id,week_start,search_term", clientId)),
+      "client_id,week_start,search_term", clientId, kort("week_start"))),
     // changed_fields stond al in de vraag maar werd weggegooid; migratie 134 (zonder de kolom: de oude vorm).
     syncDataset("ads_change_history", () => schrijfMetTerugval("ads_change_history", "migratie 134",
       chRaw.events.map((ch) => ({ client_id: clientId, change_datetime: ch.changeDateTime, resource_type: ch.resourceType, change_resource_name: ch.changeResourceName, campaign_name: ch.campaignName, change_type: ch.changeType, old_value: ch.oldValue, new_value: ch.newValue, user_email: ch.userEmail, changed_fields: ch.changedFields })),
@@ -877,10 +1002,11 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
       (r) => zonderKolommen(r, ["changed_fields"]))),
     // Het doel uit het juiste veld (lib/api/google-ads.ts, getCampaignMetadata); bidding_target_bron en
     // bidding_strategy_resource: migratie 134 (zonder die kolommen de oude vorm, het doel zelf gaat wel mee).
-    syncDataset("ads_campaign_metadata", () => schrijfMetTerugval("ads_campaign_metadata", "migratie 134",
+    // De wekelijkse laag: alleen als de metadata deze run opgehaald is (anders geen rij, noteerLaag zegt "overgeslagen").
+    haalt("ads_campaign_metadata") ? syncDataset("ads_campaign_metadata", () => schrijfMetTerugval("ads_campaign_metadata", "migratie 134",
       metaRaw.map((cm) => ({ client_id: clientId, campaign_id: cm.campaignId, campaign_name: cm.campaignName, campaign_type: cm.campaignType, bidding_strategy: cm.biddingStrategy, bidding_strategy_target: cm.biddingStrategyTarget, bidding_target_bron: cm.biedDoelBron, bidding_strategy_resource: cm.portfolioStrategie, budget_amount: cm.budgetAmount, budget_type: cm.budgetType, serving_status: cm.servingStatus, updated_at: new Date().toISOString() })),
       (rijen) => upsertBatch(supabase, "ads_campaign_metadata", rijen, "client_id,campaign_id"),
-      (r) => zonderKolommen(r, ["bidding_target_bron", "bidding_strategy_resource"]))),
+      (r) => zonderKolommen(r, ["bidding_target_bron", "bidding_strategy_resource"]))) : null,
   ]);
 
   // Dimensional tables
@@ -897,10 +1023,10 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
       "client_id,search_term,campaign_name,ad_group_name,month")),
     syncDataset("ads_device_performance_monthly", () => appendBatch(supabase, "ads_device_performance_monthly",
       deviceRaw.map((d) => ({ client_id: clientId, month: d.date, device: d.device, level: d.campaignId ? "campaign" : "account", campaign_id: d.campaignId, campaign_name: d.campaignName, impressions: d.impressions, clicks: d.clicks, cost: d.cost, conversions: d.conversions, conversions_value: d.conversionsValue, ctr: d.impressions > 0 ? d.clicks / d.impressions : 0, avg_cpc: d.clicks > 0 ? d.cost / d.clicks : 0, conversion_rate: d.clicks > 0 ? d.conversions / d.clicks : 0, cost_per_conversion: d.conversions > 0 ? d.cost / d.conversions : 0, synced_at: now })),
-      "client_id,month,device,level,campaign_id", clientId)),
+      "client_id,month,device,level,campaign_id", clientId, kort())),
     syncDataset("ads_network_performance_monthly", () => appendBatch(supabase, "ads_network_performance_monthly",
       networkRaw.map((n) => ({ client_id: clientId, month: n.date, network_type: n.networkType, campaign_id: n.campaignId, campaign_name: n.campaignName, impressions: n.impressions, clicks: n.clicks, cost: n.cost, conversions: n.conversions, conversions_value: n.conversionsValue, ctr: n.impressions > 0 ? n.clicks / n.impressions : 0, conversion_rate: n.clicks > 0 ? n.conversions / n.clicks : 0, synced_at: now })),
-      "client_id,month,network_type,campaign_id", clientId)),
+      "client_id,month,network_type,campaign_id", clientId, kort())),
     syncDataset("ads_creative_performance", () => upsertBatch(supabase, "ads_creative_performance",
       dedup(creativeRaw.map((cr) => ({ client_id: clientId, month: cr.date, campaign_id: cr.campaignId, campaign_name: cr.campaignName, ad_group_id: cr.adGroupId, ad_group_name: cr.adGroupName, ad_id: cr.adId, ad_type: cr.adType, headlines: JSON.stringify(cr.headlines), descriptions: JSON.stringify(cr.descriptions), final_urls: JSON.stringify(cr.finalUrls), impressions: cr.impressions, clicks: cr.clicks, cost: cr.cost, conversions: cr.conversions, conversions_value: cr.conversionsValue, ctr: cr.impressions > 0 ? cr.clicks / cr.impressions : 0, conversion_rate: cr.clicks > 0 ? cr.conversions / cr.clicks : 0, synced_at: now })), ["client_id", "ad_id", "month"]),
       "client_id,ad_id,month")),
@@ -919,7 +1045,7 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
     }),
     syncDataset("ads_geo_performance_monthly", () => appendBatch(supabase, "ads_geo_performance_monthly",
       dedup(geoRaw.map((g) => ({ client_id: clientId, month: g.date, campaign_id: g.campaignId, campaign_name: g.campaignName, country_code: g.countryCode || null, region_name: g.regionName || null, city_name: null, geo_target_id: g.geoTargetId || null, impressions: Number(g.impressions), clicks: Number(g.clicks), cost: g.cost, conversions: g.conversions, conversions_value: g.conversionsValue, ctr: g.impressions > 0 ? g.clicks / g.impressions : 0, conversion_rate: g.clicks > 0 ? g.conversions / g.clicks : 0, synced_at: now })), ["client_id", "geo_target_id", "campaign_id", "month"]),
-      "client_id,month,campaign_id,geo_target_id,country_code", clientId)),
+      "client_id,month,campaign_id,geo_target_id,country_code", clientId, kort())),
     // VS-staten. Deze tabel bestond al maar werd door niets gevuld; de rijen die erin stonden
     // kwamen uit een oude sync die geographic_view.location_type in de regiokolom schreef. De
     // vertaling en de telling van wat afvalt staan in lib/geo/region-rows.ts.
@@ -929,7 +1055,7 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
       // Een sync die rijen ophaalt en er nul wegschrijft hoort dat te zeggen: anders is "geen
       // staten" niet te onderscheiden van "de vertaling faalde".
       if (uitleg) logger.info(`[sync] ads_region_monthly: ${res.rijen.length} rijen, overgeslagen: ${uitleg}`);
-      return replaceBatch(supabase, "ads_region_monthly",
+      return vervangVenster("ads_region_monthly",
         res.rijen.map((r) => ({
           client_id: clientId, month: r.month,
           country_code: r.country_code, region_name: r.region_name, region_code: r.region_code,
@@ -947,7 +1073,7 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
     }),
     syncDataset("ads_audience_performance_monthly", () => appendBatch(supabase, "ads_audience_performance_monthly",
       audienceRaw.map((a) => ({ client_id: clientId, month: a.date, campaign_id: a.campaignId, campaign_name: a.campaignName, ad_group_id: a.adGroupId, ad_group_name: a.adGroupName, audience_id: a.audienceId, audience_name: a.audienceName, audience_type: a.audienceType, impressions: a.impressions, clicks: a.clicks, cost: a.cost, conversions: a.conversions, conversions_value: a.conversionsValue, ctr: a.impressions > 0 ? a.clicks / a.impressions : 0, conversion_rate: a.clicks > 0 ? a.conversions / a.clicks : 0, synced_at: now })),
-      "client_id,month,campaign_id,ad_group_id,audience_id", clientId)),
+      "client_id,month,campaign_id,ad_group_id,audience_id", clientId, kort())),
     syncDataset("ads_ad_schedule_performance", () => replaceBatch(supabase, "ads_ad_schedule_performance",
       scheduleRaw.map((s) => ({ client_id: clientId, period_start: startDate, period_end: endDate, campaign_id: s.campaignId, campaign_name: s.campaignName, day_of_week: s.dayOfWeek, hour_of_day: s.hourOfDay, impressions: s.impressions, clicks: s.clicks, cost: s.cost, conversions: s.conversions, conversions_value: s.conversionsValue, synced_at: now })),
       clientId)),
@@ -1045,9 +1171,9 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
     syncDataset("ads_pmax_asset_performance", () => replaceBatch(supabase, "ads_pmax_asset_performance",
       pmaxAssetsRaw.map((a) => ({ client_id: clientId, month: a.date, campaign_id: a.campaignId, campaign_name: a.campaignName, asset_group_id: a.assetGroupId, asset_group_name: a.assetGroupName, asset_id: a.assetId, asset_type: a.assetType, asset_text: a.assetText || null, asset_url: a.assetUrl || null, performance_label: a.performanceLabel, impressions: a.impressions, clicks: a.clicks, cost: Math.round(a.cost * 100) / 100, conversions: a.conversions, conversions_value: a.conversionsValue, synced_at: now })),
       clientId)),
-    syncDataset("ads_pmax_network_breakdown", () => replaceBatch(supabase, "ads_pmax_network_breakdown",
-      pmaxNetworkRaw.map((n) => ({ client_id: clientId, month: n.date, campaign_id: n.campaignId, campaign_name: n.campaignName, asset_group_id: n.assetGroupId, asset_group_name: n.assetGroupName, network_type: n.networkType, impressions: n.impressions, clicks: n.clicks, cost: n.cost, conversions: n.conversions, conversions_value: n.conversionsValue, synced_at: now })),
-      clientId)),
+    // Per maand (segments.month): bij een kort venster alleen die maanden vervangen.
+    syncDataset("ads_pmax_network_breakdown", () => vervangVenster("ads_pmax_network_breakdown",
+      pmaxNetworkRaw.map((n) => ({ client_id: clientId, month: n.date, campaign_id: n.campaignId, campaign_name: n.campaignName, asset_group_id: n.assetGroupId, asset_group_name: n.assetGroupName, network_type: n.networkType, impressions: n.impressions, clicks: n.clicks, cost: n.cost, conversions: n.conversions, conversions_value: n.conversionsValue, synced_at: now })))),
     syncDataset("ads_pmax_placements", () => replaceBatch(supabase, "ads_pmax_placements",
       // Een inventaris over het venster, zonder datumsegment: onder de maand van endDate (inventarisMaand), zoals de
       // assets; onder startDate (14 maanden terug) viel hij buiten het venster van elke lezer.
@@ -1176,6 +1302,17 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
   for (const r of countryMonthlyRows) {
     countryMonthLookup.set(`${r.country_code}|||${r.month}`, r);
   }
+  // Een kort venster (de maandlaag) heeft de maanden van vorig jaar niet in het geheugen: die uit de opgeslagen
+  // landmaanden (een eerdere volledige ophaal), anders kreeg de lopende maand nooit een jaar-op-jaarrij.
+  if (!maandPlan.volledig && countryMonthlyRows.length > 0) {
+    const vorigJaar = [...new Set(countryMonthlyRows.map((r) => addYears(String(r.month), -1)))];
+    const { data: oud, error: oudFout } = await supabase.from("ads_country_monthly").select("*").eq("client_id", clientId).in("month", vorigJaar);
+    if (oudFout) logger.warn(`[sync] landmaanden van vorig jaar voor ${clientId} niet te lezen; geen jaar-op-jaar voor het korte venster: ${oudFout.message}`);
+    for (const r of (oud ?? []) as Array<typeof countryMonthlyRows[number]>) {
+      const k = `${r.country_code}|||${String(r.month).slice(0, 10)}`;
+      if (!countryMonthLookup.has(k)) countryMonthLookup.set(k, { ...r, month: String(r.month).slice(0, 10) });
+    }
+  }
 
   function yoyPct(cur: number, prev: number): number | null {
     return prev > 0 ? parseFloat((((cur - prev) / prev) * 100).toFixed(1)) : null;
@@ -1255,16 +1392,26 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
     synced_at: now,
   }));
 
+  // De campagnes voor het uitvouwen van de accountlijst (hieronder): alleen nodig als de uitsluitingen deze run
+  // opgehaald worden, er een accountlijst is, en de metadata of het volle maandvenster ontbreekt (wekelijkse laag).
+  const opgeslagenCampagnes: Array<{ campaignName: string; campaignType: string; campaignStatus: string }> = [];
+  if (haalt("ads_negative_keywords") && sharedNegRaw.some((n) => n.accountniveau) && (!haalt("ads_campaign_metadata") || !maandPlan.volledig)) {
+    const [meta, maanden] = await Promise.all([
+      haalt("ads_campaign_metadata") ? Promise.resolve({ data: [], error: null }) : supabase.from("ads_campaign_metadata").select("campaign_name, campaign_type").eq("client_id", clientId).limit(5000),
+      maandPlan.volledig ? Promise.resolve({ data: [], error: null }) : supabase.from(schrijftabel("ads_campaign_monthly")).select("campaign_name, campaign_type, campaign_status").eq("client_id", clientId).gte("month", startDate).limit(20000),
+    ]);
+    for (const r of (meta.data ?? []) as Array<Record<string, unknown>>) opgeslagenCampagnes.push({ campaignName: String(r.campaign_name ?? ""), campaignType: String(r.campaign_type ?? ""), campaignStatus: "ENABLED" });
+    for (const r of (maanden.data ?? []) as Array<Record<string, unknown>>) opgeslagenCampagnes.push({ campaignName: String(r.campaign_name ?? ""), campaignType: String(r.campaign_type ?? ""), campaignStatus: String(r.campaign_status ?? "") });
+    if (meta.error || maanden.error) logger.warn(`[sync] opgeslagen campagnes van ${clientId} voor de accountlijst niet te lezen: ${(meta.error ?? maanden.error)?.message}`);
+  }
+
   // Write country tables
   await Promise.all([
-    syncDataset("ads_campaign_country_monthly", () => replaceBatch(supabase, "ads_campaign_country_monthly",
-      campaignCountryRows, clientId)),
+    syncDataset("ads_campaign_country_monthly", () => vervangVenster("ads_campaign_country_monthly", campaignCountryRows)),
     syncDataset("ads_country_monthly", () => appendBatch(supabase, "ads_country_monthly",
-      countryMonthlyRows, "client_id,month,country_code", clientId)),
-    syncDataset("ads_country_yoy", () => replaceBatch(supabase, "ads_country_yoy",
-      countryYoyRows, clientId)),
-    syncDataset("ads_country_impression_share", () => replaceBatch(supabase, "ads_country_impression_share",
-      countryIsRows, clientId)),
+      countryMonthlyRows, "client_id,month,country_code", clientId, kort())),
+    syncDataset("ads_country_yoy", () => vervangVenster("ads_country_yoy", countryYoyRows)),
+    syncDataset("ads_country_impression_share", () => vervangVenster("ads_country_impression_share", countryIsRows)),
     // Zelfde reden als ad_meta hieronder: een ad in twee ad groups geeft twee rijen met dezelfde
     // sleutel. Bij de RSA-assets tellen de metrics op (de sleutel kent geen ad group, dus de rij is
     // het totaal van het asset in die ad); bij de afbeeldingen is het metadata, dus één rij.
@@ -1273,23 +1420,25 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
       somOpSleutel(rsaAssetsRaw.map((r) => rsaAssetToDbRow(r, clientId)), ["client_id", "month", "ad_id", "asset_id"], ["impressions", "clicks", "conversions", "cost"]),
       (rijen) => upsertBatch(supabase, "google_ads_rsa_assets", rijen, "client_id,month,ad_id,asset_id"),
       rsaRijZonder134)),
-    syncDataset("google_ads_image_assets", () => upsertBatch(supabase, "google_ads_image_assets",
+    haalt("google_ads_image_assets") ? syncDataset("google_ads_image_assets", () => upsertBatch(supabase, "google_ads_image_assets",
       dedup(imageAssetsRaw.map((r) => displayImageAssetToDbRow(r, clientId)), ["client_id", "ad_id", "asset_id"]),
-      "client_id,ad_id,asset_id")),
-    syncDataset("ads_negative_keywords", () => replaceBatch(supabase, "ads_negative_keywords",
+      "client_id,ad_id,asset_id")) : null,
+    haalt("ads_negative_keywords") ? syncDataset("ads_negative_keywords", () => replaceBatch(supabase, "ads_negative_keywords",
       // De lijst op accountniveau (alleen als hij gekoppeld is) uitgevouwen over de ENABLED- en PAUSED-campagnes waarvoor
       // hij geldt, zoals de campagnekoppelingen (vouwAccountlijstUit). metaRaw heeft alleen ENABLED; de gepauzeerde komen
       // uit de campagnecijfers van het venster (een gepauzeerde campagne zonder cijfers in 14 maanden valt erbuiten).
       negativesToDbRows([...adGroupNegRaw, ...campaignNegRaw, ...vouwAccountlijstUit(sharedNegRaw, [
         ...metaRaw.map((m) => ({ campaignName: m.campaignName, campaignType: m.campaignType, campaignStatus: "ENABLED" })),
         ...campaignsRaw.map((c) => ({ campaignName: c.campaignName, campaignType: c.campaignType, campaignStatus: c.campaignStatus })),
+        // De wekelijkse laag: zonder verse metadata of met een kort maandvenster de opgeslagen campagnes erbij.
+        ...opgeslagenCampagnes,
       ])], clientId, now) as unknown as Record<string, unknown>[],
-      clientId)),
+      clientId)) : null,
     // Eén rij per ad: dezelfde ad in twee ad groups gaf twee rijen met sleutel (client_id, ad_id) in
     // één upsert, en Postgres weigert dan het hele blok (eenRijPerAd, 8 december 2026).
-    syncDataset("google_ads_ad_meta", () => upsertBatch(supabase, "google_ads_ad_meta",
+    haalt("google_ads_ad_meta") ? syncDataset("google_ads_ad_meta", () => upsertBatch(supabase, "google_ads_ad_meta",
       eenRijPerAd(adMetaRaw).map((r) => adMetaToDbRow(r, clientId)),
-      "client_id,ad_id")),
+      "client_id,ad_id")) : null,
   ]);
 
   // ── Conversieacties (migratie 127, lib/sync/conversieacties.ts) ──
@@ -1305,9 +1454,23 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
     },
     schrijfActies: (rijen) => upsertBatch(supabase, "ads_conversion_actions", rijen, "client_id,conversion_action_id"),
     schrijfMaanden: (rijen) => upsertBatch(supabase, "ads_conversion_action_monthly", rijen, "client_id,month,campaign_id,conversion_action_id"),
+    // De wekelijkse laag: de lijst alleen als het plan hem ophaalt, of als de maandcijfers een onbekende actie noemen.
+    actiesOphalen: haalt("ads_conversion_actions"),
+    bekendeActieIds: async () => {
+      const { data, error } = await supabase.from("ads_conversion_actions").select("conversion_action_id").eq("client_id", clientId).limit(5000);
+      return error ? null : new Set(((data ?? []) as Array<{ conversion_action_id?: unknown }>).map((r) => String(r.conversion_action_id ?? "")));
+    },
+    overslaanTekst: overslaanTekst(plan.ads_conversion_actions),
   });
   if ("overgeslagen" in conversie) logger.info(`[sync] conversieacties van ${clientId} overgeslagen: ${conversie.overgeslagen}`);
   else datasetResults.push(...conversie.resultaten);
+
+  // ── De stand van de wekelijkse laag en de maandlaag in dataset_results (lib/sync/wekelijkse-laag.ts) ──
+  //
+  // Per eenheid: opgehaald en geslaagd = volledig op `now`; overgeslagen of mislukt = de oude datum blijft. Een
+  // overgeslagen eenheid krijgt een eigen rij (geslaagd, 0 rijen, `overgeslagen`): de volgende run en de lezers
+  // zien dan in de nieuwste run de datum, zonder ver terug te zoeken.
+  noteerLaag(datasetResults, plan, maandPlan, maandStand, selectie, now, endDate);
 
   // ── Update dimension availability ──
 
@@ -1317,12 +1480,15 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
     return name.replace("ads_", "").replace("_monthly", "").replace("_performance", "");
   };
 
-  const dimRows = datasetResults.map((d) => ({
+  // Niet voor een overgeslagen dataset (de beschikbaarheid van de vorige ophaal blijft staan), en bij een kort
+  // maandvenster niet voor een dataset met 0 rijen: die kan data hebben in de afgesloten maanden die deze run niet vroeg.
+  const dimRows = datasetResults.filter((d) => !d.overgeslagen && (maandPlan.volledig || !d.success || d.rows > 0)).map((d) => ({
     client_id: clientId,
     dimension: dimensionNameForDataset(d.name),
     is_available: d.success && d.rows > 0,
     row_count: d.rows,
     latest_month: endDate,
+    // Het volle venster, ook bij een kort maandvenster: de afgesloten maanden staan er van een eerdere ophaal.
     earliest_month: startDate,
     months_available: d.rows > 0 ? 13 : 0,
     is_partial: false,
@@ -1484,7 +1650,8 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
     datasetsFailed: failed,
     totalRowsWritten: totalRows,
     datasetResults,
-    dateRangeStart: startDate,
+    // Het venster van de maandvragen van deze run (kort op een gewone nacht, lib/sync/wekelijkse-laag.ts).
+    dateRangeStart: maandStart,
     dateRangeEnd: endDate,
     errorSummary: errors.length > 0 ? errors.join("; ") : null,
     toegangsfout: toegang,

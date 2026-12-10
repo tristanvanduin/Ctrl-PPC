@@ -18,6 +18,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { VIDEO_CAMPAIGN_TYPES } from "./google-ads";
+import { WEKELIJKS_WIJZIGINGSSOORTEN } from "../sync/wekelijkse-laag";
 
 let passed = 0, failed = 0;
 function check(name: string, cond: boolean, detail = "") {
@@ -74,6 +75,13 @@ const V23_ENUMS: Record<string, readonly string[]> = {
     "AD", "AD_GROUP", "AD_GROUP_AD", "AD_GROUP_ASSET", "AD_GROUP_BID_MODIFIER", "AD_GROUP_CRITERION", "AD_GROUP_FEED", "ASSET",
     "ASSET_SET", "ASSET_SET_ASSET", "CAMPAIGN", "CAMPAIGN_ASSET", "CAMPAIGN_ASSET_SET", "CAMPAIGN_BUDGET", "CAMPAIGN_CRITERION",
     "CAMPAIGN_FEED", "CUSTOMER_ASSET", "FEED", "FEED_ITEM", "UNKNOWN", "UNSPECIFIED",
+  ],
+  // ChangeStatusResourceType (v23 en v26, gelezen 10 december 2026, de poort van de wekelijkse laag):
+  // developers.google.com/google-ads/api/fields/v23/change_status en .../v26/change_status.
+  "change_status.resource_type": [
+    "AD_GROUP", "AD_GROUP_AD", "AD_GROUP_ASSET", "AD_GROUP_BID_MODIFIER", "AD_GROUP_CRITERION", "AD_GROUP_FEED", "ASSET", "ASSET_GROUP",
+    "ASSET_SET", "CAMPAIGN", "CAMPAIGN_ASSET", "CAMPAIGN_ASSET_SET", "CAMPAIGN_BUDGET", "CAMPAIGN_CRITERION", "CAMPAIGN_FEED",
+    "CAMPAIGN_SHARED_SET", "COMBINED_AUDIENCE", "CUSTOMER_ASSET", "FEED", "FEED_ITEM", "SHARED_SET", "UNKNOWN", "UNSPECIFIED",
   ],
   // CriterionType, zelfde enum (v23, gelezen 10 december 2026, review sync-pakket 1 punt 7; ook in v24):
   // developers.google.com/google-ads/api/fields/v23/customer_negative_criterion.
@@ -139,6 +147,14 @@ function main() {
     // DISCOVERY bevatten, maar hoort in geen query terecht te komen.
     check("VIDEO_CAMPAIGN_TYPES wordt niet in een query geplakt", !/\$\{[^}]*VIDEO_CAMPAIGN_TYPES/.test(bron));
     check("VIDEO_CAMPAIGN_TYPES leest oude DISCOVERY-rijen nog", VIDEO_CAMPAIGN_TYPES.includes("DISCOVERY"));
+  }
+
+  console.log("De poort van de wekelijkse laag (change_status)");
+  {
+    const poort = queries.find((q) => /FROM change_status/.test(q)) ?? "";
+    const inQuery = enumFilters(poort).find((f) => f.veld === "change_status.resource_type")?.waarden ?? [];
+    check("de change_status-vraag staat erin, met LIMIT", !!poort && /LIMIT \$\{WIJZIGINGSSTATUS_LIMIET\}/.test(poort));
+    check("de IN-lijst is precies WEKELIJKS_WIJZIGINGSSOORTEN", JSON.stringify([...inQuery].sort()) === JSON.stringify([...WEKELIJKS_WIJZIGINGSSOORTEN].sort()), `${inQuery} / ${WEKELIJKS_WIJZIGINGSSOORTEN}`);
   }
 
   console.log(`\n${passed} geslaagd, ${failed} gefaald`);

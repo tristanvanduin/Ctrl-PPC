@@ -22,6 +22,7 @@ import { lastCompleteMonth, monthIndex, formatMonth, isValidMonth, addMonths } f
 import { today, addDays } from "@/lib/reporting-date";
 import { eis } from "@/lib/analysis/db-veilig";
 import { daysInMonthOf } from "@/lib/analysis/comparison-facts";
+import { bronStanden, bronStandTekst, leesLaagStand, type BronStand } from "./wekelijkse-laag";
 
 // ── Tot welke maand is de data VOL? ─────────────────────────────────────────
 //
@@ -397,6 +398,22 @@ export async function datastandVoorKlant(supabase: SupabaseClient, clientId: str
   const laatsteMaand = rijen.map((r) => String(r.month ?? "").slice(0, 7)).filter((m) => isValidMonth(m)).sort().pop() ?? null;
   const sync = statusRijen[0]?.last_successful_sync_at ? String(statusRijen[0].last_successful_sync_at) : null;
   return beoordeelDatastand({ laatsteMaand, laatsteGeslaagdeSync: sync, nu });
+}
+
+// ── De stand van de wekelijkse laag en de maandlaag (lib/sync/wekelijkse-laag.ts) ──────────────
+//
+// Sinds 10 december 2026 haalt de Google-sync wat zelden verandert (campagne-instellingen, uitsluitingen,
+// advertenties, afbeeldingsassets, de lijst van conversieacties) wekelijks op, en de afgesloten maanden ook. Per
+// bron: wanneer laatst volledig opgehaald. Leeg bij een leesfout (`fout`), nooit stil "vers".
+
+export interface LaagDatastand {
+  bronnen: Array<BronStand & { tekst: string }>;
+  fout: string | null;
+}
+
+export async function laagstandVoorKlant(supabase: SupabaseClient, clientId: string, nu: Date = new Date()): Promise<LaagDatastand> {
+  const { stand, fout } = await leesLaagStand(supabase, clientId);
+  return { bronnen: bronStanden(stand, nu).map((b) => ({ ...b, tekst: bronStandTekst(b) })), fout };
 }
 
 export async function weekstandVoorKlant(supabase: SupabaseClient, clientId: string): Promise<Weekstand> {

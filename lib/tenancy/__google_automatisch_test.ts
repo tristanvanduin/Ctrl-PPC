@@ -26,6 +26,16 @@ import { NextRequest } from "next/server";
 import { installeerNepFetch, maakCheck, wisKanaalEnv, type NepRegel } from "../sync/__nep_api";
 import { FakeSupabase } from "../decision/__fake_supabase";
 import { syncClient } from "../sync/orchestrator";
+import { WEKELIJKSE_EENHEID_NAMEN, weekdagVanKlant, dagIndex } from "../sync/wekelijkse-laag";
+
+/** Een moment (08:20 UTC, december 2026) dat NIET op de weekdag van de wekelijkse laag van dit account valt. */
+function opAndereDag(clientId: string): Date {
+  for (let i = 0; i < 7; i++) {
+    const d = new Date(Date.UTC(2026, 11, 7 + i, 8, 20));
+    if (dagIndex(d) !== weekdagVanKlant(clientId)) return d;
+  }
+  throw new Error("onmogelijk");
+}
 import { begrensEersteSyncs } from "../sync/cron-planning";
 import { NACHTSYNC_SCHEMA, ONTDEKKING_SCHEMA } from "../sync/quotum";
 import { zonderCommentaar } from "../auth/__route_bron_hulp";
@@ -46,7 +56,7 @@ import {
   moetAutomatischNaKoppelen, BESTAANDE_KLANTEN_BINNEN_QUOTA, EERSTE_SYNC_NACHT_AANDEEL, GOOGLE_DAGQUOTA,
   MAX_SYNC_ALLE, OVERDAG_SYNCS_PER_DAG, MAX_EERSTE_SYNCS_PER_NACHT, MAX_KOSTENCHECKS_PER_NACHT, OPERATIES_EERSTE_SYNC_GEMETEN,
   LIJST_MAX_OPERATIES, MAX_ONTDEK_OPERATIES_PER_NACHT, inStapTwee, mccRegelTekst, overgeslagenReden, standSamenvatting, syncBelofte,
-  OPERATIES_NACHTSYNC_GEMETEN, OPERATIES_PER_NACHTSYNC, OPERATIES_PER_PMAX_CAMPAGNE, OPERATIES_PER_SYNC,
+  OPERATIES_NACHTSYNC_GEMETEN, OPERATIES_NACHTSYNC_INCREMENTEEL_GEMETEN, OPERATIES_PER_NACHTSYNC, OPERATIES_PER_PMAX_CAMPAGNE, OPERATIES_PER_SYNC,
 } from "./google-accountkeuze-tekst";
 import { synckandidaten } from "./klanten";
 import { MCC_UITKOMSTEN } from "./google-accountkeuze";
@@ -1008,7 +1018,7 @@ async function main(): Promise<void> {
   // ── T-AQ quota ────────────────────────────────────────────────────────────
   console.log("\nT-AQ quota");
   {
-    const meet = async (pmax: number, bijgewerkt: boolean): Promise<number> => {
+    const meet = async (pmax: number, bijgewerkt: boolean, laag = false): Promise<number> => {
       await nep.wachtTotStil();
       nep.zet([tokenRegel,
         { naam: "pmax", past: (v) => v.url.includes("searchStream") && /PERFORMANCE_MAX/.test(v.body) && /FROM campaign\b/.test(v.body),
@@ -1020,8 +1030,16 @@ async function main(): Promise<void> {
         sb.seed("google_dag_stand", ["ads_account_daily", "ads_country_daily", "ads_region_daily", "ads_campaign_daily", "google_ads_checkout_funnel_daily"]
           .map((tabel) => ({ client_id: "k1", tabel, vanaf: "2025-11-01", tot: gisteren, conversie_selectie: "" })));
       }
-      await syncClient({ supabase: sb as never, credentials: { clientId: "a", clientSecret: "b", refreshToken: `rt-meting-${pmax}-${bijgewerkt}`, developerToken: "d" },
-        clientId: "k1", customerId: "1111111111", syncType: "manual", startDate: "2025-11-01", endDate: "2026-12-06" });
+      // De wekelijkse laag (lib/sync/wekelijkse-laag.ts): een vorige run die alles volledig ophaalde, gisteren, en
+      // vandaag is niet de weekdag van k1. Dan één poortvraag (change_status, leeg) in plaats van de wekelijkse vragen.
+      const nu = laag ? opAndereDag("k1") : undefined;
+      if (laag && nu) {
+        const gisterenOp = new Date(nu.getTime() - 86_400_000).toISOString();
+        sb.seed("sync_runs", [{ id: "vorige", client_id: "k1", started_at: gisterenOp, status: "success",
+          dataset_results: WEKELIJKSE_EENHEID_NAMEN.map((name) => ({ name, rows: 1, success: true, laag: { soort: "wekelijks", volledigOp: gisterenOp, reden: "weekdag" } })) }]);
+      }
+      await syncClient({ supabase: sb as never, credentials: { clientId: "a", clientSecret: "b", refreshToken: `rt-meting-${pmax}-${bijgewerkt}-${laag}`, developerToken: "d" },
+        clientId: "k1", customerId: "1111111111", syncType: "manual", startDate: "2025-11-01", endDate: "2026-12-06", nu });
       await nep.wachtTotStil();
       return nep.aantal("googleAds:searchStream");
     };
@@ -1030,6 +1048,10 @@ async function main(): Promise<void> {
     check("T-AQ1 per PMax-campagne precies OPERATIES_PER_PMAX_CAMPAGNE erbij", eerste10 - eerste0 === 10 * OPERATIES_PER_PMAX_CAMPAGNE, `${eerste10} - ${eerste0}`);
     check("T-AQ1 gewone nachtsync past in OPERATIES_NACHTSYNC_GEMETEN", nacht0 <= OPERATIES_NACHTSYNC_GEMETEN, `${nacht0}`);
     check("T-AQ1 de constanten liggen boven de meting (marge)", OPERATIES_PER_SYNC > eerste0 && OPERATIES_PER_NACHTSYNC > nacht0);
+    // De wekelijkse laag: een gewone nacht (niet de weekdag, niets gewijzigd) kost de wekelijkse vragen niet, wel één poort.
+    const nachtLaag = await meet(0, true, true);
+    check("T-AQ1 gewone nacht met de wekelijkse laag past in OPERATIES_NACHTSYNC_INCREMENTEEL_GEMETEN", nachtLaag <= OPERATIES_NACHTSYNC_INCREMENTEEL_GEMETEN, `${nachtLaag}`);
+    check("T-AQ1 de wekelijkse laag bespaart: gewone nacht = volle nacht - 7 wekelijkse vragen + 1 poort", nachtLaag === nacht0 - 6, `${nachtLaag} tegen ${nacht0}`);
   }
   // De eerste sync: één mechanisme, planEersteSync (lib/sync/eerste-sync.ts), ook na het automatisch toevoegen.
   check("T-AQ2 het dagplafond van de eerste sync is de waarde uit de quotasom (één bron)", EERSTE_SYNC_PER_DAG === OVERDAG_SYNCS_PER_DAG && MAX_SYNC_ALLE === OVERDAG_SYNCS_PER_DAG);
