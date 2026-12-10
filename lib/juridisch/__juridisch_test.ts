@@ -1508,8 +1508,8 @@ async function main(): Promise<void> {
     for (const [taal, md] of NL_EN) {
       const p22 = md.slice(md.indexOf("### 2.2"), md.indexOf("### 2.3"));
       const moet = taal === "nl"
-        ? ["(id, naam, valuta, tijdzone en status)", "eindadressen van de advertenties", "naam van de pagina", "laatste 30 dagen kosten", "met één klik ongedaan", "alleen zichtbaar voor het bureau zelf", "alleen een platformbeheerder", "Telefoonnummers, pixelgegevens en gegevens over personen lezen wij hiervoor niet"]
-        : ["(ID, name, currency, time zone and status)", "final URLs of the ads", "name of the page", "spend in the last 30 days", "undone with one click", "only visible to the agency itself", "only a Ctrl PPC platform administrator", "We do not read phone numbers, pixel data or data about individuals for this"];
+        ? ["(id, naam, valuta, tijdzone en status)", "eindadressen van de advertenties", "naam van de pagina", "kosten in de laatste 30 dagen, alleen het totaal", "een actieve campagne", "met één klik ongedaan", "alleen zichtbaar voor het bureau zelf", "alleen een platformbeheerder", "Telefoonnummers, pixelgegevens en gegevens over personen lezen wij hiervoor niet"]
+        : ["(ID, name, currency, time zone and status)", "final URLs of the ads", "name of the page", "spend in the last 30 days, the total only", "an active campaign", "undone with one click", "only visible to the agency itself", "only a Ctrl PPC platform administrator", "We do not read phone numbers, pixel data or data about individuals for this"];
       check(`G15 ${taal}: 2.2 beschrijft de accountcatalogus`, moet.every((w) => p22.includes(w)), JSON.stringify(moet.filter((w) => !p22.includes(w))));
       check(`G15 ${taal}: 'Waarvoor' noemt het voorstel op het domein`, sectie(md, "4.").includes(taal === "nl" ? "welk Meta-, LinkedIn- of Microsoft Advertising-account bij welke klant hoort" : "which Meta, LinkedIn or Microsoft Advertising account belongs to which client"));
     }

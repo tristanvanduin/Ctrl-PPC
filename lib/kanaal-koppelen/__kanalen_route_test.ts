@@ -66,12 +66,17 @@ const sb = (x: unknown) => x as SupabaseClient;
 
 async function main() {
   // ── Toegang ────────────────────────────────────────────────────────────────
-  const admin = { id: "u", role: "admin" as const, agencyIds: [A], isPlatform: false, scope: "all" as const };
+  // De scope van een bureau-admin is de LIJST van zijn eigen klanten (lib/auth/scope.ts), geen ALL_CLIENTS: zo komt hij
+  // hier echt binnen. Een eerste versie eiste ALL_CLIENTS en liet daarmee alleen het platform toe (zelfreview).
+  const admin = { id: "u", role: "admin" as const, agencyIds: [A], isPlatform: false, scope: ["gads-1", "gads-2", "gads-3"] as readonly string[] };
   check("G1 niet ingelogd: 401", (() => { const t = toegangKoppelscherm(null); return !t.ok && t.status === 401; })());
   check("G2 meekijker: 403", (() => { const t = toegangKoppelscherm({ ...admin, role: "viewer" }); return !t.ok && t.status === 403; })());
   check("G3 twee bureaus: 409", (() => { const t = toegangKoppelscherm({ ...admin, agencyIds: [A, B] }); return !t.ok && t.status === 409; })());
-  check("G4 een deel van de klanten in beeld: 403", (() => { const t = toegangKoppelscherm({ ...admin, role: "it", scope: ["gads-1"] }); return !t.ok && t.status === 403; })());
-  check("G5 admin van het hele bureau: het EIGEN bureau, nooit uit het verzoek", (() => { const t = toegangKoppelscherm(admin); return t.ok && t.gebruiker.agencyId === A; })());
+  check("G4 een rol die niet het hele bureau ziet: 403 (ook met connection:manage zou dat zo zijn)",
+    (() => { const t = toegangKoppelscherm({ ...admin, role: "performance_marketeer" }); return !t.ok && t.status === 403; })());
+  check("G5 admin van het bureau (scope = zijn klantenlijst): het EIGEN bureau, nooit uit het verzoek", (() => { const t = toegangKoppelscherm(admin); return t.ok && t.gebruiker.agencyId === A && !t.gebruiker.isPlatform; })());
+  check("G5b it (ook het hele bureau): toegelaten", toegangKoppelscherm({ ...admin, role: "it" }).ok);
+  check("G5c platform: toegelaten, met isPlatform", (() => { const t = toegangKoppelscherm({ ...admin, isPlatform: true, scope: "all" }); return t.ok && t.gebruiker.isPlatform; })());
 
   // ── Verzoeken ──────────────────────────────────────────────────────────────
   check("V1 onbekende actie", !leesActie({ actie: "wis_alles" }).ok);
@@ -160,6 +165,15 @@ async function main() {
     const af = await wijsVoorstelAf(sb(nep.db), gA, { clientId: "gads-2", platform: "meta", accountId: "act_1002" });
     check("H8 afwijzen", af.ok);
     const na = await leesMatrix(sb(nep.db), gA);
+    const afCel = na.beschikbaar ? na.matrix.rijen.find((r) => r.clientId === "gads-2")!.cellen.meta : null;
+    check("H9b het afgewezen voorstel staat bij het vakje, met de grootboekrij om terug te zetten", afCel?.afgewezen.length === 1 && afCel.afgewezen[0].accountId === "act_1002", JSON.stringify(afCel));
+    if (afCel?.afgewezen[0]) {
+      const t = await ongedaan(sb(nep.db), gA, afCel.afgewezen[0].koppelingId);
+      const weerTerug = await leesMatrix(sb(nep.db), gA);
+      check("H9c terugzetten: het voorstel komt terug, de koppeltabel is niet geraakt", t.ok && weerTerug.beschikbaar
+        && weerTerug.matrix.rijen.find((r) => r.clientId === "gads-2")!.cellen.meta.accountId === "act_1002"
+        && !nep.tabellen.meta_connections.some((r) => r.client_id === "gads-2"));
+    }
     check("H9 een afgewezen voorstel komt niet terug", na.beschikbaar && na.matrix.rijen.find((r) => r.clientId === "gads-2")!.cellen.meta.accountId !== "act_1002", JSON.stringify(na.beschikbaar && na.matrix.rijen.find((r) => r.clientId === "gads-2")));
   }
 

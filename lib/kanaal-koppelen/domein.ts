@@ -22,6 +22,13 @@ export const TWEEDELIGE_SUFFIXEN: ReadonlySet<string> = new Set([
   "co.in", "com.sg", "com.hk", "co.il", "com.cn", "co.kr", "com.pl", "com.es", "com.pt", "co.at", "or.at",
   "com.cy", "com.mt", "com.gr", "co.hu", "com.ua", "com.my", "co.id", "co.th", "com.ph", "com.vn", "com.co",
   "com.pe", "com.ec", "com.uy", "com.ng", "co.ke",
+  // Hosting met een subdomein per klant (het privédeel van de Public Suffix List): acme.myshopify.com en
+  // zenith.myshopify.com zijn twee winkels, niet één domein "myshopify.com". Zonder deze regels zouden alle
+  // Shopify-winkels van een bureau op hetzelfde domein lijken (zelfreview, 10 december 2026).
+  "myshopify.com", "wixsite.com", "webflow.io", "hs-sites.com", "hubspotpagebuilder.com", "herokuapp.com", "vercel.app",
+  "netlify.app", "github.io", "blogspot.com", "wordpress.com", "squarespace.com", "carrd.co", "framer.website",
+  "framer.app", "web.app", "firebaseapp.com", "azurewebsites.net", "cloudfront.net", "pages.dev", "lightspeedhq.com",
+  "mystrikingly.com", "jimdosite.com", "strato-hosting.eu",
 ]);
 
 /**
@@ -34,7 +41,13 @@ export const NEGEER_DOMEINEN: ReadonlySet<string> = new Set([
   "bing.com", "microsoft.com", "msn.com", "live.com",
   "google.com", "goo.gl", "g.page", "youtube.com", "youtu.be", "googleusercontent.com", "doubleclick.net", "googleadservices.com",
   "apple.com", "tiktok.com", "x.com", "twitter.com", "t.co", "pinterest.com",
+  "fbsbx.com", "facebook.net", "cdninstagram.com", "akamaihd.net", "gstatic.com", "bing.net", "virtualearth.net",
   "bit.ly", "tinyurl.com", "ow.ly", "buff.ly", "linktr.ee", "rebrand.ly", "cutt.ly",
+  // Marktplaatsen en formulier- of agendadiensten: veel adverteerders verwijzen ernaar, dus het domein zegt niet wie
+  // de adverteerder is (zelfreview, 10 december 2026).
+  "bol.com", "amazon.com", "amazon.nl", "amazon.de", "amazon.co.uk", "amazon.fr", "ebay.com", "etsy.com", "marktplaats.nl",
+  "zalando.nl", "booking.com", "airbnb.com", "calendly.com", "typeform.com", "eventbrite.com", "eventbrite.nl",
+  "forms.gle", "jotform.com", "tally.so",
   "example.com", "localhost",
 ]);
 

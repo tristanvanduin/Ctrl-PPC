@@ -29,6 +29,11 @@ check("D6 IP-adres telt niet", geregistreerdDomein("http://10.0.0.1/x") === null
 check("D7 ValueTrack-sjabloon telt niet", geregistreerdDomein("{lpurl}") === null);
 check("D8 rommel telt niet", geregistreerdDomein("geen url") === null && geregistreerdDomein("") === null && geregistreerdDomein(null) === null);
 check("D9 kale suffix geeft geen domein", geregistreerdDomein("co.uk") === null);
+check("D9b Shopify-winkels zijn verschillende domeinen", geregistreerdDomein("https://acme.myshopify.com/p") === "acme.myshopify.com"
+  && geregistreerdDomein("https://zenith.myshopify.com") === "zenith.myshopify.com" && geregistreerdDomein("myshopify.com") === null);
+check("D9c marktplaats en CDN tellen niet", geregistreerdDomein("https://www.bol.com/nl/p/acme") === null
+  && geregistreerdDomein("https://scontent.cdninstagram.com/x.jpg") === null && geregistreerdDomein("https://lookaside.fbsbx.com/x") === null
+  && geregistreerdDomein("https://www.amazon.co.uk/dp/1") === null);
 check("D10 label zonder suffix", domeinLabel("acme-shop.co.uk") === "acme-shop" && domeinLabel("acme.nl") === "acme");
 {
   const t = domeinenUitUrls([

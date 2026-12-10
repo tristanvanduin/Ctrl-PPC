@@ -214,6 +214,17 @@ function Vakje({ clientId, cel, vrij, voorbeeld, bezig, doe }: { clientId: strin
           )}
         </div>
       )}
+      {!voorbeeld && cel.afgewezen.length > 0 && (
+        <p className="mt-2 text-xs text-muted-foreground break-words">
+          Afgewezen:{" "}
+          {cel.afgewezen.map((a, i) => (
+            <span key={a.koppelingId}>
+              {i > 0 ? ", " : ""}{a.accountNaam ?? a.accountId}{" "}
+              <button type="button" disabled={!!bezig} className="underline" onClick={() => void doe(`${sleutel}|${a.koppelingId}`, { actie: "ongedaan", koppeling_id: a.koppelingId }, "Voorstel teruggezet.")}>terugzetten</button>
+            </span>
+          ))}
+        </p>
+      )}
       {!voorbeeld && cel.toestand !== "gekoppeld" && vrij.length > 0 && (
         <Kiezer clientId={clientId} platform={cel.platform} vrij={vrij} bezig={bezig} doe={doe} />
       )}

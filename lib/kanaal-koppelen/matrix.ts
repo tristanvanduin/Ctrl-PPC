@@ -10,7 +10,7 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { klantenlijstVoor } from "@/lib/tenancy/klanten";
-import { ALL_CLIENTS, can, type ClientScope, type Role } from "@/lib/auth/roles";
+import { ALL_CLIENTS, can, zietHeleBureau, type ClientScope, type Role } from "@/lib/auth/roles";
 import { leesKoppelingen, leesBureauToken, type Provider } from "@/lib/tenancy/koppelingen";
 import {
   kanaalGeheimBruikbaar, linkedinCredentialsVoorBureau, metaCredentialsVoorBureau, microsoftCredentialsVoorBureau,
@@ -49,6 +49,8 @@ export interface MatrixCel {
   zeker: boolean;
   nietAutomatisch: string[];
   alternatieven: { accountId: string; accountNaam: string | null; kans: number }[];
+  /** Afgewezen voorstellen voor dit vakje: met "Terugzetten" (ongedaan) komt het voorstel terug. */
+  afgewezen: { koppelingId: string; accountId: string; accountNaam: string | null }[];
   /** Alleen voor het platform: de laatste domeincontrole. Gebruikers zien hem niet. */
   controle?: { at: string | null; afwijking: string[] | null };
 }
@@ -109,7 +111,7 @@ export function matcherInvoer(m: Pick<MatrixInvoer, "klanten" | "catalogus" | "g
 
 const legeCel = (platform: Platform): MatrixCel => ({
   platform, toestand: "open", accountId: null, accountNaam: null, kans: null, bewijs: [], bron: null, koppelingId: null,
-  gemaaktAt: null, zeker: false, nietAutomatisch: [], alternatieven: [],
+  gemaaktAt: null, zeker: false, nietAutomatisch: [], alternatieven: [], afgewezen: [],
 });
 
 function bewijsUit(b: Record<string, unknown>): Bewijs[] {
@@ -128,6 +130,9 @@ export function bouwMatrix(m: MatrixInvoer): Matrix {
     const cellen = {} as Record<Platform, MatrixCel>;
     for (const platform of PLATFORMS) {
       const cel = legeCel(platform);
+      cel.afgewezen = m.grootboek
+        .filter((g) => g.stand === "afgewezen" && g.platform === platform && g.clientId === k.clientId)
+        .map((g) => ({ koppelingId: g.id, accountId: g.accountId, accountNaam: naamVan.get(`${platform}|${g.accountId}`) ?? null }));
       const boek = m.grootboek.find((g) => g.stand === "gekoppeld" && g.platform === platform && g.clientId === k.clientId);
       const buiten = m.koppelRijen.find((r) => r.platform === platform && r.clientId === k.clientId);
       if (boek) {
@@ -361,9 +366,11 @@ export type Toegang =
   | { ok: false; status: 400 | 401 | 403 | 409; error: string };
 
 /**
- * Wie het scherm Koppelingen mag gebruiken: ingelogd, het recht connection:manage, precies één bureau, en het HELE
- * bureau in beeld (scope ALL_CLIENTS). Dat laatste omdat de toewijzing één-op-één over alle klanten van het bureau
- * gaat: wie maar een deel ziet, zou een account bij een klant buiten zijn zicht kunnen weghalen of claimen.
+ * Wie het scherm Koppelingen mag gebruiken: ingelogd, het recht connection:manage, precies één bureau, en een rol die
+ * het HELE bureau ziet (zietHeleBureau, dezelfde set als app_ziet_hele_bureau in de database) of het platform. Dat
+ * laatste omdat de toewijzing één-op-één over alle klanten van het bureau gaat: wie maar een deel ziet, zou een
+ * account bij een klant buiten zijn zicht kunnen weghalen of claimen. (Let op: de scope van een bureau-admin is GEEN
+ * ALL_CLIENTS maar de lijst van zijn eigen klanten, lib/auth/scope.ts; ALL_CLIENTS is alleen voor het platform.)
  */
 export function toegangKoppelscherm(
   user: { id: string; role: Role | null; agencyIds: string[]; isPlatform: boolean; scope: ClientScope } | null,
@@ -372,7 +379,7 @@ export function toegangKoppelscherm(
   if (!can(user.role, "connection:manage")) return { ok: false, status: 403, error: "Je hebt geen recht om koppelingen te beheren." };
   if (user.agencyIds.length === 0) return { ok: false, status: 400, error: "Geen bureau aan deze gebruiker gekoppeld" };
   if (user.agencyIds.length > 1) return { ok: false, status: 409, error: "Je account hoort bij meer dan één bureau; koppelingen beheren kan alleen met een account van één bureau." };
-  if (user.scope !== ALL_CLIENTS) return { ok: false, status: 403, error: "Koppelingen per bureau beheren kan alleen wie alle klanten van het bureau ziet." };
+  if (!user.isPlatform && !zietHeleBureau(user.role)) return { ok: false, status: 403, error: "Koppelingen per bureau beheren kan alleen wie alle klanten van het bureau ziet." };
   return { ok: true, gebruiker: { agencyId: user.agencyIds[0], userId: user.id, isPlatform: user.isPlatform } };
 }
 

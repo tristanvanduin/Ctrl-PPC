@@ -75,5 +75,8 @@ de echte matcher). Elke schrijfactie: 503, zonder platformaanroep. De domeincont
   "buiten dit scherm gekoppeld", zonder "Ongedaan maken". De unieke indexen van 137 gelden ook daar.
 - **Plannen**: de wekelijkse controle (`/api/cron/kanaal-domeincontrole`) staat niet in `vercel.json`; de regel staat
   in de kop van de route. Pas na 137 en met akkoord.
+- **Automatisch na het koppelen van een platform**: de eerste zoekronde start nu met de knop "Accounts opnieuw zoeken"
+  (of de wekelijkse ronde); de OAuth-callback van Meta, LinkedIn en Microsoft roept hem (nog) niet aan.
+- **De domeincontrole** kijkt alleen naar koppelingen in het grootboek, niet naar koppelingen van de oude weg.
 - **De gewichten** zijn niet geijkt op echte bureaus; na de eerste echte ronde de voorstellen naast de bevestigingen
   leggen (het grootboek heeft kans en bewijs per koppeling).

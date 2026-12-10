@@ -112,7 +112,7 @@ export async function vervangCatalogus(
   // Twee soorten rijen: met gelezen signalen (alles schrijven) en zonder (alleen de basis, zodat de signalen van een
   // vorige ronde blijven staan als een account deze keer buiten de grens of de deadline viel).
   const basis = (r: CatalogusRij) => ({
-    agency_id: agencyId, platform, account_id: r.accountId, naam: r.naam?.slice(0, 300) ?? null, valuta: r.valuta, tijdzone: r.tijdzone,
+    agency_id: agencyId, platform, account_id: r.accountId, naam: r.naam?.slice(0, 300) ?? null, valuta: r.valuta, tijdzone: r.tijdzone?.slice(0, 64) ?? null,
     status: r.status?.slice(0, 40) ?? null, customer_id: r.customerId, opgehaald_at: nu,
   });
   const vol = eigen.filter((r) => r.signalenGelezen).map((r) => ({
