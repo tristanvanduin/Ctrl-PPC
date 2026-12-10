@@ -4,6 +4,7 @@ import { useState, useEffect } from "react";
 import { type ClientHistoricalData } from "./types";
 import { googleDataUitAntwoord, googleKlantnummer, type GoogleAntwoord } from "./api/adapter";
 import { maakZaadbak, type Zaad } from "./overzicht/zaadbak";
+import { RUSTIGE_MELDING } from "./google-db/rustige-fout";
 
 export interface ConversionAction {
   id: string;
@@ -103,6 +104,8 @@ export interface ClientDataState {
   data: ClientHistoricalData | null;
   loading: boolean;
   error: string | null;
+  /** Alleen voor een platformbeheerder (de route zet hem alleen dan): één korte technische regel bij de fout. */
+  technisch?: string;
   source: "api" | "mock";
   googleAdsCustomerId?: string;
   campaigns?: ApiCampaignRow[];
@@ -265,8 +268,11 @@ export function useClientData(clientId: string): ClientDataState {
     antwoord
       .then((apiData) => {
         if (apiData.error) {
+          // De route geeft een rustige zin (lib/google-db/rustige-fout.ts), nooit de ruwe Google- of databasetekst;
+          // een platformbeheerder krijgt er een korte technische regel bij (`technisch`).
           const result: ClientDataState = {
-            data: null, loading: false, error: apiData.error, source: "api", googleAdsCustomerId,
+            data: null, loading: false, error: RUSTIGE_MELDING, source: "api", googleAdsCustomerId,
+            ...(typeof apiData.technisch === "string" ? { technisch: apiData.technisch } : {}),
           };
           setState(result);
           return;
@@ -301,11 +307,12 @@ export function useClientData(clientId: string): ClientDataState {
 
         setState(result);
       })
-      .catch((err) => {
+      .catch(() => {
         setState({
           data: null,
           loading: false,
-          error: err instanceof Error ? err.message : "Onbekende fout",
+          // Een netwerkfout: dezelfde rustige zin, geen technische tekst in beeld.
+          error: RUSTIGE_MELDING,
           source: "api",
           googleAdsCustomerId,
         });

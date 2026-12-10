@@ -341,3 +341,66 @@ export async function noteerQuotumUitgesteld(
   }
   return { ok: true, fout: null, geschreven: rijen.length };
 }
+
+// ── Live lezingen buiten de syncs: het dagplafond (10 december 2026) ──────────────────────────────────────────
+//
+// Sinds 10 december leest geen paginaweergave, tabbladwissel of periodewissel nog live bij Google: het dashboard,
+// de bel, Vandaag, Portfolio, de rapporten, de analyses, Code Rood en God View lezen uit de database die de
+// nachtsync vult (lib/google-db/). Wat er nog live gaat, is een bewuste handeling of iets wat de database niet
+// heeft (lib/google-db/live-uitzondering.ts houdt de lijst):
+//   - "Verbinding testen" op Instellingen (listAccessibleCustomers, 1-2 operaties);
+//   - het openen van de Google-sectie van Instellingen: de MCC-keuze en de accountlijst (2 + K);
+//   - de Second Opinion: locatietargeting, URL-uitbreiding, targeting per advertentiegroep en frequentie (5);
+//   - de zoektermanalyse: de locatietargeting (2).
+// Die vallen samen onder EEN plafond per quotumdag (vanaf quotumDagStart), ruim onder de grens: de nachtsync
+// (~1.450, slechtste dag hoger: A6), de ontdekking (tot MAX_ONTDEK_OPERATIES_PER_NACHT) en de syncs overdag
+// (OVERDAG_SYNCS_PER_DAG) gaan voor. Boven het plafond geen aanroep: de aanroeper toont de opgeslagen stand of
+// laat het onderdeel leeg ("vandaag niet opgehaald"), nooit een fout van Google.
+//
+// NIET onder dit plafond: koppelen, het MCC kiezen, accounts toevoegen en de automatische ontdekking na het
+// koppelen (die hebben hun eigen rem: eens per 10 minuten per bureau, en de lijsten tellen mee in de quotasom
+// van lib/tenancy/google-accountkeuze-tekst.ts), en de syncs zelf (hun eigen dagplafond, lib/sync/eerste-sync.ts).
+// Het plafond staat ook niet in de quotasom BESTAANDE_KLANTEN_BINNEN_QUOTA (net als de lijsten overdag): hij is
+// een bovengrens op wat er naast de syncs mag, geen voorspelling.
+//
+// VOORRANG VOOR DE NACHTSYNC. Vanaf de reset tot NACHTSYNC_VOORRANG_MINUTEN na het schema van de nachtsync gaat er
+// geen live lezing: in dat venster haalt de nachtsync (08:15 UTC) zijn ~1.450 operaties op, en een live lezing
+// zou daar van afsnoepen.
+//
+// WAAR DE TELLER WOONT: in alerts_log (bestaande tabel, RLS aan zonder policy: alleen de service role), één rij
+// per lezing met event_type LIVE_LEZING_EVENT en de operaties in dedupe_key. Geen nieuwe tabel, dus geen migratie.
+// Reserveren, dan tellen: eerst de rij, dan de som; komt die boven het plafond, dan gaat de eigen rij weer weg en
+// volgt er geen aanroep. Twee gelijktijdige lezingen kunnen elkaar zo allebei weigeren, nooit allebei doorlaten.
+// Is de teller niet te lezen of te schrijven, dan geen aanroep (dicht bij twijfel).
+
+/** Hoogstens zoveel Google-operaties per quotumdag voor live lezingen buiten de syncs, platformbreed. */
+export const LIVE_PLAFOND_PER_QUOTUMDAG = 100;
+
+/** Zoveel minuten na het schema van de nachtsync (NACHTSYNC_SCHEMA) gaat er nog geen live lezing. */
+export const NACHTSYNC_VOORRANG_MINUTEN = 75;
+
+/** event_type van de tellerrijen in alerts_log. */
+export const LIVE_LEZING_EVENT = "google_live_lezing";
+
+export type LiveWeigering = "nachtsync" | "plafond";
+
+/** Het venster waarin de nachtsync voorgaat: [quotumDagStart, vandaag NACHTSYNC_SCHEMA + NACHTSYNC_VOORRANG_MINUTEN). */
+export function nachtsyncVenster(nuMs: number): { van: number; tot: number } {
+  const van = quotumDagStart(nuMs);
+  const [minuut, uur] = NACHTSYNC_SCHEMA.split(" ").map(Number);
+  const dag = new Date(van);
+  const schema = Date.UTC(dag.getUTCFullYear(), dag.getUTCMonth(), dag.getUTCDate(), uur, minuut);
+  return { van, tot: schema + NACHTSYNC_VOORRANG_MINUTEN * 60_000 };
+}
+
+/**
+ * Mag een live lezing van `gevraagd` operaties nu, met `gebruikt` al opgemaakt deze quotumdag (de eigen reservering
+ * meegeteld of niet: `gebruikt` is wat er naast deze lezing staat)? Puur; lib/sync/live-plafond.ts leest en schrijft
+ * de teller.
+ */
+export function liveLezingToegestaan(nuMs: number, gebruikt: number, gevraagd: number): { ok: true } | { ok: false; reden: LiveWeigering } {
+  const v = nachtsyncVenster(nuMs);
+  if (nuMs >= v.van && nuMs < v.tot) return { ok: false, reden: "nachtsync" };
+  if (gebruikt + gevraagd > LIVE_PLAFOND_PER_QUOTUMDAG) return { ok: false, reden: "plafond" };
+  return { ok: true };
+}

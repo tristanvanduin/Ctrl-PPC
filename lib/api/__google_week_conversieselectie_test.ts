@@ -66,10 +66,14 @@ async function main() {
   check("zonder selectie: alles, zoals voorheen (18)", zonder.every((r) => r.conversions === 18), JSON.stringify(zonder.map((r) => r.conversions)));
   check("zonder selectie één ongesegmenteerde vraag", vragen.length === 1 && !/conversion_action/.test(vragen[0]));
 
-  console.log("de client-data-route geeft de selectie aan beide weekaanroepen");
+  // Sinds 10 december 2026 leest de client-data-route de weken uit ads_account_weekly; de selectie zit in de rijen,
+  // dus de SYNC moet hem meegeven (lib/sync/orchestrator.ts).
+  console.log("de sync geeft de selectie aan de weekaanroep (ads_account_weekly)");
+  const orch = readFileSync(join(__dirname, "..", "sync", "orchestrator.ts"), "utf8");
+  const weekAanroepen = orch.match(/getAccountMetricsByWeek\(credentials,[^\n]*/g) ?? [];
+  check("de weekaanroep van de sync heeft convActionIds", weekAanroepen.length >= 1 && weekAanroepen.every((a) => /convActionIds\s*\)/.test(a)), JSON.stringify(weekAanroepen));
   const route = readFileSync(join(__dirname, "..", "..", "app/api/google-ads/client-data/route.ts"), "utf8");
-  const weekAanroepen = route.match(/getAccountMetricsByWeek\([^)]*\)/g) ?? [];
-  check("twee weekaanroepen, allebei met convActionIds", weekAanroepen.length === 2 && weekAanroepen.every((a) => /convActionIds\s*\)$/.test(a)), JSON.stringify(weekAanroepen));
+  check("de client-data-route vraagt Google geen weken meer", !/getAccountMetricsByWeek\(/.test(route));
 
   console.log(`\n${passed} geslaagd, ${failed} gefaald`);
   process.exit(failed > 0 ? 1 : 0);

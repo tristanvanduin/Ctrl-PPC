@@ -210,7 +210,9 @@ async function main() {
   const wortel = join(import.meta.dirname, "..", "..");
   const helpers = zonderCommentaar(readFileSync(join(wortel, "lib/analysis/helpers.ts"), "utf8"));
   check("helpers.ts leest GOOGLE_ADS_DEVELOPER_TOKEN niet zelf", !helpers.includes("GOOGLE_ADS_DEVELOPER_TOKEN"));
-  check("T-C8: helpers.ts gebruikt credentialsVoorKlant(supabase, clientId)", helpers.includes("credentialsVoorKlant(supabase, clientId)"));
+  // Sinds 10 december 2026 leest fetchClientContext de conversieacties uit ads_conversion_actions, niet live: dan
+  // heeft hij ook geen credentials meer nodig (lib/google-db/conversieacties-uit-db.ts).
+  check("T-C8: helpers.ts leest de conversieacties uit de database, zonder credentials", helpers.includes("leesConversieactiesUitDb(supabase, clientId)") && !helpers.includes("credentialsVoorKlant(") && !/getConversionActions\(/.test(helpers));
   check("T-C8: helpers.ts roept credentialsUitOmgeving niet aan", !helpers.includes("credentialsUitOmgeving("));
 
   // /api/connections: GEDRAG, niet de brontekst (review ronde 2). Zonder Supabase-configuratie geeft

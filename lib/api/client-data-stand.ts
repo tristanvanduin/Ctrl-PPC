@@ -52,6 +52,28 @@ export function maandbronDataStand(
 }
 
 /**
+ * Een bron die de sync vult (de echte Google-klanten sinds 10 december 2026, lib/google-db/client-data-uit-db.ts):
+ * definitief t/m de dag vóór de laatste geslaagde sync, nooit later dan gisteren.
+ *
+ * NIET begrensd op de nieuwste maandrij, anders dan een geseede demo (maandbronDataStand): de sync vraagt elke nacht
+ * het hele venster, en een maand zonder rij is daar een echte nul (een gepauzeerd account), geen ontbrekende data. Met
+ * die grens kreeg een account dat in augustus stilviel, bekeken in december, augustus als laatste volle maand en een
+ * prognose over september t/m november: maanden die al voorbij waren (zie gerealiseerdTotMaand). Zonder geslaagde
+ * sync: de regel van de maandbron (de nieuwste rij), want dan weet niemand tot waar er gevraagd is.
+ */
+export function syncbronDataStand(
+  laatsteMaand: string | null | undefined,
+  laatsteSync: string | null | undefined,
+  nu: string = today(),
+): DataStandSamen {
+  const syncDag = laatsteSync && /^\d{4}-\d{2}-\d{2}/.test(String(laatsteSync)) ? String(laatsteSync).slice(0, 10) : null;
+  if (!syncDag) return maandbronDataStand(laatsteMaand, null, nu);
+  const dagVoorSync = addDays(syncDag, -1);
+  const gisteren = addDays(nu, -1);
+  return standOp(dagVoorSync > gisteren ? gisteren : dagVoorSync, nu);
+}
+
+/**
  * realizedThroughMonth voor het jaar `currentYear`: de laatste volle maand van de stand, zodra er
  * in dat jaar t/m die maand minstens één rij is. 0 als er in dat jaar nog geen volle maand met
  * data is (in januari, of als de data in een eerder jaar stopte).

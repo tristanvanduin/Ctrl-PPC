@@ -21,7 +21,11 @@ import { googleAdsMonthlyToApiData } from "./adapter";
 import { gepaardeTotalen, type BronReeks, type Totalen } from "@/lib/period/apply-period";
 import type { PeriodRange } from "@/lib/period/period-range";
 
-/** Hoeveel kalenderjaren vóór het lopende jaar de Google-routes ophalen. */
+/**
+ * Hoeveel kalenderjaren vóór het lopende jaar de Google-routes LIVE ophaalden. Sinds 10 december 2026 lezen ze uit de
+ * database (lib/google-db/), die de historie heeft die de sync bewaart (24 maanden); deze waarde is alleen nog de
+ * terugvalgrens van googleLaadgrens (lib/use-channel-period-data.ts) voor een antwoord zonder `laadgrens`.
+ */
 export const HISTORIE_JAREN = 5;
 
 /**

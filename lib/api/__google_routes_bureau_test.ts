@@ -100,76 +100,40 @@ async function main() {
   const post = (pad: string, body: unknown) => new NextRequest(`http://x${pad}`, { method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json" } });
   const geenPlatform = () => googleVerzoeken.every((v) => !v.auth.includes("PLATFORM")) && !tokenWissels.includes("rt-PLATFORM");
 
-  // ── T-R1: overview, twee bureaus ─────────────────────────────────────────────
-  console.log("overview: elk account met het token van zijn eigen bureau (T-R1)");
-  staat = standaardStaat(); wis();
-  let r = await overview.GET(get("/api/google-ads/overview?customerIds=123,456&start=2026-01&end=2026-03"));
-  check("T-R1: 200", r.status === 200, String(r.status));
-  const v123 = googleVerzoeken.filter((v) => v.klant === "123");
-  const v456 = googleVerzoeken.filter((v) => v.klant === "456");
-  check("T-R1: 123 (bureau A) alleen met Bearer at-rt-A", v123.length > 0 && v123.every((v) => v.auth === "Bearer at-rt-A"), JSON.stringify(v123.map((v) => v.auth)));
-  check("T-R1: 456 (bureau B) alleen met Bearer at-rt-B", v456.length > 0 && v456.every((v) => v.auth === "Bearer at-rt-B"), JSON.stringify(v456.map((v) => v.auth)));
-  check("T-R1: nooit het platformtoken (geen verzoek, geen tokenwissel)", geenPlatform(), JSON.stringify({ tokenWissels }));
-
-  // ── T-R2: een klant zonder bureau ─────────────────────────────────────────────
-  console.log("\noverview: een klant zonder bureau (T-R2)");
-  staat = standaardStaat(); wis();
-  r = await overview.GET(get("/api/google-ads/overview?customerIds=123,789&start=2026-01&end=2026-03"));
-  let body = await r.json() as { accounts: { customerId: string; error?: string; toestand?: string; opnieuwKoppelen?: boolean; ytd?: unknown }[] };
-  const a789 = body.accounts.find((x) => x.customerId === "789");
-  check("T-R2: 789 krijgt een fout met toestand geen_bureau", !!a789?.error && a789?.toestand === "geen_bureau", JSON.stringify(a789));
-  check("T-R2: geen searchStream voor 789", !googleVerzoeken.some((v) => v.klant === "789"));
-  check("T-R2: 123 krijgt gewoon data", body.accounts.some((x) => x.customerId === "123" && !x.error) && googleVerzoeken.some((v) => v.klant === "123"), JSON.stringify(body.accounts));
-
-  // ── T-R3: een ingetrokken bureau ──────────────────────────────────────────────
-  console.log("\noverview: bureau B ingetrokken (T-R3)");
-  staat = standaardStaat(); staat.koppelingen.B = { status: "ingetrokken", token: null }; wis();
-  r = await overview.GET(get("/api/google-ads/overview?customerIds=123,456&start=2026-01&end=2026-03"));
-  body = await r.json() as typeof body;
-  const a456 = body.accounts.find((x) => x.customerId === "456");
-  check("T-R3: 456 -> ingetrokken, opnieuwKoppelen", a456?.toestand === "ingetrokken" && a456?.opnieuwKoppelen === true, JSON.stringify(a456));
-  check("T-R3: geen searchStream voor 456, en nooit het platformtoken", !googleVerzoeken.some((v) => v.klant === "456") && geenPlatform(), JSON.stringify(googleVerzoeken));
-  check("T-R3: 123 (bureau A) gaat door", googleVerzoeken.some((v) => v.klant === "123"));
-
-  // ── T-R4: accounts niet leesbaar ──────────────────────────────────────────────
-  console.log("\noverview: accounts niet leesbaar (T-R4)");
-  staat = standaardStaat(); wis();
-  r = await overview.GET(get("/api/google-ads/overview?customerIds=123,456&start=2026-01&end=2026-03"));
-  check("T-R4: precies één accounts-lezing voor twee klanten", staat.vragen.filter((u) => u.includes("/rest/v1/accounts")).length === 1, staat.vragen.join(" | "));
-  check("T-R4: één agency_connections-lezing per bureau (2)", staat.vragen.filter((u) => u.includes("/rest/v1/agency_connections")).length === 2, staat.vragen.join(" | "));
-  staat = standaardStaat(); staat.accountsFout = true; wis();
-  r = await overview.GET(get("/api/google-ads/overview?customerIds=123,456&start=2026-01&end=2026-03"));
-  check("T-R4: leesfout op accounts -> 500", r.status === 500, String(r.status));
-  check("T-R4: en geen enkel Google-verzoek", googleVerzoeken.length === 0 && tokenWissels.length === 0);
-
-  // ── T-R5 en T-R6: client-data ─────────────────────────────────────────────────
-  console.log("\nclient-data (T-R5, T-R6)");
-  staat = standaardStaat(); wis();
-  r = await clientData.GET(get("/api/google-ads/client-data?customerId=456"));
-  check("T-R5: client-data 456 (bureau B): alle searchStream-verzoeken met Bearer at-rt-B",
-    googleVerzoeken.length > 0 && googleVerzoeken.every((v) => v.auth === "Bearer at-rt-B" && v.klant === "456"), JSON.stringify({ status: r.status, n: googleVerzoeken.length, auths: [...new Set(googleVerzoeken.map((v) => v.auth))] }));
-  check("T-R5: nooit het token van A of van het platform", !tokenWissels.includes("rt-A") && geenPlatform(), JSON.stringify(tokenWissels));
-  staat = standaardStaat(); wis();
-  r = await clientData.GET(get("/api/google-ads/client-data?customerId=789"));
-  body = await r.json() as never;
-  check("T-R6: client-data 789 -> 409 geen_bureau", r.status === 409 && (body as unknown as { toestand: string }).toestand === "geen_bureau", `${r.status} ${JSON.stringify(body)}`);
-  check("T-R6: nul Google-verzoeken", googleVerzoeken.length === 0 && tokenWissels.length === 0);
-  staat = standaardStaat(); staat.koppelingen.B = { status: "verlopen", token: "rt-B" }; wis();
-  r = await clientData.GET(get("/api/google-ads/client-data?customerId=456"));
-  const kapot = await r.json() as { error: string; toestand: string; opnieuwKoppelen: boolean };
-  check("client-data met een kapotte koppeling: 409 kapot, opnieuw koppelen, nul Google-verzoeken",
-    r.status === 409 && kapot.toestand === "kapot" && kapot.opnieuwKoppelen && googleVerzoeken.length === 0, `${r.status} ${JSON.stringify(kapot)}`);
+  // ── T-R1 t/m T-R7 (sinds 10 december 2026): overview en client-data lezen uit de DATABASE ────────────────
+  // De routes lazen live bij Google met de koppeling van het bureau; dat maakte met paginaweergaven het dagquotum
+  // op. Nu gaat er geen enkel Google-verzoek en geen tokenwissel meer uit, wat de koppeling ook is (actief, geen
+  // bureau, ingetrokken, verlopen of een dood token). De bureaugrens zit in het klantslot (vereisKlantToegangUitBody,
+  // toegestaneKlanten), en de database-lezing gaat per client_id. Broncheck: lib/google-db/__geen_live_lezing_test.ts.
+  console.log("overview en client-data: geen Google-verzoek, wat de koppeling ook is (T-R1 t/m T-R6)");
+  const gevallen: [string, () => NepBureauStaat][] = [
+    ["twee actieve bureaus", standaardStaat],
+    ["bureau B ingetrokken", () => { const st = standaardStaat(); st.koppelingen.B = { status: "ingetrokken", token: null }; return st; }],
+    ["bureau B verlopen", () => { const st = standaardStaat(); st.koppelingen.B = { status: "verlopen", token: "rt-B" }; return st; }],
+    ["bureau B met een dood token", () => { const st = standaardStaat(); st.koppelingen.B = { status: "actief", token: "rt-dood-B1" }; return st; }],
+  ];
+  let r: Response;
+  for (const [naam, maak] of gevallen) {
+    staat = maak(); wis();
+    r = await overview.GET(get("/api/google-ads/overview?customerIds=123,456,789&start=2026-01&end=2026-03"));
+    const ov = await r.json() as { accounts: { customerId: string; error?: string }[] };
+    check(`overview (${naam}): 200, drie accounts, geen fout per account`, r.status === 200 && ov.accounts.length === 3 && ov.accounts.every((x) => !x.error), JSON.stringify(ov));
+    check(`overview (${naam}): nul Google-verzoeken, nul tokenwissels`, googleVerzoeken.length === 0 && tokenWissels.length === 0, JSON.stringify({ googleVerzoeken, tokenWissels }));
+    check(`overview (${naam}): leest ads_account_monthly`, overig.some((u) => u.includes("/rest/v1/ads_account_monthly")) || staat.vragen.some((u) => u.includes("ads_account_monthly")), JSON.stringify(overig));
+    wis();
+    r = await clientData.GET(get("/api/google-ads/client-data?customerId=456"));
+    const cd = await r.json() as { geenSyncData?: boolean; error?: string };
+    check(`client-data (${naam}): 200 uit de database (nog niets gesynchroniseerd: geenSyncData)`, r.status === 200 && cd.geenSyncData === true && !cd.error, `${r.status} ${JSON.stringify(cd).slice(0, 200)}`);
+    check(`client-data (${naam}): nul Google-verzoeken, nul tokenwissels, nooit 'verlopen' gezet`, googleVerzoeken.length === 0 && tokenWissels.length === 0 && koppelingUpdates.length === 0, JSON.stringify({ googleVerzoeken, tokenWissels, koppelingUpdates }));
+  }
 
   // ── T-R7: /api/google-ads ─────────────────────────────────────────────────────
   console.log("\n/api/google-ads (T-R7)");
   staat = standaardStaat(); wis();
-  r = await googleAds.GET(get("/api/google-ads?action=campaigns&customerId=123&startDate=2026-01-01&endDate=2026-03-31"));
-  check("T-R7: campaigns voor 123 met at-rt-A", r.status === 200 && googleVerzoeken.length > 0 && googleVerzoeken.every((v) => v.auth === "Bearer at-rt-A"), `${r.status} ${JSON.stringify(googleVerzoeken)}`);
-  wis();
-  r = await googleAds.GET(get("/api/google-ads?action=campaigns&customerId=789&startDate=2026-01-01&endDate=2026-03-31"));
-  check("T-R7: customerId 789 -> 409, nul Google-verzoeken", r.status === 409 && googleVerzoeken.length === 0, String(r.status));
-  r = await googleAds.GET(get("/api/google-ads?action=campaigns"));
-  check("T-R7: zonder customerId -> 400", r.status === 400, String(r.status));
+  for (const actie of ["campaigns", "account-monthly", "account-weekly", "conversion-actions"]) {
+    r = await googleAds.GET(get(`/api/google-ads?action=${actie}&customerId=123&startDate=2026-01-01&endDate=2026-03-31`));
+    check(`T-R7: action=${actie} bestaat niet meer -> 400, nul Google-verzoeken`, r.status === 400 && googleVerzoeken.length === 0, String(r.status));
+  }
   r = await googleAds.GET(get("/api/google-ads?action=onzin&customerId=123"));
   check("T-R7: action=onzin -> 400", r.status === 400, String(r.status));
   wis();
@@ -213,8 +177,9 @@ async function main() {
     !overig.some((u) => u.includes("credit_ledger") || u.includes("openrouter")) && googleVerzoeken.length === 0, JSON.stringify(overig));
   wis();
   r = await zoektermen.POST(post("/api/analysis/search-terms", { client_id: "gads-456", customerId: "456" }));
-  check("T-R9: gads-456 (bureau B): alle searchStream-verzoeken met Bearer at-rt-B",
-    googleVerzoeken.length > 0 && googleVerzoeken.every((v) => v.auth === "Bearer at-rt-B"), JSON.stringify({ status: r.status, auths: [...new Set(googleVerzoeken.map((v) => v.auth))] }));
+  // Sinds 10 december 2026 leest de zoektermanalyse uit de database: nul searchStream-verzoeken.
+  check("T-R9: gads-456 (bureau B): nul searchStream-verzoeken (de invoer komt uit de database)",
+    googleVerzoeken.length === 0, JSON.stringify({ status: r.status, n: googleVerzoeken.length }));
   check("T-R9: geen zoektermen -> 404 vóór elke modelaanroep", r.status === 404 && !overig.some((u) => u.includes("openrouter")), `${r.status} ${JSON.stringify(overig.filter((u) => !u.startsWith("http://sb.invalid")))}`);
   check("T-R9: nooit het platformtoken", geenPlatform());
 
@@ -223,25 +188,9 @@ async function main() {
   // refresh failed: {"error":"invalid_grant"...}" en lieten de koppeling op 'actief' tot de nachtsync.
   // Nu: de vaste 409 "koppel opnieuw" en de koppeling van DAT bureau meteen op 'verlopen'.
   console.log("\nDood bureautoken in de leesroutes (T-R10)");
-  const verlopenVan = (bureau: string) => koppelingUpdates.some((u) => u.body.status === "verlopen" && u.url.includes(`agency_id=eq.${bureau}`) && u.url.includes("provider=eq.google_ads"));
-  type KapotBody = { error?: string; toestand?: string; opnieuwKoppelen?: boolean };
-  staat = standaardStaat(); staat.koppelingen.B = { status: "actief", token: "rt-dood-B1" }; wis();
-  r = await clientData.GET(get("/api/google-ads/client-data?customerId=456"));
-  let kb = await r.json() as KapotBody;
-  check("T-R10 client-data: 409 kapot met opnieuwKoppelen, niet 500", r.status === 409 && kb.toestand === "kapot" && kb.opnieuwKoppelen === true, `${r.status} ${JSON.stringify(kb)}`);
-  check("T-R10 client-data: de body noemt invalid_grant niet (vaste melding)", !JSON.stringify(kb).includes("invalid_grant") && /Koppel opnieuw/.test(kb.error ?? ""), JSON.stringify(kb));
-  check("T-R10 client-data: koppeling van bureau B op 'verlopen', niet die van A", verlopenVan("B") && !verlopenVan("A"), JSON.stringify(koppelingUpdates));
-  staat = standaardStaat(); staat.koppelingen.A = { status: "actief", token: "rt-dood-A2" }; wis();
-  r = await googleAds.GET(get("/api/google-ads?action=campaigns&customerId=123&startDate=2026-01-01&endDate=2026-03-31"));
-  kb = await r.json() as KapotBody;
-  check("T-R10 /api/google-ads: 409 kapot, koppeling van A op 'verlopen'", r.status === 409 && kb.toestand === "kapot" && verlopenVan("A"), `${r.status} ${JSON.stringify(kb)} ${JSON.stringify(koppelingUpdates)}`);
-  staat = standaardStaat(); staat.koppelingen.B = { status: "actief", token: "rt-dood-B3" }; wis();
-  r = await overview.GET(get("/api/google-ads/overview?customerIds=123,456&start=2026-01&end=2026-03"));
-  body = await r.json() as typeof body;
-  const d456 = body.accounts.find((x) => x.customerId === "456");
-  check("T-R10 overview: 456 -> toestand kapot, opnieuwKoppelen, geen ruwe tekst; 123 gaat door",
-    d456?.toestand === "kapot" && d456?.opnieuwKoppelen === true && !String(d456?.error).includes("invalid_grant")
-    && body.accounts.some((x) => x.customerId === "123" && !x.error) && verlopenVan("B"), JSON.stringify(body.accounts));
+  // client-data, overview en /api/google-ads lezen niet meer live (zie T-R1 t/m T-R7): daar kan geen dood token
+  // meer opduiken. De zoektermroute en de Merchant-route lezen de koppeling nog wel (zie T-R8, T-R9).
+  check("T-R10: geen leesroute zette een koppeling op 'verlopen'", koppelingUpdates.length === 0, JSON.stringify(koppelingUpdates));
 
   // ── De bron: waar de toegang gelezen wordt, en met welk clientId ──────────────
   console.log("\nDe bron");

@@ -5,6 +5,7 @@
 // of een ruwe Google-fout.
 import { getAuthUser } from "@/lib/auth/server";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
+import { lijstDepsOnderPlafond, LIJST_NIET_NU } from "@/lib/tenancy/google-lijst-plafond";
 import { leesMccKeuze, normaliseerGoogleId, toegangGoogleAccountkeuze, wijzigMcc } from "@/lib/tenancy/google-accountkeuze";
 
 export const dynamic = "force-dynamic";
@@ -17,7 +18,10 @@ export async function GET() {
   const db = getSupabaseAdmin();
   if (!db) return Response.json({ error: "Database niet geconfigureerd" }, { status: 500 });
 
-  const uit = await leesMccKeuze(db, toegang.agencyId);
+  // Live (de lijst van Google) onder het dagplafond van lib/sync/quotum.ts; boven het plafond een rustige zin.
+  const plafond = lijstDepsOnderPlafond(db, toegang.agencyId, "instellingen_mcc");
+  const uit = await leesMccKeuze(db, toegang.agencyId, plafond.deps);
+  if (!uit.ok && plafond.geweigerd()) return Response.json({ error: LIJST_NIET_NU, reden: "niet_nu" }, { status: 503 });
   if (!uit.ok) return Response.json({ error: uit.error, reden: uit.reden ?? null }, { status: uit.status });
   return Response.json({
     mcc: uit.mcc, mccInLijst: uit.mccInLijst, managers: uit.managers,

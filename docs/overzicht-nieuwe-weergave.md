@@ -88,7 +88,7 @@ De cookie `kanaalbalk` hoort hier **niet** bij: alleen de nieuwe weergave schrij
 
 ## Wat je moet weten voor je de cijfers vergelijkt
 
-**De hoofdgrafiek en de kanaaltabel lezen Google uit een andere bron.** De tegels, de kanaalkaarten en de hoofdgrafiek lezen Google live bij Google. De ring en de kanaaltabel op "Alle kanalen" lezen de gesynchroniseerde database. Loopt de Google-sync achter, dan tonen die twee voor dezelfde maand andere kosten. Dat staat er dan: in de kaart "Kanaaltotalen en maanden per kanaal" verschijnt een regel met de maanden waarin het uiteenloopt en beide totalen. Lopen ze gelijk, dan staat er niets. De oplossing zit in de sync, niet in het scherm.
+**Google komt overal uit de database (sinds 10 december 2026).** De tegels, de kanaalkaarten, de hoofdgrafiek, de ring en de kanaaltabel lezen Google uit dezelfde tabellen die de nachtsync vult; geen enkele paginaweergave, tabbladwissel of periodewissel leest nog live bij Google (het dagquotum ging op aan paginaweergaven; `lib/google-db/client-data-uit-db.ts`). Grafiek en tabel kunnen dus niet meer uit elkaar lopen doordat de een live leest en de ander de sync. De regel "Kanaaltotalen en maanden per kanaal" met de maanden waarin ze uiteenlopen blijft staan als vangnet; hij hoort leeg te blijven. De lopende maand loopt tot de laatste sync, niet tot gisteren.
 
 **Het budgetadvies staat nu op elk tabblad open**, ook op Meta, LinkedIn en Microsoft, waar het eerder niet stond. Het rekent op het conversiedoel van het kanaal, en dat is vaak een schatting (vorig jaar plus tien procent). De zin zegt dat erbij. Of je het advies per kanaal wilt zien is een keuze voor de eigenaar; zie de open punten.
 

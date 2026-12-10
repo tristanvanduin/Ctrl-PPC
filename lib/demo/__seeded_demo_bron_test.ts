@@ -149,14 +149,17 @@ async function main() {
     check("route: demoklanten via seededDemoClientData", /isSeededDemo\(/.test(route) && /seededDemoClientData\(/.test(route));
     check("route: geen GreenTech-fixture meer", !/buildGreentechClientData\s*\(/.test(route));
     check("route: de conversieselectie komt niet meer uit de browser", !/conversionActionIds/.test(route));
-    check("route: maar uit client_settings via dashboardConversionActionIds",
-      /from\("client_settings"\)/.test(route) && /dashboardConversionActionIds\(/.test(route));
-    check("route: het filter gaat ook naar de campagnecijfers",
-      (route.match(/getCampaignMetricsByMonth\([^)]*convActionIds\)/g) ?? []).length === 2);
-    check("route: weken per jaar via googleAdsWeeklyByYear, niet op index",
-      (route.match(/googleAdsWeeklyByYear\(/g) ?? []).length === 2 && !/allHistoricalWeekly\[i\]/.test(route) && !/googleAdsWeeklyToApiData\(/.test(route));
-    check("route: geen klokmaand van de server", !/getMonth\(\)/.test(route) && !/getFullYear\(\)/.test(route));
-    check("route: de datastand gaat mee in het antwoord", /liveDataStand\(\)/.test(route) && /^\s*dataStand,\s*$/m.test(route));
+    // Sinds 10 december 2026 leest de route voor echte klanten uit de database (lib/google-db/client-data-uit-db.ts):
+    // de conversieselectie zit in de opgeslagen rijen (de sync schrijft ze met client_settings.conversion_actions),
+    // de weken per jaar via googleAdsWeeklyByYear, en de datastand komt uit de sync (maandbronDataStand).
+    const bouwer = zonderCommentaar(lees("lib/google-db/client-data-uit-db.ts"));
+    const orch = zonderCommentaar(lees("lib/sync/orchestrator.ts"));
+    check("sync: de selectie uit client_settings via dashboardConversionActionIds", /dashboardConversionActionIds\(/.test(orch));
+    check("sync: het filter gaat ook naar de campagnecijfers", /getCampaignMetricsByMonth\([^)]*convActionIds\)/.test(orch));
+    check("bouwer: weken per jaar via googleAdsWeeklyByYear, niet op index",
+      /googleAdsWeeklyByYear\(/.test(bouwer) && !/\[i\]/.test(bouwer) && !/googleAdsWeeklyToApiData\(/.test(bouwer));
+    check("route en bouwer: geen klokmaand van de server", !/getMonth\(\)/.test(route + bouwer) && !/getFullYear\(\)/.test(route + bouwer));
+    check("bouwer: de datastand gaat mee in het antwoord", /syncbronDataStand\(/.test(bouwer) && /^\s*dataStand,\s*$/m.test(bouwer));
 
     const hook = zonderCommentaar(lees("lib/use-client-data.ts"));
     check("hook: geen localStorage-kopie van de conversieselectie meer", !/localStorage/.test(hook) && !/conversionActionIds/.test(hook));
