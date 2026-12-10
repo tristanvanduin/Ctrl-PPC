@@ -17,7 +17,7 @@
 //   6. Groep G: wat de tekst over de code beweert (cookies, opslag, trackers, alleen lezen, geen
 //      platformtoken, scopes en de GA4/SC-vlag, bronnen en Merchant, AI-privacybeleid, zoektermretentie,
 //      ontkoppelen met intrekken bij Google, back-ups, toegang van beheerders en de accountlijst),
-//      getoetst tegen de code. Faalt er een, dan eerst paragraaf 2.3, 4, 6, 7 of 10 in BEIDE talen
+//      getoetst tegen de code (G15: de accountcatalogus van kanalen koppelen). Faalt er een, dan eerst paragraaf 2.3, 4, 6, 7 of 10 in BEIDE talen
 //      bijwerken, dan de lijst hier.
 //
 // .ts, geen .tsx: de runner pakt alleen __*_test.ts op. Elementen dus met React.createElement.
@@ -1484,6 +1484,34 @@ async function main(): Promise<void> {
         p4.includes(taal === "nl" ? "De database staat in de EU (Ierland)" : "The database is located in the EU (Ireland)") &&
         p4.includes(taal === "nl" ? "Verenigde Staten" : "United States"));
       check(`G14 ${taal}: geen bewering 'geen persoonsgegevens' over de adviesgeschiedenis`, !/Bevat geen persoonsgegevens van individuen|contains no personal data of individuals/.test(md));
+    }
+  });
+
+  await deel("G15: kanalen koppelen (accountcatalogus, migratie 137)", () => {
+    // Wat de catalogus bij Meta, LinkedIn en Microsoft leest (lib/kanaal-koppelen/catalogus.ts, CATALOGUS_GELEZEN), en
+    // de beweringen in 2.2 en 4 daarover. Nieuw gelezen veld of endpoint: eerst 2.2 in BEIDE talen, dan deze lijst.
+    const cat = code("lib/kanaal-koppelen/catalogus.ts");
+    const gelezen = /CATALOGUS_GELEZEN[^=]*=\s*(\{[\s\S]*?\});/.exec(cat)?.[1] ?? "";
+    check("G15: de catalogus leest precies de bekende lijst",
+      gelezen.replace(/\s+/g, "") === '{meta:["adaccounts","adcreatives","pagina-naam","insights-30d-kosten"],linkedin:["adAccounts","creatives"],microsoft:["AccountsInfo","Account","Campaigns","AdGroups","Ads"],}', gelezen);
+    const metaVelden = [...cat.matchAll(/\/me\/adaccounts\?fields=([a-z_,]+)/g)].map((m) => m[1]);
+    check("G15: Meta-accounts alleen id, naam, valuta, tijdzone, status", JSON.stringify(metaVelden) === JSON.stringify(["id,name,currency,timezone_name,account_status"]), JSON.stringify(metaVelden));
+    check("G15: van de kosten alleen het totaal (insights fields=spend, accountniveau)", /insights\?date_preset=last_30d&fields=spend&level=account/.test(cat));
+    check("G15: alleen lezen: elke POST bij Microsoft is een Query", [...cat.matchAll(/`\$\{MS_[A-Z]+\}\/([A-Za-z/]+)`/g)].every((m) => /Query/.test(m[1])));
+    check("G15: geen telefoonnummers of pixels gevuld", !/telefoons:\s*\[[^\]]/.test(cat) && !/tagdomeinen:\s*\[[^\]]/.test(cat) && !/adspixels|insightTags/i.test(cat));
+    const matrix = code("lib/kanaal-koppelen/matrix.ts");
+    check("G15: de catalogus leest alleen met de koppeling van het bureau (geen terugval op de omgeving)",
+      /CredentialsVoorBureau\(/.test(matrix) && !/CredentialsVoorKlant\(|process\.env/.test(matrix));
+    const kc = code("lib/tenancy/kanaal-credentials.ts");
+    const bureau = kc.slice(kc.indexOf("export async function metaCredentialsVoorBureau"), kc.indexOf("export interface MetaSyncCredentials"));
+    check("G15: de *VoorBureau-functies lezen geen token uit de omgeving", bureau.length > 100 && !/ACCESS_TOKEN|REFRESH_TOKEN/.test(bureau), bureau.slice(0, 80));
+    for (const [taal, md] of NL_EN) {
+      const p22 = md.slice(md.indexOf("### 2.2"), md.indexOf("### 2.3"));
+      const moet = taal === "nl"
+        ? ["(id, naam, valuta, tijdzone en status)", "eindadressen van de advertenties", "naam van de pagina", "laatste 30 dagen kosten", "met één klik ongedaan", "alleen zichtbaar voor het bureau zelf", "alleen een platformbeheerder", "Telefoonnummers, pixelgegevens en gegevens over personen lezen wij hiervoor niet"]
+        : ["(ID, name, currency, time zone and status)", "final URLs of the ads", "name of the page", "spend in the last 30 days", "undone with one click", "only visible to the agency itself", "only a Ctrl PPC platform administrator", "We do not read phone numbers, pixel data or data about individuals for this"];
+      check(`G15 ${taal}: 2.2 beschrijft de accountcatalogus`, moet.every((w) => p22.includes(w)), JSON.stringify(moet.filter((w) => !p22.includes(w))));
+      check(`G15 ${taal}: 'Waarvoor' noemt het voorstel op het domein`, sectie(md, "4.").includes(taal === "nl" ? "welk Meta-, LinkedIn- of Microsoft Advertising-account bij welke klant hoort" : "which Meta, LinkedIn or Microsoft Advertising account belongs to which client"));
     }
   });
 

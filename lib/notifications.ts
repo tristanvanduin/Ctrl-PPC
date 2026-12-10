@@ -18,7 +18,9 @@ export type AlertEventType =
   | "data_health_fail"
   | "backup_failed"
   | "backup_restore_ok"
-  | "backup_restore_failed";
+  | "backup_restore_failed"
+  // De wekelijkse domeincontrole van de kanaalkoppelingen (lib/kanaal-koppelen/domeincontrole.ts): alleen voor het platform.
+  | "koppeling_domein_afwijking";
 
 export interface AlertEvent {
   type: AlertEventType;
@@ -56,6 +58,7 @@ const KOP: Record<AlertEventType, string> = {
   backup_failed: "Backup mislukt",
   backup_restore_ok: "Restore-test geslaagd",
   backup_restore_failed: "Restore-test mislukt",
+  koppeling_domein_afwijking: "Kanaalkoppeling wijst naar een ander domein",
 };
 
 // Puur: het compacte Slack-bericht.

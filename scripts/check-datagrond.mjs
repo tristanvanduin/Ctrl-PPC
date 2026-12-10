@@ -64,6 +64,14 @@ const KLAARGEZET = {
     migratie: "scripts/migrations/112_meta_app_gebruikers.sql",
     reden: "Zonder tabel bewaart de Meta-callback de koppeling met een waarschuwing en antwoordt de verwijderroute 503; getest in lib/meta/__gegevensverwijdering_test.ts.",
   },
+  kanaal_accountcatalogus: {
+    migratie: "scripts/migrations/137_kanalen_koppelen.sql",
+    reden: "Zonder tabel zegt het scherm Koppelingen dat koppelen per bureau nog niet aan staat (met een voorbeeld), geeft elke schrijfactie 503 zonder platformaanroep en doet de domeincontrole niets; getest in lib/kanaal-koppelen/__kanalen_route_test.ts.",
+  },
+  kanaal_koppelingen: {
+    migratie: "scripts/migrations/137_kanalen_koppelen.sql",
+    reden: "Idem (migratieAanwezig in lib/kanaal-koppelen/opslag.ts leest beide tabellen vóór alles); getest in lib/kanaal-koppelen/__kanalen_route_test.ts.",
+  },
   meta_verwijderbevestigingen: {
     migratie: "scripts/migrations/112_meta_app_gebruikers.sql",
     reden: "Zonder tabel geeft de verwijderroute geen bevestigingscode (503) en de statuspagina geen 'afgerond'; getest in lib/meta/__gegevensverwijdering_test.ts.",

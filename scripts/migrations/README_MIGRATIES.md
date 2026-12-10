@@ -171,6 +171,17 @@ registreert elke toegepaste migratie met checksum in schema_migrations.
   scripts/check-datagrond.mjs halen. Draaien pas met akkoord van de eigenaar. Na de review (10 december 2026): geen
   kolommen meer voor velden zonder lezer (review_status, last_conversion_date, first_page_cpc, effective_cpc_bid,
   size_range_for_search, closing_reason); asset_group_status erbij (een asset in een gepauzeerde assetgroep doet niet mee).
+- 137 kanalen_koppelen: NIET GEDRAAID (klaargezet 10 december 2026, kanalen schaalbaar koppelen; ontwerp bevestigd door de
+  eigenaar op 10 december 2026). Nummer 136 is op een andere tak in gebruik (bureau_tijdzone); geen gedeelde tabellen.
+  Twee tabellen: kanaal_accountcatalogus (per bureau en platform de advertentieaccounts met de signalen voor de matcher)
+  en kanaal_koppelingen (het grootboek: wie of wat, wanneer, kans, bewijs; afgewezen en ongedaan blijven staan; de
+  uitkomst van de domeincontrole). Unieke indexen "een account bij een klant" in het grootboek en in meta_connections,
+  linkedin_connections en microsoft_connections (status niet disabled; op 10 december 2026 geen dubbelen), een trigger
+  "alleen het eigen bureau", en twee functies (vastleggen, ongedaan) die grootboek en koppeltabel in een transactie
+  schrijven; alleen de service-rol mag ze uitvoeren. RLS: lezen binnen het eigen bureau (catalogus: app_ziet_hele_bureau;
+  grootboek: app_zichtbare_klanten), schrijven alleen de service-rol. Zonder 137: scherm met voorbeeld, 503 op elke
+  schrijfactie, geen platformaanroep. Privacy: paragraaf 2.2 en 4 in beide talen (G15). Na het draaien: schemafoto
+  verversen en beide tabellen uit KLAARGEZET halen. Uitleg: docs/kanalen-koppelen.md. Draaien pas met akkoord.
 
 ## De volgorde bij de O1-deploy
 

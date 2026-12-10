@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback } from "react";
 import { CheckCircle2, XCircle, Loader2, ExternalLink, Copy, Check, Eye, EyeOff, Building2, FolderPlus, Trash2, Pencil, Plus, X, FolderOpen, Sparkles, Globe, UserRound, Folder } from "lucide-react";
+import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Uitleg } from "@/components/ui/uitleg";
 import { AgencyBrandingSection } from "@/components/dashboard/agency-branding-section";
@@ -976,6 +977,19 @@ export default function SettingsPage() {
 
       {/* ── Google Ads: MCC en accounts van het bureau (lib/tenancy/google-accountkeuze.ts) ── */}
       {googleActief && <GoogleAccountsSectie openMccKeuze={openMccKeuze} automatischNaKoppelen={automatischNaKoppelen} />}
+
+      {/* ── Kanalen per klant voor het hele bureau (lib/kanaal-koppelen) ─────── */}
+      <div className="bg-card rounded-xl border border-border p-4 sm:p-6 shadow-sm flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
+          <h3 className="font-semibold text-brand-blue-ink text-title">
+            Koppelingen per klant en kanaal
+            <Uitleg label="Uitleg bij Koppelingen per klant en kanaal" className="ml-1.5 align-middle">
+              Alle klanten tegelijk: Ctrl PPC zoekt per klant het Meta-, LinkedIn- en Microsoft-account; jij bevestigt voorstellen, kiest zelf of maakt een koppeling ongedaan.
+            </Uitleg>
+          </h3>
+        </div>
+        <Link href="/settings/koppelingen" className="text-sm font-semibold text-brand-blue-ink underline">Naar Koppelingen</Link>
+      </div>
 
       {/* ── Kanaalkoppelingen per klant (Meta / LinkedIn / Microsoft) ─────── */}
       <KanaalKoppelingenSectie />

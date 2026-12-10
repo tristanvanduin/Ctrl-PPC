@@ -5,6 +5,7 @@ import { Save, RotateCcw, Check, CircleDot, CircleOff, Target, TrendingUp, Dolla
 import { COUNTRY_MAP, countryLabel, detectCountriesFromCampaigns } from "@/lib/countries";
 import { CollapsiblePanel } from "@/components/ui/disclosure";
 import { Uitleg } from "@/components/ui/uitleg";
+import { KlantKanalenRegel } from "@/components/settings/klant-kanalen-regel";
 import { supabase } from "@/lib/supabase";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -408,6 +409,9 @@ export function ClientSettingsPanel({ clientId, clientName, kaarten }: Props) {
 
   return (
     <div className="space-y-6">
+      {/* ── Welke kanalen hangen er (koppelen gebeurt op Instellingen > Koppelingen) ── */}
+      <KlantKanalenRegel clientId={clientId} />
+
       {/* ── KPI Doelstellingen (bovenaan: waar stuurt de klant op) ── */}
       {toon("kpi") && (
       <div className="bg-card rounded-xl border border-border p-6 shadow-sm">

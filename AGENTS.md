@@ -256,6 +256,18 @@ heeft één ingang, `planEersteSync` (`lib/sync/eerste-sync.ts`), na handmatig �
 start geen eigen reeks. Uitleg, beslistabellen en de open vragen (A6: de quota laat conservatief gerekend geen
 ruimte meer voor bestaande klanten op Explorer-toegang): `docs/google-accountkeuze.md`, "Automatisch toevoegen".
 
+## Kanalen koppelen per bureau
+
+Sinds 10 december 2026 (besluit eigenaar) koppelt een bureau Meta, LinkedIn en Microsoft één keer op bureauniveau, en
+zoekt `lib/kanaal-koppelen/` per klant het account: een accountcatalogus per bureau (`catalogus.ts`, alleen met de eigen
+bureaukoppeling, `*CredentialsVoorBureau`), een matcher op kans (`matcher.ts`: domein zeer sterk, naam en merk sterk,
+valuta en tijdzone zwaar tegen), één-op-één toewijzen, automatisch alleen bij domein + tweede signaal + marge en nooit
+bij een gedeeld domein, de rest voorstel of handmatig op `/settings/koppelingen`. Elke koppeling in het grootboek, met
+één klik ongedaan. Migratie 137 is NIET GEDRAAID (beperkte modus: scherm met voorbeeld, 503 op schrijven); de wekelijkse
+domeincontrole (`/api/cron/kanaal-domeincontrole`) staat niet in `vercel.json`. Een nieuw gelezen veld bij een platform:
+eerst paragraaf 2.2 in beide talen, dan G15 in `lib/juridisch/__juridisch_test.ts`. Regels, drempels en open punten:
+`docs/kanalen-koppelen.md`.
+
 ## Google-cijfers: uit de database, nooit live bij een paginaweergave
 
 Sinds 10 december 2026 (besluit eigenaar: "Wel even fixen dus dat we niet elke keer live calls doen") leest geen

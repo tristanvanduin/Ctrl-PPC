@@ -98,11 +98,57 @@ async function geheimVoorKlant(
 ): Promise<{ geheim: KanaalGeheim; agencyId: string } | "kapot" | null> {
   const agencyId = (await klantVanId(supabase, clientId))?.agencyId ?? null;
   if (!agencyId) return null;
+  return geheimVoorBureau(supabase, agencyId, provider);
+}
+
+/** Hetzelfde, op het bureau zelf (zonder klant): de accountcatalogus van lib/kanaal-koppelen. */
+async function geheimVoorBureau(
+  supabase: SupabaseClient,
+  agencyId: string,
+  provider: Provider
+): Promise<{ geheim: KanaalGeheim; agencyId: string } | "kapot" | null> {
   const koppeling = await leesKoppeling(supabase, agencyId, provider);
   const token = await leesBureauToken(supabase, koppeling, kanaalGeheimBruikbaar);
   if (token.toestand === "kapot") return "kapot";
   if (token.toestand === "geen" || !token.geheim) return null;
   return { geheim: parseKanaalGeheim(token.geheim), agencyId };
+}
+
+// ── Op bureauniveau, ZONDER terugval op de omgeving ─────────────────────────
+//
+// De accountcatalogus (lib/kanaal-koppelen/catalogus.ts) toont een bureau welke advertentieaccounts het kan zien.
+// Een terugval op de sleutels van het platform zou het bureau de accounts van HET PLATFORM laten zien: dat is een
+// lek over de bureaugrens, geen gemak. Deze drie geven dus alleen de eigen bureaukoppeling, of null.
+
+export async function metaCredentialsVoorBureau(supabase: SupabaseClient, agencyId: string): Promise<MetaSyncCredentials | null> {
+  const kluis = await geheimVoorBureau(supabase, agencyId, "meta");
+  if (!kluis || kluis === "kapot" || !kluis.geheim.refreshToken) return null;
+  const appId = kluis.geheim.clientId ?? process.env.META_ADS_APP_ID ?? "";
+  const appSecret = kluis.geheim.clientSecret ?? process.env.META_ADS_APP_SECRET ?? "";
+  if (!appId || !appSecret) return null;
+  return { appId, appSecret, accessToken: kluis.geheim.refreshToken, bron: "bureau", eigenApp: !!(kluis.geheim.clientId && kluis.geheim.clientSecret), agencyId };
+}
+
+export async function linkedinCredentialsVoorBureau(supabase: SupabaseClient, agencyId: string): Promise<LinkedInSyncCredentials | null> {
+  const kluis = await geheimVoorBureau(supabase, agencyId, "linkedin");
+  if (!kluis || kluis === "kapot" || !kluis.geheim.refreshToken) return null;
+  const id = kluis.geheim.clientId ?? process.env.LINKEDIN_CLIENT_ID ?? "";
+  const secret = kluis.geheim.clientSecret ?? process.env.LINKEDIN_CLIENT_SECRET ?? "";
+  if (!id || !secret) return null;
+  return { clientId: id, clientSecret: secret, refreshToken: kluis.geheim.refreshToken, bron: "bureau", eigenApp: !!(kluis.geheim.clientId && kluis.geheim.clientSecret), agencyId };
+}
+
+export async function microsoftCredentialsVoorBureau(supabase: SupabaseClient, agencyId: string): Promise<MicrosoftSyncCredentials | null> {
+  const kluis = await geheimVoorBureau(supabase, agencyId, "microsoft_ads");
+  if (!kluis || kluis === "kapot" || !kluis.geheim.refreshToken) return null;
+  const id = kluis.geheim.clientId ?? process.env.MICROSOFT_ADS_CLIENT_ID ?? "";
+  const secret = kluis.geheim.clientSecret ?? process.env.MICROSOFT_ADS_CLIENT_SECRET ?? "";
+  const dev = kluis.geheim.developerToken ?? process.env.MICROSOFT_ADS_DEVELOPER_TOKEN ?? "";
+  if (!id || !secret || !dev) return null;
+  return {
+    clientId: id, clientSecret: secret, refreshToken: kluis.geheim.refreshToken, developerToken: dev,
+    customerId: kluis.geheim.customerId, bron: "bureau", eigenApp: !!(kluis.geheim.clientId && kluis.geheim.clientSecret), agencyId,
+  };
 }
 
 // ── Meta ────────────────────────────────────────────────────────────────────

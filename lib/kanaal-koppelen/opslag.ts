@@ -1,0 +1,278 @@
+// De databasekant van kanalen koppelen: de catalogus, het grootboek, de koppeltabellen en de signalen van de klant.
+// Tabellen en functies: scripts/migrations/137_kanalen_koppelen.sql (NIET GEDRAAID op 10 december 2026). Zonder die
+// migratie zegt migratieAanwezig false en schrijft niets hier iets (de beperkte modus, zie de kop van de migratie).
+//
+// Alles via de service-rol, met de bureaugrens in de aanroeper (matrix.ts, de route): de agency_id komt uit de sessie,
+// nooit uit het verzoek. Een queryfout is een fout (DataLaagFout), geen lege lijst.
+
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { alleRijen, DataLaagFout, eis } from "@/lib/analysis/db-veilig";
+import { isOntbrekendeTabel } from "@/lib/meta/sync";
+import { domeinenUitUrls } from "./domein";
+import type { CatalogusRij } from "./catalogus";
+import type { AccountSignalen, KlantSignalen, Platform } from "./matcher";
+
+export interface CatalogusRegel extends CatalogusRij {
+  opgehaaldAt: string | null;
+}
+
+export type Stand = "gekoppeld" | "afgewezen" | "ongedaan";
+export type Bron = "automatisch" | "voorstel" | "handmatig";
+
+export interface GrootboekRij {
+  id: string;
+  clientId: string;
+  platform: Platform;
+  accountId: string;
+  stand: Stand;
+  bron: Bron;
+  kans: number | null;
+  bewijs: Record<string, unknown>;
+  gemaaktAt: string;
+  gemaaktDoor: string | null;
+  ongedaanAt: string | null;
+  controleAt: string | null;
+  controleAfwijking: string[] | null;
+}
+
+/** Een rij uit meta_connections, linkedin_connections of microsoft_connections die niet uitgezet is. */
+export interface KoppelRij {
+  platform: Platform;
+  clientId: string;
+  accountId: string;
+}
+
+const KOPPELTABEL: Record<Platform, { tabel: "meta_connections" | "linkedin_connections" | "microsoft_connections"; kolom: string }> = {
+  meta: { tabel: "meta_connections", kolom: "ad_account_id" },
+  linkedin: { tabel: "linkedin_connections", kolom: "ad_account_urn" },
+  microsoft: { tabel: "microsoft_connections", kolom: "account_id" },
+};
+
+/** Staan de tabellen van migratie 137 er? Een andere fout dan "tabel ontbreekt" gooit. */
+export async function migratieAanwezig(db: SupabaseClient): Promise<boolean> {
+  const a = await db.from("kanaal_koppelingen").select("id").limit(1);
+  if (a.error) {
+    if (isOntbrekendeTabel(a.error)) return false;
+    throw new DataLaagFout("kanaal_koppelingen (aanwezig?)", a.error.message);
+  }
+  const b = await db.from("kanaal_accountcatalogus").select("account_id").limit(1);
+  if (b.error) {
+    if (isOntbrekendeTabel(b.error)) return false;
+    throw new DataLaagFout("kanaal_accountcatalogus (aanwezig?)", b.error.message);
+  }
+  return true;
+}
+
+// ── De catalogus ────────────────────────────────────────────────────────────
+
+const lijstVan = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+
+export async function leesCatalogus(db: SupabaseClient, agencyId: string): Promise<CatalogusRegel[]> {
+  const { rijen, afgekapt } = await alleRijen<Record<string, unknown>>(
+    (van, tot) => db.from("kanaal_accountcatalogus")
+      .select("platform, account_id, naam, valuta, tijdzone, status, customer_id, domeinen, merknamen, tagdomeinen, telefoons, actief, opgehaald_at")
+      .eq("agency_id", agencyId).order("platform").order("account_id").range(van, tot),
+    "kanaal_accountcatalogus", { max: 5000 });
+  if (afgekapt) throw new DataLaagFout("kanaal_accountcatalogus", "meer dan 5000 accounts in de catalogus van een bureau");
+  return rijen.map((r) => ({
+    platform: r.platform as Platform,
+    accountId: String(r.account_id),
+    naam: (r.naam as string | null) ?? null,
+    valuta: (r.valuta as string | null) ?? null,
+    tijdzone: (r.tijdzone as string | null) ?? null,
+    status: (r.status as string | null) ?? null,
+    customerId: (r.customer_id as string | null) ?? null,
+    domeinen: lijstVan(r.domeinen),
+    merknamen: lijstVan(r.merknamen),
+    tagdomeinen: lijstVan(r.tagdomeinen),
+    telefoons: lijstVan(r.telefoons),
+    actief: typeof r.actief === "boolean" ? r.actief : null,
+    signalenGelezen: true,
+    opgehaaldAt: (r.opgehaald_at as string | null) ?? null,
+  }));
+}
+
+export function naarAccountSignalen(r: CatalogusRij): AccountSignalen {
+  return {
+    platform: r.platform, accountId: r.accountId, naam: r.naam, valuta: r.valuta, tijdzone: r.tijdzone,
+    domeinen: r.domeinen, merknamen: r.merknamen, tagdomeinen: r.tagdomeinen, telefoons: r.telefoons, actief: r.actief,
+  };
+}
+
+const kort = (xs: string[], n = 20) => xs.slice(0, n).map((x) => x.slice(0, 200));
+
+/**
+ * Zet de catalogus van een bureau voor één platform op `rijen`. Alleen als `volledig` (de lijst is helemaal gelezen,
+ * niet afgekapt) verdwijnen de accounts die het bureau niet meer ziet; anders blijven ze staan.
+ */
+export async function vervangCatalogus(
+  db: SupabaseClient, agencyId: string, platform: Platform, rijen: readonly CatalogusRij[], volledig: boolean, nu = new Date().toISOString(),
+): Promise<{ geschreven: number; verwijderd: number }> {
+  const eigen = rijen.filter((r) => r.platform === platform);
+  // Twee soorten rijen: met gelezen signalen (alles schrijven) en zonder (alleen de basis, zodat de signalen van een
+  // vorige ronde blijven staan als een account deze keer buiten de grens of de deadline viel).
+  const basis = (r: CatalogusRij) => ({
+    agency_id: agencyId, platform, account_id: r.accountId, naam: r.naam?.slice(0, 300) ?? null, valuta: r.valuta, tijdzone: r.tijdzone,
+    status: r.status?.slice(0, 40) ?? null, customer_id: r.customerId, opgehaald_at: nu,
+  });
+  const vol = eigen.filter((r) => r.signalenGelezen).map((r) => ({
+    ...basis(r), domeinen: kort(r.domeinen), merknamen: kort(r.merknamen), tagdomeinen: kort(r.tagdomeinen), telefoons: kort(r.telefoons), actief: r.actief,
+  }));
+  const kaal = eigen.filter((r) => !r.signalenGelezen).map(basis);
+  for (const groep of [vol, kaal]) {
+    for (let i = 0; i < groep.length; i += 200) {
+      const { error } = await db.from("kanaal_accountcatalogus").upsert(groep.slice(i, i + 200), { onConflict: "agency_id,platform,account_id" });
+      if (error) throw new DataLaagFout("kanaal_accountcatalogus (schrijven)", error.message);
+    }
+  }
+  let verwijderd = 0;
+  if (volledig) {
+    const bestaand = eis(await db.from("kanaal_accountcatalogus").select("account_id").eq("agency_id", agencyId).eq("platform", platform),
+      "kanaal_accountcatalogus (bestaand)") as { account_id: string }[];
+    const nieuw = new Set(eigen.map((r) => r.accountId));
+    const weg = bestaand.map((r) => r.account_id).filter((id) => !nieuw.has(id));
+    for (let i = 0; i < weg.length; i += 100) {
+      const { error } = await db.from("kanaal_accountcatalogus").delete()
+        .eq("agency_id", agencyId).eq("platform", platform).in("account_id", weg.slice(i, i + 100));
+      if (error) throw new DataLaagFout("kanaal_accountcatalogus (opruimen)", error.message);
+    }
+    verwijderd = weg.length;
+  }
+  return { geschreven: eigen.length, verwijderd };
+}
+
+// ── Het grootboek ───────────────────────────────────────────────────────────
+
+export async function leesGrootboek(db: SupabaseClient, agencyId: string): Promise<GrootboekRij[]> {
+  const { rijen, afgekapt } = await alleRijen<Record<string, unknown>>(
+    (van, tot) => db.from("kanaal_koppelingen")
+      .select("id, client_id, platform, account_id, stand, bron, kans, bewijs, gemaakt_at, gemaakt_door, ongedaan_at, controle_at, controle_afwijking")
+      .eq("agency_id", agencyId).order("gemaakt_at", { ascending: false }).order("id").range(van, tot),
+    "kanaal_koppelingen", { max: 20_000 });
+  if (afgekapt) throw new DataLaagFout("kanaal_koppelingen", "meer dan 20.000 rijen voor een bureau");
+  return rijen.map((r) => ({
+    id: String(r.id), clientId: String(r.client_id), platform: r.platform as Platform, accountId: String(r.account_id),
+    stand: r.stand as Stand, bron: r.bron as Bron, kans: r.kans == null ? null : Number(r.kans),
+    bewijs: r.bewijs && typeof r.bewijs === "object" && !Array.isArray(r.bewijs) ? (r.bewijs as Record<string, unknown>) : {},
+    gemaaktAt: String(r.gemaakt_at), gemaaktDoor: (r.gemaakt_door as string | null) ?? null, ongedaanAt: (r.ongedaan_at as string | null) ?? null,
+    controleAt: (r.controle_at as string | null) ?? null, controleAfwijking: Array.isArray(r.controle_afwijking) ? lijstVan(r.controle_afwijking) : null,
+  }));
+}
+
+/** Elke koppeling in de drie koppeltabellen die niet uitgezet is, van ALLE bureaus: wie een account heeft, heeft het. */
+export async function leesKoppelRijen(db: SupabaseClient): Promise<KoppelRij[]> {
+  // Drie letterlijke query's (geen tabel in een variabele): zo legt check-datagrond.mjs elke kolom tegen het schema.
+  const lezers: Record<Platform, (van: number, tot: number) => PromiseLike<{ data: unknown[] | null; error: { message: string } | null }>> = {
+    meta: (van, tot) => db.from("meta_connections").select("client_id, ad_account_id, status").order("client_id").range(van, tot),
+    linkedin: (van, tot) => db.from("linkedin_connections").select("client_id, ad_account_urn, status").order("client_id").range(van, tot),
+    microsoft: (van, tot) => db.from("microsoft_connections").select("client_id, account_id, status").order("client_id").range(van, tot),
+  };
+  const uit: KoppelRij[] = [];
+  for (const platform of ["meta", "linkedin", "microsoft"] as const) {
+    const { tabel, kolom } = KOPPELTABEL[platform];
+    const { rijen, afgekapt } = await alleRijen<Record<string, unknown>>(
+      (van, tot) => lezers[platform](van, tot) as PromiseLike<{ data: Record<string, unknown>[] | null; error: { message: string } | null }>, tabel, { max: 50_000 });
+    if (afgekapt) throw new DataLaagFout(tabel, "meer dan 50.000 koppelingen");
+    for (const r of rijen) {
+      if (r.status === "disabled" || r[kolom] == null) continue;
+      uit.push({ platform, clientId: String(r.client_id), accountId: String(r[kolom]) });
+    }
+  }
+  return uit;
+}
+
+// ── De signalen van de klanten ──────────────────────────────────────────────
+
+/** Hoogstens zoveel advertentierijen per bureau (één lezing per 1000). */
+const MAX_ADVERTENTIERIJEN = 60_000;
+
+/**
+ * De signalen van de klanten van het bureau, uit de database: de naam (de klantenlijst), de valuta (accounts) en de
+ * domeinen van de Google-eindadressen (google_ads_ad_meta, gevuld door de nachtsync; geen live aanroep bij Google).
+ */
+export async function leesKlantSignalen(
+  db: SupabaseClient, agencyId: string, klanten: readonly { id: string; name: string }[],
+): Promise<{ signalen: KlantSignalen[]; afgekapt: boolean }> {
+  if (klanten.length === 0) return { signalen: [], afgekapt: false };
+  const ids = klanten.map((k) => k.id);
+  const valuta = eis(await db.from("accounts").select("client_id, currency").eq("agency_id", agencyId), "accounts (valuta)") as { client_id: string; currency: string | null }[];
+  const valutaVan = new Map(valuta.map((r) => [r.client_id, r.currency]));
+
+  const urls = new Map<string, string[]>();
+  let afgekapt = false;
+  for (let i = 0; i < ids.length; i += 100) {
+    const deel = ids.slice(i, i + 100);
+    const r = await alleRijen<{ client_id: string; final_url: string | null; status: string | null }>(
+      (van, tot) => db.from("google_ads_ad_meta").select("client_id, final_url, status").in("client_id", deel)
+        .order("client_id").order("ad_id").range(van, tot),
+      "google_ads_ad_meta", { max: MAX_ADVERTENTIERIJEN });
+    afgekapt ||= r.afgekapt;
+    for (const rij of r.rijen) {
+      if (!rij.final_url || rij.status === "REMOVED") continue;
+      const lijst = urls.get(rij.client_id) ?? [];
+      lijst.push(rij.final_url);
+      urls.set(rij.client_id, lijst);
+    }
+  }
+  return {
+    afgekapt,
+    signalen: klanten.map((k) => ({
+      clientId: k.id, naam: k.name,
+      domeinen: domeinenUitUrls(urls.get(k.id) ?? []).map((d) => d.domein),
+      merknamen: [], valuta: valutaVan.get(k.id) ?? null, tijdzone: null, telefoons: [], actief: null,
+    })),
+  };
+}
+
+// ── Schrijven via de functies van 137 ───────────────────────────────────────
+
+export type VastlegReden = "niet_in_catalogus" | "ander_bureau" | "klant_al_gekoppeld" | "account_bezet" | "fout";
+
+export async function vastleggen(
+  db: SupabaseClient,
+  a: { agencyId: string; clientId: string; platform: Platform; accountId: string; bron: Bron; kans: number | null; bewijs: Record<string, unknown>; door: string | null },
+): Promise<{ ok: true; id: string } | { ok: false; reden: VastlegReden; fout: string }> {
+  const { data, error } = await db.rpc("kanaal_koppeling_vastleggen", {
+    p_agency: a.agencyId, p_client: a.clientId, p_platform: a.platform, p_account: a.accountId,
+    p_bron: a.bron, p_kans: a.kans, p_bewijs: a.bewijs, p_door: a.door,
+  });
+  if (error) {
+    const m = `${(error as { message?: string }).message ?? ""}`;
+    const code = (error as { code?: string }).code;
+    const reden: VastlegReden = code === "23505" ? "account_bezet"
+      : m.includes("niet_in_catalogus") ? "niet_in_catalogus"
+      : m.includes("ander_bureau") ? "ander_bureau"
+      : m.includes("klant_al_gekoppeld") ? "klant_al_gekoppeld" : "fout";
+    return { ok: false, reden, fout: m.slice(0, 300) };
+  }
+  return { ok: true, id: String(data) };
+}
+
+export async function maakOngedaan(
+  db: SupabaseClient, agencyId: string, id: string, door: string | null,
+): Promise<{ ok: true; uitkomst: "ongedaan" | "al_ongedaan" } | { ok: false; reden: "niet_gevonden" | "fout"; fout: string }> {
+  const { data, error } = await db.rpc("kanaal_koppeling_ongedaan", { p_id: id, p_agency: agencyId, p_door: door });
+  if (error) {
+    const m = `${(error as { message?: string }).message ?? ""}`;
+    return { ok: false, reden: m.includes("niet_gevonden") ? "niet_gevonden" : "fout", fout: m.slice(0, 300) };
+  }
+  return { ok: true, uitkomst: data === "al_ongedaan" ? "al_ongedaan" : "ongedaan" };
+}
+
+export async function wijsAf(
+  db: SupabaseClient,
+  a: { agencyId: string; clientId: string; platform: Platform; accountId: string; kans: number | null; bewijs: Record<string, unknown>; door: string | null },
+): Promise<{ ok: true } | { ok: false; fout: string }> {
+  const { error } = await db.from("kanaal_koppelingen").insert({
+    agency_id: a.agencyId, client_id: a.clientId, platform: a.platform, account_id: a.accountId,
+    stand: "afgewezen", bron: "voorstel", kans: a.kans, bewijs: a.bewijs, gemaakt_door: a.door,
+  });
+  // Al afgewezen (de unieke index): dat is wat de gebruiker wil.
+  if (error && (error as { code?: string }).code !== "23505") return { ok: false, fout: (error as { message?: string }).message ?? "afwijzen mislukt" };
+  return { ok: true };
+}
+
+export async function zetControle(db: SupabaseClient, id: string, afwijking: string[], nu = new Date().toISOString()): Promise<void> {
+  const { error } = await db.from("kanaal_koppelingen").update({ controle_at: nu, controle_afwijking: afwijking }).eq("id", id);
+  if (error) throw new DataLaagFout("kanaal_koppelingen (controle)", error.message);
+}
