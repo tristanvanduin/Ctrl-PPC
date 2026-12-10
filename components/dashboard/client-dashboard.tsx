@@ -6,6 +6,7 @@ import { Database, BarChart3, Settings, Target, AlertTriangle, Wifi, FlaskConica
 import { SyncStatusBadge } from "./sync-status-badge";
 import { PaginaLaadvlak } from "@/components/ui/laadvlak";
 import { getClientSettings, zaaiClientSettingsRij, type ClientSettingsRow } from "@/lib/client-settings";
+import { useKlanten } from "@/lib/clients";
 import { zaadNogVers, type Zaad } from "@/lib/overzicht/zaadbak";
 import { SecondOpinionView } from "./second-opinion-view";
 import { AnalysisOverview } from "./analysis-overview";
@@ -327,7 +328,7 @@ function DashboardPeriodPicker({ jaarlijkseEditie, klaar, snelVanafTablet = fals
   );
 }
 
-export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVanServer = null, blendedVanServer = null, instellingenVanServer = null, googleVanServer = null, periodeVanServer = null, vandaagVanServer = null, indelingVanServer = null, kijkerVanServer = null }: {
+export function ClientDashboard({ client: clientVanPagina, bewaardeWeergave = null, kanaalbalkVanServer = null, blendedVanServer = null, instellingenVanServer = null, googleVanServer = null, periodeVanServer = null, vandaagVanServer = null, indelingVanServer = null, kijkerVanServer = null }: {
   client: Client;
   /** De weergave zoals de server hem in de cookie las (lib/weergave.ts), zodat de eerste render al
    *  de gekozen kop toont in plaats van eerst de vertrouwde en dan de nieuwe. */
@@ -359,6 +360,15 @@ export function ClientDashboard({ client, bewaardeWeergave = null, kanaalbalkVan
   // kinderen lopen vóór die van deze component, en dan was het eerste verzoek al weg. Het mag
   // hier, want het is herhaalbaar: dezelfde belofte twee keer zaaien doet niets, op de server
   // doet het helemaal niets (zaadbak.ts), en er verandert geen staat door.
+  // De naam uit de klantenlijst (GET /api/klanten, useKlanten). De pagina kent alleen het id en gaf
+  // dat als naam mee, waardoor de kop "gads-3905031513" liet zien in plaats van de klantnaam. Zolang
+  // de lijst laadt of de klant er niet in staat, blijft het id staan.
+  const { klanten } = useKlanten();
+  const naamUitLijst = klanten.find((k) => k.id === clientVanPagina.id)?.name;
+  const client = useMemo<Client>(
+    () => (naamUitLijst && naamUitLijst !== clientVanPagina.name ? { ...clientVanPagina, name: naamUitLijst } : clientVanPagina),
+    [clientVanPagina, naamUitLijst],
+  );
   zaaiBlendedClientData(client.id, blendedVanServer);
   zaaiClientSettingsRij(client.id, instellingenVanServer);
   zaaiClientData(client.id, googleVanServer);

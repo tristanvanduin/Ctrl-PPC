@@ -20,8 +20,8 @@ export const metadata: Metadata = {
   // domeinen levert dat verwijzingen naar .nl op, terwijl daar alleen een doorverwijzing staat.
   metadataBase: new URL(`https://${CANONIEK_DOMEIN}`),
   alternates: { canonical: "/" },
-  title: `${BRAND_NAME}: SEA Dashboard`,
-  description: "Revenue & Conversie Forecasting Dashboard voor het SEA-team",
+  title: BRAND_NAME,
+  description: "Analyses, prognoses en rapportages voor Google Ads, Meta, LinkedIn en Microsoft Ads, voor bureaus en hun klanten.",
 };
 
 // Stond nergens expliciet -- Next.js valt terug op zijn eigen default (width=device-width,

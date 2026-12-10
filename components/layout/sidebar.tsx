@@ -360,7 +360,6 @@ function SidebarInner() {
             <X className="h-4 w-4" />
           </button>
         </div>
-        <p className="mt-1 text-meta text-white/90">SEA Dashboard</p>
       </div>
 
       {/* Search */}
