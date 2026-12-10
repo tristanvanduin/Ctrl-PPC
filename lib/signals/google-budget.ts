@@ -11,10 +11,13 @@
 
 import { type DetectionResult, pct } from "./types";
 import { median } from "@/lib/util/stats";
+import { DREMPELS } from "@/lib/analysis/maand-v3/drempels";
 
-export const STARVED_BUDGET_LOST = 0.1; // vanaf tien procent budget-verlies telt een campagne als geknepen
+// Vanaf het signaalniveau van budgetverlies (10%, eigenaar, vraag 10: 10-20% is een signaal) telt een campagne als geknepen.
+export const STARVED_BUDGET_LOST = DREMPELS.budgetverliesSignaal / 100;
 export const SPEND_SHIFT_MATERIAL = 0.15; // vijftien procent spend-beweging is materieel
-export const MIN_CONVERSIONS_FOR_CPA = 10; // onder dit volume is een CPA-vergelijking ruis
+// Onder dit volume is een CPA-vergelijking ruis (eigen afleiding: +-60% bij 10 conversies; DREMPELS.budgetKansMinConversies).
+export const MIN_CONVERSIONS_FOR_CPA = DREMPELS.budgetKansMinConversies;
 
 export interface StarveCampaignInput {
   campaignName: string;

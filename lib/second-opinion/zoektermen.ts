@@ -21,7 +21,9 @@
  * conversie. Of die er echt niet was, hangt af van de meting (zie de meetcontrole, #50).
  */
 
-import { NUL_CONV_CPA_DEEL, NUL_CONV_MIN_KLIKKEN, NUL_CONV_MIN_KOSTEN, SEARCH_WASTE_PCT_MEDIOCRE, SEARCH_WASTE_PCT_POOR } from "../analysis/thresholds";
+import { SEARCH_WASTE_PCT_MEDIOCRE, SEARCH_WASTE_PCT_POOR } from "../analysis/thresholds";
+import { bewijsZonderOpbrengst } from "../signals/toeval";
+import { BEWIJS_FACTOR_NUL, DREMPELS } from "../analysis/maand-v3/drempels";
 import { safeDiv } from "../util/math";
 import type { AuditScore } from "./types";
 import { typeNaam } from "./campagnetypes";
@@ -138,7 +140,10 @@ export function beoordeelZoektermen(inv: ZoektermInvoer): { score: AuditScore; c
   const typeKosten = vanType.reduce((s, t) => s + (Number(t.cost) || 0), 0);
   const typeConv = vanType.reduce((s, t) => s + (Number(t.conversions) || 0), 0);
   const cpa = safeDiv(typeKosten, typeConv);
-  const kostenDrempel = Math.max(NUL_CONV_MIN_KOSTEN, cpa != null ? cpa * NUL_CONV_CPA_DEEL : 0);
+  // Eigenaar, vraag 5 (10 dec 2026), keuze B: een term zonder conversie is pas een uitsluitingskandidaat met bewijs
+  // (bewijsZonderOpbrengst: kosten van minstens ~3x de referentie-CPA, hier de CPA van het campagnetype). Daaronder volgen.
+  // Was: 10 klikken en max(20, 0,5x de CPA) (NUL_CONV_*), zonder rekenregel.
+  const metBewijs = (t: { cost: number; conversions: number }) => bewijsZonderOpbrengst({ kosten: Number(t.cost) || 0, conversies: Number(t.conversions) || 0, referentieCpa: cpa }, DREMPELS.bewijsMaxKans).oordeel === "bewijs";
   const merk = merkWoorden(inv.accountNaam);
 
   let aandeel: number | null = null;
@@ -146,22 +151,23 @@ export function beoordeelZoektermen(inv: ZoektermInvoer): { score: AuditScore; c
     delen.push(`Geen ${typeLabel}-zoektermen met kosten in ${inv.vensterKort}.`);
   } else {
     const nul = vanType.filter((t) => (Number(t.conversions) || 0) === 0 && (Number(t.cost) || 0) > 0);
-    const boven = nul.filter((t) => (Number(t.clicks) || 0) >= NUL_CONV_MIN_KLIKKEN && (Number(t.cost) || 0) >= kostenDrempel);
-    const kern = boven.filter((t) => isMerkOfKernterm(t.search_term, t.campaign_name, merk));
+    const boven = nul.filter(metBewijs);
+    // Merk- en kerntermen van hun eigen campagne apart, met of zonder bewijs: dat is een bod- of landingsvraag.
+    const kern = nul.filter((t) => isMerkOfKernterm(t.search_term, t.campaign_name, merk));
     const kandidaten = boven.filter((t) => !isMerkOfKernterm(t.search_term, t.campaign_name, merk)).sort((a, b) => b.cost - a.cost);
     const kandKosten = kandidaten.reduce((s, t) => s + t.cost, 0);
     const kernKosten = kern.reduce((s, t) => s + t.cost, 0);
     aandeel = kandKosten / typeKosten;
     delen.push(
       `Zoektermen ${inv.vensterKort} (${typeLabel}, ${vanType.length} termen, ${inv.geld(typeKosten)} kosten): ` +
-      `${kandidaten.length} term(en) met minstens ${NUL_CONV_MIN_KLIKKEN} klikken en ${inv.geld(kostenDrempel)} kosten zonder geregistreerde conversie, ` +
+      `${kandidaten.length} term(en) zonder geregistreerde conversie met bewijs (kosten van minstens ${BEWIJS_FACTOR_NUL}x de CPA van het type${cpa != null ? `, ${inv.geld(cpa)}` : ", die er niet is"}), ` +
       `samen ${inv.geld(kandKosten)} (${Math.round(aandeel * 100)}% van de ${typeLabel}-kosten).` +
       (kandidaten.length > 0 ? ` Grootste: ${kandidaten.slice(0, 3).map((t) => `"${t.search_term}" (${inv.geld(t.cost)})`).join(", ")}.` : ""),
     );
     const nietGeteld: string[] = [];
     if (kern.length > 0) nietGeteld.push(`${kern.length} merk- of kernterm(en) van hun eigen campagne (${inv.geld(kernKosten)}; dat is een bod- of landingsvraag, geen uitsluiting)`);
-    const onder = nul.length - boven.length;
-    if (onder > 0) nietGeteld.push(`${onder} term(en) onder de drempel`);
+    const onder = nul.filter((t) => !metBewijs(t) && !isMerkOfKernterm(t.search_term, t.campaign_name, merk)).sort((a, b) => b.cost - a.cost);
+    if (onder.length > 0) nietGeteld.push(`${onder.length} term(en) onder de drempel van het bewijs, te volgen${onder.length > 0 ? ` (grootste: ${onder.slice(0, 3).map((t) => `"${t.search_term}" (${inv.geld(t.cost)})`).join(", ")})` : ""}`);
     if (nietGeteld.length > 0) delen.push(`Niet meegeteld: ${nietGeteld.join(" en ")}.`);
   }
   if (!inv.rijp) {

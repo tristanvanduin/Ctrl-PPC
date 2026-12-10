@@ -4,6 +4,7 @@
  */
 
 import { WORLD_KNOWLEDGE_GROUNDING } from "./shared-grounding";
+import { BEWIJS_FACTOR_NUL } from "@/lib/analysis/maand-v3/drempels";
 import {
   ConfidenceEnum,
   EvidenceSourceEnum,
@@ -115,7 +116,7 @@ Beoordeel ELKE zoekterm op:
 
 **branded_competitor**: NIET automatisch uitsluiten.
 - Default: investigate (strategische beslissing)
-- negative_exact ALLEEN als: >50 euro spend, 0 conversies, en geen conquest-strategie
+- negative_exact ALLEEN als: 0 conversies bij kosten van minstens ${BEWIJS_FACTOR_NUL}x de referentie-CPA (het doel van de klant, anders de gemeten CPA), en geen conquest-strategie; zonder referentie: investigate
 - NOOIT negative_phrase op concurrentmerknamen (blokkeert te breed)
 
 **generic_commercial / product_specific**: Dit zijn kern-termen.

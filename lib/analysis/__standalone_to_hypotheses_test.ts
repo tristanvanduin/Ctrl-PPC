@@ -52,7 +52,7 @@ console.log("biedstrategie:");
     conversions: 30, conversionsPerMaand: 30, cost: 300, hasValue: false,
     cpa: 10, roas: null, target: null, targetRatio: null, fit, recommendation: "",
   });
-  const byFitLeeg = { fit: 0, upgrade_to_smart: 0, switch_to_value: 0, insufficient_volume: 0, value_missing: 0, review_target: 0, review_non_conversion: 0, unknown: 0 };
+  const byFitLeeg = { fit: 0, upgrade_to_smart: 0, switch_to_value: 0, insufficient_volume: 0, grijze_zone: 0, value_missing: 0, review_target: 0, review_non_conversion: 0, unknown: 0 };
   const rows = bidStrategyToHypotheses(
     { summary: { campaignsAnalysed: 3, fit: 1, mismatches: 2, byFit: { ...byFitLeeg, fit: 1, upgrade_to_smart: 1, switch_to_value: 1 }, maandenInVenster: 3 },
       campaigns: [mk("A", "fit"), mk("B", "upgrade_to_smart"), mk("C", "switch_to_value")] },

@@ -45,7 +45,10 @@ check(`3 tot ${MAX_ACTIES} acties`, r.length >= MIN_ACTIES && r.length <= MAX_AC
 check("elke actie: campagne, ingreep, waarom, verwacht effect, risico en wanneer", r.every((x) => [x.campagne, x.ingreep, x.waarom, x.verwachtEffect, x.risico, x.wanneer].every((v) => v.trim().length > 0)), JSON.stringify(r.find((x) => ![x.campagne, x.ingreep, x.waarom, x.verwachtEffect, x.risico, x.wanneer].every((v) => v.trim().length > 0))));
 check("nooit 'Account' als object (K1)", !r.some((x) => /^account$/i.test(x.campagne.trim())));
 check("het waarom van een verliespost komt uit de diagnose", /verliespost/.test(r.find((x) => x.campagne === ALFA)?.waarom ?? ""));
-check("de meting na de piek (A-06: leerfase niet in de piek)", /na de piek/.test(r[0]?.wanneer ?? ""), r[0]?.wanneer);
+// Eigenaar, vraag 7 (10 dec 2026), keuze C: herstellen wat kapot is NU; alleen het primair zetten van een nieuwe actie
+// wacht op de piek (A-06: geen leerfase in de piek). Was: de hele meetactie "na de piek".
+const meetKandidaten = D.find((d) => d.detector === "meting")?.gevolgen.kandidaatActies ?? [];
+check("de meetfix nu; alleen het primair zetten na de piek (vraag 7)", r[0]?.wanneer === "nu" && meetKandidaten.some((k) => /primair zetten/.test(k.ingreep) && /na de piek/.test(k.wanneer)), `${r[0]?.wanneer} | ${meetKandidaten.map((k) => k.wanneer).join(" | ")}`);
 
 // Zonder aanbevelingen: aangevuld tot het minimum uit de kandidaten.
 const leeg = kiesActies({ aanbevelingen: [], diagnoses: D });
@@ -76,7 +79,8 @@ check("geen valutateken buiten de valuta van het account", !/€/.test(md));
 // Review B2: bij een rode meting opent de samenvatting niet met ROAS (A-01: "geen ROAS als nieuws bij rood").
 check("rode meting: geen ROAS-cijfer of ROAS-spreiding in de samenvatting", !/ROAS\s+[-\d]|ROAS valt/.test(samenvatting), samenvatting);
 check("rode meting: de maandcijfers blijven, zonder het ROAS-deel", /kosten 28\.758, 80,6 conversies, conversiewaarde 3\.861\./.test(samenvatting), samenvatting);
-const groen = D.map((d) => (d.detector === "meting" ? { ...d, uitkomst: "groen" as const } : d));
+// De lichten zijn de bron (vraag 1): de groene variant zet ze ook op groen.
+const groen = D.map((d) => (d.detector === "meting" ? { ...d, uitkomst: "groen" as const, lichten: { telling: "groen" as const, waarde: "groen" as const, waardeTelt: true, actiesBekend: true } } : d));
 const mdGroen = renderKlantFormat({ cijferregels, diagnoses: groen, acties: keuze, onbesprokenVerliesposten: onbesproken, blad });
 check("tegenvoorbeeld: met een groene meting staat ROAS er wel", /ROAS 0,13/.test(mdGroen.slice(0, mdGroen.indexOf(ACTIES_KOP))));
 check("cijferregelsVoorMeting: 'ROAS n.v.t.' gaat er ook uit", cijferregelsVoorMeting(["- x: kosten 1, ROAS n.v.t."], true)[0] === "- x: kosten 1.");
@@ -97,7 +101,8 @@ const verboden = kiesActies({
   diagnoses: D,
 });
 check("budget verhogen op een campagne zonder kans (A-13): weg, met de regel", !verboden.rijen.some((x) => x.campagne === BETA) && verboden.lot.some((l) => /Beta/.test(l) && /A-13/.test(l)), verboden.lot.join(" | "));
-check("sturen op ROAS bij een rode meting: weg", !verboden.rijen.some((x) => /ROAS/.test(x.ingreep)) && verboden.lot.some((l) => /geen_roas_advies/.test(l)));
+// Vraag 1: bij een kapotte waarde en een goede telling heet het verbod geen_roas_per_maand (was geen_roas_advies).
+check("sturen op ROAS bij een rode meting: weg", !verboden.rijen.some((x) => /ROAS/.test(x.ingreep)) && verboden.lot.some((l) => /geen_roas_(?:advies|per_maand)/.test(l)));
 const remarketing = verboden.rijen.find((x) => x.campagne === "Remarketing #2");
 check("waarom zonder diagnose: de herkomst, niet de beslisregel", !!remarketing && !/^Als /.test(remarketing.waarom) && /stap 13/.test(remarketing.waarom), remarketing?.waarom);
 // Tegenvoorbeeld: zonder leads en met een kans mag opschalen.

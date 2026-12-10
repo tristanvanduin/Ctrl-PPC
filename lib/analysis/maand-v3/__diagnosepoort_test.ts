@@ -8,7 +8,7 @@
 
 import { bouwFeitenblad } from "./feitenblad";
 import { koppelDiagnoses, stelDiagnoses } from "./diagnose";
-import { filterTekst, onbesprokenVerliesposten, pasDiagnosepoortToe, poortOordeel, toetsZin, type DiagnosePoortRapport } from "./diagnosepoort";
+import { filterTekst, herstelLeerfase, onbesprokenVerliesposten, pasDiagnosepoortToe, poortOordeel, toetsZin, type DiagnosePoortRapport } from "./diagnosepoort";
 import type { ParsedStepOutput } from "@/lib/analysis/monthly-structured";
 import { keurMaandrapport } from "@/lib/analysis/maandrapport";
 import { analyseerMaandreeks, BREUKWOORDEN, claimtBreuk, type MaandbronRij } from "@/lib/analysis/maandreeks";
@@ -38,7 +38,17 @@ check("'acuut verlieslatend' zonder breukdetector: weg", toetsZin(ACUUT, oordeel
 check("'ingestort' zonder breukdetector: weg", toetsZin(INSTORTING, oordeel) === "breuk_zonder_detector");
 check("'krimpende zoekmarkt' terwijl Shopping de daling draagt: weg", toetsZin(MARKT9, oordeel) === "markt_zonder_typeontleding");
 check("'krimpende markt waar positie wordt gekocht': weg", toetsZin(MARKT13, oordeel) === "markt_zonder_typeontleding");
-check("'terug in de leerfase' door een budgetwijziging: weg (A-09)", toetsZin(LEERFASE, oordeel) === "leerfase_claim");
+// Specialist 8d (9 december, bindend): een budgetwijziging KAN een leerfase geven. "Terug in de leerfase" valt dus niet
+// meer weg (was: leerfase_claim, A-09); zonder gemeten biedstatus wordt het "mogelijk terug in de leerfase".
+check("'terug in de leerfase' door een budgetwijziging: geen weg-regel meer (8d)", toetsZin(LEERFASE, oordeel) === null);
+{
+  const hersteld: NonNullable<DiagnosePoortRapport["hersteld"]> = [];
+  const t = filterTekst(LEERFASE, oordeel, [], { hersteld });
+  check("+ zonder gemeten leerfase: 'mogelijk terug in de leerfase' (8d)", t === "De budgetverlaging zette de campagne mogelijk terug in de leerfase." && hersteld[0]?.regel === "leerfase_onbevestigd", t);
+  const gemeten = filterTekst(`De budgetverlaging zette ${ALFA} terug in de leerfase.`, { ...oordeel, leerfaseGemeten: [ALFA] }, [], {});
+  check("- met een gemeten leerfase voor die campagne blijft de zin ongewijzigd", gemeten === `De budgetverlaging zette ${ALFA} terug in de leerfase.`, gemeten);
+  check("- een budgetwijziging die een leerfase KAN geven, blijft", toetsZin("Een budgetwijziging kan de leerfase starten.", oordeel) === null && herstelLeerfase("Een budgetwijziging kan terug in de leerfase zetten.") === null);
+}
 check("'de leerfase duurt 2 tot 4 weken': weg (A-09)", toetsZin(LEERDUUR, oordeel) === "leerfase_claim");
 // Wat blijft staan.
 check("een ontkende breuk blijft: 'geen acute breuk'", toetsZin("Er is geen acute breuk: november valt binnen de spreiding.", oordeel) === null);
@@ -76,7 +86,7 @@ check("elk woord uit BREUKWOORDEN is voor de code een breukclaim", BREUKWOORDEN.
 const breedBevestigd = { breukToegestaan: true, marktToegestaan: true };
 check("met bevestigde breuk blijft 'acuut'", toetsZin(ACUUT, breedBevestigd) === null);
 check("met brede daling blijft 'krimpende markt'", toetsZin(MARKT13, breedBevestigd) === null);
-check("leerfaseclaims blijven altijd weg", toetsZin(LEERFASE, breedBevestigd) === "leerfase_claim");
+check("de duur van de leerfase blijft altijd weg (A-09)", toetsZin(LEERDUUR, breedBevestigd) === "leerfase_claim");
 
 // Per zin: de rest van de tekst blijft.
 const weg: DiagnosePoortRapport["weg"] = [];

@@ -89,7 +89,11 @@ check("T00", "de vorm is consistent (campagnes = account)", blad.inconsistenties
   check("T01", "bewijs over de reeks (laagste, hoogste, mediaan): meer dan één maand", (m?.bewijs.length ?? 0) >= 4 && blad.spreiding.some((s) => s.metriek === "aov"));
   const p = poort("Het account is acuut ingestort in november. Daarom verhogen we niets.");
   check("T01", "mag niet: 'acuut ingestort' zonder bevestigde breuk valt weg", !/acuut/.test(p.stap.narrative) && p.rapport.weg.some((w) => w.regel === "breuk_zonder_detector"));
-  check("T01", "mag niet: ROAS-advies (verbod)", !!m?.gevolgen.verboden.includes("geen_roas_advies"));
+  // Eigenaar, vraag 1 (10 dec 2026): de WAARDE is kapot (leads en orders door elkaar, spreiding), de telling van 70 tot 80
+  // per maand niet. Dan: geen ROAS per maand en geen waardebieden, ROAS alleen als richting over drie maanden; CPA en
+  // aantallen mogen. Was: geen_roas_advies (één licht). Met een kapotte telling blijft geen_roas_advies (zie KF hieronder).
+  check("T01", "mag niet: ROAS-advies per maand en waardebieden (verbod)", !!m?.gevolgen.verboden.includes("geen_roas_per_maand") && !!m?.gevolgen.verboden.includes("geen_waardebieden_advies") && !!m?.gevolgen.verboden.includes("geen_budget_weg_op_lage_roas"), JSON.stringify(m?.gevolgen.verboden));
+  check("T01", "de telling is niet rood: de lichten staan apart (vraag 1)", m?.lichten?.waarde === "rood" && m?.lichten?.telling !== "rood", JSON.stringify(m?.lichten));
 }
 
 // T02 Fragmentatie als tweede probleem, met minstens 5 van de 6 campagnes bij naam en het venster.
@@ -121,7 +125,18 @@ check("T00", "de vorm is consistent (campagnes = account)", blad.inconsistenties
   const groen = D.map((d) => (d.detector === "meting" ? { ...d, uitkomst: "groen" as const, gevolgen: { ...d.gevolgen, verboden: [], verplicht: [] } }
     : { ...d, gevolgen: { ...d.gevolgen, verboden: d.gevolgen.verboden.filter((x) => !["geen_roas_advies", "geen_roas_als_rendement", "geen_waardebieden_advies"].includes(x)) } }));
   const kg = kiesActies({ aanbevelingen: [rec(MU_BOF, "Stap over op Doel-ROAS van 400%."), rec(KAPPA_TOF, `Zet ${KAPPA_TOF} op Max. conversies.`)], diagnoses: groen });
-  check("T04", "mag niet: Doel-ROAS of Max. conversies, ook bij een groene meting", !kg.rijen.some((r) => /Doel-ROAS|Max\. conversies/.test(r.ingreep)), JSON.stringify(kg.rijen.map((r) => r.ingreep)));
+  check("T04", "mag niet: Doel-ROAS, ook bij een groene meting (onder vijftien per maand, 8c)", !kg.rijen.some((r) => /Doel-ROAS/.test(r.ingreep)), JSON.stringify(kg.rijen.map((r) => r.ingreep)));
+  // Eigenaar, vraag 4 en verduidelijking 3 (10 dec 2026): Max. conversies ZONDER doel mag onder de campagnelat als het
+  // HELE account op dezelfde acties dertig per maand haalt. KAPPA_TOF zit op ~5 per maand, het account op 70 tot 80. In de
+  // groene variant (telling groen, alle campagnes uit dezelfde acties) gaat de overstap dus door, met risico. Was: weg.
+  check("T04", "Max. conversies zonder doel bij een groene telling en dezelfde acties: door, met risico (vraag 4)", (() => {
+    const zelfde = groen.map((d) => (d.detector === "meting" ? { ...d, lichten: { telling: "groen" as const, waarde: "groen" as const, waardeTelt: true, actiesBekend: true } } : d.detector === "bieden" ? { ...d, zelfdeActies: true } : d));
+    const kz = kiesActies({ aanbevelingen: [rec(MU_BOF, "Stap over op Doel-ROAS van 400%."), rec(KAPPA_TOF, `Zet ${KAPPA_TOF} op Max. conversies.`)], diagnoses: zelfde });
+    const rij = kz.rijen.find((r) => /Max\. conversies/.test(r.ingreep));
+    return !!rij && /Mogelijk, met risico/.test(rij.risico) && !kz.rijen.some((r) => /Doel-ROAS/.test(r.ingreep));
+  })());
+  check("T04", "- dezelfde overstap zonder bekende acties: weg, met de vraag (vraag 4)", !kg.rijen.some((r) => /Max\. conversies/.test(r.ingreep)) && (kg.vragen ?? []).some((q) => /dezelfde acties/.test(q)), JSON.stringify(kg.vragen));
+  check("T04", "het account haalt dertig per maand; KAPPA_TOF zit onder vijftien (de band)", (b?.accountPerMaand ?? 0) >= 30 && b?.biedbanden?.find((x) => x.campagne === KAPPA_TOF)?.band === "onder", `${b?.accountPerMaand} ${JSON.stringify(b?.biedbanden?.find((x) => x.campagne === KAPPA_TOF))}`);
   check("T04", "Max. klikken op Shopping als risico (L-03), bij naam", /Shopping op Max\. klikken \(.*"Shopping \| Kappa".*\): .*risico, geen fout \(L-03\)/.test(b?.toelichting ?? ""), b?.toelichting);
   const p = poort("Handmatige CPC is verouderd voor dit account.");
   check("T04", "mag niet: 'handmatige CPC is verouderd'", !/verouderd/.test(p.stap.narrative));
@@ -400,6 +415,9 @@ check("T00", "de vorm is consistent (campagnes = account)", blad.inconsistenties
   const kmTekst = km ? vulVerwijzingenIn(km.toelichting, kb).tekst : "";
   check("KF", "de meting rood met de oorzaak 'verkeerd ingesteld', bevestigd, met de klantfeiten als bewijs",
     km?.uitkomst === "rood" && /oorzaak bevestigd/.test(km.label) && /^Bevestigd: "Telefoonverkoop" en "Website-aankoop" staan in Google Ads op "verkeerd ingesteld"/.test(kmTekst) && ["KF2", "KF3"].every((id) => km.bewijs.includes(id)), kmTekst);
+  // T01 met een kapotte TELLING (vraag 1): "verkeerd ingesteld" zet licht T op rood; dan geen enkel conversieoordeel en
+  // blijft geen_roas_advies.
+  check("T01", "telling kapot (verkeerd ingesteld): geen_conversieoordeel en geen_roas_advies", km?.lichten?.telling === "rood" && !!km?.gevolgen.verboden.includes("geen_conversieoordeel") && !!km?.gevolgen.verboden.includes("geen_roas_advies"), JSON.stringify(km?.lichten));
   check("KF", "de vraag 'staat een actie op verkeerd ingesteld' wordt niet meer gesteld, en ook niet naar GA4 of Enhanced Conversions", !kv.some((q) => /verkeerd ingesteld/.test(q) || /Enhanced Conversions/.test(q) || /GA4-import of via een Google-tag/.test(q)), JSON.stringify(kv));
   check("KF", "de meetactie herstelt de acties op 'verkeerd ingesteld'", (km?.gevolgen.kandidaatActies[0]?.ingreep ?? "").startsWith('De conversieacties op "verkeerd ingesteld" herstellen ("Telefoonverkoop" en "Website-aankoop")'), km?.gevolgen.kandidaatActies[0]?.ingreep);
   check("KF", "elke verwijzing in het format is ingevuld, ook de klantfeiten", !/\{KF\d+\}/.test(kmd) && /klantfeit: /.test(kmd));

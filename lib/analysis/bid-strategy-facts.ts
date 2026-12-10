@@ -14,19 +14,26 @@
 // een doelwaarde die mijlenver van de realiteit staat stuurt het leren de verkeerde kant
 // op. De classificatie flagt precies die mismatches, in plaats van een generieke checklist.
 
+import { DREMPELS } from "@/lib/analysis/maand-v3/drempels";
+
 export type BidStrategyKind = "manual" | "smart_conversion" | "smart_value" | "non_conversion" | "unknown";
 export type BidStrategyFit =
   | "fit"
   | "upgrade_to_smart"
   | "switch_to_value"
   | "insufficient_volume"
+  // Specialist 8c: 15 tot 30 conversies per maand is de grijze zone (mogelijk, met risico; 30 is veilig).
+  | "grijze_zone"
   | "value_missing"
   | "review_target"
   | "review_non_conversion"
   | "unknown";
 
-export const SMART_BIDDING_MIN_CONV = 15; // per afgesloten maand, vuistregel voor smart bidding om te leren
-export const VALUE_BIDDING_MIN_CONV = 30; // per afgesloten maand; waarde-bieden loont pas met genoeg conversies
+// De lat voor bieden staat op één plek (lib/analysis/maand-v3/drempels.ts, specialist 8c): onder 15 per afgesloten maand
+// is slim bieden met een doel niet haalbaar, 15 tot 30 is de grijze zone, vanaf 30 veilig. Waarde-bieden en de
+// overstap van handmatig pas vanaf de veilige lat.
+export const SMART_BIDDING_MIN_CONV = DREMPELS.latDoelOnder;
+export const VALUE_BIDDING_MIN_CONV = DREMPELS.slimBiedenMinConversiesPerMaand;
 // Boven deze relatieve afwijking tussen gerealiseerd en ingesteld doel is het doel zelf het
 // gesprek waard: 40% is ruim genoeg om maandruis en seizoen niet als "doel fout" te lezen.
 export const TARGET_AFWIJKING_REVIEW = 0.4;
@@ -107,7 +114,9 @@ function leidAf(campaign: CampaignBidInput, maandenInVenster: number): Afgeleid 
 export function classifyBidFit(
   campaign: CampaignBidInput,
   goal: BidGoal,
-  maandenInVenster = 1
+  maandenInVenster = 1,
+  /** Conversies per maand van het hele account (som over de campagnes); null of weggelaten: onbekend. */
+  accountPerMaand: number | null = null
 ): BidStrategyFit {
   const d = leidAf(campaign, maandenInVenster);
   if (d.kind === "unknown") return "unknown";
@@ -124,6 +133,11 @@ export function classifyBidFit(
 
   // Smart bidding zonder genoeg volume kan niet leren.
   if ((d.kind === "smart_value" || d.kind === "smart_conversion") && d.convPerMaand < SMART_BIDDING_MIN_CONV) {
+    // Eigenaar, vraag 4 (10 dec 2026), keuze C: Max. conversies ZONDER doel onder de campagnelat mag als het hele account
+    // DREMPELS.accountMaxZonderDoelMin per maand haalt (op dezelfde acties: hier niet te zien, dus de grijze zone met de
+    // vraag in de aanbeveling). Een bestaande instelling wordt niet verboden.
+    const zonderDoel = String(campaign.biddingStrategy ?? "").toUpperCase() === "MAXIMIZE_CONVERSIONS" && !(num(campaign.biddingStrategyTarget) > 0);
+    if (zonderDoel && accountPerMaand !== null && accountPerMaand >= DREMPELS.accountMaxZonderDoelMin) return "grijze_zone";
     return "insufficient_volume";
   }
 
@@ -135,8 +149,10 @@ export function classifyBidFit(
   }
 
   // Handmatig bij voldoende volume laat rendement liggen: upgrade naar smart.
+  // Specialist 8c: de overstap pas vanaf de veilige lat (30); 15 tot 30 is de grijze zone (mogelijk, met risico).
   if (d.kind === "manual") {
-    return d.convPerMaand >= SMART_BIDDING_MIN_CONV ? "upgrade_to_smart" : "fit";
+    if (d.convPerMaand >= VALUE_BIDDING_MIN_CONV) return "upgrade_to_smart";
+    return d.convPerMaand >= SMART_BIDDING_MIN_CONV ? "grijze_zone" : "fit";
   }
 
   // Conversie-smart terwijl er een ROAS-doel, waarde en genoeg volume is: naar waarde-bieden.
@@ -173,6 +189,7 @@ const RECOMMENDATION: Record<BidStrategyFit, string> = {
   upgrade_to_smart: "genoeg volume voor smart bidding: stap over van handmatig naar doel-CPA of doel-ROAS",
   switch_to_value: "ROAS-doel met conversiewaarde en volume: stap over naar waarde-bieden (doel-ROAS of maximaliseer conversiewaarde)",
   insufficient_volume: "te weinig conversies per maand voor smart bidding om betrouwbaar te leren: overweeg consolidatie of een eenvoudiger strategie",
+  grijze_zone: "grijze zone voor slim bieden: met een doel mogelijk, met risico (30 conversies per maand is veilig); Max. conversies zonder doel kan als het hele account 30 per maand haalt op dezelfde conversieacties (vraag of dat zo is)",
   value_missing: "waarde-strategie zonder conversiewaarde: zet eerst conversiewaarde-tracking op of stap over naar een conversie-strategie",
   review_target: "het ingestelde doel staat ver van wat de campagne realiseert: herijk de doelwaarde voordat je aan de strategie sleutelt",
   review_non_conversion: "niet-conversie-strategie op een converterende campagne met een doel: heroverweeg naar conversie- of waarde-bieden",
@@ -199,11 +216,13 @@ export function analyzeBidStrategy(
   campaigns: BidFact[];
   summary: BidStrategySummary;
 } {
+  // Vraag 4: de conversies per maand van het hele account (alle campagnes in het venster).
+  const accountPerMaand = campaigns.reduce((x, c) => x + num(c.conversions), 0) / Math.max(1, maandenInVenster);
   const facts: BidFact[] = campaigns
     .filter((c) => c.campaignId)
     .map((c) => {
       const d = leidAf(c, maandenInVenster);
-      const fit = classifyBidFit(c, goal, maandenInVenster);
+      const fit = classifyBidFit(c, goal, maandenInVenster, accountPerMaand);
       return {
         campaignId: c.campaignId,
         campaignName: c.campaignName,

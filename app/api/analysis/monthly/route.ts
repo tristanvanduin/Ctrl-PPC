@@ -2629,6 +2629,8 @@ ${verwachtDezeMaandRegel(targetResult.monthlyExpected[lastCompleteMonth - 1])}` 
       strategieen: campaignMetaData.length > 0 ? strategieen : null,
       // C6a: de acties bij naam (null zonder migratie 127); C5: S-01 met de stand van de productdata.
       conversieacties: conversieRes.acties ? conversieactiesUitRijen(conversieRes.acties, conversieRes.maanden, { focusMaand: analysisMonth }) : null,
+      // Beslisbomen (eigenaar, vraag 4): gebruiken alle campagnes dezelfde conversieacties? Null zonder migratie 127.
+      conversieactieMaanden: conversieRes.maanden ?? null,
       productdata: productDimensiesRes.error ? null : productStand,
       // Pakket 1 (migratie 135): de meetinstellingen (auto-tagging, conversiemeting) en de doelgroeplijsten; null = niet gemeten.
       accountInstellingen: syncStand.accountInstellingen,

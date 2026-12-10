@@ -24,9 +24,46 @@ export type DetectorNaam = "accounttype" | "meting" | "breuk" | "seizoen" | "mix
   // Blok C-d: de afspraken met de klant uit de klantfeiten (migratie 129, lib/memory/klantfeiten.ts).
   | "afspraken"
   // Pakket 1 van het sync-advies (detectoren-sync-stand.ts): afkeuringen en zichtbaarheid (S-03).
-  | "beleid";
+  | "beleid"
+  // Beslisbomen pakket 2 (detectoren-blok-c.ts): merkverkeer in Performance Max (eigenaar, vraag 16; regel "V16").
+  | "merk"
+  // Beslisbomen pakket 3 (detectoren-sync-stand.ts): grenzen van het advies, Video en nieuwe klanten (eigenaar, vraag 25; regel "V25").
+  | "grenzen";
 
 export type DiagnoseUitkomst = "groen" | "oranje" | "rood" | "niet_beoordeeld";
+
+/**
+ * Een meetlicht (beslisbomen, eigenaar vraag 1 en 2, 10 dec 2026): "onbekend" is nooit groen (GO7).
+ */
+export type Licht = "groen" | "oranje" | "rood" | "onbekend";
+
+/**
+ * De twee meetlichten (eigenaar, vraag 1 (10 dec 2026): telling en waarde apart). T: mag je sturen op conversies, CPA
+ * en Doel-CPA? W: mag je sturen op ROAS en waardebieden? `waardeTelt`: telt W mee voor de uitkomst van de meetdiagnose
+ * (eigen afleiding, beslisboom meting hoofdstuk 0: een leadaccount dat op telling biedt, stuurt niet op W).
+ * `actiesBekend`: de conversieacties zijn bekend (vraag 2: anders is W hoogstens oranje).
+ */
+export interface MeetLichten {
+  telling: Licht;
+  waarde: Licht;
+  waardeTelt: boolean;
+  actiesBekend: boolean;
+}
+
+/**
+ * Een campagne tegen de lat voor bieden (biedlat.ts; specialist 8c): onder 15, grijs 15-30, veilig vanaf 30 conversies
+ * per maand over het structuurvenster. `perMaand12` staat alleen als context in de toelichting (vraag 14).
+ */
+export interface Biedband {
+  campagne: string;
+  type: string;
+  strategie: string;
+  perMaand: number;
+  perMaand12: number | null;
+  band: "onder" | "grijs" | "veilig";
+  /** De conversieacties waar de campagne haar conversies uit haalt; null: niet bekend. */
+  acties: string[] | null;
+}
 
 /**
  * Poortregels die een diagnose aan- of uitzet. De diagnosepoort (diagnosepoort.ts) handhaaft de
@@ -35,7 +72,9 @@ export type DiagnoseUitkomst = "groen" | "oranje" | "rood" | "niet_beoordeeld";
 export type PoortRegelId =
   | "geen_woord_breuk"                  // A-02: "acuut", "breuk", "ingestort" zonder bevestigde breuk
   | "geen_markt_zonder_typeontleding"   // A-02/G-02: "de markt kromp" terwijl één type de daling draagt
-  | "geen_roas_advies"                  // A-01: waardemeting rood
+  | "geen_roas_advies"                  // A-01: telling rood (geen enkel oordeel op ROAS)
+  | "geen_roas_per_maand"               // vraag 1: waarde kapot, telling goed: ROAS alleen als richting over >= 3 maanden
+  | "geen_conversieoordeel"             // vraag 1: telling kapot: geen oordeel op conversies, CPA of ROAS
   | "geen_roas_als_rendement"           // L-01, ontwerp 3.2: leads, ROAS is geen rendement
   | "geen_waardebieden_advies"          // A-01/A-06
   | "eerste_bevinding_is_meting"        // A-01
@@ -124,6 +163,20 @@ export interface Diagnose {
   campagnes?: string[];
   /** De afspraken met de klant (detector "afspraken"): de actiepoort en het format houden zich eraan. */
   afspraken?: Afspraak[];
+  /** Alleen op de diagnose "meting": de twee meetlichten (vraag 1). */
+  lichten?: MeetLichten;
+  /** Alleen op de diagnose "bieden": elke campagne tegen de lat (8c, vraag 4). */
+  biedbanden?: Biedband[];
+  /** Alleen op de diagnose "bieden": conversies per maand van het hele account over het venster (vraag 4). */
+  accountPerMaand?: number;
+  /** Alleen op de diagnose "bieden": alle campagnes halen hun conversies uit dezelfde acties; null: onbekend (vraag 4). */
+  zelfdeActies?: boolean | null;
+  /** Bieden (vraag 13): de groepen campagnes die samen een portfolio kunnen zijn (biedlat.ts, portfolioGroepen). */
+  portfolioGroepen?: string[][];
+  /** Alleen op de diagnose "bieden": onder de aanbeveling van Google (PMax, Demand Gen; vraag 19), een bijzaak, nooit een fout. */
+  bijzaken?: string[];
+  /** Alleen op de diagnose "bieden": campagnes met een gemeten leerfase (LEARNING_*, migratie 135; specialist 8d). */
+  leerfaseGemeten?: string[];
   gevolgen: {
     verboden: PoortRegelId[];
     verplicht: PoortRegelId[];

@@ -231,13 +231,19 @@ async function main() {
   check("leesTekstLijst leest een JSON-string", leesTekstLijst(koppen(8))?.length === 8);
   check("en een echte array (demo)", leesTekstLijst(["a", "b"])?.length === 2);
   check("#20 zegt niet 'allemaal'", !rij(20).comments.includes("allemaal"), rij(20).comments);
-  check("#20 telt 3 van 9 onvolledig", rij(20).comments.includes("9 RSA's gevonden, 3 onvolledig"), rij(20).comments);
+  // Eigenaar, vraag 24 (10 dec 2026): 5 koppen is genoeg (was 10). De twee RSA's met 8 koppen zijn nu compleet; alleen die
+  // met 2 beschrijvingen is onvolledig.
+  check("#20 telt 1 van 9 onvolledig (5 koppen is genoeg, vraag 24)", rij(20).comments.includes("9 RSA's gevonden, 1 onvolledig") && rij(20).comments.includes("<5 headlines"), rij(20).comments);
 
   console.log("5. #18/#30: de uitsluitingen gelezen, drempels, merktermen, alleen eigen type");
   // Jury: "#18 en #30 geven 'Onvoldoende' op negatives zonder naar negatives te kijken. #30 is een kopie van #18."
   check("#18 leest ads_negative_keywords", rij(18).comments.includes("Uitsluitingen:") && rij(18).comments.includes("via uitsluitingslijsten"), rij(18).comments);
   check("#18 zegt nergens 'waste'", !/waste/i.test(rij(18).comments) && rij(18).comments.includes("zonder geregistreerde conversie"), rij(18).comments);
-  check("#18: 2 kandidaten boven de drempel", rij(18).comments.includes("2 term(en) met minstens 10 klikken"), rij(18).comments);
+  // Eigenaar, vraag 5 (10 dec 2026): een kandidaat pas met bewijs (kosten van ~3x de CPA van het type bij nul conversies).
+  // "cheap couch near me" (520) en "ikea leather chair" (410) bij een Search-CPA van 351 zijn volgen, geen kandidaat (was:
+  // 10 klikken en max(20, 0,5x de CPA)).
+  check("#18: geen kandidaat zonder bewijs; de twee generieke termen te volgen (vraag 5)", rij(18).comments.includes("0 term(en) zonder geregistreerde conversie met bewijs")
+    && /te volgen \(grootste: "cheap couch near me"/.test(rij(18).comments), rij(18).comments);
   check("#18: merk- en kerntermen apart, niet als kandidaat", rij(18).comments.includes("3 merk- of kernterm(en)") && !rij(18).comments.includes("\"bravo furniture\""), rij(18).comments);
   check("#18 bevat geen Shopping-term", !rij(18).comments.includes("used sectional sofa"), rij(18).comments);
   check("#30 is geen kopie van #18", rij(30).comments !== rij(18).comments && rij(30).comments.includes("Shopping"), rij(30).comments);
@@ -301,6 +307,16 @@ async function main() {
     const veel = await runSecondOpinionAudit(sbVeel as never, KLANT, "full", undefined, { vandaag: VANDAAG, koppeling: null });
     const r18veel = veel.rows.find((r) => r.templateId === 18)!;
     check("#18 telt alle 1.200 staarttermen onder de drempel, niet een afgekapte 1.000", /\b12\d\d term\(en\) onder de drempel/.test(r18veel.comments), r18veel.comments);
+  }
+  {
+    // Vraag 5, het positieve geval: een generieke term zonder conversie met kosten boven ~3x de CPA van het type.
+    const sbBewijs = new FakeSupabase();
+    zaai(sbBewijs);
+    const { data: bestaand } = await sbBewijs.from("ads_search_terms_monthly").select("*") as unknown as { data: Record<string, unknown>[] };
+    sbBewijs.seed("ads_search_terms_monthly", [...(bestaand ?? []), { id: 99_001, client_id: KLANT, month: "2026-11-01", search_term: "gratis bank ophalen", campaign_name: ALFA_TOF, clicks: 5, cost: 1500, conversions: 0, conversions_value: 0 }]);
+    const r = await runSecondOpinionAudit(sbBewijs as never, KLANT, "full", undefined, { vandaag: VANDAAG, koppeling: null });
+    const r18b = r.rows.find((x) => x.templateId === 18)!;
+    check("#18: een term van 1.500 zonder conversie bij een CPA rond 410 is een kandidaat met bewijs (vraag 5)", r18b.comments.includes("1 term(en) zonder geregistreerde conversie met bewijs") && r18b.comments.includes("gratis bank ophalen"), r18b.comments);
   }
 
   console.log("10. AVG alleen waar hij geldt");

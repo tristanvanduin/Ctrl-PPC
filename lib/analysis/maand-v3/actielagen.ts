@@ -56,7 +56,9 @@ const DOELGROEPEN = /\bremarketing\w*|\bretarget\w*|\bdoelgroep\w*|\bRLSA\b|\bau
 // (review C-a, punt 6).
 const FEED = /\bfeed\w*|\bmerchant\b|\bproduct(?:data|titel\w*|groep\w*|status|type\w*)\b|\bGTIN\b|\bMPN\b|custom label\w*|aangepaste label\w*|\bbucket\w*|\blabeli[sz]er\b/i;
 const TITELS_VAN_PRODUCTEN = /\btitels?\b[^.;]*\b(?:product\w*|feed|shopping|artikel\w*)\b|\b(?:product\w*|feed|shopping|artikel\w*)\b[^.;]*\btitels?\b/i;
-const STRUCTUUR_OVERIG = /\bsplits\w*|\bherstructur\w*|\bcampagnestructuur\b|\bnieuwe campagne\b|\bportfolio\w*/i;
+// Eigenaar, vraag 13 (10 dec 2026): een portfolio is bijsturing (één biedstrategie over campagnes), geen structuur.
+const STRUCTUUR_OVERIG = /\bsplits\w*|\bherstructur\w*|\bcampagnestructuur\b|\bnieuwe campagne\b/i;
+const PORTFOLIO = /\bportfolio\w*|\bgedeelde\s+biedstrategie\w*/i;
 const EVALUATIE = /\bevalu\w*/i;
 const BIJSTURING = /\b\w*budget\w*|\bbid\w*|\bbod\b|\bboden\b|\bbied\w*|\bbod(?:aanpassing|verlaging|verhoging)\w*|\bt-?cpa\b|\bt-?roas\b|\bdoel-?(?:cpa|roas)\b|\bcpc\b|\bmobiel\w*|\bdesktop\b|\bapparaat\w*|\b(?:advertentie)?schema\b|\bschaal\b|\bopschal\w*|\bafschal\w*/i;
 // Het werkwoord dat een campagne aan of uit zet of afschaalt: dat is bijsturing, ook als de campagne
@@ -103,6 +105,7 @@ export function laagVoorHandeling(tekst: string, object = ""): ActieLaag {
   const handeling = kernVanHandeling(tekst);
   if (METING.test(handeling)) return "meting";
   if (samenvoegActie(handeling)) return "structuur";
+  if (PORTFOLIO.test(handeling)) return "bijsturing";
   if (isAfbouw(handeling)) return PRODUCTOBJECT.test(handeling) ? "feed" : ZOEKOBJECT.test(handeling) ? "hygiene" : "bijsturing";
   if (DOELGROEPEN.test(handeling)) return "doelgroepen";
   if (FEED.test(handeling) || TITELS_VAN_PRODUCTEN.test(handeling)) return "feed";
@@ -136,4 +139,34 @@ export function naActie<T extends { laag: ActieLaag }>(acties: readonly T[], ind
   const nummers = eerder.map((x) => x.i + 1);
   const lagen = [...new Set(eerder.map((x) => LAAG_NAAM[x.a.laag]))];
   return `na actie ${opsomming(nummers.map(String))} (${lagen.join(", ")})`;
+}
+
+// ── Wat mag vóór de meetfix (eigenaar, vraag 6 (10 dec 2026), keuze B) ─────
+//
+// Nu: wat geen extra budget kost en niet op conversies stuurt (lijsten aanmaken, kopers uitsluiten, doelgroepen op
+// observatie, feed en tag op orde). Na de meetfix, wel voorbereid: extra budget, nieuwe campagnes die op conversies
+// sturen, en nieuwe types (Shopping, Performance Max). Elke detector die "na de meetfix" schrijft, haalt dat hier.
+
+const KOST_NIETS = /\blijst\w*\s+(?:\w+\s+){0,4}(?:aanmaken|aan\s+te\s+maken|opbouwen|klaarzetten|maken)\b|\b(?:aanmaken|maak|bouw)\s+(?:\w+\s+){0,4}lijst\w*|\bkopers?\s+(?:\w+\s+){0,2}uit(?:sluiten|gesloten|sluit)\b|\bsluit\s+(?:\w+\s+){0,3}kopers?\b|\bop\s+observatie\b|\bobservatie\b|\bfeed\s+(?:\w+\s+){0,3}(?:op\s+orde|klaarzetten|aanvullen|nalopen|koppelen)|\btag\s+(?:\w+\s+){0,3}(?:op\s+orde|herstellen|nalopen|controleren)|\bklaarzetten\b|\bvoorbereiden\b/i;
+const EXTRA_BUDGET = /\b(?:meer|extra|hoger)\s+budget\b|\bbudget\w*\s+(?:\w+\s+){0,3}(?:verhogen|verhoogd|omhoog|ophogen|erbij)\b|\b(?:verhoog|verhogen)\s+(?:\w+\s+){0,3}budget\w*|\bopschal\w*/i;
+const NIEUWE_CAMPAGNE = /\bnieuwe?\s+(?:\w+\s+){0,3}campagne\w*|\bcampagne\s+(?:\w+\s+){0,2}(?:opzetten|starten|aanmaken)\b|\b(?:start|starten|opzetten|zet\s+op)\s+(?:\w+\s+){0,3}(?:campagne|performance\s+max|pmax|shopping)\b|\bperformance\s+max\b|\bpmax\b|\bdynamisch\w*\s+(?:\w+\s+){0,3}(?:aanzetten|starten)|\bdemand\s+gen\b/i;
+
+// Een nieuwe biedstrategie die op conversies stuurt (een portfolio, slim bieden): wacht ook op de meetfix (vraag 6 en 13).
+const STUURT_OP_CONVERSIES = /\bportfolio\w*|\bgedeelde\s+biedstrategie\w*|\bslim(?:me)?\s+bie(?:den|dstrategie)\b|\bmax(?:\.|imale)?\s+conversies\b|\bdoel-?cpa\b/i;
+
+/** Kost deze ingreep niets en stuurt hij niet op conversies (vraag 6: mag vóór de meetfix)? */
+export function kostNietsEnStuurtNiet(ingreep: string): boolean {
+  const kern = kernVanHandeling(ingreep);
+  return KOST_NIETS.test(kern) && !EXTRA_BUDGET.test(kern) && !/\bnieuwe?\s+(?:\w+\s+){0,3}campagne\w*/i.test(kern);
+}
+
+/**
+ * Vraag 6: moet deze ingreep wachten op de meetfix? Alleen als de meting rood is (`metingRood`), en alleen extra budget,
+ * een nieuwe campagne die op conversies stuurt of een nieuw type. Dan: "na de meetfix; nu voorbereiden". Wat niets kost en
+ * niet stuurt, wacht niet (null).
+ */
+export function wachtOpMeetfix(ingreep: string, metingRood: boolean): string | null {
+  if (!metingRood || kostNietsEnStuurtNiet(ingreep)) return null;
+  const kern = kernVanHandeling(ingreep);
+  return EXTRA_BUDGET.test(kern) || NIEUWE_CAMPAGNE.test(kern) || STUURT_OP_CONVERSIES.test(kern) ? "na de meetfix; nu voorbereiden" : null;
 }

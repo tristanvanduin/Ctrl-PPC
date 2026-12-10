@@ -21,18 +21,23 @@
 // 3. marginalScore kreeg een vloer voor kandidaten waarvan de groeiruimte uit de
 //    budgetbenutting komt (budget-lost 0): die belandden altijd onderaan de ranking.
 
+import { BEWIJS_FACTOR_NUL, DREMPELS } from "./maand-v3/drempels";
+
 export type BudgetAction = "scale_up" | "scale_down" | "hold";
 export type EfficiencyStatus = "beating" | "on_target" | "missing" | "unknown";
 
 export const EFFICIENCY_MARGIN = 0.10; // binnen 10 procent van de target is op target
-export const HEADROOM_LOST_IS = 0.10; // budget-lost IS vanaf 10 procent is echte groeiruimte
+// Groeiruimte en rangbeperking volgen de opschaalkans (eigenaar, vraag 10, 10 dec 2026; budgetlat.ts opschaalKans):
+// budgetverlies vanaf 20% (was 10%) en rangverlies vanaf 20%.
+export const HEADROOM_LOST_IS = DREMPELS.budgetverliesKans / 100;
 export const HIGH_UTILIZATION = 0.9; // budgetbenutting vanaf 90 procent tikt tegen het plafond
-export const RANK_SATURATED = 0.2; // rank-lost IS vanaf 20 procent is rang-beperkt
-// Onder dit aantal conversies in de peilmaand is een CPA/ROAS-oordeel ruis, geen meting.
-export const MIN_CONVERSIES_OORDEEL = 5;
+export const RANK_SATURATED = DREMPELS.rangverliesMax / 100;
+// Onder dit aantal conversies in de peilmaand is een CPA/ROAS-oordeel ruis, geen meting: de lat van de opschaalkans
+// (eigen afleiding: +-60% bij 10 conversies; DREMPELS.budgetKansMinConversies; was 5).
+export const MIN_CONVERSIES_OORDEEL = DREMPELS.budgetKansMinConversies;
 // Nul (of bijna nul) conversies is WEL een oordeel zodra de spend een veelvoud van de
 // doel-CPA is: dan koopt de campagne aantoonbaar niets voor het geld.
-export const ZERO_CONV_KOSTEN_FACTOR = 3; // maal de doel-CPA
+export const ZERO_CONV_KOSTEN_FACTOR = BEWIJS_FACTOR_NUL; // maal de doel-CPA: de bewijslat (eigenaar, vraag 5; e^-3 < 5%)
 // Zonder doel-CPA (alleen een ROAS-doel) geldt een absolute ondergrens voor datzelfde
 // nul-oordeel, zodat een campagne van een paar tientjes niet als bleeder wordt aangemerkt.
 export const ZERO_CONV_KOSTEN_MINIMUM = 100; // euro in de peilmaand

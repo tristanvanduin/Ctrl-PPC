@@ -5,6 +5,7 @@
 // mogen NOOIT als hard bewijs worden opgevoerd (dubbeltelling).
 
 import type { RsaInsightsFacts } from "@/lib/analysis/rsa-insights-facts";
+import { DREMPELS } from "@/lib/analysis/maand-v3/drempels";
 
 function insightLine(i: RsaInsightsFacts["trekkers"][number]): string {
   return `- [${i.fieldType}] "${i.assetText}": ${i.dominantLabel} dominant (BEST ${i.labelShares.best}% / GOOD ${i.labelShares.good}% / LOW ${i.labelShares.low}%, impressie-gewogen), serving-aandeel ${i.servingSharePct}%, in ${i.adCount} ad(s), ${i.impressions} vertoningen${i.pinnedAnywhere ? ", ergens gepind" : ""}. Indicatief: CTR ${i.indicative.ctrPct ?? "onbekend"}%, ${i.indicative.conversions} conversies.`;
@@ -46,6 +47,7 @@ ${facts.attributionNote}${facts.labelNote ? `\n${facts.labelNote} (vertoningen m
 5. Meet de prioriteit af tegen de klantdoelen hierboven.
 6. Sluit af met de beperking in een zin.
 7. Schrijf in het Nederlands, mobiel leesbaar, conclusies en acties in plaats van datadumps.
+8. Eén advertentie per advertentiegroep is voldoende, en ${DREMPELS.rsaMinKoppen} koppen ook: adviseer geen tweede advertentie en geen aanvulling tot vijftien koppen. Noem een tekst alleen beter op CTR bij minstens ${DREMPELS.ctrMinVerschil}% verschil en buiten toeval; anders "nog niet te zeggen".
 
 ## Gevraagde output
 Kort: (1) het beeld in twee zinnen, (2) de drie belangrijkste acties met het waarom en de concrete schrijfopdracht, (3) een thema-hypothese over wat de trekkers gemeen hebben, expliciet als hypothese, (4) de beperking in een zin.`;

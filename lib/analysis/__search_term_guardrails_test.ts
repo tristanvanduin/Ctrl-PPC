@@ -89,11 +89,17 @@ for (const naam of ["Search Brandbeveiliging", "Search Brandstof", "Display Bran
   check(`"${naam}" is geen merkcampagne`, v[0].recommendedAction === "negative_exact",
     `${v[0].recommendedAction} / ${v[0].intentType}`);
 }
+// Review beslisbomen, punt 15 (vraag 5: relevantie eerst): een term BUITEN het aanbod gaat vóór regel 2. In een
+// merkcampagne wordt hij dan "investigate" (een mens kijkt of het toch een merkterm is), niet stil "keep". De herkenning
+// van de merkcampagne toetsen we daarom met een relevante term die het model wil uitsluiten: die blijft staan.
 for (const naam of ["Search Brand NL", "Branded Search", "Search Merk", "Search Merknaam", "brand"]) {
-  const v = [uitsluiten("iets willekeurigs", { campaignName: naam })];
+  const v = [t("iets willekeurigs", { campaignName: naam, recommendedAction: "negative_exact", intentType: "generic_informational" })];
   applySearchTermGuardrails(v);
   check(`"${naam}" is wel een merkcampagne`, v[0].recommendedAction === "keep",
     `${v[0].recommendedAction} / ${v[0].intentType}`);
+  const buiten = [uitsluiten("iets willekeurigs", { campaignName: naam })];
+  applySearchTermGuardrails(buiten);
+  check(`"${naam}": buiten het aanbod in een merkcampagne: investigate met een mens (vraag 5)`, buiten[0].recommendedAction === "investigate" && buiten[0].requiresHumanReview === true, buiten[0].recommendedAction);
 }
 
 // ── De kernbescherming blijft overeind ────────────────────────────────────
@@ -102,14 +108,36 @@ console.log("\nDe kernregels");
 {
   const v = [uitsluiten("greentech tickets", { conversions: 4, conversionsValue: 900, recommendedAction: "negative_phrase" })];
   applySearchTermGuardrails(v);
-  check("een converterende term wordt nooit uitgesloten", v[0].recommendedAction === "keep", acties(v));
+  // Review beslisbomen, punt 15: buiten het aanbod MET conversies is "investigate" (een mens), niet stil "keep".
+  check("een converterende term buiten het aanbod wordt niet uitgesloten: investigate met een mens", v[0].recommendedAction === "investigate" && v[0].requiresHumanReview === true, acties(v));
   check("en telt als hard bewijs", v[0].evidenceLevel === "deterministic", String(v[0].evidenceLevel));
 }
+// Beslisbomen, eigenaar vraag 5 (10 dec 2026), B: relevantie eerst, dan bewijs. Was: onder 5 euro altijd monitor, ook voor
+// een term buiten het aanbod; nu mag die altijd uit, en een relevante term pas met bewijs (3x de referentie-CPA).
 {
   const v = [uitsluiten("beurs stand huren", { cost: 2 })];
   applySearchTermGuardrails(v);
-  check("te weinig spend wordt monitor", v[0].recommendedAction === "monitor", acties(v));
-  check("met laag vertrouwen", v[0].confidence === "low");
+  check("+ een term buiten het aanbod van 2 euro: uitsluiten blijft (geen drempel)", v[0].recommendedAction === "negative_exact", acties(v));
+}
+{
+  const v = [t("beurs stand huren", { recommendedAction: "negative_exact", verdict: "uncertain", intentType: "generic_informational", cost: 40 })];
+  applySearchTermGuardrails(v);
+  check("- een term in het aanbod van 40 euro zonder referentie: investigate, niet op een vast bedrag", v[0].recommendedAction === "investigate", acties(v));
+  check("  met laag vertrouwen", v[0].confidence === "low");
+  const m = [t("beurs stand huren", { recommendedAction: "negative_exact", verdict: "uncertain", intentType: "generic_informational", cost: 40 })];
+  applySearchTermGuardrails(m, { referentieCpa: 20 });
+  check("- 40 euro bij een referentie van 20 (2x): volgen (monitor)", m[0].recommendedAction === "monitor", acties(m));
+  const b = [t("beurs stand huren", { recommendedAction: "negative_exact", verdict: "uncertain", intentType: "generic_informational", cost: 70 })];
+  applySearchTermGuardrails(b, { referentieCpa: 20 });
+  check("+ 70 euro bij een referentie van 20 (3,5x): bewijs, uitsluiten blijft", b[0].recommendedAction === "negative_exact", acties(b));
+}
+{
+  const v = [t("concurrentnaam beurs", { intentType: "competitor", recommendedAction: "negative_exact", cost: 60 })];
+  applySearchTermGuardrails(v);
+  check("- concurrent van 60 euro zonder referentie: investigate (was: vanaf 50 euro uitsluiten)", v[0].recommendedAction === "investigate", acties(v));
+  const b = [t("concurrentnaam beurs", { intentType: "competitor", recommendedAction: "negative_exact", cost: 60 })];
+  applySearchTermGuardrails(b, { referentieCpa: 15 });
+  check("+ concurrent van 60 euro bij een referentie van 15 (4x): exact uitsluiten mag", b[0].recommendedAction === "negative_exact", acties(b));
 }
 {
   const v = [t("concurrentnaam expo", { intentType: "competitor", recommendedAction: "negative_phrase", cost: 20 })];

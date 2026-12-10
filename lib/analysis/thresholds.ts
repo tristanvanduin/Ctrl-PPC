@@ -9,13 +9,17 @@
 // niet tegenstrijdig oordelen.
 // ============================================================
 
-// Gedeeld tussen de evaluator en de maand-benchmark:
-// alarm bij impression share-verlies door budget boven dit percentage.
-export const IS_LOSS_ALARM_PCT = 20;
+import { DREMPELS } from "./maand-v3/drempels";
 
-// Gedeeld met de maand-benchmark: de PMAX-leerfase.
-export const PMAX_LEARNING_WEEKS = 6;
-export const PMAX_LEARNING_CONVERSIONS = 50;
+// Gedeeld tussen de evaluator en de maand-benchmark: alarm bij impression share-verlies door budget boven dit
+// percentage. Dezelfde 20% als de opschaalkans (eigenaar, vraag 10, 10 dec 2026; DREMPELS.budgetverliesKans).
+export const IS_LOSS_ALARM_PCT = DREMPELS.budgetverliesKans;
+
+// Gedeeld met de maand-benchmark: hoe lang een Performance Max-campagne draait voordat je haar beoordeelt. Google:
+// "Run your campaigns for at least 6 weeks" (https://support.google.com/google-ads/answer/13776350). Eerder stond hier
+// ook "50 conversies" als PMax-leerfase: eigenaar, vraag 19 (10 dec 2026): "PMax hoeft geen 50 conversies; de 50 gaat
+// eruit". De lat voor bieden staat in lib/analysis/maand-v3/drempels.ts (specialist 8c).
+export const PMAX_EVALUATIE_WEKEN = 6;
 
 // Scoringsdrempels van de second-opinion-evaluator (zoekterm-waste en PMAX-plaatsingen).
 // Centraal in plaats van hardgecodeerd in de evaluator, zodat ze vindbaar en stuurbaar zijn.
@@ -28,11 +32,6 @@ export const SEARCH_ZERO_CONV_POOR = 50; // meer dan dit aantal nul-conversie-te
 export const SEARCH_ZERO_CONV_MEDIOCRE = 20; // meer dan dit aantal nul-conversie-termen is Voldoende
 export const PMAX_PLACEMENT_MIN_COST = 20; // minimale spend (EUR) om een PMAX-plaatsing als waste te tellen
 
-// Second Opinion #18/#30 (8 december 2026): een zoekterm zonder geregistreerde conversie telt pas
-// als uitsluitingskandidaat boven een minimum aan klikken EN kosten. Het kostenminimum schaalt mee
-// met de CPA van het campagnetype: bij een CPA rond 350 is een term van 20 zonder conversie geen
-// signaal maar ruis. Op Meubelvoorbeeld.com telde de oude regel elke term met kosten > 0, over
-// acht dagen, en kwam op "95% waste".
-export const NUL_CONV_MIN_KLIKKEN = 10;
-export const NUL_CONV_MIN_KOSTEN = 20; // in de valuta van het account
-export const NUL_CONV_CPA_DEEL = 0.5; // en minstens dit deel van de CPA van het campagnetype
+// Second Opinion #18/#30: de drempel voor een zoekterm zonder conversie (was NUL_CONV_*: 10 klikken en max(20, 0,5x de
+// CPA), zonder rekenregel) is sinds 10 december 2026 de bewijslat (eigenaar, vraag 5): bewijsZonderOpbrengst in
+// lib/signals/toeval.ts met DREMPELS.bewijsMaxKans (lib/analysis/maand-v3/drempels.ts).

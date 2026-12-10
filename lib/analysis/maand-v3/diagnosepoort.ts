@@ -12,8 +12,11 @@
 //   markt_zonder_typeontleding  "krimpende (zoek)markt", "de markt kromp" terwijl de mixdetector (G-02)
 //                               de verandering bij één campagnetype legt, of de aanboddetector (S-02)
 //                               een krimp in Shopping ziet die IS en budget niet verklaren (#0, #83).
-//   leerfase_claim              "terug in de leerfase", "de leerfase duurt 2 tot 4 weken" (A-09: Google
-//                               zegt "never lasts more than 7 days", en budgetwijzigingen starten hem niet).
+//   leerfase_claim              "de leerfase duurt 2 tot 4 weken" (A-09: de status Learning duurt volgens Google
+//                               "never more than 7 days", https://support.google.com/google-ads/answer/6263057;
+//                               specialist 8d noemt geen duur). Een budgetwijziging KAN wel een leerfase geven
+//                               (specialist 8d): "terug in de leerfase" is daarom geen weg-regel meer maar een
+//                               herstelregel (leerfase_onbevestigd hieronder).
 //   showroom_zonder_feit        C12 (gouden standaard F1): een showroom, fysieke winkel of winkelbezoek als
 //                               feit terwijl de klant er geen bevestigde (verbod geen_showroom_aannemen).
 //                               De expertregel L-06 nam bij de klant van de gouden standaard een showroom
@@ -33,14 +36,26 @@
 //                               8 december werd het de klant aangerekend. Als vraag of vermoeden blijft hij.
 //   handmatig_verouderd         C6b (A-06, T04): "handmatige CPC is verouderd" als het account te weinig
 //                               conversies per campagne heeft voor slim bieden (verbod geen_handmatig_verouderd).
+//   conversieoordeel_bij_kapotte_telling
+//                               Eigenaar, vraag 1 (10 dec 2026): is de TELLING kapot (licht T rood), dan geen enkel
+//                               oordeel over conversies, CPA of ROAS ("de CPA steeg", "de conversies daalden"). Een vraag,
+//                               een vermoeden of een zin over de meting zelf blijft staan.
+//   roas_per_maand              Vraag 1: is de WAARDE kapot en de telling niet, dan mag een ROAS-oordeel alleen als richting
+//                               over minstens drie maanden. Zonder som over drie maanden op het blad valt de zin weg; met
+//                               zo'n som wordt hij hersteld (zie hieronder).
 //   cpa_te_hoog_binnen_band     C7 (aanvulling 8b): "de CPA is te hoog" terwijl de kosten per order binnen of onder
 //                               de afgeleide CPA-bandbreedte liggen (verbod geen_cpa_te_hoog_binnen_band). De band
 //                               is geen doel, maar binnen de band is "te hoog" nooit waar. Een vraag blijft staan.
 //
-// Drie regels HERSTELLEN in plaats van weg te halen (de zin blijft, met een aanpassing):
+// Vier regels HERSTELLEN in plaats van weg te halen (de zin blijft, met een aanpassing):
+//   leerfase_onbevestigd        specialist 8d: "terug in de leerfase" blijft staan als de biedstatus van die campagne een
+//                               leerfase meet (LEARNING_*, migratie 135); anders wordt het "mogelijk terug in de
+//                               leerfase": een budgetwijziging kan een leerfase geven, maar gemeten is het niet.
 //   woordkeus                   C12 (F9): "ombouw", "herbouw" of "herstructurering" over eigen wijzigingen
 //                               met een datum of "recent" wordt "wijziging"; de specialist noemde de
 //                               wijzigingen van 1 december "geen grote herbouw".
+//   roas_per_maand              Vraag 1: een ROAS-oordeel over één maand bij een kapotte waarde en een goede telling krijgt
+//                               de som over drie of meer maanden erachter, met "alleen als richting".
 //   lens_breder_dan_maand       C8 (R6, V-04): een prestatieoordeel (te duur, slecht, verlieslatend, ...)
 //                               over CPA, ROAS of conversies zonder een periode langer dan een maand
 //                               ("op 1 maand kan het vertekenen"). De code zet de som over de langste
@@ -71,8 +86,8 @@ import { BASIS_AOV_OMZET, BASIS_AOV_PRODUCTPRIJS, BASIS_CPA_BAND_BOVEN, BASIS_CP
 import type { Metriek } from "@/lib/eval/cijfercontrole";
 
 export type DiagnosePoortRegel = "breuk_zonder_detector" | "markt_zonder_typeontleding" | "leerfase_claim" | "showroom_zonder_feit" | "bijzaak_als_hoofddiagnose" | "kannibalisatiebedrag"
-  | "feedconclusie_zonder_productdata" | "handmatig_verouderd" | "cpa_te_hoog_binnen_band";
-export type DiagnoseHerstelRegel = "woordkeus" | "lens_breder_dan_maand" | "cpa_naast_orderwaarde";
+  | "feedconclusie_zonder_productdata" | "handmatig_verouderd" | "cpa_te_hoog_binnen_band" | "conversieoordeel_bij_kapotte_telling" | "roas_per_maand";
+export type DiagnoseHerstelRegel = "woordkeus" | "lens_breder_dan_maand" | "cpa_naast_orderwaarde" | "leerfase_onbevestigd" | "roas_per_maand";
 
 export interface DiagnosePoortRapport {
   stap: number;
@@ -82,7 +97,30 @@ export interface DiagnosePoortRapport {
 }
 
 const MARKT = /(?:krimpende|dalende|slinkende|teruglopende)\s+(?:zoek)?markt|(?:zoek)?markt\s+(?:kromp|krimpt|daalde|daalt|zakte|loopt\s+terug)|markt(?:krimp|daling)|minder\s+(?:zoek)?vraag\s+in\s+de\s+markt|shrinking\s+market|market\s+(?:shrank|declined)/i;
-const LEERFASE = /terug\s+in\s+(?:de\s+)?leer(?:fase|status)|leer(?:fase|status)\s+(?:duurt|van)\s+(?:\d+|twee|drie|vier)\s+(?:tot|à|-)\s+(?:\d+|drie|vier|zes)\s+weken|(?:start|startte|triggert|triggerde)\s+(?:\w+\s+){0,3}(?:de\s+)?leer(?:fase|status)\s+(?:door|na)\s+(?:de\s+|een\s+)?budget/i;
+// Alleen de DUUR is een weg-regel (A-09). "Start de leerfase door een budgetwijziging" stond hier ook: specialist 8d zegt
+// dat dat KAN (eigenaar, vraag 12 (10 dec 2026): "met melding dat het een leerfase kan triggeren").
+const LEERFASE = /leer(?:fase|status)\s+(?:duurt|van)\s+(?:\d+|twee|drie|vier)\s+(?:tot|à|-)\s+(?:\d+|drie|vier|zes)\s+weken/i;
+const TERUG_IN_LEERFASE = /\bterug\s+in\s+(?:de\s+)?leer(?:fase|status)\b/i;
+const AL_VOORZICHTIG = /\b(?:mogelijk(?:erwijs)?|kan|kunnen|kon|misschien|waarschijnlijk)\b/i;
+
+/**
+ * Specialist 8d: "terug in de leerfase" als vaststelling. Blijft staan als de zin een campagne noemt waarvan de biedstatus
+ * een leerfase meet; anders "mogelijk terug in de leerfase". Null: niets te herstellen (geen claim, ontkend, al voorzichtig).
+ */
+export function herstelLeerfase(zin: string, leerfaseGemeten: readonly string[] = []): string | null {
+  const m = TERUG_IN_LEERFASE.exec(zin);
+  // Alleen de woorden VLAK VOOR de claim tellen als voorzichtig ("kan terug in de leerfase", "is mogelijk terug in de
+  // leerfase"); een "kan" verderop ("is terug in de leerfase, wat kan duren") maakt de claim niet voorzichtig (review
+  // correctheid, punt 17). Vóór de claim: in dezelfde zinsnede (tot de laatste komma, puntkomma of dubbele punt).
+  // Hetzelfde voor een vermoeden; een vraagteken maakt de hele zin een vraag.
+  if (!m) return null;
+  const voor = zin.slice(0, m.index);
+  const ervoor = voor.slice(Math.max(voor.lastIndexOf(","), voor.lastIndexOf(";"), voor.lastIndexOf(":")) + 1);
+  if (isOntkend(voor) || AL_VOORZICHTIG.test(ervoor) || VERMOEDEN.test(ervoor) || /\?/.test(zin)) return null;
+  const laag = zin.toLowerCase();
+  if (leerfaseGemeten.some((c) => c.length >= 3 && laag.includes(c.toLowerCase()))) return null;
+  return `${zin.slice(0, m.index)}mogelijk ${zin.slice(m.index)}`;
+}
 // Een ontkenning kort ervoor ("geen krimpende markt", "niet de markt", "geen sprake van een breuk"):
 // dezelfde regel als voor de breuktaal (isOntkend in maandreeks.ts).
 function claimt(re: RegExp, zin: string): boolean {
@@ -145,6 +183,10 @@ export const LENS_KANTTEKENING = "(Dit oordeel rust op één maand; over een lan
 // Bij een rode meting is ook een ROAS over twaalf maanden geen bewijs (A-01): geen getal erbij, wel de reden.
 // Open vraag aan de specialist (overzicht hoofdstuk 7, vraag 2): ROAS over een lange periode als richting?
 export const LENS_KANTTEKENING_METING = "(Dit oordeel rust op één maand, en de waardemeting is nu niet betrouwbaar: ook over een langere periode is de ROAS hier geen bewijs.)";
+// Eigenaar, vraag 1 (10 dec 2026): bij een kapotte waarde en een goede telling mag de ROAS als RICHTING over minstens drie
+// maanden; zonder blad (geen getal te vinden) de kanttekening.
+export const LENS_ALLEEN_RICHTING = "(Alleen als richting: de waardemeting is niet betrouwbaar genoeg voor een oordeel over de ROAS per maand.)";
+export const LENS_KANTTEKENING_RICHTING = "(De waardemeting is niet betrouwbaar genoeg voor een oordeel over de ROAS per maand; alleen over minstens drie maanden, als richting.)";
 // Bij leads (verbod geen_roas_als_rendement, L-01) is de ROAS ook over twaalf maanden geen rendement.
 export const LENS_KANTTEKENING_LEADS = "(Dit oordeel rust op één maand, en de kolom Conversies telt hier leads: ook over een langere periode is de ROAS geen rendement.)";
 
@@ -247,6 +289,12 @@ export interface PoortOordeel {
   campagneNamen?: readonly string[];
   /** C7/8b: een doel van de klant gaat voor de afgeleide band (de orderwaardediagnose zegt het). */
   klantdoelGaatVoor?: boolean;
+  /** Specialist 8d: campagnes waarvan de biedstatus een leerfase meet (LEARNING_*, migratie 135). */
+  leerfaseGemeten?: readonly string[];
+  /** Vraag 1: de telling is kapot (verbod geen_conversieoordeel): geen oordeel op conversies, CPA of ROAS. */
+  tellingRood?: boolean;
+  /** Vraag 1: de waarde is kapot, de telling niet (verbod geen_roas_per_maand): ROAS alleen als richting over 3+ maanden. */
+  roasPerMaand?: boolean;
 }
 
 export function poortOordeel(diagnoses: readonly Diagnose[] | undefined): PoortOordeel {
@@ -266,6 +314,9 @@ export function poortOordeel(diagnoses: readonly Diagnose[] | undefined): PoortO
     handmatigVerouderdVerboden: lijst.some((d) => d.gevolgen.verboden.includes("geen_handmatig_verouderd")),
     cpaBinnenBand: lijst.some((d) => d.gevolgen.verboden.includes("geen_cpa_te_hoog_binnen_band")),
     klantdoelGaatVoor: lijst.some((d) => d.detector === "orderwaarde" && /doel van de klant gaat voor/.test(d.label)),
+    leerfaseGemeten: lijst.flatMap((d) => d.leerfaseGemeten ?? []),
+    tellingRood: lijst.some((d) => d.gevolgen.verboden.includes("geen_conversieoordeel")),
+    roasPerMaand: lijst.some((d) => d.gevolgen.verboden.includes("geen_roas_per_maand")),
   };
 }
 
@@ -345,6 +396,20 @@ export function orderwaardeAanvulling(blad: FeitenBlad | undefined, oordeel: Poo
   return oordeel.leadsInKolom ? `(${lees}, en alleen per order: de kolom Conversies telt ook leads.)` : `(${lees}.)`;
 }
 
+// Vraag 1: een oordeel over conversies, CPA of ROAS. De metriek en een oordeel of een beweging in dezelfde zin.
+const CONVERSIEMETRIEK = /\bCPA\b|\bCPL\b|\bROAS\b|\bconversies\b|\bconversieratio\b|\bconversiepercentage\b|\bconversiewaarde\b|\bkosten\s+per\s+(?:conversie|lead|order|verkoop|aankoop)\b|\brendement\b/i;
+const BEWEGING = /\b(?:steeg|stegen|stijgt|stijgen|gestegen|daalde|daalden|daalt|dalen|gedaald|zakte|zakten|gezakt|verbeterde|verbeterden|verbeterd|verslechterde|verslechterden|verslechterd|halveerde|verdubbelde|groeide|groeiden|gegroeid|nam(?:en)?\s+(?:\w+\s+)?(?:toe|af)|liep(?:en)?\s+(?:\w+\s+)?(?:op|terug))\b/i;
+const OVER_DE_METING = /\bmeting\b|\bmeetfix\b|\btracking\b|\btag\b|\bconversieacties?\b|\btelling\b|\bgemeten\b/i;
+
+/** Een oordeel of beweging over conversies, CPA of ROAS (vraag 1)? Geen vraag, vermoeden, tabel of zin over de meting zelf. */
+export function conversieoordeel(zin: string): boolean {
+  if (/^\s*[|#]/.test(zin) || VERMOEDEN.test(zin) || OVER_DE_METING.test(zin)) return false;
+  const m = CONVERSIEMETRIEK.exec(zin);
+  if (!m) return false;
+  const o = OORDEEL.exec(zin) ?? BEWEGING.exec(zin);
+  return !!o && !isOntkend(zin.slice(0, Math.min(m.index, o.index)), { zonder: false });
+}
+
 /** Draagt een detector dit breukwoord in deze zin, ook zonder bevestigde accountbreuk? */
 function breukwoordGedragen(woord: string, zin: string, oordeel: PoortOordeel): boolean {
   if (oordeel.metingRood && MEETBREUK.test(woord) && VERMOEDEN.test(zin)) return true;
@@ -367,6 +432,7 @@ export function toetsZin(zin: string, oordeel: PoortOordeel): DiagnosePoortRegel
   if (oordeel.feedconclusieVerboden && feedconclusie(zin)) return "feedconclusie_zonder_productdata";
   if (oordeel.handmatigVerouderdVerboden && handmatigVerouderd(zin)) return "handmatig_verouderd";
   if (oordeel.cpaBinnenBand && cpaTeHoog(zin) && !noemtCampagne(zin, oordeel.campagneNamen ?? [])) return "cpa_te_hoog_binnen_band";
+  if (oordeel.tellingRood && conversieoordeel(zin)) return "conversieoordeel_bij_kapotte_telling";
   return null;
 }
 
@@ -380,7 +446,17 @@ export interface HerstelOpties {
 }
 
 /** C8: de aanvulling voor een oordeel zonder lens (het getal over een langere periode, of een kanttekening). */
-export function lensAanvulling(zin: string, metriek: Metriek, oordeel: PoortOordeel, blad?: FeitenBlad, entiteit?: string | null): string {
+export function lensAanvulling(zin: string, metriek: Metriek, oordeel: PoortOordeel, blad?: FeitenBlad, entiteit?: string | null): string | null {
+  if (metriek === "roas" && oordeel.tellingRood) return LENS_KANTTEKENING_METING;
+  // Bij leads is de ROAS ook over drie maanden geen rendement (L-01): dat gaat voor de richting van vraag 1.
+  if (metriek === "roas" && oordeel.roasGeenRendement) return LENS_KANTTEKENING_LEADS;
+  // Vraag 1: waarde kapot, telling goed: de som over minstens drie maanden, alleen als richting; zonder zo'n som: null (weg).
+  if (metriek === "roas" && oordeel.roasPerMaand) {
+    if (!blad) return LENS_KANTTEKENING_RICHTING;
+    const wie = entiteitVan(zin, blad, entiteit);
+    const lens = wie ? lensVoor(blad, "roas", wie) : null;
+    return lens && !/^Jaar op jaar/.test(lens) ? `${lens} ${LENS_ALLEEN_RICHTING}` : null;
+  }
   if (metriek === "roas" && oordeel.metingRood) return LENS_KANTTEKENING_METING;
   if (metriek === "roas" && oordeel.roasGeenRendement) return LENS_KANTTEKENING_LEADS;
   const wie = blad ? entiteitVan(zin, blad, entiteit) : null;
@@ -410,12 +486,24 @@ export function filterTekst(tekst: string, oordeel: PoortOordeel, weg: DiagnoseP
       opties.hersteld?.push({ regel: "woordkeus", zin, naar: woord });
       nieuw = woord;
     }
+    const leerfase = herstelLeerfase(nieuw, oordeel.leerfaseGemeten);
+    if (leerfase) {
+      opties.hersteld?.push({ regel: "leerfase_onbevestigd", zin, naar: leerfase });
+      nieuw = leerfase;
+    }
     const metriek = opties.lens ? oordeelZonderLens(nieuw) : null;
     if (metriek) {
       const aanvulling = lensAanvulling(nieuw, metriek, oordeel, opties.blad, opties.entiteit);
+      // Vraag 1: een ROAS-oordeel over één maand zonder som over drie maanden op het blad valt weg.
+      if (aanvulling === null) {
+        weg.push({ regel: "roas_per_maand", zin });
+        uit += tekst.slice(vorige, a);
+        vorige = b;
+        continue;
+      }
       if (!aangevuld.has(aanvulling)) {
         aangevuld.add(aanvulling);
-        opties.hersteld?.push({ regel: "lens_breder_dan_maand", zin, naar: `${nieuw} ${aanvulling}` });
+        opties.hersteld?.push({ regel: metriek === "roas" && oordeel.roasPerMaand && !oordeel.tellingRood ? "roas_per_maand" : "lens_breder_dan_maand", zin, naar: `${nieuw} ${aanvulling}` });
         nieuw = `${nieuw} ${aanvulling}`;
       }
     }

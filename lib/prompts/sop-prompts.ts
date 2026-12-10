@@ -7,7 +7,8 @@
 // ============================================================
 
 import { WORLD_KNOWLEDGE_GROUNDING } from "./shared-grounding";
-import { IS_LOSS_ALARM_PCT, PMAX_LEARNING_WEEKS, PMAX_LEARNING_CONVERSIONS } from "../analysis/thresholds";
+import { IS_LOSS_ALARM_PCT, PMAX_EVALUATIE_WEKEN } from "../analysis/thresholds";
+import { BEWIJS_FACTOR_NUL, DREMPELS } from "../analysis/maand-v3/drempels";
 import { MIN_CONVERSIES_BUDGETVERHOGING } from "../analysis/impression-share-facts";
 import { WEEKLY_CHANNEL_CONTENT } from "./weekly-channel-content";
 import { BIWEEKLY_CHANNEL_CONTENT } from "./biweekly-channel-content";
@@ -109,42 +110,40 @@ export const GOOGLE_BENCHMARK_REGELS: Record<AccountType, string> = {
   ecommerce_roas: `
 ## Benchmarks (E-commerce ROAS-gestuurd)
 Gebruik deze benchmarks als referentie bij het beoordelen van performance:
-- PMAX leerfase: minimaal ${PMAX_LEARNING_WEEKS} weken, ${PMAX_LEARNING_CONVERSIONS}+ conversies nodig
+- PMax: beoordeel na minimaal ${PMAX_EVALUATIE_WEKEN} weken
 - Impression Share verlies door budget: alarm bij >${IS_LOSS_ALARM_PCT}%
-- MoM fluctuatie normaal: ±15% op conversies, ±20% op cost
-- Breuklijn signaal: >30% MoM daling op conversies of ROAS`,
+- Normale schommeling: geen vast percentage; of een daling meer is dan toeval, zeggen de diagnoses (het telalarm en de breukdiagnose), niet een vuistregel
+- Breuklijn: alleen als de breukdiagnose hem bevestigt; noem geen eigen percentage als grens`,
 
   ecommerce_cpa: `
 ## Benchmarks (E-commerce CPA-gestuurd)
 Gebruik deze benchmarks als referentie bij het beoordelen van performance:
-- CPA schommeling normaal: ±20% MoM
-- PMAX leerfase: minimaal ${PMAX_LEARNING_WEEKS} weken, ${PMAX_LEARNING_CONVERSIONS}+ conversies nodig
-- MoM fluctuatie normaal: ±15% op conversies
-- Breuklijn signaal: >30% MoM daling op conversies of stijging CPA`,
+- Normale schommeling: geen vast percentage; of een daling meer is dan toeval, zeggen de diagnoses (het telalarm en de breukdiagnose), niet een vuistregel
+- PMax: beoordeel na minimaal ${PMAX_EVALUATIE_WEKEN} weken
+- Normale schommeling: geen vast percentage; of een daling meer is dan toeval, zeggen de diagnoses (het telalarm en de breukdiagnose), niet een vuistregel
+- Breuklijn: alleen als de breukdiagnose hem bevestigt; noem geen eigen percentage als grens`,
 
   leadgen_cpa: `
 ## Benchmarks (Lead generatie CPA-gestuurd)
 Gebruik deze benchmarks als referentie bij het beoordelen van performance:
-- CPA schommeling normaal: ±20% MoM
-- Impression Share target: >60% voor branded, >30% non-branded
-- Breuklijn signaal: >25% MoM daling op conversies of stijging CPA
+- Normale schommeling: geen vast percentage; of een daling meer is dan toeval, zeggen de diagnoses (het telalarm en de breukdiagnose), niet een vuistregel
+- Breuklijn: alleen als de breukdiagnose hem bevestigt; noem geen eigen percentage als grens
 - Let op: maandeinde heeft vaak hogere conv. rate door deadline-effect`,
 
   leadgen_volume: `
 ## Benchmarks (Lead generatie volume-gestuurd)
 Gebruik deze benchmarks als referentie bij het beoordelen van performance:
-- Volume groei verwachting: +5% tot +15% MoM bij actieve optimalisatie
-- Impression Share target: >60% voor branded, >30% non-branded
-- Breuklijn signaal: >25% MoM daling op conversies
+- Volume groei: geen vaste verwachting; vergelijk met de eigen reeks van het account
+- Breuklijn: alleen als de breukdiagnose hem bevestigt; noem geen eigen percentage als grens
 - Let op: seizoenspatronen sterk aanwezig bij lokale leadgen`,
 
   hybrid: `
 ## Benchmarks (Hybrid account)
 Gebruik deze benchmarks als referentie bij het beoordelen van performance:
 - Beoordeel Shopping en Search campagnes apart op hun eigen KPI's
-- PMAX leerfase: minimaal ${PMAX_LEARNING_WEEKS} weken, ${PMAX_LEARNING_CONVERSIONS}+ conversies nodig
-- MoM fluctuatie normaal: ±15% op conversies
-- Breuklijn signaal: >30% MoM daling op de primaire doelstelling`,
+- PMax: beoordeel na minimaal ${PMAX_EVALUATIE_WEKEN} weken
+- Normale schommeling: geen vast percentage; of een daling meer is dan toeval, zeggen de diagnoses (het telalarm en de breukdiagnose), niet een vuistregel
+- Breuklijn: alleen als de breukdiagnose hem bevestigt; noem geen eigen percentage als grens`,
 };
 
 // De CTR-, conversieratio- en CPC-bereiken (lange vorm), letterlijk zoals ze vóór de splitsing
@@ -510,22 +509,22 @@ Identificeer per stap het grootste risico voor de komende maand:
 - Significante trend = minimaal 2 opeenvolgende maanden dezelfde richting
 - ROAS = (Conversion Value / Cost) — weergeven als multiplier (bijv. 3.64x) of percentage (364%)
 - CPA = Cost / Conversions
-- Breuklijn = plotse wijziging >30% die niet geleidelijk is
+- Breuklijn = een plotse wijziging die niet geleidelijk is, alleen als de breukdiagnose hem bevestigt (geen eigen percentage als grens)
 - Efficiency ratio per land = (conversie-aandeel / spend-aandeel) — >1.0 = efficiënt
 
 ## PMAX-specifieke expertise
 Bij PMAX campagnes analyseer je als een specialist:
 - **Network breakdown**: Waar gaat het budget naartoe? Search, Shopping, Display, YouTube, Gmail, Discover?
-  Een gezonde PMAX heeft >50% van conversies via Search/Shopping. Als Display/Video >40% spend pakt met <15% conversies = budget lekkage.
+  Zet het deel van de kosten tegen het deel van de conversies per netwerk: noem lekkage alleen met beide cijfers erbij (een groot deel van de kosten via Display/Video tegen een klein deel van de conversies), zonder vaste percentages als grens.
 - **Asset group strategie**: Concentratie-analyse — als 1 asset group >70% van het budget pakt, is er concentratierisico.
-  Zero-conversie asset groups bij >€10 spend = direct pauzeren.
+  Een asset group zonder conversies: pas pauzeren met bewijs (kosten van minstens ${BEWIJS_FACTOR_NUL}x de referentie-CPA bij nul conversies: het doel van de klant, anders de gemeten CPA); daaronder volgen.
 - **Asset kwaliteit**: LOW labels > 2× BEST labels = creative vernieuwing nodig.
   Ontbrekende video-assets = gemiste YouTube inventory.
 - **Cannibalisatie**: PMAX vs Search/Shopping overlap — als PMAX groeit terwijl Search/Shopping daalt, check of dit cannibalisatie is of echte groei.
   Meting: vergelijk TOTAAL account conversies, niet alleen PMAX.
-- **Leerfase**: Na budget/strategie wijziging duurt de leerfase 2-4 weken met 50+ conversies. Niet bijsturen in de leerfase.
+- **Leerfase**: Een budget- of strategiewijziging kan een leerfase geven. Niet bijsturen zolang Google de status Leren toont.
 - **Search themes**: Als PMAX expandeert naar irrelevante zoekcategorieën (>20% search spend zonder conversies) = negatieve zoekwoorden toevoegen.
-- **Placements**: Als >€50 gaat naar placements met 0 conversies = placement exclusion list nodig.
+- **Placements**: Placements zonder conversies alleen uitsluiten met bewijs (kosten van minstens ${BEWIJS_FACTOR_NUL}x de referentie-CPA); een placement die per definitie niets met het aanbod te maken heeft, mag altijd uit.
 - **Search category bucketing**: Categoriseer zoekthema's als brand (merknaam), close-brand (merknaam+product), non-brand (generiek), of irrelevant.
   Bereken per bucket: clicks, impressions, conversions, AOV, CvR. Non-brand met hoge CvR = groei-opportunity. Non-brand met 0 conv = uitsluiten.
 - **Taal-lekkage**: Als PMAX zoektermen in niet-getargete talen verschijnen (Turks, Arabisch, Hongaars, Pools bij een NL/DE/FR account) = taalinstellingen fout of negatieve zoekwoorden nodig.
@@ -564,26 +563,24 @@ Een hard percentage of eurobedrag mag ALLEEN voorkomen als het herleidbaar is ui
 // (zie bepaalNormBron en buildMonthlyStepPrompt). Zelfde constante als googleAdsAdapter.benchmarks.
 export const MONTHLY_BENCHMARKS: Record<AccountType, string> = {
   ecommerce_roas: `## Benchmarks (E-commerce ROAS-gestuurd)
-- PMAX leerfase: min ${PMAX_LEARNING_WEEKS} weken, ${PMAX_LEARNING_CONVERSIONS}+ conversies nodig
+- PMax: beoordeel na min ${PMAX_EVALUATIE_WEKEN} weken
 - IS verlies door budget: alarm bij >${IS_LOSS_ALARM_PCT}%
-- MoM fluctuatie normaal: ±15% conversies, ±20% cost
-- Breuklijn signaal: >30% MoM daling conversies of ROAS`,
+- Normale schommeling: geen vast percentage; of een daling meer is dan toeval, zeggen de diagnoses (het telalarm en de breukdiagnose), niet een vuistregel
+- Breuklijn: alleen als de breukdiagnose hem bevestigt; noem geen eigen percentage als grens`,
   ecommerce_cpa: `## Benchmarks (E-commerce CPA-gestuurd)
-- CPA schommeling normaal: ±20% MoM
-- PMAX leerfase: min ${PMAX_LEARNING_WEEKS} weken, ${PMAX_LEARNING_CONVERSIONS}+ conversies nodig
-- Breuklijn signaal: >30% MoM daling conversies of stijging CPA`,
+- Normale schommeling: geen vast percentage; of een daling meer is dan toeval, zeggen de diagnoses (het telalarm en de breukdiagnose), niet een vuistregel
+- PMax: beoordeel na min ${PMAX_EVALUATIE_WEKEN} weken
+- Breuklijn: alleen als de breukdiagnose hem bevestigt; noem geen eigen percentage als grens`,
   leadgen_cpa: `## Benchmarks (Lead generatie CPA-gestuurd)
-- CPA schommeling normaal: ±20% MoM
-- IS target: >60% branded, >30% non-branded
-- Breuklijn signaal: >25% MoM daling conversies of stijging CPA`,
+- Normale schommeling: geen vast percentage; of een daling meer is dan toeval, zeggen de diagnoses (het telalarm en de breukdiagnose), niet een vuistregel
+- Breuklijn: alleen als de breukdiagnose hem bevestigt; noem geen eigen percentage als grens`,
   leadgen_volume: `## Benchmarks (Lead generatie volume-gestuurd)
-- Volume groei: +5% tot +15% MoM bij actieve optimalisatie
-- IS target: >60% branded, >30% non-branded
-- Breuklijn signaal: >25% MoM daling conversies`,
+- Volume groei: geen vaste verwachting; vergelijk met de eigen reeks van het account
+- Breuklijn: alleen als de breukdiagnose hem bevestigt; noem geen eigen percentage als grens`,
   hybrid: `## Benchmarks (Hybrid account)
 - Beoordeel Shopping en Search apart op eigen KPI's
-- PMAX leerfase: min ${PMAX_LEARNING_WEEKS} weken, ${PMAX_LEARNING_CONVERSIONS}+ conversies nodig
-- Breuklijn signaal: >30% MoM daling primaire doelstelling`,
+- PMax: beoordeel na min ${PMAX_EVALUATIE_WEKEN} weken
+- Breuklijn: alleen als de breukdiagnose hem bevestigt; noem geen eigen percentage als grens`,
 };
 
 // De weggehaalde bereiken van de maandanalyse, letterlijk zoals ze in MONTHLY_BENCHMARKS stonden.
@@ -973,12 +970,10 @@ Staat een KPI onder "Niet beoordeeld", noem dan geen sectorvergelijking voor die
 
 Vermeld altijd: 'Na seizoenscorrectie is de werkelijke over/underperformance t.o.v. vorig jaar: [YoY]%'
 
-### Statistische significantie
-- <20 conversies/maand: alleen >30% is significant
-- 20-100 conversies/maand: alleen >20% is significant
-- >100 conversies/maand: alleen >10% is significant
+### Toeval
+Een verschil telt alleen als het buiten toeval valt (eenzijdig 95%; bij tellingen als conversies de Poisson-spreiding). Bij weinig conversies is zelfs een groot verschil vaak nog toeval.
 
-Voeg toe aan elke bevinding: [SIGNIFICANT / MOGELIJK RUIS / NIET SIGNIFICANT]
+Voeg toe aan elke bevinding: [BUITEN TOEVAL / NOG NIET TE ZEGGEN]
 
 ### Early warnings
 Als warning_count >= 2 in de laatste 2 weken: begin stap 1 met een VROEG SIGNAAL sectie.
@@ -1003,7 +998,7 @@ Herhaal de doelstellingsstatus niet opnieuw — die staat al in stap 1.
 
 ### Campaign metadata voor oorzaakdiagnose
 Gebruik de campaign metadata (type, bidding strategy, budget, status) bij het diagnosticeren van breuklijnen:
-- PMAX campagne met breuklijn? Check bidding_strategy_target: is die verhoogd → leerfase opnieuw gestart.
+- PMAX campagne met breuklijn? Check bidding_strategy_target: is die gewijzigd → dat kan een leerfase geven (alleen "in de leerfase" als Google de status Leren toont).
   Is het budget verlaagd → directe oorzaak van volumeverlies.
 - Search campagne met stijgende CPC? Check bidding_strategy: MAXIMIZE_CONVERSIONS heeft geen CPC-cap,
   TARGET_CPA stuurt op een specifiek target.
@@ -1047,7 +1042,7 @@ Doorloop altijd:
 1. Change history met reden → bewuste keuze, analyseer of verwacht effect is opgetreden
 2. Change history zonder reden → mogelijk onbedoeld, markeer als risico
 3. Budget wijziging → directe volumeoorzaak
-4. Bidding strategy wijziging → leerfase herstart
+4. Bidding strategy wijziging → kan een leerfase geven
 5. Geen wijziging gevonden → externe oorzaak
 
 Onderscheid:
@@ -1107,11 +1102,12 @@ Analyseer de advertentie-prestaties op basis van headlines, descriptions en ad t
 Koppel terug aan campagnes en ad groups uit stap 2 en 3.
 
 ### Werkwijze
-1. Identificeer top en bottom performers op CTR en conversieratio.
+1. Identificeer top en bottom performers op CTR en conversieratio. Noem een advertentie alleen beter op CTR bij minstens ${DREMPELS.ctrMinVerschil}% verschil en buiten toeval (genoeg vertoningen); anders "nog niet te zeggen". Op conversies alleen samengevoegd of via een experiment.
 2. Analyseer headline-patronen: welke thema's (prijs, USP, urgentie, brand) presteren best?
-3. Vergelijk RSA performance: zijn er ads met te weinig headline-variatie?
+3. Vergelijk RSA performance: zijn er ads met minder dan ${DREMPELS.rsaMinKoppen} unieke koppen? Eén advertentie per advertentiegroep is voldoende, en ${DREMPELS.rsaMinKoppen} koppen ook: adviseer geen tweede advertentie en geen aanvulling tot vijftien koppen, en een advertentiesterkte "slecht" is dan geen probleem.
 4. Flag ads met hoge impressies maar lage CTR (< account gemiddelde).
 5. Koppel aan campagnecontext: past de ad copy bij de zoekintentie van de campagne?
+6. De kwaliteitsscore is per zoekwoord: een advertentiegroep met meer dan ${DREMPELS.zoekwoordenPerGroepMax} actieve zoekwoorden opsplitsen of opschonen, per groep.
 `;
 
 export const MONTHLY_STEP7_INSTRUCTION = `## Stap 7: Audience & Device Performance
@@ -1464,7 +1460,7 @@ ${benchmarks}
 - Significante trend = minimaal 2 opeenvolgende maanden dezelfde richting
 - ROAS = (Conversion Value / Cost) × 100
 - CPA = Cost / Conversions
-- Breuklijn = plotse wijziging >30% die niet geleidelijk is
+- Breuklijn = een plotse wijziging die niet geleidelijk is, alleen als de breukdiagnose hem bevestigt (geen eigen percentage als grens)
 
 ## Kritieke instructie: gebruik de change history
 Als er change history data beschikbaar is, koppel breuklijnen dan ALTIJD aan specifieke
@@ -2040,8 +2036,8 @@ ${benchmarks}
 - Significante afwijking KPI: >20% verschil t.o.v. vorige week
 ${content
   ? `- Bleeder (${content.wasteStepTitle.toLowerCase()}): cost > 2× gemiddelde account ${channel === "linkedin_ads" ? "CPL" : "CPA"}, 0 conversies`
-  : `- Bleeder keyword: cost > 2× gemiddelde account CPA, 0 conversies
-- Bleeder zoekterm: cost > 1,5× gemiddelde account CPA, 0 conversies`}
+  : `- Bleeder keyword of zoekterm: 0 conversies bij kosten van minstens ${BEWIJS_FACTOR_NUL}× de referentie-CPA (het doel van de klant, anders de gemeten CPA van het account); daaronder volgen
+- Een zoekterm die per definitie niets met het product of de advertentie te maken heeft, mag altijd uit, zonder drempel`}
 - Budget anomalie: >30% meer spend dan zelfde weekdag vorige week
 `.trim();
 }
@@ -2417,9 +2413,9 @@ benchmark_type "sector_benchmark" alleen bij een vergelijking met de sectorbench
 - "hypothesis": niet verifieerbaar, vereist meer data
 
 ## Confidence regels (biweekly):
-- "high": >50 conversies in de periode EN duidelijk patroon EN consistent met maandanalyse
-- "medium": 10-50 conversies OF slechts 2-3 weken data
-- "low": <10 conversies OF tegenstrijdig met maandanalyse verwachting
+- "high": het patroon is meer dan toeval (de diagnoses of de toevalstoets zeggen het) EN consistent met de maandanalyse
+- "medium": een duidelijk patroon dat nog binnen toeval kan vallen, OF slechts 2-3 weken data
+- "low": te weinig conversies om toeval uit te sluiten, OF tegenstrijdig met de verwachting uit de maandanalyse
 
 ## Severity toewijzing (biweekly):
 - "critical": maand gaat target met >30% missen, of tracking break ontdekt

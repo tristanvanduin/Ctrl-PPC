@@ -22,6 +22,7 @@ import { maandPlus, type Feit, type SegmentRij } from "@/lib/eval/cijfercontrole
 import { median } from "@/lib/util/stats";
 import { losPerMatch, lijstKoppelingen, UITSLUITING_MATCHTYPES, type UitsluitingenInventaris } from "@/lib/analysis/uitsluitingen-telling";
 import { DREMPELS } from "./drempels";
+import { isMerkCampagne } from "@/lib/second-opinion/zoektermen";
 
 export const BASIS_LEADRIJEN = "van de conversies, in zoekwoordrijen met een lage of geen waarde per conversie (leads)";
 export const BASIS_ORDERRIJEN = "van de conversiewaarde, in zoekwoordrijen met een hoge waarde per conversie (orders)";
@@ -102,6 +103,22 @@ export const BASIS_LIJST_TE_KLEIN_GETARGET = "open remarketinglijsten onder de m
 export const BASIS_ZW_QS_CTR = "zoekwoorden met een lage kwaliteitsscore en een verwachte CTR onder het gemiddelde (stand)";
 export const BASIS_ZW_QS_ADV = "zoekwoorden met een lage kwaliteitsscore en een advertentierelevantie onder het gemiddelde (stand)";
 export const BASIS_ZW_QS_LP = "zoekwoorden met een lage kwaliteitsscore en een ervaring op de bestemmingspagina onder het gemiddelde (stand)";
+/**
+ * Beslisbomen pakket 2 (eigenaar, vraag 15 en 16, 10 dec 2026). De zoektermkansen die niet benut worden: zoektermen van
+ * Performance Max met conversies over drie maanden t/m de focusmaand die als zoekwoord (exacte tekst) in geen actieve
+ * campagne staan; de route "een ander campagnetype" bij herverdelen. En het merkverkeer in Performance Max: het deel van
+ * de zoektermkosten en -conversies op termen met een merkwoord (de zoekwoorden van de merkcampagnes, of opgegeven merktermen).
+ */
+export const BASIS_PMAX_KANS_TERMEN = "zoektermen van Performance Max met conversies (drie maanden t/m de focusmaand) die als zoekwoord in geen actieve campagne staan";
+export const BASIS_PMAX_KANS_CONVERSIES = "conversies van de zoektermen van Performance Max die als zoekwoord in geen actieve campagne staan (drie maanden t/m de focusmaand)";
+export const BASIS_PMAX_MERK_KOSTEN = "van de zoektermkosten van Performance Max in de focusmaand, op termen met een merkwoord";
+export const BASIS_PMAX_MERK_CONVERSIES = "van de zoektermconversies van Performance Max in de focusmaand, op termen met een merkwoord";
+/**
+ * Beslisbomen pakket 3 (eigenaar, vraag 24, 10 dec 2026): de kwaliteitsscore is per zoekwoord, en dat lukt niet met enorme
+ * aantallen: hoogstens DREMPELS.zoekwoordenPerGroepMax actieve zoekwoorden per advertentiegroep (ads_keyword_inventaris).
+ */
+export const BASIS_ZW_GROEPEN_TE_VOL = "actieve advertentiegroepen met meer actieve zoekwoorden dan de grens per advertentiegroep (stand)";
+export const BASIS_ZW_IN_VOLLE_GROEPEN = "actieve zoekwoorden in advertentiegroepen boven de grens per advertentiegroep (stand)";
 
 /** Alle bases van dit bestand: feit-render schrijft ze als label, feitenblad nummert ze achteraan. */
 export const DIAGNOSE_BASES: ReadonlySet<string> = new Set([
@@ -117,6 +134,8 @@ export const DIAGNOSE_BASES: ReadonlySet<string> = new Set([
   BASIS_ADV_AFGEKEURD, BASIS_ADV_BEPERKT, BASIS_ADV_ZWAK, BASIS_ASSET_AFGEKEURD,
   BASIS_ZW_ACTIEF, BASIS_ZW_ZELDEN, BASIS_ZW_AFGEKEURD, BASIS_ZW_LAGE_QS, BASIS_LIJST_TE_KLEIN, BASIS_LIJST_TE_KLEIN_GETARGET,
   BASIS_ZW_QS_CTR, BASIS_ZW_QS_ADV, BASIS_ZW_QS_LP, BASIS_PMAX_ZT_KOSTEN, BASIS_PMAX_ZT_OVERLAP,
+  BASIS_PMAX_KANS_TERMEN, BASIS_PMAX_KANS_CONVERSIES, BASIS_PMAX_MERK_KOSTEN, BASIS_PMAX_MERK_CONVERSIES,
+  BASIS_ZW_GROEPEN_TE_VOL, BASIS_ZW_IN_VOLLE_GROEPEN,
 ]);
 
 type Rij = Record<string, unknown>;
@@ -162,6 +181,12 @@ export interface DiagnoseFeitInvoer {
   actieveCampagnes?: ReadonlySet<string> | null;
   /** De zoektermen van Performance Max met kosten (ads_pmax_search_terms_monthly); null: niet gemeten. */
   pmaxZoektermen?: readonly Rij[] | null;
+  /**
+   * Merktermen die de klant opgaf (vraag 16). Weggelaten of leeg: de merkwoorden komen alleen uit de zoekwoorden van de
+   * merkcampagnes (ads_keyword_inventaris). Nog niet aangesloten in de route (search_console_config.brandTerms is een
+   * aparte bron).
+   */
+  merkTermen?: readonly string[] | null;
 }
 
 /**
@@ -656,6 +681,14 @@ function syncStandFeiten(inv: DiagnoseFeitInvoer): Feit[] {
     uit.push({ ...basis, waarde: z.length, basis: BASIS_ZW_ACTIEF });
     uit.push({ ...basis, waarde: tel(z, (r) => groot(r.serving_status) === "RARELY_SERVED"), basis: BASIS_ZW_ZELDEN });
     uit.push({ ...basis, waarde: tel(z, (r) => groot(r.approval_status) === "DISAPPROVED"), basis: BASIS_ZW_AFGEKEURD });
+    // Vraag 24: zoekwoorden per advertentiegroep (alleen met de advertentiegroep-id; zonder id niet gemeten).
+    if (z.some((r) => s(r.ad_group_id) !== "")) {
+      const perGroep = new Map<string, number>();
+      for (const r of z) { const g = s(r.ad_group_id); if (g) perGroep.set(g, (perGroep.get(g) ?? 0) + 1); }
+      const vol = [...perGroep.values()].filter((x) => x > DREMPELS.zoekwoordenPerGroepMax);
+      uit.push({ ...basis, waarde: vol.length, basis: BASIS_ZW_GROEPEN_TE_VOL });
+      uit.push({ ...basis, waarde: vol.reduce((x, y) => x + y, 0), basis: BASIS_ZW_IN_VOLLE_GROEPEN });
+    }
     const laag = z.filter((r) => { const q = opt(r.quality_score); return q !== null && q > 0 && q <= DREMPELS.kwaliteitsscoreLaag; });
     uit.push({ ...basis, waarde: laag.length, basis: BASIS_ZW_LAGE_QS });
     // De onderdelen van de kwaliteitsscore (quality_info.creative_quality_score, post_click_quality_score,
@@ -687,6 +720,61 @@ function pmaxOverlapFeiten(inv: DiagnoseFeitInvoer, search: ReadonlySet<string>)
   ];
 }
 
+/**
+ * De merkwoorden van een account (vraag 16): de tekst van de actieve zoekwoorden in de merkcampagnes (isMerkCampagne, één
+ * huis in lib/second-opinion/zoektermen.ts), plus opgegeven merktermen, in kleine letters, zonder dubbele. Puur.
+ */
+export function merkwoordenUit(inventaris: readonly Rij[] | null | undefined, extra: readonly string[] | null | undefined = null): string[] {
+  const uit = new Set<string>();
+  for (const r of inventaris ?? []) {
+    if (!isMerkCampagne(s(r.campaign_name))) continue;
+    if (s(r.status) && s(r.status).toUpperCase() !== "ENABLED") continue;
+    const t = s(r.keyword_text).toLowerCase().replace(/[[\]"+]/g, "").trim();
+    if (t) uit.add(t);
+  }
+  for (const t of extra ?? []) if (s(t)) uit.add(s(t).toLowerCase());
+  return [...uit];
+}
+
+/** Bevat de zoekterm een merkwoord als geheel (geen deel van een ander woord)? Puur. */
+export function bevatMerkwoord(term: string, merk: readonly string[]): boolean {
+  const t = ` ${term.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
+  return merk.some((m) => { const w = m.replace(/[^\p{L}\p{N}]+/gu, " ").trim(); return w.length > 0 && t.includes(` ${w} `); });
+}
+
+function pmaxKansEnMerkFeiten(inv: DiagnoseFeitInvoer): Feit[] {
+  if (!inv.pmaxZoektermen || inv.pmaxZoektermen.length === 0) return [];
+  const focus = inv.focusMaand;
+  const basis = { niveau: "account" as const, naam: "account", periode: focus, relatie: "waarde" as const };
+  const uit: Feit[] = [];
+  // Vraag 15: kansen die niet benut worden. Alleen met een zoekwoordinventaris (anders is "staat als zoekwoord" onbekend).
+  if (inv.zoekwoordInventaris && inv.zoekwoordInventaris.length > 0) {
+    const zoekwoorden = new Set(inv.zoekwoordInventaris.filter((r) => s(r.status).toUpperCase() !== "REMOVED").map((r) => s(r.keyword_text).toLowerCase().replace(/[[\]"+]/g, "").trim()).filter(Boolean));
+    const begin = maandPlus(focus, -2);
+    const perTerm = new Map<string, number>();
+    for (const r of inv.pmaxZoektermen) {
+      const m = maandVan(r.month);
+      if (m < begin || m > focus) continue;
+      const t = s(r.search_term).toLowerCase();
+      if (t) perTerm.set(t, (perTerm.get(t) ?? 0) + n(r.conversions));
+    }
+    const kansen = [...perTerm].filter(([t, c]) => c > 0 && !zoekwoorden.has(t));
+    uit.push({ ...basis, soort: "aantal", metriek: "telling", waarde: kansen.length, basis: BASIS_PMAX_KANS_TERMEN });
+    uit.push({ ...basis, soort: "aantal", metriek: "conversies", waarde: Math.round(kansen.reduce((x, [, c]) => x + c, 0) * 100) / 100, basis: BASIS_PMAX_KANS_CONVERSIES });
+  }
+  // Vraag 16: PMax altijd met en zonder merk. Alleen met merkwoorden; anders onbekend (de diagnose vraagt de merknaam).
+  const merk = merkwoordenUit(inv.zoekwoordInventaris, inv.merkTermen);
+  const focusRijen = inv.pmaxZoektermen.filter((r) => maandVan(r.month) === focus);
+  const kosten = focusRijen.reduce((x, r) => x + n(r.cost), 0);
+  if (merk.length > 0 && kosten > 0) {
+    const opMerk = focusRijen.filter((r) => bevatMerkwoord(s(r.search_term), merk));
+    const conv = focusRijen.reduce((x, r) => x + n(r.conversions), 0);
+    uit.push({ ...basis, soort: "percentage", metriek: "kosten", relatie: "aandeel", waarde: (opMerk.reduce((x, r) => x + n(r.cost), 0) / kosten) * 100, basis: BASIS_PMAX_MERK_KOSTEN });
+    if (conv > 0) uit.push({ ...basis, soort: "percentage", metriek: "conversies", relatie: "aandeel", waarde: (opMerk.reduce((x, r) => x + n(r.conversions), 0) / conv) * 100, basis: BASIS_PMAX_MERK_CONVERSIES });
+  }
+  return uit;
+}
+
 /** De afgeleide feiten van de diagnoselaag; een bron die ontbreekt, geeft geen feiten. */
 export function diagnoseFeitenUit(invoer: DiagnoseFeitInvoer): Feit[] {
   const campagnesVanType = (re: RegExp) => new Set(invoer.rijen.filter((r) => r.niveau === "campagne" && re.test(r.type ?? "")).map((r) => r.naam));
@@ -707,5 +795,7 @@ export function diagnoseFeitenUit(invoer: DiagnoseFeitInvoer): Feit[] {
     // Pakket 1 (migratie 135).
     ...syncStandFeiten(invoer),
     ...pmaxOverlapFeiten(invoer, campagnesVanType(/^SEARCH$/)),
+    // Beslisbomen pakket 2 (vraag 15, 16).
+    ...pmaxKansEnMerkFeiten(invoer),
   ];
 }

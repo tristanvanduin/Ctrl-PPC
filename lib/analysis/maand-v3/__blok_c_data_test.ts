@@ -205,7 +205,9 @@ console.log("review C-c: slim bieden bij een groene meting (punt 2)");
   check("2 ... met de reden van het biedverbod", k.lot.filter((l) => /geen_slim_bieden_zonder_volume/.test(l)).length === 3, k.lot.join(" | "));
   check("2 tegenvoorbeeld: een bestaand Doel-CPA bijstellen is geen overstap", k.rijen.some((r) => /Verlaag het Doel-CPA/.test(r.ingreep)));
   const r = nietDoenRegels(groen).join("\n");
-  check("2 niet doen: de eigen biedregel, zonder meting als reden", /Niet nu overstappen op slim bieden \(Max\. conversies, Doel-CPA, Doel-ROAS/.test(r) && !/zolang de meting niet klopt/.test(r), r);
+  // Specialist 8c en eigenaar, vraag 4 (10 dec 2026): de regel noemt de grijze zone en Max. conversies zonder doel op het
+  // hele account. Was: "Niet nu overstappen op slim bieden (Max. conversies, Doel-CPA, Doel-ROAS, ...)".
+  check("2 niet doen: de eigen biedregel, zonder meting als reden", /Niet overstappen op slim bieden met een doel/.test(r) && /tussen vijftien en dertig kan het, met risico/.test(r) && /Max\. conversies zonder doel alleen als het hele account dertig per maand haalt/.test(r) && !/zolang de meting niet klopt/.test(r), r);
   const zonder = kiesActies({ aanbevelingen: [rec("Search Mu [BOF] High Conv.", "Zet Mu BOF op Max. conversies.")] as never, diagnoses: groen.filter((d) => d.detector !== "bieden") });
   check("2 tegenvoorbeeld: zonder biedendiagnose gaat de overstap door", zonder.rijen.some((x) => /Max\. conversies/.test(x.ingreep)));
 }

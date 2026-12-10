@@ -44,18 +44,23 @@ import { maandPlus, type Metriek } from "@/lib/eval/cijfercontrole";
 import type { AccountType } from "@/lib/prompts/sop-prompts";
 import { median } from "@/lib/util/stats";
 import { opsomming } from "@/lib/util/tekst";
-import { BASIS_BIEDSTRATEGIE, maandTekst, MAANDNAMEN, zoekFeiten, type BladFeit, type FeitenBlad, type Periodefeit } from "./feitenblad";
+import { BASIS_BIEDSTRATEGIE, BASIS_DOEL, maandTekst, MAANDNAMEN, zoekFeiten, type BladFeit, type FeitenBlad, type Periodefeit } from "./feitenblad";
 import {
-  BASIS_GESCHIKT_VERSCHIL, BASIS_LEADRIJEN, BASIS_MEERKOSTEN, BASIS_MIX_MOM, BASIS_MIX_YOY, BASIS_ORDERRIJEN, BASIS_VASTE_WAARDE, BASIS_VASTE_WAARDE_AANDEEL,
+  BASIS_AOV_OMZET, BASIS_CAT_LABEL, BASIS_GESCHIKT_VERSCHIL, BASIS_LABEL_DEKKING, BASIS_PMAX_KANS_TERMEN, BASIS_LEADRIJEN, BASIS_MEERKOSTEN, BASIS_MIX_MOM, BASIS_MIX_YOY, BASIS_ORDERRIJEN, BASIS_VASTE_WAARDE, BASIS_VASTE_WAARDE_AANDEEL, structuurVenster,
 } from "./diagnose-feiten";
 import { DREMPELS } from "./drempels";
-import type { Diagnose, DiagnoseUitkomst, KandidaatActie, Wijzigingsfeit } from "./diagnose-types";
+import type { Diagnose, DiagnoseUitkomst, KandidaatActie, Licht, MeetLichten, Wijzigingsfeit } from "./diagnose-types";
+import { wachtOpMeetfix } from "./actielagen";
+import { zelfdeActies } from "./biedlat";
+import { bewijsPost, herverdeling, volgendeStap, isOnbenut, latVoor, LEERFASE_BIJ_GROTE_STAP, opschaalKans, referentieCpa, type Bron, type Lat } from "./budgetlat";
+import { verhoudingBuitenToeval, type VerhoudingToets } from "@/lib/signals/toeval";
+import { meetaanvullingen, meetfixActies, meetfixVragen, meetgevolgen, slechtste, stelLichtenSamen, telAlarm, uitkomstUitLichten, waardeLicht } from "./meting-lichten";
 import { renderFeit } from "./feit-render";
 import type { CampagneStrategie } from "@/lib/analysis/actiepoort";
-import { diagnoseNaamTegenInhoud, diagnoseOrderwaarde, diagnoseOverlap, diagnoseRemarketing, diagnoseStructuur, diagnoseUitsluitingen } from "./detectoren-blok-c";
+import { bandBij, bruikbareAov, diagnoseMerkInPmax, diagnoseNaamTegenInhoud, diagnoseOrderwaarde, diagnoseOverlap, diagnoseRemarketing, diagnoseStructuur, diagnoseUitsluitingen } from "./detectoren-blok-c";
 import { conversieactieDeel, diagnoseProductdata, diagnoseSlimBieden, vraagVerkeerdIngesteld, type Conversieactie, type ProductdataStand } from "./detectoren-blok-c-data";
 import { klantfeitenVoorDiagnose, type Afspraak, type KlantfeitenVoorDiagnose } from "@/lib/memory/klantfeiten";
-import { diagnoseBeleid, meetSignalen, type MeetSignalen } from "./detectoren-sync-stand";
+import { diagnoseBeleid, diagnoseGrenzen, meetSignalen, type MeetSignalen } from "./detectoren-sync-stand";
 import { afspraakVoor, uitgesteldeAfspraak, zodraAfspraak } from "@/lib/analysis/actiepoort";
 
 type Rij = Record<string, unknown>;
@@ -118,6 +123,16 @@ export interface DiagnoseContext {
    */
   accountInstellingen?: Rij | null;
   doelgroeplijsten?: readonly Rij[] | null;
+  /**
+   * Komt een noemenswaardig deel van het verkeer uit de EER (ads_country_monthly)? Alleen dan de vraag naar consent mode
+   * en meten via de eigen server (eigenaar, vraag 21 (10 dec 2026)). Weggelaten of null: niet bekend, geen vraag.
+   */
+  eerVerkeer?: boolean | null;
+  /**
+   * ads_conversion_action_monthly (migratie 127): conversies per actie per campagne. De biedlat leest eruit of alle
+   * campagnes dezelfde acties gebruiken (eigenaar, vraag 4). Weggelaten of null: niet gesynct, dan onbekend.
+   */
+  conversieactieMaanden?: readonly Rij[] | null;
 }
 
 export interface DiagnoseUitslag {
@@ -318,14 +333,18 @@ export function diagnoseSeizoen(blad: FeitenBlad, nieuwePeriode: (tekst: string)
   };
 }
 
-// ── Meting (A-01, A-03) ─────────────────────────────────────────────────────
+// ── Meting (A-01, A-03): twee lichten (beslisbomen pakket 1, meting-lichten.ts) ──
 
 /**
- * A-01: rood als de waarde per conversie te veel spreidt, OF als A-03 leads vindt (een vaste of lage
- * waarde per lead is geen omzet: een puur leadaccount met 20 per lead gaf eerst "stabiel genoeg om op
- * te sturen" en geen verbod op ROAS-advies, review B2), OF als A-02 een breuk bevestigt.
+ * A-01 met twee lichten (eigenaar, vraag 1 (10 dec 2026), keuze C). Licht T (telling): rood bij een bevestigde of
+ * gemeten oorzaak (een primaire actie op "verkeerd ingesteld", auto-tagging uit, een stille tag), een bevestigde breuk
+ * (A-02), of het telalarm van verduidelijking 9; oranje bij een GA4-import en een tag die allebei primair meetellen
+ * (vraag 21) of een telalarm dat nog toeval kan zijn. Licht W (waarde): de spreiding van de waarde per conversie over de
+ * maanden met minstens 15 conversies, of leads in de kolom Conversies (een vaste of lage leadwaarde is geen omzet; review
+ * B2); hoogstens oranje zolang de acties onbekend zijn (vraag 2). De uitkomst is het slechtste licht dat telt; de verboden
+ * volgen uit de lichten (meetgevolgen). De meetfix in drie stappen (vraag 7).
  */
-export function diagnoseMeting(blad: FeitenBlad, type: AccounttypeUitslag | null, ctx: Pick<DiagnoseContext, "conversieactiesBekend" | "bedrijf" | "conversieacties"> & { klantfeiten?: KlantfeitenVoorDiagnose | null; signalen?: MeetSignalen | null }, wanneer: string, breukRood = false): Concept {
+export function diagnoseMeting(blad: FeitenBlad, type: AccounttypeUitslag | null, ctx: Pick<DiagnoseContext, "conversieactiesBekend" | "bedrijf" | "conversieacties"> & Partial<Pick<DiagnoseContext, "strategieen" | "eerVerkeer" | "vandaag">> & { klantfeiten?: KlantfeitenVoorDiagnose | null; signalen?: MeetSignalen | null }, wanneer: string, breukRood = false, naPiek: string | null = null): Concept {
   // Pakket 1 (detectoren-sync-stand.ts, meetSignalen): gemeten redenen voor rood (auto-tagging uit, geen conversiemeting,
   // een stille tag, "verkeerd ingesteld" volgens de biedstatus) en gemeten informatie. Zonder pakket 1: leeg.
   const sig = ctx.signalen ?? { rood: [], info: [], vragen: [] };
@@ -358,54 +377,74 @@ export function diagnoseMeting(blad: FeitenBlad, type: AccounttypeUitslag | null
     ? `bevestigd: ${opsomming(verkeerd.map((x) => `"${x.actie}"`))} ${verkeerd.length === 1 ? "staat" : "staan"} in Google Ads op "verkeerd ingesteld" (${verkeerd.map((x) => v(x.id)).join(", ")})`
     : "";
   const vragen = (extra: readonly string[] = []) => [vraagActies, ...extra].filter(Boolean);
-  if (!sp && verkeerd.length === 0 && sig.rood.length === 0) {
-    const nb = nietBeoordeeld("meting", "A-01", "waardemeting niet te beoordelen", "Minder dan zes maanden met conversies en conversiewaarde.");
-    return { ...nb, toelichting: `${nb.toelichting}${actieZin}${sigZin}`, bewijs: [...(acties?.bewijs ?? []), ...kfIds], gevolgen: { ...leeg(), vragen: vragen([...(acties?.vragen ?? []), ...sig.vragen]) } };
-  }
-  const laag = sp ? blad.perId.get(sp.laagsteId)! : null;
-  const hoog = sp ? blad.perId.get(sp.hoogsteId)! : null;
-  const med = sp ? blad.perId.get(sp.mediaanId)! : null;
-  const verhouding = laag && hoog ? (laag.waarde > 0 ? hoog.waarde / laag.waarde : Infinity) : 0;
-  // Een maand ver onder de mediaan terwijl het aantal conversies normaal was: de waarde, niet het volume, sprong.
-  const aov = accountReeks(blad, "aov").filter((p) => p.maand >= maandPlus(blad.focusMaand, -11));
-  const conv = new Map(accountReeks(blad, "conversies").map((p) => [p.maand, p.waarde] as const));
-  const convMed = median([...conv.entries()].filter(([m]) => m >= maandPlus(blad.focusMaand, -11)).map(([, w]) => w));
-  const diepeMaanden = med ? aov.filter((p) => {
-    const c = conv.get(p.maand);
-    return p.waarde < med.waarde * DREMPELS.metingMinDeelMediaan && c !== undefined && convMed !== null && convMed > 0 && Math.abs(c - convMed) / convMed <= DREMPELS.metingConversiesBand;
-  }) : [];
+
+  // ── Licht T: de telling ──
+  const reeksVan = (m: Metriek) => new Map(accountReeks(blad, m).map((p) => [p.maand, p] as const));
+  const convR = reeksVan("conversies"), kostR = reeksVan("kosten"), klikR = reeksVan("klikken");
+  const telReeks = [...convR.values()].map((c) => ({ maand: c.maand, conversies: c.waarde, kosten: kostR.get(c.maand)?.waarde ?? null, klikken: klikR.get(c.maand)?.waarde ?? null }));
+  const alarm = telAlarm(telReeks, blad.focusMaand);
+  const tRood = verkeerd.length > 0 || sig.rood.length > 0 || breukRood || alarm.licht === "rood";
+  const tel: Licht = tRood ? "rood" : slechtste(alarm.licht, acties?.ga4EnTag ? "oranje" : "groen");
+
+  // ── Licht W: de waarde (alleen maanden met minstens 15 conversies, uitvoering van vraag 9) ──
+  const aovReeks = accountReeks(blad, "aov").filter((p) => p.maand >= maandPlus(blad.focusMaand, -11))
+    .map((p) => ({ maand: p.maand, aov: p.waarde, conversies: convR.get(p.maand)?.waarde ?? 0, id: p.id }));
+  const w = waardeLicht(aovReeks);
   const leadsEnOrders = !!type?.leads && !!type?.orders;
   const leads = !!type?.leads;
-  const rood = verhouding > DREMPELS.metingMaxVerhouding || diepeMaanden.length > 0 || leads || breukRood || verkeerd.length > 0 || sig.rood.length > 0;
-  const bewijs = [...(sp ? [laag!.id, hoog!.id, med!.id, sp.plaatsId] : []), ...diepeMaanden.slice(0, 3).map((p) => p.id), ...(acties?.bewijs ?? []), ...kfIds];
+  const wEigen: Licht = leads ? "rood" : slechtste(w.licht, acties?.ga4EnTag ? "oranje" : "groen");
+  // Wanneer W telt (eigen afleiding, beslisboom meting hoofdstuk 0): een actieve campagne biedt op waarde, of het account
+  // is orders of gemengd, of het type is onbekend (onbekend is nooit "telt niet").
+  const opWaarde = (ctx.strategieen ?? []).some((c) => c.actief && (c.strategie === "max_conversiewaarde" || c.strategie === "doel_roas"));
+  const waardeTelt = !type || opWaarde || type.orders || type.gemengd || (!type.leads && type.shopping);
+  const lichten = stelLichtenSamen({ tel, waarde: wEigen, actiesBekend: bekend, waardeTelt });
+
+  if (!sp && w.licht === "onbekend" && tel !== "rood" && alarm.licht === "onbekend") {
+    const nb = nietBeoordeeld("meting", "A-01", "waardemeting niet te beoordelen", "Minder dan zes maanden met conversies en conversiewaarde.");
+    return { ...nb, toelichting: `${nb.toelichting}${actieZin}${sigZin}`, bewijs: [...(acties?.bewijs ?? []), ...kfIds], lichten, gevolgen: { ...leeg(), vragen: vragen([...(acties?.vragen ?? []), ...sig.vragen]) } };
+  }
+  const uitkomst = uitkomstUitLichten(lichten);
+  const laag = w.laag, hoog = w.hoog;
+  const med = sp ? blad.perId.get(sp.mediaanId)! : null;
+  const verhouding = laag && hoog ? (laag.aov > 0 ? hoog.aov / laag.aov : Infinity) : 0;
+  const convFocus = convR.get(blad.focusMaand) ?? null;
+  const bewijs = [...new Set([...(laag && hoog ? [laag.id, hoog.id] : []), ...(sp ? [blad.perId.get(sp.laagsteId)!.id, blad.perId.get(sp.hoogsteId)!.id, sp.mediaanId, sp.plaatsId] : []),
+    ...w.diep.slice(0, 3).map((p) => p.id), ...w.verdwenen.slice(0, 3).map((p) => p.id), ...(convFocus && (alarm.licht === "rood" || alarm.licht === "oranje") ? [convFocus.id] : []), ...(acties?.bewijs ?? []), ...kfIds])];
+  const { verboden, verplicht } = meetgevolgen(lichten);
   const gevolgen = leeg();
+  gevolgen.verboden.push(...verboden);
+  gevolgen.verplicht.push(...verplicht);
   // Zonder bekende acties altijd de vraag; met acties uit de sync ook (de trackingstatus geeft de API niet), tenzij
   // de klantfeiten alles al beantwoorden (dan is de vraag leeg).
   if ((!ctx.conversieactiesBekend || acties) && vraagActies) gevolgen.vragen.push(vraagActies);
   // D1/C6a: een wissel van de hoofdactie en een GA4-import naast een Google-tag zijn elk een vraag.
   gevolgen.vragen.push(...(acties?.vragen ?? []), ...sig.vragen);
-  if (!rood && laag && hoog && med) {
+  // Vraag 21: Enhanced Conversions, consent mode en de eigen server veranderen het licht niet; acties NA het herstel.
+  const aanvulling = meetaanvullingen({ enhancedConversions: kf?.enhancedConversions ? kf.enhancedConversions.aan : null, eer: ctx.eerVerkeer ?? null, ordersOfShopping: !!type && (type.orders || type.shopping), bewijs: kfIds });
+  const lichtZin = ` Telling ${LICHT_NAAM[lichten.telling]}${alarm.licht !== "onbekend" && alarm.licht !== "groen" ? ` (${alarm.reden})` : ""}; waarde ${LICHT_NAAM[lichten.waarde]}${lichten.waardeTelt ? "" : " (telt niet mee: het account biedt niet op waarde)"}${!bekend && wEigen === "groen" ? " (hoogstens oranje zolang de conversieacties niet bekend zijn)" : ""}.`;
+  if (uitkomst === "groen") {
     return {
-      regel: "A-01", detector: "meting", uitkomst: "groen", label: "waardemeting stabiel genoeg om op te sturen",
-      toelichting: `De waarde per conversie bleef over twaalf maanden tussen ${v(laag.id)} en ${v(hoog.id)} (mediaan ${v(med.id)}).${actieZin}${sigZin}`,
-      bewijs, zekerheid: bekend ? "hoog" : "middel", gevolgen,
+      regel: "A-01", detector: "meting", uitkomst: "groen",
+      // Een leadaccount dat op telling biedt: T beslist, W telt niet mee; de verboden op ROAS en waardebieden gelden wel.
+      label: lichten.waarde === "groen" ? "telling en waardemeting stabiel genoeg om op te sturen" : "telling stabiel genoeg om op te sturen; de waarde telt hier niet als stuurmaat",
+      toelichting: `${lichten.waarde !== "groen" && leads ? "De kolom Conversies telt leads met een vaste of lage waarde: de conversiewaarde is geen omzet, de telling wel bruikbaar. " : ""}${laag && hoog ? `De waarde per conversie bleef over twaalf maanden tussen ${v(laag.id)} en ${v(hoog.id)}${med ? ` (mediaan ${v(med.id)})` : ""}.` : "De telling is stabiel."}${lichtZin}${actieZin}${sigZin}`,
+      bewijs, zekerheid: bekend ? "hoog" : "middel", lichten, gevolgen: { ...gevolgen, kandidaatActies: aanvulling.acties, vragen: [...gevolgen.vragen, ...aanvulling.vragen] },
     };
   }
-  gevolgen.verboden.push("geen_roas_advies", "geen_waardebieden_advies");
-  // C10 (R2, B-06, A-01): niet samenvoegen en niet bezuinigen op een lage ROAS zolang de meting rood is.
-  gevolgen.verboden.push("geen_samenvoegen_zonder_voorwaarde", "geen_budget_weg_op_lage_roas");
-  gevolgen.verplicht.push("eerste_bevinding_is_meting");
-  if (ctx.conversieactiesBekend && !acties && vraagActies) gevolgen.vragen.push(vraagActies);
+  if (ctx.conversieactiesBekend && !acties && vraagActies && uitkomst === "rood") gevolgen.vragen.push(vraagActies);
   const primairNamen = acties && acties.primair.length > 0 ? acties.primair : (kf?.primair ?? []).map((x) => x.actie);
   const namen = primairNamen.length > 0 ? ` (${opsomming(primairNamen.slice(0, 4).map((n) => `"${n}"`))})` : "";
-  gevolgen.kandidaatActies.push({
+  const herstel: KandidaatActie = {
     object: "Conversiemeting (account)",
     ingreep: verkeerd.length > 0
       ? `De conversieacties op "verkeerd ingesteld" herstellen (${opsomming(verkeerd.map((x) => `"${x.actie}"`))}), dan de primaire acties${namen} nalopen: één leidende aankoopactie met de echte orderwaarde${leads ? ", leads en verkopen gescheiden" : ""}${buitenWebsite ? `, en verkopen buiten de website (${buitenWebsite}) terugzetten als die er zijn` : ""}`
       : `Primaire conversieacties${namen} nalopen: leads en verkopen scheiden, een leadwaarde die niet 0 is${buitenWebsite ? `, en verkopen buiten de website (${buitenWebsite}) terugzetten als die er zijn` : ""}`,
-    waarom: verkeerd.length > 0 ? "Primaire aankoopacties staan op \"verkeerd ingesteld\": de kolom Conversies en de waarde zijn geen betrouwbare stuurmaat" : "De waarde per conversie is niet stabiel genoeg om op ROAS te sturen",
+    waarom: verkeerd.length > 0 ? "Primaire aankoopacties staan op \"verkeerd ingesteld\": de kolom Conversies en de waarde zijn geen betrouwbare stuurmaat"
+      : lichten.telling === "rood" ? "De telling van de conversies is niet betrouwbaar: geen oordeel op conversies, CPA of ROAS tot dit hersteld is"
+        : "De waarde per conversie is niet stabiel genoeg om op ROAS te sturen",
     verwachtEffect: "ROAS en conversiewaarde worden bruikbaar als stuurmaat; geen bedrag te noemen",
-    risico: "Een wijziging van de primaire acties start de leerfase van slim bieden: buiten de piek doen",
+    // Vraag 7: KAN de leerfase starten, niet "start".
+    risico: "Een wijziging van de primaire acties kan de leerfase van slim bieden starten: buiten de piek doen",
     wanneer,
     laag: "meting",
     waaromNuZo: verkeerd.length > 0
@@ -421,23 +460,47 @@ export function diagnoseMeting(blad: FeitenBlad, type: AccounttypeUitslag | null
     bewijs,
     // Welke acties primair tellen en of verkopen terugkomen, weet alleen de klant.
     wie: "Bureau, met de klant",
-  });
+  };
+  // Vraag 7 (C): de meetfix in drie stappen bij een rode uitkomst; bij oranje alleen het nalopen.
+  gevolgen.kandidaatActies.push(...(uitkomst === "rood" ? meetfixActies(herstel, { naPiek, vandaag: ctx.vandaag ?? `${maandPlus(blad.focusMaand, 1)}-01` }) : [herstel]), ...aanvulling.acties);
+  gevolgen.vragen.push(...aanvulling.vragen);
+  // Vraag 7 (C) en vraag 1: de uitsluiting van de kapotte periode (bij slim bieden en een afgebakende storing) en de
+  // handmatige cijfers bij een kapotte telling, als vraag.
+  const slimBieden = (ctx.strategieen ?? []).some((c) => c.actief && ["max_conversies", "max_conversiewaarde", "doel_cpa", "doel_roas"].includes(c.strategie));
+  if (uitkomst === "rood") gevolgen.vragen.push(...meetfixVragen({ tellingRood: lichten.telling === "rood", storing: breukRood || alarm.licht === "rood", slimBieden }));
   const redenen = [
     oorzaak,
     ...sig.rood,
+    alarm.licht === "rood" ? `de conversies van ${maandTekst(blad.focusMaand)}${convFocus ? ` (${v(convFocus.id)})` : ""} vielen weg terwijl kosten en klikken gelijk bleven: ${alarm.reden}` : "",
     hoog && laag && verhouding > DREMPELS.metingMaxVerhouding ? `de hoogste waarde per conversie (${v(hoog.id)}) is meer dan drie keer de laagste (${v(laag.id)})` : "",
-    med && diepeMaanden.length > 0 ? `in ${diepeMaanden.map((p) => maandTekst(p.maand)).slice(0, 3).join(", ")} viel de waarde per conversie ver onder de mediaan (${v(med.id)}) bij een normaal aantal conversies` : "",
+    // Vraag 9: ook onder de 15 conversies per maand; een waarde van nul bij conversies is een meting die wegviel.
+    w.verdwenen.length > 0 ? `in ${w.verdwenen.map((p) => maandTekst(p.maand)).slice(0, 3).join(", ")} kwamen er conversies binnen zonder enige conversiewaarde (${w.verdwenen.slice(0, 3).map((p) => v(p.id)).join(", ")}), terwijl andere maanden wel waarde hadden` : "",
+    med && w.diep.length > 0 ? `in ${w.diep.map((p) => maandTekst(p.maand)).slice(0, 3).join(", ")} viel de waarde per conversie ver onder de mediaan (${v(med.id)}) bij een normaal aantal conversies` : "",
     leadsEnOrders ? "leads en orders staan door elkaar in de kolom Conversies"
       : leads ? "de kolom Conversies telt leads met een vaste of lage waarde: de conversiewaarde is geen omzet" : "",
     breukRood ? "de breukdiagnose bevestigt een breuk in de focusmaand" : "",
+    acties?.ga4EnTag ? "een GA4-import en een Google-tag tellen allebei primair mee (oranje: welke is leidend?)" : "",
   ].filter(Boolean);
+  // Vraag 1: bij een kapotte waarde en een goede telling mag de omzet per conversie over de lange termijn als INDICATIE.
+  // Niet bij een puur leadaccount (W telt niet): daar is de waarde per conversie een leadwaarde, geen omzet (review
+  // correctheid, punt 1).
+  const indicatie = lichten.telling !== "rood" && lichten.waarde !== "groen" && lichten.waardeTelt ? blad.feiten.find((f) => f.niveau === "account" && f.basis === BASIS_AOV_OMZET) ?? null : null;
+  const label = uitkomst === "rood"
+    ? lichten.telling === "rood"
+      ? verkeerd.length > 0 ? "telling en waardemeting onbruikbaar om op te sturen: oorzaak bevestigd, conversieacties verkeerd ingesteld" : "telling en waardemeting onbruikbaar om op te sturen"
+      : lichten.telling === "onbekend" ? "waardemeting onbruikbaar om op te sturen; de telling is nog niet te beoordelen"
+        : "waardemeting onbruikbaar om op te sturen; de telling kan wel (CPA en aantallen)"
+    : lichten.telling === "groen" ? "telling bruikbaar; waardemeting nog niet te vertrouwen (ROAS alleen als richting)"
+      : "meting in de gaten houden: telling en waarde nog niet zeker";
   return {
-    regel: "A-01", detector: "meting", uitkomst: "rood",
-    label: verkeerd.length > 0 ? "waardemeting onbruikbaar om op te sturen: oorzaak bevestigd, conversieacties verkeerd ingesteld" : "waardemeting onbruikbaar om op te sturen",
-    toelichting: `${redenen.join("; ")}.${sp ? ` Plaats van de focusmaand: ${v(sp.plaatsId)}.` : ""}${actieZin}${sigZin}`.replace(/^./, (c) => c.toUpperCase()),
-    bewijs, zekerheid: "hoog", gevolgen,
+    regel: "A-01", detector: "meting", uitkomst,
+    label,
+    toelichting: `${(redenen.length > 0 ? redenen.join("; ") : laag && hoog ? `de waarde per conversie bleef over twaalf maanden tussen ${v(laag.id)} en ${v(hoog.id)}` : "geen rode oorzaak gevonden")}.${sp ? ` Plaats van de focusmaand: ${v(sp.plaatsId)}.` : ""}${lichtZin}${indicatie ? ` Indicatie, geschat en geen meting: omzet per conversie over de lange termijn ${v(indicatie.id)}.` : ""}${actieZin}${sigZin}`.replace(/^./, (c) => c.toUpperCase()),
+    bewijs: indicatie ? [...bewijs, indicatie.id] : bewijs, zekerheid: uitkomst === "rood" ? "hoog" : "middel", lichten, gevolgen,
   };
 }
+
+const LICHT_NAAM: Record<Licht, string> = { groen: "groen", oranje: "oranje", rood: "rood", onbekend: "onbekend" };
 
 // ── Breuk of schommeling (A-02) ─────────────────────────────────────────────
 
@@ -603,29 +666,138 @@ export function diagnoseAanbod(blad: FeitenBlad, wanneer: string): Concept[] {
 
 // ── Budget (A-13, A-14) ─────────────────────────────────────────────────────
 
-export function diagnoseBudget(blad: FeitenBlad, metingRood: boolean, leads: boolean, wanneer: string): Concept[] {
+export interface BudgetOpties {
+  /** De meetlichten (vraag 1): opschalen alleen bij een groene telling, op ROAS alleen bij een groene waarde. */
+  lichten: MeetLichten;
+  leads: boolean;
+  wanneer: string;
+  /** Campagnes met een budgetwijziging in de geladen geschiedenis (vanaf de focusmaand); null: niet geladen (vraag 15). */
+  budgetGewijzigd?: ReadonlySet<string> | null;
+  afspraken?: readonly Afspraak[] | null;
+  /** Is er een remarketingcampagne? Voor de route "retargeting" als geen campagne het geld kan hebben (vraag 15). */
+  heeftRemarketing?: boolean | null;
+  /** PMax-zoektermen met conversies die als zoekwoord in geen Search-campagne staan (BASIS_PMAX_KANS_TERMEN; vraag 15). */
+  kansTermen?: BladFeit | null;
+}
+
+/**
+ * A-13, herschreven op de lat van de beslisbomen (pakket 2): eigenaar, vraag 10 (opschalen alleen als het doel gehaald
+ * wordt EN er ruimte is: opschaalKans), vraag 11 (de lat: latVoor, nooit de account-CPA, die bij één campagne altijd
+ * "goed genoeg" zei), vraag 12 (stappen van hooguit 20%, 14 dagen ertussen) en vraag 15 (waar het geld vandaan komt:
+ * herverdeling). Alleen bij een groene telling (vraag 1); A-14 (doet niet mee) ongewijzigd.
+ */
+export function diagnoseBudget(blad: FeitenBlad, opts: BudgetOpties): Concept[] {
+  const { lichten, leads, wanneer } = opts;
   const campagnes = [...new Set(blad.feiten.filter((f) => f.niveau === "campagne" && f.metriek === "is_budget" && f.relatie === "waarde" && f.periode === blad.focusMaand).map((f) => f.naam))];
   const metIs = [...new Set(blad.feiten.filter((f) => f.niveau === "campagne" && f.metriek === "is" && f.relatie === "waarde" && f.periode === blad.focusMaand).map((f) => f.naam))];
   if (campagnes.length === 0 && metIs.length === 0) {
     return [nietBeoordeeld("budget", "A-13", "budgetbeperking niet te beoordelen", "Geen vertoningsaandeel per campagne in de focusmaand.")];
   }
-  const kans: Array<{ naam: string; bewijs: string[]; tekst: string }> = [];
-  const geenKans: Array<{ naam: string; bewijs: string[]; tekst: string; reden: string }> = [];
+  const drie = `${maandPlus(blad.focusMaand, -2)}..${blad.focusMaand}`;
+  const camp = (naam: string, metriek: Metriek, periode: string, basis?: string) =>
+    blad.feiten.find((f) => f.niveau === "campagne" && f.naam === naam && f.metriek === metriek && f.relatie === "waarde" && f.periode === periode && (basis ? f.basis === basis : !f.basis)) ?? null;
+  const klantDoel = (metriek: "cpa" | "roas") => blad.feiten.find((f) => f.niveau === "account" && f.basis === BASIS_DOEL && f.metriek === metriek && f.relatie === "waarde") ?? null;
+  const waardeGroen = lichten.waarde === "groen";
+  const band = bandBij(blad, bruikbareAov(blad, waardeGroen)).boven;
+  const dagen = Number(laatsteDag(blad.focusMaand).slice(8));
+  type BudgetRij = { naam: string; bewijs: string[]; tekst: string; reden?: string; lat?: Lat; cpa: number | null; roas: number | null; budgetverlies?: number | null; conversiesPerMaand?: number | null };
+  const kans: BudgetRij[] = [];
+  const geenKans: BudgetRij[] = [];
+  const latVragen = new Set<string>();
   for (const naam of campagnes) {
-    const c = { niveau: "campagne" as const, naam };
-    const bv = feit(blad, { ...c, metriek: "is_budget", relatie: "waarde" })!;
-    if (bv.waarde < DREMPELS.budgetverliesKans) continue;
-    const conv = feit(blad, { ...c, metriek: "conversies", relatie: "waarde" });
-    const cpaAfstand = blad.feiten.find((f) => f.niveau === "campagne" && f.naam === naam && f.metriek === "cpa" && f.relatie === "vs_gemiddelde" && f.basis === "account" && f.periode === blad.focusMaand) ?? null;
-    const bewijs = [bv.id, ...ids(conv, cpaAfstand)];
-    const tekst = [`verloren op budget ${v(bv.id)}`, conv ? `conversies ${v(conv.id)}` : "", cpaAfstand ? `kosten per conversie ${v(cpaAfstand.id)}` : ""].filter(Boolean).join(", ");
-    const reden = metingRood ? "de meting is rood"
-      : (conv?.waarde ?? 0) < DREMPELS.budgetKansMinConversies ? "minder dan tien conversies in de maand"
-        : !cpaAfstand || cpaAfstand.waarde > 0 ? "de kosten per conversie zijn niet beter dan die van het account" : "";
-    if (reden) geenKans.push({ naam, bewijs, tekst, reden }); else kans.push({ naam, bewijs, tekst });
+    const bv = camp(naam, "is_budget", blad.focusMaand)!;
+    if (bv.waarde < DREMPELS.budgetverliesSignaal) continue;
+    const reeks: number[] = [];
+    for (let i = 0; i < 3; i++) {
+      const f = camp(naam, "is_budget", maandPlus(blad.focusMaand, -i));
+      if (!f) break;
+      reeks.push(f.waarde);
+    }
+    const rang = camp(naam, "is_rang", blad.focusMaand);
+    const conv = camp(naam, "conversies", blad.focusMaand);
+    const conv3 = camp(naam, "conversies", drie);
+    const cpa = camp(naam, "cpa", drie) ?? camp(naam, "cpa", blad.focusMaand);
+    const roas = camp(naam, "roas", drie) ?? camp(naam, "roas", blad.focusMaand);
+    const { lat, vraag } = latVoor({
+      klantCpa: klantDoel("cpa")?.waarde ?? null, klantRoas: klantDoel("roas")?.waarde ?? null,
+      biedCpa: camp(naam, "cpa", blad.focusMaand, BASIS_BIEDSTRATEGIE)?.waarde ?? null, biedRoas: camp(naam, "roas", blad.focusMaand, BASIS_BIEDSTRATEGIE)?.waarde ?? null,
+      bandBoven: band?.waarde ?? null, waardeGroen, leads,
+    });
+    const latFeit = lat?.bron === "klant" ? klantDoel(lat.soort) : lat?.bron === "account" ? camp(naam, lat.soort, blad.focusMaand, BASIS_BIEDSTRATEGIE) : lat?.bron === "band" ? band : null;
+    const bewijs = [bv.id, ...ids(rang, conv, conv3, cpa, latFeit)];
+    const latTekst = lat ? `de lat ${lat.bron === "klant" ? "(doel van de klant)" : lat.bron === "account" ? "(doel in het account)" : "(bovenkant van de afgeleide CPA-band min 20%)"} ${v(latFeit?.id)}` : "";
+    const tekst = [`verloren op budget ${v(bv.id)}`, rang ? `op rang ${v(rang.id)}` : "", conv3 ? `conversies over drie maanden ${v(conv3.id)}` : conv ? `conversies ${v(conv.id)}` : "", cpa ? `kosten per conversie ${v(cpa.id)}` : "", latTekst].filter(Boolean).join(", ");
+    if (lichten.telling !== "groen") { geenKans.push({ naam, bewijs, tekst, reden: lichten.telling === "rood" ? "de meting is rood: de telling van de conversies is kapot" : "de telling van de conversies is niet groen", cpa: cpa?.waarde ?? null, roas: roas?.waarde ?? null }); continue; }
+    const k = opschaalKans({ budgetverlies: reeks, rangverlies: rang?.waarde ?? null, conversies3m: conv3?.waarde ?? null, conversiesFocus: conv?.waarde ?? null, lat, cpa: cpa?.waarde ?? null, roas: roas?.waarde ?? null });
+    if (vraag && (k.uitkomst !== "geen" || !lat)) latVragen.add(vraag);
+    if (lat?.vraag && k.uitkomst === "kans") latVragen.add(lat.vraag);
+    if (k.uitkomst === "kans" && lat) kans.push({ naam, bewijs, tekst, lat, cpa: cpa?.waarde ?? null, roas: roas?.waarde ?? null, budgetverlies: bv.waarde, conversiesPerMaand: conv3 ? conv3.waarde / 3 : conv?.waarde ?? null });
+    else geenKans.push({ naam, bewijs, tekst, reden: `${k.uitkomst === "signaal" ? "signaal, geen kans: " : ""}${k.redenen.join("; ")}`, cpa: cpa?.waarde ?? null, roas: roas?.waarde ?? null });
+  }
+  // Vraag 15: waar komt het geld vandaan? Onbenut budget (< 50% besteed, geen budgetwijziging) en, bij een groene telling,
+  // campagnes die de lat aantoonbaar missen (bewijs, vraag 5). Een afspraak met de klant gaat voor.
+  const bronnen: Bron[] = [];
+  for (const naam of campagnesInFocus(blad)) {
+    const kosten = feit(blad, { niveau: "campagne", naam, metriek: "kosten", relatie: "waarde" });
+    const dagbudget = camp(naam, "budget", blad.focusMaand, BASIS_BIEDSTRATEGIE);
+    if (isOnbenut({ kosten: kosten?.waarde ?? null, dagbudget: dagbudget?.waarde ?? null, dagen, budgetGewijzigd: opts.budgetGewijzigd ? opts.budgetGewijzigd.has(naam) : null })) bronnen.push({ campagne: naam, soort: "onbenut" });
+  }
+  for (const p of verliesposten(blad, lichten.waarde !== "groen", lichten.telling === "rood")) if (p.bewezen && !bronnen.some((b) => b.campagne === p.naam)) bronnen.push({ campagne: p.naam, soort: "mist_lat" });
+  const verdeling = herverdeling({
+    bronnen: bronnen.filter((b) => !kans.some((k) => k.naam === b.campagne)), ontvangers: kans.map((k) => ({ campagne: k.naam, lat: k.lat!, cpa: k.cpa, roas: k.roas, budgetverlies: k.budgetverlies ?? null, conversiesPerMaand: k.conversiesPerMaand ?? null })),
+    afspraken: opts.afspraken, tellingGroen: lichten.telling === "groen", kansTermen: opts.kansTermen?.waarde ?? null, heeftRemarketing: opts.heeftRemarketing ?? null,
+  });
+  const volgorde = verdeling.naar.map((o) => kans.find((k) => k.naam === o.campagne)!);
+  const uit: Concept[] = [];
+  // Eigenaar, vraag 6 (10 dec 2026), B: extra budget pas na de meetfix, wel voorbereid. Ook als alleen de waarde kapot is
+  // en de telling groen (de uitkomst van de meting is dan rood): review beslisbomen, punt 5.
+  const opschaalIngreep = `Budget in stappen van hooguit ${DREMPELS.budgetWijzigingMin}% verhogen, ${DREMPELS.stapWachtDagenVeilig} dagen tussen de stappen (op zijn vroegst ${DREMPELS.stapWachtDagenMin}), en na elke stap het effect afwachten`;
+  const opschaalWanneer = wachtOpMeetfix("extra budget", uitkomstUitLichten(lichten) === "rood") ?? wanneer;
+  if (volgorde.length > 0) {
+    const bronTekst = verdeling.van.length > 0
+      ? `Het geld kan komen van ${opsomming(verdeling.van.slice(0, 3).map((b) => `"${b.campagne}" (${b.soort === "onbenut" ? "onbenut budget" : "mist de lat aantoonbaar"})`))}`
+      : "Het extra budget komt niet vanzelf van een andere campagne: zeg waar het vandaan komt";
+    uit.push({
+      regel: "A-13", detector: "budget", uitkomst: "oranje",
+      label: "budgetverlies bij een campagne die de lat haalt: ruimte om op te schalen",
+      toelichting: volgorde.map((k) => `"${k.naam}": ${k.tekst}`).join("; "),
+      bewijs: volgorde.flatMap((k) => k.bewijs), zekerheid: "middel", campagnes: volgorde.map((k) => k.naam),
+      gevolgen: {
+        ...leeg(),
+        verboden: ["geen_budget_x_cpa_rekensom"],
+        vragen: [...latVragen, ...verdeling.vragen],
+        kandidaatActies: volgorde.slice(0, 1).map((k): KandidaatActie => ({
+          object: k.naam, ingreep: opschaalIngreep,
+          waarom: "Verlies door budget over drie maanden, weinig verlies door rang, genoeg conversies, en de lat gehaald (vraag 10 en 11)", verwachtEffect: "Meer conversies, met een lagere marginale opbrengst dan het gemiddelde",
+          risico: `Extra budget levert minder op dan het gemiddelde; ${LEERFASE_BIJ_GROTE_STAP}`, wanneer: opschaalWanneer, bewijs: k.bewijs,
+          laag: "bijsturing",
+          waaromNuZo: "Het budget is de grens: de campagne verliest al drie maanden vertoningen op budget terwijl ze de lat haalt",
+          conflicten: [bronTekst],
+          bijSucces: "Meer conversies, tegen een hogere prijs per extra conversie dan het gemiddelde",
+          // Specialist 8d (9 december 2026, bindend): een budgetwijziging KAN een leerfase geven, ook als Google de status
+          // Learning niet toont. Eerder stond hier "start geen leerfase (A-09)": fout.
+          bijMislukking: "Het budget in dezelfde stap terugzetten; ook een budgetwijziging kan een leerfase geven, en Google toont dan niet altijd de status Learning",
+        })),
+      },
+    });
+  }
+  if (geenKans.length > 0) {
+    const gevolgen = leeg();
+    gevolgen.verboden.push("geen_budget_x_cpa_rekensom");
+    if (leads) gevolgen.verboden.push("geen_opschalen_op_leadkolom");
+    if (volgorde.length === 0) gevolgen.vragen.push(...latVragen);
+    // Vraag 15: kan geen campagne het geld hebben (budgetverlies over drie maanden, maar geen kans), dan de routes waar het
+    // wel heen kan, als vraag. Niet bij een signaal of een kapotte telling.
+    const routes = volgorde.length === 0 && lichten.telling === "groen" && geenKans.some((k) => !/^signaal/.test(k.reden ?? ""));
+    if (routes) gevolgen.vragen.push(...verdeling.vragen);
+    uit.push({
+      regel: "A-13", detector: "budget", uitkomst: "groen",
+      label: "budgetverlies, maar geen kans om op te schalen",
+      toelichting: `${geenKans.map((k) => `"${k.naam}" (${k.reden}): ${k.tekst}`).join("; ")}${routes && verdeling.routes.length > 0 ? `. Routes voor extra budget: ${verdeling.routes.join("; ")}` : ""}`,
+      bewijs: geenKans.flatMap((k) => k.bewijs), zekerheid: "middel", campagnes: geenKans.map((k) => k.naam), gevolgen,
+    });
   }
   // A-14: staat aan, maar doet niet mee (rang, niet budget).
-  const dagen = Number(laatsteDag(blad.focusMaand).slice(8));
   const nietMee: Array<{ naam: string; bewijs: string[]; tekst: string }> = [];
   for (const naam of metIs) {
     const c = { niveau: "campagne" as const, naam };
@@ -638,40 +810,6 @@ export function diagnoseBudget(blad: FeitenBlad, metingRood: boolean, leads: boo
     nietMee.push({
       naam, bewijs: [is.id, rang.id, ...ids(kosten, budget)],
       tekst: [`vertoningsaandeel ${v(is.id)}`, `verloren op rang ${v(rang.id)}`, kosten ? `kosten ${v(kosten.id)}` : "", budget ? `dagbudget ${v(budget.id)}` : ""].filter(Boolean).join(", "),
-    });
-  }
-  const uit: Concept[] = [];
-  if (kans.length > 0) {
-    uit.push({
-      regel: "A-13", detector: "budget", uitkomst: "oranje",
-      label: "budgetverlies bij een campagne die beter presteert dan het account: een kans",
-      toelichting: kans.map((k) => `"${k.naam}": ${k.tekst}`).join("; "),
-      bewijs: kans.flatMap((k) => k.bewijs), zekerheid: "middel", campagnes: kans.map((k) => k.naam),
-      gevolgen: {
-        ...leeg(),
-        verboden: ["geen_budget_x_cpa_rekensom"],
-        kandidaatActies: kans.slice(0, 1).map((k): KandidaatActie => ({
-          object: k.naam, ingreep: "Budget in stappen van hooguit 20% verhogen en na elke stap het effect afwachten",
-          waarom: "Budgetverlies bij kosten per conversie onder die van het account", verwachtEffect: "Meer conversies, met een lagere marginale opbrengst dan het gemiddelde",
-          risico: "Extra budget levert minder op dan het gemiddelde; de besparing elders is geen gegeven", wanneer, bewijs: k.bewijs,
-          laag: "bijsturing",
-          waaromNuZo: "Het budget is de grens: de campagne verliest vertoningen op budget terwijl haar kosten per conversie onder die van het account liggen",
-          conflicten: ["Het extra budget komt niet vanzelf van een andere campagne: zeg waar het vandaan komt"],
-          bijSucces: "Meer conversies, tegen een hogere prijs per extra conversie dan het gemiddelde",
-          bijMislukking: "Het budget in dezelfde stap terugzetten; een budgetwijziging start geen leerfase (A-09)",
-        })),
-      },
-    });
-  }
-  if (geenKans.length > 0) {
-    const gevolgen = leeg();
-    gevolgen.verboden.push("geen_budget_x_cpa_rekensom");
-    if (leads) gevolgen.verboden.push("geen_opschalen_op_leadkolom");
-    uit.push({
-      regel: "A-13", detector: "budget", uitkomst: "groen",
-      label: "budgetverlies, maar geen kans om op te schalen",
-      toelichting: geenKans.map((k) => `"${k.naam}" (${k.reden}): ${k.tekst}`).join("; "),
-      bewijs: geenKans.flatMap((k) => k.bewijs), zekerheid: "middel", campagnes: geenKans.map((k) => k.naam), gevolgen,
     });
   }
   if (nietMee.length > 0) {
@@ -762,7 +900,27 @@ export function wijzigingsfeiten(rijen: readonly Rij[]): Wijzigingsfeit[] {
     }));
 }
 
-export function diagnoseWijzigingen(blad: FeitenBlad, rijen: readonly Rij[] | null, wijzigingen: readonly Wijzigingsfeit[], vandaag: string, nieuwePeriode: (tekst: string) => string, campagnesNaFocus: readonly string[] | null = null): Concept {
+/**
+ * Eigenaar, vraag 20 (10 dec 2026), keuze B: na de evaluatieperiode een oordeel per gewijzigde campagne. De maand vóór de
+ * maand van de wijziging tegen de volle maanden erna (t/m de focusmaand), met verhoudingBuitenToeval (lib/signals/toeval.ts).
+ * "hoger_buiten_toeval": terugdraaien is een kandidaat; anders "binnen toeval" of "nog niet te zeggen" (geen volle maand
+ * erna op het blad, of geen conversies ervoor). Maand-v3 leest maanden; een evaluatie per dag vraagt de dagtabellen.
+ */
+export function evaluatieNaWijziging(blad: FeitenBlad, campagne: string, datum: string, isPiek: (maand: string) => boolean = () => false): { oordeel: VerhoudingToets["oordeel"]; factor: number | null } {
+  const maand = datum.slice(0, 7);
+  const som = (metriek: Metriek, maanden: string[]) => blad.feiten.filter((f) => f.niveau === "campagne" && f.naam === campagne && f.metriek === metriek && f.relatie === "waarde" && !f.basis && maanden.includes(f.periode)).reduce((x, f) => x + f.waarde, 0);
+  const voor = [maandPlus(maand, -1)];
+  // Seizoen (review correctheid, punt 12): een piekmaand (Black Friday, feestdagen; diagnoseSeizoen) vergelijkt niet met
+  // een gewone maand. Is de maand ervoor de piek, dan nog niet te zeggen; piekmaanden erna tellen niet mee.
+  if (isPiek(voor[0])) return { oordeel: "nog_niet_te_zeggen", factor: null };
+  const na: string[] = [];
+  for (let m = maandPlus(maand, 1); m <= blad.focusMaand; m = maandPlus(m, 1)) if (!isPiek(m)) na.push(m);
+  if (na.length === 0) return { oordeel: "nog_niet_te_zeggen", factor: null };
+  const t = verhoudingBuitenToeval({ convVoor: som("conversies", voor), kostenVoor: som("kosten", voor), convNa: som("conversies", na), kostenNa: som("kosten", na) });
+  return { oordeel: t.oordeel, factor: t.factor };
+}
+
+export function diagnoseWijzigingen(blad: FeitenBlad, rijen: readonly Rij[] | null, wijzigingen: readonly Wijzigingsfeit[], vandaag: string, nieuwePeriode: (tekst: string) => string, campagnesNaFocus: readonly string[] | null = null, isPiek: (maand: string) => boolean = () => false): Concept {
   const kostenVoor = (naam: string, totEnMet: string) => blad.feiten.some((f) => f.niveau === "campagne" && f.naam === naam && f.metriek === "kosten" && f.relatie === "waarde" && !f.basis && isMaand(f.periode) && f.periode <= totEnMet && f.waarde > 0);
   // Nieuwe campagnes: de eerste maand met kosten is de focusmaand.
   const nieuw = campagnesInFocus(blad).filter((naam) => !kostenVoor(naam, maandPlus(blad.focusMaand, -1)));
@@ -785,33 +943,73 @@ export function diagnoseWijzigingen(blad: FeitenBlad, rijen: readonly Rij[] | nu
   const verkeer = plusDagen(laatste, DREMPELS.evaluatieVerkeerDagen);
   const conversies = plusDagen(laatste, DREMPELS.evaluatieConversiesDagen);
   const pVerkeer = nieuwePeriode(`evaluatie van de laatste wijziging: verkeer vanaf ${datumTekst(verkeer)}, conversies vanaf ${datumTekst(conversies)}`);
+  // Eigenaar, vraag 12 (10 dec 2026), en specialist 8d: na een budget- of doelwijziging de volgende stap van hooguit 20%
+  // binnen de richtlijn na 11 dagen (1,5 week), ruim veilig na 14 (volgendeStap). Een doelwijziging alleen als
+  // changed_fields hem noemt. PER CAMPAGNE (review correctheid, punt 13): de laatste stap van die campagne, niet van het
+  // account; hooguit drie campagnes in het P-feit, de meest recente eerst.
+  const stapPerCampagne = new Map<string, string>();
+  for (const r of rijen ?? []) {
+    const res = String(r.resource_type ?? "").toUpperCase(), type = String(r.change_type ?? "").toUpperCase();
+    if (!(type === "UPDATE" && (res === "CAMPAIGN_BUDGET" || (res === "CAMPAIGN" && /target_(?:cpa|roas)|bidding_strategy/i.test(String(r.changed_fields ?? "")))))) continue;
+    const d = String(r.change_datetime ?? "").slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) continue;
+    const c = String(r.campaign_name ?? "").trim() || "het account";
+    if (!stapPerCampagne.has(c) || d > stapPerCampagne.get(c)!) stapPerCampagne.set(c, d);
+  }
+  const stappen = [...stapPerCampagne.entries()].sort((a, b) => b[1].localeCompare(a[1])).slice(0, 3).map(([campagne, datum]) => ({ campagne, datum, ...volgendeStap(datum, vandaag) }));
+  const pStap = stappen.length > 0 ? nieuwePeriode(`volgende budget- of doelstap (hooguit ${DREMPELS.budgetWijzigingMin}%): ${stappen.map((x) => `${x.campagne === "het account" ? "het account" : `"${x.campagne}"`} na de wijziging van ${datumTekst(x.datum)}: vanaf ${datumTekst(x.richtlijnVanaf)} (binnen de richtlijn van 1,5 tot 2 weken), ruim veilig vanaf ${datumTekst(x.veiligVanaf)}`).join("; ")}`) : null;
+  const stapCampagnes = new Set(stappen.map((x) => x.campagne));
   const campagnes = [...new Set([...wijzigingen.map((w) => w.campagne).filter((c): c is string => !!c), ...nieuw, ...nieuwNa])];
   const nogTeVroeg = vandaag < conversies;
   const auto = wijzigingen.some((w) => /Auto-Apply/.test(w.tekst));
+  // Vraag 20: na de evaluatiedatum een oordeel per gewijzigde campagne; terugdraaien alleen buiten toeval.
+  const geevalueerd = nogTeVroeg ? [] : [...new Map(wijzigingen.filter((w) => w.campagne && vandaag >= plusDagen(w.datum, DREMPELS.evaluatieConversiesDagen))
+    .map((w) => [w.campagne as string, w] as const)).values()].map((w) => ({ w, ...evaluatieNaWijziging(blad, w.campagne as string, w.datum, isPiek) }));
+  const terugdraaien = geevalueerd.filter((e) => e.oordeel === "hoger_buiten_toeval");
+  const evaluatieZin = geevalueerd.length > 0
+    ? ` Na de evaluatie: ${geevalueerd.slice(0, 4).map((e) => `"${e.w.campagne}" ${e.oordeel === "hoger_buiten_toeval" ? "kosten per conversie meer dan toeval hoger dan vóór de wijziging" : e.oordeel === "binnen_toeval" ? "verschil binnen toeval" : "nog niet te zeggen"}`).join("; ")}.`
+    : "";
   return {
     regel: "A-08", detector: "wijzigingen", uitkomst: "oranje",
     label: "recente eigen wijzigingen: evalueren, niet opnieuw adviseren",
-    toelichting: `${wijzigingen.slice(0, 6).map((w) => v(w.id)).join("; ")}.${nieuw.length > 0 ? ` Nieuw met kosten in ${maandTekst(blad.focusMaand)}: ${nieuw.slice(0, 4).map((n) => `"${n}"`).join(", ")}.` : ""}${nieuwNa.length > 0 ? ` Nieuw met kosten na ${maandTekst(blad.focusMaand)} (de lopende maand): ${nieuwNa.slice(0, 4).map((n) => `"${n}"`).join(", ")}.` : ""} ${v(pVerkeer)}.`.trim(),
-    bewijs: [...wijzigingen.slice(0, 6).map((w) => w.id), ...nieuwIds, pVerkeer], zekerheid: "middel", campagnes,
+    toelichting: `${wijzigingen.slice(0, 6).map((w) => v(w.id)).join("; ")}.${evaluatieZin}${pStap ? ` Volgende stap: ${v(pStap)}.` : ""}${nieuw.length > 0 ? ` Nieuw met kosten in ${maandTekst(blad.focusMaand)}: ${nieuw.slice(0, 4).map((n) => `"${n}"`).join(", ")}.` : ""}${nieuwNa.length > 0 ? ` Nieuw met kosten na ${maandTekst(blad.focusMaand)} (de lopende maand): ${nieuwNa.slice(0, 4).map((n) => `"${n}"`).join(", ")}.` : ""} ${v(pVerkeer)}.`.trim(),
+    bewijs: [...wijzigingen.slice(0, 6).map((w) => w.id), ...nieuwIds, pVerkeer, ...(pStap ? [pStap] : [])], zekerheid: "middel", campagnes,
     gevolgen: {
       verboden: ["evalueer_niet_opnieuw_adviseren", "geen_leerfase_claims"],
       verplicht: [],
       vragen: auto ? ["Staan automatisch toegepaste aanbevelingen bewust aan?"] : [],
       kandidaatActies: nogTeVroeg && campagnes.length > 0 ? [{
         object: campagnes[0],
-        ingreep: `De wijziging van ${datumTekst(laatste)} evalueren voordat er opnieuw iets verandert${campagnes.length > 1 ? ` (ook ${campagnes.slice(1, 3).join(", ")})` : ""}`,
+        // Review correctheid, punt 4: na een budget- of doelstap is de volgende stap van hooguit 20% na 1,5 tot 2 weken geen
+        // "opnieuw iets veranderen" (vraag 12); het eindoordeel op conversies blijft na de evaluatiedatum.
+        ingreep: stapCampagnes.has(campagnes[0])
+          ? `De stap van ${datumTekst(laatste)} volgen: een volgende stap van hooguit ${DREMPELS.budgetWijzigingMin}% mag na 1,5 tot 2 weken (zie de volgende stap), andere wijzigingen pas na de evaluatie; het eindoordeel op conversies vanaf ${datumTekst(conversies)}${campagnes.length > 1 ? ` (ook ${campagnes.slice(1, 3).join(", ")})` : ""}`
+          : `De wijziging van ${datumTekst(laatste)} evalueren voordat er opnieuw iets verandert${campagnes.length > 1 ? ` (ook ${campagnes.slice(1, 3).join(", ")})` : ""}`,
         // C12 (F9): "wijziging", geen "ombouw" of "herstructurering": de specialist noemde 1 december "geen grote herbouw".
         waarom: "Een wijziging die nog loopt, beoordeel je niet op haar eerste dagen",
         verwachtEffect: "Een eerlijk oordeel over de wijziging; geen bedrag",
         risico: "Opnieuw ingrijpen voor de evaluatie maakt het effect van beide wijzigingen onmeetbaar",
         wanneer: `verkeer vanaf ${datumTekst(verkeer)}, conversies vanaf ${datumTekst(conversies)}`,
-        bewijs: [...wijzigingen.slice(0, 3).map((w) => w.id), pVerkeer],
+        bewijs: [...wijzigingen.slice(0, 3).map((w) => w.id), pVerkeer, ...(pStap && stapCampagnes.has(campagnes[0]) ? [pStap] : [])],
         laag: "evaluatie",
         waaromNuZo: "Het bureau of de klant wijzigde dit zelf; de reden staat niet in de data",
         conflicten: ["Elke andere actie op dezelfde campagnes vóór de evaluatiedatum maakt het effect van beide onmeetbaar"],
         bijSucces: "Een oordeel over de wijziging op genoeg dagen",
         bijMislukking: "Evalueren kost niets; wat tegenvalt, wordt dan pas een actie",
-      }] : [],
+      }] : terugdraaien.slice(0, 1).map((e): KandidaatActie => ({
+        object: e.w.campagne as string,
+        ingreep: `De wijziging van ${datumTekst(e.w.datum)} terugdraaien of bijstellen: de kosten per conversie liggen erna meer dan toeval hoger`,
+        waarom: "Na de evaluatieperiode is het verschil in kosten per conversie groter dan toeval verklaart (vraag 20)",
+        verwachtEffect: "De kosten per conversie van vóór de wijziging terug; geen bedrag",
+        risico: "Middel: terugdraaien is zelf een wijziging en kan een leerfase geven",
+        wanneer: "na de evaluatie, nu",
+        bewijs: [e.w.id, pVerkeer],
+        laag: "evaluatie",
+        waaromNuZo: "De maand vóór de wijziging tegen de volle maanden erna: een verschil buiten toeval",
+        conflicten: ["Niet tegelijk met andere wijzigingen op deze campagne: dan is het effect weer niet te lezen"],
+        bijSucces: "De campagne terug op haar oude niveau",
+        bijMislukking: "De wijziging opnieuw doorvoeren; de schade is een korte leerfase",
+      })),
     },
   };
 }
@@ -825,11 +1023,26 @@ export interface Verliespost {
   cpaAfstandId: string | null;
   meerkostenId: string | null;
   meerkosten: number;
+  /**
+   * Eigenaar, vraag 5 (10 dec 2026), B: is "kost geld, levert te weinig op" BEWEZEN (bewijsPost: meer dan toeval tegen de
+   * referentie-CPA)? Een post op lage ROAS (bij een groene meting) telt als bewezen zoals voorheen (geen conversietoets).
+   */
+  bewezen: boolean;
+  /** Het feit van de referentie-CPA (doel van de klant of de gemeten CPA over drie maanden); null zonder referentie. */
+  referentieId: string | null;
+  /** Waarom (nog) geen bewijs: binnen toeval, geen referentie, of een kapotte telling. */
+  redenGeenBewijs?: string;
 }
 
-/** Campagnes met een groot deel van de kosten tegen een veel hogere CPA (of zonder conversies), de grootste eerst. */
-export function verliesposten(blad: FeitenBlad, metingRood: boolean): Verliespost[] {
+/**
+ * Campagnes met een groot deel van de kosten tegen een veel hogere CPA (of zonder conversies), de grootste eerst. De
+ * markering (DREMPELS.verliesCpaFactor, of nul conversies) wijst de kandidaten aan; of het BEWIJS is, toetst
+ * bewijsPost (vraag 5): de kans op zo weinig conversies bij de referentie-CPA kleiner dan 5%. `tellingRood`: licht T
+ * (vraag 1); dan bewijst een conversietelling niets.
+ */
+export function verliesposten(blad: FeitenBlad, roasOnbruikbaar: boolean, tellingRood = false): Verliespost[] {
   const uit: Verliespost[] = [];
+  const ref = referentieCpa(blad);
   for (const naam of campagnesInFocus(blad)) {
     const c = { niveau: "campagne" as const, naam };
     const aandeel = blad.feiten.find((f) => f.niveau === "campagne" && f.naam === naam && f.metriek === "kosten" && f.relatie === "aandeel" && f.basis === "account" && f.periode === blad.focusMaand);
@@ -839,10 +1052,16 @@ export function verliesposten(blad: FeitenBlad, metingRood: boolean): Verliespos
     const cpaAfstand = blad.feiten.find((f) => f.niveau === "campagne" && f.naam === naam && f.metriek === "cpa" && f.relatie === "vs_gemiddelde" && f.basis === "account" && f.periode === blad.focusMaand) ?? null;
     const roasAfstand = blad.feiten.find((f) => f.niveau === "campagne" && f.naam === naam && f.metriek === "roas" && f.relatie === "vs_gemiddelde" && f.basis === "account" && f.periode === blad.focusMaand) ?? null;
     const duur = (cpaAfstand && cpaAfstand.waarde >= (DREMPELS.verliesCpaFactor - 1) * 100) || (conv?.waarde ?? 0) === 0;
-    const laagRendement = !metingRood && roasAfstand !== null && roasAfstand.waarde <= (DREMPELS.verliesRoasFactor - 1) * 100;
+    // Vraag 1 en L-01: een lage ROAS is alleen bewijs bij een groene waardemeting (licht W). Bij een puur leadaccount is W
+    // nooit groen (de waarde is geen omzet), ook als de telling en dus de uitkomst groen zijn (review correctheid, punt 1).
+    const laagRendement = !roasOnbruikbaar && roasAfstand !== null && roasAfstand.waarde <= (DREMPELS.verliesRoasFactor - 1) * 100;
     if (!duur && !laagRendement) continue;
     const meer = diagFeit(blad, BASIS_MEERKOSTEN, "kosten", { niveau: "campagne", naam });
-    uit.push({ naam, kostenId: kosten.id, aandeelId: aandeel.id, cpaAfstandId: cpaAfstand?.id ?? null, meerkostenId: meer?.id ?? null, meerkosten: meer?.waarde ?? kosten.waarde });
+    const toets = duur ? bewijsPost({ soort: "campagne", kosten: kosten.waarde, conversies: conv?.waarde ?? 0, referentieCpa: ref?.waarde ?? null, tellingRood }) : null;
+    const bewezen = laagRendement || toets?.oordeel === "bewijs";
+    const redenGeenBewijs = bewezen ? undefined
+      : toets?.reden ?? (toets?.oordeel === "geen_referentie" ? "geen doel van de klant en geen gemeten CPA om tegen te toetsen" : "het tekort aan conversies valt nog binnen toeval (vraag 5)");
+    uit.push({ naam, kostenId: kosten.id, aandeelId: aandeel.id, cpaAfstandId: cpaAfstand?.id ?? null, meerkostenId: meer?.id ?? null, meerkosten: meer?.waarde ?? kosten.waarde, bewezen, referentieId: ref?.feit.id ?? null, redenGeenBewijs });
   }
   return uit.sort((a, b) => b.meerkosten - a.meerkosten);
 }
@@ -866,13 +1085,40 @@ export function verliestabelRegels(blad: FeitenBlad, max = 8): string[] {
   });
 }
 
-export function diagnoseVerlies(blad: FeitenBlad, metingRood: boolean, leads: boolean, wanneer: string): Concept[] {
-  return verliesposten(blad, metingRood).slice(0, 3).map((p): Concept => {
-    const bewijs = [p.kostenId, p.aandeelId, ...(p.cpaAfstandId ? [p.cpaAfstandId] : []), ...(p.meerkostenId ? [p.meerkostenId] : [])];
+export function diagnoseVerlies(blad: FeitenBlad, metingRood: boolean, leads: boolean, wanneer: string, tellingRood = false, roasBruikbaar = !metingRood): Concept[] {
+  return verliesposten(blad, !roasBruikbaar, tellingRood).slice(0, 3).map((p): Concept => {
+    const bewijs = [p.kostenId, p.aandeelId, ...(p.cpaAfstandId ? [p.cpaAfstandId] : []), ...(p.meerkostenId ? [p.meerkostenId] : []), ...(p.referentieId ? [p.referentieId] : [])];
+    const ref = p.referentieId ? `; getoetst tegen de referentie-CPA ${v(p.referentieId)}` : "";
+    // Vraag 5 (B): zonder bewijs is het "volgen", oranje, zonder kandidaat "budget herverdelen".
+    if (!p.bewezen) {
+      return {
+        regel: "#40", detector: "verlies", uitkomst: "oranje",
+        label: "mogelijke verliespost: veel kosten tegen weinig conversies, maar nog geen bewijs (volgen)",
+        toelichting: `"${p.naam}": kosten ${v(p.kostenId)} (${v(p.aandeelId)})${p.cpaAfstandId ? `, kosten per conversie ${v(p.cpaAfstandId)}` : ", geen conversies"}${ref}. Nog geen bewijs: ${p.redenGeenBewijs}.`,
+        bewijs, zekerheid: "laag", campagnes: [p.naam],
+        gevolgen: {
+          ...leeg(),
+          verplicht: ["verliespost_bespreken"],
+          kandidaatActies: [{
+            object: p.naam,
+            ingreep: "Volgen en ontleden: zoektermen, advertentiegroepen en bod; geen budget weghalen zolang het tekort binnen toeval valt",
+            waarom: "Veel kosten tegen weinig conversies, maar nog niet meer dan toeval verklaart (vraag 5)",
+            verwachtEffect: "Een onderbouwd oordeel zodra er genoeg data is; geen bedrag",
+            risico: "Laag: ontleden kost geen budget",
+            wanneer, bewijs,
+            laag: "hygiene",
+            waaromNuZo: "Onbekend uit de data waarom de campagne zo is opgezet; de zoektermen en advertentiegroepen laten zien waar het geld heen gaat",
+            conflicten: [],
+            bijSucces: "Een onderbouwde keuze: bijsturen, of de campagne zo houden",
+            bijMislukking: "Ontleden kost geen budget",
+          }],
+        },
+      };
+    }
     return {
       regel: "#40", detector: "verlies", uitkomst: "rood",
       label: "verliespost: een groot deel van de kosten tegen veel hogere kosten per conversie dan het account",
-      toelichting: `"${p.naam}": kosten ${v(p.kostenId)} (${v(p.aandeelId)})${p.cpaAfstandId ? `, kosten per conversie ${v(p.cpaAfstandId)}` : ", geen conversies"}${p.meerkostenId ? `, ${v(p.meerkostenId)}` : ""}.`,
+      toelichting: `"${p.naam}": kosten ${v(p.kostenId)} (${v(p.aandeelId)})${p.cpaAfstandId ? `, kosten per conversie ${v(p.cpaAfstandId)}` : ", geen conversies"}${p.meerkostenId ? `, ${v(p.meerkostenId)}` : ""}${ref}${p.referentieId ? " (meer dan toeval, vraag 5)" : ""}.`,
       bewijs, zekerheid: leads ? "middel" : "hoog", campagnes: [p.naam],
       gevolgen: {
         ...leeg(),
@@ -910,7 +1156,8 @@ export const PMAX_OBJECT = "Performance Max (nieuw, naast Shopping)";
  * rode meting). Geen "het account mist PMax": het ontbreken van een type is geen gebrek (P-01, "Niet").
  *
  * De voorwaarden: 1 een betrouwbare waardemeting (A-01 groen, geen leads in de kolom Conversies), 2 genoeg
- * conversies (DREMPELS.pmaxMinConversies), 3 een feed die werkt (Shopping draait zonder rode
+ * conversies (het hele account minstens DREMPELS.accountMaxZonderDoelMin per maand: eigenaar, vraag 4 en 19 (10 dec 2026);
+ * een nieuwe PMax start zonder doel, en "PMax hoeft geen 50"), 3 een feed die werkt (Shopping draait zonder rode
  * aanboddiagnose; de feed zelf blijft een vraag), 4 rust (geen eigen wijzigingen in de geladen
  * geschiedenis, niet in de piek). Voorwaarde 5 en 6 (merkverkeer, als experiment) staan in de ingreep.
  *
@@ -923,13 +1170,23 @@ export function diagnosePmax(blad: FeitenBlad, type: AccounttypeUitslag | null, 
   const shoppingAandeel = typeAandelen(blad).find((f) => f.naam.toUpperCase() === "SHOPPING") ?? null;
   const open: Array<{ kort: string; lang: string }> = [];
   if (opts.metingRood || type.leads) open.push({ kort: "de meting groen is", lang: "de waardemeting is niet betrouwbaar (A-01)" });
-  if (!conv || conv.waarde < DREMPELS.pmaxMinConversies) open.push({ kort: "er genoeg conversies zijn", lang: `minder dan ${DREMPELS.pmaxMinConversies} conversies in de focusmaand` });
+  if (!conv || conv.waarde < DREMPELS.accountMaxZonderDoelMin) open.push({ kort: "er genoeg conversies zijn", lang: `het account haalde minder dan ${DREMPELS.accountMaxZonderDoelMin} conversies in de focusmaand` });
   if (!type.shopping || opts.aanbodRood) open.push({ kort: "de feed nagelopen is", lang: type.shopping ? "het Shopping-aanbod kromp (S-02)" : "geen Shopping-campagne om de feed aan te zien" });
   if (opts.wijzigingenRecent || opts.piek) open.push({ kort: "het account rustig is", lang: opts.piek ? "de focusmaand is een piek" : "er zijn recente eigen wijzigingen" });
-  const wanneer = open.length > 0 ? `zodra ${opsomming(open.map((o) => o.kort))} (P-01)` : opts.wanneer;
+  // Eigenaar, vraag 18 (10 dec 2026), A en B: twee routes. A: een experiment, en de winnaar vervangt de andere
+  // (https://support.google.com/google-ads/answer/13825980). B: blijvend naast elkaar op gescheiden producten, alleen als
+  // de feed eigen labels heeft om de producten te scheiden (BASIS_CAT_LABEL of BASIS_LABEL_DEKKING boven nul).
+  const labels = blad.feiten.find((f) => f.niveau === "account" && (f.basis === BASIS_CAT_LABEL || f.basis === BASIS_LABEL_DEKKING) && f.waarde > 0) ?? null;
+  const ingreep = labels
+    ? "Performance Max naast Shopping opzetten, langs een van twee routes: als experiment met hetzelfde doel waarbij de winnaar de andere vervangt, of blijvend naast elkaar op gescheiden producten (op de eigen labels van de feed); met een plan voor het merkverkeer (P-01, P-03)"
+    : "Performance Max naast Shopping opzetten als experiment met hetzelfde doel, waarbij de winnaar de andere vervangt; met een plan voor het merkverkeer (P-01, P-03)";
+  // Eigenaar, vraag 6 (10 dec 2026), keuze B: een nieuw type wacht op de meetfix, maar voorbereiden (feed, assets,
+  // doelgroepsignalen) kan nu (wachtOpMeetfix).
+  const voorbereiden = wachtOpMeetfix(ingreep, opts.metingRood) ? "; voorbereiden (feed, assets, doelgroepsignalen) kan nu" : "";
+  const wanneer = open.length > 0 ? `zodra ${opsomming(open.map((o) => o.kort))} (P-01)${voorbereiden}` : opts.wanneer;
   const kandidaat: KandidaatActie = {
     object: PMAX_OBJECT,
-    ingreep: "Performance Max als aanvulling naast Shopping opzetten: als experiment met hetzelfde doel, met een plan voor het merkverkeer (P-01, P-03)",
+    ingreep,
     waarom: "Er draait geen Performance Max: de feed bereikt alleen Shopping, niet de rest van het netwerk",
     verwachtEffect: "Extra bereik en conversies naast Shopping; geen bedrag te noemen",
     risico: "Performance Max neemt verkeer van Shopping en merk-Search over en optimaliseert op de kolom Conversies: met een onbetrouwbare meting op de verkeerde conversies",
@@ -941,7 +1198,7 @@ export function diagnosePmax(blad: FeitenBlad, type: AccounttypeUitslag | null, 
       "Neemt verkeer over van de Shopping-campagnes: hun cijfers zijn tijdens de test niet los te lezen (P-02)",
       ...(opts.metingRood ? ["Botst met de meetfix: niet starten voordat de meting groen is"] : []),
     ],
-    bijSucces: "Meer bereik op dezelfde feed tegen een vergelijkbaar rendement",
+    bijSucces: "Meer bereik op dezelfde feed tegen een vergelijkbaar rendement: betere dynamische retargeting en meer netwerken dan alleen Shopping (vraag 18)",
     bijMislukking: "Het experiment stoppen; Shopping krijgt zijn verkeer terug (een gestopte campagne opnieuw starten kost leerdata, A-10)",
   };
   return {
@@ -951,9 +1208,12 @@ export function diagnosePmax(blad: FeitenBlad, type: AccounttypeUitslag | null, 
       : "geen Performance Max: de voorwaarden zijn in orde, als experiment naast Shopping te overwegen",
     toelichting: `Geen Performance Max met kosten in de focusmaand${shoppingAandeel ? `; Shopping ${v(shoppingAandeel.id)}` : ""}${conv ? `; conversies ${v(conv.id)}` : ""}. ${open.length > 0 ? `Nog open (P-01): ${open.map((o) => o.lang).join("; ")}.` : "De voorwaarden van P-01 zijn in orde."}`,
     bewijs: ids(conv, shoppingAandeel), zekerheid: "middel",
-    gevolgen: { ...leeg(), kandidaatActies: [kandidaat] },
+    gevolgen: { ...leeg(), vragen: labels ? [] : [PMAX_LABELVRAAG], kandidaatActies: [kandidaat] },
   };
 }
+
+/** Vraag 18: zonder eigen labels in de feed alleen het experiment, met deze vraag. */
+export const PMAX_LABELVRAAG = "Heeft de feed eigen labels (custom labels, bijvoorbeeld bestsellers) om producten te scheiden? Dan kan Performance Max ook blijvend naast Shopping op andere producten draaien.";
 
 // ── Vaste vragen aan de klant (C9) ──────────────────────────────────────────
 
@@ -1019,8 +1279,44 @@ export function pasAfsprakenToe(concepten: Concept[], afspraken: readonly Afspra
   }
 }
 
+/** De naam zonder volgnummer aan het eind: "Remarketing #2" en "Remarketing 3" worden "remarketing". */
+const naamZonderNummer = (naam: string): string => naam.trim().toLowerCase().replace(/\s*(?:#|nr\.?|no\.?|v)?\s*\d+\s*$/i, "").trim();
+
+/**
+ * Eigenaar, vraag 23 (10 dec 2026), keuze A: alleen een mens zet een afspraak op afgelopen; Ctrl PPC vraagt erom zodra
+ * er een opvolger is. Een opvolger is een NIEUWE campagne (wijzigingsgeschiedenis of eerste kosten in of na de
+ * focusmaand) met dezelfde naam zonder volgnummer ("Remarketing #2" tegen "Remarketing #3"), en niet de campagne zelf.
+ * Null zonder campagne in de afspraak of zonder opvolger. Puur.
+ */
+export function opvolgerVan(afspraak: Pick<Afspraak, "campagne">, nieuweCampagnes: readonly string[]): string | null {
+  if (!afspraak.campagne) return null;
+  const basis = naamZonderNummer(afspraak.campagne);
+  if (!basis) return null;
+  return nieuweCampagnes.find((n) => n.trim().toLowerCase() !== afspraak.campagne!.trim().toLowerCase() && naamZonderNummer(n) === basis) ?? null;
+}
+
+/** De vraag bij een opvolger (vraag 23): de afspraak blijft gelden tot een mens hem op afgelopen zet. */
+export const afspraakOpvolgerVraag = (campagne: string, opvolger: string): string =>
+  `Is de afspraak over "${campagne}" voorbij nu "${opvolger}" draait? Alleen u of de klant zet een afspraak op afgelopen; tot dan blijft hij gelden.`;
+
+/**
+ * De nieuwe campagnes voor vraag 23: aangemaakt volgens de geladen wijzigingsgeschiedenis, of met de eerste kosten in de
+ * focusmaand, of met kosten na de focusmaand en geen ervoor. Puur.
+ */
+export function nieuweCampagnes(blad: FeitenBlad, wijzigingen: readonly Wijzigingsfeit[], campagnesNaFocus: readonly string[] | null | undefined): string[] {
+  const kostenTot = (naam: string, totEnMet: string) => blad.feiten.some((f) => f.niveau === "campagne" && f.naam === naam && f.metriek === "kosten" && f.relatie === "waarde" && !f.basis && isMaand(f.periode) && f.periode <= totEnMet && f.waarde > 0);
+  const uit = [
+    ...wijzigingen.filter((w) => w.soort === "nieuw: campagne" && w.campagne).map((w) => w.campagne as string),
+    ...campagnesInFocus(blad).filter((n) => !kostenTot(n, maandPlus(blad.focusMaand, -1))),
+    ...(campagnesNaFocus ?? []).map((n) => n.trim()).filter((n) => n && !kostenTot(n, blad.focusMaand)),
+  ];
+  return [...new Set(uit)];
+}
+
 /** De afspraken als diagnose: bewijs de klantfeiten, het verbod afspraak_klant, en de afspraken voor de actiepoort. */
-export function diagnoseAfspraken(afspraken: readonly Afspraak[]): Concept {
+export function diagnoseAfspraken(afspraken: readonly Afspraak[], nieuw: readonly string[] = []): Concept {
+  // Vraag 23 (A): bij een opvolger een vraag; de afspraak zelf blijft (pasAfsprakenToe ongewijzigd).
+  const vragen = afspraken.flatMap((a) => { const o = opvolgerVan(a, nieuw); return o && a.campagne ? [afspraakOpvolgerVraag(a.campagne, o)] : []; });
   return {
     regel: "KF", detector: "afspraken", uitkomst: "groen",
     label: `afspraken met de klant: ${afspraken.length} (verboden of uitgestelde ingrepen)`,
@@ -1028,8 +1324,20 @@ export function diagnoseAfspraken(afspraken: readonly Afspraak[]): Concept {
     bewijs: afspraken.map((a) => a.klantfeitId), zekerheid: "hoog",
     campagnes: [...new Set(afspraken.flatMap((a) => (a.campagne ? [a.campagne] : [])))],
     afspraken: [...afspraken],
-    gevolgen: { ...leeg(), verboden: ["afspraak_klant"] },
+    gevolgen: { ...leeg(), verboden: ["afspraak_klant"], vragen: [...new Set(vragen)] },
   };
+}
+
+/**
+ * De campagnes met een budgetwijziging vanaf de focusmaand, maar alleen als de geladen geschiedenis de focusmaand vanaf de
+ * eerste dag dekt: de oudste geladen wijziging valt op of vóór die dag. Anders null (onbekend), ook als er wel
+ * wijzigingen zijn: een campagne die er dan niet in staat, kan in het ongeladen begin van de maand gewijzigd zijn.
+ */
+export function budgetWijzigingenDekkend(rijen: readonly Rij[] | null, focusMaand: string): ReadonlySet<string> | null {
+  if (!rijen) return null;
+  const data = rijen.map((r) => String(r.change_datetime ?? "").slice(0, 10)).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
+  if (data.length === 0 || data[0] > `${focusMaand}-01`) return null;
+  return new Set(rijen.filter((r) => String(r.resource_type ?? "").toUpperCase() === "CAMPAIGN_BUDGET" && String(r.change_datetime ?? "").slice(0, 7) >= focusMaand).map((r) => String(r.campaign_name ?? "").trim()).filter(Boolean));
 }
 
 /** De kandidaat-diagnoses voor een run; ids D1.. in de volgorde van de detectoren. */
@@ -1051,13 +1359,19 @@ export function stelDiagnoses(blad: FeitenBlad, ctx: DiagnoseContext): DiagnoseU
   const breuk = diagnoseBreuk(blad);
   const signalen = meetSignalen({ instellingen: ctx.accountInstellingen, acties: ctx.conversieacties, strategieen: ctx.strategieen, vandaag: ctx.vandaag });
   const meting = diagnoseMeting(blad, at.type, { ...ctx, klantfeiten: kf, signalen }, seizoen.naPiek ? `nalopen nu; de primaire acties wijzigen ${wanneer}` : "deze maand",
-    breuk.some((d) => d.uitkomst === "rood"));
+    breuk.some((d) => d.uitkomst === "rood"), seizoen.naPiek);
   const metingRood = meting.uitkomst === "rood";
-  // Alleen een GROENE meting maakt de omzet per conversie tot orderwaarde (8b); niet_beoordeeld is niet groen.
-  const metingGroen = meting.uitkomst === "groen";
+  // Alleen een GROENE waardemeting (licht W) maakt de omzet per conversie tot orderwaarde (8b) en een lage ROAS tot
+  // bewijs (vraag 1). Niet de uitkomst: bij een puur leadaccount telt W niet mee, dus is de uitkomst groen op een groene
+  // telling terwijl de waarde een vaste leadwaarde is (review correctheid, punt 1). Zonder lichten: de uitkomst.
+  const metingGroen = meting.lichten ? meting.lichten.waarde === "groen" : meting.uitkomst === "groen";
   const leads = !!at.type?.leads;
   const aanbod = diagnoseAanbod(blad, seizoen.naPiek ? `nalopen nu, ingrijpen ${wanneer}` : "deze maand");
-  const wijzigingenConcept = diagnoseWijzigingen(blad, ctx.wijzigingen, wijzigingen, ctx.vandaag, nieuwePeriode, ctx.campagnesNaFocus ?? null);
+  // De piekmaanden voor de evaluatie van eigen wijzigingen: november en december bij een retailaccount, zoals de
+  // seizoensdiagnose (A-11). Review correctheid, punt 12.
+  const retail = !!at.type && (at.type.shopping || at.type.pmax || at.type.orders);
+  const isPiek = (m: string) => retail && (m.slice(5) === "11" || m.slice(5) === "12");
+  const wijzigingenConcept = diagnoseWijzigingen(blad, ctx.wijzigingen, wijzigingen, ctx.vandaag, nieuwePeriode, ctx.campagnesNaFocus ?? null, isPiek);
   const pmax = diagnosePmax(blad, at.type, {
     metingRood, aanbodRood: aanbod.some((d) => d.uitkomst === "rood"), wijzigingenRecent: wijzigingenConcept.uitkomst === "oranje",
     piek: seizoen.concept.uitkomst === "oranje", wanneer: seizoen.naPiek ? wanneer : "na de evaluatie van de andere acties",
@@ -1065,15 +1379,22 @@ export function stelDiagnoses(blad: FeitenBlad, ctx: DiagnoseContext): DiagnoseU
   // Blok C-b (detectoren-blok-c.ts): achteraan, zodat de ids van de bestaande diagnoses niet verschuiven.
   const piek = seizoen.concept.uitkomst === "oranje";
   const overlap = diagnoseOverlap(blad, { wanneer });
-  const remarketing = diagnoseRemarketing(blad, { strategieen: ctx.strategieen, metingRood, metingGroen, wanneer, lijsten: ctx.doelgroeplijsten });
-  const orderwaarde = diagnoseOrderwaarde(blad, { type: at.type, metingRood, metingGroen });
+  const remarketing = diagnoseRemarketing(blad, { strategieen: ctx.strategieen, metingRood, metingGroen, wanneer, lijsten: ctx.doelgroeplijsten, tellingRood: meting.lichten?.telling === "rood" });
+  const orderwaarde = diagnoseOrderwaarde(blad, { type: at.type, metingRood, metingGroen, waardeGroen: meting.lichten?.waarde === "groen" });
   const naam = diagnoseNaamTegenInhoud(blad);
   // Blok C-c (detectoren-blok-c-data.ts), ook achteraan: S-01 productdata en de feed, slim bieden.
   const productdata = diagnoseProductdata(blad, at.type, ctx.productdata, { metingRood, wanneer });
   // C1 en C6b leggen dezelfde campagnes tegen dezelfde lat (8b); de biedendiagnose noemt "bundelen" alleen als
   // de structuurdiagnose een bundel heeft.
-  const structuur = diagnoseStructuur(blad, { strategieen: ctx.strategieen, metingRood, piek });
+  const primaireActies = ctx.conversieacties && ctx.conversieacties.length > 0 ? ctx.conversieacties.filter((a) => a.actief && a.primair && a.inConversies !== false).map((a) => a.naam) : null;
+  const zelfde = zelfdeActies(ctx.conversieactieMaanden ?? null, primaireActies, structuurVenster(blad.focusMaand).split("..")[0], blad.focusMaand);
+  const structuur = diagnoseStructuur(blad, { strategieen: ctx.strategieen, metingRood, piek, zelfdeActies: zelfde });
   const beleid = diagnoseBeleid(blad, { wanneer });
+  const merkInPmax = diagnoseMerkInPmax(blad, { strategieen: ctx.strategieen, metingRood, wanneer });
+  // Campagnes met een budgetwijziging in de geladen geschiedenis (vanaf de focusmaand): onbenut budget telt alleen zonder
+  // (vraag 8 en 15). Null: de geschiedenis is niet geladen, OF ze dekt de focusmaand niet vanaf de eerste dag (Google
+  // bewaart hooguit 30 dagen). Dan is "niet in de set" geen "hetzelfde budget" maar onbekend (review correctheid, punt 6).
+  const budgetGewijzigd = budgetWijzigingenDekkend(ctx.wijzigingen ?? null, blad.focusMaand);
   const concepten: Concept[] = [
     at.concept,
     meting,
@@ -1081,9 +1402,14 @@ export function stelDiagnoses(blad: FeitenBlad, ctx: DiagnoseContext): DiagnoseU
     seizoen.concept,
     diagnoseMix(blad),
     ...aanbod,
-    ...diagnoseBudget(blad, metingRood, leads, wanneer),
+    ...diagnoseBudget(blad, {
+      lichten: meting.lichten ?? { telling: metingRood ? "rood" : "onbekend", waarde: metingRood ? "rood" : "onbekend", waardeTelt: true, actiesBekend: false },
+      leads, wanneer, budgetGewijzigd, afspraken: kf.afspraken,
+      heeftRemarketing: campagnesInFocus(blad).some((n) => /remarketing|retargeting/i.test(n)),
+      kansTermen: blad.feiten.find((f) => f.niveau === "account" && f.basis === BASIS_PMAX_KANS_TERMEN && f.metriek === "telling") ?? null,
+    }),
     wijzigingenConcept,
-    ...diagnoseVerlies(blad, metingRood, leads, "deze maand"),
+    ...diagnoseVerlies(blad, metingRood, leads, "deze maand", meting.lichten?.telling === "rood", metingGroen),
     ...(pmax ? [pmax] : []),
     structuur,
     ...(overlap ? [overlap] : []),
@@ -1092,10 +1418,24 @@ export function stelDiagnoses(blad: FeitenBlad, ctx: DiagnoseContext): DiagnoseU
     ...(orderwaarde ? [orderwaarde] : []),
     ...(naam ? [naam] : []),
     ...(productdata ? [productdata] : []),
-    diagnoseSlimBieden(blad, { strategieen: ctx.strategieen, bundels: structuur.gevolgen.kandidaatActies.length > 0 }),
+    {
+      ...diagnoseSlimBieden(blad, {
+        strategieen: ctx.strategieen, bundels: structuur.gevolgen.kandidaatActies.length > 0,
+        // Beslisbomen pakket 1: dezelfde acties (vraag 4), de lichten (vraag 8), de meetfix (vraag 6, 13).
+        conversieactieMaanden: ctx.conversieactieMaanden ?? null,
+        primaireActies,
+        lichten: meting.lichten, metingRood, wanneer,
+        budgetGewijzigd,
+      }),
+      // Specialist 8d: een gemeten leerfase (biedstatus LEARNING_*, migratie 135) laat "terug in de leerfase" staan.
+      leerfaseGemeten: (ctx.strategieen ?? []).filter((c) => /^LEARNING/i.test(String(c.biedSysteemStatus ?? ""))).map((c) => c.naam),
+    },
     // Pakket 1 (detectoren-sync-stand.ts), achteraan: afkeuringen en zichtbaarheid; null zonder gemeten bron.
     ...(beleid ? [beleid] : []),
+    // Beslisbomen pakket 2 (vraag 16), achteraan zodat de D-ids niet verschuiven: merkverkeer in Performance Max.
+    ...(merkInPmax ? [merkInPmax] : []),
   ];
+
   // GO7: geen doel is geen "op schema".
   if (!ctx.doelenIngesteld) {
     concepten.push({
@@ -1111,8 +1451,12 @@ export function stelDiagnoses(blad: FeitenBlad, ctx: DiagnoseContext): DiagnoseU
   // uitgestelde krijgt "zodra ..." als wanneer. De afspraken zelf als diagnose, achteraan (geen ids die verschuiven).
   if (kf.afspraken.length > 0) {
     pasAfsprakenToe(concepten, kf.afspraken);
-    concepten.push(diagnoseAfspraken(kf.afspraken));
+    concepten.push(diagnoseAfspraken(kf.afspraken, nieuweCampagnes(blad, wijzigingen, ctx.campagnesNaFocus)));
   }
+  // Beslisbomen pakket 3 (vraag 25), helemaal achteraan (geen ids die verschuiven): Video en nieuwe klanten, alleen met
+  // een signaal; null zonder.
+  const grenzen = diagnoseGrenzen(blad, { wanneer, metingRood, orders: !!at.type?.orders, heeftRemarketing: campagnesInFocus(blad).some((n) => /remarketing|retargeting/i.test(n)) });
+  if (grenzen) concepten.push(grenzen);
   const diagnoses = concepten.map((c, i): Diagnose => ({ id: `D${i + 1}`, ...c }));
   const klantvragen = vasteKlantvragen(blad, at.type, ctx, { metingGroen, structuurDiagnose: diagnoses.some((d) => d.detector === "structuur" && (d.uitkomst === "rood" || d.uitkomst === "oranje")) });
   return { diagnoses, periodes, wijzigingen, accounttype: at.type, klantvragen };

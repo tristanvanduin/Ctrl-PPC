@@ -48,9 +48,12 @@ import { uitgesteldeAfspraak, verbodenActie, zodraAfspraak } from "@/lib/analysi
 import type { FinalSopRecommendation } from "@/lib/analysis/monthly-structured";
 import { vulVerwijzingenIn } from "./feit-render";
 import type { FeitenBlad } from "./feitenblad";
-import type { Diagnose, KandidaatActie, PoortRegelId } from "./diagnose-types";
+import type { Diagnose, KandidaatActie, MeetLichten, PoortRegelId } from "./diagnose-types";
+import { meetLichtenUit } from "./meting-lichten";
+import { genoemdeCampagnes, isPortfolio, keurBiedOverstap, stapOverOpSlimBieden, strengsteBand } from "./biedlat";
+import { LEERFASE_BIJ_GROTE_STAP, stapRisico, stapUitTekst } from "./budgetlat";
 import { DOELVRAAG, UITKOMST_LABEL } from "./diagnose";
-import { inKeten, isAfbouw, LAAG_NAAM, LAAG_RANG, laagVoorHandeling, naActie, sorteerOpLaag, type ActieLaag } from "./actielagen";
+import { inKeten, isAfbouw, LAAG_NAAM, LAAG_RANG, laagVoorHandeling, naActie, sorteerOpLaag, wachtOpMeetfix, type ActieLaag } from "./actielagen";
 
 export const ACTIES_KOP = "## Acties";
 export const VRAGEN_KOP = "## Vragen aan de klant";
@@ -141,13 +144,10 @@ function diagnoseVoor(object: string, diagnoses: readonly Diagnose[]): Diagnose 
 const WAARDEBIEDEN = /\b(?:t\s?roas|doel-?roas|roas-?doel|target roas|maximali[sz]e conversion value|max\.? conversiewaarde|waardebieden|value-based bidding)\b/i;
 // Sturen op ROAS zonder waardebieden: "stuur op ROAS", "verhoog de ROAS naar".
 const ROAS_STUREN = /\b(?:stuur|sturen|optimali[sz]e(?:er|ren))\s+op\s+(?:de\s+)?roas\b|\b(?:verhoog|verlaag|verbeter)\s+(?:de\s+)?roas\b/i;
-// C6b (A-06; de specialist, P3): een OVERSTAP naar slim bieden (conversies of waarde) terwijl het grootste deel
-// van de campagnes geen dertig conversies per maand haalt. Een strategie noemen is niet genoeg ("verlaag het
-// Doel-CPA van X" stelt een bestaande strategie bij); er hoort een overstapwerkwoord bij.
-const SLIM_STRATEGIE = /\b(?:max(?:\.|imale|imaliseer|imaliseren|imize|imise)?\s+conversie(?:s|waarde)?|maximi[sz]e\s+conversions?(?:\s+value)?|doel-?cpa|doel-?roas|cpa-?doel|roas-?doel|target\s+(?:cpa|roas)|t\s?cpa|t\s?roas|slim(?:me)?\s+bie(?:den|dstrategie)|smart\s+bidding|waardebieden|value-based bidding)\b/i;
-const OVERSTAP = /\b(?:zet\w*|stap\w*\s+(?:\w+\s+){0,3}over|overstap\w*|overschakel\w*|schakel\w*|omschakel\w*|omzet\w*|wissel\w*|migreer\w*|switch\w*|ga\s+(?:over\s+)?naar|probeer\w*|test\w*)\b/i;
-/** Stelt deze handeling een overstap naar slim bieden voor (Max. conversies, Doel-CPA, Doel-ROAS, ...)? */
-export const stapOverOpSlimBieden = (handeling: string): boolean => SLIM_STRATEGIE.test(handeling) && OVERSTAP.test(handeling);
+// Een ROAS-richting over minstens drie maanden (vraag 1: bij een kapotte waarde mag ROAS alleen zo).
+const DRIE_MAANDEN = /\b(?:drie|vier|vijf|zes|twaalf|[3-9]|1[0-2])\s+(?:volle\s+)?maanden\b|\bkwartaal\b/i;
+// C6b: de overstap naar slim bieden wordt per campagne gekeurd (biedlat.ts, keurBiedOverstap; specialist 8c, eigenaar
+// vraag 3, 4 en 13). De herkenning van de handeling staat daar (één huis).
 // Opschalen (A-13): budget omhoog, meer budget, opschalen.
 const OPSCHALEN = /\b(?:verhoog|verhogen|ophogen|verdubbel\w*)\s+(?:\w+\s+){0,3}(?:dag)?budget|\b(?:dag)?budget\s+(?:\w+\s+){0,2}(?:verhogen|verhoogd|ophogen|omhoog|verdubbelen)|\bopschal\w*|\bschaal\s+\w*\s*op\b|\bmeer\s+budget\b|\bincrease\s+(?:the\s+)?budget|\bscale\s+up\b/i;
 
@@ -157,6 +157,8 @@ export interface ActieKeuze {
   lot: string[];
   /** C10: verboden acties die niet in de tabel komen, voor "Wat we nu bewust niet doen". */
   geweigerd: GeweigerdeActie[];
+  /** Vragen die een geweigerde biedoverstap oproept (vraag 4: haalt het account dertig per maand op dezelfde acties?). */
+  vragen?: string[];
 }
 
 // Wat een remarketingactie tot OPBOUW maakt (C3, T05): breder, dynamisch, RLSA, lijsten met productkijkers of
@@ -185,23 +187,59 @@ export function kiesActies(opts: {
   const afspraken = opts.diagnoses.flatMap((d) => d.afspraken ?? []);
   // A-13: campagnes met budgetverlies maar zonder kans om op te schalen (de diagnose "geen kans").
   const geenKans = opts.diagnoses.filter((d) => d.detector === "budget" && d.regel === "A-13" && d.uitkomst === "groen").flatMap((d) => d.campagnes ?? []);
-  const geenRoas = metingRood || verboden.has("geen_roas_advies") || verboden.has("geen_roas_als_rendement");
+  const geenRoas = metingRood || verboden.has("geen_roas_advies") || verboden.has("geen_roas_per_maand") || verboden.has("geen_roas_als_rendement");
+  // De lat per campagne (biedlat.ts) en de meetlichten; de piek uit de seizoensdiagnose (A-11).
+  const bieden = opts.diagnoses.find((d) => d.detector === "bieden");
+  const lichten = meetLichtenUit(opts.diagnoses);
+  const naPiek = verboden.has("geen_strategiewissel_in_piek") ? (/vanaf (.+)$/.exec(opts.diagnoses.flatMap((d) => d.gevolgen.kandidaatActies).map((k) => k.wanneer).find((w) => /^na de piek, vanaf /.test(w)) ?? "")?.[1] ?? "de piek") : null;
+  const biedVragen: string[] = [];
   const rijen: Actierij[] = [];
+  // De campagnenamen die de diagnoses kennen: voor merk met generiek en de labelstrategie (actiepoort, vraag 16 en 17).
+  const campagneNamen = [...new Set([...opts.diagnoses.flatMap((d) => d.campagnes ?? []), ...(bieden?.biedbanden ?? []).map((b) => b.campagne)])];
   for (const a of opts.aanbevelingen) {
     const weg = (reden: string) => lot.push(`"${kort(a.handeling, 80)}" (${a.object}): weg, ${reden}`);
     // C10: een verboden actie, ook als ze niet door de actiepoort van de stapacties ging (oude opbouw).
-    const verbod = verbodenActie(a.handeling, { metingRood, afspraken, object: a.object });
+    const verbod = verbodenActie(a.handeling, { metingRood, afspraken, object: a.object, lageRoasGeenBewijs: verboden.has("geen_budget_weg_op_lage_roas"), campagneNamen });
     if (verbod) { weg(`verboden actie (${verbod.regel})`); geweigerd.push({ actie: a.handeling, object: a.object, regel: verbod.regel, reden: verbod.reden }); continue; }
     if (geenRoas && WAARDEBIEDEN.test(a.handeling)) { weg(metingRood ? "waardebieden terwijl de meting rood is (A-01)" : "waardebieden terwijl ROAS hier geen rendement is (L-01)"); continue; }
     // Het verbod zelf, niet alleen via de rode meting: een diagnose die het zet, wordt ook gehoord als de
     // meting groen is (review C-c, punt 2).
     if (verboden.has("geen_waardebieden_advies") && WAARDEBIEDEN.test(a.handeling)) { weg("waardebieden terwijl een diagnose dat verbiedt (geen_waardebieden_advies)"); continue; }
-    if (verboden.has("geen_slim_bieden_zonder_volume") && stapOverOpSlimBieden(a.handeling)) { weg("overstap naar slim bieden terwijl de campagnes geen dertig conversies per maand halen (A-06: geen_slim_bieden_zonder_volume)"); continue; }
-    if (geenRoas && ROAS_STUREN.test(a.handeling)) { weg(metingRood ? "sturen op ROAS terwijl de meting rood is (A-01: geen_roas_advies)" : "sturen op ROAS bij leads (L-01: geen_roas_als_rendement)"); continue; }
+    // Specialist 8c en eigenaar, vraag 4 (10 dec 2026): de overstap per CAMPAGNE tegen haar band, niet meer voor het hele
+    // account. Zonder biedendiagnose met banden: het oude accountverbod.
+    let biedRisico: string | null = null;
+    let biedWanneer: string | null = null;
+    if (stapOverOpSlimBieden(a.handeling) || isPortfolio(a.handeling)) {
+      if (bieden && (bieden.biedbanden || bieden.accountPerMaand !== undefined)) {
+        // De band van de campagne die de handeling noemt: het object als dat een campagne met een band is, anders de
+        // genoemde campagnes (langste naam eerst, "Brand" niet binnen "Brand Exact"), en bij meerdere de strengste band
+        // (review correctheid, punt 11).
+        const bandNamen = (bieden.biedbanden ?? []).map((b) => b.campagne);
+        const genoemd = genoemdeCampagnes(a.handeling, bandNamen);
+        const opObject = bieden.biedbanden?.find((b) => gelijk(b.campagne, a.object));
+        const band = opObject?.band ?? strengsteBand((bieden.biedbanden ?? []).filter((b) => genoemd.includes(b.campagne)).map((b) => b.band));
+        const k = keurBiedOverstap({
+          handeling: a.handeling, band, accountPerMaand: bieden.accountPerMaand ?? null, lichten, zelfdeActies: bieden.zelfdeActies ?? null, grootDeelOnder: verboden.has("geen_slim_bieden_zonder_volume"), naPiek,
+          genoemd: [...new Set([...(opObject ? [opObject.campagne] : []), ...genoemd])], portfolioGroepen: bieden.portfolioGroepen ?? null,
+        });
+        if (k.uitkomst === "weg") { weg(`overstap naar slim bieden: ${k.reden} (geen_slim_bieden_zonder_volume)`); if (k.vraag) biedVragen.push(k.vraag); continue; }
+        biedRisico = k.risico ?? null;
+        biedWanneer = k.wanneer ?? null;
+        if (k.uitkomst === "door_met_risico") lot.push(`"${kort(a.handeling, 80)}" (${a.object}): door, met risico (${k.reden})`);
+      } else if (verboden.has("geen_slim_bieden_zonder_volume") && stapOverOpSlimBieden(a.handeling)) { weg("overstap naar slim bieden terwijl de campagnes geen dertig conversies per maand halen (A-06: geen_slim_bieden_zonder_volume)"); continue; }
+    }
+    // Vraag 1: bij een kapotte waarde (geen_roas_per_maand, telling niet rood) mag ROAS als RICHTING over minstens drie
+    // maanden; alleen dan gaat een handeling die dat venster noemt door (review correctheid, punt 16).
+    const roasRichting = !metingRood && !verboden.has("geen_roas_advies") && !verboden.has("geen_roas_als_rendement") && verboden.has("geen_roas_per_maand") && DRIE_MAANDEN.test(a.handeling);
+    if (geenRoas && ROAS_STUREN.test(a.handeling) && !roasRichting) { weg(metingRood ? `sturen op ROAS terwijl de meting rood is (A-01: ${verboden.has("geen_roas_advies") ? "geen_roas_advies" : "geen_roas_per_maand"})` : verboden.has("geen_roas_per_maand") ? "sturen op ROAS terwijl de waardemeting niet betrouwbaar is (A-01: geen_roas_per_maand)" : "sturen op ROAS bij leads (L-01: geen_roas_als_rendement)"); continue; }
     if (OPSCHALEN.test(a.handeling)) {
       if (geenKans.some((c) => gelijk(c, a.object))) { weg("opschalen op een campagne zonder kans om op te schalen (A-13)"); continue; }
       if (verboden.has("geen_opschalen_op_leadkolom")) { weg("opschalen op de kolom Conversies terwijl die leads telt (A-13, L-01: geen_opschalen_op_leadkolom)"); continue; }
     }
+    // Vraag 12 (8d): een budget- of doelstap van meer dan 20% mag, met de zin dat hij een leerfase kan geven (review
+    // beslisbomen, punt 14).
+    const stapPct = stapUitTekst(a.handeling);
+    const stapZin = stapPct !== null && stapRisico(100, 100 + stapPct) ? `Let op: ${LEERFASE_BIJ_GROTE_STAP}.` : null;
     const d = diagnoseVoor(a.object, opts.diagnoses);
     const k = d?.gevolgen.kandidaatActies.find((x) => gelijk(x.object, a.object));
     // De laag volgt de handeling ("voeg samen" is structuur, ook op een verliespost); alleen wat de tekst
@@ -223,9 +261,11 @@ export function kiesActies(opts: {
       // Zonder diagnose: waar het advies vandaan komt, niet de beslisregel ("Als X niet verbetert ..." is geen reden).
       waarom: d ? d.label : a.bronstap ? `Advies uit stap ${a.bronstap}; de onderbouwing staat in die stap (bijlage)` : "Advies uit de stappen; de onderbouwing staat in de bijlage",
       verwachtEffect: a.doel,
-      risico: a.risico,
+      risico: [a.risico, biedRisico, stapZin].filter(Boolean).join(" ") || a.risico,
       // Een uitgestelde afspraak bepaalt het "wanneer" altijd, ook als het model een eigen voorwaarde noemde (review C-d, punt 7).
-      wanneer: ((u) => (u ? zodraAfspraak(u) : k?.wanneer ?? eersteZin(a.voorwaarde)))(uitgesteldeAfspraak(a.handeling, a.object, afspraken)),
+      // Daarna vraag 6 (B): extra budget, een nieuwe campagne of een biedstrategie op conversies wacht bij een rode meting op
+      // de meetfix, ook als het model "deze maand" schreef (review beslisbomen, punt 5).
+      wanneer: ((u) => (u ? zodraAfspraak(u) : biedWanneer ?? wachtOpMeetfix(a.handeling, metingRood) ?? k?.wanneer ?? eersteZin(a.voorwaarde)))(uitgesteldeAfspraak(a.handeling, a.object, afspraken)),
       wie: a.object === MEETOBJECT || /conversiemeting/i.test(a.object) ? WIE_MET_KLANT : WIE_BUREAU,
       bron: a.bronstap ? `stap ${a.bronstap}${d ? `, ${d.id}` : ""}` : d ? d.id : "stapacties",
     });
@@ -321,7 +361,7 @@ export function kiesActies(opts: {
     }
     return { ...r, wanneer: na && !/\bna actie\b/i.test(r.wanneer) ? `${na}; ${r.wanneer}` : r.wanneer, conflicten: [...new Set(conflicten)] };
   });
-  return { rijen: uit, lot, geweigerd };
+  return { rijen: uit, lot, geweigerd, vragen: [...new Set(biedVragen)] };
 }
 
 export function actieTabel(rijen: readonly Actierij[]): string {
@@ -414,6 +454,13 @@ export function speeltRegels(diagnoses: readonly Diagnose[], onbesproken: readon
       regels.push(d.uitkomst === "rood" ? regel(detector, tekst) : `- ${tekst.charAt(0).toUpperCase()}${tekst.slice(1)}`);
     }
   }
+  // Vraag 19 (B): onder de aanbeveling van Google is een bijzaak, achteraan, nooit een fout of een hoofddiagnose.
+  const bijzaken = diagnoses.filter((d) => d.detector === "bieden").flatMap((d) => d.bijzaken ?? []);
+  if (bijzaken.length > 0) {
+    // Vóór de uitsluitingen, die de allerlaatste bijzaak blijven (C14).
+    const i = regels.findIndex((r) => /uitsluitingen/i.test(r));
+    regels.splice(i < 0 ? regels.length : i, 0, `- Onder de aanbeveling van Google (een bijzaak, geen fout): ${bijzaken.slice(0, 3).join("; ")}.`);
+  }
   return regels.slice(0, Math.max(0, max));
 }
 
@@ -421,13 +468,18 @@ export const NIET_DOEN_KOP = "## Wat we nu bewust niet doen";
 
 /** De verboden die een handeling uitsluiten, in klanttaal; woordregels (breuk, leerfase) staan er niet in. */
 const NIET_DOEN: Partial<Record<PoortRegelId, string>> = {
+  // Eigenaar, vraag 1 (10 dec 2026): de telling kapot is iets anders dan de waarde kapot.
+  geen_conversieoordeel: "Geen oordeel op conversies, kosten per conversie of ROAS: de telling van de conversies is nu niet betrouwbaar; eerst de meetfix (A-01).",
   geen_roas_advies: "Geen ROAS-doel en geen advies op ROAS: de conversiewaarde is nu geen bruikbare stuurmaat (A-01).",
+  geen_roas_per_maand: "De ROAS niet per maand beoordelen: de waardemeting is niet betrouwbaar genoeg; alleen als richting over minstens drie maanden. Kosten per conversie en aantallen mogen wel (A-01).",
   geen_waardebieden_advies: "Niet overstappen op waardebieden (Doel-ROAS, maximale conversiewaarde) zolang de meting niet klopt (A-01, A-06).",
   geen_roas_als_rendement: "ROAS niet als rendement lezen: de kolom Conversies telt leads, geen verkopen (L-01).",
   geen_opschalen_op_leadkolom: "Niet opschalen op het aantal conversies zolang leads en verkopen niet gescheiden zijn (A-13).",
   geen_account_cpa_als_kostprijs: "De kosten per conversie van het account niet als kostprijs per verkoop gebruiken: het account is gemengd (G-01).",
   geen_strategiewissel_in_piek: "Geen biedstrategie of primaire conversieactie wijzigen in de piek (A-11).",
-  evalueer_niet_opnieuw_adviseren: "Recente eigen wijzigingen niet opnieuw adviseren voordat ze geëvalueerd zijn (A-08).",
+  // Review correctheid, punt 4: een volgende budget- of doelstap van hooguit 20% na 1,5 tot 2 weken is de volgende stap
+  // van hetzelfde advies (vraag 12, 8d), geen nieuw advies; dit verbod mag hem niet blokkeren.
+  evalueer_niet_opnieuw_adviseren: "Recente eigen wijzigingen niet opnieuw adviseren voordat ze geëvalueerd zijn (A-08); een volgende budget- of doelstap van hooguit 20% na 1,5 tot 2 weken mag wel (vraag 12).",
   geen_budget_x_cpa_rekensom: "Geen opbrengst van extra budget voorrekenen als budget gedeeld door de kosten per conversie (A-13).",
   geen_markt_zonder_typeontleding: "De daling niet aan \"de markt\" toeschrijven: ze zit in één campagnetype (G-02).",
   // C10 (gouden standaard v17, R2, R5): wat de specialist nooit doet.
@@ -440,7 +492,8 @@ const NIET_DOEN: Partial<Record<PoortRegelId, string>> = {
   geen_kannibalisatiebedrag: "Geen bedrag aan \"kannibalisatie\" tussen campagnes hangen: dezelfde zoekterm in twee campagnes is een observatie met een vraag, geen verlies dat de data laat zien (B-05).",
   // C6b (A-06; de specialist, P3): te weinig conversies per campagne voor slim bieden.
   // Twee regels, elk met een eigen reden die geen meting noemt: dit geldt ook bij een groene meting (review C-c, punt 2).
-  geen_slim_bieden_zonder_volume: "Niet nu overstappen op slim bieden (Max. conversies, Doel-CPA, Doel-ROAS, maximale conversiewaarde): met minder dan dertig conversies per campagne per maand heeft het algoritme te weinig data (A-06).",
+  // Specialist 8c en eigenaar, vraag 4 (10 dec 2026): per campagne; 15-30 is mogelijk met risico, nooit fout.
+  geen_slim_bieden_zonder_volume: "Niet overstappen op slim bieden met een doel (Doel-CPA, Doel-ROAS) bij campagnes onder vijftien conversies per maand; tussen vijftien en dertig kan het, met risico (dertig is veilig). Max. conversies zonder doel alleen als het hele account dertig per maand haalt op dezelfde acties (A-06).",
   geen_handmatig_verouderd: "Handmatige CPC niet afdoen als verouderd: met zo weinig conversies per campagne is handmatig bieden verdedigbaar (A-06, L-03).",
   // C7 (8b): de band is afgeleid uit de gemiddelde productprijs en een marge, geen doel; binnen de band is "te hoog" niet waar.
   geen_cpa_te_hoog_binnen_band: "De kosten per order niet \"te hoog\" noemen: ze liggen binnen de CPA-bandbreedte die uit de gemiddelde productprijs en de marge volgt (afgeleid, geen doel).",
@@ -492,8 +545,11 @@ export function bronstatusRegel(blad: FeitenBlad): string {
 // regel met de maandcijfers alleen het ROAS-deel. 8 december opende de samenvatting met "ROAS 0,13".
 const ROAS_REGEL = /^-\s*ROAS\b/i;
 const ROAS_DEEL = /,\s*ROAS\s+(?:n\.v\.t(?:\.(?=\.))?|[-\d.,]*\d)/gi;
-export function cijferregelsVoorMeting(regels: readonly string[], metingRood: boolean): string[] {
-  if (!metingRood) return [...regels];
+// Eigenaar, vraag 1 (10 dec 2026): bij een kapotte TELLING gaan ook de regels met conversies en kosten per conversie eruit.
+const CONVERSIE_REGEL = /\bconversies\b|\bCPA\b|\bkosten\s+per\s+(?:conversie|lead|order|verkoop)\b|\bconversieratio\b/i;
+export function cijferregelsVoorMeting(regels: readonly string[], metingRood: boolean, lichten?: MeetLichten | null): string[] {
+  if (lichten?.telling === "rood") return regels.filter((r) => !ROAS_REGEL.test(r) && !CONVERSIE_REGEL.test(r)).map((r) => r.replace(ROAS_DEEL, "")).filter((r) => !/\bROAS\b/i.test(r));
+  if (!metingRood && !(lichten && lichten.waarde !== "groen" && lichten.waardeTelt)) return [...regels];
   return regels.filter((r) => !ROAS_REGEL.test(r)).map((r) => r.replace(ROAS_DEEL, "")).filter((r) => !/\bROAS\b/i.test(r));
 }
 
@@ -538,7 +594,7 @@ export interface KlantFormatInvoer {
 export function renderKlantFormat(invoer: KlantFormatInvoer): string {
   const aannames = invoer.diagnoses.filter((d) => d.aanname).map((d) => `- Aanname: ${d.aanname}`);
   const metingRood = invoer.diagnoses.some((d) => d.detector === "meting" && d.uitkomst === "rood");
-  const cijfers = cijferregelsVoorMeting(invoer.cijferregels, metingRood).slice(0, 4);
+  const cijfers = cijferregelsVoorMeting(invoer.cijferregels, metingRood, meetLichtenUit(invoer.diagnoses)).slice(0, 4);
   const ruimte = MAX_SAMENVATTING_REGELS - cijfers.length - Math.min(aannames.length, 2);
   const samenvatting = [
     "## Samenvatting", "",
@@ -547,7 +603,7 @@ export function renderKlantFormat(invoer: KlantFormatInvoer): string {
     ...aannames.slice(0, 2),
   ].slice(0, MAX_SAMENVATTING_REGELS + 2);
 
-  const { vragen, overloop } = kiesVragen(invoer.diagnoses, invoer.vasteVragen ?? []);
+  const { vragen, overloop } = kiesVragen(invoer.diagnoses, [...(invoer.vasteVragen ?? []), ...(invoer.acties.vragen ?? [])]);
   const nietGezien = invoer.diagnoses.filter((d) => d.uitkomst === "niet_beoordeeld" && d.redenNietBeoordeeld && !d.aanname);
   const tekst = (t: string) => vulVerwijzingenIn(t, invoer.blad).tekst;
   const bijlage = [

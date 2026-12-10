@@ -53,6 +53,13 @@ const GEDEELD = {
   // exact het patroon waarmee median en safeDiv aan drie verschillende gedragingen kwamen, en
   // de vierde kopie is degene die het nét anders doet.
   opsomming: "lib/util/tekst.ts",
+  // De Poisson-kans stond al in lib/signals/toeval.ts (weekdagen); de beslisbomen (10 december 2026) toetsen er het
+  // telalarm (verduidelijking 9) en de toevalsvragen (vraag 5 en 20) mee. Eén huis, zodat geen tweede kopie het anders afrondt.
+  poissonKansHoogstens: "lib/signals/toeval.ts",
+  // Beslisbomen pakket 2 (eigenaar, vraag 5 en 15): één bewijslat ("kost geld, levert niets op") en één definitie van
+  // onbenut budget. De vier oude latten (0,5x, 1,5x, 2x de CPA en 50 euro) waren precies vier kopieën van één begrip.
+  bewijsZonderOpbrengst: "lib/signals/toeval.ts",
+  isOnbenut: "lib/analysis/maand-v3/budgetlat.ts",
   // De Engelse variant voor de marketingsite ("a, b, and c"), met dezelfde reden.
   opsommingEngels: "lib/util/tekst.ts",
   // De metrieknaam werd op drie plekken onbewerkt getoond -- in de sprinttabel stond letterlijk

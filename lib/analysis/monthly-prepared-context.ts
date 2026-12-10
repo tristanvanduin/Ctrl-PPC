@@ -267,6 +267,8 @@ function toDecisionCampaignRows(input: MonthlyPreparedInputs): DecisionRuleCampa
         conversions: Number(row.conversions || 0),
         conversions_value: Number(row.conversions_value || 0),
         search_budget_lost_is: Number(impressionShareRow?.search_budget_lost_is || 0),
+        // Beslisbomen vraag 10: rangverlies telt mee voor opschalen; ontbreekt de rij, dan onbekend (null).
+        search_rank_lost_is: impressionShareRow?.search_rank_lost_is == null ? null : Number(impressionShareRow.search_rank_lost_is),
       };
     });
 }
@@ -314,9 +316,12 @@ function toAdGroupComparisonRows(input: MonthlyPreparedInputs): AdGroupCompariso
 
 function toPreviousDecisionCampaignRows(input: MonthlyPreparedInputs): DecisionRuleCampaignRow[] {
   const previousMonth = previousMonthLabel(input.analysisYear, input.lastCompleteMonth);
+  // Beslisbomen vraag 10: het budgetverlies van de vorige maand (opschalen niet op één maand); ontbreekt de rij: null.
+  const isVorige = new Map(input.isData.filter((row) => String(row.month || "").slice(0, 7) === previousMonth).map((row) => [String(row.campaign_name || ""), row]));
   return input.campaignData
     .filter((row) => String(row.month || "").slice(0, 7) === previousMonth)
     .map((row) => ({
+      search_budget_lost_is: isVorige.get(String(row.campaign_name || ""))?.search_budget_lost_is == null ? null : Number(isVorige.get(String(row.campaign_name || ""))!.search_budget_lost_is),
       campaign_id: String(row.campaign_id || "") || null,
       campaign_name: String(row.campaign_name || ""),
       roas: Number(row.roas || 0),

@@ -98,7 +98,9 @@ check("C14 met C1: 'Tweede hoofddiagnose: versnipperd' in wat speelt", speeltReg
 check("C9 met C1: de vraag waarom deze structuur", vragen.some((q) => /verdeeld/.test(q)));
 const acties = kiesActies({ aanbevelingen: [], diagnoses: D });
 const sRij = acties.rijen.find((r) => r.laag === "structuur");
-check("C1/C2: de bundel staat in de acties, als laatste, met 'na actie 1'", !!sRij && acties.rijen.at(-1) === sRij && /^na actie 1 \(meting\)/.test(sRij.wanneer), acties.rijen.map((r) => `${r.laag}: ${r.wanneer}`).join(" | "));
+// Vraag 6 (10 dec 2026): de remarketingopbouw die niets kost, staat nu ook vóór de meetfix in de tabel; de bundel komt
+// dus na de meting EN de doelgroepen. Was: "na actie 1 (meting)".
+check("C1/C2: de bundel staat in de acties, als laatste, met 'na actie 1 en 2'", !!sRij && acties.rijen.at(-1) === sRij && /^na actie 1 en 2 \(meting, doelgroepen en remarketing\)/.test(sRij.wanneer), acties.rijen.map((r) => `${r.laag}: ${r.wanneer}`).join(" | "));
 // Tegenvoorbeelden.
 // Twintig keer zoveel: elke campagne boven de dertig per maand.
 const genoeg = maak(lfBlokCInvoer({}, { conversieFactor: 20 })).D.find((d) => d.detector === "structuur");
@@ -275,8 +277,12 @@ check("C3 (8b): zonder AOV geen 'dure producten'", !/dure producten/.test(rm!.to
 const rmDuur = maak(lfBlokCInvoer({ productLabels: lfProductPrijzen(LF_PRIJZEN) })).D.find((d) => d.detector === "remarketing");
 check("C3: dure producten (gemiddelde productprijs boven de grens)", /Gemiddelde orderwaarde .*: dure producten koop je niet na één klik/.test(rmDuur?.toelichting ?? "") && rmDuur?.zekerheid === "hoog", rmDuur?.toelichting);
 const rk = rm!.gevolgen.kandidaatActies[0];
-check("C3 (T05): een opbouw in de laag doelgroepen: breder, dynamisch, RLSA; na de meetfix",
-  rk?.laag === "doelgroepen" && /dynamisch/.test(rk.ingreep) && /RLSA/.test(rk.ingreep) && /^zodra de meting groen is/.test(rk.wanneer), rk?.wanneer);
+// Eigenaar, vraag 6 (10 dec 2026), keuze B: bij een rode meting de lijsten, RLSA op observatie en de feed NU (kost niets,
+// stuurt niet); de dynamische uitbreiding met budget NA de meetfix, wel voorbereid. Was: alles "zodra de meting groen is".
+const rk2 = rm!.gevolgen.kandidaatActies[1];
+check("C3 (T05): een opbouw in de laag doelgroepen: lijsten, dynamisch, RLSA; nu wat niets kost",
+  rk?.laag === "doelgroepen" && /dynamisch/.test(rk.ingreep) && /RLSA/.test(rk.ingreep) && /^nu/.test(rk.wanneer), rk?.wanneer);
+check("C3 (vraag 6): de uitbreiding met budget wacht op de meetfix", rk2?.laag === "doelgroepen" && /budget/.test(rk2.ingreep) && /^na de meetfix; nu voorbereiden/.test(rk2.wanneer), rk2?.wanneer);
 check("C3: verplicht dat afbouwen niet de enige remarketingactie is", rm!.gevolgen.verplicht.includes("remarketing_niet_alleen_afbouwen"));
 const metPauze = kiesActies({ aanbevelingen: [rec(REMARKETING, `Pauzeer ${REMARKETING}`), rec(KAPPA_TOF, "Verlaag het bod op mobiel met 10%"), rec(MU_TOF, "Herzie de advertentiegroepen")], diagnoses: D });
 const pauze = metPauze.rijen.find((r) => /Pauzeer/.test(r.ingreep));

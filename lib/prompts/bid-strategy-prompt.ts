@@ -8,6 +8,7 @@
 // zodat de targethoogte-diagnose (review_target) navolgbaar is.
 
 import type { BidFact, BidStrategySummary, BidGoal } from "@/lib/analysis/bid-strategy-facts";
+import { DREMPELS } from "@/lib/analysis/maand-v3/drempels";
 
 function euro(n: number): string {
   return `€${n.toFixed(n >= 100 ? 0 : 2)}`;
@@ -57,11 +58,11 @@ ${input.goalsSection ? `\n\n## Doelstellingen en targets\n${input.goalsSection}`
 
 ## Jouw analyse
 - Behandel de mismatches op volgorde van impact (kosten door de verkeerde strategie) en leg per campagne uit waarom de huidige instelling knelt en wat de betere is.
-- Bij diagnose review_target gaat het gesprek over de DOELWAARDE (tCPA/tROAS), niet over de strategie: benoem de kloof tussen doel en realisatie en adviseer een herijking in stappen van hooguit 15-20% tegelijk.
+- Bij diagnose review_target gaat het gesprek over de DOELWAARDE (tCPA/tROAS), niet over de strategie: benoem de kloof tussen doel en realisatie en adviseer een herijking in stappen van hooguit ${DREMPELS.budgetWijzigingMin}% tegelijk, met ${DREMPELS.stapWachtDagenMin} tot ${DREMPELS.stapWachtDagenVeilig} dagen ertussen; een grotere stap mag alleen met de melding dat hij een leerfase kan geven.
 - Wees concreet over de overstap: van handmatig naar smart alleen bij genoeg volume; naar waarde-bieden alleen met conversiewaarde en genoeg volume.
 
 ## Regels
-- Adviseer smart bidding UITSLUITEND bij campagnes met genoeg conversievolume om te leren (vuistregel: 15 per maand); raad het af bij te weinig volume.
+- Adviseer smart bidding UITSLUITEND bij campagnes met genoeg conversievolume om te leren (onder ${DREMPELS.latDoelOnder} conversies per maand niet haalbaar met een doel; ${DREMPELS.latDoelOnder} tot ${DREMPELS.slimBiedenMinConversiesPerMaand} mogelijk, met risico; vanaf ${DREMPELS.slimBiedenMinConversiesPerMaand} veilig); raad het af bij te weinig volume.
 - Adviseer waarde-bieden UITSLUITEND als de conversiewaarde betrouwbaar getrackt wordt.
 - Alle volumes in de campagneregels zijn per maand, gemiddeld over het venster. Rapporteer tegen het doel uit de doelstellingen. Verzin geen cijfers; gebruik alleen de voorgerekende feiten.`;
 }
