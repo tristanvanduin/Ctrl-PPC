@@ -78,7 +78,8 @@ export function DatastandPerKlant() {
       <h2 className="text-lead font-semibold text-brand-gray">Datastand per klant</h2>
       <p className="mt-1 mb-3 text-body text-muted-foreground">
         Per klant en kanaal de laatste sync, de status en de foutregel. Een probleem is een mislukte of onvolledige
-        Google-sync, of meer dan 36 uur geen geslaagde sync. Gebruikers zien dit niet.
+        Google-sync, meer dan 36 uur geen geslaagde sync, of een kanaalkoppeling waarvan de advertenties volgens de
+        wekelijkse domeincontrole naar een ander domein gaan dan dat van de klant. Gebruikers zien dit niet.
       </p>
       {fout ? <p className="text-body text-red-700">Niet te lezen: {fout}</p>
         : regels === null ? <p className="text-body text-muted-foreground">Laden...</p>

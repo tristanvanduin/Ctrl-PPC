@@ -1,7 +1,10 @@
 // De wekelijkse domeincontrole (besluit eigenaar 10 december 2026): gaan de advertenties van een gekoppeld account
-// naar een ANDER domein dan dat van de klant, dan meldt hij dat aan de PLATFORMBEHEERDER (Slack via notify, en de
-// uitkomst in kanaal_koppelingen.controle_*). Gebruikers zien niets: de matrix toont de controle alleen aan het
-// platform (bouwMatrix, isPlatform).
+// naar een ANDER domein dan dat van de klant, dan ziet de PLATFORMBEHEERDER dat: per koppeling in
+// kanaal_koppelingen.controle_*, en daaruit in de meldingenbel en in Beheer "Datastand per klant"
+// (lib/sync/platform-datastand.ts). Plus één melding via notify (alerts_log, en Slack als dat is ingesteld) met
+// ALLEEN het aantal: geen klant-id's of domeinen naar Slack (Slack staat niet in docs/subverwerkers.md). Gebruikers
+// zien niets: de matrix toont de controle alleen aan het platform (bouwMatrix, isPlatform), en de tabel is voor
+// ingelogde gebruikers alleen voor het platform leesbaar (migratie 137).
 //
 // Waarom: een verkeerde koppeling (Acme NL aan Acme BE, of een account dat een bureau voor een andere klant is gaan
 // gebruiken) geeft geen fout. De sync draait, de cijfers komen binnen, en ze horen bij iemand anders.
@@ -70,6 +73,11 @@ export function afwijkingTekst(a: Afwijking): string {
   return `ander domein: account ${a.accountDomeinen.slice(0, 3).join(", ")}; klant ${a.klantDomeinen.slice(0, 3).join(", ") || "onbekend"}`;
 }
 
+/** De tekst van de melding: alleen het aantal en waar de details staan (geen klant-id's of domeinen naar Slack). */
+export function kernfeitDomeinControle(aantal: number): string {
+  return `Kanaalkoppelingen: ${aantal} afwijking(en) bij de wekelijkse domeincontrole. Details in Beheer, Datastand per klant.`;
+}
+
 export interface ControleUitkomst {
   ok: boolean;
   reden?: string;
@@ -98,7 +106,8 @@ export async function wekelijkseDomeinControle(
     try {
       if (opties.vernieuwen !== false) {
         const kanalen = await bureauKanalen(db, agencyId);
-        if (kanalen.size > 0) await vernieuwCatalogus(db, agencyId, opties.haalVoor?.(agencyId), opties.deadlineMs);
+        // Doel "controle": de gekoppelde accounts krijgen eerst verse signalen (catalogus.ts, SignaalVoorrang).
+        if (kanalen.size > 0) await vernieuwCatalogus(db, agencyId, opties.haalVoor?.(agencyId), opties.deadlineMs, "controle");
       }
       const lijst = await klantenlijstVoor(db, { isPlatform: false, agencyIds: [agencyId], scope: ALL_CLIENTS });
       if (!lijst.ok) throw new Error(lijst.fout);
@@ -118,12 +127,11 @@ export async function wekelijkseDomeinControle(
     }
   }
   if (alle.length > 0) {
-    const voorbeeld = alle.slice(0, 3).map((a) => `${a.clientId}/${a.platform}: ${afwijkingTekst(a)}`).join("; ");
     await notify(db, {
       type: "koppeling_domein_afwijking",
       clientId: null,
       channel: PLATFORMS.filter((p) => alle.some((a) => a.platform === p)).join(","),
-      kernfeit: `Kanaalkoppelingen: ${alle.length} afwijking(en) bij de wekelijkse domeincontrole. ${voorbeeld}`,
+      kernfeit: kernfeitDomeinControle(alle.length),
     });
   }
   return { ok: true, bureaus: bureaus.length, gecontroleerd, afwijkingen: alle.length };

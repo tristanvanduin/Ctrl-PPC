@@ -1,6 +1,7 @@
 // De wekelijkse domeincontrole van de kanaalkoppelingen (besluit eigenaar 10 december 2026): wijzen de advertenties
 // van een gekoppeld Meta-, LinkedIn- of Microsoft-account naar een ander domein dan dat van de klant, dan krijgt de
-// PLATFORMBEHEERDER een melding (notify, Slack). Gebruikers zien niets. Regels: lib/kanaal-koppelen/domeincontrole.ts.
+// PLATFORMBEHEERDER het in de meldingenbel en in Beheer, "Datastand per klant", plus één melding via notify met alleen
+// het aantal. Gebruikers zien niets. Regels: lib/kanaal-koppelen/domeincontrole.ts.
 //
 // NIET GEPLAND. Er staat bewust geen regel in vercel.json: zonder migratie 137 doet hij niets, en de eerste ronde
 // met echte koppelingen hoort met de eigenaar erbij. Aanzetten (na 137 en na akkoord) met deze regel in `crons`:

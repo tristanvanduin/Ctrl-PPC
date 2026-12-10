@@ -16,7 +16,8 @@ import {
   kanaalGeheimBruikbaar, linkedinCredentialsVoorBureau, metaCredentialsVoorBureau, microsoftCredentialsVoorBureau,
 } from "@/lib/tenancy/kanaal-credentials";
 import { linkedinAccessToken, microsoftAccessToken } from "@/lib/sync/kanaal-runs";
-import { isBruikbaarAccount, linkedinCatalogus, metaCatalogus, microsoftCatalogus, type CatalogusUitkomst, type Haal } from "./catalogus";
+import { isBruikbaarAccount, linkedinCatalogus, metaCatalogus, microsoftCatalogus, type CatalogusUitkomst, type Haal, type SignaalVoorrang } from "./catalogus";
+import { automatischKoppelenAan } from "./schakelaar";
 import {
   accountSleutel, klantSleutel, paarSleutel, PLATFORMS, scoorPaar, toewijzen,
   type Bewijs, type KlantSignalen, type Platform, type Toewijzing,
@@ -53,6 +54,11 @@ export interface MatrixCel {
   afgewezen: { koppelingId: string; accountId: string; accountNaam: string | null }[];
   /** Alleen voor het platform: de laatste domeincontrole. Gebruikers zien hem niet. */
   controle?: { at: string | null; afwijking: string[] | null };
+  /**
+   * Grootboek en koppeltabel lopen uit de pas (de koppeling is buiten dit scherm uitgezet of op een ander account gezet,
+   * via de oude weg van vóór de blokkade): wat er mis is, in één zin. null als ze kloppen.
+   */
+  uitDePas: string | null;
 }
 
 export interface MatrixRij {
@@ -96,22 +102,26 @@ export function matcherInvoer(m: Pick<MatrixInvoer, "klanten" | "catalogus" | "g
     if (eigenKlanten.has(r.clientId)) klantBezet.add(klantSleutel(r.platform, r.clientId));
   }
   const afgewezen = new Set<string>();
+  // Een ongedaan gemaakte KOPPELING blokkeert automatisch voor dat paar (review 10 december 2026: anders legde de
+  // volgende ronde hem meteen weer). Een ongedaan gemaakte afwijzing niet: dan komt het voorstel gewoon terug.
+  const ongedaan = new Set<string>();
   for (const g of m.grootboek) {
     if (g.stand === "gekoppeld") {
       accountBezet.add(accountSleutel(g.platform, g.accountId));
       klantBezet.add(klantSleutel(g.platform, g.clientId));
     } else if (g.stand === "afgewezen") afgewezen.add(paarSleutel(g.platform, g.clientId, g.accountId));
+    else if (g.stand === "ongedaan" && g.vorigeStand === "gekoppeld") ongedaan.add(paarSleutel(g.platform, g.clientId, g.accountId));
   }
   return {
     klanten: m.klanten,
     accounts: m.catalogus.filter(isBruikbaarAccount).map(naarAccountSignalen),
-    klantBezet, accountBezet, afgewezen,
+    klantBezet, accountBezet, afgewezen, ongedaan,
   };
 }
 
 const legeCel = (platform: Platform): MatrixCel => ({
   platform, toestand: "open", accountId: null, accountNaam: null, kans: null, bewijs: [], bron: null, koppelingId: null,
-  gemaaktAt: null, zeker: false, nietAutomatisch: [], alternatieven: [], afgewezen: [],
+  gemaaktAt: null, zeker: false, nietAutomatisch: [], alternatieven: [], afgewezen: [], uitDePas: null,
 });
 
 function bewijsUit(b: Record<string, unknown>): Bewijs[] {
@@ -141,6 +151,8 @@ export function bouwMatrix(m: MatrixInvoer): Matrix {
           kans: boek.kans, bewijs: bewijsUit(boek.bewijs), bron: boek.bron, koppelingId: boek.id, gemaaktAt: boek.gemaaktAt,
         });
         if (m.isPlatform) cel.controle = { at: boek.controleAt, afwijking: boek.controleAfwijking };
+        if (!buiten) cel.uitDePas = "Vastgelegd als gekoppeld, maar de koppeling staat uit (buiten dit scherm ontkoppeld). Maak hem ongedaan en koppel opnieuw.";
+        else if (buiten.accountId !== boek.accountId) cel.uitDePas = "Vastgelegd met een ander account dan er nu aan hangt (buiten dit scherm gewijzigd). Maak hem ongedaan en koppel opnieuw.";
       } else if (buiten) {
         Object.assign(cel, { toestand: "gekoppeld", accountId: buiten.accountId, accountNaam: naamVan.get(`${platform}|${buiten.accountId}`) ?? null, bron: "buiten" });
       } else {
@@ -182,7 +194,7 @@ export interface Gebruiker {
 
 export type LeesUitkomst =
   | { beschikbaar: false; reden: string }
-  | { beschikbaar: true; matrix: Matrix; kanalen: Platform[]; catalogusStand: Record<Platform, { aantal: number; opgehaaldAt: string | null }>; signalenAfgekapt: boolean };
+  | { beschikbaar: true; matrix: Matrix; kanalen: Platform[]; catalogusStand: Record<Platform, { aantal: number; opgehaaldAt: string | null }>; signalenAfgekapt: boolean; automatischAan: boolean };
 
 interface Stand {
   klanten: KlantSignalen[];
@@ -225,7 +237,10 @@ export async function leesMatrix(db: SupabaseClient, g: Gebruiker): Promise<Lees
     const laatst = eigen.map((c) => c.opgehaaldAt).filter((x): x is string => !!x).sort().pop() ?? null;
     return [p, { aantal: eigen.length, opgehaaldAt: laatst }];
   })) as Record<Platform, { aantal: number; opgehaaldAt: string | null }>;
-  return { beschikbaar: true, matrix, kanalen: PLATFORMS.filter((p) => s.kanalen.has(p)), catalogusStand, signalenAfgekapt: s.signalenAfgekapt };
+  return {
+    beschikbaar: true, matrix, kanalen: PLATFORMS.filter((p) => s.kanalen.has(p)), catalogusStand, signalenAfgekapt: s.signalenAfgekapt,
+    automatischAan: automatischKoppelenAan(),
+  };
 }
 
 export interface Paar {
@@ -291,8 +306,14 @@ export async function ongedaan(db: SupabaseClient, g: Gebruiker, koppelingId: st
   return maakOngedaan(db, g.agencyId, koppelingId, g.userId);
 }
 
-/** Koppelt wat de matcher zeker weet (alle regels uit de kop van matcher.ts), hoogstens MAX_AUTOMATISCH_PER_RONDE. */
-export async function voerAutomatischUit(db: SupabaseClient, agencyId: string): Promise<{ gekoppeld: number; mislukt: number; overgeslagen: number }> {
+/**
+ * Koppelt wat de matcher zeker weet (alle regels uit de kop van matcher.ts), hoogstens MAX_AUTOMATISCH_PER_RONDE.
+ * Alleen met KANAAL_AUTOMATISCH=aan (schakelaar.ts); standaard doet hij niets en blijft alles een voorstel.
+ */
+export async function voerAutomatischUit(
+  db: SupabaseClient, agencyId: string, aan: boolean = automatischKoppelenAan(),
+): Promise<{ gekoppeld: number; mislukt: number; overgeslagen: number; uit?: true }> {
+  if (!aan) return { gekoppeld: 0, mislukt: 0, overgeslagen: 0, uit: true };
   const s = await leesStand(db, agencyId);
   const zeker = toewijzen(matcherInvoer(s)).filter((b) => b.besluit === "automatisch");
   let gekoppeld = 0, mislukt = 0;
@@ -305,35 +326,47 @@ export async function voerAutomatischUit(db: SupabaseClient, agencyId: string): 
 
 // ── De catalogus vernieuwen (LIVE bij Meta, LinkedIn en Microsoft) ──────────
 
-export type HaalCatalogus = (platform: Platform) => Promise<CatalogusUitkomst | { ok: false; fout: string; overslaan: true }>;
+export type HaalCatalogus = (platform: Platform, voorrang?: SignaalVoorrang) => Promise<CatalogusUitkomst | { ok: false; fout: string; overslaan: true }>;
 
 /** De echte catalogus-aanvragen met de koppeling van HET bureau (kanaal-credentials, *VoorBureau). */
 export function echteCatalogus(db: SupabaseClient, agencyId: string, opties: { haal?: Haal; deadlineMs?: number } = {}): HaalCatalogus {
-  return async (platform) => {
+  return async (platform, voorrang) => {
+    const o = { ...opties, voorrang };
     if (platform === "meta") {
       const c = await metaCredentialsVoorBureau(db, agencyId);
       if (!c) return { ok: false, fout: "geen bruikbare Meta-koppeling van het bureau", overslaan: true };
-      return metaCatalogus(c.accessToken, opties);
+      return metaCatalogus(c.accessToken, o);
     }
     if (platform === "linkedin") {
       const c = await linkedinCredentialsVoorBureau(db, agencyId);
       if (!c) return { ok: false, fout: "geen bruikbare LinkedIn-koppeling van het bureau", overslaan: true };
       const token = await linkedinAccessToken(db, c);
       if (!token) return { ok: false, fout: "LinkedIn-token vernieuwen mislukte; verbind LinkedIn opnieuw" };
-      return linkedinCatalogus(token, opties);
+      return linkedinCatalogus(token, o);
     }
     const c = await microsoftCredentialsVoorBureau(db, agencyId);
     if (!c) return { ok: false, fout: "geen bruikbare Microsoft-koppeling van het bureau", overslaan: true };
     if (!c.customerId) return { ok: false, fout: "de Microsoft-koppeling van het bureau draagt geen customer-id (manageraccount)" };
     const token = await microsoftAccessToken(db, c);
     if (!token) return { ok: false, fout: "Microsoft-token vernieuwen mislukte; verbind Microsoft Advertising opnieuw" };
-    return microsoftCatalogus({ accessToken: token, developerToken: c.developerToken, customerId: c.customerId }, opties);
+    return microsoftCatalogus({ accessToken: token, developerToken: c.developerToken, customerId: c.customerId }, o);
   };
 }
 
 export interface VernieuwUitkomst {
   perPlatform: Record<Platform, { stand: "bijgewerkt" | "overgeslagen" | "fout"; aantal: number; afgekapt: boolean; fout: string | null }>;
-  automatisch: { gekoppeld: number; mislukt: number; overgeslagen: number };
+  automatisch: { gekoppeld: number; mislukt: number; overgeslagen: number; uit?: true };
+}
+
+/** Puur: per platform de voorrang voor de signalen (catalogus.ts, SignaalVoorrang). */
+export function bouwVoorrang(
+  platform: Platform, doel: SignaalVoorrang["doel"], catalogus: readonly CatalogusRegel[], grootboek: readonly GrootboekRij[], koppelRijen: readonly KoppelRij[],
+): SignaalVoorrang {
+  const vastliggend = new Set<string>([
+    ...grootboek.filter((g) => g.platform === platform && g.stand === "gekoppeld").map((g) => g.accountId),
+    ...koppelRijen.filter((r) => r.platform === platform).map((r) => r.accountId),
+  ]);
+  return { doel, vastliggend, signalenAt: new Map(catalogus.filter((c) => c.platform === platform).map((c) => [c.accountId, c.signalenAt])) };
 }
 
 /**
@@ -341,12 +374,13 @@ export interface VernieuwUitkomst {
  * laat zijn oude catalogus staan (geen lege lijst die alles open zet).
  */
 export async function vernieuwCatalogus(
-  db: SupabaseClient, agencyId: string, haalCatalogus?: HaalCatalogus, deadlineMs?: number,
+  db: SupabaseClient, agencyId: string, haalCatalogus?: HaalCatalogus, deadlineMs?: number, doel: SignaalVoorrang["doel"] = "matchen",
 ): Promise<VernieuwUitkomst> {
   const haal = haalCatalogus ?? echteCatalogus(db, agencyId, { deadlineMs });
+  const [oud, grootboek, koppelRijen] = await Promise.all([leesCatalogus(db, agencyId), leesGrootboek(db, agencyId), leesKoppelRijen(db)]);
   const perPlatform = {} as VernieuwUitkomst["perPlatform"];
   for (const p of PLATFORMS) {
-    const r = await haal(p);
+    const r = await haal(p, bouwVoorrang(p, doel, oud, grootboek, koppelRijen));
     if (!r.ok) {
       perPlatform[p] = { stand: "overslaan" in r ? "overgeslagen" : "fout", aantal: 0, afgekapt: false, fout: "overslaan" in r ? null : r.fout.slice(0, 200) };
       continue;

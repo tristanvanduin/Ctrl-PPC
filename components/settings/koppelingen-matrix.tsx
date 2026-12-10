@@ -23,6 +23,8 @@ interface Antwoord {
   kanalen?: Platform[];
   catalogusStand?: Record<Platform, { aantal: number; opgehaaldAt: string | null }>;
   signalenAfgekapt?: boolean;
+  /** KANAAL_AUTOMATISCH: koppelt een zoekronde zelf wat zeker is? Standaard nee. */
+  automatischAan?: boolean;
   voorbeeld: Matrix | null;
   error?: string;
 }
@@ -137,7 +139,7 @@ export function KoppelingenMatrix() {
           )}
           {getoond.rijen.length === 0 && <p className="text-sm text-muted-foreground">Nog geen klanten.</p>}
           {getoond.rijen.map((rij) => (
-            <KlantRij key={rij.clientId} rij={rij} vrij={getoond.vrij} voorbeeld={isVoorbeeld} bezig={bezig} doe={doe} />
+            <KlantRij key={rij.clientId} rij={rij} vrij={getoond.vrij} voorbeeld={isVoorbeeld} bezig={bezig} doe={doe} automatischAan={data?.automatischAan === true} />
           ))}
         </div>
       )}
@@ -147,13 +149,13 @@ export function KoppelingenMatrix() {
 
 type Doe = (sleutel: string, body: Record<string, unknown>, okTekst: string) => Promise<void>;
 
-function KlantRij({ rij, vrij, voorbeeld, bezig, doe }: { rij: MatrixRij; vrij: Record<Platform, KiesbaarAccount[]>; voorbeeld: boolean; bezig: string | null; doe: Doe }) {
+function KlantRij({ rij, vrij, voorbeeld, bezig, doe, automatischAan }: { rij: MatrixRij; vrij: Record<Platform, KiesbaarAccount[]>; voorbeeld: boolean; bezig: string | null; doe: Doe; automatischAan: boolean }) {
   return (
     <div className={`bg-card rounded-xl border p-4 shadow-sm ${voorbeeld ? "border-dashed border-border" : "border-border"}`}>
       <h3 className="font-semibold text-brand-blue-ink text-sm mb-3 break-words">{rij.naam}</h3>
       <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
         {PLATFORMEN.map((p) => (
-          <Vakje key={p} clientId={rij.clientId} cel={rij.cellen[p]} vrij={vrij[p]} voorbeeld={voorbeeld} bezig={bezig} doe={doe} />
+          <Vakje key={p} clientId={rij.clientId} cel={rij.cellen[p]} vrij={vrij[p]} voorbeeld={voorbeeld} bezig={bezig} doe={doe} automatischAan={automatischAan} />
         ))}
       </div>
     </div>
@@ -180,7 +182,7 @@ function Bewijslijst({ cel }: { cel: MatrixCel }) {
   );
 }
 
-function Vakje({ clientId, cel, vrij, voorbeeld, bezig, doe }: { clientId: string; cel: MatrixCel; vrij: KiesbaarAccount[]; voorbeeld: boolean; bezig: string | null; doe: Doe }) {
+function Vakje({ clientId, cel, vrij, voorbeeld, bezig, doe, automatischAan }: { clientId: string; cel: MatrixCel; vrij: KiesbaarAccount[]; voorbeeld: boolean; bezig: string | null; doe: Doe; automatischAan: boolean }) {
   const sleutel = `${clientId}|${cel.platform}`;
   const accountTekst = cel.accountNaam ? `${cel.accountNaam} (${cel.accountId})` : cel.accountId;
   return (
@@ -192,7 +194,10 @@ function Vakje({ clientId, cel, vrij, voorbeeld, bezig, doe }: { clientId: strin
         {cel.toestand === "open" && <span className="inline-flex items-center gap-1 text-xs text-muted-foreground"><CircleDashed className="w-3.5 h-3.5" />Open</span>}
       </div>
       {cel.accountId && <p className="text-xs mt-1 break-all">{accountTekst}</p>}
-      {cel.toestand === "voorstel" && cel.zeker && <p className="text-xs text-muted-foreground mt-1">Alle regels kloppen: wordt bij de volgende zoekronde automatisch gekoppeld.</p>}
+      {cel.toestand === "voorstel" && cel.zeker && <p className="text-xs text-muted-foreground mt-1">{automatischAan
+        ? "Alle regels kloppen: wordt bij de volgende zoekronde automatisch gekoppeld."
+        : "Alle regels kloppen. Automatisch koppelen staat nog uit: bevestig het voorstel zelf."}</p>}
+      {cel.uitDePas && <p className="text-xs text-red-700 mt-1">{cel.uitDePas}</p>}
       {cel.bron === "buiten" && <p className="text-xs text-muted-foreground mt-1">Buiten dit scherm gekoppeld (per klant in Instellingen).</p>}
       <Bewijslijst cel={cel} />
       {!voorbeeld && (

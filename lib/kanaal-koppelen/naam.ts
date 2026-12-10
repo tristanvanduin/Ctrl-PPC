@@ -85,15 +85,66 @@ export function naamGelijkenis(a: string | null | undefined, b: string | null | 
 }
 
 /**
- * Of een merknaam bij een andere merknaam past: dezelfde sleutel, of (vanaf 5 letters) de een bevat de ander als
- * aaneengeschreven sleutel. "Acme Shop" (Meta-pagina) past bij "acmeshop" (het label van acmeshop.nl).
+ * Of een merknaam bij een andere merknaam past: dezelfde sleutel ("Acme Shop" en "acmeshop"), of de kortste is in
+ * HELE WOORDEN bevat in de langste en heeft minstens 5 letters ("Acme Shop" in "Acme Shop Outlet"). Geen voorvoegsel
+ * op letters: "Bakker" past niet bij "Bakkerij De Vries" (review 10 december 2026).
  */
 export function merkPast(a: string | null | undefined, b: string | null | undefined): boolean {
-  const sa = naamSleutel(a);
-  const sb = naamSleutel(b);
+  const wa = naamWoorden(a);
+  const wb = naamWoorden(b);
+  const sa = wa.join("");
+  const sb = wb.join("");
   if (!sa || !sb) return false;
   if (sa === sb) return true;
-  const korte = sa.length <= sb.length ? sa : sb;
-  const lange = sa.length <= sb.length ? sb : sa;
-  return korte.length >= 5 && lange.startsWith(korte);
+  const [kortW, langW] = sa.length <= sb.length ? [wa, wb] : [wb, wa];
+  if (kortW.join("").length < 5) return false;
+  // De woorden van de kortste staan als aaneengesloten reeks in de langste.
+  for (let i = 0; i + kortW.length <= langW.length; i++) {
+    if (kortW.every((w, j) => langW[i + j] === w)) return true;
+  }
+  return false;
+}
+
+// ── Landen in een naam ──────────────────────────────────────────────────────
+//
+// "Acme BE" en "Acme NL" zijn na de opschoning allebei "acme": de landcode valt weg, en dat is goed voor de
+// gelijkenis, maar het land zelf is een signaal (review 10 december 2026, tweeling NL/BE). naamLanden haalt het land
+// eruit. Een tweeletterige code telt alleen in HOOFDLETTERS ("NL", niet "de" in "Bakkerij de Vries" of "De Vries");
+// een landnaam ("Belgie", "Germany") in elke schrijfwijze. Regio's (EU, Benelux, DACH, international) zijn geen land.
+
+const LANDCODE: Readonly<Record<string, string>> = {
+  NL: "nl", BE: "be", DE: "de", FR: "fr", UK: "gb", GB: "gb", US: "us", ES: "es", IT: "it", AT: "at", CH: "ch",
+  DK: "dk", SE: "se", NO: "no", FI: "fi", PL: "pl", PT: "pt", IE: "ie", LU: "lu",
+};
+const LANDNAAM: Readonly<Record<string, string>> = {
+  nederland: "nl", netherlands: "nl", holland: "nl", belgie: "be", belgium: "be", belgique: "be", vlaanderen: "be",
+  duitsland: "de", germany: "de", deutschland: "de", frankrijk: "fr", france: "fr", spanje: "es", spain: "es", espana: "es",
+  italie: "it", italy: "it", italia: "it", oostenrijk: "at", austria: "at", osterreich: "at", zwitserland: "ch", switzerland: "ch",
+  schweiz: "ch", denemarken: "dk", denmark: "dk", zweden: "se", sweden: "se", noorwegen: "no", norway: "no", finland: "fi",
+  polen: "pl", poland: "pl", portugal: "pt", ierland: "ie", ireland: "ie", luxemburg: "lu", luxembourg: "lu",
+};
+/** Landcodes van een topleveldomein (".nl", ".co.uk"); .com, .eu en dergelijke zeggen niets over het land. */
+const TLD_LAND: Readonly<Record<string, string>> = {
+  nl: "nl", be: "be", de: "de", fr: "fr", uk: "gb", es: "es", it: "it", at: "at", ch: "ch", dk: "dk", se: "se", no: "no",
+  fi: "fi", pl: "pl", pt: "pt", ie: "ie", lu: "lu",
+};
+
+/** De landen die een naam noemt (kleine ISO-achtige codes: nl, be, gb, ...). */
+export function naamLanden(naam: string | null | undefined): Set<string> {
+  const uit = new Set<string>();
+  if (typeof naam !== "string") return uit;
+  const s = naam.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/\{[^}]*\}/g, " ");
+  for (const ruw of s.split(/[\s\-_|/,;:+&·•–—()[\].]+/)) {
+    if (!ruw) continue;
+    if (LANDCODE[ruw] && ruw === ruw.toUpperCase()) uit.add(LANDCODE[ruw]);
+    const n = LANDNAAM[ruw.toLowerCase()];
+    if (n) uit.add(n);
+  }
+  return uit;
+}
+
+/** Het land van een domein uit zijn topleveldomein, of null ("acme.com", "acme.eu"). */
+export function domeinLand(domein: string | null | undefined): string | null {
+  if (typeof domein !== "string" || !domein.includes(".")) return null;
+  return TLD_LAND[domein.split(".").pop()!.toLowerCase()] ?? null;
 }

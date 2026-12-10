@@ -11,7 +11,11 @@ import {
   bevestig, bevestigAlle, koppelHandmatig, leesActie, leesMatrix, magVernieuwen, ongedaan, toegangKoppelscherm, vernieuwCatalogus,
   voerAutomatischUit, wijsVoorstelAf, type Gebruiker, type HaalCatalogus,
 } from "./matrix";
-import { controleerDomeinen, wekelijkseDomeinControle } from "./domeincontrole";
+import { controleerDomeinen, kernfeitDomeinControle, wekelijkseDomeinControle } from "./domeincontrole";
+import { automatischKoppelenAan } from "./schakelaar";
+import { leesKlantSignalen, merknamenUitZoekwoorden, oudeWegGeblokkeerd } from "./opslag";
+import { controleProbleem, syncMeldingen } from "@/lib/sync/platform-datastand";
+import type { SignaalVoorrang } from "./catalogus";
 import { gekoppeldeKanalen } from "./klant";
 import { voorbeeldMatrix } from "./voorbeeld";
 import type { CatalogusRij } from "./catalogus";
@@ -29,7 +33,7 @@ const gA: Gebruiker = { agencyId: A, userId: "user-a", isPlatform: false };
 
 function catalogusRij(agency: string, platform: string, account_id: string, naam: string, domeinen: string[], extra: Rij = {}): Rij {
   return { agency_id: agency, platform, account_id, naam, valuta: "EUR", tijdzone: null, status: "ACTIVE", customer_id: null,
-    domeinen, merknamen: [], tagdomeinen: [], telefoons: [], actief: true, opgehaald_at: "2026-12-10T08:00:00Z", ...extra };
+    domeinen, hoofddomein: domeinen[0] ?? null, merknamen: [], tagdomeinen: [], telefoons: [], actief: true, opgehaald_at: "2026-12-10T08:00:00Z", ...extra };
 }
 
 function basis(): Record<string, Rij[]> {
@@ -188,12 +192,51 @@ async function main() {
     check("X2 en de naam van die klant staat nergens in het antwoord", !JSON.stringify(uit).includes("gads-9") && !JSON.stringify(uit).includes("Ander Bureau"));
   }
 
+  // ── Signalen van de klant (punt 9): merkzoekwoorden en hoofddomein ─────────
+  {
+    const mz = merknamenUitZoekwoorden([
+      { campaign_name: "Brand - Exact", keyword_text: "[acme shop]", status: "ENABLED" },
+      { campaign_name: "Brand - Exact", keyword_text: "acme shop", status: "ENABLED" },
+      { campaign_name: "Merk", keyword_text: "acme", status: "ENABLED" },
+      { campaign_name: "Non-brand fietsen", keyword_text: "fietsen kopen", status: "ENABLED" },
+      { campaign_name: "Brand", keyword_text: "acme shop klantenservice openingstijden vandaag", status: "ENABLED" },
+      { campaign_name: "Brand", keyword_text: "oud", status: "REMOVED" },
+    ]);
+    check("KS1 merkzoekwoorden: alleen merkcampagnes, opgeschoond, vaakst eerst, geen lange zinnen of verwijderde", JSON.stringify(mz) === JSON.stringify(["acme shop", "acme"]), JSON.stringify(mz));
+    const start = basis();
+    start.ads_keyword_inventaris = [
+      { client_id: "gads-1", campaign_id: "1", ad_group_id: "1", keyword_id: "1", campaign_name: "Brand", keyword_text: "acme shop", status: "ENABLED" },
+      { client_id: "gads-1", campaign_id: "2", ad_group_id: "2", keyword_id: "2", campaign_name: "Generiek", keyword_text: "fiets", status: "ENABLED" },
+    ];
+    start.google_ads_ad_meta.push({ client_id: "gads-1", ad_id: "6", final_url: "https://partner.nl/x", status: "ENABLED" });
+    const nep = maakNepDb(start);
+    const sig = await leesKlantSignalen(sb(nep.db), A, [{ id: "gads-1", name: "Acme Shop" }]);
+    check("KS2 uit de database: merkzoekwoorden en het hoofddomein van de Google-eindadressen", JSON.stringify(sig.signalen[0].merknamen) === JSON.stringify(["acme shop"])
+      && sig.signalen[0].hoofddomein === "acme.nl" && sig.signalen[0].domeinen.includes("partner.nl"), JSON.stringify(sig));
+  }
+
+  // ── De schakelaar (punt 8 van de review): standaard uit ─────────────────────
+  {
+    check("AU1 de schakelaar staat standaard uit; alleen precies 'aan' zet hem aan",
+      !automatischKoppelenAan({}) && !automatischKoppelenAan({ KANAAL_AUTOMATISCH: "ja" }) && !automatischKoppelenAan({ KANAAL_AUTOMATISCH: "AAN" }) && automatischKoppelenAan({ KANAAL_AUTOMATISCH: "aan" }));
+    const oud = process.env.KANAAL_AUTOMATISCH;
+    delete process.env.KANAAL_AUTOMATISCH;
+    const nep = maakNepDb(basis());
+    const uit = await vernieuwCatalogus(sb(nep.db), A, async () => ({ ok: false, fout: "x", overslaan: true }));
+    check("AU2 zonder schakelaar koppelt een ronde niets, ook niet wat zeker is", uit.automatisch.gekoppeld === 0 && uit.automatisch.uit === true && nep.rpcs.length === 0, JSON.stringify(uit.automatisch));
+    const m = await leesMatrix(sb(nep.db), gA);
+    check("AU3 het zekere paar blijft een voorstel (zeker = zou automatisch gaan)", m.beschikbaar && m.matrix.rijen.find((r) => r.clientId === "gads-1")!.cellen.meta.toestand === "voorstel"
+      && m.matrix.rijen.find((r) => r.clientId === "gads-1")!.cellen.meta.zeker);
+    if (oud === undefined) delete process.env.KANAAL_AUTOMATISCH; else process.env.KANAAL_AUTOMATISCH = oud;
+  }
+
   // ── Vernieuwen en automatisch ──────────────────────────────────────────────
+  process.env.KANAAL_AUTOMATISCH = "aan";
   {
     const nep = maakNepDb(basis());
     const rij = (accountId: string, naam: string, domeinen: string[], signalenGelezen = true): CatalogusRij => ({
       platform: "linkedin", accountId, naam, valuta: "EUR", tijdzone: null, status: "ACTIVE", customerId: null,
-      domeinen, merknamen: [], tagdomeinen: [], telefoons: [], actief: null, signalenGelezen,
+      domeinen, hoofddomein: domeinen[0] ?? null, merknamen: [], tagdomeinen: [], telefoons: [], actief: null, signalenGelezen,
     });
     const haal: HaalCatalogus = async (p) => {
       if (p === "meta") return { ok: false, fout: "Meta API 500" };
@@ -218,16 +261,91 @@ async function main() {
       })()));
   }
 
+  // ── Ongedaan komt niet terug (punt 1 van de review) ────────────────────────
+  {
+    const nep = maakNepDb(basis());
+    const eerst = await voerAutomatischUit(sb(nep.db), A, true);
+    const rij = nep.tabellen.kanaal_koppelingen.find((r) => r.client_id === "gads-1" && r.platform === "meta");
+    check("O1 eerst automatisch gekoppeld", eerst.gekoppeld === 1 && !!rij, JSON.stringify(eerst));
+    const terug = await ongedaan(sb(nep.db), gA, String(rij!.id));
+    check("O2 ongedaan gemaakt", terug.ok);
+    const weer = await voerAutomatischUit(sb(nep.db), A, true);
+    check("O3 de volgende ronde koppelt het paar NIET opnieuw", weer.gekoppeld === 0 && nep.tabellen.kanaal_koppelingen.filter((r) => r.stand === "gekoppeld").length === 0
+      && nep.tabellen.meta_connections.find((r) => r.client_id === "gads-1")?.status === "disabled", JSON.stringify(weer));
+    const ver = await vernieuwCatalogus(sb(nep.db), A, async () => ({ ok: false, fout: "x", overslaan: true }));
+    check("O4 ook niet via Vernieuwen (de wekelijkse ronde)", ver.automatisch.gekoppeld === 0 && nep.tabellen.meta_connections.find((r) => r.client_id === "gads-1")?.status === "disabled");
+    const m = await leesMatrix(sb(nep.db), gA);
+    const cel = m.beschikbaar ? m.matrix.rijen.find((r) => r.clientId === "gads-1")!.cellen.meta : null;
+    check("O5 hooguit een voorstel, niet zeker, met de reden", cel?.toestand === "voorstel" && !cel.zeker && cel.nietAutomatisch.some((n) => n.includes("ongedaan")), JSON.stringify(cel));
+    const mens = await bevestig(sb(nep.db), gA, [{ clientId: "gads-1", platform: "meta", accountId: "act_1001" }]);
+    check("O6 een mens kan hem wel weer bevestigen", mens[0].ok && nep.tabellen.meta_connections.find((r) => r.client_id === "gads-1")?.status === "active", JSON.stringify(mens));
+  }
+
+  // ── Voorrang voor de signalen (punt 4) ─────────────────────────────────────
+  {
+    const start = basis();
+    start.kanaal_accountcatalogus = start.kanaal_accountcatalogus.map((r) => ({ ...r, signalen_at: r.account_id === "act_1002" ? "2026-12-01T00:00:00Z" : null }));
+    start.meta_connections = [{ client_id: "gads-1", ad_account_id: "act_1001", status: "active" }];
+    const nep = maakNepDb(start);
+    const gezien: Partial<Record<string, SignaalVoorrang>> = {};
+    await vernieuwCatalogus(sb(nep.db), A, async (p, v) => { gezien[p] = v; return { ok: false, fout: "x", overslaan: true }; });
+    const v = gezien.meta;
+    check("VR1 vernieuwen geeft de voorrang door: doel matchen, het gekoppelde account ligt vast, de leeftijd van de signalen",
+      v?.doel === "matchen" && v.vastliggend.has("act_1001") && v.signalenAt.get("act_1002") === "2026-12-01T00:00:00Z" && v.signalenAt.get("act_1003") === null, JSON.stringify(v && { ...v, vastliggend: [...v.vastliggend] }));
+    // De wekelijkse ronde vernieuwt alleen met een bureaukoppeling (hier niet); de doelkeuze toetsen we dus direct.
+    const c: Partial<Record<string, SignaalVoorrang>> = {};
+    await vernieuwCatalogus(sb(nep.db), A, async (p, x) => { c[p] = x; return { ok: false, fout: "x", overslaan: true }; }, undefined, "controle");
+    check("VR2 de domeincontrole vraagt doel controle", c.meta?.doel === "controle");
+    const dc = readFileSync(join(import.meta.dirname, "domeincontrole.ts"), "utf8");
+    check("VR3 en de wekelijkse ronde gebruikt dat doel", /vernieuwCatalogus\([\s\S]{0,120}"controle"\)/.test(dc));
+  }
+
+  // ── Grootboek en oude weg (punt 5) ─────────────────────────────────────────
+  {
+    const start = basis();
+    start.kanaal_koppelingen = [{ id: "kk-9", agency_id: A, client_id: "gads-1", platform: "meta", account_id: "act_1001", stand: "gekoppeld", bron: "voorstel", kans: 0.9,
+      bewijs: { regels: [] }, gemaakt_at: "2026-12-01", gemaakt_door: "user-a", ongedaan_at: null, vorige_stand: null, controle_at: null, controle_afwijking: null }];
+    start.meta_connections = [{ client_id: "gads-1", ad_account_id: "act_1001", status: "active" }];
+    const nep = maakNepDb(start);
+    check("OW1 de oude weg mag een koppeling uit het grootboek niet ontkoppelen of wijzigen", (await oudeWegGeblokkeerd(sb(nep.db), "gads-1", "meta", null))?.includes("Koppelingen") === true
+      && (await oudeWegGeblokkeerd(sb(nep.db), "gads-1", "meta", "act_1003")) !== null);
+    check("OW2 en geen account uit het grootboek bij een andere klant zetten", (await oudeWegGeblokkeerd(sb(nep.db), "gads-2", "meta", "act_1001"))?.includes("andere klant") === true);
+    check("OW3 een klant en account buiten het grootboek: vrij", (await oudeWegGeblokkeerd(sb(nep.db), "gads-2", "meta", "act_1002")) === null);
+    const zonder = maakNepDb(start, { ontbrekend: ["kanaal_koppelingen"] });
+    check("OW4 zonder migratie 137: de oude weg werkt zoals vandaag", (await oudeWegGeblokkeerd(sb(zonder.db), "gads-1", "meta", null)) === null);
+
+    // De matrix markeert een grootboek dat uit de pas loopt (een koppeling van vóór de blokkade).
+    nep.tabellen.meta_connections[0].status = "disabled";
+    const m = await leesMatrix(sb(nep.db), gA);
+    check("OW5 grootboek gekoppeld, koppeltabel uit: gemarkeerd", m.beschikbaar && (m.matrix.rijen.find((r) => r.clientId === "gads-1")!.cellen.meta.uitDePas ?? "").includes("staat uit"));
+    nep.tabellen.meta_connections[0] = { client_id: "gads-1", ad_account_id: "act_1003", status: "active" };
+    const m2 = await leesMatrix(sb(nep.db), gA);
+    check("OW6 ander account in de koppeltabel: gemarkeerd", m2.beschikbaar && (m2.matrix.rijen.find((r) => r.clientId === "gads-1")!.cellen.meta.uitDePas ?? "").includes("ander account"));
+    nep.tabellen.meta_connections[0] = { client_id: "gads-1", ad_account_id: "act_1001", status: "active" };
+    const m3 = await leesMatrix(sb(nep.db), gA);
+    check("OW7 in de pas: geen markering", m3.beschikbaar && m3.matrix.rijen.find((r) => r.clientId === "gads-1")!.cellen.meta.uitDePas === null);
+
+    const wortel = join(import.meta.dirname, "..", "..");
+    const oud = readFileSync(join(wortel, "app/api/kanaal-koppeling/route.ts"), "utf8");
+    const post = oud.slice(oud.indexOf("export async function POST"), oud.indexOf("export async function DELETE"));
+    const del = oud.slice(oud.indexOf("export async function DELETE"));
+    check("OW8 de oude route toetst het grootboek vóór elke schrijfactie (POST en DELETE), met 409",
+      post.indexOf("oudeWegGeblokkeerd(") > 0 && post.indexOf("oudeWegGeblokkeerd(") < post.indexOf("koppelKanaal(supabase")
+      && del.indexOf("oudeWegGeblokkeerd(") > 0 && del.indexOf("oudeWegGeblokkeerd(") < del.indexOf("ontkoppelKanaal(") && /blok[\s\S]{0,80}status: 409/.test(post) && /blok[\s\S]{0,80}status: 409/.test(del));
+    check("OW9 een bezet account (23505) is een rustige 409, geen databasemelding", post.includes("AccountBezetFout") && /AccountBezetFout\)[^\n]*409/.test(post)
+      && /23505[\s\S]{0,200}AccountBezetFout/.test(readFileSync(join(wortel, "lib/sync/kanaal-koppeling.ts"), "utf8")));
+  }
+
   // ── Domeincontrole ─────────────────────────────────────────────────────────
   {
     const boek = (id: string, clientId: string, accountId: string, domein: string): GrootboekRij => ({
       id, clientId, platform: "meta", accountId, stand: "gekoppeld", bron: "automatisch", kans: 0.97,
       bewijs: { regels: [{ signaal: "domein", richting: "voor", gewicht: 4, tekst: `Advertenties gaan naar hetzelfde domein: ${domein}` }] },
-      gemaaktAt: "2026-12-01", gemaaktDoor: null, ongedaanAt: null, controleAt: null, controleAfwijking: null,
+      gemaaktAt: "2026-12-01", gemaaktDoor: null, ongedaanAt: null, vorigeStand: null, controleAt: null, controleAfwijking: null,
     });
     const cat = (accountId: string, domeinen: string[]): CatalogusRegel => ({
-      platform: "meta", accountId, naam: null, valuta: null, tijdzone: null, status: "ACTIVE", customerId: null, domeinen, merknamen: [],
-      tagdomeinen: [], telefoons: [], actief: null, signalenGelezen: true, opgehaaldAt: null,
+      platform: "meta", accountId, naam: null, valuta: null, tijdzone: null, status: "ACTIVE", customerId: null, domeinen, hoofddomein: domeinen[0] ?? null, merknamen: [],
+      tagdomeinen: [], telefoons: [], actief: null, signalenGelezen: true, opgehaaldAt: null, signalenAt: null,
     });
     const r = controleerDomeinen(
       [boek("1", "k1", "act_1", "acme.nl"), boek("2", "k2", "act_2", "zenith.nl"), boek("3", "k3", "act_3", "delta.nl"), boek("4", "k4", "act_4", "x.nl")],
@@ -257,6 +375,13 @@ async function main() {
     check("DC4 de uitkomst staat bij de koppeling", (nep.tabellen.kanaal_koppelingen[0].controle_afwijking as string[] | undefined)?.[0]?.includes("ander domein") === true, JSON.stringify(nep.tabellen.kanaal_koppelingen[0]));
     check("DC5 de melding gaat naar het platform (notify, alerts_log), niet naar een klant", meldingen.some((m) => m.includes("[alert]") && m.includes("afwijking"))
       && nep.tabellen.alerts_log?.some((r) => r.event_type === "koppeling_domein_afwijking" && r.client_id === null), JSON.stringify(nep.tabellen.alerts_log));
+    check("DC5b de melding (Slack) noemt geen klant-id en geen domein, alleen het aantal", kernfeitDomeinControle(1) === meldingen.find((m) => m.includes("afwijking"))?.match(/Kanaalkoppelingen:[^\n]*/)?.[0]
+      && !meldingen.join(" ").includes("gads-2") && !meldingen.join(" ").includes("acme.nl") && !JSON.stringify(nep.tabellen.alerts_log).includes("gads-2"), JSON.stringify(meldingen));
+    const zin = controleProbleem("meta", ["ander domein: account acme.nl; klant zenith.nl"]);
+    check("DC8 voor het platform: in de bel (rood) en in Beheer, Datastand per klant", zin.includes("domeincontrole wijkt af") && zin.includes("acme.nl")
+      && syncMeldingen([{ clientId: "gads-2", naam: "Zenith Tuin", kanaal: "meta", laatsteSync: null, laatsteGeslaagd: null, status: "active", fout: null, probleem: zin }])[0]?.severity === "critical");
+    const pd = readFileSync(join(import.meta.dirname, "..", "sync", "platform-datastand.ts"), "utf8");
+    check("DC9 leesPlatformDatastand leest de controle uit het grootboek", /from\("kanaal_koppelingen"\)[\s\S]{0,120}controle_afwijking/.test(pd) && pd.includes("controleProbleem("));
     const gebruiker = await leesMatrix(sb(nep.db), gA);
     check("DC6 een gebruiker ziet de controle niet", gebruiker.beschikbaar && !JSON.stringify(gebruiker.matrix).includes("ander domein"));
     const platform = await leesMatrix(sb(nep.db), { ...gA, isPlatform: true });
@@ -300,6 +425,7 @@ async function main() {
     check("RT6 de cron staat (nog) niet gepland", !vercel.includes("kanaal-domeincontrole"));
   }
 
+  delete process.env.KANAAL_AUTOMATISCH;
   console.log(`\nkanalen-route: ${passed} geslaagd, ${failed} mislukt`);
   if (failed > 0) process.exit(1);
 }

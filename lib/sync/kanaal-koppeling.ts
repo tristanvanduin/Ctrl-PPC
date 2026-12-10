@@ -109,9 +109,19 @@ export function koppelRij(verzoek: KoppelVerzoek, nu: string = new Date().toISOS
 
 // ── Schrijven ───────────────────────────────────────────────────────────────
 
+/** Het account hangt al bij een andere klant (de unieke index van migratie 137: een account bij een klant). */
+export class AccountBezetFout extends Error {
+  constructor() {
+    super("Dit account is al aan een andere klant gekoppeld.");
+  }
+}
+
 export async function koppelKanaal(supabase: SupabaseClient, verzoek: KoppelVerzoek): Promise<void> {
   const { tabel, rij } = koppelRij(verzoek);
   const { error } = await supabase.from(tabel).upsert(rij, { onConflict: "client_id" });
+  // 23505: de unieke index op het account-id (migratie 137). Geen ruwe databasemelding naar de gebruiker; welke klant
+  // het is, zeggen we niet (die kan van een ander bureau zijn).
+  if (error && (error as { code?: string }).code === "23505") throw new AccountBezetFout();
   if (error) throw new DataLaagFout(`${tabel} (koppelen)`, error.message);
 }
 

@@ -6,7 +6,7 @@
 // platforms zo antwoorden. Dat is pas met een echt account te toetsen (docs/kanalen-koppelen.md, "Open").
 
 import { META_GRAPH_BASE } from "@/lib/meta/api-version";
-import { CATALOGUS_GELEZEN, isBruikbaarAccount, linkedinCatalogus, metaCatalogus, microsoftCatalogus, type Haal } from "./catalogus";
+import { CATALOGUS_GELEZEN, META_CREATIE_VELDEN, isBruikbaarAccount, linkedinCatalogus, metaCatalogus, microsoftCatalogus, signaalVolgorde, type Haal } from "./catalogus";
 
 let passed = 0, failed = 0;
 function check(label: string, cond: boolean, detail = ""): void {
@@ -66,6 +66,33 @@ async function main() {
     check("M10 het token staat nooit in de URL, wel in de kop", verzoeken.every((v) => !v.url.includes("TOKEN-META"))
       && verzoeken.every((v) => (v.init?.headers as Record<string, string>)?.Authorization === "Bearer TOKEN-META"));
     check("M11 alleen GET (alleen lezen)", verzoeken.every((v) => !v.init?.method || v.init.method === "GET"));
+    check("M12 van een creatie alleen de pagina en de webadressen (veldselectie), niet de hele creatie",
+      verzoeken.filter((v) => v.url.includes("/adcreatives")).every((v) => new URL(v.url).searchParams.get("fields") === META_CREATIE_VELDEN)
+      && !/message|body|title|lead_gen|phone|call_to_action\{type/.test(META_CREATIE_VELDEN));
+    if (uit.ok) check("M13 hoofddomein: acme.nl (alle bruikbare adressen)", uit.rijen[0].hoofddomein === "acme.nl", JSON.stringify(uit.rijen[0]));
+  }
+
+  // ── Voorrang voor de signalen (review 10 december 2026, punt 4) ─────────────
+  {
+    const r = (accountId: string) => ({ accountId });
+    const rijen = ["a1", "a2", "a3", "a4"].map(r);
+    const signalenAt = new Map<string, string | null>([["a1", "2026-12-08T00:00:00Z"], ["a2", null], ["a3", "2026-11-01T00:00:00Z"]]);
+    const vastliggend = new Set(["a4"]);
+    check("V1 matchen: vastliggende accounts overslaan, eerst nooit gelezen, dan de oudste",
+      signaalVolgorde(rijen, { doel: "matchen", signalenAt, vastliggend }).map((x) => x.accountId).join() === "a2,a3,a1");
+    check("V2 controle: eerst de vastliggende, dan de rest", signaalVolgorde(rijen, { doel: "controle", signalenAt, vastliggend }).map((x) => x.accountId).join() === "a4,a2,a3,a1");
+    check("V3 zonder voorrang: de volgorde van het platform", signaalVolgorde(rijen, undefined).map((x) => x.accountId).join() === "a1,a2,a3,a4");
+    // Met de echte vuller: hoogstens één account met signalen, en dat is het nooit gelezen account, niet het eerste.
+    const { haal, verzoeken } = nepApi((url) => {
+      if (url.includes("/me/adaccounts")) return { body: { data: [{ id: "act_2001", name: "Een", account_status: 1 }, { id: "act_2002", name: "Twee", account_status: 1 }, { id: "act_2003", name: "Drie", account_status: 1 }] } };
+      if (url.includes("/adcreatives")) return { body: { data: [] } };
+      if (url.includes("/insights")) return { body: { data: [] } };
+      return null;
+    });
+    const uit = await metaCatalogus("T", { haal, maxSignaalAccounts: 1, voorrang: { doel: "matchen", vastliggend: new Set(["act_2002"]), signalenAt: new Map([["act_2001", "2026-12-01T00:00:00Z"], ["act_2003", null]]) } });
+    check("V4 de signalen gaan naar het account dat ze het langst mist, niet steeds naar de eerste",
+      uit.ok && uit.rijen.find((x) => x.accountId === "act_2003")!.signalenGelezen && !uit.rijen.find((x) => x.accountId === "act_2001")!.signalenGelezen
+      && !verzoeken.some((v) => v.url.includes("act_2002/")) && uit.signalenAfgekapt, JSON.stringify(uit));
   }
   {
     const { haal } = nepApi(() => ({ status: 401, body: { error: { message: "Invalid OAuth access token" } } }));

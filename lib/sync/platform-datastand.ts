@@ -11,6 +11,9 @@
 //   - de laatste Google-run mislukt (failed), onvolledig (partial) of op een verlopen toegang;
 //   - geen geslaagde sync in de laatste VERS_UREN (36) uur, of nog nooit, voor Google of een kanaal;
 //   - een kanaalkoppeling met een foutregel of op "expired".
+//   - een kanaalkoppeling waarbij de wekelijkse domeincontrole een afwijking vond (kanaal_koppelingen.controle_afwijking,
+//     migratie 137; lib/kanaal-koppelen/domeincontrole.ts): de advertenties gaan naar een ander domein dan dat van
+//     de klant, of het account staat niet meer in de catalogus. Zonder migratie 137: niets.
 // Demo- en toetsklanten tellen niet mee (die syncen niet).
 
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -115,8 +118,32 @@ export async function leesPlatformDatastand(db: SupabaseClient, nu: number = Dat
       uit.push({ ...basis, probleem: beoordeelSyncRegel(basis, nu) });
     }
   }
+  // De domeincontrole van de kanaalkoppelingen (migratie 137). Een afwijking is een probleem, ook als de sync zelf in
+  // orde is; zonder 137 (42P01) is er niets te melden.
+  const controle = await db.from("kanaal_koppelingen").select("client_id, platform, controle_afwijking")
+    .eq("stand", "gekoppeld").not("controle_afwijking", "is", null).order("client_id").limit(5000);
+  if (controle.error && !/42P01|does not exist|schema cache/i.test(`${(controle.error as { code?: string }).code ?? ""} ${controle.error.message}`)) {
+    throw new Error(`kanaal_koppelingen: ${controle.error.message}`);
+  }
+  for (const r of (controle.error ? [] : (controle.data ?? [])) as Array<Record<string, unknown>>) {
+    const afwijking = Array.isArray(r.controle_afwijking) ? r.controle_afwijking.filter((x): x is string => typeof x === "string" && x !== "") : [];
+    const id = String(r.client_id ?? "");
+    const kanaal = KANAAL_TABELLEN.find((k) => k === r.platform);
+    if (afwijking.length === 0 || !id || !telt(id) || !kanaal) continue;
+    const zin = controleProbleem(kanaal, afwijking);
+    const bestaand = uit.find((u) => u.clientId === id && u.kanaal === kanaal);
+    if (bestaand) bestaand.probleem = bestaand.probleem ? `${bestaand.probleem}; ${zin}` : zin;
+    else uit.push({ clientId: id, naam: namen.get(id) ?? id, kanaal, laatsteSync: null, laatsteGeslaagd: null, status: null, fout: null, probleem: zin });
+  }
+
   // Problemen eerst, dan op naam.
   return uit.sort((a, b) => Number(!!b.probleem) - Number(!!a.probleem) || a.naam.localeCompare(b.naam) || a.kanaal.localeCompare(b.kanaal));
+}
+
+/** Eén zin over de domeincontrole van een kanaalkoppeling. Puur. */
+export function controleProbleem(kanaal: (typeof KANAAL_TABELLEN)[number], afwijking: readonly string[]): string {
+  const naam = `${kanaal[0].toUpperCase()}${kanaal.slice(1)}-koppeling`;
+  return `${naam}: domeincontrole wijkt af (${korteFout(afwijking.join("; ")) ?? ""})`;
 }
 
 /** De meldingen voor de bel van de platformbeheerder: één per regel met een probleem. Puur. */
@@ -124,8 +151,8 @@ export function syncMeldingen(regels: readonly KlantSyncRegel[]): { clientId: st
   return regels.filter((r) => r.probleem).map((r) => ({
     clientId: r.clientId,
     clientName: r.naam,
-    // Mislukt of toegang kwijt is rood; onvolledig of te oud amber.
-    severity: /mislukt|verlopen|nooit/.test(r.probleem ?? "") ? "critical" as const : "warning" as const,
+    // Mislukt, toegang kwijt of een afwijkende domeincontrole is rood; onvolledig of te oud amber.
+    severity: /mislukt|verlopen|nooit|domeincontrole/.test(r.probleem ?? "") ? "critical" as const : "warning" as const,
     message: r.fout ? `${r.probleem}. ${r.fout}` : r.probleem!,
   }));
 }

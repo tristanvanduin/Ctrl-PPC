@@ -18,8 +18,15 @@ controle **niet gepland**.
    voorstellen bevestigen". Bij de klant (Instellingen van de klant) staat alleen welke kanalen er hangen, met een link.
 6. **Veiligheid**: elke koppeling in het grootboek (`kanaal_koppelingen`: wie of wat, wanneer, kans, bewijs), met één klik
    ongedaan; in de database "één account bij één klant" (uniek per platform op het account-id, ook in de drie
-   koppeltabellen) en "alleen het eigen bureau" (trigger en functies); de wekelijkse domeincontrole meldt de
-   platformbeheerder (Slack via `notify`), gebruikers zien niets.
+   koppeltabellen) en "alleen het eigen bureau" (trigger en functies); de wekelijkse domeincontrole zet zijn uitkomst
+   per koppeling in het grootboek, en de platformbeheerder ziet afwijkingen in de meldingenbel en in Beheer, "Datastand
+   per klant" (`lib/sync/platform-datastand.ts`); de melding via `notify` (alerts_log, Slack als ingesteld) noemt alleen
+   het aantal, geen klant of domein. Gebruikers zien niets: het grootboek is via de API alleen voor het platform
+   leesbaar (migratie 137), de app leest het met de service-rol.
+7. **Automatisch koppelen staat standaard UIT** (`KANAAL_AUTOMATISCH`, `schakelaar.ts`; alleen precies `aan` zet hem
+   aan). De eerste echte ronde is alleen voorstellen; een voorstel waarbij alle regels kloppen heet "zeker" en zegt in het
+   scherm dat automatisch koppelen nog uit staat. Aanzetten in Vercel pas als de eigenaar de eerste voorstellen naast de
+   bevestigingen heeft gelegd.
 
 ## De matcherregels
 
@@ -33,21 +40,54 @@ Soort en rangorde van de signalen: **eigenaar 10 december 2026**. De getallen: *
 | beide kanten hebben domeinen, geen enkel gedeeld | (afgeleid) | -2,0 |
 | accountnaam, opgeschoond, gelijkenis >= 0,8 | sterk | +2,5 |
 | accountnaam, gelijkenis >= 0,5 | (afgeleid) | +1,0 |
-| merknaam (Meta-pagina; LinkedIn/Microsoft nog niet gelezen) tegen naam en domeinlabel | sterk | +2,5 |
+| merknaam (Meta-pagina; LinkedIn/Microsoft nog niet gelezen) tegen de naam of de merkzoekwoorden van de klant | sterk | +2,5 |
+| merknaam tegen het label van een domein van de klant, alleen zonder gedeeld domein; nooit tweede signaal | (afgeleid) | +1,0 |
 | domein van pixel/tag/merchant (nog niet gelezen) | sterk | +2,5 |
 | telefoonnummer (nog niet gelezen) | middel | +1,5 |
 | valuta gelijk / anders | zwak voor / zwaar tegen | +0,3 / -3,0 |
 | tijdzone gelijk / anders | zwak voor / zwaar tegen | +0,2 / -2,0 |
+| land in beide namen, verschillend ("Acme BE" tegen "Acme NL"; land van de klant uit de naam, anders zijn landdomein) | (afgeleid, review) | -2,0 |
 | beide actief in de laatste 30 dagen | zwak | +0,3 |
 
 Wat dat geeft: domein + naam 0,97; domein alleen 0,73; naam alleen 0,38; half gelijke naam 0,12; naam gelijk maar
 domein anders 0,08; domein + naam met andere valuta 0,62; domein met andere valuta 0,12.
 
-**Automatisch** (eigenaar, bindend) alleen als alles klopt: domein exact gelijk; een tweede signaal (naam >= 0,8 of
-merknaam); de tweede kandidaat ligt minstens **AUTO_MARGE = 0,25** lager, aan beide kanten; geen tweede account en geen
-tweede klant op hetzelfde domein (landen); geen andere valuta of tijdzone (eigen afleiding: "zwaar tegen" houdt ook
-automatisch tegen); en kans >= **AUTO_MIN_KANS = 0,9** (eigen afleiding, vangrail). Hoogstens 100 per ronde.
-**Voorstel**: kans >= **VOORSTEL_DREMPEL = 0,3** (eigen afleiding). Daaronder: open.
+**Automatisch** (eigenaar, bindend; aangescherpt na de review van 10 december 2026) alleen als alles klopt, en alleen
+met `KANAAL_AUTOMATISCH=aan`:
+
+1. het domein is exact gelijk, en het is aan BEIDE kanten het **hoofddomein** (minstens de helft van de eindadressen,
+   `domeinProfiel`): een partnerdomein waar een klant ook naar linkt, telt niet;
+2. een tweede signaal: naam >= 0,8, of een merknaam van het account die past bij de **naam of de merkzoekwoorden** van
+   de klant (niet bij het domeinlabel: dat is hetzelfde bewijs als het domein);
+3. de tweede kandidaat ligt minstens **AUTO_MARGE = 0,25** lager, aan beide kanten;
+4. geen tweede account en geen tweede klant op hetzelfde domein (landen);
+5. geen ANDERE klant van het bureau met een naam die sterk (>= 0,8) op het account lijkt (moederbedrijf en outlet);
+6. geen ANDER account met een naam die sterk op de klant lijkt (een tweeling zonder gelezen signalen, of van een ander
+   land);
+7. geen land-twijfel: noemt het account een land en is het land van de klant niet bekend (naam of landdomein), dan geen
+   automatisch; noemen beide een ander land, dan is dat hard tegen;
+8. geen andere valuta, tijdzone of land (hard tegen);
+9. niet eerder ongedaan gemaakt: een ongedaan gemaakte koppeling komt hooguit als voorstel terug (`ongedaan` in
+   `matcherInvoer`);
+10. kans >= **AUTO_MIN_KANS = 0,9** (vangrail). Hoogstens 100 per ronde.
+
+**Voorstel**: kans >= **VOORSTEL_DREMPEL = 0,3** (eigen afleiding). Daaronder: open. Elke regel die automatisch
+tegenhoudt staat als reden bij het voorstel.
+
+De tegenvoorbeelden uit de review staan als eigen geval in `lib/kanaal-koppelen/__matcher_test.ts` (TV-a t/m TV-d);
+alle vier gingen onder de vorige regels automatisch:
+
+| Geval | Vorige uitkomst | Nu |
+|---|---|---|
+| (a) moederbedrijf: klant Acme Shop (acme.nl) en klant Acme Outlet zonder Google; account "Acme Outlet" op acme.nl, pagina "Acme" | automatisch naar Acme Shop (0,992) | voorstel (0,909): geen tweede signaal, een andere klant lijkt sterk op het account |
+| (b) partnerdomein: reisbureau met 20% van zijn adressen naar tui.nl; account "TUI Nederland", pagina "TUI" | automatisch (0,978) | voorstel (0,786): tui.nl is niet het hoofddomein van de klant, geen tweede signaal |
+| (c) klant Acme (acme.com), account "Acme Belgie" op acme.com | automatisch (0,978) | voorstel (0,978): het account noemt een land, van de klant is het niet bekend |
+| (d) klant Acme NL; "Acme BE" met signalen, "Acme NL" zonder | automatisch naar BE (0,978) | voorstel (0,858): ander land, een ander account lijkt sterk op de klant |
+
+**Signalen per ronde** (`SignaalVoorrang` in `catalogus.ts`): hoogstens 80 accounts per platform krijgen hun signalen.
+Bij "Accounts opnieuw zoeken" slaan we accounts over die al vastliggen (grootboek of koppeltabel) en gaan accounts
+zonder signalen voor, dan die met de oudste (`signalen_at`). De wekelijkse domeincontrole doet het omgekeerd: eerst de
+gekoppelde accounts (die worden gecontroleerd), oudste eerst.
 
 Toewijzen is gulzig van hoog naar laag met een vaste volgorde: uitlegbaar per vakje. Waar een optimale toewijzing anders
 zou kiezen, liggen twee paren dicht bij elkaar, en dan houdt de marge automatisch tegen.
@@ -58,25 +98,51 @@ Het scherm zegt dat koppelen per bureau nog niet aan staat en toont een gemarkee
 de echte matcher). Elke schrijfactie: 503, zonder platformaanroep. De domeincontrole doet niets. De oude weg per klant
 (`/api/kanaal-koppeling`, Instellingen) werkt zoals vandaag.
 
+## De oude weg per klant
+
+Met migratie 137 weigert `/api/kanaal-koppeling` (Instellingen van de klant) met 409 een koppeling die in het
+grootboek staat te ontkoppelen of te wijzigen, en een account uit het grootboek bij een andere klant te zetten
+(`oudeWegGeblokkeerd`); dat gaat via het scherm Koppelingen. Een account dat al bij een andere klant hangt (de unieke
+index, 23505) is een rustige 409 ("Dit account is al aan een andere klant gekoppeld."), geen databasemelding. Een
+koppeling van vóór die blokkade die uit de pas loopt, markeert de matrix (`uitDePas`).
+
+## Een klant verwijderen
+
+`client_id` in het grootboek is `on delete cascade`: met de klant verdwijnt zijn grootboek, zoals zijn koppelingen en
+de rest van zijn gegevens (privacyverklaring, paragraaf 4 en 7: verwijderen is alles van de klant). Bewust niet
+`set null` of archiveren: een grootboek met de account-id's van een verwijderde klant bewaren is bewaren zonder doel, en
+een rij zonder klant zou het account in de unieke index vasthouden. Wie de geschiedenis wil houden, archiveert de klant.
+
 ## Open
 
 - **Live-ongetest**: elke aanvraag bij Meta, LinkedIn en Microsoft (`catalogus.ts`). Met een echt account te toetsen:
-  de vorm van `/me/adaccounts` en `/act_x/adcreatives` (en of `object_story_spec` onder `ads_read` de link geeft), of de
-  paginanaam (`?ids=`) zonder extra toestemming leesbaar is, `adAccounts/{id}/creatives` bij LinkedIn (en waar de
-  landingspagina in het antwoord staat), `Account/Query` en `Ads/QueryByAdGroupId` bij Microsoft (paden van de REST-API).
-- **Niet gelezen**: telefoonnummers, pixel- en Insight-tagdomeinen, de LinkedIn-bedrijfspagina (vraagt een andere
-  scope), de Microsoft-bedrijfsnaam. De matcher kent de signalen; de catalogus vult ze leeg. Elk nieuw veld eerst in de
-  privacytekst (2.2, beide talen) en in G16 van `lib/juridisch/__juridisch_test.ts`.
-- **Klantkant**: de domeinen komen uit `google_ads_ad_meta` (de nachtsync). Een klant zonder Google-advertenties heeft
-  geen domein en krijgt dus hoogstens een voorstel op naam. Tijdzone en telefoon van de klant zijn niet bekend.
-- **Geen volledige Public Suffix List** (`domein.ts`): een suffix die niet in de korte lijst staat, geeft een te kort
-  domein. Twee klanten die daardoor "gelijk" lijken, maken het nooit automatisch (gedeeld domein), maar wel een voorstel.
-- **De oude weg** (`/api/kanaal-koppeling`) schrijft buiten het grootboek; die koppelingen staan in de matrix als
-  "buiten dit scherm gekoppeld", zonder "Ongedaan maken". De unieke indexen van 137 gelden ook daar.
+  de vorm van `/me/adaccounts` en `/act_x/adcreatives` (en of de veldselectie `META_CREATIE_VELDEN` onder `ads_read` de
+  link geeft), of de paginanaam (`?ids=`) zonder extra toestemming leesbaar is, `adAccounts/{id}/creatives` bij LinkedIn
+  (en waar de landingspagina in het antwoord staat), `Account/Query` en `Ads/QueryByAdGroupId` bij Microsoft (paden van
+  de REST-API). LinkedIn en Microsoft kennen geen veldselectie: hun antwoord kan advertentieteksten bevatten; wij houden
+  alleen de webadressen over (getoetst in G16 van `lib/juridisch/__juridisch_test.ts`).
+- **Niet gelezen (ontwerp eigenaar, nog niet gebouwd)**: pixel-, Insight-tag- en merchantdomeinen, telefoonnummers aan
+  de kant van het account, de LinkedIn-bedrijfspagina (vraagt een andere scope), de Microsoft-bedrijfsnaam. De matcher
+  kent de signalen; de catalogus vult ze leeg. Elk nieuw veld eerst in de privacytekst (2.2, beide talen) en in G16.
+- **Klantkant**: de domeinen en het hoofddomein komen uit `google_ads_ad_meta`, de merknamen uit de zoekwoorden van de
+  merkcampagnes (`ads_keyword_inventaris`, `isMerkCampagne`), de valuta uit `accounts`. NIET: de **tijdzone** van de klant
+  (de sync bewaart de tijdzone van het Google-account niet; nodig: een kolom in de sync, bijvoorbeeld bij de
+  bureau-tijdzone van taak 33) en zijn **telefoonnummer** (geen bron in de database). Tot dan telt tijdzone alleen als
+  beide kanten hem hebben, dus nooit. Een klant zonder Google-advertenties heeft geen domein en krijgt hoogstens een
+  voorstel op naam.
+- **Geen volledige Public Suffix List** (`domein.ts`): er staat geen PSL-pakket in de dependencies; de korte lijst is
+  aangevuld (bouwers en winkelplatforms met een subdomein per klant, co.nl, com.de). Een suffix die er niet in staat,
+  geeft een te kort domein; dat maakt hooguit een voorstel (twee klanten op één domein is nooit automatisch).
+- **Gedeelde accounts tussen bureaus (open vraag voor de eigenaar)**: een account dat twee bureaus allebei zien
+  (bijvoorbeeld een adverteerder die van bureau wisselde en de oude toegang niet introk), kan het bureau dat het eerst
+  koppelt claimen. De weigering bij het tweede (409 "al aan een andere klant gekoppeld") verraadt dat het account elders
+  hangt, zonder te zeggen waar. Te beslissen: mag dat, of moet een claim over de bureaugrens heen door het platform?
 - **Plannen**: de wekelijkse controle (`/api/cron/kanaal-domeincontrole`) staat niet in `vercel.json`; de regel staat
   in de kop van de route. Pas na 137 en met akkoord.
 - **Automatisch na het koppelen van een platform**: de eerste zoekronde start nu met de knop "Accounts opnieuw zoeken"
   (of de wekelijkse ronde); de OAuth-callback van Meta, LinkedIn en Microsoft roept hem (nog) niet aan.
 - **De domeincontrole** kijkt alleen naar koppelingen in het grootboek, niet naar koppelingen van de oude weg.
-- **De gewichten** zijn niet geijkt op echte bureaus; na de eerste echte ronde de voorstellen naast de bevestigingen
-  leggen (het grootboek heeft kans en bewijs per koppeling).
+- **De gewichten** zijn niet geijkt op echte bureaus; na de eerste echte ronde (met automatisch uit) de voorstellen naast
+  de bevestigingen leggen (het grootboek heeft kans en bewijs per koppeling), en pas dan `KANAAL_AUTOMATISCH=aan`.
+- **De SQL-proef van 137** (`scripts/proef-137/`) draait de migratie echt tegen een wegwerp-Postgres; hij zit niet in
+  `scripts/gates.sh` (hij heeft een lokale Postgres nodig).

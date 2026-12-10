@@ -33,7 +33,7 @@
 
 import { META_GRAPH_BASE } from "@/lib/meta/api-version";
 import { LINKEDIN_API_VERSION } from "@/lib/linkedin/sync";
-import { domeinenUitUrls, urlsUitJson } from "./domein";
+import { domeinProfiel, urlsUitJson } from "./domein";
 import type { Platform } from "./matcher";
 
 /** Wat een catalogusrij draagt (kanaal_accountcatalogus, migratie 137). */
@@ -48,6 +48,8 @@ export interface CatalogusRij {
   /** Alleen Microsoft: het customer-id boven het account. */
   customerId: string | null;
   domeinen: string[];
+  /** Het domein van minstens de helft van de eindadressen (domeinProfiel), of null. */
+  hoofddomein: string | null;
   merknamen: string[];
   tagdomeinen: string[];
   telefoons: string[];
@@ -69,8 +71,35 @@ const MAX_CAMPAGNES_MICROSOFT = 3;
 
 export type Haal = (url: string, init?: RequestInit) => Promise<Response>;
 
+/**
+ * Welke accounts deze ronde hun signalen krijgen (review 10 december 2026: het waren altijd dezelfde eerste 80).
+ *   matchen   accounts die al vastliggen (gekoppeld in het grootboek of in een koppeltabel) slaan we over; van de rest
+ *             eerst de accounts zonder signalen, dan die met de oudste signalen.
+ *   controle  de wekelijkse domeincontrole: eerst de vastliggende accounts (die worden gecontroleerd), oudste eerst,
+ *             daarna de rest zoals bij matchen. Zonder verse signalen zou de controle niets meer zien.
+ */
+export interface SignaalVoorrang {
+  doel: "matchen" | "controle";
+  /** account-id -> wanneer de signalen het laatst gelezen zijn (ISO), of null/ontbrekend = nooit. */
+  signalenAt: ReadonlyMap<string, string | null>;
+  /** account-id's die al bij een klant horen. */
+  vastliggend: ReadonlySet<string>;
+}
+
+/** Puur: de volgorde waarin de accounts hun signalen krijgen (zie SignaalVoorrang). */
+export function signaalVolgorde<T extends Pick<CatalogusRij, "accountId">>(rijen: readonly T[], v: SignaalVoorrang | undefined): T[] {
+  if (!v) return [...rijen];
+  const leeftijd = (r: T) => { const at = v.signalenAt.get(r.accountId); const t = at ? Date.parse(at) : NaN; return Number.isFinite(t) ? t : -Infinity; };
+  const opLeeftijd = (xs: T[]) => xs.map((r, i) => ({ r, i })).sort((a, b) => leeftijd(a.r) - leeftijd(b.r) || a.i - b.i).map((x) => x.r);
+  const vast = rijen.filter((r) => v.vastliggend.has(r.accountId));
+  const vrij = rijen.filter((r) => !v.vastliggend.has(r.accountId));
+  return v.doel === "controle" ? [...opLeeftijd(vast), ...opLeeftijd(vrij)] : opLeeftijd(vrij);
+}
+
 export interface VulOpties {
   haal?: Haal;
+  /** Welke accounts eerst hun signalen krijgen (zonder: in de volgorde van het platform). */
+  voorrang?: SignaalVoorrang;
   maxAccounts?: number;
   maxSignaalAccounts?: number;
   /** Absolute tijd (ms) waarna geen nieuwe signaalaanvraag meer start. */
@@ -130,7 +159,7 @@ async function metSignalen(
   const nu = opties.nu ?? Date.now;
   let n = 0;
   let afgekapt = false;
-  for (const r of rijen) {
+  for (const r of signaalVolgorde(rijen, opties.voorrang)) {
     if (!isBruikbaarAccount(r)) continue;
     if (n >= max || (opties.deadlineMs !== undefined && nu() >= opties.deadlineMs)) { afgekapt = true; break; }
     n += 1;
@@ -142,6 +171,14 @@ async function metSignalen(
 }
 
 // ── Meta ────────────────────────────────────────────────────────────────────
+
+/**
+ * De velden van een advertentiecreatie die we vragen: alleen de pagina en de webadressen (veldselectie van de Graph
+ * API), niet de hele creatie met teksten, belknoppen of leadformulieren (review 10 december 2026). Wat er toch in het
+ * antwoord staat, gebruikt alleen urlsUitJson: http(s)-adressen, waarvan alleen het domein blijft.
+ */
+export const META_CREATIE_VELDEN =
+  "object_story_spec{page_id,link_data{link},video_data{call_to_action{value{link}}},template_data{link}},asset_feed_spec{link_urls{website_url}},link_url";
 
 export async function metaCatalogus(accessToken: string, opties: VulOpties = {}): Promise<CatalogusUitkomst> {
   const haal = opties.haal ?? fetch;
@@ -160,7 +197,7 @@ export async function metaCatalogus(accessToken: string, opties: VulOpties = {})
         rijen.push({
           platform: "meta", accountId: `act_${m[1]}`, naam: tekst(a.name), valuta: valutaCode(a.currency),
           tijdzone: tekst(a.timezone_name), status: typeof a.account_status === "number" ? META_STATUS[a.account_status] ?? String(a.account_status) : null,
-          customerId: null, domeinen: [], merknamen: [], tagdomeinen: [], telefoons: [], actief: null, signalenGelezen: false,
+          customerId: null, domeinen: [], hoofddomein: null, merknamen: [], tagdomeinen: [], telefoons: [], actief: null, signalenGelezen: false,
         });
       }
       const paging = data.paging as { next?: unknown } | undefined;
@@ -172,9 +209,9 @@ export async function metaCatalogus(accessToken: string, opties: VulOpties = {})
 
   const s = await metSignalen(rijen, opties, async (r) => {
     const creaties = await json(haal,
-      `${META_GRAPH_BASE}/${r.accountId}/adcreatives?fields=object_story_spec,link_url,asset_feed_spec&limit=50`, init, "Meta adcreatives");
+      `${META_GRAPH_BASE}/${r.accountId}/adcreatives?fields=${META_CREATIE_VELDEN}&limit=50`, init, "Meta adcreatives");
     const items = lijst(creaties.data);
-    r.domeinen = domeinenUitUrls(items.flatMap((c) => urlsUitJson(c))).map((d) => d.domein);
+    Object.assign(r, domeinProfiel(items.flatMap((c) => urlsUitJson(c))));
     const paginaIds = [...new Set(items.map((c) => tekst((c.object_story_spec as Record<string, unknown> | undefined)?.page_id)).filter((x): x is string => !!x && /^\d+$/.test(x)))].slice(0, 5);
     if (paginaIds.length > 0) {
       try {
@@ -214,7 +251,7 @@ export async function linkedinCatalogus(accessToken: string, opties: VulOpties =
         rijen.push({
           platform: "linkedin", accountId: `urn:li:sponsoredAccount:${id}`, naam: tekst(a.name), valuta: valutaCode(a.currency),
           tijdzone: null, status: tekst(a.status), customerId: null,
-          domeinen: [], merknamen: [], tagdomeinen: [], telefoons: [], actief: tekst(a.status) === "ACTIVE" ? null : false, signalenGelezen: false,
+          domeinen: [], hoofddomein: null, merknamen: [], tagdomeinen: [], telefoons: [], actief: tekst(a.status) === "ACTIVE" ? null : false, signalenGelezen: false,
         });
       }
       if (afgekapt || items.length < 100) break;
@@ -226,7 +263,7 @@ export async function linkedinCatalogus(accessToken: string, opties: VulOpties =
   const s = await metSignalen(rijen, opties, async (r) => {
     const id = r.accountId.slice("urn:li:sponsoredAccount:".length);
     const creaties = await json(haal, `${LINKEDIN_REST}/adAccounts/${id}/creatives?q=criteria&pageSize=50`, init, "LinkedIn creatives");
-    r.domeinen = domeinenUitUrls(lijst(creaties.elements).flatMap((c) => urlsUitJson(c))).map((d) => d.domein);
+    Object.assign(r, domeinProfiel(lijst(creaties.elements).flatMap((c) => urlsUitJson(c))));
   });
   return { ok: true, rijen, metSignalen: s.metSignalen, lijstAfgekapt: afgekapt, signalenAfgekapt: s.afgekapt };
 }
@@ -264,7 +301,7 @@ export async function microsoftCatalogus(cfg: MicrosoftCatalogusConfig, opties: 
       rijen.push({
         platform: "microsoft", accountId: id, naam: tekst(a.Name), valuta: null, tijdzone: null,
         status: tekst(a.AccountLifeCycleStatus), customerId: cfg.customerId,
-        domeinen: [], merknamen: [], tagdomeinen: [], telefoons: [], actief: null, signalenGelezen: false,
+        domeinen: [], hoofddomein: null, merknamen: [], tagdomeinen: [], telefoons: [], actief: null, signalenGelezen: false,
       });
     }
   } catch (e) {
@@ -290,7 +327,7 @@ export async function microsoftCatalogus(cfg: MicrosoftCatalogusConfig, opties: 
         { AdGroupId: Number(groep.Id), AdTypes: ["ResponsiveSearch", "ExpandedText", "ResponsiveAd"] }, r.accountId, "Microsoft Ads");
       urls.push(...lijst(ads.Ads).flatMap((a) => urlsUitJson(a.FinalUrls ?? a)));
     }
-    r.domeinen = domeinenUitUrls(urls).map((d) => d.domein);
+    Object.assign(r, domeinProfiel(urls));
     r.actief = lijst(camp.Campaigns).some((c) => tekst(c.Status) === "Active") ? true : null;
   });
   return { ok: true, rijen, metSignalen: s.metSignalen, lijstAfgekapt: afgekapt, signalenAfgekapt: s.afgekapt };

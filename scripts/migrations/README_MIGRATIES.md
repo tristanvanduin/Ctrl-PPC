@@ -179,9 +179,12 @@ registreert elke toegepaste migratie met checksum in schema_migrations.
   uitkomst van de domeincontrole). Unieke indexen "een account bij een klant" in het grootboek en in meta_connections,
   linkedin_connections en microsoft_connections (status niet disabled; op 10 december 2026 geen dubbelen), een trigger
   "alleen het eigen bureau", en twee functies (vastleggen, ongedaan) die grootboek en koppeltabel in een transactie
-  schrijven; alleen de service-rol mag ze uitvoeren. RLS: lezen binnen het eigen bureau (catalogus: app_ziet_hele_bureau;
-  grootboek: app_zichtbare_klanten), schrijven alleen de service-rol. Zonder 137: scherm met voorbeeld, 503 op elke
-  schrijfactie, geen platformaanroep. Privacy: paragraaf 2.2 en 4 in beide talen (G15). Na het draaien: schemafoto
+  schrijven; alleen de service-rol mag ze uitvoeren. RLS: de catalogus leesbaar binnen het eigen bureau voor wie het hele
+  bureau ziet (app_ziet_hele_bureau); het grootboek (met de domeincontrole en het bewijs) via de API alleen voor het
+  platform (review 10 december 2026); schrijven alleen de service-rol. Catalogus ook met hoofddomein en signalen_at.
+  Klant verwijderd: zijn grootboek gaat mee (on delete cascade, bewust). Zonder 137: scherm met voorbeeld, 503 op elke
+  schrijfactie, geen platformaanroep. Privacy: paragraaf 2.2 en 4 in beide talen (G16). Proef tegen een wegwerp-Postgres
+  (met zelftest): bash scripts/proef-137/proef.sh, geslaagd op 10 december 2026. Na het draaien: schemafoto
   verversen en beide tabellen uit KLAARGEZET halen. Uitleg: docs/kanalen-koppelen.md. Draaien pas met akkoord.
 
 - 138 voorwaarden_aanvaardingen: GEDRAAID op 10 december 2026 (akkoord eigenaar; nagekeken: RLS aan, geen rechten voor

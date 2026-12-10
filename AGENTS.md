@@ -315,12 +315,19 @@ ruimte meer voor bestaande klanten op Explorer-toegang): `docs/google-accountkeu
 Sinds 10 december 2026 (besluit eigenaar) koppelt een bureau Meta, LinkedIn en Microsoft één keer op bureauniveau, en
 zoekt `lib/kanaal-koppelen/` per klant het account: een accountcatalogus per bureau (`catalogus.ts`, alleen met de eigen
 bureaukoppeling, `*CredentialsVoorBureau`), een matcher op kans (`matcher.ts`: domein zeer sterk, naam en merk sterk,
-valuta en tijdzone zwaar tegen), één-op-één toewijzen, automatisch alleen bij domein + tweede signaal + marge en nooit
-bij een gedeeld domein, de rest voorstel of handmatig op `/settings/koppelingen`. Elke koppeling in het grootboek, met
-één klik ongedaan. Migratie 137 is NIET GEDRAAID (beperkte modus: scherm met voorbeeld, 503 op schrijven); de wekelijkse
-domeincontrole (`/api/cron/kanaal-domeincontrole`) staat niet in `vercel.json`. Een nieuw gelezen veld bij een platform:
-eerst paragraaf 2.2 in beide talen, dan G16 in `lib/juridisch/__juridisch_test.ts`. Regels, drempels en open punten:
-`docs/kanalen-koppelen.md`.
+valuta, tijdzone en land zwaar tegen), één-op-één toewijzen, de rest voorstel of handmatig op `/settings/koppelingen`.
+Elke koppeling in het grootboek, met één klik ongedaan. **Automatisch koppelen staat standaard UIT**
+(`KANAAL_AUTOMATISCH=aan` zet hem aan, `schakelaar.ts`): de eerste echte ronde is alleen voorstellen. Ook aan alleen bij
+een gedeeld HOOFDDOMEIN plus tweede signaal (naam, of merk tegen naam of merkzoekwoorden, nooit tegen het domeinlabel),
+marge, en zonder twijfel (gedeeld domein, land, een andere klant of een ander account met een sterk gelijkende naam,
+eerder ongedaan gemaakt). Nieuw tegenvoorbeeld: eerst in `__matcher_test.ts`, dan de regels. Migratie 137 is NIET
+GEDRAAID (beperkte modus: scherm met voorbeeld, 503 op schrijven); de proef ertegen: `bash scripts/proef-137/proef.sh`
+(wegwerp-Postgres, met zelftest; niet in de poorten). Het grootboek is via de API alleen voor het platform leesbaar; de
+domeincontrole ziet het platform in de bel en in Beheer, "Datastand per klant". Met 137 weigert de oude weg per klant
+(`/api/kanaal-koppeling`) een koppeling uit het grootboek (409). De wekelijkse domeincontrole
+(`/api/cron/kanaal-domeincontrole`) staat niet in `vercel.json`. Een nieuw gelezen veld bij een platform: eerst
+paragraaf 2.2 in beide talen, dan G16 in `lib/juridisch/__juridisch_test.ts` (op gedrag: wat bewaard wordt). Regels,
+drempels en open punten: `docs/kanalen-koppelen.md`.
 
 ## Syncen en syncstatus: alleen de platformbeheerder
 

@@ -89,6 +89,13 @@ export function maakNepDb(start: Record<string, Rij[]>, opties: { ontbrekend?: s
       eq: (k: string, v: unknown) => { filters.push((r) => r[k] === v); return q; },
       neq: (k: string, v: unknown) => { filters.push((r) => r[k] !== v); return q; },
       in: (k: string, v: unknown[]) => { filters.push((r) => v.includes(r[k])); return q; },
+      // Alleen de vorm "kolom.ilike.%tekst%,kolom.ilike.%tekst%" (leesKlantSignalen).
+      or: (expr: string) => {
+        const delen = expr.split(",").map((d) => /^([a-z_]+)\.ilike\.%(.*)%$/.exec(d)).filter((m): m is RegExpExecArray => !!m);
+        filters.push((r) => delen.some(([, k, w]) => String(r[k] ?? "").toLowerCase().includes(w.toLowerCase())));
+        return q;
+      },
+      not: (k: string, op: string, v: unknown) => { filters.push((r) => (op === "is" ? r[k] != v : r[k] !== v)); return q; },
       order: (k: string, o?: { ascending?: boolean }) => { sorteer.push([k, o?.ascending !== false]); return q; },
       range: (a: number, b: number) => { van = a; tot = b; return q; },
       limit: (n: number) => { limiet = n; return q; },

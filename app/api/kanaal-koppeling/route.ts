@@ -19,8 +19,9 @@ import { realServerClient, supabaseForClient, isDemoRequest } from "@/lib/demo/s
 import { dataFoutNaarResponse } from "@/lib/analysis/db-veilig";
 import {
   leesKanaalKoppelingen, bureauKoppelingStand, valideerKoppelVerzoek, koppelKanaal, ontkoppelKanaal,
-  isKoppelKanaal, KANAAL_LABEL, KOPPEL_KANALEN,
+  isKoppelKanaal, KANAAL_LABEL, KOPPEL_KANALEN, AccountBezetFout,
 } from "@/lib/sync/kanaal-koppeling";
+import { oudeWegGeblokkeerd } from "@/lib/kanaal-koppelen/opslag";
 import { kanaalAccounts } from "@/lib/sync/kanaal-accounts";
 
 export const maxDuration = 60;
@@ -83,9 +84,14 @@ export async function POST(request: NextRequest) {
         bureau: stand,
       }, { status: 409 });
     }
+    // Met migratie 137: een koppeling uit het scherm Koppelingen (het grootboek) wijzigt alleen daar, anders raken
+    // grootboek en koppeltabel uit de pas (review 10 december 2026).
+    const blok = await oudeWegGeblokkeerd(supabase, verzoek.clientId, verzoek.kanaal, verzoek.accountId);
+    if (blok) return Response.json({ error: blok }, { status: 409 });
     await koppelKanaal(supabase, verzoek);
     return Response.json({ ok: true, client_id: verzoek.clientId, kanaal: verzoek.kanaal, account_id: verzoek.accountId, customer_id: verzoek.customerId, credential_bron: stand.bron });
   } catch (e) {
+    if (e instanceof AccountBezetFout) return Response.json({ error: e.message }, { status: 409 });
     return dataFoutNaarResponse(e) ?? Response.json({ error: e instanceof Error ? e.message : "Koppelen mislukt" }, { status: 500 });
   }
 }
@@ -110,6 +116,8 @@ export async function DELETE(request: NextRequest) {
   const supabase = realServerClient();
   if (!supabase) return Response.json({ error: "Supabase niet geconfigureerd" }, { status: 500 });
   try {
+    const blok = await oudeWegGeblokkeerd(supabase, clientId, kanaal, null);
+    if (blok) return Response.json({ error: blok }, { status: 409 });
     const { gevonden } = await ontkoppelKanaal(supabase, clientId, kanaal);
     if (!gevonden) return Response.json({ error: `Geen ${KANAAL_LABEL[kanaal]}-koppeling voor deze klant` }, { status: 404 });
     return Response.json({ ok: true, client_id: clientId, kanaal });

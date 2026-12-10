@@ -15,22 +15,34 @@
 // hetzelfde als een optimale toewijzing. Waar de gulzige keuze en de optimale kunnen verschillen, liggen twee
 // paren dicht bij elkaar, en dan is de marge te klein voor automatisch: het blijft een voorstel.
 //
-// AUTOMATISCH KOPPELEN (bindend, eigenaar 10 december 2026) alleen als ALLES klopt:
-//   1. het domein is exact gelijk (geregistreerd domein van de eindadressen),
-//   2. en een tweede signaal: de naam (gelijkenis >= NAAM_STERK) of de merknaam,
+// AUTOMATISCH KOPPELEN (bindend, eigenaar 10 december 2026; aangescherpt na de review van 10 december 2026) alleen
+// als ALLES klopt:
+//   1. het domein is exact gelijk (geregistreerd domein van de eindadressen), en het is aan BEIDE kanten het
+//      HOOFDDOMEIN (minstens de helft van de eindadressen; een partnerdomein waar een klant ook naar linkt telt niet),
+//   2. en een tweede signaal: de naam (gelijkenis >= NAAM_STERK) of een merknaam van het account (pagina) die past bij
+//      de NAAM of de MERKNAMEN van de klant (merkzoekwoorden); niet tegen het label van het domein, want dat is
+//      hetzelfde bewijs als regel 1 nog een keer,
 //   3. en de tweede kandidaat ligt duidelijk lager: AUTO_MARGE in kans, aan BEIDE kanten (de andere accounts van
 //      deze klant, en de andere klanten van dit account),
 //   4. en het gedeelde domein is van niemand anders: twee accounts op hetzelfde domein (landen: Acme NL en Acme BE)
 //      of twee klanten op hetzelfde domein maken het nooit automatisch (eigenaar),
-//   5. en er is geen hard tegen-signaal (andere valuta of tijdzone; eigen afleiding: "zwaar tegen" moet ook
+//   5. en geen andere klant van het bureau heeft een naam die sterk op het account lijkt (moederbedrijf en outlet:
+//      "Acme Outlet" op acme.nl is misschien van de klant Acme Outlet zonder Google-advertenties),
+//   6. en geen ander account heeft een naam die sterk op de klant lijkt (een tweeling waarvan de signalen niet gelezen
+//      zijn, of die van een ander land is: Acme NL zonder signalen naast Acme BE met),
+//   7. en geen land-twijfel: noemen beide namen een land en verschillen die, dan is dat een hard tegen-signaal; noemt
+//      alleen het account een land en is het land van de klant niet bekend (naam of landdomein), dan geen automatisch,
+//   8. en geen hard tegen-signaal (andere valuta, tijdzone of land; eigen afleiding: "zwaar tegen" moet ook
 //      automatisch tegenhouden, niet alleen de kans verlagen),
-//   6. en de kans is minstens AUTO_MIN_KANS (eigen afleiding; met 1 t/m 5 vrijwel altijd waar, het is de vangrail
-//      als iemand de gewichten verandert).
+//   9. en de koppeling is niet eerder ongedaan gemaakt: wat een mens terugdraaide, legt alleen een mens opnieuw,
+//  10. en de kans is minstens AUTO_MIN_KANS (eigen afleiding; vangrail als iemand de gewichten verandert).
+// Daarnaast staat automatisch koppelen standaard UIT (KANAAL_AUTOMATISCH, schakelaar.ts): de eerste echte ronde is
+// alleen voorstellen. "zeker" in het scherm betekent dan: zou automatisch gaan.
 // Twijfel (kans >= VOORSTEL_DREMPEL) is een VOORSTEL met bewijs, één klik. Daaronder: open, handmatig uit een
 // zoekbare lijst.
 
 import { domeinLabel, telefoonSleutel } from "./domein";
-import { merkPast, naamGelijkenis } from "./naam";
+import { domeinLand, merkPast, naamGelijkenis, naamLanden } from "./naam";
 
 export type Platform = "meta" | "linkedin" | "microsoft";
 export const PLATFORMS: readonly Platform[] = ["meta", "linkedin", "microsoft"];
@@ -45,7 +57,9 @@ export interface KlantSignalen {
   naam: string;
   /** Geregistreerde domeinen van de Google-eindadressen, het meest gebruikte eerst. */
   domeinen: string[];
-  /** Merknamen: de naam zelf en eventueel meer (klantfeiten, merkzoekwoorden). */
+  /** Het domein van minstens de helft van de eindadressen (domein.ts, domeinProfiel), of null. */
+  hoofddomein: string | null;
+  /** Merknamen naast de naam: de zoekwoorden van de merkcampagnes in Google Ads. */
   merknamen: string[];
   valuta: string | null;
   tijdzone: string | null;
@@ -63,6 +77,8 @@ export interface AccountSignalen {
   tijdzone: string | null;
   /** Geregistreerde domeinen van de eindadressen van de advertenties. */
   domeinen: string[];
+  /** Het domein van minstens de helft van de eindadressen, of null. */
+  hoofddomein: string | null;
   /** Meta-pagina, LinkedIn-bedrijfspagina, Microsoft-bedrijfsnaam. */
   merknamen: string[];
   /** Domeinen van pixel, Insight-tag of merchant. */
@@ -71,7 +87,7 @@ export interface AccountSignalen {
   actief: boolean | null;
 }
 
-export type SignaalSoort = "domein" | "naam" | "merk" | "tagdomein" | "telefoon" | "valuta" | "tijdzone" | "activiteit";
+export type SignaalSoort = "domein" | "naam" | "merk" | "tagdomein" | "telefoon" | "valuta" | "tijdzone" | "land" | "activiteit";
 
 export interface Bewijs {
   signaal: SignaalSoort;
@@ -95,13 +111,15 @@ export const GEWICHTEN = {
   domeinAnders: -2.0, // beide kanten hebben domeinen en ze delen er geen
   naamSterk: 2.5, // sterk: gelijkenis >= NAAM_STERK
   naamMiddel: 1.0, // gelijkenis >= NAAM_MIDDEL
-  merk: 2.5, // sterk
+  merk: 2.5, // sterk: merknaam van het account tegen de naam of de merknamen van de klant
+  merkDomeinlabel: 1.0, // alleen zonder gedeeld domein: merknaam tegen het label van een domein van de klant
   tagdomein: 2.5, // sterk
   telefoon: 1.5, // middel
   valutaGelijk: 0.3, // zwak voor
   valutaAnders: -3.0, // zwaar tegen
   tijdzoneGelijk: 0.2, // zwak voor
   tijdzoneAnders: -2.0, // zwaar tegen
+  landAnders: -2.0, // zwaar tegen: beide namen noemen een land en die verschillen (eigen afleiding, review)
   activiteit: 0.3, // zwak: beide actief in dezelfde periode
 } as const;
 
@@ -122,10 +140,14 @@ export interface PaarScore {
   bewijs: Bewijs[];
   /** Het gedeelde geregistreerde domein, als dat er is. */
   domein: string | null;
-  /** Een tweede sterk signaal naast het domein: naam of merk. */
+  /** Het gedeelde domein is aan beide kanten het hoofddomein. */
+  hoofddomeinGedeeld: boolean;
+  /** Een tweede sterk signaal naast het domein: naam, of merk tegen naam of merknamen van de klant. */
   tweedeSignaal: boolean;
-  /** Andere valuta of tijdzone. */
+  /** Andere valuta, tijdzone of land. */
   hardTegen: boolean;
+  /** Het account noemt een land, de klant niet (en zijn domein zegt het ook niet): niet automatisch. */
+  landOnzeker: string | null;
 }
 
 function sigmoide(x: number): number {
@@ -164,13 +186,19 @@ export function scoorPaar(klant: KlantSignalen, account: AccountSignalen): PaarS
     voeg("naam", GEWICHTEN.naamMiddel, `Accountnaam "${account.naam}" lijkt deels op "${klant.naam}"`);
   }
 
-  // Merknaam: de merknamen van het account tegen de naam, de merknamen en de domeinlabels van de klant.
-  const klantMerken = [klant.naam, ...klant.merknamen, ...klant.domeinen.map(domeinLabel)];
+  // Merknaam: de merknamen van het account (pagina) tegen de naam en de merknamen van de klant: sterk, tweede signaal.
+  // Tegen het label van een domein van de klant alleen als er GEEN gedeeld domein is, en zwakker: met een gedeeld domein
+  // is het hetzelfde bewijs nog een keer ("Acme" op acme.nl), en het telt nooit als tweede signaal (review: moederbedrijf
+  // en partnerdomein werden zo automatisch).
   let merkSterk = false;
+  const klantMerken = [klant.naam, ...klant.merknamen];
   const merk = account.merknamen.find((m) => klantMerken.some((k) => merkPast(m, k)));
   if (merk) {
     merkSterk = true;
     voeg("merk", GEWICHTEN.merk, `Merknaam in de advertenties: "${merk}"`);
+  } else if (!gedeeld) {
+    const label = account.merknamen.find((m) => klant.domeinen.some((d) => merkPast(m, domeinLabel(d))));
+    if (label) voeg("merk", GEWICHTEN.merkDomeinlabel, `Merknaam in de advertenties lijkt op een domein van de klant: "${label}"`);
   }
 
   // Telefoon.
@@ -190,6 +218,21 @@ export function scoorPaar(klant: KlantSignalen, account: AccountSignalen): PaarS
     else { hardTegen = true; voeg("tijdzone", GEWICHTEN.tijdzoneAnders, `Andere tijdzone: klant ${klant.tijdzone}, account ${account.tijdzone}`); }
   }
 
+  // Land in de naam ("Acme BE" tegen "Acme NL"): de opschoning laat het land vallen, dus hier apart.
+  let landOnzeker: string | null = null;
+  const accountLanden = naamLanden(account.naam);
+  if (accountLanden.size > 0) {
+    const uitNaam = naamLanden(klant.naam);
+    const uitDomein = domeinLand(klant.hoofddomein ?? klant.domeinen[0] ?? null);
+    const klantLanden = uitNaam.size > 0 ? uitNaam : new Set(uitDomein ? [uitDomein] : []);
+    const acc = [...accountLanden].map((l) => l.toUpperCase()).join("/");
+    if (klantLanden.size === 0) landOnzeker = `De accountnaam noemt een land (${acc}), van de klant is het land niet bekend.`;
+    else if (![...accountLanden].some((l) => klantLanden.has(l))) {
+      hardTegen = true;
+      voeg("land", GEWICHTEN.landAnders, `Ander land: account ${acc}, klant ${[...klantLanden].map((l) => l.toUpperCase()).join("/")}`);
+    }
+  }
+
   // Activiteit.
   if (klant.actief === true && account.actief === true) voeg("activiteit", GEWICHTEN.activiteit, "Beide actief in de laatste 30 dagen");
 
@@ -201,8 +244,10 @@ export function scoorPaar(klant: KlantSignalen, account: AccountSignalen): PaarS
     kans: afgerond(sigmoide(som)),
     bewijs: bewijs.sort((a, b) => Math.abs(b.gewicht) - Math.abs(a.gewicht)),
     domein: gedeeld,
+    hoofddomeinGedeeld: !!gedeeld && klant.hoofddomein === gedeeld && account.hoofddomein === gedeeld,
     tweedeSignaal: naamSterk || merkSterk,
     hardTegen,
+    landOnzeker,
   };
 }
 
@@ -217,6 +262,8 @@ export interface ToewijzingInvoer {
   accountBezet: ReadonlySet<string>; // sleutel `${platform}|${accountId}`
   /** Paren die een mens afwees: die komen niet terug als voorstel. */
   afgewezen: ReadonlySet<string>; // sleutel `${platform}|${clientId}|${accountId}`
+  /** Paren waarvan een koppeling ongedaan is gemaakt: hooguit nog een voorstel, nooit meer automatisch. */
+  ongedaan?: ReadonlySet<string>; // sleutel `${platform}|${clientId}|${accountId}`
 }
 
 export type Besluit = "automatisch" | "voorstel";
@@ -286,11 +333,24 @@ export function toewijzen(invoer: ToewijzingInvoer): Toewijzing[] {
       const niet: string[] = [];
       if (!p.domein) niet.push("Geen gelijk domein.");
       else {
+        if (!p.hoofddomeinGedeeld) niet.push(`${p.domein} is niet aan beide kanten het hoofddomein (minder dan de helft van de eindadressen).`);
         if ((accountsPerDomein.get(p.domein) ?? 0) > 1) niet.push(`Meer accounts op ${p.domein} (bijvoorbeeld per land).`);
         if ((klantenPerDomein.get(p.domein) ?? 0) > 1) niet.push(`Meer klanten op ${p.domein}.`);
       }
-      if (!p.tweedeSignaal) niet.push("Geen tweede signaal (naam of merknaam).");
-      if (p.hardTegen) niet.push("Valuta of tijdzone verschilt.");
+      if (!p.tweedeSignaal) niet.push("Geen tweede signaal (naam, of merknaam tegen de naam of de merkzoekwoorden van de klant).");
+      if (p.hardTegen) niet.push("Valuta, tijdzone of land verschilt.");
+      if (p.landOnzeker) niet.push(p.landOnzeker);
+      const account = accounts.find((a) => a.accountId === p.accountId)!;
+      const klant = invoer.klanten.find((k) => k.clientId === p.clientId)!;
+      if (invoer.klanten.some((k) => k.clientId !== p.clientId && naamGelijkenis(k.naam, account.naam) >= NAAM_STERK)) {
+        niet.push("Een andere klant van het bureau heeft een naam die sterk op dit account lijkt.");
+      }
+      if (accounts.some((a) => a.accountId !== p.accountId && naamGelijkenis(klant.naam, a.naam) >= NAAM_STERK)) {
+        niet.push("Een ander account heeft een naam die sterk op deze klant lijkt.");
+      }
+      if (invoer.ongedaan?.has(paarSleutel(platform, p.clientId, p.accountId))) {
+        niet.push("Deze koppeling is eerder ongedaan gemaakt; alleen een mens legt hem opnieuw.");
+      }
       if (p.kans - tweede < AUTO_MARGE) niet.push(`Een andere kandidaat ligt te dichtbij (${Math.round(tweede * 100)}% tegen ${Math.round(p.kans * 100)}%).`);
       if (p.kans < AUTO_MIN_KANS) niet.push(`Kans ${Math.round(p.kans * 100)}% is onder ${Math.round(AUTO_MIN_KANS * 100)}%.`);
 

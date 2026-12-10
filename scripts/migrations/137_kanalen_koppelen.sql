@@ -7,6 +7,9 @@
 -- Daarna: de schemafoto verversen (node scripts/check-datagrond.mjs --vernieuw) en kanaal_accountcatalogus en
 -- kanaal_koppelingen uit KLAARGEZET in scripts/check-datagrond.mjs halen.
 --
+-- PROEF (echte Postgres, wegwerp): bash scripts/proef-137/proef.sh draait deze migratie met een kleine stub en toetst
+-- de functies, de unieke indexen, de bureaugrens en de leesrechten per rol, met een zelftest (exit 0/1/3).
+--
 -- NUMMER: 136 is in gebruik op een andere tak (bureau_tijdzone). Volgorde maakt niet uit: deze migratie raakt
 -- geen tabel of kolom van 136.
 --
@@ -32,10 +35,21 @@
 --   "alleen het eigen bureau"     een trigger op kanaal_koppelingen eist dat de klant bij het bureau van de rij hoort en
 --                                 dat het account in de catalogus van DAT bureau staat.
 --
--- RLS: zoals 124/127/135. Schrijven alleen de service-rol (de routes van het scherm, de cron). Lezen voor ingelogde
--- gebruikers alleen binnen het eigen bureau: de catalogus voor wie het hele bureau ziet (app_ziet_hele_bureau, dus
--- geen meekijker), het grootboek volgens de klantgrens (app_zichtbare_klanten); het platform ziet alles. De app zelf
--- leest beide via de service-rol met de bureaugrens in de route (/api/connections/kanalen).
+-- RLS: zoals 124/127/135. Schrijven alleen de service-rol (de routes van het scherm, de cron). De app leest beide
+-- tabellen via de service-rol met de bureaugrens in de route (/api/connections/kanalen); wat een ingelogde gebruiker
+-- daarnaast rechtstreeks via de API (PostgREST) mag lezen:
+--   catalogus  alleen binnen het eigen bureau en alleen wie het hele bureau ziet (app_ziet_hele_bureau, dus geen
+--              meekijker); het platform alles.
+--   grootboek  ALLEEN het platform. Het grootboek draagt de domeincontrole (controle_*, besluit eigenaar: "gebruikers
+--              zien de domeincontrole niet, de platformbeheerder wel") en het bewijs met de alternatieven (andere
+--              account-id's met hun kans). Kolomrechten helpen hier niet (het platform is ook de rol authenticated), en
+--              de app heeft geen gebruikerslezing nodig. Review 10 december 2026: een eerdere versie liet een
+--              gebruiker en een meekijker controle_afwijking en bewijs lezen; in een echte Postgres bevestigd.
+--
+-- KLANT VERWIJDERD (client_id on delete cascade): het grootboek van die klant gaat mee, net als zijn koppelingen in
+-- de koppeltabellen en de rest van zijn gegevens (privacyverklaring, paragraaf 4: verwijderen is alles van de klant).
+-- Bewust: een grootboek met de account-id's van een verwijderde klant bewaren, is bewaren zonder doel. Wie de
+-- geschiedenis wil houden, archiveert de klant in plaats van hem te verwijderen.
 --
 -- ZONDER DEZE MIGRATIE (beperkte modus): het scherm Koppelingen zegt dat koppelen per bureau nog niet aan staat en
 -- toont niets; de routes geven 503 op elke schrijfactie en voeren geen enkele platformaanroep uit; de wekelijkse
@@ -66,11 +80,13 @@ create table if not exists kanaal_accountcatalogus (
   status        text check (status is null or char_length(status) <= 40),
   customer_id   text check (customer_id is null or customer_id ~ '^[0-9]{3,20}$'),
   domeinen      text[] not null default '{}' check (cardinality(domeinen) <= 20),
+  hoofddomein   text check (hoofddomein is null or char_length(hoofddomein) <= 200),
   merknamen     text[] not null default '{}' check (cardinality(merknamen) <= 20),
   tagdomeinen   text[] not null default '{}' check (cardinality(tagdomeinen) <= 20),
   telefoons     text[] not null default '{}' check (cardinality(telefoons) <= 20),
   actief        boolean,
   opgehaald_at  timestamptz not null default now(),
+  signalen_at   timestamptz,
   primary key (agency_id, platform, account_id),
   constraint kanaal_accountcatalogus_vorm check (
     (platform = 'meta' and account_id ~ '^act_[0-9]{3,}$') or
@@ -240,7 +256,7 @@ alter table kanaal_koppelingen enable row level security;
 revoke all on table kanaal_accountcatalogus from public, anon, authenticated;
 revoke all on table kanaal_koppelingen from public, anon, authenticated;
 grant select on table kanaal_accountcatalogus to authenticated;
-grant select on table kanaal_koppelingen to authenticated;
+grant select on table kanaal_koppelingen to authenticated;  -- de policy hieronder laat alleen het platform door
 grant all on table kanaal_accountcatalogus to service_role;
 grant all on table kanaal_koppelingen to service_role;
 
@@ -248,8 +264,9 @@ drop policy if exists kanaal_accountcatalogus_eigen_bureau on kanaal_accountcata
 create policy kanaal_accountcatalogus_eigen_bureau on kanaal_accountcatalogus for select to authenticated
   using (app_is_platform() or (agency_id in (select app_bureaus()) and app_ziet_hele_bureau()));
 drop policy if exists kanaal_koppelingen_eigen_bureau on kanaal_koppelingen;
-create policy kanaal_koppelingen_eigen_bureau on kanaal_koppelingen for select to authenticated
-  using (app_is_platform() or (agency_id in (select app_bureaus()) and client_id in (select app_zichtbare_klanten())));
+drop policy if exists kanaal_koppelingen_platform on kanaal_koppelingen;
+create policy kanaal_koppelingen_platform on kanaal_koppelingen for select to authenticated
+  using (app_is_platform());
 
 revoke all on function kanaal_koppeling_vastleggen(uuid, text, text, text, text, numeric, jsonb, uuid) from public, anon, authenticated;
 revoke all on function kanaal_koppeling_ongedaan(uuid, uuid, uuid) from public, anon, authenticated;
@@ -260,6 +277,7 @@ grant execute on function kanaal_koppeling_ongedaan(uuid, uuid, uuid) to service
 commit;
 
 -- Controle na het draaien (alleen lezen):
---   select tablename, policyname, cmd from pg_policies where tablename in ('kanaal_accountcatalogus','kanaal_koppelingen');
+--   select tablename, policyname, cmd, qual from pg_policies where tablename in ('kanaal_accountcatalogus','kanaal_koppelingen');
+--     -- kanaal_koppelingen: alleen kanaal_koppelingen_platform, qual app_is_platform()
 --   select indexname from pg_indexes where indexname like '%een_klant_per_account' or indexname like 'kanaal_koppelingen_%';
 --   select has_function_privilege('authenticated', 'kanaal_koppeling_vastleggen(uuid, text, text, text, text, numeric, jsonb, uuid)', 'execute');  -- false

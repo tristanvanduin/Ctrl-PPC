@@ -8,12 +8,16 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { alleRijen, DataLaagFout, eis } from "@/lib/analysis/db-veilig";
 import { isOntbrekendeTabel } from "@/lib/meta/sync";
-import { domeinenUitUrls } from "./domein";
+import { domeinProfiel } from "./domein";
+import { isMerkCampagne } from "@/lib/second-opinion/zoektermen";
+import { naamWoorden } from "./naam";
 import type { CatalogusRij } from "./catalogus";
 import type { AccountSignalen, KlantSignalen, Platform } from "./matcher";
 
 export interface CatalogusRegel extends CatalogusRij {
   opgehaaldAt: string | null;
+  /** Wanneer de signalen van dit account voor het laatst gelezen zijn; null = nooit. */
+  signalenAt: string | null;
 }
 
 export type Stand = "gekoppeld" | "afgewezen" | "ongedaan";
@@ -31,6 +35,8 @@ export interface GrootboekRij {
   gemaaktAt: string;
   gemaaktDoor: string | null;
   ongedaanAt: string | null;
+  /** Bij stand ongedaan: wat het was (gekoppeld of afgewezen). */
+  vorigeStand: "gekoppeld" | "afgewezen" | null;
   controleAt: string | null;
   controleAfwijking: string[] | null;
 }
@@ -70,7 +76,7 @@ const lijstVan = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x i
 export async function leesCatalogus(db: SupabaseClient, agencyId: string): Promise<CatalogusRegel[]> {
   const { rijen, afgekapt } = await alleRijen<Record<string, unknown>>(
     (van, tot) => db.from("kanaal_accountcatalogus")
-      .select("platform, account_id, naam, valuta, tijdzone, status, customer_id, domeinen, merknamen, tagdomeinen, telefoons, actief, opgehaald_at")
+      .select("platform, account_id, naam, valuta, tijdzone, status, customer_id, domeinen, hoofddomein, merknamen, tagdomeinen, telefoons, actief, opgehaald_at, signalen_at")
       .eq("agency_id", agencyId).order("platform").order("account_id").range(van, tot),
     "kanaal_accountcatalogus", { max: 5000 });
   if (afgekapt) throw new DataLaagFout("kanaal_accountcatalogus", "meer dan 5000 accounts in de catalogus van een bureau");
@@ -83,19 +89,21 @@ export async function leesCatalogus(db: SupabaseClient, agencyId: string): Promi
     status: (r.status as string | null) ?? null,
     customerId: (r.customer_id as string | null) ?? null,
     domeinen: lijstVan(r.domeinen),
+    hoofddomein: typeof r.hoofddomein === "string" && r.hoofddomein ? r.hoofddomein : null,
     merknamen: lijstVan(r.merknamen),
     tagdomeinen: lijstVan(r.tagdomeinen),
     telefoons: lijstVan(r.telefoons),
     actief: typeof r.actief === "boolean" ? r.actief : null,
     signalenGelezen: true,
     opgehaaldAt: (r.opgehaald_at as string | null) ?? null,
+    signalenAt: (r.signalen_at as string | null) ?? null,
   }));
 }
 
 export function naarAccountSignalen(r: CatalogusRij): AccountSignalen {
   return {
     platform: r.platform, accountId: r.accountId, naam: r.naam, valuta: r.valuta, tijdzone: r.tijdzone,
-    domeinen: r.domeinen, merknamen: r.merknamen, tagdomeinen: r.tagdomeinen, telefoons: r.telefoons, actief: r.actief,
+    domeinen: r.domeinen, hoofddomein: r.hoofddomein, merknamen: r.merknamen, tagdomeinen: r.tagdomeinen, telefoons: r.telefoons, actief: r.actief,
   };
 }
 
@@ -116,7 +124,8 @@ export async function vervangCatalogus(
     status: r.status?.slice(0, 40) ?? null, customer_id: r.customerId, opgehaald_at: nu,
   });
   const vol = eigen.filter((r) => r.signalenGelezen).map((r) => ({
-    ...basis(r), domeinen: kort(r.domeinen), merknamen: kort(r.merknamen), tagdomeinen: kort(r.tagdomeinen), telefoons: kort(r.telefoons), actief: r.actief,
+    ...basis(r), domeinen: kort(r.domeinen), hoofddomein: r.hoofddomein?.slice(0, 200) ?? null, merknamen: kort(r.merknamen),
+    tagdomeinen: kort(r.tagdomeinen), telefoons: kort(r.telefoons), actief: r.actief, signalen_at: nu,
   }));
   const kaal = eigen.filter((r) => !r.signalenGelezen).map(basis);
   for (const groep of [vol, kaal]) {
@@ -146,7 +155,7 @@ export async function vervangCatalogus(
 export async function leesGrootboek(db: SupabaseClient, agencyId: string): Promise<GrootboekRij[]> {
   const { rijen, afgekapt } = await alleRijen<Record<string, unknown>>(
     (van, tot) => db.from("kanaal_koppelingen")
-      .select("id, client_id, platform, account_id, stand, bron, kans, bewijs, gemaakt_at, gemaakt_door, ongedaan_at, controle_at, controle_afwijking")
+      .select("id, client_id, platform, account_id, stand, bron, kans, bewijs, gemaakt_at, gemaakt_door, ongedaan_at, vorige_stand, controle_at, controle_afwijking")
       .eq("agency_id", agencyId).order("gemaakt_at", { ascending: false }).order("id").range(van, tot),
     "kanaal_koppelingen", { max: 20_000 });
   if (afgekapt) throw new DataLaagFout("kanaal_koppelingen", "meer dan 20.000 rijen voor een bureau");
@@ -155,6 +164,7 @@ export async function leesGrootboek(db: SupabaseClient, agencyId: string): Promi
     stand: r.stand as Stand, bron: r.bron as Bron, kans: r.kans == null ? null : Number(r.kans),
     bewijs: r.bewijs && typeof r.bewijs === "object" && !Array.isArray(r.bewijs) ? (r.bewijs as Record<string, unknown>) : {},
     gemaaktAt: String(r.gemaakt_at), gemaaktDoor: (r.gemaakt_door as string | null) ?? null, ongedaanAt: (r.ongedaan_at as string | null) ?? null,
+    vorigeStand: r.vorige_stand === "gekoppeld" || r.vorige_stand === "afgewezen" ? r.vorige_stand : null,
     controleAt: (r.controle_at as string | null) ?? null, controleAfwijking: Array.isArray(r.controle_afwijking) ? lijstVan(r.controle_afwijking) : null,
   }));
 }
@@ -185,10 +195,34 @@ export async function leesKoppelRijen(db: SupabaseClient): Promise<KoppelRij[]> 
 
 /** Hoogstens zoveel advertentierijen per bureau (één lezing per 1000). */
 const MAX_ADVERTENTIERIJEN = 60_000;
+/** Hoogstens zoveel zoekwoordrijen uit merkcampagnes per bureau. */
+const MAX_MERKZOEKWOORDRIJEN = 20_000;
+/** Hoogstens zoveel merkzoekwoorden per klant (de meest voorkomende). */
+const MAX_MERKNAMEN = 20;
 
 /**
- * De signalen van de klanten van het bureau, uit de database: de naam (de klantenlijst), de valuta (accounts) en de
- * domeinen van de Google-eindadressen (google_ads_ad_meta, gevuld door de nachtsync; geen live aanroep bij Google).
+ * De merknamen van een klant uit zijn Google-zoekwoorden: de zoekwoorden in merkcampagnes (isMerkCampagne: "Brand",
+ * "Merk", niet "Non-brand"), opgeschoond, de meest voorkomende eerst, hoogstens MAX_MERKNAMEN, en alleen zoekwoorden
+ * van hoogstens vier woorden (een lange zin is geen merknaam). Puur.
+ */
+export function merknamenUitZoekwoorden(rijen: readonly { campaign_name: string | null; keyword_text: string | null; status?: string | null }[]): string[] {
+  const tel = new Map<string, number>();
+  for (const r of rijen) {
+    if (!r.campaign_name || !r.keyword_text || r.status === "REMOVED" || !isMerkCampagne(r.campaign_name)) continue;
+    const tekst = r.keyword_text.replace(/[[\]"+]/g, " ").replace(/\s+/g, " ").trim().toLowerCase();
+    const woorden = naamWoorden(tekst);
+    if (woorden.length === 0 || woorden.length > 4) continue;
+    tel.set(tekst, (tel.get(tekst) ?? 0) + 1);
+  }
+  return [...tel.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, MAX_MERKNAMEN).map(([t]) => t);
+}
+
+/**
+ * De signalen van de klanten van het bureau, uit de database (geen live aanroep bij Google): de naam (de
+ * klantenlijst), de valuta (accounts), de domeinen en het hoofddomein van de Google-eindadressen (google_ads_ad_meta)
+ * en de merkzoekwoorden (ads_keyword_inventaris, de zoekwoorden van merkcampagnes), allebei gevuld door de nachtsync.
+ * NIET: tijdzone en telefoon van de klant (de sync bewaart de tijdzone van het Google-account niet; zie
+ * docs/kanalen-koppelen.md, "Open").
  */
 export async function leesKlantSignalen(
   db: SupabaseClient, agencyId: string, klanten: readonly { id: string; name: string }[],
@@ -199,6 +233,7 @@ export async function leesKlantSignalen(
   const valutaVan = new Map(valuta.map((r) => [r.client_id, r.currency]));
 
   const urls = new Map<string, string[]>();
+  const zoekwoorden = new Map<string, { campaign_name: string | null; keyword_text: string | null; status: string | null }[]>();
   let afgekapt = false;
   for (let i = 0; i < ids.length; i += 100) {
     const deel = ids.slice(i, i + 100);
@@ -213,14 +248,27 @@ export async function leesKlantSignalen(
       lijst.push(rij.final_url);
       urls.set(rij.client_id, lijst);
     }
+    const z = await alleRijen<{ client_id: string; campaign_name: string | null; keyword_text: string | null; status: string | null }>(
+      (van, tot) => db.from("ads_keyword_inventaris").select("client_id, campaign_name, keyword_text, status").in("client_id", deel)
+        .or("campaign_name.ilike.%brand%,campaign_name.ilike.%merk%")
+        .order("client_id").order("campaign_id").order("ad_group_id").order("keyword_id").range(van, tot),
+      "ads_keyword_inventaris", { max: MAX_MERKZOEKWOORDRIJEN });
+    afgekapt ||= z.afgekapt;
+    for (const rij of z.rijen) {
+      const lijst = zoekwoorden.get(rij.client_id) ?? [];
+      lijst.push(rij);
+      zoekwoorden.set(rij.client_id, lijst);
+    }
   }
   return {
     afgekapt,
-    signalen: klanten.map((k) => ({
-      clientId: k.id, naam: k.name,
-      domeinen: domeinenUitUrls(urls.get(k.id) ?? []).map((d) => d.domein),
-      merknamen: [], valuta: valutaVan.get(k.id) ?? null, tijdzone: null, telefoons: [], actief: null,
-    })),
+    signalen: klanten.map((k) => {
+      const profiel = domeinProfiel(urls.get(k.id) ?? []);
+      return {
+        clientId: k.id, naam: k.name, domeinen: profiel.domeinen, hoofddomein: profiel.hoofddomein,
+        merknamen: merknamenUitZoekwoorden(zoekwoorden.get(k.id) ?? []), valuta: valutaVan.get(k.id) ?? null, tijdzone: null, telefoons: [], actief: null,
+      };
+    }),
   };
 }
 
@@ -275,4 +323,32 @@ export async function wijsAf(
 export async function zetControle(db: SupabaseClient, id: string, afwijking: string[], nu = new Date().toISOString()): Promise<void> {
   const { error } = await db.from("kanaal_koppelingen").update({ controle_at: nu, controle_afwijking: afwijking }).eq("id", id);
   if (error) throw new DataLaagFout("kanaal_koppelingen (controle)", error.message);
+}
+
+// ── De oude weg per klant (/api/kanaal-koppeling) en het grootboek ─────────
+
+/**
+ * Mag de oude koppelweg per klant (Instellingen van de klant, /api/kanaal-koppeling) deze klant op dit platform
+ * koppelen of ontkoppelen? Niet als het grootboek (migratie 137) er een koppeling voor heeft: dan loopt het via het
+ * scherm Koppelingen, anders raakt het grootboek uit de pas met de koppeltabel (review 10 december 2026: DELETE zette
+ * de koppeltabel op disabled terwijl het grootboek "gekoppeld" bleef). Ook niet als het gekozen account in het
+ * grootboek bij een andere klant hangt. Zonder 137: altijd toegestaan (null). Geeft de reden voor de gebruiker, of null.
+ */
+export async function oudeWegGeblokkeerd(
+  db: SupabaseClient, clientId: string, platform: Platform, accountId: string | null,
+): Promise<string | null> {
+  const r = await db.from("kanaal_koppelingen").select("client_id, account_id").eq("stand", "gekoppeld").eq("platform", platform).eq("client_id", clientId).limit(1);
+  if (r.error) {
+    if (isOntbrekendeTabel(r.error)) return null;
+    throw new DataLaagFout("kanaal_koppelingen (oude weg)", r.error.message);
+  }
+  if ((r.data ?? []).length > 0) {
+    return "Deze koppeling is gelegd via Instellingen > Koppelingen. Maak hem daar ongedaan of wijzig hem daar, zodat de vastlegging klopt.";
+  }
+  if (accountId) {
+    const a = await db.from("kanaal_koppelingen").select("client_id").eq("stand", "gekoppeld").eq("platform", platform).eq("account_id", accountId).limit(1);
+    if (a.error) throw new DataLaagFout("kanaal_koppelingen (oude weg, account)", a.error.message);
+    if ((a.data ?? []).length > 0) return "Dit account is al aan een andere klant gekoppeld (Instellingen > Koppelingen).";
+  }
+  return null;
 }

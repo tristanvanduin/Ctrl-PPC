@@ -21,7 +21,7 @@ export const TWEEDELIGE_SUFFIXEN: ReadonlySet<string> = new Set([
   "com.au", "net.au", "org.au", "co.nz", "org.nz", "co.za", "com.br", "com.tr", "co.jp", "com.mx", "com.ar",
   "co.in", "com.sg", "com.hk", "co.il", "com.cn", "co.kr", "com.pl", "com.es", "com.pt", "co.at", "or.at",
   "com.cy", "com.mt", "com.gr", "co.hu", "com.ua", "com.my", "co.id", "co.th", "com.ph", "com.vn", "com.co",
-  "com.pe", "com.ec", "com.uy", "com.ng", "co.ke",
+  "com.pe", "com.ec", "com.uy", "com.ng", "co.ke", "co.nl", "com.de", "co.de", "com.be", "co.no", "com.fr", "co.it",
   // Hosting met een subdomein per klant (het privédeel van de Public Suffix List): acme.myshopify.com en
   // zenith.myshopify.com zijn twee winkels, niet één domein "myshopify.com". Zonder deze regels zouden alle
   // Shopify-winkels van een bureau op hetzelfde domein lijken (zelfreview, 10 december 2026).
@@ -29,6 +29,10 @@ export const TWEEDELIGE_SUFFIXEN: ReadonlySet<string> = new Set([
   "netlify.app", "github.io", "blogspot.com", "wordpress.com", "squarespace.com", "carrd.co", "framer.website",
   "framer.app", "web.app", "firebaseapp.com", "azurewebsites.net", "cloudfront.net", "pages.dev", "lightspeedhq.com",
   "mystrikingly.com", "jimdosite.com", "strato-hosting.eu",
+  // Aangevuld na de review van 10 december 2026: bouwers en winkelplatforms met een subdomein per klant.
+  "jouwweb.nl", "jouwweb.site", "weebly.com", "business.site", "webshopapp.com", "square.site", "unbouncepages.com",
+  "godaddysites.com", "mijnwebwinkel.nl", "webnode.nl", "webnode.com", "webnode.page", "site123.me", "wixstudio.io",
+  "editorx.io", "ueniweb.com", "myportfolio.com", "odoo.com", "shopifypreview.com", "ccvshop.nl", "mysimplestore.com",
 ]);
 
 /**
@@ -48,6 +52,9 @@ export const NEGEER_DOMEINEN: ReadonlySet<string> = new Set([
   "bol.com", "amazon.com", "amazon.nl", "amazon.de", "amazon.co.uk", "amazon.fr", "ebay.com", "etsy.com", "marktplaats.nl",
   "zalando.nl", "booking.com", "airbnb.com", "calendly.com", "typeform.com", "eventbrite.com", "eventbrite.nl",
   "forms.gle", "jotform.com", "tally.so",
+  // Aangevuld na de review van 10 december 2026: formulier- en chatdiensten.
+  "hsforms.com", "hsforms.net", "wa.link", "t.me", "linkin.bio", "beacons.ai", "msha.ke", "later.com", "google.nl",
+  "office.com", "typeform.io", "paperform.co", "cognitoforms.com", "formstack.com", "zohopublic.eu",
   "example.com", "localhost",
 ]);
 
@@ -112,6 +119,31 @@ export function domeinenUitUrls(urls: readonly (string | null | undefined)[], mi
     .filter(([, n]) => totaal > 0 && n / totaal >= minAandeel)
     .map(([domein, aantal]) => ({ domein, aantal }))
     .sort((a, b) => b.aantal - a.aantal || a.domein.localeCompare(b.domein));
+}
+
+/** Minstens dit aandeel van de bruikbare eindadressen maakt een domein tot het HOOFDDOMEIN. */
+export const HOOFDDOMEIN_AANDEEL = 0.5;
+
+export interface DomeinProfiel {
+  /** De domeinen boven `minAandeel`, de meest gebruikte eerst. */
+  domeinen: string[];
+  /**
+   * Het domein waar minstens HOOFDDOMEIN_AANDEEL van de eindadressen heen gaat, of null. Automatisch koppelen eist dat
+   * het gedeelde domein aan BEIDE kanten het hoofddomein is: een reisbureau dat voor een deel naar de site van een
+   * touroperator linkt, is niet die touroperator (review 10 december 2026).
+   */
+  hoofddomein: string | null;
+}
+
+export function domeinProfiel(urls: readonly (string | null | undefined)[], minAandeel = 0.1): DomeinProfiel {
+  let totaal = 0;
+  for (const u of urls) if (geregistreerdDomein(u)) totaal += 1;
+  const tellingen = domeinenUitUrls(urls, minAandeel);
+  const eerste = tellingen[0];
+  return {
+    domeinen: tellingen.map((d) => d.domein),
+    hoofddomein: eerste && totaal > 0 && eerste.aantal / totaal >= HOOFDDOMEIN_AANDEEL ? eerste.domein : null,
+  };
 }
 
 /**

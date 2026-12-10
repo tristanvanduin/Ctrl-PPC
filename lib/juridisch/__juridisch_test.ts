@@ -1612,33 +1612,81 @@ async function main(): Promise<void> {
     }
   });
 
-  await deel("G16: kanalen koppelen (accountcatalogus, migratie 137)", () => {
-    // Wat de catalogus bij Meta, LinkedIn en Microsoft leest (lib/kanaal-koppelen/catalogus.ts, CATALOGUS_GELEZEN), en
-    // de beweringen in 2.2 en 4 daarover. Nieuw gelezen veld of endpoint: eerst 2.2 in BEIDE talen, dan deze lijst.
-    const cat = code("lib/kanaal-koppelen/catalogus.ts");
-    const gelezen = /CATALOGUS_GELEZEN[^=]*=\s*(\{[\s\S]*?\});/.exec(cat)?.[1] ?? "";
-    check("G16: de catalogus leest precies de bekende lijst",
-      gelezen.replace(/\s+/g, "") === '{meta:["adaccounts","adcreatives","pagina-naam","insights-30d-kosten"],linkedin:["adAccounts","creatives"],microsoft:["AccountsInfo","Account","Campaigns","AdGroups","Ads"],}', gelezen);
-    const metaVelden = [...cat.matchAll(/\/me\/adaccounts\?fields=([a-z_,]+)/g)].map((m) => m[1]);
-    check("G16: Meta-accounts alleen id, naam, valuta, tijdzone, status", JSON.stringify(metaVelden) === JSON.stringify(["id,name,currency,timezone_name,account_status"]), JSON.stringify(metaVelden));
-    check("G16: van de kosten alleen het totaal (insights fields=spend, accountniveau)", /insights\?date_preset=last_30d&fields=spend&level=account/.test(cat));
-    check("G16: alleen lezen: elke POST bij Microsoft is een Query", [...cat.matchAll(/`\$\{MS_[A-Z]+\}\/([A-Za-z/]+)`/g)].every((m) => /Query/.test(m[1])));
-    check("G16: geen telefoonnummers of pixels gevuld", !/telefoons:\s*\[[^\]]/.test(cat) && !/tagdomeinen:\s*\[[^\]]/.test(cat) && !/adspixels|insightTags/i.test(cat));
+  await deel("G16: kanalen koppelen (accountcatalogus, migratie 137)", async () => {
+    // Wat de catalogus bij Meta, LinkedIn en Microsoft leest en BEWAART (lib/kanaal-koppelen/catalogus.ts), en de
+    // beweringen in 2.2 en 4 daarover. Getoetst op GEDRAG: de echte vullers draaien tegen een nep-API die ook
+    // advertentieteksten, belknoppen (tel:, WhatsApp) en leadformulieren teruggeeft, en de uitkomst mag daar niets van
+    // bevatten (review 10 december 2026: de vorige toets las letterlijke lijsten in de bron). Nieuw gelezen veld of
+    // endpoint: eerst 2.2 in BEIDE talen, dan deze toets.
+    const { metaCatalogus, linkedinCatalogus, microsoftCatalogus, CATALOGUS_GELEZEN } = await import("../kanaal-koppelen/catalogus");
+    check("G16: de catalogus leest precies de bekende lijst", JSON.stringify(CATALOGUS_GELEZEN) === JSON.stringify({
+      meta: ["adaccounts", "adcreatives", "pagina-naam", "insights-30d-kosten"], linkedin: ["adAccounts", "creatives"],
+      microsoft: ["AccountsInfo", "Account", "Campaigns", "AdGroups", "Ads"],
+    }), JSON.stringify(CATALOGUS_GELEZEN));
+    const GEHEIM = ["1234567", "612345678", "Bel ons vandaag", "Gratis offerte", "leadgen_form", "987654321", "Jan Jansen"];
+    const verzoeken: { url: string; method: string }[] = [];
+    const nep = (antwoord: (url: string) => unknown) => async (url: string, init?: RequestInit) => {
+      verzoeken.push({ url, method: init?.method ?? "GET" });
+      const a = antwoord(url);
+      return new Response(JSON.stringify(a ?? { error: "onbekend" }), { status: a ? 200 : 404 });
+    };
+    const meta = await metaCatalogus("T", { haal: nep((url) => {
+      if (url.includes("/me/adaccounts")) return { data: [{ id: "act_1001", name: "Acme", currency: "EUR", timezone_name: "Europe/Amsterdam", account_status: 1 }] };
+      if (url.includes("/adcreatives")) return { data: [{
+        object_story_spec: { page_id: "555", link_data: { link: "https://www.acme.nl/a", message: "Bel ons vandaag: 020-1234567", call_to_action: { type: "CALL_NOW", value: { link: "tel:+31201234567" } } } },
+        asset_feed_spec: { bodies: [{ text: "Gratis offerte" }], link_urls: [{ website_url: "https://acme.nl/b" }] },
+        lead_gen: { leadgen_form_id: "987654321", leadgen_form: "x" }, whatsapp: "https://wa.me/31612345678", contact: "Jan Jansen",
+      }] };
+      if (url.includes("?ids=555")) return { "555": { name: "Acme Shop", id: "555", phone: "+31201234567" } };
+      if (url.includes("/insights")) return { data: [{ spend: "3.10" }] };
+      return null;
+    }) });
+    const linkedin = await linkedinCatalogus("T", { haal: nep((url) => {
+      if (url.includes("/adAccounts?")) return { elements: [{ id: 5001, name: "Acme", currency: "EUR", status: "ACTIVE" }] };
+      if (url.includes("/creatives")) return { elements: [{ content: { landingPage: "https://acme.nl/c", text: "Bel ons vandaag", phone: "0201234567" }, leadgen_form: "987654321" }] };
+      return null;
+    }) });
+    const microsoft = await microsoftCatalogus({ accessToken: "T", developerToken: "D", customerId: "100" }, { haal: nep((url) => {
+      if (url.includes("AccountsInfo")) return { AccountsInfo: [{ Id: 7001, Name: "Acme", AccountLifeCycleStatus: "Active" }] };
+      if (url.includes("/Account/Query")) return { Account: { CurrencyCode: "EUR", TimeZone: "Amsterdam", PhoneNumber: "0201234567", PrimaryUser: "Jan Jansen" } };
+      if (url.includes("Campaigns")) return { Campaigns: [{ Id: 1, Status: "Active" }] };
+      if (url.includes("AdGroups")) return { AdGroups: [{ Id: 2 }] };
+      if (url.includes("Ads/")) return { Ads: [{ FinalUrls: ["https://acme.nl/d"], Headlines: [{ Text: "Gratis offerte" }], Descriptions: [{ Text: "Bel ons vandaag 020-1234567" }] }] };
+      return null;
+    }) });
+    const rijen = [meta, linkedin, microsoft].flatMap((u) => (u.ok ? u.rijen : []));
+    check("G16: de drie vullers draaien", rijen.length === 3, JSON.stringify([meta, linkedin, microsoft]));
+    const bewaard = JSON.stringify(rijen);
+    check("G16: geen telefoonnummer, advertentietekst, leadformulier of persoon in wat bewaard wordt", GEHEIM.every((g) => !bewaard.includes(g)), bewaard);
+    check("G16: telefoons en tagdomeinen blijven leeg", rijen.every((r) => r.telefoons.length === 0 && r.tagdomeinen.length === 0));
+    check("G16: van de eindadressen alleen het domein", rijen.every((r) => JSON.stringify(r.domeinen) === JSON.stringify(["acme.nl"]) && r.hoofddomein === "acme.nl") && !bewaard.includes("https://"), bewaard);
+    check("G16: als merknaam alleen de paginanaam (Meta)", JSON.stringify(rijen[0].merknamen) === JSON.stringify(["Acme Shop"]) && rijen.slice(1).every((r) => r.merknamen.length === 0));
+    check("G16: alleen lezen: Meta en LinkedIn GET, Microsoft alleen Query", verzoeken.every((v) => v.method === "GET" || /\/(Query|QueryBy[A-Za-z]+)$/.test(new URL(v.url).pathname)), JSON.stringify(verzoeken));
+    const metaUrls = verzoeken.map((v) => v.url).filter((u) => u.includes("graph.facebook.com"));
+    check("G16: Meta-accounts alleen id, naam, valuta, tijdzone, status", metaUrls.filter((u) => u.includes("/me/adaccounts")).every((u) => new URL(u).searchParams.get("fields") === "id,name,currency,timezone_name,account_status"));
+    check("G16: van de kosten alleen het totaal over 30 dagen op accountniveau", metaUrls.filter((u) => u.includes("/insights")).every((u) => { const q = new URL(u).searchParams; return q.get("fields") === "spend" && q.get("level") === "account" && q.get("date_preset") === "last_30d"; }));
+    check("G16: van een creatie alleen de pagina en de webadressen", metaUrls.filter((u) => u.includes("/adcreatives")).every((u) => !/message|body|title|lead|phone|text|call_to_action\{type/.test(new URL(u).searchParams.get("fields") ?? "x")));
     const matrix = code("lib/kanaal-koppelen/matrix.ts");
     check("G16: de catalogus leest alleen met de koppeling van het bureau (geen terugval op de omgeving)",
       /CredentialsVoorBureau\(/.test(matrix) && !/CredentialsVoorKlant\(|process\.env/.test(matrix));
     const kc = code("lib/tenancy/kanaal-credentials.ts");
     const bureau = kc.slice(kc.indexOf("export async function metaCredentialsVoorBureau"), kc.indexOf("export interface MetaSyncCredentials"));
     check("G16: de *VoorBureau-functies lezen geen token uit de omgeving", bureau.length > 100 && !/ACCESS_TOKEN|REFRESH_TOKEN/.test(bureau), bureau.slice(0, 80));
+    const mig = lees("scripts/migrations/137_kanalen_koppelen.sql");
+    check("G16: het grootboek (domeincontrole, bewijs) is voor ingelogde gebruikers alleen leesbaar voor het platform",
+      /create policy kanaal_koppelingen_platform on kanaal_koppelingen for select to authenticated\s+using \(app_is_platform\(\)\);/.test(mig)
+      && !/create policy [a-z_]+ on kanaal_koppelingen[^;]*app_bureaus/.test(mig));
+    check("G16: de melding van de domeincontrole (Slack) draagt geen klant-id of domein", !/kernfeit:[^\n]*(clientId|domein|afwijkingTekst)/.test(code("lib/kanaal-koppelen/domeincontrole.ts")));
     for (const [taal, md] of NL_EN) {
       const p22 = md.slice(md.indexOf("### 2.2"), md.indexOf("### 2.3"));
       const moet = taal === "nl"
-        ? ["(id, naam, valuta, tijdzone en status)", "eindadressen van de advertenties", "naam van de pagina", "kosten in de laatste 30 dagen, alleen het totaal", "een actieve campagne", "met één klik ongedaan", "alleen zichtbaar voor het bureau zelf", "alleen een platformbeheerder", "Telefoonnummers, pixelgegevens en gegevens over personen lezen wij hiervoor niet"]
-        : ["(ID, name, currency, time zone and status)", "final URLs of the ads", "name of the page", "spend in the last 30 days, the total only", "an active campaign", "undone with one click", "only visible to the agency itself", "only a Ctrl PPC platform administrator", "We do not read phone numbers, pixel data or data about individuals for this"];
+        ? ["(id, naam, valuta, tijdzone en status)", "eindadressen van de advertenties", "naam van de pagina", "kosten in de laatste 30 dagen, alleen het totaal", "een actieve campagne", "zoekwoorden van de merkcampagnes", "met één klik ongedaan", "alleen zichtbaar voor het bureau zelf en voor de platformbeheerders van Ctrl PPC", "alleen een platformbeheerder", "alleen het domein van de eindadressen en de paginanaam", "advertentieteksten of een telefoonnummer", "maar die bewaren of gebruiken wij niet"]
+        : ["(ID, name, currency, time zone and status)", "final URLs of the ads", "name of the page", "spend in the last 30 days, the total only", "an active campaign", "keywords of the brand campaigns", "undone with one click", "only visible to the agency itself and to the Ctrl PPC platform administrators", "only a Ctrl PPC platform administrator", "only keep and use the domain of the final URLs and the page name", "ad texts or a phone number", "but we do not keep or use them"];
       check(`G16 ${taal}: 2.2 beschrijft de accountcatalogus`, moet.every((w) => p22.includes(w)), JSON.stringify(moet.filter((w) => !p22.includes(w))));
+      check(`G16 ${taal}: geen bewering meer dat telefoonnummers niet gelezen worden`, !p22.includes(taal === "nl" ? "Telefoonnummers, pixelgegevens en gegevens over personen lezen wij hiervoor niet" : "We do not read phone numbers"));
       check(`G16 ${taal}: 'Waarvoor' noemt het voorstel op het domein`, sectie(md, "4.").includes(taal === "nl" ? "welk Meta-, LinkedIn- of Microsoft Advertising-account bij welke klant hoort" : "which Meta, LinkedIn or Microsoft Advertising account belongs to which client"));
-      }
-    });
+    }
+  });
 
   await deel("G15: wat de voorwaarden over de code beweren", () => {
     // Artikel 11 lid 1: "Het Platform kent geen online betaling." Geen betaal-SDK en geen betaalroute.
