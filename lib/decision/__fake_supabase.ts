@@ -52,7 +52,10 @@ class FakeQueryBuilder {
   // limiet), en met `head` zonder de rijen zelf, zoals PostgREST.
   private telling = false;
   private alleenKop = false;
+  private kolommen: string[] | null = null;
   select(_cols?: string, opts?: { count?: string; head?: boolean }): this {
+    // Voor ontbrekendeKolommen: een expliciete kolomlijst ("a, b"), niet "*" en niet een relatie.
+    if (_cols && _cols.trim() !== "*") this.kolommen = _cols.split(",").map((k) => k.trim().split(/[:(]/)[0].trim()).filter(Boolean);
     if (opts?.count) this.telling = true;
     if (opts?.head) this.alleenKop = true;
     return this;
@@ -116,6 +119,19 @@ class FakeQueryBuilder {
   then<T>(resolve: (value: { data: unknown; error: { message: string } | null; count?: number | null }) => T): Promise<T> {
     const fout = this.store.fouten[this.table];
     if (fout) return Promise.resolve(resolve({ data: null, error: { message: fout } }));
+    // Opt-in (ontbrekendeKolommen): een kolom die "nog niet bestaat" (een migratie die niet gedraaid is). Schrijven met
+    // die kolom geeft PGRST204 zoals PostgREST, een SELECT die hem noemt 42703 zoals Postgres. Review pakket 1, punt 10.
+    const ontbreekt = this.store.ontbrekend[this.table];
+    if (ontbreekt && ontbreekt.length > 0) {
+      const schrijfRijen = this.pendingUpsert?.rows ?? this.pendingInsert ?? (this.pendingUpdate ? [this.pendingUpdate] : []);
+      const mis = ontbreekt.find((k) => schrijfRijen.some((r) => k in r)) ?? (this.kolommen && !this.pendingDelete ? ontbreekt.find((k) => this.kolommen!.includes(k)) : undefined);
+      if (mis) {
+        const schrijven = schrijfRijen.length > 0;
+        return Promise.resolve(resolve({ data: null, error: (schrijven
+          ? { message: `Could not find the '${mis}' column of '${this.table}' in the schema cache`, code: "PGRST204" }
+          : { message: `column ${this.table}.${mis} does not exist`, code: "42703" }) as { message: string } }));
+      }
+    }
     if (this.pendingUpsert) {
       const { rows, sleutels } = this.pendingUpsert;
       // Zoals Postgres: twee rijen met dezelfde sleutel in ÉÉN upsert is een fout voor het hele blok
@@ -217,6 +233,12 @@ export class FakeSupabase {
    *  Voor een databasefunctie: `faalOp("rpc:naam")`. */
   faalOp(table: string, bericht = "relation does not exist"): void {
     this.fouten[table] = bericht;
+  }
+
+  /** Per tabel de kolommen die er (nog) niet zijn: schrijven ermee geeft PGRST204, een SELECT die ze noemt 42703. */
+  ontbrekend: Record<string, string[]> = {};
+  ontbrekendeKolommen(table: string, kolommen: readonly string[]): void {
+    this.ontbrekend[table] = [...kolommen];
   }
 
   /** Aangeroepen databasefuncties, in volgorde (projectieronde 3 september 2026). */

@@ -21,6 +21,8 @@
 //                 over de zeven nachten verdeeld zijn en niet allemaal op één nacht vallen), en de laatste
 //                 volledige ophaal is ouder dan 20 uur (een handmatige sync eerder die dag telt);
 //   4. verouderd  de laatste volledige ophaal is 7 dagen of ouder (de weekdagnacht werd gemist);
+//   4b. maandbegin alleen een eenheid met `maandbegin` (de PMax-zoektermen): elke nacht in de eerste MAANDBEGIN_DAGEN
+//                 dagen van de maand (UTC), ouder dan 20 uur, zodat de vorige maand (de focusmaand) compleet binnen is;
 //   5. mislukt    de vorige poging van die eenheid mislukte;
 //   6. wijziging  change_status of change_event meldt sinds de laatste volledige ophaal een wijziging in een soort
 //                 onderdeel waar de eenheid van afhangt (WEKELIJKSE_EENHEDEN[].soorten en .gebeurtenissen).
@@ -98,7 +100,10 @@ export type WekelijkseEenheid =
   // nieuwe standen, elk één verzoek. Zonder migratie 135 haalt de sync ze niet op (0 operaties, beperkte modus).
   | "ads_keyword_inventaris"
   | "ads_user_lists"
-  | "ads_shopping_products";
+  | "ads_shopping_products"
+  // Review pakket 1, punt 8: de PMax-zoektermen niet elke nacht maar wekelijks, en verplicht in de eerste
+  // MAANDBEGIN_DAGEN dagen van de maand (de maandanalyse leest de focusmaand, de vorige maand).
+  | "ads_pmax_search_terms_monthly";
 
 export interface EenheidDefinitie {
   /** Voor het feitenblad en de datastand. */
@@ -109,6 +114,8 @@ export interface EenheidDefinitie {
   gebeurtenissen: readonly string[];
   /** Verzoeken bij een volledige ophaal (voor de quotumrekening in de kop van lib/sync/quotum.ts). */
   verzoeken: string;
+  /** Ook elke nacht in de eerste MAANDBEGIN_DAGEN dagen van de maand (UTC), zodat de vorige maand compleet binnen is. */
+  maandbegin?: boolean;
 }
 
 /**
@@ -132,12 +139,15 @@ export const WEKELIJKSE_EENHEDEN: Record<WekelijkseEenheid, EenheidDefinitie> = 
   // De productcatalogus: komt uit Merchant Center, dus geen soort in change_status. Alleen wekelijks, en alleen voor
   // een account met Shopping of Performance Max (lib/sync/pakket1.ts, heeftProductcampagne).
   ads_shopping_products: { label: "productcatalogus (status, issues, labels, prijs)", soorten: [], gebeurtenissen: [], verzoeken: "0 of 1" },
+  // De PMax-zoektermen (campaign_search_term_view): cijfers, geen stand, dus geen soort in change_status. De maandanalyse
+  // leest alleen de focusmaand; die is compleet na de eerste dagen van de volgende maand (maandbegin).
+  ads_pmax_search_terms_monthly: { label: "zoektermen van Performance Max (met kosten)", soorten: [], gebeurtenissen: [], verzoeken: "0 of 1", maandbegin: true },
 };
 
 export const WEKELIJKSE_EENHEID_NAMEN = Object.keys(WEKELIJKSE_EENHEDEN) as WekelijkseEenheid[];
 
 /** De eenheden van pakket 1 (migratie 135): alleen opgehaald als hun tabel er is (lib/sync/pakket1.ts). */
-export const PAKKET1_EENHEDEN: readonly WekelijkseEenheid[] = ["ads_keyword_inventaris", "ads_user_lists", "ads_shopping_products"];
+export const PAKKET1_EENHEDEN: readonly WekelijkseEenheid[] = ["ads_keyword_inventaris", "ads_user_lists", "ads_shopping_products", "ads_pmax_search_terms_monthly"];
 
 /** De soorten van change_status waar een eenheid van afhangt. */
 export const WEKELIJKS_WIJZIGINGSSOORTEN: readonly string[] = [...new Set(WEKELIJKSE_EENHEID_NAMEN.flatMap((e) => WEKELIJKSE_EENHEDEN[e].soorten))].sort();
@@ -174,6 +184,8 @@ export const DAG_MS = 86_400_000;
 export const MAX_DAGEN_ZONDER_VOLLEDIG = 7;
 /** Op de weekdagnacht alleen als de laatste volledige ophaal ouder is dan dit (een handmatige sync eerder die dag telt). */
 export const WEEKDAG_MIN_UUR = 20;
+/** Een eenheid met `maandbegin` wordt in de eerste zoveel dagen van de maand (UTC) elke nacht opgehaald. */
+export const MAANDBEGIN_DAGEN = 3;
 /** De tijd in change_status is die van het account; de wereld loopt van UTC-12 tot UTC+14 (zie de kop). */
 export const TIJDZONE_MARGE_UUR = 14;
 /** change_status gaat hoogstens 90 dagen terug; met een dag marge. */
@@ -318,6 +330,7 @@ export function planVooraf(inp: { clientId: string; nu: Date; volledig: boolean;
     else if (!vorige || uren === null) vast("eerste");
     else if (st?.laatsteMislukt) vast("mislukt");
     else if (uren >= MAX_DAGEN_ZONDER_VOLLEDIG * 24) vast("verouderd");
+    else if (WEKELIJKSE_EENHEDEN[e].maandbegin && inp.nu.getUTCDate() <= MAANDBEGIN_DAGEN && uren >= WEEKDAG_MIN_UUR) vast("maandbegin");
     else if (weekdag && uren >= WEEKDAG_MIN_UUR) vast("weekdag");
     else {
       plan[e] = { ophalen: false, reden: "ongewijzigd", vorigeVolledigOp: vorige };

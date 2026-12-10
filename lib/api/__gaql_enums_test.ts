@@ -60,6 +60,8 @@ const V23_ENUMS: Record<string, readonly string[]> = {
   "ad_group_criterion.status": ["ENABLED", "PAUSED", "REMOVED", "UNKNOWN", "UNSPECIFIED"],
   "ad_group_criterion.type": CRITERION_TYPE,
   "asset_group.status": ["ENABLED", "PAUSED", "REMOVED", "UNKNOWN", "UNSPECIFIED"],
+  // AssetLinkStatus, https://developers.google.com/google-ads/api/fields/v23/asset_group_asset (gelezen 10 december 2026).
+  "asset_group_asset.status": ["ENABLED", "PAUSED", "REMOVED", "UNKNOWN", "UNSPECIFIED"],
   // Geen DISCOVERY: die waarde is uit de enum (Discovery-campagnes zijn Demand Gen geworden).
   "campaign.advertising_channel_type": [
     "DEMAND_GEN", "DISPLAY", "HOTEL", "LOCAL", "LOCAL_SERVICES", "MULTI_CHANNEL", "PERFORMANCE_MAX", "SEARCH", "SHOPPING", "SMART",

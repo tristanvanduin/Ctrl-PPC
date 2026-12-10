@@ -70,8 +70,9 @@ const geenGebeurtenis: GebeurtenisUitkomst = { signalen: [], volledigVanaf: -Inf
   check("W2 vorige poging mislukt: opnieuw", planVooraf({ clientId: K, nu, volledig: false, stand: stand(gisteren, true) }).plan.ads_negative_keywords.reden === "mislukt");
   check("W2 zeven dagen oud: verouderd", planVooraf({ clientId: K, nu, volledig: false, stand: stand(new Date(nu.getTime() - 7 * DAG).toISOString()) }).plan.ads_negative_keywords.reden === "verouderd");
   const v = planVooraf({ clientId: K, nu, volledig: false, stand: stand(gisteren) });
-  // De eenheden zonder change_status-soort (conversieacties, doelgroeplijsten, productcatalogus) gaan niet naar de poort.
-  check("W2 gewone nacht met verse stand: alles met een signaal naar de poort, niets opgehaald", v.teBeslissen.length === WEKELIJKSE_EENHEID_NAMEN.filter(heeftSignaal).length && WEKELIJKSE_EENHEID_NAMEN.filter(heeftSignaal).length === WEKELIJKSE_EENHEID_NAMEN.length - 3 && Object.values(v.plan).every((b) => !b.ophalen));
+  // De eenheden zonder change_status-soort (conversieacties, doelgroeplijsten, productcatalogus, PMax-zoektermen) gaan
+  // niet naar de poort.
+  check("W2 gewone nacht met verse stand: alles met een signaal naar de poort, niets opgehaald", v.teBeslissen.length === WEKELIJKSE_EENHEID_NAMEN.filter(heeftSignaal).length && WEKELIJKSE_EENHEID_NAMEN.filter(heeftSignaal).length === WEKELIJKSE_EENHEID_NAMEN.length - 4 && Object.values(v.plan).every((b) => !b.ophalen));
   // Review punt 14: de conversieacties (geen soorten) gaan niet naar de poort en trekken het vanaf-moment niet terug.
   check("W2 de conversieacties gaan niet naar de poort", !v.teBeslissen.includes("ads_conversion_actions"), JSON.stringify(v.teBeslissen));
   {
@@ -200,8 +201,11 @@ const WEKELIJKS: Record<string, (q: string) => boolean> = {
   zoekwoordinventaris: (q) => /FROM ad_group_criterion\b/.test(q) && /ad_group_criterion\.type = 'KEYWORD'/.test(q) && /negative = FALSE/.test(q),
   doelgroeplijsten: (q) => /FROM user_list\b/.test(q),
 };
-/** Het account in deze toets heeft geen Shopping of PMax met metadata: de productcatalogus wordt niet gevraagd (0 operaties). */
-const GEEN_CATALOGUS = (e: string) => e !== "ads_shopping_products";
+/**
+ * Het account in deze toets heeft geen Shopping of PMax met metadata: de productcatalogus en de PMax-zoektermen (sinds
+ * de review van pakket 1, punt 8, een eenheid van de wekelijkse laag) worden niet gevraagd (0 operaties).
+ */
+const GEEN_CATALOGUS = (e: string) => e !== "ads_shopping_products" && e !== "ads_pmax_search_terms_monthly";
 const isPoort = (q: string) => /FROM change_status/.test(q);
 /** De campagne-instellingen: elke nacht (niet in de wekelijkse laag, review punt 3). */
 const isMetadata = (q: string) => /FROM campaign\b/.test(q) && /campaign\.accessible_bidding_strategy/.test(q);

@@ -137,6 +137,38 @@ const num = (v: unknown): number | null => {
   return Number.isFinite(n) ? n : null;
 };
 
+/** De kolommen van ads_campaign_metadata die de stand van één nacht zijn (migratie 135) en dus niet ouder mogen zijn dan de run. */
+const META_STAND_KOLOMMEN: readonly string[] = [
+  "bidding_strategy_system_status", "primary_status", "primary_status_reasons", "budget_recommended",
+];
+/** Een rij die zoveel ouder is dan de nieuwste rij van de klant, kwam niet uit de laatste geslaagde schrijfactie. */
+export const META_VEROUDERD_MS = 6 * 3_600_000;
+/** De status van een rij die de laatste sync niet meer opleverde (de vraag haalt alleen ENABLED campagnes op). */
+export const META_NIET_MEER_ACTIEF = "NIET_MEER_ENABLED";
+
+/**
+ * Review pakket 1, punt 5. ads_campaign_metadata komt uit `WHERE campaign.status = 'ENABLED'` (getCampaignMetadata) en
+ * wordt met upsert geschreven: een campagne die werd gepauzeerd of verwijderd, verdwijnt uit het antwoord en houdt haar
+ * oude rij, met serving_status SERVING en de biedstatus van toen. Die rij maakte haar "actief" en voedde de meet- en
+ * biedendiagnose (een oude MISCONFIGURED_CONVERSION_*, een leerfase die niet meer bestaat). Hier: een rij met een
+ * updated_at die meer dan META_VEROUDERD_MS ouder is dan de nieuwste rij van de klant (dus niet in de laatste geslaagde
+ * schrijfactie zat) krijgt serving_status NIET_MEER_ENABLED en de standkolommen van 135 op null (niet gemeten). Rijen
+ * zonder updated_at (tests, de terugtest) blijven zoals ze zijn. Puur; getest in lib/analysis/maand-v3/__sync_stand_test.ts.
+ */
+export function markeerVerouderdeMeta<T extends Record<string, unknown>>(meta: readonly T[]): T[] {
+  const tijd = (r: Record<string, unknown>) => { const t = Date.parse(String(r.updated_at ?? "")); return Number.isFinite(t) ? t : null; };
+  const tijden = meta.map(tijd).filter((t): t is number => t !== null);
+  if (tijden.length === 0) return [...meta];
+  const nieuwste = Math.max(...tijden);
+  return meta.map((r) => {
+    const t = tijd(r);
+    if (t === null || nieuwste - t <= META_VEROUDERD_MS) return r;
+    const uit: Record<string, unknown> = { ...r, serving_status: META_NIET_MEER_ACTIEF };
+    for (const k of META_STAND_KOLOMMEN) if (k in uit) uit[k] = null;
+    return uit as T;
+  });
+}
+
 /**
  * De strategie per campagne uit ads_campaign_metadata, met het budgetverlies van de focusmaand uit
  * ads_campaign_impression_share. Een doel van 0 of null is geen doel. Of dat "niet gelezen" of "er is er geen" betekent,

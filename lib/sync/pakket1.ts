@@ -20,7 +20,14 @@
 //      doelgroeplijsten        wekelijks                                         -> ads_user_lists
 //      productcatalogus        wekelijks, alleen bij Shopping of PMax; vervangt de prijsvraag van elke nacht
 //                                                                              -> ads_shopping_products
-//      PMax-zoektermen         elke nacht, alleen bij een actieve PMax-campagne  -> ads_pmax_search_terms_monthly
+//      PMax-zoektermen         wekelijks en elke nacht in de eerste MAANDBEGIN_DAGEN dagen van de maand, alleen bij
+//                              een actieve PMax-campagne (review punt 8: de maandanalyse leest alleen de focusmaand)
+//                                                                              -> ads_pmax_search_terms_monthly
+//
+// SCHRIJVEN. Elke stand VERVANGT, ook leeg (vervangOokLeeg; de PMax-zoektermen per venster, vervangVensterOokLeeg): de
+// vragen gooien bij een fout, dus een leeg antwoord is echt leeg (Merchant Center ontkoppeld, alle lijsten weg, geen
+// zoekwoorden meer). Met replaceBatch bleef dan de oude stand staan als stand van vandaag (review punt 7). De lezer
+// (lib/analysis/maand-v3/sync-stand.ts) noemt een stand van meer dan twee weken oud bovendien "niet gemeten".
 //
 // ── QUOTUM (per nacht, 29 accounts; de kop van lib/sync/quotum.ts heeft de som) ─
 //
@@ -30,10 +37,12 @@
 //   doelgroeplijsten      29 / 7 = ~4.
 //   productcatalogus      ~25 accounts met Shopping- of PMax-kosten / 7 = ~4; de prijsvraag van elke nacht (tot ~25)
 //                         vervalt. Netto ~-21.
-//   PMax-zoektermen       één per account met een actieve PMax-campagne: op 8 december 9 klanten, dus ~9.
-//   Samen ~+23 - 25 = ongeveer -2 per nacht (van ~1.450-1.480 na de wekelijkse laag naar ~1.450-1.480). Een volle
-//   nacht per account: 46 -> 49 (+ inventaris, lijsten, catalogus; de PMax-zoektermen alleen met PMax), de prijsvraag
-//   viel er al buiten (OPERATIES_NACHTSYNC_GEMETEN telt zonder producten met id).
+//   PMax-zoektermen       één per account met een actieve PMax-campagne (op 8 december 9 klanten), op de weekdag en
+//                         in de eerste 3 dagen van de maand: 9 x (1/7 + 3/30) = ~2,2 per nacht gemiddeld (op de 1e
+//                         t/m 3e van de maand ~9 + ~1). Was elke nacht ~9 (review punt 8: ~-7).
+//   Samen ~+16 - 25 = ongeveer -9 per nacht (van ~1.450-1.480 na de wekelijkse laag naar ~1.440-1.470). Een volle
+//   nacht per account (QUOTUM_PER_ACCOUNT_VOL, lib/sync/quotum.ts): 46 -> 48 (inventaris en lijsten; de catalogus en de
+//   PMax-zoektermen alleen bij Shopping of PMax, de prijsvraag viel er al buiten).
 //
 // ── ZONDER MIGRATIE 135 (beperkte modus, zoals 124 en 127) ───────────────────
 //
@@ -161,7 +170,7 @@ export interface Pakket1Deps {
   /** Welke tabellen van migratie 135 er zijn (bestaandeTabellen). */
   tabellen: ReadonlySet<string>;
   /** Of de wekelijkse laag deze eenheid nu ophaalt. */
-  haalt: (eenheid: "ads_keyword_inventaris" | "ads_user_lists") => boolean;
+  haalt: (eenheid: "ads_keyword_inventaris" | "ads_user_lists" | "ads_pmax_search_terms_monthly") => boolean;
   /** De typen van de actieve campagnes (metaRaw: elke nacht alle ENABLED campagnes). */
   actieveTypen: readonly string[];
   /** De meetinstellingen uit de maandvraag van deze run, of null. */
@@ -174,10 +183,10 @@ export interface Pakket1Deps {
     pmaxTermen: (van: string, tot: string) => Promise<PmaxZoektermRij[]>;
   };
   schrijf: {
-    /** Alle rijen van de klant vervangen (replaceBatch: zonder rijen niets aanraken). */
+    /** Alle rijen van de klant vervangen, ook zonder rijen (vervangOokLeeg: een stand, de vraag gooit bij een fout). */
     vervang: (tabel: string, rijen: Record<string, unknown>[]) => Promise<number>;
-    /** Alleen de maanden in de rijen vervangen (vervangMaanden). */
-    vervangMaanden: (tabel: string, rijen: Record<string, unknown>[]) => Promise<number>;
+    /** De maanden van `van` t/m `tot` vervangen, ook zonder rijen (vervangVensterOokLeeg). */
+    vervangVenster: (tabel: string, rijen: Record<string, unknown>[], van: string, tot: string) => Promise<number>;
     /** De meetinstellingen bewaren (ads_account_instellingen, één rij per klant, sleutel client_id). */
     bewaarInstellingen: (rij: Record<string, unknown>) => Promise<number>;
   };
@@ -221,9 +230,9 @@ export async function syncPakket1(d: Pakket1Deps): Promise<Pakket1Resultaat[]> {
   } else if (!d.tabellen.has(PRODUCTEN_TABEL)) ontbreekt(PRODUCTEN_TABEL);
 
   if (!d.tabellen.has(PMAX_TERMEN_TABEL)) ontbreekt(PMAX_TERMEN_TABEL);
-  else if (heeftPmax(d.actieveTypen)) {
+  else if (heeftPmax(d.actieveTypen) && d.haalt(PMAX_TERMEN_TABEL)) {
     const venster = pmaxVenster(d.eind);
-    await stap(PMAX_TERMEN_TABEL, async () => d.schrijf.vervangMaanden(PMAX_TERMEN_TABEL, somPmaxTermen(await d.google.pmaxTermen(venster.van, venster.tot)).map((r) => pmaxZoektermNaarDb(r, d.clientId, d.nu))));
+    await stap(PMAX_TERMEN_TABEL, async () => d.schrijf.vervangVenster(PMAX_TERMEN_TABEL, somPmaxTermen(await d.google.pmaxTermen(venster.van, venster.tot)).map((r) => pmaxZoektermNaarDb(r, d.clientId, d.nu)), venster.van, venster.tot));
   }
   return uit;
 }

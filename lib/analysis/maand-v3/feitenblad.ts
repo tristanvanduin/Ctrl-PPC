@@ -265,6 +265,8 @@ export interface FeitenInvoer {
   pmaxAssetStatus?: readonly Rij[] | null;
   zoekwoordInventaris?: readonly Rij[] | null;
   doelgroeplijsten?: readonly Rij[] | null;
+  /** De zoektermen van Performance Max met kosten (ads_pmax_search_terms_monthly); de kostengewogen overlap met Search. */
+  pmaxZoektermen?: readonly Rij[] | null;
   /**
    * Per bron die niet elke nacht ververst wordt (lib/sync/wekelijkse-laag.ts, bronStanden): wanneer laatst volledig
    * opgehaald. Elk wordt een B-feit met de datum, zodat de analyse nooit stilletjes een oude stand leest. Weggelaten:
@@ -695,7 +697,7 @@ export function bouwFeitenblad(invoer: FeitenInvoer): FeitenBlad {
       conversieactieMaanden: invoer.conversieactieMaanden, productLabels: invoer.productLabels, productLabelsAfgekapt: invoer.productLabelsAfgekapt,
       margeKlant: marge?.soort === "marge" ? marge.fractie : null,
       catalogus: invoer.catalogus, advertentieStatus: invoer.advertentieStatus, pmaxAssetStatus: invoer.pmaxAssetStatus,
-      zoekwoordInventaris: invoer.zoekwoordInventaris, doelgroeplijsten: invoer.doelgroeplijsten,
+      zoekwoordInventaris: invoer.zoekwoordInventaris, doelgroeplijsten: invoer.doelgroeplijsten, pmaxZoektermen: invoer.pmaxZoektermen,
       actieveCampagnes: invoer.biedstrategieen && invoer.biedstrategieen.length > 0 ? new Set(invoer.biedstrategieen.filter((c) => c.actief).map((c) => c.naam)) : null,
     }),
   ];

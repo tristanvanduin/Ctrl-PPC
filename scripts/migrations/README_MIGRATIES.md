@@ -157,9 +157,9 @@ registreert elke toegepaste migratie met checksum in schema_migrations.
 - 135 google_sync_pakket1: NIET GEDRAAID (klaargezet 10 december 2026, stap 3 van het sync-advies, pakket 1). Kolommen in
   bestaande tabellen voor velden uit vragen die de sync al stelt (0 operaties): ads_campaign_metadata (biedstatus, primaire
   status met redenen, experiment, looptijd, locatie-instelling, gedeeld budget, budgetperiode, aanbevolen budget,
-  Shopping-instellingen), ads_conversion_actions (last_request_at, last_conversion_date), ads_change_history (client_type),
+  Shopping-instellingen), ads_conversion_actions (last_request_at), ads_change_history (client_type),
   google_ads_ad_meta (beoordeling, primaire status, advertentiesterkte), ads_pmax_asset_performance (primaire status,
-  beoordeling), ads_audience_performance_monthly (user_list_id) en ads_search_terms_monthly (term_status, match_source).
+  beoordeling, status van de assetgroep), ads_audience_performance_monthly (user_list_id) en ads_search_terms_monthly (term_status, match_source).
   Vijf nieuwe tabellen: ads_account_instellingen (meetinstellingen), ads_keyword_inventaris (alle zoekwoorden, wekelijks),
   ads_user_lists (doelgroeplijsten, wekelijks), ads_shopping_products (productcatalogus, wekelijks; vervangt de prijsvraag
   van elke nacht) en ads_pmax_search_terms_monthly (PMax-zoektermen met kosten; prune_zoekterm_historie snoeit hem
@@ -168,7 +168,9 @@ registreert elke toegepaste migratie met checksum in schema_migrations.
   schrijft hij de oude vorm (lib/sync/kolom-terugval.ts) en leest de maandanalyse "niet gemeten"; geen mislukte datasets.
   Privacy: paragraaf 2.2, 4 en 7 in beide talen. Quotum: ongeveer gelijk per nacht (kop van lib/sync/quotum.ts). Volgorde
   met de deploy: na de code. Na het draaien: schemafoto verversen en de vijf tabellen uit KLAARGEZET in
-  scripts/check-datagrond.mjs halen. Draaien pas met akkoord van de eigenaar.
+  scripts/check-datagrond.mjs halen. Draaien pas met akkoord van de eigenaar. Na de review (10 december 2026): geen
+  kolommen meer voor velden zonder lezer (review_status, last_conversion_date, first_page_cpc, effective_cpc_bid,
+  size_range_for_search, closing_reason); asset_group_status erbij (een asset in een gepauzeerde assetgroep doet niet mee).
 
 ## De volgorde bij de O1-deploy
 

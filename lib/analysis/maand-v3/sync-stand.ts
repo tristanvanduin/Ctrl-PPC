@@ -48,8 +48,50 @@ const ofFout = <T>(res: { data: T | null; error: { message?: string; code?: stri
   return (res.data ?? []) as T;
 };
 
-/** Laadt de standen; gooit nooit. `van` en `tot` (YYYY-MM-DD) zijn het venster van de PMax-zoektermen. */
-export async function laadSyncStand(supabase: SupabaseClient, clientId: string, van: string, tot: string): Promise<SyncStand> {
+/**
+ * Een stand ouder dan dit (de nieuwste rij) is niet meer de stand van vandaag: de wekelijkse laag haalt hem elke week,
+ * dus twee weken zonder verversing betekent dat de eenheid niet meer gevraagd wordt (geen Shopping of PMax meer, de
+ * tabel is weg) of al twee keer faalde. Dan NIET GEMETEN, nooit "de stand van vandaag" (review pakket 1, punt 7).
+ */
+export const STAND_MAX_DAGEN = 14;
+/** Rijen die zoveel ouder zijn dan de nieuwste rij van de klant, zaten niet in de laatste schrijfactie (punt 2). */
+export const STAND_ZELFDE_RUN_MS = 6 * 3_600_000;
+
+const tijdVan = (r: Rij, kolom: string): number | null => { const t = Date.parse(String(r[kolom] ?? "")); return Number.isFinite(t) ? t : null; };
+
+/**
+ * De verse rijen van een stand (puur, getest in __sync_stand_test.ts): null als de nieuwste rij ouder is dan
+ * STAND_MAX_DAGEN voor `nu`; anders alleen de rijen van de laatste schrijfactie (binnen STAND_ZELFDE_RUN_MS van de
+ * nieuwste). Zo telt een advertentie die werd verwijderd (en dus niet meer terugkomt uit een vraag die REMOVED
+ * uitsluit) niet als stand van vandaag, ook niet als een oudere upsert haar rij liet staan. Rijen zonder tijd (een
+ * terugtest, een rij van vóór de kolom): ongemoeid. Leeg blijft leeg (gemeten en niets).
+ */
+export function versteRijen(rijen: Rij[] | null, kolom: string, nu: Date): Rij[] | null {
+  if (!rijen || rijen.length === 0) return rijen;
+  const tijden = rijen.map((r) => tijdVan(r, kolom)).filter((t): t is number => t !== null);
+  if (tijden.length === 0) return rijen;
+  const nieuwste = Math.max(...tijden);
+  if (nu.getTime() - nieuwste > STAND_MAX_DAGEN * 86_400_000) return null;
+  return rijen.filter((r) => { const t = tijdVan(r, kolom); return t === null || nieuwste - t <= STAND_ZELFDE_RUN_MS; });
+}
+
+/**
+ * Een bron telt als GEMETEN voor `kolom` als minstens één rij hem gevuld heeft. Een rij met de kolom maar de waarde null
+ * is na het draaien van 135 een oude rij die de wekelijkse laag nog niet ververste: zonder deze regel las "niet
+ * gemeten" een week lang als "gemeten, geen afkeuring" (review pakket 1, punt 3). approval_status is voor een bestaande
+ * advertentie of asset altijd gevuld. Leeg blijft leeg. Puur.
+ */
+export function metGevuldeKolom(rijen: Rij[] | null, kolom: string): Rij[] | null {
+  if (!rijen) return null;
+  if (rijen.length === 0) return rijen;
+  return rijen.some((r) => r[kolom] !== null && r[kolom] !== undefined && r[kolom] !== "") ? rijen : null;
+}
+
+/**
+ * Laadt de standen; gooit nooit. `van` en `tot` (YYYY-MM-DD) zijn het venster van de PMax-zoektermen; `nu` het moment
+ * waartegen een stand te oud is (STAND_MAX_DAGEN).
+ */
+export async function laadSyncStand(supabase: SupabaseClient, clientId: string, van: string, tot: string, nu: Date = new Date()): Promise<SyncStand> {
   const fouten: string[] = [];
   const [catalogus, advertentieStatus, pmaxAssetStatus, zoekwoordInventaris, doelgroeplijsten, instellingen, pmaxZoektermen] = await Promise.all([
     veilig(fouten, "ads_shopping_products", async () => (await alleRijen<Rij>(
@@ -66,15 +108,17 @@ export async function laadSyncStand(supabase: SupabaseClient, clientId: string, 
       (a, b) => supabase.from("ads_pmax_search_terms_monthly").select("*").eq("client_id", clientId).gte("month", van).lte("month", tot).order("month").order("search_term").range(a, b),
       "ads_pmax_search_terms_monthly", { max: MAX_RIJEN_STAND })).rijen),
   ]);
-  // Een rij van vóór migratie 135 (zonder de kolom) telt voor die bron als niet gemeten.
-  const metKolom = (rijen: Rij[] | null, kolom: string) => (rijen && (rijen.length === 0 || rijen.some((r) => kolom in r)) ? rijen : null);
+  // Een rij van vóór migratie 135 (zonder de kolom, of met de kolom nog leeg) telt voor die bron als niet gemeten; een
+  // stand van meer dan twee weken oud ook, en van de rest alleen de rijen van de laatste schrijfactie.
+  const vers = (rijen: Rij[] | null, kolom: string) => versteRijen(rijen, kolom, nu);
+  const instellingenVers = vers(instellingen, "opgehaald_op");
   return {
-    catalogus,
-    advertentieStatus: metKolom(advertentieStatus, "approval_status"),
-    pmaxAssetStatus: metKolom(pmaxAssetStatus, "approval_status"),
-    zoekwoordInventaris,
-    doelgroeplijsten,
-    accountInstellingen: instellingen && instellingen.length > 0 ? instellingen[0] : null,
+    catalogus: vers(catalogus, "opgehaald_op"),
+    advertentieStatus: metGevuldeKolom(vers(advertentieStatus, "updated_at"), "approval_status"),
+    pmaxAssetStatus: metGevuldeKolom(vers(pmaxAssetStatus, "synced_at"), "approval_status"),
+    zoekwoordInventaris: vers(zoekwoordInventaris, "opgehaald_op"),
+    doelgroeplijsten: vers(doelgroeplijsten, "opgehaald_op"),
+    accountInstellingen: instellingenVers && instellingenVers.length > 0 ? instellingenVers[0] : null,
     pmaxZoektermen,
     fouten,
   };

@@ -35,7 +35,6 @@ const getal = (v: unknown): number | null => {
 };
 const jaNee = (v: unknown): boolean | null => (v === null || v === undefined || v === "" ? null : String(v).toLowerCase() === "true");
 const lijst = (v: unknown): string[] => (Array.isArray(v) ? v.map(String).filter(Boolean) : []);
-const micros = (v: unknown): number | null => { const n = getal(v); return n === null ? null : n / 1_000_000; };
 
 // ── Zoekwoordinventaris ──────────────────────────────────────────────────────
 
@@ -61,9 +60,6 @@ export interface ZoekwoordStand {
   advertentierelevantie: string | null;
   bestemmingspagina: string | null;
   verwachteCtr: string | null;
-  /** position_estimates.first_page_cpc_micros, in de valuta van het account. */
-  eerstePaginaBod: number | null;
-  effectiefBod: number | null;
 }
 
 export function zoekwoordStandUitRij(row: Rij): ZoekwoordStand | null {
@@ -72,7 +68,6 @@ export function zoekwoordStandUitRij(row: Rij): ZoekwoordStand | null {
   const k = (veld(row, "adGroupCriterion", "ad_group_criterion") ?? {}) as Rij;
   const kw = (k.keyword ?? {}) as Rij;
   const kwaliteit = veld(k, "qualityInfo", "quality_info") as Rij | undefined;
-  const positie = veld(k, "positionEstimates", "position_estimates") as Rij | undefined;
   const keywordId = tekst(veld(k, "criterionId", "criterion_id"));
   if (!keywordId) return null;
   return {
@@ -94,8 +89,6 @@ export function zoekwoordStandUitRij(row: Rij): ZoekwoordStand | null {
     advertentierelevantie: tekst(veld(kwaliteit, "creativeQualityScore", "creative_quality_score")),
     bestemmingspagina: tekst(veld(kwaliteit, "postClickQualityScore", "post_click_quality_score")),
     verwachteCtr: tekst(veld(kwaliteit, "searchPredictedCtr", "search_predicted_ctr")),
-    eerstePaginaBod: micros(veld(positie, "firstPageCpcMicros", "first_page_cpc_micros")),
-    effectiefBod: micros(veld(k, "effectiveCpcBidMicros", "effective_cpc_bid_micros")),
   };
 }
 
@@ -106,7 +99,7 @@ export function zoekwoordStandNaarDb(z: ZoekwoordStand, clientId: string, nu: st
     keyword_text: z.tekst, match_type: z.matchType, status: z.status, serving_status: z.bediening, approval_status: z.beoordeling,
     primary_status: z.primaireStatus, primary_status_reasons: z.primaireStatusRedenen.length > 0 ? z.primaireStatusRedenen.join(",") : null,
     quality_score: z.kwaliteitsscore, creative_quality: z.advertentierelevantie, post_click_quality: z.bestemmingspagina,
-    search_predicted_ctr: z.verwachteCtr, first_page_cpc: z.eerstePaginaBod, effective_cpc_bid: z.effectiefBod, opgehaald_op: nu,
+    search_predicted_ctr: z.verwachteCtr, opgehaald_op: nu,
   };
 }
 
@@ -120,15 +113,12 @@ export interface DoelgroeplijstStand {
   /** Geschat aantal gebruikers; null als Google het nog niet bepaalde. */
   grootteSearch: number | null;
   grootteDisplay: number | null;
-  grootteKlasseSearch: string | null;
   /** OPEN of CLOSED. */
   lidmaatschap: string | null;
   looptijdDagen: number | null;
   geschiktSearch: boolean | null;
   geschiktDisplay: boolean | null;
-  /** UNUSED: Google sloot de lijst wegens inactiviteit. */
-  sluitreden: string | null;
-  /** Bij een gedeelde lijst: ENABLED of DISABLED voor dit account. */
+  /** Bij een gedeelde lijst: ENABLED of DISABLED voor dit account (lijstTeKlein telt DISABLED niet). */
   accountStatus: string | null;
 }
 
@@ -142,12 +132,10 @@ export function doelgroeplijstUitRij(row: Rij): DoelgroeplijstStand | null {
     soort: tekst(u.type),
     grootteSearch: getal(veld(u, "sizeForSearch", "size_for_search")),
     grootteDisplay: getal(veld(u, "sizeForDisplay", "size_for_display")),
-    grootteKlasseSearch: tekst(veld(u, "sizeRangeForSearch", "size_range_for_search")),
     lidmaatschap: tekst(veld(u, "membershipStatus", "membership_status")),
     looptijdDagen: getal(veld(u, "membershipLifeSpan", "membership_life_span")),
     geschiktSearch: jaNee(veld(u, "eligibleForSearch", "eligible_for_search")),
     geschiktDisplay: jaNee(veld(u, "eligibleForDisplay", "eligible_for_display")),
-    sluitreden: tekst(veld(u, "closingReason", "closing_reason")),
     accountStatus: tekst(veld(u, "accountUserListStatus", "account_user_list_status")),
   };
 }
@@ -155,8 +143,8 @@ export function doelgroeplijstUitRij(row: Rij): DoelgroeplijstStand | null {
 export function doelgroeplijstNaarDb(l: DoelgroeplijstStand, clientId: string, nu: string): Rij {
   return {
     client_id: clientId, user_list_id: l.id, name: l.naam, type: l.soort, size_for_search: l.grootteSearch, size_for_display: l.grootteDisplay,
-    size_range_for_search: l.grootteKlasseSearch, membership_status: l.lidmaatschap, membership_life_span: l.looptijdDagen,
-    eligible_for_search: l.geschiktSearch, eligible_for_display: l.geschiktDisplay, closing_reason: l.sluitreden,
+    membership_status: l.lidmaatschap, membership_life_span: l.looptijdDagen,
+    eligible_for_search: l.geschiktSearch, eligible_for_display: l.geschiktDisplay,
     account_user_list_status: l.accountStatus, opgehaald_op: nu,
   };
 }

@@ -29,6 +29,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { safeDiv } from "@/lib/util/math";
 import { toPromptTable } from "@/lib/analysis/prompt-table";
 import { alleRijen } from "@/lib/analysis/db-veilig";
+import { isOntbrekendeKolom } from "@/lib/analysis/o2-targets-cost";
 
 /** Onder dit aantal conversies in een segment geen uur- of apparaatadvies, maar "te weinig data". */
 export const MIN_CONVERSIES_PER_SEGMENT = 30;
@@ -71,10 +72,26 @@ export async function laadZoektermenMaanden(
   totDatum: string,
   max = 20_000
 ): Promise<{ data: Record<string, unknown>[]; afgekapt: boolean }> {
+  // Eerst met de kolommen van migratie 135 (term_status, match_source: de lezers termenZonderConversies en rangordeRegel);
+  // ontbreken die nog (42703, PGRST204), dan zonder. Zonder dit bereikten ze de maandanalyse nooit (review pakket 1).
+  try {
+    return await laadZoektermenMet(supabase, clientId, vanDatum, totDatum, max, `${ZOEKTERMEN_MAAND_KOLOMMEN}, ${ZOEKTERMEN_KOLOMMEN_135}`);
+  } catch (e) {
+    if (!isOntbrekendeKolom({ message: e instanceof Error ? e.message : String(e) })) throw e;
+    return laadZoektermenMet(supabase, clientId, vanDatum, totDatum, max, ZOEKTERMEN_MAAND_KOLOMMEN);
+  }
+}
+
+/** De kolommen van ads_search_terms_monthly die migratie 135 toevoegt (NIET GEDRAAID). */
+export const ZOEKTERMEN_KOLOMMEN_135 = "term_status, match_source";
+
+async function laadZoektermenMet(
+  supabase: SupabaseClient, clientId: string, vanDatum: string, totDatum: string, max: number, kolommen: string,
+): Promise<{ data: Record<string, unknown>[]; afgekapt: boolean }> {
   const { rijen, afgekapt } = await alleRijen<Record<string, unknown>>(
     (van, tot) => supabase
       .from("ads_search_terms_monthly")
-      .select(ZOEKTERMEN_MAAND_KOLOMMEN)
+      .select<string, Record<string, unknown>>(kolommen)
       .eq("client_id", clientId)
       .gte("month", vanDatum)
       .lte("month", totDatum)
@@ -105,7 +122,17 @@ export interface ZoektermRij {
    * Afwezig: niet gemeten (rij van vóór 135) of niet overal uitgesloten.
    */
   al_uitgesloten?: boolean;
+  /**
+   * Pakket 1 (migratie 135, segments.search_term_match_source): de term liep in de focusmaand ALLEEN via de uitbreiding
+   * van Google (AI Max, DSA), nooit via een eigen zoekwoord. Dan is de ingreep ook de instelling van die uitbreiding, niet
+   * alleen een uitsluiting. Afwezig: niet gemeten (rij van vóór 135) of (ook) via een eigen zoekwoord.
+   * https://developers.google.com/google-ads/api/reference/rpc/v23/SearchTermMatchSourceEnum.SearchTermMatchSource
+   */
+  alleen_via_uitbreiding?: boolean;
 }
+
+/** De matchbronnen (SearchTermMatchSource, v23) die een uitbreiding van Google zijn, geen zoekwoord van de adverteerder. */
+const UITBREIDING_BRON = /^(AI_MAX_BROAD_MATCH|AI_MAX_KEYWORDLESS|DYNAMIC_SEARCH_ADS)$/;
 
 /**
  * Per zoekterm (klein) het aantal campagnes waarin hij in de focusmaand kosten had zonder conversies,
@@ -169,15 +196,18 @@ function rangschik(rijen: ZoektermRij[]): ZoektermRij[] {
 export function termenZonderConversies(rijen: readonly Record<string, unknown>[], focusMaand: string): ZoektermRij[] {
   const perTerm = new Map<string, ZoektermRij>();
   // Per term: alle rijen met een gemeten status uitgesloten? (pakket 1, migratie 135)
-  const status = new Map<string, { gemeten: number; uitgesloten: number; rijen: number }>();
+  const status = new Map<string, { gemeten: number; uitgesloten: number; rijen: number; bronGemeten: number; alleenUitbreiding: number }>();
   for (const rij of rijen) {
     if (!inMaand(rij.month, focusMaand)) continue;
     const sleutel = s(rij.search_term).toLowerCase().trim();
     if (!sleutel) continue;
-    const st = status.get(sleutel) ?? { gemeten: 0, uitgesloten: 0, rijen: 0 };
+    const st = status.get(sleutel) ?? { gemeten: 0, uitgesloten: 0, rijen: 0, bronGemeten: 0, alleenUitbreiding: 0 };
     st.rijen += 1;
     const ts = s(rij.term_status).toUpperCase();
     if (ts) { st.gemeten += 1; if (ts === "EXCLUDED" || ts === "ADDED_EXCLUDED") st.uitgesloten += 1; }
+    // De matchbron is een gesorteerde set per rij ("AI_MAX_BROAD_MATCH,ADVERTISER_PROVIDED_KEYWORD"; aggregateSearchTermsByMonth).
+    const bronnen = s(rij.match_source).toUpperCase().split(",").map((x) => x.trim()).filter(Boolean);
+    if (bronnen.length > 0) { st.bronGemeten += 1; if (bronnen.every((b) => UITBREIDING_BRON.test(b))) st.alleenUitbreiding += 1; }
     status.set(sleutel, st);
     const t = perTerm.get(sleutel) ?? {
       rang: 0, search_term: s(rij.search_term), campaign_name: "", ad_group_name: "", match_type: "", impressions: 0, clicks: 0, cost: 0, conversions: 0,
@@ -190,7 +220,12 @@ export function termenZonderConversies(rijen: readonly Record<string, unknown>[]
   }
   return rangschik([...perTerm.values()].filter((t) => t.conversions === 0 && t.cost > 0)).map((t) => {
     const st = status.get(t.search_term.toLowerCase().trim());
-    return st && st.gemeten === st.rijen && st.uitgesloten === st.rijen ? { ...t, al_uitgesloten: true } : t;
+    if (!st) return t;
+    return {
+      ...t,
+      ...(st.gemeten === st.rijen && st.uitgesloten === st.rijen ? { al_uitgesloten: true } : {}),
+      ...(st.bronGemeten === st.rijen && st.alleenUitbreiding === st.rijen ? { alleen_via_uitbreiding: true } : {}),
+    };
   });
 }
 
@@ -198,7 +233,8 @@ export function termenZonderConversies(rijen: readonly Record<string, unknown>[]
 export function rangordeRegel(rijen: readonly ZoektermRij[], aantal = 10): string {
   if (rijen.length === 0) return "Geen zoektermen zonder conversies in deze maand.";
   const uitgesloten = rijen.slice(0, aantal).some((r) => r.al_uitgesloten);
-  return `Rangorde op kosten (berekend, 1 = hoogste): ${rijen.slice(0, aantal).map((r) => `${r.rang}. '${r.search_term}' ${nl(r.cost, 2)}${r.al_uitgesloten ? " (al uitgesloten)" : ""}`).join("; ")}. Noem een term alleen "de hoogste" als hij hier rang 1 heeft.${uitgesloten ? " Een term met \"(al uitgesloten)\" is in Google Ads al uitgesloten: stel hem niet opnieuw als uitsluiting voor." : ""}`;
+  const uitbreiding = rijen.slice(0, aantal).some((r) => r.alleen_via_uitbreiding && !r.al_uitgesloten);
+  return `Rangorde op kosten (berekend, 1 = hoogste): ${rijen.slice(0, aantal).map((r) => `${r.rang}. '${r.search_term}' ${nl(r.cost, 2)}${r.al_uitgesloten ? " (al uitgesloten)" : r.alleen_via_uitbreiding ? " (alleen via AI Max of DSA)" : ""}`).join("; ")}. Noem een term alleen "de hoogste" als hij hier rang 1 heeft.${uitgesloten ? " Een term met \"(al uitgesloten)\" is in Google Ads al uitgesloten: stel hem niet opnieuw als uitsluiting voor." : ""}${uitbreiding ? " Een term met \"(alleen via AI Max of DSA)\" kwam niet via een eigen zoekwoord binnen maar via de uitbreiding van Google (gemeten): noem naast een uitsluiting ook de instelling van die uitbreiding." : ""}`;
 }
 
 const ZOEKTERM_KOLOMMEN = ["rang", "search_term", "campaign_name", "ad_group_name", "match_type", "impressions", "clicks", "cost"] as const;

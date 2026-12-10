@@ -140,11 +140,13 @@
 //         advertenties en de PMax-assets; de lijst-id in de doelgroepen; status en matchbron in de zoektermen).
 //       * Erbij, elk 1 verzoek: de zoekwoordinventaris (wekelijks, plus na een gemelde wijziging van een zoekwoord,
 //         advertentiegroep of campagne: ~4 + ~1,5-2 = ~6 per nacht), de doelgroeplijsten (wekelijks, ~4), de
-//         productcatalogus (wekelijks, alleen met Shopping of PMax: ~25 / 7 = ~4) en de PMax-zoektermen (elke nacht, één
-//         per account met een actieve PMax-campagne, niet per campagne: ~9). Samen ~+23 per nacht.
+//         productcatalogus (wekelijks, alleen met Shopping of PMax: ~25 / 7 = ~4) en de PMax-zoektermen (één per account
+//         met een actieve PMax-campagne, niet per campagne; sinds de review van pakket 1, punt 8, in de wekelijkse laag
+//         en elke nacht in de eerste 3 dagen van de maand, MAANDBEGIN_DAGEN: 9 x (1/7 + 3/30) = ~2,2 per nacht gemiddeld,
+//         ~10 op de 1e t/m 3e; was elke nacht ~9). Samen ~+16 per nacht.
 //       * Eraf: de prijsvraag van elke nacht (tot ~25, zie hierboven): de catalogus geeft de prijs, en op de andere
 //         nachten leest de sync de opgeslagen prijzen (een SELECT, geen Google-verzoek).
-//       * Netto ongeveer -2 per nacht: van ~1.450-1.480 (na de wekelijkse laag) naar ~1.450-1.480. Een volle nacht per
+//       * Netto ongeveer -9 per nacht: van ~1.450-1.480 (na de wekelijkse laag) naar ~1.440-1.470. Een volle nacht per
 //         account meet 48 (T-AQ1, OPERATIES_NACHTSYNC_GEMETEN: 46 + inventaris + lijsten; het nep-account heeft geen
 //         Shopping of PMax), een gewone nacht blijft 41 (OPERATIES_NACHTSYNC_INCREMENTEEL_GEMETEN), het slechtste geval
 //         per account 49 (+1 catalogus, +1 PMax-zoektermen bij zo'n account: 51); metMarge geeft voor al deze 60. A6

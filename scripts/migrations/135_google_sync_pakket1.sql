@@ -15,10 +15,10 @@
 --                                   start_date_time, end_date_time, geo_target_positive/negative,
 --                                   budget_explicitly_shared, budget_period, budget_recommended, shopping_priority,
 --                                   shopping_merchant_id, shopping_feed_label
---     ads_conversion_actions        last_request_at, last_conversion_date (het laatste signaal van de tag)
+--     ads_conversion_actions        last_request_at (het laatste signaal van de tag)
 --     ads_change_history            client_type (wie: web, API, script, regel, Auto-Apply)
---     google_ads_ad_meta            approval_status, review_status, primary_status(_reasons), ad_strength
---     ads_pmax_asset_performance    primary_status, approval_status
+--     google_ads_ad_meta            approval_status, primary_status(_reasons), ad_strength
+--     ads_pmax_asset_performance    primary_status, approval_status, asset_group_status
 --     ads_audience_performance_monthly  user_list_id
 --     ads_search_terms_monthly      term_status (al toegevoegd of uitgesloten), match_source (via welk mechanisme)
 --   NIEUWE TABELLEN:
@@ -60,11 +60,12 @@
 --     drop column if exists end_date_time, drop column if exists geo_target_positive, drop column if exists geo_target_negative,
 --     drop column if exists budget_explicitly_shared, drop column if exists budget_period, drop column if exists budget_recommended,
 --     drop column if exists shopping_priority, drop column if exists shopping_merchant_id, drop column if exists shopping_feed_label;
---   alter table ads_conversion_actions drop column if exists last_request_at, drop column if exists last_conversion_date;
+--   alter table ads_conversion_actions drop column if exists last_request_at;
 --   alter table ads_change_history drop column if exists client_type;
---   alter table google_ads_ad_meta drop column if exists approval_status, drop column if exists review_status,
+--   alter table google_ads_ad_meta drop column if exists approval_status,
 --     drop column if exists primary_status, drop column if exists primary_status_reasons, drop column if exists ad_strength;
---   alter table ads_pmax_asset_performance drop column if exists primary_status, drop column if exists approval_status;
+--   alter table ads_pmax_asset_performance drop column if exists primary_status, drop column if exists approval_status,
+--     drop column if exists asset_group_status;
 --   alter table ads_audience_performance_monthly drop column if exists user_list_id;
 --   alter table ads_search_terms_monthly drop column if exists term_status, drop column if exists match_source;
 
@@ -91,21 +92,20 @@ comment on column ads_campaign_metadata.primary_status_reasons is 'campaign.prim
 comment on column ads_campaign_metadata.budget_recommended is 'campaign_budget.recommended_budget_amount_micros / 1e6 (alleen met has_recommended_budget): de aanbeveling van Google. Migratie 135.';
 
 alter table ads_conversion_actions add column if not exists last_request_at text;
-alter table ads_conversion_actions add column if not exists last_conversion_date date;
 comment on column ads_conversion_actions.last_request_at is 'metrics.conversion_last_received_request_date_time ("yyyy-MM-dd HH:mm:ss", accounttijd). Migratie 135.';
-comment on column ads_conversion_actions.last_conversion_date is 'metrics.conversion_last_conversion_date. Migratie 135.';
 
 alter table ads_change_history add column if not exists client_type text;
 comment on column ads_change_history.client_type is 'change_event.client_type: wie de wijziging deed (GOOGLE_ADS_WEB_CLIENT, GOOGLE_ADS_RECOMMENDATIONS, ...). Migratie 135.';
 
 alter table google_ads_ad_meta add column if not exists approval_status text;
-alter table google_ads_ad_meta add column if not exists review_status text;
 alter table google_ads_ad_meta add column if not exists primary_status text;
 alter table google_ads_ad_meta add column if not exists primary_status_reasons text;
 alter table google_ads_ad_meta add column if not exists ad_strength text;
 
 alter table ads_pmax_asset_performance add column if not exists primary_status text;
 alter table ads_pmax_asset_performance add column if not exists approval_status text;
+alter table ads_pmax_asset_performance add column if not exists asset_group_status text;
+comment on column ads_pmax_asset_performance.asset_group_status is 'asset_group.status (ENABLED, PAUSED): een asset in een gepauzeerde assetgroep doet niet mee. Migratie 135.';
 
 alter table ads_audience_performance_monthly add column if not exists user_list_id text;
 
@@ -149,8 +149,6 @@ create table if not exists ads_keyword_inventaris (
   creative_quality        text,
   post_click_quality      text,
   search_predicted_ctr    text,
-  first_page_cpc          numeric,
-  effective_cpc_bid       numeric,
   opgehaald_op            timestamptz not null default now(),
   unique (client_id, ad_group_id, keyword_id)
 );
@@ -164,12 +162,10 @@ create table if not exists ads_user_lists (
   type                      text,
   size_for_search           bigint,
   size_for_display          bigint,
-  size_range_for_search     text,
   membership_status         text,
   membership_life_span      integer,
   eligible_for_search       boolean,
   eligible_for_display      boolean,
-  closing_reason            text,
   account_user_list_status  text,
   opgehaald_op              timestamptz not null default now(),
   primary key (client_id, user_list_id)

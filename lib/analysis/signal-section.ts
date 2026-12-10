@@ -169,6 +169,12 @@ export interface SignalSectionInput {
    * kannibalisatie-check zichzelf over en zegt hij dat ook.
    */
   pmaxCategoryLabels?: string[];
+  /**
+   * Pakket 1 (migratie 135; review punt 8): het deel (0-1) van de zoektermkosten van Performance Max op termen die in de
+   * analysemaand ook in Search kosten hadden (pmaxKostenOverlap). Gezet: de kannibalisatie-check gebruikt dit in plaats
+   * van de tokenoverlap op categorieën. Null of weggelaten: niet gemeten.
+   */
+  pmaxKostenOverlap?: number | null;
   changeHistory: ChangeHistoryRow[] | null; // null = bron niet geladen, dus degradatie
   hasPmaxCampaign: boolean;
 }
@@ -301,7 +307,8 @@ export function buildGoogleSignalsSection(input: SignalSectionInput): SignalSect
     const searchNu = grootste(impressiesIn(input.periodMonth, false));
     const pmaxNu = grootste(impressiesIn(input.periodMonth, true));
 
-    if (labels.length === 0 || termen.length === 0 || !searchNu || !pmaxNu) {
+    const kostenOverlap = input.pmaxKostenOverlap ?? null;
+    if ((labels.length === 0 && kostenOverlap === null) || termen.length === 0 || !searchNu || !pmaxNu) {
       // Zeggen WAT er ontbreekt, en niet dat het principieel niet kan. Dat verschil bepaalt of
       // iemand het ooit oplost.
       const mist = [
@@ -318,6 +325,7 @@ export function buildGoogleSignalsSection(input: SignalSectionInput): SignalSect
         pmaxCampaignName: pmaxNu[0],
         pmaxCategoryLabels: labels,
         searchTerms: termen,
+        kostenOverlap,
         searchImpressions: searchNu[1],
         prevSearchImpressions: searchVorig,
         pmaxImpressions: pmaxNu[1],

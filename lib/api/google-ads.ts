@@ -259,14 +259,13 @@ export interface GoogleAdsConversionAction {
   /** De GA4-gebeurtenis bij een GA4-import (google_analytics_4_settings.event_name). */
   ga4EventName?: string | null;
   /**
-   * Pakket 1 (migratie 135): het laatste signaal van de actie, metrics zonder segment op conversion_action (0 operaties).
-   * metrics.conversion_last_received_request_date_time: wanneer de tag (of import) voor het laatst iets stuurde;
-   * metrics.conversion_last_conversion_date: de datum van de laatste conversie. Null: nooit, of niet gegeven. De beste
-   * benadering van "geen recente conversies" uit de interface; de status "verkeerd ingesteld" geeft de API niet.
-   * https://developers.google.com/google-ads/api/fields/v23/conversion_action (Metrics, ook in v26).
+   * Pakket 1 (migratie 135): het laatste signaal van de actie, een metric zonder segment op conversion_action (0
+   * operaties). metrics.conversion_last_received_request_date_time: wanneer de tag (of import) voor het laatst iets
+   * stuurde. Null: nooit, of niet gegeven. De beste benadering van "geen recente conversies" uit de interface; de status
+   * "verkeerd ingesteld" geeft de API niet. https://developers.google.com/google-ads/api/fields/v23/conversion_action
+   * (Metrics, ook in v26). De datum van de laatste conversie vervalt (review pakket 1, punt 9): geen lezer.
    */
   laatsteVerzoekOp?: string | null;
-  laatsteConversieDatum?: string | null;
 }
 
 // ── API Constants ────────────────────────────────────────────────────────────
@@ -1520,8 +1519,7 @@ export async function getConversionActions(
       conversion_action.attribution_model_settings.attribution_model,
       conversion_action.click_through_lookback_window_days,
       conversion_action.google_analytics_4_settings.event_name,
-      metrics.conversion_last_received_request_date_time,
-      metrics.conversion_last_conversion_date
+      metrics.conversion_last_received_request_date_time
     FROM conversion_action
     ORDER BY conversion_action.name
   `);
@@ -1556,7 +1554,6 @@ export function conversieactieUitRij(row: Record<string, unknown>): GoogleAdsCon
     clickThroughLookbackWindowDays: getalOfNull(a.clickThroughLookbackWindowDays ?? a.click_through_lookback_window_days),
     ga4EventName: tekst(ga4.eventName ?? ga4.event_name),
     laatsteVerzoekOp: tekst(m.conversionLastReceivedRequestDateTime ?? m.conversion_last_received_request_date_time),
-    laatsteConversieDatum: tekst(m.conversionLastConversionDate ?? m.conversion_last_conversion_date),
   };
 }
 
@@ -2499,8 +2496,8 @@ export interface ChangeEvent {
   changedFields: string | null;
   /**
    * Wie de wijziging deed, als soort (change_event.client_type, pakket 1, migratie 135): GOOGLE_ADS_WEB_CLIENT,
-   * GOOGLE_ADS_API, GOOGLE_ADS_SCRIPTS, GOOGLE_ADS_AUTOMATED_RULE, GOOGLE_ADS_RECOMMENDATIONS(_SUBSCRIPTION) (Auto-Apply),
-   * ... Vervangt de regex op het e-mailadres. Let op: Editor-wijzigingen staan niet in change_event (richtlijnen 2.1).
+   * GOOGLE_ADS_API, GOOGLE_ADS_SCRIPTS, GOOGLE_ADS_AUTOMATED_RULE, GOOGLE_ADS_RECOMMENDATIONS (een mens die op
+   * Toepassen klikt), GOOGLE_ADS_RECOMMENDATIONS_SUBSCRIPTION (alleen dit is Auto-Apply, docs/recommendations), ... Vervangt de regex op het e-mailadres. Let op: Editor-wijzigingen staan niet in change_event (richtlijnen 2.1).
    * https://developers.google.com/google-ads/api/fields/v23/change_event (ook in v26). Optioneel voor oude nep-rijen.
    */
   clientType?: string | null;
@@ -3259,9 +3256,7 @@ export async function getZoekwoordInventaris(credentials: GoogleAdsCredentials, 
       ad_group_criterion.quality_info.quality_score,
       ad_group_criterion.quality_info.creative_quality_score,
       ad_group_criterion.quality_info.post_click_quality_score,
-      ad_group_criterion.quality_info.search_predicted_ctr,
-      ad_group_criterion.position_estimates.first_page_cpc_micros,
-      ad_group_criterion.effective_cpc_bid_micros
+      ad_group_criterion.quality_info.search_predicted_ctr
     FROM ad_group_criterion
     WHERE ad_group_criterion.type = 'KEYWORD'
       AND ad_group_criterion.negative = FALSE
@@ -3285,12 +3280,10 @@ export async function getDoelgroeplijsten(credentials: GoogleAdsCredentials, cus
       user_list.type,
       user_list.size_for_search,
       user_list.size_for_display,
-      user_list.size_range_for_search,
       user_list.membership_status,
       user_list.membership_life_span,
       user_list.eligible_for_search,
       user_list.eligible_for_display,
-      user_list.closing_reason,
       user_list.account_user_list_status
     FROM user_list
   `);
@@ -4529,6 +4522,8 @@ export interface PmaxAssetPerformanceRow {
   conversionsValue: number;
   /** Pakket 1 (migratie 135; 0 operaties): asset_group_asset.primary_status en policy_summary.approval_status. */
   primaryStatus?: string | null;
+  /** asset_group.status (ENABLED, PAUSED): migratie 135, asset_group_status. */
+  assetGroupStatus?: string | null;
   approvalStatus?: string | null;
 }
 
@@ -4554,6 +4549,7 @@ export async function getPmaxAssetPerformanceByMonth(
         campaign.name,
         asset_group.id,
         asset_group.name,
+        asset_group.status,
         asset_group_asset.field_type,
         asset_group_asset.primary_status,
         asset_group_asset.policy_summary.approval_status,
@@ -4570,8 +4566,17 @@ export async function getPmaxAssetPerformanceByMonth(
       FROM asset_group_asset
       WHERE campaign.advertising_channel_type = 'PERFORMANCE_MAX'
         AND campaign.status = 'ENABLED'
+        AND asset_group.status != 'REMOVED'
+        AND asset_group_asset.status != 'REMOVED'
         AND segments.date BETWEEN '${startDate}' AND '${endDate}'
     `);
+    // Review pakket 1, punt 4: een verwijderde koppeling (asset_group_asset.status REMOVED) of een verwijderde
+    // assetgroep hoort niet in de inventaris, en telde als "afgekeurd" mee. asset_group_asset.status en asset_group.status
+    // (asset_group is een attributed resource van asset_group_asset) bestaan in v23 en v26:
+    // https://developers.google.com/google-ads/api/fields/v23/asset_group_asset. Een GEPAUZEERDE assetgroep blijft erin
+    // (de assetdekking telt hem), maar asset_group.status gaat mee (migratie 135, asset_group_status): de beleidsdetector
+    // telt alleen assets in een actieve assetgroep. Een gepauzeerde koppeling zegt primary_status PAUSED
+    // (AssetLinkPrimaryStatusReason ASSET_LINK_PAUSED). Zelfde verzoek: 0 operaties.
 
     return rows.map((row) => {
       const c = row.campaign as Record<string, string>;
@@ -4607,6 +4612,7 @@ export async function getPmaxAssetPerformanceByMonth(
         conversionsValue: Number(m?.conversionsValue || m?.conversions_value || 0),
         // Pakket 1: afgekeurd of beperkt (https://developers.google.com/google-ads/api/fields/v23/asset_group_asset).
         primaryStatus: tekstOfNull(aga?.primaryStatus ?? aga?.primary_status),
+        assetGroupStatus: tekstOfNull(ag?.status),
         approvalStatus: tekstOfNull(((aga as unknown as Record<string, Record<string, unknown> | undefined>)?.policySummary ?? (aga as unknown as Record<string, Record<string, unknown> | undefined>)?.policy_summary)?.approvalStatus
           ?? ((aga as unknown as Record<string, Record<string, unknown> | undefined>)?.policySummary ?? (aga as unknown as Record<string, Record<string, unknown> | undefined>)?.policy_summary)?.approval_status),
       };
@@ -5089,7 +5095,6 @@ export async function getAdMeta(credentials: GoogleAdsCredentials, customerId: s
       ad_group_ad.ad.final_urls,
       ad_group_ad.status,
       ad_group_ad.policy_summary.approval_status,
-      ad_group_ad.policy_summary.review_status,
       ad_group_ad.primary_status,
       ad_group_ad.primary_status_reasons,
       ad_group_ad.ad_strength

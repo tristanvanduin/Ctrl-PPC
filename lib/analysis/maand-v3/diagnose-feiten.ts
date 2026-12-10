@@ -94,6 +94,14 @@ export const BASIS_ZW_ZELDEN = "actieve zoekwoorden die Google zelden toont wege
 export const BASIS_ZW_AFGEKEURD = "actieve zoekwoorden die Google afkeurde (stand)";
 export const BASIS_ZW_LAGE_QS = "actieve zoekwoorden met een lage kwaliteitsscore (stand)";
 export const BASIS_LIJST_TE_KLEIN = "open remarketinglijsten onder de minimale grootte van Google Ads (stand)";
+/** De zoektermkosten van Performance Max (campaign_search_term_view, migratie 135) en het deel op termen die ook in Search lopen. */
+export const BASIS_PMAX_ZT_KOSTEN = "zoektermkosten van Performance Max (campaign_search_term_view)";
+export const BASIS_PMAX_ZT_OVERLAP = "van de zoektermkosten van Performance Max, op termen die in dezelfde maand ook in een Search-campagne kosten hadden";
+export const BASIS_LIJST_TE_KLEIN_GETARGET = "open remarketinglijsten onder de minimale grootte die in de laatste drie maanden verkeer hadden in een campagne (stand)";
+/** De onderdelen van de kwaliteitsscore (quality_info, stand) bij de zoekwoorden met een lage kwaliteitsscore. */
+export const BASIS_ZW_QS_CTR = "zoekwoorden met een lage kwaliteitsscore en een verwachte CTR onder het gemiddelde (stand)";
+export const BASIS_ZW_QS_ADV = "zoekwoorden met een lage kwaliteitsscore en een advertentierelevantie onder het gemiddelde (stand)";
+export const BASIS_ZW_QS_LP = "zoekwoorden met een lage kwaliteitsscore en een ervaring op de bestemmingspagina onder het gemiddelde (stand)";
 
 /** Alle bases van dit bestand: feit-render schrijft ze als label, feitenblad nummert ze achteraan. */
 export const DIAGNOSE_BASES: ReadonlySet<string> = new Set([
@@ -107,7 +115,8 @@ export const DIAGNOSE_BASES: ReadonlySet<string> = new Set([
   BASIS_CA_CONVERSIES, BASIS_CA_WAARDE, BASIS_LABEL_DEKKING, BASIS_LABEL_DEKKING_AFGEKAPT,
   BASIS_CAT_PRODUCTEN, BASIS_CAT_NIET_GESCHIKT, BASIS_CAT_BEPERKT, BASIS_CAT_MET_FOUT, BASIS_CAT_LABEL, BASIS_CAT_ZONDER_VERTONINGEN,
   BASIS_ADV_AFGEKEURD, BASIS_ADV_BEPERKT, BASIS_ADV_ZWAK, BASIS_ASSET_AFGEKEURD,
-  BASIS_ZW_ACTIEF, BASIS_ZW_ZELDEN, BASIS_ZW_AFGEKEURD, BASIS_ZW_LAGE_QS, BASIS_LIJST_TE_KLEIN,
+  BASIS_ZW_ACTIEF, BASIS_ZW_ZELDEN, BASIS_ZW_AFGEKEURD, BASIS_ZW_LAGE_QS, BASIS_LIJST_TE_KLEIN, BASIS_LIJST_TE_KLEIN_GETARGET,
+  BASIS_ZW_QS_CTR, BASIS_ZW_QS_ADV, BASIS_ZW_QS_LP, BASIS_PMAX_ZT_KOSTEN, BASIS_PMAX_ZT_OVERLAP,
 ]);
 
 type Rij = Record<string, unknown>;
@@ -151,6 +160,35 @@ export interface DiagnoseFeitInvoer {
   zoekwoordInventaris?: readonly Rij[] | null;
   doelgroeplijsten?: readonly Rij[] | null;
   actieveCampagnes?: ReadonlySet<string> | null;
+  /** De zoektermen van Performance Max met kosten (ads_pmax_search_terms_monthly); null: niet gemeten. */
+  pmaxZoektermen?: readonly Rij[] | null;
+}
+
+/**
+ * Review pakket 1, punt 8: de overlap tussen Performance Max en Search, GEWOGEN NAAR KOSTEN. Het deel van de
+ * zoektermkosten van PMax in de focusmaand dat op termen viel die in dezelfde maand ook kosten hadden in een Search-
+ * campagne (exacte term, kleine letters). De oude tokenoverlap deelde door het aantal PMax-tokens: duizenden long-tail-
+ * termen verdunden hem, en een term van een cent woog even zwaar als een van duizend euro. Null zonder PMax-kosten of
+ * zonder Search-termen (niet te meten). `isSearch` beperkt de zoektermrijen tot Search-campagnes; weggelaten: alle rijen
+ * van ads_search_terms_monthly (search_term_view kent geen PMax). Puur.
+ */
+export function pmaxKostenOverlap(
+  pmax: readonly Rij[] | null | undefined, zoektermen: readonly Rij[] | null | undefined, focus: string, isSearch?: (campagne: string) => boolean,
+): { pmaxKosten: number; overlapKosten: number; aandeel: number } | null {
+  if (!pmax || !zoektermen) return null;
+  const search = new Set(zoektermen.filter((r) => maandVan(r.month) === focus && n(r.cost) > 0 && (!isSearch || isSearch(s(r.campaign_name))))
+    .map((r) => s(r.search_term).toLowerCase()).filter(Boolean));
+  if (search.size === 0) return null;
+  let pmaxKosten = 0, overlapKosten = 0;
+  for (const r of pmax) {
+    if (maandVan(r.month) !== focus) continue;
+    const k = n(r.cost);
+    if (!(k > 0)) continue;
+    pmaxKosten += k;
+    if (search.has(s(r.search_term).toLowerCase())) overlapKosten += k;
+  }
+  if (!(pmaxKosten > 0)) return null;
+  return { pmaxKosten, overlapKosten, aandeel: overlapKosten / pmaxKosten };
 }
 
 // ── A-03: leads en orders in de zoekwoordrijen ─────────────────────────────
@@ -531,12 +569,49 @@ function labelDekking(rijen: readonly Rij[], focus: string, shopping: ReadonlySe
 
 const OPEN_REMARKETING = /^(REMARKETING|RULE_BASED|LOGICAL|EXTERNAL_REMARKETING|CRM_BASED)$/;
 
-/** Een open remarketinglijst onder de minimale grootte (beide groottes bekend en eronder). Puur; ook voor de detector. */
+/**
+ * Een open remarketinglijst onder de minimale grootte (beide groottes bekend en eronder). Een gedeelde lijst die voor dit
+ * account uit staat (user_list.account_user_list_status DISABLED) telt niet. Puur; ook voor de detector.
+ */
 export function lijstTeKlein(r: Rij): boolean {
   if (!OPEN_REMARKETING.test(s(r.type).toUpperCase()) || s(r.membership_status).toUpperCase() === "CLOSED") return false;
+  if (s(r.account_user_list_status).toUpperCase() === "DISABLED") return false;
   const zoek = opt(r.size_for_search), disp = opt(r.size_for_display);
   if (zoek === null || disp === null) return false;
   return zoek < DREMPELS.lijstMinGrootte && disp < DREMPELS.lijstMinGrootte;
+}
+
+/**
+ * Zet op elke doelgroeplijst `getarget`: true als de lijst in de doelgroeprijen (ads_audience_performance_monthly, de
+ * laatste drie maanden, user_list_id van migratie 135) verkeer had, anders false. Zonder één doelgroeprij met een
+ * user_list_id (vóór 135, of geen doelgroepcijfers): de lijsten ongewijzigd, `getarget` afwezig (niet gemeten). Let op:
+ * een lijst die te klein is om te leveren, heeft vaak GEEN doelgroeprij (een gesegmenteerde vraag laat nulrijen weg);
+ * false is dus "geen verkeer gezien", niet "niet getarget". Review pakket 1, punt 9. Puur.
+ */
+export function markeerGetargeteLijsten(lijsten: readonly Rij[] | null, doelgroepen: readonly Rij[] | null | undefined): Rij[] | null {
+  if (!lijsten) return null;
+  const ids = new Set((doelgroepen ?? []).map((r) => s(r.user_list_id)).filter(Boolean));
+  if (ids.size === 0) return [...lijsten];
+  return lijsten.map((l) => ({ ...l, getarget: ids.has(s(l.user_list_id)) }));
+}
+
+/** Een advertentie of asset die niet meedoet: gepauzeerd, verwijderd of afgelopen, ook via de advertentiegroep of campagne. */
+const NIET_ACTIEF_STATUS = /^(PAUSED|REMOVED|ENDED)$/;
+const NIET_ACTIEF_REDEN = /(^|,)\s*(AD_GROUP_PAUSED|AD_GROUP_REMOVED|CAMPAIGN_PAUSED|CAMPAIGN_REMOVED|CAMPAIGN_ENDED|AD_GROUP_AD_PAUSED|AD_GROUP_AD_REMOVED|ASSET_LINK_PAUSED|ASSET_LINK_REMOVED)\s*(,|$)/;
+/**
+ * Doet deze advertentie- of assetrij mee? primary_status PAUSED/REMOVED/ENDED of een reden als AD_GROUP_PAUSED zegt nee
+ * (AdGroupAdPrimaryStatusReason v23: "The user-specified ad group status is paused. Contributes to
+ * AdGroupAdPrimaryStatus.PAUSED"); asset_group_status (PMax) idem. Ontbreekt de kolom: geen oordeel (true). Review
+ * pakket 1, punten 2 en 4. Puur.
+ */
+export function doetMee(r: Rij): boolean {
+  if (NIET_ACTIEF_STATUS.test(s(r.primary_status).toUpperCase())) return false;
+  if (NIET_ACTIEF_REDEN.test(s(r.primary_status_reasons).toUpperCase())) return false;
+  const groep = s(r.asset_group_status).toUpperCase();
+  if (groep && groep !== "ENABLED") return false;
+  const advGroep = s(r.ad_group_status).toUpperCase();
+  if (advGroep && advGroep !== "ENABLED") return false;
+  return true;
 }
 
 function syncStandFeiten(inv: DiagnoseFeitInvoer): Feit[] {
@@ -559,29 +634,57 @@ function syncStandFeiten(inv: DiagnoseFeitInvoer): Feit[] {
     const met = tel(c, (r) => n(r.impressions) > 0);
     if (met > 0) uit.push({ ...basis, waarde: c.length - met, basis: BASIS_CAT_ZONDER_VERTONINGEN });
   }
-  // Advertenties: alleen als de kolommen van 135 er zijn (approval_status gelezen), anders zegt 0 niets.
-  const adv = (inv.advertentieStatus ?? []).filter((r) => "approval_status" in r);
-  if (inv.advertentieStatus && adv.length > 0) {
-    const a = adv.filter((r) => actief(r) && groot(r.status) === "ENABLED");
+  // Advertenties: alleen als de kolommen van 135 er zijn EN gevuld (approval_status gelezen), anders zegt 0 niets (punt 3).
+  // Alleen wat meedoet: status ENABLED en geen gepauzeerde of verwijderde advertentie, advertentiegroep of campagne (punt 2).
+  const gevuld = (v: unknown) => s(v) !== "";
+  const adv = (inv.advertentieStatus ?? []).filter((r) => gevuld(r.approval_status));
+  if (adv.length > 0) {
+    const a = adv.filter((r) => actief(r) && groot(r.status) === "ENABLED" && doetMee(r));
     uit.push({ ...basis, waarde: tel(a, (r) => groot(r.approval_status) === "DISAPPROVED"), basis: BASIS_ADV_AFGEKEURD });
     uit.push({ ...basis, waarde: tel(a, (r) => /^(APPROVED_LIMITED|AREA_OF_INTEREST_ONLY)$/.test(groot(r.approval_status))), basis: BASIS_ADV_BEPERKT });
     uit.push({ ...basis, waarde: tel(a, (r) => groot(r.ad_strength) === "POOR"), basis: BASIS_ADV_ZWAK });
   }
-  const assets = (inv.pmaxAssetStatus ?? []).filter((r) => "approval_status" in r);
-  if (inv.pmaxAssetStatus && assets.length > 0) {
-    uit.push({ ...basis, waarde: tel(assets.filter(actief), (r) => groot(r.approval_status) === "DISAPPROVED"), basis: BASIS_ASSET_AFGEKEURD });
+  // PMax-assets: per asset_id (hetzelfde asset in twee assetgroepen is één afgekeurd asset), alleen in een actieve
+  // campagne en assetgroep, en niet gepauzeerd of verwijderd (punt 4).
+  const assets = (inv.pmaxAssetStatus ?? []).filter((r) => gevuld(r.approval_status));
+  if (assets.length > 0) {
+    const af = new Set(assets.filter((r) => actief(r) && doetMee(r) && groot(r.approval_status) === "DISAPPROVED").map((r) => s(r.asset_id) || `${s(r.asset_group_id)}|${s(r.asset_text)}|${s(r.asset_url)}`));
+    uit.push({ ...basis, waarde: af.size, basis: BASIS_ASSET_AFGEKEURD });
   }
   if (inv.zoekwoordInventaris && inv.zoekwoordInventaris.length > 0) {
     const z = inv.zoekwoordInventaris.filter((r) => groot(r.status) === "ENABLED" && groot(r.ad_group_status) === "ENABLED" && groot(r.campaign_status) === "ENABLED" && actief(r));
     uit.push({ ...basis, waarde: z.length, basis: BASIS_ZW_ACTIEF });
     uit.push({ ...basis, waarde: tel(z, (r) => groot(r.serving_status) === "RARELY_SERVED"), basis: BASIS_ZW_ZELDEN });
     uit.push({ ...basis, waarde: tel(z, (r) => groot(r.approval_status) === "DISAPPROVED"), basis: BASIS_ZW_AFGEKEURD });
-    uit.push({ ...basis, waarde: tel(z, (r) => { const q = opt(r.quality_score); return q !== null && q > 0 && q <= DREMPELS.kwaliteitsscoreLaag; }), basis: BASIS_ZW_LAGE_QS });
+    const laag = z.filter((r) => { const q = opt(r.quality_score); return q !== null && q > 0 && q <= DREMPELS.kwaliteitsscoreLaag; });
+    uit.push({ ...basis, waarde: laag.length, basis: BASIS_ZW_LAGE_QS });
+    // De onderdelen van de kwaliteitsscore (quality_info.creative_quality_score, post_click_quality_score,
+    // search_predicted_ctr; QualityScoreBucket BELOW_AVERAGE): waar het aan ligt bij de lage scores (bijzaak van S-03).
+    if (laag.length > 0 && laag.some((r) => gevuld(r.search_predicted_ctr) || gevuld(r.creative_quality) || gevuld(r.post_click_quality))) {
+      const onder = (k: string) => tel(laag, (r) => groot(r[k]) === "BELOW_AVERAGE");
+      uit.push({ ...basis, waarde: onder("search_predicted_ctr"), basis: BASIS_ZW_QS_CTR });
+      uit.push({ ...basis, waarde: onder("creative_quality"), basis: BASIS_ZW_QS_ADV });
+      uit.push({ ...basis, waarde: onder("post_click_quality"), basis: BASIS_ZW_QS_LP });
+    }
   }
   if (inv.doelgroeplijsten && inv.doelgroeplijsten.length > 0) {
     uit.push({ ...basis, waarde: tel(inv.doelgroeplijsten, lijstTeKlein), basis: BASIS_LIJST_TE_KLEIN });
+    // Alleen als de doelgroeprijen de lijst-id hebben (markeerGetargeteLijsten): de te kleine lijsten met verkeer.
+    if (inv.doelgroeplijsten.some((r) => typeof r.getarget === "boolean")) {
+      uit.push({ ...basis, waarde: tel(inv.doelgroeplijsten, (r) => r.getarget === true && lijstTeKlein(r)), basis: BASIS_LIJST_TE_KLEIN_GETARGET });
+    }
   }
   return uit;
+}
+
+function pmaxOverlapFeiten(inv: DiagnoseFeitInvoer, search: ReadonlySet<string>): Feit[] {
+  const o = pmaxKostenOverlap(inv.pmaxZoektermen, inv.zoektermen, inv.focusMaand, search.size > 0 ? (c) => search.has(c) : undefined);
+  if (!o) return [];
+  const basis = { niveau: "account" as const, naam: "account", periode: inv.focusMaand, relatie: "waarde" as const };
+  return [
+    { ...basis, soort: "bedrag", metriek: "kosten", waarde: Math.round(o.pmaxKosten * 100) / 100, basis: BASIS_PMAX_ZT_KOSTEN },
+    { ...basis, soort: "percentage", metriek: "kosten", relatie: "aandeel", waarde: o.aandeel * 100, basis: BASIS_PMAX_ZT_OVERLAP },
+  ];
 }
 
 /** De afgeleide feiten van de diagnoselaag; een bron die ontbreekt, geeft geen feiten. */
@@ -603,5 +706,6 @@ export function diagnoseFeitenUit(invoer: DiagnoseFeitInvoer): Feit[] {
     ...labelDekking(invoer.productLabels ?? [], invoer.focusMaand, campagnesVanType(/^SHOPPING$/), invoer.productLabelsAfgekapt === true),
     // Pakket 1 (migratie 135).
     ...syncStandFeiten(invoer),
+    ...pmaxOverlapFeiten(invoer, campagnesVanType(/^SEARCH$/)),
   ];
 }

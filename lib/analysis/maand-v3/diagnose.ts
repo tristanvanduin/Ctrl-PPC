@@ -705,10 +705,20 @@ export function diagnoseBudget(blad: FeitenBlad, metingRood: boolean, leads: boo
 // ── Eigen wijzigingen (A-07, A-08) ──────────────────────────────────────────
 
 const AUTO_APPLY = /recommendations auto-apply/i;
-/** change_event.client_type van een automatisch toegepaste aanbeveling (v23 ChangeClientType). */
-const AUTO_APPLY_CLIENT = /^GOOGLE_ADS_RECOMMENDATIONS(?:_SUBSCRIPTION)?$/;
+/**
+ * change_event.client_type van een AUTOMATISCH toegepaste aanbeveling: alleen het abonnement. Google: "To view changes
+ * that were automatically applied, query the change_event resource, filtering the change_event.client_type to
+ * GOOGLE_ADS_RECOMMENDATIONS_SUBSCRIPTION" (https://developers.google.com/google-ads/api/docs/recommendations).
+ * GOOGLE_ADS_RECOMMENDATIONS ("Changes made through Google Ads recommendations") is een mens die op Toepassen klikt:
+ * dat is geen Auto-Apply (review pakket 1, punt 1). Beide bestaan in v23 en v24:
+ * https://developers.google.com/google-ads/api/reference/rpc/v23/ChangeClientTypeEnum.ChangeClientType
+ */
+const AUTO_APPLY_CLIENT = /^GOOGLE_ADS_RECOMMENDATIONS_SUBSCRIPTION$/;
+const HANDMATIGE_AANBEVELING_CLIENT = /^GOOGLE_ADS_RECOMMENDATIONS$/;
 /** Een wijziging door Auto-Apply: op client_type (migratie 135), anders op het e-mailadres. Puur. */
 export const isAutoApply = (r: Rij): boolean => AUTO_APPLY_CLIENT.test(String(r.client_type ?? "").toUpperCase()) || AUTO_APPLY.test(String(r.user_email ?? ""));
+/** Een aanbeveling die iemand zelf toepaste (client_type GOOGLE_ADS_RECOMMENDATIONS): een eigen wijziging, geen Auto-Apply. */
+export const isHandmatigeAanbeveling = (r: Rij): boolean => HANDMATIGE_AANBEVELING_CLIENT.test(String(r.client_type ?? "").toUpperCase());
 const RESOURCE_LABEL: Record<string, string> = { CAMPAIGN: "campagne", AD_GROUP: "advertentiegroep", CAMPAIGN_BUDGET: "budget", CAMPAIGN_CRITERION: "targeting", AD_GROUP_CRITERION: "zoekwoorden of targeting", AD_GROUP_AD: "advertentie", AD: "advertentie" };
 const getal = (x: unknown): number | null => {
   const m = /-?\d+(?:\.\d+)?/.exec(String(x ?? ""));
@@ -729,10 +739,13 @@ export function wijzigingsfeiten(rijen: readonly Rij[]): Wijzigingsfeit[] {
       const oud = getal(r.old_value), nieuw = getal(r.new_value);
       soort = oud && nieuw && Math.abs(nieuw - oud) / oud * 100 > DREMPELS.budgetWijzigingMin ? (nieuw > oud ? "budget verhoogd (meer dan 20%)" : "budget verlaagd (meer dan 20%)") : null;
     } else if (resource === "CAMPAIGN" && (type === "UPDATE" || type === "REMOVE")) soort = type === "REMOVE" ? "campagne verwijderd" : "campagne-instelling gewijzigd (status, strategie, doel of targeting)";
-    // Auto-Apply: gemeten met change_event.client_type (migratie 135: GOOGLE_ADS_RECOMMENDATIONS of _SUBSCRIPTION); de regex
-    // op het e-mailadres blijft de terugval voor rijen van vóór 135.
+    // Auto-Apply: gemeten met change_event.client_type (migratie 135: alleen GOOGLE_ADS_RECOMMENDATIONS_SUBSCRIPTION); de
+    // regex op het e-mailadres blijft de terugval voor rijen van vóór 135. Een aanbeveling die iemand zelf toepaste
+    // (GOOGLE_ADS_RECOMMENDATIONS) is een eigen wijziging met een eigen label, nooit "door Auto-Apply".
     const auto = isAutoApply(r);
-    if (!soort && auto) soort = `automatisch toegepaste aanbeveling (${RESOURCE_LABEL[resource] ?? resource.toLowerCase()})`;
+    const resLabel = RESOURCE_LABEL[resource] ?? resource.toLowerCase();
+    if (!soort && auto) soort = `automatisch toegepaste aanbeveling (${resLabel})`;
+    else if (!soort && isHandmatigeAanbeveling(r)) soort = `handmatig toegepaste aanbeveling (${resLabel})`;
     if (!soort) continue;
     const campagne = String(r.campaign_name ?? "").trim() || null;
     const k = `${datum}|${campagne ?? ""}|${soort}`;

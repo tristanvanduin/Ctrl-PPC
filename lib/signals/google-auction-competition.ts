@@ -173,6 +173,11 @@ export interface KannibalisatieInput {
   pmaxCampaignName: string;
   pmaxCategoryLabels: string[];
   searchTerms: string[];
+  /**
+   * Gemeten (pakket 1, review punt 8): het deel van de zoektermkosten van PMax op termen die ook in Search kosten
+   * hadden. Gezet: dit is de overlap (gewogen naar geld); anders de tokenoverlap op de categorieën.
+   */
+  kostenOverlap?: number | null;
   searchImpressions: number;
   prevSearchImpressions: number;
   pmaxImpressions: number;
@@ -185,7 +190,8 @@ export interface KannibalisatieInput {
 // verdringing niet; de overlap plus de tegengestelde beweging maken het verhaal.
 export function detectPmaxKannibalisatie(input: KannibalisatieInput): DetectionResult {
   const checked = ["pmax_kannibalisatie"];
-  const overlap = tokenOverlapRatio(input.pmaxCategoryLabels, input.searchTerms);
+  const gemeten = input.kostenOverlap != null && Number.isFinite(input.kostenOverlap);
+  const overlap = gemeten ? Math.round((input.kostenOverlap as number) * 1000) / 1000 : tokenOverlapRatio(input.pmaxCategoryLabels, input.searchTerms);
   const searchDelta = relDelta(input.searchImpressions, input.prevSearchImpressions);
   const pmaxDelta = relDelta(input.pmaxImpressions, input.prevPmaxImpressions);
 
@@ -202,11 +208,11 @@ export function detectPmaxKannibalisatie(input: KannibalisatieInput): DetectionR
           id: "pmax_kannibalisatie",
           category: "veiling_concurrentie",
           scope: `${input.searchCampaignName} versus ${input.pmaxCampaignName}`,
-          story: `De PMax-zoekcategorieen overlappen ${pct(overlap)} met de eigen zoektermen, de search-campagne verloor ${pct(Math.abs(searchDelta))} impressies en PMax won ${pct(pmaxDelta)}: PMax eet de eigen campagne in plaats van nieuwe vraag.`,
+          story: `${gemeten ? `Van de zoektermkosten van PMax ging ${pct(overlap)} naar termen die ook in de eigen Search-campagnes kosten hadden (gemeten)` : `De PMax-zoekcategorieen overlappen ${pct(overlap)} met de eigen zoektermen`}, de search-campagne verloor ${pct(Math.abs(searchDelta))} impressies en PMax won ${pct(pmaxDelta)}: PMax eet de eigen campagne in plaats van nieuwe vraag.`,
           actionDirection: "voeg de merk- en kerntermen als uitsluiting toe aan PMax of accepteer de verschuiving bewust; vergelijk de CPA van beide paden",
           certainty: "indicatie",
           evidence: [
-            { metric: "token_overlap", value: overlap },
+            { metric: gemeten ? "pmax_kosten_overlap" : "token_overlap", value: overlap },
             { metric: "search_impressions", value: input.searchImpressions, prev: input.prevSearchImpressions },
             { metric: "pmax_impressions", value: input.pmaxImpressions, prev: input.prevPmaxImpressions },
           ],

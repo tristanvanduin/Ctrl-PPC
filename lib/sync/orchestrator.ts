@@ -320,6 +320,9 @@ export function somOpSleutel(rows: Record<string, unknown>[], keyColumns: string
   return Array.from(per.values());
 }
 
+/** De kolommen van ads_pmax_asset_performance die migratie 135 toevoegt (zonder 135: weggelaten). */
+export const PMAX_ASSET_KOLOMMEN_135: readonly string[] = ["primary_status", "asset_group_status", "approval_status"];
+
 /** De kolommen van ads_campaign_metadata die migratie 135 toevoegt (pakket 1; zonder 135: weggelaten). */
 export const CAMPAGNE_META_KOLOMMEN_135: readonly string[] = [
   "bidding_strategy_system_status", "primary_status", "primary_status_reasons", "experiment_type", "start_date_time", "end_date_time",
@@ -491,6 +494,34 @@ export async function vervangMaanden(
   }
   if (fouten.length > 0) throw new Error(`${table}: ${fouten.length} chunk(s) mislukt — ${fouten[0]}`);
   return written;
+}
+
+/**
+ * Vervangt alle rijen van een klant, OOK als er niets binnenkwam (review pakket 1, punten 2 en 7). Alleen voor een STAND
+ * waarvan de vraag GOOIT bij een fout (getAdMeta, getZoekwoordInventaris, getDoelgroeplijsten, getShoppingProducten:
+ * geen `catch { return [] }`), zodat een leeg antwoord echt "Google heeft er geen" is: Merchant Center ontkoppeld, alle
+ * lijsten verwijderd, een account met alleen PMax (geen zoekwoorden meer), elke advertentie verwijderd. replaceBatch liet
+ * dan de oude stand staan, en die las als de stand van vandaag. Een mislukt verwijderen gooit.
+ */
+export async function vervangOokLeeg(supabase: SupabaseClient, table: string, rows: Record<string, unknown>[], clientId: string): Promise<number> {
+  if (rows.length > 0) return replaceBatch(supabase, table, rows, clientId);
+  const { error } = await supabase.from(table).delete().eq("client_id", clientId);
+  if (error) throw new Error(`${table}: oude stand niet te wissen — ${error.message}`);
+  logger.info(`[sync] ${table}: Google gaf geen rijen; de oude stand is gewist (een stand, geen historie)`);
+  return 0;
+}
+
+/**
+ * Vervangt van een klant de maanden van `van` t/m `tot` (YYYY-MM-DD), ook als er niets binnenkwam: voor de PMax-zoektermen,
+ * waarvan de vraag gooit bij een fout (getPmaxZoektermenByMonth). Een leeg antwoord wist het venster (review pakket 1,
+ * punt 7); de maanden daarvóór blijven (de snoeiregel van 077/135 doet de rest).
+ */
+export async function vervangVensterOokLeeg(
+  supabase: SupabaseClient, table: string, rows: Record<string, unknown>[], clientId: string, van: string, tot: string, maandKolom = "month",
+): Promise<number> {
+  const { error } = await supabase.from(table).delete().eq("client_id", clientId).gte(maandKolom, van).lte(maandKolom, tot);
+  if (error) throw new Error(`${table}: venster niet te wissen — ${error.message}`);
+  return rows.length > 0 ? vervangMaanden(supabase, table, rows, clientId, maandKolom) : 0;
 }
 
 /**
@@ -1300,9 +1331,9 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
   await Promise.all([
     // primary_status en approval_status (afgekeurd of beperkt): migratie 135.
     syncDataset("ads_pmax_asset_performance", () => schrijfMetTerugval("ads_pmax_asset_performance", "migratie 135",
-      pmaxAssetsRaw.map((a) => ({ client_id: clientId, month: a.date, campaign_id: a.campaignId, campaign_name: a.campaignName, asset_group_id: a.assetGroupId, asset_group_name: a.assetGroupName, asset_id: a.assetId, asset_type: a.assetType, asset_text: a.assetText || null, asset_url: a.assetUrl || null, performance_label: a.performanceLabel, primary_status: a.primaryStatus ?? null, approval_status: a.approvalStatus ?? null, impressions: a.impressions, clicks: a.clicks, cost: Math.round(a.cost * 100) / 100, conversions: a.conversions, conversions_value: a.conversionsValue, synced_at: now })),
+      pmaxAssetsRaw.map((a) => ({ client_id: clientId, month: a.date, campaign_id: a.campaignId, campaign_name: a.campaignName, asset_group_id: a.assetGroupId, asset_group_name: a.assetGroupName, asset_id: a.assetId, asset_type: a.assetType, asset_text: a.assetText || null, asset_url: a.assetUrl || null, performance_label: a.performanceLabel, primary_status: a.primaryStatus ?? null, asset_group_status: a.assetGroupStatus ?? null, approval_status: a.approvalStatus ?? null, impressions: a.impressions, clicks: a.clicks, cost: Math.round(a.cost * 100) / 100, conversions: a.conversions, conversions_value: a.conversionsValue, synced_at: now })),
       (rijen) => replaceBatch(supabase, "ads_pmax_asset_performance", rijen, clientId),
-      (r) => zonderKolommen(r, ["primary_status", "approval_status"]))),
+      (r) => zonderKolommen(r, PMAX_ASSET_KOLOMMEN_135))),
     // Per maand (segments.month): bij een kort venster alleen die maanden vervangen.
     syncDataset("ads_pmax_network_breakdown", () => vervangVenster("ads_pmax_network_breakdown",
       pmaxNetworkRaw.map((n) => ({ client_id: clientId, month: n.date, campaign_id: n.campaignId, campaign_name: n.campaignName, asset_group_id: n.assetGroupId, asset_group_name: n.assetGroupName, network_type: n.networkType, impressions: n.impressions, clicks: n.clicks, cost: n.cost, conversions: n.conversions, conversions_value: n.conversionsValue, synced_at: now })))),
@@ -1570,9 +1601,12 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
     // Eén rij per ad: dezelfde ad in twee ad groups gaf twee rijen met sleutel (client_id, ad_id) in
     // één upsert, en Postgres weigert dan het hele blok (eenRijPerAd, 8 december 2026).
     // Beoordeling, primaire status en sterkte: migratie 135 (zonder: de oude vorm).
+    // VERVANGEN, ook leeg (review pakket 1, punt 2): de vraag sluit REMOVED uit, dus een verwijderde advertentie kwam met
+    // upsert nooit meer terug en bleef als "actief, afgekeurd" staan (in S-03 en in de landingspagina-audit).
+    // getAdMeta gooit bij een fout (geen lege terugval): een leeg antwoord is echt "geen advertenties".
     haalt("google_ads_ad_meta") ? syncDataset("google_ads_ad_meta", () => schrijfMetTerugval("google_ads_ad_meta", "migratie 135",
       eenRijPerAd(adMetaRaw).map((r) => adMetaToDbRow(r, clientId)),
-      (rijen) => upsertBatch(supabase, "google_ads_ad_meta", rijen, "client_id,ad_id"),
+      (rijen) => vervangOokLeeg(supabase, "google_ads_ad_meta", rijen, clientId),
       (r) => zonderKolommen(r, AD_META_KOLOMMEN_135))) : null,
   ]);
 
@@ -1605,8 +1639,9 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
   // ── Pakket 1 (lib/sync/pakket1.ts, migratie 135) ──
   //
   // De meetinstellingen van het account (uit de maandvraag, 0 operaties), de zoekwoordinventaris en de doelgroeplijsten
-  // (wekelijks, elk 1), de productcatalogus (al opgehaald bij de prijzen; hier bewaard) en de PMax-zoektermen (elke
-  // nacht, 1, alleen bij een actieve PMax-campagne). Zonder de tabellen: geen Google-vraag, geen mislukte dataset.
+  // (wekelijks, elk 1), de productcatalogus (al opgehaald bij de prijzen; hier bewaard) en de PMax-zoektermen
+  // (wekelijks en in de eerste dagen van de maand, 1, alleen bij een actieve PMax-campagne). Zonder de tabellen: geen
+  // Google-vraag, geen mislukte dataset.
   datasetResults.push(...await syncPakket1({
     clientId, nu: now, eind: endDate, tabellen: p1Tabellen, haalt,
     actieveTypen: metaRaw.map((m) => m.campaignType),
@@ -1618,8 +1653,8 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
       pmaxTermen: (van, tot) => getPmaxZoektermenByMonth(credentials, customerId, van, tot),
     },
     schrijf: {
-      vervang: (tabel, rijen) => replaceBatch(supabase, tabel, rijen, clientId),
-      vervangMaanden: (tabel, rijen) => vervangMaanden(supabase, tabel, rijen, clientId, "month"),
+      vervang: (tabel, rijen) => vervangOokLeeg(supabase, tabel, rijen, clientId),
+      vervangVenster: (tabel, rijen, van, tot) => vervangVensterOokLeeg(supabase, tabel, rijen, clientId, van, tot),
       bewaarInstellingen: (rij) => upsertBatch(supabase, "ads_account_instellingen", [rij], "client_id"),
     },
     log: (melding) => logger.info(`[sync] ${clientId}: ${melding}`),

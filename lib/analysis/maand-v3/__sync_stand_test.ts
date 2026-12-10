@@ -9,19 +9,34 @@
 //   S4  remarketing (C3): lijsten onder de minimale grootte van Google Ads
 //   S5  productdata (C5): de catalogus (niet getoond, feedfouten, labels), ook als de productrijen ontbreken
 //   S6  zoektermen: een al uitgesloten term staat zo in de rangorde
-//   S7  Auto-Apply op client_type
+//   S7  Auto-Apply op client_type (alleen het abonnement; een handmatig toegepaste aanbeveling is geen Auto-Apply)
 //   S8  het aanbevolen budget van Google als eigen feit, nooit als dagbudget
+// Review pakket 1 (10 december 2026):
+//   R2  een verwijderde of gepauzeerde advertentie (ook via de advertentiegroep) telt niet als afgekeurd; alleen de
+//       rijen van de laatste schrijfactie tellen
+//   R3  na het draaien van 135: een kolom die er is maar leeg (null) is NIET gemeten
+//   R4  PMax-assets: per asset_id, niet gepauzeerd of verwijderd, alleen in een actieve assetgroep
+//   R5  een campagne die de laatste sync niet meer opleverde, is niet actief en haar oude biedstatus telt niet
+//   R6  MULTIPLE_MISCONFIGURED maakt de meting niet rood (de biedendiagnose noemt hem)
+//   R7  een stand van meer dan twee weken oud is niet gemeten
+//   R8  de overlap tussen PMax en Search gewogen naar kosten, met een eigen feit
+//   R9  de velden met een lezer: QS-onderdelen, getargete lijsten, matchbron, looptijd en feed, gedeelde lijst uit
 // Elke regel faalt met de lezer teruggezet (nagegaan: meetSignalen leeg, diagnoseBeleid null, kleineLijsten null,
 // catalogusDeel null, al_uitgesloten weg, isAutoApply zonder client_type, het feit van het aanbevolen budget weg).
 
 import { bouwFeitenblad, BASIS_AANBEVOLEN_BUDGET, BASIS_BIEDSTRATEGIE, type FeitenInvoer } from "./feitenblad";
-import { isAutoApply, koppelDiagnoses, stelDiagnoses, wijzigingsfeiten } from "./diagnose";
+import { markeerVerouderdeMeta, META_NIET_MEER_ACTIEF } from "@/lib/analysis/actiepoort";
+import { versteRijen, metGevuldeKolom, STAND_MAX_DAGEN } from "./sync-stand";
+import { BASIS_ADV_AFGEKEURD, BASIS_ASSET_AFGEKEURD, BASIS_ZW_QS_CTR, BASIS_LIJST_TE_KLEIN_GETARGET, BASIS_PMAX_ZT_OVERLAP, BASIS_PMAX_ZT_KOSTEN, markeerGetargeteLijsten, pmaxKostenOverlap } from "./diagnose-feiten";
+import { detectPmaxKannibalisatie } from "@/lib/signals/google-auction-competition";
+import { isAutoApply, isHandmatigeAanbeveling, koppelDiagnoses, stelDiagnoses, wijzigingsfeiten } from "./diagnose";
 import { meetSignalen, biedStatusDeel, biedStatusTekst, campagneStandRegel, CATALOGUS_OBJECT, BELEID_OBJECT } from "./detectoren-sync-stand";
 import { conversieactiesUitRijen, FEEDVRAAG_ATTRIBUTEN } from "./detectoren-blok-c-data";
 import { BASIS_CAT_PRODUCTEN, BASIS_LIJST_TE_KLEIN, BASIS_ZW_ACTIEF, lijstTeKlein } from "./diagnose-feiten";
 import { campagneStrategieen } from "@/lib/analysis/actiepoort";
-import { termenZonderConversies, rangordeRegel } from "@/lib/analysis/maand-segmenten";
-import { blokCMeta, diagnoseContext as ctx, lfBlokCInvoer, SHOP_KAPPA, REMARKETING } from "./__lf_vorm";
+import { termenZonderConversies, rangordeRegel, laadZoektermenMaanden } from "@/lib/analysis/maand-segmenten";
+import { FakeSupabase } from "@/lib/decision/__fake_supabase";
+import { blokCMeta, diagnoseContext as ctx, lfBlokCInvoer, SHOP_KAPPA, REMARKETING, KAPPA_TOF } from "./__lf_vorm";
 
 let passed = 0, failed = 0;
 function check(naam: string, ok: boolean, detail = ""): void {
@@ -129,7 +144,7 @@ console.log("S4 remarketing");
   const strategieen = campagneStrategieen(meta135(), [], "2026-11");
   const met = maak(lfBlokCInvoer({ doelgroeplijsten: lijsten }), { strategieen, doelgroeplijsten: lijsten });
   const r = met.D.find((d) => d.detector === "remarketing");
-  check("S4 de remarketingdiagnose noemt de te kleine lijst bij naam, gemeten", /"Winkelwagen 30d"/.test(r?.toelichting ?? "") && /minimale grootte van Google Ads \(gemeten/.test(r?.toelichting ?? ""), r?.toelichting);
+  check("S4 de remarketingdiagnose noemt de te kleine lijst bij naam, gemeten", /"Winkelwagen 30d"/.test(r?.toelichting ?? "") && /onder de minimale grootte \(gemeten\)/.test(r?.toelichting ?? ""), r?.toelichting);
   check("S4 het feit staat op het blad", met.blad.feiten.find((f) => f.basis === BASIS_LIJST_TE_KLEIN)?.waarde === 1);
   const zonder = maak(lfBlokCInvoer(), { strategieen }).D.find((d) => d.detector === "remarketing");
   check("S4 zonder lijsten: de tekst van vóór pakket 1", !!zonder && !/minimale grootte/.test(zonder.toelichting));
@@ -173,11 +188,20 @@ console.log("S6 zoektermen");
 // ── S7: Auto-Apply op client_type ───────────────────────────────────────────
 console.log("S7 Auto-Apply");
 {
-  check("S7 client_type GOOGLE_ADS_RECOMMENDATIONS(_SUBSCRIPTION) is Auto-Apply, ook zonder e-mailadres",
-    isAutoApply({ client_type: "GOOGLE_ADS_RECOMMENDATIONS_SUBSCRIPTION", user_email: "" }) && isAutoApply({ client_type: "GOOGLE_ADS_RECOMMENDATIONS" }));
+  check("S7 alleen client_type GOOGLE_ADS_RECOMMENDATIONS_SUBSCRIPTION is Auto-Apply, ook zonder e-mailadres",
+    isAutoApply({ client_type: "GOOGLE_ADS_RECOMMENDATIONS_SUBSCRIPTION", user_email: "" }));
+  // Review pakket 1, punt 1: GOOGLE_ADS_RECOMMENDATIONS is een mens die op Toepassen klikt, geen Auto-Apply.
+  check("S7 tegenvoorbeeld: een handmatig toegepaste aanbeveling (GOOGLE_ADS_RECOMMENDATIONS) is geen Auto-Apply",
+    !isAutoApply({ client_type: "GOOGLE_ADS_RECOMMENDATIONS", user_email: "specialist@bureau.example" }) && isHandmatigeAanbeveling({ client_type: "GOOGLE_ADS_RECOMMENDATIONS" }) && !isHandmatigeAanbeveling({ client_type: "GOOGLE_ADS_RECOMMENDATIONS_SUBSCRIPTION" }));
   check("S7 een script of de webinterface niet; het oude e-mailadres blijft werken", !isAutoApply({ client_type: "GOOGLE_ADS_SCRIPTS" }) && isAutoApply({ user_email: "Recommendations Auto-Apply" }));
   const w = wijzigingsfeiten([{ change_datetime: "2026-11-20 10:00:00", resource_type: "AD_GROUP_CRITERION", change_type: "REMOVE", campaign_name: SHOP_KAPPA, client_type: "GOOGLE_ADS_RECOMMENDATIONS_SUBSCRIPTION", user_email: "" }]);
   check("S7 de wijzigingsdetector maakt er een W-feit 'door Auto-Apply' van", w.length === 1 && /automatisch toegepaste aanbeveling/.test(w[0].tekst) && /Auto-Apply/.test(w[0].tekst), JSON.stringify(w));
+  const handmatig: R = { change_datetime: "2026-11-20 10:00:00", resource_type: "AD_GROUP_CRITERION", change_type: "REMOVE", campaign_name: SHOP_KAPPA, client_type: "GOOGLE_ADS_RECOMMENDATIONS", user_email: "specialist@bureau.example", old_value: "", new_value: "" };
+  const h = wijzigingsfeiten([handmatig]);
+  check("S7 tegenvoorbeeld: een handmatig toegepaste aanbeveling wordt een eigen W-feit, nooit 'door Auto-Apply'",
+    h.length === 1 && /handmatig toegepaste aanbeveling/.test(h[0].tekst) && !/Auto-Apply|automatisch/.test(h[0].tekst), JSON.stringify(h));
+  const { D } = maak(lfBlokCInvoer(), { wijzigingen: [handmatig] as never });
+  check("S7 tegenvoorbeeld: geen vraag of Auto-Apply bewust aanstaat", !D.find((d) => d.detector === "wijzigingen")?.gevolgen.vragen.some((q) => /automatisch toegepaste/.test(q)));
 }
 
 // ── S8: het aanbevolen budget ───────────────────────────────────────────────
@@ -193,5 +217,129 @@ console.log("S8 aanbevolen budget");
   check("S8 zonder de kolommen van 135: niets erbij", campagneStandRegel({ campaign_name: "x" }) === "");
 }
 
-console.log(`\nsync-stand (pakket 1, lezers): ${passed} geslaagd, ${failed} gefaald`);
-if (failed > 0) process.exit(1);
+// ── Review pakket 1 ─────────────────────────────────────────────────────────
+const NU = new Date("2026-12-10T09:00:00Z");
+const blad135 = (over: Parameters<typeof lfBlokCInvoer>[0] = {}) => {
+  const strategieen = campagneStrategieen(meta135(), [], "2026-11");
+  return { strategieen, ...maak(lfBlokCInvoer({ biedstrategieen: strategieen, ...over }), { strategieen }) };
+};
+const feitWaarde = (blad: ReturnType<typeof bouwFeitenblad>, basis: string) => blad.feiten.find((f) => f.basis === basis)?.waarde;
+
+console.log("R2 verwijderde en gepauzeerde advertenties");
+{
+  const vers = "2026-12-08T08:20:00Z";
+  const rijen: R[] = [
+    { ad_id: "1", campaign_name: SHOP_KAPPA, status: "ENABLED", approval_status: "DISAPPROVED", primary_status: "PAUSED", primary_status_reasons: "AD_GROUP_PAUSED", updated_at: vers },
+    { ad_id: "2", campaign_name: SHOP_KAPPA, status: "ENABLED", approval_status: "DISAPPROVED", primary_status: "NOT_ELIGIBLE", primary_status_reasons: "AD_GROUP_AD_DISAPPROVED", updated_at: vers },
+    { ad_id: "3", campaign_name: SHOP_KAPPA, status: "ENABLED", approval_status: "DISAPPROVED", primary_status: "REMOVED", updated_at: vers },
+    // Een advertentie die na haar afkeuring werd verwijderd: de vraag sluit REMOVED uit, haar oude rij bleef staan.
+    { ad_id: "4", campaign_name: SHOP_KAPPA, status: "ENABLED", approval_status: "DISAPPROVED", primary_status: "NOT_ELIGIBLE", updated_at: "2026-11-20T08:20:00Z" },
+  ];
+  const geladen = metGevuldeKolom(versteRijen(rijen, "updated_at", NU), "approval_status");
+  check("R2 alleen de rijen van de laatste schrijfactie (de oude rij van een verwijderde advertentie valt weg)", geladen?.map((r) => r.ad_id).join() === "1,2,3", JSON.stringify(geladen?.map((r) => r.ad_id)));
+  const { blad } = blad135({ advertentieStatus: geladen });
+  check("R2 een advertentie in een gepauzeerde advertentiegroep of met primaire status REMOVED telt niet: 1 afgekeurd", feitWaarde(blad, BASIS_ADV_AFGEKEURD) === 1, String(feitWaarde(blad, BASIS_ADV_AFGEKEURD)));
+}
+
+console.log("R3 kolom er, waarde leeg");
+{
+  const oud: R[] = [{ ad_id: "1", campaign_name: SHOP_KAPPA, status: "ENABLED", approval_status: null, ad_strength: null, updated_at: "2026-12-09T08:00:00Z" }];
+  check("R3 de loader: een bron met alleen lege approval_status is niet gemeten", metGevuldeKolom(oud, "approval_status") === null && metGevuldeKolom([], "approval_status")?.length === 0);
+  const { D } = blad135({ advertentieStatus: oud });
+  check("R3 ook in de feiten: geen S-03 op rijen met approval_status null (was: groen, 'gemeten: geen afkeuring')", !D.some((d) => d.detector === "beleid"), JSON.stringify(D.find((d) => d.detector === "beleid")));
+}
+
+console.log("R4 PMax-assets");
+{
+  const a = (id: string, over: R = {}): R => ({ asset_id: id, campaign_name: SHOP_KAPPA, approval_status: "DISAPPROVED", primary_status: "NOT_ELIGIBLE", asset_group_status: "ENABLED", ...over });
+  const { blad } = blad135({ pmaxAssetStatus: [a("1"), a("1", { asset_group_id: "2" }), a("2", { primary_status: "PAUSED" }), a("3", { asset_group_status: "PAUSED" }), a("4", { primary_status: "REMOVED" })] });
+  check("R4 één asset in twee assetgroepen is één; gepauzeerd, verwijderd of in een gepauzeerde assetgroep telt niet", feitWaarde(blad, BASIS_ASSET_AFGEKEURD) === 1, String(feitWaarde(blad, BASIS_ASSET_AFGEKEURD)));
+}
+
+console.log("R5 verouderde campagne-instellingen");
+{
+  const meta = meta135({ [SHOP_KAPPA]: { bidding_strategy_system_status: "MISCONFIGURED_CONVERSION_TYPES", updated_at: "2026-11-20T08:20:00Z" } })
+    .map((m): R => ({ updated_at: "2026-12-09T08:20:00Z", ...m }));
+  const gemarkeerd = markeerVerouderdeMeta(meta);
+  const kappa = gemarkeerd.find((m) => m.campaign_name === SHOP_KAPPA)!;
+  check("R5 een rij die de laatste sync niet meer opleverde: niet actief, biedstatus niet gemeten", kappa.serving_status === META_NIET_MEER_ACTIEF && kappa.bidding_strategy_system_status === null);
+  const strategieen = campagneStrategieen(gemarkeerd, [], "2026-11");
+  check("R5 de meetdiagnose wordt niet rood op de oude MISCONFIGURED van een gepauzeerde campagne", meetSignalen({ instellingen: null, acties: [], strategieen, vandaag: "2026-12-10" }).rood.length === 0
+    && meetSignalen({ instellingen: null, acties: [], strategieen: campagneStrategieen(meta, [], "2026-11"), vandaag: "2026-12-10" }).rood.length === 1);
+  check("R5 rijen zonder updated_at (terugtest, tests): ongemoeid", markeerVerouderdeMeta(meta135()).every((m, i) => m === meta135()[i] || m.serving_status === meta135()[i].serving_status));
+}
+
+console.log("R6 MULTIPLE_MISCONFIGURED");
+{
+  const strategieen = campagneStrategieen(meta135({ [SHOP_KAPPA]: { bidding_strategy_system_status: "MULTIPLE_MISCONFIGURED" } }), [], "2026-11");
+  check("R6 niet rood in de meting (kan ook het gedeelde budget of het type zijn)", meetSignalen({ instellingen: null, acties: [], strategieen, vandaag: "2026-12-10" }).rood.length === 0);
+  check("R6 wel in de biedendiagnose", /verkeerd ingesteld \(meerdere redenen\)/.test(biedStatusDeel(strategieen).tekst));
+  const echt = campagneStrategieen(meta135({ [SHOP_KAPPA]: { bidding_strategy_system_status: "MISCONFIGURED_CONVERSION_SETTINGS" } }), [], "2026-11");
+  check("R6 MISCONFIGURED_CONVERSION_SETTINGS blijft rood", meetSignalen({ instellingen: null, acties: [], strategieen: echt, vandaag: "2026-12-10" }).rood.length === 1);
+}
+
+console.log("R7 een oude stand");
+{
+  const oud = new Date(NU.getTime() - (STAND_MAX_DAGEN + 1) * 86_400_000).toISOString();
+  check("R7 een catalogus van meer dan twee weken oud is niet gemeten", versteRijen([{ item_id: "a", opgehaald_op: oud }], "opgehaald_op", NU) === null);
+  check("R7 een verse catalogus wel; leeg blijft leeg", versteRijen([{ item_id: "a", opgehaald_op: "2026-12-08T08:20:00Z" }], "opgehaald_op", NU)?.length === 1 && versteRijen([], "opgehaald_op", NU)?.length === 0);
+}
+
+console.log("R8 PMax tegen Search, gewogen naar kosten");
+{
+  const pmax: R[] = [
+    { month: "2026-11-01", search_term: "Kappa bank", cost: 90 },
+    ...Array.from({ length: 200 }, (_, i) => ({ month: "2026-11-01", search_term: `lange staart ${i}`, cost: 0.05 })),
+  ];
+  const zoektermen: R[] = [{ month: "2026-11-01", search_term: "kappa bank", campaign_name: KAPPA_TOF, cost: 40 }];
+  const o = pmaxKostenOverlap(pmax, zoektermen, "2026-11");
+  check("R8 het deel van de PMax-kosten op termen die ook in Search kosten hadden (90 van 100)", !!o && Math.abs(o.aandeel - 0.9) < 1e-9, JSON.stringify(o));
+  const k = detectPmaxKannibalisatie({ searchCampaignName: KAPPA_TOF, pmaxCampaignName: "PMax", pmaxCategoryLabels: [], searchTerms: ["kappa bank"], kostenOverlap: o!.aandeel, searchImpressions: 50, prevSearchImpressions: 100, pmaxImpressions: 200, prevPmaxImpressions: 100 });
+  check("R8 de kannibalisatiecheck gaat af op de kostengewogen overlap, met een gemeten verhaal", k.triggered.length === 1 && /zoektermkosten van PMax/.test(k.triggered[0].story) && /gemeten/.test(k.triggered[0].story), JSON.stringify(k.triggered));
+  const { blad } = blad135({ pmaxZoektermen: pmax, zoektermen: [...(lfBlokCInvoer().zoektermen ?? []), ...zoektermen] });
+  check("R8 eigen feiten op het blad", Math.round(Number(feitWaarde(blad, BASIS_PMAX_ZT_OVERLAP))) === 90 && feitWaarde(blad, BASIS_PMAX_ZT_KOSTEN) === 100, `${feitWaarde(blad, BASIS_PMAX_ZT_OVERLAP)} / ${feitWaarde(blad, BASIS_PMAX_ZT_KOSTEN)}`);
+  check("R8 zonder PMax-zoektermen: niet gemeten", pmaxKostenOverlap(null, zoektermen, "2026-11") === null);
+}
+
+async function r9(): Promise<void> {
+  console.log("R9 velden met een lezer");
+  const z = (q: number, ctr: string): R => ({ campaign_name: SHOP_KAPPA, campaign_status: "ENABLED", ad_group_status: "ENABLED", status: "ENABLED", approval_status: "APPROVED", quality_score: q, search_predicted_ctr: ctr, creative_quality: "AVERAGE", post_click_quality: "AVERAGE" });
+  const { blad, D } = blad135({ zoekwoordInventaris: [z(2, "BELOW_AVERAGE"), z(3, "BELOW_AVERAGE"), z(8, "BELOW_AVERAGE")] });
+  check("R9 de QS-onderdelen bij de lage scores (alleen de lage), als bijzaak in S-03", feitWaarde(blad, BASIS_ZW_QS_CTR) === 2 && /verwachte CTR onder het gemiddelde/.test(D.find((d) => d.detector === "beleid")?.toelichting ?? ""), D.find((d) => d.detector === "beleid")?.toelichting);
+  const lijsten: R[] = [
+    { user_list_id: "1", name: "Winkelwagen 30d", type: "REMARKETING", membership_status: "OPEN", size_for_search: 40, size_for_display: 60 },
+    { user_list_id: "2", name: "Ongebruikt", type: "REMARKETING", membership_status: "OPEN", size_for_search: 10, size_for_display: 20 },
+    { user_list_id: "3", name: "Gedeeld uit", type: "REMARKETING", membership_status: "OPEN", size_for_search: 10, size_for_display: 20, account_user_list_status: "DISABLED" },
+  ];
+  check("R9 een gedeelde lijst die voor dit account uit staat, telt niet", !lijstTeKlein(lijsten[2]));
+  const gemarkeerd = markeerGetargeteLijsten(lijsten, [{ user_list_id: "1", campaign_name: REMARKETING }])!;
+  const strategieen = campagneStrategieen(meta135(), [], "2026-11");
+  const met = maak(lfBlokCInvoer({ doelgroeplijsten: gemarkeerd }), { strategieen, doelgroeplijsten: gemarkeerd });
+  const r = met.D.find((d) => d.detector === "remarketing")?.toelichting ?? "";
+  check("R9 'ze leveren niet' alleen over de getargete lijst; de andere als telling in het account", feitWaarde(met.blad, BASIS_LIJST_TE_KLEIN_GETARGET) === 1 && /verkeer hadden in een campagne[^.]*leveren niet meer[^.]*"Winkelwagen 30d"/.test(r) && !/leveren niet[^.]*"Ongebruikt"/.test(r), r);
+  const zonderId = maak(lfBlokCInvoer({ doelgroeplijsten: lijsten }), { strategieen, doelgroeplijsten: lijsten }).D.find((d) => d.detector === "remarketing")?.toelichting ?? "";
+  check("R9 zonder de lijst-id in de doelgroeprijen: geen 'leveren niet', wel 'niet gemeten'", !/leveren niet/.test(zonderId) && /of ze getarget worden, is niet gemeten/.test(zonderId), zonderId);
+  const termen = termenZonderConversies([
+    { month: "2026-11-01", search_term: "ai term", cost: 20, conversions: 0, match_source: "AI_MAX_KEYWORDLESS" },
+    { month: "2026-11-01", search_term: "eigen term", cost: 10, conversions: 0, match_source: "ADVERTISER_PROVIDED_KEYWORD,AI_MAX_BROAD_MATCH" },
+  ], "2026-11");
+  check("R9 de matchbron: een term die alleen via AI Max of DSA binnenkwam, heet zo; met een eigen zoekwoord niet", termen.find((t) => t.search_term === "ai term")?.alleen_via_uitbreiding === true && !termen.find((t) => t.search_term === "eigen term")?.alleen_via_uitbreiding && /alleen via AI Max of DSA/.test(rangordeRegel(termen)));
+  // De loader van de maandroute vroeg term_status en match_source nooit op (een vaste kolomlijst): de lezers kregen ze niet.
+  const selects: string[] = [];
+  const sb = new FakeSupabase();
+  sb.seed("ads_search_terms_monthly", [{ client_id: "k", month: "2026-11-01", search_term: "x", term_status: "EXCLUDED", match_source: "AI_MAX_KEYWORDLESS" }]);
+  const spion = { from: (t: string) => { const q = sb.from(t); const orig = q.select.bind(q); q.select = (c: string, o?: unknown) => { selects.push(c); return orig(c, o); }; return q; } };
+  await laadZoektermenMaanden(spion as never, "k", "2026-10-01", "2026-11-30");
+  check("R9 de maandroute laadt term_status en match_source mee", selects.some((c) => /term_status/.test(c) && /match_source/.test(c)), selects.join(" | "));
+  sb.ontbrekendeKolommen("ads_search_terms_monthly", ["term_status", "match_source"]);
+  const zonder = await laadZoektermenMaanden(spion as never, "k", "2026-10-01", "2026-11-30").then((r) => r.data.length, () => -1);
+  check("R9 zonder de kolommen van 135: terugval op de oude kolommen, geen fout", zonder === 1, String(zonder));
+  const regel = campagneStandRegel({ bidding_strategy_system_status: "ENABLED", campaign_type: "DEMAND_GEN", end_date_time: "2026-12-31 23:59:59", shopping_merchant_id: "123", shopping_feed_label: "NL" });
+  check("R9 looptijd en een productfeed aan een Demand Gen-campagne in de metadataregel", /einddatum=2026-12-31/.test(regel) && /productfeed gekoppeld \(Merchant Center, feedlabel NL\)/.test(regel), regel);
+}
+
+void (async () => {
+  await r9();
+  console.log(`\nsync-stand (pakket 1, lezers): ${passed} geslaagd, ${failed} gefaald`);
+  if (failed > 0) process.exit(1);
+})();

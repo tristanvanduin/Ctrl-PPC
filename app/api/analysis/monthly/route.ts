@@ -28,6 +28,7 @@ import {
 } from "@/lib/prompts/monthly-v2";
 import { bouwFeitenblad } from "@/lib/analysis/maand-v3/feitenblad";
 import { laadSyncStand } from "@/lib/analysis/maand-v3/sync-stand";
+import { markeerGetargeteLijsten, pmaxKostenOverlap } from "@/lib/analysis/maand-v3/diagnose-feiten";
 import { campagneStandRegel } from "@/lib/analysis/maand-v3/detectoren-sync-stand";
 import { bronStandenVoorLezer, leesLaagStand } from "@/lib/sync/wekelijkse-laag";
 import { accounttypeUitDiagnose, bewijsIds, isAutoApply, breukBevestigd, diagnoseRegels, koppelDiagnoses, sectorbenchmarkToegestaan, stelDiagnoses, verliestabelRegels } from "@/lib/analysis/maand-v3/diagnose";
@@ -129,7 +130,7 @@ import { buildGeheugenMetTaken } from "@/lib/analysis/geheugen-grounding";
 import { buildGoogleSignalsSection, type CampaignIsRow, type CampaignMonthlyRow, type KeywordMonthlyRow, type ChangeHistoryRow, type ScheduleRow, type NetworkMonthlyRow, type DeviceMonthlyRow, type SearchTermMonthlyLite, type NegativeKeywordRow } from "@/lib/analysis/signal-section";
 import { today, analyseNu } from "@/lib/reporting-date";
 import { zonderHistorischBudget } from "@/lib/sync/budget-stand";
-import { campagneStrategieen, biedstrategieTabel, keurActie, gewijzigdNaPeriode, VERBODEN_ACTIEREGELS, W_FEIT_RESOURCES } from "@/lib/analysis/actiepoort";
+import { campagneStrategieen, markeerVerouderdeMeta, biedstrategieTabel, keurActie, gewijzigdNaPeriode, VERBODEN_ACTIEREGELS, W_FEIT_RESOURCES } from "@/lib/analysis/actiepoort";
 import { nummerStapacties, nummerBevindingen, stapactieLijstVoorSynthese } from "@/lib/analysis/stapacties";
 import { doelgroepDekking, doelgroepDekkingSectie, doelgroepRijenMetNaam } from "@/lib/analysis/doelgroep-dekking";
 import { zonderTermenBovenCampagne } from "@/lib/sync/invarianten";
@@ -2274,12 +2275,12 @@ export async function POST(request: NextRequest) {
       prevSearchTermsVolume: volumeFor(prevMonth),
       searchTerms: termRijen as unknown as SearchTermMonthlyLite[],
       // De PMax-zoekcategorieën voor de kannibalisatie-check. Zelfde venster als de zoektermen.
-      // Sinds pakket 1 (migratie 135) ook de echte zoektermen van Performance Max (campaign_search_term_view): de overlap
-      // met de Search-termen is dan gemeten op termen, niet alleen op categorieën.
-      pmaxCategoryLabels: [
-        ...(pmaxCatsRes.data ?? []).map((r) => String((r as { category_label?: string }).category_label ?? "").trim()),
-        ...(syncStand.pmaxZoektermen ?? []).map((r) => String(r.search_term ?? "").trim()),
-      ].filter((x) => x.length > 0),
+      pmaxCategoryLabels: (pmaxCatsRes.data ?? []).map((r) => String((r as { category_label?: string }).category_label ?? "").trim()).filter((x) => x.length > 0),
+      // Review pakket 1, punt 8: met de zoektermen van Performance Max (migratie 135) de overlap GEWOGEN NAAR KOSTEN (het
+      // deel van de PMax-zoektermkosten op termen die ook in Search kosten hadden), niet de long-tail-termen als tokens
+      // tussen de categorieën (die verdunden de tokenoverlap). Null: niet gemeten, dan de tokenoverlap op categorieën.
+      pmaxKostenOverlap: pmaxKostenOverlap(syncStand.pmaxZoektermen, (termsRes.data ?? []) as Record<string, unknown>[], analysisMonth,
+        (c) => (campaignMetaRes.data ?? []).some((m) => String((m as { campaign_name?: string }).campaign_name ?? "") === c && String((m as { campaign_type?: string }).campaign_type ?? "").toUpperCase() === "SEARCH"))?.aandeel ?? null,
       negatives: (negativesRes.data ?? []) as unknown as NegativeKeywordRow[],
       changeHistory: changeHistoryRows.length > 0 ? changeHistoryRows : null,
       hasPmaxCampaign: (campaignMetaRes.data ?? []).some((m) => String((m as { campaign_type?: string }).campaign_type ?? "").toUpperCase().includes("PERFORMANCE_MAX")),
@@ -2370,10 +2371,14 @@ export async function POST(request: NextRequest) {
     const searchData = verspildeTermen as unknown as Record<string, unknown>[];
     const accountYoyData = accountYoyRes.data ?? [];
     const campaignYoyData = campaignYoyRes.data ?? [];
-    const campaignMetaData = campaignMetaRes.data ?? [];
+    // Review pakket 1, punt 5: een rij die de laatste sync niet meer opleverde (campagne gepauzeerd of verwijderd) is
+    // niet actief, en haar biedstatus van toen telt niet (markeerVerouderdeMeta).
+    const campaignMetaData = markeerVerouderdeMeta((campaignMetaRes.data ?? []) as Record<string, unknown>[]);
     // Dimensional data
     const creativeData = creativeRes.data ?? [];
     const audienceData = audienceRes.data ?? [];
+    // Pakket 1 (review punt 9): welke doelgroeplijsten verkeer hadden in een campagne (user_list_id, migratie 135).
+    const doelgroeplijsten = markeerGetargeteLijsten(syncStand.doelgroeplijsten, audienceData as Record<string, unknown>[]);
     const deviceData = deviceRes.data ?? [];
     const countryData = countryRes.data ?? [];
     const countryYoyData = countryYoyRes.data ?? [];
@@ -2577,7 +2582,8 @@ Verwacht deze maand: ${targetResult.monthlyExpected[lastCompleteMonth - 1]?.conv
       advertentieStatus: syncStand.advertentieStatus,
       pmaxAssetStatus: syncStand.pmaxAssetStatus,
       zoekwoordInventaris: syncStand.zoekwoordInventaris,
-      doelgroeplijsten: syncStand.doelgroeplijsten,
+      doelgroeplijsten,
+      pmaxZoektermen: syncStand.pmaxZoektermen,
     });
     // Invarianten (review R14): klopt het blad niet met zichzelf, dan geen enkele modelaanroep. Een
     // afgekapte campagnetabel of een rekenfout ging anders als "0 foute getallen" door elke poort.
@@ -2625,7 +2631,7 @@ Verwacht deze maand: ${targetResult.monthlyExpected[lastCompleteMonth - 1]?.conv
       productdata: productDimensiesRes.error ? null : productStand,
       // Pakket 1 (migratie 135): de meetinstellingen (auto-tagging, conversiemeting) en de doelgroeplijsten; null = niet gemeten.
       accountInstellingen: syncStand.accountInstellingen,
-      doelgroeplijsten: syncStand.doelgroeplijsten,
+      doelgroeplijsten,
     });
     koppelDiagnoses(feitenblad, diagnoseUitslag);
     const diagnoses = diagnoseUitslag.diagnoses;

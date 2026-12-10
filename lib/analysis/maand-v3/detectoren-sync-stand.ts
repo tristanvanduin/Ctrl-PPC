@@ -22,7 +22,7 @@ import { opsomming } from "@/lib/util/tekst";
 import {
   BASIS_ADV_AFGEKEURD, BASIS_ADV_BEPERKT, BASIS_ADV_ZWAK, BASIS_ASSET_AFGEKEURD, BASIS_CAT_BEPERKT, BASIS_CAT_LABEL, BASIS_CAT_MET_FOUT,
   BASIS_CAT_NIET_GESCHIKT, BASIS_CAT_PRODUCTEN, BASIS_CAT_ZONDER_VERTONINGEN, BASIS_LIJST_TE_KLEIN, BASIS_ZW_ACTIEF, BASIS_ZW_AFGEKEURD,
-  BASIS_ZW_LAGE_QS, BASIS_ZW_ZELDEN, lijstTeKlein,
+  BASIS_ZW_LAGE_QS, BASIS_ZW_ZELDEN, BASIS_LIJST_TE_KLEIN_GETARGET, BASIS_ZW_QS_CTR, BASIS_ZW_QS_ADV, BASIS_ZW_QS_LP, lijstTeKlein,
 } from "./diagnose-feiten";
 import type { Conversieactie } from "./detectoren-blok-c-data";
 import type { Diagnose, KandidaatActie } from "./diagnose-types";
@@ -62,8 +62,13 @@ export function biedStatusTekst(code: string | null | undefined): string | null 
 const isLeer = (c: string | null | undefined) => /^(LEARNING_|MULTIPLE_LEARNING)/.test(String(c ?? "").toUpperCase());
 const isBeperkt = (c: string | null | undefined) => /^(LIMITED_|MULTIPLE_LIMITED)/.test(String(c ?? "").toUpperCase());
 const isVerkeerd = (c: string | null | undefined) => /^(MISCONFIGURED_|MULTIPLE_MISCONFIGURED)/.test(String(c ?? "").toUpperCase());
-/** De verkeerde instellingen die over de METING gaan (conversieacties of -instellingen). */
-const isMeetfout = (c: string | null | undefined) => /^MISCONFIGURED_CONVERSION_|^MULTIPLE_MISCONFIGURED$/.test(String(c ?? "").toUpperCase());
+/**
+ * De verkeerde instellingen die over de METING gaan: alleen MISCONFIGURED_CONVERSION_TYPES en _SETTINGS. Niet
+ * MULTIPLE_MISCONFIGURED ("multiple MISCONFIGURED_* system statuses"): dat kan ook SHARED_BUDGET, STRATEGY_TYPE of
+ * ZERO_ELIGIBILITY zijn, en maakt de meting dus niet rood; de biedendiagnose noemt hem (isVerkeerd, biedStatusDeel).
+ * Review pakket 1, punt 6. https://developers.google.com/google-ads/api/reference/rpc/v23/BiddingStrategySystemStatusEnum.BiddingStrategySystemStatus
+ */
+const isMeetfout = (c: string | null | undefined) => /^MISCONFIGURED_CONVERSION_/.test(String(c ?? "").toUpperCase());
 
 /** Het deel van de biedendiagnose (A-06) dat Google zelf meldt: leerfase en beperking per actieve campagne. Leeg: niets gemeten. */
 export function biedStatusDeel(strategieen: readonly CampagneStrategie[] | null | undefined): { tekst: string; campagnes: string[] } {
@@ -151,6 +156,7 @@ export function diagnoseBeleid(blad: FeitenBlad, opts: { wanneer: string }): Con
     advAf: feitOp(blad, BASIS_ADV_AFGEKEURD), advBep: feitOp(blad, BASIS_ADV_BEPERKT), advZwak: feitOp(blad, BASIS_ADV_ZWAK),
     assetAf: feitOp(blad, BASIS_ASSET_AFGEKEURD), zw: feitOp(blad, BASIS_ZW_ACTIEF), zwAf: feitOp(blad, BASIS_ZW_AFGEKEURD),
     zwZelden: feitOp(blad, BASIS_ZW_ZELDEN), zwQs: feitOp(blad, BASIS_ZW_LAGE_QS),
+    qsCtr: feitOp(blad, BASIS_ZW_QS_CTR), qsAdv: feitOp(blad, BASIS_ZW_QS_ADV), qsLp: feitOp(blad, BASIS_ZW_QS_LP),
   };
   if (!f.advAf && !f.assetAf && !f.zw) return null;
   const pos = (x: BladFeit | null) => !!x && x.waarde > 0;
@@ -163,9 +169,9 @@ export function diagnoseBeleid(blad: FeitenBlad, opts: { wanneer: string }): Con
     pos(f.advBep) ? `advertenties die Google beperkt toont ${v(f.advBep)}` : "",
     pos(f.zwZelden) ? `zoekwoorden die Google zelden toont wegens weinig zoekvolume ${v(f.zwZelden)}${f.zw ? ` van ${v(f.zw)} actieve` : ""}` : "",
     pos(f.advZwak) ? `advertenties met advertentiesterkte slecht ${v(f.advZwak)}` : "",
-    pos(f.zwQs) ? `zoekwoorden met een lage kwaliteitsscore ${v(f.zwQs)} (een bijzaak: eerst meting, feed en structuur)` : "",
+    pos(f.zwQs) ? `zoekwoorden met een lage kwaliteitsscore ${v(f.zwQs)}${qsOnderdelen(f)} (een bijzaak: eerst meting, feed en structuur)` : "",
   ].filter(Boolean);
-  const bewijs = ids(f.advAf, f.assetAf, f.zwAf, f.advBep, f.zwZelden, f.zw, f.advZwak, f.zwQs);
+  const bewijs = ids(f.advAf, f.assetAf, f.zwAf, f.advBep, f.zwZelden, f.zw, f.advZwak, f.zwQs, ...(pos(f.zwQs) ? [f.qsCtr, f.qsAdv, f.qsLp].filter(pos) : []));
   const gemeten = [f.advAf ? "advertenties" : "", f.assetAf ? "PMax-assets" : "", f.zw ? "zoekwoorden" : ""].filter(Boolean);
   if (afkeuringen.length === 0) {
     return {
@@ -196,18 +202,39 @@ export function diagnoseBeleid(blad: FeitenBlad, opts: { wanneer: string }): Con
   };
 }
 
+/** Waar de lage kwaliteitsscores aan liggen (de onderdelen onder het gemiddelde, gemeten); leeg zonder onderdelen. */
+function qsOnderdelen(f: { qsCtr: BladFeit | null; qsAdv: BladFeit | null; qsLp: BladFeit | null }): string {
+  const delen = [
+    f.qsCtr && f.qsCtr.waarde > 0 ? `verwachte CTR onder het gemiddelde ${v(f.qsCtr)}` : "",
+    f.qsAdv && f.qsAdv.waarde > 0 ? `advertentierelevantie onder het gemiddelde ${v(f.qsAdv)}` : "",
+    f.qsLp && f.qsLp.waarde > 0 ? `ervaring op de bestemmingspagina onder het gemiddelde ${v(f.qsLp)}` : "",
+  ].filter(Boolean);
+  return delen.length > 0 ? `, daarvan ${delen.join(", ")}` : "";
+}
+
 // ── Remarketing (C3): lijsten onder de minimale grootte ─────────────────────
 
-/** De open remarketinglijsten onder de minimale grootte, met hun naam; null zonder gemeten lijsten. */
+/**
+ * De open remarketinglijsten onder de minimale grootte, met hun naam; null zonder gemeten lijsten. "Ze leveren niet"
+ * alleen over de lijsten die verkeer hadden in een campagne (getarget, markeerGetargeteLijsten): een lijst die nergens
+ * getarget wordt, levert ook niet, maar dat is geen probleem van een campagne (review pakket 1, punt 9). Zonder de
+ * lijst-id in de doelgroeprijen (vóór 135) alleen de telling in het account, zonder die bewering.
+ */
 export function kleineLijsten(blad: FeitenBlad, lijsten: readonly Rij[] | null | undefined): { tekst: string; bewijs: string[]; namen: string[] } | null {
   const feit = feitOp(blad, BASIS_LIJST_TE_KLEIN);
   if (!feit || !lijsten) return null;
-  const namen = lijsten.filter(lijstTeKlein).map((r) => String(r.name ?? "").trim()).filter(Boolean);
+  const getargetFeit = feitOp(blad, BASIS_LIJST_TE_KLEIN_GETARGET);
+  const naam = (r: Rij) => String(r.name ?? "").trim();
   if (feit.waarde <= 0) return { tekst: "Geen open remarketinglijst onder de minimale grootte van Google Ads (gemeten).", bewijs: [feit.id], namen: [] };
-  return {
-    tekst: `Open remarketinglijsten onder de minimale grootte van Google Ads (gemeten, ze leveren niet): ${v(feit)}${namen.length > 0 ? `, onder meer ${namen.slice(0, 5).map(q).join(", ")}` : ""}.`,
-    bewijs: [feit.id], namen,
-  };
+  const getarget = lijsten.filter((r) => r.getarget === true && lijstTeKlein(r)).map(naam).filter(Boolean);
+  const overig = lijsten.filter((r) => r.getarget !== true && lijstTeKlein(r)).map(naam).filter(Boolean);
+  const delen = [
+    getargetFeit && getargetFeit.waarde > 0
+      ? `Remarketinglijsten die in de laatste drie maanden verkeer hadden in een campagne, zitten nu onder de minimale grootte van Google Ads (gemeten, ze leveren niet meer): ${v(getargetFeit)}${getarget.length > 0 ? `, onder meer ${getarget.slice(0, 5).map(q).join(", ")}` : ""}.`
+      : "",
+    `Open remarketinglijsten in het account onder de minimale grootte (gemeten): ${v(feit)}${overig.length > 0 && !(getargetFeit && getargetFeit.waarde > 0) ? `, onder meer ${overig.slice(0, 5).map(q).join(", ")}` : ""}; ${getargetFeit ? "of de andere ergens getarget worden zonder verkeer, is niet gemeten" : "of ze getarget worden, is niet gemeten"}.`,
+  ].filter(Boolean);
+  return { tekst: delen.join(" "), bewijs: ids(getargetFeit, feit), namen: getarget.length > 0 ? getarget : overig };
 }
 
 // ── Productdata (C5): de catalogus ──────────────────────────────────────────
@@ -264,8 +291,8 @@ export function catalogusActie(deel: CatalogusDeel, wanneer: string): KandidaatA
 
 /**
  * Het deel van een regel in "Campaign Metadata" (de maandroute) uit de velden van pakket 1: biedstatus, primaire status
- * met de redenen, experiment, locatie-instelling, Shopping-prioriteit, gedeeld budget en het aanbevolen budget van
- * Google. Leeg zonder die kolommen (migratie 135). Het aanbevolen budget is een AANBEVELING van Google, geen oordeel
+ * met de redenen, experiment, locatie-instelling, Shopping-prioriteit, gedeeld budget, looptijd, een productfeed aan
+ * een campagne buiten Shopping en PMax, en het aanbevolen budget van Google. Leeg zonder die kolommen (migratie 135). Het aanbevolen budget is een AANBEVELING van Google, geen oordeel
  * van ons en geen doel: zo staat het er ook. Puur.
  */
 export function campagneStandRegel(cm: Rij): string {
@@ -278,6 +305,12 @@ export function campagneStandRegel(cm: Rij): string {
     t(cm.geo_target_positive) === "PRESENCE_OR_INTEREST" ? "locatie=aanwezigheid of interesse" : "",
     t(cm.shopping_priority) !== null ? `Shopping-prioriteit=${["laag", "midden", "hoog"][Number(cm.shopping_priority)] ?? t(cm.shopping_priority)}` : "",
     cm.budget_explicitly_shared === true ? "gedeeld budget" : "",
+    // Looptijd (campaign.start_date_time, end_date_time; review punt 9): alleen een einddatum ("leeg: loopt onbeperkt",
+    // https://developers.google.com/google-ads/api/fields/v23/campaign), of een start na de laatste sync, zegt iets.
+    t(cm.end_date_time) ? `einddatum=${String(cm.end_date_time).slice(0, 10)}` : "",
+    t(cm.start_date_time) && t(cm.updated_at) && String(cm.start_date_time).slice(0, 10) > String(cm.updated_at).slice(0, 10) ? `start pas op ${String(cm.start_date_time).slice(0, 10)}` : "",
+    // Een productfeed aan een campagne die geen Shopping of PMax is (Demand Gen, Display: dynamische advertenties).
+    t(cm.shopping_merchant_id) && !/^(SHOPPING|PERFORMANCE_MAX)$/i.test(String(cm.campaign_type ?? "")) ? `productfeed gekoppeld (Merchant Center${t(cm.shopping_feed_label) ? `, feedlabel ${t(cm.shopping_feed_label)}` : ""})` : "",
     t(cm.budget_recommended) !== null ? `aanbevolen budget van Google (een aanbeveling, geen doel)=${t(cm.budget_recommended)}/dag` : "",
   ].filter(Boolean);
   return delen.length > 0 ? `, ${delen.join(", ")}` : "";
