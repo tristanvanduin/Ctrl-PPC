@@ -280,9 +280,8 @@ function PortfolioScoreboardBody() {
   // (de inhoud, als tekst) en aan `klaar`, niet aan de stand zelf: een nieuwe stand met dezelfde
   // klanten start geen nieuwe ronde. Zolang de lijst laadt, haalt het scorebord alleen de demo op
   // (in demo-modus staat die er direct); zonder demo blijft het op "laden" staan in plaats van een
-  // lege, geladen tabel te tonen. Let op: /api/google-ads/overview leest met de credentials uit de
-  // omgeving (het MCC van het platform). Een klant die een bureau onder zijn eigen koppeling
-  // toevoegde, krijgt daar een foutrij of geen cijfers (docs/klantenlijst-per-bureau.md, open vragen).
+  // lege, geladen tabel te tonen. /api/google-ads/overview leest sinds 10 december 2026 uit de
+  // database (ads_account_monthly): een periodewissel kost geen Google-operaties meer.
   const { stand: klantenStand, zichtbaar } = useKlanten();
   const klantenSleutel = JSON.stringify(zichtbaar);
   const klaar = klantenStand.status !== "laden";

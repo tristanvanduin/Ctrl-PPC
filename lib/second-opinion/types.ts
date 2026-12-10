@@ -84,6 +84,9 @@ export interface AuditRunContext {
   onvolledigReden: string | null;
   /** "Laatste 12 volle maanden (dec 2025 t/m nov 2026): kosten ..., ROAS 0,83×, CPA ... ." */
   kopregel: string | null;
+  /** De live gelezen audit-instellingen van deze run (lib/google-db/live-uitzondering.ts): de stand voor een tweede
+   *  audit van dezelfde quotumdag, zodat die Google niet opnieuw vraagt. */
+  liveInstellingen?: import("@/lib/google-db/live-uitzondering").AuditLiveInstellingen;
 }
 
 // ── Section summary ────────────────────────────────────────────────────────

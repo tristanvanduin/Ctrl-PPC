@@ -67,8 +67,11 @@ async function portfolioStap(): Promise<void> {
   const fout = await metPortfolioDoelen([port], async () => { throw new Error("quotum"); }, (m) => { melding = m; });
   check("R1 portfoliostap bij een fout: blijft portfolio_onbekend, met de melding", fout[0].biedDoelBron === "portfolio_onbekend" && melding === "quotum");
   const evaluator = readFileSync(new URL("../second-opinion/evaluator.ts", import.meta.url).pathname, "utf8");
-  check("R1 de live Second Opinion past de portfoliodoelen toe (metPortfolioDoelen na getCampaignMetadata)",
-    /const campaignMeta = await metPortfolioDoelen\(campaignMetaRuw, \(\) => getPortfolioBieddoelen\(credentials, customerId\)\)/.test(evaluator));
+  // Sinds 10 december 2026 heeft de Second Opinion geen live pad meer: hij leest ads_campaign_metadata, waarin de sync
+  // de portfoliodoelen al zet (metPortfolioDoelen in lib/sync/orchestrator.ts).
+  const orchestrator = readFileSync(new URL("./orchestrator.ts", import.meta.url).pathname, "utf8");
+  check("R1 de Second Opinion leest de doelen uit de sync (geen live getCampaignMetadata meer), en de sync past ze toe",
+    !/getCampaignMetadata\(/.test(evaluator) && /metPortfolioDoelen\(/.test(orchestrator));
 }
 check("R1 doelStand: 'geen' bij Maximaliseren is zonder_doel", doelStand({ bidding_strategy: "MAXIMIZE_CONVERSIONS", bidding_strategy_target: 0, bidding_target_bron: "geen" }) === "zonder_doel");
 check("R1 doelStand: zonder bron (oude rij) blijft een 0 onbekend", doelStand({ bidding_strategy: "MAXIMIZE_CONVERSIONS", bidding_strategy_target: 0 }) === "onbekend");

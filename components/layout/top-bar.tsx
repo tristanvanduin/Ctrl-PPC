@@ -45,9 +45,9 @@ export function TopBar() {
     let afgebroken = false;
     const clients = (JSON.parse(gadsSleutel) as [string, string][]).map(([id, name]) => ({ id, name }));
 
-    // Fetch notifications from overview data. Let op: /api/google-ads/overview leest met de
-    // credentials uit de omgeving (het MCC van het platform). Een klant die een bureau onder zijn
-    // eigen koppeling toevoegde, geeft daar een fout of niets (docs/klantenlijst-per-bureau.md, open vragen).
+    // Meldingen uit de overview. Die leest sinds 10 december 2026 uit de database (ads_account_monthly), niet
+    // live bij Google: deze bel draait bij elke paginalaad, en kostte zo 2 Google-operaties per account.
+    // Een leesfout is geen melding voor de gebruiker (die gaat naar de log van de server).
     async function loadNotifications() {
       try {
 
@@ -86,13 +86,6 @@ export function TopBar() {
                 message: `CPA ${new Intl.NumberFormat("nl-NL", { style: "currency", currency: "EUR", maximumFractionDigits: 0 }).format(account.ytd.cpa)}`,
               });
             }
-          }
-          if (account.error) {
-            notifs.push({
-              clientName: name, clientId,
-              severity: "info",
-              message: "Fout bij ophalen data",
-            });
           }
         }
 

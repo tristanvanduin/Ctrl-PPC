@@ -1,13 +1,7 @@
 import { NextRequest } from "next/server";
-import {
-  getAllSearchTermsWithClicks,
-  getProductGroupPerformance,
-  getAccountStructure,
-  getAdGroupKeywords,
-  getCampaignLocationTargets,
-  getAdGroupAdCopy,
-  type GoogleAdsCredentials,
-} from "@/lib/api/google-ads";
+import { leesZoektermInvoerUitDb } from "@/lib/google-db/zoektermen-uit-db";
+import { rustigFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
+import { leesGoogleDbRijen, accountStructuurUitDb, productLijstUitDb } from "@/lib/google-db/client-data-uit-db";
 import { buildSearchTermAnalysisPrompt } from "@/lib/prompts/search-term-prompts";
 import { callNiveau, callBeslissen } from "@/lib/analysis/llm-router";
 import { recordUsage, usageUitRespons, usageUitBeslissing } from "@/lib/analysis/o2-targets-cost";
@@ -166,17 +160,21 @@ export async function POST(request: NextRequest) {
       return Response.json({ error: creditOordeel.tekst }, { status: 402 });
     }
 
-    // Phase 1: Fetch all data in parallel
-    const [searchTerms, productPerformance, accountStructure, clientCtx, keywords, locationTargets, adCopy, strategicContext] = await Promise.all([
-      getAllSearchTermsWithClicks(credentials, customerId),
-      getProductGroupPerformance(credentials, customerId),
-      getAccountStructure(credentials, customerId),
+    // Phase 1: alle invoer uit de database die de nachtsync vult (lib/google-db/zoektermen-uit-db.ts), niet live bij
+    // Google: deze run kostte 11-12 operaties van het dagquotum van het hele platform. De zoektermen zijn een
+    // maandkorrel (de maanden van de laatste 30 dagen), de "locaties" de landen met kosten per campagne.
+    const [invoer, structuurRijen, clientCtx, strategicContext] = await Promise.all([
+      leesZoektermInvoerUitDb(supabase, clientId),
+      leesGoogleDbRijen(supabase, clientId),
       fetchClientContext(supabase, clientId),
-      getAdGroupKeywords(credentials, customerId),
-      getCampaignLocationTargets(credentials, customerId),
-      getAdGroupAdCopy(credentials, customerId),
       fetchStrategicContext(supabase, clientId, analysisDate),
     ]);
+    const searchTerms = invoer.zoektermen;
+    const keywords = invoer.zoekwoorden;
+    const locationTargets = invoer.landen;
+    const adCopy = invoer.advertenties;
+    const accountStructure = accountStructuurUitDb(structuurRijen.rijen);
+    const productPerformance = productLijstUitDb(structuurRijen.rijen.producten);
     const merchantSync = await syncMerchantProductSnapshots({
       supabase,
       clientId,
@@ -307,8 +305,8 @@ ${merchantSync.message}
 ## Campagnestructuur
 ${campaignList || "Geen campagnedata beschikbaar"}
 
-## Geografische targeting per campagne
-${locationsText || "Geen locatiedata beschikbaar"}
+## Landen met kosten per campagne (laatste maanden; niet de ingestelde targeting)
+${locationsText || "Geen landdata beschikbaar"}
 
 ## Keywords per ad group
 ${keywordsText || "Geen keyword data beschikbaar"}
@@ -467,7 +465,6 @@ ${productList || "Geen productdata beschikbaar"}`;
     }
 
     // Apply deterministic guardrails (corrects unsafe LLM recommendations)
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     // Beslisbomen, eigenaar vraag 5 (10 dec 2026), B: de referentie-CPA voor de bewijslat is het doel van de klant, anders
     // de gemeten CPA over de geladen zoektermen (kosten / conversies); nooit een afgeleide band. Zonder beide: geen
     // referentie, en dan sluit een relevante term nooit op een vast bedrag uit.
@@ -476,6 +473,7 @@ ${productList || "Geen productdata beschikbaar"}`;
     const termConversies = searchTerms.reduce((x, t) => x + (Number(t.conversions) || 0), 0);
     const referentieCpa = doelCpa > 0 ? doelCpa : termConversies > 0 ? termKosten / termConversies : null;
     applySearchTermGuardrails(allVerdicts as unknown as Parameters<typeof applySearchTermGuardrails>[0], { referentieCpa });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     applyProductContextDecisioning(allVerdicts as any, productContext);
 
     // Compute run coverage
@@ -557,9 +555,7 @@ ${productList || "Geen productdata beschikbaar"}`;
       coverage,
     });
   } catch (err) {
-    return Response.json(
-      { error: err instanceof Error ? err.message : "Onbekende fout" },
-      { status: 500 }
-    );
+    // Geen ruwe tekst naar de gebruiker (lib/google-db/rustige-fout.ts); de melding staat in de log.
+    return rustigFoutAntwoord("search-terms", err);
   }
 }

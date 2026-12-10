@@ -399,6 +399,7 @@ export const TIJDREGELS: Record<string, Tijdregel> = {
   // Geblokkeerd
   fact_core: { soort: "geblokkeerd", reden: "het Google-pad leest de views, niet fact_core", uitleg: "geblokkeerd" },
   analysis_prepared_context: { soort: "geblokkeerd", reden: "cache met klantdata van een eerdere run", uitleg: "geblokkeerd" },
+  second_opinion_runs: { soort: "geblokkeerd", reden: "de live audit-instellingen van een eerdere audit (lib/google-db/live-uitzondering.ts): een stand van na de peildatum", uitleg: "geblokkeerd" },
   merchant_product_snapshots: { soort: "geblokkeerd", reden: "live Merchant-stand, van na de peildatum", uitleg: "geblokkeerd" },
   eval_fixtures: { soort: "geblokkeerd", reden: "een terugtest legt niets vast", uitleg: "geblokkeerd" },
   quality_gate_observations: { soort: "geblokkeerd", reden: "beheerdata, niet voor een terugtest", uitleg: "geblokkeerd" },

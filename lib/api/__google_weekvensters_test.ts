@@ -85,17 +85,16 @@ if (googleWeekVensters) {
     `${gehouden} tegen ${dagenTussen(v.historie.van, v.lopend.tot)}`);
 }
 
-// ── De bedrading: de route vraagt de weken op deze grenzen ─────────────────────────────────────
-console.log("De bedrading (app/api/google-ads/client-data/route.ts)");
+// ── De bedrading (sinds 10 december 2026): de route leest de weken uit de database ────────────────
+// De sync schrijft hele weken op hun maandag (maandagVanWeek, hieronder), dus de route hoeft niet meer te splitsen:
+// alle opgeslagen weken gaan in één keer door googleAdsWeeklyByYear, en een week hoort bij het jaar van zijn maandag.
+// Dat dit dezelfde weken geeft als de twee live aanroepen op googleWeekVensters: lib/google-db/__client_data_uit_db_test.ts.
+console.log("De bedrading (lib/google-db/client-data-uit-db.ts)");
 {
   const zonderCommentaar = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
-  const route = zonderCommentaar(readFileSync(join(import.meta.dirname, "..", "..", "app/api/google-ads/client-data/route.ts"), "utf8"));
-  check("de route haalt de grenzen uit googleWeekVensters", /googleWeekVensters\(currentYear,\s*firstHistoricalYear\)/.test(route));
-  const weekAanroepen = route.match(/getAccountMetricsByWeek\([^)]*\)/g) ?? [];
-  check("twee weekaanroepen", weekAanroepen.length === 2, String(weekAanroepen.length));
-  check("de historie op weekVensters.historie, het lopende jaar op weekVensters.lopend",
-    /weekVensters\.historie\.van,\s*weekVensters\.historie\.tot/.test(weekAanroepen[0] ?? "") && /weekVensters\.lopend\.van,\s*weekVensters\.lopend\.tot/.test(weekAanroepen[1] ?? ""),
-    weekAanroepen.join(" | "));
+  const bouwer = zonderCommentaar(readFileSync(join(import.meta.dirname, "..", "google-db", "client-data-uit-db.ts"), "utf8"));
+  check("de bouwer zet de weken per jaar met googleAdsWeeklyByYear", /googleAdsWeeklyByYear\(weekMetrics\)/.test(bouwer));
+  check("en leest ads_account_weekly op week_start", /"ads_account_weekly"/.test(bouwer) && /week_start/.test(bouwer));
 }
 
 // ── De sync: ads_account_weekly begint op een maandag ─────────────────────────────────────────

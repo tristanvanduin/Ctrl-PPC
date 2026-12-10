@@ -1150,11 +1150,15 @@ export function ClientDashboard({ client: clientVanPagina, bewaardeWeergave = nu
       {clientData.loading && <PaginaLaadvlak metBand={false} />}
 
       {/* Error state */}
+      {/* Een rustige zin, nooit de ruwe tekst van Google of de database (10 december 2026: hier stond de 429 van
+          Google met de JSON eronder). De melding is de vaste zin van de hook; alleen een platformbeheerder krijgt
+          van de route een korte technische regel (lib/google-db/rustige-fout.ts). */}
       {clientData.error && (
-        <div className="flex flex-col items-center justify-center py-20 gap-3">
-          <AlertTriangle className="w-8 h-8 text-red-500" />
-          <p className="text-sm text-red-600 font-medium">Fout bij ophalen data</p>
-          <p className="text-xs text-muted-foreground max-w-md text-center">{clientData.error}</p>
+        <div className="flex flex-col items-center justify-center py-20 gap-3" data-rustige-fout>
+          <p className="text-sm text-muted-foreground max-w-md text-center">{clientData.error}</p>
+          {clientData.technisch && (
+            <p className="text-micro text-muted-foreground/70 max-w-md text-center" data-technisch>{clientData.technisch}</p>
+          )}
         </div>
       )}
 

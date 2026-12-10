@@ -231,6 +231,47 @@ heeft één ingang, `planEersteSync` (`lib/sync/eerste-sync.ts`), na handmatig �
 start geen eigen reeks. Uitleg, beslistabellen en de open vragen (A6: de quota laat conservatief gerekend geen
 ruimte meer voor bestaande klanten op Explorer-toegang): `docs/google-accountkeuze.md`, "Automatisch toevoegen".
 
+## Google-cijfers: uit de database, nooit live bij een paginaweergave
+
+Sinds 10 december 2026 (besluit eigenaar: "Wel even fixen dus dat we niet elke keer live calls doen") leest geen
+paginaweergave, tabbladwissel of periodewissel nog live bij Google. Het dashboard (`/api/google-ads/client-data`), de
+meldingenbel, Vandaag en Portfolio (`/api/google-ads/overview`), de zoektermanalyse, de analyses, rapporten, Code Rood
+en God View (`fetchClientContext`) lezen de tabellen die de nachtsync vult (`lib/google-db/`). De reden: Explorer-toegang
+geeft 2.880 operaties per dag voor het hele platform, de nachtsync gebruikt er ~1.450, en de rest ging op aan
+paginaweergaven; de gebruiker zag daarna de ruwe 429.
+
+- Wat nog live gaat (Verbinding testen, de accountlijsten van Instellingen bij openen, vier audit-instellingen van de
+  Second Opinion) valt onder één dagplafond (`LIVE_PLAFOND_PER_QUOTUMDAG` in `lib/sync/quotum.ts`, teller in
+  `alerts_log` via `lib/sync/live-plafond.ts`), nooit in het venster van de nachtsync. Koppelen, MCC kiezen,
+  accounts toevoegen en de syncs hebben hun eigen rem.
+- **Het plafond is geen harde grens.** Reserveren gebeurt vooraf met een schatting; de accountlijst zonder MCC
+  reserveert 1 + het aantal accounts dat het geheugen van de ontdekking kent (hoogstens 100) en zet na afloop het
+  echte aantal (1 + de bekeken accounts) in de teller. Heeft een bureau meer accounts dan het geheugen kent, dan kan
+  de som achteraf boven het plafond uitkomen, en bij gelijktijdige bureaus is dat verschil per bureau. Klein naast de
+  2.880, maar wie het plafond verlaagt of de lijst duurder maakt, rekent dit mee. "Eens per dag" (de audit-
+  instellingen) telt NA de eigen reservering: twee gelijktijdige lezingen kunnen elkaar allebei weigeren, nooit
+  allebei lezen. Het venster van de nachtsync hangt aan één vast tijdstip (`NACHTSYNC_SCHEMA`); taak 33 (nachtsync
+  per tijdzone) moet `nachtsyncVenster` en `nietNuWanneer` meenemen.
+- De Second Opinion zet een onderdeel dat vandaag niet live gelezen kon worden op "Niet beoordeeld" met één vaste
+  zin (`INSTELLING_NIET_OPGEHAALD`): geen Google-tekst en geen quotumstatus, ook niet in de audit, de PDF of
+  `second_opinion_runs.context`. De echte reden staat in de log.
+- `lib/google-db/__geen_live_lezing_test.ts` faalt op een live getter uit `lib/api/google-ads.ts` buiten de lijst
+  `TOEGESTAAN`. Een nieuwe plek die Google-cijfers toont, leest de database; moet er echt iets live, dan via
+  `metLivePlafond` en met een reden in die lijst.
+- Een Google- of databasefout bereikt een gebruiker nooit als ruwe tekst: `lib/google-db/rustige-fout.ts` (een
+  platformbeheerder krijgt een korte technische regel, de rest staat in de log).
+- De historie is wat de database heeft (24 maanden). Tot de historie is ingehaald begint hij voor de meeste klanten in
+  oktober 2025: dan is vorig jaar niet compleet en geeft het geschatte jaardoel (regel A) "geen", met de reden.
+  **Deze bouw gaat dus samen met (of na) de historie-inhaal live**, anders ontbreekt tot de eerste nachtsync het
+  jaardoel en het jaar-op-jaar vóór oktober 2025.
+- De eerste maand in de database is de laadgrens (client-data `laadgrens`, en dezelfde regel in
+  `overzichtAccountUitDb`): valt een vergelijkingsperiode (deels) vóór die grens, dan is jaar-op-jaar NIET GEMETEN
+  (null). De paarregel las die maand anders als de start van het account.
+- Elke gepagineerde lezing in `lib/google-db/` heeft een UNIEKE volgorde (met `id`, of de unieke sleutel van de
+  tabel); afgekapt staat in de log.
+- Een gewijzigde conversieselectie (Instellingen) staat pas na de volgende sync in de cijfers: de sync schrijft de
+  tabellen met de selectie. Het paneel zegt dat na het opslaan in één rustige regel; er wordt geen sync gepland.
+
 ## De browser-rookproef
 
 `scripts/rookproef.mjs` opent op 390 px elke hoofdpagina van de demo-klant: Vandaag, God View (demo en

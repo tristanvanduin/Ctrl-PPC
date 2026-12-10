@@ -713,7 +713,11 @@ export default function SettingsPage() {
       const res = await fetch("/api/google-ads?action=customers");
       const data = await res.json();
       if (data.error) {
-        setGoogleResult(`Fout: ${data.error}`);
+        // De route geeft een rustige zin (nooit de ruwe Google-tekst); een platformbeheerder ook een korte technische regel.
+        setGoogleResult(`Fout: ${data.error}${typeof data.technisch === "string" ? ` (${data.technisch})` : ""}`);
+      } else if (typeof data.melding === "string") {
+        // De koppeling werkt, maar de live lijst ging vandaag niet meer (het dagplafond van lib/sync/quotum.ts).
+        setGoogleResult(data.melding);
       } else if (data.customers) {
         // Alleen tonen, NIET opslaan: dit toetst de koppeling van het eigen bureau. Tot 8 december 2026
         // schreef hij de gevonden accounts als klantenlijst in app_settings.api_clients (een blob zonder
@@ -722,8 +726,8 @@ export default function SettingsPage() {
         // docs/klantenlijst-per-bureau.md).
         setGoogleResult(`Verbonden: ${data.customers.length} account(s) bereikbaar met de Google Ads-koppeling van dit bureau. Klanten van je bureau voeg je toe onder Google Ads-accounts.`);
       }
-    } catch (e) {
-      setGoogleResult(`Verbinding mislukt: ${e instanceof Error ? e.message : "Onbekende fout"}`);
+    } catch {
+      setGoogleResult("Verbinding testen lukte nu niet. Probeer het over een paar minuten opnieuw.");
     }
     setTestingGoogle(false);
   }

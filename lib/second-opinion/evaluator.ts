@@ -26,27 +26,22 @@ import {
   MEETCONTROLE_ID,
   calculateAllSummaries,
 } from "./types";
-import {
-  getCampaignMetadata,
-  getPortfolioBieddoelen,
-  metPortfolioDoelen,
-  getAdGroupKeywords,
-  getCampaignImpressionShare,
-  getAdGroupAdCopy,
-  getProductGroupPerformance,
-  getCampaignLocationTargets,
-  getAccountStructure,
+import type {
   getConversionActions,
+  getCampaignLocationTargets,
   getPMaxUrlExpansionSettings,
   getShoppingCampaignPriorities,
   getAdGroupTargetingSettings,
   getCampaignFrequencyCaps,
-  type GoogleAdsCredentials,
-  type PMaxUrlExpansionInfo,
-  type ShoppingPriorityInfo,
-  type AdGroupTargetingInfo,
-  type FrequencyCapInfo,
+  GoogleAdsCredentials,
+  PMaxUrlExpansionInfo,
+  ShoppingPriorityInfo,
+  AdGroupTargetingInfo,
+  FrequencyCapInfo,
 } from "../api/google-ads";
+import { leesConversieactiesUitDb } from "@/lib/google-db/conversieacties-uit-db";
+import { leesAuditInstellingen, type AuditLiveInstellingen } from "@/lib/google-db/live-uitzondering";
+import { recordFetchFailure } from "../api/fetch-failures";
 import { mergeConversionActionsWithLiveStatus } from "../client-settings";
 import { today } from "../reporting-date";
 // Dezelfde analyse als de assetkaart op het dashboard. Twee schermen die over dezelfde assets
@@ -69,7 +64,7 @@ import {
   statusUitAntwoord,
   statusUitLijst,
 } from "./bronnen";
-import { type AuditVenster, dagenSindsEinde, kiesAuditVenster, liveVenster } from "./venster";
+import { type AuditVenster, dagenSindsEinde, kiesAuditVenster } from "./venster";
 import { type MaandRij, meetcontrole } from "./meetcontrole";
 import { beoordeelZoektermen, type Uitsluitingen } from "./zoektermen";
 import { DOELGROEP_TYPES, PLAATSING_TYPES, doelStand, isBeeindigd, typeNaam } from "./campagnetypes";
@@ -91,6 +86,8 @@ function bedrag(ctx: Pick<AccountContext, "valuta">, waarde: number): string {
 // ── Account data context (loaded once per audit) ───────────────────────────
 
 interface AccountContext {
+  /** De live stand van de vier audit-instellingen (lib/google-db/live-uitzondering.ts), voor de run-context. */
+  liveInstellingen?: AuditLiveInstellingen;
   clientId: string;
   /**
    * De valuta van het account (lib/tenancy/klant-valuta.ts), gezet in runSecondOpinionAudit. Hier
@@ -98,7 +95,7 @@ interface AccountContext {
    * Onbekend of niet gezet: bedragen zonder valutateken.
    */
   valuta?: string | null;
-  dataSource: "supabase" | "live_api" | "mixed";
+  dataSource: "supabase" | "mixed";
   /** Status per bron (bronnen.ts): geladen, leeg, mislukt of niet opgehaald. */
   bronnen: BronStatussen;
   /** Over welke periode de maandtabellen gaan (venster.ts). */
@@ -236,8 +233,15 @@ async function getCustomerId(supabase: SupabaseClient, clientId: string): Promis
 }
 
 /**
- * De live-aanroepen van de audit. Injecteerbaar zodat een test een 429 kan naspelen zonder netwerk
- * (lib/second-opinion/__audit_kwaliteit_test.ts); standaard de echte getters uit google-ads.ts.
+ * De bronnen van de audit die niet uit de maandtabellen komen. Injecteerbaar zodat een test een 429 kan naspelen
+ * zonder netwerk (lib/second-opinion/__audit_kwaliteit_test.ts).
+ *
+ * Sinds 10 december 2026 standaard (standaardBronnen):
+ *   - conversieacties en Shopping-prioriteit uit de database (ads_conversion_actions, ads_campaign_metadata), niet live;
+ *   - locatietargeting, URL-uitbreiding, targeting per advertentiegroep en frequentie live, maar onder het dagplafond
+ *     en hooguit één keer per klant per quotumdag (lib/google-db/live-uitzondering.ts); een tweede audit die dag leest
+ *     de stand van de eerste.
+ * De signatuur blijft (credentials, customerId), zodat de nep-bronnen van de tests ongewijzigd passen.
  */
 export interface AuditLiveBronnen {
   getConversionActions: typeof getConversionActions;
@@ -248,14 +252,49 @@ export interface AuditLiveBronnen {
   getCampaignFrequencyCaps: typeof getCampaignFrequencyCaps;
 }
 
-const STANDAARD_LIVE: AuditLiveBronnen = {
-  getConversionActions,
-  getCampaignLocationTargets,
-  getPMaxUrlExpansionSettings,
-  getShoppingCampaignPriorities,
-  getAdGroupTargetingSettings,
-  getCampaignFrequencyCaps,
-};
+/** De standaardbronnen voor één klant (zie AuditLiveBronnen), plus de live stand die de run vastlegt. */
+function standaardBronnen(supabase: SupabaseClient, clientId: string): { bronnen: AuditLiveBronnen; stand: () => AuditLiveInstellingen | null } {
+  let instellingen: ReturnType<typeof leesAuditInstellingen> | null = null;
+  let vastgelegd: AuditLiveInstellingen | null = null;
+  const lees = (credentials: GoogleAdsCredentials, customerId: string) => {
+    instellingen ??= leesAuditInstellingen(supabase, clientId, { credentials, customerId }).then((r) => {
+      if (r.stand) vastgelegd = r.stand;
+      return r;
+    });
+    return instellingen;
+  };
+  // Eén onderdeel uit de gedeelde lezing. Geen stand: een fout met de reden (de bron wordt "mislukt", het punt
+  // "Niet beoordeeld"). Faalde alleen dit onderdeel bij Google: als opgeslikte fout genoteerd, zoals de getter deed.
+  const onderdeel = <T>(naam: keyof AuditLiveInstellingen["fouten"], bron: string, kies: (s: AuditLiveInstellingen) => T[]) =>
+    async (credentials: GoogleAdsCredentials, customerId: string): Promise<T[]> => {
+      const r = await lees(credentials, customerId);
+      if (!r.stand) throw new Error(r.reden);
+      const fout = r.stand.fouten?.[naam];
+      if (fout) { recordFetchFailure(bron, new Error(fout)); return []; }
+      return kies(r.stand);
+    };
+  const bronnen: AuditLiveBronnen = {
+    getConversionActions: async () => {
+      const { acties, fout } = await leesConversieactiesUitDb(supabase, clientId);
+      if (!acties) throw new Error(`ads_conversion_actions: ${fout}`);
+      return acties;
+    },
+    getShoppingCampaignPriorities: async () => {
+      const { data, error } = await supabase.from("ads_campaign_metadata")
+        .select("campaign_name, campaign_type, shopping_priority, serving_status")
+        .eq("client_id", clientId).eq("campaign_type", "SHOPPING");
+      if (error) throw new Error(`ads_campaign_metadata: ${error.message}`);
+      return ((data ?? []) as { campaign_name: string; shopping_priority: number | null; serving_status: string | null }[])
+        .filter((r) => r.shopping_priority !== null && r.shopping_priority !== undefined && !isBeeindigd(r.serving_status))
+        .map((r): ShoppingPriorityInfo => ({ campaignName: r.campaign_name, priority: Number(r.shopping_priority) }));
+    },
+    getCampaignLocationTargets: onderdeel("locatie", "getCampaignLocationTargets", (s) => s.locatie) as AuditLiveBronnen["getCampaignLocationTargets"],
+    getPMaxUrlExpansionSettings: onderdeel("urlUitbreiding", "getPMaxUrlExpansionSettings", (s) => s.urlUitbreiding) as AuditLiveBronnen["getPMaxUrlExpansionSettings"],
+    getAdGroupTargetingSettings: onderdeel("targeting", "getAdGroupTargetingSettings", (s) => s.targeting) as AuditLiveBronnen["getAdGroupTargetingSettings"],
+    getCampaignFrequencyCaps: onderdeel("frequentie", "getCampaignFrequencyCaps", (s) => s.frequentie) as AuditLiveBronnen["getCampaignFrequencyCaps"],
+  };
+  return { bronnen, stand: () => vastgelegd };
+}
 
 export interface AuditOpties {
   /** De datum van de run ("YYYY-MM-DD"); standaard vandaag. Bepaalt het venster. */
@@ -307,7 +346,8 @@ async function loadAccountContext(
   opts: AuditOpties = {},
 ): Promise<AccountContext> {
   const vandaag = opts.vandaag ?? today();
-  const live = { ...STANDAARD_LIVE, ...opts.live };
+  const standaard = standaardBronnen(supabase, clientId);
+  const live = { ...standaard.bronnen, ...opts.live };
   const bronnen: BronStatussen = {};
 
   // Alle maanden met accountcijfers: voor het venster en voor de meetcontrole (12 maanden en het
@@ -338,9 +378,9 @@ async function loadAccountContext(
   const accountNaam = ((accountRes.data as { name?: string } | null)?.name ?? null) || null;
 
   // De Google Ads-koppeling van het bureau van DEZE klant (lib/tenancy/credentials.ts), één keer
-  // gelezen en gebruikt voor alle live-aanvullingen hieronder: de conversieacties, de auditdata in
-  // loadFromSupabase en het volledige live-pad (loadFromGoogleAds) als ads_account_monthly leeg is.
-  // Zonder koppeling: null, dus geen enkel Google-verzoek (nooit het token of de MCC van het platform).
+  // gelezen. Sinds 10 december 2026 alleen nog nodig voor de vier audit-instellingen zonder tabel (live, onder het
+  // dagplafond, lib/google-db/live-uitzondering.ts); de conversieacties komen uit de database. Zonder koppeling:
+  // null, dus geen enkel Google-verzoek (nooit het token of de MCC van het platform).
   let credentials: GoogleAdsCredentials | null = null;
   let customerId: string | null = null;
   if (opts.koppeling !== undefined) {
@@ -398,17 +438,19 @@ async function loadAccountContext(
 
   // Supabase heeft maanddata: alles uit Supabase, voor het gekozen venster.
   if (venster.maand) {
-    return loadFromSupabase(supabase, basis, venster.maand, live, credentials, customerId);
+    const ctx = await loadFromSupabase(supabase, basis, venster.maand, live, credentials, customerId);
+    // De live stand van de audit-instellingen gaat mee in de run (second_opinion_runs.context): een tweede audit van
+    // dezelfde dag leest hem daar in plaats van Google opnieuw te vragen (lib/google-db/live-uitzondering.ts).
+    const stand = standaard.stand();
+    return stand ? { ...ctx, liveInstellingen: stand } : ctx;
   }
 
-  // No Supabase data → try live Google Ads API
-  if (gekoppeld) {
-    return loadFromGoogleAds(credentials!, customerId!, basis);
-  }
-
-  // No data at all — return empty context
+  // Geen gesynchroniseerde maanden (net gekoppeld, de eerste sync loopt): een lege context. Hier stond tot
+  // 10 december 2026 een volledig live pad (~18 Google-operaties per audit); de audit wacht nu op de sync.
   for (const s of ["campagnes", "zoekwoorden", "zoektermen", "advertenties"] as const) {
-    bronnen[s] = { sleutel: s, status: "leeg" };
+    bronnen[s] = gekoppeld
+      ? { sleutel: s, status: "niet_opgehaald", detail: "nog geen gesynchroniseerde data; de eerste synchronisatie loopt of volgt" }
+      : { sleutel: s, status: "leeg" };
   }
   return {
     ...basis,
@@ -566,140 +608,6 @@ async function loadFromSupabase(
   };
 }
 
-async function loadFromGoogleAds(
-  credentials: GoogleAdsCredentials,
-  customerId: string,
-  basis: ContextBasis,
-): Promise<AccountContext> {
-  // Het venster voor het vertoningsaandeel: 90 dagen tot en met de vorige maand (venster.ts).
-  const venster = liveVenster(basis.vandaag);
-  const startDate = venster.van!;
-  const endDate = venster.tot!;
-  const bronnen = basis.bronnen;
-
-  // Fetch live data from Google Ads API in parallel. De getters slikken hun fouten in; de
-  // verzamelaar vangt ze, zodat een mislukte getter "mislukt" wordt en geen lege lijst.
-  const { result, failures } = await withFetchFailures(() => Promise.all([
-    getCampaignMetadata(credentials, customerId),
-    getAdGroupKeywords(credentials, customerId),
-    getCampaignImpressionShare(credentials, customerId, startDate, endDate),
-    getAdGroupAdCopy(credentials, customerId),
-    getProductGroupPerformance(credentials, customerId),
-    getCampaignLocationTargets(credentials, customerId),
-    getAccountStructure(credentials, customerId),
-    getPMaxUrlExpansionSettings(credentials, customerId),
-    getShoppingCampaignPriorities(credentials, customerId),
-    getAdGroupTargetingSettings(credentials, customerId),
-    getCampaignFrequencyCaps(credentials, customerId),
-  ]));
-  const [
-    campaignMetaRuw, keywords, impressionShareRaw,
-    adCopy, products, locationTargets, ,
-    pmaxUrlExpansion, shoppingPriorities, adGroupTargeting, frequencyCaps,
-  ] = result;
-  // Het doel van een portfoliostrategie, zoals in de sync (lib/sync/orchestrator.ts): één verzoek, ALLEEN bij een
-  // campagne met een portfolio. Zonder deze stap bleef elke portfoliocampagne hier portfolio_onbekend (review pakket 1,
-  // punt 8). Een fout laat de audit niet falen: dan blijft het doel onbekend.
-  const campaignMeta = await metPortfolioDoelen(campaignMetaRuw, () => getPortfolioBieddoelen(credentials, customerId));
-  const status = (sleutel: BronSleutel, getter: string, lijst: readonly unknown[]) => {
-    const fout = failures.find((f) => f.source === getter);
-    bronnen[sleutel] = fout ? { sleutel, status: "mislukt", detail: korteFout(fout.message) } : { sleutel, status: statusUitLijst(lijst) };
-  };
-  status("campagnes", "getCampaignMetadata", campaignMeta);
-  status("zoekwoorden", "getAdGroupKeywords", keywords);
-  status("impressieaandeel", "getCampaignImpressionShare", impressionShareRaw);
-  status("advertenties", "getAdGroupAdCopy", adCopy);
-  status("producten", "getProductGroupPerformance", products);
-  status("locatietargeting", "getCampaignLocationTargets", locationTargets);
-  status("urlUitbreiding", "getPMaxUrlExpansionSettings", pmaxUrlExpansion);
-  status("shoppingPrioriteit", "getShoppingCampaignPriorities", shoppingPriorities);
-  status("targetingInstellingen", "getAdGroupTargetingSettings", adGroupTargeting);
-  status("frequentie", "getCampaignFrequencyCaps", frequencyCaps);
-  // Wat het live-pad niet ophaalt, is niet "leeg" maar niet opgehaald.
-  for (const s of ["zoektermen", "netwerk", "assetgroepen", "pmaxNetwerk", "pmaxAssets", "pmaxPlaatsingen", "campagneMaand", "geo", "uitsluitingen"] as const) {
-    bronnen[s] = { sleutel: s, status: "niet_opgehaald", detail: "geen gesynchroniseerde data; het live-pad haalt dit niet op" };
-  }
-
-  // Map campaign metadata
-  const campaigns: AccountContext["campaigns"] = campaignMeta.map((cm) => ({
-    campaign_id: cm.campaignId,
-    campaign_name: cm.campaignName,
-    campaign_type: cm.campaignType,
-    bidding_strategy: cm.biddingStrategy,
-    bidding_strategy_target: cm.biddingStrategyTarget,
-    bidding_target_bron: cm.biedDoelBron,
-    budget_amount: cm.budgetAmount,
-    serving_status: cm.servingStatus,
-  }));
-
-  // Map keywords (from getAdGroupKeywords — no performance metrics, but text + match type)
-  const keywordData: AccountContext["keywords"] = keywords.map((k) => ({
-    keyword_text: k.keyword,
-    match_type: k.matchType,
-    campaign_name: k.campaignName,
-    ad_group_name: k.adGroupName,
-    impressions: 0, clicks: 0, cost: 0, conversions: 0, quality_score: null,
-  }));
-
-  // Map impression share
-  const impressionShare: AccountContext["impressionShare"] = impressionShareRaw.map((is) => ({
-    campaign_name: is.campaignName,
-    search_budget_lost_is: is.searchBudgetLostIS,
-    search_rank_lost_is: is.searchRankLostIS,
-    daily_budget: is.dailyBudget,
-  }));
-
-  // Map creatives
-  const creatives: AccountContext["creatives"] = adCopy.map((ad) => ({
-    campaign_name: ad.campaignName,
-    ad_group_name: ad.adGroupName,
-    ad_type: "RESPONSIVE_SEARCH_AD",
-    headlines: ad.headlines,
-    descriptions: ad.descriptions,
-    impressions: 0,
-  }));
-
-  // Map products
-  const productData: AccountContext["products"] = products.map((p) => ({
-    campaign_name: p.campaignName,
-    campaign_type: null,
-    product_title: p.productTitle,
-    cost: p.cost,
-    conversions: p.conversions,
-    roas: p.cost > 0 ? p.conversionsValue / p.cost : 0,
-  }));
-
-  // Map location targets
-  const locationData: AccountContext["locationTargets"] = locationTargets.map((lt) => ({
-    campaign_name: lt.campaignName,
-    location_name: lt.locationName,
-  }));
-
-  return {
-    ...basis,
-    venster,
-    dataSource: "live_api",
-    campaigns,
-    keywords: keywordData,
-    impressionShare,
-    networkPerformance: [],
-    creatives,
-    products: productData,
-    assetGroups: [],
-    searchTerms: [],
-    campaignMonthly: [],
-    geo: [],
-    uitsluitingen: null,
-    locationTargets: locationData,
-    pmaxNetworkBreakdown: [],
-    pmaxAssets: [],
-    pmaxPlacements: [],
-    pmaxUrlExpansion,
-    shoppingPriorities,
-    adGroupTargeting,
-    frequencyCaps,
-  };
-}
 
 // ── Gedeelde hulpjes van de controlepunten ─────────────────────────────────
 
@@ -1474,6 +1382,7 @@ function runContext(ctx: AccountContext): AuditRunContext {
       ? `Kernbron mislukt: ${opsomming(kern.map((b) => (b.detail ? `${bronLabel(b.sleutel)} (${b.detail})` : bronLabel(b.sleutel))))}. Punten die daarop rusten staan op Niet beoordeeld; deze run voedt de wachtrij niet.`
       : null,
     kopregel: meetcontroleVan(ctx).kopregel,
+    ...(ctx.liveInstellingen ? { liveInstellingen: ctx.liveInstellingen } : {}),
   };
 }
 

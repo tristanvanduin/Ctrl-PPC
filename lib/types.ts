@@ -97,6 +97,12 @@ export interface ClientHistoricalData {
    */
   dataStand?: DataStandSamen | null;
   /**
+   * Vanaf welke maand ("YYYY-MM") de bron zijn data heeft geladen; wat ervóór ligt is onbekend, niet leeg
+   * (googleLaadgrens in lib/use-channel-period-data.ts). De Google-route zet hem sinds 10 december 2026 op de
+   * eerste maand in de database (die begint waar de sync begon). Weglaten: de oude grens (HISTORIE_JAREN terug).
+   */
+  laadgrens?: string | null;
+  /**
    * De eerste dag met data ("YYYY-MM-DD") van een kanaal dat midden in een maand begon, of na een
    * pauze van een hele maand terugkwam (de eerste dag van zijn huidige loop). Alleen voor
    * het tempo zonder jaardoel: is die partiële maand de laatste gerealiseerde, dan telt het tempo

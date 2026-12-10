@@ -79,12 +79,15 @@ console.log("De bedrading van de routes");
 {
   const root = join(import.meta.dirname, "..", "..");
   const zonderCommentaar = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
-  const overview = zonderCommentaar(readFileSync(join(root, "app/api/google-ads/overview/route.ts"), "utf8"));
+  // Sinds 10 december 2026 leest de overview uit de database; de rekening staat in lib/google-db/overview-uit-db.ts
+  // (de gelijkheid met de live rekening: lib/google-db/__client_data_uit_db_test.ts). De historie voor de
+  // paarregel is daar alles wat de database heeft (24 maanden), in plaats van HISTORIE_JAREN live.
+  const overview = zonderCommentaar(readFileSync(join(root, "lib/google-db/overview-uit-db.ts"), "utf8"));
   check("overview: yoy via jaarOpJaar", /jaarOpJaar\(/.test(overview) && /^\s*yoy,\s*$/m.test(overview));
   check("overview: geen som-tegen-som meer", !/prevConv\s*>\s*0/.test(overview) && !/prevSpend/.test(overview));
-  check("overview: de vergelijking vanaf het historiebegin", /HISTORIE_JAREN/.test(overview) && /`\$\{vanaf\}-01`/.test(overview));
-  const clientData = zonderCommentaar(readFileSync(join(root, "app/api/google-ads/client-data/route.ts"), "utf8"));
-  check("client-data: dezelfde historie", /HISTORIE_JAREN/.test(clientData) && !/MAX_HISTORY_YEARS\s*=\s*\d/.test(clientData));
+  check("overview: de historie tot en met de vergelijking (alle opgeslagen maanden ervoor)", /historieRaw = alle\.filter\(\(r\) => monthIndex\(r\.date\.slice\(0, 7\)\) <= monthIndex\(p\.cmpEnd\)\)/.test(overview));
+  const clientData = zonderCommentaar(readFileSync(join(root, "lib/google-db/client-data-uit-db.ts"), "utf8"));
+  check("client-data: alle opgeslagen jaren, geen eigen maximum", !/MAX_HISTORY_YEARS\s*=\s*\d/.test(clientData) && /googleAdsWeeklyByYear\(/.test(clientData));
 }
 
 console.log(`\n${passed} geslaagd, ${failed} gefaald`);

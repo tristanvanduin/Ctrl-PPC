@@ -6,7 +6,9 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { accountlijstVoorGebruiker } from "./google-accountlijst";
+import { accountlijstVoorGebruiker, accountlijstNietNu } from "./google-accountlijst";
+import { nietNuWanneer } from "@/lib/sync/quotum";
+import { RUSTIGE_MELDING } from "../google-db/rustige-fout";
 import { zonderCommentaar } from "../data-access/upsert-sleutels";
 import type { GoogleAdsCredentials, GoogleAdsCustomer } from "../api/google-ads";
 
@@ -72,34 +74,34 @@ function spion(gooi = false) {
 async function main() {
   console.log("Accountlijst per bureau");
   let s = spion();
-  let uit = await accountlijstVoorGebruiker({ agencyIds: ["B"] }, { supabase: nepDb([A, B]) as never, lijst: s.lijst });
+  let uit = await accountlijstVoorGebruiker({ agencyIds: ["B"] }, { supabase: nepDb([A, B]) as never, lijst: s.lijst, plafond: false });
   check("T-L1: bureau B krijgt alleen zijn eigen lijst", uit.status === 200 && JSON.stringify(uit.body.customers) === JSON.stringify([{ customerId: "2" }]), JSON.stringify(uit));
   check("T-L1: de spion zag alleen rt-B en MCC 222", s.gezien.length === 1 && s.gezien[0].refreshToken === "rt-B" && s.gezien[0].managerCustomerId === "222", JSON.stringify(s.gezien));
 
   s = spion();
-  uit = await accountlijstVoorGebruiker({ agencyIds: ["A"] }, { supabase: nepDb([A, B]) as never, lijst: s.lijst });
+  uit = await accountlijstVoorGebruiker({ agencyIds: ["A"] }, { supabase: nepDb([A, B]) as never, lijst: s.lijst, plafond: false });
   check("T-L2: bureau A alleen met rt-A", uit.status === 200 && s.gezien.length === 1 && s.gezien[0].refreshToken === "rt-A", JSON.stringify(s.gezien));
 
   s = spion();
-  uit = await accountlijstVoorGebruiker({ agencyIds: ["C"] }, { supabase: nepDb([A, B]) as never, lijst: s.lijst });
+  uit = await accountlijstVoorGebruiker({ agencyIds: ["C"] }, { supabase: nepDb([A, B]) as never, lijst: s.lijst, plafond: false });
   check("T-L3: bureau C zonder rij -> 409 niet_gekoppeld", uit.status === 409 && uit.body.toestand === "niet_gekoppeld", JSON.stringify(uit));
   check("T-L3: spion niet aangeroepen (dus nooit rt-PLATFORM)", s.gezien.length === 0);
 
   s = spion();
-  uit = await accountlijstVoorGebruiker({ agencyIds: ["B"] }, { supabase: nepDb([A, { ...B, status: "ingetrokken", token_ref: null, token: undefined }]) as never, lijst: s.lijst });
+  uit = await accountlijstVoorGebruiker({ agencyIds: ["B"] }, { supabase: nepDb([A, { ...B, status: "ingetrokken", token_ref: null, token: undefined }]) as never, lijst: s.lijst, plafond: false });
   check("T-L4: B ingetrokken -> 409, opnieuwKoppelen, melding met 'opnieuw'",
     uit.status === 409 && uit.body.opnieuwKoppelen === true && /opnieuw/i.test(String(uit.body.error)), JSON.stringify(uit));
   check("T-L4: spion niet aangeroepen", s.gezien.length === 0);
 
   s = spion();
-  uit = await accountlijstVoorGebruiker({ agencyIds: [] }, { supabase: nepDb([A, B]) as never, lijst: s.lijst });
+  uit = await accountlijstVoorGebruiker({ agencyIds: [] }, { supabase: nepDb([A, B]) as never, lijst: s.lijst, plafond: false });
   check("T-L5: geen bureau -> 400", uit.status === 400, JSON.stringify(uit));
-  uit = await accountlijstVoorGebruiker({ agencyIds: ["A"] }, { supabase: null, lijst: s.lijst });
+  uit = await accountlijstVoorGebruiker({ agencyIds: ["A"] }, { supabase: null, lijst: s.lijst, plafond: false });
   check("T-L5: geen database -> 500", uit.status === 500, JSON.stringify(uit));
   check("T-L5: spion niet aangeroepen", s.gezien.length === 0);
 
   s = spion();
-  uit = await accountlijstVoorGebruiker({ agencyIds: ["B", "A"] }, { supabase: nepDb([A, B]) as never, lijst: s.lijst });
+  uit = await accountlijstVoorGebruiker({ agencyIds: ["B", "A"] }, { supabase: nepDb([A, B]) as never, lijst: s.lijst, plafond: false });
   check("T-L6: twee bureaus: alleen het eerste (B), nooit een samenvoeging",
     s.gezien.length === 1 && s.gezien[0].refreshToken === "rt-B" && JSON.stringify(uit.body.customers) === JSON.stringify([{ customerId: "2" }]), JSON.stringify(s.gezien));
 
@@ -110,8 +112,29 @@ async function main() {
   check("T-L7: status met C -> 409", uit.status === 409, JSON.stringify(uit));
 
   s = spion(true);
-  uit = await accountlijstVoorGebruiker({ agencyIds: ["A"] }, { supabase: nepDb([A, B]) as never, lijst: s.lijst });
-  check("T-L8: Google weigert -> 502 'Google Ads gaf geen accountlijst:'", uit.status === 502 && String(uit.body.error).startsWith("Google Ads gaf geen accountlijst:"), JSON.stringify(uit));
+  uit = await accountlijstVoorGebruiker({ agencyIds: ["A"] }, { supabase: nepDb([A, B]) as never, lijst: s.lijst, plafond: false });
+  // Sinds 10 december 2026 een rustige zin, nooit de ruwe Google-tekst (lib/google-db/rustige-fout.ts).
+  check("T-L8: Google weigert -> 502 met de rustige zin, zonder de Google-tekst", uit.status === 502 && uit.body.error === RUSTIGE_MELDING && !JSON.stringify(uit.body).includes("PERMISSION_DENIED"), JSON.stringify(uit));
+  uit = await accountlijstVoorGebruiker({ agencyIds: ["A"], isPlatform: true }, { supabase: nepDb([A, B]) as never, lijst: s.lijst, plafond: false });
+  check("T-L8: een platformbeheerder krijgt er een korte technische regel bij", uit.status === 502 && String(uit.body.technisch).includes("PERMISSION_DENIED"), JSON.stringify(uit));
+
+  // T-L10 (10 december 2026): "Verbinding testen" onder het dagplafond van de live lezingen (lib/sync/quotum.ts).
+  s = spion();
+  const gevraagd: { soort: string; operaties: number }[] = [];
+  const weiger = (async (_db: unknown, l: { soort: string; operaties: number }) => { gevraagd.push(l); return { ok: false, reden: "plafond" }; }) as never;
+  uit = await accountlijstVoorGebruiker({ agencyIds: ["B"] }, { supabase: nepDb([A, B]) as never, lijst: s.lijst, plafond: weiger });
+  check("T-L10: boven het plafond geen Google-verzoek, wel 'koppeling in orde'", uit.status === 200 && uit.body.connected === true && uit.body.customers === null && uit.body.melding === accountlijstNietNu("plafond") && s.gezien.length === 0, JSON.stringify(uit));
+  // Review 444566d, punt 7: hier stond "~09:30" en bij de lijsten "~10:30"; het venster sluit om 09:30 UTC (10:30 NL winter).
+  const winterOchtend = Date.UTC(2026, 11, 10, 8, 30); // 09:30 NL, in het venster van de nachtsync
+  check("T-L10: in het venster van de nachtsync: na 10:30 (winter), geen quotumstatus", nietNuWanneer("nachtsync", winterOchtend) === "na 10:30 (Nederlandse tijd)" && !/opvragingen|quotum|bereikt/.test(accountlijstNietNu("nachtsync", winterOchtend)), accountlijstNietNu("nachtsync", winterOchtend));
+  check("T-L10: boven het plafond 's middags: morgen na 10:30", nietNuWanneer("plafond", Date.UTC(2026, 11, 10, 14, 0)) === "morgen na 10:30 (Nederlandse tijd)", nietNuWanneer("plafond", Date.UTC(2026, 11, 10, 14, 0)));
+  check("T-L10: boven het plafond vóór de reset (08:00 NL): vandaag na 10:30", nietNuWanneer("plafond", Date.UTC(2026, 11, 10, 7, 0)) === "vandaag na 10:30 (Nederlandse tijd)", nietNuWanneer("plafond", Date.UTC(2026, 11, 10, 7, 0)));
+  check("T-L10: de teller niet leesbaar: geen 'quotum op', wel over een paar minuten", nietNuWanneer("teller") === "over een paar minuten");
+  check("T-L10: zomer: het venster sluit om 11:30 NL", nietNuWanneer("nachtsync", Date.UTC(2026, 6, 10, 8, 30)) === "na 11:30 (Nederlandse tijd)", nietNuWanneer("nachtsync", Date.UTC(2026, 6, 10, 8, 30)));
+  check("T-L10: het plafond vroeg 1 operatie (listAccessibleCustomers)", gevraagd.length === 1 && gevraagd[0].operaties === 1 && gevraagd[0].soort === "verbinding_testen", JSON.stringify(gevraagd));
+  const laatDoor = (async (_db: unknown, _l: unknown, lees: () => Promise<unknown>) => ({ ok: true, waarde: await lees() })) as never;
+  uit = await accountlijstVoorGebruiker({ agencyIds: ["B"] }, { supabase: nepDb([A, B]) as never, lijst: s.lijst, plafond: laatDoor });
+  check("T-L10: onder het plafond de lijst zoals altijd", uit.status === 200 && JSON.stringify(uit.body.customers) === JSON.stringify([{ customerId: "2" }]) && s.gezien.length === 1, JSON.stringify(uit));
 
   // T-L8b (review, 8 december 2026): een token dat Google intussen weigert gaf hier een 502 met de
   // ruwe tekst, en de kaart bleef op 'actief' tot de nachtsync. Nu de vaste 409 en de rij op 'verlopen'.
@@ -119,6 +142,7 @@ async function main() {
   uit = await accountlijstVoorGebruiker({ agencyIds: ["A"] }, {
     supabase: nepDb([A, B], updates) as never,
     lijst: async () => { throw new Error('Google OAuth2 token refresh failed: {"error":"invalid_grant","error_description":"Token has been expired or revoked."}'); },
+    plafond: false,
   });
   check("T-L8b: invalid_grant -> 409 kapot, opnieuwKoppelen, zonder de ruwe tekst",
     uit.status === 409 && uit.body.toestand === "kapot" && uit.body.opnieuwKoppelen === true && !JSON.stringify(uit.body).includes("invalid_grant"), JSON.stringify(uit));

@@ -5,8 +5,7 @@ import { recordUsage, channelFromSopType, usageUitRespons } from "@/lib/analysis
  */
 
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import { getConversionActions } from "../api/google-ads";
-import { credentialsVoorKlant } from "@/lib/tenancy/credentials";
+import { leesConversieactiesUitDb } from "@/lib/google-db/conversieacties-uit-db";
 import { mergeConversionActionsWithLiveStatus } from "../client-settings";
 import {
   buildGoalsSection,
@@ -17,7 +16,6 @@ import { actiefDatabeleid, actieveStapInstellingen, callNiveau, type Niveau } fr
 import { stapKeten, type StapInstelling } from "./model-registratie";
 import { legAanroepVast, lopendeVastlegging, type Controle } from "@/lib/eval/vastlegging";
 import { daysAgo, today } from "../reporting-date";
-import { externAccountId } from "@/lib/tenancy/klanten";
 import { zetBedragtekensOm, zetPromptInValuta } from "@/lib/format/bedrag";
 
 const SOP_OUTPUT_CONFLICT_COLUMNS = "client_id,sop_type,analysis_date,section";
@@ -70,12 +68,6 @@ export function accounttypeUitInstellingen(config: { cpaTarget?: number; roasTar
   return (Number(config.cpaTarget) || 0) > 0 || (Number(config.roasTarget) || 0) > 0 || !!config.primaryConversionAction?.trim();
 }
 
-// Het customer-id kwam uit het globale app_settings-blob; nu uit accounts, waar ook het bureau
-// staat. Zie de kop van lib/tenancy/klanten.ts voor waarom dat blob weg moest.
-async function getCustomerId(supabase: SupabaseClient, clientId: string): Promise<string | null> {
-  return externAccountId(supabase, clientId);
-}
-
 export async function fetchClientContext(
   supabase: SupabaseClient,
   clientId: string
@@ -100,25 +92,15 @@ export async function fetchClientContext(
       : [];
 
     let effectiveActions = storedActions;
-    // De live status van de conversieacties, met de Google Ads-koppeling van het bureau van DEZE klant
-    // (lib/tenancy/credentials.ts), nooit het token van het platform. Bewust (8 december 2026): voor
-    // een gekoppeld bureau doet elke aanroep (weekly, biweekly, monthly, rapporten, code-rood en de
-    // andere analyses) nu een kluislezing en een live getConversionActions, en de analyse-invoer
-    // krijgt de live status erbij. Live gebeurde dat tot nu nooit (geen omgevingstoken). Zonder
-    // koppeling: de opgeslagen acties, zoals voorheen; de demo heeft geen koppeling en blijft gelijk.
-    // In een terugtest (lib/terugtest/) niet live en ook geen koppeling opgezocht: de opgeslagen
-    // acties, met een melding.
+    // De status van de conversieacties uit ads_conversion_actions (de sync vult hem), niet meer live bij Google
+    // (10 december 2026): elke analyse, elk rapport, Code Rood en God View kostte hier een Google-operatie per
+    // aanroep, en een 429 werd stil "de opgeslagen stand". Geen gesynchroniseerde acties: de opgeslagen stand,
+    // zoals voorheen zonder koppeling. In een terugtest (lib/terugtest/) de opgeslagen stand, met een melding.
     const terugtest = actieveTerugtest();
-    if (terugtest) terugtest.meld("Conversie-acties: opgeslagen stand, niet live opgehaald.");
-    const customerId = terugtest ? null : await getCustomerId(supabase, clientId);
-    const credentials = customerId ? (await credentialsVoorKlant(supabase, clientId))?.credentials ?? null : null;
-    if (credentials && customerId) {
-      try {
-        const liveActions = await getConversionActions(credentials, customerId);
-        effectiveActions = mergeConversionActionsWithLiveStatus(storedActions, liveActions);
-      } catch {
-        // Keep stored settings if live refresh is unavailable.
-      }
+    if (terugtest) terugtest.meld("Conversie-acties: opgeslagen stand, niet uit de synctabel gelezen.");
+    if (!terugtest) {
+      const { acties } = await leesConversieactiesUitDb(supabase, clientId);
+      if (acties && acties.length > 0) effectiveActions = mergeConversionActionsWithLiveStatus(storedActions, acties);
     }
 
     const primaryAction = effectiveActions.find(

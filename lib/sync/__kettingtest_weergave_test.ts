@@ -10,7 +10,7 @@ import { maakCheck } from "./__nep_api";
 import { toegangsfout, eersteToegangsfout, syncStatusVoorReden, verwerkGoogleToegang } from "./toegangsfout";
 import { leegAntwoordMelding, leegTerwijlDataBestond } from "./leeg-antwoord";
 import { badgeToestand, herrekendeFreshness, type BadgeBasis, type BadgeInvoer } from "./badge-toestand";
-import { syncAntwoordStatus, syncKnopUitkomst } from "./sync-knop";
+import { syncAntwoordStatus, syncKnopUitkomst, syncKnopVoorLezer, SYNC_KNOP_RUSTIG_MISLUKT } from "./sync-knop";
 import { checkDataFreshness } from "./freshness";
 import { noteerOvergeslagenSync } from "./cron-sporen";
 
@@ -166,6 +166,14 @@ async function main() {
   check("W-knop-4: partial = deels", k4.soort === "deels" && k4.tekst === "35 datasets, 1.200 rijen, 1 mislukt", JSON.stringify(k4));
   const k5 = syncKnopUitkomst(true, { status: "success", datasetsSucceeded: 36, datasetsFailed: 0, totalRowsWritten: 5 });
   check("W-knop-5: success = gelukt", k5.soort === "gelukt" && k5.tekst === "36 datasets, 5 rijen", JSON.stringify(k5));
+  // Review 444566d, punt 5: de knop op het dashboard toonde errorSummary, met de ruwe 429 van Google.
+  const ruw = syncKnopUitkomst(true, { status: "failed", errorSummary: "Google Ads API error (429): RESOURCE_EXHAUSTED quotaError {\"error\":{\"code\":429}}" });
+  const gebruiker = syncKnopVoorLezer(ruw, false);
+  check("W-knop-7: een gebruiker ziet bij mislukt de rustige zin, geen Google-tekst", gebruiker.soort === "mislukt" && gebruiker.tekst === SYNC_KNOP_RUSTIG_MISLUKT && !/429|Google|RESOURCE|quotum/i.test(gebruiker.tekst), gebruiker.tekst);
+  const deelsQuotum = syncKnopVoorLezer(syncKnopUitkomst(true, { status: "partial", datasetsSucceeded: 10, datasetsFailed: 3, quotumMelding: "Het dagquotum van Google is op." }), false);
+  check("W-knop-7: een gebruiker ziet bij deels geen quotumzin", deelsQuotum.soort === "deels" && !/quotum/i.test(deelsQuotum.tekst), deelsQuotum.tekst);
+  const beheer = syncKnopVoorLezer(ruw, true);
+  check("W-knop-7: de platformbeheerder één korte regel met de code, zonder JSON", beheer.tekst.includes("429") && !beheer.tekst.includes("{"), beheer.tekst);
   check("W-knop-6: zonder tekst de standaard", syncKnopUitkomst(false, null).tekst === "Sync mislukt" && syncKnopUitkomst(true, { status: "failed" }).tekst === "Sync mislukt");
 
   // ── Versheid voor de analyses ────────────────────────────────────────────────

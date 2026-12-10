@@ -1741,7 +1741,7 @@ export async function getAccountStructure(
   return { campaigns, detectedStrategy: detectAccountStrategy(campaigns) };
 }
 
-function detectPurposeFromApi(name: string, type: string): string {
+export function detectPurposeFromApi(name: string, type: string): string {
   const lower = name.toLowerCase();
   // "Non-Brand" / "Nonbrand" / "Non Brand" must match as generic, not brand
   const isNonBrand = /non[\s-]?brand/i.test(lower);
@@ -1757,7 +1757,7 @@ function detectPurposeFromApi(name: string, type: string): string {
   return "category";
 }
 
-function detectBucketLabel(name: string): string | null {
+export function detectBucketLabel(name: string): string | null {
   const lower = name.toLowerCase();
   if (lower.includes("bestseller") || lower.includes("best seller") || lower.includes("hero")) return "bestseller";
   if (lower.includes("core") || lower.includes("standard")) return "core";
@@ -1771,7 +1771,7 @@ function detectBucketLabel(name: string): string | null {
   return null;
 }
 
-function detectAccountStrategy(campaigns: CampaignStructure[]): string[] {
+export function detectAccountStrategy(campaigns: CampaignStructure[]): string[] {
   const strategies: string[] = [];
   const labels = campaigns.map((c) => c.bucketLabel).filter(Boolean);
   const purposes = campaigns.map((c) => c.purpose);

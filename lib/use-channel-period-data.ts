@@ -231,15 +231,21 @@ export interface BandKanalen {
 }
 
 /**
- * Google's laadgrens: /api/google-ads/client-data haalt vanaf 1 januari, HISTORIE_JAREN jaar vóór
- * het jaar van het antwoord. Zonder die grens "begon" een account dat al sinds 2015 loopt in
- * januari 2021, en zei de band over 2020 "de data begint in januari 2021" en "nieuw in deze
- * periode", of op Alle kanalen "Google Ads (sinds januari 2021) ... liep het nog niet". De
- * demoroute haalt de hele historie; daar is dit een ondergrens, en zegt de band over wat ervóór
- * ligt alleen dat hij het niet heeft, niet dat het leeg was.
+ * Google's laadgrens: vanaf welke maand /api/google-ads/client-data data heeft; wat ervóór ligt is ONBEKEND, niet
+ * leeg. Zonder die grens "begon" een account dat al jaren loopt op de eerste maand die er toevallig is, en zei de
+ * band "de data begint in ..." en "nieuw in deze periode", of op Alle kanalen "Google Ads (sinds ...) ... liep het
+ * nog niet".
+ *
+ * Sinds 10 december 2026 leest de route uit de database (lib/google-db/client-data-uit-db.ts) en zet hij de grens
+ * zelf: de eerste maand in ads_account_monthly (`laadgrens`). Dat is waar de sync begon (24 maanden, of later zolang
+ * de historie niet ingehaald is), of de echte start van een jong account; in dat laatste geval zegt de band over de
+ * maanden ervóór dat hij ze niet heeft, wat ook klopt. Een antwoord zonder (de demo, een oudere route): de oude
+ * grens, HISTORIE_JAREN jaar vóór het jaar van het antwoord.
  */
 export function googleLaadgrens(googleData: ClientHistoricalData | null): Month | null {
-  return googleData ? `${googleData.currentYear - HISTORIE_JAREN}-01` : null;
+  if (!googleData) return null;
+  if (typeof googleData.laadgrens === "string" && /^\d{4}-\d{2}$/.test(googleData.laadgrens)) return googleData.laadgrens as Month;
+  return `${googleData.currentYear - HISTORIE_JAREN}-01`;
 }
 
 /**

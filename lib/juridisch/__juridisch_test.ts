@@ -988,8 +988,10 @@ async function main(): Promise<void> {
     check("G2: listAccessibleCustomers wordt alleen aangeroepen in listAccessibleCustomers en toegankelijkeKlanten",
       JSON.stringify(lijstIn) === JSON.stringify(["listAccessibleCustomers", "toegankelijkeKlanten"]), `${JSON.stringify(lijstIn)}: nieuw lijstpad, eerst paragraaf 4 (accountlijst) in beide talen`);
     const lijstGebruikers = alle.filter((f) => f !== "lib/api/google-ads.ts" && /\b(listAccessibleCustomers|toegankelijkeKlanten|accountsOnderManager|klantGegevens)\b/.test(code(f)));
+    // google-lijst-plafond.ts (10 december 2026) is dezelfde MCC- en accountkeuze bij het openen van Instellingen, alleen
+    // onder het dagplafond van de live lezingen (lib/sync/quotum.ts): hetzelfde doel, geen nieuw gebruik.
     check("G2: de lijsten worden alleen gebruikt door de accountlijst en de MCC- en accountkeuze",
-      JSON.stringify(lijstGebruikers) === JSON.stringify(["lib/tenancy/google-accountkeuze.ts", "lib/tenancy/google-accountlijst.ts"]), JSON.stringify(lijstGebruikers));
+      JSON.stringify(lijstGebruikers) === JSON.stringify(["lib/tenancy/google-accountkeuze.ts", "lib/tenancy/google-accountlijst.ts", "lib/tenancy/google-lijst-plafond.ts"]), JSON.stringify(lijstGebruikers));
     // Geen terugval op een platformtoken: de tekst (paragraaf 4) zegt dat het Platform alleen met de koppeling van het bureau leest.
     const omgeving = alle.filter((f) => !/(^|\/)__/.test(f) && !f.startsWith("lib/juridisch/") && /credentialsUitOmgeving\s*\(|GOOGLE_ADS_REFRESH_TOKEN|GOOGLE_ADS_MANAGER_CUSTOMER_ID/.test(code(f)));
     // Deelverzameling, geen gelijkheid: is het token helemaal weg (de oplossing van de open vraag), dan is de lijst
