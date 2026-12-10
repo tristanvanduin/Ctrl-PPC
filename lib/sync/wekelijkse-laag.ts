@@ -96,7 +96,7 @@ export type WekelijkseEenheid =
   | "google_ads_ad_meta"
   | "google_ads_image_assets"
   | "ads_conversion_actions"
-  // Pakket 1 (stap 3 van het sync-advies, 10 december 2026; lib/sync/pakket1.ts; migratie 135, NIET GEDRAAID): drie
+  // Pakket 1 (stap 3 van het sync-advies, 10 december 2026; lib/sync/pakket1.ts; migratie 135, GEDRAAID op 10 december 2026): drie
   // nieuwe standen, elk één verzoek. Zonder migratie 135 haalt de sync ze niet op (0 operaties, beperkte modus).
   | "ads_keyword_inventaris"
   | "ads_user_lists"

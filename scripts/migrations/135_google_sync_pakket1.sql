@@ -1,11 +1,11 @@
 -- 135_google_sync_pakket1.sql
 --
--- STATUS: NIET GEDRAAID. Klaargezet 10 december 2026 (stap 3 van het sync-advies, pakket 1: de prio-1-velden in vragen
+-- STATUS: GEDRAAID op 10 december 2026 (akkoord eigenaar). Klaargezet 10 december 2026 (stap 3 van het sync-advies, pakket 1: de prio-1-velden in vragen
 -- die de sync al stelt, plus de zoekwoordinventaris, de doelgroeplijsten, de productcatalogus en de PMax-zoektermen).
 -- Draaien pas met akkoord van de eigenaar, en na de deploy van de code die erin schrijft:
 --   node scripts/supabase-sql.mjs --file scripts/migrations/135_google_sync_pakket1.sql
 -- Daarna: de schemafoto verversen (node scripts/check-datagrond.mjs --vernieuw) en de vijf tabellen hieronder uit
--- KLAARGEZET in scripts/check-datagrond.mjs halen. Volgt op 134 (NIET GEDRAAID): de kolommen hier staan los van die
+-- KLAARGEZET in scripts/check-datagrond.mjs halen. Volgt op 134 (ook gedraaid op 10 december 2026): de kolommen hier staan los van die
 -- van 134, en de sync valt per migratie terug (lib/sync/kolom-terugval.ts: eerst zonder de kolommen van 135, dan ook
 -- zonder die van 134). Volgorde onderling maakt dus niet uit.
 --

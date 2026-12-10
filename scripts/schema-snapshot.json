@@ -21,6 +21,17 @@
 "conversions_value",
 "synced_at"
 ],
+"ads_account_instellingen": [
+"client_id",
+"auto_tagging_enabled",
+"conversion_tracking_status",
+"conversion_tracking_via_manager",
+"accepted_customer_data_terms",
+"call_reporting_enabled",
+"call_conversion_reporting_enabled",
+"call_conversion_action",
+"opgehaald_op"
+],
 "ads_account_monthly": [
 "id",
 "client_id",
@@ -150,7 +161,8 @@
 "conversions_value",
 "ctr",
 "conversion_rate",
-"synced_at"
+"synced_at",
+"user_list_id"
 ],
 "ads_campaign_country_monthly": [
 "id",
@@ -201,7 +213,9 @@
 "search_rank_lost_is",
 "daily_budget",
 "budget_utilization",
-"created_at"
+"created_at",
+"search_top_is",
+"search_abs_top_is"
 ],
 "ads_campaign_metadata": [
 "id",
@@ -214,7 +228,23 @@
 "budget_amount",
 "budget_type",
 "serving_status",
-"updated_at"
+"updated_at",
+"bidding_target_bron",
+"bidding_strategy_resource",
+"bidding_strategy_system_status",
+"primary_status",
+"primary_status_reasons",
+"experiment_type",
+"start_date_time",
+"end_date_time",
+"geo_target_positive",
+"geo_target_negative",
+"budget_explicitly_shared",
+"budget_period",
+"budget_recommended",
+"shopping_priority",
+"shopping_merchant_id",
+"shopping_feed_label"
 ],
 "ads_campaign_monthly": [
 "id",
@@ -295,7 +325,9 @@
 "old_value",
 "new_value",
 "user_email",
-"created_at"
+"created_at",
+"changed_fields",
+"client_type"
 ],
 "ads_conversion_action_monthly": [
 "client_id",
@@ -327,7 +359,8 @@
 "click_through_lookback_window_days",
 "ga4_event_name",
 "first_seen_at",
-"synced_at"
+"synced_at",
+"last_request_at"
 ],
 "ads_country_daily": [
 "client_id",
@@ -481,6 +514,28 @@
 "conversion_rate",
 "synced_at"
 ],
+"ads_keyword_inventaris": [
+"client_id",
+"campaign_id",
+"campaign_name",
+"campaign_status",
+"ad_group_id",
+"ad_group_name",
+"ad_group_status",
+"keyword_id",
+"keyword_text",
+"match_type",
+"status",
+"serving_status",
+"approval_status",
+"primary_status",
+"primary_status_reasons",
+"quality_score",
+"creative_quality",
+"post_click_quality",
+"search_predicted_ctr",
+"opgehaald_op"
+],
 "ads_keyword_performance_monthly": [
 "id",
 "client_id",
@@ -502,7 +557,11 @@
 "conversion_rate",
 "cost_per_conversion",
 "quality_score",
-"synced_at"
+"synced_at",
+"quality_score_bron",
+"creative_quality",
+"post_click_quality",
+"search_predicted_ctr"
 ],
 "ads_leading_indicators": [
 "id",
@@ -566,7 +625,10 @@
 "cost",
 "conversions",
 "conversions_value",
-"synced_at"
+"synced_at",
+"primary_status",
+"approval_status",
+"asset_group_status"
 ],
 "ads_pmax_network_breakdown": [
 "id",
@@ -607,6 +669,19 @@
 "campaign_id",
 "campaign_name",
 "category_label",
+"impressions",
+"clicks",
+"cost",
+"conversions",
+"conversions_value",
+"synced_at"
+],
+"ads_pmax_search_terms_monthly": [
+"client_id",
+"month",
+"campaign_id",
+"campaign_name",
+"search_term",
 "impressions",
 "clicks",
 "cost",
@@ -703,7 +778,9 @@
 "conversions_value",
 "ctr",
 "conversion_rate",
-"synced_at"
+"synced_at",
+"term_status",
+"match_source"
 ],
 "ads_search_terms_wasteful": [
 "id",
@@ -718,6 +795,50 @@
 "match_type",
 "created_at",
 "term_status"
+],
+"ads_shopping_products": [
+"client_id",
+"item_id",
+"title",
+"brand",
+"price",
+"currency_code",
+"status",
+"issues",
+"issue_severity",
+"custom_label_0",
+"custom_label_1",
+"custom_label_2",
+"custom_label_3",
+"custom_label_4",
+"product_type_l1",
+"product_type_l2",
+"availability",
+"channel",
+"feed_label",
+"merchant_center_id",
+"impressions",
+"clicks",
+"cost",
+"conversions",
+"conversions_value",
+"metrics_van",
+"metrics_tot",
+"opgehaald_op"
+],
+"ads_user_lists": [
+"client_id",
+"user_list_id",
+"name",
+"type",
+"size_for_search",
+"size_for_display",
+"membership_status",
+"membership_life_span",
+"eligible_for_search",
+"eligible_for_display",
+"account_user_list_status",
+"opgehaald_op"
 ],
 "ads_video_placements": [
 "id",
@@ -1235,7 +1356,11 @@
 "ad_type",
 "final_url",
 "status",
-"updated_at"
+"updated_at",
+"approval_status",
+"primary_status",
+"primary_status_reasons",
+"ad_strength"
 ],
 "google_ads_checkout_funnel": [
 "id",
@@ -1338,7 +1463,8 @@
 "clicks",
 "conversions",
 "cost",
-"synced_at"
+"synced_at",
+"performance_label_ruw"
 ],
 "google_dag_stand": [
 "client_id",

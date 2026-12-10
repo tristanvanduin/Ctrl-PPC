@@ -1,4 +1,4 @@
-// Test: pakket 1 van het sync-advies (stap 3, 10 december 2026; lib/sync/pakket1.ts, migratie 135 NIET GEDRAAID). Geen
+// Test: pakket 1 van het sync-advies (stap 3, 10 december 2026; lib/sync/pakket1.ts, migratie 135 GEDRAAID op 10 december 2026). Geen
 // netwerk: de Google-antwoorden komen uit de nep-API (lib/sync/__nep_api.ts), de database is FakeSupabase.
 // Draaien: tsx --tsconfig ./tsconfig.json lib/sync/__sync_pakket1_test.ts
 //

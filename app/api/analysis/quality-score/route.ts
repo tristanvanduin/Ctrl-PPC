@@ -88,7 +88,7 @@ export async function POST(request: NextRequest) {
   const keywordFetch = await alleRijen<KeywordQsPerformanceRow>(
     (van, tot) => supabase
       .from("ads_keyword_performance_monthly")
-      // "*" en niet een kolomlijst: quality_score_bron (migratie 134, NIET GEDRAAID) zegt of de QS een maandmeting is;
+      // "*" en niet een kolomlijst: quality_score_bron (migratie 134, GEDRAAID op 10 december 2026) zegt of de QS een maandmeting is;
       // een expliciete kolom die nog niet bestaat zou de hele vraag laten falen. Zonder die kolom: geen trend.
       .select("*")
       .eq("client_id", clientId)

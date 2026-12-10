@@ -143,7 +143,7 @@ registreert elke toegepaste migratie met checksum in schema_migrations.
   (alleen service_role) die de uitsluitingen van de actieve campagnes telt: per niveau en matchtype, uniek, lijsten, dubbel
   met een lijst en conflicten met eigen zoekwoorden (na te kijken). Zonder 133 telt de maandroute alleen per niveau en
   matchtype, en zijn de rest onbekend. Volgorde met de deploy: geen. Draaien pas met akkoord van de eigenaar.
-- 134 google_sync_reparaties: NIET GEDRAAID (klaargezet 10 december 2026, pakket 1 van het sync-advies: repareren wat
+- 134 google_sync_reparaties: GEDRAAID op 10 december 2026 (klaargezet 10 december 2026, pakket 1 van het sync-advies: repareren wat
   leeg of fout binnenkomt; review dezelfde dag verwerkt). Alleen kolommen, geen tabel: ads_campaign_metadata.bidding_target_bron
   en bidding_strategy_resource (waar het doel-CPA/-ROAS vandaan kwam, en de portfoliostrategie),
   ads_change_history.changed_fields, ads_campaign_impression_share.search_top_is en search_abs_top_is,
@@ -154,7 +154,7 @@ registreert elke toegepaste migratie met checksum in schema_migrations.
   mislukte datasets, en de QS-analyse en de veilingdetector tellen een QS zonder bron niet als meetpunt. Quotum: de
   kolommen 0; de code eromheen hoogstens ~+55 per nacht (kop van lib/sync/quotum.ts). Volgorde met de deploy: na de code.
   Na het draaien: schemafoto verversen. Draaien pas met akkoord van de eigenaar.
-- 135 google_sync_pakket1: NIET GEDRAAID (klaargezet 10 december 2026, stap 3 van het sync-advies, pakket 1). Kolommen in
+- 135 google_sync_pakket1: GEDRAAID op 10 december 2026 (klaargezet 10 december 2026, stap 3 van het sync-advies, pakket 1). Kolommen in
   bestaande tabellen voor velden uit vragen die de sync al stelt (0 operaties): ads_campaign_metadata (biedstatus, primaire
   status met redenen, experiment, looptijd, locatie-instelling, gedeeld budget, budgetperiode, aanbevolen budget,
   Shopping-instellingen), ads_conversion_actions (last_request_at), ads_change_history (client_type),

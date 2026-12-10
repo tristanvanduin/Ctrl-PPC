@@ -331,7 +331,7 @@ export interface CampaignMetadata {
   budgetType: string;
   servingStatus: string;
   // ── Pakket 1, stap 3 van het sync-advies (10 december 2026): velden in deze vraag die we al stellen, 0 operaties.
-  //    Kolommen: migratie 135 (NIET GEDRAAID; zonder: de oude vorm, lib/sync/kolom-terugval.ts). Nagekeken in
+  //    Kolommen: migratie 135 (GEDRAAID op 10 december 2026; zonder: de oude vorm, lib/sync/kolom-terugval.ts). Nagekeken in
   //    https://developers.google.com/google-ads/api/fields/v23/campaign en .../v23/campaign_budget (ook in v26). ──
   /** campaign.bidding_strategy_system_status: leerfase, beperking of verkeerde instelling van slim bieden (bv.
    *  LEARNING_BUDGET_CHANGE, LIMITED_BY_BUDGET, MISCONFIGURED_CONVERSION_TYPES); null als Google hem niet gaf. */

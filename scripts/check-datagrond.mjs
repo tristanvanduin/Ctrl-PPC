@@ -57,28 +57,9 @@ const SCHEMA = JSON.parse(readFileSync(SNAPSHOT_PAD, "utf8"));
 const KLAARGEZET = {
   // meta_period_reach (migratie 110) stond hier tot hij op 13 november 2026 gedraaid werd, de zes
   // tabellen van migratie 111 (Google per dag) tot 14 november 2026, ads_conversion_actions,
-  // ads_conversion_action_monthly (127) en klantfeiten (129) tot 9 december 2026. Migratie 134 (NIET GEDRAAID) voegt
-  // alleen kolommen toe; de standtabel ads_keyword_quality_stand van de eerste versie is vervallen (review pakket 1).
-  ads_account_instellingen: {
-    migratie: "scripts/migrations/135_google_sync_pakket1.sql",
-    reden: "Zonder tabel vraagt de sync Google er niets voor (lib/sync/pakket1.ts, bestaandeTabellen) en leest de maandanalyse hem als niet gemeten; getest in lib/sync/__sync_pakket1_test.ts.",
-  },
-  ads_keyword_inventaris: {
-    migratie: "scripts/migrations/135_google_sync_pakket1.sql",
-    reden: "Zonder tabel vraagt de sync Google er niets voor (lib/sync/pakket1.ts, bestaandeTabellen) en leest de maandanalyse hem als niet gemeten; getest in lib/sync/__sync_pakket1_test.ts.",
-  },
-  ads_user_lists: {
-    migratie: "scripts/migrations/135_google_sync_pakket1.sql",
-    reden: "Zonder tabel vraagt de sync Google er niets voor (lib/sync/pakket1.ts, bestaandeTabellen) en leest de maandanalyse hem als niet gemeten; getest in lib/sync/__sync_pakket1_test.ts.",
-  },
-  ads_shopping_products: {
-    migratie: "scripts/migrations/135_google_sync_pakket1.sql",
-    reden: "Zonder tabel vraagt de sync Google er niets voor (lib/sync/pakket1.ts, bestaandeTabellen) en leest de maandanalyse hem als niet gemeten; getest in lib/sync/__sync_pakket1_test.ts.",
-  },
-  ads_pmax_search_terms_monthly: {
-    migratie: "scripts/migrations/135_google_sync_pakket1.sql",
-    reden: "Zonder tabel vraagt de sync Google er niets voor (lib/sync/pakket1.ts, bestaandeTabellen) en leest de maandanalyse hem als niet gemeten; getest in lib/sync/__sync_pakket1_test.ts.",
-  },
+  // ads_conversion_action_monthly (127) en klantfeiten (129) tot 9 december 2026, en de vijf tabellen van
+  // migratie 135 (ads_account_instellingen, ads_keyword_inventaris, ads_user_lists, ads_shopping_products,
+  // ads_pmax_search_terms_monthly) tot 10 december 2026. Migratie 134 (gedraaid 10 december 2026) voegde alleen kolommen toe.
   meta_app_gebruikers: {
     migratie: "scripts/migrations/112_meta_app_gebruikers.sql",
     reden: "Zonder tabel bewaart de Meta-callback de koppeling met een waarschuwing en antwoordt de verwijderroute 503; getest in lib/meta/__gegevensverwijdering_test.ts.",

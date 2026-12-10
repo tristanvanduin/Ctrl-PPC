@@ -131,7 +131,7 @@
 //         (BESTAANDE_KLANTEN_BINNEN_QUOTA) rekent daarom met de volle nacht; A6 (slechtste dag ~3.650 tegen 2.880) lost
 //         hiermee niet op, het scheelt ~120-155 per dag.
 //
-//   - PAKKET 1 (stap 3 van het sync-advies, 10 december 2026; lib/sync/pakket1.ts, migratie 135 NIET GEDRAAID).
+//   - PAKKET 1 (stap 3 van het sync-advies, 10 december 2026; lib/sync/pakket1.ts, migratie 135 GEDRAAID op 10 december 2026).
 //     De rekenregel blijft: één Search- of SearchStream-verzoek is één operatie, ongeacht het aantal velden of rijen
 //     ("irrespective of the number of batches", developers.google.com/google-ads/api/docs/best-practices/quotas).
 //       * 0 operaties: de velden erbij in vragen die de sync al stelt (biedstatus, primaire status, aanbevolen budget,

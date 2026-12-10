@@ -1,6 +1,6 @@
 -- 134_google_sync_reparaties.sql
 --
--- STATUS: NIET GEDRAAID. Klaargezet 10 december 2026 (pakket 1 van het sync-advies: repareren wat leeg of fout
+-- STATUS: GEDRAAID op 10 december 2026 (akkoord eigenaar). Klaargezet 10 december 2026 (pakket 1 van het sync-advies: repareren wat leeg of fout
 -- binnenkomt; review verwerkt op dezelfde dag, zie QUOTUM). Draaien pas met akkoord van de eigenaar, en na de deploy van de code die erin
 -- schrijft:
 --   node scripts/supabase-sql.mjs --file scripts/migrations/134_google_sync_reparaties.sql

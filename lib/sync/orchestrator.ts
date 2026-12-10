@@ -15,7 +15,7 @@
  *
  * ── REPARATIES 10 DECEMBER 2026 (pakket 1 van het sync-advies, met de review; quotum: kop van quotum.ts) ──────
  * Wat leeg of fout binnenkwam en nu klopt (de details staan bij de getter in lib/api/google-ads.ts; toets:
- * lib/sync/__sync_reparaties_test.ts; kolommen: migratie 134, NIET GEDRAAID, met terugval):
+ * lib/sync/__sync_reparaties_test.ts; kolommen: migratie 134, GEDRAAID op 10 december 2026, met terugval):
  *   doel-CPA/-ROAS           uit target_cpa, target_roas, maximize_conversions.target_cpa_micros,
  *                            maximize_conversion_value.target_roas; portfolio via accessible_bidding_strategy (1 verzoek,
  *                            alleen bij een actieve portfoliocampagne). bidding_target_bron zegt waar het vandaan kwam.
@@ -47,7 +47,7 @@
  *   hun maanden (vervangVenster). De stand per dataset staat in sync_runs.dataset_results (`laag`, `overgeslagen`).
  *   Quotum: kop van lib/sync/quotum.ts. Toets: lib/sync/__wekelijkse_laag_test.ts.
  *
- * ── PAKKET 1 (10 december 2026, stap 3 van het sync-advies; lib/sync/pakket1.ts, migratie 135 NIET GEDRAAID) ─────
+ * ── PAKKET 1 (10 december 2026, stap 3 van het sync-advies; lib/sync/pakket1.ts, migratie 135 GEDRAAID op 10 december 2026) ─────
  *   0 operaties (velden in bestaande vragen): biedstatus, primaire status met redenen, experiment, looptijd,
  *   locatie-instelling, Shopping-instellingen, gedeeld en aanbevolen budget (ads_campaign_metadata); meetinstellingen
  *   (ads_account_instellingen, uit de maandvraag FROM customer); het laatste signaal per conversieactie; client_type van

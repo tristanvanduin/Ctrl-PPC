@@ -82,7 +82,7 @@ export async function laadZoektermenMaanden(
   }
 }
 
-/** De kolommen van ads_search_terms_monthly die migratie 135 toevoegt (NIET GEDRAAID). */
+/** De kolommen van ads_search_terms_monthly die migratie 135 toevoegt (GEDRAAID op 10 december 2026). */
 export const ZOEKTERMEN_KOLOMMEN_135 = "term_status, match_source";
 
 async function laadZoektermenMet(
