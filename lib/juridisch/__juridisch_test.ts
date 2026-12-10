@@ -1285,6 +1285,9 @@ async function main(): Promise<void> {
       "ad_group", "ad_group_ad", "ad_group_ad_asset_view", "ad_group_audience_view", "ad_group_criterion", "asset_group",
       "asset_group_asset", "asset_group_listing_group_filter", "asset_group_product_group_view", "campaign", "campaign_criterion",
       "campaign_search_term_insight", "campaign_shared_set", "change_event", "conversion_action", "customer", "customer_client",
+      // Review sync-pakket 1 (10 december 2026): welke uitsluitingslijst op accountniveau geldt (alleen type en
+      // negative_keyword_list.shared_set, NOOIT ip_block: uitgesloten IP-adressen zijn vaak die van medewerkers).
+      "customer_negative_criterion",
       "detail_placement_view", "geo_target_constant", "geographic_view", "group_placement_view", "keyword_view",
       "performance_max_placement_view", "search_term_view", "shared_criterion", "shopping_performance_view",
       // Blok C-d (C7, 8b): de productprijs voor de gemiddelde productprijs (lib/sync/productprijzen.ts).
@@ -1304,12 +1307,14 @@ async function main(): Promise<void> {
       ["conversion_action", "conversieacties", "conversion actions"],
       ["shopping_product", "het product-id en de prijs", "the product ID and the price"],
       ["accessible_bidding_strategy", "ook van gedeelde portfoliostrategieën", "also of shared portfolio strategies"],
+      ["customer_negative_criterion", "uitsluitingslijst op accountniveau", "account-level exclusion list"],
+      ["segments.product_brand", "met titel, merk en producttype", "with title, brand and product type"],
     ];
     // Ook de segmenten (per apparaat, netwerk, tijdstip, conversieactie) en de instellingen die de second-opinion leest.
     const segmenten = [...new Set([...ga.matchAll(/\bsegments\.([a-z_]+)/g)].map((m) => m[1]))].sort();
     const SEGMENTEN = [
       "ad_network_type", "conversion_action", "conversion_action_name", "date", "day_of_week", "device", "geo_target_state",
-      "hour", "month", "product_custom_attribute", "product_item_id", "product_title", "product_type_l", "search_term_match_type", "week",
+      "hour", "month", "product_brand", "product_custom_attribute", "product_item_id", "product_title", "product_type_l", "search_term_match_type", "week",
     ];
     check("G12: de GAQL-segmenten zijn de bekende lijst", JSON.stringify(segmenten) === JSON.stringify(SEGMENTEN),
       `${JSON.stringify(segmenten.filter((r) => !SEGMENTEN.includes(r)))} nieuw: eerst paragraaf 4 in beide talen, dan SEGMENTEN`);
@@ -1320,6 +1325,7 @@ async function main(): Promise<void> {
     if (/campaign\.frequency_caps/.test(ga)) woorden.push(["campaign.frequency_caps", "frequentie-instellingen", "frequency settings"]);
     if (/targeting_setting/.test(ga)) woorden.push(["targeting_setting", "targeting- en frequentie-instellingen", "targeting and frequency settings"]);
     if (/FROM campaign_criterion/.test(ga) && /campaign_criterion\.location/.test(ga)) woorden.push(["campaign_criterion.location", "locatietargets", "location targets"]);
+    check("G12: customer_negative_criterion zonder ip_block (persoonsgegevens)", !/customer_negative_criterion\.ip_block/.test(ga));
     for (const [wat, nl, en] of woorden) {
       check(`G12: paragraaf 4 noemt ${wat}`, sectie(PRIVACY_MD, "4.").includes(nl) && sectie(PRIVACY_EN_MD, "4.").includes(en));
     }

@@ -29,6 +29,8 @@ import {
 } from "./types";
 import {
   getCampaignMetadata,
+  getPortfolioBieddoelen,
+  metPortfolioDoelen,
   getAdGroupKeywords,
   getCampaignImpressionShare,
   getAdGroupAdCopy,
@@ -591,10 +593,14 @@ async function loadFromGoogleAds(
     getCampaignFrequencyCaps(credentials, customerId),
   ]));
   const [
-    campaignMeta, keywords, impressionShareRaw,
+    campaignMetaRuw, keywords, impressionShareRaw,
     adCopy, products, locationTargets, ,
     pmaxUrlExpansion, shoppingPriorities, adGroupTargeting, frequencyCaps,
   ] = result;
+  // Het doel van een portfoliostrategie, zoals in de sync (lib/sync/orchestrator.ts): één verzoek, ALLEEN bij een
+  // campagne met een portfolio. Zonder deze stap bleef elke portfoliocampagne hier portfolio_onbekend (review pakket 1,
+  // punt 8). Een fout laat de audit niet falen: dan blijft het doel onbekend.
+  const campaignMeta = await metPortfolioDoelen(campaignMetaRuw, () => getPortfolioBieddoelen(credentials, customerId));
   const status = (sleutel: BronSleutel, getter: string, lijst: readonly unknown[]) => {
     const fout = failures.find((f) => f.source === getter);
     bronnen[sleutel] = fout ? { sleutel, status: "mislukt", detail: korteFout(fout.message) } : { sleutel, status: statusUitLijst(lijst) };

@@ -57,11 +57,8 @@ const SCHEMA = JSON.parse(readFileSync(SNAPSHOT_PAD, "utf8"));
 const KLAARGEZET = {
   // meta_period_reach (migratie 110) stond hier tot hij op 13 november 2026 gedraaid werd, de zes
   // tabellen van migratie 111 (Google per dag) tot 14 november 2026, ads_conversion_actions,
-  // ads_conversion_action_monthly (127) en klantfeiten (129) tot 9 december 2026.
-  ads_keyword_quality_stand: {
-    migratie: "scripts/migrations/134_google_sync_reparaties.sql",
-    reden: "Zonder tabel schrijft de sync geen kwaliteitsstand (geen mislukte dataset) en leest de QS-analyse een lege lijst (geen trend); getest in lib/sync/__sync_reparaties_test.ts.",
-  },
+  // ads_conversion_action_monthly (127) en klantfeiten (129) tot 9 december 2026. Migratie 134 (NIET GEDRAAID) voegt
+  // alleen kolommen toe; de standtabel ads_keyword_quality_stand van de eerste versie is vervallen (review pakket 1).
   meta_app_gebruikers: {
     migratie: "scripts/migrations/112_meta_app_gebruikers.sql",
     reden: "Zonder tabel bewaart de Meta-callback de koppeling met een waarschuwing en antwoordt de verwijderroute 503; getest in lib/meta/__gegevensverwijdering_test.ts.",

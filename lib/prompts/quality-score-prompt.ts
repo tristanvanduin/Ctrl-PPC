@@ -27,8 +27,8 @@ function priorityBlock(facts: QualityScoreFacts): string {
 }
 
 function trendBlock(facts: QualityScoreFacts): string {
-  // Geen trend uit de maandrijen: de QS daarin is één stand (lib/analysis/quality-score-facts.ts, QS_HISTORIE_NOTE).
-  if (facts.trend.length <= 1) return facts.historieNote ?? "Geen trend beschikbaar (een maand met een eigen stand).";
+  // Een trend alleen uit gemeten maanden (lib/analysis/quality-score-facts.ts, isQsMeetpunt en QS_HISTORIE_NOTE).
+  if (facts.trend.length <= 1) return facts.historieNote ?? "Geen trend beschikbaar (een gemeten maand).";
   return facts.trend.map((t) => `- ${t.month}: QS ${t.spendWeightedQs ?? "onbekend"}, lage-bucket-aandeel ${t.lowSpendSharePct ?? "onbekend"}%`).join("\n");
 }
 

@@ -272,10 +272,9 @@ export const TIJDREGELS: Record<string, Tijdregel> = {
   ads_product_performance_monthly: MAAND(),
   ads_keyword_performance_monthly: {
     ...MAAND(), uitleg: "month < maand van P; quality_score leeg als gesynct na P",
-    nodig: ["synced_at"], terugrol: nullVanaf("synced_at", ["quality_score"], "Zoekwoorden"),
+    // Migratie 134: de onderdelen en de bron gaan mee leeg (een rij gesynct na P kan de stand van na P dragen).
+    nodig: ["synced_at"], terugrol: nullVanaf("synced_at", ["quality_score", "quality_score_bron", "creative_quality", "post_click_quality", "search_predicted_ctr"], "Zoekwoorden"),
   },
-  // Migratie 134: de kwaliteitsscore als stand per maand (lib/sync/kwaliteitsstand.ts).
-  ads_keyword_quality_stand: MAAND("maand"),
   ads_pmax_search_categories: MAAND(),
   // Blok C6 (migratie 127): de conversies per conversieactie per maand.
   ads_conversion_action_monthly: MAAND(),

@@ -12,7 +12,7 @@
 //       peilvraag; de PMax-rijen die wel kwamen, worden geschreven
 //   P4  tegenvoorbeeld: met een Shopping-productrij geslaagd en geen peilvraag
 //   P6  een gepauzeerde of verwijderde Shopping-campagne met kosten en 0 productrijen is GEEN leeg antwoord
-//       (de productvraag filtert op campaign.status = 'ENABLED'): geslaagd, geen peilvraag (review C-c, punt 1)
+//       (de lege-antwoordcontrole telt alleen actieve campagnes): geslaagd, geen peilvraag (review C-c, punt 1)
 //   P5  de productvraag selecteert campaign.status (campaign is in shopping_performance_view een segmenterende
 //       resource, zoals bij geographic_view waar Google het eiste)
 

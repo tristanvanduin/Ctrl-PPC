@@ -31,8 +31,8 @@ function basis(over: Partial<SignalSectionInput> = {}): SignalSectionInput {
     campaignIs: [isRow({ month: "2026-06" }), isRow({ month: "2026-05" })],
     campaignMonthly: [],
     keywords: [
-      { campaign_name: "Search NL", month: "2026-06", cost: 1000, quality_score: 7 },
-      { campaign_name: "Search NL", month: "2026-05", cost: 1000, quality_score: 7 },
+      { campaign_name: "Search NL", month: "2026-06", cost: 1000, quality_score: 7, quality_score_bron: "historisch" },
+      { campaign_name: "Search NL", month: "2026-05", cost: 1000, quality_score: 7, quality_score_bron: "historisch" },
     ],
     yoyImpressionsDeltaFraction: null,
     schedule: [],
@@ -72,6 +72,21 @@ assert(druk.triggeredCount >= 1 && druk.section.includes("Getriggerde signalen")
 assert(druk.section.includes("VERPLICHT") && druk.section.includes("weerleg"), "de adresseer-of-weerleg-instructie staat hard in de sectie");
 assert(druk.section.includes("Bewijs:") && druk.section.includes("Betekenis:"), "elk verhaal draagt zijn bewijs en zijn betekenis");
 assert(druk.section.includes("bewezen_binnen_platform"), "met een geladen change-history zonder relevante wijzigingen mag het verhaal bewezen claimen");
+
+// ── De QS moet gemeten zijn (review pakket 1, punt 4) ──
+// Twee gelijke standen van de syncdag (geen quality_score_bron) zijn geen twee meetpunten: geen QS, en het verhaal
+// gaat hooguit als indicatie mee, met de reden. Vóór de reparatie las dit als "kwaliteit stabiel" en "bewezen".
+const standen = [
+  { campaign_name: "Search NL", month: "2026-06", cost: 1000, quality_score: 7 },
+  { campaign_name: "Search NL", month: "2026-05", cost: 1000, quality_score: 7 },
+];
+const zonderMeting = buildCampaignInputs(basis({ ...onderDruk, keywords: standen }));
+assert(zonderMeting[0].spendWeightedQs === null && zonderMeting[0].prevSpendWeightedQs === null, "een QS zonder bron telt niet als meting van die maand");
+const standDruk = buildGoogleSignalsSection(basis({ ...onderDruk, keywords: standen }));
+assert(standDruk.triggeredCount >= 1 && !standDruk.section.includes("bewezen_binnen_platform") && standDruk.section.includes("niet in beide maanden gemeten"),
+  "twee gelijke standen: het verhaal is een indicatie met de reden, niet bewezen");
+const eenMeting = buildCampaignInputs(basis({ ...onderDruk, keywords: [standen[0], { ...standen[1], quality_score_bron: "historisch" }] }));
+assert(eenMeting[0].spendWeightedQs === null && eenMeting[0].prevSpendWeightedQs === 7, "een gemeten maand naast een stand: alleen de gemeten maand heeft een QS");
 
 // ── De kritische degradatie ──
 const zonderBron = buildGoogleSignalsSection(basis({ ...onderDruk, changeHistory: null }));

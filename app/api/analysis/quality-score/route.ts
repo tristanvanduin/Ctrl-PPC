@@ -18,7 +18,6 @@ import { recordUsage, usageUitRespons } from "@/lib/analysis/o2-targets-cost";
 import { saveQualityScoreHypotheses } from "@/lib/analysis/standalone-to-hypotheses";
 import { analyzeQualityScore, type KeywordQsPerformanceRow } from "@/lib/analysis/quality-score-facts";
 import { buildQualityScorePrompt } from "@/lib/prompts/quality-score-prompt";
-import { leesKwaliteitsstanden } from "@/lib/sync/kwaliteitsstand";
 import { today } from "@/lib/reporting-date";
 import { supabaseForClient } from "@/lib/demo/server-supabase";
 import { verbruikCredit, controleerSaldo } from "@/lib/analysis/credit-costs";
@@ -89,7 +88,9 @@ export async function POST(request: NextRequest) {
   const keywordFetch = await alleRijen<KeywordQsPerformanceRow>(
     (van, tot) => supabase
       .from("ads_keyword_performance_monthly")
-      .select("month, campaign_name, ad_group_name, keyword_text, match_type, impressions, clicks, cost, conversions, quality_score")
+      // "*" en niet een kolomlijst: quality_score_bron (migratie 134, NIET GEDRAAID) zegt of de QS een maandmeting is;
+      // een expliciete kolom die nog niet bestaat zou de hele vraag laten falen. Zonder die kolom: geen trend.
+      .select("*")
       .eq("client_id", clientId)
       .gte("month", vensterStart)
       .lte("month", vensterEind)
@@ -110,9 +111,8 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  // De eigen QS-standen per maand (migratie 134): de enige bron voor een trend of erosie. Zonder tabel [].
-  const standen = await leesKwaliteitsstanden(supabase, clientId, vensterStart);
-  const facts = analyzeQualityScore(keywordRows, standen);
+  // Trend en erosie alleen uit gemeten maanden (quality_score_bron, lib/analysis/quality-score-facts.ts).
+  const facts = analyzeQualityScore(keywordRows);
   const verouderd = facts.analysisMonth != null && `${facts.analysisMonth}-01` < vensterEind;
   const systemPrompt = buildQualityScorePrompt({ facts, verouderd, goalsSection: clientCtx.goalsSection });
 

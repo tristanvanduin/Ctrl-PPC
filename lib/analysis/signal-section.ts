@@ -21,6 +21,7 @@ import {
   type AuctionCampaignInput,
   type OwnChangeEvent,
 } from "@/lib/signals/google-auction-competition";
+import { isQsMeetpunt } from "@/lib/analysis/quality-score-facts";
 import { detectSeizoenspatroon, detectMarktShiftBevestigd } from "@/lib/signals/google-demand";
 import { detectBelofteVersusLevering, type FunnelCampaignInput } from "@/lib/signals/google-funnel";
 import { detectWinnerStarves, type StarveCampaignInput } from "@/lib/signals/google-budget";
@@ -59,6 +60,8 @@ export interface KeywordMonthlyRow {
   month: string;
   cost: number | null;
   quality_score: number | null;
+  /** Migratie 134: "historisch"/"stand" = een meting van die maand; leeg = de stand van de syncdag (geen meetpunt). */
+  quality_score_bron?: string | null;
   // Voor de conflictchecker: de tabel draagt deze kolommen al.
   ad_group_name?: string | null;
   keyword_text?: string | null;
@@ -194,10 +197,13 @@ export function buildCampaignInputs(input: SignalSectionInput): AuctionCampaignI
     input.campaignIs.filter((r) => monthKey(r.month) === input.prevMonth && r.campaign_name).map((r) => [r.campaign_name as string, r])
   );
 
+  // Alleen een GEMETEN QS van die maand (isQsMeetpunt: metrics.historical_quality_score, of de stand in de lopende
+  // maand). Een rij zonder quality_score_bron draagt de stand van de syncdag, in elke maand dezelfde: twee van die
+  // maanden vergelijken gaf altijd "stabiel" (review pakket 1, punt 4). Zonder meting: null, en de detector zegt dat.
   const qsFor = (campaign: string, month: string): number | null =>
     spendWeightedQualityScore(
       input.keywords
-        .filter((k) => k.campaign_name === campaign && monthKey(k.month) === month)
+        .filter((k) => k.campaign_name === campaign && monthKey(k.month) === month && isQsMeetpunt({ quality_score: k.quality_score, quality_score_bron: k.quality_score_bron }))
         .map((k) => ({ cost: k.cost ?? 0, quality_score: k.quality_score }))
     );
 

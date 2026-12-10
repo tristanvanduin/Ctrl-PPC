@@ -75,6 +75,9 @@ const V23_ENUMS: Record<string, readonly string[]> = {
     "ASSET_SET", "ASSET_SET_ASSET", "CAMPAIGN", "CAMPAIGN_ASSET", "CAMPAIGN_ASSET_SET", "CAMPAIGN_BUDGET", "CAMPAIGN_CRITERION",
     "CAMPAIGN_FEED", "CUSTOMER_ASSET", "FEED", "FEED_ITEM", "UNKNOWN", "UNSPECIFIED",
   ],
+  // CriterionType, zelfde enum (v23, gelezen 10 december 2026, review sync-pakket 1 punt 7; ook in v24):
+  // developers.google.com/google-ads/api/fields/v23/customer_negative_criterion.
+  "customer_negative_criterion.type": CRITERION_TYPE,
   "customer_client.status": ["CANCELED", "CLOSED", "ENABLED", "SUSPENDED", "UNKNOWN", "UNSPECIFIED"],
   "geographic_view.location_type": ["AREA_OF_INTEREST", "LOCATION_OF_PRESENCE", "UNKNOWN", "UNSPECIFIED"],
   "shared_set.status": ["ENABLED", "REMOVED", "UNKNOWN", "UNSPECIFIED"],

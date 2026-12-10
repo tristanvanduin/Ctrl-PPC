@@ -60,13 +60,16 @@
 //     maandreeks vraagt alleen de nieuwe maanden; dat verkleint het antwoord, niet het aantal verzoeken.
 //   - De peilvraag van de productsync (blok C-c, lib/sync/product-dekking.ts): één verzoek per account, alleen
 //     als de productvraag leeg terugkwam terwijl een Shopping-campagne die NU actief is in hetzelfde venster
-//     kostte (dezelfde statusfilter als de productvraag). Op 9 december gold dat voor acht accounts (~8 per
+//     kostte (alleen actieve campagnes; de productvraag zelf vraagt sinds 10 december alle statussen). Op 9 december gold dat voor acht accounts (~8 per
 //     nacht), tot de oorzaak gevonden is; de tien met alleen kosten van gepauzeerde of verwijderde
 //     Shopping-campagnes vragen niets (review C-c, punt 1).
 //   - De productprijzen (blok C-d, C7, lib/sync/productprijzen.ts): één verzoek (shopping_product) per account per
-//     sync, alleen als de productvraag rijen gaf waarvan er een zonder Merchant-prijs is. Op 9 december had geen
-//     account productrijen (0 per nacht); zodra de productsync rijen geeft hoogstens één per account met een
-//     actieve Shopping-campagne (~8 per nacht).
+//     sync, alleen als de productvraag rijen MET een product-id gaf waarvan er een zonder Merchant-prijs is. Op
+//     9 december had geen account zulke rijen (0 per nacht). Sinds pakket 1 (10 december) geeft de productvraag ook
+//     de PMax-producten met id, en sinds de review ook die van gepauzeerde en verwijderde campagnes: dus hoogstens
+//     één per account met Shopping- OF retail-PMax-kosten in het venster, in welke status ook. Live op 10 december
+//     (alleen SELECT, ads_campaign_monthly sinds oktober 2025): 25 accounts met Shopping- of PMax-kosten (PMax 20,
+//     Shopping 18; niet elke PMax is retail), dus tot ~25 per nacht, niet ~8 (review pakket 1, punt 2).
 //
 //   - De sync-reparaties van 10 december 2026 (pakket 1, migratie 134; kop van lib/sync/orchestrator.ts): 0 operaties
 //     extra. De rekenregel: één Search- of SearchStream-verzoek is één operatie, ongeacht het aantal velden of rijen
@@ -77,10 +80,18 @@
 //       * accessible_bidding_strategy (het doel van een portfoliostrategie): 1 verzoek, ALLEEN voor een account met een
 //         actieve campagne op een portfolio. Op 9 december had vermoedelijk één account er een: ~0-1 per nacht.
 //       * de uitsluitingslijsten vragen eerst de inhoud en dan de koppelingen (was andersom): een account zonder lijsten
-//         blijft 1, met campagnelijsten 2, met alleen een accountlijst 1 (was 1, en miste hem); alleen een account met
-//         lijsten die aan geen enkele campagne hangen kost 1 meer (2 in plaats van 1).
-//     Per nacht dus ~1.600 ervoor en ~1.600 erna (+0 à +2); de gemeten nachtsync (OPERATIES_NACHTSYNC_GEMETEN, 46,
-//     zonder portfolio) blijft gelijk.
+//         blijft 1, met alleen campagnelijsten 2. Een accountlijst (ACCOUNT_LEVEL_NEGATIVE_KEYWORDS) telt alleen als hij
+//         via customer_negative_criterion aan het account hangt; die vraag kost 1 verzoek, ALLEEN bij een accountlijst
+//         met inhoud (review pakket 1, punt 7): alleen een accountlijst 2, beide soorten 3. Hoeveel accounts er een
+//         hebben is niet bekend (het type stond niet in de database): hoogstens één per account, ~0-29 per nacht.
+//       * de productprijzen gaan vaker af (zie hierboven): van 0 naar hoogstens ~25 per nacht.
+//     De rekenregel blijft: één verzoek is één operatie, ongeacht het aantal velden of rijen. Per nacht dus ~1.600
+//     ervoor en hoogstens ~1.655 erna (+25 prijzen, +0-29 accountlijsten, +0-1 portfolio); in de praktijk minder,
+//     want niet elke PMax is retail en niet elk account heeft een accountlijst. Velden erbij in een bestaande vraag
+//     (de historische QS in keyword_view, segments.product_brand in shopping_performance_view) kosten 0. De gemeten
+//     nachtsync (OPERATIES_NACHTSYNC_GEMETEN, 46, zonder portfolio, accountlijst of producten met id) blijft gelijk;
+//     de marge (60) vangt de drie mogelijke extra verzoeken per account op. Buiten de nacht: de live Second Opinion
+//     vraagt het portfoliodoel nu ook (1 verzoek per audit, alleen bij een portfolio; review pakket 1, punt 8).
 //
 // NIET het dagquotum van het project, en dus geen reden om de nacht te stoppen (die klant faalt of is
 // partial zoals bij elke andere fout):

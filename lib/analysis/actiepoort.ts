@@ -61,8 +61,14 @@ export interface CampagneStrategie {
   strategie: Strategiesoort;
   /** De ruwe waarde uit ads_campaign_metadata (MANUAL_CPC, TARGET_CPA, ...). */
   strategieRuw: string;
-  /** Het doel (CPA in valuta, ROAS als factor); null = onbekend (de sync geeft 0 als hij het niet weet). */
+  /** Het doel (CPA in valuta, ROAS als factor); null = niet gelezen of geen doel (doelBron zegt welke). */
   doel: number | null;
+  /**
+   * ads_campaign_metadata.bidding_target_bron (migratie 134; lib/api/google-ads.ts, BiedDoelBron): "campagne" of
+   * "portfolio" = het doel is gelezen; "geen" = gelezen, en er IS geen doel (Maximaliseren zonder doel-CPA/-ROAS);
+   * "portfolio_onbekend" of null (rij van vóór 134) = niet te zeggen.
+   */
+  doelBron?: string | null;
   dagbudget: number | null;
   status: string;
   actief: boolean;
@@ -98,8 +104,12 @@ const STRATEGIE_NL: Record<Strategiesoort, string> = {
 
 const SLIM: ReadonlySet<Strategiesoort> = new Set(["max_conversies", "max_conversiewaarde", "doel_cpa", "doel_roas", "doel_vertoningsaandeel"]);
 
-/** Welke bodaanpassingen deze strategie echt toepast, in gewone taal (voor de tabel en de redenen). */
-export function werkendeAanpassingen(s: Strategiesoort): string {
+/**
+ * Welke bodaanpassingen deze strategie echt toepast, in gewone taal (voor de tabel en de redenen). Maximaliseren MET een
+ * doel-CPA/-ROAS gedraagt zich als Doel-CPA/-ROAS (review pakket 1, punt 6): `metDoel` zegt of dat doel gelezen is.
+ */
+export function werkendeAanpassingen(s: Strategiesoort, metDoel = false): string {
+  if (metDoel && (s === "max_conversies" || s === "max_conversiewaarde")) return werkendeAanpassingen(s === "max_conversies" ? "doel_cpa" : "doel_roas");
   switch (s) {
     case "handmatig": case "max_klikken": return "alle (apparaat, uur/dag, locatie, doelgroep)";
     case "doel_cpa": case "doel_roas": return "apparaat (als aanpassing van het doel); uur/dag, locatie, doelgroep alleen -100%";
@@ -117,8 +127,10 @@ const num = (v: unknown): number | null => {
 
 /**
  * De strategie per campagne uit ads_campaign_metadata, met het budgetverlies van de focusmaand uit
- * ads_campaign_impression_share. Een doel van 0 is "onbekend": de sync schrijft 0 als Google het doel
- * niet in het veld van de strategie teruggeeft (bij alle 23 campagnes van de maandrun).
+ * ads_campaign_impression_share. Een doel van 0 of null is geen doel. Of dat "niet gelezen" of "er is er geen" betekent,
+ * zegt bidding_target_bron (sinds de sync-reparatie van 10 december 2026, migratie 134): tot dan schreef de sync 0
+ * als Google het doel niet in het veld van de strategie teruggaf (bij alle 23 campagnes van de maandrun), en las
+ * Maximaliseren met doel nooit een doel. Zonder bron blijft een ontbrekend doel onbekend.
  */
 export function campagneStrategieen(
   meta: readonly Record<string, unknown>[],
@@ -141,6 +153,7 @@ export function campagneStrategieen(
       strategie: strategiesoort(String(m.bidding_strategy ?? "")),
       strategieRuw: String(m.bidding_strategy ?? ""),
       doel: doel != null && doel > 0 ? doel : null,
+      doelBron: m.bidding_target_bron == null || String(m.bidding_target_bron) === "" ? null : String(m.bidding_target_bron),
       dagbudget: budget != null && budget > 0 ? budget : null,
       status: String(m.serving_status ?? ""),
       actief: ACTIEF.test(String(m.serving_status ?? "")),
@@ -164,7 +177,7 @@ export function biedstrategieTabel(campagnes: readonly CampagneStrategie[], focu
       : c.strategie === "doel_roas" || c.strategie === "max_conversiewaarde" ? `${c.doel}x` : metValutateken(String(c.doel), valuta ?? undefined);
     const budget = c.dagbudget == null ? "onbekend" : `${metValutateken(String(c.dagbudget), valuta ?? undefined)}/dag`;
     const verlies = c.budgetverlies == null ? "onbekend" : pct(c.budgetverlies);
-    return `| ${c.naam} | ${c.type || "?"} | ${STRATEGIE_NL[c.strategie]} | ${doel} | ${budget} | ${verlies} | ${werkendeAanpassingen(c.strategie)} |`;
+    return `| ${c.naam} | ${c.type || "?"} | ${STRATEGIE_NL[c.strategie]} | ${doel} | ${budget} | ${verlies} | ${werkendeAanpassingen(c.strategie, c.doel != null)} |`;
   });
   return [
     "",
@@ -591,7 +604,9 @@ export function keurActie(actie: { handeling: string; campagne?: string | null; 
     [DOEL_CPA, "doel_cpa", "max_conversies", "doel-CPA"],
   ] as const) {
     if (!patroon.test(tekst)) continue;
-    const kan = (x: CampagneStrategie) => x.strategie === eigen || x.strategie === optioneel;
+    // Maximaliseren heeft het doel alleen als het is ingesteld: gelezen (doel), er niet (bron "geen": wegstrepen), of
+    // onbekend (geen bron, portfolio_onbekend: een voorwaarde). Review pakket 1, punt 6.
+    const kan = (x: CampagneStrategie) => x.strategie === eigen || (x.strategie === optioneel && x.doelBron !== "geen");
     if (wissel && !(c && c.strategie === eigen)) {
       strategiewissel = true;
       continue;
@@ -599,7 +614,7 @@ export function keurActie(actie: { handeling: string; campagne?: string | null; 
     if (c ? !kan(c) : actief.length > 0 && !actief.some(kan)) {
       return { uitkomst: "weg", regel: "doel_bestaat_niet", reden: c ? `${c.naam} biedt op ${STRATEGIE_NL[c.strategie]} en heeft geen ${label}.` : `Geen enkele actieve campagne heeft een ${label}.` };
     }
-    if (c?.strategie === optioneel) voorwaarden.push(`Alleen als ${c.naam} een ${label} heeft ingesteld (${STRATEGIE_NL[optioneel]}; het doel staat niet in de data).`);
+    if (c?.strategie === optioneel && c.doel == null) voorwaarden.push(`Alleen als ${c.naam} een ${label} heeft ingesteld (${STRATEGIE_NL[optioneel]}; het doel staat niet in de data).`);
   }
   if (strategiewissel) {
     voorwaarden.push(`Een nieuwe biedstrategie of een nieuw doel${c ? ` op ${c.naam}` : ""} begint met een leerperiode: beoordeel het effect niet in de eerste weken en wijzig in die tijd niets anders aan de campagne.`);
@@ -621,20 +636,21 @@ export function keurActie(actie: { handeling: string; campagne?: string | null; 
         continue;
       }
       if (minHonderd) continue;
-      if (soort === "apparaat" && (c.strategie === "doel_cpa" || c.strategie === "doel_roas")) {
+      const metDoel = c.doel != null && (c.strategie === "max_conversies" || c.strategie === "max_conversiewaarde");
+      if (soort === "apparaat" && (c.strategie === "doel_cpa" || c.strategie === "doel_roas" || metDoel)) {
         voorwaarden.push(`${c.naam} biedt op ${STRATEGIE_NL[c.strategie]}: een apparaataanpassing werkt daar als aanpassing van het doel per apparaat, niet als bod.`);
         continue;
       }
       return {
         uitkomst: "weg",
         regel: "bodaanpassing_smart_bidding",
-        reden: `${c.naam} biedt op ${STRATEGIE_NL[c.strategie]}: een ${soort}aanpassing anders dan -100% wordt daar niet toegepast (werkt: ${werkendeAanpassingen(c.strategie)}).`,
+        reden: `${c.naam} biedt op ${STRATEGIE_NL[c.strategie]}: een ${soort}aanpassing anders dan -100% wordt daar niet toegepast (werkt: ${werkendeAanpassingen(c.strategie, c.doel != null)}).`,
       };
     }
   }
   // "en -30% bij de overige Search-campagnes": de andere campagnes waar dat niets doet, noemen.
   if (soorten.includes("apparaat") && OVERIGE.test(tekst) && !minHonderd) {
-    const zonder = actief.filter((x) => x !== c && (x.strategie === "max_conversies" || x.strategie === "max_conversiewaarde" || x.strategie === "doel_vertoningsaandeel"));
+    const zonder = actief.filter((x) => x !== c && (((x.strategie === "max_conversies" || x.strategie === "max_conversiewaarde") && x.doel == null) || x.strategie === "doel_vertoningsaandeel"));
     if (zonder.length > 0) voorwaarden.push(`Geldt niet voor ${zonder.map((x) => x.naam).join(", ")}: die bieden op Max. conversies(waarde), waar alleen -100% per apparaat werkt.`);
   }
 

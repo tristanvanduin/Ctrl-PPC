@@ -34,6 +34,8 @@ import {
   getWastefulSearchTermsByMonth,
   getChangeHistoryVoorSync,
   getCampaignMetadata,
+  getPortfolioBieddoelen,
+  metPortfolioDoelen,
   getKeywordPerformanceByMonth,
   getSearchTermsByMonth,
   getProductPerformanceByMonth,
@@ -46,7 +48,8 @@ import {
   getAdSchedulePerformance,
   type GoogleAdsCredentials,
 } from "../lib/api/google-ads";
-import { getDateRange13Months, wastefulPerTerm, appendBatch } from "../lib/sync/orchestrator";
+import { getDateRange13Months, wastefulPerTerm, appendBatch, productMaandRijen, zoekwoordMaandRij, ZOEKWOORD_KOLOMMEN_134 } from "../lib/sync/orchestrator";
+import { schrijfMetTerugval, zonderKolommen } from "../lib/sync/kolom-terugval";
 import { budgetVoorMaand } from "../lib/sync/budget-stand";
 import { schrijftabel } from "../lib/data-access/feitentabellen";
 import { credentialsUitOmgeving } from "../lib/tenancy/credentials";
@@ -140,11 +143,13 @@ async function upsertBatch(
   supabase: SupabaseClient,
   table: string,
   rows: Record<string, unknown>[],
-  conflictColumns: string
+  conflictColumns: string,
+  opts: { gooi?: boolean } = {}
 ): Promise<number> {
   if (rows.length === 0) return 0;
 
-  // Supabase upsert in chunks of 500
+  // Supabase upsert in chunks of 500. Met gooi: een fout gooit (voor schrijfMetTerugval: zonder migratie 134 nog één
+  // keer in de oude vorm), anders alleen een logregel.
   const CHUNK = 500;
   let written = 0;
 
@@ -155,6 +160,7 @@ async function upsertBatch(
       .upsert(chunk, { onConflict: conflictColumns, ignoreDuplicates: false });
 
     if (error) {
+      if (opts.gooi) throw new Error(`${table}: ${error.message}`);
       console.error(`  ⚠️  Fout bij ${table} (chunk ${i / CHUNK + 1}):`, error.message);
     } else {
       written += chunk.length;
@@ -162,6 +168,27 @@ async function upsertBatch(
   }
 
   return written;
+}
+
+/**
+ * Schrijft met de nieuwe kolommen van migratie 134 en valt zonder die migratie terug op de oude vorm, zoals de sync
+ * (lib/sync/kolom-terugval.ts). Een andere fout: een logregel en 0, zoals upsertBatch altijd deed.
+ */
+async function upsertMetTerugval(
+  supabase: SupabaseClient,
+  table: string,
+  rows: Record<string, unknown>[],
+  conflictColumns: string,
+  kolommen134: readonly string[]
+): Promise<number> {
+  try {
+    return await schrijfMetTerugval(table, "migratie 134", rows,
+      (r) => upsertBatch(supabase, table, r, conflictColumns, { gooi: true }),
+      (r) => zonderKolommen(r, kolommen134));
+  } catch (e) {
+    console.error(`  ⚠️  Fout bij ${table}:`, e instanceof Error ? e.message : String(e));
+    return 0;
+  }
 }
 
 /**
@@ -401,14 +428,19 @@ async function backfillClient(
     user_email: ch.userEmail,
   }));
 
-  // 8. ads_campaign_metadata
-  const metaRows = campaignMetadataRaw.map((cm) => ({
+  // 8. ads_campaign_metadata. Zoals de sync (review sync-pakket 1, punt 9): de portfoliodoelen (één verzoek, alleen bij
+  // een portfolio) en waar het doel vandaan kwam (bidding_target_bron, migratie 134, met terugval).
+  const metaMetDoel = await metPortfolioDoelen(campaignMetadataRaw, () => getPortfolioBieddoelen(credentials, customerId),
+    (melding) => console.error(`  ⚠️  portfoliodoelen niet opgehaald; doel blijft onbekend: ${melding}`));
+  const metaRows = metaMetDoel.map((cm) => ({
     client_id: clientId,
     campaign_id: cm.campaignId,
     campaign_name: cm.campaignName,
     campaign_type: cm.campaignType,
     bidding_strategy: cm.biddingStrategy,
     bidding_strategy_target: cm.biddingStrategyTarget,
+    bidding_target_bron: cm.biedDoelBron,
+    bidding_strategy_resource: cm.portfolioStrategie,
     budget_amount: cm.budgetAmount,
     budget_type: cm.budgetType,
     serving_status: cm.servingStatus,
@@ -417,28 +449,8 @@ async function backfillClient(
 
   // ── Transform dimensional data ────────────────────────────────────────
 
-  const kwRows = keywordPerfRaw.map((k) => ({
-    client_id: clientId,
-    month: k.date,
-    campaign_id: k.campaignId,
-    campaign_name: k.campaignName,
-    ad_group_id: k.adGroupId,
-    ad_group_name: k.adGroupName,
-    keyword_id: k.keywordId,
-    keyword_text: k.keywordText,
-    match_type: k.matchType,
-    impressions: k.impressions,
-    clicks: k.clicks,
-    cost: k.cost,
-    conversions: k.conversions,
-    conversions_value: k.conversionsValue,
-    ctr: k.ctr,
-    avg_cpc: k.avgCpc,
-    conversion_rate: k.conversionRate,
-    cost_per_conversion: k.costPerConversion,
-    quality_score: k.qualityScore,
-    synced_at: now,
-  }));
+  // De QS per maand en zijn bron, zoals de sync (zoekwoordMaandRij; migratie 134 met terugval).
+  const kwRows = keywordPerfRaw.map((k) => zoekwoordMaandRij(k, clientId, now));
 
   const stFullRows = searchTermsFullRaw.map((st) => ({
     client_id: clientId,
@@ -459,23 +471,9 @@ async function backfillClient(
     synced_at: now,
   }));
 
-  const productRows = productPerfRaw.map((p) => ({
-    client_id: clientId,
-    month: p.date,
-    campaign_name: p.campaignName,
-    campaign_type: p.campaignType,
-    product_title: p.productTitle,
-    product_id: p.productId || null,
-    impressions: p.impressions,
-    clicks: p.clicks,
-    cost: p.cost,
-    conversions: p.conversions,
-    conversions_value: p.conversionsValue,
-    ctr: p.impressions > 0 ? p.clicks / p.impressions : 0,
-    roas: roas(p.conversionsValue, p.cost),
-    cost_per_conversion: p.conversions > 0 ? p.cost / p.conversions : 0,
-    synced_at: now,
-  }));
+  // Opgeteld per sleutel, zoals de sync (productMaandRijen): dedup hield de laatste, dus de goedkoopste rij, en daar
+  // staan nu ook de PMax-producten en de terugvalrijen per assetgroep in.
+  const productRows = productMaandRijen(productPerfRaw, clientId, now);
 
   const deviceRows = devicePerfRaw.map((d) => ({
     client_id: clientId,
@@ -578,7 +576,7 @@ async function backfillClient(
     ad_group_name: a.adGroupName,
     audience_id: a.audienceId,
     audience_name: a.audienceName,
-    audience_type: null, // not directly available in the view
+    audience_type: a.audienceType, // ad_group_criterion.type, zoals de sync (doelgroepType)
     impressions: a.impressions,
     clicks: a.clicks,
     cost: a.cost,
@@ -609,7 +607,6 @@ async function backfillClient(
 
   const kwRowsDeduped = dedup(kwRows, ["client_id", "keyword_id", "month"]);
   const stFullDeduped = dedup(stFullRows, ["client_id", "search_term", "campaign_name", "ad_group_name", "month"]);
-  const productDeduped = dedup(productRows, ["client_id", "product_title", "campaign_name", "month"]);
   const creativeDeduped = dedup(creativeRows, ["client_id", "ad_id", "month"]);
   const assetGroupDeduped = dedup(assetGroupRows, ["client_id", "asset_group_id", "month"]);
 
@@ -625,11 +622,11 @@ async function backfillClient(
     replaceBatch(supabase, "ads_search_terms_wasteful", wastefulPerTerm(stRows), clientId),
     // Aanvullen, niet vervangen: de opgebouwde geschiedenis van eerdere syncs blijft staan.
     appendBatch(supabase, "ads_change_history", chRows, "client_id,change_datetime,change_resource_name,change_type", clientId),
-    upsertBatch(supabase, "ads_campaign_metadata", metaRows, "client_id,campaign_id"),
+    upsertMetTerugval(supabase, "ads_campaign_metadata", metaRows, "client_id,campaign_id", ["bidding_target_bron", "bidding_strategy_resource"]),
     // Dimensional tables (deduped)
-    upsertBatch(supabase, "ads_keyword_performance_monthly", kwRowsDeduped, "client_id,keyword_id,month"),
+    upsertMetTerugval(supabase, "ads_keyword_performance_monthly", kwRowsDeduped, "client_id,keyword_id,month", ZOEKWOORD_KOLOMMEN_134),
     upsertBatch(supabase, "ads_search_terms_monthly", stFullDeduped, "client_id,search_term,campaign_name,ad_group_name,month"),
-    upsertBatch(supabase, "ads_product_performance_monthly", productDeduped, "client_id,product_title,campaign_name,month"),
+    upsertBatch(supabase, "ads_product_performance_monthly", productRows, "client_id,product_title,campaign_name,month"),
     replaceBatch(supabase, "ads_device_performance_monthly", deviceRows, clientId),
     replaceBatch(supabase, "ads_geo_performance_monthly", geoRows, clientId),
     replaceBatch(supabase, "ads_network_performance_monthly", networkRows, clientId),

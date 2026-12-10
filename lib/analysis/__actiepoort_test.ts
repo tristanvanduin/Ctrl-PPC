@@ -182,5 +182,30 @@ console.log("\n4. Bedrading in de maandroute");
   check("de metadata van stap 1 noemt het budget 'vandaag' en een doel van 0 'onbekend'", /stand van vandaag, niet van de analysemaand/.test(route) && /bidding_strategy_target\) > 0 \? cm\.bidding_strategy_target : [^\n]*"onbekend"/.test(route));
 }
 
+console.log("\n5. Maximaliseren per bidding_target_bron (review sync-pakket 1, punt 6)");
+{
+  const M = (naam: string, bron: string | null, doel: number) => ({ campaign_name: naam, campaign_type: "SEARCH", bidding_strategy: "MAXIMIZE_CONVERSIONS", bidding_strategy_target: doel, budget_amount: 50, serving_status: "SERVING", ...(bron == null ? {} : { bidding_target_bron: bron }) });
+  const st = campagneStrategieen([M("Met doel", "campagne", 40), M("Portfolio", "portfolio", 35), M("Geen doel", "geen", 0), M("Onbekend", "portfolio_onbekend", 0), M("Oud", null, 0)], [], "2026-11");
+  const k = (campagne: string, handeling: string) => keurActie({ handeling, campagne }, { campagnes: st });
+  const met = k("Met doel", "Verhoog de doel-CPA van Met doel naar 45");
+  check("met een gelezen doel (campagne): geen voorwaarde over het doel", met.uitkomst !== "weg" && !/het doel staat niet in de data/.test(met.voorwaarde ?? ""), JSON.stringify(met));
+  const port = k("Portfolio", "Verhoog de doel-CPA van Portfolio naar 40");
+  check("met een gelezen doel (portfolio): geen voorwaarde over het doel", port.uitkomst !== "weg" && !/het doel staat niet in de data/.test(port.voorwaarde ?? ""), JSON.stringify(port));
+  const geen = k("Geen doel", "Verlaag de doel-CPA van Geen doel naar 30");
+  check("bron 'geen': het doel bestaat niet, weggestreept", geen.uitkomst === "weg" && geen.regel === "doel_bestaat_niet", JSON.stringify(geen));
+  const onb = k("Onbekend", "Verlaag de doel-CPA van Onbekend naar 30");
+  check("portfolio_onbekend: een voorwaarde", onb.uitkomst === "voorwaarde" && /het doel staat niet in de data/.test(onb.voorwaarde ?? ""), JSON.stringify(onb));
+  const oud = k("Oud", "Verlaag de doel-CPA van Oud naar 30");
+  check("zonder bron (rij van vóór 134): een voorwaarde", oud.uitkomst === "voorwaarde" && /het doel staat niet in de data/.test(oud.voorwaarde ?? ""), JSON.stringify(oud));
+  const accountGeen = keurActie({ handeling: "Verlaag de doel-CPA op het account met 10%", campagne: null }, { campagnes: campagneStrategieen([M("Geen doel", "geen", 0)], [], "2026-11") });
+  check("account met alleen Maximaliseren zonder doel (bron geen): weggestreept", accountGeen.uitkomst === "weg" && accountGeen.regel === "doel_bestaat_niet", JSON.stringify(accountGeen));
+  const app = k("Met doel", "Verlaag de mobiele bodaanpassing met -25% op Met doel");
+  check("Maximaliseren met doel + apparaat: als aanpassing van het doel, zoals Doel-CPA", app.uitkomst === "voorwaarde" && /aanpassing van het doel per apparaat/.test(app.voorwaarde ?? ""), JSON.stringify(app));
+  const appGeen = k("Geen doel", "Verlaag de mobiele bodaanpassing met -25% op Geen doel");
+  check("Maximaliseren zonder doel + apparaat: weg (alleen -100%)", appGeen.uitkomst === "weg" && appGeen.regel === "bodaanpassing_smart_bidding", JSON.stringify(appGeen));
+  const tabel = biedstrategieTabel(st, "2026-11", "EUR");
+  check("de tabel: Maximaliseren met doel werkt als Doel-CPA", tabel.split("\n").some((r) => r.includes("| Met doel |") && /apparaat \(als aanpassing van het doel\)/.test(r)) && tabel.split("\n").some((r) => r.includes("| Geen doel |") && /alleen -100%/.test(r)), tabel);
+}
+
 console.log(`\n${passed} geslaagd, ${failed} gefaald`);
 if (failed > 0) process.exit(1);

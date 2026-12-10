@@ -15,12 +15,14 @@
 // DE REGEL. Een Shopping-campagne met kosten in het venster heeft productrijen in shopping_performance_view
 // (een klik op een Shopping-advertentie IS een klik op een product). Geeft de productvraag voor zo'n venster
 // geen enkele Shopping-rij, dan is het antwoord niet te vertrouwen. Alleen campagnes die NU actief zijn
-// (campaign.status ENABLED, zoals in de campagnevraag): de productvraag filtert op campaign.status = 'ENABLED'
-// (de huidige status, niet die van toen), dus een gepauzeerde of verwijderde Shopping-campagne met kosten
-// in het venster hoort daar geen rijen te geven. Zonder dat filter boekte de controle elke run "ophalen
-// mislukt" (met een peilvraag naar Google) bij tien accounts waarvan alleen oude Shopping-campagnes kosten
-// hadden (review C-c, punt 1). Wie de historie van gepauzeerde campagnes wil, haalt het statusfilter uit
-// BEIDE: de productvraag en deze telling. Bij een leeg antwoord is de dataset mislukt: de dataset is mislukt, met de reden en
+// (campaign.status ENABLED, zoals in de campagnevraag). Tot 10 december filterde de productvraag ook op
+// campaign.status = 'ENABLED'; zonder dit filter boekte de controle toen elke run "ophalen mislukt" (met een
+// peilvraag naar Google) bij tien accounts waarvan alleen oude Shopping-campagnes kosten hadden (review C-c,
+// punt 1). Sinds de review van pakket 1 (10 december 2026) vraagt de productvraag ALLE statussen, want de sync
+// vervangt de productmaanden en zou anders de historie van een gepauzeerde campagne wissen (kop van
+// getProductPerformanceByMonth in lib/api/google-ads.ts). Deze telling blijft bewust bij de actieve campagnes:
+// een actieve Shopping-campagne met kosten en geen enkele Shopping-productrij is nog steeds een leeg antwoord,
+// en een account met alleen oude Shopping-kosten vraagt zo geen peilvraag (geen extra operaties). Bij een leeg antwoord is de dataset mislukt: de dataset is mislukt, met de reden en
 // de uitkomst van een peilvraag zonder onze filters (peilShoppingView in lib/api/google-ads.ts). De rijen die
 // wel kwamen (Performance Max uit asset_group_product_group_view) worden gewoon geschreven.
 //
@@ -37,7 +39,7 @@
  */
 export const PRODUCTTOETS_MIN_SHOPPING_KOSTEN = 1;
 
-/** De status waarop de productvraag filtert (getProductPerformanceByMonth); de telling hier volgt hem. */
+/** De campagnestatus die deze telling meeneemt (de productvraag zelf vraagt sinds 10 december alle statussen). */
 export const PRODUCTVRAAG_STATUS = "ENABLED";
 
 export interface ShoppingZonderProducten {
@@ -62,8 +64,8 @@ export function shoppingZonderProductrijen(
   let kosten = 0;
   for (const r of campagneRijen) {
     const k = Number(r.cost ?? 0);
-    // Hetzelfde filter als de productvraag (campaign.status = 'ENABLED'): anders keurt een gepauzeerde
-    // campagne met oude kosten een gezonde sync af.
+    // Alleen actieve campagnes: een gepauzeerde campagne met oude kosten keurt een gezonde sync niet af (en
+    // kost geen peilvraag); zie de kop.
     if (!isShopping(r.campaignType) || !(k > 0) || String(r.campaignStatus ?? "").toUpperCase() !== PRODUCTVRAAG_STATUS) continue;
     kosten += k;
     campagnes.add(String(r.campaignId || r.campaignName || ""));

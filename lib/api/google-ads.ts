@@ -375,6 +375,26 @@ export async function getPortfolioBieddoelen(
 }
 
 /**
+ * De portfoliostap van de sync én van de live Second Opinion (review pakket 1, punt 8): ALLEEN als er een campagne met
+ * een portfolio is, één verzoek (haal; standaard getPortfolioBieddoelen), en de doelen erop (pasPortfolioDoelenToe).
+ * Zonder portfolio 0 verzoeken. Een fout laat niets falen: die campagnes blijven portfolio_onbekend (doel null), en
+ * `bijFout` krijgt de melding. Getest in lib/sync/__sync_reparaties_test.ts.
+ */
+export async function metPortfolioDoelen(
+  meta: readonly CampaignMetadata[],
+  haal: () => Promise<ReadonlyMap<string, Omit<BiedDoel, "bron">>>,
+  bijFout?: (melding: string) => void,
+): Promise<CampaignMetadata[]> {
+  if (!meta.some((m) => m.portfolioStrategie)) return [...meta];
+  try {
+    return pasPortfolioDoelenToe(meta, await haal());
+  } catch (e) {
+    bijFout?.(e instanceof Error ? e.message : String(e));
+    return [...meta];
+  }
+}
+
+/**
  * Legt de portfoliodoelen op de campagnes. Een portfoliocampagne zonder gelezen doel blijft
  * portfolio_onbekend (doel null); met een strategie zonder doel wordt het "geen" (doel 0). Puur.
  */
@@ -2490,17 +2510,66 @@ export interface KeywordPerformanceRow {
   conversionRate: number;
   costPerConversion: number;
   /**
-   * De kwaliteitsscore VAN VANDAAG (de dag van de sync), geen maandwaarde: ad_group_criterion.quality_info.* is
-   * Category ATTRIBUTE, ook naast segments.month (https://developers.google.com/google-ads/api/fields/v23/ad_group_criterion).
-   * Daarom varieerde de QS in ads_keyword_performance_monthly bij geen enkel zoekwoord over de maanden (0 van 1.355,
-   * 9 december 2026) en kon "QS-erosie" nooit afgaan. De stand met datum en de eigen historie: ads_keyword_quality_stand
-   * (migratie 134, lib/sync/kwaliteitsstand.ts).
+   * De kwaliteitsscore VAN DEZE MAAND: metrics.historical_quality_score (Category METRIC, selecteerbaar met
+   * segments.month in keyword_view; niet met segments.device of segments.day_of_week;
+   * https://developers.google.com/google-ads/api/fields/v23/keyword_view, ook in v26). Alleen voor de lopende maand
+   * (de maand van endDate) en alleen als Google daar geen historische waarde geeft, de stand van vandaag uit
+   * ad_group_criterion.quality_info (Category ATTRIBUTE: de stand op de dag van de sync, ook naast segments.month;
+   * https://developers.google.com/google-ads/api/fields/v23/ad_group_criterion). Een afgesloten maand zonder
+   * historische waarde blijft null: de stand van vandaag is geen meting van toen.
+   *
+   * WAAROM (review van pakket 1, 10 december 2026). Tot nu toe stond de ATTRIBUTE-stand in elke maandrij, dus
+   * varieerde de QS in ads_keyword_performance_monthly bij geen enkel zoekwoord over de maanden (0 van 1.355,
+   * 9 december) en kon "QS-erosie" nooit afgaan. De historische velden in dezelfde vraag geven een echte maandreeks
+   * over het hele venster, voor 0 operaties.
    */
   qualityScore: number | null;
-  /** De drie onderdelen (BELOW_AVERAGE, AVERAGE, ABOVE_AVERAGE), ook de stand van vandaag. */
+  /** Waar qualityScore vandaan komt: historisch (de maandwaarde), stand (de lopende maand, de stand van vandaag), of null. */
+  qualityScoreBron: "historisch" | "stand" | null;
+  /** De drie onderdelen (BELOW_AVERAGE, AVERAGE, ABOVE_AVERAGE) van deze maand, zelfde regel als qualityScore. */
   creativeQuality: string | null;
   postClickQuality: string | null;
   searchPredictedCtr: string | null;
+}
+
+/** De QS-emmer (BELOW_AVERAGE, AVERAGE, ABOVE_AVERAGE) of null bij leeg, UNSPECIFIED of UNKNOWN. */
+function qsEmmer(w: unknown): string | null {
+  const t = String(w ?? "");
+  return t && t !== "UNSPECIFIED" && t !== "UNKNOWN" ? t : null;
+}
+
+/**
+ * De kwaliteitsscore en de onderdelen van één zoekwoordrij: de historische maandwaarde (metrics.historical_*), en
+ * alleen in de lopende maand zonder historische waarde de stand van vandaag (ad_group_criterion.quality_info). Puur;
+ * getest in lib/sync/__sync_reparaties_test.ts.
+ */
+export function kwaliteitVanMaand(
+  maand: string,
+  lopendeMaand: string,
+  metrics: Record<string, unknown> | undefined,
+  qualityInfo: Record<string, unknown> | undefined,
+): Pick<KeywordPerformanceRow, "qualityScore" | "qualityScoreBron" | "creativeQuality" | "postClickQuality" | "searchPredictedCtr"> {
+  const m = metrics ?? {};
+  const hqs = Number(m.historicalQualityScore ?? m.historical_quality_score);
+  if (Number.isFinite(hqs) && hqs > 0) {
+    return {
+      qualityScore: hqs, qualityScoreBron: "historisch",
+      creativeQuality: qsEmmer(m.historicalCreativeQualityScore ?? m.historical_creative_quality_score),
+      postClickQuality: qsEmmer(m.historicalLandingPageQualityScore ?? m.historical_landing_page_quality_score),
+      searchPredictedCtr: qsEmmer(m.historicalSearchPredictedCtr ?? m.historical_search_predicted_ctr),
+    };
+  }
+  const qi = qualityInfo ?? {};
+  const stand = Number(qi.qualityScore ?? qi.quality_score);
+  if (String(maand).slice(0, 7) === String(lopendeMaand).slice(0, 7) && Number.isFinite(stand) && stand > 0) {
+    return {
+      qualityScore: stand, qualityScoreBron: "stand",
+      creativeQuality: qsEmmer(qi.creativeQualityScore ?? qi.creative_quality_score),
+      postClickQuality: qsEmmer(qi.postClickQualityScore ?? qi.post_click_quality_score),
+      searchPredictedCtr: qsEmmer(qi.searchPredictedCtr ?? qi.search_predicted_ctr),
+    };
+  }
+  return { qualityScore: null, qualityScoreBron: null, creativeQuality: null, postClickQuality: null, searchPredictedCtr: null };
 }
 
 export async function getKeywordPerformanceByMonth(
@@ -2532,7 +2601,11 @@ export async function getKeywordPerformanceByMonth(
         metrics.ctr,
         metrics.average_cpc,
         metrics.conversions_from_interactions_rate,
-        metrics.cost_per_conversion
+        metrics.cost_per_conversion,
+        metrics.historical_quality_score,
+        metrics.historical_creative_quality_score,
+        metrics.historical_landing_page_quality_score,
+        metrics.historical_search_predicted_ctr
       FROM keyword_view
       WHERE segments.date BETWEEN '${startDate}' AND '${endDate}'
         AND campaign.status IN ('ENABLED', 'PAUSED')
@@ -2548,10 +2621,6 @@ export async function getKeywordPerformanceByMonth(
       const crit = (row.adGroupCriterion || row.ad_group_criterion) as Record<string, unknown>;
       const kw = crit.keyword as Record<string, string> | undefined;
       const qi = (crit.qualityInfo || crit.quality_info) as Record<string, unknown> | undefined;
-      const emmer = (camel: string, snake: string): string | null => {
-        const w = String(qi?.[camel] ?? qi?.[snake] ?? "");
-        return w && w !== "UNSPECIFIED" && w !== "UNKNOWN" ? w : null;
-      };
       const m = row.metrics as Record<string, number>;
       const s = row.segments as Record<string, string>;
       const cost = (m.costMicros || m.cost_micros || 0) / 1_000_000;
@@ -2577,10 +2646,7 @@ export async function getKeywordPerformanceByMonth(
         avgCpc: (m.averageCpc || m.average_cpc || 0) / 1_000_000,
         conversionRate: m.conversionsFromInteractionsRate || m.conversions_from_interactions_rate || 0,
         costPerConversion: (m.costPerConversion || m.cost_per_conversion || 0) / 1_000_000,
-        qualityScore: (qi?.qualityScore ?? qi?.quality_score ?? null) as number | null,
-        creativeQuality: emmer("creativeQualityScore", "creative_quality_score"),
-        postClickQuality: emmer("postClickQualityScore", "post_click_quality_score"),
-        searchPredictedCtr: emmer("searchPredictedCtr", "search_predicted_ctr"),
+        ...kwaliteitVanMaand(s.month, endDate, m, qi),
       };
     });
   } catch (e) { recordFetchFailure("getKeywordPerformanceByMonth", e); return []; }
@@ -2667,6 +2733,8 @@ export interface ProductPerformanceMonthlyRow {
   adGroupName?: string;
   productTitle: string;
   productId: string;
+  /** segments.product_brand (shopping_performance_view); leeg bij een assetgroeprij of als Google het niet geeft. */
+  productBrand?: string;
   productTypeL1?: string;
   productTypeL2?: string;
   productTypeL3?: string;
@@ -2697,8 +2765,8 @@ export async function getProductPerformanceByMonth(
   // DE PRODUCTSYNC GAF 0 RIJEN (toets van 9 december 2026, alleen SELECT): in ads_product_performance_monthly
   // en google_ads_product_performance stond bij geen enkel account één Shopping-rij, terwijl acht accounts
   // Shopping-kosten hadden van campagnes die nu actief zijn (één met zes campagnes en 4.782 in november; tien
-  // andere hadden alleen kosten van gepauzeerde of verwijderde Shopping-campagnes, die deze vraag met
-  // campaign.status = 'ENABLED' terecht niet geeft). Elke run boekte de dataset als
+  // andere hadden alleen kosten van gepauzeerde of verwijderde Shopping-campagnes, die deze vraag toen met
+  // campaign.status = 'ENABLED' niet gaf; sinds de review van 10 december wel, zie hieronder). Elke run boekte de dataset als
   // "geslaagd, 0 rijen", ook na het eind van de lege catch hieronder (8 december): de vraag kwam dus LEEG
   // terug, zonder fout. Wat we zeker weten en hier repareren:
   //   1. Onze kant las een leeg antwoord als een leeg account. Nu toetst de sync het tegen de
@@ -2725,6 +2793,22 @@ export async function getProductPerformanceByMonth(
   // (campaign is hier een segmenterende resource, dus elk campagneveld mag in de SELECT; ook in v26).
   // Prijs: de advertentiegroep bij Shopping-productrijen (ad_group_id en ad_group_name blijven leeg).
   // Zelfde aantal verzoeken.
+  //
+  // ALLE CAMPAGNESTATUSSEN (review van pakket 1, 10 december 2026). Sinds deze reparatie VERVANGT de sync per opgehaalde
+  // maand alle productrijen van de klant (vervangMaanden in lib/sync/orchestrator.ts: anders bleven de oude
+  // PMax-assetgroeprijen naast de nieuwe productrijen staan). Met campaign.status = 'ENABLED' in deze vraag (en in de
+  // assetgroepvraag hieronder) wiste dat elke nacht de historie van een campagne die gepauzeerd of verwijderd werd: wat
+  // hij vóór het pauzeren deed, kwam niet terug en verdween uit beide producttabellen (live 20 rijen bij 1 klant).
+  // Daarom geen statusfilter meer: het venster en metrics.cost_micros > 0 begrenzen de rijen, en een gepauzeerde
+  // campagne geeft voor de maanden waarin hij kostte gewoon zijn producten terug. campaign.status blijft in de SELECT
+  // (segmenterende resource, zie punt 2 hierboven). De lege-antwoordcontrole (lib/sync/product-dekking.ts) blijft
+  // alleen naar actieve Shopping-campagnes kijken: strenger hoeft niet, en zo vraagt een account met alleen oude
+  // Shopping-kosten geen peilvraag.
+  //
+  // MERK (segments.product_brand, 10 december 2026). Staat in de segmentlijst van shopping_performance_view (v23 en
+  // v26: https://developers.google.com/google-ads/api/fields/v23/shopping_performance_view). Was in
+  // google_ads_product_performance.product_brand altijd leeg (alleen uit Merchant Center, dat wij niet lezen). Zelfde
+  // verzoek, 0 operaties.
   try {
     const rows = await queryGoogleAds(credentials, customerId, `
       SELECT
@@ -2734,6 +2818,7 @@ export async function getProductPerformanceByMonth(
         campaign.advertising_channel_type,
         segments.product_title,
         segments.product_item_id,
+        segments.product_brand,
         segments.product_type_l1,
         segments.product_type_l2,
         segments.product_type_l3,
@@ -2752,7 +2837,6 @@ export async function getProductPerformanceByMonth(
         metrics.conversions_value
       FROM shopping_performance_view
       WHERE segments.date BETWEEN '${startDate}' AND '${endDate}'
-        AND campaign.status = 'ENABLED'
         AND metrics.cost_micros > 0
       ORDER BY metrics.cost_micros DESC
     `);
@@ -2772,6 +2856,7 @@ export async function getProductPerformanceByMonth(
         adGroupName: ag?.name || "",
         productTitle: s.productTitle || s.product_title || "(onbekend)",
         productId: s.productItemId || s.product_item_id || "",
+        productBrand: s.productBrand || s.product_brand || "",
         productTypeL1: s.productTypeL1 || s.product_type_l1 || "",
         productTypeL2: s.productTypeL2 || s.product_type_l2 || "",
         productTypeL3: s.productTypeL3 || s.product_type_l3 || "",
@@ -2822,7 +2907,6 @@ export async function getProductPerformanceByMonth(
         metrics.conversions_value
       FROM asset_group_product_group_view
       WHERE segments.date BETWEEN '${startDate}' AND '${endDate}'
-        AND campaign.status = 'ENABLED'
         AND metrics.cost_micros > 0
       ORDER BY metrics.cost_micros DESC
     `);
@@ -4039,6 +4123,17 @@ export async function getAdSchedulePerformance(
 
 // ── PMAX Intelligence Queries ─────────────────────────────────────────────
 
+/**
+ * De maand waaronder een INVENTARIS van nu (een vraag zonder datumsegment, met totalen over het syncvenster) wordt
+ * opgeslagen: de eerste dag van de maand van het eind van het venster. Tot 10 december 2026 was dat het BEGIN van het
+ * venster (14 maanden terug), en alle lezers (PMax-scorecard, de PMax-laag van de maandanalyse: 12 maanden; de
+ * assetdekking op het dashboard: 180 dagen) filteren op month >= hun venster: ze zagen de rijen dus nooit (live 1.259
+ * rijen op 2025-10-01; review pakket 1, punt 5). Getest in lib/sync/__sync_reparaties_test.ts.
+ */
+export function inventarisMaand(endDate: string): string {
+  return `${String(endDate).slice(0, 7)}-01`;
+}
+
 export interface PmaxAssetPerformanceRow {
   date: string;
   campaignId: string;
@@ -4050,7 +4145,7 @@ export interface PmaxAssetPerformanceRow {
   assetText: string;
   assetUrl: string;
   performanceLabel: string;
-  /** Opgeteld over het hele syncvenster (date = begin van het venster); zie de vraag. */
+  /** Opgeteld over het hele syncvenster (date = de maand van het EIND van het venster, inventarisMaand); zie de vraag. */
   impressions: number;
   clicks: number;
   cost: number;
@@ -4071,7 +4166,8 @@ export async function getPmaxAssetPerformanceByMonth(
   // de SELECT: met een segment laat Google entiteiten zonder cijfers weg, "even when you select only resource
   // attributes" (https://developers.google.com/google-ads/api/docs/reporting/zero-metrics), en de assetdekking
   // (lib/pmax/assetdekking.ts) leest deze tabel als INVENTARIS. De datum alleen in de WHERE segmenteert niet: de
-  // cijfers zijn het totaal over het syncvenster, en assets zonder vertoningen blijven erin. Zelfde verzoek.
+  // cijfers zijn het totaal over het syncvenster, en assets zonder vertoningen blijven erin. Zelfde verzoek. De rij
+  // staat onder de maand van endDate (inventarisMaand), niet onder het begin van het venster: dat zag geen lezer.
   try {
     const rows = await queryGoogleAds(credentials, customerId, `
       SELECT
@@ -4109,7 +4205,7 @@ export async function getPmaxAssetPerformanceByMonth(
       const fullSize = (imageAsset?.fullSize || imageAsset?.full_size) as Record<string, string> | undefined;
 
       return {
-        date: startDate, // asset_group_asset doesn't support date segmentation — use sync period
+        date: inventarisMaand(endDate),
         campaignId: c.id || "",
         campaignName: c.name || "",
         assetGroupId: ag.id || "",
@@ -4662,8 +4758,8 @@ export async function getDisplayImageAssets(
 export interface NegativeKeywordRow {
   level: "campaign" | "ad_group" | "shared_set";
   /**
-   * De lijst op accountniveau (shared_set.type ACCOUNT_LEVEL_NEGATIVE_KEYWORDS): hangt aan geen campagne, geldt
-   * voor het hele account. campaignName is dan leeg; de orchestrator vouwt hem uit over de actieve campagnes
+   * De lijst op accountniveau (shared_set.type ACCOUNT_LEVEL_NEGATIVE_KEYWORDS) die via customer_negative_criterion aan
+   * het account hangt: geen campagnekoppeling, geldt voor het hele account. campaignName is dan leeg; de orchestrator vouwt hem uit over de actieve campagnes
    * (vouwAccountlijstUit in lib/api/google-ads-negatives-transform.ts).
    */
   accountniveau?: boolean;
@@ -4741,6 +4837,24 @@ export async function getCampaignNegatives(
 }
 
 /**
+ * De ids van de gedeelde lijsten die via customer_negative_criterion (type NEGATIVE_KEYWORD_LIST) aan het account hangen,
+ * uit negative_keyword_list.shared_set ("customers/{cid}/sharedSets/{id}"). Puur; getest in
+ * lib/sync/__sync_reparaties_test.ts.
+ */
+export function gekoppeldeAccountlijsten(rows: readonly Record<string, unknown>[]): Set<string> {
+  const uit = new Set<string>();
+  for (const row of rows) {
+    const cnc = (row.customerNegativeCriterion || row.customer_negative_criterion || {}) as Record<string, unknown>;
+    const type = String(cnc.type ?? "");
+    if (type && type !== "NEGATIVE_KEYWORD_LIST") continue;
+    const lijst = (cnc.negativeKeywordList || cnc.negative_keyword_list || {}) as Record<string, unknown>;
+    const id = String(lijst.sharedSet ?? lijst.shared_set ?? "").match(/sharedSets\/(\d+)$/)?.[1];
+    if (id) uit.add(id);
+  }
+  return uit;
+}
+
+/**
  * Negatives uit gedeelde lijsten. Twee queries: wat staat er in de lijsten, en welke lijst hangt aan welke
  * campagne. Het resultaat is per campagne uitgevouwen, want een conflict is altijd per campagne.
  *
@@ -4753,7 +4867,20 @@ export async function getCampaignNegatives(
  *     als accountniveau gemarkeerd.
  *   - De volgorde is omgedraaid, zodat het aantal verzoeken gelijk blijft: eerst de inhoud (één verzoek; leeg = geen
  *     lijsten, klaar, zoals vroeger een lege koppelingsvraag), dan de koppelingen, en die alleen als er een
- *     campagnelijst is. Een account met alleen een accountlijst kost 1 verzoek in plaats van 2.
+ *     campagnelijst is.
+ *
+ * DE ACCOUNTLIJST GELDT ALLEEN ALS HIJ GEKOPPELD IS (review pakket 1, punt 7). Een lijst van type
+ * ACCOUNT_LEVEL_NEGATIVE_KEYWORDS werkt op het account via een uitsluiting op klantniveau:
+ * customer_negative_criterion met type NEGATIVE_KEYWORD_LIST en negative_keyword_list.shared_set
+ * (https://developers.google.com/google-ads/api/fields/v23/customer_negative_criterion; ook in v24 en v26). Een lijst
+ * die bestaat maar niet gekoppeld is, sluit niets uit; die telde tot nu toe als uitsluiting op elke Search-, Shopping-
+ * en PMax-campagne. Daarom één vraag erbij, ALLEEN als er een accountlijst met inhoud is (1 operatie; kop van
+ * lib/sync/quotum.ts). Alleen type en negative_keyword_list.shared_set, en een filter op dat type: NOOIT
+ * ip_block.ip_address (uitgesloten IP-adressen zijn vaak die van medewerkers of het kantoor). Faalt die vraag, dan
+ * faalt de hele ophaal (zoals bij de campagnekoppelingen): beter "mislukt" dan een lijst die we niet kunnen plaatsen.
+ *
+ * Verzoeken: geen lijsten 1; alleen campagnelijsten 2; alleen een accountlijst 2 (was 1, en telde hem zonder koppeling
+ * mee); beide 3.
  */
 export async function getSharedSetNegatives(
   credentials: GoogleAdsCredentials,
@@ -4786,6 +4913,21 @@ export async function getSharedSetNegatives(
       const list = bySet.get(id) ?? [];
       list.push({ text: kw.text, matchType: kw.matchType || kw.match_type || "" });
       bySet.set(id, list);
+    }
+
+    // Welke accountlijsten echt aan het account hangen (customer_negative_criterion); alleen bij een accountlijst.
+    if (accountLijsten.size > 0) {
+      const koppelingen = await queryGoogleAds(credentials, customerId, `
+        SELECT
+          customer_negative_criterion.type,
+          customer_negative_criterion.negative_keyword_list.shared_set
+        FROM customer_negative_criterion
+        WHERE customer_negative_criterion.type = 'NEGATIVE_KEYWORD_LIST'
+      `);
+      const gekoppeld = gekoppeldeAccountlijsten(koppelingen);
+      for (const id of [...accountLijsten.keys()]) {
+        if (!gekoppeld.has(id)) { accountLijsten.delete(id); bySet.delete(id); }
+      }
     }
 
     const out: NegativeKeywordRow[] = [];

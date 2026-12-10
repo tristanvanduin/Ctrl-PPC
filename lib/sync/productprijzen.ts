@@ -25,10 +25,14 @@
 // ── QUOTUM ──────────────────────────────────────────────────────────────────
 //
 // Eén verzoek (searchStream: één operatie) per account per sync, en ALLEEN als de productvraag van dezelfde sync
-// productrijen gaf waarvan er een zonder Merchant-prijs is (moetPrijzenVragen). Op 9 december 2026 had geen enkel
-// account productrijen (de productsync kwam leeg terug; blok C-c), dus nu 0 per nacht; zodra de productsync rijen
-// geeft, hoogstens het aantal accounts met een actieve Shopping-campagne (8 op 9 december, ~8 per nacht), op een
-// Explorer-quotum van 2.880 per dag voor alle bureaus samen (lib/sync/quotum.ts, open vraag A6).
+// productrijen MET een product-id gaf waarvan er een zonder Merchant-prijs is (moetPrijzenVragen). Op 9 december 2026
+// had geen enkel account zulke rijen (de productsync kwam leeg terug; blok C-c), dus 0 per nacht. Sinds de
+// sync-reparatie van 10 december (pakket 1) komen ook de PMax-producten met id binnen, en sinds de review ook die van
+// gepauzeerde of verwijderde campagnes in het venster: de vraag gaat dus af voor elk account met Shopping- OF
+// retail-PMax-kosten, niet alleen met een actieve Shopping-campagne. Live op 10 december 25 accounts met Shopping- of
+// PMax-kosten sinds oktober 2025: tot ~25 per nacht (niet ~8; review pakket 1, punt 2), op een Explorer-quotum van
+// 2.880 per dag voor alle bureaus samen (lib/sync/quotum.ts, open vraag A6). De rekenregel: één verzoek is één
+// operatie, ongeacht het aantal velden of rijen.
 //
 // Een fout bij deze vraag laat de sync niet falen: de prijzen blijven leeg (een logregel), de maandanalyse valt
 // dan terug op de omzet per conversie, en alleen bij een groene meting (diagnose-feiten.ts, aovFeiten).

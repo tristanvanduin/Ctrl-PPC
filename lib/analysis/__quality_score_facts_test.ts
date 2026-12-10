@@ -62,25 +62,30 @@ const geen = analyzeQualityScore([kw({ keyword_text: "a", cost: 100, quality_sco
 assert(geen.accountSpendWeightedQs === null && geen.coveragePct === 0, "zonder enige QS is de account-QS null en de dekking nul");
 assert(geen.priorityKeywords.length === 0 && geen.summary.includes("geen enkele gerapporteerde"), "de samenvatting zegt eerlijk dat er niets te oordelen valt");
 
-// ── Erosie: de maand-op-maand delta, ALLEEN uit eigen standen (10 december 2026) ──
-// De QS in de maandrijen is de stand van de dag van de sync (ATTRIBUTE), in elke maand dezelfde. Een
-// delta uit die rijen meet niets; de reeks komt uit de standen per maand (ads_keyword_quality_stand).
-const stand = (maand: string, qs: number, keyword_text = "a") => ({ maand, peildatum: `${maand}-28`, campaign_name: "Search NL", ad_group_name: "Adgroup A", keyword_text, quality_score: qs });
-const uitMaandrijen = analyzeQualityScore([
+// ── Erosie: de maand-op-maand delta, ALLEEN uit gemeten maanden (10 december 2026) ──
+// Zonder quality_score_bron is de QS de stand van de dag van de sync, in elke maand dezelfde: een delta daaruit
+// meet niets. Met bron "historisch" (metrics.historical_quality_score per maand) is het een echte reeks.
+const zonderBron = analyzeQualityScore([
   kw({ keyword_text: "a", cost: 100, quality_score: 7, month: "2026-05" }),
   kw({ keyword_text: "a", cost: 100, quality_score: 6, month: "2026-06" }),
 ]);
-assert(uitMaandrijen.deltaMoM === null && !uitMaandrijen.flags.some((f) => f.kind === "qs_erosie") && uitMaandrijen.trend.length === 0 && uitMaandrijen.historieNote !== null,
-  "uit de maandrijen alleen geen delta, geen erosie en geen trend: de QS daarin is een stand, de beperking zegt dat");
-const erosie = analyzeQualityScore([kw({ keyword_text: "a", cost: 100, quality_score: 6, month: "2026-06" })], [stand("2026-05", 7), stand("2026-06", 6)]);
-assert(erosie.analysisMonth === "2026-06" && erosie.previousMonthQs === 7 && erosie.deltaMoM === -1, "de analysemaand is de laatste en de delta is de beweging tussen de eigen standen");
-assert(erosie.flags.some((f) => f.kind === "qs_erosie" && f.detail.includes("erodeert")), "een daling van een punt tussen de standen geeft de erosie-flag");
-assert(erosie.historieNote === null, "met twee standmaanden geen historie-beperking");
-const stabiel = analyzeQualityScore([kw({ keyword_text: "a", cost: 100, quality_score: 6.7, month: "2026-06" })], [stand("2026-05", 7), stand("2026-06", 6.7)]);
+assert(zonderBron.deltaMoM === null && !zonderBron.flags.some((f) => f.kind === "qs_erosie") && zonderBron.trend.length === 0 && zonderBron.historieNote !== null,
+  "zonder bron geen delta, geen erosie en geen trend: de QS daarin is een stand, de beperking zegt dat");
+const erosie = analyzeQualityScore([
+  kw({ keyword_text: "a", cost: 100, quality_score: 7, month: "2026-05", quality_score_bron: "historisch" }),
+  kw({ keyword_text: "a", cost: 100, quality_score: 6, month: "2026-06", quality_score_bron: "historisch" }),
+]);
+assert(erosie.analysisMonth === "2026-06" && erosie.previousMonthQs === 7 && erosie.deltaMoM === -1, "de analysemaand is de laatste en de delta is de beweging tussen de gemeten maanden");
+assert(erosie.flags.some((f) => f.kind === "qs_erosie" && f.detail.includes("erodeert")), "een daling van een punt tussen de gemeten maanden geeft de erosie-flag");
+assert(erosie.historieNote === null, "met twee gemeten maanden geen historie-beperking");
+const stabiel = analyzeQualityScore([
+  kw({ keyword_text: "a", cost: 100, quality_score: 7, month: "2026-05", quality_score_bron: "historisch" }),
+  kw({ keyword_text: "a", cost: 100, quality_score: 6.7, month: "2026-06", quality_score_bron: "stand" }),
+]);
 assert(!stabiel.flags.some((f) => f.kind === "qs_erosie") && QS_EROSION_DELTA === 0.5, "een beweging binnen de halve punt is ruis, geen erosie");
 
 // ── De trend en de campagne-sortering ──
-assert(erosie.trend.length === 2 && erosie.trend[0].month === "2026-05" && erosie.trend[1].spendWeightedQs === 6, "de trendreeks loopt chronologisch met de QS per standmaand");
+assert(erosie.trend.length === 2 && erosie.trend[0].month === "2026-05" && erosie.trend[1].spendWeightedQs === 6, "de trendreeks loopt chronologisch met de QS per gemeten maand");
 const campagnes = analyzeQualityScore([
   kw({ keyword_text: "a", cost: 300, quality_score: 3, campaign_name: "Probleem" }),
   kw({ keyword_text: "b", cost: 900, quality_score: 8, campaign_name: "Gezond" }),

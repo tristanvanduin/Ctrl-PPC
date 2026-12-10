@@ -47,11 +47,15 @@ export function detectConcurrentiedruk(c: AuctionCampaignInput): DetectionResult
   const isDrop = c.prevImpressionShare - c.impressionShare;
   const rankLostRise = c.rankLostIs - c.prevRankLostIs;
   const cpcDelta = relDelta(c.cpc, c.prevCpc);
-  const qsStable =
-    c.spendWeightedQs != null && c.prevSpendWeightedQs != null && Math.abs(c.spendWeightedQs - c.prevSpendWeightedQs) <= QS_STABLE_BAND;
+  // De kwaliteit moet in BEIDE maanden gemeten zijn (signal-section.ts, qsFor: alleen isQsMeetpunt). Zonder twee
+  // meetpunten is "stabiel" niet vast te stellen: qsStable is dan false, en het verhaal gaat hooguit als indicatie
+  // mee, met die reden erbij (review pakket 1, punt 4: twee gelijke standen van de syncdag lazen als stabiel en
+  // gingen als bewezen de deur uit). Een gemeten daling blokkeert het verhaal, zoals altijd (dat is categorie C).
+  const qsGemeten = c.spendWeightedQs != null && c.prevSpendWeightedQs != null;
+  const qsStable = qsGemeten && Math.abs((c.spendWeightedQs as number) - (c.prevSpendWeightedQs as number)) <= QS_STABLE_BAND;
   const relevantOwnChanges = c.ownChanges.filter((e) => OWN_CHANGE_RESOURCE_TYPES.includes(e.resource_type));
 
-  const coreTrigger = isDrop >= IS_DROP_MATERIAL && rankLostRise > 0 && cpcDelta != null && cpcDelta >= CPC_RISE_MATERIAL && qsStable;
+  const coreTrigger = isDrop >= IS_DROP_MATERIAL && rankLostRise > 0 && cpcDelta != null && cpcDelta >= CPC_RISE_MATERIAL && (qsStable || !qsGemeten);
   if (!coreTrigger) return { triggered: [], checked };
 
   const evidence = [
@@ -61,6 +65,23 @@ export function detectConcurrentiedruk(c: AuctionCampaignInput): DetectionResult
     { metric: "spend_weighted_qs", value: c.spendWeightedQs ?? "geen", prev: c.prevSpendWeightedQs ?? "geen" },
     { metric: "eigen_bod_of_budgetwijzigingen", value: relevantOwnChanges.length },
   ];
+
+  if (!qsGemeten) {
+    return {
+      triggered: [
+        {
+          id: "concurrentiedruk_toename",
+          category: "veiling_concurrentie",
+          scope: c.campaignName,
+          story: `De veiling-metrics wijzen op oplopende druk (aandeel min ${pct(isDrop)}, CPC plus ${pct(cpcDelta)}${relevantOwnChanges.length > 0 ? `, ${relevantOwnChanges.length} eigen bod- of budgetwijzigingen` : ", geen eigen bod- of budgetwijziging"}), maar de eigen kwaliteit is niet in beide maanden gemeten; een daling van de kwaliteitsscore is dus niet uit te sluiten.`,
+          actionDirection: "controleer eerst de kwaliteitsscore van de belangrijkste zoekwoorden (en de eigen wijzigingen) voordat dit als concurrentiedruk wordt behandeld",
+          certainty: "indicatie",
+          evidence,
+        },
+      ],
+      checked,
+    };
+  }
 
   if (relevantOwnChanges.length === 0) {
     return {

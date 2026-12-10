@@ -55,17 +55,25 @@ export function negativesToDbRows(rows: NegativeKeywordRow[], clientId: string, 
 /** De campagnetypen waarvoor de uitsluitingslijst op accountniveau geldt (Search, Shopping, Performance Max). */
 export const ACCOUNTLIJST_CAMPAGNETYPEN: readonly string[] = ["SEARCH", "SHOPPING", "PERFORMANCE_MAX"];
 
+/** De campagnestatussen waarover de accountlijst wordt uitgevouwen: dezelfde als bij de campagnekoppelingen. */
+export const ACCOUNTLIJST_STATUSSEN: readonly string[] = ["ENABLED", "PAUSED"];
+
 /**
- * Vouwt de lijst op accountniveau (accountniveau: true, zonder campagne) uit over de actieve campagnes waarvoor hij
- * geldt, als gedeelde lijst (level shared_set, met de lijstnaam). Zo telt de inventaris van de uitsluitingen
- * (migratie 133, uitsluitingen_inventaris: per campagne) hem mee, net als een lijst die aan elke campagne hangt.
- * Zonder actieve campagne van een passend type valt hij weg (er is dan geen campagne die hij raakt). Puur.
+ * Vouwt de lijst op accountniveau (accountniveau: true, zonder campagne; alleen een lijst die via
+ * customer_negative_criterion aan het account hangt, getSharedSetNegatives) uit over de campagnes waarvoor hij geldt,
+ * als gedeelde lijst (level shared_set, met de lijstnaam). Zo telt de inventaris van de uitsluitingen (migratie 133,
+ * uitsluitingen_inventaris: per campagne) hem mee, net als een lijst die aan elke campagne hangt. Over ENABLED en
+ * PAUSED, zoals de campagnekoppelingen (campaign.status IN ('ENABLED', 'PAUSED')); een campagne zonder status telt als
+ * ENABLED (de metadata vraagt alleen ENABLED). Zonder campagne van een passend type valt hij weg. Puur.
  */
 export function vouwAccountlijstUit(
   rows: readonly NegativeKeywordRow[],
-  campagnes: readonly { campaignName: string; campaignType: string }[],
+  campagnes: readonly { campaignName: string; campaignType: string; campaignStatus?: string }[],
 ): NegativeKeywordRow[] {
-  const doel = campagnes.filter((c) => c.campaignName && ACCOUNTLIJST_CAMPAGNETYPEN.includes(c.campaignType.toUpperCase())).map((c) => c.campaignName);
+  const doel = [...new Set(campagnes
+    .filter((c) => c.campaignName && ACCOUNTLIJST_CAMPAGNETYPEN.includes(String(c.campaignType ?? "").toUpperCase())
+      && ACCOUNTLIJST_STATUSSEN.includes(String(c.campaignStatus ?? "ENABLED").toUpperCase()))
+    .map((c) => c.campaignName))];
   const uit: NegativeKeywordRow[] = [];
   for (const r of rows) {
     if (!r.accountniveau) { uit.push(r); continue; }
