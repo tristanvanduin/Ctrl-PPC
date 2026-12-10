@@ -116,9 +116,9 @@ export function GoogleRaster({
         defaultOpen={false}
       >
         <LadeInhoud>
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
             <MonthlyTrendLine clientId={clientId} countryFilter={countryFilter} />
-            <MonthlyTrendBars clientId={clientId} countryFilter={countryFilter} groeit />
+            <MonthlyTrendBars clientId={clientId} countryFilter={countryFilter} />
           </div>
         </LadeInhoud>
       </CollapsiblePanel>

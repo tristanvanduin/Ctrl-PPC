@@ -121,13 +121,20 @@ const sha = (t: string) => createHash("sha256").update(t).digest("hex");
 // Dus: de standaardtak is die van vóór fase 7 plus alleen de i-ronde. ONDERHOUD: een volgende, terechte
 // wijziging aan een view vraagt een nieuwe hash; zet dan de commit erbij ("BASIS van <sha>, reden") en pas
 // BASIS_COMMIT aan.
+//
+// BASIS van claude/grafieken (10 december 2026), reden: in de vertrouwde weergave van Google, Meta en
+// LinkedIn staat de landenlijst NAAST de wereldkaart (`naast`, zoals in de nieuwe weergave) in plaats van
+// eronder (`verdieping`), en de hero staat vanaf 1800 px op `items-start`; op Google staan de twee
+// maandgrafieken zonder `groeit` in een raster op `items-start`. Alleen hoogte, geen blok erbij of weg
+// (check-kaarthoogte.mjs). De vorige hashes (8d937de): GoogleViewRuw 17bd3b30…, MetaViewRuw 99f71e76…,
+// LinkedInViewRuw df55c528…; de rest is ongewijzigd.
 const BASIS_COMMIT = "8d937de";
 const BASIS: [string, string, string][] = [
-  ["google-view.tsx", "function GoogleViewRuw(", "17bd3b30e28ff4d2c8512cfddf9aeb591e374253ef013eaabcbd859d02ba9c37"],
+  ["google-view.tsx", "function GoogleViewRuw(", "ffd0c5cdc2916e7123e81c03c944d34a0f8d0d0051451d2c32b0422d5a94c23f"],
   ["google-view.tsx", "export function GoogleCampagnes(", "63fd2b12e721fb715eba82009ba1ebcea272bf6e99639db6fb2fcb2627db8917"],
-  ["meta-view.tsx", "function MetaViewRuw(", "99f71e76df4db2b08b0e30a21fcb0968097fda3a8293b0374a65923421b619cc"],
+  ["meta-view.tsx", "function MetaViewRuw(", "943281b8782dc3e24f5d1f4055235b1dc4edd2520b014ce70ce15eb0f68da302"],
   ["meta-view.tsx", "export function MetaCampagnes(", "d0ce0463c981ba508bd3105c6b229befa467d0b7030840d4153ff51e0b74d1c5"],
-  ["linkedin-view.tsx", "function LinkedInViewRuw(", "df55c528df9e6514b974b2afc9b7e5b1438a481afcc56cbfa18099f810edf92e"],
+  ["linkedin-view.tsx", "function LinkedInViewRuw(", "557329fd87518a865fa070fb56c2efddeab96d484ed18c26ca3b15c03bf7866c"],
   ["linkedin-view.tsx", "export function LinkedInCampagnes(", "12b49aa5948cc89083bae533df68e40f7ebae465dc253b68b23a7d0936f29eee"],
   ["microsoft-view.tsx", "function MicrosoftViewRuw(", "338a4a35b1cec286cc7b14d577894f291d738566333200f2919436c17b011836"],
   ["microsoft-view.tsx", "export function MicrosoftCampagnes(", "1eeba6a22fbf03eb3767441bd8d36bd1f646255db449c9707ea72b315ae40416"],
@@ -136,7 +143,7 @@ const BASIS: [string, string, string][] = [
 ];
 for (const [bestand, kop, verwacht] of BASIS) {
   const f = functie(bron(`components/dashboard/${bestand}`), kop);
-  check(`${bestand} ${kop.replace(/\($/, "")}: gelijk aan ${BASIS_COMMIT} (0003d73 plus de i-ronde)`, f.length > 100 && sha(normaliseer(f)) === verwacht, sha(normaliseer(f)));
+  check(`${bestand} ${kop.replace(/\($/, "")}: gelijk aan ${BASIS_COMMIT} (0003d73 plus de i-ronde, plus de kaarthoogte van 10 december)`, f.length > 100 && sha(normaliseer(f)) === verwacht, sha(normaliseer(f)));
 }
 {
   // Een wijziging aan de standaardtak op een regel waar rasterIds in staat, valt NIET buiten de hash.

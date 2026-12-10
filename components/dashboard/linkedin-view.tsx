@@ -161,7 +161,11 @@ function LinkedInViewRuw({ clientId, geoClone, edition, meerdereKanalen = true, 
         titel="Jaar, beurs en markten"
         uitleg="Vaste vensters: het kalenderjaar, de beurs en waar het verkeer vandaan komt. Deze blokken volgen de periodekiezer niet; elk zegt in zijn kop welk venster het gebruikt."
       >
-        <div className="grid grid-cols-1 gap-4 min-[1800px]:grid-cols-2 min-[1800px]:items-stretch">
+        {/* `items-start` vanaf 1800 px (10 december 2026): de wereldkaart heeft de landenlijst nu
+              ERNAAST in plaats van eronder (zoals in de nieuwe weergave) en is daardoor ~420 px hoog
+              in plaats van ~850. Met stretch werd hij dan als cel opgerekt tot de hoogte van
+              gezondheid en pacing samen: wit onderin. Elke kolom op zijn eigen hoogte. */}
+        <div className="grid grid-cols-1 gap-4 min-[1800px]:grid-cols-2 min-[1800px]:items-start">
           <div className="flex flex-col gap-4">
             {/* kblok-oud:gezondheid */}
             <ChannelHealthBadge clientId={clientId} channel="linkedin" />
@@ -174,7 +178,7 @@ function LinkedInViewRuw({ clientId, geoClone, edition, meerdereKanalen = true, 
           </div>
           {/* kblok-oud:geo */}
           <div className="flex flex-1 flex-col">
-            <GeoMapCard state={geo} channel="linkedin" verdieping={<GeoRanglijstInKaart state={geo} />} />
+            <GeoMapCard state={geo} channel="linkedin" naast={<GeoRanglijstInKaart state={geo} naast />} />
           </div>
         </div>
 

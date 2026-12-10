@@ -407,7 +407,9 @@ export function ClientSettingsPanel({ clientId, clientName, kaarten }: Props) {
           </Uitleg>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        {/* items-start: een KPI die uit staat is één regel; naast een ingevulde KPI werd hij tot diens
+            hoogte opgerekt (137 px wit, check-kaarthoogte.mjs). */}
+        <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-2">
           <KpiCard
             label="Conversies"
             icon={<Target className="w-4 h-4" />}

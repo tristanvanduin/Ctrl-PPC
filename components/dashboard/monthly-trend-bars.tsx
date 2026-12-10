@@ -18,8 +18,14 @@ import { MaandMetriekenPopover } from "./maand-metrieken-popover";
 // hier "veeeel te groot" -- die heeft vier metric-knoppen, een week/maand/jaar-omschakelaar, een
 // vorig-jaar-toggle en een budgetadvies-banner, samen ruim 500px. Die blijft ongewijzigd staan bij
 // "Jaaroverzicht 2026" voor wie de details wil; dit hier is alleen de laatste zes maanden
-// conversies, geen bediening, ~140px vaste hoogte (of meegroeiend, zie `groeit`) -- past onder de
-// kaart zonder de linkerkolom (pacing + donut + ranglijst) een enorm gat te laten trekken.
+// conversies, geen bediening, een vaste hoogte (GRAFIEK_HOOGTE) -- past onder de kaart zonder de
+// linkerkolom (pacing + donut + ranglijst) een enorm gat te laten trekken.
+//
+// VAST, NIET MEEGROEIEND (10 december 2026). Tot dan kon de kaart de hoogte van zijn rastercel
+// opvullen (`groeit`: `h-full` en een `flex-1` grafiekvlak). Naast de verdeling per campagnetype,
+// met twee ringen van 180 px onder elkaar, werd hij zo hoog als een laptopscherm, en de rij vulde
+// het hele scherm ("ik vind de elementen nog steeds te groot"). Een staafreeks van zes tot twaalf
+// maanden wordt van meer dan ~200 px niet beter leesbaar, alleen groter.
 //
 // Zelfde rekenkern als PerformanceChart (useForecast/computeForecast): geen tweede
 // forecast-implementatie, alleen een kortere, kalere weergave van dezelfde maandpunten.
@@ -30,13 +36,12 @@ import { MaandMetriekenPopover } from "./maand-metrieken-popover";
 // gemeten maanden van de gekozen periode, uit dezelfde maandreeks als de band: opgeteld geven ze
 // het conversietotaal van de band. De prognose per maand staat in het jaaroverzicht en in het
 // paneel achter een staaf.
-export function MonthlyTrendBars({ clientId, countryFilter, groeit = false }: {
+/** De hoogte van het grafiekvlak van de twee kleine maandgrafieken (staven en de CPA-lijn), samen. */
+export const GRAFIEK_HOOGTE = 210;
+
+export function MonthlyTrendBars({ clientId, countryFilter }: {
   clientId: string;
   countryFilter?: string | null;
-  /** 17.37: laat de kaart de resterende hoogte van zijn flex-kolom opvullen (hogere staven i.p.v.
-   *  een vaste 130px) -- alleen gebruikt in de opener, waar de kaart ernaast door een langere
-   *  buurkolom soms meer ruimte krijgt dan de vaste hoogte nodig heeft. */
-  groeit?: boolean;
 }) {
   const beweging = useGrafiekBeweging();
   const { theme } = useBrandTheme();
@@ -61,7 +66,7 @@ export function MonthlyTrendBars({ clientId, countryFilter, groeit = false }: {
   const { domain, tickCount } = asSchaal(Math.max(...data.map((d) => d.waarde ?? 0), 0));
 
   return (
-    <div className={`bg-card rounded-xl border border-border p-4 shadow-sm ${groeit ? "h-full flex flex-col" : ""}`}>
+    <div className="bg-card rounded-xl border border-border p-4 shadow-sm">
       <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 mb-2">
         <h3 className="text-meta font-semibold text-brand-blue-ink uppercase tracking-wide">
           Conversies per maand
@@ -69,12 +74,12 @@ export function MonthlyTrendBars({ clientId, countryFilter, groeit = false }: {
         <Vensterlabel soort="periode" />
       </div>
       {data.length === 0 ? (
-        <p className={`flex items-center justify-center text-center text-body text-muted-foreground ${groeit ? "flex-1 min-h-[110px]" : "h-[130px]"}`}>
+        <p className="flex items-center justify-center text-center text-body text-muted-foreground" style={{ height: GRAFIEK_HOOGTE }}>
           Geen maand met data in deze periode.
         </p>
       ) : (
-      <div className={groeit ? "flex-1 min-h-[110px]" : ""}>
-      <ResponsiveContainer width="100%" height={groeit ? "100%" : 130}>
+      <div style={{ height: GRAFIEK_HOOGTE }}>
+      <ResponsiveContainer width="100%" height="100%">
         <BarChart data={data} margin={{ top: 4, right: 4, left: 4, bottom: 0 }}>
           <Raster />
           <XAxis

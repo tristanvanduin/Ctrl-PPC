@@ -104,6 +104,23 @@ de detector hem vindt. Vindt hij hem niet, dan faalt het script — want dan zei
 niets. Dat is geen extraatje: deze codebase heeft eerder een controle gehad die iets anders
 verifieerde dan hij beweerde, en die stond er maanden groen bij.
 
+### De kaarthoogte-meting (ook niet in de poorten)
+
+`scripts/check-kaarthoogte.mjs` meet op 1280x720, 1366x768 en 1920x1080 elke kaart op de klantpagina
+(demo: elk tabblad en kanaal, oud en nieuw; plus `gads-0000000000` voor de lege toestanden): zijn hoogte,
+en de hoogte die hij heeft als niets hem oprekt (elk kind van een raster of flex-rij op `align-self: start`,
+`h-full` op automatisch). Het verschil is loze ruimte. Fout: meer dan 120 px loos, of hoger dan 85% van het
+scherm (behalve lijsten en tabellen in `TOEGESTAAN_HOOG`, elk met reden). Zelfde server als hierboven;
+`ALLEEN="kanaal google"` voor een deel, `--zelftest` voor alleen de zelftest. Draai hem na opmaakwerk aan
+kaarten en rasters, naast de kaartoverloop.
+
+Waarom: op het Overzicht van een klant met alleen Google Ads stond een rij van drie kaarten waarvan de
+ringenkaart (twee ringen van 180 px onder elkaar) zo hoog was als een laptopscherm, en de lijn en de staven
+ernaast rekten met `flex-1` mee: die ene rij vulde het scherm. Nu: ringen van 128 px naast elkaar, de
+maandgrafieken op een vaste hoogte (`GRAFIEK_HOOGTE`), het raster op `items-start`. Een grafiek die "beter
+wordt van meer hoogte" en daarom meerekt, is hier dus geen uitzondering meer. De zelftest zet die oude rij in
+de browser terug en eist dat de meting de meegerekte grafiek en de schermhoge ringenkaart allebei vindt.
+
 ## Overgeslagen is niet groen
 
 De vier databasepoorten (rpc-rechten, view-dekking, bureaugrens, rls-scheiding) eindigden zonder

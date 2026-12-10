@@ -405,15 +405,20 @@ export function CampaignTypeSplit({ clientId, toon = UITSPLITSINGEN.map((u) => u
 
   const ringenEnLegenda = (
         <>
-        {/* justify-start op de donutrij, niet -center: de titel erboven en de tabel eronder lijnen
-            links uit. 22 augustus 2026: de legenda stond ERONDER, wat op een brede kaart rechts van
-            de donuts een groot leeg vlak overliet -- de legenda staat nu DAARNAAST (met het aandeel
-            per type erbij, niet alleen een kleurstip) en vult precies die ruimte; op smal valt hij
-            terug onder de donuts (flex-wrap). */}
-        <div className="flex flex-wrap items-start justify-start gap-8 @2xl:gap-12">
-          <div className="flex flex-wrap items-start gap-4 @2xl:gap-10">
-            <figure className="flex flex-col items-center gap-2">
+        {/* KLEIN EN NAAST ELKAAR (10 december 2026). Tot dan twee ringen van 180 px die in een derde
+            van een laptopscherm onder elkaar vielen, met de legenda eronder: de kaart was zo hoog als
+            het scherm en de grafieken ernaast rekten mee. Nu ringen van 128 px die naast elkaar
+            passen vanaf ~290 px kaartbreedte (op een telefoon dus ook), en een legenda van één
+            regel per type, als lopende tekst die afbreekt waar hij niet meer past (geen afgekapte namen
+            in vaste kolommen). Op een brede kaart (@xl, de kaart zelf is de container)
+            staat de legenda ernaast, zoals sinds 22 augustus 2026: daar is breedte over en hoogte niet.
+            Het bijschrift ("Kosten", "Conversies") staat al in het gat; onder de ring alleen voor
+            schermlezers. justify-start: de titel erboven en de tabel eronder lijnen links uit. */}
+        <div className="flex flex-col gap-3 @xl:flex-row @xl:items-center @xl:gap-8">
+          <div className="flex flex-wrap items-start justify-center gap-3 @xl:justify-start @xl:gap-6">
+            <figure className="flex flex-col items-center">
               <DonutChart
+                maat="klein"
                 slices={costSlices}
                 centerValue={eur(totals.cost)}
                 centerLabel="totale kosten"
@@ -422,12 +427,13 @@ export function CampaignTypeSplit({ clientId, toon = UITSPLITSINGEN.map((u) => u
                 selected={selected}
                 onSliceClick={toggleSelected}
               />
-              <figcaption className="text-meta font-medium text-brand-gray">Kosten</figcaption>
+              <figcaption className="sr-only">Kosten</figcaption>
             </figure>
 
             {totals.hasConversions && (
-              <figure className="flex flex-col items-center gap-2">
+              <figure className="flex flex-col items-center">
                 <DonutChart
+                  maat="klein"
                   slices={slices.map((s) => ({ key: s.networkType, label: s.label, value: s.conversions, color: colorFor(uitsplitsing, s.networkType, order) }))}
                   centerValue={num(totals.conversions, 1)}
                   centerLabel="conversies"
@@ -436,31 +442,32 @@ export function CampaignTypeSplit({ clientId, toon = UITSPLITSINGEN.map((u) => u
                   selected={selected}
                   onSliceClick={toggleSelected}
                 />
-                <figcaption className="text-meta font-medium text-brand-gray">Conversies</figcaption>
+                <figcaption className="sr-only">Conversies</figcaption>
               </figure>
             )}
           </div>
 
           {/* Klikbaar, niet alleen decoratief: zelfde selectie als een ringsegment aanklikken --
               een legendaregel is een groter, makkelijker doelwit dan een dun segment van een
-              type met een klein aandeel. */}
-          <ul className="flex min-w-[10rem] flex-1 flex-col gap-1 pt-1">
+              type met een klein aandeel. Het percentage is het aandeel in de kosten. */}
+          <ul className="flex flex-wrap gap-x-2 @xl:min-w-[12rem] @xl:flex-1 @xl:flex-col" aria-label="Aandeel in de kosten">
             {slices.map((s) => {
               const kleur = colorFor(uitsplitsing, s.networkType, order);
               const isSelected = selected === s.networkType;
               const isDimmed = selected != null && !isSelected;
               return (
-                <li key={s.networkType}>
+                <li key={s.networkType} className="min-w-0 max-w-full @xl:w-full">
                   <button
                     type="button"
                     onClick={() => toggleSelected(s.networkType)}
-                    className={`flex w-full items-center gap-2 rounded-md px-1.5 py-1 text-meta transition-opacity hover:bg-muted/60 ${isDimmed ? "opacity-40" : ""}`}
+                    className={`flex max-w-full min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 text-meta @xl:w-full transition-opacity hover:bg-muted/60 ${isDimmed ? "opacity-40" : ""}`}
                     style={isSelected ? { boxShadow: `inset 2px 0 0 ${kleur}`, background: "var(--muted, rgba(15,23,42,0.04))" } : undefined}
                     aria-pressed={isSelected}
+                    title={s.label}
                   >
                     <span className="w-2.5 h-2.5 rounded-sm shrink-0" style={{ background: kleur }} aria-hidden />
-                    <span className="text-brand-gray font-medium">{s.label}</span>
-                    <span className="ml-auto tabular-nums text-muted-foreground">{pct(s.costShare)}</span>
+                    <span className="min-w-0 truncate text-brand-gray font-medium">{s.label}</span>
+                    <span className="shrink-0 tabular-nums text-muted-foreground @xl:ml-auto">{pct(s.costShare)}</span>
                   </button>
                 </li>
               );
@@ -497,7 +504,7 @@ export function CampaignTypeSplit({ clientId, toon = UITSPLITSINGEN.map((u) => u
   );
 
   return (
-    <div className="bg-card rounded-xl border border-border shadow-sm overflow-hidden" data-samenvatting={samenvatten ? "verdeling" : undefined}>
+    <div className="@container bg-card rounded-xl border border-border shadow-sm overflow-hidden" data-samenvatting={samenvatten ? "verdeling" : undefined}>
       {kop}
 
       {samenvatten ? (
@@ -513,14 +520,14 @@ export function CampaignTypeSplit({ clientId, toon = UITSPLITSINGEN.map((u) => u
           <Uitklap id={`verdeling-ringen-${toon.join("-")}`}
             label={totals.hasConversions ? `Toon de ringen: kosten en conversies per ${actief.label.toLowerCase()}` : `Toon de ring: kosten per ${actief.label.toLowerCase()}`}
             labelOpen="Verberg de ringen">
-            <div className="px-3 pb-5 pt-2 @2xl:px-5">
+            <div className="px-3 pb-3 pt-2 @xl:px-5">
               {ringenEnLegenda}
               {filterEnVoorbehoud}
             </div>
           </Uitklap>
         </>
       ) : (
-      <div className="px-3 py-5 @2xl:px-5">
+      <div className="px-3 py-3 @xl:px-5">
         {ringenEnLegenda}
         {filterEnVoorbehoud}
         {geenConversies}
