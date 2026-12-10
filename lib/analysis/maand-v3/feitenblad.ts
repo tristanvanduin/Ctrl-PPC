@@ -756,7 +756,7 @@ export function bouwFeitenblad(invoer: FeitenInvoer): FeitenBlad {
   // De datum per bron van de wekelijkse laag en de afgesloten maanden (lib/sync/wekelijkse-laag.ts). null: de route
   // kon de stand niet lezen; dan één B-feit dat zegt dat de datum onbekend is, nooit stil weglaten.
   if (invoer.bronStanden === null) {
-    bronnen.push({ id: `B${bronnen.length + 1}`, bron: "wekelijkse laag", niveau: null, status: "stand", standVan: null, tekst: "stand van de wekelijks ververste bronnen (instellingen, uitsluitingen, advertenties, conversieacties) onbekend: noem hun stand niet als die van vandaag" });
+    bronnen.push({ id: `B${bronnen.length + 1}`, bron: "wekelijkse laag", niveau: null, status: "stand", standVan: null, tekst: "stand van de wekelijks ververste bronnen (uitsluitingen, advertenties, afbeeldingen, conversieacties, afgesloten maanden) onbekend: noem hun stand niet als die van vandaag" });
   } else {
     for (const b of invoer.bronStanden ?? []) bronnen.push({ id: `B${bronnen.length + 1}`, bron: b.dataset, niveau: null, status: "stand", standVan: b.standVan, tekst: bronStandTekst(b) });
   }

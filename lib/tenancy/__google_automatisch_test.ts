@@ -57,6 +57,7 @@ import {
   MAX_SYNC_ALLE, OVERDAG_SYNCS_PER_DAG, MAX_EERSTE_SYNCS_PER_NACHT, MAX_KOSTENCHECKS_PER_NACHT, OPERATIES_EERSTE_SYNC_GEMETEN,
   LIJST_MAX_OPERATIES, MAX_ONTDEK_OPERATIES_PER_NACHT, inStapTwee, mccRegelTekst, overgeslagenReden, standSamenvatting, syncBelofte,
   OPERATIES_NACHTSYNC_GEMETEN, OPERATIES_NACHTSYNC_INCREMENTEEL_GEMETEN, OPERATIES_PER_NACHTSYNC, OPERATIES_PER_PMAX_CAMPAGNE, OPERATIES_PER_SYNC,
+  AANGENOMEN_PMAX_CAMPAGNES,
 } from "./google-accountkeuze-tekst";
 import { synckandidaten } from "./klanten";
 import { MCC_UITKOMSTEN } from "./google-accountkeuze";
@@ -1051,7 +1052,8 @@ async function main(): Promise<void> {
     // De wekelijkse laag: een gewone nacht (niet de weekdag, niets gewijzigd) kost de wekelijkse vragen niet, wel één poort.
     const nachtLaag = await meet(0, true, true);
     check("T-AQ1 gewone nacht met de wekelijkse laag past in OPERATIES_NACHTSYNC_INCREMENTEEL_GEMETEN", nachtLaag <= OPERATIES_NACHTSYNC_INCREMENTEEL_GEMETEN, `${nachtLaag}`);
-    check("T-AQ1 de wekelijkse laag bespaart: gewone nacht = volle nacht - 7 wekelijkse vragen + 1 poort", nachtLaag === nacht0 - 6, `${nachtLaag} tegen ${nacht0}`);
+    check("T-AQ1 de wekelijkse laag bespaart: gewone nacht = volle nacht - 6 wekelijkse vragen + 1 poort (de metadata elke nacht)", nachtLaag === nacht0 - 5, `${nachtLaag} tegen ${nacht0}`);
+    check("T-AQ1 het slechtste geval (poort plus alles, 47) past in de marge van OPERATIES_PER_NACHTSYNC", OPERATIES_PER_NACHTSYNC - OPERATIES_PER_PMAX_CAMPAGNE * AANGENOMEN_PMAX_CAMPAGNES >= nacht0 + 1, `${OPERATIES_PER_NACHTSYNC}`);
   }
   // De eerste sync: één mechanisme, planEersteSync (lib/sync/eerste-sync.ts), ook na het automatisch toevoegen.
   check("T-AQ2 het dagplafond van de eerste sync is de waarde uit de quotasom (één bron)", EERSTE_SYNC_PER_DAG === OVERDAG_SYNCS_PER_DAG && MAX_SYNC_ALLE === OVERDAG_SYNCS_PER_DAG);

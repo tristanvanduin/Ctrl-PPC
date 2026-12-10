@@ -18,7 +18,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { VIDEO_CAMPAIGN_TYPES } from "./google-ads";
-import { WEKELIJKS_WIJZIGINGSSOORTEN } from "../sync/wekelijkse-laag";
+import { WEKELIJKS_WIJZIGINGSSOORTEN, WIJZIGINGSSOORTEN_ZONDER_EENHEID, CHANGE_STATUS_SOORTEN_V23 } from "../sync/wekelijkse-laag";
 
 let passed = 0, failed = 0;
 function check(name: string, cond: boolean, detail = "") {
@@ -154,7 +154,17 @@ function main() {
     const poort = queries.find((q) => /FROM change_status/.test(q)) ?? "";
     const inQuery = enumFilters(poort).find((f) => f.veld === "change_status.resource_type")?.waarden ?? [];
     check("de change_status-vraag staat erin, met LIMIT", !!poort && /LIMIT \$\{WIJZIGINGSSTATUS_LIMIET\}/.test(poort));
-    check("de IN-lijst is precies WEKELIJKS_WIJZIGINGSSOORTEN", JSON.stringify([...inQuery].sort()) === JSON.stringify([...WEKELIJKS_WIJZIGINGSSOORTEN].sort()), `${inQuery} / ${WEKELIJKS_WIJZIGINGSSOORTEN}`);
+    // NOT IN, niet IN (review stap "Weeklaag", punt 4): UNKNOWN en nieuwe soorten komen dan mee.
+    check("de poort filtert met NOT IN op de soorten zonder eenheid", /change_status\.resource_type NOT IN/.test(poort) && JSON.stringify([...inQuery].sort()) === JSON.stringify([...WIJZIGINGSSOORTEN_ZONDER_EENHEID].sort()), `${inQuery} / ${WIJZIGINGSSOORTEN_ZONDER_EENHEID}`);
+    check("geen soort waar een eenheid van afhangt in de NOT IN-lijst", !WIJZIGINGSSOORTEN_ZONDER_EENHEID.some((x) => WEKELIJKS_WIJZIGINGSSOORTEN.includes(x)));
+    check("UNKNOWN staat niet in de NOT IN-lijst (komt dus terug)", !WIJZIGINGSSOORTEN_ZONDER_EENHEID.includes("UNKNOWN"));
+    check("CHANGE_STATUS_SOORTEN_V23 is de momentopname van de referentie", JSON.stringify([...CHANGE_STATUS_SOORTEN_V23].sort()) === JSON.stringify([...V23_ENUMS["change_status.resource_type"]].sort()));
+    check("elke soort van een eenheid bestaat in v23", WEKELIJKS_WIJZIGINGSSOORTEN.every((x) => V23_ENUMS["change_status.resource_type"].includes(x)), WEKELIJKS_WIJZIGINGSSOORTEN.join(","));
+    // CHANGE_EVENT_SOORTEN komt via ${...} in de vraag, dus de algemene controle hierboven ziet hem niet.
+    const ce = bron.match(/const CHANGE_EVENT_SOORTEN = `([^`]*)`/)?.[1] ?? "";
+    const ceWaarden = [...ce.matchAll(/'([A-Z_]+)'/g)].map((x) => x[1]);
+    check("CHANGE_EVENT_SOORTEN gevonden en geldig in v23", ceWaarden.length > 5 && ceWaarden.every((w) => V23_ENUMS["change_event.change_resource_type"].includes(w)), ceWaarden.join(","));
+    check("de wijzigingsgeschiedenis vraagt ook AD (het signaal voor advertenties)", ceWaarden.includes("AD"));
   }
 
   console.log(`\n${passed} geslaagd, ${failed} gefaald`);

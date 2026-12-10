@@ -186,7 +186,11 @@ export function SyncStatusBadge({ clientId, onSyncComplete, kanalen = null, eerl
       const res = await fetch("/api/sync", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ client_id: clientId }),
+        // alles: ook wat de wekelijkse laag en de maandlaag 's nachts overslaan (lib/sync/wekelijkse-laag.ts). Wie op
+        // de knop drukt, heeft meestal net iets gewijzigd (bv. een conversieactie, die change_status niet meldt) en
+        // verwacht de stand van nu. Kost ~6 verzoeken meer per klik, binnen OVERDAG_SYNCS_PER_DAG (de quotasom rekent
+        // elke sync overdag al als een volle eerste sync, OPERATIES_PER_SYNC).
+        body: JSON.stringify({ client_id: clientId, alles: true }),
       });
 
       const data = await res.json();

@@ -90,13 +90,14 @@ export const OPERATIES_EERSTE_SYNC_GEMETEN = 219;
 export const OPERATIES_NACHTSYNC_GEMETEN = 46;
 /**
  * Een GEWONE nacht met de wekelijkse laag (lib/sync/wekelijkse-laag.ts): niet de weekdag van het account, niets
- * gewijzigd. De zeven wekelijkse vragen (metadata, advertenties, afbeeldingen, drie uitsluitingenvragen, de lijst van
- * conversieacties) vallen weg, de poort (change_status) komt erbij: 46 - 7 + 1 = 40. T-AQ1 meet het. De quotasom
- * hieronder rekent bewust met de VOLLE nacht (OPERATIES_NACHTSYNC_GEMETEN): op de eerste nacht na een wijziging van de
- * conversieselectie, of als change_status faalt, haalt elk account alles op. Gemiddeld over de week kost een account
- * ~40 + 7/7 + de nachten met een gemelde wijziging, ~41-42; metMarge geeft voor 42 en 46 allebei 60.
+ * gewijzigd. De zes wekelijkse vragen (advertenties, afbeeldingen, drie uitsluitingenvragen, de lijst van
+ * conversieacties) vallen weg, de poort (change_status) komt erbij: 46 - 6 + 1 = 41. De campagne-instellingen blijven
+ * elke nacht. T-AQ1 meet het. De quotasom hieronder rekent bewust met de VOLLE nacht (OPERATIES_NACHTSYNC_GEMETEN): op
+ * de eerste nacht na een wijziging van de conversieselectie, of als change_status faalt, haalt elk account alles op,
+ * en dan is het slechtste geval 47 (de poort plus alles; kop van lib/sync/quotum.ts). metMarge geeft voor 41, 46 en
+ * 47 allemaal 60 of minder.
  */
-export const OPERATIES_NACHTSYNC_INCREMENTEEL_GEMETEN = 40;
+export const OPERATIES_NACHTSYNC_INCREMENTEEL_GEMETEN = 41;
 export const OPERATIES_PER_PMAX_CAMPAGNE = 2;
 export const AANGENOMEN_PMAX_CAMPAGNES = 20;
 const metMarge = (n: number) => Math.ceil(Math.ceil(n / 10) * 10 * 1.2);

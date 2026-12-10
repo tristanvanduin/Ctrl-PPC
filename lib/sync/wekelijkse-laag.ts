@@ -1,52 +1,76 @@
 // De WEKELIJKSE LAAG en de MAANDLAAG van de Google-sync (stap 2 van het sync-advies, 10 december 2026).
 //
 // WAAROM. De nachtsync vroeg elke nacht per account alles opnieuw op, ook wat bijna nooit verandert: de
-// campagne-instellingen, de uitsluitingen (565.867 rijen, elke nacht vervangen), de advertenties (eindadres,
-// status), de afbeeldingsassets en de lijst van conversieacties. Dat zijn ~7-9 verzoeken per account per nacht
-// (~227-250 bij 29 accounts), van een quotum van 2.880 per dag voor het hele platform (lib/sync/quotum.ts, open
-// vraag A6). De rekenregel: één Search- of SearchStream-verzoek is één operatie, ongeacht het aantal velden of
-// rijen ("irrespective of the number of batches", developers.google.com/google-ads/api/docs/best-practices/quotas).
-// Besparen kan dus alleen door minder VERZOEKEN, niet door kleinere antwoorden.
+// uitsluitingen (565.867 rijen, elke nacht vervangen), de advertenties (eindadres, status), de afbeeldingsassets en
+// de lijst van conversieacties. Dat zijn ~6-8 verzoeken per account per nacht (~197-220 bij 29 accounts), van een
+// quotum van 2.880 per dag voor het hele platform (lib/sync/quotum.ts, open vraag A6). De rekenregel: één Search- of
+// SearchStream-verzoek is één operatie, ongeacht het aantal velden of rijen ("irrespective of the number of
+// batches", developers.google.com/google-ads/api/docs/best-practices/quotas). Besparen kan dus alleen door minder
+// VERZOEKEN, niet door kleinere antwoorden.
+//
+// NIET IN DEZE LAAG: de campagne-instellingen (ads_campaign_metadata: budget, biedstrategie, doel, serving status).
+// Die worden ELKE NACHT opgehaald (1 verzoek, +1 bij een portfoliostrategie). change_status kent geen
+// BIDDING_STRATEGY (het doel van een portfoliostrategie) en meldt geen serving status die vanzelf verandert
+// (einddatum voorbij, ENDED); de weekanalyse bouwt Budget vs. Vraag en de biedstrategieroute hun acties op deze
+// tabel (review stap "Weeklaag", punt 3 en 8). Kosten: ~25 operaties per nacht van de besparing.
 //
 // DE WEKELIJKSE LAAG (deze eenheden, WEKELIJKSE_EENHEDEN). Een eenheid wordt opgehaald als:
 //   1. eerste     er is geen stand (nooit opgehaald, of de stand is niet te lezen): altijd ophalen;
-//   2. alles      een eerste sync of een handmatige "alles"-sync (SyncOptions.volledig);
+//   2. alles      een eerste sync of een handmatige "alles"-sync (SyncOptions.volledig; de knop op het dashboard);
 //   3. weekdag    de vaste weekdag van dit account (weekdagVanKlant: een hash van client_id, zodat de accounts
 //                 over de zeven nachten verdeeld zijn en niet allemaal op één nacht vallen), en de laatste
 //                 volledige ophaal is ouder dan 20 uur (een handmatige sync eerder die dag telt);
 //   4. verouderd  de laatste volledige ophaal is 7 dagen of ouder (de weekdagnacht werd gemist);
 //   5. mislukt    de vorige poging van die eenheid mislukte;
-//   6. wijziging  change_status meldt sinds de laatste volledige ophaal een wijziging in een soort onderdeel waar
-//                 de eenheid van afhangt (WEKELIJKSE_EENHEDEN[].soorten).
+//   6. wijziging  change_status of change_event meldt sinds de laatste volledige ophaal een wijziging in een soort
+//                 onderdeel waar de eenheid van afhangt (WEKELIJKSE_EENHEDEN[].soorten en .gebeurtenissen).
 // Anders blijft de opgeslagen stand staan en zegt de run dat (DatasetResult.overgeslagen, met de datum).
 //
 // DE POORT (change_status, lib/api/google-ads.ts getGewijzigdeSoorten). Eén verzoek, ALLEEN als er na 1-5 nog een
-// eenheid over is om over te slaan; op de weekdagnacht en bij een eerste of "alles"-sync dus niet. Waarom
-// change_status en niet alleen change_event (dat we al ophalen): change_event bevat geen wijzigingen uit Google Ads
-// Editor ("Fetching Google Ads Editor changes using the change_event report is not supported ... use the change
-// status resource instead", developers.google.com/google-ads/api/docs/change-event) en kent SHARED_SET en
-// CAMPAIGN_SHARED_SET niet. change_status gaat 90 dagen terug, eist een LIMIT van hoogstens 10.000 en geeft per
-// onderdeel alleen de laatste wijziging (developers.google.com/google-ads/api/docs/change-status; velden en
-// enumwaarden: developers.google.com/google-ads/api/fields/v23/change_status, ongewijzigd in v26). Faalt de poort,
-// of komt hij op het plafond van 10.000 rijen, dan wordt alles opgehaald (liever een operatie te veel dan een
+// eenheid over is om over te slaan die change_status dekt; op de weekdagnacht en bij een eerste of "alles"-sync dus
+// niet, en ook niet als alleen de conversieacties over zijn. Waarom change_status naast change_event: change_event
+// bevat geen wijzigingen uit Google Ads Editor ("Fetching Google Ads Editor changes using the change_event report is
+// not supported ... use the change status resource instead", developers.google.com/google-ads/api/docs/change-event)
+// en kent SHARED_SET en CAMPAIGN_SHARED_SET niet. change_status gaat 90 dagen terug, eist een LIMIT van hoogstens
+// 10.000 en geeft per onderdeel alleen de laatste wijziging (developers.google.com/google-ads/api/docs/change-status;
+// velden en enumwaarden: developers.google.com/google-ads/api/fields/v23/change_status, ongewijzigd in v26). Faalt de
+// poort, of komt hij op het plafond van 10.000 rijen, dan wordt alles opgehaald (liever een operatie te veel dan een
 // stille oude stand). De tijd in change_status is die van het account (customer.time_zone), niet UTC: een
 // wijziging telt daarom als hij na (laatste ophaal - TIJDZONE_MARGE_UUR) valt. Een wijziging vlak vóór de ophaal
 // kan zo hooguit één keer een extra ophaal geven.
 //
-// Wat change_status NIET dekt: conversieacties (geen resourcesoort). De lijst van conversieacties wordt daarom
-// alleen wekelijks ververst, plus direct als de maandcijfers per actie een actie noemen die we nog niet kennen
-// (lib/sync/conversieacties.ts). Doelgroeplijsten (user_list) haalt de sync nog niet op (pakket 2 van het advies);
-// komen ze erbij, dan horen ze hier, met soort COMBINED_AUDIENCE waar van toepassing.
+// ONBEKENDE SOORTEN. "The Google Ads API can return rows with an UNKNOWN resource type value for earlier API
+// versions, meaning that the type is supported in a later version" (developers.google.com/google-ads/api/docs/
+// change-status). De poort filtert daarom met NOT IN op de soorten waar geen eenheid van afhangt
+// (WIJZIGINGSSOORTEN_ZONDER_EENHEID), niet met IN op de soorten die we kennen: UNKNOWN en elke nieuwe soort komen zo
+// vanzelf mee, zonder op UNKNOWN te filteren (de referentie zegt niet dat dat kan). Een soort die niet in de
+// v23-lijst staat (UNKNOWN, of iets nieuws) maakt elke eenheid oud.
+//
+// CHANGE_EVENT (de wijzigingsgeschiedenis, die de sync elke nacht toch ophaalt: 0 operaties extra). Hij wordt nu
+// VÓÓR het plan opgehaald, zodat zijn soorten meetellen. Eén soort die change_status niet kent: AD (het bewerken van
+// een advertentie: eindadres, tekst, afbeeldingen), die google_ads_ad_meta en google_ads_image_assets oud maakt. Is
+// de wijzigingsgeschiedenis niet volledig tot de vorige ophaal (mislukt, of afgekapt op het paginaplafond met de
+// oudste rij nog na de grens), dan worden de eenheden met zo'n soort opgehaald.
+//
+// WAT GEEN VAN BEIDE DEKT: het aan- of afkoppelen van de uitsluitingslijst op ACCOUNTNIVEAU (customer_negative_criterion:
+// geen soort in change_status, niet in change_event). Dat staat dus hoogstens tot de volgende weekdag (7 dagen) oud;
+// de inhoud van die lijst wijzigen (SHARED_SET, shared_criterion) dekt change_status wel. De lijst van
+// conversieacties: geen resourcesoort; alleen wekelijks ververst, plus direct als de maandcijfers per actie een
+// actie noemen die we nog niet kennen (lib/sync/conversieacties.ts). Doelgroeplijsten (user_list) haalt de sync nog
+// niet op (pakket 2 van het advies); komen ze erbij, dan horen ze hier, met soort COMBINED_AUDIENCE waar van toepassing.
 //
 // DE MAANDLAAG (planMaandvenster). De 14 maanden prestaties per maand: elke nacht alleen de lopende en de vorige
-// maand, verlengd met de conversievertraging (client_settings.conversion_lag_days, anders 30 dagen: een conversie
-// telt bij de maand van de klik en kan tot het eind van het conversievenster binnenkomen). De afgesloten maanden
-// daarvóór op de weekdagnacht, na 7 dagen, bij een eerste of "alles"-sync, en als de conversieselectie of de
-// checkoutindeling veranderde (dan kloppen de oude maanden niet meer). BESPARING IN OPERATIES: NUL. Elke
-// maandvraag blijft één verzoek; alleen de antwoorden (zoektermen: tot 68.000 rijen per nacht voor één account)
-// en het schrijfwerk worden kleiner. Tabellen die een TOTAAL over het venster bewaren (uurschema, PMax-assets,
-// -plaatsingen, videoplaatsingen) houden elke nacht het volle venster: een kort venster zou hun betekenis
-// veranderen.
+// maand, verlengd met het CONVERSIEVENSTER (conversieVensterDagen: het langste click_through_lookback_window_days van
+// de geselecteerde, anders de primaire acties in ads_conversion_actions, migratie 127; anders 30 dagen; hoogstens 90):
+// een conversie telt bij de maand van de klik en kan tot het eind van het conversievenster binnenkomen. NIET
+// client_settings.conversion_lag_days: dat is de rapportagevertraging (standaard 3), geen conversievenster. De
+// afgesloten maanden daarvóór op de weekdagnacht, na 7 dagen, bij een eerste of "alles"-sync, als de
+// conversieselectie of de checkoutindeling veranderde (dan kloppen de oude maanden niet meer), en na een nacht waarin
+// een maandvraag MISLUKTE (noteerLaag: dan is de maandlaag niet vers, ook niet als ads_account_monthly slaagde).
+// BESPARING IN OPERATIES: NUL. Elke maandvraag blijft één verzoek; alleen de antwoorden (zoektermen: tot 68.000 rijen
+// per nacht voor één account) en het schrijfwerk worden kleiner. Tabellen die een TOTAAL over het venster bewaren
+// (uurschema, PMax-assets, -plaatsingen, videoplaatsingen) houden elke nacht het volle venster: een kort venster zou
+// hun betekenis veranderen.
 //
 // DE STAND (leesLaagStand). Geen nieuwe tabel: elke run schrijft per eenheid in sync_runs.dataset_results wanneer
 // die eenheid laatst VOLLEDIG is opgehaald (`laag.volledigOp`), ook als hij werd overgeslagen (dan de oude datum),
@@ -57,13 +81,14 @@
 //
 // WIE HET LEEST. De nachtsync en elke andere sync (lib/sync/orchestrator.ts); de datastand (lib/sync/datastand.ts,
 // laagstandVoorKlant, in GET /api/sync); de maandanalyse (het feitenblad noemt per bron de datum, bronStanden in
-// lib/analysis/maand-v3/feitenblad.ts). Quotum: kop van lib/sync/quotum.ts. Toets: lib/sync/__wekelijkse_laag_test.ts.
+// lib/analysis/maand-v3/feitenblad.ts); de landingspagina-audit (de stand van de eindadressen). Zonder enige
+// geregistreerde Google-sync (demo, toets-*, terugtest) noemen ze niets: bronStandenVoorLezer. Quotum: kop van
+// lib/sync/quotum.ts. Toets: lib/sync/__wekelijkse_laag_test.ts.
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 /** De eenheden van de wekelijkse laag: de naam is die van de dataset in sync_runs.dataset_results. */
 export type WekelijkseEenheid =
-  | "ads_campaign_metadata"
   | "ads_negative_keywords"
   | "google_ads_ad_meta"
   | "google_ads_image_assets"
@@ -74,27 +99,53 @@ export interface EenheidDefinitie {
   label: string;
   /** change_status.resource_type-waarden die deze eenheid oud maken. Leeg: change_status dekt hem niet. */
   soorten: readonly string[];
+  /** change_event.change_resource_type-waarden die change_status niet kent en deze eenheid oud maken (AD). */
+  gebeurtenissen: readonly string[];
   /** Verzoeken bij een volledige ophaal (voor de quotumrekening in de kop van lib/sync/quotum.ts). */
   verzoeken: string;
 }
 
 /**
- * Per eenheid de soorten onderdelen uit change_status. CAMPAIGN staat overal: de opgeslagen rijen dragen de
- * campagnenaam en hangen van de campagnestatus af (uitsluitingen alleen van ENABLED en PAUSED campagnes), dus een
- * hernoemde of verwijderde campagne maakt elke eenheid oud.
+ * Per eenheid de soorten onderdelen uit change_status (en change_event). CAMPAIGN staat overal: de opgeslagen rijen
+ * dragen de campagnenaam en hangen van de campagnestatus af (uitsluitingen alleen van ENABLED en PAUSED campagnes),
+ * dus een hernoemde of verwijderde campagne maakt elke eenheid oud. De campagne-instellingen staan hier niet: die
+ * worden elke nacht opgehaald (kop).
  */
 export const WEKELIJKSE_EENHEDEN: Record<WekelijkseEenheid, EenheidDefinitie> = {
-  ads_campaign_metadata: { label: "campagne-instellingen (budget, biedstrategie, doel)", soorten: ["CAMPAIGN", "CAMPAIGN_BUDGET"], verzoeken: "1 (+1 bij een portfoliostrategie)" },
-  ads_negative_keywords: { label: "uitsluitingen", soorten: ["CAMPAIGN", "AD_GROUP", "AD_GROUP_CRITERION", "CAMPAIGN_CRITERION", "SHARED_SET", "CAMPAIGN_SHARED_SET"], verzoeken: "3 tot 5" },
-  google_ads_ad_meta: { label: "advertenties (type, eindadres, status)", soorten: ["CAMPAIGN", "AD_GROUP", "AD_GROUP_AD"], verzoeken: "1" },
-  google_ads_image_assets: { label: "afbeeldingsassets", soorten: ["CAMPAIGN", "AD_GROUP", "AD_GROUP_AD", "AD_GROUP_ASSET", "ASSET"], verzoeken: "1" },
-  ads_conversion_actions: { label: "instellingen van de conversieacties", soorten: [], verzoeken: "1" },
+  ads_negative_keywords: { label: "uitsluitingen", soorten: ["CAMPAIGN", "AD_GROUP", "AD_GROUP_CRITERION", "CAMPAIGN_CRITERION", "SHARED_SET", "CAMPAIGN_SHARED_SET"], gebeurtenissen: [], verzoeken: "3 tot 5" },
+  google_ads_ad_meta: { label: "advertenties (type, eindadres, status)", soorten: ["CAMPAIGN", "AD_GROUP", "AD_GROUP_AD"], gebeurtenissen: ["AD"], verzoeken: "1" },
+  google_ads_image_assets: { label: "afbeeldingsassets", soorten: ["CAMPAIGN", "AD_GROUP", "AD_GROUP_AD", "AD_GROUP_ASSET", "ASSET"], gebeurtenissen: ["AD"], verzoeken: "1" },
+  ads_conversion_actions: { label: "instellingen van de conversieacties", soorten: [], gebeurtenissen: [], verzoeken: "1" },
 };
 
 export const WEKELIJKSE_EENHEID_NAMEN = Object.keys(WEKELIJKSE_EENHEDEN) as WekelijkseEenheid[];
 
-/** Alle soorten die de poort vraagt; dezelfde lijst staat letterlijk in de GAQL van getGewijzigdeSoorten. */
+/** De soorten van change_status waar een eenheid van afhangt. */
 export const WEKELIJKS_WIJZIGINGSSOORTEN: readonly string[] = [...new Set(WEKELIJKSE_EENHEID_NAMEN.flatMap((e) => WEKELIJKSE_EENHEDEN[e].soorten))].sort();
+
+/**
+ * ChangeStatusResourceType in v23 (en ongewijzigd in v26), letterlijk uit "Data Type ENUM" van
+ * change_status.resource_type: https://developers.google.com/google-ads/api/fields/v23/change_status en
+ * https://developers.google.com/google-ads/api/fields/v26/change_status (gelezen 10 december 2026). De enumtoets
+ * (lib/api/__gaql_enums_test.ts) legt hem naast zijn eigen momentopname.
+ */
+export const CHANGE_STATUS_SOORTEN_V23: readonly string[] = [
+  "AD_GROUP", "AD_GROUP_AD", "AD_GROUP_ASSET", "AD_GROUP_BID_MODIFIER", "AD_GROUP_CRITERION", "AD_GROUP_FEED", "ASSET", "ASSET_GROUP",
+  "ASSET_SET", "CAMPAIGN", "CAMPAIGN_ASSET", "CAMPAIGN_ASSET_SET", "CAMPAIGN_BUDGET", "CAMPAIGN_CRITERION", "CAMPAIGN_FEED",
+  "CAMPAIGN_SHARED_SET", "COMBINED_AUDIENCE", "CUSTOMER_ASSET", "FEED", "FEED_ITEM", "SHARED_SET", "UNKNOWN", "UNSPECIFIED",
+];
+
+/**
+ * De soorten die de poort met NOT IN uitsluit: bekend in v23 en v26, en geen eenheid hangt ervan af. Bewust zonder de
+ * FEED-soorten (feeds zijn uitgefaseerd; verdwijnt zo'n waarde uit een latere versie, dan zou een NOT IN erop de hele
+ * vraag ongeldig maken, BAD_ENUM_CONSTANT) en zonder UNKNOWN en UNSPECIFIED. Wat niet in deze lijst staat en ook niet
+ * in WEKELIJKS_WIJZIGINGSSOORTEN, komt terug en wordt in planNaPoort beoordeeld: een bekende soort zonder eenheid telt
+ * niet, een onbekende soort (UNKNOWN of nieuw) maakt alles oud. De lijst staat letterlijk in de GAQL van
+ * getGewijzigdeSoorten; de enumtoets legt ze naast elkaar.
+ */
+export const WIJZIGINGSSOORTEN_ZONDER_EENHEID: readonly string[] = [
+  "AD_GROUP_BID_MODIFIER", "ASSET_GROUP", "ASSET_SET", "CAMPAIGN_ASSET", "CAMPAIGN_ASSET_SET", "CAMPAIGN_BUDGET", "COMBINED_AUDIENCE", "CUSTOMER_ASSET",
+];
 
 /** De naam van de maandlaag in de stand (op de rij van ads_account_monthly). */
 export const MAANDLAAG = "ads_account_monthly";
@@ -108,10 +159,10 @@ export const WEEKDAG_MIN_UUR = 20;
 export const TIJDZONE_MARGE_UUR = 14;
 /** change_status gaat hoogstens 90 dagen terug; met een dag marge. */
 export const WIJZIGINGSSTATUS_MAX_DAGEN = 89;
-/** De conversievertraging als de instellingen er geen noemen. */
-export const STANDAARD_CONVERSIE_LAG_DAGEN = 30;
+/** Het conversievenster als ads_conversion_actions er geen noemt (de standaard van Google Ads voor klikken). */
+export const STANDAARD_CONVERSIEVENSTER_DAGEN = 30;
 /** Hoogstens zo ver terug (het langste conversievenster van Google Ads is 90 dagen). */
-export const MAX_CONVERSIE_LAG_DAGEN = 90;
+export const MAX_CONVERSIEVENSTER_DAGEN = 90;
 
 // ── De stand ──────────────────────────────────────────────────────────────────
 
@@ -125,6 +176,11 @@ export interface LaagInfo {
   selectie?: string | null;
   /** Alleen de maandlaag: het venster van deze run. */
   venster?: { van: string; tot: string; volledig: boolean };
+  /**
+   * Alleen de maandlaag: een maandvraag van deze run mislukte (niet alleen ads_account_monthly, MAANDVENSTER_DATASETS).
+   * Dan telt de maandlaag als mislukt en vraagt de volgende run het volle venster.
+   */
+  mislukt?: string[];
 }
 
 export interface EenheidStand {
@@ -161,7 +217,8 @@ export function laagStandUitRuns(runs: ReadonlyArray<{ dataset_results?: unknown
       // De nieuwste run die de eenheid noemt, bepaalt laatsteMislukt en de selectie (die draagt elke run mee, ook
       // een kort venster: het is de selectie van de laatste volledige ophaal). volledigOp: de nieuwste over alle runs.
       if (!bestaand) {
-        uit.set(naam, { volledigOp, laatsteMislukt: !succes, selectie: laag?.selectie ?? null });
+        const deelMislukt = Array.isArray(laag?.mislukt) && laag.mislukt.length > 0;
+        uit.set(naam, { volledigOp, laatsteMislukt: !succes || deelMislukt, selectie: laag?.selectie ?? null });
       } else if (volledigOp && (!bestaand.volledigOp || volledigOp > bestaand.volledigOp)) {
         bestaand.volledigOp = volledigOp;
       }
@@ -222,9 +279,12 @@ function urenSinds(iso: string | null, nu: Date): number | null {
   return Number.isFinite(t) ? (nu.getTime() - t) / 3_600_000 : null;
 }
 
+/** Of change_status of change_event deze eenheid oud kan maken. */
+export const heeftSignaal = (e: WekelijkseEenheid): boolean => WEKELIJKSE_EENHEDEN[e].soorten.length > 0 || WEKELIJKSE_EENHEDEN[e].gebeurtenissen.length > 0;
+
 /**
  * Stap 1 van het plan, zonder Google: wat hoe dan ook opgehaald wordt (eerste, alles, weekdag, verouderd,
- * mislukt), en welke eenheden de poort moet beslissen (`teBeslissen`).
+ * mislukt), en welke eenheden de poort moet beslissen (`teBeslissen`: alleen eenheden met een signaal, heeftSignaal).
  */
 export function planVooraf(inp: { clientId: string; nu: Date; volledig: boolean; stand: LaagStand }): { plan: LaagPlan; teBeslissen: WekelijkseEenheid[] } {
   const weekdag = weekdagVanKlant(inp.clientId) === dagIndex(inp.nu);
@@ -242,7 +302,9 @@ export function planVooraf(inp: { clientId: string; nu: Date; volledig: boolean;
     else if (weekdag && uren >= WEEKDAG_MIN_UUR) vast("weekdag");
     else {
       plan[e] = { ophalen: false, reden: "ongewijzigd", vorigeVolledigOp: vorige };
-      teBeslissen.push(e);
+      // Alleen wat change_status (of change_event) kan oud maken: de conversieacties (geen soorten) bepalen het
+      // vanaf-moment van de poort niet en kosten hem geen verzoek als ze de enige over zijn.
+      if (heeftSignaal(e)) teBeslissen.push(e);
     }
   }
   return { plan, teBeslissen };
@@ -258,7 +320,7 @@ export function gaqlTijd(ms: number): string {
  * nooit verder terug dan change_status toestaat. Null zonder eenheden om te beslissen (dan geen verzoek).
  */
 export function poortVanaf(plan: LaagPlan, teBeslissen: readonly WekelijkseEenheid[], nu: Date): string | null {
-  const tijden = teBeslissen.map((e) => Date.parse(plan[e].vorigeVolledigOp ?? "")).filter(Number.isFinite);
+  const tijden = teBeslissen.filter((e) => WEKELIJKSE_EENHEDEN[e].soorten.length > 0).map((e) => Date.parse(plan[e].vorigeVolledigOp ?? "")).filter(Number.isFinite);
   if (tijden.length === 0) return null;
   const vanaf = Math.min(...tijden) - TIJDZONE_MARGE_UUR * 3_600_000;
   return gaqlTijd(Math.max(vanaf, nu.getTime() - WIJZIGINGSSTATUS_MAX_DAGEN * DAG_MS));
@@ -271,20 +333,62 @@ export interface PoortUitkomst {
   afgekapt: boolean;
 }
 
+/** De wijzigingsgeschiedenis (change_event) van deze run, als tweede signaal naast de poort. */
+export interface GebeurtenisUitkomst {
+  /** Per wijziging de soort (change_event.change_resource_type) en het tijdstip (accounttijd). */
+  signalen: ReadonlyArray<{ soort: string; op: string }>;
+  /**
+   * Vanaf welk moment (ms, accounttijd als UTC gelezen) de lijst volledig is: -Infinity als niet afgekapt, het tijdstip
+   * van de oudste rij als hij op het paginaplafond stopte, +Infinity als de ophaal mislukte.
+   */
+  volledigVanaf: number;
+}
+
+/** Een change_event-ophaal (lib/api/google-ads.ts getChangeHistoryVoorSync) als GebeurtenisUitkomst. Puur. */
+export function gebeurtenissenUit(ch: { events: ReadonlyArray<{ resourceType: string; changeDateTime: string }>; afgekapt: boolean; paginas: number }): GebeurtenisUitkomst {
+  const signalen = ch.events.map((e) => ({ soort: e.resourceType, op: e.changeDateTime })).filter((s) => s.soort && s.op);
+  if (!ch.afgekapt) return { signalen, volledigVanaf: -Infinity };
+  if (ch.paginas === 0 || signalen.length === 0) return { signalen, volledigVanaf: Infinity };
+  return { signalen, volledigVanaf: Math.min(...signalen.map((s) => accountTijd(s.op)).filter(Number.isFinite)) };
+}
+
+/** "YYYY-MM-DD HH:MM:SS[.ffffff]" (accounttijd) als ms, alsof het UTC is; de marge vangt het verschil op. */
+const accountTijd = (op: string): number => Date.parse(`${op.slice(0, 19).replace(" ", "T")}Z`);
+
 /**
- * Stap 2: de poort beslist de rest. Null (de poort faalde of werd niet gevraagd): ophalen. Afgekapt: ophalen.
- * Een eenheid zonder soorten (conversieacties) blijft overgeslagen: change_status dekt hem niet.
+ * Stap 2: de poort en de wijzigingsgeschiedenis beslissen de rest. Poort null (gefaald): ophalen. Afgekapt: ophalen.
+ * Een soort die change_status niet kent (UNKNOWN, of nieuwer dan v23): elke eenheid met soorten ophalen. Een eenheid
+ * met `gebeurtenissen` (AD) ook als change_event zo'n wijziging noemt, of als change_event niet volledig is tot de grens.
+ * Een eenheid zonder enig signaal (conversieacties) blijft overgeslagen.
  */
-export function planNaPoort(plan: LaagPlan, teBeslissen: readonly WekelijkseEenheid[], poort: PoortUitkomst | null, poortFout: string | null = null): LaagPlan {
+export function planNaPoort(
+  plan: LaagPlan, teBeslissen: readonly WekelijkseEenheid[], poort: PoortUitkomst | null, poortFout: string | null = null,
+  gebeurtenissen: GebeurtenisUitkomst | null = null,
+): LaagPlan {
   const uit = { ...plan } as LaagPlan;
+  const bekend = new Set(CHANGE_STATUS_SOORTEN_V23.filter((x) => x !== "UNKNOWN" && x !== "UNSPECIFIED"));
   for (const e of teBeslissen) {
     const def = WEKELIJKSE_EENHEDEN[e];
-    if (def.soorten.length === 0) continue;
-    if (!poort) { uit[e] = { ...plan[e], ophalen: true, reden: `poort mislukt${poortFout ? ` (${poortFout.slice(0, 160)})` : ""}` }; continue; }
-    if (poort.afgekapt) { uit[e] = { ...plan[e], ophalen: true, reden: "poort afgekapt (10.000 wijzigingen)" }; continue; }
+    if (!heeftSignaal(e)) continue;
     const grens = Date.parse(plan[e].vorigeVolledigOp ?? "") - TIJDZONE_MARGE_UUR * 3_600_000;
-    const raak = poort.signalen.find((s) => def.soorten.includes(s.soort) && Date.parse(`${s.op.slice(0, 19).replace(" ", "T")}Z`) > grens);
-    if (raak) uit[e] = { ...plan[e], ophalen: true, reden: `wijziging: ${raak.soort} (${raak.op.slice(0, 16)})` };
+    const ophalen = (reden: string) => { uit[e] = { ...plan[e], ophalen: true, reden }; };
+    if (def.soorten.length > 0) {
+      if (!poort) { ophalen(`poort mislukt${poortFout ? ` (${poortFout.slice(0, 160)})` : ""}`); continue; }
+      if (poort.afgekapt) { ophalen("poort afgekapt (10.000 wijzigingen)"); continue; }
+      const na = poort.signalen.filter((s) => accountTijd(s.op) > grens);
+      const raak = na.find((s) => def.soorten.includes(s.soort));
+      if (raak) { ophalen(`wijziging: ${raak.soort} (${raak.op.slice(0, 16)})`); continue; }
+      const onbekend = na.find((s) => !bekend.has(s.soort));
+      if (onbekend) { ophalen(`wijziging van een onbekende soort: ${onbekend.soort} (${onbekend.op.slice(0, 16)})`); continue; }
+    }
+    if (gebeurtenissen) {
+      const soorten = [...def.soorten, ...def.gebeurtenissen];
+      const raak = gebeurtenissen.signalen.find((s) => soorten.includes(s.soort) && accountTijd(s.op) > grens);
+      if (raak) { ophalen(`wijziging (wijzigingsgeschiedenis): ${raak.soort} (${raak.op.slice(0, 16)})`); continue; }
+      if (def.gebeurtenissen.length > 0 && !(gebeurtenissen.volledigVanaf <= grens)) { ophalen("wijzigingsgeschiedenis niet volledig tot de vorige ophaal"); continue; }
+    } else if (def.gebeurtenissen.length > 0) {
+      ophalen("wijzigingsgeschiedenis niet gelezen");
+    }
   }
   return uit;
 }
@@ -303,11 +407,28 @@ function maandTerug(iso: string, n: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-/** De conversievertraging in dagen: client_settings.conversion_lag_days als die een positief getal is, anders 30; hoogstens 90. */
-export function conversieLagDagen(instelling: unknown): number {
-  const n = typeof instelling === "number" ? instelling : Number(instelling);
-  if (instelling == null || !Number.isFinite(n) || n <= 0) return STANDAARD_CONVERSIE_LAG_DAGEN;
-  return Math.min(MAX_CONVERSIE_LAG_DAGEN, Math.ceil(n));
+/** Een rij uit ads_conversion_actions (migratie 127), alleen wat het conversievenster nodig heeft. */
+export interface ConversieactieVenster {
+  conversion_action_id?: unknown;
+  primary_for_goal?: unknown;
+  click_through_lookback_window_days?: unknown;
+}
+
+/**
+ * Het conversievenster in dagen voor de maandlaag: het langste click_through_lookback_window_days van de GESELECTEERDE
+ * acties (de conversieselectie van de klant, client_settings.conversion_actions), zonder selectie van de PRIMAIRE
+ * acties (primary_for_goal); anders 30 (ook zonder tabel of bij een leesfout: `acties` null); hoogstens 90. Puur.
+ * Veld: https://developers.google.com/google-ads/api/fields/v23/conversion_action
+ * (conversion_action.click_through_lookback_window_days, ook in v26).
+ */
+export function conversieVensterDagen(acties: readonly ConversieactieVenster[] | null, geselecteerd: readonly string[] | undefined): number {
+  if (!acties || acties.length === 0) return STANDAARD_CONVERSIEVENSTER_DAGEN;
+  const keuze = geselecteerd && geselecteerd.length > 0
+    ? acties.filter((a) => geselecteerd.includes(String(a.conversion_action_id ?? "")))
+    : acties.filter((a) => a.primary_for_goal === true);
+  const dagen = keuze.map((a) => Number(a.click_through_lookback_window_days)).filter((n) => Number.isFinite(n) && n > 0);
+  if (dagen.length === 0) return STANDAARD_CONVERSIEVENSTER_DAGEN;
+  return Math.min(MAX_CONVERSIEVENSTER_DAGEN, Math.ceil(Math.max(...dagen)));
 }
 
 /** De selectie van de maandlaag: de conversieacties en de checkoutindeling (anders kloppen de oude maanden niet). */
@@ -325,11 +446,11 @@ export interface MaandBesluit {
 /**
  * Het venster van de maandvragen. Volledig (volledigStart) bij een eerste of "alles"-sync, zonder stand, bij een
  * andere selectie, op de weekdagnacht (ouder dan 20 uur), na 7 dagen of na een mislukte maandsync; anders vanaf de
- * 1e van de maand waarin (vandaag - conversievertraging) valt, en nooit later dan de 1e van de vorige maand. Puur.
+ * 1e van de maand waarin (vandaag - conversievenster) valt, en nooit later dan de 1e van de vorige maand. Puur.
  */
 export function planMaandvenster(inp: {
   clientId: string; nu: Date; volledigStart: string; eind: string; volledig: boolean;
-  stand: EenheidStand | null; selectie: string; lagDagen: number;
+  stand: EenheidStand | null; selectie: string; vensterDagen: number;
 }): MaandBesluit {
   const vol = (reden: string): MaandBesluit => ({ start: inp.volledigStart, volledig: true, reden });
   if (inp.volledig) return vol("alles");
@@ -340,11 +461,11 @@ export function planMaandvenster(inp: {
   if ((inp.stand?.selectie ?? null) !== inp.selectie) return vol("selectie gewijzigd");
   if (uren >= MAX_DAGEN_ZONDER_VOLLEDIG * 24) return vol("verouderd");
   if (weekdagVanKlant(inp.clientId) === dagIndex(inp.nu) && uren >= WEEKDAG_MIN_UUR) return vol("weekdag");
-  const terug = new Date(Date.parse(`${inp.eind}T00:00:00Z`) - inp.lagDagen * DAG_MS).toISOString().slice(0, 10);
+  const terug = new Date(Date.parse(`${inp.eind}T00:00:00Z`) - inp.vensterDagen * DAG_MS).toISOString().slice(0, 10);
   const vorigeMaand = maandTerug(inp.eind, 1);
   const kandidaat = eersteVanMaand(terug < vorigeMaand ? terug : vorigeMaand);
   const start = kandidaat < inp.volledigStart ? inp.volledigStart : kandidaat;
-  return { start, volledig: start === inp.volledigStart, reden: `lopende en vorige maand, conversievertraging ${inp.lagDagen} dagen` };
+  return { start, volledig: start === inp.volledigStart, reden: `lopende en vorige maand, conversievenster ${inp.vensterDagen} dagen` };
 }
 
 // ── Voor de lezers (datastand, feitenblad) ────────────────────────────────────
@@ -374,6 +495,22 @@ export function bronStanden(stand: LaagStand, nu: Date): BronStand[] {
   ];
 }
 
+/**
+ * Wat een lezer (feitenblad, landingspagina-audit) meekrijgt. Puur.
+ *   - geen lezing (`res` null, bv. een terugtest: de stand is die van vandaag, niet van de peildatum): undefined;
+ *   - een leesfout: null (het feitenblad zegt dan één keer dat de stand onbekend is);
+ *   - GEEN ENKELE geregistreerde Google-sync (geen sync_runs: demo- en toets-klanten, die geseed worden): undefined.
+ *     Dan is er geen wekelijkse laag en geen oude stand; "stand onbekend" zou voor geseede data niet kloppen en de
+ *     evaluatieset en de toetsset veranderen (review stap "Weeklaag", punt 7);
+ *   - anders per bron de datum.
+ */
+export function bronStandenVoorLezer(res: { stand: LaagStand; fout: string | null } | null, nu: Date): BronStand[] | null | undefined {
+  if (!res) return undefined;
+  if (res.fout) return null;
+  if (res.stand.size === 0) return undefined;
+  return bronStanden(res.stand, nu);
+}
+
 /** Eén zin per bron, voor het feitenblad en de datastand. */
 export function bronStandTekst(b: BronStand): string {
   if (!b.standVan) return `${b.label}: stand onbekend (nog geen volledige ophaal geregistreerd)`;
@@ -381,4 +518,16 @@ export function bronStandTekst(b: BronStand): string {
   return b.soort === "wekelijks"
     ? `${b.label}: stand van ${b.standVan} (${oud}); wekelijks ververst en direct na een gemelde wijziging`
     : `${b.label}: laatst volledig opgehaald op ${b.standVan} (${oud})`;
+}
+
+/**
+ * De standregel van één bron voor een lezer die er acties op bouwt (de landingspagina-audit: de eindadressen uit
+ * google_ads_ad_meta; review stap "Weeklaag", punt 8). undefined (geen Google-sync, terugtest): geen regel. null (de
+ * stand niet te lezen): "stand onbekend". Puur.
+ */
+export function standRegelVoorBron(standen: readonly BronStand[] | null | undefined, dataset: WekelijkseEenheid): string | null {
+  if (standen === undefined) return null;
+  const b = standen?.find((x) => x.dataset === dataset);
+  if (!b) return `${WEKELIJKSE_EENHEDEN[dataset].label}: stand onbekend (niet te lezen); noem hem niet als die van vandaag`;
+  return bronStandTekst(b);
 }

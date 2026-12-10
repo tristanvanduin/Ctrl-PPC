@@ -52,7 +52,6 @@ import { ruimVastgelopenRunsOp } from "@/lib/scheduler/vastgelopen-runs";
 import { triggerLiteCrossChannelSynthesisIfReady } from "@/lib/analysis/auto-cross-channel-trigger";
 import { actieveTerugtest } from "@/lib/terugtest/actief";
 import { leesPeildatum, leesMaxEuro, terugtestWeigering } from "@/lib/terugtest/peildatum";
-import { bronStanden, bronStandTekst, leesLaagStand } from "@/lib/sync/wekelijkse-laag";
 import { vereisTerugtestToegang } from "@/lib/terugtest/toegang";
 import { draaiTerugtest } from "@/lib/terugtest/run";
 
@@ -113,13 +112,6 @@ async function runGoogleWeeklyAnalysis(supabase: SupabaseClient, apiKey: string,
   ]);
 
   const { goalsSection, accountType } = clientCtx;
-
-  // De campagne-instellingen komen uit de wekelijkse laag van de sync (lib/sync/wekelijkse-laag.ts): de prompt noemt de
-  // datum van de laatste volledige ophaal, zodat de analyse geen oude stand als die van vandaag leest. Een leesfout of
-  // een terugtest: "stand onbekend".
-  const metaStand = actieveTerugtest() ? { stand: new Map(), fout: "terugtest" } : await leesLaagStand(supabase, clientId);
-  const metaBron = bronStanden(metaStand.fout ? new Map() : metaStand.stand, analyseNu()).find((b) => b.dataset === "ads_campaign_metadata");
-  const metaStandRegel = `Stand: ${metaBron ? bronStandTekst(metaBron) : "onbekend"}.`;
 
   // ── De voorberekende weekfeiten (lib/analysis/advies-cijferpoort.ts) ─────────────────────────
   //
@@ -377,7 +369,6 @@ ${toPromptTable(campaignResult.data ?? [])}
 \`\`\`
 
 ## Campagne-instellingen (dagbudget en biedstrategie -- voor de Budget vs. Vraag-analyse)
-${metaStandRegel}
 \`\`\`
 ${toPromptTable(campaignMetaResult.data ?? [])}
 \`\`\`
@@ -437,7 +428,7 @@ ${step3.output}`),
     reliability: weeklyReliability,
     // Wat het model aan cijfers KREEG, voor de brondata-toets. Geen modeluitvoer: niet de
     // eerdere stappen, niet het geheugen of de maandoverdracht.
-    bronFeiten: [goalsSection, targetText, dimAvailText, reliabilityText, enrichment.strategicContext, enrichment.leadingIndicators, enrichment.sectorBenchmarks, enrichment.changeHistory, enrichment.geoContext, weekTabel, lopendeWeek, zoektermRijen, campaignResult.data, campaignMetaResult.data, metaStandRegel, impressionShareResult.data],
+    bronFeiten: [goalsSection, targetText, dimAvailText, reliabilityText, enrichment.strategicContext, enrichment.leadingIndicators, enrichment.sectorBenchmarks, enrichment.changeHistory, enrichment.geoContext, weekTabel, lopendeWeek, zoektermRijen, campaignResult.data, campaignMetaResult.data, impressionShareResult.data],
     onPhase: async (phaseKey, message) => {
       await updateProgressPhase(supabase, { jobId, phaseKey, message });
     },

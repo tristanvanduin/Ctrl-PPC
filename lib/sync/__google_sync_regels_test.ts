@@ -62,7 +62,7 @@ console.log("\nA2. Budget en benutting alleen voor de lopende maand");
 console.log("\nA2. De wijzigingsgeschiedenis: 30 dagen, doorbladeren, en de vlag afgekapt in de syncrun");
 {
   const orch = bron("lib/sync/orchestrator.ts");
-  check("de sync haalt de wijzigingen via getChangeHistoryVoorSync", /getChangeHistoryVoorSync\(credentials, customerId\)/.test(orch) && /ads_change_history: \["getChangeHistoryVoorSync"\]/.test(orch));
+  check("de sync haalt de wijzigingen via getChangeHistoryVoorSync", /getChangeHistoryVoorSync\(credentials, customerId(?:, nuDatum)?\)/.test(orch) && /ads_change_history: \["getChangeHistoryVoorSync"\]/.test(orch));
   check("de dataset krijgt afgekapt (ook false)", /chResultaat\.afgekapt = chRaw\.afgekapt/.test(orch));
   const ga = bron("lib/api/google-ads.ts");
   const voorSync = ga.slice(ga.indexOf("export async function getChangeHistoryVoorSync"));

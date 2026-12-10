@@ -25,6 +25,7 @@ import { saveLandingAuditHypotheses, type LandingAuditItem } from "@/lib/analysi
 import { today } from "@/lib/reporting-date";
 import { verbruikCredit, controleerSaldo } from "@/lib/analysis/credit-costs";
 import { vereisKlantToegangUitBody } from "@/lib/auth/server";
+import { bronStandenVoorLezer, leesLaagStand, standRegelVoorBron } from "@/lib/sync/wekelijkse-laag";
 import {
   eis, alleRijen, dataFoutNaarResponse,
   laatsteAfgeslotenMaandStart, afgeslotenMaandenTerugStart, maandStart, maandSleutel,
@@ -67,8 +68,11 @@ async function fetchPageHtml(url: string): Promise<string | null> {
   }
 }
 
-function renderAuditMarkdown(results: UrlAuditResult[], analysisMonth: string, assetsMonth: string | null): string {
+function renderAuditMarkdown(results: UrlAuditResult[], analysisMonth: string, assetsMonth: string | null, eindadresStand: string | null): string {
   const lines: string[] = [`# Landing-page en offer-audit`, "", `Basis: de ads in de best converterende ad-groepen van ${analysisMonth}.`, ""];
+  // De eindadressen komen uit google_ads_ad_meta, die de sync wekelijks ververst (lib/sync/wekelijkse-laag.ts): de
+  // audit zegt van wanneer, zodat een voorstel nooit stilletjes op een oud eindadres rust.
+  if (eindadresStand) lines.push(`Eindadressen: ${eindadresStand}.`, "");
   // De ad-copy komt uit de jongste maand van de ASSET-tabel; loopt die uiteen met de
   // keyword-maand, dan hoort de lezer dat te weten (sloop-audit 1 sep 2026).
   if (assetsMonth != null && assetsMonth !== analysisMonth) {
@@ -305,7 +309,8 @@ export async function POST(request: NextRequest) {
   }
 
   // ── 5. Render, opslag, response. ──
-  const markdown = renderAuditMarkdown(results, latestMonth, assetsMaand);
+  const eindadresStand = standRegelVoorBron(bronStandenVoorLezer(await leesLaagStand(supabase, clientId), new Date()), "google_ads_ad_meta");
+  const markdown = renderAuditMarkdown(results, latestMonth, assetsMaand, eindadresStand);
   const { error: saveError } = await saveAnalysisOutputSection({
     supabase,
     row: {

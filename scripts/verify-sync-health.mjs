@@ -13,6 +13,7 @@
 // >= 30u een waarschuwing.
 
 import { createClient } from "@supabase/supabase-js";
+import { deelDatasetsIn, overgeslagenTekst } from "./sync-gezondheid-datasets.mjs";
 
 const SYNC_STALE_FAIL_HOURS = 48;
 const SYNC_STALE_WARN_HOURS = 30;
@@ -93,16 +94,16 @@ async function checkClient(clientId) {
     else if (run.status === "partial") add("warn", "laatste run partieel", `status partial op ${run.started_at}`);
     else add("ok", "laatste run", `status ${run.status} op ${run.started_at}`);
 
-    const results = Array.isArray(run.dataset_results) ? run.dataset_results : [];
-    const failed = results.filter((d) => d && d.success === false);
-    const empty = results.filter((d) => d && d.success === true && (d.rows ?? 0) === 0);
-    const okCount = results.filter((d) => d && d.success === true).length;
+    // De uitsplitsing staat in scripts/sync-gezondheid-datasets.mjs (getest): een dataset die de wekelijkse laag
+    // oversloeg, telt niet als "0 rijen" maar krijgt een eigen regel met de datum.
+    const { failed, leeg: empty, overgeslagen, okCount, totaal } = deelDatasetsIn(run.dataset_results);
 
-    add("info", "datasets in laatste run", `${okCount}/${results.length} geslaagd`);
+    add("info", "datasets in laatste run", `${okCount}/${totaal} geslaagd`);
     for (const d of failed) add("fail", `dataset gefaald: ${d.name}`, d.error || "onbekende fout");
     if (empty.length > 0) {
       add("warn", "datasets met 0 rijen", empty.map((d) => d.name).join(", ") + " (kan legitiem zijn: bv. geen PMax of geen breakdowns)");
     }
+    if (overgeslagen.length > 0) add("info", "overgeslagen (wekelijkse laag, ongewijzigd)", overgeslagenTekst(overgeslagen));
   }
 
   return findings;

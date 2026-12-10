@@ -82,7 +82,7 @@ This section applies to all data Ctrl PPC receives through Google APIs after a u
 * assets (images, videos and texts, with their URLs) with their performance, and placements: the websites, apps and videos where ads were shown;
 * search terms with their performance, and the search term categories of Performance Max;
 * at every sync, the changes made in the account in the last 30 days (change history), including the email address of the user who made a change.
-* at a sync, which kinds of account items (such as campaigns, budgets, ads, assets and exclusions) have changed since the last full retrieval, with only the kind and the time, without content and without the user; this way we only retrieve settings that rarely change again when they have changed, and otherwise once a week.
+* at a sync, which kinds of account items (such as campaigns, ad groups, ads, assets and exclusions) have changed since the last full retrieval, with only the kind and the time, without content and without the user; this way we only retrieve settings that rarely change again when they have changed, and otherwise once a week.
 
 From Google Analytics 4 and Google Search Console, if connected, we read aggregated reports on visits, conversions and search performance of the client's website, including the search queries and pages from Search Console.
 

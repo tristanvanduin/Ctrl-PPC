@@ -2369,7 +2369,13 @@ const CHANGE_EVENT_VELDEN = `change_event.change_date_time,
         change_event.user_email,
         campaign.name`;
 
+// AD sinds 10 december 2026 (review stap "Weeklaag", punt 9): het bewerken van een advertentie (eindadres, tekst,
+// afbeeldingen) via AdService; change_status kent daar geen soort voor, en de wekelijkse laag (lib/sync/wekelijkse-laag.ts)
+// gebruikt hem als signaal voor google_ads_ad_meta en google_ads_image_assets. Waarde van
+// change_event.change_resource_type in v23 en v26: https://developers.google.com/google-ads/api/fields/v23/change_event
+// en .../v26/change_event. Geen nieuwe resource en geen nieuw veld: dezelfde vraag, één soort meer (0 operaties).
 const CHANGE_EVENT_SOORTEN = `
+          'AD',
           'CAMPAIGN',
           'AD_GROUP',
           'AD_GROUP_AD',
@@ -2496,8 +2502,10 @@ export async function getChangeHistoryVoorSync(
 // within the past 90 days" en "must include a LIMIT clause set to at most 10,000 results"
 // (https://developers.google.com/google-ads/api/docs/change-status). Alleen resource_type en het tijdstip, geen
 // inhoud en geen gebruiker. Eén verzoek (één operatie). Een fout gooit: de aanroeper haalt dan alles op
-// (lib/sync/wekelijkse-laag.ts). De IN-lijst staat letterlijk hier (de enumtoets in lib/api/__gaql_enums_test.ts
-// leest hem) en is WEKELIJKS_WIJZIGINGSSOORTEN; die toets legt ze ook naast elkaar.
+// (lib/sync/wekelijkse-laag.ts). NOT IN en niet IN: zo komen UNKNOWN (een soort die pas in een latere versie bestaat)
+// en elke nieuwe soort vanzelf mee, zonder op UNKNOWN te filteren; planNaPoort maakt dan alles oud. De NOT IN-lijst
+// staat letterlijk hier (de enumtoets in lib/api/__gaql_enums_test.ts leest hem) en is WIJZIGINGSSOORTEN_ZONDER_EENHEID;
+// die toets legt ze ook naast elkaar.
 export const WIJZIGINGSSTATUS_LIMIET = 10_000;
 
 export async function getGewijzigdeSoorten(
@@ -2513,7 +2521,7 @@ export async function getGewijzigdeSoorten(
     FROM change_status
     WHERE change_status.last_change_date_time >= '${vanaf}'
       AND change_status.last_change_date_time <= '${isoDatum(nu)} 23:59:59'
-      AND change_status.resource_type IN ('AD_GROUP', 'AD_GROUP_AD', 'AD_GROUP_ASSET', 'AD_GROUP_CRITERION', 'ASSET', 'CAMPAIGN', 'CAMPAIGN_BUDGET', 'CAMPAIGN_CRITERION', 'CAMPAIGN_SHARED_SET', 'SHARED_SET')
+      AND change_status.resource_type NOT IN ('AD_GROUP_BID_MODIFIER', 'ASSET_GROUP', 'ASSET_SET', 'CAMPAIGN_ASSET', 'CAMPAIGN_ASSET_SET', 'CAMPAIGN_BUDGET', 'COMBINED_AUDIENCE', 'CUSTOMER_ASSET')
     ORDER BY change_status.last_change_date_time DESC
     LIMIT ${WIJZIGINGSSTATUS_LIMIET}
   `);

@@ -402,7 +402,7 @@ export async function datastandVoorKlant(supabase: SupabaseClient, clientId: str
 
 // ── De stand van de wekelijkse laag en de maandlaag (lib/sync/wekelijkse-laag.ts) ──────────────
 //
-// Sinds 10 december 2026 haalt de Google-sync wat zelden verandert (campagne-instellingen, uitsluitingen,
+// Sinds 10 december 2026 haalt de Google-sync wat zelden verandert (uitsluitingen,
 // advertenties, afbeeldingsassets, de lijst van conversieacties) wekelijks op, en de afgesloten maanden ook. Per
 // bron: wanneer laatst volledig opgehaald. Leeg bij een leesfout (`fout`), nooit stil "vers".
 

@@ -27,7 +27,7 @@ import {
   onbekendDoelenBlok,
 } from "@/lib/prompts/monthly-v2";
 import { bouwFeitenblad } from "@/lib/analysis/maand-v3/feitenblad";
-import { bronStanden, leesLaagStand } from "@/lib/sync/wekelijkse-laag";
+import { bronStandenVoorLezer, leesLaagStand } from "@/lib/sync/wekelijkse-laag";
 import { accounttypeUitDiagnose, bewijsIds, breukBevestigd, diagnoseRegels, koppelDiagnoses, sectorbenchmarkToegestaan, stelDiagnoses, verliestabelRegels } from "@/lib/analysis/maand-v3/diagnose";
 import { onbesprokenVerliesposten, pasDiagnosepoortToe, type DiagnosePoortRapport } from "@/lib/analysis/maand-v3/diagnosepoort";
 import { kiesActies, renderKlantFormat, STAPPEN_KOP } from "@/lib/analysis/maand-v3/format";
@@ -2500,10 +2500,11 @@ Verwacht deze maand: ${targetResult.monthlyExpected[lastCompleteMonth - 1]?.conv
     const productStand = productdataStand(productData as Record<string, unknown>[], (productDimensiesRes.data ?? []) as Record<string, unknown>[]);
     // De wekelijkse laag en de maandlaag van de sync (lib/sync/wekelijkse-laag.ts): per bron de datum van de laatste
     // volledige ophaal, als B-feit op het blad. Een leesfout: null (het blad zegt dan dat de stand onbekend is). In een
-    // terugtest niet: de stand is die van vandaag, niet van de peildatum.
+    // terugtest niet (de stand is die van vandaag, niet van de peildatum), en zonder enige Google-sync (demo, toets-*:
+    // geseede data, geen sync_runs) ook niet: bronStandenVoorLezer.
     const laagStandRes = actieveTerugtest() ? null : await leesLaagStand(supabase, clientId);
     if (laagStandRes?.fout) logger.warn("[monthly] stand van de wekelijkse laag niet gelezen; het feitenblad zegt dat hij onbekend is", { clientId, fout: laagStandRes.fout });
-    const bronStandenVoorBlad = !laagStandRes ? undefined : laagStandRes.fout ? null : bronStanden(laagStandRes.stand, analyseNu());
+    const bronStandenVoorBlad = bronStandenVoorLezer(laagStandRes, analyseNu());
 
     // Het feitenblad (blok B1, lib/analysis/maand-v3/): elk getal dat de analyse mag noemen, door code
     // uitgerekend uit dezelfde rijen die de stappen krijgen, met een id. De stappen krijgen hun deel in
