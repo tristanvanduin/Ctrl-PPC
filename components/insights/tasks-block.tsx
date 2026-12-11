@@ -15,6 +15,7 @@ import { BRAND_NAME } from "@/lib/branding/brand";
 import { useTruncatedList, MeerKnop } from "@/components/ui/disclosure";
 import { EERST_CONTROLEREN_TITEL } from "@/lib/analysis/advies-cijferpoort";
 import { Uitleg } from "@/components/ui/uitleg";
+import { ernstLabel, toonAnalyseTekst, toonAnalyseTitel, toonDatum } from "@/lib/weergave/analysetekst";
 
 /** Hoeveel AI-taken standaard zichtbaar zijn voordat "Toon N meer" verschijnt -- zonder limiet
  *  liep deze lijst (ongefilterd, geen scroll-container zoals de legacy-takenlijst eronder wel
@@ -490,20 +491,22 @@ export function TasksBlock({ clientId, selectedInsightId, refreshKey, channel }:
                 <div className="min-w-0 flex-1">
                   <button onClick={() => toggleExpanded(at.id)} className="flex items-start gap-1.5 w-full text-left group">
                     {isOpen ? <ChevronDown className="w-3.5 h-3.5 text-muted-foreground shrink-0 mt-0.5" /> : <ChevronRight className="w-3.5 h-3.5 text-muted-foreground shrink-0 mt-0.5" />}
-                    <span className={`text-sm font-medium text-brand-gray flex-1 group-hover:text-brand-blue-ink ${isOpen ? "" : "truncate"}`}>{at.title}</span>
+                    {/* line-clamp-2 en niet truncate: drie taken die pas na 60 tekens verschillen, lazen
+                        als drie dezelfde regels (visuele ronde #6). */}
+                    <span className={`text-sm font-medium text-brand-gray flex-1 group-hover:text-brand-blue-ink ${isOpen ? "" : "line-clamp-2"}`} title={toonAnalyseTitel(at.title)}>{toonAnalyseTitel(at.title)}</span>
                   </button>
                   {isOpen && (
-                    <span className="text-xs text-muted-foreground block mt-1 ml-5">{at.description}</span>
+                    <span className="text-xs text-muted-foreground block mt-1 ml-5">{toonAnalyseTekst(at.description)}</span>
                   )}
-                  <div className="flex items-center gap-2 mt-1.5 ml-5">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-1.5 ml-5">
                     {/* Een taak van een advies dat de cijferpoort tegenhield: een controle, geen ingreep. */}
                     {at.title.startsWith(EERST_CONTROLEREN_TITEL) && (
                       <span data-advies-status="eerst-controleren" className="text-micro font-semibold px-1.5 py-0.5 rounded bg-amber-100 text-amber-900">
                         Eerst controleren
                       </span>
                     )}
-                    <span className={`text-micro font-semibold uppercase px-1.5 py-0.5 rounded ${PRIORITY_COLORS[at.priority] ?? ""}`}>
-                      {at.priority}
+                    <span className={`text-micro font-semibold px-1.5 py-0.5 rounded ${PRIORITY_COLORS[at.priority] ?? ""}`}>
+                      {ernstLabel(at.priority)}
                     </span>
                     <span className="text-micro text-muted-foreground">
                       {ACTION_TYPE_LABELS[at.action_type] ?? at.action_type}
@@ -514,8 +517,8 @@ export function TasksBlock({ clientId, selectedInsightId, refreshKey, channel }:
                       </span>
                     )}
                     {at.due_date && (
-                      <span className="text-micro text-muted-foreground">
-                        Deadline: {at.due_date}
+                      <span className="text-micro text-muted-foreground whitespace-nowrap">
+                        Deadline: {toonDatum(at.due_date)}
                       </span>
                     )}
                   </div>
