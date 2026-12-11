@@ -421,7 +421,9 @@ hoogstens `MAX_EERSTE_SYNCS_PER_NACHT` nooit geprobeerde klanten mee (Google-quo
 bureaus van vóór deze bouw (besluit eigenaar 8 december 2026): bestaande klanten blijven, en elke run voegt de
 actieve accounts toe die nog geen klant zijn, behalve wat een mens oversloeg of uitzette. De eerste sync overdag
 heeft één ingang, `planEersteSync` (`lib/sync/eerste-sync.ts`), na handmatig én automatisch toevoegen; de browser
-start geen eigen reeks. Uitleg, beslistabellen en de open vragen (A6: de quota laat conservatief gerekend geen
+start geen eigen reeks. Een account dat al bij een ANDER bureau staat, wordt sinds 11 december 2026 gewoon een eigen
+klant van dit bureau (gedeelde accounts, hieronder): de ontdekking en de accountlijst kijken alleen naar rijen van het
+eigen bureau, er is geen `ander_bureau` meer. Uitleg, beslistabellen en de open vragen (A6: de quota laat conservatief gerekend geen
 ruimte meer voor bestaande klanten op Explorer-toegang): `docs/google-accountkeuze.md`, "Automatisch toevoegen".
 
 ## Auto-Apply: bijna alles uit
@@ -457,17 +459,45 @@ op 11 december 2026 (nagekeken: de tabellen en de drie indexen `*_een_klant_per_
 modus, scherm met voorbeeld, 503 op schrijven); de proef ertegen: `bash scripts/proef-137/proef.sh`
 (wegwerp-Postgres, met zelftest; niet in de poorten). Het grootboek is via de API alleen voor het platform leesbaar; de
 domeincontrole ziet het platform in de bel en in Beheer, "Datastand per klant". Met 137 weigert de oude weg per klant
-(`/api/kanaal-koppeling`) een koppeling uit het grootboek (409). De wekelijkse domeincontrole
+(`/api/kanaal-koppeling`) een koppeling uit het grootboek van het EIGEN bureau (409). "Bezet" geldt sinds 11 december
+2026 alleen binnen het bureau (gedeelde accounts, hieronder): `leesKoppelRijen` leest alleen de eigen klanten; de
+database doet dat pas met migratie 142 (NIET GEDRAAID), tot dan houdt de index van 137 een tweede bureau op hetzelfde
+account tegen. De wekelijkse domeincontrole
 (`/api/cron/kanaal-domeincontrole`) staat niet in `vercel.json`. Een nieuw gelezen veld bij een platform: eerst
 paragraaf 2.2 in beide talen, dan G16 in `lib/juridisch/__juridisch_test.ts` (op gedrag: wat bewaard wordt). Regels,
 drempels en open punten: `docs/kanalen-koppelen.md`.
 
 ## Gedeelde accounts tussen bureaus
 
-Besluit eigenaar (11 december 2026): deelt bureau B een account met bureau A, dan ziet B die klant alleen met wat in B
-is opgehaald; de historie en analyses van A nooit. Nu krijgt B het account niet (`ander_bureau`, of "bezet" bij de
-andere kanalen): geen lek, wel een blokkade. Ontwerp (nog niet gebouwd): een eigen `client_id` per bureau per gedeeld
-account.
+Besluit eigenaar (11 december 2026), letterlijk: "als het account in je mcc zit mag je de google data ophalen, maar je
+mag niet de inzichten die ctrl ppc heeft voor dat specifieke account bij bureau a zien." "Mag B weten dat het gedeeld
+is? Nee zeker niet." "Elk bureau betaalt voor zijn eigen klanten." "nooit verplaatsen, alleen de API uitlezen waar dat
+MCC toegang tot heeft. Ongeacht of er iets dubbel staat." Learnings zijn privé, per bureau.
+
+GEBOUWD (11 december 2026). Bureau B krijgt voor een Google-account dat al bij A staat een EIGEN klant: eigen
+`client_id`, eigen rij in `accounts`, eigen syncdata met B's eigen token, eigen analyses vanaf dag 1. De scheiding zit
+in de sleutel: alles hangt aan `client_id`, en onder B's id is nooit iets van A geschreven.
+
+- **Het klant-id**: elke NIEUWE Google-klant (elk bureau, gedeeld of niet) heet `gads-<nummer>-<bureausleutel>`
+  (`lib/tenancy/google-klant-id.ts`; de sleutel is het begin van het bureau-id). Bestaande klanten houden
+  `gads-<nummer>` (geen datamigratie). Een achtervoegsel alleen bij het tweede bureau zou zelf het signaal zijn: het
+  id staat in elke URL.
+- **Nooit afleiden**: het klantnummer staat in `accounts.external_id` (`externAccountId`, `klantVanId`; in de browser
+  `googleAdsCustomerId`). `client-data` neemt `client_id`, de overview `clientIds`, de zoektermanalyse alleen
+  `client_id`. `lib/__geen_klantid_afleiding_test.ts` faalt op `` `gads-${ ``, `replace("gads-")`, `startsWith("gads-")`
+  buiten de lijst met reden.
+- **Geen signaal**: de accountlijst en de ontdekking lezen alleen rijen van het eigen bureau (in de database), dus
+  hetzelfde antwoord, dezelfde volgorde en evenveel lezingen of A het account heeft of niet. Bij Meta, LinkedIn en
+  Microsoft is "bezet" alleen binnen het bureau (`leesKoppelRijen`, `oudeWegGeblokkeerd`). Toetsen: T-L4 en T-K14 in
+  `__google_accountkeuze_test.ts`, T-AO1b in `__google_automatisch_test.ts`, X1-X6 in `__kanalen_route_test.ts`, en
+  `lib/tenancy/__gedeelde_accounts_test.ts` (eigen klant, geen lezing van A, sync per bureautoken).
+- **Platformbreed tellen**: God View, de churn per segment en de benchmarkdekking tellen een account één keer
+  (`lib/benchmark/gedeeld.ts`: het oudste exemplaar; voor de analyse van een klant zijn eigen exemplaar). Per bureau
+  (Code Rood, kosten, quotum, macrotrends, datastand) bewust dubbel: elk bureau synct en betaalt zijn eigen klant.
+- **Migratie 142** (NIET GEDRAAID, `scripts/migrations/142_gedeelde_accounts.sql`): uniek (agency_id, source,
+  external_id) op accounts, `agency_id` in de drie koppeltabellen (trigger uit accounts), de indexen "een account bij
+  een klant" van 137 per bureau. Zonder 142 werkt alles, behalve dat de database bij Meta, LinkedIn en Microsoft een
+  tweede bureau op hetzelfde account nog tegenhoudt ("bezet"). Proef: `bash scripts/proef-142/proef.sh`.
 
 **Geen terugval op het token van het platform, ook niet voor Meta, LinkedIn en Microsoft** (11 december 2026, review
 C1). `*CredentialsVoorKlant` geeft zonder bruikbare bureaukoppeling null, de nachtsync slaat zo'n klant over

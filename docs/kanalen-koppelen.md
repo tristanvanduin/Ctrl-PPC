@@ -18,7 +18,8 @@ controle **niet gepland**.
    voorstellen bevestigen". Bij de klant (Instellingen van de klant) staat alleen welke kanalen er hangen, met een link.
 6. **Veiligheid**: elke koppeling in het grootboek (`kanaal_koppelingen`: wie of wat, wanneer, kans, bewijs), met één klik
    ongedaan; in de database "één account bij één klant" (uniek per platform op het account-id, ook in de drie
-   koppeltabellen) en "alleen het eigen bureau" (trigger en functies); de wekelijkse domeincontrole zet zijn uitkomst
+   koppeltabellen; met migratie 142 PER BUREAU: twee bureaus mogen elk een eigen klant op hetzelfde account hebben,
+   besluit eigenaar 11 december 2026, `docs/gedeelde-accounts.md`) en "alleen het eigen bureau" (trigger en functies); de wekelijkse domeincontrole zet zijn uitkomst
    per koppeling in het grootboek, en de platformbeheerder ziet afwijkingen in de meldingenbel en in Beheer, "Datastand
    per klant" (`lib/sync/platform-datastand.ts`); de melding via `notify` (alerts_log, Slack als ingesteld) noemt alleen
    het aantal, geen klant of domein. Gebruikers zien niets: het grootboek is via de API alleen voor het platform
@@ -129,7 +130,8 @@ grootboek staat te ontkoppelen of te wijzigen, en een account uit het grootboek 
 (`oudeWegGeblokkeerd`); dat gaat via het scherm Koppelingen. De melding verwijst naar "een beheerder van het bureau
 (iemand die alle klanten ziet)", niet naar het scherm zelf: dat scherm is alleen voor wie het hele bureau ziet
 (`toegangKoppelscherm`), en wie connection:manage heeft voor een deel van de klanten kan er niet in. Een account dat al bij een andere klant hangt (de unieke
-index, 23505) is een rustige 409 ("Dit account is al aan een andere klant gekoppeld."), geen databasemelding. Een
+index, 23505; in de code alleen een klant van het eigen bureau, in de database met 142 ook, zonder 142 nog over alle
+bureaus) is een rustige 409 ("Dit account is al aan een andere klant gekoppeld."), geen databasemelding. Een
 koppeling van vóór die blokkade die uit de pas loopt, markeert de matrix (`uitDePas`).
 
 ## Een klant verwijderen
