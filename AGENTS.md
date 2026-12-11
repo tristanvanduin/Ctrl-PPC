@@ -285,13 +285,22 @@ openzet, ook zonder bureau):
 2. In Supabase (Authentication): "Allow new users to sign up" aan, "Confirm email" aan, en
    `https://www.ctrlppc.com/auth/bevestigd` bij de Redirect URLs.
 
-Nog open naast die instellingen (geen voorwaarde in de code): besluiten over `scripts` (de scriptbibliotheek,
-leesbaar voor elke ingelogde, migratie 115); één keer alle policies `to authenticated using (true)` /
+Nog open naast die instellingen (geen voorwaarde in de code): één keer alle policies `to authenticated using (true)` /
 `auth.uid() is not null` nalopen (017, 081, 096, 115) en `scripts/gates.sh database` (rls-scheiding, bureaugrens)
 draaien met een vers aangemelde gebruiker zonder klanten.
 
 Voor de demovideo van de Google-verificatie hoeft signup niet open: het platform nodigt een nieuwe gebruiker uit voor
 een nieuw bureau, en de koppelflow is daarna dezelfde.
+
+## De scriptbibliotheek: uit
+
+Besluit eigenaar (11 december 2026): "Disable scriptbibliotheek voor nu." Dat beantwoordt de open vraag over `scripts`
+(leesbaar voor elke ingelogde, ook een vers aangemeld account zonder bureau, migratie 115). De vlag
+`SCRIPTBIBLIOTHEEK_AAN` in `lib/scripts/beschikbaar.ts` staat op false: geen ingang in zijbalk of palet, `/scripts`
+geeft een 404, `POST /api/data/scripts` een 404 (vóór de rechtencontrole, dus ook voor het platform). Migratie 140
+(NIET GEDRAAID) trekt het leesrecht van anon en authenticated in en haalt `scripts_lezen` weg; de tabel (0 rijen)
+blijft. Niets anders in de app gebruikt de tabel. `lib/scripts/__scriptbibliotheek_uit_test.ts` faalt op een ingang of
+route naar `/scripts` die niet achter de vlag staat. Weer aanzetten: de vlag, de terugweg van 140 en die test.
 
 ## Uitnodigen en aansluiten bij een bureau
 

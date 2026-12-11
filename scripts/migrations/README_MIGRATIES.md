@@ -202,6 +202,10 @@ registreert elke toegepaste migratie met checksum in schema_migrations.
   domeinvraag (bevestigde, niet gedeactiveerde of verwijderde beheerders). Zonder 139:
   uitnodigen zoals vóór 10 december, geen link, geen aansluitverzoek. Terugweg en nakijken in de kop. Proef tegen een
   wegwerp-Postgres: `bash scripts/proef-139/proef.sh` (met zelftest).
+- 140 scriptbibliotheek_dicht: NIET GEDRAAID (klaargezet 11 december 2026, besluit eigenaar "Disable scriptbibliotheek
+  voor nu"). Trekt elk recht van anon en authenticated op scripts in en haalt de policy scripts_lezen (115) weg; de
+  tabel (0 rijen) en de service-rol blijven. In de code staat de bibliotheek al uit (lib/scripts/beschikbaar.ts).
+  Terugweg en nakijken in de kop.
 
 ## De volgorde bij de O1-deploy
 

@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
+import { SCRIPTBIBLIOTHEEK_AAN } from "@/lib/scripts/beschikbaar";
 import { Settings, Building2, Search, FileCode2, FolderOpen, FolderClosed, ChevronDown, ChevronRight, MapPin, ListChecks, LayoutGrid , ShieldCheck, X, Crown } from "lucide-react";
 import { useState, useEffect, useCallback, useMemo, Suspense } from "react";
 import { useKlanten } from "@/lib/clients";
@@ -523,6 +524,8 @@ function SidebarInner() {
 
       {/* Bottom nav */}
       <div className="p-3 border-t border-white/10 space-y-0.5">
+        {/* De scriptbibliotheek staat uit (besluit eigenaar 11 december 2026, lib/scripts/beschikbaar.ts). */}
+        {SCRIPTBIBLIOTHEEK_AAN && (
         <Link
           href="/scripts"
           className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm transition-colors ${
@@ -534,6 +537,7 @@ function SidebarInner() {
           <FileCode2 className="w-4 h-4" />
           Scripts
         </Link>
+        )}
         {/* Beheer stond nergens in de navigatie: de pagina bestond wel maar was alleen bereikbaar
             door /admin in te typen. Een beheerscherm dat niemand kan vinden wordt niet gebruikt,
             en sinds het stoplicht voor bureaugebruik erop staat is dat een gemis.
