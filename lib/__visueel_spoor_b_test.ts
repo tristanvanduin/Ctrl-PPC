@@ -4,6 +4,7 @@
 // erbij, maar hebben een server met de nieuwe code nodig: die draait de orkestrator na de build.
 // Draaien: tsx --tsconfig ./tsconfig.json lib/__visueel_spoor_b_test.ts
 
+import "./__test_supabase_env"; // eerst: zie dat bestand
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createElement } from "react";
