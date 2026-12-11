@@ -126,7 +126,7 @@ import { TrackingAlert } from "./tracking-alert";
 import { CodeRoodBanner } from "./code-rood-banner";
 import { ClientNotes } from "./client-notes";
 import { kanaalbalkCookieRegel, reserveerKaartenrij, type BalkGeheugen } from "@/lib/overzicht/kaartenrij";
-import { SectieKopBijeen } from "@/components/ui/sectie";
+import { SECTIE_RUIMTE, SectieKopBijeen } from "@/components/ui/sectie";
 import { ClientReporting } from "./client-reporting";
 import { BrandThemeProvider } from "../branding/brand-theme-provider";
 import { BrandHeaderBar } from "../branding/brand-header-bar";
@@ -1178,11 +1178,18 @@ export function ClientDashboard({ client: clientVanPagina, bewaardeWeergave = nu
                   eigenaar). Op Alle kanalen tekent CrossChannelView het, onder Gezondheid en pacing.
                   Een viewer krijgt het logboek en Wat nu alleen als zijn geldende indeling ze toont
                   (kijkerZiet): anders weigert de route hem met een 403. */}
+              {/* Logboek en Wat nu zijn elk een eigen onderwerp: sectieruimte (40 px), net als het
+                  logboek op Alle kanalen (cross-channel-view.tsx). Zonder stonden ze 24 px onder de
+                  laatste sectie (uitlijningsmeting, 11 december 2026). */}
               {nieuweWeergave && kanaalOnder !== "blended" && kijkerZiet("logboek") && (
-                <OverzichtLogboek clientId={client.id} channel={channel} kanalen={kanalen ?? GEEN_KANALEN} onKies={setChannel} onBeoordeel={naarBeoordelen} herlees={blendedStand.perKanaalTab} />
+                <div className={SECTIE_RUIMTE} data-los-blok="logboek">
+                  <OverzichtLogboek clientId={client.id} channel={channel} kanalen={kanalen ?? GEEN_KANALEN} onKies={setChannel} onBeoordeel={naarBeoordelen} herlees={blendedStand.perKanaalTab} />
+                </div>
               )}
               {nieuweWeergave && (standaardOpmaak || kanaalOnder !== "blended") && kijkerZiet("watnu") && (
-                <OverzichtWatNu clientId={client.id} channel={channel} onBeoordeel={naarBeoordelen} herlees={blendedStand.perKanaalTab} />
+                <div className={SECTIE_RUIMTE} data-los-blok="watnu">
+                  <OverzichtWatNu clientId={client.id} channel={channel} onBeoordeel={naarBeoordelen} herlees={blendedStand.perKanaalTab} />
+                </div>
               )}
               {/* Onderaan het Overzicht (Alle kanalen en elk kanaal): het paneel bij "Blok toevoegen". */}
               {aanpasDoel !== null && <VoegBlokToeLink onOpen={() => openPaneel("toevoegen")} />}
@@ -1379,7 +1386,7 @@ export function ClientDashboard({ client: clientVanPagina, bewaardeWeergave = nu
               client-scope overal): niet op Instellingen of Bestanden, dat zijn pure
               configuratieschermen waar een notitieblok niet hoort (feedbackronde 21 augustus). */}
           {activeTab !== "settings" && activeTab !== "files" && (
-            <div className="mt-10">
+            <div className={SECTIE_RUIMTE} data-los-blok="notities">
               <ClientNotes clientId={client.id} />
             </div>
           )}
@@ -1576,12 +1583,12 @@ function InsightsTab({ clientId, onSopError, kanalen }: { clientId: string; onSo
       {analysisChannel === "google" && (
         <>
           <CollapsiblePanel id="analyse-kern-google" icon={<Layers className="w-4 h-4 text-brand-blue-ink" />} title="Kern-analyses" uitleg="Losse analyses, direct uit de data." meta={<CreditBalanceBadge />}>
-            <div className="p-4">
+            <div className="p-5">
               <StandaloneAnalyses clientId={clientId} />
             </div>
           </CollapsiblePanel>
           <CollapsiblePanel id="analyse-verdieping-google" defaultOpen={false} icon={<Search className="w-4 h-4 text-brand-blue-ink" />} title="Verdieping" uitleg="Funnel, KPI-verhoudingen, video/PMax, markten.">
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 p-4">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 p-5">
               <SignalAnalysisCard
                 clientId={clientId}
                 endpoint="/api/analysis/google-funnel"
@@ -1621,14 +1628,14 @@ function InsightsTab({ clientId, onSopError, kanalen }: { clientId: string; onSo
       {analysisChannel === "meta" && (
         <>
           <CollapsiblePanel id="analyse-kern-meta" icon={<Layers className="w-4 h-4 text-brand-blue-ink" />} title="Kern-analyses" uitleg="Creatives en structuur, direct uit de data.">
-            <div className="space-y-4 p-4">
+            <div className="space-y-4 p-5">
               <MetaCreativeAnalyses clientId={clientId} />
               {/* Deterministische structuur-analyse (plaatsing/leeftijd/device), direct uit de data. */}
               <ChannelStructureAnalysis clientId={clientId} channel="meta" />
             </div>
           </CollapsiblePanel>
           <CollapsiblePanel id="analyse-verdieping-meta" defaultOpen={false} icon={<Search className="w-4 h-4 text-brand-blue-ink" />} title="Verdieping" uitleg="Funnel, KPI-verhoudingen, Meta-signalen.">
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 p-4">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 p-5">
               <SignalAnalysisCard
                 clientId={clientId}
                 endpoint="/api/analysis/meta-funnel"
@@ -1659,13 +1666,13 @@ function InsightsTab({ clientId, onSopError, kanalen }: { clientId: string; onSo
       {analysisChannel === "linkedin" && (
         <>
           <CollapsiblePanel id="analyse-kern-linkedin" icon={<Layers className="w-4 h-4 text-brand-blue-ink" />} title="Kern-analyses" uitleg="Structuur, direct uit de data.">
-            <div className="p-4">
+            <div className="p-5">
               {/* Deterministische structuur-analyse (functie/seniority/industrie/bedrijfsgrootte), direct uit de data. */}
               <ChannelStructureAnalysis clientId={clientId} channel="linkedin" />
             </div>
           </CollapsiblePanel>
           <CollapsiblePanel id="analyse-verdieping-linkedin" defaultOpen={false} icon={<Search className="w-4 h-4 text-brand-blue-ink" />} title="Verdieping" uitleg="ICP-fit, funnel, KPI-verhoudingen, LinkedIn-signalen.">
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 p-4">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 p-5">
               <SignalAnalysisCard
                 clientId={clientId}
                 endpoint="/api/analysis/linkedin-icp-fit"
@@ -1707,7 +1714,7 @@ function InsightsTab({ clientId, onSopError, kanalen }: { clientId: string; onSo
               volumerem) zit in de maand-SOP zelf, als prepared facts. De Verdieping biedt wel de
               gedeelde KPI-verhoudingen. */}
           <CollapsiblePanel id="analyse-verdieping-microsoft" defaultOpen={false} icon={<Search className="w-4 h-4 text-brand-blue-ink" />} title="Verdieping" uitleg="KPI-verhoudingen.">
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 p-4">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 p-5">
               <SignalAnalysisCard
                 clientId={clientId}
                 endpoint="/api/analysis/kpi-relations"
@@ -1728,7 +1735,7 @@ function InsightsTab({ clientId, onSopError, kanalen }: { clientId: string; onSo
               hieronder. Bij een klant met alleen Google stonden ze er, zonder iets om te vergelijken. */}
           {kanalen.length > 1 ? (
             <CollapsiblePanel id="analyse-kern-blended" icon={<Layers className="w-4 h-4 text-brand-blue-ink" />} title="Sub-analyses" uitleg="Kanaaloverstijgend, uit één run.">
-              <div className="p-4">
+              <div className="p-5">
                 {/* Kanaaloverstijgend als losse sub-analyse-kaarten (net als de kanalen), uit één run. */}
                 <CrossChannelAnalyses clientId={clientId} />
               </div>
@@ -1747,7 +1754,7 @@ function InsightsTab({ clientId, onSopError, kanalen }: { clientId: string; onSo
               pagina. Bij één kanaal is elke aanbeveling per definitie van dat ene kanaal. */}
           {kanalen.length > 1 && (
             <CollapsiblePanel id="analyse-verdieping-blended" defaultOpen={false} icon={<Search className="w-4 h-4 text-brand-blue-ink" />} title="Kanaaloverstijgende synthese" uitleg="Eén synthese over alle kanalen samen: wat de kanalen elkaar doen en waar het budget het meest oplevert.">
-              <div className="p-4">
+              <div className="p-5">
                 <MasterSynthesisAnalysis clientId={clientId} />
               </div>
             </CollapsiblePanel>
@@ -1839,7 +1846,7 @@ function OutcomesTab({ clientId }: { clientId: string }) {
           eigen koptekst ("Inzichten"), dus geen dubbele Sectie-chrome eromheen.
           B18 (visuele ronde, #58): zonder Sectie ook zonder de bovenmarge van een Sectie, en dan
           plakte de kaart onder de wachtrij. De marge staat hier, gelijk aan die tussen secties. */}
-      <div className="mt-10" data-inzichten-ruimte="">
+      <div className={SECTIE_RUIMTE} data-inzichten-ruimte="">
         <InsightsBlock
           clientId={clientId}
           selectedInsightId={selectedInsightId}

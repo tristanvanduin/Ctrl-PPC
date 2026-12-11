@@ -118,6 +118,7 @@ export function BrandHeaderBar({
 
   return (
     <div
+      data-padding-eigen="de koptegel van de klant, geen inhoudskaart: een merkbalk met eigen maat"
       className="relative overflow-hidden rounded-xl border border-border"
       // Uit `theme` en niet uit de CSS-variabelen. Die variabelen worden pas op de root gezet
       // zódra de merkgegevens geladen zijn; tot dat moment is de gradient een ongeldige waarde en

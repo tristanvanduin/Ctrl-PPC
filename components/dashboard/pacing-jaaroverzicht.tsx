@@ -27,6 +27,7 @@
 // een (geschat) jaardoel toonde. In de plaats staat waar het jaardoel vandaan komt, en de voetregel
 // van de pacing zegt hier alleen waartegen vergeleken is (useBlendedPacing, naastJaardoel).
 
+import { KAART_KOP_BAND, KAART_KOP_ICOON, KAART_KOP_TITEL } from "@/components/ui/kaart-kop";
 import { useState } from "react";
 import { AlertTriangle, Check, Zap } from "lucide-react";
 import type { ClientHistoricalData } from "@/lib/types";
@@ -106,13 +107,14 @@ export function PacingJaaroverzicht({ data, forecast, perKanaal = null, dataStan
 
   return (
     <section aria-label={`Pacing en jaaroverzicht ${data.currentYear}${kanaalNaam ? `, ${kanaalNaam}` : ""}`} className="overflow-hidden rounded-xl border border-border bg-card shadow-sm">
-      <div className="px-5 pt-5">
-        <div className="mb-3 flex flex-wrap items-center gap-2">
-          <Zap className="h-4 w-4 text-brand-blue-ink" aria-hidden />
-          <h3 className="text-sm font-semibold uppercase tracking-wide text-brand-blue-ink">Pacing &amp; jaaroverzicht {data.currentYear}{titelToevoeging ? ` — ${titelToevoeging}` : ""}</h3>
-          <Vensterlabel soort="jaar" jaar={data.currentYear} />
-          <span className="ml-auto text-micro text-muted-foreground">{kanaalNaam ?? "alle kanalen samen"} · {tm}</span>
-        </div>
+      {/* De kopband van een inhoudskaart (components/ui/kaart-kop.ts). */}
+      <div className={KAART_KOP_BAND}>
+        <Zap className={KAART_KOP_ICOON} aria-hidden />
+        <h3 className={KAART_KOP_TITEL}>Pacing &amp; jaaroverzicht {data.currentYear}{titelToevoeging ? ` — ${titelToevoeging}` : ""}</h3>
+        <Vensterlabel soort="jaar" jaar={data.currentYear} />
+        <span className="ml-auto text-micro text-muted-foreground">{kanaalNaam ?? "alle kanalen samen"} · {tm}</span>
+      </div>
+      <div className="px-5 pt-4">
 
         {/* Een signaal dat om actie vraagt staat in de kaart, niet in de lade. */}
         <BudgetAdvies forecast={forecast} reeks={reeks} className="mb-3" />

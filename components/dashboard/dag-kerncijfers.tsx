@@ -68,6 +68,7 @@ export function DagKerncijfers({ cijfers, laden, taal = "omzet" }: { cijfers: Da
   const uitleg = dagUitleg(cijfers, staat.vergelijking.waarschuwingen);
   return (
     <section aria-label={`Kerncijfers over ${formatDagPeriode(staat.periode)}`} data-dagperiode
+      data-padding-eigen="kerncijfertegels tot aan de rand, zonder kopband"
       className="rounded-xl border border-border bg-card shadow-sm">
       {/* Hetzelfde raster en dezelfde nadruk als de tegels van PeriodSummary. */}
       <div className={drie ? "grid grid-cols-2 sm:grid-cols-3" : "grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5"}>

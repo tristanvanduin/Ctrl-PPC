@@ -1,5 +1,6 @@
 "use client";
 
+import { PACINGTEGEL, PACING_RIJEN } from "./pacing-tegel";
 import { pacingDuiding } from "@/lib/weergave/pacing-duiding";
 import { useMemo } from "react";
 import { Zap, TrendingUp, Calendar, Flag, Target } from "lucide-react";
@@ -120,7 +121,7 @@ export function ChannelPacing({ edition, stapelSmal = false, samenvatten = false
       {(() => {
       const ringen = (
         <>
-        <div className={ringcel}>
+        <div className={`${ringcel} ${PACING_RIJEN}`}>
           <div className="relative">
             <PacingRing pct={pctVan(spendRatio)} color={spendKleur} size={ringMaat} />
             <div className="absolute inset-0 flex items-center justify-center">
@@ -136,7 +137,7 @@ export function ChannelPacing({ edition, stapelSmal = false, samenvatten = false
           </div>
         </div>
 
-        <div className={ringcel}>
+        <div className={`${ringcel} ${PACING_RIJEN}`}>
           <div className="relative">
             <PacingRing pct={pctVan(convRatio)} color={convKleur} size={ringMaat} />
             <div className="absolute inset-0 flex items-center justify-center">
@@ -155,8 +156,8 @@ export function ChannelPacing({ edition, stapelSmal = false, samenvatten = false
       );
       const tempo = (
         <>
-        <div className="flex flex-col justify-center border-l border-border pl-4">
-          <div className="flex items-center gap-1.5 mb-1">
+        <div className={PACINGTEGEL}>
+          <div className="flex items-center gap-1.5">
             <Calendar className="w-3.5 h-3.5 text-muted-foreground" />
             <p className="text-micro font-semibold text-muted-foreground uppercase tracking-wider">Tempo kosten</p>
           </div>
@@ -164,11 +165,11 @@ export function ChannelPacing({ edition, stapelSmal = false, samenvatten = false
             <span className="text-figure font-bold leading-none text-brand-gray">{eur(spendPerDag)}</span>
             <span className="text-micro text-muted-foreground">/dag</span>
           </div>
-          <p className="text-micro mt-1 text-muted-foreground">gemiddeld deze maand</p>
+          <p className="text-micro text-muted-foreground">gemiddeld deze maand</p>
         </div>
 
-        <div className="flex flex-col justify-center border-l border-border pl-4">
-          <div className="flex items-center gap-1.5 mb-1">
+        <div className={PACINGTEGEL}>
+          <div className="flex items-center gap-1.5">
             <TrendingUp className="w-3.5 h-3.5 text-muted-foreground" />
             <p className="text-micro font-semibold text-muted-foreground uppercase tracking-wider">Tempo {convLabel || "conversies"}</p>
           </div>
@@ -176,11 +177,11 @@ export function ChannelPacing({ edition, stapelSmal = false, samenvatten = false
             <span className="text-figure font-bold leading-none text-brand-gray">{fmt(convPerDag, 1)}</span>
             <span className="text-micro text-muted-foreground">/dag</span>
           </div>
-          <p className="text-micro mt-1 text-muted-foreground">gemiddeld deze maand</p>
+          <p className="text-micro text-muted-foreground">gemiddeld deze maand</p>
         </div>
 
-        <div className="flex flex-col justify-center border-l border-border pl-4">
-          <div className="flex items-center gap-1.5 mb-1">
+        <div className={PACINGTEGEL}>
+          <div className="flex items-center gap-1.5">
             <Flag className="w-3.5 h-3.5 text-muted-foreground" />
             <p className="text-micro font-semibold text-muted-foreground uppercase tracking-wider">Op dit tempo</p>
             {/* De methode van de eindstand achter een i bij het label (besluit eigenaar, 7 december
@@ -192,16 +193,16 @@ export function ChannelPacing({ edition, stapelSmal = false, samenvatten = false
             </Uitleg>
           </div>
           <span className="text-figure font-bold leading-none text-brand-gray">{eur(spendEindeMaand)}</span>
-          <p className="text-micro mt-1 text-muted-foreground">spend eind van de maand</p>
+          <p className="text-micro text-muted-foreground">spend eind van de maand</p>
         </div>
 
-        <div className="flex flex-col justify-center border-l border-border pl-4">
-          <div className="flex items-center gap-1.5 mb-1">
+        <div className={PACINGTEGEL}>
+          <div className="flex items-center gap-1.5">
             <Target className="w-3.5 h-3.5 text-muted-foreground" />
             <p className="text-micro font-semibold text-muted-foreground uppercase tracking-wider">Op dit tempo</p>
           </div>
           <span className="text-figure font-bold leading-none text-brand-gray">{fmt(convEindeMaand, 1)}</span>
-          <p className="text-micro mt-1 text-muted-foreground">{convLabel || "conversies"} eind van de maand</p>
+          <p className="text-micro text-muted-foreground">{convLabel || "conversies"} eind van de maand</p>
         </div>
         </>
       );

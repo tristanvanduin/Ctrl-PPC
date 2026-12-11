@@ -309,8 +309,8 @@ export function TodayFeed({ toonGodViewTeaser = false }: { toonGodViewTeaser?: b
 
         {/* Rechterkolom */}
         <aside className="space-y-4 lg:sticky lg:top-4">
-          <div className="bg-card rounded-xl border border-border shadow-sm p-4">
-            <div className="flex items-center justify-between mb-2.5">
+          <div className="bg-card rounded-xl border border-border shadow-sm px-4 py-3">
+            <div className="flex items-baseline justify-between mb-2.5">
               <h3 className="flex items-center gap-1.5 text-meta uppercase tracking-wider text-muted-foreground">
                 Mijn acties vandaag
                 <Uitleg label="Uitleg bij Mijn acties vandaag">Dezelfde feed, gefilterd op deadline vandaag of verlopen{feed.currentUser ? " of jouw naam" : ""}.</Uitleg>
@@ -331,7 +331,7 @@ export function TodayFeed({ toonGodViewTeaser = false }: { toonGodViewTeaser?: b
             )}
           </div>
 
-          <div className="bg-card rounded-xl border border-border shadow-sm p-4">
+          <div className="bg-card rounded-xl border border-border shadow-sm px-4 py-3">
             <h3 className="text-meta uppercase tracking-wider text-muted-foreground mb-3">Nieuw sinds gisteren</h3>
             {(["critical", "decision", "watch"] as FeedSeverity[]).map((k, idx) => (
               <div key={k} className={`flex justify-between text-[12.5px] py-1.5 ${idx > 0 ? "border-t border-border" : ""}`}>

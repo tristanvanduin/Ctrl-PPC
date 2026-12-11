@@ -130,7 +130,7 @@ export function GodViewPremium() {
   return (
     // Geen eigen max-w meer (B13): de pagina heeft één container, zie god-mode.tsx. De twee
     // tabellen staan pas vanaf xl naast elkaar (B11), daaronder onder elkaar op volle breedte.
-    <div className="min-w-0 space-y-5 rounded-2xl border-2 border-indigo-300/50 bg-card p-6 shadow-md relative overflow-hidden">
+    <div data-padding-eigen="de premiumkaart van God View: een eigen kaartsoort met dubbele rand en meer ruimte" className="min-w-0 space-y-5 rounded-2xl border-2 border-indigo-300/50 bg-card p-6 shadow-md relative overflow-hidden">
       <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-indigo-500 via-violet-500 to-indigo-500" />
       <div className="flex flex-wrap items-center gap-2">
         <Gem className="h-5 w-5 text-indigo-600" />

@@ -13,6 +13,7 @@ import { eersteGeenDoel, geenDoelZin, jaardoelTekst, metToelichting } from "@/li
 import { budgetStatus, KLEUR } from "@/lib/pacing/budget-status";
 import { Vensterlabel } from "@/components/ui/vensterlabel";
 import { RINGCEL, RING_SAMENGEVAT } from "./channel-pacing";
+import { PACINGTEGEL, PACING_RIJEN } from "./pacing-tegel";
 import { Uitklap } from "@/components/ui/disclosure";
 import { Uitleg } from "@/components/ui/uitleg";
 
@@ -295,7 +296,7 @@ export function PacingMonitorView({ data, edition, stapelSmal = false, samenvatt
       const ringen = (
         <>
         {/* Conversions pacing */}
-        <div className={ringcel}>
+        <div className={`${ringcel} ${PACING_RIJEN}`}>
           <div className="relative">
             <PacingRing pct={convHeeftDoel ? convPacingPct : 0} color={convColor} size={ringMaat} />
             <div className="absolute inset-0 flex items-center justify-center">
@@ -312,7 +313,7 @@ export function PacingMonitorView({ data, edition, stapelSmal = false, samenvatt
         </div>
 
         {/* Spend pacing */}
-        <div className={ringcel}>
+        <div className={`${ringcel} ${PACING_RIJEN}`}>
           <div className="relative">
             <PacingRing pct={spendHeeftDoel ? spendPacingPct : 0} color={spendColor} size={ringMaat} />
             <div className="absolute inset-0 flex items-center justify-center">
@@ -335,8 +336,8 @@ export function PacingMonitorView({ data, edition, stapelSmal = false, samenvatt
       const tempo = (
         <>
         {/* Daily run rate — conversions */}
-        <div className="flex flex-col justify-start border-l border-border pl-4">
-          <div className="flex items-center gap-1.5 mb-1">
+        <div className={PACINGTEGEL}>
+          <div className="flex items-center gap-1.5">
             <TrendingUp className="w-3.5 h-3.5 text-muted-foreground" />
             <p className="text-micro font-semibold text-muted-foreground uppercase tracking-wider">Tempo conversies</p>
           </div>
@@ -348,15 +349,15 @@ export function PacingMonitorView({ data, edition, stapelSmal = false, samenvatt
             // Feedback: "X nodig???" -- het ✗-teken vóór "Nodig" rendert onduidelijk (leest als
             // een losse letter X, niet als een kruisje). Woorden i.p.v. een dubbelzinnig
             // glyph -- kleur blijft de tweede, niet de enige drager van de status.
-            <p className={`text-micro mt-1 ${dailyConvRate >= convNeededPerDay ? "text-green-600" : "text-red-500"}`}>
+            <p className={`text-micro ${dailyConvRate >= convNeededPerDay ? "text-green-600" : "text-red-500"}`}>
               {dailyConvRate >= convNeededPerDay ? "Op tempo" : "Nog niet op tempo"} — nodig: {num(convNeededPerDay)}/dag
             </p>
           )}
         </div>
 
         {/* Daily run rate — spend */}
-        <div className="flex flex-col justify-start border-l border-border pl-4">
-          <div className="flex items-center gap-1.5 mb-1">
+        <div className={PACINGTEGEL}>
+          <div className="flex items-center gap-1.5">
             <Calendar className="w-3.5 h-3.5 text-muted-foreground" />
             <p className="text-micro font-semibold text-muted-foreground uppercase tracking-wider">Tempo kosten</p>
           </div>
@@ -365,7 +366,7 @@ export function PacingMonitorView({ data, edition, stapelSmal = false, samenvatt
             <span className="text-micro text-muted-foreground">/dag</span>
           </div>
           {spendNeededPerDay > 0 && (
-            <p className={`text-micro mt-1 ${dailySpendRate >= spendNeededPerDay * 0.9 ? "text-green-600" : "text-red-500"}`}>
+            <p className={`text-micro ${dailySpendRate >= spendNeededPerDay * 0.9 ? "text-green-600" : "text-red-500"}`}>
               {dailySpendRate >= spendNeededPerDay * 0.9 ? "Op tempo" : "Nog niet op tempo"} — nodig: {fmt(spendNeededPerDay)}/dag
             </p>
           )}
@@ -386,22 +387,22 @@ export function PacingMonitorView({ data, edition, stapelSmal = false, samenvatt
             "geschat jaardoel" alleen als het dat is: het standaarddoel, vorig jaar x 1,10 uit
             client-data/route.ts. Hier stond het altijd, ook naast een doel uit Instellingen (de ring
             ernaast zei "751 / 2.600"). De herkomst komt met de prognose mee (jaardoelTekst). */}
-        <div className="flex flex-col justify-start border-l border-border pl-4">
-          <div className="flex items-center gap-1.5 mb-1">
+        <div className={PACINGTEGEL}>
+          <div className="flex items-center gap-1.5">
             <Flag className="w-3.5 h-3.5 text-muted-foreground" />
             <p className="text-micro font-semibold text-muted-foreground uppercase tracking-wider">Op dit tempo</p>
           </div>
           <span className="text-figure font-bold leading-none text-brand-gray">{num(convLanding.opTempo)}</span>
           {convLanding.deelVanDoel !== null && (
-            <p className="text-micro mt-1 text-muted-foreground">
+            <p className="text-micro text-muted-foreground">
               {Math.round(convLanding.deelVanDoel * 100)}% van {conversieDoel.ingevoerd ? metToelichting(conversieDoel) : conversieDoel.naam}
             </p>
           )}
         </div>
 
         {convLanding.volgensPrognose !== null && (
-          <div className="flex flex-col justify-start border-l border-border pl-4">
-            <div className="flex items-center gap-1.5 mb-1">
+          <div className={PACINGTEGEL}>
+            <div className="flex items-center gap-1.5">
               <Target className="w-3.5 h-3.5 text-muted-foreground" />
               <p className="text-micro font-semibold text-muted-foreground uppercase tracking-wider">Volgens prognose</p>
               {/* De seizoensduiding achter een i bij dit label (besluit eigenaar, 7 december 2026:
@@ -415,7 +416,7 @@ export function PacingMonitorView({ data, edition, stapelSmal = false, samenvatt
               )}
             </div>
             <span className="text-figure font-bold leading-none text-brand-gray">{num(convLanding.volgensPrognose)}</span>
-            <p className="text-micro mt-1 text-muted-foreground">seizoen meegerekend</p>
+            <p className="text-micro text-muted-foreground">seizoen meegerekend</p>
           </div>
         )}
         </>

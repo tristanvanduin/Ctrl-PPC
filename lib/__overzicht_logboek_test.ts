@@ -643,7 +643,7 @@ async function main() {
       return gp > 0 && lb > gp && geo > lb;
     })());
     check("op een kanaal tekent het klantdashboard het onder het tabblad, alleen in de nieuwe weergave en voor een viewer alleen als zijn indeling het toont",
-      /\{nieuweWeergave && kanaalOnder !== "blended" && kijkerZiet\("logboek"\) && \(\s*<OverzichtLogboek[\s\S]*?herlees=\{blendedStand\.perKanaalTab\}/.test(dashboard));
+      /\{nieuweWeergave && kanaalOnder !== "blended" && kijkerZiet\("logboek"\) && \(\s*<div className=\{SECTIE_RUIMTE\} data-los-blok="logboek">\s*<OverzichtLogboek[\s\S]*?herlees=\{blendedStand\.perKanaalTab\}/.test(dashboard));
     check("... en het klantdashboard leest de data niet zelf", !/LogboekKaart|useLogboek/.test(dashboard));
     const [nieuw, oud] = (() => {
       const begin = dashboard.indexOf("{nieuweWeergave ? (");

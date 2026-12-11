@@ -13,7 +13,7 @@ import { ChannelPacing } from "./channel-pacing";
 import { ChannelMonthlyChart } from "./channel-monthly-chart";
 import { ChannelFairWeeks } from "./channel-fair-weeks";
 import { ChannelDataProvider } from "./channel-data-provider";
-import { Sectie, Deelkop } from "@/components/ui/sectie";
+import { Sectie, Deelkop, SECTIE_RUIMTE } from "@/components/ui/sectie";
 import { Vensterlabel } from "@/components/ui/vensterlabel";
 import { isDemoClient } from "@/lib/demo/demo-mode";
 import { KanaalOverzichtNieuw } from "./kanaal-overzicht-nieuw";
@@ -157,7 +157,12 @@ function MicrosoftViewRuw({ clientId, geoClone, edition, meerdereKanalen = true,
       {/* Het maandverloop volgt de gekozen periode en staat daarom ná de jaarblokken, niet er
           tussenin zoals tot fase 2. */}
       {/* kblok-oud:verloop */}
-      <ChannelMonthlyChart />
+      {/* Een los blok tussen twee secties: sectieruimte (40 px), zoals de verlopen van Google, Meta en
+          LinkedIn die in een Sectie staan. Zonder stond het 24 px onder "Jaar en beurs" en las het als
+          het laatste deel daarvan (uitlijningsmeting, 11 december 2026). */}
+      <div className={SECTIE_RUIMTE} data-los-blok="verloop">
+        <ChannelMonthlyChart />
+      </div>
 
       {/* kblok-oud:maandprestaties */}
       <Sectie

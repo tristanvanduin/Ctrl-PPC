@@ -30,7 +30,7 @@ export function KlantKanalenRegel({ clientId, kanalenMetData = null }: {
   const aan = kanalen.filter((k) => k.gekoppeld);
   const verlopen = aan.filter((k) => k.opnieuwKoppelen);
   return (
-    <div className="bg-card rounded-xl border border-border px-4 py-3 shadow-sm flex flex-wrap items-center justify-between gap-2 text-sm" data-klant-kanalen>
+    <div className="bg-card rounded-xl border border-border px-5 py-3 shadow-sm flex flex-wrap items-center justify-between gap-2 text-sm" data-klant-kanalen>
       <span className="min-w-0">
         {kanalenRegelTekst(aan.map((k) => k.platform), kanalenMetData, isDemoClientId(clientId))}
         {verlopen.length > 0 && <span className="text-amber-700"> ({verlopen.map((k) => LABEL[k.platform]).join(", ")}: toegang verlopen)</span>}

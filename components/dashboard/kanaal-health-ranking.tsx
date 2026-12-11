@@ -1,5 +1,6 @@
 "use client";
 
+import { KAART_KOP_BAND, KAART_KOP_ICOON, KAART_KOP_TITEL } from "@/components/ui/kaart-kop";
 import { useMemo } from "react";
 import { Activity, AlertTriangle } from "lucide-react";
 import { useClientDataState, useForecast } from "@/lib/client-data-provider";
@@ -227,9 +228,10 @@ export function KanaalHealthRanking({ clientId, kanalen, onderbouwingAchterKlik 
       : "niet beoordeeld: geen dagcijfers om een prognose op te bouwen";
 
   const kop = (
-      <div className="flex flex-wrap items-center gap-2 mb-4">
-        <Activity className="w-4 h-4 text-brand-blue-ink" />
-        <h3 className="text-sm font-semibold text-brand-blue-ink uppercase tracking-wide">Account Health per kanaal</h3>
+      // De kopband van een inhoudskaart (components/ui/kaart-kop.ts), zoals Spend per kanaal ernaast.
+      <div className={KAART_KOP_BAND}>
+        <Activity className={KAART_KOP_ICOON} aria-hidden />
+        <h3 className={KAART_KOP_TITEL}>Account Health per kanaal</h3>
         {/* Hoe de radar en de scores berekend zijn: achter de i (besluit eigenaar, 7 december 2026).
             Stond als alinea onder de onderbouwing. */}
         <Uitleg label="Uitleg bij Account Health per kanaal">
@@ -301,8 +303,8 @@ export function KanaalHealthRanking({ clientId, kanalen, onderbouwingAchterKlik 
   if (onderbouwingAchterKlik) {
     return (
       <div className="@container overflow-hidden rounded-xl border border-border bg-card shadow-sm">
-        <div className="px-5 pt-5">
-          {kop}
+        {kop}
+        <div className="px-5 pt-4">
           {/* De rangschikking: de sterkste bovenaan, kanalen zonder score onderaan met de reden.
               Een lijst en geen losse blokken: een schermlezer zegt dan hoeveel kanalen er staan. */}
           <ul className="flex flex-col gap-1.5 pb-4">
@@ -329,10 +331,11 @@ export function KanaalHealthRanking({ clientId, kanalen, onderbouwingAchterKlik 
   }
 
   return (
-    <div className="@container bg-card rounded-xl border border-border p-5 shadow-sm">
+    <div className="@container overflow-hidden bg-card rounded-xl border border-border shadow-sm">
       {kop}
-
-      {onderbouwing}
+      <div className="p-5">
+        {onderbouwing}
+      </div>
     </div>
   );
 }

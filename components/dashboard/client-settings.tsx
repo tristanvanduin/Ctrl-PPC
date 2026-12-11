@@ -418,7 +418,7 @@ export function ClientSettingsPanel({ clientId, clientName, kaarten, kanalenMetD
 
       {/* ── KPI Doelstellingen (bovenaan: waar stuurt de klant op) ── */}
       {toon("kpi") && (
-      <div className="bg-card rounded-xl border border-border p-6 shadow-sm">
+      <div className="bg-card rounded-xl border border-border p-5 shadow-sm">
         <div className="flex items-center gap-2 mb-5">
           <BarChart3 className="w-5 h-5 text-brand-blue-ink" />
           <h2 className="text-title font-semibold text-brand-blue-ink">KPI-doelstellingen</h2>
@@ -485,7 +485,7 @@ export function ClientSettingsPanel({ clientId, clientName, kaarten, kanalenMetD
 
       {/* ── Conversion Actions ── */}
       {toon("conversies") && (
-      <div className="bg-card rounded-xl border border-border p-6 shadow-sm">
+      <div className="bg-card rounded-xl border border-border p-5 shadow-sm">
         <div className="flex items-center justify-between gap-2 mb-4">
           <div className="flex min-w-0 items-center gap-2">
             <Target className="w-5 h-5 shrink-0 text-brand-blue-ink" />
@@ -587,7 +587,7 @@ export function ClientSettingsPanel({ clientId, clientName, kaarten, kanalenMetD
 
       {/* ── Sector & AOV ── */}
       {toon("sector") && (
-      <div className="bg-card rounded-xl border border-border p-6 shadow-sm">
+      <div className="bg-card rounded-xl border border-border p-5 shadow-sm">
         <div className="flex items-center gap-2 mb-5">
           <Building2 className="w-5 h-5 text-brand-blue-ink" />
           <h2 className="text-title font-semibold text-brand-blue-ink">Sector & Benchmarks</h2>
@@ -754,7 +754,7 @@ export function ClientSettingsPanel({ clientId, clientName, kaarten, kanalenMetD
         meta={<span className="text-meta text-muted-foreground">{conversionLagDays} dagen</span>}
         defaultOpen={false}
       >
-        <div className="p-6 pt-5">
+        <div className="p-5">
           <div className="flex items-center gap-3">
             <Input
               type="number"
@@ -786,7 +786,7 @@ export function ClientSettingsPanel({ clientId, clientName, kaarten, kanalenMetD
           : undefined}
         defaultOpen={false}
       >
-        <div className="p-6 pt-5">
+        <div className="p-5">
 
         {/* ── ACHT VELDEN ONDER ELKAAR IS ACHT KEER NEGENHONDERD PIXELS NIETS ────
             Dit was één rij per maand: een label van 64 pixels, een veld van 128, en dan de rest
@@ -852,7 +852,7 @@ export function ClientSettingsPanel({ clientId, clientName, kaarten, kanalenMetD
 
       {/* ── Landen configuratie ── */}
       {toon("landen") && (
-      <div className="bg-card rounded-xl border border-border p-6 shadow-sm">
+      <div className="bg-card rounded-xl border border-border p-5 shadow-sm">
         <div className="flex items-center gap-2 mb-4">
           <Globe className="w-5 h-5 text-brand-orange-ink" />
           <h2 className="text-title font-semibold text-brand-orange-ink">Actieve landen</h2>
@@ -916,7 +916,7 @@ export function ClientSettingsPanel({ clientId, clientName, kaarten, kanalenMetD
 
       {/* ── Merchant Center ── */}
       {toon("merchant") && (
-      <div className="bg-card rounded-xl border border-border p-6 shadow-sm">
+      <div className="bg-card rounded-xl border border-border p-5 shadow-sm">
         <div className="flex items-center gap-2 mb-5">
           <Globe className="w-5 h-5 text-brand-blue-ink" />
           <h2 className="text-title font-semibold text-brand-blue-ink">Merchant Center</h2>
@@ -979,7 +979,7 @@ export function ClientSettingsPanel({ clientId, clientName, kaarten, kanalenMetD
 
       {/* ── Client Logo ── */}
       {toon("logo") && (
-      <div className="bg-card rounded-xl border border-border p-6 shadow-sm">
+      <div className="bg-card rounded-xl border border-border p-5 shadow-sm">
         <div className="flex items-center gap-2 mb-4">
           <ImageIcon className="w-5 h-5 text-brand-blue-ink" />
           <h2 className="text-title font-semibold text-brand-blue-ink">Client Logo</h2>

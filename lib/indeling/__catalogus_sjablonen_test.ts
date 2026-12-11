@@ -111,8 +111,8 @@ console.log("[4] Standaard tegen de bron");
   check("nieuw: het logboek onder Gezondheid en pacing en de beurs, voor de markten", n.indexOf("logboek") === n.indexOf("beursweken") + 1 && n.indexOf("logboek") < n.indexOf("geo"));
   check("Beurs-sjabloon: pacing direct voor de beursweken", SJABLOON_BLOKKEN.beurs.indexOf("beursweken") === SJABLOON_BLOKKEN.beurs.indexOf("pacing") + 1);
   // kijkerZiet: een viewer alleen als de route hem de data geeft (lib/indeling/kijker-toegang.ts); voor andere rollen true.
-  check("Wat nu staat bij de standaard waar hij stond", /nieuweWeergave && \(standaardOpmaak \|\| kanaalOnder !== "blended"\) && kijkerZiet\("watnu"\) && \(\s*<OverzichtWatNu/.test(dash));
-  check("het logboek op een kanaaltabblad volgt kijkerZiet", /nieuweWeergave && kanaalOnder !== "blended" && kijkerZiet\("logboek"\) && \(\s*<OverzichtLogboek/.test(dash));
+  check("Wat nu staat bij de standaard waar hij stond", /nieuweWeergave && \(standaardOpmaak \|\| kanaalOnder !== "blended"\) && kijkerZiet\("watnu"\) && \(\s*<div className=\{SECTIE_RUIMTE\} data-los-blok="watnu">\s*<OverzichtWatNu/.test(dash));
+  check("het logboek op een kanaaltabblad volgt kijkerZiet", /nieuweWeergave && kanaalOnder !== "blended" && kijkerZiet\("logboek"\) && \(\s*<div className=\{SECTIE_RUIMTE\} data-los-blok="logboek">\s*<OverzichtLogboek/.test(dash));
 }
 
 // ── [5] de validator ──────────────────────────────────────────────────────────

@@ -32,6 +32,24 @@ import { Uitleg } from "@/components/ui/uitleg";
  */
 export const SectieKopBijeen = createContext(false);
 
+/**
+ * De ruimte boven een blok op SECTIENIVEAU: 40 px (mt-10). Eén maat per niveau (uitlijningsmeting,
+ * 11 december 2026): tussen secties en losse blokken die een eigen onderwerp zijn (het logboek, Wat
+ * nu, de kaart van de markten, To-do's en Notities) 40 px; binnen een sectie 16 px (`space-y-4`
+ * hieronder); de paginakop (kanaaltabs, kerncijferband, meldingen) staat in de `space-y-6` van het
+ * tabblad. Een los blok in die `space-y-6` krijgt deze klasse op zijn omhulsel; de 24 px van de
+ * broer erboven valt dan weg in de 40 (marges klappen samen). Zonder stond Wat nu 24 px onder de
+ * kaart erboven, en op een kanaaltabblad het logboek ook, waar de secties ervoor 40 px hadden.
+ */
+export const SECTIE_RUIMTE = "mt-10";
+
+/**
+ * Dezelfde 40 px, maar ONDER een los blok dat zelf wegvalt als het niets te tonen heeft (de T-minus
+ * Forecaster op Prognose, zonder beurzen: null). Wat erna komt is een Sectie met `eerste`, want hij
+ * staat ook bovenaan als het blok er niet is; zonder deze marge stond hij 24 px onder het blok.
+ */
+export const SECTIE_RUIMTE_ONDER = "mb-10";
+
 export function Sectie({
   icoon,
   titel,
@@ -54,7 +72,7 @@ export function Sectie({
   eerste?: boolean;
 }) {
   return (
-    <section className={eerste ? "" : "mt-10"}>
+    <section className={eerste ? "" : SECTIE_RUIMTE}>
       {/* flex-wrap: bij een brede `actie` (bv. vier campagnetype-knoppen) en weinig ruimte kon de
           titel/bijschrift-kolom (min-w-0) tot 0 breed uitgeknepen worden in plaats van dat de
           actie naar een eigen regel brak -- op een telefoonbreed scherm duwde dat de hele pagina

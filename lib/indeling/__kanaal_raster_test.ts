@@ -141,7 +141,12 @@ const sha = (t: string) => createHash("sha256").update(t).digest("hex");
 //
 // BASIS_COMMIT noemt de stand waar de hashes bij horen. Komt de wijziging in dezelfde commit als de nieuwe
 // hash, dan heeft die stand nog geen sha: noem dan de vorige commit plus wat erbij kwam, zoals hier.
-const BASIS_COMMIT = "a820be9 plus de herstelronde";
+//
+// Uitlijningsronde (11 december 2026), reden: in de vertrouwde weergave van Microsoft staat het
+// maandverloop in een omhulsel met sectieruimte (`<div className={SECTIE_RUIMTE} data-los-blok="verloop">`,
+// 40 px zoals de secties eromheen; scripts/check-uitlijning.mjs). Alleen opmaak, geen blok erbij of weg.
+// De vorige hash: MicrosoftViewRuw 338a4a35…; de rest ongewijzigd.
+const BASIS_COMMIT = "a820be9 plus de herstelronde en de uitlijningsronde";
 const BASIS: [string, string, string][] = [
   ["google-view.tsx", "function GoogleViewRuw(", "96196be524c1090e96debaed68eaaafa470179b8f70e35f6444b98d1f3c27f8a"],
   ["google-view.tsx", "export function GoogleCampagnes(", "63fd2b12e721fb715eba82009ba1ebcea272bf6e99639db6fb2fcb2627db8917"],
@@ -149,7 +154,7 @@ const BASIS: [string, string, string][] = [
   ["meta-view.tsx", "export function MetaCampagnes(", "d0ce0463c981ba508bd3105c6b229befa467d0b7030840d4153ff51e0b74d1c5"],
   ["linkedin-view.tsx", "function LinkedInViewRuw(", "d7af0e4057621bef4d67c832f3480f2acff935085893cec50313b78912486eb2"],
   ["linkedin-view.tsx", "export function LinkedInCampagnes(", "12b49aa5948cc89083bae533df68e40f7ebae465dc253b68b23a7d0936f29eee"],
-  ["microsoft-view.tsx", "function MicrosoftViewRuw(", "338a4a35b1cec286cc7b14d577894f291d738566333200f2919436c17b011836"],
+  ["microsoft-view.tsx", "function MicrosoftViewRuw(", "09b618ceaa546974194b3865deeb59a3fa660f97d58e53fe901497946ee49651"],
   ["microsoft-view.tsx", "export function MicrosoftCampagnes(", "1eeba6a22fbf03eb3767441bd8d36bd1f646255db449c9707ea72b315ae40416"],
   ["kanaal-overzicht-nieuw.tsx", "export function KanaalOverzichtNieuw(", "6a4d26048f482aec3444ac34097980b742de21490bd0dd8d0325d6d993cdddd5"],
   ["kanaal-overzicht-nieuw.tsx", "export function LadeInhoud(", "703d761443b587c0161be4fd62be6f24af23a3fdbe8d7849ab2131cfff883384"],
