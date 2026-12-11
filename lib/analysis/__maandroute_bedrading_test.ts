@@ -15,6 +15,7 @@ function check(naam: string, ok: boolean, detail = "") {
 }
 
 const src = readFileSync(new URL("../../app/api/analysis/monthly/route.ts", import.meta.url).pathname, "utf8");
+const bronnen = readFileSync(new URL("./maand-v3/bronnen-laden.ts", import.meta.url).pathname, "utf8");
 
 console.log("Jaar op jaar en de marktshift");
 check("de YoY-sectie komt uit de maandtabellen (formatMaandreeksSectie)", /accountYoySection = maandreeks\.reeks\.length > 0\s*\?\s*`\\n\\n\$\{formatMaandreeksSectie\(maandreeks, typeYoy\)\}`/.test(src));
@@ -29,11 +30,12 @@ console.log("\nPeriodes en segmenten");
 check("zoektermen per maand gepagineerd (laadZoektermenMaanden), niet de onbegrensde query", /const termsRes = await laadZoektermenMaanden\(supabase, clientId/.test(src) && !/from\("ads_search_terms_monthly"\)/.test(src));
 check("de MoM-claims worden nagerekend op de maandtabel", /momPerCampagne: momPerCampagne\(campaignData/.test(src));
 check("apparaat- en uuracties alleen boven de segmentdrempel", /segmentAdvies: \{\s*apparaten: apparatenMetAdvies\(deviceData/.test(src) && /kostenFocusmaand: kostenPerCampagneInMaand\(campaignData/.test(src));
-check("verspillende zoektermen alleen uit de focusmaand", /ads_search_terms_wasteful"\)\.select\("\*"\)\.eq\("client_id", clientId\)\.gte\("week_start"/.test(src));
+// Ronde 3: via de lezer van bronnen-laden.ts (met de focusmaand als ondergrens, en alle rijen).
+check("verspillende zoektermen alleen uit de focusmaand", /laadVerspillendeTermen\(supabase, clientId, periodEnd\.slice\(0, 7\), periodEnd\)/.test(src) && /ads_search_terms_wasteful"\)\.select\("\*"\)\.eq\("client_id", clientId\)\.gte\("week_start", `\$\{focusMaand\}-01`\)/.test(bronnen));
 check("en per term opgeteld", /verspillendeTermenInFocusmaand\(searchRes\.data/.test(src));
 check("de rangorde komt uit de maandtabel", /rangordeRegel\(zonderConversies\)/.test(src));
 check("geen 'top 30' boven 500 ruwe rijen meer", !/toPromptTable\(searchData\)/.test(src) && !/toPromptTable\(keywordData\)/.test(src));
-check("het uurschema: alle rijen en per dag en dagdeel", /alleRijen<Record<string, unknown>>\(\(van, tot\) => supabase\.from\("ads_ad_schedule_performance"\)/.test(src) && /formatSchemaSectie\(schemaSamenvatting\(scheduleData/.test(src));
+check("het uurschema: alle rijen (van het venster in de focusmaand) en per dag en dagdeel", /laadUurschema\(supabase, clientId/.test(src) && /alleRijen<Rij>\(\s*\(a, b\) => supabase\.from\("ads_ad_schedule_performance"\)/.test(bronnen) && /formatSchemaSectie\(schemaSamenvatting\(scheduleData/.test(src));
 check("apparaten met de drempel", /apparaatDrempelSectie\(deviceData/.test(src));
 check("geen weekclaim zonder weekdata", (src.match(/\$\{GEEN_WEEKDATA_INSTRUCTIE\}/g) ?? []).length >= 3 && /weekdataPerEntiteit: false/.test(src));
 

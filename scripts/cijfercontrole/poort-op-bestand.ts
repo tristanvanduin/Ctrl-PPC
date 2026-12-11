@@ -15,6 +15,10 @@ import { analyseerMaandreeks, type MaandbronRij } from "../../lib/analysis/maand
 import { campagneStrategieen } from "../../lib/analysis/actiepoort";
 import { normaliseerValuta } from "../../lib/format/bedrag";
 import { valutaDoorConstructie, VALUTA_TERUGVAL } from "../../lib/tenancy/klant-valuta";
+import { MAX_RIJEN_MAANDBRON } from "../../lib/analysis/maand-v3/bronnen-laden";
+
+/** De laatste dag van "JJJJ-MM". */
+const laatsteDag = (m: string): string => new Date(Date.UTC(Number(m.slice(0, 4)), Number(m.slice(5, 7)), 0)).toISOString().slice(0, 10);
 
 const argv = process.argv.slice(2);
 const arg = (naam: string): string | null => {
@@ -85,12 +89,14 @@ async function main(): Promise<void> {
     vraag(`select * from ads_keyword_performance_monthly where client_id=${k} and ${venster(-3)} order by month, id limit 25000`),
     vraag(`select * from ads_creative_performance where client_id=${k} and ${venster(-3)} order by impressions desc limit 100`),
     vraag(`select * from ads_audience_performance_monthly where client_id=${k} and ${venster(-3)} order by cost desc limit 100`),
-    vraag(`select * from ads_device_performance_monthly where client_id=${k} and ${venster(-3)} order by month limit 5000`),
+    // Zoals de lezers van de route (bronnen-laden.ts, ronde 3): apparaten alleen van het account, het uurschema alleen
+    // als zijn venster in de focusmaand valt, de producten allemaal (tot het plafond van de lezer).
+    vraag(`select * from ads_device_performance_monthly where client_id=${k} and level='account' and ${venster(-3)} order by month, id limit 5000`),
     vraag(`select * from ads_network_performance_monthly where client_id=${k} and ${venster(-3)} order by cost desc limit 100`),
     vraag(`select * from ads_country_monthly where client_id=${k} and ${venster(-6)} order by month limit 5000`),
-    vraag(`select * from ads_ad_schedule_performance where client_id=${k} limit 10000`),
+    vraag(`select * from ads_ad_schedule_performance where client_id=${k} and period_start >= '${maand}-01' and period_end <= '${laatsteDag(maand!)}' limit 10000`),
     vraag(`select * from ads_campaign_impression_share where client_id=${k} and ${venster(-6)} order by month limit 5000`),
-    vraag(`select * from ads_product_performance_monthly where client_id=${k} and ${venster(-3)} order by cost desc limit 200`),
+    vraag(`select * from ads_product_performance_monthly where client_id=${k} and ${venster(-3)} order by month, id limit ${MAX_RIJEN_MAANDBRON}`),
     vraag(`select currency from accounts where client_id=${k} limit 1`),
   ]);
   // Zoals de route (leesKlantValuta): de bekende valuta, anders de constructie, anders de terugval.
@@ -100,7 +106,7 @@ async function main(): Promise<void> {
   limiet("advertentie", "ads_creative_performance", advertenties, 100);
   limiet("doelgroep", "ads_audience_performance_monthly", doelgroepen, 100);
   limiet("netwerk", "ads_network_performance_monthly", netwerken, 100);
-  limiet("product", "ads_product_performance_monthly", producten, 200);
+  limiet("product", "ads_product_performance_monthly", producten, MAX_RIJEN_MAANDBRON);
   const invoer: FeitenInvoer = {
     focusMaand: maand!, valuta, account, campagnes, campagneMeta: meta, advertentiegroepen: groepen, zoektermen: termen, zoekwoorden,
     advertenties, apparaten, netwerken, doelgroepen, landen, schema, impressieAandeel: is, producten, afgekapt,

@@ -29,7 +29,9 @@ const stappen = [{ stepNumber: 6, stepName: "Product", model: "x" }, { stepNumbe
 const regel = dekkingsRegel(stappen, af) ?? "";
 check("de dekkingsregel noemt de afkapping als deels bekeken, in een eigen zin", /Deels bekeken: productprestaties \(stap 6\) \(alleen de 300 rijen met de hoogste kosten/.test(regel ?? "") && !/Ook niet bekeken: productprestaties/.test(regel ?? "") && !/\(deels:/.test(regel ?? ""), regel ?? "");
 const route = readFileSync("app/api/analysis/monthly/route.ts", "utf8");
-check("de maandroute geeft de limieten van stap 6, 7 en 8 aan de dekking", /afgekapteInvoer\(\[/.test(route) && /limiet: MAX_PRODUCT_RIJEN/.test(route) && /limiet: 500/.test(route));
+// Ronde 3: stap 7 en 8 komen uit de afkappingen van het blad (dekkingUitBlad, __bronnen_laden_test.ts); het plafond
+// van de prompt van stap 6 blijft een eigen regel.
+check("de maandroute geeft het plafond van stap 6 en de afkappingen van het blad aan de dekking", /afgekapteInvoer\(\[/.test(route) && /limiet: MAX_PRODUCT_RIJEN/.test(route) && /dekkingUitBlad\(feitenblad\.afgekapt/.test(route));
 check("een opgeteld totaal boven de limiet telt als afgekapt, ook als geladen kleiner lijkt", afgekapteInvoer([{ naam: "p", geladen: 120, limiet: 150, op: "kosten", afgekapt: true }]).length === 1
   && afgekapteInvoer([{ naam: "p", geladen: 150, limiet: 150, op: "kosten", afgekapt: false }]).length === 0);
 

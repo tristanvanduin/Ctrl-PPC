@@ -148,7 +148,7 @@ import { stap6ZonderData, shoppingKostenInMaand, ontbrekendeDimensies, afgekapte
 import { bouwSamenvatting, berekendBovenaan, nabewerkMaandrapport, keurMaandrapport, runTotalen } from "@/lib/analysis/maandrapport";
 import { momPerCampagne, kostenPerCampagneInMaand } from "@/lib/analysis/maand-logtoets";
 import { alleRijen } from "@/lib/analysis/db-veilig";
-import { afkappingBijLimiet, laadAdvertentiegroepenMaanden, laadConversieacties, laadProductLabels, laadZoekwoordenMaanden, productdataStand } from "@/lib/analysis/maand-v3/bronnen-laden";
+import { afkappingBijLimiet, duursteRijen, laadAccountWeken, laadAdvertentiegroepenMaanden, laadApparatenAccount, laadConversieacties, laadProductenMaanden, laadProductLabels, laadUurschema, laadVerspillendeTermen, laadZoekwoordenMaanden, dekkingUitBlad, MAX_PRODUCTRIJEN_RUW, productdataStand, uurschemaNietInPeriode, type Gelezen, type GelezenUurschema } from "@/lib/analysis/maand-v3/bronnen-laden";
 import { leesKlantfeiten } from "@/lib/memory/klantfeiten";
 import { actieSoort, conversieactiesUitRijen } from "@/lib/analysis/maand-v3/detectoren-blok-c-data";
 import type { Afkapping } from "@/lib/analysis/maand-v3/feitenblad";
@@ -2054,6 +2054,11 @@ export async function POST(request: NextRequest) {
       phaseKey: "fetch_data",
       message: "Analyse-data voor account, campagnes en dimensies ophalen...",
     });
+    // Een lezer die faalt, is "geen rijen" met een logregel, geen afgebroken run (zoals vóór ronde 3).
+    const leesFout = (bron: string) => (e: unknown): Gelezen => {
+      logger.warn(`[monthly] ${bron} niet geladen`, { clientId, fout: e instanceof Error ? e.message : String(e) });
+      return { data: [], afgekapt: false };
+    };
     const [
       accountRes, weeklyRes, campaignRes, adgroupRes, isRes, searchRes,
       accountYoyRes, campaignYoyRes, campaignMetaRes,
@@ -2064,9 +2069,9 @@ export async function POST(request: NextRequest) {
       usePreparedSummary
         ? Promise.resolve({ data: [] as Record<string, unknown>[] })
         : supabase.from("ads_account_monthly").select("*").eq("client_id", clientId).gte("month", periodStart).lte("month", periodEnd).order("month"),
-      usePreparedSummary
-        ? Promise.resolve({ data: [] as Record<string, unknown>[] })
-        : supabase.from("ads_account_weekly").select("*").eq("client_id", clientId).gte("week_start", monthsAgo(2)).lte("week_start", periodEnd).order("week_start"),
+      // Alleen hele weken tot en met het einde van de focusmaand, met waarde (ronde 3): de week van 30 november liep
+      // anders als week van november mee, en de weekverdeling binnen de maand had geen waarde.
+      laadAccountWeken(supabase, clientId, monthsAgo(2), periodEnd).catch(leesFout("accountweken")),
       usePreparedSummary
         ? Promise.resolve({ data: [] as Record<string, unknown>[] })
         : supabase.from("ads_campaign_monthly").select("*").eq("client_id", clientId).gte("month", periodStart).lte("month", periodEnd).order("month"),
@@ -2074,8 +2079,9 @@ export async function POST(request: NextRequest) {
       // groepen binnen (review B1, GO4). Het feitenblad rekent met deze rijen.
       laadAdvertentiegroepenMaanden(supabase, clientId, periodStart, periodEnd),
       supabase.from("ads_campaign_impression_share").select("*").eq("client_id", clientId).gte("month", monthsAgo(6)).lte("month", periodEnd).order("month"),
-      // Alleen de focusmaand: zonder dit filter kwamen er rijen uit de lopende maand mee (maandrun 8 december).
-      supabase.from("ads_search_terms_wasteful").select("*").eq("client_id", clientId).gte("week_start", `${periodEnd.slice(0, 7)}-01`).lte("week_start", periodEnd).order("cost", { ascending: false }).limit(500),
+      // Alleen de focusmaand: zonder dit filter kwamen er rijen uit de lopende maand mee (maandrun 8 december). Alle rijen
+      // (gepagineerd), niet de 500 duurste: bij de klant van de jury waren het er 894, en het blad wist dat niet.
+      laadVerspillendeTermen(supabase, clientId, periodEnd.slice(0, 7), periodEnd).catch(leesFout("verspillende zoektermen")),
       usePreparedSummary
         ? Promise.resolve({ data: [] as Record<string, unknown>[] })
         : supabase.from("ads_account_yoy").select("*").eq("client_id", clientId).lte("month", periodEnd).order("month"),
@@ -2086,17 +2092,19 @@ export async function POST(request: NextRequest) {
       // Dimensional data for new steps
       supabase.from("ads_creative_performance").select("*").eq("client_id", clientId).gte("month", monthsAgo(3)).lte("month", periodEnd).order("impressions", { ascending: false }).limit(100),
       supabase.from("ads_audience_performance_monthly").select("*").eq("client_id", clientId).gte("month", monthsAgo(3)).lte("month", periodEnd).order("cost", { ascending: false }).limit(100),
-      supabase.from("ads_device_performance_monthly").select("*").eq("client_id", clientId).gte("month", monthsAgo(3)).lte("month", periodEnd).order("month"),
+      // Alleen het account (level = 'account'): de tabel heeft per maand ook een rij per campagne en apparaat, en de tabel
+      // in de prompt van stap 10 telde het account zo twee keer (oktober 2026: 5 accountrijen plus 38 campagnerijen).
+      laadApparatenAccount(supabase, clientId, monthsAgo(3), periodEnd).catch(leesFout("apparaten")),
       supabase.from("ads_country_monthly").select("*").eq("client_id", clientId).gte("month", monthsAgo(6)).lte("month", periodEnd).order("month"),
       supabase.from("ads_country_yoy").select("*").eq("client_id", clientId).lte("month", periodEnd),
       supabase.from("ads_network_performance_monthly").select("*").eq("client_id", clientId).gte("month", monthsAgo(3)).lte("month", periodEnd).order("cost", { ascending: false }).limit(100),
-      // Alle uurcellen, niet de 200 duurste: van zondag 12-16 vielen er anders uren weg (maandrun 8 december).
-      alleRijen<Record<string, unknown>>((van, tot) => supabase.from("ads_ad_schedule_performance").select("*").eq("client_id", clientId).order("day_of_week").order("hour_of_day").order("campaign_id").order("id").range(van, tot), "ads_ad_schedule_performance", { max: 10_000 })
-        .then((r) => {
-          if (r.afgekapt) logger.warn("[monthly] uurschema afgekapt op 10.000 rijen; dag- en uurverdeling onvolledig", { clientId });
-          return { data: r.rijen };
-        }, (e: unknown) => { logger.warn("[monthly] uurschema niet geladen", e); return { data: [] as Record<string, unknown>[] }; }),
-      supabase.from("ads_product_performance_monthly").select("*").eq("client_id", clientId).gte("month", monthsAgo(3)).lte("month", periodEnd).order("cost", { ascending: false }).limit(200),
+      // Alle uurcellen, niet de 200 duurste (maandrun 8 december), en ALLEEN als het venster van de sync in de focusmaand
+      // valt: de sync schrijft één venster van veertien maanden tot vandaag, en stap 12 gaf daarop een oordeel "in
+      // november" (jury 11 december). Past het niet, dan geen rijen en "niet in deze periode beschikbaar".
+      laadUurschema(supabase, clientId, periodEnd.slice(0, 7), periodEnd)
+        .catch((e: unknown): GelezenUurschema => { logger.warn("[monthly] uurschema niet geladen", e); return { data: [], afgekapt: false, past: false, beschikbaar: null }; }),
+      // Alle productrijen van de drie maanden, niet de 200 duurste: het blad en de dekking weten nu of het er meer waren.
+      laadProductenMaanden(supabase, clientId, monthsAgo(3), periodEnd).catch(leesFout("producten per maand")),
       // Alle rijen, niet de 300 duurste: de matchtypevergelijking en het feitenblad tellen op over alle
       // zoekwoorden (8 december: EXACT november 9.526,61 uit 300 rijen, werkelijk 12.904,71; GO4 #21).
       laadZoekwoordenMaanden(supabase, clientId, monthsAgo(3), periodEnd),
@@ -2328,6 +2336,7 @@ export async function POST(request: NextRequest) {
     const countryYoyData = countryYoyRes.data ?? [];
     const networkData = networkRes.data ?? [];
     const scheduleData = scheduleRes.data ?? [];
+    if (scheduleRes.afgekapt) logger.warn("[monthly] uurschema afgekapt op zijn plafond; dag- en uurverdeling onvolledig", { clientId });
     const productData = productRes.data ?? [];
     const keywordData = keywordRes.data ?? [];
     const enrichedProductData = enrichedProductRes.data ?? [];
@@ -2483,9 +2492,14 @@ ${verwachtDezeMaandRegel(targetResult.monthlyExpected[lastCompleteMonth - 1])}` 
     zetAfgekapt("advertentie", afkappingBijLimiet("ads_creative_performance", creativeData, 100));
     zetAfgekapt("doelgroep", afkappingBijLimiet("ads_audience_performance_monthly", audienceData, 100));
     zetAfgekapt("netwerk", afkappingBijLimiet("ads_network_performance_monthly", networkData, 100));
-    zetAfgekapt("product", afkappingBijLimiet("ads_product_performance_monthly", productData, 200));
+    // Uit de lezer zelf (ronde 3): een bron die op zijn plafond stopte, niet "precies de limiet van de query".
+    if (productRes.afgekapt) zetAfgekapt("product", { bron: "ads_product_performance_monthly", geladen: productData.length, limiet: null });
     zetAfgekapt("regio", afkappingBijLimiet("ads_region_monthly", regioData, REGIO_LIMIET));
     if (termsRes.afgekapt) zetAfgekapt("zoekterm", { bron: "ads_search_terms_monthly", geladen: (termsRes.data ?? []).length, limiet: null });
+    // De verspillende zoektermen staan ook op niveau zoekterm: stopte hun lezer, dan is dat niveau onvolledig.
+    else if (searchRes.afgekapt) zetAfgekapt("zoekterm", { bron: "ads_search_terms_wasteful", geladen: (searchRes.data ?? []).length, limiet: null });
+    if (scheduleRes.afgekapt) zetAfgekapt("dag", { bron: "ads_ad_schedule_performance", geladen: scheduleData.length, limiet: null });
+    if (deviceRes.afgekapt) zetAfgekapt("apparaat", { bron: "ads_device_performance_monthly", geladen: deviceData.length, limiet: null });
     if (adgroupRes.afgekapt) zetAfgekapt("advertentiegroep", { bron: "ads_adgroup_monthly", geladen: adgroupData.length, limiet: null });
     if (keywordRes.afgekapt) zetAfgekapt("zoekwoordtype", { bron: "ads_keyword_performance_monthly", geladen: keywordData.length, limiet: null });
     const feitenblad = bouwFeitenblad({
@@ -3635,9 +3649,9 @@ ${toPromptTable(productenStap6.rijen)}
 ## Merchant snapshot status
 ${merchantSync.message}
 
-## Product Performance (ruw, laatste 3 maanden)
+## Product Performance (ruw, laatste 3 maanden${productData.length > MAX_PRODUCTRIJEN_RUW ? `; de ${MAX_PRODUCTRIJEN_RUW} duurste van ${productData.length} rijen, tel ze niet op` : ""})
 \`\`\`
-${toPromptTable(productData)}
+${toPromptTable(duursteRijen(productData as Record<string, unknown>[], MAX_PRODUCTRIJEN_RUW))}
 \`\`\``);
     }
 
@@ -3834,7 +3848,9 @@ ${apparaatDrempelSectie(deviceData as Record<string, unknown>[], analysisMonth)}
     // Per dag en dagdeel over ALLE uurcellen, met de echte periode in de kop en een minimum aantal
     // conversies per blok. De maandrun noemde één periode van veertien maanden "de laatste 2
     // maanden" en adviseerde "zondag +20%" op twee uurcellen.
-    const scheduleSection = formatSchemaSectie(schemaSamenvatting(scheduleData as Record<string, unknown>[]), undefined, analysisMonth);
+    const scheduleSection = scheduleRes.past
+      ? formatSchemaSectie(schemaSamenvatting(scheduleData as Record<string, unknown>[]), undefined, analysisMonth)
+      : `\n\n${uurschemaNietInPeriode(analysisMonth, scheduleRes.beschikbaar)}`;
     const checkoutSection = checkoutData.length > 0
       ? `\n\n## Checkout Funnel (laatste 3 maanden)\n\`\`\`\n${toPromptTable(checkoutData)}\n\`\`\``
       : "\n\nGeen checkout funnel data beschikbaar.";
@@ -3978,12 +3994,13 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
     // noemden drie runs met elk 5 van 12 lege stappen een hoofdoorzaak zonder dat te zeggen.
     const heeftPmax = campaignMetaData.some((m: Record<string, unknown>) => String(m.campaign_type ?? "").toUpperCase().includes("PERFORMANCE_MAX"));
     // De invoer die op zijn limiet stopte, hoort in de dekking: "alle stappen hadden data" is anders niet waar (jury 11 december).
+    // Ronde 3: de dekking volgt uit wat het BLAD las (zijn afkappingen per niveau) en uit het uurschema, plus de
+    // plafonds van de prompts zelf (stap 6 krijgt de duurste producten); geen eigen lijst met limieten meer.
     const googleDekking = dekkingsRegel(googleNarrativeSteps, [
       ...ontbrekendeDimensies(enrichment.dimensionProfile?.dimensions, { heeftPmax }),
+      ...dekkingUitBlad(feitenblad.afgekapt, { uurschema: scheduleRes, focusMaand: analysisMonth }),
       ...afgekapteInvoer([
         { naam: "productprestaties (stap 6)", geladen: productenStap6.totaal, limiet: MAX_PRODUCT_RIJEN, op: "kosten", afgekapt: productenStap6.totaal > MAX_PRODUCT_RIJEN || !!enrichedProductRes.afgekapt },
-        { naam: "verspillende zoektermen (stap 7)", geladen: (searchRes.data ?? []).length, limiet: 500, op: "kosten" },
-        { naam: "advertenties (stap 8)", geladen: creativeData.length, limiet: 100, op: "vertoningen" },
       ]),
     ]);
     // Bovenaan een samenvatting van hooguit tien regels uit berekende cijfers en de eindaanbevelingen,
