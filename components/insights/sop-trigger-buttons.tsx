@@ -18,6 +18,7 @@ import { isDemoClient } from "@/lib/demo/demo-mode";
 import { useAccess } from "@/lib/auth/use-access";
 import { sopBevestigVraag, sopStartBeleid } from "@/lib/sop-start";
 import { Uitleg } from "@/components/ui/uitleg";
+import { toonDatum } from "@/lib/weergave/analysetekst";
 
 export type { SopChannel };
 
@@ -408,7 +409,7 @@ export function SopTriggerButtons({ clientId, onAnalysisComplete, onAnalysisErro
                 {s.lastDate && (
                   <div className="flex items-center gap-1 mt-2 text-micro text-muted-foreground">
                     <Calendar className="w-3 h-3" />
-                    Laatst: {s.lastDate}
+                    Laatst: {toonDatum(s.lastDate)}
                   </div>
                 )}
                 {s.error && (

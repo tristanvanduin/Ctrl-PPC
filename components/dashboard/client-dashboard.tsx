@@ -1718,7 +1718,7 @@ function InsightsTab({ clientId, onSopError, kanalen }: { clientId: string; onSo
               kanalen -- zelfde grootheid (kanalen.length > 1) als meerdereKanalen elders op deze
               pagina. Bij één kanaal is elke aanbeveling per definitie van dat ene kanaal. */}
           {kanalen.length > 1 && (
-            <CollapsiblePanel id="analyse-verdieping-blended" defaultOpen={false} icon={<Search className="w-4 h-4 text-brand-blue-ink" />} title="Pijler 6" uitleg="Master Synthesis, kanaaloverstijgend.">
+            <CollapsiblePanel id="analyse-verdieping-blended" defaultOpen={false} icon={<Search className="w-4 h-4 text-brand-blue-ink" />} title="Kanaaloverstijgende synthese" uitleg="Eén synthese over alle kanalen samen: wat de kanalen elkaar doen en waar het budget het meest oplevert.">
               <div className="p-4">
                 <MasterSynthesisAnalysis clientId={clientId} />
               </div>
