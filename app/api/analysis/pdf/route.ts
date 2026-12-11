@@ -5,6 +5,7 @@ import { renderSopPdf, type SopPdfProps } from "@/lib/analysis/sop-pdf-renderer"
 import { leesKlantValuta } from "@/lib/tenancy/klant-valuta";
 import {
   validateFinalSopSynthesis,
+  markdownVoorExport,
   validateMonthlyDeliverableCompleteness,
   validateRenderedFinalSopMarkdown,
   type FinalSopSynthesis,
@@ -239,6 +240,7 @@ export async function GET(request: NextRequest) {
             final_sop?: FinalSopSynthesis;
             operating_detail?: OperatingDetailLayer;
             deliverable_markdown?: string;
+            technisch_markdown?: string;
             coverage_markdown?: string;
             appendix_markdown?: string;
             consistency_counts?: {
@@ -249,7 +251,8 @@ export async function GET(request: NextRequest) {
         : null;
       const finalSop = structuredPayload?.final_sop;
       const operatingDetail = structuredPayload?.operating_detail;
-      const deliverableMarkdown = structuredPayload?.deliverable_markdown || [finalSop?.markdown, operatingDetail?.markdown].filter(Boolean).join("\n\n");
+      // Het technische deel als het er is (ronde 3: het klantdocument heeft de koppen van final_sop niet meer).
+      const deliverableMarkdown = markdownVoorExport(structuredPayload);
       if (!finalSop) {
         throw new Error("Structured monthly final_sop ontbreekt; PDF export geweigerd.");
       }

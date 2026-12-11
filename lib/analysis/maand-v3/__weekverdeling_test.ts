@@ -10,7 +10,8 @@ import { bouwFeitenblad } from "./feitenblad";
 import { vulVerwijzingenIn, feitenVoorStap } from "./feit-render";
 import { toetsTekst } from "./cijferpoort";
 import { BASIS_WEEK_MAAND, BASIS_WEEK_UIT_ACTIE, piekweek, weekenInMaand, weekNaam, weekverdelingSectie } from "./weekverdeling";
-import { bevatWeekclaim } from "../maand-segmenten";
+import { bevatWeekclaim, weekVanDag } from "../maand-segmenten";
+import { keurMaandrapport, nabewerkMaandrapport } from "../maandrapport";
 import { lfInvoer } from "./__lf_vorm";
 
 let passed = 0, failed = 0;
@@ -86,6 +87,42 @@ const weekSet = new Set(binnen);
 check("'in week 2026-11-23' is geen claim zonder bron als die week op het blad staat", !bevatWeekclaim("In week 2026-11-23 viel de piek.", weekSet));
 check("een andere week of een weeknummer blijft een claim zonder bron", bevatWeekclaim("In week 2026-11-30 viel de piek.", weekSet) && bevatWeekclaim("Sinds week 47 daalt het.", weekSet));
 check("zonder accountweken: zoals voorheen", bevatWeekclaim("In week 2026-11-23 viel de piek."));
+
+// ── Review ronde 3, K2: een gewone webshop met één aankoopactie en veel aankopen ─────────
+{
+  // De vorm van een Black Friday-week: 44% van de waarde in de week van 23 november, 15 aankopen, 43 in de maand.
+  const shop = [
+    w("2026-11-02", 2000, 8, 2600), w("2026-11-09", 2000, 9, 2900), w("2026-11-16", 2000, 8, 2700), w("2026-11-23", 3000, 15, 6400),
+  ];
+  const eenActie = [{ month: "2026-11-01", campaign_id: "1", conversion_action_name: "Aankoop web", conversions: 43, conversions_value: 14600 }];
+  const totaal = { kosten: 9000, conversies: 40, waarde: 14600, klikken: 0, vertoningen: 0 };
+  const p1 = piekweek(shop, totaal, "2026-11", eenActie);
+  check("K2: met maar één actie met waarde geen actie-uitleg (minstens 100% zegt niets)", !!p1 && p1.actie === null, JSON.stringify(p1));
+  const bladShop = bouwFeitenblad(lfInvoer({ weken: shop, conversieactieMaanden: eenActie }));
+  const sectieShop = weekverdelingSectie(bladShop, shop, eenActie);
+  check("K2: geen 'stuur er niet op' bij een webshop met één aankoopactie", !/stuur er niet op|handvol|losse conversie/.test(sectieShop), sectieShop);
+  // Andere acties met waarde, maar de grote actie heeft veel conversies: wel de uitleg, niet de instructie.
+  const metLead = [...eenActie, { month: "2026-11-01", campaign_id: "1", conversion_action_name: "Nieuwsbrief", conversions: 30, conversions_value: 300 }];
+  const totaal2 = { ...totaal, waarde: 14900 };
+  const p2 = piekweek(shop, totaal2, "2026-11", metLead);
+  check("K2: met andere acties met waarde wel de actie-uitleg", !!p2?.actie && p2.actie.naam === "Aankoop web", JSON.stringify(p2));
+  const bladLead = bouwFeitenblad(lfInvoer({ weken: shop, conversieactieMaanden: metLead }));
+  const sectieLead = weekverdelingSectie(bladLead, shop, metLead);
+  check("K2: 43 aankopen in de maand: geen 'stuur er niet op'", /Aankoop web/.test(sectieLead) && !/stuur er niet op/.test(sectieLead), sectieLead);
+}
+
+// ── Review ronde 3, K3: een week in gewone taal ─────────────────────────────
+check("K3: 'in de week van 23 november' is een accountweek, geen claim zonder bron", !bevatWeekclaim("In de week van 23 november viel 44% van de waarde.", weekSet));
+check("K3: ook met een dag midden in de week en met een jaar", !bevatWeekclaim("In de week van 25 november 2026 piekte het.", weekSet) && !bevatWeekclaim("De week van 23 t/m 29 november bracht de piek.", weekSet));
+check("K3: een week in gewone taal buiten de accountweken blijft een claim", bevatWeekclaim("In de week van 30 november viel de piek.", weekSet) && bevatWeekclaim("In de week van 23 november viel de piek.", new Set(["2025-11-24"])), "");
+check("K3: weekVanDag zoekt de maandag van de week", weekVanDag(25, "november", null, weekSet) === "2026-11-23" && weekVanDag(31, "november", null, weekSet) === null);
+{
+  const opties = { targetsIngesteld: true, weekdataPerEntiteit: false, accountWeken: weekSet };
+  const md = "## Samenvatting\n\nIn de week van 23 november viel 44% van de conversiewaarde.";
+  check("K3: de zin blijft staan in de nabewerking", nabewerkMaandrapport(md, opties).includes("week van 23 november"));
+  check("K3: en K10 slaat er niet op aan", !keurMaandrapport(md, { stappenZonderData: [], weekdataPerEntiteit: false, accountWeken: weekSet }).some((f) => /^K10/.test(f)), JSON.stringify(keurMaandrapport(md, { stappenZonderData: [], weekdataPerEntiteit: false, accountWeken: weekSet })));
+}
+check("K3: de sectie van stap 1 noemt het formaat", /de week van 23 november/.test(sectie));
 
 console.log(`weekverdeling: ${passed} geslaagd, ${failed} gefaald`);
 if (failed > 0) process.exit(1);

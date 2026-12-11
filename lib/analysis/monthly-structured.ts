@@ -5081,6 +5081,23 @@ export function computeStructuredConsistencyCounts(
   };
 }
 
+/**
+ * De markdown die de PDF-export van een maandanalyse valideert en leest (app/api/analysis/pdf/route.ts). Sinds ronde 3
+ * is `deliverable_markdown` het klantdocument (berekend deel plus "Per stap in het kort") zonder de koppen van final_sop
+ * en operating_detail; die staan in het technische deel, `technisch_markdown`. Een opgeslagen run van vóór ronde 3 heeft
+ * geen technisch_markdown: dan de deliverable, zoals voorheen (review ronde 3, B1: elke nieuwe export faalde).
+ */
+export function markdownVoorExport(payload: {
+  technisch_markdown?: string;
+  deliverable_markdown?: string;
+  final_sop?: { markdown?: string };
+  operating_detail?: { markdown?: string };
+} | null | undefined): string {
+  return payload?.technisch_markdown
+    || payload?.deliverable_markdown
+    || [payload?.final_sop?.markdown, payload?.operating_detail?.markdown].filter(Boolean).join("\n\n");
+}
+
 export function validateMonthlyDeliverableCompleteness(output: {
   final_sop?: FinalSopSynthesis;
   operating_detail?: OperatingDetailLayer;

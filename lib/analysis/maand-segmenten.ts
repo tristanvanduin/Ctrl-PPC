@@ -480,10 +480,43 @@ export function zonderWeekclaim(regel: string): string {
  * niet. Een weeknummer of een andere datum blijft een claim zonder bron.
  */
 export function bevatWeekclaim(tekst: string, accountWeken: ReadonlySet<string> = new Set()): boolean {
-  for (const m of tekst.matchAll(/\b(?:in|sinds) (?:de )?week(?: van)? ([0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{1,2})\b/gi)) {
+  // Eerst de week in gewone taal ("in de week van 23 november", "de week van 23 t/m 29 november 2026"): een dag binnen
+  // een hele week van het account heeft een bron (review ronde 3, K3: stap 1 krijgt de weekverdeling en schrijft zo).
+  let rest = tekst;
+  for (const m of tekst.matchAll(WEEK_IN_WOORDEN)) {
+    if (!weekVanDag(Number(m[1]), m[2], m[3] ? Number(m[3]) : null, accountWeken)) return true;
+    rest = rest.replace(m[0], " ");
+  }
+  for (const m of rest.matchAll(/\b(?:in|sinds) (?:de )?week(?: van)? ([0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{1,2})\b/gi)) {
     if (!accountWeken.has(m[1])) return true;
   }
   return false;
+}
+
+const MAAND_NR: Record<string, number> = {
+  januari: 1, jan: 1, january: 1, februari: 2, feb: 2, february: 2, maart: 3, mrt: 3, march: 3, mar: 3, april: 4, apr: 4,
+  mei: 5, may: 5, juni: 6, jun: 6, june: 6, juli: 7, jul: 7, july: 7, augustus: 8, aug: 8, august: 8, september: 9, sep: 9, sept: 9,
+  oktober: 10, okt: 10, october: 10, oct: 10, november: 11, nov: 11, december: 12, dec: 12,
+};
+const MAAND_WOORD = Object.keys(MAAND_NR).sort((a, b) => b.length - a.length).join("|");
+/** "week van 23 november", "week van 23 t/m 29 november 2026", "week van 23-29 nov". */
+const WEEK_IN_WOORDEN = new RegExp(`\\bweek van (\\d{1,2})(?:\\s*(?:t\\/m|tot en met|-|–)\\s*\\d{1,2})?\\s+(${MAAND_WOORD})\\.?(?:\\s+(\\d{4}))?\\b`, "gi");
+
+/**
+ * De week_start van de hele week van het account (accountWeken) waarin die dag valt, of null. Zonder jaar elk jaar van
+ * de accountweken; een dag in geen enkele week (of een maand die niet bestaat) is null.
+ */
+export function weekVanDag(dag: number, maand: string, jaar: number | null, accountWeken: ReadonlySet<string>): string | null {
+  const mnd = MAAND_NR[maand.toLowerCase()];
+  if (!mnd || dag < 1 || dag > 31) return null;
+  for (const start of accountWeken) {
+    const j = jaar ?? Number(start.slice(0, 4));
+    const datum = `${j}-${String(mnd).padStart(2, "0")}-${String(dag).padStart(2, "0")}`;
+    const t = Date.parse(`${datum}T00:00:00Z`), b = Date.parse(`${start}T00:00:00Z`);
+    if (!Number.isFinite(t) || !Number.isFinite(b) || new Date(t).toISOString().slice(0, 10) !== datum) continue;
+    if (t >= b && t <= b + 6 * 86_400_000) return start;
+  }
+  return null;
 }
 
 /** De instructie voor stappen zonder weekdata per entiteit. */

@@ -179,6 +179,12 @@ export interface GelezenUurschema extends Gelezen {
  * (period_start >= de 1e, period_end <= de laatste dag). De sync schrijft nu één venster van veertien maanden tot vandaag;
  * stap 12 gaf daarop een oordeel "in november" (jury 11 december). Past het niet, dan geen rijen en het venster dat er
  * is: "niet in deze periode beschikbaar", niet stil een ander venster.
+ *
+ * GEVOLG (review ronde 3, K6): op 11 december 2026 had de database voor alle 26 klanten precies één venster
+ * (2025-10-01 t/m 2026-12-11), dus krijgt elke maandrun nu "niet in deze periode beschikbaar" in stap 12 en in de
+ * dekking. Dat is eerlijk, maar het zet het uurschema van stap 12 in de praktijk uit. OPEN, in de sync: een venster per
+ * kalendermaand naast het lange venster (ads_ad_schedule_performance met period_start/period_end van die maand). Pas dan
+ * heeft stap 12 weer een uurschema.
  */
 export async function laadUurschema(supabase: SupabaseClient, clientId: string, focusMaand: string, tot: string, max = 10_000): Promise<GelezenUurschema> {
   const { rijen, afgekapt } = await alleRijen<Rij>(
@@ -212,19 +218,36 @@ export async function laadAccountWeken(supabase: SupabaseClient, clientId: strin
  * de kans "Search zonder doelgroep" (kansen.ts). Alleen de campagnenaam, alle rijen: de route laadt de doelgroepen
  * zelf met een limiet van 100 (op kosten), en uit een deel is "geen doelgroep" niet te zeggen. Null bij een leesfout of
  * een afkapping: dan is het onbekend, en komt er geen kans.
+ *
+ * Ook null (niet gemeten) als de sync de dimensie "audience" niet beschikbaar meldt, of als er in het venster geen
+ * enkele doelgroeprij is (review ronde 3, K1). De sync leest alleen ad_group_audience_view, en alleen rijen met
+ * vertoningen: doelgroepen op campagneniveau en doelgroepen zonder vertoningen ziet hij niet. Op 11 december 2026
+ * hadden 10 van de 12 klanten met Search-kosten nul doelgroeprijen sinds augustus; zonder deze regel kreeg elke
+ * Search-campagne van die klanten "heeft geen enkele doelgroep". Zie campagnesMetDoelgroepUit.
  */
 export async function laadCampagnesMetDoelgroep(supabase: SupabaseClient, clientId: string, van: string, tot: string): Promise<Set<string> | null> {
   try {
+    const { data: dim } = await supabase.from("ads_dimension_availability").select("is_available").eq("client_id", clientId).eq("dimension", "audience").maybeSingle();
     const { rijen, afgekapt } = await alleRijen<Rij>(
       (a, b) => supabase.from("ads_audience_performance_monthly").select("id, campaign_name").eq("client_id", clientId).gte("month", van).lte("month", tot).order("id").range(a, b),
       "ads_audience_performance_monthly",
       { max: MAX_RIJEN_MAANDBRON },
     );
-    if (afgekapt) return null;
-    return new Set(rijen.map((r) => String(r.campaign_name ?? "").trim()).filter(Boolean));
+    return campagnesMetDoelgroepUit(rijen, { afgekapt, beschikbaar: dim ? dim.is_available === true : null });
   } catch {
     return null;
   }
+}
+
+/**
+ * Zuiver deel van laadCampagnesMetDoelgroep. `beschikbaar` false (de sync meldt de dimensie niet beschikbaar), een
+ * afkapping of nul rijen: null, niet gemeten. Een lege verzameling zou "geen enkele campagne heeft een doelgroep"
+ * betekenen, en dat zegt de data niet.
+ */
+export function campagnesMetDoelgroepUit(rijen: readonly Rij[], stand: { afgekapt: boolean; beschikbaar: boolean | null }): Set<string> | null {
+  if (stand.afgekapt || stand.beschikbaar === false) return null;
+  const namen = new Set(rijen.map((r) => String(r.campaign_name ?? "").trim()).filter(Boolean));
+  return namen.size > 0 ? namen : null;
 }
 
 /** Zoveel ruwe productrijen (de duurste) krijgt stap 6 als de verrijking ontbreekt; het blad krijgt ze allemaal. */

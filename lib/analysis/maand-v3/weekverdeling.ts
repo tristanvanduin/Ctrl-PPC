@@ -35,6 +35,12 @@ export const BASIS_WEEK_VORIGE = "de week ervoor";
 export const BASIS_WEEK_UIT_ACTIE = "de waarde van de week, minstens uit";
 /** De conversies en de waarde van een conversieactie in de hele focusmaand (bij de piekweek). */
 export const BASIS_ACTIE_IN_MAAND = "in de hele maand (alle campagnes)";
+/**
+ * Onder dit aantal conversies van de actie in de hele maand is de piek "een paar losse conversies, stuur er niet op"
+ * (review ronde 3, K2). Daarboven (een Black Friday-week met 15 aankopen van 43) is het gewoon een piekweek, zonder die
+ * instructie. Herkomst: eigen afleiding; 1 of 2 orders zijn toeval, de lat van de jury (1,1 aankoop) ligt eronder.
+ */
+export const PIEK_LOSSE_CONVERSIES_MAX = 3;
 
 const n = (v: unknown): number => {
   const x = typeof v === "number" ? v : Number(v);
@@ -107,6 +113,8 @@ export function piekweek(weken: readonly Rij[], maandTotaal: Totalen | null, foc
   const grootste = [...perActie.entries()].sort((a, b) => b[1].w - a[1].w || a[0].localeCompare(b[0]))[0];
   if (grootste && grootste[1].w > 0) {
     const anderen = [...perActie.values()].reduce((x, a) => x + a.w, 0) - grootste[1].w;
+    // Zonder andere acties met waarde is "minstens 100% uit deze actie" altijd waar en zegt het niets (review ronde 3, K2).
+    if (anderen <= 0) return { start: top.start, naam: weekNaam(top.start), aandeelWaarde, aandeelKosten: maandTotaal.kosten > 0 ? (top.t.kosten / maandTotaal.kosten) * 100 : 0, actie: null };
     // De piekweek kan uit de andere acties hoogstens hun hele maandwaarde halen; de rest komt uit de grootste.
     const minstens = Math.min(grootste[1].w, top.t.waarde - anderen);
     const deel = (minstens / top.t.waarde) * 100;
@@ -180,12 +188,13 @@ export function weekverdelingSectie(blad: FeitenBlad, weken: readonly Rij[], act
     piekRegels.push(`Piekweek: week ${piek.naam} bracht ${id(vind(piek.naam, "waarde", "aandeel", BASIS_WEEK_MAAND))} van de conversiewaarde van de maand, tegen ${id(vind(piek.naam, "kosten", "aandeel", BASIS_WEEK_MAAND))} van de kosten.`);
     if (piek.actie) {
       const a = blad.feiten.filter((f) => f.niveau === "conversieactie" && f.naam === piek.actie!.naam && f.basis === BASIS_ACTIE_IN_MAAND);
-      piekRegels.push(`Wat die waarde was: minstens ${id(vind(piek.naam, "waarde", "aandeel", `${BASIS_WEEK_UIT_ACTIE} ${piek.actie.naam}`))} van de waarde van die week kwam uit de conversieactie ${piek.actie.naam} (in de hele maand ${id(a.find((f) => f.metriek === "conversies"))} conversies, ${id(a.find((f) => f.metriek === "waarde"))} waarde): de andere acties samen hadden in de hele maand minder waarde dan deze week. Noem de piek dus als ${piek.actie.conversies < 2 ? "één losse conversie" : "een handvol conversies"}, niet als een trend, en stuur er niet op.`);
+      piekRegels.push(`Wat die waarde was: minstens ${id(vind(piek.naam, "waarde", "aandeel", `${BASIS_WEEK_UIT_ACTIE} ${piek.actie.naam}`))} van de waarde van die week kwam uit de conversieactie ${piek.actie.naam} (in de hele maand ${id(a.find((f) => f.metriek === "conversies"))} conversies, ${id(a.find((f) => f.metriek === "waarde"))} waarde): de andere acties samen hadden in de hele maand minder waarde dan deze week.${piek.actie.conversies < PIEK_LOSSE_CONVERSIES_MAX ? ` Noem de piek dus als ${piek.actie.conversies < 2 ? "één losse conversie" : "een paar losse conversies"}, niet als een trend, en stuur er niet op.` : ""}`);
     }
   }
   return [
     "## Weekverdeling binnen de maand (account, hele weken maandag t/m zondag; berekend)",
     "Alleen hele weken binnen de maand; een week die over het begin of einde van de maand loopt, staat er niet in. Er is geen weekdata per campagne of per conversieactie.",
+    "Noem een week als \"week 2026-11-23\" (de maandag) of \"de week van 23 november\"; noem geen weeknummer en geen week die hier niet staat.",
     ...regels,
     ...piekRegels,
   ].join("\n");

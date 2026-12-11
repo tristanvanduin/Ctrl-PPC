@@ -7,13 +7,18 @@
 // schijnprecisie; de jury wilde een RANGORDE MET EEN VRAAG.
 //
 // Vier soorten, elk uit data die de route al leest:
-//   1. rendement op verkopen per campagne: de verkopen (conversies met meer dan DREMPELS.orderMinWaardePerConversie
-//      waarde per conversie, dezelfde grens als A-03) en hun waarde tegen de kosten, over de zes maanden tot en met de
-//      laatste maand met verkopen, met het AANTAL verkopen erbij;
+//   1. rendement op verkopen per campagne: de verkopen en hun waarde tegen de kosten, over de zes maanden tot en met de
+//      laatste maand met verkopen, met het AANTAL verkopen erbij. Een verkoop is een conversie van een actie met de
+//      categorie PURCHASE (of een andere verkoopcategorie, VERKOOP_CATEGORIEEN) en echte waarde; alleen als de categorie
+//      onbekend is (geen catalogus, of DEFAULT) de oude grens van DREMPELS.orderMinWaardePerConversie per conversie
+//      (review ronde 3, klein 1: bij 13 van de 20 klanten met acties lag elke aankoop onder 500, en was er geen kans);
 //   2. verlies door budget: een campagne in de bovenste helft van die rangorde die in de focusmaand vertoningen op budget
 //      verliest (minstens DREMPELS.budgetverliesSignaal);
 //   3. merken zonder campagne: merken in de catalogus waarvan elk product "not_eligible_in_any_campaign" draagt;
-//   4. Search zonder doelgroep: Search-campagnes met kosten in de focusmaand zonder één doelgroep (ook niet in observatie).
+//   4. Search zonder doelgroep: Search-campagnes met kosten in de focusmaand zonder doelgroeprij in de gesynchroniseerde
+//      data. Die data is alleen ad_group_audience_view met vertoningen: een doelgroep op campagneniveau of zonder
+//      vertoningen staat er niet in. Daarom een VRAAG ("klopt dat?"), geen vaststelling (review ronde 3, K1), en geen
+//      kans als het account geen enkele doelgroeprij heeft (laadCampagnesMetDoelgroep geeft dan null).
 //
 // Regels:
 //   - Geen omzetbedrag zolang een kans op minder dan DREMPELS.kansMinVerkopen verkopen rust: alleen de plaats in de
@@ -58,6 +63,10 @@ export interface KansenInvoer {
   campagnes: readonly Rij[];
   /** ads_conversion_action_monthly: conversies en waarde per actie per campagne per maand. */
   actieMaanden?: readonly Rij[] | null;
+  /** ads_conversion_actions: de categorie per actie (PURCHASE, SUBMIT_LEAD_FORM, ...). Null: onbekend, dan de grens per conversie. */
+  acties?: readonly Rij[] | null;
+  /** Campagnes (kleine letters) die al een budgetactie in de actietabel hebben: dan geen budgetkans ernaast (klein 3). */
+  budgetActieCampagnes?: ReadonlySet<string>;
   /** ads_campaign_impression_share (na zonderHistorischBudget): search_budget_lost_is per campagne per maand. */
   impressieAandeel?: readonly Rij[];
   /** ads_campaign_metadata: het campagnetype. */
@@ -68,7 +77,11 @@ export interface KansenInvoer {
   campagnesMetDoelgroep?: ReadonlySet<string> | null;
   /** Is de meting rood (A-01)? Dan zekerheid laag en "na de meetfix". */
   metingRood: boolean;
-  /** Per campagne (kleine letters) de laatste datum van een wijziging (W-feit) in het account, en wat. */
+  /**
+   * Per campagne (kleine letters) de laatste datum van een wijziging (W-feit) in het account, en wat: vanaf de eerste dag
+   * van de focusmaand. Binnen DREMPELS.kansWijzigingDagen houdt hij een budgetkans aan; een oudere wijziging in of na de
+   * focusmaand staat in de onderbouwing (klein 2: een verlaging op 10 november bleef anders onzichtbaar).
+   */
   wijzigingen?: ReadonlyMap<string, { datum: string; soorten: string[] }>;
   /** Vandaag ("JJJJ-MM-DD"; in een terugtest de peildatum). */
   vandaag: string;
@@ -91,15 +104,41 @@ export const KANS_VENSTER_MAANDEN = 6;
 
 export interface VerkoopRendement { campagne: string; kosten: number; verkopen: number; waarde: number; roas: number | null }
 
+/** De categorieën van Google (conversion_action.category) die een verkoop zijn. */
+export const VERKOOP_CATEGORIEEN: ReadonlySet<string> = new Set(["PURCHASE", "STORE_SALE", "SUBSCRIBE_PAID", "CONVERTED_LEAD"]);
+
+/**
+ * Of een maandrij van een actie verkopen telt. Met een bekende categorie (niet leeg, niet DEFAULT) beslist die: een
+ * verkoopcategorie met meer dan één eenheid waarde per conversie (geen plaatshouder), anders nooit. Zonder categorie de
+ * grens van DREMPELS.orderMinWaardePerConversie per conversie.
+ */
+export function verkoopTeller(acties: readonly Rij[] | null | undefined): (r: Rij) => boolean {
+  const cat = new Map<string, string>();
+  for (const a of acties ?? []) {
+    const c = s(a.category).toUpperCase();
+    if (!c || c === "DEFAULT" || c === "UNSPECIFIED" || c === "UNKNOWN") continue;
+    if (s(a.conversion_action_id)) cat.set(`id:${s(a.conversion_action_id)}`, c);
+    if (s(a.name)) cat.set(`naam:${s(a.name)}`, c);
+  }
+  return (r: Rij) => {
+    const c = n(r.conversions);
+    if (c <= 0) return false;
+    const perConversie = n(r.conversions_value) / c;
+    const categorie = cat.get(`id:${s(r.conversion_action_id)}`) ?? cat.get(`naam:${s(r.conversion_action_name)}`);
+    if (categorie) return VERKOOP_CATEGORIEEN.has(categorie) && perConversie > 1;
+    return perConversie > DREMPELS.orderMinWaardePerConversie;
+  };
+}
+
 /**
  * Per campagne de verkopen (conversies van acties met meer dan DREMPELS.orderMinWaardePerConversie waarde per conversie in
  * die maand en campagne), hun waarde en de kosten, over het venster. Het venster eindigt op de laatste maand t/m de
  * focusmaand met verkopen in het account: bij een import die in de focusmaand ontbreekt, telt die maand niet als
  * "kosten zonder verkopen" (anders zakt elke campagne met dezelfde fout).
  */
-export function rendementOpVerkopen(invoer: Pick<KansenInvoer, "focusMaand" | "campagnes" | "actieMaanden">): { venster: { van: string; tot: string } | null; rijen: VerkoopRendement[]; totaalVerkopen: number } {
+export function rendementOpVerkopen(invoer: Pick<KansenInvoer, "focusMaand" | "campagnes" | "actieMaanden" | "acties">): { venster: { van: string; tot: string } | null; rijen: VerkoopRendement[]; totaalVerkopen: number } {
   const verkoopMaanden = new Set<string>();
-  const isVerkoop = (r: Rij) => n(r.conversions) > 0 && n(r.conversions_value) / n(r.conversions) > DREMPELS.orderMinWaardePerConversie;
+  const isVerkoop = verkoopTeller(invoer.acties);
   for (const r of invoer.actieMaanden ?? []) {
     const m = maandVan(r.month);
     if (m <= invoer.focusMaand && isVerkoop(r)) verkoopMaanden.add(m);
@@ -161,13 +200,15 @@ export function bouwKansen(invoer: KansenInvoer): Kans[] {
   for (const isr of invoer.impressieAandeel ?? []) {
     const c = s(isr.campaign_name);
     if (maandVan(isr.month) !== invoer.focusMaand || !boven.has(c)) continue;
+    // Staat er al een budgetactie op deze campagne in de actietabel, dan niet nog eens als kans (klein 3).
+    if (invoer.budgetActieCampagnes?.has(c.toLowerCase())) continue;
     const verlies = n(isr.search_budget_lost_is) * 100;
     if (verlies < DREMPELS.budgetverliesSignaal) continue;
     const x = metVerkopen.find((y) => y.campagne === c)!;
     uit.push({
       soort: "budgetverlies", object: c, titel: "Budget volgen op verkopen",
       onderbouwing: `Verliest in ${maandTekst(invoer.focusMaand)} ${nl(verlies)}% van de vertoningen op budget, en staat in de bovenste helft op rendement op verkopen (${verkopenTekst(x.verkopen)}, ${venster}).${naMeetfix}`,
-      vraag: `Mag ${c} na de piek een stap van hooguit ${DREMPELS.budgetWijzigingMin}% meer budget krijgen, en waar mag dat geld vandaan komen?`,
+      vraag: `Mag ${c} een stap van hooguit ${DREMPELS.budgetWijzigingMin}% meer budget krijgen, en waar mag dat geld vandaan komen?`,
       zekerheid, verkopen: x.verkopen,
     });
   }
@@ -196,7 +237,7 @@ export function bouwKansen(invoer: KansenInvoer): Kans[] {
   }
 
   // 4. Search-campagnes met kosten in de focusmaand zonder één doelgroep.
-  if (invoer.campagnesMetDoelgroep) {
+  if (invoer.campagnesMetDoelgroep && invoer.campagnesMetDoelgroep.size > 0) {
     const types = new Map((invoer.campagneMeta ?? []).map((m) => [s(m.campaign_name), s(m.campaign_type).toUpperCase()] as const));
     const kosten = new Map<string, number>();
     for (const c of invoer.campagnes) if (maandVan(c.month) === invoer.focusMaand) kosten.set(s(c.campaign_name), (kosten.get(s(c.campaign_name)) ?? 0) + n(c.cost));
@@ -205,8 +246,8 @@ export function bouwKansen(invoer: KansenInvoer): Kans[] {
     if (zonder.length > 0) {
       uit.push({
         soort: "search_zonder_doelgroep", object: zonder.slice(0, 3).join(", "), titel: "Doelgroepen in observatie op Search",
-        onderbouwing: `${zonder.length} Search-${zonder.length === 1 ? "campagne" : "campagnes"} met kosten in ${maandTekst(invoer.focusMaand)} ${zonder.length === 1 ? "heeft" : "hebben"} geen enkele doelgroep, ook niet in observatie: ${zonder.slice(0, 3).join(", ")}${zonder.length > 3 ? " en meer" : ""}. In observatie kost het niets en laat het na een maand zien welke bezoekers beter converteren.`,
-        vraag: "Mogen we de remarketinglijsten en de klantenlijst in observatie aan deze campagnes hangen (zonder bod)?",
+        onderbouwing: `Bij ${zonder.length} Search-${zonder.length === 1 ? "campagne" : "campagnes"} met kosten in ${maandTekst(invoer.focusMaand)} staat in de gesynchroniseerde data geen doelgroep op advertentiegroepniveau: ${zonder.slice(0, 3).join(", ")}${zonder.length > 3 ? " en meer" : ""}. Doelgroepen op campagneniveau en doelgroepen zonder vertoningen ziet de sync niet. Staan er echt geen, dan kost een doelgroep in observatie niets en laat hij na een maand zien welke bezoekers beter converteren.`,
+        vraag: "Klopt het dat hier geen doelgroep op staat, ook niet op campagneniveau? Zo ja: mogen we de remarketinglijsten en de klantenlijst in observatie aan deze campagnes hangen (zonder bod)?",
         zekerheid: "middel", verkopen: null,
       });
     }
@@ -221,7 +262,11 @@ export function bouwKansen(invoer: KansenInvoer): Kans[] {
       const w = invoer.wijzigingen?.get(o.toLowerCase());
       if (!w) continue;
       const vanaf = addDays(w.datum, DREMPELS.kansWijzigingDagen);
-      if (vanaf <= invoer.vandaag) continue;
+      if (vanaf <= invoer.vandaag) {
+        // Ouder dan het venster maar in of na de focusmaand: niet aanhouden, wel noemen (klein 2).
+        if (w.datum >= `${invoer.focusMaand}-01`) k.onderbouwing += ` Let op: ${o} is op ${w.datum} gewijzigd (${w.soorten.join(", ")}); weeg dat mee.`;
+        continue;
+      }
       k.aangehouden = { reden: `${o} is op ${w.datum} gewijzigd (${w.soorten.join(", ")}); een kans draait die wijziging niet terug`, vanaf };
       // De vraag gaat dan over de wijziging, niet meer over extra budget: anders vraagt de kans alsnog om terug te draaien.
       k.vraag = `Was de wijziging van ${w.datum} aan ${o} bedoeld als blijvend? Dan valt deze kans weg; zo niet, dan bekijken we haar op zijn vroegst op ${vanaf}.`;

@@ -12,7 +12,7 @@
 
 import { readFileSync } from "node:fs";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { persistMonthlyStructuredData, maandOpslagMelding } from "./maand-opslag";
+import { koppelAanbevelingIds, persistMonthlyStructuredData, maandOpslagMelding } from "./maand-opslag";
 import { iceVoorOpslag, voegBijnaGelijkeTakenSamen, taakSleutel, eisOpslag } from "./sop-opslag";
 import type { NormalizedFinding } from "./canonicalize";
 
@@ -30,8 +30,8 @@ const INTEGER_KOLOMMEN: Record<string, string[]> = {
 
 type Rij = Record<string, unknown> & { id: string };
 
-function nepSupabase(opts: { weigerTabel?: string } = {}) {
-  const tabellen: Record<string, Rij[]> = { sop_insights: [], sop_recommendations: [], sop_tasks: [] };
+function nepSupabase(opts: { weigerTabel?: string; omgekeerd?: boolean; begin?: Record<string, Rij[]> } = {}) {
+  const tabellen: Record<string, Rij[]> = { sop_insights: [], sop_recommendations: [], sop_tasks: [], ...(opts.begin ?? {}) };
   let volgnummer = 0;
   const client = {
     from(tabel: string) {
@@ -50,9 +50,24 @@ function nepSupabase(opts: { weigerTabel?: string } = {}) {
               }
               const nieuw = rijen.map((r) => ({ ...r, id: `${tabel}-${++volgnummer}` }));
               tabellen[tabel].push(...nieuw);
-              return { data: nieuw.map((r) => ({ id: r.id })), error: null };
+              // RETURNING belooft geen volgorde: met `omgekeerd` komt hij andersom terug.
+              const terug = nieuw.map((r) => ({ id: r.id, hypothesis: (r as Record<string, unknown>).hypothesis }));
+              return { data: opts.omgekeerd ? terug.reverse() : terug, error: null };
             },
           };
+        },
+        // update(...).eq(...).eq(...).eq(...).not("id", "in", "(a,b)"): genoeg van PostgREST voor `vervang`.
+        update(waarden: Record<string, unknown>) {
+          const filters: Array<(r: Rij) => boolean> = [];
+          const bouwer = {
+            eq(kolom: string, waarde: unknown) { filters.push((r) => r[kolom] === waarde); return bouwer; },
+            not(kolom: string, _op: string, lijst: string) { const ids = lijst.replace(/[()]/g, "").split(","); filters.push((r) => !ids.includes(String(r[kolom]))); return bouwer; },
+            then(ok: (v: { error: null }) => unknown) {
+              for (const r of tabellen[tabel]) if (filters.every((f) => f(r))) Object.assign(r, waarden);
+              return Promise.resolve({ error: null }).then(ok);
+            },
+          };
+          return bouwer;
         },
         delete() {
           return {
@@ -191,6 +206,47 @@ console.log("5. bedrading");
     (route.match(/return opslagMisluktAntwoord\(/g) ?? []).length === 4, String((route.match(/return opslagMisluktAntwoord\(/g) ?? []).length));
   const kort = readFileSync("lib/analysis/extract-structured.ts", "utf8");
   check("de korte cadans rondt de ICE-delen ook af voor sop_recommendations", /\.\.\.iceVoorOpslag\(rec\)/.test(kort));
+}
+
+// ── 6. Review ronde 3 ──
+console.log("6. K5: een nieuwe maandrun sluit de open punten van de vorige af");
+{
+  const oud = (tabel: string, id: string, status: string, sopType = "monthly", client = "klant-x"): Rij => ({ id, client_id: client, sop_type: sopType, status, tabel });
+  const { client, tabellen } = nepSupabase({ begin: {
+    sop_recommendations: [oud("r", "oud-r1", "open"), oud("r", "oud-r2", "in_behandeling"), oud("r", "oud-r3", "open", "weekly"), oud("r", "oud-r4", "open", "monthly", "klant-y")],
+    sop_tasks: [oud("t", "oud-t1", "open"), oud("t", "oud-t2", "afgerond")],
+  } });
+  const opslag = await persistMonthlyStructuredData({ supabase: client, ...basis });
+  const status = (tabel: string, id: string) => tabellen[tabel].find((r) => r.id === id)?.status;
+  check("ok, en vorigeVervangen", opslag.ok && opslag.vorigeVervangen === true, JSON.stringify(opslag));
+  check("een open aanbeveling en taak van de vorige maandrun: vervangen", status("sop_recommendations", "oud-r1") === "vervangen" && status("sop_tasks", "oud-t1") === "vervangen");
+  check("in behandeling of afgerond blijft staan", status("sop_recommendations", "oud-r2") === "in_behandeling" && status("sop_tasks", "oud-t2") === "afgerond");
+  check("een andere cadans of klant blijft open", status("sop_recommendations", "oud-r3") === "open" && status("sop_recommendations", "oud-r4") === "open");
+  check("de nieuwe punten blijven open", tabellen.sop_recommendations.filter((r) => !String(r.id).startsWith("oud")).every((r) => r.status === "open") && tabellen.sop_tasks.filter((r) => !String(r.id).startsWith("oud")).every((r) => r.status === "open"));
+}
+{
+  const { client, tabellen } = nepSupabase({ weigerTabel: "sop_tasks", begin: { sop_recommendations: [{ id: "oud-r1", client_id: "klant-x", sop_type: "monthly", status: "open" }] } });
+  await persistMonthlyStructuredData({ supabase: client, ...basis });
+  check("K5: een mislukte opslag sluit niets af", tabellen.sop_recommendations.find((r) => r.id === "oud-r1")?.status === "open");
+}
+console.log("6b. klein 7: de taken hangen aan hun aanbeveling, ook als RETURNING de volgorde omdraait");
+{
+  const { client, tabellen } = nepSupabase({ omgekeerd: true });
+  await persistMonthlyStructuredData({ supabase: client, ...basis });
+  const hyp = new Map(tabellen.sop_recommendations.map((r) => [r.id, r.hypothesis]));
+  const sluit = tabellen.sop_tasks.find((t) => String(t.title).startsWith("Validatie: Sluit product"));
+  check("de taak van aanbeveling 0 hangt aan 'Hypothese 0'", hyp.get(String(sluit?.recommendation_id)) === "Hypothese 0", String(hyp.get(String(sluit?.recommendation_id))));
+  const validatie = tabellen.sop_tasks.find((t) => String(t.title).startsWith("Validatie: Valideer"));
+  check("de samengevoegde taak hangt aan 'Hypothese 1'", hyp.get(String(validatie?.recommendation_id)) === "Hypothese 1");
+  check("koppelAanbevelingIds: dubbele hypotheses elk één keer", JSON.stringify(koppelAanbevelingIds(["a", "a", "b"], [{ id: "3", hypothesis: "b" }, { id: "2", hypothesis: "a" }, { id: "1", hypothesis: "a" }])) === JSON.stringify(["2", "1", "3"]));
+  check("koppelAanbevelingIds: niet te vinden is null", koppelAanbevelingIds(["x"], [{ id: "1", hypothesis: "y" }])[0] === null);
+}
+console.log("6c. klein 8: dezelfde handeling op een tegenstrijdig object blijft apart");
+{
+  const a = taak(0, "Verlaag het bod op Merkterm met 10%", "high", 3, "Campagne A");
+  const b = { ...taak(1, "Verlaag het bod op Merkterm met 10%", "high", 3, "Campagne B"), affected_adgroup: "Merkterm" };
+  const { taken, samengevoegd } = voegBijnaGelijkeTakenSamen([a, b] as unknown as Parameters<typeof voegBijnaGelijkeTakenSamen>[0]);
+  check("twee taken, elk met zijn object", taken.length === 2 && samengevoegd === 0 && taken[0].affected_campaign === "Campagne A" && taken[1].affected_adgroup === "Merkterm", JSON.stringify(taken.map((t) => [t.affected_campaign, t.affected_adgroup])));
 }
 
 if (fouten > 0) {

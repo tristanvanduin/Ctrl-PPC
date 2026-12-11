@@ -4034,12 +4034,15 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
     // Ronde 3: de kansenlaag (kansen.ts): een rangorde met een vraag, geen omzetbedragen op minder dan 30 verkopen; bij
     // een rode meting met lage zekerheid in plaats van weg; nooit tegen een wijziging van de laatste 14 dagen in.
     const vandaagKans = analyseNu().toISOString().slice(0, 10);
+    // Vanaf de eerste dag van de focusmaand: een wijziging van de laatste 14 dagen houdt een budgetkans aan, een oudere
+    // in of na de focusmaand staat in de onderbouwing (review ronde 3, klein 2).
     const recenteWijzigingen = gewijzigdNaPeriode(
       [...changeHistoryRows as unknown as Record<string, unknown>[], ...((wijzigingenNaRes.data ?? []) as Record<string, unknown>[])],
-      addDays(vandaagKans, -(DREMPELS.kansWijzigingDagen + 1)),
+      addDays(`${analysisMonth}-01`, -1),
     );
     const kansen = bouwKansen({
-      focusMaand: analysisMonth, valuta, campagnes: campaignData as Record<string, unknown>[], actieMaanden: conversieRes.maanden,
+      focusMaand: analysisMonth, valuta, campagnes: campaignData as Record<string, unknown>[], actieMaanden: conversieRes.maanden, acties: conversieRes.acties,
+      budgetActieCampagnes: new Set(actieKeuze.rijen.filter((r) => /budget/i.test(r.ingreep)).map((r) => r.campagne.trim().toLowerCase())),
       impressieAandeel: isData as Record<string, unknown>[], campagneMeta: campaignMetaData as Record<string, unknown>[],
       catalogus: syncStand.catalogus, campagnesMetDoelgroep: await laadCampagnesMetDoelgroep(supabase, clientId, monthsAgo(3), periodEnd),
       metingRood: metingRoodVoorPoort, wijzigingen: recenteWijzigingen, vandaag: vandaagKans,
@@ -4054,7 +4057,7 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
     // "technisch", vóór "full" opgeslagen), niet meer naar de klant.
     const technischMarkdown = nabewerkMaandrapport([STAPPEN_KOP, structured.deliverable_markdown].filter(Boolean).join("\n\n"), nabewerking);
     structured.deliverable_markdown = nabewerkMaandrapport(
-      [berekendBovenaan([googleDekking, samenvatting]), stapAlineas(parsedSteps.map((step) => ({ ...step, zonderData: legeStappen.some((l) => l.nummer === step.stepNumber) })))].filter(Boolean).join("\n\n"),
+      [berekendBovenaan([googleDekking, samenvatting]), stapAlineas(parsedSteps.map((step) => ({ ...step, zonderData: legeStappen.some((l) => l.nummer === step.stepNumber) })), { metingRood: metingRoodVoorPoort })].filter(Boolean).join("\n\n"),
       nabewerking
     );
     // Dezelfde nabewerking op de delen die de PDF los leest.
@@ -4112,6 +4115,9 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
     Object.assign(structured, zetBedragtekensOmDiep({ ...structured }, valuta));
     curatedFindings.splice(0, curatedFindings.length, ...zetBedragtekensOmDiep(curatedFindings, valuta));
     const fullOutput = sanitizeOutput(structured.deliverable_markdown);
+    // Het technische deel ook in structured_monthly_v2 (technisch_markdown): de PDF-export valideert en leest dat, want
+    // het klantdocument heeft de koppen van final_sop en operating_detail niet meer (review ronde 3, B1).
+    const technischVoorOpslag = sanitizeOutput(zetBedragtekensOm(technischMarkdown, valuta));
 
     await updateProgressPhase(supabase, {
       jobId,
@@ -4243,7 +4249,7 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
       supabase,
       row: {
         client_id: clientId, sop_type: adapter.sopTypeKey, analysis_date: analysisDate, period_start: periodStart, period_end: periodEnd,
-        section: "technisch", output: sanitizeOutput(zetBedragtekensOm(technischMarkdown, valuta)), model_used: steps[0].model, tokens_used: 0, step_number: 0, step_name: "technisch",
+        section: "technisch", output: technischVoorOpslag, model_used: steps[0].model, tokens_used: 0, step_number: 0, step_name: "technisch",
       },
     });
     if (technischErr) logger.warn("[monthly] technisch deel niet opgeslagen; het klantdocument gaat door", { clientId, fout: technischErr.message });
@@ -4324,6 +4330,7 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
           tasks: structured.tasks,
           executive_markdown: structured.executive_markdown,
           deliverable_markdown: structured.deliverable_markdown,
+          technisch_markdown: technischVoorOpslag,
           coverage_markdown: structured.coverage_markdown,
           appendix_markdown: structured.appendix_markdown,
           ...(structured.editie_feiten_markdown ? { editie_feiten_markdown: structured.editie_feiten_markdown } : {}),

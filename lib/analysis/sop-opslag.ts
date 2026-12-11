@@ -108,20 +108,30 @@ export function taakSleutel(taak: TaakVoorSamenvoegen): string {
  *   - verliest het object (campagne, advertentiegroep, zoekwoord) als de delen het daar niet
  *     over eens waren: dan geldt de handeling niet voor één object.
  * De volgorde van de eerste keer dat een handeling voorkomt, blijft.
+ *
+ * Taken met dezelfde handeling maar een TEGENSTRIJDIG object (in hetzelfde veld twee verschillende waarden, zoals een
+ * campagne en een advertentiegroep met dezelfde naam onder een andere campagne) blijven apart: anders werden ze één taak
+ * zonder object (review ronde 3, klein 8). Een leeg veld tegenover een gevuld veld is geen tegenstrijd.
  */
 export function voegBijnaGelijkeTakenSamen<T extends TaakVoorSamenvoegen>(taken: T[]): {
   taken: Array<T & { ook_voor_recommendation_indexes: number[] }>;
   samengevoegd: number;
 } {
-  const groepen = new Map<string, T[]>();
+  const groepen = new Map<string, T[][]>();
+  // In de volgorde waarin elke (deel)groep voor het eerst voorkomt.
+  const volgorde: T[][] = [];
+  const velden = ["affected_campaign", "affected_adgroup", "affected_keyword"] as const;
+  const verenigbaar = (a: T, b: T): boolean => velden.every((v) => !a[v] || !b[v] || normaliseerTaakTekst(a[v] ?? "") === normaliseerTaakTekst(b[v] ?? ""));
   for (const taak of taken) {
     const sleutel = taakSleutel(taak);
-    const groep = groepen.get(sleutel);
+    const sub = groepen.get(sleutel) ?? [];
+    const groep = sub.find((g) => g.every((t) => verenigbaar(t, taak)));
     if (groep) groep.push(taak);
-    else groepen.set(sleutel, [taak]);
+    else { const nieuw = [taak]; sub.push(nieuw); volgorde.push(nieuw); }
+    groepen.set(sleutel, sub);
   }
   const uit: Array<T & { ook_voor_recommendation_indexes: number[] }> = [];
-  for (const groep of groepen.values()) {
+  for (const groep of volgorde) {
     const basis = groep.reduce((beste, t) => ((PRIORITEIT_RANG[t.priority] ?? 0) > (PRIORITEIT_RANG[beste.priority] ?? 0) ? t : beste), groep[0]);
     const ook = [...new Set(groep.map((t) => t.recommendation_index))].filter((i) => i !== basis.recommendation_index);
     const eens = (veld: "affected_campaign" | "affected_adgroup" | "affected_keyword"): string | null =>

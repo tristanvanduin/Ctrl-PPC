@@ -397,16 +397,32 @@ export function kiesActies(opts: {
  * het effect te meten is."). In de tabel stond hij in elke rij van de kolom Wanneer; sinds ronde 3 één keer in de kolomkop.
  */
 export const MEETVENSTER_ZIN = /\s*Wijzig niets anders aan .+? in dezelfde twee weken, zodat het effect te meten is\.\s*/g;
-export const WANNEER_KOP = "Wanneer (daarna per campagne twee weken niets anders wijzigen, zodat het effect te meten is)";
+export const WANNEER_KOP = "Wanneer";
+/** Het merkteken in de kolom Wanneer bij een rij met het meetvenster, en de voetnoot eronder (review ronde 3, klein 5). */
+export const MEETVENSTER_MERK = "¹";
+export const MEETVENSTER_VOETNOOT = `${MEETVENSTER_MERK} Daarna twee weken niets anders aan die campagne wijzigen, zodat het effect te meten is.`;
+
+/**
+ * De kolom Wanneer: zonder het meetvenster. Een rij die alleen het meetvenster had, is "Nu" (de regel hoort bij een
+ * ingreep die nu kan); een rij zonder enig moment is "Niet gepland", geen "Nu" (review ronde 3, klein 5). Alleen een rij
+ * met het meetvenster krijgt het merkteken: de voetnoot geldt niet voor een meetactie zonder die regel.
+ */
+function wanneerCel(t: string): string {
+  const metVenster = new RegExp(MEETVENSTER_ZIN.source).test(t);
+  const rest = t.replace(MEETVENSTER_ZIN, " ").trim().replace(/[;,]\s*$/, "").trim();
+  if (!metVenster) return rest || "Niet gepland";
+  return `${rest || "Nu"} ${MEETVENSTER_MERK}`;
+}
 
 export function actieTabel(rijen: readonly Actierij[]): string {
   if (rijen.length === 0) return `${ACTIES_KOP}\n\nGeen actie die de data draagt.`;
-  const wanneer = (t: string) => t.replace(MEETVENSTER_ZIN, " ").trim() || "Nu";
+  const cellen = rijen.map((r) => wanneerCel(r.wanneer));
   return [
     ACTIES_KOP, "",
     `| # | Laag | Campagne | Ingreep | Waarom | Verwacht effect | Risico | ${WANNEER_KOP} | Wie |`,
     "|---|---|---|---|---|---|---|---|---|",
-    ...rijen.map((r, i) => `| ${i + 1} | ${cel(LAAG_NAAM[r.laag])} | ${cel(r.campagne)} | ${celHeel(r.ingreep)} | ${cel(r.waarom)} | ${cel(r.verwachtEffect)} | ${cel(r.risico)} | ${celHeel(wanneer(r.wanneer))} | ${cel(r.wie)} |`),
+    ...rijen.map((r, i) => `| ${i + 1} | ${cel(LAAG_NAAM[r.laag])} | ${cel(r.campagne)} | ${celHeel(r.ingreep)} | ${cel(r.waarom)} | ${cel(r.verwachtEffect)} | ${cel(r.risico)} | ${celHeel(cellen[i])} | ${cel(r.wie)} |`),
+    ...(cellen.some((c) => c.endsWith(MEETVENSTER_MERK)) ? ["", MEETVENSTER_VOETNOOT] : []),
   ].join("\n");
 }
 
@@ -417,15 +433,63 @@ export function actieTabel(rijen: readonly Actierij[]): string {
  */
 export function klantTekst(t: string): string {
   return zonderRegelcodes(t)
+    // "account gads-123: x" is "het account: x", niet "account Account: x" (review ronde 3, klein 4).
+    .replace(/\baccount\s+gads-\d+\b/gi, "het account")
     .replace(/\bgads-\d+\s*:\s*/g, "Account: ")
     .replace(/\bgads-\d+\b/g, "het account")
     .replace(/^\s*(?:primary\s+)?thread\s*:.*$/gim, "")
-    .replace(/\s*(?:-|:)\s*null\b\.?/gi, "")
+    // Interne voorvoegsels van de stappen (review ronde 3, K4).
+    .replace(/\b(?:primaire\s+thread|werkwijze\s+[A-Z])\s*:\s*/gi, "")
+    // "Waarde: null" wordt "Waarde: onbekend"; een losse " - null" achter een kolomnaam valt weg (klein 4).
+    .replace(/:\s*null\b\.?/gi, ": onbekend")
+    .replace(/\s*-\s*null\b\.?/gi, "")
     .replace(/\(\s*null\s*\)/gi, "")
-    // Alleen een sleutel die helemaal uit kleine letters en underscores bestaat; een product-id (shopify_us_809...) blijft.
-    .replace(/(?<![\w-])[a-z]+(?:_[a-z]+)+(?![\w-])/g, (m) => m.replace(/_/g, " "))
+    // Alleen een bekende interne sleutel wordt gewone taal; een naam van de klant met underscores (een conversieactie
+    // "chat_widget_click GTM", een product-id) blijft zoals hij in Google Ads staat (klein 4).
+    .replace(/(?<![\w-])[a-z]+(?:_[a-z]+)+(?![\w-])/g, (m) => (isInterneSleutel(m) ? m.replace(/_/g, " ") : m))
     .replace(/[ \t]{2,}/g, " ")
     .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+/**
+ * Een interne sleutel van de poorten en detectoren ("geen_roas_advies", "budget_weg_op_lage_roas"): de voorvoegsels van de
+ * regels in diagnose-types.ts en actiepoort.ts. Tot ronde 3 werd elke snake_case gewone taal, ook de namen van
+ * conversieacties van zes klanten.
+ */
+const INTERNE_SLEUTEL = /^(?:geen|niet|verboden|rsa|verwijderen|producten|samenvoegen|budget|afspraak|merk|labelstrategie|rendement|search|opschalen|kern|meting|telling|waarde|doel)_[a-z_]+$/;
+const isInterneSleutel = (m: string): boolean => INTERNE_SLEUTEL.test(m);
+
+/** Engelse en interne woorden uit de stappen, met het Nederlandse woord dat de klant kent (review ronde 3, K4). */
+const KLANTWOORDEN: ReadonlyArray<readonly [RegExp, string]> = [
+  [/\bad[- ]copy\b/gi, "advertentietekst"],
+  [/\bad schedule\b/gi, "advertentieplanning"],
+  [/\bcheckout funnel\b/gi, "afrekenstappen"],
+  [/\bfunnel\b/gi, "trechter"],
+  [/\bbleeders?\b/gi, "verliesposten"],
+  [/\bspend\b/gi, "kosten"],
+  [/\b(?:ad|advertentie)\s+\d{6,}\b/gi, "een advertentie"],
+  [/\bDESKTOP\b/g, "desktop"], [/\bMOBILE\b/g, "mobiel"], [/\bTABLET\b/g, "tablet"],
+];
+
+/** Een zin die een ingreep voorschrijft: die hoort in de actietabel (door de actiepoort), niet in een stapalinea. */
+const ADVIESZIN = /\b(?:vereist|vereisen|moet(?:en)?\s+(?:\w+\s+){0,3}(?:worden|verhoogd|verlaagd|gepauzeerd|uitgesloten|aangepast)|stop(?=\s|$)|stoppen\b|stopzet\w*|sluit\s+(?:\w+\s+){0,6}uit\b|uitsluiten\b|uitsluiting\s+van|verhoog\b|verhogen\b|verlaag\b|verlagen\b|pauzeer\b|pauzeren\b|schaal\s+(?:\w+\s+){0,3}op\b|opschalen\b|bodcorrectie\w*|biedaanpassing\w*|aanbevolen|raden?\s+(?:\w+\s+){0,3}aan\b|advies\s*:)/i;
+/** Een oordeel over apparaten of ROAS: bij een rode meting niet in het klantdocument (jury punt 168). */
+const APPARAAT_OF_ROAS = /\b(?:desktop|mobiel\w*|mobile|tablet\w*|apparaat\w*|apparaten|device\w*|roas)\b/i;
+
+/**
+ * Een stapalinea voor de klant: de klanttekst, de Engelse en interne woorden vervangen, zonder advieszinnen (die staan
+ * in de actietabel, langs de actiepoort), en bij een rode meting zonder apparaat- of ROAS-oordeel. Leeg als er niets
+ * overblijft.
+ */
+export function stapAlineaTekst(t: string, opties: { metingRood?: boolean } = {}): string {
+  let tekst = klantTekst(t);
+  for (const [patroon, woord] of KLANTWOORDEN) tekst = tekst.replace(patroon, woord);
+  const zinnen = tekst.split(/(?<=[.!?])\s+(?=[A-Z0-9"'(])/).filter((z) => z.trim() !== "");
+  return zinnen
+    .filter((z) => !ADVIESZIN.test(z))
+    .filter((z) => !(opties.metingRood && APPARAAT_OF_ROAS.test(z)))
+    .join(" ")
     .trim();
 }
 
@@ -438,13 +502,14 @@ const STAP_NAAM_NL: Record<number, string> = {
  * Per stap één Nederlandse alinea voor het klantdocument: de conclusie van de stap (al door de cijferpoort), of bij een
  * stap zonder data dat er geen data was. Geen Engelse sjabloonkoppen, geen "null", geen sleutels (klantTekst).
  */
-export function stapAlineas(stappen: ReadonlyArray<{ stepNumber: number; stepName: string; step_conclusion?: string | null; narrative?: string | null; zonderData?: boolean }>): string {
+export function stapAlineas(stappen: ReadonlyArray<{ stepNumber: number; stepName: string; step_conclusion?: string | null; narrative?: string | null; zonderData?: boolean }>, opties: { metingRood?: boolean } = {}): string {
   const regels = stappen.filter((s) => s.stepNumber !== 13).map((s) => {
     const naam = STAP_NAAM_NL[s.stepNumber] ?? s.stepName;
-    // Zonder conclusie de eerste twee zinnen van het verhaal van de stap (ook al door de cijferpoort).
-    const conclusie = klantTekst(String(s.step_conclusion ?? "").replace(/^\s*conclusie\s*:\s*/i, ""));
-    const verhaal = klantTekst(String(s.narrative ?? "").split("\n").filter((r) => r.trim() && !/^\s*[-*#]/.test(r)).join(" ")).split(/(?<=[.!?])\s+(?=[A-Z])/).slice(0, 2).join(" ");
-    const tekst = s.zonderData ? "Niet bekeken: geen data voor deze stap." : conclusie || verhaal || "Geen conclusie.";
+    // Zonder conclusie de eerste twee zinnen van het verhaal van de stap (ook al door de cijferpoort). Advies en, bij een
+    // rode meting, apparaat- en ROAS-oordelen gaan eruit (stapAlineaTekst, review ronde 3, K4).
+    const conclusie = stapAlineaTekst(String(s.step_conclusion ?? "").replace(/^\s*conclusie\s*:\s*/i, ""), opties);
+    const verhaal = stapAlineaTekst(String(s.narrative ?? "").split("\n").filter((r) => r.trim() && !/^\s*[-*#]/.test(r)).join(" "), opties).split(/(?<=[.!?])\s+(?=[A-Z])/).slice(0, 2).join(" ");
+    const tekst = s.zonderData ? "Niet bekeken: geen data voor deze stap." : conclusie || verhaal || "Geen vaststelling buiten de acties en kansen hierboven.";
     return `**Stap ${s.stepNumber}, ${naam}.** ${tekst}`;
   });
   return regels.length > 0 ? [STAPPEN_KORT_KOP, "", ...regels.flatMap((r) => [r, ""])].join("\n").trim() : "";
