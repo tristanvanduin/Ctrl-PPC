@@ -522,6 +522,19 @@ console.log("12. De Google-tabel: de periode per dag, de structuur erbij, dezelf
   const v = vergelijkCampagnes(nu, toen);
   const met = renderToStaticMarkup(createElement(CampagneTabelGoogle, { campagnes: campagnesMetStructuur(v.regels, structuur), nu, metVergelijking: true, reden: v.reden, vergelijkLabel: "De vorige periode" }));
   check("met vergelijking: kosten +100,0% en de nieuwe campagne als nieuw", met.includes("kosten +100,0%") && /data-campagne-status="nieuw"/.test(met));
+  // Ronde op een echte klant (11 december 2026): vijftig actieve campagnes stonden allemaal open
+  // (2.344 px). Nu de duurste twintig, de rest achter een knop; totaal en teller over alle rijen.
+  {
+    const veelRijen = Array.from({ length: 30 }, (_, i) => rij(`c${i}`, `Campagne ${String(i).padStart(2, "0")}`, "2026-10-06", 100 + i, 1));
+    const veelNu = telCampagnes({ start: "2026-10-05", eind: "2026-10-25" }, { kanaal: "google", dagen: veelRijen, maanden: [], eersteDag: "2026-01-01", bronStart: "2026-01-01" });
+    const veel = renderToStaticMarkup(createElement(CampagneTabelGoogle, { campagnes: campagnesMetStructuur(vergelijkCampagnes(veelNu, null).regels, []), nu: veelNu, metVergelijking: false, reden: null, vergelijkLabel: "" }));
+    const body = veel.slice(veel.indexOf("<tbody"), veel.indexOf("</tbody>"));
+    check("dertig campagnes: twintig rijen open", (body.match(/<tr/g) ?? []).length === 20, String((body.match(/<tr/g) ?? []).length));
+    check("de duurste staan open (Campagne 29 wel, Campagne 00 niet)", body.includes("Campagne 29") && !body.includes("Campagne 00"));
+    check("de knop noemt de rest: Toon nog 10 campagnes", veel.includes("Toon nog 10 campagnes"));
+    check("de totaalrij telt alle dertig", veel.includes("Totaal (30)") && veel.includes(`>${30}<`) );
+    check("een vaste kop voor de kaarthoogtemeting", veel.includes('<h3 class="sr-only">Campagnetabel</h3>'));
+  }
   // Het Google-subtabblad geeft de schakelaar door.
   const gv = readFileSync(join(process.cwd(), "components/dashboard/google-view.tsx"), "utf8");
   check("GoogleCampagnes geeft nieuw door aan CampaignTable", /<CampaignTable [^>]*nieuw=\{nieuw\} \/>/.test(gv));

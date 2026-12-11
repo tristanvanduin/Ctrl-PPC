@@ -18,6 +18,7 @@ import { telCampagnes, vergelijkCampagnes, type CampagneRegel } from "@/lib/camp
 import { useCampagnePeriode } from "@/lib/campagnes/use-campagne-periode";
 import { CampagneStatusCel, heeftVerandering, redenGeenVerandering } from "./campagne-verandering";
 import { StilleRijenKnop, splitsStil, useStilleRijen } from "./stille-rijen";
+import { EERSTE_RIJEN, MeerKnop, useTruncatedList } from "@/components/ui/disclosure";
 
 interface CampaignRow {
   name: string;
@@ -534,13 +535,22 @@ export function CampagneTabelGoogle({ campagnes, nu, metVergelijking, reden, ver
   const grootsteSpend = Math.max(0, ...filtered.map((x) => x.spend));
   const grootsteConv = Math.max(0, ...filtered.map((x) => x.conversions));
   // B2: stille campagnes dicht (een "gestopte" blijft staan: dat is een verandering).
-  const getoond = splitsStil(filtered, stille.open, (x) => x.regel.status === "gestopt");
+  const actief = splitsStil(filtered, stille.open, (x) => x.regel.status === "gestopt");
+  // De duurste twintig open, de rest achter "Toon nog N campagnes" (ronde op een echte klant, 11
+  // december 2026: vijftig actieve campagnes waren 2.344 px, tot drie keer het scherm). Zoals het
+  // zoektermblok; de rijen staan op kosten aflopend (telCampagnes). Totaal en teller blijven over
+  // ALLE rijen gaan (filtered en som): de lijst is ingekort, de som niet.
+  const lang = useTruncatedList(actief.zichtbaar, EERSTE_RIJEN);
+  const getoond = { zichtbaar: lang.zichtbaar, stil: actief.stil };
   // B3: een kolom Verandering met alleen strepen valt weg, met de reden boven de tabel.
   const toonVerandering = metVergelijking && heeftVerandering(filtered.map((x) => x.regel));
 
   return (
     <div className="bg-card rounded-xl border border-border shadow-sm overflow-hidden">
       <div className="px-5 py-4 border-b border-border space-y-2">
+        {/* Een vaste kop voor schermlezers en de kaarthoogtemeting (TOEGESTAAN_HOOG eist de hele
+            titel; de regel hieronder draagt tellingen en bedragen). Zichtbaar zegt de sectiekop het al. */}
+        <h3 className="sr-only">Campagnetabel</h3>
         <div className="flex flex-wrap items-center gap-2">
           <p className="min-w-0 text-meta text-muted-foreground">
             {filtered.length} campagnes · {num(som.conversions)} conversies · {fmt(som.spend)} spend
@@ -637,6 +647,7 @@ export function CampagneTabelGoogle({ campagnes, nu, metVergelijking, reden, ver
           {toonVerandering && <TotaalCel getal><span className="sr-only">geen verandering voor het totaal</span></TotaalCel>}
         </TotaalRij>
       </Tabel>
+      <MeerKnop verborgen={lang.verborgen} uitgeklapt={lang.uitgeklapt} onToggle={lang.toggle} eenheid="campagnes" />
       <StilleRijenKnop stil={getoond.stil} open={stille.open} onToggle={stille.toggle} />
     </div>
   );
