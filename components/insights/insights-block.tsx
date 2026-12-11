@@ -12,6 +12,8 @@ import { cpaTrendVanForecast } from "@/lib/analysis/trend";
 import { budgetCpaNaam, formatRoas } from "@/lib/forecast-format";
 import { eersteGeenDoel, geenDoelZin, jaardoelTekst } from "@/lib/analysis/standaard-jaardoel";
 import { Uitleg } from "@/components/ui/uitleg";
+import { ernstLabel, ontdubbel, schoneTitel, toonAnalyseTekst } from "@/lib/weergave/analysetekst";
+import { NietHerleidbaarBadge, OnbekendGetalUitleg } from "./analyse-tekst";
 
 type InsightType = "critical" | "warning" | "positive" | "info";
 
@@ -865,8 +867,12 @@ export function InsightsBlock({
 
   // Sort dbInsights by severity priority
   const severityOrder: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3, positive: 4 };
-  const sortedDbInsights = [...channelFiltered].sort(
-    (a, b) => (severityOrder[a.severity] ?? 99) - (severityOrder[b.severity] ?? 99)
+  // Ontdubbeld op de opgeschoonde titel: dezelfde bevinding uit stap 1 en stap 2 stond er anders
+  // drie keer bijna gelijk onder elkaar (visuele ronde #31).
+  const sortedDbInsights = ontdubbel(
+    [...channelFiltered].sort((a, b) => (severityOrder[a.severity] ?? 99) - (severityOrder[b.severity] ?? 99)),
+    (i) => i.title,
+    (i) => i.severity,
   );
 
   return (
@@ -899,6 +905,7 @@ export function InsightsBlock({
           {(isExpanded ? sortedDbInsights : sortedDbInsights.slice(0, 3)).map((ins) => {
             const insType = severityToType[ins.severity] ?? "info";
             const isSelected = selectedInsightId === ins.id;
+            const titel = schoneTitel(ins.title);
             return (
               <button
                 key={ins.id}
@@ -913,26 +920,28 @@ export function InsightsBlock({
                   {isSelected ? <Filter className="w-4 h-4 text-brand-blue-ink" /> : icons[insType]}
                 </div>
                 <div className="min-w-0">
-                  <div className="flex items-center gap-2 mb-1">
-                    <span className={`inline-block text-micro font-bold uppercase px-1.5 py-0.5 rounded ${
+                  <div className="flex flex-wrap items-center gap-2 mb-1">
+                    <span className={`inline-block text-micro font-semibold px-1.5 py-0.5 rounded ${
                       ins.severity === "critical" ? "bg-red-100 text-red-700" :
                       ins.severity === "high" ? "bg-orange-100 text-orange-700" :
                       ins.severity === "positive" ? "bg-green-100 text-green-700" :
                       "bg-gray-100 text-gray-600"
                     }`}>
-                      {ins.severity}
+                      {ernstLabel(ins.severity)}
                     </span>
+                    {titel.nietHerleidbaar && <NietHerleidbaarBadge />}
                     <span className="text-micro text-muted-foreground">{ins.affected_entity}</span>
                     {ins.action_required && (
                       <span className="text-micro font-semibold text-red-600">Actie vereist</span>
                     )}
                   </div>
-                  <p className="text-sm font-medium text-brand-gray">{ins.title}</p>
-                  <p className="text-xs text-muted-foreground mt-0.5 leading-relaxed">{ins.description}</p>
+                  <p className="text-sm font-medium text-brand-gray">{titel.tekst}</p>
+                  <p className="text-xs text-muted-foreground mt-0.5 leading-relaxed">{toonAnalyseTekst(ins.description)}</p>
                 </div>
               </button>
             );
           })}
+          <OnbekendGetalUitleg teksten={sortedDbInsights.flatMap((i) => [i.title, i.description])} />
           {sortedDbInsights.length > 3 && (
             <button
               onClick={() => setIsExpanded(!isExpanded)}
