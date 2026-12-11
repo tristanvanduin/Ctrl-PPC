@@ -36,6 +36,7 @@ export const TOEGESTAAN: Record<string, string> = {
   "lib/tenancy/google-accountlijst.ts": "Verbinding testen: 1 operatie, onder het dagplafond (metLivePlafond)",
   "lib/tenancy/google-lijst-plafond.ts": "de accountlijsten van Instellingen bij openen, onder het dagplafond",
   "lib/google-db/live-uitzondering.ts": "de vier audit-instellingen zonder tabel, onder het dagplafond, eens per klant per dag",
+  "lib/analysis/maand-v3/zoektermen-vorig-jaar.ts": "de maandanalyse: zoektermen van dezelfde maand vorig jaar (niet bewaard, besluit eigenaar 11 december 2026), 1 operatie onder het dagplafond, alleen in het geheugen",
   "lib/api/google-ads.ts": "de getters zelf",
 };
 

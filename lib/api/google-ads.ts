@@ -2984,6 +2984,59 @@ export async function getSearchTermsByMonth(
   } catch (e) { recordFetchFailure("getSearchTermsByMonth", e); return []; }
 }
 
+/** Eén rij van getZoektermenVoorPeriode: een zoekterm in een advertentiegroep, opgeteld over het venster. */
+export interface ZoektermPeriodeRij {
+  campaignName: string;
+  campaignType: string;
+  searchTerm: string;
+  impressions: number;
+  clicks: number;
+  cost: number;
+  conversions: number;
+  conversionsValue: number;
+}
+
+/**
+ * De zoektermen van één venster (search_term_view, Search en Shopping), zonder maand- of matchsegment: één operatie.
+ * Voor de maandanalyse die de zoektermen van dezelfde maand vorig jaar live leest (besluit eigenaar 11 december 2026:
+ * niet 13 maanden bewaren, de API levert ze). GOOIT bij een fout (geen recordFetchFailure en geen lege lijst): de
+ * aanroeper (metLivePlafond) moet "niet gelukt" van "geen zoektermen" kunnen onderscheiden. Performance Max staat
+ * niet in search_term_view (geen advertentiegroepen); die termen met kosten geeft alleen campaign_search_term_view,
+ * een tweede vraag (getPmaxZoektermenByMonth).
+ */
+export async function getZoektermenVoorPeriode(credentials: GoogleAdsCredentials, customerId: string, van: string, tot: string): Promise<ZoektermPeriodeRij[]> {
+  const rows = await queryGoogleAds(credentials, customerId, `
+    SELECT
+      campaign.name,
+      campaign.advertising_channel_type,
+      search_term_view.search_term,
+      metrics.impressions,
+      metrics.clicks,
+      metrics.cost_micros,
+      metrics.conversions,
+      metrics.conversions_value
+    FROM search_term_view
+    WHERE segments.date BETWEEN '${van}' AND '${tot}'
+      AND metrics.clicks > 0
+  `);
+  return rows.map((row) => {
+    const c = (row.campaign ?? {}) as Record<string, string>;
+    const stv = (row.searchTermView || row.search_term_view || {}) as Record<string, string>;
+    const m = (row.metrics ?? {}) as Record<string, number | string>;
+    const getal = (v: unknown) => Number(v ?? 0) || 0;
+    return {
+      campaignName: c.name || "",
+      campaignType: c.advertisingChannelType || c.advertising_channel_type || "",
+      searchTerm: stv.searchTerm || stv.search_term || "",
+      impressions: getal(m.impressions),
+      clicks: getal(m.clicks),
+      cost: getal(m.costMicros ?? m.cost_micros) / 1_000_000,
+      conversions: getal(m.conversions),
+      conversionsValue: getal(m.conversionsValue ?? m.conversions_value),
+    };
+  }).filter((r) => r.searchTerm !== "");
+}
+
 // ── Product Performance by Month (Shopping + PMax) ────────────────────────
 
 export interface ProductPerformanceMonthlyRow {
