@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Beaker, Check, ChevronDown, ChevronUp, Loader2, Link2, X } from "lucide-react";
 import type { InsightChannel } from "@/lib/insights/channel-of";
 import { CollapsiblePanel } from "@/components/ui/disclosure";
+import { draadLabel, ernstLabel, faseLabel, statusLabel, toonAnalyseTekst, toonAnalyseTitel } from "@/lib/weergave/analysetekst";
 
 interface LinkedFinding {
   id: string;
@@ -190,7 +191,7 @@ function HypothesesWorkflow({ clientId, refreshKey, onWorkflowChange, workflowCh
       uitleg="Bron: laatste structured_monthly_v2 output. Accepteren zet alle gekoppelde taken door naar sprintplanning."
       meta={
         <span className={`px-2 py-0.5 text-micro font-bold rounded-full ${pendingCount > 0 ? "bg-purple-100 text-purple-600" : "bg-gray-100 text-muted-foreground"}`}>
-          {pendingCount} pending / {hypotheses.length} totaal
+          {pendingCount} open van {hypotheses.length}
         </span>
       }
     >
@@ -226,19 +227,19 @@ function HypothesesWorkflow({ clientId, refreshKey, onWorkflowChange, workflowCh
                     </>
                   ) : (
                     <div className={`px-2 py-1 rounded-md text-micro font-semibold ${statusTone(item.status)}`}>
-                      {item.status}
+                      {statusLabel(item.status)}
                     </div>
                   )}
                 </div>
 
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
-                    <p className="text-xs font-semibold text-purple-700">{item.title}</p>
+                    <p className="text-xs font-semibold text-purple-700">{toonAnalyseTitel(item.title)}</p>
                     <span className="px-1.5 py-0.5 rounded bg-card border border-purple-200 text-micro text-purple-600">
-                      {item.label}
+                      {faseLabel(item.label)}
                     </span>
                     <span className={`px-1.5 py-0.5 rounded text-micro font-medium ${statusTone(item.status)}`}>
-                      {item.status}
+                      {statusLabel(item.status)}
                     </span>
                     {item.accepted_into_sprint && (
                       <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 text-micro font-medium">
@@ -247,15 +248,17 @@ function HypothesesWorkflow({ clientId, refreshKey, onWorkflowChange, workflowCh
                     )}
                   </div>
 
-                  <p className="text-sm text-brand-gray leading-snug mt-1">{item.hypothesis}</p>
+                  <p className="text-sm text-brand-gray leading-snug mt-1">{toonAnalyseTekst(item.hypothesis)}</p>
 
                   <div className="flex items-center gap-4 mt-2 text-micro text-muted-foreground flex-wrap">
                     <span>{item.linked_findings.length} bevindingen gekoppeld</span>
                     <span>{item.linked_tasks.length} taken gekoppeld</span>
                     <span>{item.sprint_items.length} sprint-items</span>
-                    <span className="inline-flex items-center gap-1">
-                      <Link2 className="w-3 h-3" /> {item.linked_primary_thread}
-                    </span>
+                    {draadLabel(item.linked_primary_thread) && (
+                      <span className="inline-flex items-center gap-1" title={item.linked_primary_thread}>
+                        <Link2 className="w-3 h-3" /> {draadLabel(item.linked_primary_thread)}
+                      </span>
+                    )}
                   </div>
 
                   <button
@@ -271,9 +274,9 @@ function HypothesesWorkflow({ clientId, refreshKey, onWorkflowChange, workflowCh
               {isExpanded && (
                 <div className="px-4 pb-4 pt-0 ml-12 space-y-3 text-meta text-muted-foreground border-t border-purple-100 mt-1 pt-3">
                   <div>
-                    <p><span className="font-medium text-brand-gray">Waarom denken we dit:</span> {item.why_we_think_this}</p>
-                    <p className="mt-1"><span className="font-medium text-brand-gray">Validatie / exploitatie:</span> {item.validation_or_exploitation_step}</p>
-                    <p className="mt-1"><span className="font-medium text-brand-gray">Succes volgende maand:</span> {item.success_next_month}</p>
+                    <p><span className="font-medium text-brand-gray">Waarom denken we dit:</span> {toonAnalyseTekst(item.why_we_think_this)}</p>
+                    <p className="mt-1"><span className="font-medium text-brand-gray">Validatie / exploitatie:</span> {toonAnalyseTekst(item.validation_or_exploitation_step)}</p>
+                    <p className="mt-1"><span className="font-medium text-brand-gray">Succes volgende maand:</span> {toonAnalyseTekst(item.success_next_month)}</p>
                     {item.rejected_reason && (
                       <p className="mt-1 text-red-600"><span className="font-medium">Afwijsreden:</span> {item.rejected_reason}</p>
                     )}
@@ -283,13 +286,13 @@ function HypothesesWorkflow({ clientId, refreshKey, onWorkflowChange, workflowCh
                     <p className="font-medium text-brand-gray mb-1">Gekoppelde bevindingen</p>
                     <div className="space-y-1">
                       {item.linked_findings.map((finding) => (
-                        <p key={finding.id}>- {finding.title} ({finding.severity}) — {finding.summary}</p>
+                        <p key={finding.id}>- {toonAnalyseTitel(finding.title)} ({ernstLabel(finding.severity).toLowerCase()}) — {toonAnalyseTekst(finding.summary)}</p>
                       ))}
                     </div>
                   </div>
 
                   <div>
-                    <p className="font-medium text-brand-gray mb-1">Gekoppelde recommendations</p>
+                    <p className="font-medium text-brand-gray mb-1">Gekoppelde aanbevelingen</p>
                     <div className="space-y-1">
                       {item.linked_recommendations.map((recommendation) => (
                         <p key={recommendation.id}>- {recommendation.route}: {recommendation.handeling} ({recommendation.object})</p>
@@ -313,7 +316,7 @@ function HypothesesWorkflow({ clientId, refreshKey, onWorkflowChange, workflowCh
                     ) : (
                       <div className="space-y-1">
                         {item.sprint_items.map((sprintItem) => (
-                          <p key={sprintItem.id}>- {sprintItem.task} [{sprintItem.status}]</p>
+                          <p key={sprintItem.id}>- {toonAnalyseTitel(sprintItem.task)} ({statusLabel(sprintItem.status).toLowerCase()})</p>
                         ))}
                       </div>
                     )}

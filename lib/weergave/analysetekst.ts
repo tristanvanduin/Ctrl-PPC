@@ -93,6 +93,9 @@ const STATUS: Record<string, string> = {
   invalidated: "Weerlegd",
   refuted: "Weerlegd",
   expired: "Verlopen",
+  backlog: "Backlog",
+  in_planning: "In planning",
+  ongoing: "Loopt",
 };
 
 export function statusLabel(status: string | null | undefined): string {
@@ -176,6 +179,19 @@ const OVERIGE_SLEUTELS: Record<string, string> = {
 export function clusterLabel(sleutel: string | null | undefined): string {
   const k = String(sleutel ?? "").trim();
   return (CLUSTER as Record<string, string>)[k] ?? OVERIGE_SLEUTELS[k] ?? metHoofdletter(netteVorm(k));
+}
+
+/**
+ * Een thread-id uit de maandanalyse ("step_action_thread_cluster_search_term_waste:::creative::...")
+ * als het cluster waar hij over gaat; null als er geen bekend cluster in staat (dan niets tonen).
+ */
+export function draadLabel(draad: string | null | undefined): string | null {
+  const t = String(draad ?? "").toLowerCase();
+  if (!t || t === "geen") return null;
+  const sleutels = Object.keys(CLUSTER).sort((a, b) => b.length - a.length);
+  const gevonden = sleutels.find((k) => t.includes(k));
+  if (gevonden) return CLUSTER[gevonden as IssueCluster];
+  return /[_:]/.test(t) ? null : metHoofdletter(t);
 }
 
 const SIGNAAL: Record<string, string> = {

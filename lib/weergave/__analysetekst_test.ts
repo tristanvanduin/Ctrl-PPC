@@ -20,6 +20,7 @@ import {
   toonDatum,
   verwachteImpactZin,
   iceGetal,
+  draadLabel,
 } from "./analysetekst";
 import { IssueClusterEnum } from "@/lib/schema/analysis-schema";
 
@@ -124,6 +125,11 @@ gelijk("accepted", statusLabel("accepted"), "Aangenomen");
 gelijk("containment", faseLabel("containment"), "Inperken");
 gelijk("immediate", faseLabel("immediate"), "Direct");
 gelijk("onbekende status nooit snake_case", statusLabel("on_hold"), "On hold");
+
+console.log("\nA4: thread-id als cluster");
+gelijk("thread-id", String(draadLabel("step_action_thread_cluster_search_term_waste:::creative::creative::dw_natuzzi_x:::")), "Verspilling in zoektermen");
+check("onbekende thread verdwijnt", draadLabel("step_action_thread_x:::y") === null);
+check("geen", draadLabel("geen") === null);
 
 console.log("\nA10: signaal- en analysenamen");
 gelijk("cross_zaai_oogst", signaalLabel("cross_zaai_oogst"), "Zaaien en oogsten (social naar merkzoekverkeer)");
