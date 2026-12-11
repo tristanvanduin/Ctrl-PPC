@@ -42,6 +42,7 @@ import { useMinuutklok } from "@/lib/overzicht/use-minuutklok";
 import { Vensterlabel } from "@/components/ui/vensterlabel";
 import { MeerKnopPerBreedte, useTruncatedList } from "@/components/ui/disclosure";
 import { KANAAL_GLYPH } from "./kanaalkaarten";
+import { toonAnalyseTekst, toonAnalyseTitel } from "@/lib/weergave/analysetekst";
 
 /** Hoeveel regels er staan voor "toon meer": wat naast de grafiek past. */
 export const LOGBOEK_ZICHTBAAR = 4;
@@ -129,7 +130,7 @@ function Rij({ item, nieuw, open, onWissel, nu, bekijkKanaal, onBeoordeel, smalV
           {/* Twee regels zolang de kaart smal is, één in een brede kaart: de titel is de inhoud van
               de regel. De volledige titel staat ook in het uitgeklapte paneel, niet alleen in een
               tooltip die een toetsenbord en een aanraakscherm niet kennen. */}
-          <span className="line-clamp-2 text-xs leading-snug text-brand-gray @md:line-clamp-1" title={item.titel}>{item.titel}</span>
+          <span className="line-clamp-2 text-xs leading-snug text-brand-gray @md:line-clamp-1" title={toonAnalyseTitel(item.titel)}>{toonAnalyseTitel(item.titel)}</span>
         </span>
         {item.chip && (
           <span className={`col-start-2 row-start-2 max-w-full justify-self-start truncate rounded-full px-1.5 py-px text-meta font-semibold @md:col-start-3 @md:row-start-1 @md:max-w-[10rem] ${TOON_CHIP[item.toon]}`} title={item.chip}>{item.chip}</span>
@@ -145,9 +146,9 @@ function Rij({ item, nieuw, open, onWissel, nu, bekijkKanaal, onBeoordeel, smalV
         <div id={paneel} className="overflow-hidden" hidden={!open}>
           <div className="flex flex-col gap-2 pb-2.5 pl-10 pr-2">
             {/* De titel voluit, als eerste alinea: in de regel erboven kan hij afgekapt zijn. */}
-            <p className="text-xs font-medium leading-relaxed text-brand-gray" data-logboek-titel>{item.titel}</p>
+            <p className="text-xs font-medium leading-relaxed text-brand-gray" data-logboek-titel>{toonAnalyseTitel(item.titel)}</p>
             {item.detail.map((alinea, i) => (
-              <p key={i} className="text-xs leading-relaxed text-brand-gray">{alinea}</p>
+              <p key={i} className="text-xs leading-relaxed text-brand-gray">{toonAnalyseTekst(alinea)}</p>
             ))}
             {(item.beoordeelbaar || bekijkKanaal) && (
               // Op een aanraakscherm 44 px hoog met 8 px ertussen; vanaf sm de compacte maat.
