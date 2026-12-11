@@ -9,7 +9,9 @@
  *   2. If Supabase is empty → fetch live from Google Ads API (for new leads)
  */
 
-import { AUTO_APPLY_GRENS, AUTO_APPLY_NIET_GEMETEN, AUTO_APPLY_VRAAG, autoApplyLijst, autoApplyStandUitRij, beoordeelAutoApply, type AutoApplyStand } from "@/lib/analysis/auto-apply";
+import { AUTO_APPLY_GRENS, AUTO_APPLY_NIET_GEMETEN, AUTO_APPLY_VRAAG, autoApplyLijst, autoApplyWijzigingenLijst, beoordeelAutoApply, type AutoApplyBewijs } from "@/lib/analysis/auto-apply";
+import { laadAutoApplyBewijs } from "@/lib/analysis/auto-apply-laden";
+import { logger } from "@/lib/logger";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { isBrowseNetwork } from "../pmax/network-split";
 import { spendWeightedQualityScore } from "../analysis/metric-cross-checks";
@@ -106,10 +108,10 @@ function bedrag(ctx: Pick<AccountContext, "valuta">, waarde: number): string {
 
 interface AccountContext {
   /**
-   * De Auto-Apply-stand uit de sync (ads_auto_apply_abonnementen, migratie 141; lib/analysis/auto-apply.ts), voor #41.
-   * null of ontbrekend: niet gemeten (geen tabel, nooit opgehaald, te oud, leesfout), dan "Niet beoordeeld".
+   * Auto-Apply voor #41 (lib/analysis/auto-apply.ts): de abonnementen uit de sync (migratie 141) en de Auto-Apply-
+   * wijzigingen uit ads_change_history. null of ontbrekend: niet gemeten, dan "Niet beoordeeld".
    */
-  autoApply?: AutoApplyStand | null;
+  autoApply?: AutoApplyBewijs | null;
   /** De live stand van de vier audit-instellingen (lib/google-db/live-uitzondering.ts), voor de run-context. */
   liveInstellingen?: AuditLiveInstellingen;
   clientId: string;
@@ -548,16 +550,12 @@ async function laadUitsluitingen(
   };
 }
 
-/** De Auto-Apply-stand van de klant (lib/analysis/auto-apply.ts), of null als hij niet gemeten is. Gooit nooit. */
-async function laadAutoApply(supabase: SupabaseClient, clientId: string, vandaag: string): Promise<AutoApplyStand | null> {
-  try {
-    const res = await supabase.from("ads_auto_apply_abonnementen").select("abonnementen, actieve_types, opgehaald_op").eq("client_id", clientId).limit(1);
-    if (res.error || !Array.isArray(res.data) || res.data.length === 0) return null;
-    const nu = new Date(`${vandaag}T23:59:59Z`);
-    return autoApplyStandUitRij(res.data[0] as Record<string, unknown>, Number.isFinite(nu.getTime()) ? nu : new Date());
-  } catch {
-    return null;
-  }
+/** Auto-Apply van de klant (lib/analysis/auto-apply-laden.ts): beide bronnen; een bron die niet te lezen is, is null. */
+async function laadAutoApply(supabase: SupabaseClient, clientId: string, vandaag: string): Promise<AutoApplyBewijs> {
+  const nu = new Date(`${vandaag}T23:59:59Z`);
+  const { bewijs, fouten } = await laadAutoApplyBewijs(supabase, clientId, Number.isFinite(nu.getTime()) ? nu : new Date());
+  if (fouten.length > 0) logger.warn("[second-opinion] Auto-Apply deels niet gelezen (niet gemeten)", { clientId, fouten });
+  return bewijs;
 }
 
 /** "2026-11-01" min 11 maanden: "2025-12-01". */
@@ -687,20 +685,23 @@ async function loadFromSupabase(
 
 // ── Gedeelde hulpjes van de controlepunten ─────────────────────────────────
 
-/** #41: het Auto-Apply-oordeel in de vorm van een controlepunt. Puur (getest in lib/analysis/__auto_apply_test.ts). */
-export function autoApplyOordeel(stand: AutoApplyStand | null): Oordeel {
-  const o = beoordeelAutoApply(stand);
+/**
+ * #41: het Auto-Apply-oordeel in de vorm van een controlepunt. "Goed" alleen met beide bronnen gemeten en niets
+ * ongewensts (review B1); een bevinding uit één bron is Onvoldoende. Puur (getest in lib/analysis/__auto_apply_test.ts).
+ */
+export function autoApplyOordeel(bewijs: AutoApplyBewijs | null): Oordeel {
+  const o = beoordeelAutoApply(bewijs);
   if (o.status === "niet_beoordeeld") return { score: "Niet beoordeeld", comments: AUTO_APPLY_NIET_GEMETEN, confidence: "low" };
   const toegestaan = o.toegestaan.length > 0 ? `Toegestaan en aan: ${autoApplyLijst(o.toegestaan)}.` : "";
   if (o.status === "goed") {
     const kern = o.toegestaan.length > 0 ? toegestaan : "Geen automatisch toegepaste aanbevelingen aan.";
-    return { score: "Goed", comments: `${kern} ${AUTO_APPLY_GRENS}`, confidence: "medium" };
+    return { score: "Goed", comments: `${kern} Geen andere Auto-Apply-wijzigingen in de laatste 30 dagen. ${AUTO_APPLY_GRENS}`, confidence: "medium" };
   }
-  return {
-    score: "Onvoldoende",
-    comments: `Automatisch toegepaste aanbevelingen aan die uit horen: ${autoApplyLijst(o.ongewenst)}.${toegestaan ? ` ${toegestaan}` : ""} ${AUTO_APPLY_VRAAG} ${AUTO_APPLY_GRENS}`,
-    confidence: "high",
-  };
+  const delen: string[] = [];
+  if (o.ongewenst.length > 0) delen.push(`Automatisch toegepaste aanbevelingen aan die uit horen: ${autoApplyLijst(o.ongewenst)}.`);
+  if (o.ongewensteWijzigingen.length > 0) delen.push(`Auto-Apply deed de laatste 30 dagen wijzigingen die niet onder de toegestane vallen: ${autoApplyWijzigingenLijst(o.ongewensteWijzigingen)}${bewijs?.geschiedenis?.afgekapt ? " (afgekapt)" : ""}.`);
+  if (toegestaan) delen.push(toegestaan);
+  return { score: "Onvoldoende", comments: `${delen.join(" ")} ${AUTO_APPLY_VRAAG} ${AUTO_APPLY_GRENS}`, confidence: "high" };
 }
 
 /** Een oordeel van een controlepunt, met optioneel het bedrag en de actie voor de top 5 (types.ts, topActies). */

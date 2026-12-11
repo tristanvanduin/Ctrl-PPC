@@ -22,6 +22,7 @@ import { kanaalGeheimBruikbaar } from "@/lib/tenancy/kanaal-credentials";
 import { leesBureauToken, leesKoppelingen, type Provider, type KoppelingStatus } from "@/lib/tenancy/koppelingen";
 import { dagstandVoorKlant, DAGKANAAL_LABEL, type Dagstand } from "./datastand";
 import { KANAAL_TABELLEN, type SyncKanaal } from "./kanaal-runs";
+import type { AccountLijst } from "./kanaal-accounts";
 
 export type KoppelKanaal = SyncKanaal;
 export const KOPPEL_KANALEN: readonly KoppelKanaal[] = ["meta", "linkedin", "microsoft"];
@@ -193,12 +194,15 @@ export async function leesKanaalKoppelingen(supabase: SupabaseClient, clientId: 
 
 // ── De bureaukant: is er een token om mee te syncen? ────────────────────────
 
+// "omgeving" komt sinds 11 december 2026 niet meer voor (geen terugval op het token van het platform); het type houdt
+// hem zolang het scherm (kanaal-koppelingen-sectie.tsx) dezelfde vorm leest.
 export type CredentialBronStand = "bureau" | "omgeving" | null;
 
 export interface BureauKanaalStand {
   status: KoppelingStatus | null;
   heeftToken: boolean;
-  /** Of een sync voor dit kanaal aan credentials kan komen: bureau-OAuth of omgevingsterugval. */
+  /** Of een sync voor dit kanaal aan credentials kan komen: alleen een bruikbare bureaukoppeling (geen omgevingsterugval
+   *  sinds 11 december 2026, lib/tenancy/kanaal-credentials.ts). */
   bruikbaar: boolean;
   bron: CredentialBronStand;
   /** De bureaukoppeling is kapot ('verlopen', 'fout', of 'actief' zonder bruikbaar token): opnieuw koppelen. */
@@ -207,36 +211,25 @@ export interface BureauKanaalStand {
   reden: string | null;
 }
 
-/** Puur: de omgevingsterugval, spiegel van kanaal-credentials.ts. */
-export function omgevingHeeftCredentials(kanaal: KoppelKanaal, env: Record<string, string | undefined> = process.env): boolean {
-  const heeft = (...k: string[]) => k.every((naam) => !!(env[naam] ?? "").trim());
-  if (kanaal === "meta") return heeft("META_ADS_APP_ID", "META_ADS_APP_SECRET", "META_ADS_ACCESS_TOKEN");
-  if (kanaal === "linkedin") return heeft("LINKEDIN_CLIENT_ID", "LINKEDIN_CLIENT_SECRET", "LINKEDIN_REFRESH_TOKEN");
-  return heeft("MICROSOFT_ADS_CLIENT_ID", "MICROSOFT_ADS_CLIENT_SECRET", "MICROSOFT_ADS_DEVELOPER_TOKEN", "MICROSOFT_ADS_REFRESH_TOKEN");
-}
-
 /**
- * De OMGEVINGSTERUGVAL (de sleutels van het platform in Vercel) is geen bureaukoppeling. Wie geen platformbeheerder is,
- * mag er geen accountlijst mee ophalen en geen klant mee koppelen: met het token van het platform zag een bureau de
- * advertentieaccounts van HET PLATFORM (namen, ids, valuta) en kon het er een aan een eigen klant hangen, waarna de
- * nachtsync die data (met de historie die het platform teruggeeft) met het platformtoken ophaalde. Zo kon bureau B de
- * accounts en cijfers zien van klanten van een ander bureau (docs/gedeelde-accounts.md, 11 december 2026). Zelfde regel
- * als de catalogus (metaCredentialsVoorBureau: "zonder terugval op de omgeving") en als Google sinds 8 december.
- * Gevonden 11 december 2026; live stonden er toen nul kanaalkoppelingen, dus niets om op te ruimen.
+ * Mag dit account aan een klant gekoppeld worden? Alleen als het in de accountlijst van het BUREAU staat (kanaalAccounts,
+ * met de eigen bureaukoppeling). Tot 11 december 2026 toetste de oude route (POST /api/kanaal-koppeling) alleen de vorm
+ * van het id: een bureau kon zo elk account-id aan een eigen klant hangen (review C1, docs/gedeelde-accounts.md). Puur.
+ *
+ * "handmatig" (Microsoft zonder customer-id: geen lijst op te halen) laat het door: de sync leest dan met het token van
+ * het bureau, en zonder terugval op de omgeving ziet dat alleen de accounts waar het bureau zelf bij kan. Elke andere
+ * reden zonder lijst weigert: zonder lijst is "staat erin" niet te zeggen.
  */
-export const OMGEVING_ALLEEN_PLATFORM_TEKST = "Het bureau heeft geen eigen koppeling voor dit kanaal. Verbind het platform eerst bij Instellingen → Koppelingen.";
-
-/** Mag deze gebruiker een kanaal met deze bron gebruiken om accounts te zien of te koppelen? Puur. */
-export function magKanaalBronGebruiken(bron: CredentialBronStand, isPlatform: boolean): boolean {
-  if (bron === "bureau") return true;
-  if (bron === "omgeving") return isPlatform;
-  return false;
-}
-
-/** De stand zoals een gebruiker hem ziet: de omgevingsterugval telt voor wie geen platformbeheerder is niet. Puur. */
-export function standVoorGebruiker(stand: BureauKanaalStand, isPlatform: boolean): BureauKanaalStand {
-  if (stand.bron !== "omgeving" || isPlatform) return stand;
-  return { ...stand, bruikbaar: false, bron: null };
+export function accountInLijstBesluit(
+  lijst: AccountLijst, accountId: string, kanaal: KoppelKanaal,
+): { ok: true } | { ok: false; status: number; fout: string } {
+  if (!lijst.ok) {
+    if (lijst.reden === "handmatig") return { ok: true };
+    return { ok: false, status: lijst.reden === "geen_credentials" ? 409 : 502, fout: `De accountlijst van het bureau kon niet worden opgehaald, dus koppelen kan nu niet: ${lijst.fout}` };
+  }
+  const gevonden = lijst.accounts.some((a) => normaliseerAccountId(kanaal, a.id) === accountId);
+  if (!gevonden) return { ok: false, status: 403, fout: `Dit ${KANAAL_LABEL[kanaal]}-account staat niet in de accounts die de koppeling van het bureau kan zien.` };
+  return { ok: true };
 }
 
 export async function bureauKoppelingStand(
@@ -252,15 +245,15 @@ export async function bureauKoppelingStand(
     // erbij. Een kapotte bureaukoppeling ('verlopen', 'fout', of 'actief' zonder bruikbaar token)
     // valt niet terug op de omgeving, dus is het kanaal dan niet bruikbaar en vraagt het scherm
     // "opnieuw koppelen". Zonder de kluis te lezen noemde dit scherm een rij met token_ref maar een
-    // lege kluis "verbonden via OAuth", terwijl de sync er geen token uit kreeg.
+    // lege kluis "verbonden via OAuth", terwijl de sync er geen token uit kreeg. Geen rij of
+    // ingetrokken: sinds 11 december 2026 ook niet bruikbaar (geen terugval op het platformtoken).
     const token = await leesBureauToken(supabase, k, kanaalGeheimBruikbaar);
     const bureauOk = token.toestand === "bruikbaar";
-    const omgevingOk = token.toestand === "geen" && omgevingHeeftCredentials(kanaal);
     perKanaal[kanaal] = {
       status: k?.status ?? null,
       heeftToken: k?.heeftToken ?? false,
-      bruikbaar: bureauOk || omgevingOk,
-      bron: bureauOk ? "bureau" : omgevingOk ? "omgeving" : null,
+      bruikbaar: bureauOk,
+      bron: bureauOk ? "bureau" : null,
       opnieuwKoppelen: token.toestand === "kapot",
       reden: token.reden,
     };

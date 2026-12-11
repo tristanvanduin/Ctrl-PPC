@@ -69,7 +69,7 @@ import {
   type ZoekwoordStand, type DoelgroeplijstStand, type ProductStand, type PmaxZoektermRij,
 } from "@/lib/api/google-ads-stand";
 import { normaliseerItemId } from "./productprijzen";
-import { autoApplyNaarDb, type AutoApplyRegel } from "@/lib/analysis/auto-apply";
+import { autoApplyNaarDb, autoApplyTypeTekst, type AutoApplyRegel } from "@/lib/analysis/auto-apply";
 
 export const INVENTARIS_TABEL = "ads_keyword_inventaris";
 export const LIJSTEN_TABEL = "ads_user_lists";
@@ -240,7 +240,14 @@ export async function syncPakket1(d: Pakket1Deps): Promise<Pakket1Resultaat[]> {
   // niet gemeten). Bij een fout blijft de oude rij staan; de lezer noemt een stand ouder dan twee weken niet gemeten.
   if (!d.tabellen.has(AUTO_APPLY_TABEL)) ontbreekt(AUTO_APPLY_TABEL);
   else if (d.haalt(AUTO_APPLY_TABEL)) {
-    await stap(AUTO_APPLY_TABEL, async () => d.schrijf.bewaarAutoApply(autoApplyNaarDb(await d.google.autoApply(), d.clientId, d.nu)));
+    await stap(AUTO_APPLY_TABEL, async () => {
+      const abonnementen = await d.google.autoApply();
+      // Review K2: de typenamen zijn niet live nagekeken. Een type dat lib/analysis/auto-apply.ts niet kent, komt in de
+      // log, zodat de eerste echte stand laat zien hoe "conflicterende uitsluitingen verwijderen" echt heet.
+      const onbekend = [...new Set(abonnementen.map((a) => a.type).filter((t) => autoApplyTypeTekst(t) === t))];
+      if (onbekend.length > 0) d.log?.(`Auto-Apply: onbekende typen (nakijken in lib/analysis/auto-apply.ts): ${onbekend.join(", ")}`);
+      return d.schrijf.bewaarAutoApply(autoApplyNaarDb(abonnementen, d.clientId, d.nu));
+    });
   }
 
   if (!d.tabellen.has(PMAX_TERMEN_TABEL)) ontbreekt(PMAX_TERMEN_TABEL);

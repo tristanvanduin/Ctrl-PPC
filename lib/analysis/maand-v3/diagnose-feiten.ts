@@ -18,7 +18,7 @@
 //
 // Zuiver en zonder IO.
 
-import { beoordeelAutoApply, type AutoApplyStand } from "@/lib/analysis/auto-apply";
+import { aantalOngewensteWijzigingen, beoordeelAutoApply, type AutoApplyBewijs } from "@/lib/analysis/auto-apply";
 import { maandPlus, type Feit, type SegmentRij } from "@/lib/eval/cijfercontrole";
 import { median } from "@/lib/util/stats";
 import { losPerMatch, lijstKoppelingen, UITSLUITING_MATCHTYPES, type UitsluitingenInventaris } from "@/lib/analysis/uitsluitingen-telling";
@@ -124,6 +124,8 @@ export const BASIS_ZW_IN_VOLLE_GROEPEN = "actieve zoekwoorden in advertentiegroe
 export const BASIS_AA_ACTIEF = "automatisch toegepaste aanbevelingen aan (Auto-Apply, stand)";
 /** Daarvan niet toegestaan (alles behalve advertentierotatie en conflicterende uitsluitingen verwijderen). */
 export const BASIS_AA_ONGEWENST = "automatisch toegepaste aanbevelingen aan die uit horen (Auto-Apply, stand)";
+/** Wijzigingen die Auto-Apply de laatste 30 dagen deed en die niet onder de twee toegestane vallen (ads_change_history). */
+export const BASIS_AA_WIJZIGINGEN = "wijzigingen door Auto-Apply die niet onder de toegestane vallen (laatste 30 dagen, wijzigingsgeschiedenis)";
 
 /** Alle bases van dit bestand: feit-render schrijft ze als label, feitenblad nummert ze achteraan. */
 export const DIAGNOSE_BASES: ReadonlySet<string> = new Set([
@@ -141,6 +143,8 @@ export const DIAGNOSE_BASES: ReadonlySet<string> = new Set([
   BASIS_ZW_QS_CTR, BASIS_ZW_QS_ADV, BASIS_ZW_QS_LP, BASIS_PMAX_ZT_KOSTEN, BASIS_PMAX_ZT_OVERLAP,
   BASIS_PMAX_KANS_TERMEN, BASIS_PMAX_KANS_CONVERSIES, BASIS_PMAX_MERK_KOSTEN, BASIS_PMAX_MERK_CONVERSIES,
   BASIS_ZW_GROEPEN_TE_VOL, BASIS_ZW_IN_VOLLE_GROEPEN,
+  // Auto-Apply: stonden er tot de review van 11 december 2026 niet in (geen label, nummering niet achteraan).
+  BASIS_AA_ACTIEF, BASIS_AA_ONGEWENST, BASIS_AA_WIJZIGINGEN,
 ]);
 
 type Rij = Record<string, unknown>;
@@ -186,8 +190,8 @@ export interface DiagnoseFeitInvoer {
   actieveCampagnes?: ReadonlySet<string> | null;
   /** De zoektermen van Performance Max met kosten (ads_pmax_search_terms_monthly); null: niet gemeten. */
   pmaxZoektermen?: readonly Rij[] | null;
-  /** De Auto-Apply-stand (ads_auto_apply_abonnementen, migratie 141; autoApplyStandUitRij); null: niet gemeten, geen feit. */
-  autoApply?: AutoApplyStand | null;
+  /** Auto-Apply (lib/analysis/auto-apply.ts): abonnementen en geschiedenis; elke bron die null is: geen feit. */
+  autoApply?: AutoApplyBewijs | null;
   /**
    * Merktermen die de klant opgaf (vraag 16). Weggelaten of leeg: de merkwoorden komen alleen uit de zoekwoorden van de
    * merkcampagnes (ads_keyword_inventaris). Nog niet aangesloten in de route (search_console_config.brandTerms is een
@@ -708,11 +712,13 @@ function syncStandFeiten(inv: DiagnoseFeitInvoer): Feit[] {
     }
   }
   // Auto-Apply: gemeten (ook nul) alleen met een stand; zonder stand geen feit, en de diagnose zegt "niet beoordeeld".
-  if (inv.autoApply) {
+  if (inv.autoApply?.abonnementen) {
     const o = beoordeelAutoApply(inv.autoApply);
-    uit.push({ ...basis, waarde: inv.autoApply.actief.length, basis: BASIS_AA_ACTIEF });
+    uit.push({ ...basis, waarde: inv.autoApply.abonnementen.actief.length, basis: BASIS_AA_ACTIEF });
     uit.push({ ...basis, waarde: o.ongewenst.length, basis: BASIS_AA_ONGEWENST });
   }
+  // De geschiedenis: gemeten (ook nul) alleen als hij te lezen was.
+  if (inv.autoApply?.geschiedenis) uit.push({ ...basis, waarde: aantalOngewensteWijzigingen(inv.autoApply.geschiedenis), basis: BASIS_AA_WIJZIGINGEN });
   if (inv.doelgroeplijsten && inv.doelgroeplijsten.length > 0) {
     uit.push({ ...basis, waarde: tel(inv.doelgroeplijsten, lijstTeKlein), basis: BASIS_LIJST_TE_KLEIN });
     // Alleen als de doelgroeprijen de lijst-id hebben (markeerGetargeteLijsten): de te kleine lijsten met verkeer.

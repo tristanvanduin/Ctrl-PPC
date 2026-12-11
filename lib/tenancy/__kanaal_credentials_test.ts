@@ -121,13 +121,15 @@ async function kapotteKoppeling(): Promise<void> {
         `${k.naam}: Instellingen toont 'actief' met ${geval} als niet bruikbaar, opnieuw koppelen, met de reden (kreeg ${JSON.stringify(stand)})`);
     }
 
-    // De oorspronkelijke terugval blijft (O8): geen rij, of een bewust ingetrokken koppeling.
-    assert((await k.lees(db(null) as never, "k1"))?.bron === "omgeving", `${k.naam}: een bureau zonder rij valt terug op de omgeving`);
-    assert((await k.lees(db("ingetrokken") as never, "k1"))?.bron === "omgeving", `${k.naam}: een ingetrokken koppeling valt terug op de omgeving`);
+    // Sinds 11 december 2026 (review C1, docs/gedeelde-accounts.md) ook GEEN terugval zonder rij of na intrekken: het
+    // platformtoken las anders, na het intrekken van de eigen koppeling, de cijfers van elk account-id dat het bureau
+    // aan een eigen klant had gehangen. Zelfde regel als Google sinds 8 december (O8 gesloten voor alle kanalen).
+    assert((await k.lees(db(null) as never, "k1")) === null, `${k.naam}: een bureau zonder rij krijgt geen credentials, ook met een omgevingstoken`);
+    assert((await k.lees(db("ingetrokken") as never, "k1")) === null, `${k.naam}: een ingetrokken koppeling geeft geen credentials, ook met een omgevingstoken`);
     const standGeen = (await bureauKoppelingStand(db(null) as never, "k1")).perKanaal[k.kanaal];
-    assert(standGeen.bruikbaar && standGeen.bron === "omgeving" && !standGeen.opnieuwKoppelen, `${k.naam}: Instellingen: zonder rij de omgeving, geen opnieuw koppelen`);
+    assert(!standGeen.bruikbaar && standGeen.bron === null && !standGeen.opnieuwKoppelen, `${k.naam}: Instellingen: zonder rij niet bruikbaar, geen opnieuw koppelen (kreeg ${JSON.stringify(standGeen)})`);
     const standIn = (await bureauKoppelingStand(db("ingetrokken", { tokenRef: false, geheim: null }) as never, "k1")).perKanaal[k.kanaal];
-    assert(standIn.bruikbaar && standIn.bron === "omgeving" && !standIn.opnieuwKoppelen, `${k.naam}: Instellingen: ingetrokken valt terug, geen opnieuw koppelen`);
+    assert(!standIn.bruikbaar && standIn.bron === null && !standIn.opnieuwKoppelen, `${k.naam}: Instellingen: ingetrokken niet bruikbaar, geen opnieuw koppelen (kreeg ${JSON.stringify(standIn)})`);
   }
 
   for (const k of Object.keys(OMGEVING)) delete process.env[k];

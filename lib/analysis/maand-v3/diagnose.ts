@@ -62,7 +62,7 @@ import { bandBij, bruikbareAov, diagnoseMerkInPmax, diagnoseNaamTegenInhoud, dia
 import { conversieactieDeel, diagnoseProductdata, diagnoseSlimBieden, verdwenenVermoeden, verdwenenWaardeacties, vraagVerdwenen, vraagVerkeerdIngesteld, VERDWENEN_VENSTER_MAANDEN, type Conversieactie, type ProductdataStand } from "./detectoren-blok-c-data";
 import { klantfeitenVoorDiagnose, type Afspraak, type KlantfeitenVoorDiagnose } from "@/lib/memory/klantfeiten";
 import { diagnoseAutoApply, diagnoseBeleid, diagnoseGrenzen, meetSignalen, type MeetSignalen } from "./detectoren-sync-stand";
-import type { AutoApplyStand } from "@/lib/analysis/auto-apply";
+import type { AutoApplyBewijs } from "@/lib/analysis/auto-apply";
 import { afspraakVoor, uitgesteldeAfspraak, zodraAfspraak } from "@/lib/analysis/actiepoort";
 
 type Rij = Record<string, unknown>;
@@ -126,10 +126,11 @@ export interface DiagnoseContext {
   accountInstellingen?: Rij | null;
   doelgroeplijsten?: readonly Rij[] | null;
   /**
-   * De Auto-Apply-stand (migratie 141; lib/analysis/auto-apply.ts). Weggelaten of null: niet gemeten, en dan zegt de
-   * diagnose AA-01 "niet beoordeeld", nooit "goed".
+   * Auto-Apply (lib/analysis/auto-apply.ts): de abonnementen (migratie 141) en de Auto-Apply-wijzigingen uit de
+   * geschiedenis. Weggelaten of null: niet gemeten, en dan zegt AA-01 "niet beoordeeld", nooit "goed". Zonder tabel 141
+   * en zonder bevinding uit de geschiedenis valt AA-01 weg (review K6: anders in elke uitvoer een "niet beoordeeld").
    */
-  autoApply?: AutoApplyStand | null;
+  autoApply?: AutoApplyBewijs | null;
   /**
    * Komt een noemenswaardig deel van het verkeer uit de EER (ads_country_monthly)? Alleen dan de vraag naar consent mode
    * en meten via de eigen server (eigenaar, vraag 21 (10 dec 2026)). Weggelaten of null: niet bekend, geen vraag.
@@ -1422,6 +1423,7 @@ export function stelDiagnoses(blad: FeitenBlad, ctx: DiagnoseContext): DiagnoseU
   const structuur = diagnoseStructuur(blad, { strategieen: ctx.strategieen, metingRood, piek, zelfdeActies: zelfde });
   const beleid = diagnoseBeleid(blad, { wanneer });
   const merkInPmax = diagnoseMerkInPmax(blad, { strategieen: ctx.strategieen, metingRood, wanneer });
+  const autoApply = diagnoseAutoApply(blad, ctx.autoApply);
   // Campagnes met een budgetwijziging in de geladen geschiedenis (vanaf de focusmaand): onbenut budget telt alleen zonder
   // (vraag 8 en 15). Null: de geschiedenis is niet geladen, OF ze dekt de focusmaand niet vanaf de eerste dag (Google
   // bewaart hooguit 30 dagen). Dan is "niet in de set" geen "hetzelfde budget" maar onbekend (review correctheid, punt 6).
@@ -1469,7 +1471,7 @@ export function stelDiagnoses(blad: FeitenBlad, ctx: DiagnoseContext): DiagnoseU
     // Beslisbomen pakket 2 (vraag 16), achteraan zodat de D-ids niet verschuiven: merkverkeer in Performance Max.
     ...(merkInPmax ? [merkInPmax] : []),
     // Auto-Apply (besluit eigenaar 11 december 2026), achteraan zodat de D-ids niet verschuiven.
-    diagnoseAutoApply(blad, ctx.autoApply),
+    ...(autoApply ? [autoApply] : []),
   ];
 
   // GO7: geen doel is geen "op schema".

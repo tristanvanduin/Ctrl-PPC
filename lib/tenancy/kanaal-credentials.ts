@@ -89,7 +89,8 @@ export function kanaalGeheimBruikbaar(raw: string): boolean {
  * melding "opnieuw koppelen" na één nacht (R18). Een rij op 'actief' met een lege kluis viel tot R19
  * nog stil terug.
  *
- * null: geen bureau, geen rij of een bewust ingetrokken koppeling; alleen dan mag de omgeving (O8).
+ * null: geen bureau, geen rij of een bewust ingetrokken koppeling. Ook dan geeft de aanroeper sinds 11 december 2026
+ * null: er is geen terugval op het token van de omgeving meer (zie "Geen terugval op de omgeving" hieronder).
  */
 async function geheimVoorKlant(
   supabase: SupabaseClient,
@@ -113,6 +114,21 @@ async function geheimVoorBureau(
   if (token.toestand === "geen" || !token.geheim) return null;
   return { geheim: parseKanaalGeheim(token.geheim), agencyId };
 }
+
+// ── GEEN TERUGVAL OP DE OMGEVING (11 december 2026) ────────────────────────
+//
+// Tot 11 december 2026 viel een klant van een bureau zonder koppeling (of met een ingetrokken koppeling) terug op het
+// TOKEN van de omgeving: META_ADS_ACCESS_TOKEN, LINKEDIN_REFRESH_TOKEN, MICROSOFT_ADS_REFRESH_TOKEN, de sleutels van
+// HET PLATFORM (O8, docs/kettingtest.md). Dat token ziet de advertentieaccounts van het platform en van iedereen die
+// het platform toegang gaf. Een bureau dat een account-id aan een eigen klant hing (de oude koppelroute toetste alleen
+// de vorm) en daarna zijn eigen koppeling introk, kreeg die cijfers via de nachtsync met het platformtoken binnen
+// (review 11 december 2026, C1; docs/gedeelde-accounts.md). Zelfde besluit als Google op 8 december
+// (lib/tenancy/credentials.ts, "Geen terugval op de omgeving"), zonder uitzondering voor een bureau: een uitzondering
+// op bureau-id is een extra pad dat, verkeerd gezet, een bureau via het platformtoken laat lezen. Live stond er geen
+// actieve kanaalkoppeling (gelezen 11 december 2026), dus er valt niets weg wat werkte. Het APP-deel (client id en
+// secret, developer token) mag nog uit de omgeving komen: dat geeft zonder token van het bureau geen toegang.
+// lib/sync/__kanaal_geen_omgevingsterugval_test.ts eist dat geen *CredentialsVoorKlant nog een token uit de omgeving
+// leest.
 
 // ── Op bureauniveau, ZONDER terugval op de omgeving ─────────────────────────
 //
@@ -184,9 +200,8 @@ export async function metaCredentialsVoorKlant(
     return { appId, appSecret, accessToken: uitKluis.geheim.refreshToken, bron: "bureau", eigenApp, agencyId: uitKluis.agencyId };
   }
 
-  const envToken = process.env.META_ADS_ACCESS_TOKEN ?? "";
-  if (!envAppId || !envAppSecret || !envToken) return null;
-  return { appId: envAppId, appSecret: envAppSecret, accessToken: envToken, bron: "omgeving", eigenApp: false, agencyId: null };
+  // Geen terugval op META_ADS_ACCESS_TOKEN (11 december 2026, zie de kop "Geen terugval op de omgeving").
+  return null;
 }
 
 // ── LinkedIn ────────────────────────────────────────────────────────────────
@@ -218,9 +233,8 @@ export async function linkedinCredentialsVoorKlant(
     return { clientId: id, clientSecret: secret, refreshToken: uitKluis.geheim.refreshToken, bron: "bureau", eigenApp, agencyId: uitKluis.agencyId };
   }
 
-  const envToken = process.env.LINKEDIN_REFRESH_TOKEN ?? "";
-  if (!envId || !envSecret || !envToken) return null;
-  return { clientId: envId, clientSecret: envSecret, refreshToken: envToken, bron: "omgeving", eigenApp: false, agencyId: null };
+  // Geen terugval op LINKEDIN_REFRESH_TOKEN (11 december 2026).
+  return null;
 }
 
 // ── Tokenrotatie ────────────────────────────────────────────────────────────
@@ -302,12 +316,6 @@ export async function microsoftCredentialsVoorKlant(
     };
   }
 
-  const envToken = process.env.MICROSOFT_ADS_REFRESH_TOKEN ?? "";
-  const envCustomer = process.env.MICROSOFT_ADS_CUSTOMER_ID ?? "";
-  if (!envId || !envSecret || !envDev || !envToken) return null;
-  return {
-    clientId: envId, clientSecret: envSecret, refreshToken: envToken,
-    developerToken: envDev, customerId: envCustomer || null,
-    bron: "omgeving", eigenApp: false, agencyId: null,
-  };
+  // Geen terugval op MICROSOFT_ADS_REFRESH_TOKEN (11 december 2026).
+  return null;
 }

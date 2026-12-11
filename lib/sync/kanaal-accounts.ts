@@ -35,7 +35,7 @@ export const META_ACCOUNT_STATUS: Record<number, string> = {
 
 function geenCredentials(kanaal: KoppelKanaal): AccountLijst {
   const wat = kanaal === "meta" ? "Meta" : kanaal === "linkedin" ? "LinkedIn" : "Microsoft Advertising";
-  return { ok: false, reden: "geen_credentials", fout: `Het bureau heeft geen actieve ${wat}-koppeling (Instellingen → Koppelingen) en de omgeving heeft geen terugval-credentials.` };
+  return { ok: false, reden: "geen_credentials", fout: `Het bureau heeft geen actieve ${wat}-koppeling (Instellingen → Koppelingen); er is geen terugval op de sleutels van het platform.` };
 }
 
 /** Een API-fout die naar een dood token ruikt, is een tokenprobleem; de rest is een API-fout. */

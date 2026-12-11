@@ -23,7 +23,7 @@
 // AccountPerformanceReportRequest, en mogen elkaars antwoord niet krijgen.
 
 import { FakeSupabase } from "../decision/__fake_supabase";
-import { installeerNepFetch, installeerDirecteTimers, zipMetCsv, foto, wisKanaalEnv, maakCheck, type NepRegel, type NepVerzoek, type NepAntwoord } from "./__nep_api";
+import { installeerNepFetch, installeerDirecteTimers, zipMetCsv, foto, wisKanaalEnv, zaaiBureauKoppeling, maakCheck, type NepRegel, type NepVerzoek, type NepAntwoord } from "./__nep_api";
 import { draaiMicrosoftSync, type KanaalRunUitkomst } from "./kanaal-runs";
 import { dagstandVoorKlant } from "./datastand";
 import { leesKanaalKoppelingen } from "./kanaal-koppeling";
@@ -111,7 +111,12 @@ function microsoft(opts: {
 let tokenTeller = 0;
 function nieuwToken(): void { process.env.MICROSOFT_ADS_REFRESH_TOKEN = `ms-rt-${++tokenTeller}`; }
 
-function nieuweSb(): FakeSupabase { return new FakeSupabase({ upsertOpSleutel: true }); }
+function nieuweSb(): FakeSupabase {
+  const sb = new FakeSupabase({ upsertOpSleutel: true });
+  // Geen terugval op het omgevingstoken meer (11 december 2026): het token komt uit de kluis van het bureau.
+  zaaiBureauKoppeling(sb, ["k1", "k2"], "microsoft_ads", () => process.env.MICROSOFT_ADS_REFRESH_TOKEN ?? null);
+  return sb;
+}
 function koppel(sb: FakeSupabase, clientId: string, accountId: string): void {
   sb.seed("microsoft_connections", [{ client_id: clientId, account_id: accountId, customer_id: "9", status: "active", last_sync_at: OUDE_SYNC }]);
 }

@@ -4,7 +4,7 @@
 
 import {
   normaliseerAccountId, valideerKoppelVerzoek, koppelRij, koppelKanaal, ontkoppelKanaal,
-  leesKanaalKoppelingen, bureauKoppelingStand, omgevingHeeftCredentials,
+  leesKanaalKoppelingen, bureauKoppelingStand,
 } from "./kanaal-koppeling";
 import { kanaalAccounts, classificeerApiFout } from "./kanaal-accounts";
 import { fetchAdAccounts } from "../linkedin/entities";
@@ -115,11 +115,8 @@ async function main() {
     check("een onleesbare runs-tabel is een DataLaagFout", fout instanceof DataLaagFout && (fout as Error).message.includes("linkedin_sync_runs"));
   }
 
-  console.log("bureauKoppelingStand: bureau-OAuth of omgevingsterugval");
+  console.log("bureauKoppelingStand: alleen de bureau-OAuth (geen omgevingsterugval sinds 11 december 2026)");
   {
-    check("omgeving zonder sleutels: niets", !omgevingHeeftCredentials("meta", {}) && !omgevingHeeftCredentials("linkedin", {}) && !omgevingHeeftCredentials("microsoft", {}));
-    check("omgeving meta compleet", omgevingHeeftCredentials("meta", { META_ADS_APP_ID: "a", META_ADS_APP_SECRET: "b", META_ADS_ACCESS_TOKEN: "c" }));
-    check("omgeving microsoft zonder developer token is niet compleet", !omgevingHeeftCredentials("microsoft", { MICROSOFT_ADS_CLIENT_ID: "a", MICROSOFT_ADS_CLIENT_SECRET: "b", MICROSOFT_ADS_REFRESH_TOKEN: "c" }));
 
     const sb = new FakeSupabase();
     sb.seed("accounts", [{ id: "uuid-1", client_id: "k1", name: "Klant", source: "meta", external_id: null, agency_id: "b1" }]);
@@ -139,9 +136,9 @@ async function main() {
     check("agencyId uit accounts", stand.agencyId === "b1");
     check("meta: bureau actief met token → bruikbaar, bron bureau", stand.perKanaal.meta.bruikbaar && stand.perKanaal.meta.bron === "bureau" && stand.perKanaal.meta.status === "actief", JSON.stringify(stand.perKanaal.meta));
     check("linkedin: ingetrokken zonder token → niet bruikbaar", !stand.perKanaal.linkedin.bruikbaar && stand.perKanaal.linkedin.status === "ingetrokken" && stand.perKanaal.linkedin.bron === null);
-    check("microsoft: geen bureaurij maar omgeving compleet → bron omgeving", stand.perKanaal.microsoft.bruikbaar && stand.perKanaal.microsoft.bron === "omgeving" && stand.perKanaal.microsoft.status === null);
+    check("microsoft: geen bureaurij, omgeving compleet → toch niet bruikbaar (geen terugval op het platformtoken)", !stand.perKanaal.microsoft.bruikbaar && stand.perKanaal.microsoft.bron === null && stand.perKanaal.microsoft.status === null, JSON.stringify(stand.perKanaal.microsoft));
     const zonderKlant = await bureauKoppelingStand(new FakeSupabase() as never, "onbekend");
-    check("onbekende klant: geen bureau, alleen de omgeving telt", zonderKlant.agencyId === null && !zonderKlant.perKanaal.meta.bruikbaar && zonderKlant.perKanaal.microsoft.bron === "omgeving");
+    check("onbekende klant: geen bureau, niets bruikbaar, ook met de omgeving", zonderKlant.agencyId === null && !zonderKlant.perKanaal.meta.bruikbaar && !zonderKlant.perKanaal.microsoft.bruikbaar && zonderKlant.perKanaal.microsoft.bron === null);
     zonderOmgevingsCredentials();
   }
 
@@ -154,11 +151,23 @@ async function main() {
     check("meta zonder credentials: geen_credentials met de weg erbij", !geen.ok && geen.reden === "geen_credentials" && geen.fout.includes("Koppelingen"), JSON.stringify(geen));
 
     process.env.META_ADS_APP_ID = "app"; process.env.META_ADS_APP_SECRET = "geheim"; process.env.META_ADS_ACCESS_TOKEN = "tok";
+    const alleenOmgeving = await kanaalAccounts(sb as never, "k1", "meta");
+    check("meta: alleen een omgevingstoken geeft geen lijst (geen terugval op het platformtoken)", !alleenOmgeving.ok && alleenOmgeving.reden === "geen_credentials", JSON.stringify(alleenOmgeving));
+    const metBureau = new FakeSupabase();
+    metBureau.seed("accounts", [{ id: "uuid-1", client_id: "k1", name: "Klant", source: "meta", external_id: null, agency_id: "b1" }]);
+    metBureau.seed("agency_connections", [
+      { agency_id: "b1", provider: "meta", external_id: null, token_ref: "oauth_meta_b1", scopes: ["ads_read"], status: "actief", expires_at: null, connected_at: null, last_refreshed_at: null, last_error: null },
+    ]);
+    const rpcB = metBureau.rpc.bind(metBureau);
+    metBureau.rpc = async (naam: string, args?: Record<string, unknown>) => {
+      const uit = await rpcB(naam, args);
+      return naam === "lees_oauth_geheim" ? { data: "bureau-meta-token", error: null } : uit;
+    };
     fetchGeeft({ data: [{ id: "act_11", name: "Webshop", currency: "EUR", timezone_name: "Europe/Amsterdam", account_status: 1 }, { id: "act_12", name: "", currency: "USD", account_status: 101 }] });
-    const meta = await kanaalAccounts(sb as never, "k1", "meta");
-    check("meta: twee accounts, status vertaald, bron omgeving", meta.ok && meta.accounts.length === 2 && meta.accounts[0].status === "ACTIVE" && meta.accounts[1].status === "CLOSED" && meta.accounts[1].naam === "act_12" && meta.bron === "omgeving", JSON.stringify(meta));
+    const meta = await kanaalAccounts(metBureau as never, "k1", "meta");
+    check("meta: twee accounts, status vertaald, bron bureau", meta.ok && meta.accounts.length === 2 && meta.accounts[0].status === "ACTIVE" && meta.accounts[1].status === "CLOSED" && meta.accounts[1].naam === "act_12" && meta.bron === "bureau", JSON.stringify(meta));
     fetchGeeft({ error: { message: "Error validating access token: Session has expired", code: 190 } }, 400);
-    const dood = await kanaalAccounts(sb as never, "k1", "meta");
+    const dood = await kanaalAccounts(metBureau as never, "k1", "meta");
     check("meta: dode token is token_probleem, niet 'geen accounts'", !dood.ok && dood.reden === "token_probleem" && dood.fout.includes("expired"), JSON.stringify(dood));
     zonderOmgevingsCredentials();
 
@@ -174,7 +183,19 @@ async function main() {
     const ms = await fetchMicrosoftAccounts({ accessToken: "t", developerToken: "d", customerId: "9" });
     check("microsoft: AccountsInfo doorgegeven", ms.length === 2 && ms[0].Id === 777);
     process.env.MICROSOFT_ADS_CLIENT_ID = "a"; process.env.MICROSOFT_ADS_CLIENT_SECRET = "b"; process.env.MICROSOFT_ADS_DEVELOPER_TOKEN = "c"; process.env.MICROSOFT_ADS_REFRESH_TOKEN = "d";
-    const handmatig = await kanaalAccounts(sb as never, "k1", "microsoft");
+    const msAlleenOmgeving = await kanaalAccounts(sb as never, "k1", "microsoft");
+    check("microsoft: alleen een omgevingstoken geeft geen lijst", !msAlleenOmgeving.ok && msAlleenOmgeving.reden === "geen_credentials", JSON.stringify(msAlleenOmgeving));
+    const msBureau = new FakeSupabase();
+    msBureau.seed("accounts", [{ id: "uuid-1", client_id: "k1", name: "Klant", source: "microsoft", external_id: null, agency_id: "b1" }]);
+    msBureau.seed("agency_connections", [
+      { agency_id: "b1", provider: "microsoft_ads", external_id: null, token_ref: "oauth_microsoft_ads_b1", scopes: [], status: "actief", expires_at: null, connected_at: null, last_refreshed_at: null, last_error: null },
+    ]);
+    const rpcM = msBureau.rpc.bind(msBureau);
+    msBureau.rpc = async (naam: string, args?: Record<string, unknown>) => {
+      const uit = await rpcM(naam, args);
+      return naam === "lees_oauth_geheim" ? { data: "bureau-ms-token", error: null } : uit;
+    };
+    const handmatig = await kanaalAccounts(msBureau as never, "k1", "microsoft");
     check("microsoft zonder customer-id: 'handmatig' met uitleg", !handmatig.ok && handmatig.reden === "handmatig" && handmatig.fout.includes("customer-id"), JSON.stringify(handmatig));
     zonderOmgevingsCredentials();
   }

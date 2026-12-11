@@ -119,7 +119,9 @@ async function main() {
   check("leeg terugval-token telt niet", !heeftKoppelingOfTerugval(actief!, "B", "google", { GOOGLE_ADS_REFRESH_TOKEN: "  " }));
   check("geen bureau, geen terugval: niet gekoppeld", !heeftKoppelingOfTerugval(actief!, null, "google", leeg));
   check("Meta van B wel, Meta van A niet", heeftKoppelingOfTerugval(actief!, "B", "meta", leeg) && !heeftKoppelingOfTerugval(actief!, "A", "meta", leeg));
-  check("Meta-terugval is META_ADS_ACCESS_TOKEN", heeftKoppelingOfTerugval(actief!, "A", "meta", { META_ADS_ACCESS_TOKEN: "t" }));
+  // Sinds 11 december 2026 geen terugval-token meer voor de kanalen (review C1, docs/gedeelde-accounts.md).
+  check("Meta: het platformtoken telt NIET als gekoppeld (A heeft geen Meta-koppeling)", !heeftKoppelingOfTerugval(actief!, "A", "meta", { META_ADS_ACCESS_TOKEN: "t" }));
+  check("LinkedIn en Microsoft evenmin", !heeftKoppelingOfTerugval(actief!, "A", "linkedin", { LINKEDIN_REFRESH_TOKEN: "t" }) && !heeftKoppelingOfTerugval(actief!, "A", "microsoft", { MICROSOFT_ADS_REFRESH_TOKEN: "t" }));
   check("Microsoft-provider is microsoft_ads", heeftKoppelingOfTerugval(new Map([["A|microsoft_ads", { status: "actief", heeftToken: true, lastError: null }]]), "A", "microsoft", leeg));
 
   // ── Splitsen en tellen: 70 accounts, één regel ───────────────────────────
@@ -141,9 +143,9 @@ async function main() {
   const googleRegel = regels.find((r) => r.agencyId === "B")!.regel;
   check("de Google-regel noemt geen terugval-token", !/terugval-token/.test(googleRegel), googleRegel);
   const metaRegel = overgeslagenPerBureau("meta", new Map([["B", [1]]]))[0].regel;
-  check("de Meta-regel noemt het terugval-token nog wel", /geen terugval-token/.test(metaRegel), metaRegel);
-  check("redenZonderCredentials bij een leesfout: Google zonder 'terugval-token', Meta met",
-    !/terugval-token/.test(redenZonderCredentials(null, "B", "google")) && /terugval-token/.test(redenZonderCredentials(null, "B", "meta")));
+  check("de Meta-regel noemt geen terugval-token meer (11 december 2026)", !/terugval-token/.test(metaRegel), metaRegel);
+  check("redenZonderCredentials bij een leesfout: geen 'terugval-token', ook niet bij Meta",
+    !/terugval-token/.test(redenZonderCredentials(null, "B", "google")) && !/terugval-token/.test(redenZonderCredentials(null, "B", "meta")));
 
   const blind = splitsOpKoppeling(klanten, (k) => k.agencyId, "google", null, leeg);
   check("onbekende koppelingen (leesfout): niets overslaan", blind.draaien.length === klanten.length && blind.overgeslagen.size === 0);

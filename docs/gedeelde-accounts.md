@@ -4,7 +4,7 @@ Besluit eigenaar (11 december 2026): "Als meer bureaus toegang hebben tot 1 acco
 maar alleen met de data die in dat bureau is opgehaald. Stel het account is al 3 jaar bij bureau A, dan zijn er al 3 jaar
 analyses gedraaid en data. Dan mag bureau B deze history niet zien, die moet van dag 1 de analyses doen." De kans is
 klein; dit document legt vast hoe het nu werkt, wat het risico is, en hoe het moet worden. Gebouwd is alleen de
-reparatie van het ene lek dat er wel was (zie "Het lek dat er was"); de rest is ontwerp.
+reparatie van het lek dat er wel was (zie "Het lek dat er was"); de rest is ontwerp.
 
 ## Huidige stand (11 december 2026)
 
@@ -48,23 +48,44 @@ lezing van syncdata op een account-id in plaats van een `client_id` (alleen `acc
 **Het gevolg voor B is dus geen lek maar een blokkade:** B kan een klant die het met A deelt helemaal niet in Ctrl PPC
 krijgen. Dat is wat het besluit wil veranderen.
 
-### Het lek dat er was (gerepareerd 11 december 2026)
+### Het lek dat er was (gerepareerd 11 december 2026, in twee rondes)
 
-Niet via Google, maar via de **omgevingsterugval van de andere kanalen.** Had een bureau geen eigen Meta-, LinkedIn- of
-Microsoft-koppeling, dan gebruikte `GET /api/kanaal-koppeling?accounts=<kanaal>` de sleutels van het platform in Vercel
-(`META_ADS_ACCESS_TOKEN`, `LINKEDIN_REFRESH_TOKEN`, `MICROSOFT_ADS_REFRESH_TOKEN`). Bureau B zag dan de advertentieaccounts
-van het PLATFORM (namen, ids, valuta), ook die van klanten van een ander bureau, en kon er met `POST` een aan een eigen
-klant koppelen (als hij nog niet bezet was); de nachtsync haalde de cijfers dan met het platformtoken op, met de
-historie die het platform teruggeeft. De catalogus van kanalen-koppelen deed dit al niet ("een lek over de
-bureaugrens"), Google sinds 8 december ook niet; de oude route per klant wel.
+Niet via Google, maar via de **omgevingsterugval van de andere kanalen**: het token van het platform in Vercel
+(`META_ADS_ACCESS_TOKEN`, `LINKEDIN_REFRESH_TOKEN`, `MICROSOFT_ADS_REFRESH_TOKEN`). Dat token ziet de
+advertentieaccounts van het platform en van iedereen die het platform toegang gaf, ook accounts die in Ctrl PPC aan
+niemand (meer) gekoppeld zijn: de unieke index van 137 geldt alleen koppelingen die niet `disabled` zijn, dus een
+account dat A ontkoppelde is weer vrij. Drie wegen:
 
-Reparatie: de terugval is alleen nog voor een platformbeheerder (`magKanaalBronGebruiken`, `standVoorGebruiker` in
-`lib/sync/kanaal-koppeling.ts`; de route `app/api/kanaal-koppeling/route.ts` toetst vóór het ophalen van de lijst en
-vóór het koppelen, en het overzicht toont de terugval aan een bureau niet als bruikbaar). Toets:
-`lib/sync/__kanaal_omgeving_alleen_platform_test.ts`. Live stonden er op 11 december 2026 nul kanaalkoppelingen
-(SELECT op de drie koppeltabellen), dus er is niets op te ruimen. Niet veranderd: de nachtsync van een klant die al via
-de terugval gekoppeld is (die zijn er niet), en de terugval in `metaCredentialsVoorKlant` zelf; die kan weg zodra het
-platformbureau een eigen koppeling heeft (open punt 5).
+1. **De oude koppelroute** (`POST /api/kanaal-koppeling`) toetste alleen de VORM van het account-id. Ook een bureau met
+   een eigen koppeling kon zo elk id aan een eigen klant hangen.
+2. **`/api/meta-ads`** haalde met het platformtoken de maand-, week- en campagnecijfers (met historie) op van elk account
+   dat bij een eigen klant stond (`vereisKlantToegangVoorMetaAccount` toetst alleen dat).
+3. **De nachtsync** viel voor een klant van een bureau zonder (of met een ingetrokken) koppeling terug op het
+   platformtoken (`geheimVoorKlant` gaf dan null, en `*CredentialsVoorKlant` nam de omgeving). B hoefde na stap 1 dus
+   alleen zijn eigen koppeling in te trekken.
+
+De eerste reparatie (commit 841997e) sloot alleen de accountlijst en het koppelen ZONDER eigen koppeling, voor wie
+geen platformbeheerder is; de review van 11 december 2026 (C1) liet zien dat wegen 1 tot 3 open bleven. De tweede
+reparatie:
+
+- **Geen terugval op het platformtoken meer**, voor niemand en voor geen enkele klant: `metaCredentialsVoorKlant`,
+  `linkedinCredentialsVoorKlant` en `microsoftCredentialsVoorKlant` geven zonder bruikbare bureaukoppeling null
+  (`lib/tenancy/kanaal-credentials.ts`), de nachtsync slaat zo'n klant over (`terugvalToken: null` in
+  `lib/sync/cron-koppeling.ts`), en Instellingen noemt het kanaal dan niet bruikbaar. Zelfde besluit als Google op
+  8 december, zonder uitzondering voor een bureau (een uitzondering op bureau-id is een extra pad dat, verkeerd gezet,
+  precies dit lek terugzet). Het APP-deel (client id en secret, developer token) mag nog uit de omgeving: zonder token
+  van het bureau geeft dat geen toegang.
+- **Koppelen eist dat het account in de lijst van het bureau staat** (`accountInLijstBesluit` in
+  `lib/sync/kanaal-koppeling.ts`, vóór `koppelKanaal`). Alleen Microsoft zonder customer-id heeft geen lijst
+  (handmatig); dan leest de sync met het token van het bureau, en dat ziet alleen zijn eigen accounts.
+- **`/api/meta-ads`**: alles behalve de status (die uit de database komt) alleen voor een platformbeheerder, vóór het
+  token wordt gelezen.
+
+Toets: `lib/sync/__kanaal_geen_omgevingsterugval_test.ts` (een account buiten de lijst, de credentials met een
+omgevingstoken zonder of na intrekken van de bureaukoppeling, de nachtsync, en de poort van `/api/meta-ads`). Live
+stonden er op 11 december 2026 geen actieve kanaalkoppelingen (twee rijen, één in `meta_connections` en één in
+`linkedin_connections`, allebei `disabled` en van de demo; SELECT op de drie koppeltabellen) en alleen
+Google-koppelingen in `agency_connections`: er valt niets weg wat werkte en er is niets op te ruimen.
 
 ## Ontwerp: elk bureau een eigen klant per gedeeld account
 
@@ -127,6 +148,8 @@ sleutel, niet in een filter dat iemand kan vergeten.
    bureau, zoals nu?
 4. **Vrijgeven.** Blijft het verplaatsen van een klant van A naar B (wisselt het account van bureau) een
    platformhandeling? Met het ontwerp is het zelden nodig: B begint gewoon een eigen klant.
-5. **De omgevingsterugval voor Meta, LinkedIn en Microsoft.** Nu alleen nog voor de platformbeheerder bij het koppelen;
-   de nachtsync gebruikt hem nog voor een klant zonder bureaukoppeling. Zodra het platformbureau een eigen koppeling
-   heeft, kan de terugval helemaal weg (zoals bij Google op 8 december).
+5. **De omgevingsterugval voor Meta, LinkedIn en Microsoft** is weg (11 december 2026). Wil het platform zelf een
+   Meta-, LinkedIn- of Microsoft-account in Ctrl PPC, dan koppelt het platformbureau dat zoals elk bureau. De
+   omgevingsvariabelen met een token (`META_ADS_ACCESS_TOKEN`, `LINKEDIN_REFRESH_TOKEN`, `MICROSOFT_ADS_REFRESH_TOKEN`)
+   gebruikt alleen nog de verbindingstest van Meta in Instellingen (platformbeheerder); ze kunnen uit Vercel zodra die
+   test niet meer nodig is.

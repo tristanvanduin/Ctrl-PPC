@@ -19,10 +19,8 @@ import { realServerClient, supabaseForClient, isDemoRequest } from "@/lib/demo/s
 import { dataFoutNaarResponse } from "@/lib/analysis/db-veilig";
 import {
   leesKanaalKoppelingen, bureauKoppelingStand, valideerKoppelVerzoek, koppelKanaal, ontkoppelKanaal,
-  isKoppelKanaal, KANAAL_LABEL, KOPPEL_KANALEN, AccountBezetFout,
-  magKanaalBronGebruiken, standVoorGebruiker, OMGEVING_ALLEEN_PLATFORM_TEKST, type BureauKanaalStand,
+  isKoppelKanaal, KANAAL_LABEL, KOPPEL_KANALEN, AccountBezetFout, accountInLijstBesluit,
 } from "@/lib/sync/kanaal-koppeling";
-import { getAuthUser } from "@/lib/auth/server";
 import { oudeWegGeblokkeerd } from "@/lib/kanaal-koppelen/opslag";
 import { kanaalAccounts } from "@/lib/sync/kanaal-accounts";
 
@@ -30,20 +28,10 @@ export const maxDuration = 60;
 
 const ACCOUNTLIJST_STATUS = { geen_credentials: 409, token_probleem: 502, api_fout: 502, handmatig: 422 } as const;
 
-// De omgevingsterugval (de sleutels van het platform) alleen voor een platformbeheerder: anders zag bureau B met het
-// platformtoken de accounts (en na koppelen de cijfers) van klanten van een ander bureau. Zie magKanaalBronGebruiken in
-// lib/sync/kanaal-koppeling.ts en docs/gedeelde-accounts.md. Zonder sessie (ook lokaal zonder login): geen platform.
-async function isPlatformGebruiker(): Promise<boolean> {
-  try {
-    return (await getAuthUser())?.isPlatform === true;
-  } catch {
-    return false;
-  }
-}
-
-function perKanaalVoorGebruiker(perKanaal: Record<string, BureauKanaalStand>, isPlatform: boolean): Record<string, BureauKanaalStand> {
-  return Object.fromEntries(Object.entries(perKanaal).map(([k, st]) => [k, standVoorGebruiker(st, isPlatform)]));
-}
+// Geen terugval op de sleutels van het platform (11 december 2026, lib/tenancy/kanaal-credentials.ts): de accountlijst
+// en het koppelen gaan alleen over de eigen bureaukoppeling, ook voor een platformbeheerder. En koppelen eist dat het
+// account in de lijst van dat bureau staat (accountInLijstBesluit): de vorm alleen liet een bureau elk account-id
+// koppelen (review 11 december 2026, C1; docs/gedeelde-accounts.md).
 
 export async function GET(request: NextRequest) {
   const clientId = request.nextUrl.searchParams.get("client_id");
@@ -58,11 +46,6 @@ export async function GET(request: NextRequest) {
       if (isDemoRequest(clientId)) return Response.json({ error: "De demo-klant draait op demodata en heeft geen kanaalkoppeling nodig." }, { status: 400 });
       const supabase = realServerClient();
       if (!supabase) return Response.json({ error: "Supabase niet geconfigureerd" }, { status: 500 });
-      // Vóór het ophalen: met de omgevingsterugval zou de lijst die van het platform zijn.
-      const bron = (await bureauKoppelingStand(supabase, clientId)).perKanaal[accountsVan].bron;
-      if (!magKanaalBronGebruiken(bron, await isPlatformGebruiker())) {
-        return Response.json({ error: OMGEVING_ALLEEN_PLATFORM_TEKST, reden: "geen_credentials" }, { status: ACCOUNTLIJST_STATUS.geen_credentials });
-      }
       const lijst = await kanaalAccounts(supabase, clientId, accountsVan);
       if (!lijst.ok) return Response.json({ error: lijst.fout, reden: lijst.reden }, { status: ACCOUNTLIJST_STATUS[lijst.reden] });
       return Response.json({ client_id: clientId, kanaal: accountsVan, accounts: lijst.accounts, credential_bron: lijst.bron });
@@ -70,8 +53,8 @@ export async function GET(request: NextRequest) {
 
     const supabase = supabaseForClient(clientId);
     if (!supabase) return Response.json({ error: "Supabase niet geconfigureerd" }, { status: 500 });
-    const [kanalen, bureau, isPlatform] = await Promise.all([leesKanaalKoppelingen(supabase, clientId), bureauKoppelingStand(supabase, clientId), isPlatformGebruiker()]);
-    return Response.json({ client_id: clientId, demo: isDemoRequest(clientId), bureau: { ...bureau, perKanaal: perKanaalVoorGebruiker(bureau.perKanaal, isPlatform) }, kanalen });
+    const [kanalen, bureau] = await Promise.all([leesKanaalKoppelingen(supabase, clientId), bureauKoppelingStand(supabase, clientId)]);
+    return Response.json({ client_id: clientId, demo: isDemoRequest(clientId), bureau, kanalen });
   } catch (e) {
     return dataFoutNaarResponse(e) ?? Response.json({ error: e instanceof Error ? e.message : "Onbekende fout" }, { status: 500 });
   }
@@ -99,16 +82,17 @@ export async function POST(request: NextRequest) {
     // Koppelen zonder token is een koppeling die vannacht meteen faalt: zeg dat nu, met de weg
     // erbij, in plaats van een rij te maken die alleen failed-runs gaat produceren.
     const bureau = await bureauKoppelingStand(supabase, verzoek.clientId);
-    const stand = standVoorGebruiker(bureau.perKanaal[verzoek.kanaal], await isPlatformGebruiker());
-    if (bureau.perKanaal[verzoek.kanaal].bron === "omgeving" && !stand.bruikbaar) {
-      return Response.json({ error: OMGEVING_ALLEEN_PLATFORM_TEKST, bureau: stand }, { status: 409 });
-    }
+    const stand = bureau.perKanaal[verzoek.kanaal];
     if (!stand.bruikbaar) {
       return Response.json({
-        error: `Het bureau heeft geen actieve ${KANAAL_LABEL[verzoek.kanaal]}-koppeling (status: ${stand.status ?? "geen"}). Verbind het platform eerst bij Instellingen → Koppelingen, of zet de omgevingsvariabelen.`,
+        error: `Het bureau heeft geen actieve ${KANAAL_LABEL[verzoek.kanaal]}-koppeling (status: ${stand.status ?? "geen"}). Verbind het platform eerst bij Instellingen → Koppelingen.`,
         bureau: stand,
       }, { status: 409 });
     }
+    // Het account moet in de lijst van het bureau staan (vóór koppelKanaal). Alleen bij Microsoft zonder customer-id is
+    // er geen lijst ("handmatig"); dan leest de sync met het token van het bureau, en dat ziet alleen zijn eigen accounts.
+    const besluit = accountInLijstBesluit(await kanaalAccounts(supabase, verzoek.clientId, verzoek.kanaal), verzoek.accountId, verzoek.kanaal);
+    if (!besluit.ok) return Response.json({ error: besluit.fout }, { status: besluit.status });
     // Met migratie 137: een koppeling uit het scherm Koppelingen (het grootboek) wijzigt alleen daar, anders raken
     // grootboek en koppeltabel uit de pas (review 10 december 2026).
     const blok = await oudeWegGeblokkeerd(supabase, verzoek.clientId, verzoek.kanaal, verzoek.accountId);

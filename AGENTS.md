@@ -393,7 +393,7 @@ rol per bureau; alleen de naamvraag na het bevestigen werkt ook zonder.
   op foute tokens). Waarop de uitnodigingsgrenzen rusten: alle mail van het platform (bevestigingen, wachtwoordherstel,
   uitnodigingen) deelt de Supabase-grens van 30 mails per uur via de eigen SMTP (Gmail); de grens is een rem op
   misbruik van die gedeelde pool en de afzenderreputatie, geen kostenpost.
-- **Privacy** 1.3 (NL en EN, 2.1, 7, 10) noemt de uitnodigingen, de verzoeken, de domeinvergelijking en de cookie van
+- **Privacy** 1.3 (NL en EN, 2.1, 7, 10; sinds 1.4 ook de Auto-Apply-instellingen in 4) noemt de uitnodigingen, de verzoeken, de domeinvergelijking en de cookie van
   het gekozen bureau.
 
 **De SQL-proef**: `bash scripts/proef-139/proef.sh` (wegwerp-Postgres 16, niet in `scripts/gates.sh`; 0 geslaagd, 1
@@ -431,9 +431,16 @@ geoptimaliseerde advertentierotatie en het verwijderen van conflicterende uitslu
 staat in `lib/analysis/auto-apply.ts`; de sync leest `recommendation_subscription` wekelijks (één verzoek per account,
 eenheid `ads_auto_apply_abonnementen` van de wekelijkse laag) in de tabel van migratie 141 (NIET GEDRAAID; zonder 141:
 0 operaties). Elk ander actief type is een bevinding: Second Opinion #41 (Settings) Onvoldoende met de lijst, en in de
-maandanalyse diagnose AA-01 (oranje) met de vraag of de klant dit bewust aan heeft. Zonder stand (geen tabel, nooit
-opgehaald, ouder dan twee weken): niet beoordeeld, nooit goed. De enumnaam van de conflicterende uitsluitingen is niet
-live nagekeken (patroon `CONFLICTING_NEGATIVE`). Toets: `lib/analysis/__auto_apply_test.ts`.
+maandanalyse diagnose AA-01 (oranje) met de vraag of de klant dit bewust aan heeft. **Tweede bron** (review 11 december
+2026): de wijzigingsgeschiedenis (`ads_change_history`, client_type `GOOGLE_ADS_RECOMMENDATIONS_SUBSCRIPTION`, 30
+dagen, geen quotum): elke Auto-Apply-wijziging die geen verwijderde uitsluiting (negative=true) en geen
+advertentierotatie is, is ook een bevinding, wat het abonnement ook zegt (live stonden er 86 verwijderde POSITIEVE
+zoekwoorden door Auto-Apply). "Goed" alleen met beide bronnen gemeten en niets ongewensts; anders niet beoordeeld, nooit
+goed. Eén lader voor beide (`lib/analysis/auto-apply-laden.ts`). Zonder tabel 141 en zonder bevinding uit de
+geschiedenis laat de maandanalyse AA-01 weg (geen ruis). De enumnaam van de conflicterende uitsluitingen is niet live
+nagekeken (elk type met NEGATIVE en CONFLICT in de naam telt als toegestaan; de sync logt onbekende typen). Bij de
+eerste echte stand: de twee klanten met Auto-Apply-wijzigingen in de geschiedenis naast hun abonnementen leggen voordat
+"Goed" vertrouwd wordt. Toets: `lib/analysis/__auto_apply_test.ts`.
 
 ## Kanalen koppelen per bureau
 
@@ -445,8 +452,9 @@ Elke koppeling in het grootboek, met één klik ongedaan. **Automatisch koppelen
 (`KANAAL_AUTOMATISCH=aan` zet hem aan, `schakelaar.ts`): de eerste echte ronde is alleen voorstellen. Ook aan alleen bij
 een gedeeld HOOFDDOMEIN plus tweede signaal (naam, of merk tegen naam of merkzoekwoorden, nooit tegen het domeinlabel),
 marge, en zonder twijfel (gedeeld domein, land, een andere klant of een ander account met een sterk gelijkende naam,
-eerder ongedaan gemaakt). Nieuw tegenvoorbeeld: eerst in `__matcher_test.ts`, dan de regels. Migratie 137 is NIET
-GEDRAAID (beperkte modus: scherm met voorbeeld, 503 op schrijven); de proef ertegen: `bash scripts/proef-137/proef.sh`
+eerder ongedaan gemaakt). Nieuw tegenvoorbeeld: eerst in `__matcher_test.ts`, dan de regels. Migratie 137 is GEDRAAID
+op 11 december 2026 (nagekeken: de tabellen en de drie indexen `*_een_klant_per_account` staan live; zonder 137: beperkte
+modus, scherm met voorbeeld, 503 op schrijven); de proef ertegen: `bash scripts/proef-137/proef.sh`
 (wegwerp-Postgres, met zelftest; niet in de poorten). Het grootboek is via de API alleen voor het platform leesbaar; de
 domeincontrole ziet het platform in de bel en in Beheer, "Datastand per klant". Met 137 weigert de oude weg per klant
 (`/api/kanaal-koppeling`) een koppeling uit het grootboek (409). De wekelijkse domeincontrole
@@ -459,10 +467,16 @@ drempels en open punten: `docs/kanalen-koppelen.md`.
 Besluit eigenaar (11 december 2026): deelt bureau B een account met bureau A, dan ziet B die klant alleen met wat in B
 is opgehaald; de historie en analyses van A nooit. Nu krijgt B het account niet (`ander_bureau`, of "bezet" bij de
 andere kanalen): geen lek, wel een blokkade. Ontwerp (nog niet gebouwd): een eigen `client_id` per bureau per gedeeld
-account. Het ene lek dat er wel was, is dicht: de omgevingsterugval (de sleutels van het platform) voor Meta, LinkedIn
-en Microsoft geeft in `/api/kanaal-koppeling` alleen nog een platformbeheerder een accountlijst of een koppeling
-(`magKanaalBronGebruiken`, toets `lib/sync/__kanaal_omgeving_alleen_platform_test.ts`). Huidige stand, ontwerp en open
-punten: `docs/gedeelde-accounts.md`.
+account.
+
+**Geen terugval op het token van het platform, ook niet voor Meta, LinkedIn en Microsoft** (11 december 2026, review
+C1). `*CredentialsVoorKlant` geeft zonder bruikbare bureaukoppeling null, de nachtsync slaat zo'n klant over
+(`terugvalToken: null` voor elke bron), koppelen in `/api/kanaal-koppeling` eist dat het account in de lijst van het
+bureau staat (`accountInLijstBesluit`), en `/api/meta-ads` (het platformtoken) is alleen voor de platformbeheerder.
+Daarvoor kon een bureau elk account-id aan een eigen klant hangen en via de terugval of `/api/meta-ads` de cijfers van
+een account van het platform of van een ander bureau lezen. Toets: `lib/sync/__kanaal_geen_omgevingsterugval_test.ts`.
+Een nieuwe plek die een kanaaltoken gebruikt, neemt dat van het bureau van de klant, nooit uit de omgeving. Huidige
+stand, ontwerp en open punten: `docs/gedeelde-accounts.md`.
 
 ## Syncen en syncstatus: alleen de platformbeheerder
 

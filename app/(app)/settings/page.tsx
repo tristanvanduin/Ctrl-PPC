@@ -874,6 +874,7 @@ export default function SettingsPage() {
           onGewijzigd={naKoppelingWijziging}
           envFallback={!isPlatform ? null : 
             <div className="space-y-4">
+              <p>Let op: sinds 11 december 2026 leest de sync geen token uit de omgeving meer; elke klant synct met de koppeling van zijn bureau (knop Verbinden). Het token hieronder gebruikt alleen nog de verbindingstest.</p>
               <p>Of voeg deze variabelen toe aan je <code className="font-mono">.env.local</code>:</p>
               <div className="space-y-2">
                 <div className="flex items-center justify-between"><EnvVar name="META_ADS_ACCESS_TOKEN" /><span className="text-micro">Verplicht</span></div>
@@ -909,6 +910,7 @@ export default function SettingsPage() {
           onGewijzigd={naKoppelingWijziging}
           envFallback={!isPlatform ? null : 
             <div className="space-y-4">
+              <p>Let op: sinds 11 december 2026 leest de sync geen token uit de omgeving meer; elke klant synct met de koppeling van zijn bureau (knop Verbinden). Het token hieronder gebruikt alleen nog de verbindingstest.</p>
               <p>Of voeg deze variabelen toe aan je <code className="font-mono">.env.local</code>:</p>
               <div className="space-y-2">
                 <div className="flex items-center justify-between"><EnvVar name="LINKEDIN_CLIENT_ID" /><span className="text-micro">Verplicht</span></div>

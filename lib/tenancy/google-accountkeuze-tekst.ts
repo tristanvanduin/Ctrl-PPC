@@ -85,8 +85,11 @@ export function googleStatusLabel(status: string): string {
 // meer PMax-campagnes kost meer; dat staat als open vraag in de docs (live meten in de Cloud Console).
 
 export const GOOGLE_DAGQUOTA = 2880;
-/** T-AQ1 eist dat de meting hier niet boven komt. */
-export const OPERATIES_EERSTE_SYNC_GEMETEN = 219;
+/**
+ * T-AQ1 eist dat de meting hier niet boven komt. 219 tot 11 december 2026; de Auto-Apply-abonnementen (1 verzoek,
+ * migratie 141) maken de bovengrens 220 (review K3). metMarge geeft voor 219 en 220 allebei 264: de som verandert niet.
+ */
+export const OPERATIES_EERSTE_SYNC_GEMETEN = 220;
 /**
  * Een VOLLE nachtsync. 46 tot pakket 1 (10 december 2026, lib/sync/pakket1.ts, migratie 135): de zoekwoordinventaris en
  * de doelgroeplijsten (elk 1 verzoek, wekelijks) maken een volle nacht 48; de nep-database van T-AQ1 heeft de tabellen.

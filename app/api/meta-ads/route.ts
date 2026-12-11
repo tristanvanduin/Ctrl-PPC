@@ -7,7 +7,7 @@ import {
   getConversionEvents,
   type MetaAdsCredentials,
 } from "@/lib/api/meta-ads";
-import { vereisKlantToegangUitBody } from "@/lib/auth/server";
+import { vereisKlantToegangUitBody, getAuthUser } from "@/lib/auth/server";
 import { supabaseForClient } from "@/lib/demo/server-supabase";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { toegestaneMetaAccounts, vereisKlantToegangVoorMetaAccount } from "@/lib/auth/klanttoegang";
@@ -24,6 +24,14 @@ function getCredentials(): MetaAdsCredentials | null {
     appId: process.env.META_ADS_APP_ID,
     appSecret: process.env.META_ADS_APP_SECRET,
   };
+}
+
+async function isPlatformGebruiker(): Promise<boolean> {
+  try {
+    return (await getAuthUser())?.isPlatform === true;
+  } catch {
+    return false;
+  }
 }
 
 export async function GET(request: NextRequest) {
@@ -44,6 +52,15 @@ export async function GET(request: NextRequest) {
       .maybeSingle();
     if (error) return Response.json({ error: error.message }, { status: 500 });
     return Response.json({ status: data?.status ?? null, lastSyncAt: data?.last_sync_at ?? null, faalt: !!data?.last_error });
+  }
+
+  // Alles hieronder praat met META_ADS_ACCESS_TOKEN, het token van HET PLATFORM: dat ziet accounts van elk bureau, ook
+  // accounts die in Ctrl PPC aan niemand (meer) gekoppeld zijn. Een bureau kon zo een account-id aan een eigen klant
+  // hangen en dan hier de cijfers met historie ophalen (review 11 december 2026, C1; docs/gedeelde-accounts.md). Daarom
+  // alleen voor een bevestigde platformbeheerder (uit de sessie; lokaal zonder login is dat niemand). Bureaus lezen Meta
+  // uit de database die de nachtsync met hun EIGEN koppeling vult. Toets: lib/sync/__kanaal_geen_omgevingsterugval_test.ts.
+  if (!(await isPlatformGebruiker())) {
+    return Response.json({ error: "Alleen voor de platformbeheerder: dit gebruikt de Meta-sleutels van het platform. Een bureau koppelt Meta bij Instellingen → Koppelingen.", connected: false }, { status: 403 });
   }
 
   const credentials = getCredentials();

@@ -65,7 +65,7 @@
 //
 // Zuiver en zonder IO. Getest in lib/analysis/maand-v3/__feitenblad_test.ts.
 
-import type { AutoApplyStand } from "@/lib/analysis/auto-apply";
+import type { AutoApplyBewijs } from "@/lib/analysis/auto-apply";
 import {
   bouwFeitenregister, maandPlus, metriekenVanTotalen, relatief,
   type Feit, type Feitenregister, type ImpressieAandeelRij, type Metriek, type Niveau, type Relatie, type SegmentRij, type Totalen,
@@ -280,7 +280,7 @@ export interface FeitenInvoer {
   /** De zoektermen van Performance Max met kosten (ads_pmax_search_terms_monthly); de kostengewogen overlap met Search. */
   pmaxZoektermen?: readonly Rij[] | null;
   /** Auto-Apply (migratie 141; lib/analysis/auto-apply.ts): de stand; null = niet gemeten, geen feit. */
-  autoApply?: AutoApplyStand | null;
+  autoApply?: AutoApplyBewijs | null;
   /** Merktermen van de klant (beslisbomen vraag 16); weggelaten: alleen de zoekwoorden van de merkcampagnes. */
   merkTermen?: readonly string[] | null;
   /**
