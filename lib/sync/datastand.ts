@@ -139,11 +139,13 @@ export function volleMaand(inp: { dataTot: string | null | undefined; nu?: strin
  * Zonder synctijdstip: het eind van de maand, de oude aanname, alleen nog als terugval.
  *
  * Het synctijdstip wordt op zijn UTC-datum gelezen (zoals de rest van dit bestand). De nachtsync
- * draait sinds 11 december 2026 per accounttijdzone om 03:07-04:07 lokaal (lib/sync/nacht-tijdzone.ts; daarvoor 08:15
- * UTC, tot 8 december 2026 05:00): voor een Nederlands account 01:07-03:07 UTC, dezelfde dag als in Amsterdam. Een
- * account ten oosten van UTC+3 synct op de UTC-datum van gisteren en komt dus een dag te vroeg uit, net als een
- * handmatige sync tussen middernacht en 02:00 Amsterdamse tijd komt een dag te vroeg
- * uit, en dat is de veilige kant. Deze regel neemt geen vast tijdstip aan, alleen de datum.
+ * draait sinds 11 december 2026 per accounttijdzone om 01:07-02:07 lokaal (lib/sync/nacht-tijdzone.ts; eerst die dag
+ * 03:07-04:07, daarvoor 08:15 UTC, tot 8 december 2026 05:00): voor een Nederlands account in de winter 00:07-01:07 UTC,
+ * dezelfde dag als in Amsterdam, maar in de ZOMER is de eerste kans 23:07 UTC, de UTC-datum van gisteren. Elk account met
+ * een offset boven +1:07 (Amsterdam in de zomer, alles ten oosten daarvan) synct zo op de UTC-datum van gisteren en komt
+ * een dag te vroeg uit ("t/m eergisteren" tot de volgende sync), net als een handmatige sync tussen middernacht en 02:00
+ * Amsterdamse tijd, en dat is de veilige kant. De tijdzone van het account meegeven is de nette oplossing; de lezing
+ * hierboven heeft hem nog niet. Deze regel neemt geen vast tijdstip aan, alleen de datum.
  */
 export function dataTotVanMaandbron(laatsteMaand: string | null | undefined, laatsteSync: string | null | undefined): string | null {
   const m = laatsteMaand ? String(laatsteMaand).slice(0, 7) : null;
@@ -520,7 +522,7 @@ export function dagstandBlokkade(stand: Dagstand): string | null {
  * alleen nog of een bron het gezamenlijke venster mag tegenhouden (remtNietBijAchterstand).
  *
  * Valt de nieuwste rij OP of NA de dag van de laatste geslaagde sync, dan telt die rij zelf niet. De
- * nachtsync draait per accounttijdzone rond 03:00 lokaal (sinds 11 december 2026; daarvoor 08:15 UTC, tot 8 december
+ * nachtsync draait per accounttijdzone 01:00-03:00 lokaal (sinds 11 december 2026; daarvoor 08:15 UTC, tot 8 december
  * 2026 05:00) en haalt de dagrijen t/m todayUTC() op
  * (lib/sync/kanaal-runs.ts), dus de rij van de syncdag is maar een deel van de 24 uur (toen zes, nu
  * ruim acht; voor deze regel maakt dat niet uit). Als de nieuwste rij telde, was een oktober waarvan

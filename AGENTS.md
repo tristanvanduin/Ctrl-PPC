@@ -428,7 +428,7 @@ Sinds 8 december 2026 (besluit eigenaar) kiest de app na het koppelen van Google
 over een vorig MCC heen) en voegt hij elk actief account (ENABLED, geen manager of test, kosten in de laatste 90
 dagen) toe als klant van het eigen bureau: direct na de callback via `POST /api/connections/google-ads/automatisch`
 (de callback zelf is ongewijzigd) en één keer per dag per bureau via `/api/cron/google-ontdekking` (elk uur gepland,
-`ONTDEKKING_SCHEMA` in `lib/sync/quotum.ts`; per bureau in het uur vóór zijn nachtsync, 02:00-03:00 in de tijdzone van
+`ONTDEKKING_SCHEMA` in `lib/sync/quotum.ts`; per bureau in het uur vóór zijn nachtsync, 00:00-01:00 in de tijdzone van
 het bureau, zie "Nachtsync per accounttijdzone"; tot 11 december 2026 om 08:05 UTC). Alles in
 `lib/tenancy/google-automatisch.ts`; de enige insert blijft `voegGoogleKlantToe` (`sops_enabled: false`).
 Gesloten of verdwenen klanten worden gemarkeerd, nooit verwijderd; overgeslagen of uitgezet door een mens blijft
@@ -633,14 +633,21 @@ hertest van de analyses: pas bij 0 is er geen excuus meer.
 
 ## Nachtsync per accounttijdzone
 
-Besluit eigenaar (11 december 2026, taak 33, met Basic-toegang): elk Google-account synct rond 03:00-05:00 in zijn EIGEN
-tijdzone (`customer.time_zone`), zodat gisteren daar afgesloten is. Automatisch, geen keuze voor de gebruiker. Regels en
-voorbeelden in de kop van `lib/sync/nacht-tijdzone.ts` (zuiver); de lezer `lib/sync/nacht-stand-lezen.ts` (alleen SELECTs).
+Besluit eigenaar (11 december 2026, taak 33, met Basic-toegang): elk Google-account synct 's nachts in zijn EIGEN
+tijdzone (`customer.time_zone`), zodat gisteren daar afgesloten is. Automatisch, geen keuze voor de gebruiker. Eerst
+03:00-05:00; dezelfde dag (besluit eigenaar: "Kunnen we 01:00 tot 03:00 doen? Dan is er ook nog tijd om later in de nacht
+de cron op alle accounts te hebben voor de analyses zodat die al klaar staan voor de dag begint.") **01:00-03:00**, met
+daarna per account het analysevenster 03:00-07:00 (zie "De cron aanzetten"). Regels en voorbeelden in de kop van
+`lib/sync/nacht-tijdzone.ts` (zuiver); de lezer `lib/sync/nacht-stand-lezen.ts` (alleen SELECTs).
 
 - **Elk uur.** `/api/sync/cron` staat op `"7 * * * *"` (`NACHTSYNC_SCHEMA`, vercel.json; was `"15 8 * * *"`). Per uurrun
-  doet een klant mee als het lokaal 03:00-05:00 is en hij voor de lokale datum van vandaag nog geen geslaagde (of deels
-  geslaagde) run heeft (twee kansen per nacht), of via het VANGNET: meer dan 27 uur geen geslaagde run en de laatste
-  poging minstens 6 uur geleden. Een onleesbare stand: geen Google-klant (anders viel iedereen onder het vangnet).
+  doet een klant mee als het lokaal 01:00-03:00 is (`NACHT_VAN_UUR`/`NACHT_TOT_UUR`) en hij voor de lokale datum van
+  vandaag nog geen geslaagde (of deels geslaagde) run heeft (twee kansen per nacht, 01:07 en 02:07), daarna dezelfde dag
+  via de INHAAL, of via het VANGNET: meer dan 27 uur geen geslaagde run en de laatste poging minstens 6 uur geleden.
+- **Zomertijd.** De wissel valt om 02:00 of 03:00 lokaal, midden in het venster. Daarom telt het venster UREN SINDS DE
+  LOKALE MIDDERNACHT (`sindsLokaleMiddernachtMs`), niet het uur op de klok: elke nacht precies twee kansen (vooruit:
+  01:07 en 03:07 zomertijd; terug: 01:07 en 02:07 zomertijd, de tweede 02:07 valt erbuiten) en per lokale datum precies
+  één geslaagde run. N7 in de toets speelt de wisselnachten van Amsterdam en Los Angeles uur voor uur af. Een onleesbare stand: geen Google-klant (anders viel iedereen onder het vangnet).
   Handmatig iedereen tegelijk: `?alle=true`.
 - **De tijdzone** komt uit de maandvraag FROM customer (0 operaties) en staat op de rij van de maandlaag in
   `sync_runs.dataset_results` (`laag.tijdzone`): geen migratie. Zonder bekende tijdzone `Europe/Amsterdam`. De sync rekent
@@ -648,18 +655,21 @@ voorbeelden in de kop van `lib/sync/nacht-tijdzone.ts` (zuiver); de lezer `lib/s
 - **Quotum per quotumdag van Google** (middernacht Pacific, `quotumDagStart`): na een 429 op het dagquotum deze quotumdag
   start er tot de reset geen Google-klant (`quotumOpDezeQuotumdag`), en de cron start niet meer dan
   `NACHTSYNC_OPERATIES_PER_QUOTUMDAG` (15.000 - overdag - ontdekking - live plafond = 12.776; geschat uit de cronruns
-  sinds de reset, `begrensOpQuotumdag`). `MAX_EERSTE_SYNCS_PER_NACHT` geldt per uurrun.
-- **De kanaalronde** (Meta, LinkedIn, Microsoft) één keer per dag, in de uurrun van 02:07 UTC (`KANAAL_UUR_UTC`). De
+  sinds de reset, `begrensOpQuotumdag`). `MAX_EERSTE_SYNCS_PER_NACHT` geldt per quotumdag.
+- **De kanaalronde** (Meta, LinkedIn, Microsoft) één keer per dag, in de uurrun van 10:07 UTC (`KANAAL_UUR_UTC`). De
   niet-gekoppelden krijgen hun statusrij ook alleen dan.
 - **De ontdekking** elk uur gepland (`"2 * * * *"`), per bureau één keer per lokale dag in het uur vóór de nachtsync
-  (02:00-03:00 in de bureautijdzone: de meest voorkomende accounttijdzone van zijn klanten), zelfde vangnet.
+  (00:00-01:00 in de bureautijdzone: de meest voorkomende accounttijdzone van zijn klanten), zelfde vangnet.
 - **Code Rood** staat nog steeds niet in vercel.json. Wie hem plant: elk uur na de nachtsync (bijvoorbeeld `"50 * * * *"`)
   met `?na_nachtsync=true` (alleen de klanten die het afgelopen uur synchroniseerden).
 - **Live lezingen**: geen voorrangsvenster meer (`nachtsyncVenster` is weg); alleen het dagplafond.
-- **Overgang** zonder dubbele of gemiste dag: de sleutel is de lokale datum (Amsterdam ~18 uur na de laatste run van
-  08:15 UTC, Los Angeles ~27 uur, Tokio 10 uur); de vensters van de sync zijn zelfherstellend (30 dagen naloop).
+- **Overgang** zonder dubbele of gemiste dag: de sleutel is de lokale datum (Amsterdam ~16 uur na de laatste run van
+  08:15 UTC, Los Angeles ~25 uur, Tokio 8 uur); de vensters van de sync zijn zelfherstellend (30 dagen naloop).
+- **Datum van de sync in UTC.** `dataTotVanMaandbron` (`lib/sync/datastand.ts`) leest de sync op zijn UTC-datum. Een
+  Nederlands account synct in de zomer om 01:07 CEST = 23:07 UTC, de UTC-datum van gisteren: de maandbron zegt dan een dag
+  te vroeg "t/m" (de veilige kant). Met de tijdzone van het account erbij is dat op te lossen; nog niet gedaan.
 - Toets: `lib/sync/__nacht_tijdzone_test.ts` (ook syncClient tegen de nep-API). Na de eerste nacht na te kijken met een
-  SELECT: `nachtplanning` in het antwoord van de cron (Vercel-logs), en per klant een run rond 03:00 lokaal.
+  SELECT: `nachtplanning` in het antwoord van de cron (Vercel-logs), en per klant een run om 01:07 of 02:07 lokaal.
 
 ## De browser-rookproef
 
@@ -895,20 +905,27 @@ handmatige aanroepen, zoals `score-evaluatieset.mjs --vers`. Een handmatige curl
 zonder `dry_run` telt wel als gepland, want die draait het geplande pad. `createProgressJob` eist
 `triggeredBy`.
 
-**De cron aanzetten.** Klaar, maar nog niet gepland. Besluit eigenaar (6 december 2026): pas aanzetten als er echte klanten in zitten; op alleen demo- en mockdata is elke geplande analyse weggegooid geld. Zet hem dus niet aan zonder dat akkoord. Het is deze ene regel in
+**De cron aanzetten.** Klaar, maar nog niet gepland. Besluit eigenaar (6 december 2026): pas aanzetten als er echte klanten in zitten; op alleen demo- en mockdata is elke geplande analyse weggegooid geld; en (11 december 2026) pas na betaling en voor de klanten die hij noemt. Zet hem dus niet aan zonder dat akkoord. Het is deze ene regel in
 `crons` van `vercel.json`:
 
 ```
-{ "path": "/api/cron/trigger-sops", "schedule": "45 8-11 * * *" }
+{ "path": "/api/cron/trigger-sops", "schedule": "45 * * * *" }
 ```
 
-Vier invocaties, om 08:45, 09:45, 10:45 en 11:45 UTC: na de nachtsync van de Europese accounts (sinds 11 december 2026
-per accounttijdzone rond 03:00 lokaal, 01:07-03:07 UTC; tot dan 08:15 UTC), elk een analyse (`limit` 1). Een account
-ten westen daarvan synct later op de dag; zijn analyse wacht dan op de volledigheidspoort (409, automatisch). Tot 8 december 2026 stond hier `20 5-8`, na de dagsync van toen
-(05:00); die draait nu na de reset van het Google Ads-dagquotum (kop van `lib/sync/quotum.ts`). Twee dingen zijn daarvoor veranderd. De route heeft
+Elk uur op minuut 45 (`ANALYSE_CRON_SCHEMA` in `lib/scheduler/sop-venster.ts`), elk een analyse (`limit` 1). Sinds 11
+december 2026 volgt het analysevenster per account zijn tijdzone (besluit eigenaar, zie "Nachtsync per accounttijdzone"):
+een analyse van een klant start alleen lokaal tussen 03:00 en 07:00 (`ANALYSE_VAN_UUR`/`ANALYSE_TOT_UUR`) en pas na een
+geslaagde nachtsync van die nacht (`analyseVensterBesluit`: `nachtBesluit` zegt "al_gedraaid"; een klant zonder Google
+Ads alleen het venster, in Europe/Amsterdam). Per tijdzone zijn dat vier invocaties (03:45-06:45 lokaal), net zoveel als
+de vier vaste van daarvoor; de laatste is na hoogstens 800 s om 06:58:20 klaar. Het overzicht noemt per klant
+`buiten_venster` of `wacht_op_nachtsync` (met tijdzone en lokaal uur); een onleesbare nachtstand start niets
+(`nachtstand_onleesbaar`). Daarna eist de analyse-route nog de volledigheidspoort (`afsluitOordeel`, 409 met `uitgesteld`,
+hier `due_deferred` met uitstelreden `data`). Handmatig testen buiten het venster: `?negeer_venster=true` (ook met
+`dry_run`). Van 8 tot 11 december 2026 stond hier `45 8-11` (vier vaste invocaties na de nachtsync van 08:15 UTC), tot 8
+december `20 5-8`, na de dagsync van toen (05:00). De route heeft
 `maxDuration` 800 (het maximum van Vercel Pro met Fluid Compute; het plan staat niet in de repo, maar
 `/api/sync/cron` draait al met 600 en dat deployt niet op Hobby), omdat hij wacht op analyse-routes met
-600. En hij wacht niet meer met `fetch`: undici geeft het na 300 s zonder headers op, wat de
+600; een invocatie duurt dus korter dan het uur tot de volgende, en twee overlappen nooit. En hij wacht niet meer met `fetch`: undici geeft het na 300 s zonder headers op, wat de
 `maxDuration` ook is, en de analyse-routes sturen pas aan het eind headers. Alle aanroepen uit de cron
 gaan via `interneAanroep` (`lib/scheduler/interne-aanroep.ts`, node:http met een eigen deadline). Van de
 51 afgeronde knop- en testruns sinds augustus duurden er 7 langer dan 300 s (biweekly tot 508 s); dat
@@ -918,9 +935,12 @@ past komt terug als `due_deferred` met een `uitstelreden`.
 
 Reken op twee pieken. Bij het aanzetten is alles due (de laatste runs zijn van augustus en september):
 ongeveer 33 items, 9 nachten achterstand. En op de 1e van elke maand worden alle maandanalyses tegelijk
-due; de laatste komt dan op de 7e tot 9e. Eerder nodig: verbreed het venster, niet `limit`. Kosten,
+due; de laatste komt dan op de 7e tot 9e (die telling geldt per tijdzone; met alle klanten in Nederland is het vier per
+nacht, zoals voorheen). Eerder nodig: verbreed het venster (`ANALYSE_TOT_UUR`), niet `limit`. Kosten,
 geschat uit `llm_usage.cost_eur`: ~0,12 euro per run, ~19 runs per week voor de 8 klanten met
-`sops_enabled`, dus ~0,33 euro per nacht en hooguit ~0,90 (vier runs, zo in de pieken). De steekproef
+`sops_enabled`, dus ~0,33 euro per nacht en hooguit ~0,90 (vier runs per tijdzone, zo in de pieken). Het volume volgt de
+due klanten, niet het aantal invocaties: een uur zonder klant in zijn venster kost niets. De harde bovengrens is 24
+analyses per dag (~2,90 euro gemiddeld, ~5,30 tegen de duurste run), alleen met due klanten in zes of meer tijdzones. De steekproef
 voor weekly en biweekly is klein en onvolledig (niet elke run logt in `llm_usage`), en de synthese zit
 er niet in. De volledige onderbouwing staat in de kop van `app/api/cron/trigger-sops/route.ts`.
 

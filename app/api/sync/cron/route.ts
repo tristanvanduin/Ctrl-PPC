@@ -45,7 +45,9 @@ import { eis, dataFoutNaarResponse } from "@/lib/analysis/db-veilig";
  *
  * WANNEER: ELK UUR, op minuut 7 ("7 * * * *" in vercel.json, NACHTSYNC_SCHEMA in lib/sync/quotum.ts; taak 33,
  * besluit eigenaar 11 december 2026). Per uurrun doen alleen de Google-accounts mee waarvoor het in hun EIGEN
- * tijdzone (customer.time_zone) 03:00-05:00 is en die vandaag (lokaal) nog niet gedraaid hebben, plus een vangnet
+ * tijdzone (customer.time_zone) 01:00-03:00 is (in uren sinds de lokale middernacht, zodat ook de nachten van de
+ * zomertijdwissel precies twee kansen hebben; tot het besluit van de eigenaar later op 11 december 03:00-05:00) en die
+ * vandaag (lokaal) nog niet gedraaid hebben, plus een vangnet
  * voor wie meer dan 27 uur niet gedraaid heeft (nachtsyncKeuze in lib/sync/nacht-tijdzone.ts, met de overgang vanaf
  * het oude vaste tijdstip). Geen keuze voor de gebruiker. Daarna twee grenzen per QUOTUMDAG van Google (vanaf
  * middernacht Pacific): na een 429 op het dagquotum deze quotumdag start er geen Google-klant meer

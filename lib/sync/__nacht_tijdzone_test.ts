@@ -2,9 +2,9 @@
 // Geen netwerk: de Google-antwoorden komen uit de nep-API (lib/sync/__nep_api.ts), de database is FakeSupabase.
 // Draaien: tsx --tsconfig ./tsconfig.json lib/sync/__nacht_tijdzone_test.ts
 //
-//   N1-N9   puur: wie doet mee in welke uurrun (venster 03:00-05:00 lokaal, tweede kans, vangnet, herpoging), de
-//           overgang vanaf het vaste 08:15 UTC (Amsterdam, Los Angeles, Tokio), de zomertijdwissels, een offset van
-//           een half uur, een ongeldige tijdzone
+//   N1-N9   puur: wie doet mee in welke uurrun (venster 01:00-03:00 lokaal, tweede kans, vangnet, herpoging), de
+//           overgang vanaf het vaste 08:15 UTC (Amsterdam, Los Angeles, Tokio), de zomertijdwissels (vier nachten uur
+//           voor uur: precies één geslaagde run, twee kansen), een offset van een half uur, een ongeldige tijdzone
 //   N10-N16 puur: de stand uit sync_runs, de bureautijdzone, de ontdekking, het budget per quotumdag, quotum op tot de
 //           reset, Code Rood na de nachtsync, de einddatum in de tijdzone van het account
 //   N17     syncClient tegen de nep-API: de maandvraag vraagt customer.time_zone, de run noteert hem op de rij van de
@@ -16,14 +16,16 @@
 //
 // Op de code van vóór deze bouw faalt elke groep: lib/sync/nacht-tijdzone.ts bestond niet (de import faalt),
 // getDateRange13Months negeerde de tijdzone, de maandvraag vroeg customer.time_zone niet, vercel.json stond op
-// "15 8 * * *" en een live lezing om 08:30 UTC werd geweigerd ("nachtsync").
+// "15 8 * * *" en een live lezing om 08:30 UTC werd geweigerd ("nachtsync"). Op het venster van 03:00-05:00 (vóór het
+// besluit van de eigenaar van 11 december 2026 voor 01:00-03:00) falen N1-N9, N12, N20-N22: de runs om 01:07 en 02:07
+// lokaal en de nachten van de zomertijdwissel.
 
 import { readFileSync } from "node:fs";
 import { FakeSupabase } from "../decision/__fake_supabase";
 import { installeerNepFetch, maakCheck, wisKanaalEnv, type NepVerzoek } from "./__nep_api";
 import {
   nachtBesluit, nachtsyncKeuze, nachtStandUitRuns, bureauTijdzone, ontdekkingKeuze, begrensOpQuotumdag, naNachtsync, geldigeTijdzone,
-  kanaalUur, lokaal, STANDAARD_TIJDZONE, VANGNET_UUR, KANAAL_UUR_UTC, NACHT_VAN_UUR, NACHT_TOT_UUR, type NachtKlantStand,
+  kanaalUur, lokaal, sindsLokaleMiddernachtMs, STANDAARD_TIJDZONE, VANGNET_UUR, KANAAL_UUR_UTC, NACHT_VAN_UUR, NACHT_TOT_UUR, type NachtKlantStand,
 } from "./nacht-tijdzone";
 import { quotumOpDezeQuotumdag, quotumDagStart, liveLezingToegestaan, dagquotumInRuns, NACHTSYNC_OPERATIES_PER_QUOTUMDAG, NACHTSYNC_SCHEMA, ONTDEKKING_SCHEMA, QUOTUM_OP, LIVE_PLAFOND_PER_QUOTUMDAG } from "./quotum";
 import { MAX_EERSTE_SYNCS_PER_NACHT, OPERATIES_EERSTE_SYNC_GEMETEN } from "../tenancy/google-accountkeuze-tekst";
@@ -45,31 +47,32 @@ const reden = (nu: number, s: NachtKlantStand | null) => nachtBesluit(nu, s).red
   const oudeRun = "2026-12-11T08:15:00.000Z";
   // Amsterdam: 08:15 UTC = 09:15 lokaal op 11 december.
   check("N1 Amsterdam: dezelfde dag 's middags niet opnieuw (al gedraaid)", reden(U(2026, 11, 11, 14, 7), st("Europe/Amsterdam", oudeRun)) === "al_gedraaid");
-  check("N1 Amsterdam: 12 december 03:07 lokaal (02:07 UTC) draait, ~18 uur na de oude run", reden(U(2026, 11, 12, 2, 7), st("Europe/Amsterdam", oudeRun)) === "venster");
-  check("N1 Amsterdam: 01:07 UTC (02:07 lokaal) nog niet", reden(U(2026, 11, 12, 1, 7), st("Europe/Amsterdam", oudeRun)) === "buiten_venster");
+  check("N1 Amsterdam: 12 december 01:07 lokaal (00:07 UTC) draait, ~16 uur na de oude run", reden(U(2026, 11, 12, 0, 7), st("Europe/Amsterdam", oudeRun)) === "venster");
+  check("N1 Amsterdam: 23:07 UTC (00:07 lokaal op 12 december) nog niet", reden(U(2026, 11, 11, 23, 7), st("Europe/Amsterdam", oudeRun)) === "buiten_venster");
+  check("N1 Amsterdam: 03:07 lokaal (02:07 UTC, het oude venster) is na het venster", nachtBesluit(U(2026, 11, 12, 2, 7), st("Europe/Amsterdam", "2026-12-11T00:07:00Z")).reden !== "venster");
   // Los Angeles: 08:15 UTC = 00:15 lokaal op 11 december.
-  check("N2 Los Angeles: het venster van 11 december (11:07 UTC) ziet de oude run op dezelfde lokale datum: geen dubbele",
-    reden(U(2026, 11, 11, 11, 7), st("America/Los_Angeles", oudeRun)) === "al_gedraaid");
-  check("N2 Los Angeles: 12 december 02:07 lokaal, 25,9 uur later: nog niet (buiten venster, onder het vangnet)",
-    reden(U(2026, 11, 12, 10, 7), st("America/Los_Angeles", oudeRun)) === "buiten_venster");
-  check("N2 Los Angeles: 12 december 03:07 lokaal (11:07 UTC): draait, 26,9 uur na de oude run (onder VANGNET_UUR)",
-    reden(U(2026, 11, 12, 11, 7), st("America/Los_Angeles", oudeRun)) === "venster" && (U(2026, 11, 12, 11, 7) - Date.parse(oudeRun)) / 3_600_000 < VANGNET_UUR);
+  check("N2 Los Angeles: het venster van 11 december (09:07 UTC) ziet de oude run op dezelfde lokale datum: geen dubbele",
+    reden(U(2026, 11, 11, 9, 7), st("America/Los_Angeles", oudeRun)) === "al_gedraaid");
+  check("N2 Los Angeles: 12 december 00:07 lokaal, 23,9 uur later: nog niet (buiten venster, onder het vangnet)",
+    reden(U(2026, 11, 12, 8, 7), st("America/Los_Angeles", oudeRun)) === "buiten_venster");
+  check("N2 Los Angeles: 12 december 01:07 lokaal (09:07 UTC): draait, 24,9 uur na de oude run (onder VANGNET_UUR)",
+    reden(U(2026, 11, 12, 9, 7), st("America/Los_Angeles", oudeRun)) === "venster" && (U(2026, 11, 12, 9, 7) - Date.parse(oudeRun)) / 3_600_000 < VANGNET_UUR);
   // Tokio: 08:15 UTC = 17:15 lokaal op 11 december: 11 december was toen nog niet afgesloten.
-  check("N3 Tokio: 12 december 03:07 lokaal (11 december 18:07 UTC) draait, 10 uur na de oude run",
-    reden(U(2026, 11, 11, 18, 7), st("Asia/Tokyo", oudeRun)) === "venster");
+  check("N3 Tokio: 12 december 01:07 lokaal (11 december 16:07 UTC) draait, 8 uur na de oude run",
+    reden(U(2026, 11, 11, 16, 7), st("Asia/Tokyo", oudeRun)) === "venster");
 }
 
 // ── N4-N6: tweede kans, vangnet, herpoging, nooit ────────────────────────────
 {
-  const gisteren = iso(U(2026, 11, 11, 2, 7)); // Amsterdam 03:07 op 11 december, geslaagd
-  const mislukt = iso(U(2026, 11, 12, 2, 7)); // 03:07 op 12 december, mislukt
-  check("N4 tweede kans: om 04:07 lokaal opnieuw na een mislukte poging om 03:07", reden(U(2026, 11, 12, 3, 7), st("Europe/Amsterdam", gisteren, mislukt)) === "venster");
-  check("N4 na het venster (05:07 lokaal, 26 uur na de laatste geslaagde): wachten", reden(U(2026, 11, 12, 4, 7), st("Europe/Amsterdam", gisteren, iso(U(2026, 11, 12, 3, 7)))) === "buiten_venster");
-  const tweeMislukt = iso(U(2026, 11, 12, 3, 7));
+  const gisteren = iso(U(2026, 11, 11, 0, 7)); // Amsterdam 01:07 op 11 december, geslaagd
+  const mislukt = iso(U(2026, 11, 12, 0, 7)); // 01:07 op 12 december, mislukt
+  check("N4 tweede kans: om 02:07 lokaal opnieuw na een mislukte poging om 01:07", reden(U(2026, 11, 12, 1, 7), st("Europe/Amsterdam", gisteren, mislukt)) === "venster");
+  check("N4 na het venster (03:07 lokaal, 26 uur na de laatste geslaagde): wachten", reden(U(2026, 11, 12, 2, 7), st("Europe/Amsterdam", gisteren, iso(U(2026, 11, 12, 1, 7)))) === "buiten_venster");
+  const tweeMislukt = iso(U(2026, 11, 12, 1, 7));
   check("N5 vangnet: >27 uur zonder geslaagde run, maar de laatste poging 3 uur geleden: herpoging wacht",
-    reden(U(2026, 11, 12, 6, 7), st("Europe/Amsterdam", gisteren, tweeMislukt)) === "herpoging");
+    reden(U(2026, 11, 12, 4, 7), st("Europe/Amsterdam", gisteren, tweeMislukt)) === "herpoging");
   check("N5 vangnet: >27 uur en de laatste poging ≥ 6 uur geleden: doet mee, op welk uur ook",
-    reden(U(2026, 11, 12, 9, 7), st("Europe/Amsterdam", gisteren, tweeMislukt)) === "vangnet");
+    reden(U(2026, 11, 12, 7, 7), st("Europe/Amsterdam", gisteren, tweeMislukt)) === "vangnet");
   check("N5 een kapotte klant wordt niet elk uur geprobeerd: hoogstens 4 vangnetpogingen per dag",
     Array.from({ length: 24 }, (_, h) => U(2026, 11, 13, h, 7)).reduce<{ n: number; poging: string }>((acc, t) => {
       const b = nachtBesluit(t, st("Europe/Amsterdam", gisteren, acc.poging));
@@ -80,29 +83,70 @@ const reden = (nu: number, s: NachtKlantStand | null) => nachtBesluit(nu, s).red
 }
 
 // ── N7: de zomertijdwissels ──────────────────────────────────────────────────
+// De wissel valt om 02:00 of 03:00 lokaal, midden in het venster. Het venster telt uren sinds de lokale middernacht: elke
+// nacht twee kansen, en per lokale datum precies één geslaagde run (niet nul, niet twee).
 {
-  // Europe/Amsterdam, terug op zondag 25 oktober 2026 (03:00 CEST -> 02:00 CET, om 01:00 UTC).
-  const vorige = iso(U(2026, 9, 24, 1, 7)); // 03:07 CEST op 24 oktober
-  check("N7 terugzetten: 01:07 UTC is 02:07 CET, nog niet", reden(U(2026, 9, 25, 1, 7), st("Europe/Amsterdam", vorige)) === "buiten_venster");
-  check("N7 terugzetten: 02:07 UTC is 03:07 CET, draait", reden(U(2026, 9, 25, 2, 7), st("Europe/Amsterdam", vorige)) === "venster");
-  check("N7 terugzetten: na de run van 02:07 UTC geen tweede op dezelfde lokale datum", reden(U(2026, 9, 25, 3, 7), st("Europe/Amsterdam", iso(U(2026, 9, 25, 2, 7)))) === "al_gedraaid");
-  // Vooruit op zondag 28 maart 2027 (02:00 CET -> 03:00 CEST, om 01:00 UTC): 01:07 UTC is 03:07 CEST.
-  check("N7 vooruitzetten: 01:07 UTC is 03:07 CEST, draait (23 uur na de vorige)", reden(U(2027, 2, 28, 1, 7), st("Europe/Amsterdam", iso(U(2027, 2, 27, 2, 7)))) === "venster");
-  check("N7 vooruitzetten: 00:07 UTC is 01:07 CET, niet", reden(U(2027, 2, 28, 0, 7), st("Europe/Amsterdam", iso(U(2027, 2, 27, 2, 7)))) === "buiten_venster");
+  const H = 3_600_000;
+  check("N7 uren sinds middernacht, gewone dag: 01:07 lokaal is 1 uur 7", sindsLokaleMiddernachtMs(U(2026, 11, 12, 0, 7), "Europe/Amsterdam") === H + 7 * 60_000);
+  check("N7 Amsterdam vooruit (28 maart 2027): 01:07 UTC = 03:07 CEST is 2 uur 7 na middernacht",
+    sindsLokaleMiddernachtMs(U(2027, 2, 28, 1, 7), "Europe/Amsterdam") === 2 * H + 7 * 60_000 && lokaal(U(2027, 2, 28, 1, 7), "Europe/Amsterdam").uur === 3);
+  check("N7 Amsterdam terug (25 oktober 2026): 01:07 UTC = 02:07 CET is 3 uur 7 na middernacht",
+    sindsLokaleMiddernachtMs(U(2026, 9, 25, 1, 7), "Europe/Amsterdam") === 3 * H + 7 * 60_000 && lokaal(U(2026, 9, 25, 1, 7), "Europe/Amsterdam").uur === 2);
+  check("N7 Los Angeles terug (1 november 2026): 09:07 UTC = 01:07 PST is 2 uur 7 na middernacht",
+    sindsLokaleMiddernachtMs(U(2026, 10, 1, 9, 7), "America/Los_Angeles") === 2 * H + 7 * 60_000);
+
+  // Uur voor uur (minuut 7) een etmaal en een half rond de lokale datum `dag`. `faalt(n)`: of poging n op `dag` mislukt.
+  const speel = (tz: string, dag: string, faalt: (n: number) => boolean) => {
+    const [j, m, d] = dag.split("-").map(Number);
+    const runs: Array<{ client_id: string; started_at: string; status: string; dataset_results: unknown[] }> = [
+      { client_id: "k", started_at: iso(U(j, m - 1, d - 2, 12, 0)), status: "success", dataset_results: [] },
+    ];
+    const opDag: Array<{ t: number; status: string; reden: string; klok: string }> = [];
+    for (let h = -36; h <= 36; h++) {
+      const t = U(j, m - 1, d, 0, 7) + h * H;
+      const b = nachtBesluit(t, { ...nachtStandUitRuns(runs).get("k")!, tijdzone: tz });
+      if (!b.mee) continue;
+      const l = lokaal(t, tz);
+      const status = l.datum === dag && faalt(opDag.length) ? "failed" : "success";
+      runs.push({ client_id: "k", started_at: iso(t), status, dataset_results: [] });
+      if (l.datum === dag) opDag.push({ t, status, reden: b.reden, klok: `${String(l.uur).padStart(2, "0")}:${String(l.minuut).padStart(2, "0")}` });
+    }
+    return opDag;
+  };
+  const nachten: Array<[string, string, string, string, string]> = [
+    // tz, dag, soort, eerste kans (klok), tweede kans (klok)
+    ["Europe/Amsterdam", "2027-03-28", "vooruit 02:00 CET -> 03:00 CEST", "01:07", "03:07"],
+    ["Europe/Amsterdam", "2026-10-25", "terug 03:00 CEST -> 02:00 CET", "01:07", "02:07"],
+    ["America/Los_Angeles", "2027-03-14", "vooruit 02:00 PST -> 03:00 PDT", "01:07", "03:07"],
+    ["America/Los_Angeles", "2026-11-01", "terug 02:00 PDT -> 01:00 PST", "01:07", "01:07"],
+  ];
+  for (const [tz, dag, soort, eerste, tweede] of nachten) {
+    const goed = speel(tz, dag, () => false);
+    check(`N7 ${tz} ${dag} (${soort}): precies één run, in het venster, om ${eerste}`,
+      goed.length === 1 && goed[0].status === "success" && goed[0].reden === "venster" && goed[0].klok === eerste, JSON.stringify(goed));
+    const eenFout = speel(tz, dag, (n) => n === 0);
+    check(`N7 ${tz} ${dag}: faalt de eerste kans, dan is er een tweede in het venster (${tweede}) en precies één geslaagde run`,
+      eenFout.length === 2 && eenFout.every((r) => r.reden === "venster") && eenFout[1].klok === tweede && eenFout.filter((r) => r.status === "success").length === 1
+        && eenFout[1].t - eenFout[0].t === H, JSON.stringify(eenFout));
+    const tweeFout = speel(tz, dag, (n) => n < 2);
+    check(`N7 ${tz} ${dag}: falen beide kansen, dan geen derde in het venster maar wel een geslaagde run dezelfde dag (na de herpoging-rem)`,
+      tweeFout.filter((r) => r.reden === "venster").length === 2 && tweeFout.filter((r) => r.status === "success").length === 1
+        && (tweeFout[2]?.reden === "inhaal" || tweeFout[2]?.reden === "vangnet") && tweeFout[2].t - tweeFout[1].t >= 6 * H, JSON.stringify(tweeFout));
+  }
 }
 
 // ── N8-N9: een offset van een half uur, een ongeldige tijdzone ───────────────
 {
-  const india = st("Asia/Kolkata", iso(U(2026, 11, 10, 22, 7)));
-  check("N8 India (+5:30): 21:07 UTC is 02:37 lokaal, niet", reden(U(2026, 11, 11, 21, 7), india) === "buiten_venster");
-  check("N8 India: 22:07 UTC is 03:37 lokaal, draait", reden(U(2026, 11, 11, 22, 7), india) === "venster");
-  check("N8 India: 23:07 UTC is 04:37 lokaal, de tweede kans", reden(U(2026, 11, 11, 23, 7), st("Asia/Kolkata", iso(U(2026, 11, 10, 22, 7)), iso(U(2026, 11, 11, 22, 7)))) === "venster");
+  const india = st("Asia/Kolkata", iso(U(2026, 11, 10, 20, 7)));
+  check("N8 India (+5:30): 19:07 UTC is 00:37 lokaal, niet", reden(U(2026, 11, 11, 19, 7), india) === "buiten_venster");
+  check("N8 India: 20:07 UTC is 01:37 lokaal, draait", reden(U(2026, 11, 11, 20, 7), india) === "venster");
+  check("N8 India: 21:07 UTC is 02:37 lokaal, de tweede kans", reden(U(2026, 11, 11, 21, 7), st("Asia/Kolkata", iso(U(2026, 11, 10, 20, 7)), iso(U(2026, 11, 11, 20, 7)))) === "venster");
   check("N9 ongeldige of lege tijdzone: Europe/Amsterdam", geldigeTijdzone("Mars/Olympus") === STANDAARD_TIJDZONE && geldigeTijdzone(null) === STANDAARD_TIJDZONE && geldigeTijdzone(" Asia/Tokyo ") === "Asia/Tokyo");
   check("N9 de keuze behoudt de volgorde (stalest-first) en zegt waarom de rest wacht", (() => {
-    const k = nachtsyncKeuze(U(2026, 11, 12, 2, 7), [{ clientId: "b" }, { clientId: "a" }, { clientId: "c" }], new Map([
-      ["a", st("Europe/Amsterdam", "2026-12-11T02:07:00Z")], ["b", st("Europe/Amsterdam", "2026-12-11T02:07:00Z")], ["c", st("America/New_York", "2026-12-11T08:07:00Z")],
+    const k = nachtsyncKeuze(U(2026, 11, 12, 0, 7), [{ clientId: "b" }, { clientId: "a" }, { clientId: "c" }], new Map([
+      ["a", st("Europe/Amsterdam", "2026-12-11T00:07:00Z")], ["b", st("Europe/Amsterdam", "2026-12-11T00:07:00Z")], ["c", st("America/New_York", "2026-12-11T06:07:00Z")],
     ]));
-    return k.draaien.map((d) => d.klant.clientId).join() === "b,a" && k.wachten.length === 1 && k.wachten[0].reden === "al_gedraaid"; // New York: 21:07 lokaal, dezelfde lokale datum als zijn run
+    return k.draaien.map((d) => d.klant.clientId).join() === "b,a" && k.wachten.length === 1 && k.wachten[0].reden === "al_gedraaid"; // New York: 19:07 lokaal, dezelfde lokale datum als zijn run
   })());
 }
 
@@ -124,12 +168,12 @@ const reden = (nu: number, s: NachtKlantStand | null) => nachtBesluit(nu, s).red
   check("N11 bureautijdzone: de meest voorkomende, gelijke stand alfabetisch, zonder geldige de standaard",
     bureauTijdzone(["Asia/Tokyo", "Europe/Amsterdam", "Asia/Tokyo", null]) === "Asia/Tokyo" && bureauTijdzone(["Europe/Berlin", "Europe/Amsterdam"]) === "Europe/Amsterdam" && bureauTijdzone([null, "kapot"]) === STANDAARD_TIJDZONE);
 
-  const ontdek = ontdekkingKeuze(U(2026, 11, 12, 1, 2), [
-    { agencyId: "A", tijdzone: "Europe/Amsterdam", laatsteRun: "2026-12-11T01:02:00Z", laatstePoging: "2026-12-11T01:02:00Z" }, // 02:02 lokaal: in het venster
-    { agencyId: "B", tijdzone: "America/New_York", laatsteRun: "2026-12-11T07:02:00Z", laatstePoging: "2026-12-11T07:02:00Z" }, // 20:02 lokaal: niet
-    { agencyId: "C", tijdzone: "Europe/Amsterdam", laatsteRun: "2026-12-12T00:30:00Z", laatstePoging: "2026-12-12T00:30:00Z" }, // vandaag al
+  const ontdek = ontdekkingKeuze(U(2026, 11, 11, 23, 2), [
+    { agencyId: "A", tijdzone: "Europe/Amsterdam", laatsteRun: "2026-12-10T23:02:00Z", laatstePoging: "2026-12-10T23:02:00Z" }, // 00:02 lokaal: in het venster
+    { agencyId: "B", tijdzone: "America/New_York", laatsteRun: "2026-12-11T05:02:00Z", laatstePoging: "2026-12-11T05:02:00Z" }, // 18:02 lokaal: niet
+    { agencyId: "C", tijdzone: "Europe/Amsterdam", laatsteRun: "2026-12-11T23:00:00Z", laatstePoging: "2026-12-11T23:00:00Z" }, // vandaag al
   ]);
-  check("N12 de ontdekking: per bureau in het uur vóór de nachtsync (02:00-03:00 lokaal), één keer per lokale dag",
+  check("N12 de ontdekking: per bureau in het uur vóór de nachtsync (00:00-01:00 lokaal), één keer per lokale dag",
     ontdek.draaien.join() === "A" && ontdek.wachten.sort().join() === "B,C", JSON.stringify(ontdek));
 
   const b = begrensOpQuotumdag(["x", "eerste", "y", "z"], { gebruikt: 1000, plafond: 1550, perNacht: 100, perEerste: 304, isEerste: (k) => k === "eerste", maxEerste: 14, eersteAlGestart: 0 });
@@ -264,20 +308,20 @@ async function review() {
         && !/begrensEersteSyncs/.test(route));
   }
 
-  // N20: een deels geslaagde run om 03:07 krijgt om 04:07 de tweede kans, eenmalig.
+  // N20: een deels geslaagde run om 01:07 krijgt om 02:07 de tweede kans, eenmalig.
   {
-    const gisteren = { client_id: "k", started_at: "2026-12-11T02:07:00Z", status: "success", dataset_results: [] };
-    const partial = { client_id: "k", started_at: "2026-12-12T02:07:00Z", status: "partial", dataset_results: [{ name: "ads_campaign_daily", success: false, error: "503 UNAVAILABLE" }] };
+    const gisteren = { client_id: "k", started_at: "2026-12-11T00:07:00Z", status: "success", dataset_results: [] };
+    const partial = { client_id: "k", started_at: "2026-12-12T00:07:00Z", status: "partial", dataset_results: [{ name: "ads_campaign_daily", success: false, error: "503 UNAVAILABLE" }] };
     const s1 = nachtStandUitRuns([gisteren, partial]).get("k")!;
-    check("N20 een partial om 03:07 met een mislukte dagtabel draait om 04:07 opnieuw (was 'al_gedraaid')", reden(U(2026, 11, 12, 3, 7), s1) === "venster", reden(U(2026, 11, 12, 3, 7), s1));
-    const s2 = nachtStandUitRuns([gisteren, partial, { ...partial, started_at: "2026-12-12T03:07:00Z" }]).get("k")!;
-    check("N20 na twee deels geslaagde pogingen op dezelfde lokale dag: gedraaid (de tweede kans is eenmalig)", reden(U(2026, 11, 12, 4, 7), s2) === "al_gedraaid" && reden(U(2026, 11, 12, 12, 7), s2) === "al_gedraaid");
+    check("N20 een partial om 01:07 met een mislukte dagtabel draait om 02:07 opnieuw (was 'al_gedraaid')", reden(U(2026, 11, 12, 1, 7), s1) === "venster", reden(U(2026, 11, 12, 1, 7), s1));
+    const s2 = nachtStandUitRuns([gisteren, partial, { ...partial, started_at: "2026-12-12T01:07:00Z" }]).get("k")!;
+    check("N20 na twee deels geslaagde pogingen op dezelfde lokale dag: gedraaid (de tweede kans is eenmalig)", reden(U(2026, 11, 12, 2, 7), s2) === "al_gedraaid" && reden(U(2026, 11, 12, 12, 7), s2) === "al_gedraaid");
     const s3 = nachtStandUitRuns([gisteren, { ...partial, status: "success" }]).get("k")!;
-    check("N20 een geslaagde run om 03:07: om 04:07 niet opnieuw", reden(U(2026, 11, 12, 3, 7), s3) === "al_gedraaid");
-    check("N20 het vangnet telt een partial wel als gedraaid", reden(U(2026, 11, 13, 0, 7), s2) === "buiten_venster");
+    check("N20 een geslaagde run om 01:07: om 02:07 niet opnieuw", reden(U(2026, 11, 12, 1, 7), s3) === "al_gedraaid");
+    check("N20 het vangnet telt een partial wel als gedraaid", reden(U(2026, 11, 12, 23, 7), s2) === "buiten_venster");
   }
 
-  // N21: de inhaalregel. Deploy om 20:00 UTC; Tokio's venster van 12 december (18:07 UTC op 11 december) is voorbij.
+  // N21: de inhaalregel. Deploy om 20:00 UTC; Tokio's venster van 12 december (16:07-17:07 UTC op 11 december) is voorbij.
   {
     const oudeRun = "2026-12-11T08:15:00.000Z"; // 17:15 JST op 11 december
     const t = Array.from({ length: 40 }, (_, h) => U(2026, 11, 11, 20 + h, 7)).find((x) => nachtBesluit(x, st("Asia/Tokyo", oudeRun)).mee);
@@ -285,18 +329,19 @@ async function review() {
     const kiri = Array.from({ length: 40 }, (_, h) => U(2026, 11, 11, 20 + h, 7)).find((x) => nachtBesluit(x, st("Pacific/Kiritimati", oudeRun)).mee);
     check("N21 Kiritimati (+14) en Etc/GMT+12: binnen 27 uur na de oude run", !!kiri && (kiri - Date.parse(oudeRun)) / 3_600_000 <= 27
       && (Array.from({ length: 40 }, (_, h) => U(2026, 11, 11, 20 + h, 7)).find((x) => nachtBesluit(x, st("Etc/GMT+12", oudeRun)).mee)! - Date.parse(oudeRun)) / 3_600_000 <= 27);
-    check("N21 de inhaalregel houdt de herpoging-rem: een mislukte poging om 04:07 wacht 6 uur",
-      reden(U(2026, 11, 12, 5, 7), st("Europe/Amsterdam", "2026-12-11T02:07:00Z", "2026-12-12T03:07:00Z")) === "buiten_venster"
-        && reden(U(2026, 11, 12, 9, 7), st("Europe/Amsterdam", "2026-12-11T12:00:00Z", "2026-12-12T03:07:00Z")) === "inhaal");
-    check("N21 vóór het venster (00:00-03:00 lokaal) geen inhaal", reden(U(2026, 11, 12, 0, 7), st("Europe/Amsterdam", "2026-12-11T02:07:00Z")) === "buiten_venster");
+    check("N21 de inhaalregel houdt de herpoging-rem: een mislukte poging om 02:07 wacht 6 uur",
+      reden(U(2026, 11, 12, 3, 7), st("Europe/Amsterdam", "2026-12-11T00:07:00Z", "2026-12-12T01:07:00Z")) === "buiten_venster"
+        && reden(U(2026, 11, 12, 7, 7), st("Europe/Amsterdam", "2026-12-11T12:00:00Z", "2026-12-12T01:07:00Z")) === "inhaal");
+    check("N21 vóór het venster (00:00-01:00 lokaal) geen inhaal", reden(U(2026, 11, 11, 23, 7), st("Europe/Amsterdam", "2026-12-11T00:07:00Z")) === "buiten_venster");
     check("N21 de ontdekking haalt niet in (die hoort vóór de nachtsync)", ontdekkingKeuze(U(2026, 11, 12, 9, 2), [{ agencyId: "A", tijdzone: "Europe/Amsterdam", laatsteRun: "2026-12-11T12:00:00Z", laatstePoging: "2026-12-11T12:00:00Z" }]).draaien.length === 0);
   }
 
   // N22: het kanaaluur niet in het Amsterdamse nachtvenster, en na middernacht in Amerika (winter en zomer).
   {
     const momenten = [U(2026, 11, 12, KANAAL_UUR_UTC, 7), U(2026, 6, 12, KANAAL_UUR_UTC, 7)];
-    check("N22 het kanaaluur valt niet in [03:00, 05:00) in Europe/Amsterdam, winter en zomer",
-      momenten.every((t) => { const u = lokaal(t, STANDAARD_TIJDZONE).uur; return u < NACHT_VAN_UUR || u >= NACHT_TOT_UUR; }), momenten.map((t) => lokaal(t, STANDAARD_TIJDZONE).uur).join());
+    check("N22 het kanaaluur valt niet in het nachtvenster [01:00, 03:00) in Europe/Amsterdam, winter en zomer",
+      NACHT_VAN_UUR === 1 && NACHT_TOT_UUR === 3
+        && momenten.every((t) => { const u = sindsLokaleMiddernachtMs(t, STANDAARD_TIJDZONE) / 3_600_000; return u < NACHT_VAN_UUR || u >= NACHT_TOT_UUR; }), momenten.map((t) => lokaal(t, STANDAARD_TIJDZONE).uur).join());
     check("N22 op het kanaaluur is het in Los Angeles en Honolulu al dezelfde datum als in UTC (gisteren daar afgesloten)",
       momenten.every((t) => ["America/Los_Angeles", "Pacific/Honolulu", "America/New_York"].every((tz) => lokaal(t, tz).datum === iso(t).slice(0, 10))));
   }

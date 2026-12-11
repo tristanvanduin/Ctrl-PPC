@@ -54,8 +54,11 @@ async function main() {
     const sops = vercel.crons.find((c) => c.path === "/api/cron/trigger-sops");
     check("de analysecron staat (nog) niet gepland (besluit eigenaar)", !sops);
     const sopsRoute = bron("app/api/cron/trigger-sops/route.ts");
-    check("het voorgestelde analyseschema komt na de dagsync (45 8-11)", sopsRoute.includes('"schedule": "45 8-11 * * *"') && !sopsRoute.includes('"schedule": "20 5-8'));
-    check("AGENTS.md noemt hetzelfde voorstel", bron("AGENTS.md").includes('"schedule": "45 8-11 * * *"') && !bron("AGENTS.md").includes('"schedule": "20 5-8'));
+    // Sinds 11 december 2026 elk uur, met per account een venster van 03:00-07:00 lokaal na de nachtsync van 01:00-03:00
+    // (lib/scheduler/sop-venster.ts); daarvoor "45 8-11 * * *", tot 8 december "20 5-8 * * *".
+    const voorstel = '{ "path": "/api/cron/trigger-sops", "schedule": "45 * * * *" }';
+    check("het voorgestelde analyseschema is elk uur, per account in zijn eigen venster", sopsRoute.includes(voorstel) && !sopsRoute.includes('"schedule": "20 5-8') && !sopsRoute.includes('"schedule": "45 8-11 * * *" }'));
+    check("AGENTS.md noemt hetzelfde voorstel", bron("AGENTS.md").includes(voorstel) && !bron("AGENTS.md").includes('"schedule": "20 5-8'));
   }
 
   // ── 2. Herkennen ─────────────────────────────────────────────────────────────

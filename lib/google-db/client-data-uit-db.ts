@@ -27,7 +27,7 @@
 //     compleet en is de schatting "geen", met die reden erbij. Dat is eerlijk: de cijfers ervoor
 //     zijn er niet.
 //   - De lopende maand loopt tot de laatste geslaagde sync (dataStand uit client_sync_status: de dag ervoor),
-//     niet tot gisteren. Na de nachtsync (per accounttijdzone rond 03:00 lokaal, lib/sync/nacht-tijdzone.ts) is dat hetzelfde. Een maand zonder rij in dat venster is
+//     niet tot gisteren. Na de nachtsync (per accounttijdzone 01:00-03:00 lokaal, lib/sync/nacht-tijdzone.ts) is dat hetzelfde. Een maand zonder rij in dat venster is
 //     een echte nul, zoals live (syncbronDataStand).
 //   - "Laatste 30 dagen" (advertentiegroepen, producten, verspilde zoektermen) is in de database een
 //     maandkorrel: de lopende maand plus de vorige zolang de 30 dagen daarin vallen (dertigDagenMaanden).

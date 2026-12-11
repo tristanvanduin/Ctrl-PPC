@@ -1,7 +1,12 @@
 // De nachtsync per ACCOUNTtijdzone (taak 33; besluit eigenaar 11 december 2026, met Basic-toegang): elk Google-account
-// synct rond 03:00-05:00 in zijn EIGEN tijdzone (customer.time_zone), zodat "gisteren" daar afgesloten is. Automatisch,
-// geen keuze voor de gebruiker. Puur en zonder imports; de cron (app/api/sync/cron/route.ts) leest de stand
+// synct 's nachts tussen 01:00 en 03:00 in zijn EIGEN tijdzone (customer.time_zone), zodat "gisteren" daar afgesloten is.
+// Automatisch, geen keuze voor de gebruiker. Puur en zonder imports; de cron (app/api/sync/cron/route.ts) leest de stand
 // (lib/sync/nacht-stand-lezen.ts) en voert uit.
+//
+// 01:00-03:00 EN NIET 03:00-05:00 (besluit eigenaar 11 december 2026, dezelfde dag): "Kunnen we 01:00 tot 03:00 doen? Dan
+// is er ook nog tijd om later in de nacht de cron op alle accounts te hebben voor de analyses zodat die al klaar staan
+// voor de dag begint." Na de nachtsync volgt per account het analysevenster, lokaal [ANALYSE_VAN_UUR, ANALYSE_TOT_UUR) =
+// [03:00, 07:00) (lib/scheduler/sop-venster.ts, de cron /api/cron/trigger-sops, die nog NIET gepland staat).
 //
 // WAAROM. Tot 11 december 2026 draaide de nachtsync voor iedereen om 08:15 UTC (na de quotumreset van Google, middernacht
 // Pacific). Voor een Nederlands account is dat 09:15: gisteren is dan afgesloten, maar voor een account in Los Angeles
@@ -11,42 +16,53 @@
 //
 // HOE. De cron draait ELK UUR (NACHTSYNC_SCHEMA "7 * * * *" in lib/sync/quotum.ts en vercel.json). Per uurrun doet een
 // klant mee (nachtsyncKeuze) als:
-//   - VENSTER: het lokale uur van zijn account ligt in [NACHT_VAN_UUR, NACHT_TOT_UUR) = [03:00, 05:00), en er is
-//     voor de lokale datum van vandaag nog geen geslaagde run. Twee kansen per nacht: wat om 03:07 faalde, niet meer
-//     startte (tijdbudget, quotum) of DEELS slaagde, probeert het om 04:07 opnieuw. Een deels geslaagde run (partial: een
-//     dataset kreeg een 429, 503 of time-out) krijgt die tweede kans eenmalig: na twee pogingen op dezelfde lokale dag telt
-//     hij als gedraaid (review 11 december 2026: anders bleef een gat in de dagtabel tot de volgende nacht staan). Een
-//     account met een offset van een half of driekwart uur (India +5:30, Nepal +5:45) valt op :37 of :52, nog steeds
-//     binnen het venster.
-//   - INHAAL: na het venster (lokaal uur >= NACHT_TOT_UUR, tot middernacht) en vandaag lokaal nog niet gedraaid, met
-//     dezelfde herpoging-rem als het vangnet. Zo wordt een gemiste nacht (twee keer doorgeschoven, of een deploy nadat
-//     het venster van die dag al voorbij was) dezelfde dag ingehaald in plaats van na 27 uur (review 11 december 2026:
-//     een deploy om 20:00 UTC liet Tokio tot het vangnet wachten, 27,87 uur).
+//   - VENSTER: sinds de lokale middernacht van zijn account is tussen NACHT_VAN_UUR en NACHT_TOT_UUR uur verstreken
+//     ([1 uur, 3 uur), op een gewone dag 01:00-03:00 op de klok), en er is voor de lokale datum van vandaag nog geen
+//     geslaagde run. Twee kansen per nacht: wat om 01:07 faalde, niet meer startte (tijdbudget, quotum) of DEELS slaagde,
+//     probeert het om 02:07 opnieuw. Een deels geslaagde run (partial: een dataset kreeg een 429, 503 of time-out) krijgt
+//     die tweede kans eenmalig: na twee pogingen op dezelfde lokale dag telt hij als gedraaid (review 11 december 2026:
+//     anders bleef een gat in de dagtabel tot de volgende nacht staan). Een account met een offset van een half of
+//     driekwart uur (India +5:30, Nepal +5:45) valt op :37 of :52, nog steeds binnen het venster.
+//   - INHAAL: na het venster (NACHT_TOT_UUR of meer uren na middernacht, tot de volgende) en vandaag lokaal nog niet
+//     gedraaid, met dezelfde herpoging-rem als het vangnet. Zo wordt een gemiste nacht (twee keer doorgeschoven, of een
+//     deploy nadat het venster van die dag al voorbij was) dezelfde dag ingehaald in plaats van na 27 uur (review
+//     11 december 2026: een deploy om 20:00 UTC liet Tokio tot het vangnet wachten, 27,87 uur).
 //   - VANGNET: de laatste geslaagde run is meer dan VANGNET_UUR (27) uur oud (of er is er nooit een), en de laatste
 //     poging is minstens HERPOGING_UUR (6) uur oud. Zo wordt een klant die in beide nachtkansen faalde of niet paste
 //     nooit gemist, maar ook niet elk uur opnieuw geprobeerd (een kapotte koppeling kost dan 4 pogingen per dag, niet 24).
-//     27 uur: de langste gewone afstand is 26 uur (de tweede kans, 04:07, na een eerste kans van gisteren 03:07, op de
-//     dag dat de klok een uur terug gaat); daarboven is er echt iets gemist.
+//     27 uur: de langste gewone afstand is 26 uur (de tweede kans, 02:07, na een eerste kans van gisteren 01:07, op de
+//     dag na de nacht dat de klok een uur terug gaat); daarboven is er echt iets gemist.
+//
+// HET VENSTER TELT UREN SINDS MIDDERNACHT, NIET HET UUR OP DE KLOK (zomertijd). De wissel valt in Europa en Amerika om
+// 02:00 of 03:00 lokaal, midden in 01:00-03:00. Op de klok had de nacht van het vooruitzetten maar één kans (01:07, daarna
+// is het meteen 03:07) en die van het terugzetten drie (01:07, 02:07 zomertijd, 02:07 wintertijd). Met de verstreken tijd
+// sinds de lokale middernacht (sindsLokaleMiddernachtMs) heeft elke nacht precies twee kansen, en draait er hoogstens één
+// geslaagde run per lokale datum (de sleutel hieronder):
+//   - Europe/Amsterdam, vooruit op 28 maart 2027 (02:00 CET -> 03:00 CEST): 00:07 UTC = 01:07 CET, 01:07 UTC = 03:07 CEST
+//     (2 uur en 7 minuten na middernacht: de tweede kans).
+//   - Europe/Amsterdam, terug op 25 oktober 2026 (03:00 CEST -> 02:00 CET): 23:07 UTC = 01:07 CEST, 00:07 UTC = 02:07
+//     CEST; 01:07 UTC (02:07 CET, 3 uur en 7 minuten na middernacht) valt erbuiten.
+//   - America/Los_Angeles, vooruit op 14 maart 2027: 09:07 UTC = 01:07 PST, 10:07 UTC = 03:07 PDT.
+//   - America/Los_Angeles, terug op 1 november 2026: 08:07 UTC = 01:07 PDT, 09:07 UTC = 01:07 PST; 10:07 UTC (02:07 PST)
+//     valt erbuiten.
+// lib/sync/__nacht_tijdzone_test.ts (N7) speelt die vier nachten uur voor uur af.
 //
 // DE SLEUTEL IS DE LOKALE DATUM. "Voor vandaag al gedraaid" is: de start van de laatste geslaagde run valt, in de
-// tijdzone van het account, op dezelfde datum als nu. Op de wisseldagen van de zomertijd bestaat 03:00-05:00 gewoon (de
-// wissel is om 02:00 of 03:00 en het venster schuift hoogstens een uur), en bij het terugzetten draait er niets twee
-// keer, want de datum is dezelfde. Elke trigger telt (de cron, de knop van de platformbeheerder, een eerste sync): elke
-// geslaagde run na middernacht lokaal heeft gisteren afgesloten.
+// tijdzone van het account, op dezelfde datum als nu. Elke trigger telt (de cron, de knop van de platformbeheerder, een
+// eerste sync): elke geslaagde run na middernacht lokaal heeft gisteren afgesloten.
 //
 // DE OVERGANG (vanaf het vaste 08:15 UTC). Geen dubbele dag; een gemist venster haalt de inhaalregel dezelfde dag in:
-//   - Europe/Amsterdam: laatste oude run 08:15 UTC = 09:15 lokaal op dag D; de volgende 03:07 lokaal op D+1 (~18 uur
+//   - Europe/Amsterdam: laatste oude run 08:15 UTC = 09:15 lokaal op dag D; de volgende 01:07 lokaal op D+1 (~16 uur
 //     later). Geen dubbele: op D zelf staat er al een geslaagde run.
-//   - America/Los_Angeles: laatste oude run 08:15 UTC = 00:15 lokaal op D; het venster van D (03:07 lokaal) ziet die
-//     run op dezelfde datum en slaat over; op D+1 om 02:15 lokaal is hij 26 uur oud, om 03:07 draait hij. Hoogstens 27
-//     uur, en het vangnet vangt een uitschieter.
-//   - Asia/Tokyo: laatste oude run 17:15 lokaal op D; het venster van D+1 om 03:07 lokaal (10 uur later) draait: om
+//   - America/Los_Angeles: laatste oude run 08:15 UTC = 00:15 lokaal op D; het venster van D (01:07 lokaal) ziet die
+//     run op dezelfde datum en slaat over; op D+1 om 01:07 lokaal (09:07 UTC) draait hij, 24,9 uur later.
+//   - Asia/Tokyo: laatste oude run 17:15 lokaal op D; het venster van D+1 om 01:07 lokaal (8 uur later) draait: om
 //     17:15 was D nog niet afgesloten, dus die tweede run is nodig. Valt de deploy NA dat venster (bijvoorbeeld 20:00
 //     UTC = 05:00 lokaal op D+1), dan draait hij om 05:07 lokaal via de inhaalregel.
 //   - DE EERSTE NACHT kent nog geen enkele run een tijdzone (`laag.tijdzone` staat pas op de runs van na de deploy): dan
 //     telt iedereen als Europe/Amsterdam (STANDAARD_TIJDZONE) en draaien alle accounts in het Amsterdamse venster. Een
-//     account in Los Angeles draait die nacht dus om 18:07 lokaal (een extra run, gisteren afgesloten maar vandaag half),
-//     leert daarbij zijn tijdzone, en draait vanaf de nacht erna om 03:07 lokaal. De tabel hierboven geldt dus vanaf de
+//     account in Los Angeles draait die nacht dus om 16:07 lokaal (een extra run, gisteren afgesloten maar vandaag half),
+//     leert daarbij zijn tijdzone, en draait vanaf de nacht erna om 01:07 lokaal. De tabel hierboven geldt dus vanaf de
 //     tweede nacht.
 // De vensters van de sync zelf zijn zelfherstellend (de dagopslag loopt 30 dagen na, de maandlaag vraagt de lopende en
 // de vorige maand, alles idempotent): een dubbele run kost alleen operaties, een gemiste dag haalt de naloop in.
@@ -57,9 +73,9 @@
 
 /** De terugval als de tijdzone van een account (nog) niet bekend of niet geldig is. */
 export const STANDAARD_TIJDZONE = "Europe/Amsterdam";
-/** Het nachtvenster in lokale uren: [van, tot). */
-export const NACHT_VAN_UUR = 3;
-export const NACHT_TOT_UUR = 5;
+/** Het nachtvenster in uren sinds de lokale middernacht: [van, tot). Op een gewone dag 01:00-03:00 op de klok. */
+export const NACHT_VAN_UUR = 1;
+export const NACHT_TOT_UUR = 3;
 /** Na zoveel uur zonder geslaagde run doet een klant mee, op welk uur ook. */
 export const VANGNET_UUR = 27;
 /** Het vangnet probeert een klant hoogstens eens per zoveel uur opnieuw. */
@@ -79,13 +95,43 @@ export function geldigeTijdzone(tz: string | null | undefined): string {
   }
 }
 
+const OPMAAK = new Map<string, Intl.DateTimeFormat>();
+function opmaak(tz: string): Intl.DateTimeFormat {
+  const zone = geldigeTijdzone(tz);
+  let f = OPMAAK.get(zone);
+  if (!f) {
+    f = new Intl.DateTimeFormat("en-CA", {
+      timeZone: zone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit",
+    });
+    OPMAAK.set(zone, f);
+  }
+  return f;
+}
+
 /** De lokale datum (YYYY-MM-DD) en het lokale uur (0-23) van `ms` in `tz`. */
 export function lokaal(ms: number, tz: string): { datum: string; uur: number; minuut: number } {
-  const delen = new Intl.DateTimeFormat("en-CA", {
-    timeZone: geldigeTijdzone(tz), hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit",
-  }).formatToParts(new Date(ms));
+  const delen = opmaak(tz).formatToParts(new Date(ms));
   const deel = (t: string) => delen.find((d) => d.type === t)?.value ?? "00";
   return { datum: `${deel("year")}-${deel("month")}-${deel("day")}`, uur: Number(deel("hour")) % 24, minuut: Number(deel("minute")) };
+}
+
+/**
+ * Hoeveel ms er sinds het begin van de lokale datum van `nuMs` in `tz` verstreken is: echte tijd, niet het uur op de klok.
+ * Op de nacht van het vooruitzetten is 03:07 zomertijd 2 uur en 7 minuten na middernacht, op die van het terugzetten is
+ * 02:07 wintertijd 3 uur en 7 minuten. Het begin van de dag is het eerste moment met die lokale datum (ook in een zone
+ * die om middernacht wisselt); gezocht per minuut, binnen 27 uur terug. Puur.
+ */
+export function sindsLokaleMiddernachtMs(nuMs: number, tz: string): number {
+  const MIN = 60_000;
+  const datum = lokaal(nuMs, tz).datum;
+  let hoog = Math.floor(nuMs / MIN); // een lokale datum begint altijd op een hele minuut
+  let laag = hoog - 27 * 60; // 27 uur terug is het zeker een eerdere datum
+  while (hoog - laag > 1) {
+    const midden = Math.floor((laag + hoog) / 2);
+    if (lokaal(midden * MIN, tz).datum === datum) hoog = midden;
+    else laag = midden;
+  }
+  return nuMs - hoog * MIN;
 }
 
 /** De stand van één klant voor de planning: tijdzone, laatste geslaagde (of deels geslaagde) run en laatste poging. */
@@ -111,8 +157,8 @@ const ms = (iso: string | null): number | null => {
 };
 
 /**
- * Doet deze klant nu mee? Puur. `venster` is het lokale nachtvenster (standaard 03:00-05:00); de ontdekking gebruikt
- * hetzelfde besluit met een eigen venster (02:00-03:00, vóór de nachtsync).
+ * Doet deze klant nu mee? Puur. `venster` is het nachtvenster in uren sinds de lokale middernacht (standaard [1, 3):
+ * 01:00-03:00); de ontdekking gebruikt hetzelfde besluit met een eigen venster ([0, 1): 00:00-01:00, vóór de nachtsync).
  */
 export function nachtBesluit(
   nuMs: number,
@@ -130,11 +176,12 @@ export function nachtBesluit(
   // eenmalig). Zonder de lijst pogingen (oude aanroepers) telt een deels geslaagde run zoals vroeger meteen.
   const pogingenVandaag = stand?.pogingen ? stand.pogingen.filter((p) => vandaag(ms(p))).length : Infinity;
   if (vandaag(volledig) || (vandaag(gedraaid) && pogingenVandaag >= 2)) return { mee: false, reden: "al_gedraaid", tijdzone };
-  if (nu.uur >= venster.vanUur && nu.uur < venster.totUur) return { mee: true, reden: "venster", tijdzone };
+  const uren = sindsLokaleMiddernachtMs(nuMs, tijdzone) / UUR_MS;
+  if (uren >= venster.vanUur && uren < venster.totUur) return { mee: true, reden: "venster", tijdzone };
   const herpogingOk = poging === null || nuMs - poging >= HERPOGING_UUR * UUR_MS;
   const teOud = gedraaid === null || nuMs - gedraaid > VANGNET_UUR * UUR_MS;
   if (teOud && herpogingOk) return { mee: true, reden: "vangnet", tijdzone };
-  if ((opts.inhaal ?? true) && nu.uur >= venster.totUur && herpogingOk) return { mee: true, reden: "inhaal", tijdzone };
+  if ((opts.inhaal ?? true) && uren >= venster.totUur && herpogingOk) return { mee: true, reden: "inhaal", tijdzone };
   if (!teOud) return { mee: false, reden: "buiten_venster", tijdzone };
   return { mee: false, reden: "herpoging", tijdzone };
 }
@@ -215,7 +262,7 @@ export function bureauTijdzone(tijdzones: ReadonlyArray<string | null | undefine
   return gesorteerd[0]?.[0] ?? STANDAARD_TIJDZONE;
 }
 
-/** Het venster van de ontdekking: het uur vóór de nachtsync, lokaal [02:00, 03:00) in de tijdzone van het bureau. */
+/** Het venster van de ontdekking: het uur vóór de nachtsync, lokaal [00:00, 01:00) in de tijdzone van het bureau. */
 export const ONTDEKKING_VENSTER = { vanUur: NACHT_VAN_UUR - 1, totUur: NACHT_VAN_UUR } as const;
 
 /**
@@ -276,7 +323,7 @@ export function begrensOpQuotumdag<K>(
 
 /**
  * Of de kanaalronde (Meta, LinkedIn, Microsoft) in deze uurrun draait: eens per dag, op KANAAL_UUR_UTC. 10:07 UTC (review
- * 11 december 2026; was 02:07): niet in het Amsterdamse nachtvenster (02:00-04:00 UTC in de winter, 01:00-03:00 in de
+ * 11 december 2026; was 02:07): niet in het Amsterdamse nachtvenster (00:00-02:00 UTC in de winter, 23:00-01:00 in de
  * zomer), waar Google zonder kanaalronde het hele tijdbudget krijgt (cron-planning.ts, verdeelTijdbudget), en na
  * middernacht lokaal tot en met Hawaii (00:07 HST, 02:07 PST, 03:07 PDT): de kanaalruns vragen tot todayUTC() en de
  * datastand telt alles vóór de UTC-datum van de sync als afgesloten; om 02:07 UTC was dat voor een account in Los Angeles

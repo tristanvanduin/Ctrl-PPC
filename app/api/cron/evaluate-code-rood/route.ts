@@ -15,7 +15,7 @@
 //     "https://www.ctrlppc.com/api/cron/evaluate-code-rood?dry_run=true"
 //
 // NA DE NACHTSYNC PER ACCOUNTTIJDZONE (11 december 2026, taak 33). De nachtsync draait elk uur voor de accounts waarvoor
-// het lokaal 03:00-05:00 is; er is dus geen vast moment meer "na de nachtsync". Wie deze job ooit plant, plant hem elk
+// het lokaal 01:00-03:00 is; er is dus geen vast moment meer "na de nachtsync". Wie deze job ooit plant, plant hem elk
 // uur NA de nachtsync (bijvoorbeeld "50 * * * *", de nachtsync is "7 * * * *") met ?na_nachtsync=true: dan beoordeelt hij
 // alleen de klanten waarvan de laatste geslaagde sync in het afgelopen uur startte (naNachtsync in
 // lib/sync/nacht-tijdzone.ts), elk één keer per nacht en altijd op een afgesloten gisteren in de eigen tijdzone. Zonder

@@ -527,8 +527,9 @@ async function main(): Promise<void> {
     const ontdek = vercel.crons.find((x) => x.path === "/api/cron/google-ontdekking");
     check("T-AA12 maxDuration 300, gepland op ONTDEKKING_SCHEMA, onder isCronPath",
       /export const maxDuration = 300;/.test(routeBron) && ontdek?.schedule === ONTDEKKING_SCHEMA && isCronPath("/api/cron/google-ontdekking"), JSON.stringify(ontdek));
-    // Taak 33 (11 december 2026): beide elk uur; de ontdekking per bureau in het uur vóór de nachtsync (lokaal 02:00-03:00,
-    // ONTDEKKING_VENSTER), de nachtsync per account 03:00-05:00. Binnen het uur start de ontdekking eerst (minuut 2 tegen 7).
+    // Taak 33 (11 december 2026): beide elk uur; de ontdekking per bureau in het uur vóór de nachtsync (lokaal 00:00-01:00,
+    // ONTDEKKING_VENSTER), de nachtsync per account 01:00-03:00 (besluit eigenaar, eerst 02:00-03:00 en 03:00-05:00).
+    // Binnen het uur start de ontdekking eerst (minuut 2 tegen 7).
     const minuut = (schema: string) => Number(schema.split(" ")[0]);
     check("T-AA12c beide elk uur, de ontdekking op een eerdere minuut dan de nachtsync, en de ontdekking in het uur vóór het nachtvenster",
       /^\d+ \* \* \* \*$/.test(ONTDEKKING_SCHEMA) && /^\d+ \* \* \* \*$/.test(NACHTSYNC_SCHEMA) && minuut(ONTDEKKING_SCHEMA) < minuut(NACHTSYNC_SCHEMA)

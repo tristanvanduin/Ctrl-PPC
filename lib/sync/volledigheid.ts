@@ -26,8 +26,10 @@
 // vertoningsaandeel zonder één Search-campagne. De voorwaarde zegt alleen wanneer een LEGE tabel geen gat is.
 //
 // "GISTEREN AFGESLOTEN" IN DE TIJDZONE VAN HET ACCOUNT (afsluitOordeel): sinds de nachtsync per accounttijdzone
-// (lib/sync/nacht-tijdzone.ts) synct een account in Los Angeles om 03:07 lokaal, 11:07 UTC. Een weekanalyse om 08:45
-// UTC op maandag las dan een zondag van drie uur. De dagstand (google_dag_stand.tot) is de lokale datum VAN de sync, dus
+// (lib/sync/nacht-tijdzone.ts) synct een account in Los Angeles om 01:07 lokaal, 09:07 UTC. Een weekanalyse om 08:45
+// UTC op maandag (het vaste venster van vóór 11 december 2026) las dan een zondag van een uur. Sinds die dag start de
+// analysecron per account pas lokaal 03:00-07:00 na zijn nachtsync (lib/scheduler/sop-venster.ts); deze poort blijft de
+// tweede laag, ook voor een handmatige run. De dagstand (google_dag_stand.tot) is de lokale datum VAN de sync, dus
 // die zag dat niet; afsluitOordeel eist dat de laatste geslaagde sync lokaal NA de laatste dag van het analysevenster
 // startte.
 //
@@ -508,7 +510,7 @@ export function afsluitOordeel(inp: VolledigheidInvoer, cadans: Cadans): Dataset
   }
   return {
     tabel: AFGESLOTEN, label, uitkomst: "inhaal_loopt", verwacht, aanwezig,
-    zin: `${label}: ${dagLabel(afgesloten)} in de tijdzone van het account (${inp.tijdzone}); ${dagLabel(nodig)} is daar pas na de volgende nachtsync (03:00-05:00 lokaal) volledig`,
+    zin: `${label}: ${dagLabel(afgesloten)} in de tijdzone van het account (${inp.tijdzone}); ${dagLabel(nodig)} is daar pas na de volgende nachtsync (01:00-03:00 lokaal) volledig`,
   };
 }
 

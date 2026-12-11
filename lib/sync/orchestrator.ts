@@ -283,7 +283,7 @@ function fmt(d: Date): string {
 /**
  * Het venster van een sync: van de 1e van de maand 14 maanden terug tot en met VANDAAG. Met `tijdzone` (de tijdzone van
  * het account, taak 33) is "vandaag" de datum in die tijdzone, niet die van de server (UTC op Vercel): een account in
- * Sydney dat om 03:07 lokaal synct (16:07 UTC de dag ervoor) vraagt dan tot en met zijn eigen vandaag, en "gisteren" is
+ * Sydney dat om 01:07 lokaal synct (14:07 UTC de dag ervoor) vraagt dan tot en met zijn eigen vandaag, en "gisteren" is
  * daar afgesloten. Zonder tijdzone (een eerste sync, of een stand zonder tijdzone): de datum van de server, zoals voorheen.
  */
 export function getDateRange13Months(now: Date = new Date(), tijdzone?: string | null): { startDate: string; endDate: string } {

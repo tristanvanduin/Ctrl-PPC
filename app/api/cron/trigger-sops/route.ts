@@ -73,9 +73,10 @@
 //   (c) een tijdbudget (lib/scheduler/sop-tijdbudget.ts): een analyse start alleen als zijn volle
 //       maxDuration plus de upload in het restant van deze invocatie past; een vervolgstap krijgt
 //       het restant als timeout en wordt anders uitgesteld. Zo komt er altijd een JSON-overzicht.
-//   (d) meer tijdstippen in plaats van meer per invocatie: vier per nacht, elk met `limit` 1,
-//       ongeacht de cadans. Per cadans een eigen tijdstip geeft elke cadans maar een slot per nacht,
-//       ook als er van die cadans vier kanalen due zijn en van de andere niets.
+//   (d) meer tijdstippen in plaats van meer per invocatie: elk uur een invocatie met `limit` 1,
+//       ongeacht de cadans, en per account alleen in zijn eigen analysevenster (vier invocaties per
+//       tijdzone, zie AANZETTEN). Per cadans een eigen tijdstip geeft elke cadans maar een slot per
+//       nacht, ook als er van die cadans vier kanalen due zijn en van de andere niets.
 //
 // after() is hier geen oplossing: volgens node_modules/next/dist/docs/01-app/03-api-reference/
 // 04-functions/after.md loopt after() binnen de maxDuration van dezelfde route; het maakt alleen het
@@ -94,21 +95,28 @@
 //
 // ── AANZETTEN ───────────────────────────────────────────────────────────────
 //
-// Nog NIET gepland (besluit eigenaar). Aanzetten is deze regel in "crons" van vercel.json:
+// Nog NIET gepland (besluit eigenaar: pas aanzetten na betaling en voor de klanten die hij noemt). Aanzetten is
+// deze regel in "crons" van vercel.json:
 //
-//   { "path": "/api/cron/trigger-sops", "schedule": "45 8-11 * * *" }
+//   { "path": "/api/cron/trigger-sops", "schedule": "45 * * * *" }
 //
-// Dat is 08:45, 09:45, 10:45 en 11:45 UTC (09:45-12:45 in de winter in Nederland, een uur later in de
-// zomer): na de nachtsync van de Europese accounts (sinds 11 december 2026 per accounttijdzone rond 03:00 lokaal,
-// 01:07-03:07 UTC; tot dan 08:15 UTC), zodat een analyse de cijfers van gisteren ziet; een account in een tijdzone
-// ten westen daarvan (Amerika) synct later op de dag (Los Angeles 03:07 lokaal = 11:07 UTC in de winter). Zijn analyse
-// wacht dan op de volledigheidspoort: die eist sinds de review van 11 december 2026 dat de laatste sync in de tijdzone
-// van het account NA de laatste dag van het analysevenster startte (afsluitOordeel in lib/sync/volledigheid.ts), en de
-// route geeft dan 409 met `uitgesteld`: hier due_deferred met uitstelreden "data", geen mislukking. In de invocatie van
-// 11:45 UTC is Los Angeles (winter) wel klaar; een account nog verder naar het westen (Hawaii, 13:07 UTC) wacht tot de
-// volgende dag, of draait met de hand. Vier invocaties van hooguit 800 s (13 min 20 s) die elkaar niet
-// overlappen. Meer dan een cron per dag kan alleen op Pro.
+// Elk uur op minuut 45 (ANALYSE_CRON_SCHEMA in lib/scheduler/sop-venster.ts). Sinds 11 december 2026 volgt het
+// analysevenster per account zijn tijdzone (besluit eigenaar: "Kunnen we 01:00 tot 03:00 doen? Dan is er ook nog tijd om
+// later in de nacht de cron op alle accounts te hebben voor de analyses zodat die al klaar staan voor de dag begint."):
+// de nachtsync draait per account 01:00-03:00 lokaal (lib/sync/nacht-tijdzone.ts), en een analyse van een klant start
+// alleen lokaal tussen 03:00 en 07:00 (ANALYSE_VAN_UUR, ANALYSE_TOT_UUR) en pas als zijn nachtsync van die nacht
+// geslaagd is (analyseVensterBesluit; klanten zonder Google Ads alleen het venster, in Europe/Amsterdam). Wie buiten zijn
+// venster valt, staat in het overzicht als "buiten_venster", wie op zijn sync wacht als "wacht_op_nachtsync" (met
+// tijdzone en lokaal uur); een onleesbare stand van de nachtsync start niets ("nachtstand_onleesbaar"). Per tijdzone
+// vallen er vier invocaties in het venster (03:45, 04:45, 05:45, 06:45 lokaal), net zoveel als de vier vaste van
+// daarvoor; de laatste is na hoogstens 800 s om 06:58:20 klaar, vóór de werkdag. Daarna eist de analyse-route nog de
+// volledigheidspoort (afsluitOordeel in lib/sync/volledigheid.ts: de laatste sync in de tijdzone van het account NA de
+// laatste dag van het analysevenster); faalt die, dan 409 met `uitgesteld`: hier due_deferred met uitstelreden "data",
+// geen mislukking. Een invocatie duurt hooguit 800 s (13 min 20 s), dus twee invocaties overlappen nooit. Meer dan een
+// cron per dag kan alleen op Pro. Handmatig testen buiten het venster: `negeer_venster=true` (zie HANDMATIG TESTEN).
 //
+// Van 8 tot 11 december 2026 stond hier "45 8-11 * * *": vier vaste invocaties na de nachtsync van 08:15 UTC; een
+// account ten westen van Europa wachtte daarin op de volledigheidspoort, Hawaii tot de volgende dag.
 // Tot 8 december 2026 stond hier "20 5-8 * * *", na de dagsync van toen (05:00 UTC). Die dagsync is
 // verschoven naar 08:15 UTC, na de reset van het dagquotum van de Google Ads API (~08:00 UTC volgens de
 // Retry-After die Google op 8 december gaf; bronnen in de kop van lib/sync/quotum.ts). Het oude schema
@@ -128,8 +136,10 @@
 //     kalendermaand), met de weeklies en biweeklies ertussendoor. De laatste maandanalyse komt dan
 //     op de 7e tot 9e van de maand, en de maand-PDF van een klant met meer kanalen pas daarna.
 //
-// Wie de maandronde eerder wil: verbreed het venster (bijvoorbeeld "45 8-13 * * *", zes per dag)
-// in plaats van `limit` te verhogen; het tijdbudget laat een tweede analyse in dezelfde invocatie
+// Die telling geldt per tijdzone: met alle klanten in Nederland (vandaag zo) is de capaciteit vier per nacht, zoals
+// voorheen. Klanten in andere tijdzones hebben elk hun eigen vier invocaties; de 24 invocaties per dag zijn de bovengrens.
+// Wie de maandronde eerder wil: verbreed het venster (ANALYSE_VAN_UUR/ANALYSE_TOT_UUR, bijvoorbeeld 03:00-09:00, zes per
+// nacht) in plaats van `limit` te verhogen; het tijdbudget laat een tweede analyse in dezelfde invocatie
 // toch zelden toe. Hetzelfde geldt als er klanten of kanalen bijkomen en due_deferred met
 // uitstelreden "limiet" blijft groeien.
 //
@@ -137,9 +147,12 @@
 // een maandanalyse gemiddeld 0,14 euro voor Google (33 runs, hoogste 0,22) en 0,05-0,10 voor de
 // andere kanalen; een weekly 0,08-0,16 en een biweekly 0,08-0,21. Die laatste twee rusten op een
 // kleine en onvolledige steekproef: 2 tot 4 runs per kanaal, en 9 weekly-run_keys tegenover 16
-// afgeronde weekly-jobs -- niet elke run logt in llm_usage. Met vier runs per nacht is het plafond
-// ongeveer 0,90 euro per nacht (zo in de eerste 9 nachten en in de eerste week van elke maand);
-// gemiddeld ~0,12 euro per run maakt ~0,33 euro per nacht, ~2,30 per week. Niet in die schatting:
+// afgeronde weekly-jobs -- niet elke run logt in llm_usage. Met vier runs per nacht per tijdzone is het
+// plafond ongeveer 0,90 euro per nacht (zo in de eerste 9 nachten en in de eerste week van elke maand) zolang alle klanten
+// in een tijdzone zitten; gemiddeld ~0,12 euro per run maakt ~0,33 euro per nacht, ~2,30 per week. Het volume volgt de
+// klanten (due items), niet het aantal invocaties: een uur zonder klant in zijn venster draait niets en kost niets. De
+// harde bovengrens is een analyse per invocatie, 24 per dag (~2,90 euro gemiddeld, ~5,30 tegen de duurste run), en die
+// wordt alleen gehaald met due klanten verspreid over zes of meer tijdzones. Niet in die schatting:
 // de kanaaloverstijgende synthese (staat niet in llm_usage) en herhaalpogingen -- een item dat
 // mislukt, blijft due en wordt de volgende invocatie opnieuw geprobeerd, tot vier keer per nacht.
 // Het uitgavenplafond (LLM_MAAND_PLAFOND_EUR, lib/analysis/uitgavenplafond.ts) geldt ook voor deze
@@ -156,7 +169,10 @@
 //
 // dry_run=true evalueert alles (welke combinaties due zijn) zonder ook maar één analyse te
 // starten -- de veilige manier om te zien wat er zou gebeuren voordat er echt iets draait, en
-// zonder kosten (geen LLM-aanroep, geen self-fetch).
+// zonder kosten (geen LLM-aanroep, geen self-fetch). Ook dan geldt het analysevenster per account;
+// overdag staat dus bijna alles op "buiten_venster". Met negeer_venster=true erbij telt het venster
+// (en de wacht op de nachtsync) niet: zo zie je ook overdag wat due is, en start een handmatige
+// curl zonder dry_run de analyse meteen.
 //
 // Zonder dry_run start zo'n curl een echte run, en die telt in generation_jobs.triggered_by als
 // "cron": hij draait precies het geplande pad, met het geheim en de vlag automatisch. Wie het
@@ -174,6 +190,8 @@ import {
   interneHeaders, triggerCrossChannel, triggerCrossChannelSynthesis, verwerkDueItem, voerSopUit, type Vervolgstap,
 } from "@/lib/scheduler/sop-cron-stappen";
 import { interneAanroep } from "@/lib/scheduler/interne-aanroep";
+import { analyseVensterBesluit } from "@/lib/scheduler/sop-venster";
+import { leesNachtStand } from "@/lib/sync/nacht-stand-lezen";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 // 800 s: het maximum van Vercel Pro met Fluid Compute. Moet een letterlijk getal zijn (Next leest de
@@ -198,7 +216,11 @@ interface Uitkomst {
    *  kanaal/cadans, dus is er nog geen kanaal-combinatie geevalueerd om te noemen. */
   channel?: SopChannel;
   cadence?: SopType;
-  status: "triggered" | "failed" | "not_due" | "due_deferred" | "due_dry_run" | "sops_disabled" | "tijd_op";
+  status: "triggered" | "failed" | "not_due" | "due_deferred" | "due_dry_run" | "sops_disabled" | "tijd_op"
+    | "buiten_venster" | "wacht_op_nachtsync" | "nachtstand_onleesbaar";
+  /** Bij buiten_venster en wacht_op_nachtsync: de tijdzone van het account en het lokale uur (lib/scheduler/sop-venster.ts). */
+  tijdzone?: string;
+  lokaalUur?: number;
   /** Bij due_deferred: de batch was vol (limit), de tijd dekte geen volledige analyse meer, of de data is nog niet
    *  compleet ("data", met de regel uit de volledigheidscontrole in `error`). */
   uitstelreden?: "limiet" | "tijd" | "data";
@@ -234,6 +256,9 @@ export async function GET(request: NextRequest) {
   const cadenceFilter = url.searchParams.get("cadence") as SopType | null;
   const limitParam = Number(url.searchParams.get("limit"));
   const limit = Number.isFinite(limitParam) && limitParam > 0 ? Math.floor(limitParam) : DEFAULT_LIMIT;
+  // Het analysevenster per accounttijdzone (lib/scheduler/sop-venster.ts) geldt altijd, ook bij dry_run; alleen een
+  // handmatige test zet het uit met negeer_venster=true.
+  const negeerVenster = url.searchParams.get("negeer_venster") === "true";
 
   // Eerst wat vastgelopen is afsluiten (zie lib/scheduler/vastgelopen-runs.ts). Niet bij een
   // proefrun: dry_run schrijft niets.
@@ -249,6 +274,10 @@ export async function GET(request: NextRequest) {
     .map((r) => r.client_id)
     .filter((id, i, arr) => arr.indexOf(id) === i) // dedupliceren, mocht een klant meerdere rijen hebben
     .sort(); // vaste volgorde: een run die elke nacht anders sorteert is bij een afgebroken run niet te vergelijken
+
+  // De stand van de nachtsync per klant (alleen SELECTs op sync_runs): tijdzone en of die nacht al gesynct is. Onleesbaar:
+  // geen analyse (dicht bij twijfel; een analyse op een onafgesloten gisteren is erger dan een uur later).
+  const nacht = negeerVenster ? null : await leesNachtStand(supabase, klanten, budget.startMs);
 
   const origin = new URL(request.url).origin;
   const now = new Date();
@@ -281,6 +310,17 @@ export async function GET(request: NextRequest) {
     // "Type instantiation is excessively deep and possibly infinite" geven, ondanks dat de vorm
     // wel klopt.
     const kanalen = await laadBeschikbareKanalen(supabase as never, clientId);
+    if (nacht) {
+      if (nacht.fout) {
+        resultaten.push({ clientId, status: "nachtstand_onleesbaar", error: nacht.fout });
+        continue;
+      }
+      const venster = analyseVensterBesluit(Date.now(), nacht.standen.get(clientId), { heeftGoogle: kanalen.includes("google") });
+      if (!venster.mag) {
+        resultaten.push({ clientId, status: venster.reden, tijdzone: venster.tijdzone, lokaalUur: venster.lokaalUur });
+        continue;
+      }
+    }
     const sopKanalen = ALLE_KANALEN
       .filter((k) => kanalen.includes(k))
       .map((k) => KANAAL_NAAR_SOPCHANNEL[k])
@@ -364,6 +404,7 @@ export async function GET(request: NextRequest) {
 
   return Response.json({
     dry_run: dryRun,
+    negeer_venster: negeerVenster,
     limit,
     aantal_klanten: klanten.length,
     getriggerd,

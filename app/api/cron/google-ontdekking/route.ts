@@ -1,6 +1,6 @@
 // De dagelijkse Google-ontdekking (besluit eigenaar 8 december 2026). Sinds 11 december 2026 (taak 33, nachtsync per
 // accounttijdzone) draait de route ELK UUR (ONTDEKKING_SCHEMA "2 * * * *" in lib/sync/quotum.ts, met de reden) en
-// ontdekt hij per bureau één keer per lokale dag, in het uur vóór zijn nachtsync: [02:00, 03:00) in de tijdzone van het
+// ontdekt hij per bureau één keer per lokale dag, in het uur vóór zijn nachtsync: [00:00, 01:00) in de tijdzone van het
 // bureau (de meest voorkomende accounttijdzone van zijn klanten), plus een vangnet na 27 uur (ontdekkingKeuze in
 // lib/sync/nacht-tijdzone.ts; de stand uit leesOntdekPlanning, alleen SELECTs). Tot dan om 08:05 UTC voor alle bureaus.
 // Met ?agency_id= of ?alle=true (handmatig) zonder die planning. Per bureau met een ACTIEVE Google-koppeling: nieuwe actieve accounts onder het MCC worden

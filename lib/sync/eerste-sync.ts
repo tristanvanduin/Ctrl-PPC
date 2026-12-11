@@ -1,7 +1,7 @@
 // De eerste synchronisatie van een net toegevoegd Google Ads-account, op de achtergrond.
 //
 // WAAROM (8 december 2026). Een account dat een bureau toevoegde, kreeg pas in de nachtsync (toen 05:00 UTC,
-// daarna 08:15 UTC na de quotumreset, sinds 11 december per accounttijdzone rond 03:00 lokaal; vercel.json /api/sync/cron) zijn eerste cijfers, of als iemand per klant op "Nu synchroniseren" klikte.
+// daarna 08:15 UTC na de quotumreset, sinds 11 december per accounttijdzone 01:00-03:00 lokaal; vercel.json /api/sync/cron) zijn eerste cijfers, of als iemand per klant op "Nu synchroniseren" klikte.
 // Besluit eigenaar: "Ik ga niet alles met de hand aanklikken." Zodra een account als klant is vastgelegd,
 // start de eerste sync dus vanzelf, zonder dat de aanvraag van de gebruiker op de sync wacht.
 //

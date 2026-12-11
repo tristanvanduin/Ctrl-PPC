@@ -36,7 +36,7 @@ const EINDMARGE_MS = 90_000;
  * en de dagopslag zijn zwaarder). Een Google-klant start alleen als deze duur nog binnen maxDuration past (review
  * 11 december 2026: met alleen de eindmarge van 90 s startte een klant tot 510 s, en een run van 234 s eindigde dan op
  * ~744 s: Vercel brak hem af, met de twee andere lopende klanten en de kanaalronde erbij). Wat niet meer start, staat de
- * volgende uurrun vooraan (in het nachtvenster de tweede kans om 04:07, daarna de inhaalregel).
+ * volgende uurrun vooraan (in het nachtvenster de tweede kans om 02:07, daarna de inhaalregel).
  */
 export const GOOGLE_RUN_P95_MS = 240_000;
 

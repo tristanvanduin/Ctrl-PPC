@@ -10,6 +10,8 @@ import {
   type VolledigheidInvoer, type DatasetOordeel, type Bereik,
 } from "./volledigheid";
 import { poortVoorAnalyse, bewaakUitvoer, leesVolledigheidInvoer } from "./volledigheid-lezen";
+import { NACHT_VAN_UUR, NACHT_TOT_UUR } from "./nacht-tijdzone";
+import { analyseVensterBesluit } from "../scheduler/sop-venster";
 
 let passed = 0, failed = 0;
 function check(label: string, cond: boolean, detail = ""): void {
@@ -273,6 +275,16 @@ console.log("Review 11 december: gisteren afgesloten in de tijdzone van het acco
   check("R6 Amsterdam om 03:07 lokaal op maandag: volledig", afsluitOordeel(ams, "weekly")?.uitkomst === "volledig");
   const dinsdag = { ...la, eind: "2026-12-07", laatsteSyncStart: "2026-12-07T11:07:00Z" };
   check("R6 een dag later (dinsdag 08:45 UTC): de week tot zondag is in LA afgesloten", afsluitOordeel(dinsdag, "weekly")?.uitkomst === "volledig");
+  check("R6 de zin noemt het nachtvenster van lib/sync/nacht-tijdzone.ts (01:00-03:00 sinds 11 december 2026)",
+    a!.zin.includes(`(${String(NACHT_VAN_UUR).padStart(2, "0")}:00-${String(NACHT_TOT_UUR).padStart(2, "0")}:00 lokaal)`) && NACHT_VAN_UUR === 1 && NACHT_TOT_UUR === 3, a!.zin);
+  // Het analysevenster (lib/scheduler/sop-venster.ts): LA synct maandag om 01:07 PST (09:07 UTC); de cron van 11:45 UTC
+  // (03:45 PST) mag starten, en de poort zegt dan volledig.
+  const laMaandag = { ...la, laatsteSyncStart: "2026-12-07T09:07:00Z" };
+  const stand = { tijdzone: "America/Los_Angeles", laatsteGedraaid: "2026-12-07T09:07:00Z", laatstePoging: "2026-12-07T09:07:00Z" };
+  check("R6 LA: het analysevenster van 03:45 lokaal na de nachtsync van 01:07 start, en de poort is dan volledig",
+    analyseVensterBesluit(Date.UTC(2026, 11, 7, 11, 45), stand).mag && afsluitOordeel(laMaandag, "weekly")?.uitkomst === "volledig");
+  check("R6 LA: het oude vaste tijdstip 08:45 UTC (00:45 PST) valt buiten het analysevenster",
+    analyseVensterBesluit(Date.UTC(2026, 11, 7, 8, 45), stand).mag === false);
   check("R6 zonder tijdzone of sync: geen oordeel (zoals vóór de nachtsync per tijdzone)", afsluitOordeel(compleet(), "weekly") === null);
   check("R6 elke cadans eist het afsluitoordeel", (["weekly", "biweekly", "monthly", "second_opinion"] as const).every((c) => BENODIGD[c].includes(AFGESLOTEN)));
 }

@@ -359,7 +359,7 @@ async function main() {
     check("enkelvoud", String(eersteSyncTekst(1, 1)).includes("voor 1 klant,") && String(eersteSyncTekst(1, 1)).includes("1 andere klant volgt"));
     // MAX_EEN_NACHT volgt de grens van de dagsync (MAX_EERSTE_SYNCS_PER_NACHT): tot daar belooft de tekst één dagsync.
     const n = Math.max(2, MAX_EEN_NACHT);
-    check("nacht noemt het moment van de nachtsync (rond 03:00 in de tijdzone van het account)", String(eersteSyncTekst(1, n)).includes(`${n} andere klanten volgen in de volgende dagelijkse synchronisatie ('s nachts rond 03:00 in de tijdzone van het account)`), String(eersteSyncTekst(1, n)));
+    check("nacht noemt het moment van de nachtsync (tussen 01:00 en 03:00 in de tijdzone van het account)", String(eersteSyncTekst(1, n)).includes(`${n} andere klanten volgen in de volgende dagelijkse synchronisatie ('s nachts tussen 01:00 en 03:00 in de tijdzone van het account)`), String(eersteSyncTekst(1, n)));
     check("alleen nacht: niet 'andere'", String(eersteSyncTekst(0, 2)).startsWith("De 2 nieuwe klanten volgen"), String(eersteSyncTekst(0, 2)));
     check("nacht boven MAX_EEN_NACHT: 'de komende dagen', net als syncBelofte", String(eersteSyncTekst(0, MAX_EEN_NACHT + 1)).includes("komende dagen") && !String(eersteSyncTekst(0, MAX_EEN_NACHT)).includes("komende dagen"));
     check("de reden staat erin", String(eersteSyncTekst(0, 1, ["dagplafond"])).includes("handmatige synchronisaties tellen mee") && String(eersteSyncTekst(0, 1, ["koppeling"])).includes("koppel opnieuw"));

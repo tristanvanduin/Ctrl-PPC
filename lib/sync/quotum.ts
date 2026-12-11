@@ -209,7 +209,7 @@ import { GOOGLE_DAGQUOTA, OVERDAG_SYNCS_PER_DAG, OPERATIES_PER_SYNC, MAX_ONTDEK_
 /**
  * Het schema van /api/sync/cron in vercel.json: ELK UUR, op minuut 7 (taak 33, nachtsync per accounttijdzone, besluit
  * eigenaar 11 december 2026). Per uurrun kiest lib/sync/nacht-tijdzone.ts (nachtsyncKeuze) welke accounts het in hun
- * eigen tijdzone 03:00-05:00 is (plus een vangnet). Minuut 7, niet 0: de meeste crons van Vercel lopen op het hele uur.
+ * eigen tijdzone 01:00-03:00 is (plus een vangnet). Minuut 7, niet 0: de meeste crons van Vercel lopen op het hele uur.
  * Tot 11 december 2026 stond hier "15 8 * * *" (08:15 UTC voor iedereen, na de quotumreset); met Basic (15.000 per dag)
  * hoeft de nachtsync niet meer op de reset te wachten: het budget per quotumdag (NACHTSYNC_OPERATIES_PER_QUOTUMDAG)
  * bewaakt het quotum, op welk uur de klanten ook vallen.
@@ -218,7 +218,7 @@ export const NACHTSYNC_SCHEMA = "7 * * * *";
 
 /**
  * Het schema van /api/cron/google-ontdekking in vercel.json: ELK UUR, op minuut 2. Per bureau draait de ontdekking één
- * keer per lokale dag, in het uur vóór de nachtsync: [02:00, 03:00) in de tijdzone van het bureau (de meest voorkomende
+ * keer per lokale dag, in het uur vóór de nachtsync: [00:00, 01:00) in de tijdzone van het bureau (de meest voorkomende
  * accounttijdzone van zijn klanten, lib/sync/nacht-tijdzone.ts, bureauTijdzone en ONTDEKKING_VENSTER), met hetzelfde
  * vangnet als de nachtsync. Zo komt een nieuw account binnen vóór het nachtvenster van zijn bureau, en neemt de
  * nachtsync het dezelfde nacht mee (hoogstens MAX_EERSTE_SYNCS_PER_NACHT eerste syncs per quotumdag). Het budget
@@ -448,8 +448,8 @@ export function liveLezingToegestaan(_nuMs: number, gebruikt: number, gevraagd: 
 // ── Het budget van de nachtsync per quotumdag (taak 33, 11 december 2026) ──────────────────────────────────────
 //
 // De nachtsync per accounttijdzone verspreidt de syncs over de dag, en de quotumdag van Google begint om middernacht
-// Pacific (quotumDagStart). Een Europese nacht (~01:00-03:00 UTC) valt dus aan het EIND van een quotumdag, na het
-// verbruik overdag van die dag; een Amerikaanse (~08:00-12:00 UTC) aan het begin van de volgende. Daarom telt de cron
+// Pacific (quotumDagStart). Een Europese nacht (01:00-03:00 lokaal: ~23:00-02:00 UTC) valt dus aan het EIND van een quotumdag, na
+// het verbruik overdag van die dag; een Amerikaanse (~06:00-11:00 UTC) aan het begin van de volgende. Daarom telt de cron
 // per quotumdag wat hij al startte (sync_runs met triggered_by 'cron' sinds quotumDagStart, lib/sync/nacht-stand-lezen.ts)
 // en start hij boven dit budget geen klant meer (begrensOpQuotumdag in lib/sync/nacht-tijdzone.ts): wat niet past,
 // wacht op de volgende quotumdag. Het budget is wat er van GOOGLE_DAGQUOTA over is na de syncs overdag

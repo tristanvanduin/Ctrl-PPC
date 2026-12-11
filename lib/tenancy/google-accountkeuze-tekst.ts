@@ -183,10 +183,10 @@ export const MAX_EEN_NACHT = MAX_EERSTE_SYNCS_PER_NACHT;
 /**
  * Wanneer de dagelijkse Google-sync draait, voor de tekst op het scherm. Sinds 11 december 2026 (taak 33) per
  * ACCOUNTtijdzone: de cron draait elk uur (NACHTSYNC_SCHEMA in lib/sync/quotum.ts) en neemt een account mee als het
- * daar 03:00-05:00 is (lib/sync/nacht-tijdzone.ts). Tot 11 december stond hier "08:15 UTC" (één vast tijdstip na de
- * quotumreset), tot 8 december 05:00 UTC.
+ * daar 01:00-03:00 is (lib/sync/nacht-tijdzone.ts; tot het besluit van de eigenaar later op 11 december 03:00-05:00,
+ * "rond 03:00"). Tot 11 december stond hier "08:15 UTC" (één vast tijdstip na de quotumreset), tot 8 december 05:00 UTC.
  */
-export const DAGSYNC_MOMENT = "'s nachts rond 03:00 in de tijdzone van het account";
+export const DAGSYNC_MOMENT = "'s nachts tussen 01:00 en 03:00 in de tijdzone van het account";
 
 /**
  * Wat er na het vastleggen over de eerste synchronisatie gezegd wordt, voor de `n` klanten waarvoor de
