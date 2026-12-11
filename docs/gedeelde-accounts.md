@@ -97,7 +97,7 @@ data zou precies de scheiding breken. "Elk bureau betaalt voor zijn eigen klante
 |---|---|---|
 | God View (`lib/benchmark/god-view-data.ts`), de churn per segment, de benchmarkdekking | een account telt één keer (`lib/benchmark/gedeeld.ts`): per kanaal (Google, Meta, LinkedIn, Microsoft) en extern account het oudste exemplaar, na het filter op opt-in en afbakening | anders twee keer in de mediaan en als twee bureaus in de k-anonimiteitsdrempel |
 | God View-context in de analyses (ook de PDF), de kanaalgaten | de pool volgt het BUREAU van de klant (`poolVoorBureau`): voor een account dat dat bureau zelf heeft alleen zijn eigen exemplaren (ook als het zelf niet meedoet), voor de rest het oudste | elke klant van B ziet dezelfde celtelling, gelijk aan die zonder A; de analyse van B leest nooit de kopie van A. Review 11 december 2026: per vragende KLANT kiezen gaf twee klanten van B in één segment een andere telling ("n accounts / n bureaus"), en dat verschil verraadde het gedeelde account |
-| De publieke platformteller (`/api/public/platform-pulse`, `lib/marketing/platform-pulse.ts`) | actieve klanten en spend: een account één keer (het oudste exemplaar, spend per kanaal); analyses en getoetste hypotheses per bureau | het is één adverteerder (review 11 december 2026: twee actieve klanten en dubbele spend op een publieke pagina); een analyse van B is wel een echte, eigen analyse |
+| De publieke platformteller (`/api/public/platform-pulse`, `lib/marketing/platform-pulse.ts`) | alles per klant, dus per bureau: actieve klanten, spend, analyses, getoetste hypotheses | een bureau kan dit getal zelf waarnemen (publiek, zonder sessie, live). Eén keer tellen verraadde het: voegt B een account toe dat A al heeft, dan stijgt de teller na de eerste sync niet (delta 0 in plaats van +1 en de eigen spend), en stopt A, dan daalt hij niet (review 11 december 2026). De klant van B is een echte, eigen klant ("Elk bureau betaalt voor zijn eigen klanten"). Eén adverteerder tellen kan alleen na een besluit van de eigenaar, en afronden of vertragen dekt een delta van 0 niet af |
 | Code Rood, kosten (`llm_usage`), uitgavenplafond, quotum, macrotrends en churn per bureau, datastand, God Mode, segmentatie | per bureau (dubbel) | elk bureau synct, analyseert en betaalt zijn eigen klant |
 | De leerlaag (`agency_memory_events`, `sprint_hypotheses`, trackrecord, `agency_analysis_output`, portfolio-synthese) | per klant of per bureau; niets gaat van A naar B | "Dat is gewoon privé en is op bureau niveau opgeslagen" |
 
@@ -118,8 +118,10 @@ een mediaan boven de drempels, nooit een account.
 4. Geen bestaande rij in `accounts` verandert. Idempotent, één transactie, met de terugweg in de kop.
 
 **Volgorde: eerst de deploy van deze code, dan 142.** Niet andersom: de oude code upsert de LinkedIn- en
-Microsoft-entiteiten met onConflict op het platform-id alleen, en na punt 0 past daar geen sleutel meer bij. De code van
-deze bouw werkt met en zonder 142.
+Microsoft-entiteiten (sync) en `meta_creative_visual_features` (beeldanalyse) met onConflict op het platform-id alleen,
+en na punt 0 past daar geen sleutel meer bij (42P10). De code van deze bouw werkt met en zonder 142. **Na 142 niet
+terugrollen** naar een deploy van vóór deze bouw (ook geen instant rollback in Vercel): draai eerst punt 0 terug (alleen
+als geen id bij twee klanten staat), of rol alleen de database terug en laat de code staan.
 
 Zonder 142 (de beperkte modus): Google werkt volledig (het eigen klant-id botst niet tussen bureaus). Bij de andere
 kanalen houdt de index van 137 een tweede bureau op hetzelfde account tegen, en daarom leest de code de koppelingen dan
@@ -141,7 +143,7 @@ na de deploy draaien. Live hingen er op 11 december 2026 geen actieve kanaalkopp
 - `lib/tenancy/__google_accountkeuze_test.ts` (T-K2, T-K5a, T-K14, T-L3, T-L4), `__google_automatisch_test.ts` (T-AO1,
   T-AO1b), `lib/kanaal-koppelen/__kanalen_route_test.ts` (X1 tot X6, OW3b), `lib/benchmark/__gedeeld_test.ts`,
   `lib/eval/__echte_testset_test.ts` (een kopie van een eindtoets-account is ook eindtoets), `lib/sync/__entiteit_per_klant_test.ts`,
-  `lib/__platform_pulse_test.ts` (P-G1 tot P-G3),
+  `lib/__platform_pulse_test.ts` (P-G1 tot P-G4),
   `lib/__geen_klantid_afleiding_test.ts`, `scripts/proef-142/proef.sh`.
 
 ## Wat open blijft

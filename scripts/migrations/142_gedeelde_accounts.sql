@@ -1,9 +1,12 @@
 -- 142_gedeelde_accounts.sql
 --
 -- STATUS: NIET GEDRAAID. Klaargezet 11 december 2026. Draaien pas met akkoord van de eigenaar, NA de deploy van de code
--- die ermee werkt, in de SQL-editor van Supabase (als postgres). NIET ervoor: de code van vóór deze bouw upsert de
--- entiteiten van LinkedIn en Microsoft met onConflict op het platform-id alleen, en na punt 0 hieronder past daar geen
--- unieke sleutel meer bij (42P10). De code van deze bouw upsert op de primaire sleutel en werkt met en zonder; zonder
+-- die ermee werkt, in de SQL-editor van Supabase (als postgres). NIET ervoor: de code van vóór deze bouw upsert met
+-- onConflict op het platform-id alleen, en na punt 0 hieronder past daar geen unieke sleutel meer bij (42P10). Dat geldt
+-- voor de entiteiten van LinkedIn en Microsoft (de sync) EN voor meta_creative_visual_features (de beeldanalyse in
+-- app/api/analysis/meta-creatives, onConflict "creative_id,asset_key"). Om dezelfde reden: NA 142 NIET TERUGROLLEN naar
+-- een deploy van vóór deze bouw (ook geen instant rollback in Vercel), zie TERUGDRAAIEN. De code van deze bouw upsert op
+-- de primaire sleutel en werkt met en zonder; zonder
 -- 142 leest hij de koppelingen voor "vrij" en de voorstellen nog over alle bureaus (zie "ZONDER DEZE MIGRATIE").
 --   node scripts/supabase-sql.mjs --file scripts/migrations/142_gedeelde_accounts.sql
 -- Idempotent: twee keer draaien geeft hetzelfde resultaat. Alles in één transactie.
@@ -69,6 +72,12 @@
 -- Live hingen er op 11 december 2026 geen actieve kanaalkoppelingen.
 --
 -- ── TERUGDRAAIEN ─────────────────────────────────────────────────────────────
+--
+-- NA 142 NIET TERUGROLLEN NAAR EEN DEPLOY VAN VÓÓR DEZE BOUW (ook geen instant rollback in Vercel). De oude code upsert
+-- met onConflict op het platform-id alleen (LinkedIn- en Microsoft-entiteiten in de sync, meta_creative_visual_features
+-- in de beeldanalyse), en na punt 0 hoort daar geen unieke sleutel meer bij: elke upsert geeft 42P10 en de
+-- entiteitensync breekt stil (schrijfFouten). Draai dus eerst punt 0 terug (alleen als geen id bij twee klanten staat),
+-- of rol alleen de database terug en laat de code staan. De terugweg hieronder laat punt 0 bewust staan.
 --
 -- De code werkt zonder (beperkte modus hierboven). Let op: de oude indexen van 137 bouwen alleen als er dan geen account
 -- bij twee bureaus gekoppeld staat; zo ja, dan eerst bij een van de twee ontkoppelen (status disabled).

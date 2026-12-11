@@ -96,5 +96,21 @@ console.log("\nmigratie 142 zet client_id in de primaire sleutel van elke entite
     punt0.length > 0 && sql.indexOf(punt0) < sql.indexOf("een_klant_per_account_per_bureau\n"));
 }
 
+// Review 11 december 2026: na 142 kan de code niet terug naar een deploy van vóór deze bouw (instant rollback): de oude
+// upserts met onConflict op het platform-id geven 42P10, ook die van de beeldanalyse (meta_creative_visual_features).
+console.log("\nde waarschuwing tegen terugrollen staat in de kop van 142 en in README_MIGRATIES");
+{
+  const sql = readFileSync(join(WORTEL, "scripts/migrations/142_gedeelde_accounts.sql"), "utf8");
+  const kop = sql.slice(0, sql.indexOf("\nbegin;"));
+  const terug = kop.slice(kop.indexOf("── TERUGDRAAIEN"));
+  const readme = readFileSync(join(WORTEL, "scripts/migrations/README_MIGRATIES.md"), "utf8");
+  const regel142 = readme.slice(readme.indexOf("- 142 gedeelde_accounts"), readme.indexOf("\n## ", readme.indexOf("- 142 gedeelde_accounts")));
+  check("E7 kop 142, TERUGDRAAIEN: niet terugrollen naar een deploy van vóór deze bouw", /NIET TERUGROLLEN NAAR EEN DEPLOY VAN VÓÓR DEZE BOUW/.test(terug));
+  check("E7 kop 142, TERUGDRAAIEN: eerst punt 0 terug, of alleen de database", /eerst punt 0 terug/.test(terug) && /alleen de database terug en laat de code staan/.test(terug));
+  check("E7 kop 142: de 42P10-plekken noemen ook de beeldanalyse", /42P10[\s\S]{0,200}meta_creative_visual_features/.test(kop.slice(0, kop.indexOf("── WAAROM"))));
+  check("E7 README 142: niet terugrollen", /niet terugrollen naar een deploy van vóór deze bouw/.test(regel142) && /alleen de database terug en laat de code staan/.test(regel142));
+  check("E7 README 142: de 42P10-plekken noemen ook de beeldanalyse", /meta_creative_visual_features[\s\S]{0,200}42P10/.test(regel142));
+}
+
 console.log(`\n${passed} geslaagd, ${failed} mislukt`);
 if (failed > 0) process.exit(1);

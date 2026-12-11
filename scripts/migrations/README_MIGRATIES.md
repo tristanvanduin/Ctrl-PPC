@@ -222,11 +222,15 @@ registreert elke toegepaste migratie met checksum in schema_migrations.
   worden PER BUREAU. Geen bestaande rij verandert. Proef: bash scripts/proef-142/proef.sh (wegwerp-Postgres, met twee
   zelftesten). Terugweg in de kop.
   VOLGORDE: eerst de code van deze bouw deployen, dan 142. Niet andersom: de oude code upsert de LinkedIn- en
-  Microsoft-entiteiten met onConflict op het platform-id alleen, en na punt 0 past daar geen sleutel meer bij (42P10). De
+  Microsoft-entiteiten (sync) en meta_creative_visual_features (beeldanalyse, app/api/analysis/meta-creatives) met
+  onConflict op het platform-id alleen, en na punt 0 past daar geen sleutel meer bij (42P10). De
   nieuwe code werkt met en zonder: zonder 142 leest hij de kanaalkoppelingen voor "vrij" en de voorstellen nog over alle
   bureaus (`perBureauKoppelen`, aan de kolom agency_id), zoals vóór deze bouw, zodat B een account van A niet eerst
   aangeboden krijgt en daarna "al aan een andere klant gekoppeld" ziet. Tussen deploy en 142 blijft dus alleen het
   signaal van vóór deze bouw (het account ontbreekt in de lijst van B); draai 142 kort na de deploy.
+  TERUGDRAAIEN: na 142 niet terugrollen naar een deploy van vóór deze bouw (ook geen instant rollback in Vercel): de oude
+  code geeft dan 42P10 op dezelfde upserts en de entiteitensync breekt stil. Draai eerst punt 0 terug (alleen als geen id
+  bij twee klanten staat), of rol alleen de database terug en laat de code staan.
 
 ## De volgorde bij de O1-deploy
 

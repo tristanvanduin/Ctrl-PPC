@@ -26,7 +26,7 @@
 // WAT EEN ACCOUNT IS. De bron plus het externe id: Google uit accounts (source, external_id), Meta, LinkedIn en
 // Microsoft uit hun koppeltabel (status disabled telt niet). Zonder bekend extern id is de klant zijn eigen account (kan niet dubbel staan).
 //
-// Puur. De IO zit in de aanroepers (god-view-data.ts, god-view-churn-data.ts, de benchmarkdekking, de publieke pulse).
+// Puur. De IO zit in de aanroepers (god-view-data.ts, god-view-churn-data.ts, de benchmarkdekking). De publieke pulse ontdubbelt bewust NIET (lib/marketing/platform-pulse.ts).
 // =====================================================================
 
 /** Wat per klant nodig is om te kiezen. */
