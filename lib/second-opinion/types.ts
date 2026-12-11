@@ -58,6 +58,19 @@ export interface AuditRowResult {
    * bronnen.ts). Zo'n punt staat op "Niet beoordeeld" en wordt nooit een voorstel in de wachtrij.
    */
   bronFout?: string | null;
+
+  /**
+   * Het bedrag waar dit punt over gaat (kosten zonder conversie, waarde van een kapotte meting, kosten van
+   * campagnes met verlies) en de actie, met dat bedrag al in de valuta van het account opgemaakt. Voor de
+   * top 5 van acties bovenaan (computeExecutiveSummary, topActies). Alleen bij Voldoende of Onvoldoende.
+   */
+  geldwaarde?: number | null;
+  actie?: string | null;
+}
+
+/** Een handmatig punt: geen data, geen evaluator; hoort in de checklist, niet in de score. */
+export function isHandmatig(row: AuditRowResult): boolean {
+  return (row.method === "unsupported" || row.method === "manual") && !row.isOverridden && getFinalScore(row) === "Niet beoordeeld";
 }
 
 // ── Run-context: venster, bronnen, meetcontrole ────────────────────────────
@@ -223,6 +236,28 @@ export interface PriorityItem {
   reason: string;
 }
 
+/** Eén actie in de top 5: uit de punten met de grootste geldwaarde (regelgebaseerd, geen model). */
+export interface TopActie {
+  templateId: number;
+  controlPoint: string;
+  section: AuditSection;
+  score: AuditScore;
+  geldwaarde: number;
+  actie: string;
+}
+
+/** Zoveel acties staan er bovenaan. */
+export const TOP_ACTIES = 5;
+
+/** De punten met Voldoende of Onvoldoende en een geldwaarde, grootste eerst. */
+export function topActies(rows: AuditRowResult[], max = TOP_ACTIES): TopActie[] {
+  return resolveFinalRows(rows)
+    .filter((r) => (r.score === "Onvoldoende" || r.score === "Voldoende") && !r.bronFout && typeof r.geldwaarde === "number" && r.geldwaarde > 0 && !!r.actie)
+    .sort((a, b) => (b.geldwaarde as number) - (a.geldwaarde as number))
+    .slice(0, max)
+    .map((r) => ({ templateId: r.templateId, controlPoint: r.controlPoint, section: r.section, score: r.score, geldwaarde: r.geldwaarde as number, actie: r.actie as string }));
+}
+
 export interface ExecutiveSummary {
   verdict: Verdict;
   verdictExplanation: string;
@@ -239,6 +274,10 @@ export interface ExecutiveSummary {
   efficiencyLeaks: PriorityItem[];
   growthBlockers: PriorityItem[];
   manualReviewItems: PriorityItem[];
+  /** Alle handmatige punten (geen data, geen evaluator): een checklist buiten de score en de dekking. */
+  handmatigeChecklist: PriorityItem[];
+  /** De top 5 van acties met een bedrag, grootste eerst (topActies). */
+  topActies: TopActie[];
   enhancedSummaries: EnhancedSectionSummary[];
 }
 
@@ -250,7 +289,10 @@ export function computeExecutiveSummary(rows: AuditRowResult[]): ExecutiveSummar
   const finalRows = resolveFinalRows(rows);
   const scored = finalRows.filter((r) => isScored(r.score));
   const nvt = finalRows.filter((r) => r.score === "Niet van toepassing");
-  const unscored = finalRows.filter((r) => r.score === "Niet beoordeeld");
+  // Handmatige punten (website, aanbod, AVG) staan buiten de score en de dekking: ze zijn nooit automatisch
+  // te beoordelen, en meetellen maakte elk vertrouwen "Beperkt" (jury 11 december 2026: checklist apart).
+  const handmatig = rows.filter((r) => isHandmatig(r));
+  const unscored = finalRows.filter((r, i) => r.score === "Niet beoordeeld" && !isHandmatig(rows[i]));
   const good = scored.filter((r) => r.score === "Goed");
   const voldoende = scored.filter((r) => r.score === "Voldoende");
   const onvoldoende = scored.filter((r) => r.score === "Onvoldoende");
@@ -287,19 +329,20 @@ export function computeExecutiveSummary(rows: AuditRowResult[]): ExecutiveSummar
   }
 
   // Confidence — NvT items don't count against coverage
-  const applicableRows = rows.length - nvt.length;
+  const applicableRows = rows.length - nvt.length - handmatig.length;
   const coveragePct = applicableRows > 0 ? scored.length / applicableRows : 0;
+  const handmatigZin = handmatig.length > 0 ? ` ${handmatig.length} handmatige punten staan apart in de checklist.` : "";
   let auditConfidence: ExecutiveSummary["auditConfidence"];
   let confidenceExplanation: string;
   if (coveragePct >= 0.8) {
     auditConfidence = "Hoog";
-    confidenceExplanation = `${scored.length} van ${rows.length} checks zijn automatisch beoordeeld (${Math.round(coveragePct * 100)}% dekking).`;
+    confidenceExplanation = `${scored.length} van ${applicableRows} automatisch te beoordelen checks zijn beoordeeld (${Math.round(coveragePct * 100)}% dekking).${handmatigZin}`;
   } else if (coveragePct >= 0.5) {
     auditConfidence = "Gemiddeld";
-    confidenceExplanation = `${scored.length} van ${rows.length} checks beoordeeld (${Math.round(coveragePct * 100)}% dekking). ${unscored.length} checks vereisen handmatige review.`;
+    confidenceExplanation = `${scored.length} van ${applicableRows} automatisch te beoordelen checks beoordeeld (${Math.round(coveragePct * 100)}% dekking). ${unscored.length} checks konden niet worden beoordeeld.${handmatigZin}`;
   } else {
     auditConfidence = "Beperkt";
-    confidenceExplanation = `Slechts ${scored.length} van ${rows.length} checks beoordeeld (${Math.round(coveragePct * 100)}% dekking). Het oordeel is voorlopig.`;
+    confidenceExplanation = `Slechts ${scored.length} van ${applicableRows} automatisch te beoordelen checks beoordeeld (${Math.round(coveragePct * 100)}% dekking). Het oordeel is voorlopig.${handmatigZin}`;
   }
 
   // Priority buckets
@@ -308,6 +351,12 @@ export function computeExecutiveSummary(rows: AuditRowResult[]): ExecutiveSummar
   const efficiencyLeaks: PriorityItem[] = [];
   const growthBlockers: PriorityItem[] = [];
   const manualReviewItems: PriorityItem[] = [];
+  const handmatigeChecklist: PriorityItem[] = handmatig.map((row) => ({
+    controlPoint: row.controlPoint,
+    section: row.section,
+    impact: row.impact,
+    reason: "Handmatig te controleren; telt niet mee in de score",
+  }));
 
   for (const row of finalRows) {
     // Manual review items
@@ -370,6 +419,8 @@ export function computeExecutiveSummary(rows: AuditRowResult[]): ExecutiveSummar
     efficiencyLeaks: efficiencyLeaks.slice(0, 3),
     growthBlockers: growthBlockers.slice(0, 3),
     manualReviewItems: manualReviewItems.slice(0, 5),
+    handmatigeChecklist,
+    topActies: topActies(rows),
     enhancedSummaries,
   };
 }

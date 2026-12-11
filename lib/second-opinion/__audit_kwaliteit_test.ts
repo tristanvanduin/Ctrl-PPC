@@ -202,8 +202,10 @@ async function main() {
   check("de run is onvolledig (kernbron conversieacties mislukt)", ctx.onvolledig && (ctx.onvolledigReden ?? "").includes("conversieacties"), String(ctx.onvolledigReden));
   check("de bronstatus staat in de context", ctx.bronnen.some((b) => b.sleutel === "conversieacties" && b.status === "mislukt") && ctx.bronnen.some((b) => b.sleutel === "zoektermen" && b.status === "geladen"));
   const zonder = await run({ koppeling: "geen" });
-  check("zonder koppeling: 'niet opgehaald', niet 'geen in account', en niet onvolledig",
-    zonder.rij(9).comments.includes("niet opgehaald") && !zonder.result.context!.onvolledig, `${zonder.rij(9).comments} / ${zonder.result.context!.onvolledigReden}`);
+  // Sinds 11 december 2026 leest de audit ads_conversion_actions ook zonder koppeling (dat is de database, geen
+  // Google-aanroep). Hier staan er geen rijen: dan "opgehaald, maar onvolledig", nooit "geen in account".
+  check("zonder koppeling en zonder rijen: 'Geen conversieacties opgehaald', niet 'geen in account', en niet onvolledig",
+    zonder.rij(9).comments.includes("Geen conversieacties opgehaald") && !zonder.rij(9).comments.includes("in het account gevonden") && !zonder.result.context!.onvolledig, `${zonder.rij(9).comments} / ${zonder.result.context!.onvolledigReden}`);
   const sbFout = new FakeSupabase();
   zaai(sbFout);
   sbFout.faalOp("ads_search_terms_monthly", "canceling statement due to statement timeout");
@@ -244,7 +246,11 @@ async function main() {
   // 10 klikken en max(20, 0,5x de CPA)).
   check("#18: geen kandidaat zonder bewijs; de twee generieke termen te volgen (vraag 5)", rij(18).comments.includes("0 term(en) zonder geregistreerde conversie met bewijs")
     && /te volgen \(grootste: "cheap couch near me"/.test(rij(18).comments), rij(18).comments);
-  check("#18: merk- en kerntermen apart, niet als kandidaat", rij(18).comments.includes("3 merk- of kernterm(en)") && !rij(18).comments.includes("\"bravo furniture\""), rij(18).comments);
+  // 11 december 2026: een woord uit de campagnenaam ("bravo" in de Bravo-campagne) is geen eigen merk maar een
+  // fabrikant- of themawoord: apart, met kosten en conversies, en geen uitsluitingskandidaat.
+  check("#18: eigen merk apart (1 term), fabrikant-/themawoorden apart (2 zonder conversie), geen van beide als kandidaat",
+    rij(18).comments.includes("1 eigen-merkterm(en)") && rij(18).comments.includes("fabrikant-, product- of themawoord") && rij(18).comments.includes("2 daarvan zonder conversie")
+    && !/met bewijs[^.]*Grootste: "bravo furniture"/.test(rij(18).comments), rij(18).comments);
   check("#18 bevat geen Shopping-term", !rij(18).comments.includes("used sectional sofa"), rij(18).comments);
   check("#30 is geen kopie van #18", rij(30).comments !== rij(18).comments && rij(30).comments.includes("Shopping"), rij(30).comments);
   check("#30 noemt de Shopping-term", rij(30).comments.includes("used sectional sofa"), rij(30).comments);
@@ -306,7 +312,7 @@ async function main() {
     };
     const veel = await runSecondOpinionAudit(sbVeel as never, KLANT, "full", undefined, { vandaag: VANDAAG, koppeling: null });
     const r18veel = veel.rows.find((r) => r.templateId === 18)!;
-    check("#18 telt alle 1.200 staarttermen onder de drempel, niet een afgekapte 1.000", /\b12\d\d term\(en\) onder de drempel/.test(r18veel.comments), r18veel.comments);
+    check("#18 telt alle 1.200 staarttermen onder de drempel, niet een afgekapte 1.000", /\b1\.2\d\d term\(en\) onder de drempel/.test(r18veel.comments), r18veel.comments);
   }
   {
     // Vraag 5, het positieve geval: een generieke term zonder conversie met kosten boven ~3x de CPA van het type.

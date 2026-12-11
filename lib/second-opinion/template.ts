@@ -4,7 +4,7 @@
  * Derived from the Second Opinion Template spreadsheet.
  * Two modes:
  *   - "quick" = shortlist (10 Low Hanging Fruit items)
- *   - "full"  = longlist  (all items across 9 categories, incl. de meetcontrole #50)
+ *   - "full"  = longlist  (all items across 9 categories, incl. de meetcontrole #50 en de accountgezondheid #51)
  */
 
 // ── Types ──────────────────────────────────────────────────────────────────
@@ -120,6 +120,11 @@ export const AUDIT_TEMPLATE: TemplateRow[] = [
   // die per maand van 8 naar 1.256 sprong en een verdubbelde CPA. Dit punt begrenst het eindoordeel
   // (types.ts, computeExecutiveSummary); de rekenregels staan in meetcontrole.ts.
   { id: 50, section: "Tracking", controlPoint: "Is de meting betrouwbaar en verdient het account zijn kosten terug? (waarde per conversie, ROAS, CPA-trend over 12 maanden)", impact: "Hoog", complexity: "Midden", isShortlist: true, supportStatus: "supported", dataSources: ["ads_account_monthly"] },
+
+  // ── Accountgezondheid (11 december 2026) ──
+  // Uit campaign.primary_status_reasons (migratie 135): afgekeurde advertenties, een verkeerd ingestelde of beperkte
+  // biedstrategie, budgetbeperking. De jury miste dit punt; de data stond al in ads_campaign_metadata.
+  { id: 51, section: "Settings", controlPoint: "Is de accountgezondheid in orde? (afgekeurde advertenties, beperkte of verkeerd ingestelde biedstrategie, budgetbeperking)", impact: "Hoog", complexity: "Simpel", isShortlist: true, supportStatus: "supported", dataSources: ["ads_campaign_metadata.primary_status_reasons"] },
 ];
 
 // ── Helpers ────────────────────────────────────────────────────────────────

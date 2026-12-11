@@ -257,9 +257,27 @@ function SecondOpinionPdf({ clientName, mode, rows, generatedAt, context }: PdfP
         ),
         React.createElement(View, { style: { ...s.statBox, borderColor: blueBorder } },
           React.createElement(Text, { style: { ...s.statNumber, color: blueDark } }, String(exec.unscoredChecks)),
-          React.createElement(Text, { style: s.statLabel }, "Review nodig"),
+          React.createElement(Text, { style: s.statLabel }, "Niet beoordeeld"),
+        ),
+        React.createElement(View, { style: s.statBox },
+          React.createElement(Text, { style: { ...s.statNumber, color: gray } }, String(exec.handmatigeChecklist.length)),
+          React.createElement(Text, { style: s.statLabel }, "Handmatig (buiten score)"),
         ),
       ),
+
+      // Top 5 van acties met een bedrag (types.ts, topActies): uit de punten met de grootste geldwaarde.
+      exec.topActies.length > 0
+        ? React.createElement(View, { style: { ...s.priorityBlock, borderColor: orange, backgroundColor: "white", marginBottom: 10 } },
+            React.createElement(Text, { style: { ...s.priorityTitle, color: orange } }, `Top ${exec.topActies.length} acties, op bedrag`),
+            ...exec.topActies.map((t, i) =>
+              React.createElement(View, { key: `ta-${i}`, style: s.priorityItem },
+                React.createElement(Text, { style: { ...s.priorityText, flex: 0, width: 12, fontWeight: "bold" } }, `${i + 1}.`),
+                React.createElement(Text, { style: s.priorityText }, t.actie),
+                React.createElement(Text, { style: s.priorityTag }, `#${t.templateId} ${t.section}`),
+              )
+            ),
+          )
+        : null,
 
       // Priority columns with time horizons
       React.createElement(View, { style: { flexDirection: "row", gap: 10 } },
@@ -374,6 +392,28 @@ function SecondOpinionPdf({ clientName, mode, rows, generatedAt, context }: PdfP
         ),
       ),
     ),
+
+    // ══════════════════════════════════════════════════════════════════
+    // HANDMATIGE CHECKLIST: buiten de score (jury 11 december 2026)
+    // ══════════════════════════════════════════════════════════════════
+    exec.handmatigeChecklist.length > 0
+      ? React.createElement(Page, { size: "A4", orientation: "landscape", style: s.page, wrap: true },
+          React.createElement(Text, { style: { fontSize: 14, fontWeight: "bold", color: orange, marginBottom: 4 } }, "Handmatige checklist"),
+          React.createElement(Text, { style: { fontSize: 8, color: gray, marginBottom: 8 } }, "Deze punten zijn niet uit de accountdata te beoordelen en tellen niet mee in de score of het vertrouwen. Loop ze na met de klant of op de website."),
+          ...exec.handmatigeChecklist.map((item, i) =>
+            React.createElement(View, { key: `hc-${i}`, style: { ...s.tableRow, backgroundColor: i % 2 === 1 ? grayLight : "white" }, wrap: false },
+              React.createElement(Text, { style: { width: "4%", ...s.cellText } }, "[ ]"),
+              React.createElement(Text, { style: { ...s.colType, ...s.cellText, color: gray } }, item.section),
+              React.createElement(Text, { style: { width: "72%", ...s.cellText } }, item.controlPoint),
+              React.createElement(Text, { style: { width: "12%", ...s.cellText, color: item.impact === "Hoog" ? red : item.impact === "Midden" ? amber : gray } }, item.impact),
+            )
+          ),
+          React.createElement(View, { style: s.footer, fixed: true },
+            React.createElement(Text, { style: s.footerText }, `${clientName}  |  ${modeLabel}`),
+            React.createElement(Text, { style: s.footerText }, `${BRAND_NAME}  |  Second Opinion`),
+          ),
+        )
+      : null,
 
     // ══════════════════════════════════════════════════════════════════
     // PAGE 3+: DETAIL CHECKLIST TABLE
