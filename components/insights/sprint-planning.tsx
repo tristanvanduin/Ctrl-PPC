@@ -11,6 +11,7 @@ import { dbInsert, dbUpdate, dbUpdateIn } from "@/lib/data-access/client-write";
 import { ChannelFilter, ChannelBadge } from "./channel-filter";
 import { today } from "@/lib/reporting-date";
 import { metriekLabel } from "@/lib/util/tekst";
+import { iceGetal, toonAnalyseTekst, toonAnalyseTitel } from "@/lib/weergave/analysetekst";
 import { parseHypothesis } from "@/lib/learning/hypothesis-parser";
 import { importSprintCsv, type SprintCsvImportSummary } from "@/lib/learning/sprint-csv-import";
 
@@ -610,7 +611,7 @@ export function SprintPlanning({ clientId, refreshKey }: Props) {
                           : <ChevronUp className="w-3.5 h-3.5 text-purple-400 shrink-0" />
                         }
                         <span className="text-meta font-medium text-purple-700">
-                          {hyp?.hypothesis || "Hypothese"}
+                          {hyp?.hypothesis ? toonAnalyseTekst(hyp.hypothesis) : "Hypothese"}
                         </span>
                       </div>
                     </td>
@@ -619,7 +620,7 @@ export function SprintPlanning({ clientId, refreshKey }: Props) {
                     </td>
                     <td colSpan={4} className="px-3 py-2">
                       <span className="flex items-center justify-end gap-2 text-micro text-purple-400">
-                        {groupItems.length} taken · ICE {hyp?.ice_total?.toFixed(1) || "?"}
+                        {groupItems.length} taken · ICE {iceGetal(hyp?.ice_total)}
                         <button
                           onClick={(e) => { e.stopPropagation(); setShowAddTask(hypId); setNewTask(""); setNewOwner(OWNER_TEAM); }}
                           className="p-0.5 rounded hover:bg-purple-200 transition-colors"
@@ -720,7 +721,7 @@ function SprintBoard({
                     >
                       <div className="flex items-start justify-between gap-1.5">
                         <p className={`text-body font-semibold text-brand-blue-ink ${item.status === "done" ? "line-through decoration-muted-foreground/60" : ""}`}>
-                          {item.task}
+                          {toonAnalyseTitel(item.task)}
                         </p>
                         {/* Feedback: het bord toont het uitvoerbare -- de taak -- als hoofdregel,
                             geen hypothese tien keer herhaald over tien kaarten in verschillende
@@ -743,7 +744,7 @@ function SprintBoard({
                       )}
                       {hyp && expanded.has(item.id) && (
                         <p className="text-micro text-muted-foreground/80 mt-1 italic">
-                          hoort bij: {hyp.hypothesis}
+                          hoort bij: {toonAnalyseTekst(hyp.hypothesis)}
                         </p>
                       )}
                       <div className="flex items-center justify-between gap-2 mt-2">
@@ -753,7 +754,7 @@ function SprintBoard({
                           {ownerLabel(item.owner)}
                         </span>
                         <span className="text-micro font-mono text-muted-foreground">
-                          {hyp ? `ICE ${hyp.ice_total}` : item.week_number ? `week ${item.week_number}` : ""}
+                          {hyp ? `ICE ${iceGetal(hyp.ice_total)}` : item.week_number ? `week ${item.week_number}` : ""}
                         </span>
                       </div>
                       <select
@@ -815,7 +816,7 @@ function SprintRow({ item, onUpdate, onUpdateFields, team, teamOk, currentWeek, 
           {isOverdue && <span className="text-micro text-red-500 font-bold">!</span>}
         </div>
       </td>
-      <td className="px-3 py-2 text-sm text-brand-gray">{item.task}</td>
+      <td className="px-3 py-2 text-sm text-brand-gray">{toonAnalyseTitel(item.task)}</td>
       <td className="px-3 py-2"><ChannelBadge channel={channel} className={OP_KOP_BADGE} /></td>
       <td className="px-3 py-2">
         <select
