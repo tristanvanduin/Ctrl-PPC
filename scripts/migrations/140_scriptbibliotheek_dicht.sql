@@ -1,6 +1,6 @@
 -- 140: de scriptbibliotheek dicht: geen leesrecht meer op `scripts` voor anon en authenticated.
 --
--- STATUS: NIET GEDRAAID. Klaargezet 11 december 2026 (besluit eigenaar: "Disable scriptbibliotheek voor nu").
+-- STATUS: GEDRAAID op 11 december 2026 (akkoord eigenaar). Klaargezet 11 december 2026 (besluit eigenaar: "Disable scriptbibliotheek voor nu").
 -- Draaien pas met akkoord van de eigenaar, in de SQL-editor van Supabase (als postgres). Idempotent.
 --
 -- ── WAAROM ───────────────────────────────────────────────────────────────────

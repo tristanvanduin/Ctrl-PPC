@@ -1,6 +1,6 @@
 -- 141: de Auto-Apply-abonnementen per klant (automatisch toegepaste aanbevelingen van Google).
 --
--- STATUS: NIET GEDRAAID. Klaargezet 11 december 2026 (besluit eigenaar: bijna alle Auto-Apply hoort uit; alleen
+-- STATUS: GEDRAAID op 11 december 2026 (akkoord eigenaar). Klaargezet 11 december 2026 (besluit eigenaar: bijna alle Auto-Apply hoort uit; alleen
 -- geoptimaliseerde advertentierotatie en conflicterende uitsluitingszoekwoorden verwijderen mogen aan blijven).
 -- Draaien pas met akkoord van de eigenaar, in de SQL-editor van Supabase (als postgres). Idempotent.
 --

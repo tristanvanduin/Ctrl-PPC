@@ -315,7 +315,7 @@ Besluit eigenaar (11 december 2026): "Disable scriptbibliotheek voor nu." Dat be
 (leesbaar voor elke ingelogde, ook een vers aangemeld account zonder bureau, migratie 115). De vlag
 `SCRIPTBIBLIOTHEEK_AAN` in `lib/scripts/beschikbaar.ts` staat op false: geen ingang in zijbalk of palet, `/scripts`
 geeft een 404, `POST /api/data/scripts` een 404 (vóór de rechtencontrole, dus ook voor het platform). Migratie 140
-(NIET GEDRAAID) trekt het leesrecht van anon en authenticated in en haalt `scripts_lezen` weg; de tabel (0 rijen)
+(GEDRAAID op 11 december 2026) trekt het leesrecht van anon en authenticated in en haalt `scripts_lezen` weg; de tabel (0 rijen)
 blijft. Niets anders in de app gebruikt de tabel. `lib/scripts/__scriptbibliotheek_uit_test.ts` faalt op een ingang of
 route naar `/scripts` die niet achter de vlag staat. Weer aanzetten: de vlag, de terugweg van 140 en die test.
 
@@ -446,7 +446,7 @@ ruimte meer voor bestaande klanten op Explorer-toegang): `docs/google-accountkeu
 Besluit eigenaar (11 december 2026): van de automatisch toegepaste aanbevelingen van Google mogen alleen
 geoptimaliseerde advertentierotatie en het verwijderen van conflicterende uitsluitingszoekwoorden aan staan. De regel
 staat in `lib/analysis/auto-apply.ts`; de sync leest `recommendation_subscription` wekelijks (één verzoek per account,
-eenheid `ads_auto_apply_abonnementen` van de wekelijkse laag) in de tabel van migratie 141 (NIET GEDRAAID; zonder 141:
+eenheid `ads_auto_apply_abonnementen` van de wekelijkse laag) in de tabel van migratie 141 (GEDRAAID op 11 december 2026; zonder 141:
 0 operaties). Elk ander actief type is een bevinding: Second Opinion #41 (Settings) Onvoldoende met de lijst, en in de
 maandanalyse diagnose AA-01 (oranje) met de vraag of de klant dit bewust aan heeft. **Tweede bron** (review 11 december
 2026): de wijzigingsgeschiedenis (`ads_change_history`, client_type `GOOGLE_ADS_RECOMMENDATIONS_SUBSCRIPTION`, 30

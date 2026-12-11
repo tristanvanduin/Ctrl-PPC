@@ -202,11 +202,11 @@ registreert elke toegepaste migratie met checksum in schema_migrations.
   domeinvraag (bevestigde, niet gedeactiveerde of verwijderde beheerders). Zonder 139:
   uitnodigen zoals vóór 10 december, geen link, geen aansluitverzoek. Terugweg en nakijken in de kop. Proef tegen een
   wegwerp-Postgres: `bash scripts/proef-139/proef.sh` (met zelftest).
-- 140 scriptbibliotheek_dicht: NIET GEDRAAID (klaargezet 11 december 2026, besluit eigenaar "Disable scriptbibliotheek
+- 140 scriptbibliotheek_dicht: GEDRAAID op 11 december 2026 (klaargezet 11 december 2026, besluit eigenaar "Disable scriptbibliotheek
   voor nu"). Trekt elk recht van anon en authenticated op scripts in en haalt de policy scripts_lezen (115) weg; de
   tabel (0 rijen) en de service-rol blijven. In de code staat de bibliotheek al uit (lib/scripts/beschikbaar.ts).
   Terugweg en nakijken in de kop.
-- 141 auto_apply_abonnementen: NIET GEDRAAID (klaargezet 11 december 2026, besluit eigenaar over Auto-Apply). Nieuwe
+- 141 auto_apply_abonnementen: GEDRAAID op 11 december 2026 (klaargezet 11 december 2026, besluit eigenaar over Auto-Apply). Nieuwe
   tabel ads_auto_apply_abonnementen: per klant één rij met de abonnementen uit recommendation_subscription (type,
   status), de actieve typen en het ophaalmoment; RLS als de tabellen van 135. De sync vult hem wekelijks (één verzoek
   per account per week); zonder 141 vraagt hij Google niets en zeggen Second Opinion (#41) en maandanalyse "niet
