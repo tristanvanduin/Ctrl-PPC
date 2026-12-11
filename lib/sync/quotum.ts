@@ -37,8 +37,10 @@
 // de nachtsync is dan het eerste grote verbruik na een rustige nacht.
 //
 // WAT ER NU GEBEURT.
-//   - De nachtsync draait om 08:15 UTC (NACHTSYNC_SCHEMA, vercel.json), NA de reset. Om 05:00 UTC kon
-//     het quotum van de vorige dag nog op zijn, met drie uur te gaan.
+//   - De nachtsync draait sinds 11 december 2026 ELK UUR per accounttijdzone (NACHTSYNC_SCHEMA, vercel.json;
+//     lib/sync/nacht-tijdzone.ts), met een eigen budget per quotumdag (NACHTSYNC_OPERATIES_PER_QUOTUMDAG) en na een
+//     429 op het dagquotum geen Google-klant meer tot de reset (quotumOpDezeQuotumdag). Van 8 tot 11 december draaide
+//     hij om 08:15 UTC, NA de reset; om 05:00 UTC (daarvoor) kon het quotum van de vorige dag nog op zijn.
 //   - Raakt een sync het dagquotum, dan start de cron geen nieuwe klant meer (lib/sync/cron-google.ts).
 //     De klanten die niet meer starten krijgen GEEN sync_runs-rij, wel een statusrij QUOTUM_OP (niet
 //     vers), en het cronantwoord zegt het in één zin; de log krijgt één regel.
@@ -202,30 +204,29 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { logger } from "@/lib/logger";
 import { TOEGANG_VERLOPEN } from "./toegangsfout";
-
-/** Het schema van /api/sync/cron in vercel.json: 08:15 UTC, na de reset van het dagquotum (zie de kop). */
-export const NACHTSYNC_SCHEMA = "15 8 * * *";
+import { GOOGLE_DAGQUOTA, OVERDAG_SYNCS_PER_DAG, OPERATIES_PER_SYNC, MAX_ONTDEK_OPERATIES_PER_NACHT } from "@/lib/tenancy/google-accountkeuze-tekst";
 
 /**
- * Het schema van /api/cron/google-ontdekking in vercel.json: 08:05 UTC. Waarom precies daar:
- *   - NA de reset. De ontdekking kost Google-operaties (tot MAX_ONTDEK_OPERATIES_PER_NACHT, 300: de
- *     accountlijsten plus de kostenchecks, lib/tenancy/google-accountkeuze-tekst.ts). Vóór 08:00 UTC kon het
- *     quotum van de vorige dag nog op zijn (zie de kop); dan liep de ontdekking op een 429 en voegde ze niets
- *     toe. 08:00 UTC in de winter, 07:00 UTC in de zomer: 08:05 ligt in beide gevallen erna, met vijf minuten
- *     marge op de winterreset (die Google op 8 december op de seconde noemde).
- *   - VÓÓR de dagsync, en ermee klaar. De route heeft maxDuration 300 (geen nieuw bureau na 240 s, elk
- *     bureau hoogstens 45 s), dus hij is uiterlijk 08:10 UTC klaar, vijf minuten vóór NACHTSYNC_SCHEMA. Zo
- *     neemt de dagsync de klanten die de ontdekking toevoegde dezelfde ochtend mee (hoogstens
- *     MAX_EERSTE_SYNCS_PER_NACHT eerste syncs), en lopen ze niet tegelijk met de dagsync op het quotum.
- *   - BIJ EEN GLIJDEND VENSTER (wat de documentatie zegt) telt elke operatie 24 uur. Dan geeft een vast
- *     tijdstip elke dag dezelfde ruimte terug: de ~300 operaties van gisteren 08:05-08:10 komen vrij net
- *     als die van vandaag beginnen, en de dagsync erna krijgt de ruimte van gisteren na de dagsync. Het
- *     ontdekkingsbudget zit in de quotasom (BESTAANDE_KLANTEN_BINNEN_QUOTA), dus het tijdstip verschuift
- *     niets aan die som.
- * Tot 9 december 2026 stond hij (op de branch) op 04:40 UTC, twintig minuten vóór de toenmalige dagsync
- * van 05:00; dat was vóór de reset.
+ * Het schema van /api/sync/cron in vercel.json: ELK UUR, op minuut 7 (taak 33, nachtsync per accounttijdzone, besluit
+ * eigenaar 11 december 2026). Per uurrun kiest lib/sync/nacht-tijdzone.ts (nachtsyncKeuze) welke accounts het in hun
+ * eigen tijdzone 03:00-05:00 is (plus een vangnet). Minuut 7, niet 0: de meeste crons van Vercel lopen op het hele uur.
+ * Tot 11 december 2026 stond hier "15 8 * * *" (08:15 UTC voor iedereen, na de quotumreset); met Basic (15.000 per dag)
+ * hoeft de nachtsync niet meer op de reset te wachten: het budget per quotumdag (NACHTSYNC_OPERATIES_PER_QUOTUMDAG)
+ * bewaakt het quotum, op welk uur de klanten ook vallen.
  */
-export const ONTDEKKING_SCHEMA = "5 8 * * *";
+export const NACHTSYNC_SCHEMA = "7 * * * *";
+
+/**
+ * Het schema van /api/cron/google-ontdekking in vercel.json: ELK UUR, op minuut 2. Per bureau draait de ontdekking één
+ * keer per lokale dag, in het uur vóór de nachtsync: [02:00, 03:00) in de tijdzone van het bureau (de meest voorkomende
+ * accounttijdzone van zijn klanten, lib/sync/nacht-tijdzone.ts, bureauTijdzone en ONTDEKKING_VENSTER), met hetzelfde
+ * vangnet als de nachtsync. Zo komt een nieuw account binnen vóór het nachtvenster van zijn bureau, en neemt de
+ * nachtsync het dezelfde nacht mee (hoogstens MAX_EERSTE_SYNCS_PER_NACHT eerste syncs per uurrun). Het budget
+ * (MAX_ONTDEK_OPERATIES_PER_NACHT, 300) geldt per run; omdat elk bureau één keer per dag draait, blijft de som per
+ * quotumdag in de buurt van wat er vroeger in één run ging.
+ * Tot 11 december 2026 stond hij op 08:05 UTC, vijf minuten na de quotumreset en tien vóór de vaste dagsync van 08:15.
+ */
+export const ONTDEKKING_SCHEMA = "2 * * * *";
 
 /** De waarde in client_sync_status.last_sync_status: de sync kon niet (verder) door het dagquotum.
  *  Geen CHECK op die kolom (zie TOEGANG_VERLOPEN in lib/sync/toegangsfout.ts), dus geen migratie. */
@@ -383,9 +384,11 @@ export async function noteerQuotumUitgesteld(
 // Het plafond staat ook niet in de quotasom BESTAANDE_KLANTEN_BINNEN_QUOTA (net als de lijsten overdag): hij is
 // een bovengrens op wat er naast de syncs mag, geen voorspelling.
 //
-// VOORRANG VOOR DE NACHTSYNC. Vanaf de reset tot NACHTSYNC_VOORRANG_MINUTEN na het schema van de nachtsync gaat er
-// geen live lezing: in dat venster haalt de nachtsync (08:15 UTC) zijn ~1.450 operaties op, en een live lezing
-// zou daar van afsnoepen.
+// GEEN VOORRANGSVENSTER MEER (11 december 2026, taak 33). Tot dan ging er van de reset tot 75 minuten na de vaste
+// nachtsync van 08:15 UTC geen live lezing, om de nachtsync niet af te snoepen. Met de nachtsync per accounttijdzone is
+// er geen enkel nachtvenster meer (de syncs liggen over de hele dag verspreid), en met Basic (15.000 per dag) hoeft een
+// live lezing van hoogstens LIVE_PLAFOND_PER_QUOTUMDAG operaties niet te wijken: het budget van de nachtsync per
+// quotumdag (NACHTSYNC_OPERATIES_PER_QUOTUMDAG) rekent het plafond al af. Alleen het plafond blijft.
 //
 // WAAR DE TELLER WOONT: in alerts_log (bestaande tabel, RLS aan zonder policy: alleen de service role), één rij
 // per lezing met event_type LIVE_LEZING_EVENT en de operaties in dedupe_key. Geen nieuwe tabel, dus geen migratie.
@@ -396,28 +399,10 @@ export async function noteerQuotumUitgesteld(
 /** Hoogstens zoveel Google-operaties per quotumdag voor live lezingen buiten de syncs, platformbreed. */
 export const LIVE_PLAFOND_PER_QUOTUMDAG = 100;
 
-/** Zoveel minuten na het schema van de nachtsync (NACHTSYNC_SCHEMA) gaat er nog geen live lezing. */
-export const NACHTSYNC_VOORRANG_MINUTEN = 75;
-
 /** event_type van de tellerrijen in alerts_log. */
 export const LIVE_LEZING_EVENT = "google_live_lezing";
 
-export type LiveWeigering = "nachtsync" | "plafond";
-
-/**
- * Het venster waarin de nachtsync voorgaat: [quotumDagStart, vandaag NACHTSYNC_SCHEMA + NACHTSYNC_VOORRANG_MINUTEN).
- *
- * LET OP (taak 33, nachtsync per bureau-tijdzone met een cron elk uur): dit venster hangt aan ÉÉN vast tijdstip
- * (NACHTSYNC_SCHEMA, 08:15 UTC). Draait de nachtsync straks per bureau op een ander uur, dan klopt "na 09:30 UTC is
- * de nachtsync klaar" niet meer: herzie dan dit venster (en de zin van nietNuWanneer) samen met die omschakeling.
- */
-export function nachtsyncVenster(nuMs: number): { van: number; tot: number } {
-  const van = quotumDagStart(nuMs);
-  const [minuut, uur] = NACHTSYNC_SCHEMA.split(" ").map(Number);
-  const dag = new Date(van);
-  const schema = Date.UTC(dag.getUTCFullYear(), dag.getUTCMonth(), dag.getUTCDate(), uur, minuut);
-  return { van, tot: schema + NACHTSYNC_VOORRANG_MINUTEN * 60_000 };
-}
+export type LiveWeigering = "plafond";
 
 /** "HH:MM" in Nederlandse tijd. */
 function nlTijd(ms: number): string {
@@ -427,21 +412,24 @@ function nlDatum(ms: number): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Amsterdam", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(ms));
 }
 
+/** Het begin van de VOLGENDE quotumdag van Google na `nuMs` (30 uur na het begin van deze ligt altijd in de volgende). */
+export function volgendeQuotumDag(nuMs: number): number {
+  return quotumDagStart(quotumDagStart(nuMs) + 30 * 3600_000);
+}
+
 /**
  * WANNEER een geweigerde live lezing weer kan, als het slot van een zin ("Probeer het ... opnieuw."). Eén bron voor
- * "Verbinding testen" en de accountlijsten in Instellingen (review 444566d, punt 7: daar stond ~09:30 en ~10:30
- * naast elkaar). Uit het echte venster, niet uit een vaste tekst: het venster van de nachtsync eindigt om
- * NACHTSYNC_SCHEMA + NACHTSYNC_VOORRANG_MINUTEN (09:30 UTC, 10:30 in de Nederlandse winter, 11:30 in de zomer).
- * Noemt geen quotum: wie dit leest hoeft niet te weten waarom, alleen wanneer (besluit eigenaar: geen onrust).
- *   - nachtsync: na het einde van het venster van vandaag;
- *   - plafond:   na het einde van het venster van de VOLGENDE quotumdag (het plafond telt per quotumdag);
- *   - anders (de teller is niet leesbaar): over een paar minuten.
+ * "Verbinding testen" en de accountlijsten in Instellingen. Noemt geen quotum: wie dit leest hoeft niet te weten waarom,
+ * alleen wanneer (besluit eigenaar: geen onrust).
+ *   - plafond: na de dagwissel van Google (het begin van de volgende quotumdag: 09:00 Nederlandse tijd, winter en
+ *     zomer), want het plafond telt per quotumdag;
+ *   - anders (de teller is niet leesbaar, of een oude reden): over een paar minuten.
+ * Tot 11 december 2026 was er ook "nachtsync" (het voorrangsvenster rond de vaste nachtsync); dat venster bestaat niet
+ * meer.
  */
 export function nietNuWanneer(reden: string, nuMs: number = Date.now()): string {
-  if (reden === "nachtsync") return `na ${nlTijd(nachtsyncVenster(nuMs).tot)} (Nederlandse tijd)`;
   if (reden === "plafond") {
-    // 30 uur na het begin van deze quotumdag ligt altijd in de volgende (een quotumdag duurt 23 tot 25 uur).
-    const tot = nachtsyncVenster(quotumDagStart(nuMs) + 30 * 3600_000).tot;
+    const tot = volgendeQuotumDag(nuMs);
     return `${nlDatum(tot) === nlDatum(nuMs) ? "vandaag" : "morgen"} na ${nlTijd(tot)} (Nederlandse tijd)`;
   }
   return "over een paar minuten";
@@ -450,11 +438,35 @@ export function nietNuWanneer(reden: string, nuMs: number = Date.now()): string 
 /**
  * Mag een live lezing van `gevraagd` operaties nu, met `gebruikt` al opgemaakt deze quotumdag (de eigen reservering
  * meegeteld of niet: `gebruikt` is wat er naast deze lezing staat)? Puur; lib/sync/live-plafond.ts leest en schrijft
- * de teller.
+ * de teller. `nuMs` blijft in de vorm (de aanroepers geven hem mee), maar er is geen tijdvenster meer.
  */
-export function liveLezingToegestaan(nuMs: number, gebruikt: number, gevraagd: number): { ok: true } | { ok: false; reden: LiveWeigering } {
-  const v = nachtsyncVenster(nuMs);
-  if (nuMs >= v.van && nuMs < v.tot) return { ok: false, reden: "nachtsync" };
+export function liveLezingToegestaan(_nuMs: number, gebruikt: number, gevraagd: number): { ok: true } | { ok: false; reden: LiveWeigering } {
   if (gebruikt + gevraagd > LIVE_PLAFOND_PER_QUOTUMDAG) return { ok: false, reden: "plafond" };
   return { ok: true };
+}
+
+// ── Het budget van de nachtsync per quotumdag (taak 33, 11 december 2026) ──────────────────────────────────────
+//
+// De nachtsync per accounttijdzone verspreidt de syncs over de dag, en de quotumdag van Google begint om middernacht
+// Pacific (quotumDagStart). Een Europese nacht (~01:00-03:00 UTC) valt dus aan het EIND van een quotumdag, na het
+// verbruik overdag van die dag; een Amerikaanse (~08:00-12:00 UTC) aan het begin van de volgende. Daarom telt de cron
+// per quotumdag wat hij al startte (sync_runs met triggered_by 'cron' sinds quotumDagStart, lib/sync/nacht-stand-lezen.ts)
+// en start hij boven dit budget geen klant meer (begrensOpQuotumdag in lib/sync/nacht-tijdzone.ts): wat niet past,
+// wacht op de volgende quotumdag. Het budget is wat er van GOOGLE_DAGQUOTA over is na de syncs overdag
+// (OVERDAG_SYNCS_PER_DAG eerste syncs), de ontdekking en het live plafond: 15.000 - 6 x 304 - 300 - 100 = 12.776, ruim
+// boven de ~2.900 die 29 klanten conservatief kosten (en boven de 86 klanten van BESTAANDE_KLANTEN_BINNEN_QUOTA). Een
+// schatting per run (OPERATIES_PER_NACHTSYNC, een nooit geprobeerde klant OPERATIES_PER_SYNC), geen meting; de echte
+// stop blijft de 429 van Google (cron-google.ts), en na die 429 start de cron tot de volgende quotumdag geen
+// Google-klant meer (quotumOpDezeQuotumdag).
+export const NACHTSYNC_OPERATIES_PER_QUOTUMDAG =
+  GOOGLE_DAGQUOTA - OVERDAG_SYNCS_PER_DAG * OPERATIES_PER_SYNC - MAX_ONTDEK_OPERATIES_PER_NACHT - LIVE_PLAFOND_PER_QUOTUMDAG;
+
+/**
+ * Is het dagquotum deze quotumdag al op geraakt? Ja als een statusrij op QUOTUM_OP staat met updated_at in de huidige
+ * quotumdag (de cron of een sync schreef hem na een 429 op het dagquotum). Dan start de uurrun geen Google-klant: tot de
+ * reset is er niets te halen, en elke poging zou een klant met een mislukte run achterlaten. Puur.
+ */
+export function quotumOpDezeQuotumdag(rijen: ReadonlyArray<{ last_sync_status?: unknown; updated_at?: unknown }>, nuMs: number): boolean {
+  const start = quotumDagStart(nuMs);
+  return rijen.some((r) => r.last_sync_status === QUOTUM_OP && typeof r.updated_at === "string" && Date.parse(r.updated_at) >= start && Date.parse(r.updated_at) <= nuMs);
 }

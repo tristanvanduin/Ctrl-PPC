@@ -427,8 +427,9 @@ Sinds 8 december 2026 (besluit eigenaar) kiest de app na het koppelen van Google
 (`besluitMccAutomatisch`: de enige manager, anders de hoogste, anders die met de meeste actieve accounts; nooit
 over een vorig MCC heen) en voegt hij elk actief account (ENABLED, geen manager of test, kosten in de laatste 90
 dagen) toe als klant van het eigen bureau: direct na de callback via `POST /api/connections/google-ads/automatisch`
-(de callback zelf is ongewijzigd) en elke dag om 08:05 UTC via `/api/cron/google-ontdekking` (na de quotumreset, vóór de dagsync van 08:15;
-`ONTDEKKING_SCHEMA` in `lib/sync/quotum.ts`). Alles in
+(de callback zelf is ongewijzigd) en één keer per dag per bureau via `/api/cron/google-ontdekking` (elk uur gepland,
+`ONTDEKKING_SCHEMA` in `lib/sync/quotum.ts`; per bureau in het uur vóór zijn nachtsync, 02:00-03:00 in de tijdzone van
+het bureau, zie "Nachtsync per accounttijdzone"; tot 11 december 2026 om 08:05 UTC). Alles in
 `lib/tenancy/google-automatisch.ts`; de enige insert blijft `voegGoogleKlantToe` (`sops_enabled: false`).
 Gesloten of verdwenen klanten worden gemarkeerd, nooit verwijderd; overgeslagen of uitgezet door een mens blijft
 zo. Het geheugen staat in migratie 124 (GEDRAAID op 9 december 2026); zonder die tabellen draait de code in de beperkte modus
@@ -441,7 +442,8 @@ heeft één ingang, `planEersteSync` (`lib/sync/eerste-sync.ts`), na handmatig �
 start geen eigen reeks. Een account dat al bij een ANDER bureau staat, wordt sinds 11 december 2026 gewoon een eigen
 klant van dit bureau (gedeelde accounts, hieronder): de ontdekking en de accountlijst kijken alleen naar rijen van het
 eigen bureau, er is geen `ander_bureau` meer. Uitleg, beslistabellen en de open vragen (A6: de quota laat conservatief gerekend geen
-ruimte meer voor bestaande klanten op Explorer-toegang): `docs/google-accountkeuze.md`, "Automatisch toevoegen".
+ruimte meer voor bestaande klanten op Explorer-toegang; met Basic sinds 11 december 2026 opgelost, `BESTAANDE_KLANTEN_BINNEN_QUOTA`
+86): `docs/google-accountkeuze.md`, "Automatisch toevoegen".
 
 ## Auto-Apply: bijna alles uit
 
@@ -555,7 +557,9 @@ paginaweergaven; de gebruiker zag daarna de ruwe 429.
 
 - Wat nog live gaat (Verbinding testen, de accountlijsten van Instellingen bij openen, vier audit-instellingen van de
   Second Opinion) valt onder één dagplafond (`LIVE_PLAFOND_PER_QUOTUMDAG` in `lib/sync/quotum.ts`, teller in
-  `alerts_log` via `lib/sync/live-plafond.ts`), nooit in het venster van de nachtsync. Koppelen, MCC kiezen,
+  `alerts_log` via `lib/sync/live-plafond.ts`). Sinds 11 december 2026 is er geen voorrangsvenster van de nachtsync meer
+  (de nachtsync draait per accounttijdzone, verspreid over de dag); `nietNuWanneer` noemt alleen nog de volgende
+  quotumdag (09:00 Nederlandse tijd). Koppelen, MCC kiezen,
   accounts toevoegen en de syncs hebben hun eigen rem.
 - **Het plafond is geen harde grens.** Reserveren gebeurt vooraf met een schatting; de accountlijst zonder MCC
   reserveert 1 + het aantal accounts dat het geheugen van de ontdekking kent (hoogstens 100) en zet na afloop het
@@ -563,8 +567,7 @@ paginaweergaven; de gebruiker zag daarna de ruwe 429.
   de som achteraf boven het plafond uitkomen, en bij gelijktijdige bureaus is dat verschil per bureau. Klein naast de
   2.880, maar wie het plafond verlaagt of de lijst duurder maakt, rekent dit mee. "Eens per dag" (de audit-
   instellingen) telt NA de eigen reservering: twee gelijktijdige lezingen kunnen elkaar allebei weigeren, nooit
-  allebei lezen. Het venster van de nachtsync hangt aan één vast tijdstip (`NACHTSYNC_SCHEMA`); taak 33 (nachtsync
-  per tijdzone) moet `nachtsyncVenster` en `nietNuWanneer` meenemen.
+  allebei lezen.
 - De Second Opinion zet een onderdeel dat vandaag niet live gelezen kon worden op "Niet beoordeeld" met één vaste
   zin (`INSTELLING_NIET_OPGEHAALD`): geen Google-tekst en geen quotumstatus, ook niet in de audit, de PDF of
   `second_opinion_runs.context`. De echte reden staat in de log.
@@ -627,6 +630,36 @@ node scripts/check-datavolledig.mjs --json pad.json
 
 Exit 0 volledig, 1 een gat (met klant en dataset), 3 niet gemeten. Draai hem na een nacht met de nieuwe sync en vóór de
 hertest van de analyses: pas bij 0 is er geen excuus meer.
+
+## Nachtsync per accounttijdzone
+
+Besluit eigenaar (11 december 2026, taak 33, met Basic-toegang): elk Google-account synct rond 03:00-05:00 in zijn EIGEN
+tijdzone (`customer.time_zone`), zodat gisteren daar afgesloten is. Automatisch, geen keuze voor de gebruiker. Regels en
+voorbeelden in de kop van `lib/sync/nacht-tijdzone.ts` (zuiver); de lezer `lib/sync/nacht-stand-lezen.ts` (alleen SELECTs).
+
+- **Elk uur.** `/api/sync/cron` staat op `"7 * * * *"` (`NACHTSYNC_SCHEMA`, vercel.json; was `"15 8 * * *"`). Per uurrun
+  doet een klant mee als het lokaal 03:00-05:00 is en hij voor de lokale datum van vandaag nog geen geslaagde (of deels
+  geslaagde) run heeft (twee kansen per nacht), of via het VANGNET: meer dan 27 uur geen geslaagde run en de laatste
+  poging minstens 6 uur geleden. Een onleesbare stand: geen Google-klant (anders viel iedereen onder het vangnet).
+  Handmatig iedereen tegelijk: `?alle=true`.
+- **De tijdzone** komt uit de maandvraag FROM customer (0 operaties) en staat op de rij van de maandlaag in
+  `sync_runs.dataset_results` (`laag.tijdzone`): geen migratie. Zonder bekende tijdzone `Europe/Amsterdam`. De sync rekent
+  "vandaag" (de einddatum, `getDateRange13Months`) in die tijdzone; de eerste sync van een account nog in UTC.
+- **Quotum per quotumdag van Google** (middernacht Pacific, `quotumDagStart`): na een 429 op het dagquotum deze quotumdag
+  start er tot de reset geen Google-klant (`quotumOpDezeQuotumdag`), en de cron start niet meer dan
+  `NACHTSYNC_OPERATIES_PER_QUOTUMDAG` (15.000 - overdag - ontdekking - live plafond = 12.776; geschat uit de cronruns
+  sinds de reset, `begrensOpQuotumdag`). `MAX_EERSTE_SYNCS_PER_NACHT` geldt per uurrun.
+- **De kanaalronde** (Meta, LinkedIn, Microsoft) één keer per dag, in de uurrun van 02:07 UTC (`KANAAL_UUR_UTC`). De
+  niet-gekoppelden krijgen hun statusrij ook alleen dan.
+- **De ontdekking** elk uur gepland (`"2 * * * *"`), per bureau één keer per lokale dag in het uur vóór de nachtsync
+  (02:00-03:00 in de bureautijdzone: de meest voorkomende accounttijdzone van zijn klanten), zelfde vangnet.
+- **Code Rood** staat nog steeds niet in vercel.json. Wie hem plant: elk uur na de nachtsync (bijvoorbeeld `"50 * * * *"`)
+  met `?na_nachtsync=true` (alleen de klanten die het afgelopen uur synchroniseerden).
+- **Live lezingen**: geen voorrangsvenster meer (`nachtsyncVenster` is weg); alleen het dagplafond.
+- **Overgang** zonder dubbele of gemiste dag: de sleutel is de lokale datum (Amsterdam ~18 uur na de laatste run van
+  08:15 UTC, Los Angeles ~27 uur, Tokio 10 uur); de vensters van de sync zijn zelfherstellend (30 dagen naloop).
+- Toets: `lib/sync/__nacht_tijdzone_test.ts` (ook syncClient tegen de nep-API). Na de eerste nacht na te kijken met een
+  SELECT: `nachtplanning` in het antwoord van de cron (Vercel-logs), en per klant een run rond 03:00 lokaal.
 
 ## De browser-rookproef
 
@@ -869,8 +902,9 @@ zonder `dry_run` telt wel als gepland, want die draait het geplande pad. `create
 { "path": "/api/cron/trigger-sops", "schedule": "45 8-11 * * *" }
 ```
 
-Vier invocaties, om 08:45, 09:45, 10:45 en 11:45 UTC: na de dagsync van 08:15 (`/api/sync/cron`, klaar
-om 08:25), elk een analyse (`limit` 1). Tot 8 december 2026 stond hier `20 5-8`, na de dagsync van toen
+Vier invocaties, om 08:45, 09:45, 10:45 en 11:45 UTC: na de nachtsync van de Europese accounts (sinds 11 december 2026
+per accounttijdzone rond 03:00 lokaal, 01:07-03:07 UTC; tot dan 08:15 UTC), elk een analyse (`limit` 1). Een account
+ten westen daarvan synct later op de dag; zijn analyse wacht dan op de volledigheidspoort (409, automatisch). Tot 8 december 2026 stond hier `20 5-8`, na de dagsync van toen
 (05:00); die draait nu na de reset van het Google Ads-dagquotum (kop van `lib/sync/quotum.ts`). Twee dingen zijn daarvoor veranderd. De route heeft
 `maxDuration` 800 (het maximum van Vercel Pro met Fluid Compute; het plan staat niet in de repo, maar
 `/api/sync/cron` draait al met 600 en dat deployt niet op Hobby), omdat hij wacht op analyse-routes met

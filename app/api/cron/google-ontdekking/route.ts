@@ -1,5 +1,9 @@
-// De dagelijkse Google-ontdekking (besluit eigenaar 8 december 2026), om 08:05 UTC: na de reset van het Google-
-// dagquotum en tien minuten vóór de dagsync van 08:15 (ONTDEKKING_SCHEMA in lib/sync/quotum.ts, met de reden). Per bureau met een ACTIEVE Google-koppeling: nieuwe actieve accounts onder het MCC worden
+// De dagelijkse Google-ontdekking (besluit eigenaar 8 december 2026). Sinds 11 december 2026 (taak 33, nachtsync per
+// accounttijdzone) draait de route ELK UUR (ONTDEKKING_SCHEMA "2 * * * *" in lib/sync/quotum.ts, met de reden) en
+// ontdekt hij per bureau één keer per lokale dag, in het uur vóór zijn nachtsync: [02:00, 03:00) in de tijdzone van het
+// bureau (de meest voorkomende accounttijdzone van zijn klanten), plus een vangnet na 27 uur (ontdekkingKeuze in
+// lib/sync/nacht-tijdzone.ts; de stand uit leesOntdekPlanning, alleen SELECTs). Tot dan om 08:05 UTC voor alle bureaus.
+// Met ?agency_id= of ?alle=true (handmatig) zonder die planning. Per bureau met een ACTIEVE Google-koppeling: nieuwe actieve accounts onder het MCC worden
 // klant, gesloten of verdwenen klanten worden gemarkeerd (nooit verwijderd), en een account dat een mens
 // oversloeg of uitzette blijft zo. De nacht raakt het MCC nooit aan. Alle regels staan in
 // lib/tenancy/google-automatisch.ts (ontdekAlleBureaus); deze route doet alleen HTTP.
@@ -10,6 +14,8 @@
 import { NextRequest } from "next/server";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { ontdekAlleBureaus } from "@/lib/tenancy/google-automatisch";
+import { leesOntdekPlanning } from "@/lib/sync/nacht-stand-lezen";
+import { ontdekkingKeuze } from "@/lib/sync/nacht-tijdzone";
 
 export const dynamic = "force-dynamic";
 // Geen nieuw bureau meer na 240 s (NACHT_STOP_MS), elk bureau hoogstens 45 s; juridisch G8: <= 600.
@@ -29,7 +35,19 @@ export async function GET(request: NextRequest) {
   const agencyId = request.nextUrl.searchParams.get("agency_id");
   if (agencyId !== null && !/^[0-9a-f-]{36}$/i.test(agencyId)) return Response.json({ error: "agency_id is geen uuid" }, { status: 400 });
   const droog = request.nextUrl.searchParams.get("dry_run") === "true";
-  const uit = await ontdekAlleBureaus(db, { agencyId, droog });
+  // De planning per bureau-tijdzone, behalve bij een gericht bureau of ?alle=true (handmatig).
+  let alleenBureaus: string[] | undefined;
+  let wachten = 0;
+  if (agencyId === null && request.nextUrl.searchParams.get("alle") !== "true") {
+    const planning = await leesOntdekPlanning(db);
+    // Dicht bij twijfel: zonder stand zou elk bureau onder het vangnet vallen en elk uur ontdekken.
+    if (planning.fout) return Response.json({ error: "planning van de ontdekking niet te lezen" }, { status: 500 });
+    const keuze = ontdekkingKeuze(Date.now(), planning.bureaus);
+    alleenBureaus = keuze.draaien;
+    wachten = keuze.wachten.length;
+    if (alleenBureaus.length === 0) return Response.json({ timestamp: new Date().toISOString(), ok: true, droog, bureaus: [], doorgeschoven: [], wachten, planning: "tijdzone" });
+  }
+  const uit = await ontdekAlleBureaus(db, { agencyId, droog, alleenBureaus });
   if (!uit.ok) return Response.json({ error: uit.error ?? "ontdekking mislukt" }, { status: 500 });
-  return Response.json({ timestamp: new Date().toISOString(), ...uit });
+  return Response.json({ timestamp: new Date().toISOString(), ...uit, wachten, planning: alleenBureaus ? "tijdzone" : "alle" });
 }

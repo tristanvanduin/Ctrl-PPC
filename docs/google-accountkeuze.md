@@ -206,15 +206,18 @@ migratie 124 (GEDRAAID op 9 december 2026). Tests: `lib/tenancy/__google_automat
 ### De keten
 
 ```
-OAuth-callback (ongewijzigd)        Instellingen (direct erna)                        Dagelijks
-  bewaarKoppeling                     POST /api/connections/google-ads/automatisch      08:05 UTC /api/cron/google-ontdekking
-  bepaalMccNaKoppelen (8 s)  ──▶      MCC nog leeg? opnieuw beslissen; ontdekking;      per bureau met actieve koppeling:
+OAuth-callback (ongewijzigd)        Instellingen (direct erna)                        Elk uur (per tijdzone)
+  bewaarKoppeling                     POST /api/connections/google-ads/automatisch      :02 /api/cron/google-ontdekking
+  bepaalMccNaKoppelen (8 s)  ──▶      MCC nog leeg? opnieuw beslissen; ontdekking;      per bureau, 02:00-03:00 lokaal:
   redirect google_mcc=<uitkomst>      eerste sync: planEersteSync, in after()            ontdekking (aanleiding nacht)
-                                                                                       08:15 UTC /api/sync/cron
+                                                                                       :07 /api/sync/cron, per account
+                                                                                       03:00-05:00 lokaal
 ```
 
-Het tijdstip van de ontdekking (`ONTDEKKING_SCHEMA` in `lib/sync/quotum.ts`, met de reden): na de reset van het
-Google-dagquotum (08:00 UTC in de winter, 07:00 in de zomer) en ermee klaar vóór de dagsync (maxDuration 300 s).
+Het tijdstip van de ontdekking (`ONTDEKKING_SCHEMA` in `lib/sync/quotum.ts`, met de reden): sinds 11 december 2026
+(taak 33, nachtsync per accounttijdzone) elk uur gepland, per bureau één keer per lokale dag in het uur vóór zijn
+nachtsync (02:00-03:00 in de tijdzone van het bureau; `ontdekkingKeuze` in `lib/sync/nacht-tijdzone.ts`). Van 9 tot 11
+december om 08:05 UTC, na de reset van het Google-dagquotum en klaar vóór de toenmalige dagsync van 08:15 UTC.
 Tot de merge met de quotumreparatie van main (9 december 2026) stond hij op 04:40, vóór de toenmalige nachtsync van
 05:00; dat lag vóór de reset.
 
@@ -327,7 +330,7 @@ nachtsync meet dan 46; met de afronding blijft `OPERATIES_PER_NACHTSYNC` gelijk.
   minstens 120 s over om na de marge van 130 s nog een sync te starten: met 300 s ging de derde klant na twee
   syncs van een paar minuten stil naar de nacht, terwijl het scherm al "loopt" had gezegd). Wat niet past, gaat met de reden naar de nacht; het
   blok Automatisch zegt het met `eersteSyncTekst`. 's Nachts en bij een droge run plant de ontdekking geen eerste
-  sync: de dagsync van 08:15 UTC neemt ze mee.
+  sync: de nachtsync per accounttijdzone neemt ze mee (tot 11 december 2026 de dagsync van 08:15 UTC).
 - `MAX_EERSTE_SYNCS_PER_NACHT` = 2 (30% van 2.880 gedeeld door 304; was 3 met 284): de dagsync neemt platformbreed
   hoogstens twee NOOIT GEPROBEERDE
   klanten mee (`begrensEersteSyncs`, geen `last_successful_sync_at` en geen `last_sync_at`); de rest staat de
@@ -400,6 +403,7 @@ nachtsync meet dan 46; met de afronding blijft `OPERATIES_PER_NACHTSYNC` gelijk.
 5. De eerste sync na automatisch toevoegen: in de Vercel-logs `[eerste-sync] bureau ...` na de POST automatisch,
    en `sync_runs` met `triggered_by = 'eerste_sync'` voor hoogstens 3 klanten (de duurste), binnen de 400 s van
    de route.
-6. De cron in de Vercel-logs om 08:05 UTC, daarna de dagsync van 08:15 met de uitgestelde eerste syncs.
+6. De ontdekking in de Vercel-logs in het uur vóór de nacht van het bureau (02:xx lokaal), daarna de nachtsync van
+   03:07 lokaal met de uitgestelde eerste syncs (`nachtplanning` in het antwoord van de cron).
 7. 390 px op `/settings` met de lijsten "Niet actief", "Overgeslagen" en "Gemarkeerd"; `check-kaartoverloop.mjs` en de lint-ratel. Stap 2 (de handmatige keuze) toont geen accounts die
    al in "Niet actief" of "Overgeslagen" staan; het MCC staat alleen in het blok Automatisch.

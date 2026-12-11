@@ -155,8 +155,9 @@ een rij zonder klant zou het account in de unieke index vasthouden. Wie de gesch
 - **Klantkant**: de domeinen en het hoofddomein komen uit `google_ads_ad_meta`, de merknamen uit de zoekwoorden van de
   merkcampagnes (`ads_keyword_inventaris`, `isMerkCampagne`, zonder campagnes op concurrenten: "Concurrenten",
   "Competitor", "Conquest"), de valuta uit `accounts`. NIET: de **tijdzone** van de klant
-  (de sync bewaart de tijdzone van het Google-account niet; nodig: een kolom in de sync, bijvoorbeeld bij de
-  bureau-tijdzone van taak 33) en zijn **telefoonnummer** (geen bron in de database). Tot dan telt tijdzone alleen als
+  (sinds 11 december 2026, taak 33, bewaart de sync de tijdzone van het Google-account in `sync_runs.dataset_results`,
+  `laag.tijdzone` op de rij van de maandlaag, te lezen met `leesNachtStand` in `lib/sync/nacht-stand-lezen.ts`; de
+  matcher leest hem nog niet) en zijn **telefoonnummer** (geen bron in de database). Tot dan telt tijdzone alleen als
   beide kanten hem hebben, dus nooit. Een klant zonder Google-advertenties heeft geen domein en krijgt hoogstens een
   voorstel op naam.
 - **Geen volledige Public Suffix List** (`domein.ts`): er staat geen PSL-pakket in de dependencies; de korte lijst is

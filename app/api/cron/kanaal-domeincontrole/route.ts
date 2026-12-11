@@ -6,7 +6,7 @@
 // NIET GEPLAND. Er staat bewust geen regel in vercel.json: zonder migratie 137 doet hij niets, en de eerste ronde
 // met echte koppelingen hoort met de eigenaar erbij. Aanzetten (na 137 en na akkoord) met deze regel in `crons`:
 //   { "path": "/api/cron/kanaal-domeincontrole", "schedule": "40 9 * * 1" }
-// (maandag 09:40 UTC: na de Google-ontdekking van 08:05 en de dagsync van 08:15, buiten het venster van de analyses).
+// (maandag 09:40 UTC: na de Europese nachtsync en de kanaalronde van 02:07 UTC, buiten het venster van de analyses).
 //
 // CRON_SECRET fail-closed, zoals app/api/cron/google-ontdekking. ?vernieuwen=false vergelijkt alleen wat de catalogus
 // al weet (geen aanvraag bij een platform). Het antwoord noemt geen namen of domeinen.

@@ -130,7 +130,7 @@ const api = readFileSync("lib/api/google-ads.ts", "utf8");
   check("P7 PMax-zoektermen: kosten, alleen PMax, geen zoekwoordsegment", /FROM campaign_search_term_view/.test(pmax) && /metrics\.cost_micros/.test(pmax) && /'PERFORMANCE_MAX'/.test(pmax) && !/segments\.keyword/.test(pmax));
   check("P7 de campagnevraag: biedstatus, primaire status, aanbevolen budget", /campaign\.bidding_strategy_system_status/.test(api) && /campaign\.primary_status_reasons/.test(api) && /campaign_budget\.recommended_budget_amount_micros/.test(api) && /campaign_budget\.has_recommended_budget/.test(api));
   check("P7 de meetinstellingen in de maandvraag FROM customer (0 operaties)", /const ACCOUNT_INSTELLING_VELDEN = `customer\.auto_tagging_enabled,[\s\S]*conversion_tracking_status[\s\S]*call_reporting_enabled/.test(api)
-    && /customer\.currency_code,\s*\$\{ACCOUNT_INSTELLING_VELDEN\}\s*segments\.month/.test(api));
+    && /customer\.currency_code,\s*(customer\.time_zone,\s*)?\$\{ACCOUNT_INSTELLING_VELDEN\}\s*segments\.month/.test(api)); // time_zone: taak 33, ook 0 operaties
   check("P7 het laatste signaal in de lijst van conversieacties, client_type in change_event, beoordeling in ad_group_ad en asset_group_asset",
     /metrics\.conversion_last_received_request_date_time\s*FROM conversion_action/.test(api) && /change_event\.client_type/.test(api)
     && /ad_group_ad\.policy_summary\.approval_status/.test(api) && /asset_group_asset\.policy_summary\.approval_status/.test(api) && /ad_group_criterion\.user_list\.user_list/.test(api)

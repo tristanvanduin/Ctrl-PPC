@@ -33,7 +33,7 @@ import {
   automatischFoutTekst, automatischSamenvatting, beperktTekst,
   gemarkeerdReden, googleIdMetStreepjes, googleStatusLabel, inStapTwee, isGeslotenStatus, legeAccountsTekst, mccKeuzeTekst,
   mccRegelTekst, nietActiefReden, opslaanSamenvatting, overgeslagenReden, pastBijZoek, standSamenvatting, zoekveldNodig,
-  MAX_SYNC_ALLE, syncBelofte, DAGSYNC_UTC,
+  MAX_SYNC_ALLE, syncBelofte, DAGSYNC_MOMENT,
 } from "@/lib/tenancy/google-accountkeuze-tekst";
 import { useAccess } from "@/lib/auth/use-access";
 
@@ -445,7 +445,7 @@ export function GoogleAccountsSectie({ openMccKeuze, automatischNaKoppelen = fal
               Na het koppelen kiest Ctrl PPC je MCC en voegt het elk actief account (status actief, geen MCC of
               testaccount, kosten in de laatste 90 dagen) toe als klant van je bureau. Van een nieuwe klant haalt Ctrl
               PPC de cijfers de eerste keer meteen op de achtergrond op (een paar accounts per keer, de rest bij de
-              dagelijkse synchronisatie), daarna elke dag ({DAGSYNC_UTC}). Elke dag, vlak daarvoor, komen ook nieuwe
+              dagelijkse synchronisatie), daarna elke nacht ({DAGSYNC_MOMENT}). Elke nacht, vlak daarvoor, komen ook nieuwe
               actieve accounts erbij; gesloten of verdwenen accounts worden gemarkeerd en niet meer gesynchroniseerd,
               met behoud van hun historie. Een account dat je uitzet of overslaat, voegen we niet opnieuw toe. Een
               klant in Ctrl PPC is precies één Google Ads-account van je bureau, met alleen de cijfers die je eigen

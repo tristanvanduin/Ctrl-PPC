@@ -15,8 +15,10 @@ import {
 import { logger } from "@/lib/logger";
 import { sorteerOpStaleness, verdeelTijdbudget, begrensEersteSyncs, GOOGLE_GELIJKTIJDIG } from "@/lib/sync/cron-planning";
 import { draaiGoogleRonde, type GoogleKlantUitkomst } from "@/lib/sync/cron-google";
-import { dagquotumOp, cronQuotumZin, noteerQuotumUitgesteld } from "@/lib/sync/quotum";
-import { MAX_EERSTE_SYNCS_PER_NACHT } from "@/lib/tenancy/google-accountkeuze-tekst";
+import { dagquotumOp, cronQuotumZin, noteerQuotumUitgesteld, quotumOpDezeQuotumdag, NACHTSYNC_OPERATIES_PER_QUOTUMDAG } from "@/lib/sync/quotum";
+import { MAX_EERSTE_SYNCS_PER_NACHT, OPERATIES_PER_NACHTSYNC, OPERATIES_PER_SYNC } from "@/lib/tenancy/google-accountkeuze-tekst";
+import { nachtsyncKeuze, begrensOpQuotumdag, kanaalUur, KANAAL_UUR_UTC, type NachtReden, type NachtWacht } from "@/lib/sync/nacht-tijdzone";
+import { leesNachtStand, leesCronRunsDezeQuotumdag, leesQuotumOpRijen } from "@/lib/sync/nacht-stand-lezen";
 import { eis, dataFoutNaarResponse } from "@/lib/analysis/db-veilig";
 
 /**
@@ -32,7 +34,7 @@ import { eis, dataFoutNaarResponse } from "@/lib/analysis/db-veilig";
  * tijdbudget), daarna de kanaalkoppelingen (Meta/LinkedIn/Microsoft) via exact dezelfde runs
  * als de handmatige routes (lib/sync/kanaal-runs.ts), in hun eigen venster. Beide vensters
  * tellen vanaf de INVOCATIESTART en liggen binnen maxDuration; wat niet meer past wordt als
- * "doorgeschoven" gerapporteerd en staat door de staleness-volgorde de volgende nacht vooraan.
+ * "doorgeschoven" gerapporteerd en staat door de staleness-volgorde de volgende uurrun vooraan (in het nachtvenster de tweede kans, daarna het vangnet).
  * De verdeling en de pool staan in lib/sync/cron-planning.ts, met de reden erbij (zeventig
  * klanten, tien minuten). Een garantie tegen maxDuration midden in een run is het niet -- een
  * Meta-daily kost in het slechtste geval meer dan de eindmarge (elf async-rapportjobs met elk
@@ -40,13 +42,17 @@ import { eis, dataFoutNaarResponse } from "@/lib/analysis/db-veilig";
  * volgende stap de bestaande queue-mechaniek (zie app/api/cron/process-action-queue) -- niet
  * een langere timeout.
  *
- * WANNEER: 08:15 UTC ("15 8 * * *" in vercel.json, NACHTSYNC_SCHEMA in lib/sync/quotum.ts; 09:15 in de
- * Nederlandse winter, 10:15 in de zomer). Tot 8 december 2026 stond hij op 05:00 UTC. Het quotum van de
- * Google Ads API hoort bij het Cloud-project (alle bureaus samen; Explorer 2.880 operaties per dag), en
- * Google gaf op 8 december om 21:33 UTC "Retry in 37583 seconds": tot 08:00 UTC, middernacht Pacific.
- * Om 05:00 UTC kon het quotum van de vorige dag dus nog op zijn, met drie uur te gaan. De bronnen en de
- * tegenstrijdigheid met de documentatie (die een glijdend venster van 24 uur noemt) staan in de kop van
- * lib/sync/quotum.ts.
+ * WANNEER: ELK UUR, op minuut 7 ("7 * * * *" in vercel.json, NACHTSYNC_SCHEMA in lib/sync/quotum.ts; taak 33,
+ * besluit eigenaar 11 december 2026). Per uurrun doen alleen de Google-accounts mee waarvoor het in hun EIGEN
+ * tijdzone (customer.time_zone) 03:00-05:00 is en die vandaag (lokaal) nog niet gedraaid hebben, plus een vangnet
+ * voor wie meer dan 27 uur niet gedraaid heeft (nachtsyncKeuze in lib/sync/nacht-tijdzone.ts, met de overgang vanaf
+ * het oude vaste tijdstip). Geen keuze voor de gebruiker. Daarna twee grenzen per QUOTUMDAG van Google (vanaf
+ * middernacht Pacific): na een 429 op het dagquotum deze quotumdag start er geen Google-klant meer
+ * (quotumOpDezeQuotumdag), en boven NACHTSYNC_OPERATIES_PER_QUOTUMDAG (geschat uit de cronruns sinds de reset) ook
+ * niet (begrensOpQuotumdag). De kanaalronde (Meta, LinkedIn, Microsoft) draait één keer per dag, in de uurrun van
+ * KANAAL_UUR_UTC (02:07 UTC: 03:07 in de Nederlandse winter, 04:07 in de zomer).
+ * Handmatig iedereen tegelijk (zoals vóór deze bouw): ?alle=true (dan ook de kanaalronde).
+ * Tot 11 december 2026 stond hij op 08:15 UTC voor iedereen (na de quotumreset), en tot 8 december op 05:00 UTC.
  *
  * QUOTUM OP: na de eerste 429 RESOURCE_EXHAUSTED op het dagquotum start de Google-ronde geen nieuwe
  * klant meer (lib/sync/cron-google.ts). De rest krijgt geen failed-run, wel een statusrij QUOTUM_OP en
@@ -55,6 +61,9 @@ import { eis, dataFoutNaarResponse } from "@/lib/analysis/db-veilig";
  */
 
 export const maxDuration = 600;
+
+/** Pas vanaf zoveel gestarte Google-klanten zonder één geslaagde volgt de stilstandmelding (zie hieronder). */
+const STILSTAND_MIN_KLANTEN = 3;
 // Het tijdbudget wordt per run verdeeld (lib/sync/cron-planning.ts): Google en de kanalen
 // krijgen elk een venster binnen maxDuration, stalest-first, drie Google-klanten tegelijk.
 
@@ -99,6 +108,10 @@ export async function GET(request: NextRequest) {
   // ?agency_id=; zonder dat blijft het gedrag platformbreed, zoals het vandaag is. Zie de kop
   // van lib/tenancy/klanten.ts.
   const agencyFilter = request.nextUrl.searchParams.get("agency_id");
+  // Handmatig iedereen tegelijk, zonder de planning per tijdzone (de quotumgrenzen per quotumdag blijven).
+  const alleNu = request.nextUrl.searchParams.get("alle") === "true";
+  const nuMs = invocatieStart;
+  const metKanalen = alleNu || kanaalUur(nuMs);
   const kandidaten = await synckandidaten(supabase, { bron: "google-ads", agencyId: agencyFilter, alleenActief: true });
 
   // Stalest-first (zie lib/sync/cron-planning.ts): wie het langst niet gesynct is gaat voor,
@@ -125,7 +138,9 @@ export async function GET(request: NextRequest) {
   // De kanaalkoppelingen (Meta/LinkedIn/Microsoft) staan los van de Google-lijst: een klant
   // kan best alleen een Microsoft-koppeling hebben. Alleen als BEIDE leeg zijn is er niets
   // te doen.
-  const { paren: alleKoppelingen, fouten: koppelingFouten } = await kanaalKoppelingen(supabase);
+  const { paren: alleKoppelingenGelezen, fouten: koppelingFoutenGelezen } = metKanalen ? await kanaalKoppelingen(supabase) : { paren: [], fouten: [] };
+  const alleKoppelingen = alleKoppelingenGelezen;
+  const koppelingFouten = koppelingFoutenGelezen;
   if (gesorteerd.length === 0 && alleKoppelingen.length === 0 && koppelingFouten.length === 0) {
     return Response.json({ error: "Geen clients met een advertentiekoppeling" }, { status: 404 });
   }
@@ -143,7 +158,59 @@ export async function GET(request: NextRequest) {
   // over. Zie lib/sync/cron-koppeling.ts.
   const actieveKoppelingen = await leesKoppelingStanden(supabase);
   const googleSplitsing = splitsOpKoppeling(gesorteerd, (k) => k.agencyId, "google", actieveKoppelingen);
-  const clients = googleSplitsing.draaien;
+
+  // ── WIE DEZE UURRUN: DE NACHT PER ACCOUNTTIJDZONE (lib/sync/nacht-tijdzone.ts) ──
+  //
+  // Alleen de gekoppelde klanten worden gepland (een niet-gekoppelde kost geen quotum en krijgt hieronder één keer per
+  // dag zijn statusrij). Is de stand niet te lezen, dan draait er GEEN Google-klant: zonder stand zou iedereen onder het
+  // vangnet vallen en elk uur opnieuw synchroniseren. Dicht bij twijfel, net als de teller van de quotumdag.
+  const nacht: {
+    modus: "tijdzone" | "alle";
+    fout: string | null;
+    venster: number;
+    vangnet: number;
+    wachten: Partial<Record<NachtWacht, number>>;
+    quotumOpTotReset: boolean;
+    quotumdag: { gestartGeschat: number; plafond: number; uitgesteld: number };
+  } = { modus: alleNu ? "alle" : "tijdzone", fout: null, venster: 0, vangnet: 0, wachten: {}, quotumOpTotReset: false, quotumdag: { gestartGeschat: 0, plafond: NACHTSYNC_OPERATIES_PER_QUOTUMDAG, uitgesteld: 0 } };
+  let gepland = googleSplitsing.draaien;
+  const redenPerKlant = new Map<string, NachtReden>();
+  if (!alleNu && gepland.length > 0) {
+    const stand = await leesNachtStand(supabase, gepland.map((k) => k.clientId), nuMs);
+    if (stand.fout) {
+      nacht.fout = `stand van de nachtsync niet te lezen (sync_runs): ${stand.fout}`;
+      gepland = [];
+    } else {
+      const keuze = nachtsyncKeuze(nuMs, gepland, stand.standen);
+      for (const d of keuze.draaien) { redenPerKlant.set(d.klant.clientId, d.reden); if (d.reden === "venster") nacht.venster++; else nacht.vangnet++; }
+      for (const w of keuze.wachten) nacht.wachten[w.reden] = (nacht.wachten[w.reden] ?? 0) + 1;
+      gepland = keuze.draaien.map((d) => d.klant);
+    }
+  }
+  let quotumdagUitgesteld: typeof gepland = [];
+  if (gepland.length > 0) {
+    const quotumRijen = await leesQuotumOpRijen(supabase);
+    const cronRuns = await leesCronRunsDezeQuotumdag(supabase, nuMs);
+    if (quotumRijen.fout || cronRuns.fout) {
+      nacht.fout = `teller van de quotumdag niet te lezen: ${quotumRijen.fout ?? cronRuns.fout}`;
+      gepland = [];
+    } else if (quotumOpDezeQuotumdag(quotumRijen.rijen, nuMs)) {
+      // Na een 429 op het dagquotum deze quotumdag: tot de reset is er niets te halen.
+      nacht.quotumOpTotReset = true;
+      quotumdagUitgesteld = gepland;
+      gepland = [];
+    } else {
+      const gebruikt = cronRuns.aantal * OPERATIES_PER_NACHTSYNC;
+      const isEerste = (k: (typeof gepland)[number]) => !laatsteSync.get(k.clientId) && !laatstePoging.get(k.clientId);
+      const begrensd = begrensOpQuotumdag(gepland, { gebruikt, plafond: NACHTSYNC_OPERATIES_PER_QUOTUMDAG, perNacht: OPERATIES_PER_NACHTSYNC, perEerste: OPERATIES_PER_SYNC, isEerste });
+      nacht.quotumdag.gestartGeschat = gebruikt;
+      quotumdagUitgesteld = begrensd.uitgesteld;
+      gepland = begrensd.draaien;
+    }
+  }
+  nacht.quotumdag.uitgesteld = quotumdagUitgesteld.length;
+  if (nacht.fout) logger.error(`[sync-cron] ${nacht.fout}; deze uurrun geen Google-klant`);
+  const clients = gepland;
   const bureauPerKlant = actieveKoppelingen === null ? null : await leesBureauPerKlant(supabase, alleKoppelingen.map((p) => p.clientId));
   const overgeslagen: OvergeslagenBureau[] = overgeslagenPerBureau("google", googleSplitsing.overgeslagen);
   const koppelingen: typeof alleKoppelingen = [];
@@ -153,8 +220,10 @@ export async function GET(request: NextRequest) {
     koppelingen.push(...splitsing.draaien);
     overgeslagen.push(...overgeslagenPerBureau(kanaal, splitsing.overgeslagen));
   }
-  for (const o of overgeslagen) logger.warn(`[sync-cron] ${o.regel}`);
-  const nietGekoppeldIds = [...googleSplitsing.overgeslagen.values()].flat().map((k) => k.clientId);
+  // De niet-gekoppelden één keer per dag (in de uurrun van de kanalen, of handmatig): elk uur dezelfde regels en
+  // statusrijen zou alleen ruis zijn.
+  if (metKanalen) for (const o of overgeslagen) logger.warn(`[sync-cron] ${o.regel}`);
+  const nietGekoppeldIds = metKanalen ? [...googleSplitsing.overgeslagen.values()].flat().map((k) => k.clientId) : [];
   const nietGekoppeldSpoor = await noteerNietGekoppeld(supabase, nietGekoppeldIds);
 
   const budget = verdeelTijdbudget({ maxDurationMs: maxDuration * 1000, kanaalParen: koppelingen.length });
@@ -246,10 +315,15 @@ export async function GET(request: NextRequest) {
     else failed++;
   }
   for (const client of google.doorgeschoven) {
-    results.push({ clientId: client.clientId, status: "doorgeschoven", rows: 0, error: "tijdbudget op; volgende nacht als eerste aan de beurt" });
+    results.push({ clientId: client.clientId, status: "doorgeschoven", rows: 0, error: "tijdbudget op; de volgende uurrun opnieuw (tweede kans in het nachtvenster, anders het vangnet)" });
   }
   for (const client of eersteSyncs.uitgesteld) {
-    results.push({ clientId: client.clientId, status: "doorgeschoven", rows: 0, error: "eerste synchronisatie uitgesteld (Google-quota: hoogstens " + MAX_EERSTE_SYNCS_PER_NACHT + " per dagsync)" });
+    results.push({ clientId: client.clientId, status: "doorgeschoven", rows: 0, error: "eerste synchronisatie uitgesteld (Google-quota: hoogstens " + MAX_EERSTE_SYNCS_PER_NACHT + " per uurrun)" });
+  }
+  for (const client of quotumdagUitgesteld) {
+    results.push({ clientId: client.clientId, status: "doorgeschoven", rows: 0, error: nacht.quotumOpTotReset
+      ? "dagquotum van Google deze quotumdag al op; na de reset (middernacht Pacific) opnieuw"
+      : "budget van de nachtsync voor deze quotumdag op; de volgende quotumdag opnieuw" });
   }
   let quotumAntwoord: { melding: string; uitgesteld: number; retrySeconden: number | null; statusFout: string | null } | null = null;
   if (google.quotum) {
@@ -265,7 +339,9 @@ export async function GET(request: NextRequest) {
   // een ander verhaal (en staat als doorgeschoven in het antwoord).
   // Bij een leeg quotum is het voorbeeld de quotumzin: dan weet wie de melding leest dat het geen storing
   // van de koppelingen is.
-  if (googleGestart > 0 && succeeded === 0) {
+  // Sinds de uurruns (taak 33) start een uurrun vaak maar een of twee klanten; één kapotte klant onder het vangnet is
+  // dan geen storing. Pas vanaf STILSTAND_MIN_KLANTEN gestarte klanten zonder één geslaagde.
+  if (googleGestart >= STILSTAND_MIN_KLANTEN && succeeded === 0) {
     await meldSyncStilstand(supabase, { totaal: googleGestart, gefaald: failed, voorbeeld: quotumAntwoord?.melding ?? results.find((r) => r.error)?.error ?? null });
   }
 
@@ -311,7 +387,10 @@ export async function GET(request: NextRequest) {
     succeeded,
     failed,
     // Doorgeschoven: tijdbudget op, of een eerste sync boven MAX_EERSTE_SYNCS_PER_NACHT.
-    doorgeschoven: google.doorgeschoven.length + eersteSyncs.uitgesteld.length,
+    doorgeschoven: google.doorgeschoven.length + eersteSyncs.uitgesteld.length + quotumdagUitgesteld.length,
+    // De planning per accounttijdzone: hoeveel in hun nachtvenster, hoeveel via het vangnet, wie wacht en waarom, en de
+    // grenzen van de quotumdag. `kanalen` draaien alleen in de uurrun van KANAAL_UUR_UTC (of met ?alle=true).
+    nachtplanning: { ...nacht, kanaalUurUtc: KANAAL_UUR_UTC, kanalenDezeRun: metKanalen, redenen: Object.fromEntries(redenPerKlant) },
     // Het dagquotum van de Google Ads API was op: zoveel klanten niet gestart, geen failed-run, statusrij
     // QUOTUM_OP. Null als het quotum niet op raakte.
     uitgesteld: google.uitgesteld.length,

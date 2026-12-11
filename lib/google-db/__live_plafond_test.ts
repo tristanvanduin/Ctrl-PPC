@@ -7,7 +7,7 @@
 // paginaweergaven, en zag de gebruiker de ruwe 429. Wat er nog live gaat, mag het quotum nooit opmaken: één plafond
 // per quotumdag, ruim onder de grens, niets in het venster van de nachtsync, en bij twijfel (teller onleesbaar) niets.
 
-import { liveLezingToegestaan, nachtsyncVenster, LIVE_PLAFOND_PER_QUOTUMDAG, LIVE_LEZING_EVENT, quotumDagStart } from "@/lib/sync/quotum";
+import { liveLezingToegestaan, nietNuWanneer, LIVE_PLAFOND_PER_QUOTUMDAG, LIVE_LEZING_EVENT, quotumDagStart } from "@/lib/sync/quotum";
 import { metLivePlafond, operatiesUitSleutel, tellerSleutel } from "@/lib/sync/live-plafond";
 import { leesAuditInstellingen, AUDIT_INSTELLINGEN_OPERATIES, INSTELLING_NIET_OPGEHAALD } from "./live-uitzondering";
 import { recordFetchFailure } from "@/lib/api/fetch-failures";
@@ -77,11 +77,10 @@ async function main() {
   const vol = liveLezingToegestaan(MIDDAG, LIVE_PLAFOND_PER_QUOTUMDAG - 2, 5);
   check("boven het plafond: niet", !vol.ok && vol.reden === "plafond");
   check("precies tot het plafond: mag", liveLezingToegestaan(MIDDAG, LIVE_PLAFOND_PER_QUOTUMDAG - 5, 5).ok);
-  const tijdensSync = liveLezingToegestaan(OCHTEND, 0, 1);
-  check("tijdens de nachtsync (08:30 UTC): niet, de nachtsync gaat voor", !tijdensSync.ok && tijdensSync.reden === "nachtsync");
-  const v = nachtsyncVenster(MIDDAG);
-  check("het venster loopt van de reset (08:00 UTC) tot 09:30 UTC", new Date(v.van).toISOString() === "2026-12-10T08:00:00.000Z" && new Date(v.tot).toISOString() === "2026-12-10T09:30:00.000Z", `${new Date(v.van).toISOString()} - ${new Date(v.tot).toISOString()}`);
-  check("om 03:00 UTC (vorige quotumdag, na zijn nachtsync): mag", liveLezingToegestaan(NACHT, 0, 1).ok);
+  // Taak 33 (11 december 2026): de nachtsync draait per accounttijdzone, elk uur; er is geen voorrangsvenster meer.
+  check("om 08:30 UTC (vroeger het venster van de vaste nachtsync): mag nu, onder het plafond", liveLezingToegestaan(OCHTEND, 0, 1).ok);
+  check("om 03:00 UTC: mag", liveLezingToegestaan(NACHT, 0, 1).ok);
+  check("boven het plafond 's middags: morgen na 09:00 (de volgende quotumdag)", nietNuWanneer("plafond", MIDDAG) === "morgen na 09:00 (Nederlandse tijd)", nietNuWanneer("plafond", MIDDAG));
   check("de teller leest de operaties terug uit de sleutel", operatiesUitSleutel(tellerSleutel("x", "gads-1", 7)) === 7 && operatiesUitSleutel("onzin") === 0);
 
   console.log("2. De teller: reserveren, tellen, weigeren");
@@ -100,7 +99,7 @@ async function main() {
     const d = await metLivePlafond(db as never, { soort: "lijst", operaties: 2, nuMs: MIDDAG }, async () => ({ n: 5 }), (w) => 1 + w.n);
     check("het echte aantal komt na afloop in de teller (werkelijk)", d.ok && db.gebruikt() - 90 === 96, String(db.gebruikt()));
     const e = await metLivePlafond(db as never, { soort: "t", operaties: 1, nuMs: OCHTEND }, lees);
-    check("in het venster van de nachtsync: geen aanroep", !e.ok && e.reden === "nachtsync" && aanroepen === 2);
+    check("om 08:30 UTC (vroeger het venster van de nachtsync): gewoon een aanroep, het plafond telt", e.ok && aanroepen === 3);
   }
   {
     const db = new NepDb();
@@ -162,8 +161,11 @@ async function main() {
     db.rijen.second_opinion_runs.push({ client_id: "gads-1", created_at: new Date(MIDDAG).toISOString(), context: { liveInstellingen: eerste.stand } });
     const tweede = await leesAuditInstellingen(db as never, "gads-1", K, { getters, nuMs: MIDDAG + 3600_000 });
     check("tweede audit dezelfde dag: de stand van de eerste, geen Google", tweede.stand !== null && "bron" in tweede && tweede.bron === "eerdere_audit" && live === 4 && tweede.stand.locatie[0]?.locationName === "Netherlands");
-    const ochtend = await leesAuditInstellingen(new NepDb() as never, "gads-9", K, { getters, nuMs: OCHTEND });
-    check("tijdens de nachtsync zonder eerdere stand: geen stand, met de vaste zin (geen sync- of quotumstatus)", ochtend.stand === null && "reden" in ochtend && ochtend.reden === INSTELLING_NIET_OPGEHAALD && live === 4);
+    // Taak 33: geen venster van de nachtsync meer; het plafond is de enige weigering.
+    const volDb = new NepDb();
+    volDb.rijen.alerts_log.push({ id: "vol", event_type: LIVE_LEZING_EVENT, dedupe_key: tellerSleutel("x", null, LIVE_PLAFOND_PER_QUOTUMDAG), sent_at: new Date(OCHTEND).toISOString() });
+    const ochtend = await leesAuditInstellingen(volDb as never, "gads-9", K, { getters, nuMs: OCHTEND });
+    check("boven het plafond zonder eerdere stand: geen stand, met de vaste zin (geen sync- of quotumstatus)", ochtend.stand === null && "reden" in ochtend && ochtend.reden === INSTELLING_NIET_OPGEHAALD && live === 4);
     // Review 444566d, punt 3: een 429 op één onderdeel kwam letterlijk in `fouten`, en zo bij "Niet beoordeeld", in de
     // audit, de PDF en second_opinion_runs.context.liveInstellingen (naar de browser).
     const ruw = "Google Ads API error (429): RESOURCE_EXHAUSTED quotaError.RESOURCE_EXHAUSTED: Number of operations for explorer access, retry 61211s";

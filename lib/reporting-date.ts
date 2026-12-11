@@ -19,8 +19,8 @@
 //    dat is precies het probleem: om 00:30 Amsterdamse tijd op 1 augustus zegt UTC nog 31 juli,
 //    waardoor monthsAgo(0) op 2026-07-01 uitkomt in plaats van 2026-08-01 — een hele MAAND
 //    ernaast, elke nacht tussen middernacht en 02:00. Tot 8 december 2026 viel de dagsync daar vlak
-//    na (05:00 UTC); sindsdien draait hij om 08:15 UTC (na de quotumreset van Google, lib/sync/quotum.ts),
-//    maar handmatige syncs en analyses kunnen nog steeds in dat venster vallen.
+//    na (05:00 UTC); daarna om 08:15 UTC, en sinds 11 december 2026 per accounttijdzone rond 03:00 lokaal
+//    (lib/sync/nacht-tijdzone.ts; de sync rekent zijn eigen einddatum in die tijdzone), maar handmatige syncs en analyses kunnen nog steeds in dat venster vallen.
 //
 // DE DAGBRON VAN DE TERUGTEST
 //
@@ -65,7 +65,7 @@ export function zetDagBron(f: (() => string | null) | null): void {
  * Het moment waarop een analyse "nu" draait. Buiten een terugtest `new Date()`. Binnen een terugtest
  * met peildatum P: P om 06:00 UTC (07:00 of 08:00 in Amsterdam). Dan geven `fmt()`, de UTC-datum en
  * de Amsterdamse datum allemaal P, en `getMonth()` de maand van P. (Dit stond er ook om "na de dagsync
- * van 05:00"; die draait sinds 8 december 2026 om 08:15 UTC. De terugtest leest de data niet op het
+ * van 05:00"; die draaide sinds 8 december 2026 om 08:15 UTC en sinds 11 december per accounttijdzone. De terugtest leest de data niet op het
  * synctijdstip maar op de grenzen van lib/terugtest (P 00:00 Amsterdam), dus het uur blijft 06:00.)
  *
  * Voor de plekken die met een Date rekenen (vensters van 60 dagen, 12 maanden, de lopende maand).

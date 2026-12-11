@@ -69,6 +69,12 @@ export interface GoogleAdsMetrics {
    * customer, dus op elke rij hetzelfde, uit dezelfde vraag (0 operaties). Null als de rij ze niet had.
    */
   accountInstellingen?: AccountInstellingen | null;
+  /**
+   * customer.time_zone (IANA, bv. "Europe/Amsterdam"), alleen op de accountrijen per maand en de gefilterde accountrijen:
+   * een attribuut van customer, dus op elke rij hetzelfde, uit dezelfde vraag (0 operaties). De nachtsync per
+   * accounttijdzone (lib/sync/nacht-tijdzone.ts) leest hem uit sync_runs (`laag.tijdzone` op de rij van de maandlaag).
+   */
+  tijdzone?: string | null;
 }
 
 /**
@@ -932,6 +938,18 @@ export function isQuotaFout(e: unknown): boolean {
   return e instanceof Error && (/RESOURCE_EXHAUSTED/.test(e.message) || /\(429\)/.test(e.message));
 }
 
+/** customer.time_zone van een rij uit een vraag FROM customer, of null. */
+function tijdzoneVanRij(row: Record<string, unknown>): string | null {
+  const c = row.customer as Record<string, unknown> | undefined;
+  const tz = c?.timeZone ?? c?.time_zone;
+  return typeof tz === "string" && tz.trim() ? tz.trim() : null;
+}
+
+/** De tijdzone van het account uit de accountrijen per maand (op elke rij hetzelfde), of null. */
+export function tijdzoneUitRijen(rijen: readonly GoogleAdsMetrics[]): string | null {
+  return rijen.find((r) => r.tijdzone)?.tijdzone ?? null;
+}
+
 /** customer.currency_code van een rij uit een vraag FROM customer, of null. */
 function valutaVanRij(row: Record<string, unknown>): string | null {
   const c = row.customer as Record<string, unknown> | undefined;
@@ -962,6 +980,7 @@ export async function getAccountMetricsByMonth(
   const rows = await queryGoogleAds(credentials, customerId, `
     SELECT
       customer.currency_code,
+      customer.time_zone,
       ${ACCOUNT_INSTELLING_VELDEN}
       segments.month,
       metrics.impressions,
@@ -982,6 +1001,7 @@ export async function getAccountMetricsByMonth(
     const s = row.segments as Record<string, string>;
     return {
       currencyCode: valutaVanRij(row),
+      tijdzone: tijdzoneVanRij(row),
       accountInstellingen: accountInstellingenUitRij(row),
       date: s.month,
       impressions: m.impressions || 0,
@@ -1020,6 +1040,7 @@ async function getFilteredMetricsByPeriod(
   const baseRows = await queryGoogleAds(credentials, customerId, `
     SELECT
       customer.currency_code,
+      customer.time_zone,
       ${segment === "month" ? ACCOUNT_INSTELLING_VELDEN : ""}
       segments.${segment},
       metrics.impressions,
@@ -1071,6 +1092,7 @@ async function getFilteredMetricsByPeriod(
 
     return {
       currencyCode: valutaVanRij(row),
+      tijdzone: tijdzoneVanRij(row),
       accountInstellingen: segment === "month" ? accountInstellingenUitRij(row) : null,
       date: month,
       impressions: m.impressions || 0,

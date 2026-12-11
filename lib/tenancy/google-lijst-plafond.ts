@@ -4,8 +4,8 @@
 // MCC, zonder MCC 1 + K. Koppelen, het MCC kiezen en accounts toevoegen (PUT/POST) gaan hier NIET langs: dat zijn
 // opstelhandelingen met hun eigen rem.
 //
-// Boven het plafond (of in het venster van de nachtsync) geen aanroep: de route zegt in een rustige zin dat de lijst
-// nu niet live opgehaald wordt (lijstNietNu, met het tijdstip uit het echte venster), zonder Google-fout.
+// Boven het plafond geen aanroep: de route zegt in een rustige zin dat de lijst
+// nu niet live opgehaald wordt (lijstNietNu, met het tijdstip uit nietNuWanneer), zonder Google-fout.
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { accountsOnderManager, toegankelijkeKlanten } from "@/lib/api/google-ads";

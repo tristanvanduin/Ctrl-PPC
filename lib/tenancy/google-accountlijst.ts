@@ -34,9 +34,9 @@ import { nietNuWanneer } from "@/lib/sync/quotum";
 import { rustigFoutLichaam } from "@/lib/google-db/rustige-fout";
 
 /**
- * Wat "Verbinding testen" zegt als de live lezing van vandaag niet mag (het dagplafond of het venster van de
- * nachtsync, lib/sync/quotum.ts). Het tijdstip komt uit het echte venster (nietNuWanneer); hier stond "~09:30"
- * terwijl het venster om 10:30 Nederlandse tijd sluit (review 444566d, punt 7). Geen quotumstatus.
+ * Wat "Verbinding testen" zegt als de live lezing van vandaag niet mag (het dagplafond, lib/sync/quotum.ts; het venster
+ * van de nachtsync bestaat sinds 11 december 2026 niet meer). Het tijdstip komt uit nietNuWanneer (de volgende
+ * quotumdag van Google); vroeger stond hier een vaste "~09:30" (review 444566d, punt 7). Geen quotumstatus.
  */
 export function accountlijstNietNu(reden: string, nuMs: number = Date.now()): string {
   return `De koppeling is in orde. De lijst met accounts wordt nu niet opgehaald; probeer het ${nietNuWanneer(reden, nuMs)} opnieuw.`;

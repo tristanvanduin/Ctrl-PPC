@@ -38,6 +38,7 @@ function opAndereDag(clientId: string): Date {
 }
 import { begrensEersteSyncs } from "../sync/cron-planning";
 import { NACHTSYNC_SCHEMA, ONTDEKKING_SCHEMA } from "../sync/quotum";
+import { ONTDEKKING_VENSTER, NACHT_VAN_UUR } from "../sync/nacht-tijdzone";
 import { zonderCommentaar } from "../auth/__route_bron_hulp";
 import { isCronPath } from "../auth/roles";
 import type { AuthUser } from "../auth/server";
@@ -526,10 +527,12 @@ async function main(): Promise<void> {
     const ontdek = vercel.crons.find((x) => x.path === "/api/cron/google-ontdekking");
     check("T-AA12 maxDuration 300, gepland op ONTDEKKING_SCHEMA, onder isCronPath",
       /export const maxDuration = 300;/.test(routeBron) && ontdek?.schedule === ONTDEKKING_SCHEMA && isCronPath("/api/cron/google-ontdekking"), JSON.stringify(ontdek));
-    // Na de quotumreset (08:00 UTC in de winter, 07:00 in de zomer) en met de volle maxDuration klaar vóór de dagsync.
-    const minuut = (schema: string) => { const [m, u] = schema.split(" ").map(Number); return u * 60 + m; };
-    check("T-AA12c de ontdekking start na de quotumreset en is klaar vóór de dagsync",
-      minuut(ONTDEKKING_SCHEMA) > 8 * 60 && minuut(ONTDEKKING_SCHEMA) + 300 / 60 < minuut(NACHTSYNC_SCHEMA)
+    // Taak 33 (11 december 2026): beide elk uur; de ontdekking per bureau in het uur vóór de nachtsync (lokaal 02:00-03:00,
+    // ONTDEKKING_VENSTER), de nachtsync per account 03:00-05:00. Binnen het uur start de ontdekking eerst (minuut 2 tegen 7).
+    const minuut = (schema: string) => Number(schema.split(" ")[0]);
+    check("T-AA12c beide elk uur, de ontdekking op een eerdere minuut dan de nachtsync, en de ontdekking in het uur vóór het nachtvenster",
+      /^\d+ \* \* \* \*$/.test(ONTDEKKING_SCHEMA) && /^\d+ \* \* \* \*$/.test(NACHTSYNC_SCHEMA) && minuut(ONTDEKKING_SCHEMA) < minuut(NACHTSYNC_SCHEMA)
+        && ONTDEKKING_VENSTER.totUur === NACHT_VAN_UUR
         && vercel.crons.some((x) => x.path === "/api/sync/cron" && x.schedule === NACHTSYNC_SCHEMA), `${ONTDEKKING_SCHEMA} / ${NACHTSYNC_SCHEMA}`);
     check("T-AA12b de nachtroute raakt het MCC niet", !/bepaalMccNaKoppelen|zetKoppelingExternId|automatischNaKoppelen/.test(zonderCommentaar(routeBron)));
   }
@@ -1120,7 +1123,7 @@ async function main(): Promise<void> {
   {
     let gepland = 0;
     const x = ok(await nacht(nepDb(bureauMet([f])), deps({ onder: [K(a), K(b), K(c), K(f)], extra: { planEersteSync: async () => { gepland++; return { nu: [], nacht: [], redenen: [] }; } } })));
-    check("T-AQ5 's nachts geen eerste sync (de dagsync van 08:15 UTC neemt ze mee)",
+    check("T-AQ5 's nachts geen eerste sync (de nachtsync per accounttijdzone neemt ze mee)",
       !!x && x.toegevoegd.length === 3 && x.eersteSync.nu.length === 0 && x.eersteSync.nacht.length === 0 && gepland === 0, JSON.stringify(x));
   }
   {

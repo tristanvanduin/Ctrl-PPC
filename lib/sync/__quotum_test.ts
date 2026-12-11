@@ -19,7 +19,7 @@ import { badgeToestand, herrekendeFreshness } from "./badge-toestand";
 import { checkDataFreshness } from "./freshness";
 import { syncAntwoordStatus, syncKnopUitkomst, quotumStoptReeks } from "./sync-knop";
 import { googleAdsHttpFout, foutKern } from "../api/google-ads-fout";
-import { DAGSYNC_UTC } from "../tenancy/google-accountkeuze-tekst";
+import { DAGSYNC_MOMENT } from "../tenancy/google-accountkeuze-tekst";
 
 const { check, uitslag } = maakCheck();
 const bron = (p: string) => readFileSync(join(process.cwd(), p), "utf8");
@@ -47,11 +47,10 @@ async function main() {
   {
     const vercel = JSON.parse(bron("vercel.json")) as { crons: { path: string; schedule: string }[] };
     const sync = vercel.crons.find((c) => c.path === "/api/sync/cron");
-    check("vercel.json: /api/sync/cron om 08:15 UTC (na de reset van het dagquotum, ~08:00 UTC)", sync?.schedule === "15 8 * * *", JSON.stringify(sync));
+    // Taak 33 (11 december 2026): elk uur, per accounttijdzone (lib/sync/nacht-tijdzone.ts); niet meer het vaste 08:15 UTC.
+    check("vercel.json: /api/sync/cron elk uur op minuut 7 (nachtsync per accounttijdzone)", sync?.schedule === "7 * * * *", JSON.stringify(sync));
     check("vercel.json en NACHTSYNC_SCHEMA zijn hetzelfde", sync?.schedule === NACHTSYNC_SCHEMA);
-    const [min, uur] = NACHTSYNC_SCHEMA.split(" ").map(Number);
-    check("het schema ligt na 08:00 UTC (middernacht Pacific in de winter; 07:00 UTC in de zomer)", uur * 60 + min > 8 * 60, NACHTSYNC_SCHEMA);
-    check("de tekst op het scherm noemt hetzelfde tijdstip", DAGSYNC_UTC === `${String(uur).padStart(2, "0")}:${String(min).padStart(2, "0")} UTC`, DAGSYNC_UTC);
+    check("de tekst op het scherm noemt geen vast UTC-tijdstip meer, wel de tijdzone van het account", !/UTC/.test(DAGSYNC_MOMENT) && /tijdzone van het account/.test(DAGSYNC_MOMENT), DAGSYNC_MOMENT);
     const sops = vercel.crons.find((c) => c.path === "/api/cron/trigger-sops");
     check("de analysecron staat (nog) niet gepland (besluit eigenaar)", !sops);
     const sopsRoute = bron("app/api/cron/trigger-sops/route.ts");

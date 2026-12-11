@@ -231,6 +231,11 @@ export interface LaagInfo {
    * het detail dan toch één keer in.
    */
   detailVan?: string | null;
+  /**
+   * Alleen de maandlaag: customer.time_zone van het account (uit de maandvraag, 0 operaties; taak 33). De nachtsync per
+   * accounttijdzone (lib/sync/nacht-tijdzone.ts) en de einddatum van de sync (getDateRange13Months) lezen hem.
+   */
+  tijdzone?: string | null;
 }
 
 export interface EenheidStand {
@@ -242,6 +247,8 @@ export interface EenheidStand {
   historieVan?: string | null;
   /** Alleen de maandlaag: het vroegste begin van een geslaagde detailvraag (planHistorie met "detailVan"). */
   detailVan?: string | null;
+  /** Alleen de maandlaag: de tijdzone van het account uit de NIEUWSTE run die hem draagt. */
+  tijdzone?: string | null;
 }
 
 export type LaagStand = Map<string, EenheidStand>;
@@ -275,13 +282,16 @@ export function laagStandUitRuns(runs: ReadonlyArray<{ dataset_results?: unknown
       const datumVan = (v: unknown) => (typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);
       const historieVan = datumVan(laag?.historieVan);
       const detailVan = datumVan(laag?.detailVan);
+      const tijdzone = typeof laag?.tijdzone === "string" && laag.tijdzone.trim() ? laag.tijdzone.trim() : null;
       if (!bestaand) {
         const deelMislukt = Array.isArray(laag?.mislukt) && laag.mislukt.length > 0;
-        uit.set(naam, { volledigOp, laatsteMislukt: !succes || deelMislukt, selectie: laag?.selectie ?? null, ...(historieVan ? { historieVan } : {}), ...(detailVan ? { detailVan } : {}) });
+        uit.set(naam, { volledigOp, laatsteMislukt: !succes || deelMislukt, selectie: laag?.selectie ?? null, ...(historieVan ? { historieVan } : {}), ...(detailVan ? { detailVan } : {}), ...(tijdzone ? { tijdzone } : {}) });
       } else {
         if (volledigOp && (!bestaand.volledigOp || volledigOp > bestaand.volledigOp)) bestaand.volledigOp = volledigOp;
         if (historieVan && (!bestaand.historieVan || historieVan < bestaand.historieVan)) bestaand.historieVan = historieVan;
         if (detailVan && (!bestaand.detailVan || detailVan < bestaand.detailVan)) bestaand.detailVan = detailVan;
+        // De runs komen nieuwste eerst: een oudere run vult de tijdzone alleen aan als de nieuwere hem niet droeg.
+        if (tijdzone && !bestaand.tijdzone) bestaand.tijdzone = tijdzone;
       }
     }
   }

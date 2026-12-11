@@ -99,8 +99,9 @@
 //   { "path": "/api/cron/trigger-sops", "schedule": "45 8-11 * * *" }
 //
 // Dat is 08:45, 09:45, 10:45 en 11:45 UTC (09:45-12:45 in de winter in Nederland, een uur later in de
-// zomer): na de dagsync van 08:15 (/api/sync/cron, maxDuration 600, dus om 08:25 klaar), zodat een
-// analyse de cijfers van gisteren ziet; vier invocaties van hooguit 800 s (13 min 20 s) die elkaar niet
+// zomer): na de nachtsync van de Europese accounts (sinds 11 december 2026 per accounttijdzone rond 03:00 lokaal,
+// 01:07-03:07 UTC; tot dan 08:15 UTC), zodat een analyse de cijfers van gisteren ziet; een account in een tijdzone
+// ten westen daarvan (Amerika) synct later op de dag, en zijn analyse wacht dan op de volledigheidspoort; vier invocaties van hooguit 800 s (13 min 20 s) die elkaar niet
 // overlappen. Meer dan een cron per dag kan alleen op Pro.
 //
 // Tot 8 december 2026 stond hier "20 5-8 * * *", na de dagsync van toen (05:00 UTC). Die dagsync is

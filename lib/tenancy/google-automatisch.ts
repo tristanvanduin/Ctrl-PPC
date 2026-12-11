@@ -8,11 +8,11 @@
 // ./google-accountkeuze.ts (na koppelen); hier gebeurt alles daarna. Uitleg, beslistabellen, de beperkte
 // modus, de quota en de open vragen: docs/google-accountkeuze.md, "Automatisch toevoegen".
 //
-//   OAuth-callback (ongewijzigd)          Instellingen (direct erna)                    Dagelijks (08:05 UTC)
+//   OAuth-callback (ongewijzigd)          Instellingen (direct erna)                    Elk uur, per bureau  
 //     bepaalMccNaKoppelen        ──▶      POST /api/connections/google-ads/automatisch    GET /api/cron/google-ontdekking
 //     (8 s, verwerpt nooit)               automatischNaKoppelen: MCC nog leeg? opnieuw    ontdekAlleBureaus: per bureau
 //                                         beslissen, dan ontdekGoogleAccounts, dan de     ontdekGoogleAccounts (aanleiding
-//                                         eerste sync via planEersteSync (lib/sync/       nacht); 08:15 de dagsync
+//                                         eerste sync via planEersteSync (lib/sync/       nacht); dan de nachtsync
 //                                         eerste-sync.ts, in after() van de route)
 //
 // DE EERSTE SYNC. Er is er één: planEersteSync van lib/sync/eerste-sync.ts (dezelfde als na handmatig toevoegen,
@@ -305,7 +305,7 @@ export interface OntdekSamenvatting extends Teller {
   /**
    * De eerste sync van de toegevoegde klanten (planEersteSync): wat nu op de achtergrond loopt en wat naar de
    * nacht gaat, met de reden. Alleen na koppelen, Opnieuw zoeken of een MCC-wissel; 's nachts en droog leeg (de
-   * dagsync van 08:15 UTC neemt ze mee).
+   * nachtsync per accounttijdzone neemt ze mee, lib/sync/nacht-tijdzone.ts).
    */
   eersteSync: EersteSyncPlan;
 }
@@ -819,7 +819,7 @@ const leeg = (agencyId: string, ok: boolean, reden?: string): NachtBureau => ({
  */
 export async function ontdekAlleBureaus(
   db: SupabaseClient,
-  opties: { agencyId?: string | null; droog?: boolean; nu?: Date } = {},
+  opties: { agencyId?: string | null; droog?: boolean; nu?: Date; alleenBureaus?: readonly string[] } = {},
   deps: { ontdek?: typeof ontdekGoogleAccounts; ontdekDeps?: OntdekDeps; klok?: () => number } = {},
 ): Promise<NachtUitkomst> {
   const droog = opties.droog === true;
@@ -829,6 +829,9 @@ export async function ontdekAlleBureaus(
   if (error) return { ok: false, error: "agency_connections niet leesbaar", droog, bureaus: [], doorgeschoven: [], overgeslagenDemo: 0, kostenchecks: 0 };
   let ids = [...new Set(((data ?? []) as { agency_id: string; status: string }[]).filter((r) => r.status === "actief").map((r) => String(r.agency_id)))];
   if (opties.agencyId) ids = ids.filter((id) => id === opties.agencyId);
+  // De uurrun per bureau-tijdzone (app/api/cron/google-ontdekking, lib/sync/nacht-tijdzone.ts): alleen de bureaus
+  // waarvoor het nu het uur vóór hun nachtsync is (of die onder het vangnet vallen).
+  if (opties.alleenBureaus) { const mag = new Set(opties.alleenBureaus); ids = ids.filter((id) => mag.has(id)); }
 
   // Demobureaus overslaan (slug). Leesfout: dan geen enkel bureau (liever niets dan een demo vullen).
   let overgeslagenDemo = 0;

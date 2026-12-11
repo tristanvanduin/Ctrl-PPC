@@ -104,6 +104,7 @@ import {
   getPmaxZoektermenByMonth,
   getAutoApplyAbonnementen,
   accountInstellingenUitRijen,
+  tijdzoneUitRijen,
   getDevicePerformanceByMonth,
   getGeoPerformanceByMonth,
   getRegionPerformanceByMonth,
@@ -175,6 +176,7 @@ import {
   planHistorie, historieStart, HISTORIE_DATASETS, DETAIL_GETTERS, vanafMaand, historieBeschikbaarheid,
   type LaagInfo, type HistorieBesluit, type LaagPlan, type WekelijkseEenheid, type PoortUitkomst, type ConversieactieVenster,
 } from "./wekelijkse-laag";
+import { lokaal } from "./nacht-tijdzone";
 import { zoektermenBovenCampagne, beschrijfZoektermOverschrijding } from "./invarianten";
 import { budgetVoorMaand } from "./budget-stand";
 import { buildRegionRows, overslaanSamenvatting } from "@/lib/geo/region-rows";
@@ -278,11 +280,20 @@ function fmt(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
-export function getDateRange13Months(now: Date = new Date()): { startDate: string; endDate: string } {
-  const endDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+/**
+ * Het venster van een sync: van de 1e van de maand 14 maanden terug tot en met VANDAAG. Met `tijdzone` (de tijdzone van
+ * het account, taak 33) is "vandaag" de datum in die tijdzone, niet die van de server (UTC op Vercel): een account in
+ * Sydney dat om 03:07 lokaal synct (16:07 UTC de dag ervoor) vraagt dan tot en met zijn eigen vandaag, en "gisteren" is
+ * daar afgesloten. Zonder tijdzone (een eerste sync, of een stand zonder tijdzone): de datum van de server, zoals voorheen.
+ */
+export function getDateRange13Months(now: Date = new Date(), tijdzone?: string | null): { startDate: string; endDate: string } {
+  const [jaar, maand, dag] = tijdzone
+    ? lokaal(now.getTime(), tijdzone).datum.split("-").map(Number)
+    : [now.getFullYear(), now.getMonth() + 1, now.getDate()];
+  const endDate = `${jaar}-${String(maand).padStart(2, "0")}-${String(dag).padStart(2, "0")}`;
   // Go 14 months back to ensure we have 13 complete months + current partial
-  const startMonth = now.getMonth() + 1 - 14; // can be negative
-  const startYear = now.getFullYear() + Math.floor((startMonth - 1) / 12);
+  const startMonth = maand - 14; // can be negative
+  const startYear = jaar + Math.floor((startMonth - 1) / 12);
   const startMon = ((startMonth - 1 + 120) % 12) + 1; // normalize to 1-12
   const startDate = `${startYear}-${String(startMon).padStart(2, "0")}-01`;
   return { startDate, endDate };
@@ -785,9 +796,13 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
   const { supabase, credentials, clientId, customerId, syncType, triggeredBy } = opts;
   const vasteVenster = !!(opts.startDate && opts.endDate);
   const nuDatum = opts.nu ?? new Date();
+  // De stand van de wekelijkse laag en de maandlaag (hieronder uitgelegd) eerst: de tijdzone van het account staat erin
+  // (`laag.tijdzone` op de rij van de maandlaag, taak 33), en die bepaalt welke datum "vandaag" is.
+  const laagStand = await leesLaagStand(supabase, clientId);
+  const bekendeTijdzone = laagStand.stand.get(MAANDLAAG)?.tijdzone ?? null;
   const { startDate, endDate } = opts.startDate && opts.endDate
     ? { startDate: opts.startDate, endDate: opts.endDate }
-    : getDateRange13Months(nuDatum);
+    : getDateRange13Months(nuDatum, bekendeTijdzone);
 
   const now = nuDatum.toISOString();
   const datasetResults: DatasetResult[] = [];
@@ -812,7 +827,6 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
   // per week per account, op een vaste weekdag, plus direct na een wijziging die change_status of change_event meldt;
   // de afgesloten maanden ook wekelijks, de lopende en vorige maand elke nacht. De campagne-instellingen elke nacht.
   // De stand staat in sync_runs.dataset_results (geen eigen tabel); een niet te lezen stand betekent: alles ophalen.
-  const laagStand = await leesLaagStand(supabase, clientId);
   // Pakket 1 (lib/sync/pakket1.ts): welke tabellen van migratie 135 er zijn. Een SELECT per tabel, geen Google-verzoek;
   // zonder tabel vraagt de sync Google er niets voor (beperkte modus).
   const p1Tabellen = await bestaandeTabellen(supabase);
@@ -1734,6 +1748,11 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
   // zien dan in de nieuwste run de datum, zonder ver terug te zoeken.
   noteerLaag(datasetResults, plan, maandPlan, maandStand, selectie, now, endDate, { besluit: historiePlan, doel: historieStart(endDate), vorige: maandStand?.historieVan ?? null },
     { besluit: detailPlan, doel: historieStart(endDate), vorige: maandStand?.detailVan ?? null });
+  // De tijdzone van het account op de rij van de maandlaag (taak 33): uit de maandvraag van deze run, anders de vorige
+  // (een mislukte maandvraag wist hem niet). De volgende run en de nachtcron lezen hem (lib/sync/nacht-stand-lezen.ts).
+  const tijdzoneNu = tijdzoneUitRijen(monthlyRaw) ?? bekendeTijdzone;
+  const maandRij = datasetResults.find((x) => x.name === MAANDLAAG);
+  if (maandRij?.laag && tijdzoneNu) maandRij.laag = { ...maandRij.laag, tijdzone: tijdzoneNu };
 
   // ── Update dimension availability ──
 

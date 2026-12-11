@@ -185,7 +185,10 @@ async function main() {
   // ── De bedrading: cron en badge ───────────────────────────────────────────
   const route = zonderCommentaar(readFileSync("app/api/sync/cron/route.ts", "utf8"));
   check("de failed-reden komt uit redenZonderCredentials", /const reden = redenZonderCredentials\(actieveKoppelingen, client\.agencyId, "google"\);/.test(route));
-  check("de cron splitst Google vóór de pool", /splitsOpKoppeling\(gesorteerd, \(k\) => k\.agencyId, "google", actieveKoppelingen\)/.test(route) && /const clients = googleSplitsing\.draaien;/.test(route));
+  // Sinds de nachtsync per accounttijdzone (taak 33) plant de cron daarna alleen de gekoppelde klanten (gepland), en
+  // gaat alleen dat deel de pool in.
+  check("de cron splitst Google vóór de pool", /splitsOpKoppeling\(gesorteerd, \(k\) => k\.agencyId, "google", actieveKoppelingen\)/.test(route)
+    && /let gepland = googleSplitsing\.draaien;/.test(route) && /const clients = gepland;/.test(route));
   check("de cron splitst elk kanaal", /for \(const kanaal of \["meta", "linkedin", "microsoft"\] as const\)/.test(route) && /splitsOpKoppeling\(vanKanaal/.test(route));
   check("een leesfout van accounts slaat geen kanaal over", /bureauPerKlant === null \? null : actieveKoppelingen/.test(route));
   check("overgeslagen staat in het antwoord en in het log, per bureau", /overgeslagen: \{/.test(route) && /perBureau: overgeslagen/.test(route) && /logger\.warn\(`\[sync-cron\] \$\{o\.regel\}`\)/.test(route));

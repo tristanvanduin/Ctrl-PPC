@@ -178,12 +178,12 @@ export const MAX_SYNC_ALLE = OVERDAG_SYNCS_PER_DAG;
 export const MAX_EEN_NACHT = MAX_EERSTE_SYNCS_PER_NACHT;
 
 /**
- * Wanneer de dagelijkse Google-sync draait (/api/sync/cron, "15 8 * * *" in vercel.json; lib/sync/quotum.ts
- * NACHTSYNC_SCHEMA, een test legt ze naast elkaar). Tot 8 december 2026 was dat 05:00 UTC; nu ná de reset
- * van het dagquotum van Google (~08:00 UTC), zie de kop van lib/sync/quotum.ts. 09:15 in de Nederlandse
- * winter, 10:15 in de zomer: geen nacht meer, dus de tekst zegt "dagelijks".
+ * Wanneer de dagelijkse Google-sync draait, voor de tekst op het scherm. Sinds 11 december 2026 (taak 33) per
+ * ACCOUNTtijdzone: de cron draait elk uur (NACHTSYNC_SCHEMA in lib/sync/quotum.ts) en neemt een account mee als het
+ * daar 03:00-05:00 is (lib/sync/nacht-tijdzone.ts). Tot 11 december stond hier "08:15 UTC" (één vast tijdstip na de
+ * quotumreset), tot 8 december 05:00 UTC.
  */
-export const DAGSYNC_UTC = "08:15 UTC";
+export const DAGSYNC_MOMENT = "'s nachts rond 03:00 in de tijdzone van het account";
 
 /**
  * Wat er na het vastleggen over de eerste synchronisatie gezegd wordt, voor de `n` klanten waarvoor de
@@ -193,8 +193,8 @@ export const DAGSYNC_UTC = "08:15 UTC";
 export function syncBelofte(n: number, metKnop: boolean = n <= MAX_SYNC_ALLE): string {
   const ww = n === 1 ? "wordt" : "worden";
   const wanneer = n <= MAX_EEN_NACHT
-    ? `${ww} bij de volgende dagelijkse synchronisatie (${DAGSYNC_UTC}) voor het eerst gesynchroniseerd, met 24 maanden maandcijfers per account en campagne`
-    : `${ww} de komende dagen (vanaf ${DAGSYNC_UTC}) voor het eerst gesynchroniseerd, met 24 maanden maandcijfers per account en campagne; de dagelijkse synchronisatie heeft een vaste tijd en neemt ze dus niet allemaal in één keer mee`;
+    ? `${ww} bij de volgende dagelijkse synchronisatie (${DAGSYNC_MOMENT}) voor het eerst gesynchroniseerd, met 24 maanden maandcijfers per account en campagne`
+    : `${ww} de komende dagen (${DAGSYNC_MOMENT}) voor het eerst gesynchroniseerd, met 24 maanden maandcijfers per account en campagne; de dagelijkse synchronisatie neemt er per nacht een beperkt aantal mee`;
   const nu = metKnop
     ? " Wil je niet wachten, start dan hieronder een synchronisatie."
     : n > MAX_SYNC_ALLE
