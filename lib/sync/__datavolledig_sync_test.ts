@@ -6,6 +6,8 @@
 //   D3  de PMax-zoekcategorieën voor elke PMax-campagne met vertoningen in de opgehaalde maanden, niet alleen ENABLED
 //   D4  het detail haalt eenmalig 24 maanden in met een eigen stand (detailVan), ook als de historie al compleet is
 //   D5  de conversieacties halen mee in op een detailnacht
+//   D6  geen statusfilter op zoekwoord, advertentie of advertentiegroep in de maandvragen (review 11 december 2026)
+//   D7  detailVan wacht ook op de maandreeks van de conversieacties (review 11 december 2026)
 // Alleen de nep-API (lib/sync/__nep_api.ts), geen netwerk.
 // Draaien: tsx --tsconfig ./tsconfig.json lib/sync/__datavolledig_sync_test.ts
 
@@ -13,7 +15,7 @@ import { readFileSync } from "node:fs";
 import { installeerNepFetch, type NepVerzoek } from "./__nep_api";
 import { getVideoPlacementsByMonth, getPmaxPlacementViewByMonth, getPmaxSearchCategoriesByMonth, PLAATSINGEN_LIMIET } from "../api/google-ads";
 import { DETAIL_GETTERS, HISTORIE_GETTERS, planHistorie, historieStart } from "./wekelijkse-laag";
-import { DETAIL_DATASETS, MAANDVENSTER_GETTERS } from "./orchestrator";
+import { DETAIL_DATASETS, DETAIL_STAND_DATASETS, MAANDVENSTER_GETTERS, noteerLaag } from "./orchestrator";
 import { conversieVenster } from "./conversieacties";
 
 let passed = 0, failed = 0;
@@ -44,6 +46,50 @@ const CRED = { clientId: "a", clientSecret: "b", refreshToken: "rt-datavolledig"
   check("D1 (zelftest) de vragen worden gevonden", metVenster.every((g) => vragenIn(lichaam(g)).length > 0 || ["getGeoPerformanceByMonth", "getRegionPerformanceByMonth", "getCheckoutFunnelByMonth"].includes(g)), metVenster.filter((g) => vragenIn(lichaam(g)).length === 0).join(", "));
   check("D1 (zelftest) elke getter is gevonden", metVenster.every((g) => lichaam(g).length > 0), metVenster.filter((g) => !lichaam(g)).join(", "));
   check("D1 (zelftest) de momentopnamen houden hun filter (uitsluitingen, instellingen)", /campaign\.status/.test(lichaam("getCampaignNegatives")) && /campaign\.status = 'ENABLED'/.test(lichaam("getCampaignMetadata")));
+}
+
+// ── D6: geen statusfilter op zoekwoord, advertentie of advertentiegroep ──
+{
+  const bron = readFileSync("lib/api/google-ads.ts", "utf8");
+  const lichaam = (naam: string): string => {
+    const m = new RegExp(`export async function ${naam}\\(`).exec(bron);
+    if (!m) return "";
+    const j = bron.indexOf("\nexport ", m.index + 10);
+    return bron.slice(m.index, j < 0 ? undefined : j).split("\n").map((r) => r.replace(/^\s*\/\/.*$/, "")).join("\n");
+  };
+  // Alleen de vragen over een venster (segments.date); een tekstopzoeking van advertenties is een momentopname.
+  const vensterVragen = (g: string) => [...lichaam(g).matchAll(/`([^`]*)`/g)].map((m) => m[1]).filter((q) => /segments\.date/.test(q));
+  const getters = ["getKeywordPerformanceByMonth", "getCreativePerformanceByMonth", "getAdGroupPerformanceByMonth"];
+  const metFilter = getters.filter((g) => vensterVragen(g).some((q) => /(ad_group_criterion|ad_group_ad|ad_group)\.status\s*(=|IN\s*\()/.test(q)));
+  check("D6 geen statusfilter op zoekwoord, advertentie of advertentiegroep in de maandvragen", metFilter.length === 0, metFilter.join(", "));
+  check("D6 (zelftest) de getters zijn gevonden en vragen een venster", getters.every((g) => vensterVragen(g).length > 0));
+}
+
+// ── D7: detailVan wacht op de conversieacties ──
+{
+  check("D7 de conversiereeks hoort bij de detailstand", DETAIL_STAND_DATASETS.includes("ads_conversion_action_monthly") && DETAIL_DATASETS.every((d) => DETAIL_STAND_DATASETS.includes(d)));
+  const besluit = { historie: true, start: "2024-12-01", reden: "inhalen" } as never;
+  const resultaten = () => [
+    { name: "ads_account_monthly", rows: 1, success: true },
+    ...DETAIL_DATASETS.map((name) => ({ name, rows: 1, success: true })),
+    { name: "ads_conversion_action_monthly", rows: 0, success: false, error: "ophalen mislukt: getConversieactiesPerMaand (503)" },
+  ];
+  // Elke wekelijkse eenheid "ophalen" zonder eigen rij: noteerLaag slaat ze over (niet relevant voor de maandrij).
+  const plan = new Proxy({}, { get: () => ({ ophalen: true, reden: "test", vorigeVolledigOp: null }) }) as never;
+  const r1 = resultaten();
+  try {
+    noteerLaag(r1 as never, plan, { start: "2024-12-01", volledig: true, reden: "test" }, null, "s", "2026-12-11T03:00:00Z", "2026-12-10",
+      { besluit, doel: "2024-12-01", vorige: null }, { besluit, doel: "2024-12-01", vorige: "2025-10-01" });
+  } catch { /* de wekelijkse eenheden zonder plan: niet relevant voor de maandrij */ }
+  const laag = (r1.find((x) => x.name === "ads_account_monthly") as { laag?: { detailVan?: string } }).laag;
+  check("D7 een mislukte conversiereeks: detailVan blijft de vorige", laag?.detailVan === "2025-10-01", JSON.stringify(laag));
+  const r2 = resultaten().map((x) => x.name === "ads_conversion_action_monthly" ? { ...x, success: true, error: undefined } : x);
+  try {
+    noteerLaag(r2 as never, plan, { start: "2024-12-01", volledig: true, reden: "test" }, null, "s", "2026-12-11T03:00:00Z", "2026-12-10",
+      { besluit, doel: "2024-12-01", vorige: null }, { besluit, doel: "2024-12-01", vorige: "2025-10-01" });
+  } catch { /* idem */ }
+  const laag2 = (r2.find((x) => x.name === "ads_account_monthly") as { laag?: { detailVan?: string } }).laag;
+  check("D7 alles geslaagd: detailVan is het begin van de vraag", laag2?.detailVan === "2024-12-01", JSON.stringify(laag2));
 }
 
 async function main() {

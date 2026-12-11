@@ -10,6 +10,9 @@
 //   N17     syncClient tegen de nep-API: de maandvraag vraagt customer.time_zone, de run noteert hem op de rij van de
 //           maandlaag, en de volgende run rekent "vandaag" in die tijdzone
 //   N18     vercel.json, de cronroute en de live lezingen: elk uur, de planning per tijdzone, geen voorrangsvenster
+//   N19-N25 review 11 december 2026: eerste syncs per quotumdag en als OPERATIES_PER_SYNC geteld, bestaande klanten
+//           eerst; een deels geslaagde run krijgt de tweede kans; de inhaalregel na een gemist venster; het kanaaluur;
+//           een dagquotumfout in een deels geslaagde run; het tijdbudget; vastgelopen cronruns
 //
 // Op de code van vóór deze bouw faalt elke groep: lib/sync/nacht-tijdzone.ts bestond niet (de import faalt),
 // getDateRange13Months negeerde de tijdzone, de maandvraag vroeg customer.time_zone niet, vercel.json stond op
@@ -20,9 +23,11 @@ import { FakeSupabase } from "../decision/__fake_supabase";
 import { installeerNepFetch, maakCheck, wisKanaalEnv, type NepVerzoek } from "./__nep_api";
 import {
   nachtBesluit, nachtsyncKeuze, nachtStandUitRuns, bureauTijdzone, ontdekkingKeuze, begrensOpQuotumdag, naNachtsync, geldigeTijdzone,
-  kanaalUur, lokaal, STANDAARD_TIJDZONE, VANGNET_UUR, type NachtKlantStand,
+  kanaalUur, lokaal, STANDAARD_TIJDZONE, VANGNET_UUR, KANAAL_UUR_UTC, NACHT_VAN_UUR, NACHT_TOT_UUR, type NachtKlantStand,
 } from "./nacht-tijdzone";
-import { quotumOpDezeQuotumdag, quotumDagStart, liveLezingToegestaan, NACHTSYNC_OPERATIES_PER_QUOTUMDAG, NACHTSYNC_SCHEMA, ONTDEKKING_SCHEMA, QUOTUM_OP, LIVE_PLAFOND_PER_QUOTUMDAG } from "./quotum";
+import { quotumOpDezeQuotumdag, quotumDagStart, liveLezingToegestaan, dagquotumInRuns, NACHTSYNC_OPERATIES_PER_QUOTUMDAG, NACHTSYNC_SCHEMA, ONTDEKKING_SCHEMA, QUOTUM_OP, LIVE_PLAFOND_PER_QUOTUMDAG } from "./quotum";
+import { MAX_EERSTE_SYNCS_PER_NACHT, OPERATIES_EERSTE_SYNC_GEMETEN } from "../tenancy/google-accountkeuze-tekst";
+import { ruimVastgelopenCronRuns } from "./cron-sporen";
 import { getDateRange13Months, syncClient } from "./orchestrator";
 import { laagStandUitRuns, MAANDLAAG } from "./wekelijkse-laag";
 import {
@@ -127,8 +132,9 @@ const reden = (nu: number, s: NachtKlantStand | null) => nachtBesluit(nu, s).red
   check("N12 de ontdekking: per bureau in het uur vóór de nachtsync (02:00-03:00 lokaal), één keer per lokale dag",
     ontdek.draaien.join() === "A" && ontdek.wachten.sort().join() === "B,C", JSON.stringify(ontdek));
 
-  const b = begrensOpQuotumdag(["x", "eerste", "y", "z"], { gebruikt: 1000, plafond: 1550, perNacht: 100, perEerste: 304, isEerste: (k) => k === "eerste" });
-  check("N13 het budget per quotumdag: wat niet meer past wacht, de volgorde blijft", b.draaien.join() === "x,eerste,y" && b.uitgesteld.join() === "z", JSON.stringify(b));
+  const b = begrensOpQuotumdag(["x", "eerste", "y", "z"], { gebruikt: 1000, plafond: 1550, perNacht: 100, perEerste: 304, isEerste: (k) => k === "eerste", maxEerste: 14, eersteAlGestart: 0 });
+  // Sinds de review van 11 december 2026 gaan de bestaande klanten voor de eerste syncs.
+  check("N13 het budget per quotumdag: bestaande klanten eerst, wat niet meer past wacht", b.draaien.join() === "x,y,z" && b.uitgesteld.join() === "eerste", JSON.stringify(b));
   check("N13 het budget laat ruimte voor de syncs overdag, de ontdekking en het live plafond, en voor ruim 29 klanten",
     NACHTSYNC_OPERATIES_PER_QUOTUMDAG + OVERDAG_SYNCS_PER_DAG * OPERATIES_PER_SYNC + MAX_ONTDEK_OPERATIES_PER_NACHT + LIVE_PLAFOND_PER_QUOTUMDAG <= GOOGLE_DAGQUOTA
       && NACHTSYNC_OPERATIES_PER_QUOTUMDAG >= 29 * OPERATIES_PER_NACHTSYNC * 2, String(NACHTSYNC_OPERATIES_PER_QUOTUMDAG));
@@ -148,7 +154,7 @@ const reden = (nu: number, s: NachtKlantStand | null) => nachtBesluit(nu, s).red
     JSON.stringify(getDateRange13Months(new Date("2026-12-31T14:30:00Z"), "Pacific/Auckland")));
   check("N16 en 11 december 06:00 UTC is nog 10 december in Los Angeles", getDateRange13Months(new Date("2026-12-11T06:00:00Z"), "America/Los_Angeles").endDate === "2026-12-10");
   check("N16 lokaal(): uur en datum", lokaal(U(2026, 11, 11, 18, 7), "Asia/Tokyo").datum === "2026-12-12" && lokaal(U(2026, 11, 11, 18, 7), "Asia/Tokyo").uur === 3);
-  check("N16 de kanaalronde één keer per dag (02:07 UTC)", kanaalUur(U(2026, 11, 12, 2, 7)) && !kanaalUur(U(2026, 11, 12, 3, 7)));
+  check("N16 de kanaalronde één keer per dag (10:07 UTC)", kanaalUur(U(2026, 11, 12, 10, 7)) && !kanaalUur(U(2026, 11, 12, 2, 7)));
 }
 
 // ── N17: syncClient tegen de nep-API ─────────────────────────────────────────
@@ -228,7 +234,104 @@ async function keten(): Promise<void> {
   check("N18 geen voorrangsvenster meer voor live lezingen: 08:30 UTC mag (vroeger 'nachtsync')", liveLezingToegestaan(U(2026, 11, 10, 8, 30), 0, 1).ok);
 }
 
-keten().then(() => {
+
+// ── N19-N25: review 11 december 2026 ─────────────────────────────────────────
+async function review() {
+  const lees = (p: string) => readFileSync(p, "utf8");
+  // N19: eerste syncs per quotumdag. Een bureau koppelt om 09:00 UTC (na de reset) een MCC met 100 nieuwe accounts; de
+  // cron draait elk uur. De teller rekent elke eerdere eerste sync als OPERATIES_PER_SYNC (sync_type backfill).
+  {
+    const nieuw = Array.from({ length: 100 }, (_, i) => `n${String(i).padStart(3, "0")}`);
+    const gedaan = new Set<string>();
+    let runs = 0, eerste = 0, echt = 0;
+    for (let uur = 0; uur < 7; uur++) {
+      const klanten = nieuw.filter((k) => !gedaan.has(k));
+      const gebruikt = (runs - eerste) * OPERATIES_PER_NACHTSYNC + eerste * OPERATIES_PER_SYNC;
+      const b = begrensOpQuotumdag(klanten, { gebruikt, plafond: NACHTSYNC_OPERATIES_PER_QUOTUMDAG, perNacht: OPERATIES_PER_NACHTSYNC, perEerste: OPERATIES_PER_SYNC, isEerste: () => true, maxEerste: MAX_EERSTE_SYNCS_PER_NACHT, eersteAlGestart: eerste });
+      for (const k of b.draaien) { gedaan.add(k); runs++; eerste++; echt += OPERATIES_PER_SYNC; }
+    }
+    check("N19 zeven uurruns met nieuwe accounts: hoogstens MAX_EERSTE_SYNCS_PER_NACHT eerste syncs per quotumdag (was 14 per uur, 98)", eerste === MAX_EERSTE_SYNCS_PER_NACHT, String(eerste));
+    check("N19 en het echte verbruik (conservatief) blijft onder het budget van de quotumdag", echt <= NACHTSYNC_OPERATIES_PER_QUOTUMDAG && eerste * OPERATIES_EERSTE_SYNC_GEMETEN <= NACHTSYNC_OPERATIES_PER_QUOTUMDAG, `${echt}`);
+    // 60 nieuwe en 20 bestaande klanten, gebruikt 0: alle 20 bestaande draaien, 14 nieuwe, niets gereserveerd voor wie niet start.
+    const mix = [...Array.from({ length: 60 }, (_, i) => ({ id: `n${i}`, eerste: true })), ...Array.from({ length: 20 }, (_, i) => ({ id: `b${i}`, eerste: false }))];
+    const m = begrensOpQuotumdag(mix, { gebruikt: 0, plafond: NACHTSYNC_OPERATIES_PER_QUOTUMDAG, perNacht: OPERATIES_PER_NACHTSYNC, perEerste: OPERATIES_PER_SYNC, isEerste: (k) => k.eerste, maxEerste: MAX_EERSTE_SYNCS_PER_NACHT, eersteAlGestart: 0 });
+    check("N19 60 nieuwe en 20 bestaande: alle bestaande draaien (eerst), 14 nieuwe, de rest wacht op de grens (niet op het budget)",
+      m.draaien.filter((k) => !k.eerste).length === 20 && m.draaien.slice(0, 20).every((k) => !k.eerste) && m.draaien.filter((k) => k.eerste).length === MAX_EERSTE_SYNCS_PER_NACHT
+        && m.uitgesteld.length === 0 && m.eersteUitgesteld.length === 60 - MAX_EERSTE_SYNCS_PER_NACHT, JSON.stringify({ d: m.draaien.length, u: m.uitgesteld.length, e: m.eersteUitgesteld.length }));
+    const route = lees("app/api/sync/cron/route.ts").replace(/\/\/.*$/gm, "");
+    check("N19 de route telt eerste syncs apart en merkt ze in sync_runs",
+      /\(cronRuns\.aantal - cronRuns\.eerste\) \* OPERATIES_PER_NACHTSYNC \+ cronRuns\.eerste \* OPERATIES_PER_SYNC/.test(route) && /syncType: isEerste\(client\) \? CRON_EERSTE_SYNC_TYPE : "scheduled"/.test(route)
+        && !/begrensEersteSyncs/.test(route));
+  }
+
+  // N20: een deels geslaagde run om 03:07 krijgt om 04:07 de tweede kans, eenmalig.
+  {
+    const gisteren = { client_id: "k", started_at: "2026-12-11T02:07:00Z", status: "success", dataset_results: [] };
+    const partial = { client_id: "k", started_at: "2026-12-12T02:07:00Z", status: "partial", dataset_results: [{ name: "ads_campaign_daily", success: false, error: "503 UNAVAILABLE" }] };
+    const s1 = nachtStandUitRuns([gisteren, partial]).get("k")!;
+    check("N20 een partial om 03:07 met een mislukte dagtabel draait om 04:07 opnieuw (was 'al_gedraaid')", reden(U(2026, 11, 12, 3, 7), s1) === "venster", reden(U(2026, 11, 12, 3, 7), s1));
+    const s2 = nachtStandUitRuns([gisteren, partial, { ...partial, started_at: "2026-12-12T03:07:00Z" }]).get("k")!;
+    check("N20 na twee deels geslaagde pogingen op dezelfde lokale dag: gedraaid (de tweede kans is eenmalig)", reden(U(2026, 11, 12, 4, 7), s2) === "al_gedraaid" && reden(U(2026, 11, 12, 12, 7), s2) === "al_gedraaid");
+    const s3 = nachtStandUitRuns([gisteren, { ...partial, status: "success" }]).get("k")!;
+    check("N20 een geslaagde run om 03:07: om 04:07 niet opnieuw", reden(U(2026, 11, 12, 3, 7), s3) === "al_gedraaid");
+    check("N20 het vangnet telt een partial wel als gedraaid", reden(U(2026, 11, 13, 0, 7), s2) === "buiten_venster");
+  }
+
+  // N21: de inhaalregel. Deploy om 20:00 UTC; Tokio's venster van 12 december (18:07 UTC op 11 december) is voorbij.
+  {
+    const oudeRun = "2026-12-11T08:15:00.000Z"; // 17:15 JST op 11 december
+    const t = Array.from({ length: 40 }, (_, h) => U(2026, 11, 11, 20 + h, 7)).find((x) => nachtBesluit(x, st("Asia/Tokyo", oudeRun)).mee);
+    check("N21 Tokio na een late deploy: dezelfde ochtend om 05:07 lokaal ingehaald (was het vangnet, 27,87 uur)", t === U(2026, 11, 11, 20, 7) && nachtBesluit(t!, st("Asia/Tokyo", oudeRun)).reden === "inhaal", String(t && iso(t)));
+    const kiri = Array.from({ length: 40 }, (_, h) => U(2026, 11, 11, 20 + h, 7)).find((x) => nachtBesluit(x, st("Pacific/Kiritimati", oudeRun)).mee);
+    check("N21 Kiritimati (+14) en Etc/GMT+12: binnen 27 uur na de oude run", !!kiri && (kiri - Date.parse(oudeRun)) / 3_600_000 <= 27
+      && (Array.from({ length: 40 }, (_, h) => U(2026, 11, 11, 20 + h, 7)).find((x) => nachtBesluit(x, st("Etc/GMT+12", oudeRun)).mee)! - Date.parse(oudeRun)) / 3_600_000 <= 27);
+    check("N21 de inhaalregel houdt de herpoging-rem: een mislukte poging om 04:07 wacht 6 uur",
+      reden(U(2026, 11, 12, 5, 7), st("Europe/Amsterdam", "2026-12-11T02:07:00Z", "2026-12-12T03:07:00Z")) === "buiten_venster"
+        && reden(U(2026, 11, 12, 9, 7), st("Europe/Amsterdam", "2026-12-11T12:00:00Z", "2026-12-12T03:07:00Z")) === "inhaal");
+    check("N21 vóór het venster (00:00-03:00 lokaal) geen inhaal", reden(U(2026, 11, 12, 0, 7), st("Europe/Amsterdam", "2026-12-11T02:07:00Z")) === "buiten_venster");
+    check("N21 de ontdekking haalt niet in (die hoort vóór de nachtsync)", ontdekkingKeuze(U(2026, 11, 12, 9, 2), [{ agencyId: "A", tijdzone: "Europe/Amsterdam", laatsteRun: "2026-12-11T12:00:00Z", laatstePoging: "2026-12-11T12:00:00Z" }]).draaien.length === 0);
+  }
+
+  // N22: het kanaaluur niet in het Amsterdamse nachtvenster, en na middernacht in Amerika (winter en zomer).
+  {
+    const momenten = [U(2026, 11, 12, KANAAL_UUR_UTC, 7), U(2026, 6, 12, KANAAL_UUR_UTC, 7)];
+    check("N22 het kanaaluur valt niet in [03:00, 05:00) in Europe/Amsterdam, winter en zomer",
+      momenten.every((t) => { const u = lokaal(t, STANDAARD_TIJDZONE).uur; return u < NACHT_VAN_UUR || u >= NACHT_TOT_UUR; }), momenten.map((t) => lokaal(t, STANDAARD_TIJDZONE).uur).join());
+    check("N22 op het kanaaluur is het in Los Angeles en Honolulu al dezelfde datum als in UTC (gisteren daar afgesloten)",
+      momenten.every((t) => ["America/Los_Angeles", "Pacific/Honolulu", "America/New_York"].every((tz) => lokaal(t, tz).datum === iso(t).slice(0, 10))));
+  }
+
+  // N23: een dagquotumfout in een deels geslaagde run stopt de volgende uurruns.
+  {
+    const nu = U(2026, 11, 12, 6, 7);
+    const reset = quotumDagStart(nu);
+    const run = (fout: string, naam = "ads_campaign_daily") => ({ started_at: iso(reset + 3_600_000), dataset_results: [{ name: "ads_account_monthly", success: true }, { name: naam, success: false, error: fout }] });
+    const dag = "ophalen mislukt: getCampaignMetricsByDay (Google Ads API error (429): RESOURCE_EXHAUSTED quotaError.RESOURCE_EXHAUSTED: Too many requests. Retry in 37583 seconds.)";
+    check("N23 een partial met een dagquotumfout: quotum op deze quotumdag", dagquotumInRuns([run(dag)], nu));
+    check("N23 niet: een kort quotum, de PMax-zoekcategorieën (quotum per account), of een run van vóór de reset",
+      !dagquotumInRuns([run("RESOURCE_TEMPORARILY_EXHAUSTED 429")], nu) && !dagquotumInRuns([run(dag, "ads_pmax_search_categories")], nu)
+        && !dagquotumInRuns([{ ...run(dag), started_at: iso(reset - 60_000) }], nu));
+    const route = lees("app/api/sync/cron/route.ts").replace(/\/\/.*$/gm, "");
+    check("N23 de route leest de dagquotumfouten uit sync_runs", /leesDagquotumRunsDezeQuotumdag\(supabase, nuMs\)/.test(route) && /quotumOpDezeQuotumdag\(quotumRijen\.rijen, nuMs\) \|\| quotumRuns\.op/.test(route));
+  }
+
+  // N24/N25: vastgelopen cronruns op failed; een recente blijft lopen.
+  {
+    const sb = new FakeSupabase();
+    const nu = U(2026, 11, 12, 3, 7);
+    sb.tables.sync_runs = [
+      { id: "oud", triggered_by: "cron", status: "running", started_at: iso(nu - 3_600_000) },
+      { id: "nu", triggered_by: "cron", status: "running", started_at: iso(nu - 60_000) },
+      { id: "eerste", triggered_by: "eerste_sync", status: "running", started_at: iso(nu - 3_600_000) },
+    ];
+    await ruimVastgelopenCronRuns(sb as never, nu, 600_000);
+    const st2 = (id: string) => (sb.tables.sync_runs as Array<Record<string, unknown>>).find((r) => r.id === id)?.status;
+    check("N25 een cronrun die een uur op 'running' staat: failed; een lopende en een eerste-sync-reservering niet", st2("oud") === "failed" && st2("nu") === "running" && st2("eerste") === "running",
+      JSON.stringify(sb.tables.sync_runs));
+  }
+}
+
+keten().then(review).then(() => {
   const { passed, failed } = uitslag();
   console.log(`\nnacht-tijdzone: ${passed} geslaagd, ${failed} gefaald`);
   process.exit(failed > 0 ? 1 : 0);

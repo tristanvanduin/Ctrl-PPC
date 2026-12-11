@@ -77,3 +77,33 @@ export async function meldSyncStilstand(
     kernfeit: `Nachtcron: 0 van ${totaal} Google Ads-klanten gesynct (${gefaald} gefaald)${voorbeeld ? ` -- ${voorbeeld}` : ""}.`,
   });
 }
+
+/** Zoveel ruimte boven maxDuration voordat een cronrun op "running" als vastgelopen geldt. */
+export const VASTGELOPEN_MARGE_MS = 120_000;
+
+/**
+ * Cronruns die nog op "running" staan terwijl hun invocatie al voorbij maxDuration is (Vercel brak de functie af,
+ * review 11 december 2026): op failed, met de reden. Anders telde de stand (lib/sync/nacht-tijdzone.ts) ze als poging
+ * zonder uitkomst en bleef de run eeuwig "bezig". Alleen triggered_by 'cron' (de reserveringen van de eerste sync
+ * hebben hun eigen opruiming in lib/sync/eerste-sync.ts). Faalt zacht: geeft het aantal of de fout terug.
+ */
+export async function ruimVastgelopenCronRuns(
+  supabase: SupabaseClient,
+  nuMs: number,
+  maxDurationMs: number,
+): Promise<{ aantal: number; fout: string | null }> {
+  try {
+    const grens = new Date(nuMs - maxDurationMs - VASTGELOPEN_MARGE_MS).toISOString();
+    const res = await supabase.from("sync_runs")
+      .update({ status: "failed", finished_at: new Date(nuMs).toISOString(), error_summary: `afgebroken: de cronfunctie stopte op maxDuration (${Math.round(maxDurationMs / 1000)} s) terwijl deze run liep` })
+      .eq("triggered_by", "cron").eq("status", "running").lte("started_at", grens)
+      .select("id");
+    if (res.error) {
+      logger.warn(`[cron] vastgelopen runs niet opgeruimd: ${res.error.message}`);
+      return { aantal: 0, fout: res.error.message };
+    }
+    return { aantal: (res.data ?? []).length, fout: null };
+  } catch (e) {
+    return { aantal: 0, fout: e instanceof Error ? e.message : String(e) };
+  }
+}

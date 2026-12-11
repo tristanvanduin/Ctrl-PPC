@@ -2306,6 +2306,9 @@ export interface AdGroupMonthlyPerformance extends AdGroupPerformance {
 /**
  * Fetch ad group performance segmented by month for a date range.
  */
+// GEEN STATUSFILTER op advertentiegroep (review 11 december 2026): de maandcijfers over 24 maanden horen ook de nu gepauzeerde of
+// verwijderde advertentiegroepen te tellen; Google geeft historische metrics ook voor REMOVED. Met het filter telden de zoekwoorden
+// van de testklant in okt 2025 81% en in mrt 2026 77% van de Search-kosten.
 export async function getAdGroupPerformanceByMonth(
   credentials: GoogleAdsCredentials,
   customerId: string,
@@ -2325,7 +2328,6 @@ export async function getAdGroupPerformanceByMonth(
       metrics.conversions_value
     FROM ad_group
     WHERE segments.date BETWEEN '${startDate}' AND '${endDate}'
-      AND ad_group.status IN ('ENABLED', 'PAUSED')
       AND metrics.cost_micros > 0
     ORDER BY metrics.cost_micros DESC
   `);
@@ -2821,6 +2823,9 @@ export function kwaliteitVanMaand(
   return { qualityScore: null, qualityScoreBron: null, creativeQuality: null, postClickQuality: null, searchPredictedCtr: null };
 }
 
+// GEEN STATUSFILTER op zoekwoord en advertentiegroep (review 11 december 2026): de maandcijfers over 24 maanden horen ook de nu gepauzeerde of
+// verwijderde zoekwoorden te tellen; Google geeft historische metrics ook voor REMOVED. Met het filter telden de zoekwoorden
+// van de testklant in okt 2025 81% en in mrt 2026 77% van de Search-kosten.
 export async function getKeywordPerformanceByMonth(
   credentials: GoogleAdsCredentials,
   customerId: string,
@@ -2857,8 +2862,6 @@ export async function getKeywordPerformanceByMonth(
         metrics.historical_search_predicted_ctr
       FROM keyword_view
       WHERE segments.date BETWEEN '${startDate}' AND '${endDate}'
-        AND ad_group.status IN ('ENABLED', 'PAUSED')
-        AND ad_group_criterion.status = 'ENABLED'
         AND metrics.impressions > 0
       ORDER BY metrics.cost_micros DESC
     `);
@@ -3993,6 +3996,9 @@ export interface CreativePerformanceRow {
   conversionsValue: number;
 }
 
+// GEEN STATUSFILTER op advertentie (review 11 december 2026): de maandcijfers over 24 maanden horen ook de nu gepauzeerde of
+// verwijderde advertenties te tellen; Google geeft historische metrics ook voor REMOVED. Met het filter telden de zoekwoorden
+// van de testklant in okt 2025 81% en in mrt 2026 77% van de Search-kosten.
 export async function getCreativePerformanceByMonth(
   credentials: GoogleAdsCredentials,
   customerId: string,
@@ -4019,7 +4025,6 @@ export async function getCreativePerformanceByMonth(
         metrics.conversions_value
       FROM ad_group_ad
       WHERE segments.date BETWEEN '${startDate}' AND '${endDate}'
-        AND ad_group_ad.status = 'ENABLED'
         AND metrics.impressions > 0
       ORDER BY metrics.cost_micros DESC
     `);

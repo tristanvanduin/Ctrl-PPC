@@ -12,6 +12,7 @@
 import { NextRequest } from "next/server";
 import { getOpenRouterKey, fetchClientContext, saveAnalysisOutputSection } from "@/lib/analysis/helpers";
 import { callNiveau } from "@/lib/analysis/llm-router";
+import { googleTekstPoort } from "@/lib/sync/volledigheid-lezen";
 import { recordUsage, usageUitRespons } from "@/lib/analysis/o2-targets-cost";
 import { buildPeriodEvaluation, renderPeriodEvaluationSection, type PeriodHypothesis, type PeriodMonthRow } from "@/lib/analysis/period-evaluation";
 import { today as vandaag } from "@/lib/reporting-date";
@@ -165,9 +166,12 @@ ${factsSection}
 ## Gevraagde output
 Kort: (1) het oordeel over de periode in twee zinnen, (2) wat het plan was en wat ervan terechtkwam, (3) de ontwikkeling binnen de periode, (4) wat dit betekent voor de volgende periode, (5) wat er ontbrak om scherper te kunnen oordelen.`;
 
+  // De volledigheid (lib/sync/volledigheid-lezen.ts, review 11 december 2026): het Databasis-blok in de prompt en
+  // de tekstpoort op de uitvoer, zodat "data ontbreekt" alleen staat waar het waar is.
+  const poort = await googleTekstPoort(supabase, clientId, "period_evaluation");
   const response = await callNiveau("zwaar", {
     apiKey,
-    systemPrompt,
+    systemPrompt: poort.metBlok(systemPrompt),
     userMessage: `Schrijf de eindevaluatie voor client "${clientId}" over de periode ${evaluation.periodLabel}.`,
     maxTokens: 4096,
     temperature: 0,
@@ -193,7 +197,7 @@ Kort: (1) het oordeel over de periode in twee zinnen, (2) wat het plan was en wa
       period_start: periodStart,
       period_end: `${toMonth}-01`,
       section: SECTION,
-      output: response.output,
+      output: poort.bewaak(response.output),
       model_used: response.model,
       tokens_used: response.tokensUsed,
       step_number: 1,
@@ -204,5 +208,5 @@ Kort: (1) het oordeel over de periode in twee zinnen, (2) wat het plan was en wa
 
   await verbruikCredit(supabase, { clientId, label: SOP_TYPE, runKey: `period-evaluation-${clientId}-${analysisDate}` });
 
-  return Response.json({ evaluation: response.output, facts: evaluation });
+  return Response.json({ evaluation: poort.bewaak(response.output), facts: evaluation });
 }

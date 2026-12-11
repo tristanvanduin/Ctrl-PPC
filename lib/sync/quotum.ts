@@ -221,7 +221,7 @@ export const NACHTSYNC_SCHEMA = "7 * * * *";
  * keer per lokale dag, in het uur vóór de nachtsync: [02:00, 03:00) in de tijdzone van het bureau (de meest voorkomende
  * accounttijdzone van zijn klanten, lib/sync/nacht-tijdzone.ts, bureauTijdzone en ONTDEKKING_VENSTER), met hetzelfde
  * vangnet als de nachtsync. Zo komt een nieuw account binnen vóór het nachtvenster van zijn bureau, en neemt de
- * nachtsync het dezelfde nacht mee (hoogstens MAX_EERSTE_SYNCS_PER_NACHT eerste syncs per uurrun). Het budget
+ * nachtsync het dezelfde nacht mee (hoogstens MAX_EERSTE_SYNCS_PER_NACHT eerste syncs per quotumdag). Het budget
  * (MAX_ONTDEK_OPERATIES_PER_NACHT, 300) geldt per run; omdat elk bureau één keer per dag draait, blijft de som per
  * quotumdag in de buurt van wat er vroeger in één run ging.
  * Tot 11 december 2026 stond hij op 08:05 UTC, vijf minuten na de quotumreset en tien vóór de vaste dagsync van 08:15.
@@ -455,11 +455,30 @@ export function liveLezingToegestaan(_nuMs: number, gebruikt: number, gevraagd: 
 // wacht op de volgende quotumdag. Het budget is wat er van GOOGLE_DAGQUOTA over is na de syncs overdag
 // (OVERDAG_SYNCS_PER_DAG eerste syncs), de ontdekking en het live plafond: 15.000 - 6 x 304 - 300 - 100 = 12.776, ruim
 // boven de ~2.900 die 29 klanten conservatief kosten (en boven de 86 klanten van BESTAANDE_KLANTEN_BINNEN_QUOTA). Een
-// schatting per run (OPERATIES_PER_NACHTSYNC, een nooit geprobeerde klant OPERATIES_PER_SYNC), geen meting; de echte
-// stop blijft de 429 van Google (cron-google.ts), en na die 429 start de cron tot de volgende quotumdag geen
-// Google-klant meer (quotumOpDezeQuotumdag).
+// schatting per run, geen meting: een eerste sync (sync_type backfill, lib/sync/nacht-stand-lezen.ts) telt als
+// OPERATIES_PER_SYNC, elke andere cronrun als OPERATIES_PER_NACHTSYNC; bestaande klanten gaan voor de eerste syncs, en
+// eerste syncs hoogstens MAX_EERSTE_SYNCS_PER_NACHT per QUOTUMDAG (begrensOpQuotumdag; review 11 december 2026: tot dan
+// telde elke eerdere run als 100 en gold de grens per uurrun, zodat een MCC met 100 nieuwe accounts 98 eerste syncs per
+// quotumdag kon starten). De echte stop blijft de 429 van Google (cron-google.ts), en na die 429 start de cron tot de
+// volgende quotumdag geen Google-klant meer (quotumOpDezeQuotumdag, en een dagquotumfout in een run die deels slaagde:
+// dagquotumInRuns).
 export const NACHTSYNC_OPERATIES_PER_QUOTUMDAG =
   GOOGLE_DAGQUOTA - OVERDAG_SYNCS_PER_DAG * OPERATIES_PER_SYNC - MAX_ONTDEK_OPERATIES_PER_NACHT - LIVE_PLAFOND_PER_QUOTUMDAG;
+
+/**
+ * Raakte een van deze runs het DAGquotum (een dataset met een dagquotumfout, quotumVanRun in lib/sync/orchestrator.ts:
+ * de PMax-zoekcategorieën tellen niet, die hebben een quotum per account) in de huidige quotumdag? Ook bij een deels
+ * geslaagde run (lib/sync/nacht-stand-lezen.ts, leesDagquotumRunsDezeQuotumdag). Puur.
+ */
+export function dagquotumInRuns(runs: ReadonlyArray<{ started_at?: unknown; dataset_results?: unknown }>, nuMs: number): boolean {
+  const start = quotumDagStart(nuMs);
+  return runs.some((r) => {
+    const t = typeof r.started_at === "string" ? Date.parse(r.started_at) : NaN;
+    if (!Number.isFinite(t) || t < start || t > nuMs || !Array.isArray(r.dataset_results)) return false;
+    return (r.dataset_results as Array<Record<string, unknown>>).some((d) =>
+      d?.success === false && d.name !== "ads_pmax_search_categories" && typeof d.error === "string" && dagquotumOp(d.error) !== null);
+  });
+}
 
 /**
  * Is het dagquotum deze quotumdag al op geraakt? Ja als een statusrij op QUOTUM_OP staat met updated_at in de huidige

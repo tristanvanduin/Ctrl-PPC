@@ -7,7 +7,7 @@
 //   node scripts/check-datavolledig.mjs --json pad.json  alle oordelen als JSON
 //
 // Exitcode 0: elke klant volledig (wat er niet is, levert Google niet, is niet van toepassing, valt onder de
-// bewaarregel of is ouder dan het account). 1: minstens één gat (inhalen loopt of ophalen mislukt), met de klant en de
+// bewaarregel of is ouder dan het account). 1: minstens één gat (inhalen loopt, ophalen mislukt of verdacht leeg), met de klant en de
 // dataset erbij. 3: niet gemeten (geen databasegegevens of geen klant met een sync; scripts/poort-overslaan.mjs).
 //
 // Waarom: besluit eigenaar 11 december 2026, de hertest van de analyses komt pas "als de fix gemaakt is waardoor we
@@ -20,7 +20,7 @@ import { writeFileSync } from "node:fs";
 import { sql } from "./supabase-sql.mjs";
 import { slaOver } from "./poort-overslaan.mjs";
 // Rechtstreeks de .ts: node haalt de typen eraf. Het bestand is zuiver en zonder imports.
-import { VERWACHT, beoordeelVolledigheid, isGat, maandTerugVan, UITKOMST_LABEL } from "../lib/sync/volledigheid.ts";
+import { VERWACHT, beoordeelVolledigheid, isGat, maandTerugVan, profielUitTypen, UITKOMST_LABEL } from "../lib/sync/volledigheid.ts";
 
 const arg = (naam) => {
   const i = process.argv.indexOf(`--${naam}`);
@@ -65,6 +65,21 @@ const typen = {};
 for (const r of await sql(`select client_id, upper(campaign_type) as t from ads_campaign_monthly where month >= '${vloer}' and cost > 0 ${klantFilter()} group by 1, 2`)) {
   (typen[r.client_id] ??= new Set()).add(r.t);
 }
+// De dekkingstoets (VERWACHT.dekking): kosten per type per maand, en per tabel met een toets de kosten per maand.
+const kostenPerType = {};
+for (const r of await sql(`select client_id, upper(campaign_type) as t, month::text as m, sum(cost)::float as k from ads_campaign_monthly where month >= '${vloer}' and cost > 0 ${klantFilter()} group by 1, 2, 3`)) {
+  ((kostenPerType[r.client_id] ??= {})[r.t] ??= {})[r.m] = Number(r.k);
+}
+const detailKosten = {};
+for (const v of VERWACHT.filter((x) => x.dekking && x.datumkolom)) {
+  try {
+    for (const r of await sql(`select client_id, ${v.datumkolom}::date::text as m, sum(cost)::float as k from ${v.tabel} where ${v.datumkolom} >= '${vloer}' ${klantFilter()} group by 1, 2`)) {
+      ((detailKosten[r.client_id] ??= {})[v.tabel] ??= {})[r.m] = Number(r.k);
+    }
+  } catch (e) {
+    console.warn(`  (${v.tabel}: kosten per maand niet te lezen: ${String(e.message ?? e).slice(0, 120)})`);
+  }
+}
 const checkout = Object.fromEntries((await sql(`select client_id, checkout_action_map from client_settings where true ${klantFilter()}`))
   .map((r) => [r.client_id, !!r.checkout_action_map && typeof r.checkout_action_map === "object" && Object.keys(r.checkout_action_map).some((k) => k !== "trechter")]));
 const vs = new Set((await sql(`select distinct client_id from ads_country_monthly where country_code = 'US' and month >= '${vloer}' and cost > 0 ${klantFilter()}`)).map((r) => r.client_id));
@@ -93,11 +108,9 @@ for (const k of klanten) {
   }
   const oordelen = beoordeelVolledigheid({
     eind: gisteren, accountStart: start[k] ?? null, aanwezig: bereik[k] ?? {}, dagStand: dag[k] ?? {},
-    profiel: {
-      pmax: t.has("PERFORMANCE_MAX"), video: t.has("VIDEO") || t.has("DEMAND_GEN") || t.has("PERFORMANCE_MAX"),
-      shopping: t.has("SHOPPING") || t.has("PERFORMANCE_MAX"), zoeken: t.has("SEARCH"), checkout: !!checkout[k], regio: vs.has(k),
-    },
+    profiel: profielUitTypen(t, { checkout: !!checkout[k], regio: vs.has(k) }),
     laatsteOphaal, historieVan, detailVan,
+    kostenPerType: kostenPerType[k] ?? {}, detailKosten: Object.fromEntries(VERWACHT.filter((x) => x.dekking).map((x) => [x.tabel, detailKosten[k]?.[x.tabel] ?? {}])),
   });
   const gat = oordelen.filter(isGat);
   gaten += gat.length;

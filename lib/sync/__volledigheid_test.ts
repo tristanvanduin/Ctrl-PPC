@@ -5,10 +5,11 @@
 // Draaien: tsx --tsconfig ./tsconfig.json lib/sync/__volledigheid_test.ts
 
 import {
-  VERWACHT, beoordeelVolledigheid, beoordeelDataset, analyseStartbesluit, databasisBlok, onterechteOntbreekt, poortOntbreekt,
-  databasisRedenVoorBronnen, maandTerugVan, type VolledigheidInvoer, type DatasetOordeel, type Bereik,
+  VERWACHT, BENODIGD, AFGESLOTEN, beoordeelVolledigheid, beoordeelDataset, analyseStartbesluit, databasisBlok, onterechteOntbreekt, poortOntbreekt,
+  databasisRedenVoorBronnen, maandTerugVan, profielUitTypen, afsluitOordeel, laatsteNodigeDag, isGat, noemtWoord,
+  type VolledigheidInvoer, type DatasetOordeel, type Bereik,
 } from "./volledigheid";
-import { poortVoorAnalyse, bewaakUitvoer } from "./volledigheid-lezen";
+import { poortVoorAnalyse, bewaakUitvoer, leesVolledigheidInvoer } from "./volledigheid-lezen";
 
 let passed = 0, failed = 0;
 function check(label: string, cond: boolean, detail = ""): void {
@@ -26,6 +27,7 @@ function compleet(): VolledigheidInvoer {
   for (const x of VERWACHT) {
     if (x.korrel === "maand") aanwezig[x.tabel] = { van: VLOER, tot: "2026-12-01" };
     if (x.korrel === "week") aanwezig[x.tabel] = { van: "2024-11-25", tot: "2026-12-07" };
+    if (x.korrel === "momentopname" && x.datumkolom) aanwezig[x.tabel] = { van: "2026-07-01", tot: "2026-12-01" };
   }
   aanwezig.ads_search_terms_monthly = { van: "2026-10-01", tot: "2026-12-01" };
   aanwezig.ads_search_terms_wasteful = { van: "2026-10-05", tot: "2026-12-07" };
@@ -34,7 +36,7 @@ function compleet(): VolledigheidInvoer {
   for (const x of VERWACHT.filter((y) => y.korrel === "dag")) dagStand[x.tabel] = { van: "2023-12-01", tot: "2026-12-10" };
   return {
     eind: EIND, accountStart: "2020-01-01", aanwezig, dagStand,
-    profiel: { pmax: true, video: true, shopping: true, checkout: true, regio: true, zoeken: true },
+    profiel: { pmax: true, video: true, shopping: true, checkout: true, regio: true, zoeken: true, zoektermen: true, vertoningsaandeel: true },
     laatsteOphaal: {}, historieVan: VLOER, detailVan: VLOER,
   };
 }
@@ -75,6 +77,8 @@ console.log("Verwacht tegen aanwezig");
 
   const zonder = compleet();
   zonder.profiel = { ...zonder.profiel, pmax: false };
+  // Sinds de review van 11 december 2026 alleen "niet van toepassing" als er ook geen rijen staan.
+  zonder.aanwezig = { ...zonder.aanwezig, ads_asset_group_performance_monthly: null };
   const o4 = oordeel(beoordeelVolledigheid(zonder), "ads_asset_group_performance_monthly");
   check("geen PMax-kosten in 24 maanden: niet van toepassing, met de reden", o4.uitkomst === "niet_van_toepassing" && /geen Performance Max-kosten/.test(o4.zin), o4.zin);
 
@@ -138,6 +142,7 @@ console.log("De tekstpoort");
   check("'zoektermen ouder dan twee maanden niet beschikbaar': waar (bewaarregel), mag", zt.length === 0, JSON.stringify(zt));
   const pmaxNvt = compleet();
   pmaxNvt.profiel = { ...pmaxNvt.profiel, pmax: false };
+  pmaxNvt.aanwezig = { ...pmaxNvt.aanwezig, ads_asset_group_performance_monthly: null, ads_pmax_network_breakdown: null };
   check("'geen PMax-data' zonder PMax-kosten: waar, mag", onterechteOntbreekt("Er is geen data voor Performance Max.", beoordeelVolledigheid(pmaxNvt), "monthly").length === 0);
   check("'not available' (Engels) over zoekwoorden die er staan: vervangen", onterechteOntbreekt("Keyword data is not available for this period.", o, "monthly").length === 1);
   check("een zin zonder ontbreekt-claim blijft staan", onterechteOntbreekt("De CPA steeg 12% door de regio Noord.", o, "monthly").length === 0);
@@ -153,5 +158,163 @@ console.log("De tekstpoort");
       && databasisRedenVoorBronnen(["ads_keyword_performance_monthly"], o) === null);
 }
 
-console.log(`\n${passed} geslaagd, ${failed} gefaald`);
-if (failed > 0) process.exit(1);
+// ── Review 11 december 2026 (elk geval faalt op de code van vóór de review) ──
+console.log("Review 11 december: week-dataset van een gestopt account");
+{
+  // De echte vorm: accountStart en historieVan op de vloer, weekrijen van 9 dec 2024 t/m 3 aug 2026 (gestopt).
+  const gestopt = compleet();
+  gestopt.accountStart = VLOER;
+  gestopt.historieVan = VLOER;
+  gestopt.aanwezig = { ...gestopt.aanwezig, ads_account_weekly: { van: "2024-12-09", tot: "2026-08-03" } };
+  gestopt.laatsteOphaal = { ads_account_weekly: { success: true } };
+  const o = beoordeelDataset(v("ads_account_weekly"), gestopt);
+  check("R1 oud account dat in augustus stopte, historie tot de vloer gevraagd: volledig (was voor altijd 'inhalen loopt')", o.uitkomst === "volledig", `${o.uitkomst}: ${o.zin}`);
+  gestopt.historieVan = "2025-10-01";
+  check("R1 zonder volle historievraag blijft het een gat", beoordeelDataset(v("ads_account_weekly"), gestopt).uitkomst === "inhaal_loopt");
+}
+
+console.log("Review 11 december: zoektermen en vertoningsaandeel zonder Search");
+{
+  const shop = compleet();
+  shop.profiel = profielUitTypen(new Set(["SHOPPING"]), { checkout: true, regio: true });
+  check("R2 profiel: Shopping heeft zoektermen en vertoningsaandeel, geen zoekwoorden", shop.profiel.zoektermen && shop.profiel.vertoningsaandeel && !shop.profiel.zoeken);
+  const o = beoordeelVolledigheid(shop);
+  check("R2 vertoningsaandeel met rijen bij een Shopping-account: niet 'niet van toepassing'", oordeel(o, "ads_campaign_impression_share").uitkomst === "volledig", oordeel(o, "ads_campaign_impression_share").zin);
+  const r = poortOntbreekt("Voor een volledig beeld ontbreekt data over zoektermen.", o, "monthly");
+  check("R2 'ontbreekt data over zoektermen' terwijl de zoektermen er staan: vervangen", r.vervangen.length === 1, JSON.stringify(r.vervangen));
+  // Zelfs met het oude profiel (zoeken=false en geen zoektermen-voorwaarde): rijen maken het nooit "niet van toepassing".
+  const oudProfiel = compleet();
+  oudProfiel.profiel = { ...oudProfiel.profiel, zoeken: false, zoektermen: false, vertoningsaandeel: false };
+  check("R2 nooit 'niet van toepassing' als er rijen staan", beoordeelVolledigheid(oudProfiel).filter((x) => x.uitkomst === "niet_van_toepassing" && x.tabel !== "ads_region_daily" && x.tabel !== "google_ads_checkout_funnel_daily").length === 0,
+    beoordeelVolledigheid(oudProfiel).filter((x) => x.uitkomst === "niet_van_toepassing").map((x) => x.tabel).join());
+  const geenVsMetStand = compleet();
+  geenVsMetStand.profiel = { ...geenVsMetStand.profiel, regio: false };
+  check("R2 de dagopslag: een stand is geen rij, dus zonder VS-kosten blijft de regio per dag 'niet van toepassing'", oordeel(beoordeelVolledigheid(geenVsMetStand), "ads_region_daily").uitkomst === "niet_van_toepassing");
+  check("R2 de bewaarregel blijft voor 'ouder dan twee maanden'", poortOntbreekt("Zoektermen ouder dan twee maanden zijn niet beschikbaar.", o, "monthly").vervangen.length === 0);
+}
+
+console.log("Review 11 december: hele woorden in de tekstpoort");
+{
+  const geenVs = compleet();
+  geenVs.profiel = { ...geenVs.profiel, regio: false };
+  geenVs.aanwezig = { ...geenVs.aanwezig, ads_region_monthly: null };
+  geenVs.dagStand = { ...geenVs.dagStand, ads_region_daily: null };
+  const o = beoordeelVolledigheid(geenVs);
+  const r = poortOntbreekt("Het jaar-op-jaar beeld staat nog niet vast: data van vorig jaar ontbreekt.", o, "monthly");
+  check("R3 'staat' noemt geen regio's meer: het jaar-op-jaar-excuus wordt vervangen", r.vervangen.length === 1, JSON.stringify(r.vervangen));
+  const lp = onterechteOntbreekt("Data per landingspagina is niet beschikbaar.", o, "monthly");
+  check("R3 'landingspagina' is geen land", lp.length === 1 && !lp[0].datasets.includes("ads_country_daily"), JSON.stringify(lp));
+  check("R3 hele woorden: 'land' niet in 'Nederland', wel los", !noemtWoord("In Nederland daalde de CPA.", "land") && noemtWoord("Per land daalde de CPA.", "land"));
+  const gemengd = onterechteOntbreekt("Regio- en accountcijfers ontbreken: geen data per regio en geen maandcijfers.", o, "monthly");
+  check("R3 een zin die een echte en een volledige dataset noemt: vervangen (elke genoemde moet echt zijn)", gemengd.length === 1, JSON.stringify(gemengd));
+}
+
+console.log("Review 11 december: verdacht leeg en de dekkingstoets");
+{
+  const pmax = compleet();
+  pmax.aanwezig = { ...pmax.aanwezig, ads_asset_group_performance_monthly: null };
+  pmax.laatsteOphaal = { ads_asset_group_performance_monthly: { success: true } };
+  const o = oordeel(beoordeelVolledigheid(pmax), "ads_asset_group_performance_monthly");
+  check("R4 PMax-kosten en nul assetgroepen na een geslaagde vraag: verdacht leeg, een gat (was 'volledig')", o.uitkomst === "verdacht_leeg" && isGat(o) && /Performance Max-kosten/.test(o.zin), `${o.uitkomst}: ${o.zin}`);
+  check("R4 een verdacht lege tabel houdt de maandanalyse tegen", !analyseStartbesluit(beoordeelVolledigheid(pmax), "monthly").automatisch);
+
+  // Dekking: zoekwoorden missen een maand met Search-kosten.
+  const kw = compleet();
+  kw.laatsteOphaal = { ads_keyword_performance_monthly: { success: true }, ads_adgroup_monthly: { success: true } };
+  kw.kostenPerType = { SEARCH: { "2025-10-01": 11448, "2026-03-01": 15481 }, PERFORMANCE_MAX: { "2026-03-01": 500 } };
+  kw.detailKosten = { ads_keyword_performance_monthly: { "2026-03-01": 11987 }, ads_adgroup_monthly: { "2025-10-01": 9281, "2026-03-01": 15400 } };
+  const ok = beoordeelVolledigheid(kw);
+  check("R4 zoekwoorden zonder rijen in een maand met Search-kosten: verdacht leeg", oordeel(ok, "ads_keyword_performance_monthly").uitkomst === "verdacht_leeg" && /okt 2025/.test(oordeel(ok, "ads_keyword_performance_monthly").zin), oordeel(ok, "ads_keyword_performance_monthly").zin);
+  check("R4 advertentiegroepen met 81% van de campagnekosten in een maand: verdacht leeg (som)", oordeel(ok, "ads_adgroup_monthly").uitkomst === "verdacht_leeg" && /81%/.test(oordeel(ok, "ads_adgroup_monthly").zin), oordeel(ok, "ads_adgroup_monthly").zin);
+  kw.detailKosten = { ads_keyword_performance_monthly: { "2025-10-01": 9281, "2026-03-01": 11987 }, ads_adgroup_monthly: { "2025-10-01": 11400, "2026-03-01": 15400 } };
+  const ok2 = beoordeelVolledigheid(kw);
+  check("R4 zoekwoorden in elke maand (geen somtoets: zoekwoordloze matching) en advertentiegroepen >= 90%: volledig",
+    oordeel(ok2, "ads_keyword_performance_monthly").uitkomst === "volledig" && oordeel(ok2, "ads_adgroup_monthly").uitkomst === "volledig", JSON.stringify([oordeel(ok2, "ads_keyword_performance_monthly"), oordeel(ok2, "ads_adgroup_monthly")]));
+}
+
+{
+  // De PMax-assets (totaal over 13 maanden): leeg na een geslaagde vraag is alleen verdacht met PMax-kosten in die 13 maanden.
+  const pa = compleet();
+  pa.aanwezig = { ...pa.aanwezig, ads_pmax_asset_performance: null };
+  pa.laatsteOphaal = { ads_pmax_asset_performance: { success: true } };
+  pa.kostenPerType = { PERFORMANCE_MAX: { "2026-01-01": 800 } };
+  check("R4 PMax-kosten in jan 2026 en geen PMax-assets: verdacht leeg", oordeel(beoordeelVolledigheid(pa), "ads_pmax_asset_performance").uitkomst === "verdacht_leeg");
+  pa.kostenPerType = { PERFORMANCE_MAX: { "2025-03-01": 800 } };
+  check("R4 een PMax die vóór het venster van 13 maanden stopte: niet verdacht", oordeel(beoordeelVolledigheid(pa), "ads_pmax_asset_performance").uitkomst === "volledig");
+}
+
+console.log("Review 11 december: de inventaris");
+{
+  const tabellen = VERWACHT.map((x) => x.tabel);
+  const nieuw = ["ads_conversion_action_monthly", "ads_country_monthly", "google_ads_product_performance", "ads_pmax_asset_performance", "ads_pmax_search_terms_monthly"];
+  check("R5 de tabellen die de analyses lezen staan in VERWACHT", nieuw.every((t) => tabellen.includes(t)), nieuw.filter((t) => !tabellen.includes(t)).join());
+  check("R5 de Second Opinion eist de conversieacties en de PMax-assets", BENODIGD.second_opinion.includes("ads_conversion_action_monthly") && BENODIGD.second_opinion.includes("ads_pmax_asset_performance"));
+  check("R5 de maandanalyse eist ze allemaal", nieuw.every((t) => BENODIGD.monthly.includes(t)));
+  const pz = oordeel(beoordeelVolledigheid(compleet()), "ads_pmax_search_terms_monthly");
+  check("R5 PMax-zoektermen: de bewaarregel", pz.uitkomst === "bewaarregel" || pz.uitkomst === "inhaal_loopt", pz.zin);
+}
+
+console.log("Review 11 december: gisteren afgesloten in de tijdzone van het account");
+{
+  // Maandag 7 december 2026, 08:45 UTC (het venster van trigger-sops). Gisteren (Amsterdam) is zondag 6 december.
+  const la = compleet();
+  la.eind = "2026-12-06";
+  la.tijdzone = "America/Los_Angeles";
+  la.laatsteSyncStart = "2026-12-06T11:07:00Z"; // zondag 03:07 PST
+  check("R6 de weekanalyse heeft de laatste zondag nodig, de maand de laatste dag van de vorige maand",
+    laatsteNodigeDag("weekly", "2026-12-06") === "2026-12-06" && laatsteNodigeDag("weekly", "2026-12-08") === "2026-12-06" && laatsteNodigeDag("monthly", "2026-12-06") === "2026-11-30" && laatsteNodigeDag("monthly", "2026-11-30") === "2026-11-30");
+  const a = afsluitOordeel(la, "weekly");
+  check("R6 LA om 08:45 UTC op maandag: zondag nog niet afgesloten, een gat", !!a && a.tabel === AFGESLOTEN && a.uitkomst === "inhaal_loopt" && /America\/Los_Angeles/.test(a.zin), JSON.stringify(a));
+  const oordelen = [...beoordeelVolledigheid(la), a!];
+  check("R6 de automatische weekanalyse wacht", !analyseStartbesluit(oordelen, "weekly").automatisch);
+  la.laatsteSyncStart = "2026-12-07T11:07:00Z"; // maandag 03:07 PST
+  check("R6 na de nachtsync van maandag (lokaal): volledig", afsluitOordeel(la, "weekly")?.uitkomst === "volledig");
+  const ams = { ...la, tijdzone: "Europe/Amsterdam", laatsteSyncStart: "2026-12-07T02:07:00Z" };
+  check("R6 Amsterdam om 03:07 lokaal op maandag: volledig", afsluitOordeel(ams, "weekly")?.uitkomst === "volledig");
+  const dinsdag = { ...la, eind: "2026-12-07", laatsteSyncStart: "2026-12-07T11:07:00Z" };
+  check("R6 een dag later (dinsdag 08:45 UTC): de week tot zondag is in LA afgesloten", afsluitOordeel(dinsdag, "weekly")?.uitkomst === "volledig");
+  check("R6 zonder tijdzone of sync: geen oordeel (zoals vóór de nachtsync per tijdzone)", afsluitOordeel(compleet(), "weekly") === null);
+  check("R6 elke cadans eist het afsluitoordeel", (["weekly", "biweekly", "monthly", "second_opinion"] as const).every((c) => BENODIGD[c].includes(AFGESLOTEN)));
+}
+
+async function lezer() {
+  console.log("Review 11 december: de lezer (nep-database)");
+  // Een kleine nep-Supabase: per tabel rijen; de filters eq/gte/gt worden toegepast, order/limit/range ook.
+  const tabellen: Record<string, Array<Record<string, unknown>>> = {
+    sync_runs: [
+      { started_at: "2026-12-07T11:07:00Z", status: "partial", dataset_results: [{ name: "ads_account_monthly", success: true, laag: { soort: "maand", tijdzone: "America/Los_Angeles", historieVan: VLOER, detailVan: VLOER } }] },
+      { started_at: "2026-12-06T11:07:00Z", status: "success", dataset_results: [] },
+    ],
+    ads_campaign_monthly: [
+      { client_id: "k", campaign_type: "SHOPPING", month: "2026-11-01", cost: 100 },
+      { client_id: "k", campaign_type: "SHOPPING", month: "2026-10-01", cost: 50 },
+    ],
+    ads_account_monthly: [{ client_id: "k", month: "2024-12-01", cost: 5 }],
+    ads_creative_performance: [{ id: 1, client_id: "k", month: "2026-11-01", cost: 40 }, { id: 2, client_id: "k", month: "2026-11-01", cost: 60 }],
+  };
+  const bouwer = (tabel: string) => {
+    let rijen = [...(tabellen[tabel] ?? [])];
+    const b: Record<string, unknown> = {};
+    const terug = () => b;
+    b.select = terug;
+    b.eq = (k: string, w: unknown) => { if (k !== "client_id") rijen = rijen.filter((r) => r[k] === w); else rijen = rijen.filter((r) => !("client_id" in r) || r.client_id === w); return b; };
+    b.gte = (k: string, w: string) => { rijen = rijen.filter((r) => String(r[k] ?? "") >= w); return b; };
+    b.gt = (k: string, w: number) => { rijen = rijen.filter((r) => Number(r[k] ?? 0) > w); return b; };
+    b.order = terug;
+    b.limit = (n: number) => { rijen = rijen.slice(0, n); return b; };
+    b.range = (a: number, z: number) => { rijen = rijen.slice(a, z + 1); return b; };
+    b.maybeSingle = () => Promise.resolve({ data: null, error: null });
+    b.then = (ok: (x: unknown) => unknown) => Promise.resolve({ data: rijen, error: null }).then(ok);
+    return b;
+  };
+  const db = { from: (t: string) => bouwer(t) };
+  const inp = await leesVolledigheidInvoer(db as never, "k", "2026-12-07");
+  check("R6 de lezer: tijdzone uit de maandlaag en de start van de laatste (deels) geslaagde run", inp?.tijdzone === "America/Los_Angeles" && inp?.laatsteSyncStart === "2026-12-07T11:07:00Z", JSON.stringify({ tz: inp?.tijdzone, s: inp?.laatsteSyncStart }));
+  check("R2 de lezer: een Shopping-account heeft zoektermen", inp?.profiel.zoektermen === true && inp?.profiel.zoeken === false);
+  check("R4 de lezer: kosten per type en per maand voor de dekkingstoets", inp?.kostenPerType?.SHOPPING?.["2026-11-01"] === 100 && inp?.detailKosten?.ads_creative_performance?.["2026-11-01"] === 100, JSON.stringify({ k: inp?.kostenPerType, d: inp?.detailKosten?.ads_creative_performance }));
+}
+
+lezer().then(() => {
+  console.log(`\n${passed} geslaagd, ${failed} gefaald`);
+  if (failed > 0) process.exit(1);
+});

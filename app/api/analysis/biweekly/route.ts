@@ -45,6 +45,7 @@ import { fetchMicrosoftDaily, fetchMicrosoftNameMap } from "@/lib/microsoft/anal
 import {
   createProgressJob,
   markProgressFailed,
+  markProgressUitgesteld,
   updateProgressPhase,
 } from "@/lib/progress/server";
 import { gestartDoorUitVerzoek } from "@/lib/progress/gestart-door";
@@ -236,7 +237,7 @@ async function runGoogleBiWeeklyAnalysis(supabase: SupabaseClient, apiKey: strin
   // De volledigheid (lib/sync/volledigheid.ts): een automatische run wacht op een gat dat de sync dicht.
   const volPoort = poortVoorAnalyse(enrichment.volledigheid, triggeredBy);
   if (volPoort.weiger) {
-    await markProgressFailed(supabase, { jobId, errorMessage: volPoort.weiger });
+    await markProgressUitgesteld(supabase, { jobId, reden: volPoort.weiger });
     return Response.json({ error: volPoort.weiger, uitgesteld: true }, { status: 409 });
   }
 

@@ -4,6 +4,7 @@ import { rustigFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
 import { leesGoogleDbRijen, accountStructuurUitDb, productLijstUitDb } from "@/lib/google-db/client-data-uit-db";
 import { buildSearchTermAnalysisPrompt } from "@/lib/prompts/search-term-prompts";
 import { callNiveau, callBeslissen } from "@/lib/analysis/llm-router";
+import { googleTekstPoort } from "@/lib/sync/volledigheid-lezen";
 import { recordUsage, usageUitRespons, usageUitBeslissing } from "@/lib/analysis/o2-targets-cost";
 import {
   getSupabase,
@@ -485,6 +486,11 @@ ${productList || "Geen productdata beschikbaar"}`;
       batchResults,
     };
 
+    // De tekstpoort op de redenen per zoekterm (lib/sync/volledigheid-lezen.ts, review 11 december 2026): nooit "data
+    // ontbreekt" voor wat er staat. Geen blok in het batchbericht: dat bericht speelt de proefbank letterlijk af
+    // (lib/analysis/zoekterm-modelpad.ts), en het oordeel per term hangt niet aan de datadekking van het account.
+    const poort = await googleTekstPoort(supabase, clientId, "search_terms");
+
     // Phase 3: Delete old results for today and save new ones
     await supabase
       .from("search_term_analysis")
@@ -506,7 +512,7 @@ ${productList || "Geen productdata beschikbaar"}`;
         relevance_score: v.relevanceScore,
         verdict: v.verdict,
         recommended_action: v.recommendedAction,
-        reason: v.reason,
+        reason: poort.bewaakDiep(v.reason),
         model_used: modelVan.get(v) ?? bedienendModel ?? "onbekend",
       }));
 

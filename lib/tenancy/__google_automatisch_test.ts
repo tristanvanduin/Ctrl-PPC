@@ -36,7 +36,7 @@ function opAndereDag(clientId: string): Date {
   }
   throw new Error("onmogelijk");
 }
-import { begrensEersteSyncs } from "../sync/cron-planning";
+import { begrensOpQuotumdag } from "../sync/nacht-tijdzone";
 import { NACHTSYNC_SCHEMA, ONTDEKKING_SCHEMA } from "../sync/quotum";
 import { ONTDEKKING_VENSTER, NACHT_VAN_UUR } from "../sync/nacht-tijdzone";
 import { zonderCommentaar } from "../auth/__route_bron_hulp";
@@ -833,8 +833,10 @@ async function main(): Promise<void> {
     const poging = new Map<string, string | null>([["f1", "2026-12-07T05:01:00Z"], ["f2", "2026-12-07T05:02:00Z"], ["f3", "2026-12-07T05:03:00Z"]]);
     const laatste = new Map<string, string | null>([["f1", null], ["f2", null], ["f3", null], ["n1", null]]);
     const klanten = ["f1", "f2", "f3", "n1"].map((clientId) => ({ clientId }));
-    const r = begrensEersteSyncs(klanten, laatste, 3, poging);
-    check("T-B7 drie klanten die nooit slaagden (wel geprobeerd) nemen de plaatsen van een nieuwe niet in", r.draaien.map((x) => x.clientId).includes("n1") && r.uitgesteld.length === 0, JSON.stringify(r));
+    // "Eerste" is nooit geslaagd EN nooit geprobeerd (isEerste in app/api/sync/cron/route.ts).
+    const isEerste = (k: { clientId: string }) => !laatste.get(k.clientId) && !poging.get(k.clientId);
+    const r = begrensOpQuotumdag(klanten, { gebruikt: 0, plafond: 100_000, perNacht: 100, perEerste: 304, isEerste, maxEerste: 1, eersteAlGestart: 0 });
+    check("T-B7 drie klanten die nooit slaagden (wel geprobeerd) nemen de plaatsen van een nieuwe niet in", r.draaien.map((x) => x.clientId).includes("n1") && r.eersteUitgesteld.length === 0 && r.uitgesteld.length === 0, JSON.stringify(r));
   }
   {
     const ids = [1, 2, 3, 4, 5].map((i) => `0000000${i}-0000-4000-8000-00000000000${i}`);
@@ -1177,11 +1179,12 @@ async function main(): Promise<void> {
   {
     const laatste = new Map<string, string | null>([["k1", "2026-12-01"], ["n1", null], ["n2", null], ["k2", "2026-12-02"], ["n3", null]]);
     const klanten = ["n1", "n2", "n3", "k1", "k2"].map((clientId) => ({ clientId }));
-    const r = begrensEersteSyncs(klanten, laatste, 2);
-    check("T-AC1 hoogstens n nooit gesynchroniseerde klanten per nacht; bestaande altijd", r.draaien.map((x) => x.clientId).join() === "n1,n2,k1,k2" && r.uitgesteld.map((x) => x.clientId).join() === "n3", JSON.stringify(r));
+    const r = begrensOpQuotumdag(klanten, { gebruikt: 0, plafond: 100_000, perNacht: 100, perEerste: 304, isEerste: (k) => !laatste.get(k.clientId), maxEerste: 2, eersteAlGestart: 0 });
+    // Sinds de review van 11 december 2026 gaan de bestaande klanten voor, en geldt de grens per quotumdag.
+    check("T-AC1 hoogstens n nooit gesynchroniseerde klanten per quotumdag; bestaande altijd (en eerst)", r.draaien.map((x) => x.clientId).join() === "k1,k2,n1,n2" && r.eersteUitgesteld.map((x) => x.clientId).join() === "n3", JSON.stringify(r));
     const cron = zonderCommentaar(lees("app/api/sync/cron/route.ts"));
-    check("T-AC2 de nachtsync begrenst de eerste syncs vóór de pool, met de laatste poging", /begrensEersteSyncs\(clients, laatsteSync, MAX_EERSTE_SYNCS_PER_NACHT, laatstePoging\)/.test(cron)
-      && /draaiGoogleRonde\(eersteSyncs\.draaien,/.test(cron) && /last_successful_sync_at, last_sync_at/.test(cron));
+    check("T-AC2 de nachtsync begrenst de eerste syncs per quotumdag vóór de pool, met de laatste poging", /maxEerste: MAX_EERSTE_SYNCS_PER_NACHT, eersteAlGestart: cronRuns\.eerste/.test(cron)
+      && /draaiGoogleRonde\(clients,/.test(cron) && /last_successful_sync_at, last_sync_at/.test(cron) && /!laatsteSync\.get\(k\.clientId\) && !laatstePoging\.get\(k\.clientId\)/.test(cron));
   }
 
   // ── T-AB een fout maakt de koppeling niet kapot ───────────────────────────

@@ -686,6 +686,13 @@ export const MAANDVENSTER_DATASETS: readonly string[] = Object.keys(FETCH_SOURCE
  *  getters komt. detailVan wordt pas genoteerd als ELK hiervan slaagde (detailNa). */
 export const DETAIL_DATASETS: readonly string[] = Object.keys(FETCH_SOURCE_BY_DATASET)
   .filter((d) => FETCH_SOURCE_BY_DATASET[d].every((g) => DETAIL_GETTERS.includes(g)));
+/**
+ * Wat er moet slagen voordat detailVan genoteerd wordt: het detail plus de maandreeks van de conversieacties, die op een
+ * detailnacht ook 24 maanden inhaalt (lib/sync/conversieacties.ts). Zonder die regel noteerde een nacht waarin alleen de
+ * conversievraag mislukte toch detailVan, en vroeg alleen de volle maandnacht (eens per week) hem opnieuw (review
+ * 11 december 2026). Zonder migratie 127 heeft de run geen rij voor die tabel, en dan blokkeert hij niet (historieNa).
+ */
+export const DETAIL_STAND_DATASETS: readonly string[] = [...DETAIL_DATASETS, "ads_conversion_action_monthly"];
 
 /** Het tijdbudget van de dagsync per run. De route heeft maxDuration 120 en de maandsync gaat voor;
  *  wat in dit budget niet past, haalt de volgende run op (lib/sync/google-dagen.ts). */
@@ -752,7 +759,7 @@ export function noteerLaag(
       venster: { van: maand.start, tot: eind, volledig: maand.volledig },
       ...(mislukt.length > 0 ? { mislukt } : {}),
       ...(historie ? { historieVan: historieNa(resultaten, historie) } : {}),
-      ...(detail ? { detailVan: historieNa(resultaten, detail, DETAIL_DATASETS) } : {}),
+      ...(detail ? { detailVan: historieNa(resultaten, detail, DETAIL_STAND_DATASETS) } : {}),
     };
   }
 }

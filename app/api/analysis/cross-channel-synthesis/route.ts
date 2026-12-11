@@ -15,6 +15,7 @@
 import { NextRequest } from "next/server";
 import { getOpenRouterKey } from "@/lib/analysis/helpers";
 import { runCrossChannelSynthesis, SOP_TYPE, SECTION } from "@/lib/analysis/cross-channel-synthesis";
+import { googleTekstPoort } from "@/lib/sync/volledigheid-lezen";
 import { eis, dataFoutNaarResponse, laatsteAfgeslotenMaandGrenzen } from "@/lib/analysis/db-veilig";
 import { laadBeschikbareKanalen } from "@/lib/kanalen/beschikbaar";
 import { today } from "@/lib/reporting-date";
@@ -101,6 +102,7 @@ export async function POST(request: NextRequest) {
     const beschikbareKanalen = await laadBeschikbareKanalen(supabase as never, clientId);
     const { start, eind } = laatsteAfgeslotenMaandGrenzen();
 
+    const tekstPoort = await googleTekstPoort(supabase, clientId, "cross_channel_synthesis");
     const result = await metVastlegging(vastlegging, () => runCrossChannelSynthesis({
       supabase,
       apiKey,
@@ -109,6 +111,8 @@ export async function POST(request: NextRequest) {
       analysisDate: today(),
       periodStart: start,
       periodEnd: eind,
+      // Het Databasis-blok en de tekstpoort voor het Google-deel (review 11 december 2026).
+      tekstPoort,
     }));
 
     // 409 en niet 200: de cron (app/api/cron/trigger-sops) en de UI-knop lezen een skip als

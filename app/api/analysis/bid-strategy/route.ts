@@ -16,6 +16,7 @@
 import { NextRequest } from "next/server";
 import { getOpenRouterKey, fetchClientContext, saveAnalysisOutputSection } from "@/lib/analysis/helpers";
 import { callNiveau } from "@/lib/analysis/llm-router";
+import { googleTekstPoort } from "@/lib/sync/volledigheid-lezen";
 import { recordUsage, usageUitRespons, resolveTargets, type TargetRow } from "@/lib/analysis/o2-targets-cost";
 import { analyzeBidStrategy, type CampaignBidInput, type BidGoal } from "@/lib/analysis/bid-strategy-facts";
 import { buildBidStrategyPrompt } from "@/lib/prompts/bid-strategy-prompt";
@@ -174,9 +175,12 @@ export async function POST(request: NextRequest) {
     const { campaigns: facts, summary } = analyzeBidStrategy(campaigns, goal, VENSTER_MAANDEN);
     const systemPrompt = buildBidStrategyPrompt({ summary, campaigns: facts, goal, goalsSection: clientCtx.goalsSection });
 
+    // De volledigheid (lib/sync/volledigheid-lezen.ts, review 11 december 2026): het Databasis-blok in de prompt en
+    // de tekstpoort op de uitvoer, zodat "data ontbreekt" alleen staat waar het waar is.
+    const poort = await googleTekstPoort(supabase, clientId, "bid_strategy");
     const response = await callNiveau("zwaar", {
       apiKey,
-      systemPrompt,
+      systemPrompt: poort.metBlok(systemPrompt),
       userMessage: "Lever de biedstrategie-fit-analyse met concrete adviezen per mismatch.",
       maxTokens: 8192,
       label: "bid-strategy",
@@ -202,7 +206,7 @@ export async function POST(request: NextRequest) {
         period_start: maandStart(vensterStart),
         period_end: maandStart(vensterEind),
         section: SECTION,
-        output: response.output,
+        output: poort.bewaak(response.output),
         model_used: response.model,
         tokens_used: response.tokensUsed,
         step_number: 1,
@@ -216,7 +220,7 @@ export async function POST(request: NextRequest) {
     await verbruikCredit(supabase, { clientId, label: SOP_TYPE, runKey: `bid-strategy-${clientId}-${analysisDate}` });
 
     return Response.json({
-      analysis: response.output,
+      analysis: poort.bewaak(response.output),
       summary,
       campaigns: facts,
       dekking: {

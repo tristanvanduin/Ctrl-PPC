@@ -135,7 +135,8 @@ export const OPERATIES_PER_NACHTSYNC = metMarge(OPERATIES_NACHTSYNC_GEMETEN) + O
 export const OVERDAG_SYNCS_PER_DAG = 6;
 /** Het deel van de dagquota voor eerste syncs in de dagsync (/api/sync/cron, platformbreed, lib/sync/cron-planning.ts). */
 export const EERSTE_SYNC_NACHT_AANDEEL = 0.3;
-/** Hoogstens zoveel nooit gesynchroniseerde klanten per dagsync, platformbreed (app/api/sync/cron). */
+/** Hoogstens zoveel nooit gesynchroniseerde klanten per QUOTUMDAG in de nachtsync, platformbreed (app/api/sync/cron,
+ *  begrensOpQuotumdag in lib/sync/nacht-tijdzone.ts; tot de review van 11 december 2026 per uurrun). */
 export const MAX_EERSTE_SYNCS_PER_NACHT = Math.max(1, Math.floor((GOOGLE_DAGQUOTA * EERSTE_SYNC_NACHT_AANDEEL) / OPERATIES_PER_SYNC));
 /** Hoogstens zoveel kostenchecks per ontdekkingsrun, platformbreed (app/api/cron/google-ontdekking); één per account. */
 export const MAX_KOSTENCHECKS_PER_NACHT = 150;
@@ -148,7 +149,9 @@ export const LIJST_MAX_OPERATIES = 101;
  */
 export const MAX_ONTDEK_OPERATIES_PER_NACHT = 300;
 /**
- * Met Basic (15.000, 11 december 2026): 6 x 304 overdag + 14 x 304 eerste syncs + 300 ontdekking = 6.380, en
+ * Met Basic (15.000, 11 december 2026): 6 x 304 overdag + 14 x 304 eerste syncs PER QUOTUMDAG (begrensOpQuotumdag telt
+ * de eerste syncs die de cron die quotumdag al startte; tot de review van 11 december 2026 gold de 14 per uurrun en klopte
+ * deze som niet) + 300 ontdekking = 6.380, en
  * (15.000 - 6.380) / 100 = 86 bestaande klanten. Open vraag A6 is daarmee opgelost (er staan er 29). De eenmalige
  * inhaalslag van de dagopslag (nieuwste eerst, lib/sync/google-dagen.ts) kost ~160 maandstukken voor de dagtabellen
  * plus ~530 voor de regio's (gemeten 11 december 2026 over 29 klanten), verdeeld over enkele nachten door het

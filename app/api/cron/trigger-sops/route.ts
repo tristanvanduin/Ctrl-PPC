@@ -101,7 +101,12 @@
 // Dat is 08:45, 09:45, 10:45 en 11:45 UTC (09:45-12:45 in de winter in Nederland, een uur later in de
 // zomer): na de nachtsync van de Europese accounts (sinds 11 december 2026 per accounttijdzone rond 03:00 lokaal,
 // 01:07-03:07 UTC; tot dan 08:15 UTC), zodat een analyse de cijfers van gisteren ziet; een account in een tijdzone
-// ten westen daarvan (Amerika) synct later op de dag, en zijn analyse wacht dan op de volledigheidspoort; vier invocaties van hooguit 800 s (13 min 20 s) die elkaar niet
+// ten westen daarvan (Amerika) synct later op de dag (Los Angeles 03:07 lokaal = 11:07 UTC in de winter). Zijn analyse
+// wacht dan op de volledigheidspoort: die eist sinds de review van 11 december 2026 dat de laatste sync in de tijdzone
+// van het account NA de laatste dag van het analysevenster startte (afsluitOordeel in lib/sync/volledigheid.ts), en de
+// route geeft dan 409 met `uitgesteld`: hier due_deferred met uitstelreden "data", geen mislukking. In de invocatie van
+// 11:45 UTC is Los Angeles (winter) wel klaar; een account nog verder naar het westen (Hawaii, 13:07 UTC) wacht tot de
+// volgende dag, of draait met de hand. Vier invocaties van hooguit 800 s (13 min 20 s) die elkaar niet
 // overlappen. Meer dan een cron per dag kan alleen op Pro.
 //
 // Tot 8 december 2026 stond hier "20 5-8 * * *", na de dagsync van toen (05:00 UTC). Die dagsync is
@@ -194,8 +199,9 @@ interface Uitkomst {
   channel?: SopChannel;
   cadence?: SopType;
   status: "triggered" | "failed" | "not_due" | "due_deferred" | "due_dry_run" | "sops_disabled" | "tijd_op";
-  /** Bij due_deferred: de batch was vol (limit) of de tijd dekte geen volledige analyse meer. */
-  uitstelreden?: "limiet" | "tijd";
+  /** Bij due_deferred: de batch was vol (limit), de tijd dekte geen volledige analyse meer, of de data is nog niet
+   *  compleet ("data", met de regel uit de volledigheidscontrole in `error`). */
+  uitstelreden?: "limiet" | "tijd" | "data";
   lastRunDate?: string | null;
   analysisDate?: string;
   error?: string;

@@ -125,6 +125,7 @@ import {
   createProgressJob,
   markProgressCompleted,
   markProgressFailed,
+  markProgressUitgesteld,
   updateProgressPhase,
 } from "@/lib/progress/server";
 import { gestartDoorUitVerzoek } from "@/lib/progress/gestart-door";
@@ -2653,7 +2654,7 @@ ${verwachtDezeMaandRegel(targetResult.monthlyExpected[lastCompleteMonth - 1])}` 
     // dat de sync dicht; het Databasis-blok staat al in enrichment.dimensionAvailability.
     const volPoort = poortVoorAnalyse(enrichment.volledigheid, triggeredBy);
     if (volPoort.weiger) {
-      await markProgressFailed(supabase, { jobId, errorMessage: volPoort.weiger });
+      await markProgressUitgesteld(supabase, { jobId, reden: volPoort.weiger });
       return Response.json({ error: volPoort.weiger, uitgesteld: true }, { status: 409 });
     }
     // Geen sector ingesteld en een rode meting: geen sectorbenchmark (ontwerp 3.2, geen_sectorbenchmark).

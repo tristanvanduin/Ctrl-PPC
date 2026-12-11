@@ -14,6 +14,7 @@
 import { NextRequest } from "next/server";
 import { getOpenRouterKey, fetchClientContext, saveAnalysisOutputSection } from "@/lib/analysis/helpers";
 import { callNiveau } from "@/lib/analysis/llm-router";
+import { googleTekstPoort } from "@/lib/sync/volledigheid-lezen";
 import { recordUsage, usageUitRespons } from "@/lib/analysis/o2-targets-cost";
 import { saveQualityScoreHypotheses } from "@/lib/analysis/standalone-to-hypotheses";
 import { analyzeQualityScore, type KeywordQsPerformanceRow } from "@/lib/analysis/quality-score-facts";
@@ -119,9 +120,12 @@ export async function POST(request: NextRequest) {
   const verouderd = facts.analysisMonth != null && `${facts.analysisMonth}-01` < vensterEind;
   const systemPrompt = buildQualityScorePrompt({ facts, verouderd, goalsSection: clientCtx.goalsSection });
 
+  // De volledigheid (lib/sync/volledigheid-lezen.ts, review 11 december 2026): het Databasis-blok in de prompt en
+  // de tekstpoort op de uitvoer, zodat "data ontbreekt" alleen staat waar het waar is.
+  const poort = await googleTekstPoort(supabase, clientId, "quality_score");
   const response = await callNiveau("zwaar", {
     apiKey,
-    systemPrompt,
+    systemPrompt: poort.metBlok(systemPrompt),
     userMessage: "Lever de quality-score-analyse met geprioriteerde acties.",
     maxTokens: 8192,
     label: "quality-score",
@@ -151,7 +155,7 @@ export async function POST(request: NextRequest) {
       period_start: periodStart,
       period_end: periodEnd,
       section: SECTION,
-      output: response.output,
+      output: poort.bewaak(response.output),
       model_used: response.model,
       tokens_used: response.tokensUsed,
       step_number: 1,
@@ -165,7 +169,7 @@ export async function POST(request: NextRequest) {
   await verbruikCredit(supabase, { clientId, label: SOP_TYPE, runKey: `quality-score-${clientId}-${analysisDate}` });
 
   return Response.json({
-    analysis: response.output,
+    analysis: poort.bewaak(response.output),
     summary: facts.summary,
     flags: facts.flags,
     priorityKeywords: facts.priorityKeywords,

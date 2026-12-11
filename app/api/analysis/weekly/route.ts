@@ -39,6 +39,7 @@ const amsterdamseMaand = () => Number(today().slice(5, 7));
 import {
   createProgressJob,
   markProgressFailed,
+  markProgressUitgesteld,
   updateProgressPhase,
 } from "@/lib/progress/server";
 import { gestartDoorUitVerzoek } from "@/lib/progress/gestart-door";
@@ -223,7 +224,7 @@ async function runGoogleWeeklyAnalysis(supabase: SupabaseClient, apiKey: string,
   // dat de sync dicht; het Databasis-blok staat al in enrichment.dimensionAvailability.
   const volPoort = poortVoorAnalyse(enrichment.volledigheid, triggeredBy);
   if (volPoort.weiger) {
-    await markProgressFailed(supabase, { jobId, errorMessage: volPoort.weiger });
+    await markProgressUitgesteld(supabase, { jobId, reden: volPoort.weiger });
     return Response.json({ error: volPoort.weiger, uitgesteld: true }, { status: 409 });
   }
 

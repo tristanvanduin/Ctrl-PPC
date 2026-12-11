@@ -1,7 +1,7 @@
 // De cronplanning: stalest-first, tijdbudget, werkpool.
 // Draaien: npx tsx lib/sync/__cron_planning_test.ts
 
-import { sorteerOpStaleness, verdeelTijdbudget, draaiMetPool, GOOGLE_GELIJKTIJDIG } from "./cron-planning";
+import { sorteerOpStaleness, verdeelTijdbudget, draaiMetPool, GOOGLE_GELIJKTIJDIG, GOOGLE_RUN_P95_MS } from "./cron-planning";
 
 let passed = 0, failed = 0;
 function check(label: string, cond: boolean, detail = ""): void {
@@ -25,7 +25,9 @@ async function main() {
   console.log("verdeelTijdbudget");
   {
     const zonder = verdeelTijdbudget({ maxDurationMs: 600_000, kanaalParen: 0 });
-    check("zonder kanaalparen: Google tot de eindmarge", zonder.googleStopMs === 510_000 && zonder.kanaalStopMs === 510_000, JSON.stringify(zonder));
+    // Review 11 december 2026: een Google-klant start alleen als een lange run (GOOGLE_RUN_P95_MS, 240 s) nog past.
+    check("zonder kanaalparen: Google tot maxDuration min een lange run, de kanalen tot de eindmarge", zonder.googleStopMs === 360_000 && zonder.kanaalStopMs === 510_000, JSON.stringify(zonder));
+    check("een klant die op het laatste moment start, is met een lange run vóór maxDuration klaar", zonder.googleStopMs + GOOGLE_RUN_P95_MS <= 600_000 && verdeelTijdbudget({ maxDurationMs: 600_000, kanaalParen: 3 }).googleStopMs + GOOGLE_RUN_P95_MS <= 600_000);
     const met = verdeelTijdbudget({ maxDurationMs: 600_000, kanaalParen: 4 });
     check("met kanaalparen: Google 55%, kanalen tot de eindmarge", met.googleStopMs === 330_000 && met.kanaalStopMs === 510_000, JSON.stringify(met));
     check("Google stopt vóór de kanalen, en beide vóór maxDuration", met.googleStopMs < met.kanaalStopMs && met.kanaalStopMs < 600_000);

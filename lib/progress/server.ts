@@ -283,6 +283,25 @@ export async function markProgressCompleted(supabase: SupabaseClient, input: {
   return { ...current, ...update } as GenerationJobRow;
 }
 
+/** De status van een automatische run die op ontbrekende data wacht (lib/sync/volledigheid-lezen.ts, poortVoorAnalyse). */
+export const JOB_UITGESTELD = "uitgesteld";
+
+/**
+ * Een automatische run die niet start omdat de data nog niet compleet is: status JOB_UITGESTELD, niet failed (review
+ * 11 december 2026: elke cron-invocatie boekte anders per geblokkeerde cadans een mislukte run, en check-analyse-slagingen
+ * las "analyse mislukt" waar de reden "wacht op data" was). De reden staat in error_message. Faalt zacht.
+ */
+export async function markProgressUitgesteld(supabase: SupabaseClient, input: { jobId: string; reden: string }) {
+  const now = new Date().toISOString();
+  const { error } = await supabase.from(JOBS_TABLE)
+    .update({ status: JOB_UITGESTELD, message: "Uitgesteld tot de data compleet is", error_message: input.reden, completed_at: now, updated_at: now })
+    .eq("job_id", input.jobId);
+  if (error) {
+    if (isProgressStorageUnavailableError(error)) { markTrackerUnavailable(error.message); return; }
+    logOnce(`defer-job:${error.code}:${error.message}`, `[generation-progress] defer job failed: ${error.message}`);
+  }
+}
+
 export async function markProgressFailed(supabase: SupabaseClient, input: {
   jobId: string;
   errorMessage: string;

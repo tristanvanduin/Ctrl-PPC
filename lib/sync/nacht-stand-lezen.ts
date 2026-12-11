@@ -10,7 +10,7 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { bureauTijdzone, nachtStandUitRuns, type NachtKlantStand } from "./nacht-tijdzone";
-import { quotumDagStart, QUOTUM_OP } from "./quotum";
+import { quotumDagStart, dagquotumInRuns, QUOTUM_OP } from "./quotum";
 
 /** Zoveel dagen terug leest de stand. Wie langer niet gedraaid heeft, is voor het vangnet "nooit" (doet dus mee). */
 export const NACHT_STAND_DAGEN = 10;
@@ -51,15 +51,41 @@ export async function leesNachtStand(
   return { standen: nachtStandUitRuns(rijen), fout: null };
 }
 
-/** Hoeveel runs de cron deze quotumdag al startte (sync_runs, triggered_by 'cron', sinds quotumDagStart). */
-export async function leesCronRunsDezeQuotumdag(db: SupabaseClient, nuMs: number = Date.now()): Promise<{ aantal: number; fout: string | null }> {
+/** sync_runs.sync_type van een EERSTE sync die de cron start (nooit geprobeerde klant): zo telt de teller hem apart. */
+export const CRON_EERSTE_SYNC_TYPE = "backfill";
+
+/**
+ * Hoeveel runs de cron deze quotumdag al startte (sync_runs, triggered_by 'cron', sinds quotumDagStart), en hoeveel
+ * daarvan een eerste sync waren (sync_type CRON_EERSTE_SYNC_TYPE). De route rekent een eerste sync als
+ * OPERATIES_PER_SYNC, de rest als OPERATIES_PER_NACHTSYNC (review 11 december 2026: alles als 100 onderschatte een uur
+ * vol eerste syncs met een factor ~3).
+ */
+export async function leesCronRunsDezeQuotumdag(db: SupabaseClient, nuMs: number = Date.now()): Promise<{ aantal: number; eerste: number; fout: string | null }> {
   try {
-    const { data, error } = await db.from("sync_runs").select("id").eq("triggered_by", "cron")
+    const { data, error } = await db.from("sync_runs").select("id, sync_type").eq("triggered_by", "cron")
       .gte("started_at", new Date(quotumDagStart(nuMs)).toISOString()).limit(10_000);
-    if (error) return { aantal: 0, fout: error.message };
-    return { aantal: (data ?? []).length, fout: null };
+    if (error) return { aantal: 0, eerste: 0, fout: error.message };
+    const rijen = (data ?? []) as Array<{ sync_type?: unknown }>;
+    return { aantal: rijen.length, eerste: rijen.filter((r) => r.sync_type === CRON_EERSTE_SYNC_TYPE).length, fout: null };
   } catch (e) {
-    return { aantal: 0, fout: e instanceof Error ? e.message : String(e) };
+    return { aantal: 0, eerste: 0, fout: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+/**
+ * Raakte een run deze quotumdag het DAGquotum, ook een deels geslaagde (review 11 december 2026)? Een 429 op het
+ * dagquotum die alleen partial runs gaf, schreef nergens QUOTUM_OP (de orchestrator doet dat alleen bij failed, de cron
+ * alleen voor klanten die hij niet meer startte), en de volgende uurrun liep er opnieuw tegenaan. Alleen een SELECT op
+ * sync_runs (elke trigger) sinds quotumDagStart.
+ */
+export async function leesDagquotumRunsDezeQuotumdag(db: SupabaseClient, nuMs: number = Date.now()): Promise<{ op: boolean; fout: string | null }> {
+  try {
+    const { data, error } = await db.from("sync_runs").select("started_at, dataset_results").not("error_summary", "is", null)
+      .gte("started_at", new Date(quotumDagStart(nuMs)).toISOString()).limit(2000);
+    if (error) return { op: false, fout: error.message };
+    return { op: dagquotumInRuns((data ?? []) as Array<{ started_at?: unknown; dataset_results?: unknown }>, nuMs), fout: null };
+  } catch (e) {
+    return { op: false, fout: e instanceof Error ? e.message : String(e) };
   }
 }
 
