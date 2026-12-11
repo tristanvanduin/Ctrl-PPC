@@ -543,7 +543,7 @@ async function main(): Promise<void> {
       await maakUitnodiging(db, { agencyId: bureau, email: `c${i}@nieuwbureau.nl`, rol: "it", klanten: [], door: eigen, bestaandeGebruikerId: null }, NU);
     }
     const teVeel = await maakUitnodiging(db, { agencyId: bureau, email: "nog-een@elders.nl", rol: "it", klanten: [], door: eigen, bestaandeGebruikerId: null }, NU);
-    check("M6 een zelf aangemeld bureau (niet vrijgegeven) nodigt hoogstens 5 per dag uit", MAX_UITNODIGINGEN_AANMELDBUREAU_PER_DAG === 5 && teVeel.status === 429);
+    check("M6 een zelf aangemeld bureau (niet vrijgegeven) nodigt hoogstens 10 per dag uit (besluit eigenaar 11 december 2026)", MAX_UITNODIGINGEN_AANMELDBUREAU_PER_DAG === 10 && teVeel.status === 429);
     db.bureaus.find((b) => b.id === bureau)!.licentie = "growth";
     const vrij = await maakUitnodiging(db, { agencyId: bureau, email: "nog-een@elders.nl", rol: "it", klanten: [], door: eigen, bestaandeGebruikerId: null }, NU);
     check("M6b na vrijgave (licentie omgezet) de gewone grens", vrij.status === 200);

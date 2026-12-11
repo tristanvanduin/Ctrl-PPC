@@ -20,7 +20,8 @@
 //
 // Wie al een rol of bureau heeft, gaat naar richtBureauIn ("niet_nodig", of de eigen halve inrichting afmaken);
 // open uitnodigingen worden voor hem NIET automatisch aangenomen (punt 1b: hij accepteert zelf), alleen geteld,
-// zodat de browser hem naar /auth/uitnodiging kan sturen.
+// zodat de browser hem na het inloggen de popup met zijn uitnodigingen kan tonen (besluit eigenaar 11 december 2026;
+// lib/tenancy/aanmelden-browser.ts, components/layout/uitnodiging-popup.tsx).
 //
 // Zonder migratie 139 (LidDb.beschikbaar() false): geen uitnodigingen, geen domeinvraag; wel de naamvraag
 // (die heeft geen tabel nodig). Toets: lib/tenancy/__lidmaatschap_test.ts.
