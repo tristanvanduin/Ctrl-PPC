@@ -48,7 +48,8 @@ console.log("Pacing en jaaroverzicht per kanaal: methode achter de i, stand zich
   check("de methode van de vergelijking in Uitleg", /<Uitleg label="Uitleg bij de vergelijking met vorig jaar">\{pacing\.methode\}<\/Uitleg>/.test(b));
   check("de stand blijft zichtbaar", /\{pacing\.stand && <p[^>]*>\{pacing\.stand\}<\/p>\}/.test(b));
   check("de hele voetregel staat niet meer als alinea", !/\{pacing\.voetregel\}/.test(b));
-  check("'Kosten hebben geen doel' in Uitleg", /<Uitleg label="Uitleg bij het jaaroverzicht"[^>]*>\s*Kosten hebben geen doel/.test(b));
+  // De zin over het doel van Kosten (kostenDoelTekst: tegen het jaarbudget, zoals Doelen) in Uitleg.
+  check("de zin over het kostendoel in Uitleg", /<Uitleg label="Uitleg bij het jaaroverzicht"[^>]*>\s*\{kostenDoelTekst\(rijen\)\}/.test(b));
   const uitgesloten = b.indexOf("{uitgesloten && ` ${uitgesloten}`}");
   check("uitgesloten kanalen blijven zichtbaar, buiten de Uitleg",
     uitgesloten > -1 && uitgesloten < b.indexOf('<Uitleg label="Uitleg bij het jaaroverzicht"'));

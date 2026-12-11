@@ -11,7 +11,7 @@ import { Kerncijfer } from "@/components/ui/kerncijfer";
 // account-breed (alle kanalen samen) in plaats van gefilterd op één geo-clone/aftakking. Werkt
 // voor elk event uit client_settings.rai_events, dus ook Black Friday of een sale-periode.
 
-interface Pacing {
+export interface Pacing {
   eventId: string;
   eventName: string;
   daysToFair: number | null;
@@ -51,7 +51,30 @@ export function AccountEventPacing({ clientId, eventId, refreshKey }: { clientId
   // geen data), toon dan niets in plaats van een storende foutmelding in het instellingenscherm.
   if (error) return null;
   if (!data) return <Laadvlak vorm="kaartjes" regels={3} />;
+  return <AccountEventPacingWeergave data={data} />;
+}
 
+/**
+ * De kop rechts: "T-12 tot <beurs>", "Vandaag: <beurs>" of "<beurs> is voorbij (87 dagen geleden)".
+ * Hier stond `T-{daysToFair}`, en bij een afgelopen editie zonder volgende werd dat "T--87".
+ */
+export function tMinusKop(daysToFair: number | null, eventName: string): string | null {
+  if (daysToFair == null || !Number.isFinite(daysToFair)) return null;
+  if (daysToFair > 0) return `T-${daysToFair} tot ${eventName}`;
+  if (daysToFair === 0) return `Vandaag: ${eventName}`;
+  const n = -daysToFair;
+  return `${eventName} is voorbij (${n} ${n === 1 ? "dag" : "dagen"} geleden)`;
+}
+
+/**
+ * De weergave, los van het ophalen. Is de editie voorbij (daysToFair < 0; de route kiest de laatste
+ * afgelopen editie als "huidige" als er geen volgende is ingevoerd), dan geen pacing tegen de vorige
+ * editie: "op ditzelfde punt" bestaat na de beurs niet meer, en "+77% loopt voor" las alsof de beurs
+ * nog moest komen. Wel de opbouw van die editie, en wat er nodig is om weer te volgen: de volgende editie.
+ */
+export function AccountEventPacingWeergave({ data }: { data: Pacing }) {
+  const kop = tMinusKop(data.daysToFair, data.eventName);
+  const afgelopen = data.daysToFair != null && data.daysToFair < 0;
   const behind = data.comparable && data.deltaPct != null && data.deltaPct < -0.02;
   const ahead = data.comparable && data.deltaPct != null && data.deltaPct > 0.02;
   const effectivenessNote = behind && data.costDeltaPct != null && data.deltaPct != null && data.costDeltaPct >= data.deltaPct;
@@ -61,15 +84,24 @@ export function AccountEventPacing({ clientId, eventId, refreshKey }: { clientId
       <div className="px-4 py-2.5 border-b border-border flex items-center gap-2">
         <CalendarClock className="w-4 h-4 text-brand-blue-ink" />
         <h4 className="text-meta font-semibold text-brand-gray uppercase tracking-wide">T-minus pacing</h4>
-        {data.daysToFair != null && (
-          <span className="ml-auto text-meta font-medium text-brand-blue-ink">
-            T-{data.daysToFair} tot {data.eventName}
+        {kop && (
+          <span className={`ml-auto text-meta font-medium ${afgelopen ? "text-muted-foreground" : "text-brand-blue-ink"}`} data-tminus-kop>
+            {kop}
           </span>
         )}
       </div>
 
       <div className="px-4 py-3">
-        {!data.comparable ? (
+        {afgelopen ? (
+          <div className="text-meta text-muted-foreground flex items-start gap-2" data-editie-afgelopen>
+            <Info className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+            <span>
+              De laatste ingevoerde editie{data.currentEditionId ? ` (${data.currentEditionId})` : ""} is voorbij; er is geen
+              aanloop meer om tegen de vorige editie te leggen. Opbouw van die editie: <strong>{fmt(data.currentCumulative)}</strong> conversies.
+              {" "}Voer de volgende editie in om de aanloop daarnaartoe te volgen.
+            </span>
+          </div>
+        ) : !data.comparable ? (
           <div className="text-meta text-muted-foreground flex items-start gap-2">
             <Info className="w-3.5 h-3.5 shrink-0 mt-0.5" />
             <span>
@@ -97,14 +129,14 @@ export function AccountEventPacing({ clientId, eventId, refreshKey }: { clientId
           </div>
         )}
 
-        {data.target != null && (
+        {data.target != null && !afgelopen && (
           <p className="mt-2 text-meta text-muted-foreground">
             Projectie: <strong>{fmt(data.projectedFinal)}</strong> vs doel <strong>{fmt(data.target)}</strong>
             {data.projectedVsTargetPct != null && ` (${Math.round(data.projectedVsTargetPct * 100)}%, ${data.willHitTarget ? "haalt het doel" : "mist het doel"})`}.
           </p>
         )}
 
-        {effectivenessNote && (
+        {effectivenessNote && !afgelopen && (
           <div className="mt-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-meta text-amber-800">
             De aanloop ligt achter terwijl de spend gelijk of hoger is ({pct(data.costDeltaPct)}): een effectiviteitsvraag, geen budgetkwestie.
           </div>

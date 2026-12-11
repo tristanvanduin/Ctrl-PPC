@@ -28,6 +28,7 @@ import { budgetAdvies, doelOordeel, gebruikteDoelReeks, jaardoelBereik, oordeelO
 import { KANAAL_NAAM, type Kanaal } from "@/lib/kanalen/beschikbaar";
 import { Laadvlak } from "@/components/ui/laadvlak";
 import { geenBeursfilterTekst } from "@/lib/overzicht/beursfilter";
+import { nevendoelen, nevendoelenZin, nevendoelSlecht, type NevenDoel } from "@/lib/doel/nevendoelen";
 import { analyseThema, ernstLabel, ontdubbel, statusLabel, toonAnalyseTekst, toonAnalyseTitel, toonDatum, verwachteImpactZin } from "@/lib/weergave/analysetekst";
 
 // ─── Account type vocabulary ─────────────────────────────────────────
@@ -153,9 +154,12 @@ interface TrajectInfo {
   confidence: string;
 }
 
-function computeTrajectStatus(
+export function computeTrajectStatus(
   forecast: ClientForecast,
   health: HealthScore,
+  /** De oordelen van de CPA- en budgetkaart (lib/doel/nevendoelen.ts). Een doel dat ver buiten zijn
+   *  grens ligt, houdt de status uit het groen: hier stond "OP KOERS" boven een budget van +206%. */
+  neven: readonly NevenDoel[] = [],
 ): TrajectInfo {
   const conv = forecast.conversions.kpi;
   const rev = forecast.revenue.kpi;
@@ -201,19 +205,26 @@ function computeTrajectStatus(
   }
   const getemperd = status === "rood" && ander.annualTarget > 0 && ander.diffPct >= ANDERE_KPI_STERK_POSITIEF_PCT;
   if (getemperd) status = "oranje";
+  // Het hoofddoel op koers, maar CPA of budget ver buiten het doel: niet groen, en zeg welke.
+  const nevenSlecht = status === "groen" && nevendoelSlecht(neven);
+  if (nevenSlecht) status = "oranje";
+  const nevenZin = nevendoelenZin(neven);
 
   // Build summary in business language
   let summary: string;
 
-  if (getemperd) {
+  if (nevenSlecht) {
+    summary = `${hoofdLabel === "conversies" ? "Conversies liggen" : "Omzet ligt"} op koers (prognose ${pct(diffPct)} tegen het jaardoel), maar niet binnen de andere doelen: ${nevenZin}. Daar is aandacht nodig.`;
+  } else if (getemperd) {
     const behindBy = Math.abs(Math.round(diffPct));
     summary = `${hoofdLabel === "conversies" ? "Conversies lopen" : "Omzet loopt"} ${behindBy}% achter op doel, maar ${anderLabel} ligt ruim boven doel (${pct(ander.diffPct)}) -- een nuance, geen crisis. Wel de moeite waard om te bekijken waarom dat niet doorwerkt in ${hoofdLabel}.`;
   } else if (status === "groen") {
     if (diffPct > 5) {
       summary = `Het traject presteert boven verwachting. De prognose ligt ${Math.round(diffPct)}% boven het jaardoel.`;
     } else {
-      summary = `Het traject ligt op schema richting het jaardoel. Geen directe actie nodig.`;
+      summary = nevenZin ? `Het traject ligt op schema richting het jaardoel.` : `Het traject ligt op schema richting het jaardoel. Geen directe actie nodig.`;
     }
+    if (nevenZin) summary += ` Let op: ${nevenZin}.`;
   } else if (status === "oranje") {
     const behindBy = Math.abs(Math.round(diffPct));
     if (forecast.budgetRecommendation.behindTarget) {
@@ -432,7 +443,7 @@ interface BusinessImpactStatement {
   type: "neutral" | "positive" | "warning" | "critical";
 }
 
-function computeBusinessImpact(forecast: ClientForecast, doelGeldt: boolean): BusinessImpactStatement[] {
+export function computeBusinessImpact(forecast: ClientForecast, doelGeldt: boolean, neven: readonly NevenDoel[] = []): BusinessImpactStatement[] {
   const statements: BusinessImpactStatement[] = [];
   const conv = forecast.conversions.kpi;
   const rev = forecast.revenue.kpi;
@@ -440,9 +451,17 @@ function computeBusinessImpact(forecast: ClientForecast, doelGeldt: boolean): Bu
   const budget = forecast.budgetRecommendation;
 
   // Goal attainment
+  const nevenSlecht = nevendoelenZin(neven, ["slecht"]);
   if (conv.annualTarget > 0) {
     const ratio = conv.adjustedAnnual / conv.annualTarget;
-    if (ratio >= 1.05) {
+    if (ratio >= 1.05 && nevenSlecht) {
+      // Niet "ruim gehaald" naast een rode CPA- of budgetkaart: het conversiedoel wordt gehaald,
+      // maar tegen kosten die buiten hun eigen doel liggen.
+      statements.push({
+        text: `Het conversiedoel wordt bij ongewijzigd beleid ruim gehaald, maar niet binnen de andere doelen: ${nevenSlecht}.`,
+        type: "warning",
+      });
+    } else if (ratio >= 1.05) {
       statements.push({
         text: `Het traject ligt voor op het jaardoel. Bij ongewijzigd beleid wordt het doel ruim gehaald.`,
         type: "positive",
@@ -484,6 +503,15 @@ function computeBusinessImpact(forecast: ClientForecast, doelGeldt: boolean): Bu
     statements.push({
       text: "Het budget wordt niet volledig ingezet, maar per bestede euro zijn de resultaten goed. Er ligt groeipotentieel.",
       type: "neutral",
+    });
+  }
+
+  // Budget erboven: de bottlenecks hierboven kenden alleen een budget dat achterloopt.
+  const budgetNeven = neven.find((d) => d.sleutel === "adSpend");
+  if (budgetNeven && budgetNeven.oordeel === "slecht" && budgetNeven.diffPct > 0) {
+    statements.push({
+      text: `De kosten lopen boven ${budgetNeven.naam}: prognose ${fmt(spend.adjustedAnnual)} tegen ${fmt(spend.annualTarget)} (${pct(budgetNeven.diffPct)}).`,
+      type: "critical",
     });
   }
 
@@ -1058,7 +1086,8 @@ export function DgmView({ clientId, kanalen = null, geoClone = null }: {
     }).then(({ data: rows }) => setSprintHypotheses(rows));
   }, [clientId]);
 
-  const traject = computeTrajectStatus(forecast, health);
+  const neven = nevendoelen(forecast, settings.kpiTargets.cpaTarget, vocab.cpa);
+  const traject = computeTrajectStatus(forecast, health, neven);
   const sc = statusConfig[traject.status];
   const conv = forecast.conversions.kpi;
   const rev = forecast.revenue.kpi;
@@ -1066,7 +1095,7 @@ export function DgmView({ clientId, kanalen = null, geoClone = null }: {
   const cpa = forecast.cpa.kpi;
   const roas = forecast.roas.kpi;
 
-  const businessImpact = computeBusinessImpact(forecast, doelGeldt);
+  const businessImpact = computeBusinessImpact(forecast, doelGeldt, neven);
   // Voor de scenariotekst onder "Prognose vs jaardoel"; de regel staat bij computeBusinessImpact.
   const zonderConversies = cpaTrendVanForecast(forecast).zonderConversies;
   const causes = computeBusinessCauses(

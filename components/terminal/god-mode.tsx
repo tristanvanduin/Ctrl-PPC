@@ -64,6 +64,26 @@ function Ranglijst({ titel, rows }: { titel: string; rows: GodModeRow[] }) {
 }
 
 /**
+ * Onder deze kosten in de maand telt een account niet mee voor "Hoogste ROAS": een account met
+ * € 40 kosten en één grote order haalt anders 50× en zegt niets over het platform.
+ */
+export const HOOGSTE_ROAS_MIN_KOSTEN = 1000;
+
+/**
+ * De hoogste ROAS over ALLE accounts met minstens HOOGSTE_ROAS_MIN_KOSTEN kosten; null als geen
+ * enkel account daaraan voldoet. Hier stond `top10[0].roas`, de ROAS van het account met de meeste
+ * kosten (top10 is op kosten gesorteerd): 2,40× naast 3,28× in de tabel eronder.
+ */
+export function hoogsteRoas(rows: readonly GodModeRow[], minKosten = HOOGSTE_ROAS_MIN_KOSTEN): number | null {
+  let max: number | null = null;
+  for (const r of rows) {
+    if (!(r.spend >= minKosten) || r.roas == null || !Number.isFinite(r.roas)) continue;
+    if (max === null || r.roas > max) max = r.roas;
+  }
+  return max;
+}
+
+/**
  * Top en Bottom, of één lijst (visuele ronde 11 december 2026, B12, #57/#71). Bij negen accounts
  * toonden "Top 9" en "Bottom 9" dezelfde negen klanten, de tweede in omgekeerde volgorde: twee
  * kaarten voor één lijst. Overlappen de twee (samen minstens zoveel als er accounts zijn), dan één
@@ -181,7 +201,13 @@ export function GodMode() {
         <Counter value={totalSpend} label="Totale kosten" format="bedrag" isLive />
         <Counter value={totalConversions} label="Conversies" format="aantal" isLive />
         <Counter value={data.accountCount} label="Actieve accounts" format="aantal" isLive />
-        <Counter value={data.top10[0]?.roas ?? 0} label="Hoogste ROAS" format="roas" isLive />
+        {(() => {
+          const label = `Hoogste ROAS (vanaf ${formatBedrag(HOOGSTE_ROAS_MIN_KOSTEN, "EUR")} kosten)`;
+          const roas = hoogsteRoas(data.all);
+          return roas === null
+            ? <div data-hoogste-roas="niet-gemeten"><span className="block text-3xl font-bold tabular-nums text-muted-foreground">—</span><span className="mt-1 block text-meta font-medium uppercase tracking-wide text-muted-foreground">{label}</span></div>
+            : <Counter value={roas} label={label} format="roas" isLive />;
+        })()}
       </div>
 
       <GodViewPremium />

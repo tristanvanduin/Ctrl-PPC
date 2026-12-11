@@ -26,7 +26,7 @@ import { isDemoClient } from "@/lib/demo/demo-mode";
 import { KanaalOverzichtNieuw } from "./kanaal-overzicht-nieuw";
 import { dbSelect } from "@/lib/data-access/client-read";
 import { OBJECTIVE_EVAL_CRITERIA } from "@/lib/meta/campaign-types";
-import { buildMetaObjectiveBreakdown, type MetaObjectiveDailyRow } from "@/lib/meta/objective-breakdown";
+import { buildMetaObjectiveBreakdown, metaObjectiveDagRij } from "@/lib/meta/objective-breakdown";
 import { ObjectiveInsights, type ObjectiveGroupLike } from "./objective-insights";
 import { KanaalRaster } from "./kanaal-raster";
 import { kanaalIdsUitTekst } from "@/lib/indeling/kanaal-catalogus";
@@ -346,7 +346,7 @@ function MetaViewRuw({ clientId, geoClone, edition, meerdereKanalen = true, nieu
   );
 }
 
-const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+const OBJECTIVE_VENSTER_DAGEN = 90; // het venster van "Per objective" (useMetaObjectiveGroups)
 
 /**
  * Feedback punt 29+31: per objective welke campagnes daaronder hangen en welke cijfers daar het
@@ -361,7 +361,7 @@ function useMetaObjectiveGroups(clientId: string): ObjectiveGroupLike[] | null {
   useEffect(() => {
     let cancelled = false;
     setGroups(null);
-    const since = new Date(Date.now() - 90 * 86_400_000).toISOString().slice(0, 10);
+    const since = new Date(Date.now() - OBJECTIVE_VENSTER_DAGEN * 86_400_000).toISOString().slice(0, 10);
     const DAILY_SELECT = "entity_id, spend, impressions, reach, frequency, link_clicks, cpm, cpc_link, ctr_link, conversions, conversion_value, purchase_roas, cpa, roas, leads, add_to_cart, initiate_checkout, landing_page_views, video_thruplay, post_engagement, hook_rate, hold_rate";
 
     Promise.all([
@@ -372,15 +372,7 @@ function useMetaObjectiveGroups(clientId: string): ObjectiveGroupLike[] | null {
       const campaigns = ((campRes.data ?? []) as Record<string, unknown>[]).map((r) => ({
         id: String(r.campaign_id ?? ""), name: String(r.name ?? ""), objective: (r.objective as string | null) ?? null,
       }));
-      const daily = ((dailyRes.data ?? []) as Record<string, unknown>[]).map((r) => ({
-        campaignId: String(r.entity_id ?? ""), entityId: String(r.entity_id ?? ""),
-        spend: num(r.spend), impressions: num(r.impressions), reach: num(r.reach), frequency: num(r.frequency),
-        linkClicks: num(r.link_clicks), cpm: num(r.cpm), cpcLink: num(r.cpc_link), ctrLink: num(r.ctr_link),
-        conversions: num(r.conversions), conversionValue: num(r.conversion_value), purchaseRoas: num(r.purchase_roas),
-        cpa: num(r.cpa), roas: num(r.roas), leads: num(r.leads), addToCart: num(r.add_to_cart),
-        initiateCheckout: num(r.initiate_checkout), landingPageViews: num(r.landing_page_views),
-        videoThruplay: num(r.video_thruplay), postEngagement: num(r.post_engagement), hookRate: num(r.hook_rate), holdRate: num(r.hold_rate),
-      }));
+      const daily = ((dailyRes.data ?? []) as Record<string, unknown>[]).map(metaObjectiveDagRij);
       const built = buildMetaObjectiveBreakdown(campaigns, daily);
       setGroups(built.map((g) => ({
         objective: g.objective, label: g.label, spend: g.spend,

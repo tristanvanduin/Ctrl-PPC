@@ -1,7 +1,7 @@
 // Fixture-test voor lib/meta/objective-breakdown.ts. Deterministisch, geen IO.
 // Draaien: npx tsx lib/meta/__objective_breakdown_test.ts
 
-import { buildMetaObjectiveBreakdown, type MetaObjectiveDailyRow } from "./objective-breakdown";
+import { buildMetaObjectiveBreakdown, metaObjectiveDagRij, type MetaObjectiveDailyRow } from "./objective-breakdown";
 
 let passed = 0, failed = 0;
 function assert(condition: boolean, label: string): void {
@@ -69,6 +69,35 @@ assert(groups.length === 2, "precies twee objective-groepen voor deze fixture");
 
 // Sorteer op spend aflopend: Sales (350) voor Awareness (300).
 assert(groups[0].objective === "OUTCOME_SALES", "groepen gesorteerd op spend aflopend");
+
+// Een leeg veld in de bron (null) is NIET GEMETEN. Hier stond bij twee awareness-campagnes van
+// € 8.400 "Bereik 0, Hook Rate 0,0%, Thruplays 0", en een lege frequentie bij de ene campagne trok
+// het gewogen gemiddelde van de andere (1,3 tot 1,6) naar 0,7.
+{
+  const leeg = { reach: null, frequency: null, hookRate: null, holdRate: null, videoThruplay: null };
+  const g = buildMetaObjectiveBreakdown(
+    [{ id: "eu", name: "Awareness EU", objective: "OUTCOME_AWARENESS" }, { id: "us", name: "Awareness US", objective: "OUTCOME_AWARENESS" }],
+    [
+      row({ campaignId: "eu", spend: 100, impressions: 10000, frequency: 1.5, ...{ reach: null, hookRate: null, holdRate: null, videoThruplay: null } }),
+      row({ campaignId: "us", spend: 100, impressions: 10000, ...leeg }),
+    ],
+  )[0];
+  assert(g.metrics.reach === null, `bereik zonder enige waarde is niet gemeten, geen 0 (kreeg ${g.metrics.reach})`);
+  assert(g.metrics.hook_rate === null && g.metrics.hold_rate === null, "hook- en hold rate zonder waarde zijn niet gemeten");
+  assert(g.metrics.video_thruplay === null, "thruplays zonder waarde zijn niet gemeten");
+  close(g.metrics.frequency, 1.5, "een lege frequentie weegt niet als 0 in het gewogen gemiddelde");
+  close(g.metrics.cpm, 200 / 20, "cpm blijft uit de gemeten velden");
+
+  // De rij zoals hij uit de database komt: null blijft null (meta-view maakte er 0 van).
+  const db = [
+    { entity_id: "eu", spend: 100, impressions: 10000, reach: null, frequency: 1.5, hook_rate: null, hold_rate: null, video_thruplay: null },
+    { entity_id: "us", spend: 100, impressions: 10000, reach: null, frequency: null, hook_rate: null, hold_rate: null, video_thruplay: null },
+  ].map(metaObjectiveDagRij);
+  assert(db[1].frequency === null && db[1].reach === null && db[0].spend === 100, "een lege waarde uit de database blijft null");
+  const uitDb = buildMetaObjectiveBreakdown([{ id: "eu", name: "Awareness EU", objective: "OUTCOME_AWARENESS" }, { id: "us", name: "Awareness US", objective: "OUTCOME_AWARENESS" }], db)[0];
+  close(uitDb.metrics.frequency, 1.5, "uit de database: een lege frequentie trekt het gemiddelde niet naar 0,75");
+  assert(uitDb.metrics.reach === null && uitDb.metrics.hook_rate === null, "uit de database: bereik en hook rate niet gemeten");
+}
 
 console.log(`\n=== Results: ${passed} passed, ${failed} failed ===\n`);
 if (failed > 0) process.exit(1);

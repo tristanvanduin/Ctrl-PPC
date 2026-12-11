@@ -9,7 +9,7 @@
 // Deze test houdt vast:
 //
 // - DE RIJEN van "Pacing & jaaroverzicht": dezelfde cijfers als de kaarten die het blok vervangt
-//   (jaarKaartCijfers), Kosten erbij zonder doel en zonder oordeel, geen oordeel zonder doel, en
+//   (jaarKaartCijfers), Kosten tegen het jaarbudget (zoals Doelen), geen oordeel zonder doel, en
 //   een vergelijking met vorig jaar alleen waar de pacing er een voor heeft.
 // - DE KAART: gerealiseerd, doel, prognose en verschil staan er per metriek; het budgetadvies staat
 //   IN de kaart en niet in de lade; de grafiek en het rechte tempo maal twaalf staan er dicht niet.
@@ -34,7 +34,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { actieveMetrics, computeForecast, jaarKaartCijfers } from "./forecast";
 import { formatCurrency, formatNumber } from "./forecast-format";
 import type { ClientHistoricalData, MonthlyRecord } from "./types";
-import { doelHerkomstZin, gemiddeldPerMaand, pacingJaarRijen, verschilTekst } from "./overzicht/pacing-jaar";
+import { doelHerkomstZin, doelWoord, gemiddeldPerMaand, kostenDoelTekst, pacingJaarRijen, verschilTekst } from "./overzicht/pacing-jaar";
+import { doelOordeel } from "./doel/jaardoel";
 import { PeriodProvider } from "./period/period-context";
 import { chromeIsNieuw } from "./weergave";
 import { Lade } from "../components/ui/disclosure";
@@ -116,9 +117,19 @@ console.log("De rijen van Pacing & jaaroverzicht");
   check("alleen conversies en kosten hebben een vergelijking met vorig jaar",
     rijen.map((r) => r.tegenVorigJaar).join() === "2.2,,,,1.73", rijen.map((r) => r.tegenVorigJaar).join());
   const kosten = rijen.find((r) => r.sleutel === "adSpend")!;
-  check("Kosten: gerealiseerd en prognose uit de prognose, geen doel en geen oordeel",
-    kosten.ytd === forecast.adSpend.kpi.ytdRealized && kosten.prognose === forecast.adSpend.kpi.adjustedAnnual
-      && kosten.doel === null && kosten.vsDoelPct === null && kosten.gunstig === null && kosten.voortgangPct === null, JSON.stringify(kosten));
+  // Kosten tegen het jaarbudget, zoals "Budget gebruikt" op Doelen & voortgang. Hier stond "geen
+  // doel" terwijl Doelen op dezelfde klant "Doel: € 117.000, prognose +206%" in rood toonde.
+  const sk = forecast.adSpend.kpi;
+  check("Kosten: gerealiseerd en prognose uit de prognose, het budget als doel, het oordeel van Doelen",
+    kosten.ytd === sk.ytdRealized && kosten.prognose === sk.adjustedAnnual
+      && kosten.doel === sk.annualTarget && kosten.vsDoelPct === sk.diffPct
+      && kosten.gunstig === (doelOordeel(sk.diffPct, "rond") === "goed") && kosten.voortgangPct !== null, JSON.stringify(kosten));
+  check("zonder herkomst is het budget een schatting, en de rij zegt dat", kosten.doelGeschat === true && doelWoord(kosten) === "geschat budget" && kostenDoelTekst(rijen).includes("geschat jaarbudget"));
+  check("ver boven het budget is ongunstig", sk.diffPct > 15 ? kosten.gunstig === false : true, String(sk.diffPct));
+  const ingevoerd = pacingJaarRijen({ ...forecast, doelHerkomst: { conversions: { soort: "absoluut" }, revenue: { soort: "absoluut" }, adSpend: { soort: "absoluut" } } }, null).find((r) => r.sleutel === "adSpend")!;
+  check("een ingevoerd budget: doel, geen schatting", ingevoerd.doel === sk.annualTarget && ingevoerd.doelGeschat === false && kostenDoelTekst([ingevoerd]).includes("uit Instellingen"));
+  const geenBudget = pacingJaarRijen({ ...forecast, doelHerkomst: { conversions: { soort: "absoluut" }, revenue: { soort: "absoluut" }, adSpend: { soort: "geen", reden: { soort: "vorig-jaar-onvolledig", jaar: 2025, vanaf: null } } } }, null).find((r) => r.sleutel === "adSpend")!;
+  check("zonder budget (herkomst geen): geen doel en geen oordeel", geenBudget.doel === null && geenBudget.vsDoelPct === null && geenBudget.gunstig === null && kostenDoelTekst([geenBudget]).includes("geen jaarbudget"));
   check("een verhouding heeft geen voortgang naar een doel", rijen.find((r) => r.sleutel === "roas")!.voortgangPct === null && cpa.voortgangPct === null);
 
   const zonderPaar = pacingJaarRijen(forecast, null);

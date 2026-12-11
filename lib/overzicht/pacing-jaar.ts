@@ -20,7 +20,8 @@ import { actieveMetrics, jaarKaartCijfers, type ClientForecast, type ForecastMet
 import { isLowerBetter, METRIC_LABELS } from "@/lib/forecast-format";
 import { safeDiv } from "@/lib/util/math";
 import { geenDoelHerkomst, geenDoelZin, jaardoelTekst, zonderDoel } from "@/lib/analysis/standaard-jaardoel";
-import { doelGeldtVoor, oordeelOverTekst, type DoelReeks, type JaardoelBereik } from "@/lib/doel/jaardoel";
+import { doelGeldtVoor, doelOordeel, oordeelOverTekst, type DoelReeks, type JaardoelBereik } from "@/lib/doel/jaardoel";
+import { budgetGeschat, GESCHAT_BUDGET_TOELICHTING } from "@/lib/pacing/budget-status";
 
 /** De vergelijking met vorig jaar zoals de pacing hem kent: per kanaal gepaard, of null zonder paar. */
 export interface VorigJaar {
@@ -42,6 +43,8 @@ export interface PacingJaarRij {
   tegenVorigJaar: number | null;
   /** Het jaardoel; null als er geen doel is (nul telt niet als doel). */
   doel: number | null;
+  /** Alleen Kosten: true als het budget niet ingevoerd is maar geschat (budgetGeschat). */
+  doelGeschat?: boolean;
   /** De jaarprognose; null voor een verhouding zonder noemer. */
   prognose: number | null;
   /** De prognose tegen het doel, in procenten; null zonder doel of zonder prognose. */
@@ -59,10 +62,13 @@ export interface PacingJaarRij {
 /**
  * De rijen, in de volgorde van de kaarten die ze vervangen, met Kosten erbij.
  *
- * Kosten krijgt geen doel en dus geen oordeel: de prognose kent een jaarbedrag aan kosten, maar dat
- * is afgeleid van het conversiedoel en geen budget dat iemand heeft ingesteld. "Meer uitgegeven
- * dan het doel" in rood zou een oordeel zijn over een getal dat niemand gekozen heeft. De kosten
- * staan er om de CPA en de ROAS te kunnen plaatsen, in grijs.
+ * Kosten staat tegen het jaarbudget (forecast.adSpend.kpi.annualTarget), met dezelfde herkomst en
+ * hetzelfde oordeel als de kaart "Budget gebruikt" op Doelen & voortgang (doelOordeel, richting
+ * "rond": erboven en eronder is een afwijking, erboven erger). Hier stond "Kosten hebben geen doel"
+ * terwijl Doelen op dezelfde klant "Doel: € 117.000, prognose +206%" in rood toonde: twee pagina's
+ * over hetzelfde jaar die elkaar tegenspraken. Is het budget niet ingevoerd (budgetGeschat: vorig
+ * jaar +5%), dan zegt de rij dat (`doelGeschat`); zonder budget (herkomst "geen" of 0) geen doel
+ * en geen oordeel.
  */
 /**
  * De metriek die de grafiek in de lade toont: de gekozen metriek, of de eerste actieve als de
@@ -95,20 +101,42 @@ export function pacingJaarRijen(forecast: ClientForecast, vorigJaar: VorigJaar |
     };
   });
   const kosten = forecast.adSpend.kpi;
+  const herkomst = forecast.doelHerkomst?.adSpend;
+  const budget = kosten.annualTarget > 0 && herkomst?.soort !== "geen" ? kosten.annualTarget : null;
+  const laatsteKostenMaand = Math.max(-1, kosten.realizedThroughMonth - 1);
+  const kostenVsDoel = budget !== null && Number.isFinite(kosten.diffPct) ? kosten.diffPct : null;
   rijen.push({
     sleutel: "adSpend",
     label: "Kosten",
     ytd: kosten.ytdRealized,
     tegenVorigJaar: vorigJaar?.spendRatio ?? null,
-    doel: null,
+    doel: budget,
+    doelGeschat: budget !== null ? budgetGeschat(herkomst) : undefined,
     prognose: kosten.adjustedAnnual,
-    vsDoelPct: null,
-    gunstig: null,
-    voortgangPct: null,
-    verwachtPct: null,
-    laatsteMaand: Math.max(-1, kosten.realizedThroughMonth - 1),
+    vsDoelPct: kostenVsDoel,
+    gunstig: kostenVsDoel === null ? null : doelOordeel(kostenVsDoel, "rond") === "goed",
+    voortgangPct: budget !== null ? (kosten.ytdRealized / budget) * 100 : null,
+    verwachtPct: budget !== null && laatsteKostenMaand >= 0 ? (kosten.ytdExpected / budget) * 100 : null,
+    laatsteMaand: laatsteKostenMaand,
   });
   return rijen;
+}
+
+/**
+ * Eén zin over het doel van Kosten, voor de uitleg onder de tabel. Dezelfde bron als de kaart
+ * "Budget gebruikt" op Doelen & voortgang, zodat de twee pagina's hetzelfde zeggen.
+ */
+export function kostenDoelTekst(rijen: readonly PacingJaarRij[]): string {
+  const k = rijen.find((r) => r.sleutel === "adSpend");
+  if (!k || k.doel === null) return "Kosten hebben geen jaarbudget (niets ingevoerd en geen schatting), dus geen oordeel.";
+  return k.doelGeschat
+    ? `Kosten staan tegen een geschat jaarbudget (${GESCHAT_BUDGET_TOELICHTING}), met hetzelfde oordeel als Doelen & voortgang: erboven en eronder is een afwijking.`
+    : "Kosten staan tegen het jaarbudget uit Instellingen, met hetzelfde oordeel als Doelen & voortgang: erboven en eronder is een afwijking.";
+}
+
+/** Het woord voor het doel in de samenvatting: "doel", of "geschat budget" bij een geschat budget. */
+export function doelWoord(rij: PacingJaarRij): string {
+  return rij.doelGeschat ? "geschat budget" : "doel";
 }
 
 /** "+73%" of "−12%": een verhouding als verschil in hele procenten. null blijft null. */

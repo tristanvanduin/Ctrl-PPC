@@ -738,8 +738,16 @@ export function telDagVergelijking(p: DagPeriode, c: DagPeriode, invoer: DagTelI
     } else {
       const teVroeg = ([[p, h, "de gekozen periode"], [c, v, "de vergelijkingsperiode"]] as const)
         .filter(([q, t]) => q.start < t.bronStart!);
+      // Een periode die pas na de laatste rij begint (een beurs die nog moet komen), is nog niet
+      // gemeten: zonder deze regel telde hij als nul tegen de vorige editie (-100%).
+      const teLaat = ([[p, h, "de gekozen periode"], [c, v, "de vergelijkingsperiode"]] as const)
+        .filter(([q, t]) => !!t.dataTot && q.start > t.dataTot);
       const ruim = ([[h, "de gekozen periode"], [v, "de vergelijkingsperiode"]] as const).filter(([t]) => t.exact === false);
-      if (teVroeg.length) {
+      if (teLaat.length) {
+        uitleg = teLaat.map(([q, t, wat]) =>
+          `${naam} heeft data t/m ${formatDag(t.dataTot!)}; ${wat} (${formatDagPeriode(q)}) begint later.`).join(" ") +
+          " Een periode die nog niet gemeten is, telt niet als nul: dit kanaal valt buiten het percentage.";
+      } else if (teVroeg.length) {
         uitleg = teVroeg.map(([q, t, wat]) =>
           `${naam} liep pas vanaf ${formatDag(t.bronStart!)}; ${wat} (${formatDagPeriode(q)}) begint eerder.`).join(" ") +
           " Een periode waarin het kanaal (deels) nog niet liep, telt niet als nul: dit kanaal valt buiten het percentage.";

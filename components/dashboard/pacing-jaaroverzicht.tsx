@@ -33,7 +33,7 @@ import type { ClientHistoricalData } from "@/lib/types";
 import { MONTH_LABELS, computeForecast, type ClientForecast, type ForecastMetric } from "@/lib/forecast";
 import { formatCurrency, formatDeltaPercent, formatNumber, formatterFor } from "@/lib/forecast-format";
 import { formatMonth, formatRange } from "@/lib/period/period-range";
-import { doelVoetregel, gemiddeldPerMaand, pacingJaarRijen, verschilTekst, vergelijkbaarDeelTekst, zichtbareMetriek, type PacingJaarRij } from "@/lib/overzicht/pacing-jaar";
+import { doelVoetregel, doelWoord, gemiddeldPerMaand, kostenDoelTekst, pacingJaarRijen, verschilTekst, vergelijkbaarDeelTekst, zichtbareMetriek, type PacingJaarRij } from "@/lib/overzicht/pacing-jaar";
 import type { BlendedKanaalReeks } from "@/lib/api/blended-historical";
 import { Vensterlabel } from "@/components/ui/vensterlabel";
 import { Lade, Uitklap } from "@/components/ui/disclosure";
@@ -135,7 +135,7 @@ export function PacingJaaroverzicht({ data, forecast, perKanaal = null, dataStan
                   <span className={`ml-auto inline-flex items-center gap-1 font-semibold tabular-nums ${kleur}`} data-oordeel={rij.gunstig ? "gunstig" : "ongunstig"}>
                     {rij.gunstig ? <Check className="h-3.5 w-3.5 shrink-0" aria-hidden /> : <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden />}
                     {formatDeltaPercent(rij.vsDoelPct)}
-                    <span className="font-normal text-muted-foreground">vs doel {ofStreep(rij.doel, f)}</span>
+                    <span className="font-normal text-muted-foreground">vs {doelWoord(rij)} {ofStreep(rij.doel, f)}</span>
                     <span className="sr-only"> {rij.gunstig ? "gunstig" : "ongunstig"}</span>
                   </span>
                 )}
@@ -231,7 +231,7 @@ export function PacingJaaroverzicht({ data, forecast, perKanaal = null, dataStan
           {/* Hoe het gerekend is achter de i (besluit eigenaar, 7 december 2026); welke kanalen
               buiten het oordeel vallen blijft zichtbaar. */}
           {" "}<Uitleg label="Uitleg bij het jaaroverzicht" className="align-middle">
-            Kosten hebben geen doel en dus geen oordeel.
+            {kostenDoelTekst(rijen)}
             {metVorigJaar && " De conversies zijn de som over de kanalen, elk met zijn eigen attributievenster: een bovengrens, geen exacte telling."}
           </Uitleg>
         </p>
