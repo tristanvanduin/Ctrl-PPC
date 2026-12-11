@@ -26,7 +26,7 @@ import { rapportVenster } from "@/lib/client-reports/rapport-venster";
 import { getAuthUser, vereisKlantToegangUitBody } from "@/lib/auth/server";
 import { aiWeigering } from "@/lib/tenancy/ai-vrijgave";
 import { vereisKlantToegangVoorRij } from "@/lib/auth/klanttoegang";
-import { RAPPORT_NIET_TE_OPENEN } from "@/lib/data-access/open-melding";
+import { RAPPORT_NIET_GEVONDEN, RAPPORT_NIET_TE_OPENEN } from "@/lib/data-access/open-melding";
 
 export const maxDuration = 120;
 
@@ -1157,7 +1157,7 @@ export async function GET(request: NextRequest) {
       logger.error(`[client-reports] rapport ${reportId} lezen mislukt: ${leesFout.message}`);
       return Response.json({ error: RAPPORT_NIET_TE_OPENEN }, { status: 500 });
     }
-    if (!rij) return Response.json({ error: RAPPORT_NIET_TE_OPENEN }, { status: 404 });
+    if (!rij) return Response.json({ error: RAPPORT_NIET_GEVONDEN }, { status: 404 });
     return Response.json({ report: rij });
   }
 

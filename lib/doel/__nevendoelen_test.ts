@@ -9,10 +9,12 @@
 // Draaien: tsx --tsconfig ./tsconfig.json lib/doel/__nevendoelen_test.ts
 
 import "../__test_supabase_env"; // eerst: zie dat bestand
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { computeForecast } from "../forecast";
 import type { ClientHistoricalData, MonthlyRecord } from "../types";
 import type { HealthScore } from "../health-score";
-import { nevendoelen, nevendoelenZin, nevendoelSlecht } from "./nevendoelen";
+import { nevendoelen, nevendoelenVoorReeks, nevendoelenZin, nevendoelSlecht } from "./nevendoelen";
 import { computeBusinessImpact, computeTrajectStatus } from "../../components/dashboard/dgm-view";
 
 let passed = 0, failed = 0;
@@ -50,6 +52,17 @@ check("de samenvatting noemt welke doelen", status.summary.includes("budget") &&
 const impact = computeBusinessImpact(uit, true, neven);
 check("geen kale 'doel ruim gehaald'", !impact.some((s) => s.type === "positive" && s.text.includes("ruim gehaald")), JSON.stringify(impact.map((s) => s.text)));
 check("de budgetoverschrijding staat erin", impact.some((s) => s.type === "critical" && s.text.includes("boven het budget")), JSON.stringify(impact.map((s) => s.text)));
+
+// Geldt het jaardoel niet op deze reeks (doelGeldt false: een klant met meer kanalen zonder blended
+// reeks), dan geen kritieke budgetregel over een budget dat daar niet geldt; de pagina onderdrukt het
+// budgetadvies daar al.
+const zonderReeks = computeBusinessImpact(uit, false, neven);
+check("doelGeldt false: geen kritieke budgetregel", !zonderReeks.some((s) => s.text.includes("boven het") && s.text.includes("budget")), JSON.stringify(zonderReeks.map((s) => s.text)));
+check("doelGeldt false: budget telt niet mee in de nevendoelen", !nevendoelenVoorReeks(neven, false).some((d) => d.sleutel === "adSpend") && nevendoelenVoorReeks(neven, true).length === neven.length);
+const statusZonderReeks = computeTrajectStatus(uit, gezond, nevendoelenVoorReeks(neven, false));
+check("doelGeldt false: de status noemt het budget niet", !statusZonderReeks.summary.includes("budget"), statusZonderReeks.summary);
+const dgm = readFileSync(join(import.meta.dirname, "../../components/dashboard/dgm-view.tsx"), "utf8");
+check("de pagina geeft de status alleen nevendoelen die op de reeks gelden", /const neven = nevendoelenVoorReeks\(nevendoelen\([^)]*\), doelGeldt\);/.test(dgm));
 
 // Alles binnen doel: groen blijft groen, zonder extra zin.
 const binnen = computeForecast(maak({ conversions: 1500, revenue: 0, adSpend: uit.adSpend.kpi.adjustedAnnual }));

@@ -15,7 +15,7 @@ import { GESTART_DOOR_HANDMATIG } from "@/lib/progress/gestart-door";
 import { logger } from "@/lib/logger";
 import { vereisKlantToegangUitBody } from "@/lib/auth/server";
 import { vereisKlantToegangVoorRij } from "@/lib/auth/klanttoegang";
-import { RUN_NIET_TE_OPENEN } from "@/lib/data-access/open-melding";
+import { RUN_NIET_GEVONDEN, RUN_NIET_TE_OPENEN } from "@/lib/data-access/open-melding";
 import { today } from "@/lib/reporting-date";
 import { isDemoRequest, supabaseForClient } from "@/lib/demo/server-supabase";
 import { bureauVanKlant } from "@/lib/analysis/o2-targets-cost";
@@ -256,7 +256,7 @@ export async function GET(request: NextRequest) {
       logger.error(`[second-opinion] run ${runId} lezen mislukt: ${leesFout.message}`);
       return Response.json({ error: RUN_NIET_TE_OPENEN }, { status: 500 });
     }
-    if (!run) return Response.json({ error: RUN_NIET_TE_OPENEN }, { status: 404 });
+    if (!run) return Response.json({ error: RUN_NIET_GEVONDEN }, { status: 404 });
     return Response.json({ run });
   }
 

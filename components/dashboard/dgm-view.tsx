@@ -28,7 +28,7 @@ import { budgetAdvies, doelOordeel, gebruikteDoelReeks, jaardoelBereik, oordeelO
 import { KANAAL_NAAM, type Kanaal } from "@/lib/kanalen/beschikbaar";
 import { Laadvlak } from "@/components/ui/laadvlak";
 import { geenBeursfilterTekst } from "@/lib/overzicht/beursfilter";
-import { nevendoelen, nevendoelenZin, nevendoelSlecht, type NevenDoel } from "@/lib/doel/nevendoelen";
+import { nevendoelen, nevendoelenVoorReeks, nevendoelenZin, nevendoelSlecht, type NevenDoel } from "@/lib/doel/nevendoelen";
 import { analyseThema, ernstLabel, ontdubbel, statusLabel, toonAnalyseTekst, toonAnalyseTitel, toonDatum, verwachteImpactZin } from "@/lib/weergave/analysetekst";
 
 // ─── Account type vocabulary ─────────────────────────────────────────
@@ -443,8 +443,10 @@ interface BusinessImpactStatement {
   type: "neutral" | "positive" | "warning" | "critical";
 }
 
-export function computeBusinessImpact(forecast: ClientForecast, doelGeldt: boolean, neven: readonly NevenDoel[] = []): BusinessImpactStatement[] {
+export function computeBusinessImpact(forecast: ClientForecast, doelGeldt: boolean, alleNeven: readonly NevenDoel[] = []): BusinessImpactStatement[] {
   const statements: BusinessImpactStatement[] = [];
+  // Geen budgetoordeel over een budget dat op deze reeks niet geldt (lib/doel/nevendoelen.ts).
+  const neven = nevendoelenVoorReeks(alleNeven, doelGeldt);
   const conv = forecast.conversions.kpi;
   const rev = forecast.revenue.kpi;
   const spend = forecast.adSpend.kpi;
@@ -1086,7 +1088,7 @@ export function DgmView({ clientId, kanalen = null, geoClone = null }: {
     }).then(({ data: rows }) => setSprintHypotheses(rows));
   }, [clientId]);
 
-  const neven = nevendoelen(forecast, settings.kpiTargets.cpaTarget, vocab.cpa);
+  const neven = nevendoelenVoorReeks(nevendoelen(forecast, settings.kpiTargets.cpaTarget, vocab.cpa), doelGeldt);
   const traject = computeTrajectStatus(forecast, health, neven);
   const sc = statusConfig[traject.status];
   const conv = forecast.conversions.kpi;

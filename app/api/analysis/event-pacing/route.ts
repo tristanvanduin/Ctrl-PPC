@@ -166,6 +166,7 @@ export async function GET(request: NextRequest) {
       previousEditionId: result.previousEditionId,
       comparable: result.conversions?.comparable ?? false,
       currentCumulative: result.conversions?.currentCumulative ?? null,
+      fullCumulative: result.conversions?.volledigeStand ?? result.conversions?.currentCumulative ?? null,
       previousCumulative: result.conversions?.previousCumulativeAtSameDaysOut ?? null,
       deltaPct: result.conversions?.deltaPct ?? null,
       costDeltaPct: result.cost?.deltaPct ?? null,

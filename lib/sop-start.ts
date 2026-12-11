@@ -36,20 +36,27 @@ export function sopStartBeleid({ demoKlant, ingelogd, laden, blokkadeVlag }: Sop
 /** De vraag vóór de run: wat er draait, dat het geld kost, en wat er overschreven wordt. */
 export function sopBevestigVraag(label: string, kanaal: string, maand: boolean): string {
   return `${label}-analyse voor ${kanaal} starten?\n\n` +
-    `Dit is een live modelrun van meerdere stappen; hij kost tokens en duurt ${maand ? "enkele minuten" : "één tot twee minuten"}. ` +
+    `Dit is een live modelrun van meerdere stappen; hij kost geld (modelgebruik) en duurt ${maand ? "enkele minuten" : "één tot twee minuten"}. ` +
     "De uitkomst vervangt de laatste analyse van dit type.";
 }
 
 /** De vraag vóór het genereren van een maandrapport. */
 export function rapportBevestigVraag(): string {
   return "Een nieuw maandrapport genereren?\n\n" +
-    "Dit is een live modelaanroep over de laatste afgesloten maand; hij kost tokens en duurt ongeveer een minuut. " +
+    "Dit is een live modelaanroep over de laatste afgesloten maand; hij kost geld (modelgebruik) en duurt ongeveer een minuut. " +
     "Er komt een concept bij dat je daarna kunt bewerken of verwijderen.";
 }
 
-/** De vraag vóór een losse analyse of de AI-zoektermanalyse: één modelaanroep, die de vorige vervangt. */
-export function losseAnalyseBevestigVraag(label: string): string {
+/** Hoe lang de AI-zoektermanalyse duurt: in de bevestiging én onder de knop, één belofte. */
+export const ZOEKTERMANALYSE_DUUR = "30 tot 120 seconden, afhankelijk van het aantal termen";
+
+/**
+ * De vraag vóór een losse analyse of de AI-zoektermanalyse: één modelaanroep, die de vorige vervangt.
+ * `duur` is wat het scherm onder de knop belooft; de zoektermanalyse zei hier "tot een minuut" en
+ * eronder "30-120 seconden".
+ */
+export function losseAnalyseBevestigVraag(label: string, duur = "tot een minuut"): string {
   return `${label} draaien?\n\n` +
-    "Dit is een live modelaanroep; hij kost tokens en duurt tot een minuut. " +
+    `Dit is een live modelaanroep; hij kost geld (modelgebruik) en duurt ${duur}. ` +
     "De uitkomst vervangt de laatste analyse van dit type.";
 }

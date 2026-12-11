@@ -13,8 +13,15 @@
 import { NextRequest } from "next/server";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { vereisKlantToegangVoorRij } from "@/lib/auth/klanttoegang";
-import { BESTAND_NIET_TE_OPENEN } from "@/lib/data-access/open-melding";
+import { BESTAND_NIET_GEVONDEN, BESTAND_NIET_TE_OPENEN } from "@/lib/data-access/open-melding";
 import { logger } from "@/lib/logger";
+
+/** Ontbreekt het object in de opslag? Storage geeft dan status 400/404 met "Object not found". */
+function objectOntbreekt(error: unknown): boolean {
+  if (!error) return false;
+  const e = error as { message?: unknown; status?: unknown; statusCode?: unknown };
+  return String(e.statusCode ?? e.status ?? "") === "404" || /not[_ ]found/i.test(String(e.message ?? ""));
+}
 
 /** Hoe lang de link geldig is. Kort: hij wordt meteen geopend. */
 const LINK_SECONDEN = 60;
@@ -42,12 +49,17 @@ export async function GET(request: NextRequest) {
   const pad = (rij as { storage_path?: unknown } | null)?.storage_path;
   if (leesFout || typeof pad !== "string" || !pad) {
     if (leesFout) logger.error(`[client-files/link] bestand ${fileId} lezen mislukt: ${leesFout.message}`);
-    return Response.json({ error: BESTAND_NIET_TE_OPENEN }, { status: leesFout ? 500 : 404 });
+    return leesFout
+      ? Response.json({ error: BESTAND_NIET_TE_OPENEN }, { status: 500 })
+      : Response.json({ error: BESTAND_NIET_GEVONDEN }, { status: 404 });
   }
 
   const { data, error } = await db.storage.from("client-files").createSignedUrl(pad, LINK_SECONDEN);
   if (error || !data?.signedUrl) {
     logger.error(`[client-files/link] link voor ${pad} mislukt: ${error?.message ?? "geen signedUrl"}`);
+    // Ontbreekt het object in de opslag ("Object not found"), dan helpt opnieuw proberen niet: 404
+    // met de zin "niet (meer) te vinden". Een andere fout is een storing (502).
+    if (objectOntbreekt(error)) return Response.json({ error: BESTAND_NIET_GEVONDEN }, { status: 404 });
     return Response.json({ error: BESTAND_NIET_TE_OPENEN }, { status: 502 });
   }
   return Response.json({ url: data.signedUrl });

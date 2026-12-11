@@ -160,7 +160,7 @@ export function SecondOpinionView({ clientId, clientName }: Props) {
       const res = await fetch(`/api/second-opinion?client_id=${encodeURIComponent(clientId)}&run_id=${encodeURIComponent(runId)}`);
       const body = await res.json().catch(() => null);
       const run = (body as { run?: RunDetail } | null)?.run;
-      if (!res.ok || !run) { alert(openMelding(body, RUN_NIET_TE_OPENEN)); return; }
+      if (!res.ok || !run) { alert(openMelding(body, RUN_NIET_TE_OPENEN, res.status)); return; }
       setActiveRun(run); setEditingSection(null); setEditBuffer(new Map());
     } catch {
       alert(RUN_NIET_TE_OPENEN);

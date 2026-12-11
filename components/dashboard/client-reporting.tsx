@@ -150,7 +150,7 @@ export function ClientReporting({ clientId }: { clientId: string }) {
       const body = await res.json().catch(() => null);
       const row = (body as { report?: { id: string; sections: unknown; status: string } } | null)?.report;
       if (!res.ok || !row) {
-        alert(openMelding(body, RAPPORT_NIET_TE_OPENEN));
+        alert(openMelding(body, RAPPORT_NIET_TE_OPENEN, res.status));
         return;
       }
       // sections column contains the full ReportData

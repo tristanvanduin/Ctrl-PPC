@@ -61,6 +61,14 @@ check("feed-card zegt niet meer 'echte toewijzing (geen demo)'", !kaart.includes
 const feed = readFileSync(join(wortel, "components/today/today-feed.tsx"), "utf8");
 check("demobanner linkt niet naar /", !/<Link href="\/"/.test(feed));
 check("uitweg is de cockpit met de demovlag uit", /ECHTE_FEED_HREF = "\/vandaag\?demo=0"/.test(feed) && /href=\{ECHTE_FEED_HREF\}/.test(feed));
+// Een next/link naar dezelfde route bouwt TodayFeed niet opnieuw op: de demovlag (één keer gelezen)
+// en de module-caches bleven staan, het scherm bleef demo terwijl de adresbalk demo=0 zei.
+check("uitweg uit de demo is een harde navigatie (geen next/link)", /<a href=\{ECHTE_FEED_HREF\}/.test(feed) && !/<Link href=\{ECHTE_FEED_HREF\}/.test(feed));
+// /api/team vereist sprint:write: zonder dat recht (meekijker) en in de demo geen verzoek.
+const effect = /useEffect\(\(\) => \{\s*if \(!haalTeamNu\) return;[\s\S]*?haalTeam\(\)[\s\S]*?\}, \[haalTeamNu\]\)/.test(feed);
+check("teamlijst alleen met sprint:write en buiten de demo",
+  effect && /const magToewijzen = !access\.loading && access\.can\("sprint:write"\)/.test(feed) && /const haalTeamNu = magToewijzen && !feed\.demoMode/.test(feed)
+    && (feed.match(/haalTeam\(\)/g) ?? []).length === 1);
 check("echte feed geeft toewijsNamen door", /<FeedCard[^>]*toewijsNamen=\{toewijsNamen\}/.test(feed));
 
 console.log(`toewijzen: ${passed} geslaagd, ${failed} gefaald`);

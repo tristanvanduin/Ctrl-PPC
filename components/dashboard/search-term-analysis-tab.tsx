@@ -5,7 +5,7 @@ import { Search, Loader2, Sparkles, ShieldAlert, ShieldCheck, ShieldQuestion, Ey
 import { useAnalysis } from "@/lib/analysis-context";
 import { Uitleg } from "@/components/ui/uitleg";
 import { useAnalyseStartBeleid } from "@/lib/analysis/use-analyse-start";
-import { losseAnalyseBevestigVraag } from "@/lib/sop-start";
+import { losseAnalyseBevestigVraag, ZOEKTERMANALYSE_DUUR } from "@/lib/sop-start";
 import { Tabel, Kop, KolomKop, SorteerKop, Body, Rij, NaamCel, Cel, GetalCel } from "./data-table";
 
 function fmt(v: number): string {
@@ -125,7 +125,7 @@ export function SearchTermAnalysisTab({ clientId }: Props) {
   // Trigger new analysis (runs in background)
   function runAnalysis() {
     if (!beleid.mag) return;
-    if (typeof window !== "undefined" && !window.confirm(losseAnalyseBevestigVraag("AI-zoektermanalyse"))) return;
+    if (typeof window !== "undefined" && !window.confirm(losseAnalyseBevestigVraag("AI-zoektermanalyse", ZOEKTERMANALYSE_DUUR))) return;
     setAnalyzing(true);
     setError(null);
 
@@ -203,7 +203,7 @@ export function SearchTermAnalysisTab({ clientId }: Props) {
           Start Analyse
         </button>
         <p className="text-micro text-muted-foreground mt-2" data-analyse-slot={!beleid.mag ? "" : undefined}>
-          {beleid.mag ? "Duurt ca. 30-120 seconden, afhankelijk van het aantal termen" : beleid.reden}
+          {beleid.mag ? `Duurt ${ZOEKTERMANALYSE_DUUR}` : beleid.reden}
         </p>
       </div>
     );
@@ -222,7 +222,7 @@ export function SearchTermAnalysisTab({ clientId }: Props) {
         </p>
         {/* De wachttijd is status bij een lopende actie: zichtbaar, niet achter de i. */}
         <p className="text-micro text-muted-foreground">
-          Dit duurt ca. 30-120 seconden, afhankelijk van het aantal termen
+          Dit duurt {ZOEKTERMANALYSE_DUUR}
         </p>
       </div>
     );

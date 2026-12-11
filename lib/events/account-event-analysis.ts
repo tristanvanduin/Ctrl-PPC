@@ -21,6 +21,7 @@ import { previousEditionFor, priorEditionsFor, type FairCadence } from "@/lib/fa
 import { alignEditionsAtEqualDaysOut, isWithinWindow, type DailyPoint, type Edition, type EditionComparison } from "@/lib/fair/event-time-axis";
 import { forecastAllChannels, type ChannelForecastInput, type ChannelForecastResult, type BlendedForecast } from "@/lib/fair/multi-channel-forecast";
 import type { ForecastConfidence } from "@/lib/fair/event-forecast";
+import { EDITIE_AFGELOPEN_ZIN, tMinusKop } from "@/lib/fair/t-minus-kop";
 import type { Edition as SettingsEdition } from "@/lib/fair/geo-clone-settings";
 
 export interface AccountEventChannelInput {
@@ -224,7 +225,8 @@ function renderMarkdown(
   const lines: string[] = [
     `# T-minus-analyse ${input.eventName}`,
     "",
-    `Editie: **${current.editionId}** (event-datum ${current.fairStartDate}). Peildatum ${input.asOfDate}${daysToFairNow != null ? `, T-${daysToFairNow}` : ""}.`,
+    // tMinusKop, zoals de kaart: hier stond `T-${daysToFairNow}`, na afloop "T--87".
+    `Editie: **${current.editionId}** (event-datum ${current.fairStartDate}). Peildatum ${input.asOfDate}${tMinusKop(daysToFairNow, input.eventName) ? `, ${tMinusKop(daysToFairNow, input.eventName)}` : ""}.`,
     prevId
       ? `Vorige editie: **${prevId}**${gapDays != null ? ` (${gapDays} dagen terug${cadenceMatches ? ", past bij de cadans" : "; LET OP: past niet bij de opgegeven cadans"})` : ""}.`
       : "Geen vorige editie bekend: dit is de eerste geconfigureerde editie (alleen de projectie, geen vergelijking).",
@@ -232,7 +234,14 @@ function renderMarkdown(
     "## Editie-over-editie (gelijke afstand tot het event, alle kanalen samen)",
   ];
 
-  if (conversions.comparable) {
+  if (daysToFairNow != null && daysToFairNow < 0) {
+    // Na afloop bestaat "op hetzelfde punt" niet meer; "+77%" las alsof de beurs nog moest komen.
+    // Dezelfde lezing als de kaart (AccountEventPacingWeergave): de opbouw van die editie, geen delta.
+    lines.push(
+      `- De editie is voorbij; ${EDITIE_AFGELOPEN_ZIN}`,
+      `- Opbouw van die editie: **${fmtNum(conversions.volledigeStand ?? conversions.currentCumulative)}** conversies.`
+    );
+  } else if (conversions.comparable) {
     lines.push(
       `- Conversies opgebouwd tot nu: **${fmtNum(conversions.currentCumulative)}** vs **${fmtNum(conversions.previousCumulativeAtSameDaysOut)}** op hetzelfde punt voor de vorige editie: **${fmtPct(conversions.deltaPct)}**.`,
       `- Spend opgebouwd tot nu: **${fmtNum(cost.currentCumulative)}** vs **${fmtNum(cost.previousCumulativeAtSameDaysOut)}**: **${fmtPct(cost.deltaPct)}**.`

@@ -15,7 +15,7 @@
 import type { NextRequest } from "next/server";
 import { getOpenRouterKey } from "@/lib/analysis/helpers";
 import { supabaseForClient } from "@/lib/demo/server-supabase";
-import { vereisKlantToegangUitBody } from "@/lib/auth/server";
+import { vereisKlantToegangUitBody, weigerDemoAnalyseZonderSessie } from "@/lib/auth/server";
 import { klantVanId } from "@/lib/tenancy/klanten";
 import { today } from "@/lib/reporting-date";
 import { eis, dataFoutNaarResponse, laatsteAfgeslotenMaandGrenzen, afgeslotenMaandenTerugStart } from "@/lib/analysis/db-veilig";
@@ -69,6 +69,9 @@ export async function POST(request: NextRequest) {
 
   const geweigerd = await vereisKlantToegangUitBody(request, "analysis:run", clientId);
   if (geweigerd) return geweigerd;
+  // Op de demo zonder sessie geen modelaanroep (lib/auth/server.ts).
+  const demoSlot = await weigerDemoAnalyseZonderSessie(request, clientId);
+  if (demoSlot) return demoSlot;
 
   const supabase = supabaseForClient(clientId);
   if (!supabase) return Response.json({ error: "Supabase niet geconfigureerd" }, { status: 500 });

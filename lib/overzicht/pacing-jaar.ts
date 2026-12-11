@@ -31,6 +31,21 @@ export interface VorigJaar {
 
 export type PacingJaarSleutel = ForecastMetric | "adSpend";
 
+export type PacingOordeel = "gunstig" | "let-op" | "ongunstig";
+
+/**
+ * Kleur van de tekst en de balk, en het woord voor een schermlezer, per oordeel. Dezelfde kleuren
+ * als de KpiCard op Doelen & voortgang (groen, amber, rood); null is grijs zonder woord.
+ */
+export function oordeelStijl(oordeel: PacingOordeel | null): { tekst: string; balk: string; woord: string | null } {
+  if (oordeel === "gunstig") return { tekst: "text-green-700", balk: "bg-green-500", woord: "gunstig" };
+  if (oordeel === "let-op") return { tekst: "text-amber-700", balk: "bg-amber-500", woord: "let op" };
+  if (oordeel === "ongunstig") return { tekst: "text-red-700", balk: "bg-red-400", woord: "ongunstig" };
+  return { tekst: "text-muted-foreground", balk: "bg-green-500", woord: null };
+}
+
+const VAN_DOEL_OORDEEL = { goed: "gunstig", "let-op": "let-op", slecht: "ongunstig" } as const;
+
 export interface PacingJaarRij {
   sleutel: PacingJaarSleutel;
   label: string;
@@ -49,8 +64,12 @@ export interface PacingJaarRij {
   prognose: number | null;
   /** De prognose tegen het doel, in procenten; null zonder doel of zonder prognose. */
   vsDoelPct: number | null;
-  /** Of dat verschil gunstig is; null als er geen oordeel te vellen valt. */
-  gunstig: boolean | null;
+  /**
+   * Het oordeel over dat verschil; null als er geen oordeel te vellen valt. Drie standen, zoals
+   * Doelen & voortgang: Kosten kent "let-op" (doelOordeel "rond", 5 tot 15% ernaast). Hier stond
+   * een ja/nee, en dan werd een let-op op Doelen (amber) op het Overzicht rood en "ongunstig".
+   */
+  oordeel: PacingOordeel | null;
   /** Gerealiseerd als percentage van het doel, en waar het seizoen je nu verwacht; null voor
    *  verhoudingen en zonder doel. */
   voortgangPct: number | null;
@@ -94,7 +113,7 @@ export function pacingJaarRijen(forecast: ClientForecast, vorigJaar: VorigJaar |
       doel: heeftDoel ? c.annualTarget : null,
       prognose: c.adjusted,
       vsDoelPct,
-      gunstig: vsDoelPct === null ? null : isLowerBetter(metric) ? vsDoelPct <= 0 : vsDoelPct >= 0,
+      oordeel: vsDoelPct === null ? null : (isLowerBetter(metric) ? vsDoelPct <= 0 : vsDoelPct >= 0) ? "gunstig" : "ongunstig",
       voortgangPct: heeftDoel ? c.realizedPct : null,
       verwachtPct: heeftDoel ? c.verwachtPct : null,
       laatsteMaand: c.laatsteMaand,
@@ -114,7 +133,7 @@ export function pacingJaarRijen(forecast: ClientForecast, vorigJaar: VorigJaar |
     doelGeschat: budget !== null ? budgetGeschat(herkomst) : undefined,
     prognose: kosten.adjustedAnnual,
     vsDoelPct: kostenVsDoel,
-    gunstig: kostenVsDoel === null ? null : doelOordeel(kostenVsDoel, "rond") === "goed",
+    oordeel: kostenVsDoel === null ? null : VAN_DOEL_OORDEEL[doelOordeel(kostenVsDoel, "rond")],
     voortgangPct: budget !== null ? (kosten.ytdRealized / budget) * 100 : null,
     verwachtPct: budget !== null && laatsteKostenMaand >= 0 ? (kosten.ytdExpected / budget) * 100 : null,
     laatsteMaand: laatsteKostenMaand,

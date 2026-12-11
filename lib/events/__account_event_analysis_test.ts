@@ -50,6 +50,28 @@ console.log("enkel kanaal, aanloop achter op vorig jaar:");
   assert(/T-minus-analyse Black Friday/.test(res.markdown), "markdown-titel gebruikt event-naam");
 }
 
+console.log("afgelopen editie zonder volgende: geen T-- en geen vergelijking op hetzelfde punt:");
+{
+  const rows: GoogleAccountMonthlyRow[] = [
+    { month: "2025-10-01", conversions: 40, cost: 4000 },
+    { month: "2025-11-01", conversions: 60, cost: 4000 },
+    { month: "2026-10-01", conversions: 80, cost: 4000 },
+    { month: "2026-11-01", conversions: 90, cost: 4000 },
+  ];
+  const res = analyzeAccountEvent({
+    eventId: "bf", eventName: "Black Friday", cadence: "annual",
+    editions: [{ date: "2025-11-28", label: "2025" }, { date: "2026-11-27", label: "2026" }],
+    conversionsTarget: null, asOfDate: "2027-02-22",
+    channels: [{ channel: "google_ads", points: googleMonthlyConversionPoints(rows), costPoints: googleMonthlyCostPoints(rows) }],
+  });
+  const dagen = res.perChannelForecast.find((c) => c.forecast.daysToFairNow != null)?.forecast.daysToFairNow ?? null;
+  assert(dagen != null && dagen < 0, `de editie is voorbij (daysToFairNow ${dagen})`);
+  assert(!res.markdown.includes("T--"), "geen dubbel minteken in de analysetekst");
+  assert(res.markdown.includes("Black Friday is voorbij"), "de kop zegt dat de editie voorbij is, zoals de kaart");
+  assert(!/op hetzelfde punt voor de vorige editie/.test(res.markdown) && !/\*\*[+-]\d/.test(res.markdown.split("## Projectie")[0]), "geen deltaregel tegen de vorige editie");
+  assert(res.markdown.includes("Voer de volgende editie in"), "dezelfde zin als de kaart");
+}
+
 console.log("meerdere kanalen: totaal telt op, account-breed doel afgezet tegen het totaal:");
 {
   const rows: GoogleAccountMonthlyRow[] = [

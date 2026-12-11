@@ -34,7 +34,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { actieveMetrics, computeForecast, jaarKaartCijfers } from "./forecast";
 import { formatCurrency, formatNumber } from "./forecast-format";
 import type { ClientHistoricalData, MonthlyRecord } from "./types";
-import { doelHerkomstZin, doelWoord, gemiddeldPerMaand, kostenDoelTekst, pacingJaarRijen, verschilTekst } from "./overzicht/pacing-jaar";
+import { doelHerkomstZin, doelWoord, gemiddeldPerMaand, kostenDoelTekst, oordeelStijl, pacingJaarRijen, verschilTekst } from "./overzicht/pacing-jaar";
 import { doelOordeel } from "./doel/jaardoel";
 import { PeriodProvider } from "./period/period-context";
 import { chromeIsNieuw } from "./weergave";
@@ -113,7 +113,7 @@ console.log("De rijen van Pacing & jaaroverzicht");
       JSON.stringify({ rij, kaart }));
   }
   const cpa = rijen.find((r) => r.sleutel === "cpa")!;
-  check("CPA: boven het doel is ongunstig (lager is beter)", cpa.vsDoelPct !== null && cpa.vsDoelPct > 0 && cpa.gunstig === false, JSON.stringify(cpa));
+  check("CPA: boven het doel is ongunstig (lager is beter)", cpa.vsDoelPct !== null && cpa.vsDoelPct > 0 && cpa.oordeel === "ongunstig", JSON.stringify(cpa));
   check("alleen conversies en kosten hebben een vergelijking met vorig jaar",
     rijen.map((r) => r.tegenVorigJaar).join() === "2.2,,,,1.73", rijen.map((r) => r.tegenVorigJaar).join());
   const kosten = rijen.find((r) => r.sleutel === "adSpend")!;
@@ -123,13 +123,23 @@ console.log("De rijen van Pacing & jaaroverzicht");
   check("Kosten: gerealiseerd en prognose uit de prognose, het budget als doel, het oordeel van Doelen",
     kosten.ytd === sk.ytdRealized && kosten.prognose === sk.adjustedAnnual
       && kosten.doel === sk.annualTarget && kosten.vsDoelPct === sk.diffPct
-      && kosten.gunstig === (doelOordeel(sk.diffPct, "rond") === "goed") && kosten.voortgangPct !== null, JSON.stringify(kosten));
+      && kosten.oordeel === ({ goed: "gunstig", "let-op": "let-op", slecht: "ongunstig" } as const)[doelOordeel(sk.diffPct, "rond")] && kosten.voortgangPct !== null, JSON.stringify(kosten));
   check("zonder herkomst is het budget een schatting, en de rij zegt dat", kosten.doelGeschat === true && doelWoord(kosten) === "geschat budget" && kostenDoelTekst(rijen).includes("geschat jaarbudget"));
-  check("ver boven het budget is ongunstig", sk.diffPct > 15 ? kosten.gunstig === false : true, String(sk.diffPct));
+  check("ver boven het budget is ongunstig", sk.diffPct > 15 ? kosten.oordeel === "ongunstig" : true, String(sk.diffPct));
   const ingevoerd = pacingJaarRijen({ ...forecast, doelHerkomst: { conversions: { soort: "absoluut" }, revenue: { soort: "absoluut" }, adSpend: { soort: "absoluut" } } }, null).find((r) => r.sleutel === "adSpend")!;
   check("een ingevoerd budget: doel, geen schatting", ingevoerd.doel === sk.annualTarget && ingevoerd.doelGeschat === false && kostenDoelTekst([ingevoerd]).includes("uit Instellingen"));
   const geenBudget = pacingJaarRijen({ ...forecast, doelHerkomst: { conversions: { soort: "absoluut" }, revenue: { soort: "absoluut" }, adSpend: { soort: "geen", reden: { soort: "vorig-jaar-onvolledig", jaar: 2025, vanaf: null } } } }, null).find((r) => r.sleutel === "adSpend")!;
-  check("zonder budget (herkomst geen): geen doel en geen oordeel", geenBudget.doel === null && geenBudget.vsDoelPct === null && geenBudget.gunstig === null && kostenDoelTekst([geenBudget]).includes("geen jaarbudget"));
+  check("zonder budget (herkomst geen): geen doel en geen oordeel", geenBudget.doel === null && geenBudget.vsDoelPct === null && geenBudget.oordeel === null && kostenDoelTekst([geenBudget]).includes("geen jaarbudget"));
+  // Drie standen, zoals "Budget gebruikt" op Doelen (KpiCard: amber bij let-op). Hier stond een
+  // ja/nee: +8% en -10% werden op het Overzicht rood en "ongunstig", op Doelen amber.
+  const metKostenAf = (diffPct: number) => pacingJaarRijen({ ...forecast, adSpend: { ...forecast.adSpend, kpi: { ...sk, diffPct } } }, null).find((r) => r.sleutel === "adSpend")!;
+  for (const [pct, verwacht] of [[8, "let-op"], [-10, "let-op"], [20, "ongunstig"], [3, "gunstig"]] as const) {
+    const r = metKostenAf(pct);
+    check(`Kosten ${pct > 0 ? "+" : ""}${pct}% van het budget: ${verwacht}`, r.oordeel === verwacht, String(r.oordeel));
+  }
+  check("let op is amber, niet het rood van ongunstig",
+    oordeelStijl("let-op").tekst.includes("amber") && oordeelStijl("let-op").balk.includes("amber") && oordeelStijl("let-op").woord === "let op"
+      && oordeelStijl("let-op").tekst !== oordeelStijl("ongunstig").tekst, JSON.stringify(oordeelStijl("let-op")));
   check("een verhouding heeft geen voortgang naar een doel", rijen.find((r) => r.sleutel === "roas")!.voortgangPct === null && cpa.voortgangPct === null);
 
   const zonderPaar = pacingJaarRijen(forecast, null);

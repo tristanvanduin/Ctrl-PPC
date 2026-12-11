@@ -4,6 +4,7 @@ import { useState, useEffect } from "react";
 import { CalendarClock, Info } from "lucide-react";
 import { Laadvlak } from "@/components/ui/laadvlak";
 import { Kerncijfer } from "@/components/ui/kerncijfer";
+import { tMinusKop } from "@/lib/fair/t-minus-kop";
 
 // Fase 4: de generieke T-minus-pacing-widget, het niet-beurs-gebonden zusje van
 // components/dashboard/event-pacing.tsx. Zelfde idee -- "dag X van het jaar" zegt niets voor
@@ -19,6 +20,11 @@ export interface Pacing {
   previousEditionId: string | null;
   comparable: boolean;
   currentCumulative: number | null;
+  /**
+   * De hele opbouw van de editie tot nu, niet ingekort tot het stuk venster dat de vorige editie ook
+   * heeft. Na afloop is dit "de opbouw van die editie"; currentCumulative is dan mogelijk een deelsom.
+   */
+  fullCumulative?: number | null;
   previousCumulative: number | null;
   deltaPct: number | null;
   costDeltaPct: number | null;
@@ -54,17 +60,8 @@ export function AccountEventPacing({ clientId, eventId, refreshKey }: { clientId
   return <AccountEventPacingWeergave data={data} />;
 }
 
-/**
- * De kop rechts: "T-12 tot <beurs>", "Vandaag: <beurs>" of "<beurs> is voorbij (87 dagen geleden)".
- * Hier stond `T-{daysToFair}`, en bij een afgelopen editie zonder volgende werd dat "T--87".
- */
-export function tMinusKop(daysToFair: number | null, eventName: string): string | null {
-  if (daysToFair == null || !Number.isFinite(daysToFair)) return null;
-  if (daysToFair > 0) return `T-${daysToFair} tot ${eventName}`;
-  if (daysToFair === 0) return `Vandaag: ${eventName}`;
-  const n = -daysToFair;
-  return `${eventName} is voorbij (${n} ${n === 1 ? "dag" : "dagen"} geleden)`;
-}
+// De kop rechts: tMinusKop (lib/fair/t-minus-kop.ts), dezelfde regel als de analysetekst.
+export { tMinusKop };
 
 /**
  * De weergave, los van het ophalen. Is de editie voorbij (daysToFair < 0; de route kiest de laatste
@@ -97,7 +94,7 @@ export function AccountEventPacingWeergave({ data }: { data: Pacing }) {
             <Info className="w-3.5 h-3.5 shrink-0 mt-0.5" />
             <span>
               De laatste ingevoerde editie{data.currentEditionId ? ` (${data.currentEditionId})` : ""} is voorbij; er is geen
-              aanloop meer om tegen de vorige editie te leggen. Opbouw van die editie: <strong>{fmt(data.currentCumulative)}</strong> conversies.
+              aanloop meer om tegen de vorige editie te leggen. Opbouw van die editie: <strong>{fmt(data.fullCumulative ?? data.currentCumulative)}</strong> conversies.
               {" "}Voer de volgende editie in om de aanloop daarnaartoe te volgen.
             </span>
           </div>

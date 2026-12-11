@@ -95,8 +95,9 @@ console.log("bewust zichtbaar gebleven");
     // Het referentiecijfer van de kleurschaal is een cijfer: bij de legenda, niet in de bubbel.
     ["components/dashboard/geo-channel-matrix.tsx", "{metric.fmt(reference)}"],
     // De wachttijd is status bij een lopende actie; start- en analysestaat noemen dezelfde bandbreedte.
-    ["components/dashboard/search-term-analysis-tab.tsx", "Dit duurt ca. 30-120 seconden"],
-    ["components/dashboard/search-term-analysis-tab.tsx", "Duurt ca. 30-120 seconden"],
+    // Eén bron voor de duur (ZOEKTERMANALYSE_DUUR, lib/sop-start.ts), ook in de bevestiging.
+    ["components/dashboard/search-term-analysis-tab.tsx", "Dit duurt {ZOEKTERMANALYSE_DUUR}"],
+    ["components/dashboard/search-term-analysis-tab.tsx", "`Duurt ${ZOEKTERMANALYSE_DUUR}`"],
     ["components/dashboard/geo-empty-state.tsx", "data-venster-uitleg>{voorbehoudUitleg}</p>"],
     ["components/dashboard/geo-map-card.tsx", "data-venster-uitleg>{toevoegingUitleg}</p>"],
   ];

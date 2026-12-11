@@ -8,7 +8,8 @@
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import {
-  BESTAND_NIET_TE_OPENEN, RAPPORT_NIET_TE_OPENEN, RUN_NIET_TE_OPENEN, haalBestandLink, openMelding,
+  BESTAND_GEEN_TOEGANG, BESTAND_NIET_GEVONDEN, BESTAND_NIET_TE_OPENEN, RAPPORT_GEEN_TOEGANG, RAPPORT_NIET_GEVONDEN,
+  RAPPORT_NIET_TE_OPENEN, RUN_NIET_GEVONDEN, RUN_NIET_TE_OPENEN, haalBestandLink, openMelding,
 } from "./open-melding";
 
 let passed = 0, failed = 0;
@@ -77,6 +78,16 @@ check("T3 bestandslink: geen ruwe fout in het antwoord", !/error: (error|leesFou
 check("T4 ruwe Supabase-tekst wordt de vaste zin", openMelding({ error: "Object not found" }, BESTAND_NIET_TE_OPENEN) === BESTAND_NIET_TE_OPENEN);
 check("T4 vaste zin van de server blijft", openMelding({ error: RUN_NIET_TE_OPENEN }, RAPPORT_NIET_TE_OPENEN) === RUN_NIET_TE_OPENEN);
 check("T4 geen body", openMelding(null, RAPPORT_NIET_TE_OPENEN) === RAPPORT_NIET_TE_OPENEN);
+check("T4 404 rapport: niet (meer) te vinden", openMelding({ error: RAPPORT_NIET_TE_OPENEN }, RAPPORT_NIET_TE_OPENEN, 404) === RAPPORT_NIET_GEVONDEN);
+check("T4 404 run: niet (meer) te vinden", openMelding(null, RUN_NIET_TE_OPENEN, 404) === RUN_NIET_GEVONDEN);
+check("T4 403 rapport: geen toegang, geen belofte", openMelding({ error: "x" }, RAPPORT_NIET_TE_OPENEN, 403) === RAPPORT_GEEN_TOEGANG);
+check("T4 500 blijft de storingszin", openMelding({ error: "kapot" }, RAPPORT_NIET_TE_OPENEN, 500) === RAPPORT_NIET_TE_OPENEN);
+for (const z of [RAPPORT_NIET_GEVONDEN, RUN_NIET_GEVONDEN, BESTAND_NIET_GEVONDEN, RAPPORT_GEEN_TOEGANG, BESTAND_GEEN_TOEGANG]) {
+  check(`T4 "${z}" belooft geen opnieuw proberen`, !z.includes("opnieuw"));
+}
+check("T4 schermen geven de status mee", /openMelding\(body, RAPPORT_NIET_TE_OPENEN, res\.status\)/.test(rapportage) && /openMelding\(body, RUN_NIET_TE_OPENEN, res\.status\)/.test(so));
+const linkRoute = lees("app/api/client-files/link/route.ts");
+check("T4 ontbrekend object in de opslag is 404, geen 502", /objectOntbreekt\(error\)\) return Response\.json\(\{ error: BESTAND_NIET_GEVONDEN \}, \{ status: 404 \}\)/.test(linkRoute));
 
 // ── T5: haalBestandLink ──
 function nepFetch(status: number, body: unknown, gooi = false): typeof fetch {
@@ -95,6 +106,11 @@ async function t5(): Promise<void> {
   check("T5 ruwe fout wordt de vaste zin", "fout" in fout && fout.fout === BESTAND_NIET_TE_OPENEN);
   const weg = await haalBestandLink("k", "f", nepFetch(0, null, true));
   check("T5 netwerkfout wordt de vaste zin", "fout" in weg && weg.fout === BESTAND_NIET_TE_OPENEN);
+  // Opnieuw proberen alleen bij een storing: 404 (verwijderd, object weg) en 403 (geen toegang) niet.
+  const weg404 = await haalBestandLink("k", "f", nepFetch(404, { error: BESTAND_NIET_GEVONDEN }));
+  check("T5 404 is niet (meer) te vinden, geen opnieuw proberen", "fout" in weg404 && weg404.fout === BESTAND_NIET_GEVONDEN && !weg404.fout.includes("opnieuw"));
+  const geen403 = await haalBestandLink("k", "f", nepFetch(403, { error: "Geen toegang tot deze klant" }));
+  check("T5 403 is geen toegang, geen opnieuw proberen", "fout" in geen403 && geen403.fout === BESTAND_GEEN_TOEGANG && !geen403.fout.includes("opnieuw"));
   const zonderUrl = await haalBestandLink("k", "f", nepFetch(200, {}));
   check("T5 200 zonder url is geen link", "fout" in zonderUrl);
 }

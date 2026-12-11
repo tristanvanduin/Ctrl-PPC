@@ -122,13 +122,22 @@ export function TodayFeed({ toonGodViewTeaser = false }: { toonGodViewTeaser?: b
   const [expanded, setExpanded] = useState<Record<FeedSeverity, boolean>>({ critical: false, decision: false, watch: false });
   const [wachtendAlles, setWachtendAlles] = useState(false);
   // Echte collega's voor Toewijzen (lib/feed/toewijzen.ts); in de demo de vaste demonamen.
+  // Alleen ophalen als toewijzen mag: /api/team vereist sprint:write, en een meekijker kreeg anders
+  // bij elk openen van Vandaag een 403 in de console, voor een uitkomst die vooraf vaststaat. In de
+  // demo zijn het de vaste demonamen; dan ook geen verzoek.
+  const magToewijzen = !access.loading && access.can("sprint:write");
+  const haalTeamNu = magToewijzen && !feed.demoMode;
   const [team, setTeam] = useState<TeamResultaat | null>(null);
   useEffect(() => {
+    if (!haalTeamNu) return;
     let actief = true;
     haalTeam().then((t) => { if (actief) setTeam(t); });
     return () => { actief = false; };
-  }, []);
-  const toewijsNamen = useMemo(() => toewijsKeuzes({ demo: feed.demoMode, team }), [feed.demoMode, team]);
+  }, [haalTeamNu]);
+  const toewijsNamen = useMemo(
+    () => toewijsKeuzes({ demo: feed.demoMode, team: haalTeamNu ? team : null }),
+    [feed.demoMode, haalTeamNu, team],
+  );
 
   const match = useMemo(() => (i: FeedItem): boolean => {
     if (channel !== "all" && i.channel !== channel) return false;
@@ -212,8 +221,12 @@ export function TodayFeed({ toonGodViewTeaser = false }: { toonGodViewTeaser?: b
           <div className="flex-1">
             <strong>Demo-modus actief:</strong> deze signalen zijn voorbeelddata en tellen niet mee als echte businessdata. De cijfers hieronder zijn <strong>demo-cijfers</strong>.
             {/* Naar de cockpit, niet naar "/" (de publieke homepage). ?demo=0 zet de demovlag van dit
-                tabblad uit (lib/demo/demo-mode.ts); zonder die bleef /vandaag de demo tonen. */}
-            <Link href={ECHTE_FEED_HREF} className="ml-2 font-semibold underline whitespace-nowrap">Terug naar de echte feed →</Link>
+                tabblad uit (lib/demo/demo-mode.ts); zonder die bleef /vandaag de demo tonen.
+                Een HARDE navigatie, geen next/link: binnen de client naar dezelfde route bleef
+                TodayFeed staan, useTodayFeed las de demovlag maar één keer, en de module-caches
+                (teamlijst, de Supabase-singleton, de klantenlijst) hielden de demo vast. De
+                adresbalk zei demo=0, het scherm bleef demo. */}
+            <a href={ECHTE_FEED_HREF} className="ml-2 font-semibold underline whitespace-nowrap">Terug naar de echte feed →</a>
           </div>
         </div>
       )}

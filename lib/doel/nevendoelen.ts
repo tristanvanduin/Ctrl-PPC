@@ -49,6 +49,17 @@ export function nevendoelen(forecast: ClientForecast, cpaIngesteld: number | nul
   return uit;
 }
 
+/**
+ * De nevendoelen die op deze reeks gelden. Valt de blended reeks weg bij een klant met meer kanalen
+ * (gebruikteDoelReeks: doelGeldt false), dan staat de pagina tegen een eigen schatting en onderdrukt
+ * hij het budgetadvies (budgetAdvies); het jaarbudget uit Instellingen geldt daar niet. Zonder deze
+ * regel stond er toch in rood "De kosten lopen boven het geschatte budget", en viel de status terug
+ * naar "Aandacht nodig", over een budget dat op die reeks niet geldt.
+ */
+export function nevendoelenVoorReeks(lijst: readonly NevenDoel[], doelGeldt: boolean): NevenDoel[] {
+  return doelGeldt ? [...lijst] : lijst.filter((d) => d.sleutel !== "adSpend");
+}
+
 /** "kosten per lead (+35% tegen doel) en het budget (+206% tegen doel)"; null als alles goed is. */
 export function nevendoelenZin(lijst: readonly NevenDoel[], alleen: DoelOordeel[] = ["slecht", "let-op"]): string | null {
   const af = lijst.filter((d) => alleen.includes(d.oordeel));
