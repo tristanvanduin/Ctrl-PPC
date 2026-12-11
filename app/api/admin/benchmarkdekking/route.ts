@@ -2,6 +2,7 @@ import { createClient } from "@supabase/supabase-js";
 import { vereisPlatform } from "@/lib/auth/bureaugrens";
 import { celoverzicht } from "@/lib/benchmark/cel";
 import { nicheLabel, type Bedrijfsmodel } from "@/lib/benchmark/segment";
+import { googleSleutels, teTellenKlanten, type AccountRijVoorTelling } from "@/lib/benchmark/gedeeld";
 
 // ============================================================================
 // HOE VER IS DE BENCHMARKPOOL?
@@ -55,7 +56,7 @@ export async function GET() {
   );
 
   const { data: accounts } = await supabase
-    .from("accounts").select("client_id, agency_id");
+    .from("accounts").select("client_id, agency_id, source, external_id, created_at");
   const { data: instellingen } = await supabase
     .from("client_settings").select("client_id, bedrijfsmodel, niche");
 
@@ -71,6 +72,7 @@ export async function GET() {
   const rijen = (accounts ?? []).map((a) => {
     const s = perKlant.get(String(a.client_id));
     return {
+      clientId: String(a.client_id),
       channel: KANAAL,
       agencyId: String(a.agency_id ?? ""),
       model: (s?.bedrijfsmodel as Bedrijfsmodel | null) ?? null,
@@ -79,7 +81,12 @@ export async function GET() {
     };
   });
 
-  const inDePool = rijen.filter((r) => r.meedoen);
+  // Gedeelde accounts (11 december 2026): één Google-account bij twee bureaus telt één keer in de pool (de oudste klant),
+  // net als in God View zelf; anders voorspelt de dekking een drempel die God View niet haalt. lib/benchmark/gedeeld.ts.
+  const { sleutel, aangemaakt } = googleSleutels((accounts ?? []) as AccountRijVoorTelling[]);
+  const meedoenRijen = rijen.filter((r) => r.meedoen);
+  const blijft = teTellenKlanten(meedoenRijen.map((r) => ({ clientId: r.clientId, aangemaakt: aangemaakt.get(r.clientId) ?? null })), (id) => sleutel.get(id) ?? null);
+  const inDePool = meedoenRijen.filter((r) => blijft.has(r.clientId));
   const cellen = celoverzicht(inDePool).map((c) => ({
     channel: c.sleutel.channel,
     model: c.sleutel.model,

@@ -47,7 +47,8 @@ async function findBestGodViewCell(supabase: SupabaseClient, clientId: string, c
   const niche = s?.niche ?? null;
   if (!bedrijfsmodel && !niche) return null;
 
-  const rijen = await fetchGodViewInvoerRijen(supabase);
+  // voorKlant: zit het account van deze klant ook bij een ander bureau, dan telt zijn EIGEN exemplaar (gedeelde accounts).
+  const rijen = await fetchGodViewInvoerRijen(supabase, { voorKlant: clientId });
   const cellen = bouwGodViewCellen(rijen, isDemoClientId(clientId) ? TEST_DREMPELS : undefined);
 
   const kandidaten: { model: Bedrijfsmodel | null; niche: string | null }[] = [

@@ -28,7 +28,7 @@ export async function GET(request: Request) {
     // Laatste 3 maanden: een kanaal dat al drie maanden stilligt telt niet meer als "actief" voor
     // deze vraag -- anders zou een gepauzeerd kanaal nooit als aanbeveling terugkomen.
     supabase.from("blended_account_monthly").select("channel").eq("client_id", clientId).gte("month", monthsAgo(3)),
-    fetchGodViewInvoerRijen(supabase),
+    fetchGodViewInvoerRijen(supabase, { voorKlant: clientId }),
   ]);
 
   const bedrijfsmodel = (settings?.bedrijfsmodel as Bedrijfsmodel | null) ?? null;
