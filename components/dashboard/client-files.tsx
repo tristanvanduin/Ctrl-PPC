@@ -65,6 +65,13 @@ function FileIcon({ contentType, fileName }: { contentType: string | null; fileN
 }
 
 // Default folders for new clients
+// De knoppen per bestand (Bekijken, Download, Verwijderen). Eerst stonden ze op opacity-0 met alleen
+// group-hover: op een aanraakscherm (Tailwind 4 zet hover binnen @media (hover:hover)) en bij
+// toetsenbordfocus bleven ze onzichtbaar. Nu standaard zichtbaar; alleen een apparaat MET hover
+// verbergt ze tot hover of focus in de rij.
+export const BESTANDSACTIES_KLASSE =
+  "flex shrink-0 gap-0.5 opacity-100 [@media(hover:hover)]:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity";
+
 const DEFAULT_FOLDERS = ["SOP's", "Briefings", "Sprintplanning", "Rapportages", "Overig"];
 
 export function ClientFiles({ clientId, sopErrors, onDismissError, onDismissAllErrors }: {
@@ -328,9 +335,13 @@ export function ClientFiles({ clientId, sopErrors, onDismissError, onDismissAllE
         </h3>
       </div>
 
-      <div className="flex min-h-[300px]">
+      {/* Op een telefoon (390 px) stond de mappenkolom van 192 px naast de bestandslijst, die
+          zonder min-w-0 niet kon krimpen: "Upload bestand" en de knoppen per bestand vielen rechts
+          buiten de kaart en overflow-hidden knipte ze weg. Onder sm staan de mappen daarom boven
+          de lijst, als rij die zijwaarts schuift; vanaf sm weer als kolom ernaast. */}
+      <div className="flex flex-col sm:flex-row min-h-[300px]">
         {/* Folder sidebar */}
-        <div className="w-48 border-r border-border bg-gray-50/50 p-2 space-y-0.5">
+        <div data-mappen className="flex gap-1 overflow-x-auto border-b border-border bg-gray-50/50 p-2 sm:block sm:w-48 sm:shrink-0 sm:overflow-visible sm:border-b-0 sm:border-r sm:space-y-0.5">
           {folders.map((folder) => {
             const count = fileCounts.get(folder.name) ?? 0;
             const isActive = activeFolder === folder.name;
@@ -338,14 +349,14 @@ export function ClientFiles({ clientId, sopErrors, onDismissError, onDismissAllE
               <button
                 key={folder.id}
                 onClick={() => setActiveFolder(folder.name)}
-                className={`flex items-center gap-2 w-full px-2.5 py-2 rounded-lg text-xs transition-colors ${
+                className={`flex shrink-0 items-center gap-2 sm:w-full px-2.5 py-2 rounded-lg text-xs transition-colors ${
                   isActive
                     ? "bg-brand-blue text-white font-medium"
                     : "text-brand-gray hover:bg-gray-100"
                 }`}
               >
                 <FolderOpen className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate flex-1 text-left">{folder.name}</span>
+                <span className="whitespace-nowrap sm:truncate sm:flex-1 text-left">{folder.name}</span>
                 {count > 0 && (
                   <span className={`text-micro ${isActive ? "text-white/70" : "text-muted-foreground"}`}>
                     {count}
@@ -357,7 +368,7 @@ export function ClientFiles({ clientId, sopErrors, onDismissError, onDismissAllE
 
           {/* New folder */}
           {showNewFolder ? (
-            <div className="p-1.5">
+            <div className="p-1.5 shrink-0 min-w-[160px] sm:min-w-0">
               <input
                 type="text"
                 value={newFolderName}
@@ -375,7 +386,7 @@ export function ClientFiles({ clientId, sopErrors, onDismissError, onDismissAllE
           ) : (
             <button
               onClick={() => setShowNewFolder(true)}
-              className="flex items-center gap-1.5 w-full px-2.5 py-2 rounded-lg text-meta text-muted-foreground hover:text-brand-blue-ink hover:bg-gray-100 transition-colors"
+              className="flex shrink-0 items-center gap-1.5 whitespace-nowrap sm:w-full px-2.5 py-2 rounded-lg text-meta text-muted-foreground hover:text-brand-blue-ink hover:bg-gray-100 transition-colors"
             >
               <FolderPlus className="w-3 h-3" /> Nieuwe map
             </button>
@@ -383,9 +394,9 @@ export function ClientFiles({ clientId, sopErrors, onDismissError, onDismissAllE
         </div>
 
         {/* File list */}
-        <div className="flex-1 p-4">
+        <div data-bestandslijst className="min-w-0 flex-1 p-4">
           {/* Upload bar */}
-          <div className="flex items-center justify-between mb-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
             <h4 className="text-xs font-semibold text-brand-gray">
               {activeFolder || "Selecteer een map"}
             </h4>
@@ -490,7 +501,9 @@ export function ClientFiles({ clientId, sopErrors, onDismissError, onDismissAllE
                       {formatFileSize(file.file_size)} · {timeAgo(file.uploaded_at)}
                     </p>
                   </div>
-                  <div className="flex gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
+                  {/* Zichtbaar zonder hover (aanraakscherm: daar bestaat hover niet en zette Tailwind
+                      group-hover nooit aan), bij toetsenbordfocus in de rij, en met een muis bij hover. */}
+                  <div data-bestandsacties className={BESTANDSACTIES_KLASSE}>
                     {isMarkdownFile(file) && (
                       <button
                         onClick={() => handleView(file)}

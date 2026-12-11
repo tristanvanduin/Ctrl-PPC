@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 import Link from "next/link";
 import { Loader2, AlertTriangle, Scale, Eye, CheckCircle2, DatabaseZap, MoonStar, PlugZap } from "lucide-react";
 import { useTodayFeed } from "@/lib/feed/use-today-feed";
@@ -14,6 +14,11 @@ import { Uitleg } from "@/components/ui/uitleg";
 import { useKlanten } from "@/lib/clients";
 import { useAccess } from "@/lib/auth/use-access";
 import { toonDatum } from "@/lib/weergave/analysetekst";
+import { haalTeam, type TeamResultaat } from "@/components/insights/eigenaar-kiezer";
+import { toewijsKeuzes } from "@/lib/feed/toewijzen";
+
+/** De uitweg uit de demo: de cockpit zelf, met de demovlag van het tabblad uit. */
+export const ECHTE_FEED_HREF = "/vandaag?demo=0";
 
 // De "Vandaag"-cockpit: cross-client triage. Beantwoordt in één blik — is er iets kapot,
 // welke beslissingen wachten, wat moet vandaag, wat is nieuw, en wie is veilig buiten beeld.
@@ -116,6 +121,14 @@ export function TodayFeed({ toonGodViewTeaser = false }: { toonGodViewTeaser?: b
   const [channel, setChannel] = useState<ChannelFilter>("all");
   const [expanded, setExpanded] = useState<Record<FeedSeverity, boolean>>({ critical: false, decision: false, watch: false });
   const [wachtendAlles, setWachtendAlles] = useState(false);
+  // Echte collega's voor Toewijzen (lib/feed/toewijzen.ts); in de demo de vaste demonamen.
+  const [team, setTeam] = useState<TeamResultaat | null>(null);
+  useEffect(() => {
+    let actief = true;
+    haalTeam().then((t) => { if (actief) setTeam(t); });
+    return () => { actief = false; };
+  }, []);
+  const toewijsNamen = useMemo(() => toewijsKeuzes({ demo: feed.demoMode, team }), [feed.demoMode, team]);
 
   const match = useMemo(() => (i: FeedItem): boolean => {
     if (channel !== "all" && i.channel !== channel) return false;
@@ -198,7 +211,9 @@ export function TodayFeed({ toonGodViewTeaser = false }: { toonGodViewTeaser?: b
           <MoonStar className="w-4 h-4 shrink-0 mt-0.5" />
           <div className="flex-1">
             <strong>Demo-modus actief:</strong> deze signalen zijn voorbeelddata en tellen niet mee als echte businessdata. De cijfers hieronder zijn <strong>demo-cijfers</strong>.
-            <Link href="/" className="ml-2 font-semibold underline whitespace-nowrap">Terug naar de echte feed →</Link>
+            {/* Naar de cockpit, niet naar "/" (de publieke homepage). ?demo=0 zet de demovlag van dit
+                tabblad uit (lib/demo/demo-mode.ts); zonder die bleef /vandaag de demo tonen. */}
+            <Link href={ECHTE_FEED_HREF} className="ml-2 font-semibold underline whitespace-nowrap">Terug naar de echte feed →</Link>
           </div>
         </div>
       )}
@@ -240,7 +255,7 @@ export function TodayFeed({ toonGodViewTeaser = false }: { toonGodViewTeaser?: b
               ) : (
                 <div className="space-y-2">
                   {(expanded[b.key] ? bands[b.key] : bands[b.key].slice(0, BAND_PAGE_SIZE)).map((item) => (
-                    <FeedCard key={item.id} item={item} onSnooze={feed.snooze} onAssign={feed.assign} onStatus={feed.setStatus} />
+                    <FeedCard key={item.id} item={item} toewijsNamen={toewijsNamen} onSnooze={feed.snooze} onAssign={feed.assign} onStatus={feed.setStatus} />
                   ))}
                   {!expanded[b.key] && bands[b.key].length > BAND_PAGE_SIZE && (
                     <button

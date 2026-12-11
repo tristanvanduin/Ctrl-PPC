@@ -5,7 +5,6 @@ import Link from "next/link";
 import { Clock, UserPlus, ChevronRight } from "lucide-react";
 import { CHANNEL_BADGE_CLASS, CHANNEL_LABEL } from "@/lib/insights/channel-of";
 import type { FeedItem, FeedStatus } from "@/lib/feed/feed-item";
-import { MOCK_TEAM } from "@/lib/feed/owners-mock";
 import { VERLOPEN_NA_DAGEN, dagenVerlopen } from "@/lib/feed/adapters";
 import { toonAnalyseTekst, toonAnalyseTitel, toonDatum } from "@/lib/weergave/analysetekst";
 
@@ -34,8 +33,11 @@ function plusDays(n: number): string {
   const d = new Date(); d.setDate(d.getDate() + n); return d.toISOString();
 }
 
-export function FeedCard({ item, onSnooze, onAssign, onStatus }: {
+export function FeedCard({ item, toewijsNamen, onSnooze, onAssign, onStatus }: {
   item: FeedItem;
+  /** Aan wie toegewezen kan worden (lib/feed/toewijzen.ts). null: niemand bekend, dan geen
+   *  toewijsknop. Verzonnen namen alleen in de demo. */
+  toewijsNamen: readonly string[] | null;
   onSnooze: (item: FeedItem, reason: string, until: string) => void;
   onAssign: (item: FeedItem, owner: string) => void;
   onStatus: (item: FeedItem, status: string) => void;
@@ -43,6 +45,7 @@ export function FeedCard({ item, onSnooze, onAssign, onStatus }: {
   const [mode, setMode] = useState<null | "snooze" | "assign">(null);
   const [reason, setReason] = useState("");
   const [days, setDays] = useState(1);
+  const kanToewijzen = toewijsNamen !== null && toewijsNamen.length > 0;
 
   const impactMeasured = item.impactType === "measured";
   const impactColor = item.impactDirection === "risk" ? "text-red-600" : item.impactDirection === "gain" ? "text-emerald-600" : "text-brand-gray";
@@ -85,11 +88,16 @@ export function FeedCard({ item, onSnooze, onAssign, onStatus }: {
             {item.ownerName}{item.ownerIsMock && <span className="text-micro text-muted-foreground"> · demo</span>}
             {item.dueAt && <span className={`ml-1 ${new Date(item.dueAt) <= new Date() ? "text-red-600 font-semibold" : ""}`}><Clock className="w-3 h-3 inline -mt-0.5" /> {toonDatum(item.dueAt)}</span>}
           </span>
-        ) : (
+        ) : kanToewijzen ? (
           <button onClick={() => setMode(mode === "assign" ? null : "assign")} className="inline-flex items-center gap-1 text-body font-semibold text-red-600 hover:underline">
             <span className="w-5 h-5 rounded-full border border-dashed border-red-400 text-red-500 text-micro flex items-center justify-center">?</span>
             Niet toegewezen
           </button>
+        ) : (
+          <span className="inline-flex items-center gap-1 text-body font-semibold text-red-600">
+            <span className="w-5 h-5 rounded-full border border-dashed border-red-400 text-red-500 text-micro flex items-center justify-center">?</span>
+            Niet toegewezen
+          </span>
         )}
 
         <span className="flex items-center gap-1.5 ml-auto">
@@ -99,7 +107,7 @@ export function FeedCard({ item, onSnooze, onAssign, onStatus }: {
           {/* C35 (#78): een vaste knoppenset per kaart. Toewijzen en Snooze stonden er alleen als de
               bron ze meegaf (toewijzen zelfs alleen bij een eigenaar), en dan verschoof de hoofdknop
               van kaart tot kaart. Alleen een opgeloste of al gesnoozede kaart heeft geen Snooze. */}
-          <button onClick={() => setMode(mode === "assign" ? null : "assign")} title={item.ownerName ? "Opnieuw toewijzen" : "Toewijzen"} aria-label={item.ownerName ? "Opnieuw toewijzen" : "Toewijzen"} className="text-body text-muted-foreground border border-border rounded-lg px-2 py-1.5 hover:text-brand-gray"><UserPlus className="w-3.5 h-3.5" /></button>
+          {kanToewijzen && <button onClick={() => setMode(mode === "assign" ? null : "assign")} title={item.ownerName ? "Opnieuw toewijzen" : "Toewijzen"} aria-label={item.ownerName ? "Opnieuw toewijzen" : "Toewijzen"} className="text-body text-muted-foreground border border-border rounded-lg px-2 py-1.5 hover:text-brand-gray"><UserPlus className="w-3.5 h-3.5" /></button>}
           {item.status !== "snoozed" && item.status !== "resolved" && (
             <button onClick={() => setMode(mode === "snooze" ? null : "snooze")} className="text-body text-muted-foreground border border-border rounded-lg px-3 py-1.5 hover:text-brand-gray">Snooze</button>
           )}
@@ -120,13 +128,12 @@ export function FeedCard({ item, onSnooze, onAssign, onStatus }: {
       )}
 
       {/* Toewijzen */}
-      {mode === "assign" && (
+      {mode === "assign" && kanToewijzen && (
         <div className="mt-3 pt-3 border-t border-border flex flex-wrap items-center gap-2">
           <span className="text-meta text-muted-foreground">Wijs toe aan:</span>
-          {MOCK_TEAM.map((name) => (
+          {toewijsNamen.map((name) => (
             <button key={name} onClick={() => { onAssign(item, name); setMode(null); }} className="text-body px-2.5 py-1 rounded-md border border-border hover:border-brand-blue hover:text-brand-blue-ink">{name}</button>
           ))}
-          <span className="text-micro text-gray-400">· echte toewijzing (geen demo)</span>
         </div>
       )}
     </div>
