@@ -29,6 +29,14 @@ const OPEN_ZICHTBAAR = 5;
  * de rest achter de knop met het aantal.
  */
 export const UITGEVOERD_ZICHTBAAR = 6;
+/**
+ * Samen hoogstens zeven regels open (elke regel is twee regels tekst, 56 px): met 4 gedraaid en 5 open stond de kaart op
+ * 681 px. De open helft krijgt wat over is, minstens twee, zodat je ziet wat er nog kan.
+ */
+export const REGELS_ZICHTBAAR = 7;
+export function openZichtbaar(aantalUitgevoerd: number): number {
+  return Math.max(2, Math.min(OPEN_ZICHTBAAR, REGELS_ZICHTBAAR - Math.min(aantalUitgevoerd, UITGEVOERD_ZICHTBAAR)));
+}
 
 // Wat kan ik hier draaien, en wat heb ik al gedraaid?
 //
@@ -98,7 +106,7 @@ export function AnalysisOverview({
   // volgorde die je in de demo pas ziet, niet in tsc. Bij runs === null is de kaart een laadvlak
   // en zijn deze twee onschadelijk.
   const { uitgevoerd, open } = groepeerOpStatus(runs ?? new Map());
-  const openLijst = useTruncatedList(open, OPEN_ZICHTBAAR);
+  const openLijst = useTruncatedList(open, openZichtbaar(uitgevoerd.length));
   const uitgevoerdLijst = useTruncatedList(uitgevoerd, UITGEVOERD_ZICHTBAAR);
 
   if (runs === null) {

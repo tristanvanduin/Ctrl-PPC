@@ -35,6 +35,7 @@ assert(/laatsteRunPerSectie\(\[\.\.\.\(error \? \[\] : data\), \.\.\.demoAnalyse
 
 // Kaarthoogte 11 december 2026: ook de gedraaide helft ingekort (voluit 681 px, 89-95% van een laptopscherm).
 assert(/useTruncatedList\(uitgevoerd, UITGEVOERD_ZICHTBAAR\)/.test(bron) && /uitgevoerdLijst\.zichtbaar\.map/.test(bron) && !/\{uitgevoerd\.map/.test(bron), "de gedraaide analyses tonen de ingekorte lijst");
+assert(/useTruncatedList\(open, openZichtbaar\(uitgevoerd\.length\)\)/.test(bron), "de open helft krijgt wat er over is van de zeven regels");
 assert((bron.match(/<MeerKnop/g) ?? []).length === 2, "beide helften hebben een knop met het aantal");
 
 if (failed > 0) { console.error(`\n${failed} assertie(s) gefaald`); process.exit(1); }
