@@ -16,7 +16,8 @@
 //
 // Alleen in de ACTIEVE campagnes (de lijst geeft de aanroeper): de losse uitsluitingen op campagne- en
 // advertentiegroepniveau, en de rijen van gedeelde lijsten. Een lijst aan drie campagnes staat drie keer
-// in de tabel (migratie 022: per gekoppelde campagne); dat zijn KOPPELINGEN, geen termen. Het aantal
+// in ads_negative_keywords (migratie 022: per gekoppelde campagne; met migratie 143 is dat een view die de lijst,
+// één keer opgeslagen, over zijn koppelingen uitvouwt: lib/sync/uitsluitingen-opslag.ts); dat zijn KOPPELINGEN, geen termen. Het aantal
 // unieke termen in de lijsten geeft alleen de functie. Een hertelling van 9 december (alleen SELECT) gaf
 // bij het account van de gouden standaard ~76k los in de actieve campagnes en de lijsten apart; een
 // eerdere telling van ~41k telde unieke termen over alle campagnes: een andere eenheid.

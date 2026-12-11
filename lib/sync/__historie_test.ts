@@ -19,7 +19,7 @@
 // enkele vraag historieStart.
 
 import { FakeSupabase } from "../decision/__fake_supabase";
-import { installeerNepFetch, maakCheck, wisKanaalEnv, type NepRegel, type NepVerzoek } from "./__nep_api";
+import { installeerNepFetch, maakCheck, uitsluitingenStand, wisKanaalEnv, type NepRegel, type NepVerzoek } from "./__nep_api";
 import { readFileSync } from "node:fs";
 import { syncClient, historieNa, type DatasetResult } from "./orchestrator";
 import {
@@ -352,7 +352,7 @@ async function keten(): Promise<void> {
     const sb = new FakeSupabase({ upsertOpSleutel: true });
     sb.faalOp("google_dag_stand", "Could not find the table 'public.google_dag_stand' in the schema cache");
     const n = await nacht(sb, nep, gewoneNacht(0), { oud: true, accountlijst: true, volledig: true });
-    const namen = [...new Set((sb.tables.ads_negative_keywords ?? []).map((x) => String(x.campaign_name)))].sort();
+    const namen = [...new Set(uitsluitingenStand(sb).map((x) => String(x.campaign_name)))].sort();
     check("H7 voorwaarde: de nacht vroeg 24 maanden en schreef de uitsluitingen", r(n.res, "ads_negative_keywords")?.success === true && namen.length > 0,
       JSON.stringify([r(n.res, "ads_negative_keywords"), namen]));
     check("H7 de accountlijst geldt voor de campagne uit het venster, niet voor de gepauzeerde van 24 maanden terug",

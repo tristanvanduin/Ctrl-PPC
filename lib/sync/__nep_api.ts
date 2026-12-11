@@ -16,6 +16,7 @@
 import { deflateRawSync } from "node:zlib";
 import type { FakeSupabase } from "../decision/__fake_supabase";
 import { FEITENTABELLEN, type Feitentabel } from "../data-access/feitentabellen";
+import { LIJSTKOPPELINGEN, UITSLUITINGEN_LEESNAAM, UITSLUITINGEN_OPSLAG, uitgevouwenUitsluitingen } from "./uitsluitingen-opslag";
 
 export interface NepVerzoek { url: string; methode: string; body: string; headers: Record<string, string> }
 export interface NepAntwoord { status?: number; json?: unknown; tekst?: string; buffer?: Buffer; gooi?: string; headers?: Record<string, string> }
@@ -180,6 +181,16 @@ export const KANAAL_ENV = [
   "GOOGLE_MERCHANT_ACCOUNT_ID", "GOOGLE_MERCHANT_FEED_LABEL", "GOOGLE_MERCHANT_CONTENT_LANGUAGE", "GOOGLE_MERCHANT_CHANNEL",
   "NEXT_PUBLIC_SUPABASE_URL", "NEXT_PUBLIC_SUPABASE_ANON_KEY", "SUPABASE_SERVICE_ROLE_KEY",
 ] as const;
+
+/**
+ * De uitsluitingen van een FakeSupabase zoals een lezer ze ziet, ongeacht de opslagvorm: met migratie 143 (de sync schreef
+ * compact) de opslag uitgevouwen over de koppelingen, zoals de view; anders de tabel van vroeger.
+ */
+export function uitsluitingenStand(sb: FakeSupabase): Record<string, unknown>[] {
+  const opslag = sb.tables[UITSLUITINGEN_OPSLAG] ?? [];
+  if (opslag.length === 0) return sb.tables[UITSLUITINGEN_LEESNAAM] ?? [];
+  return uitgevouwenUitsluitingen(opslag, sb.tables[LIJSTKOPPELINGEN] ?? []);
+}
 
 export function wisKanaalEnv(): void {
   for (const k of KANAAL_ENV) delete process.env[k];

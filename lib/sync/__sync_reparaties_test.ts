@@ -20,7 +20,7 @@
 import { readFileSync } from "node:fs";
 import { moetPrijzenVragen } from "./productprijzen";
 import { FakeSupabase } from "../decision/__fake_supabase";
-import { installeerNepFetch, maakCheck, wisKanaalEnv, type NepRegel, type NepVerzoek } from "./__nep_api";
+import { installeerNepFetch, maakCheck, uitsluitingenStand, wisKanaalEnv, type NepRegel, type NepVerzoek } from "./__nep_api";
 import { syncClient, productMaandRijen, zoekwoordMaandRij, ZOEKWOORD_KOLOMMEN_134 } from "./orchestrator";
 import {
   campagneMetadataUitRij, pasPortfolioDoelenToe, metPortfolioDoelen, kwaliteitVanMaand, pmaxAssetgroepRijen, doelgroepType, veldenVanMasker, aandeelOfNull,
@@ -361,7 +361,16 @@ async function keten(): Promise<void> {
   const wz = t("ads_change_history")[0];
   check("R12/R8 changed_fields bewaard", wz?.changed_fields === "amountMicros", JSON.stringify(wz));
 
-  const neg = t("ads_negative_keywords");
+  const neg = uitsluitingenStand(a.sb);
+  // Migratie 143 (lib/sync/uitsluitingen-opslag.ts): de keten schrijft elke lijstterm één keer, met de koppelingen apart.
+  const opslag = t("ads_negative_keywords_opslag");
+  const lijstTermen = opslag.filter((r) => r.level === "shared_set");
+  check("R12/R10 compact: elke lijstterm één keer, zonder campagne; niets in de leesnaam (de view)",
+    lijstTermen.length > 0 && lijstTermen.every((r) => r.campaign_name === "") && t("ads_negative_keywords").length === 0
+      && new Set(lijstTermen.map((r) => `${r.list_name}|${r.keyword_text}|${r.match_type}`)).size === lijstTermen.length,
+    JSON.stringify(lijstTermen.slice(0, 3)));
+  check("R12/R10 compact: de accountlijst als koppelingen naar Search, PMax en de gepauzeerde Search oud",
+    t("ads_negative_list_links").filter((r) => r.list_name === "Accountlijst").map((r) => r.campaign_name).sort().join(",") === "PMax,Search,Search oud");
   const acc = neg.filter((r) => r.list_name === "Accountlijst").map((r) => r.campaign_name).sort().join(",");
   check("R12/R10 de gekoppelde accountlijst staat bij de Search- en PMax-campagnes, ook de gepauzeerde", acc === "PMax,Search,Search oud", acc);
   check("R12/R10 een accountlijst zonder koppeling (customer_negative_criterion) telt niet", !neg.some((r) => r.list_name === "Losse lijst"), JSON.stringify(neg.filter((r) => r.list_name === "Losse lijst")));
