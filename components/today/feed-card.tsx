@@ -7,6 +7,7 @@ import { CHANNEL_BADGE_CLASS, CHANNEL_LABEL } from "@/lib/insights/channel-of";
 import type { FeedItem, FeedStatus } from "@/lib/feed/feed-item";
 import { MOCK_TEAM } from "@/lib/feed/owners-mock";
 import { VERLOPEN_NA_DAGEN, dagenVerlopen } from "@/lib/feed/adapters";
+import { toonAnalyseTekst, toonAnalyseTitel } from "@/lib/weergave/analysetekst";
 
 // Presentatie van één feed-item. TYPE (chip) en STATUS (pill) zijn bewust twee losse visuele
 // kanalen; de status is neutraal gekleurd zodat hij niet met de urgentieband concurreert.
@@ -60,8 +61,8 @@ export function FeedCard({ item, onSnooze, onAssign, onStatus }: {
         {item.isMock && <span className="text-micro font-bold uppercase tracking-wide px-1.5 py-0.5 rounded bg-purple-100 text-purple-700 border border-purple-200">Demo</span>}
       </div>
 
-      <p className="text-[13.5px] text-brand-gray leading-snug">{item.title}</p>
-      {item.explanation && <p className="text-body text-muted-foreground leading-snug mt-0.5">{item.explanation}</p>}
+      <p className="text-[13.5px] text-brand-gray leading-snug">{toonAnalyseTitel(item.title)}</p>
+      {item.explanation && <p className="text-body text-muted-foreground leading-snug mt-0.5">{toonAnalyseTekst(item.explanation)}</p>}
 
       {/* Voetregel: impact · eigenaar · acties */}
       <div className="flex items-center gap-x-4 gap-y-2 flex-wrap mt-2.5">

@@ -486,7 +486,9 @@ export function verwachteImpactZin(meting: string | null | undefined, termijn: s
 
 // ── Ontdubbelen ──────────────────────────────────────────────────────────────
 
-const ERNST_RANG: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3, positive: 4 };
+const ERNST_RANG: Record<string, number> = {
+  critical: 0, kritiek: 0, high: 1, hoog: 1, medium: 2, middel: 2, midden: 2, low: 3, laag: 3, positive: 4, positief: 4,
+};
 
 /** Rang van een ernst of prioriteit: kleiner is zwaarder. */
 export function ernstRang(ernst: string | null | undefined): number {

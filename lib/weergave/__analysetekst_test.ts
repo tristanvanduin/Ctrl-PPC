@@ -21,6 +21,7 @@ import {
   verwachteImpactZin,
   iceGetal,
   draadLabel,
+  ernstRang,
 } from "./analysetekst";
 import { IssueClusterEnum } from "@/lib/schema/analysis-schema";
 
@@ -148,6 +149,7 @@ for (const c of IssueClusterEnum.options) {
 check("alle clusters hebben een Nederlands label", IssueClusterEnum.options.every((c) => !clusterLabel(c).includes("_")));
 
 console.log("\nA12: ontdubbelen");
+check("ernstRang kent Nederlands", ernstRang("hoog") < ernstRang("midden") && ernstRang("midden") < ernstRang("laag") && ernstRang("critical") < ernstRang("hoog"));
 {
   const items = [
     { title: "[Stap 1] Account: data_integrity", severity: "high" },

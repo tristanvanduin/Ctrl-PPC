@@ -12,6 +12,7 @@ import { isDemoMode } from "@/lib/demo/demo-mode";
 import { DEMO_PORTFOLIO_SYNTHESIS } from "@/lib/demo/god-view-demo";
 import { GodViewPremiumTeaser } from "./god-view-premium-teaser";
 import { Uitleg } from "@/components/ui/uitleg";
+import { ernstLabel, ernstRang, toonAnalyseTekst, toonDatum } from "@/lib/weergave/analysetekst";
 
 // Portfolio-synthese (masterplan 17.15): dezelfde soort kaart als SynthesisCard in
 // cross-channel-analyses.tsx, maar tussen KLANTEN van het bureau i.p.v. tussen kanalen van 1
@@ -86,7 +87,7 @@ export function PortfolioSynthesisCard() {
           </div>
         ) : (
           <>
-            {analysisDate && <p className="text-micro text-muted-foreground flex items-center gap-1"><Calendar className="w-3 h-3" /> {analysisDate}</p>}
+            {analysisDate && <p className="text-micro text-muted-foreground flex items-center gap-1"><Calendar className="w-3 h-3" /> {toonDatum(analysisDate)}</p>}
             <p className="text-lead font-semibold text-brand-gray">{synthesis.headline}</p>
             <p className="text-meta text-muted-foreground leading-relaxed">{synthesis.narrative}</p>
 
@@ -94,7 +95,7 @@ export function PortfolioSynthesisCard() {
               <div className="rounded-md border border-border bg-gray-50 px-3 py-2">
                 <p className="text-micro font-medium text-brand-gray mb-1">Terugkerende patronen</p>
                 <ul className="list-disc pl-4 space-y-0.5 text-meta text-brand-gray">
-                  {synthesis.recurring_patterns.map((p, i) => <li key={i}>{p}</li>)}
+                  {synthesis.recurring_patterns.map((p, i) => <li key={i}>{toonAnalyseTekst(p)}</li>)}
                 </ul>
               </div>
             )}
@@ -103,19 +104,21 @@ export function PortfolioSynthesisCard() {
               <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2">
                 <p className="text-micro font-medium text-amber-800 mb-1">Uitschieters</p>
                 <ul className="list-disc pl-4 space-y-0.5 text-meta text-amber-800">
-                  {synthesis.outliers.map((o, i) => <li key={i}>{o}</li>)}
+                  {synthesis.outliers.map((o, i) => <li key={i}>{toonAnalyseTekst(o)}</li>)}
                 </ul>
               </div>
             )}
 
             {synthesis.synthesized_actions.length > 0 && (
               <div className="space-y-2">
-                {synthesis.synthesized_actions.map((a, i) => (
+                {/* Op prioriteit (hoog, midden, laag) en met labels van gelijke breedte, zodat de
+                    adviestekst op elke regel op dezelfde x begint (visuele ronde #72). */}
+                {[...synthesis.synthesized_actions].sort((x, y) => ernstRang(x.priority) - ernstRang(y.priority)).map((a, i) => (
                   <div key={i} className="rounded-md border border-border px-3 py-2 flex items-start gap-2">
-                    <span className={`text-micro font-medium px-2 py-0.5 rounded-full shrink-0 ${PRIORITY_STYLE[a.priority]}`}>{a.priority}</span>
+                    <span className={`w-14 text-center text-micro font-medium px-2 py-0.5 rounded-full shrink-0 ${PRIORITY_STYLE[a.priority]}`}>{ernstLabel(a.priority)}</span>
                     <div className="flex-1">
-                      <p className="text-meta text-brand-gray"><span className="font-medium">{a.clientName ?? (a.clientId === "portfolio" ? "Hele portfolio" : a.clientId)}:</span> {a.action}</p>
-                      <p className="text-micro text-muted-foreground mt-0.5">{a.rationale}</p>
+                      <p className="text-meta text-brand-gray"><span className="font-medium">{a.clientName ?? (a.clientId === "portfolio" ? "Hele portfolio" : a.clientId)}:</span> {toonAnalyseTekst(a.action)}</p>
+                      <p className="text-meta text-muted-foreground mt-0.5">{toonAnalyseTekst(a.rationale)}</p>
                     </div>
                   </div>
                 ))}
