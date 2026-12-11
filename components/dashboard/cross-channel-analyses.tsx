@@ -4,7 +4,7 @@ import { useState, useEffect, useCallback } from "react";
 import { Loader2, Radar, Sparkles, Calendar, AlertCircle, CheckCircle2, ChevronDown, ChevronUp, Info } from "lucide-react";
 import { Laadvlak } from "@/components/ui/laadvlak";
 import { Uitleg } from "@/components/ui/uitleg";
-import { signaalLabel, toonAnalyseTekst, toonDatum } from "@/lib/weergave/analysetekst";
+import { ernstLabel, ernstRang, signaalLabel, toonAnalyseTekst, toonDatum } from "@/lib/weergave/analysetekst";
 
 // Cross-channel-analyse als losse sub-analyse-kaarten — net als de kanalen, maar uit ÉÉN
 // deterministische run. De route (/api/analysis/cross-channel) levert de groepen (funnel,
@@ -76,27 +76,27 @@ function SynthesisCard({ clientId }: { clientId: string }) {
           </div>
         ) : (
           <>
-            {analysisDate && <p className="text-micro text-muted-foreground flex items-center gap-1"><Calendar className="w-3 h-3" /> {analysisDate}</p>}
-            <p className="text-lead font-semibold text-brand-gray">{synthesis.headline}</p>
-            <p className="text-meta text-muted-foreground leading-relaxed">{synthesis.narrative}</p>
+            {analysisDate && <p className="text-micro text-muted-foreground flex items-center gap-1"><Calendar className="w-3 h-3" /> {toonDatum(analysisDate)}</p>}
+            <p className="text-lead font-semibold text-brand-gray">{toonAnalyseTekst(synthesis.headline)}</p>
+            <p className="text-meta text-muted-foreground leading-relaxed">{toonAnalyseTekst(synthesis.narrative)}</p>
 
             {synthesis.contradictions.length > 0 && (
               <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2">
                 <p className="text-micro font-medium text-amber-800 mb-1">Tegenspraak tussen kanalen</p>
                 <ul className="list-disc pl-4 space-y-0.5 text-meta text-amber-800">
-                  {synthesis.contradictions.map((c, i) => <li key={i}>{c}</li>)}
+                  {synthesis.contradictions.map((c, i) => <li key={i}>{toonAnalyseTekst(c)}</li>)}
                 </ul>
               </div>
             )}
 
             {synthesis.synthesized_actions.length > 0 && (
               <div className="space-y-2">
-                {synthesis.synthesized_actions.map((a, i) => (
+                {[...synthesis.synthesized_actions].sort((x, y) => ernstRang(x.priority) - ernstRang(y.priority)).map((a, i) => (
                   <div key={i} className="rounded-md border border-border px-3 py-2 flex items-start gap-2">
-                    <span className={`text-micro font-medium px-2 py-0.5 rounded-full shrink-0 ${PRIORITY_STYLE[a.priority]}`}>{a.priority}</span>
+                    <span className={`w-14 text-center text-micro font-medium px-2 py-0.5 rounded-full shrink-0 ${PRIORITY_STYLE[a.priority]}`}>{ernstLabel(a.priority)}</span>
                     <div className="flex-1">
-                      <p className="text-meta text-brand-gray"><span className="font-medium">{CHANNEL_LABEL[a.channel] ?? a.channel}:</span> {a.action}</p>
-                      <p className="text-micro text-muted-foreground mt-0.5">{a.rationale}</p>
+                      <p className="text-meta text-brand-gray"><span className="font-medium">{CHANNEL_LABEL[a.channel] ?? a.channel}:</span> {toonAnalyseTekst(a.action)}</p>
+                      <p className="text-meta text-muted-foreground mt-0.5">{toonAnalyseTekst(a.rationale)}</p>
                     </div>
                   </div>
                 ))}
