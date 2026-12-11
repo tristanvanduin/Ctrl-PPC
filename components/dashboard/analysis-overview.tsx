@@ -7,9 +7,11 @@ import {
   ANALYSE_CATALOGUS,
   KANAAL_LABEL,
   groepeerOpStatus,
+  laatsteRunPerSectie,
   type AnalyseKanaal,
   type AnalyseStatus,
 } from "@/lib/analysis/analysis-catalog";
+import { demoAnalyseRuns } from "@/lib/demo/analyses-demo";
 import { Laadvlak } from "@/components/ui/laadvlak";
 import { useTruncatedList, MeerKnop } from "@/components/ui/disclosure";
 
@@ -77,14 +79,9 @@ export function AnalysisOverview({
       filters: [{ op: "in", column: "section", values: ANALYSE_CATALOGUS.map((a) => a.section) }],
     }).then(({ data, error }) => {
       if (cancelled) return;
-      if (error) { setRuns(new Map()); return; }
-      const laatste = new Map<string, string>();
-      for (const r of data) {
-        if (!r.analysis_date) continue;
-        const huidig = laatste.get(r.section);
-        if (!huidig || r.analysis_date > huidig) laatste.set(r.section, r.analysis_date);
-      }
-      setRuns(laatste);
+      // Voor de demo-klant ook de runs die de kaarten zelf tonen (hun route serveert de demo-rijen):
+      // anders zei deze lijst "nog niet" naast een kaart met een datum en een resultaat.
+      setRuns(laatsteRunPerSectie([...(error ? [] : data), ...demoAnalyseRuns(clientId)]));
     });
     return () => { cancelled = true; };
   }, [clientId]);

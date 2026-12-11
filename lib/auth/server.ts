@@ -16,6 +16,8 @@ import {
 import { ACTIEF_BUREAU_COOKIE, bepaalScope } from "./scope";
 import { authAfgedwongen } from "./afdwingen";
 import { aiWeigering } from "@/lib/tenancy/ai-vrijgave";
+import { isDemoClientId } from "@/lib/demo/demo-mode";
+import { DEMO_ZONDER_SESSIE } from "@/lib/sop-start";
 
 export interface AuthUser {
   id: string;
@@ -153,4 +155,26 @@ export async function vereisKlantToegangUitBody(
   if (cronSecret && request.headers.get("authorization") === `Bearer ${cronSecret}`) return null;
   const auth = await requireClientAccess(capability, clientId);
   return auth instanceof Response ? auth : null;
+}
+
+/**
+ * Een modelaanroep op een demo-klant zonder sessie weigeren (401), ook als de toegangscontrole uit
+ * staat (lokaal, O1_AUTH_ENFORCED=false). Een analyse op de demo is een echte, betaalde aanroep, en
+ * een open demo-link liet elke bezoeker met één klik op Losse analyses of de AI-zoektermanalyse
+ * een run starten (bevinding 11 december 2026). Zelfde regel als de knoppen (sopStartBeleid in
+ * lib/sop-start.ts). Het CRON_SECRET blijft een doorgang (proefbank, score-evaluatieset --vers,
+ * de geplande analyses). Elke route in app/api/analysis die een model aanroept, roept dit aan
+ * (lib/auth/__demo_analyse_slot_test.ts).
+ */
+export async function weigerDemoAnalyseZonderSessie(
+  request: Request,
+  clientId: string | null | undefined,
+  /** Alleen voor de test: de sessielezing (standaard getAuthUser). */
+  sessie: () => Promise<unknown> = getAuthUser,
+): Promise<Response | null> {
+  if (!clientId || !isDemoClientId(clientId)) return null;
+  const cronSecret = process.env.CRON_SECRET;
+  if (cronSecret && request.headers.get("authorization") === `Bearer ${cronSecret}`) return null;
+  if (await sessie()) return null;
+  return Response.json({ error: DEMO_ZONDER_SESSIE }, { status: 401 });
 }

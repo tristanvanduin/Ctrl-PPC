@@ -14,7 +14,7 @@ import { getOpenRouterKey, saveAnalysisOutputSection } from "@/lib/analysis/help
 import { callNiveau } from "@/lib/analysis/llm-router";
 import { extractGroundedNumbers, gateUngroundedNumbers } from "@/lib/analysis/weekly-number-gate";
 import { supabaseForClient } from "@/lib/demo/server-supabase";
-import { vereisKlantToegangUitBody } from "@/lib/auth/server";
+import { vereisKlantToegangUitBody, weigerDemoAnalyseZonderSessie } from "@/lib/auth/server";
 import { alleRijen, dataFoutNaarResponse } from "@/lib/analysis/db-veilig";
 import { addDays } from "@/lib/reporting-date";
 import { isActionable } from "@/lib/learning/hypothesis-status";
@@ -65,6 +65,9 @@ export async function POST(request: NextRequest) {
 
   const geweigerd = await vereisKlantToegangUitBody(request, "analysis:run", clientId);
   if (geweigerd) return geweigerd;
+  // Op de demo zonder sessie geen modelaanroep (lib/auth/server.ts).
+  const demoSlot = await weigerDemoAnalyseZonderSessie(request, clientId);
+  if (demoSlot) return demoSlot;
 
   // Demo-bewust: mock-writes horen no-ops te zijn.
   const supabase = supabaseForClient(clientId);

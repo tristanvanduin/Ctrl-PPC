@@ -31,6 +31,8 @@
 // seed heeft voor GRN geen impressieaandeel. Die regel is weg; __analyses_demo_test.ts legt elke
 // genoemde campagne en elk verliespercentage naast de seed.
 
+import { DEMO_GREENTECH_ID } from "./greentech-mock";
+
 type Row = Record<string, unknown>;
 
 /** De sectienamen komen letterlijk uit lib/analysis/analysis-catalog.ts. */
@@ -147,4 +149,28 @@ export function analyseOutputRows(clientId: string, analyseMaand: string, synced
     tokens_used: 0,
     created_at: syncedAt,
   }));
+}
+
+/**
+ * De analysemaand van de demo: de vorige kalendermaand (UTC), zoals lib/demo/demo-rows.ts hem aan
+ * analyseOutputRows geeft. Eén functie, zodat de lijst "Alle analyses" en de kaarten dezelfde datum
+ * noemen.
+ */
+export function demoAnalyseMaand(nu: Date = new Date()): string {
+  return new Date(Date.UTC(nu.getUTCFullYear(), nu.getUTCMonth() - 1, 1)).toISOString().slice(0, 7);
+}
+
+/**
+ * De demo-analyses als (sectie, datum) voor de lijst "Alle analyses", of [] voor elke andere klant.
+ *
+ * Waarom: de kaarten van deze drie analyses lezen hun laatste run via hun route, en die serveert
+ * voor de demo-klant de rijen hierboven (supabaseForClient -> demo-rows). De lijst las alleen de
+ * database, die deze rijen niet heeft, en meldde "1 van 22 gedraaid" en "nog niet" naast een kaart
+ * met "Laatst: 4 nov" en een resultaat. Zelfde klantgrens als de mock (isDemoClientValue): alleen
+ * GreenTech zelf, met of zonder gads-.
+ */
+export function demoAnalyseRuns(clientId: string | null | undefined, nu: Date = new Date()): Array<{ section: string; analysis_date: string }> {
+  if (typeof clientId !== "string" || clientId.replace(/^gads-/, "") !== DEMO_GREENTECH_ID) return [];
+  return analyseOutputRows(clientId, demoAnalyseMaand(nu), nu.toISOString())
+    .map((r) => ({ section: String(r.section), analysis_date: String(r.analysis_date) }));
 }

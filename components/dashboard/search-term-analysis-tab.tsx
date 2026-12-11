@@ -4,6 +4,8 @@ import { useState, useEffect, useMemo } from "react";
 import { Search, Loader2, Sparkles, ShieldAlert, ShieldCheck, ShieldQuestion, Eye } from "lucide-react";
 import { useAnalysis } from "@/lib/analysis-context";
 import { Uitleg } from "@/components/ui/uitleg";
+import { useAnalyseStartBeleid } from "@/lib/analysis/use-analyse-start";
+import { losseAnalyseBevestigVraag } from "@/lib/sop-start";
 import { Tabel, Kop, KolomKop, SorteerKop, Body, Rij, NaamCel, Cel, GetalCel } from "./data-table";
 
 function fmt(v: number): string {
@@ -78,6 +80,9 @@ export function SearchTermAnalysisTab({ clientId }: Props) {
   const [analyzing, setAnalyzing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [coverage, setCoverage] = useState<{ totalInput: number; totalAnalyzed: number; totalFailed: number; coveragePct: number } | null>(null);
+  // Een betaalde modelaanroep: op de demo alleen met een sessie, en altijd eerst een bevestiging
+  // (zelfde regel als de SOP-knoppen, lib/sop-start.ts).
+  const beleid = useAnalyseStartBeleid(clientId);
   const [sortBy, setSortBy] = useState<SortKey>("cost");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
   const [verdictFilter, setVerdictFilter] = useState<VerdictFilter>("all");
@@ -119,6 +124,8 @@ export function SearchTermAnalysisTab({ clientId }: Props) {
 
   // Trigger new analysis (runs in background)
   function runAnalysis() {
+    if (!beleid.mag) return;
+    if (typeof window !== "undefined" && !window.confirm(losseAnalyseBevestigVraag("AI-zoektermanalyse"))) return;
     setAnalyzing(true);
     setError(null);
 
@@ -189,12 +196,14 @@ export function SearchTermAnalysisTab({ clientId }: Props) {
         </p>
         <button
           onClick={runAnalysis}
-          className="px-4 py-2 bg-brand-blue text-white text-sm font-medium rounded-lg hover:bg-brand-blue/90 transition-colors"
+          disabled={!beleid.mag}
+          title={!beleid.mag ? beleid.reden : undefined}
+          className="px-4 py-2 bg-brand-blue text-white text-sm font-medium rounded-lg hover:bg-brand-blue/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
         >
           Start Analyse
         </button>
-        <p className="text-micro text-muted-foreground mt-2">
-          Duurt ca. 30-120 seconden, afhankelijk van het aantal termen
+        <p className="text-micro text-muted-foreground mt-2" data-analyse-slot={!beleid.mag ? "" : undefined}>
+          {beleid.mag ? "Duurt ca. 30-120 seconden, afhankelijk van het aantal termen" : beleid.reden}
         </p>
       </div>
     );
@@ -260,8 +269,9 @@ export function SearchTermAnalysisTab({ clientId }: Props) {
           </select>
           <button
             onClick={runAnalysis}
-            disabled={analyzing}
-            className="px-3 py-1 text-xs font-medium text-brand-blue-ink border border-brand-blue/30 rounded-md hover:bg-brand-blue/5 transition-colors"
+            disabled={analyzing || !beleid.mag}
+            title={!beleid.mag ? beleid.reden : undefined}
+            className="px-3 py-1 text-xs font-medium text-brand-blue-ink border border-brand-blue/30 rounded-md hover:bg-brand-blue/5 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
           >
             Opnieuw analyseren
           </button>

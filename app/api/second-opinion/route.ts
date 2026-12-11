@@ -17,9 +17,9 @@ import { vereisKlantToegangUitBody } from "@/lib/auth/server";
 import { vereisKlantToegangVoorRij } from "@/lib/auth/klanttoegang";
 import { RUN_NIET_TE_OPENEN } from "@/lib/data-access/open-melding";
 import { today } from "@/lib/reporting-date";
-import { supabaseForClient } from "@/lib/demo/server-supabase";
+import { isDemoRequest, supabaseForClient } from "@/lib/demo/server-supabase";
 import { bureauVanKlant } from "@/lib/analysis/o2-targets-cost";
-import { controleerSecondOpinionTrial, verbruikSecondOpinionTrial } from "@/lib/analysis/second-opinion-trial";
+import { SECOND_OPINION_DEMO, controleerSecondOpinionTrial, verbruikSecondOpinionTrial } from "@/lib/analysis/second-opinion-trial";
 
 /**
  * POST /api/second-opinion — trigger a second opinion audit.
@@ -50,6 +50,8 @@ export async function POST(request: NextRequest) {
   // ander bureau ook nog af van diens gratis runs.
   const geweigerd = await vereisKlantToegangUitBody(request, "analysis:run", clientId);
   if (geweigerd) return geweigerd;
+  // De demo start geen audit (modelaanroepen): dezelfde toestand als de GET hieronder meldt.
+  if (isDemoRequest(clientId)) return Response.json({ error: SECOND_OPINION_DEMO.tekst }, { status: 403 });
 
   // Poort vóór het werk begint, niet erna -- zelfde volgorde als controleerSaldo in
   // credit-costs.ts. Second Opinion had hiervoor geen enkele toegangscontrole; Foundation-bureaus
@@ -269,8 +271,10 @@ export async function GET(request: NextRequest) {
 
   // Toegangsstaat meegeven zodat de UI de knoppen en de teller kan tonen zonder een tweede
   // round-trip; zelfde oordeel als de POST-poort hierboven, hier alleen lezend.
-  const agencyId = await bureauVanKlant(supabase, clientId);
-  const secondOpinionAccess = await controleerSecondOpinionTrial(supabase, agencyId);
+  // De demo heeft geen bureau: een rustige demo-toestand, geen "Geen bureau gevonden".
+  const secondOpinionAccess = isDemoRequest(clientId)
+    ? SECOND_OPINION_DEMO
+    : await controleerSecondOpinionTrial(supabase, await bureauVanKlant(supabase, clientId));
 
   return Response.json({ runs: data ?? [], secondOpinionAccess });
 }

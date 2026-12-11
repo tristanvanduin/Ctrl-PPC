@@ -18,7 +18,7 @@ import { today as vandaag } from "@/lib/reporting-date";
 import { lastCompleteMonth, addMonths } from "@/lib/period/period-range";
 import { supabaseForClient } from "@/lib/demo/server-supabase";
 import { verbruikCredit, controleerSaldo } from "@/lib/analysis/credit-costs";
-import { vereisKlantToegangUitBody } from "@/lib/auth/server";
+import { vereisKlantToegangUitBody, weigerDemoAnalyseZonderSessie } from "@/lib/auth/server";
 
 const SECTION = "period_evaluation_v1";
 const SOP_TYPE = "period_evaluation";
@@ -59,6 +59,9 @@ export async function POST(request: NextRequest) {
 
   const geweigerd = await vereisKlantToegangUitBody(request, "analysis:run", clientId);
   if (geweigerd) return geweigerd;
+  // Op de demo zonder sessie geen modelaanroep (lib/auth/server.ts).
+  const demoSlot = await weigerDemoAnalyseZonderSessie(request, clientId);
+  if (demoSlot) return demoSlot;
 
   // Demo-bewust, net als de GET.
   const supabase = supabaseForClient(clientId);

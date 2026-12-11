@@ -21,7 +21,7 @@ import { previousEditionFor } from "@/lib/fair/event-comparison";
 import type { DailyPoint } from "@/lib/fair/event-time-axis";
 import { buildEditionCurves, deriveCpaCurve } from "@/lib/analysis/event-curves";
 import { today } from "@/lib/reporting-date";
-import { supabaseForClient } from "@/lib/demo/server-supabase";
+import { realServerClient } from "@/lib/demo/server-supabase";
 
 // Parse-vorm van client_settings.rai_events. conversionsTarget is het EVENT-eigen doel
 // (zelfde veld als lib/fair/fair-weeks' FairEventCfg documenteert): alleen dat mag als
@@ -39,7 +39,11 @@ export async function GET(request: NextRequest) {
   if (!params) return Response.json({ error: "client_id en event_id zijn verplicht" }, { status: 400 });
   const { clientId, eventId } = params;
 
-  const supabase = supabaseForClient(clientId);
+  // De echte database, ook voor de demo-klant: daar staat de geseede demo waaruit Overzicht,
+  // Campagnes en client-data lezen. supabaseForClient gaf de demo de rijen uit lib/demo/demo-rows.ts,
+  // een andere dataset, en dan rekende de T-minus Forecaster met andere Google-cijfers dan de rest
+  // van het dashboard (bevinding 11 december 2026). Alleen lezen; de route schrijft niets.
+  const supabase = realServerClient();
   if (!supabase) return Response.json({ error: "Supabase is niet geconfigureerd" }, { status: 500 });
 
   const [settingsRes, googleRes, metaRes, liRes, msRes] = await Promise.all([

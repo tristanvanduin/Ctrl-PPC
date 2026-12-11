@@ -40,6 +40,7 @@ import { isOntbrekendeTabel } from "@/lib/meta/sync";
 import { addDays, today } from "@/lib/reporting-date";
 import type { HypotheseRij } from "@/lib/overzicht/logboek";
 import { wachtendeVoorstellen } from "@/lib/overzicht/wachtende-voorstellen";
+import { kanaalFilterPostgrest } from "@/lib/insights/channel-of";
 import {
   MAX_VOORSTELLEN, laatsteBevindingen,
   type Contextinvoer, type Hypotheseregel, type InzichtRij, type KanaalCampagnes, type Venster,
@@ -88,6 +89,7 @@ export function serverLees(db: SupabaseClient): Lees {
       else if (f.op === "lte") q = q.lte(f.column, f.value);
       else if (f.op === "isNull") q = q.is(f.column, null);
       else if (f.op === "notNull") q = q.not(f.column, "is", null);
+      else if (f.op === "kanaal") q = q.or(kanaalFilterPostgrest(f.column, f.kanaal));
     }
     if (opts.order) q = q.order(opts.order.column, { ascending: opts.order.ascending ?? true });
     if (opts.limit != null) q = q.limit(opts.limit);

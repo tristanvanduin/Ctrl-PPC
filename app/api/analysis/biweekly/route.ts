@@ -50,7 +50,7 @@ import { gestartDoorUitVerzoek } from "@/lib/progress/gestart-door";
 import { buildGeheugenMetTaken, alsContextBlok } from "@/lib/analysis/geheugen-grounding";
 import { ALLE_SOP_CHANNELS, type SopChannel } from "@/lib/analysis/sop-channel-config";
 import { magSopDraaien } from "@/lib/tenancy/sop-dekking";
-import { vereisKlantToegangUitBody } from "@/lib/auth/server";
+import { vereisKlantToegangUitBody, weigerDemoAnalyseZonderSessie } from "@/lib/auth/server";
 import { controleerPlafond, schatSopRunKosten } from "@/lib/analysis/uitgavenplafond";
 import { klantVanId } from "@/lib/tenancy/klanten";
 import { logger } from "@/lib/logger";
@@ -1572,6 +1572,9 @@ export async function POST(request: NextRequest) {
   // in lib/auth/server.ts -- interne cron-aanroepen passeren op het CRON_SECRET).
   const toegang = await vereisKlantToegangUitBody(request, "analysis:run", clientId);
   if (toegang) return toegang;
+  // Op de demo zonder sessie geen modelaanroep (lib/auth/server.ts).
+  const demoSlot = await weigerDemoAnalyseZonderSessie(request, clientId);
+  if (demoSlot) return demoSlot;
 
   // Het uitgavenplafond, VOOR er ook maar een LLM-call de deur uit gaat: een run is
   // meerdere calls, en de duurste plek om een plafond te ontdekken is halverwege. Geteld

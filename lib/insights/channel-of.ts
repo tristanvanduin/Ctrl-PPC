@@ -39,6 +39,16 @@ const META_KEYS = new Set(["meta_signals", "meta_briefing", "meta_creatives", "m
 const LINKEDIN_KEYS = new Set(["linkedin_signals", "linkedin_monthly", "linkedin_icp", "linkedin_funnel", "linkedin_kpi"]);
 const CROSS_KEYS = new Set(["cross_channel"]);
 
+// De naamconventie als gegevens: channelOfSource hieronder en het databasefilter
+// (kanaalFilterPostgrest) lezen allebei deze twee lijsten, zodat "welk kanaal" in de query en
+// in de browser dezelfde regel is. (Alle META_KEYS en LINKEDIN_KEYS beginnen met hun voorvoegsel.)
+const KANAAL_VOORVOEGSEL: ReadonlyArray<readonly [InsightChannel, string]> = [
+  ["meta", "meta_"],
+  ["linkedin", "linkedin_"],
+  ["microsoft", "microsoft_"],
+];
+const CROSS_WAARDE = "cross_channel";
+
 /** Kanaal van een sprint_hypotheses.source (SI2/SI7/SI8-bronnen). */
 export function channelOfSource(source: string | null | undefined): InsightChannel {
   const s = (source ?? "").trim().toLowerCase();
@@ -51,10 +61,47 @@ export function channelOfSource(source: string | null | undefined): InsightChann
   // en werden dus stil als Google gelabeld. Een verkeerde badge is erger dan geen badge: hij
   // beweert iets. lib/analysis/extract-structured.ts leidt het kanaal al op precies deze manier af
   // (`sopType.startsWith("linkedin_")`), dus dit maakt één regel van twee.
-  if (s.startsWith("meta_")) return "meta";
-  if (s.startsWith("linkedin_")) return "linkedin";
-  if (s.startsWith("microsoft_")) return "microsoft";
+  for (const [kanaal, voorvoegsel] of KANAAL_VOORVOEGSEL) if (s.startsWith(voorvoegsel)) return kanaal;
   return "google";
+}
+
+const KANALEN: readonly InsightChannel[] = ["google", "meta", "linkedin", "microsoft", "cross"];
+export function isInsightChannel(x: unknown): x is InsightChannel {
+  return typeof x === "string" && (KANALEN as readonly string[]).includes(x);
+}
+
+/**
+ * Het kanaal van een sop_type-kolom als PostgREST-`or`-filter (voor `query.or(...)`), met precies
+ * de regel van channelOfSopType. Zo filtert een lijst op kanaal IN de query, en niet pas na een
+ * limiet: het blok Inzichten haalde de 20 nieuwste rijen en filterde daarna, en als die 20 van
+ * één kanaal waren (een weekrun van Meta schrijft er zo veel) bleven de andere kanalen leeg
+ * terwijl de database er tientallen had.
+ *
+ * Google is de rest: NULL, of geen van de voorvoegsels en niet cross_channel. De `_` in een
+ * LIKE-patroon is een joker, dus met een backslash ervoor (meta\_*), anders telde "metaX" als Meta.
+ * De kolomnaam komt in de filtertekst: alleen een gewone identifier.
+ */
+export function kanaalFilterPostgrest(kolom: string, kanaal: InsightChannel): string {
+  if (!/^[a-z_][a-z0-9_]*$/.test(kolom)) throw new Error(`ongeldige kolom voor kanaalfilter: ${kolom}`);
+  if (!isInsightChannel(kanaal)) throw new Error(`onbekend kanaal: ${String(kanaal)}`);
+  const like = (voorvoegsel: string) => `${voorvoegsel.replace(/_/g, "\\_")}*`;
+  if (kanaal === "cross") return `${kolom}.eq.${CROSS_WAARDE}`;
+  if (kanaal === "google") {
+    const niet = KANAAL_VOORVOEGSEL.map(([, v]) => `${kolom}.not.like.${like(v)}`);
+    return `${kolom}.is.null,and(${[...niet, `${kolom}.neq.${CROSS_WAARDE}`].join(",")})`;
+  }
+  const voorvoegsel = KANAAL_VOORVOEGSEL.find(([k]) => k === kanaal)![1];
+  return `${kolom}.like.${like(voorvoegsel)}`;
+}
+
+/**
+ * Mag het blok Inzichten zijn regel-inzichten (uit de Google-data van het dashboard) tonen als er
+ * geen AI-inzichten zijn? Alleen zonder kanaalfilter of op Google: onder LinkedIn, Microsoft, Meta
+ * of Cross-channel stonden anders Google-zoektermen en -advertentiegroepen als inzicht van dat kanaal.
+ */
+export function toonRegelInzichten(kanaal: InsightChannel | null | undefined, heeftAiInzichten: boolean): boolean {
+  if (heeftAiInzichten) return false;
+  return kanaal == null || kanaal === "google";
 }
 
 /** Kanaal van een sop_type (sop_insights / sop_recommendations / sop_analysis_output). */

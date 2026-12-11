@@ -11,7 +11,7 @@ import { NextRequest } from "next/server";
 import { createHash } from "node:crypto";
 import sharp from "sharp";
 import { getSupabase, getOpenRouterKey } from "@/lib/analysis/helpers";
-import { vereisKlantToegangUitBody } from "@/lib/auth/server";
+import { vereisKlantToegangUitBody, weigerDemoAnalyseZonderSessie } from "@/lib/auth/server";
 import { alleRijen } from "@/lib/analysis/db-veilig";
 import { callNiveau } from "@/lib/analysis/llm-router";
 import { recordUsage, usageUitRespons } from "@/lib/analysis/o2-targets-cost";
@@ -60,6 +60,9 @@ export async function POST(request: NextRequest) {
 
   const geweigerd = await vereisKlantToegangUitBody(request, "analysis:run", clientId);
   if (geweigerd) return geweigerd;
+  // Op de demo zonder sessie geen modelaanroep (lib/auth/server.ts).
+  const demoSlot = await weigerDemoAnalyseZonderSessie(request, clientId);
+  if (demoSlot) return demoSlot;
 
   const supabase = getSupabase();
   if (!supabase) return Response.json({ error: "Supabase is niet geconfigureerd" }, { status: 500 });
