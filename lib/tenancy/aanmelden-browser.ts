@@ -1,6 +1,12 @@
 // De browserkant van aanmelden en aansluiten (lib/tenancy/aansluiten.ts en aanmelden.ts hebben de regels). Gedeeld
 // door /login, /auth/bevestigd en /auth/welkom, zodat ze na een sessie hetzelfde doen: de server laten beslissen
 // wat dit account nodig heeft, en dan door naar de plek die daarbij hoort.
+//
+// Open uitnodigingen (besluit eigenaar 11 december 2026: "Als je inlogt een popup met de uitnodiging om te
+// accepteren"): wie al een bureau heeft ("niet_nodig"), landt gewoon in de app; het vervolg krijgt het merkteken
+// ?uitnodigingen=1 en de popup (components/layout/uitnodiging-popup.tsx) leest daarop GET /api/uitnodiging. Wie nog
+// GEEN bureau heeft ("uitnodiging_open"), heeft geen app om in te landen en gaat naar /auth/uitnodiging, net als de
+// link uit de mail of Beheer (/auth/uitnodiging?t=...). Toets: lib/tenancy/__uitnodiging_popup_test.ts.
 
 /** Waar een nieuw ingericht bureau landt: Instellingen, bij de kaart van Google Ads. */
 export const NA_AANMELDEN = "/settings?welkom=1#google-ads";
@@ -8,6 +14,17 @@ export const NA_AANMELDEN = "/settings?welkom=1#google-ads";
 export const WELKOM = "/auth/welkom";
 /** De open uitnodigingen van een bestaand account (of het token uit de link). */
 export const UITNODIGINGEN = "/auth/uitnodiging";
+/** Het merkteken in de query waarop de popup na het inloggen de open uitnodigingen leest (alleen dan, niet per pagina). */
+export const POPUP_MERKTEKEN = "uitnodigingen";
+
+/** Het pad met ?uitnodigingen=1 erbij (vóór een eventuele #), zonder de rest van de query te raken. */
+export function metPopupMerkteken(pad: string): string {
+  const hekje = pad.indexOf("#");
+  const voor = hekje === -1 ? pad : pad.slice(0, hekje);
+  const na = hekje === -1 ? "" : pad.slice(hekje);
+  if (new URLSearchParams(voor.split("?")[1] ?? "").get(POPUP_MERKTEKEN) === "1") return pad;
+  return `${voor}${voor.includes("?") ? "&" : "?"}${POPUP_MERKTEKEN}=1${na}`;
+}
 
 export type AanmeldAntwoord = {
   uitkomst?: string;
@@ -26,8 +43,11 @@ export function bestemmingVoor(body: AanmeldAntwoord | null, standaard: string):
     case "keuze_domein":
     case "naam_nodig":
     case "wacht_op_bureau": return WELKOM;
-    // Open uitnodigingen: naar de lijst, tenzij het vervolg al de uitnodigingspagina is (met het token uit de link).
-    case "niet_nodig": return (body.openUitnodigingen ?? 0) > 0 && !standaard.startsWith(UITNODIGINGEN) ? UITNODIGINGEN : standaard;
+    // Al lid van een bureau met open uitnodigingen: gewoon de app in, met het merkteken voor de popup (besluit eigenaar
+    // 11 december 2026). Is het vervolg de uitnodigingspagina zelf (het token uit de link), dan blijft dat zo.
+    case "niet_nodig":
+      if ((body.openUitnodigingen ?? 0) === 0 || standaard.startsWith(UITNODIGINGEN)) return standaard;
+      return metPopupMerkteken(standaard);
     default: return standaard;
   }
 }

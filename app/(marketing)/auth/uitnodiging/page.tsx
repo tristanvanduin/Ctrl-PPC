@@ -2,7 +2,9 @@
 
 // De landing van een uitnodiging (besluit eigenaar 10 december 2026, punt 1). Twee ingangen:
 //   /auth/uitnodiging?t=<token>  de link uit Beheer of uit de uitnodigingsmail van Supabase;
-//   /auth/uitnodiging            de open uitnodigingen van het ingelogde adres (na het inloggen, als er een is).
+//   /auth/uitnodiging            de open uitnodigingen van het ingelogde adres: na het inloggen voor wie nog GEEN
+//                                bureau heeft. Wie al lid is, krijgt sinds 11 december 2026 (besluit eigenaar) in de
+//                                app een popup (components/layout/uitnodiging-popup.tsx); deze pagina blijft werken.
 // Accepteren gaat via POST /api/uitnodiging; de server eist dat het BEVESTIGDE adres van de sessie dat van de
 // uitnodiging is, en dat hij open is (niet verlopen, ingetrokken of gebruikt). Een ander ingelogd adres krijgt
 // "voor een ander e-mailadres", ook met het token.

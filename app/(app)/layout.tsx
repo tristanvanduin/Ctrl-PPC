@@ -5,6 +5,7 @@ import { SopDekkingBanner } from "@/components/layout/sop-dekking-banner";
 import { DatastandBanner } from "@/components/layout/datastand-banner";
 import { SidebarMobileProvider } from "@/components/layout/sidebar-mobile-context";
 import { SidebarBackdrop } from "@/components/layout/sidebar-backdrop";
+import { UitnodigingPopup } from "@/components/layout/uitnodiging-popup";
 
 const ubuntu = Ubuntu({
   variable: "--font-ubuntu",
@@ -29,6 +30,9 @@ const ubuntu = Ubuntu({
 // 10 december 2026: van 1024 tot 1536 px is de zijbalk 240 px (`lg:ml-60`, sidebar.tsx `lg:max-2xl:w-60`),
 // daarboven weer 288 px (`2xl:ml-72`). Een laptop met Windows-schaling (1280 px CSS-breedte) hield met
 // 288 px zijbalk 992 px over voor alles. De merkkolom in globals.css (--zijbalk-breedte) volgt mee.
+//
+// 11 december 2026: UitnodigingPopup toont na het inloggen de open uitnodigingen van wie al lid is van een bureau
+// (alleen met het merkteken ?uitnodigingen=1 uit naSessie; zie components/layout/uitnodiging-popup.tsx).
 export default function AppLayout({
   children,
 }: Readonly<{
@@ -39,6 +43,7 @@ export default function AppLayout({
       <div className={`${ubuntu.variable} flex min-h-screen`}>
         <Sidebar />
         <SidebarBackdrop />
+        <UitnodigingPopup />
         {/* min-w-0 is niet decoratief: zonder deze regel mag een flex-item met flex-1 niet
             krimpen onder het min-content van zijn INHOUD (browserstandaard), en duwde de
             TopBar's eigen inhoud (titel + iconen die zelf niet meer inkrimpen) deze hele kolom

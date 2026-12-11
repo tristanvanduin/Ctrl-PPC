@@ -25,8 +25,8 @@
 //     verlopen of ingetrokken: geen lidmaatschap.
 //   - De link bindt aan het uitgenodigde e-mailadres: alleen een sessie met precies dat adres, BEVESTIGD
 //     (email_confirmed_at), kan hem accepteren. Een ander ingelogd adres krijgt een 403, ook met het token.
-//   - Daggrenzen: MAX_UITNODIGINGEN_PER_BUREAU_PER_DAG (de bevestigingsmails van Supabase kosten de
-//     maillimiet van het hele platform), lager voor een zelf aangemeld bureau dat het platform nog niet vrijgaf
+//   - Daggrenzen: MAX_UITNODIGINGEN_PER_BUREAU_PER_DAG (de uitnodigingsmails van Supabase gaan van de gedeelde
+//     maillimiet van het hele platform af), lager voor een zelf aangemeld bureau dat het platform nog niet vrijgaf
 //     (MAX_UITNODIGINGEN_AANMELDBUREAU_PER_DAG), en MAX_VERZOEKEN_PER_GEBRUIKER_PER_DAG.
 //   - Accepteren: eerst de voorwaardelijke markering, dan het lidmaatschap (intrekken wint), en alleen zolang wie
 //     uitnodigde dat bureau nog beheert.
@@ -56,10 +56,13 @@ export const MAX_UITNODIGINGEN_PER_BUREAU_PER_DAG = 30;
 /**
  * Zoveel per UTC-dag voor een zelf aangemeld bureau dat het platform nog niet vrijgaf (slug "aanmelding-<uid>" op
  * licentie basis, dezelfde regel als de AI-vrijgave). Review 10 december 2026: iedereen kan zelf een bureau starten
- * en is daar admin; zonder deze rem stuurt zo iemand 30 uitnodigingsmails per dag naar willekeurige adressen, op de
- * maillimiet van het hele platform. Genoeg om collega's uit te nodigen; vrijgeven = de licentie omzetten.
+ * en is daar admin; zonder deze rem stuurt zo iemand 30 uitnodigingsmails per dag naar willekeurige adressen.
+ * Waarop de grens rust: alle mail van het platform (bevestigingen, wachtwoordherstel, uitnodigingen) deelt de
+ * Supabase-grens van 30 mails per uur via de eigen SMTP (Gmail), en deze grens is een rem op misbruik van die gedeelde
+ * pool en van de afzenderreputatie, geen kostenpost. 10 (besluit eigenaar 11 december 2026, was 5): genoeg om een
+ * team in één keer uit te nodigen; vrijgeven = de licentie omzetten.
  */
-export const MAX_UITNODIGINGEN_AANMELDBUREAU_PER_DAG = 5;
+export const MAX_UITNODIGINGEN_AANMELDBUREAU_PER_DAG = 10;
 /**
  * Klokmarge bij "bestond het account al toen de uitnodiging werd gemaakt?". De uitnodiging krijgt de tijd van de app,
  * het account (inviteUserByEmail, direct daarna) die van de database; een klein verschil tussen die klokken mag een

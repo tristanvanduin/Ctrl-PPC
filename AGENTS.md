@@ -306,7 +306,7 @@ rol per bureau; alleen de naamvraag na het bevestigen werkt ook zonder.
   `/auth/uitnodiging?t=<token>` terug, één keer (in de database alleen `sha256(token)`). Een nieuw adres krijgt ook
   de uitnodigingsmail van Supabase (redirect naar die link; het account bestaat dan, zonder wachtwoord, rol of
   bureau); een bestaand account krijgt geen mail (Supabase stuurt die niet) maar ziet de uitnodiging na het inloggen
-  (`naSessie` stuurt naar `/auth/uitnodiging`). Het antwoord is voor beide gelijk: de beheerder leert niet of een
+  (in de popup, zie hieronder). Het antwoord is voor beide gelijk: de beheerder leert niet of een
   adres elders een account heeft. Een bestaand account met een eigen bureau mag nu ook: het wordt lid van een tweede
   bureau. Admin toekennen blijft alleen het platform (`magAdminToekennen`, ongewijzigd).
 - **Accepteren** (`POST /api/uitnodiging`, token of id): alleen met een sessie waarvan het BEVESTIGDE adres gelijk
@@ -315,6 +315,17 @@ rol per bureau; alleen de naamvraag na het bevestigen werkt ook zonder.
   die nog leeg is; klanten alleen die nu bij dat bureau horen. Intrekken: `DELETE /api/admin/uitnodigingen`. Het
   scherm noemt wie uitnodigde (zijn adres, ook bij de link) met een waarschuwing, en accepteren maakt het bureau NIET
   het actieve (geen cookie; wie al ergens werkt, wisselt zelf bovenin).
+- **Na het inloggen: een popup** (besluit eigenaar 11 december 2026: "Als je inlogt een popup met de uitnodiging om
+  te accepteren"). Wie al lid is van een bureau en een open uitnodiging heeft (`niet_nodig` met `openUitnodigingen`),
+  landt gewoon in de app: `naSessie` zet het merkteken `?uitnodigingen=1` op het vervolg (`metPopupMerkteken`), en
+  `components/layout/uitnodiging-popup.tsx` (in `app/(app)/layout.tsx`, Dialog van Base UI) haalt het merkteken uit
+  het adres, leest `GET /api/uitnodiging` en toont per uitnodiging bureau, rol, wie uitnodigde met de waarschuwing,
+  Accepteren (`POST { id }`) en Later. Alleen met het merkteken, dus niet per pagina. Later/Escape sluit hem tot de
+  volgende login; er wordt niets bewaard (geen sessionStorage, privacy 10). Na Accepteren: "nu lid, wissel bovenin"
+  (het actieve bureau verandert niet); sluiten laadt de pagina opnieuw zodat de wissel het bureau kent. Weigeringen
+  (403, 409) staan rustig onder de uitnodiging. Wie nog GEEN bureau heeft (`uitnodiging_open`), gaat naar
+  `/auth/uitnodiging`, net als de link uit de mail of Beheer. Toets: `lib/tenancy/__uitnodiging_popup_test.ts`.
+  Wie al ingelogd was toen de uitnodiging kwam, ziet hem pas bij de volgende login (of op `/auth/uitnodiging`).
 - **Een bureau dat het platform nog niet vrijgaf** (zelf aangemeld, licentie `basis`, `nietVrijgegeven`) haalt geen
   BESTAAND account binnen: een account dat al bestond toen de uitnodiging werd gemaakt (`created_at`, met
   `ACCOUNT_KLOK_MARGE_MS`), krijgt die uitnodiging niet voorgelegd en kan hem niet accepteren (403). Tweede controle
@@ -365,8 +376,11 @@ rol per bureau; alleen de naamvraag na het bevestigen werkt ook zonder.
 - **Klantscope**: met een bureau altijd alleen de toegewezen klanten (`user_clients`) van het ACTIEVE bureau, ook bij
   één lidmaatschap (`bepaalScope`).
 - **Grenzen**: `MAX_UITNODIGINGEN_PER_BUREAU_PER_DAG` (30; een zelf aangemeld bureau dat het platform nog niet
-  vrijgaf: `MAX_UITNODIGINGEN_AANMELDBUREAU_PER_DAG`, 5), `MAX_VERZOEKEN_PER_GEBRUIKER_PER_DAG` (3); een token is
-  32 willekeurige bytes (raden is geen aanval, dus geen teller op foute tokens).
+  vrijgaf: `MAX_UITNODIGINGEN_AANMELDBUREAU_PER_DAG`, 10, besluit eigenaar 11 december 2026),
+  `MAX_VERZOEKEN_PER_GEBRUIKER_PER_DAG` (3); een token is 32 willekeurige bytes (raden is geen aanval, dus geen teller
+  op foute tokens). Waarop de uitnodigingsgrenzen rusten: alle mail van het platform (bevestigingen, wachtwoordherstel,
+  uitnodigingen) deelt de Supabase-grens van 30 mails per uur via de eigen SMTP (Gmail); de grens is een rem op
+  misbruik van die gedeelde pool en de afzenderreputatie, geen kostenpost.
 - **Privacy** 1.3 (NL en EN, 2.1, 7, 10) noemt de uitnodigingen, de verzoeken, de domeinvergelijking en de cookie van
   het gekozen bureau.
 
