@@ -215,6 +215,30 @@ export function omgevingHeeftCredentials(kanaal: KoppelKanaal, env: Record<strin
   return heeft("MICROSOFT_ADS_CLIENT_ID", "MICROSOFT_ADS_CLIENT_SECRET", "MICROSOFT_ADS_DEVELOPER_TOKEN", "MICROSOFT_ADS_REFRESH_TOKEN");
 }
 
+/**
+ * De OMGEVINGSTERUGVAL (de sleutels van het platform in Vercel) is geen bureaukoppeling. Wie geen platformbeheerder is,
+ * mag er geen accountlijst mee ophalen en geen klant mee koppelen: met het token van het platform zag een bureau de
+ * advertentieaccounts van HET PLATFORM (namen, ids, valuta) en kon het er een aan een eigen klant hangen, waarna de
+ * nachtsync die data (met de historie die het platform teruggeeft) met het platformtoken ophaalde. Zo kon bureau B de
+ * accounts en cijfers zien van klanten van een ander bureau (docs/gedeelde-accounts.md, 11 december 2026). Zelfde regel
+ * als de catalogus (metaCredentialsVoorBureau: "zonder terugval op de omgeving") en als Google sinds 8 december.
+ * Gevonden 11 december 2026; live stonden er toen nul kanaalkoppelingen, dus niets om op te ruimen.
+ */
+export const OMGEVING_ALLEEN_PLATFORM_TEKST = "Het bureau heeft geen eigen koppeling voor dit kanaal. Verbind het platform eerst bij Instellingen → Koppelingen.";
+
+/** Mag deze gebruiker een kanaal met deze bron gebruiken om accounts te zien of te koppelen? Puur. */
+export function magKanaalBronGebruiken(bron: CredentialBronStand, isPlatform: boolean): boolean {
+  if (bron === "bureau") return true;
+  if (bron === "omgeving") return isPlatform;
+  return false;
+}
+
+/** De stand zoals een gebruiker hem ziet: de omgevingsterugval telt voor wie geen platformbeheerder is niet. Puur. */
+export function standVoorGebruiker(stand: BureauKanaalStand, isPlatform: boolean): BureauKanaalStand {
+  if (stand.bron !== "omgeving" || isPlatform) return stand;
+  return { ...stand, bruikbaar: false, bron: null };
+}
+
 export async function bureauKoppelingStand(
   supabase: SupabaseClient,
   clientId: string

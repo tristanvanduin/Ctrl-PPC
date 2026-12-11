@@ -454,6 +454,16 @@ domeincontrole ziet het platform in de bel en in Beheer, "Datastand per klant". 
 paragraaf 2.2 in beide talen, dan G16 in `lib/juridisch/__juridisch_test.ts` (op gedrag: wat bewaard wordt). Regels,
 drempels en open punten: `docs/kanalen-koppelen.md`.
 
+## Gedeelde accounts tussen bureaus
+
+Besluit eigenaar (11 december 2026): deelt bureau B een account met bureau A, dan ziet B die klant alleen met wat in B
+is opgehaald; de historie en analyses van A nooit. Nu krijgt B het account niet (`ander_bureau`, of "bezet" bij de
+andere kanalen): geen lek, wel een blokkade. Ontwerp (nog niet gebouwd): een eigen `client_id` per bureau per gedeeld
+account. Het ene lek dat er wel was, is dicht: de omgevingsterugval (de sleutels van het platform) voor Meta, LinkedIn
+en Microsoft geeft in `/api/kanaal-koppeling` alleen nog een platformbeheerder een accountlijst of een koppeling
+(`magKanaalBronGebruiken`, toets `lib/sync/__kanaal_omgeving_alleen_platform_test.ts`). Huidige stand, ontwerp en open
+punten: `docs/gedeelde-accounts.md`.
+
 ## Syncen en syncstatus: alleen de platformbeheerder
 
 Besluit eigenaar (10 december 2026): "ik wil niet dat gebruikers zelf kunnen syncen", en de meldingen boven de
