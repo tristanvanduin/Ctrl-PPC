@@ -1,0 +1,492 @@
+/**
+ * De opmaaklaag voor analysetekst: de enige plek waar uitvoer van de analyses (titels,
+ * beschrijvingen, rationale, verwacht resultaat, labels) voor het SCHERM wordt opgeschoond.
+ *
+ * Waarom (visuele ronde 11 december 2026, #3, #4, #30, #31, #32, #47, #48): op Bevindingen, Doelen,
+ * Wat nu en Analyseren stonden interne sleutels en ruwe uitvoer letterlijk voor de gebruiker:
+ * "[Stap 1][tracking_cvr_drop] Heel account: ROAS", "ROAS: 0.13 (was 3.11)", "Cluster:
+ * tracking_cvr_drop. Oorzaak: Oorzaak niet gespecificeerd", "Thread: step_action_thread_... Phase:
+ * immediate.", "[percentage niet uit data]", "pending", "containment", "cross_zaai_oogst",
+ * "meta_biweekly 2", "Deadline: 2026-09-04". Elk onderdeel deed (of liet) zijn eigen stukje.
+ *
+ * De opslag blijft wat hij is: deze module verandert alleen de WEERGAVE. Dat de pijplijn zulke
+ * tekst schrijft (de maandroute plakt labels in de titel, kapt op 80 tekens af en hangt Thread en
+ * Phase aan de rationale), is daar op te lossen en staat als pijplijnpunt open; tot dan, en voor
+ * alles wat al opgeslagen is, vangt dit het op.
+ *
+ * Puur, zonder React. Hergebruikt de bestaande hulpjes (fixMojibake, MARKERING, nlGetal,
+ * NIET_HERLEIDBAAR_LABEL, formatRoas, IssueClusterEnum, dagLabel) in plaats van ze over te typen.
+ */
+
+import { fixMojibake } from "@/lib/analysis/sanitize";
+import { MARKERING, nlGetal, type CijferSoort } from "@/lib/analysis/brondata-toets";
+import { NIET_HERLEIDBAAR_LABEL } from "@/lib/analysis/bevinding-weergave";
+import { formatRoas } from "@/lib/forecast-format";
+import type { IssueCluster } from "@/lib/schema/analysis-schema";
+import { dagLabel } from "@/lib/overzicht/logboek";
+
+// ── Voorloop-labels ──────────────────────────────────────────────────────────
+
+/**
+ * De technische labels vooraan een titel: "[Stap 7][search_budget_cap] ...", "[niet herleidbaar]".
+ * Ook gebruikt door lib/chat/context.ts (daar stond hij eerst los).
+ */
+export const LABEL_VOORLOOP = /^(\s*\[[^\]]*\])+\s*/;
+
+/** De lengte waarop de maandroute een titel afkapt (`.slice(0, 80)`). */
+export const PIJPLIJN_TITEL_MAX = 80;
+
+// ── Labels ───────────────────────────────────────────────────────────────────
+
+/** Een onbekende sleutel nooit als ruwe snake_case: "data_integrity" -> "data integrity". */
+function netteVorm(sleutel: string): string {
+  return sleutel.replace(/[_:]+/g, " ").replace(/\s+/g, " ").trim();
+}
+
+function metHoofdletter(t: string): string {
+  return t ? t.charAt(0).toLocaleUpperCase("nl-NL") + t.slice(1) : t;
+}
+
+const ERNST: Record<string, string> = {
+  critical: "Kritiek",
+  kritiek: "Kritiek",
+  high: "Hoog",
+  hoog: "Hoog",
+  medium: "Middel",
+  middel: "Middel",
+  midden: "Middel",
+  low: "Laag",
+  laag: "Laag",
+  positive: "Positief",
+  positief: "Positief",
+  info: "Info",
+};
+
+/** critical -> Kritiek, high -> Hoog, ... Een label voor ernst EN prioriteit. */
+export function ernstLabel(ernst: string | null | undefined): string {
+  const k = String(ernst ?? "").trim().toLowerCase();
+  return ERNST[k] ?? metHoofdletter(netteVorm(k));
+}
+
+const STATUS: Record<string, string> = {
+  pending: "Open",
+  open: "Open",
+  todo: "Gepland",
+  accepted: "Aangenomen",
+  approved: "Aangenomen",
+  rejected: "Afgewezen",
+  dismissed: "Afgewezen",
+  in_progress: "Bezig",
+  bezig: "Bezig",
+  testing: "In test",
+  completed: "Afgerond",
+  done: "Afgerond",
+  afgerond: "Afgerond",
+  waiting: "Wachten op akkoord",
+  wachten_op_akkoord: "Wachten op akkoord",
+  direct: "Direct uitvoeren",
+  confirmed: "Bevestigd",
+  validated: "Bevestigd",
+  invalidated: "Weerlegd",
+  refuted: "Weerlegd",
+  expired: "Verlopen",
+};
+
+export function statusLabel(status: string | null | undefined): string {
+  const k = String(status ?? "").trim().toLowerCase();
+  return STATUS[k] ?? metHoofdletter(netteVorm(k));
+}
+
+const FASE: Record<string, string> = {
+  immediate: "Direct",
+  containment: "Inperken",
+  recovery: "Herstel",
+  short_term: "Korte termijn",
+  medium_term: "Middellange termijn",
+  long_term: "Lange termijn",
+  structural: "Structureel",
+};
+
+export function faseLabel(fase: string | null | undefined): string {
+  const k = String(fase ?? "").trim().toLowerCase();
+  return FASE[k] ?? metHoofdletter(netteVorm(k));
+}
+
+/** Volledig: tsc faalt als er een cluster bijkomt zonder label. */
+const CLUSTER: Record<IssueCluster, string> = {
+  tracking_cvr_drop: "Meting en conversieratio",
+  search_budget_cap: "Budgetlimiet in zoeken",
+  desktop_inefficiency: "Desktop inefficiënt",
+  mobile_opportunity: "Kans op mobiel",
+  audience_inefficiency: "Doelgroep inefficiënt",
+  creative_mismatch: "Advertentie past niet",
+  schedule_waste: "Verspilling in advertentieschema",
+  network_quality: "Kwaliteit van het netwerk",
+  search_partner_waste: "Verspilling bij zoekpartners",
+  geo_allocation: "Verdeling over regio's",
+  search_term_waste: "Verspilling in zoektermen",
+  search_bidding_inflation: "Opgedreven biedingen",
+  pmax_cannibalization: "Kannibalisatie door Performance Max",
+  product_mix: "Productmix",
+  brand_leakage: "Merkverkeer lekt weg",
+  performance_winner: "Sterke presteerder",
+  efficiency_gain: "Efficiëntiewinst",
+  scaling_opportunity: "Kans om op te schalen",
+  device_performance_gap: "Verschil tussen apparaten",
+  low_cvr_high_ctr: "Veel klikken, weinig conversies",
+  volume_shortfall: "Te weinig volume",
+  uncategorized: "Overig",
+  creative_fatigue: "Advertentiemoeheid",
+  hook_dropoff: "Afhakers in de eerste seconden",
+  creative_winner: "Sterke advertentie",
+  audience_overlap: "Overlap tussen doelgroepen",
+  learning_phase_instability: "Onrustige leerfase",
+  placement_waste: "Verspilling in plaatsingen",
+  frequency_saturation: "Te hoge frequentie",
+  funnel_dropoff: "Uitval in de trechter",
+  attribution_gap: "Gat in de attributie",
+  demo_inefficiency: "Demografie inefficiënt",
+  budget_constraint: "Budget beperkt",
+  cpl_inflation: "Stijgende kosten per lead",
+  lead_quality_mismatch: "Leadkwaliteit past niet",
+  icp_waste: "Verspilling buiten de doelgroep",
+  audience_too_narrow: "Doelgroep te smal",
+  audience_saturation: "Doelgroep verzadigd",
+  form_dropoff: "Uitval in het formulier",
+  format_gap: "Ontbrekend advertentieformaat",
+  budget_pacing_issue: "Budget loopt niet op schema",
+  bidding_inefficiency: "Biedingen inefficiënt",
+  audience_network_leakage: "Lek naar Audience Network",
+  keyword_quality_gap: "Kwaliteit van zoekwoorden",
+  import_drift: "Afwijking na import",
+  audience_network_waste: "Verspilling in Audience Network",
+  syndication_quality: "Kwaliteit van syndicatie",
+  profile_targeting_opportunity: "Kans in profieltargeting",
+};
+
+/** Sleutels die geen cluster zijn maar wel als snake_case in tekst opduiken. */
+const OVERIGE_SLEUTELS: Record<string, string> = {
+  data_integrity: "Datakwaliteit",
+  tracking_gap: "Gat in de meting",
+};
+
+export function clusterLabel(sleutel: string | null | undefined): string {
+  const k = String(sleutel ?? "").trim();
+  return (CLUSTER as Record<string, string>)[k] ?? OVERIGE_SLEUTELS[k] ?? metHoofdletter(netteVorm(k));
+}
+
+const SIGNAAL: Record<string, string> = {
+  cross_zaai_oogst: "Zaaien en oogsten (social naar merkzoekverkeer)",
+  cross_cpl_arbitrage: "Verschil in kosten per lead tussen kanalen",
+  cross_mix_shift: "Verschuiving in de kanaalmix",
+  cross_funnel_blended: "Trechter over alle kanalen",
+  cross_funnel_achterblijver: "Achterblijvend kanaal in de trechter",
+  cross_funnel_divergentie: "Kanalen lopen uiteen in de trechter",
+  cross_kpi_relations: "Verbanden tussen kerncijfers",
+  blended_conversion_value_gap: "Gat in de conversiewaarde",
+  linkedin_cpl_pressure: "Druk op de kosten per lead (LinkedIn)",
+  meta_creative_fatigue: "Advertentiemoeheid (Meta)",
+  meta_frequency_saturation: "Te hoge frequentie (Meta)",
+  placement_verspilling: "Verspilling in plaatsingen",
+  pmax_netwerkverdeling: "Netwerkverdeling Performance Max",
+  video_kijkdiepte: "Kijkdiepte van video",
+  kpi_cpa_decompositie: "Opbouw van de kosten per conversie",
+  kpi_belofte_kloof: "Kloof tussen klik en conversie",
+  kpi_verzadiging: "Verzadiging bij meer budget",
+  kpi_bereik_verdunning: "Verdunning van het bereik",
+  kpi_waarde_mix: "Mix van conversiewaarde",
+  kpi_herhaling_vs_bereik: "Herhaling tegenover bereik",
+  kpi_dure_zichtbaarheid: "Dure zichtbaarheid",
+  kpi_vanity_engagement: "Betrokkenheid zonder resultaat",
+  kpi_targets: "Doelen",
+};
+
+const SIGNAAL_ACHTERVOEGSEL: Array<[string, string]> = [
+  ["_concentratie", "Concentratie van budget"],
+  ["_dayparting", "Prestatie per uur"],
+  ["_spend_velocity", "Snelheid van besteden"],
+  ["_tracking_gap", "Gat in de meting"],
+  ["_weekday", "Prestatie per weekdag"],
+];
+
+/** Een signaal-id uit de controles ("cross_zaai_oogst", "kpi_cpa_decompositie_cross"). */
+export function signaalLabel(id: string | null | undefined): string {
+  let k = String(id ?? "").trim();
+  let overKanalen = false;
+  if (k.endsWith("_cross") && k !== "_cross") {
+    k = k.slice(0, -"_cross".length);
+    overKanalen = true;
+  }
+  let label = SIGNAAL[k];
+  if (!label) {
+    const achter = SIGNAAL_ACHTERVOEGSEL.find(([a]) => k.endsWith(a));
+    label = achter ? achter[1] : metHoofdletter(netteVorm(k));
+  }
+  return overKanalen ? `${label}, over kanalen` : label;
+}
+
+const KANAAL_VOORVOEGSEL: Array<[string, string]> = [
+  ["meta_", "Meta"],
+  ["linkedin_", "LinkedIn"],
+  ["microsoft_", "Microsoft"],
+  ["google_", "Google"],
+];
+
+const CADANS: Record<string, string> = {
+  weekly: "wekelijks",
+  biweekly: "tweewekelijks",
+  monthly: "maandelijks",
+};
+
+const ANALYSE_LOS: Record<string, string> = {
+  cross_channel: "Kanaaloverstijgend",
+  master_synthesis: "Kanaaloverstijgende synthese",
+  second_opinion: "Second opinion",
+  weekly: "Google, wekelijks",
+  biweekly: "Google, tweewekelijks",
+  monthly: "Google, maandelijks",
+};
+
+/** Een sop_type: "meta_biweekly" -> "Meta, tweewekelijks", "cross_channel" -> "Kanaaloverstijgend". */
+export function analyseLabel(sopType: string | null | undefined): string {
+  const k = String(sopType ?? "").trim().toLowerCase();
+  if (ANALYSE_LOS[k]) return ANALYSE_LOS[k];
+  for (const [voor, kanaal] of KANAAL_VOORVOEGSEL) {
+    if (k.startsWith(voor)) {
+      const cadans = CADANS[k.slice(voor.length)];
+      if (cadans) return `${kanaal}, ${cadans}`;
+    }
+  }
+  return metHoofdletter(netteVorm(k));
+}
+
+// ── Datums ───────────────────────────────────────────────────────────────────
+
+const ISO_DAG = /\b(\d{4})-(\d{2})-(\d{2})(?:T[\d:.]+(?:Z|[+-]\d{2}:?\d{2})?)?\b/g;
+
+/** "2026-09-04" -> "4 sep 2026" (dagLabel van het logboek). Geen datum: de tekst zoals hij was. */
+export function toonDatum(iso: string | null | undefined): string {
+  const t = String(iso ?? "").trim();
+  if (!/^\d{4}-\d{2}-\d{2}/.test(t)) return t;
+  return dagLabel(t.slice(0, 10));
+}
+
+/** Elke ISO-datum in lopende tekst ("GRN 2026 (2026-11-04)") naar "4 nov 2026". */
+function datumsInTekst(t: string): string {
+  return t.replace(ISO_DAG, (m) => toonDatum(m));
+}
+
+// ── Getallen ─────────────────────────────────────────────────────────────────
+
+const URL = /(https?:\/\/\S+|www\.\S+)/g;
+
+/** Past `f` toe op alles behalve URL's. */
+function buitenUrls(t: string, f: (deel: string) => string): string {
+  return t.split(URL).map((deel, i) => (i % 2 === 1 ? deel : f(deel))).join("");
+}
+
+/** Een groep van tienduizendtallen met een punt: "1.234" (heel getal) of "12.345.678". */
+function duizendtal(geheel: string, decimalen: string): boolean {
+  return decimalen.length === 3 && geheel !== "0" && /^[1-9]\d{0,2}$/.test(geheel);
+}
+
+/**
+ * Een Engelse decimaalpunt wordt een komma: 0.13 -> 0,13, 17.4555 -> 17,46, 2.09x -> 2,09×.
+ * Blijft staan: een duizendtal (1.370, € 243.493), meerdere groepen (1.370.000, een versie of een
+ * datum met punten), alles in een URL, en wat al Nederlands is (2,52×).
+ */
+export function nlDecimalen(tekst: string): string {
+  return buitenUrls(tekst, (deel) =>
+    deel.replace(/(?<![\w.,/])(\d+)\.(\d+)([x×](?![a-z]))?(?![.,]?\d)/gi, (m, geheel: string, dec: string, maal?: string) => {
+      if (!maal && duizendtal(geheel, dec)) return m;
+      const waarde = Number(`${geheel}.${dec}`);
+      if (!Number.isFinite(waarde)) return m;
+      if (maal) return formatRoas(waarde);
+      if (dec.length > 2) return nlGetal(waarde);
+      return `${nlGetal(Number(geheel))},${dec}`;
+    }),
+  );
+}
+
+// ── Plaatshouders ────────────────────────────────────────────────────────────
+
+const ONBEKEND: Record<CijferSoort, string> = {
+  bedrag: "(bedrag onbekend)",
+  percentage: "(percentage onbekend)",
+  aantal: "(aantal onbekend)",
+};
+
+/** De voetregel bij een tekst waar een plaatshouder in stond; hoort achter een (i). */
+export const ONBEKEND_GETAL_UITLEG =
+  "Een getal uit de analyse stond niet in de data die de analyse kreeg en is weggelaten.";
+
+/** "[bedrag niet uit data]" -> "(bedrag onbekend)"; de vlag zegt of er een stond. */
+export function plaatshouders(tekst: string): { tekst: string; bevatOnbekendGetal: boolean } {
+  let uit = tekst;
+  let bevat = false;
+  for (const soort of Object.keys(MARKERING) as CijferSoort[]) {
+    if (uit.includes(MARKERING[soort])) {
+      bevat = true;
+      uit = uit.split(MARKERING[soort]).join(ONBEKEND[soort]);
+    }
+  }
+  return { tekst: uit, bevatOnbekendGetal: bevat };
+}
+
+// ── Interne staarten en zinsbouw ─────────────────────────────────────────────
+
+const VOORZETSEL = "binnen|in|na|voor|vóór|op|over|tot|per|vanaf|uiterlijk|deze|komende|volgende";
+const GEWOON_WOORD = "Deze|Dit|De|Het|Een|Volgende|Komende|Eerste|Week|Weken|Maand|Maanden|Dag|Dagen|Kwartaal|Sprint";
+const MIDDEN_HOOFDLETTER = new RegExp(`\\b(${VOORZETSEL})\\s+(${GEWOON_WOORD})\\b`, "g");
+
+/** Afkortingen waarna een kleine letter hoort ("t.o.v. de", "bijv. een"). */
+const AFKORTING = /^(?:(?:[a-z]\.){2,}|(?:bijv|ca|incl|excl|vs|resp|max|min|gem|nr|zgn|evt|enz|o\.a|i\.p\.v|m\.b\.t)\.)$/i;
+
+/** Sleutels die in lopende tekst vervangen mogen worden: alleen bekende, nooit een campagnenaam. */
+function bekendeSleutel(k: string): string | null {
+  return (CLUSTER as Record<string, string>)[k] ?? OVERIGE_SLEUTELS[k] ?? null;
+}
+
+/**
+ * Een losse snake_case-sleutel in lopende tekst: "data_integrity" -> "datakwaliteit". Alleen
+ * BEKENDE sleutels (clusters en een paar andere): een campagnenaam als "nl_search_brand" blijft.
+ */
+export function snakeNaarTekst(tekst: string): string {
+  return buitenUrls(tekst, (deel) =>
+    deel.replace(/(?<![\w./-])([a-z]+(?:_[a-z0-9]+)+)(?![\w/-])/g, (sleutel: string, _g: string, plek: number) => {
+      const label = bekendeSleutel(sleutel);
+      if (!label) return sleutel;
+      const zinsbegin = plek === 0 || /[.!?:]\s*$/.test(deel.slice(0, plek)) && !/:\s*$/.test(deel.slice(0, plek));
+      return zinsbegin ? label : label.charAt(0).toLocaleLowerCase("nl-NL") + label.slice(1);
+    }),
+  );
+}
+
+/** Een zin die na een punt met een kleine letter begint, krijgt een hoofdletter (niet na "t.o.v."). */
+function hoofdletterNaPunt(t: string): string {
+  const delen = t.split(/(\s+)/);
+  let vorige = "";
+  for (let i = 0; i < delen.length; i++) {
+    const d = delen[i];
+    if (/^\s+$/.test(d) || d === "") continue;
+    if (/[.!?]$/.test(vorige) && !AFKORTING.test(vorige) && !/^(?:https?:|www\.)/.test(vorige) && /^[a-zà-ÿ]/.test(d)) {
+      delen[i] = d.charAt(0).toLocaleUpperCase("nl-NL") + d.slice(1);
+    }
+    vorige = d;
+  }
+  return delen.join("");
+}
+
+/**
+ * Beschrijving, rationale, verwacht resultaat: de interne staarten eruit en de zinsbouw recht.
+ * Weg: "Thread: ... ." en "Phase: ... ." (de maandroute), "Cluster: x.", "Oorzaak: Oorzaak niet
+ * gespecificeerd", "(was null)". "n.v.t.." wordt "n.v.t.", "binnen Deze week" wordt "binnen deze
+ * week", en een zin die na een punt met een kleine letter begint krijgt een hoofdletter.
+ */
+export function schoneTekst(tekst: string | null | undefined): string {
+  let t = String(tekst ?? "");
+  if (/Ã|â€|Â/.test(t)) t = fixMojibake(t);
+  t = t
+    .replace(/\s*Thread:\s*\S+?\.\s*(?=Phase:)/g, " ")
+    .replace(/\s*Thread:\s*\S+\s*$/g, "")
+    .replace(/\s*Phase:\s*[a-z_]+\.?/g, "")
+    .replace(/\s*Cluster:\s*[a-z_]+\.?/g, "")
+    .replace(/\s*Oorzaak:\s*(?:oorzaak\s+)?(?:niet\s+gespecificeerd|onbekend|null|undefined|n\.v\.t\.)\.?/gi, "")
+    .replace(/\s*\(was (?:null|undefined|NaN)\)/g, "")
+    .replace(/(?<!\.)\.\.(?!\.)/g, ".")
+    .replace(MIDDEN_HOOFDLETTER, (_m, voor: string, woord: string) => `${voor} ${woord.toLocaleLowerCase("nl-NL")}`)
+    .replace(/[ \t]{2,}/g, " ")
+    .trim();
+  return hoofdletterNaPunt(t);
+}
+
+// ── Titels ───────────────────────────────────────────────────────────────────
+
+export interface SchoneTitel {
+  tekst: string;
+  /** Stond "[niet herleidbaar]" erin: toon dat als badge, niet als tekst. */
+  nietHerleidbaar: boolean;
+  /** De titel is (hier of al in de pijplijn) afgekapt; toon de volle tekst in `title`. */
+  afgekapt: boolean;
+}
+
+/** Afkappen op een woordgrens, met "…". */
+function kapAfOpWoord(t: string, max: number): string {
+  if (t.length <= max) return t;
+  const kort = t.slice(0, max);
+  const grens = kort.replace(/\s+\S*$/, "");
+  return `${(grens.length >= max * 0.5 ? grens : kort).replace(/[\s,;:.-]+$/, "")}…`;
+}
+
+/**
+ * Een titel zonder voorloop-labels. Een titel van precies 80 tekens zonder slotleesteken is door
+ * de pijplijn afgekapt (`.slice(0, 80)` in de maandroute): het halve laatste woord gaat weg en er
+ * komt "…", zodat "…2025: Searc" niet als heel woord leest.
+ */
+export function schoneTitel(titel: string | null | undefined, opties: { max?: number } = {}): SchoneTitel {
+  const ruw = String(titel ?? "");
+  // Plaatshouders eerst: "[bedrag niet uit data]" vooraan is geen label.
+  const zonderPlaatshouders = plaatshouders(ruw).tekst;
+  const kop = zonderPlaatshouders.match(LABEL_VOORLOOP)?.[0] ?? "";
+  const nietHerleidbaar = kop.toLowerCase().includes(NIET_HERLEIDBAAR_LABEL);
+  let tekst = zonderPlaatshouders.slice(kop.length).trim();
+  let afgekapt = false;
+  if (ruw.length === PIJPLIJN_TITEL_MAX && !/[.!?)…"']$/.test(ruw)) {
+    tekst = `${tekst.replace(/\s+\S*$/, "").replace(/[\s,;:.-]+$/, "")}…`;
+    afgekapt = true;
+  }
+  tekst = nlDecimalen(snakeNaarTekst(schoneTekst(tekst)));
+  tekst = datumsInTekst(tekst).replace(/:\s*geen waarde$/i, "");
+  if (opties.max != null && tekst.length > opties.max) {
+    tekst = kapAfOpWoord(tekst, opties.max);
+    afgekapt = true;
+  }
+  return { tekst, nietHerleidbaar, afgekapt };
+}
+
+/** De titel van een bevinding, voorstel, taak of hypothese zoals hij op het scherm hoort. */
+export function toonAnalyseTitel(titel: string | null | undefined, opties: { max?: number } = {}): string {
+  return schoneTitel(titel, opties).tekst;
+}
+
+/**
+ * Lopende tekst van een analyse, in de vaste volgorde: mojibake, labels, plaatshouders, interne
+ * staarten, snake_case, decimalen, hoofdletters, datums.
+ */
+export function toonAnalyseTekst(tekst: string | null | undefined): string {
+  // Plaatshouders eerst: "[aantal niet uit data]" vooraan is geen label.
+  const { tekst: zonderPlaatshouders } = plaatshouders(String(tekst ?? ""));
+  const zonderLabels = zonderPlaatshouders.replace(LABEL_VOORLOOP, "");
+  return datumsInTekst(nlDecimalen(snakeNaarTekst(schoneTekst(zonderLabels))));
+}
+
+/** Of een tekst een plaatshouder had: dan een voetregel achter een (i). */
+export function bevatOnbekendGetal(...teksten: Array<string | null | undefined>): boolean {
+  return teksten.some((t) => plaatshouders(String(t ?? "")).bevatOnbekendGetal);
+}
+
+// ── Ontdubbelen ──────────────────────────────────────────────────────────────
+
+const ERNST_RANG: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3, positive: 4 };
+
+/** Rang van een ernst of prioriteit: kleiner is zwaarder. */
+export function ernstRang(ernst: string | null | undefined): number {
+  return ERNST_RANG[String(ernst ?? "").toLowerCase()] ?? 9;
+}
+
+/**
+ * Items met dezelfde opgeschoonde titel worden één; de zwaarste blijft, op de plek van de eerste.
+ * Lost "drie bijna identieke kritieke kaarten onder elkaar" op (#31).
+ */
+export function ontdubbel<T>(items: readonly T[], titel: (x: T) => string | null | undefined, ernst?: (x: T) => string | null | undefined): T[] {
+  const plek = new Map<string, number>();
+  const uit: T[] = [];
+  for (const item of items) {
+    const sleutel = toonAnalyseTitel(titel(item)).toLocaleLowerCase("nl-NL").replace(/\s+/g, " ").trim();
+    if (!sleutel) { uit.push(item); continue; }
+    const i = plek.get(sleutel);
+    if (i === undefined) { plek.set(sleutel, uit.length); uit.push(item); continue; }
+    if (ernst && ernstRang(ernst(item)) < ernstRang(ernst(uit[i]))) uit[i] = item;
+  }
+  return uit;
+}

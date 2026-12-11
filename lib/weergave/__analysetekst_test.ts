@@ -1,0 +1,155 @@
+// De opmaaklaag voor analysetekst (visuele ronde 11 december 2026, spoor A).
+// De voorbeelden zijn letterlijk overgenomen uit de schermafdrukken van die ronde.
+
+import {
+  analyseLabel,
+  bevatOnbekendGetal,
+  clusterLabel,
+  ernstLabel,
+  faseLabel,
+  LABEL_VOORLOOP,
+  nlDecimalen,
+  ontdubbel,
+  plaatshouders,
+  schoneTekst,
+  schoneTitel,
+  signaalLabel,
+  statusLabel,
+  toonAnalyseTekst,
+  toonAnalyseTitel,
+  toonDatum,
+} from "./analysetekst";
+import { IssueClusterEnum } from "@/lib/schema/analysis-schema";
+
+let passed = 0;
+let failed = 0;
+function check(name: string, ok: boolean, detail = "") {
+  if (ok) { passed++; console.log("  PASS  " + name); }
+  else { failed++; console.log("  FAIL  " + name + "  " + detail); }
+}
+function gelijk(name: string, kreeg: string, verwacht: string) {
+  check(name, kreeg === verwacht, `kreeg ${JSON.stringify(kreeg)}, verwacht ${JSON.stringify(verwacht)}`);
+}
+
+console.log("A1: labels uit titels");
+gelijk("[Stap 1][cluster] weg", toonAnalyseTitel("[Stap 1][tracking_cvr_drop] Heel account: ROAS"), "Heel account: ROAS");
+gelijk("[Stap 1] met snake_case-metriek", toonAnalyseTitel("[Stap 1] demo-greentech (Meta Ads): data_integrity"), "demo-greentech (Meta Ads): datakwaliteit");
+gelijk("Account: data_integrity", toonAnalyseTitel("[Stap 1] Account: data_integrity"), "Account: datakwaliteit");
+gelijk("data_integrity: geen waarde", toonAnalyseTitel("data_integrity: geen waarde"), "Datakwaliteit");
+{
+  const t = schoneTitel("[niet herleidbaar] [Stap 2] Campagne X: CPA +40% t.o.v. doel");
+  check("[niet herleidbaar] wordt een vlag", t.nietHerleidbaar && t.tekst === "Campagne X: CPA +40% t.o.v. doel", JSON.stringify(t));
+}
+check("gewone titel blijft", toonAnalyseTitel("Budget verschuiven naar Brand") === "Budget verschuiven naar Brand");
+check("LABEL_VOORLOOP is dezelfde regex als chat las", "[Stap 7][search_budget_cap] X".replace(LABEL_VOORLOOP, "") === "X");
+
+console.log("\nA2: Engelse decimalen");
+gelijk("ROAS: 0.13 (was 3.11)", nlDecimalen("ROAS: 0.13 (was 3.11)"), "ROAS: 0,13 (was 3,11)");
+gelijk("17.4555 wordt 17,46", nlDecimalen("accountgemiddelde 17.4555"), "accountgemiddelde 17,46");
+gelijk("70.8", nlDecimalen("CPA 70.8"), "CPA 70,8");
+gelijk("2.09x wordt 2,09×", nlDecimalen("ROAS 2.09x"), "ROAS 2,09×");
+gelijk("percentage", nlDecimalen("+12.4%"), "+12,4%");
+gelijk("0.135 is geen duizendtal", nlDecimalen("CTR 0.135"), "CTR 0,14");
+gelijk("1234.567 is geen duizendtal", nlDecimalen("kosten 1234.567"), "kosten 1.234,57");
+gelijk("einde van een zin", nlDecimalen("was 3.11."), "was 3,11.");
+
+console.log("\nA2: wat NIET mag veranderen");
+for (const t of ["1.370", "€ 243.493", "2,52×", "+37%", "1.370.000", "op 04.09.2026", "versie 16.1.2", "https://example.com/a/1.25/b", "www.site.nl/p?x=0.13", "2026-09-04", "3x per week", "CPA € 45,80"]) {
+  gelijk(`blijft: ${t}`, nlDecimalen(t), t);
+}
+
+console.log("\nA3/A4/A5: interne staarten en zinsbouw");
+gelijk(
+  "Cluster en Oorzaak niet gespecificeerd",
+  toonAnalyseTekst("Heel account — ROAS: 0.13 (was 3.11). Cluster: tracking_cvr_drop. Oorzaak: Oorzaak niet gespecificeerd"),
+  "Heel account — ROAS: 0,13 (was 3,11).",
+);
+gelijk(
+  "Thread en Phase",
+  schoneTekst("Pauzeer de zoekterm. Thread: step_action_thread_cluster_search_term_waste:::creative::creative::dw_natuzzi_...:::. Phase: immediate."),
+  "Pauzeer de zoekterm.",
+);
+gelijk("Thread zonder Phase", schoneTekst("Doe dit. Thread: geen"), "Doe dit.");
+gelijk("n.v.t..", schoneTekst("Conversiemeting: n.v.t.."), "Conversiemeting: n.v.t.");
+gelijk("ellips blijft", schoneTekst("en zo verder..."), "en zo verder...");
+gelijk("binnen Deze week", schoneTekst("Effect binnen Deze week."), "Effect binnen deze week.");
+gelijk("kleine letter na een punt", schoneTekst("Eerst meten. daarna schalen."), "Eerst meten. Daarna schalen.");
+gelijk("geen hoofdletter na t.o.v.", schoneTekst("CPA +10% t.o.v. vorige maand"), "CPA +10% t.o.v. vorige maand");
+gelijk("geen hoofdletter na bijv.", schoneTekst("een kanaal, bijv. meta"), "een kanaal, bijv. meta");
+gelijk("(was null) weg", schoneTekst("CPA: 45 (was null)."), "CPA: 45.");
+gelijk("campagnenaam met underscores blijft", toonAnalyseTekst("Campagne nl_search_brand kost veel"), "Campagne nl_search_brand kost veel");
+gelijk("Google Ads blijft met hoofdletter", schoneTekst("binnen Google Ads"), "binnen Google Ads");
+
+console.log("\nA6: afkappen");
+{
+  // Een titel die de maandroute op precies 80 tekens afkapte (labels meegeteld).
+  const ruw = "[Stap 3][search_term_waste] Zoektermen jan-dec 2025: Searc".padEnd(80, "x");
+  const echt = "[Stap 3][search_term_waste] Heel account sinds januari 2025, zoekterm verspilling Searc";
+  const t80 = echt.slice(0, 80);
+  check("testtitel is 80 tekens", t80.length === 80);
+  const s = schoneTitel(t80);
+  check("pijplijnafkap krijgt …", s.tekst.endsWith("…") && s.afgekapt, JSON.stringify(s));
+  check("half woord valt weg", !/Searc…$/.test(s.tekst) && !/\bSear…$/.test(s.tekst), s.tekst);
+  check("een titel van 80 met punt is heel", !schoneTitel(`${"a".repeat(79)}.`).afgekapt);
+  check("titel korter dan 80 blijft heel", !schoneTitel(ruw.slice(0, 70)).afgekapt);
+  const m = schoneTitel("Validatie: Valideer tracking en conversiemeting voor Heel account voordat biedingen", { max: 40 });
+  check("afkappen op woordgrens met …", m.tekst.endsWith("…") && !/\s…$/.test(m.tekst) && m.tekst.length <= 41, m.tekst);
+  check("geen half woord bij max", m.tekst === "Validatie: Valideer tracking en…", m.tekst);
+}
+
+console.log("\nA7: plaatshouders");
+{
+  const p = plaatshouders("stellen we vóór budgetverhoging van [percentage niet uit data] vast");
+  gelijk("percentage", p.tekst, "stellen we vóór budgetverhoging van (percentage onbekend) vast");
+  check("vlag", p.bevatOnbekendGetal);
+  gelijk("bedrag", toonAnalyseTekst("Directe besparing van [bedrag niet uit data] per week"), "Directe besparing van (bedrag onbekend) per week");
+  check("aantal", toonAnalyseTekst("[aantal niet uit data] conversies").includes("(aantal onbekend)"));
+  check("bevatOnbekendGetal over meerdere teksten", bevatOnbekendGetal("a", null, "x [bedrag niet uit data]") && !bevatOnbekendGetal("a", "b"));
+}
+
+console.log("\nA8/A9: labels");
+gelijk("critical", ernstLabel("critical"), "Kritiek");
+gelijk("HIGH", ernstLabel("HIGH"), "Hoog");
+gelijk("hoog", ernstLabel("hoog"), "Hoog");
+gelijk("pending", statusLabel("pending"), "Open");
+gelijk("accepted", statusLabel("accepted"), "Aangenomen");
+gelijk("containment", faseLabel("containment"), "Inperken");
+gelijk("immediate", faseLabel("immediate"), "Direct");
+gelijk("onbekende status nooit snake_case", statusLabel("on_hold"), "On hold");
+
+console.log("\nA10: signaal- en analysenamen");
+gelijk("cross_zaai_oogst", signaalLabel("cross_zaai_oogst"), "Zaaien en oogsten (social naar merkzoekverkeer)");
+gelijk("kpi_cpa_decompositie_cross", signaalLabel("kpi_cpa_decompositie_cross"), "Opbouw van de kosten per conversie, over kanalen");
+gelijk("google_dayparting", signaalLabel("google_dayparting"), "Prestatie per uur");
+check("onbekend signaal zonder underscore", !signaalLabel("kpi_beloofte_kloof_cross").includes("_"), signaalLabel("kpi_beloofte_kloof_cross"));
+gelijk("meta_biweekly", analyseLabel("meta_biweekly"), "Meta, tweewekelijks");
+gelijk("biweekly", analyseLabel("biweekly"), "Google, tweewekelijks");
+gelijk("cross_channel", analyseLabel("cross_channel"), "Kanaaloverstijgend");
+gelijk("microsoft_monthly", analyseLabel("microsoft_monthly"), "Microsoft, maandelijks");
+check("onbekende analyse zonder underscore", !analyseLabel("iets_nieuws").includes("_"));
+for (const c of IssueClusterEnum.options) {
+  const l = clusterLabel(c);
+  if (l.includes("_") || l === c) check(`cluster ${c} heeft een label`, false, l);
+}
+check("alle clusters hebben een Nederlands label", IssueClusterEnum.options.every((c) => !clusterLabel(c).includes("_")));
+
+console.log("\nA12: ontdubbelen");
+{
+  const items = [
+    { title: "[Stap 1] Account: data_integrity", severity: "high" },
+    { title: "[Stap 2] Account: data_integrity", severity: "critical" },
+    { title: "[Stap 1] Campagne: CPA", severity: "medium" },
+  ];
+  const uit = ontdubbel(items, (x) => x.title, (x) => x.severity);
+  check("twee gelijke titels worden één", uit.length === 2, JSON.stringify(uit));
+  check("de zwaarste blijft, op de plek van de eerste", uit[0].severity === "critical");
+}
+
+console.log("\nA13: datums");
+gelijk("Deadline", toonDatum("2026-09-04"), "4 sep 2026");
+gelijk("met tijd", toonDatum("2026-12-08T10:00:00Z"), "8 dec 2026");
+gelijk("geen datum", toonDatum("Deze week"), "Deze week");
+gelijk("in lopende tekst", toonAnalyseTekst("GRN 2026 (2026-11-04)"), "GRN 2026 (4 nov 2026)");
+
+console.log(`\n${passed} geslaagd, ${failed} gefaald`);
+if (failed > 0) process.exit(1);
