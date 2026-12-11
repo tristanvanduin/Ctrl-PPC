@@ -148,7 +148,8 @@ import { toPromptTable } from "@/lib/analysis/prompt-table";
 // maandtabellen, voorberekende segmenten en rangordes, aanbevelingen uit de stapacties, keuring.
 import { analyseerMaandreeks, campagnetypeYoy, formatMaandreeksSectie, zoekImpressiesYoyFractie, type MaandbronRij } from "@/lib/analysis/maandreeks";
 import { verspillendeTermenInFocusmaand, campagnesPerTerm, termenZonderConversies, rangordeRegel, zoektermTabel, zoekwoordenGeaggregeerd, zoekwoordTabel, matchtypeVergelijking, schemaSamenvatting, formatSchemaSectie, apparaatDrempelSectie, apparatenMetAdvies, schemaBlokkenMetAdvies, laadZoektermenMaanden, GEEN_WEEKDATA_INSTRUCTIE, regioSectie, productenGeaggregeerd, PRODUCT_KOLOMMEN, MAX_PRODUCT_RIJEN } from "@/lib/analysis/maand-segmenten";
-import { stap6ZonderData, shoppingKostenInMaand, ontbrekendeDimensies, afgekapteInvoer, productOphalenMislukt, type Stap6Invoer } from "@/lib/analysis/maand-dekking";
+import { stap6ZonderData, shoppingKostenInMaand, ontbrekendeDimensies, ontbrekendUitVolledigheid, afgekapteInvoer, productOphalenMislukt, type Stap6Invoer } from "@/lib/analysis/maand-dekking";
+import { poortVoorAnalyse, bewaakUitvoer } from "@/lib/sync/volledigheid-lezen";
 import { bouwSamenvatting, berekendBovenaan, nabewerkMaandrapport, keurMaandrapport, runTotalen } from "@/lib/analysis/maandrapport";
 import { momPerCampagne, kostenPerCampagneInMaand } from "@/lib/analysis/maand-logtoets";
 import { alleRijen } from "@/lib/analysis/db-veilig";
@@ -2648,6 +2649,13 @@ ${verwachtDezeMaandRegel(targetResult.monthlyExpected[lastCompleteMonth - 1])}` 
       campaignData,
       campaignMetaData,
     });
+    // De volledigheid (lib/sync/volledigheid.ts, besluit eigenaar 11 december 2026): een automatische run wacht op een gat
+    // dat de sync dicht; het Databasis-blok staat al in enrichment.dimensionAvailability.
+    const volPoort = poortVoorAnalyse(enrichment.volledigheid, triggeredBy);
+    if (volPoort.weiger) {
+      await markProgressFailed(supabase, { jobId, errorMessage: volPoort.weiger });
+      return Response.json({ error: volPoort.weiger, uitgesteld: true }, { status: 409 });
+    }
     // Geen sector ingesteld en een rode meting: geen sectorbenchmark (ontwerp 3.2, geen_sectorbenchmark).
     // De sector werd dan afgeleid uit een accounttype dat zelf een aanname is, en de norm vergeleek een
     // conversiekolom die leads en orders mengt met een sectortabel.
@@ -4011,12 +4019,16 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
     }));
     // Stappen zonder data staan bovenaan de uitvoer, met naam (AC-19 eist het): op 19 augustus
     // noemden drie runs met elk 5 van 12 lege stappen een hoofdoorzaak zonder dat te zeggen.
-    const heeftPmax = campaignMetaData.some((m: Record<string, unknown>) => String(m.campaign_type ?? "").toUpperCase().includes("PERFORMANCE_MAX"));
+    // PMax-kosten in het venster, niet alleen een actieve PMax (11 december 2026): een gestopte PMax-campagne met kosten in
+    // de maanden van deze analyse hoort ook PMax-data te hebben.
+    const heeftPmax = campaignMetaData.some((m: Record<string, unknown>) => String(m.campaign_type ?? "").toUpperCase().includes("PERFORMANCE_MAX"))
+      || campaignData.some((c: Record<string, unknown>) => String(c.campaign_type ?? "").toUpperCase().includes("PERFORMANCE_MAX") && Number(c.cost ?? 0) > 0);
     // De invoer die op zijn limiet stopte, hoort in de dekking: "alle stappen hadden data" is anders niet waar (jury 11 december).
     // Ronde 3: de dekking volgt uit wat het BLAD las (zijn afkappingen per niveau) en uit het uurschema, plus de
     // plafonds van de prompts zelf (stap 6 krijgt de duurste producten); geen eigen lijst met limieten meer.
     const googleDekking = dekkingsRegel(googleNarrativeSteps, [
-      ...ontbrekendeDimensies(enrichment.dimensionProfile?.dimensions, { heeftPmax }),
+      // Met de volledigheid (de tabellen zelf) de echte gaten; zonder (demo, terugtest) het oude dimensieprofiel.
+      ...(enrichment.volledigheid ? ontbrekendUitVolledigheid(enrichment.volledigheid.oordelen) : ontbrekendeDimensies(enrichment.dimensionProfile?.dimensions, { heeftPmax })),
       ...dekkingUitBlad(feitenblad.afgekapt, { uurschema: scheduleRes, focusMaand: analysisMonth }),
       ...afgekapteInvoer([
         { naam: "productprestaties (stap 6)", geladen: productenStap6.totaal, limiet: MAX_PRODUCT_RIJEN, op: "kosten", afgekapt: productenStap6.totaal > MAX_PRODUCT_RIJEN || !!enrichedProductRes.afgekapt },
@@ -4125,7 +4137,8 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
     // account wordt dat het eigen teken, overal in de uitvoer (rapport, bevindingen, taken).
     Object.assign(structured, zetBedragtekensOmDiep({ ...structured }, valuta));
     curatedFindings.splice(0, curatedFindings.length, ...zetBedragtekensOmDiep(curatedFindings, valuta));
-    const fullOutput = sanitizeOutput(structured.deliverable_markdown);
+    // De tekstpoort: nooit "data ontbreekt" voor wat er staat (lib/sync/volledigheid.ts, poortOntbreekt).
+    const fullOutput = bewaakUitvoer(sanitizeOutput(structured.deliverable_markdown), enrichment.volledigheid, "monthly").tekst;
     // Het technische deel ook in structured_monthly_v2 (technisch_markdown): de PDF-export valideert en leest dat, want
     // het klantdocument heeft de koppen van final_sop en operating_detail niet meer (review ronde 3, B1).
     const technischVoorOpslag = sanitizeOutput(zetBedragtekensOm(technischMarkdown, valuta));

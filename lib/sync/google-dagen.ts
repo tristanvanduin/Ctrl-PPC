@@ -11,20 +11,30 @@
 // conversieselectie. Niet afgeleid uit de laatste rij: een tabel zonder activiteit (geen regio's,
 // een account dat stillag) heeft geen rijen, en zou dan elke run opnieuw drie jaar ophalen.
 //
-// HET VENSTER (googleDagVenster), per tabel.
-// - Nog geen stand: de eerste run, zo ver terug als we Google vragen (GOOGLE_DAG_EERSTE_RUN_MAANDEN).
-// - Daarna vanaf de dag na `tot`, maar minstens een naloopvenster van GOOGLE_NALOOP_DAGEN: Google
-//   schrijft conversies met terugwerkende kracht bij (standaard conversievenster 30 dagen), zoals
-//   Meta en Microsoft dat met hun 28 dagen doen (lib/meta/sync-windows.ts).
-// - Is de conversieselectie veranderd, dan rekenen de tabellen die ervan afhangen (account en
-//   campagne) opnieuw vanaf `vanaf`. Anders hielden dagen buiten de naloop de oude selectie en
-//   liepen dagen en maanden uiteen.
+// HET VENSTER, per tabel, in twee richtingen (besluit eigenaar 11 december 2026: "geen excuses in de analyse dat
+// er data ontbreekt"). Tot die dag vulde de dagopslag van OUD naar NIEUW: een eerste run begon 37 maanden terug en
+// kroop met het tijdbudget vooruit. Gemeten op 11 december 2026 (alleen SELECT): voor 20 van de 26 klanten stond
+// google_dag_stand.tot maanden achter (de traagste t/m 2026-02-28, de testklant t/m 2026-04-30), en lazen de lezers
+// mei t/m december als "per dag, nul rijen". Nu:
+// - VOORUIT (googleDagVenster), altijd eerst: vanaf de dag na `tot`, maar minstens een naloopvenster van
+//   GOOGLE_NALOOP_DAGEN: Google schrijft conversies met terugwerkende kracht bij (standaard conversievenster 30
+//   dagen), zoals Meta en Microsoft dat met hun 28 dagen doen (lib/meta/sync-windows.ts). Een eerste run (geen stand)
+//   haalt alleen de lopende maand: het nieuwste eerst.
+// - TERUG (googleDagTerug), daarna: van de maand vóór `vanaf` maand voor maand achteruit tot de vloer
+//   (GOOGLE_DAG_DIEPTE_MAANDEN volle maanden plus de lopende, gelijk aan de historie van de maandcijfers). Na elk stuk
+//   schuift `vanaf` terug.
+// De INVARIANT: [vanaf, tot] is altijd doorlopend gevuld. Daarop rust de lezer (lib/period/dag-opslag.ts, met de
+// stand uit google_dag_stand): een dag buiten [vanaf, tot] telt per maand, nooit als nul.
+// - Is de conversieselectie veranderd, dan begint een tabel die ervan afhangt (account en campagne) opnieuw zoals een
+//   eerste run: de lopende maand, daarna terug. De oude dagen blijven staan, maar vallen buiten [vanaf, tot] en
+//   worden dus niet gelezen tot de terugweg ze met de nieuwe selectie overschreef. Tot 11 december 2026 rekende zo'n
+//   tabel in één keer 37 maanden opnieuw, oud naar nieuw, en lag het nieuwste deel dagen achter.
 //
-// PER MAANDSTUK, VAN OUD NAAR NIEUW, MET EEN TIJDBUDGET (syncGoogleDagen). Na elk stuk wordt het
-// geschreven en schuift de stand op. Is het budget op, dan stopt de run netjes; de volgende gaat
-// verder waar deze stopte. Zo kan een eerste run van drie jaar de gewone sync niet laten vastlopen,
-// en begint een afgebroken run niet steeds opnieuw. Mislukt een stuk, dan schuift de stand van die
-// tabel niet op: de volgende run probeert hetzelfde stuk opnieuw.
+// PER MAANDSTUK, MET EEN TIJDBUDGET EN EEN STUKKENPLAFOND (syncGoogleDagen). Na elk stuk wordt het geschreven en
+// schuift de stand op. Is het budget op, dan stopt de run netjes; de volgende gaat verder waar deze stopte (en de
+// inhaalronde, lib/sync/google-inhaal.ts, ook). Mislukt een stuk, dan schuift de stand van die tabel niet op: de
+// volgende run probeert hetzelfde stuk opnieuw. Elk stuk is één verzoek (met een conversieselectie twee): de
+// inhaalslag kost operaties, maar eenmalig, en de quotasom (kop van lib/sync/quotum.ts) rekent hem mee.
 //
 // NOOIT WISSEN. De sync schrijft met upsert op de unieke sleutel per dag: een dag binnen het venster
 // wordt overschreven, een dag erbuiten blijft staan. Er is geen delete. Een rij met een datum buiten
@@ -51,18 +61,20 @@ import { monthlyChunks } from "@/lib/meta/sync-windows";
 
 type Rij = Record<string, unknown>;
 
-/** Zo ver haalt de eerste run terug. Google bewaart prestatiecijfers langer; dit begrenst alleen
- *  de eerste run. Wat ouder is, staat al per maand in ads_*_monthly. */
-export const GOOGLE_DAG_EERSTE_RUN_MAANDEN = 37;
 /**
- * Hoogstens zoveel maandstukken per tabel per run, naast het tijdbudget. Alleen voor ads_region_daily:
- * die query faalde tot 8 december 2026 (campaign.status ontbrak in de SELECT) en heeft voor geen enkele
- * klant een stand, dus haalt elke klant hem vanaf 37 maanden terug in. Zonder grens deed elke klant dat
- * tot zijn tijdbudget op was, elke nacht, tegen het quotum van het hele project (2.880 operaties per dag,
- * zie de kop van lib/sync/quotum.ts). Zes stukken: ongeveer zes nachten inhalen, daarna gewoon de naloop
- * (twee stukken). Wat over de grens valt, is "onaf" zoals bij het tijdbudget: de volgende run gaat verder.
+ * Zo ver terug vult de dagopslag: zoveel VOLLE maanden plus de lopende, gelijk aan de historie van de maandcijfers
+ * (HISTORIE_MAANDEN in lib/sync/wekelijkse-laag.ts). Was GOOGLE_DAG_EERSTE_RUN_MAANDEN = 37, maar dan van oud naar
+ * nieuw (zie de kop). Een bestaande opslag die verder terug begint, blijft staan: er wordt niets gewist.
  */
-export const GOOGLE_DAG_MAX_STUKKEN: Readonly<Partial<Record<DagTabel, number>>> = { ads_region_daily: 6 };
+export const GOOGLE_DAG_DIEPTE_MAANDEN = 24;
+/**
+ * Hoogstens zoveel maandstukken per tabel per run, naast het tijdbudget. Alleen voor ads_region_daily: elk stuk zoekt
+ * ook staatnamen op (gecachet per run), en de regio stond op 11 december 2026 voor alle klanten t/m 2025-05-31
+ * (toen nog van oud naar nieuw, met 6 per run). Met Basic-toegang (15.000 operaties per dag, kop van
+ * lib/sync/quotum.ts) mag het ruimer: 24 stukken, dus de regio is in één tot twee runs tot gisteren gevuld. Wat over
+ * de grens valt, is "onaf" zoals bij het tijdbudget: de volgende run (of de inhaalronde) gaat verder.
+ */
+export const GOOGLE_DAG_MAX_STUKKEN: Readonly<Partial<Record<DagTabel, number>>> = { ads_region_daily: 24 };
 
 /** Het naloopvenster voor late conversies, in dagen, t/m de einddatum. */
 export const GOOGLE_NALOOP_DAGEN = 30;
@@ -77,6 +89,11 @@ export const DAG_TABELLEN = [
   "ads_account_daily", "ads_country_daily", "ads_region_daily", "ads_campaign_daily", "google_ads_checkout_funnel_daily",
 ] as const;
 export type DagTabel = (typeof DAG_TABELLEN)[number];
+
+/** De volgorde van het vooruit-deel: eerst wat de weekanalyse en de kerncijfers lezen. */
+export const VOORUIT_VOLGORDE: readonly DagTabel[] = [
+  "ads_account_daily", "ads_campaign_daily", "ads_country_daily", "google_ads_checkout_funnel_daily", "ads_region_daily",
+];
 
 /** Tabellen waarvan de conversies van de conversieselectie afhangen. */
 const MET_SELECTIE: ReadonlySet<DagTabel> = new Set(["ads_account_daily", "ads_campaign_daily"]);
@@ -97,20 +114,41 @@ export function selectieSleutel(ids: readonly string[] | undefined): string {
   return [...new Set(ids ?? [])].sort().join(",");
 }
 
-/** Het venster van deze run voor één tabel, en het begin van de opslag. */
+/** De vroegste dag die de dagopslag vult: de 1e van de maand GOOGLE_DAG_DIEPTE_MAANDEN maanden vóór die van `endDate`. */
+export function googleDagVloer(endDate: string): string {
+  return `${addMonths(endDate.slice(0, 7), -GOOGLE_DAG_DIEPTE_MAANDEN)}-01`;
+}
+
+/**
+ * Het VOORUIT-venster van deze run voor één tabel, en het begin van de opslag daarna (zie de kop). Zonder stand of na
+ * een andere conversieselectie: alleen de lopende maand (de terugweg doet de rest). Anders vanaf de dag na `tot`,
+ * minstens het naloopvenster.
+ */
 export function googleDagVenster(
   stand: TabelStand | null, endDate: string, tabel: DagTabel = "ads_account_daily", selectie = "",
 ): DagVenster & { vanaf: string; reden: "eerste run" | "naloop" | "selectie gewijzigd" } {
-  if (!stand) {
-    const eerste = `${addMonths(endDate.slice(0, 7), -(GOOGLE_DAG_EERSTE_RUN_MAANDEN - 1))}-01`;
-    return { since: eerste, until: endDate, vanaf: eerste, reden: "eerste run" };
-  }
+  const maandBegin = `${endDate.slice(0, 7)}-01`;
+  if (!stand) return { since: maandBegin, until: endDate, vanaf: maandBegin, reden: "eerste run" };
   if (MET_SELECTIE.has(tabel) && stand.selectie !== selectie) {
-    return { since: stand.vanaf, until: endDate, vanaf: stand.vanaf, reden: "selectie gewijzigd" };
+    return { since: maandBegin, until: endDate, vanaf: maandBegin, reden: "selectie gewijzigd" };
   }
   const naloop = addDays(endDate, -(GOOGLE_NALOOP_DAGEN - 1));
   const naTot = addDays(stand.tot, 1);
-  return { since: naTot < naloop ? naTot : naloop, until: endDate, vanaf: stand.vanaf, reden: "naloop" };
+  const since = naTot < naloop ? naTot : naloop;
+  // Een naloop die vóór het begin van de opslag valt (een jonge opslag), haalt niet ongemerkt oudere dagen binnen
+  // zonder `vanaf` mee te schuiven: `vanaf` volgt dan het venster, zodat [vanaf, tot] doorlopend blijft.
+  return { since, until: endDate, vanaf: since < stand.vanaf ? since : stand.vanaf, reden: "naloop" };
+}
+
+/**
+ * Het volgende TERUG-stuk vóór `vanaf`: van de 1e van de maand van de dag ervoor (of de vloer) tot die dag; null als
+ * `vanaf` op of vóór de vloer ligt. Puur.
+ */
+export function googleDagTerug(vanaf: string, vloer: string): DagVenster | null {
+  if (vanaf <= vloer) return null;
+  const until = addDays(vanaf, -1);
+  const begin = `${until.slice(0, 7)}-01`;
+  return { since: begin < vloer ? vloer : begin, until };
 }
 
 const binnen = (d: string, v: { since: string; until: string }) => d >= v.since && d <= v.until;
@@ -261,8 +299,10 @@ export interface DagTabelUitkomst {
 }
 
 /**
- * De dagsync: per maandstuk, van oud naar nieuw, voor elke tabel waarvan het venster dat stuk
- * raakt. Na elk stuk schrijven en de stand opschuiven; stoppen als het budget op is.
+ * De dagsync (zie de kop). Eerst VOORUIT: per maandstuk van oud naar nieuw over het vooruit-venster van elke tabel,
+ * zodat `tot` doorlopend opschuift. Daarna TERUG: per maand van nieuw naar oud tot de vloer, alleen voor een tabel
+ * waarvan het vooruit-deel deze run af kwam, zodat `vanaf` doorlopend terugschuift. Na elk stuk schrijven en de stand
+ * bewaren; stoppen als het budget of het stukkenplafond op is.
  */
 export async function syncGoogleDagen(
   io: DagSyncIO, standen: Map<DagTabel, TabelStand>, endDate: string, selectie: string, budgetMs: number,
@@ -272,28 +312,64 @@ export async function syncGoogleDagen(
   const gehaald = new Map<DagTabel, number>();
   const vensters = new Map(DAG_TABELLEN.map((t) => [t, googleDagVenster(standen.get(t) ?? null, endDate, t, selectie)]));
   const uit = new Map<DagTabel, DagTabelUitkomst>(DAG_TABELLEN.map((t) => [t, { name: t, rows: 0, success: true, gevuldTot: null, onaf: false }]));
-  const vroegste = [...vensters.values()].map((v) => v.since).sort()[0];
-  for (const maand of monthlyChunks(vroegste, endDate)) {
-    for (const tabel of DAG_TABELLEN) {
-      const v = vensters.get(tabel)!, u = uit.get(tabel)!;
-      if (!u.success) continue; // een mislukt stuk: deze tabel deze run niet verder
+  // De stand zoals hij na deze run is (alleen bijgewerkt na een geschreven stuk).
+  const nu = new Map<DagTabel, TabelStand | null>(DAG_TABELLEN.map((t) => [t, null]));
+  const sel = (t: DagTabel) => (MET_SELECTIE.has(t) ? selectie : "");
+
+  /** Mag deze tabel nog een stuk? Zo niet: onaf (budget of plafond), en false. */
+  const mag = (tabel: DagTabel): boolean => {
+    const u = uit.get(tabel)!;
+    if (io.nuMs() - start > budgetMs) { u.onaf = true; return false; }
+    const max = maxStukken[tabel];
+    if (max !== undefined && (gehaald.get(tabel) ?? 0) >= max) { u.onaf = true; return false; }
+    gehaald.set(tabel, (gehaald.get(tabel) ?? 0) + 1);
+    return true;
+  };
+  /** Haal en schrijf één stuk; bij succes de nieuwe stand bewaren. */
+  const doeStuk = async (tabel: DagTabel, stuk: DagVenster, nieuweStand: TabelStand): Promise<boolean> => {
+    const u = uit.get(tabel)!;
+    const { rijen, fout } = await io.haal(tabel, stuk);
+    if (fout) { u.success = false; u.error = `ophalen mislukt: ${fout}`; return false; }
+    try {
+      u.rows += await io.schrijf(tabel, rijen.filter((r) => isDag(r.date) && binnen(r.date, stuk)));
+      await io.bewaarStand(tabel, nieuweStand);
+      nu.set(tabel, nieuweStand);
+      return true;
+    } catch (e) {
+      u.success = false;
+      u.error = e instanceof Error ? e.message : String(e);
+      return false;
+    }
+  };
+
+  // ── Vooruit ── per tabel in VOORUIT_VOLGORDE, binnen een tabel van oud naar nieuw (zodat `tot` doorlopend opschuift).
+  // Per tabel en niet per maand over alle tabellen: de regio liep op 11 december 2026 achttien maanden achter, en die
+  // oude regiomaanden kwamen anders vóór het gat van de account- en campagnedagen dat de weekanalyse leest.
+  for (const tabel of VOORUIT_VOLGORDE) {
+    const v = vensters.get(tabel)!, u = uit.get(tabel)!;
+    for (const maand of monthlyChunks(v.since, endDate)) {
+      if (!u.success || u.onaf) break; // een mislukt of afgebroken stuk: deze tabel niet verder (geen gat in `tot`)
       const stuk = { since: maand.since < v.since ? v.since : maand.since, until: maand.until };
       if (stuk.since > stuk.until) continue;
-      if (io.nuMs() - start > budgetMs) { u.onaf = true; continue; }
-      // Het stukkenplafond (GOOGLE_DAG_MAX_STUKKEN): net als het budget, de volgende run gaat verder.
-      const max = maxStukken[tabel];
-      if (max !== undefined && (gehaald.get(tabel) ?? 0) >= max) { u.onaf = true; continue; }
-      gehaald.set(tabel, (gehaald.get(tabel) ?? 0) + 1);
-      const { rijen, fout } = await io.haal(tabel, stuk);
-      if (fout) { u.success = false; u.error = `ophalen mislukt: ${fout}`; continue; }
-      try {
-        u.rows += await io.schrijf(tabel, rijen.filter((r) => isDag(r.date) && binnen(r.date, stuk)));
-        await io.bewaarStand(tabel, { vanaf: v.vanaf, tot: stuk.until, selectie: MET_SELECTIE.has(tabel) ? selectie : "" });
-        u.gevuldTot = stuk.until;
-      } catch (e) {
-        u.success = false;
-        u.error = e instanceof Error ? e.message : String(e);
-      }
+      if (!mag(tabel)) break;
+      if (await doeStuk(tabel, stuk, { vanaf: v.vanaf, tot: stuk.until, selectie: sel(tabel) })) u.gevuldTot = stuk.until;
+    }
+  }
+
+  // ── Terug ── (alleen tabellen waarvan het vooruit-deel af is: hun stand is dan [vanaf, endDate])
+  const vloer = googleDagVloer(endDate);
+  let bezig = true;
+  while (bezig) {
+    bezig = false;
+    for (const tabel of DAG_TABELLEN) {
+      // `nu` is alleen gezet als het vooruit-deel deze run schreef en niet afbrak: dan is de stand [vanaf, endDate],
+      // ook na een andere selectie (dan is `vanaf` de lopende maand en hoort de oude opslag er niet meer bij).
+      const u = uit.get(tabel)!, st = nu.get(tabel) ?? null;
+      if (!u.success || u.onaf || !st) continue;
+      const stuk = googleDagTerug(st.vanaf, vloer);
+      if (!stuk) continue;
+      if (!mag(tabel)) continue;
+      if (await doeStuk(tabel, stuk, { vanaf: stuk.since, tot: st.tot, selectie: sel(tabel) })) bezig = true;
     }
   }
   return [...uit.values()];

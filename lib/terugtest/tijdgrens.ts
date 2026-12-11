@@ -300,6 +300,11 @@ export const TIJDREGELS: Record<string, Tijdregel> = {
   },
   ads_pmax_network_breakdown: MAAND(),
   ads_pmax_placements: MAAND(),
+  // Gelezen door de volledigheidscontrole (lib/sync/volledigheid-lezen.ts, alleen min/max van de maand); in een terugtest
+  // leest die niets, maar de regel staat er zodat een lezer die erbij komt de grens krijgt.
+  ads_geo_performance_monthly: MAAND(),
+  google_ads_rsa_assets: MAAND(),
+  ads_video_placements: MAAND(),
   ads_portfolio_analysis: MAAND(),
   blended_account_monthly: MAAND(),
   ads_search_terms_wasteful: {
@@ -420,6 +425,8 @@ export const TIJDREGELS: Record<string, Tijdregel> = {
   // gebruiken).
   google_account_keuzes: { soort: "geblokkeerd", reden: "beheerdata van de automatische ontdekking, stand van vandaag", uitleg: "geblokkeerd" },
   google_ontdekking_stand: { soort: "geblokkeerd", reden: "beheerdata van de automatische ontdekking, stand van vandaag", uitleg: "geblokkeerd" },
+  // De volledigheidscontrole (lib/sync/volledigheid-lezen.ts) leest hem; in een terugtest leest die niets (actieveTerugtest).
+  google_dag_stand: { soort: "geblokkeerd", reden: "de stand van de dagopslag van vandaag (volledigheidscontrole), niet die van de peildatum", uitleg: "geblokkeerd" },
 };
 
 const PREFIX_GEBLOKKEERD = ["meta_", "linkedin_", "microsoft_"];

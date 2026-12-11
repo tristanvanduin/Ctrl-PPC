@@ -188,7 +188,7 @@ async function main() {
       !/€\$\{t\.revenue\}|€\$\{t\.adSpend\}|budget=€\$\{|Hoogste cost in set: €/.test(route));
     check("het rapport en de bevindingen gaan door zetBedragtekensOmDiep voor ze worden opgeslagen",
       route.indexOf("zetBedragtekensOmDiep({ ...structured }, valuta)") > 0
-      && route.indexOf("zetBedragtekensOmDiep({ ...structured }, valuta)") < route.indexOf("const fullOutput = sanitizeOutput(structured.deliverable_markdown);"));
+      && route.indexOf("zetBedragtekensOmDiep({ ...structured }, valuta)") < route.indexOf("const fullOutput = bewaakUitvoer(sanitizeOutput(structured.deliverable_markdown)"));
   }
 
   console.log("5. De samenvatting en stap 6 van het maandspoor: bedragen in de valuta van het account");

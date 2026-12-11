@@ -75,8 +75,11 @@ const maandMin = (iso: string, n: number): string => {
  * Het venster van de maandvraag: de eerste keer (geen opgeslagen maand) het venster van de sync; daarna
  * vanaf CONVERSIEACTIES_NALOOP_MAANDEN vóór de laatste opgeslagen maand, nooit vóór het begin van de sync.
  */
-export function conversieVenster(startDate: string, endDate: string, laatsteMaand: string | null): { vanaf: string; tot: string } {
-  if (!laatsteMaand) return { vanaf: startDate, tot: endDate };
+export function conversieVenster(startDate: string, endDate: string, laatsteMaand: string | null, inhalen = false): { vanaf: string; tot: string } {
+  // `inhalen`: de detailinhaal van de orchestrator (24 maanden, DETAIL_GETTERS in lib/sync/wekelijkse-laag.ts, besluit
+  // eigenaar 11 december 2026). Dan het hele venster, ook als er al maanden staan: gemeten stond deze tabel op 15
+  // maanden terwijl de maandcijfers 25 hadden. Eén verzoek, ongeacht het bereik (kop van lib/sync/quotum.ts).
+  if (!laatsteMaand || inhalen) return { vanaf: startDate, tot: endDate };
   const vanaf = maandMin(laatsteMaand, CONVERSIEACTIES_NALOOP_MAANDEN);
   return { vanaf: vanaf > startDate ? vanaf : startDate, tot: endDate };
 }
@@ -144,6 +147,8 @@ export interface ConversieSyncDeps {
   startDate: string;
   endDate: string;
   nu: string;
+  /** De detailinhaal (24 maanden): de maandvraag vraagt dan het hele venster vanaf startDate. */
+  inhalen?: boolean;
   leesStand: () => Promise<ConversieStand>;
   google: {
     acties: () => Promise<GoogleAdsConversionAction[]>;
@@ -171,7 +176,7 @@ export interface ConversieSyncDeps {
 export async function syncConversieacties(deps: ConversieSyncDeps): Promise<{ overgeslagen: string } | { resultaten: ConversieResultaat[]; venster: { vanaf: string; tot: string } }> {
   const stand = await deps.leesStand();
   if (stand.ontbreekt) return { overgeslagen: "migratie 127 (ads_conversion_actions, ads_conversion_action_monthly) is niet gedraaid" };
-  const venster = conversieVenster(deps.startDate, deps.endDate, stand.laatsteMaand);
+  const venster = conversieVenster(deps.startDate, deps.endDate, stand.laatsteMaand, deps.inhalen === true);
   const resultaten: ConversieResultaat[] = [];
   const stap = async (name: string, bron: string, haal: () => Promise<Record<string, unknown>[]>, schrijf: (rijen: Record<string, unknown>[]) => Promise<number>) => {
     let rijen: Record<string, unknown>[];

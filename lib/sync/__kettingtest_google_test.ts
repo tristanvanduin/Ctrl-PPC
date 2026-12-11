@@ -33,6 +33,7 @@
 // deze test "ongewijzigd" tegen de gezaaide waarde en niet tegen een datum.
 
 import { FakeSupabase } from "../decision/__fake_supabase";
+import { GOOGLE_DAG_MAX_STUKKEN } from "./google-dagen";
 import { installeerNepFetch, nepProjectie, zaaiBeide, foto, wisKanaalEnv, maakCheck, type NepRegel, type NepVerzoek, type NepAntwoord } from "./__nep_api";
 import { syncClient, type SyncResult } from "./orchestrator";
 import { checkDataFreshness } from "./freshness";
@@ -555,7 +556,7 @@ async function main() {
     check("G-e1: de staatnaam opgelost (California)", JSON.stringify(rij ?? {}).includes("California"), JSON.stringify(rij));
     // Het quotum (kop van lib/sync/quotum.ts): de regio-inhaalslag zonder stand haalt hoogstens zes
     // maandstukken per run, en de staatnamen worden per run één keer opgezocht, niet per stuk.
-    check("G-e1: de regio per dag haalt hoogstens zes maandstukken in (GOOGLE_DAG_MAX_STUKKEN)", dagRegioVragen >= 1 && dagRegioVragen <= 6, String(dagRegioVragen));
+    check("G-e1: de regio per dag haalt hoogstens GOOGLE_DAG_MAX_STUKKEN maandstukken in (24 sinds 11 december 2026)", dagRegioVragen >= 1 && dagRegioVragen <= (GOOGLE_DAG_MAX_STUKKEN.ads_region_daily ?? 0), String(dagRegioVragen));
     check("G-e1: de staatnamen één keer opgezocht voor maand en alle dagstukken samen", staatVragen === 1, String(staatVragen));
   });
 

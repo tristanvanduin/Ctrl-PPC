@@ -1062,7 +1062,9 @@ async function main(): Promise<void> {
       if (bijgewerkt) {
         const gisteren = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
         sb.seed("google_dag_stand", ["ads_account_daily", "ads_country_daily", "ads_region_daily", "ads_campaign_daily", "google_ads_checkout_funnel_daily"]
-          .map((tabel) => ({ client_id: "k1", tabel, vanaf: "2025-11-01", tot: gisteren, conversie_selectie: "" })));
+          // Gevuld tot de vloer (GOOGLE_DAG_DIEPTE_MAANDEN, lib/sync/google-dagen.ts): anders haalt de dagsync terug in
+          // (nieuwste eerst, sinds 11 december 2026), en dat is een eenmalige inhaalslag, geen gewone nacht.
+          .map((tabel) => ({ client_id: "k1", tabel, vanaf: "2023-12-01", tot: gisteren, conversie_selectie: "" })));
       }
       // De wekelijkse laag (lib/sync/wekelijkse-laag.ts): een vorige run die alles volledig ophaalde, gisteren, en
       // vandaag is niet de weekdag van k1. Dan één poortvraag (change_status, leeg) in plaats van de wekelijkse vragen.

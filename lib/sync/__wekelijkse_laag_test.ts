@@ -309,7 +309,9 @@ async function keten(): Promise<void> {
   check("W6 nacht 1: de campagne-instellingen", n1.vragen.filter(isMetadata).length === 1);
   check("W6 nacht 1 (geen stand): alle wekelijkse vragen, geen poort", Object.keys(WEKELIJKS).every((k) => n1.welke(k) >= 1) && !n1.vragen.some(isPoort), JSON.stringify(Object.keys(WEKELIJKS).map((k) => n1.welke(k))));
   const volStart = n1.res.dateRangeStart;
-  check("W6 nacht 1: de maandvragen over het volle venster", n1.vragen.filter((q) => /FROM keyword_view/.test(q)).every((q) => q.includes(`'${volStart}'`)), volStart);
+  // Het detail (zoekwoorden e.a., DETAIL_GETTERS) vraagt op de volle maandlaag 24 maanden (detailVan), sinds 11 december 2026.
+  const detStart = r(n1.res, MAANDLAAG)?.laag?.detailVan ?? "";
+  check("W6 nacht 1: de maandvragen over het volle venster, het detail over 24 maanden", !!detStart && detStart < volStart && n1.vragen.filter((q) => /FROM keyword_view/.test(q)).every((q) => q.includes(`'${detStart}'`)), `${volStart} ${detStart}`);
   check("W6 nacht 1: de stand staat in dataset_results (volledig op het moment van de run)",
     WEKELIJKSE_EENHEID_NAMEN.filter(GEEN_CATALOGUS).every((e) => r(n1.res, e)?.laag?.volledigOp === d1.toISOString()) && !r(n1.res, "ads_shopping_products") && r(n1.res, MAANDLAAG)?.laag?.venster?.volledig === true,
     JSON.stringify(WEKELIJKSE_EENHEID_NAMEN.map((e) => r(n1.res, e)?.laag)));
@@ -402,7 +404,7 @@ async function keten(): Promise<void> {
   const n6b = await nacht(sb, nep, new Date(wd.getTime() + DAG), { poort: { signalen: [] }, maandActies: ["1", "2"] });
   check("W6 na een mislukte maandvraag: de volgende gewone nacht vraagt het volle venster",
     r(n6b.res, MAANDLAAG)?.laag?.venster?.volledig === true && r(n6b.res, MAANDLAAG)?.laag?.reden === "mislukt"
-      && n6b.res.dateRangeStart === volStart && n6b.vragen.filter(isKeyword).length > 0 && n6b.vragen.filter(isKeyword).every((q) => q.includes(`'${volStart}'`)),
+      && n6b.res.dateRangeStart === volStart && n6b.vragen.filter(isKeyword).length > 0 && n6b.vragen.filter(isKeyword).every((q) => q.includes(`'${detStart}'`)),
     JSON.stringify(r(n6b.res, MAANDLAAG)?.laag));
   check("W6 en daarna is de maandlaag weer vers", r(n6b.res, MAANDLAAG)?.laag?.volledigOp === new Date(wd.getTime() + DAG).toISOString());
 
@@ -487,8 +489,9 @@ async function terugval(): Promise<void> {
   // Punt 1: de lijst van maandvragen ligt naast de aanroepen met maandStart in de orchestrator.
   const orch = readFileSync("lib/sync/orchestrator.ts", "utf8");
   // De drie historievragen vragen `historieVan` (het venster van de maandlaag, of 24 maanden; planHistorie).
-  const metMaandStart = [...new Set([...orch.matchAll(/\b(get[A-Za-z]+)\(credentials, customerId, (?:maandStart|historieVan|maandagVanWeek\((?:maandStart|historieVan)\))/g)].map((m) => m[1]))].sort();
-  check("W9 MAANDVENSTER_GETTERS is precies de lijst getters die maandStart of historieVan vragen", JSON.stringify(metMaandStart) === JSON.stringify([...MAANDVENSTER_GETTERS].sort()), `${metMaandStart} / ${MAANDVENSTER_GETTERS}`);
+  // Het detail (DETAIL_GETTERS, 24 maanden sinds 11 december 2026) vraagt `detailVan`, met dezelfde regel.
+  const metMaandStart = [...new Set([...orch.matchAll(/\b(get[A-Za-z]+)\(credentials, customerId, (?:maandStart|historieVan|detailVan|maandagVanWeek\((?:maandStart|historieVan)\))/g)].map((m) => m[1]))].sort();
+  check("W9 MAANDVENSTER_GETTERS is precies de lijst getters die maandStart, historieVan of detailVan vragen", JSON.stringify(metMaandStart) === JSON.stringify([...MAANDVENSTER_GETTERS].sort()), `${metMaandStart} / ${MAANDVENSTER_GETTERS}`);
   check("W9 elke maandgetter voedt een dataset", MAANDVENSTER_GETTERS.every((g) => Object.values(FETCH_SOURCE_BY_DATASET).some((b) => b.includes(g))));
   check("W9 de maanddatasets: o.a. zoekwoorden, zoektermen, landen; niet het uurschema of de metadata",
     ["ads_keyword_performance_monthly", "ads_search_terms_monthly", "ads_country_monthly", "ads_account_monthly"].every((d) => MAANDVENSTER_DATASETS.includes(d))

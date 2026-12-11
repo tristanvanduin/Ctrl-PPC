@@ -6,7 +6,7 @@
 
 import {
   accountDagRijen, campagneDagRijen, checkoutDagRijen, DAG_SLEUTELS, DAG_TABELLEN, googleDagVenster, leesGoogleDagStand,
-  landDagRijen, regioDagRijen, selectieSleutel, syncGoogleDagen, GOOGLE_NALOOP_DAGEN, GOOGLE_DAG_MAX_STUKKEN,
+  landDagRijen, regioDagRijen, selectieSleutel, syncGoogleDagen, GOOGLE_NALOOP_DAGEN, GOOGLE_DAG_MAX_STUKKEN, GOOGLE_DAG_DIEPTE_MAANDEN, googleDagTerug, googleDagVloer,
   type DagTabel, type DagVenster, type TabelStand,
 } from "./google-dagen";
 import { upsertBatch } from "./orchestrator";
@@ -28,7 +28,7 @@ const metriek = (date: string, cost: number, extra: Partial<GoogleAdsMetrics> = 
 console.log("Het venster per tabel");
 {
   const eerste = googleDagVenster(null, "2026-11-12");
-  check("zonder stand: de eerste run haalt drie jaar terug, vanaf de eerste van een maand", eerste.reden === "eerste run" && eerste.since === "2023-11-01" && eerste.until === "2026-11-12" && eerste.vanaf === "2023-11-01", JSON.stringify(eerste));
+  check("zonder stand: de eerste run haalt alleen de lopende maand (het nieuwste eerst)", eerste.reden === "eerste run" && eerste.since === "2026-11-01" && eerste.until === "2026-11-12" && eerste.vanaf === "2026-11-01", JSON.stringify(eerste));
 
   const stand: TabelStand = { vanaf: "2023-11-01", tot: "2026-11-11", selectie: "" };
   const daarna = googleDagVenster(stand, "2026-11-12");
@@ -38,10 +38,15 @@ console.log("Het venster per tabel");
   check("stopte de vorige run eerder, dan begint het venster de dag na `tot` (geen gat)", gat.since === "2026-09-01", JSON.stringify(gat));
 
   const anders = googleDagVenster({ ...stand, selectie: "1,2" }, "2026-11-12", "ads_account_daily", "1");
-  check("een andere conversieselectie: account rekent opnieuw vanaf het begin van de opslag", anders.reden === "selectie gewijzigd" && anders.since === "2023-11-01", JSON.stringify(anders));
+  check("een andere conversieselectie: account begint opnieuw bij de lopende maand (niet 37 maanden in een keer)", anders.reden === "selectie gewijzigd" && anders.since === "2026-11-01" && anders.vanaf === "2026-11-01", JSON.stringify(anders));
   const land = googleDagVenster({ ...stand, selectie: "" }, "2026-11-12", "ads_country_daily", "1");
   check("landen hangen niet van de selectie af: gewoon de naloop", land.reden === "naloop");
   check("de selectie als vaste tekst, ongeacht volgorde en dubbelen", selectieSleutel(["2", "1", "2"]) === "1,2" && selectieSleutel(undefined) === "");
+
+  check("de vloer: 24 volle maanden plus de lopende", googleDagVloer("2026-12-10") === "2024-12-01" && GOOGLE_DAG_DIEPTE_MAANDEN === 24);
+  check("terug: de maand voor `vanaf`", JSON.stringify(googleDagTerug("2026-11-01", "2024-12-01")) === JSON.stringify({ since: "2026-10-01", until: "2026-10-31" }));
+  check("terug: een `vanaf` midden in een maand vult eerst het begin van die maand", JSON.stringify(googleDagTerug("2026-11-14", "2024-12-01")) === JSON.stringify({ since: "2026-11-01", until: "2026-11-13" }));
+  check("terug: nooit voorbij de vloer, en klaar op de vloer", googleDagTerug("2024-12-01", "2024-12-01") === null && googleDagTerug("2023-11-01", "2024-12-01") === null);
 }
 
 const venster: DagVenster = { since: "2026-11-01", until: "2026-11-12" };
@@ -123,7 +128,7 @@ async function standProef() {
   check("een andere fout: geen venster te bepalen, dus deze run overslaan", !fout.ontbreekt && fout.fout === "timeout");
 }
 
-console.log("De lus: per maandstuk, van oud naar nieuw, met tijdbudget");
+console.log("De lus: eerst vooruit tot gisteren, dan terug tot de vloer, met tijdbudget");
 async function lusProef() {
   // Een nep-wereld: een klok die per opgehaald stuk een seconde verder loopt, tabellen en een stand.
   function wereld(opties: { faalt?: (t: DagTabel, s: DagVenster) => boolean } = {}) {
@@ -151,47 +156,75 @@ async function lusProef() {
       },
     };
   }
+  const doorlopend = (st: TabelStand | undefined) => !!st && st.vanaf <= st.tot;
 
-  // De eerste run: 37 maanden x 5 tabellen = 185 stukken, het budget laat er 25 toe (5 maanden).
+  // De eerste run: eerst de lopende maand voor alle vijf, dan terug. Het budget laat 25 stukken toe (5 maanden).
   const w = wereld();
   const eerste = await syncGoogleDagen(w.io, new Map(), "2026-11-12", "", 24_500);
   check("het budget stopt de run netjes, zonder fout", eerste.every((u) => u.success && u.onaf), JSON.stringify(eerste.map((u) => [u.name, u.onaf])));
-  check("van oud naar nieuw: het eerste stuk is de oudste maand", w.gevraagd[0].stuk.since === "2023-11-01" && w.gevraagd[0].stuk.until === "2023-11-30");
-  check("na elk stuk geschreven en de stand opgeschoven", w.stand.get("ads_account_daily")?.tot === "2024-03-31" && w.stand.get("ads_account_daily")?.vanaf === "2023-11-01", JSON.stringify(w.stand.get("ads_account_daily")));
+  check("nieuwste eerst: het eerste stuk is de lopende maand, tot gisteren", w.gevraagd[0].stuk.since === "2026-11-01" && w.gevraagd[0].stuk.until === "2026-11-12", JSON.stringify(w.gevraagd[0]));
+  check("daarna terug: oktober, september, ...", w.gevraagd[5].stuk.since === "2026-10-01" && w.gevraagd[10].stuk.since === "2026-09-01", JSON.stringify(w.gevraagd.slice(5, 11).map((g) => g.stuk.since)));
+  const acc = w.stand.get("ads_account_daily");
+  check("de stand is [vanaf, tot] doorlopend: tot gisteren, vanaf het oudste geschreven stuk", acc?.tot === "2026-11-12" && acc?.vanaf === "2026-07-01" && doorlopend(acc), JSON.stringify(acc));
   check("een rij buiten het opgehaalde stuk wordt niet geschreven", !(w.geschreven.get("ads_account_daily") ?? []).includes("1999-01-01"));
-  check("ook een tabel zonder rijen (regio) schuift op", w.stand.get("ads_region_daily")?.tot === "2024-03-31");
+  check("ook een tabel zonder rijen (regio) schuift op", w.stand.get("ads_region_daily")?.tot === "2026-11-12");
 
-  // De volgende run gaat verder waar deze stopte, en begint niet opnieuw aan 37 maanden.
+  // De volgende run (een dag later): eerst de naloop vooruit, dan verder terug vanaf `vanaf`.
   w.gevraagd.length = 0;
-  await syncGoogleDagen(w.io, new Map(w.stand), "2026-11-12", "", 19_500);
-  check("de volgende run gaat verder bij de dag na `tot`", w.gevraagd[0].stuk.since === "2024-04-01", JSON.stringify(w.gevraagd[0]));
+  await syncGoogleDagen(w.io, new Map(w.stand), "2026-11-13", "", 19_500);
+  const vooruit = w.gevraagd.filter((g) => g.stuk.until >= "2026-11-12");
+  check("de volgende run: eerst vooruit (naloop tot de nieuwe gisteren)", w.gevraagd[0].stuk.until === "2026-10-31" || w.gevraagd[0].stuk.until === "2026-11-13", JSON.stringify(w.gevraagd[0]));
+  check("en daarna verder terug vanaf `vanaf` (juni)", w.gevraagd.some((g) => g.stuk.since === "2026-06-01") && vooruit.length >= 5, JSON.stringify(w.gevraagd.map((g) => g.stuk.since)));
+  check("tot schuift mee naar de nieuwe gisteren", w.stand.get("ads_account_daily")?.tot === "2026-11-13");
 
-  // Volledig gevuld: daarna alleen de naloop, ook voor de regio die nooit een rij had.
+  // Volledig gevuld tot de vloer: daarna alleen de naloop, ook voor de regio die nooit een rij had.
   w.gevraagd.length = 0;
   const vol = await syncGoogleDagen(w.io, new Map(DAG_TABELLEN.map((t) => [t, { vanaf: "2023-11-01", tot: "2026-11-11", selectie: "" }])), "2026-11-12", "", 60_000);
   check("gevuld: alleen het naloopvenster, per tabel", vol.every((u) => u.success && !u.onaf) && w.gevraagd.every((g) => g.stuk.since >= "2026-10-14"), JSON.stringify(w.gevraagd.map((g) => g.stuk)));
 
+  // DE GEMETEN ACHTERSTAND (11 december 2026): vanaf 2023-12, tot 2026-04-30. Oud-naar-nieuw liet mei t/m december
+  // leeg; nu is het gat aan het eind het eerste werk, en de stand blijft doorlopend.
+  const a = wereld();
+  const achter = new Map<DagTabel, TabelStand>(DAG_TABELLEN.map((t) => [t, { vanaf: "2023-12-01", tot: "2026-04-30", selectie: "" }]));
+  const inhaal = await syncGoogleDagen(a.io, achter, "2026-12-10", "", 600_000, GOOGLE_DAG_MAX_STUKKEN);
+  check("achterstand: in één ruime run tot gisteren gevuld", DAG_TABELLEN.every((t) => a.stand.get(t)?.tot === "2026-12-10" && a.stand.get(t)?.vanaf === "2023-12-01") && inhaal.every((u) => u.success && !u.onaf), JSON.stringify([...a.stand]));
+  check("achterstand: niets terug (de opslag gaat al voorbij de vloer)", a.gevraagd.every((g) => g.stuk.since >= "2026-05-01"));
+
+  // Krap budget bij dezelfde achterstand plus een regio die anderhalf jaar achterloopt: eerst het gat van de account- en
+  // campagnedagen (wat de weekanalyse leest), niet de oude regiomaanden.
+  const k = wereld();
+  const krap = new Map<DagTabel, TabelStand>(DAG_TABELLEN.map((t) => [t, { vanaf: "2023-12-01", tot: t === "ads_region_daily" ? "2025-05-31" : "2026-04-30", selectie: "" }]));
+  await syncGoogleDagen(k.io, krap, "2026-12-10", "", 15_500, GOOGLE_DAG_MAX_STUKKEN);
+  check("krap budget: account en campagne eerst tot gisteren", k.stand.get("ads_account_daily")?.tot === "2026-12-10" && k.stand.get("ads_campaign_daily")?.tot === "2026-12-10", JSON.stringify([...k.stand]));
+  check("krap budget: de regio komt pas daarna", k.gevraagd.slice(0, 16).every((g) => g.tabel === "ads_account_daily" || g.tabel === "ads_campaign_daily"), JSON.stringify(k.gevraagd.slice(0, 16).map((g) => g.tabel)));
+
   // Een mislukt stuk: die tabel schuift niet op en gaat deze run niet verder; de andere wel.
-  const f = wereld({ faalt: (t, st) => t === "ads_country_daily" && st.since === "2023-12-01" });
-  const mis = await syncGoogleDagen(f.io, new Map(), "2026-11-12", "", 9_500);
+  const f = wereld({ faalt: (t, st) => t === "ads_country_daily" && st.since === "2026-10-01" });
+  const mis = await syncGoogleDagen(f.io, new Map(), "2026-11-12", "", 14_500);
   const land = mis.find((u) => u.name === "ads_country_daily")!;
   check("een mislukt stuk boekt de tabel als mislukt", !land.success && !!land.error?.includes("getStoring"));
-  check("en de stand blijft voor dat stuk staan", f.stand.get("ads_country_daily")?.tot === "2023-11-30" && f.stand.get("ads_account_daily")?.tot !== "2023-11-30", JSON.stringify([...f.stand]));
+  check("en de stand blijft voor dat stuk staan", f.stand.get("ads_country_daily")?.vanaf === "2026-11-01" && (f.stand.get("ads_account_daily")?.vanaf ?? "") < "2026-10-01", JSON.stringify([...f.stand]));
 
-  // Het stukkenplafond (8 december 2026): de regio heeft geen stand en de andere tabellen wel. Zonder
-  // plafond haalt de regio 37 maandstukken tot het budget op is, elke nacht, tegen het projectquotum.
+  // Het stukkenplafond: de regio heeft geen stand en de andere tabellen wel.
   const r = wereld();
   const gevuld = new Map<DagTabel, TabelStand>(DAG_TABELLEN.filter((t) => t !== "ads_region_daily").map((t) => [t, { vanaf: "2023-11-01", tot: "2026-11-11", selectie: "" }]));
   const ruim = 600_000;
   const plaf = await syncGoogleDagen(r.io, new Map(gevuld), "2026-11-12", "", ruim, GOOGLE_DAG_MAX_STUKKEN);
   const regio = r.gevraagd.filter((g) => g.tabel === "ads_region_daily");
-  check("GOOGLE_DAG_MAX_STUKKEN: alleen de regio, zes stukken", GOOGLE_DAG_MAX_STUKKEN.ads_region_daily === 6 && Object.keys(GOOGLE_DAG_MAX_STUKKEN).join() === "ads_region_daily");
-  check("regio-inhaalslag: hoogstens zes maandstukken per run, de oudste eerst", regio.length === 6 && regio[0].stuk.since === "2023-11-01" && regio[5].stuk.until === "2024-04-30", JSON.stringify(regio.map((g) => g.stuk.since)));
-  check("regio-inhaalslag: onaf (geen fout), de stand tot het laatste stuk", plaf.find((u) => u.name === "ads_region_daily")?.onaf === true && plaf.find((u) => u.name === "ads_region_daily")?.success === true && r.stand.get("ads_region_daily")?.tot === "2024-04-30");
+  check("GOOGLE_DAG_MAX_STUKKEN: alleen de regio, 24 stukken", GOOGLE_DAG_MAX_STUKKEN.ads_region_daily === 24 && Object.keys(GOOGLE_DAG_MAX_STUKKEN).join() === "ads_region_daily");
+  check("regio-inhaalslag: hoogstens 24 maandstukken per run, de nieuwste eerst", regio.length === 24 && regio[0].stuk.since === "2026-11-01" && regio[23].stuk.since === "2024-12-01", JSON.stringify(regio.map((g) => g.stuk.since)));
+  check("regio: op de vloer klaar (24 volle maanden + de lopende = 25 stukken), dus nog net onaf", plaf.find((u) => u.name === "ads_region_daily")?.onaf === true && r.stand.get("ads_region_daily")?.vanaf === "2024-12-01" && r.stand.get("ads_region_daily")?.tot === "2026-11-12");
   check("de andere tabellen draaien hun naloop gewoon", plaf.filter((u) => u.name !== "ads_region_daily").every((u) => u.success && !u.onaf) && r.gevraagd.some((g) => g.tabel === "ads_account_daily"));
   const zonder = wereld();
   await syncGoogleDagen(zonder.io, new Map(gevuld), "2026-11-12", "", ruim);
-  check("(zelftest) zonder plafond haalt de regio alle 37 maanden", zonder.gevraagd.filter((g) => g.tabel === "ads_region_daily").length === 37, String(zonder.gevraagd.filter((g) => g.tabel === "ads_region_daily").length));
+  check("zonder plafond haalt de regio tot de vloer: de lopende maand + 24 terug", zonder.gevraagd.filter((g) => g.tabel === "ads_region_daily").length === 25, String(zonder.gevraagd.filter((g) => g.tabel === "ads_region_daily").length));
+
+  // Een andere conversieselectie: account opnieuw vanaf de lopende maand, dan terug; land loopt gewoon door.
+  const s2 = wereld();
+  const oud = new Map<DagTabel, TabelStand>(DAG_TABELLEN.map((t) => [t, { vanaf: "2024-11-01", tot: "2026-11-11", selectie: "" }]));
+  await syncGoogleDagen(s2.io, oud, "2026-11-12", "9", 9_500);
+  check("selectie gewijzigd: account begint bij de lopende maand en gaat terug", s2.stand.get("ads_account_daily")?.selectie === "9" && (s2.stand.get("ads_account_daily")?.vanaf ?? "") >= "2026-01-01" && s2.stand.get("ads_account_daily")?.tot === "2026-11-12", JSON.stringify(s2.stand.get("ads_account_daily")));
+  check("selectie gewijzigd: landen houden hun opslag", s2.stand.get("ads_country_daily")?.vanaf === "2024-11-01");
 }
 
 function checkoutProef() {

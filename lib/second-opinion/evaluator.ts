@@ -9,6 +9,8 @@
  *   2. If Supabase is empty → fetch live from Google Ads API (for new leads)
  */
 
+import { volledigheidVoorAnalyse } from "@/lib/sync/volledigheid-lezen";
+import { databasisRedenVoorBronnen } from "@/lib/sync/volledigheid";
 import {
   AUTO_APPLY_GRENS, AUTO_APPLY_NIET_GEMETEN, AUTO_APPLY_VRAAG, AUTO_APPLY_VRAAG_GESCHIEDENIS, autoApplyBronZin, autoApplyDekkingZin,
   autoApplyLijst, autoApplyVensterTekst, autoApplyWijzigingenLijst, beoordeelAutoApply, type AutoApplyBewijs,
@@ -1954,6 +1956,17 @@ export async function runSecondOpinionAudit(
 
   await onPhase?.("evaluate_checks", `Auditchecks uitvoeren (${template.length} controlepunten)...`);
   const rows: AuditRowResult[] = template.map((row) => evaluateRow(row, ctx));
+  // De volledigheid (lib/sync/volledigheid.ts, besluit eigenaar 11 december 2026): bij "Niet beoordeeld" de precieze
+  // reden uit de tabellen (inhalen loopt, Google levert het niet, niet van toepassing, bewaarregel), zodat een
+  // controlepunt nooit stil op ontbrekende data rust. Zonder Google-sync (demo) of bij een leesfout: ongewijzigd.
+  const vol = await volledigheidVoorAnalyse(supabase, clientId, "second_opinion").catch(() => undefined);
+  if (vol) {
+    for (const r of rows) {
+      if (r.score !== "Niet beoordeeld") continue;
+      const reden = databasisRedenVoorBronnen(r.evidenceSources, vol.oordelen);
+      if (reden) r.comments = `${r.comments} Databasis: ${reden}.`;
+    }
+  }
   await onPhase?.("synthesize_findings", "Sectiescores en auditconclusie samenstellen...");
   const sectionSummaries = calculateAllSummaries(rows);
 

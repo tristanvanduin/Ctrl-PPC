@@ -62,9 +62,15 @@ export function googleStatusLabel(status: string): string {
   }
 }
 
-// ── De quota van Google (Explorer-toegang) ──────────────────────────────────
+// ── De quota van Google (Basic-toegang sinds 11 december 2026) ──────────────────────────────────
 //
-// Google Ads API met Explorer-toegang: 2.880 operaties per dag, per Google Cloud-project (niet per developer token:
+// BASIC (11 december 2026, melding van de eigenaar: de aanvraag voor Basic Access is goedgekeurd): 15.000 operaties per
+// dag, per Google Cloud-project ("Basic Access: 15,000 operations per day", developers.google.com/google-ads/api/docs/
+// api-policy/access-levels, gelezen 11 december 2026). Daarmee is open vraag A6 opgelost: zie BESTAANDE_KLANTEN_BINNEN_QUOTA.
+// Wat hieronder over Explorer staat, is de geschiedenis van de meting; de rekenregel (één verzoek is één operatie) en de
+// metingen blijven gelden.
+//
+// Tot 11 december 2026, Explorer-toegang: 2.880 operaties per dag, per Google Cloud-project (niet per developer token:
 // "API access levels are now managed per Google Cloud project", developers.google.com/google-ads/api/docs/api-policy/
 // access-levels; zie ook de kop van lib/sync/quotum.ts), dus voor het hele platform samen (docs open vraag A6).
 // Een operatie is één searchStream-verzoek (of één listAccessibleCustomers).
@@ -85,7 +91,8 @@ export function googleStatusLabel(status: string): string {
 // Naar boven afgerond op een tiental, plus 20%, plus een aangenomen 20 PMax-campagnes. Een echt account met
 // meer PMax-campagnes kost meer; dat staat als open vraag in de docs (live meten in de Cloud Console).
 
-export const GOOGLE_DAGQUOTA = 2880;
+/** Basic-toegang, sinds 11 december 2026 (was 2880 met Explorer-toegang). */
+export const GOOGLE_DAGQUOTA = 15_000;
 /**
  * T-AQ1 eist dat de meting hier niet boven komt. 219 tot 11 december 2026; de Auto-Apply-abonnementen (1 verzoek,
  * migratie 141) maken de bovengrens 220 (review K3). metMarge geeft voor 219 en 220 allebei 264: de som verandert niet.
@@ -141,7 +148,13 @@ export const LIJST_MAX_OPERATIES = 101;
  */
 export const MAX_ONTDEK_OPERATIES_PER_NACHT = 300;
 /**
- * Wat er na de syncs overdag (het dagplafond), de eerste syncs van de nacht en de ontdekking (lijsten plus
+ * Met Basic (15.000, 11 december 2026): 6 x 304 overdag + 14 x 304 eerste syncs + 300 ontdekking = 6.380, en
+ * (15.000 - 6.380) / 100 = 86 bestaande klanten. Open vraag A6 is daarmee opgelost (er staan er 29). De eenmalige
+ * inhaalslag van de dagopslag (nieuwste eerst, lib/sync/google-dagen.ts) kost ~160 maandstukken voor de dagtabellen
+ * plus ~530 voor de regio's (gemeten 11 december 2026 over 29 klanten), verdeeld over enkele nachten door het
+ * tijdbudget per klant; detail en historie kosten 0 (zelfde verzoeken, eerder begin).
+ *
+ * De geschiedenis (Explorer): wat er na de syncs overdag (het dagplafond), de eerste syncs van de nacht en de ontdekking (lijsten plus
  * kostenchecks) over is, gedeeld door een gewone nachtsync: zoveel bestaande Google-klanten passen er
  * platformbreed in de Explorer-quota. Met de conservatieve schatting (OPERATIES_PER_SYNC, 20 PMax-campagnes
  * aangenomen) is dat 1: het dagplafond van 6 (lib/sync/eerste-sync.ts) en 2 eerste syncs per dagsync nemen samen

@@ -270,7 +270,7 @@ function regels(metPortfolio: boolean): NepRegel[] {
     stroom("lijstkoppelingen", (q) => /FROM campaign_shared_set/.test(q), [
       { campaign: { name: "Search" }, sharedSet: { id: "2", name: "Merken" } },
     ]),
-    stroom("pmax-campagnes", (q) => /FROM campaign\b/.test(q) && /'PERFORMANCE_MAX'/.test(q) && !/accessible_bidding_strategy|segments\./.test(q), [{ campaign: { id: "9", name: "PMax" } }]),
+    stroom("pmax-campagnes", (q) => /SELECT campaign\.id, campaign\.name FROM campaign\b/.test(q) && /'PERFORMANCE_MAX'/.test(q), [{ campaign: { id: "9", name: "PMax" } }]),
     stroom("pmax-zoekcategorieen", (q) => /FROM campaign_search_term_insight/.test(q), [
       { campaignSearchTermInsight: { campaignId: "9", categoryLabel: "bank" }, metrics: { impressions: "900", clicks: "3", conversions: 0, conversionsValue: 0 } },
     ]),

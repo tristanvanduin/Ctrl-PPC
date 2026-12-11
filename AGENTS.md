@@ -585,6 +585,49 @@ paginaweergaven; de gebruiker zag daarna de ruwe 429.
 - Een gewijzigde conversieselectie (Instellingen) staat pas na de volgende sync in de cijfers: de sync schrijft de
   tabellen met de selectie. Het paneel zegt dat na het opslaan in één rustige regel; er wordt geen sync gepland.
 
+## Datavolledigheid van Google: geen "data ontbreekt" voor wat er staat
+
+Besluit eigenaar (11 december 2026): de hertest van de analyses komt pas "als de fix gemaakt is waardoor we geen excuses in
+de analyse kunnen hebben dat er data ontbreekt voor een volledig beeld". Google Ads API-toegang is sinds die dag **Basic**
+(15.000 operaties per dag, `GOOGLE_DAGQUOTA`; was Explorer 2.880). Gemeten die dag (alleen SELECT): de dagopslag liep voor
+20 van de 26 klanten maanden achter, het detail per maand stond op 15 maanden tegen 25 voor account en campagne, de
+videoplaatsingen stonden allemaal onder één maand, en `ads_dimension_availability` zei voor elke dataset "13 maanden".
+
+- **Dagopslag nieuwste eerst** (`lib/sync/google-dagen.ts`): eerst vooruit tot gisteren (per tabel, account en campagne
+  eerst), daarna terug tot 24 maanden (`GOOGLE_DAG_DIEPTE_MAANDEN`). Invariant: `[vanaf, tot]` in `google_dag_stand` is
+  doorlopend gevuld. Een andere conversieselectie begint opnieuw bij de lopende maand. Regio: 24 stukken per run. De
+  inhaalslag loopt binnen het tijdbudget per klant over enkele nachten (eenmalig ~160 + ~530 maandstukken over 29 klanten).
+- **Detail 24 maanden** (`DETAIL_GETTERS` in `lib/sync/wekelijkse-laag.ts`): dezelfde regel als de historie, met een eigen
+  stand `detailVan` (eenmalig inhalen op een gewone nacht, 0 operaties extra). De zoektermen NIET: hun bewaarregel (2
+  maanden, migratie 077/135, privacy 2.3 en 7) verlengen is een besluit over een bewaartermijn; dan eerst de migratie (als
+  bestand), dan privacy in beide talen, dan G7.
+- **Geen statusfilter** meer in de maandvragen over een venster (`campaign.status = 'ENABLED'` of `IN ('ENABLED','PAUSED')`):
+  gestopte en verwijderde campagnes hoorden in het detail; een gestopte PMax gaf lege PMax-tabellen. Momentopnamen
+  (instellingen, uitsluitingen, structuur) houden hun filter. Videoplaatsingen per maand (`segments.month`), de
+  PMax-zoekcategorieën voor elke PMax-campagne met vertoningen. `ads_dimension_availability` schrijft de maanden die echt
+  kwamen (geen "13 maanden" voor een momentopname). Toets: `lib/sync/__datavolledig_sync_test.ts`.
+- **De volledigheidscontrole** (`lib/sync/volledigheid.ts`, zuiver; lezer `lib/sync/volledigheid-lezen.ts`): per klant en
+  dataset verwacht tegen aanwezig, met als uitkomst volledig, account jonger, niet van toepassing, Google levert het niet
+  (met de vaste zin), bewaarregel, inhalen loopt of ophalen mislukt. Bron: de tabellen zelf en `google_dag_stand`, niet
+  `ads_dimension_availability`. Geen Google-sync (demo, toets) of een terugtest: niets (geen blok, geen poort).
+- **In de analyses** (weekly, biweekly en monthly van Google via `buildEnrichmentContext`, de Second Opinion): een blok
+  "Databasis" in de prompt; een AUTOMATISCHE run (`triggeredBy` cron) met een gat in een benodigde dataset (`BENODIGD`)
+  krijgt 409 en wacht; een handmatige run krijgt de regel "Nog niet compleet: ..." bovenaan; de tekstpoort
+  (`poortOntbreekt`) vervangt elke "data ontbreekt"-zin over iets dat er staat (of zonder dataset) door de regel uit de
+  Databasis; de Second Opinion zet bij "Niet beoordeeld" de reden erbij. Tegenvoorbeelden: `lib/sync/__volledigheid_test.ts`,
+  voeg er een toe als je een nieuwe vindt.
+
+**De controle draaien** (alleen lezen, NIET in `scripts/gates.sh`: hij zegt iets over de stand van de sync, niet over de code):
+
+```
+node scripts/check-datavolledig.mjs                  # alle Google-klanten met een sync
+node scripts/check-datavolledig.mjs --klant <id> --alles
+node scripts/check-datavolledig.mjs --json pad.json
+```
+
+Exit 0 volledig, 1 een gat (met klant en dataset), 3 niet gemeten. Draai hem na een nacht met de nieuwe sync en vóór de
+hertest van de analyses: pas bij 0 is er geen excuus meer.
+
 ## De browser-rookproef
 
 `scripts/rookproef.mjs` opent op 390 px elke hoofdpagina van de demo-klant: Vandaag, God View (demo en

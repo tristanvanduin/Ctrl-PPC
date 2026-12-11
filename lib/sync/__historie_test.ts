@@ -245,9 +245,16 @@ async function keten(): Promise<void> {
     while (dagIndex(new Date(wd)) !== W) wd += DAG;
     const n3 = await nacht(sb, nep, new Date(wd));
     const doel3 = historieStart(new Date(wd).toISOString().slice(0, 10));
+    // Sinds 11 december 2026 vraagt ook het detail (DETAIL_GETTERS) op de weekdag 24 maanden; de zoektermen niet.
     check("H2 weekdag: de drie historievragen over 24 maanden, de zoektermen over 14",
-      r(n3.res, MAANDLAAG)?.laag?.venster?.volledig === true && n3.vragen.filter((q) => lang(q, doel3)).length === 3 && n3.vragen.filter(isZoekterm).every((q) => van(q) === n3.res.dateRangeStart && van(q) > doel3),
+      r(n3.res, MAANDLAAG)?.laag?.venster?.volledig === true && n3.vragen.filter((q) => lang(q, doel3) && isHistorieVraag(q)).length === 3 && n3.vragen.filter(isZoekterm).every((q) => van(q) === n3.res.dateRangeStart && van(q) > doel3),
       JSON.stringify(n3.vragen.filter((q) => lang(q, doel3)).map((q) => q.slice(0, 80))));
+    // De beschikbaarheid is eerlijk (11 december 2026): een momentopname of de wijzigingsgeschiedenis krijgt geen
+    // "13 maanden vanaf startDate" meer, een maandtabel de maanden die echt kwamen.
+    const dimW = (naam: string) => (sb.tables.ads_dimension_availability ?? []).find((x) => x.dimension === naam);
+    check("H2b weekdag: campagne-instellingen en wijzigingen zonder maandreeks (geen 13 maanden)",
+      !!dimW("campaign_metadata") && !!dimW("change_history") && dimW("campaign_metadata")?.months_available == null && dimW("campaign_metadata")?.earliest_month == null && dimW("change_history")?.months_available == null,
+      JSON.stringify([dimW("campaign_metadata"), dimW("change_history")]));
   }
 
   // ── H3: de inhaalvraag mislukt ──
@@ -329,9 +336,15 @@ async function keten(): Promise<void> {
     let wd = Date.UTC(2026, 11, 14, 8, 20);
     while (dagIndex(new Date(wd)) !== W) wd += DAG;
     const n2 = await nacht(sb, nep, new Date(wd), { oud: true });
-    check("H6 weekdag: beide productdatasets geslaagd, geen peilvraag",
-      r(n2.res, MAANDLAAG)?.laag?.venster?.volledig === true && r(n2.res, "ads_product_performance_monthly")?.success === true && r(n2.res, "google_ads_product_performance")?.success === true && peil(n2.vragen) === 0,
-      JSON.stringify([r(n2.res, "ads_product_performance_monthly"), peil(n2.vragen)]));
+    // Sinds 11 december 2026 vraagt de productvraag op de weekdag ook 24 maanden (het detail, DETAIL_GETTERS), dus de toets
+    // ziet nu terecht de oude Shopping-campagne: zelfde venster als de vraag. De nep geeft geen productrijen, dus "leeg
+    // terwijl er kosten waren" met de peilvraag, precies zoals bij een korte nacht met een recente campagne.
+    const doelWd = historieStart(new Date(wd).toISOString().slice(0, 10));
+    const productVragen = n2.vragen.filter((q) => /FROM shopping_performance_view/.test(q) && /segments\.product_item_id/.test(q));
+    check("H6 weekdag: de productvraag en de producttoets kijken even ver terug (24 maanden)",
+      r(n2.res, MAANDLAAG)?.laag?.venster?.volledig === true && productVragen.length > 0 && productVragen.every((q) => van(q) === doelWd)
+        && r(n2.res, "ads_product_performance_monthly")?.success === false && peil(n2.vragen) === 1,
+      JSON.stringify([r(n2.res, "ads_product_performance_monthly"), peil(n2.vragen), productVragen.map(van)]));
   }
 
   // ── H7: de accountlijst wordt uitgevouwen over de campagnes van 14 maanden, ook op een 24-maandennacht (punt 4) ──

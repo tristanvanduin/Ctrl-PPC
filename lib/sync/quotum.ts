@@ -9,6 +9,16 @@
 // en de andere 26 accounts draaiden toch allemaal door: 26 failed-runs, elk met dezelfde 429, en een
 // statusrij per klant die "laatste sync mislukt" zei alsof er iets met de koppeling was.
 //
+// BASIC SINDS 11 DECEMBER 2026: 15.000 operaties per dag (was Explorer, 2.880; GOOGLE_DAGQUOTA in
+// lib/tenancy/google-accountkeuze-tekst.ts). Wat hieronder over 2.880 staat, is de geschiedenis; de rekenregel en de
+// metingen blijven. De datavolledigheid van die dag (besluit eigenaar: "geen excuses in de analyse dat er data
+// ontbreekt"): het detail per maand 24 maanden (lib/sync/wekelijkse-laag.ts, DETAIL_GETTERS) kost 0 operaties; de
+// dagopslag nieuwste eerst tot 24 maanden terug (lib/sync/google-dagen.ts) kost eenmalig ~160 maandstukken voor de
+// dagtabellen en ~530 voor de regio's over 29 klanten (gemeten 11 december 2026 met een SELECT op google_dag_stand),
+// verdeeld over enkele nachten door het tijdbudget per klant (GOOGLE_DAG_BUDGET_MS) en het regioplafond (24 per run);
+// daarna 10 per klant per nacht zoals voorheen. De PMax-zoekcategorieën vragen nu de campagnes met vertoningen in
+// de opgehaalde maanden, ook gestopte (+2 per zo'n campagne). De videoplaatsingen per maand: 0 extra.
+//
 // DE BRON. Het quotum hoort bij het Cloud-project, niet bij een bureau of een klantaccount: "API access
 // levels are now managed per Google Cloud project", Explorer 2.880 operaties per dag voor productie-
 // accounts, voor alle bureaus samen (developers.google.com/google-ads/api/docs/api-policy/access-levels,
