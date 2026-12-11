@@ -6,6 +6,7 @@ import { Lightbulb, ChevronDown, ChevronUp } from "lucide-react";
 import { useClientHistoricalData, useClientDataState, useForecast } from "@/lib/client-data-provider";
 import { computeForecast, type ClientForecast } from "@/lib/forecast";
 import { budgetCpaNaam } from "@/lib/forecast-format";
+import { budgetGeschat } from "@/lib/pacing/budget-status";
 import { getClientSettings } from "@/lib/client-settings";
 import { dbSelect } from "@/lib/data-access/client-read";
 import type { ImpressionShareData } from "@/lib/use-client-data";
@@ -69,6 +70,11 @@ export function generateRecommendations(forecast: ClientForecast, clientId: stri
   // budget op basis van de CPA tot dat duidelijk is" (Conversiemeting). Dit advies rekent met juist
   // die CPA ("Bij de huidige CPA van € 25 levert dit 48 extra conversies"), dus het wacht ook.
   const metingOnzeker = cpaT.zonderConversies.length > 0;
+  // Overbesteding: de prognose ligt meer dan 5% boven het jaarbudget. Dan vraagt geen enkel advies om
+  // meer uitgave (review 11 december 2026: "CPA-kans" en "Bereik uitbreiden" deden dat nog, naast
+  // "meer budget is niet de oplossing"). Het budget kan een schatting zijn; dan zegt de zin dat.
+  const overbesteed = spendDiff > 5;
+  const jaarbudgetNaam = budgetGeschat(forecast.doelHerkomst?.adSpend) ? "het geschatte jaarbudget" : "het jaarbudget";
   if (budget.behindTarget && spendDiff < -5 && !metingOnzeker) {
     recs.push({
       priority: "high",
@@ -80,12 +86,11 @@ export function generateRecommendations(forecast: ClientForecast, clientId: stri
   // "Nagenoeg op schema" alleen binnen 5%: hier stond die zin ook bij een prognose van +37% op het jaarbudget,
   // naast Pacing "Boven geschat jaarbudget" (ronde op een echte klant, 11 december 2026).
   if (budget.behindTarget && spendDiff >= -5) {
-    const boven = spendDiff > 5;
     recs.push({
       priority: "high",
       source: "Efficiëntie verbeteren",
-      text: `${boven
-        ? `Er gaat al meer budget op dan gepland (prognose +${Math.round(spendDiff)}% op het jaarbudget), maar de resultaten lopen achter: meer budget is niet de oplossing.`
+      text: `${overbesteed
+        ? `Er gaat al meer budget op dan gepland (prognose +${Math.round(spendDiff)}% op ${jaarbudgetNaam}), maar de resultaten lopen achter: meer budget is niet de oplossing.`
         : "Budget is nagenoeg op schema maar resultaten lopen achter."} Focus op efficiëntie: (1) Zoektermrapporten opschonen — verwijder irrelevante zoekopdrachten, (2) Biedstrategieën evalueren — overweeg switch naar tROAS of tCPA, (3) Landingspagina's testen — is de conversieratio competitief?`,
     });
   }
@@ -132,7 +137,9 @@ export function generateRecommendations(forecast: ClientForecast, clientId: stri
     recs.push({
       priority: "medium",
       source: "CPA-kans",
-      text: `CPA daalt (${Math.round(Math.abs(cpaTrend))}% daling) — efficiency verbetert. Dit is het ideale moment om budget te verhogen: je krijgt meer conversies per euro. Overweeg ${Math.round(Math.abs(cpaTrend))}% budget verhoging om het volume-tekort in te halen.`,
+      text: overbesteed
+        ? `CPA daalt (${Math.round(Math.abs(cpaTrend))}% daling) — efficiency verbetert. Er gaat al meer uit dan ${jaarbudgetNaam} (prognose +${Math.round(spendDiff)}%), dus geen budgetverhoging: verschuif budget binnen het account naar de campagnes waar de CPA daalt.`
+        : `CPA daalt (${Math.round(Math.abs(cpaTrend))}% daling) — efficiency verbetert. Dit is het ideale moment om budget te verhogen: je krijgt meer conversies per euro. Overweeg ${Math.round(Math.abs(cpaTrend))}% budget verhoging om het volume-tekort in te halen.`,
     });
   }
 
@@ -233,7 +240,16 @@ export function generateRecommendations(forecast: ClientForecast, clientId: stri
     }
 
     // Budget underutilization → expand reach
-    if (underutilized.length > 0) {
+    // Bij overbesteding geen Broad Match en geen bredere targeting (dat is meer uitgave), maar het dagbudget
+    // dat niet opgaat inzetten waar het wel rendeert.
+    if (underutilized.length > 0 && overbesteed) {
+      const topUnder = underutilized[0];
+      recs.push({
+        priority: "medium",
+        source: "Dagbudget herverdelen",
+        text: `"${topUnder.campaignName}" benut slechts ${Math.round(topUnder.budgetUtilization * 100)}% van het dagbudget, terwijl het account al boven ${jaarbudgetNaam} uitkomt (prognose +${Math.round(spendDiff)}%). Breid het bereik hier niet uit: verlaag het dagbudget naar wat de campagne werkelijk besteedt, of verschuif het naar een campagne met een lagere CPA.`,
+      });
+    } else if (underutilized.length > 0) {
       const topUnder = underutilized[0];
       recs.push({
         priority: "medium",

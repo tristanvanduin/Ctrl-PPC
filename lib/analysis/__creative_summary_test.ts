@@ -93,5 +93,16 @@ console.log("notatie en de schaalregel (ronde op een echte klant, 11 december 20
   assert(!!r && r.detail.includes("4,5 conversies"), `conversies zoals op de kaart (4,5, niet 5): ${r?.detail}`);
 }
 
+console.log("valuta als parameter (review 11 december 2026: geen vast euroteken):");
+{
+  const rows = [c("A", { cost: 1250, conversions: 0 }), c("B", { cost: 300 })];
+  const usd = summarizeCreatives(rows, "USD");
+  assert(!usd.summaryText.includes("€") && usd.summaryText.includes("$"), `USD-account zonder euroteken: ${usd.summaryText}`);
+  assert(!usd.recommendations.some((r) => r.detail.includes("€")), "ook de aanbevelingen zonder euroteken");
+  const onbekend = summarizeCreatives(rows, null);
+  assert(!/[€$]/.test(onbekend.summaryText), `onbekende valuta: geen teken: ${onbekend.summaryText}`);
+  assert(summarizeCreatives(rows).summaryText === summarizeCreatives(rows, "EUR").summaryText, "zonder valuta: EUR, zoals de kaarten erboven");
+}
+
 if (failed > 0) { console.error(`\n${failed} assertie(s) gefaald`); process.exit(1); }
 console.log("\nalle creative-summary-tests geslaagd");

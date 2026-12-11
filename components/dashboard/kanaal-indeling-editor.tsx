@@ -46,7 +46,7 @@ import type { IndelingRechten } from "@/lib/indeling/antwoord";
 import { TOEVOEG_KOP_ID, VAST_UITLEG, type PaneelStap } from "@/lib/indeling/pagina-aanpassen";
 import type { SjabloonId } from "@/lib/benchmark/sjabloon-voorstel";
 import type { BlokInstelling, DashboardIndeling } from "@/lib/indeling/sjablonen";
-import { moetSjabloonOpslaan, sjabloonOpslag, type SjabloonEffect } from "@/lib/indeling/kanaal-sjabloon";
+import { moetSjabloonOpslaan, sjabloonKiesbaar, sjabloonOpslag, type SjabloonEffect } from "@/lib/indeling/kanaal-sjabloon";
 import { SjabloonKeuze } from "./sjabloon-keuze";
 import {
   ANNULEER_KLASSE, BlokMenu, DoelKeuze, Groepkop, KlantZietSchakelaar, PaneelKop, PaneelUitleg, PRIMAIR_KLASSE, Stap, TERUG_KLASSE, ToevoegRij,
@@ -160,7 +160,7 @@ export function KanaalIndelingEditor({ clientId, klantNaam, kanaal, weergave, be
   // Eerst het sjabloon van de klant (alleen als er een ander gekozen is), met dezelfde opslag als de
   // Overzicht-editor; lukt dat niet, dan niets van dit tabblad. Daarna het gewone opslaan hierboven.
   const opslaanMetSjabloon = async () => {
-    if (sjabloon && doel === "klant" && moetSjabloonOpslaan(gekozenSjabloon, sjabloon.huidig)) {
+    if (sjabloon && doel === "klant" && sjabloonKiesbaar(sjabloon.effect ?? "overzicht-en-woorden") && moetSjabloonOpslaan(gekozenSjabloon, sjabloon.huidig)) {
       const v = sjabloonOpslag(gekozenSjabloon, weergave, sjabloon.bureau);
       if (!v.ok) { setFout(v.fout); return; }
       setBezig(true);
@@ -264,7 +264,7 @@ export function KanaalIndelingEditor({ clientId, klantNaam, kanaal, weergave, be
         </p>
 
         {metSjabloon && sjabloon && (
-          <Stap kopId="stap-sjabloon" titel="1 · Kies een sjabloon"
+          <Stap kopId="stap-sjabloon" titel={sjabloonKiesbaar(sjabloon.effect ?? "overzicht-en-woorden") ? "1 · Kies een sjabloon" : "1 · Sjabloon"}
             uitleg={{ label: "Uitleg bij het sjabloon", tekst: (sjabloon.effect ?? "overzicht-en-woorden") === "overzicht-en-woorden"
               ? "Het sjabloon bepaalt de opbouw van het Overzicht en de woorden in de kerncijfers (omzet, leads of conversies). Het geldt voor de hele klant; de blokken hieronder zijn alleen van dit tabblad."
               : "Het sjabloon bepaalt de opbouw van het tabblad Alle kanalen en de woorden in de kerncijfers (omzet, leads of conversies). Deze klant heeft één kanaal: de blokken hieronder zijn wat hij ziet." }}>

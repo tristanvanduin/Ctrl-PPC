@@ -46,6 +46,7 @@ import { resolveChannelConversionConfig } from "../analysis/channel-conversion-c
 import { bouwPeriodeBlokken, CampagneTabellenPeriode, CampaignsPerChannel } from "../../components/dashboard/campaigns-per-channel";
 import { ChannelCampaignTable } from "../../components/dashboard/channel-campaign-table";
 import { CampaignTable, CampagneTabelGoogle, campagnesMetStructuur } from "../../components/dashboard/campaign-table";
+import { buitenInkorting, metRijenBuitenInkorting } from "../../components/dashboard/stille-rijen";
 import { telDagPeriode } from "../period/dag-telling";
 import { kanaalTotalenUitDagTelling } from "../cross-channel/kanaal-maandrijen";
 import { laadKanaal } from "./use-campagne-periode";
@@ -534,6 +535,24 @@ console.log("12. De Google-tabel: de periode per dag, de structuur erbij, dezelf
     check("de knop noemt de rest: Toon nog 10 campagnes", veel.includes("Toon nog 10 campagnes"));
     check("de totaalrij telt alle dertig", veel.includes("Totaal (30)") && veel.includes(`>${30}<`) );
     check("een vaste kop voor de kaarthoogtemeting", veel.includes('<h3 class="sr-only">Campagnetabel</h3>'));
+  }
+  // Review 11 december 2026: de inkorting kwam na splitsStil, dus gestopte campagnes (weinig of geen kosten,
+  // bewust zichtbaar volgens B2) stonden achter de twintig duurste en waren standaard niet te zien.
+  {
+    const actieveRijen = Array.from({ length: 25 }, (_, i) => rij(`a${i}`, `Actief ${String(i).padStart(2, "0")}`, "2026-10-06", 100 + i, 1));
+    const actiefNu = telCampagnes({ start: "2026-10-05", eind: "2026-10-25" }, { kanaal: "google", dagen: actieveRijen, maanden: [], eersteDag: "2026-01-01", bronStart: "2026-01-01" });
+    const toenRijen = [...actieveRijen.map((r) => ({ ...r, date: "2026-09-06" })), ...[0, 1, 2].map((i) => rij(`g${i}`, `Gestopt ${i}`, "2026-09-06", 50, 1))];
+    const actiefToen = telCampagnes({ start: "2026-09-05", eind: "2026-09-25" }, { kanaal: "google", dagen: toenRijen, maanden: [], eersteDag: "2026-01-01", bronStart: "2026-01-01" });
+    const vg = vergelijkCampagnes(actiefNu, actiefToen);
+    const html2 = renderToStaticMarkup(createElement(CampagneTabelGoogle, { campagnes: campagnesMetStructuur(vg.regels, []), nu: actiefNu, metVergelijking: true, reden: vg.reden, vergelijkLabel: "De vorige periode" }));
+    const body2 = html2.slice(html2.indexOf("<tbody"), html2.indexOf("</tbody>"));
+    check("25 actieve en 3 gestopte: de gestopte staan open, onder de twintig", [0, 1, 2].every((i) => body2.includes(`Gestopt ${i}`)) && (body2.match(/<tr/g) ?? []).length === 23,
+      `${(body2.match(/<tr/g) ?? []).length} rijen, gestopt: ${[0, 1, 2].filter((i) => body2.includes(`Gestopt ${i}`)).join(",")}`);
+    check("en de knop telt alleen de ingekorte actieve: Toon nog 5 campagnes", html2.includes("Toon nog 5 campagnes"));
+    const stil = { spend: 0, impressions: 0, conversions: 0 };
+    check("stille rijen buiten de inkorting alleen als ze open staan", buitenInkorting(stil, true, false) && !buitenInkorting(stil, false, false) && buitenInkorting({ spend: 5 }, false, true));
+    check("uitgeklapt: alles in de oorspronkelijke volgorde", metRijenBuitenInkorting([1, 2, 3], [1], true, (x) => x === 3).join() === "1,2,3"
+      && metRijenBuitenInkorting([1, 2, 3], [1], false, (x) => x === 3).join() === "1,3");
   }
   // Het Google-subtabblad geeft de schakelaar door.
   const gv = readFileSync(join(process.cwd(), "components/dashboard/google-view.tsx"), "utf8");

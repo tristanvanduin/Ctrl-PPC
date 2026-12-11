@@ -14,7 +14,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { SJABLOON_IDS, SJABLOON_LABEL } from "../benchmark/sjabloon-voorstel";
 import { conceptAlsIndeling, kiesSjabloonVoor, lijstDoel, opslagActie } from "./editor-staat";
 import { valideerIndeling } from "./valideer";
-import { moetSjabloonOpslaan, sjabloonEffectOpKanaal, sjabloonOpslag, type SjabloonEffect } from "./kanaal-sjabloon";
+import { moetSjabloonOpslaan, sjabloonEffectOpKanaal, sjabloonKiesbaar, sjabloonOpslag, type SjabloonEffect } from "./kanaal-sjabloon";
 import type { DashboardIndeling } from "./sjablonen";
 import { KanaalIndelingEditor } from "../../components/dashboard/kanaal-indeling-editor";
 
@@ -55,7 +55,7 @@ console.log("O dezelfde opslag");
 
   const dash = zonderCommentaar(lees("components/dashboard/client-dashboard.tsx"));
   check("O3 beide editors krijgen dezelfde slaOp (useIndeling().slaOp)", /<IndelingEditor[\s\S]*?slaOp=\{indeling\.slaOp\}/.test(dash)
-    && /<KanaalIndelingEditor[\s\S]*?sjabloon=\{magAanpassen \? \{ huidig: geldendeIndeling\.indeling\.sjabloon, bureau: indeling\.bureauIndeling, slaOp: indeling\.slaOp(?:, effect: [^}]+\}\))? \} : undefined\}/.test(dash));
+    && /<KanaalIndelingEditor[\s\S]*?sjabloon=\{magAanpassen \? \{ huidig: geldendeIndeling\.indeling\.sjabloon, bureau: indeling\.bureauIndeling, slaOp: indeling\.slaOp(?:, effect: (?:kanaalSjabloonEffect|[^}]+\}\)))? \} : undefined\}/.test(dash));
   check("O4 ... met hetzelfde huidige sjabloon als de Overzicht-editor (begin = geldendeIndeling.indeling)", /<IndelingEditor[\s\S]*?begin=\{geldendeIndeling\.indeling\}/.test(dash));
   const editor = zonderCommentaar(lees("components/dashboard/kanaal-indeling-editor.tsx"));
   check("O5 de kanaaleditor schrijft via sjabloonOpslag en sjabloon.slaOp", /const v = sjabloonOpslag\(gekozenSjabloon, weergave, sjabloon\.bureau\);/.test(editor)
@@ -72,7 +72,7 @@ console.log("W wanneer");
   const handler = editor.slice(editor.indexOf("const opslaanMetSjabloon = async () => {"), editor.indexOf("async function terugNaarStandaard()"));
   check("W4 eerst het sjabloon, bij een fout stoppen, dan het gewone opslaan", handler.indexOf("sjabloon.slaOp(") > 0 && handler.indexOf("if (melding) { setFout(melding); return; }") > handler.indexOf("sjabloon.slaOp(")
     && handler.indexOf("await opslaan();") > handler.indexOf("if (melding)"));
-  check("W5 alleen voor de klant, niet als bureaustandaard", /if \(sjabloon && doel === "klant" && moetSjabloonOpslaan\(gekozenSjabloon, sjabloon\.huidig\)\)/.test(handler)
+  check("W5 alleen voor de klant, niet als bureaustandaard", /if \(sjabloon && doel === "klant" && (?:sjabloonKiesbaar\([^)]*\) && )?moetSjabloonOpslaan\(gekozenSjabloon, sjabloon\.huidig\)\)/.test(handler)
     && /const metSjabloon = sjabloon !== undefined && doel === "klant";/.test(editor));
   check("W6 de knop Opslaan roept opslaanMetSjabloon aan", /onClick=\{opslaanMetSjabloon\}/.test(editor) && !/onClick=\{opslaan\}/.test(editor));
 }
@@ -125,7 +125,19 @@ console.log("E het effect bij één kanaal");
   check("E6 zonder effect: de zin van altijd", editor(undefined).includes("geldt voor de hele klant, niet alleen voor dit tabblad"));
   const dash = lees("components/dashboard/client-dashboard.tsx");
   check("E7 het dashboard geeft het effect mee, uit het aantal kanalen en de omzet",
-    /effect: sjabloonEffectOpKanaal\(\{ eenKanaal: kanalen\?\.length === 1, heeftOmzet: indeling\.heeftOmzet \}\)/.test(dash));
+    /kanaalSjabloonEffect = sjabloonEffectOpKanaal\(\{ eenKanaal: kanalen\?\.length === 1, heeftOmzet: indeling\.heeftOmzet \}\)/.test(dash)
+    && dash.includes("effect: kanaalSjabloonEffect }"));
+  // Review 11 december 2026: de editor liet een sjabloon opslaan waarvan hij zelf zei dat het niets doet,
+  // en de weergaveregel noemde een sjabloon dat op de pagina niet terug te zien is. Het ontwerpbesluit
+  // (welke kanaalblokken bij welk sjabloon) ligt bij de eigenaar; tot dan geen keuze bij niets-zichtbaar.
+  check("E8 niets zichtbaars: geen kaartjes en geen keuzelijst, wel de uitleg",
+    !niets.includes("data-sjabloon-kaart") && !niets.includes("data-sjabloon-keuze") && niets.includes("1 · Sjabloon") && !niets.includes("Kies een sjabloon"));
+  check("E9 met effect blijven de kaartjes", editor("alleen-woorden").includes("data-sjabloon-kaart") && editor("overzicht-en-woorden").includes("Kies een sjabloon"));
+  check("E10 kiesbaar alleen met zichtbaar effect", !sjabloonKiesbaar("niets-zichtbaar") && sjabloonKiesbaar("alleen-woorden") && sjabloonKiesbaar("overzicht-en-woorden"));
+  check("E11 de weergaveregel noemt geen sjabloon dat niets zichtbaars doet",
+    /sjabloon: kanalen\?\.length === 1 && kanaalSjabloonEffect !== "niets-zichtbaar" \? geldendeIndeling\.indeling\.sjabloon : null/.test(dash));
+  const editorBron = lees("components/dashboard/kanaal-indeling-editor.tsx");
+  check("E12 opslaan schrijft geen sjabloon als het niet kiesbaar is", /sjabloonKiesbaar\(sjabloon\.effect \?\? "overzicht-en-woorden"\) && moetSjabloonOpslaan/.test(editorBron));
 }
 
 console.log(`\n${passed} geslaagd, ${failed} gefaald`);

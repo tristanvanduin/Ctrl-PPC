@@ -6,7 +6,7 @@
 
 import { SJABLOON_IDS, SJABLOON_LABEL, isSjabloonId, type SjabloonId } from "@/lib/benchmark/sjabloon-voorstel";
 import { SJABLOON_UITLEG } from "@/lib/indeling/sjablonen";
-import { sjabloonEffectZin, type SjabloonEffect } from "@/lib/indeling/kanaal-sjabloon";
+import { sjabloonEffectZin, sjabloonKiesbaar, type SjabloonEffect } from "@/lib/indeling/kanaal-sjabloon";
 
 export function SjabloonKeuze({ huidig, gekozen, onKies, effect = "overzicht-en-woorden" }: {
   /** Het sjabloon dat nu voor de klant geldt. */
@@ -18,6 +18,14 @@ export function SjabloonKeuze({ huidig, gekozen, onKies, effect = "overzicht-en-
   effect?: SjabloonEffect;
 }) {
   const actief = gekozen ?? huidig;
+  const zin = (
+    <p data-sjabloon-hele-klant data-sjabloon-effect={effect} className="text-micro text-muted-foreground">
+      {sjabloonEffectZin(effect, gekozen !== null && gekozen !== huidig ? SJABLOON_LABEL[gekozen] : null)}
+    </p>
+  );
+  // Doet een sjabloon hier niets zichtbaars, dan geen kaartjes en geen keuzelijst: alleen de uitleg
+  // (sjabloonKiesbaar). Er valt dan ook niets te kiezen en dus niets op te slaan.
+  if (!sjabloonKiesbaar(effect)) return zin;
   return (
     <>
       <div className="hidden grid-cols-2 gap-2 sm:grid">
@@ -42,9 +50,7 @@ export function SjabloonKeuze({ huidig, gekozen, onKies, effect = "overzicht-en-
         </select>
         <p className="rounded-[10px] bg-brand-blue/10 px-3 py-2 text-micro text-brand-gray">{SJABLOON_UITLEG[actief]}</p>
       </div>
-      <p data-sjabloon-hele-klant data-sjabloon-effect={effect} className="text-micro text-muted-foreground">
-        {sjabloonEffectZin(effect, gekozen !== null && gekozen !== huidig ? SJABLOON_LABEL[gekozen] : null)}
-      </p>
+      {zin}
     </>
   );
 }

@@ -140,7 +140,9 @@ export function computeSearchScorecard(
 
   // ── 3. CONVERSION EFFICIENCY (20pt) ──
   // Ratio van sommen met een minimumvolume (cpaTrendUitMaanden), niet het gemiddelde van maand-CPA's.
-  const cpa = cpaFactorTekst(cpaTrendUitMaanden(maanden));
+  // De scope in de tekst (review 11 december 2026): naast "CPA daalde ... heel account" op het Overzicht las
+  // een stijging hier als een tegenspraak; deze trend telt alleen de Search-campagnes.
+  const cpa = cpaFactorTekst(cpaTrendUitMaanden(maanden), "Search-campagnes");
   factors.push({
     name: "Conversion Efficiency",
     score: cpa.beoordeeld ? trendScoreDalendIsGoed(cpa.pct) : 0,

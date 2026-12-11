@@ -49,6 +49,11 @@ export interface GeoKanaalBron {
   maanden?: readonly GeoDagRij[] | null;
   /** Rijen die niet naar een land of staat te vertalen waren: geteld, niet stil weggelaten. */
   onbekend?: number;
+  /** De dagen in het venster waarop het kanaal zelf liep (kosten of vertoningen in zijn
+   *  accountdagrijen; op de statenkaart: dagen met Amerikaans verkeer). Daartegen wordt een gat aan
+   *  het eind gelegd: landrijen die ophouden omdat het kanaal stopte, zijn geen gat. Undefined of
+   *  null: onbekend, dan telt elke dag tot het einde van de periode als een dag waarop het liep. */
+  actieveDagen?: readonly Dag[] | null;
 }
 
 export interface GeoKanaalTelling {
@@ -88,13 +93,35 @@ function laatsteDagIn(rijen: readonly GeoDagRij[], deel: DagPeriode): Dag | null
   return laatste;
 }
 
-/** De zin als de dagrijen vóór het einde van `deel` ophouden; null als ze (op de marge na) doorlopen. */
-export function gatAanHetEind(naam: string, rijen: readonly GeoDagRij[], deel: DagPeriode): string | null {
+/**
+ * De laatste dag in `deel` waarop het kanaal liep: de laatste actieve dag als die bekend is (null als
+ * het kanaal in `deel` niet liep), anders het einde van `deel`.
+ */
+function laatsteActieveDag(actief: readonly Dag[] | null | undefined, deel: DagPeriode): Dag | null {
+  if (actief == null) return deel.eind;
+  let laatste: Dag | null = null;
+  for (const d of actief) if (dagIn(d, deel) && (laatste === null || d > laatste)) laatste = d;
+  return laatste;
+}
+
+/**
+ * De zin als de dagrijen vóór het einde van `deel` ophouden terwijl het kanaal nog liep; null als ze
+ * (op de marge na) doorlopen, of als het kanaal zelf ook stopte.
+ *
+ * WAAROM DE ACTIEVE DAGEN (review 11 december 2026). Afgeleid uit alleen de landrijen zei de kaart
+ * bij een kanaal dat in juni stopte (of een Google-account dat de laatste week gepauzeerd stond, of
+ * Amerikaans verkeer dat stopte terwijl andere landen doorliepen) dat "de dagen daarna ontbreken", en
+ * viel dat kanaal buiten de verandering. Er ontbrak niets: er was geen verkeer.
+ */
+export function gatAanHetEind(naam: string, rijen: readonly GeoDagRij[], deel: DagPeriode, actief?: readonly Dag[] | null): string | null {
   const laatste = laatsteDagIn(rijen, deel);
   if (laatste === null) return null; // geen enkele rij: dat zegt de opmerking "geen landdata" al
-  const ontbreekt = aantalDagen({ start: laatste, eind: deel.eind }) - 1;
+  const liepTot = laatsteActieveDag(actief, deel);
+  if (liepTot === null || liepTot <= laatste) return null;
+  const ontbreekt = aantalDagen({ start: laatste, eind: liepTot }) - 1;
   if (ontbreekt <= GEO_GAT_MARGE_DAGEN) return null;
-  return `${naam} heeft landdata per dag tot en met ${formatDag(laatste)}; de dagen daarna tot en met ${formatDag(deel.eind)} ontbreken, dus deze cijfers dekken maar een deel van de periode.`;
+  const tot = liepTot === deel.eind ? `tot en met ${formatDag(deel.eind)}` : `tot en met ${formatDag(liepTot)} (zolang het kanaal liep)`;
+  return `${naam} heeft landdata per dag tot en met ${formatDag(laatste)}; de dagen daarna ${tot} ontbreken, dus deze cijfers dekken maar een deel van de periode.`;
 }
 
 /** Som per code. Ratio's komen later uit deze totalen, nooit uit een gemiddelde van dagwaarden. */
@@ -136,7 +163,7 @@ export function telGeoKanaal(p: DagPeriode, bron: GeoKanaalBron): GeoKanaalTelli
       return { kanaal: bron.kanaal, rows: [], label: null, exact: true, opmerking: `${naam} heeft geen landdata.${onbekend}` };
     }
     const rows = somPerCode(bron.dagen.filter((r) => dagIn(r.date.slice(0, 10), p)));
-    const gat = rows.length ? gatAanHetEind(naam, bron.dagen, p) : null;
+    const gat = rows.length ? gatAanHetEind(naam, bron.dagen, p, bron.actieveDagen) : null;
     return {
       kanaal: bron.kanaal, rows, label: null, exact: true,
       opmerking: rows.length ? (`${gat ?? ""}${onbekend}`.trim() || null) : `${naam} heeft geen landdata in ${formatDagPeriode(p)}.${onbekend}`,
@@ -160,8 +187,9 @@ export function telGeoKanaal(p: DagPeriode, bron: GeoKanaalBron): GeoKanaalTelli
   let gat: string | null = null;
   if (split.dagDeel) {
     const dagRijen = bron.dagen ?? [];
-    gat = gatAanHetEind(naam, dagRijen, split.dagDeel);
-    if (!gat && delen.length > 0 && laatsteDagIn(dagRijen, split.dagDeel) === null) {
+    gat = gatAanHetEind(naam, dagRijen, split.dagDeel, bron.actieveDagen);
+    if (!gat && delen.length > 0 && laatsteDagIn(dagRijen, split.dagDeel) === null
+      && laatsteActieveDag(bron.actieveDagen, split.dagDeel) !== null) {
       gat = `${naam} heeft geen landdata per dag in ${formatDagPeriode(split.dagDeel)}, dus deze cijfers dekken maar een deel van de periode.`;
     }
   }

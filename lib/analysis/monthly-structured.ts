@@ -6,7 +6,7 @@ import type {
   SopCoverage,
 } from "@/lib/analysis/canonicalize";
 import { OWNER_TEAM } from "@/lib/branding/brand";
-import { kapAfOpWoord } from "@/lib/util/tekst";
+import { kapAfOpWoord, TAAKTITEL_MAX } from "@/lib/util/tekst";
 import type { Owner } from "@/lib/schema/analysis-schema";
 import {
   actionFamilyFromIssueCluster,
@@ -3042,8 +3042,9 @@ function buildTasksFromRecommendations(recommendations: ThreadRecommendation[]):
           : index === 0
             ? "high"
             : "medium";
-      // Op een woordgrens met "…", niet hard op 80 tekens (ronde 11 december 2026: "… voordat bied-").
-      const title = kapAfOpWoord(`${strategyLabel(strategy.mode, strategy.evidence_level)}: ${strategy.action}`, 80);
+      // Op een woordgrens met "…", niet hard op 80 tekens (ronde 11 december 2026: "… voordat bied-"), en op
+      // TAAKTITEL_MAX (79): zo is een nieuwe titel nooit precies 80 en kapt schoneTitel hem niet nog eens af.
+      const title = kapAfOpWoord(`${strategyLabel(strategy.mode, strategy.evidence_level)}: ${strategy.action}`, TAAKTITEL_MAX);
       const validationMetric = strategy.validation_metric || recommendation.measurement_metric;
       const validationCondition = strategy.validation_condition || `Valideer binnen ${strategy.timeframe} of ${validationMetric} verbetert.`;
       const riskNote = strategy.risk_note ? ` Risico: ${strategy.risk_note}` : "";

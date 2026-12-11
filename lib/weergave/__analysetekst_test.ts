@@ -27,7 +27,7 @@ import {
 import { IssueClusterEnum } from "@/lib/schema/analysis-schema";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { kapAfOpWoord } from "@/lib/util/tekst";
+import { kapAfOpWoord, TAAKTITEL_MAX } from "@/lib/util/tekst";
 
 let passed = 0;
 let failed = 0;
@@ -268,6 +268,23 @@ gelijk("22:30Z in de zomer ook", toonDatum("2026-07-08T22:30:00.000Z"), "9 jul 2
 gelijk("met offset", toonDatum("2026-12-08T23:30:00+00:00"), "9 dec 2026");
 gelijk("kale datum blijft die dag", toonDatum("2026-12-08"), "8 dec 2026");
 gelijk("in lopende tekst", toonAnalyseTekst("GRN 2026 (2026-11-04)"), "GRN 2026 (4 nov 2026)");
+
+// Review 11 december 2026: kapAfOpWoord kon max + 1 opleveren, en een natuurlijke taaktitel van precies 80
+// tekens verloor in schoneTitel zijn laatste woord.
+{
+  const zonderSpatie = "Containment: " + "x".repeat(100);
+  check("kapAfOpWoord: nooit langer dan max, ook zonder woordgrens", kapAfOpWoord(zonderSpatie, 80).length === 80 && kapAfOpWoord(zonderSpatie, 80).endsWith("…"), String(kapAfOpWoord(zonderSpatie, 80).length));
+  for (const n of [79, 80, 81, 95, 140]) {
+    const t = ("Containment: Verlaag het budget op de campagne " + "woord ".repeat(30)).slice(0, n).trim();
+    const uit = kapAfOpWoord(t, TAAKTITEL_MAX);
+    check(`taaktitel van ${t.length} tekens: hoogstens ${TAAKTITEL_MAX}, nooit precies 80`, uit.length <= TAAKTITEL_MAX && uit.length !== 80, `${uit.length}`);
+  }
+  const bron = readFileSync(join(process.cwd(), "lib/analysis/monthly-structured.ts"), "utf8");
+  check("de maandroute kapt op TAAKTITEL_MAX", /kapAfOpWoord\(`\$\{strategyLabel\([^\n]*, TAAKTITEL_MAX\)/.test(bron));
+  // Een nieuwe titel die de route NIET afkapte (79 tekens) houdt in schoneTitel zijn laatste woord.
+  const heel = "Containment: Verlaag het dagbudget van de brandcampagne tot de meting klopt ok";
+  check("een natuurlijke titel onder 80 tekens blijft heel", heel.length <= TAAKTITEL_MAX && schoneTitel(heel).tekst.endsWith("klopt ok") && !schoneTitel(heel).afgekapt, `${heel.length} ${schoneTitel(heel).tekst}`);
+}
 
 console.log(`\n${passed} geslaagd, ${failed} gefaald`);
 if (failed > 0) process.exit(1);

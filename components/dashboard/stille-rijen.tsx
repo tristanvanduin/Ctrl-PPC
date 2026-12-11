@@ -33,6 +33,23 @@ export function splitsStil<T extends { spend: number; impressions?: number | nul
   return { zichtbaar: rijen.filter((r) => !isStil(r) || behoud(r)), stil };
 }
 
+/**
+ * Welke rijen niet onder de inkorting tot de duurste twintig vallen (review 11 december 2026). De rijen
+ * staan op kosten aflopend, dus een gestopte of stille campagne (weinig of geen kosten) stond achter de
+ * twintigste: bij meer dan twintig actieve campagnes waren de gestopte rijen (die B2 bewust laat staan)
+ * standaard onzichtbaar, en veranderde "campagnes zonder kosten tonen" niets zichtbaars, alleen het getal
+ * achter "Toon nog N campagnes". Nu staan die rijen ONDER de twintig, buiten de inkorting.
+ */
+export function buitenInkorting(r: { spend: number; impressions?: number | null; conversions?: number | null }, stilleOpen: boolean, gestopt: boolean): boolean {
+  return gestopt || (stilleOpen && isStil(r));
+}
+
+/** De ingekorte lijst plus de rijen buiten de inkorting eronder; uitgeklapt alles in de oorspronkelijke volgorde. */
+export function metRijenBuitenInkorting<T>(alle: readonly T[], ingekort: readonly T[], uitgeklapt: boolean, buiten: (r: T) => boolean): T[] {
+  if (uitgeklapt) return [...alle];
+  return [...ingekort, ...alle.filter(buiten)];
+}
+
 export function useStilleRijen() {
   const [open, setOpen] = useState(false);
   return { open, toggle: () => setOpen((v) => !v) };

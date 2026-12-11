@@ -61,5 +61,14 @@ export function sjabloonEffectZin(effect: SjabloonEffect, gekozenLabel: string |
   }
   const basis = "Deze klant heeft één kanaal en dus geen tabblad Alle kanalen: de blokken van een sjabloon staan alleen daar, en dit tabblad houdt zijn eigen blokken (stap 2).";
   if (effect === "alleen-woorden") return `${basis} Het sjabloon bepaalt hier alleen de woorden in de kerncijfers (leads of conversies).`;
-  return `${basis} Met omzet blijven ook de woorden die van omzet: ${gekozenLabel ? `${gekozenLabel} opslaan` : "een ander sjabloon"} verandert op dit tabblad niets zichtbaars.`;
+  return `${basis} Met omzet blijven ook de woorden die van omzet: ${gekozenLabel ? `${gekozenLabel} opslaan` : "een ander sjabloon"} verandert op dit tabblad niets zichtbaars, dus hier valt geen sjabloon te kiezen.`;
+}
+
+/**
+ * Mag de editor hier een sjabloon laten kiezen? Niet als opslaan niets zichtbaars doet: dan liet hij een
+ * keuze opslaan waarvan hij zelf zei dat die niets doet (review 11 december 2026). Welke kanaalblokken bij
+ * welk sjabloon horen, is een OPEN ontwerpbesluit van de eigenaar; tot dat besluit staat de keuze uit.
+ */
+export function sjabloonKiesbaar(effect: SjabloonEffect): boolean {
+  return effect !== "niets-zichtbaar";
 }

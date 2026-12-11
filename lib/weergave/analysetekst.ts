@@ -510,7 +510,9 @@ export function analyseThema(titel: string | null | undefined, beschrijving?: st
  * slotleesteken is door de pijplijn afgekapt (`.slice(0, 80)` in de maandroute en in
  * bevindingTitel): het halve laatste woord gaat weg en er komt "…", zodat "…2025: Searc" niet als
  * heel woord leest. Zonder die voorloop is een titel van 80 tekens gewoon heel (vrije tekst als een
- * hypothese, review visueel #5).
+ * hypothese, review visueel #5). Een taakroute-voorloop ("Containment: …") geldt alleen voor rijen van vóór
+ * 11 december 2026: sindsdien kapt de maandroute op TAAKTITEL_MAX (79) met "…", dus een nieuwe titel is
+ * nooit precies 80 tekens.
  */
 export function schoneTitel(titel: string | null | undefined, opties: { max?: number } = {}): SchoneTitel {
   const ruw = String(titel ?? "");

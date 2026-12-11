@@ -44,11 +44,14 @@ export interface CreativeSummary {
 
 // Nederlandse notatie (ronde op een echte klant, 11 december 2026): hier stond "€56994.71" en "CTR 1.5%",
 // met de punt als decimaalteken, naast kaarten met "€ 56.995" en "1,5%". Het euroteken blijft zoals de
-// kaarten erboven (die hebben nog geen klantvaluta); de valuta van het dashboard is een eigen ronde.
+// kaarten erboven. De valuta is een parameter (review 11 december 2026: geen nieuwe plek met een vast
+// euroteken): de aanroeper geeft de klantvaluta mee zodra het dashboard die kent (een eigen ronde, nog
+// OPEN); tot dan geeft creative-performance.tsx niets mee en blijft het EUR, zoals de kaarten erboven.
 const pct = (v: number | null): string => (v == null ? "n.v.t." : `${new Intl.NumberFormat("nl-NL", { maximumFractionDigits: 1 }).format(v * 100)}%`);
-const eur = (v: number | null): string => (v == null ? "n.v.t." : formatBedrag(v, "EUR"));
 
-export function summarizeCreatives(rows: CreativeRow[]): CreativeSummary {
+/** `valuta`: ISO-code van het account; null = onbekend, dan zonder valutateken (lib/format/bedrag.ts). */
+export function summarizeCreatives(rows: CreativeRow[], valuta: string | null = "EUR"): CreativeSummary {
+  const eur = (v: number | null): string => (v == null ? "n.v.t." : formatBedrag(v, valuta));
   const totals = rows.reduce(
     (a, c) => ({ impressions: a.impressions + c.impressions, clicks: a.clicks + c.clicks, cost: a.cost + c.cost, conversions: a.conversions + c.conversions }),
     { impressions: 0, clicks: 0, cost: 0, conversions: 0 }

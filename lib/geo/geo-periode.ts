@@ -32,7 +32,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { isDemoClientValue } from "@/lib/demo/mock-supabase";
 import { demoGeoInvoer, demoGeoPeriode, demoId } from "@/lib/demo/geo-demo-periode";
-import type { DagPeriode } from "@/lib/period/dag-periode";
+import type { Dag, DagPeriode } from "@/lib/period/dag-periode";
 import { landcodeUitLinkedInUrn, landcodeUitNaam } from "./land-namen";
 import { regionNameToUsps } from "./us-fips";
 import {
@@ -57,6 +57,31 @@ export interface GeoPeriodeResultaat {
 }
 
 type Bronlezer = (kanaal: GeoDagKanaal, niveau: GeoLevel, venster: DagPeriode) => Promise<GeoKanaalBron>;
+/** De dagen in het venster waarop het kanaal kosten of vertoningen had; null als dat niet te lezen was. */
+type Actieflezer = (kanaal: GeoDagKanaal, venster: DagPeriode) => Promise<Dag[] | null>;
+
+/**
+ * De actieve dagen per niveau (zie GeoKanaalBron.actieveDagen). Landniveau: de dagen waarop het
+ * kanaal liep. Statenkaart: de dagen met Amerikaans verkeer in de landrijen, plus de dagen waarop het
+ * kanaal liep NA de laatste landrij (dan hielden alle landrijen op, en mist de statenkaart die dagen
+ * net zo). Is niet bekend wanneer het kanaal liep, dan telt na de laatste landrij het einde van het
+ * venster, zoals zonder actieve dagen.
+ */
+export function actieveDagenPerNiveau(
+  land: GeoKanaalBron, kanaalDagen: readonly Dag[] | null, venster: DagPeriode,
+): { country: readonly Dag[] | null; region: readonly Dag[] | null } {
+  if (!land.dagen || land.dagen.length === 0) return { country: kanaalDagen, region: kanaalDagen };
+  let laatsteLand = "";
+  const us = new Set<Dag>();
+  for (const r of land.dagen) {
+    const d = r.date.slice(0, 10);
+    if (d > laatsteLand) laatsteLand = d;
+    if (r.code.toUpperCase() === "US" && ((r.cost || 0) > 0 || (r.impressions || 0) > 0)) us.add(d);
+  }
+  const daarna = kanaalDagen === null ? [venster.eind] : kanaalDagen;
+  for (const d of daarna) if (d > laatsteLand) us.add(d);
+  return { country: kanaalDagen, region: [...us].sort() };
+}
 
 /**
  * Telt de periode en de vergelijkingsperiode per kanaal en niveau uit de bronnen die `lees`
@@ -67,6 +92,7 @@ export async function telGeoPeriode(
   periode: DagPeriode,
   vergelijking: DagPeriode | null,
   lees: Bronlezer,
+  leesActief?: Actieflezer,
 ): Promise<GeoPeriodeResultaat> {
   // Eén lezing per kanaal en niveau over beide periodes samen.
   const venster: DagPeriode = vergelijking
@@ -74,7 +100,14 @@ export async function telGeoPeriode(
     : periode;
   const uit: GeoPeriodeKanaal[] = [];
   for (const kanaal of kanalen) {
-    const bronnen = await Promise.all(NIVEAUS.map((n) => lees(kanaal, n, venster)));
+    const [bronnen, kanaalDagen] = await Promise.all([
+      Promise.all(NIVEAUS.map((n) => lees(kanaal, n, venster))),
+      leesActief ? leesActief(kanaal, venster).catch(() => null) : Promise.resolve(undefined),
+    ]);
+    if (kanaalDagen !== undefined) {
+      const actief = actieveDagenPerNiveau(bronnen[0], kanaalDagen, venster);
+      for (const [i, n] of NIVEAUS.entries()) bronnen[i] = { actieveDagen: actief[n], ...bronnen[i] };
+    }
     const tel = (p: DagPeriode) => Object.fromEntries(NIVEAUS.map((n, i) => [n, telGeoKanaal(p, bronnen[i])])) as Record<GeoLevel, GeoKanaalTelling>;
     uit.push({ kanaal, nu: tel(periode), toen: vergelijking ? tel(vergelijking) : null });
   }
@@ -107,7 +140,8 @@ export async function resolveGeoPeriode(
     ? (await Promise.all(gevraagd.map(async (k) => ((await kanaalActief(sb, clientId, k)) ? k : null)))).filter((k): k is GeoDagKanaal => k !== null)
     : gevraagd;
   return telGeoPeriode(kanalen, periode, vergelijking, (kanaal, niveau, venster) =>
-    leesBron(sb, clientId, kanaal, niveau, venster).catch(() => ({ kanaal, dagen: null })));
+    leesBron(sb, clientId, kanaal, niveau, venster).catch(() => ({ kanaal, dagen: null })),
+  (kanaal, venster) => leesActieveDagen(sb, clientId, kanaal, venster));
 }
 
 /**
@@ -214,6 +248,20 @@ async function kanaalActief(sb: SupabaseClient, clientId: string, kanaal: GeoDag
     : sb.from("microsoft_account_daily").select("client_id").eq("client_id", clientId).limit(1);
   const { data, error } = await vraag;
   return !error && (data ?? []).length > 0;
+}
+
+/**
+ * De dagen in het venster waarop het kanaal kosten of vertoningen had, uit zijn accountdagrijen
+ * (Google: ads_account_daily, migratie 111). Null bij een fout: dan is niet bekend wanneer het liep.
+ */
+async function leesActieveDagen(sb: SupabaseClient, clientId: string, kanaal: GeoDagKanaal, v: DagPeriode): Promise<Dag[] | null> {
+  const tabel = kanaal === "google" ? "ads_account_daily" : kanaal === "meta" ? "meta_account_daily"
+    : kanaal === "linkedin" ? "linkedin_account_daily" : "microsoft_account_daily";
+  const kosten = kanaal === "google" ? "cost" : "spend";
+  const ruw = await allePaginas((van, tot) => sb.from(tabel).select(`date, impressions, ${kosten}`)
+    .eq("client_id", clientId).gte("date", v.start).lte("date", v.eind).order("date").range(van, tot));
+  if (!ruw) return null;
+  return [...new Set(ruw.filter((r) => getal(r[kosten]) > 0 || getal(r.impressions) > 0).map((r) => String(r.date ?? "").slice(0, 10)))].sort();
 }
 
 async function leesBron(sb: SupabaseClient, clientId: string, kanaal: GeoDagKanaal, niveau: GeoLevel, v: DagPeriode): Promise<GeoKanaalBron> {

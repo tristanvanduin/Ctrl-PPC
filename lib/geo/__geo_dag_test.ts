@@ -6,7 +6,7 @@
 
 import { NextRequest } from "next/server";
 import { geoVergelijking, telGeoKanaal, type GeoDagRij, type GeoKanaalTelling } from "./geo-dag";
-import { metaGeoDagen, telGeoPeriode } from "./geo-periode";
+import { actieveDagenPerNiveau, metaGeoDagen, telGeoPeriode } from "./geo-periode";
 import { resolveGeo } from "./geo-source";
 import type { GeoAgg } from "../demo/geo-demo";
 import { DEMO_GREENTECH_ID } from "../demo/greentech-mock";
@@ -54,6 +54,47 @@ console.log("Een gat aan het eind: de dagrijen houden vóór het einde van de pe
   const toen = telGeoKanaal({ start: "2024-12-01", eind: "2025-11-30" }, { kanaal: "google", dagen: [r("2025-11-30", "US", 5)], maanden: [], eersteDag: "2024-12-01" });
   const vgl = geoVergelijking([t], [toen], conv);
   check("buiten de verandering, met de reden", vgl.gepaard.length === 0 && vgl.buiten.some((b) => b.includes("niet over alle dagen")), JSON.stringify(vgl.buiten));
+}
+
+console.log("Geen gat als het kanaal zelf stopte (review 11 december 2026)");
+{
+  // Tegenvoorbeeld: Meta liep tot en met juni en stopte. De landrijen houden dan ook op, maar er
+  // ontbreekt niets: er was geen verkeer. Dat kanaal is dus niet onvolledig en telt mee.
+  const periode = { start: "2026-01-01", eind: "2026-11-30" };
+  const dagen = [r("2026-01-05", "NL", 10), r("2026-06-30", "NL", 10)];
+  const juni = ["2026-01-05", "2026-03-01", "2026-06-30"];
+  const meta = telGeoKanaal(periode, { kanaal: "meta", dagen, actieveDagen: juni });
+  check("een kanaal dat in juni stopt is niet onvolledig", !meta.onvolledig && meta.opmerking === null, String(meta.opmerking));
+  // Google: een account dat de laatste week van de periode gepauzeerd stond.
+  const g = telGeoKanaal({ start: "2026-11-01", eind: "2026-11-30" }, {
+    kanaal: "google", dagen: [r("2026-11-01", "US", 5), r("2026-11-22", "US", 5)], maanden: [], eersteDag: "2026-01-01",
+    actieveDagen: ["2026-11-01", "2026-11-22"],
+  });
+  check("een gepauzeerde laatste week is geen gat", !g.onvolledig && g.opmerking === null, String(g.opmerking));
+  // Liep het kanaal wel door na de laatste landrij, dan is het wel een gat, met tot wanneer het liep.
+  const door = telGeoKanaal(periode, { kanaal: "meta", dagen, actieveDagen: [...juni, "2026-09-15"] });
+  check("liep het kanaal door, dan wel een gat", door.onvolledig === true && !!door.opmerking?.includes("tot en met 15 sep 2026"), String(door.opmerking));
+  // En in de verandering telt het gestopte kanaal gewoon mee.
+  const toen = telGeoKanaal({ start: "2025-01-01", eind: "2025-11-30" }, { kanaal: "meta", dagen: [r("2025-02-01", "NL", 4)], actieveDagen: ["2025-02-01"] });
+  const vgl = geoVergelijking([meta], [toen], conv);
+  check("het gestopte kanaal telt mee in de verandering", vgl.gepaard.join() === "meta" && vgl.buiten.length === 0, JSON.stringify(vgl.buiten));
+}
+
+console.log("De statenkaart: Amerikaans verkeer dat stopt terwijl andere landen doorlopen is geen gat");
+{
+  const venster = { start: "2026-01-01", eind: "2026-11-30" };
+  const land = { kanaal: "meta" as const, dagen: [r("2026-01-05", "US", 10), r("2026-05-31", "US", 10), r("2026-11-29", "NL", 10)] };
+  const alleDagen = ["2026-01-05", "2026-05-31", "2026-11-29"];
+  const { region } = actieveDagenPerNiveau(land, alleDagen, venster);
+  const staten = telGeoKanaal(venster, { kanaal: "meta", dagen: [r("2026-01-05", "CA", 10), r("2026-05-31", "CA", 10)], actieveDagen: region });
+  check("staten tot eind mei, VS-verkeer ook: geen gat", !staten.onvolledig, String(staten.opmerking));
+  // Houden ALLE landrijen op terwijl het kanaal doorloopt, dan mist de statenkaart die dagen ook.
+  const gestopt = actieveDagenPerNiveau({ kanaal: "meta", dagen: [r("2026-05-31", "US", 10)] }, ["2026-05-31", "2026-10-01"], venster);
+  const staten2 = telGeoKanaal(venster, { kanaal: "meta", dagen: [r("2026-05-31", "CA", 10)], actieveDagen: gestopt.region });
+  check("alle landrijen stoppen, kanaal loopt door: wel een gat op de statenkaart", staten2.onvolledig === true, String(staten2.opmerking));
+  // Onbekend wanneer het kanaal liep: zoals vroeger, tot het einde van het venster.
+  const onbekend = actieveDagenPerNiveau({ kanaal: "meta", dagen: [r("2026-05-31", "US", 10)] }, null, venster);
+  check("onbekend: het einde van het venster telt", onbekend.region?.includes("2026-11-30") === true && onbekend.country === null);
 }
 
 console.log("Google: terugval alleen voor het deel vóór de dagopslag");
@@ -107,6 +148,18 @@ console.log("Meta op regioniveau: een regio buiten de VS is niet onbekend");
 }
 
 async function main() {
+  console.log("telGeoPeriode legt de actieve dagen van de lezer op beide niveaus");
+  {
+    const res = await telGeoPeriode(["meta"], { start: "2026-01-01", eind: "2026-11-30" }, null,
+      async (kanaal, niveau) => ({ kanaal, dagen: niveau === "country" ? [r("2026-06-30", "US", 5)] : [r("2026-06-30", "CA", 5)] }),
+      async () => ["2026-06-30"]);
+    const k = res.kanalen[0];
+    check("gestopt in juni: land en staat niet onvolledig", !k.nu.country.onvolledig && !k.nu.region.onvolledig, JSON.stringify([k.nu.country.opmerking, k.nu.region.opmerking]));
+    const zonder = await telGeoPeriode(["meta"], { start: "2026-01-01", eind: "2026-11-30" }, null,
+      async (kanaal) => ({ kanaal, dagen: [r("2026-06-30", "US", 5)] }));
+    check("zonder lezer van actieve dagen: zoals vroeger een gat", zonder.kanalen[0].nu.country.onvolledig === true);
+  }
+
   console.log("De periode en de vergelijking in één lezing per kanaal en niveau");
   {
     const vensters: string[] = [];

@@ -840,8 +840,11 @@ export function ClientDashboard({ client: clientVanPagina, bewaardeWeergave = nu
   const regelPlek = weergaveRegelPlek({ nieuweWeergave, tabsInRij: zichtbareTabs(kanalen ?? []).length > 0 || (kanalen === null && hadKanaalbalk) });
   // Op een kanaaltabblad: bij één kanaal is dit tabblad het Overzicht, dus het sjabloon van de klant erbij,
   // en een sjabloon in de adresbalk dat dit tabblad niet raakt wordt genoemd (ronde 11 december 2026).
+  // Het sjabloon alleen als het hier iets zichtbaars doet (sjabloonEffectOpKanaal): bij één kanaal met
+  // omzet noemde de regel een sjabloon dat op de pagina nergens terug te zien is (review 11 december 2026).
+  const kanaalSjabloonEffect = sjabloonEffectOpKanaal({ eenKanaal: kanalen?.length === 1, heeftOmzet: indeling.heeftOmzet });
   const kanaalRegelExtra = {
-    sjabloon: kanalen?.length === 1 ? geldendeIndeling.indeling.sjabloon : null,
+    sjabloon: kanalen?.length === 1 && kanaalSjabloonEffect !== "niets-zichtbaar" ? geldendeIndeling.indeling.sjabloon : null,
     urlGenegeerd: indelingParamRaaktKanaalNiet(indelingParam, kanaalParam),
   };
   const weergaveRegel = aanpasDoel === "overzicht"
@@ -1312,7 +1315,9 @@ export function ClientDashboard({ client: clientVanPagina, bewaardeWeergave = nu
             <div className="space-y-6">
               <GeenBeursfilter geo={geoClone} onderwerp="Bevindingen" meervoud />
               <InsightsTab
-                kanalen={kanalen ?? []}
+                // Null zolang de kanalen laden (of het laden mislukte): dan de hele catalogus, niet
+                // "0 van 0 gedraaid" (analysesVoorKanalen(null); review 11 december 2026).
+                kanalen={kanalen}
                 clientId={client.id}
                 onSopError={(error) => setSopErrors((prev) => [...prev, error])}
               />
@@ -1454,7 +1459,7 @@ export function ClientDashboard({ client: clientVanPagina, bewaardeWeergave = nu
           beginStap={paneelStap}
           // Stap 1: het sjabloon van de klant, met dezelfde opslag als de editor van het Overzicht (akkoord
           // eigenaar 10 december 2026). Alleen als hij het Overzicht ook mag aanpassen.
-          sjabloon={magAanpassen ? { huidig: geldendeIndeling.indeling.sjabloon, bureau: indeling.bureauIndeling, slaOp: indeling.slaOp, effect: sjabloonEffectOpKanaal({ eenKanaal: kanalen?.length === 1, heeftOmzet: indeling.heeftOmzet }) } : undefined}
+          sjabloon={magAanpassen ? { huidig: geldendeIndeling.indeling.sjabloon, bureau: indeling.bureauIndeling, slaOp: indeling.slaOp, effect: kanaalSjabloonEffect } : undefined}
         />
       )}
     </div>
@@ -1560,7 +1565,7 @@ function SettingsSections({ client, nieuweWeergave, kanalen = null }: { client: 
   );
 }
 
-function InsightsTab({ clientId, onSopError, kanalen }: { clientId: string; onSopError?: (error: SopError) => void; kanalen: readonly Kanaal[] }) {
+function InsightsTab({ clientId, onSopError, kanalen }: { clientId: string; onSopError?: (error: SopError) => void; kanalen: readonly Kanaal[] | null }) {
   const [, setRefreshKey] = useState(0);
   const [analysisChannel, setAnalysisChannel] = useState<Channel>("blended");
 
@@ -1739,8 +1744,9 @@ function InsightsTab({ clientId, onSopError, kanalen }: { clientId: string; onSo
       {analysisChannel === "blended" && (
         <>
           {/* C29 (#28): ook de kanaaloverstijgende sub-analyses pas bij 2+ kanalen, net als de synthese
-              hieronder. Bij een klant met alleen Google stonden ze er, zonder iets om te vergelijken. */}
-          {kanalen.length > 1 ? (
+              hieronder. Bij een klant met alleen Google stonden ze er, zonder iets om te vergelijken.
+              Zolang de kanalen laden (null) nog niets: geen "vanaf twee kanalen" dat daarna verspringt. */}
+          {kanalen === null ? null : kanalen.length > 1 ? (
             <CollapsiblePanel id="analyse-kern-blended" icon={<Layers className="w-4 h-4 text-brand-blue-ink" />} title="Sub-analyses" uitleg="Kanaaloverstijgend, uit één run.">
               <div className="p-5">
                 {/* Kanaaloverstijgend als losse sub-analyse-kaarten (net als de kanalen), uit één run. */}
@@ -1759,7 +1765,7 @@ function InsightsTab({ clientId, onSopError, kanalen }: { clientId: string; onSo
           {/* Master Synthesis (Pijler 6) heeft pas iets kanaaloverstijgends te zeggen bij 2+
               kanalen -- zelfde grootheid (kanalen.length > 1) als meerdereKanalen elders op deze
               pagina. Bij één kanaal is elke aanbeveling per definitie van dat ene kanaal. */}
-          {kanalen.length > 1 && (
+          {(kanalen?.length ?? 0) > 1 && (
             <CollapsiblePanel id="analyse-verdieping-blended" defaultOpen={false} icon={<Search className="w-4 h-4 text-brand-blue-ink" />} title="Kanaaloverstijgende synthese" uitleg="Eén synthese over alle kanalen samen: wat de kanalen elkaar doen en waar het budget het meest oplevert.">
               <div className="p-5">
                 <MasterSynthesisAnalysis clientId={clientId} />

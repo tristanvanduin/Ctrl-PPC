@@ -17,7 +17,7 @@ import { uitMaandPeriode, type DagPeriode } from "@/lib/period/dag-periode";
 import { telCampagnes, vergelijkCampagnes, type CampagneRegel } from "@/lib/campagnes/campagne-periode";
 import { useCampagnePeriode } from "@/lib/campagnes/use-campagne-periode";
 import { CampagneStatusCel, heeftVerandering, redenGeenVerandering } from "./campagne-verandering";
-import { StilleRijenKnop, splitsStil, useStilleRijen } from "./stille-rijen";
+import { StilleRijenKnop, buitenInkorting, metRijenBuitenInkorting, splitsStil, useStilleRijen } from "./stille-rijen";
 import { EERSTE_RIJEN, MeerKnop, useTruncatedList } from "@/components/ui/disclosure";
 
 interface CampaignRow {
@@ -540,8 +540,11 @@ export function CampagneTabelGoogle({ campagnes, nu, metVergelijking, reden, ver
   // december 2026: vijftig actieve campagnes waren 2.344 px, tot drie keer het scherm). Zoals het
   // zoektermblok; de rijen staan op kosten aflopend (telCampagnes). Totaal en teller blijven over
   // ALLE rijen gaan (filtered en som): de lijst is ingekort, de som niet.
-  const lang = useTruncatedList(actief.zichtbaar, EERSTE_RIJEN);
-  const getoond = { zichtbaar: lang.zichtbaar, stil: actief.stil };
+  // Gestopte rijen, en met de stille rijen open ook die, staan BUITEN de inkorting, onder de twintig
+  // (buitenInkorting): anders stonden ze achter de twintig duurste en zag niemand ze.
+  const buiten = (x: PeriodeCampagne) => buitenInkorting(x, stille.open, x.regel.status === "gestopt");
+  const lang = useTruncatedList(actief.zichtbaar.filter((x) => !buiten(x)), EERSTE_RIJEN);
+  const getoond = { zichtbaar: metRijenBuitenInkorting(actief.zichtbaar, lang.zichtbaar, lang.uitgeklapt, buiten), stil: actief.stil };
   // B3: een kolom Verandering met alleen strepen valt weg, met de reden boven de tabel.
   const toonVerandering = metVergelijking && heeftVerandering(filtered.map((x) => x.regel));
 

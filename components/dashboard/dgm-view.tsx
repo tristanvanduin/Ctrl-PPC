@@ -164,6 +164,8 @@ export function computeTrajectStatus(
   /** De oordelen van de CPA- en budgetkaart (lib/doel/nevendoelen.ts). Een doel dat ver buiten zijn
    *  grens ligt, houdt de status uit het groen: hier stond "OP KOERS" boven een budget van +206%. */
   neven: readonly NevenDoel[] = [],
+  /** Geldt het doel van de klant voor deze reeks (zie doelNamenVan)? False: een eigen schatting. */
+  doelGeldt = true,
 ): TrajectInfo {
   const conv = forecast.conversions.kpi;
   const rev = forecast.revenue.kpi;
@@ -214,27 +216,43 @@ export function computeTrajectStatus(
   if (nevenSlecht) status = "oranje";
   const nevenZin = nevendoelenZin(neven);
 
+  // Een GESCHAT doel (vorig jaar +10%, niets ingevoerd) heet ook in de kop zo, met dezelfde herkomst als
+  // de kaarten (doelNamenVan/jaardoelTekst), en op alleen een schatting geen "Actie vereist" (review
+  // 11 december 2026: de kaarten zeiden "Geschat doel", de kop "ACTIE VEREIST ... Zonder ingrijpen wordt
+  // het jaardoel niet gehaald").
+  const hoofdHerkomst = mainMetric === "conversions" ? forecast.doelHerkomst?.conversions : forecast.doelHerkomst?.revenue;
+  const doelTekst = jaardoelTekst(hoofdHerkomst, { lidwoord: true, metric: mainMetric === "conversions" ? "conversions" : "revenue" });
+  const geschat = doelNamenVan(forecast, doelGeldt)[mainMetric === "conversions" ? "conversions" : "revenue"] !== "Doel";
+  const hetJaardoel = geschat ? "het geschatte jaardoel" : "het jaardoel";
+  const opDoel = geschat ? "op het geschatte doel" : "op doel";
+  const toelichting = geschat ? (doelTekst.ingevoerd ? "een schatting voor dit kanaal" : doelTekst.toelichting ?? "een schatting") : null;
+  const opSchatting = geschat && status === "rood";
+  if (opSchatting) status = "oranje";
+
   // Build summary in business language
   let summary: string;
 
   if (nevenSlecht) {
-    summary = `${hoofdLabel === "conversies" ? "Conversies liggen" : "Omzet ligt"} op koers (prognose ${pct(diffPct)} tegen het jaardoel), maar niet binnen de andere doelen: ${nevenZin}. Daar is aandacht nodig.`;
+    summary = `${hoofdLabel === "conversies" ? "Conversies liggen" : "Omzet ligt"} op koers (prognose ${pct(diffPct)} tegen ${hetJaardoel}), maar niet binnen de andere doelen: ${nevenZin}. Daar is aandacht nodig.`;
+  } else if (opSchatting) {
+    const behindBy = Math.abs(Math.round(diffPct));
+    summary = `Het traject loopt ${behindBy}% onder het geschatte jaardoel (${toelichting}). Dat is geen ingevoerd doel: voer een doel in bij Instellingen om te beoordelen of dit een probleem is.`;
   } else if (getemperd) {
     const behindBy = Math.abs(Math.round(diffPct));
-    summary = `${hoofdLabel === "conversies" ? "Conversies lopen" : "Omzet loopt"} ${behindBy}% achter op doel, maar ${anderLabel} ligt ruim boven doel (${pct(ander.diffPct)}) -- een nuance, geen crisis. Wel de moeite waard om te bekijken waarom dat niet doorwerkt in ${hoofdLabel}.`;
+    summary = `${hoofdLabel === "conversies" ? "Conversies lopen" : "Omzet loopt"} ${behindBy}% achter ${opDoel}, maar ${anderLabel} ligt ruim boven doel (${pct(ander.diffPct)}) -- een nuance, geen crisis. Wel de moeite waard om te bekijken waarom dat niet doorwerkt in ${hoofdLabel}.`;
   } else if (status === "groen") {
     if (diffPct > 5) {
-      summary = `Het traject presteert boven verwachting. De prognose ligt ${Math.round(diffPct)}% boven het jaardoel.`;
+      summary = `Het traject presteert boven verwachting. De prognose ligt ${Math.round(diffPct)}% boven ${hetJaardoel}.`;
     } else {
-      summary = nevenZin ? `Het traject ligt op schema richting het jaardoel.` : `Het traject ligt op schema richting het jaardoel. Geen directe actie nodig.`;
+      summary = nevenZin ? `Het traject ligt op schema richting ${hetJaardoel}.` : `Het traject ligt op schema richting ${hetJaardoel}. Geen directe actie nodig.`;
     }
     if (nevenZin) summary += ` Let op: ${nevenZin}.`;
   } else if (status === "oranje") {
     const behindBy = Math.abs(Math.round(diffPct));
     if (forecast.budgetRecommendation.behindTarget) {
-      summary = `Groei blijft ${behindBy}% achter op doel. Met gerichte interventies is het jaardoel nog haalbaar.`;
+      summary = `Groei blijft ${behindBy}% achter ${opDoel}. Met gerichte interventies is ${hetJaardoel} nog haalbaar.`;
     } else {
-      summary = `Het traject wijkt licht af van het doel (${behindBy}%). Aandacht nodig om op koers te blijven.`;
+      summary = `Het traject wijkt licht af van ${geschat ? "het geschatte doel" : "het doel"} (${behindBy}%). Aandacht nodig om op koers te blijven.`;
     }
   } else {
     const behindBy = Math.abs(Math.round(diffPct));
@@ -1131,7 +1149,7 @@ export function DgmView({ clientId, kanalen = null, geoClone = null }: {
   }, [clientId]);
 
   const neven = nevendoelenVoorReeks(nevendoelen(forecast, settings.kpiTargets.cpaTarget, vocab.cpa), doelGeldt);
-  const traject = computeTrajectStatus(forecast, health, neven);
+  const traject = computeTrajectStatus(forecast, health, neven, doelGeldt);
   const sc = statusConfig[traject.status];
   const conv = forecast.conversions.kpi;
   const rev = forecast.revenue.kpi;

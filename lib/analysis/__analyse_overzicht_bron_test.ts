@@ -51,5 +51,15 @@ assert((bron.match(/<MeerKnop/g) ?? []).length === 2, "beide helften hebben een 
   assert(/\{uitgevoerd\.length\} van \{totaal\} gedraaid/.test(bron) && /kanalen=\{kanalen\}/.test(readFileSync("components/dashboard/client-dashboard.tsx", "utf8")), "de teller telt alleen de analyses van de kanalen van de klant");
 }
 
+// Review 11 december 2026: InsightsTab gaf `kanalen ?? []` door. Zolang de kanalen laden stond er dan
+// "0 van 0 gedraaid" zonder regels; null is de hele catalogus.
+{
+  const dash = readFileSync("components/dashboard/client-dashboard.tsx", "utf8");
+  const tab = dash.slice(dash.indexOf("<InsightsTab"), dash.indexOf("/>", dash.indexOf("<InsightsTab")));
+  assert(/kanalen=\{kanalen\}/.test(tab) && !/kanalen=\{kanalen \?\? \[\]\}/.test(tab), "InsightsTab krijgt null zolang de kanalen laden, geen lege lijst");
+  assert(/function InsightsTab\([^)]*\)[^{]*kanalen: readonly Kanaal\[\] \| null/.test(dash), "InsightsTab neemt null aan");
+  assert(analysesVoorKanalen([]).length === 0 && analysesVoorKanalen(null).length > 0, "leeg is niets, null is alles: daarom null tijdens het laden");
+}
+
 if (failed > 0) { console.error(`\n${failed} assertie(s) gefaald`); process.exit(1); }
 console.log("\nalle tests voor de bron van 'Alle analyses' geslaagd");
