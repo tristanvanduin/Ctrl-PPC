@@ -428,6 +428,11 @@ async function main() {
     const enkel = metPeriode(createElement(GeoEnkelLandKaart, { channel: "blended", land, voorbehoud: "zonder Microsoft", voorbehoudUitleg: MICROSOFT_UITLEG }));
     check("één land: de hele zin staat open in de kaart, niet alleen in een tooltip", tekst(enkel).includes("In de markten nog niet; de eigen Microsoft-cijfers staan op het tabblad Microsoft."), tekst(enkel).slice(0, 300));
     check("één land in de vertrouwde weergave: geen regel erbij", !/data-venster-uitleg/.test(metPeriode(createElement(GeoEnkelLandKaart, { channel: "blended", land }))));
+    // Ronde op een echte klant (11 december 2026): met een voorbehoud (hier een gat in de dagrijen)
+    // stond er "Al het verkeer en alle conversies komen uit", naast de helft van de conversies.
+    const gat = tekst(metPeriode(createElement(GeoEnkelLandKaart, { channel: "google", land: { ...land, code: "US" }, voorbehoud: "Google Ads niet over de hele periode", voorbehoudUitleg: "Google Ads heeft landdata per dag tot en met 30 apr 2026.", perDag: true })));
+    check("één land met voorbehoud: niet 'al het verkeer', wel dat het niet alles dekt", !gat.includes("Al het verkeer") && gat.includes("dekken niet alles") && gat.includes("tot en met 30 apr 2026"), gat.slice(0, 300));
+    check("één land zonder voorbehoud: 'al het verkeer' blijft", tekst(metPeriode(createElement(GeoEnkelLandKaart, { channel: "blended", land }))).includes("Al het verkeer en alle conversies komen uit"));
     // De nieuwe weergave volgt de kiezer per dag, ook als er geen of één land is (een kanaal dat in
     // de periode nog niet liep): dan geen "laatste 180 dagen" in het label.
     const perDag = tekst(metPeriode(createElement(GeoEnkelLandKaart, { channel: "meta", land: null, voorbehoud: "zonder Meta", voorbehoudUitleg: "Meta liep in deze periode nog niet.", perDag: true })));

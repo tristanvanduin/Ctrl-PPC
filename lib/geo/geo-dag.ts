@@ -22,7 +22,7 @@ import type { GeoAgg } from "@/lib/demo/geo-demo";
 import { KANAAL_NAAM } from "@/lib/kanalen/beschikbaar";
 import { monthsIn } from "@/lib/period/period-range";
 import { splitsOpDagOpslag } from "@/lib/period/dag-opslag";
-import { dagIn, formatDagPeriode, type Dag, type DagPeriode } from "@/lib/period/dag-periode";
+import { aantalDagen, dagIn, formatDag, formatDagPeriode, type Dag, type DagPeriode } from "@/lib/period/dag-periode";
 
 export type GeoDagKanaal = "google" | "meta" | "linkedin" | "microsoft";
 export const GEO_DAG_KANALEN: readonly GeoDagKanaal[] = ["google", "meta", "linkedin", "microsoft"];
@@ -60,6 +60,41 @@ export interface GeoKanaalTelling {
   exact: boolean;
   /** Waarom er niets staat, of wat er mist; null als er gewoon data is. */
   opmerking: string | null;
+  /** True als de dagrijen vóór het einde van de periode ophouden (zie GEO_GAT_MARGE_DAGEN): de
+   *  telling dekt dan maar een deel van de periode, en de opmerking zegt tot wanneer. */
+  onvolledig?: boolean;
+}
+
+/**
+ * Hoeveel dagen de laatste dagrij vóór het einde van de periode mag liggen zonder dat het een gat
+ * heet: de nachtsync schrijft gisteren pas de volgende ochtend, en een periode tot vandaag heeft dus
+ * altijd een dag of twee zonder rij.
+ *
+ * WAAROM (ronde op een echte klant, 11 december 2026). De landdagrijen van een klant stopten eind
+ * april; over twaalf maanden zei de kaart "Al het verkeer en alle conversies komen uit Verenigde
+ * Staten" met 501 conversies, naast 1.061 in de kerncijfers van dezelfde periode, onder het label
+ * "volgt periode · per dag" en met exact: true. Alleen het BEGIN van de dagopslag had een label
+ * (splitsOpDagOpslag); een gat aan het eind niet.
+ */
+export const GEO_GAT_MARGE_DAGEN = 3;
+
+/** De laatste dag met een rij binnen `deel`; null zonder rijen. */
+function laatsteDagIn(rijen: readonly GeoDagRij[], deel: DagPeriode): Dag | null {
+  let laatste: Dag | null = null;
+  for (const r of rijen) {
+    const d = r.date.slice(0, 10);
+    if (dagIn(d, deel) && (laatste === null || d > laatste)) laatste = d;
+  }
+  return laatste;
+}
+
+/** De zin als de dagrijen vóór het einde van `deel` ophouden; null als ze (op de marge na) doorlopen. */
+export function gatAanHetEind(naam: string, rijen: readonly GeoDagRij[], deel: DagPeriode): string | null {
+  const laatste = laatsteDagIn(rijen, deel);
+  if (laatste === null) return null; // geen enkele rij: dat zegt de opmerking "geen landdata" al
+  const ontbreekt = aantalDagen({ start: laatste, eind: deel.eind }) - 1;
+  if (ontbreekt <= GEO_GAT_MARGE_DAGEN) return null;
+  return `${naam} heeft landdata per dag tot en met ${formatDag(laatste)}; de dagen daarna tot en met ${formatDag(deel.eind)} ontbreken, dus deze cijfers dekken maar een deel van de periode.`;
 }
 
 /** Som per code. Ratio's komen later uit deze totalen, nooit uit een gemiddelde van dagwaarden. */
@@ -101,9 +136,11 @@ export function telGeoKanaal(p: DagPeriode, bron: GeoKanaalBron): GeoKanaalTelli
       return { kanaal: bron.kanaal, rows: [], label: null, exact: true, opmerking: `${naam} heeft geen landdata.${onbekend}` };
     }
     const rows = somPerCode(bron.dagen.filter((r) => dagIn(r.date.slice(0, 10), p)));
+    const gat = rows.length ? gatAanHetEind(naam, bron.dagen, p) : null;
     return {
       kanaal: bron.kanaal, rows, label: null, exact: true,
-      opmerking: rows.length ? (onbekend.trim() || null) : `${naam} heeft geen landdata in ${formatDagPeriode(p)}.${onbekend}`,
+      opmerking: rows.length ? (`${gat ?? ""}${onbekend}`.trim() || null) : `${naam} heeft geen landdata in ${formatDagPeriode(p)}.${onbekend}`,
+      ...(gat ? { onvolledig: true } : {}),
     };
   }
 
@@ -118,11 +155,23 @@ export function telGeoKanaal(p: DagPeriode, bron: GeoKanaalBron): GeoKanaalTelli
     delen.push(...maandRijen);
     if (maandRijen.length === 0) opmerking = `${naam} heeft geen landdata voor ${formatDagPeriode(split.maandDeel!)}.`;
   }
+  // Een gat aan het eind van het dagdeel (de dagrijen houden op); bij een dagdeel zonder enkele rij
+  // naast maandrijen ook: dan telde alleen het maanddeel.
+  let gat: string | null = null;
+  if (split.dagDeel) {
+    const dagRijen = bron.dagen ?? [];
+    gat = gatAanHetEind(naam, dagRijen, split.dagDeel);
+    if (!gat && delen.length > 0 && laatsteDagIn(dagRijen, split.dagDeel) === null) {
+      gat = `${naam} heeft geen landdata per dag in ${formatDagPeriode(split.dagDeel)}, dus deze cijfers dekken maar een deel van de periode.`;
+    }
+  }
   const rows = somPerCode(delen);
-  if (!rows.length) opmerking = `${naam} heeft geen landdata in ${formatDagPeriode(p)}.`;
+  if (!rows.length) { opmerking = `${naam} heeft geen landdata in ${formatDagPeriode(p)}.`; gat = null; }
+  const tekst = [opmerking, gat].filter(Boolean).join(" ");
   return {
     kanaal: "google", rows, label: split.label, exact: !split.maandenRuimer,
-    opmerking: opmerking || onbekend.trim() ? `${opmerking ?? ""}${onbekend}`.trim() : null,
+    opmerking: tekst || onbekend.trim() ? `${tekst}${onbekend}`.trim() : null,
+    ...(gat ? { onvolledig: true } : {}),
   };
 }
 
@@ -160,6 +209,7 @@ export function geoVergelijking(
     const naam = KANAAL_NAAM[h.kanaal];
     const v = toen.find((t) => t.kanaal === h.kanaal);
     if (!v || v.rows.length === 0) { buiten.push(`${naam} had in de vergelijkingsperiode geen landdata en telt niet mee in de verandering.`); continue; }
+    if (h.onvolledig || v.onvolledig) { buiten.push(`${naam} heeft in een van beide periodes niet over alle dagen landdata; dat is geen eerlijke vergelijking en telt niet mee in de verandering.`); continue; }
     if (!h.exact || !v.exact) { buiten.push(`${naam} telde in een van beide periodes hele maanden in plaats van de gevraagde dagen; dat is geen eerlijke vergelijking en telt niet mee in de verandering.`); continue; }
     gepaard.push(h.kanaal);
   }

@@ -404,7 +404,9 @@ console.log("De wereldkaart in de nieuwe weergave");
   }) as unknown as GeoBreakdownState;
   const naast = createElement("div", { "data-proef": "naast" }, "DE RANGLIJST");
   const enkel = metPeriode(createElement(GeoMapCard, { state: staat({ countries: [land("NL", 12)], eenLandOfMinder: true }), channel: "blended", naast, vensterToevoeging: "zonder Microsoft" }));
-  check("één land: de cijfers van dat land staan er", /Al het verkeer en alle conversies komen uit/.test(tekst(enkel)));
+  // Met een voorbehoud ("zonder Microsoft") dekken de cijfers niet alles: dan niet "al het verkeer"
+  // (ronde op een echte klant, 11 december 2026; geo-empty-state.tsx).
+  check("één land: de cijfers van dat land staan er, zonder 'al het verkeer' naast een voorbehoud", /Alle landdata in deze telling komt uit/.test(tekst(enkel)) && !/Al het verkeer/.test(tekst(enkel)));
   check("één land: het voorbehoud 'zonder Microsoft' staat er ook, met het venster", /data-venster="vast"/.test(enkel) && /laatste 180 dagen · zonder Microsoft/.test(tekst(enkel)), tekst(enkel));
   const enkelOud = metPeriode(createElement(GeoMapCard, { state: staat({ countries: [land("NL", 12)], eenLandOfMinder: true }), channel: "blended" }));
   check("één land in de vertrouwde weergave: de kaart is wat hij was (geen label erbij)", !/data-venster/.test(enkelOud));

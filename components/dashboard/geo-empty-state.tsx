@@ -45,9 +45,14 @@ export function GeoEnkelLandKaart({ channel, land, voorbehoud, voorbehoudUitleg,
       {voorbehoudUitleg && <p className="border-b border-border px-5 py-2 text-micro leading-snug text-muted-foreground" data-venster-uitleg>{voorbehoudUitleg}</p>}
       {land ? (
         <div className="px-5 py-5 flex items-center justify-between flex-wrap gap-4">
-          <p className="text-body text-brand-gray">
-            Al het verkeer en alle conversies komen uit <strong>{countryLabel(land.code)}</strong> — met
-            één land is er geen geografische spreiding om op een kaart te tonen.
+          {/* Met een voorbehoud (een kanaal zonder landdata, een gat in de dagrijen, een deel per
+              maand) dekken deze cijfers niet alles: dan niet "al het verkeer" (ronde op een echte
+              klant, 11 december 2026: 501 van de 1.061 conversies onder die zin). */}
+          <p className="text-body text-brand-gray" data-een-land={voorbehoud ? "met-voorbehoud" : "volledig"}>
+            {voorbehoud
+              ? <>Alle landdata in deze telling komt uit <strong>{countryLabel(land.code)}</strong>; de cijfers dekken niet alles (zie hierboven). Met één land is er geen geografische spreiding om op een kaart te tonen.</>
+              : <>Al het verkeer en alle conversies komen uit <strong>{countryLabel(land.code)}</strong> — met
+            één land is er geen geografische spreiding om op een kaart te tonen.</>}
           </p>
           <div className="flex gap-4 text-meta text-muted-foreground shrink-0">
             <span>Vertoningen <strong className="text-brand-gray">{int(land.impressions)}</strong></span>

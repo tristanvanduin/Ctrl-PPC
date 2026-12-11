@@ -38,6 +38,24 @@ console.log("Eén kanaal over een periode per dag");
   check("een kanaal zonder landdata wordt genoemd", geen.rows.length === 0 && geen.opmerking === "LinkedIn heeft geen landdata.", String(geen.opmerking));
 }
 
+console.log("Een gat aan het eind: de dagrijen houden vóór het einde van de periode op");
+{
+  // Ronde op een echte klant (11 december 2026): de landdagrijen stopten eind april, de kaart zei
+  // over twaalf maanden "alle conversies" met exact: true en geen opmerking.
+  const dagen = [r("2025-12-01", "US", 10), r("2026-02-10", "US", 10), r("2026-04-30", "US", 10)];
+  const t = telGeoKanaal({ start: "2025-12-01", eind: "2026-11-30" }, { kanaal: "google", dagen, maanden: [], eersteDag: "2025-12-01" });
+  check("onvolledig gemarkeerd", t.onvolledig === true);
+  check("de opmerking zegt tot wanneer", !!t.opmerking?.includes("tot en met 30 apr 2026") && !!t.opmerking?.includes("maar een deel van de periode"), String(t.opmerking));
+  const m = telGeoKanaal({ start: "2025-12-01", eind: "2026-11-30" }, { kanaal: "meta", dagen });
+  check("ook bij een ander kanaal", m.onvolledig === true && !!m.opmerking?.includes("tot en met 30 apr 2026"), String(m.opmerking));
+  const opMarge = telGeoKanaal({ start: "2026-04-01", eind: "2026-05-03" }, { kanaal: "google", dagen, maanden: [], eersteDag: "2025-12-01" });
+  check("drie dagen zonder rij (de nachtsync) is geen gat", !opMarge.onvolledig && opMarge.opmerking === null, String(opMarge.opmerking));
+  // Niet in de verandering: een onvolledige periode is geen eerlijke vergelijking.
+  const toen = telGeoKanaal({ start: "2024-12-01", eind: "2025-11-30" }, { kanaal: "google", dagen: [r("2025-11-30", "US", 5)], maanden: [], eersteDag: "2024-12-01" });
+  const vgl = geoVergelijking([t], [toen], conv);
+  check("buiten de verandering, met de reden", vgl.gepaard.length === 0 && vgl.buiten.some((b) => b.includes("niet over alle dagen")), JSON.stringify(vgl.buiten));
+}
+
 console.log("Google: terugval alleen voor het deel vóór de dagopslag");
 {
   const dagen = [r("2026-11-01", "NL", 5), r("2026-11-10", "NL", 6), r("2026-11-11", "DE", 7)];
