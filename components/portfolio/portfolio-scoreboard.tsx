@@ -34,7 +34,7 @@ const STIP_KLASSE: Record<StipKleur, string> = {
 
 async function haalDemoData(): Promise<ClientHistoricalData | null> {
   try {
-    const api = await fetch(`/api/google-ads/client-data?customerId=${DEMO_GREENTECH_ID}`).then((r) => r.json());
+    const api = await fetch(`/api/google-ads/client-data?client_id=${DEMO_GREENTECH_ID}`).then((r) => r.json());
     if (!api || api.error) return null;
     // Zoals lib/use-client-data.ts het antwoord omzet, met de datastand en de doelherkomst erbij.
     return googleDataUitAntwoord(DEMO_GREENTECH_ID, api);
@@ -99,6 +99,8 @@ function demoOverview(
 
 interface AccountOverview {
   customerId: string;
+  /** Het klant-id (accounts.client_id) waar deze cijfers bij horen; de demo-rij heeft er geen. */
+  clientId?: string;
   ytd?: {
     conversions: number;
     revenue: number;
@@ -306,13 +308,14 @@ function PortfolioScoreboardBody() {
       });
     }
 
-    const gadsClients = klaar ? visible.filter((c) => c.id.startsWith("gads-")) : [];
+    // De Google-klanten op hun account (googleAdsCustomerId), niet op het voorvoegsel van het klant-id.
+    const gadsClients = klaar ? visible.filter((c) => !!c.googleAdsCustomerId) : [];
     let accounts: Promise<AccountOverview[] | null> = Promise.resolve([]);
     if (gadsClients.length > 0) {
-      const customerIds = gadsClients.map((c) => c.id.replace("gads-", "")).join(",");
+      const clientIds = gadsClients.map((c) => c.id).join(",");
       // De periode gaat mee de query in: het scorebord haalt zijn cijfers server-side op, dus
       // client-side snijden zoals op het klantdashboard kan hier niet.
-      const q = new URLSearchParams({ customerIds, start: periode.range.start, end: periode.range.end });
+      const q = new URLSearchParams({ clientIds, start: periode.range.start, end: periode.range.end });
       if (periode.compareRange) {
         q.set("compareStart", periode.compareRange.start);
         q.set("compareEnd", periode.compareRange.end);
@@ -332,7 +335,7 @@ function PortfolioScoreboardBody() {
           if (accs === null) {
             for (const [k, v] of vorige) if (k !== DEMO_GREENTECH_ID) map.set(k, v);
           } else {
-            for (const account of accs) map.set(`gads-${account.customerId}`, account);
+            for (const account of accs) if (account.clientId) map.set(account.clientId, account);
           }
           if (d) map.set(DEMO_GREENTECH_ID, d);
           return map;
@@ -372,7 +375,7 @@ function PortfolioScoreboardBody() {
   // Alleen verbergen als we het echt konden vaststellen — faalt de fetch (geen overview),
   // dan verbergen we niets. Puur weergave: de data blijft ongemoeid, de toggle zet het terug.
   function isEmptyAccount(client: Client): boolean {
-    if (!client.id.startsWith("gads-")) return false; // demo en handmatige klanten nooit verbergen
+    if (client.source !== "google-ads") return false; // demo en handmatige klanten nooit verbergen
     const o = overviews.get(client.id);
     if (!o) return false;
     return !(o.ytd && o.ytd.adSpend > 0);

@@ -6,6 +6,8 @@
 // spend optimized" als live en niet gesimuleerd, terwijl er sinds 17 april geen meting binnenkwam
 // en er geen actieve klant was; "hypotheses tested" telde voorstellen zonder vastgelegde uitkomst.
 
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { actieveKlanten, berekenPulse, isGetoetst, pulseTonen, type PulseInvoer } from "./marketing/platform-pulse";
 
 let passed = 0, failed = 0;
@@ -74,6 +76,57 @@ check("met actieve klanten staat het blok er", pulseTonen(q));
 
 check("zonder evaluatiedatum geen getoetste uitkomst", !isGetoetst({ client_id: "x", outcome: "uitgevoerd_en_gehaald", result_met: true, evaluated_at: null }));
 check("een sync in de toekomst telt niet", actieveKlanten({ googleStatus: [{ client_id: "x", last_successful_sync_at: "2027-01-01T00:00:00Z" }], kanaalRuns: [] }, nu).size === 0);
+
+// Gedeelde accounts (review 11 december 2026, docs/gedeelde-accounts.md). De teller is publiek, zonder sessie en live; een
+// bureau kan hem dus zelf waarnemen. Hij telt elke klant, ook als een ander bureau hetzelfde account heeft: één keer
+// tellen (f5f7356) liet B aan een delta van 0 zien dat zijn nieuwe account al bij A stond, en A aan een teller die niet
+// daalde dat B het account ook had. De invoer draagt hier bewust ook accounts, koppelingen en kanalen mee, zoals de route
+// van f5f7356 ze las: een berekening die daarop ontdubbelt, valt hieronder om.
+{
+  type Rijk = PulseInvoer & Record<string, unknown>;
+  const accountA = (externId: string) => ({ client_id: `gads-${externId}`, agency_id: "A", source: "google-ads", external_id: externId, created_at: "2025-01-01T00:00:00Z" });
+  /** A heeft gads-111 (spend 1000) en, als `aHeeftHet`, ook gads-2222222222. B voegt (als `bErbij`) zijn eigen exemplaar toe. */
+  const wereld = (aHeeftHet: boolean, bErbij: boolean): Rijk => {
+    const klanten: { id: string; spend: number; account: Record<string, unknown> }[] = [
+      { id: "gads-111", spend: 1000, account: accountA("111") },
+    ];
+    if (aHeeftHet) klanten.push({ id: "gads-2222222222", spend: 500, account: accountA("2222222222") });
+    if (bErbij) {
+      klanten.push({ id: "gads-2222222222-bbbbbbbb", spend: 500,
+        account: { client_id: "gads-2222222222-bbbbbbbb", agency_id: "B", source: "google-ads", external_id: "2222222222", created_at: "2026-11-13T09:00:00Z" } });
+    }
+    return {
+      googleStatus: klanten.map((k) => ({ client_id: k.id, last_successful_sync_at: dagenGeleden(0.1) })),
+      kanaalRuns: [],
+      spend: klanten.map((k) => ({ client_id: k.id, channel: "google_ads", spend: k.spend })),
+      hypotheses: [],
+      analyses: klanten.map((k) => ({ client_id: k.id })),
+      accounts: klanten.map((k) => k.account),
+      koppelingen: {},
+    };
+  };
+  const delta = (voor: Rijk, na: Rijk) => {
+    const v = berekenPulse(voor, nu), n = berekenPulse(na, nu);
+    return { klanten: n.activeClients - v.activeClients, spend: n.adSpendOptimized - v.adSpendOptimized, analyses: n.analysesRun - v.analysesRun };
+  };
+  const zonderA = delta(wereld(false, false), wereld(false, true));
+  const metA = delta(wereld(true, false), wereld(true, true));
+  check("P-G4 B voegt een account toe: +1 klant en +zijn eigen spend", zonderA.klanten === 1 && zonderA.spend === 500, JSON.stringify(zonderA));
+  check("P-G4 ... precies dezelfde delta als A het account ook heeft (geen signaal)", JSON.stringify(metA) === JSON.stringify(zonderA),
+    `zonder A ${JSON.stringify(zonderA)}, met A ${JSON.stringify(metA)}`);
+  // Omgekeerd: A stopt (na 7 dagen geen sync meer). De teller daalt met 1 en de spend van A, of B het account heeft of niet.
+  const aStoptZonderB = delta(wereld(true, false), wereld(false, false));
+  const aStoptMetB = delta(wereld(true, true), wereld(false, true));
+  check("P-G1 A stopt: dezelfde daling, of B het account heeft of niet", JSON.stringify(aStoptMetB) === JSON.stringify(aStoptZonderB) && aStoptZonderB.klanten === -1 && aStoptZonderB.spend === -500,
+    `zonder B ${JSON.stringify(aStoptZonderB)}, met B ${JSON.stringify(aStoptMetB)}`);
+  const beide = berekenPulse(wereld(true, true), nu);
+  check("P-G2 een account bij twee bureaus: twee eigen klanten, elk zijn spend en analyses", beide.activeClients === 3 && beide.adSpendOptimized === 2000 && beide.analysesRun === 3, JSON.stringify(beide));
+  // De route leest niets om over bureaus heen te ontdubbelen.
+  const route = readFileSync(join(__dirname, "..", "app/api/public/platform-pulse/route.ts"), "utf8").replace(/^\s*\/\/.*$/gm, "");
+  check("P-G3 de route leest geen accounts of koppeltabellen", !/from\("accounts"\)|_connections"|external_id/.test(route));
+  const lib = readFileSync(join(__dirname, "marketing/platform-pulse.ts"), "utf8");
+  check("P-G3 berekenPulse importeert geen ontdubbeling (lib/benchmark/gedeeld)", !/benchmark\/gedeeld|ontdubbel|teTellenKlanten/.test(lib.replace(/^\s*\/\/.*$/gm, "")));
+}
 
 console.log(`platform pulse: ${passed} geslaagd, ${failed} mislukt`);
 if (failed > 0) process.exit(1);

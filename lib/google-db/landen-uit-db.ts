@@ -1,13 +1,14 @@
 // De landgegevens van een Google-klant voor het dashboard (landfilter, kaart, campagne -> land). Altijd al
 // uit de database (ads_campaign_country_monthly, ads_country_monthly, met ads_geo_performance_monthly en de
 // campagnenamen als terugval); uit app/api/google-ads/client-data/route.ts gehaald toen die route op
-// 10 december 2026 helemaal naar de database ging (lib/google-db/client-data-uit-db.ts). Ongewijzigd.
+// 10 december 2026 helemaal naar de database ging (lib/google-db/client-data-uit-db.ts). Sinds 11 december 2026 op het
+// klant-id, niet meer op het klantnummer (gads-<nummer>): bij een gedeeld account wijst het nummer geen klant aan.
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { today, addDays } from "@/lib/reporting-date";
 import { logger } from "@/lib/logger";
 
-export async function leesLandData(sb: SupabaseClient | null, customerId: string, campagneNamen: readonly string[]) {
+export async function leesLandData(sb: SupabaseClient | null, clientId: string, campagneNamen: readonly string[]) {
     // ── Country data from pre-aggregated Supabase tables (with fallbacks) ──
     const campaignCountryMap: Record<string, string> = {};
     /** Per campaign: all countries with their spend share (e.g., { "NL": 0.8, "BE": 0.2 }) */
@@ -23,7 +24,6 @@ export async function leesLandData(sb: SupabaseClient | null, customerId: string
     }> = [];
     if (sb) {
       try {
-        const clientId = `gads-${customerId}`;
         const sixMonthsAgo = addDays(today(), -180);
 
         // Try pre-aggregated country tables first

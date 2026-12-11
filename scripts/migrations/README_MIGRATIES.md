@@ -211,6 +211,26 @@ registreert elke toegepaste migratie met checksum in schema_migrations.
   status), de actieve typen en het ophaalmoment; RLS als de tabellen van 135. De sync vult hem wekelijks (één verzoek
   per account per week); zonder 141 vraagt hij Google niets en zeggen Second Opinion (#41) en maandanalyse "niet
   beoordeeld". Terugweg (drop table) en nakijken in de kop.
+- 142 gedeelde_accounts: NIET GEDRAAID (klaargezet 11 december 2026, besluit eigenaar "nooit verplaatsen, alleen de API
+  uitlezen waar dat MCC toegang tot heeft. Ongeacht of er iets dubbel staat"; docs/gedeelde-accounts.md). Punt 0:
+  client_id in de primaire sleutel van de elf entiteittabellen van Meta, LinkedIn en Microsoft (linkedin_campaign_groups,
+  _campaigns, _creatives, _lead_forms, meta_campaigns, _adsets, _ads, _creatives, _creative_visual_features,
+  microsoft_campaigns, _adgroups; review 11 december 2026: met een sleutel op het platform-id alleen schoof de sync van
+  het ene bureau de rijen van het andere naar zich toe). Verder uniek (agency_id, source, external_id) op accounts; een
+  kolom agency_id in meta_, linkedin_ en microsoft_connections (gevuld en bijgehouden uit accounts door een trigger,
+  daarna NOT NULL); de indexen "een account bij een klant" van 137 (in de drie koppeltabellen en in het grootboek)
+  worden PER BUREAU. Geen bestaande rij verandert. Proef: bash scripts/proef-142/proef.sh (wegwerp-Postgres, met twee
+  zelftesten). Terugweg in de kop.
+  VOLGORDE: eerst de code van deze bouw deployen, dan 142. Niet andersom: de oude code upsert de LinkedIn- en
+  Microsoft-entiteiten (sync) en meta_creative_visual_features (beeldanalyse, app/api/analysis/meta-creatives) met
+  onConflict op het platform-id alleen, en na punt 0 past daar geen sleutel meer bij (42P10). De
+  nieuwe code werkt met en zonder: zonder 142 leest hij de kanaalkoppelingen voor "vrij" en de voorstellen nog over alle
+  bureaus (`perBureauKoppelen`, aan de kolom agency_id), zoals vóór deze bouw, zodat B een account van A niet eerst
+  aangeboden krijgt en daarna "al aan een andere klant gekoppeld" ziet. Tussen deploy en 142 blijft dus alleen het
+  signaal van vóór deze bouw (het account ontbreekt in de lijst van B); draai 142 kort na de deploy.
+  TERUGDRAAIEN: na 142 niet terugrollen naar een deploy van vóór deze bouw (ook geen instant rollback in Vercel): de oude
+  code geeft dan 42P10 op dezelfde upserts en de entiteitensync breekt stil. Draai eerst punt 0 terug (alleen als geen id
+  bij twee klanten staat), of rol alleen de database terug en laat de code staan.
 
 ## De volgorde bij de O1-deploy
 

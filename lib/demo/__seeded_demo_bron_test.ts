@@ -170,7 +170,7 @@ async function main() {
 
     const portfolio = zonderCommentaar(lees("components/portfolio/portfolio-scoreboard.tsx"));
     check("portfolio: de demo-cel via dezelfde route, niet via de fixture",
-      !/buildGreentechClientData/.test(portfolio) && /\/api\/google-ads\/client-data\?customerId=\$\{DEMO_GREENTECH_ID\}/.test(portfolio));
+      !/buildGreentechClientData/.test(portfolio) && /\/api\/google-ads\/client-data\?client_id=\$\{DEMO_GREENTECH_ID\}/.test(portfolio));
     // Op het kalendervenster telden september en oktober als nulmaanden: -31% in plaats van de -7%
     // die het dashboard van de demo laat zien.
     check("portfolio: de demo-cel op het venster van zijn eigen datastand, met een regel die dat zegt",

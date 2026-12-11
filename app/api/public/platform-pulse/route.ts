@@ -11,6 +11,10 @@
 // staat nu in lib/marketing/platform-pulse.ts: klanten met een geslaagde sync in de laatste zeven
 // dagen, hun spend en analyses, en hypotheses met een vastgelegde getoetste uitkomst.
 //
+// Gedeelde accounts (11 december 2026): elke klant telt, ook als een ander bureau hetzelfde account heeft. Lees hier
+// GEEN accounts of koppeltabellen om een account één keer te tellen: de teller is publiek en live, en een delta van 0
+// bij het toevoegen zou B vertellen dat het account elders staat (kop van lib/marketing/platform-pulse.ts).
+//
 // Een fout in een van de leesacties geeft de lege pulse en geen gedeeltelijke: een teller die stil
 // een bron mist is weer een getal dat niet waar is. De homepage verbergt het blok dan.
 

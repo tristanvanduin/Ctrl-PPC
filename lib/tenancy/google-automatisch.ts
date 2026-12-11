@@ -28,7 +28,9 @@
 //   had (kostenLaatsteDagen: één Google-operatie per account, hoogstens MAX_KOSTENCHECKS per run).
 // De rest komt NIET erin en staat in Instellingen als "niet actief, niet toegevoegd", met "Toch toevoegen".
 // Toevoegen gaat altijd via voegGoogleKlantToe (één insert, sops_enabled false); dit bestand schrijft zelf
-// nooit naar `accounts`. Een account dat al bij een ander bureau staat, wordt nooit geclaimd.
+// nooit naar `accounts`. Of een account al bij een ANDER bureau staat, ziet deze stap niet en telt niet: het MCC
+// van dit bureau ziet het, dus wordt het een eigen klant van dit bureau met een eigen klant-id (besluit eigenaar
+// 11 december 2026, docs/gedeelde-accounts.md). Nooit verplaatsen, nooit iets van het andere bureau lezen.
 //
 // NOOIT VERWIJDEREN. Een gesloten of verdwenen klant krijgt een markering in het geheugen (migratie 124); de
 // rij in `accounts` blijft (historie, zijbalk), de nachtsync slaat hem over (synckandidaten, alleenActief).
@@ -61,6 +63,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { isGeslotenFout, isQuotaFout, kostenLaatsteDagen, type GoogleAdsCredentials, type GoogleKlantKeuze } from "@/lib/api/google-ads";
 import { leesKoppelingMetFout } from "./koppelingen";
+import { googleKlantIdVoorNieuweKlant } from "./google-klant-id";
 import {
   bepaalMccNaKoppelen, bureauGoogleCredentials, eigenGoogleKlanten, lijstVoorOntdekking, rijenVoorIds, standVan, veiligeGoogleFout,
   voegGoogleKlantToe, type AccountRij, type AccountStand, type BureauCredUitkomst, type GoogleLijstDeps, type KeuzeResultaat,
@@ -112,7 +115,6 @@ export function kostenVenster(nu: Date): { van: string; tot: string } {
 export interface Teller {
   nietActief: number;
   alKlant: number;
-  anderBureau: number;
   /** klant_zonder_account, conflict, of een klant_bezet bij het toevoegen: alleen met de hand. */
   handmatig: number;
   /** Bewust overgeslagen of uitgezet door een mens: blijft zo. */
@@ -132,7 +134,7 @@ export interface Teller {
 export type TellerSleutel = keyof Teller;
 
 const nieuweTeller = (): Teller => ({
-  nietActief: 0, alKlant: 0, anderBureau: 0, handmatig: 0, overgeslagenDoorGebruiker: 0, nietAutomatisch: 0,
+  nietActief: 0, alKlant: 0, handmatig: 0, overgeslagenDoorGebruiker: 0, nietAutomatisch: 0,
   uitgezet: 0, verdwenen: 0, gesloten: 0, hersteld: 0, nietGecontroleerd: 0, verdachtVerdwenen: 0, fouten: 0, bovenKlantgrens: 0,
 });
 
@@ -154,7 +156,6 @@ export function beoordeelVoorAutomatisch(
 ): Beoordeling {
   const klaar = (telt: TellerSleutel | null, schrijf: { stand: GeheugenStand; reden: GeheugenReden | null } | null = null): Beoordeling => ({ soort: "klaar", telt, schrijf });
   const g = geheugen?.stand ?? null;
-  if (stand === "ander_bureau") return klaar("anderBureau");
   if (stand === "conflict" || stand === "klant_zonder_account") return klaar("handmatig");
   if (account.isManager) return klaar(null); // komt niet voor (al gefilterd), maar nooit toevoegen
 
@@ -181,8 +182,9 @@ export function beoordeelVoorAutomatisch(
     return klaar(geheugen?.bron === "gebruiker" ? "overgeslagenDoorGebruiker" : "nietAutomatisch");
   }
   if (g === "toegevoegd" || g === "verdwenen" || g === "gesloten") {
-    // Hij WAS klant van dit bureau en de rij is weg: bewust verwijderd (vrijgeven door het platform). Niet
-    // opnieuw claimen, anders legt de nacht hem vast vóór het juiste bureau hem kan toevoegen.
+    // Hij WAS klant van dit bureau en de rij is weg: bewust verwijderd (door het platform, op verzoek). Niet
+    // automatisch opnieuw toevoegen: een mens kan dat met "Toch toevoegen". Of een ander bureau het account heeft,
+    // speelt hier geen rol (dat ziet deze stap niet, docs/gedeelde-accounts.md).
     return klaar("nietAutomatisch", { stand: "overgeslagen", reden: "verwijderd" });
   }
   if (account.status !== "ENABLED") {
@@ -416,7 +418,9 @@ async function ontdekIntern(db: SupabaseClient, agencyId: string, opties: Ontdek
   let rijen: AccountRij[];
   let eigen: { clientId: string; naam: string; externId: string }[];
   try {
-    rijen = await rijenVoorIds(db, klanten.map((k) => k.customerId));
+    // Alleen de rijen van dit bureau (rijenVoorIds filtert in de database): een account dat bij een ander bureau staat,
+    // is hier gewoon "nieuw" en wordt een eigen klant (besluit eigenaar 11 december 2026, docs/gedeelde-accounts.md).
+    rijen = await rijenVoorIds(db, klanten.map((k) => k.customerId), agencyId);
     eigen = await eigenGoogleKlanten(db, agencyId);
   } catch {
     return { ok: false, reden: "database_fout", operaties: lijst.operaties };
@@ -532,16 +536,15 @@ async function ontdekIntern(db: SupabaseClient, agencyId: string, opties: Ontdek
   }
   for (const { k, micros } of teVoegen) {
     if (droog) {
-      toegevoegd.push({ clientId: `gads-${k.customerId}`, customerId: k.customerId, naam: k.naam, kosten90dMicros: micros });
+      toegevoegd.push({ clientId: googleKlantIdVoorNieuweKlant(agencyId, k.customerId), customerId: k.customerId, naam: k.naam, kosten90dMicros: micros });
       continue;
     }
     if (Date.now() >= deadline) { teller.nietGecontroleerd++; continue; }
     const r: KeuzeResultaat = await (deps.voegToe ?? voegGoogleKlantToe)(db, agencyId, { customerId: k.customerId, naam: k.naam });
     if (r.uitkomst === "toegevoegd") {
-      toegevoegd.push({ clientId: r.clientId ?? `gads-${k.customerId}`, customerId: k.customerId, naam: r.naam ?? k.naam, kosten90dMicros: micros });
+      toegevoegd.push({ clientId: r.clientId ?? googleKlantIdVoorNieuweKlant(agencyId, k.customerId), customerId: k.customerId, naam: r.naam ?? k.naam, kosten90dMicros: micros });
       schrijf.push(geheugenRij(agencyId, k, "toegevoegd", null, { kosten90dMicros: micros, kostenGecontroleerdAt: nu.toISOString() }));
     } else if (r.uitkomst === "al_gekoppeld") teller.alKlant++;
-    else if (r.uitkomst === "ander_bureau") teller.anderBureau++;
     else if (r.uitkomst === "klant_bezet") teller.handmatig++;
     else teller.fouten++;
   }
@@ -581,7 +584,7 @@ async function ontdekIntern(db: SupabaseClient, agencyId: string, opties: Ontdek
   if (!droog && !beperkt) {
     await zetStandVeilig(deps, db, agencyId, {
       aanleiding: opties.aanleiding, nu, mcc: cred.mcc, mccBron, toegevoegd: toegevoegd.length, nietActief: teller.nietActief, alKlant: teller.alKlant,
-      anderBureau: teller.anderBureau, verdwenen: teller.verdwenen, gesloten: teller.gesloten, hersteld: teller.hersteld,
+      verdwenen: teller.verdwenen, gesloten: teller.gesloten, hersteld: teller.hersteld,
       nietGecontroleerd: teller.nietGecontroleerd, verdachtVerdwenen: teller.verdachtVerdwenen,
       fout: !geheugenGeschreven ? "Het geheugen kon niet worden weggeschreven" : quotaOp ? "Google-quota op (RESOURCE_EXHAUSTED)" : null,
       geslaagd: geheugenGeschreven,

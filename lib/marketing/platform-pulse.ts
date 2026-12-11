@@ -13,6 +13,18 @@
 // "niet meetbaar", "verlopen" of "niet uitgevoerd". Demo-klanten tellen nooit. Is er geen actieve
 // klant, dan toont de homepage het blok niet: nul naast "Not simulated" is ook een bewering.
 //
+// GEDEELDE ACCOUNTS (11 december 2026, docs/gedeelde-accounts.md). Eén advertentieaccount kan bij twee bureaus een eigen
+// klant zijn, elk met een eigen client_id en een eigen volledige sync. Hier telt ELKE klant, dus per bureau: actieve
+// klanten, spend, analyses en hypotheses. Bewust NIET één keer per extern account. Deze teller is publiek, zonder sessie
+// en live, en een bureau kan hem dus zelf waarnemen. Eén keer tellen (f5f7356) verraadde het gedeelde account: voegt B een
+// account toe dat A al heeft, dan steeg de teller na de eerste sync van B niet (delta 0 in plaats van +1 en precies de
+// spend die B van zijn eigen account kent), en stopt A, dan daalde hij niet omdat het exemplaar van B het overnam (review
+// 11 december 2026). Besluit eigenaar: "Mag B weten dat het gedeeld is? Nee zeker niet", en "Elk bureau betaalt voor zijn
+// eigen klanten": de klant van B is een echte, eigen klant. Eén adverteerder tellen kan pas na een besluit van de
+// eigenaar dat dit publieke signaal aanvaardbaar is; afronden of vertragen dekt een delta van 0 niet af.
+// lib/__platform_pulse_test.ts P-G4 eist dat de delta bij het toevoegen gelijk is, of een ander bureau het account heeft
+// of niet.
+//
 // Zuiver, zodat de regel te toetsen is zonder database (lib/__platform_pulse_test.ts).
 
 export interface Pulse {
@@ -74,6 +86,7 @@ export function berekenPulse(inv: PulseInvoer, nu: Date): Pulse {
   const actief = actieveKlanten(inv, nu);
   if (actief.size === 0) return LEGE_PULSE;
   const telt = (id: string | null): id is string => id !== null && actief.has(id);
+  // Per klant, dus per bureau; nooit ontdubbelen over bureaus heen (zie GEDEELDE ACCOUNTS in de kop).
   const adSpend = inv.spend.reduce((s, r) => s + (telt(r.client_id) && typeof r.spend === "number" && Number.isFinite(r.spend) ? r.spend : 0), 0);
   return {
     activeClients: actief.size,

@@ -29,7 +29,6 @@ import { supabaseForClient } from "@/lib/demo/server-supabase";
 import { googleToegangAntwoord, googleToegangVoorKlant } from "@/lib/tenancy/credentials";
 import { verbruikCredit, controleerSaldo } from "@/lib/analysis/credit-costs";
 import { vereisKlantToegangUitBody, weigerDemoAnalyseZonderSessie } from "@/lib/auth/server";
-import { klantIdVanGoogleKlant } from "@/lib/auth/klanttoegang";
 
 export const maxDuration = 300; // 5 minutes for full analysis with many batches
 
@@ -120,15 +119,18 @@ export async function POST(request: NextRequest) {
   const apiKey = getOpenRouterKey();
   if (!apiKey) return Response.json({ error: "OPENROUTER_API_KEY niet geconfigureerd" }, { status: 500 });
 
+  // Alleen client_id. Tot 11 december 2026 stuurde de browser ook customerId (het klantnummer) mee, en de route eiste
+  // dat gads-<nummer> gelijk was aan client_id. Met de gedeelde accounts heet een nieuwe klant gads-<nummer>-<sleutel>
+  // (docs/gedeelde-accounts.md), en die toets gaf dan een 403. Het nummer werd verder nergens gelezen: de invoer komt
+  // uit de database op client_id, en het Google-account uit de koppeling van het bureau van DEZE klant. Een
+  // meegestuurd customerId wordt genegeerd.
   let clientId: string;
-  let customerId: string;
   try {
     const body = await request.json();
     clientId = body.client_id;
-    customerId = body.customerId;
-    if (!clientId || !customerId) throw new Error("missing");
+    if (!clientId || typeof clientId !== "string") throw new Error("missing");
   } catch {
-    return Response.json({ error: "Verwacht: { client_id, customerId }" }, { status: 400 });
+    return Response.json({ error: "Verwacht: { client_id }" }, { status: 400 });
   }
 
   // Het toegangsslot, zelfde patroon als de kern-routes (sloop-audit 1 sep 2026): deze route
@@ -138,15 +140,6 @@ export async function POST(request: NextRequest) {
   // Op de demo zonder sessie geen modelaanroep (lib/auth/server.ts).
   const demoSlot = await weigerDemoAnalyseZonderSessie(request, clientId);
   if (demoSlot) return demoSlot;
-
-  // Het klantnummer hoort bij de getoetste klant. De toets hierboven gaat over client_id, maar de
-  // Google Ads-data komt met customerId onder de MCC-koppeling van het platform: zonder deze regel
-  // las wie één klant mocht, met een vrij nummer de zoektermen, advertentieteksten en zoekwoorden
-  // van elk account onder de MCC, op kosten van zijn eigen credit (Supabase-veiligheidsonderzoek
-  // 5 december 2026, punt A3). De browser stuurt googleKlantnummer(client_id); dat blijft werken.
-  if (klantIdVanGoogleKlant(String(customerId)) !== clientId) {
-    return Response.json({ error: "Onvoldoende rechten" }, { status: 403 });
-  }
 
   // De Google Ads-koppeling van het bureau van DEZE klant (lib/tenancy/credentials.ts), nooit het
   // token of de MCC van het platform. Vóór de creditcontrole: zonder koppeling geen credit en geen

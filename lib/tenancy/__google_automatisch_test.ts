@@ -65,6 +65,7 @@ import { MCC_UITKOMSTEN } from "./google-accountkeuze";
 import { nepDb, type Rij } from "./__nep_db_google";
 import { zetMccKeuze, type GeheugenRij } from "./google-geheugen";
 import { EERSTE_SYNC_MARGE_MS, EERSTE_SYNC_PER_DAG, EERSTE_SYNC_PER_KEER, type EersteSyncPlan } from "../sync/eerste-sync";
+import { googleKlantIdVoorNieuweKlant } from "./google-klant-id";
 
 const { check, uitslag } = maakCheck();
 const wortel = join(import.meta.dirname, "..", "..");
@@ -372,9 +373,25 @@ async function main(): Promise<void> {
     const db = nepDb({ accounts: [{ ...eigen(B, b, "Geheim bureau B klant") }, eigen(A, c)], keuzes: [gRij(A, c, "toegevoegd")] });
     const u = await ontdek(db, A, deps({ onder: [K(a), K(b), K(c)] }));
     const x = ok(u);
-    check("T-AO1 a toegevoegd, b ander bureau, c al klant", !!x && x.toegevoegd.map((t) => t.customerId).join() === a && x.anderBureau === 1 && x.alKlant === 1, JSON.stringify(u));
+    // Sinds 11 december 2026 (gedeelde accounts): b staat bij B, maar het MCC van A ziet het, dus wordt het een EIGEN
+    // klant van A, met een eigen klant-id. Geen teller "ander bureau" meer.
+    check("T-AO1 a en b toegevoegd (b ook al staat het bij B), c al klant", !!x && x.toegevoegd.map((t) => t.customerId).join() === `${a},${b}` && x.alKlant === 1 && !("anderBureau" in x), JSON.stringify(u));
+    check("T-AO1 b krijgt een eigen klant-id, niet dat van B", !!x && x.toegevoegd.find((t) => t.customerId === b)?.clientId === googleKlantIdVoorNieuweKlant(A, b) && googleKlantIdVoorNieuweKlant(A, b) !== `gads-${b}`);
     check("T-AO1 geen schrijfactie op de rij van B", !opAccounts(db).some((s) => s.payload.client_id === `gads-${b}` || s.filters.some(([, , v]) => v === B)));
+    check("T-AO1 de rij van B ongewijzigd (nooit verplaatsen)", JSON.stringify(db.tabellen.accounts.find((r) => r.client_id === `gads-${b}`)) === JSON.stringify(eigen(B, b, "Geheim bureau B klant")));
     check("T-AO1 de uitkomst noemt B niet (id noch naam)", !JSON.stringify(u).includes(B) && !JSON.stringify(u).includes("Geheim bureau B"));
+  }
+  {
+    // GEEN SIGNAAL: dezelfde ontdekking voor A, met en zonder de klant van B op account b. De uitkomst (zonder de
+    // tijdstempels), de geheugenrijen en het aantal lezingen op accounts zijn gelijk.
+    const metB = nepDb({ accounts: [{ ...eigen(B, b, "Geheim bureau B klant") }, eigen(A, c)], keuzes: [gRij(A, c, "toegevoegd")] });
+    const zonderB = nepDb({ accounts: [eigen(A, c)], keuzes: [gRij(A, c, "toegevoegd")] });
+    const uMet = await ontdek(metB, A, deps({ onder: [K(a), K(b), K(c)] }));
+    const uZonder = await ontdek(zonderB, A, deps({ onder: [K(a), K(b), K(c)] }));
+    const schoon = (v: unknown) => JSON.stringify(v, (k, w) => (/(_at|At)$/.test(k) ? "-" : w));
+    check("T-AO1b geen signaal: dezelfde uitkomst voor A, of B het account heeft of niet", schoon(uMet) === schoon(uZonder), `${schoon(uMet)} | ${schoon(uZonder)}`);
+    check("T-AO1b ... dezelfde schrijfacties buiten de rij van B", schoon(metB.schrijf) === schoon(zonderB.schrijf));
+    check("T-AO1b ... evenveel lezingen op accounts", metB.lezingen.accounts === zonderB.lezingen.accounts);
   }
   {
     const db = nepDb();
@@ -751,7 +768,7 @@ async function main(): Promise<void> {
     check("T-B3 de massarem staat in de stand (verdacht_verdwenen 3), zodat Instellingen hem ook na de nacht toont", s?.verdacht_verdwenen === 3, JSON.stringify(s));
   }
   {
-    const t = { toegevoegd: 0, nietActief: 0, alKlant: 1, anderBureau: 0, verdwenen: 0, gesloten: 0, nietGecontroleerd: 3 };
+    const t = { toegevoegd: 0, nietActief: 0, alKlant: 1, verdwenen: 0, gesloten: 0, nietGecontroleerd: 3 };
     const beperkt = automatischSamenvatting({ ...t, beperkt: "geen_geheugen" });
     check("T-B4 beperkte modus: geen belofte 'vannacht verder'", !beperkt.includes("vannacht") && beperkt.includes("pas na de database-aanpassing") && automatischSamenvatting(t).includes("vannacht verder"), beperkt);
     const db = nepDb({ accounts: [eigen(A, f)], ontbrekend: ["google_account_keuzes", "google_ontdekking_stand"], koppelingen: [koppeling(A, { last_refreshed_at: new Date(NU.getTime() - 60_000).toISOString() })] });
@@ -829,7 +846,7 @@ async function main(): Promise<void> {
       JSON.stringify({ ops: u.operaties, b: u.bureaus.length, d: u.doorgeschoven.length }));
   }
   {
-    const st = { laatsteRunAt: "2026-12-09T04:40:00Z", aanleiding: "nacht" as const, toegevoegd: 3, nietActief: 2, alKlant: 0, anderBureau: 0, verdwenen: 1, gesloten: 0, nietGecontroleerd: 0, fout: null };
+    const st = { laatsteRunAt: "2026-12-09T04:40:00Z", aanleiding: "nacht" as const, toegevoegd: 3, nietActief: 2, alKlant: 0, verdwenen: 1, gesloten: 0, nietGecontroleerd: 0, fout: null };
     const t = standSamenvatting(st);
     check("T-B9 de samenvatting uit de opgeslagen stand, met datum en aanleiding",
       t.startsWith("Laatste controle 9 dec 04:40 UTC ('s nachts): 3 klanten automatisch toegevoegd, 2 niet actief") && standSamenvatting(null) === "" && standSamenvatting({ ...st, laatsteRunAt: null }) === "", t);
@@ -881,7 +898,7 @@ async function main(): Promise<void> {
     check("T-C1b de nacht erna voegt b en c gewoon toe (geen overgang)",
       !!r2 && r2.toegevoegd.map((t) => t.customerId).join() === `${b},${c}` && keuzeVan(db, A, b)?.stand === "toegevoegd", JSON.stringify(r2));
     check("T-C1c de stand na een mislukte poging zegt 'niet afgerond' met het tijdstip van de poging",
-      standSamenvatting({ laatsteRunAt: null, laatstePogingAt: "2026-12-09T04:40:00Z", aanleiding: "nacht", toegevoegd: 0, nietActief: 0, alKlant: 0, anderBureau: 0, verdwenen: 0, gesloten: 0, nietGecontroleerd: 0, fout: "Google Ads API error (500)" })
+      standSamenvatting({ laatsteRunAt: null, laatstePogingAt: "2026-12-09T04:40:00Z", aanleiding: "nacht", toegevoegd: 0, nietActief: 0, alKlant: 0, verdwenen: 0, gesloten: 0, nietGecontroleerd: 0, fout: "Google Ads API error (500)" })
         .startsWith("Laatste controle 9 dec 04:40 UTC ('s nachts): niet afgerond"));
   }
   {
@@ -1124,7 +1141,7 @@ async function main(): Promise<void> {
       } }),
     });
     check("T-AQ6 na koppelen: planEersteSync met de toegevoegde klanten op kosten aflopend, het kader van de route, en het plan in het antwoord",
-      u.ok && gezien.length === 1 && gezien[0].resultaten.join() === [b, c, a].map((id) => `gads-${id}`).join() && gezien[0].startMs === 1000
+      u.ok && gezien.length === 1 && gezien[0].resultaten.join() === [b, c, a].map((id) => googleKlantIdVoorNieuweKlant(A, id)).join() && gezien[0].startMs === 1000
         && gezien[0].maxDurationMs === 300_000 && gezien[0].agencyId === A && naAfloopDoorgegeven && JSON.stringify(u.eersteSync) === JSON.stringify(plan),
       JSON.stringify([gezien, u.ok ? u.eersteSync : u]));
     const db2 = nepDb({ stand: [], koppelingen: [koppeling(A, { external_id: MCC, last_refreshed_at: new Date(NU.getTime() - 60_000).toISOString() })] });
@@ -1133,7 +1150,7 @@ async function main(): Promise<void> {
       deps: deps({ onder: [K(a)], extra: { planEersteSync: async () => { throw new Error("kapot"); } } }),
     });
     check("T-AQ6b een fout in de planning maakt de toevoeging niet ongedaan: alles naar de nacht (planning)",
-      u2.ok && u2.toegevoegd.length === 1 && u2.eersteSync.nu.length === 0 && u2.eersteSync.nacht.join() === `gads-${a}` && u2.eersteSync.redenen.join() === "planning", JSON.stringify(u2));
+      u2.ok && u2.toegevoegd.length === 1 && u2.eersteSync.nu.length === 0 && u2.eersteSync.nacht.join() === googleKlantIdVoorNieuweKlant(A, a) && u2.eersteSync.redenen.join() === "planning", JSON.stringify(u2));
   }
   {
     const route = zonderCommentaar(lees("app/api/connections/google-ads/automatisch/route.ts"));
@@ -1243,9 +1260,9 @@ async function main(): Promise<void> {
   check("T-AX2 moetAutomatischNaKoppelen", (["automatisch", "behouden", "geen", "onbekend"] as const).every(moetAutomatischNaKoppelen)
     && !(["kiezen", "vorige_onbereikbaar", "meer_bureaus"] as const).some(moetAutomatischNaKoppelen) && !moetAutomatischNaKoppelen(null));
   {
-    const t0 = { toegevoegd: 3, nietActief: 2, alKlant: 0, anderBureau: 0, verdwenen: 0, gesloten: 0, nietGecontroleerd: 0 };
+    const t0 = { toegevoegd: 3, nietActief: 2, alKlant: 0, verdwenen: 0, gesloten: 0, nietGecontroleerd: 0 };
     check("T-AX3 de samenvatting in gewone taal", automatischSamenvatting(t0) === "3 klanten automatisch toegevoegd, 2 niet actief (niet toegevoegd)."
-      && automatischSamenvatting({ ...t0, toegevoegd: 1 }).startsWith("1 klant automatisch") && automatischSamenvatting({ ...t0, anderBureau: 1 }).endsWith(", 1 bij een ander bureau."),
+      && automatischSamenvatting({ ...t0, toegevoegd: 1 }).startsWith("1 klant automatisch") && !automatischSamenvatting(t0).includes("ander bureau"),
       automatischSamenvatting(t0));
     check("T-AX3b alles al klant", automatischSamenvatting({ ...t0, toegevoegd: 0, nietActief: 0, alKlant: 4 }, "Hoofd (111-111-1111)") === "Alle actieve accounts onder MCC Hoofd (111-111-1111) zijn al klant.");
   }

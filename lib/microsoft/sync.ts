@@ -51,11 +51,14 @@ async function upsert(
   ctx: MicrosoftSyncContext,
   tabel: string,
   rijen: Record<string, unknown>[],
-  onConflict: string,
+  /** null: de primaire sleutel (zie syncMicrosoftEntiteiten). */
+  onConflict: string | null,
   bron: string
 ): Promise<MicrosoftSyncOutcome> {
   if (rijen.length === 0) return { rows: 0, success: true };
-  const { error } = await ctx.supabase.from(tabel).upsert(rijen, { onConflict, ignoreDuplicates: false });
+  const { error } = onConflict === null
+    ? await ctx.supabase.from(tabel).upsert(rijen, { ignoreDuplicates: false })
+    : await ctx.supabase.from(tabel).upsert(rijen, { onConflict, ignoreDuplicates: false });
   if (error) {
     recordFetchFailure(`microsoft:${bron}:upsert`, error.message, "microsoft");
     log.error("Upsert mislukt voor", tabel, error.message);
@@ -235,6 +238,10 @@ export async function syncMicrosoftMaandtabellen(
 
 // ── Entiteiten ──────────────────────────────────────────────────────────────
 
+// De entiteiten upserten op de PRIMAIRE SLEUTEL (onConflict null), niet op campaign_id of adgroup_id alleen (gedeelde
+// accounts, review 11 december 2026): met die sleutel zette de sync van het ene bureau de rijen van het andere bureau op
+// hetzelfde account op zijn eigen klant. Migratie 142 maakt de sleutel (client_id, campaign_id) en (client_id,
+// adgroup_id); zonder 142 is hij het id alleen, en dan kan geen tweede bureau hetzelfde account koppelen (137).
 export async function syncMicrosoftEntiteiten(ctx: MicrosoftSyncContext): Promise<{ uitkomst: MicrosoftSyncOutcome; budgetPerCampagne: Map<string, number> }> {
   const budgetPerCampagne = new Map<string, number>();
   try {
@@ -244,7 +251,7 @@ export async function syncMicrosoftEntiteiten(ctx: MicrosoftSyncContext): Promis
       const budget = rij.daily_budget;
       if (typeof budget === "number" && budget > 0) budgetPerCampagne.set(String(rij.campaign_id), budget);
     }
-    const camp = await upsert(ctx, "microsoft_campaigns", campagneRijen, "campaign_id", "campaigns");
+    const camp = await upsert(ctx, "microsoft_campaigns", campagneRijen, null, "campaigns");
     if (!camp.success) return { uitkomst: camp, budgetPerCampagne };
 
     let adgroupRijen: Record<string, unknown>[] = [];
@@ -254,7 +261,7 @@ export async function syncMicrosoftEntiteiten(ctx: MicrosoftSyncContext): Promis
         adgroups.map((ag) => naarAdGroupRij(ag, String(rij.campaign_id), ctx.clientId)).filter((r): r is Record<string, unknown> => r !== null)
       );
     }
-    const ag = await upsert(ctx, "microsoft_adgroups", adgroupRijen, "adgroup_id", "adgroups");
+    const ag = await upsert(ctx, "microsoft_adgroups", adgroupRijen, null, "adgroups");
     return { uitkomst: { rows: camp.rows + ag.rows, success: ag.success, error: ag.error }, budgetPerCampagne };
   } catch (e) {
     const fout = e instanceof Error ? e.message : String(e);

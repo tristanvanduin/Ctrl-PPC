@@ -203,7 +203,9 @@ async function runAnalyze(supabase: NonNullable<ReturnType<typeof getSupabase>>,
               confidence: features.confidence,
               raw_vision: features,
             },
-            { onConflict: "creative_id,asset_key" }
+            // Op de primaire sleutel: met 142 (client_id, creative_id, asset_key), zodat de analyse van een bureau nooit
+            // de rij van een ander bureau op dezelfde creative overschrijft (gedeelde accounts). Zonder 142 is dat
+            // (creative_id, asset_key), net als het oude onConflict.
           );
           if (upsertError) {
             counters.failed += 1;

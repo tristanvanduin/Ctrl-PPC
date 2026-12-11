@@ -332,17 +332,22 @@ export async function draaiLinkedinSync(supabase: SupabaseClient, clientId: stri
     // Binnen een eigen foutverzamelaar (kettingtest, L-c1): een mislukte entiteitenlijst las als
     // "geen campagnes", en een mislukte upsert werd genegeerd. Nu komen beide in `failed`, en een
     // niveau zonder entiteiten wordt niet opgevraagd (syncLinkedinLevel).
+    //
+    // Upsert op de PRIMAIRE SLEUTEL, zonder onConflict (gedeelde accounts, review 11 december 2026): de sleutel was het
+    // urn alleen, en een upsert daarop zette de rij van een ander bureau op hetzelfde account op de klant die het laatst
+    // synct. Migratie 142 maakt de sleutel (client_id, urn); zonder 142 is hij nog het urn, en dan kan geen tweede
+    // bureau hetzelfde account koppelen (de index van 137). Zo klopt dezelfde code in beide toestanden.
     const schrijfFouten: string[] = [];
     const { result: entiteiten, failures: entiteitFouten } = await withFetchFailures(async () => {
       const groups = await fetchCampaignGroups(entityCtx, accountUrn);
       if (groups.length > 0) {
-        const { error } = await supabase.from("linkedin_campaign_groups").upsert(groups.map((g) => campaignGroupToDbRow(g, clientId)), { onConflict: "group_urn" });
+        const { error } = await supabase.from("linkedin_campaign_groups").upsert(groups.map((g) => campaignGroupToDbRow(g, clientId)));
         if (error) schrijfFouten.push(`entiteiten: linkedin_campaign_groups: ${error.message}`);
       }
 
       const campaigns = await fetchCampaigns(entityCtx, accountUrn);
       if (campaigns.length > 0) {
-        const { error } = await supabase.from("linkedin_campaigns").upsert(campaigns.map((c) => campaignToDbRow(c, clientId)), { onConflict: "campaign_urn" });
+        const { error } = await supabase.from("linkedin_campaigns").upsert(campaigns.map((c) => campaignToDbRow(c, clientId)));
         if (error) schrijfFouten.push(`entiteiten: linkedin_campaigns: ${error.message}`);
       }
       const campaignUrns = campaigns.map((c) => String(c.id ?? c.urn)).filter(Boolean);
@@ -351,7 +356,7 @@ export async function draaiLinkedinSync(supabase: SupabaseClient, clientId: stri
       for (const campaignUrn of campaignUrns) {
         const creatives = await fetchCreatives(entityCtx, campaignUrn);
         if (creatives.length > 0) {
-          const { error } = await supabase.from("linkedin_creatives").upsert(creatives.map((cr) => creativeToDbRow(cr, clientId)), { onConflict: "creative_urn" });
+          const { error } = await supabase.from("linkedin_creatives").upsert(creatives.map((cr) => creativeToDbRow(cr, clientId)));
           if (error) schrijfFouten.push(`entiteiten: linkedin_creatives: ${error.message}`);
           creativeUrns.push(...creatives.map((cr) => String(cr.id ?? cr.urn)).filter(Boolean));
         }

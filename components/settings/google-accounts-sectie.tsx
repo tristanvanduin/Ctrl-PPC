@@ -76,7 +76,6 @@ const UITKOMST_TEKST: Record<KeuzeResultaat["uitkomst"], { tekst: string; kleur:
   gekoppeld: { tekst: "Gekoppeld aan de bestaande klant", kleur: "text-green-700" },
   al_gekoppeld: { tekst: "Stond al als klant", kleur: "text-green-700" },
   overgeslagen: { tekst: "Overgeslagen", kleur: "text-muted-foreground" },
-  ander_bureau: { tekst: "Dit account is in Ctrl PPC al aan een ander bureau gekoppeld. Neem contact op met support om het te verplaatsen.", kleur: "text-amber-700" },
   niet_onder_mcc: { tekst: "Dit account staat niet (meer) onder je MCC of login; vernieuw de lijst.", kleur: "text-amber-700" },
   klant_bezet: { tekst: "De klant voor dit account bestaat al met een ander account; neem contact op met support.", kleur: "text-amber-700" },
   gesloten: { tekst: "Dit account is bij Google gesloten; Google geeft er geen cijfers van, dus het kan geen klant worden.", kleur: "text-amber-700" },
@@ -245,7 +244,7 @@ export function GoogleAccountsSectie({ openMccKeuze, automatischNaKoppelen = fal
   function alleNieuweToevoegen() {
     const n = nieuwZichtbaar.length;
     if (n === 0) return;
-    const vraag = `${n} account${n === 1 ? "" : "s"} als klant van je bureau toevoegen?\n\nEen toegevoegd account kan een ander bureau daarna niet meer toevoegen; losmaken gaat alleen via support.`;
+    const vraag = `${n} account${n === 1 ? "" : "s"} als klant van je bureau toevoegen?\n\nElk account wordt een klant met de cijfers van je eigen koppeling; de nachtelijke synchronisatie en de analyses gaan per klant.`;
     if (typeof window !== "undefined" && !window.confirm(vraag)) return;
     setKeuzes((oud) => ({ ...oud, ...Object.fromEntries(nieuwZichtbaar.map((a) => [a.customerId, "nieuw" as Keuze])) }));
   }
@@ -449,8 +448,8 @@ export function GoogleAccountsSectie({ openMccKeuze, automatischNaKoppelen = fal
               dagelijkse synchronisatie), daarna elke dag ({DAGSYNC_UTC}). Elke dag, vlak daarvoor, komen ook nieuwe
               actieve accounts erbij; gesloten of verdwenen accounts worden gemarkeerd en niet meer gesynchroniseerd,
               met behoud van hun historie. Een account dat je uitzet of overslaat, voegen we niet opnieuw toe. Een
-              klant in Ctrl PPC is precies één Google Ads-account: het klant-id wordt gads-&lt;klantnummer&gt;.
-              Automatische analyses staan voor een nieuwe klant uit; aanzetten doet het platform, omdat het account dan
+              klant in Ctrl PPC is precies één Google Ads-account van je bureau, met alleen de cijfers die je eigen
+              koppeling bij Google ophaalt en de analyses die je bureau zelf draait. Automatische analyses staan voor een nieuwe klant uit; aanzetten doet het platform, omdat het account dan
               meetelt in de prijs.
             </Uitleg>
           </h3>
@@ -817,12 +816,6 @@ export function AccountKaartje({ account: a, keuze, onKeuze, resultaat, sync, on
               <Button size="sm" variant="outline" onClick={onUitzetten} disabled={schakelUit} className="w-full sm:w-auto">Uitzetten</Button>
             )}
         </div>
-      )}
-      {a.stand === "ander_bureau" && (
-        <p className="flex items-start gap-1.5 text-xs text-amber-700">
-          <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
-          <span>Dit account is in Ctrl PPC al aan een ander bureau gekoppeld. Neem contact op met support om het te verplaatsen.</span>
-        </p>
       )}
       {a.stand === "conflict" && (
         <p className="flex items-start gap-1.5 text-xs text-amber-700">

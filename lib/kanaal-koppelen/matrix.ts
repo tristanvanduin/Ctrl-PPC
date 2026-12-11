@@ -221,7 +221,7 @@ async function leesStand(db: SupabaseClient, agencyId: string): Promise<Stand> {
   if (!lijst.ok) throw new Error(`klantenlijst: ${lijst.fout}`);
   const eigen = lijst.klanten.filter((k) => k.source !== "demo" && k.agencyId === agencyId);
   const [sig, catalogus, grootboek, koppelRijen, kanalen] = await Promise.all([
-    leesKlantSignalen(db, agencyId, eigen), leesCatalogus(db, agencyId), leesGrootboek(db, agencyId), leesKoppelRijen(db), bureauKanalen(db, agencyId),
+    leesKlantSignalen(db, agencyId, eigen), leesCatalogus(db, agencyId), leesGrootboek(db, agencyId), leesKoppelRijen(db, agencyId), bureauKanalen(db, agencyId),
   ]);
   return { klanten: sig.signalen, catalogus, grootboek, koppelRijen, kanalen, signalenAfgekapt: sig.afgekapt };
 }
@@ -382,7 +382,7 @@ export async function vernieuwCatalogus(
   db: SupabaseClient, agencyId: string, haalCatalogus?: HaalCatalogus, deadlineMs?: number, doel: SignaalVoorrang["doel"] = "matchen",
 ): Promise<VernieuwUitkomst> {
   const haal = haalCatalogus ?? echteCatalogus(db, agencyId, { deadlineMs });
-  const [oud, grootboek, koppelRijen] = await Promise.all([leesCatalogus(db, agencyId), leesGrootboek(db, agencyId), leesKoppelRijen(db)]);
+  const [oud, grootboek, koppelRijen] = await Promise.all([leesCatalogus(db, agencyId), leesGrootboek(db, agencyId), leesKoppelRijen(db, agencyId)]);
   const perPlatform = {} as VernieuwUitkomst["perPlatform"];
   for (const p of PLATFORMS) {
     const r = await haal(p, bouwVoorrang(p, doel, oud, grootboek, koppelRijen));

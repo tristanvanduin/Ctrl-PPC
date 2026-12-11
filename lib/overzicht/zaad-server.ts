@@ -37,7 +37,6 @@ import { can, canAccessClient, capabilityForApi, type Capability } from "@/lib/a
 import { readPolicyFor } from "@/lib/data-access/read-policy";
 import { fetchBlendedHistoricalData, geenBlendedDataFout, type BlendedHistoricalData } from "@/lib/api/blended-historical";
 import type { ClientSettingsRow } from "@/lib/client-settings";
-import { googleKlantnummer } from "@/lib/api/adapter";
 import type { GoogleAntwoord } from "@/lib/use-client-data";
 import type { Zaad } from "./zaadbak";
 
@@ -66,13 +65,13 @@ const GOOGLE_ROUTE = "/api/google-ads/client-data";
  * De GET van de Google-route, aangeroepen in dit proces. Laat geladen: de route trekt de hele
  * Google Ads-client mee, en een test die zijn eigen route meegeeft hoeft dat niet.
  */
-async function vraagGoogleRoute(customerId: string): Promise<Response> {
+async function vraagGoogleRoute(clientId: string): Promise<Response> {
   const [{ GET }, { NextRequest }] = await Promise.all([
     import("@/app/api/google-ads/client-data/route"),
     import("next/server"),
   ]);
-  // Het adres wordt alleen ontleed (de route leest er customerId uit), nooit opgevraagd.
-  return GET(new NextRequest(`http://zaad.invalid${GOOGLE_ROUTE}?customerId=${encodeURIComponent(customerId)}`));
+  // Het adres wordt alleen ontleed (de route leest er client_id uit), nooit opgevraagd.
+  return GET(new NextRequest(`http://zaad.invalid${GOOGLE_ROUTE}?client_id=${encodeURIComponent(clientId)}`));
 }
 
 type Gebruiker = Pick<AuthUser, "role" | "scope"> | null;
@@ -146,8 +145,8 @@ export function startOverzichtZaad(clientId: string, deps: {
 
   const google = gebruiker.then(async (g) => {
     if (!magLezen(g, afgedwongen, capabilityForApi(GOOGLE_ROUTE, "GET"), clientId)) return null;
-    // Hetzelfde klantnummer als de browser vraagt (lib/use-client-data.ts).
-    const antwoord = await (deps.googleRoute ?? vraagGoogleRoute)(googleKlantnummer(clientId));
+    // Hetzelfde klant-id als de browser vraagt (lib/use-client-data.ts).
+    const antwoord = await (deps.googleRoute ?? vraagGoogleRoute)(clientId);
     if (!antwoord.ok) return null;
     const lichaam = (await antwoord.json()) as GoogleAntwoord | null;
     if (!lichaam || typeof lichaam !== "object" || lichaam.error) return null;

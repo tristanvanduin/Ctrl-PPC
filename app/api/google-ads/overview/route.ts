@@ -3,7 +3,7 @@ import { today } from "@/lib/reporting-date";
 import { addMonths, isValidMonth, monthIndex, type Month } from "@/lib/period/period-range";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { alleRijen } from "@/lib/analysis/db-veilig";
-import { toegestaneKlanten, klantIdVanGoogleKlant } from "@/lib/auth/klanttoegang";
+import { toegestaneKlanten } from "@/lib/auth/klanttoegang";
 import { overzichtAccountUitDb } from "@/lib/google-db/overview-uit-db";
 import type { DbMaandRij } from "@/lib/google-db/client-data-uit-db";
 import { rustigFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
@@ -28,34 +28,47 @@ function periodeUit(params: URLSearchParams): { start: Month; end: Month; cmpSta
 }
 
 /**
- * Overzichtscijfers van meerdere Google Ads-accounts: ?customerIds=123,456,789.
+ * Overzichtscijfers van meerdere Google-klanten: ?clientIds=gads-123,gads-456-0a1b2c3d.
  *
  * UIT DE DATABASE (ads_account_monthly), nooit live, sinds 10 december 2026: deze route las 2 Google-operaties
  * per account voor alle klanten van de gebruiker, en de meldingenbel riep hem bij elke paginalaad aan (58 per keer).
  * Eén query voor alle accounts; de rekening staat in lib/google-db/overview-uit-db.ts. Een account zonder
  * gesynchroniseerde maanden staat erin met nullen, zonder melding.
+ *
+ * KLANT-ID'S, NIET KLANTNUMMERS (sinds 11 december 2026). Tot dan vroeg de browser ?customerIds= en leidde de route
+ * gads-<nummer> af. Sinds de gedeelde accounts kan één nummer bij twee bureaus een eigen klant zijn
+ * (docs/gedeelde-accounts.md): een platformbeheerder die beide ziet kon met een nummer niet zeggen welke klant hij
+ * bedoelde, en het afgeleide id bestaat voor een nieuwe klant niet meer. Elk account in het antwoord draagt zijn
+ * clientId; het klantnummer komt uit accounts.external_id.
  */
 export async function GET(request: NextRequest) {
-  // Een verzoek zonder customerIds is een fout van de aanroeper (400).
-  const idsParam = request.nextUrl.searchParams.get("customerIds");
+  // Een verzoek zonder clientIds is een fout van de aanroeper (400).
+  const idsParam = request.nextUrl.searchParams.get("clientIds");
   if (!idsParam) {
-    return Response.json({ error: "customerIds required" }, { status: 400 });
+    return Response.json({ error: "clientIds required" }, { status: 400 });
   }
 
-  // Elk klantnummer is een klant, en de middleware ziet ze niet. Filteren, niet weigeren: één klant buiten
-  // de scope hoort het overzicht van de rest niet leeg te maken.
-  const toegestaan = await toegestaneKlanten("client:read", idsParam.split(",").filter(Boolean), klantIdVanGoogleKlant);
+  // De middleware toetst alleen client_id en clientId. Filteren, niet weigeren: één klant buiten de scope hoort het
+  // overzicht van de rest niet leeg te maken.
+  const toegestaan = await toegestaneKlanten("client:read", [...new Set(idsParam.split(",").map((x) => x.trim()).filter(Boolean))]);
   if (toegestaan instanceof Response) return toegestaan;
-  const customerIds = toegestaan;
+  const klantIds = toegestaan;
   const periode = periodeUit(request.nextUrl.searchParams);
 
   const sb = getSupabaseAdmin();
   if (!sb) return rustigFoutAntwoord("google-overview", new Error("Supabase niet geconfigureerd"));
 
   try {
-    const klantIds = customerIds.map((id) => klantIdVanGoogleKlant(id));
     const perKlant = new Map<string, DbMaandRij[]>();
+    const nummerVan = new Map<string, string>();
     if (klantIds.length > 0) {
+      // Het klantnummer van elke klant, uit zijn eigen accounts-rij (nooit afgeleid uit het klant-id).
+      const { data: accountRijen, error: accountFout } = await sb.from("accounts")
+        .select("client_id, external_id").in("client_id", klantIds);
+      if (accountFout) throw new Error(`accounts: ${accountFout.message}`);
+      for (const r of (accountRijen ?? []) as { client_id: string; external_id: string | null }[]) {
+        if (r.external_id) nummerVan.set(r.client_id, String(r.external_id));
+      }
       const { rijen } = await alleRijen<DbMaandRij & { client_id: string }>(
         (van, tot) => sb.from("ads_account_monthly")
           .select("client_id, month, impressions, clicks, cost, conversions, conversions_value, ctr, avg_cpc, cost_per_conversion, conversion_rate")
@@ -72,7 +85,10 @@ export async function GET(request: NextRequest) {
         perKlant.set(r.client_id, lijst);
       }
     }
-    const accounts = customerIds.map((id) => overzichtAccountUitDb(id, perKlant.get(klantIdVanGoogleKlant(id)) ?? [], periode));
+    const accounts = klantIds.map((id) => ({
+      ...overzichtAccountUitDb(nummerVan.get(id) ?? "", perKlant.get(id) ?? [], periode),
+      clientId: id,
+    }));
     return Response.json({ accounts, period: { start: periode.start, end: periode.end, compareStart: periode.cmpStart, compareEnd: periode.cmpEnd } });
   } catch (error) {
     return rustigFoutAntwoord("google-overview", error);

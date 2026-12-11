@@ -2,7 +2,7 @@ import { NextRequest } from "next/server";
 import { isSeededDemo, seededDemoClientData } from "@/lib/demo/geoclone-demo-data";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { vereisKlantToegangUitBody } from "@/lib/auth/server";
-import { klantIdVanGoogleKlant } from "@/lib/auth/klanttoegang";
+import { externAccountId } from "@/lib/tenancy/klanten";
 import { bouwGoogleClientData, leesGoogleDbRijen } from "@/lib/google-db/client-data-uit-db";
 import { leesLandData } from "@/lib/google-db/landen-uit-db";
 import { rustigFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
@@ -19,38 +19,43 @@ import { logger } from "@/lib/logger";
  * melding staat in de log (lib/google-db/rustige-fout.ts).
  *
  * Query params:
- *   customerId - Google Ads customer ID (no dashes)
+ *   client_id - het klant-id (accounts.client_id). Tot 11 december 2026 was dit customerId, het Google-klantnummer,
+ *               en leidde de route het klant-id daaruit af (gads-<nummer>). Sinds de gedeelde accounts kan één
+ *               nummer bij twee bureaus een eigen klant zijn (docs/gedeelde-accounts.md): het klant-id kiest de
+ *               klant, het klantnummer komt uit accounts.external_id van DIE klant.
  */
 export async function GET(request: NextRequest) {
-  const customerId = request.nextUrl.searchParams.get("customerId");
+  const clientId = request.nextUrl.searchParams.get("client_id");
   // Ontbreekt de parameter, dan is dat een fout van de aanroeper (400), niet van de server.
-  if (!customerId) return Response.json({ error: "customerId is verplicht" }, { status: 400 });
-  // Het klantnummer IS een klant (gads-<nummer>), maar de middleware herkent het niet. Zonder
-  // deze toets las iedereen met een login de cijfers van elk account.
-  const geweigerd = await vereisKlantToegangUitBody(request, "client:read", klantIdVanGoogleKlant(customerId));
+  if (!clientId) return Response.json({ error: "client_id is verplicht" }, { status: 400 });
+  // De middleware toetst client_id in de querystring al; de zaadlaag (lib/overzicht/zaad-server.ts) roept deze
+  // handler rechtstreeks aan, dus ook hier.
+  const geweigerd = await vereisKlantToegangUitBody(request, "client:read", clientId);
   if (geweigerd) return geweigerd;
 
   const sb = getSupabaseAdmin();
   if (!sb) return rustigFoutAntwoord("client-data", new Error("Supabase niet geconfigureerd"));
 
   // Demoklanten (GreenTech en de geo-clones): hun eigen bouwer op de geseede tabellen (seededDemoClientData).
-  if (isSeededDemo(customerId)) {
+  if (isSeededDemo(clientId)) {
     try {
-      return Response.json(await seededDemoClientData(sb, customerId));
+      return Response.json(await seededDemoClientData(sb, clientId));
     } catch (error) {
       return rustigFoutAntwoord("client-data demo", error);
     }
   }
 
   try {
-    const clientId = klantIdVanGoogleKlant(customerId);
+    // Het Google-klantnummer van DEZE klant; leeg als de klant (nog) geen account heeft. De cijfers zelf staan
+    // onder client_id, dus een klant zonder nummer krijgt gewoon zijn (lege) reeksen.
+    const customerId = (await externAccountId(sb, clientId)) ?? "";
     const { rijen, fouten } = await leesGoogleDbRijen(sb, clientId);
     // Een aanvulling (structuur, zoektermen, producten, ...) die niet te lezen was, maakt het scherm niet leeg:
     // die lijst blijft leeg en de reden staat in de log.
     if (fouten.length > 0) logger.warn(`[client-data] ${clientId}: aanvullingen niet gelezen: ${fouten.join("; ")}`);
     const antwoord = bouwGoogleClientData(customerId, rijen);
     const campagneNamen = [...new Set(rijen.campagneMaanden.map((c) => c.campaign_name))];
-    const landen = await leesLandData(sb, customerId, campagneNamen);
+    const landen = await leesLandData(sb, clientId, campagneNamen);
     return Response.json({ ...antwoord, ...landen });
   } catch (error) {
     return rustigFoutAntwoord("client-data", error);

@@ -8,6 +8,7 @@
 
 import type { Finding } from "@/lib/schema/analysis-schema";
 import { deriveEntityIdentity, normalizeScopedEntityName, type EntityScope } from "@/lib/analysis/entity-identity";
+import { GOOGLE_KLANT_ID_RE } from "@/lib/tenancy/google-klant-id";
 
 export type CoverageDimension =
   | "account"
@@ -129,7 +130,7 @@ export const ENTITY_ALIASES: Array<[RegExp, string]> = [
   [/^account totaal$/i, "Account"],
   [/^account breed$/i, "Account"],
   [/^account level$/i, "Account"],
-  [/^gads-\d+$/i, "Account"],
+  [GOOGLE_KLANT_ID_RE, "Account"],
   [/^belgi[eë](\s*\(be\))?$/i, "België"],
   [/^belgium(\s*\(be\))?$/i, "België"],
   [/^nederland(\s*\(nl\))?$/i, "Nederland"],

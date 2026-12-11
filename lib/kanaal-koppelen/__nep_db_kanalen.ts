@@ -3,7 +3,9 @@
 // select/eq/neq/in/order/range/limit/maybeSingle, insert/update/upsert/delete, rpc. `ontbrekend` laat elke actie op
 // die tabellen antwoorden met 42P01 (migratie 137 niet gedraaid). De twee functies van 137 zijn hier in JavaScript
 // nagebouwd, met dezelfde regels (catalogus, bureau, klant al gekoppeld, unieke indexen), zodat de tests de code
-// eromheen toetsen; de SQL zelf is pas met de migratie te toetsen.
+// eromheen toetsen; de SQL zelf toetsen scripts/proef-137 en scripts/proef-142. De unieke indexen "een account bij een
+// klant" gelden standaard PER BUREAU (migratie 142, gedeelde accounts); `zonder142: true` zet die van 137 terug (over
+// alle bureaus), de beperkte modus; dan ontbreekt ook de kolom agency_id in de drie koppeltabellen (42703 op een SELECT).
 
 export type Rij = Record<string, unknown>;
 
@@ -22,7 +24,7 @@ const KOPPEL: Record<string, { tabel: string; kolom: string }> = {
 
 let volgnummer = 0;
 
-export function maakNepDb(start: Record<string, Rij[]>, opties: { ontbrekend?: string[] } = {}): NepDb {
+export function maakNepDb(start: Record<string, Rij[]>, opties: { ontbrekend?: string[]; zonder142?: boolean } = {}): NepDb {
   const tabellen: Record<string, Rij[]> = {};
   for (const [k, v] of Object.entries(start)) tabellen[k] = v.map((r) => ({ ...r }));
   const schrijf: NepDb["schrijf"] = [];
@@ -40,8 +42,10 @@ export function maakNepDb(start: Record<string, Rij[]>, opties: { ontbrekend?: s
     let enkel = false;
     const sorteer: [string, boolean][] = [];
 
+    let ontbrekendeKolom: string | null = null;
     const voer = () => {
       if (ontbrekend.has(tabel)) return fout("42P01", `relation "${tabel}" does not exist`);
+      if (ontbrekendeKolom) return fout("42703", `column ${tabel}.${ontbrekendeKolom} does not exist`);
       const rijen = t(tabel);
       if (soort === "select") {
         let uit = rijen.filter((r) => filters.every((f) => f(r)));
@@ -81,7 +85,11 @@ export function maakNepDb(start: Record<string, Rij[]>, opties: { ontbrekend?: s
     };
 
     const q: Record<string, unknown> = {
-      select: () => q,
+      select: (kolommen?: string) => {
+        // Zonder 142 bestaat agency_id niet in de koppeltabellen: een SELECT die hem noemt geeft 42703, zoals Postgres.
+        if (opties.zonder142 && /^(meta|linkedin|microsoft)_connections$/.test(tabel) && /\bagency_id\b/.test(kolommen ?? "")) ontbrekendeKolom = "agency_id";
+        return q;
+      },
       insert: (p: unknown) => { soort = "insert"; payload = p; return q; },
       update: (p: unknown) => { soort = "update"; payload = p; return q; },
       upsert: (p: unknown, o?: { onConflict?: string }) => { soort = "upsert"; payload = p; onConflict = (o?.onConflict ?? "id").split(","); return q; },
@@ -118,9 +126,12 @@ export function maakNepDb(start: Record<string, Rij[]>, opties: { ontbrekend?: s
         const bestaand = t(k.tabel).find((r) => r.client_id === p_client && r.status !== "disabled");
         if (bestaand && bestaand[k.kolom] !== p_account) return fout("P0001", "klant_al_gekoppeld");
         const boek = t("kanaal_koppelingen");
-        if (boek.some((r) => r.stand === "gekoppeld" && r.platform === p_platform && r.account_id === p_account)) return fout("23505", "kanaal_koppelingen_een_klant_per_account");
+        // 142: per bureau; zonder 142 (137) over alle bureaus.
+        const bureauVan = (clientId: unknown) => t("accounts").find((a) => a.client_id === clientId)?.agency_id ?? null;
+        const zelfdeBereik = (agencyId: unknown) => opties.zonder142 || agencyId === p_agency;
+        if (boek.some((r) => r.stand === "gekoppeld" && r.platform === p_platform && r.account_id === p_account && zelfdeBereik(r.agency_id))) return fout("23505", "kanaal_koppelingen_een_klant_per_account");
         if (boek.some((r) => r.stand === "gekoppeld" && r.platform === p_platform && r.client_id === p_client)) return fout("23505", "kanaal_koppelingen_een_account_per_klant");
-        if (t(k.tabel).some((r) => r.client_id !== p_client && r[k.kolom] === p_account && r.status !== "disabled")) return fout("23505", `${k.tabel}_een_klant_per_account`);
+        if (t(k.tabel).some((r) => r.client_id !== p_client && r[k.kolom] === p_account && r.status !== "disabled" && zelfdeBereik(bureauVan(r.client_id)))) return fout("23505", `${k.tabel}_een_klant_per_account`);
         const id = `00000000-0000-4000-8000-${String(++volgnummer).padStart(12, "0")}`;
         boek.push({ id, agency_id: p_agency, client_id: p_client, platform: p_platform, account_id: p_account, stand: "gekoppeld", bron: p_bron, kans: p_kans, bewijs: p_bewijs, gemaakt_door: p_door, gemaakt_at: new Date().toISOString(), ongedaan_at: null });
         const i = t(k.tabel).findIndex((r) => r.client_id === p_client);

@@ -72,7 +72,7 @@ globalThis.fetch = ((url: string, init?: { method?: string }) => {
       los: (ok = true) => klaar({ ok, status: ok ? 200 : 500, json: async () => (ok ? { data: INSTELLINGEN } : { error: "kapot" }) } as Response),
     }));
   }
-  const klant = `gads-${decodeURIComponent(u.split("customerId=")[1] ?? "")}`;
+  const klant = decodeURIComponent(u.split("client_id=")[1] ?? "");
   return new Promise((klaar) => wachtend.push({
     soort: "client-data", klant,
     los: () => klaar({ ok: true, status: 200, json: async () => CLIENT_DATA } as Response),
