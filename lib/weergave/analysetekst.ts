@@ -24,6 +24,7 @@ import { NIET_HERLEIDBAAR_LABEL } from "@/lib/analysis/bevinding-weergave";
 import { formatRoas } from "@/lib/forecast-format";
 import type { IssueCluster } from "@/lib/schema/analysis-schema";
 import { dagLabel } from "@/lib/overzicht/logboek";
+import { metriekLabel } from "@/lib/util/tekst";
 
 // ── Voorloop-labels ──────────────────────────────────────────────────────────
 
@@ -60,6 +61,7 @@ const ERNST: Record<string, string> = {
   positive: "Positief",
   positief: "Positief",
   info: "Info",
+  warning: "Let op",
 };
 
 /** critical -> Kritiek, high -> Hoog, ... Een label voor ernst EN prioriteit. */
@@ -463,6 +465,20 @@ export function toonAnalyseTekst(tekst: string | null | undefined): string {
 /** Of een tekst een plaatshouder had: dan een voetregel achter een (i). */
 export function bevatOnbekendGetal(...teksten: Array<string | null | undefined>): boolean {
   return teksten.some((t) => plaatshouders(String(t ?? "")).bevatOnbekendGetal);
+}
+
+// ── Zinnen
+
+/**
+ * "Verwachte impact op conversies binnen deze week." Zonder meetpunt vervalt "op", zonder termijn
+ * "binnen"; de termijn begint met een kleine letter ("binnen Deze week" stond er letterlijk, #66).
+ * Gebruikt door Doelen (dgm-view, computeDecisions).
+ */
+export function verwachteImpactZin(meting: string | null | undefined, termijn: string | null | undefined): string {
+  const m = (meting ?? "").trim();
+  const t = (termijn ?? "").trim();
+  const tKlein = /^[A-Z][a-zà-ÿ]/.test(t) ? t.charAt(0).toLowerCase() + t.slice(1) : t;
+  return `Verwachte impact${m ? ` op ${metriekLabel(m)}` : ""}${tKlein ? ` binnen ${tKlein}` : ""}.`;
 }
 
 // ── Ontdubbelen ──────────────────────────────────────────────────────────────

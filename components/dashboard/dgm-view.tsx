@@ -27,6 +27,7 @@ import { budgetAdvies, doelOordeel, gebruikteDoelReeks, jaardoelBereik, oordeelO
 import { KANAAL_NAAM, type Kanaal } from "@/lib/kanalen/beschikbaar";
 import { Laadvlak } from "@/components/ui/laadvlak";
 import { geenBeursfilterTekst } from "@/lib/overzicht/beursfilter";
+import { ernstLabel, ontdubbel, statusLabel, toonAnalyseTekst, toonAnalyseTitel, toonDatum, verwachteImpactZin } from "@/lib/weergave/analysetekst";
 
 // ─── Account type vocabulary ─────────────────────────────────────────
 
@@ -256,9 +257,14 @@ function computeBusinessCauses(
   // Use DB insights first if available (they're more specific)
   if (dbInsights && dbInsights.length > 0) {
     const severityOrder: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3, positive: 4 };
-    const sorted = [...dbInsights]
-      .filter((i) => i.severity !== "positive")
-      .sort((a, b) => (severityOrder[a.severity] ?? 99) - (severityOrder[b.severity] ?? 99));
+    // Ontdubbeld op de opgeschoonde titel: drie bijna gelijke "Impact: hoog"-kaarten (#31).
+    const sorted = ontdubbel(
+      [...dbInsights]
+        .filter((i) => i.severity !== "positive")
+        .sort((a, b) => (severityOrder[a.severity] ?? 99) - (severityOrder[b.severity] ?? 99)),
+      (i) => translateInsightTitle(i),
+      (i) => i.severity,
+    );
 
     for (const ins of sorted.slice(0, 3)) {
       const impact = ins.severity === "critical" ? "hoog" : ins.severity === "high" ? "hoog" : "middel";
@@ -390,13 +396,13 @@ function translateInsightTitle(ins: DbInsight): string {
     return "Budget gaat naar irrelevante zoekopdrachten";
   }
 
-  // Default: use original but clean up
-  return ins.title;
+  // Default: de eigen titel, zonder labels, afkap of Engelse decimalen (lib/weergave/analysetekst).
+  return toonAnalyseTitel(ins.title);
 }
 
 function translateInsightDescription(ins: DbInsight): string {
   // Use the existing description but clean up jargon if needed
-  let desc = ins.description;
+  let desc = toonAnalyseTekst(ins.description);
   desc = desc.replace(/Search Lost IS \(Budget\)/gi, "verloren zichtbaarheid door budget");
   desc = desc.replace(/Search Lost IS \(Rank\)/gi, "verloren zichtbaarheid door concurrentie");
   desc = desc.replace(/\bCVR\b/g, "conversieratio");
@@ -582,8 +588,8 @@ function computeDecisions(
     );
     for (const task of waitingTasks.slice(0, 2)) {
       decisions.push({
-        decision: task.title,
-        reason: task.description,
+        decision: toonAnalyseTitel(task.title),
+        reason: toonAnalyseTekst(task.description),
         urgency: task.priority === "critical" || task.priority === "high" ? "hoog" : "middel",
         expectedEffect: "Zie aanbeveling voor verwachte impact.",
       });
@@ -602,10 +608,10 @@ function computeDecisions(
       if (decisions.length >= 4) break;
 
       decisions.push({
-        decision: shortenHypothesis(rec.hypothesis),
-        reason: rec.expected_result,
+        decision: toonAnalyseTitel(rec.hypothesis),
+        reason: toonAnalyseTekst(rec.expected_result),
         urgency: rec.ice_impact >= 9 ? "hoog" : "middel",
-        expectedEffect: `Verwachte impact op ${rec.measurement_metric} binnen ${rec.timeframe}.`,
+        expectedEffect: verwachteImpactZin(rec.measurement_metric, rec.timeframe),
       });
     }
   }
@@ -624,15 +630,6 @@ function computeDecisions(
   }
 
   return decisions.slice(0, 4);
-}
-
-function shortenHypothesis(h: string): string {
-  // Shorten long hypotheses to a decision-style title
-  if (h.length <= 60) return h;
-  // Take first sentence or first 60 chars
-  const firstSentence = h.split(/[.!]/)[0];
-  if (firstSentence.length <= 80) return firstSentence;
-  return firstSentence.slice(0, 57) + "...";
 }
 
 interface ActionItem {
@@ -659,13 +656,13 @@ function computeActions(
       .filter((t) => t.status !== "completed" && t.status !== "afgerond")
       .sort((a, b) => (priorityOrder[a.priority] ?? 99) - (priorityOrder[b.priority] ?? 99));
 
-    for (const task of sorted.slice(0, 3)) {
+    for (const task of ontdubbel(sorted, (t) => t.title, (t) => t.priority).slice(0, 3)) {
       actions.push({
-        title: task.title,
-        why: task.description,
+        title: toonAnalyseTitel(task.title),
+        why: toonAnalyseTekst(task.description),
         impact: task.priority === "critical" || task.priority === "high" ? "hoog" : task.priority === "medium" ? "middel" : "laag",
-        status: translateStatus(task.status),
-        deadline: task.due_date ?? undefined,
+        status: statusLabel(task.status),
+        deadline: task.due_date ? toonDatum(task.due_date) : undefined,
       });
     }
   }
@@ -675,10 +672,11 @@ function computeActions(
     const remaining = 6 - actions.length;
     for (const rec of dbRecs.slice(0, remaining)) {
       // Don't duplicate
-      if (actions.some((a) => a.title === shortenHypothesis(rec.hypothesis))) continue;
+      const titel = toonAnalyseTitel(rec.hypothesis);
+      if (actions.some((a) => a.title.toLowerCase() === titel.toLowerCase())) continue;
       actions.push({
-        title: shortenHypothesis(rec.hypothesis),
-        why: rec.expected_result,
+        title: titel,
+        why: toonAnalyseTekst(rec.expected_result),
         impact: rec.ice_impact >= 8 ? "hoog" : rec.ice_impact >= 6 ? "middel" : "laag",
         status: "Aanbevolen",
         deadline: rec.timeframe,
@@ -744,19 +742,6 @@ function computeActions(
   }
 
   return actions.slice(0, 6);
-}
-
-function translateStatus(status: string): string {
-  const map: Record<string, string> = {
-    pending: "Gepland",
-    in_progress: "Bezig",
-    completed: "Afgerond",
-    waiting: "Wachten op akkoord",
-    wachten_op_akkoord: "Wachten op akkoord",
-    direct: "Direct uitvoeren",
-    todo: "Gepland",
-  };
-  return map[status] ?? status;
 }
 
 // ─── Sub-components ──────────────────────────────────────────────────
@@ -1243,8 +1228,8 @@ export function DgmView({ clientId, kanalen = null, geoClone = null }: {
             {causes.map((cause, i) => (
               <div key={i} className="bg-card rounded-xl border border-border p-4 shadow-sm">
                 <div className="flex items-center gap-2 mb-2">
-                  <span className={`text-micro font-bold uppercase px-1.5 py-0.5 rounded ${impactColors[cause.impact]}`}>
-                    Impact: {cause.impact}
+                  <span className={`text-micro font-semibold px-1.5 py-0.5 rounded ${impactColors[cause.impact]}`}>
+                    Impact: {ernstLabel(cause.impact)}
                   </span>
                 </div>
                 <p className="text-sm font-medium text-brand-gray mb-1">{cause.title}</p>
@@ -1279,18 +1264,18 @@ export function DgmView({ clientId, kanalen = null, geoClone = null }: {
                     afbreken en duwde de kaart op een telefoon 200 px buiten het scherm. */}
                 <div className="flex-1 min-w-0 break-words">
                   <div className="flex items-center gap-2 mb-0.5 min-w-0">
-                    <p className="min-w-0 text-sm font-medium text-brand-gray">{action.title}</p>
+                    <p className="min-w-0 text-sm font-medium text-brand-gray line-clamp-2" title={action.title}>{action.title}</p>
                   </div>
                   <p className="text-xs text-muted-foreground leading-relaxed">{action.why}</p>
                   <div className="flex flex-wrap gap-2 mt-1.5">
-                    <span className={`text-micro font-bold uppercase px-1.5 py-0.5 rounded ${impactColors[action.impact]}`}>
-                      Impact: {action.impact}
+                    <span className={`text-micro font-semibold px-1.5 py-0.5 rounded ${impactColors[action.impact]}`}>
+                      Impact: {ernstLabel(action.impact)}
                     </span>
                     <span className="text-micro font-medium px-1.5 py-0.5 rounded bg-gray-100 text-gray-600">
                       {action.status}
                     </span>
                     {action.deadline && (
-                      <span className="text-micro text-muted-foreground px-1.5 py-0.5 rounded bg-gray-100">
+                      <span className="text-micro text-muted-foreground px-1.5 py-0.5 rounded bg-gray-100 whitespace-nowrap">
                         {action.deadline}
                       </span>
                     )}
@@ -1538,9 +1523,9 @@ export function DgmView({ clientId, kanalen = null, geoClone = null }: {
                   <ArrowRight className="w-4 h-4 text-amber-600 mt-0.5 shrink-0" />
                   <div>
                     <div className="flex items-center gap-2 mb-0.5">
-                      <p className="text-sm font-semibold text-brand-gray">{item.decision}</p>
-                      <span className={`text-micro font-bold uppercase px-1.5 py-0.5 rounded ${impactColors[item.urgency]}`}>
-                        {item.urgency}
+                      <p className="text-sm font-semibold text-brand-gray line-clamp-2" title={item.decision}>{item.decision}</p>
+                      <span className={`shrink-0 text-micro font-semibold px-1.5 py-0.5 rounded ${impactColors[item.urgency]}`}>
+                        {ernstLabel(item.urgency)}
                       </span>
                     </div>
                     <p className="text-xs text-muted-foreground leading-relaxed mb-1">{item.reason}</p>
@@ -1595,12 +1580,12 @@ export function DgmView({ clientId, kanalen = null, geoClone = null }: {
                 <div className="space-y-1.5">
                   {health.anomalies.map((a, i) => (
                     <div key={i} className="flex items-start gap-2 text-xs">
-                      <span className={`shrink-0 text-micro font-bold uppercase px-1 py-0.5 rounded ${
+                      <span className={`shrink-0 text-micro font-semibold px-1 py-0.5 rounded ${
                         a.severity === "critical" ? "bg-red-100 text-red-700" :
                         a.severity === "warning" ? "bg-amber-100 text-amber-700" :
                         "bg-blue-100 text-blue-700"
                       }`}>
-                        {a.severity}
+                        {ernstLabel(a.severity)}
                       </span>
                       <span className="text-muted-foreground">
                         <strong>{a.title}:</strong> {a.description}

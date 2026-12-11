@@ -18,6 +18,7 @@ import {
   toonAnalyseTekst,
   toonAnalyseTitel,
   toonDatum,
+  verwachteImpactZin,
 } from "./analysetekst";
 import { IssueClusterEnum } from "@/lib/schema/analysis-schema";
 
@@ -79,6 +80,12 @@ gelijk("geen hoofdletter na bijv.", schoneTekst("een kanaal, bijv. meta"), "een 
 gelijk("(was null) weg", schoneTekst("CPA: 45 (was null)."), "CPA: 45.");
 gelijk("campagnenaam met underscores blijft", toonAnalyseTekst("Campagne nl_search_brand kost veel"), "Campagne nl_search_brand kost veel");
 gelijk("Google Ads blijft met hoofdletter", schoneTekst("binnen Google Ads"), "binnen Google Ads");
+
+console.log("\nA5: de sjabloonzin van Doelen");
+gelijk("binnen Deze week", verwachteImpactZin("conversions", "Deze week"), "Verwachte impact op conversies binnen deze week.");
+gelijk("zonder meetpunt geen 'op'", verwachteImpactZin("", "7 dagen"), "Verwachte impact binnen 7 dagen.");
+gelijk("zonder termijn geen 'binnen'", verwachteImpactZin("cost", null), "Verwachte impact op kosten.");
+gelijk("Q1 blijft", verwachteImpactZin(null, "Q1"), "Verwachte impact binnen Q1.");
 
 console.log("\nA6: afkappen");
 {
