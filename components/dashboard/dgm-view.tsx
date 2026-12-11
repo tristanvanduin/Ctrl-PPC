@@ -10,7 +10,7 @@ import {
 import { useClientHistoricalData, useClientDataState } from "@/lib/client-data-provider";
 import { isTeamOwner, OWNER_TEAM, ownerLabel } from "@/lib/branding/brand";
 import { computeForecast, geenDoelVoor, jaarprognoseVerhouding, ytdGerealiseerd, type ClientForecast, type ForecastKPI } from "@/lib/forecast";
-import { geenDoelZin } from "@/lib/analysis/standaard-jaardoel";
+import { geenDoelZin, jaardoelTekst } from "@/lib/analysis/standaard-jaardoel";
 import { budgetGeschat } from "@/lib/pacing/budget-status";
 import { googleHealthScore, type HealthScore, type Anomaly } from "@/lib/health-score";
 import { getClientSettings, kpiDoelenIngevoerd } from "@/lib/client-settings";
@@ -942,6 +942,7 @@ function ForecastBar({
   forecast: forecastVal,
   richting = "hoger",
   format = "number",
+  doelNaam = "Doel",
 }: {
   label: string;
   realized: number;
@@ -951,6 +952,8 @@ function ForecastBar({
   richting?: DoelRichting;
   /** Bedragen met het euroteken (#20: "Doel: 243.493" bij de omzet). */
   format?: "number" | "currency";
+  /** "Geschat doel" als niemand het doel invoerde (doelNamenVan). */
+  doelNaam?: string;
 }) {
   const diff = forecastVal - target;
   const diffPctVal = target > 0 ? (diff / target) * 100 : 0;
@@ -959,7 +962,7 @@ function ForecastBar({
   // erboven, niet als eindpunt van de balk terwijl het het kleinste getal is (#35).
   const pos = doelbalkPosities(realized, forecastVal, target);
   const fmtVal = format === "currency" ? fmt : num;
-  const naam = { gerealiseerd: "Gerealiseerd", prognose: "Prognose", doel: "Doel" } as const;
+  const naam = { gerealiseerd: "Gerealiseerd", prognose: "Prognose", doel: doelNaam } as const;
   const waarde = { gerealiseerd: realized, prognose: forecastVal, doel: target } as const;
 
   return (
@@ -967,7 +970,7 @@ function ForecastBar({
       <div className="flex items-center justify-between">
         <span className="text-sm font-medium text-brand-gray">{label}</span>
         <span className={`text-xs font-semibold ${isOnTarget ? "text-green-600" : "text-amber-600"}`}>
-          {pct(diffPctVal)} t.o.v. doel
+          {pct(diffPctVal)} t.o.v. {doelNaam.toLowerCase()}
         </span>
       </div>
       <div className="relative pt-4">
@@ -976,7 +979,7 @@ function ForecastBar({
             className="absolute top-0 -translate-x-1/2 whitespace-nowrap text-micro font-semibold text-brand-gray"
             style={{ left: `clamp(1rem, ${pos.doelPct}%, calc(100% - 1rem))` }}
           >
-            Doel
+            {doelNaam}
           </span>
         )}
         <div className="relative h-6 bg-muted rounded-full overflow-hidden">
@@ -1012,6 +1015,24 @@ function ForecastBar({
  * De kolommen van de rij trajecttegels bij n tegels (B10): altijd de volle breedte, nooit een lege
  * plek midden in het scherm. Vijf blijft de indeling van de KPI-band op Overzicht.
  */
+/**
+ * Het woord voor het doel per metric op Doelen & voortgang (ronde op een echte klant, 11 december 2026).
+ * Het Overzicht noemde 1.370 conversies "het geschatte jaardoel (vorig jaar +10%; er is nog geen doel
+ * ingevoerd)", Doelen toonde hetzelfde getal als "Doel: 1.370" en "−22% t.o.v. doel", en het budget heette
+ * op dezelfde pagina "Geschat: € 243.493" in de kaart en "Doel: € 243.493" in Prognose vs jaardoel.
+ * Een ingevoerd doel (vast of groei) heet "Doel"; een schatting "Geschat doel" (budget: "Geschat budget").
+ * Een kanaal dat tegen zijn eigen schatting staat (`doelGeldt` false) is ook geschat.
+ */
+export function doelNamenVan(forecast: Pick<ClientForecast, "doelHerkomst">, doelGeldt: boolean): { conversions: string; revenue: string; adSpend: string } {
+  const h = forecast.doelHerkomst;
+  const naam = (ingevoerd: boolean) => (doelGeldt && ingevoerd ? "Doel" : "Geschat doel");
+  return {
+    conversions: naam(jaardoelTekst(h?.conversions).ingevoerd),
+    revenue: naam(jaardoelTekst(h?.revenue, { metric: "revenue" }).ingevoerd),
+    adSpend: doelGeldt && !budgetGeschat(h?.adSpend) ? "Doel" : "Geschat budget",
+  };
+}
+
 export function trajectKolommen(n: number): string {
   switch (n) {
     case 0: case 1: return "";
@@ -1098,6 +1119,7 @@ export function DgmView({ clientId, kanalen = null, geoClone = null }: {
   const roas = forecast.roas.kpi;
 
   const businessImpact = computeBusinessImpact(forecast, doelGeldt, neven);
+  const doelNamen = doelNamenVan(forecast, doelGeldt);
   // Voor de scenariotekst onder "Prognose vs jaardoel"; de regel staat bij computeBusinessImpact.
   const zonderConversies = cpaTrendVanForecast(forecast).zonderConversies;
   const causes = computeBusinessCauses(
@@ -1216,6 +1238,7 @@ export function DgmView({ clientId, kanalen = null, geoClone = null }: {
               forecast={conv.adjustedAnnual}
               diffPct={conv.diffPct}
               format="number"
+              doelNaam={doelNamen.conversions}
             />
           )}
           {rev.annualTarget > 0 && (
@@ -1228,6 +1251,7 @@ export function DgmView({ clientId, kanalen = null, geoClone = null }: {
               forecast={rev.adjustedAnnual}
               diffPct={rev.diffPct}
               format="currency"
+              doelNaam={doelNamen.revenue}
             />
           )}
           {cpa.annualTarget > 0 && (() => {
@@ -1266,7 +1290,7 @@ export function DgmView({ clientId, kanalen = null, geoClone = null }: {
               diffPct={spend.diffPct}
               format="currency"
               richting="rond"
-              doelNaam={budgetGeschat(forecast.doelHerkomst?.adSpend) ? "Geschat" : "Doel"}
+              doelNaam={doelNamen.adSpend}
             />
           )}
           {roas.annualTarget > 0 && settings.kpiTargets.roasTarget > 0 && (() => {
@@ -1548,6 +1572,7 @@ export function DgmView({ clientId, kanalen = null, geoClone = null }: {
               realized={conv.ytdRealized}
               target={conv.annualTarget}
               forecast={conv.adjustedAnnual}
+              doelNaam={doelNamen.conversions}
             />
           )}
           {rev.annualTarget > 0 && (
@@ -1557,6 +1582,7 @@ export function DgmView({ clientId, kanalen = null, geoClone = null }: {
               target={rev.annualTarget}
               forecast={rev.adjustedAnnual}
               format="currency"
+              doelNaam={doelNamen.revenue}
             />
           )}
           {spend.annualTarget > 0 && (
@@ -1567,6 +1593,7 @@ export function DgmView({ clientId, kanalen = null, geoClone = null }: {
               forecast={spend.adjustedAnnual}
               richting="rond"
               format="currency"
+              doelNaam={doelNamen.adSpend}
             />
           )}
         </div>

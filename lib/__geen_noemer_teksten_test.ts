@@ -280,6 +280,11 @@ async function main() {
     check("met de julimaand, groeidoel: 'het jaardoel (vorig jaar +15%)' in de wacht-banner, nergens 'geschat'",
       /om het jaardoel \(vorig jaar \+15%\) te halen, is pas te berekenen/.test(gGroei.banner) && !/geschat/.test(gGroei.banner), gGroei.banner);
     const gVast = render({ ...GV, doelHerkomst: { conversions: { soort: "absoluut" }, revenue: { soort: "absoluut" } } });
+    // Ronde op een echte klant (11 december 2026): Doelen toonde het geschatte jaardoel als "Doel: …" en
+    // "… t.o.v. doel", terwijl het Overzicht het "het geschatte jaardoel" noemt.
+    check("geschat doel (geen herkomst): Doelen zegt 'Geschat doel', ook in Prognose vs jaardoel",
+      /Geschat doel: /.test(g.dgm) && /t\.o\.v\. geschat doel/.test(g.dgm) && !/Doel: /.test(g.dgm) && /Geschat budget: /.test(g.dgm), naNa(g.dgm, "oel:", 200));
+    check("vast doel: 'Doel', niet 'Geschat doel'", /Doel: /.test(gVast.dgm) && !/Geschat doel/.test(gVast.dgm), naNa(gVast.dgm, "oel:", 200));
     check("met de julimaand, vast doel: 'om het jaardoel te halen', zonder haakjes",
       /om het jaardoel te halen, is pas te berekenen/.test(gVast.banner) && !/geschat|vorig jaar/.test(gVast.banner), gVast.banner);
     check("met de julimaand, DGM: niet 'de CPA (€ …) ligt boven het doel' en niet 'Efficiency verbeteren vóór budget verhogen'", !met.dgmCpa, naNa(g.dgm, "Meer budget", 200));
