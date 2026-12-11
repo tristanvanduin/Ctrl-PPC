@@ -207,6 +207,26 @@ export async function laadAccountWeken(supabase: SupabaseClient, clientId: strin
   return { data: rijen, afgekapt };
 }
 
+/**
+ * De campagnes met minstens één doelgroep (ook in observatie) in ads_audience_performance_monthly van van t/m tot, voor
+ * de kans "Search zonder doelgroep" (kansen.ts). Alleen de campagnenaam, alle rijen: de route laadt de doelgroepen
+ * zelf met een limiet van 100 (op kosten), en uit een deel is "geen doelgroep" niet te zeggen. Null bij een leesfout of
+ * een afkapping: dan is het onbekend, en komt er geen kans.
+ */
+export async function laadCampagnesMetDoelgroep(supabase: SupabaseClient, clientId: string, van: string, tot: string): Promise<Set<string> | null> {
+  try {
+    const { rijen, afgekapt } = await alleRijen<Rij>(
+      (a, b) => supabase.from("ads_audience_performance_monthly").select("id, campaign_name").eq("client_id", clientId).gte("month", van).lte("month", tot).order("id").range(a, b),
+      "ads_audience_performance_monthly",
+      { max: MAX_RIJEN_MAANDBRON },
+    );
+    if (afgekapt) return null;
+    return new Set(rijen.map((r) => String(r.campaign_name ?? "").trim()).filter(Boolean));
+  } catch {
+    return null;
+  }
+}
+
 /** Zoveel ruwe productrijen (de duurste) krijgt stap 6 als de verrijking ontbreekt; het blad krijgt ze allemaal. */
 export const MAX_PRODUCTRIJEN_RUW = 200;
 

@@ -36,6 +36,9 @@ import { onbesprokenVerliesposten, pasDiagnosepoortToe, type DiagnosePoortRappor
 import { kiesActies, naPiekUitDiagnoses, renderKlantFormat, STAPPEN_KOP } from "@/lib/analysis/maand-v3/format";
 import { feitregelsVoorStap, vulVerwijzingenInUitvoer } from "@/lib/analysis/maand-v3/feit-render";
 import { weekenInMaand, weekverdelingSectie } from "@/lib/analysis/maand-v3/weekverdeling";
+import { bouwKansen, kansenSectie } from "@/lib/analysis/maand-v3/kansen";
+import { DREMPELS } from "@/lib/analysis/maand-v3/drempels";
+import { addDays } from "@/lib/reporting-date";
 import { beoordeelKern, cijferpoortSamenvatting, pasCijferpoortToe, stapAlsUitvoer, type StapPoortRapport } from "@/lib/analysis/maand-v3/cijferpoort";
 import { notify } from "@/lib/notifications";
 import { getAdapter, type ChannelAdapter } from "@/lib/analysis/channel-adapter";
@@ -149,7 +152,7 @@ import { stap6ZonderData, shoppingKostenInMaand, ontbrekendeDimensies, afgekapte
 import { bouwSamenvatting, berekendBovenaan, nabewerkMaandrapport, keurMaandrapport, runTotalen } from "@/lib/analysis/maandrapport";
 import { momPerCampagne, kostenPerCampagneInMaand } from "@/lib/analysis/maand-logtoets";
 import { alleRijen } from "@/lib/analysis/db-veilig";
-import { afkappingBijLimiet, duursteRijen, laadAccountWeken, laadAdvertentiegroepenMaanden, laadApparatenAccount, laadConversieacties, laadProductenMaanden, laadProductLabels, laadUurschema, laadVerspillendeTermen, laadZoekwoordenMaanden, dekkingUitBlad, MAX_PRODUCTRIJEN_RUW, productdataStand, uurschemaNietInPeriode, type Gelezen, type GelezenUurschema } from "@/lib/analysis/maand-v3/bronnen-laden";
+import { afkappingBijLimiet, duursteRijen, laadAccountWeken, laadAdvertentiegroepenMaanden, laadApparatenAccount, laadConversieacties, laadProductenMaanden, laadProductLabels, laadUurschema, laadVerspillendeTermen, laadZoekwoordenMaanden, dekkingUitBlad, laadCampagnesMetDoelgroep, MAX_PRODUCTRIJEN_RUW, productdataStand, uurschemaNietInPeriode, type Gelezen, type GelezenUurschema } from "@/lib/analysis/maand-v3/bronnen-laden";
 import { leesKlantfeiten } from "@/lib/memory/klantfeiten";
 import { actieSoort, conversieactiesUitRijen } from "@/lib/analysis/maand-v3/detectoren-blok-c-data";
 import type { Afkapping } from "@/lib/analysis/maand-v3/feitenblad";
@@ -4028,7 +4031,20 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
       const p = keurActie({ handeling: a.actie, campagne: a.campagne, impact: a.verwachte_impact }, { campagnes: strategieen, gewijzigdNaPeriode: campagnesGewijzigdNa, afspraken: afsprakenVoorPoort, metingRood: metingRoodVoorPoort });
       return p.uitkomst === "weg" && p.regel && VERBODEN_ACTIEREGELS.has(p.regel) ? [{ actie: a.actie, object: a.campagne, regel: p.regel, reden: p.reden ?? "" }] : [];
     });
-    const samenvatting = renderKlantFormat({ cijferregels, diagnoses, acties: actieKeuze, onbesprokenVerliesposten: onbesproken, blad: feitenblad, vasteVragen: diagnoseUitslag.klantvragen ?? [], geweigerdeActies });
+    // Ronde 3: de kansenlaag (kansen.ts): een rangorde met een vraag, geen omzetbedragen op minder dan 30 verkopen; bij
+    // een rode meting met lage zekerheid in plaats van weg; nooit tegen een wijziging van de laatste 14 dagen in.
+    const vandaagKans = analyseNu().toISOString().slice(0, 10);
+    const recenteWijzigingen = gewijzigdNaPeriode(
+      [...changeHistoryRows as unknown as Record<string, unknown>[], ...((wijzigingenNaRes.data ?? []) as Record<string, unknown>[])],
+      addDays(vandaagKans, -(DREMPELS.kansWijzigingDagen + 1)),
+    );
+    const kansen = bouwKansen({
+      focusMaand: analysisMonth, valuta, campagnes: campaignData as Record<string, unknown>[], actieMaanden: conversieRes.maanden,
+      impressieAandeel: isData as Record<string, unknown>[], campagneMeta: campaignMetaData as Record<string, unknown>[],
+      catalogus: syncStand.catalogus, campagnesMetDoelgroep: await laadCampagnesMetDoelgroep(supabase, clientId, monthsAgo(3), periodEnd),
+      metingRood: metingRoodVoorPoort, wijzigingen: recenteWijzigingen, vandaag: vandaagKans,
+    });
+    const samenvatting = renderKlantFormat({ cijferregels, diagnoses, acties: actieKeuze, onbesprokenVerliesposten: onbesproken, blad: feitenblad, vasteVragen: diagnoseUitslag.klantvragen ?? [], geweigerdeActies, kansen: kansenSectie(kansen) });
     // De MoM-claims in de logregels worden nagerekend op ads_campaign_monthly (label en richting).
     // De hele weken van het account in de focusmaand staan op het blad (ronde 3): een claim over zo'n week heeft een bron.
     const accountWeken = new Set(weekenInMaand(weeklyData as Record<string, unknown>[], analysisMonth).map((w) => w.start));

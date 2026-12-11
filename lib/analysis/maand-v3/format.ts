@@ -616,6 +616,8 @@ export interface KlantFormatInvoer {
   vasteVragen?: readonly string[];
   /** C10: verboden acties uit de stapacties die de actiepoort weigerde (naast die van kiesActies). */
   geweigerdeActies?: readonly GeweigerdeActie[];
+  /** Ronde 3: de kansenlaag (kansen.ts, kansenSectie), al als markdown; leeg of weggelaten: geen sectie. */
+  kansen?: string;
 }
 
 /**
@@ -676,6 +678,7 @@ export function renderKlantFormat(invoer: KlantFormatInvoer): string {
   return [
     zonderRegelcodes(samenvatting.join("\n")),
     actieTabel(invoer.acties.rijen.map((r) => ({ ...r, waarom: zonderRegelcodes(r.waarom), wanneer: zonderRegelcodes(r.wanneer), risico: zonderRegelcodes(r.risico) }))),
+    invoer.kansen ? zonderRegelcodes(invoer.kansen) : "",
     nietDoen.length > 0 ? [NIET_DOEN_KOP, "", ...nietDoen.map(zonderRegelcodes)].join("\n") : "",
     vragen.length > 0 ? [VRAGEN_KOP, "", ...vragen.map((q, i) => `${i + 1}. ${q}`)].join("\n") : "",
     // De reden kan een verwijzing dragen (S-01: het aandeel van Shopping, {T3}): ingevuld, zoals in de bijlage.

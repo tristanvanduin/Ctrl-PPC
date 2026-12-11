@@ -717,7 +717,7 @@ export function diagnoseBudget(blad: FeitenBlad, opts: BudgetOpties): Concept[] 
   const waardeGroen = lichten.waarde === "groen";
   const band = bandBij(blad, bruikbareAov(blad, waardeGroen)).boven;
   const dagen = Number(laatsteDag(blad.focusMaand).slice(8));
-  type BudgetRij = { naam: string; bewijs: string[]; tekst: string; reden?: string; lat?: Lat; cpa: number | null; roas: number | null; budgetverlies?: number | null; conversiesPerMaand?: number | null };
+  type BudgetRij = { naam: string; bewijs: string[]; tekst: string; reden?: string; lat?: Lat; cpa: number | null; roas: number | null; budgetverlies?: number | null; conversiesPerMaand?: number | null; onzeker?: boolean };
   const kans: BudgetRij[] = [];
   const geenKans: BudgetRij[] = [];
   const latVragen = new Set<string>();
@@ -744,11 +744,14 @@ export function diagnoseBudget(blad: FeitenBlad, opts: BudgetOpties): Concept[] 
     const bewijs = [bv.id, ...ids(rang, conv, conv3, cpa, latFeit)];
     const latTekst = lat ? `de lat ${lat.bron === "klant" ? "(doel van de klant)" : lat.bron === "account" ? "(doel in het account)" : "(bovenkant van de afgeleide CPA-band min 20%)"} ${v(latFeit?.id)}` : "";
     const tekst = [`verloren op budget ${v(bv.id)}`, rang ? `op rang ${v(rang.id)}` : "", conv3 ? `conversies over drie maanden ${v(conv3.id)}` : conv ? `conversies ${v(conv.id)}` : "", cpa ? `kosten per conversie ${v(cpa.id)}` : "", latTekst].filter(Boolean).join(", ");
-    if (lichten.telling !== "groen") { geenKans.push({ naam, bewijs, tekst, reden: lichten.telling === "rood" ? "de meting is rood: de telling van de conversies is kapot" : "de telling van de conversies is niet groen", cpa: cpa?.waarde ?? null, roas: roas?.waarde ?? null }); continue; }
+    // Ronde 3 (onderzoek stap 3): een telling die niet groen is, blokkeert de kans niet meer; hij verlaagt de zekerheid
+    // en het opschalen wacht op de meetfix (opschaalWanneer). Tot 11 december zette één rood lampje elke campagne op
+    // "geen kans", en noemde de analyse geen enkele kans.
+    const onzeker = lichten.telling !== "groen";
     const k = opschaalKans({ budgetverlies: reeks, rangverlies: rang?.waarde ?? null, conversies3m: conv3?.waarde ?? null, conversiesFocus: conv?.waarde ?? null, lat, cpa: cpa?.waarde ?? null, roas: roas?.waarde ?? null });
     if (vraag && (k.uitkomst !== "geen" || !lat)) latVragen.add(vraag);
     if (lat?.vraag && k.uitkomst === "kans") latVragen.add(lat.vraag);
-    if (k.uitkomst === "kans" && lat) kans.push({ naam, bewijs, tekst, lat, cpa: cpa?.waarde ?? null, roas: roas?.waarde ?? null, budgetverlies: bv.waarde, conversiesPerMaand: conv3 ? conv3.waarde / 3 : conv?.waarde ?? null });
+    if (k.uitkomst === "kans" && lat) kans.push({ naam, bewijs, tekst, lat, cpa: cpa?.waarde ?? null, roas: roas?.waarde ?? null, budgetverlies: bv.waarde, conversiesPerMaand: conv3 ? conv3.waarde / 3 : conv?.waarde ?? null, onzeker });
     else geenKans.push({ naam, bewijs, tekst, reden: `${k.uitkomst === "signaal" ? "signaal, geen kans: " : ""}${k.redenen.join("; ")}`, cpa: cpa?.waarde ?? null, roas: roas?.waarde ?? null });
   }
   // Vraag 15: waar komt het geld vandaan? Onbenut budget (< 50% besteed, geen budgetwijziging) en, bij een groene telling,
@@ -778,7 +781,7 @@ export function diagnoseBudget(blad: FeitenBlad, opts: BudgetOpties): Concept[] 
       regel: "A-13", detector: "budget", uitkomst: "oranje",
       label: "budgetverlies bij een campagne die de lat haalt: ruimte om op te schalen",
       toelichting: volgorde.map((k) => `"${k.naam}": ${k.tekst}`).join("; "),
-      bewijs: volgorde.flatMap((k) => k.bewijs), zekerheid: "middel", campagnes: volgorde.map((k) => k.naam),
+      bewijs: volgorde.flatMap((k) => k.bewijs), zekerheid: volgorde.some((k) => k.onzeker) ? "laag" : "middel", campagnes: volgorde.map((k) => k.naam),
       gevolgen: {
         ...leeg(),
         verboden: ["geen_budget_x_cpa_rekensom"],
