@@ -38,6 +38,7 @@ import {
   feitenAlsBronDelen, feitenBlok, metControleTaken, metEntiteitMarkeringen, pasAdviesPoortToe, poortMetadata, rationaleMetLagen,
   type AdviesPoortUitkomst, type WeekFeitenSet,
 } from "./advies-cijferpoort";
+import { eisOpslag, iceVoorOpslag } from "./sop-opslag";
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -393,10 +394,8 @@ ${feitenBlok(adviesFeiten)}` : ""}`,
   let saveError: string | null = null;
   // Een insert die door de database geweigerd wordt gaf eerder gewoon saved: true, omdat alleen
   // data werd uitgelezen en nooit error. Nu breekt een weigering het opslaan af met de reden.
-  const eis = <T>(uitkomst: { data: T | null; error: { message: string } | null }, wat: string): T | null => {
-    if (uitkomst.error) throw new Error(`${wat}: ${uitkomst.error.message}`);
-    return uitkomst.data;
-  };
+  // De regel staat in lib/analysis/sop-opslag.ts (eisOpslag), gedeeld met de maandopslag.
+  const eis = eisOpslag;
 
   if (findings.length > 0) {
     try {
@@ -450,10 +449,9 @@ ${feitenBlok(adviesFeiten)}` : ""}`,
           measurement_metric: rec.measurement_metric,
           timeframe: rec.timeframe,
           rationale: rationaleMetMeetbaarheid(rec, i),
-          ice_impact: rec.ice_impact,
-          ice_confidence: rec.ice_confidence,
-          ice_ease: rec.ice_ease,
-          ice_total: rec.ice_total,
+          // ice_impact/_confidence/_ease zijn integer-kolommen; het schema van het model laat
+          // decimalen toe (z.number()), en een 7,5 liet de hele insert weigeren.
+          ...iceVoorOpslag(rec),
           status: "open",
         };
       });

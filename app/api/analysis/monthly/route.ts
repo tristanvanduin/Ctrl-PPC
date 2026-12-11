@@ -92,6 +92,7 @@ import { kanaalMaandDataOntbreekt } from "@/lib/analysis/kanaal-datapoort";
 import { canonicalizeFindings, clusterFindings, type CoverageDimension, type NormalizedFinding, type IssueCluster } from "@/lib/analysis/canonicalize";
 import { enforceSopCoverage, deriveDimensionAvailabilityFromClusters } from "@/lib/analysis/coverage-enforcer";
 import { buildStructuredMonthlyOutput, type ParsedStepOutput } from "@/lib/analysis/monthly-structured";
+import { persistMonthlyStructuredData, maandOpslagMelding, type MaandOpslag } from "@/lib/analysis/maand-opslag";
 import { metValutateken, zetBedragtekensOmDiep } from "@/lib/format/bedrag";
 import { leesKlantValuta } from "@/lib/tenancy/klant-valuta";
 import {
@@ -891,114 +892,9 @@ interface AssessedSearchTermRow {
 // acceptance-rapport en de quality-gate. Meta/LinkedIn draaien (nog) zonder checkpoints en zonder
 // per-stap step-validations, dus die gaan als leeg mee; de coverage-, aanbevelings- en taak-
 // criteria van het acceptance-rapport blijven volledig van kracht, net als bij Google.
-// Schrijft findings/recommendations/tasks naar sop_insights/sop_recommendations/sop_tasks.
-// Gedeeld door Google's inline pad en finalizeChannelMonthlySynthesis (Meta/LinkedIn): tot deze
-// extractie riep alleen het Google-pad dit aan, dus Meta/LinkedIn's synthese werd wel berekend
-// (structured_monthly_v2, de PDF-deliverable) maar nooit in deze drie tabellen gezet. sop_insights
-// en sop_recommendations hebben al een sop_type-kolom (geen migratie nodig, al zichtbaar in de
-// bestaande Google-schrijfcode); sop_tasks koppelt alleen via recommendation_id.
-async function persistMonthlyStructuredData(opts: {
-  supabase: SupabaseClient;
-  clientId: string;
-  analysisId: string | null;
-  sopType: string;
-  analysisDate: string;
-  curatedFindings: NormalizedFinding[];
-  structured: Pick<ReturnType<typeof buildStructuredMonthlyOutput>, "recommendations" | "tasks" | "clusters">;
-}): Promise<void> {
-  const { supabase, clientId, analysisId, sopType, analysisDate, curatedFindings: findings, structured } = opts;
-  if (findings.length === 0) return;
-
-  const findingIndexById = new Map(findings.map((finding, index) => [finding.finding_id, index]));
-  const recs = structured.recommendations.map((recommendation) => ({
-    ...recommendation,
-    finding_index: findingIndexById.get(structured.clusters.find((cluster) => cluster.cluster_id === recommendation.cluster_id)?.related_finding_ids[0] || "") ?? null,
-  }));
-  const tasks = structured.tasks;
-
-  try {
-    // Zelfde scheiding als in de korte cadans (normaliseerDoelVeld): een doel of benchmark in
-    // previous_value is geen vorige waarde, en hoort op het scherm niet als "was" te staan.
-    const insightRows = findings.map((f) => normaliseerDoelVeld(f)).map((finding) => ({
-      client_id: clientId,
-      analysis_id: analysisId,
-      sop_type: sopType,
-      analysis_date: analysisDate,
-      insight_type: finding.insight_type,
-      title: `[Stap ${finding.step}][${finding.issue_cluster}] ${finding.display_label ?? finding.entity_name}: ${finding.metric}`.slice(0, 80),
-      description: `${finding.display_label ?? finding.entity_name} — ${finding.metric}: ${finding.current_value ?? "n.v.t."}${finding.previous_value != null ? ` (was ${finding.previous_value})` : ""}${finding.target_value != null ? ` tegenover ${(finding.benchmark_type && MAATSTAF_LABEL[finding.benchmark_type]) || "doel"} ${finding.target_value}` : ""}. Cluster: ${finding.issue_cluster}. Oorzaak: ${finding.cause}`,
-      severity: finding.severity,
-      affected_entity: finding.display_label ?? finding.entity_name,
-      affected_entity_type: finding.entity_type,
-      metric: finding.metric,
-      current_value: finding.current_value ?? null,
-      previous_value: finding.previous_value ?? null,
-      change_pct: finding.change_pct ?? null,
-      is_seasonal: finding.is_seasonal,
-      is_structural: finding.is_structural,
-      action_required: finding.action_required,
-    }));
-
-    const { data: insertedInsights } = await supabase
-      .from("sop_insights")
-      .insert(insightRows)
-      .select("id");
-
-    const insightIds = (insertedInsights ?? []).map((row: { id: string }) => row.id);
-
-    const recRows = recs.map((rec) => ({
-      client_id: clientId,
-      analysis_id: analysisId,
-      insight_id: rec.finding_index !== null ? (insightIds[rec.finding_index] ?? null) : null,
-      sop_type: sopType,
-      analysis_date: analysisDate,
-      hypothesis: rec.hypothesis,
-      expected_result: rec.expected_result,
-      measurement_metric: rec.measurement_metric,
-      timeframe: rec.timeframe,
-      rationale: `${rec.rationale} Thread: ${rec.thread_id ?? "geen"}. Phase: ${rec.phase}.`,
-      ice_impact: rec.ice_impact,
-      ice_confidence: rec.ice_confidence,
-      ice_ease: rec.ice_ease,
-      ice_total: rec.ice_total,
-      status: "open",
-    }));
-
-    const { data: insertedRecs } = await supabase
-      .from("sop_recommendations")
-      .insert(recRows)
-      .select("id");
-
-    const recIds = (insertedRecs ?? []).map((row: { id: string }) => row.id);
-
-    const taskRows = tasks.map((task) => {
-      const dueDate = analyseNu();
-      dueDate.setDate(dueDate.getDate() + task.due_date_days);
-      return {
-        client_id: clientId,
-        recommendation_id: recIds[task.recommendation_index] ?? null,
-        sop_type: sopType,
-        analysis_date: analysisDate,
-        title: task.title,
-        description: `${task.description} Thread: ${task.thread_id ?? "geen"}. Phase: ${task.phase}.`,
-        action_type: task.action_type,
-        affected_campaign: task.affected_campaign,
-        affected_adgroup: task.affected_adgroup,
-        affected_keyword: task.affected_keyword,
-        current_value: task.current_value,
-        target_value: task.target_value,
-        priority: task.priority,
-        frequency: task.frequency,
-        status: "open",
-        due_date: dueDate.toISOString().split("T")[0],
-      };
-    });
-
-    await supabase.from("sop_tasks").insert(taskRows);
-  } catch (e) {
-    logger.error("Failed to save structured data:", e instanceof Error ? e.message : e);
-  }
-}
+// Het wegschrijven naar sop_insights/sop_recommendations/sop_tasks staat sinds 11 december 2026 in
+// lib/analysis/maand-opslag.ts (persistMonthlyStructuredData), met de afronding van de ICE-delen,
+// de controle van elke insert en het samenvoegen van taken met dezelfde handeling.
 
 // F5 fase1.4: Meta's en LinkedIn's prepared-facts-lagen zetten voor sommige stappen al
 // `{ available: false, note: "..." }` als de onderliggende data ontbreekt (bv. Meta stap 5
@@ -1027,6 +923,24 @@ function isChannelStepFactsUnavailable(facts: unknown): { unavailable: boolean; 
 const CHECKPOINT_JSON_SCHEMA = { name: "monthly_checkpoint_output", schema: buildCheckpointJsonSchema() };
 
 // Geexporteerd voor lib/analysis/__kanaalcheckpoint_test.ts, die hem met een nep-database draait.
+/**
+ * Het antwoord als de deliverable wel, maar de bevindingen, aanbevelingen en taken NIET in de
+ * tabellen staan. Tot 11 december 2026 ging de run dan door als "gereed" (de insert-fout werd niet
+ * gelezen) en stonden er voor de maandcadansen 0 aanbevelingen in de database. Nu: de job op
+ * mislukt met de reden, partialOutputExists (de stap-uitvoer en de deliverable staan er wel), en
+ * een 502, net als de korte cadans (lib/analysis/run-afronding.ts). Geen cross-channel-synthese.
+ */
+async function opslagMisluktAntwoord(supabase: SupabaseClient, opts: { jobId: string; analysisDate: string; sopType: string; opslag: MaandOpslag }): Promise<Response> {
+  const melding = maandOpslagMelding(opts.opslag);
+  await markProgressFailed(supabase, {
+    jobId: opts.jobId,
+    errorMessage: melding,
+    metadata: { analysis_date: opts.analysisDate, sop_type: opts.sopType, structured_saved: false, opslag: opts.opslag },
+    partialOutputExists: true,
+  });
+  return Response.json({ ok: false, jobId: opts.jobId, analysisDate: opts.analysisDate, sopType: opts.sopType, error: melding, opslag: opts.opslag }, { status: 502 });
+}
+
 export async function finalizeChannelMonthlySynthesis(opts: {
   supabase: SupabaseClient;
   adapter: ChannelAdapter;
@@ -1129,7 +1043,7 @@ export async function finalizeChannelMonthlySynthesis(opts: {
   // kosten geld. Ze weggooien maakt diagnose duurder zonder iets veiliger te maken -- het gaat om
   // de SAMENGESTELDE deliverable, want die wordt gelezen alsof hij klopt.
   if (!qualityGate.passed) {
-    return { structured, acceptanceReport, qualityGate, geblokkeerd: true as const };
+    return { structured, acceptanceReport, qualityGate, geblokkeerd: true as const, opslag: null };
   }
 
   await save("full", sanitizeOutput(structured.deliverable_markdown));
@@ -1162,12 +1076,14 @@ export async function finalizeChannelMonthlySynthesis(opts: {
     what_is_not_the_problem: structured.what_is_not_the_problem,
   }));
 
-  await persistMonthlyStructuredData({
+  // De uitkomst gaat mee terug: de kanaalpaden zetten de run op mislukt als het opslaan mislukte
+  // (opslagMisluktAntwoord), in plaats van "gereed" met 0 aanbevelingen in de database.
+  const opslag = await persistMonthlyStructuredData({
     supabase, clientId, analysisId: null, sopType: adapter.sopTypeKey, analysisDate,
     curatedFindings, structured,
   });
 
-  return { structured, acceptanceReport, qualityGate, geblokkeerd: false as const };
+  return { structured, acceptanceReport, qualityGate, geblokkeerd: false as const, opslag };
 }
 
 // M2 route-wiring: het additieve Meta-pad. Draait de 11-staps Meta SOP op de gedeelde route-helpers
@@ -1416,6 +1332,10 @@ async function runMetaMonthlyAnalysis(
   // dat telde wel mee in maxDuration, en op een zware analyse kon de opgetelde tijd de client's
   // kant van de wachttijd over de 300s heen duwen, met Vercel's platte foutpagina i.p.v. JSON als
   // gevolg ("Unexpected token 'A'...", live gezien op demo-greentech).
+  if (!synthesis.opslag.ok) {
+    return opslagMisluktAntwoord(supabase, { jobId, analysisDate, sopType: adapter.sopTypeKey, opslag: synthesis.opslag });
+  }
+
   // De kanaal-maandpaden riepen markProgressCompleted nergens aan: veertien geslaagde runs
   // (uitvoer en kwaliteitspoort opgeslagen) bleven daardoor op "running" staan.
   await markProgressCompleted(supabase, {
@@ -1426,6 +1346,7 @@ async function runMetaMonthlyAnalysis(
       sop_type: adapter.sopTypeKey,
       quality_gate: synthesis.qualityGate,
       structured_saved: true,
+      opslag: synthesis.opslag,
     },
   });
 
@@ -1696,6 +1617,10 @@ async function runLinkedinMonthlyAnalysis(
   // dat telde wel mee in maxDuration, en op een zware analyse kon de opgetelde tijd de client's
   // kant van de wachttijd over de 300s heen duwen, met Vercel's platte foutpagina i.p.v. JSON als
   // gevolg ("Unexpected token 'A'...", live gezien op demo-greentech).
+  if (!synthesis.opslag.ok) {
+    return opslagMisluktAntwoord(supabase, { jobId, analysisDate, sopType: adapter.sopTypeKey, opslag: synthesis.opslag });
+  }
+
   // De kanaal-maandpaden riepen markProgressCompleted nergens aan: veertien geslaagde runs
   // (uitvoer en kwaliteitspoort opgeslagen) bleven daardoor op "running" staan.
   await markProgressCompleted(supabase, {
@@ -1706,6 +1631,7 @@ async function runLinkedinMonthlyAnalysis(
       sop_type: adapter.sopTypeKey,
       quality_gate: synthesis.qualityGate,
       structured_saved: true,
+      opslag: synthesis.opslag,
     },
   });
 
@@ -1955,6 +1881,10 @@ async function runMicrosoftMonthlyAnalysis(
     }, { status: 422 });
   }
 
+  if (!synthesis.opslag.ok) {
+    return opslagMisluktAntwoord(supabase, { jobId, analysisDate, sopType: adapter.sopTypeKey, opslag: synthesis.opslag });
+  }
+
   // De kanaal-maandpaden riepen markProgressCompleted nergens aan: veertien geslaagde runs
   // (uitvoer en kwaliteitspoort opgeslagen) bleven daardoor op "running" staan.
   await markProgressCompleted(supabase, {
@@ -1965,6 +1895,7 @@ async function runMicrosoftMonthlyAnalysis(
       sop_type: adapter.sopTypeKey,
       quality_gate: synthesis.qualityGate,
       structured_saved: true,
+      opslag: synthesis.opslag,
     },
   });
 
@@ -4380,11 +4311,14 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
       throw new Error("Opslaan structured_monthly_v2 leverde geen save receipt op.");
     }
 
-    const structuredSaved = Boolean(qualityGateReceipt && fullReceipt && structuredReceipt);
-    await persistMonthlyStructuredData({
+    const opslag = await persistMonthlyStructuredData({
       supabase, clientId, analysisId, sopType: adapter.sopTypeKey, analysisDate,
       curatedFindings, structured,
     });
+    if (!opslag.ok) {
+      return opslagMisluktAntwoord(supabase, { jobId, analysisDate, sopType: adapter.sopTypeKey, opslag });
+    }
+    const structuredSaved = Boolean(qualityGateReceipt && fullReceipt && structuredReceipt);
 
     // Fase 2 (docs/MASTERPLAN.md): eerste, bewust niet-blokkerende observatie van de negen
     // kwaliteitspoorten op deze echte run. Zie de kop van migratie 083 en
@@ -4458,6 +4392,7 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
         analysis_date: analysisDate,
         sop_type: adapter.sopTypeKey,
         structured_saved: structuredSaved,
+        opslag,
         save_receipts: {
           quality_gate_monthly_v2: qualityGateReceipt,
           full: fullReceipt,
@@ -4516,6 +4451,7 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
         recommendations: structured.recommendations.length,
         tasks: structured.tasks.length,
         saved: structuredSaved,
+        opslag,
         findingsParseOk: parsedSteps.every((step) => Array.isArray(step.findings)),
         recsParseOk: true,
         clusters: structured.clusters.length,

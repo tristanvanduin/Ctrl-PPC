@@ -75,7 +75,8 @@ async function main() {
       check("monthly: recordGateObservations alleen buiten een terugtest", /if \(!actieveTerugtest\(\)\) void bureauVanKlant\(supabase, clientId\)\.then/.test(googlePad) && (googlePad.match(/recordGateObservations\(/g) ?? []).length === 1);
       check("monthly: syncMerchantProductSnapshots( alleen buiten een terugtest", /actieveTerugtest\(\)\s*\?\s*merchantOvergeslagenInTerugtest\(\)\s*:\s*await syncMerchantProductSnapshots\(/.test(googlePad) && (code.match(/syncMerchantProductSnapshots\(/g) ?? []).length === 1);
       check("monthly: periodEnd als kalenderdatum (Date.UTC)", /const periodEndDate = new Date\(Date\.UTC\(analysisYear, lastCompleteMonth, 0\)\);/.test(googlePad));
-      check("monthly: vervaldatum van taken vanaf analyseNu()", /const dueDate = analyseNu\(\);/.test(code));
+      // De opslag van de maandtaken staat sinds 11 december 2026 in lib/analysis/maand-opslag.ts.
+      check("monthly: vervaldatum van taken vanaf analyseNu()", /const dueDate = analyseNu\(\);/.test(readFileSync("lib/analysis/maand-opslag.ts", "utf8")) && /persistMonthlyStructuredData/.test(code));
       check("monthly: de Google-run gaat via voerUit, in een terugtest via draaiTerugtest", /const voerUit = async \(supabase: SupabaseClient\): Promise<Response> => \{/.test(code) && /return draaiTerugtest\(\{ supabase, peildatum, cadans: "monthly", clientId, jobId, maxEuro, voerUit \}\);\s*\}\s*return voerUit\(supabase\);/.test(code));
     }
   }
