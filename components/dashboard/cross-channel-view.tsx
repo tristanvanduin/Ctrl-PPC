@@ -23,7 +23,7 @@ import { Tabel, Kop, KolomKop, Body, Rij, NaamCel, GetalCel, AandeelCel, TotaalR
 import { Lade, RegioToggle, useRememberedOpen } from "@/components/ui/disclosure";
 import { maandLabel } from "./chart-chrome";
 import { CHART_CATEGORICAL } from "@/lib/branding/chart-colors";
-import { Sectie, Deelkop } from "@/components/ui/sectie";
+import { Sectie, Deelkop, SECTIE_RUIMTE } from "@/components/ui/sectie";
 import { Vensterlabel } from "@/components/ui/vensterlabel";
 import { Uitleg } from "@/components/ui/uitleg";
 import { usePeriod } from "@/lib/period/period-context";
@@ -693,7 +693,7 @@ function CrossChannelViewRuw({ clientId, kanalen = [], edition, nieuw = false, a
         {/* Het logboek lager dan de grafiek (besluit eigenaar 7 december 2026): eerst de cijfers en
             hoe het loopt, dan wat er gebeurde. Bovenaan alleen wat aandacht vraagt, de routine
             samengevat (lib/overzicht/logboek.ts, deelLogboek). */}
-        <div className="mt-10">
+        <div className={SECTIE_RUIMTE}>
           <OverzichtLogboek clientId={clientId} channel="blended" kanalen={kanalen} onKies={onKies} onBeoordeel={onBeoordeel} herlees={blended.perKanaalTab} />
         </div>
 
@@ -702,7 +702,7 @@ function CrossChannelViewRuw({ clientId, kanalen = [], edition, nieuw = false, a
             staan ze ook na gezondheid en pacing. Bij GreenTech zijn de landen de beurzen: "waar zit
             het" is daar net zo goed een vraag per land als per kanaal. Geen eigen sectiekop: de
             kaart heeft er zelf een. */}
-        <div className="mt-10">
+        <div className={SECTIE_RUIMTE}>
           <GeoMapCard
             state={geo}
             channel="blended"

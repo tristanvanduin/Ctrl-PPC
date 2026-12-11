@@ -1,0 +1,37 @@
+// "Alle analyses: 1 van 22 gedraaid" naast kaarten met "Laatst: 4 nov" (bevinding 11 december).
+// De lijst las alleen de database; de kaarten lezen via hun route, die voor de demo-klant de
+// demo-rijen serveert. Nu telt de lijst voor de demo dezelfde rijen mee, uit dezelfde functie.
+
+import { readFileSync } from "node:fs";
+import { demoRows } from "../demo/demo-rows";
+import { demoAnalyseRuns } from "../demo/analyses-demo";
+import { ANALYSE_CATALOGUS, groepeerOpStatus, laatsteRunPerSectie } from "./analysis-catalog";
+
+let failed = 0;
+function assert(cond: boolean, msg: string) {
+  if (!cond) { failed++; console.error("  ✗ " + msg); } else { console.log("  ✓ " + msg); }
+}
+
+// Wat de kaarten op de demo krijgen: de mock-tabel sop_analysis_output.
+const kaartRijen = (demoRows().sop_analysis_output ?? []) as Array<{ section: string; analysis_date: string }>;
+assert(kaartRijen.length > 0, "de demo-kaarten hebben rijen (anders toetst dit niets)");
+
+// Wat de lijst nu telt bij een database die alleen een cross-channel-run heeft.
+const db = [{ section: "cross_channel_v1", analysis_date: "2026-09-01" }];
+const lijst = laatsteRunPerSectie([...db, ...demoAnalyseRuns("demo-greentech")]);
+for (const r of kaartRijen) {
+  if (!ANALYSE_CATALOGUS.some((a) => a.section === r.section)) continue;
+  assert(lijst.get(r.section) === r.analysis_date, `${r.section}: lijst ${lijst.get(r.section)} = kaart ${r.analysis_date}`);
+}
+const { uitgevoerd } = groepeerOpStatus(lijst);
+assert(uitgevoerd.length === 1 + kaartRijen.filter((r) => ANALYSE_CATALOGUS.some((a) => a.section === r.section)).length, `${uitgevoerd.length} gedraaid, niet 1`);
+assert(demoAnalyseRuns("gads-demo-greentech").length === kaartRijen.length, "gads-demo-greentech is dezelfde demo-klant");
+assert(demoAnalyseRuns("echte-klant").length === 0, "een echte klant krijgt geen demo-runs");
+assert(demoAnalyseRuns(null).length === 0, "zonder klant geen demo-runs");
+assert(laatsteRunPerSectie([{ section: "x", analysis_date: "2026-01-01" }, { section: "x", analysis_date: "2026-03-01" }, { section: "x", analysis_date: null }]).get("x") === "2026-03-01", "nieuwste datum per sectie");
+
+const bron = readFileSync("components/dashboard/analysis-overview.tsx", "utf8");
+assert(/laatsteRunPerSectie\(\[\.\.\.\(error \? \[\] : data\), \.\.\.demoAnalyseRuns\(clientId\)\]\)/.test(bron), "de lijst telt de demo-runs mee via laatsteRunPerSectie");
+
+if (failed > 0) { console.error(`\n${failed} assertie(s) gefaald`); process.exit(1); }
+console.log("\nalle tests voor de bron van 'Alle analyses' geslaagd");

@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { TrendingUp, Target, Loader2 } from "lucide-react";
 import { dbSelectOne } from "@/lib/data-access/client-read";
 import { formatBedrag } from "@/lib/format/bedrag";
+import { SECTIE_RUIMTE_ONDER } from "@/components/ui/sectie";
 
 // C16 (visuele ronde 11 december 2026, #46): de Engelse K-notatie ("5.7K", "€ 182.2K") en de
 // monospace-letter weg; hier de Nederlandse notatie van de rest van de app.
@@ -168,7 +169,8 @@ export function EventForecaster({ clientId, kanaal }: {
   const status = statusFor(projectedVsTargetPct, target);
 
   return (
-    <div className="terminal space-y-4">
+    // Een los blok op sectieniveau: 40 px tot de eerste Sectie eronder (components/ui/sectie.tsx).
+    <div className={`terminal space-y-4 ${SECTIE_RUIMTE_ONDER}`}>
       <div className="flex flex-wrap items-center gap-3">
         <TrendingUp className="h-4.5 w-4.5" style={{ color: "var(--terminal-accent, var(--color-brand-blue-ink))" }} />
         <h3 className="text-title font-semibold text-brand-gray">T-minus Forecaster</h3>

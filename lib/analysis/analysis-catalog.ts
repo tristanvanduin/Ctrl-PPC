@@ -113,3 +113,18 @@ export function groepeerOpStatus(
 
   return { uitgevoerd, open: metStatus.filter((a) => a.laatst === null) };
 }
+
+/**
+ * De laatste run per sectie uit rijen van sop_analysis_output (datum leeg telt niet). Eén plek voor
+ * de lijst "Alle analyses": de databaserijen plus, voor de demo-klant, de rijen die de kaarten via
+ * hun route krijgen (demoAnalyseRuns in lib/demo/analyses-demo.ts).
+ */
+export function laatsteRunPerSectie(rijen: ReadonlyArray<{ section: string; analysis_date: string | null }>): Map<string, string> {
+  const laatste = new Map<string, string>();
+  for (const r of rijen) {
+    if (!r.analysis_date) continue;
+    const huidig = laatste.get(r.section);
+    if (!huidig || r.analysis_date > huidig) laatste.set(r.section, r.analysis_date);
+  }
+  return laatste;
+}

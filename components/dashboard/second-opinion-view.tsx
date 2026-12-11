@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
+import { openMelding, RUN_NIET_TE_OPENEN } from "@/lib/data-access/open-melding";
 import {
   ClipboardCheck, Zap, Search, Loader2, Download, CheckCircle, XCircle,
   AlertTriangle, MinusCircle, Pencil, Save, X, Shield, Eye,
@@ -154,10 +155,15 @@ export function SecondOpinionView({ clientId, clientName }: Props) {
   async function loadRunDetail(runId: string) {
     setLoading(true);
     try {
-      const url = process.env.NEXT_PUBLIC_SUPABASE_URL; const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-      if (!url || !key) return;
-      const res = await fetch(`${url}/rest/v1/second_opinion_runs?id=eq.${runId}&select=id,mode,status,created_at,results,section_summaries`, { headers: { "apikey": key, "Authorization": `Bearer ${key}` } });
-      if (res.ok) { const data = await res.json(); if (data.length > 0) { setActiveRun(data[0]); setEditingSection(null); setEditBuffer(new Map()); } }
+      // Via de server (met de klanttoets), niet meer rechtstreeks bij Supabase REST met de anon-sleutel:
+      // RLS gaf die niets, dus een run openen toonde stil niets (lib/data-access/open-melding.ts).
+      const res = await fetch(`/api/second-opinion?client_id=${encodeURIComponent(clientId)}&run_id=${encodeURIComponent(runId)}`);
+      const body = await res.json().catch(() => null);
+      const run = (body as { run?: RunDetail } | null)?.run;
+      if (!res.ok || !run) { alert(openMelding(body, RUN_NIET_TE_OPENEN, res.status)); return; }
+      setActiveRun(run); setEditingSection(null); setEditBuffer(new Map());
+    } catch {
+      alert(RUN_NIET_TE_OPENEN);
     } finally { setLoading(false); }
   }
 
@@ -201,7 +207,11 @@ export function SecondOpinionView({ clientId, clientName }: Props) {
       {/* ── Toegangsstaat: Second Opinion had hiervoor geen enkele poort. Foundation-klanten en
           klanten zonder trialsaldo meer zien hier waarom de knoppen op slot staan; wie nog
           proefruns over heeft ziet het aantal, net zo min gegokt als de dekking hierboven. */}
-      {access && !access.toegestaan && (
+      {/* De demo: rustig, zonder "Neem contact op" (er is niets mis, de demo start alleen geen audit). */}
+      {access && !access.toegestaan && access.toestand === "demo" && (
+        <p className="text-micro text-muted-foreground mb-3" data-second-opinion-demo>{access.tekst}</p>
+      )}
+      {access && !access.toegestaan && access.toestand !== "demo" && (
         <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-meta text-amber-700 mb-3">
           {access.tekst}{" "}
           <a href="/demo" className="font-semibold underline">Neem contact op</a>

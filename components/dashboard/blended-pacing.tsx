@@ -1,5 +1,6 @@
 "use client";
 
+import { PACINGTEGEL, PACINGTEGEL_RASTER } from "./pacing-tegel";
 import { pacingDuiding } from "@/lib/weergave/pacing-duiding";
 import { useMemo } from "react";
 import { Zap, TrendingUp, Calendar, Flag, Target } from "lucide-react";
@@ -329,40 +330,40 @@ export function BlendedPacing({ perKanaal, dataStand }: {
           duiding={convDuiding.tekst}
         />
 
-        <div className="flex flex-col justify-center border-l border-border pl-4">
-          <div className="flex items-center gap-1.5 mb-1">
+        <div className={PACINGTEGEL}>
+          <div className="flex items-center gap-1.5">
             <Calendar className="w-3.5 h-3.5 text-muted-foreground" />
             <p className="text-micro font-semibold text-muted-foreground uppercase tracking-wider">Tempo kosten</p>
           </div>
           <span className="text-figure font-bold leading-none text-brand-gray">{eur(spendPerMaand)}</span>
-          <p className="text-micro mt-1 text-muted-foreground">gemiddeld per maand</p>
+          <p className="text-micro text-muted-foreground">gemiddeld per maand</p>
         </div>
 
-        <div className="flex flex-col justify-center border-l border-border pl-4">
-          <div className="flex items-center gap-1.5 mb-1">
+        <div className={PACINGTEGEL}>
+          <div className="flex items-center gap-1.5">
             <TrendingUp className="w-3.5 h-3.5 text-muted-foreground" />
             <p className="text-micro font-semibold text-muted-foreground uppercase tracking-wider">Tempo conversies</p>
           </div>
           <span className="text-figure font-bold leading-none text-brand-gray">{num(convPerMaand, 0)}</span>
-          <p className="text-micro mt-1 text-muted-foreground">gemiddeld per maand</p>
+          <p className="text-micro text-muted-foreground">gemiddeld per maand</p>
         </div>
 
-        <div className="flex flex-col justify-center border-l border-border pl-4">
-          <div className="flex items-center gap-1.5 mb-1">
+        <div className={PACINGTEGEL}>
+          <div className="flex items-center gap-1.5">
             <Flag className="w-3.5 h-3.5 text-muted-foreground" />
             <p className="text-micro font-semibold text-muted-foreground uppercase tracking-wider">Op dit tempo</p>
           </div>
           <span className="text-figure font-bold leading-none text-brand-gray">{eur(spendPerMaand * 12)}</span>
-          <p className="text-micro mt-1 text-muted-foreground">spend over twaalf maanden</p>
+          <p className="text-micro text-muted-foreground">spend over twaalf maanden</p>
         </div>
 
-        <div className="flex flex-col justify-center border-l border-border pl-4">
-          <div className="flex items-center gap-1.5 mb-1">
+        <div className={PACINGTEGEL}>
+          <div className="flex items-center gap-1.5">
             <Target className="w-3.5 h-3.5 text-muted-foreground" />
             <p className="text-micro font-semibold text-muted-foreground uppercase tracking-wider">Op dit tempo</p>
           </div>
           <span className="text-figure font-bold leading-none text-brand-gray">{num(convPerMaand * 12, 0)}</span>
-          <p className="text-micro mt-1 text-muted-foreground">conversies over twaalf maanden</p>
+          <p className="text-micro text-muted-foreground">conversies over twaalf maanden</p>
         </div>
       </div>
 
@@ -393,16 +394,19 @@ function Vergelijking({ label, ratio, nu, toen, kleur, duiding }: {
   const verschil = ratio == null ? null : Math.round((ratio - 1) * 100);
 
   return (
-    <div className="flex flex-col justify-center">
+    // Drie rijen van het pacingraster (PACINGTEGEL_RASTER): label, kerncijfer, de regels eronder.
+    <div className={PACINGTEGEL_RASTER}>
       <p className="text-micro font-semibold text-muted-foreground uppercase tracking-wider">{label}</p>
-      <p className="mt-1 text-figure font-bold leading-none tabular-nums" style={{ color: kleur }}>
+      <p className="text-figure font-bold leading-none tabular-nums" style={{ color: kleur }}>
         {verschil == null ? "—" : `${verschil >= 0 ? "+" : ""}${verschil}%`}
       </p>
-      <p className="mt-1.5 text-body text-brand-gray tabular-nums">
-        <span className="font-semibold">{nu}</span>
-        <span className="text-muted-foreground"> tegen {toen}</span>
-      </p>
-      <p className="text-micro" style={{ color: kleur }}>{duiding}</p>
+      <div>
+        <p className="mt-0.5 text-body text-brand-gray tabular-nums">
+          <span className="font-semibold">{nu}</span>
+          <span className="text-muted-foreground"> tegen {toen}</span>
+        </p>
+        <p className="text-micro" style={{ color: kleur }}>{duiding}</p>
+      </div>
     </div>
   );
 }

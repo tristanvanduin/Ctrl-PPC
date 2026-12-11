@@ -186,7 +186,7 @@ console.log("B15-B18: Bevindingen");
   check("B17: de badge in de knop, niet absoluut op de hoek", !/absolute -top-1 -right-1/.test(tb) && (tb.match(/data-taakbadge/g) ?? []).length === 2);
   check("B17: zonder taken geen voortgangsbalk", /\{tasks\.length > 0 && (?:!toontAiLijst && )?\(\s*<div className="mb-4" role="progressbar"/.test(tb) && /\{completed\} van \{tasks\.length\} afgerond/.test(tb));
   const cd = bron("components/dashboard/client-dashboard.tsx");
-  check("B18: ruimte tussen wachtrij en Inzichten", /<div className="mt-10" data-inzichten-ruimte="">\s*<InsightsBlock/.test(cd));
+  check("B18: ruimte tussen wachtrij en Inzichten", /<div className=\{SECTIE_RUIMTE\} data-inzichten-ruimte="">\s*<InsightsBlock/.test(cd));
 }
 
 console.log("B19: kanaaltotalen over de volle breedte");

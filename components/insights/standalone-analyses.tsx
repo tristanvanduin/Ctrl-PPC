@@ -6,6 +6,8 @@ import { today } from "@/lib/reporting-date";
 import { dekkingUitPeriode, waarschuwingenUitDekking, voorbehoudenUitDekking, type DekkingRegel } from "@/lib/analysis/dekking-tekst";
 import { Uitleg } from "@/components/ui/uitleg";
 import { toonAnalyseTekst, toonDatum } from "@/lib/weergave/analysetekst";
+import { useAnalyseStartBeleid } from "@/lib/analysis/use-analyse-start";
+import { losseAnalyseBevestigVraag } from "@/lib/sop-start";
 
 // De losse (standalone) Google-analyses. Elk endpoint deelt hetzelfde contract:
 // GET ?client_id= levert de laatst opgeslagen analyse, POST { client_id } draait hem opnieuw
@@ -82,7 +84,13 @@ export function StandaloneAnalyses({ clientId }: { clientId: string }) {
     ANALYSES.forEach(fetchLatest);
   }, [clientId, fetchLatest]);
 
+  // Elke kaart start een betaalde modelaanroep: op de demo alleen met een sessie, en altijd eerst
+  // een bevestiging (zelfde regel als de SOP-knoppen, lib/sop-start.ts).
+  const beleid = useAnalyseStartBeleid(clientId);
+
   async function run(a: AnalysisConfig) {
+    if (!beleid.mag) return;
+    if (typeof window !== "undefined" && !window.confirm(losseAnalyseBevestigVraag(a.label))) return;
     patch(a.key, { running: true, error: null, creditBlocked: false, success: false, waarschuwingen: [], voorbehouden: [] });
     try {
       const res = await fetch(a.endpoint, {
@@ -129,6 +137,7 @@ export function StandaloneAnalyses({ clientId }: { clientId: string }) {
             Deterministisch voorgerekend, door het model verwoord. Draai los van de maandanalyse; de output wordt opgeslagen bij de analyse-uitvoer.
           </Uitleg>
         </h3>
+        {!beleid.mag && <p className="text-micro text-muted-foreground mt-0.5" data-analyse-slot>{beleid.reden}</p>}
       </div>
       <div className="px-5 py-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
         {ANALYSES.map((a) => {
@@ -137,7 +146,8 @@ export function StandaloneAnalyses({ clientId }: { clientId: string }) {
             <div key={a.key} className="flex flex-col gap-1.5">
               <button
                 onClick={() => run(a)}
-                disabled={anyRunning}
+                disabled={anyRunning || !beleid.mag}
+                title={!beleid.mag ? beleid.reden : undefined}
                 className={`w-full px-4 py-3 rounded-lg border transition-all text-left ${
                   s.running
                     ? "border-brand-blue/30 bg-brand-blue/5 cursor-wait"
@@ -148,7 +158,7 @@ export function StandaloneAnalyses({ clientId }: { clientId: string }) {
                     : s.error
                     ? "border-red-300 bg-red-50"
                     : "border-border hover:border-brand-blue/40 hover:bg-gray-50 cursor-pointer"
-                } ${anyRunning && !s.running ? "opacity-50 cursor-not-allowed" : ""}`}
+                } ${(anyRunning && !s.running) || !beleid.mag ? "opacity-50 cursor-not-allowed" : ""}`}
               >
                 <div className="flex items-center justify-between mb-1">
                   <span className="text-sm font-semibold text-brand-gray">{a.label}</span>

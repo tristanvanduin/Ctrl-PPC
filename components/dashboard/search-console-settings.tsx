@@ -67,7 +67,7 @@ export function SearchConsoleSettings({ clientId }: { clientId: string }) {
   }
 
   return (
-    <div className="bg-card rounded-xl border border-border p-6 shadow-sm">
+    <div className="bg-card rounded-xl border border-border p-5 shadow-sm">
       <div className="flex items-center gap-2 mb-4">
         <Search className="w-5 h-5 text-brand-blue-ink" />
         <h2 className="text-base font-semibold text-brand-blue-ink">Google Search Console</h2>

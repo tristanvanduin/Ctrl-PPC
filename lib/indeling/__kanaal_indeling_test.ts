@@ -133,7 +133,7 @@ function merktekensOpHunPlek(naam: string, tak: string, w: "oud" | "nieuw", k: K
   merktekensOpHunPlek("Google nieuw", nieuwTak, "nieuw", "google");
 
   for (const [k, bestand, tot2] of [
-    ["meta", "meta-view.tsx", "const num"], ["linkedin", "linkedin-view.tsx", "const num"], ["microsoft", "microsoft-view.tsx", "export function MicrosoftCampagnes"],
+    ["meta", "meta-view.tsx", "const OBJECTIVE_VENSTER_DAGEN"], ["linkedin", "linkedin-view.tsx", "const num"], ["microsoft", "microsoft-view.tsx", "export function MicrosoftCampagnes"],
   ] as const) {
     const s = bron(`components/dashboard/${bestand}`);
     const i = s.indexOf("if (nieuw) {");

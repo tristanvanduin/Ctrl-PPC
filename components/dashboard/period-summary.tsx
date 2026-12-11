@@ -444,7 +444,7 @@ export function bandInhoud({ data, compact, bronnen, vorm = "band", taal = "omze
     return (
       // Geen overflow-hidden: een bedrag van zeven cijfers is op een telefoon een paar pixels breder
       // dan zijn kolom, en dan liever over de opvulling heen dan met een afgesneden laatste cijfer.
-      <section aria-label={`Kerncijfers over ${formatRange(periode.range)}`} className="rounded-xl border border-border bg-card shadow-sm">
+      <section aria-label={`Kerncijfers over ${formatRange(periode.range)}`} data-padding-eigen="kerncijfertegels tot aan de rand, zonder kopband" className="rounded-xl border border-border bg-card shadow-sm">
         {/* Hetzelfde raster als de band: twee, drie of vijf kolommen. De tegels hebben GEEN eigen
             achtergrond: op een telefoon is een bedrag van zes cijfers breder dan zijn halve
             kolom, en een buurtegel met een eigen vlak zou de laatste cijfers afdekken. De

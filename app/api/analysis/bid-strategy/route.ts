@@ -23,7 +23,7 @@ import { saveBidStrategyHypotheses } from "@/lib/analysis/standalone-to-hypothes
 import { today } from "@/lib/reporting-date";
 import { supabaseForClient } from "@/lib/demo/server-supabase";
 import { verbruikCredit, controleerSaldo } from "@/lib/analysis/credit-costs";
-import { vereisKlantToegangUitBody } from "@/lib/auth/server";
+import { vereisKlantToegangUitBody, weigerDemoAnalyseZonderSessie } from "@/lib/auth/server";
 import {
   eis, alleRijen, dataFoutNaarResponse,
   laatsteAfgeslotenMaandStart, afgeslotenMaandenTerugStart, maandStart,
@@ -66,6 +66,9 @@ export async function POST(request: NextRequest) {
 
   const geweigerd = await vereisKlantToegangUitBody(request, "analysis:run", clientId);
   if (geweigerd) return geweigerd;
+  // Op de demo zonder sessie geen modelaanroep (lib/auth/server.ts).
+  const demoSlot = await weigerDemoAnalyseZonderSessie(request, clientId);
+  if (demoSlot) return demoSlot;
 
   // Demo-bewust, net als de GET: de demo-klant hoort demo-rijen te zien en mock-writes
   // horen no-ops te zijn — niet met fictieve cijfers in de echte tabellen te landen.

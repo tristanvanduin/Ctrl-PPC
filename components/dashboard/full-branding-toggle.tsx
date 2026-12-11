@@ -62,7 +62,7 @@ export function FullBrandingToggle({ clientId }: { clientId: string }) {
   if (accessLoading || !magBeheren || geweigerd) return null;
 
   return (
-    <div className="bg-card rounded-xl border border-border p-6 shadow-sm">
+    <div className="bg-card rounded-xl border border-border p-5 shadow-sm">
       <div className="flex items-center gap-2 mb-4">
         <Palette className="w-5 h-5 shrink-0 text-brand-blue-ink" />
         <h2 className="text-title font-semibold text-brand-blue-ink">Volledige branding (beheerder)</h2>

@@ -738,8 +738,19 @@ export function telDagVergelijking(p: DagPeriode, c: DagPeriode, invoer: DagTelI
     } else {
       const teVroeg = ([[p, h, "de gekozen periode"], [c, v, "de vergelijkingsperiode"]] as const)
         .filter(([q, t]) => q.start < t.bronStart!);
+      // Een periode die pas na gisteren begint (een beurs die nog moet komen), is nog niet gemeten:
+      // zonder deze regel telde hij als nul tegen de vorige editie (-100%). De grens is de
+      // rapportdatum, NIET de laatste rij: Meta en Google schrijven geen rijen voor dagen zonder
+      // levering, dus een gestopt kanaal heeft een vroege laatste rij en hoort als nul te tellen.
+      const gisteren = addDays(today(), -1);
+      const teLaat = ([[p, "de gekozen periode"], [c, "de vergelijkingsperiode"]] as const)
+        .filter(([q]) => q.start > gisteren);
       const ruim = ([[h, "de gekozen periode"], [v, "de vergelijkingsperiode"]] as const).filter(([t]) => t.exact === false);
-      if (teVroeg.length) {
+      if (teLaat.length) {
+        uitleg = teLaat.map(([q, wat]) =>
+          `${naam}: ${wat} (${formatDagPeriode(q)}) begint na gisteren (${formatDag(gisteren)}); daar is nog geen data.`).join(" ") +
+          " Een periode die nog niet gemeten is, telt niet als nul: dit kanaal valt buiten het percentage.";
+      } else if (teVroeg.length) {
         uitleg = teVroeg.map(([q, t, wat]) =>
           `${naam} liep pas vanaf ${formatDag(t.bronStart!)}; ${wat} (${formatDagPeriode(q)}) begint eerder.`).join(" ") +
           " Een periode waarin het kanaal (deels) nog niet liep, telt niet als nul: dit kanaal valt buiten het percentage.";

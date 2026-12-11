@@ -110,6 +110,12 @@ export interface EditionComparison {
    * ook ingekort, zodat de twee getallen naast elkaar hetzelfde stuk venster beslaan.
    */
   comparedFromDaysOut?: number | null;
+  /**
+   * De opbouw van de huidige editie tot het huidige punt, NIET ingekort tot de gemeenschappelijke
+   * horizon. Na afloop is dat "de opbouw van die editie"; currentCumulative kan dan een deelsom zijn
+   * (vanaf D-<comparedFromDaysOut>, of de kortste van de twee vensters).
+   */
+  volledigeStand?: number;
 }
 
 // Editie-over-editie op gelijke dagen-uit, cumulatief tot het huidige dagen-uit-punt. Dit is
@@ -136,7 +142,7 @@ export function alignEditionsAtEqualDaysOut(
   // las een nieuwe klant met 1.000 conversies in rapport en PDF "Conversies tot nu: 0; kosten €0,00".
   const volledigeStand = x == null ? 0 : cumulativeThroughDaysOut(current.points, current.edition, x);
   const nietVergelijkbaar = (reason: ComparabilityReason): EditionComparison =>
-    ({ comparable: false, reason, daysToFairNow: x, currentCumulative: volledigeStand, previousCumulativeAtSameDaysOut: null, deltaPct: null });
+    ({ comparable: false, reason, daysToFairNow: x, currentCumulative: volledigeStand, previousCumulativeAtSameDaysOut: null, deltaPct: null, volledigeStand });
 
   if (!previous) return nietVergelijkbaar("eerste_editie");
   if (previous.points.filter((p) => isWithinWindow(p.date, previous.edition)).length === 0) {
@@ -162,7 +168,7 @@ export function alignEditionsAtEqualDaysOut(
   const previousCumulative = x == null ? 0 : cumulativeThroughDaysOut(previous.points, previous.edition, x, horizon);
   const deltaPct = previousCumulative > 0 ? Math.round(((currentCumulative - previousCumulative) / previousCumulative) * 1000) / 1000 : null;
 
-  return { comparable: true, daysToFairNow: x, currentCumulative, previousCumulativeAtSameDaysOut: previousCumulative, deltaPct, comparedFromDaysOut: historieH };
+  return { comparable: true, daysToFairNow: x, currentCumulative, previousCumulativeAtSameDaysOut: previousCumulative, deltaPct, comparedFromDaysOut: historieH, volledigeStand };
 }
 
 /**

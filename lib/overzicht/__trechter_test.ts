@@ -308,11 +308,11 @@ console.log("De schakelaar");
   check("de bovenkant staat er één keer", bron.split("<OverzichtBovenkant").length === 2);
   const watNu = [...bron.matchAll(/<OverzichtWatNu/g)];
   check("Wat nu staat er één keer", watNu.length === 1);
-  const ervoor = bron.slice(Math.max(0, watNu[0].index! - 120), watNu[0].index!);
+  const ervoor = bron.slice(Math.max(0, watNu[0].index! - 200), watNu[0].index!);
   // Sinds de dashboard-indelingen (fase 3) ook achter de standaardopmaak: in een andere indeling
   // staat Wat nu op Alle kanalen in het raster (als het sjabloon hem heeft), niet hier.
   // En voor een viewer alleen als de route hem de data geeft (kijkerZiet, lib/indeling/kijker-toegang.ts).
-  check("Wat nu staat achter nieuweWeergave &&", /\{nieuweWeergave && \(standaardOpmaak \|\| kanaalOnder !== "blended"\) && kijkerZiet\("watnu"\) && \(\s*$/.test(ervoor), ervoor);
+  check("Wat nu staat achter nieuweWeergave &&", /\{nieuweWeergave && \(standaardOpmaak \|\| kanaalOnder !== "blended"\) && kijkerZiet\("watnu"\) && \(\s*<div className=\{SECTIE_RUIMTE\} data-los-blok="watnu">\s*$/.test(ervoor), ervoor);
   const vertrouwd = bron.slice(oudeTak, bron.indexOf("{clientData.loading && <PaginaLaadvlak"));
   check("de vertrouwde tak kent geen statusregel, bijdrage of trechter",
     !/StatusRegel|BijdragePerKanaal|KanaalTrechter|OverzichtWatNu/.test(vertrouwd));

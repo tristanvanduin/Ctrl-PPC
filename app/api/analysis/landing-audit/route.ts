@@ -24,7 +24,7 @@ import { extractPageText } from "@/lib/analysis/page-extract";
 import { saveLandingAuditHypotheses, type LandingAuditItem } from "@/lib/analysis/standalone-to-hypotheses";
 import { today } from "@/lib/reporting-date";
 import { verbruikCredit, controleerSaldo } from "@/lib/analysis/credit-costs";
-import { vereisKlantToegangUitBody } from "@/lib/auth/server";
+import { vereisKlantToegangUitBody, weigerDemoAnalyseZonderSessie } from "@/lib/auth/server";
 import { bronStandenVoorLezer, leesLaagStand, standRegelVoorBron } from "@/lib/sync/wekelijkse-laag";
 import {
   eis, alleRijen, dataFoutNaarResponse,
@@ -137,6 +137,9 @@ export async function POST(request: NextRequest) {
   // Het toegangsslot, zelfde patroon als de kern-routes (sloop-audit 1 sep 2026).
   const geweigerd = await vereisKlantToegangUitBody(request, "analysis:run", clientId);
   if (geweigerd) return geweigerd;
+  // Op de demo zonder sessie geen modelaanroep (lib/auth/server.ts).
+  const demoSlot = await weigerDemoAnalyseZonderSessie(request, clientId);
+  if (demoSlot) return demoSlot;
 
   const creditOordeel = await controleerSaldo(supabase, { clientId, label: SOP_TYPE });
   if (creditOordeel.blokkeert) {

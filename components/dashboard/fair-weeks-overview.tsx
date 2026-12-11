@@ -1,5 +1,6 @@
 "use client";
 
+import { KAART_KOP_BAND, KAART_KOP_ICOON, KAART_KOP_TITEL } from "@/components/ui/kaart-kop";
 import { useMemo, useState } from "react";
 import { TrendingUp, TrendingDown, CheckCircle2, Clock, ArrowRight, CalendarClock, Info } from "lucide-react";
 import { useClientHistoricalData, useForecast } from "@/lib/client-data-provider";
@@ -289,10 +290,12 @@ export function FairWeeksView({
       {/* flex-wrap + min-w-0: op een telefoonbreed scherm duwden titel/toelichting plus de vier
           metric-knoppen elkaar breder dan de kaart, en daarmee de hele pagina. De knoppen breken
           nu naar een eigen regel i.p.v. de pagina breder te maken. */}
-      <div className="px-5 pt-5 pb-4 flex flex-wrap items-start justify-between gap-4">
+      {/* De kopband van een inhoudskaart (components/ui/kaart-kop.ts); mb-4 is de ruimte tot de
+          inhoud, die hier geen eigen bovenpadding heeft. */}
+      <div className={`${KAART_KOP_BAND} mb-4 justify-between gap-x-4`}>
         <div className="min-w-0">
-          <h3 className="text-sm font-semibold text-brand-blue-ink uppercase tracking-wide flex flex-wrap items-center gap-2">
-            <CalendarClock className="w-4 h-4" />
+          <h3 className={`${KAART_KOP_TITEL} flex flex-wrap items-center gap-2`}>
+            <CalendarClock className={KAART_KOP_ICOON} aria-hidden />
             {/* De titel en de i in één span: in deze flex-kop met gap breekt de i zo nooit los van de
                 titel. De leesuitleg van de weekstrook en de ratio staat achter de i (besluit eigenaar,
                 7 december 2026); hij stond als regels onder de kop en onder de strook. */}

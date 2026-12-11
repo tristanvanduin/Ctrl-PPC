@@ -24,6 +24,7 @@ export const SECOND_OPINION_TRIAL_REDEN = "second-opinion-trial";
 
 export type SecondOpinionOordeel =
   | { toestand: "geen_bureau"; toegestaan: false; tekst: string }
+  | { toestand: "demo"; toegestaan: false; tekst: string }
   | { toestand: "foundation"; toegestaan: false; tekst: string }
   | { toestand: "uitgeput"; toegestaan: false; resterend: 0; tekst: string }
   | { toestand: "onbekend_saldo"; toegestaan: true; resterend: null }
@@ -121,3 +122,15 @@ export async function controleerSecondOpinionTrial(
   const saldo = await leesSecondOpinionTrialSaldo(supabase, agencyId);
   return beoordeelSecondOpinionTrial(data.licentie, saldo);
 }
+
+/**
+ * De toestand van de Second Opinion op de demo-klant. De demo heeft geen bureau (de demo-rijen
+ * kennen geen accounts), en controleerSecondOpinionTrial gaf daar "Geen bureau gevonden bij deze
+ * klant" met "Neem contact op": een foutbalk in de demo (bevinding 11 december 2026). Een audit is
+ * een live run met modelaanroepen; de demo start die niet, en zegt dat rustig.
+ */
+export const SECOND_OPINION_DEMO: Extract<SecondOpinionOordeel, { toestand: "demo" }> = {
+  toestand: "demo",
+  toegestaan: false,
+  tekst: "In de demo draait de Second Opinion niet: een audit is een live run met modelaanroepen op een gekoppeld account.",
+};

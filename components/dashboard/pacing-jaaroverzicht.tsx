@@ -27,13 +27,14 @@
 // een (geschat) jaardoel toonde. In de plaats staat waar het jaardoel vandaan komt, en de voetregel
 // van de pacing zegt hier alleen waartegen vergeleken is (useBlendedPacing, naastJaardoel).
 
+import { KAART_KOP_BAND, KAART_KOP_ICOON, KAART_KOP_TITEL } from "@/components/ui/kaart-kop";
 import { useState } from "react";
 import { AlertTriangle, Check, Zap } from "lucide-react";
 import type { ClientHistoricalData } from "@/lib/types";
 import { MONTH_LABELS, computeForecast, type ClientForecast, type ForecastMetric } from "@/lib/forecast";
 import { formatCurrency, formatDeltaPercent, formatNumber, formatterFor } from "@/lib/forecast-format";
 import { formatMonth, formatRange } from "@/lib/period/period-range";
-import { doelVoetregel, gemiddeldPerMaand, pacingJaarRijen, verschilTekst, vergelijkbaarDeelTekst, zichtbareMetriek, type PacingJaarRij } from "@/lib/overzicht/pacing-jaar";
+import { doelVoetregel, doelWoord, gemiddeldPerMaand, kostenDoelTekst, oordeelStijl, pacingJaarRijen, verschilTekst, vergelijkbaarDeelTekst, zichtbareMetriek, type PacingJaarRij } from "@/lib/overzicht/pacing-jaar";
 import type { BlendedKanaalReeks } from "@/lib/api/blended-historical";
 import { Vensterlabel } from "@/components/ui/vensterlabel";
 import { Lade, Uitklap } from "@/components/ui/disclosure";
@@ -106,13 +107,14 @@ export function PacingJaaroverzicht({ data, forecast, perKanaal = null, dataStan
 
   return (
     <section aria-label={`Pacing en jaaroverzicht ${data.currentYear}${kanaalNaam ? `, ${kanaalNaam}` : ""}`} className="overflow-hidden rounded-xl border border-border bg-card shadow-sm">
-      <div className="px-5 pt-5">
-        <div className="mb-3 flex flex-wrap items-center gap-2">
-          <Zap className="h-4 w-4 text-brand-blue-ink" aria-hidden />
-          <h3 className="text-sm font-semibold uppercase tracking-wide text-brand-blue-ink">Pacing &amp; jaaroverzicht {data.currentYear}{titelToevoeging ? ` — ${titelToevoeging}` : ""}</h3>
-          <Vensterlabel soort="jaar" jaar={data.currentYear} />
-          <span className="ml-auto text-micro text-muted-foreground">{kanaalNaam ?? "alle kanalen samen"} · {tm}</span>
-        </div>
+      {/* De kopband van een inhoudskaart (components/ui/kaart-kop.ts). */}
+      <div className={KAART_KOP_BAND}>
+        <Zap className={KAART_KOP_ICOON} aria-hidden />
+        <h3 className={KAART_KOP_TITEL}>Pacing &amp; jaaroverzicht {data.currentYear}{titelToevoeging ? ` — ${titelToevoeging}` : ""}</h3>
+        <Vensterlabel soort="jaar" jaar={data.currentYear} />
+        <span className="ml-auto text-micro text-muted-foreground">{kanaalNaam ?? "alle kanalen samen"} · {tm}</span>
+      </div>
+      <div className="px-5 pt-4">
 
         {/* Een signaal dat om actie vraagt staat in de kaart, niet in de lade. */}
         <BudgetAdvies forecast={forecast} reeks={reeks} className="mb-3" />
@@ -125,18 +127,19 @@ export function PacingJaaroverzicht({ data, forecast, perKanaal = null, dataStan
         <ul className="grid gap-x-4 gap-y-1.5 sm:grid-cols-2 xl:grid-cols-3" data-pacing-samenvatting>
           {rijen.map((rij) => {
             const f = formaat(rij);
-            const kleur = rij.gunstig === null ? "text-muted-foreground" : rij.gunstig ? "text-green-700" : "text-red-700";
+            const stijl = oordeelStijl(rij.oordeel);
+            const kleur = stijl.tekst;
             return (
               <li key={rij.sleutel} className="flex flex-wrap items-baseline gap-x-1.5 rounded-lg bg-muted/30 px-3 py-1.5 text-body" data-pacing-metriek={rij.sleutel}>
                 <span className="font-semibold text-brand-gray">{rij.label}</span>
                 <span className="text-muted-foreground">prognose</span>
                 <span className="font-semibold tabular-nums text-brand-blue-ink">{ofStreep(rij.prognose, f)}</span>
                 {rij.vsDoelPct !== null && (
-                  <span className={`ml-auto inline-flex items-center gap-1 font-semibold tabular-nums ${kleur}`} data-oordeel={rij.gunstig ? "gunstig" : "ongunstig"}>
-                    {rij.gunstig ? <Check className="h-3.5 w-3.5 shrink-0" aria-hidden /> : <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden />}
+                  <span className={`ml-auto inline-flex items-center gap-1 font-semibold tabular-nums ${kleur}`} data-oordeel={rij.oordeel ?? undefined}>
+                    {rij.oordeel === "gunstig" ? <Check className="h-3.5 w-3.5 shrink-0" aria-hidden /> : <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden />}
                     {formatDeltaPercent(rij.vsDoelPct)}
-                    <span className="font-normal text-muted-foreground">vs doel {ofStreep(rij.doel, f)}</span>
-                    <span className="sr-only"> {rij.gunstig ? "gunstig" : "ongunstig"}</span>
+                    <span className="font-normal text-muted-foreground">vs {doelWoord(rij)} {ofStreep(rij.doel, f)}</span>
+                    {stijl.woord && <span className="sr-only"> {stijl.woord}</span>}
                   </span>
                 )}
                 {rij.vsDoelPct === null && rij.doel === null && <span className="ml-auto text-micro text-muted-foreground">geen doel</span>}
@@ -176,7 +179,8 @@ export function PacingJaaroverzicht({ data, forecast, perKanaal = null, dataStan
               {rijen.map((rij) => {
                 const f = formaat(rij);
                 const vj = verschilTekst(rij.tegenVorigJaar);
-                const kleur = rij.gunstig === null ? "text-muted-foreground" : rij.gunstig ? "text-green-700" : "text-red-700";
+                const stijl = oordeelStijl(rij.oordeel);
+                const kleur = stijl.tekst;
                 return (
                   <tr key={rij.sleutel} className="border-b border-border/60 last:border-0">
                     <th scope="row" className="py-2 pr-3 text-left font-semibold text-brand-gray">{rij.label}</th>
@@ -203,10 +207,10 @@ export function PacingJaaroverzicht({ data, forecast, perKanaal = null, dataStan
                         // Een icoon naast de kleur: bij CPA is lager beter, dus "+12%" is daar
                         // ongunstig en bij Conversies gunstig. Wie rood en groen niet onderscheidt,
                         // kon dat oordeel uit het teken alleen niet afleiden.
-                        <span className="inline-flex items-center justify-end gap-1" data-oordeel={rij.gunstig ? "gunstig" : "ongunstig"}>
-                          {rij.gunstig ? <Check className="h-3.5 w-3.5 shrink-0" aria-hidden /> : <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden />}
+                        <span className="inline-flex items-center justify-end gap-1" data-oordeel={rij.oordeel ?? undefined}>
+                          {rij.oordeel === "gunstig" ? <Check className="h-3.5 w-3.5 shrink-0" aria-hidden /> : <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden />}
                           {formatDeltaPercent(rij.vsDoelPct)}
-                          <span className="sr-only"> {rij.gunstig ? "gunstig" : "ongunstig"}</span>
+                          {stijl.woord && <span className="sr-only"> {stijl.woord}</span>}
                         </span>
                       )}
                     </td>
@@ -231,7 +235,7 @@ export function PacingJaaroverzicht({ data, forecast, perKanaal = null, dataStan
           {/* Hoe het gerekend is achter de i (besluit eigenaar, 7 december 2026); welke kanalen
               buiten het oordeel vallen blijft zichtbaar. */}
           {" "}<Uitleg label="Uitleg bij het jaaroverzicht" className="align-middle">
-            Kosten hebben geen doel en dus geen oordeel.
+            {kostenDoelTekst(rijen)}
             {metVorigJaar && " De conversies zijn de som over de kanalen, elk met zijn eigen attributievenster: een bovengrens, geen exacte telling."}
           </Uitleg>
         </p>
@@ -292,7 +296,7 @@ function Voortgang({ rij }: { rij: PacingJaarRij }) {
     // te lezen.
     <div className="flex min-w-[12rem] items-center gap-2" title={tekst}>
       <div className="relative h-1.5 min-w-16 flex-1 overflow-hidden rounded-full bg-gray-100" aria-hidden>
-        <div className={`h-full rounded-full ${rij.gunstig === false ? "bg-red-400" : "bg-green-500"}`} style={{ width: `${Math.min(pct, 100)}%` }} />
+        <div className={`h-full rounded-full ${oordeelStijl(rij.oordeel).balk}`} style={{ width: `${Math.min(pct, 100)}%` }} />
         {verwacht !== null && <div className="absolute bottom-0 top-0 w-px bg-brand-blue/50" style={{ left: `${verwacht}%` }} />}
       </div>
       <span className="shrink-0 whitespace-nowrap text-micro tabular-nums text-muted-foreground">

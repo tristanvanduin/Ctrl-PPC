@@ -1,5 +1,6 @@
 "use client";
 
+import { KAART_KOP_BAND, KAART_KOP_ICOON, KAART_KOP_TITEL } from "@/components/ui/kaart-kop";
 import { STAND_VAN_NU } from "@/components/ui/vensterlabel";
 import { useState, useEffect, useCallback, useRef } from "react";
 import { StickyNote, ListChecks, Plus, Pencil, Trash2, Save } from "lucide-react";
@@ -352,11 +353,12 @@ export function ClientNotes({ clientId }: { clientId: string }) {
   return (
     <div ref={wortel} className="grid grid-cols-1 md:grid-cols-2 gap-5">
       {/* Sectie 1: to-do's -- eigen kaart, eigen toevoegknop. */}
-      <div {...STAND_VAN_NU} className="bg-card rounded-xl border border-border p-5 shadow-sm">
-        <div className="flex items-center justify-between mb-4">
+      <div {...STAND_VAN_NU} className="overflow-hidden bg-card rounded-xl border border-border shadow-sm">
+        {/* De kopband van een inhoudskaart (components/ui/kaart-kop.ts). */}
+        <div className={`${KAART_KOP_BAND} justify-between`}>
           <div className="flex items-center gap-2">
-            <ListChecks className="w-4 h-4 text-brand-blue-ink" />
-            <h3 className="text-sm font-semibold text-brand-blue-ink uppercase tracking-wide">To-do&apos;s</h3>
+            <ListChecks className={KAART_KOP_ICOON} aria-hidden />
+            <h3 className={KAART_KOP_TITEL}>To-do&apos;s</h3>
             {!loading && openTodos.length > 0 && (
               <span className="text-micro font-semibold text-brand-blue-ink bg-brand-blue/10 rounded-full px-2 py-0.5">
                 {openTodos.length} open
@@ -373,6 +375,7 @@ export function ClientNotes({ clientId }: { clientId: string }) {
           )}
         </div>
 
+        <div className="p-5">
         {todoFormOpen && renderForm(true, () => handleSave(true))}
         {noteToDelete?.is_todo === true && renderDeleteConfirm()}
 
@@ -397,14 +400,16 @@ export function ClientNotes({ clientId }: { clientId: string }) {
             )}
           </div>
         )}
+        </div>
       </div>
 
       {/* Sectie 2: vrije notities -- eigen kaart, eigen toevoegknop. */}
-      <div {...STAND_VAN_NU} className="bg-card rounded-xl border border-border p-5 shadow-sm">
-        <div className="flex items-center justify-between mb-4">
+      <div {...STAND_VAN_NU} className="overflow-hidden bg-card rounded-xl border border-border shadow-sm">
+        {/* De kopband van een inhoudskaart (components/ui/kaart-kop.ts). */}
+        <div className={`${KAART_KOP_BAND} justify-between`}>
           <div className="flex items-center gap-2">
-            <StickyNote className="w-4 h-4 text-brand-blue-ink" />
-            <h3 className="text-sm font-semibold text-brand-blue-ink uppercase tracking-wide">Notities</h3>
+            <StickyNote className={KAART_KOP_ICOON} aria-hidden />
+            <h3 className={KAART_KOP_TITEL}>Notities</h3>
             {!loading && <span className="text-micro text-muted-foreground">({vrijeNotities.length})</span>}
           </div>
           {!noteFormOpen && (
@@ -417,6 +422,7 @@ export function ClientNotes({ clientId }: { clientId: string }) {
           )}
         </div>
 
+        <div className="p-5">
         {noteFormOpen && renderForm(false, () => handleSave(false))}
         {noteToDelete?.is_todo === false && renderDeleteConfirm()}
 
@@ -439,6 +445,7 @@ export function ClientNotes({ clientId }: { clientId: string }) {
             )}
           </div>
         )}
+        </div>
       </div>
     </div>
   );

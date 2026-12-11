@@ -28,7 +28,7 @@ import { logger } from "@/lib/logger";
 import { supabaseForClient } from "@/lib/demo/server-supabase";
 import { googleToegangAntwoord, googleToegangVoorKlant } from "@/lib/tenancy/credentials";
 import { verbruikCredit, controleerSaldo } from "@/lib/analysis/credit-costs";
-import { vereisKlantToegangUitBody } from "@/lib/auth/server";
+import { vereisKlantToegangUitBody, weigerDemoAnalyseZonderSessie } from "@/lib/auth/server";
 import { klantIdVanGoogleKlant } from "@/lib/auth/klanttoegang";
 
 export const maxDuration = 300; // 5 minutes for full analysis with many batches
@@ -135,6 +135,9 @@ export async function POST(request: NextRequest) {
   // draait LLM-calls, verbruikt credits en schrijft in search_term_analysis en de wachtrij.
   const geweigerd = await vereisKlantToegangUitBody(request, "analysis:run", clientId);
   if (geweigerd) return geweigerd;
+  // Op de demo zonder sessie geen modelaanroep (lib/auth/server.ts).
+  const demoSlot = await weigerDemoAnalyseZonderSessie(request, clientId);
+  if (demoSlot) return demoSlot;
 
   // Het klantnummer hoort bij de getoetste klant. De toets hierboven gaat over client_id, maar de
   // Google Ads-data komt met customerId onder de MCC-koppeling van het platform: zonder deze regel

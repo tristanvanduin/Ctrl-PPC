@@ -23,7 +23,7 @@ import {
   pmaxAssetRows, videoPlacementRows, pmaxPlacementRows, pmaxSearchCategoryRows,
 } from "./pmax-video-demo";
 import { OWNER_TEAM, OWNER_CLIENT } from "../branding/brand";
-import { analyseOutputRows } from "./analyses-demo";
+import { analyseOutputRows, demoAnalyseMaand } from "./analyses-demo";
 import { splitInt, splitAlong } from "./split";
 import { microsoftDemoRows } from "./microsoft-demo";
 import { googleDagRijen } from "./google-dag-demo";
@@ -985,7 +985,7 @@ const adsProductPerformanceMonthly: Row[] = productPerformanceRows(
 const adsAssetGroupPerformanceMonthly: Row[] = assetGroupRows(CID, adsCampaignMonthly, DIM_MONTHS, iso());
 const adsPmaxNetworkBreakdown: Row[] = pmaxNetworkRows(CID, adsAssetGroupPerformanceMonthly, iso());
 // monthISO(1) is de laatste afgesloten maand -- dezelfde als waar de rest van de demo op eindigt.
-const sopAnalysisOutput: Row[] = analyseOutputRows(CID, monthISO(1).slice(0, 7), iso());
+const sopAnalysisOutput: Row[] = analyseOutputRows(CID, demoAnalyseMaand(), iso());
 const adsPmaxAssetPerformance: Row[] = pmaxAssetRows(CID, DIM_MONTHS, iso());
 const adsVideoPlacements: Row[] = videoPlacementRows(CID, DIM_MONTHS, iso());
 const adsPmaxPlacements: Row[] = pmaxPlacementRows(CID, DIM_MONTHS, iso());

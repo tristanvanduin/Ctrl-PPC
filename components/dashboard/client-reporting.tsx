@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
+import { openMelding, RAPPORT_NIET_TE_OPENEN } from "@/lib/data-access/open-melding";
 import { useGrafiekBeweging } from "@/lib/beweging";
 import {
   FileText, Loader2, Pencil, Save, X, Download, Plus, Check, Clock,
@@ -143,26 +144,23 @@ export function ClientReporting({ clientId }: { clientId: string }) {
   async function loadReport(id: string) {
     setLoading(true);
     try {
-      const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-      const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-      if (!url || !key) return;
-      const res = await fetch(
-        `${url}/rest/v1/client_reports?id=eq.${id}&select=id,title,sections,status,report_month,report_year,created_at`,
-        { headers: { apikey: key, Authorization: `Bearer ${key}` } }
-      );
-      if (res.ok) {
-        const data = await res.json();
-        if (data.length > 0) {
-          const row = data[0];
-          // sections column contains the full ReportData
-          const rd = row.sections as ReportData;
-          setReport(rd);
-          setReportId(row.id);
-          setReportStatus(row.status);
-          setEditingId(null);
-          setEditBuf(null);
-        }
+      // Via de server (met de klanttoets), niet meer rechtstreeks bij Supabase REST met de anon-sleutel:
+      // RLS gaf die niets, dus openen toonde stil niets (lib/data-access/open-melding.ts).
+      const res = await fetch(`/api/client-reports?client_id=${encodeURIComponent(clientId)}&report_id=${encodeURIComponent(id)}`);
+      const body = await res.json().catch(() => null);
+      const row = (body as { report?: { id: string; sections: unknown; status: string } } | null)?.report;
+      if (!res.ok || !row) {
+        alert(openMelding(body, RAPPORT_NIET_TE_OPENEN, res.status));
+        return;
       }
+      // sections column contains the full ReportData
+      setReport(row.sections as ReportData);
+      setReportId(row.id);
+      setReportStatus(row.status);
+      setEditingId(null);
+      setEditBuf(null);
+    } catch {
+      alert(RAPPORT_NIET_TE_OPENEN);
     } finally {
       setLoading(false);
     }

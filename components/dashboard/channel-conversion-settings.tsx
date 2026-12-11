@@ -103,7 +103,7 @@ export function ChannelConversionSettings({ clientId, kanalenMetData = null }: {
   }
 
   return (
-    <div className="bg-card rounded-xl border border-border p-6 shadow-sm">
+    <div className="bg-card rounded-xl border border-border p-5 shadow-sm">
       <div className="flex items-center gap-2 mb-4">
         <Target className="w-5 h-5 shrink-0 text-brand-blue-ink" />
         {/* De i IN de kop: bij deze lange titel loopt hij op een telefoon om, en zo blijft de knop

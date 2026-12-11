@@ -18,31 +18,56 @@
  * Meta's eigen periode-bereik zou dat deduperen; die cijfers staan niet in meta_campaign_daily.
  */
 
+import { safeDiv } from "../util/math";
 import { detectMetaObjective, type MetaObjective, OBJECTIVE_LABELS } from "./campaign-types";
 
+/**
+ * Eén dagrij. Een veld dat in de bron leeg is (null), is NIET GEMETEN en blijft null: hier werd het
+ * eerder 0, en dan stond er bij twee awareness-campagnes van € 8.400 "Bereik 0, Hook Rate 0,0%,
+ * Thruplays 0", en trok een lege frequentie het gewogen gemiddelde naar 0,7.
+ */
 export interface MetaObjectiveDailyRow {
   entityId: string;
   spend: number;
-  impressions: number;
-  reach: number;
-  frequency: number;
-  linkClicks: number;
-  cpm: number;
-  cpcLink: number;
-  ctrLink: number;
-  conversions: number;
-  conversionValue: number;
-  purchaseRoas: number;
-  cpa: number;
-  roas: number;
-  leads: number;
-  addToCart: number;
-  initiateCheckout: number;
-  landingPageViews: number;
-  videoThruplay: number;
-  postEngagement: number;
-  hookRate: number;
-  holdRate: number;
+  impressions: number | null;
+  reach: number | null;
+  frequency: number | null;
+  linkClicks: number | null;
+  cpm: number | null;
+  cpcLink: number | null;
+  ctrLink: number | null;
+  conversions: number | null;
+  conversionValue: number | null;
+  purchaseRoas: number | null;
+  cpa: number | null;
+  roas: number | null;
+  leads: number | null;
+  addToCart: number | null;
+  initiateCheckout: number | null;
+  landingPageViews: number | null;
+  videoThruplay: number | null;
+  postEngagement: number | null;
+  hookRate: number | null;
+  holdRate: number | null;
+}
+
+const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+const meet = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
+
+/**
+ * Een rij uit meta_campaign_daily als dagrij. Alleen spend wordt 0 als hij ontbreekt (hij is het
+ * gewicht); elke andere meetwaarde blijft null als hij leeg is: niet gemeten, geen 0.
+ */
+export function metaObjectiveDagRij(r: Record<string, unknown>): MetaObjectiveDailyRow & { campaignId: string } {
+  return {
+    campaignId: String(r.entity_id ?? ""), entityId: String(r.entity_id ?? ""),
+    spend: num(r.spend), impressions: meet(r.impressions), reach: meet(r.reach), frequency: meet(r.frequency),
+    linkClicks: meet(r.link_clicks), cpm: meet(r.cpm), cpcLink: meet(r.cpc_link), ctrLink: meet(r.ctr_link),
+    conversions: meet(r.conversions), conversionValue: meet(r.conversion_value), purchaseRoas: meet(r.purchase_roas),
+    cpa: meet(r.cpa), roas: meet(r.roas), leads: meet(r.leads), addToCart: meet(r.add_to_cart),
+    initiateCheckout: meet(r.initiate_checkout), landingPageViews: meet(r.landing_page_views),
+    videoThruplay: meet(r.video_thruplay), postEngagement: meet(r.post_engagement), hookRate: meet(r.hook_rate), holdRate: meet(r.hold_rate),
+  };
 }
 
 export interface MetaCampaignMeta {
@@ -68,48 +93,57 @@ export interface MetaObjectiveGroup {
   metrics: Record<string, number | null>;
 }
 
-function sum(rows: MetaObjectiveDailyRow[], pick: (r: MetaObjectiveDailyRow) => number): number {
-  return rows.reduce((t, r) => t + (Number.isFinite(pick(r)) ? pick(r) : 0), 0);
+const gemeten = (v: number | null): v is number => typeof v === "number" && Number.isFinite(v);
+
+/** De som over de dagen die een waarde hebben; 0 zonder enige. Voor spend en de campagnelijst. */
+function sum(rows: MetaObjectiveDailyRow[], pick: (r: MetaObjectiveDailyRow) => number | null): number {
+  return somOfNull(rows, pick) ?? 0;
 }
 
-function weightedAvg(rows: MetaObjectiveDailyRow[], pick: (r: MetaObjectiveDailyRow) => number): number | null {
-  const weighted = rows.filter((r) => r.spend > 0 && Number.isFinite(pick(r)));
+/** De som over de dagen die een waarde hebben; null als geen enkele dag hem heeft (niet gemeten). */
+function somOfNull(rows: MetaObjectiveDailyRow[], pick: (r: MetaObjectiveDailyRow) => number | null): number | null {
+  let t = 0, iets = false;
+  for (const r of rows) { const v = pick(r); if (gemeten(v)) { t += v; iets = true; } }
+  return iets ? t : null;
+}
+
+/** Spend-gewogen gemiddelde over de dagen MET een waarde: een ontbrekende waarde weegt niet als 0. */
+function weightedAvg(rows: MetaObjectiveDailyRow[], pick: (r: MetaObjectiveDailyRow) => number | null): number | null {
+  const weighted = rows.filter((r) => r.spend > 0 && gemeten(pick(r)));
   const totalWeight = weighted.reduce((t, r) => t + r.spend, 0);
   if (totalWeight <= 0) return null;
-  return weighted.reduce((t, r) => t + pick(r) * r.spend, 0) / totalWeight;
+  return weighted.reduce((t, r) => t + (pick(r) as number) * r.spend, 0) / totalWeight;
 }
-
-const div = (a: number, b: number): number | null => (b > 0 ? a / b : null);
 
 /** Rekent de volledige metric-set uit voor één groep dagrijen (alle campagnes van één objective). */
 function computeMetrics(rows: MetaObjectiveDailyRow[]): Record<string, number | null> {
   const spend = sum(rows, (r) => r.spend);
-  const impressions = sum(rows, (r) => r.impressions);
-  const linkClicks = sum(rows, (r) => r.linkClicks);
-  const conversions = sum(rows, (r) => r.conversions);
-  const conversionValue = sum(rows, (r) => r.conversionValue);
-  const leads = sum(rows, (r) => r.leads);
+  const impressions = somOfNull(rows, (r) => r.impressions);
+  const linkClicks = somOfNull(rows, (r) => r.linkClicks);
+  const conversions = somOfNull(rows, (r) => r.conversions);
+  const conversionValue = somOfNull(rows, (r) => r.conversionValue);
+  const leads = somOfNull(rows, (r) => r.leads);
 
   return {
-    cpm: div(spend, impressions / 1000),
-    reach: sum(rows, (r) => r.reach),
+    cpm: safeDiv(spend, impressions === null ? null : impressions / 1000),
+    reach: somOfNull(rows, (r) => r.reach),
     frequency: weightedAvg(rows, (r) => r.frequency),
     hook_rate: weightedAvg(rows, (r) => r.hookRate),
     hold_rate: weightedAvg(rows, (r) => r.holdRate),
-    video_thruplay: sum(rows, (r) => r.videoThruplay),
-    ctr_link: div(linkClicks, impressions),
-    cpc_link: div(spend, linkClicks),
+    video_thruplay: somOfNull(rows, (r) => r.videoThruplay),
+    ctr_link: safeDiv(linkClicks, impressions),
+    cpc_link: safeDiv(spend, linkClicks),
     link_clicks: linkClicks,
-    landing_page_views: sum(rows, (r) => r.landingPageViews),
-    post_engagement: sum(rows, (r) => r.postEngagement),
+    landing_page_views: somOfNull(rows, (r) => r.landingPageViews),
+    post_engagement: somOfNull(rows, (r) => r.postEngagement),
     leads,
-    cpa: div(spend, conversions),
-    roas: div(conversionValue, spend),
+    cpa: safeDiv(spend, conversions),
+    roas: safeDiv(conversionValue, spend),
     purchase_roas: weightedAvg(rows, (r) => r.purchaseRoas),
     conversion_value: conversionValue,
     conversions,
-    add_to_cart: sum(rows, (r) => r.addToCart),
-    initiate_checkout: sum(rows, (r) => r.initiateCheckout),
+    add_to_cart: somOfNull(rows, (r) => r.addToCart),
+    initiate_checkout: somOfNull(rows, (r) => r.initiateCheckout),
   };
 }
 

@@ -19,6 +19,7 @@ import { validateRead, readPolicyFor, type ReadFilter } from "@/lib/data-access/
 import { leesFoutAntwoord } from "@/lib/data-access/lees-fout";
 import { beslisserVan, stempelBeslissing, type HuidigeStand } from "@/lib/learning/beslis-stempel";
 import { authAfgedwongen } from "@/lib/auth/afdwingen";
+import { kanaalFilterPostgrest } from "@/lib/insights/channel-of";
 
 /** De stand van precies een sprint_hypotheses-rij, of undefined als dat niet vast te stellen is. */
 async function huidigeHypotheseStand(match: Record<string, unknown> | undefined): Promise<HuidigeStand | undefined> {
@@ -184,6 +185,7 @@ export async function GET(request: Request, context: { params: Promise<{ table: 
     else if (f.op === "lte") query = query.lte(f.column, f.value);
     else if (f.op === "isNull") query = query.is(f.column, null);
     else if (f.op === "notNull") query = query.not(f.column, "is", null);
+    else if (f.op === "kanaal") query = query.or(kanaalFilterPostgrest(f.column, f.kanaal));
   }
   if (check.order) query = query.order(check.order.column, { ascending: check.order.ascending });
   if (check.limit != null) query = query.limit(check.limit);

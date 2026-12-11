@@ -7,7 +7,7 @@ import { computeForecast, type ClientForecast } from "@/lib/forecast";
 import { getClientSettings } from "@/lib/client-settings";
 import { dbSelect } from "@/lib/data-access/client-read";
 import type { ImpressionShareData, AccountStructureData, WastefulSearchTermData, AdGroupBleederData, ChangeHistoryData } from "@/lib/use-client-data";
-import { channelOfSopType, type InsightChannel } from "@/lib/insights/channel-of";
+import { CHANNEL_LABEL, channelOfSopType, toonRegelInzichten, type InsightChannel } from "@/lib/insights/channel-of";
 import { cpaTrendVanForecast } from "@/lib/analysis/trend";
 import { budgetCpaNaam, formatRoas } from "@/lib/forecast-format";
 import { eersteGeenDoel, geenDoelZin, jaardoelTekst } from "@/lib/analysis/standaard-jaardoel";
@@ -851,18 +851,25 @@ export function InsightsBlock({
   const [dbInsights, setDbInsights] = useState<DbInsight[]>([]);
 
   useEffect(() => {
+    // Het kanaalfilter zit IN de query, met zijn eigen limiet van 20: eerst de 20 nieuwste van alle
+    // kanalen halen en daarna filteren liet een kanaal leeg zodra die 20 van een ander kanaal waren.
     dbSelect<DbInsight>("sop_insights", {
       select: "id, title, description, severity, insight_type, affected_entity, affected_entity_type, metric, action_required, sop_type",
-      clientId, order: { column: "created_at", ascending: false }, limit: 20,
+      clientId,
+      filters: channel ? [{ op: "kanaal", column: "sop_type", kanaal: channel }] : undefined,
+      order: { column: "created_at", ascending: false }, limit: 20,
     }).then(({ data: rows }) => setDbInsights(rows));
-  }, [clientId, refreshKey]);
+  }, [clientId, refreshKey, channel]);
 
-  // Kanaal-filter: het kanaal volgt uit de sop_type van de analyse die het inzicht schreef.
+  // Kanaal-filter: het kanaal volgt uit de sop_type van de analyse die het inzicht schreef. De
+  // query filtert al; dit houdt alleen rijen van een vorige kanaalkeuze buiten tot de nieuwe binnen is.
   const channelFiltered = channel
     ? dbInsights.filter((i) => channelOfSopType(i.sop_type) === channel)
     : dbInsights;
 
   const hasDbInsights = channelFiltered.length > 0;
+  // De regel-inzichten komen uit de Google-data: alleen zonder kanaalfilter of op Google.
+  const toonRegels = toonRegelInzichten(channel, hasDbInsights);
   const [isExpanded, setIsExpanded] = useState(false);
 
   // Sort dbInsights by severity priority
@@ -969,8 +976,14 @@ export function InsightsBlock({
         </div>
       )}
 
+      {!hasDbInsights && !toonRegels && channel && (
+        <p className="text-sm text-muted-foreground" data-inzichten-leeg>
+          Nog geen inzichten uit de analyses van {CHANNEL_LABEL[channel]}.
+        </p>
+      )}
+
       {/* Legacy generated insights */}
-      {!hasDbInsights && (
+      {toonRegels && (
         <>
         <div className="space-y-3">
           {(isExpanded ? insights : insights.slice(0, 3)).map((insight, i) => (

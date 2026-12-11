@@ -295,7 +295,9 @@ export function ChannelPerformance({ clientId, channel, geoClone }: { clientId: 
           <h3 className="text-title font-semibold text-brand-gray">Kerncijfers (laatste 28 dagen)</h3>
           <Vensterlabel soort="vast" venster="laatste 28 dagen" />
         </div>
-        <div className="px-4 py-4 grid grid-cols-2 lg:grid-cols-4 gap-3">
+        {/* px-5: de tegels beginnen op de lijn van de kop erboven (20 px), zoals de inhoud van de
+            andere kaarten met een kopband. */}
+        <div className="px-5 py-4 grid grid-cols-2 lg:grid-cols-4 gap-3">
           {kpis.map((k) => (
             <div key={k.label} className="rounded-lg border border-border bg-card px-4 py-3 h-full">
               <Kerncijfer
@@ -325,7 +327,7 @@ export function ChannelPerformance({ clientId, channel, geoClone }: { clientId: 
           gezelschap kreeg. */}
 
       {/* Maandtabel */}
-      <div className="bg-card rounded-xl border border-border shadow-sm overflow-hidden">
+      <div className="bg-card rounded-xl border border-border shadow-sm overflow-hidden" data-padding-eigen="tabel tot de rand: de cellen hebben hun eigen binnenruimte, de kop staat op 20 px">
         <div className="px-5 py-3 border-b border-border flex flex-wrap items-center gap-2">
           <Calendar className="w-4.5 h-4.5 text-brand-blue-ink" />
           <h3 className="text-title font-semibold text-brand-gray">Per maand</h3>

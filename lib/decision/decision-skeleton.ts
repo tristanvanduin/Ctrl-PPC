@@ -27,7 +27,7 @@
 
 import type { NextRequest } from "next/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { supabaseForClient } from "@/lib/demo/server-supabase";
+import { isDemoRequest, supabaseForClient } from "@/lib/demo/server-supabase";
 import { vereisKlantToegangUitBody } from "@/lib/auth/server";
 import { klantVanId } from "@/lib/tenancy/klanten";
 import { dataFoutNaarResponse } from "@/lib/analysis/db-veilig";
@@ -61,7 +61,17 @@ async function leesClientId(request: NextRequest): Promise<string | { fout: Resp
   }
 }
 
-async function bepaalTenant(supabase: SupabaseClient, clientId: string): Promise<{ fout: Response } | { agencyId: string }> {
+/**
+ * Het bureau van de demo-klant in deze route. De demo leest zijn signalen uit de demo-rijen
+ * (supabaseForClient), en die kennen geen tabel accounts: klantVanId vond demo-greentech daar nooit
+ * en Ververs in de Decision Terminal gaf op de demo altijd 404 "Onbekende klant" (bevinding
+ * 11 december 2026). Het bureau is hier alleen een label bij de hypotheses; er wordt niets
+ * opgeslagen en geen model aangeroepen.
+ */
+export const DEMO_BESLIS_BUREAU = "demo";
+
+export async function bepaalTenant(supabase: SupabaseClient, clientId: string): Promise<{ fout: Response } | { agencyId: string }> {
+  if (isDemoRequest(clientId)) return { agencyId: DEMO_BESLIS_BUREAU };
   const klant = await klantVanId(supabase, clientId);
   if (!klant) return { fout: Response.json({ error: "Onbekende klant" }, { status: 404 }) };
   if (!klant.agencyId) return { fout: Response.json({ error: "Klant heeft geen gekoppeld bureau" }, { status: 409 }) };

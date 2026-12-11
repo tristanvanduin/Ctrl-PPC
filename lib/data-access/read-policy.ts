@@ -12,6 +12,7 @@
 // expliciet voor is opengezet.
 
 import type { Capability } from "../auth/roles";
+import { isInsightChannel, type InsightChannel } from "../insights/channel-of";
 
 export interface TableReadPolicy {
   /** Het recht dat een gebruiker moet hebben om deze tabel te lezen (pas relevant zodra
@@ -203,7 +204,10 @@ export type ReadFilter =
   | { op: "gte"; column: string; value: string | number }
   | { op: "lte"; column: string; value: string | number }
   | { op: "isNull"; column: string }
-  | { op: "notNull"; column: string };
+  | { op: "notNull"; column: string }
+  // Het kanaal van een sop_type-kolom, met de regel van channelOfSopType (lib/insights/channel-of.ts);
+  // de server zet hem om met kanaalFilterPostgrest. Voor lijsten die per kanaal een eigen limiet nodig hebben.
+  | { op: "kanaal"; column: string; kanaal: InsightChannel };
 
 export interface ReadRequest {
   table: string;
@@ -263,6 +267,12 @@ export function validateRead(req: ReadRequest, inScope: boolean): ReadApproval |
       return { ok: false, status: 400, error: `${req.table} vereist clientId of clientIds` };
     }
     if (!inScope) return { ok: false, status: 403, error: "Onvoldoende rechten" };
+  }
+
+  for (const f of filters) {
+    if (f.op === "kanaal" && (!/^[a-z_][a-z0-9_]*$/.test(f.column) || !isInsightChannel(f.kanaal))) {
+      return { ok: false, status: 400, error: "ongeldig kanaalfilter" };
+    }
   }
 
   let clientFilter: ReadApproval["clientFilter"] = null;

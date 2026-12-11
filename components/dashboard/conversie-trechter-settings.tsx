@@ -147,7 +147,7 @@ export function ConversieTrechterSettings({ clientId }: { clientId: string }) {
   }
 
   return (
-    <section aria-labelledby="conversietrechter-kop" className="rounded-xl border border-border bg-card p-4 shadow-sm sm:p-6">
+    <section aria-labelledby="conversietrechter-kop" className="rounded-xl border border-border bg-card p-5 shadow-sm">
       <h2 id="conversietrechter-kop" className="mb-3 flex items-center gap-2 text-base font-semibold text-brand-blue-ink">
         <Filter className="h-5 w-5" aria-hidden /> Conversietrechter
         <Uitleg label="Uitleg bij Conversietrechter">

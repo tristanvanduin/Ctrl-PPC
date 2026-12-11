@@ -40,7 +40,7 @@ export function SjabloonVoorstelbalk({ voorstel, keuze, kanKiezen, onKies }: {
   };
 
   return (
-    <div data-voorstelbalk className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-border bg-card px-3 py-2 text-meta text-brand-gray">
+    <div data-voorstelbalk data-padding-eigen="een melding van één regel, geen inhoudskaart: smallere binnenruimte" className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-border bg-card px-3 py-2 text-meta text-brand-gray">
       <p className="min-w-0 grow basis-60">
         Voorgesteld: <span className="font-semibold text-brand-blue-ink">{SJABLOON_LABEL[voorstel.sjabloon]}</span>, omdat {voorstel.reden}.
       </p>
