@@ -83,7 +83,8 @@ import { kijkerBlokIds, voorKijker } from "@/lib/indeling/kijker";
 import type { IndelingAntwoord } from "@/lib/indeling/antwoord";
 import { EDITOR_PARAM, editorUitUrl } from "@/lib/indeling/indeling-url";
 import { PaginaAanpassenKnop, VoegBlokToeLink, WeergaveRegel, toonToevoegStap } from "./pagina-aanpassen";
-import { paginaAanpassenDoel, weergaveRegelPlek, weergaveTekstKanaal, weergaveTekstOverzicht, type PaneelStap } from "@/lib/indeling/pagina-aanpassen";
+import { indelingParamRaaktKanaalNiet, paginaAanpassenDoel, weergaveRegelPlek, weergaveTekstKanaal, weergaveTekstOverzicht, type PaneelStap } from "@/lib/indeling/pagina-aanpassen";
+import { sjabloonEffectOpKanaal } from "@/lib/indeling/kanaal-sjabloon";
 import { IndelingEditor } from "./indeling-editor";
 import { KanaalIndelingEditor } from "./kanaal-indeling-editor";
 import { KANAAL_TABS, type KanaalBlokContext } from "@/lib/indeling/kanaal-catalogus";
@@ -837,10 +838,16 @@ export function ClientDashboard({ client: clientVanPagina, bewaardeWeergave = nu
   // "Weergave: <naam>", alleen voor wie mag aanpassen: rechts in de tabrij, of, waar die er niet is (de
   // vertrouwde weergave bij een klant met één kanaal), links in de kopregel (weergaveRegelPlek).
   const regelPlek = weergaveRegelPlek({ nieuweWeergave, tabsInRij: zichtbareTabs(kanalen ?? []).length > 0 || (kanalen === null && hadKanaalbalk) });
+  // Op een kanaaltabblad: bij één kanaal is dit tabblad het Overzicht, dus het sjabloon van de klant erbij,
+  // en een sjabloon in de adresbalk dat dit tabblad niet raakt wordt genoemd (ronde 11 december 2026).
+  const kanaalRegelExtra = {
+    sjabloon: kanalen?.length === 1 ? geldendeIndeling.indeling.sjabloon : null,
+    urlGenegeerd: indelingParamRaaktKanaalNiet(indelingParam, kanaalParam),
+  };
   const weergaveRegel = aanpasDoel === "overzicht"
     ? <WeergaveRegel plek={regelPlek} {...weergaveTekstOverzicht(concept ?? getoond.indeling, concept ? "concept" : getoond.bron)} />
     : aanpasDoel === "kanaal" && channel !== "blended"
-      ? <WeergaveRegel plek={regelPlek} kanaal={channel} {...weergaveTekstKanaal(kanaalOmschrijving(channel), kanaalEditorOpen && kanaalConcept ? "concept" : kiesKanaalIndeling({ url: kanaalIndelingUitUrl(channel, kanaalParam, indelingParam), keuze: indeling.kanaalKeuze[channel], bureau: indeling.kanaalBureau[channel] }).bron)} />
+      ? <WeergaveRegel plek={regelPlek} kanaal={channel} {...weergaveTekstKanaal(kanaalOmschrijving(channel), kanaalEditorOpen && kanaalConcept ? "concept" : kiesKanaalIndeling({ url: kanaalIndelingUitUrl(channel, kanaalParam, indelingParam), keuze: indeling.kanaalKeuze[channel], bureau: indeling.kanaalBureau[channel] }).bron, kanaalRegelExtra)} />
       : null;
   const bandKlaar = kanalen !== null && eigenStandBekend;
   // Het zaad is ALLEEN voor de eerste laad. Is de band hier één keer zelf klaar geweest, dan is elke
@@ -1447,7 +1454,7 @@ export function ClientDashboard({ client: clientVanPagina, bewaardeWeergave = nu
           beginStap={paneelStap}
           // Stap 1: het sjabloon van de klant, met dezelfde opslag als de editor van het Overzicht (akkoord
           // eigenaar 10 december 2026). Alleen als hij het Overzicht ook mag aanpassen.
-          sjabloon={magAanpassen ? { huidig: geldendeIndeling.indeling.sjabloon, bureau: indeling.bureauIndeling, slaOp: indeling.slaOp } : undefined}
+          sjabloon={magAanpassen ? { huidig: geldendeIndeling.indeling.sjabloon, bureau: indeling.bureauIndeling, slaOp: indeling.slaOp, effect: sjabloonEffectOpKanaal({ eenKanaal: kanalen?.length === 1, heeftOmzet: indeling.heeftOmzet }) } : undefined}
         />
       )}
     </div>

@@ -46,7 +46,7 @@ import type { IndelingRechten } from "@/lib/indeling/antwoord";
 import { TOEVOEG_KOP_ID, VAST_UITLEG, type PaneelStap } from "@/lib/indeling/pagina-aanpassen";
 import type { SjabloonId } from "@/lib/benchmark/sjabloon-voorstel";
 import type { BlokInstelling, DashboardIndeling } from "@/lib/indeling/sjablonen";
-import { moetSjabloonOpslaan, sjabloonOpslag } from "@/lib/indeling/kanaal-sjabloon";
+import { moetSjabloonOpslaan, sjabloonOpslag, type SjabloonEffect } from "@/lib/indeling/kanaal-sjabloon";
 import { SjabloonKeuze } from "./sjabloon-keuze";
 import {
   ANNULEER_KLASSE, BlokMenu, DoelKeuze, Groepkop, KlantZietSchakelaar, PaneelKop, PaneelUitleg, PRIMAIR_KLASSE, Stap, TERUG_KLASSE, ToevoegRij,
@@ -87,6 +87,8 @@ export function KanaalIndelingEditor({ clientId, klantNaam, kanaal, weergave, be
     huidig: SjabloonId;
     bureau: DashboardIndeling | null | undefined;
     slaOp: (sjabloon: SjabloonId, blokken: readonly BlokInstelling[] | null) => Promise<string | null>;
+    /** Wat opslaan hier zichtbaar maakt (sjabloonEffectOpKanaal); weglaten: het Overzicht en de woorden. */
+    effect?: SjabloonEffect;
   };
 }) {
   const volgt = bron === "bureau" || bron === "product";
@@ -263,8 +265,10 @@ export function KanaalIndelingEditor({ clientId, klantNaam, kanaal, weergave, be
 
         {metSjabloon && sjabloon && (
           <Stap kopId="stap-sjabloon" titel="1 · Kies een sjabloon"
-            uitleg={{ label: "Uitleg bij het sjabloon", tekst: "Het sjabloon bepaalt de opbouw van het Overzicht en de woorden in de kerncijfers (omzet, leads of conversies). Het geldt voor de hele klant; de blokken hieronder zijn alleen van dit tabblad." }}>
-            <SjabloonKeuze huidig={sjabloon.huidig} gekozen={gekozenSjabloon}
+            uitleg={{ label: "Uitleg bij het sjabloon", tekst: (sjabloon.effect ?? "overzicht-en-woorden") === "overzicht-en-woorden"
+              ? "Het sjabloon bepaalt de opbouw van het Overzicht en de woorden in de kerncijfers (omzet, leads of conversies). Het geldt voor de hele klant; de blokken hieronder zijn alleen van dit tabblad."
+              : "Het sjabloon bepaalt de opbouw van het tabblad Alle kanalen en de woorden in de kerncijfers (omzet, leads of conversies). Deze klant heeft één kanaal: de blokken hieronder zijn wat hij ziet." }}>
+            <SjabloonKeuze huidig={sjabloon.huidig} gekozen={gekozenSjabloon} effect={sjabloon.effect}
               onKies={(s) => { setGekozenSjabloon(s === sjabloon.huidig ? null : s); setFout(null); }} />
           </Stap>
         )}

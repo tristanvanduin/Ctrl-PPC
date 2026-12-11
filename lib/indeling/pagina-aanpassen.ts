@@ -6,7 +6,7 @@
 // Geen nieuwe rechtenregel: wie de knop ziet, volgt uit dezelfde twee booleans als de oude balk
 // (magAanpassen en magAanpassenKanaal in client-dashboard.tsx).
 
-import { SJABLOON_LABEL } from "@/lib/benchmark/sjabloon-voorstel";
+import { SJABLOON_LABEL, type SjabloonId } from "@/lib/benchmark/sjabloon-voorstel";
 import type { DashboardIndeling, IndelingBron } from "./sjablonen";
 import type { KanaalIndelingBron } from "./kanaal-indeling";
 
@@ -68,9 +68,29 @@ export function weergaveTekstOverzicht(i: DashboardIndeling, bron: WeergaveBron)
  * Op een kanaaltabblad (geen sjabloon): "Standaard" of een eigen lijst. Een eigen lijst van het bureau
  * heet "Aangepast" en niet "Eigen indeling": "Eigen indeling · bureaustandaard" sprak zichzelf tegen.
  */
-export function weergaveTekstKanaal(omschrijving: "standaard" | "eigen indeling", bron: KanaalIndelingBron | "concept"): { naam: string; achter: string } {
+export function weergaveTekstKanaal(
+  omschrijving: "standaard" | "eigen indeling",
+  bron: KanaalIndelingBron | "concept",
+  extra: {
+    /** Bij een klant met één kanaal: het sjabloon dat voor de klant geldt (opgeslagen of bureau). Daar is
+     *  dit tabblad het Overzicht, en anders zag niemand welk sjabloon er staat (ronde op een echte klant,
+     *  11 december 2026: "Weergave: Standaard" bij een opgeslagen E-commerce). Standaard noemt hij niet. */
+    sjabloon?: SjabloonId | null;
+    /** ?indeling=sjabloon:… of blokken:… op een kanaaltabblad: die raakt het tabblad niet, en dat staat
+     *  er dan bij in plaats van stil te negeren. */
+    urlGenegeerd?: boolean;
+  } = {},
+): { naam: string; achter: string } {
   const naam = omschrijving === "standaard" ? "Standaard" : bron === "bureau" ? "Aangepast" : "Eigen indeling";
-  return { naam, achter: achterVan(bron) };
+  const sjabloon = extra.sjabloon && extra.sjabloon !== "standaard" ? ` · sjabloon ${SJABLOON_LABEL[extra.sjabloon]}` : "";
+  const genegeerd = extra.urlGenegeerd ? " · sjabloon in de adresbalk geldt alleen voor Alle kanalen" : "";
+  return { naam, achter: `${achterVan(bron)}${sjabloon}${genegeerd}` };
+}
+
+/** ?indeling= met een sjabloon of een blokkenlijst: raakt een kanaaltabblad niet (kanaalIndelingUitUrl). */
+export function indelingParamRaaktKanaalNiet(indelingParam: string | null | undefined, kanaalParam: string | null | undefined): boolean {
+  if ((kanaalParam ?? "").trim()) return false;
+  return /^(sjabloon|blokken):/.test((indelingParam ?? "").trim());
 }
 
 // ── De eenmalige hint ("Nieuw: pas deze pagina aan voor deze klant") ─────────────────────────────

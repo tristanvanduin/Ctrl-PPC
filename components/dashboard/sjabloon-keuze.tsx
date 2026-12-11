@@ -6,13 +6,16 @@
 
 import { SJABLOON_IDS, SJABLOON_LABEL, isSjabloonId, type SjabloonId } from "@/lib/benchmark/sjabloon-voorstel";
 import { SJABLOON_UITLEG } from "@/lib/indeling/sjablonen";
+import { sjabloonEffectZin, type SjabloonEffect } from "@/lib/indeling/kanaal-sjabloon";
 
-export function SjabloonKeuze({ huidig, gekozen, onKies }: {
+export function SjabloonKeuze({ huidig, gekozen, onKies, effect = "overzicht-en-woorden" }: {
   /** Het sjabloon dat nu voor de klant geldt. */
   huidig: SjabloonId;
   /** Wat in deze editor gekozen is (nog niet opgeslagen); null = niets gekozen. */
   gekozen: SjabloonId | null;
   onKies: (s: SjabloonId) => void;
+  /** Wat opslaan hier zichtbaar maakt (sjabloonEffectOpKanaal): bij één kanaal geen Overzicht. */
+  effect?: SjabloonEffect;
 }) {
   const actief = gekozen ?? huidig;
   return (
@@ -39,10 +42,8 @@ export function SjabloonKeuze({ huidig, gekozen, onKies }: {
         </select>
         <p className="rounded-[10px] bg-brand-blue/10 px-3 py-2 text-micro text-brand-gray">{SJABLOON_UITLEG[actief]}</p>
       </div>
-      <p data-sjabloon-hele-klant className="text-micro text-muted-foreground">
-        {gekozen !== null && gekozen !== huidig
-          ? `Na opslaan geldt ${SJABLOON_LABEL[gekozen]} voor de hele klant: het Overzicht en de woorden op elk tabblad.`
-          : `Het sjabloon geldt voor de hele klant, niet alleen voor dit tabblad.`}
+      <p data-sjabloon-hele-klant data-sjabloon-effect={effect} className="text-micro text-muted-foreground">
+        {sjabloonEffectZin(effect, gekozen !== null && gekozen !== huidig ? SJABLOON_LABEL[gekozen] : null)}
       </p>
     </>
   );

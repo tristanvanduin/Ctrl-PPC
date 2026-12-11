@@ -14,7 +14,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { SJABLOON_IDS, SJABLOON_LABEL } from "../benchmark/sjabloon-voorstel";
 import { conceptAlsIndeling, kiesSjabloonVoor, lijstDoel, opslagActie } from "./editor-staat";
 import { valideerIndeling } from "./valideer";
-import { moetSjabloonOpslaan, sjabloonOpslag } from "./kanaal-sjabloon";
+import { moetSjabloonOpslaan, sjabloonEffectOpKanaal, sjabloonOpslag, type SjabloonEffect } from "./kanaal-sjabloon";
 import type { DashboardIndeling } from "./sjablonen";
 import { KanaalIndelingEditor } from "../../components/dashboard/kanaal-indeling-editor";
 
@@ -55,7 +55,7 @@ console.log("O dezelfde opslag");
 
   const dash = zonderCommentaar(lees("components/dashboard/client-dashboard.tsx"));
   check("O3 beide editors krijgen dezelfde slaOp (useIndeling().slaOp)", /<IndelingEditor[\s\S]*?slaOp=\{indeling\.slaOp\}/.test(dash)
-    && /<KanaalIndelingEditor[\s\S]*?sjabloon=\{magAanpassen \? \{ huidig: geldendeIndeling\.indeling\.sjabloon, bureau: indeling\.bureauIndeling, slaOp: indeling\.slaOp \} : undefined\}/.test(dash));
+    && /<KanaalIndelingEditor[\s\S]*?sjabloon=\{magAanpassen \? \{ huidig: geldendeIndeling\.indeling\.sjabloon, bureau: indeling\.bureauIndeling, slaOp: indeling\.slaOp(?:, effect: [^}]+\}\))? \} : undefined\}/.test(dash));
   check("O4 ... met hetzelfde huidige sjabloon als de Overzicht-editor (begin = geldendeIndeling.indeling)", /<IndelingEditor[\s\S]*?begin=\{geldendeIndeling\.indeling\}/.test(dash));
   const editor = zonderCommentaar(lees("components/dashboard/kanaal-indeling-editor.tsx"));
   check("O5 de kanaaleditor schrijft via sjabloonOpslag en sjabloon.slaOp", /const v = sjabloonOpslag\(gekozenSjabloon, weergave, sjabloon\.bureau\);/.test(editor)
@@ -98,6 +98,34 @@ console.log("R de weergave");
   check("R5 de zin dat het voor de hele klant geldt", met.includes("data-sjabloon-hele-klant") && met.includes("geldt voor de hele klant"));
   const zonder = k(false);
   check("R6 zonder sjabloon: de oude opbouw", !zonder.includes("Kies een sjabloon") && zonder.includes("1 · Blokken op deze pagina") && zonder.includes("2 · Blok toevoegen"));
+}
+
+// ── E: wat het sjabloon hier zichtbaar doet (ronde op een echte klant, 11 december 2026) ────────────
+// Op een klant met alleen Google en met omzet deden vijf sjablonen zichtbaar niets, terwijl de zin onder
+// de kaartjes "het Overzicht en de woorden op elk tabblad" beloofde.
+console.log("E het effect bij één kanaal");
+{
+  check("E1 meer kanalen: het Overzicht en de woorden", sjabloonEffectOpKanaal({ eenKanaal: false, heeftOmzet: true }) === "overzicht-en-woorden");
+  check("E2 één kanaal met omzet (of nog onbekend): niets zichtbaars",
+    sjabloonEffectOpKanaal({ eenKanaal: true, heeftOmzet: true }) === "niets-zichtbaar" && sjabloonEffectOpKanaal({ eenKanaal: true, heeftOmzet: null }) === "niets-zichtbaar");
+  check("E3 één kanaal zonder omzet: alleen de woorden", sjabloonEffectOpKanaal({ eenKanaal: true, heeftOmzet: false }) === "alleen-woorden");
+  const leeg = async () => null;
+  const editor = (effect: SjabloonEffect | undefined) => html(h(KanaalIndelingEditor, {
+    clientId: "k1", klantNaam: "Klant", kanaal: "google", weergave: "nieuw", begin: null, bron: "keuze",
+    context: { beurs: false, geoClone: false }, rechten: { schrijven: true, eigen: true, bureau: false }, bureaustandaardStaat: false,
+    onConcept: () => {}, onSluit: () => {}, slaOp: leeg, volg: leeg, onBureauOpgeslagen: () => {},
+    sjabloon: { huidig: "ecommerce", bureau: null, slaOp: leeg, effect },
+  }));
+  const niets = editor("niets-zichtbaar");
+  const zin = /<p data-sjabloon-hele-klant[^>]*>([^<]*)<\/p>/.exec(niets)?.[1] ?? "";
+  check("E4 één kanaal met omzet: geen belofte over het Overzicht, wel dat er niets zichtbaars verandert",
+    !zin.includes("het Overzicht en de woorden") && zin.includes("geen tabblad Alle kanalen") && zin.includes("niets zichtbaars"), zin);
+  const woorden = /<p data-sjabloon-hele-klant[^>]*>([^<]*)<\/p>/.exec(editor("alleen-woorden"))?.[1] ?? "";
+  check("E5 één kanaal zonder omzet: alleen de woorden", woorden.includes("alleen de woorden") && !woorden.includes("niets zichtbaars"), woorden);
+  check("E6 zonder effect: de zin van altijd", editor(undefined).includes("geldt voor de hele klant, niet alleen voor dit tabblad"));
+  const dash = lees("components/dashboard/client-dashboard.tsx");
+  check("E7 het dashboard geeft het effect mee, uit het aantal kanalen en de omzet",
+    /effect: sjabloonEffectOpKanaal\(\{ eenKanaal: kanalen\?\.length === 1, heeftOmzet: indeling\.heeftOmzet \}\)/.test(dash));
 }
 
 console.log(`\n${passed} geslaagd, ${failed} gefaald`);

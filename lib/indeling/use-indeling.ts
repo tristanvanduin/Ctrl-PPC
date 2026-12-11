@@ -43,6 +43,8 @@ export interface MaandBron { data: ClientHistoricalData | null; laadt: boolean }
 
 export interface Indeling {
   taal: Kanaaltaal;
+  /** Of de klant omzet heeft (omzetVanKlant); null zolang dat niet vaststaat. */
+  heeftOmzet: boolean | null;
   /** Het voorstel uit de regels, alsof er niets gekozen is. Null zolang de invoer laadt. */
   voorstel: Voorstel | null;
   /** De opgeslagen keuze; undefined zolang die laadt, en ook als hij niet te lezen was. */
@@ -596,7 +598,7 @@ export function useIndeling(p: {
   const kanalenMislukt = kanalenMisluktUit(bijKlant);
 
   return {
-    taal, voorstel, keuze: gekozen, klantIndeling, bureauIndeling, kies, slaOp, volg, herlees, rechten, kijker, kijkerBekend,
+    taal, heeftOmzet, voorstel, keuze: gekozen, klantIndeling, bureauIndeling, kies, slaOp, volg, herlees, rechten, kijker, kijkerBekend,
     kanaalKeuze, kanaalBureau, kanalenGelezen, kanalenMislukt, slaKanaalOp, volgKanaal,
     overzichtLaadt: laadStaat.overzicht, kanalenLaden: laadStaat.kanalen,
     overzichtGelezen: !!bijKlant && overzichtGelezen(bijKlant),
