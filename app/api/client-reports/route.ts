@@ -26,6 +26,7 @@ import { rapportVenster } from "@/lib/client-reports/rapport-venster";
 import { getAuthUser, vereisKlantToegangUitBody } from "@/lib/auth/server";
 import { aiWeigering } from "@/lib/tenancy/ai-vrijgave";
 import { vereisKlantToegangVoorRij } from "@/lib/auth/klanttoegang";
+import { RAPPORT_NIET_TE_OPENEN } from "@/lib/data-access/open-melding";
 
 export const maxDuration = 120;
 
@@ -1139,6 +1140,26 @@ export async function GET(request: NextRequest) {
 
   const supabase = supabaseForClient(clientId);
   if (!supabase) return Response.json({ error: "Supabase niet geconfigureerd" }, { status: 500 });
+
+  // Eén opgeslagen rapport openen (report_id). De browser las het eerder rechtstreeks bij Supabase REST
+  // met de anon-sleutel, en RLS gaf dan niets: openen toonde stil niets. Zie lib/data-access/open-melding.ts.
+  const reportId = request.nextUrl.searchParams.get("report_id");
+  if (reportId) {
+    const geweigerd = await vereisKlantToegangVoorRij(request, "client:read", supabase, "client_reports", reportId);
+    if (geweigerd) return geweigerd;
+    const { data: rij, error: leesFout } = await supabase
+      .from("client_reports")
+      .select("id, title, sections, status, report_month, report_year, created_at")
+      .eq("client_id", clientId)
+      .eq("id", reportId)
+      .maybeSingle();
+    if (leesFout) {
+      logger.error(`[client-reports] rapport ${reportId} lezen mislukt: ${leesFout.message}`);
+      return Response.json({ error: RAPPORT_NIET_TE_OPENEN }, { status: 500 });
+    }
+    if (!rij) return Response.json({ error: RAPPORT_NIET_TE_OPENEN }, { status: 404 });
+    return Response.json({ report: rij });
+  }
 
   const { data, error } = await supabase
     .from("client_reports")

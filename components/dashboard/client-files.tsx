@@ -8,6 +8,7 @@ import {
 import { supabase } from "@/lib/supabase";
 import { dbDelete, dbInsert } from "@/lib/data-access/client-write";
 import { dbSelect } from "@/lib/data-access/client-read";
+import { haalBestandLink } from "@/lib/data-access/open-melding";
 import { importSprintCsv, type SprintCsvImportSummary } from "@/lib/learning/sprint-csv-import";
 import { MarkdownFileViewer } from "./markdown-file-viewer";
 import { Uitleg } from "@/components/ui/uitleg";
@@ -205,33 +206,33 @@ export function ClientFiles({ clientId, sopErrors, onDismissError, onDismissAllE
   }
 
   async function handleDownload(file: ClientFile) {
-    if (!supabase) return;
-    // Faalde eerder stil: als createSignedUrl een error teruggeeft (storage-bucket ontbreekt,
-    // het bestand is nooit echt geüpload, rechten kloppen niet) gebeurde er zichtbaar niets --
-    // geen foutmelding, geen download, geen aanwijzing waarom. Nu zichtbaar in dezelfde
-    // foutmelding-balk als een mislukte upload.
-    const { data, error } = await supabase.storage
-      .from("client-files")
-      .createSignedUrl(file.storage_path, 60);
-
-    if (error || !data?.signedUrl) {
-      setFileActionError(`${file.file_name}: ${error?.message ?? "kon geen downloadlink maken"}`);
+    // De link komt van de server (app/api/client-files/link), na de klanttoets. Eerder maakte de
+    // browser hem zelf met de anon-sleutel en zette hij de ruwe fout van Supabase in beeld
+    // ("Object not found"). Nu een vaste zin; de echte reden staat in de serverlog.
+    setFileActionError(null);
+    const uit = await haalBestandLink(clientId, file.id);
+    if ("fout" in uit) {
+      setFileActionError(`${file.file_name}: ${uit.fout}`);
       return;
     }
-    window.open(data.signedUrl, "_blank");
+    window.open(uit.url, "_blank");
   }
 
   const [viewingFile, setViewingFile] = useState<ClientFile | null>(null);
   const [viewUrl, setViewUrl] = useState<string | null>(null);
 
   async function handleView(file: ClientFile) {
-    if (!supabase) return;
+    setFileActionError(null);
     setViewingFile(file);
     setViewUrl(null);
-    const { data } = await supabase.storage
-      .from("client-files")
-      .createSignedUrl(file.storage_path, 60);
-    setViewUrl(data?.signedUrl ?? null);
+    const uit = await haalBestandLink(clientId, file.id);
+    if ("fout" in uit) {
+      // Zonder link bleef de lezer eerder eeuwig laden; nu dicht, met de zin in de foutbalk.
+      setViewingFile(null);
+      setFileActionError(`${file.file_name}: ${uit.fout}`);
+      return;
+    }
+    setViewUrl(uit.url);
   }
 
   async function handleDeleteFile(fileId: string) {
@@ -441,7 +442,7 @@ export function ClientFiles({ clientId, sopErrors, onDismissError, onDismissAllE
           {/* Download/view error -- zie de toelichting bij handleDownload. */}
           {fileActionError && (
             <div className="mb-3 bg-red-50 border border-red-200 rounded-lg p-3 flex items-center justify-between">
-              <p className="text-meta text-red-700">Downloaden mislukt: {fileActionError}</p>
+              <p className="text-meta text-red-700">{fileActionError}</p>
               <button onClick={() => setFileActionError(null)} className="text-meta text-muted-foreground ml-2">
                 <X className="w-3 h-3" />
               </button>

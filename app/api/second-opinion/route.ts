@@ -15,6 +15,7 @@ import { GESTART_DOOR_HANDMATIG } from "@/lib/progress/gestart-door";
 import { logger } from "@/lib/logger";
 import { vereisKlantToegangUitBody } from "@/lib/auth/server";
 import { vereisKlantToegangVoorRij } from "@/lib/auth/klanttoegang";
+import { RUN_NIET_TE_OPENEN } from "@/lib/data-access/open-melding";
 import { today } from "@/lib/reporting-date";
 import { supabaseForClient } from "@/lib/demo/server-supabase";
 import { bureauVanKlant } from "@/lib/analysis/o2-targets-cost";
@@ -236,6 +237,26 @@ export async function GET(request: NextRequest) {
 
   const supabase = supabaseForClient(clientId);
   if (!supabase) return Response.json({ error: "Supabase niet geconfigureerd" }, { status: 500 });
+
+  // Eén run openen (run_id). De browser las hem eerder rechtstreeks bij Supabase REST met de
+  // anon-sleutel, en RLS gaf dan niets: een run openen toonde stil niets. Zie lib/data-access/open-melding.ts.
+  const runId = request.nextUrl.searchParams.get("run_id");
+  if (runId) {
+    const geweigerd = await vereisKlantToegangVoorRij(request, "insight:performance", supabase, "second_opinion_runs", runId);
+    if (geweigerd) return geweigerd;
+    const { data: run, error: leesFout } = await supabase
+      .from("second_opinion_runs")
+      .select("id, mode, status, created_at, results, section_summaries")
+      .eq("client_id", clientId)
+      .eq("id", runId)
+      .maybeSingle();
+    if (leesFout) {
+      logger.error(`[second-opinion] run ${runId} lezen mislukt: ${leesFout.message}`);
+      return Response.json({ error: RUN_NIET_TE_OPENEN }, { status: 500 });
+    }
+    if (!run) return Response.json({ error: RUN_NIET_TE_OPENEN }, { status: 404 });
+    return Response.json({ run });
+  }
 
   const { data, error } = await supabase
     .from("second_opinion_runs")

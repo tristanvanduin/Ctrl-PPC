@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
+import { openMelding, RUN_NIET_TE_OPENEN } from "@/lib/data-access/open-melding";
 import {
   ClipboardCheck, Zap, Search, Loader2, Download, CheckCircle, XCircle,
   AlertTriangle, MinusCircle, Pencil, Save, X, Shield, Eye,
@@ -154,10 +155,15 @@ export function SecondOpinionView({ clientId, clientName }: Props) {
   async function loadRunDetail(runId: string) {
     setLoading(true);
     try {
-      const url = process.env.NEXT_PUBLIC_SUPABASE_URL; const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-      if (!url || !key) return;
-      const res = await fetch(`${url}/rest/v1/second_opinion_runs?id=eq.${runId}&select=id,mode,status,created_at,results,section_summaries`, { headers: { "apikey": key, "Authorization": `Bearer ${key}` } });
-      if (res.ok) { const data = await res.json(); if (data.length > 0) { setActiveRun(data[0]); setEditingSection(null); setEditBuffer(new Map()); } }
+      // Via de server (met de klanttoets), niet meer rechtstreeks bij Supabase REST met de anon-sleutel:
+      // RLS gaf die niets, dus een run openen toonde stil niets (lib/data-access/open-melding.ts).
+      const res = await fetch(`/api/second-opinion?client_id=${encodeURIComponent(clientId)}&run_id=${encodeURIComponent(runId)}`);
+      const body = await res.json().catch(() => null);
+      const run = (body as { run?: RunDetail } | null)?.run;
+      if (!res.ok || !run) { alert(openMelding(body, RUN_NIET_TE_OPENEN)); return; }
+      setActiveRun(run); setEditingSection(null); setEditBuffer(new Map());
+    } catch {
+      alert(RUN_NIET_TE_OPENEN);
     } finally { setLoading(false); }
   }
 
